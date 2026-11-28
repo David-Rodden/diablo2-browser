@@ -59,6 +59,13 @@ import {
   QUESTS_GetPlayerNpcIntroFlag_6FC89590_113c,
   QUESTS_SetPlayerNpcIntroFlag_6FC895F0_113c,
 } from './k2-w2b2-113c.ts';
+import {
+  ACT1Q2_ActivateOrChainQuest_6FC84E10_113c,
+  ACT1Q3_ActivateOrChainQuest_6FC84AA0_113c,
+  ACT1Q3_ActivateQuestState1_6FC83D20_113c,
+  ACT1Q4_ActivateOrChainQuest_6FC846D0_113c,
+} from './k2-w7b2-113c.ts';
+import { ACT1Q1_SequenceFilter_6FC85410_113c } from './k2-w8b1-113c.ts';
 import { UNITS_ChangeAnimMode113c } from './monster-events.ts';
 import { OBJECTS_InitObjectUnit113c } from './objects-populate-113c.ts';
 import {
@@ -472,6 +479,38 @@ export function ACT5Q2_UpdatePrisonDoorObjectTimer_6FC7EE30_113c(
   EVENT_SetEventFull113c(m, pGame, pObject, 7, dwTargetFrame, 0, 0, 0);
 }
 
+function dispatchAct1ChainRefreshF0_113c(
+  m: D2KernMemory113c,
+  pNextQuest: number,
+  pfnNext: number,
+  hooks?: K2W3B6ChainRefreshHooks113c,
+): number {
+  const fn = pfnNext >>> 0;
+  if (hooks !== undefined && hooks.onChainQuestRefresh !== undefined) {
+    return hooks.onChainQuestRefresh(m, pNextQuest, fn) | 0;
+  }
+  switch (fn) {
+    case 0:
+      return 0;
+    case 0x6fc801b0:
+      return QUESTS_CheckFirstTimeActiveOrChainRefresh_6FC801B0_113c(m, pNextQuest, hooks);
+    case 0x6fc806e0:
+      return QUESTS_CheckActiveOrChainRefresh_6FC806E0_113c(m, pNextQuest, hooks);
+    case 0x6fc83d20:
+      return ACT1Q3_ActivateQuestState1_6FC83D20_113c(m, pNextQuest) & 0xff;
+    case 0x6fc846d0:
+      return ACT1Q4_ActivateOrChainQuest_6FC846D0_113c(m, pNextQuest) & 0xff;
+    case 0x6fc84aa0:
+      return ACT1Q3_ActivateOrChainQuest_6FC84AA0_113c(m, pNextQuest) & 0xff;
+    case 0x6fc84e10:
+      return ACT1Q2_ActivateOrChainQuest_6FC84E10_113c(m, pNextQuest) & 0xff;
+    case 0x6fc85410:
+      return ACT1Q1_SequenceFilter_6FC85410_113c(m, pNextQuest) & 0xff;
+    default:
+      throw new Error(`k2-w3b6 dispatchAct1ChainRefreshF0_113c: unported +0xF0 quest filter 0x${fn.toString(16)}`);
+  }
+}
+
 /**
  * Checks whether a quest is active (including bLastState < 2 && bNotIntro == 1)
  * or chains to the next quest's +0xF0 refresh callback.
@@ -502,16 +541,7 @@ export function QUESTS_CheckFirstTimeActiveOrChainRefresh_6FC801B0_113c(
     throw new D2CommonAssertError('ptGame', 0x2e0);
   }
   const pfnNext = m.u32((pNextQuest + 0xf0) >>> 0) >>> 0;
-  if (hooks !== undefined && hooks.onChainQuestRefresh !== undefined) {
-    return hooks.onChainQuestRefresh(m, pNextQuest, pfnNext) | 0;
-  }
-  if (pfnNext === 0x6fc801b0) {
-    return QUESTS_CheckFirstTimeActiveOrChainRefresh_6FC801B0_113c(m, pNextQuest, hooks);
-  }
-  if (pfnNext === 0x6fc806e0) {
-    return QUESTS_CheckActiveOrChainRefresh_6FC806E0_113c(m, pNextQuest, hooks);
-  }
-  return pfnNext !== 0 ? 1 : 0;
+  return dispatchAct1ChainRefreshF0_113c(m, pNextQuest, pfnNext, hooks);
 }
 
 function removeGuidFromSelectedListInline113c(
@@ -592,16 +622,7 @@ export function QUESTS_CheckActiveOrChainRefresh_6FC806E0_113c(
     throw new D2CommonAssertError('ptGame', 0x2a7);
   }
   const pfnNext = m.u32((pNextQuest + 0xf0) >>> 0) >>> 0;
-  if (hooks !== undefined && hooks.onChainQuestRefresh !== undefined) {
-    return hooks.onChainQuestRefresh(m, pNextQuest, pfnNext) | 0;
-  }
-  if (pfnNext === 0x6fc806e0) {
-    return QUESTS_CheckActiveOrChainRefresh_6FC806E0_113c(m, pNextQuest, hooks);
-  }
-  if (pfnNext === 0x6fc801b0) {
-    return QUESTS_CheckFirstTimeActiveOrChainRefresh_6FC801B0_113c(m, pNextQuest, hooks);
-  }
-  return pfnNext !== 0 ? 1 : 0;
+  return dispatchAct1ChainRefreshF0_113c(m, pNextQuest, pfnNext, hooks);
 }
 
 /**

@@ -12,8 +12,8 @@
  */
 
 import { CANONICAL_CHARSTATS, type CharacterClassCode } from '../../common/units/classes.ts'
-import { hasMonStats2Flag, MONSTATS2_FLAGINDEX } from '../../common/units/monstats2-flags.ts'
 import { WAYPOINT_CLASS_IDS_113C } from '../../common/world/objects-meta.ts'
+import { DATATBLS_CheckMonStats2FlagInline113c } from '../../d2kern-113c/common/inline-helpers.ts'
 import {
   SKILLS_GetLeftSkillFromSkillList113c,
   SKILLS_GetSkillById113c,
@@ -403,7 +403,7 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
     if (bootstrap !== null) {
       for (let i = 0; i < bootstrap.monsters.length; i++) {
         const mon = bootstrap.monsters[i]!
-        if (hasMonStats2Flag(mon.classId, MONSTATS2_FLAGINDEX.CRITTER)) continue
+        if (DATATBLS_CheckMonStats2FlagInline113c(this.bridge.m, mon.classId, 13) !== 0) continue
         this.bridge.spawnMonsterInRoom({
           classId: mon.classId,
           x: mon.x,

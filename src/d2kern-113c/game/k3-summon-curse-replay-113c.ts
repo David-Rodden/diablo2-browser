@@ -13,6 +13,7 @@
  */
 
 import { UNITS_GetPlayerData113c } from '../common/composit.ts'
+import { DATATBLS_HydrateItemsLinkerFromItemsTxt113c } from '../common/fog-linker-113c.ts'
 import { INVENTORY_GetFirstItem113c, INVENTORY_GetNextItem113c } from '../common/inventory.ts'
 import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../common/inline-helpers.ts'
 import { imul32, mulDiv113c } from '../common/int-math.ts'
@@ -244,43 +245,7 @@ export function ensurePlayerPetTableAllocatedK3_113c(
 }
 
 function ensureItemsLinkerHydratedK3_113c(m: Memory113c): void {
-  const pLinkVar = 0x6fdeff6c
-  const pExisting = isAddrByteLoaded(m, pLinkVar) ? (m.u32(pLinkVar) >>> 0) : 0
-  if (pExisting !== 0 && isAddrByteLoaded(m, pExisting)) {
-    const pEntries = m.u32((pExisting + 0x08) >>> 0) >>> 0
-    if (pEntries !== 0 && isAddrByteLoaded(m, pEntries)) return
-  }
-  const nItems = isAddrByteLoaded(m, 0x6fdefb94) ? (m.u32(0x6fdefb94) | 0) : 0
-  const pItemsTxt = isAddrByteLoaded(m, 0x6fdefb98) ? (m.u32(0x6fdefb98) >>> 0) : 0
-  if (nItems <= 0 || pItemsTxt === 0) return
-
-  const codes = new Uint32Array(nItems)
-  const indices = new Int32Array(nItems)
-  let count = 0
-  for (let i = 0; i < nItems; i++) {
-    const pRec = (pItemsTxt + imul32(i, 0x1a8)) >>> 0
-    if (!isAddrByteLoaded(m, (pRec + 0x80) >>> 0)) continue
-    const code = m.u32((pRec + 0x80) >>> 0) >>> 0
-    let pos = count
-    while (pos > 0 && codes[pos - 1]! > code) {
-      codes[pos] = codes[pos - 1]!
-      indices[pos] = indices[pos - 1]!
-      pos--
-    }
-    codes[pos] = code
-    indices[pos] = i
-    count++
-  }
-  const pLinker = m.alloc(0x10) >>> 0
-  const pArr = m.alloc(count * 8) >>> 0
-  m.setU32(pLinker, count >>> 0)
-  m.setU32((pLinker + 0x04) >>> 0, count >>> 0)
-  m.setU32((pLinker + 0x08) >>> 0, pArr)
-  for (let j = 0; j < count; j++) {
-    m.setU32((pArr + j * 8) >>> 0, codes[j]! >>> 0)
-    m.setU32((pArr + j * 8 + 4) >>> 0, indices[j]! >>> 0)
-  }
-  m.setU32(pLinkVar, pLinker)
+  DATATBLS_HydrateItemsLinkerFromItemsTxt113c(m)
 }
 
 function snapshotInitialPetBaseStatsK3(m: Memory113c, pMon: number): Map<number, number> {

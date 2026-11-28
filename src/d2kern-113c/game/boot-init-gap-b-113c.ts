@@ -55,7 +55,8 @@ import {
   SKILLS_SetSkillLevelOnUnit113c,
 } from '../common/skills.js'
 import { MONSTER_GetMonStatsTxtFromUnit_6FC21540_113c } from './k2-laneH-0x6fc2-w1-113c.js'
-import { D2CommonAssertError } from '../common/inline-helpers.js'
+import { hasLoadedU32_113c } from '../common/fog-linker-113c.js'
+import { D2COMMON_SGPT_DATATABLES_VA_113C, D2CommonAssertError } from '../common/inline-helpers.js'
 import {
   STATES_ApplyMonSkillIconToUnit113c,
   STATES_CheckState113c,
@@ -670,46 +671,60 @@ export function D2GAME_PACKET_SendMonsterAssign113c(
   let wroteAnyStat = false
   const pStatList = STATLIST_GetStatListFromUnitStateAndFlag113c(mem, pUnit, 0, 0x40)
   if (pStatList !== 0) {
-    const pStatBuf = mem.alloc(16 * 8)
-    const nStats = STATLIST_CopyBaseStatsToBuffer113c(mem, pStatList, pStatBuf, 16) | 0
-    if (nStats > 0 && sgptDataTablesPtr !== 0) {
-      const pDataTables = mem.u32(sgptDataTablesPtr) >>> 0
-      if (pDataTables !== 0) {
-        const nItemStatCostCount = i32(mem.u32(pDataTables + 0xbd4))
-        const pItemStatCostTxt = mem.u32(pDataTables + 0xbcc) >>> 0
-        for (let i = 0; i < nStats; i += 1) {
-          const wParam = mem.u16(pStatBuf + i * 8)
-          const wStatId = i16(mem.u16(pStatBuf + i * 8 + 2))
-          const dwStatVal = mem.u32(pStatBuf + i * 8 + 4) >>> 0
-          if (wStatId >= 0 && wStatId < nItemStatCostCount && pItemStatCostTxt !== 0) {
-            const pRecord = (pItemStatCostTxt + wStatId * 0x144) >>> 0
-            const bFlags = mem.u8(pRecord + 4)
-            const bSendBits = mem.u8(pRecord + 8)
-            if ((bFlags & 1) !== 0 && bSendBits > 0) {
-              if (!wroteAnyStat) {
-                writeBits(1, 1)
-                wroteAnyStat = true
+    const savedStatSp = bootGapBStackPtr
+    bootGapBStackPtr = (savedStatSp + 16 * 8) >>> 0
+    const pStatBuf = savedStatSp
+    try {
+      const nStats = STATLIST_CopyBaseStatsToBuffer113c(mem, pStatList, pStatBuf, 16) | 0
+      const effectiveSgptPtr =
+        sgptDataTablesPtr !== 0
+          ? sgptDataTablesPtr >>> 0
+          : hasLoadedU32_113c(mem, D2COMMON_SGPT_DATATABLES_VA_113C)
+            ? D2COMMON_SGPT_DATATABLES_VA_113C
+            : 0
+      if (nStats > 0 && effectiveSgptPtr !== 0) {
+        const pDataTables = mem.u32(effectiveSgptPtr) >>> 0
+        if (pDataTables !== 0) {
+          const nItemStatCostCount = i32(mem.u32(pDataTables + 0xbd4))
+          const pItemStatCostTxt = mem.u32(pDataTables + 0xbcc) >>> 0
+          for (let i = 0; i < nStats; i += 1) {
+            const wParam = mem.u16(pStatBuf + i * 8)
+            const wStatId = i16(mem.u16(pStatBuf + i * 8 + 2))
+            const dwStatVal = mem.u32(pStatBuf + i * 8 + 4) >>> 0
+            if (wStatId >= 0 && wStatId < nItemStatCostCount && pItemStatCostTxt !== 0) {
+              const pRecord = (pItemStatCostTxt + wStatId * 0x144) >>> 0
+              const bFlags = mem.u8(pRecord + 4)
+              const bSendBits = mem.u8(pRecord + 8)
+              if ((bFlags & 1) !== 0 && bSendBits > 0) {
+                if (!wroteAnyStat) {
+                  writeBits(1, 1)
+                  wroteAnyStat = true
+                }
+                writeBits(wStatId, 9)
+                const bSendParamBits = mem.u8(pRecord + 9)
+                if (bSendParamBits !== 0) {
+                  writeBits(wParam, bSendParamBits)
+                }
+                writeBits(dwStatVal, bSendBits)
               }
-              writeBits(wStatId, 9)
-              const bSendParamBits = mem.u8(pRecord + 9)
-              if (bSendParamBits !== 0) {
-                writeBits(wParam, bSendParamBits)
-              }
-              writeBits(dwStatVal, bSendBits)
             }
           }
         }
-      }
-      if (wroteAnyStat) {
-        writeBits(0x1ff, 9)
+        if (wroteAnyStat) {
+          writeBits(0x1ff, 9)
+        } else {
+          writeBits(0, 1)
+        }
       } else {
         writeBits(0, 1)
       }
-    } else {
-      writeBits(0, 1)
+    } finally {
+      bootGapBStackPtr = savedStatSp
     }
   }
-  writeBits(0, 1)
+  if (!wroteAnyStat) {
+    writeBits(0, 1)
+  }
 
   const streamByteLen = (bitPos + 7) >>> 3
   const totalLen = (streamByteLen + 13) & 0xff

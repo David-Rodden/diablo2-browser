@@ -7,6 +7,7 @@
  */
 
 import { UNITS_GetMonStats2ComponentChoice113c } from '../common/drlg/out-jung.ts'
+import { DATATBLS_HydrateItemsLinkerFromItemsTxt113c } from '../common/fog-linker-113c.ts'
 import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
@@ -174,50 +175,9 @@ export function bindK2KernelGlobals113c(m: Memory113c): void {
     m.setU32((0x6fd2e550 + idx * 4) >>> 0, va >>> 0)
   }
 
-  // Hydrate D2Common's Fog item-code linker (`0x6FDEFF6C`) when its heap page is absent
-  // from compact DATATBLS page images (`d2game-datatbls-113c.img.gz`).
-  const tryReadU32 = (addr: number): number => {
-    try {
-      return m.u32(addr >>> 0) >>> 0
-    } catch {
-      return 0
-    }
-  }
-  const pItemsBase = tryReadU32(0x6fdefb98)
-  const nItemsCount = tryReadU32(0x6fdefb94) | 0
-  const existingLink = tryReadU32(0x6fdeff6c)
-  if (
-    pItemsBase !== 0 &&
-    nItemsCount > 0 &&
-    (existingLink === 0 || tryReadU32(existingLink) === 0)
-  ) {
-    const pairs: { code: number; idx: number }[] = []
-    for (let i = 0; i < nItemsCount; i++) {
-      const code = tryReadU32((pItemsBase + imul32(i, 0x1a8) + 0x80) >>> 0)
-      if (code === 0) continue
-      // Ordered insert keyed by (code, idx): records arrive in ascending idx, and the strict `>`
-      // keeps equal codes in arrival order, so the result is ascending by code, then by idx.
-      let pos = pairs.length
-      pairs.push({ code, idx: i })
-      while (pos > 0 && pairs[pos - 1]!.code > code) {
-        pairs[pos] = pairs[pos - 1]!
-        pos--
-      }
-      pairs[pos] = { code, idx: i }
-    }
-    if (pairs.length > 0) {
-      const pEntries = m.alloc(pairs.length * 8) >>> 0
-      for (let i = 0; i < pairs.length; i++) {
-        m.setU32((pEntries + i * 8) >>> 0, pairs[i]!.code)
-        m.setU32((pEntries + i * 8 + 4) >>> 0, pairs[i]!.idx >>> 0)
-      }
-      const pLinker = m.alloc(0x10) >>> 0
-      m.setU32(pLinker, pairs.length >>> 0)
-      m.setU32((pLinker + 4) >>> 0, pairs.length >>> 0)
-      m.setU32((pLinker + 8) >>> 0, pEntries)
-      m.setU32(0x6fdeff6c, pLinker)
-    }
-  }
+  // Hydrate D2Common's Fog item-code linker (`0x6FDEFF6C`) via authentic `Fog.#10211` / `#10215`
+  // (`D2Common:0x6FDCA8BB..0x6FDCAAC9`) when its heap page is absent from compact DATATBLS images.
+  DATATBLS_HydrateItemsLinkerFromItemsTxt113c(m)
 }
 
 function checkMonsterMonTypeMask113c(m: Memory113c, pUnit: number, nExcludedType: number): number {

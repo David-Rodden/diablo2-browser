@@ -237,7 +237,11 @@ import {
   PLAYER_StartModeOnUnit113c,
   type C2SPacketCallees113c,
 } from './c2s-packet-113c.ts'
-import { SUNIT_GetServerUnit113c, SUNIT_HASH_OFFSET_BY_TYPE_113C } from './game-strc.ts'
+import {
+  SUNIT_GetServerUnit113c,
+  SUNIT_HASH_OFFSET_BY_TYPE_113C,
+  SUNIT_InsertServerUnit113c,
+} from './game-strc.ts'
 import {
   DUNGEON_AllocAct113c,
   DUNGEON_AreAllAdjacentRoomsActive113c,
@@ -283,6 +287,7 @@ import {
 } from './objects-populate-113c.ts'
 import {
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
+  hydrateD2GameAiDispatchTables113c,
   initD2GameGlobalsInMem113c,
   MONSTATS_GetRecordPtr113c,
   MONSTATS2_CheckFlagBit113c,
@@ -2000,6 +2005,7 @@ function attachSliceWorldCallbacks113c(world: FallenSliceWorld113c): void {
           const pKillerData = m.get(pKiller, D2UnitStrc.pUnitData) >>> 0
           const pKillerArena = pKillerData !== 0 ? (m.u32((pKillerData + 0x34) >>> 0) >>> 0) : 0
           const savedArena0 = pKillerArena !== 0 ? (m.u32(pKillerArena) >>> 0) : 0
+          const savedArena4 = pKillerArena !== 0 ? (m.u32((pKillerArena + 0x04) >>> 0) >>> 0) : 0
           const savedArena8 = pKillerArena !== 0 ? (m.u32((pKillerArena + 0x08) >>> 0) >>> 0) : 0
           const savedFlags = m.u32((pKiller + 0xc4) >>> 0) >>> 0
           const savedFlags2 = m.u32((pKiller + 0xc8) >>> 0) >>> 0
@@ -2008,6 +2014,12 @@ function attachSliceWorldCallbacks113c(world: FallenSliceWorld113c): void {
           const savedRoomUpd = pRoom !== 0 ? (m.u32((pRoom + 0x1c) >>> 0) >>> 0) : 0
           const pActFlag = pRoom !== 0 ? (m.get(pRoom, D2ActiveRoomStrc.pActUpdateFlag) >>> 0) : 0
           const savedActFlag = pActFlag !== 0 ? (m.u32(pActFlag) >>> 0) : 0
+          const savedMonFlags = pMonster !== 0 ? (m.u32((pMonster + 0xc4) >>> 0) >>> 0) : 0
+          const savedMonUpdNext = pMonster !== 0 ? (m.u32((pMonster + 0xe0) >>> 0) >>> 0) : 0
+          const pMonRoom = pMonster !== 0 ? (UNITS_GetRoom113c(m, pMonster) >>> 0) : 0
+          const savedMonRoomUpd = pMonRoom !== 0 ? (m.u32((pMonRoom + 0x1c) >>> 0) >>> 0) : 0
+          const pMonActFlag = pMonRoom !== 0 ? (m.get(pMonRoom, D2ActiveRoomStrc.pActUpdateFlag) >>> 0) : 0
+          const savedMonActFlag = pMonActFlag !== 0 ? (m.u32(pMonActFlag) >>> 0) : 0
           m.setU32((pg + 0x1d28) >>> 0, pScratchArenaCtrl)
           try {
             ARENA_ProcessKillScoreUpdate113c(m, pg, pKiller, pMonster)
@@ -2015,7 +2027,18 @@ function attachSliceWorldCallbacks113c(world: FallenSliceWorld113c): void {
             m.setU32((pg + 0x1d28) >>> 0, 0)
             if (pKillerArena !== 0) {
               m.setU32(pKillerArena, savedArena0)
+              m.setU32((pKillerArena + 0x04) >>> 0, savedArena4)
               m.setU32((pKillerArena + 0x08) >>> 0, savedArena8)
+            }
+            if (pMonster !== 0) {
+              m.setU32((pMonster + 0xc4) >>> 0, savedMonFlags)
+              m.setU32((pMonster + 0xe0) >>> 0, savedMonUpdNext)
+            }
+            if (pMonRoom !== 0) {
+              m.setU32((pMonRoom + 0x1c) >>> 0, savedMonRoomUpd)
+            }
+            if (pMonActFlag !== 0) {
+              m.setU32(pMonActFlag, savedMonActFlag)
             }
             m.setU32((pKiller + 0xc4) >>> 0, savedFlags)
             m.setU32((pKiller + 0xc8) >>> 0, savedFlags2)
@@ -3594,12 +3617,15 @@ export function hydrateFallenSliceFromMemdump113c(
   const monsterById = new Map<number, number>()
   const playerById = new Map<number, number>()
   const roomPtrs = new Set<number>()
+  const capturedRanges: Array<readonly [number, number]> = []
+  const capturedItemUnits = new Set<number>()
 
   for (const uEntry of snapshot.mem) {
     let pUnit = 0
     for (const blk of uEntry.blocks) {
       const bytes = decodeHexBytes113c(blk.h)
       const baseAddr = blk.a >>> 0
+      capturedRanges.push([baseAddr, (baseAddr + bytes.length) >>> 0])
       for (let i = 0; i < bytes.length; i++) {
         m.setU8((baseAddr + i) >>> 0, bytes[i]!)
       }
@@ -3613,6 +3639,7 @@ export function hydrateFallenSliceFromMemdump113c(
       } else if (blk.n === 'timer') pTimer = baseAddr
       else if (blk.n === 'unit') pUnit = baseAddr
       else if (blk.n === 'itemunit') {
+        capturedItemUnits.add(baseAddr)
         const iType = m.get(baseAddr, D2UnitStrc.dwUnitType)
         const iId = m.get(baseAddr, D2UnitStrc.dwUnitId)
         unitsByKey.set(unitKey(iType, iId), baseAddr)
@@ -3632,6 +3659,11 @@ export function hydrateFallenSliceFromMemdump113c(
   }
 
   m.set(pGame, D2GameStrc.dwGameFrame, snapshot.frame >>> 0)
+  // `a1c-memdump-f785` does not dump `D2ActStrc`, `pMonRegRoomNodes`, `pQuestCtrl`, or tail controllers.
+  m.fill((pGame + 0xbc) >>> 0, 20, 0)
+  m.fill((pGame + 0xd8) >>> 0, 20, 0)
+  m.setU32((pGame + 0x10f4) >>> 0, 0)
+  m.fill((pGame + 0x1d00) >>> 0, 0x38, 0)
   // Populate `pGame->pUnitHash` (`+0x1120`) player hash buckets and `clientById` (`pPlayerData+0x9C -> pClient+0x00`)
   const clientById = new Map<number, number>()
   for (const pUnit of playerById.values()) {
@@ -3639,6 +3671,7 @@ export function hydrateFallenSliceFromMemdump113c(
     m.set(pGame, D2GameStrc.pUnitHash, pUnit, uId & 0x7f)
     const pPlrData = m.get(pUnit, D2UnitStrc.pUnitData) >>> 0
     if (pPlrData !== 0) {
+      m.setU32((pPlrData + 0x44) >>> 0, 0)
       const pClient = m.u32(pPlrData + 0x9c) >>> 0
       if (pClient !== 0) {
         const dwClientId = m.u32(pClient) >>> 0
@@ -3646,9 +3679,131 @@ export function hydrateFallenSliceFromMemdump113c(
       }
     }
   }
+  // `a1c-memdump-f785` dumps only the first 0x100 bytes of `D2GameStrc`, omitting `pUnitHash`
+  // (`+0x1120..+0x1B24`). Rebuild monster buckets (`pGame+0x1320`, D2Game `0x6FD00310`) via genuine
+  // `SUNIT_InsertServerUnit113c` so `SUNIT_ValidatePathTargetUnit` (`0x6FD007A0`) resolves captured
+  // monsters. Do NOT insert captured items (their static paths are uncaptured).
+  for (const pMon of monsterById.values()) {
+    SUNIT_InsertServerUnit113c(m, pGame, pMon)
+  }
+
+  // Documented capture truncation: `a1c-memdump-f785` dumped 2 of 8 player inventory items (bodyloc 4/5).
+  // Terminate the captured item linked list and null grid pointers whose targets were not captured.
+  const isCapturedAddr = (addr: number): boolean => {
+    const a = addr >>> 0
+    if (a === 0) return false
+    for (let i = 0; i < capturedRanges.length; i++) {
+      const r = capturedRanges[i]!
+      if (a >= r[0] && a < r[1]) return true
+    }
+    return false
+  }
+  for (const pItem of capturedItemUnits) {
+    const pItemData = m.get(pItem, D2UnitStrc.pUnitData) >>> 0
+    if (pItemData === 0 || !isCapturedAddr(pItemData)) continue
+    for (const linkOff of [0x04, 0x08, 0x10, 0x14]) {
+      const linkAddr = (pItemData + 0x5c + linkOff) >>> 0
+      const target = m.u32(linkAddr) >>> 0
+      if (target !== 0 && !capturedItemUnits.has(target)) {
+        m.setU32(linkAddr, 0)
+      }
+    }
+  }
+  for (const pPlr of playerById.values()) {
+    const pInv = m.get(pPlr, D2UnitStrc.pInventory) >>> 0
+    if (pInv === 0 || !isCapturedAddr(pInv)) continue
+    let pCur = m.u32((pInv + 0x0c) >>> 0) >>> 0
+    if (pCur !== 0 && !capturedItemUnits.has(pCur)) {
+      m.setU32((pInv + 0x0c) >>> 0, 0)
+      pCur = 0
+    }
+    let pLastCaptured = 0
+    const seen = new Set<number>()
+    while (pCur !== 0 && capturedItemUnits.has(pCur) && !seen.has(pCur)) {
+      seen.add(pCur)
+      pLastCaptured = pCur
+      const pData = m.get(pCur, D2UnitStrc.pUnitData) >>> 0
+      pCur = pData !== 0 && isCapturedAddr(pData) ? (m.u32((pData + 0x5c + 0x08) >>> 0) >>> 0) : 0
+    }
+    const rawLast = m.u32((pInv + 0x10) >>> 0) >>> 0
+    if (rawLast !== 0 && !capturedItemUnits.has(rawLast)) {
+      m.setU32((pInv + 0x10) >>> 0, pLastCaptured)
+    }
+    const pGrids = m.u32((pInv + 0x14) >>> 0) >>> 0
+    const nGrids = m.u32((pInv + 0x18) >>> 0) >>> 0
+    if (pGrids !== 0 && nGrids <= 8) {
+      for (let g = 0; g < nGrids; g++) {
+        const gAddr = (pGrids + g * 0x10) >>> 0
+        if (!isCapturedAddr(gAddr)) break
+        const gFirst = m.u32((gAddr + 0x00) >>> 0) >>> 0
+        const gLast = m.u32((gAddr + 0x04) >>> 0) >>> 0
+        const gItems = m.u32((gAddr + 0x0c) >>> 0) >>> 0
+        if (gFirst !== 0 && !capturedItemUnits.has(gFirst)) m.setU32((gAddr + 0x00) >>> 0, 0)
+        if (gLast !== 0 && !capturedItemUnits.has(gLast)) m.setU32((gAddr + 0x04) >>> 0, 0)
+        if (gItems !== 0 && !isCapturedAddr(gItems)) m.setU32((gAddr + 0x0c) >>> 0, 0)
+      }
+    }
+  }
+
   // Rebind `pTimer->pPool` to a live `0x7088` chunk in `SparseMemory113c`
   m.set(pTimer, D2TimerStrc.pPool, EVENT_AllocChunk113c(m, pGame))
   ensureD2CommonPathGlobals113c(m)
+  hydrateD2GameAiDispatchTables113c(m)
+
+  // Checked `pMonStatsTxt` rebase: memdump monsters carry Wine heap pointers into a single contiguous
+  // `D2MonStatsTxt` array (stride 0x1A8) that was not dumped. Verify every monster computes the exact
+  // same base and aligned stride before rebasing to hydrated `sgpt->pMonStatsTxt` (`sgpt + 0xA78`).
+  if (monsterById.size > 0) {
+    const sgpt = m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0
+    const pHydratedMonStats = sgpt !== 0 ? (m.u32((sgpt + 0xa78) >>> 0) >>> 0) : 0
+    const nHydratedMonStats = sgpt !== 0 ? (m.u32((sgpt + 0xa80) >>> 0) >>> 0) : 0
+    if (sgpt === 0 || pHydratedMonStats === 0 || nHydratedMonStats === 0) {
+      throw new Error('hydrateFallenSliceFromMemdump113c: hydrated sgpt->pMonStatsTxt is missing')
+    }
+    let expectedCapturedBase: number | null = null
+    const monRebaseTargets: Array<readonly [number, number]> = []
+    for (const [monId, pMon] of monsterById) {
+      const pMonData = m.get(pMon, D2UnitStrc.pUnitData) >>> 0
+      if (pMonData === 0) {
+        throw new Error(`hydrateFallenSliceFromMemdump113c: monster 1:${monId} has null pMonsterData`)
+      }
+      const cls = m.get(pMon, D2UnitStrc.dwClassId) >>> 0
+      if (cls >= nHydratedMonStats) {
+        throw new Error(`hydrateFallenSliceFromMemdump113c: monster 1:${monId} classId=${cls} >= ${nHydratedMonStats}`)
+      }
+      const rawPtr = m.u32(pMonData) >>> 0
+      const rowOff = Math.imul(cls, 0x1a8) >>> 0
+      if (rawPtr === 0) {
+        throw new Error(`hydrateFallenSliceFromMemdump113c: monster 1:${monId} has null pMonStatsTxt`)
+      }
+      if ((rawPtr & 3) !== 0) {
+        throw new Error(
+          `hydrateFallenSliceFromMemdump113c: misaligned pMonStatsTxt 0x${rawPtr.toString(16)} for monster 1:${monId}`,
+        )
+      }
+      if (rawPtr <= rowOff) {
+        throw new Error(
+          `hydrateFallenSliceFromMemdump113c: invalid/underflow pMonStatsTxt 0x${rawPtr.toString(16)} for monster 1:${monId} (cls=${cls})`,
+        )
+      }
+      const base = (rawPtr - rowOff) >>> 0
+      if (expectedCapturedBase === null) {
+        expectedCapturedBase = base
+      } else if (base !== expectedCapturedBase) {
+        const misalign = ((rawPtr - expectedCapturedBase) >>> 0) % 0x1a8 !== 0
+        throw new Error(
+          misalign
+            ? `hydrateFallenSliceFromMemdump113c: misaligned pMonStatsTxt 0x${rawPtr.toString(16)} for monster 1:${monId}`
+            : `hydrateFallenSliceFromMemdump113c: inconsistent pMonStatsTxt base for monster 1:${monId}: ` +
+                `0x${base.toString(16)} !== 0x${expectedCapturedBase.toString(16)}`,
+        )
+      }
+      monRebaseTargets.push([pMonData, cls])
+    }
+    for (const [pMonData, cls] of monRebaseTargets) {
+      m.setU32(pMonData, (pHydratedMonStats + Math.imul(cls, 0x1a8)) >>> 0)
+    }
+  }
 
   // Parse `a1c-coll-f785.bin.gz`: header `(x0, y0, w, h)` + `uint16[w * h]` at byte 16
   const collView = new DataView(collRaw.buffer, collRaw.byteOffset, collRaw.byteLength)
@@ -4971,7 +5126,7 @@ function buildClientRoomSyncCallees113c(
         onUnitFullSyncPreSwitch(m2, uType, cl2, u2) {
           if (uType === UNIT_MONSTER) {
             const pDataTables = m2.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0
-            D2GAME_PACKET_SendMonsterAssign113c(m2, u2, cl2, pDataTables)
+            D2GAME_PACKET_SendMonsterAssign113c(m2, u2, cl2, D2COMMON_SGPT_DATATABLES_VA_113C)
             const dwClassId = m2.get(u2, D2UnitStrc.dwClassId) | 0
             if (dwClassId === 0x210) {
               const pMonData = m2.get(u2, D2UnitStrc.pUnitData) >>> 0

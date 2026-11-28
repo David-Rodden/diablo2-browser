@@ -113,6 +113,10 @@ import {
   ITEMS_RollAndDropItemByTypeAtUnit_6FC31A70_113c,
   type K2W4B3Hooks113c,
 } from './k2-w4b3-113c.ts'
+import {
+  ACT4Q1_SeqCallback_6FCDA270_113c,
+  ACT4Q3_SeqCallback_6FCDA4F0_113c,
+} from './k2-w7b3-113c.ts'
 import { UNITS_ChangeAnimMode113c } from './monster-events.ts'
 import { OBJECTS_InitObjectUnit113c } from './objects-populate-113c.ts'
 import {
@@ -1627,7 +1631,21 @@ export function ACT4Q1_EnsureStartedOrInvokeLinkedQuestCallback_6FCD8A70_113c(
   if (hooks !== undefined && hooks.onQuestCallbackF0 !== undefined) {
     return hooks.onQuestCallbackF0(m, pfn, pLinkedQuest) & 0xff
   }
-  return 1
+  switch (pfn) {
+    case 0x6fcda270:
+      return ACT4Q1_SeqCallback_6FCDA270_113c(m, pLinkedQuest) & 0xff
+    case 0x6fcda4f0:
+      return ACT4Q3_SeqCallback_6FCDA4F0_113c(m, pLinkedQuest) & 0xff
+    case 0x6fcd8a70:
+      if (pLinkedQuest !== (pQuestData >>> 0)) {
+        return ACT4Q1_EnsureStartedOrInvokeLinkedQuestCallback_6FCD8A70_113c(m, pLinkedQuest, hooks) & 0xff
+      }
+      return 1
+    default:
+      throw new Error(
+        `k2-w4b8 ACT4Q1_EnsureStartedOrInvokeLinkedQuestCallback_6FCD8A70_113c: unknown quest +0xF0 callback VA 0x${pfn.toString(16)}`,
+      )
+  }
 }
 
 

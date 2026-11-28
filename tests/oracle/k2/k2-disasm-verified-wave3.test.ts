@@ -632,6 +632,7 @@ function createWave3World() {
     m.setU16((rec + 0x02) >>> 0, id)
     m.setU16((rec + 0x06) >>> 0, id)
     m.setU16((rec + 0x18) >>> 0, id)
+    m.setU8((rec + 0x0f) >>> 0, 0x02) // MonStats+0x0F bit 1 `enabled` (gdwBitMasks[1]), required by SUNIT_AllocUnitData (D2Game 0x6FD01DAB..0x6FD01DD4)
   }
 
   const pUniqueItemsTxt = m.alloc(16 * 0x14c) >>> 0

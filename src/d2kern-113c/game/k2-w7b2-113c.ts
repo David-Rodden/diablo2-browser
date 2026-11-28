@@ -152,6 +152,8 @@ import {
   ACT1Q2_PlayBloodRavenDefeatedSoundCallback_6FC82B40_113c,
   ACT1Q3_OnCatacombsLevel4EnteredCallback_6FC80F70_113c,
   ACT1Q4_UpdatePlayerQuestStateCallback_6FC819B0_113c,
+  QUESTS_CheckActiveOrChainRefresh_6FC806E0_113c,
+  QUESTS_CheckFirstTimeActiveOrChainRefresh_6FC801B0_113c,
   QUESTS_CompleteQuestForGuidListPlayers_6FC83270_113c,
 } from './k2-w3b6-113c'
 import { ACT1Q4_OnCainModeOrInteract_6FC88150_113c } from './k2-w3b7-113c'
@@ -211,6 +213,7 @@ import {
   ITEMS_ResetAndRecountInventoryScrollAndTomeCharges_6FCF4570_113c,
 } from './k2-w6b6-113c'
 import { OBJECTS_ApplyTrapDamageToTarget_6FD142D0_113c } from './k2-w6b7-113c'
+import { ACT1Q1_SequenceFilter_6FC85410_113c } from './k2-w8b1-113c'
 import { SKILLS_SetUsedSkill113c, UNITS_ChangeAnimMode113c } from './monster-events'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
@@ -510,24 +513,43 @@ function formatQuestStateDebugString(m: D2KernMemory113c, pBuf: number, nState: 
   m.setU8((pBuf + text.length) >>> 0, 0)
 }
 
-function invokeQuestFilterF0(m: D2KernMemory113c, pQuest: number): number {
+function invokeQuestFilterF0(
+  m: D2KernMemory113c,
+  pQuest: number,
+  onQuestFilterF0?: (m: D2KernMemory113c, pQuest: number) => number,
+): number {
+  if (onQuestFilterF0 !== undefined) {
+    return onQuestFilterF0(m, pQuest) & 0xff
+  }
   const fnVa = m.u32((pQuest + 0xf0) >>> 0) >>> 0
-  if (fnVa === 0x6fc83d20) {
-    return ACT1Q3_ActivateQuestState1_6FC83D20_113c(m, pQuest)
+  switch (fnVa) {
+    case 0:
+      return 0
+    case 0x6fc801b0:
+      return (
+        QUESTS_CheckFirstTimeActiveOrChainRefresh_6FC801B0_113c(m, pQuest, {
+          onChainQuestRefresh: (mem, pNext) => invokeQuestFilterF0(mem, pNext),
+        }) & 0xff
+      )
+    case 0x6fc806e0:
+      return (
+        QUESTS_CheckActiveOrChainRefresh_6FC806E0_113c(m, pQuest, {
+          onChainQuestRefresh: (mem, pNext) => invokeQuestFilterF0(mem, pNext),
+        }) & 0xff
+      )
+    case 0x6fc83d20:
+      return ACT1Q3_ActivateQuestState1_6FC83D20_113c(m, pQuest) & 0xff
+    case 0x6fc846d0:
+      return ACT1Q4_ActivateOrChainQuest_6FC846D0_113c(m, pQuest) & 0xff
+    case 0x6fc84aa0:
+      return ACT1Q3_ActivateOrChainQuest_6FC84AA0_113c(m, pQuest) & 0xff
+    case 0x6fc84e10:
+      return ACT1Q2_ActivateOrChainQuest_6FC84E10_113c(m, pQuest) & 0xff
+    case 0x6fc85410:
+      return ACT1Q1_SequenceFilter_6FC85410_113c(m, pQuest) & 0xff
+    default:
+      throw new Error(`k2-w7b2 invokeQuestFilterF0: unported +0xF0 quest filter 0x${fnVa.toString(16)}`)
   }
-  if (fnVa === 0x6fc846d0) {
-    return ACT1Q4_ActivateOrChainQuest_6FC846D0_113c(m, pQuest)
-  }
-  if (fnVa === 0x6fc84aa0) {
-    return ACT1Q3_ActivateOrChainQuest_6FC84AA0_113c(m, pQuest)
-  }
-  if (fnVa === 0x6fc84e10) {
-    return ACT1Q2_ActivateOrChainQuest_6FC84E10_113c(m, pQuest)
-  }
-  if (m.u8((pQuest + 0x0c) >>> 0) === 0 && m.u8((pQuest + 0x09) >>> 0) === 1) {
-    m.setU8((pQuest + 0x0c) >>> 0, 1)
-  }
-  return 1
 }
 
 /**
@@ -643,6 +665,7 @@ export function ACT1Q3_ActivateQuestState1_6FC83D20_113c(
 export function ACT1Q4_ActivateOrChainQuest_6FC846D0_113c(
   m: D2KernMemory113c,
   pQuestData: number,
+  onQuestFilterF0?: (m: D2KernMemory113c, pQuest: number) => number,
 ): number {
   hitD2GameVa113c(0x6FC846D0)
   const esi = pQuestData >>> 0
@@ -687,7 +710,7 @@ export function ACT1Q4_ActivateOrChainQuest_6FC846D0_113c(
   if (m.u32((esi + 0xf0) >>> 0) === 0) {
     throw new D2CommonAssertError('Act1Q4.cpp', 0x899)
   }
-  return invokeQuestFilterF0(m, edi)
+  return invokeQuestFilterF0(m, edi, onQuestFilterF0)
 }
 
 /**
@@ -819,6 +842,7 @@ export function ACT1Q4_PromoteQuestState3AndUpdatePlayers_6FC84940_113c(
 export function ACT1Q3_ActivateOrChainQuest_6FC84AA0_113c(
   m: D2KernMemory113c,
   pQuestData: number,
+  onQuestFilterF0?: (m: D2KernMemory113c, pQuest: number) => number,
 ): number {
   hitD2GameVa113c(0x6FC84AA0)
   const esi = pQuestData >>> 0
@@ -855,7 +879,7 @@ export function ACT1Q3_ActivateOrChainQuest_6FC84AA0_113c(
   if (m.u32((esi + 0xf0) >>> 0) === 0) {
     throw new D2CommonAssertError('Act1Q3.cpp', 0x362)
   }
-  return invokeQuestFilterF0(m, edi)
+  return invokeQuestFilterF0(m, edi, onQuestFilterF0)
 }
 
 /**
@@ -940,6 +964,7 @@ export function ACT1Q3_PromoteQuestState3AndResetMalusStand_6FC84C10_113c(
 export function ACT1Q2_ActivateOrChainQuest_6FC84E10_113c(
   m: D2KernMemory113c,
   pQuestData: number,
+  onQuestFilterF0?: (m: D2KernMemory113c, pQuest: number) => number,
 ): number {
   hitD2GameVa113c(0x6FC84E10)
   const esi = pQuestData >>> 0
@@ -976,7 +1001,7 @@ export function ACT1Q2_ActivateOrChainQuest_6FC84E10_113c(
   if (m.u32((esi + 0xf0) >>> 0) === 0) {
     throw new D2CommonAssertError('Act1Q2.cpp', 0x23b)
   }
-  return invokeQuestFilterF0(m, edi)
+  return invokeQuestFilterF0(m, edi, onQuestFilterF0)
 }
 
 /**

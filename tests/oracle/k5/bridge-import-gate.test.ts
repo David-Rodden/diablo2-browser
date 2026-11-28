@@ -58,13 +58,15 @@ export const EXPECTED_NAMED_2031_STATUS: Readonly<
 
 // ============================================================================
 // Bridge (`src/server/net/d2gs-kernel-bridge-113c.ts`) Shrink-Only Allow-Lists
-// Phase 2A-2 baseline: 22 direct (21 value + 1 type-only), 91 transitive (74 value + 17 type-only).
+// Phase 2B-1 ratchet: 20 direct (19 value + 1 type-only), 88 transitive (71 value + 17 type-only).
+// Retired in Phase 2B-1: direct `monsters-data.ts` & `monstats2-flags.ts`, and transitive
+// `monstats2-flags.ts`, `monstats2-flags-data.ts`, `monster-path-data.ts`.
 // ============================================================================
 
-export const MAX_BRIDGE_DIRECT_LEGACY = 22
-export const MAX_BRIDGE_TRANSITIVE_VALUE_LEGACY = 74
+export const MAX_BRIDGE_DIRECT_LEGACY = 20
+export const MAX_BRIDGE_TRANSITIVE_VALUE_LEGACY = 71
 export const MAX_BRIDGE_TRANSITIVE_TYPE_ONLY_LEGACY = 17
-export const MAX_BRIDGE_TRANSITIVE_TOTAL_LEGACY = 91
+export const MAX_BRIDGE_TRANSITIVE_TOTAL_LEGACY = 88
 
 export const ALLOWED_BRIDGE_DIRECT_LEGACY_VALUE_FILES: readonly string[] = [
   'src/common/data/calc-ast.ts',
@@ -81,8 +83,6 @@ export const ALLOWED_BRIDGE_DIRECT_LEGACY_VALUE_FILES: readonly string[] = [
   'src/common/skills/formulas.ts',
   'src/common/skills/skills-meta.ts',
   'src/common/units/classes.ts',
-  'src/common/units/monstats2-flags.ts',
-  'src/common/units/monsters-data.ts',
   'src/common/units/npc-table.ts',
   'src/common/world/act-spawn-location.ts',
   'src/common/world/objects-meta.ts',
@@ -148,7 +148,6 @@ export const ALLOWED_BRIDGE_TRANSITIVE_LEGACY_VALUE_FILES: readonly string[] = [
   'src/common/items/unique-items.ts',
   'src/common/items/vendor-generator.ts',
   'src/common/items/weapons.ts',
-  'src/common/path/monster-path-data.ts',
   'src/common/progression/experience-113c.ts',
   'src/common/rng/d2-rng.ts',
   'src/common/skills/formulas.ts',
@@ -157,8 +156,6 @@ export const ALLOWED_BRIDGE_TRANSITIVE_LEGACY_VALUE_FILES: readonly string[] = [
   'src/common/units/classes.ts',
   'src/common/units/cof-boxes-113c.ts',
   'src/common/units/monstats-113c-data.ts',
-  'src/common/units/monstats2-flags-data.ts',
-  'src/common/units/monstats2-flags.ts',
   'src/common/units/monster-mode-missiles-113c.ts',
   'src/common/units/monsters-data.ts',
   'src/common/units/npc-table.ts',
@@ -196,13 +193,12 @@ export const ALLOWED_BRIDGE_TRANSITIVE_LEGACY_TYPE_ONLY_FILES: readonly string[]
 // Walked with `stopAt: [BRIDGE_ENTRY]` so bridge shrinkage does not churn adapter counts.
 // ============================================================================
 
-export const MAX_ADAPTER_DIRECT_LEGACY = 6
-export const MAX_ADAPTER_TRANSITIVE_NON_BRIDGE_VALUE = 64
+export const MAX_ADAPTER_DIRECT_LEGACY = 5
+export const MAX_ADAPTER_TRANSITIVE_NON_BRIDGE_VALUE = 61
 export const MAX_ADAPTER_TRANSITIVE_NON_BRIDGE_TYPE_ONLY = 14
 
 export const ALLOWED_ADAPTER_DIRECT_LEGACY_VALUE_FILES: readonly string[] = [
   'src/common/units/classes.ts',
-  'src/common/units/monstats2-flags.ts',
   'src/common/world/objects-meta.ts',
   'src/server/save/d2s-reader.ts',
   'src/server/save/d2s-writer.ts',
@@ -253,15 +249,12 @@ export const ALLOWED_ADAPTER_TRANSITIVE_NON_BRIDGE_VALUE_FILES: readonly string[
   'src/common/items/treasure-engine.ts',
   'src/common/items/unique-items.ts',
   'src/common/items/weapons.ts',
-  'src/common/path/monster-path-data.ts',
   'src/common/rng/d2-rng.ts',
   'src/common/skills/skills-data.ts',
   'src/common/units/classes.ts',
   'src/common/units/cof-boxes-113c.ts',
   'src/common/units/monai-113c.ts',
   'src/common/units/monstats-113c-data.ts',
-  'src/common/units/monstats2-flags-data.ts',
-  'src/common/units/monstats2-flags.ts',
   'src/common/units/monster-mode-missiles-113c.ts',
   'src/common/units/monsters-data.ts',
   'src/common/units/npc-table.ts',
@@ -391,7 +384,7 @@ describe('[K5 / #2031] Bridge AST import-graph ratchet gate (src/server/net/d2gs
     expect(report.nonItemsServerFiles).toEqual([])
   })
 
-  it('enforces exact shrink-only direct legacy allow-list (21 value + 1 type-only, 0 padding, 0 additions)', () => {
+  it('enforces exact shrink-only direct legacy allow-list (19 value + 1 type-only, 0 padding, 0 additions)', () => {
     const report = evaluateLegacyImportGate(bridgeGraph, BRIDGE_GATE_POLICY)
     const fmt = (files: readonly string[], valOnly: boolean): string =>
       files.map((f) => `${f}: ${formatShortestImportChain(bridgeGraph, f, valOnly)}`).join('\n')
@@ -413,7 +406,7 @@ describe('[K5 / #2031] Bridge AST import-graph ratchet gate (src/server/net/d2gs
     expect(report.directLegacyTypeOnly).toEqual(ALLOWED_BRIDGE_DIRECT_LEGACY_TYPE_ONLY_FILES)
   })
 
-  it('enforces exact shrink-only transitive legacy allow-list (74 value + 17 type-only, 0 padding, 0 additions)', () => {
+  it('enforces exact shrink-only transitive legacy allow-list (71 value + 17 type-only, 0 padding, 0 additions)', () => {
     const report = evaluateLegacyImportGate(bridgeGraph, BRIDGE_GATE_POLICY)
     const fmt = (files: readonly string[], valOnly: boolean): string =>
       files.map((f) => `${f}: ${formatShortestImportChain(bridgeGraph, f, valOnly)}`).join('\n')
@@ -462,6 +455,22 @@ describe('[K5 / #2031] Bridge AST import-graph ratchet gate (src/server/net/d2gs
         (e.to.startsWith('src/common/') || e.to.startsWith('src/server/')),
     )
     expect(badEdges).toEqual([])
+  })
+
+  it('Phase 2B-1 zero-tolerance retirement: monstats2-flags subtree completely absent and direct monsters-data absent from bridge', () => {
+    const retiredSubtree = [
+      'src/common/units/monstats2-flags.ts',
+      'src/common/units/monstats2-flags-data.ts',
+      'src/common/path/monster-path-data.ts',
+    ]
+    for (const file of retiredSubtree) {
+      expect(bridgeGraph.valueReachable.has(file), `${file} must not be value-reachable from bridge`).toBe(false)
+      expect(bridgeGraph.typeOnlyReachable.has(file), `${file} must not be type-reachable from bridge`).toBe(false)
+    }
+    expect(bridgeGraph.directValueFiles).not.toContain('src/common/units/monsters-data.ts')
+    expect(bridgeGraph.directTypeOnlyFiles).not.toContain('src/common/units/monsters-data.ts')
+    expect(bridgeGraph.directValueFiles).not.toContain('src/common/units/monstats2-flags.ts')
+    expect(bridgeGraph.directTypeOnlyFiles).not.toContain('src/common/units/monstats2-flags.ts')
   })
 })
 
@@ -516,6 +525,16 @@ describe('[K5 / #2031] Adapter AST import-graph ratchet gate (src/server/net/loc
     )
     expect(report.violations, report.violations.join('\n')).toEqual([])
     expect(report.ok).toBe(true)
+
+    // Phase 2B-1 zero-tolerance retirement on adapter non-bridge graph
+    for (const retired of [
+      'src/common/units/monstats2-flags.ts',
+      'src/common/units/monstats2-flags-data.ts',
+      'src/common/path/monster-path-data.ts',
+    ]) {
+      expect(adapterGraph.valueReachable.has(retired), `${retired} must not be reachable from adapter`).toBe(false)
+      expect(adapterGraph.typeOnlyReachable.has(retired), `${retired} must not be type-reachable from adapter`).toBe(false)
+    }
   })
 })
 
@@ -795,6 +814,23 @@ describe('[K5 / #2031] AST import-graph walker negative & positive controls', ()
     )
     expect(injectedWrappedReqReport.ok).toBe(false)
     expect(injectedWrappedReqReport.unexpectedDirectValue).toContain('src/common/world/acts.ts')
+
+    // 5. Phase 2B-1 negative control: re-importing retired `monstats2-flags.ts` or direct `monsters-data.ts` fails gate
+    for (const [spec, expectedFile] of [
+      ['../../common/units/monstats2-flags.ts', 'src/common/units/monstats2-flags.ts'],
+      ['../../common/units/monsters-data.ts', 'src/common/units/monsters-data.ts'],
+    ] as const) {
+      const reimportedHost = createOverlayHost(REPO_ROOT, {
+        [BRIDGE_ENTRY]: `import * as __retired from '${spec}'\nvoid __retired\n${realBridgeSource}`,
+      })
+      const reimportedGraph = collectAstImportGraph(REPO_ROOT, BRIDGE_ENTRY, {
+        host: reimportedHost,
+        parseCache: sharedParseCache,
+      })
+      const reimportedReport = evaluateLegacyImportGate(reimportedGraph, BRIDGE_GATE_POLICY)
+      expect(reimportedReport.ok, `Re-importing ${expectedFile} must fail gate`).toBe(false)
+      expect(reimportedReport.unexpectedDirectValue).toContain(expectedFile)
+    }
   }, 120_000)
 
   it('catches erased TS type-wrapper bypasses (as, !, satisfies, <T>) while keeping dynamic import specifiers strict (F1-1)', () => {

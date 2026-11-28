@@ -8,6 +8,11 @@
  */
 
 import { describe, expect, it } from 'vitest'
+import { STATLIST_GetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
+import { UNIT_MONSTER } from '../../../src/d2kern-113c/common/unit.ts'
+import { SUNIT_GetServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
 import { D2gsKernelBridge113c } from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
 import {
   compareS2CStreamsByteExact113c,
@@ -16,6 +21,91 @@ import {
   type DualDriveResult113c,
 } from '../../../tools/oracle/kern-replay/bridge-driver.ts'
 import { loadGolden113c } from '../../../tools/oracle/kern-replay/replay-113c.ts'
+
+const PHASE_2B1_MONSTER_SPAWN_VAS_113C: readonly string[] = [
+  'D2Game:0x6FD0EF10', // MONSTER_Create113c
+  'D2Game:0x6FCCFDB0', // MONSTER_InitStats113c
+  'D2Game:0x6FCD0320', // MONSTER_InitMonsterUnit113c
+  'D2Game:0x6FD00110', // SUNIT_InitUnitSeed113c
+  'D2Game:0x6FCCF730', // MONSTER_ChooseOutfit113c
+  'D2Game:0x6FC67A20', // REGPOP_PopulateRoomMonsters113c
+  'D2Game:0x6FCACA20', // D2GAME_PACKET_SendMonsterAssign113c
+  'D2Common:0x6FDA4A00', // DATATBLS_CalculateMonsterStatsByLevel113c
+]
+
+const MONSTER_PARITY_STATS_113C: readonly number[] = [
+  6, 7, 12, 13, 31, 36, 37, 39, 41, 43, 45,
+]
+
+interface Extracted0xAcRecord113c {
+  readonly frame: number
+  readonly unitId: number
+  readonly classId: number
+  readonly bytes: Uint8Array
+}
+
+function extract0xAcPackets113c(
+  s2cByFrame: readonly (readonly Uint8Array[])[],
+  firstFrame: number,
+): Extracted0xAcRecord113c[] {
+  const out: Extracted0xAcRecord113c[] = []
+  for (let i = 0; i < s2cByFrame.length; i++) {
+    const pkts = s2cByFrame[i]!
+    for (let j = 0; j < pkts.length; j++) {
+      const pkt = pkts[j]!
+      if (pkt.byteLength >= 7 && pkt[0] === 0xac) {
+        const dv = new DataView(pkt.buffer, pkt.byteOffset, pkt.byteLength)
+        out.push({
+          frame: firstFrame + i,
+          unitId: dv.getUint32(1, true) >>> 0,
+          classId: dv.getUint16(5, true),
+          bytes: pkt,
+        })
+      }
+    }
+  }
+  return out
+}
+
+function assertMonsterKernelStateParity113c(
+  res: DualDriveResult113c,
+  acRecords: readonly Extracted0xAcRecord113c[],
+): void {
+  const checked = new Set<number>()
+  for (const rec of acRecords) {
+    if (checked.has(rec.unitId)) continue
+    checked.add(rec.unitId)
+    const pBridge = SUNIT_GetServerUnit113c(
+      res.bridgeMemory,
+      res.bridgePGame,
+      UNIT_MONSTER,
+      rec.unitId,
+    ) >>> 0
+    const pReplay = SUNIT_GetServerUnit113c(
+      res.replayMemory,
+      res.replayPGame,
+      UNIT_MONSTER,
+      rec.unitId,
+    ) >>> 0
+    expect(pBridge, `bridge monster uid=${rec.unitId} must exist in kernel hash`).not.toBe(0)
+    expect(pReplay, `replay monster uid=${rec.unitId} must exist in kernel hash`).not.toBe(0)
+    expect(res.bridgeMemory.get(pBridge, D2UnitStrc.dwClassId) >>> 0).toBe(
+      res.replayMemory.get(pReplay, D2UnitStrc.dwClassId) >>> 0,
+    )
+    expect(res.bridgeMemory.u32((pBridge + 0x20) >>> 0) >>> 0).toBe(
+      res.replayMemory.u32((pReplay + 0x20) >>> 0) >>> 0,
+    )
+    expect(res.bridgeMemory.u32((pBridge + 0x24) >>> 0) >>> 0).toBe(
+      res.replayMemory.u32((pReplay + 0x24) >>> 0) >>> 0,
+    )
+    for (const statId of MONSTER_PARITY_STATS_113C) {
+      expect(
+        STATLIST_GetUnitStat113c(res.bridgeMemory, pBridge, statId, 0) | 0,
+        `uid=${rec.unitId} statId=${statId} mismatch`,
+      ).toBe(STATLIST_GetUnitStat113c(res.replayMemory, pReplay, statId, 0) | 0)
+    }
+  }
+}
 
 export interface ExpectedBridgeReplayDivergence113c {
   readonly id: string
@@ -29,16 +119,9 @@ export interface ExpectedBridgeReplayDivergence113c {
 /**
  * Shrink-only ledger of gameplay paths in `D2gsKernelBridge113c` not yet rewired to pure
  * `src/d2kern-113c/` handlers. Each phase removes its entries until Phase 2E empties this array.
+ * Retired in Phase 2B-1: `monster-spawn-stats` (8 -> 7).
  */
 export const EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C: readonly ExpectedBridgeReplayDivergence113c[] = [
-  {
-    id: 'monster-spawn-stats',
-    targetPhase: '2B',
-    bridgeIntercept: 'D2gsKernelBridge113c.spawnMonsterInRoom',
-    targetKernelSymbol: 'MONSTER_Create113c / MONSTER_InitStats113c',
-    parityScenario: 'a1-bloodmoor-melee',
-    notes: 'Monster creation, unit seeds, and stats still initialized via legacy MonStats/MonLvl bridge path.',
-  },
   {
     id: 'combat-skills-and-exp',
     targetPhase: '2B',
@@ -97,7 +180,11 @@ export const EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C: readonly ExpectedBridgeRep
   },
 ]
 
-const BASELINE_PARITY_SCENARIOS = new Set(['a1-town-walk', 'p52-item-defense'])
+const BASELINE_PARITY_SCENARIOS = new Set([
+  'a1-town-walk',
+  'p52-item-defense',
+  'a1c-bloodmoor-fallen',
+])
 
 describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113c vs ReplayKernel113c)', () => {
   let townWalkResult: DualDriveResult113c | null = null
@@ -130,8 +217,15 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     expect(res.comparison.equal).toBe(true)
   }, 120_000)
 
-  it('achieves 0-mismatch raw byte-for-byte S2C equality on p52-item-defense (1,598F, 134 pkts, 1,470 B) + 3-way real-DLL golden match', () => {
-    const res = runDualDriveS2C113c({ scenarioName: 'p52-item-defense' })
+  it('achieves 0-mismatch raw byte-for-byte S2C equality on p52-item-defense (1,598F, 134 pkts, 1,470 B) + 3-way real-DLL golden match + 5 post-boot 0xAC spawns', () => {
+    beginVaTrace113c()
+    let res: DualDriveResult113c
+    let vaHits: Set<string>
+    try {
+      res = runDualDriveS2C113c({ scenarioName: 'p52-item-defense' })
+    } finally {
+      vaHits = endVaTrace113c()
+    }
     console.log(res.summary)
 
     expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
@@ -147,6 +241,22 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     expect(res.comparison.firstMismatch).toBeNull()
     expect(res.comparison.mismatchCount).toBe(0)
     expect(res.comparison.equal).toBe(true)
+
+    // Verify all 5 post-boot 0xAC Zombie spawns (F229 uid 11/10/9, F697 uid 13/12),
+    // kernel unit stats/seeds parity, and all 7 target monster-creation VAs hit.
+    const acRecords = extract0xAcPackets113c(res.bridgeS2cByFrame, res.bootFrame + 1)
+    expect(acRecords.length).toBe(5)
+    expect(acRecords.map((r) => [r.frame, r.unitId, r.classId])).toEqual([
+      [229, 11, 5],
+      [229, 10, 5],
+      [229, 9, 5],
+      [697, 13, 5],
+      [697, 12, 5],
+    ])
+    assertMonsterKernelStateParity113c(res, acRecords)
+    for (const va of PHASE_2B1_MONSTER_SPAWN_VAS_113C) {
+      expect(vaHits.has(va), `p52-item-defense must execute ${va}`).toBe(true)
+    }
 
     // 3-way raw byte-exact verification against the real D2Game.dll golden trace
     // (including 34-byte 0x3E at F837 and 0x23 AssignSkill at F1099).
@@ -165,6 +275,42 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     expect(vsGolden.firstMismatch).toBeNull()
     expect(vsGolden.mismatchCount).toBe(0)
     expect(vsGolden.equal).toBe(true)
+  }, 120_000)
+
+  it('achieves 0-mismatch raw byte-for-byte S2C equality on a1c-bloodmoor-fallen (F3..F719: 717F, 81 pkts, 717 B, 7 post-boot 0xAC Zombie + Fallen spawns)', () => {
+    beginVaTrace113c()
+    let res: DualDriveResult113c
+    let vaHits: Set<string>
+    try {
+      res = runDualDriveS2C113c({ scenarioName: 'a1c-bloodmoor-fallen', maxFrame: 719 })
+    } finally {
+      vaHits = endVaTrace113c()
+    }
+    console.log(res.summary)
+
+    expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
+    expect(res.worldsIndependent).toBe(true)
+    expect(res.bridgeMemory).not.toBe(res.replayMemory)
+    expect(res.framesCompared).toBe(717)
+    expect(res.replayS2cByFrame.length).toBe(717)
+    expect(res.bridgeS2cByFrame.length).toBe(717)
+    expect(res.comparison.replayPackets).toBe(81)
+    expect(res.comparison.bridgePackets).toBe(81)
+    expect(res.comparison.replayBytes).toBe(717)
+    expect(res.comparison.bridgeBytes).toBe(717)
+    expect(res.comparison.firstMismatch).toBeNull()
+    expect(res.comparison.mismatchCount).toBe(0)
+    expect(res.comparison.equal).toBe(true)
+
+    const acRecords = extract0xAcPackets113c(res.bridgeS2cByFrame, res.bootFrame + 1)
+    expect(acRecords.length).toBe(7)
+    const spawnedClasses = new Set(acRecords.map((r) => r.classId))
+    expect(spawnedClasses.has(5)).toBe(true) // Zombie
+    expect(spawnedClasses.has(19)).toBe(true) // Fallen
+    assertMonsterKernelStateParity113c(res, acRecords)
+    for (const va of PHASE_2B1_MONSTER_SPAWN_VAS_113C) {
+      expect(vaHits.has(va), `a1c-bloodmoor-fallen must execute ${va}`).toBe(true)
+    }
   }, 120_000)
 
   it('negative comparator self-checks fail loudly on every class of S2C stream diff (byte, order, length, count, frame)', () => {

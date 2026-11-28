@@ -10,6 +10,7 @@
  *    NPC interaction heads (+0x30), and DRLG preset MapAI waypoint chains (+0x38)
  */
 import { UNITS_GetPlayerData113c } from '../common/composit.ts'
+import { DATATBLS_HydrateItemsLinkerFromItemsTxt113c } from '../common/fog-linker-113c.ts'
 import {
   DUNGEON_GetLevelIdFromRoom113c,
   DUNGEON_GetRoomCoordinates113c,
@@ -67,7 +68,6 @@ import type { Memory113c, SparseMemory113c } from '../mem/sparse-memory.ts'
 import { seedNext, type D2SeedStrc } from '../prng.ts'
 import {
   DATATBLS_GetQualityItemsTxtRecord113c,
-  SGPT_ITEMS_LINKER_PTR_VA,
   SGPT_ITEMS_TXT_COUNT_VA,
   SGPT_ITEMS_TXT_PTR_VA,
 } from '../tables/datatbls-113c.ts'
@@ -1370,39 +1370,8 @@ export function hydrateK4QuestAndNpcState113c(
     }
   }
 
-  // 0. Hydrate D2ItemsTxt Fog code-lookup linker (CD2TxtLinkStrc at SGPT_ITEMS_LINKER_PTR_VA) if unmapped
-  const curItemsLinker = m.u32(SGPT_ITEMS_LINKER_PTR_VA) >>> 0
-  if (curItemsLinker === 0 || !isByteAddrLoaded113c(m, curItemsLinker)) {
-    const nItems = m.u32(SGPT_ITEMS_TXT_COUNT_VA) | 0
-    const pItemsBase = m.u32(SGPT_ITEMS_TXT_PTR_VA) >>> 0
-    if (nItems > 0 && pItemsBase !== 0 && isByteAddrLoaded113c(m, pItemsBase)) {
-      const codes = new Uint32Array(nItems)
-      const indices = new Int32Array(nItems)
-      for (let i = 0; i < nItems; i++) {
-        const pRec = (pItemsBase + Math.imul(i, D2ItemsTxt_SIZE)) >>> 0
-        const c = m.get(pRec, D2ItemsTxt.dwCode) >>> 0
-        let pos = i
-        while (pos > 0 && codes[pos - 1]! > c) {
-          codes[pos] = codes[pos - 1]!
-          indices[pos] = indices[pos - 1]!
-          pos = (pos - 1) | 0
-        }
-        codes[pos] = c
-        indices[pos] = i
-      }
-      const pLinker = m.alloc(0x10) >>> 0
-      const pEntries = m.alloc(nItems * 8) >>> 0
-      m.fill(pLinker, 0x10, 0)
-      m.setU32(pLinker, nItems >>> 0)
-      m.setU32((pLinker + 0x04) >>> 0, nItems >>> 0)
-      m.setU32((pLinker + 0x08) >>> 0, pEntries)
-      for (let i = 0; i < nItems; i++) {
-        m.setU32((pEntries + i * 8) >>> 0, codes[i]!)
-        m.setU32((pEntries + i * 8 + 4) >>> 0, indices[i]! >>> 0)
-      }
-      m.setU32(SGPT_ITEMS_LINKER_PTR_VA, pLinker)
-    }
-  }
+  // 0. Hydrate D2ItemsTxt Fog code-lookup linker (`0x6FDEFF6C`) via authentic `Fog.#10211` / `#10215`
+  DATATBLS_HydrateItemsLinkerFromItemsTxt113c(m)
 
   // Hydrate pGame->pNpcControl (+0x1D24) via 0x6FCAF1B0 + 0x6FCAFBE0 if zeroed or unmapped
   const curNpcCtrl = m.u32((pGame + 0x1d24) >>> 0) >>> 0

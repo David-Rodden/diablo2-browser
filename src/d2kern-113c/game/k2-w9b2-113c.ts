@@ -11,6 +11,7 @@ import {
   DUNGEON_AddRoomPortalNode113c,
   DUNGEON_GetLevelIdFromRoom113c,
 } from '../common/dungeon'
+import { hasLoadedU32_113c } from '../common/fog-linker-113c'
 import { D2CommonAssertError } from '../common/inline-helpers'
 import {
   INVENTORY_AppendItemGuidNode113c,
@@ -860,7 +861,7 @@ export function SKILLS_EquipSummonedPetItems_6FD0E6F0_113c(
   const nUnitLevel = STATLIST_GetUnitStat113c(m, pMonsterUnit, 0x0c, 0)
   // D2Game.dll 1.13c `.rdata` 0x6FD1C2F8..0x6FD1C357: 4x3 Ancient (cid 540..542) equip table
   // indexed by `0x6FD1B218 + nClassId * 8` with row stride `0x18` (`3 * 8` bytes).
-  if (nClassId >= 540 && nClassId <= 542 && m.u32(0x6fd1c2f8) === 0) {
+  if (nClassId >= 540 && nClassId <= 542 && (!hasLoadedU32_113c(m, 0x6fd1c2f8) || m.u32(0x6fd1c2f8) === 0)) {
     const ancientEquipWords = [
       // Row 0 (540 Talic, 541 Madawc, 542 Korlic)
       0x20647362, 0x00000104, // 'bsd ', body=4, qual=1

@@ -198,6 +198,7 @@ import {
   PARTY_DistributeGoldPickupAndReturnRemainder_6FCBC270_113c,
 } from './k2-w4b5-113c'
 import { SKILLS_RollAndAddSkillElemDamage_6FCBF210_113c } from './k2-w4b6-113c'
+import { ACT3Q7_OnOrmusNpcActivateFilter_6FD07050_113c } from './k2-w7b4-113c'
 import { UNITS_ChangeAnimMode113c } from './monster-events'
 import {
   MONSTATS_GetRecordPtr113c,
@@ -2527,11 +2528,18 @@ function invokeQuestStatusFilter113c(
       return QUESTS_ChainStatusFilterPromoteState1B_6FD02E80_113c(m, pTargetQuest, onStatusFilter)
     case 0x6fd02f00:
       return QUESTS_ChainStatusFilterNotState5_6FD02F00_113c(m, pTargetQuest, onStatusFilter)
+    case 0x6fd07050:
+      return ACT3Q7_OnOrmusNpcActivateFilter_6FD07050_113c(m, pTargetQuest) & 0xff
     default:
       if (onStatusFilter !== undefined) {
         return onStatusFilter(m, pTargetQuest, fnVa) & 0xff
       }
-      return 0
+      if (fnVa === 0) {
+        return 0
+      }
+      throw new Error(
+        `k2-w5b7 invokeQuestStatusFilter113c: unknown quest +0xF0 callback VA 0x${fnVa.toString(16)}`,
+      )
   }
 }
 

@@ -4492,16 +4492,25 @@ export function MONSTER_SetDeathPathAndAnim113c(
           const savedC4 = m.u32((pMonster + 0xc4) >>> 0)
           const savedC8 = m.u32((pMonster + 0xc8) >>> 0)
           const savedDc = m.u32((pMonster + 0xdc) >>> 0)
+          const savedE0 = m.u32((pMonster + 0xe0) >>> 0)
           const pDeathRoom = UNITS_GetRoom113c(m, pMonster)
+          const savedRoom1c = pDeathRoom !== 0 ? m.u32((pDeathRoom + 0x1c) >>> 0) : 0
           const savedRoom38 = pDeathRoom !== 0 ? m.u32((pDeathRoom + 0x38) >>> 0) : 0
+          const pDeathActFlag = pDeathRoom !== 0 ? (m.get(pDeathRoom, D2ActiveRoomStrc.pActUpdateFlag) >>> 0) : 0
+          const savedDeathActFlag = pDeathActFlag !== 0 ? m.u32(pDeathActFlag) : 0
           const isNoDeathAnim = MONSTERS_CheckMonStatsFlagBit6_113c(m, 0, pMonster)
           STATES_UpdateGfxStateFlagsByMask113c(m, pMonster, isNoDeathAnim)
           STATES_CheckStateMask2OnUnit113c(m, pMonster)
           m.setU32((pMonster + 0xc4) >>> 0, savedC4)
           m.setU32((pMonster + 0xc8) >>> 0, savedC8)
           m.setU32((pMonster + 0xdc) >>> 0, savedDc)
+          m.setU32((pMonster + 0xe0) >>> 0, savedE0)
           if (pDeathRoom !== 0) {
+            m.setU32((pDeathRoom + 0x1c) >>> 0, savedRoom1c)
             m.setU32((pDeathRoom + 0x38) >>> 0, savedRoom38)
+          }
+          if (pDeathActFlag !== 0) {
+            m.setU32(pDeathActFlag, savedDeathActFlag)
           }
         }
       }
@@ -4525,16 +4534,25 @@ export function MONSTER_SetDeathPathAndAnim113c(
           const savedC4 = m.u32((pMonster + 0xc4) >>> 0)
           const savedC8 = m.u32((pMonster + 0xc8) >>> 0)
           const savedDc = m.u32((pMonster + 0xdc) >>> 0)
+          const savedE0 = m.u32((pMonster + 0xe0) >>> 0)
           const pDeathRoom = UNITS_GetRoom113c(m, pMonster)
+          const savedRoom1c = pDeathRoom !== 0 ? m.u32((pDeathRoom + 0x1c) >>> 0) : 0
           const savedRoom38 = pDeathRoom !== 0 ? m.u32((pDeathRoom + 0x38) >>> 0) : 0
+          const pDeathActFlag = pDeathRoom !== 0 ? (m.get(pDeathRoom, D2ActiveRoomStrc.pActUpdateFlag) >>> 0) : 0
+          const savedDeathActFlag = pDeathActFlag !== 0 ? m.u32(pDeathActFlag) : 0
           const isNoDeathAnim = MONSTERS_CheckMonStatsFlagBit6_113c(m, 0, pMonster)
           STATES_UpdateGfxStateFlagsByMask113c(m, pMonster, isNoDeathAnim)
           STATES_CheckStateMask2OnUnit113c(m, pMonster)
           m.setU32((pMonster + 0xc4) >>> 0, savedC4)
           m.setU32((pMonster + 0xc8) >>> 0, savedC8)
           m.setU32((pMonster + 0xdc) >>> 0, savedDc)
+          m.setU32((pMonster + 0xe0) >>> 0, savedE0)
           if (pDeathRoom !== 0) {
+            m.setU32((pDeathRoom + 0x1c) >>> 0, savedRoom1c)
             m.setU32((pDeathRoom + 0x38) >>> 0, savedRoom38)
+          }
+          if (pDeathActFlag !== 0) {
+            m.setU32(pDeathActFlag, savedDeathActFlag)
           }
         }
       }
@@ -14600,7 +14618,7 @@ export function S2C_SendPacketAB_UnitHeal113c(
   NET_SendPacket0xAB_UnitHeal113c(m, unitType, unitId, pClient, lifeByte)
 }
 
-/** `@va D2Game:0x6FCAC020` (`0xAC` `AssignNpc`, variable `pkt[12]`): delegates to `D2GAME_PACKET_SendMonsterAssign113c`. */
+/** Wrapper for `0xAC` `AssignNpc` (variable `pkt[12]`): delegates to `D2GAME_PACKET_SendMonsterAssign113c` (`D2Game:0x6FCACA20`). */
 export function S2C_SendPacketAC_AssignMonster113c(
   m: Memory113c,
   pClient: number,

@@ -86,6 +86,10 @@ import {
   ACT2Q3_IsEclipseInactive_6FCE21A0_113c,
 } from './k2-w2b7-113c.ts'
 import { NET_SendPacket22_UnitSkillAmmoCount_6FCAD570_113c } from './k2-w4b5-113c.ts'
+import {
+  ACT2Q3_SeqCallback_6FCE6390_113c,
+  ACT2Q5_SeqCallback_6FCE69D0_113c,
+} from './k2-w7b3-113c.ts'
 import { UNITS_ChangeAnimMode113c } from './monster-events.ts'
 import { SEED_RollLimitedFast113c } from './regpop-spawn-113c.ts'
 import { UNITS_GetOctileDistanceToCoordinates113c } from './town-npc-ai-113c.ts'
@@ -761,16 +765,27 @@ function dispatchQuestSeqFilterF0_113c(
   if (hooks !== undefined && hooks.invokeQuestSeqFilter !== undefined) {
     return hooks.invokeQuestSeqFilter(m, pRefQuest, fnVa) & 0xff
   }
-  if (fnVa === 0x6fce1ff0) {
-    return ACT2Q4_ChainSeqFilter_6FCE1FF0_113c(m, pRefQuest, hooks) & 0xff
+  if (fnVa === 0) {
+    return 0
   }
-  if (fnVa === 0x6fce21e0) {
-    return ACT2Q3_SeqFilter_6FCE21E0_113c(m, pRefQuest, hooks) & 0xff
+  const chainF0 = (mem: D2KernMemory113c, pNext: number): number =>
+    dispatchQuestSeqFilterF0_113c(mem, pNext, hooks)
+  switch (fnVa) {
+    case 0x6fce1ff0:
+      return ACT2Q4_ChainSeqFilter_6FCE1FF0_113c(m, pRefQuest, hooks) & 0xff
+    case 0x6fce21e0:
+      return ACT2Q3_SeqFilter_6FCE21E0_113c(m, pRefQuest, hooks) & 0xff
+    case 0x6fce24a0:
+      return ACT2Q1_SeqFilter_6FCE24A0_113c(m, pRefQuest, hooks) & 0xff
+    case 0x6fce6390:
+      return ACT2Q3_SeqCallback_6FCE6390_113c(m, pRefQuest, chainF0) & 0xff
+    case 0x6fce69d0:
+      return ACT2Q5_SeqCallback_6FCE69D0_113c(m, pRefQuest, chainF0) & 0xff
+    default:
+      throw new Error(
+        `k2-w5b4 dispatchQuestSeqFilterF0_113c: unknown quest +0xF0 callback VA 0x${fnVa.toString(16)}`,
+      )
   }
-  if (fnVa === 0x6fce24a0) {
-    return ACT2Q1_SeqFilter_6FCE24A0_113c(m, pRefQuest, hooks) & 0xff
-  }
-  return fnVa !== 0 ? 1 : 0
 }
 
 /**

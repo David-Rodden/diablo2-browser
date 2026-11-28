@@ -7,7 +7,6 @@ import {
   UNITS_IsShapeshifted113c,
   UNITS_CanUnitMeleeAttackTarget113c,
   UNITS_GetEquippedWeaponAdder113c,
-  UNITS_SyncDualWieldWeaponStatLists113c,
 } from '../common/unit.ts';
 import {
   DUNGEON_CheckRoomIsTownMemPort113c,
@@ -1494,13 +1493,17 @@ export function PLAYER_SetActiveDualWeaponStatLists113c(
   if (bEnable === 0 || pPlayer === 0) {
     return;
   }
-  const pInv = m.u32(pPlayer + 0x60);
-  const pPrimary = INVENTORY_GetCompositWeaponMemPort113c(m, pInv);
-  if (pPrimary !== 0) {
+  const pInv = m.u32((pPlayer + 0x60) >>> 0) >>> 0;
+  const pPrimary = INVENTORY_GetCompositWeaponMemPort113c(m, pInv) >>> 0;
+  if (pPrimary !== 0 && STATLIST_GetOwnerAndDynamicFlag113c(m, pPrimary, 0) !== 0) {
     STATLIST_SetWeaponStatListActive113c(m, pPlayer, pPrimary, 1);
   }
-  const pSecondary = INVENTORY_GetSecondaryWeapon113c(m, pInv);
-  if (pSecondary !== 0) {
+  const pSecondary = INVENTORY_GetSecondaryWeapon113c(m, m.u32((pPlayer + 0x60) >>> 0) >>> 0) >>> 0;
+  if (
+    pSecondary !== 0 &&
+    pSecondary !== pPrimary &&
+    STATLIST_GetOwnerAndDynamicFlag113c(m, pSecondary, 0) !== 0
+  ) {
     STATLIST_SetWeaponStatListActive113c(m, pPlayer, pSecondary, 0);
   }
 }
@@ -1515,48 +1518,50 @@ export function PLAYER_UpdateDualWieldWeaponStatLists113c(
   if (pPlayer === 0) {
     return;
   }
+  // 1:1 D2Game.dll 0x6FC57540..0x6FC57646:
+  // Uses D2Common #10061 (`INVENTORY_GetCompositWeapon`), #10962 (`INVENTORY_GetSecondaryWeapon`),
+  // #11160 (`STATLIST_GetOwnerAndDynamicFlag`), #10164 (`STATLIST_SetWeaponStatListActive`),
+  // #10747 (`UNITS_CanDualWield`), and `0x6FC572C0` (`PLAYER_GetEquippedWeapon`).
   if (bResetFirst !== 0) {
-    const pInv = m.u32(pPlayer + 0x60);
-    let pItem = INVENTORY_GetFirstItem113c(m, pInv);
-    while (pItem !== 0) {
-      if (INVENTORY_UnitIsItem113c(m, pItem) !== 0) {
-        const pItemData = m.u32(pItem + 0x14);
-        const bodyLoc = pItemData !== 0 ? m.u8(pItemData + 0x45) : 0;
-        if (
-          (bodyLoc === 4 || bodyLoc === 5) &&
-          ITEMS_GetItemTypeFromItem113c(m, pItem) !== 2
-        ) {
-          STATLIST_SetWeaponStatListActive113c(m, pPlayer, pItem, 0);
-        }
-      }
-      pItem = INVENTORY_GetNextItem113c(m, pItem);
+    const pPrimary = INVENTORY_GetCompositWeaponMemPort113c(m, m.u32((pPlayer + 0x60) >>> 0) >>> 0) >>> 0;
+    if (pPrimary !== 0 && STATLIST_GetOwnerAndDynamicFlag113c(m, pPrimary, 0) !== 0) {
+      STATLIST_SetWeaponStatListActive113c(m, pPlayer, pPrimary, 0);
+    }
+    const pSecondary = INVENTORY_GetSecondaryWeapon113c(m, m.u32((pPlayer + 0x60) >>> 0) >>> 0) >>> 0;
+    if (
+      pSecondary !== 0 &&
+      pSecondary !== pPrimary &&
+      STATLIST_GetOwnerAndDynamicFlag113c(m, pSecondary, 0) !== 0
+    ) {
+      STATLIST_SetWeaponStatListActive113c(m, pPlayer, pSecondary, 0);
     }
   }
   if (UNITS_CanDualWield113c(m, pPlayer) === 0) {
     return;
   }
-  if (m.u32(0x6fde9e1c) !== 0) {
-    UNITS_SyncDualWieldWeaponStatLists113c(m, pPlayer, bResetFirst);
-  }
-  const pActiveWeapon = PLAYER_GetEquippedWeapon113c(m, pPlayer);
-  const pInv = m.u32(pPlayer + 0x60);
-  let pItem = INVENTORY_GetFirstItem113c(m, pInv);
-  while (pItem !== 0) {
-    if (INVENTORY_UnitIsItem113c(m, pItem) !== 0) {
-      const pItemData = m.u32(pItem + 0x14);
-      const bodyLoc = pItemData !== 0 ? m.u8(pItemData + 0x45) : 0;
-      if (
-        (bodyLoc === 4 || bodyLoc === 5) &&
-        ITEMS_GetItemTypeFromItem113c(m, pItem) !== 2
-      ) {
-        if (pItem === pActiveWeapon) {
-          STATLIST_SetWeaponStatListActive113c(m, pPlayer, pItem, 1);
-        } else {
-          STATLIST_SetWeaponStatListActive113c(m, pPlayer, pItem, 0);
-        }
-      }
+  const pActiveWeapon = PLAYER_GetEquippedWeapon113c(m, pPlayer) >>> 0;
+  const pComposit = INVENTORY_GetCompositWeaponMemPort113c(m, m.u32((pPlayer + 0x60) >>> 0) >>> 0) >>> 0;
+  if (pActiveWeapon === 0) {
+    if (pComposit !== 0 && STATLIST_GetOwnerAndDynamicFlag113c(m, pComposit, 0) !== 0) {
+      STATLIST_SetWeaponStatListActive113c(m, pPlayer, pComposit, 1);
     }
-    pItem = INVENTORY_GetNextItem113c(m, pItem);
+    return;
+  }
+  if (pActiveWeapon === pComposit) {
+    const pOther = INVENTORY_GetSecondaryWeapon113c(m, m.u32((pPlayer + 0x60) >>> 0) >>> 0) >>> 0;
+    if (STATLIST_GetOwnerAndDynamicFlag113c(m, pComposit, 0) !== 0) {
+      STATLIST_SetWeaponStatListActive113c(m, pPlayer, pComposit, 1);
+    }
+    if (pOther !== 0 && STATLIST_GetOwnerAndDynamicFlag113c(m, pOther, 0) !== 0) {
+      STATLIST_SetWeaponStatListActive113c(m, pPlayer, pOther, 0);
+    }
+    return;
+  }
+  if (STATLIST_GetOwnerAndDynamicFlag113c(m, pActiveWeapon, 0) !== 0) {
+    STATLIST_SetWeaponStatListActive113c(m, pPlayer, pActiveWeapon, 1);
+  }
+  if (pComposit !== 0 && STATLIST_GetOwnerAndDynamicFlag113c(m, pComposit, 0) !== 0) {
+    STATLIST_SetWeaponStatListActive113c(m, pPlayer, pComposit, 0);
   }
 }
 

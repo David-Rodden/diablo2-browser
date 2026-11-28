@@ -2060,9 +2060,6 @@ export function NPCS_InitGameNpcControl_6FCAFBE0_113c(
   const newGameSeedLo = stepSeed64At113c(m, (pGame + 0xd0) >>> 0) >>> 0
   SEED_InitLowSeed113c(m, pNpcSeed, newGameSeedLo)
 
-  if (readOptionalGlobalU32(m, 0x6fdeff6c, 0) === 0) {
-    m.setU32(0x6fdeff6c, m.alloc(16))
-  }
   if (readOptionalGlobalU32(m, 0x6fd31c0c, 0) === 0) {
     m.setU32(0x6fd31c0c, 0)
     DATATBLS_GetItemsTxtRecordByCode113c(m, 0x20767163, 0x6fd31c0c)

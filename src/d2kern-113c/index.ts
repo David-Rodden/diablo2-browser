@@ -199,6 +199,7 @@ export {
   type AiFallenHooks113c,
 } from './game/combat-a1c-113c.ts'
 export * from './game/game-strc.ts'
+export { hydrateD2GameAiDispatchTables113c } from './game/regpop-spawn-113c.ts'
 export * from './net/packet-sink.ts'
 export * from './game/k2-sunit-spawn-w1-113c.ts'
 export * from './game/k2-items-tc-w1-113c.ts'

@@ -87,6 +87,7 @@ import {
   STATLIST_SetUnitStat113c,
   STATES_CheckState113c,
   STATES_ToggleState113c,
+  SUNIT_InsertServerUnit113c,
   SUNIT_IsDeadOrDying113c,
   SUNITDMG_ComputeHitChance113c,
   SUNITDMG_DrainItemDurability113c,
@@ -104,6 +105,7 @@ import {
   UNITS_SetSeed113c,
   VA_AI_ZOMBIE_113C,
   getUnitPosSubtile113c,
+  hydrateD2GameAiDispatchTables113c,
   hydrateFallenSliceFromMemdump113c,
   mulDiv113c,
   runMonsterAiDriver113c,
@@ -112,6 +114,20 @@ import {
   type MemdumpSnapshot113c,
   type OrdEventTuple113c,
 } from '../../src/d2kern-113c/index.ts'
+import { ensureD2CommonPathGlobals113c } from '../../src/d2kern-113c/game/tables-bootstrap-113c.ts'
+import { hydrateFallenSliceFromMemdump113c as hydrateReplayFallenSlice113c } from '../../src/d2kern-113c/game/replay-kernel-113c.ts'
+import {
+  MONSTER_SetDeathPathAndAnim113c,
+  type MonsterSliceWorldLike113c,
+} from '../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
+import { UNITROOM_RefreshUnit113c } from '../../src/d2kern-113c/common/unit.ts'
+import {
+  DATATBLS_GetExpRatio113c,
+  DATATBLS_GetItemsTxtRecordByCode113c,
+  DATATBLS_GetMaxLevel113c,
+  DATATBLS_GetStartExpForLevel113c,
+} from '../../src/d2kern-113c/tables/datatbls-113c.ts'
+import { parseVectorHeader } from '../../tools/oracle/vectors/vector-format.ts'
 import { DynamicPath, COLLIDE_NONE, type PathCollisionGrid, type PathRoom } from '../../src/common/path/index.ts'
 
 const REPO = join(import.meta.dirname, '..', '..')
@@ -522,8 +538,11 @@ describe('src/d2kern-113c B2/B3 binary parity unit suite', () => {
     expect(mulDiv113c(0x200001, 0x20000, 0x10000)).toBe(Math.imul(Math.trunc(0x200001 / 0x10000), 0x20000))
 
     // 3. `SUNITDMG_ComputeHitChance113c` (`0x6FCFDE90`) + Player `DrainRunStamina` (`0x6FC97BB0`) + Events `3` & `11`:
+    ensureD2CommonPathGlobals113c(m)
+    hydrateD2GameAiDispatchTables113c(m)
     const { world, pRoom } = createMinimalSliceWorld113c(m)
     const pBarb = UNITS_Create113c(m, UNIT_PLAYER, 4, 1, world.pGame) // Barbarian (`runDrain=20`, `toHitFactor=20`)
+    SUNIT_InsertServerUnit113c(m, world.pGame, pBarb)
     STATLIST_CreateEx113c(m, pBarb, 0, world.pGame)
     STATLIST_SetUnitStat113c(m, pBarb, 2, 20, 0) // Dex = 20 -> baseAr = 100 - 35 + 20 = 85
     STATLIST_SetUnitStat113c(m, pBarb, 12, 1, 0) // clvl = 1
@@ -595,6 +614,15 @@ describe('src/d2kern-113c B2/B3 binary parity unit suite', () => {
     m.setU32(pSkills + 0x10, pUsedSkill)
     m.set(pBarb, D2UnitStrc.pSkills, pSkills)
 
+    // Save hydrated D2Common globals before staging isolated `pSgptWeap` dual-wield `weapSel` fixture:
+    const savedSgptWeap = m.u32(0x6fde9e1c) >>> 0
+    const savedItemsCountWeap = m.u32(0x6fdefb94) >>> 0
+    const savedItemsPtrWeap = m.u32(0x6fdefb98) >>> 0
+    const savedWeapClassCnt = m.u32(0x6fdef020) >>> 0
+    const savedWeapClass0 = m.u32(0x6fdef028) >>> 0
+    const savedWeapClass1 = m.u32(0x6fdef02c) >>> 0
+    const savedBitMasksWeap = m.u32(0x6fdd90b0) >>> 0
+
     // Hydrate minimal D2Common ItemsTxt + WeaponClass + ItemTypes equiv matrix + Grid0 descriptor in `m` for canonical dual-wield `weapSel` dispatch:
     m.fill(0x6fded378, 16, 0)
     m.setU8(0x6fded378, 13) // D2COMMON_GRID0_INFO_VA_113C: bGridX = 13 (BODYLOC_COUNT_113C)
@@ -648,7 +676,13 @@ describe('src/d2kern-113c B2/B3 binary parity unit suite', () => {
     m.setU8(pSkillsTxt + 0x168, 4)
     expect(PLAYER_GetEquippedWeapon113c(m, pBarb)).toBe(0)
     m.setU32(0x6fdd908c, 0)
-    m.setU32(0x6fdefb94, 0)
+    m.setU32(0x6fdefb94, savedItemsCountWeap)
+    m.setU32(0x6fdefb98, savedItemsPtrWeap)
+    m.setU32(0x6fdef020, savedWeapClassCnt)
+    m.setU32(0x6fdef028, savedWeapClass0)
+    m.setU32(0x6fdef02c, savedWeapClass1)
+    m.setU32(0x6fdd90b0, savedBitMasksWeap)
+    m.setU32(0x6fde9e1c, savedSgptWeap)
     m.setU32(pBarb + 0x38, 0)
     m.set(pBarb, D2UnitStrc.pSkills, 0)
     m.setU32(ppBodyItems + 5 * 4, 0)
@@ -694,7 +728,7 @@ describe('src/d2kern-113c B2/B3 binary parity unit suite', () => {
     expect(PLAYER_DrainRunStamina113c(m, pBarb)).toBe(0)
     expect(STATLIST_GetUnitStat113c(m, pBarb, 10, 0)).toBe(0)
     STATLIST_SetUnitStat113c(m, pBarb, 10, 970, 0)
-    m.setU32(0x6fde9e1c, 0)
+    expect(m.u32(0x6fde9e1c) >>> 0).toBe(savedSgptWeap)
 
     // `ITEMS_RollItemDurabilityLoss113c` (`0x6FC32EE0`) & `SUNITDMG_DrainItemDurability113c` (`0x6FCFEBA0`):
     // Seeding `pBarb->pSeed = {lo=0, hi=2}` forces `roll(100) == 2`:
@@ -735,6 +769,8 @@ describe('src/d2kern-113c B2/B3 binary parity unit suite', () => {
     )
 
     // 4. `AI_Stall113c` (`arg14 === 0`), `AiFallen113c` (`pRoom === 0` early return), and `AiZombie113c` (`hcIdx = 1`) + `AI_IdleWander113c`:
+    const pMonStatsBase = m.u32((savedSgptWeap + 0xa78) >>> 0) >>> 0
+    expect(pMonStatsBase).toBeGreaterThan(0)
     const pZombie = UNITS_Create113c(m, UNIT_MONSTER, 1, 50, world.pGame) // Zombie1 (`hcIdx = 1`)
     STATLIST_CreateEx113c(m, pZombie, 0, world.pGame)
     STATLIST_SetUnitStat113c(m, pZombie, 12, 1, 0)
@@ -742,12 +778,14 @@ describe('src/d2kern-113c B2/B3 binary parity unit suite', () => {
     const pZData = m.alloc(D2MonsterDataStrc_SIZE)
     const pZAiGen = m.alloc(D2AiGeneralStrc_SIZE)
     const pZAiCtrl = m.alloc(D2AiControlStrc_SIZE)
+    m.setU32(pZData, (pMonStatsBase + 1 * 0x1a8) >>> 0) // real `pMonStatsTxt` for Zombie1 (`hcIdx = 1`)
     m.set(pZAiGen, D2AiGeneralStrc.pfnThink, VA_AI_ZOMBIE_113C)
     m.set(pZData, D2MonsterDataStrc.pAiGeneral, pZAiGen)
     m.set(pZData, D2MonsterDataStrc.pAiControl, pZAiCtrl)
     m.set(pZombie, D2UnitStrc.pUnitData, pZData)
     m.set(pZombie, D2UnitStrc.dwAnimMode, 1)
     UNITS_SetSeed113c(m, pZombie, 0x11223344, 0x55667788)
+    SUNIT_InsertServerUnit113c(m, world.pGame, pZombie)
     attachUnitPathInWorld113c(world, pZombie, pRoom, 5060, 5060)
 
     expect(SUNITDMG_ComputeHitChance113c(m, world.pGame, pBarb, pZombie)).toBe(94)
@@ -780,9 +818,11 @@ describe('src/d2kern-113c B2/B3 binary parity unit suite', () => {
     const pRoomlessFallen = UNITS_Create113c(m, UNIT_MONSTER, 19, 51, world.pGame)
     const pFData = m.alloc(D2MonsterDataStrc_SIZE)
     const pFAiGen = m.alloc(D2AiGeneralStrc_SIZE)
+    m.setU32(pFData, (pMonStatsBase + 19 * 0x1a8) >>> 0) // real `pMonStatsTxt` for Fallen1 (`hcIdx = 19`)
     m.set(pFData, D2MonsterDataStrc.pAiGeneral, pFAiGen)
     m.set(pRoomlessFallen, D2UnitStrc.pUnitData, pFData)
     m.set(pRoomlessFallen, D2UnitStrc.dwAnimMode, 2) // non-NU, would call AI_Stall if not returned at pRoom==0!
+    SUNIT_InsertServerUnit113c(m, world.pGame, pRoomlessFallen)
     AiFallen113c(world, pRoomlessFallen, pBarb, 5, false)
     expect(m.get(pRoomlessFallen, D2UnitStrc.pEventFirst)).toBe(0)
   })
@@ -811,27 +851,47 @@ describe('Pure src/d2kern-113c Fallen encounter slice (F785 -> F825, zero src/se
 
     const m = new SparseMemory113c()
     const world = hydrateFallenSliceFromMemdump113c(m, f785Snap, collRaw)
-    // Hydrate canonical `D2ItemStatCostTxt` onto `sgptDataTables` (`+0xBCC/+0xBD4`) and mirror D2Game IAT `Fog!gdwBitMasks`
-    // so `STATLIST_AddUnitStatMemPort113c` propagates run stamina and `AI_TryOpenNearbyClosedDoor113c` reads bitmasks cleanly.
-    const pSgptSlice = m.u32(0x6fde9e1c)
-    m.setU32(0x6fd18be0, m.u32(0x6fdd90b0))
-    hydrateCanonicalItemStatCostTable113c(m, pSgptSlice)
-    // Hydrate Fallen (`monStatsEx = 19`) `MonStats2.SHv = "nil,sml,buc,tch"` + `CompCode` table (`0x6FDEFF54`/`0x6FDEFF5C`)
-    // so `SUNITDMG_RollPassiveWeaponBlockOrShieldBlock113c` resolves `SH` (`compIdx = 7`) shield block rolls on Fallen 1:12.
-    const pCompCodes = m.alloc(4 * 4)
-    m.setU32(pCompCodes + 0 * 4, 0x206c696e) // 'nil '
-    m.setU32(pCompCodes + 1 * 4, 0x206c6d73) // 'sml '
-    m.setU32(pCompCodes + 2 * 4, 0x20637562) // 'buc '
-    m.setU32(pCompCodes + 3 * 4, 0x20686374) // 'tch '
-    m.setU32(0x6fdeff54, pCompCodes)
-    m.setU32(0x6fdeff5c, 4)
-    m.setU32(0x6fdeefdc, 0)
-    m.setU32(0x6fdeff6c, m.alloc(12))
+    // Strictly verify the real hydrated 1.13c tables and D2Game IAT `Fog!gdwBitMasks` (`0x6FD18BE0`)
+    // hydrated automatically by `hydrateFallenSliceFromMemdump113c` (NO sgpt clobbers or synthetic shims):
+    const pSgptSlice = m.u32(0x6fde9e1c) >>> 0
+    expect(pSgptSlice).toBe(0x6fdefed8)
+    expect(m.u32(0x6fd18be0) >>> 0).toBe(m.u32(0x6fdd90b0) >>> 0)
+    // 1. Real Fog Items linker (`0x6FDEFF6C`) resolves the player's equipped weapon ('hax ') and shield ('buc '):
+    const pOutIdx = m.alloc(4)
+    const pHaxTxt = DATATBLS_GetItemsTxtRecordByCode113c(m, 0x20786168, pOutIdx) // 'hax '
+    expect(pHaxTxt).toBeGreaterThan(0)
+    expect(m.u32(pOutIdx)).toBe(0)
+    const pBucTxt = DATATBLS_GetItemsTxtRecordByCode113c(m, 0x20637562, pOutIdx) // 'buc '
+    expect(pBucTxt).toBeGreaterThan(0)
+    expect(m.u32(pOutIdx)).toBe(328)
+    // 2. Real MonStats2[19] (Fallen) has `compCount[7] === 4` and SH variants `['nil ','sml ','buc ','tch ']` via real CompCode (115 rows),
+    //    and real `0x6FDEEFDC` non-shield skip table holds `[1, 'tch ']`:
+    const pCompCodes = m.u32(0x6fdeff54) >>> 0
+    expect(m.u32(0x6fdeff5c)).toBe(115)
     const pFallenMon2 = (m.u32((pSgptSlice + 0xa90) >>> 0) + 19 * 308) >>> 0
-    m.setU8((pFallenMon2 + 0x15 + 7) >>> 0, 4)
+    expect(m.u8((pFallenMon2 + 0x15 + 7) >>> 0)).toBe(4)
+    const shCodes: string[] = []
     for (let vi = 0; vi < 4; vi++) {
-      m.setU8((pFallenMon2 + 7 * 12 + 0x26 + vi) >>> 0, vi)
+      const compIdx = m.u8((pFallenMon2 + 7 * 12 + 0x26 + vi) >>> 0)
+      const dw = m.u32((pCompCodes + compIdx * 4) >>> 0) >>> 0
+      shCodes.push(String.fromCharCode(dw & 0xff, (dw >>> 8) & 0xff, (dw >>> 16) & 0xff, (dw >>> 24) & 0xff))
     }
+    expect(shCodes).toEqual(['nil ', 'sml ', 'buc ', 'tch '])
+    expect(m.u32(0x6fdeefdc)).toBe(1)
+    expect(m.u32(0x6fdeefe0)).toBe(0x20686374) // 'tch '
+    // 3. Real hydrated ItemStatCost (`sgpt+0xBCC/+0xBD4`, 359 rows) matches canonical key fields:
+    const pIscReal = m.u32((pSgptSlice + 0xbcc) >>> 0) >>> 0
+    expect(m.u32((pSgptSlice + 0xbd4) >>> 0)).toBe(CANONICAL_ITEM_STAT_COST_113C.length)
+    for (const row of CANONICAL_ITEM_STAT_COST_113C) {
+      const rec = (pIscReal + row.statId * 0x144) >>> 0
+      expect(m.u16(rec + 0x00)).toBe(row.statId)
+      expect(m.u8(rec + 0x18)).toBe(row.valShift ?? 0)
+    }
+    // 4. Real Experience.bin (`0x6FDF0B50`, row 0 = `[99×7, 10]`) and Arena.bin (`0x6FDF1400`) are hydrated:
+    const pExpReal = m.u32(0x6fdf0b50) >>> 0
+    expect(pExpReal).toBeGreaterThan(0)
+    expect(Array.from({ length: 8 }, (_, j) => m.u32((pExpReal + j * 4) >>> 0))).toEqual([99, 99, 99, 99, 99, 99, 99, 10])
+    expect(m.u32(0x6fdf1400) >>> 0).toBeGreaterThan(0)
     // Zero-pad truncated `0x200`-byte `D2ClientStrc` dump block (`+0x200..+0x51F`) and `pArenaUnit` (`pPlayerData+0x34`)
     // read by canonical `CLIENTS_GetPlayerUnit113c` (`0x6FC6AD10`, `+0x3D4`) / `CLIENTS_UpdatePlayerRoom113c` (`0x6FC6B400`).
     for (const pPlr of world.playerById.values()) {
@@ -1179,5 +1239,307 @@ describe('Pure src/d2kern-113c Fallen encounter slice (F785 -> F825, zero src/se
     const pMon13 = world.monsterById.get(13)!
     expect(m.get(pMon12, D2UnitStrc.dwAnimMode)).toBe(12)
     expect(m.get(m.get(pMon13, D2UnitStrc.pPath), D2DynamicPathStrc.dwVelocity)).toBe(1600)
+  })
+
+  it('throws explicitly with exact diagnostics when captured monsters have null, misaligned, underflow, out-of-range, or inconsistent pMonStatsTxt pointers (both slice hydrators)', () => {
+    const f785Snap = readNdjsonGz<MemdumpSnapshot113c>(join(ROUTE2_DIR, 'a1c-memdump-f785.ndjson.gz'))[0]!
+    const collRaw = new Uint8Array(gunzipSync(readFileSync(join(ROUTE2_DIR, 'a1c-coll-f785.bin.gz'))))
+
+    const mutateMonsters = (
+      fn: (mons: Array<MemdumpSnapshot113c['mem'][number]>) => void,
+    ): MemdumpSnapshot113c => {
+      const cloned = structuredClone(f785Snap)
+      const mons = cloned.mem.filter((u) => u.type === UNIT_MONSTER)
+      expect(mons.length).toBe(7)
+      fn(mons)
+      return cloned
+    }
+    const setMonStatsPtr = (mon: MemdumpSnapshot113c['mem'][number], transform: (orig: number) => number): void => {
+      const dataBlk = mon.blocks.find((b) => b.n === 'data')!
+      const buf = Buffer.from(dataBlk.h, 'hex')
+      const orig = buf.readUInt32LE(0) >>> 0
+      buf.writeUInt32LE(transform(orig) >>> 0, 0)
+      ;(dataBlk as { h: string }).h = buf.toString('hex')
+    }
+    const expectBothThrow = (snap: MemdumpSnapshot113c, pattern: RegExp, label: string): void => {
+      expect(
+        () => hydrateFallenSliceFromMemdump113c(new SparseMemory113c(), snap, collRaw),
+        `fallen-ai hydrator: ${label}`,
+      ).toThrow(pattern)
+      expect(
+        () => hydrateReplayFallenSlice113c(new SparseMemory113c(), snap, collRaw),
+        `replay-kernel hydrator: ${label}`,
+      ).toThrow(pattern)
+    }
+
+    // (a) Single-monster +1 unaligned pointer
+    expectBothThrow(
+      mutateMonsters((mons) => setMonStatsPtr(mons[0]!, (p) => (p + 1) >>> 0)),
+      /misaligned pMonStatsTxt/,
+      '1-monster +1',
+    )
+    // (b) All-7 monsters +1 unaligned pointer (uniform shift still violates 4-byte alignment)
+    expectBothThrow(
+      mutateMonsters((mons) => {
+        for (const mon of mons) setMonStatsPtr(mon, (p) => (p + 1) >>> 0)
+      }),
+      /misaligned pMonStatsTxt/,
+      'all-7 +1',
+    )
+    // (c) Single-monster aligned pointer <= cls*0x1A8 (underflow below table base)
+    expectBothThrow(
+      mutateMonsters((mons) => setMonStatsPtr(mons[0]!, () => 4)),
+      /invalid\/underflow pMonStatsTxt/,
+      '1-monster rawPtr=4 underflow',
+    )
+    // (d) Null pMonStatsTxt pointer
+    expectBothThrow(
+      mutateMonsters((mons) => setMonStatsPtr(mons[0]!, () => 0)),
+      /null pMonStatsTxt/,
+      '1-monster rawPtr=0 null',
+    )
+    // (e) Out-of-range classId (>= 734) written to D2UnitStrc.dwTxtFileNo (+0x04 in 'unit' block)
+    expectBothThrow(
+      mutateMonsters((mons) => {
+        const unitBlk = mons[0]!.blocks.find((b) => b.n === 'unit')!
+        const buf = Buffer.from(unitBlk.h, 'hex')
+        buf.writeUInt32LE(734, 4)
+        ;(unitBlk as { h: string }).h = buf.toString('hex')
+      }),
+      /classId=734/,
+      '1-monster classId=734',
+    )
+    // (f) Single-monster +4 delta (4-byte aligned, but not a multiple of 0x1A8 relative to table base)
+    expectBothThrow(
+      mutateMonsters((mons) => setMonStatsPtr(mons[0]!, (p) => (p + 4) >>> 0)),
+      /misaligned pMonStatsTxt/,
+      '1st-monster +4',
+    )
+    expectBothThrow(
+      mutateMonsters((mons) => setMonStatsPtr(mons[1]!, (p) => (p + 4) >>> 0)),
+      /misaligned pMonStatsTxt/,
+      '2nd-monster +4',
+    )
+    // (g) Aligned stride (+0x1A8) but inconsistent table base across captured monsters
+    expectBothThrow(
+      mutateMonsters((mons) => setMonStatsPtr(mons[0]!, (p) => (p + 0x1a8) >>> 0)),
+      /inconsistent pMonStatsTxt base/,
+      '1st-monster +0x1A8 inconsistent base',
+    )
+  })
+
+  it('replay-kernel hydrateFallenSliceFromMemdump113c matches full 40-frame F786..F825 ord & dmg oracle parity', () => {
+    const f785Snap = readNdjsonGz<MemdumpSnapshot113c>(join(ROUTE2_DIR, 'a1c-memdump-f785.ndjson.gz'))[0]!
+    const collRaw = new Uint8Array(gunzipSync(readFileSync(join(ROUTE2_DIR, 'a1c-coll-f785.bin.gz'))))
+    const ordByFrame = new Map<number, readonly OrdEventTuple113c[]>()
+    for (const rec of readNdjsonGz<{ readonly frame: number; readonly ord: readonly OrdEventTuple113c[] }>(
+      join(ROUTE2_DIR, 'a1c-ord-f785.ndjson.gz'),
+    )) {
+      ordByFrame.set(rec.frame, rec.ord)
+    }
+    const goldenByFrame = new Map<number, GoldenFrameRecord>()
+    for (const rec of readNdjsonGz<GoldenFrameRecord>(GOLDEN_PATH)) {
+      if (rec.frame !== undefined && rec.frame >= 785 && rec.frame <= 825) {
+        goldenByFrame.set(rec.frame, rec)
+      }
+    }
+
+    const m = new SparseMemory113c()
+    const world = hydrateReplayFallenSlice113c(m, f785Snap, collRaw)
+    // Same truncated D2ClientStrc / pArenaUnit / pSkills zero-pad as the fallen-ai slice test
+    for (const pPlr of world.playerById.values()) {
+      const pPlrData = m.get(pPlr, D2UnitStrc.pUnitData) >>> 0
+      if (pPlrData !== 0) {
+        const pClient = m.u32((pPlrData + 0x9c) >>> 0) >>> 0
+        if (pClient !== 0) {
+          m.fill((pClient + 0x200) >>> 0, 0x320, 0)
+          for (let _nd = m.u32((pClient + 0x1c0) >>> 0) >>> 0; _nd !== 0; _nd = 0) {
+            m.fill((_nd + 0x200) >>> 0, 8, 0)
+          }
+          for (let _tl = m.u32((pClient + 0x1bc) >>> 0) >>> 0; _tl !== 0; _tl = 0) {
+            m.fill((_tl + 0x200) >>> 0, 8, 0)
+          }
+          for (const rPtr of world.roomByPtr.keys()) {
+            const nClients = m.u32((rPtr + 0x78) >>> 0) | 0
+            const pClientArr = m.u32((rPtr + 0x48) >>> 0) >>> 0
+            if (nClients > 0 && pClientArr !== 0) {
+              m.fill(pClientArr, nClients * 4, 0)
+              m.setU32(pClientArr, pClient)
+            }
+          }
+        }
+        const pArenaUnit = m.u32((pPlrData + 0x34) >>> 0) >>> 0
+        if (pArenaUnit !== 0) {
+          m.fill(pArenaUnit, 0x10, 0)
+        }
+      }
+    }
+    for (const pU of world.monsterById.values()) {
+      const pSkills = m.u32((pU + 0xa8) >>> 0) >>> 0
+      if (pSkills !== 0) {
+        m.fill((pSkills + 0x10) >>> 0, 0x10, 0)
+      }
+    }
+
+    for (let f = 786; f <= 825; f++) {
+      const gRec = goldenByFrame.get(f)!
+      stepFallenSliceFrame113c(world, gRec.in ?? [])
+      expect(world.lastFrameOrd, `replay-kernel hydrator ord mismatch at F${f}`).toEqual(ordByFrame.get(f))
+      expect(world.lastFrameDmg, `replay-kernel hydrator dmg mismatch at F${f}`).toEqual(
+        (gRec.dmg ?? []).map(({ att, def, ret }) => ({ att, def, ret })),
+      )
+    }
+  })
+
+  it('MONSTER_SetDeathPathAndAnim113c preserves UNITFLAG_ISUPDATE / pRoom->pUpdateList invariant (no self-cycle on UNITROOM_RefreshUnit113c)', () => {
+    for (const withPath of [true, false]) {
+      const m = new SparseMemory113c()
+      ensureD2CommonPathGlobals113c(m)
+      hydrateD2GameAiDispatchTables113c(m)
+      // Stage AnimData hash table pointer so `hasHydratedAnimDataTableK2(m)` is true
+      const pAnimTable = m.alloc(0x400)
+      m.setU32(0x6fde461c, pAnimTable)
+
+      const pGame = GAME_Create113c(m)
+      const pRoom = m.alloc(D2ActiveRoomStrc_SIZE)
+      const pActUpdateFlag = m.alloc(4)
+      m.set(pRoom, D2ActiveRoomStrc.pActUpdateFlag, pActUpdateFlag)
+      m.setU32((pRoom + 0x1c) >>> 0, 0) // pUpdateList initially empty
+
+      const pMonster = UNITS_Create113c(m, UNIT_MONSTER, 19, 12, pGame)
+      const pMonData = m.alloc(D2MonsterDataStrc_SIZE)
+      const pSgpt = m.u32(0x6fde9e1c) >>> 0
+      const pMonStatsBase = m.u32((pSgpt + 0xa78) >>> 0) >>> 0
+      m.setU32(pMonData, (pMonStatsBase + 19 * 0x1a8) >>> 0)
+      m.set(pMonster, D2UnitStrc.pUnitData, pMonData)
+      // Create a StatListEx with a state so STATES_UpdateGfxStateFlagsByMask113c invokes UNITROOM_RefreshUnit113c
+      const pStatEx = STATLIST_CreateEx113c(m, pMonster, 0x40)
+      m.set(pMonster, D2UnitStrc.pStatListEx, pStatEx)
+      // Set an initial gfx state bit in pStatEx+0x28 so STATES_UpdateGfxStateFlagsByMask113c changes flags & refreshes unit
+      STATES_ToggleState113c(m, pMonster, 1, 1)
+
+      if (withPath) {
+        const pPath = m.alloc(D2DynamicPathStrc_SIZE)
+        m.set(pPath, D2DynamicPathStrc.pRoom, pRoom)
+        m.set(pPath, D2DynamicPathStrc.pUnit, pMonster)
+        m.set(pPath, D2DynamicPathStrc.wPosX, 100)
+        m.set(pPath, D2DynamicPathStrc.wPosY, 100)
+        m.set(pMonster, D2UnitStrc.pPath, pPath)
+      }
+
+      // Clear UNITFLAG_ISUPDATE (0x2000) and unlink before death transition (matching F801 preconditions)
+      m.setU32((pMonster + 0xc4) >>> 0, (m.u32((pMonster + 0xc4) >>> 0) & ~0x2000) >>> 0)
+      m.setU32((pMonster + 0xe0) >>> 0, 0)
+      m.setU32((pRoom + 0x1c) >>> 0, 0)
+
+      const world: MonsterSliceWorldLike113c = {
+        m,
+        pGame,
+        monsterById: new Map([[12, pMonster]]),
+        playerById: new Map(),
+        pathUnitByPtr: new Map(),
+        roomByPtr: new Map(),
+        minionIdsByLeaderId: new Map(),
+      }
+
+      MONSTER_SetDeathPathAndAnim113c(world, pMonster, 0, 0, 0, true)
+
+      // Invariant: UNITFLAG_ISUPDATE (0x2000) is still clear AND pMonster is NOT left dangling in pRoom->pUpdateList
+      expect((m.u32((pMonster + 0xc4) >>> 0) & 0x2000) >>> 0).toBe(0)
+      expect(m.u32((pRoom + 0x1c) >>> 0) >>> 0).toBe(0)
+      expect(m.u32((pMonster + 0xe0) >>> 0) >>> 0).toBe(0)
+
+      // Subsequent UNITROOM_RefreshUnit113c (as called by ARENA_ProcessKillScoreUpdate113c at 0x6FCD2C0F)
+      // must insert cleanly with pRoomUpdateNext === 0 (NO self-cycle pMonster -> pMonster!)
+      if (withPath) {
+        UNITROOM_RefreshUnit113c(m, pMonster)
+        expect((m.u32((pMonster + 0xc4) >>> 0) & 0x2000) >>> 0).toBe(0x2000)
+        expect(m.u32((pRoom + 0x1c) >>> 0) >>> 0).toBe(pMonster)
+        expect(m.u32((pMonster + 0xe0) >>> 0) >>> 0).toBe(0)
+      }
+    }
+  })
+
+  it('packed Experience.bin, Arena.bin, CompCode.bin, TreasureClassEx, and D2Common 0x6FDEEFDC match real 1.13c d2game-datatbls-113c.img.gz byte-for-byte', () => {
+    const imgPath = join(REPO, 'tests/fixtures/oracle/k1/d2game-datatbls-113c.img.gz')
+    const raw = new Uint8Array(gunzipSync(readFileSync(imgPath)))
+    const hdr = parseVectorHeader(raw)
+    expect(hdr.kind).toBe('PAGEIMG')
+    expect(hdr.recordSize).toBe(4100)
+
+    const oracle = new SparseMemory113c()
+    const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength)
+    let off = 32
+    for (let i = 0; i < hdr.recordCount; i++) {
+      const va = view.getUint32(off, true) >>> 0
+      oracle.loadBlock(va, raw.subarray(off + 4, off + 4 + 4096))
+      off += 4100
+    }
+
+    const hydrated = new SparseMemory113c()
+    ensureD2CommonPathGlobals113c(hydrated)
+
+    // 1. Experience.bin (`0x6FDF0B50`, 101 rows x 32 bytes = 3232 bytes)
+    const pExpOracle = oracle.u32(0x6fdf0b50) >>> 0
+    const pExpHyd = hydrated.u32(0x6fdf0b50) >>> 0
+    expect(hydrated.readBytes(pExpHyd, 101 * 32)).toEqual(oracle.readBytes(pExpOracle, 101 * 32))
+    for (let cls = 0; cls < 7; cls++) {
+      expect(DATATBLS_GetMaxLevel113c(hydrated, cls)).toBe(99)
+    }
+    expect(DATATBLS_GetStartExpForLevel113c(hydrated, 0, 1)).toBe(500)
+    expect(DATATBLS_GetExpRatio113c(hydrated, 0)).toBe(10)
+
+    // 2. Arena.bin (`0x6FDF1400`, 28 bytes = 7 signed i32 scores)
+    const pArenaOracle = oracle.u32(0x6fdf1400) >>> 0
+    const pArenaHyd = hydrated.u32(0x6fdf1400) >>> 0
+    expect(hydrated.readBytes(pArenaHyd, 28)).toEqual(oracle.readBytes(pArenaOracle, 28))
+    const arenaScores = Array.from({ length: 7 }, (_, i) => hydrated.u32((pArenaHyd + i * 4) >>> 0) | 0)
+    expect(arenaScores).toEqual([-6, 2, 10, 1, -2, -10, -1])
+
+    // 3. CompCode.bin (`0x6FDEFF54` / count `0x6FDEFF5C`, 115 x 4 = 460 bytes)
+    expect(hydrated.u32(0x6fdeff5c)).toBe(oracle.u32(0x6fdeff5c))
+    expect(hydrated.u32(0x6fdeff5c)).toBe(115)
+    expect(hydrated.readBytes(hydrated.u32(0x6fdeff54) >>> 0, 115 * 4)).toEqual(
+      oracle.readBytes(oracle.u32(0x6fdeff54) >>> 0, 115 * 4),
+    )
+
+    // 4. D2Common.dll `.data` `0x6FDEEFDC` non-shield skip table (`[1, 'tch ']`)
+    expect(hydrated.u32(0x6fdeefdc)).toBe(1)
+    expect(hydrated.u32(0x6fdeefe0)).toBe(0x20686374)
+
+    // 5. Compiled TreasureClassEx (`0x6FDF0894` / count `0x6FDF0898`, 1013 rows x 44B + 4167 item nodes x 28B)
+    const nTcOracle = oracle.u32(0x6fdf0898) >>> 0
+    const nTcHyd = hydrated.u32(0x6fdf0898) >>> 0
+    expect(nTcHyd).toBe(nTcOracle)
+    expect(nTcHyd).toBe(1013)
+    const pTcOracle = oracle.u32(0x6fdf0894) >>> 0
+    const pTcHyd = hydrated.u32(0x6fdf0894) >>> 0
+    let totalItems = 0
+    for (let r = 0; r < nTcHyd; r++) {
+      const recOracle = (pTcOracle + r * 44) >>> 0
+      const recHyd = (pTcHyd + r * 44) >>> 0
+      // Non-pointer header fields (`+0x00..+0x27`) match byte-for-byte
+      expect(hydrated.readBytes(recHyd, 0x28), `TCEx row ${r} header`).toEqual(oracle.readBytes(recOracle, 0x28))
+      const nItems = hydrated.u32((recHyd + 0x04) >>> 0) | 0
+      const pItemsOracle = oracle.u32((recOracle + 0x28) >>> 0) >>> 0
+      const pItemsHyd = hydrated.u32((recHyd + 0x28) >>> 0) >>> 0
+      if (nItems > 0) {
+        expect(pItemsHyd, `TCEx row ${r} pItems`).toBeGreaterThan(0)
+        expect(hydrated.readBytes(pItemsHyd, nItems * 28), `TCEx row ${r} items`).toEqual(
+          oracle.readBytes(pItemsOracle, nItems * 28),
+        )
+        totalItems += nItems
+      } else {
+        expect(pItemsHyd, `TCEx row ${r} empty pItems`).toBe(0)
+      }
+    }
+    expect(totalItems).toBe(4167)
+    // Spot-check row 430 (`Act 1 H2H A`, Fallen #12's drop table): +0x04=nItemNums, +0x08=nClassic, +0x0C=nProb, +0x10=nPicks, +0x14=nNoDrop
+    const rec430 = (pTcHyd + 430 * 44) >>> 0
+    expect(hydrated.u32((rec430 + 0x04) >>> 0) | 0).toBe(4) // nItemNums
+    expect(hydrated.u32((rec430 + 0x08) >>> 0) | 0).toBe(60) // nClassic
+    expect(hydrated.u32((rec430 + 0x0c) >>> 0) | 0).toBe(60) // nProb
+    expect(hydrated.u32((rec430 + 0x10) >>> 0) | 0).toBe(1) // nPicks
+    expect(hydrated.u32((rec430 + 0x14) >>> 0) | 0).toBe(100) // nNoDrop
   })
 })

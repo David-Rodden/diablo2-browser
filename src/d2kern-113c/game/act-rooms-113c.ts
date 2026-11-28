@@ -1119,7 +1119,7 @@ export function ROOM_ActivateRoomForClient113c(
               m2,
               u2,
               cl2,
-              m2.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0,
+              D2COMMON_SGPT_DATATABLES_VA_113C,
             )
           } else if (uType === 2) {
             const pStaticPath = m2.u32((u2 + 0x2c) >>> 0) >>> 0

@@ -99,6 +99,8 @@ import {
   QUESTS_GetPlayerNpcIntroFlag_6FC89590_113c,
   QUESTS_SetPlayerNpcIntroFlag_6FC895F0_113c,
 } from './k2-w2b2-113c.ts'
+import { ACT5Q6_PromoteQuest24ToState1AndSync_6FC79930_113c } from './k2-w6b4-113c.ts'
+import { QUESTS_DefaultSequenceFilter_6FC7AFB0_113c } from './k2-w8b1-113c.ts'
 import {
   AI_InitMonsterAiThinkFn113c,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
@@ -225,9 +227,19 @@ function dispatchQuestSeqFilterF0_113c(
   if (hooks !== undefined && hooks.invokeQuestSeqFilter !== undefined) {
     return hooks.invokeQuestSeqFilter(m, pRefQuest, fnVa) & 0xff
   }
-  if (fnVa === 0x6fc7afb0 && questDefaultSeqFilterHook113c !== undefined) {
+  if (fnVa === 0) {
+    return 0
+  }
+  if (fnVa === 0x6fc7afb0) {
+    if (questDefaultSeqFilterHook113c !== undefined) {
+      return (
+        questDefaultSeqFilterHook113c(m, pRefQuest, (m2, pChained) =>
+          dispatchQuestSeqFilterF0_113c(m2, pChained, hooks),
+        ) & 0xff
+      )
+    }
     return (
-      questDefaultSeqFilterHook113c(m, pRefQuest, (m2, pChained) =>
+      QUESTS_DefaultSequenceFilter_6FC7AFB0_113c(m, pRefQuest, (m2, pChained) =>
         dispatchQuestSeqFilterF0_113c(m2, pChained, hooks),
       ) & 0xff
     )
@@ -244,7 +256,12 @@ function dispatchQuestSeqFilterF0_113c(
   if (fnVa === 0x6fc76d10) {
     return ACT5Q1_SeqFilter_6FC76D10_113c(m, pRefQuest, hooks) & 0xff
   }
-  return fnVa !== 0 ? 1 : 0
+  if (fnVa === 0x6fc79930) {
+    return ACT5Q6_PromoteQuest24ToState1AndSync_6FC79930_113c(m, pRefQuest) & 0xff
+  }
+  throw new Error(
+    `k2-w3b5 dispatchQuestSeqFilterF0_113c: unknown quest +0xF0 callback VA 0x${fnVa.toString(16)}`,
+  )
 }
 
 /**

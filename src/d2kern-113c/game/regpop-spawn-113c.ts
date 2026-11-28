@@ -35,6 +35,7 @@ import {
   DUNGEON_GetRoomCoordinates113c,
   DUNGEON_IncreaseRoomPlayerCount113c,
 } from '../common/dungeon.ts'
+import { hasLoadedU32_113c } from '../common/fog-linker-113c.ts'
 import {
   D2COMMON_SGPT_DATATABLES_VA_113C,
   D2CommonAssertError,
@@ -412,6 +413,38 @@ const MONSTER_AI_TABLE_D2GAME_113C: readonly number[] = [
 ]
 
 /**
+ * Hydrates `D2Game.dll` `.data` AI dispatch tables (`SPECIAL_AI_TABLE_D2GAME_113C` at `0x6FD2E668`,
+ * 72 dwords, file offset `0x10E668`; `MONSTER_AI_TABLE_D2GAME_113C` at `0x6FD2E788`, 592 dwords,
+ * file offset `0x10E788`) with ZERO `.bss` or seed resets.
+ */
+export function hydrateD2GameAiDispatchTables113c(m: Memory113c): void {
+  for (let i = 0; i < SPECIAL_AI_TABLE_D2GAME_113C.length; i++) {
+    m.setU32(
+      (D2GAME_SPECIAL_AI_TABLE_VA_113C + i * 4) >>> 0,
+      SPECIAL_AI_TABLE_D2GAME_113C[i]! >>> 0,
+    )
+  }
+  for (let i = 0; i < MONSTER_AI_TABLE_D2GAME_113C.length; i++) {
+    m.setU32(
+      (D2GAME_MONSTER_AI_TABLE_VA_113C + i * 4) >>> 0,
+      MONSTER_AI_TABLE_D2GAME_113C[i]! >>> 0,
+    )
+  }
+  // Bind D2Game IAT `Fog!gdwBitMasks` (`0x6FD18BE0`) if unloaded so `AI_TryOpenNearbyClosedDoor113c`
+  // reads the 32-dword bitmask table cleanly without touching any `.bss` globals or seeds.
+  if (!hasLoadedU32_113c(m, D2GAME_IAT_GDW_BITMASKS_VA_113C) || m.u32(D2GAME_IAT_GDW_BITMASKS_VA_113C) === 0) {
+    let pBitMasks = hasLoadedU32_113c(m, 0x6fdd90b0) ? (m.u32(0x6fdd90b0) >>> 0) : 0
+    if (pBitMasks === 0) {
+      for (let i = 0; i < 32; i++) {
+        m.setU32((D2GAME_GDW_BITMASKS_DATA_VA_113C + i * 4) >>> 0, (1 << i) >>> 0)
+      }
+      pBitMasks = D2GAME_GDW_BITMASKS_DATA_VA_113C
+    }
+    m.setU32(D2GAME_IAT_GDW_BITMASKS_VA_113C, pBitMasks)
+  }
+}
+
+/**
  * Hydrates `D2Game.dll` IAT slots and `.rdata`/`.data` tables into `m` for standalone
  * tests and kernel boot.
  */
@@ -470,18 +503,7 @@ export function initD2GameGlobalsInMem113c(m: Memory113c, pDataTables: number): 
       FETISH_RING_OFFSETS_113C[i]! >>> 0,
     )
   }
-  for (let i = 0; i < SPECIAL_AI_TABLE_D2GAME_113C.length; i++) {
-    m.setU32(
-      (D2GAME_SPECIAL_AI_TABLE_VA_113C + i * 4) >>> 0,
-      SPECIAL_AI_TABLE_D2GAME_113C[i]! >>> 0,
-    )
-  }
-  for (let i = 0; i < MONSTER_AI_TABLE_D2GAME_113C.length; i++) {
-    m.setU32(
-      (D2GAME_MONSTER_AI_TABLE_VA_113C + i * 4) >>> 0,
-      MONSTER_AI_TABLE_D2GAME_113C[i]! >>> 0,
-    )
-  }
+  hydrateD2GameAiDispatchTables113c(m)
   m.setU32(D2GAME_CHEST_GARGOYLE_PTRS_VA_113C, 0x6fd22910)
   const initBssDword = (addr: number): void => {
     if (alreadyBoundSameTables) {
@@ -3261,14 +3283,13 @@ export function MONSTER_GetDifficultyAndPlayerBonus113c(
   }
   const nDiff = m.u8((pGame + 0x6d) >>> 0)
 
-  let nSkillBonus = nDiff === 1 ? 3 : nDiff === 2 ? 5 : 0
-  let hasMonLvlTable = false
-  try {
-    hasMonLvlTable = m.u32(0x6fdf0b64) !== 0 && m.u32(0x6fdf0b60) !== 0
-  } catch {
-    hasMonLvlTable = false
-  }
-  if (hasMonLvlTable) {
+  let nSkillBonus = nDiff === 1 ? 3 : nDiff === 2 ? 7 : 0
+  const hasDiffLevelsTable =
+    hasLoadedU32_113c(m, 0x6fdf0b54) &&
+    hasLoadedU32_113c(m, 0x6fdf0b58) &&
+    m.u32(0x6fdf0b54) !== 0 &&
+    m.u32(0x6fdf0b58) !== 0
+  if (hasDiffLevelsTable) {
     const pDiffRec = DATATBLS_GetMonLvlTxtRecord113c(m, nDiff) >>> 0
     if (pDiffRec !== 0) {
       nSkillBonus = m.u32((pDiffRec + 0x10) >>> 0) | 0
@@ -4157,6 +4178,24 @@ export function SUNIT_AllocUnitData113c(
 ): number {
   hitD2GameVa113c(0x6FD01D90)
   if (pGame === 0) return 0
+  // D2Game.dll:0x6FD01DAB..0x6FD01DE5: for UNIT_MONSTER, verify MonStats+0x0F bit 1 (`enabled`)
+  if (nUnitType === 1) {
+    const cid = nClassId | 0
+    if (cid < 0) return 0
+    const pSgptSlot = hasLoadedU32_113c(m, D2GAME_IAT_SGPT_DATATABLES_VA_113C)
+      ? (m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C) >>> 0)
+      : D2COMMON_SGPT_DATATABLES_VA_113C
+    const pTables = hasLoadedU32_113c(m, pSgptSlot) ? (m.u32(pSgptSlot) >>> 0) : 0
+    if (pTables === 0 || cid >= (m.u32((pTables + 0xa80) >>> 0) | 0)) return 0
+    const pMonStatsBase = m.u32((pTables + 0xa78) >>> 0) >>> 0
+    const pMonStats = (pMonStatsBase + Math.imul(cid, 0x1a8)) >>> 0
+    if (pMonStats === 0) return 0
+    const pMasks = hasLoadedU32_113c(m, D2GAME_IAT_GDW_BITMASKS_VA_113C)
+      ? (m.u32(D2GAME_IAT_GDW_BITMASKS_VA_113C) >>> 0)
+      : 0
+    const enabledMask = pMasks !== 0 ? m.u8((pMasks + 0x04) >>> 0) : 0x02
+    if ((m.u8((pMonStats + 0x0f) >>> 0) & enabledMask) === 0) return 0
+  }
   if (nUnitType === 2 && nClassId === 0x2d) {
     nClassId = 0x1a
   }
@@ -4581,43 +4620,6 @@ export function MONSTER_PostSpawnQuestAndSpecialInit113c(
  *
  * @va D2Game:0x6FD0EF10 (1323B)
  */
-function hasLoadedU32Regpop113c(m: Memory113c, addr: number): boolean {
-  const a = addr >>> 0
-  let cur: unknown = m
-  while (cur !== null && typeof cur === 'object' && 'inner' in cur) {
-    cur = (cur as { inner: unknown }).inner
-  }
-  const curObj = cur as {
-    overlayKnown?: Map<number, Uint8Array>
-    baseKnown?: Map<number, Uint8Array>
-    known?: Map<number, Uint8Array>
-    size?: number
-  } | null
-  if (curObj?.overlayKnown !== undefined && curObj.baseKnown !== undefined) {
-    for (let i = 0; i < 4; i++) {
-      const b = (a + i) >>> 0
-      const pg = b >>> 12
-      const off = b & 0xfff
-      const ok = curObj.overlayKnown.get(pg)
-      if (ok !== undefined && ok[off] !== 0) continue
-      const bk = curObj.baseKnown.get(pg)
-      if (bk !== undefined && bk[off] !== 0) continue
-      return false
-    }
-    return true
-  }
-  const known = curObj?.known
-  if (known !== undefined) {
-    for (let i = 0; i < 4; i++) {
-      const b = (a + i) >>> 0
-      const page = known.get(b >>> 12)
-      if (page === undefined || page[b & 0xfff] === 0) return false
-    }
-    return true
-  }
-  return typeof curObj?.size === 'number' ? a !== 0 && a + 4 <= curObj.size : true
-}
-
 export function MONSTER_Create113c(
   m: Memory113c,
   pSpawnArgs: number,
@@ -4626,9 +4628,9 @@ export function MONSTER_Create113c(
   hitD2GameVa113c(0x6FD0EF10)
   const nClassId = m.u32((pSpawnArgs + 0x0c) >>> 0) | 0
   if (nClassId < 0) return 0
-  if (!hasLoadedU32Regpop113c(m, D2GAME_IAT_SGPT_DATATABLES_VA_113C)) return 0
+  if (!hasLoadedU32_113c(m, D2GAME_IAT_SGPT_DATATABLES_VA_113C)) return 0
   const ppTables = m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C) >>> 0
-  if (ppTables === 0 || !hasLoadedU32Regpop113c(m, ppTables)) return 0
+  if (ppTables === 0 || !hasLoadedU32_113c(m, ppTables)) return 0
   const pTables = m.u32(ppTables) >>> 0
   if (pTables === 0) return 0
   if (nClassId >= (m.u32((pTables + 0xa80) >>> 0) | 0)) return 0

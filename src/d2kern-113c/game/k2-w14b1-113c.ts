@@ -249,6 +249,7 @@ import { PLAYER_CanManipulateItemDuringInteractOrTrade_6FC588C0_113c } from './k
 import {
   ACT2Q1_SeqFilter_6FCE24A0_113c,
   ACT2Q3_SeqFilter_6FCE21E0_113c,
+  ACT2Q4_ChainSeqFilter_6FCE1FF0_113c,
 } from './k2-w5b4-113c'
 import {
   C2S_ValidateCursorItem_6FCECF70_113c,
@@ -367,72 +368,79 @@ export function dispatchQuestSeqFilterF0_113c(
     return 1
   }
   const fnVa = m.u32((pQuest + 0xf0) >>> 0) >>> 0
+  const chainF0 = (mem: unknown, pNext: number): number =>
+    dispatchQuestSeqFilterF0_113c(mem as SparseMemory113c, pNext)
   switch (fnVa) {
+    case 0:
+      return 0
     case 0x6fc767a0:
-      return ACT5Q6_SeqFilter_6FC767A0_113c(m, pQuest) & 0xff
+      return ACT5Q6_SeqFilter_6FC767A0_113c(m, pQuest, { invokeQuestSeqFilter: chainF0 }) & 0xff
     case 0x6fc76b10:
-      return ACT5Q4_SeqFilter_6FC76B10_113c(m, pQuest) & 0xff
+      return ACT5Q4_SeqFilter_6FC76B10_113c(m, pQuest, { invokeQuestSeqFilter: chainF0 }) & 0xff
     case 0x6fc76bd0:
-      return ACT5Q5_SeqFilter_6FC76BD0_113c(m, pQuest) & 0xff
+      return ACT5Q5_SeqFilter_6FC76BD0_113c(m, pQuest, { invokeQuestSeqFilter: chainF0 }) & 0xff
     case 0x6fc76d10:
-      return ACT5Q1_SeqFilter_6FC76D10_113c(m, pQuest) & 0xff
+      return ACT5Q1_SeqFilter_6FC76D10_113c(m, pQuest, { invokeQuestSeqFilter: chainF0 }) & 0xff
     case 0x6fc79930:
-      ACT5Q6_PromoteQuest24ToState1AndSync_6FC79930_113c(m, pQuest)
-      return 1
+      return ACT5Q6_PromoteQuest24ToState1AndSync_6FC79930_113c(m, pQuest) & 0xff
     case 0x6fc7afb0:
-      return QUESTS_DefaultSequenceFilter_6FC7AFB0_113c(m, pQuest) & 0xff
+      return QUESTS_DefaultSequenceFilter_6FC7AFB0_113c(m, pQuest, chainF0) & 0xff
     case 0x6fc801b0:
       return (
         QUESTS_CheckFirstTimeActiveOrChainRefresh_6FC801B0_113c(m, pQuest, {
-          onChainQuestRefresh: (mem, pNext) =>
-            dispatchQuestSeqFilterF0_113c(mem as SparseMemory113c, pNext),
+          onChainQuestRefresh: chainF0,
         }) & 0xff
       )
     case 0x6fc806e0:
       return (
         QUESTS_CheckActiveOrChainRefresh_6FC806E0_113c(m, pQuest, {
-          onChainQuestRefresh: (mem, pNext) =>
-            dispatchQuestSeqFilterF0_113c(mem as SparseMemory113c, pNext),
+          onChainQuestRefresh: chainF0,
         }) & 0xff
       )
     case 0x6fc83d20:
       return ACT1Q3_ActivateQuestState1_6FC83D20_113c(m, pQuest) & 0xff
     case 0x6fc846d0:
-      return ACT1Q4_ActivateOrChainQuest_6FC846D0_113c(m, pQuest) & 0xff
+      return ACT1Q4_ActivateOrChainQuest_6FC846D0_113c(m, pQuest, chainF0) & 0xff
     case 0x6fc84aa0:
-      return ACT1Q3_ActivateOrChainQuest_6FC84AA0_113c(m, pQuest) & 0xff
+      return ACT1Q3_ActivateOrChainQuest_6FC84AA0_113c(m, pQuest, chainF0) & 0xff
     case 0x6fc84e10:
-      return ACT1Q2_ActivateOrChainQuest_6FC84E10_113c(m, pQuest) & 0xff
+      return ACT1Q2_ActivateOrChainQuest_6FC84E10_113c(m, pQuest, chainF0) & 0xff
     case 0x6fc85410:
       return ACT1Q1_SequenceFilter_6FC85410_113c(m, pQuest) & 0xff
     case 0x6fcd8a70:
-      return ACT4Q1_EnsureStartedOrInvokeLinkedQuestCallback_6FCD8A70_113c(m, pQuest) & 0xff
+      return (
+        ACT4Q1_EnsureStartedOrInvokeLinkedQuestCallback_6FCD8A70_113c(m, pQuest, {
+          onQuestCallbackF0: (mem, _pfn, pNext) => chainF0(mem, pNext),
+        }) & 0xff
+      )
     case 0x6fcda270:
-      return ACT4Q1_SeqCallback_6FCDA270_113c(m, pQuest) & 0xff
+      return ACT4Q1_SeqCallback_6FCDA270_113c(m, pQuest, chainF0) & 0xff
     case 0x6fcda4f0:
       return ACT4Q3_SeqCallback_6FCDA4F0_113c(m, pQuest) & 0xff
+    case 0x6fce1ff0:
+      return ACT2Q4_ChainSeqFilter_6FCE1FF0_113c(m, pQuest, { invokeQuestSeqFilter: chainF0 }) & 0xff
     case 0x6fce21e0:
-      return ACT2Q3_SeqFilter_6FCE21E0_113c(m, pQuest) & 0xff
+      return ACT2Q3_SeqFilter_6FCE21E0_113c(m, pQuest, { invokeQuestSeqFilter: chainF0 }) & 0xff
     case 0x6fce24a0:
-      return ACT2Q1_SeqFilter_6FCE24A0_113c(m, pQuest) & 0xff
+      return ACT2Q1_SeqFilter_6FCE24A0_113c(m, pQuest, { invokeQuestSeqFilter: chainF0 }) & 0xff
     case 0x6fce6390:
-      return ACT2Q3_SeqCallback_6FCE6390_113c(m, pQuest) & 0xff
+      return ACT2Q3_SeqCallback_6FCE6390_113c(m, pQuest, chainF0) & 0xff
     case 0x6fce69d0:
-      return ACT2Q5_SeqCallback_6FCE69D0_113c(m, pQuest) & 0xff
+      return ACT2Q5_SeqCallback_6FCE69D0_113c(m, pQuest, chainF0) & 0xff
     case 0x6fd02a40:
-      return QUESTS_ChainStatusFilterNotState7_6FD02A40_113c(m, pQuest) & 0xff
+      return QUESTS_ChainStatusFilterNotState7_6FD02A40_113c(m, pQuest, chainF0) & 0xff
     case 0x6fd02b70:
-      return QUESTS_ChainStatusFilterOrQuest17_6FD02B70_113c(m, pQuest) & 0xff
+      return QUESTS_ChainStatusFilterOrQuest17_6FD02B70_113c(m, pQuest, chainF0) & 0xff
     case 0x6fd02d40:
-      return QUESTS_ChainStatusFilterPromoteState1A_6FD02D40_113c(m, pQuest) & 0xff
+      return QUESTS_ChainStatusFilterPromoteState1A_6FD02D40_113c(m, pQuest, chainF0) & 0xff
     case 0x6fd02e80:
-      return QUESTS_ChainStatusFilterPromoteState1B_6FD02E80_113c(m, pQuest) & 0xff
+      return QUESTS_ChainStatusFilterPromoteState1B_6FD02E80_113c(m, pQuest, chainF0) & 0xff
     case 0x6fd02f00:
-      return QUESTS_ChainStatusFilterNotState5_6FD02F00_113c(m, pQuest) & 0xff
+      return QUESTS_ChainStatusFilterNotState5_6FD02F00_113c(m, pQuest, chainF0) & 0xff
     case 0x6fd07050:
       return ACT3Q7_OnOrmusNpcActivateFilter_6FD07050_113c(m, pQuest) & 0xff
     default:
-      return 0
+      throw new Error(`dispatchQuestSeqFilterF0_113c: unported +0xF0 quest filter 0x${fnVa.toString(16)}`)
   }
 }
 

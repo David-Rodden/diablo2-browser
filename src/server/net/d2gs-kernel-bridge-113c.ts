@@ -42,8 +42,6 @@ import {
   CHARACTER_CLASS_NAMES,
   type CharacterClassCode,
 } from '../../common/units/classes.ts'
-import { MONLVL_113C_ROWS, MONSTATS_113C_ROWS } from '../../common/units/monsters-data.ts'
-import { hasMonStats2Flag, MONSTATS2_FLAGINDEX } from '../../common/units/monstats2-flags.ts'
 import { getTownNpcDescriptorByHcIdx } from '../../common/units/npc-table.ts'
 import {
   collisionGetFreeCoordinates,
@@ -57,7 +55,14 @@ import {
   DUNGEON_GetLevelIdFromRoom113c,
   DUNGEON_RemoveClientFromRoom113c,
 } from '../../d2kern-113c/common/dungeon.ts'
-import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../d2kern-113c/common/inline-helpers.ts'
+import { hasLoadedU32_113c } from '../../d2kern-113c/common/fog-linker-113c.ts'
+import {
+  D2COMMON_SGPT_DATATABLES_VA_113C,
+  DATATBLS_CheckMonStats2FlagInline113c,
+  DATATBLS_CheckMonStatsFlagInline113c,
+  DATATBLS_GetMonStats2TxtRecordFromMonStatsIdInline113c,
+  DATATBLS_GetMonStatsTxtRecordInline113c,
+} from '../../d2kern-113c/common/inline-helpers.ts'
 import {
   PLAYER_StoreLeftSkill113c,
   PLAYER_StoreRightSkill113c,
@@ -65,8 +70,6 @@ import {
   QUESTRECORD_CopyRecordToBuffer113c,
 } from '../../d2kern-113c/common/quest-record.ts'
 import {
-  DATATABLES_LEVELS_TXT_COUNT_OFF_113C,
-  DATATABLES_LEVELS_TXT_PTR_OFF_113C,
   GDW_WAYPOINT_TABLE_COUNT_VA_113C,
   GW_WAYPOINT_TABLE_BASE_VA_113C,
   WAYPOINT_ActivateWaypoint113c,
@@ -144,10 +147,22 @@ import {
   NET_SendPacket95_LifeManaStamina_6FCAB7F0_113c,
   NET_SendPacket96_WalkVerify_6FCAB750_113c,
 } from '../../d2kern-113c/game/k2-w4b4-113c.ts'
+import { PETS_FindPetTypeByGuid_6FCB6600_113c } from '../../d2kern-113c/game/k2-w4b5-113c.ts'
 import { CLIENT_SendLoadActAndEnvStatePackets_6FCBD610_113c } from '../../d2kern-113c/game/k2-w4b6-113c.ts'
 import { CLIENTS_SendHandshakeAndSetInitState1_6FC4AC60_113c } from '../../d2kern-113c/game/k2-w5b1-113c.ts'
 import { NET_SendPacket59_AssignPlayerAndPartyRoster_6FCAD710_113c } from '../../d2kern-113c/game/k2-w5b2-113c.ts'
 import { PACKET_Srv3C_SetSkillHotkey_6FCEBC70_113c } from '../../d2kern-113c/game/k2-w5b5-113c.ts'
+import {
+  MONSTER_Create113c,
+  ROOM_FindRoomContainingSubtile113c,
+  initD2GameGlobalsInMem113c,
+} from '../../d2kern-113c/game/regpop-spawn-113c.ts'
+import { QUESTS_AllocAndInitGameQuests_6FC548A0_113c } from '../../d2kern-113c/game/k2-w3b3-113c.ts'
+import {
+  QUESTS_OnClientJoinGame_6FC55090_113c,
+  hydrateD2GameQuestDescriptorData113c,
+} from '../../d2kern-113c/game/quests-join-113c.ts'
+import { PLAYER_AllocPlayerDataQuestBitBuffers_6FC576F0_113c } from '../../d2kern-113c/game/k2-w4b2-113c.ts'
 import {
   DUNGEON_CheckRoomIsTown113c,
   applyPlayerPacket113c,
@@ -165,7 +180,7 @@ import {
   ensureD2CommonPathGlobals113c,
   ensureObjectsTxtTable113c,
   getCharStatsPure113c,
-  getMonStatsTxtPtrPure113c,
+  resolveTreasureClassNameByIdPure113c,
 } from '../../d2kern-113c/game/tables-bootstrap-113c.ts'
 import { EVENT_InitTimerQueue113c } from '../../d2kern-113c/game/timer-wheel.ts'
 import {
@@ -179,18 +194,20 @@ import {
   D2GameStrc_SIZE,
   D2InventoryStrc,
   D2InventoryStrc_SIZE,
-  D2LevelsTxt,
-  D2LevelsTxt_SIZE,
   D2MonsterDataStrc,
-  D2MonsterDataStrc_SIZE,
   D2PlayerDataStrc_SIZE,
   D2RoomCollisionGridStrc,
+  D2RoomCoordListStrc_SIZE,
+  D2RoomExStrc,
   D2RoomExStrc_SIZE,
+  D2RoomLogicalInfoStrc,
+  D2RoomLogicalInfoStrc_SIZE,
   D2SkillListStrc,
   D2SkillsTxt_SIZE,
   D2UnitStrc,
 } from '../../d2kern-113c/mem/layout.generated.ts'
 import { SparseMemory113c, type Memory113c } from '../../d2kern-113c/mem/sparse-memory.ts'
+import { SEED_InitLowSeed113c, SEED_InitSeed113c } from '../../d2kern-113c/prng.ts'
 import {
   D2NET_MODE_SERVER_113C,
   D2NetPacketSink113c,
@@ -443,10 +460,11 @@ export function areaIdToActIdx113c(areaId: number): 0 | 1 | 2 | 3 | 4 {
   return 0
 }
 
-function isInteractiveNpcClassId113c(classId: number): boolean {
-  if (getTownNpcDescriptorByHcIdx(classId) !== undefined) return true
-  const row = MONSTATS_113C_ROWS[classId]
-  return Boolean(row !== undefined && (row.npc || row.interact))
+function isInteractiveNpcClassId113c(m: Memory113c, classId: number): boolean {
+  return (
+    DATATBLS_CheckMonStatsFlagInline113c(m, classId, 8) !== 0 ||
+    DATATBLS_CheckMonStatsFlagInline113c(m, classId, 9) !== 0
+  )
 }
 
 function normalizeInitialQuestBuffers113c(
@@ -698,7 +716,6 @@ export interface SpawnBridgeMonsterOptions113c {
   readonly animMode?: number | undefined
   readonly hp?: number | undefined
   readonly maxHp?: number | undefined
-  readonly tcName?: string | undefined
 }
 
 export interface SpawnBridgeObjectOptions113c {
@@ -733,16 +750,6 @@ interface VendorPoolEntry113c {
   readonly permStore: boolean
   readonly gamble: boolean
   readonly sourceItem?: Item | undefined
-}
-
-interface MonsterCombatMeta113c {
-  readonly classId: number
-  readonly level: number
-  readonly baseExp: number
-  readonly ac: number
-  readonly maxHp: number
-  readonly isNpc: boolean
-  readonly tcName: string | null
 }
 
 interface PortalTargetRecord113c {
@@ -882,7 +889,6 @@ export class D2gsKernelBridge113c {
   private readonly groundItems = new Map<number, GroundItemRecord113c>()
   private readonly vendorStockByKey = new Map<string, VendorPoolEntry113c[]>()
   private readonly spawnedUniqueIds = new Set<number>()
-  private readonly monsterMetaByUnitId = new Map<number, MonsterCombatMeta113c>()
   private readonly portalsByObjectId = new Map<number, PortalTargetRecord113c>()
   private readonly uncompressedOutbox: UncompressedS2CPacketRecord113c[] = []
   private readonly wireOutbox: WireS2CPacketRecord113c[] = []
@@ -957,6 +963,12 @@ export class D2gsKernelBridge113c {
       sendPacketToClient: (mem, pClient, packet) => {
         this.queueBytesToClientBuffer(mem, pClient, packet)
       },
+      getMercRelationType: (mem, pOwner, dwMonUnitId) =>
+        PETS_FindPetTypeByGuid_6FCB6600_113c(
+          mem as SparseMemory113c,
+          pOwner >>> 0,
+          dwMonUnitId >>> 0,
+        ) | 0,
     }
 
     if (this.adoptedSnapshot) {
@@ -1050,6 +1062,12 @@ export class D2gsKernelBridge113c {
 
     ensureD2CommonPathGlobals113c(this.m)
     ensureObjectsTxtTable113c(this.m)
+    const hydratedSgpt = hasLoadedU32_113c(this.m, D2COMMON_SGPT_DATATABLES_VA_113C)
+      ? (this.m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0)
+      : 0
+    if (hydratedSgpt !== 0) {
+      initD2GameGlobalsInMem113c(this.m, hydratedSgpt)
+    }
     this.ensureD2GameBitMasksGlobal()
 
     const roomSubX = options.roomSubtileX !== undefined ? options.roomSubtileX : 5520
@@ -1450,77 +1468,13 @@ export class D2gsKernelBridge113c {
       this.m.setU32(D2GAME_IAT_SGPT_DATATABLES_VA, D2COMMON_SGPT_DATATABLES_VA_113C)
     }
 
-    let sgpt = 0
-    try {
-      sgpt = this.m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0
-    } catch {
-      sgpt = 0
-    }
+    const sgpt = hasLoadedU32_113c(this.m, D2COMMON_SGPT_DATATABLES_VA_113C)
+      ? (this.m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0)
+      : 0
     if (sgpt !== 0) {
-      let statesCount = 0
-      try {
-        statesCount = this.m.u32((sgpt + 0xc4) >>> 0) >>> 0
-      } catch {
-        statesCount = 0
-      }
-      if (statesCount === 0) {
-        // `ensureD2CommonPathGlobals113c` allocates a `0xC40`-byte `sgptDataTables` block;
-        // expand to `0xD00` bytes so `pLevelsTxt` (`+0xC58`) & `nLevelsTxtRecordCount` (`+0xC5C`)
-        // read by `WAYPOINT_GetWaypointNoFromLevelId113c` (`0x6FDB7E50`) never overlap adjacent tables.
-        const expandedSgpt = this.m.alloc(0xd00) >>> 0
-        for (let off = 0; off < 0xc40; off += 4) {
-          this.m.setU32((expandedSgpt + off) >>> 0, this.m.u32((sgpt + off) >>> 0))
-        }
-        this.m.setU32(D2COMMON_SGPT_DATATABLES_VA_113C, expandedSgpt)
-        sgpt = expandedSgpt
-
-        const nStates = 184
-        const pStatesTxt = this.m.alloc(nStates * 0x3c) >>> 0
-        this.m.setU32((sgpt + 0xbc) >>> 0, pStatesTxt)
-        this.m.setU32((sgpt + 0xc4) >>> 0, nStates)
-
-        const nLevels = 137
-        const pLevelsBase = this.m.alloc(nLevels * D2LevelsTxt_SIZE) >>> 0
-        for (let lvl = 0; lvl < nLevels; lvl++) {
-          const pRec = (pLevelsBase + lvl * D2LevelsTxt_SIZE) >>> 0
-          this.m.setU16(pRec, lvl & 0xffff)
-          this.m.set(pRec, D2LevelsTxt.nAct, lvl > 0 ? areaIdToActIdx113c(lvl) : 0)
-          const wpIdx = WAYPOINT_AREA_IDS_113C.indexOf(lvl)
-          this.m.set(pRec, D2LevelsTxt.nWaypoint, wpIdx >= 0 ? wpIdx : 0xff)
-        }
-        this.m.setU32((sgpt + DATATABLES_LEVELS_TXT_PTR_OFF_113C) >>> 0, pLevelsBase)
-        this.m.setU32((sgpt + DATATABLES_LEVELS_TXT_COUNT_OFF_113C) >>> 0, nLevels)
-      }
-
-      let iscCount = 0
-      try {
-        iscCount = this.m.u32((sgpt + 0xbd4) >>> 0) >>> 0
-      } catch {
-        iscCount = 0
-      }
-      if (iscCount === 0) {
-        const nIsc = 359
-        const pIscBase = this.m.alloc(nIsc * 0x144) >>> 0
-        for (let id = 0; id < nIsc; id++) {
-          const meta = this.tables.getStatCost(id)
-          if (meta === undefined) continue
-          const rec = (pIscBase + id * 0x144) >>> 0
-          if (meta.signed) {
-            this.m.setU8((rec + 0x04) >>> 0, 0x02)
-          }
-          this.m.setU8((rec + 0x08) >>> 0, meta.sendBits & 0xff)
-          this.m.setU8((rec + 0x09) >>> 0, meta.sendParamBits & 0xff)
-        }
-        this.m.setU32((sgpt + 0xbcc) >>> 0, pIscBase)
-        this.m.setU32((sgpt + 0xbd4) >>> 0, nIsc)
-      }
-
-      let skillsCount = 0
-      try {
-        skillsCount = this.m.u32((sgpt + 0xba0) >>> 0) >>> 0
-      } catch {
-        skillsCount = 0
-      }
+      const skillsCount = hasLoadedU32_113c(this.m, (sgpt + 0xba0) >>> 0)
+        ? (this.m.u32((sgpt + 0xba0) >>> 0) >>> 0)
+        : 0
       if (skillsCount === 0) {
         const nSkillDesc = SKILLS_CATALOG.length + 1
         const pSkillDescBase = this.m.alloc(nSkillDesc * SKILLDESC_TXT_STRIDE_113C) >>> 0
@@ -1582,18 +1536,6 @@ export class D2gsKernelBridge113c {
         this.m.setU32((sgpt + 0xba4) >>> 0, pClassSkillCounts)
         this.m.setU32((sgpt + 0xba8) >>> 0, 30)
         this.m.setU32((sgpt + 0xbac) >>> 0, pClassSkillList)
-      }
-
-      let charStatsCount = 0
-      try {
-        charStatsCount = this.m.u32((sgpt + 0xbc8) >>> 0) >>> 0
-      } catch {
-        charStatsCount = 0
-      }
-      if (charStatsCount === 0) {
-        const pCharStatsTxt = this.m.alloc(7 * 0xc4) >>> 0
-        this.m.setU32((sgpt + 0xbc4) >>> 0, pCharStatsTxt)
-        this.m.setU32((sgpt + 0xbc8) >>> 0, 7)
       }
     }
   }
@@ -1739,6 +1681,35 @@ export class D2gsKernelBridge113c {
     }
   }
 
+  private ensureMonRegForArea(areaId: number, pGame: number = this.pGame): number {
+    if (pGame === 0 || areaId < 0 || areaId >= 1024) return 0
+    const slotVa = (pGame + 0xf0 + areaId * 4) >>> 0
+    const existing = this.m.u32(slotVa) >>> 0
+    if (existing !== 0) return existing
+    const pMonReg = this.m.alloc(0x2dc) >>> 0
+    this.m.setU32((pMonReg + 0x2c0) >>> 0, areaId >>> 0)
+    this.m.setU32(slotVa, pMonReg)
+    return pMonReg
+  }
+
+  private bindRoomLogicalInfo(
+    pRoomEx: number,
+    tileX: number,
+    tileY: number,
+    tileW: number,
+    tileH: number,
+  ): void {
+    const pLogicalInfo = this.m.alloc(D2RoomLogicalInfoStrc_SIZE) >>> 0
+    const pCoordNode = this.m.alloc(D2RoomCoordListStrc_SIZE) >>> 0
+    this.m.setU32((pCoordNode + 0x10) >>> 0, tileX >>> 0)
+    this.m.setU32((pCoordNode + 0x14) >>> 0, tileY >>> 0)
+    this.m.setU32((pCoordNode + 0x18) >>> 0, (tileX + tileW) >>> 0)
+    this.m.setU32((pCoordNode + 0x1c) >>> 0, (tileY + tileH) >>> 0)
+    this.m.setU8(pLogicalInfo, 0x01)
+    this.m.set(pLogicalInfo, D2RoomLogicalInfoStrc.pCoordList, pCoordNode)
+    this.m.set(pRoomEx, D2RoomExStrc.pLogicalRoomInfo, pLogicalInfo)
+  }
+
   private initFreshKernelWorld(cfg: {
     readonly initSeed: number
     readonly objectSeed: number
@@ -1758,11 +1729,14 @@ export class D2gsKernelBridge113c {
     const pGame = m.alloc(D2GameStrc_SIZE) >>> 0
     const wGameId = 1
     m.setU16((pGame + 0x28) >>> 0, wGameId)
+    m.setU8((pGame + 0x6a) >>> 0, 3)
     m.setU8((pGame + 0x6d) >>> 0, cfg.difficulty & 0xff)
     m.setU32((pGame + 0x70) >>> 0, cfg.expansion ? 1 : 0)
     m.setU32((pGame + 0x74) >>> 0, cfg.ladder ? 1 : 0)
     m.setU32((pGame + 0x7c) >>> 0, cfg.initSeed >>> 0)
     m.setU32((pGame + 0x80) >>> 0, cfg.objectSeed >>> 0)
+    SEED_InitSeed113c(m, (pGame + 0xd0) >>> 0)
+    SEED_InitLowSeed113c(m, (pGame + 0xd0) >>> 0, cfg.initSeed >>> 0)
     m.set(pGame, D2GameStrc.dwGameFrame, 0)
 
     const pArena = m.alloc(0x20) >>> 0
@@ -1772,6 +1746,7 @@ export class D2gsKernelBridge113c {
     m.setU32((pGame + 0x1d28) >>> 0, pArena)
 
     EVENT_InitTimerQueue113c(m, pGame)
+    this.ensureMonRegForArea(cfg.areaId, pGame)
 
     const pAct = m.alloc(D2ActStrc_SIZE) >>> 0
     const pActMisc = m.alloc(0x4c0) >>> 0
@@ -1791,6 +1766,7 @@ export class D2gsKernelBridge113c {
     m.setU32((pRoomEx + 0x3c) >>> 0, tileW >>> 0)
     m.setU32((pRoomEx + 0x40) >>> 0, tileH >>> 0)
     m.setU32((pRoomEx + 0x58) >>> 0, pLevel)
+    this.bindRoomLogicalInfo(pRoomEx, tileX, tileY, tileW, tileH)
 
     const pRoom = m.alloc(D2ActiveRoomStrc_SIZE) >>> 0
     m.set(pRoom, D2ActiveRoomStrc.pRoomEx, pRoomEx)
@@ -1804,6 +1780,8 @@ export class D2gsKernelBridge113c {
     m.set(pRoom, D2ActiveRoomStrc.nTileWidth, tileW >>> 0)
     m.set(pRoom, D2ActiveRoomStrc.nTileHeight, tileH >>> 0)
     m.setU32((pRoomEx + 0x28) >>> 0, pRoom)
+    SEED_InitSeed113c(m, (pRoom + 0x6c) >>> 0)
+    SEED_InitLowSeed113c(m, (pRoom + 0x6c) >>> 0, cfg.initSeed >>> 0)
 
     const ppRoomsNear = m.alloc(16) >>> 0
     m.setU32(ppRoomsNear, pRoom)
@@ -1833,6 +1811,11 @@ export class D2gsKernelBridge113c {
     m.set(pAct, D2ActStrc.pEnvironment, pEnv)
     m.set(pAct, D2ActStrc.pActMisc, pActMisc)
     m.setU32((pGame + 0xbc + cfg.act * 4) >>> 0, pAct)
+
+    // `GAME_CreateNewGame` -> `QUESTS_AllocAndInitGameQuests` (`D2Game:0x6FC548A0`) over the static
+    // `.data` quest descriptors (`0x6FD2DBE8..0x6FD2DF8F`): builds `pGame->pQuestControl (+0x10F4)`.
+    hydrateD2GameQuestDescriptorData113c(m)
+    QUESTS_AllocAndInitGameQuests_6FC548A0_113c(m, pGame)
 
     return { pGame, pRoom, wGameId }
   }
@@ -2201,8 +2184,11 @@ export class D2gsKernelBridge113c {
   }
 
   /**
-   * Spawn a 1.13c monster unit in the active room (`SparseMemory113c`) and broadcast `0xAC AssignNpc`
-   * via `D2GAME_PACKET_SendMonsterAssign113c` (`0x6FCACA20`) to all in-game clients.
+   * Spawn a 1.13c monster unit in the active room via authentic `D2Game.dll`
+   * `MONSTER_Create113c` (`0x6FD0EF10`) -> `SUNIT_AllocUnitData113c` (`0x6FD01D90`) ->
+   * `MONSTER_InitMonsterUnit113c` (`0x6FCD0320`) -> `MONSTER_InitStats113c` (`0x6FCCFDB0`)
+   * and broadcast S2C `0xAC AssignNpc` via `D2GAME_PACKET_SendMonsterAssign113c` (`0x6FCACA20`)
+   * to all in-game clients.
    */
   spawnMonsterInRoom(opts: SpawnBridgeMonsterOptions113c): {
     readonly pMonster: number
@@ -2212,113 +2198,92 @@ export class D2gsKernelBridge113c {
       throw new RangeError(`Invalid 1.13c monster classId=${opts.classId} in spawnMonsterInRoom`)
     }
     const classId = opts.classId
-    const monRow = MONSTATS_113C_ROWS[classId]
-    if (monRow === undefined) {
+    const pMonStats = DATATBLS_GetMonStatsTxtRecordInline113c(this.m, classId) >>> 0
+    if (pMonStats === 0) {
       throw new Error(`Unknown 1.13c MonStats classId=${classId} in spawnMonsterInRoom`)
     }
-    const pMonTxt = getMonStatsTxtPtrPure113c(this.m, classId)
-    if (pMonTxt === 0) {
+    const pMonStats2 =
+      DATATBLS_GetMonStats2TxtRecordFromMonStatsIdInline113c(this.m, classId) >>> 0
+    if (pMonStats2 === 0) {
+      throw new Error(`Unknown 1.13c MonStats2 record for classId=${classId} in spawnMonsterInRoom`)
+    }
+    const sgpt = hasLoadedU32_113c(this.m, D2COMMON_SGPT_DATATABLES_VA_113C)
+      ? (this.m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0)
+      : 0
+    if (
+      sgpt === 0 ||
+      (this.m.u32((sgpt + 0xb70) >>> 0) >>> 0) === 0 ||
+      (this.m.u32((sgpt + 0xb74) >>> 0) | 0) <= 0
+    ) {
       throw new Error(
-        `Missing 1.13c MonStats.txt memory record for classId=${classId} in spawnMonsterInRoom`,
+        `Missing 1.13c MonLvl.txt table in sgptDataTables during spawnMonsterInRoom (classId=${classId})`,
       )
     }
 
-    const unitId = opts.unitId !== undefined ? opts.unitId >>> 0 : this.allocUnitId()
+    const posX = opts.x | 0
+    const posY = opts.y | 0
+    const foundRoom =
+      this.defaultRoomPtr !== 0
+        ? (ROOM_FindRoomContainingSubtile113c(this.m, this.defaultRoomPtr, posX, posY) >>> 0)
+        : 0
+    const pRoom = foundRoom !== 0 ? foundRoom : this.defaultRoomPtr
+    if (pRoom === 0) {
+      throw new Error(
+        `Missing active D2ActiveRoomStrc in spawnMonsterInRoom (classId=${classId} at ${posX},${posY})`,
+      )
+    }
+    const roomLevelId = DUNGEON_GetLevelIdFromRoom113c(this.m, pRoom) | 0
+    if (roomLevelId > 0) {
+      this.ensureMonRegForArea(roomLevelId)
+    }
+
     const animMode = opts.animMode !== undefined ? opts.animMode >>> 0 : 1
-    const diff = this.difficultyValue
-    const isNpc = isInteractiveNpcClassId113c(classId)
-    const rawLevel = monRow.level[diff]
-    if (rawLevel === undefined) {
-      throw new Error(`Missing 1.13c MonStats level for classId=${classId}, difficulty=${diff}`)
-    }
-    const mlvl = rawLevel
-    const monLvlRow = MONLVL_113C_ROWS[mlvl]
-    if (monLvlRow === undefined) {
+    const hasExplicitUnitId = opts.unitId !== undefined
+    const explicitUnitId = hasExplicitUnitId ? opts.unitId! >>> 0 : 0
+    const wFlags = ((hasExplicitUnitId ? 0x20 : 0) | 0x40 | 0x80) & 0xffff
+
+    const pSpawnArgs = this.pSmallScratch >>> 0
+    this.m.setU32((pSpawnArgs + 0x00) >>> 0, this.pGame >>> 0)
+    this.m.setU32((pSpawnArgs + 0x04) >>> 0, pRoom >>> 0)
+    this.m.setU32((pSpawnArgs + 0x08) >>> 0, 0)
+    this.m.setU32((pSpawnArgs + 0x0c) >>> 0, classId >>> 0)
+    this.m.setU32((pSpawnArgs + 0x10) >>> 0, animMode >>> 0)
+    this.m.setU32((pSpawnArgs + 0x14) >>> 0, explicitUnitId >>> 0)
+    this.m.setU32((pSpawnArgs + 0x18) >>> 0, posX >>> 0)
+    this.m.setU32((pSpawnArgs + 0x1c) >>> 0, posY >>> 0)
+    this.m.setU32((pSpawnArgs + 0x20) >>> 0, 0xffffffff)
+    this.m.setU16((pSpawnArgs + 0x24) >>> 0, wFlags)
+
+    const pMonster = MONSTER_Create113c(this.m, pSpawnArgs) >>> 0
+    if (pMonster === 0) {
       throw new Error(
-        `Missing 1.13c MonLvl.txt row for mlvl=${mlvl} (classId=${classId}, difficulty=${diff})`,
+        `MONSTER_Create113c failed for classId=${classId} at (${posX}, ${posY}) in areaId=${this.areaId}`,
       )
     }
-    let computedMaxHp: number
-    let computedAc: number
-    let computedBaseExp: number
-    if (isNpc) {
-      computedMaxHp = 0
-      computedAc = 0
-      computedBaseExp = 0
-    } else {
-      const minHpPct = monRow.minHP[diff]
-      const maxHpPct = monRow.maxHP[diff]
-      const acPct = monRow.ac[diff]
-      const expPct = monRow.exp[diff]
-      if (
-        minHpPct === undefined ||
-        maxHpPct === undefined ||
-        acPct === undefined ||
-        expPct === undefined
-      ) {
-        throw new Error(`Incomplete 1.13c MonStats stats for classId=${classId}, difficulty=${diff}`)
+
+    const unitId = this.m.get(pMonster, D2UnitStrc.dwUnitId) >>> 0
+    if (hasExplicitUnitId) {
+      const lastMonIdVa = (this.pGame + 0x94) >>> 0
+      const curLastMonId = this.m.u32(lastMonIdVa) >>> 0
+      if (unitId > curLastMonId) {
+        this.m.setU32(lastMonIdVa, unitId)
       }
-      if (minHpPct === 0 && maxHpPct === 0) {
-        computedMaxHp = 0
-      } else {
-        const scaledMinHp = Math.max(1, Math.floor((minHpPct * monLvlRow.hp[diff]) / 100))
-        const scaledMaxHp = Math.max(
-          scaledMinHp,
-          Math.floor((maxHpPct * monLvlRow.hp[diff]) / 100),
-        )
-        const baseRolled =
-          scaledMinHp < scaledMaxHp ? this.rng.randRange(scaledMinHp, scaledMaxHp) : scaledMaxHp
-        computedMaxHp = Math.max(1, Math.floor((baseRolled * (this.playersXValue + 1)) / 2))
+      if ((unitId + 1) >>> 0 > this.nextUnitId) {
+        this.nextUnitId = (unitId + 1) >>> 0
       }
-      computedAc = Math.max(0, Math.floor((acPct * monLvlRow.ac[diff]) / 100))
-      computedBaseExp =
-        expPct > 0 ? Math.max(1, Math.floor((expPct * monLvlRow.xp[diff]) / 100)) : 0
-    }
-    const maxHp = opts.maxHp !== undefined ? Math.max(1, opts.maxHp | 0) : computedMaxHp
-    const hp = opts.hp !== undefined ? Math.max(0, opts.hp | 0) : maxHp
-    const tcIdx = diff * 4
-    let tcName: string | null
-    if (opts.tcName !== undefined) {
-      tcName = opts.tcName
-    } else {
-      const rawTc = monRow.tc[tcIdx]
-      if (rawTc === undefined) {
-        throw new Error(
-          `Missing 1.13c MonStats tc[${tcIdx}] for classId=${classId}, difficulty=${diff}`,
-        )
-      }
-      const trimmedTc = rawTc.trim()
-      tcName = trimmedTc === '' ? null : trimmedTc
     }
 
-    const pMonster = UNITS_Create113c(this.m, UNIT_MONSTER, classId, unitId, this.pGame)
-    this.m.set(pMonster, D2UnitStrc.dwAnimMode, animMode)
-    this.m.setU32((pMonster + 0x80) >>> 0, this.pGame)
-
-    const pMonData = this.m.alloc(D2MonsterDataStrc_SIZE) >>> 0
-    this.m.set(pMonData, D2MonsterDataStrc.pMonStatsTxt, pMonTxt >>> 0)
-    this.m.set(pMonster, D2UnitStrc.pUnitData, pMonData)
-
-    this.initDynamicPathOnUnit(pMonster, opts.x, opts.y, this.defaultRoomPtr, false)
-    UNITROOM_AddUnitToRoom113c(this.m, pMonster, this.defaultRoomPtr)
-    this.insertUnitIntoGameHash(pMonster, UNIT_MONSTER, unitId)
-
-    STATLIST_CreateEx113c(this.m, pMonster, 0x80000000, this.pGame)
-    STATLIST_SetUnitStat113c(this.m, pMonster, STAT_LEVEL, mlvl, 0)
-    STATLIST_SetUnitStat113c(this.m, pMonster, STAT_MAXHP, (maxHp << 8) | 0, 0)
-    STATLIST_SetUnitStat113c(this.m, pMonster, STAT_HITPOINTS, (hp << 8) | 0, 0)
-    STATLIST_SetUnitStat113c(this.m, pMonster, STAT_ARMORCLASS, computedAc, 0)
-    STATLIST_SetUnitStat113c(this.m, pMonster, STAT_EXPERIENCE, computedBaseExp, 0)
-
-    this.monsterMetaByUnitId.set(unitId, {
-      classId,
-      level: mlvl,
-      baseExp: computedBaseExp,
-      ac: computedAc,
-      maxHp,
-      isNpc,
-      tcName,
-    })
+    if (opts.maxHp !== undefined) {
+      const maxHpVal = Math.max(1, opts.maxHp | 0)
+      STATLIST_SetUnitStat113c(this.m, pMonster, STAT_MAXHP, (maxHpVal << 8) | 0, 0)
+      if (opts.hp === undefined) {
+        STATLIST_SetUnitStat113c(this.m, pMonster, STAT_HITPOINTS, (maxHpVal << 8) | 0, 0)
+      }
+    }
+    if (opts.hp !== undefined) {
+      const hpVal = Math.max(0, opts.hp | 0)
+      STATLIST_SetUnitStat113c(this.m, pMonster, STAT_HITPOINTS, (hpVal << 8) | 0, 0)
+    }
 
     this.syncUnitIntoSliceWorld()
 
@@ -3029,6 +2994,11 @@ export class D2gsKernelBridge113c {
       posY,
     )
 
+    // Quest join (`D2Game:0x6FC55090`, `bSkipRestore = 0` as at the save-load join sites
+    // `0x6FC76238` / `0x6FC7640E`): S2C `0x5E` / `0x28` / `0x29` (/ `0x89`) follow `0x59` and precede
+    // `0x03 LoadAct`, matching the captured D2GS join order.
+    QUESTS_OnClientJoinGame_6FC55090_113c(m, this.pGame, pPlayer, 0)
+
     // 2. `0x03 LoadAct` (12B) + `0x53 EnvironmentSync` (10B) (`0x6FCBD610`)
     CLIENT_SendLoadActAndEnvStatePackets_6FCBD610_113c(m, entry.pClient, this.pGame)
 
@@ -3486,6 +3456,9 @@ export class D2gsKernelBridge113c {
       m.setU32((pPlayerData + 0x1c + d * 4) >>> 0, pWpData)
     }
     m.set(pPlayer, D2UnitStrc.pUnitData, pPlayerData)
+    // `PLAYER_InitPlayerUnitSubsystems` (`0x6FC58620`) -> `0x6FC576F0`: per-difficulty NPC intro
+    // bit-buffer pairs at `pPlayerData+0x60..0x68` (read by the quest join callbacks, `0x6FC89590`).
+    PLAYER_AllocPlayerDataQuestBitBuffers_6FC576F0_113c(m, pPlayer, this.pGame)
 
     const pInventory = m.alloc(D2InventoryStrc_SIZE) >>> 0
     m.set(pInventory, D2InventoryStrc.dwSignature, 0x01020304)
@@ -3704,7 +3677,7 @@ export class D2gsKernelBridge113c {
             const pNpc = this.findUnitInActiveRoom(UNIT_MONSTER, npcUnitId)
             if (pNpc !== 0) {
               const npcClassId = mem.get(pNpc, D2UnitStrc.dwClassId) >>> 0
-              if (isInteractiveNpcClassId113c(npcClassId)) {
+              if (isInteractiveNpcClassId113c(mem, npcClassId)) {
                 const plrX = UNITS_GetX113c(mem, pPlayer) & 0xffff
                 const plrY = UNITS_GetY113c(mem, pPlayer) & 0xffff
                 const npcX = UNITS_GetX113c(mem, pNpc) & 0xffff
@@ -4226,7 +4199,7 @@ export class D2gsKernelBridge113c {
       const pNpc = this.findUnitInActiveRoom(UNIT_MONSTER, targetId)
       if (pNpc === 0) return
       const npcClassId = this.m.get(pNpc, D2UnitStrc.dwClassId) >>> 0
-      if (!isInteractiveNpcClassId113c(npcClassId)) return
+      if (!isInteractiveNpcClassId113c(this.m, npcClassId)) return
       const npcX = UNITS_GetX113c(this.m, pNpc) & 0xffff
       const npcY = UNITS_GetY113c(this.m, pNpc) & 0xffff
       if (Math.hypot(plrX - npcX, plrY - npcY) <= INTERACT_IMMEDIATE_RANGE_SUBTILES_113C) {
@@ -4582,7 +4555,6 @@ export class D2gsKernelBridge113c {
       flushIfNearCapacity()
     }
     this.groundItems.clear()
-    this.monsterMetaByUnitId.clear()
     this.portalsByObjectId.clear()
 
     // 1. Remove old room non-player units (`0x0A RemoveGroundUnit`) and unlink from `SparseMemory113c`
@@ -4672,6 +4644,7 @@ export class D2gsKernelBridge113c {
     m.setU32((pRoomEx + 0x3c) >>> 0, tileW >>> 0)
     m.setU32((pRoomEx + 0x40) >>> 0, tileH >>> 0)
     m.setU32((pRoomEx + 0x58) >>> 0, pLevel)
+    this.bindRoomLogicalInfo(pRoomEx, tileX, tileY, tileW, tileH)
 
     const pNewRoom = m.alloc(D2ActiveRoomStrc_SIZE) >>> 0
     m.set(pNewRoom, D2ActiveRoomStrc.pRoomEx, pRoomEx)
@@ -4685,6 +4658,9 @@ export class D2gsKernelBridge113c {
     m.set(pNewRoom, D2ActiveRoomStrc.nTileWidth, tileW >>> 0)
     m.set(pNewRoom, D2ActiveRoomStrc.nTileHeight, tileH >>> 0)
     m.setU32((pRoomEx + 0x28) >>> 0, pNewRoom)
+    SEED_InitSeed113c(m, (pNewRoom + 0x6c) >>> 0)
+    SEED_InitLowSeed113c(m, (pNewRoom + 0x6c) >>> 0, (this.initSeedValue ^ destAreaId) >>> 0)
+    this.ensureMonRegForArea(destAreaId)
 
     const ppRoomsNear = m.alloc(16) >>> 0
     m.setU32(ppRoomsNear, pNewRoom)
@@ -4781,7 +4757,7 @@ export class D2gsKernelBridge113c {
     if (bootstrap !== null) {
       for (let i = 0; i < bootstrap.monsters.length; i++) {
         const mon = bootstrap.monsters[i]!
-        if (hasMonStats2Flag(mon.classId, MONSTATS2_FLAGINDEX.CRITTER)) continue
+        if (DATATBLS_CheckMonStats2FlagInline113c(this.m, mon.classId, 13) !== 0) continue
         this.spawnMonsterInRoom({
           classId: mon.classId,
           x: mon.x,
@@ -5368,7 +5344,7 @@ export class D2gsKernelBridge113c {
   private isAliveHostileMonster(pMon: number): boolean {
     const m = this.m
     const classId = m.get(pMon, D2UnitStrc.dwClassId) >>> 0
-    if (isInteractiveNpcClassId113c(classId)) return false
+    if (isInteractiveNpcClassId113c(m, classId)) return false
     const mode = m.get(pMon, D2UnitStrc.dwAnimMode) >>> 0
     if (mode === 0 || mode === 12) return false
     const hp256 = STATLIST_GetUnitStat113c(m, pMon, STAT_HITPOINTS, 0) | 0
@@ -5485,23 +5461,23 @@ export class D2gsKernelBridge113c {
     const pPlayer = entry.pPlayer >>> 0
     const monId = m.get(pMon, D2UnitStrc.dwUnitId) >>> 0
     const monClassId = m.get(pMon, D2UnitStrc.dwClassId) >>> 0
-    const monRow = MONSTATS_113C_ROWS[monClassId]
-    if (monRow === undefined) {
+    if (DATATBLS_GetMonStatsTxtRecordInline113c(m, monClassId) === 0) {
       throw new Error(
         `Unknown 1.13c MonStats classId=${monClassId} for monster unitId=${monId} in applyPlayerSkillDamageToMonster`,
       )
     }
-    const meta = this.monsterMetaByUnitId.get(monId)
-    if (meta === undefined) {
+    const pMonData = m.get(pMon, D2UnitStrc.pUnitData) >>> 0
+    const pMonStats = pMonData !== 0 ? (m.get(pMonData, D2MonsterDataStrc.pMonStatsTxt) >>> 0) : 0
+    if (pMonStats === 0) {
       throw new Error(
-        `Missing 1.13c MonsterCombatMeta for monster unitId=${monId} (classId=${monClassId}) in applyPlayerSkillDamageToMonster`,
+        `Missing 1.13c D2MonsterDataStrc.pMonStatsTxt for monster unitId=${monId} (classId=${monClassId}) in applyPlayerSkillDamageToMonster`,
       )
     }
     const diff = this.difficultyValue
 
     const clvl = Math.max(1, STATLIST_GetUnitStat113c(m, pPlayer, STAT_LEVEL, 0) | 0)
-    const mlvl = Math.max(1, meta.level)
-    const monAc = meta.ac
+    const mlvl = Math.max(1, STATLIST_GetUnitStat113c(m, pMon, STAT_LEVEL, 0) | 0)
+    const monAc = STATLIST_GetUnitStat113c(m, pMon, STAT_ARMORCLASS, 0) | 0
 
     const catalog = SKILLS_BY_ID[skillId]
     if (catalog === undefined && !ZERO_MANA_BASIC_PLAYER_SKILLS_113C.has(skillId)) {
@@ -5615,18 +5591,18 @@ export class D2gsKernelBridge113c {
           : elemMax
         : 0
 
-    const resPhys = monRow.resDm[diff]
+    const resPhys = STATLIST_GetUnitStat113c(m, pMon, 36, 0) | 0
     const resElem =
       eType === 'fire'
-        ? monRow.resFi[diff]
+        ? STATLIST_GetUnitStat113c(m, pMon, 39, 0) | 0
         : eType === 'ltng'
-          ? monRow.resLi[diff]
+          ? STATLIST_GetUnitStat113c(m, pMon, 41, 0) | 0
           : eType === 'cold'
-            ? monRow.resCo[diff]
+            ? STATLIST_GetUnitStat113c(m, pMon, 43, 0) | 0
             : eType === 'pois'
-              ? monRow.resPo[diff]
+              ? STATLIST_GetUnitStat113c(m, pMon, 45, 0) | 0
               : eType === 'mag'
-                ? monRow.resMa[diff]
+                ? STATLIST_GetUnitStat113c(m, pMon, 37, 0) | 0
                 : 0
 
     const netPhys =
@@ -5674,10 +5650,8 @@ export class D2gsKernelBridge113c {
       lifePct: 0,
     })
 
-    // 4. Grant 1.13c kill XP (`STAT_EXPERIENCE` + S2C `0x1A`/`0x1B`/`0x1C` + level-up)
-    const rawBaseExp = meta.baseExp
-    const scaledBaseExp =
-      rawBaseExp > 0 ? Math.max(1, Math.floor((rawBaseExp * (this.playersXValue + 1)) / 2)) : 0
+    // 4. Grant 1.13c kill XP (`STAT_EXPERIENCE` is already `/players X`-scaled by `MONSTER_InitStats113c`)
+    const scaledBaseExp = Math.max(0, STATLIST_GetUnitStat113c(m, pMon, STAT_EXPERIENCE, 0) | 0)
     const addExpPct = this.getEffectiveEquippedStatSum(entry, 85)
     const expGain =
       scaledBaseExp > 0
@@ -5692,9 +5666,17 @@ export class D2gsKernelBridge113c {
       this.grantPlayerExperience113c(entry, expGain)
     }
 
-    // 5. Roll 1.13c monster TreasureClass drop and spawn ground gold/items (`S2C 0x9C` action `0x00`)
-    if (meta.tcName !== null) {
-      this.rollAndSpawnMonsterDrops113c(monX, monY, mlvl, meta.tcName)
+    // 5. Roll 1.13c monster TreasureClass drop from kernel `D2MonStatsTxt.wTreasureClass[diff][0]`
+    // (`+0x86 + diff * 8`) and spawn ground gold/items (`S2C 0x9C` action `0x00`).
+    const wTcId = m.u16((pMonStats + 0x86 + diff * 8) >>> 0)
+    if (wTcId !== 0) {
+      const tcName = resolveTreasureClassNameByIdPure113c(wTcId)
+      if (tcName === undefined || tcName.trim() === '') {
+        throw new Error(
+          `Unknown 1.13c TreasureClass id=${wTcId} for classId=${monClassId} (difficulty=${diff})`,
+        )
+      }
+      this.rollAndSpawnMonsterDrops113c(monX, monY, mlvl, tcName)
     }
   }
 

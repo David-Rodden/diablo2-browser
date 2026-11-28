@@ -193,6 +193,7 @@ import {
 } from './k2-w4b6-113c'
 import {
   ACT4Q1_CheckPlayerNearIzualAndMarkQuestBits_6FCD93B0_113c,
+  ACT4Q1_EnsureStartedOrInvokeLinkedQuestCallback_6FCD8A70_113c,
   ACT4Q3_SpawnLastPortalObject_6FCDAFF0_113c,
   ACT4Q3_SyncPlayerQuest1AState_6FCD9290_113c,
 } from './k2-w4b8-113c'
@@ -203,6 +204,8 @@ import {
   AURA_ForEachUnitInTargetRadius_6FCC0AD0_113c,
 } from './k2-w5b3-113c'
 import {
+  ACT2Q1_SeqFilter_6FCE24A0_113c,
+  ACT2Q3_SeqFilter_6FCE21E0_113c,
   ACT2Q4_ChainSeqFilter_6FCE1FF0_113c,
   ACT2Q5_UnitIterate_CompleteNearSummonerRoom_6FCE2F10_113c,
 } from './k2-w5b4-113c'
@@ -3094,28 +3097,53 @@ function writeAsciiZToScratch113c(m: D2KernMemory113c, dst: number, text: string
   m.setU8((dst + text.length) >>> 0, 0)
 }
 
+type QuestSeqFilterHook113c = (
+  m: D2KernMemory113c,
+  pQuestTarget: number,
+  pfnSeq: number,
+) => number
+
 function dispatchQuestSeqFilter113c(
   m: D2KernMemory113c,
   pQuestTarget: number,
   pfnSeq: number,
+  onQuestSeqFilter?: QuestSeqFilterHook113c,
 ): number {
   const fn = pfnSeq >>> 0
-  if (fn === 0x6fcda4f0) {
-    return ACT4Q3_SeqCallback_6FCDA4F0_113c(m, pQuestTarget) | 0
+  if (onQuestSeqFilter !== undefined) {
+    return onQuestSeqFilter(m, pQuestTarget, fn) | 0
   }
-  if (fn === 0x6fcda270) {
-    return ACT4Q1_SeqCallback_6FCDA270_113c(m, pQuestTarget) | 0
+  if (fn === 0) {
+    return 0
   }
-  if (fn === 0x6fce6390) {
-    return ACT2Q3_SeqCallback_6FCE6390_113c(m, pQuestTarget) | 0
+  const chainF0: QuestSeqFilterHook113c = (mem, pq, pfn) =>
+    dispatchQuestSeqFilter113c(mem, pq, pfn)
+  switch (fn) {
+    case 0x6fcda4f0:
+      return ACT4Q3_SeqCallback_6FCDA4F0_113c(m, pQuestTarget) | 0
+    case 0x6fcda270:
+      return ACT4Q1_SeqCallback_6FCDA270_113c(m, pQuestTarget, chainF0) | 0
+    case 0x6fcd8a70:
+      return (
+        ACT4Q1_EnsureStartedOrInvokeLinkedQuestCallback_6FCD8A70_113c(m, pQuestTarget, {
+          onQuestCallbackF0: (mem, pfn, pq) => chainF0(mem, pq, pfn),
+        }) | 0
+      )
+    case 0x6fce6390:
+      return ACT2Q3_SeqCallback_6FCE6390_113c(m, pQuestTarget, chainF0) | 0
+    case 0x6fce69d0:
+      return ACT2Q5_SeqCallback_6FCE69D0_113c(m, pQuestTarget, chainF0) | 0
+    case 0x6fce1ff0:
+      return ACT2Q4_ChainSeqFilter_6FCE1FF0_113c(m, pQuestTarget, { invokeQuestSeqFilter: chainF0 }) | 0
+    case 0x6fce21e0:
+      return ACT2Q3_SeqFilter_6FCE21E0_113c(m, pQuestTarget, { invokeQuestSeqFilter: chainF0 }) | 0
+    case 0x6fce24a0:
+      return ACT2Q1_SeqFilter_6FCE24A0_113c(m, pQuestTarget, { invokeQuestSeqFilter: chainF0 }) | 0
+    default:
+      throw new Error(
+        `k2-w7b3 dispatchQuestSeqFilter113c: unknown quest +0xF0 callback VA 0x${fn.toString(16)}`,
+      )
   }
-  if (fn === 0x6fce69d0) {
-    return ACT2Q5_SeqCallback_6FCE69D0_113c(m, pQuestTarget) | 0
-  }
-  if (fn === 0x6fce1ff0) {
-    return ACT2Q4_ChainSeqFilter_6FCE1FF0_113c(m, pQuestTarget) | 0
-  }
-  return 1
 }
 
 /**
@@ -3130,6 +3158,7 @@ function dispatchQuestSeqFilter113c(
 export function ACT4Q1_SeqCallback_6FCDA270_113c(
   m: D2KernMemory113c,
   pQuestData: number,
+  onQuestSeqFilter?: QuestSeqFilterHook113c,
 ): number {
   hitD2GameVa113c(0x6FCDA270)
   const nState = m.u8((pQuestData + 0x0c) >>> 0)
@@ -3170,7 +3199,7 @@ export function ACT4Q1_SeqCallback_6FCDA270_113c(
   if (pfnSeq === 0) {
     throw new D2CommonAssertError('0x6fd19ff9', 0x15d)
   }
-  return dispatchQuestSeqFilter113c(m, pNextQuest, pfnSeq) | 0
+  return dispatchQuestSeqFilter113c(m, pNextQuest, pfnSeq, onQuestSeqFilter) | 0
 }
 
 /**
@@ -3473,6 +3502,7 @@ export function NPC_OnHealerNpcInteract_6FCDD810_113c(
 export function ACT2Q3_SeqCallback_6FCE6390_113c(
   m: D2KernMemory113c,
   pQuestData: number,
+  onQuestSeqFilter?: QuestSeqFilterHook113c,
 ): number {
   hitD2GameVa113c(0x6FCE6390)
   const quest = pQuestData >>> 0
@@ -3502,7 +3532,14 @@ export function ACT2Q3_SeqCallback_6FCE6390_113c(
         if (m.u32((quest + 0xf0) >>> 0) === 0) {
           throw new D2CommonAssertError('0x6fd19ff9', 0x3ee)
         }
-        return dispatchQuestSeqFilter113c(m, pNode, m.u32((pNode + 0xf0) >>> 0) >>> 0) | 0
+        return (
+          dispatchQuestSeqFilter113c(
+            m,
+            pNode,
+            m.u32((pNode + 0xf0) >>> 0) >>> 0,
+            onQuestSeqFilter,
+          ) | 0
+        )
       }
       pNode = m.u32((pNode + 0xf4) >>> 0) >>> 0
     }
@@ -3733,6 +3770,7 @@ export function ACT2Q5_OnScrollMessage_6FCE67C0_113c(
 export function ACT2Q5_SeqCallback_6FCE69D0_113c(
   m: D2KernMemory113c,
   pQuestData: number,
+  onQuestSeqFilter?: QuestSeqFilterHook113c,
 ): number {
   hitD2GameVa113c(0x6FCE69D0)
   const quest = pQuestData >>> 0
@@ -3752,7 +3790,12 @@ export function ACT2Q5_SeqCallback_6FCE69D0_113c(
         freeScratch(0x80)
       }
     }
-    ACT2Q4_ChainSeqFilter_6FCE1FF0_113c(m, quest)
+    ACT2Q4_ChainSeqFilter_6FCE1FF0_113c(m, quest, {
+      invokeQuestSeqFilter:
+        onQuestSeqFilter !== undefined
+          ? onQuestSeqFilter
+          : (mem, pq, pfn) => dispatchQuestSeqFilter113c(mem, pq, pfn),
+    })
   }
   return 1
 }

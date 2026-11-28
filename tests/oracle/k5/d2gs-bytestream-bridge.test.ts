@@ -248,7 +248,7 @@ describe('[K5] ByteStream <-> d2kern-113c D2gsKernelBridge113c', () => {
 
     // 3. Spawn a monster and test C2S `0x02 WalkToUnit` & `0x04 RunToUnit` over raw ByteStream
     const mon = bridge.spawnMonsterInRoom({
-      classId: 1, // Fallen
+      classId: 1, // Skeleton (classId 1)
       x: 5052,
       y: 5032,
     })
@@ -259,7 +259,11 @@ describe('[K5] ByteStream <-> d2kern-113c D2gsKernelBridge113c', () => {
 
     conn.clientStream.write(encodeC2sMoveToUnit(true, { unitType: 1, id: mon.unitId })) // 0x04 RunToUnit
     bridge.advanceTimeMs(D2GS_KERNEL_FRAME_MS_113C * 30)
-    expect(Math.abs(UNITS_GetX113c(bridge.m, pPlayer) - 5052)).toBeLessThanOrEqual(3)
+    // RunToUnit targets the unit's live position (`PATH_SetTargetUnit`); the Skeleton's own AI may step
+    // toward the player meanwhile, so confirm the player actually advanced and stopped within melee range.
+    expect(UNITS_GetX113c(bridge.m, pPlayer)).toBeGreaterThan(5042)
+    expect(Math.abs(UNITS_GetX113c(bridge.m, pPlayer) - UNITS_GetX113c(bridge.m, mon.pMonster))).toBeLessThanOrEqual(3)
+    expect(Math.abs(UNITS_GetY113c(bridge.m, pPlayer) - UNITS_GetY113c(bridge.m, mon.pMonster))).toBeLessThanOrEqual(3)
     expect(conn.adapter.stats.protocolErrors).toBe(0)
 
     void conn.adapter.close()

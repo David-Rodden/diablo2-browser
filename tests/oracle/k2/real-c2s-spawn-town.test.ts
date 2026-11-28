@@ -296,6 +296,12 @@ function createFullKernelEnv() {
   }
   m.setU32(G_MONLVL_TXT_VA, pMonLvlTxt)
   m.setU32(G_MONLVL_COUNT_VA, 20)
+  // D2Common 0x6FDB03C0 indexes this `ds:0x6FDF0B54` table (stride 0x58) by difficulty: it is
+  // DifficultyLevels.txt, whose +0x10 MonsterSkillBonus is 0 / 3 / 7 (Normal / Nightmare / Hell)
+  // and is read by MONSTER_GetDifficultyAndPlayerBonus (D2Game 0x6FCD0320 path).
+  m.setU32(pMonLvlTxt + 0 * D2MonLvlTxt_SIZE + 0x10, 0)
+  m.setU32(pMonLvlTxt + 1 * D2MonLvlTxt_SIZE + 0x10, 3)
+  m.setU32(pMonLvlTxt + 2 * D2MonLvlTxt_SIZE + 0x10, 7)
 
   // Items.txt (32 rows * 0x1A8) & ItemTypes bitvec
   const pItemsTxt = m.alloc(32 * 0x1a8)

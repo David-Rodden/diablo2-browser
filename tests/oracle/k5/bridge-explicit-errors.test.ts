@@ -13,7 +13,11 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { STATLIST_GetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+import {
+  D2MonsterDataStrc,
+  D2MonStatsTxt_SIZE,
+  D2UnitStrc,
+} from '../../../src/d2kern-113c/mem/layout.generated.ts'
 import {
   encodeC2sGameLogon,
   type ItemData,
@@ -230,7 +234,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
       return { bridge, clientId }
     }
 
-    it('throws explicitly on unknown TreasureClass name ("BogusTC_113c") upon monster death', () => {
+    it('throws explicitly on unknown TreasureClass id (0xFFFF) in kernel D2MonStatsTxt upon monster death', () => {
       const { bridge, clientId } = createFireBallFieldBridge()
       const mon = bridge.spawnMonsterInRoom({
         classId: 19,
@@ -238,26 +242,35 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         y: 5920,
         hp: 1,
         maxHp: 1,
-        tcName: 'BogusTC_113c',
       })
+      // Clone this monster's `pMonStatsTxt` to a private record and corrupt `wTreasureClass[0][0]` (`+0x86`) to `0xFFFF`.
+      const pMonData = bridge.m.get(mon.pMonster, D2UnitStrc.pUnitData) >>> 0
+      const origMonStats = bridge.m.get(pMonData, D2MonsterDataStrc.pMonStatsTxt) >>> 0
+      const privateMonStats = bridge.m.alloc(D2MonStatsTxt_SIZE) >>> 0
+      for (let i = 0; i < D2MonStatsTxt_SIZE; i++) {
+        bridge.m.setU8((privateMonStats + i) >>> 0, bridge.m.u8((origMonStats + i) >>> 0))
+      }
+      bridge.m.setU16((privateMonStats + 0x86) >>> 0, 0xffff)
+      bridge.m.set(pMonData, D2MonsterDataStrc.pMonStatsTxt, privateMonStats)
+
       bridge.feedC2SPacket(clientId, makeC2sSkillOnUnit(0x0d, 1, mon.unitId))
-      expect(() => bridge.stepFrame()).toThrow(/Unknown 1\.13c TreasureClass "BogusTC_113c"/)
+      expect(() => bridge.stepFrame()).toThrow(/Unknown 1\.13c TreasureClass id=65535/)
     })
 
-    it('throws explicitly on empty ("") and whitespace-only ("   ") TreasureClass names passed to spawnMonsterInRoom', () => {
-      for (const badTc of ['', '   ']) {
-        const { bridge, clientId } = createFireBallFieldBridge()
-        const mon = bridge.spawnMonsterInRoom({
-          classId: 19,
-          x: 5562,
-          y: 5920,
-          hp: 1,
-          maxHp: 1,
-          tcName: badTc,
-        })
-        bridge.feedC2SPacket(clientId, makeC2sSkillOnUnit(0x0d, 1, mon.unitId))
-        expect(() => bridge.stepFrame()).toThrow(/Missing\/empty 1\.13c TreasureClass name/)
-      }
+    it('throws explicitly when monster D2MonsterDataStrc.pMonStatsTxt is null on damage/death', () => {
+      const { bridge, clientId } = createFireBallFieldBridge()
+      const mon = bridge.spawnMonsterInRoom({
+        classId: 19,
+        x: 5562,
+        y: 5920,
+        hp: 1,
+        maxHp: 1,
+      })
+      const pMonData = bridge.m.get(mon.pMonster, D2UnitStrc.pUnitData) >>> 0
+      bridge.m.set(pMonData, D2MonsterDataStrc.pMonStatsTxt, 0)
+
+      bridge.feedC2SPacket(clientId, makeC2sSkillOnUnit(0x0d, 1, mon.unitId))
+      expect(() => bridge.stepFrame()).toThrow(/Missing 1\.13c D2MonsterDataStrc\.pMonStatsTxt/)
     })
 
     it('positive control: legitimate wTcId===0 monster (maggotbaby1, classId=180) drops 0 items without throwing', () => {

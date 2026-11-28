@@ -105,6 +105,8 @@ import { CLIENTS_AllocAndLinkClient_6FC6A9B0_113c } from './k2-w3b4-113c'
 import {
   ACT5Q1_SeqFilter_6FC76D10_113c,
   ACT5Q1_SyncPlayerQuestStateWithQuest1F_6FC78890_113c,
+  ACT5Q4_SeqFilter_6FC76B10_113c,
+  ACT5Q5_SeqFilter_6FC76BD0_113c,
   ACT5Q6_SeqFilter_6FC767A0_113c,
   GAMETIME_QueueTaskNodeToWorkerList_6FC72390_113c,
   PLAYERSAVE_ComputeHeaderChecksum_6FC73170_113c,
@@ -137,6 +139,7 @@ import {
 import { SUBPARTY_PrependUnitToBucket8Or9_6FD0FDB0_113c } from './k2-w5b9-113c'
 import { SKILLS_CanConvertOrMindBlastTarget_6FC6EE80_113c } from './k2-w6b1-113c'
 import { NET_BroadcastSystemChatMessage_6FCEBE70_113c } from './k2-w6b3-113c'
+import { ACT5Q6_PromoteQuest24ToState1AndSync_6FC79930_113c } from './k2-w6b4-113c'
 import { ITEMS_ConsumeBeltItemAndNotify0F_6FCF3950_113c } from './k2-w6b6-113c'
 import {
   ITEMS_DuplicateItemWithSocketFillers_6FC307E0_113c,
@@ -148,8 +151,11 @@ import {
   STORM_TSHashTableInsertOrCreateNode_6FC22090_113c,
 } from './k2-w7b1-113c'
 import {
+  ACT1Q2_ActivateOrChainQuest_6FC84E10_113c,
+  ACT1Q3_ActivateOrChainQuest_6FC84AA0_113c,
   ACT1Q3_ActivateQuestState1_6FC83D20_113c,
   ACT1Q3_PromoteQuestState3AndResetMalusStand_6FC84C10_113c,
+  ACT1Q4_ActivateOrChainQuest_6FC846D0_113c,
   ACT1Q4_PromoteQuestState3AndUpdatePlayers_6FC84940_113c,
   ACT1Q4_SendScrollOfInifussOrderPacket50_6FC847B0_113c,
   ACT5Q2_SpawnNihlathakPortalFromQuestData_6FC7D380_113c,
@@ -1473,6 +1479,62 @@ export function ACT5Q4_OnPlayerEnteredOrInitState_6FC7AE20_113c(
   }
 }
 
+function dispatchChainedQuestFilterF0_113c(
+  m: Memory113c,
+  pChainedQuest: number,
+  callerQuest: number,
+): number {
+  const target = pChainedQuest >>> 0
+  const pfnChained = m.u32((target + 0xf0) >>> 0) >>> 0
+  if (pfnChained === 0) {
+    return 0
+  }
+  const chainNext = (mem: Memory113c, pNext: number): number =>
+    dispatchChainedQuestFilterF0_113c(mem, pNext, target)
+  switch (pfnChained) {
+    case 0x6fc767a0:
+      return ACT5Q6_SeqFilter_6FC767A0_113c(m, target, { invokeQuestSeqFilter: chainNext }) & 0xff
+    case 0x6fc76b10:
+      return ACT5Q4_SeqFilter_6FC76B10_113c(m, target, { invokeQuestSeqFilter: chainNext }) & 0xff
+    case 0x6fc76bd0:
+      return ACT5Q5_SeqFilter_6FC76BD0_113c(m, target, { invokeQuestSeqFilter: chainNext }) & 0xff
+    case 0x6fc76d10:
+      return ACT5Q1_SeqFilter_6FC76D10_113c(m, target, { invokeQuestSeqFilter: chainNext }) & 0xff
+    case 0x6fc79930:
+      return ACT5Q6_PromoteQuest24ToState1AndSync_6FC79930_113c(m, target) & 0xff
+    case 0x6fc7afb0:
+      return target !== callerQuest
+        ? QUESTS_DefaultSequenceFilter_6FC7AFB0_113c(m, target, chainNext) & 0xff
+        : 1
+    case 0x6fc801b0:
+      return (
+        QUESTS_CheckFirstTimeActiveOrChainRefresh_6FC801B0_113c(m, target, {
+          onChainQuestRefresh: chainNext,
+        }) & 0xff
+      )
+    case 0x6fc806e0:
+      return (
+        QUESTS_CheckActiveOrChainRefresh_6FC806E0_113c(m, target, {
+          onChainQuestRefresh: chainNext,
+        }) & 0xff
+      )
+    case 0x6fc83d20:
+      return ACT1Q3_ActivateQuestState1_6FC83D20_113c(m, target) & 0xff
+    case 0x6fc846d0:
+      return ACT1Q4_ActivateOrChainQuest_6FC846D0_113c(m, target, chainNext) & 0xff
+    case 0x6fc84aa0:
+      return ACT1Q3_ActivateOrChainQuest_6FC84AA0_113c(m, target, chainNext) & 0xff
+    case 0x6fc84e10:
+      return ACT1Q2_ActivateOrChainQuest_6FC84E10_113c(m, target, chainNext) & 0xff
+    case 0x6fc85410:
+      return ACT1Q1_SequenceFilter_6FC85410_113c(m, target) & 0xff
+    default:
+      throw new Error(
+        `k2-w8b1 dispatchChainedQuestFilterF0_113c: unknown quest +0xF0 callback VA 0x${pfnChained.toString(16)}`,
+      )
+  }
+}
+
 /**
  * [17/30] Quest sequence filter that promotes `bSeqState == 0` to `1` when active and `< 4`,
  * or chains to the next quest (`+0x10`) via `QUESTS_GetQuestData_6FC53F30`.
@@ -1481,10 +1543,12 @@ export function ACT5Q4_OnPlayerEnteredOrInitState_6FC7AE20_113c(
  * @va 0x6FC7AFB0
  * @ordinalOrName D2Game_6FC7AFB0
  */
-export function QUESTS_DefaultSequenceFilter_6FC7AFB0_113c(
-  m: SparseMemory113c,
+export function QUESTS_DefaultSequenceFilter_6FC7AFB0_113c<
+  M extends Memory113c = SparseMemory113c,
+>(
+  m: M,
   pQuestData: number,
-  onChainCallback?: (m: SparseMemory113c, pChainedQuest: number) => number,
+  onChainCallback?: (m: M, pChainedQuest: number) => number,
 ): number {
   hitD2GameVa113c(0x6FC7AFB0)
   const quest = pQuestData >>> 0
@@ -1514,14 +1578,7 @@ export function QUESTS_DefaultSequenceFilter_6FC7AFB0_113c(
   if (onChainCallback !== undefined) {
     return onChainCallback(m, pChainedQuest) & 0xff
   }
-  const pfnChained = m.u32((pChainedQuest + 0xf0) >>> 0) >>> 0
-  if (pfnChained === 0x6fc767a0) {
-    return ACT5Q6_SeqFilter_6FC767A0_113c(m, pChainedQuest) & 0xff
-  }
-  if (pfnChained === 0x6fc7afb0 && pChainedQuest !== quest) {
-    return QUESTS_DefaultSequenceFilter_6FC7AFB0_113c(m, pChainedQuest)
-  }
-  return pfnChained !== 0 ? 1 : 0
+  return dispatchChainedQuestFilterF0_113c(m, pChainedQuest, quest)
 }
 
 /**
@@ -1993,22 +2050,7 @@ function invokeQuestFilterCallbackF0(m: SparseMemory113c, pQuest: number, nLine:
   if (fnVa === 0 || fnVa === 0xffffffff) {
     throw new D2CommonAssertError('Quests.cpp', nLine)
   }
-  if (fnVa === 0x6fc801b0) {
-    return QUESTS_CheckFirstTimeActiveOrChainRefresh_6FC801B0_113c(m, quest)
-  }
-  if (fnVa === 0x6fc806e0) {
-    return QUESTS_CheckActiveOrChainRefresh_6FC806E0_113c(m, quest)
-  }
-  if (fnVa === 0x6fc85410) {
-    return ACT1Q1_SequenceFilter_6FC85410_113c(m, quest)
-  }
-  if (fnVa === 0x6fc7afb0) {
-    return QUESTS_DefaultSequenceFilter_6FC7AFB0_113c(m, quest)
-  }
-  if (fnVa === 0x6fc83d20) {
-    return ACT1Q3_ActivateQuestState1_6FC83D20_113c(m, quest)
-  }
-  return 0
+  return dispatchChainedQuestFilterF0_113c(m, quest, 0)
 }
 
 /**
@@ -2249,7 +2291,7 @@ export function ACT1Q1_NpcIntroAndRewardAkaraDenOfEvil_6FC85260_113c(
  * @ordinalOrName D2Game_6FC85410
  */
 export function ACT1Q1_SequenceFilter_6FC85410_113c(
-  m: SparseMemory113c,
+  m: Memory113c,
   pQuestData: number,
 ): number {
   hitD2GameVa113c(0x6FC85410)
