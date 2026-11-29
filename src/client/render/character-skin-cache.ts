@@ -289,6 +289,13 @@ const BUILTIN_FALLBACK_SKINS: readonly CharacterSkinCatalogEntry[] = Object.free
     manifestPath: 'ba-wow-orc/skin.json',
   }),
   Object.freeze({
+    id: 'ba-android18',
+    name: Object.freeze({ zh: '人造人 18 号（武器随装备，可双持）', en: 'Android 18 (weapons follow equipment, dual wield)' }),
+    targetClass: 'ba',
+    source: 'builtin',
+    manifestPath: 'ba-android18/skin.json',
+  }),
+  Object.freeze({
     id: 'dz-malfurion',
     name: Object.freeze({ zh: '玛法里奥·怒风', en: 'Malfurion Stormrage' }),
     targetClass: 'dz',

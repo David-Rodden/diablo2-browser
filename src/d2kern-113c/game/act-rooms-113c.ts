@@ -35,6 +35,7 @@ import {
   UNITS_GetPlayerActiveWeaponFlags113c,
   UNITS_SetPlayerActiveWeaponFlags113c,
 } from '../common/composit.ts'
+import { hasLoadedU32_113c } from '../common/fog-linker-113c.ts'
 import {
   D2COMMON_SGPT_DATATABLES_VA_113C,
   D2CommonAssertError,
@@ -1321,17 +1322,33 @@ export function CLIENTS_SetPlayerCurrentRoom113c(
 }
 
 function resolveSgptDataTablesActRooms113c(m: Memory113c): number {
-  const iatVal = m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C) >>> 0
+  const sgptCommon = hasLoadedU32_113c(m, D2COMMON_SGPT_DATATABLES_VA_113C)
+    ? (m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0)
+    : 0
+  const iatVal = hasLoadedU32_113c(m, D2GAME_IAT_SGPT_DATATABLES_VA_113C)
+    ? (m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C) >>> 0)
+    : 0
+  if (iatVal === D2COMMON_SGPT_DATATABLES_VA_113C) {
+    return sgptCommon
+  }
   if (iatVal !== 0) {
-    const deref = m.u32(iatVal) >>> 0
-    if (deref !== 0 && m.u32((deref + 0xa80) >>> 0) !== 0) {
-      return deref
-    }
-    if (m.u32((iatVal + 0xa80) >>> 0) !== 0) {
+    if (sgptCommon !== 0 && iatVal === sgptCommon) {
       return iatVal
     }
+    const deref = hasLoadedU32_113c(m, iatVal) ? (m.u32(iatVal) >>> 0) : 0
+    if (sgptCommon !== 0 && deref === sgptCommon) {
+      return deref
+    }
+    if (sgptCommon === 0) {
+      if (deref !== 0 && hasLoadedU32_113c(m, (deref + 0xa80) >>> 0) && m.u32((deref + 0xa80) >>> 0) !== 0) {
+        return deref
+      }
+      if (hasLoadedU32_113c(m, (iatVal + 0xa80) >>> 0) && m.u32((iatVal + 0xa80) >>> 0) !== 0) {
+        return iatVal
+      }
+    }
   }
-  return m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0
+  return sgptCommon
 }
 
 /**

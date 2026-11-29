@@ -52,25 +52,28 @@ export const EXPECTED_NAMED_2031_STATUS: Readonly<
   'src/common/items/drop-tables.ts': { direct: 'value', transitive: 'value' },
   'src/common/items/transaction-cost.ts': { direct: 'value', transitive: 'value' },
   'src/common/items/vendor-generator.ts': { direct: 'value', transitive: 'value' },
-  'src/common/skills/formulas.ts': { direct: 'value', transitive: 'value' },
+  'src/common/skills/formulas.ts': { direct: 'none', transitive: 'none' },
   'src/server/items/cube-engine-113c.ts': { direct: 'value', transitive: 'value' },
 }
 
 // ============================================================================
 // Bridge (`src/server/net/d2gs-kernel-bridge-113c.ts`) Shrink-Only Allow-Lists
-// Phase 2B-1 ratchet: 20 direct (19 value + 1 type-only), 88 transitive (71 value + 17 type-only).
+// Phase 2B-2b ratchet: 15 direct (14 value + 1 type-only), 81 transitive (66 value + 15 type-only).
+// Retired in Phase 2B-2b: direct & transitive `calc-ast.ts`, `experience-113c.ts`, `formulas.ts`
+// (first #2031-named file to reach `{ direct: 'none', transitive: 'none' }`!), plus transitive
+// `mul-div-113c.ts` (value) and `data-registry.ts`, `animdata.ts`, `levels-meta.ts` (type-only).
+// Retired in Phase 2B-2a: direct `skills-catalog.ts` & `skills-meta.ts` (`20->18` direct),
+// demoting `skills-meta.ts` transitively from value (`71->70`) to type-only (`17->18`).
 // Retired in Phase 2B-1: direct `monsters-data.ts` & `monstats2-flags.ts`, and transitive
 // `monstats2-flags.ts`, `monstats2-flags-data.ts`, `monster-path-data.ts`.
 // ============================================================================
 
-export const MAX_BRIDGE_DIRECT_LEGACY = 20
-export const MAX_BRIDGE_TRANSITIVE_VALUE_LEGACY = 71
-export const MAX_BRIDGE_TRANSITIVE_TYPE_ONLY_LEGACY = 17
-export const MAX_BRIDGE_TRANSITIVE_TOTAL_LEGACY = 88
+export const MAX_BRIDGE_DIRECT_LEGACY = 15
+export const MAX_BRIDGE_TRANSITIVE_VALUE_LEGACY = 66
+export const MAX_BRIDGE_TRANSITIVE_TYPE_ONLY_LEGACY = 15
+export const MAX_BRIDGE_TRANSITIVE_TOTAL_LEGACY = 81
 
 export const ALLOWED_BRIDGE_DIRECT_LEGACY_VALUE_FILES: readonly string[] = [
-  'src/common/data/calc-ast.ts',
-  'src/common/data/skills-catalog.ts',
   'src/common/items/belt-model.ts',
   'src/common/items/drop-tables.ts',
   'src/common/items/embedded-drop-tables.ts',
@@ -78,10 +81,7 @@ export const ALLOWED_BRIDGE_DIRECT_LEGACY_VALUE_FILES: readonly string[] = [
   'src/common/items/inventory-model.ts',
   'src/common/items/transaction-cost.ts',
   'src/common/items/vendor-generator.ts',
-  'src/common/progression/experience-113c.ts',
   'src/common/rng/d2-rng.ts',
-  'src/common/skills/formulas.ts',
-  'src/common/skills/skills-meta.ts',
   'src/common/units/classes.ts',
   'src/common/units/npc-table.ts',
   'src/common/world/act-spawn-location.ts',
@@ -95,12 +95,10 @@ export const ALLOWED_BRIDGE_DIRECT_LEGACY_TYPE_ONLY_FILES: readonly string[] = [
 ]
 
 export const ALLOWED_BRIDGE_TRANSITIVE_LEGACY_VALUE_FILES: readonly string[] = [
-  'src/common/data/calc-ast.ts',
   'src/common/data/canonical-drop-data.ts',
   'src/common/data/canonical-npc-dialog-table.ts',
   'src/common/data/canonical-tbl-strings.ts',
   'src/common/data/canonical-vendor-data.ts',
-  'src/common/data/mul-div-113c.ts',
   'src/common/data/skills-catalog.ts',
   'src/common/formats/automap-table.ts',
   'src/common/formats/ds1.ts',
@@ -148,11 +146,8 @@ export const ALLOWED_BRIDGE_TRANSITIVE_LEGACY_VALUE_FILES: readonly string[] = [
   'src/common/items/unique-items.ts',
   'src/common/items/vendor-generator.ts',
   'src/common/items/weapons.ts',
-  'src/common/progression/experience-113c.ts',
   'src/common/rng/d2-rng.ts',
-  'src/common/skills/formulas.ts',
   'src/common/skills/skills-data.ts',
-  'src/common/skills/skills-meta.ts',
   'src/common/units/classes.ts',
   'src/common/units/cof-boxes-113c.ts',
   'src/common/units/monstats-113c-data.ts',
@@ -169,8 +164,6 @@ export const ALLOWED_BRIDGE_TRANSITIVE_LEGACY_VALUE_FILES: readonly string[] = [
 ]
 
 export const ALLOWED_BRIDGE_TRANSITIVE_LEGACY_TYPE_ONLY_FILES: readonly string[] = [
-  'src/common/data/data-registry.ts',
-  'src/common/formats/animdata.ts',
   'src/common/mpq/adpcm-tables.ts',
   'src/common/mpq/adpcm.ts',
   'src/common/mpq/archive.ts',
@@ -182,8 +175,8 @@ export const ALLOWED_BRIDGE_TRANSITIVE_LEGACY_TYPE_ONLY_FILES: readonly string[]
   'src/common/mpq/implode.ts',
   'src/common/mpq/mount.ts',
   'src/common/mpq/source.ts',
+  'src/common/skills/skills-meta.ts',
   'src/common/units/unit-types.ts',
-  'src/common/world/levels-meta.ts',
   'src/common/world/npc.ts',
   'src/common/world/quests.ts',
 ]
@@ -384,7 +377,7 @@ describe('[K5 / #2031] Bridge AST import-graph ratchet gate (src/server/net/d2gs
     expect(report.nonItemsServerFiles).toEqual([])
   })
 
-  it('enforces exact shrink-only direct legacy allow-list (19 value + 1 type-only, 0 padding, 0 additions)', () => {
+  it('enforces exact shrink-only direct legacy allow-list (14 value + 1 type-only, 0 padding, 0 additions)', () => {
     const report = evaluateLegacyImportGate(bridgeGraph, BRIDGE_GATE_POLICY)
     const fmt = (files: readonly string[], valOnly: boolean): string =>
       files.map((f) => `${f}: ${formatShortestImportChain(bridgeGraph, f, valOnly)}`).join('\n')
@@ -406,7 +399,7 @@ describe('[K5 / #2031] Bridge AST import-graph ratchet gate (src/server/net/d2gs
     expect(report.directLegacyTypeOnly).toEqual(ALLOWED_BRIDGE_DIRECT_LEGACY_TYPE_ONLY_FILES)
   })
 
-  it('enforces exact shrink-only transitive legacy allow-list (71 value + 17 type-only, 0 padding, 0 additions)', () => {
+  it('enforces exact shrink-only transitive legacy allow-list (66 value + 15 type-only, 0 padding, 0 additions)', () => {
     const report = evaluateLegacyImportGate(bridgeGraph, BRIDGE_GATE_POLICY)
     const fmt = (files: readonly string[], valOnly: boolean): string =>
       files.map((f) => `${f}: ${formatShortestImportChain(bridgeGraph, f, valOnly)}`).join('\n')
@@ -471,6 +464,60 @@ describe('[K5 / #2031] Bridge AST import-graph ratchet gate (src/server/net/d2gs
     expect(bridgeGraph.directTypeOnlyFiles).not.toContain('src/common/units/monsters-data.ts')
     expect(bridgeGraph.directValueFiles).not.toContain('src/common/units/monstats2-flags.ts')
     expect(bridgeGraph.directTypeOnlyFiles).not.toContain('src/common/units/monstats2-flags.ts')
+  })
+
+  it('Phase 2B-2a zero-tolerance retirement: direct skills-catalog.ts & skills-meta.ts absent from bridge and skills-meta.ts demoted out of transitive value', () => {
+    expect(bridgeGraph.directValueFiles).not.toContain('src/common/data/skills-catalog.ts')
+    expect(bridgeGraph.directTypeOnlyFiles).not.toContain('src/common/data/skills-catalog.ts')
+    expect(bridgeGraph.directValueFiles).not.toContain('src/common/skills/skills-meta.ts')
+    expect(bridgeGraph.directTypeOnlyFiles).not.toContain('src/common/skills/skills-meta.ts')
+    expect(bridgeGraph.valueReachable.has('src/common/skills/skills-meta.ts')).toBe(false)
+  })
+
+  it('Phase 2B-2b zero-tolerance retirement: formulas.ts, calc-ast.ts, experience-113c.ts, mul-div-113c.ts, data-registry.ts, animdata.ts, and levels-meta.ts completely unreachable from bridge (with negative re-import controls)', () => {
+    const retiredSubtree = [
+      'src/common/skills/formulas.ts',
+      'src/common/data/calc-ast.ts',
+      'src/common/progression/experience-113c.ts',
+      'src/common/data/mul-div-113c.ts',
+      'src/common/data/data-registry.ts',
+      'src/common/formats/animdata.ts',
+      'src/common/world/levels-meta.ts',
+    ]
+    for (const file of retiredSubtree) {
+      expect(
+        bridgeGraph.valueReachable.has(file),
+        `${file} must not be value-reachable from bridge`,
+      ).toBe(false)
+      expect(
+        bridgeGraph.typeOnlyReachable.has(file),
+        `${file} must not be type-reachable from bridge`,
+      ).toBe(false)
+      expect(bridgeGraph.directValueFiles).not.toContain(file)
+      expect(bridgeGraph.directTypeOnlyFiles).not.toContain(file)
+    }
+
+    // Negative controls: re-importing any retired Phase 2B-2b module into BRIDGE_ENTRY
+    // must immediately fail BRIDGE_GATE_POLICY.
+    const realBridgeSrc = readFileSync(resolve(REPO_ROOT, BRIDGE_ENTRY), 'utf8')
+    const reimportSpecifiers: ReadonlyArray<readonly [string, string]> = [
+      ['src/common/skills/formulas.ts', "import { calculateHitChance } from '../../common/skills/formulas.ts'\nvoid calculateHitChance\n"],
+      ['src/common/data/calc-ast.ts', "import { compute5BandScaling } from '../../common/data/calc-ast.ts'\nvoid compute5BandScaling\n"],
+      ['src/common/progression/experience-113c.ts', "import { calculateKillExperienceGain113c } from '../../common/progression/experience-113c.ts'\nvoid calculateKillExperienceGain113c\n"],
+      ['src/common/data/mul-div-113c.ts', "import { mulDiv } from '../../common/data/mul-div-113c.ts'\nvoid mulDiv\n"],
+    ]
+    for (const [targetFile, snippet] of reimportSpecifiers) {
+      const host = createOverlayHost(REPO_ROOT, {
+        [BRIDGE_ENTRY]: `${snippet}\n${realBridgeSrc}`,
+      })
+      const modGraph = collectAstImportGraph(REPO_ROOT, BRIDGE_ENTRY, {
+        host,
+        parseCache: sharedParseCache,
+      })
+      const modReport = evaluateLegacyImportGate(modGraph, BRIDGE_GATE_POLICY)
+      expect(modReport.ok, `Re-importing ${targetFile} must fail BRIDGE_GATE_POLICY`).toBe(false)
+      expect(modReport.unexpectedDirectValue).toContain(targetFile)
+    }
   })
 })
 

@@ -20,7 +20,7 @@ import {
   SKILLS_GetSkillIdFromSkill113c,
   SKILLS_GetSkillLevel113c,
 } from '../../d2kern-113c/common/skills.ts'
-import { STATLIST_GetUnitStat113c } from '../../d2kern-113c/common/statlist.ts'
+import { STATLIST_GetUnitBaseStat113c } from '../../d2kern-113c/common/statlist.ts'
 import { D2SkillListStrc, D2UnitStrc } from '../../d2kern-113c/mem/layout.generated.ts'
 import {
   TypedEmitter,
@@ -595,7 +595,7 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
     const fallbackBase = CANONICAL_CHARSTATS[classCode]
 
     const readStat = (statId: number, fallback: number): number =>
-      pPlayer !== 0 ? STATLIST_GetUnitStat113c(m, pPlayer, statId, 0) | 0 : fallback
+      pPlayer !== 0 ? STATLIST_GetUnitBaseStat113c(m, pPlayer, statId, 0) | 0 : fallback
 
     const base = this.baseD2sParsed
 

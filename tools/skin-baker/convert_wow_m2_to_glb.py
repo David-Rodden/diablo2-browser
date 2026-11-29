@@ -441,7 +441,16 @@ SKINS = {
         # Her swings are fast enough that 30 Hz sampling lets the tip of a long weapon drift.
         "sample_hz": 60.0,
     },
+    "ba-android18": {
+        # Skeleton and animations of the human female; the body is a mesh rigged by
+        # `rig_static_mesh.py` (`static/ba-android18.json`), read from `--static-dir`.
+        "character": {"cls": "ba", "race": "Human", "sex": "Female", "skin": 0, "hair": 0, "hair_colour": 0,
+                      "height": 1.0, "dual_wield": True},
+        "static_body": "ba-android18",
+    },
 }
+# A static body has one fixed look: only what is held in the hands follows the equipment.
+STATIC_BODY_SLOTS = ("weapon", "offhand")
 
 
 def character_spec(data: wow_mpq.WowData, race: str, sex: str, skin: int, hair: int, hair_colour: int,
@@ -591,6 +600,45 @@ def blend_over(dst: np.ndarray, src: np.ndarray, x: int, y: int) -> None:
 # Model assembly
 # ============================================================================
 
+class StaticBody:
+    """
+    A body mesh rigged to a character model's skeleton by `rig_static_mesh.py` (model units, bind
+    pose). Field names match `wow_m2.M2Model` so it can stand in as a skinning source.
+    """
+
+    def __init__(self, directory: str) -> None:
+        npz_path, tex_path = os.path.join(directory, "body.npz"), os.path.join(directory, "texture.png")
+        if not (os.path.isfile(npz_path) and os.path.isfile(tex_path)):
+            raise SystemExit(f"static body not found in {directory} (expected body.npz and texture.png; "
+                             "build them with rig_static_mesh.py)")
+        arrays = np.load(npz_path)
+        self.name = os.path.basename(directory)
+        self.skeleton = str(arrays["skeleton"])
+        self.positions = arrays["positions"].astype(np.float32)
+        self.normals = arrays["normals"].astype(np.float32)
+        self.uvs = arrays["uvs"].astype(np.float32)
+        self.bone_indices = arrays["joints"].astype(np.uint16)
+        self.bone_weights = arrays["weights"].astype(np.float32)
+        self.triangles = arrays["triangles"].astype(np.int64).reshape(-1)
+        self.pivots = arrays["pivots"].astype(np.float32)
+        self.texture = np.asarray(Image.open(tex_path).convert("RGBA")).copy()
+        self.texture[:, :, 3] = 255
+
+    def retarget(self, m: wow_m2.M2Model) -> None:
+        """Move the model's bone pivots (and the attachment points riding on them) onto this body's joints."""
+        if len(self.pivots) != len(m.bones):
+            raise SystemExit(f"static body {self.name}: rigged for {self.skeleton} ({len(self.pivots)} bones), "
+                             f"not for {m.name} ({len(m.bones)} bones)")
+        if int(self.bone_indices.max()) >= len(m.bones):
+            raise SystemExit(f"static body {self.name}: joint index outside the skeleton")
+        moved = [self.pivots[i] - bone.pivot for i, bone in enumerate(m.bones)]
+        for att in m.attachments:
+            if 0 <= att.bone < len(m.bones):
+                att.position = (att.position + moved[att.bone]).astype(np.float32)
+        for i, bone in enumerate(m.bones):
+            bone.pivot = self.pivots[i].copy()
+
+
 class BuiltSkin:
     def __init__(self) -> None:
         self.unit = glb.UnitModel()
@@ -654,9 +702,13 @@ def add_clips(out: "BuiltSkin", clip_defs, sample_hz: float = SAMPLE_HZ) -> None
         out.clip_sequences[key] = seq
 
 
-def build_skin(data: wow_mpq.WowData, spec: dict) -> BuiltSkin:
+def build_skin(data: wow_mpq.WowData, spec: dict, static_dir: str = "") -> BuiltSkin:
     out = BuiltSkin()
     m = load_model(data, spec["model"])
+    body: Optional[StaticBody] = None
+    if "static_body" in spec:
+        body = StaticBody(os.path.join(static_dir, spec["static_body"]))
+        body.retarget(m)
     out.m2 = m
     unit = out.unit
     for i, bone in enumerate(m.bones):
@@ -666,7 +718,7 @@ def build_skin(data: wow_mpq.WowData, spec: dict) -> BuiltSkin:
 
     # ---- body texture (the paper-doll canvas) ----------------------------------
     canvas: Optional[np.ndarray] = None
-    for name, region in spec["skin"]:
+    for name, region in ([] if body else spec["skin"]):
         img = load_texture(data, name)
         if region is None:
             canvas = resize_rgba(img, 512, 512).copy()
@@ -675,15 +727,19 @@ def build_skin(data: wow_mpq.WowData, spec: dict) -> BuiltSkin:
             assert canvas is not None
             x, y, w, h = REGIONS[region]
             blend_over(canvas, resize_rgba(img, w, h), x, y)
-    assert canvas is not None
-    for kind, region in (("boot", "LL"), ("boot", "FO")):
-        boots = find_component_texture(data, BOOTS_SET, kind, region, spec.get("sex", "F"))
-        if boots is None:
-            raise SystemExit(f"boots set {BOOTS_SET!r} has no {region} texture")
-        x, y, w, h = REGIONS[region]
-        blend_over(canvas, resize_rgba(boots, w, h), x, y)
-    canvas_image = unit.add_image(canvas)
-    hair_image = unit.add_image(load_texture(data, spec["hair_texture"]))
+    if body:
+        # The body's own texture is the whole look; nothing is composited onto it.
+        canvas_image, hair_image = unit.add_image(body.texture), -1
+    else:
+        assert canvas is not None
+        for kind, region in (("boot", "LL"), ("boot", "FO")):
+            boots = find_component_texture(data, BOOTS_SET, kind, region, spec.get("sex", "F"))
+            if boots is None:
+                raise SystemExit(f"boots set {BOOTS_SET!r} has no {region} texture")
+            x, y, w, h = REGIONS[region]
+            blend_over(canvas, resize_rgba(boots, w, h), x, y)
+        canvas_image = unit.add_image(canvas)
+        hair_image = unit.add_image(load_texture(data, spec["hair_texture"]))
 
     # ---- character geosets -----------------------------------------------------
     wanted = set(spec["base_geosets"]) | set(spec["default_geosets"]) | {spec["hair_geoset"], 1}
@@ -691,6 +747,12 @@ def build_skin(data: wow_mpq.WowData, spec: dict) -> BuiltSkin:
         for opt in options.values():
             wanted |= set(opt.get("geosets", [])) | set(opt.get("hide", []))
     by_game_id: Dict[int, List[int]] = {}
+    if body:
+        wanted = set()
+        unit.geosets.append(glb.Geoset(
+            body.positions * MODEL_SCALE, body.normals, body.uvs, body.bone_indices, body.bone_weights,
+            body.triangles, [glb.Layer(0, False, canvas_image)]))
+        out.sources.append((body, np.arange(len(body.positions), dtype=np.int64), None, np.zeros(3), 1.0))
     for si, sm in enumerate(m.submeshes):
         if sm.geoset_id not in wanted or sm.n_triangles == 0:
             continue
@@ -719,7 +781,7 @@ def build_skin(data: wow_mpq.WowData, spec: dict) -> BuiltSkin:
             res += by_game_id[gid]
         return res
 
-    hair = game_geosets([spec["hair_geoset"]])
+    hair = [] if body else game_geosets([spec["hair_geoset"]])
     # Not every race has a separate bald scalp geoset; without one the head geoset already covers it.
     bald = game_geosets([1]) if 1 in by_game_id else []
     hidden = set(bald)
@@ -974,13 +1036,15 @@ def render(built: BuiltSkin, selection: Dict[str, str], clip_key: str, frac: flo
 # Entry point
 # ============================================================================
 
-def convert(wow_dir: str, out_dir: str, do_verify: bool, skin: str, sheet: Optional[str]) -> None:
+def convert(wow_dir: str, out_dir: str, do_verify: bool, skin: str, sheet: Optional[str], static_dir: str = "") -> None:
     spec = SKINS[skin]
     os.makedirs(out_dir, exist_ok=True)
     data = wow_mpq.WowData(wow_dir)
     if "character" in spec:
         spec = {**character_spec(data, **spec["character"]), **{k: v for k, v in spec.items() if k != "character"}}
-    built = build_skin(data, spec)
+    if "static_body" in spec:
+        spec["slots"] = {slot: spec["slots"][slot] for slot in STATIC_BODY_SLOTS}
+    built = build_skin(data, spec, static_dir)
     glb_path = os.path.join(out_dir, "hero.glb")
     glb.write_glb(built.unit, glb_path)
     px = spec["px"]
@@ -1149,13 +1213,16 @@ def main() -> None:
     ap.add_argument("--verify", action="store_true")
     ap.add_argument("--skin", default="so-wow-human-mage", choices=sorted(SKINS))
     ap.add_argument("--sheet", help="also write an offline look sheet PNG (debugging aid)")
+    ap.add_argument("--static-dir", default=os.environ.get(
+        "STATIC_SKIN_DIR", os.path.join(os.path.expanduser("~"), "d2-data", "static-skins")),
+                    help="directory of bodies rigged by rig_static_mesh.py (one sub-directory per body)")
     ap.add_argument("--weapon-pack", action="store_true",
                     help="write the shared unique weapon pack instead of a character skin")
     args = ap.parse_args()
     if args.weapon_pack:
         convert_weapon_pack(args.wow_dir, args.out_dir, args.verify)
         return
-    convert(args.wow_dir, args.out_dir, args.verify, args.skin, args.sheet)
+    convert(args.wow_dir, args.out_dir, args.verify, args.skin, args.sheet, args.static_dir)
 
 
 if __name__ == "__main__":

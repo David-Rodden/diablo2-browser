@@ -412,6 +412,112 @@ const MONSTER_AI_TABLE_D2GAME_113C: readonly number[] = [
   0x00000001, 0x00000000, 0x6fc9b4e0, 0x00000000, 0x00000001, 0x00000000, 0x6fcc39d0, 0x6fcc59b0,
 ]
 
+export const D2GAME_SKILL_SRVSTART_TABLE_VA_113C = 0x6fd27338
+export const D2GAME_SKILL_SRVDO_TABLE_VA_113C = 0x6fd274a8
+export const D2GAME_MISSILE_SRVDO_TABLE_VA_113C = 0x6fd2d970
+export const D2GAME_MISSILE_SRVDO_COUNT_VA_113C = 0x6fd2da44
+export const D2GAME_MISSILE_SRVHIT_TABLE_VA_113C = 0x6fd2da48
+export const D2GAME_MISSILE_SRVHIT_COUNT_VA_113C = 0x6fd2db64
+export const D2GAME_MISSILE_SRVDMG_TABLE_VA_113C = 0x6fd2db68
+export const D2GAME_MISSILE_SRVDMG_COUNT_VA_113C = 0x6fd2dbe4
+
+const SKILL_SRVSTART_TABLE_D2GAME_113C: readonly number[] = [
+  0, 0x6fcc1630, 0x6fcc0e80, 0x6fcbfef0, 0x6fc6c840, 0x6fc6c1c0, 0x6fc6c720, 0x6fc6cc50,
+  0x6fc6c870, 0x6fc6c600, 0x6fc6c3a0, 0x6fc64550, 0x6fc62360, 0x6fc62230, 0x6fc62ad0, 0x6fc6ef20,
+  0x6fc6f7d0, 0x6fc6eee0, 0x6fc6dfd0, 0x6fc6ee40, 0x6fc6edd0, 0x6fc6ed60, 0x6fcb2060, 0x6fcb2030,
+  0x6fcb2df0, 0x6fcb1b40, 0x6fcb5bc0, 0x6fcb2940, 0x6fcb20c0, 0x6fcb8e90, 0, 0x6fcb9620,
+  0x6fc473c0, 0x6fc47270, 0x6fc47240, 0x6fcb8ba0, 0x6fcb8390, 0x6fc6c4f0, 0x6fc48290, 0x6fc489a0,
+  0x6fc47f30, 0x6fc48600, 0x6fcd41b0, 0x6fcd31b0, 0x6fcd4760, 0x6fcd3120, 0x6fcd3930, 0x6fcd6380,
+  0x6fcd3890, 0x6fcd5fb0, 0x6fcd3eb0, 0x6fcd2fa0, 0x6fcd2f80, 0x6fcd2ed0, 0x6fcd36a0, 0x6fcd35a0,
+  0x6fc64d70, 0x6fc64c20, 0x6fc64ed0, 0x6fc2bee0, 0x6fc2c760, 0x6fc2c1b0, 0x6fc2bf90, 0x6fc2d170,
+  0x6fcd3570, 0x6fcc1600, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0,
+]
+
+const SKILL_SRVDO_TABLE_D2GAME_113C: readonly number[] = [
+  0, 0x6fcc2c40, 0x6fcc3220, 0x6fcc2b40, 0x6fcc2ea0, 0x6fcc2a40, 0x6fc6c2a0, 0x6fc6cb00,
+  0x6fc6d420, 0x6fc49600, 0x6fc6d270, 0x6fc6d040, 0x6fc6dcd0, 0x6fc6dac0, 0x6fc6ce10, 0x6fc6d8c0,
+  0x6fc6d710, 0x6fc63b60, 0x6fc628f0, 0x6fc64390, 0x6fc630d0, 0x6fc631c0, 0x6fc63aa0, 0x6fc62730,
+  0x6fc637d0, 0x6fc62570, 0x6fc63720, 0x6fc63450, 0x6fc62d90, 0x6fc63fa0, 0x6fc705d0, 0x6fc718b0,
+  0x6fc6f920, 0x6fcb2770, 0x6fcb5690, 0x6fcb61a0, 0x6fcb5040, 0x6fcb4f50, 0x6fcb3340, 0x6fcb4970,
+  0x6fcb2230, 0x6fcb3bc0, 0x6fcb5fe0, 0x6fcb4dc0, 0x6fcb6310, 0x6fcb6280, 0x6fcb3270, 0x6fcb4b10,
+  0x6fcb5560, 0x6fcb5980, 0x6fcb3110, 0x6fcb57f0, 0x6fcb3680, 0x6fcb2cf0, 0x6fcb35f0, 0x6fc6f4d0,
+  0x6fc71750, 0x6fc71540, 0x6fc71340, 0x6fc71c60, 0x6fc70fe0, 0x6fc71a90, 0x6fc71e70, 0x6fc70190,
+  0x6fcb9290, 0x6fcba8d0, 0x6fcbaf50, 0x6fcb9d20, 0x6fc49720, 0x6fc47600, 0x6fc47b90, 0x6fc49000,
+  0x6fc476d0, 0x6fcb94c0, 0x6fc47e30, 0x6fc47c90, 0x6fc48be0, 0x6fc494a0, 0x6fc493b0, 0x6fcb9830,
+  0x6fcb93a0, 0x6fcbabc0, 0x6fcba400, 0x6fcd4660, 0x6fcd65e0, 0x6fcd58a0, 0x6fcd3060, 0x6fcd42d0,
+  0x6fcd56c0, 0x6fcd60c0, 0x6fcd2fc0, 0x6fcd5e50, 0x6fcd5600, 0x6fcd5450, 0x6fcd2e90, 0x6fcd6a60,
+  0x6fcd3770, 0x6fcd5bd0, 0x6fcd46b0, 0x6fcd52a0, 0x6fcd3d60, 0x6fcd5110, 0x6fcd4ff0, 0x6fcd3f10,
+  0x6fcd4410, 0x6fcd4de0, 0x6fcd4d30, 0x6fcd3b20, 0x6fcd5d40, 0x6fcd6790, 0x6fcd49f0, 0x6fcd39f0,
+  0x6fcd5950, 0x6fccdfa0, 0x6fc668a0, 0x6fc66720, 0x6fc66210, 0x6fc656b0, 0x6fc65600, 0x6fc66560,
+  0x6fc66000, 0x6fc66a20, 0x6fc65000, 0x6fc652c0, 0x6fc65ce0, 0x6fc2d680, 0x6fc2de70, 0x6fc2cf00,
+  0x6fc2c310, 0x6fc2dbd0, 0x6fc2d7b0, 0x6fc2d9c0, 0x6fc2d530, 0x6fc2c5d0, 0x6fc2c900, 0x6fc2cdc0,
+  0x6fc2c400, 0x6fc2dd50, 0x6fc2d370, 0x6fc2d290, 0x6fc2cb30, 0x6fc2ca20, 0x6fcb34a0, 0x6fcb4e60,
+  0x6fc63d40, 0x6fc65af0, 0x6fc65850, 0x6fc2c170, 0x6fcd4c20, 0x6fcd4b10, 0x6fcb9000, 0x6fc63610,
+  0x6fcd6840, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0,
+]
+
+const MISSILE_SRVDO_TABLE_D2GAME_113C: readonly number[] = [
+  0, 0x6fc5f540, 0x6fc61b80, 0x6fc61ae0, 0, 0x6fc61980, 0x6fc61850, 0x6fc61710,
+  0x6fc61670, 0x6fc61520, 0x6fc613d0, 0x6fc61240, 0x6fc61110, 0x6fc60eb0, 0x6fc60e10, 0x6fc60ca0,
+  0x6fc60bd0, 0x6fc60b20, 0x6fc608d0, 0x6fc5f6d0, 0x6fc60860, 0x6fc61eb0, 0x6fc606d0, 0x6fc605e0,
+  0x6fc605e0, 0x6fc604d0, 0x6fc60420, 0x6fc60280, 0x6fc60070, 0x6fc5fed0, 0x6fc5fb40, 0x6fc5f9f0,
+  0x6fc61de0, 0x6fc5fd30, 0x6fc61c30, 0x6fc5f890, 0x6fc5f670, 0x6fc5f550, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0,
+]
+
+const MISSILE_SRVHIT_TABLE_D2GAME_113C: readonly number[] = [
+  0, 0x6fc5b990, 0x6fc5e330, 0x6fc5bb60, 0x6fc5f220, 0x6fc5c700, 0x6fc5bd10, 0x6fc59fd0,
+  0x6fc59f70, 0x6fc5e0b0, 0x6fc5b140, 0x6fc5f120, 0x6fc5d020, 0x6fc5b3e0, 0x6fc5def0, 0x6fc5cdd0,
+  0x6fc5ec10, 0x6fc5eae0, 0x6fc5ea60, 0x6fc5e8a0, 0x6fc5dd60, 0x6fc5abd0, 0x6fc5db30, 0x6fc59da0,
+  0x6fc5b7c0, 0x6fc5da60, 0x6fc5c990, 0x6fc58ec0, 0x6fc5e740, 0x6fc5c850, 0, 0x6fc5a920,
+  0x6fc5be70, 0x6fc58ea0, 0, 0x6fc5e670, 0x6fc5ab30, 0x6fc58e90, 0x6fc5c5b0, 0x6fc5bc00,
+  0x6fc5c490, 0, 0, 0x6fc59e30, 0x6fc5b5f0, 0x6fc5c3b0, 0, 0x6fc5d8c0,
+  0x6fc5c260, 0, 0x6fc591a0, 0x6fc5c160, 0x6fc5c030, 0x6fc5f7d0, 0x6fc5bc80, 0x6fc596e0,
+  0x6fc5b210, 0x6fc5bbb0, 0x6fc5bed0, 0x6fc5d800, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0,
+]
+
+const MISSILE_SRVDMG_TABLE_D2GAME_113C: readonly number[] = [
+  0, 0x6fc59ce0, 0x6fc59080, 0x6fc59670, 0x6fc58e70, 0x6fc5a790, 0x6fc59c80, 0x6fc59600,
+  0x6fc58ff0, 0x6fc59560, 0x6fc59040, 0x6fc59bd0, 0x6fc5a850, 0x6fc5aaa0, 0x6fc59a40, 0,
+  0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0,
+]
+
+/**
+ * Hydrates all 5 authentic `D2Game.dll` `.data` skill & missile function-pointer dispatch tables
+ * (`0x6FD27338`, `0x6FD274A8`, `0x6FD2D970` + count `0x6FD2DA44 = 53`, `0x6FD2DA48` + count
+ * `0x6FD2DB64 = 71`, `0x6FD2DB68` + count `0x6FD2DBE4 = 31`) with ZERO `.bss` or seed resets.
+ */
+export function hydrateD2GameSkillDispatchTables113c(m: Memory113c): void {
+  for (let i = 0; i < SKILL_SRVSTART_TABLE_D2GAME_113C.length; i++) {
+    m.setU32((D2GAME_SKILL_SRVSTART_TABLE_VA_113C + i * 4) >>> 0, SKILL_SRVSTART_TABLE_D2GAME_113C[i]! >>> 0)
+  }
+  for (let i = 0; i < SKILL_SRVDO_TABLE_D2GAME_113C.length; i++) {
+    m.setU32((D2GAME_SKILL_SRVDO_TABLE_VA_113C + i * 4) >>> 0, SKILL_SRVDO_TABLE_D2GAME_113C[i]! >>> 0)
+  }
+  for (let i = 0; i < MISSILE_SRVDO_TABLE_D2GAME_113C.length; i++) {
+    m.setU32((D2GAME_MISSILE_SRVDO_TABLE_VA_113C + i * 4) >>> 0, MISSILE_SRVDO_TABLE_D2GAME_113C[i]! >>> 0)
+  }
+  m.setU32(D2GAME_MISSILE_SRVDO_COUNT_VA_113C, MISSILE_SRVDO_TABLE_D2GAME_113C.length >>> 0)
+  for (let i = 0; i < MISSILE_SRVHIT_TABLE_D2GAME_113C.length; i++) {
+    m.setU32((D2GAME_MISSILE_SRVHIT_TABLE_VA_113C + i * 4) >>> 0, MISSILE_SRVHIT_TABLE_D2GAME_113C[i]! >>> 0)
+  }
+  m.setU32(D2GAME_MISSILE_SRVHIT_COUNT_VA_113C, MISSILE_SRVHIT_TABLE_D2GAME_113C.length >>> 0)
+  for (let i = 0; i < MISSILE_SRVDMG_TABLE_D2GAME_113C.length; i++) {
+    m.setU32((D2GAME_MISSILE_SRVDMG_TABLE_VA_113C + i * 4) >>> 0, MISSILE_SRVDMG_TABLE_D2GAME_113C[i]! >>> 0)
+  }
+  m.setU32(D2GAME_MISSILE_SRVDMG_COUNT_VA_113C, MISSILE_SRVDMG_TABLE_D2GAME_113C.length >>> 0)
+}
+
 /**
  * Hydrates `D2Game.dll` `.data` AI dispatch tables (`SPECIAL_AI_TABLE_D2GAME_113C` at `0x6FD2E668`,
  * 72 dwords, file offset `0x10E668`; `MONSTER_AI_TABLE_D2GAME_113C` at `0x6FD2E788`, 592 dwords,
@@ -465,12 +571,287 @@ export function initD2GameGlobalsInMem113c(m: Memory113c, pDataTables: number): 
   m.setU32(D2GAME_IAT_GDW_BITMASKS_VA_113C, D2GAME_GDW_BITMASKS_DATA_VA_113C)
   m.setU32(0x6fdd9078, D2GAME_GDW_BITMASKS_DATA_VA_113C)
   m.setU32(0x6fdd90b0, D2GAME_GDW_BITMASKS_DATA_VA_113C)
-  // Hydrate D2Common default equipment grid 0 dimensions (13 body slots x 1) at 0x6FDED378
+  // Hydrate D2Common default equipment grid 0 dimensions (13 body slots x 1) at 0x6FDED378 (16-byte D2InventoryGridInfoStrc)
+  m.fill(0x6fded378, 16, 0)
   m.setU8(0x6fded378, 13)
   m.setU8(0x6fded379, 1)
-  // Hydrate D2Game MonUMod init table (0x6FD2E550, 44 dwords) and default Experience.bin maxLvl = 99
-  m.fill(0x6fd2e550, 0xc0, 0)
-  m.setU32(0x6fd2e550 + 1 * 4, 0x6fc43020)
+  // Hydrate D2Game item-event callback table (0x6FD277A8, 50 dwords, indices 1..31 from D2Game.dll)
+  if (
+    !hasLoadedU32_113c(m, 0x6fd277a8) ||
+    !hasLoadedU32_113c(m, 0x6fd277ac) ||
+    m.u32(0x6fd277ac) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd27824) ||
+    m.u32(0x6fd27824) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2786c)
+  ) {
+    m.fill(0x6fd277a8, 50 * 4, 0)
+    const itemEventEntries: readonly [number, number][] = [
+      [1, 0x6fc634e0], [2, 0x6fc62c70], [3, 0x6fc62b40], [4, 0x6fc6f090],
+      [5, 0x6fc6e760], [6, 0x6fccd910], [7, 0x6fccce60], [8, 0x6fccf2e0],
+      [9, 0x6fcce0e0], [10, 0x6fccd860], [11, 0x6fccd7b0], [12, 0x6fccd6c0],
+      [13, 0x6fcccda0], [14, 0x6fccd580], [15, 0x6fccd410], [16, 0x6fcccc30],
+      [17, 0x6fcccba0], [18, 0x6fccca70], [19, 0x6fccd2a0], [20, 0x6fccddc0],
+      [21, 0x6fccdce0], [22, 0x6fc6dfe0], [23, 0x6fc6e5f0], [24, 0x6fc61fb0],
+      [25, 0x6fc64600], [26, 0x6fc6e500], [27, 0x6fc6ef70], [28, 0x6fcccb10],
+      [29, 0x6fccc910], [30, 0x6fccdbf0], [31, 0x6fccf210],
+    ]
+    for (let i = 0; i < itemEventEntries.length; i++) {
+      const [idx, va] = itemEventEntries[i]!
+      m.setU32((0x6fd277a8 + idx * 4) >>> 0, va >>> 0)
+    }
+  }
+  // Hydrate D2Game Find Potion row ceiling (0x6FD2E49C = 15) and monster aura table (0x6FD2E4A0, 8x5 dwords)
+  if (
+    !hasLoadedU32_113c(m, 0x6fd2e49c) ||
+    m.u32(0x6fd2e49c) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2e4a0) ||
+    !hasLoadedU32_113c(m, 0x6fd2e4ac) ||
+    m.u32(0x6fd2e4ac) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2e53c) ||
+    m.u32(0x6fd2e53c) === 0
+  ) {
+    m.setU32(0x6fd2e49c, 15)
+    const monAuraTable: readonly number[] = [
+      0, 0, 1, 6, 98,
+      0, 0, 1, 6, 102,
+      0, 0, 1, 5, 108,
+      0, 0, 1, 7, 114,
+      0, 0, 1, 8, 123,
+      0, 0, 1, 8, 122,
+      20, 0, 1, 8, 118,
+      999, 0, 0, 1, 103,
+    ]
+    for (let i = 0; i < monAuraTable.length; i++) {
+      m.setU32((0x6fd2e4a0 + i * 4) >>> 0, monAuraTable[i]! >>> 0)
+    }
+  }
+  // Hydrate full D2Game MonUMod init table (0x6FD2E550, 44 dwords from D2Game.dll incl. [43] sentinel)
+  if (
+    !hasLoadedU32_113c(m, 0x6fd2e550) ||
+    !hasLoadedU32_113c(m, 0x6fd2e554) ||
+    m.u32(0x6fd2e554) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2e558) ||
+    m.u32(0x6fd2e558) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2e5fc) ||
+    m.u32(0x6fd2e5fc) === 0
+  ) {
+    m.fill(0x6fd2e550, 44 * 4, 0)
+    const monUModEntries: readonly [number, number][] = [
+      [1, 0x6fc43020], [2, 0x6fc42fa0], [4, 0x6fc41e80], [5, 0x6fc42bc0],
+      [6, 0x6fc42880], [8, 0x6fc41be0], [9, 0x6fc42740], [16, 0x6fc42da0],
+      [17, 0x6fc42600], [18, 0x6fc42490], [23, 0x6fc42320], [25, 0x6fc421d0],
+      [26, 0x6fc441b0], [27, 0x6fc41be0], [28, 0x6fc41be0], [30, 0x6fc44cd0],
+      [36, 0x6fc43850], [37, 0x6fc43810], [38, 0x6fc437c0], [39, 0x6fc42d00],
+      [41, 0x6fc469f0], [43, 0xdeaddead],
+    ]
+    for (let i = 0; i < monUModEntries.length; i++) {
+      const [idx, va] = monUModEntries[i]!
+      m.setU32((0x6fd2e550 + idx * 4) >>> 0, va >>> 0)
+    }
+  }
+  // Hydrate D2Game .rdata Spectral Hit elemental triples (`0x6FD1CE00..0x6FD1CE3C`, 60B = 5x3 int32s).
+  if (
+    !hasLoadedU32_113c(m, 0x6fd1ce00) ||
+    m.u32(0x6fd1ce00) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd1ce38) ||
+    m.u32(0x6fd1ce38) === 0
+  ) {
+    const spectralHitTable: readonly number[] = [
+      48, 49, 0xffffffff,
+      50, 51, 0xffffffff,
+      52, 53, 0xffffffff,
+      54, 55, 56,
+      57, 58, 59,
+    ]
+    for (let i = 0; i < spectralHitTable.length; i++) {
+      m.setU32((0x6fd1ce00 + i * 4) >>> 0, spectralHitTable[i]! >>> 0)
+    }
+  }
+  // Hydrate D2Game .rdata base boss/minion MonUMod IDs (`0x6FD1CE7C..0x6FD1CE8C`, 16B = [1, 2, 3, 4]).
+  if (
+    !hasLoadedU32_113c(m, 0x6fd1ce7c) ||
+    m.u32(0x6fd1ce7c) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd1ce88) ||
+    m.u32(0x6fd1ce88) === 0
+  ) {
+    const baseUModIds: readonly number[] = [1, 2, 3, 4]
+    for (let i = 0; i < baseUModIds.length; i++) {
+      m.setU32((0x6fd1ce7c + i * 4) >>> 0, baseUModIds[i]! >>> 0)
+    }
+  }
+  // Hydrate D2Game .rdata monster event handler table (`0x6FD1BC14..0x6FD1BC50`, 60B = 15 dwords; [2]=0x6FCBD3B0).
+  if (
+    !hasLoadedU32_113c(m, 0x6fd1bc14) ||
+    m.u32(0x6fd1bc14) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd1bc1c) ||
+    m.u32(0x6fd1bc1c) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd1bc44) ||
+    m.u32(0x6fd1bc44) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd1bc4c)
+  ) {
+    const monEventHandlers: readonly number[] = [
+      0x6fc952e0, 0x6fc952a0, 0x6fcbd3b0, 0x6fc96740, 0,
+      0x6fcbe8e0, 0x6fc96570, 0x6fc469b0, 0x6fcc1e80, 0x6fcc37d0,
+      0x6fc94e40, 0, 0x6fc94870, 0, 0,
+    ]
+    for (let i = 0; i < monEventHandlers.length; i++) {
+      m.setU32((0x6fd1bc14 + i * 4) >>> 0, monEventHandlers[i]! >>> 0)
+    }
+  }
+  // Hydrate D2Game .rdata Shadow Master AI init slot pairs (`0x6FD1CEE8..0x6FD1CEF8`, 16B = [2, 0, 4, 0]).
+  if (
+    !hasLoadedU32_113c(m, 0x6fd1cee8) ||
+    m.u32(0x6fd1cee8) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd1cef0) ||
+    m.u32(0x6fd1cef0) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd1cef4)
+  ) {
+    const shadowMasterInitSlots: readonly number[] = [2, 0, 4, 0]
+    for (let i = 0; i < shadowMasterInitSlots.length; i++) {
+      m.setU32((0x6fd1cee8 + i * 4) >>> 0, shadowMasterInitSlots[i]! >>> 0)
+    }
+  }
+  // Hydrate D2Game .rdata Catapult AI skill table (`0x6FD1B69C..0x6FD1B6B0`, 20B = [0x11F..0x131]).
+  if (
+    !hasLoadedU32_113c(m, 0x6fd1b69c) ||
+    m.u32(0x6fd1b69c) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd1b6ac) ||
+    m.u32(0x6fd1b6ac) === 0
+  ) {
+    const catapultSkills: readonly number[] = [0x11f, 0x120, 0x12f, 0x130, 0x131]
+    for (let i = 0; i < catapultSkills.length; i++) {
+      m.setU32((0x6fd1b69c + i * 4) >>> 0, catapultSkills[i]! >>> 0)
+    }
+  }
+  // Hydrate D2Game .rdata Cardinal Beam Turret AI direction LUTs (`0x6FD1BB08..0x6FD1BB50`, 72B = 18 dwords).
+  if (
+    !hasLoadedU32_113c(m, 0x6fd1bb08) ||
+    m.u32(0x6fd1bb08) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd1bb20) ||
+    m.u32(0x6fd1bb20) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd1bb48) ||
+    m.u32(0x6fd1bb48) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd1bb4c)
+  ) {
+    const beamTurretDirs: readonly number[] = [
+      0x1100311f, 0x00000000, 0x00000000, 0x00000000,
+      0x01010100, 0x01010101, 0x01010101, 0x01010101,
+      0x02020201, 0x02020202, 0x02020202, 0x02020202,
+      0x03030302, 0x03030303, 0x03030303, 0x03030303,
+      0x00000003, 0x00000000,
+    ]
+    for (let i = 0; i < beamTurretDirs.length; i++) {
+      m.setU32((0x6fd1bb08 + i * 4) >>> 0, beamTurretDirs[i]! >>> 0)
+    }
+  }
+  // Hydrate D2Game .rdata diagonal-5 monster AI offset pairs (`0x6FD1D038..0x6FD1D058`, 32B = 4x2 int32s).
+  if (
+    !hasLoadedU32_113c(m, 0x6fd1d038) ||
+    m.u32(0x6fd1d038) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd1d054) ||
+    m.u32(0x6fd1d054) === 0
+  ) {
+    const diag5Offsets: readonly number[] = [
+      0xfffffffb, 0xfffffffb, 5, 0xfffffffb, 5, 5, 0xfffffffb, 5,
+    ]
+    for (let i = 0; i < diag5Offsets.length; i++) {
+      m.setU32((0x6fd1d038 + i * 4) >>> 0, diag5Offsets[i]! >>> 0)
+    }
+  }
+  // Hydrate D2Game .data preset monster AI flag masks (`0x6FD2E600..0x6FD2E608`, 8B = [1, 2]).
+  if (
+    !hasLoadedU32_113c(m, 0x6fd2e600) ||
+    m.u32(0x6fd2e600) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2e604) ||
+    m.u32(0x6fd2e604) === 0
+  ) {
+    m.setU32(0x6fd2e600, 1)
+    m.setU32(0x6fd2e604, 2)
+  }
+  // Hydrate D2Game .data Fallen Shaman preset pack table (`0x6FD2F3C0..0x6FD2F3FC`, 60B = 15 dwords).
+  if (
+    !hasLoadedU32_113c(m, 0x6fd2f3c0) ||
+    m.u32(0x6fd2f3c0) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2f3f8) ||
+    m.u32(0x6fd2f3f8) === 0
+  ) {
+    const fallenShamanPack: readonly number[] = [
+      4, 0, 1,
+      1, 1, 1,
+      1, 0xffffffff, 3,
+      0xffffffff, 0xffffffff, 3,
+      0xffffffff, 1, 3,
+    ]
+    for (let i = 0; i < fallenShamanPack.length; i++) {
+      m.setU32((0x6fd2f3c0 + i * 4) >>> 0, fallenShamanPack[i]! >>> 0)
+    }
+  }
+  // Hydrate D2Game .data MonUMod callback matrix (`0x6FD2F448..0x6FD2F850`, 43x6 dwords = 1,032B).
+  if (
+    !hasLoadedU32_113c(m, 0x6fd2f448) ||
+    !hasLoadedU32_113c(m, 0x6fd2f4fc) ||
+    m.u32(0x6fd2f4fc) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2f6d0) ||
+    m.u32(0x6fd2f6d0) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2f840) ||
+    m.u32(0x6fd2f840) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2f84c)
+  ) {
+    m.fill(0x6fd2f448, 43 * 24, 0)
+    const monUModMatrixEntries: readonly [number, number][] = [
+      [45, 0x6fc44250], [55, 0x6fc41bb0], [56, 0x6fc466b0], [61, 0x6fc41a90],
+      [62, 0x6fc46230], [84, 0x6fc418a0], [91, 0x6fc43bf0], [103, 0x6fc41ad0],
+      [104, 0x6fc46320], [106, 0x6fc468c0], [109, 0x6fc41a90], [110, 0x6fc462d0],
+      [114, 0x6fc41b30], [119, 0x6fc43670], [121, 0x6fc41b00], [122, 0x6fc460d0],
+      [128, 0x6fc43440], [133, 0x6fc45e60], [138, 0x6fc45cc0], [147, 0x6fc44440],
+      [162, 0x6fc42b60], [167, 0x6fc43650], [179, 0x6fc45ad0], [187, 0x6fc41a90],
+      [188, 0x6fc465e0], [193, 0x6fc41a90], [194, 0x6fc44300], [199, 0x6fc43390],
+      [200, 0x6fc457d0], [205, 0x6fc43570], [206, 0x6fc43e20], [211, 0x6fc41a70],
+      [241, 0x6fc42b10], [248, 0x6fc43320], [253, 0x6fc41a90], [254, 0x6fc46520],
+    ]
+    for (let i = 0; i < monUModMatrixEntries.length; i++) {
+      const [idx, va] = monUModMatrixEntries[i]!
+      m.setU32((0x6fd2f448 + idx * 4) >>> 0, va >>> 0)
+    }
+  }
+  // Hydrate D2Game .data single-player save enable flag (`0x6FD2D8BC = 1`, verified vs D2Game.dll),
+  // read by `PLAYERSAVE_SaveSinglePlayerCharFileToDisk_6FC73F10_113c` during player death save.
+  if (!hasLoadedU32_113c(m, 0x6fd2d8bc) || (m.u32(0x6fd2d8bc) >>> 0) === 0) {
+    m.setU32(0x6fd2d8bc, 1)
+  }
+  // Hydrate D2Game IAT `IsBadCodePtr` (`0x6FD18D14 = 0`, matching `k4-quest-replay-113c.ts:1351`),
+  // read by `SKILLS_ForEachUnitInSearchRadius_6FCBEEB0_113c` (Baal `cid=543`, Redemption, etc.).
+  if (!hasLoadedU32_113c(m, 0x6fd18d14)) {
+    m.setU32(0x6fd18d14, 0)
+  }
+  // Hydrate D2Game .data Andariel quest drop gem FourCC tables (`0x6FD2A4D8` 28B chipped,
+  // `0x6FD2A4F4` 28B standard), read by `ACT1Q6_OnAndarielKilled_6FC87E00_113c`.
+  if (
+    !hasLoadedU32_113c(m, 0x6fd2a4d8) ||
+    m.u32(0x6fd2a4d8) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2a4f0) ||
+    m.u32(0x6fd2a4f0) === 0
+  ) {
+    const andarielChippedGems: readonly number[] = [
+      0x20766367, 0x20726367, 0x20626367, 0x20796367, 0x20676367, 0x20776367, 0x20636b73,
+    ]
+    for (let i = 0; i < andarielChippedGems.length; i++) {
+      m.setU32((0x6fd2a4d8 + i * 4) >>> 0, andarielChippedGems[i]! >>> 0)
+    }
+  }
+  if (
+    !hasLoadedU32_113c(m, 0x6fd2a4f4) ||
+    m.u32(0x6fd2a4f4) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2a50c) ||
+    m.u32(0x6fd2a50c) === 0
+  ) {
+    const andarielStandardGems: readonly number[] = [
+      0x20767367, 0x20727367, 0x20627367, 0x20797367, 0x20677367, 0x20777367, 0x20756b73,
+    ]
+    for (let i = 0; i < andarielStandardGems.length; i++) {
+      m.setU32((0x6fd2a4f4 + i * 4) >>> 0, andarielStandardGems[i]! >>> 0)
+    }
+  }
   const itemClearFlags = [0x20, 0x02, 0x08, 0x80, 0x40, 0x01, 0x200, 0x40000]
   m.setU32(0x6fd2f0c8, itemClearFlags.length)
   for (let i = 0; i < itemClearFlags.length; i++) {
@@ -484,8 +865,6 @@ export function initD2GameGlobalsInMem113c(m: Memory113c, pDataTables: number): 
   for (let i = 0; i < itemClearCmdFlags.length; i++) {
     m.setU32((0x6fd2f0f0 + i * 4) >>> 0, itemClearCmdFlags[i]! >>> 0)
   }
-  m.setU32(0x6fdf1480, 99)
-  m.setU32(0x6fdf1474, 0x6fdf1480)
   for (let i = 0; i < 9; i++) {
     const bonus = PLAYER_BONUS_TABLE_9_113C[i]! >>> 0
     m.setU32((D2GAME_PLAYER_HP_BONUS_TABLE_VA_113C + i * 4) >>> 0, bonus)
@@ -504,6 +883,7 @@ export function initD2GameGlobalsInMem113c(m: Memory113c, pDataTables: number): 
     )
   }
   hydrateD2GameAiDispatchTables113c(m)
+  hydrateD2GameSkillDispatchTables113c(m)
   m.setU32(D2GAME_CHEST_GARGOYLE_PTRS_VA_113C, 0x6fd22910)
   const initBssDword = (addr: number): void => {
     if (alreadyBoundSameTables) {
@@ -3288,7 +3668,7 @@ export function MONSTER_GetDifficultyAndPlayerBonus113c(
     hasLoadedU32_113c(m, 0x6fdf0b54) &&
     hasLoadedU32_113c(m, 0x6fdf0b58) &&
     m.u32(0x6fdf0b54) !== 0 &&
-    m.u32(0x6fdf0b58) !== 0
+    (m.u32(0x6fdf0b58) | 0) > 0
   if (hasDiffLevelsTable) {
     const pDiffRec = DATATBLS_GetMonLvlTxtRecord113c(m, nDiff) >>> 0
     if (pDiffRec !== 0) {

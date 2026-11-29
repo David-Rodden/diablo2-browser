@@ -262,3 +262,59 @@ npx tsx tools/skin-baker/gen-war3-skins.ts public/skins so-wow-human-mage
 - 角色选择界面的篝火仍显示原版法师。
 - 线上站点需要单独部署皮肤资产（资产不入库）。
 - 这些美术资源的版权属于其权利人，公开站点使用前需自行判断。
+
+## 13. 把一个没有骨骼的静态模型做成皮肤
+
+`ba-android18`（野蛮人）就是这样做的：来源是一个 T 姿势、单网格、带一张底色贴图、**没有骨骼也没有动画**的 `.glb`。做法是借用 WoW 人类女性的骨骼和全部动作，只把身体网格换掉。
+
+```mermaid
+flowchart LR
+  A["静态 T 姿势 .glb"] --> B["rig_static_mesh.py：减面 + 蒙皮 + 手臂放下"]
+  B --> C["body.npz + texture.png"]
+  C --> D["convert_wow_m2_to_glb.py：static_body"]
+  D --> E["gen-war3-skins.ts 打包"]
+```
+
+### 13.1 步骤
+
+```bash
+# 1. 绑定（只有这一步需要 pymeshlab：pip install pymeshlab）
+python3 tools/skin-baker/rig_static_mesh.py \
+  --source "$STATIC_SKIN_DIR/ba-android18/source.glb" \
+  --config tools/skin-baker/static/ba-android18.json \
+  --out-dir "$STATIC_SKIN_DIR/ba-android18" --preview <png>
+
+# 2. 转换自检 + 效果图，再打包
+python3 tools/skin-baker/convert_wow_m2_to_glb.py --out-dir <tmp> --skin ba-android18 --verify --sheet <png>
+npx tsx tools/skin-baker/gen-war3-skins.ts public/skins ba-android18
+```
+
+`STATIC_SKIN_DIR` 默认是 `<home>/d2-data/static-skins`，每个身体一个子目录（`body.npz`、`texture.png`）。源模型和产物都不入库。
+
+### 13.2 `rig_static_mesh.py` 做了什么
+
+1. **减面**：带贴图坐标的二次误差边折叠，200 万面 → 14000 面（约 9000 顶点，单个 geoset 上限 65535）。贴图缩到 512。
+2. **换坐标并缩放**：glTF（y 向上、z 朝前）→ 模型坐标（x 朝前、y 向左、z 向上），脚底在 z = 0，身高等于参考模型。
+3. **解析式蒙皮**：T 姿势下分段很简单——手臂链只看 `|y|`，腿和躯干链只看 `z`，各关节处用平滑过渡。头发垂在脖子和肩膀旁边但必须整体跟头走，用贴图颜色区分（金发：G 通道明显高于 B）。
+4. **手臂放下**：参考骨骼的绑定姿势是手臂下垂，不是 T 姿势；动画里的旋转都相对这个姿势。所以把手臂绕肩、肘弯到参考骨骼的手臂方向。弯的时候每个顶点按自己的权重转对应比例的角度（弯曲变形），比线性混合两个姿势更能保住肩部体积。
+5. **骨骼轴点搬家**：把参考骨骼的轴点移到这个模型自己的关节上，保留模型本身的比例。没有标志点的骨骼（手指、挂点等）保持与最近的有标志点祖先的相对位置；`anchors` 可以改某个子树挂在谁下面（盾牌挂点改成跟手腕走，因为前臂比参考模型短）。
+
+标志点都在 `tools/skin-baker/static/<皮肤>.json` 里，单位是模型单位。换模型时先看 `--preview` 的图（左边三格是绑定姿势，右边三格按骨骼着色），再调数值。
+
+### 13.3 转换器里的 `static_body`
+
+`SKINS` 里写 `"static_body": "<子目录名>"`，同时用 `character` 指定借哪个种族的骨骼：
+
+- 读入 `body.npz` 后先改写参考模型的骨骼轴点，挂点位置跟着所在骨骼一起平移；之后的采样、自检、渲染框都用改写后的骨骼。
+- 身体是一个 geoset、一张贴图，外观固定。纸娃娃只保留 `weapon` 和 `offhand` 两个槽，衣服和头盔不参与（运行时对皮肤没有的槽位本来就忽略）。
+- 握持动作、双持、精英暗金武器包照常工作。
+
+注册位置与第 6 节相同：`gen-war3-skins.ts` 的 `WAR3_SKINS`、`plugins/character-skins/index.ts`、`character-skin-cache.ts` 的 `BUILTIN_FALLBACK_SKINS`。它是可选外观，野蛮人的默认外观没有变。
+
+### 13.4 限制
+
+- 手是整只绑在手骨上的，手指不会握拢；手掌保持 T 姿势时摊开的样子。
+- 手臂比参考模型短，双手武器的两只手不一定都落在握柄上。
+- 衣服、头盔、手套、鞋子都不随装备变化。
+- 肩部是弯下来的，近看比原模型方一些；游戏里的显示尺寸下看不出来。
+- 用临时资源目录（`D2W_PUBLIC_DIR`）做浏览器验证时，`.glb` 必须同时能在该检出自己的 `public/skins/` 下找到，否则开发服务器的首页回退会把请求重定向到 `/`，页面里报 `Invalid GLB: bad magic`。把 `public/skins` 链到临时目录即可。

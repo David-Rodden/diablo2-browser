@@ -7,6 +7,8 @@
  * with zero filtering, masking, sorting, deduping, or truncation.
  */
 
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { STATLIST_GetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
 import { UNIT_MONSTER } from '../../../src/d2kern-113c/common/unit.ts'
@@ -20,7 +22,7 @@ import {
   runDualDriveS2C113c,
   type DualDriveResult113c,
 } from '../../../tools/oracle/kern-replay/bridge-driver.ts'
-import { loadGolden113c } from '../../../tools/oracle/kern-replay/replay-113c.ts'
+import { REPO_ROOT_113C, loadGolden113c } from '../../../tools/oracle/kern-replay/replay-113c.ts'
 
 const PHASE_2B1_MONSTER_SPAWN_VAS_113C: readonly string[] = [
   'D2Game:0x6FD0EF10', // MONSTER_Create113c
@@ -31,6 +33,16 @@ const PHASE_2B1_MONSTER_SPAWN_VAS_113C: readonly string[] = [
   'D2Game:0x6FC67A20', // REGPOP_PopulateRoomMonsters113c
   'D2Game:0x6FCACA20', // D2GAME_PACKET_SendMonsterAssign113c
   'D2Common:0x6FDA4A00', // DATATBLS_CalculateMonsterStatsByLevel113c
+]
+
+const PHASE_2B2_COMBAT_EXP_VAS_113C: readonly string[] = [
+  'D2Game:0x6FCEE9D0', // C2S_Packet06_LeftSkillOnUnit113c
+  'D2Game:0x6FCFDE90', // SUNITDMG_CheckToHit113c
+  'D2Game:0x6FCFC530', // SUNITDMG_ComputeWeaponBaseDamage113c
+  'D2Game:0x6FCFD450', // SUNITDMG_FillDamageValues113c
+  'D2Game:0x6FCFED30', // SUNITDMG_ExecuteEvents113c
+  'D2Game:0x6FCFCF20', // SUNITDMG_ApplySideEffectsAndKill113c
+  'D2Game:0x6FCFE6D0', // SUNITDMG_AddPlayerExperienceAndCheckLevelUp113c
 ]
 
 const MONSTER_PARITY_STATS_113C: readonly number[] = [
@@ -72,6 +84,7 @@ function assertMonsterKernelStateParity113c(
   acRecords: readonly Extracted0xAcRecord113c[],
 ): void {
   const checked = new Set<number>()
+  let liveChecked = 0
   for (const rec of acRecords) {
     if (checked.has(rec.unitId)) continue
     checked.add(rec.unitId)
@@ -87,8 +100,12 @@ function assertMonsterKernelStateParity113c(
       UNIT_MONSTER,
       rec.unitId,
     ) >>> 0
-    expect(pBridge, `bridge monster uid=${rec.unitId} must exist in kernel hash`).not.toBe(0)
-    expect(pReplay, `replay monster uid=${rec.unitId} must exist in kernel hash`).not.toBe(0)
+    expect(
+      pBridge === 0,
+      `bridge vs replay monster presence mismatch for uid=${rec.unitId}`,
+    ).toBe(pReplay === 0)
+    if (pBridge === 0 && pReplay === 0) continue
+    liveChecked++
     expect(res.bridgeMemory.get(pBridge, D2UnitStrc.dwClassId) >>> 0).toBe(
       res.replayMemory.get(pReplay, D2UnitStrc.dwClassId) >>> 0,
     )
@@ -105,6 +122,7 @@ function assertMonsterKernelStateParity113c(
       ).toBe(STATLIST_GetUnitStat113c(res.replayMemory, pReplay, statId, 0) | 0)
     }
   }
+  expect(liveChecked, 'expected at least one live post-boot monster to verify').toBeGreaterThan(0)
 }
 
 export interface ExpectedBridgeReplayDivergence113c {
@@ -120,16 +138,9 @@ export interface ExpectedBridgeReplayDivergence113c {
  * Shrink-only ledger of gameplay paths in `D2gsKernelBridge113c` not yet rewired to pure
  * `src/d2kern-113c/` handlers. Each phase removes its entries until Phase 2E empties this array.
  * Retired in Phase 2B-1: `monster-spawn-stats` (8 -> 7).
+ * Retired in Phase 2B-2b: `combat-skills-and-exp` (7 -> 6).
  */
 export const EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C: readonly ExpectedBridgeReplayDivergence113c[] = [
-  {
-    id: 'combat-skills-and-exp',
-    targetPhase: '2B',
-    bridgeIntercept: 'D2gsKernelBridge113c.handleGameplayQueue1Packet (0x05..0x11 -> handleC2SSkillUse)',
-    targetKernelSymbol: 'C2S_Packet05..11_* / SUNITDMG_* / PLAYER_LevelUp_6FD0B090_113c',
-    parityScenario: 'a1-bloodmoor-melee',
-    notes: 'Skill cast & melee C2S opcodes 0x05..0x11 are intercepted by legacy handleC2SSkillUse before 0x6FCEC550.',
-  },
   {
     id: 'kernel-item-units',
     targetPhase: '2C',
@@ -173,17 +184,22 @@ export const EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C: readonly ExpectedBridgeRep
   {
     id: 'drlg-world-and-slice-standins',
     targetPhase: '2E',
-    bridgeIntercept: 'D2gsKernelBridge113c.initFreshKernelWorld / warpClientToArea / 0x49 / standalone synthetic 0x0F,0x0D,0x95,0x96 / SLICE_*',
+    bridgeIntercept: 'D2gsKernelBridge113c.initFreshKernelWorld / warpClientToArea / 0x49 / standalone synthetic 0x0F,0x0D / SLICE_*',
     targetKernelSymbol: 'DRLG full world + GAME_UpdateActRooms113c + full 0x6FC4E050',
     parityScenario: 'k4-waypoint-travel',
-    notes: 'Standalone single-room bootstrap, synthetic local-sync shims (0x0F/0x0D/0x95/0x96), and SLICE_* stand-ins remain until Phase 2E.',
+    notes: 'Standalone single-room bootstrap, synthetic local-sync shims (0x0F/0x0D), and SLICE_* stand-ins remain until Phase 2E.',
   },
 ]
 
 const BASELINE_PARITY_SCENARIOS = new Set([
   'a1-town-walk',
   'p52-item-defense',
+  'a1-bloodmoor-melee',
   'a1c-bloodmoor-fallen',
+  'p52-dot-ticks',
+  'p52-sorceress-elemental',
+  'p52-necromancer-curses',
+  'k6-nightmare-bloodmoor-combat',
 ])
 
 describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113c vs ReplayKernel113c)', () => {
@@ -277,12 +293,12 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     expect(vsGolden.equal).toBe(true)
   }, 120_000)
 
-  it('achieves 0-mismatch raw byte-for-byte S2C equality on a1c-bloodmoor-fallen (F3..F719: 717F, 81 pkts, 717 B, 7 post-boot 0xAC Zombie + Fallen spawns)', () => {
+  it('achieves 0-mismatch raw byte-for-byte S2C equality on a1-bloodmoor-melee (1,798F, 163 pkts, 1,839 B) + 3-way real-DLL golden match + combat/XP VA hits', () => {
     beginVaTrace113c()
     let res: DualDriveResult113c
     let vaHits: Set<string>
     try {
-      res = runDualDriveS2C113c({ scenarioName: 'a1c-bloodmoor-fallen', maxFrame: 719 })
+      res = runDualDriveS2C113c({ scenarioName: 'a1-bloodmoor-melee' })
     } finally {
       vaHits = endVaTrace113c()
     }
@@ -291,19 +307,67 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
     expect(res.worldsIndependent).toBe(true)
     expect(res.bridgeMemory).not.toBe(res.replayMemory)
-    expect(res.framesCompared).toBe(717)
-    expect(res.replayS2cByFrame.length).toBe(717)
-    expect(res.bridgeS2cByFrame.length).toBe(717)
-    expect(res.comparison.replayPackets).toBe(81)
-    expect(res.comparison.bridgePackets).toBe(81)
-    expect(res.comparison.replayBytes).toBe(717)
-    expect(res.comparison.bridgeBytes).toBe(717)
+    expect(res.framesCompared).toBe(1798)
+    expect(res.replayS2cByFrame.length).toBe(1798)
+    expect(res.bridgeS2cByFrame.length).toBe(1798)
+    expect(res.comparison.replayPackets).toBe(163)
+    expect(res.comparison.bridgePackets).toBe(163)
+    expect(res.comparison.replayBytes).toBe(1839)
+    expect(res.comparison.bridgeBytes).toBe(1839)
+    expect(res.comparison.firstMismatch).toBeNull()
+    expect(res.comparison.mismatchCount).toBe(0)
+    expect(res.comparison.equal).toBe(true)
+
+    for (const va of PHASE_2B2_COMBAT_EXP_VAS_113C) {
+      expect(vaHits.has(va), `a1-bloodmoor-melee must execute ${va}`).toBe(true)
+    }
+
+    // 3-way raw byte-exact verification against the real D2Game.dll golden trace
+    // (including F1106 0x9C Leather Gloves monster death drop and melee kill XP).
+    const golden = loadGolden113c('a1-bloodmoor-melee')
+    const goldenS2cByFrame: Uint8Array[][] = []
+    for (let f = res.bootFrame + 1; f <= res.endFrame; f++) {
+      const gf = golden.frames.get(f)
+      expect(gf, `golden missing F${f}`).toBeDefined()
+      goldenS2cByFrame.push((gf!.s2c ?? []).map(hexToBytes113c))
+    }
+    const vsGolden = compareS2CStreamsByteExact113c(
+      goldenS2cByFrame,
+      res.bridgeS2cByFrame,
+      res.bootFrame + 1,
+    )
+    expect(vsGolden.firstMismatch).toBeNull()
+    expect(vsGolden.mismatchCount).toBe(0)
+    expect(vsGolden.equal).toBe(true)
+  }, 120_000)
+
+  it('achieves 0-mismatch raw byte-for-byte S2C equality on a1c-bloodmoor-fallen (full 1,998F, 289 pkts, 3,283 B, Zombie + Fallen spawns & combat)', () => {
+    beginVaTrace113c()
+    let res: DualDriveResult113c
+    let vaHits: Set<string>
+    try {
+      res = runDualDriveS2C113c({ scenarioName: 'a1c-bloodmoor-fallen' })
+    } finally {
+      vaHits = endVaTrace113c()
+    }
+    console.log(res.summary)
+
+    expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
+    expect(res.worldsIndependent).toBe(true)
+    expect(res.bridgeMemory).not.toBe(res.replayMemory)
+    expect(res.framesCompared).toBe(1998)
+    expect(res.replayS2cByFrame.length).toBe(1998)
+    expect(res.bridgeS2cByFrame.length).toBe(1998)
+    expect(res.comparison.replayPackets).toBe(289)
+    expect(res.comparison.bridgePackets).toBe(289)
+    expect(res.comparison.replayBytes).toBe(3283)
+    expect(res.comparison.bridgeBytes).toBe(3283)
     expect(res.comparison.firstMismatch).toBeNull()
     expect(res.comparison.mismatchCount).toBe(0)
     expect(res.comparison.equal).toBe(true)
 
     const acRecords = extract0xAcPackets113c(res.bridgeS2cByFrame, res.bootFrame + 1)
-    expect(acRecords.length).toBe(7)
+    expect(acRecords.length).toBe(20)
     const spawnedClasses = new Set(acRecords.map((r) => r.classId))
     expect(spawnedClasses.has(5)).toBe(true) // Zombie
     expect(spawnedClasses.has(19)).toBe(true) // Fallen
@@ -311,6 +375,132 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     for (const va of PHASE_2B1_MONSTER_SPAWN_VAS_113C) {
       expect(vaHits.has(va), `a1c-bloodmoor-fallen must execute ${va}`).toBe(true)
     }
+  }, 120_000)
+
+  it('achieves 0-mismatch raw byte-for-byte S2C equality on p52-dot-ticks (1,198F, 117 pkts, 1,183 B) + 3-way real-DLL golden match', () => {
+    const res = runDualDriveS2C113c({ scenarioName: 'p52-dot-ticks' })
+    console.log(res.summary)
+
+    expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
+    expect(res.worldsIndependent).toBe(true)
+    expect(res.bridgeMemory).not.toBe(res.replayMemory)
+    expect(res.framesCompared).toBe(1198)
+    expect(res.replayS2cByFrame.length).toBe(1198)
+    expect(res.bridgeS2cByFrame.length).toBe(1198)
+    expect(res.comparison.replayPackets).toBe(117)
+    expect(res.comparison.bridgePackets).toBe(117)
+    expect(res.comparison.replayBytes).toBe(1183)
+    expect(res.comparison.bridgeBytes).toBe(1183)
+    expect(res.comparison.firstMismatch).toBeNull()
+    expect(res.comparison.mismatchCount).toBe(0)
+    expect(res.comparison.equal).toBe(true)
+
+    const golden = loadGolden113c('p52-dot-ticks')
+    const goldenS2cByFrame: Uint8Array[][] = []
+    for (let f = res.bootFrame + 1; f <= res.endFrame; f++) {
+      const gf = golden.frames.get(f)
+      expect(gf, `golden missing F${f}`).toBeDefined()
+      goldenS2cByFrame.push((gf!.s2c ?? []).map(hexToBytes113c))
+    }
+    const vsGolden = compareS2CStreamsByteExact113c(
+      goldenS2cByFrame,
+      res.bridgeS2cByFrame,
+      res.bootFrame + 1,
+    )
+    expect(vsGolden.firstMismatch).toBeNull()
+    expect(vsGolden.mismatchCount).toBe(0)
+    expect(vsGolden.equal).toBe(true)
+  }, 120_000)
+
+  it('achieves 0-mismatch raw byte-for-byte S2C equality on p52-sorceress-elemental (1,798F, 84 pkts, 760 B)', () => {
+    const res = runDualDriveS2C113c({
+      scenarioName: 'p52-sorceress-elemental',
+      snapshotPath: join(
+        REPO_ROOT_113C,
+        'tests/fixtures/oracle/k3/replay/p52-sorceress-elemental.snap-f002.ndjson.gz',
+      ),
+    })
+    console.log(res.summary)
+
+    expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
+    expect(res.worldsIndependent).toBe(true)
+    expect(res.bridgeMemory).not.toBe(res.replayMemory)
+    expect(res.framesCompared).toBe(1798)
+    expect(res.replayS2cByFrame.length).toBe(1798)
+    expect(res.bridgeS2cByFrame.length).toBe(1798)
+    expect(res.comparison.replayPackets).toBe(84)
+    expect(res.comparison.bridgePackets).toBe(84)
+    expect(res.comparison.replayBytes).toBe(760)
+    expect(res.comparison.bridgeBytes).toBe(760)
+    expect(res.comparison.firstMismatch).toBeNull()
+    expect(res.comparison.mismatchCount).toBe(0)
+    expect(res.comparison.equal).toBe(true)
+  }, 120_000)
+
+  it('achieves 0-mismatch raw byte-for-byte S2C equality on p52-necromancer-curses (1,998F, 191 pkts, 2,231 B)', () => {
+    const res = runDualDriveS2C113c({
+      scenarioName: 'p52-necromancer-curses',
+      snapshotPath: join(
+        REPO_ROOT_113C,
+        'tests/fixtures/oracle/k3/replay/p52-necromancer-curses.snap-f002.ndjson.gz',
+      ),
+    })
+    console.log(res.summary)
+
+    expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
+    expect(res.worldsIndependent).toBe(true)
+    expect(res.bridgeMemory).not.toBe(res.replayMemory)
+    expect(res.framesCompared).toBe(1998)
+    expect(res.replayS2cByFrame.length).toBe(1998)
+    expect(res.bridgeS2cByFrame.length).toBe(1998)
+    expect(res.comparison.replayPackets).toBe(191)
+    expect(res.comparison.bridgePackets).toBe(191)
+    expect(res.comparison.replayBytes).toBe(2231)
+    expect(res.comparison.bridgeBytes).toBe(2231)
+    expect(res.comparison.firstMismatch).toBeNull()
+    expect(res.comparison.mismatchCount).toBe(0)
+    expect(res.comparison.equal).toBe(true)
+  }, 120_000)
+
+  it('achieves 0-mismatch raw byte-for-byte S2C equality on k6-nightmare-bloodmoor-combat (358F, 157 pkts, 1,561 B, kernel 0x3A/0x3B + combat)', () => {
+    const scenarioPath = join(
+      REPO_ROOT_113C,
+      'tools/oracle/k6/scenarios/k6-nightmare-bloodmoor-combat.json',
+    )
+    const snapshotPath = join(
+      REPO_ROOT_113C,
+      'tests/fixtures/oracle/k6/k6-nightmare-bloodmoor-combat.snap-f002.ndjson.gz',
+    )
+    const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'))
+    beginVaTrace113c()
+    let res: DualDriveResult113c
+    let vaHits: Set<string>
+    try {
+      res = runDualDriveS2C113c({
+        scenarioName: 'k6-nightmare-bloodmoor-combat',
+        scenario,
+        snapshotPath,
+      })
+    } finally {
+      vaHits = endVaTrace113c()
+    }
+    console.log(res.summary)
+
+    expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
+    expect(res.worldsIndependent).toBe(true)
+    expect(res.bridgeMemory).not.toBe(res.replayMemory)
+    expect(res.framesCompared).toBe(358)
+    expect(res.replayS2cByFrame.length).toBe(358)
+    expect(res.bridgeS2cByFrame.length).toBe(358)
+    expect(res.comparison.replayPackets).toBe(157)
+    expect(res.comparison.bridgePackets).toBe(157)
+    expect(res.comparison.replayBytes).toBe(1561)
+    expect(res.comparison.bridgeBytes).toBe(1561)
+    expect(res.comparison.firstMismatch).toBeNull()
+    expect(res.comparison.mismatchCount).toBe(0)
+    expect(res.comparison.equal).toBe(true)
+    expect(vaHits.has('D2Game:0x6FCEC960')).toBe(true) // C2S_Packet3A_AddStatPoint
+    expect(vaHits.has('D2Game:0x6FCEDA20')).toBe(true) // C2S_Packet3B_SpendSkillPoint
   }, 120_000)
 
   it('negative comparator self-checks fail loudly on every class of S2C stream diff (byte, order, length, count, frame)', () => {
@@ -405,29 +595,19 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     expect(Array.from(hexToBytes113c('0a 1b FF'))).toEqual([0x0a, 0x1b, 0xff])
   }, 120_000)
 
-  it('validates EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C invariants and live Phase 2B divergence canary on a1-bloodmoor-melee F1000', () => {
+  it('validates EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C invariants (Phase 2B completely retired; 6 entries remaining)', () => {
+    expect(EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C.length).toBe(6)
     const ids = new Set<string>()
     for (const d of EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C) {
       expect(d.id.trim().length).toBeGreaterThan(0)
       expect(ids.has(d.id), `duplicate divergence id ${d.id}`).toBe(false)
       ids.add(d.id)
-      expect(['2B', '2C', '2D', '2E']).toContain(d.targetPhase)
+      expect(['2C', '2D', '2E']).toContain(d.targetPhase)
       expect(d.bridgeIntercept.trim().length).toBeGreaterThan(0)
       expect(d.targetKernelSymbol.trim().length).toBeGreaterThan(0)
       expect(d.parityScenario.trim().length).toBeGreaterThan(0)
       expect(BASELINE_PARITY_SCENARIOS.has(d.parityScenario)).toBe(false)
     }
-
-    // Live Phase 2B canary: movement F3..F999 matches 100%, while F1000 C2S 0x06 is intercepted
-    // by legacy handleC2SSkillUse, proving the harness genuinely exercises bridge gameplay dispatch.
-    const canary = runDualDriveS2C113c({
-      scenarioName: 'a1-bloodmoor-melee',
-      maxFrame: 1100,
-    })
-    console.log(canary.summary)
-    expect(canary.worldsIndependent).toBe(true)
-    expect(canary.comparison.equal).toBe(false)
-    expect(canary.comparison.firstMismatch).not.toBeNull()
-    expect(canary.comparison.firstMismatch!.frame).toBeGreaterThanOrEqual(1000)
-  }, 120_000)
+    expect(ids.has('combat-skills-and-exp')).toBe(false)
+  })
 })

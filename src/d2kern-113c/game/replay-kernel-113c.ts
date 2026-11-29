@@ -91,6 +91,7 @@ import {
   runHireableAiThinkK3_113c,
   stepMonsterAttackOrSkillActionK3_113c,
 } from './k3-merc-hireable-replay-113c.ts'
+import { hasLoadedByte113c, hasLoadedU32_113c } from '../common/fog-linker-113c.ts'
 import {
   D2COMMON_SGPT_DATATABLES_VA_113C,
   D2CommonAssertError,
@@ -378,6 +379,7 @@ import {
   setItemdefGapMonsterKillHook113c,
 } from './k2-gap-itemdef-113c.ts'
 import {
+  D2GAME_ARENA_ClearPlayerArenaFlags113c,
   D2GAME_INVENTORY_DestroyUnitInventoryItems113c,
   D2GAME_ITEMSTAT_OnStatChangedCallback113c,
   D2GAME_ITEMS_RestoreUnitSkillsFromSnapshot113c,
@@ -1174,6 +1176,50 @@ function hasHydratedItemTables113c(m: Memory113c): boolean {
 }
 
 /**
+ * Checks whether core `D2Common` item/grid/equiv tables are hydrated in memory (true in both full
+ * snapshots and fresh bridge worlds hydrated via `hydrateD2GameMonsterTablesIntoMemory113c`),
+ * without requiring the full-snapshot `Fog.#10209` IAT marker (`0x6FDD908C`).
+ */
+function hasHydratedCoreItemTables113c(m: Memory113c): boolean {
+  if (!hasLoadedU32_113c(m, D2COMMON_SGPT_DATATABLES_VA_113C)) return false
+  const sgpt = m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0
+  if (sgpt === 0) return false
+  if (!hasLoadedU32_113c(m, 0x6fdd90b0)) return false
+  const bitMasks = m.u32(0x6fdd90b0) >>> 0
+  if (
+    bitMasks === 0 ||
+    !hasLoadedU32_113c(m, bitMasks) ||
+    !hasLoadedU32_113c(m, (bitMasks + 31 * 4) >>> 0) ||
+    (m.u32(bitMasks) >>> 0) !== 1 ||
+    (m.u32((bitMasks + 31 * 4) >>> 0) >>> 0) !== 0x80000000
+  ) {
+    return false
+  }
+  if (!hasLoadedU32_113c(m, 0x6fdefb94) || (m.u32(0x6fdefb94) | 0) <= 0) return false
+  if (!hasLoadedU32_113c(m, 0x6fdefb98)) return false
+  const pItemsTxt = m.u32(0x6fdefb98) >>> 0
+  if (pItemsTxt === 0 || !hasLoadedU32_113c(m, pItemsTxt)) return false
+  if (!hasLoadedU32_113c(m, 0x6fdeff6c) || (m.u32(0x6fdeff6c) >>> 0) === 0) return false
+  if (
+    !hasLoadedByte113c(m, 0x6fded378) ||
+    !hasLoadedByte113c(m, 0x6fded379) ||
+    m.u8(0x6fded378) === 0 ||
+    m.u8(0x6fded379) === 0
+  ) {
+    return false
+  }
+  if (!hasLoadedU32_113c(m, (sgpt + 0xbfc) >>> 0) || (m.u32((sgpt + 0xbfc) >>> 0) | 0) <= 0) {
+    return false
+  }
+  if (!hasLoadedU32_113c(m, (sgpt + 0xc00) >>> 0) || (m.u32((sgpt + 0xc00) >>> 0) | 0) <= 0) {
+    return false
+  }
+  if (!hasLoadedU32_113c(m, (sgpt + 0xc04) >>> 0)) return false
+  const pEquivTable = m.u32((sgpt + 0xc04) >>> 0) >>> 0
+  return pEquivTable !== 0 && hasLoadedU32_113c(m, pEquivTable)
+}
+
+/**
  * `@va D2Common:0x6FD74430` (`D2Common.#10744` `ITEMS_CheckItemTypeId`):
  * Delegates directly to canonical `ITEMS_CheckItemTypeIdMemPort113c` when `sgptDataTables` and
  * `D2ItemsTxt` are mapped; falls back to pure static closure only in bare unit tests.
@@ -1183,7 +1229,7 @@ export function ITEMS_CheckItemTypeId113c(
   pItem: number,
   itemTypeId: number,
 ): number {
-  if (hasHydratedItemTables113c(m)) {
+  if (hasHydratedCoreItemTables113c(m)) {
     return ITEMS_CheckItemTypeIdMemPort113c(m, pItem, itemTypeId)
   }
   if (pItem === 0 || m.get(pItem, D2UnitStrc.dwUnitType) !== UNIT_ITEM) return 0
@@ -1433,7 +1479,7 @@ export function PLAYER_GetEquippedWeapon113c(m: Memory113c, pUnit: number): numb
   if (pUnit === 0) return 0
   const pInv = m.get(pUnit, D2UnitStrc.pInventory)
   if (pInv === 0) return 0
-  if (!hasHydratedItemTables113c(m)) {
+  if (!hasHydratedCoreItemTables113c(m)) {
     const pGrids = m.u32(pInv + INV_OFF_PGRIDS) >>> 0
     if (pGrids === 0) return 0
     const ppItems = m.u32(pGrids + INVGRID_OFF_PPITEMS) >>> 0
@@ -2555,7 +2601,7 @@ function resolvePlayerWeaponClass113c(world: FallenSliceWorld113c, pPlayer: numb
   const pWeapon = PLAYER_GetEquippedWeapon113c(m, pPlayer)
   if (pWeapon !== 0) {
     const classId = m.get(pWeapon, D2UnitStrc.dwClassId)
-    if (hasHydratedItemTables113c(m)) {
+    if (hasHydratedCoreItemTables113c(m)) {
       const pTxt = DATATBLS_GetItemsTxtRecordMemPort113c(m, classId)
       if (pTxt !== 0) {
         let wc = ''
@@ -2594,7 +2640,7 @@ export function PLAYER_DrainRunStamina113c(m: Memory113c, pPlayer: number): numb
   const classId = m.get(pPlayer, D2UnitStrc.dwClassId) >>> 0
   const charStats = getCharStatsByClassId113c(classId)
   let drain = charStats.runDrain << 1
-  const pTorso = hasHydratedItemTables113c(m)
+  const pTorso = hasHydratedCoreItemTables113c(m)
     ? INVENTORY_GetItemFromBodyLocMemPort113c(m, pInventory, BODYLOC_TORSO)
     : (() => {
         const pGrids = m.u32(pInventory + INV_OFF_PGRIDS) >>> 0
@@ -2604,7 +2650,7 @@ export function PLAYER_DrainRunStamina113c(m: Memory113c, pPlayer: number): numb
       })()
   if (pTorso !== 0 && m.get(pTorso, D2UnitStrc.dwUnitType) === UNIT_ITEM) {
     const torsoClassId = m.get(pTorso, D2UnitStrc.dwClassId)
-    if (hasHydratedItemTables113c(m)) {
+    if (hasHydratedCoreItemTables113c(m)) {
       const pTxt = DATATBLS_GetItemsTxtRecordMemPort113c(m, torsoClassId)
       if (pTxt !== 0) {
         const dwSpeed = m.u32((pTxt + 0xd8) >>> 0) | 0
@@ -4747,9 +4793,10 @@ export function stepFallenSliceFrame113c(
   // 0x6FC4E07D -> 0x6FC4D9B0 (`GAME_StepClientJoinStatesAndTimeouts`) -> 0x6FC6B400 (`CLIENTS_UpdatePlayerRoom`)
   // Note: `0x6FC6B400` syncs `pOldRoom`'s adjacent units FIRST (`0x6FCBDEC0`), then changes rooms via
   // `CLIENTS_SetPlayerCurrentRoom113c` (`0x6FC6B1D0`, emitting `0x07`/`0x08`) and triggers `onRoomChanged`.
-  const pClient = m.u32((pGame + 0x88) >>> 0) >>> 0
+  const pClient = hasLoadedU32_113c(m, (pGame + 0x88) >>> 0)
+    ? (m.u32((pGame + 0x88) >>> 0) >>> 0)
+    : 0
   if (pClient !== 0) {
-    const pPlr = (m.u32((pClient + 0x174) >>> 0) || m.u32((pClient + 0x1a8) >>> 0)) >>> 0
     if (world.dirtyKillPlayerIds !== undefined && world.playerKillsById !== undefined && world.dirtyKillPlayerIds.size > 0) {
       const pArenaCtrl = m.u32((pGame + 0x1d28) >>> 0) >>> 0
       for (const plrId of world.dirtyKillPlayerIds) {
@@ -4767,9 +4814,8 @@ export function stepFallenSliceFrame113c(
         }
       }
     }
-    const syncCallees = buildClientRoomSyncCallees113c(world, pClient, pPlr)
-    const clientRoomOpts = {
-      syncCallees,
+    const buildClientRoomOpts = (pTargetClient: number, pTargetPlr: number) => ({
+      syncCallees: buildClientRoomSyncCallees113c(world, pTargetClient, pTargetPlr),
       ignoreActDirtyFlag: true,
       skipArenaSync: false,
       skipRefreshUnit: false,
@@ -4778,18 +4824,89 @@ export function stepFallenSliceFrame113c(
           syncActRoomsAndUnitsIntoWorld113c(world)
         }
       },
-    }
+    })
     if (hasHydratedItemTables113c(m)) {
-      GAME_StepClientJoinStatesAndTimeouts113c(m, pGame, 0, { clientRoomOpts })
+      GAME_StepClientJoinStatesAndTimeouts113c(m, pGame, 0, {
+        getClientRoomOpts: (_mem, pWalkClient, pWalkPlr) =>
+          buildClientRoomOpts(pWalkClient, pWalkPlr),
+      })
+      if (
+        world.dirtyKillPlayerIds !== undefined &&
+        world.dirtyKillPlayerIds.size > 0 &&
+        world.playerKillsById !== undefined
+      ) {
+        let pWalkClient = pClient
+        let clientGuard = 0
+        const visitedClients = new Set<number>()
+        while (pWalkClient !== 0 && clientGuard++ < 64 && !visitedClients.has(pWalkClient)) {
+          visitedClients.add(pWalkClient)
+          const pNextClient = hasLoadedU32_113c(m, (pWalkClient + 0x4a8) >>> 0)
+            ? (m.u32((pWalkClient + 0x4a8) >>> 0) >>> 0)
+            : 0
+          const pWalkPlr = hasLoadedU32_113c(m, (pWalkClient + 0x174) >>> 0)
+            ? (m.u32((pWalkClient + 0x174) >>> 0) >>> 0)
+            : 0
+          if (pWalkPlr !== 0) {
+            const plrId = m.get(pWalkPlr, D2UnitStrc.dwUnitId) >>> 0
+            if (world.dirtyKillPlayerIds.has(plrId)) {
+              const kc = world.playerKillsById.get(plrId)
+              S2C_SendPacket65_PlayerKillCount113c(m, pWalkClient, plrId, kc !== undefined ? kc : 0)
+              world.dirtyKillPlayerIds.delete(plrId)
+            }
+          }
+          pWalkClient = pNextClient
+        }
+      }
     } else {
-      CLIENTS_UpdatePlayerRoom113c(m, pClient, pGame, clientRoomOpts)
-    }
-    if (pPlr !== 0 && world.dirtyKillPlayerIds !== undefined && world.playerKillsById !== undefined) {
-      const plrId = m.get(pPlr, D2UnitStrc.dwUnitId) >>> 0
-      if (world.dirtyKillPlayerIds.has(plrId)) {
-        const kc = world.playerKillsById.get(plrId)
-        S2C_SendPacket65_PlayerKillCount113c(m, pClient, plrId, kc !== undefined ? kc : 0)
-        world.dirtyKillPlayerIds.delete(plrId)
+      let pWalkClient = pClient
+      let clientGuard = 0
+      const visitedClients = new Set<number>()
+      while (pWalkClient !== 0 && clientGuard++ < 64 && !visitedClients.has(pWalkClient)) {
+        visitedClients.add(pWalkClient)
+        const pNextClient = hasLoadedU32_113c(m, (pWalkClient + 0x4a8) >>> 0)
+          ? (m.u32((pWalkClient + 0x4a8) >>> 0) >>> 0)
+          : 0
+        if (
+          !hasLoadedU32_113c(m, (pWalkClient + 0x174) >>> 0) ||
+          !hasLoadedU32_113c(m, (pWalkClient + 0x1b4) >>> 0)
+        ) {
+          pWalkClient = pNextClient
+          continue
+        }
+        const pWalkRealPlr = m.u32((pWalkClient + 0x174) >>> 0) >>> 0
+        const canVerifyOrReadPlayer =
+          hasLoadedByte113c(m, (pWalkClient + 0x3d4) >>> 0) &&
+          ((m.u8((pWalkClient + 0x3d4) >>> 0) & 1) !== 0 ||
+            pWalkRealPlr === 0 ||
+            (hasLoadedU32_113c(m, (pWalkClient + 0x1a8) >>> 0) &&
+              hasLoadedU32_113c(m, (pWalkClient + 0x16c) >>> 0) &&
+              hasLoadedU32_113c(m, (pWalkClient + 0x170) >>> 0)))
+        if (canVerifyOrReadPlayer) {
+          CLIENTS_UpdatePlayerRoom113c(
+            m,
+            pWalkClient,
+            pGame,
+            buildClientRoomOpts(pWalkClient, pWalkRealPlr),
+          )
+        }
+        if (
+          world.dirtyKillPlayerIds !== undefined &&
+          world.dirtyKillPlayerIds.size > 0 &&
+          world.playerKillsById !== undefined
+        ) {
+          const pWalkPostPlr = hasLoadedU32_113c(m, (pWalkClient + 0x174) >>> 0)
+            ? (m.u32((pWalkClient + 0x174) >>> 0) >>> 0)
+            : 0
+          if (pWalkPostPlr !== 0) {
+            const plrId = m.get(pWalkPostPlr, D2UnitStrc.dwUnitId) >>> 0
+            if (world.dirtyKillPlayerIds.has(plrId)) {
+              const kc = world.playerKillsById.get(plrId)
+              S2C_SendPacket65_PlayerKillCount113c(m, pWalkClient, plrId, kc !== undefined ? kc : 0)
+              world.dirtyKillPlayerIds.delete(plrId)
+            }
+          }
+        }
+        pWalkClient = pNextClient
       }
     }
   }
@@ -4814,8 +4931,15 @@ export function stepFallenSliceFrame113c(
         }
       }
     }
+    STATLIST_FreeModStats113c(m, uUpd)
     UNIT_FreeEventNotifyList113c(m, uUpd)
-    if (m.get(uUpd, D2UnitStrc.dwUnitType) === UNIT_ITEM) {
+    const uType = m.get(uUpd, D2UnitStrc.dwUnitType)
+    if (uType === UNIT_PLAYER) {
+      const pPlrData = m.get(uUpd, D2UnitStrc.pUnitData) >>> 0
+      if (pPlrData === 0 || hasLoadedU32_113c(m, (pPlrData + 0x34) >>> 0)) {
+        D2GAME_ARENA_ClearPlayerArenaFlags113c(m, uUpd)
+      }
+    } else if (uType === UNIT_ITEM) {
       SUNIT_ClearItemPerTickCommandFlags_6FD00986_113c(m, uUpd)
     }
   }
@@ -7428,6 +7552,15 @@ export function hydrateSnapshotKernelTables113c(
         if (pUnitRoom !== 0) {
           m.setU32((pUnitRoom + 0x1c) >>> 0, savedRoomUpdateHead)
         }
+        const pPlrDataPostEquip = m.get(pUnit, D2UnitStrc.pUnitData) >>> 0
+        if (pPlrDataPostEquip !== 0 && isAddrLoaded((pPlrDataPostEquip + 0x9c) >>> 0)) {
+          const pClPostEquip = m.u32((pPlrDataPostEquip + 0x9c) >>> 0) >>> 0
+          if (pClPostEquip !== 0 && isAddrLoaded((pClPostEquip + 0x1c0) >>> 0)) {
+            m.setU32((pClPostEquip + 0x1b8) >>> 0, 0)
+            m.setU32((pClPostEquip + 0x1bc) >>> 0, 0)
+            m.setU32((pClPostEquip + 0x1c0) >>> 0, 0)
+          }
+        }
       }
     }
     if (
@@ -7817,6 +7950,17 @@ export function hydrateSnapshotKernelTables113c(
           clearPtrIfUnloaded(pAiGen, 0x34)
           clearPtrIfUnloaded(pAiGen, 0x38)
         }
+      }
+    }
+  }
+  for (const pPlr of playerById.values()) {
+    const pPlrDataEnd = m.get(pPlr, D2UnitStrc.pUnitData) >>> 0
+    if (pPlrDataEnd !== 0 && isAddrLoaded((pPlrDataEnd + 0x9c) >>> 0)) {
+      const pClEnd = m.u32((pPlrDataEnd + 0x9c) >>> 0) >>> 0
+      if (pClEnd !== 0 && isAddrLoaded((pClEnd + 0x1c0) >>> 0)) {
+        m.setU32((pClEnd + 0x1b8) >>> 0, 0)
+        m.setU32((pClEnd + 0x1bc) >>> 0, 0)
+        m.setU32((pClEnd + 0x1c0) >>> 0, 0)
       }
     }
   }

@@ -1046,26 +1046,24 @@ function getPlayerClientPtrK2(m: Memory113c, pPlayer: number): number {
 function findItemInInventoryByBodyLocK2(m: Memory113c, pInv: number, bodyLoc: number): number {
   if (pInv === 0 || bodyLoc <= 0 || bodyLoc >= 13) return 0
   if (safeReadU32K2(m, pInv) === 0x01020304 && (safeReadU32K2(m, (pInv + 0x18) >>> 0) | 0) > 0) {
-    if (safeReadU32K2(m, 0x6fded278) !== 0) {
-      const byMemPort = INVENTORY_GetItemFromBodyLocMemPort113c(m, pInv, bodyLoc) >>> 0
-      if (byMemPort !== 0) return byMemPort
-    } else {
-      const pGrid0 = safeReadU32K2(m, (pInv + 0x14) >>> 0)
-      const ppItems = pGrid0 !== 0 ? safeReadU32K2(m, (pGrid0 + 0x0c) >>> 0) : 0
-      if (ppItems !== 0) {
-        const byGrid = safeReadU32K2(m, (ppItems + bodyLoc * 4) >>> 0)
-        if (byGrid !== 0) return byGrid
-      }
+    if (safeReadU32K2(m, 0x6fded378) !== 0) {
+      return INVENTORY_GetItemFromBodyLocMemPort113c(m, pInv, bodyLoc) >>> 0
+    }
+    const pGrid0 = safeReadU32K2(m, (pInv + 0x14) >>> 0)
+    const ppItems = pGrid0 !== 0 ? safeReadU32K2(m, (pGrid0 + 0x0c) >>> 0) : 0
+    if (ppItems !== 0) {
+      return safeReadU32K2(m, (ppItems + bodyLoc * 4) >>> 0)
     }
   }
-  // Walk pInv->pFirstItem (+0x0C) via D2ItemExtraDataStrc (+0x5C + 0x08) matching bBodyLoc (+0x45) & nItemLocation (+0x44 == 0xFF)
+  // Fallback when inventory has no grid-0: walk `pInv->pFirstItem (+0x0C)` via `D2ItemExtraDataStrc (+0x5C + 0x08)`
+  // matching `D2ItemDataStrc.nBodyLoc (+0x44)` & `D2ItemDataStrc.nInvPage (+0x45 == 0xFF)`.
   let pItem = m.u32((pInv + 0x0c) >>> 0) >>> 0
   while (pItem !== 0) {
     const pItemData = m.u32((pItem + 0x14) >>> 0) >>> 0
     if (pItemData !== 0) {
-      const bLoc = m.u8((pItemData + 0x45) >>> 0)
-      const nNodePos = m.u8((pItemData + 0x44) >>> 0)
-      if (bLoc === (bodyLoc & 0xff) && (nNodePos === 0xff || nNodePos === 1)) {
+      const bLoc = m.u8((pItemData + 0x44) >>> 0)
+      const nInvPage = m.u8((pItemData + 0x45) >>> 0)
+      if (bLoc === (bodyLoc & 0xff) && nInvPage === 0xff) {
         return pItem
       }
       pItem = m.u32((pItemData + 0x5c + 0x08) >>> 0) >>> 0
@@ -1747,7 +1745,7 @@ export function SUNITDMG_GetPvpOrPetDamageMultiplier113c(
           : (m.u32((pDefender + 0x80) >>> 0) >>> 0)
       const diff = getEffectiveDiffK2(m, pGame)
       const pMonLvl =
-        safeReadU32K2(m, 0x6fdf0b64) !== 0 && safeReadU32K2(m, 0x6fdf0b60) !== 0
+        (safeReadU32K2(m, 0x6fdf0b58) | 0) > 0 && safeReadU32K2(m, 0x6fdf0b54) !== 0
           ? (DATATBLS_GetMonLvlTxtRecord113c(m, diff) >>> 0)
           : 0
       return pMonLvl !== 0 ? Math.imul(m.u32((pMonLvl + 0x38) >>> 0) | 0, 10) : diff === 0 ? 500 : diff === 1 ? 350 : 250
@@ -7876,7 +7874,7 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
         : pAttacker !== 0
           ? safeReadU32K2(m, (pAttacker + 0x80) >>> 0)
           : 0
-  if (safeReadU32K2(m, 0x6fdf0b64) !== 0 && safeReadU32K2(m, 0x6fdf0b60) !== 0) {
+  if ((safeReadU32K2(m, 0x6fdf0b58) | 0) > 0 && safeReadU32K2(m, 0x6fdf0b54) !== 0) {
     DATATBLS_GetMonLvlTxtRecord113c(m, pResGame !== 0 ? getEffectiveDiffK2(m, pResGame) : 0)
   }
   if (isSgptDataTablesLoaded113c(m) && safeReadU32K2(m, 0x6fdd90b0) !== 0 && pResGame !== 0) {
@@ -9924,7 +9922,7 @@ function getEquippedWeaponK2(m: Memory113c, pUnit: number): number {
   const hasMemGrid =
     isSgptDataTablesLoaded113c(m) &&
     safeReadU32K2(m, 0x6fdd90b0) !== 0 &&
-    safeReadU32K2(m, 0x6fded278) !== 0 &&
+    safeReadU32K2(m, 0x6fded378) !== 0 &&
     safeReadU32K2(m, pInv) === 0x01020304
 
   let pDefault = 0

@@ -5783,7 +5783,7 @@ export function PLAYER_SyncClientLifeManaStaminaGoldAndCoords_6FCEC030_113c(
   if (diffLife < 0) diffLife = (-diffLife) | 0;
   if ((bForceSync | 0) === 0) {
     const pctDiff = sdiv32(imul32(diffLife, 100), maxLife);
-    if (pctDiff < 10 || (curLife === 0 && prevLife === 0)) {
+    if (pctDiff < 10 || (curLife === 0 && prevLife !== 0)) {
       return 0;
     }
   }

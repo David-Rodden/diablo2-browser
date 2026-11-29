@@ -16,6 +16,7 @@ import {
   DUNGEON_GetLevelIdIfNotHidden113c,
   DUNGEON_GetRoomCoordinates113c,
 } from '../common/dungeon.js'
+import { hasLoadedU32_113c } from '../common/fog-linker-113c.js'
 import { D2CommonAssertError } from '../common/inline-helpers.js'
 import { imul32, sdiv32 } from '../common/int-math.js'
 import { ITEMS_CheckItemFlagCompactSaveByClassId113c } from '../common/inventory.js'
@@ -2282,9 +2283,13 @@ export function MONUMOD_ApplyRandomElementalHitBonus_6FC42B60_113c(
   const newLo = stepSeed64At113c(m, (unit + 0x20) >>> 0) >>> 0
   const idx = (newLo % 5) | 0
   const entryAddr = (0x6fd1ce00 + idx * 12) >>> 0
-  const memMin = m.u32(entryAddr) | 0
-  const memMax = m.u32((entryAddr + 4) >>> 0) | 0
-  const memLen = m.u32((entryAddr + 8) >>> 0) | 0
+  const canRead =
+    hasLoadedU32_113c(m, entryAddr) &&
+    hasLoadedU32_113c(m, (entryAddr + 4) >>> 0) &&
+    hasLoadedU32_113c(m, (entryAddr + 8) >>> 0)
+  const memMin = canRead ? (m.u32(entryAddr) | 0) : 0
+  const memMax = canRead ? (m.u32((entryAddr + 4) >>> 0) | 0) : 0
+  const memLen = canRead ? (m.u32((entryAddr + 8) >>> 0) | 0) : 0
   const fallback = DEFAULT_RANDOM_ELEM_TRIPLES_6FD1CE00[idx]!
   const hasTable = memMin !== 0 || memMax !== 0
   const minStatId = hasTable ? memMin : fallback[0]
@@ -2644,7 +2649,8 @@ export function MONUMOD_InitBossAndMinionPackUMods_6FC448A0_113c(
   }
 
   for (let i = 0; i < 4; i = (i + 1) | 0) {
-    const inMemId = m.u32((0x6fd1ce7c + i * 4) >>> 0) | 0
+    const baseModAddr = (0x6fd1ce7c + i * 4) >>> 0
+    const inMemId = hasLoadedU32_113c(m, baseModAddr) ? (m.u32(baseModAddr) | 0) : 0
     const nBaseModId = inMemId !== 0 ? inMemId : DEFAULT_BASE_UMOD_IDS_6FD1CE7C[i]!
     dispatchMonUModTableEntry113c(m, pBoss, nBaseModId, 1)
     AIGENERAL_ForEachPackMember_6FC41490_113c(

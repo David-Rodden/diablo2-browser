@@ -325,13 +325,25 @@ describe('[K5 / #2031] Phase 2B-1 Monster Creation, Stats & 0xAC Kernel Parity',
     expect(xp1).toBe(33)
     expect(xp8).toBe(33 + Math.trunc((350 * 33) / 100)) // 148, NOT 148 * 4.5 = 666!
 
-    // Kill both Zombies and verify awarded player XP is single-scaled (148, not double-scaled 666)
+    // Kill both Zombies via real 1.13c kernel cast + Fire Ball missile frames and verify awarded
+    // player XP is single-scaled (148, not double-scaled 666).
     const before1 = STATLIST_GetUnitStat113c(w1.bridge.m, w1.pPlayer, 13, 0) >>> 0
     const before8 = STATLIST_GetUnitStat113c(w8.bridge.m, w8.pPlayer, 13, 0) >>> 0
-    w1.bridge.feedC2SPacket(w1.cid, makeC2sSkillOnUnit(0x0d, 1, m1.unitId))
-    w1.bridge.stepFrame()
-    w8.bridge.feedC2SPacket(w8.cid, makeC2sSkillOnUnit(0x0d, 1, m8.unitId))
-    w8.bridge.stepFrame()
+    const killMonsterWithFireBall = (
+      w: { readonly bridge: D2gsKernelBridge113c; readonly cid: number },
+      mon: { readonly pMonster: number; readonly unitId: number },
+    ): void => {
+      for (let cast = 0; cast < 3; cast++) {
+        if (STATLIST_GetUnitStat113c(w.bridge.m, mon.pMonster, 6, 0) <= 0) break
+        w.bridge.feedC2SPacket(w.cid, makeC2sSkillOnUnit(0x0d, 1, mon.unitId))
+        for (let f = 0; f < 20; f++) {
+          w.bridge.stepFrame()
+          if (STATLIST_GetUnitStat113c(w.bridge.m, mon.pMonster, 6, 0) <= 0) break
+        }
+      }
+    }
+    killMonsterWithFireBall(w1, m1)
+    killMonsterWithFireBall(w8, m8)
 
     const gain1 = (STATLIST_GetUnitStat113c(w1.bridge.m, w1.pPlayer, 13, 0) >>> 0) - before1
     const gain8 = (STATLIST_GetUnitStat113c(w8.bridge.m, w8.pPlayer, 13, 0) >>> 0) - before8

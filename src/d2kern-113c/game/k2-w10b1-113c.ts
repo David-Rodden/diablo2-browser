@@ -14,6 +14,7 @@ import {
   DUNGEON_GetLevelIdFromRoom113c,
   DUNGEON_GetRoomCoordinates113c,
 } from '../common/dungeon'
+import { hasLoadedU32_113c } from '../common/fog-linker-113c'
 import { D2CommonAssertError } from '../common/inline-helpers'
 import { imul32 } from '../common/int-math'
 import { INVENTORY_GetCursorItem113c } from '../common/inventory'
@@ -272,9 +273,15 @@ const MON_AURA_TABLE_6FD2E4A0: readonly number[] = [
 ]
 
 function ensureMonAuraTable6FD2E4A0(m: SparseMemory113c): void {
-  if (i32(m, 0x6fd2e4ac) === 0) {
+  if (
+    !hasLoadedU32_113c(m, 0x6fd2e4a0) ||
+    !hasLoadedU32_113c(m, 0x6fd2e4ac) ||
+    i32(m, 0x6fd2e4ac) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2e53c) ||
+    i32(m, 0x6fd2e53c) === 0
+  ) {
     for (let i = 0; i < MON_AURA_TABLE_6FD2E4A0.length; i += 1) {
-      m.setU32((0x6fd2e4a0 + i * 4) >>> 0, MON_AURA_TABLE_6FD2E4A0[i] >>> 0)
+      m.setU32((0x6fd2e4a0 + i * 4) >>> 0, MON_AURA_TABLE_6FD2E4A0[i]! >>> 0)
     }
   }
 }
@@ -963,15 +970,33 @@ const MON_UMOD_TBL_6FD2E550: readonly [number, number][] = [
 ]
 
 function ensureTablesForSummon6FC6F970(m: SparseMemory113c): void {
-  if (m.u32(0x6fd277ac) === 0) {
+  if (
+    !hasLoadedU32_113c(m, 0x6fd277a8) ||
+    !hasLoadedU32_113c(m, 0x6fd277ac) ||
+    m.u32(0x6fd277ac) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd27824) ||
+    m.u32(0x6fd27824) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2786c)
+  ) {
+    m.fill(0x6fd277a8, 50 * 4, 0)
     for (const [idx, va] of ITEM_EVENT_TBL_6FD277A8) {
       m.setU32((0x6fd277a8 + idx * 4) >>> 0, va >>> 0)
     }
   }
-  if (m.u32(0x6fd2e554) === 0) {
+  if (
+    !hasLoadedU32_113c(m, 0x6fd2e550) ||
+    !hasLoadedU32_113c(m, 0x6fd2e554) ||
+    m.u32(0x6fd2e554) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2e558) ||
+    m.u32(0x6fd2e558) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2e5fc) ||
+    m.u32(0x6fd2e5fc) === 0
+  ) {
+    m.fill(0x6fd2e550, 44 * 4, 0)
     for (const [idx, va] of MON_UMOD_TBL_6FD2E550) {
       m.setU32((0x6fd2e550 + idx * 4) >>> 0, va >>> 0)
     }
+    m.setU32(0x6fd2e550 + 43 * 4, 0xdeaddead)
   }
 }
 

@@ -221,6 +221,12 @@ function bootHeadlessInGame(
 
 describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
   describe('Fallback 1: TreasureClass drops (no "Act 1 H2H A" fallback)', () => {
+    function stepKernelFrames(bridge: D2gsKernelBridge113c, count: number): void {
+      for (let i = 0; i < count; i++) {
+        bridge.stepFrame()
+      }
+    }
+
     function createFireBallFieldBridge(): { readonly bridge: D2gsKernelBridge113c; readonly clientId: number } {
       const bridge = new D2gsKernelBridge113c({
         areaId: 2,
@@ -254,7 +260,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
       bridge.m.set(pMonData, D2MonsterDataStrc.pMonStatsTxt, privateMonStats)
 
       bridge.feedC2SPacket(clientId, makeC2sSkillOnUnit(0x0d, 1, mon.unitId))
-      expect(() => bridge.stepFrame()).toThrow(/Unknown 1\.13c TreasureClass id=65535/)
+      expect(() => stepKernelFrames(bridge, 30)).toThrow(/Unknown 1\.13c TreasureClass id=65535/)
     })
 
     it('throws explicitly when monster D2MonsterDataStrc.pMonStatsTxt is null on damage/death', () => {
@@ -266,11 +272,14 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         hp: 1,
         maxHp: 1,
       })
+      bridge.feedC2SPacket(clientId, makeC2sSkillOnUnit(0x0d, 1, mon.unitId))
+      // Advance cast windup (F1..F7) so the Fire Ball projectile spawns before zeroing
+      // `pMonStatsTxt` (otherwise authentic Fallen AI think at `0x6FCBD0F0` faults on F2 first).
+      stepKernelFrames(bridge, 7)
       const pMonData = bridge.m.get(mon.pMonster, D2UnitStrc.pUnitData) >>> 0
       bridge.m.set(pMonData, D2MonsterDataStrc.pMonStatsTxt, 0)
 
-      bridge.feedC2SPacket(clientId, makeC2sSkillOnUnit(0x0d, 1, mon.unitId))
-      expect(() => bridge.stepFrame()).toThrow(/Missing 1\.13c D2MonsterDataStrc\.pMonStatsTxt/)
+      expect(() => stepKernelFrames(bridge, 15)).toThrow(/Missing 1\.13c D2MonsterDataStrc\.pMonStatsTxt/)
     })
 
     it('positive control: legitimate wTcId===0 monster (maggotbaby1, classId=180) drops 0 items without throwing', () => {
@@ -283,28 +292,43 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         maxHp: 1,
       })
       bridge.feedC2SPacket(clientId, makeC2sSkillOnUnit(0x0d, 1, mon.unitId))
-      expect(() => bridge.stepFrame()).not.toThrow()
+      expect(() => stepKernelFrames(bridge, 45)).not.toThrow()
       expect(bridge.m.get(mon.pMonster, D2UnitStrc.dwAnimMode) >>> 0).toBe(12)
       expect(bridge.getGroundItems().length).toBe(0)
     })
 
-    it('positive control: Fallen (classId=19) with authentic TC dies, grants XP, and drops cleanly; exp=0 rat grants 0 XP', () => {
+    it('positive control: Fallen (classId=19) with authentic TC dies, grants XP, and drops cleanly; exp=0 hostile monster grants 0 XP', () => {
       const { bridge, clientId } = createFireBallFieldBridge()
       const handle = bridge.registerHeadlessClient(clientId)
       const pPlayer = handle.getPlayerPtr()
       const expBefore = STATLIST_GetUnitStat113c(bridge.m, pPlayer, STAT_EXPERIENCE, 0) >>> 0
 
-      // Kill 0-exp critter/rat (hcIdx=151): must grant 0 XP (C14: no 0 -> 1 clamp)
-      const rat = bridge.spawnMonsterInRoom({
-        classId: 151,
+      // Kill authentic 1.13c hostile (`Align=0`, `killable=1`, `isAtt=1`, `Exp=0`) barricadedoor1 (`hcIdx=432`):
+      // must die (`mode===12`) and grant exact 0 XP (C14: no 0 -> 1 clamp).
+      const zeroExpTarget = bridge.spawnMonsterInRoom({
+        classId: 432,
         x: 5562,
         y: 5920,
         hp: 1,
         maxHp: 1,
       })
+      bridge.feedC2SPacket(clientId, makeC2sSkillOnUnit(0x0d, 1, zeroExpTarget.unitId))
+      expect(() => stepKernelFrames(bridge, 45)).not.toThrow()
+      expect(bridge.m.get(zeroExpTarget.pMonster, D2UnitStrc.dwAnimMode) >>> 0).toBe(12)
+      expect(STATLIST_GetUnitStat113c(bridge.m, pPlayer, STAT_EXPERIENCE, 0) >>> 0).toBe(expBefore)
+
+      // Authentic 1.13c friendly critter `rat` (`hcIdx=151`, `MonStats.Align=1` -> alignment=2 GOOD)
+      // must NOT be harmed by player Fire Ball.
+      const rat = bridge.spawnMonsterInRoom({
+        classId: 151,
+        x: 5563,
+        y: 5920,
+        hp: 1,
+        maxHp: 1,
+      })
       bridge.feedC2SPacket(clientId, makeC2sSkillOnUnit(0x0d, 1, rat.unitId))
-      expect(() => bridge.stepFrame()).not.toThrow()
-      expect(bridge.m.get(rat.pMonster, D2UnitStrc.dwAnimMode) >>> 0).toBe(12)
+      expect(() => stepKernelFrames(bridge, 25)).not.toThrow()
+      expect(bridge.m.get(rat.pMonster, D2UnitStrc.dwAnimMode) >>> 0).not.toBe(12)
       expect(STATLIST_GetUnitStat113c(bridge.m, pPlayer, STAT_EXPERIENCE, 0) >>> 0).toBe(expBefore)
 
       // Kill Fallen (hcIdx=19, authentic TC & exp=18): grants XP and drops cleanly
@@ -316,7 +340,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         maxHp: 1,
       })
       bridge.feedC2SPacket(clientId, makeC2sSkillOnUnit(0x0d, 1, mon.unitId))
-      expect(() => bridge.stepFrame()).not.toThrow()
+      expect(() => stepKernelFrames(bridge, 45)).not.toThrow()
       expect(bridge.m.get(mon.pMonster, D2UnitStrc.dwAnimMode) >>> 0).toBe(12)
       expect(STATLIST_GetUnitStat113c(bridge.m, pPlayer, STAT_EXPERIENCE, 0) >>> 0).toBeGreaterThan(
         expBefore,
@@ -331,9 +355,13 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
       clientId: number,
       monUnitId: number,
     ): void {
-      for (let i = 0; i < 5; i++) {
+      // Authentic 1.13c `AnimData.d2` Attack1 swing completes in ~12-16 frames (action frame ~F6-F8);
+      // execute up to 3 full swings so authentic To-Hit checks and action frames always resolve.
+      for (let swing = 0; swing < 3; swing++) {
         bridge.feedC2SPacket(clientId, makeC2sSkillOnUnit(0x06, 1, monUnitId))
-        bridge.stepFrame()
+        for (let f = 0; f < 18; f++) {
+          bridge.stepFrame()
+        }
       }
     }
 

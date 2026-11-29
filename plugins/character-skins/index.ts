@@ -34,7 +34,7 @@ const BUILTIN_CLASS_SKINS: readonly {
   { cls: 'so', settingKey: 'soSkin', skinId: 'so-wow-human-mage', otherSkinIds: ['so-jaina'] },
   { cls: 'am', settingKey: 'amSkin', skinId: 'am-wow-bloodelf', otherSkinIds: ['am-sylvanas'] },
   { cls: 'pa', settingKey: 'paSkin', skinId: 'pa-wow-dwarf', otherSkinIds: ['pa-arthas'] },
-  { cls: 'ba', settingKey: 'baSkin', skinId: 'ba-wow-orc', otherSkinIds: ['ba-grom'] },
+  { cls: 'ba', settingKey: 'baSkin', skinId: 'ba-wow-orc', otherSkinIds: ['ba-grom', 'ba-android18'] },
   { cls: 'dz', settingKey: 'dzSkin', skinId: 'dz-wow-nightelf', otherSkinIds: ['dz-malfurion'] },
   { cls: 'ai', settingKey: 'aiSkin', skinId: 'ai-wow-draenei', otherSkinIds: ['ai-maiev'] },
 ]
@@ -163,6 +163,10 @@ export function createCharacterSkinsPlugin(): D2WebPlugin {
           {
             value: 'ba-grom',
             label: { zh: '格罗姆·地狱咆哮', en: 'Grom Hellscream' },
+          },
+          {
+            value: 'ba-android18',
+            label: { zh: '人造人 18 号（武器随装备，可双持）', en: 'Android 18 (weapons follow equipment, dual wield)' },
           },
           {
             value: 'none',

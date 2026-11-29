@@ -231,7 +231,12 @@ describe('[K5] ByteStream <-> d2kern-113c D2gsKernelBridge113c', () => {
     expect(UNITS_GetY113c(bridge.m, pPlayer)).toBe(5020)
     expect(events.some((e) => e.type === 'UnitMove' && e.mode === 'walk')).toBe(true)
     expect(events.some((e) => e.type === 'UnitMove' && e.mode === 'stop')).toBe(true) // 0x0D PlayerStop upon arrival
-    expect(events.some((e) => e.type === 'WalkVerify')).toBe(true) // 0x96 WalkVerify upon arrival
+    // Authentic `D2Game.dll:0x6FC4BE20` -> `0x6FCEC030` sends `0x96 WalkVerify` when stamina
+    // changes or after `tickCounter > 3` (4 sync intervals) with `>= 2` subtile coord delta.
+    for (let i = 0; i < 100 && !events.some((e) => e.type === 'WalkVerify'); i++) {
+      bridge.stepFrame()
+    }
+    expect(events.some((e) => e.type === 'WalkVerify')).toBe(true)
 
     // 2. Send C2S `0x03 RunToLocation` via `D2gsAdapter.send` -> verifies Run mode (`0x0F`), stamina drain (`0x95`), and arrival (`0x0D`)
     events.length = 0

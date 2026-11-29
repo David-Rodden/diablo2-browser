@@ -24,6 +24,7 @@ import {
   UNITROOM_RefreshUnit113c,
   UNITS_UpdateAnimFrame113c,
 } from '../common/unit.ts'
+import { hasLoadedByte113c } from '../common/fog-linker-113c.ts'
 import { D2CommonAssertError } from '../common/inline-helpers.ts'
 import { SKILLS_SetUsedSkillMemPort113c } from '../common/k0-d2common-memports.ts'
 import {
@@ -499,7 +500,19 @@ function shouldRunUpdateAnimFrame113c(m: Memory113c, pUnit: number, uType: numbe
   const pTbl = safeReadU32MonEvt113c(m, 0x6fde9e1c)
   if (pTbl === 0) return false
   if (uType === 3) {
-    return safeReadU32MonEvt113c(m, (pTbl + 0xb68) >>> 0) !== 0
+    const pMissilesTxt = safeReadU32MonEvt113c(m, (pTbl + 0xb64) >>> 0)
+    const nMissilesTxt = safeReadU32MonEvt113c(m, (pTbl + 0xb6c) >>> 0) | 0
+    if (pMissilesTxt === 0 || nMissilesTxt <= 0) return false
+    const cls = m.u32((pUnit + 4) >>> 0) | 0
+    if (cls < 0 || cls >= nMissilesTxt) {
+      return isAddrLoadedMonEvt113c(m, pMissilesTxt)
+    }
+    const rec = (pMissilesTxt + Math.imul(cls, 0x1a4)) >>> 0
+    return (
+      hasLoadedByte113c(m, (rec + 0xa0) >>> 0) &&
+      hasLoadedByte113c(m, (rec + 0xa1) >>> 0) &&
+      hasLoadedByte113c(m, (rec + 0x178) >>> 0)
+    )
   }
   if (uType === 0 || uType === 1) {
     if (

@@ -10,6 +10,7 @@ import { COLLISION_CheckMaskWithPattern2_113c, COLLISION_ResetMaskWithPattern113
 import { UNITS_GetPlayerData113c } from '../common/composit'
 import { DRLG_GetActNoFromLevelId113c } from '../common/drlg/drlg'
 import { DUNGEON_GetLevelIdFromRoom113c, DUNGEON_ToggleHasPortalFlag113c } from '../common/dungeon'
+import { hasLoadedU32_113c } from '../common/fog-linker-113c'
 import { D2CommonAssertError } from '../common/inline-helpers'
 import { imul32, mulDiv113c } from '../common/int-math'
 import {
@@ -283,22 +284,34 @@ function divPow2Trunc(val: number, shift: number): number {
 }
 
 function getSgptDataTablesPtr(m: D2KernMemory113c): number {
-  const iatVal = m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C >>> 0) >>> 0
+  const sgptCommon = hasLoadedU32_113c(m, D2COMMON_SGPT_DATA_TABLES_PTR_VA)
+    ? (m.u32(D2COMMON_SGPT_DATA_TABLES_PTR_VA) >>> 0)
+    : 0
+  const iatVal = hasLoadedU32_113c(m, D2GAME_IAT_SGPT_DATATABLES_VA_113C)
+    ? (m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C >>> 0) >>> 0)
+    : 0
   if (iatVal === D2COMMON_SGPT_DATA_TABLES_PTR_VA) {
-    return m.u32(D2COMMON_SGPT_DATA_TABLES_PTR_VA) >>> 0
+    return sgptCommon
   }
   if (iatVal !== 0) {
-    const deref = m.u32(iatVal) >>> 0
+    if (sgptCommon !== 0 && iatVal === sgptCommon) {
+      return iatVal
+    }
+    const deref = hasLoadedU32_113c(m, iatVal) ? (m.u32(iatVal) >>> 0) : 0
+    if (sgptCommon !== 0 && deref === sgptCommon) {
+      return deref
+    }
     if (
+      sgptCommon === 0 &&
       deref !== 0 &&
-      m.u32((iatVal + 0xb98) >>> 0) === 0 &&
-      m.u32((iatVal + 0xa78) >>> 0) === 0
+      (!hasLoadedU32_113c(m, (iatVal + 0xb98) >>> 0) || m.u32((iatVal + 0xb98) >>> 0) === 0) &&
+      (!hasLoadedU32_113c(m, (iatVal + 0xa78) >>> 0) || m.u32((iatVal + 0xa78) >>> 0) === 0)
     ) {
       return deref
     }
     return iatVal
   }
-  return m.u32(D2COMMON_SGPT_DATA_TABLES_PTR_VA) >>> 0
+  return sgptCommon
 }
 
 function allocScratch(m: D2KernMemory113c, size: number): number {

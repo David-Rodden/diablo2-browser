@@ -16,6 +16,7 @@ import {
   DUNGEON_GetRoomExFromRoom113c,
 } from '../common/dungeon.ts'
 import { ENV_GetCycleState113c, ENV_StepCycle113c } from '../common/env.ts'
+import { hasLoadedU32_113c } from '../common/fog-linker-113c.ts'
 import { imul32, sar32 } from '../common/int-math.ts'
 import {
   INVENTORY_GetCorpseUnitId113c,
@@ -512,6 +513,11 @@ export interface BootInitGapACallees113c {
     dwFlags: number,
   ) => void
   readonly clientRoomOpts?: ClientsUpdatePlayerRoomOpts113c
+  readonly getClientRoomOpts?: (
+    m: Memory113c,
+    pClient: number,
+    pPlayer: number,
+  ) => ClientsUpdatePlayerRoomOpts113c | undefined
   readonly allowZeroHandler?: boolean
   readonly dispatchPlayerEvent?: (
     m: Memory113c,
@@ -2046,8 +2052,20 @@ export function GAME_CheckAndDisconnectTimedOutClients113c(
   }
 
   let pClient = m.u32((pGame + 0x88) >>> 0) >>> 0
-  while (pClient !== 0) {
-    const pNext = m.u32((pClient + 0x4a8) >>> 0) >>> 0
+  let clientGuard = 0
+  const visitedClients = new Set<number>()
+  while (pClient !== 0 && clientGuard++ < 64 && !visitedClients.has(pClient)) {
+    visitedClients.add(pClient)
+    const pNext = hasLoadedU32_113c(m, (pClient + 0x4a8) >>> 0)
+      ? (m.u32((pClient + 0x4a8) >>> 0) >>> 0)
+      : 0
+    if (
+      !hasLoadedU32_113c(m, (pClient + 0x484) >>> 0) ||
+      !hasLoadedU32_113c(m, (pClient + 0x04) >>> 0)
+    ) {
+      pClient = pNext
+      continue
+    }
     const dwLastPing = m.u32((pClient + 0x484) >>> 0) >>> 0
     if (
       dwLastPing !== 0 &&
@@ -2058,7 +2076,9 @@ export function GAME_CheckAndDisconnectTimedOutClients113c(
         callees.disconnectClient(m, pGame, pClient, 4)
       }
     } else if (m.u32((pClient + 0x04) >>> 0) === 4) {
-      const pUnit = m.u32((pClient + 0x174) >>> 0) >>> 0
+      const pUnit = hasLoadedU32_113c(m, (pClient + 0x174) >>> 0)
+        ? (m.u32((pClient + 0x174) >>> 0) >>> 0)
+        : 0
       if (pUnit === 0) {
         if (callees !== undefined && callees.disconnectClient !== undefined) {
           callees.disconnectClient(m, pGame, pClient, 4)
@@ -2118,12 +2138,28 @@ export function GAME_StepClientJoinStatesAndTimeouts113c(
   const spAcct = (sp + 0x38) >>> 0
   try {
     let pClient = m.u32((pGame + 0x88) >>> 0) >>> 0
-    while (pClient !== 0) {
-      const pNext = m.u32((pClient + 0x4a8) >>> 0) >>> 0
+    let clientGuard = 0
+    const visitedClients = new Set<number>()
+    while (pClient !== 0 && clientGuard++ < 64 && !visitedClients.has(pClient)) {
+      visitedClients.add(pClient)
+      const pNext = hasLoadedU32_113c(m, (pClient + 0x4a8) >>> 0)
+        ? (m.u32((pClient + 0x4a8) >>> 0) >>> 0)
+        : 0
+      if (!hasLoadedU32_113c(m, (pClient + 0x04) >>> 0)) {
+        pClient = pNext
+        continue
+      }
       const dwState = m.u32((pClient + 0x04) >>> 0) | 0
+      const pClientPlayer = hasLoadedU32_113c(m, (pClient + 0x174) >>> 0)
+        ? (m.u32((pClient + 0x174) >>> 0) >>> 0)
+        : 0
+      const roomOpts =
+        callees?.getClientRoomOpts !== undefined
+          ? callees.getClientRoomOpts(m, pClient, pClientPlayer)
+          : callees?.clientRoomOpts
 
       if (dwState === 5) {
-        CLIENTS_UpdatePlayerRoom113c(m, pClient, pGame, callees?.clientRoomOpts)
+        CLIENTS_UpdatePlayerRoom113c(m, pClient, pGame, roomOpts)
         const pActRoom = m.u32((pClient + 0x1b4) >>> 0) >>> 0
         if (pActRoom !== 0 && DUNGEON_AreAllAdjacentRoomsActive113c(m, pActRoom) !== 0) {
           m.setU8(spPkt04, 4)
@@ -2135,9 +2171,9 @@ export function GAME_StepClientJoinStatesAndTimeouts113c(
           }
         }
       } else if (dwState === 4) {
-        CLIENTS_UpdatePlayerRoom113c(m, pClient, pGame, callees?.clientRoomOpts)
+        CLIENTS_UpdatePlayerRoom113c(m, pClient, pGame, roomOpts)
       } else if (dwState === 3) {
-        CLIENTS_UpdatePlayerRoom113c(m, pClient, pGame, callees?.clientRoomOpts)
+        CLIENTS_UpdatePlayerRoom113c(m, pClient, pGame, roomOpts)
         const pActRoom = m.u32((pClient + 0x1b4) >>> 0) >>> 0
         const roomsReady =
           callees !== undefined && callees.stepJoinState3Ready !== undefined

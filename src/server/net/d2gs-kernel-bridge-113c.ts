@@ -9,8 +9,6 @@
  * - Zero DOM globals, zero Node built-ins, zero ambient RNG or wall-clock calls.
  */
 
-import { compute5BandScaling } from '../../common/data/calc-ast.ts'
-import { SKILLS_BY_ID, SKILLS_CATALOG } from '../../common/data/skills-catalog.ts'
 import { BELT_CODE_TO_ROWS, BELT_POTION_CATALOG, NO_BELT_ROWS } from '../../common/items/belt-model.ts'
 import { executeDropPipeline } from '../../common/items/drop-tables.ts'
 import { getEmbeddedDropTables } from '../../common/items/embedded-drop-tables.ts'
@@ -32,12 +30,8 @@ import {
   generateVendorStoreInventory,
   resolveGambledItem,
 } from '../../common/items/vendor-generator.ts'
-import { calculateKillExperienceGain113c } from '../../common/progression/experience-113c.ts'
 import { D2Rng } from '../../common/rng/d2-rng.ts'
-import { calculateHitChance, getExperienceForLevel } from '../../common/skills/formulas.ts'
-import { isSkillAllowedInTown } from '../../common/skills/skills-meta.ts'
 import {
-  CANONICAL_CHARSTATS,
   CHARACTER_CLASS_CODES,
   CHARACTER_CLASS_NAMES,
   type CharacterClassCode,
@@ -49,7 +43,11 @@ import {
 } from '../../common/world/act-spawn-location.ts'
 import { WAYPOINT_CLASS_IDS_113C } from '../../common/world/objects-meta.ts'
 import { executeCubeTransmute113c, executeSocketItem113c } from '../items/cube-engine-113c.ts'
-import { domainItemToItemData113c, finalizeDroppedItem113c } from '../items/server-item-data.ts'
+import {
+  domainItemToItemData113c,
+  finalizeDroppedItem113c,
+  resolveGemSocketItemStats113c,
+} from '../items/server-item-data.ts'
 import {
   DUNGEON_AddClientToRoom113c,
   DUNGEON_GetLevelIdFromRoom113c,
@@ -91,12 +89,24 @@ import {
   SKILLS_SetSkillLevelOnUnit113c,
 } from '../../d2kern-113c/common/skills.ts'
 import {
+  CANONICAL_ITEM_STAT_COST_113C,
+  ISC_FLAG_DAMAGE_RELATED,
+  ISC_FLAG_DIRECT,
+  ISC_FLAG_ITEM_SPECIFIC,
+  ITEM_STAT_COST_COUNT_113C,
   ITEMMODS_GetOrCreateStatList113c,
   STATES_CheckState113c,
   STATES_ToggleState113c,
+  STATLIST_AllocList113c,
   STATLIST_CreateEx113c,
+  STATLIST_FreeModStats113c,
+  STATLIST_FreeStatListImpl113c,
+  STATLIST_GetUnitBaseStat113c,
   STATLIST_GetUnitStat113c,
+  STATLIST_MergeStatLists113c,
+  STATLIST_SetStat113c,
   STATLIST_SetUnitStat113c,
+  STATLIST_UnlinkSubList113c,
 } from '../../d2kern-113c/common/statlist.ts'
 import {
   UNITROOM_AddUnitToRoom113c,
@@ -137,24 +147,31 @@ import {
   PLAYER_GetQuestRecordForDifficulty_6FC21020_113c,
   PLAYER_GetWaypointDataForDifficulty_6FC21720_113c,
 } from '../../d2kern-113c/game/k2-laneH-0x6fc2-w1-113c.ts'
-import { C2S_Packet3B_SpendSkillPoint_6FCEDA20_113c } from '../../d2kern-113c/game/k2-w11b1-113c.ts'
+import { PETS_AllocAndInitPlayerPetTable_6FCB7120_113c } from '../../d2kern-113c/game/k2-w10b1-113c.ts'
 import {
   NET_SendPacket07_RoomTileCoords_6FCABF50_113c,
   NET_SendPacket103B_QuestRecord_6FCAAD40_113c,
   NET_SendPacketBuffer21B_Alt_6FCAB2F0_113c,
 } from '../../d2kern-113c/game/k2-w2b3-113c.ts'
-import {
-  NET_SendPacket95_LifeManaStamina_6FCAB7F0_113c,
-  NET_SendPacket96_WalkVerify_6FCAB750_113c,
-} from '../../d2kern-113c/game/k2-w4b4-113c.ts'
+import { ARENA_AllocPlayerArenaUnit_6FCD24D0_113c } from '../../d2kern-113c/game/k2-w2b5-113c.ts'
+import { NET_SendPacket95_LifeManaStamina_6FCAB7F0_113c } from '../../d2kern-113c/game/k2-w4b4-113c.ts'
 import { PETS_FindPetTypeByGuid_6FCB6600_113c } from '../../d2kern-113c/game/k2-w4b5-113c.ts'
 import { CLIENT_SendLoadActAndEnvStatePackets_6FCBD610_113c } from '../../d2kern-113c/game/k2-w4b6-113c.ts'
 import { CLIENTS_SendHandshakeAndSetInitState1_6FC4AC60_113c } from '../../d2kern-113c/game/k2-w5b1-113c.ts'
 import { NET_SendPacket59_AssignPlayerAndPartyRoster_6FCAD710_113c } from '../../d2kern-113c/game/k2-w5b2-113c.ts'
 import { PACKET_Srv3C_SetSkillHotkey_6FCEBC70_113c } from '../../d2kern-113c/game/k2-w5b5-113c.ts'
+import { NPCS_InitGameNpcControl_6FCAFBE0_113c } from '../../d2kern-113c/game/k2-w5b6-113c.ts'
+import { PLAYER_CheckAndSendCharSaveToClient_6FC4BE20_113c } from '../../d2kern-113c/game/k2-w7b1-113c.ts'
+import {
+  PLAYER_StartCastSkillOnUnitK3_113c,
+  ensureK3SkillsSrvStRegistered113c,
+} from '../../d2kern-113c/game/k3-p52-sorc-handlers-113c.ts'
+import { SUNITNPC_BuildVendorStaticTable_6FCAF1B0_113c } from '../../d2kern-113c/game/k4-quest-replay-113c.ts'
 import {
   MONSTER_Create113c,
   ROOM_FindRoomContainingSubtile113c,
+  SKILLS_GetRecordPtrFast113c,
+  SUNIT_SetMonsterAlignmentState113c,
   initD2GameGlobalsInMem113c,
 } from '../../d2kern-113c/game/regpop-spawn-113c.ts'
 import { QUESTS_AllocAndInitGameQuests_6FC548A0_113c } from '../../d2kern-113c/game/k2-w3b3-113c.ts'
@@ -203,7 +220,6 @@ import {
   D2RoomLogicalInfoStrc,
   D2RoomLogicalInfoStrc_SIZE,
   D2SkillListStrc,
-  D2SkillsTxt_SIZE,
   D2UnitStrc,
 } from '../../d2kern-113c/mem/layout.generated.ts'
 import { SparseMemory113c, type Memory113c } from '../../d2kern-113c/mem/sparse-memory.ts'
@@ -257,7 +273,6 @@ export const D2GAME_NET_IAT_VA_113C = {
 const D2GAME_IAT_SGPT_DATATABLES_VA = 0x6fd1829c
 const D2GAME_IAT_GDW_BITMASKS_VA = 0x6fd18be0
 const D2GAME_GDW_DIFFICULTY_PLAYERS_VA_113C = 0x6fd31c1c
-const D2COMMON_SGPT_EXPERIENCE_TXT_VA_113C = 0x6fdf0b50
 const D2CLIENT_STRC_SIZE_113C = 0x510
 // Disjoint scratch region above replay/K4/C2S staging (`0x7F000000..0x7F00FFFF`) used when
 // adopting a pre-hydrated snapshot so `SparseMemory113c.allocTop` stays bit-identical to replay.
@@ -266,22 +281,6 @@ const BRIDGE_SNAPSHOT_SEND_SCRATCH_VA_113C = 0x7f010600
 const BRIDGE_SNAPSHOT_SMALL_SCRATCH_VA_113C = 0x7f010820
 const D2PACKET_DATA_MAX_BATCH_113C = 0x200
 const SKILLS_TXT_COUNT_113C = 357
-const SKILLDESC_TXT_STRIDE_113C = 0x120
-
-/** Non-class 0-mana basic player skills in `Skills.txt` (`Attack..Left Hand Swing`, scrolls/books). */
-const ZERO_MANA_BASIC_PLAYER_SKILLS_113C: ReadonlySet<number> = new Set([
-  0, 1, 2, 3, 4, 5, 217, 218, 219, 220,
-])
-
-const CLASS_CODE_TO_INDEX_113C: Readonly<Record<CharacterClassCode, number>> = {
-  ama: 0,
-  sor: 1,
-  nec: 2,
-  pal: 3,
-  bar: 4,
-  dru: 5,
-  ass: 6,
-}
 
 export const CLASS_SKILL_BASE_113C: Readonly<Record<number, number>> = {
   0: 6,
@@ -375,7 +374,6 @@ const STAT_MINDAMAGE = 21
 const STAT_MAXDAMAGE = 22
 const STAT_VELOCITYPERCENT = 67
 const STAT_ATTACKRATE = 68
-const STAT_ARMORCLASS = 31
 const STAT_ITEM_ADDCLASSSKILLS = 83
 const STAT_ITEM_REDUCEDPRICES = 87
 const STAT_ITEM_NONCLASSSKILL = 97
@@ -393,7 +391,6 @@ const ITEM_FLAG_COMPACT_113C = 0x00200000
 const SOUND_IMPOSSIBLE_113C = 19
 const SOUND_CANT_CARRY_113C = 23
 const SOUND_NOT_IN_TOWN_113C = 24
-const SOUND_NEED_MANA_113C = 25
 
 const BUTTON_OPEN_STASH_113C = 0x10
 const BUTTON_CLOSE_STASH_113C = 0x11
@@ -732,12 +729,6 @@ interface PendingBridgeInteraction113c {
   readonly unitId: number
 }
 
-interface AppliedSkillBonusDelta113c {
-  readonly statId: number
-  readonly param: number
-  readonly value: number
-}
-
 interface GroundItemRecord113c {
   readonly item: ItemData
   readonly x: number
@@ -781,7 +772,7 @@ interface InternalClientEntry113c {
   altLeftSkill: number
   altRightSkill: number
   readonly ownedItems: ItemData[]
-  readonly appliedEquipSkillBonuses: AppliedSkillBonusDelta113c[]
+  pEquipProjectionStatList: number
   pendingInteraction: PendingBridgeInteraction113c | null
   closed: boolean
 }
@@ -1068,6 +1059,7 @@ export class D2gsKernelBridge113c {
     if (hydratedSgpt !== 0) {
       initD2GameGlobalsInMem113c(this.m, hydratedSgpt)
     }
+    ensureK3SkillsSrvStRegistered113c()
     this.ensureD2GameBitMasksGlobal()
 
     const roomSubX = options.roomSubtileX !== undefined ? options.roomSubtileX : 5520
@@ -1416,12 +1408,9 @@ export class D2gsKernelBridge113c {
   }
 
   private ensureD2GameBitMasksGlobal(): void {
-    let existing = 0
-    try {
-      existing = this.m.u32(D2GAME_IAT_GDW_BITMASKS_VA) >>> 0
-    } catch {
-      existing = 0
-    }
+    const existing = hasLoadedU32_113c(this.m, D2GAME_IAT_GDW_BITMASKS_VA)
+      ? (this.m.u32(D2GAME_IAT_GDW_BITMASKS_VA) >>> 0)
+      : 0
     if (existing === 0) {
       const pMasks = this.m.alloc(32 * 4) >>> 0
       for (let i = 0; i < 32; i++) {
@@ -1430,26 +1419,9 @@ export class D2gsKernelBridge113c {
       this.m.setU32(D2GAME_IAT_GDW_BITMASKS_VA, pMasks)
     }
 
-    let pExpTxt = 0
-    try {
-      pExpTxt = this.m.u32(D2COMMON_SGPT_EXPERIENCE_TXT_VA_113C) >>> 0
-    } catch {
-      pExpTxt = 0
-    }
-    if (pExpTxt === 0) {
-      pExpTxt = this.m.alloc(0x40) >>> 0
-      for (let c = 0; c < 8; c++) {
-        this.m.setU32((pExpTxt + c * 4) >>> 0, 99)
-      }
-      this.m.setU32(D2COMMON_SGPT_EXPERIENCE_TXT_VA_113C, pExpTxt)
-    }
-
-    let wpTableCount = 0
-    try {
-      wpTableCount = this.m.u32(GDW_WAYPOINT_TABLE_COUNT_VA_113C) >>> 0
-    } catch {
-      wpTableCount = 0
-    }
+    const wpTableCount = hasLoadedU32_113c(this.m, GDW_WAYPOINT_TABLE_COUNT_VA_113C)
+      ? (this.m.u32(GDW_WAYPOINT_TABLE_COUNT_VA_113C) >>> 0)
+      : 0
     if (wpTableCount !== 0x70) {
       for (let i = 0; i < 0x70; i++) {
         this.m.setU16((GW_WAYPOINT_TABLE_BASE_VA_113C + i * 4) >>> 0, (1 + (i >> 4)) & 0xffff)
@@ -1458,85 +1430,11 @@ export class D2gsKernelBridge113c {
       this.m.setU32(GDW_WAYPOINT_TABLE_COUNT_VA_113C, 0x70)
     }
 
-    let sgptIat = 0
-    try {
-      sgptIat = this.m.u32(D2GAME_IAT_SGPT_DATATABLES_VA) >>> 0
-    } catch {
-      sgptIat = 0
-    }
+    const sgptIat = hasLoadedU32_113c(this.m, D2GAME_IAT_SGPT_DATATABLES_VA)
+      ? (this.m.u32(D2GAME_IAT_SGPT_DATATABLES_VA) >>> 0)
+      : 0
     if (sgptIat === 0) {
       this.m.setU32(D2GAME_IAT_SGPT_DATATABLES_VA, D2COMMON_SGPT_DATATABLES_VA_113C)
-    }
-
-    const sgpt = hasLoadedU32_113c(this.m, D2COMMON_SGPT_DATATABLES_VA_113C)
-      ? (this.m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0)
-      : 0
-    if (sgpt !== 0) {
-      const skillsCount = hasLoadedU32_113c(this.m, (sgpt + 0xba0) >>> 0)
-        ? (this.m.u32((sgpt + 0xba0) >>> 0) >>> 0)
-        : 0
-      if (skillsCount === 0) {
-        const nSkillDesc = SKILLS_CATALOG.length + 1
-        const pSkillDescBase = this.m.alloc(nSkillDesc * SKILLDESC_TXT_STRIDE_113C) >>> 0
-        const catalogById = new Map<number, (typeof SKILLS_CATALOG)[number]>()
-        const descIdxById = new Map<number, number>()
-        for (let idx = 0; idx < SKILLS_CATALOG.length; idx++) {
-          const entry = SKILLS_CATALOG[idx]!
-          const descIdx = idx + 1
-          catalogById.set(entry.id, entry)
-          descIdxById.set(entry.id, descIdx)
-          const pDesc = (pSkillDescBase + descIdx * SKILLDESC_TXT_STRIDE_113C) >>> 0
-          this.m.setU16(pDesc, descIdx & 0xffff)
-          this.m.setU8((pDesc + 0x02) >>> 0, (entry.tabIndex + 1) & 0xff)
-        }
-        this.m.setU32((sgpt + 0xb8c) >>> 0, pSkillDescBase)
-        this.m.setU32((sgpt + 0xb94) >>> 0, nSkillDesc)
-
-        const pSkillsBase = this.m.alloc(SKILLS_TXT_COUNT_113C * D2SkillsTxt_SIZE) >>> 0
-        for (let id = 0; id < SKILLS_TXT_COUNT_113C; id++) {
-          const rec = (pSkillsBase + id * D2SkillsTxt_SIZE) >>> 0
-          const cat = catalogById.get(id)
-          this.m.setU16(rec, id & 0xffff)
-          this.m.setU8((rec + 0x05) >>> 0, 0x04) // bFlags1 bit 2 (`inGame = 1`)
-          this.m.setU8(
-            (rec + 0x0c) >>> 0,
-            cat !== undefined ? CLASS_CODE_TO_INDEX_113C[cat.classCode]! & 0xff : 0xff,
-          )
-          this.m.setU16((rec + 0x80) >>> 0, 0xffff) // wAuraStatState = -1
-          this.m.setU16((rec + 0x94) >>> 0, 0xffff) // wPassiveState = -1
-          this.m.setU8((rec + 0xbe) >>> 0, 0xff) // nPetType = -1
-          this.m.setU16((rec + 0x12c) >>> 0, 20) // wMaxLvl = 20
-          this.m.setU32((rec + 0x170) >>> 0, 0xffffffff) // dwSkPoints = -1 (1 point per rank)
-          this.m.setU16((rec + 0x174) >>> 0, cat !== undefined ? cat.reqlevel & 0xffff : 0)
-          const req0 = cat?.reqskills[0]
-          const req1 = cat?.reqskills[1]
-          const req2 = cat?.reqskills[2]
-          this.m.setU16((rec + 0x17e) >>> 0, req0 !== undefined ? req0 & 0xffff : 0xffff)
-          this.m.setU16((rec + 0x180) >>> 0, req1 !== undefined ? req1 & 0xffff : 0xffff)
-          this.m.setU16((rec + 0x182) >>> 0, req2 !== undefined ? req2 & 0xffff : 0xffff)
-          this.m.setU16((rec + 0x186) >>> 0, cat !== undefined ? cat.minmana & 0xffff : 0)
-          this.m.setU8((rec + 0x188) >>> 0, cat !== undefined ? cat.manashift & 0xff : 8)
-          this.m.setU16((rec + 0x18a) >>> 0, cat !== undefined ? cat.mana & 0xffff : 0)
-          this.m.setU16((rec + 0x18c) >>> 0, cat !== undefined ? cat.lvlmana & 0xffff : 0)
-          const descIdx = descIdxById.get(id)
-          this.m.setU16((rec + 0x194) >>> 0, descIdx !== undefined ? descIdx & 0xffff : 0)
-        }
-        this.m.setU32((sgpt + 0xb98) >>> 0, pSkillsBase)
-        this.m.setU32((sgpt + 0xba0) >>> 0, SKILLS_TXT_COUNT_113C)
-
-        const pClassSkillCounts = this.m.alloc(7 * 4) >>> 0
-        const pClassSkillList = this.m.alloc(7 * 30 * 2) >>> 0
-        for (let cls = 0; cls < 7; cls++) {
-          this.m.setU32((pClassSkillCounts + cls * 4) >>> 0, 30)
-          const baseSk = CLASS_SKILL_BASE_113C[cls]!
-          for (let idx = 0; idx < 30; idx++) {
-            this.m.setU16((pClassSkillList + (cls * 30 + idx) * 2) >>> 0, (baseSk + idx) & 0xffff)
-          }
-        }
-        this.m.setU32((sgpt + 0xba4) >>> 0, pClassSkillCounts)
-        this.m.setU32((sgpt + 0xba8) >>> 0, 30)
-        this.m.setU32((sgpt + 0xbac) >>> 0, pClassSkillList)
-      }
     }
   }
 
@@ -1641,6 +1539,14 @@ export class D2gsKernelBridge113c {
       minionIdsByLeaderId,
       lastFrameOrd: [],
       lastFrameDmg: [],
+      hasFullDrlg: false,
+      ...(!this.adoptedSnapshot
+        ? {
+            onMonsterDropItems: (_w, pMonster, _pKiller) => {
+              this.handleFreshWorldMonsterDeathDrop113c(pMonster)
+            },
+          }
+        : {}),
     }
     this.syncUnitIntoSliceWorld(world)
     return world
@@ -1816,6 +1722,23 @@ export class D2gsKernelBridge113c {
     // `.data` quest descriptors (`0x6FD2DBE8..0x6FD2DF8F`): builds `pGame->pQuestControl (+0x10F4)`.
     hydrateD2GameQuestDescriptorData113c(m)
     QUESTS_AllocAndInitGameQuests_6FC548A0_113c(m, pGame)
+
+    // `GAME_CreateNewGame` -> `SUNITNPC_BuildVendorStaticTable` (`0x6FCAF1B0`) + `NPCS_InitGameNpcControl`
+    // (`0x6FCAFBE0`): builds `pGame->pNpcControl (+0x1D24)` so `PLAYER_LevelUp_6FD0B090_113c` ->
+    // `NPCS_RecordEvent4ForActiveNpcSlots_6FCAF720_113c` operates on authentic kernel NPC control state.
+    if (!hasLoadedU32_113c(m, 0x6fd31c0c)) {
+      m.setU32(0x6fd31c0c, 0)
+    }
+    if (!hasLoadedU32_113c(m, 0x6fd31c10)) {
+      m.setU32(0x6fd31c10, 0)
+    }
+    if (!hasLoadedU32_113c(m, 0x6fd301f0)) {
+      m.fill(0x6fd301f0, 0x128, 0)
+    }
+    for (let vIdx = 0; vIdx <= 0x10; vIdx++) {
+      SUNITNPC_BuildVendorStaticTable_6FCAF1B0_113c(m, vIdx)
+    }
+    NPCS_InitGameNpcControl_6FCAFBE0_113c(m, pGame)
 
     return { pGame, pRoom, wGameId }
   }
@@ -2077,10 +2000,7 @@ export class D2gsKernelBridge113c {
     this.pumpSystemQueue0()
     this.pumpGameplayQueue1()
 
-    const preStateByClient = new Map<
-      number,
-      { mode: number; x: number; y: number; hp: number; mana: number; stamina: number }
-    >()
+    const preStateByClient = new Map<number, { mode: number; x: number; y: number }>()
     if (!this.adoptedSnapshot) {
       for (const entry of this.clients.values()) {
         if (entry.closed || entry.pPlayer === 0 || entry.pClient === 0) continue
@@ -2090,9 +2010,6 @@ export class D2gsKernelBridge113c {
           mode: this.m.get(pPlr, D2UnitStrc.dwAnimMode) >>> 0,
           x: UNITS_GetX113c(this.m, pPlr) & 0xffff,
           y: UNITS_GetY113c(this.m, pPlr) & 0xffff,
-          hp: (STATLIST_GetUnitStat113c(this.m, pPlr, STAT_HITPOINTS, 0) >> 8) & 0x7fff,
-          mana: (STATLIST_GetUnitStat113c(this.m, pPlr, STAT_MANA, 0) >> 8) & 0x7fff,
-          stamina: (STATLIST_GetUnitStat113c(this.m, pPlr, STAT_STAMINA, 0) >> 8) & 0x7fff,
         })
       }
     }
@@ -2110,8 +2027,6 @@ export class D2gsKernelBridge113c {
         const curY = UNITS_GetY113c(this.m, pPlr) & 0xffff
         const curHp = (STATLIST_GetUnitStat113c(this.m, pPlr, STAT_HITPOINTS, 0) >> 8) & 0x7fff
         const maxHp = Math.max(1, STATLIST_GetUnitStat113c(this.m, pPlr, STAT_MAXHP, 0) >> 8)
-        const curMana = (STATLIST_GetUnitStat113c(this.m, pPlr, STAT_MANA, 0) >> 8) & 0x7fff
-        const curStamina = (STATLIST_GetUnitStat113c(this.m, pPlr, STAT_STAMINA, 0) >> 8) & 0x7fff
 
         const wasMoving =
           pre.mode === PLRMODE_WALK || pre.mode === PLRMODE_RUN || pre.mode === PLRMODE_TOWN_WALK
@@ -2133,32 +2048,16 @@ export class D2gsKernelBridge113c {
               this.gapBCallees,
             )
           }
-          NET_SendPacket96_WalkVerify_6FCAB750_113c(
-            this.m,
-            entry.pClient,
-            curStamina,
-            curX,
-            curY,
-            (curX - pre.x) & 0xff,
-            (curY - pre.y) & 0xff,
-          )
-        } else if (curHp !== pre.hp || curMana !== pre.mana || curStamina !== pre.stamina) {
-          NET_SendPacket95_LifeManaStamina_6FCAB7F0_113c(
-            this.m,
-            entry.pClient,
-            curHp,
-            curMana,
-            curStamina,
-            curX,
-            curY,
-            (curX - pre.x) & 0xff,
-            (curY - pre.y) & 0xff,
-          )
         }
 
         if (entry.pendingInteraction !== null) {
           this.checkPendingInteractionArrival(entry, curX, curY, isNeutral)
         }
+
+        // Authentic `D2Game.dll:0x6FC4D500` -> `0x6FC4BE20` -> `0x6FCEC030` cadence:
+        // emits `0x95` / `0x96` / `0x18`, `0x19` gold delta, and `0x1A..1C` exp update on
+        // >= 10% life delta or `pClient+0x1b0 >= 10` (with pending S2C) / `>= 20` (idle).
+        PLAYER_CheckAndSendCharSaveToClient_6FC4BE20_113c(this.m, entry.pClient)
       }
     }
 
@@ -2324,6 +2223,9 @@ export class D2gsKernelBridge113c {
       unitId,
       this.pGame,
     )
+    const pObjAct = this.m.u32((this.pGame + 0xbc + this.actIdx * 4) >>> 0) >>> 0
+    this.m.set(pObject, D2UnitStrc.nAct, this.actIdx & 0xff)
+    this.m.set(pObject, D2UnitStrc.pAct, pObjAct)
     this.m.set(pObject, D2UnitStrc.dwAnimMode, mode)
     this.m.setU32((pObject + 0x80) >>> 0, this.pGame)
 
@@ -2401,6 +2303,7 @@ export class D2gsKernelBridge113c {
       value,
       this.gapBCallees,
     )
+    this.syncClientSaveHeaderShadow113c(entry, statId)
     this.flushAllClientQueuesToSink()
     this.drainSinkToConsumers()
     return true
@@ -2560,6 +2463,11 @@ export class D2gsKernelBridge113c {
     }
 
     for (const pClient of clientPtrs) {
+      // Clear any boot-hydration S2C packet queue residue (`pPacketDataHead`/`Tail`/`Free` at
+      // `pClient+0x1B8..+0x1C0`) queued during snapshot equipment/skills hydration before Frame 3.
+      m.setU32((pClient + 0x1b8) >>> 0, 0)
+      m.setU32((pClient + 0x1bc) >>> 0, 0)
+      m.setU32((pClient + 0x1c0) >>> 0, 0)
       const clientId = m.u32((pClient + D2ClientStrcOffsets.dwClientId) >>> 0) >>> 0
       let pPlayer = m.u32((pClient + D2ClientStrcOffsets.pPlayer) >>> 0) >>> 0
       if (pPlayer === 0) {
@@ -2606,7 +2514,7 @@ export class D2gsKernelBridge113c {
         altLeftSkill: this.initialAltLeftSkill,
         altRightSkill: this.initialAltRightSkill,
         ownedItems: [],
-        appliedEquipSkillBonuses: [],
+        pEquipProjectionStatList: 0,
         pendingInteraction: null,
         closed: false,
       }
@@ -2663,7 +2571,7 @@ export class D2gsKernelBridge113c {
       altLeftSkill: this.initialAltLeftSkill,
       altRightSkill: this.initialAltRightSkill,
       ownedItems: [],
-      appliedEquipSkillBonuses: [],
+      pEquipProjectionStatList: 0,
       pendingInteraction: null,
       closed: false,
     }
@@ -2943,6 +2851,12 @@ export class D2gsKernelBridge113c {
       if (existingPlayer !== 0) {
         entry.pPlayer = existingPlayer
         entry.playerUnitId = m.get(existingPlayer, D2UnitStrc.dwUnitId) >>> 0
+        if (!this.adoptedSnapshot && this.pGame !== 0) {
+          const curPlrCounter = m.u32((this.pGame + 0x90) >>> 0) >>> 0
+          if (curPlrCounter < (entry.playerUnitId >>> 0)) {
+            m.setU32((this.pGame + 0x90) >>> 0, entry.playerUnitId >>> 0)
+          }
+        }
         const pPlrData = m.get(existingPlayer, D2UnitStrc.pUnitData) >>> 0
         if (pPlrData !== 0) {
           m.setU32((pPlrData + 0x9c) >>> 0, entry.pClient)
@@ -3123,7 +3037,7 @@ export class D2gsKernelBridge113c {
     // 6. Base attribute bootstrap (`0x1D` / `0x1E` / `0x1F`) (`0x6FCABD00`)
     for (let i = 0; i < INITIAL_SYNC_STAT_IDS_113C.length; i++) {
       const statId = INITIAL_SYNC_STAT_IDS_113C[i]!
-      const val = STATLIST_GetUnitStat113c(m, pPlayer, statId, 0) | 0
+      const val = STATLIST_GetUnitBaseStat113c(m, pPlayer, statId, 0) | 0
       D2GAME_PACKET_SendStatByteWordDword113c(m, entry.pClient, statId, val, this.gapBCallees)
     }
 
@@ -3181,6 +3095,10 @@ export class D2gsKernelBridge113c {
     // 9. `0x04 LoadDone` (1B) + `dwClientState = 4` (`0x6FC4DA98..0x6FC4DAAC`)
     this.queueBytesToClientBuffer(m, entry.pClient, new Uint8Array([0x04]))
     m.setU32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0, 4)
+    if (!this.adoptedSnapshot) {
+      STATLIST_FreeModStats113c(m, pPlayer)
+      this.syncClientSaveHeaderShadow113c(entry)
+    }
   }
 
   private hydrateInitialItemsForClient(entry: InternalClientEntry113c): void {
@@ -3313,66 +3231,147 @@ export class D2gsKernelBridge113c {
   }
 
   private recomputeEquippedItemSkillBonuses(entry: InternalClientEntry113c): void {
+    if (this.adoptedSnapshot) return
     const pPlayer = entry.pPlayer >>> 0
     if (pPlayer === 0) return
     const m = this.m
 
-    // 1. Revert previously applied item-granted skill bonuses cleanly in `SparseMemory113c`.
-    for (let i = 0; i < entry.appliedEquipSkillBonuses.length; i++) {
-      const prev = entry.appliedEquipSkillBonuses[i]!
-      const cur = STATLIST_GetUnitStat113c(m, pPlayer, prev.statId, prev.param) | 0
-      STATLIST_SetUnitStat113c(m, pPlayer, prev.statId, (cur - prev.value) | 0, prev.param)
+    // 1. Unlink and free the previous pre-2C equipped-item projection sub-statlist cleanly
+    // so repeated equip/unequip/weapon-swap operations have zero stat accumulation drift.
+    if (entry.pEquipProjectionStatList !== 0) {
+      STATLIST_UnlinkSubList113c(m, pPlayer, entry.pEquipProjectionStatList)
+      STATLIST_FreeStatListImpl113c(m, entry.pEquipProjectionStatList)
+      entry.pEquipProjectionStatList = 0
     }
-    entry.appliedEquipSkillBonuses.length = 0
 
-    // 2. Accumulate skill bonuses across actively equipped items (`bodyLoc 1..10`) + their socket children.
+    // 2. Accumulate equipped weapon base damage + combat/attribute/skill stats across active
+    // `bodyLoc 1..10` items and their socket children into a single dedicated kernel sub-statlist.
     const items = entry.ownedItems
     if (items.length === 0) return
 
-    const applyStats = (stats: readonly ItemStat[] | undefined): void => {
+    const projected = new Map<string, { readonly statId: number; readonly param: number; value: number }>()
+    const addProjected = (statId: number, param: number, delta: number): void => {
+      const d = delta | 0
+      if (d === 0) return
+      const key = `${statId}:${param}`
+      const existing = projected.get(key)
+      if (existing !== undefined) {
+        existing.value = (existing.value + d) | 0
+      } else {
+        projected.set(key, { statId, param, value: d })
+      }
+    }
+
+    // Authentic 1.13c ItemStatCost.bin exclusion: project all valid player-effective stats
+    // (resistances, defense, PDR/MDR, absorb, leech, regen, %maxhp/%maxmana, MF/GF, FRW/FHR/FBR,
+    // knockback, CB/DS/OW/CBF/ITD/PMH/HFD/DTM, attributes, vitals, skills, elemental/AR/IAS/FCR)
+    // while excluding genuine item-local properties, direct vitals, core progression stats, and
+    // non-additive bitfield-encoded stats (encode 3 charged / encode 4 by-time).
+    const isItemLocalOrNonProjectedStat = (statId: number): boolean => {
+      if (statId < 0 || statId >= ITEM_STAT_COST_COUNT_113C) return true
+      const meta = CANONICAL_ITEM_STAT_COST_113C[statId]
+      if (meta === undefined) return true
+      const flags = meta.flags !== undefined ? meta.flags : 0
+      if ((flags & (ISC_FLAG_ITEM_SPECIFIC | ISC_FLAG_DIRECT)) !== 0) return true
+      if (
+        statId === 4 || // statpts
+        statId === 5 || // newskills
+        statId === 12 || // level
+        statId === 13 || // experience
+        statId === 14 || // gold
+        statId === 15 || // goldbank
+        statId === 16 || // item_armor_percent (op=13 local armor piece defense)
+        statId === 29 || // lastexp
+        statId === 30 || // nextexp
+        statId === 75 || // item_maxdurability_percent (op=13 local durability)
+        statId === 91 || // item_req_percent
+        statId === 92 || // item_levelreq
+        statId === 94 || // item_levelreqpct (op=13 local levelreq)
+        statId === 95 || // lastblockframe
+        statId === 100 || // monster_playercount
+        statId === 125 || // item_throwable
+        statId === 152 || // item_indesctructible
+        (statId >= 172 && statId <= 178) || // alignment, target0/1, goldlost, conversion_*, unit_dooverlay
+        statId === 215 || // item_armorpercent_perlevel (op=5 local armor piece)
+        statId === 219 || // item_maxdamage_percent_perlevel (op=5 local weapon piece)
+        statId === 252 || // item_replenish_durability
+        statId === 253 || // item_replenish_quantity
+        statId === 254 || // item_extra_stack
+        (statId >= 350 && statId <= 356) // modifierlist_*, last_sent_hp_pct, source_unit_*, shortparam1, questitemdifficulty
+      ) {
+        return true
+      }
+      const encode = meta.encode !== undefined ? meta.encode : 0
+      if (encode === 3 || encode === 4) return true
+      return false
+    }
+
+    const isLocalWeaponPhysicalStat = (statId: number): boolean =>
+      statId === 17 ||
+      statId === 18 ||
+      statId === STAT_MINDAMAGE ||
+      statId === STAT_MAXDAMAGE ||
+      statId === 23 ||
+      statId === 24
+
+    // Per 1.13c D2Common (`statlist.ts:1321`, `STATLIST_FLAG_MERGED`), non-active off-hand weapons
+    // suppress ALL `ISC_FLAG_DAMAGE_RELATED` stats while still projecting global non-damage stats.
+    const isDamageRelatedStat = (statId: number): boolean => {
+      if (statId < 0 || statId >= ITEM_STAT_COST_COUNT_113C) return false
+      const meta = CANONICAL_ITEM_STAT_COST_113C[statId]
+      return meta !== undefined && ((meta.flags !== undefined ? meta.flags : 0) & ISC_FLAG_DAMAGE_RELATED) !== 0
+    }
+
+    const applyStats = (
+      stats: readonly ItemStat[] | undefined,
+      weaponFilter: 'none' | 'active-weapon' | 'offhand-weapon',
+    ): void => {
       if (stats === undefined) return
       for (let s = 0; s < stats.length; s++) {
         const st = stats[s]!
         const val = st.value | 0
         if (val === 0) continue
+        if (weaponFilter === 'active-weapon' && isLocalWeaponPhysicalStat(st.statId)) continue
+        if (weaponFilter === 'offhand-weapon' && isDamageRelatedStat(st.statId)) continue
+        if (isItemLocalOrNonProjectedStat(st.statId)) continue
         const param = (st.param ?? 0) | 0
-        switch (st.statId) {
-          case STAT_ITEM_SINGLESKILL:
-          case STAT_ITEM_NONCLASSSKILL: {
-            if (param > 0 && param < SKILLS_TXT_COUNT_113C) {
-              const prev = STATLIST_GetUnitStat113c(m, pPlayer, st.statId, param) | 0
-              STATLIST_SetUnitStat113c(m, pPlayer, st.statId, (prev + val) | 0, param)
-              entry.appliedEquipSkillBonuses.push({ statId: st.statId, param, value: val })
-              if (SKILLS_GetSkillById113c(m, pPlayer, param, -1) === 0) {
-                SKILLS_SetSkillLevelOnUnit113c(m, pPlayer, param, 0, 0, 0, 0)
-              }
+        if (st.statId === STAT_ITEM_SINGLESKILL || st.statId === STAT_ITEM_NONCLASSSKILL) {
+          if (param > 0 && param < SKILLS_TXT_COUNT_113C) {
+            addProjected(st.statId, param, val)
+            if (SKILLS_GetSkillById113c(m, pPlayer, param, -1) === 0) {
+              SKILLS_SetSkillLevelOnUnit113c(m, pPlayer, param, 0, 0, 0, 0)
             }
-            break
           }
-          case STAT_ITEM_ADDCLASSSKILLS:
-          case STAT_ITEM_ADDSKILL_TAB: {
-            const prev = STATLIST_GetUnitStat113c(m, pPlayer, st.statId, param) | 0
-            STATLIST_SetUnitStat113c(m, pPlayer, st.statId, (prev + val) | 0, param)
-            entry.appliedEquipSkillBonuses.push({ statId: st.statId, param, value: val })
-            break
-          }
-          case STAT_ITEM_ALLSKILLS: {
-            const prev = STATLIST_GetUnitStat113c(m, pPlayer, STAT_ITEM_ALLSKILLS, 0) | 0
-            STATLIST_SetUnitStat113c(m, pPlayer, STAT_ITEM_ALLSKILLS, (prev + val) | 0, 0)
-            entry.appliedEquipSkillBonuses.push({
-              statId: STAT_ITEM_ALLSKILLS,
-              param: 0,
-              value: val,
-            })
-            break
-          }
-          default:
-            break
+        } else if (st.statId === STAT_ITEM_ALLSKILLS) {
+          addProjected(STAT_ITEM_ALLSKILLS, 0, val)
+        } else {
+          addProjected(st.statId, param, val)
         }
       }
     }
 
-    const activeHostIds = new Set<number>()
+    const tables = getEmbeddedDropTables()
+    const activeHostById = new Map<number, ItemData>()
+    const equippedWeaponHostIds = new Set<number>()
+    const occupiedHandSlots = new Set<number>()
+    let selectedWeaponHost: {
+      readonly item: ItemData
+      readonly bodyLoc: number
+      readonly wBase: NonNullable<ReturnType<typeof tables.weapons.get>>
+    } | null = null
+
+    const getSocketChildStats = (
+      child: ItemData,
+      hostCode: string,
+    ): readonly ItemStat[] | undefined =>
+      child.stats !== undefined && child.stats.length > 0
+        ? child.stats
+        : resolveGemSocketItemStats113c(child, hostCode, tables)
+
+    // Collect all active equipped hosts (bodyLoc 1..10) and ALL equipped weapons in hand slots 4/5
+    // without throwing at spawn (corrupt hand-slot items throw strictly during combat validation in
+    // validateEquippedWeaponHandSlots113c). Tracking every equipped weapon prevents off-hand weapon
+    // local damage stats from leaking globally and lets hybrid 1or2handed weapons select 1H vs 2H.
     for (let i = 0; i < items.length; i++) {
       const item = items[i]!
       const isFlatChild = item.location === 6 || Boolean(item.inSocket)
@@ -3381,12 +3380,109 @@ export class D2gsKernelBridge113c {
       const isActiveEquipped =
         (item.location === 1 || Boolean(item.equipped)) && bodyLoc >= 1 && bodyLoc <= 10
       if (!isActiveEquipped) continue
-      activeHostIds.add(item.id)
-      applyStats(item.stats)
-      applyStats(item.runewordStats)
+      activeHostById.set(item.id, item)
+      if (bodyLoc === 4 || bodyLoc === 5) {
+        occupiedHandSlots.add(bodyLoc)
+        const code = item.code.trim()
+        const base = tables.getBase(code)
+        const wBase = base?.kind === 'weapon' ? tables.weapons.get(code) : undefined
+        if (wBase !== undefined) {
+          const twoHMin = wBase.twoHandedMindam ?? 0
+          const twoHMax = wBase.twoHandedMaxdam ?? 0
+          const has1H = wBase.mindam > 0 || wBase.maxdam > 0
+          const has2H = twoHMin > 0 || twoHMax > 0
+          if (has1H || has2H) {
+            equippedWeaponHostIds.add(item.id)
+            if (selectedWeaponHost === null) {
+              selectedWeaponHost = { item, bodyLoc, wBase }
+            }
+          }
+        }
+      }
+    }
+
+    if (selectedWeaponHost !== null) {
+      const { item, bodyLoc, wBase } = selectedWeaponHost
+      const twoHMin = wBase.twoHandedMindam ?? 0
+      const twoHMax = wBase.twoHandedMaxdam ?? 0
+      const has1H = wBase.mindam > 0 || wBase.maxdam > 0
+      const has2H = twoHMin > 0 || twoHMax > 0
+      const otherHandOccupied = occupiedHandSlots.has(bodyLoc === 4 ? 5 : 4)
+      // In 1.13c, hybrid 1or2handed weapons use 2H damage unless a Barbarian (charClass=4)
+      // wields a shield or second weapon in the opposite hand slot.
+      const use1H = has1H && (!has2H || (entry.charClass === 4 && otherHandOccupied))
+      const rawMin = Math.max(1, use1H ? wBase.mindam : twoHMin)
+      const rawMax = Math.max(rawMin, use1H ? wBase.maxdam : twoHMax)
+      let minEdPct = 0
+      let maxEdPct = 0
+      let addMin = 0
+      let addMax = 0
+      const collectWeaponLocal = (wStats: readonly ItemStat[] | undefined): void => {
+        if (wStats === undefined) return
+        let min1H = 0
+        let min2H = 0
+        let max1H = 0
+        let max2H = 0
+        let hasMin1H = false
+        let hasMin2H = false
+        let hasMax1H = false
+        let hasMax2H = false
+        for (let s = 0; s < wStats.length; s++) {
+          const st = wStats[s]!
+          if (st.statId === 18) minEdPct += st.value | 0
+          else if (st.statId === 17) maxEdPct += st.value | 0
+          else if (st.statId === STAT_MINDAMAGE) {
+            min1H += st.value | 0
+            hasMin1H = true
+          } else if (st.statId === 23) {
+            min2H += st.value | 0
+            hasMin2H = true
+          } else if (st.statId === STAT_MAXDAMAGE) {
+            max1H += st.value | 0
+            hasMax1H = true
+          } else if (st.statId === 24) {
+            max2H += st.value | 0
+            hasMax2H = true
+          }
+        }
+        addMin += use1H ? (hasMin1H ? min1H : min2H) : hasMin2H ? min2H : min1H
+        addMax += use1H ? (hasMax1H ? max1H : max2H) : hasMax2H ? max2H : max1H
+      }
+      collectWeaponLocal(item.stats)
+      collectWeaponLocal(item.runewordStats)
+      for (let c = 0; c < items.length; c++) {
+        const child = items[c]!
+        if ((child.location === 6 || Boolean(child.inSocket)) && child.ownerId === item.id) {
+          collectWeaponLocal(getSocketChildStats(child, item.code))
+        }
+      }
+      const scaledMin = Math.max(1, Math.floor((rawMin * (100 + minEdPct)) / 100) + addMin)
+      const scaledMax = Math.max(
+        scaledMin,
+        Math.floor((rawMax * (100 + maxEdPct)) / 100) + addMax,
+      )
+      addProjected(STAT_MINDAMAGE, 0, scaledMin)
+      addProjected(STAT_MAXDAMAGE, 0, scaledMax)
+    }
+
+    const selectedWeaponId = selectedWeaponHost !== null ? selectedWeaponHost.item.id : -1
+    const weaponFilterForHost = (hostId: number): 'none' | 'active-weapon' | 'offhand-weapon' => {
+      if (!equippedWeaponHostIds.has(hostId)) return 'none'
+      return hostId === selectedWeaponId ? 'active-weapon' : 'offhand-weapon'
+    }
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]!
+      const isFlatChild = item.location === 6 || Boolean(item.inSocket)
+      if (isFlatChild) continue
+      if (!activeHostById.has(item.id)) continue
+      const wf = weaponFilterForHost(item.id)
+      applyStats(item.stats, wf)
+      applyStats(item.runewordStats, wf)
       if (item.setBonusStats !== undefined) {
+        const sbFilter = wf === 'offhand-weapon' ? 'offhand-weapon' : 'none'
         for (let sb = 0; sb < item.setBonusStats.length; sb++) {
-          applyStats(item.setBonusStats[sb]!.stats)
+          applyStats(item.setBonusStats[sb]!.stats, sbFilter)
         }
       }
     }
@@ -3394,10 +3490,31 @@ export class D2gsKernelBridge113c {
       const item = items[i]!
       const isFlatChild = item.location === 6 || Boolean(item.inSocket)
       if (!isFlatChild) continue
-      if (item.ownerId !== undefined && activeHostIds.has(item.ownerId)) {
-        applyStats(item.stats)
+      const host = item.ownerId !== undefined ? activeHostById.get(item.ownerId) : undefined
+      if (host !== undefined) {
+        applyStats(getSocketChildStats(item, host.code), weaponFilterForHost(host.id))
       }
     }
+
+    let hasNonZero = false
+    for (const rec of projected.values()) {
+      if (rec.value !== 0) {
+        hasNonZero = true
+        break
+      }
+    }
+    if (!hasNonZero) return
+
+    // Merge via `bType = 1` so damage-related stats (`17/18/21..24`) propagate into `pPlayer->pFullStat`
+    // while keeping `pPlayer->pStat` (base stats for `.d2s` export & equip requirements) unpolluted.
+    const pSubList = STATLIST_AllocList113c(m, 0, UNIT_PLAYER, entry.playerUnitId) >>> 0
+    for (const rec of projected.values()) {
+      if (rec.value !== 0) {
+        STATLIST_SetStat113c(m, pSubList, rec.statId, rec.value | 0, rec.param | 0)
+      }
+    }
+    STATLIST_MergeStatLists113c(m, pPlayer, pSubList, 1)
+    entry.pEquipProjectionStatList = pSubList
   }
 
   private initDynamicPathOnUnit(
@@ -3428,10 +3545,33 @@ export class D2gsKernelBridge113c {
 
   private spawnPlayerUnitForClient(entry: InternalClientEntry113c): number {
     const m = this.m
+    if (this.pGame !== 0) {
+      const curPlrCounter = m.u32((this.pGame + 0x90) >>> 0) >>> 0
+      if ((this.nextUnitId >>> 0) <= curPlrCounter) {
+        this.nextUnitId = (curPlrCounter + 1) >>> 0
+      }
+    }
     const unitId = this.allocUnitId()
     entry.playerUnitId = unitId
+    // Keep `pGame->dwUnitCounter[UNIT_PLAYER]` (`+0x90`) at least `unitId` so kernel corpse
+    // creation (`PLAYER_CreateCorpseOnDeath_6FC99210_113c`) allocates a distinct corpse GUID.
+    if (this.pGame !== 0) {
+      const curPlrCounter = m.u32((this.pGame + 0x90) >>> 0) >>> 0
+      if (curPlrCounter < (unitId >>> 0)) {
+        m.setU32((this.pGame + 0x90) >>> 0, unitId >>> 0)
+      }
+    }
 
     const pPlayer = UNITS_Create113c(m, UNIT_PLAYER, entry.charClass, unitId, this.pGame)
+    // `PLAYER_InitPlayerUnitSubsystems` (`D2Game:0x6FC58620`): set `UNITFLAG_TARGETABLE|CANBEATTACKED|ISALIVE` (`0x0E`).
+    m.set(pPlayer, D2UnitStrc.dwFlags, (m.get(pPlayer, D2UnitStrc.dwFlags) | 0x0e) >>> 0)
+    const pAct = m.u32((this.pGame + 0xbc + this.actIdx * 4) >>> 0) >>> 0
+    m.set(pPlayer, D2UnitStrc.nAct, this.actIdx & 0xff)
+    m.set(pPlayer, D2UnitStrc.pAct, pAct)
+    const playerSeed = ((this.initSeedValue ^ Math.imul(unitId, 0x9e3779b1)) >>> 0) || 1
+    SEED_InitSeed113c(m, (pPlayer + 0x20) >>> 0)
+    SEED_InitLowSeed113c(m, (pPlayer + 0x20) >>> 0, playerSeed)
+    m.setU32((pPlayer + 0x28) >>> 0, playerSeed)
     m.set(pPlayer, D2UnitStrc.dwAnimMode, PLRMODE_NEUTRAL)
     m.setU32((pPlayer + 0x80) >>> 0, this.pGame)
 
@@ -3456,9 +3596,11 @@ export class D2gsKernelBridge113c {
       m.setU32((pPlayerData + 0x1c + d * 4) >>> 0, pWpData)
     }
     m.set(pPlayer, D2UnitStrc.pUnitData, pPlayerData)
-    // `PLAYER_InitPlayerUnitSubsystems` (`0x6FC58620`) -> `0x6FC576F0`: per-difficulty NPC intro
-    // bit-buffer pairs at `pPlayerData+0x60..0x68` (read by the quest join callbacks, `0x6FC89590`).
+    // `PLAYER_InitPlayerUnitSubsystems` (`0x6FC58620`) -> `0x6FC576F0` / `0x6FCD24D0` / `0x6FCB7120`:
+    // per-difficulty NPC intro bit-buffer pairs, `pArenaUnit (+0x34)`, and pet table (`+0x44`).
     PLAYER_AllocPlayerDataQuestBitBuffers_6FC576F0_113c(m, pPlayer, this.pGame)
+    ARENA_AllocPlayerArenaUnit_6FCD24D0_113c(m, this.pGame, pPlayer)
+    PETS_AllocAndInitPlayerPetTable_6FCB7120_113c(m, this.pGame, pPlayer)
 
     const pInventory = m.alloc(D2InventoryStrc_SIZE) >>> 0
     m.set(pInventory, D2InventoryStrc.dwSignature, 0x01020304)
@@ -3473,6 +3615,10 @@ export class D2gsKernelBridge113c {
     this.insertUnitIntoGameHash(pPlayer, UNIT_PLAYER, unitId)
 
     STATLIST_CreateEx113c(m, pPlayer, 0x80000000, this.pGame)
+    // `PLAYER_InitPlayerUnitSubsystems` (`D2Game:0x6FC58620`) -> `0x6FD00460`: establish player
+    // alignment `2` (GOOD) on `STATE_ALIGNMENT (0x69)` so `UNITS_AreUnitsAligned` (`0x6FDD4D30`)
+    // distinguishes players from hostile evil monsters (`alignment = 0`).
+    SUNIT_SetMonsterAlignmentState113c(m, pPlayer, 2, 1)
     const charStats = getCharStatsPure113c(entry.charClass)
     if (
       charStats.str === undefined ||
@@ -3602,6 +3748,15 @@ export class D2gsKernelBridge113c {
       }
     }
 
+    // Prime `pClient+0x48C..+0x4A4` save-header sync shadow (`D2Game.dll:0x6FC6BEF2` join sync)
+    // directly without queueing or wiping previously queued handshake packets (`0x01`/`0x00`/`0x02`),
+    // and clear bootstrap `pModStat` entries already covered by `enterGameAndSyncWorld`.
+    if (!this.adoptedSnapshot && entry.pClient !== 0) {
+      m.setU32((entry.pClient + 0x1b0) >>> 0, 0)
+      this.syncClientSaveHeaderShadow113c(entry)
+      STATLIST_FreeModStats113c(m, pPlayer)
+    }
+
     return pPlayer
   }
 
@@ -3619,25 +3774,97 @@ export class D2gsKernelBridge113c {
     }
 
     const firstOp = rawBytes[0]!
-    if (
-      firstOp >= 0x05 &&
-      firstOp <= 0x11 &&
-      firstOp !== 0x0b &&
-      entry.pPlayer !== 0 &&
-      this.m.u32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) === 4
-    ) {
-      const isLocOp = firstOp === 0x05 || firstOp === 0x08 || firstOp === 0x0c || firstOp === 0x0f
-      const expectedLen = isLocOp ? 5 : 9
-      if (pktLen < expectedLen) return 3
-      this.handleC2SSkillUse(entry, firstOp, rawBytes)
-      return expectedLen
+    const isSkillOp =
+      (firstOp >= 0x05 && firstOp <= 0x0a) || (firstOp >= 0x0c && firstOp <= 0x11)
+    if (isSkillOp) {
+      const expectedSkillLen =
+        firstOp === 0x05 || firstOp === 0x08 || firstOp === 0x0c || firstOp === 0x0f ? 5 : 9
+      if (pktLen < expectedSkillLen) return 3
     }
-
-    if ((firstOp >= 0x01 && firstOp <= 0x04) || firstOp === 0x5f) {
+    if (firstOp === 0x3a || firstOp === 0x3b) {
+      return C2S_DispatchPacketMem113c(this.m, this.pGame, entry.pClient, pPacket, pktLen)
+    }
+    if ((firstOp >= 0x01 && firstOp <= 0x04) || isSkillOp || firstOp === 0x5f) {
       ensureSliceWorldPathMemory113c(this.sliceWorld)
     }
 
+    if (
+      !this.adoptedSnapshot &&
+      isSkillOp &&
+      entry.pPlayer !== 0 &&
+      this.m.u32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) === 4
+    ) {
+      entry.pendingInteraction = null
+      entry.activeWaypointUnitId = 0
+      const pSkills = this.m.get(entry.pPlayer, D2UnitStrc.pSkills) >>> 0
+      const pSk =
+        pSkills !== 0
+          ? firstOp <= 0x0a
+            ? (SKILLS_GetLeftSkillFromSkillList113c(this.m, pSkills) >>> 0)
+            : (this.m.get(pSkills, D2SkillListStrc.pRightSkill) >>> 0)
+          : 0
+      const activeSkillId = pSk !== 0 ? (SKILLS_GetSkillIdFromSkill113c(this.m, pSk, 0, 0) | 0) : 0
+      const { pSkillsTxt, isClassSkill } = this.requirePlayerSkillsTxtRecord(
+        activeSkillId,
+        'handleGameplayQueue1Packet',
+      )
+      const skillSrcDamage = isClassSkill ? this.m.u8((pSkillsTxt + 0x1a5) >>> 0) : 0
+      if (!isClassSkill || skillSrcDamage > 0) {
+        this.validateEquippedWeaponHandSlots113c(entry)
+      }
+    }
+
     const sliceCallees = buildSliceC2SCallees113c(this.sliceWorld)
+    if (firstOp >= 0x0c && firstOp <= 0x11) {
+      if (
+        entry.pPlayer !== 0 &&
+        this.m.u32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) === 4
+      ) {
+        if (
+          this.m.get(entry.pPlayer, D2UnitStrc.pStatListEx) !== 0 &&
+          STATES_CheckState113c(this.m, entry.pPlayer, 1) !== 0
+        ) {
+          return 0
+        }
+        if (firstOp === 0x0c || firstOp === 0x0f) {
+          const x = this.m.u16((pPacket + 1) >>> 0)
+          const y = this.m.u16((pPacket + 3) >>> 0)
+          if (x === 0 || y === 0) {
+            return 0
+          }
+        }
+      }
+      const rightSkillCallees: C2SPacketCallees113c = {
+        ...(sliceCallees.findServerUnit !== undefined
+          ? { findServerUnit: sliceCallees.findServerUnit }
+          : {}),
+        onStartAttackOnUnit: (mem, pg, plr, tgt, mode) => {
+          PLAYER_StartCastSkillOnUnitK3_113c(mem, pg, plr, mode, tgt)
+        },
+        onAfterModeStarted: (mem, plr) => {
+          sliceCallees.onAfterModeStarted?.(mem, plr)
+          if (!this.adoptedSnapshot) {
+            const activeMode = mem.get(plr, D2UnitStrc.dwAnimMode) >>> 0
+            if (
+              activeMode === PLRMODE_WALK ||
+              activeMode === PLRMODE_RUN ||
+              activeMode === PLRMODE_TOWN_WALK
+            ) {
+              this.broadcastPlayerMove0F(plr, activeMode)
+            }
+          }
+        },
+      }
+      return C2S_DispatchPacketMem113c(
+        this.m,
+        this.pGame,
+        entry.pClient,
+        pPacket,
+        pktLen,
+        rightSkillCallees,
+      )
+    }
+
     const callees: C2SPacketCallees113c = {
       ...(sliceCallees.findServerUnit !== undefined
         ? { findServerUnit: sliceCallees.findServerUnit }
@@ -3905,47 +4132,6 @@ export class D2gsKernelBridge113c {
             NET_SendReassignUnitPacket15_113c(mem, pPlayer, entry.pClient, 1)
           }
           return 5
-        }
-        if (opcode === 0x3a && len >= 3) {
-          const statId = mem.u8((pktPtr + 1) >>> 0) & 0xff
-          const spendCount = (mem.u8((pktPtr + 2) >>> 0) + 1) | 0
-          const availPts = STATLIST_GetUnitStat113c(mem, pPlayer, STAT_STATPTS, 0) | 0
-          if (statId <= 3 && availPts >= spendCount && spendCount >= 1) {
-            const nextPts = (availPts - spendCount) | 0
-            const nextVal = (STATLIST_GetUnitStat113c(mem, pPlayer, statId, 0) + spendCount) | 0
-            STATLIST_SetUnitStat113c(mem, pPlayer, STAT_STATPTS, nextPts, 0)
-            STATLIST_SetUnitStat113c(mem, pPlayer, statId, nextVal, 0)
-            D2GAME_PACKET_SendStatByteWordDword113c(
-              mem,
-              entry.pClient,
-              STAT_STATPTS,
-              nextPts,
-              this.gapBCallees,
-            )
-            D2GAME_PACKET_SendStatByteWordDword113c(
-              mem,
-              entry.pClient,
-              statId,
-              nextVal,
-              this.gapBCallees,
-            )
-          }
-          return 3
-        }
-        if (opcode === 0x3b && len >= 3) {
-          const prevSkillPts = STATLIST_GetUnitStat113c(mem, pPlayer, STAT_NEWSKILLS, 0) | 0
-          C2S_Packet3B_SpendSkillPoint_6FCEDA20_113c(this.m, this.pGame, pPlayer, pktPtr, 3)
-          const nextSkillPts = STATLIST_GetUnitStat113c(mem, pPlayer, STAT_NEWSKILLS, 0) | 0
-          if (nextSkillPts !== prevSkillPts) {
-            D2GAME_PACKET_SendStatByteWordDword113c(
-              mem,
-              entry.pClient,
-              STAT_NEWSKILLS,
-              nextSkillPts,
-              this.gapBCallees,
-            )
-          }
-          return 3
         }
         if (opcode === 0x51 && len >= 9) {
           const rc = PACKET_Srv3C_SetSkillHotkey_6FCEBC70_113c(mem, this.pGame, pPlayer, pktPtr, 9)
@@ -4704,6 +4890,8 @@ export class D2gsKernelBridge113c {
     // 4. Reposition `pPlayer` and bind `entry.pClient` to `pNewRoom`
     m.setU8((entry.pClient + 0x1ac) >>> 0, destActIdx & 0xff)
     m.setU32((entry.pClient + 0x1b4) >>> 0, pNewRoom)
+    m.set(pPlayer, D2UnitStrc.nAct, destActIdx & 0xff)
+    m.set(pPlayer, D2UnitStrc.pAct, pAct)
 
     const nextMode = isDestTown ? PLRMODE_TOWN_NEUTRAL : PLRMODE_NEUTRAL
     m.set(pPlayer, D2UnitStrc.dwAnimMode, nextMode)
@@ -4830,6 +5018,61 @@ export class D2gsKernelBridge113c {
     })
   }
 
+  private syncClientSaveHeaderShadow113c(
+    entry: InternalClientEntry113c,
+    statId?: number,
+  ): void {
+    if (this.adoptedSnapshot || entry.pClient === 0 || entry.pPlayer === 0) return
+    const m = this.m
+    const pSync = (entry.pClient + 0x48c) >>> 0
+    const pPlayer = entry.pPlayer >>> 0
+    if (statId === undefined) {
+      const hp = (STATLIST_GetUnitStat113c(m, pPlayer, STAT_HITPOINTS, 0) >> 8) & 0xffff
+      const mana = (STATLIST_GetUnitStat113c(m, pPlayer, STAT_MANA, 0) >> 8) & 0xffff
+      const stam = (STATLIST_GetUnitStat113c(m, pPlayer, STAT_STAMINA, 0) >> 8) & 0xffff
+      const posX = UNITS_GetX113c(m, pPlayer) & 0xffff
+      const posY = UNITS_GetY113c(m, pPlayer) & 0xffff
+      const gold = STATLIST_GetUnitStat113c(m, pPlayer, STAT_GOLD, 0) >>> 0
+      const exp = STATLIST_GetUnitStat113c(m, pPlayer, STAT_EXPERIENCE, 0) >>> 0
+      m.setU32(pSync, 0)
+      m.setU16((pSync + 0x04) >>> 0, hp)
+      m.setU16((pSync + 0x06) >>> 0, mana)
+      m.setU16((pSync + 0x08) >>> 0, stam)
+      m.setU8((pSync + 0x0a) >>> 0, 0)
+      m.setU8((pSync + 0x0b) >>> 0, 0)
+      m.setU16((pSync + 0x0c) >>> 0, posX)
+      m.setU16((pSync + 0x0e) >>> 0, posY)
+      m.setU16((pSync + 0x10) >>> 0, 0)
+      m.setU16((pSync + 0x12) >>> 0, 0)
+      m.setU32((pSync + 0x14) >>> 0, gold)
+      m.setU32((pSync + 0x18) >>> 0, exp)
+      return
+    }
+    if (statId === STAT_HITPOINTS) {
+      m.setU16(
+        (pSync + 0x04) >>> 0,
+        (STATLIST_GetUnitStat113c(m, pPlayer, STAT_HITPOINTS, 0) >> 8) & 0xffff,
+      )
+    } else if (statId === STAT_MANA) {
+      m.setU16(
+        (pSync + 0x06) >>> 0,
+        (STATLIST_GetUnitStat113c(m, pPlayer, STAT_MANA, 0) >> 8) & 0xffff,
+      )
+    } else if (statId === STAT_STAMINA) {
+      m.setU16(
+        (pSync + 0x08) >>> 0,
+        (STATLIST_GetUnitStat113c(m, pPlayer, STAT_STAMINA, 0) >> 8) & 0xffff,
+      )
+    } else if (statId === STAT_GOLD) {
+      m.setU32((pSync + 0x14) >>> 0, STATLIST_GetUnitStat113c(m, pPlayer, STAT_GOLD, 0) >>> 0)
+    } else if (statId === STAT_EXPERIENCE) {
+      m.setU32(
+        (pSync + 0x18) >>> 0,
+        STATLIST_GetUnitStat113c(m, pPlayer, STAT_EXPERIENCE, 0) >>> 0,
+      )
+    }
+  }
+
   private sendPlayerStatUpdate(
     entry: InternalClientEntry113c,
     statId: number,
@@ -4843,6 +5086,7 @@ export class D2gsKernelBridge113c {
       value,
       this.gapBCallees,
     )
+    this.syncClientSaveHeaderShadow113c(entry, statId)
     if (this.getQueuedByteCount(entry.pClient) >= 0x280) {
       this.flushClientQueueToSink(entry)
     }
@@ -4867,6 +5111,7 @@ export class D2gsKernelBridge113c {
       0,
       0,
     )
+    this.syncClientSaveHeaderShadow113c(entry)
     if (this.getQueuedByteCount(entry.pClient) >= 0x280) {
       this.flushClientQueueToSink(entry)
     }
@@ -5113,272 +5358,30 @@ export class D2gsKernelBridge113c {
   }
 
   // ============================================================================
-  // Wave 3 Part 1: Combat, Skill Casting (0x05..0x11), XP/Level-Up & Drops
+  // Phase 2B-2b Combat Validation & Pre-2C Fresh-World Monster Drop Seam
   // ============================================================================
 
-  private computeSkillManaCost256(skillId: number, slvl: number): number {
-    const entry = SKILLS_BY_ID[skillId]
-    if (entry === undefined) {
-      if (ZERO_MANA_BASIC_PLAYER_SKILLS_113C.has(skillId)) return 0
-      throw new Error(`Unknown 1.13c player skillId=${skillId} in computeSkillManaCost256`)
+  private requirePlayerSkillsTxtRecord(
+    skillId: number,
+    caller: string,
+  ): { readonly pSkillsTxt: number; readonly isClassSkill: boolean } {
+    const pSkillsTxt = SKILLS_GetRecordPtrFast113c(this.m, skillId) >>> 0
+    if (pSkillsTxt === 0) {
+      throw new Error(`Unknown 1.13c player skillId=${skillId} in ${caller}`)
     }
-    const raw = (entry.mana + entry.lvlmana * Math.max(0, slvl - 1)) << entry.manashift
-    const min256 = entry.minmana << 8
-    return Math.max(0, Math.max(min256, raw))
+    const charClass = (this.m.u8((pSkillsTxt + 0x0c) >>> 0) << 24) >> 24
+    if (charClass >= 0 && charClass <= 6) {
+      return { pSkillsTxt, isClassSkill: true }
+    }
+    // Non-class basic player skills in `Skills.txt` (`Attack..Left Hand Swing`, scrolls/books).
+    if ((skillId >= 0 && skillId <= 5) || (skillId >= 217 && skillId <= 220)) {
+      return { pSkillsTxt, isClassSkill: false }
+    }
+    throw new Error(`Unknown 1.13c player skillId=${skillId} in ${caller}`)
   }
 
-  private handleC2SSkillUse(
-    entry: InternalClientEntry113c,
-    opcode: number,
-    rawBytes: Uint8Array,
-  ): void {
-    const m = this.m
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0 || entry.pClient === 0) return
-
-    const isLeft = opcode <= 0x0a
-    const isLocation =
-      opcode === 0x05 || opcode === 0x08 || opcode === 0x0c || opcode === 0x0f
-    const dv = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength)
-
-    // 1. Resolve active hand skill from `D2SkillListStrc` in `SparseMemory113c`
-    const pSkills = m.get(pPlayer, D2UnitStrc.pSkills) >>> 0
-    let pSk = 0
-    if (pSkills !== 0) {
-      pSk = isLeft
-        ? (SKILLS_GetLeftSkillFromSkillList113c(m, pSkills) >>> 0)
-        : (m.get(pSkills, D2SkillListStrc.pRightSkill) >>> 0)
-    }
-    const skillId = pSk !== 0 ? (SKILLS_GetSkillIdFromSkill113c(m, pSk, 0, 0) | 0) : 0
-    const effectiveLevel =
-      pSk !== 0 ? (SKILLS_GetSkillLevel113c(m, pPlayer, pSk, 1) | 0) : skillId === 0 ? 1 : 0
-    if (skillId > 0 && effectiveLevel <= 0) {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-
-    // 2. Validate `Skills.txt` `InTown` (`#54 Teleport` & combat skills forbidden in towns 1,40,75,103,109)
-    const inTown =
-      TOWN_AREA_IDS_113C.has(this.areaId) ||
-      DUNGEON_CheckRoomIsTown113c(m, this.defaultRoomPtr) !== 0
-    if (inTown && !isSkillAllowedInTown(skillId)) {
-      this.sendPlaySound(entry, SOUND_NOT_IN_TOWN_113C)
-      return
-    }
-
-    // 3. Check 1.13c mana requirement before mutating state
-    const slvl = Math.max(1, effectiveLevel)
-    const manaCost256 = this.computeSkillManaCost256(skillId, slvl)
-    const curMana256 = STATLIST_GetUnitStat113c(m, pPlayer, STAT_MANA, 0) | 0
-    if (manaCost256 > 0 && curMana256 < manaCost256) {
-      this.sendPlaySound(entry, SOUND_NEED_MANA_113C)
-      return
-    }
-
-    entry.pendingInteraction = null
-    entry.activeWaypointUnitId = 0
-
-    let targetUnitType = 0
-    let targetUnitId = 0
-    let targetX = UNITS_GetX113c(m, pPlayer) & 0xffff
-    let targetY = UNITS_GetY113c(m, pPlayer) & 0xffff
-    if (isLocation) {
-      targetX = dv.getUint16(1, true) & 0xffff
-      targetY = dv.getUint16(3, true) & 0xffff
-    } else {
-      targetUnitType = dv.getUint32(1, true) >>> 0
-      targetUnitId = dv.getUint32(5, true) >>> 0
-      const pTarget = this.findUnitInActiveRoom(targetUnitType, targetUnitId)
-      if (pTarget !== 0) {
-        targetX = UNITS_GetX113c(m, pTarget) & 0xffff
-        targetY = UNITS_GetY113c(m, pTarget) & 0xffff
-      }
-    }
-
-    // 4. Special-case `#54 Teleport`: validate walkable non-town destination, spend mana, reassign (`0x15`) + vitals (`0x95`)
-    if (skillId === 54) {
-      const room = this.sliceWorld.roomByPtr.get(this.defaultRoomPtr)
-      if (room === undefined || this.defaultRoomPtr === 0) {
-        this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-        return
-      }
-      const minX = m.get(this.defaultRoomPtr, D2ActiveRoomStrc.nSubtileX) | 0
-      const minY = m.get(this.defaultRoomPtr, D2ActiveRoomStrc.nSubtileY) | 0
-      const subW = m.get(this.defaultRoomPtr, D2ActiveRoomStrc.nSubtileWidth) | 0
-      const subH = m.get(this.defaultRoomPtr, D2ActiveRoomStrc.nSubtileHeight) | 0
-      const maxX = minX + subW - 1
-      const maxY = minY + subH - 1
-      if (targetX < minX || targetY < minY || targetX > maxX || targetY > maxY) {
-        this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-        return
-      }
-      let destX = targetX
-      let destY = targetY
-      if ((room.grid.get(destX, destY) & 0x1c09) !== 0) {
-        const free = collisionGetFreeCoordinates(
-          (x, y) =>
-            x >= minX &&
-            y >= minY &&
-            x <= maxX &&
-            y <= maxY &&
-            (room.grid.get(x, y) & 0x1c09) === 0,
-          destX,
-          destY,
-          5,
-          1,
-        )
-        if (free === null) {
-          this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-          return
-        }
-        destX = free.x & 0xffff
-        destY = free.y & 0xffff
-      }
-
-      if (manaCost256 > 0) {
-        STATLIST_SetUnitStat113c(m, pPlayer, STAT_MANA, Math.max(0, curMana256 - manaCost256), 0)
-      }
-
-      this.broadcastServerEventToInGameClients({
-        type: 'SkillCast',
-        caster: { unitType: 0, id: entry.playerUnitId },
-        skill: skillId,
-        level: slvl,
-        target: { x: destX, y: destY },
-      })
-
-      m.set(pPlayer, D2UnitStrc.dwAnimMode, PLRMODE_NEUTRAL)
-      const pPath = m.get(pPlayer, D2UnitStrc.pPath) >>> 0
-      if (pPath !== 0) {
-        m.set(pPath, D2DynamicPathStrc.wOffsetX, 0x8000)
-        m.set(pPath, D2DynamicPathStrc.wPosX, destX & 0xffff)
-        m.set(pPath, D2DynamicPathStrc.wOffsetY, 0x8000)
-        m.set(pPath, D2DynamicPathStrc.wPosY, destY & 0xffff)
-        m.set(pPath, D2DynamicPathStrc.wTargetX, destX & 0xffff)
-        m.set(pPath, D2DynamicPathStrc.wTargetY, destY & 0xffff)
-        m.set(pPath, D2DynamicPathStrc.pTargetUnit, 0)
-        m.set(pPath, D2DynamicPathStrc.nDist, 0)
-        m.set(pPath, D2DynamicPathStrc.nStepNum, 0)
-        m.set(pPath, D2DynamicPathStrc.nDistance, 0)
-      }
-      const pu = this.sliceWorld.pathUnitByPtr.get(pPlayer)
-      if (pu !== undefined) {
-        pu.dwAnimMode = PLRMODE_NEUTRAL
-      }
-      NET_SendReassignUnitPacket15_113c(m, pPlayer, entry.pClient, 1)
-      this.sendPlayerVitals95(entry)
-      return
-    }
-
-    // 5. General combat / offensive / utility skill cast
-    this.stopPlayerMovementInPlace(entry)
-    if (manaCost256 > 0) {
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_MANA, Math.max(0, curMana256 - manaCost256), 0)
-    }
-
-    if (!isLocation && targetUnitId !== 0) {
-      this.broadcastServerEventToInGameClients({
-        type: 'SkillCast',
-        caster: { unitType: 0, id: entry.playerUnitId },
-        skill: skillId,
-        level: slvl,
-        target: { unitType: targetUnitType as 0 | 1 | 2 | 3 | 4 | 5, id: targetUnitId },
-      })
-    } else {
-      this.broadcastServerEventToInGameClients({
-        type: 'SkillCast',
-        caster: { unitType: 0, id: entry.playerUnitId },
-        skill: skillId,
-        level: slvl,
-        target: { x: targetX, y: targetY },
-      })
-    }
-    this.sendPlayerVitals95(entry)
-
-    // 6. Resolve hit hostile monster(s) in active room
-    const hitMonsters: number[] = []
-    if (!isLocation && targetUnitType === UNIT_MONSTER && targetUnitId !== 0) {
-      const pMon = this.findUnitInActiveRoom(UNIT_MONSTER, targetUnitId)
-      if (pMon !== 0 && this.isAliveHostileMonster(pMon)) {
-        hitMonsters.push(pMon)
-      }
-    } else {
-      const pRoom = this.defaultRoomPtr >>> 0
-      if (pRoom !== 0) {
-        const isAoeSkill = this.isAreaEffectSkill113c(skillId)
-        const radius = isAoeSkill ? 8 : 5
-        let bestSingle = 0
-        let bestDist = radius + 1
-        let pWalk = m.get(pRoom, D2ActiveRoomStrc.pUnitFirst) >>> 0
-        let guard = 0
-        while (pWalk !== 0 && guard++ < 2048) {
-          if (
-            (m.get(pWalk, D2UnitStrc.dwUnitType) >>> 0) === UNIT_MONSTER &&
-            this.isAliveHostileMonster(pWalk)
-          ) {
-            const mx = UNITS_GetX113c(m, pWalk) & 0xffff
-            const my = UNITS_GetY113c(m, pWalk) & 0xffff
-            const d = Math.hypot(mx - targetX, my - targetY)
-            if (d <= radius) {
-              if (isAoeSkill) {
-                hitMonsters.push(pWalk)
-              } else if (d < bestDist) {
-                bestDist = d
-                bestSingle = pWalk
-              }
-            }
-          }
-          pWalk = m.get(pWalk, D2UnitStrc.pRoomUnitNext) >>> 0
-        }
-        if (!isAoeSkill && bestSingle !== 0) {
-          hitMonsters.push(bestSingle)
-        }
-      }
-    }
-
-    for (let i = 0; i < hitMonsters.length; i++) {
-      this.applyPlayerSkillDamageToMonster(entry, skillId, slvl, hitMonsters[i]!)
-    }
-  }
-
-  private isAliveHostileMonster(pMon: number): boolean {
-    const m = this.m
-    const classId = m.get(pMon, D2UnitStrc.dwClassId) >>> 0
-    if (isInteractiveNpcClassId113c(m, classId)) return false
-    const mode = m.get(pMon, D2UnitStrc.dwAnimMode) >>> 0
-    if (mode === 0 || mode === 12) return false
-    const hp256 = STATLIST_GetUnitStat113c(m, pMon, STAT_HITPOINTS, 0) | 0
-    return hp256 > 0
-  }
-
-  private isAreaEffectSkill113c(skillId: number): boolean {
-    return (
-      skillId === 44 || // Frost Nova
-      skillId === 47 || // Fire Ball
-      skillId === 48 || // Nova
-      skillId === 51 || // Fire Wall
-      skillId === 55 || // Glacial Spike
-      skillId === 56 || // Meteor
-      skillId === 59 || // Blizzard
-      skillId === 64 || // Frozen Orb
-      skillId === 74 || // Corpse Explosion
-      skillId === 92 || // Poison Nova
-      skillId === 112 || // Blessed Hammer
-      skillId === 132 || // Leap
-      skillId === 151 || // Whirlwind
-      skillId === 154 || // War Cry
-      skillId === 225 || // Firestorm
-      skillId === 234 || // Fissure
-      skillId === 245 // Tornado
-    )
-  }
-
-  private computeWeaponDamageRange113c(entry: InternalClientEntry113c): {
-    readonly min: number
-    readonly max: number
-  } {
+  private validateEquippedWeaponHandSlots113c(entry: InternalClientEntry113c): void {
     const tables = getEmbeddedDropTables()
-    let selectedWeaponDamage: { readonly min: number; readonly max: number } | null = null
     for (let i = 0; i < entry.ownedItems.length; i++) {
       const item = entry.ownedItems[i]!
       if (item.location !== 1) continue
@@ -5419,345 +5422,35 @@ export class D2gsKernelBridge113c {
           `Weapon "${code}" in hand slot ${slot} has zero 1H and 2H base damage in Weapons.txt`,
         )
       }
-      if (selectedWeaponDamage === null) {
-        const rawMin = Math.max(1, has1H ? wBase.mindam : twoHMin)
-        const rawMax = Math.max(rawMin, has1H ? wBase.maxdam : twoHMax)
-        let edPct = 0
-        let addMin = 0
-        let addMax = 0
-        for (const st of item.stats ?? []) {
-          if (st.statId === 17 || st.statId === 18) edPct += st.value | 0
-          else if (st.statId === 21 || st.statId === 23) addMin += st.value | 0
-          else if (st.statId === 22 || st.statId === 24) addMax += st.value | 0
-        }
-        const scaledMin = Math.max(1, Math.floor((rawMin * (100 + edPct)) / 100) + addMin)
-        const scaledMax = Math.max(scaledMin, Math.floor((rawMax * (100 + edPct)) / 100) + addMax)
-        selectedWeaponDamage = { min: scaledMin, max: scaledMax }
-      }
     }
-    if (selectedWeaponDamage !== null) {
-      return selectedWeaponDamage
-    }
-    // Unarmed / shield-or-quiver-only floor per `D2Game.dll:0x6FCFC5A2..0x6FCFC5C8` (`STAT_MINDAMAGE` / `STAT_MAXDAMAGE`).
-    const pPlayer = entry.pPlayer >>> 0
-    const statMin =
-      (pPlayer !== 0 ? STATLIST_GetUnitStat113c(this.m, pPlayer, STAT_MINDAMAGE, 0) | 0 : 0) +
-      this.getEffectiveEquippedStatSum(entry, STAT_MINDAMAGE)
-    const statMax =
-      (pPlayer !== 0 ? STATLIST_GetUnitStat113c(this.m, pPlayer, STAT_MAXDAMAGE, 0) | 0 : 0) +
-      this.getEffectiveEquippedStatSum(entry, STAT_MAXDAMAGE)
-    const unarmedMin = statMin > 0 ? statMin : 1
-    const unarmedMax = Math.max(unarmedMin, statMax > 1 ? statMax : 2)
-    return { min: unarmedMin, max: unarmedMax }
   }
 
-  private applyPlayerSkillDamageToMonster(
-    entry: InternalClientEntry113c,
-    skillId: number,
-    slvl: number,
-    pMon: number,
-  ): void {
+  private handleFreshWorldMonsterDeathDrop113c(pMonster: number): void {
     const m = this.m
-    const pPlayer = entry.pPlayer >>> 0
-    const monId = m.get(pMon, D2UnitStrc.dwUnitId) >>> 0
-    const monClassId = m.get(pMon, D2UnitStrc.dwClassId) >>> 0
-    if (DATATBLS_GetMonStatsTxtRecordInline113c(m, monClassId) === 0) {
-      throw new Error(
-        `Unknown 1.13c MonStats classId=${monClassId} for monster unitId=${monId} in applyPlayerSkillDamageToMonster`,
-      )
-    }
-    const pMonData = m.get(pMon, D2UnitStrc.pUnitData) >>> 0
+    const mon = pMonster >>> 0
+    if (mon === 0) return
+    const monId = m.get(mon, D2UnitStrc.dwUnitId) >>> 0
+    const monClassId = m.get(mon, D2UnitStrc.dwClassId) >>> 0
+    const pMonData = m.get(mon, D2UnitStrc.pUnitData) >>> 0
     const pMonStats = pMonData !== 0 ? (m.get(pMonData, D2MonsterDataStrc.pMonStatsTxt) >>> 0) : 0
     if (pMonStats === 0) {
       throw new Error(
-        `Missing 1.13c D2MonsterDataStrc.pMonStatsTxt for monster unitId=${monId} (classId=${monClassId}) in applyPlayerSkillDamageToMonster`,
+        `Missing 1.13c D2MonsterDataStrc.pMonStatsTxt for monster unitId=${monId} (classId=${monClassId}) in handleFreshWorldMonsterDeathDrop113c`,
       )
     }
     const diff = this.difficultyValue
-
-    const clvl = Math.max(1, STATLIST_GetUnitStat113c(m, pPlayer, STAT_LEVEL, 0) | 0)
-    const mlvl = Math.max(1, STATLIST_GetUnitStat113c(m, pMon, STAT_LEVEL, 0) | 0)
-    const monAc = STATLIST_GetUnitStat113c(m, pMon, STAT_ARMORCLASS, 0) | 0
-
-    const catalog = SKILLS_BY_ID[skillId]
-    if (catalog === undefined && !ZERO_MANA_BASIC_PLAYER_SKILLS_113C.has(skillId)) {
-      throw new Error(`Unknown 1.13c player skillId=${skillId} in applyPlayerSkillDamageToMonster`)
-    }
-    const isSpell =
-      catalog !== undefined &&
-      catalog.srcDamage === 0 &&
-      (catalog.eMin > 0 || catalog.eMax > 0 || catalog.minDam > 0 || catalog.maxDam > 0)
-
-    // 1. 1.13c To-Hit check for physical attacks (spells auto-hit)
-    if (!isSpell) {
-      const classCode = requireCharClassCode113c(entry.charClass)
-      const charStats = CANONICAL_CHARSTATS[classCode]
-      const dex =
-        (STATLIST_GetUnitStat113c(m, pPlayer, STAT_DEXTERITY, 0) | 0) +
-        this.getEffectiveEquippedStatSum(entry, STAT_DEXTERITY)
-      const itemAr = this.getEffectiveEquippedStatSum(entry, 19)
-      const skillToHitPct =
-        catalog !== undefined && (catalog.toHit > 0 || catalog.toHitLev > 0)
-          ? catalog.toHit + catalog.toHitLev * Math.max(0, slvl - 1)
-          : 0
-      const baseAr = Math.max(5, dex * 5 - 35 + charStats.toHitFactor + itemAr)
-      const effectiveAr = Math.max(5, Math.floor((baseAr * (100 + skillToHitPct)) / 100))
-      const hitChance = calculateHitChance(effectiveAr, monAc, clvl, mlvl)
-      if (this.rng.rand(100) >= hitChance) {
-        return
-      }
-    }
-
-    // 2. 1.13c Damage calculation (5-band skill scaling + weapon/str physical + MonStats resistances)
-    const str =
-      (STATLIST_GetUnitStat113c(m, pPlayer, STAT_STRENGTH, 0) | 0) +
-      this.getEffectiveEquippedStatSum(entry, STAT_STRENGTH)
-    let physMin = 0
-    let physMax = 0
-    let elemMin = 0
-    let elemMax = 0
-    let eType = ''
-
-    if (catalog !== undefined) {
-      const shift = catalog.hitshift
-      if (catalog.minDam > 0 || catalog.maxDam > 0) {
-        const rawMin = compute5BandScaling(
-          slvl,
-          catalog.minDam,
-          catalog.minLevDam[0] ?? 0,
-          catalog.minLevDam[1] ?? 0,
-          catalog.minLevDam[2] ?? 0,
-          catalog.minLevDam[3] ?? 0,
-          catalog.minLevDam[4] ?? 0,
-        )
-        const rawMax = compute5BandScaling(
-          slvl,
-          catalog.maxDam,
-          catalog.maxLevDam[0] ?? 0,
-          catalog.maxLevDam[1] ?? 0,
-          catalog.maxLevDam[2] ?? 0,
-          catalog.maxLevDam[3] ?? 0,
-          catalog.maxLevDam[4] ?? 0,
-        )
-        physMin += Math.max(0, (rawMin << shift) >> 8)
-        physMax += Math.max(physMin, (rawMax << shift) >> 8)
-      }
-      if (catalog.eMin > 0 || catalog.eMax > 0) {
-        eType = catalog.eType.trim().toLowerCase()
-        const rawEMin = compute5BandScaling(
-          slvl,
-          catalog.eMin,
-          catalog.eMinLev[0] ?? 0,
-          catalog.eMinLev[1] ?? 0,
-          catalog.eMinLev[2] ?? 0,
-          catalog.eMinLev[3] ?? 0,
-          catalog.eMinLev[4] ?? 0,
-        )
-        const rawEMax = compute5BandScaling(
-          slvl,
-          catalog.eMax,
-          catalog.eMaxLev[0] ?? 0,
-          catalog.eMaxLev[1] ?? 0,
-          catalog.eMaxLev[2] ?? 0,
-          catalog.eMaxLev[3] ?? 0,
-          catalog.eMaxLev[4] ?? 0,
-        )
-        elemMin = Math.max(1, (rawEMin << shift) >> 8)
-        elemMax = Math.max(elemMin, (rawEMax << shift) >> 8)
-      }
-      if (catalog.srcDamage > 0) {
-        const w = this.computeWeaponDamageRange113c(entry)
-        const strScaledMin = Math.max(1, Math.floor((w.min * (100 + str)) / 100))
-        const strScaledMax = Math.max(strScaledMin, Math.floor((w.max * (100 + str)) / 100))
-        physMin += Math.max(1, Math.floor((strScaledMin * catalog.srcDamage) / 128))
-        physMax += Math.max(physMin, Math.floor((strScaledMax * catalog.srcDamage) / 128))
-      }
-    } else {
-      const w = this.computeWeaponDamageRange113c(entry)
-      physMin = Math.max(1, Math.floor((w.min * (100 + str)) / 100))
-      physMax = Math.max(physMin, Math.floor((w.max * (100 + str)) / 100))
-    }
-
-    const rollPhys =
-      physMax > 0
-        ? physMin < physMax
-          ? this.rng.randRange(physMin, physMax)
-          : physMax
-        : 0
-    const rollElem =
-      elemMax > 0
-        ? elemMin < elemMax
-          ? this.rng.randRange(elemMin, elemMax)
-          : elemMax
-        : 0
-
-    const resPhys = STATLIST_GetUnitStat113c(m, pMon, 36, 0) | 0
-    const resElem =
-      eType === 'fire'
-        ? STATLIST_GetUnitStat113c(m, pMon, 39, 0) | 0
-        : eType === 'ltng'
-          ? STATLIST_GetUnitStat113c(m, pMon, 41, 0) | 0
-          : eType === 'cold'
-            ? STATLIST_GetUnitStat113c(m, pMon, 43, 0) | 0
-            : eType === 'pois'
-              ? STATLIST_GetUnitStat113c(m, pMon, 45, 0) | 0
-              : eType === 'mag'
-                ? STATLIST_GetUnitStat113c(m, pMon, 37, 0) | 0
-                : 0
-
-    const netPhys =
-      rollPhys > 0 && resPhys < 100
-        ? Math.max(1, Math.floor((rollPhys * (100 - resPhys)) / 100))
-        : 0
-    const netElem =
-      rollElem > 0 && resElem < 100
-        ? Math.max(1, Math.floor((rollElem * (100 - resElem)) / 100))
-        : 0
-    const totalDamage = netPhys + netElem
-    if (totalDamage <= 0) return
-
-    const curHp256 = STATLIST_GetUnitStat113c(m, pMon, STAT_HITPOINTS, 0) | 0
-    const maxHp256 = Math.max(256, STATLIST_GetUnitStat113c(m, pMon, STAT_MAXHP, 0) | 0)
-    const nextHp256 = Math.max(0, curHp256 - (totalDamage << 8))
-    STATLIST_SetUnitStat113c(m, pMon, STAT_HITPOINTS, nextHp256, 0)
-
-    if (nextHp256 > 0) {
-      const lifePct = Math.max(1, Math.min(128, Math.ceil((nextHp256 * 128) / maxHp256)))
-      this.broadcastServerEventToInGameClients({
-        type: 'UnitMode',
-        unitType: 1,
-        id: monId,
-        hitClass: 0x01,
-        lifePct,
-      })
-      return
-    }
-
-    // 3. Monster death: `mode = 12` (`MONMODE_DEAD`), S2C `0x69`, 1.13c kill XP + level-up + drops!
-    m.set(pMon, D2UnitStrc.dwAnimMode, 12)
-    const puMon = this.sliceWorld.pathUnitByPtr.get(pMon)
-    if (puMon !== undefined) {
-      puMon.dwAnimMode = 12
-    }
-    const monX = UNITS_GetX113c(m, pMon) & 0xffff
-    const monY = UNITS_GetY113c(m, pMon) & 0xffff
-    this.broadcastServerEventToInGameClients({
-      type: 'UnitMode',
-      unitType: 1,
-      id: monId,
-      mode: 12,
-      at: { x: monX, y: monY },
-      lifePct: 0,
-    })
-
-    // 4. Grant 1.13c kill XP (`STAT_EXPERIENCE` is already `/players X`-scaled by `MONSTER_InitStats113c`)
-    const scaledBaseExp = Math.max(0, STATLIST_GetUnitStat113c(m, pMon, STAT_EXPERIENCE, 0) | 0)
-    const addExpPct = this.getEffectiveEquippedStatSum(entry, 85)
-    const expGain =
-      scaledBaseExp > 0
-        ? calculateKillExperienceGain113c({
-            rawExp: scaledBaseExp,
-            clvl,
-            mlvl,
-            addExpPct,
-          })
-        : 0
-    if (expGain > 0) {
-      this.grantPlayerExperience113c(entry, expGain)
-    }
-
-    // 5. Roll 1.13c monster TreasureClass drop from kernel `D2MonStatsTxt.wTreasureClass[diff][0]`
-    // (`+0x86 + diff * 8`) and spawn ground gold/items (`S2C 0x9C` action `0x00`).
     const wTcId = m.u16((pMonStats + 0x86 + diff * 8) >>> 0)
-    if (wTcId !== 0) {
-      const tcName = resolveTreasureClassNameByIdPure113c(wTcId)
-      if (tcName === undefined || tcName.trim() === '') {
-        throw new Error(
-          `Unknown 1.13c TreasureClass id=${wTcId} for classId=${monClassId} (difficulty=${diff})`,
-        )
-      }
-      this.rollAndSpawnMonsterDrops113c(monX, monY, mlvl, tcName)
+    if (wTcId === 0) return
+    const tcName = resolveTreasureClassNameByIdPure113c(wTcId)
+    if (tcName === undefined || tcName.trim() === '') {
+      throw new Error(
+        `Unknown 1.13c TreasureClass id=${wTcId} for classId=${monClassId} (difficulty=${diff})`,
+      )
     }
-  }
-
-  private grantPlayerExperience113c(entry: InternalClientEntry113c, expGain: number): void {
-    const m = this.m
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0 || expGain <= 0) return
-
-    const curLevel = Math.max(1, STATLIST_GetUnitStat113c(m, pPlayer, STAT_LEVEL, 0) | 0)
-    if (curLevel >= 99) return
-    const curExp = STATLIST_GetUnitStat113c(m, pPlayer, STAT_EXPERIENCE, 0) >>> 0
-    const nextExp = (curExp + (expGain >>> 0)) >>> 0
-    STATLIST_SetUnitStat113c(m, pPlayer, STAT_EXPERIENCE, nextExp | 0, 0)
-
-    if (expGain <= 0xffff) {
-      this.queueServerEventToClient(entry, {
-        type: 'Experience',
-        value: expGain,
-        isDelta: true,
-      })
-    } else {
-      this.queueServerEventToClient(entry, {
-        type: 'Experience',
-        value: nextExp,
-        isDelta: false,
-      })
-    }
-
-    const className = requireCharClassName113c(entry.charClass)
-    const classCode = requireCharClassCode113c(entry.charClass)
-    const charStats = CANONICAL_CHARSTATS[classCode]
-
-    let level = curLevel
-    let leveledUp = false
-    while (level < 99) {
-      const nextThreshold = getExperienceForLevel(level + 1, className)
-      if (nextThreshold <= 0 || nextExp < nextThreshold) break
-      level++
-      leveledUp = true
-
-      const nextStatPts =
-        (STATLIST_GetUnitStat113c(m, pPlayer, STAT_STATPTS, 0) | 0) + charStats.perLevel.statPoints
-      const nextSkillPts = (STATLIST_GetUnitStat113c(m, pPlayer, STAT_NEWSKILLS, 0) | 0) + 1
-      const nextMaxHp =
-        (STATLIST_GetUnitStat113c(m, pPlayer, STAT_MAXHP, 0) | 0) +
-        Math.round(charStats.perLevel.life * 256)
-      const nextMaxMana =
-        (STATLIST_GetUnitStat113c(m, pPlayer, STAT_MAXMANA, 0) | 0) +
-        Math.round(charStats.perLevel.mana * 256)
-      const nextMaxStam =
-        (STATLIST_GetUnitStat113c(m, pPlayer, STAT_MAXSTAMINA, 0) | 0) +
-        Math.round(charStats.perLevel.stamina * 256)
-
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_LEVEL, level, 0)
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_STATPTS, nextStatPts, 0)
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_NEWSKILLS, nextSkillPts, 0)
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_MAXHP, nextMaxHp, 0)
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_HITPOINTS, nextMaxHp, 0)
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_MAXMANA, nextMaxMana, 0)
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_MANA, nextMaxMana, 0)
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_MAXSTAMINA, nextMaxStam, 0)
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_STAMINA, nextMaxStam, 0)
-    }
-
-    if (leveledUp) {
-      for (const statId of [
-        STAT_LEVEL,
-        STAT_STATPTS,
-        STAT_NEWSKILLS,
-        STAT_MAXHP,
-        STAT_HITPOINTS,
-        STAT_MAXMANA,
-        STAT_MANA,
-        STAT_MAXSTAMINA,
-        STAT_STAMINA,
-      ]) {
-        const val = STATLIST_GetUnitStat113c(m, pPlayer, statId, 0) | 0
-        this.sendPlayerStatUpdate(entry, statId, val)
-      }
-      this.sendPlayerVitals95(entry)
-    }
+    const monX = UNITS_GetX113c(m, mon) & 0xffff
+    const monY = UNITS_GetY113c(m, mon) & 0xffff
+    const mlvl = Math.max(1, STATLIST_GetUnitStat113c(m, mon, STAT_LEVEL, 0) | 0)
+    this.rollAndSpawnMonsterDrops113c(monX, monY, mlvl, tcName)
   }
 
   private rollAndSpawnMonsterDrops113c(
@@ -6136,11 +5829,9 @@ export class D2gsKernelBridge113c {
   ): ReturnType<typeof canUnitEquipItem113c> {
     const m = this.m
     const pPlayer = entry.pPlayer >>> 0
-    const clvl = Math.max(1, STATLIST_GetUnitStat113c(m, pPlayer, STAT_LEVEL, 0) | 0)
-    const baseStr = STATLIST_GetUnitStat113c(m, pPlayer, STAT_STRENGTH, 0) | 0
-    const baseDex = STATLIST_GetUnitStat113c(m, pPlayer, STAT_DEXTERITY, 0) | 0
-    const bonusStr = this.getEffectiveEquippedStatSum(entry, STAT_STRENGTH)
-    const bonusDex = this.getEffectiveEquippedStatSum(entry, STAT_DEXTERITY)
+    const clvl = Math.max(1, STATLIST_GetUnitBaseStat113c(m, pPlayer, STAT_LEVEL, 0) | 0)
+    const baseStr = STATLIST_GetUnitBaseStat113c(m, pPlayer, STAT_STRENGTH, 0) | 0
+    const baseDex = STATLIST_GetUnitBaseStat113c(m, pPlayer, STAT_DEXTERITY, 0) | 0
     const classCode = requireCharClassCode113c(entry.charClass)
     const equippedCandidates: EquipCandidateItem113c[] = []
     for (let i = 0; i < entry.ownedItems.length; i++) {
@@ -6156,8 +5847,8 @@ export class D2gsKernelBridge113c {
         level: clvl,
         baseStrength: baseStr,
         baseDexterity: baseDex,
-        bonusStrength: bonusStr,
-        bonusDexterity: bonusDex,
+        bonusStrength: 0,
+        bonusDexterity: 0,
         classCode,
       },
       this.toEquipCandidate113c(entry, candidateItem),

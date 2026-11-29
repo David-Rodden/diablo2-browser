@@ -340,13 +340,16 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     })
     stepAll(townAdapter, townSession, clock, 2)
 
-    // #54 Teleport forbidden in Town (Area 1): S2C 0x2C sound 24 (notInTown1), 0 mana burn, position unchanged
-    expect(townEvents.some((e) => e.type === 'PlaySound' && e.sound === 24)).toBe(true)
+    // #54 Teleport forbidden in Town (Area 1): real 1.13c `D2Game.dll:0x6FCEDF30` returns
+    // `failReason = 2` silently on the server (D2Client plays sound 24 locally), 0 mana burn,
+    // player remains in PLRMODE_TOWN_NEUTRAL (5) at unchanged coordinates, zero combat/reassign S2C.
+    expect(townAdapter.bridge.m.get(pTownPlayer, D2UnitStrc.dwAnimMode) >>> 0).toBe(5)
+    expect(townEvents.some((e) => e.type === 'UnitReassign' || e.type === 'CreateMissile')).toBe(false)
     expect(STATLIST_GetUnitStat113c(townAdapter.bridge.m, pTownPlayer, 8, 0)).toBe(manaBeforeTownCast)
     expect(UNITS_GetX113c(townAdapter.bridge.m, pTownPlayer)).toBe(xBeforeTownCast)
     expect(UNITS_GetY113c(townAdapter.bridge.m, pTownPlayer)).toBe(yBeforeTownCast)
 
-    // Left combat skill (#36 Fire Bolt) also rejected in Town with sound 24 and 0 mana burn
+    // Left combat skill (#36 Fire Bolt) also rejected in Town with 0 mana burn and 0 missiles
     townEvents.length = 0
     townSession.sendCommand({
       type: 'SkillAt',
@@ -354,8 +357,9 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
       at: { x: xBeforeTownCast + 3, y: yBeforeTownCast },
       hold: false,
     })
-    stepAll(townAdapter, townSession, clock, 2)
-    expect(townEvents.some((e) => e.type === 'PlaySound' && e.sound === 24)).toBe(true)
+    stepAll(townAdapter, townSession, clock, 16)
+    expect(townAdapter.bridge.m.get(pTownPlayer, D2UnitStrc.dwAnimMode) >>> 0).toBe(5)
+    expect(townEvents.some((e) => e.type === 'CreateMissile')).toBe(false)
     expect(STATLIST_GetUnitStat113c(townAdapter.bridge.m, pTownPlayer, 8, 0)).toBe(manaBeforeTownCast)
     expect(getTownErrors()).toBe(0)
     townAdapter.leave()
@@ -379,7 +383,9 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     const startY = UNITS_GetY113c(m, pPlayer)
     const startMana256 = STATLIST_GetUnitStat113c(m, pPlayer, 8, 0)
 
-    // 1. Cast #54 Teleport (C2S 0x0C) in Blood Moor to walkable subtile (+6, +2)
+    // 1. Cast #54 Teleport (C2S 0x0C) in Blood Moor to walkable subtile (+6, +2).
+    // Real 1.13c cast animation resolves Teleport on action frame (~F8) emitting S2C 0x15
+    // (`UnitReassign`) and `0x6FC4BE20 -> 0x6FCEC030` emits S2C 0x95 (`LifeMana`) by F20.
     fieldEvents.length = 0
     const tpDestX = startX + 6
     const tpDestY = startY + 2
@@ -389,7 +395,7 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
       at: { x: tpDestX, y: tpDestY },
       hold: false,
     })
-    stepAll(fieldAdapter, fieldSession, clock, 2)
+    stepAll(fieldAdapter, fieldSession, clock, 22)
 
     expect(UNITS_GetX113c(m, pPlayer)).toBe(tpDestX)
     expect(UNITS_GetY113c(m, pPlayer)).toBe(tpDestY)
@@ -397,10 +403,10 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     expect(fieldSession.world.self.y).toBe(tpDestY)
     // Level-1 Teleport costs 24 mana (`24 << 8 = 6144`) in 1.13c Skills.txt
     expect(STATLIST_GetUnitStat113c(m, pPlayer, 8, 0)).toBe(startMana256 - (24 << 8))
-    expect(fieldEvents.some((e) => e.type === 'SkillCast' && e.skill === 54)).toBe(true)
+    expect(fieldEvents.some((e) => e.type === 'UnitReassign')).toBe(true)
     expect(fieldEvents.some((e) => e.type === 'LifeMana')).toBe(true)
 
-    // 2. Spawn a durable Blood Moor Zombie (`classId = 5`, `maxHp = 80`) to verify non-fatal S2C 0x0C hit
+    // 2. Spawn a durable Blood Moor Zombie (`classId = 5`, `maxHp = 80`) to verify non-fatal S2C 0x73/0x0C/0xAB hit
     const zombie = fieldAdapter.bridge.spawnMonsterInRoom({
       classId: 5,
       x: tpDestX + 2,
@@ -411,6 +417,7 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     stepAll(fieldAdapter, fieldSession, clock, 1)
 
     fieldEvents.length = 0
+    const manaBeforeFireBolt = STATLIST_GetUnitStat113c(m, pPlayer, 8, 0)
     // Attack Zombie via LeftSkillTarget (`0x06`, #36 Fire Bolt)
     fieldSession.sendCommand({
       type: 'SkillOn',
@@ -419,22 +426,26 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
       shift: false,
       hold: false,
     })
-    stepAll(fieldAdapter, fieldSession, clock, 2)
+    stepAll(fieldAdapter, fieldSession, clock, 18)
 
     const zombieHpAfter = STATLIST_GetUnitStat113c(m, zombie.pMonster, 6, 0) >> 8
     expect(zombieHpAfter).toBeLessThan(80)
     expect(zombieHpAfter).toBeGreaterThan(0)
+    // Authentic 1.13c Fire Bolt (`Missiles.txt[58]` has `ClientSend=0`, `flags=0x49`) deducts
+    // real `D2SkillsTxt` mana and delivers S2C `0x69` (`NpcState`) / `0xAB` (`NpcLife`) on hit.
+    expect(STATLIST_GetUnitStat113c(m, pPlayer, 8, 0)).toBeLessThan(manaBeforeFireBolt)
     expect(
       fieldEvents.some(
         (e) =>
           e.type === 'UnitMode' &&
           e.unitType === 1 &&
           e.id === zombie.unitId &&
-          e.hitClass !== undefined,
+          (e.hitClass !== undefined || e.lifePct !== undefined),
       ),
     ).toBe(true)
 
-    // Also exercise shift + hold combat opcodes (`0x07`, `0x09`, `0x0A`) on the Zombie
+    // Also exercise shift + hold combat opcodes (`0x07`, `0x09`, `0x0A`) on the Zombie,
+    // spacing each cast across the authentic 1.13c Sorceress cast cycle (~16 frames).
     fieldSession.sendCommand({
       type: 'SkillOn',
       hand: 'left',
@@ -442,6 +453,10 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
       shift: true,
       hold: false,
     })
+    stepAll(fieldAdapter, fieldSession, clock, 18)
+    const hpAfter07 = STATLIST_GetUnitStat113c(m, zombie.pMonster, 6, 0) >> 8
+    expect(hpAfter07).toBeLessThan(zombieHpAfter)
+
     fieldSession.sendCommand({
       type: 'SkillOn',
       hand: 'left',
@@ -449,6 +464,10 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
       shift: false,
       hold: true,
     })
+    stepAll(fieldAdapter, fieldSession, clock, 18)
+    const hpAfter09 = STATLIST_GetUnitStat113c(m, zombie.pMonster, 6, 0) >> 8
+    expect(hpAfter09).toBeLessThan(hpAfter07)
+
     fieldSession.sendCommand({
       type: 'SkillOn',
       hand: 'left',
@@ -456,8 +475,8 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
       shift: true,
       hold: true,
     })
-    stepAll(fieldAdapter, fieldSession, clock, 2)
-    expect(STATLIST_GetUnitStat113c(m, zombie.pMonster, 6, 0) >> 8).toBeLessThan(zombieHpAfter)
+    stepAll(fieldAdapter, fieldSession, clock, 18)
+    expect(STATLIST_GetUnitStat113c(m, zombie.pMonster, 6, 0) >> 8).toBeLessThan(hpAfter09)
 
     // 3. Kill a Blood Moor Fallen (`classId = 19`) via RightSkillTarget (`0x0D`, #47 Fire Ball)
     fieldSession.sendCommand({ type: 'SelectSkill', hand: 'right', skill: 47 })
@@ -479,7 +498,8 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
       shift: false,
       hold: false,
     })
-    stepAll(fieldAdapter, fieldSession, clock, 2)
+    // Step through cast animation + Fire Ball collision + death animation (`0 -> 12`) + `0x6FC4BE20` sync
+    stepAll(fieldAdapter, fieldSession, clock, 45)
 
     // Monster died -> mode=12 in SparseMemory113c, S2C 0x69 death received by OnlineSession
     expect(STATLIST_GetUnitStat113c(m, fallen.pMonster, 6, 0)).toBe(0)
@@ -1145,6 +1165,7 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
 
     session.sendCommand({ type: 'SelectSkill', hand: 'right', skillId: 36 })
     stepAll(adapter, session, clock, 1)
+    const manaBeforeLocCast = STATLIST_GetUnitStat113c(m, pPlayer, 8, 0)
     events.length = 0
     session.sendCommand({
       type: 'SkillAt',
@@ -1152,9 +1173,21 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
       at: { x: plrX + 2, y: plrY },
       hold: false,
     })
-    stepAll(adapter, session, clock, 2)
+    // Authentic 1.13c Sorceress Fire Bolt (`Missiles.txt[58]` `ClientSend=0`, and `D2Game.dll:0x6FCEE310`
+    // does not echo `0x4C`/`0x4D` back to the caster's own client): deducts mana and emits `0x69`/`0xAB`
+    // (`UnitMode`) on the struck Zombie.
+    stepAll(adapter, session, clock, 18)
 
-    expect(events.some((e) => e.type === 'SkillCast' && e.skill === 36)).toBe(true)
+    expect(STATLIST_GetUnitStat113c(m, pPlayer, 8, 0)).toBeLessThan(manaBeforeLocCast)
+    expect(
+      events.some(
+        (e) =>
+          e.type === 'UnitMode' &&
+          e.unitType === 1 &&
+          e.id === targetZombie.unitId &&
+          (e.mode === 6 || e.lifePct !== undefined),
+      ),
+    ).toBe(true)
     const zombieHpAfter = STATLIST_GetUnitStat113c(m, targetZombie.pMonster, 6, 0) >> 8
     expect(zombieHpAfter).toBeLessThan(zombieHpBefore)
 

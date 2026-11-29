@@ -463,6 +463,8 @@ async function main(): Promise<void> {
         [2, 'ne', 'ne-wow-undead', { 3: 'qui', 4: 'wnd', 5: 'ne1' }, 'nu:1h', 'head'],
         [3, 'pa', 'pa-wow-dwarf', { 3: 'plt', 4: 'scp', 5: 'pa1' }, 'nu:1h', 'paladin'],
         [4, 'ba', 'ba-wow-orc', { 3: 'stu', 4: 'clm', 5: 'hax' }, 'nu:1h', 'w-axe'],
+        // A static body (no armour or helmet slot): the weapons in both hands still follow the equipment.
+        [4, 'ba', 'ba-android18', { 3: 'stu', 4: 'clm', 5: 'hax' }, 'nu:1h', 'w-axe'],
         [6, 'ai', 'ai-wow-draenei', { 3: 'lea', 4: 'ktr', 5: 'ktr' }, 'nu:1h', 'w-claw'],
       ]
       for (const [classId, token, skinId, codes, wantClip, wantOffhand] of classLooks) {

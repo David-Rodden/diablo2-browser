@@ -270,6 +270,21 @@ export const WAR3_SKINS: readonly War3SkinDef[] = [
     minions: {},
   },
   {
+    id: 'ba-android18',
+    targetClass: 'ba',
+    source: 'wow',
+    name: { zh: '人造人 18 号（武器随装备，可双持）', en: 'Android 18 (weapons follow equipment, dual wield)' },
+    description: {
+      zh: '静态 T 姿势模型绑定到《魔兽世界》人类女性骨骼的实时 3D 模型（rig_static_mesh.py），外观固定；手持的武器和盾牌随身上装备实时更换，双持时左手武器同样显示。',
+      en: 'A static T-pose mesh rigged to the World of Warcraft human female skeleton (rig_static_mesh.py) with one fixed look; held weapons and shield follow the equipment worn, and a second weapon shows in the left hand.',
+    },
+    floating: false,
+    shadowOffsetY: 0,
+    shadowScale: 0.9,
+    heroClipAliases: {},
+    minions: {},
+  },
+  {
     id: 'ai-wow-draenei',
     targetClass: 'ai',
     source: 'wow',

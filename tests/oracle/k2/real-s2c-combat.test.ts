@@ -509,8 +509,8 @@ function equipTestItem(
   m.setU32((pItemData + 0x0c) >>> 0, m.get(pPlayer, D2UnitStrc.dwUnitId) >>> 0)
   m.setU32((pItemData + 0x10) >>> 0, 0xabcdef01)
   m.setU32((pItemData + 0x18) >>> 0, 0x10) // ITEMFLAG_IDENTIFIED
-  m.setU8((pItemData + 0x44) >>> 0, 0xff) // equipped node page
-  m.setU8((pItemData + 0x45) >>> 0, bodyLoc & 0xff)
+  m.setU8((pItemData + 0x44) >>> 0, bodyLoc & 0xff) // D2ItemDataStrc.nBodyLoc (+0x44)
+  m.setU8((pItemData + 0x45) >>> 0, 0xff) // D2ItemDataStrc.nInvPage (+0x45 == 0xFF when equipped)
   m.set(pItem, D2UnitStrc.pUnitData, pItemData)
 
   STATLIST_CreateEx113c(m, pItem, 0, pGame)
