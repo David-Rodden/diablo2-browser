@@ -20,6 +20,10 @@ import {
   hydrateD2GameMonsterTablesIntoMemory113c,
   resolveTreasureClassNameByIdPure113c,
 } from '../tables/monster-datatbls-113c.ts'
+import {
+  hydrateD2CommonItemStaticTables113c,
+  hydrateD2GameItemTablesIntoMemory113c,
+} from '../tables/item-datatbls-113c.ts'
 import { hydrateD2GameSkillTablesIntoMemory113c } from '../tables/skills-datatbls-113c.ts'
 import { seedRoll, type D2SeedStrc } from '../prng.ts'
 import { mulDiv113c } from '../common/int-math.ts'
@@ -653,6 +657,15 @@ let cachedPlayerSeqTables113c: Uint8Array | null = null
 let cachedDirRingLut113c: Uint8Array | null = null
 let cachedDirOffsetsYx113c: Uint8Array | null = null
 
+function hasValidInvBitMasksTable113c(m: Memory113c, iatVa: number): boolean {
+  if (!hasLoadedU32_113c(m, iatVa)) return false
+  const p = m.u32(iatVa) >>> 0
+  if (p === 0 || !hasLoadedU32_113c(m, p) || !hasLoadedU32_113c(m, (p + 31 * 4) >>> 0)) {
+    return false
+  }
+  return (m.u32(p) >>> 0) === 0xfffffffe && (m.u32((p + 31 * 4) >>> 0) >>> 0) === 0x7fffffff
+}
+
 /**
  * Ensures `D2Common.dll` `.rdata`/`.data` path lookup tables (`0x6FDDB860`, `0x6FDE4138`,
  * `0x6FDE4180`, `0x6FDE41C8`), `Fog.dll` trig LUT (`0x6FF7F470`), `gdwBitMasks` (`0x6FDD90B0`),
@@ -709,6 +722,16 @@ export function ensureD2CommonPathGlobals113c(m: Memory113c): void {
     m.setU32(D2COMMON_GDWBITMASKS_IAT_VA_113C, pBitMasks)
   }
 
+  // Bind `D2Common` IAT `Fog!gdwInvBitMasks` (`0x6FDD9078`) unless it already points to a valid
+  // `~(1 << i)` mask table (leaves snapshots and valid custom mocks untouched; heals unloaded, 0,
+  // corrupted `1 << i`, and unrelocated PE import pointers).
+  if (!hasValidInvBitMasksTable113c(m, 0x6fdd9078)) {
+    for (let i = 0; i < 32; i++) {
+      m.setU32((0x6fd41080 + i * 4) >>> 0, (~(1 << i)) >>> 0)
+    }
+    m.setU32(0x6fdd9078, 0x6fd41080)
+  }
+
   let hasZeroCoord = true
   try {
     m.u32(0x6fddd458)
@@ -719,17 +742,11 @@ export function ensureD2CommonPathGlobals113c(m: Memory113c): void {
     m.fill(0x6fddd458, 8, 0)
   }
 
-  let hasGrid0Info = true
-  try {
-    m.u8(0x6fded378)
-  } catch {
-    hasGrid0Info = false
-  }
-  if (!hasGrid0Info) {
-    m.fill(0x6fded378, 16, 0)
-    m.setU8(0x6fded378, 13)
-    m.setU8(0x6fded379, 1)
-  }
+  // Hydrate all 8 `D2Common.dll` static `.data`/`.bss` item & inventory tables (incl. 24-byte
+  // `Grid0Info` `0x6FDED378`, 24-byte `Grid1Info` `0x6FDED390`, `ItemGfxDefTable` `0x6FDED888`,
+  // `ItemCalcCallbackTable`, `ItemGraphicCellCount`, `CharInvRecCount`, `StackablePotionGroups`,
+  // and `ItemGfxInitFlag`) with zero-boundary-safe guards (`0` writes on real 1.13c snapshots).
+  hydrateD2CommonItemStaticTables113c(m)
 
   const hasPlayerSeqTables =
     hasLoadedU32_113c(m, 0x6fdeb260) &&
@@ -928,6 +945,8 @@ export function ensureD2CommonPathGlobals113c(m: Memory113c): void {
 }
 
 export {
+  hydrateD2CommonItemStaticTables113c,
+  hydrateD2GameItemTablesIntoMemory113c,
   hydrateD2GameMonsterTablesIntoMemory113c,
   hydrateD2GameMonsterTablesIntoMemory113c as ensureD2GameMonsterTables113c,
   hydrateD2GameSkillTablesIntoMemory113c,

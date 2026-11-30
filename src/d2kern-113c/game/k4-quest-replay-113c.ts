@@ -1355,18 +1355,22 @@ export function hydrateK4QuestAndNpcState113c(
     }
   }
 
-  // Sync sgptDataTables + 0xA74 with DATATBLS_GetSuperUniquesTxtRecordCount (0x6FDF09B4)
-  // so 0x6FC67CF0 (ROOM_SpawnMonsterPreset113c) resolves specialId = 2..32 presets accurately.
+  // Sync synthetic non-static `pDataTables + 0xADC` with `DATATBLS_GetSuperUniquesTxtRecordCount`
+  // (`0x6FDF09B4 = 0x6FDEFED8 + 0xADC`). Never touch `pDataTables + 0xA74` (`0x6FDF094C`), which is
+  // `gChestTcTable[44]` (Act 5 Hell Chest C).
   if (isByteAddrLoaded113c(m, 0x6fde9e1c) && isByteAddrLoaded113c(m, 0x6fdf09b4)) {
     const pDataTables = m.u32(0x6fde9e1c) >>> 0
     const nSuperUniques = m.u32(0x6fdf09b4) >>> 0
+    const dstVa = (pDataTables + 0xadc) >>> 0
     if (
       pDataTables !== 0 &&
+      dstVa !== 0x6fdf09b4 &&
       nSuperUniques > 0 &&
       nSuperUniques < 0x1000 &&
-      isByteAddrLoaded113c(m, (pDataTables + 0xa74) >>> 0)
+      isByteAddrLoaded113c(m, dstVa) &&
+      m.u32(dstVa) === 0
     ) {
-      m.setU32((pDataTables + 0xa74) >>> 0, nSuperUniques)
+      m.setU32(dstVa, nSuperUniques)
     }
   }
 

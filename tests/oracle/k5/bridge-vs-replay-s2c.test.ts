@@ -9,12 +9,14 @@
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { STATLIST_GetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
 import { UNIT_MONSTER } from '../../../src/d2kern-113c/common/unit.ts'
 import { SUNIT_GetServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
 import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
 import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+import { decodeD2gsItemPacket, getDefault113cItemDataTables } from '../../../src/netproto/index.ts'
 import { D2gsKernelBridge113c } from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
 import {
   compareS2CStreamsByteExact113c,
@@ -23,6 +25,7 @@ import {
   type DualDriveResult113c,
 } from '../../../tools/oracle/kern-replay/bridge-driver.ts'
 import { REPO_ROOT_113C, loadGolden113c } from '../../../tools/oracle/kern-replay/replay-113c.ts'
+import { parseTrace } from '../../../tools/oracle/lib/trace-diff.ts'
 
 const PHASE_2B1_MONSTER_SPAWN_VAS_113C: readonly string[] = [
   'D2Game:0x6FD0EF10', // MONSTER_Create113c
@@ -44,6 +47,92 @@ const PHASE_2B2_COMBAT_EXP_VAS_113C: readonly string[] = [
   'D2Game:0x6FCFCF20', // SUNITDMG_ApplySideEffectsAndKill113c
   'D2Game:0x6FCFE6D0', // SUNITDMG_AddPlayerExperienceAndCheckLevelUp113c
 ]
+
+const PHASE_2C_MONSTER_DROP_VAS_113C: readonly string[] = [
+  'D2Game:0x6FC95900', // MONSTER_DropDeathItems_6FC95900_113c
+  'D2Game:0x6FC95680', // MONSTER_DropTreasureOnDeath_6FC95680_113c
+  'D2Game:0x6FC32D60', // ITEMS_DropMonsterTreasure_6FC32D60_113c
+  'D2Game:0x6FC32380', // ITEMS_ChooseTreasureClassAndDrop_6FC32380_113c
+  'D2Game:0x6FC31880', // ITEMS_CreateDroppedItemAtUnit_6FC31880_113c
+  'D2Game:0x6FC31490', // D2GAME_CreateItemEx_6FC31490_113c
+  'D2Game:0x6FC2FC40', // ITEMS_RollItemQuality_6FC2FC40_113c
+  'D2Game:0x6FC30A20', // ITEMS_GenerateMagicOrRareAffixes_6FC30A20_113c
+  'D2Game:0x6FCAD3D0', // S2C_SendPacket9C_ItemActionWorld113c
+  'D2Game:0x6FCF40F0', // UNITROOM_SendDroppedGroundItemToClient113c
+  'D2Game:0x6FCF4550', // UNITROOM_BroadcastGroundItemIfUpdated113c
+]
+
+/** Subset of drop VAs exercised when a scenario's `0x9C` drop is a player-death gold drop (`0x5A`+`0x1E`+`0x9C`). */
+const PHASE_2C_GROUND_ITEM_DROP_VAS_113C: readonly string[] = [
+  'D2Game:0x6FC95900', // MONSTER_DropDeathItems_6FC95900_113c (summon death guard)
+  'D2Game:0x6FC31490', // D2GAME_CreateItemEx_6FC31490_113c
+  'D2Game:0x6FC30A20', // ITEMS_GenerateMagicOrRareAffixes_6FC30A20_113c
+  'D2Game:0x6FCAD3D0', // S2C_SendPacket9C_ItemActionWorld113c
+  'D2Game:0x6FCF40F0', // UNITROOM_SendDroppedGroundItemToClient113c
+  'D2Game:0x6FCF4550', // UNITROOM_BroadcastGroundItemIfUpdated113c
+]
+
+const ITEM_TABLES_113C = getDefault113cItemDataTables()
+
+interface Extracted0x9cRecord113c {
+  readonly frame: number
+  readonly bytes: Uint8Array
+  readonly hex: string
+}
+
+function extract0x9cPackets113c(
+  s2cByFrame: readonly (readonly Uint8Array[])[],
+  firstFrame: number,
+): Extracted0x9cRecord113c[] {
+  const out: Extracted0x9cRecord113c[] = []
+  for (let i = 0; i < s2cByFrame.length; i++) {
+    const pkts = s2cByFrame[i]!
+    for (let j = 0; j < pkts.length; j++) {
+      const pkt = pkts[j]!
+      if (pkt.byteLength >= 8 && pkt[0] === 0x9c) {
+        out.push({
+          frame: firstFrame + i,
+          bytes: pkt,
+          hex: Buffer.from(pkt).toString('hex'),
+        })
+      }
+    }
+  }
+  return out
+}
+
+function assert0x9cMatchGoldenByteExact113c(
+  scenarioName: string,
+  res: DualDriveResult113c,
+  goldenPath: string,
+  expectedCount: number,
+): Extracted0x9cRecord113c[] {
+  const bridge9c = extract0x9cPackets113c(res.bridgeS2cByFrame, res.bootFrame + 1)
+  const replay9c = extract0x9cPackets113c(res.replayS2cByFrame, res.bootFrame + 1)
+  expect(bridge9c.length, `${scenarioName} bridge 0x9C count`).toBe(expectedCount)
+  expect(replay9c.length, `${scenarioName} replay 0x9C count`).toBe(expectedCount)
+
+  const golden = parseTrace(gunzipSync(readFileSync(goldenPath)).toString('utf8'))
+  const golden9c: Extracted0x9cRecord113c[] = []
+  for (let f = res.bootFrame + 1; f <= res.endFrame; f++) {
+    const gf = golden.frames.get(f)
+    for (const h of gf?.s2c ?? []) {
+      const b = hexToBytes113c(h)
+      if (b.byteLength >= 8 && b[0] === 0x9c) {
+        golden9c.push({ frame: f, bytes: b, hex: Buffer.from(b).toString('hex') })
+      }
+    }
+  }
+  expect(golden9c.length, `${scenarioName} golden 0x9C count`).toBe(expectedCount)
+  for (let i = 0; i < expectedCount; i++) {
+    expect(bridge9c[i]!.frame, `${scenarioName} 0x9C[${i}] frame`).toBe(golden9c[i]!.frame)
+    expect(bridge9c[i]!.hex, `${scenarioName} 0x9C[${i}] raw hex vs real DLL golden`).toBe(
+      golden9c[i]!.hex,
+    )
+    expect(replay9c[i]!.hex, `${scenarioName} 0x9C[${i}] replay vs bridge`).toBe(bridge9c[i]!.hex)
+  }
+  return bridge9c
+}
 
 const MONSTER_PARITY_STATS_113C: readonly number[] = [
   6, 7, 12, 13, 31, 36, 37, 39, 41, 43, 45,
@@ -139,23 +228,16 @@ export interface ExpectedBridgeReplayDivergence113c {
  * `src/d2kern-113c/` handlers. Each phase removes its entries until Phase 2E empties this array.
  * Retired in Phase 2B-1: `monster-spawn-stats` (8 -> 7).
  * Retired in Phase 2B-2b: `combat-skills-and-exp` (7 -> 6).
+ * Retired in Phase 2C-2: `monster-drops` (6 -> 5; ground items also migrated to kernel `UNIT_ITEM`).
  */
 export const EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C: readonly ExpectedBridgeReplayDivergence113c[] = [
   {
     id: 'kernel-item-units',
-    targetPhase: '2C',
-    bridgeIntercept: 'D2gsKernelBridge113c.ownedItems / groundItems',
+    targetPhase: '2D',
+    bridgeIntercept: 'D2gsKernelBridge113c.ownedItems',
     targetKernelSymbol: 'ITEMS_DeserializeAndPlaceItemListFromJMStream_6FC74810_113c',
     parityScenario: 'k2-item-pickup-drop',
-    notes: 'Owned & ground items are tracked in legacy TS ItemData arrays instead of kernel D2UnitStrc item units.',
-  },
-  {
-    id: 'monster-drops',
-    targetPhase: '2C',
-    bridgeIntercept: 'D2gsKernelBridge113c.rollAndSpawnMonsterDrops113c',
-    targetKernelSymbol: 'ITEMS_DropMonsterTreasure_6FC32D60_113c',
-    parityScenario: 'k2-monster-drops',
-    notes: 'Monster death drops still roll through legacy executeDropPipeline and legacy gold-on-NoDrop fallback.',
+    notes: 'Owned player items remain in TS ItemData arrays until Phase 2D zero-shim cutover (ground items migrated to kernel UNIT_ITEM in Phase 2C-2).',
   },
   {
     id: 'inventory-equip-belt-potions',
@@ -200,6 +282,9 @@ const BASELINE_PARITY_SCENARIOS = new Set([
   'p52-sorceress-elemental',
   'p52-necromancer-curses',
   'k6-nightmare-bloodmoor-combat',
+  'k6s3-assassin-full-30-skills',
+  'k6s2-sorceress-skills',
+  'k6s3-druid-full-30-skills',
 ])
 
 describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113c vs ReplayKernel113c)', () => {
@@ -273,6 +358,15 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     for (const va of PHASE_2B1_MONSTER_SPAWN_VAS_113C) {
       expect(vaHits.has(va), `p52-item-defense must execute ${va}`).toBe(true)
     }
+    for (const va of PHASE_2C_MONSTER_DROP_VAS_113C) {
+      expect(vaHits.has(va), `p52-item-defense must execute drop VA ${va}`).toBe(true)
+    }
+    const defenseDrops = extract0x9cPackets113c(res.bridgeS2cByFrame, res.bootFrame + 1)
+    expect(defenseDrops.length).toBe(2)
+    expect(defenseDrops.map((d) => decodeD2gsItemPacket(d.bytes, ITEM_TABLES_113C).code.trim())).toEqual([
+      'cqv',
+      'gld',
+    ])
 
     // 3-way raw byte-exact verification against the real D2Game.dll golden trace
     // (including 34-byte 0x3E at F837 and 0x23 AssignSkill at F1099).
@@ -321,9 +415,16 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     for (const va of PHASE_2B2_COMBAT_EXP_VAS_113C) {
       expect(vaHits.has(va), `a1-bloodmoor-melee must execute ${va}`).toBe(true)
     }
+    for (const va of PHASE_2C_MONSTER_DROP_VAS_113C) {
+      expect(vaHits.has(va), `a1-bloodmoor-melee must execute drop VA ${va}`).toBe(true)
+    }
+    const meleeDrops = extract0x9cPackets113c(res.bridgeS2cByFrame, res.bootFrame + 1)
+    expect(meleeDrops.length).toBe(1)
+    const meleeDecoded = decodeD2gsItemPacket(meleeDrops[0]!.bytes, ITEM_TABLES_113C)
+    expect(meleeDecoded.code.trim()).toBe('lbl') // Sash
 
     // 3-way raw byte-exact verification against the real D2Game.dll golden trace
-    // (including F1106 0x9C Leather Gloves monster death drop and melee kill XP).
+    // (including F1106 0x9C `lbl` Sash monster death drop and melee kill XP).
     const golden = loadGolden113c('a1-bloodmoor-melee')
     const goldenS2cByFrame: Uint8Array[][] = []
     for (let f = res.bootFrame + 1; f <= res.endFrame; f++) {
@@ -377,8 +478,15 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     }
   }, 120_000)
 
-  it('achieves 0-mismatch raw byte-for-byte S2C equality on p52-dot-ticks (1,198F, 117 pkts, 1,183 B) + 3-way real-DLL golden match', () => {
-    const res = runDualDriveS2C113c({ scenarioName: 'p52-dot-ticks' })
+  it('achieves 0-mismatch raw byte-for-byte S2C equality on p52-dot-ticks (1,198F, 117 pkts, 1,183 B) + 3-way real-DLL golden match + 11/11 drop VAs', () => {
+    beginVaTrace113c()
+    let res: DualDriveResult113c
+    let vaHits: Set<string>
+    try {
+      res = runDualDriveS2C113c({ scenarioName: 'p52-dot-ticks' })
+    } finally {
+      vaHits = endVaTrace113c()
+    }
     console.log(res.summary)
 
     expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
@@ -394,6 +502,16 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     expect(res.comparison.firstMismatch).toBeNull()
     expect(res.comparison.mismatchCount).toBe(0)
     expect(res.comparison.equal).toBe(true)
+
+    for (const va of PHASE_2C_MONSTER_DROP_VAS_113C) {
+      expect(vaHits.has(va), `p52-dot-ticks must execute drop VA ${va}`).toBe(true)
+    }
+    const dotDrops = extract0x9cPackets113c(res.bridgeS2cByFrame, res.bootFrame + 1)
+    expect(dotDrops.length).toBe(2)
+    expect(dotDrops.map((d) => decodeD2gsItemPacket(d.bytes, ITEM_TABLES_113C).code.trim())).toEqual([
+      'lbl',
+      'gld',
+    ])
 
     const golden = loadGolden113c('p52-dot-ticks')
     const goldenS2cByFrame: Uint8Array[][] = []
@@ -503,6 +621,157 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     expect(vaHits.has('D2Game:0x6FCEDA20')).toBe(true) // C2S_Packet3B_SpendSkillPoint
   }, 120_000)
 
+  it('achieves 0-mismatch raw byte-for-byte S2C equality on k6s3-assassin-full-30-skills (1,478F, 930 pkts, 10,274 B) + 6/6 0x9C 3-way DLL golden match + 11/11 drop VAs', () => {
+    const scenarioPath = join(
+      REPO_ROOT_113C,
+      'tools/oracle/k6-s3/scenarios/k6s3-assassin-full-30-skills.json',
+    )
+    const snapshotPath = join(
+      REPO_ROOT_113C,
+      'tests/fixtures/oracle/k6-s3/k6s3-assassin-full-30-skills.snap-f002.ndjson.gz',
+    )
+    const goldenPath = join(
+      REPO_ROOT_113C,
+      'tests/fixtures/oracle/k6-s3/k6s3-assassin-full-30-skills.oracle.ndjson.gz',
+    )
+    const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'))
+    beginVaTrace113c()
+    let res: DualDriveResult113c
+    let vaHits: Set<string>
+    try {
+      res = runDualDriveS2C113c({
+        scenarioName: 'k6s3-assassin-full-30-skills',
+        scenario,
+        snapshotPath,
+      })
+    } finally {
+      vaHits = endVaTrace113c()
+    }
+    console.log(res.summary)
+
+    expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
+    expect(res.worldsIndependent).toBe(true)
+    expect(res.bridgeMemory).not.toBe(res.replayMemory)
+    expect(res.framesCompared).toBe(1478)
+    expect(res.replayS2cByFrame.length).toBe(1478)
+    expect(res.bridgeS2cByFrame.length).toBe(1478)
+    expect(res.comparison.replayPackets).toBe(930)
+    expect(res.comparison.bridgePackets).toBe(930)
+    expect(res.comparison.replayBytes).toBe(10274)
+    expect(res.comparison.bridgeBytes).toBe(10274)
+    expect(res.comparison.firstMismatch).toBeNull()
+    expect(res.comparison.mismatchCount).toBe(0)
+    expect(res.comparison.equal).toBe(true)
+
+    for (const va of PHASE_2C_MONSTER_DROP_VAS_113C) {
+      expect(vaHits.has(va), `k6s3-assassin-full-30-skills must execute drop VA ${va}`).toBe(true)
+    }
+    const drops = assert0x9cMatchGoldenByteExact113c('k6s3-assassin-full-30-skills', res, goldenPath, 6)
+    const decoded = drops.map((d) => decodeD2gsItemPacket(d.bytes, ITEM_TABLES_113C))
+    expect(decoded.map((it) => it.code.trim())).toEqual(['hp5', 'mp5', 'gld', 'hp4', 'gis', 'hp5'])
+    expect(decoded[4]!.quality).toBe(4) // Magic Giant Sword (`gis`, q=4)
+  }, 120_000)
+
+  it('achieves 0-mismatch raw byte-for-byte S2C equality on k6s2-sorceress-skills (678F, 326 pkts, 3,304 B) + 1/1 0x9C gcv 3-way DLL golden match + 11/11 drop VAs', () => {
+    const scenarioPath = join(
+      REPO_ROOT_113C,
+      'tools/oracle/k6-s2/scenarios/k6s2-sorceress-skills.json',
+    )
+    const snapshotPath = join(
+      REPO_ROOT_113C,
+      'tests/fixtures/oracle/k6-s2/k6s2-sorceress-skills.snap-f002.ndjson.gz',
+    )
+    const goldenPath = join(
+      REPO_ROOT_113C,
+      'tests/fixtures/oracle/k6-s2/k6s2-sorceress-skills.oracle.ndjson.gz',
+    )
+    const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'))
+    beginVaTrace113c()
+    let res: DualDriveResult113c
+    let vaHits: Set<string>
+    try {
+      res = runDualDriveS2C113c({
+        scenarioName: 'k6s2-sorceress-skills',
+        scenario,
+        snapshotPath,
+      })
+    } finally {
+      vaHits = endVaTrace113c()
+    }
+    console.log(res.summary)
+
+    expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
+    expect(res.worldsIndependent).toBe(true)
+    expect(res.bridgeMemory).not.toBe(res.replayMemory)
+    expect(res.framesCompared).toBe(678)
+    expect(res.replayS2cByFrame.length).toBe(678)
+    expect(res.bridgeS2cByFrame.length).toBe(678)
+    expect(res.comparison.replayPackets).toBe(326)
+    expect(res.comparison.bridgePackets).toBe(326)
+    expect(res.comparison.replayBytes).toBe(3304)
+    expect(res.comparison.bridgeBytes).toBe(3304)
+    expect(res.comparison.firstMismatch).toBeNull()
+    expect(res.comparison.mismatchCount).toBe(0)
+    expect(res.comparison.equal).toBe(true)
+
+    for (const va of PHASE_2C_MONSTER_DROP_VAS_113C) {
+      expect(vaHits.has(va), `k6s2-sorceress-skills must execute drop VA ${va}`).toBe(true)
+    }
+    const drops = assert0x9cMatchGoldenByteExact113c('k6s2-sorceress-skills', res, goldenPath, 1)
+    expect(decodeD2gsItemPacket(drops[0]!.bytes, ITEM_TABLES_113C).code.trim()).toBe('gcv')
+  }, 120_000)
+
+  it('achieves 0-mismatch raw byte-for-byte S2C equality on k6s3-druid-full-30-skills (1,473F, 779 pkts, 9,754 B) + 1/1 0x9C gld 3-way DLL golden match + ground-item drop VAs', () => {
+    const scenarioPath = join(
+      REPO_ROOT_113C,
+      'tools/oracle/k6-s3/scenarios/k6s3-druid-full-30-skills.json',
+    )
+    const snapshotPath = join(
+      REPO_ROOT_113C,
+      'tests/fixtures/oracle/k6-s3/k6s3-druid-full-30-skills.snap-f002.ndjson.gz',
+    )
+    const goldenPath = join(
+      REPO_ROOT_113C,
+      'tests/fixtures/oracle/k6-s3/k6s3-druid-full-30-skills.oracle.ndjson.gz',
+    )
+    const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'))
+    beginVaTrace113c()
+    let res: DualDriveResult113c
+    let vaHits: Set<string>
+    try {
+      res = runDualDriveS2C113c({
+        scenarioName: 'k6s3-druid-full-30-skills',
+        scenario,
+        snapshotPath,
+      })
+    } finally {
+      vaHits = endVaTrace113c()
+    }
+    console.log(res.summary)
+
+    expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
+    expect(res.worldsIndependent).toBe(true)
+    expect(res.bridgeMemory).not.toBe(res.replayMemory)
+    expect(res.framesCompared).toBe(1473)
+    expect(res.replayS2cByFrame.length).toBe(1473)
+    expect(res.bridgeS2cByFrame.length).toBe(1473)
+    expect(res.comparison.replayPackets).toBe(779)
+    expect(res.comparison.bridgePackets).toBe(779)
+    expect(res.comparison.replayBytes).toBe(9754)
+    expect(res.comparison.bridgeBytes).toBe(9754)
+    expect(res.comparison.firstMismatch).toBeNull()
+    expect(res.comparison.mismatchCount).toBe(0)
+    expect(res.comparison.equal).toBe(true)
+
+    // F1017 `0x9C` `gld` is an authentic 1.13c player-death gold penalty drop (`0x5A`+`0x1E`+`0x9C`)
+    // via `0x6FC31490 -> 0x6FCAD3D0 -> 0x6FCF40F0 -> 0x6FCF4550` (and `0x6FC95900` summon death guard).
+    for (const va of PHASE_2C_GROUND_ITEM_DROP_VAS_113C) {
+      expect(vaHits.has(va), `k6s3-druid-full-30-skills must execute ground-drop VA ${va}`).toBe(true)
+    }
+    const drops = assert0x9cMatchGoldenByteExact113c('k6s3-druid-full-30-skills', res, goldenPath, 1)
+    expect(decodeD2gsItemPacket(drops[0]!.bytes, ITEM_TABLES_113C).code.trim()).toBe('gld')
+  }, 120_000)
+
   it('negative comparator self-checks fail loudly on every class of S2C stream diff (byte, order, length, count, frame)', () => {
     const res = townWalkResult ?? runDualDriveS2C113c({ scenarioName: 'a1-town-walk' })
     const cloneStream = (src: readonly (readonly Uint8Array[])[]): Uint8Array[][] =>
@@ -595,19 +864,20 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     expect(Array.from(hexToBytes113c('0a 1b FF'))).toEqual([0x0a, 0x1b, 0xff])
   }, 120_000)
 
-  it('validates EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C invariants (Phase 2B completely retired; 6 entries remaining)', () => {
-    expect(EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C.length).toBe(6)
+  it('validates EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C invariants (Phase 2B & 2C monster-drops retired; 5 entries remaining)', () => {
+    expect(EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C.length).toBe(5)
     const ids = new Set<string>()
     for (const d of EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C) {
       expect(d.id.trim().length).toBeGreaterThan(0)
       expect(ids.has(d.id), `duplicate divergence id ${d.id}`).toBe(false)
       ids.add(d.id)
-      expect(['2C', '2D', '2E']).toContain(d.targetPhase)
+      expect(['2D', '2E']).toContain(d.targetPhase)
       expect(d.bridgeIntercept.trim().length).toBeGreaterThan(0)
       expect(d.targetKernelSymbol.trim().length).toBeGreaterThan(0)
       expect(d.parityScenario.trim().length).toBeGreaterThan(0)
       expect(BASELINE_PARITY_SCENARIOS.has(d.parityScenario)).toBe(false)
     }
     expect(ids.has('combat-skills-and-exp')).toBe(false)
+    expect(ids.has('monster-drops')).toBe(false)
   })
 })

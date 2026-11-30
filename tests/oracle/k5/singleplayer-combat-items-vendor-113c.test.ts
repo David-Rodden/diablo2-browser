@@ -520,7 +520,34 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     expect(fieldEvents.some((e) => e.type === 'Experience')).toBe(true)
     expect(fieldSession.world.self.level).toBe(2)
 
-    // Ground drop spawned (`S2C 0x9C` groundSpawn)
+    // Ground drop spawned via authentic 1.13c kernel `MONSTER_DropDeathItems_6FC95900_113c` -> `0x9C`:
+    // Normal Fallen (`Act 1 H2H A`) has authentic 62.5% NoDrop on /players 1 with zero invented
+    // gold-on-NoDrop fallback; if the single Fallen rolled NoDrop, kill a Fallen Champion (`Act 1 Champ A`,
+    // authentic NoDrop=0, ~54 XP so player remains Level 2) to prove real kernel ground drop + `0x9C`.
+    let expAfterCombat = expAfterKill
+    if (fieldAdapter.bridge.getGroundItems().length === 0) {
+      const champ = fieldAdapter.bridge.spawnMonsterInRoom({
+        classId: 19,
+        x: tpDestX + 1,
+        y: tpDestY + 1,
+        hp: 1,
+        maxHp: 10,
+      })
+      const pChampData = m.get(champ.pMonster, D2UnitStrc.pUnitData) >>> 0
+      m.setU8((pChampData + 0x16) >>> 0, (m.u8((pChampData + 0x16) >>> 0) | 0x04) & 0xff)
+      stepAll(fieldAdapter, fieldSession, clock, 1)
+      fieldSession.sendCommand({
+        type: 'SkillOn',
+        hand: 'right',
+        target: { unitType: 1, id: champ.unitId },
+        shift: false,
+        hold: false,
+      })
+      stepAll(fieldAdapter, fieldSession, clock, 45)
+      expAfterCombat = STATLIST_GetUnitStat113c(m, pPlayer, 13, 0) >>> 0
+      expect(expAfterCombat).toBeGreaterThan(expAfterKill)
+      expect(STATLIST_GetUnitStat113c(m, pPlayer, 12, 0)).toBe(2)
+    }
     const groundDrops = fieldAdapter.bridge.getGroundItems()
     expect(groundDrops.length).toBeGreaterThanOrEqual(1)
     expect(fieldEvents.some((e) => e.type === 'ItemEvent' && e.container === 'ground')).toBe(true)
@@ -554,7 +581,7 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     // Verify exported `.d2s` persists level 2, XP, gold, and picked-up `hp2`!
     const exported = readD2sSave113c(fieldAdapter.exportD2s())
     expect(exported.level).toBe(2)
-    expect(exported.attributes.experience).toBe(expAfterKill)
+    expect(exported.attributes.experience).toBe(expAfterCombat)
     expect(exported.attributes.statPts).toBe(5)
     expect(exported.attributes.skillPts).toBe(1)
     expect(exported.attributes.gold).toBe(goldBeforePickup + 325)

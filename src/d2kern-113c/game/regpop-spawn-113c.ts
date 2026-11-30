@@ -130,6 +130,7 @@ import {
   MONSTERS_IsDead113c,
 } from '../tables/datatbls-113c.ts'
 import { DUNGEON_GameTileToSubtileCoords113c } from '../tables/field-tbls-113c.ts'
+import { hydrateD2CommonItemStaticTables113c } from '../tables/item-datatbls-113c.ts'
 import { DATATBLS_GetLevelsTxtRecord113c } from '../tables/lvl-tbls-113c.ts'
 import { DATATBLS_GetMonsterChainInfo113c } from '../tables/monster-tbls-113c.ts'
 import {
@@ -205,6 +206,12 @@ export const D2GAME_IAT_SGPT_DATATABLES_VA_113C = 0x6fd1829c
 /** `D2Game.dll` IAT slot `0x6FD18BE0` -> `Fog!gdwBitMasks`. */
 export const D2GAME_IAT_GDW_BITMASKS_VA_113C = 0x6fd18be0
 
+/** `D2Game.dll` IAT slot `0x6FD18BAC` -> `Fog!gdwInvBitMasks`. */
+export const D2GAME_IAT_GDW_INV_BITMASKS_VA_113C = 0x6fd18bac
+
+/** `D2Common.dll` IAT slot `0x6FDD9078` -> `Fog!gdwInvBitMasks`. */
+const D2COMMON_IAT_GDW_INV_BITMASKS_VA_113C = 0x6fdd9078
+
 /** `D2Game.dll` `.rdata` `0x6FD1B5F0`: `int32[9]` player-count HP bonus % table. */
 export const D2GAME_PLAYER_HP_BONUS_TABLE_VA_113C = 0x6fd1b5f0
 
@@ -225,6 +232,9 @@ export const D2GAME_GLOBAL_SEED_COUNTER_VA_113C = 0x6fd31c50
 
 /** Dedicated scratch region for `gdwBitMasks[0..31]` when hydrating standalone memory. */
 const D2GAME_GDW_BITMASKS_DATA_VA_113C = 0x6fd41000
+
+/** Dedicated scratch region for `gdwInvBitMasks[0..31]` (`~(1 << i)`) when hydrating standalone memory. */
+export const D2GAME_GDW_INV_BITMASKS_DATA_VA_113C = 0x6fd41080
 
 /** Reentrant stack frame pointer for `D2Common` out-parameter temporaries. */
 let regpopStackPtr = 0x7ff00000
@@ -550,6 +560,105 @@ export function hydrateD2GameAiDispatchTables113c(m: Memory113c): void {
   }
 }
 
+function hasValidInvBitMasksTable113c(m: Memory113c, iatVa: number): boolean {
+  if (!hasLoadedU32_113c(m, iatVa)) return false
+  const p = m.u32(iatVa) >>> 0
+  if (p === 0 || !hasLoadedU32_113c(m, p) || !hasLoadedU32_113c(m, (p + 31 * 4) >>> 0)) {
+    return false
+  }
+  return (m.u32(p) >>> 0) === 0xfffffffe && (m.u32((p + 31 * 4) >>> 0) >>> 0) === 0x7fffffff
+}
+
+/**
+ * Hydrates `D2Game.dll` `.rdata`/`.data`/`.bss` item, drop, quest-item, cube, and save static
+ * tables into `m` using zero-boundary-safe guards (`writes=0, allocs=0` over real 1.13c snapshots):
+ * - `0x6FD1D058..0x6FD1D077` (32 B, `RareAffixCountTable` `[3,4,4,5,5,5,6,6]`)
+ * - `0x6FD22CC0..0x6FD22CDF` (32 B, `QuestItemCompleteTable`)
+ * - `0x6FD31F94..0x6FD31F97` (4 B `.bss`, `gdwGoldClassId`)
+ * - `0x6FD39FA0..0x6FD39FA7` (8 B `.bss`, `gdwGoldId` + init flag)
+ * - `0x6FD31F84..0x6FD31F87` (4 B `.bss`, `gdwSaveUnchangedCount`)
+ * - `0x6FD1A5E8..0x6FD1A5F7` (16 B, `CubeQuestValidateCbTable`)
+ * - `0x6FD1B39C..0x6FD1B3A3` (8 B, `"Cracked\0"`)
+ * - `0x6FD31F74..0x6FD31F83` (16 B `.bss`, cube `'box '` + gamble `'amu '`/`'rin '` caches)
+ */
+export function hydrateD2GameItemStaticTables113c(m: Memory113c): void {
+  // 1. `0x6FD1D058..0x6FD1D077` (32 B, `RareAffixCountTable` `[3,4,4,5,5,5,6,6]`)
+  if (
+    !hasLoadedU32_113c(m, 0x6fd1d058) ||
+    m.u32(0x6fd1d058) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd1d074) ||
+    m.u32(0x6fd1d074) === 0
+  ) {
+    const rareAffixCounts: readonly number[] = [3, 4, 4, 5, 5, 5, 6, 6]
+    for (let i = 0; i < rareAffixCounts.length; i++) {
+      m.setU32((0x6fd1d058 + i * 4) >>> 0, rareAffixCounts[i]! >>> 0)
+    }
+  }
+
+  // 2. `0x6FD22CC0..0x6FD22CDF` (32 B, `QuestItemCompleteTable`)
+  if (
+    !hasLoadedU32_113c(m, 0x6fd22cc0) ||
+    m.u32(0x6fd22cc0) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd22cdc) ||
+    m.u32(0x6fd22cdc) === 0
+  ) {
+    const questItemComplete: readonly number[] = [3, 4, 0x12, 0x11, 0x13, 0x12, 0x1b, 0x19]
+    for (let i = 0; i < questItemComplete.length; i++) {
+      m.setU32((0x6fd22cc0 + i * 4) >>> 0, questItemComplete[i]! >>> 0)
+    }
+  }
+
+  // 3. `0x6FD31F94..0x6FD31F97` (4 B `.bss`, `gdwGoldClassId`; NEVER check `=== 0`!)
+  if (!hasLoadedU32_113c(m, 0x6fd31f94)) {
+    m.setU32(0x6fd31f94, 0)
+  }
+
+  // 4. `0x6FD39FA0..0x6FD39FA7` (8 B `.bss`, `gdwGoldId` + init flag; NEVER check `=== 0`!)
+  if (!hasLoadedU32_113c(m, 0x6fd39fa0)) {
+    m.setU32(0x6fd39fa0, 0)
+  }
+  if (!hasLoadedU32_113c(m, 0x6fd39fa4)) {
+    m.setU32(0x6fd39fa4, 0)
+  }
+
+  // 5. `0x6FD31F84..0x6FD31F87` (4 B `.bss`, `gdwSaveUnchangedCount`; NEVER check `=== 0`!)
+  if (!hasLoadedU32_113c(m, 0x6fd31f84)) {
+    m.setU32(0x6fd31f84, 0)
+  }
+
+  // 6. `0x6FD1A5E8..0x6FD1A5F7` (16 B, `CubeQuestValidateCbTable`; zero start `0x6FD1A5E8 = 0`)
+  if (
+    !hasLoadedU32_113c(m, 0x6fd1a5e8) ||
+    !hasLoadedU32_113c(m, 0x6fd1a5ec) ||
+    m.u32(0x6fd1a5ec) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd1a5f4) ||
+    m.u32(0x6fd1a5f4) === 0
+  ) {
+    const cubeQuestValidate: readonly number[] = [0, 0x6fc92210, 0x6fc90180, 0x6fc90170]
+    for (let i = 0; i < cubeQuestValidate.length; i++) {
+      m.setU32((0x6fd1a5e8 + i * 4) >>> 0, cubeQuestValidate[i]! >>> 0)
+    }
+  }
+
+  // 7. `0x6FD1B39C..0x6FD1B3A3` (8 B, `"Cracked\0"`)
+  if (
+    !hasLoadedU32_113c(m, 0x6fd1b39c) ||
+    m.u32(0x6fd1b39c) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd1b3a0) ||
+    m.u32(0x6fd1b3a0) === 0
+  ) {
+    m.setU32(0x6fd1b39c, 0x63617243)
+    m.setU32(0x6fd1b3a0, 0x0064656b)
+  }
+
+  // 8. `0x6FD31F74..0x6FD31F83` (16 B `.bss`, cube `'box '` + gamble `'amu '`/`'rin '` caches)
+  for (let va = 0x6fd31f74; va < 0x6fd31f84; va = (va + 4) >>> 0) {
+    if (!hasLoadedU32_113c(m, va)) {
+      m.setU32(va, 0)
+    }
+  }
+}
+
 /**
  * Hydrates `D2Game.dll` IAT slots and `.rdata`/`.data` tables into `m` for standalone
  * tests and kernel boot.
@@ -569,12 +678,26 @@ export function initD2GameGlobalsInMem113c(m: Memory113c, pDataTables: number): 
     m.setU32((D2GAME_GDW_BITMASKS_DATA_VA_113C + i * 4) >>> 0, (1 << i) >>> 0)
   }
   m.setU32(D2GAME_IAT_GDW_BITMASKS_VA_113C, D2GAME_GDW_BITMASKS_DATA_VA_113C)
-  m.setU32(0x6fdd9078, D2GAME_GDW_BITMASKS_DATA_VA_113C)
   m.setU32(0x6fdd90b0, D2GAME_GDW_BITMASKS_DATA_VA_113C)
-  // Hydrate D2Common default equipment grid 0 dimensions (13 body slots x 1) at 0x6FDED378 (16-byte D2InventoryGridInfoStrc)
-  m.fill(0x6fded378, 16, 0)
-  m.setU8(0x6fded378, 13)
-  m.setU8(0x6fded379, 1)
+  // Bind `Fog!gdwInvBitMasks` (`~(1 << i)`) to both D2Common (`0x6FDD9078`) and D2Game (`0x6FD18BAC`)
+  // IAT slots without clobbering an already-valid `~(1 << i)` table (e.g., `bootFromSnapshot113c`).
+  const needD2CommonInvMasks = !hasValidInvBitMasksTable113c(m, D2COMMON_IAT_GDW_INV_BITMASKS_VA_113C)
+  const needD2GameInvMasks = !hasValidInvBitMasksTable113c(m, D2GAME_IAT_GDW_INV_BITMASKS_VA_113C)
+  if (needD2CommonInvMasks || needD2GameInvMasks) {
+    for (let i = 0; i < 32; i++) {
+      m.setU32((D2GAME_GDW_INV_BITMASKS_DATA_VA_113C + i * 4) >>> 0, (~(1 << i)) >>> 0)
+    }
+    if (needD2CommonInvMasks) {
+      m.setU32(D2COMMON_IAT_GDW_INV_BITMASKS_VA_113C, D2GAME_GDW_INV_BITMASKS_DATA_VA_113C)
+    }
+    if (needD2GameInvMasks) {
+      m.setU32(D2GAME_IAT_GDW_INV_BITMASKS_VA_113C, D2GAME_GDW_INV_BITMASKS_DATA_VA_113C)
+    }
+  }
+  // Hydrate D2Common static item/grid tables (incl. 24-byte `0x6FDED378` Grid0Info & `0x6FDED390` Grid1Info)
+  // and D2Game static item/drop/quest-item/cube/save `.rdata`/`.data`/`.bss` tables.
+  hydrateD2CommonItemStaticTables113c(m)
+  hydrateD2GameItemStaticTables113c(m)
   // Hydrate D2Game item-event callback table (0x6FD277A8, 50 dwords, indices 1..31 from D2Game.dll)
   if (
     !hasLoadedU32_113c(m, 0x6fd277a8) ||

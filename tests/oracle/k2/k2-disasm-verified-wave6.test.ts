@@ -663,8 +663,8 @@ function createWave6World() {
     m.setU32((pMonUModTxt + i * 0x20 + 0x1c) >>> 0, 50)
   }
 
-  // SuperUniques count
-  m.setU32((pDataTables + 0xa74) >>> 0, 66)
+  // SuperUniques count (`sgpt+0xADC` = `0x6FDF09B4`)
+  m.setU32((pDataTables + 0xadc) >>> 0, 66)
   m.setU32(0x6fdf0dc4, 66)
 
   // LevelsTxt (140 * D2LevelsTxt_SIZE) + Act town bounds

@@ -653,7 +653,7 @@ export function ROOM_SpawnMonsterPreset113c(
       resolvedId =
         (resolvedId +
           (pTables !== 0 ? m.u32((pTables + 0xa80) >>> 0) | 0 : 0) +
-          (pTables !== 0 ? m.u32((pTables + 0xa74) >>> 0) | 0 : 0)) |
+          (pTables !== 0 ? m.u32((pTables + 0xadc) >>> 0) | 0 : 0)) |
         0
     }
   }
@@ -671,7 +671,7 @@ export function ROOM_SpawnMonsterPreset113c(
     pTables !== 0
       ? hasSuperUniqCountGlobal
         ? (DATATBLS_GetSuperUniquesTxtRecordCount113c(m) | 0)
-        : (m.u32((pTables + 0xa74) >>> 0) | 0)
+        : (m.u32((pTables + 0xadc) >>> 0) | 0)
       : 0
 
   if (resolvedId < nMonStats) {

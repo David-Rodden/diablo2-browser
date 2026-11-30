@@ -126,6 +126,7 @@ export function GAME_AllocGameStrc113c(m: Memory113c, opts: CreateGameOptions113
   m.set(pGame, D2GameStrc.nDifficulty, difficulty & 0xff)
   m.setU8(pGame + 0x6a, expansion ? 1 : 0)
   m.set(pGame, D2GameStrc.bExpansion, expansion ? 1 : 0)
+  m.setU16((pGame + 0x78) >>> 0, expansion ? 0x65 : 2)
   GAME_InitSeed113c(m, pGame, seedLo, seedHi)
   if (opts.initTimerQueue !== false) {
     EVENT_InitTimerQueue113c(m, pGame)

@@ -10,7 +10,6 @@
  */
 
 import { BELT_CODE_TO_ROWS, BELT_POTION_CATALOG, NO_BELT_ROWS } from '../../common/items/belt-model.ts'
-import { executeDropPipeline } from '../../common/items/drop-tables.ts'
 import { getEmbeddedDropTables } from '../../common/items/embedded-drop-tables.ts'
 import { canUnitEquipItem113c, type EquipCandidateItem113c } from '../../common/items/equip-req-113c.ts'
 import { getInventoryGoldLimit, getStashGoldLimit } from '../../common/items/inventory-model.ts'
@@ -62,6 +61,21 @@ import {
   DATATBLS_GetMonStatsTxtRecordInline113c,
 } from '../../d2kern-113c/common/inline-helpers.ts'
 import {
+  D2COMMON_ITEMS_CODE_LINK_VA_113C,
+  INVENTORY_AllocInventory113c,
+  INVENTORY_GetFirstItem113c,
+  INVENTORY_GetNextItem113c,
+  INVENTORY_PlaceItemInSocket113c,
+  fogGetLinkIndex113c,
+} from '../../d2kern-113c/common/inventory.ts'
+import {
+  ITEMS_GetCommandFlags113c,
+  ITEMS_GetItemDropSound113c,
+  ITEMS_SerializeItemToBuffer113c,
+  ITEMS_SetInvPage113c,
+  ITEMS_SetOrClearCommandFlags113c,
+} from '../../d2kern-113c/common/items.ts'
+import {
   PLAYER_StoreLeftSkill113c,
   PLAYER_StoreRightSkill113c,
   QUESTRECORD_AllocRecord113c,
@@ -95,6 +109,7 @@ import {
   ISC_FLAG_ITEM_SPECIFIC,
   ITEM_STAT_COST_COUNT_113C,
   ITEMMODS_GetOrCreateStatList113c,
+  ITEMS_LoadStatsFromBitstream113c,
   STATES_CheckState113c,
   STATES_ToggleState113c,
   STATLIST_AllocList113c,
@@ -118,6 +133,7 @@ import {
   UNIT_MONSTER,
   UNIT_PLAYER,
 } from '../../d2kern-113c/common/unit.ts'
+import { S2C_SendPacket9C_ItemActionWorld113c } from '../../d2kern-113c/game/a1c-post150-f786-f1040-113c.ts'
 import {
   NET_QueuePacketToClientBuffer113c,
   UNIT_SendAllStatesBitstreamToClient113c,
@@ -168,12 +184,20 @@ import {
 } from '../../d2kern-113c/game/k3-p52-sorc-handlers-113c.ts'
 import { SUNITNPC_BuildVendorStaticTable_6FCAF1B0_113c } from '../../d2kern-113c/game/k4-quest-replay-113c.ts'
 import {
+  SUNIT_GetServerUnit113c,
+  SUNIT_HASH_OFFSET_BY_TYPE_113C,
+  SUNIT_InsertServerUnit113c,
+  SUNIT_RemoveServerUnit113c,
+} from '../../d2kern-113c/game/game-strc.ts'
+import {
   MONSTER_Create113c,
   ROOM_FindRoomContainingSubtile113c,
   SKILLS_GetRecordPtrFast113c,
+  SUNIT_AllocUnitData113c,
   SUNIT_SetMonsterAlignmentState113c,
   initD2GameGlobalsInMem113c,
 } from '../../d2kern-113c/game/regpop-spawn-113c.ts'
+import { SUNIT_FreeUnit113c } from '../../d2kern-113c/game/replay-final11-113c.ts'
 import { QUESTS_AllocAndInitGameQuests_6FC548A0_113c } from '../../d2kern-113c/game/k2-w3b3-113c.ts'
 import {
   QUESTS_OnClientJoinGame_6FC55090_113c,
@@ -197,7 +221,6 @@ import {
   ensureD2CommonPathGlobals113c,
   ensureObjectsTxtTable113c,
   getCharStatsPure113c,
-  resolveTreasureClassNameByIdPure113c,
 } from '../../d2kern-113c/game/tables-bootstrap-113c.ts'
 import { EVENT_InitTimerQueue113c } from '../../d2kern-113c/game/timer-wheel.ts'
 import {
@@ -235,6 +258,8 @@ import {
   D2gsC2sFramer,
   D2gsSession,
   createMemoryStreamPair,
+  decodeItemBitstream,
+  encodeItemBitstream,
   getDefault113cItemDataTables,
   resolveS2cPacketSize,
   serverEventToS2cPackets,
@@ -380,10 +405,12 @@ const STAT_ITEM_NONCLASSSKILL = 97
 const STAT_ITEM_SINGLESKILL = 107
 const STAT_ITEM_ALLSKILLS = 127
 const STAT_ITEM_ADDSKILL_TAB = 188
+const STAT_ITEM_NUMSOCKETS = 194
 
 const ITEM_FLAG_IDENTIFIED_113C = 0x00000010
 const ITEM_FLAG_DELETED_113C = 0x00000020
 const ITEM_FLAG_BROKEN_113C = 0x00000100
+const ITEM_FLAG_SOCKETED_113C = 0x00000800
 const ITEM_FLAG_EAR_113C = 0x00001000
 const ITEM_FLAG_ETHEREAL_113C = 0x00400000
 const ITEM_FLAG_COMPACT_113C = 0x00200000
@@ -773,6 +800,7 @@ interface InternalClientEntry113c {
   altRightSkill: number
   readonly ownedItems: ItemData[]
   pEquipProjectionStatList: number
+  readonly grantedItemSkillIds: Set<number>
   pendingInteraction: PendingBridgeInteraction113c | null
   closed: boolean
 }
@@ -877,7 +905,6 @@ export class D2gsKernelBridge113c {
   private readonly clients = new Map<number, InternalClientEntry113c>()
   private readonly sliceClientById = new Map<number, number>()
   private readonly sliceWorld: FallenSliceWorld113c
-  private readonly groundItems = new Map<number, GroundItemRecord113c>()
   private readonly vendorStockByKey = new Map<string, VendorPoolEntry113c[]>()
   private readonly spawnedUniqueIds = new Set<number>()
   private readonly portalsByObjectId = new Map<number, PortalTargetRecord113c>()
@@ -1278,14 +1305,353 @@ export class D2gsKernelBridge113c {
     }
   }
 
-  /** List all ground items currently spawned in the active room. */
+  private packItemCode4(code: string): number {
+    const padded = code.padEnd(4, ' ').slice(0, 4)
+    return (
+      ((padded.charCodeAt(0) & 0xff) |
+        ((padded.charCodeAt(1) & 0xff) << 8) |
+        ((padded.charCodeAt(2) & 0xff) << 16) |
+        ((padded.charCodeAt(3) & 0xff) << 24)) >>>
+      0
+    )
+  }
+
+  private projectKernelItemUnitToItemData(
+    pItem: number,
+    action = 0x00,
+    isSocketChild = false,
+  ): ItemData | null {
+    const m = this.m
+    const itemPtr = pItem >>> 0
+    if (itemPtr === 0) return null
+    if (m.get(itemPtr, D2UnitStrc.dwUnitType) !== UNIT_ITEM_113C) return null
+    const unitId = m.get(itemPtr, D2UnitStrc.dwUnitId) >>> 0
+    const pBuf = this.pSmallScratch >>> 0
+    const savedFlags = ITEMS_GetCommandFlags113c(m, itemPtr) >>> 0
+    const nSerialized =
+      ITEMS_SerializeItemToBuffer113c(m, itemPtr, pBuf, 0x13c, 1, 0, 0) | 0
+    ITEMS_SetOrClearCommandFlags113c(m, itemPtr, 0xffffffff, 0)
+    ITEMS_SetOrClearCommandFlags113c(m, itemPtr, savedFlags, 1)
+    if (nSerialized <= 0) return null
+
+    const rawBytes = new Uint8Array(nSerialized)
+    for (let i = 0; i < nSerialized; i++) {
+      rawBytes[i] = m.u8((pBuf + i) >>> 0)
+    }
+    const decoded = decodeItemBitstream(
+      rawBytes,
+      {
+        opcode: 0x9c,
+        action,
+        category: 0,
+        itemId: unitId,
+      },
+      this.tables,
+      { saveFormat: true, expectJmHeader: true },
+    )
+    const code = decoded.code.trim()
+    const isGold = code.toLowerCase() === 'gld'
+    const posX = UNITS_GetX113c(m, itemPtr) & 0xffff
+    const posY = UNITS_GetY113c(m, itemPtr) & 0xffff
+    const sz = this.getItemGridSize({ code, invWidth: decoded.invWidth, invHeight: decoded.invHeight })
+    const goldAmt = isGold
+      ? Math.max(0, STATLIST_GetUnitStat113c(m, itemPtr, STAT_GOLD, 0) | 0)
+      : decoded.goldAmount
+
+    let socketedItems: ItemData[] | undefined
+    if (!isSocketChild) {
+      const pInv = m.get(itemPtr, D2UnitStrc.pInventory) >>> 0
+      if (pInv !== 0 && m.get(pInv, D2InventoryStrc.dwSignature) === 0x01020304) {
+        let pChild = INVENTORY_GetFirstItem113c(m, pInv) >>> 0
+        let guard = 0
+        while (pChild !== 0 && guard++ < 16) {
+          const childData = this.projectKernelItemUnitToItemData(pChild, 0x0c, true)
+          if (childData !== null) {
+            if (socketedItems === undefined) socketedItems = []
+            socketedItems.push({
+              ...childData,
+              location: 6,
+              container: 'socket',
+              inSocket: true,
+              ownerType: 4,
+              ownerId: unitId,
+            })
+          }
+          pChild = INVENTORY_GetNextItem113c(m, pChild) >>> 0
+        }
+      }
+    }
+
+    return {
+      ...decoded,
+      id: unitId,
+      itemId: unitId,
+      code,
+      rawCode: code.padEnd(4, ' ').slice(0, 4),
+      invWidth: sz.width,
+      invHeight: sz.height,
+      ...(isGold ? { goldAmount: goldAmt, quantity: goldAmt } : {}),
+      ...(socketedItems !== undefined && socketedItems.length > 0
+        ? {
+            socketedItems,
+            usedSockets: socketedItems.length,
+            socketedChildCount: socketedItems.length,
+          }
+        : {}),
+      ...(isSocketChild
+        ? { location: 6, container: 'socket' as const, inSocket: true }
+        : {
+            location: 3,
+            container: 'ground' as const,
+            worldX: posX,
+            worldY: posY,
+            x: posX,
+            y: posY,
+          }),
+    }
+  }
+
+  private projectKernelGroundItemRecord(pItem: number): GroundItemRecord113c | null {
+    const m = this.m
+    const itemPtr = pItem >>> 0
+    if (itemPtr === 0) return null
+    if (m.get(itemPtr, D2UnitStrc.dwUnitType) !== UNIT_ITEM_113C) return null
+    const dwMode = m.get(itemPtr, D2UnitStrc.dwAnimMode) >>> 0
+    if (dwMode !== 3 && dwMode !== 5) return null
+    const pRoom = UNITS_GetRoom113c(m, itemPtr) >>> 0
+    if (pRoom === 0) return null
+
+    const item = this.projectKernelItemUnitToItemData(itemPtr, 0x00, false)
+    if (item === null) return null
+    const posX = UNITS_GetX113c(m, itemPtr) & 0xffff
+    const posY = UNITS_GetY113c(m, itemPtr) & 0xffff
+    const itemAreaId =
+      m.u32((pRoom + 0x10) >>> 0) !== 0
+        ? (DUNGEON_GetLevelIdFromRoom113c(m, pRoom) | 0)
+        : this.areaId
+    return {
+      item,
+      x: posX,
+      y: posY,
+      areaId: itemAreaId,
+    }
+  }
+
+  private removeKernelGroundItem(pItem: number, itemId: number): void {
+    const m = this.m
+    const itemPtr = pItem >>> 0
+    if (itemPtr === 0) return
+    UNITROOM_RemoveUnitFromRoom113c(m, itemPtr)
+    this.removeUnitFromGameHash(itemPtr, UNIT_ITEM_113C, itemId >>> 0)
+    SUNIT_FreeUnit113c(m, this.pGame, itemPtr)
+  }
+
+  private aggregateItemStatsForBitstream(stats: readonly ItemStat[]): ItemStat[] {
+    if (stats.length <= 1) return [...stats]
+    const m = this.m
+    const sgpt = m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0
+    const nIscCount = sgpt !== 0 ? (m.u32((sgpt + 0xbd4) >>> 0) | 0) : 0
+    const pIscBase = sgpt !== 0 ? (m.u32((sgpt + 0xbcc) >>> 0) >>> 0) : 0
+    if (pIscBase === 0 || nIscCount <= 0) {
+      throw new Error('Kernel ItemStatCost table is not hydrated in sgptDataTables')
+    }
+    const out: ItemStat[] = []
+    const additiveIndexByKey = new Map<string, number>()
+    for (let i = 0; i < stats.length; i++) {
+      const st = stats[i]!
+      const statId = st.statId | 0
+      let bEncode = 0
+      let saveParamBits = 0
+      if (statId >= 0 && statId < nIscCount) {
+        const pIsc = (pIscBase + Math.imul(statId, 0x144)) >>> 0
+        bEncode = m.u8((pIsc + 0x30) >>> 0)
+        saveParamBits = m.u32((pIsc + 0x24) >>> 0) | 0
+      }
+      // D2Common.dll: `bEncode === 3` (`item_charged_skill` `(max<<8)|cur`, `0x6FD97420`) and
+      // `bEncode === 4` (`*_bytime` 22-bit packed period/min/max, `0x6FD97350`) store bitfields
+      // via `STATLIST_SetStat`, not additive sums (`0x6FD8A330`). Keep them unmerged.
+      if (bEncode === 3 || bEncode === 4) {
+        out.push(st)
+        continue
+      }
+      const rawParam = (st.param ?? 0) | 0
+      const param =
+        saveParamBits > 0
+          ? (rawParam & (saveParamBits >= 31 ? 0x7fffffff : (1 << saveParamBits) - 1)) >>> 0
+          : 0
+      const key = `${statId}:${param}`
+      const existingIdx = additiveIndexByKey.get(key)
+      if (existingIdx !== undefined) {
+        const prev = out[existingIdx]!
+        out[existingIdx] = {
+          statId,
+          param,
+          value: ((prev.value | 0) + (st.value | 0)) | 0,
+        }
+      } else {
+        additiveIndexByKey.set(key, out.length)
+        out.push({ statId, param, value: st.value | 0 })
+      }
+    }
+    return out.filter((st) => (st.value | 0) !== 0)
+  }
+
+  private populateKernelItemUnitFromItemData(
+    pItem: number,
+    itemData: ItemData,
+    posX: number,
+    posY: number,
+    mode: 3 | 6,
+  ): void {
+    const m = this.m
+    const itemPtr = pItem >>> 0
+    const code = itemData.code.trim()
+    const isGold = code.toLowerCase() === 'gld'
+    const isCompactTxt = ITEMS_GetItemDropSound113c(m, itemPtr) !== 0
+    const isCompact = isGold || isCompactTxt
+    const hasExplicitFlags = itemData.rawFlags !== undefined || itemData.flags !== undefined
+    const defaultFlags = itemData.identified === false ? 0 : ITEM_FLAG_IDENTIFIED_113C
+    const baseFlags = Number(itemData.rawFlags ?? itemData.flags ?? defaultFlags)
+    const resolvedIdentified =
+      itemData.identified !== undefined
+        ? itemData.identified
+        : hasExplicitFlags
+          ? (baseFlags & ITEM_FLAG_IDENTIFIED_113C) !== 0
+          : true
+    let stat194Sum = 0
+    for (const s of itemData.stats ?? []) {
+      if (s.statId === STAT_ITEM_NUMSOCKETS) {
+        stat194Sum = (stat194Sum + (s.value | 0)) | 0
+      }
+    }
+    const stat194Val = Math.max(0, stat194Sum)
+    const resolvedTotalSockets = Math.max(
+      0,
+      Math.trunc(itemData.totalSockets || stat194Val || itemData.socketedItems?.length || 0),
+    )
+    const isSocketed = Boolean(
+      !isCompact &&
+        (itemData.socketed || (baseFlags & ITEM_FLAG_SOCKETED_113C) !== 0 || resolvedTotalSockets > 0),
+    )
+    const cleanFlags =
+      ((baseFlags &
+        ~ITEM_FLAG_DELETED_113C &
+        ~(itemData.identified === false && !hasExplicitFlags ? ITEM_FLAG_IDENTIFIED_113C : 0) &
+        ~(isCompact ? 0 : ITEM_FLAG_COMPACT_113C)) |
+        (isCompact ? ITEM_FLAG_COMPACT_113C : 0) |
+        (isSocketed ? ITEM_FLAG_SOCKETED_113C : 0)) >>>
+      0
+    const goldAmt = isGold
+      ? Math.max(0, Math.trunc(itemData.goldAmount ?? itemData.quantity ?? 1))
+      : undefined
+    // 1.13c item bitstreams serialize `STAT_ITEM_NUMSOCKETS (194)` solely in the 4-bit socket
+    // header (`ITEMS_ReadItemBitstream113c` calls `ITEMS_AddSockets113c`); strip stat 194 from
+    // `stats` when socketed so `ITEMS_LoadStatsFromBitstream113c` never doubles socket count.
+    // Aggregate duplicate additive `(statId, param)` entries into summed unique keys matching
+    // 1.13c `D2StatListStrc` (`0x6FD8A330`) before encoding because `ITEMS_ReadItemBitstream113c`
+    // uses overwrite `STATLIST_SetStat113c` and rejects consecutive `statId === 0`.
+    const filteredStats =
+      isSocketed && itemData.stats !== undefined
+        ? itemData.stats.filter((s) => s.statId !== STAT_ITEM_NUMSOCKETS)
+        : itemData.stats
+    const aggregatedStats =
+      filteredStats !== undefined ? this.aggregateItemStatsForBitstream(filteredStats) : undefined
+    const aggregatedRunewordStats =
+      itemData.runewordStats !== undefined
+        ? this.aggregateItemStatsForBitstream(itemData.runewordStats)
+        : undefined
+    const aggregatedSetBonusStats =
+      itemData.setBonusStats !== undefined
+        ? itemData.setBonusStats.map((list) => ({
+            index: list.index,
+            stats: this.aggregateItemStatsForBitstream(list.stats),
+          }))
+        : undefined
+    const encodedItem: ItemData = {
+      ...itemData,
+      code,
+      rawCode: code.padEnd(4, ' ').slice(0, 4),
+      version: itemData.version ?? 101,
+      flags: cleanFlags,
+      rawFlags: cleanFlags,
+      compact: isCompact,
+      simple: isCompact,
+      identified: resolvedIdentified,
+      socketed: isSocketed,
+      totalSockets: isSocketed ? resolvedTotalSockets : 0,
+      ...(aggregatedStats !== undefined ? { stats: aggregatedStats } : {}),
+      ...(aggregatedRunewordStats !== undefined ? { runewordStats: aggregatedRunewordStats } : {}),
+      ...(aggregatedSetBonusStats !== undefined ? { setBonusStats: aggregatedSetBonusStats } : {}),
+      inSocket: mode === 6,
+      location: mode,
+      container: mode === 6 ? 'socket' : 'ground',
+      ...(mode === 3
+        ? { worldX: posX & 0xffff, worldY: posY & 0xffff, x: posX & 0xffff, y: posY & 0xffff }
+        : { bodyLoc: 0, gridX: 0, gridY: 0, storePage: 0, storagePage: 0 }),
+      ...(goldAmt !== undefined ? { goldAmount: goldAmt, quantity: goldAmt } : {}),
+    }
+    const bsBytes = encodeItemBitstream(encodedItem, this.tables, {
+      saveFormat: true,
+      includeJmHeader: true,
+    })
+    const bufNeeded = bsBytes.byteLength + 16
+    const pBuf = (bufNeeded <= 0x140 ? this.pSmallScratch : m.alloc(bufNeeded)) >>> 0
+    const pOutSock = (pBuf + bsBytes.byteLength + 4) >>> 0
+    const pOutFail = (pBuf + bsBytes.byteLength + 8) >>> 0
+    for (let i = 0; i < bsBytes.byteLength; i++) {
+      m.setU8((pBuf + i) >>> 0, bsBytes[i]!)
+    }
+    m.setU32(pOutSock, 0)
+    m.setU32(pOutFail, 0)
+    const bytesRead =
+      ITEMS_LoadStatsFromBitstream113c(
+        m,
+        itemPtr,
+        pBuf,
+        bsBytes.byteLength,
+        1,
+        pOutSock,
+        0x60,
+        pOutFail,
+      ) | 0
+    const failed = m.u32(pOutFail) | 0
+    if (bytesRead <= 0 || failed !== 0) {
+      throw new Error(
+        `ITEMS_LoadStatsFromBitstream113c failed for ground item code="${code}" (bytesRead=${bytesRead}, failed=${failed})`,
+      )
+    }
+    if (isGold && goldAmt !== undefined) {
+      STATLIST_SetUnitStat113c(m, itemPtr, STAT_GOLD, goldAmt | 0, 0)
+    }
+    ITEMS_SetOrClearCommandFlags113c(m, itemPtr, 0x80000, 1)
+    ITEMS_SetInvPage113c(m, itemPtr, 0xff)
+  }
+
+  /** List all kernel ground `UNIT_ITEM` units currently spawned in active rooms (`pGame + 0x1720`). */
   getGroundItems(): readonly GroundItemRecord113c[] {
-    return [...this.groundItems.values()]
+    if (this.pGame === 0) return []
+    const m = this.m
+    const itemHashBase = (this.pGame + SUNIT_HASH_OFFSET_BY_TYPE_113C[UNIT_ITEM_113C]!) >>> 0
+    const records: GroundItemRecord113c[] = []
+    for (let b = 0; b < 128; b++) {
+      let pUnit = m.u32((itemHashBase + (b << 2)) >>> 0) >>> 0
+      let guard = 0
+      while (pUnit !== 0 && guard++ < 256) {
+        const rec = this.projectKernelGroundItemRecord(pUnit)
+        if (rec !== null) {
+          records.push(rec)
+        }
+        pUnit = m.get(pUnit, D2UnitStrc.pGameHashNext) >>> 0
+      }
+    }
+    records.sort((a, b) => a.item.id - b.item.id)
+    return records
   }
 
   /**
-   * Spawn a ground item (or gold pile) in the active room and broadcast S2C `0x9C` (`action = 0x00`
-   * or `0x02`) to all in-game clients.
+   * Allocate a genuine kernel ground `UNIT_ITEM` unit (`pGame + 0x1720` + `pRoom->pUnitFirst`) in
+   * the active room and broadcast authentic kernel S2C `0x9C` (`0x6FCAD3D0`, `action = 0x00` or
+   * `0x02`) to all in-game clients.
    */
   spawnGroundItemInRoom(
     rawItem: Partial<ItemData> & { readonly code: string },
@@ -1293,21 +1659,113 @@ export class D2gsKernelBridge113c {
     y: number,
     dropAction: 'groundSpawn' | 'drop' = 'groundSpawn',
   ): ItemData {
-    const assignedId =
+    const m = this.m
+    const code = rawItem.code.trim()
+    const sz = this.getItemGridSize({ code, invWidth: rawItem.invWidth, invHeight: rawItem.invHeight })
+    const pLinker = m.u32(D2COMMON_ITEMS_CODE_LINK_VA_113C) >>> 0
+    const nClassId = pLinker !== 0 ? fogGetLinkIndex113c(m, pLinker, this.packItemCode4(code)) : -1
+    if (nClassId < 0) {
+      throw new Error(`Unknown 1.13c item code "${code}" in kernel ItemsTxt linker`)
+    }
+    const pRoom = this.defaultRoomPtr >>> 0
+    if (pRoom === 0) {
+      throw new Error(`Cannot spawn kernel ground item "${code}" without an active room`)
+    }
+
+    const validatedSocketChildren: Array<{ readonly rawChild: ItemData; readonly childClassId: number }> =
+      []
+    if (rawItem.socketedItems !== undefined && rawItem.socketedItems.length > 0) {
+      for (let i = 0; i < rawItem.socketedItems.length; i++) {
+        const rawChild = rawItem.socketedItems[i]!
+        const childCode = rawChild.code.trim()
+        const childClassId = fogGetLinkIndex113c(m, pLinker, this.packItemCode4(childCode))
+        if (childClassId < 0) {
+          throw new Error(
+            `Unknown 1.13c socketed child item code "${childCode}" in kernel ItemsTxt linker`,
+          )
+        }
+        validatedSocketChildren.push({ rawChild, childClassId })
+      }
+    }
+
+    const posX = x & 0xffff
+    const posY = y & 0xffff
+    const requestedId =
       rawItem.id !== undefined && rawItem.id > 0
         ? rawItem.id >>> 0
         : rawItem.itemId !== undefined && rawItem.itemId > 0
           ? rawItem.itemId >>> 0
-          : this.allocUnitId()
-    if (assignedId >= this.nextUnitId) {
-      this.nextUnitId = (assignedId + 1) >>> 0
+          : 0
+
+    this.syncItemUnitIdCounters()
+    if (requestedId > 0) {
+      const existing = SUNIT_GetServerUnit113c(m, this.pGame, UNIT_ITEM_113C, requestedId) >>> 0
+      if (existing !== 0) {
+        this.removeKernelGroundItem(existing, requestedId)
+      }
     }
-    const code = rawItem.code.trim()
+
+    let pItem = 0
+    if (requestedId > 0 && requestedId !== 0xffffffff) {
+      const prevLastItemId = m.u32((this.pGame + 0xa0) >>> 0) >>> 0
+      m.setU32((this.pGame + 0xa0) >>> 0, (requestedId - 1) >>> 0)
+      try {
+        pItem =
+          SUNIT_AllocUnitData113c(
+            m,
+            UNIT_ITEM_113C,
+            nClassId,
+            posX,
+            posY,
+            this.pGame,
+            pRoom,
+            1,
+            3,
+            0,
+          ) >>> 0
+      } finally {
+        const restored = requestedId > prevLastItemId ? requestedId : prevLastItemId
+        m.setU32((this.pGame + 0xa0) >>> 0, restored >>> 0)
+      }
+    } else {
+      pItem =
+        SUNIT_AllocUnitData113c(
+          m,
+          UNIT_ITEM_113C,
+          nClassId,
+          posX,
+          posY,
+          this.pGame,
+          pRoom,
+          1,
+          3,
+          0,
+        ) >>> 0
+    }
+    if (pItem === 0) {
+      throw new Error(`SUNIT_AllocUnitData113c failed for ground item code="${code}"`)
+    }
+
+    const assignedId = m.get(pItem, D2UnitStrc.dwUnitId) >>> 0
+    this.syncItemUnitIdCounters()
+
     const isGold = code.toLowerCase() === 'gld'
-    const sz = this.getItemGridSize({ code, invWidth: rawItem.invWidth, invHeight: rawItem.invHeight })
-    const baseFlags = Number(rawItem.rawFlags ?? rawItem.flags ?? ITEM_FLAG_IDENTIFIED_113C)
-    const cleanFlags = ((baseFlags & ~ITEM_FLAG_DELETED_113C) | (isGold ? ITEM_FLAG_COMPACT_113C : 0)) >>> 0
-    const groundItem: ItemData = {
+    const hasExplicitFlags = rawItem.rawFlags !== undefined || rawItem.flags !== undefined
+    const defaultFlags = rawItem.identified === false ? 0 : ITEM_FLAG_IDENTIFIED_113C
+    const baseFlags = Number(rawItem.rawFlags ?? rawItem.flags ?? defaultFlags)
+    const resolvedIdentified =
+      rawItem.identified !== undefined
+        ? rawItem.identified
+        : hasExplicitFlags
+          ? (baseFlags & ITEM_FLAG_IDENTIFIED_113C) !== 0
+          : true
+    const cleanFlags =
+      ((baseFlags &
+        ~ITEM_FLAG_DELETED_113C &
+        ~(rawItem.identified === false && !hasExplicitFlags ? ITEM_FLAG_IDENTIFIED_113C : 0)) |
+        (isGold ? ITEM_FLAG_COMPACT_113C : 0)) >>>
+      0
+    const normalizedInput: ItemData = {
       opcode: 0x9c,
       action: dropAction === 'drop' ? 0x02 : 0x00,
       category: 0,
@@ -1322,7 +1780,6 @@ export class D2gsKernelBridge113c {
       storagePage: 0,
       compact: isGold,
       simple: isGold,
-      identified: rawItem.identified ?? true,
       socketed: false,
       ethereal: false,
       runeword: false,
@@ -1333,8 +1790,8 @@ export class D2gsKernelBridge113c {
       broken: false,
       inSocket: false,
       equipped: false,
-      socketedChildCount: 0,
-      usedSockets: 0,
+      socketedChildCount: validatedSocketChildren.length,
+      usedSockets: validatedSocketChildren.length,
       totalSockets: 0,
       quality: 2,
       stats: [],
@@ -1347,38 +1804,120 @@ export class D2gsKernelBridge113c {
       itemId: assignedId,
       code,
       rawCode: code.padEnd(4, ' ').slice(0, 4),
+      identified: resolvedIdentified,
       flags: cleanFlags,
       rawFlags: cleanFlags,
       location: 3,
       container: 'ground',
-      worldX: x & 0xffff,
-      worldY: y & 0xffff,
-      x: x & 0xffff,
-      y: y & 0xffff,
+      worldX: posX,
+      worldY: posY,
+      x: posX,
+      y: posY,
     }
-    this.groundItems.set(assignedId, {
-      item: groundItem,
-      x: x & 0xffff,
-      y: y & 0xffff,
-      areaId: this.areaId,
-    })
+
+    try {
+      this.populateKernelItemUnitFromItemData(pItem, normalizedInput, posX, posY, 3)
+
+      if (validatedSocketChildren.length > 0) {
+        let pInv = m.get(pItem, D2UnitStrc.pInventory) >>> 0
+        if (pInv === 0) {
+          pInv = INVENTORY_AllocInventory113c(m, 0, pItem) >>> 0
+        }
+        if (pInv === 0) {
+          throw new Error(
+            `INVENTORY_AllocInventory113c failed for socketed ground item unitId=${assignedId} code="${code}"`,
+          )
+        }
+        for (let i = 0; i < validatedSocketChildren.length; i++) {
+          const { rawChild, childClassId } = validatedSocketChildren[i]!
+          const childCode = rawChild.code.trim()
+          const childReqId =
+            rawChild.id !== undefined && rawChild.id > 0
+              ? rawChild.id >>> 0
+              : rawChild.itemId !== undefined && rawChild.itemId > 0
+                ? rawChild.itemId >>> 0
+                : 0
+          this.syncItemUnitIdCounters()
+          const childReqCollides =
+            childReqId > 0 &&
+            childReqId !== 0xffffffff &&
+            (SUNIT_GetServerUnit113c(m, this.pGame, UNIT_ITEM_113C, childReqId) >>> 0) !== 0
+          let pChild = 0
+          if (childReqId > 0 && childReqId !== 0xffffffff && !childReqCollides) {
+            const prevLast = m.u32((this.pGame + 0xa0) >>> 0) >>> 0
+            m.setU32((this.pGame + 0xa0) >>> 0, (childReqId - 1) >>> 0)
+            try {
+              pChild =
+                SUNIT_AllocUnitData113c(m, UNIT_ITEM_113C, childClassId, 0, 0, this.pGame, 0, 0, 6, 0) >>>
+                0
+            } finally {
+              m.setU32((this.pGame + 0xa0) >>> 0, (childReqId > prevLast ? childReqId : prevLast) >>> 0)
+            }
+          } else {
+            let nextCandidate = ((m.u32((this.pGame + 0xa0) >>> 0) >>> 0) + 1) >>> 0
+            let guard = 0
+            while (
+              (nextCandidate === 0 ||
+                (SUNIT_GetServerUnit113c(m, this.pGame, UNIT_ITEM_113C, nextCandidate) >>> 0) !== 0) &&
+              guard++ < 1024
+            ) {
+              nextCandidate = (nextCandidate + 1) >>> 0
+            }
+            m.setU32((this.pGame + 0xa0) >>> 0, (nextCandidate - 1) >>> 0)
+            pChild =
+              SUNIT_AllocUnitData113c(m, UNIT_ITEM_113C, childClassId, 0, 0, this.pGame, 0, 0, 6, 0) >>>
+              0
+          }
+          if (pChild === 0) {
+            throw new Error(
+              `SUNIT_AllocUnitData113c failed for socketed child item code="${childCode}" of unitId=${assignedId}`,
+            )
+          }
+          const childAssignedId = m.get(pChild, D2UnitStrc.dwUnitId) >>> 0
+          try {
+            this.populateKernelItemUnitFromItemData(
+              pChild,
+              { ...rawChild, id: childAssignedId, itemId: childAssignedId },
+              0,
+              0,
+              6,
+            )
+            INVENTORY_PlaceItemInSocket113c(m, pInv, pChild, 1)
+          } catch (childErr) {
+            this.removeKernelGroundItem(pChild, childAssignedId)
+            throw childErr
+          }
+          m.setU32((pChild + 0xc4) >>> 0, (m.u32((pChild + 0xc4) >>> 0) & ~0x11) >>> 0)
+          this.syncItemUnitIdCounters()
+        }
+      }
+    } catch (err) {
+      this.removeKernelGroundItem(pItem, assignedId)
+      throw err
+    }
+
+    this.sliceWorld.unitsByKey.set(`${UNIT_ITEM_113C}:${assignedId}`, pItem)
+
+    const bAction = dropAction === 'drop' ? 0x02 : 0x00
     for (const entry of this.clients.values()) {
       if (entry.closed || entry.pClient === 0) continue
-      if (this.m.u32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) !== 4) continue
-      this.queueServerEventToClient(entry, {
-        type: 'ItemEvent',
-        action: dropAction,
-        itemId: assignedId,
-        code: groundItem.code,
-        x: x & 0xffff,
-        y: y & 0xffff,
-        container: 'ground',
-        item: groundItem,
-      })
+      if (m.u32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) !== 4) continue
+      S2C_SendPacket9C_ItemActionWorld113c(m, entry.pClient, pItem, bAction, 0, 0)
+      if (this.getQueuedByteCount(entry.pClient) >= 0x280) {
+        this.flushClientQueueToSink(entry)
+      }
     }
+    // Clear `UNITFLAG_ISINIT (0x10)` and `UNITFLAG_DOUPDATE (0x01)` now that `0x9C` has been
+    // emitted so the next `stepFallenSliceFrame113c` frame does not re-broadcast a duplicate `0x9C`.
+    m.setU32((pItem + 0xc4) >>> 0, (m.u32((pItem + 0xc4) >>> 0) & ~0x11) >>> 0)
     this.flushAllClientQueuesToSink()
     this.drainSinkToConsumers()
-    return groundItem
+
+    const projected = this.projectKernelItemUnitToItemData(pItem, bAction, false)
+    if (projected === null) {
+      throw new Error(`Failed to project spawned kernel ground item unitId=${assignedId} code="${code}"`)
+    }
+    return projected
   }
 
   /**
@@ -1540,13 +2079,6 @@ export class D2gsKernelBridge113c {
       lastFrameOrd: [],
       lastFrameDmg: [],
       hasFullDrlg: false,
-      ...(!this.adoptedSnapshot
-        ? {
-            onMonsterDropItems: (_w, pMonster, _pKiller) => {
-              this.handleFreshWorldMonsterDeathDrop113c(pMonster)
-            },
-          }
-        : {}),
     }
     this.syncUnitIntoSliceWorld(world)
     return world
@@ -1639,6 +2171,7 @@ export class D2gsKernelBridge113c {
     m.setU8((pGame + 0x6d) >>> 0, cfg.difficulty & 0xff)
     m.setU32((pGame + 0x70) >>> 0, cfg.expansion ? 1 : 0)
     m.setU32((pGame + 0x74) >>> 0, cfg.ladder ? 1 : 0)
+    m.setU16((pGame + 0x78) >>> 0, cfg.expansion ? 0x65 : 2)
     m.setU32((pGame + 0x7c) >>> 0, cfg.initSeed >>> 0)
     m.setU32((pGame + 0x80) >>> 0, cfg.objectSeed >>> 0)
     SEED_InitSeed113c(m, (pGame + 0xd0) >>> 0)
@@ -2015,6 +2548,7 @@ export class D2gsKernelBridge113c {
     }
 
     stepFallenSliceFrame113c(this.sliceWorld, [])
+    this.syncItemUnitIdCounters()
     this.virtualTickMs = (this.virtualTickMs + D2GS_KERNEL_FRAME_MS_113C) >>> 0
 
     if (!this.adoptedSnapshot) {
@@ -2515,6 +3049,7 @@ export class D2gsKernelBridge113c {
         altRightSkill: this.initialAltRightSkill,
         ownedItems: [],
         pEquipProjectionStatList: 0,
+        grantedItemSkillIds: new Set<number>(),
         pendingInteraction: null,
         closed: false,
       }
@@ -2572,6 +3107,7 @@ export class D2gsKernelBridge113c {
       altRightSkill: this.initialAltRightSkill,
       ownedItems: [],
       pEquipProjectionStatList: 0,
+      grantedItemSkillIds: new Set<number>(),
       pendingInteraction: null,
       closed: false,
     }
@@ -2642,37 +3178,43 @@ export class D2gsKernelBridge113c {
     return pClient
   }
 
-  private allocUnitId(): number {
-    return this.nextUnitId++ >>> 0
+  /**
+   * Keep `this.nextUnitId` (next bridge ID to allocate) and `pGame + 0xA0`
+   * (`D2GameStrc.dwLastUnitId[UNIT_ITEM]`, last kernel item ID allocated) synchronized in both
+   * directions for fresh-bridge worlds so kernel ground `UNIT_ITEM` GUIDs never collide with
+   * bridge-managed `entry.ownedItems` IDs (leaving `adoptedSnapshot` worlds bit-for-bit untouched).
+   */
+  private syncItemUnitIdCounters(): void {
+    if (this.adoptedSnapshot || this.pGame === 0) return
+    const lastKernelItemId = this.m.u32((this.pGame + 0xa0) >>> 0) >>> 0
+    if (lastKernelItemId >= (this.nextUnitId >>> 0)) {
+      this.nextUnitId = (lastKernelItemId + 1) >>> 0
+    }
+    const desiredLast = (this.nextUnitId >>> 0) > 1 ? ((this.nextUnitId - 1) >>> 0) : 0
+    if (desiredLast > lastKernelItemId) {
+      this.m.setU32((this.pGame + 0xa0) >>> 0, desiredLast)
+    }
   }
 
-  private insertUnitIntoGameHash(pUnit: number, unitType: number, unitId: number): void {
-    const bucketIdx = (((unitType & 7) << 7) + (unitId & 0x7f)) | 0
-    const prev = this.m.get(this.pGame, D2GameStrc.pUnitHash, bucketIdx) >>> 0
-    this.m.set(pUnit, D2UnitStrc.pGameHashNext, prev)
-    this.m.set(this.pGame, D2GameStrc.pUnitHash, pUnit >>> 0, bucketIdx)
+  private allocUnitId(): number {
+    this.syncItemUnitIdCounters()
+    const id = this.nextUnitId++ >>> 0
+    this.syncItemUnitIdCounters()
+    return id
+  }
+
+  private insertUnitIntoGameHash(pUnit: number, _unitType: number, _unitId: number): void {
+    const target = pUnit >>> 0
+    if (target === 0 || this.pGame === 0) return
+    SUNIT_InsertServerUnit113c(this.m, this.pGame, target)
   }
 
   private removeUnitFromGameHash(pUnit: number, unitType: number, unitId: number): void {
     const target = pUnit >>> 0
     if (target === 0) return
-    const bucketIdx = (((unitType & 7) << 7) + (unitId & 0x7f)) | 0
-    let cur = this.m.get(this.pGame, D2GameStrc.pUnitHash, bucketIdx) >>> 0
-    let prev = 0
-    let guard = 0
-    while (cur !== 0 && guard++ < 256) {
-      const next = this.m.get(cur, D2UnitStrc.pGameHashNext) >>> 0
-      if (cur === target) {
-        if (prev === 0) {
-          this.m.set(this.pGame, D2GameStrc.pUnitHash, next, bucketIdx)
-        } else {
-          this.m.set(prev, D2UnitStrc.pGameHashNext, next)
-        }
-        this.m.set(cur, D2UnitStrc.pGameHashNext, 0)
-        break
-      }
-      prev = cur
-      cur = next
+    if (this.pGame !== 0) {
+      SUNIT_RemoveServerUnit113c(this.m, this.pGame, target)
+      this.m.set(target, D2UnitStrc.pGameHashNext, 0)
     }
     this.sliceWorld.unitsByKey.delete(`${unitType}:${unitId}`)
     if (unitType === UNIT_MONSTER) {
@@ -3045,7 +3587,9 @@ export class D2gsKernelBridge113c {
     UNIT_SendAllStatesBitstreamToClient113c(m, pPlayer, entry.pClient)
     flushIfNearCapacity()
 
-    // 8. Active room monsters (`0xAC AssignNpc`, `0x6FCACA20`) & objects (`0x51 AssignObject`)
+    // 8. Active room monsters (`0xAC AssignNpc`, `0x6FCACA20`), objects (`0x51 AssignObject`) &
+    // ground `UNIT_ITEM` units (`0x9C`, deduped across `pRoom` + `pGame + 0x1720` for `this.areaId`)
+    const sentGroundItemPtrs = new Set<number>()
     if (pRoom !== 0) {
       let pUnit = m.get(pRoom, D2ActiveRoomStrc.pUnitFirst) >>> 0
       let guard = 0
@@ -3074,21 +3618,43 @@ export class D2gsKernelBridge113c {
             this.encodePacket0x51AssignObject(objId, objClass, objX, objY, objMode, objFlags),
           )
           flushIfNearCapacity()
+        } else if (uType === UNIT_ITEM_113C) {
+          const itemMode = m.get(pUnit, D2UnitStrc.dwAnimMode) >>> 0
+          if (itemMode === 3 || itemMode === 5) {
+            S2C_SendPacket9C_ItemActionWorld113c(m, entry.pClient, pUnit, 0x00, 0, 0)
+            sentGroundItemPtrs.add(pUnit)
+            flushIfNearCapacity()
+          }
         }
         pUnit = m.get(pUnit, D2UnitStrc.pRoomUnitNext) >>> 0
       }
-      for (const rec of this.groundItems.values()) {
-        if (rec.areaId !== this.areaId) continue
-        this.queueServerEventToClient(entry, {
-          type: 'ItemEvent',
-          action: 'groundSpawn',
-          itemId: rec.item.id,
-          code: rec.item.code,
-          x: rec.x,
-          y: rec.y,
-          container: 'ground',
-          item: rec.item,
-        })
+    }
+    if (this.pGame !== 0) {
+      const activeAreaId = this.areaId | 0
+      const itemHashBase = (this.pGame + SUNIT_HASH_OFFSET_BY_TYPE_113C[UNIT_ITEM_113C]!) >>> 0
+      for (let b = 0; b < 128; b++) {
+        let pHashItem = m.u32((itemHashBase + (b << 2)) >>> 0) >>> 0
+        let hashGuard = 0
+        while (pHashItem !== 0 && hashGuard++ < 256) {
+          if (
+            !sentGroundItemPtrs.has(pHashItem) &&
+            m.get(pHashItem, D2UnitStrc.dwUnitType) === UNIT_ITEM_113C
+          ) {
+            const itemMode = m.get(pHashItem, D2UnitStrc.dwAnimMode) >>> 0
+            if (itemMode === 3 || itemMode === 5) {
+              const pItemRoom = UNITS_GetRoom113c(m, pHashItem) >>> 0
+              if (pItemRoom !== 0 && m.u32((pItemRoom + 0x10) >>> 0) !== 0) {
+                const itemAreaId = DUNGEON_GetLevelIdFromRoom113c(m, pItemRoom) | 0
+                if (itemAreaId === activeAreaId) {
+                  S2C_SendPacket9C_ItemActionWorld113c(m, entry.pClient, pHashItem, 0x00, 0, 0)
+                  sentGroundItemPtrs.add(pHashItem)
+                  flushIfNearCapacity()
+                }
+              }
+            }
+          }
+          pHashItem = m.get(pHashItem, D2UnitStrc.pGameHashNext) >>> 0
+        }
       }
     }
 
@@ -3121,6 +3687,7 @@ export class D2gsKernelBridge113c {
       if (assignedId >= this.nextUnitId) {
         this.nextUnitId = (assignedId + 1) >>> 0
       }
+      this.syncItemUnitIdCounters()
       const loc = isSocketChild ? 6 : (rawItem.location ?? 0)
       const storePage =
         loc === 0
@@ -3230,7 +3797,10 @@ export class D2gsKernelBridge113c {
     }
   }
 
-  private recomputeEquippedItemSkillBonuses(entry: InternalClientEntry113c): void {
+  private recomputeEquippedItemSkillBonuses(
+    entry: InternalClientEntry113c,
+    opts?: { readonly suppressResetAssignSkill?: boolean },
+  ): void {
     if (this.adoptedSnapshot) return
     const pPlayer = entry.pPlayer >>> 0
     if (pPlayer === 0) return
@@ -3244,10 +3814,93 @@ export class D2gsKernelBridge113c {
       entry.pEquipProjectionStatList = 0
     }
 
+    const readActiveHandSkillIds = (): { readonly left: number; readonly right: number } => {
+      const pSkills = m.get(pPlayer, D2UnitStrc.pSkills) >>> 0
+      if (pSkills === 0) return { left: 0, right: 0 }
+      const pLeft = SKILLS_GetLeftSkillFromSkillList113c(m, pSkills) >>> 0
+      const pRight = m.get(pSkills, D2SkillListStrc.pRightSkill) >>> 0
+      return {
+        left: pLeft !== 0 ? (SKILLS_GetSkillIdFromSkill113c(m, pLeft, 0, 0) | 0) : 0,
+        right: pRight !== 0 ? (SKILLS_GetSkillIdFromSkill113c(m, pRight, 0, 0) | 0) : 0,
+      }
+    }
+
+    const unlinkRemovedGrantedItemSkills = (nextGranted: ReadonlySet<number>): void => {
+      const prevHands = readActiveHandSkillIds()
+      let anyUnlinked = false
+      for (const prevSkId of entry.grantedItemSkillIds) {
+        if (nextGranted.has(prevSkId)) continue
+        const pSk = SKILLS_GetSkillById113c(m, pPlayer, prevSkId, -1) >>> 0
+        if (pSk === 0) continue
+        // Authentic `D2Game.dll:0x6FCF97FE..0x6FCF98DC`: unlink 0-base item-granted `D2SkillStrc`
+        // nodes when no longer granted, while NEVER unlinking hard-point skills (`baseLvl > 0`).
+        const baseLvl = SKILLS_GetSkillLevel113c(m, pPlayer, pSk, 0) | 0
+        if (baseLvl === 0) {
+          SKILLS_SetSkillLevelOnUnit113c(m, pPlayer, prevSkId, 0, 1, 0, 0)
+          anyUnlinked = true
+        }
+      }
+      entry.grantedItemSkillIds.clear()
+      for (const skId of nextGranted) {
+        entry.grantedItemSkillIds.add(skId)
+      }
+      if (!anyUnlinked || opts?.suppressResetAssignSkill === true) return
+
+      // Authentic `D2Game.dll:0x6FCF982C..0x6FCF98BB`: whenever unlinking a 0-base granted skill
+      // resets active Left or Right hand back to Attack (0), persist `D2PlayerDataStrc` stored
+      // hand skills (`+0x74`/`+0x70`) and broadcast `S2C 0x23 AssignSkill` for the reset hand(s).
+      const afterHands = readActiveHandSkillIds()
+      const canSendAssign =
+        !entry.closed &&
+        entry.pClient !== 0 &&
+        m.u32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) === 4
+      if (prevHands.left !== 0 && afterHands.left === 0) {
+        PLAYER_StoreLeftSkill113c(m, pPlayer)
+        if (canSendAssign) {
+          NET_SendPacket0x23_AssignSkill113c(
+            m,
+            UNIT_PLAYER,
+            entry.playerUnitId,
+            entry.pClient,
+            1,
+            0,
+            -1,
+            {
+              queuePacket: (mem, cli, pktPtr, pktSize) => {
+                NET_QueuePacketToClientBuffer113c(mem, cli, 1, pktPtr, pktSize)
+              },
+            },
+          )
+        }
+      }
+      if (prevHands.right !== 0 && afterHands.right === 0) {
+        PLAYER_StoreRightSkill113c(m, pPlayer)
+        if (canSendAssign) {
+          NET_SendPacket0x23_AssignSkill113c(
+            m,
+            UNIT_PLAYER,
+            entry.playerUnitId,
+            entry.pClient,
+            0,
+            0,
+            -1,
+            {
+              queuePacket: (mem, cli, pktPtr, pktSize) => {
+                NET_QueuePacketToClientBuffer113c(mem, cli, 1, pktPtr, pktSize)
+              },
+            },
+          )
+        }
+      }
+    }
+
     // 2. Accumulate equipped weapon base damage + combat/attribute/skill stats across active
     // `bodyLoc 1..10` items and their socket children into a single dedicated kernel sub-statlist.
     const items = entry.ownedItems
-    if (items.length === 0) return
+    if (items.length === 0) {
+      unlinkRemovedGrantedItemSkills(new Set<number>())
+      return
+    }
 
     const projected = new Map<string, { readonly statId: number; readonly param: number; value: number }>()
     const addProjected = (statId: number, param: number, delta: number): void => {
@@ -3335,12 +3988,23 @@ export class D2gsKernelBridge113c {
         if (weaponFilter === 'offhand-weapon' && isDamageRelatedStat(st.statId)) continue
         if (isItemLocalOrNonProjectedStat(st.statId)) continue
         const param = (st.param ?? 0) | 0
-        if (st.statId === STAT_ITEM_SINGLESKILL || st.statId === STAT_ITEM_NONCLASSSKILL) {
+        if (st.statId === STAT_ITEM_SINGLESKILL) {
+          if (param > 0 && param < SKILLS_TXT_COUNT_113C) {
+            // Authentic 1.13c `D2Game.dll:0x6FCF976E..0x6FCF9786`: `STAT_ITEM_SINGLESKILL (107)`
+            // only applies to `UNIT_PLAYER` when `(int8)Skills.txt[param].nCharClass (+0x0C) === pPlayer->dwClassId`.
+            const pSkillsTxt = SKILLS_GetRecordPtrFast113c(m, param) >>> 0
+            if (pSkillsTxt === 0) continue
+            const skillCharClass = (m.u8((pSkillsTxt + 0x0c) >>> 0) << 24) >> 24
+            const playerClass = m.u32((pPlayer + 0x04) >>> 0) | 0
+            if (skillCharClass !== playerClass) continue
+            addProjected(st.statId, param, val)
+          }
+        } else if (st.statId === STAT_ITEM_NONCLASSSKILL) {
+          // Authentic 1.13c `D2Game.dll:0x6FCF9771`: `STAT_ITEM_NONCLASSSKILL (97)` (Oskill)
+          // bypasses the class check and grants cross-class skills (own-class +3 cap enforced by
+          // `D2Common:0x6FD9FCB0` `SKILLS_GetSkillBonusLevel113c`).
           if (param > 0 && param < SKILLS_TXT_COUNT_113C) {
             addProjected(st.statId, param, val)
-            if (SKILLS_GetSkillById113c(m, pPlayer, param, -1) === 0) {
-              SKILLS_SetSkillLevelOnUnit113c(m, pPlayer, param, 0, 0, 0, 0)
-            }
           }
         } else if (st.statId === STAT_ITEM_ALLSKILLS) {
           addProjected(STAT_ITEM_ALLSKILLS, 0, val)
@@ -3496,14 +4160,26 @@ export class D2gsKernelBridge113c {
       }
     }
 
+    const nextGrantedSkillIds = new Set<number>()
     let hasNonZero = false
     for (const rec of projected.values()) {
       if (rec.value !== 0) {
         hasNonZero = true
-        break
+        if (
+          (rec.statId === STAT_ITEM_SINGLESKILL || rec.statId === STAT_ITEM_NONCLASSSKILL) &&
+          rec.value > 0
+        ) {
+          nextGrantedSkillIds.add(rec.param)
+          if (SKILLS_GetSkillById113c(m, pPlayer, rec.param, -1) === 0) {
+            SKILLS_SetSkillLevelOnUnit113c(m, pPlayer, rec.param, 0, 0, 0, 0)
+          }
+        }
       }
     }
-    if (!hasNonZero) return
+    if (!hasNonZero) {
+      unlinkRemovedGrantedItemSkills(nextGrantedSkillIds)
+      return
+    }
 
     // Merge via `bType = 1` so damage-related stats (`17/18/21..24`) propagate into `pPlayer->pFullStat`
     // while keeping `pPlayer->pStat` (base stats for `.d2s` export & equip requirements) unpolluted.
@@ -3515,6 +4191,7 @@ export class D2gsKernelBridge113c {
     }
     STATLIST_MergeStatLists113c(m, pPlayer, pSubList, 1)
     entry.pEquipProjectionStatList = pSubList
+    unlinkRemovedGrantedItemSkills(nextGrantedSkillIds)
   }
 
   private initDynamicPathOnUnit(
@@ -4730,48 +5407,81 @@ export class D2gsKernelBridge113c {
       }
     }
 
-    // 0. Remove old room ground items (`0x0A RemoveGroundUnit` unitType=4) and reset area caches
-    for (const [gId] of this.groundItems) {
-      const pkt0a = new Uint8Array(6)
-      const dv0a = new DataView(pkt0a.buffer)
-      pkt0a[0] = 0x0a
-      pkt0a[1] = UNIT_ITEM_113C
-      dv0a.setUint32(2, gId >>> 0, true)
-      this.queueBytesToClientBuffer(m, entry.pClient, pkt0a)
-      flushIfNearCapacity()
-    }
-    this.groundItems.clear()
+    // 0. Reset area portal caches
     this.portalsByObjectId.clear()
 
-    // 1. Remove old room non-player units (`0x0A RemoveGroundUnit`) and unlink from `SparseMemory113c`
+    // 1. Remove old room non-player units (`0x0A RemoveGroundUnit` for monsters, objects & ground
+    // `UNIT_ITEM` units across BOTH `pOldRoom` and `pGame + 0x1720` matching `prevAreaId`) and
+    // unlink/free them from `SparseMemory113c`
+    const prevAreaId = this.areaId | 0
     const pOldRoom = this.defaultRoomPtr >>> 0
+    const seenOldUnitPtrs = new Set<number>()
+    const oldUnits: Array<{ readonly pUnit: number; readonly uType: number; readonly uId: number }> = []
     if (pOldRoom !== 0) {
-      const oldUnits: Array<{ readonly pUnit: number; readonly uType: number; readonly uId: number }> = []
       let pWalk = m.get(pOldRoom, D2ActiveRoomStrc.pUnitFirst) >>> 0
       let guard = 0
       while (pWalk !== 0 && guard++ < 2048) {
         const uType = m.get(pWalk, D2UnitStrc.dwUnitType) >>> 0
         const uId = m.get(pWalk, D2UnitStrc.dwUnitId) >>> 0
-        if (uType !== UNIT_PLAYER) {
+        if (uType !== UNIT_PLAYER && !seenOldUnitPtrs.has(pWalk)) {
+          seenOldUnitPtrs.add(pWalk)
           oldUnits.push({ pUnit: pWalk, uType, uId })
         }
         pWalk = m.get(pWalk, D2UnitStrc.pRoomUnitNext) >>> 0
       }
-      for (let i = 0; i < oldUnits.length; i++) {
-        const item = oldUnits[i]!
-        UNITROOM_RemoveUnitFromRoom113c(m, item.pUnit)
-        this.removeUnitFromGameHash(item.pUnit, item.uType, item.uId)
-        if (item.uType === UNIT_MONSTER || item.uType === UNIT_OBJECT_113C) {
-          const pkt0a = new Uint8Array(6)
-          const dv0a = new DataView(pkt0a.buffer)
-          pkt0a[0] = 0x0a
-          pkt0a[1] = item.uType & 0xff
-          dv0a.setUint32(2, item.uId >>> 0, true)
-          this.queueBytesToClientBuffer(m, entry.pClient, pkt0a)
-          flushIfNearCapacity()
+    }
+    if (this.pGame !== 0) {
+      const oldItemHashBase = (this.pGame + SUNIT_HASH_OFFSET_BY_TYPE_113C[UNIT_ITEM_113C]!) >>> 0
+      for (let b = 0; b < 128; b++) {
+        let pHashItem = m.u32((oldItemHashBase + (b << 2)) >>> 0) >>> 0
+        let hashGuard = 0
+        while (pHashItem !== 0 && hashGuard++ < 256) {
+          if (
+            !seenOldUnitPtrs.has(pHashItem) &&
+            m.get(pHashItem, D2UnitStrc.dwUnitType) === UNIT_ITEM_113C
+          ) {
+            const itemMode = m.get(pHashItem, D2UnitStrc.dwAnimMode) >>> 0
+            if (itemMode === 3 || itemMode === 5) {
+              const pItemRoom = UNITS_GetRoom113c(m, pHashItem) >>> 0
+              if (pItemRoom !== 0 && m.u32((pItemRoom + 0x10) >>> 0) !== 0) {
+                const itemAreaId = DUNGEON_GetLevelIdFromRoom113c(m, pItemRoom) | 0
+                if (itemAreaId === prevAreaId) {
+                  seenOldUnitPtrs.add(pHashItem)
+                  oldUnits.push({
+                    pUnit: pHashItem,
+                    uType: UNIT_ITEM_113C,
+                    uId: m.get(pHashItem, D2UnitStrc.dwUnitId) >>> 0,
+                  })
+                }
+              }
+            }
+          }
+          pHashItem = m.get(pHashItem, D2UnitStrc.pGameHashNext) >>> 0
         }
       }
-
+    }
+    for (let i = 0; i < oldUnits.length; i++) {
+      const item = oldUnits[i]!
+      UNITROOM_RemoveUnitFromRoom113c(m, item.pUnit)
+      this.removeUnitFromGameHash(item.pUnit, item.uType, item.uId)
+      if (item.uType === UNIT_ITEM_113C) {
+        SUNIT_FreeUnit113c(m, this.pGame, item.pUnit)
+      }
+      if (
+        item.uType === UNIT_MONSTER ||
+        item.uType === UNIT_OBJECT_113C ||
+        item.uType === UNIT_ITEM_113C
+      ) {
+        const pkt0a = new Uint8Array(6)
+        const dv0a = new DataView(pkt0a.buffer)
+        pkt0a[0] = 0x0a
+        pkt0a[1] = item.uType & 0xff
+        dv0a.setUint32(2, item.uId >>> 0, true)
+        this.queueBytesToClientBuffer(m, entry.pClient, pkt0a)
+        flushIfNearCapacity()
+      }
+    }
+    if (pOldRoom !== 0) {
       UNITROOM_RemoveUnitFromRoom113c(m, pPlayer)
       DUNGEON_RemoveClientFromRoom113c(m, pOldRoom, entry.pClient)
       this.sliceWorld.roomByPtr.delete(pOldRoom)
@@ -4971,6 +5681,44 @@ export class D2gsKernelBridge113c {
           y: obj.y,
           mode,
         })
+      }
+    }
+
+    // 7. Broadcast kernel `0x9C` for any existing ground `UNIT_ITEM` units in destination area rooms
+    const sentDestGroundItemPtrs = new Set<number>()
+    let pDestWalk = m.get(pNewRoom, D2ActiveRoomStrc.pUnitFirst) >>> 0
+    let destGuard = 0
+    while (pDestWalk !== 0 && destGuard++ < 2048) {
+      if (m.get(pDestWalk, D2UnitStrc.dwUnitType) === UNIT_ITEM_113C) {
+        const itemMode = m.get(pDestWalk, D2UnitStrc.dwAnimMode) >>> 0
+        if (itemMode === 3 || itemMode === 5) {
+          S2C_SendPacket9C_ItemActionWorld113c(m, entry.pClient, pDestWalk, 0x00, 0, 0)
+          sentDestGroundItemPtrs.add(pDestWalk)
+          flushIfNearCapacity()
+        }
+      }
+      pDestWalk = m.get(pDestWalk, D2UnitStrc.pRoomUnitNext) >>> 0
+    }
+    const destItemHashBase = (this.pGame + SUNIT_HASH_OFFSET_BY_TYPE_113C[UNIT_ITEM_113C]!) >>> 0
+    for (let b = 0; b < 128; b++) {
+      let pHashItem = m.u32((destItemHashBase + (b << 2)) >>> 0) >>> 0
+      let hashGuard = 0
+      while (pHashItem !== 0 && hashGuard++ < 256) {
+        if (!sentDestGroundItemPtrs.has(pHashItem)) {
+          const itemMode = m.get(pHashItem, D2UnitStrc.dwAnimMode) >>> 0
+          if (itemMode === 3 || itemMode === 5) {
+            const pItemRoom = UNITS_GetRoom113c(m, pHashItem) >>> 0
+            if (pItemRoom !== 0 && m.u32((pItemRoom + 0x10) >>> 0) !== 0) {
+              const itemAreaId = DUNGEON_GetLevelIdFromRoom113c(m, pItemRoom) | 0
+              if (itemAreaId === destAreaId) {
+                S2C_SendPacket9C_ItemActionWorld113c(m, entry.pClient, pHashItem, 0x00, 0, 0)
+                sentDestGroundItemPtrs.add(pHashItem)
+                flushIfNearCapacity()
+              }
+            }
+          }
+        }
+        pHashItem = m.get(pHashItem, D2UnitStrc.pGameHashNext) >>> 0
       }
     }
 
@@ -5425,104 +6173,6 @@ export class D2gsKernelBridge113c {
     }
   }
 
-  private handleFreshWorldMonsterDeathDrop113c(pMonster: number): void {
-    const m = this.m
-    const mon = pMonster >>> 0
-    if (mon === 0) return
-    const monId = m.get(mon, D2UnitStrc.dwUnitId) >>> 0
-    const monClassId = m.get(mon, D2UnitStrc.dwClassId) >>> 0
-    const pMonData = m.get(mon, D2UnitStrc.pUnitData) >>> 0
-    const pMonStats = pMonData !== 0 ? (m.get(pMonData, D2MonsterDataStrc.pMonStatsTxt) >>> 0) : 0
-    if (pMonStats === 0) {
-      throw new Error(
-        `Missing 1.13c D2MonsterDataStrc.pMonStatsTxt for monster unitId=${monId} (classId=${monClassId}) in handleFreshWorldMonsterDeathDrop113c`,
-      )
-    }
-    const diff = this.difficultyValue
-    const wTcId = m.u16((pMonStats + 0x86 + diff * 8) >>> 0)
-    if (wTcId === 0) return
-    const tcName = resolveTreasureClassNameByIdPure113c(wTcId)
-    if (tcName === undefined || tcName.trim() === '') {
-      throw new Error(
-        `Unknown 1.13c TreasureClass id=${wTcId} for classId=${monClassId} (difficulty=${diff})`,
-      )
-    }
-    const monX = UNITS_GetX113c(m, mon) & 0xffff
-    const monY = UNITS_GetY113c(m, mon) & 0xffff
-    const mlvl = Math.max(1, STATLIST_GetUnitStat113c(m, mon, STAT_LEVEL, 0) | 0)
-    this.rollAndSpawnMonsterDrops113c(monX, monY, mlvl, tcName)
-  }
-
-  private rollAndSpawnMonsterDrops113c(
-    monX: number,
-    monY: number,
-    mlvl: number,
-    tcName: string,
-  ): void {
-    const tables = getEmbeddedDropTables()
-    const diffName =
-      this.difficultyValue === 2 ? 'hell' : this.difficultyValue === 1 ? 'nightmare' : 'normal'
-    const trimmedTc = tcName.trim()
-    if (trimmedTc === '') {
-      throw new Error(
-        `Missing/empty 1.13c TreasureClass name in rollAndSpawnMonsterDrops113c (mlvl=${mlvl}, difficulty=${diffName})`,
-      )
-    }
-    if (
-      tables.tcTable.get(trimmedTc) === undefined &&
-      !tables.autoTcTable.has(trimmedTc) &&
-      tables.getBase(trimmedTc) === undefined
-    ) {
-      throw new Error(
-        `Unknown 1.13c TreasureClass "${trimmedTc}" in rollAndSpawnMonsterDrops113c (mlvl=${mlvl}, difficulty=${diffName})`,
-      )
-    }
-    const dropped = executeDropPipeline(tables, {
-      tcName: trimmedTc,
-      nLevel: mlvl,
-      difficulty: diffName,
-      gamePlayers: this.playersXValue,
-      partyPlayers: 1,
-      monsterRng: this.rng,
-    })
-
-    let spawnedCount = 0
-    for (let i = 0; i < dropped.length; i++) {
-      const raw = finalizeDroppedItem113c(dropped[i]!)
-      const code = (raw.code ?? raw.base.id).trim()
-      const baseMeta = this.tables.getItemBaseMeta(code)
-      const unitId = this.allocUnitId()
-      const itemData = domainItemToItemData113c(raw, tables, {
-        unitId,
-        compactSave: Boolean(baseMeta?.compactSave) && raw.base.kind === 'misc' && code !== 'tbk' && code !== 'ibk',
-      })
-      const pos = this.findWalkableDropCoord(monX, monY)
-      this.spawnGroundItemInRoom(itemData, pos.x, pos.y, 'groundSpawn')
-      spawnedCount++
-    }
-
-    // Legacy gold-on-NoDrop fallback for valid non-empty TCs; scheduled for deletion in Phase 2C
-    // when kernel `ITEMS_DropMonsterTreasure_6FC32D60_113c` replaces `rollAndSpawnMonsterDrops113c`.
-    if (spawnedCount === 0) {
-      const goldAmount = Math.max(1, mlvl * 5 + this.rng.rand(Math.max(5, mlvl * 10)))
-      const pos = this.findWalkableDropCoord(monX, monY)
-      this.spawnGroundItemInRoom(
-        {
-          code: 'gld',
-          goldAmount,
-          quantity: goldAmount,
-          compact: true,
-          simple: true,
-          identified: true,
-          quality: 2,
-        },
-        pos.x,
-        pos.y,
-        'groundSpawn',
-      )
-    }
-  }
-
   // ============================================================================
   // Wave 3 Part 2: Ground, Inventory, Equipment, Belt, Consumables, Gold & Swap
   // ============================================================================
@@ -5534,27 +6184,48 @@ export class D2gsKernelBridge113c {
   ): void {
     const m = this.m
     const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0) return
+    if (pPlayer === 0 || this.pGame === 0) return
 
-    const gRec = this.groundItems.get(itemId)
-    if (gRec === undefined || gRec.areaId !== this.areaId) return
+    const pItem = SUNIT_GetServerUnit113c(m, this.pGame, UNIT_ITEM_113C, itemId >>> 0) >>> 0
+    if (pItem === 0) return
+    if (m.get(pItem, D2UnitStrc.dwUnitType) !== UNIT_ITEM_113C) return
+    const dwMode = m.get(pItem, D2UnitStrc.dwAnimMode) >>> 0
+    if (dwMode !== 3 && dwMode !== 5) return
+    const pItemRoom = UNITS_GetRoom113c(m, pItem) >>> 0
+    if (pItemRoom === 0) return
+    const pPlayerRoom = UNITS_GetRoom113c(m, pPlayer) >>> 0
+    if (pPlayerRoom !== 0 && pItemRoom !== pPlayerRoom) {
+      const itemLevel =
+        m.u32((pItemRoom + 0x10) >>> 0) !== 0
+          ? (DUNGEON_GetLevelIdFromRoom113c(m, pItemRoom) | 0)
+          : this.areaId
+      if (itemLevel !== this.areaId) return
+    }
 
+    const itemX = UNITS_GetX113c(m, pItem) & 0xffff
+    const itemY = UNITS_GetY113c(m, pItem) & 0xffff
     const plrX = UNITS_GetX113c(m, pPlayer) & 0xffff
     const plrY = UNITS_GetY113c(m, pPlayer) & 0xffff
-    if (Math.hypot(plrX - gRec.x, plrY - gRec.y) > ITEM_PICKUP_RANGE_SUBTILES_113C) {
+    if (Math.hypot(plrX - itemX, plrY - itemY) > ITEM_PICKUP_RANGE_SUBTILES_113C) {
       return
     }
 
+    const gRec = this.projectKernelGroundItemRecord(pItem)
+    if (gRec === null || gRec.areaId !== this.areaId) return
+
     const codeLower = gRec.item.code.trim().toLowerCase()
     if (codeLower === 'gld') {
-      const goldAmt = Math.max(1, Math.trunc(gRec.item.goldAmount ?? gRec.item.quantity ?? 1))
+      const goldAmt = Math.max(
+        1,
+        Math.trunc(STATLIST_GetUnitStat113c(m, pItem, STAT_GOLD, 0) | 0 || gRec.item.goldAmount || 1),
+      )
       const clvl = Math.max(1, STATLIST_GetUnitStat113c(m, pPlayer, STAT_LEVEL, 0) | 0)
       const curGold = STATLIST_GetUnitStat113c(m, pPlayer, STAT_GOLD, 0) >>> 0
       const cap = getInventoryGoldLimit(clvl)
       const added = Math.min(goldAmt, Math.max(0, cap - curGold))
       const overflow = goldAmt - added
 
-      this.groundItems.delete(itemId)
+      this.removeKernelGroundItem(pItem, itemId)
       this.broadcastServerEventToInGameClients({
         type: 'UnitRemove',
         unitType: UNIT_ITEM_113C,
@@ -5600,7 +6271,8 @@ export class D2gsKernelBridge113c {
       return
     }
 
-    this.groundItems.delete(itemId)
+    const nestedSocketChildren = gRec.item.socketedItems ?? []
+    this.removeKernelGroundItem(pItem, itemId)
     this.broadcastServerEventToInGameClients({
       type: 'UnitRemove',
       unitType: UNIT_ITEM_113C,
@@ -5612,9 +6284,10 @@ export class D2gsKernelBridge113c {
       (Number(gRec.item.rawFlags ?? gRec.item.flags ?? ITEM_FLAG_IDENTIFIED_113C) &
         ~ITEM_FLAG_DELETED_113C) >>>
       0
+    const { socketedItems: _ignoredSocketed, ...basePicked } = gRec.item
     const pickedItem: ItemData = toCursor
       ? {
-          ...gRec.item,
+          ...basePicked,
           flags: cleanFlags,
           rawFlags: cleanFlags,
           location: 4,
@@ -5634,7 +6307,7 @@ export class D2gsKernelBridge113c {
           ownerId: entry.playerUnitId,
         }
       : {
-          ...gRec.item,
+          ...basePicked,
           flags: cleanFlags,
           rawFlags: cleanFlags,
           location: 0,
@@ -5665,6 +6338,27 @@ export class D2gsKernelBridge113c {
       ownerId: entry.playerUnitId,
       item: pickedItem,
     })
+    for (let c = 0; c < nestedSocketChildren.length; c++) {
+      const child = nestedSocketChildren[c]!
+      const flatChild: ItemData = {
+        ...child,
+        location: 6,
+        container: 'socket',
+        inSocket: true,
+        ownerType: 4,
+        ownerId: pickedItem.id,
+      }
+      entry.ownedItems.push(flatChild)
+      this.queueServerEventToClient(entry, {
+        type: 'ItemEvent',
+        action: 0x0c,
+        itemId: flatChild.id,
+        code: flatChild.code,
+        container: 'socket',
+        ownerId: pickedItem.id,
+        item: flatChild,
+      })
+    }
   }
 
   private handleC2SDropItem(entry: InternalClientEntry113c, itemId: number): void {
@@ -5674,6 +6368,7 @@ export class D2gsKernelBridge113c {
     const cursorIdx = entry.ownedItems.findIndex((i) => i.id === itemId && i.location === 4)
     if (cursorIdx === -1) return
 
+    const prevOwnedItems = entry.ownedItems.slice()
     const removed = this.removeOwnedItemAndChildren(entry, itemId)
     if (removed === null) return
 
@@ -5681,15 +6376,20 @@ export class D2gsKernelBridge113c {
     const plrY = UNITS_GetY113c(this.m, pPlayer) & 0xffff
     const dropPos = this.findWalkableDropCoord(plrX, plrY)
 
-    this.spawnGroundItemInRoom(
-      {
-        ...removed.item,
-        ...(removed.children.length > 0 ? { socketedItems: removed.children } : {}),
-      },
-      dropPos.x,
-      dropPos.y,
-      'drop',
-    )
+    try {
+      this.spawnGroundItemInRoom(
+        {
+          ...removed.item,
+          ...(removed.children.length > 0 ? { socketedItems: removed.children } : {}),
+        },
+        dropPos.x,
+        dropPos.y,
+        'drop',
+      )
+    } catch (err) {
+      entry.ownedItems.splice(0, entry.ownedItems.length, ...prevOwnedItems)
+      throw err
+    }
   }
 
   private handleC2SItemToBuffer(
@@ -6926,7 +7626,16 @@ export class D2gsKernelBridge113c {
     const newHostIdx = entry.ownedItems.findIndex((i) => i.id === hostId)
     if (newHostIdx === -1) return
     entry.ownedItems[newHostIdx] = result.hostItem
-    entry.ownedItems.splice(newHostIdx + 1, 0, result.socketChild)
+    // Insert socketed child AFTER all existing socket children of `hostId` to preserve exact
+    // chronological socketing order (matching `INVENTORY_PlaceItemInSocket113c` & Runeword lookup).
+    let insertIdx = newHostIdx + 1
+    for (let i = 0; i < entry.ownedItems.length; i++) {
+      const cand = entry.ownedItems[i]!
+      if ((cand.location === 6 || Boolean(cand.inSocket)) && cand.ownerId === hostId) {
+        if (i + 1 > insertIdx) insertIdx = i + 1
+      }
+    }
+    entry.ownedItems.splice(insertIdx, 0, result.socketChild)
     if (result.hostItem.location === 1) {
       this.recomputeEquippedItemSkillBonuses(entry)
     }
@@ -7031,9 +7740,6 @@ export class D2gsKernelBridge113c {
     if (amount === 0 || amount > curGold) return
 
     const nextGold = (curGold - amount) >>> 0
-    STATLIST_SetUnitStat113c(m, pPlayer, STAT_GOLD, nextGold | 0, 0)
-    this.sendPlayerStatUpdate(entry, STAT_GOLD, nextGold)
-
     const plrX = UNITS_GetX113c(m, pPlayer) & 0xffff
     const plrY = UNITS_GetY113c(m, pPlayer) & 0xffff
     const dropPos = this.findWalkableDropCoord(plrX, plrY)
@@ -7051,6 +7757,8 @@ export class D2gsKernelBridge113c {
       dropPos.y,
       'drop',
     )
+    STATLIST_SetUnitStat113c(m, pPlayer, STAT_GOLD, nextGold | 0, 0)
+    this.sendPlayerStatUpdate(entry, STAT_GOLD, nextGold)
   }
 
   private handleC2SSwapWeapons(entry: InternalClientEntry113c): void {
@@ -7096,7 +7804,7 @@ export class D2gsKernelBridge113c {
     entry.altLeftSkill = prevLeft
     entry.altRightSkill = prevRight
 
-    this.recomputeEquippedItemSkillBonuses(entry)
+    this.recomputeEquippedItemSkillBonuses(entry, { suppressResetAssignSkill: true })
 
     const resolveHandSkill = (skId: number): number => {
       if (skId <= 0 || skId >= SKILLS_TXT_COUNT_113C) return 0

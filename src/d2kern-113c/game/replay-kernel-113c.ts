@@ -7827,6 +7827,7 @@ export function hydrateSnapshotKernelTables113c(
         m.setU8((pScratchGame + 0x6a) >>> 0, m.u8((pGame + 0x6a) >>> 0))
         m.setU8((pScratchGame + 0x6d) >>> 0, m.u8((pGame + 0x6d) >>> 0))
         m.setU32((pScratchGame + 0x70) >>> 0, m.u32((pGame + 0x70) >>> 0))
+        m.setU16((pScratchGame + 0x78) >>> 0, m.u16((pGame + 0x78) >>> 0))
         m.setU32((pScratchGame + 0xd0) >>> 0, 1)
         m.setU32((pScratchGame + 0xd4) >>> 0, 0x29a)
         m.setU32((pScratchGame + 0x1d20) >>> 0, 1)

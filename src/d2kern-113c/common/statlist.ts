@@ -7110,16 +7110,46 @@ export function ITEMS_ReadItemBitstream113c(
     if (pd !== 0) m.setU16((pd + 0x36) >>> 0, 0)
   }
 
-  if (quality <= 9) {
+  if (quality >= 1 && quality <= 9) {
     switch (quality) {
-      case 0:
-      case 2:
-        break
       case 1:
       case 3: {
-        if ((bHasVersionCoords | 0) !== 0 || (ITEMS_GetCommandFlags113c(m, item) & 0x10) !== 0) {
-          const fileIdx = bitStreamReadU113c(m, bs, 3)
-          ITEMS_SetItemCell113c(m, item, fileIdx)
+        // D2Common.dll:0x6FD7A913..0x6FD7A922 — unconditional 3-bit fileIndex read (matches serializer)
+        const fileIdx = bitStreamReadU113c(m, bs, 3)
+        ITEMS_SetItemCell113c(m, item, fileIdx)
+        break
+      }
+      case 2: {
+        // D2Common.dll:0x6FD7A927..0x6FD7A9D0 — Normal-quality post-extras:
+        // (a) charm (`0x0D`) if `bHasVersionCoords || (flags & 0x10)`: 1-bit + 11-bit prefix/suffix
+        if (
+          ITEMS_CheckItemTypeIdMem113c(m, item, 0x0d) !== 0 &&
+          ((bHasVersionCoords | 0) !== 0 || (ITEMS_GetCommandFlags113c(m, item) & 0x10) !== 0)
+        ) {
+          if (bitStreamReadU113c(m, bs, 1) !== 0) {
+            let pre = bitStreamReadU113c(m, bs, 11)
+            if ((pre & 0xffff) > 0) pre = (pre + suffixStart) | 0
+            ITEMS_SetMagicPrefix113c(m, item, pre & 0xffff, 0)
+          } else {
+            const suf = bitStreamReadU113c(m, bs, 11)
+            ITEMS_SetMagicSuffix113c(m, item, suf & 0xffff, 0)
+          }
+        }
+        // (b) body part (`0x28 && !0x07`): 10-bit monId -> ITEMS_SetItemCell
+        if (
+          ITEMS_CheckItemTypeIdMem113c(m, item, 0x28) !== 0 &&
+          ITEMS_CheckItemTypeIdMem113c(m, item, 0x07) === 0
+        ) {
+          const monId = bitStreamReadU113c(m, bs, 10)
+          ITEMS_SetItemCell113c(m, item, monId)
+        }
+        // (c) scroll/book (`0x16 || 0x12`): 5-bit suffix -> ITEMS_SetMagicSuffix(item, v, 0)
+        if (
+          ITEMS_CheckItemTypeIdMem113c(m, item, 0x16) !== 0 ||
+          ITEMS_CheckItemTypeIdMem113c(m, item, 0x12) !== 0
+        ) {
+          const suf = bitStreamReadU113c(m, bs, 5)
+          ITEMS_SetMagicSuffix113c(m, item, suf & 0xffff, 0)
         }
         break
       }
@@ -7222,6 +7252,9 @@ export function ITEMS_ReadItemBitstream113c(
         break
       }
     }
+  } else {
+    // D2Common.dll:0x6FD7A902..0x6FD7A906 -> 0x6FD7ABBC (`(quality - 1) >>> 0 > 8` -> `bFailed = 1`)
+    bFailed = 1
   }
 
   if ((ITEMS_GetCommandFlags113c(m, item) & 0x4000000) !== 0) {
@@ -7330,25 +7363,23 @@ export function ITEMS_ReadItemBitstream113c(
         if (lowMin < 1) lowMin = 1
         STATLIST_SetUnitStat113c(m, item, 0x15, lowMin, 0)
       }
-      const twoHandMin = m.u8((pTxt + 0x104) >>> 0)
-      if (twoHandMin !== 0) {
-        STATLIST_SetUnitStat113c(m, item, 0x18, Math.max(sdiv32(imul32(twoHandMin, 3), 4), 2), 0)
-      }
       const twoHandMax = m.u8((pTxt + 0x103) >>> 0)
       if (twoHandMax !== 0) {
-        let low2h = sdiv32(imul32(twoHandMax, 3), 4)
+        STATLIST_SetUnitStat113c(m, item, 0x18, Math.max(sdiv32(imul32(twoHandMax, 3), 4), 2), 0)
+      }
+      const twoHandMin = m.u8((pTxt + 0x102) >>> 0)
+      if (twoHandMin !== 0) {
+        let low2h = sdiv32(imul32(twoHandMin, 3), 4)
         if (low2h < 1) low2h = 1
         STATLIST_SetUnitStat113c(m, item, 0x17, low2h, 0)
       }
-      const misMin = m.u8((pTxt + 0x102) >>> 0)
-      if (misMin !== 0) {
-        STATLIST_SetUnitStat113c(m, item, 0xa0, Math.max(sdiv32(imul32(misMin, 3), 4), 2), 0)
-      }
       const misMax = m.u8((pTxt + 0x101) >>> 0)
       if (misMax !== 0) {
-        let lowMis = sdiv32(imul32(misMax, 3), 4)
-        if (lowMis < 1) lowMis = 1
-        STATLIST_SetUnitStat113c(m, item, 0x9f, lowMis, 0)
+        const misMin = m.u8((pTxt + 0x100) >>> 0)
+        let lowMisMin = sdiv32(imul32(misMin, 3), 4)
+        if (lowMisMin < 1) lowMisMin = 1
+        STATLIST_SetUnitStat113c(m, item, 0x9f, lowMisMin, 0)
+        STATLIST_SetUnitStat113c(m, item, 0xa0, Math.max(sdiv32(imul32(misMax, 3), 4), 2), 0)
       }
     } else {
       const min1 = m.u8((pTxt + 0xff) >>> 0)
@@ -7398,9 +7429,18 @@ export function ITEMS_ReadItemBitstream113c(
       STATLIST_SetUnitStat113c(m, item, 0x48, curDur, 0)
     }
   } else if (ITEMS_CheckItemTypeIdMem113c(m, item, 4) !== 0) {
-    const bitsGold = (ITEMS_GetCommandFlags113c(m, item) & 0x20000000) !== 0 ? 32 : 12
-    const goldVal = bitStreamReadU113c(m, bs, bitsGold)
+    // D2Common.dll:0x6FD7B1B0..0x6FD7B1DE — read 1-bit `bBigGold` flag, then 32 or 12 bits -> stat 0x0E
+    const bBigGold = bitStreamReadU113c(m, bs, 1)
+    const goldVal = bitStreamReadU113c(m, bs, bBigGold !== 0 ? 32 : 12)
     STATLIST_SetUnitStat113c(m, item, 0x0e, goldVal, 0)
+  }
+
+  // D2Common.dll:0x6FD7B1DF..0x6FD7B206 — `ITEMS_IsStackable` (`0x6FD72E20`, `pItemsTxt[+0x132] != 0`):
+  // read 9 bits (8 bits if `ver <= 0x50`) -> `STAT_QUANTITY (0x46)`.
+  if (ITEMS_GetTwoHandedFlag113c(m, item) !== 0) {
+    const qtyBits = (ver >>> 0) > 0x50 ? 9 : 8
+    const qtyVal = bitStreamReadU113c(m, bs, qtyBits)
+    STATLIST_SetUnitStat113c(m, item, 0x46, qtyVal, 0)
   }
 
   if ((ITEMS_GetCommandFlags113c(m, item) & 0x800) !== 0) {

@@ -18,6 +18,7 @@ import {
   DATATABLES_OFF_113C,
 } from '../common/inline-helpers.ts'
 import type { Memory113c } from '../mem/sparse-memory.ts'
+import { hydrateD2GameItemTablesIntoMemory113c } from './item-datatbls-113c.ts'
 import { hydrateD2GameSkillTablesIntoMemory113c } from './skills-datatbls-113c.ts'
 
 export const D2COMMON_SGPT_DATATABLES_STATIC_VA_113C = 0x6fdefed8
@@ -913,9 +914,17 @@ export function hydrateD2GameMonsterTablesIntoMemory113c(m: Memory113c): number 
   m.setU32((sgpt + 0xc80) >>> 0, 3)
 
   // D2Common ItemsTxt & Affix static globals (`0x6FDEFB94..0x6FDEFDA4`)
+  // Authentic `D2Common.dll:0x6FDCAB11..0x6FDCAB41`: populate `pItemIndexTable` (`0x6FDEFBB4`)
+  // ONLY with Classic (`wVersion` at `pItemsTxt + i * 0x1A8 + 0xF6 === 0`) row indices (361 rows),
+  // leaving the remaining 298 uint16 slots zeroed.
   const pItemIndexTable = m.alloc(659 * 2) >>> 0
+  m.fill(pItemIndexTable, 659 * 2, 0)
+  let classicItemIdx = 0
   for (let i = 0; i < 659; i++) {
-    m.setU16((pItemIndexTable + i * 2) >>> 0, i & 0xffff)
+    if (m.u16((pItemsTxt + i * 0x1a8 + 0xf6) >>> 0) === 0) {
+      m.setU16((pItemIndexTable + classicItemIdx * 2) >>> 0, i & 0xffff)
+      classicItemIdx++
+    }
   }
   m.setU32(0x6fdefb94, 659)
   m.setU32(0x6fdefb98, pItemsTxt)
@@ -1032,6 +1041,12 @@ export function hydrateD2GameMonsterTablesIntoMemory113c(m: Memory113c): number 
 
   // Hydrate compiled 1.13c Skill/Missile/Calc/MonSeq/Derived-States & `PLR_TO_MON_MODE` tables
   hydrateD2GameSkillTablesIntoMemory113c(m, sgpt)
+
+  // Hydrate compiled 1.13c Item/Drop tables (`UniqueItems`, `SetItems`, `Sets` with dynamic
+  // `pSetItem[6]` relocation, `Runes`, `Gems`, `Inventory`, `Belts`, compiled `Gamble`,
+  // `pItemsCode`, `ArmType`, `Composit`, `MonItemPercent`, `UniqueTitle..Appellation`,
+  // `sgpt+0xC6C/+0xC70`, 45 Chest TC pointers, and `D2Common` static item/grid tables)
+  hydrateD2GameItemTablesIntoMemory113c(m, sgpt)
 
   // Hydrate Fog Items linker (`0x6FDEFF6C` = `sgpt + 0x94`) via Fog.#10211 / #10215
   DATATBLS_HydrateItemsLinkerFromItemsTxt113c(m)

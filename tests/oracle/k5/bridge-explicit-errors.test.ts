@@ -12,12 +12,14 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/common/inline-helpers.ts'
 import { STATLIST_GetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
 import {
   D2MonsterDataStrc,
   D2MonStatsTxt_SIZE,
   D2UnitStrc,
 } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
 import {
   encodeC2sGameLogon,
   type ItemData,
@@ -240,46 +242,84 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
       return { bridge, clientId }
     }
 
-    it('throws explicitly on unknown TreasureClass id (0xFFFF) in kernel D2MonStatsTxt upon monster death', () => {
-      const { bridge, clientId } = createFireBallFieldBridge()
-      const mon = bridge.spawnMonsterInRoom({
-        classId: 19,
+    it('authentic 1.13c kernel TC lookup (0x6FC32D60 -> D2Common:0x6FDA3420) drops 0 items on wTcId=0xFFFF with zero "Act 1 H2H A" fallback and zero invented gold-on-NoDrop', () => {
+      // Positive control: uncorrupted Griswold (classId=365, Normal TC 866 "Griswold", guaranteed 3 TC drops,
+      // zero separate quest-item drop callback unlike Andariel's Act 1 Q6 3-gem callback 0x6FC87E00).
+      const ctrl = createFireBallFieldBridge()
+      const ctrlMon = ctrl.bridge.spawnMonsterInRoom({
+        classId: 365,
         x: 5562,
         y: 5920,
         hp: 1,
         maxHp: 1,
       })
-      // Clone this monster's `pMonStatsTxt` to a private record and corrupt `wTreasureClass[0][0]` (`+0x86`) to `0xFFFF`.
-      const pMonData = bridge.m.get(mon.pMonster, D2UnitStrc.pUnitData) >>> 0
-      const origMonStats = bridge.m.get(pMonData, D2MonsterDataStrc.pMonStatsTxt) >>> 0
-      const privateMonStats = bridge.m.alloc(D2MonStatsTxt_SIZE) >>> 0
-      for (let i = 0; i < D2MonStatsTxt_SIZE; i++) {
-        bridge.m.setU8((privateMonStats + i) >>> 0, bridge.m.u8((origMonStats + i) >>> 0))
+      beginVaTrace113c()
+      let ctrlVaHits: Set<string>
+      try {
+        ctrl.bridge.feedC2SPacket(ctrl.clientId, makeC2sSkillOnUnit(0x0d, 1, ctrlMon.unitId))
+        expect(() => stepKernelFrames(ctrl.bridge, 45)).not.toThrow()
+      } finally {
+        ctrlVaHits = endVaTrace113c()
       }
-      bridge.m.setU16((privateMonStats + 0x86) >>> 0, 0xffff)
-      bridge.m.set(pMonData, D2MonsterDataStrc.pMonStatsTxt, privateMonStats)
+      expect(ctrl.bridge.m.get(ctrlMon.pMonster, D2UnitStrc.dwAnimMode) >>> 0).toBe(12)
+      expect(ctrlVaHits.has('D2Game:0x6FC32380')).toBe(true)
+      expect(ctrl.bridge.getGroundItems().length).toBeGreaterThanOrEqual(1)
 
-      bridge.feedC2SPacket(clientId, makeC2sSkillOnUnit(0x0d, 1, mon.unitId))
-      expect(() => stepKernelFrames(bridge, 30)).toThrow(/Unknown 1\.13c TreasureClass id=65535/)
+      // Corrupt Griswold's kernel `sgptDataTables->pMonStatsTxt[365]` Normal (+0x86), Champion (+0x88),
+      // Unique (+0x8A), and Quest (+0x8C) TC IDs to 0xFFFF.
+      const { bridge, clientId } = createFireBallFieldBridge()
+      const sgpt = bridge.m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0
+      const pMonStatsBase = bridge.m.u32((sgpt + 0xa78) >>> 0) >>> 0
+      const pGriswoldStats = (pMonStatsBase + 365 * D2MonStatsTxt_SIZE) >>> 0
+      bridge.m.setU16((pGriswoldStats + 0x86) >>> 0, 0xffff)
+      bridge.m.setU16((pGriswoldStats + 0x88) >>> 0, 0xffff)
+      bridge.m.setU16((pGriswoldStats + 0x8a) >>> 0, 0xffff)
+      bridge.m.setU16((pGriswoldStats + 0x8c) >>> 0, 0xffff)
+
+      const mon = bridge.spawnMonsterInRoom({
+        classId: 365,
+        x: 5562,
+        y: 5920,
+        hp: 1,
+        maxHp: 1,
+      })
+
+      beginVaTrace113c()
+      let vaHits: Set<string>
+      try {
+        bridge.feedC2SPacket(clientId, makeC2sSkillOnUnit(0x0d, 1, mon.unitId))
+        expect(() => stepKernelFrames(bridge, 45)).not.toThrow()
+      } finally {
+        vaHits = endVaTrace113c()
+      }
+      expect(bridge.m.get(mon.pMonster, D2UnitStrc.dwAnimMode) >>> 0).toBe(12)
+      expect(vaHits.has('D2Game:0x6FC95900')).toBe(true)
+      expect(vaHits.has('D2Game:0x6FC95680')).toBe(true)
+      expect(vaHits.has('D2Game:0x6FC32D60')).toBe(true)
+      expect(vaHits.has('D2Common:0x6FDA3420')).toBe(true)
+      // D2Common:0x6FDA3420 returns 0 for out-of-range wTcId -> never enters 0x6FC32380 and drops 0 items
+      // (no 'Act 1 H2H A' fallback, no invented gold-on-NoDrop)
+      expect(vaHits.has('D2Game:0x6FC32380')).toBe(false)
+      expect(bridge.getGroundItems().length).toBe(0)
     })
 
-    it('throws explicitly when monster D2MonsterDataStrc.pMonStatsTxt is null on damage/death', () => {
+    it('throws explicit RangeError on out-of-range monster dwClassId=9999 in kernel without falling back to "Act 1 H2H A" or invented gold', () => {
       const { bridge, clientId } = createFireBallFieldBridge()
       const mon = bridge.spawnMonsterInRoom({
-        classId: 19,
+        classId: 156, // Andariel (would always drop 4-6 items if fallback triggered)
         x: 5562,
         y: 5920,
         hp: 1,
         maxHp: 1,
       })
       bridge.feedC2SPacket(clientId, makeC2sSkillOnUnit(0x0d, 1, mon.unitId))
-      // Advance cast windup (F1..F7) so the Fire Ball projectile spawns before zeroing
-      // `pMonStatsTxt` (otherwise authentic Fallen AI think at `0x6FCBD0F0` faults on F2 first).
+      // Advance cast windup (F1..F7) so the Fire Ball projectile spawns before setting out-of-range
+      // classId=9999 so kernel throws explicit RangeError rather than falling back to "Act 1 H2H A".
       stepKernelFrames(bridge, 7)
-      const pMonData = bridge.m.get(mon.pMonster, D2UnitStrc.pUnitData) >>> 0
-      bridge.m.set(pMonData, D2MonsterDataStrc.pMonStatsTxt, 0)
+      bridge.m.set(mon.pMonster, D2UnitStrc.dwClassId, 9999)
 
-      expect(() => stepKernelFrames(bridge, 15)).toThrow(/Missing 1\.13c D2MonsterDataStrc\.pMonStatsTxt/)
+      expect(() => stepKernelFrames(bridge, 30)).toThrow(/Missing MonStats\.bin row for classId=9999/)
+      expect(bridge.getGroundItems().length).toBe(0)
     })
 
     it('positive control: legitimate wTcId===0 monster (maggotbaby1, classId=180) drops 0 items without throwing', () => {
@@ -297,7 +337,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
       expect(bridge.getGroundItems().length).toBe(0)
     })
 
-    it('positive control: Fallen (classId=19) with authentic TC dies, grants XP, and drops cleanly; exp=0 hostile monster grants 0 XP', () => {
+    it('positive control: guaranteed-drop TC spawns real kernel ground items & authentic Fallen NoDrop spawns 0 items; exp=0 hostile monster grants 0 XP', () => {
       const { bridge, clientId } = createFireBallFieldBridge()
       const handle = bridge.registerHeadlessClient(clientId)
       const pPlayer = handle.getPlayerPtr()
@@ -331,21 +371,44 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
       expect(bridge.m.get(rat.pMonster, D2UnitStrc.dwAnimMode) >>> 0).not.toBe(12)
       expect(STATLIST_GetUnitStat113c(bridge.m, pPlayer, STAT_EXPERIENCE, 0) >>> 0).toBe(expBefore)
 
-      // Kill Fallen (hcIdx=19, authentic TC & exp=18): grants XP and drops cleanly
-      const mon = bridge.spawnMonsterInRoom({
-        classId: 19,
+      // Kill multiple Fallens (hcIdx=19, authentic `Act 1 H2H A` with 62.5% NoDrop on /players 1):
+      // verify XP is granted, authentic NoDrop kills spawn exact 0 items (NO invented gold-on-NoDrop),
+      // and Andariel (hcIdx=156, guaranteed TC) spawns real kernel ground items via `0x6FC32D60`.
+      let zeroDropFallenKills = 0
+      for (let i = 0; i < 8; i++) {
+        const countBefore = bridge.getGroundItems().length
+        const mon = bridge.spawnMonsterInRoom({
+          classId: 19,
+          x: 5563,
+          y: 5920,
+          hp: 1,
+          maxHp: 1,
+        })
+        bridge.feedC2SPacket(clientId, makeC2sSkillOnUnit(0x0d, 1, mon.unitId))
+        expect(() => stepKernelFrames(bridge, 45)).not.toThrow()
+        expect(bridge.m.get(mon.pMonster, D2UnitStrc.dwAnimMode) >>> 0).toBe(12)
+        if (bridge.getGroundItems().length === countBefore) {
+          zeroDropFallenKills++
+        }
+      }
+      expect(STATLIST_GetUnitStat113c(bridge.m, pPlayer, STAT_EXPERIENCE, 0) >>> 0).toBeGreaterThan(
+        expBefore,
+      )
+      expect(zeroDropFallenKills).toBeGreaterThanOrEqual(1)
+
+      const groundBeforeBoss = bridge.getGroundItems().length
+      const boss = bridge.spawnMonsterInRoom({
+        classId: 156,
         x: 5563,
         y: 5920,
         hp: 1,
         maxHp: 1,
       })
-      bridge.feedC2SPacket(clientId, makeC2sSkillOnUnit(0x0d, 1, mon.unitId))
+      bridge.feedC2SPacket(clientId, makeC2sSkillOnUnit(0x0d, 1, boss.unitId))
       expect(() => stepKernelFrames(bridge, 45)).not.toThrow()
-      expect(bridge.m.get(mon.pMonster, D2UnitStrc.dwAnimMode) >>> 0).toBe(12)
-      expect(STATLIST_GetUnitStat113c(bridge.m, pPlayer, STAT_EXPERIENCE, 0) >>> 0).toBeGreaterThan(
-        expBefore,
-      )
-      expect(bridge.getGroundItems().length).toBeGreaterThanOrEqual(1)
+      const bossMode = bridge.m.get(boss.pMonster, D2UnitStrc.dwAnimMode) >>> 0
+      expect(bossMode === 0 || bossMode === 12).toBe(true)
+      expect(bridge.getGroundItems().length).toBeGreaterThan(groundBeforeBoss)
     })
   })
 

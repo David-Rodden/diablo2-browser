@@ -296,15 +296,16 @@ export function isSgptDataTablesLoaded113c(m: Memory113c): boolean {
 }
 
 export function isItemRatioTableLoaded113c(m: Memory113c): boolean {
-  return safeReadU32_113c(m, 0x6fdefd88) > 0 && safeReadU32_113c(m, 0x6fdefd84) !== 0
+  return safeReadU32_113c(m, 0x6fdefd88) > 0 && safeReadU32_113c(m, 0x6fdefd8c) !== 0
 }
 
 export function isAffixTablesLoaded113c(m: Memory113c): boolean {
   return (
     isSgptDataTablesLoaded113c(m) &&
-    safeReadU32_113c(m, 0x6fdefbd8) !== 0 &&
-    safeReadU32_113c(m, 0x6fdefbe8) !== 0 &&
-    safeReadU32_113c(m, 0x6fdefbf8) !== 0
+    safeReadU32_113c(m, 0x6fdefbb8) > 0 &&
+    safeReadU32_113c(m, 0x6fdefbbc) !== 0 &&
+    safeReadU32_113c(m, 0x6fdefbdc) > 0 &&
+    safeReadU32_113c(m, 0x6fdefbe0) !== 0
   )
 }
 

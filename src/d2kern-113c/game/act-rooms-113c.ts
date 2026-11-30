@@ -359,7 +359,7 @@ export function GAME_UpdateActRooms113c(m: Memory113c, pGame: number, callees: A
             }
             if (pTables !== 0 && (nClassId | 0) >= 0) {
               const nMonStats = mem.u32((pTables + 0xa80) >>> 0) | 0
-              const nSuperUniques = mem.u32((pTables + 0xa74) >>> 0) | 0
+              const nSuperUniques = mem.u32((pTables + 0xadc) >>> 0) | 0
               const specialId = ((nClassId | 0) - nMonStats - nSuperUniques) | 0
               if ((nClassId | 0) >= nMonStats + nSuperUniques && specialId === 2) {
                 hitD2GameVa113c(0x6FC67CF0)

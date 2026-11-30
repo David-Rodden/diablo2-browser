@@ -15,6 +15,7 @@ import { D2Rng } from '../../../src/common/rng/d2-rng.ts'
 import { hasLoadedU32_113c } from '../../../src/d2kern-113c/common/fog-linker-113c.ts'
 import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/common/inline-helpers.ts'
 import {
+  STATES_CheckState113c,
   STATES_ToggleState113c,
   STATLIST_GetUnitBaseStat113c,
   STATLIST_GetUnitStat113c,
@@ -2135,12 +2136,27 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
 
     const corpseMon = barbBridge.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 1, maxHp: 100 })
     barbBridge.feedC2SPacket(1, makeC2sSkillOnUnit(0x06, 1, corpseMon.unitId))
-    stepFrames(barbBridge, 25)
-    barbBridge.m.set(corpseMon.pMonster, D2UnitStrc.dwAnimMode, 12)
-    expect(() => {
-      barbBridge.feedC2SPacket(1, makeC2sSkillOnUnit(0x0d, 1, corpseMon.unitId))
-      stepFrames(barbBridge, 30)
-    }).not.toThrow()
+    stepFrames(barbBridge, 35)
+    expect(
+      barbBridge.m.get(corpseMon.pMonster, D2UnitStrc.dwAnimMode) >>> 0,
+      'Zombie must naturally transition to mode 12 (DEAD) without manual poke',
+    ).toBe(12)
+    beginVaTrace113c()
+    let findPotVas: Set<string>
+    try {
+      expect(() => {
+        barbBridge.feedC2SPacket(1, makeC2sSkillOnUnit(0x0d, 1, corpseMon.unitId))
+        stepFrames(barbBridge, 30)
+      }).not.toThrow()
+    } finally {
+      findPotVas = endVaTrace113c()
+    }
+    expect(
+      STATES_CheckState113c(barbBridge.m, corpseMon.pMonster, 0x76),
+      'Find Potion must set state 0x76 (CORPSE_NODRAW) on the naturally dead corpse',
+    ).not.toBe(0)
+    expect(findPotVas.has('D2Game:0x6FCC1350')).toBe(true)
+    expect(findPotVas.has('D2Common:0x6FDCE290')).toBe(true)
 
     // Act 1-4 Boss Kills (`Andariel 156`, `Radament 229`, `Mephisto 242`, `Hephasto 409`)
     for (const bossCid of [156, 229, 242, 409]) {

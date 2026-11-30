@@ -33,6 +33,7 @@ import {
 const D2COMMON_GRID1_INFO_VA_113C = 0x6fded390
 import {
   ITEMS_SetItemFlag113c,
+  ITEMS_SetOrClearCommandFlags113c,
 } from '../../../src/d2kern-113c/common/items.ts'
 import { PATH_SetTargetUnit113c } from '../../../src/d2kern-113c/common/path.ts'
 import {
@@ -1161,7 +1162,7 @@ describe('Wave 17 D2Game.dll 1:1 PE32 Disassembly Verification (+126 VAs, 21 ind
     const victim = allocUnit(0, 0, 111, 110)
     const pot = allocUnit(4, 13, 0, 0)
     m.setU32((pot.pUnit + 0x10) >>> 0, 2) // ITEMMODE_INBELT
-    ITEMS_SetItemFlag113c(m, pot.pUnit, 0x200000, 1) // ITEMFLAG_COMPACT_SAVE
+    ITEMS_SetOrClearCommandFlags113c(m, pot.pUnit, 0x200000, 1) // ITEMFLAG_COMPACT_SAVE (pItemData+0x18 per D2Common:0x6FD78D88/0x6FD7C5C2)
     m.setU32((pot.pUnitData + 0x5c) >>> 0, victim.pInv) // pExtraOwnerInventory
     m.setU8((pot.pUnitData + 0x68) >>> 0, 2) // nodePos = gridIdx + 1 (belt grid 1)
     m.setU32((victim.pInv + 0x0c) >>> 0, pot.pUnit) // pFirstItem

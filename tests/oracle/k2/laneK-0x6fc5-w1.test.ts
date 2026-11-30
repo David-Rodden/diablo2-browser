@@ -133,8 +133,8 @@ function createLaneKWorld(): LaneKTestWorld {
     m.setU16(pMonStatsTxt + i * 0x1a8 + 0x18, i)
   }
 
-  // SuperUniques count
-  m.setU32(pDataTables + 0xa74, 66)
+  // SuperUniques count (`sgpt+0xADC` = `0x6FDF09B4`)
+  m.setU32(pDataTables + 0xadc, 66)
   m.setU32(0x6fdf0dc4, 66)
 
   // MissilesTxt (400 * 0x1A4)

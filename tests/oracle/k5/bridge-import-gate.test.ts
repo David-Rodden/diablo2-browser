@@ -49,7 +49,7 @@ export const NAMED_2031_LEGACY_FILES: readonly string[] = [
 export const EXPECTED_NAMED_2031_STATUS: Readonly<
   Record<string, { readonly direct: ReachabilityStatus; readonly transitive: ReachabilityStatus }>
 > = {
-  'src/common/items/drop-tables.ts': { direct: 'value', transitive: 'value' },
+  'src/common/items/drop-tables.ts': { direct: 'none', transitive: 'value' },
   'src/common/items/transaction-cost.ts': { direct: 'value', transitive: 'value' },
   'src/common/items/vendor-generator.ts': { direct: 'value', transitive: 'value' },
   'src/common/skills/formulas.ts': { direct: 'none', transitive: 'none' },
@@ -58,7 +58,9 @@ export const EXPECTED_NAMED_2031_STATUS: Readonly<
 
 // ============================================================================
 // Bridge (`src/server/net/d2gs-kernel-bridge-113c.ts`) Shrink-Only Allow-Lists
-// Phase 2B-2b ratchet: 15 direct (14 value + 1 type-only), 81 transitive (66 value + 15 type-only).
+// Phase 2C-2 ratchet: 14 direct (13 value + 1 type-only), 81 transitive (66 value + 15 type-only).
+// Retired in Phase 2C-2: direct `src/common/items/drop-tables.ts` (`15->14` direct; remains
+// transitively value-reached via Phase 2D `vendor-generator.ts`).
 // Retired in Phase 2B-2b: direct & transitive `calc-ast.ts`, `experience-113c.ts`, `formulas.ts`
 // (first #2031-named file to reach `{ direct: 'none', transitive: 'none' }`!), plus transitive
 // `mul-div-113c.ts` (value) and `data-registry.ts`, `animdata.ts`, `levels-meta.ts` (type-only).
@@ -68,14 +70,13 @@ export const EXPECTED_NAMED_2031_STATUS: Readonly<
 // `monstats2-flags.ts`, `monstats2-flags-data.ts`, `monster-path-data.ts`.
 // ============================================================================
 
-export const MAX_BRIDGE_DIRECT_LEGACY = 15
+export const MAX_BRIDGE_DIRECT_LEGACY = 14
 export const MAX_BRIDGE_TRANSITIVE_VALUE_LEGACY = 66
 export const MAX_BRIDGE_TRANSITIVE_TYPE_ONLY_LEGACY = 15
 export const MAX_BRIDGE_TRANSITIVE_TOTAL_LEGACY = 81
 
 export const ALLOWED_BRIDGE_DIRECT_LEGACY_VALUE_FILES: readonly string[] = [
   'src/common/items/belt-model.ts',
-  'src/common/items/drop-tables.ts',
   'src/common/items/embedded-drop-tables.ts',
   'src/common/items/equip-req-113c.ts',
   'src/common/items/inventory-model.ts',
@@ -377,7 +378,7 @@ describe('[K5 / #2031] Bridge AST import-graph ratchet gate (src/server/net/d2gs
     expect(report.nonItemsServerFiles).toEqual([])
   })
 
-  it('enforces exact shrink-only direct legacy allow-list (14 value + 1 type-only, 0 padding, 0 additions)', () => {
+  it('enforces exact shrink-only direct legacy allow-list (13 value + 1 type-only, 0 padding, 0 additions)', () => {
     const report = evaluateLegacyImportGate(bridgeGraph, BRIDGE_GATE_POLICY)
     const fmt = (files: readonly string[], valOnly: boolean): string =>
       files.map((f) => `${f}: ${formatShortestImportChain(bridgeGraph, f, valOnly)}`).join('\n')
