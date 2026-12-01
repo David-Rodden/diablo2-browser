@@ -713,6 +713,8 @@ export function ITEMS_BroadcastUnitInventoryCommandFlags_6FCBBB10_113c(
             pSubItem = m.u32((pSubItem + 0xe4) >>> 0) >>> 0
           }
           if (pSubItem !== 0) {
+            // Authentic 1.13c quirk (`D2Game.dll:0x6FCBBBF6`: `mov eax, esi; mov ecx, ebp; call 0x6fcbb630`):
+            // real binary passes `esi` (parent `pItem`), not `pSubItem`.
             ITEMS_DispatchCommandFlagPacketsToClient_6FCBB630_113c(m, pItem, unit, client)
           }
           pSubNode = INVENTORY_GetNextNode113c(m, pSubNode) >>> 0

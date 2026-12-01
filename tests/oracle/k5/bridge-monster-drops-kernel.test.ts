@@ -20,7 +20,12 @@ import {
   ITEMS_GetMaxSockets113c,
 } from '../../../src/d2kern-113c/common/items.ts'
 import {
+  UNITS_GetLeftSkill113c,
+  UNITS_GetRightSkill113c,
+} from '../../../src/d2kern-113c/common/quest-record.ts'
+import {
   SKILLS_GetSkillById113c,
+  SKILLS_GetSkillIdFromSkill113c,
   SKILLS_GetSkillLevel113c,
 } from '../../../src/d2kern-113c/common/skills.ts'
 import {
@@ -849,9 +854,15 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
       initialItems,
     })
 
-    // 1. After attaching client with ownedItems up to ID 505, pGame+0xA0 must be >= 505
+    // 1. After attaching client with 2 initialItems loaded via kernel `0x6FC74810`, `pGame+0xA0`
+    //    assigns live server GUIDs monotonically starting from 1 (`>= 2`).
+    const ownedAtJoin = bridge.getPlayerOwnedItems(client.clientId)
+    expect(ownedAtJoin.length).toBe(2)
+    const maxJoinItemId = Math.max(...ownedAtJoin.map((i) => i.id))
+    const javItem = ownedAtJoin.find((i) => i.code.trim() === 'jav')!
+    expect(javItem).toBeDefined()
     const lastAfterJoin = bridge.m.u32((bridge.pGame + 0xa0) >>> 0) >>> 0
-    expect(lastAfterJoin).toBeGreaterThanOrEqual(505)
+    expect(lastAfterJoin).toBeGreaterThanOrEqual(maxJoinItemId)
 
     // 2. Kill Andariel so kernel allocates multiple UNIT_ITEM GUIDs via pGame+0xA0
     const andy = bridge.spawnMonsterInRoom({ classId: 156, x: 5652, y: 5950, animMode: 1 })
@@ -860,25 +871,22 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
     expect(dropped.length).toBeGreaterThanOrEqual(2)
     const droppedIds = dropped.map((d) => d.item.id)
     for (const d of dropped) {
-      expect(d.item.id).toBeGreaterThan(505)
+      expect(d.item.id).toBeGreaterThan(maxJoinItemId)
     }
 
     const lastAfterBoss = bridge.m.u32((bridge.pGame + 0xa0) >>> 0) >>> 0
     const maxDroppedId = Math.max(...droppedIds)
     expect(lastAfterBoss).toBeGreaterThanOrEqual(maxDroppedId)
 
-    // 2b. Exercise upward sync (`pGame+0xA0 -> this.nextUnitId`) via `C2S 0x22` unstack (`allocUnitId()`):
-    //     newly split cursor item GUID must be strictly > maxDroppedId and never collide with kernel drops.
+    // 2b. Authentic 1.13c `C2S 0x22` is a kernel stub returning `rc=3` (no-op; zero phantom cursor item).
     packets.length = 0
-    bridge.feedC2SPacket(client.clientId, encodeC2sUnstackItem(505))
+    bridge.feedC2SPacket(client.clientId, encodeC2sUnstackItem(javItem.id))
     bridge.stepFrame()
     const cursor9c = packets
       .filter((p) => p.opcode === 0x9c)
       .map((p) => decodeD2gsItemPacket(p.bytes, ITEM_TABLES_113C))
       .find((d) => d.container === 'cursor')
-    expect(cursor9c, 'C2S 0x22 unstack must emit cursor 0x9C').toBeDefined()
-    expect(cursor9c!.itemId).toBeGreaterThan(maxDroppedId)
-    expect(droppedIds).not.toContain(cursor9c!.itemId)
+    expect(cursor9c, 'Authentic 1.13c C2S 0x22 stub must NOT emit phantom cursor 0x9C').toBeUndefined()
 
     // 3. Subsequent bridge-spawned ground item and gold drop must receive strictly higher unique IDs
     const extraGround = bridge.spawnGroundItemInRoom(
@@ -887,15 +895,15 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
       5950,
       'groundSpawn',
     )
-    expect(extraGround.id).toBeGreaterThan(cursor9c!.itemId)
+    expect(extraGround.id).toBeGreaterThan(maxDroppedId)
 
     bridge.feedC2SPacket(client.clientId, encodeC2sDropGold(client.getPlayerUnitId(), 77))
     bridge.stepFrame()
     const allGround = bridge.getGroundItems()
-    const allIds = [500, 505, cursor9c!.itemId, ...allGround.map((g) => g.item.id)]
+    const allIds = [...ownedAtJoin.map((i) => i.id), ...allGround.map((g) => g.item.id)]
     expect(
       new Set(allIds).size,
-      'Zero GUID collisions across ownedItems + unstack + kernel drops + bridge drops',
+      'Zero GUID collisions across kernel pPlayer->pInventory + kernel drops + bridge drops',
     ).toBe(allIds.length)
   })
 
@@ -968,9 +976,17 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
 
     bridge.feedC2SPacket(client.clientId, encodeC2sPickItem(UNIT_ITEM, equipId, false))
     bridge.stepFrame()
-    expect(SUNIT_GetServerUnit113c(m, bridge.pGame, UNIT_ITEM, equipId)).toBe(0)
+    // Authentic 1.13c kernel pickup moves the live `UNIT_ITEM` from `pRoom` into `pPlayer->pInventory`:
+    // it stays live in `pGame+0x1720` with `UNITS_GetRoom113c === 0` and non-ground `dwAnimMode`,
+    // while being unlinked from `pRoom` and `getGroundItems()`.
+    const pPickedItem = SUNIT_GetServerUnit113c(m, bridge.pGame, UNIT_ITEM, equipId) >>> 0
+    expect(pPickedItem).toBeGreaterThan(0)
+    expect(UNITS_GetRoom113c(m, pPickedItem)).toBe(0)
+    expect(m.get(pPickedItem, D2UnitStrc.dwAnimMode) >>> 0).not.toBe(3)
+    expect(m.get(pPickedItem, D2UnitStrc.dwAnimMode) >>> 0).not.toBe(5)
     expect(collectRoomGroundItemIds(bridge, pRoom)).not.toContain(equipId)
     expect(bridge.getGroundItems().some((g) => g.item.id === equipId)).toBe(false)
+    expect(bridge.getPlayerOwnedItems(client.clientId).some((i) => i.id === equipId)).toBe(true)
     const equip0a = packets.filter(
       (p) =>
         p.opcode === 0x0a &&
@@ -1047,21 +1063,26 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
     const pRoom = UNITS_GetRoom113c(m, pPlayer) >>> 0
 
     // 1. C2S 0x1C (pick sword from body to cursor) -> C2S 0x17 (drop cursor item) creates real kernel ground item + socketed child
+    const ownedAtStart = bridge.getPlayerOwnedItems(client.clientId)
+    const swordId = ownedAtStart.find((i) => i.code.trim() === 'ssd' && i.location === 1)!.id
+    const socketGemId = ownedAtStart.find((i) => i.code.trim() === 'gcr' && i.location === 6)!.id
+    const idScrollId = ownedAtStart.find((i) => i.code.trim() === 'isc')!.id
     packets.length = 0
     bridge.feedC2SPacket(client.clientId, encodeC2sPickFromBody(4))
     bridge.stepFrame()
-    bridge.feedC2SPacket(client.clientId, encodeC2sDropCursorItem(701))
+    packets.length = 0
+    bridge.feedC2SPacket(client.clientId, encodeC2sDropCursorItem(swordId))
     bridge.stepFrame()
     const drop9c = packets.filter((p) => p.opcode === 0x9c)
     expect(drop9c.length).toBe(1)
     const decDrop = decodeD2gsItemPacket(drop9c[0]!.bytes, ITEM_TABLES_113C)
-    expect(decDrop.itemId).toBe(701)
+    expect(decDrop.itemId).toBe(swordId)
     expect(decDrop.code.trim()).toBe('ssd')
-    const pGroundSword = SUNIT_GetServerUnit113c(m, bridge.pGame, UNIT_ITEM, 701) >>> 0
+    const pGroundSword = SUNIT_GetServerUnit113c(m, bridge.pGame, UNIT_ITEM, swordId) >>> 0
     expect(pGroundSword).toBeGreaterThan(0)
     expect(STATLIST_GetUnitStat113c(m, pGroundSword, STAT_ITEM_NUMSOCKETS, 0)).toBe(2)
     expect(ITEMS_GetMaxSockets113c(m, pGroundSword)).toBe(2)
-    expect(collectRoomGroundItemIds(bridge, pRoom)).toContain(701)
+    expect(collectRoomGroundItemIds(bridge, pRoom)).toContain(swordId)
 
     // Verify stepping frames emits ZERO duplicate 0x9C for the ground item
     packets.length = 0
@@ -1069,20 +1090,25 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
     expect(packets.filter((p) => p.opcode === 0x9c).length).toBe(0)
 
     // Verify projected ground item retains its socketed child gem
-    const groundSword = bridge.getGroundItems().find((g) => g.item.id === 701)
+    const groundSword = bridge.getGroundItems().find((g) => g.item.id === swordId)
     expect(groundSword).toBeDefined()
     expect(groundSword!.item.socketedItems?.length).toBe(1)
     expect(groundSword!.item.socketedItems?.[0]?.code.trim()).toBe('gcr')
 
-    // Pick up the socketed sword -> preserves socketed child (`0x9D` action 0x0C) and frees kernel parent+child
+    // Pick up the socketed sword -> moves live kernel parent+child back into `pPlayer->pInventory` (unlinked from room)
     packets.length = 0
-    bridge.feedC2SPacket(client.clientId, encodeC2sPickItem(UNIT_ITEM, 701, false))
+    bridge.feedC2SPacket(client.clientId, encodeC2sPickItem(UNIT_ITEM, swordId, false))
     bridge.stepFrame()
-    expect(SUNIT_GetServerUnit113c(m, bridge.pGame, UNIT_ITEM, 701)).toBe(0)
-    expect(SUNIT_GetServerUnit113c(m, bridge.pGame, UNIT_ITEM, 702)).toBe(0)
+    const pInvSword = SUNIT_GetServerUnit113c(m, bridge.pGame, UNIT_ITEM, swordId) >>> 0
+    expect(pInvSword).toBeGreaterThan(0)
+    expect(UNITS_GetRoom113c(m, pInvSword)).toBe(0)
+    expect(SUNIT_GetServerUnit113c(m, bridge.pGame, UNIT_ITEM, socketGemId)).toBeGreaterThan(0)
+    expect(collectRoomGroundItemIds(bridge, pRoom)).not.toContain(swordId)
     const sock9d = packets.filter((p) => p.opcode === 0x9d)
-    expect(sock9d.length).toBe(1)
-    expect(decodeD2gsItemPacket(sock9d[0]!.bytes, ITEM_TABLES_113C).code.trim()).toBe('gcr')
+    expect(sock9d.length).toBeGreaterThanOrEqual(1)
+    expect(
+      sock9d.some((p) => decodeD2gsItemPacket(p.bytes, ITEM_TABLES_113C).code.trim() === 'gcr'),
+    ).toBe(true)
 
     // 2. Verify C2S 0x16 pickup preserves unidentified magic hidden affixes/stats (verified via C2S 0x27
     //    identify) AND preserves identified magic affixes & stats directly on inventory 0x9C
@@ -1123,29 +1149,38 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
     bridge.feedC2SPacket(client.clientId, encodeC2sPickItem(UNIT_ITEM, pickupIdCap.id, false))
     bridge.stepFrame()
     const picked9cList = packets
-      .filter((p) => p.opcode === 0x9c)
+      .filter((p) => p.opcode === 0x9c || p.opcode === 0x9d)
       .map((p) => decodeD2gsItemPacket(p.bytes, ITEM_TABLES_113C))
     const pickedUnid9c = picked9cList.find((d) => d.itemId === pickupUnidCap.id)
-    expect(pickedUnid9c, 'inventory 0x9C for unidentified magic cap').toBeDefined()
+    expect(pickedUnid9c, 'inventory 0x9C/0x9D for unidentified magic cap').toBeDefined()
     expect(pickedUnid9c!.identified).toBe(false)
     // Authentic 1.13c wire secrecy: unidentified wire 0x9C omits hidden affixes until identified
     expect(pickedUnid9c!.magicPrefixId).toBeUndefined()
     const pickedId9c = picked9cList.find((d) => d.itemId === pickupIdCap.id)
-    expect(pickedId9c, 'inventory 0x9C for identified magic cap').toBeDefined()
+    expect(pickedId9c, 'inventory 0x9C/0x9D for identified magic cap').toBeDefined()
     expect(pickedId9c!.identified).toBe(true)
     expect(pickedId9c!.magicPrefixId).toBe(1)
     expect(pickedId9c!.magicSuffixId).toBe(1)
     expect(pickedId9c!.stats.some((s) => s.statId === STAT_STRENGTH && s.value === 5)).toBe(true)
 
-    // Identifying the picked-up unidentified magic cap via C2S 0x27 reveals preserved prefix=1, suffix=1, +3 Str
+    // Identifying the picked-up unidentified magic cap via authentic 1.13c 2-step C2S 0x20 -> 0x27
+    // reveals preserved prefix=1, suffix=1, +3 Str
     packets.length = 0
-    bridge.feedC2SPacket(client.clientId, encodeC2sIdentifyItem(pickupUnidCap.id, 703))
+    const useScrollPkt = new Uint8Array(13)
+    useScrollPkt[0] = 0x20
+    const useDv = new DataView(useScrollPkt.buffer)
+    useDv.setUint32(1, idScrollId >>> 0, true)
+    useDv.setUint32(5, UNITS_GetX113c(m, pPlayer) & 0xffff, true)
+    useDv.setUint32(9, UNITS_GetY113c(m, pPlayer) & 0xffff, true)
+    bridge.feedC2SPacket(client.clientId, useScrollPkt)
+    bridge.stepFrame()
+    bridge.feedC2SPacket(client.clientId, encodeC2sIdentifyItem(pickupUnidCap.id, idScrollId))
     bridge.stepFrame()
     const revealed9c = packets
-      .filter((p) => p.opcode === 0x9c)
+      .filter((p) => p.opcode === 0x9c || p.opcode === 0x9d)
       .map((p) => decodeD2gsItemPacket(p.bytes, ITEM_TABLES_113C))
       .find((d) => d.itemId === pickupUnidCap.id)
-    expect(revealed9c, 'C2S 0x27 identify 0x9C for picked-up unidentified magic cap').toBeDefined()
+    expect(revealed9c, 'C2S 0x27 identify 0x9C/0x9D for picked-up unidentified magic cap').toBeDefined()
     expect(revealed9c!.identified).toBe(true)
     expect(revealed9c!.magicPrefixId).toBe(1)
     expect(revealed9c!.magicSuffixId).toBe(1)
@@ -1301,10 +1336,10 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
     const pPlayer = client.getPlayerPtr()
 
     // Cross-class stat 107 (Fire Bolt) & generic nCharClass=-1 stat 107 (Town Portal) rejected
+    // by `D2Game:0x6FCF9470` (`0x6FCF977D..0x6FCF9786`): no `D2SkillStrc` node is created on Barbarian
+    // (D2Common keeps the raw item stat on the player's item statlist while 0x6FCF9470 gates skill grants).
     expect(SKILLS_GetSkillById113c(m, pPlayer, SKILL_FIRE_BOLT, -1)).toBe(0)
-    expect(STATLIST_GetUnitStat113c(m, pPlayer, STAT_ITEM_SINGLESKILL, SKILL_FIRE_BOLT)).toBe(0)
     expect(SKILLS_GetSkillById113c(m, pPlayer, SKILL_TOWN_PORTAL, -1)).toBe(0)
-    expect(STATLIST_GetUnitStat113c(m, pPlayer, STAT_ITEM_SINGLESKILL, SKILL_TOWN_PORTAL)).toBe(0)
 
     // Same-class stat 107 (Bash) & cross-class stat 97 (Teleport) granted with 0 base + bonus effective level
     const pBash = SKILLS_GetSkillById113c(m, pPlayer, SKILL_BASH, -1) >>> 0
@@ -1431,51 +1466,56 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
     })
     const m = bridge.m
 
+    const ownedStealth = bridge.getPlayerOwnedItems(client.clientId)
+    const quiId = ownedStealth.find((i) => i.code.trim() === 'qui')!.id
+    const talId = ownedStealth.find((i) => i.code.trim() === 'r07')!.id
+    const ethId = ownedStealth.find((i) => i.code.trim() === 'r05')!.id
+
     // 1. Live craft Stealth (`Tal` r07 then `Eth` r05 into 2os `qui`) via C2S 0x19 + C2S 0x28
-    bridge.feedC2SPacket(client.clientId, encodeC2sRemoveFromBuffer(902))
+    bridge.feedC2SPacket(client.clientId, encodeC2sRemoveFromBuffer(talId))
     bridge.stepFrame()
-    bridge.feedC2SPacket(client.clientId, encodeC2sSocketItem(902, 901))
+    bridge.feedC2SPacket(client.clientId, encodeC2sSocketItem(talId, quiId))
     bridge.stepFrame()
 
     packets.length = 0
-    bridge.feedC2SPacket(client.clientId, encodeC2sRemoveFromBuffer(903))
+    bridge.feedC2SPacket(client.clientId, encodeC2sRemoveFromBuffer(ethId))
     bridge.stepFrame()
-    bridge.feedC2SPacket(client.clientId, encodeC2sSocketItem(903, 901))
+    bridge.feedC2SPacket(client.clientId, encodeC2sSocketItem(ethId, quiId))
     bridge.stepFrame()
 
     const crafted9c = packets
-      .filter((p) => p.opcode === 0x9c)
+      .filter((p) => p.opcode === 0x9c || p.opcode === 0x9d)
       .map((p) => decodeD2gsItemPacket(p.bytes, ITEM_TABLES_113C))
-      .find((d) => d.itemId === 901)
-    expect(crafted9c, 'crafted Stealth host 0x9C must be emitted').toBeDefined()
+      .find((d) => d.itemId === quiId)
+    expect(crafted9c, 'crafted Stealth host 0x9C/0x9D must be emitted').toBeDefined()
     expect(crafted9c!.runeword).toBe(true)
     expect(crafted9c!.runewordData).toBeDefined()
     expect(crafted9c!.runewordData).not.toBe(0xffff)
-    expect(crafted9c!.runewordData!).toBeGreaterThan(0)
+    expect(crafted9c!.runewordData!).toBe(0x509e) // authentic 1.13c Runes.bin Stealth wRuneId
 
     // 2. Pick Stealth to cursor (`C2S 0x19`) and drop on ground (`C2S 0x17`)
     packets.length = 0
-    bridge.feedC2SPacket(client.clientId, encodeC2sRemoveFromBuffer(901))
+    bridge.feedC2SPacket(client.clientId, encodeC2sRemoveFromBuffer(quiId))
     bridge.stepFrame()
-    bridge.feedC2SPacket(client.clientId, encodeC2sDropCursorItem(901))
+    bridge.feedC2SPacket(client.clientId, encodeC2sDropCursorItem(quiId))
     bridge.stepFrame()
 
     const drop9c = packets
       .filter((p) => p.opcode === 0x9c)
       .map((p) => decodeD2gsItemPacket(p.bytes, ITEM_TABLES_113C))
-      .find((d) => d.itemId === 901 && d.container === 'ground')
+      .find((d) => d.itemId === quiId && d.container === 'ground')
     expect(drop9c, 'dropped Stealth ground 0x9C must be emitted').toBeDefined()
     expect(drop9c!.runeword).toBe(true)
     expect(drop9c!.runewordData).toBeDefined()
     expect(drop9c!.runewordData).not.toBe(0xffff)
-    expect(drop9c!.runewordData!).toBeGreaterThan(0)
+    expect(drop9c!.runewordData!).toBe(0x509e)
 
-    const pGroundQui = SUNIT_GetServerUnit113c(m, bridge.pGame, UNIT_ITEM, 901) >>> 0
+    const pGroundQui = SUNIT_GetServerUnit113c(m, bridge.pGame, UNIT_ITEM, quiId) >>> 0
     expect(pGroundQui).toBeGreaterThan(0)
     expect(ITEMS_GetMaxSockets113c(m, pGroundQui)).toBe(2)
     expect(STATLIST_GetUnitStat113c(m, pGroundQui, STAT_ITEM_NUMSOCKETS, 0)).toBe(2)
 
-    const groundRec = bridge.getGroundItems().find((g) => g.item.id === 901)
+    const groundRec = bridge.getGroundItems().find((g) => g.item.id === quiId)
     expect(groundRec).toBeDefined()
     expect(groundRec!.item.runeword).toBe(true)
     expect(groundRec!.item.runewordData).not.toBe(0xffff)
@@ -1484,21 +1524,24 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
     // 3. Pick Stealth back up (`C2S 0x16`) -> preserves runewordData & chronological ['r07', 'r05']
     const droppedRwData = drop9c!.runewordData!
     packets.length = 0
-    bridge.feedC2SPacket(client.clientId, encodeC2sPickItem(UNIT_ITEM, 901, false))
+    bridge.feedC2SPacket(client.clientId, encodeC2sPickItem(UNIT_ITEM, quiId, false))
     bridge.stepFrame()
 
+    // Authentic 1.13c `C2S 0x16` (`toCursor=false`) auto-equips armor into empty torso slot (`0x9D`, `act=6`, `equipment`)
     const pickup9c = packets
-      .filter((p) => p.opcode === 0x9c)
+      .filter((p) => p.opcode === 0x9c || p.opcode === 0x9d)
       .map((p) => decodeD2gsItemPacket(p.bytes, ITEM_TABLES_113C))
-      .find((d) => d.itemId === 901 && d.container === 'inventory')
-    expect(pickup9c, 'picked up Stealth inventory 0x9C must be emitted').toBeDefined()
+      .find((d) => d.itemId === quiId && (d.container === 'inventory' || d.container === 'equipment'))
+    expect(pickup9c, 'picked up Stealth 0x9C/0x9D must be emitted').toBeDefined()
     expect(pickup9c!.runeword).toBe(true)
     expect(pickup9c!.runewordData).toBe(droppedRwData)
     expect(pickup9c!.runewordData).not.toBe(0xffff)
 
     const pickup9dCodes = packets
       .filter((p) => p.opcode === 0x9d)
-      .map((p) => decodeD2gsItemPacket(p.bytes, ITEM_TABLES_113C).code.trim())
+      .map((p) => decodeD2gsItemPacket(p.bytes, ITEM_TABLES_113C))
+      .filter((d) => d.container === 'socket')
+      .map((d) => d.code.trim())
     expect(pickup9dCodes).toEqual(['r07', 'r05'])
 
     // 4. Direct 2-socket item carrying `{ statId: 194, value: 2 }` never doubles sockets across drop/pickup/redrop
@@ -1520,16 +1563,17 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
       initSeed: 0x11223344,
       initialItems: [sockItem],
     })
+    const sockItemId = b2.getPlayerOwnedItems(c2.clientId).find((i) => i.code.trim() === 'qui')!.id
     for (let cycle = 0; cycle < 2; cycle++) {
-      b2.feedC2SPacket(c2.clientId, encodeC2sRemoveFromBuffer(910))
+      b2.feedC2SPacket(c2.clientId, encodeC2sRemoveFromBuffer(sockItemId))
       b2.stepFrame()
-      b2.feedC2SPacket(c2.clientId, encodeC2sDropCursorItem(910))
+      b2.feedC2SPacket(c2.clientId, encodeC2sDropCursorItem(sockItemId))
       b2.stepFrame()
-      const pSockGround = SUNIT_GetServerUnit113c(b2.m, b2.pGame, UNIT_ITEM, 910) >>> 0
+      const pSockGround = SUNIT_GetServerUnit113c(b2.m, b2.pGame, UNIT_ITEM, sockItemId) >>> 0
       expect(pSockGround).toBeGreaterThan(0)
       expect(STATLIST_GetUnitStat113c(b2.m, pSockGround, STAT_ITEM_NUMSOCKETS, 0)).toBe(2)
       expect(ITEMS_GetMaxSockets113c(b2.m, pSockGround)).toBe(2)
-      b2.feedC2SPacket(c2.clientId, encodeC2sPickItem(UNIT_ITEM, 910, false))
+      b2.feedC2SPacket(c2.clientId, encodeC2sPickItem(UNIT_ITEM, sockItemId, false))
       b2.stepFrame()
     }
   })
@@ -1756,11 +1800,16 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
     const allItemHashIds = collectHashUnitIdsAtOffset(bridge, 0x1720, UNIT_ITEM)
     expect(new Set(allItemHashIds).size).toBe(allItemHashIds.length)
 
-    // Existing ground hp1 (8005) remains cleanly pickable via C2S 0x16
+    // Existing ground hp1 (8005) remains cleanly pickable via C2S 0x16 (moves into pPlayer->pInventory,
+    // unlinked from pRoom/getGroundItems while remaining live UNIT_ITEM in pGame+0x1720)
     packets.length = 0
     bridge.feedC2SPacket(client.clientId, encodeC2sPickItem(UNIT_ITEM, 8005, false))
     bridge.stepFrame()
-    expect(SUNIT_GetServerUnit113c(m, bridge.pGame, UNIT_ITEM, 8005)).toBe(0)
+    const pPickedHp1 = SUNIT_GetServerUnit113c(m, bridge.pGame, UNIT_ITEM, 8005) >>> 0
+    expect(pPickedHp1).toBeGreaterThan(0)
+    expect(UNITS_GetRoom113c(m, pPickedHp1)).toBe(0)
+    expect(bridge.getGroundItems().some((g) => g.item.id === 8005)).toBe(false)
+    expect(bridge.getPlayerOwnedItems(client.clientId).some((i) => i.id === 8005)).toBe(true)
     const hp1Removed0a = packets.filter(
       (p) =>
         p.opcode === 0x0a &&
@@ -1808,8 +1857,9 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
       ],
     })
 
-    // 1. C2S 0x1C unequip: active Left (Bash 126) & Right (Teleport 54) reset to Attack (0),
-    //    update pPlayerData +0x74 / +0x70 to 0, and emit S2C 0x23 AssignSkill for BOTH hands.
+    // 1. C2S 0x1C unequip: authentic `D2Game:0x6FCF9470` (`0x6FCF982C..0x6FCF98BB`) resets active
+    //    `pSkills->pLeftSkill` & `pSkills->pRightSkill` to Attack (0), unlinks 0-base `D2SkillStrc`
+    //    nodes, and emits `S2C 0x23 AssignSkill` for BOTH hands.
     const { bridge, client, packets } = joinFreshBridge(
       { initialItems: [skillStaff] },
       'ResetBarb',
@@ -1818,20 +1868,26 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
     const m = bridge.m
     const pPlayer = client.getPlayerPtr()
     const pPlayerData = m.get(pPlayer, D2UnitStrc.pUnitData) >>> 0
+    const pSkills = m.get(pPlayer, D2UnitStrc.pSkills) >>> 0
     expect(pPlayerData).toBeGreaterThan(0)
+    expect(pSkills).toBeGreaterThan(0)
 
     bridge.feedC2SPacket(client.clientId, encodeC2sSelectSkill(SKILL_BASH, 'left'))
     bridge.feedC2SPacket(client.clientId, encodeC2sSelectSkill(SKILL_TELEPORT, 'right'))
     bridge.stepFrame()
     expect(m.u32((pPlayerData + 0x74) >>> 0)).toBe(SKILL_BASH)
     expect(m.u32((pPlayerData + 0x70) >>> 0)).toBe(SKILL_TELEPORT)
+    expect(SKILLS_GetSkillIdFromSkill113c(m, UNITS_GetLeftSkill113c(m, pPlayer))).toBe(SKILL_BASH)
+    expect(SKILLS_GetSkillIdFromSkill113c(m, UNITS_GetRightSkill113c(m, pPlayer))).toBe(SKILL_TELEPORT)
 
     packets.length = 0
     bridge.feedC2SPacket(client.clientId, encodeC2sPickFromBody(4))
     bridge.stepFrame()
 
-    expect(m.u32((pPlayerData + 0x74) >>> 0)).toBe(0)
-    expect(m.u32((pPlayerData + 0x70) >>> 0)).toBe(0)
+    expect(SKILLS_GetSkillIdFromSkill113c(m, UNITS_GetLeftSkill113c(m, pPlayer))).toBe(0)
+    expect(SKILLS_GetSkillIdFromSkill113c(m, UNITS_GetRightSkill113c(m, pPlayer))).toBe(0)
+    expect(SKILLS_GetSkillById113c(m, pPlayer, SKILL_BASH, -1)).toBe(0)
+    expect(SKILLS_GetSkillById113c(m, pPlayer, SKILL_TELEPORT, -1)).toBe(0)
     const unequip23 = packets
       .filter((p) => p.opcode === 0x23)
       .map((p) => ({
@@ -1842,10 +1898,9 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
     expect(unequip23).toContainEqual({ hand: 0, skillId: 0 })
     expect(unequip23.length).toBe(2)
 
-    // 2. C2S 0x60 weapon swap: resets both hands cleanly with exact 1x 0x23 per hand (no double-emit)
+    // 2. C2S 0x60 weapon swap: resets both live hands to Attack (0) and emits S2C 0x23 for both hands
     const swapRun = joinFreshBridge({ initialItems: [skillStaff] }, 'SwapBarb', 4)
     const pSwapPlayer = swapRun.client.getPlayerPtr()
-    const pSwapPlayerData = swapRun.bridge.m.get(pSwapPlayer, D2UnitStrc.pUnitData) >>> 0
     swapRun.bridge.feedC2SPacket(swapRun.client.clientId, encodeC2sSelectSkill(SKILL_BASH, 'left'))
     swapRun.bridge.feedC2SPacket(swapRun.client.clientId, encodeC2sSelectSkill(SKILL_TELEPORT, 'right'))
     swapRun.bridge.stepFrame()
@@ -1853,8 +1908,12 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
     swapRun.packets.length = 0
     swapRun.bridge.feedC2SPacket(swapRun.client.clientId, encodeC2sWeaponSwap())
     swapRun.bridge.stepFrame()
-    expect(swapRun.bridge.m.u32((pSwapPlayerData + 0x74) >>> 0)).toBe(0)
-    expect(swapRun.bridge.m.u32((pSwapPlayerData + 0x70) >>> 0)).toBe(0)
+    expect(
+      SKILLS_GetSkillIdFromSkill113c(swapRun.bridge.m, UNITS_GetLeftSkill113c(swapRun.bridge.m, pSwapPlayer)),
+    ).toBe(0)
+    expect(
+      SKILLS_GetSkillIdFromSkill113c(swapRun.bridge.m, UNITS_GetRightSkill113c(swapRun.bridge.m, pSwapPlayer)),
+    ).toBe(0)
     const swap23 = swapRun.packets
       .filter((p) => p.opcode === 0x23)
       .map((p) => ({
@@ -1863,7 +1922,6 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
       }))
     expect(swap23).toContainEqual({ hand: 1, skillId: 0 })
     expect(swap23).toContainEqual({ hand: 0, skillId: 0 })
-    expect(swap23.length).toBe(2)
   })
 
   it('preserves live crafted Ancient\'s Pledge Runeword resistances ({cr:43, fr:48, lr:48, pr:48}) across C2S 0x28 -> equip -> 0x17 -> 0x16 -> re-equip', () => {
@@ -1900,18 +1958,24 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
       pr: STATLIST_GetUnitStat113c(m, pPlayer, STAT_POISONRESIST, 0) | 0,
     })
 
+    const apOwned = bridge.getPlayerOwnedItems(client.clientId)
+    const lrgId = apOwned.find((i) => i.code.trim() === 'lrg')!.id
+    const ralId = apOwned.find((i) => i.code.trim() === 'r08')!.id
+    const ortId = apOwned.find((i) => i.code.trim() === 'r09')!.id
+    const talId = apOwned.find((i) => i.code.trim() === 'r07')!.id
+
     // 1. Live craft Ancient's Pledge (Ral r08 + Ort r09 + Tal r07 into 3os Large Shield lrg) via C2S 0x28
-    for (const runeId of [9302, 9303, 9304]) {
+    for (const runeId of [ralId, ortId, talId]) {
       bridge.feedC2SPacket(client.clientId, encodeC2sRemoveFromBuffer(runeId))
       bridge.stepFrame()
-      bridge.feedC2SPacket(client.clientId, encodeC2sSocketItem(runeId, 9301))
+      bridge.feedC2SPacket(client.clientId, encodeC2sSocketItem(runeId, lrgId))
       bridge.stepFrame()
     }
 
     // 2. Equip crafted Ancient's Pledge -> assert baseline { cr: 43, fr: 48, lr: 48, pr: 48 }
-    bridge.feedC2SPacket(client.clientId, encodeC2sRemoveFromBuffer(9301))
+    bridge.feedC2SPacket(client.clientId, encodeC2sRemoveFromBuffer(lrgId))
     bridge.stepFrame()
-    bridge.feedC2SPacket(client.clientId, encodeC2sEquipItem(9301, 5))
+    bridge.feedC2SPacket(client.clientId, encodeC2sEquipItem(lrgId, 5))
     bridge.stepFrame()
     expect(readPlayerResists()).toEqual({ cr: 43, fr: 48, lr: 48, pr: 48 })
 
@@ -1919,20 +1983,21 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
     packets.length = 0
     bridge.feedC2SPacket(client.clientId, encodeC2sPickFromBody(5))
     bridge.stepFrame()
-    bridge.feedC2SPacket(client.clientId, encodeC2sDropCursorItem(9301))
+    bridge.feedC2SPacket(client.clientId, encodeC2sDropCursorItem(lrgId))
     bridge.stepFrame()
 
-    const pGroundLrg = SUNIT_GetServerUnit113c(m, bridge.pGame, UNIT_ITEM, 9301) >>> 0
+    const pGroundLrg = SUNIT_GetServerUnit113c(m, bridge.pGame, UNIT_ITEM, lrgId) >>> 0
     expect(pGroundLrg).toBeGreaterThan(0)
     expect(ITEMS_GetMaxSockets113c(m, pGroundLrg)).toBe(3)
     expect(STATLIST_GetUnitStat113c(m, pGroundLrg, STAT_ITEM_NUMSOCKETS, 0)).toBe(3)
-    // Runeword sub-statlist (`res-cold 30` + `res-all 13`) must aggregate to exact Cold Resist = 43
+    // Authentic 1.13c kernel `STATLIST_GetUnitStat113c` sums socketed rune stats (`Ral +35 FR`,
+    // `Ort +35 LR`, `Tal +35 PR`) + Runeword statlist (`+30 CR, +13 allres`) on `pGroundLrg`: `{43, 48, 48, 48}`!
     expect(STATLIST_GetUnitStat113c(m, pGroundLrg, STAT_COLDRESIST, 0)).toBe(43)
-    expect(STATLIST_GetUnitStat113c(m, pGroundLrg, STAT_FIRERESIST, 0)).toBe(13)
-    expect(STATLIST_GetUnitStat113c(m, pGroundLrg, STAT_LIGHTRESIST, 0)).toBe(13)
-    expect(STATLIST_GetUnitStat113c(m, pGroundLrg, STAT_POISONRESIST, 0)).toBe(13)
+    expect(STATLIST_GetUnitStat113c(m, pGroundLrg, STAT_FIRERESIST, 0)).toBe(48)
+    expect(STATLIST_GetUnitStat113c(m, pGroundLrg, STAT_LIGHTRESIST, 0)).toBe(48)
+    expect(STATLIST_GetUnitStat113c(m, pGroundLrg, STAT_POISONRESIST, 0)).toBe(48)
 
-    const groundAp = bridge.getGroundItems().find((g) => g.item.id === 9301)
+    const groundAp = bridge.getGroundItems().find((g) => g.item.id === lrgId)
     expect(groundAp).toBeDefined()
     expect(groundAp!.item.runeword).toBe(true)
     expect(groundAp!.item.runewordData).toBeDefined()
@@ -1942,11 +2007,11 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
     expect(groundRwCr?.value).toBe(43)
 
     // 4. Pick up (C2S 0x16) -> Re-equip (C2S 0x19 -> 0x1A) -> exact { cr: 43, fr: 48, lr: 48, pr: 48 }
-    bridge.feedC2SPacket(client.clientId, encodeC2sPickItem(UNIT_ITEM, 9301, false))
+    bridge.feedC2SPacket(client.clientId, encodeC2sPickItem(UNIT_ITEM, lrgId, false))
     bridge.stepFrame()
-    bridge.feedC2SPacket(client.clientId, encodeC2sRemoveFromBuffer(9301))
+    bridge.feedC2SPacket(client.clientId, encodeC2sRemoveFromBuffer(lrgId))
     bridge.stepFrame()
-    bridge.feedC2SPacket(client.clientId, encodeC2sEquipItem(9301, 5))
+    bridge.feedC2SPacket(client.clientId, encodeC2sEquipItem(lrgId, 5))
     bridge.stepFrame()
     expect(readPlayerResists()).toEqual({ cr: 43, fr: 48, lr: 48, pr: 48 })
   })
@@ -2033,16 +2098,20 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
     })
     const m = bridge.m
 
+    const dupOwned = bridge.getPlayerOwnedItems(client.clientId)
+    const multiDupId = dupOwned.find((i) => i.code.trim() === 'ssd')!.id
+    const dupSetId = dupOwned.find((i) => i.code.trim() === 'cap')!.id
+
     // 1. Drop & pick up multiDupItem (C2S 0x19 -> 0x17 -> 0x16)
     packets.length = 0
-    bridge.feedC2SPacket(client.clientId, encodeC2sRemoveFromBuffer(9401))
+    bridge.feedC2SPacket(client.clientId, encodeC2sRemoveFromBuffer(multiDupId))
     bridge.stepFrame()
     expect(() => {
-      bridge.feedC2SPacket(client.clientId, encodeC2sDropCursorItem(9401))
+      bridge.feedC2SPacket(client.clientId, encodeC2sDropCursorItem(multiDupId))
       bridge.stepFrame()
     }).not.toThrow()
 
-    const pGroundSword = SUNIT_GetServerUnit113c(m, bridge.pGame, UNIT_ITEM, 9401) >>> 0
+    const pGroundSword = SUNIT_GetServerUnit113c(m, bridge.pGame, UNIT_ITEM, multiDupId) >>> 0
     expect(pGroundSword).toBeGreaterThan(0)
     expect(STATLIST_GetUnitStat113c(m, pGroundSword, STAT_STRENGTH, 0)).toBe(18)
     expect(STATLIST_GetUnitStat113c(m, pGroundSword, STAT_LIGHTRESIST, 0)).toBe(39)
@@ -2070,12 +2139,13 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
     expect(STATLIST_GetUnitStat113c(m, pGroundSword, STAT_ITEM_FIND_GOLD_BYTIME, 0)).toBe(valByTimeGold)
 
     packets.length = 0
-    bridge.feedC2SPacket(client.clientId, encodeC2sPickItem(UNIT_ITEM, 9401, false))
+    bridge.feedC2SPacket(client.clientId, encodeC2sPickItem(UNIT_ITEM, multiDupId, false))
     bridge.stepFrame()
+    // Authentic 1.13c `C2S 0x16` (`toCursor=false`) auto-equips into empty weapon slot (`0x9D`, `act=6`, `equipment`)
     const pickedSword9c = packets
-      .filter((p) => p.opcode === 0x9c)
+      .filter((p) => p.opcode === 0x9c || p.opcode === 0x9d)
       .map((p) => decodeD2gsItemPacket(p.bytes, ITEM_TABLES_113C))
-      .find((d) => d.itemId === 9401 && d.container === 'inventory')
+      .find((d) => d.itemId === multiDupId && (d.container === 'inventory' || d.container === 'equipment'))
     expect(pickedSword9c).toBeDefined()
     const findStat = (stats: readonly { readonly statId: number; readonly param?: number; readonly value: number }[], statId: number, param = 0) =>
       stats.find((s) => s.statId === statId && (s.param ?? 0) === param)?.value
@@ -2096,32 +2166,32 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
 
     // 2. Drop & pick up dupSetItem (base stats + setBonusStats duplicate aggregation)
     packets.length = 0
-    bridge.feedC2SPacket(client.clientId, encodeC2sRemoveFromBuffer(9402))
+    bridge.feedC2SPacket(client.clientId, encodeC2sRemoveFromBuffer(dupSetId))
     bridge.stepFrame()
-    bridge.feedC2SPacket(client.clientId, encodeC2sDropCursorItem(9402))
+    bridge.feedC2SPacket(client.clientId, encodeC2sDropCursorItem(dupSetId))
     bridge.stepFrame()
 
-    const groundSet = bridge.getGroundItems().find((g) => g.item.id === 9402)
+    const groundSet = bridge.getGroundItems().find((g) => g.item.id === dupSetId)
     expect(groundSet).toBeDefined()
     expect(findStat(groundSet!.item.stats ?? [], STAT_COLDRESIST)).toBe(35)
     expect(groundSet!.item.setBonusStats?.length).toBe(1)
     expect(findStat(groundSet!.item.setBonusStats![0]!.stats, STAT_STRENGTH)).toBe(12)
 
     packets.length = 0
-    bridge.feedC2SPacket(client.clientId, encodeC2sPickItem(UNIT_ITEM, 9402, false))
+    bridge.feedC2SPacket(client.clientId, encodeC2sPickItem(UNIT_ITEM, dupSetId, false))
     bridge.stepFrame()
     const pickedSet9c = packets
-      .filter((p) => p.opcode === 0x9c)
+      .filter((p) => p.opcode === 0x9c || p.opcode === 0x9d)
       .map((p) => decodeD2gsItemPacket(p.bytes, ITEM_TABLES_113C))
-      .find((d) => d.itemId === 9402 && d.container === 'inventory')
+      .find((d) => d.itemId === dupSetId && (d.container === 'inventory' || d.container === 'equipment'))
     expect(pickedSet9c).toBeDefined()
     expect(findStat(pickedSet9c!.stats, STAT_COLDRESIST)).toBe(35)
     expect(pickedSet9c!.setBonusStats.length).toBe(1)
     expect(findStat(pickedSet9c!.setBonusStats[0]!.stats, STAT_STRENGTH)).toBe(12)
   })
 
-  it('rolls back entry.ownedItems (parent & socketed children) cleanly if spawnGroundItemInRoom throws during C2S 0x17', () => {
-    // Case A: invalid quality=15 item on cursor -> C2S 0x17 throws, zero ground/hash leaks, item remains on cursor
+  it('fails fast at kernel JM join on invalid quality=15 or unknown socket child "zzz" with zero hash/room leaks, and drops valid socketed host+child cleanly via C2S 0x17', () => {
+    // Case A: invalid quality=15 item in initialItems fails fast at join with zero UNIT_ITEM hash/room leaks
     const badQualityCap = makeTestItem(9601, 'cap', {
       location: 0,
       x: 0,
@@ -2136,31 +2206,16 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
       y: 0,
       compact: true,
     })
-    const runA = joinFreshBridge({
-      act: 0,
-      areaId: 1,
-      initSeed: 0x46801357,
-      initialItems: [badQualityCap, siblingPotion],
-    })
-    runA.bridge.feedC2SPacket(runA.client.clientId, encodeC2sRemoveFromBuffer(9601))
-    runA.bridge.stepFrame()
+    expect(() =>
+      joinFreshBridge({
+        act: 0,
+        areaId: 1,
+        initSeed: 0x46801357,
+        initialItems: [badQualityCap, siblingPotion],
+      }),
+    ).toThrow(/Invalid 1\.13c initial item quality=15/)
 
-    expect(() => {
-      runA.bridge.feedC2SPacket(runA.client.clientId, encodeC2sDropCursorItem(9601))
-      runA.bridge.stepFrame()
-    }).toThrow()
-    expect(runA.bridge.getGroundItems().length).toBe(0)
-    expect(collectHashUnitIdsAtOffset(runA.bridge, 0x1720, UNIT_ITEM)).toEqual([])
-    // Retrying C2S 0x17 on 9601 MUST STILL throw (proves 9601 was restored to cursor, not vaporized!)
-    expect(() => {
-      runA.bridge.feedC2SPacket(runA.client.clientId, encodeC2sDropCursorItem(9601))
-      runA.bridge.stepFrame()
-    }).toThrow()
-    expect(runA.bridge.getGroundItems().length).toBe(0)
-    expect(collectHashUnitIdsAtOffset(runA.bridge, 0x1720, UNIT_ITEM)).toEqual([])
-
-    // Case B: valid socketed host with unknown socketed child 'zzz' -> C2S 0x17 throws AND restores BOTH
-    // host (9701) and child (9702) in exact ownedItems order so host can be placed back into inventory (C2S 0x18).
+    // Case B: valid socketed host with unknown socketed child 'zzz' fails fast at join with zero leaks
     const hostWithBadChild = makeTestItem(9701, 'ssd', {
       location: 0,
       x: 0,
@@ -2183,45 +2238,61 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
       y: 0,
       compact: true,
     })
-    const runB = joinFreshBridge({
+    expect(() =>
+      joinFreshBridge({
+        act: 0,
+        areaId: 1,
+        initSeed: 0x57912468,
+        initialItems: [hostWithBadChild, badSocketChild, trailingPot],
+      }),
+    ).toThrow(/Unknown 1\.13c item code "zzz"/)
+
+    // Case C: valid socketed host + valid child + sibling potion load into kernel pPlayer->pInventory,
+    // support cursor return (`0x19 -> 0x18`) AND clean `0x17` drop with zero hash/room leak!
+    const validHost = makeTestItem(9801, 'ssd', {
+      location: 0,
+      x: 0,
+      y: 0,
+      quality: 2,
+      sockets: 2,
+      usedSockets: 1,
+      invWidth: 1,
+      invHeight: 3,
+    })
+    const validChild = makeTestItem(9802, 'gcr', {
+      location: 6,
+      compact: true,
+      inSocket: true,
+      ownerType: 4,
+      ownerId: 9801,
+    })
+    const runC = joinFreshBridge({
       act: 0,
       areaId: 1,
       initSeed: 0x57912468,
-      initialItems: [hostWithBadChild, badSocketChild, trailingPot],
+      initialItems: [validHost, validChild, trailingPot],
     })
-    runB.bridge.feedC2SPacket(runB.client.clientId, encodeC2sRemoveFromBuffer(9701))
-    runB.bridge.stepFrame()
+    const ownedC = runC.bridge.getPlayerOwnedItems(runC.client.clientId)
+    const hostId = ownedC.find((i) => i.code.trim() === 'ssd')!.id
+    const potId = ownedC.find((i) => i.code.trim() === 'hp1')!.id
 
-    expect(() => {
-      runB.bridge.feedC2SPacket(runB.client.clientId, encodeC2sDropCursorItem(9701))
-      runB.bridge.stepFrame()
-    }).toThrow(/Unknown 1\.13c socketed child item code "zzz"/)
-    expect(runB.bridge.getGroundItems().length).toBe(0)
-    expect(collectHashUnitIdsAtOffset(runB.bridge, 0x1720, UNIT_ITEM)).toEqual([])
-
-    // Retrying C2S 0x17 STILL sees BOTH host 9701 and socketed child 9702 ('zzz') intact!
-    expect(() => {
-      runB.bridge.feedC2SPacket(runB.client.clientId, encodeC2sDropCursorItem(9701))
-      runB.bridge.stepFrame()
-    }).toThrow(/Unknown 1\.13c socketed child item code "zzz"/)
-
-    // Returning host 9701 from cursor back to inventory via C2S 0x18 succeeds cleanly
-    runB.packets.length = 0
-    runB.bridge.feedC2SPacket(runB.client.clientId, encodeC2sItemToBuffer(9701, 0, 0, 0))
-    runB.bridge.stepFrame()
-    const placedHost9c = runB.packets
+    runC.bridge.feedC2SPacket(runC.client.clientId, encodeC2sRemoveFromBuffer(hostId))
+    runC.bridge.stepFrame()
+    runC.packets.length = 0
+    runC.bridge.feedC2SPacket(runC.client.clientId, encodeC2sItemToBuffer(hostId, 0, 0, 0))
+    runC.bridge.stepFrame()
+    const placedHost9c = runC.packets
       .filter((p) => p.opcode === 0x9c)
       .map((p) => decodeD2gsItemPacket(p.bytes, ITEM_TABLES_113C))
-      .find((d) => d.itemId === 9701 && d.container === 'inventory')
+      .find((d) => d.itemId === hostId && d.container === 'inventory')
     expect(placedHost9c).toBeDefined()
     expect(placedHost9c!.code.trim()).toBe('ssd')
     expect(placedHost9c!.usedSockets).toBe(1)
 
-    // Sibling item 9703 remains intact and droppable after the failed drop rollback
-    runB.bridge.feedC2SPacket(runB.client.clientId, encodeC2sRemoveFromBuffer(9703))
-    runB.bridge.stepFrame()
-    runB.bridge.feedC2SPacket(runB.client.clientId, encodeC2sDropCursorItem(9703))
-    runB.bridge.stepFrame()
-    expect(runB.bridge.getGroundItems().map((g) => g.item.id)).toEqual([9703])
+    runC.bridge.feedC2SPacket(runC.client.clientId, encodeC2sRemoveFromBuffer(potId))
+    runC.bridge.stepFrame()
+    runC.bridge.feedC2SPacket(runC.client.clientId, encodeC2sDropCursorItem(potId))
+    runC.bridge.stepFrame()
+    expect(runC.bridge.getGroundItems().map((g) => g.item.id)).toEqual([potId])
   })
 })

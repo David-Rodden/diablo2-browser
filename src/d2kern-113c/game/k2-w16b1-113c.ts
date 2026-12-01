@@ -566,7 +566,7 @@ export function CLIENTS_DisconnectAndSaveClientById_6FC4DC70_113c(
 ): void {
   hitD2GameVa113c(0x6FC4DC70);
   const wGameKey =
-    getClientGameKey !== undefined ? getClientGameKey(dwClientId >>> 0) & 0xffff : m.u16(0x6fd27d98);
+    getClientGameKey !== undefined ? getClientGameKey(dwClientId >>> 0) & 0xffff : 0;
   const pGame = GAME_LookupAndLockGameByKey_6FC4AAE0_113c(m, wGameKey);
   if (pGame === 0) return;
   let pWalk = m.u32((pGame + 0x88) >>> 0);
@@ -2349,12 +2349,12 @@ export function NPCS_OpenNpcShopOrGambleSession_6FCDF810_113c(
   }
   UNITS_SetUnitUpdateFlags113c(m, pNpc, 1);
   if (bGamble === 0) {
-    NPC_TransferInventoryItemsToOwner_6FCDCD90_113c(m, m.u32((pNpc + 0x60) >>> 0), pPlayer);
+    NPC_TransferInventoryItemsToOwner_6FCDCD90_113c(m, m.u32((pNpc + 0x60) >>> 0), pNpc);
     return;
   }
   const pGambleInv = SUNITPROXY_GetPlayerNodeItemInNpcSlot_6FCAFAA0_113c(m, pNpc, pGame, pPlayer);
   if (pGambleInv !== 0) {
-    NPC_TransferInventoryItemsToOwner_6FCDCD90_113c(m, pGambleInv, pPlayer);
+    NPC_TransferInventoryItemsToOwner_6FCDCD90_113c(m, pGambleInv, pNpc);
   }
 }
 

@@ -11,6 +11,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import * as ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/common/inline-helpers.ts'
 import { STATLIST_GetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
@@ -437,10 +438,9 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         initialPlayerStats: { 2: 200, 12: 50 },
         initialItems: [makeEquippedItem(9001, 'zzz', 4)],
       })
-      const clientId = bootHeadlessInGame(bridge, 4)
-      const mon = bridge.spawnMonsterInRoom({ classId: 19, x: 5561, y: 5920, hp: 50, maxHp: 50 })
-      expect(() => attackUpTo5Frames(bridge, clientId, mon.unitId)).toThrow(
-        /Unknown 1\.13c item code "zzz" equipped in weapon hand slot 4/,
+      // Phase 2D-2 kernel JM hydration fails fast at join on unknown item code 'zzz'
+      expect(() => bootHeadlessInGame(bridge, 4)).toThrow(
+        /Unknown 1\.13c item code "zzz" in kernel ItemsTxt linker/,
       )
     })
 
@@ -453,15 +453,14 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         initialPlayerStats: { 2: 200, 12: 50 },
         initialItems: [makeEquippedItem(9002, 'hp1', 4)],
       })
-      const clientId = bootHeadlessInGame(bridge, 4)
-      const mon = bridge.spawnMonsterInRoom({ classId: 19, x: 5561, y: 5920, hp: 50, maxHp: 50 })
-      expect(() => attackUpTo5Frames(bridge, clientId, mon.unitId)).toThrow(
-        /Non-weapon item code "hp1" \(kind=misc, type=hpot\) cannot be equipped in weapon hand slot 4/,
+      // Kernel `0x6FC74810` rejects placing non-weapon misc item 'hp1' in bodyLoc 4 at join
+      expect(() => bootHeadlessInGame(bridge, 4)).toThrow(
+        /Invalid 1\.13c initialItems placement: kernel pPlayer->pInventory placed 0\/1/,
       )
     })
 
     it('throws explicitly on non-hand armor ("cap") and validates off-hand slot 5 even when slot 4 holds a valid weapon', () => {
-      // (a) Non-hand armor ('cap', type=helm) in hand slot 4 must throw
+      // (a) Non-hand armor ('cap', type=helm) in hand slot 4 must throw at join
       const helmBridge = new D2gsKernelBridge113c({
         areaId: 2,
         spawnX: 5560,
@@ -470,10 +469,8 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         initialPlayerStats: { 2: 200, 12: 50 },
         initialItems: [makeEquippedItem(9020, 'cap', 4)],
       })
-      const cidHelm = bootHeadlessInGame(helmBridge, 4)
-      const monHelm = helmBridge.spawnMonsterInRoom({ classId: 19, x: 5561, y: 5920, hp: 50, maxHp: 50 })
-      expect(() => attackUpTo5Frames(helmBridge, cidHelm, monHelm.unitId)).toThrow(
-        /Non-weapon item code "cap" \(kind=armor, type=helm\) cannot be equipped in weapon hand slot 4/,
+      expect(() => bootHeadlessInGame(helmBridge, 4)).toThrow(
+        /Invalid 1\.13c initialItems placement: kernel pPlayer->pInventory placed 0\/1/,
       )
 
       // (b) Order-independent off-hand validation: valid slot 4 'ssd' BEFORE unknown slot 5 'zzz' must throw
@@ -485,10 +482,8 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         initialPlayerStats: { 2: 200, 12: 50 },
         initialItems: [makeEquippedItem(9021, 'ssd', 4), makeEquippedItem(9022, 'zzz', 5)],
       })
-      const cidU = bootHeadlessInGame(offhandUnknown, 4)
-      const monU = offhandUnknown.spawnMonsterInRoom({ classId: 19, x: 5561, y: 5920, hp: 50, maxHp: 50 })
-      expect(() => attackUpTo5Frames(offhandUnknown, cidU, monU.unitId)).toThrow(
-        /Unknown 1\.13c item code "zzz" equipped in weapon hand slot 5/,
+      expect(() => bootHeadlessInGame(offhandUnknown, 4)).toThrow(
+        /Unknown 1\.13c item code "zzz" in kernel ItemsTxt linker/,
       )
 
       // (c) Order-independent off-hand validation: valid slot 4 'ssd' BEFORE non-hand misc slot 5 'hp1' must throw
@@ -500,10 +495,8 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         initialPlayerStats: { 2: 200, 12: 50 },
         initialItems: [makeEquippedItem(9023, 'ssd', 4), makeEquippedItem(9024, 'hp1', 5)],
       })
-      const cidM = bootHeadlessInGame(offhandMisc, 4)
-      const monM = offhandMisc.spawnMonsterInRoom({ classId: 19, x: 5561, y: 5920, hp: 50, maxHp: 50 })
-      expect(() => attackUpTo5Frames(offhandMisc, cidM, monM.unitId)).toThrow(
-        /Non-weapon item code "hp1" \(kind=misc, type=hpot\) cannot be equipped in weapon hand slot 5/,
+      expect(() => bootHeadlessInGame(offhandMisc, 4)).toThrow(
+        /Invalid 1\.13c initialItems placement: kernel pPlayer->pInventory placed 1\/2/,
       )
     })
 
@@ -515,40 +508,55 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         spawnY: 5920,
         initialLeftSkill: 0,
         initialPlayerStats: { 0: 50, 2: 200, 12: 50 },
-        initialItems: [makeInventoryItem(9030, 'aqv', 0, 0), makeInventoryItem(9031, 'sbw', 2, 0)],
+        initialItems: [
+          { ...makeInventoryItem(9030, 'aqv', 0, 0), quantity: 50 },
+          makeInventoryItem(9031, 'sbw', 2, 0),
+        ],
       })
       const cidC2s = bootHeadlessInGame(c2sQuiverBridge, 0)
-      c2sQuiverBridge.feedC2SPacket(cidC2s, makeC2sRemoveFromBuffer(9030))
-      c2sQuiverBridge.feedC2SPacket(cidC2s, makeC2sEquipItem(9030, 5))
-      c2sQuiverBridge.feedC2SPacket(cidC2s, makeC2sRemoveFromBuffer(9031))
-      c2sQuiverBridge.feedC2SPacket(cidC2s, makeC2sEquipItem(9031, 4))
+      const c2sOwned = c2sQuiverBridge.getPlayerOwnedItems(cidC2s)
+      const aqvId = c2sOwned.find((i) => i.code.trim() === 'aqv')!.id
+      const sbwId = c2sOwned.find((i) => i.code.trim() === 'sbw')!.id
+      c2sQuiverBridge.feedC2SPacket(cidC2s, makeC2sRemoveFromBuffer(aqvId))
+      c2sQuiverBridge.stepFrame()
+      c2sQuiverBridge.feedC2SPacket(cidC2s, makeC2sEquipItem(aqvId, 5))
+      c2sQuiverBridge.stepFrame()
+      c2sQuiverBridge.feedC2SPacket(cidC2s, makeC2sRemoveFromBuffer(sbwId))
+      c2sQuiverBridge.stepFrame()
+      c2sQuiverBridge.feedC2SPacket(cidC2s, makeC2sEquipItem(sbwId, 4))
       c2sQuiverBridge.stepFrame()
       const zC2s = c2sQuiverBridge.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 200, maxHp: 200 })
       expect(() => attackUpTo5Frames(c2sQuiverBridge, cidC2s, zC2s.unitId)).not.toThrow()
       expect(STATLIST_GetUnitStat113c(c2sQuiverBridge.m, zC2s.pMonster, STAT_HITPOINTS, 0) >> 8).toBeLessThan(200)
 
-      // (b) initialItems: [aqv@5, sbw@4] (quiver ordered before bow)
+      // (b) initialItems: [aqv@5 (qty 50), sbw@4] (quiver ordered before bow)
       const bowQuiver = new D2gsKernelBridge113c({
         areaId: 2,
         spawnX: 5560,
         spawnY: 5920,
         initialLeftSkill: 0,
         initialPlayerStats: { 0: 50, 2: 200, 12: 50 },
-        initialItems: [makeEquippedItem(9032, 'aqv', 5), makeEquippedItem(9033, 'sbw', 4)],
+        initialItems: [
+          { ...makeEquippedItem(9032, 'aqv', 5), quantity: 50 },
+          makeEquippedItem(9033, 'sbw', 4),
+        ],
       })
       const cidBow = bootHeadlessInGame(bowQuiver, 0)
       const zBow = bowQuiver.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 200, maxHp: 200 })
       expect(() => attackUpTo5Frames(bowQuiver, cidBow, zBow.unitId)).not.toThrow()
       expect(STATLIST_GetUnitStat113c(bowQuiver.m, zBow.pMonster, STAT_HITPOINTS, 0) >> 8).toBeLessThan(200)
 
-      // (c) initialItems: [cqv@5, lxb@4] (Bolts ordered before Light Crossbow)
+      // (c) initialItems: [cqv@5 (qty 50), lxb@4] (Bolts ordered before Light Crossbow)
       const xbowQuiver = new D2gsKernelBridge113c({
         areaId: 2,
         spawnX: 5560,
         spawnY: 5920,
         initialLeftSkill: 0,
         initialPlayerStats: { 0: 50, 2: 200, 12: 50 },
-        initialItems: [makeEquippedItem(9034, 'cqv', 5), makeEquippedItem(9035, 'lxb', 4)],
+        initialItems: [
+          { ...makeEquippedItem(9034, 'cqv', 5), quantity: 50 },
+          makeEquippedItem(9035, 'lxb', 4),
+        ],
       })
       const cidXbow = bootHeadlessInGame(xbowQuiver, 0)
       const zXbow = xbowQuiver.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 200, maxHp: 200 })
@@ -562,7 +570,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         spawnY: 5920,
         initialLeftSkill: 0,
         initialPlayerStats: { 2: 200, 12: 50 },
-        initialItems: [makeEquippedItem(9036, 'aqv', 5)],
+        initialItems: [{ ...makeEquippedItem(9036, 'aqv', 5), quantity: 50 }],
       })
       const cidQ = bootHeadlessInGame(quiverOnly, 0)
       const zQ = quiverOnly.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 200, maxHp: 200 })
@@ -603,17 +611,71 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
       expect(endHpB).toBeLessThan(200)
     })
 
-    it('positive control: 1H ("ssd") and 2H-only ("sbw") weapons attack cleanly', () => {
-      for (const code of ['ssd', 'sbw']) {
+    it('throws RangeError at join when non-compact initialItems has out-of-range quality (0 or 9)', () => {
+      // `quality: 9` is outside 1.13c valid range 1..8
+      const bridgeQ9 = new D2gsKernelBridge113c({
+        areaId: 1,
+        spawnX: 5560,
+        spawnY: 5920,
+        initialItems: [
+          makeTestItem({
+            id: 9031,
+            code: 'cap',
+            location: 0,
+            container: 'inventory',
+            storePage: 1,
+            gridX: 0,
+            gridY: 0,
+            quality: 9,
+          }),
+        ],
+      })
+      expect(() => bootHeadlessInGame(bridgeQ9, 1)).toThrow(
+        new RangeError('Invalid 1.13c initial item quality=9 for code="cap" (expected 1..8)'),
+      )
+
+      // `quality: 0` (e.g. from corrupt external JSON save payload) is outside 1.13c valid range 1..8
+      const badQ0Item: ItemData = JSON.parse(
+        JSON.stringify({ ...makeInventoryItem(9030, 'cap', 0, 0), quality: 0 }),
+      )
+      const bridgeQ0 = new D2gsKernelBridge113c({
+        areaId: 1,
+        spawnX: 5560,
+        spawnY: 5920,
+        initialItems: [badQ0Item],
+      })
+      expect(() => bootHeadlessInGame(bridgeQ0, 1)).toThrow(
+        new RangeError('Invalid 1.13c initial item quality=0 for code="cap" (expected 1..8)'),
+      )
+    })
+
+    it('positive control: 1H ("ssd"), 2H melee ("pax"), and 2H bow ("sbw" + "aqv" ammo) weapons attack cleanly', () => {
+      const setups: ReadonlyArray<readonly [string, readonly ItemData[]]> = [
+        ['ssd', [makeEquippedItem(9010, 'ssd', 4)]],
+        ['pax', [makeEquippedItem(9011, 'pax', 4)]],
+        ['sbw', [makeEquippedItem(9012, 'sbw', 4), { ...makeEquippedItem(9013, 'aqv', 5), quantity: 50 }]],
+      ]
+      for (const [code, items] of setups) {
         const bridge = new D2gsKernelBridge113c({
           areaId: 2,
           spawnX: 5560,
           spawnY: 5920,
           initialLeftSkill: 0,
-          initialPlayerStats: { 2: 200, 12: 50 },
-          initialItems: [makeEquippedItem(9010, code, 4)],
+          // Authentic 1.13c Weapons.txt: `pax` (Poleaxe) requires `reqstr = 62` (`2handmindam = 18`)
+          initialPlayerStats: { 0: 70, 2: 200, 12: 50 },
+          initialItems: items,
         })
         const cid = bootHeadlessInGame(bridge, 0)
+        const pClient = bridge.m.u32((bridge.pGame + 0x88) >>> 0) >>> 0
+        const pPlayer = bridge.m.u32((pClient + 0x174) >>> 0) >>> 0
+        expect(pPlayer).toBeGreaterThan(0)
+        if (code === 'pax') {
+          expect(STATLIST_GetUnitStat113c(bridge.m, pPlayer, 23, 0)).toBe(18)
+        } else if (code === 'sbw') {
+          expect(STATLIST_GetUnitStat113c(bridge.m, pPlayer, 23, 0)).toBeGreaterThan(0)
+        } else {
+          expect(STATLIST_GetUnitStat113c(bridge.m, pPlayer, 21, 0)).toBeGreaterThan(0)
+        }
         const zombie = bridge.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 200, maxHp: 200 })
         expect(() => attackUpTo5Frames(bridge, cid, zombie.unitId)).not.toThrow()
         const endHp = STATLIST_GetUnitStat113c(bridge.m, zombie.pMonster, STAT_HITPOINTS, 0) >> 8
@@ -760,40 +822,84 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
       expect(closeEvents).toBe(1)
     })
 
-    it('getItemGridSize throws on unknown item code via spawnGroundItemInRoom', () => {
+    it('getItemGridSize / kernel ItemsTxt linker throws on unknown item code via spawnGroundItemInRoom', () => {
       const bridge = new D2gsKernelBridge113c({ areaId: 1 })
       expect(() => bridge.spawnGroundItemInRoom({ code: 'zzz' }, 5560, 5920)).toThrow(
-        /Unknown 1\.13c item code "zzz" in getItemGridSize/,
+        /Unknown 1\.13c item code "zzz" in (kernel ItemsTxt linker|getItemGridSize)/,
       )
     })
 
-    it('vendor sell (0x33) propagates computeTransactionCost113c error on unknown item code', () => {
-      const bridge = new D2gsKernelBridge113c({
+    it('vendor sell (0x33) rejects unknown item code at kernel join AND rejects invalid item GUIDs cleanly without corrupting gold', () => {
+      const badBridge = new D2gsKernelBridge113c({
         areaId: 1,
         spawnX: 5560,
         spawnY: 5920,
         initialItems: [makeInventoryItem(9101, 'zzz', 0, 0)],
       })
-      const cid = bootHeadlessInGame(bridge, 1)
-      const charsi = bridge.spawnMonsterInRoom({ classId: 154, x: 5561, y: 5920 })
-      bridge.feedC2SPacket(cid, makeC2sEntityAction(1, charsi.unitId))
-      bridge.stepFrame()
-      bridge.feedC2SPacket(cid, makeC2sNpcSell(charsi.unitId, 9101))
-      expect(() => bridge.stepFrame()).toThrow(/zzz|Unknown|missing/i)
+      expect(() => bootHeadlessInGame(badBridge, 1)).toThrow(
+        /Unknown 1\.13c item code "zzz" in kernel ItemsTxt linker/,
+      )
+
+      const okBridge = new D2gsKernelBridge113c({
+        areaId: 1,
+        spawnX: 5560,
+        spawnY: 5920,
+        initialPlayerStats: { 14: 10000 },
+      })
+      const cid = bootHeadlessInGame(okBridge, 1)
+      const charsi = okBridge.spawnMonsterInRoom({ classId: 154, x: 5561, y: 5920 })
+      const p13 = new Uint8Array(9)
+      p13[0] = 0x13
+      new DataView(p13.buffer).setUint32(1, 1, true)
+      new DataView(p13.buffer).setUint32(5, charsi.unitId, true)
+      okBridge.feedC2SPacket(cid, p13)
+      okBridge.stepFrame()
+      okBridge.feedC2SPacket(cid, makeC2sEntityAction(1, charsi.unitId))
+      okBridge.stepFrame()
+      okBridge.drainUncompressedS2CPackets(cid)
+      okBridge.feedC2SPacket(cid, makeC2sNpcSell(charsi.unitId, 999999))
+      okBridge.stepFrame()
+      const sellPkts = okBridge.drainUncompressedS2CPackets(cid)
+      expect(sellPkts.some((p) => p.opcode === 0x2a && p.bytes[1] === 3)).toBe(false) // must NOT succeed
+      const pOkPlayer = okBridge.registerHeadlessClient(cid).getPlayerPtr()
+      expect(
+        STATLIST_GetUnitStat113c(okBridge.m, pOkPlayer, 14, 0) >>> 0,
+      ).toBe(10000)
     })
 
-    it('vendor single repair (0x35) propagates computeTransactionCost113c error on damaged unknown item code', () => {
-      const bridge = new D2gsKernelBridge113c({
+    it('vendor single repair (0x35) rejects unknown item code at kernel join AND rejects invalid item GUIDs cleanly', () => {
+      const badBridge = new D2gsKernelBridge113c({
         areaId: 1,
         spawnX: 5560,
         spawnY: 5920,
         initialPlayerStats: { 14: 10000 },
         initialItems: [makeEquippedItem(9102, 'zzz', 1, 1, 10)],
       })
-      const cid = bootHeadlessInGame(bridge, 1)
-      const charsi = bridge.spawnMonsterInRoom({ classId: 154, x: 5561, y: 5920 })
-      bridge.feedC2SPacket(cid, makeC2sNpcRepairSingle(charsi.unitId, 9102))
-      expect(() => bridge.stepFrame()).toThrow(/zzz|Unknown|missing/i)
+      expect(() => bootHeadlessInGame(badBridge, 1)).toThrow(
+        /Unknown 1\.13c item code "zzz" in kernel ItemsTxt linker/,
+      )
+
+      const okBridge = new D2gsKernelBridge113c({
+        areaId: 1,
+        spawnX: 5560,
+        spawnY: 5920,
+        initialPlayerStats: { 14: 10000 },
+      })
+      const cid = bootHeadlessInGame(okBridge, 1)
+      const charsi = okBridge.spawnMonsterInRoom({ classId: 154, x: 5561, y: 5920 })
+      const p13 = new Uint8Array(9)
+      p13[0] = 0x13
+      new DataView(p13.buffer).setUint32(1, 1, true)
+      new DataView(p13.buffer).setUint32(5, charsi.unitId, true)
+      okBridge.feedC2SPacket(cid, p13)
+      okBridge.stepFrame()
+      okBridge.drainUncompressedS2CPackets(cid)
+      okBridge.feedC2SPacket(cid, makeC2sNpcRepairSingle(charsi.unitId, 999999))
+      okBridge.stepFrame()
+      const repPkts = okBridge.drainUncompressedS2CPackets(cid)
+      const tx2a = repPkts.find((p) => p.opcode === 0x2a)
+      expect(tx2a).toBeDefined()
+      expect(tx2a!.bytes[1]).toBe(0) // failure txType
     })
 
     it('area/act/difficulty validators and constructors reject out-of-range and contradictory (act, areaId) values with RangeError', () => {
@@ -885,16 +991,60 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         expect(re.test(combined), `Forbidden silent fallback resurfaced: ${label}`).toBe(false)
       }
 
-      // Zero bare `catch {` in local-kernel-d2gs-adapter-113c.ts
-      expect(/\bcatch\s*\{/.test(adapterSrc), 'Bare catch{} forbidden in adapter').toBe(false)
+      // AST CatchClause guard across local-kernel-d2gs-adapter-113c.ts AND the ENTIRE d2gs-kernel-bridge-113c.ts:
+      // detects bare `catch {}`, comment-separated `catch /*...*/ {}`, empty `catch (e) {}`, and
+      // silent non-rethrowing catches alike.
+      const findSilentCatchClauses = (fileName: string, src: string): readonly string[] => {
+        const sf = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, true)
+        const violations: string[] = []
+        const hasDirectThrow = (node: ts.Node): boolean => {
+          if (ts.isThrowStatement(node)) return true
+          let found = false
+          ts.forEachChild(node, (child) => {
+            if (!found && !ts.isFunctionLike(child) && hasDirectThrow(child)) found = true
+          })
+          return found
+        }
+        const visit = (node: ts.Node): void => {
+          if (ts.isCatchClause(node)) {
+            const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf))
+            if (node.variableDeclaration === undefined) {
+              violations.push(`${fileName}:${line + 1} bare catch without variable declaration`)
+            } else if (node.block.statements.length === 0) {
+              violations.push(`${fileName}:${line + 1} empty catch block`)
+            } else if (!hasDirectThrow(node.block)) {
+              violations.push(`${fileName}:${line + 1} catch block does not rethrow`)
+            }
+          }
+          ts.forEachChild(node, visit)
+        }
+        visit(sf)
+        return violations
+      }
 
-      // Zero bare `catch {` in bridge vendor buy/sell/repair handlers (between handleC2SBuyItem and handleC2SClickButton)
-      const buyStart = bridgeSrc.indexOf('private handleC2SBuyItem(')
-      const clickStart = bridgeSrc.indexOf('private handleC2SClickButton(')
-      expect(buyStart).toBeGreaterThan(0)
-      expect(clickStart).toBeGreaterThan(buyStart)
-      const vendorRegion = bridgeSrc.slice(buyStart, clickStart)
-      expect(/\bcatch\s*\{/.test(vendorRegion), 'Bare catch{} forbidden in bridge vendor handlers').toBe(false)
+      // Self-checks verifying AST guard rejects every silent-catch bypass syntax
+      expect(findSilentCatchClauses('synthetic.ts', 'try { f() } catch {}')).toHaveLength(1)
+      expect(findSilentCatchClauses('synthetic.ts', 'try { f() } catch /* ignore */ {}')).toHaveLength(1)
+      expect(findSilentCatchClauses('synthetic.ts', 'try { f() } catch (e) {}')).toHaveLength(1)
+      expect(findSilentCatchClauses('synthetic.ts', 'try { f() } catch (e) { /* swallow */ }')).toHaveLength(1)
+      expect(findSilentCatchClauses('synthetic.ts', 'try { f() } catch (e) { cleanup(e) }')).toHaveLength(1)
+      expect(
+        findSilentCatchClauses('synthetic.ts', 'try { f() } catch (e) { cleanup(); throw e }'),
+      ).toHaveLength(0)
+
+      expect(
+        findSilentCatchClauses('local-kernel-d2gs-adapter-113c.ts', adapterSrc),
+        'Silent/bare/empty catch forbidden in adapter',
+      ).toEqual([])
+      expect(
+        findSilentCatchClauses('d2gs-kernel-bridge-113c.ts', bridgeSrc),
+        'Silent/bare/empty catch forbidden across ENTIRE bridge',
+      ).toEqual([])
+
+      // Phase 2D-2 retirement guard: legacy shadow handlers and ownedItems array must not resurface
+      expect(bridgeSrc.includes('private handleC2SBuyItem(')).toBe(false)
+      expect(bridgeSrc.includes('private handleC2SClickButton(')).toBe(false)
+      expect(/\bownedItems\b/.test(bridgeSrc)).toBe(false)
     })
   })
 })

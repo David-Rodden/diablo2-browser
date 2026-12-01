@@ -350,6 +350,8 @@ import {
   OBJECTS_SpawnDensityWithSecondaryTorch113c,
   ROOM_DeactivateAnyUnitInRoom113c,
   SUNIT_FreeUnit113c,
+  destroyUnitInventoryNodesIfAny113c,
+  flushPendingEndOfFrameFlag1Items113c,
   registerSecondaryTargetSpotObjectHook113c,
 } from './replay-final11-113c.ts'
 import {
@@ -520,6 +522,7 @@ import {
   AI_Think_Raven_6FCCA1D0_113c,
   AI_Think_SandMaggot_6FCA9870_113c,
   AI_Think_ShadowWarriorAndMaster_6FCC9E80_113c,
+  C2S_ExecuteEntityInteractionOrRunToTarget_6FCF01D0_113c,
   MONSTER_SpawnUniqueBossWithChampionMinionPack_6FC679B0_113c,
 } from './k2-w12b1-113c.ts'
 import {
@@ -1163,16 +1166,15 @@ export interface D2ItemsTxtRecord113c {
 
 let replayStackPtr113c = 0x7fb90000
 
-function hasHydratedItemTables113c(m: Memory113c): boolean {
-  try {
-    return (
-      m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) !== 0 &&
-      m.u32(0x6fdefb94) !== 0 &&
-      m.u32(0x6fdd908c) !== 0
-    )
-  } catch {
-    return false
-  }
+export function hasHydratedItemTables113c(m: Memory113c): boolean {
+  return (
+    hasLoadedU32_113c(m, D2COMMON_SGPT_DATATABLES_VA_113C) &&
+    m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) !== 0 &&
+    hasLoadedU32_113c(m, 0x6fdefb94) &&
+    m.u32(0x6fdefb94) !== 0 &&
+    hasLoadedU32_113c(m, 0x6fdd908c) &&
+    m.u32(0x6fdd908c) !== 0
+  )
 }
 
 /**
@@ -4231,18 +4233,36 @@ export function stepFallenSliceFrame113c(
                 const interactAction = mem.u32((pPlayerData + 0x154) >>> 0) | 0
                 const targetType = PLAYER_GetParam158_113c(mem, plr) >>> 0
                 const targetId = PLAYER_GetParam15C_113c(mem, plr) >>> 0
-                if (interactAction < 0 && k4ReplayBridge !== null) {
+                if (interactAction < 0) {
                   mem.setU32((pPlayerData + 0x150) >>> 0, 0)
                   PLAYER_FinishModeAndResetToNeutral113c(mem, pg, plr, arg14, arg18)
                   syncPlayerNeutralAnimAfterReset113c(world, plr)
-                  k4ReplayBridge.executeQueuedPlayerEntityInteract(
-                    mem,
-                    pg,
-                    plr,
-                    interactAction,
-                    targetType,
-                    targetId,
-                  )
+                  if (k4ReplayBridge !== null) {
+                    k4ReplayBridge.executeQueuedPlayerEntityInteract(
+                      mem,
+                      pg,
+                      plr,
+                      interactAction,
+                      targetType,
+                      targetId,
+                    )
+                  } else {
+                    C2S_ExecuteEntityInteractionOrRunToTarget_6FCF01D0_113c(
+                      mem as SparseMemory113c,
+                      targetType >>> 0,
+                      pg >>> 0,
+                      interactAction === -2 ? 1 : 0,
+                      plr >>> 0,
+                      targetId >>> 0,
+                    )
+                    if (plr !== 0 && mem.u32(plr >>> 0) === 0) {
+                      const pPd = mem.u32((plr + 0x14) >>> 0) >>> 0
+                      if (pPd !== 0) {
+                        mem.setU32((pPd + 0x150) >>> 0, 0)
+                      }
+                    }
+                    PLAYER_FinishModeAndResetToNeutral113c(mem, pg >>> 0, plr >>> 0, 0, 0)
+                  }
                   syncActRoomsAndUnitsIntoWorld113c(world)
                   return 1
                 }
@@ -4911,9 +4931,23 @@ export function stepFallenSliceFrame113c(
     }
   }
 
-  // 0x6FCBD850 + 0x6FD00860 end-of-frame room update sweep: clears unit notify lists (`+0xEC`),
-  // dirty GFX state dwords (`pStateFlags[6..11]`), `pRoom->pUpdateList`, and per-tick sync bits.
+  // 0x6FCBD850 + 0x6FD00860 end-of-frame room update sweep: clears inventory update nodes
+  // (`0x6FCBB3B0`), unit notify lists (`+0xEC`), dirty GFX state dwords (`pStateFlags[6..11]`),
+  // `pRoom->pUpdateList`, and per-tick sync bits.
+  // CRITICAL ORDERING: `GAME_ClearAllActRoomUpdateLists113c` (`0x6FCBD850`) MUST run BEFORE
+  // `UNITROOM_ClearUpdateQueue113c` wipes `pRoom + 0x1C` so `0x6FCBB3B0` sees live update-list
+  // units and cleans up `pInventory->pFirstNode`, `D2ItemData+0x14`, `dwFlagsEx`, and `flag 1`
+  // consumed items (preventing infinite S2C re-broadcasts).
+  if (hasHydratedItemTables113c(m)) {
+    GAME_ClearAllActRoomUpdateLists113c(m, pGame)
+    for (const [uPtr, pu] of world.pathUnitByPtr) {
+      pu.dwFlags = m.get(uPtr, D2UnitStrc.dwFlags) >>> 0
+    }
+  }
   const clearRoomUnitPerTickState = (uUpd: number): void => {
+    if (!hasHydratedItemTables113c(m)) {
+      destroyUnitInventoryNodesIfAny113c(m, uUpd, pGame)
+    }
     if (hasHydratedItemTables113c(m)) {
       SUNIT_DeactivateUnitStatesAndEvents113c(m, uUpd, pGame)
       const pu = world.pathUnitByPtr.get(uUpd)
@@ -4933,12 +4967,15 @@ export function stepFallenSliceFrame113c(
     }
     STATLIST_FreeModStats113c(m, uUpd)
     UNIT_FreeEventNotifyList113c(m, uUpd)
+    m.setU32((uUpd + 0xc8) >>> 0, (m.u32((uUpd + 0xc8) >>> 0) & 0xffdee7ff) >>> 0)
     const uType = m.get(uUpd, D2UnitStrc.dwUnitType)
     if (uType === UNIT_PLAYER) {
       const pPlrData = m.get(uUpd, D2UnitStrc.pUnitData) >>> 0
       if (pPlrData === 0 || hasLoadedU32_113c(m, (pPlrData + 0x34) >>> 0)) {
         D2GAME_ARENA_ClearPlayerArenaFlags113c(m, uUpd)
       }
+    } else if (uType === UNIT_MONSTER) {
+      m.setU32((uUpd + 0xc8) >>> 0, (m.u32((uUpd + 0xc8) >>> 0) & 0xfffeffff) >>> 0)
     } else if (uType === UNIT_ITEM) {
       SUNIT_ClearItemPerTickCommandFlags_6FD00986_113c(m, uUpd)
     }
@@ -4951,9 +4988,6 @@ export function stepFallenSliceFrame113c(
       uUpd = nextU
     }
     UNITROOM_ClearUpdateQueue113c(m, rPtr)
-  }
-  if (hasHydratedItemTables113c(m)) {
-    GAME_ClearAllActRoomUpdateLists113c(m, pGame)
   }
   for (let actIdx = 0; actIdx < 5; actIdx++) {
     const pActCur = m.u32((pGame + 0xbc + actIdx * 4) >>> 0) >>> 0
@@ -4970,6 +5004,10 @@ export function stepFallenSliceFrame113c(
       UNITROOM_ClearUpdateQueue113c(m, r)
       r = m.u32((r + 0x7c) >>> 0) >>> 0
     }
+    m.setU32(pActCur, 0)
+  }
+  if (!hasHydratedItemTables113c(m)) {
+    flushPendingEndOfFrameFlag1Items113c(m, pGame)
   }
   for (const pUnit of world.unitsByKey.values()) {
     const curFlags = m.get(pUnit, D2UnitStrc.dwFlags)

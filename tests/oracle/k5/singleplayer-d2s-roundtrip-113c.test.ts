@@ -486,10 +486,22 @@ describe('[K5] Single-Player .d2s Skills, Hotkeys, playersX & Items Round-Trip P
     expect(SKILLS_GetSkillLevel113c(adapter.bridge.m, pPlayer, pFb, 0)).toBe(0)
     expect(SKILLS_GetSkillLevel113c(adapter.bridge.m, pPlayer, pFb, 1)).toBe(2)
 
-    // Verify exportD2s() preserves all 5 items losslessly
+    // Verify exportD2s() preserves all 5 items losslessly (kernel JM join orders equipment before
+    // inventory/stash before belt so 4-row belts equip prior to belt potion validation).
     const exported = readD2sSave113c(adapter.exportD2s(), tables)
     expect(exported.items.length).toBe(5)
-    expect(exported.items.map((it) => it.code.trim())).toEqual(['cap', 'sst', 'hp1', 'tsc', 'box'])
+    expect(exported.items.map((it) => it.code.trim()).sort()).toEqual([
+      'box',
+      'cap',
+      'hp1',
+      'sst',
+      'tsc',
+    ])
+    expect(exported.items.find((it) => it.code.trim() === 'cap')?.bodyLoc).toBe(1)
+    expect(exported.items.find((it) => it.code.trim() === 'sst')?.bodyLoc).toBe(4)
+    expect(exported.items.find((it) => it.code.trim() === 'hp1')?.location).toBe(2)
+    expect(exported.items.find((it) => it.code.trim() === 'tsc')?.storagePage).toBe(1)
+    expect(exported.items.find((it) => it.code.trim() === 'box')?.storagePage).toBe(5)
 
     session.leaveGame()
   })

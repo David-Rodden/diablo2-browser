@@ -44,23 +44,28 @@ export const NAMED_2031_LEGACY_FILES: readonly string[] = [
 
 /**
  * Ratchet status of each #2031-named file from `src/server/net/d2gs-kernel-bridge-113c.ts`.
- * Shrinks per phase (2B: formulas -> none; 2C: drop-tables direct -> none; 2D: vendor/tx/cube/drop-tables -> none).
+ * Shrinks per phase (2B: formulas -> none; 2C: drop-tables direct -> none; 2D-2: ALL 5/5 -> none/none).
  */
 export const EXPECTED_NAMED_2031_STATUS: Readonly<
   Record<string, { readonly direct: ReachabilityStatus; readonly transitive: ReachabilityStatus }>
 > = {
-  'src/common/items/drop-tables.ts': { direct: 'none', transitive: 'value' },
-  'src/common/items/transaction-cost.ts': { direct: 'value', transitive: 'value' },
-  'src/common/items/vendor-generator.ts': { direct: 'value', transitive: 'value' },
+  'src/common/items/drop-tables.ts': { direct: 'none', transitive: 'none' },
+  'src/common/items/transaction-cost.ts': { direct: 'none', transitive: 'none' },
+  'src/common/items/vendor-generator.ts': { direct: 'none', transitive: 'none' },
   'src/common/skills/formulas.ts': { direct: 'none', transitive: 'none' },
-  'src/server/items/cube-engine-113c.ts': { direct: 'value', transitive: 'value' },
+  'src/server/items/cube-engine-113c.ts': { direct: 'none', transitive: 'none' },
 }
 
 // ============================================================================
 // Bridge (`src/server/net/d2gs-kernel-bridge-113c.ts`) Shrink-Only Allow-Lists
-// Phase 2C-2 ratchet: 14 direct (13 value + 1 type-only), 81 transitive (66 value + 15 type-only).
-// Retired in Phase 2C-2: direct `src/common/items/drop-tables.ts` (`15->14` direct; remains
-// transitively value-reached via Phase 2D `vendor-generator.ts`).
+// Phase 2D-2 ratchet: 3 direct (3 value + 0 type-only), 24 transitive (13 value + 11 type-only).
+// Retired in Phase 2D-2: ALL 11 item/vendor/NPC/cube/rng direct imports (`14->3` direct, `81->24`
+// transitive): `belt-model.ts`, `embedded-drop-tables.ts`, `equip-req-113c.ts`, `inventory-model.ts`,
+// `transaction-cost.ts`, `vendor-generator.ts`, `items.ts` (type-only), `npc-table.ts`,
+// `cube-engine-113c.ts`, `server-item-data.ts`, and direct `d2-rng.ts` (remains transitively
+// reached via Phase 2E `act-spawn-location.ts`/`acts.ts`). ALL 5/5 #2031-named files reach
+// `{ direct: 'none', transitive: 'none' }` and ZERO `src/*/items/*` modules remain anywhere!
+// Retired in Phase 2C-2: direct `src/common/items/drop-tables.ts` (`15->14` direct).
 // Retired in Phase 2B-2b: direct & transitive `calc-ast.ts`, `experience-113c.ts`, `formulas.ts`
 // (first #2031-named file to reach `{ direct: 'none', transitive: 'none' }`!), plus transitive
 // `mul-div-113c.ts` (value) and `data-registry.ts`, `animdata.ts`, `levels-meta.ts` (type-only).
@@ -70,98 +75,33 @@ export const EXPECTED_NAMED_2031_STATUS: Readonly<
 // `monstats2-flags.ts`, `monstats2-flags-data.ts`, `monster-path-data.ts`.
 // ============================================================================
 
-export const MAX_BRIDGE_DIRECT_LEGACY = 14
-export const MAX_BRIDGE_TRANSITIVE_VALUE_LEGACY = 66
-export const MAX_BRIDGE_TRANSITIVE_TYPE_ONLY_LEGACY = 15
-export const MAX_BRIDGE_TRANSITIVE_TOTAL_LEGACY = 81
+export const MAX_BRIDGE_DIRECT_LEGACY = 3
+export const MAX_BRIDGE_TRANSITIVE_VALUE_LEGACY = 13
+export const MAX_BRIDGE_TRANSITIVE_TYPE_ONLY_LEGACY = 11
+export const MAX_BRIDGE_TRANSITIVE_TOTAL_LEGACY = 24
 
 export const ALLOWED_BRIDGE_DIRECT_LEGACY_VALUE_FILES: readonly string[] = [
-  'src/common/items/belt-model.ts',
-  'src/common/items/embedded-drop-tables.ts',
-  'src/common/items/equip-req-113c.ts',
-  'src/common/items/inventory-model.ts',
-  'src/common/items/transaction-cost.ts',
-  'src/common/items/vendor-generator.ts',
-  'src/common/rng/d2-rng.ts',
   'src/common/units/classes.ts',
-  'src/common/units/npc-table.ts',
   'src/common/world/act-spawn-location.ts',
   'src/common/world/objects-meta.ts',
-  'src/server/items/cube-engine-113c.ts',
-  'src/server/items/server-item-data.ts',
 ]
 
-export const ALLOWED_BRIDGE_DIRECT_LEGACY_TYPE_ONLY_FILES: readonly string[] = [
-  'src/common/items/items.ts',
-]
+export const ALLOWED_BRIDGE_DIRECT_LEGACY_TYPE_ONLY_FILES: readonly string[] = []
 
 export const ALLOWED_BRIDGE_TRANSITIVE_LEGACY_VALUE_FILES: readonly string[] = [
-  'src/common/data/canonical-drop-data.ts',
-  'src/common/data/canonical-npc-dialog-table.ts',
-  'src/common/data/canonical-tbl-strings.ts',
-  'src/common/data/canonical-vendor-data.ts',
-  'src/common/data/skills-catalog.ts',
   'src/common/formats/automap-table.ts',
   'src/common/formats/ds1.ts',
   'src/common/formats/dt1.ts',
   'src/common/formats/pl2.ts',
   'src/common/formats/reader.ts',
   'src/common/formats/sprite.ts',
-  'src/common/formats/tbl.ts',
-  'src/common/i18n/tooltip-i18n.ts',
-  'src/common/items/affix-generator.ts',
-  'src/common/items/affixes.ts',
-  'src/common/items/armor.ts',
-  'src/common/items/auto-tc.ts',
-  'src/common/items/automagic.ts',
-  'src/common/items/baked-ui-meta.ts',
-  'src/common/items/belt-model.ts',
-  'src/common/items/charged-skill.ts',
-  'src/common/items/cursor-meta.ts',
-  'src/common/items/damage-merge.ts',
-  'src/common/items/dgrp-line.ts',
-  'src/common/items/drop-tables.ts',
-  'src/common/items/embedded-drop-tables.ts',
-  'src/common/items/equip-req-113c.ts',
-  'src/common/items/gems-data.ts',
-  'src/common/items/gems.ts',
-  'src/common/items/inventory-model.ts',
-  'src/common/items/item-bridge.ts',
-  'src/common/items/item-inv-trans-data.ts',
-  'src/common/items/item-ratio.ts',
-  'src/common/items/item-tooltip.ts',
-  'src/common/items/item-types.ts',
-  'src/common/items/item-upgrade.ts',
-  'src/common/items/items.ts',
-  'src/common/items/misc-items.ts',
-  'src/common/items/properties.ts',
-  'src/common/items/quest-item-difficulty.ts',
-  'src/common/items/rare-names.ts',
-  'src/common/items/runeword-socket.ts',
-  'src/common/items/runeword.ts',
-  'src/common/items/set-items.ts',
-  'src/common/items/tables.ts',
-  'src/common/items/transaction-cost.ts',
-  'src/common/items/treasure-class.ts',
-  'src/common/items/treasure-engine.ts',
-  'src/common/items/unique-items.ts',
-  'src/common/items/vendor-generator.ts',
-  'src/common/items/weapons.ts',
   'src/common/rng/d2-rng.ts',
-  'src/common/skills/skills-data.ts',
   'src/common/units/classes.ts',
   'src/common/units/cof-boxes-113c.ts',
   'src/common/units/monstats-113c-data.ts',
-  'src/common/units/monster-mode-missiles-113c.ts',
-  'src/common/units/monsters-data.ts',
-  'src/common/units/npc-table.ts',
   'src/common/world/act-spawn-location.ts',
   'src/common/world/acts.ts',
-  'src/common/world/levels-monlvl-113c.ts',
   'src/common/world/objects-meta.ts',
-  'src/server/items/cube-engine-113c.ts',
-  'src/server/items/cubemain-data-113c.ts',
-  'src/server/items/server-item-data.ts',
 ]
 
 export const ALLOWED_BRIDGE_TRANSITIVE_LEGACY_TYPE_ONLY_FILES: readonly string[] = [
@@ -176,10 +116,6 @@ export const ALLOWED_BRIDGE_TRANSITIVE_LEGACY_TYPE_ONLY_FILES: readonly string[]
   'src/common/mpq/implode.ts',
   'src/common/mpq/mount.ts',
   'src/common/mpq/source.ts',
-  'src/common/skills/skills-meta.ts',
-  'src/common/units/unit-types.ts',
-  'src/common/world/npc.ts',
-  'src/common/world/quests.ts',
 ]
 
 // ============================================================================
@@ -378,7 +314,7 @@ describe('[K5 / #2031] Bridge AST import-graph ratchet gate (src/server/net/d2gs
     expect(report.nonItemsServerFiles).toEqual([])
   })
 
-  it('enforces exact shrink-only direct legacy allow-list (13 value + 1 type-only, 0 padding, 0 additions)', () => {
+  it('enforces exact shrink-only direct legacy allow-list (3 value + 0 type-only, 0 padding, 0 additions)', () => {
     const report = evaluateLegacyImportGate(bridgeGraph, BRIDGE_GATE_POLICY)
     const fmt = (files: readonly string[], valOnly: boolean): string =>
       files.map((f) => `${f}: ${formatShortestImportChain(bridgeGraph, f, valOnly)}`).join('\n')
@@ -400,7 +336,7 @@ describe('[K5 / #2031] Bridge AST import-graph ratchet gate (src/server/net/d2gs
     expect(report.directLegacyTypeOnly).toEqual(ALLOWED_BRIDGE_DIRECT_LEGACY_TYPE_ONLY_FILES)
   })
 
-  it('enforces exact shrink-only transitive legacy allow-list (66 value + 15 type-only, 0 padding, 0 additions)', () => {
+  it('enforces exact shrink-only transitive legacy allow-list (13 value + 11 type-only, 0 padding, 0 additions)', () => {
     const report = evaluateLegacyImportGate(bridgeGraph, BRIDGE_GATE_POLICY)
     const fmt = (files: readonly string[], valOnly: boolean): string =>
       files.map((f) => `${f}: ${formatShortestImportChain(bridgeGraph, f, valOnly)}`).join('\n')
@@ -518,6 +454,69 @@ describe('[K5 / #2031] Bridge AST import-graph ratchet gate (src/server/net/d2gs
       const modReport = evaluateLegacyImportGate(modGraph, BRIDGE_GATE_POLICY)
       expect(modReport.ok, `Re-importing ${targetFile} must fail BRIDGE_GATE_POLICY`).toBe(false)
       expect(modReport.unexpectedDirectValue).toContain(targetFile)
+    }
+  })
+
+  it('Phase 2D-2 zero-tolerance retirement: ALL 5/5 #2031-named files, ALL src/*/items/*, npc-table.ts, and direct d2-rng.ts absent from bridge (with negative re-import controls)', () => {
+    const retiredUnreachable = [
+      'src/common/items/belt-model.ts',
+      'src/common/items/drop-tables.ts',
+      'src/common/items/embedded-drop-tables.ts',
+      'src/common/items/equip-req-113c.ts',
+      'src/common/items/inventory-model.ts',
+      'src/common/items/items.ts',
+      'src/common/items/transaction-cost.ts',
+      'src/common/items/vendor-generator.ts',
+      'src/common/units/npc-table.ts',
+      'src/server/items/cube-engine-113c.ts',
+      'src/server/items/server-item-data.ts',
+    ]
+    for (const file of retiredUnreachable) {
+      expect(
+        bridgeGraph.valueReachable.has(file),
+        `${file} must not be value-reachable from bridge`,
+      ).toBe(false)
+      expect(
+        bridgeGraph.typeOnlyReachable.has(file),
+        `${file} must not be type-reachable from bridge`,
+      ).toBe(false)
+      expect(bridgeGraph.directValueFiles).not.toContain(file)
+      expect(bridgeGraph.directTypeOnlyFiles).not.toContain(file)
+    }
+    expect(bridgeGraph.directValueFiles).not.toContain('src/common/rng/d2-rng.ts')
+    expect(bridgeGraph.directTypeOnlyFiles).not.toContain('src/common/rng/d2-rng.ts')
+    for (const file of bridgeGraph.allFiles) {
+      expect(
+        file.startsWith('src/common/items/') || file.startsWith('src/server/items/'),
+        `legacy item module ${file} must not be reachable from bridge`,
+      ).toBe(false)
+    }
+
+    // Negative controls: re-importing any of the 4 newly retired #2031-named files (or items.ts type-only)
+    // must immediately fail BRIDGE_GATE_POLICY.
+    const realBridgeSrc = readFileSync(resolve(REPO_ROOT, BRIDGE_ENTRY), 'utf8')
+    const reimportCases: ReadonlyArray<readonly [string, string, 'value' | 'type-only']> = [
+      ['src/common/items/drop-tables.ts', "import * as __dt from '../../common/items/drop-tables.ts'\nvoid __dt\n", 'value'],
+      ['src/common/items/transaction-cost.ts', "import * as __tx from '../../common/items/transaction-cost.ts'\nvoid __tx\n", 'value'],
+      ['src/common/items/vendor-generator.ts', "import * as __vg from '../../common/items/vendor-generator.ts'\nvoid __vg\n", 'value'],
+      ['src/server/items/cube-engine-113c.ts', "import * as __cb from '../items/cube-engine-113c.ts'\nvoid __cb\n", 'value'],
+      ['src/common/items/items.ts', "import type { ItemData as __ItemData } from '../../common/items/items.ts'\nexport type __ReimpItem = __ItemData\n", 'type-only'],
+    ]
+    for (const [targetFile, snippet, kind] of reimportCases) {
+      const host = createOverlayHost(REPO_ROOT, {
+        [BRIDGE_ENTRY]: `${snippet}\n${realBridgeSrc}`,
+      })
+      const modGraph = collectAstImportGraph(REPO_ROOT, BRIDGE_ENTRY, {
+        host,
+        parseCache: sharedParseCache,
+      })
+      const modReport = evaluateLegacyImportGate(modGraph, BRIDGE_GATE_POLICY)
+      expect(modReport.ok, `Re-importing ${targetFile} must fail BRIDGE_GATE_POLICY`).toBe(false)
+      if (kind === 'value') {
+        expect(modReport.unexpectedDirectValue).toContain(targetFile)
+      } else {
+        expect(modReport.unexpectedDirectTypeOnly).toContain(targetFile)
+      }
     }
   })
 })

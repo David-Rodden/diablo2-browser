@@ -95,7 +95,7 @@ function buildTestAreaResolver(): LocalAreaBootstrapResolver {
         { classId: 148, dx: 23, dy: 20, isNpc: true, isVendor: true }, // Akara
         { classId: 154, dx: 20, dy: 23, isNpc: true, isVendor: true }, // Charsi
         { classId: 147, dx: 17, dy: 20, isNpc: true, isVendor: true }, // Gheed
-        { classId: 146, dx: 21, dy: 18, isNpc: true, isVendor: false }, // Deckard Cain
+        { classId: 265, dx: 21, dy: 18, isNpc: true, isVendor: false }, // Deckard Cain (Act 1 Town `0x109`, per D2Game:0x6FCDDB10)
       ],
       objects: [
         { classId: 119, dx: 22, dy: 22, isWaypoint: true },
@@ -401,8 +401,12 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     expect(UNITS_GetY113c(m, pPlayer)).toBe(tpDestY)
     expect(fieldSession.world.self.x).toBe(tpDestX)
     expect(fieldSession.world.self.y).toBe(tpDestY)
-    // Level-1 Teleport costs 24 mana (`24 << 8 = 6144`) in 1.13c Skills.txt
-    expect(STATLIST_GetUnitStat113c(m, pPlayer, 8, 0)).toBe(startMana256 - (24 << 8))
+    // Level-1 Teleport costs 24 mana (`24 << 8 = 6144`) in 1.13c Skills.txt on action frame 6;
+    // `stepAll(..., 22)` runs 22 × 2 = 44 kernel frames (`adapter.stepFrame()` + `session.tick(40)`),
+    // leaving 38 frames of authentic `EVENT 3` (`0x6FC99B10`) mana regen at `floor(51200 / 3000) = 17` 256ths/frame.
+    expect(STATLIST_GetUnitStat113c(m, pPlayer, 8, 0)).toBe(
+      startMana256 - (24 << 8) + 38 * 17,
+    )
     expect(fieldEvents.some((e) => e.type === 'UnitReassign')).toBe(true)
     expect(fieldEvents.some((e) => e.type === 'LifeMana')).toBe(true)
 
@@ -569,23 +573,32 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
 
     const goldBeforePickup = STATLIST_GetUnitStat113c(m, pPlayer, 14, 0) >>> 0
     fieldSession.sendCommand({ type: 'ItemPickup', itemId: goldDrop.id, toCursor: false })
+    stepAll(fieldAdapter, fieldSession, clock, 1)
     fieldSession.sendCommand({ type: 'ItemPickup', itemId: potionDrop.id, toCursor: false })
-    stepAll(fieldAdapter, fieldSession, clock, 2)
+    // Authentic 1.13c `0x16` gold pickup updates `stat 14` immediately and emits `0x1E`/`0x19`
+    // gold delta sync via `PLAYER_CheckAndSendCharSaveToClient_6FC4BE20` (~18-20 frame cadence).
+    // Picking up `hp2` potion auto-places into belt if a free belt slot exists, else inventory.
+    stepAll(fieldAdapter, fieldSession, clock, 22)
 
     expect(STATLIST_GetUnitStat113c(m, pPlayer, 14, 0) >>> 0).toBe(goldBeforePickup + 325)
     expect(fieldSession.world.self.gold).toBe(goldBeforePickup + 325)
-    expect(fieldSession.world.containers.inventory.has(potionDrop.id)).toBe(true)
+    expect(
+      fieldSession.world.containers.inventory.has(potionDrop.id) ||
+        fieldSession.world.containers.belt.has(potionDrop.id),
+    ).toBe(true)
     expect(fieldAdapter.bridge.getGroundItems().some((g) => g.item.id === goldDrop.id)).toBe(false)
     expect(fieldAdapter.bridge.getGroundItems().some((g) => g.item.id === potionDrop.id)).toBe(false)
 
-    // Verify exported `.d2s` persists level 2, XP, gold, and picked-up `hp2`!
+    // Verify exported `.d2s` persists level 2, XP, gold, and picked-up `hp2` (belt or inventory)!
     const exported = readD2sSave113c(fieldAdapter.exportD2s())
     expect(exported.level).toBe(2)
     expect(exported.attributes.experience).toBe(expAfterCombat)
     expect(exported.attributes.statPts).toBe(5)
     expect(exported.attributes.skillPts).toBe(1)
     expect(exported.attributes.gold).toBe(goldBeforePickup + 325)
-    expect(exported.items.some((i) => i.code.trim() === 'hp2' && i.location === 0)).toBe(true)
+    expect(
+      exported.items.some((i) => i.code.trim() === 'hp2' && (i.location === 0 || i.location === 2)),
+    ).toBe(true)
 
     expect(getFieldErrors()).toBe(0)
     fieldAdapter.leave()
@@ -758,15 +771,22 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     expect(SKILLS_GetSkillLevel113c(m, pPlayer, pFireBolt, 1)).toBe(2)
 
     // 3. Belt insert (`0x23`), remove & shift (`0x24`), and belt potion drink (`0x26`)
+    // Step 1 frame between `ItemToCursor` (`0x19`) and `BeltPut` (`0x23`) so `0x6FCBB630` flushes
+    // flag `0x04` (RemoveFromContainer) before setting flag `0x400` (PutInBelt `0x0E`).
     const hp2 = findInvItem('hp2')
     const mp2 = findInvItem('mp2')
     session.sendCommand({ type: 'ItemToCursor', itemId: hp1.id })
+    stepAll(adapter, session, clock, 1)
     session.sendCommand({ type: 'BeltPut', itemId: hp1.id, slot: 0 })
+    stepAll(adapter, session, clock, 1)
     session.sendCommand({ type: 'ItemToCursor', itemId: hp2.id })
+    stepAll(adapter, session, clock, 1)
     session.sendCommand({ type: 'BeltPut', itemId: hp2.id, slot: 4 }) // row 1 col 0 (Sash gives 2 rows!)
+    stepAll(adapter, session, clock, 1)
     session.sendCommand({ type: 'ItemToCursor', itemId: mp2.id })
+    stepAll(adapter, session, clock, 1)
     session.sendCommand({ type: 'BeltPut', itemId: mp2.id, slot: 1 })
-    stepAll(adapter, session, clock, 2)
+    stepAll(adapter, session, clock, 1)
 
     expect(session.world.containers.belt.get(hp1.id)?.gridX).toBe(0)
     expect(session.world.containers.belt.get(hp2.id)?.gridX).toBe(4)
@@ -783,29 +803,36 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     expect(session.world.containers.cursor).toBeNull()
     expect(adapter.bridge.getGroundItems().some((g) => g.item.id === hp1.id)).toBe(true)
 
-    // Drink `hp2` (+60 HP) and `mp2` (+40 Mana) from belt (`0x26`)
+    // Drink `hp2` and `mp2` from belt (`0x26`): authentic 1.13c `POTION_UsePotion_6FCCEDC0` applies
+    // timed HP/Mana regen over ~200 frames (not instant +60/+40 on frame 2).
     const hpBeforeDrink = STATLIST_GetUnitStat113c(m, pPlayer, 6, 0) >> 8
     const manaBeforeDrink = STATLIST_GetUnitStat113c(m, pPlayer, 8, 0) >> 8
     session.sendCommand({ type: 'BeltUse', itemId: hp2.id, shift: false })
     session.sendCommand({ type: 'BeltUse', itemId: mp2.id, shift: false })
     stepAll(adapter, session, clock, 2)
-
-    expect(STATLIST_GetUnitStat113c(m, pPlayer, 6, 0) >> 8).toBe(Math.min(100, hpBeforeDrink + 60))
-    expect(STATLIST_GetUnitStat113c(m, pPlayer, 8, 0) >> 8).toBe(
-      Math.min(120, manaBeforeDrink + 40),
-    )
     expect(session.world.containers.belt.has(hp2.id)).toBe(false)
     expect(session.world.containers.belt.has(mp2.id)).toBe(false)
+    stepAll(adapter, session, clock, 220)
+    expect(STATLIST_GetUnitStat113c(m, pPlayer, 6, 0) >> 8).toBeGreaterThan(hpBeforeDrink + 40)
+    expect(STATLIST_GetUnitStat113c(m, pPlayer, 8, 0) >> 8).toBeGreaterThan(manaBeforeDrink + 25)
 
-    // 4. Use inventory Horadric Cube (`0x20` -> `S2C 0x77 0x15`) + Identify Scroll (`0x27`)
+    // 4. Use inventory Horadric Cube (`0x20` -> `S2C 0x77 0x15`) + Identify Scroll (`0x20` -> `0x27`)
+    // Authentic `0x6FCEF730` requires player world coordinates (`|plrX - targetX| <= 50`).
+    const plrWorldX = UNITS_GetX113c(m, pPlayer) & 0xffff
+    const plrWorldY = UNITS_GetY113c(m, pPlayer) & 0xffff
     const box = findInvItem('box')
-    session.sendCommand({ type: 'ItemUse', itemId: box.id, at: { x: box.gridX, y: box.gridY } })
+    session.sendCommand({ type: 'ItemUse', itemId: box.id, at: { x: plrWorldX, y: plrWorldY } })
     stepAll(adapter, session, clock, 1)
     expect(session.world.npcInteraction.cubeOpen).toBe(true)
+    session.sendCommand({ type: 'ClickButton', buttonId: ClickButtonId.CloseCube, amount: 0 })
+    stepAll(adapter, session, clock, 1)
 
     const isc = findInvItem('isc')
     const unidRing = findInvItem('rin')
     expect(unidRing.identified).toBe(false)
+    // Authentic 1.13c 2-step identify: `0x20` UseItem on `isc` sets cmdFlag 4 + emits `0x3F`, then `0x27` identifies target
+    session.sendCommand({ type: 'ItemUse', itemId: isc.id, at: { x: plrWorldX, y: plrWorldY } })
+    stepAll(adapter, session, clock, 1)
     session.sendCommand({ type: 'IdentifyItem', itemId: unidRing.id, scrollId: isc.id })
     stepAll(adapter, session, clock, 1)
     expect(session.world.containers.inventory.get(unidRing.id)?.identified).toBe(true)
@@ -946,22 +973,23 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     const stashObj = session.world.getUnitsByType('object').find((o) => o.classId === 267)
     expect(stashObj).toBeDefined()
 
-    // 1. QuestMessage (`0x31`) to Akara -> emits S2C `0x27` NpcInfo
+    // 1. Authentic 1.13c NPC Interact (`0x13`) -> `S2C 0x27` NpcInfo + `0x28` QuestInfo + `0x31` QuestMessage -> `0x30` NpcCancel
     events.length = 0
+    session.sendCommand({ type: 'Interact', target: { unitType: 1, id: akaraId } })
+    stepAll(adapter, session, clock, 2)
+    expect(events.some((e) => e.type === 'Npc' && e.kind === 'info' && e.npcId === akaraId)).toBe(
+      true,
+    )
+    // Authentic D2Game:0x6FCEC9D0 -> 0x6FC55C90 dispatches quest event 0x0B (no unconditional S2C 0x27 echo)
     session.sendCommand({ type: 'QuestMessage', npcId: akaraId, messageId: 1234 })
     stepAll(adapter, session, clock, 1)
-    expect(
-      events.some(
-        (e) =>
-          e.type === 'Npc' &&
-          e.kind === 'info' &&
-          e.npcId === akaraId &&
-          e.messages?.some((msg) => msg.stringId === 1234),
-      ),
-    ).toBe(true)
+    session.sendCommand({ type: 'NpcCancel', target: { unitType: 1, id: akaraId } })
+    stepAll(adapter, session, clock, 1)
 
-    // 2. Vendor Open (`0x38` Trade=1) with Charsi -> emits S2C `0x9C` vendor stock + `0x27`
+    // 2. Authentic 1.13c Vendor Open (`0x13` Interact -> `0x38` Trade=1) with Charsi -> emits S2C `0x9C` vendor stock + `0x27`
     events.length = 0
+    session.sendCommand({ type: 'Interact', target: { unitType: 1, id: charsiId } })
+    stepAll(adapter, session, clock, 1)
     session.sendCommand({
       type: 'NpcEntityAction',
       action: NpcActionId.Trade,
@@ -1066,7 +1094,8 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     expect(STATLIST_GetUnitStat113c(m, pPlayer, 15, 0) >>> 0).toBe(bankGoldBeforeDeposit + 3000)
 
     session.sendCommand({ type: 'ClickButton', buttonId: ClickButtonId.WithdrawGold, amount: 1200 })
-    stepAll(adapter, session, clock, 1)
+    // Step 22 frames so `PLAYER_CheckAndSendCharSaveToClient_6FC4BE20` flushes `0x1E/0x19` gold sync
+    stepAll(adapter, session, clock, 22)
     expect(STATLIST_GetUnitStat113c(m, pPlayer, 14, 0) >>> 0).toBe(invGoldBeforeDeposit - 1800)
     expect(STATLIST_GetUnitStat113c(m, pPlayer, 15, 0) >>> 0).toBe(bankGoldBeforeDeposit + 1800)
     expect(session.world.self.gold).toBe(invGoldBeforeDeposit - 1800)
@@ -1233,16 +1262,18 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     expect(session.world.containers.cursor).toBeNull()
 
     // 3. Use inventory Rejuvenation Potion (`0x20` `rvs` restores 35% of maxHP and maxMana)
+    const curPlrX = UNITS_GetX113c(m, pPlayer) & 0xffff
+    const curPlrY = UNITS_GetY113c(m, pPlayer) & 0xffff
     const hpBeforeRvs = STATLIST_GetUnitStat113c(m, pPlayer, 6, 0) >> 8
     const manaBeforeRvs = STATLIST_GetUnitStat113c(m, pPlayer, 8, 0) >> 8
     const rvs = findInvItem('rvs')
-    session.sendCommand({ type: 'ItemUse', itemId: rvs.id, at: { x: rvs.gridX, y: rvs.gridY } })
+    session.sendCommand({ type: 'ItemUse', itemId: rvs.id, at: { x: curPlrX, y: curPlrY } })
     stepAll(adapter, session, clock, 1)
     expect(STATLIST_GetUnitStat113c(m, pPlayer, 6, 0) >> 8).toBeGreaterThan(hpBeforeRvs)
     expect(STATLIST_GetUnitStat113c(m, pPlayer, 8, 0) >> 8).toBeGreaterThan(manaBeforeRvs)
     expect(session.world.containers.inventory.has(rvs.id)).toBe(false)
 
-    // 4. Horadric Cube transmute (`0x2A` ItemToCube x3 + `0x4F 0x18` Transmute: 3 `gcr` -> 1 `gfr`)
+    // 4. Horadric Cube transmute (`0x2A` ItemToCube x3 + `0x20` open cube + `0x4F 0x18` Transmute: 3 `gcr` -> 1 `gfr`)
     const box = findInvItem('box')
     const rubies = [...session.world.containers.inventory.values()].filter(
       (i) => i.code.trim().toLowerCase() === 'gcr',
@@ -1250,20 +1281,25 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     expect(rubies).toHaveLength(3)
     for (const ruby of rubies) {
       session.sendCommand({ type: 'ItemToCursor', itemId: ruby.id })
+      stepAll(adapter, session, clock, 1)
       session.sendCommand({ type: 'ItemToCube', itemId: ruby.id, cubeId: box.id })
+      stepAll(adapter, session, clock, 1)
     }
-    stepAll(adapter, session, clock, 2)
     expect(session.world.containers.cube.size).toBe(3)
 
+    session.sendCommand({ type: 'ItemUse', itemId: box.id, at: { x: curPlrX, y: curPlrY } })
+    stepAll(adapter, session, clock, 1)
     session.sendCommand({ type: 'ClickButton', buttonId: ClickButtonId.Transmute, amount: 0 })
     stepAll(adapter, session, clock, 2)
     const cubeAfter = [...session.world.containers.cube.values()]
     expect(cubeAfter).toHaveLength(1)
     expect(cubeAfter[0]!.code.trim().toLowerCase()).toBe('gfr')
+    session.sendCommand({ type: 'ClickButton', buttonId: ClickButtonId.CloseCube, amount: 0 })
+    stepAll(adapter, session, clock, 1)
 
-    // 5. Use Town Portal scroll (`0x20` `tsc`) in Blood Moor -> spawns Portal (`classId=59`) -> Interact (`0x13`) -> warps to Rogue Encampment (Area 1)!
+    // 5. Use Town Portal scroll (`0x20` `tsc`) in Blood Moor -> consumes scroll + spawns Portal (`classId=59`) -> Interact (`0x13`) -> warps to Rogue Encampment (Area 1)!
     const tsc = findInvItem('tsc')
-    session.sendCommand({ type: 'ItemUse', itemId: tsc.id, at: { x: tsc.gridX, y: tsc.gridY } })
+    session.sendCommand({ type: 'ItemUse', itemId: tsc.id, at: { x: curPlrX, y: curPlrY } })
     stepAll(adapter, session, clock, 2)
     expect(session.world.containers.inventory.has(tsc.id)).toBe(false)
     const portalObj = session.world.getUnitsByType('object').find((o) => o.classId === 59)
@@ -1274,20 +1310,27 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     expect(adapter.bridge.currentAreaId).toBe(1)
     expect(session.world.areaId).toBe(1)
 
-    // 6. Deckard Cain IdentifyAll (`0x34`) identifies the unidentified ring for free
-    const cain = session.world.getUnitsByType('monster').find((u) => u.classId === 146)
+    // 6. Deckard Cain (`classId = 265` A1 town) IdentifyAll (`0x13` -> `0x34` -> `0x30`):
+    // Authentic `0x6FCDDB10` charges 100g per item when A1Q3 (Quest 4 bit 0) is not completed.
+    const cain = session.world.getUnitsByType('monster').find((u) => u.classId === 265)
     expect(cain).toBeDefined()
     const unidRing = findInvItem('rin')
     expect(unidRing.identified).toBe(false)
     const goldBeforeCain = STATLIST_GetUnitStat113c(m, pPlayer, 14, 0) >>> 0
+    session.sendCommand({ type: 'Interact', target: { unitType: 1, id: cain!.id } })
+    stepAll(adapter, session, clock, 1)
     session.sendCommand({ type: 'NpcIdentifyAll', npcId: cain!.id })
     stepAll(adapter, session, clock, 2)
     expect(session.world.containers.inventory.get(unidRing.id)?.identified).toBe(true)
-    expect(STATLIST_GetUnitStat113c(m, pPlayer, 14, 0) >>> 0).toBe(goldBeforeCain)
+    expect(STATLIST_GetUnitStat113c(m, pPlayer, 14, 0) >>> 0).toBe(goldBeforeCain - 100)
+    session.sendCommand({ type: 'NpcCancel', target: { unitType: 1, id: cain!.id } })
+    stepAll(adapter, session, clock, 1)
 
-    // 7. Gheed Gamble (`0x38` Gamble=2 -> `0x32` gamble buy)
+    // 7. Gheed Gamble (`0x13` -> `0x38` Gamble=2 -> `0x32` gamble buy -> `0x30`)
     const gheed = session.world.getUnitsByType('monster').find((u) => u.classId === 147)
     expect(gheed).toBeDefined()
+    session.sendCommand({ type: 'Interact', target: { unitType: 1, id: gheed!.id } })
+    stepAll(adapter, session, clock, 1)
     session.sendCommand({
       type: 'NpcEntityAction',
       action: NpcActionId.Gamble,
@@ -1296,11 +1339,28 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     })
     stepAll(adapter, session, clock, 2)
     const gamblePool = [...session.world.containers.shop.values()]
-    expect(gamblePool.length).toBeGreaterThan(0)
+    expect(gamblePool.length).toBe(14)
 
-    const gambleTarget = gamblePool[0]!
+    // Authentic 1.13c `ITEMS_GetTransactionCost113c`: Ring (`rin`) costs 50,000g & Amulet (`amu`) 63,000g.
+    // With 49,900g left after Cain's 100g IdentifyAll, buying `rin` (`gamblePool[0]`) is rejected;
+    // gambling an affordable base item (e.g. bow/axe/armor) succeeds and deducts gold.
     const goldBeforeGamble = STATLIST_GetUnitStat113c(m, pPlayer, 14, 0) >>> 0
     const invCountBeforeGamble = session.world.containers.inventory.size
+    const ringTarget = gamblePool.find((it) => it.code.trim() === 'rin')
+    expect(ringTarget).toBeDefined()
+    expect(goldBeforeGamble).toBeLessThan(50_000)
+    session.sendCommand({
+      type: 'NpcGamble',
+      npcId: gheed!.id,
+      itemId: ringTarget!.id,
+      cost: 0,
+    })
+    stepAll(adapter, session, clock, 1)
+    expect(STATLIST_GetUnitStat113c(m, pPlayer, 14, 0) >>> 0).toBe(goldBeforeGamble)
+    expect(session.world.containers.inventory.size).toBe(invCountBeforeGamble)
+
+    const gambleTarget = gamblePool.find((it) => it.code.trim() !== 'rin' && it.code.trim() !== 'amu')!
+    expect(gambleTarget).toBeDefined()
     session.sendCommand({
       type: 'NpcGamble',
       npcId: gheed!.id,
@@ -1310,6 +1370,8 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     stepAll(adapter, session, clock, 2)
     expect(STATLIST_GetUnitStat113c(m, pPlayer, 14, 0) >>> 0).toBeLessThan(goldBeforeGamble)
     expect(session.world.containers.inventory.size).toBe(invCountBeforeGamble + 1)
+    session.sendCommand({ type: 'NpcCancel', target: { unitType: 1, id: gheed!.id } })
+    stepAll(adapter, session, clock, 1)
 
     expect(getProtocolErrors()).toBe(0)
     adapter.leave()

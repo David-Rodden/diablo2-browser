@@ -960,7 +960,6 @@ describe('D2Game.dll v1.13c Disassembly Verification Wave 13 (+133 VAs across w5
     // Register game in STORM TSHashTable at 0x6FD31C24 (key = 5) for 0x6FC4AAE0
     const pHashTbl = m.alloc(0x30) >>> 0
     const pBuckets = m.alloc(128 * 12) >>> 0
-    m.setU16(0x6fd27d98, 5)
     m.setU32(pGame, 5)
     m.setU32((pGame + 0x28) >>> 0, 5)
     m.setU16((pGame + 0x2c) >>> 0, 5)
@@ -983,9 +982,11 @@ describe('D2Game.dll v1.13c Disassembly Verification Wave 13 (+133 VAs across w5
     expect(m.u32((pClient + 0x174) >>> 0)).toBe(1)
 
     // 0x6FC4DC70 packet 0x5A string offsets +0x08 (char) and +0x18 (account)
+    // Pass `getClientGameKey = () => 5` matching `D2Net.#10015` (`0x6FC4DC7A -> 0x6FC2A364 -> IAT 0x6FD18B60`)
+    // without colliding with `D2Game.dll` PE `gShrineEffectTable` (`0x6FD27D4C..0x6FD27E50`).
     m.setU32((pClient + 0x174) >>> 0, pPlayer)
     beginVaTrace113c()
-    CLIENTS_DisconnectAndSaveClientById_6FC4DC70_113c(m, 77, 0)
+    CLIENTS_DisconnectAndSaveClientById_6FC4DC70_113c(m, 77, 0, () => 5)
     const hitsDC70 = endVaTrace113c()
     expect(hitsDC70.has('D2Game:0x6FC4DC70')).toBe(true)
     expect(hitsDC70.has('D2Game:0x6FC4C830')).toBe(true)

@@ -9,44 +9,16 @@
  * - Zero DOM globals, zero Node built-ins, zero ambient RNG or wall-clock calls.
  */
 
-import { BELT_CODE_TO_ROWS, BELT_POTION_CATALOG, NO_BELT_ROWS } from '../../common/items/belt-model.ts'
-import { getEmbeddedDropTables } from '../../common/items/embedded-drop-tables.ts'
-import { canUnitEquipItem113c, type EquipCandidateItem113c } from '../../common/items/equip-req-113c.ts'
-import { getInventoryGoldLimit, getStashGoldLimit } from '../../common/items/inventory-model.ts'
-import type { Item } from '../../common/items/items.ts'
-import {
-  computeRepairAllCost113c,
-  computeTransactionCost113c,
-  getCanonicalTransactionCostTables,
-  type ItemQuality113c,
-  type TransactionCostContext,
-  type TransactionCostInput,
-  type TransactionCostStat,
-} from '../../common/items/transaction-cost.ts'
-import {
-  VENDOR_TAB_KEYS,
-  generateGambleInventory,
-  generateVendorStoreInventory,
-  resolveGambledItem,
-} from '../../common/items/vendor-generator.ts'
-import { D2Rng } from '../../common/rng/d2-rng.ts'
 import {
   CHARACTER_CLASS_CODES,
   CHARACTER_CLASS_NAMES,
   type CharacterClassCode,
 } from '../../common/units/classes.ts'
-import { getTownNpcDescriptorByHcIdx } from '../../common/units/npc-table.ts'
 import {
   collisionGetFreeCoordinates,
   isBlockedWithUnitSize,
 } from '../../common/world/act-spawn-location.ts'
 import { WAYPOINT_CLASS_IDS_113C } from '../../common/world/objects-meta.ts'
-import { executeCubeTransmute113c, executeSocketItem113c } from '../items/cube-engine-113c.ts'
-import {
-  domainItemToItemData113c,
-  finalizeDroppedItem113c,
-  resolveGemSocketItemStats113c,
-} from '../items/server-item-data.ts'
 import {
   DUNGEON_AddClientToRoom113c,
   DUNGEON_GetLevelIdFromRoom113c,
@@ -56,20 +28,23 @@ import { hasLoadedU32_113c } from '../../d2kern-113c/common/fog-linker-113c.ts'
 import {
   D2COMMON_SGPT_DATATABLES_VA_113C,
   DATATBLS_CheckMonStats2FlagInline113c,
-  DATATBLS_CheckMonStatsFlagInline113c,
   DATATBLS_GetMonStats2TxtRecordFromMonStatsIdInline113c,
   DATATBLS_GetMonStatsTxtRecordInline113c,
 } from '../../d2kern-113c/common/inline-helpers.ts'
 import {
   D2COMMON_ITEMS_CODE_LINK_VA_113C,
   INVENTORY_AllocInventory113c,
+  INVENTORY_GetCursorItem113c,
   INVENTORY_GetFirstItem113c,
   INVENTORY_GetNextItem113c,
   INVENTORY_PlaceItemInSocket113c,
   fogGetLinkIndex113c,
 } from '../../d2kern-113c/common/inventory.ts'
 import {
+  ITEMS_GetBaseCode113c,
+  ITEMS_GetBodyLocation113c,
   ITEMS_GetCommandFlags113c,
+  ITEMS_GetInvPage113c,
   ITEMS_GetItemDropSound113c,
   ITEMS_SerializeItemToBuffer113c,
   ITEMS_SetInvPage113c,
@@ -84,7 +59,6 @@ import {
 import {
   GDW_WAYPOINT_TABLE_COUNT_VA_113C,
   GW_WAYPOINT_TABLE_BASE_VA_113C,
-  WAYPOINT_ActivateWaypoint113c,
   WAYPOINT_CopyAndValidateWaypointData113c,
   WAYPOINT_GetWaypointNoFromLevelId113c,
   WAYPOINT_GetWaypointState113c,
@@ -103,27 +77,18 @@ import {
   SKILLS_SetSkillLevelOnUnit113c,
 } from '../../d2kern-113c/common/skills.ts'
 import {
-  CANONICAL_ITEM_STAT_COST_113C,
-  ISC_FLAG_DAMAGE_RELATED,
-  ISC_FLAG_DIRECT,
-  ISC_FLAG_ITEM_SPECIFIC,
-  ITEM_STAT_COST_COUNT_113C,
   ITEMMODS_GetOrCreateStatList113c,
   ITEMS_LoadStatsFromBitstream113c,
   STATES_CheckState113c,
   STATES_ToggleState113c,
-  STATLIST_AllocList113c,
   STATLIST_CreateEx113c,
   STATLIST_FreeModStats113c,
-  STATLIST_FreeStatListImpl113c,
   STATLIST_GetUnitBaseStat113c,
   STATLIST_GetUnitStat113c,
-  STATLIST_MergeStatLists113c,
-  STATLIST_SetStat113c,
   STATLIST_SetUnitStat113c,
-  STATLIST_UnlinkSubList113c,
 } from '../../d2kern-113c/common/statlist.ts'
 import {
+  DATATBLS_GetObjectsTxtRecord113c,
   UNITROOM_AddUnitToRoom113c,
   UNITROOM_RemoveUnitFromRoom113c,
   UNITS_Create113c,
@@ -139,6 +104,7 @@ import {
   UNIT_SendAllStatesBitstreamToClient113c,
 } from '../../d2kern-113c/game/boot-init-gap-a-113c.ts'
 import {
+  D2GAME_ARENA_FindPlayerSlotByUnit113c,
   D2GAME_PACKET_SendMonsterAssign113c,
   D2GAME_PACKET_SendStatByteWordDword113c,
   D2GAME_PACKET_SendUnitStop113c,
@@ -154,35 +120,42 @@ import {
   NET_SendReassignUnitPacket15_113c,
   NET_SendUnitMovePacket0F113c,
 } from '../../d2kern-113c/game/k2-combat-core-w1-113c.ts'
-import { NET_SendPacket0x23_AssignSkill113c } from '../../d2kern-113c/game/k2-gap-melee-dot-113c.ts'
 import {
-  PLAYER_SetClientSkillHotkeySlot113c,
-  QUESTS_SendPlayerQuestLogPacket28_113c,
-} from '../../d2kern-113c/game/k2-items-tc-w1-113c.ts'
+  NET_SendPacket0x23_AssignSkill113c,
+  NET_SendPacket0x3E_ItemStatBitStream113c,
+} from '../../d2kern-113c/game/k2-gap-melee-dot-113c.ts'
+import { PLAYER_SetClientSkillHotkeySlot113c } from '../../d2kern-113c/game/k2-items-tc-w1-113c.ts'
 import {
   PLAYER_GetQuestRecordForDifficulty_6FC21020_113c,
   PLAYER_GetWaypointDataForDifficulty_6FC21720_113c,
 } from '../../d2kern-113c/game/k2-laneH-0x6fc2-w1-113c.ts'
 import { PETS_AllocAndInitPlayerPetTable_6FCB7120_113c } from '../../d2kern-113c/game/k2-w10b1-113c.ts'
-import {
-  NET_SendPacket07_RoomTileCoords_6FCABF50_113c,
-  NET_SendPacket103B_QuestRecord_6FCAAD40_113c,
-  NET_SendPacketBuffer21B_Alt_6FCAB2F0_113c,
-} from '../../d2kern-113c/game/k2-w2b3-113c.ts'
+import { ITEMS_DeserializeAndPlaceItemListFromJMStream_6FC74810_113c } from '../../d2kern-113c/game/k2-w12b1-113c.ts'
+import { NET_SendPacket07_RoomTileCoords_6FCABF50_113c } from '../../d2kern-113c/game/k2-w2b3-113c.ts'
 import { ARENA_AllocPlayerArenaUnit_6FCD24D0_113c } from '../../d2kern-113c/game/k2-w2b5-113c.ts'
-import { NET_SendPacket95_LifeManaStamina_6FCAB7F0_113c } from '../../d2kern-113c/game/k2-w4b4-113c.ts'
+import { OBJRGN_AllocObjectControl_6FC2B9A0_113c } from '../../d2kern-113c/game/k2-w3b1-113c.ts'
+import { QUESTS_AllocAndInitGameQuests_6FC548A0_113c } from '../../d2kern-113c/game/k2-w3b3-113c.ts'
+import { PLAYER_AllocPlayerDataQuestBitBuffers_6FC576F0_113c } from '../../d2kern-113c/game/k2-w4b2-113c.ts'
 import { PETS_FindPetTypeByGuid_6FCB6600_113c } from '../../d2kern-113c/game/k2-w4b5-113c.ts'
 import { CLIENT_SendLoadActAndEnvStatePackets_6FCBD610_113c } from '../../d2kern-113c/game/k2-w4b6-113c.ts'
 import { CLIENTS_SendHandshakeAndSetInitState1_6FC4AC60_113c } from '../../d2kern-113c/game/k2-w5b1-113c.ts'
 import { NET_SendPacket59_AssignPlayerAndPartyRoster_6FCAD710_113c } from '../../d2kern-113c/game/k2-w5b2-113c.ts'
 import { PACKET_Srv3C_SetSkillHotkey_6FCEBC70_113c } from '../../d2kern-113c/game/k2-w5b5-113c.ts'
-import { NPCS_InitGameNpcControl_6FCAFBE0_113c } from '../../d2kern-113c/game/k2-w5b6-113c.ts'
+import {
+  C2S_ValidateStoredItem_6FCECF00_113c,
+  NPCS_InitGameNpcControl_6FCAFBE0_113c,
+} from '../../d2kern-113c/game/k2-w5b6-113c.ts'
+import { ITEMS_ConsumeGridItemAndNotify9D_6FCF39B0_113c } from '../../d2kern-113c/game/k2-w6b6-113c.ts'
 import { PLAYER_CheckAndSendCharSaveToClient_6FC4BE20_113c } from '../../d2kern-113c/game/k2-w7b1-113c.ts'
+import { ITEMS_BroadcastUnitInventoryCommandFlags_6FCBBB10_113c } from '../../d2kern-113c/game/k2-w7b3-113c.ts'
 import {
   PLAYER_StartCastSkillOnUnitK3_113c,
   ensureK3SkillsSrvStRegistered113c,
 } from '../../d2kern-113c/game/k3-p52-sorc-handlers-113c.ts'
-import { SUNITNPC_BuildVendorStaticTable_6FCAF1B0_113c } from '../../d2kern-113c/game/k4-quest-replay-113c.ts'
+import {
+  SUNITNPC_BuildVendorStaticTable_6FCAF1B0_113c,
+  tryApplyQuestAndNpcC2SPacketK4_113c,
+} from '../../d2kern-113c/game/k4-quest-replay-113c.ts'
 import {
   SUNIT_GetServerUnit113c,
   SUNIT_HASH_OFFSET_BY_TYPE_113C,
@@ -197,20 +170,21 @@ import {
   SUNIT_SetMonsterAlignmentState113c,
   initD2GameGlobalsInMem113c,
 } from '../../d2kern-113c/game/regpop-spawn-113c.ts'
-import { SUNIT_FreeUnit113c } from '../../d2kern-113c/game/replay-final11-113c.ts'
-import { QUESTS_AllocAndInitGameQuests_6FC548A0_113c } from '../../d2kern-113c/game/k2-w3b3-113c.ts'
+import {
+  SUNIT_FreeUnit113c,
+  destroyUnitInventoryNodesIfAny113c,
+} from '../../d2kern-113c/game/replay-final11-113c.ts'
 import {
   QUESTS_OnClientJoinGame_6FC55090_113c,
   hydrateD2GameQuestDescriptorData113c,
 } from '../../d2kern-113c/game/quests-join-113c.ts'
-import { PLAYER_AllocPlayerDataQuestBitBuffers_6FC576F0_113c } from '../../d2kern-113c/game/k2-w4b2-113c.ts'
 import {
   DUNGEON_CheckRoomIsTown113c,
-  applyPlayerPacket113c,
   buildSliceC2SCallees113c,
   ensureSliceWorldPathMemory113c,
   getOrHydrateSliceWorld113c,
   stepFallenSliceFrame113c,
+  syncAndPruneSliceWorld113c,
   type FallenSliceWorld113c,
   type MutablePathRoom113c,
   type MutablePathUnit113c,
@@ -222,7 +196,10 @@ import {
   ensureObjectsTxtTable113c,
   getCharStatsPure113c,
 } from '../../d2kern-113c/game/tables-bootstrap-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../d2kern-113c/game/timer-wheel.ts'
+import {
+  EVENT_InitTimerQueue113c,
+  EVENT_SetEventFull113c,
+} from '../../d2kern-113c/game/timer-wheel.ts'
 import {
   D2ActStrc,
   D2ActStrc_SIZE,
@@ -234,7 +211,8 @@ import {
   D2GameStrc_SIZE,
   D2InventoryStrc,
   D2InventoryStrc_SIZE,
-  D2MonsterDataStrc,
+  D2ItemsTxt,
+  D2ItemsTxt_SIZE,
   D2PlayerDataStrc_SIZE,
   D2RoomCollisionGridStrc,
   D2RoomCoordListStrc_SIZE,
@@ -262,7 +240,6 @@ import {
   encodeItemBitstream,
   getDefault113cItemDataTables,
   resolveS2cPacketSize,
-  serverEventToS2cPackets,
   validateC2sPacket,
   type ByteStream,
   type CharClassId,
@@ -395,36 +372,16 @@ const STAT_LEVEL = 12
 const STAT_EXPERIENCE = 13
 const STAT_GOLD = 14
 const STAT_GOLDBANK = 15
-const STAT_MINDAMAGE = 21
-const STAT_MAXDAMAGE = 22
 const STAT_VELOCITYPERCENT = 67
 const STAT_ATTACKRATE = 68
-const STAT_ITEM_ADDCLASSSKILLS = 83
-const STAT_ITEM_REDUCEDPRICES = 87
-const STAT_ITEM_NONCLASSSKILL = 97
-const STAT_ITEM_SINGLESKILL = 107
-const STAT_ITEM_ALLSKILLS = 127
-const STAT_ITEM_ADDSKILL_TAB = 188
 const STAT_ITEM_NUMSOCKETS = 194
 
 const ITEM_FLAG_IDENTIFIED_113C = 0x00000010
 const ITEM_FLAG_DELETED_113C = 0x00000020
-const ITEM_FLAG_BROKEN_113C = 0x00000100
 const ITEM_FLAG_SOCKETED_113C = 0x00000800
-const ITEM_FLAG_EAR_113C = 0x00001000
-const ITEM_FLAG_ETHEREAL_113C = 0x00400000
 const ITEM_FLAG_COMPACT_113C = 0x00200000
 
-const SOUND_IMPOSSIBLE_113C = 19
-const SOUND_CANT_CARRY_113C = 23
-const SOUND_NOT_IN_TOWN_113C = 24
-
-const BUTTON_OPEN_STASH_113C = 0x10
-const BUTTON_CLOSE_STASH_113C = 0x11
-const BUTTON_OPEN_CUBE_113C = 0x15
-
 const OBJECT_CLASS_PORTAL_113C = 59
-const OBJECT_CLASS_STASH_113C = 267
 const ACT_TOWN_AREA_BY_INDEX_113C: readonly [number, number, number, number, number] = [
   1, 40, 75, 103, 109,
 ]
@@ -436,10 +393,7 @@ const PLRMODE_TOWN_WALK = 6
 
 const UNIT_OBJECT_113C = 2
 const UNIT_ITEM_113C = 4
-const INTERACT_IMMEDIATE_RANGE_SUBTILES_113C = 8
-const INTERACT_ARRIVAL_RANGE_SUBTILES_113C = 5
 const NPC_TETHER_RANGE_SUBTILES_113C = 10
-const ITEM_PICKUP_RANGE_SUBTILES_113C = 12
 
 /** Canonical 1.13c town healers (`NPC.txt` / `D2Game.dll` `0x6FCDD810` -> `0x6FCDD490`). */
 export const TOWN_HEALER_CLASS_IDS_113C: ReadonlySet<number> = new Set([
@@ -482,13 +436,6 @@ export function areaIdToActIdx113c(areaId: number): 0 | 1 | 2 | 3 | 4 {
   if (areaId >= 75) return 2
   if (areaId >= 40) return 1
   return 0
-}
-
-function isInteractiveNpcClassId113c(m: Memory113c, classId: number): boolean {
-  return (
-    DATATBLS_CheckMonStatsFlagInline113c(m, classId, 8) !== 0 ||
-    DATATBLS_CheckMonStatsFlagInline113c(m, classId, 9) !== 0
-  )
 }
 
 function normalizeInitialQuestBuffers113c(
@@ -751,23 +698,11 @@ export interface SpawnBridgeObjectOptions113c {
   readonly flags?: number | undefined
 }
 
-interface PendingBridgeInteraction113c {
-  readonly kind: 'npc' | 'waypoint' | 'stash' | 'portal'
-  readonly unitId: number
-}
-
 interface GroundItemRecord113c {
   readonly item: ItemData
   readonly x: number
   readonly y: number
   readonly areaId: number
-}
-
-interface VendorPoolEntry113c {
-  readonly item: ItemData
-  readonly permStore: boolean
-  readonly gamble: boolean
-  readonly sourceItem?: Item | undefined
 }
 
 interface PortalTargetRecord113c {
@@ -787,21 +722,8 @@ interface InternalClientEntry113c {
   readonly framer: D2gsC2sFramer
   readonly wireFormat: 'compressed' | 'uncompressed'
   readonly unsubs: Array<() => void>
-  activeNpcUnitId: number
-  lastNpcHandshakeUnitId: number
   activeWaypointUnitId: number
-  activeVendorNpcId: number
-  activeVendorMode: 'trade' | 'gamble' | null
-  stashOpen: boolean
-  cubeOpen: boolean
-  pendingIdentifyScrollId: number
-  weaponSet: 0 | 1
-  altLeftSkill: number
-  altRightSkill: number
-  readonly ownedItems: ItemData[]
-  pEquipProjectionStatList: number
-  readonly grantedItemSkillIds: Set<number>
-  pendingInteraction: PendingBridgeInteraction113c | null
+  initialItemsLoaded: boolean
   closed: boolean
 }
 
@@ -890,7 +812,6 @@ export class D2gsKernelBridge113c {
   private readonly initialAltLeftSkill: number
   private readonly initialAltRightSkill: number
   private playersXValue: number
-  private readonly rng: D2Rng
 
   private readonly pRecvScratch: number
   private readonly pSendScratch: number
@@ -905,8 +826,6 @@ export class D2gsKernelBridge113c {
   private readonly clients = new Map<number, InternalClientEntry113c>()
   private readonly sliceClientById = new Map<number, number>()
   private readonly sliceWorld: FallenSliceWorld113c
-  private readonly vendorStockByKey = new Map<string, VendorPoolEntry113c[]>()
-  private readonly spawnedUniqueIds = new Set<number>()
   private readonly portalsByObjectId = new Map<number, PortalTargetRecord113c>()
   private readonly uncompressedOutbox: UncompressedS2CPacketRecord113c[] = []
   private readonly wireOutbox: WireS2CPacketRecord113c[] = []
@@ -994,7 +913,6 @@ export class D2gsKernelBridge113c {
       this.wGameId = this.m.u16((this.pGame + 0x28) >>> 0) || 1
       this.difficultyValue = requireValidDifficulty113c(this.m.u8((this.pGame + 0x6d) >>> 0))
       this.initSeedValue = this.m.u32((this.pGame + 0x7c) >>> 0) >>> 0
-      this.rng = new D2Rng(((this.initSeedValue ^ 0xa5a5a5a5) >>> 0) || 1)
       this.initialQuestBuffers = normalizeInitialQuestBuffers113c(
         options.initialQuestData,
         this.difficultyValue,
@@ -1076,7 +994,6 @@ export class D2gsKernelBridge113c {
       options.initialWaypointData,
       this.difficultyValue,
     )
-    this.rng = new D2Rng(((this.initSeedValue ^ 0xa5a5a5a5) >>> 0) || 1)
 
     ensureD2CommonPathGlobals113c(this.m)
     ensureObjectsTxtTable113c(this.m)
@@ -1273,35 +1190,473 @@ export class D2gsKernelBridge113c {
   }
 
   /**
-   * Snapshot the live owned items (`equipment`, `inventory`, `stash`, `cube`, `belt`, `cursor`,
-   * and `socket` children) for `clientId` in canonical `.d2s` serialization order.
+   * One-way read-only projection of live kernel `pPlayer->pInventory` + cursor items for `clientId`
+   * (top-level items with nested `socketedItems` plus immediately following flat `location === 6`
+   * socketed child entries for `.d2s` export and K5 inspection).
    */
   getPlayerOwnedItems(clientId: number): ItemData[] {
     const entry = this.clients.get(clientId >>> 0)
-    if (entry === undefined) {
+    if (entry === undefined || entry.pPlayer === 0) {
       return this.initialItems !== undefined ? this.initialItems.map((item) => ({ ...item })) : []
     }
-    return entry.ownedItems.map((item) => ({ ...item }))
+    const m = this.m
+    const pPlayer = entry.pPlayer >>> 0
+    const pInv = m.get(pPlayer, D2UnitStrc.pInventory) >>> 0
+    if (pInv === 0 || m.get(pInv, D2InventoryStrc.dwSignature) !== 0x01020304) {
+      return []
+    }
+
+    const out: ItemData[] = []
+    const seenPtrs = new Set<number>()
+    const appendProjected = (pItem: number): void => {
+      const ptr = pItem >>> 0
+      if (ptr === 0 || seenPtrs.has(ptr)) return
+      seenPtrs.add(ptr)
+      const projected = this.projectKernelOwnedItemToItemData(ptr, entry.playerUnitId, false)
+      if (projected === null) return
+      out.push(projected)
+      if (projected.socketedItems !== undefined && projected.socketedItems.length > 0) {
+        for (let i = 0; i < projected.socketedItems.length; i++) {
+          out.push(projected.socketedItems[i]!)
+        }
+      }
+    }
+
+    let pCur = INVENTORY_GetFirstItem113c(m, pInv) >>> 0
+    let guard = 0
+    while (pCur !== 0 && guard++ < 512) {
+      appendProjected(pCur)
+      pCur = INVENTORY_GetNextItem113c(m, pCur) >>> 0
+    }
+    const pCursor = INVENTORY_GetCursorItem113c(m, pInv) >>> 0
+    if (pCursor !== 0) {
+      appendProjected(pCursor)
+    }
+    return out
   }
 
-  /** Read live weapon-swap set (`0` = I, `1` = II) and alternate left/right skills for `clientId`. */
+  /** Read live weapon-swap set (`pClient+0x45C`) and alternate left/right skills (`pPlayerData+0x84/+0x80`). */
   getPlayerWeaponSwapState(clientId: number): {
     readonly activeWeapon: 0 | 1
     readonly altLeftSkill: number
     readonly altRightSkill: number
   } {
     const entry = this.clients.get(clientId >>> 0)
-    if (entry === undefined) {
+    if (entry === undefined || entry.pClient === 0 || entry.pPlayer === 0) {
       return {
         activeWeapon: this.initialWeaponSet,
         altLeftSkill: this.initialAltLeftSkill,
         altRightSkill: this.initialAltRightSkill,
       }
     }
+    const activeWeapon: 0 | 1 = this.m.u8((entry.pClient + 0x45c) >>> 0) !== 0 ? 1 : 0
+    const pPlayerData = this.m.get(entry.pPlayer, D2UnitStrc.pUnitData) >>> 0
+    const altLeftSkill =
+      pPlayerData !== 0 ? (this.m.u32((pPlayerData + 0x84) >>> 0) >>> 0) : this.initialAltLeftSkill
+    const altRightSkill =
+      pPlayerData !== 0 ? (this.m.u32((pPlayerData + 0x80) >>> 0) >>> 0) : this.initialAltRightSkill
+    return { activeWeapon, altLeftSkill, altRightSkill }
+  }
+
+  private getKernelItemsTxtPtrByCode(code: string): { readonly classId: number; readonly pRec: number } {
+    const m = this.m
+    const trimmed = code.trim()
+    const pLinker = hasLoadedU32_113c(m, D2COMMON_ITEMS_CODE_LINK_VA_113C)
+      ? (m.u32(D2COMMON_ITEMS_CODE_LINK_VA_113C) >>> 0)
+      : 0
+    const classId = pLinker !== 0 ? fogGetLinkIndex113c(m, pLinker, this.packItemCode4(trimmed)) : -1
+    if (classId < 0) {
+      throw new Error(`Unknown 1.13c item code "${trimmed}" in kernel ItemsTxt linker`)
+    }
+    const pItemsTxtBase = hasLoadedU32_113c(m, 0x6fdefb98) ? (m.u32(0x6fdefb98) >>> 0) : 0
+    const nItemsTxtCount = hasLoadedU32_113c(m, 0x6fdefb94) ? (m.u32(0x6fdefb94) | 0) : 0
+    if (pItemsTxtBase === 0 || classId >= nItemsTxtCount) {
+      throw new Error(`Missing kernel D2ItemsTxt record for code="${trimmed}" classId=${classId}`)
+    }
+    const pRec = (pItemsTxtBase + Math.imul(classId, D2ItemsTxt_SIZE)) >>> 0
+    return { classId, pRec }
+  }
+
+  private projectKernelOwnedItemToItemData(
+    pItem: number,
+    ownerId: number,
+    isSocketChild: boolean,
+  ): ItemData | null {
+    const m = this.m
+    const itemPtr = pItem >>> 0
+    if (itemPtr === 0 || m.get(itemPtr, D2UnitStrc.dwUnitType) !== UNIT_ITEM_113C) return null
+    const unitId = m.get(itemPtr, D2UnitStrc.dwUnitId) >>> 0
+    const pBuf = this.pSmallScratch >>> 0
+    const savedFlags = ITEMS_GetCommandFlags113c(m, itemPtr) >>> 0
+    const nSerialized = ITEMS_SerializeItemToBuffer113c(m, itemPtr, pBuf, 0x13c, 1, 0, 0) | 0
+    ITEMS_SetOrClearCommandFlags113c(m, itemPtr, 0xffffffff, 0)
+    ITEMS_SetOrClearCommandFlags113c(m, itemPtr, savedFlags, 1)
+    if (nSerialized <= 0) return null
+
+    const rawBytes = new Uint8Array(nSerialized)
+    for (let i = 0; i < nSerialized; i++) {
+      rawBytes[i] = m.u8((pBuf + i) >>> 0)
+    }
+    const decoded = decodeItemBitstream(
+      rawBytes,
+      {
+        opcode: 0x9c,
+        action: 0,
+        category: 0,
+        itemId: unitId,
+      },
+      this.tables,
+      { saveFormat: true, expectJmHeader: true },
+    )
+    const code = decoded.code.trim()
+    const dwAnimMode = m.get(itemPtr, D2UnitStrc.dwAnimMode) >>> 0
+    const loc = isSocketChild
+      ? 6
+      : dwAnimMode === 1
+        ? 1
+        : dwAnimMode === 2
+          ? 2
+          : dwAnimMode === 4
+            ? 4
+            : 0
+    const bodyLoc = loc === 1 ? (ITEMS_GetBodyLocation113c(m, itemPtr) & 0xff) : 0
+    const invPage = loc === 0 ? (ITEMS_GetInvPage113c(m, itemPtr) & 0xff) : 0xff
+    const storePage = loc === 0 ? (invPage === 3 ? 4 : invPage === 4 ? 5 : 1) : 0
+    const container =
+      loc === 6
+        ? ('socket' as const)
+        : loc === 1
+          ? ('equipment' as const)
+          : loc === 2
+            ? ('belt' as const)
+            : loc === 4
+              ? ('cursor' as const)
+              : storePage === 5
+                ? ('stash' as const)
+                : storePage === 4
+                  ? ('cube' as const)
+                  : ('inventory' as const)
+    const sz = this.getItemGridSize({ code, invWidth: decoded.invWidth, invHeight: decoded.invHeight })
+    const gridX = loc === 0 || loc === 2 ? (decoded.gridX ?? 0) : 0
+    const gridY = loc === 0 ? (decoded.gridY ?? 0) : 0
+
+    let socketedItems: ItemData[] | undefined
+    if (!isSocketChild) {
+      const pItemInv = m.get(itemPtr, D2UnitStrc.pInventory) >>> 0
+      if (pItemInv !== 0 && m.get(pItemInv, D2InventoryStrc.dwSignature) === 0x01020304) {
+        let pChild = INVENTORY_GetFirstItem113c(m, pItemInv) >>> 0
+        let guard = 0
+        while (pChild !== 0 && guard++ < 16) {
+          const childData = this.projectKernelOwnedItemToItemData(pChild, unitId, true)
+          if (childData !== null) {
+            if (socketedItems === undefined) socketedItems = []
+            socketedItems.push(childData)
+          }
+          pChild = INVENTORY_GetNextItem113c(m, pChild) >>> 0
+        }
+      }
+    }
+
     return {
-      activeWeapon: entry.weaponSet,
-      altLeftSkill: entry.altLeftSkill,
-      altRightSkill: entry.altRightSkill,
+      ...decoded,
+      id: unitId,
+      itemId: unitId,
+      code,
+      rawCode: code.padEnd(4, ' ').slice(0, 4),
+      invWidth: sz.width,
+      invHeight: sz.height,
+      location: loc,
+      container,
+      bodyLoc,
+      equippedSlot: bodyLoc,
+      equipped: loc === 1,
+      inSocket: isSocketChild,
+      storePage,
+      storagePage: storePage,
+      gridX,
+      gridY,
+      x: gridX,
+      y: gridY,
+      ownerType: isSocketChild ? 4 : 0,
+      ownerId,
+      ...(socketedItems !== undefined && socketedItems.length > 0
+        ? {
+            socketedItems,
+            usedSockets: socketedItems.length,
+            socketedChildCount: socketedItems.length,
+          }
+        : {}),
+    }
+  }
+
+  private normalizeInitialItemForJm(
+    rawItem: ItemData,
+    isSocketChild: boolean,
+    socketedChildCount: number,
+  ): ItemData {
+    const code = rawItem.code.trim()
+    const { pRec } = this.getKernelItemsTxtPtrByCode(code)
+    const isGold = code.toLowerCase() === 'gld'
+    const isCompactTxt = this.m.get(pRec, D2ItemsTxt.nDropSound) !== 0
+    const isCompact = isGold || isCompactTxt
+
+    if (!isCompact && rawItem.quality !== undefined) {
+      const q = rawItem.quality
+      if (!Number.isInteger(q) || q < 1 || q > 8) {
+        throw new RangeError(`Invalid 1.13c initial item quality=${q} for code="${code}" (expected 1..8)`)
+      }
+    }
+
+    const hasExplicitFlags = rawItem.rawFlags !== undefined || rawItem.flags !== undefined
+    const defaultFlags = rawItem.identified === false ? 0 : ITEM_FLAG_IDENTIFIED_113C
+    const baseFlags = Number(rawItem.rawFlags ?? rawItem.flags ?? defaultFlags)
+    const resolvedIdentified =
+      rawItem.identified !== undefined
+        ? rawItem.identified
+        : hasExplicitFlags
+          ? (baseFlags & ITEM_FLAG_IDENTIFIED_113C) !== 0
+          : true
+
+    let stat194Sum = 0
+    for (const s of rawItem.stats ?? []) {
+      if (s.statId === STAT_ITEM_NUMSOCKETS) {
+        stat194Sum = (stat194Sum + (s.value | 0)) | 0
+      }
+    }
+    const resolvedTotalSockets = Math.max(
+      0,
+      Math.trunc(rawItem.totalSockets || stat194Sum || socketedChildCount || 0),
+    )
+    const isSocketed = Boolean(
+      !isCompact &&
+        !isSocketChild &&
+        (rawItem.socketed ||
+          (baseFlags & ITEM_FLAG_SOCKETED_113C) !== 0 ||
+          resolvedTotalSockets > 0 ||
+          socketedChildCount > 0),
+    )
+
+    const cleanFlags =
+      ((baseFlags &
+        ~ITEM_FLAG_DELETED_113C &
+        ~ITEM_FLAG_IDENTIFIED_113C &
+        ~(isCompact ? 0 : ITEM_FLAG_COMPACT_113C)) |
+        (resolvedIdentified ? ITEM_FLAG_IDENTIFIED_113C : 0) |
+        (isCompact ? ITEM_FLAG_COMPACT_113C : 0) |
+        (isSocketed ? ITEM_FLAG_SOCKETED_113C : 0)) >>>
+      0
+
+    const filteredStats =
+      isSocketed && rawItem.stats !== undefined
+        ? rawItem.stats.filter((s) => s.statId !== STAT_ITEM_NUMSOCKETS)
+        : rawItem.stats
+    const aggregatedStats =
+      filteredStats !== undefined ? this.aggregateItemStatsForBitstream(filteredStats) : undefined
+    const aggregatedRunewordStats =
+      rawItem.runewordStats !== undefined
+        ? this.aggregateItemStatsForBitstream(rawItem.runewordStats)
+        : undefined
+    const aggregatedSetBonusStats =
+      rawItem.setBonusStats !== undefined
+        ? rawItem.setBonusStats.map((list) => ({
+            index: list.index,
+            stats: this.aggregateItemStatsForBitstream(list.stats),
+          }))
+        : undefined
+
+    const loc = isSocketChild ? 6 : (rawItem.location ?? 0)
+    const bodyLoc = loc === 1 ? (rawItem.bodyLoc ?? rawItem.equippedSlot ?? 0) : 0
+    const storePage = loc === 0 ? (rawItem.storePage ?? rawItem.storagePage ?? 1) || 1 : 0
+    const gridX = loc === 0 || loc === 2 ? (rawItem.gridX ?? rawItem.x ?? 0) : 0
+    const gridY = loc === 0 ? (rawItem.gridY ?? rawItem.y ?? 0) : 0
+
+    return {
+      ...rawItem,
+      code,
+      rawCode: code.padEnd(4, ' ').slice(0, 4),
+      version: rawItem.version ?? 101,
+      quality: !isCompact ? (rawItem.quality ?? 2) : rawItem.quality,
+      ilvl: !isCompact ? (rawItem.ilvl ?? 1) : rawItem.ilvl,
+      flags: cleanFlags,
+      rawFlags: cleanFlags,
+      compact: isCompact,
+      simple: isCompact,
+      identified: resolvedIdentified,
+      socketed: isSocketed,
+      totalSockets: isSocketed ? resolvedTotalSockets : 0,
+      socketedChildCount: isSocketChild ? 0 : socketedChildCount,
+      usedSockets: isSocketChild ? 0 : socketedChildCount,
+      location: loc,
+      inSocket: isSocketChild,
+      equipped: loc === 1,
+      bodyLoc,
+      equippedSlot: bodyLoc,
+      storePage,
+      storagePage: storePage,
+      gridX,
+      gridY,
+      x: gridX,
+      y: gridY,
+      ...(aggregatedStats !== undefined ? { stats: aggregatedStats } : {}),
+      ...(aggregatedRunewordStats !== undefined ? { runewordStats: aggregatedRunewordStats } : {}),
+      ...(aggregatedSetBonusStats !== undefined ? { setBonusStats: aggregatedSetBonusStats } : {}),
+    }
+  }
+
+  private encodeJmItemList113c(items: readonly ItemData[]): {
+    readonly bytes: Uint8Array
+    readonly topLevelCount: number
+    readonly socketChildCount: number
+  } {
+    interface GroupedItem {
+      readonly host: ItemData
+      readonly children: ItemData[]
+      readonly locPriority: number
+      readonly origIndex: number
+    }
+
+    const groups: GroupedItem[] = []
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]!
+      const isFlatChild = item.location === 6 || Boolean(item.inSocket)
+      if (isFlatChild) {
+        if (groups.length === 0) {
+          throw new Error(`Orphan socketed child item "${item.code}" in initialItems without host item`)
+        }
+        groups[groups.length - 1]!.children.push(item)
+        continue
+      }
+      const loc = item.location ?? 0
+      // Equip items (incl. belts at bodyLoc=8) before storage/belt potions so 4-row belt slots validate
+      const locPriority = loc === 1 ? 0 : loc === 0 ? 1 : loc === 2 ? 2 : 3
+      const nextIsFlat =
+        i + 1 < items.length &&
+        (items[i + 1]!.location === 6 || Boolean(items[i + 1]!.inSocket))
+      const children: ItemData[] = []
+      if (!nextIsFlat && item.socketedItems !== undefined && item.socketedItems.length > 0) {
+        for (let c = 0; c < item.socketedItems.length; c++) {
+          children.push(item.socketedItems[c]! as ItemData)
+        }
+      }
+      groups.push({ host: item, children, locPriority, origIndex: groups.length })
+    }
+
+    groups.sort((a, b) => a.locPriority - b.locPriority || a.origIndex - b.origIndex)
+
+    const chunks: Uint8Array[] = []
+    let socketChildCount = 0
+    for (let g = 0; g < groups.length; g++) {
+      const grp = groups[g]!
+      const normHost = this.normalizeInitialItemForJm(grp.host, false, grp.children.length)
+      chunks.push(
+        encodeItemBitstream(normHost, this.tables, {
+          saveFormat: true,
+          includeJmHeader: true,
+        }),
+      )
+      for (let c = 0; c < grp.children.length; c++) {
+        const normChild = this.normalizeInitialItemForJm(grp.children[c]!, true, 0)
+        chunks.push(
+          encodeItemBitstream(normChild, this.tables, {
+            saveFormat: true,
+            includeJmHeader: true,
+          }),
+        )
+        socketChildCount++
+      }
+    }
+
+    let totalLen = 4
+    for (let i = 0; i < chunks.length; i++) {
+      totalLen += chunks[i]!.byteLength
+    }
+    const out = new Uint8Array(totalLen)
+    out[0] = 0x4a // 'J'
+    out[1] = 0x4d // 'M'
+    out[2] = groups.length & 0xff
+    out[3] = (groups.length >>> 8) & 0xff
+    let off = 4
+    for (let i = 0; i < chunks.length; i++) {
+      out.set(chunks[i]!, off)
+      off += chunks[i]!.byteLength
+    }
+    return { bytes: out, topLevelCount: groups.length, socketChildCount }
+  }
+
+  private loadInitialItemsIntoKernelInventory(entry: InternalClientEntry113c): void {
+    if (entry.initialItemsLoaded) return
+    entry.initialItemsLoaded = true
+    const items = this.initialItems
+    if (items === undefined || items.length === 0) return
+
+    const m = this.m
+    const pPlayer = entry.pPlayer >>> 0
+    if (pPlayer === 0) return
+
+    this.syncItemUnitIdCounters()
+    const { bytes: jmBytes, topLevelCount, socketChildCount } = this.encodeJmItemList113c(items)
+    const pJmBuf = m.alloc(jmBytes.byteLength + 16) >>> 0
+    const pOutBytesRead = (pJmBuf + jmBytes.byteLength + 4) >>> 0
+    for (let i = 0; i < jmBytes.byteLength; i++) {
+      m.setU8((pJmBuf + i) >>> 0, jmBytes[i]!)
+    }
+    m.setU32(pOutBytesRead, 0)
+
+    const rc =
+      ITEMS_DeserializeAndPlaceItemListFromJMStream_6FC74810_113c(
+        m,
+        pJmBuf,
+        this.pGame,
+        pPlayer,
+        0x60,
+        jmBytes.byteLength,
+        0,
+        pOutBytesRead,
+      ) | 0
+    this.syncItemUnitIdCounters()
+
+    if (rc !== 0) {
+      throw new Error(
+        `ITEMS_DeserializeAndPlaceItemListFromJMStream_6FC74810_113c failed for initialItems (rc=${rc})`,
+      )
+    }
+
+    const pInv = m.get(pPlayer, D2UnitStrc.pInventory) >>> 0
+    let placedTop = 0
+    let placedChildren = 0
+    const seenPtrs = new Set<number>()
+    if (pInv !== 0) {
+      const countItem = (pItem: number): void => {
+        const ptr = pItem >>> 0
+        if (ptr === 0 || seenPtrs.has(ptr)) return
+        seenPtrs.add(ptr)
+        placedTop++
+        const pSubInv = m.get(ptr, D2UnitStrc.pInventory) >>> 0
+        if (pSubInv !== 0 && m.get(pSubInv, D2InventoryStrc.dwSignature) === 0x01020304) {
+          let pChild = INVENTORY_GetFirstItem113c(m, pSubInv) >>> 0
+          let cGuard = 0
+          while (pChild !== 0 && cGuard++ < 16) {
+            placedChildren++
+            pChild = INVENTORY_GetNextItem113c(m, pChild) >>> 0
+          }
+        }
+      }
+      let pCur = INVENTORY_GetFirstItem113c(m, pInv) >>> 0
+      let guard = 0
+      while (pCur !== 0 && guard++ < 512) {
+        countItem(pCur)
+        pCur = INVENTORY_GetNextItem113c(m, pCur) >>> 0
+      }
+      const pCursor = INVENTORY_GetCursorItem113c(m, pInv) >>> 0
+      if (pCursor !== 0) {
+        countItem(pCursor)
+      }
+    }
+
+    if (placedTop !== topLevelCount || placedChildren !== socketChildCount) {
+      throw new Error(
+        `Invalid 1.13c initialItems placement: kernel pPlayer->pInventory placed ${placedTop}/${topLevelCount} top-level items and ${placedChildren}/${socketChildCount} socketed children`,
+      )
     }
   }
 
@@ -1536,8 +1891,9 @@ export class D2gsKernelBridge113c {
     const cleanFlags =
       ((baseFlags &
         ~ITEM_FLAG_DELETED_113C &
-        ~(itemData.identified === false && !hasExplicitFlags ? ITEM_FLAG_IDENTIFIED_113C : 0) &
+        ~ITEM_FLAG_IDENTIFIED_113C &
         ~(isCompact ? 0 : ITEM_FLAG_COMPACT_113C)) |
+        (resolvedIdentified ? ITEM_FLAG_IDENTIFIED_113C : 0) |
         (isCompact ? ITEM_FLAG_COMPACT_113C : 0) |
         (isSocketed ? ITEM_FLAG_SOCKETED_113C : 0)) >>>
       0
@@ -2251,6 +2607,17 @@ export class D2gsKernelBridge113c {
     m.set(pAct, D2ActStrc.pActMisc, pActMisc)
     m.setU32((pGame + 0xbc + cfg.act * 4) >>> 0, pAct)
 
+    // `GAME_CreateNewGame` -> `OBJRGN_AllocObjectControl` (`0x6FC2B9A0`): builds
+    // `pGame->pObjectControl (+0x10F0)` (per-level regions, shrine buckets, object seed) while
+    // preserving `pGame->tSeed (+0xD0..+0xD4)` so existing fresh-world RNG sequences stay exact.
+    if (m.u32((pGame + 0x10f0) >>> 0) === 0) {
+      const savedObjGameSeedLo = m.u32((pGame + 0xd0) >>> 0) >>> 0
+      const savedObjGameSeedHi = m.u32((pGame + 0xd4) >>> 0) >>> 0
+      OBJRGN_AllocObjectControl_6FC2B9A0_113c(m, pGame)
+      m.setU32((pGame + 0xd0) >>> 0, savedObjGameSeedLo)
+      m.setU32((pGame + 0xd4) >>> 0, savedObjGameSeedHi)
+    }
+
     // `GAME_CreateNewGame` -> `QUESTS_AllocAndInitGameQuests` (`D2Game:0x6FC548A0`) over the static
     // `.data` quest descriptors (`0x6FD2DBE8..0x6FD2DF8F`): builds `pGame->pQuestControl (+0x10F4)`.
     hydrateD2GameQuestDescriptorData113c(m)
@@ -2584,10 +2951,6 @@ export class D2gsKernelBridge113c {
           }
         }
 
-        if (entry.pendingInteraction !== null) {
-          this.checkPendingInteractionArrival(entry, curX, curY, isNeutral)
-        }
-
         // Authentic `D2Game.dll:0x6FC4D500` -> `0x6FC4BE20` -> `0x6FCEC030` cadence:
         // emits `0x95` / `0x96` / `0x18`, `0x19` gold delta, and `0x1A..1C` exp update on
         // >= 10% life delta or `pClient+0x1b0 >= 10` (with pending S2C) / `>= 20` (idle).
@@ -2695,6 +3058,26 @@ export class D2gsKernelBridge113c {
     }
 
     const unitId = this.m.get(pMonster, D2UnitStrc.dwUnitId) >>> 0
+    // Link town NPC monster units (`pMon->pInventory +0x60`) to their persistent `pNpcControl`
+    // record inventory (`rec.pInv +0x04`), matching `D2Game.dll` town NPC spawn (`0x6FCAFBE0`).
+    if (classId !== 0 && (this.m.u32((this.pGame + 0x1d24) >>> 0) >>> 0) !== 0) {
+      const pNpcSlot =
+        D2GAME_ARENA_FindPlayerSlotByUnit113c(
+          this.m,
+          this.pSmallScratch,
+          this.pGame,
+          classId >>> 0,
+        ) >>> 0
+      if (pNpcSlot !== 0) {
+        const curMonInv = this.m.u32((pMonster + 0x60) >>> 0) >>> 0
+        if (curMonInv === 0 || !hasLoadedU32_113c(this.m, curMonInv)) {
+          const pSlotInv = this.m.u32((pNpcSlot + 0x04) >>> 0) >>> 0
+          if (pSlotInv !== 0) {
+            this.m.setU32((pMonster + 0x60) >>> 0, pSlotInv)
+          }
+        }
+      }
+    }
     if (hasExplicitUnitId) {
       const lastMonIdVa = (this.pGame + 0x94) >>> 0
       const curLastMonId = this.m.u32(lastMonIdVa) >>> 0
@@ -2770,6 +3153,8 @@ export class D2gsKernelBridge113c {
     this.m.set(pObject, D2UnitStrc.pPath, pStaticPath)
 
     const pObjData = this.m.alloc(0x38) >>> 0
+    const pObjTxt = DATATBLS_GetObjectsTxtRecord113c(this.m, opts.classId >>> 0) >>> 0
+    this.m.setU32(pObjData, pObjTxt)
     this.m.setU8((pObjData + 0x04) >>> 0, flags)
     this.m.set(pObject, D2UnitStrc.pUnitData, pObjData)
 
@@ -3036,21 +3421,8 @@ export class D2gsKernelBridge113c {
         framer: new D2gsC2sFramer(),
         wireFormat: 'uncompressed',
         unsubs: [],
-        activeNpcUnitId: 0,
-        lastNpcHandshakeUnitId: 0,
         activeWaypointUnitId: 0,
-        activeVendorNpcId: 0,
-        activeVendorMode: null,
-        stashOpen: false,
-        cubeOpen: false,
-        pendingIdentifyScrollId: 0,
-        weaponSet: this.initialWeaponSet,
-        altLeftSkill: this.initialAltLeftSkill,
-        altRightSkill: this.initialAltRightSkill,
-        ownedItems: [],
-        pEquipProjectionStatList: 0,
-        grantedItemSkillIds: new Set<number>(),
-        pendingInteraction: null,
+        initialItemsLoaded: true,
         closed: false,
       }
       this.clients.set(clientId, entry)
@@ -3094,21 +3466,8 @@ export class D2gsKernelBridge113c {
       framer: new D2gsC2sFramer(),
       wireFormat: cfg.wireFormat,
       unsubs: [],
-      activeNpcUnitId: 0,
-      lastNpcHandshakeUnitId: 0,
       activeWaypointUnitId: 0,
-      activeVendorNpcId: 0,
-      activeVendorMode: null,
-      stashOpen: false,
-      cubeOpen: false,
-      pendingIdentifyScrollId: 0,
-      weaponSet: this.initialWeaponSet,
-      altLeftSkill: this.initialAltLeftSkill,
-      altRightSkill: this.initialAltRightSkill,
-      ownedItems: [],
-      pEquipProjectionStatList: 0,
-      grantedItemSkillIds: new Set<number>(),
-      pendingInteraction: null,
+      initialItemsLoaded: false,
       closed: false,
     }
     this.clients.set(clientId, entry)
@@ -3153,6 +3512,7 @@ export class D2gsKernelBridge113c {
     const pClient = m.alloc(D2CLIENT_STRC_SIZE_113C) >>> 0
     m.setU32((pClient + D2ClientStrcOffsets.dwClientId) >>> 0, clientId >>> 0)
     m.setU32((pClient + D2ClientStrcOffsets.dwClientState) >>> 0, 0)
+    m.setU8((pClient + 0x08) >>> 0, charClass & 0xff)
     m.setU8((pClient + 0x0c) >>> 0, charClass & 0xff)
     writeFixedAscii16(m, (pClient + 0x0d) >>> 0, charName)
     m.setU32((pClient + 0x19c) >>> 0, this.virtualTickMs >>> 0)
@@ -3182,7 +3542,7 @@ export class D2gsKernelBridge113c {
    * Keep `this.nextUnitId` (next bridge ID to allocate) and `pGame + 0xA0`
    * (`D2GameStrc.dwLastUnitId[UNIT_ITEM]`, last kernel item ID allocated) synchronized in both
    * directions for fresh-bridge worlds so kernel ground `UNIT_ITEM` GUIDs never collide with
-   * bridge-managed `entry.ownedItems` IDs (leaving `adoptedSnapshot` worlds bit-for-bit untouched).
+   * bridge-managed unit IDs (leaving `adoptedSnapshot` worlds bit-for-bit untouched).
    */
   private syncItemUnitIdCounters(): void {
     if (this.adoptedSnapshot || this.pGame === 0) return
@@ -3296,6 +3656,7 @@ export class D2gsKernelBridge113c {
         const charName = readFixedAscii16(this.m, (pPacket + 21) >>> 0) || entry.charName
         entry.charClass = charClass
         entry.charName = charName
+        this.m.setU8((entry.pClient + 0x08) >>> 0, charClass)
         this.m.setU8((entry.pClient + 0x0c) >>> 0, charClass)
         writeFixedAscii16(this.m, (entry.pClient + 0x0d) >>> 0, charName)
         this.m.setU32((entry.pClient + 0x19c) >>> 0, this.virtualTickMs >>> 0)
@@ -3475,8 +3836,29 @@ export class D2gsKernelBridge113c {
     // 4. `0x15 ReassignPlayer` (11B, `bFlash = 1`) (`0x6FCEBB10`)
     NET_SendReassignUnitPacket15_113c(m, pPlayer, entry.pClient, 1)
 
-    // 5a. Owned items (`0x9D` equipped/socket + `0x9C` inventory/belt/stash/cube)
-    this.emitInitialItemsToClient(entry, flushIfNearCapacity)
+    // 5a. Owned items loaded directly into kernel `pPlayer->pInventory` via `0x6FC74810` and
+    // streamed via authentic kernel `0x6FCBBB10` (`0x9C`/`0x9D` incl. socketed children).
+    this.loadInitialItemsIntoKernelInventory(entry)
+    if (
+      this.initialLeftSkill > 0 &&
+      this.initialLeftSkill < SKILLS_TXT_COUNT_113C &&
+      SKILLS_GetSkillById113c(m, pPlayer, this.initialLeftSkill, -1) !== 0
+    ) {
+      SKILLS_SetLeftSkill113c(m, pPlayer, this.initialLeftSkill, -1)
+      PLAYER_StoreLeftSkill113c(m, pPlayer)
+    }
+    if (
+      this.initialRightSkill > 0 &&
+      this.initialRightSkill < SKILLS_TXT_COUNT_113C &&
+      SKILLS_GetSkillById113c(m, pPlayer, this.initialRightSkill, -1) !== 0
+    ) {
+      SKILLS_SetRightSkill113c(m, pPlayer, this.initialRightSkill, -1)
+      PLAYER_StoreRightSkill113c(m, pPlayer)
+    }
+    ITEMS_BroadcastUnitInventoryCommandFlags_6FCBBB10_113c(m, 0, this.pGame, pPlayer, entry.pClient)
+    flushIfNearCapacity()
+    destroyUnitInventoryNodesIfAny113c(m, pPlayer, this.pGame)
+    m.setU32((pPlayer + 0xc4) >>> 0, (m.u32((pPlayer + 0xc4) >>> 0) & ~0x01) >>> 0)
 
     // 5b. Base skill levels (`0x94 BaseSkillLevels`, emitted when >= 1 learned skill has baseLevel > 0)
     const pSkillsList = m.get(pPlayer, D2UnitStrc.pSkills) >>> 0
@@ -3667,533 +4049,6 @@ export class D2gsKernelBridge113c {
     }
   }
 
-  private hydrateInitialItemsForClient(entry: InternalClientEntry113c): void {
-    if (entry.ownedItems.length > 0) return
-    const items = this.initialItems
-    if (items === undefined || items.length === 0) return
-
-    let currentHostItemId = 0
-    const normalizeOwned = (
-      rawItem: ItemData,
-      ownerId: number,
-      isSocketChild: boolean,
-    ): ItemData => {
-      const assignedId =
-        rawItem.id !== undefined && rawItem.id > 0
-          ? rawItem.id >>> 0
-          : rawItem.itemId !== undefined && rawItem.itemId > 0
-            ? rawItem.itemId >>> 0
-            : this.allocUnitId()
-      if (assignedId >= this.nextUnitId) {
-        this.nextUnitId = (assignedId + 1) >>> 0
-      }
-      this.syncItemUnitIdCounters()
-      const loc = isSocketChild ? 6 : (rawItem.location ?? 0)
-      const storePage =
-        loc === 0
-          ? (rawItem.storePage ?? rawItem.storagePage ?? 1) || 1
-          : 0
-      const container =
-        loc === 6
-          ? 'socket'
-          : loc === 1
-            ? 'equipment'
-            : loc === 2
-              ? 'belt'
-              : loc === 4
-                ? 'cursor'
-                : storePage === 5
-                  ? 'stash'
-                  : storePage === 4
-                    ? 'cube'
-                    : 'inventory'
-      const bodyLoc = loc === 1 ? (rawItem.bodyLoc ?? rawItem.equippedSlot ?? 0) : 0
-      return {
-        ...rawItem,
-        id: assignedId,
-        itemId: assignedId,
-        location: loc,
-        container,
-        bodyLoc,
-        equippedSlot: bodyLoc,
-        equipped: loc === 1,
-        inSocket: isSocketChild,
-        storePage,
-        storagePage: storePage,
-        ownerType: isSocketChild ? 4 : 0,
-        ownerId,
-      }
-    }
-
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i]!
-      const isFlatChild = item.location === 6 || Boolean(item.inSocket)
-      if (isFlatChild) {
-        if (currentHostItemId !== 0) {
-          entry.ownedItems.push(normalizeOwned(item, currentHostItemId, true))
-        }
-        continue
-      }
-      const host = normalizeOwned(item, entry.playerUnitId, false)
-      currentHostItemId = host.id
-      entry.ownedItems.push(host)
-      const nested = item.socketedItems
-      if (nested !== undefined && nested.length > 0) {
-        const nextIsFlat =
-          i + 1 < items.length &&
-          (items[i + 1]!.location === 6 || Boolean(items[i + 1]!.inSocket))
-        if (!nextIsFlat) {
-          for (let c = 0; c < nested.length; c++) {
-            entry.ownedItems.push(
-              normalizeOwned(nested[c]! as ItemData, currentHostItemId, true),
-            )
-          }
-        }
-      }
-    }
-  }
-
-  private emitInitialItemsToClient(
-    entry: InternalClientEntry113c,
-    flushIfNearCapacity: () => void,
-  ): void {
-    this.hydrateInitialItemsForClient(entry)
-    const items = entry.ownedItems
-    if (items.length === 0) return
-
-    const m = this.m
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i]!
-      const loc = item.location ?? 0
-      const container =
-        loc === 6
-          ? 'socket'
-          : loc === 1
-            ? 'equipment'
-            : loc === 2
-              ? 'belt'
-              : loc === 4
-                ? 'cursor'
-                : (item.storePage ?? item.storagePage) === 5
-                  ? 'stash'
-                  : (item.storePage ?? item.storagePage) === 4
-                    ? 'cube'
-                    : 'inventory'
-      const pkts = serverEventToS2cPackets(
-        {
-          type: 'ItemEvent',
-          action: loc === 1 ? 'equip' : 'add',
-          container,
-          ownerId: item.ownerId ?? entry.playerUnitId,
-          itemId: item.id,
-          item,
-        },
-        this.tables,
-      )
-      for (let p = 0; p < pkts.length; p++) {
-        this.queueBytesToClientBuffer(m, entry.pClient, pkts[p]!)
-        flushIfNearCapacity()
-      }
-    }
-  }
-
-  private recomputeEquippedItemSkillBonuses(
-    entry: InternalClientEntry113c,
-    opts?: { readonly suppressResetAssignSkill?: boolean },
-  ): void {
-    if (this.adoptedSnapshot) return
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0) return
-    const m = this.m
-
-    // 1. Unlink and free the previous pre-2C equipped-item projection sub-statlist cleanly
-    // so repeated equip/unequip/weapon-swap operations have zero stat accumulation drift.
-    if (entry.pEquipProjectionStatList !== 0) {
-      STATLIST_UnlinkSubList113c(m, pPlayer, entry.pEquipProjectionStatList)
-      STATLIST_FreeStatListImpl113c(m, entry.pEquipProjectionStatList)
-      entry.pEquipProjectionStatList = 0
-    }
-
-    const readActiveHandSkillIds = (): { readonly left: number; readonly right: number } => {
-      const pSkills = m.get(pPlayer, D2UnitStrc.pSkills) >>> 0
-      if (pSkills === 0) return { left: 0, right: 0 }
-      const pLeft = SKILLS_GetLeftSkillFromSkillList113c(m, pSkills) >>> 0
-      const pRight = m.get(pSkills, D2SkillListStrc.pRightSkill) >>> 0
-      return {
-        left: pLeft !== 0 ? (SKILLS_GetSkillIdFromSkill113c(m, pLeft, 0, 0) | 0) : 0,
-        right: pRight !== 0 ? (SKILLS_GetSkillIdFromSkill113c(m, pRight, 0, 0) | 0) : 0,
-      }
-    }
-
-    const unlinkRemovedGrantedItemSkills = (nextGranted: ReadonlySet<number>): void => {
-      const prevHands = readActiveHandSkillIds()
-      let anyUnlinked = false
-      for (const prevSkId of entry.grantedItemSkillIds) {
-        if (nextGranted.has(prevSkId)) continue
-        const pSk = SKILLS_GetSkillById113c(m, pPlayer, prevSkId, -1) >>> 0
-        if (pSk === 0) continue
-        // Authentic `D2Game.dll:0x6FCF97FE..0x6FCF98DC`: unlink 0-base item-granted `D2SkillStrc`
-        // nodes when no longer granted, while NEVER unlinking hard-point skills (`baseLvl > 0`).
-        const baseLvl = SKILLS_GetSkillLevel113c(m, pPlayer, pSk, 0) | 0
-        if (baseLvl === 0) {
-          SKILLS_SetSkillLevelOnUnit113c(m, pPlayer, prevSkId, 0, 1, 0, 0)
-          anyUnlinked = true
-        }
-      }
-      entry.grantedItemSkillIds.clear()
-      for (const skId of nextGranted) {
-        entry.grantedItemSkillIds.add(skId)
-      }
-      if (!anyUnlinked || opts?.suppressResetAssignSkill === true) return
-
-      // Authentic `D2Game.dll:0x6FCF982C..0x6FCF98BB`: whenever unlinking a 0-base granted skill
-      // resets active Left or Right hand back to Attack (0), persist `D2PlayerDataStrc` stored
-      // hand skills (`+0x74`/`+0x70`) and broadcast `S2C 0x23 AssignSkill` for the reset hand(s).
-      const afterHands = readActiveHandSkillIds()
-      const canSendAssign =
-        !entry.closed &&
-        entry.pClient !== 0 &&
-        m.u32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) === 4
-      if (prevHands.left !== 0 && afterHands.left === 0) {
-        PLAYER_StoreLeftSkill113c(m, pPlayer)
-        if (canSendAssign) {
-          NET_SendPacket0x23_AssignSkill113c(
-            m,
-            UNIT_PLAYER,
-            entry.playerUnitId,
-            entry.pClient,
-            1,
-            0,
-            -1,
-            {
-              queuePacket: (mem, cli, pktPtr, pktSize) => {
-                NET_QueuePacketToClientBuffer113c(mem, cli, 1, pktPtr, pktSize)
-              },
-            },
-          )
-        }
-      }
-      if (prevHands.right !== 0 && afterHands.right === 0) {
-        PLAYER_StoreRightSkill113c(m, pPlayer)
-        if (canSendAssign) {
-          NET_SendPacket0x23_AssignSkill113c(
-            m,
-            UNIT_PLAYER,
-            entry.playerUnitId,
-            entry.pClient,
-            0,
-            0,
-            -1,
-            {
-              queuePacket: (mem, cli, pktPtr, pktSize) => {
-                NET_QueuePacketToClientBuffer113c(mem, cli, 1, pktPtr, pktSize)
-              },
-            },
-          )
-        }
-      }
-    }
-
-    // 2. Accumulate equipped weapon base damage + combat/attribute/skill stats across active
-    // `bodyLoc 1..10` items and their socket children into a single dedicated kernel sub-statlist.
-    const items = entry.ownedItems
-    if (items.length === 0) {
-      unlinkRemovedGrantedItemSkills(new Set<number>())
-      return
-    }
-
-    const projected = new Map<string, { readonly statId: number; readonly param: number; value: number }>()
-    const addProjected = (statId: number, param: number, delta: number): void => {
-      const d = delta | 0
-      if (d === 0) return
-      const key = `${statId}:${param}`
-      const existing = projected.get(key)
-      if (existing !== undefined) {
-        existing.value = (existing.value + d) | 0
-      } else {
-        projected.set(key, { statId, param, value: d })
-      }
-    }
-
-    // Authentic 1.13c ItemStatCost.bin exclusion: project all valid player-effective stats
-    // (resistances, defense, PDR/MDR, absorb, leech, regen, %maxhp/%maxmana, MF/GF, FRW/FHR/FBR,
-    // knockback, CB/DS/OW/CBF/ITD/PMH/HFD/DTM, attributes, vitals, skills, elemental/AR/IAS/FCR)
-    // while excluding genuine item-local properties, direct vitals, core progression stats, and
-    // non-additive bitfield-encoded stats (encode 3 charged / encode 4 by-time).
-    const isItemLocalOrNonProjectedStat = (statId: number): boolean => {
-      if (statId < 0 || statId >= ITEM_STAT_COST_COUNT_113C) return true
-      const meta = CANONICAL_ITEM_STAT_COST_113C[statId]
-      if (meta === undefined) return true
-      const flags = meta.flags !== undefined ? meta.flags : 0
-      if ((flags & (ISC_FLAG_ITEM_SPECIFIC | ISC_FLAG_DIRECT)) !== 0) return true
-      if (
-        statId === 4 || // statpts
-        statId === 5 || // newskills
-        statId === 12 || // level
-        statId === 13 || // experience
-        statId === 14 || // gold
-        statId === 15 || // goldbank
-        statId === 16 || // item_armor_percent (op=13 local armor piece defense)
-        statId === 29 || // lastexp
-        statId === 30 || // nextexp
-        statId === 75 || // item_maxdurability_percent (op=13 local durability)
-        statId === 91 || // item_req_percent
-        statId === 92 || // item_levelreq
-        statId === 94 || // item_levelreqpct (op=13 local levelreq)
-        statId === 95 || // lastblockframe
-        statId === 100 || // monster_playercount
-        statId === 125 || // item_throwable
-        statId === 152 || // item_indesctructible
-        (statId >= 172 && statId <= 178) || // alignment, target0/1, goldlost, conversion_*, unit_dooverlay
-        statId === 215 || // item_armorpercent_perlevel (op=5 local armor piece)
-        statId === 219 || // item_maxdamage_percent_perlevel (op=5 local weapon piece)
-        statId === 252 || // item_replenish_durability
-        statId === 253 || // item_replenish_quantity
-        statId === 254 || // item_extra_stack
-        (statId >= 350 && statId <= 356) // modifierlist_*, last_sent_hp_pct, source_unit_*, shortparam1, questitemdifficulty
-      ) {
-        return true
-      }
-      const encode = meta.encode !== undefined ? meta.encode : 0
-      if (encode === 3 || encode === 4) return true
-      return false
-    }
-
-    const isLocalWeaponPhysicalStat = (statId: number): boolean =>
-      statId === 17 ||
-      statId === 18 ||
-      statId === STAT_MINDAMAGE ||
-      statId === STAT_MAXDAMAGE ||
-      statId === 23 ||
-      statId === 24
-
-    // Per 1.13c D2Common (`statlist.ts:1321`, `STATLIST_FLAG_MERGED`), non-active off-hand weapons
-    // suppress ALL `ISC_FLAG_DAMAGE_RELATED` stats while still projecting global non-damage stats.
-    const isDamageRelatedStat = (statId: number): boolean => {
-      if (statId < 0 || statId >= ITEM_STAT_COST_COUNT_113C) return false
-      const meta = CANONICAL_ITEM_STAT_COST_113C[statId]
-      return meta !== undefined && ((meta.flags !== undefined ? meta.flags : 0) & ISC_FLAG_DAMAGE_RELATED) !== 0
-    }
-
-    const applyStats = (
-      stats: readonly ItemStat[] | undefined,
-      weaponFilter: 'none' | 'active-weapon' | 'offhand-weapon',
-    ): void => {
-      if (stats === undefined) return
-      for (let s = 0; s < stats.length; s++) {
-        const st = stats[s]!
-        const val = st.value | 0
-        if (val === 0) continue
-        if (weaponFilter === 'active-weapon' && isLocalWeaponPhysicalStat(st.statId)) continue
-        if (weaponFilter === 'offhand-weapon' && isDamageRelatedStat(st.statId)) continue
-        if (isItemLocalOrNonProjectedStat(st.statId)) continue
-        const param = (st.param ?? 0) | 0
-        if (st.statId === STAT_ITEM_SINGLESKILL) {
-          if (param > 0 && param < SKILLS_TXT_COUNT_113C) {
-            // Authentic 1.13c `D2Game.dll:0x6FCF976E..0x6FCF9786`: `STAT_ITEM_SINGLESKILL (107)`
-            // only applies to `UNIT_PLAYER` when `(int8)Skills.txt[param].nCharClass (+0x0C) === pPlayer->dwClassId`.
-            const pSkillsTxt = SKILLS_GetRecordPtrFast113c(m, param) >>> 0
-            if (pSkillsTxt === 0) continue
-            const skillCharClass = (m.u8((pSkillsTxt + 0x0c) >>> 0) << 24) >> 24
-            const playerClass = m.u32((pPlayer + 0x04) >>> 0) | 0
-            if (skillCharClass !== playerClass) continue
-            addProjected(st.statId, param, val)
-          }
-        } else if (st.statId === STAT_ITEM_NONCLASSSKILL) {
-          // Authentic 1.13c `D2Game.dll:0x6FCF9771`: `STAT_ITEM_NONCLASSSKILL (97)` (Oskill)
-          // bypasses the class check and grants cross-class skills (own-class +3 cap enforced by
-          // `D2Common:0x6FD9FCB0` `SKILLS_GetSkillBonusLevel113c`).
-          if (param > 0 && param < SKILLS_TXT_COUNT_113C) {
-            addProjected(st.statId, param, val)
-          }
-        } else if (st.statId === STAT_ITEM_ALLSKILLS) {
-          addProjected(STAT_ITEM_ALLSKILLS, 0, val)
-        } else {
-          addProjected(st.statId, param, val)
-        }
-      }
-    }
-
-    const tables = getEmbeddedDropTables()
-    const activeHostById = new Map<number, ItemData>()
-    const equippedWeaponHostIds = new Set<number>()
-    const occupiedHandSlots = new Set<number>()
-    let selectedWeaponHost: {
-      readonly item: ItemData
-      readonly bodyLoc: number
-      readonly wBase: NonNullable<ReturnType<typeof tables.weapons.get>>
-    } | null = null
-
-    const getSocketChildStats = (
-      child: ItemData,
-      hostCode: string,
-    ): readonly ItemStat[] | undefined =>
-      child.stats !== undefined && child.stats.length > 0
-        ? child.stats
-        : resolveGemSocketItemStats113c(child, hostCode, tables)
-
-    // Collect all active equipped hosts (bodyLoc 1..10) and ALL equipped weapons in hand slots 4/5
-    // without throwing at spawn (corrupt hand-slot items throw strictly during combat validation in
-    // validateEquippedWeaponHandSlots113c). Tracking every equipped weapon prevents off-hand weapon
-    // local damage stats from leaking globally and lets hybrid 1or2handed weapons select 1H vs 2H.
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i]!
-      const isFlatChild = item.location === 6 || Boolean(item.inSocket)
-      if (isFlatChild) continue
-      const bodyLoc = item.bodyLoc ?? item.equippedSlot ?? 0
-      const isActiveEquipped =
-        (item.location === 1 || Boolean(item.equipped)) && bodyLoc >= 1 && bodyLoc <= 10
-      if (!isActiveEquipped) continue
-      activeHostById.set(item.id, item)
-      if (bodyLoc === 4 || bodyLoc === 5) {
-        occupiedHandSlots.add(bodyLoc)
-        const code = item.code.trim()
-        const base = tables.getBase(code)
-        const wBase = base?.kind === 'weapon' ? tables.weapons.get(code) : undefined
-        if (wBase !== undefined) {
-          const twoHMin = wBase.twoHandedMindam ?? 0
-          const twoHMax = wBase.twoHandedMaxdam ?? 0
-          const has1H = wBase.mindam > 0 || wBase.maxdam > 0
-          const has2H = twoHMin > 0 || twoHMax > 0
-          if (has1H || has2H) {
-            equippedWeaponHostIds.add(item.id)
-            if (selectedWeaponHost === null) {
-              selectedWeaponHost = { item, bodyLoc, wBase }
-            }
-          }
-        }
-      }
-    }
-
-    if (selectedWeaponHost !== null) {
-      const { item, bodyLoc, wBase } = selectedWeaponHost
-      const twoHMin = wBase.twoHandedMindam ?? 0
-      const twoHMax = wBase.twoHandedMaxdam ?? 0
-      const has1H = wBase.mindam > 0 || wBase.maxdam > 0
-      const has2H = twoHMin > 0 || twoHMax > 0
-      const otherHandOccupied = occupiedHandSlots.has(bodyLoc === 4 ? 5 : 4)
-      // In 1.13c, hybrid 1or2handed weapons use 2H damage unless a Barbarian (charClass=4)
-      // wields a shield or second weapon in the opposite hand slot.
-      const use1H = has1H && (!has2H || (entry.charClass === 4 && otherHandOccupied))
-      const rawMin = Math.max(1, use1H ? wBase.mindam : twoHMin)
-      const rawMax = Math.max(rawMin, use1H ? wBase.maxdam : twoHMax)
-      let minEdPct = 0
-      let maxEdPct = 0
-      let addMin = 0
-      let addMax = 0
-      const collectWeaponLocal = (wStats: readonly ItemStat[] | undefined): void => {
-        if (wStats === undefined) return
-        let min1H = 0
-        let min2H = 0
-        let max1H = 0
-        let max2H = 0
-        let hasMin1H = false
-        let hasMin2H = false
-        let hasMax1H = false
-        let hasMax2H = false
-        for (let s = 0; s < wStats.length; s++) {
-          const st = wStats[s]!
-          if (st.statId === 18) minEdPct += st.value | 0
-          else if (st.statId === 17) maxEdPct += st.value | 0
-          else if (st.statId === STAT_MINDAMAGE) {
-            min1H += st.value | 0
-            hasMin1H = true
-          } else if (st.statId === 23) {
-            min2H += st.value | 0
-            hasMin2H = true
-          } else if (st.statId === STAT_MAXDAMAGE) {
-            max1H += st.value | 0
-            hasMax1H = true
-          } else if (st.statId === 24) {
-            max2H += st.value | 0
-            hasMax2H = true
-          }
-        }
-        addMin += use1H ? (hasMin1H ? min1H : min2H) : hasMin2H ? min2H : min1H
-        addMax += use1H ? (hasMax1H ? max1H : max2H) : hasMax2H ? max2H : max1H
-      }
-      collectWeaponLocal(item.stats)
-      collectWeaponLocal(item.runewordStats)
-      for (let c = 0; c < items.length; c++) {
-        const child = items[c]!
-        if ((child.location === 6 || Boolean(child.inSocket)) && child.ownerId === item.id) {
-          collectWeaponLocal(getSocketChildStats(child, item.code))
-        }
-      }
-      const scaledMin = Math.max(1, Math.floor((rawMin * (100 + minEdPct)) / 100) + addMin)
-      const scaledMax = Math.max(
-        scaledMin,
-        Math.floor((rawMax * (100 + maxEdPct)) / 100) + addMax,
-      )
-      addProjected(STAT_MINDAMAGE, 0, scaledMin)
-      addProjected(STAT_MAXDAMAGE, 0, scaledMax)
-    }
-
-    const selectedWeaponId = selectedWeaponHost !== null ? selectedWeaponHost.item.id : -1
-    const weaponFilterForHost = (hostId: number): 'none' | 'active-weapon' | 'offhand-weapon' => {
-      if (!equippedWeaponHostIds.has(hostId)) return 'none'
-      return hostId === selectedWeaponId ? 'active-weapon' : 'offhand-weapon'
-    }
-
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i]!
-      const isFlatChild = item.location === 6 || Boolean(item.inSocket)
-      if (isFlatChild) continue
-      if (!activeHostById.has(item.id)) continue
-      const wf = weaponFilterForHost(item.id)
-      applyStats(item.stats, wf)
-      applyStats(item.runewordStats, wf)
-      if (item.setBonusStats !== undefined) {
-        const sbFilter = wf === 'offhand-weapon' ? 'offhand-weapon' : 'none'
-        for (let sb = 0; sb < item.setBonusStats.length; sb++) {
-          applyStats(item.setBonusStats[sb]!.stats, sbFilter)
-        }
-      }
-    }
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i]!
-      const isFlatChild = item.location === 6 || Boolean(item.inSocket)
-      if (!isFlatChild) continue
-      const host = item.ownerId !== undefined ? activeHostById.get(item.ownerId) : undefined
-      if (host !== undefined) {
-        applyStats(getSocketChildStats(item, host.code), weaponFilterForHost(host.id))
-      }
-    }
-
-    const nextGrantedSkillIds = new Set<number>()
-    let hasNonZero = false
-    for (const rec of projected.values()) {
-      if (rec.value !== 0) {
-        hasNonZero = true
-        if (
-          (rec.statId === STAT_ITEM_SINGLESKILL || rec.statId === STAT_ITEM_NONCLASSSKILL) &&
-          rec.value > 0
-        ) {
-          nextGrantedSkillIds.add(rec.param)
-          if (SKILLS_GetSkillById113c(m, pPlayer, rec.param, -1) === 0) {
-            SKILLS_SetSkillLevelOnUnit113c(m, pPlayer, rec.param, 0, 0, 0, 0)
-          }
-        }
-      }
-    }
-    if (!hasNonZero) {
-      unlinkRemovedGrantedItemSkills(nextGrantedSkillIds)
-      return
-    }
-
-    // Merge via `bType = 1` so damage-related stats (`17/18/21..24`) propagate into `pPlayer->pFullStat`
-    // while keeping `pPlayer->pStat` (base stats for `.d2s` export & equip requirements) unpolluted.
-    const pSubList = STATLIST_AllocList113c(m, 0, UNIT_PLAYER, entry.playerUnitId) >>> 0
-    for (const rec of projected.values()) {
-      if (rec.value !== 0) {
-        STATLIST_SetStat113c(m, pSubList, rec.statId, rec.value | 0, rec.param | 0)
-      }
-    }
-    STATLIST_MergeStatLists113c(m, pPlayer, pSubList, 1)
-    entry.pEquipProjectionStatList = pSubList
-    unlinkRemovedGrantedItemSkills(nextGrantedSkillIds)
-  }
-
   private initDynamicPathOnUnit(
     pUnit: number,
     x: number,
@@ -4255,6 +4110,13 @@ export class D2gsKernelBridge113c {
     const pPlayerData = m.alloc(D2PlayerDataStrc_SIZE) >>> 0
     writeFixedAscii16(m, pPlayerData, entry.charName)
     m.setU32((pPlayerData + 0x9c) >>> 0, entry.pClient)
+    m.setU32((pPlayerData + 0x80) >>> 0, this.initialAltRightSkill >>> 0)
+    m.setU32((pPlayerData + 0x84) >>> 0, this.initialAltLeftSkill >>> 0)
+    m.setU32((pPlayerData + 0x88) >>> 0, 0xffffffff)
+    m.setU32((pPlayerData + 0x8c) >>> 0, 0xffffffff)
+    if (entry.pClient !== 0) {
+      m.setU8((entry.pClient + 0x45c) >>> 0, this.initialWeaponSet & 0xff)
+    }
     for (let d = 0; d < 3; d++) {
       const pQuestRec = QUESTRECORD_AllocRecord113c(m, 0) >>> 0
       const pQuestBuf = m.u32(pQuestRec) >>> 0
@@ -4291,7 +4153,11 @@ export class D2gsKernelBridge113c {
     }
     this.insertUnitIntoGameHash(pPlayer, UNIT_PLAYER, unitId)
 
-    STATLIST_CreateEx113c(m, pPlayer, 0x80000000, this.pGame)
+    // Create the player's extended stat list with `fpStatChanged = 0` while hydrating base &
+    // `initialPlayerStats` so setting `MAXHP (7)` / `MAXMANA (9)` / `MAXSTAMINA (11)` does NOT
+    // trigger `0x6FCF9470`'s `scaleResourceStat` and clobber depleted initial HP/Mana/Stamina.
+    // `fpStatChanged = 0x6FCF9470` is installed immediately below before `initialItems` load.
+    const pStatListEx = STATLIST_CreateEx113c(m, pPlayer, 0x80000000, this.pGame, 0) >>> 0
     // `PLAYER_InitPlayerUnitSubsystems` (`D2Game:0x6FC58620`) -> `0x6FD00460`: establish player
     // alignment `2` (GOOD) on `STATE_ALIGNMENT (0x69)` so `UNITS_AreUnitsAligned` (`0x6FDD4D30`)
     // distinguishes players from hostile evil monsters (`alignment = 0`).
@@ -4343,13 +4209,17 @@ export class D2gsKernelBridge113c {
         }
       }
     }
+    // Wire authentic `D2GAME_ITEMSTAT_OnStatChangedCallback113c` (`0x6FCF9470`) after base stat
+    // hydration so equipped, unequipped, swapped, socketed, and charm stats update `+skills` /
+    // `oskill` / vitals scaling natively in kernel.
+    if (pStatListEx !== 0) {
+      m.setU32((pStatListEx + 0x5c) >>> 0, 0x6fcf9470)
+    }
 
     const pSkills = SKILLS_AllocSkillList113c(m, 0) >>> 0
     m.set(pPlayer, D2UnitStrc.pSkills, pSkills)
     SKILLS_SetSkillLevelOnUnit113c(m, pPlayer, 0, 1, 1, 0, 0)
     entry.pPlayer = pPlayer
-    this.hydrateInitialItemsForClient(entry)
-    this.recomputeEquippedItemSkillBonuses(entry)
 
     if (this.initialSkillLevels !== undefined) {
       for (const [rawKey, rawLvl] of Object.entries(this.initialSkillLevels)) {
@@ -4432,6 +4302,10 @@ export class D2gsKernelBridge113c {
       m.setU32((entry.pClient + 0x1b0) >>> 0, 0)
       this.syncClientSaveHeaderShadow113c(entry)
       STATLIST_FreeModStats113c(m, pPlayer)
+      // Schedule initial player `EVENT 3` (`EVENT_REGEN`, `dwGameFrame + 1`) so life/mana/stamina
+      // and timed potion regen (`0x6FCCEDC0`) tick identically to real `D2Game.dll` player spawn.
+      const curFrame = m.get(this.pGame, D2GameStrc.dwGameFrame) >>> 0
+      EVENT_SetEventFull113c(m, this.pGame, pPlayer, 3, (curFrame + 1) >>> 0, 0, 0, 0)
     }
 
     return pPlayer
@@ -4471,7 +4345,6 @@ export class D2gsKernelBridge113c {
       entry.pPlayer !== 0 &&
       this.m.u32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) === 4
     ) {
-      entry.pendingInteraction = null
       entry.activeWaypointUnitId = 0
       const pSkills = this.m.get(entry.pPlayer, D2UnitStrc.pSkills) >>> 0
       const pSk =
@@ -4481,14 +4354,7 @@ export class D2gsKernelBridge113c {
             : (this.m.get(pSkills, D2SkillListStrc.pRightSkill) >>> 0)
           : 0
       const activeSkillId = pSk !== 0 ? (SKILLS_GetSkillIdFromSkill113c(this.m, pSk, 0, 0) | 0) : 0
-      const { pSkillsTxt, isClassSkill } = this.requirePlayerSkillsTxtRecord(
-        activeSkillId,
-        'handleGameplayQueue1Packet',
-      )
-      const skillSrcDamage = isClassSkill ? this.m.u8((pSkillsTxt + 0x1a5) >>> 0) : 0
-      if (!isClassSkill || skillSrcDamage > 0) {
-        this.validateEquippedWeaponHandSlots113c(entry)
-      }
+      this.requirePlayerSkillsTxtRecord(activeSkillId, 'handleGameplayQueue1Packet')
     }
 
     const sliceCallees = buildSliceC2SCallees113c(this.sliceWorld)
@@ -4553,7 +4419,6 @@ export class D2gsKernelBridge113c {
         ? { onAfterModeStarted: sliceCallees.onAfterModeStarted }
         : {}),
       onStartWalkOrRun: (mem, pg, plr, nPlrMode, nX, nY, pTargetUnit) => {
-        entry.pendingInteraction = null
         entry.activeWaypointUnitId = 0
         sliceCallees.onStartWalkOrRun?.(mem, pg, plr, nPlrMode, nX, nY, pTargetUnit)
         if (!this.adoptedSnapshot) {
@@ -4567,334 +4432,207 @@ export class D2gsKernelBridge113c {
           }
         }
       },
-      onUnhandledOpcode: (mem, _pGame, pPlayer, opcode, pktPtr, len) => {
-        if (opcode === 0x13 && len >= 9) {
-          const targetType = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const targetId = mem.u32((pktPtr + 5) >>> 0) >>> 0
-          this.handleC2SUnitInteract(entry, targetType, targetId)
-          return 9
-        }
-        if (opcode === 0x2f && len >= 9) {
-          const targetType = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const npcUnitId = mem.u32((pktPtr + 5) >>> 0) >>> 0
-          if (targetType === UNIT_MONSTER) {
-            const pNpc = this.findUnitInActiveRoom(UNIT_MONSTER, npcUnitId)
-            if (pNpc !== 0) {
-              const npcClassId = mem.get(pNpc, D2UnitStrc.dwClassId) >>> 0
-              if (isInteractiveNpcClassId113c(mem, npcClassId)) {
-                const plrX = UNITS_GetX113c(mem, pPlayer) & 0xffff
-                const plrY = UNITS_GetY113c(mem, pPlayer) & 0xffff
-                const npcX = UNITS_GetX113c(mem, pNpc) & 0xffff
-                const npcY = UNITS_GetY113c(mem, pNpc) & 0xffff
-                if (Math.hypot(plrX - npcX, plrY - npcY) <= NPC_TETHER_RANGE_SUBTILES_113C) {
-                  this.executeNpcInteractHandshake(entry, pNpc, false)
-                }
+      onUnhandledOpcode: (mem, pGame, pPlayer, opcode, pktPtr, len) => {
+        if (!this.adoptedSnapshot) {
+          // Phase 2E single-room boundaries (before DRLG multi-room wiring):
+          if (opcode === 0x49 && len >= 9) {
+            const waypointUnitId = mem.u32((pktPtr + 1) >>> 0) >>> 0
+            const destAreaId = mem.u32((pktPtr + 5) >>> 0) >>> 0
+            this.handleC2SWaypointTravel(entry, waypointUnitId, destAreaId)
+            return 9
+          }
+          if (opcode === 0x13 && len >= 9) {
+            const targetType = mem.u32((pktPtr + 1) >>> 0) >>> 0
+            const targetId = mem.u32((pktPtr + 5) >>> 0) >>> 0
+            if (targetType === UNIT_OBJECT_113C && this.portalsByObjectId.has(targetId)) {
+              this.executePortalInteract(entry, targetId)
+              return 9
+            }
+            if (targetType === UNIT_OBJECT_113C) {
+              const pObj = SUNIT_GetServerUnit113c(mem, pGame, UNIT_OBJECT_113C, targetId) >>> 0
+              if (pObj !== 0 && WAYPOINT_CLASS_IDS_113C.has(mem.get(pObj, D2UnitStrc.dwClassId) >>> 0)) {
+                entry.activeWaypointUnitId = targetId
               }
             }
           }
-          return 9
-        }
-        if (opcode === 0x30 && len >= 9) {
-          const npcUnitId = mem.u32((pktPtr + 5) >>> 0) >>> 0
-          if (entry.activeNpcUnitId === 0 || entry.activeNpcUnitId === npcUnitId) {
-            entry.activeNpcUnitId = 0
-          }
-          if (entry.activeVendorNpcId === 0 || entry.activeVendorNpcId === npcUnitId) {
-            entry.activeVendorNpcId = 0
-            entry.activeVendorMode = null
-          }
-          if (entry.lastNpcHandshakeUnitId === npcUnitId) {
-            entry.lastNpcHandshakeUnitId = 0
-          }
-          if (
-            entry.pendingInteraction !== null &&
-            entry.pendingInteraction.kind === 'npc' &&
-            entry.pendingInteraction.unitId === npcUnitId
-          ) {
-            entry.pendingInteraction = null
-          }
-          return 9
-        }
-        if (opcode === 0x16 && len >= 13) {
-          const itemId = mem.u32((pktPtr + 5) >>> 0) >>> 0
-          const toCursor = (mem.u32((pktPtr + 9) >>> 0) >>> 0) !== 0
-          this.handleC2SPickItem(entry, itemId, toCursor)
-          return 13
-        }
-        if (opcode === 0x17 && len >= 5) {
-          const itemId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          this.handleC2SDropItem(entry, itemId)
-          return 5
-        }
-        if (opcode === 0x18 && len >= 17) {
-          const itemId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const x = mem.u32((pktPtr + 5) >>> 0) >>> 0
-          const y = mem.u32((pktPtr + 9) >>> 0) >>> 0
-          const buffer = mem.u32((pktPtr + 13) >>> 0) >>> 0
-          this.handleC2SItemToBuffer(entry, itemId, x, y, buffer)
-          return 17
-        }
-        if (opcode === 0x19 && len >= 5) {
-          const itemId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          this.handleC2SRemoveFromBuffer(entry, itemId)
-          return 5
-        }
-        if ((opcode === 0x1a || opcode === 0x1b) && len >= 9) {
-          const itemId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const bodyLoc = mem.u16((pktPtr + 5) >>> 0) & 0xffff
-          this.handleC2SEquipItem(entry, itemId, bodyLoc, opcode === 0x1b)
-          return 9
-        }
-        if (opcode === 0x1c && len >= 3) {
-          const bodyLoc = mem.u16((pktPtr + 1) >>> 0) & 0xffff
-          this.handleC2SUnequipItem(entry, bodyLoc)
-          return 3
-        }
-        if ((opcode === 0x1d || opcode === 0x1e) && len >= 9) {
-          const itemId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const bodyLoc = mem.u16((pktPtr + 5) >>> 0) & 0xffff
-          this.handleC2SSwapEquippedItem(entry, itemId, bodyLoc)
-          return 9
-        }
-        if (opcode === 0x1f && len >= 17) {
-          const cursorItemId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const targetItemId = mem.u32((pktPtr + 5) >>> 0) >>> 0
-          const x = mem.u32((pktPtr + 9) >>> 0) >>> 0
-          const y = mem.u32((pktPtr + 13) >>> 0) >>> 0
-          this.handleC2SSwapContainerItem(entry, cursorItemId, targetItemId, x, y)
-          return 17
-        }
-        if (opcode === 0x20 && len >= 13) {
-          const itemId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const x = mem.u32((pktPtr + 5) >>> 0) >>> 0
-          const y = mem.u32((pktPtr + 9) >>> 0) >>> 0
-          this.handleC2SUseInventoryItem(entry, itemId, x, y)
-          return 13
-        }
-        if (opcode === 0x21 && len >= 9) {
-          const cursorItemId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const targetItemId = mem.u32((pktPtr + 5) >>> 0) >>> 0
-          this.handleC2SStackItems(entry, cursorItemId, targetItemId)
-          return 9
-        }
-        if (opcode === 0x22 && len >= 5) {
-          const itemId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          this.handleC2SUnstackItems(entry, itemId)
-          return 5
-        }
-        if (opcode === 0x23 && len >= 9) {
-          const itemId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const slot = mem.u32((pktPtr + 5) >>> 0) >>> 0
-          this.handleC2SItemToBelt(entry, itemId, slot)
-          return 9
-        }
-        if (opcode === 0x24 && len >= 5) {
-          const itemId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          this.handleC2SRemoveFromBelt(entry, itemId)
-          return 5
-        }
-        if (opcode === 0x25 && len >= 9) {
-          const cursorItemId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const beltItemId = mem.u32((pktPtr + 5) >>> 0) >>> 0
-          this.handleC2SSwapBeltItem(entry, cursorItemId, beltItemId)
-          return 9
-        }
-        if (opcode === 0x26 && len >= 13) {
-          const itemId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const shift = (mem.u32((pktPtr + 5) >>> 0) >>> 0) !== 0
-          this.handleC2SUseBeltItem(entry, itemId, shift)
-          return 13
-        }
-        if (opcode === 0x27 && len >= 9) {
-          const itemId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const scrollId = mem.u32((pktPtr + 5) >>> 0) >>> 0
-          this.handleC2SIdentifyItem(entry, itemId, scrollId)
-          return 9
-        }
-        if (opcode === 0x28 && len >= 9) {
-          const fillerId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const hostId = mem.u32((pktPtr + 5) >>> 0) >>> 0
-          this.handleC2SSocketItem(entry, fillerId, hostId)
-          return 9
-        }
-        if (opcode === 0x29 && len >= 9) {
-          const scrollId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const bookId = mem.u32((pktPtr + 5) >>> 0) >>> 0
-          this.handleC2SScrollToBook(entry, scrollId, bookId)
-          return 9
-        }
-        if (opcode === 0x2a && len >= 9) {
-          const itemId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          this.handleC2SItemToCube(entry, itemId)
-          return 9
-        }
-        if (opcode === 0x31 && len >= 9) {
-          const npcId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const messageId = mem.u16((pktPtr + 5) >>> 0) & 0xffff
-          this.handleC2SQuestMessage(entry, npcId, messageId)
-          return 9
-        }
-        if (opcode === 0x32 && len >= 17) {
-          const npcId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const itemId = mem.u32((pktPtr + 5) >>> 0) >>> 0
-          const field3 = mem.u32((pktPtr + 9) >>> 0) >>> 0
-          const isGamble = (field3 & 0x00000002) !== 0
-          const shiftFill = (field3 & 0x80000000) !== 0
-          this.handleC2SBuyItem(entry, npcId, itemId, isGamble, shiftFill)
-          return 17
-        }
-        if (opcode === 0x33 && len >= 17) {
-          const npcId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const itemId = mem.u32((pktPtr + 5) >>> 0) >>> 0
-          this.handleC2SSellItem(entry, npcId, itemId)
-          return 17
-        }
-        if (opcode === 0x34 && len >= 5) {
-          const npcId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          this.handleC2SCainIdentifyAll(entry, npcId)
-          return 5
-        }
-        if (opcode === 0x35 && len >= 17) {
-          const npcId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const itemId = mem.u32((pktPtr + 5) >>> 0) >>> 0
-          const durabilityField = mem.u32((pktPtr + 13) >>> 0) >>> 0
-          const isRepairAll = (durabilityField & 0x80000000) !== 0
-          this.handleC2SRepairItem(entry, npcId, isRepairAll ? undefined : itemId)
-          return 17
-        }
-        if (opcode === 0x38 && len >= 13) {
-          const action = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const npcId = mem.u32((pktPtr + 5) >>> 0) >>> 0
-          this.handleC2SEntityAction(entry, action, npcId)
-          return 13
-        }
-        if (opcode === 0x4f && len >= 7) {
-          const buttonId = mem.u16((pktPtr + 1) >>> 0) & 0xffff
-          const amountHi = mem.u16((pktPtr + 3) >>> 0) & 0xffff
-          const amountLo = mem.u16((pktPtr + 5) >>> 0) & 0xffff
-          const amount = (((amountHi << 16) | amountLo) >>> 0)
-          this.handleC2SClickButton(entry, buttonId, amount)
-          return 7
-        }
-        if (opcode === 0x50 && len >= 9) {
-          const amount = mem.u32((pktPtr + 5) >>> 0) >>> 0
-          this.handleC2SDropGold(entry, amount)
-          return 9
-        }
-        if (opcode === 0x60 && len >= 1) {
-          this.handleC2SSwapWeapons(entry)
-          return 1
-        }
-        if (opcode === 0x63 && len >= 5) {
-          const itemId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          this.handleC2SQuickItemToBelt(entry, itemId)
-          return 5
-        }
-        if (opcode === 0x40 && len >= 1) {
-          QUESTS_SendPlayerQuestLogPacket28_113c(this.m, pPlayer, this.pGame)
-          return 1
-        }
-        if (opcode === 0x49 && len >= 9) {
-          const waypointUnitId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-          const destAreaId = mem.u32((pktPtr + 5) >>> 0) >>> 0
-          this.handleC2SWaypointTravel(entry, waypointUnitId, destAreaId)
-          return 9
-        }
-        if (opcode === 0x5f && len >= 5) {
-          const clientX = mem.u16((pktPtr + 1) >>> 0) & 0xffff
-          const clientY = mem.u16((pktPtr + 3) >>> 0) & 0xffff
-          const srvX = UNITS_GetX113c(mem, pPlayer) & 0xffff
-          const srvY = UNITS_GetY113c(mem, pPlayer) & 0xffff
-          if (Math.hypot(clientX - srvX, clientY - srvY) > 5 && entry.pClient !== 0) {
-            NET_SendReassignUnitPacket15_113c(mem, pPlayer, entry.pClient, 1)
-          }
-          return 5
-        }
-        if (opcode === 0x51 && len >= 9) {
-          const rc = PACKET_Srv3C_SetSkillHotkey_6FCEBC70_113c(mem, this.pGame, pPlayer, pktPtr, 9)
-          if (rc === 0) {
-            const dwRaw = mem.u32((pktPtr + 1) >>> 0) >>> 0
-            const slot = (dwRaw >>> 16) & 0x0f
-            const slotAddr = (entry.pClient + slot * 8) >>> 0
-            const wSkillId = mem.u16((slotAddr + 0x3dc) >>> 0) & 0xffff
-            const bLeft = mem.u8((slotAddr + 0x3de) >>> 0) & 0x01
-            const dwItemGuid = mem.u32((slotAddr + 0x3e0) >>> 0) >>> 0
-            const word =
-              wSkillId === 0xffff
-                ? 0xffff
-                : (((wSkillId & 0x0fff) | (bLeft !== 0 ? 0x8000 : 0)) & 0xffff)
-            const pkt7b = new Uint8Array(8)
-            const dv7b = new DataView(pkt7b.buffer)
-            pkt7b[0] = 0x7b
-            pkt7b[1] = slot & 0xff
-            dv7b.setUint16(2, word, true)
-            dv7b.setUint32(4, dwItemGuid, true)
-            this.queueBytesToClientBuffer(mem, entry.pClient, pkt7b)
-          }
-          return 9
-        }
-        if (opcode === 0x15 && len >= 4) {
-          let s1End = 3
-          while (s1End < len && rawBytes[s1End] !== 0) s1End++
-          const msgBytes = rawBytes.subarray(3, s1End)
-          let msgText = ''
-          for (let i = 0; i < msgBytes.byteLength; i++) {
-            msgText += String.fromCharCode(msgBytes[i]!)
-          }
-          const trimmed = msgText.trim()
-          const playersSetMatch = /^players set to (-?\d+)$/i.exec(trimmed)
-          const slashPlayersMatch = /^\/players(.*)$/i.exec(trimmed)
-          const barePlayersMatch = /^players(?:\s+(?:set\s+)?|\s*:\s*)(-?\d+)$/i.exec(trimmed)
-          if (playersSetMatch || slashPlayersMatch || barePlayersMatch) {
-            let parsedVal: number
-            if (playersSetMatch) {
-              parsedVal = Number(playersSetMatch[1])
-            } else if (slashPlayersMatch) {
-              const atoiMatch = /^[\t\n\v\f\r :]*([+-]?\d+)/.exec(slashPlayersMatch[1] ?? '')
-              parsedVal = atoiMatch ? Number.parseInt(atoiMatch[1]!, 10) : 1
-            } else {
-              parsedVal = Number(barePlayersMatch![1])
+          if (opcode === 0x51 && len >= 9) {
+            const rc = PACKET_Srv3C_SetSkillHotkey_6FCEBC70_113c(mem, pGame, pPlayer, pktPtr, 9)
+            if (rc === 0) {
+              const dwRaw = mem.u32((pktPtr + 1) >>> 0) >>> 0
+              const slot = (dwRaw >>> 16) & 0x0f
+              const slotAddr = (entry.pClient + slot * 8) >>> 0
+              const wSkillId = mem.u16((slotAddr + 0x3dc) >>> 0) & 0xffff
+              const bLeft = mem.u8((slotAddr + 0x3de) >>> 0) & 0x01
+              const dwItemGuid = mem.u32((slotAddr + 0x3e0) >>> 0) >>> 0
+              const word =
+                wSkillId === 0xffff
+                  ? 0xffff
+                  : (((wSkillId & 0x0fff) | (bLeft !== 0 ? 0x8000 : 0)) & 0xffff)
+              const pkt7b = new Uint8Array(8)
+              const dv7b = new DataView(pkt7b.buffer)
+              pkt7b[0] = 0x7b
+              pkt7b[1] = slot & 0xff
+              dv7b.setUint16(2, word, true)
+              dv7b.setUint32(4, dwItemGuid, true)
+              this.queueBytesToClientBuffer(mem, entry.pClient, pkt7b)
             }
-            const applied = this.setPlayersX(parsedVal)
-            const sysReply = `players set to ${applied}`
-            const srvName = 'Server'
-            const s2cSys = new Uint8Array(10 + srvName.length + 1 + sysReply.length + 1)
-            s2cSys[0] = 0x26
-            s2cSys[1] = 0x04
-            for (let i = 0; i < srvName.length; i++) {
-              s2cSys[10 + i] = srvName.charCodeAt(i) & 0x7f
+            return 9
+          }
+          if (opcode === 0x15 && len >= 4) {
+            let s1End = 3
+            while (s1End < len && rawBytes[s1End] !== 0) s1End++
+            const msgBytes = rawBytes.subarray(3, s1End)
+            let msgText = ''
+            for (let i = 0; i < msgBytes.byteLength; i++) {
+              msgText += String.fromCharCode(msgBytes[i]!)
             }
-            s2cSys[10 + srvName.length] = 0
-            for (let i = 0; i < sysReply.length; i++) {
-              s2cSys[10 + srvName.length + 1 + i] = sysReply.charCodeAt(i) & 0x7f
+            const trimmed = msgText.trim()
+            const playersSetMatch = /^players set to (-?\d+)$/i.exec(trimmed)
+            const slashPlayersMatch = /^\/players(.*)$/i.exec(trimmed)
+            const barePlayersMatch = /^players(?:\s+(?:set\s+)?|\s*:\s*)(-?\d+)$/i.exec(trimmed)
+            if (playersSetMatch || slashPlayersMatch || barePlayersMatch) {
+              let parsedVal: number
+              if (playersSetMatch) {
+                parsedVal = Number(playersSetMatch[1])
+              } else if (slashPlayersMatch) {
+                const atoiMatch = /^[\t\n\v\f\r :]*([+-]?\d+)/.exec(slashPlayersMatch[1] ?? '')
+                parsedVal = atoiMatch ? Number.parseInt(atoiMatch[1]!, 10) : 1
+              } else {
+                parsedVal = Number(barePlayersMatch![1])
+              }
+              const applied = this.setPlayersX(parsedVal)
+              const sysReply = `players set to ${applied}`
+              const srvName = 'Server'
+              const s2cSys = new Uint8Array(10 + srvName.length + 1 + sysReply.length + 1)
+              s2cSys[0] = 0x26
+              s2cSys[1] = 0x04
+              for (let i = 0; i < srvName.length; i++) {
+                s2cSys[10 + i] = srvName.charCodeAt(i) & 0x7f
+              }
+              s2cSys[10 + srvName.length] = 0
+              for (let i = 0; i < sysReply.length; i++) {
+                s2cSys[10 + srvName.length + 1 + i] = sysReply.charCodeAt(i) & 0x7f
+              }
+              s2cSys[s2cSys.byteLength - 1] = 0
+              this.queueBytesToClientBuffer(mem, entry.pClient, s2cSys)
+              return len
             }
-            s2cSys[s2cSys.byteLength - 1] = 0
-            this.queueBytesToClientBuffer(mem, entry.pClient, s2cSys)
+
+            // Standard `0x15 ChatMessage`: echo `0x26 ChatMessage` (`chatType=1`)
+            const nameLen = entry.charName.length
+            const s2c26 = new Uint8Array(10 + nameLen + 1 + msgBytes.byteLength + 1)
+            s2c26[0] = 0x26
+            s2c26[1] = 0x01
+            for (let i = 0; i < nameLen; i++) {
+              s2c26[10 + i] = entry.charName.charCodeAt(i) & 0x7f
+            }
+            s2c26[10 + nameLen] = 0
+            s2c26.set(msgBytes, 10 + nameLen + 1)
+            s2c26[s2c26.byteLength - 1] = 0
+            for (const recipient of this.clients.values()) {
+              if (recipient.closed || recipient.pClient === 0) continue
+              if (this.m.u32((recipient.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) !== 4) {
+                continue
+              }
+              this.queueBytesToClientBuffer(mem, recipient.pClient, s2c26)
+            }
             return len
           }
-
-          // Standard `0x15 ChatMessage`: echo `0x26 ChatMessage` (`chatType=1`)
-          const nameLen = entry.charName.length
-          const s2c26 = new Uint8Array(10 + nameLen + 1 + msgBytes.byteLength + 1)
-          s2c26[0] = 0x26
-          s2c26[1] = 0x01
-          for (let i = 0; i < nameLen; i++) {
-            s2c26[10 + i] = entry.charName.charCodeAt(i) & 0x7f
-          }
-          s2c26[10 + nameLen] = 0
-          s2c26.set(msgBytes, 10 + nameLen + 1)
-          s2c26[s2c26.byteLength - 1] = 0
-          for (const recipient of this.clients.values()) {
-            if (recipient.closed || recipient.pClient === 0) continue
-            if (this.m.u32((recipient.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) !== 4) {
-              continue
-            }
-            this.queueBytesToClientBuffer(mem, recipient.pClient, s2c26)
-          }
-          return len
         }
-        return len
+
+        // Non-town TP scroll/tome (`0x20`) on fresh single-room bridge (pre-Phase 2E DRLG):
+        // without full DRLG (`pActMisc->pDrlg === 0`), kernel `0x6FCC24C0` cannot allocate Act Town
+        // `pLevel`. Enforce all authentic 1.13c guards (`0x6FCEF730` -> `0x6FCECF00` -> `0x6FCF9BF0`
+        // -> `0x6FCCF450`: exact len 13, owned stored item, empty cursor, inventory grid page 0,
+        // `|dx|,|dy| <= 50`, and non-Uber-Tristram `areaId !== 0x88`) before consuming scroll/tome
+        // charge via kernel helpers and spawning a local portal; reject cleanly without falling
+        // through to `0x6FCC24C0` while `!hasFullDrlg`.
+        if (!this.adoptedSnapshot && !this.sliceWorld.hasFullDrlg && opcode === 0x20 && len === 13) {
+          const itemId = mem.u32((pktPtr + 1) >>> 0) >>> 0
+          const targetX = mem.u32((pktPtr + 5) >>> 0) | 0
+          const targetY = mem.u32((pktPtr + 9) >>> 0) | 0
+          const pItem = SUNIT_GetServerUnit113c(mem, pGame, UNIT_ITEM_113C, itemId) >>> 0
+          const pPlrRoom = (UNITS_GetRoom113c(mem, pPlayer) >>> 0) || this.defaultRoomPtr
+          if (pItem !== 0 && pPlrRoom !== 0 && DUNGEON_CheckRoomIsTown113c(mem, pPlrRoom) === 0) {
+            const baseCode = ITEMS_GetBaseCode113c(mem, pItem) >>> 0
+            if (baseCode === 0x20637374 || baseCode === 0x206b6274) {
+              const pPlrInv = mem.get(pPlayer, D2UnitStrc.pInventory) >>> 0
+              const isValidStored =
+                C2S_ValidateStoredItem_6FCECF00_113c(mem, pGame, itemId, pPlayer) === 0
+              const hasEmptyCursor =
+                pPlrInv !== 0 && (INVENTORY_GetCursorItem113c(mem, pPlrInv) >>> 0) === 0
+              const isInventoryGridPage = ITEMS_GetInvPage113c(mem, pItem) === 0
+              const plrX = UNITS_GetX113c(mem, pPlayer) | 0
+              const plrY = UNITS_GetY113c(mem, pPlayer) | 0
+              const inRange = Math.abs(plrX - targetX) <= 50 && Math.abs(plrY - targetY) <= 50
+              const notUberTristram = this.areaId !== 0x88
+              if (
+                isValidStored &&
+                hasEmptyCursor &&
+                isInventoryGridPage &&
+                inRange &&
+                notUberTristram
+              ) {
+                let shouldSpawnPortal = true
+                if (baseCode === 0x206b6274) {
+                  const curQty = STATLIST_GetUnitStat113c(mem, pItem, 70, 0) | 0
+                  if (curQty <= 0) {
+                    shouldSpawnPortal = false
+                  } else {
+                    const nextQty = (curQty - 1) | 0
+                    STATLIST_SetUnitStat113c(mem, pItem, 70, nextQty, 0)
+                    if (entry.pClient !== 0) {
+                      NET_SendPacket0x3E_ItemStatBitStream113c(
+                        mem,
+                        pItem,
+                        0,
+                        entry.pClient,
+                        1,
+                        70,
+                        nextQty >>> 0,
+                      )
+                    }
+                  }
+                } else {
+                  ITEMS_ConsumeGridItemAndNotify9D_6FCF39B0_113c(mem, pItem, pPlayer, pGame)
+                }
+                if (shouldSpawnPortal) {
+                  this.openTownPortalForPlayer(entry)
+                }
+                this.syncItemUnitIdCounters()
+              }
+              return len
+            }
+          }
+        }
+
+        const k4Rc = tryApplyQuestAndNpcC2SPacketK4_113c(
+          mem,
+          pGame,
+          pPlayer,
+          rawBytes,
+          () => {
+            syncAndPruneSliceWorld113c(this.sliceWorld)
+          },
+        )
+        this.syncItemUnitIdCounters()
+
+        if (k4Rc !== null) {
+          return k4Rc === 0 ? len : k4Rc
+        }
+        return C2S_DispatchPacketMem113c(mem, pGame, entry.pClient, pktPtr, len)
       },
+    }
+
+    if (firstOp === 0x5f && !this.adoptedSnapshot && pktLen >= 5 && entry.pPlayer !== 0) {
+      const clientX = this.m.u16((pPacket + 1) >>> 0) & 0xffff
+      const clientY = this.m.u16((pPacket + 3) >>> 0) & 0xffff
+      const srvX = UNITS_GetX113c(this.m, entry.pPlayer) & 0xffff
+      const srvY = UNITS_GetY113c(this.m, entry.pPlayer) & 0xffff
+      if (Math.hypot(clientX - srvX, clientY - srvY) > 5 && entry.pClient !== 0) {
+        NET_SendReassignUnitPacket15_113c(this.m, entry.pPlayer, entry.pClient, 1)
+      }
+      return 5
     }
 
     return C2S_DispatchPacketMem113c(
@@ -4947,314 +4685,6 @@ export class D2gsKernelBridge113c {
     }
   }
 
-  private walkPlayerTowardTarget(
-    entry: InternalClientEntry113c,
-    targetX: number,
-    targetY: number,
-  ): void {
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0) return
-    let goalX = targetX & 0xffff
-    let goalY = targetY & 0xffff
-    const room = this.sliceWorld.roomByPtr.get(this.defaultRoomPtr)
-    if (room !== undefined) {
-      const free = collisionGetFreeCoordinates(
-        (x, y) =>
-          (x !== targetX || y !== targetY) &&
-          !isBlockedWithUnitSize((cx, cy) => (room.grid.get(cx, cy) & 0x1c09) !== 0, x, y, 2),
-        targetX,
-        targetY,
-        16,
-        1,
-      )
-      if (free !== null) {
-        goalX = free.x & 0xffff
-        goalY = free.y & 0xffff
-      }
-    }
-    const movePkt = new Uint8Array(5)
-    movePkt[0] = 0x03 // RunToLocation (downgraded to town walk automatically if needed)
-    movePkt[1] = goalX & 0xff
-    movePkt[2] = (goalX >>> 8) & 0xff
-    movePkt[3] = goalY & 0xff
-    movePkt[4] = (goalY >>> 8) & 0xff
-    applyPlayerPacket113c(this.sliceWorld, pPlayer, movePkt)
-    const activeMode = this.m.get(pPlayer, D2UnitStrc.dwAnimMode) >>> 0
-    if (
-      activeMode === PLRMODE_WALK ||
-      activeMode === PLRMODE_RUN ||
-      activeMode === PLRMODE_TOWN_WALK
-    ) {
-      this.broadcastPlayerMove0F(pPlayer, activeMode)
-    }
-  }
-
-  private checkPendingInteractionArrival(
-    entry: InternalClientEntry113c,
-    curX: number,
-    curY: number,
-    isNeutral: boolean,
-  ): void {
-    const pending = entry.pendingInteraction
-    if (pending === null) return
-    if (pending.kind === 'npc') {
-      const pNpc = this.findUnitInActiveRoom(UNIT_MONSTER, pending.unitId)
-      if (pNpc === 0) {
-        entry.pendingInteraction = null
-        return
-      }
-      const npcX = UNITS_GetX113c(this.m, pNpc) & 0xffff
-      const npcY = UNITS_GetY113c(this.m, pNpc) & 0xffff
-      const dist = Math.hypot(curX - npcX, curY - npcY)
-      if (
-        dist <= INTERACT_ARRIVAL_RANGE_SUBTILES_113C ||
-        (isNeutral && dist <= INTERACT_IMMEDIATE_RANGE_SUBTILES_113C)
-      ) {
-        entry.pendingInteraction = null
-        if (entry.pPlayer !== 0 && entry.pClient !== 0) {
-          NET_SendReassignUnitPacket15_113c(this.m, entry.pPlayer, entry.pClient, 1)
-        }
-        this.executeNpcInteractHandshake(entry, pNpc, true)
-      } else if (isNeutral) {
-        entry.pendingInteraction = null
-      }
-      return
-    }
-    const pObj = this.findUnitInActiveRoom(UNIT_OBJECT_113C, pending.unitId)
-    if (pObj === 0) {
-      entry.pendingInteraction = null
-      return
-    }
-    const objX = UNITS_GetX113c(this.m, pObj) & 0xffff
-    const objY = UNITS_GetY113c(this.m, pObj) & 0xffff
-    const dist = Math.hypot(curX - objX, curY - objY)
-    if (
-      dist <= INTERACT_ARRIVAL_RANGE_SUBTILES_113C ||
-      (isNeutral && dist <= INTERACT_IMMEDIATE_RANGE_SUBTILES_113C)
-    ) {
-      entry.pendingInteraction = null
-      if (entry.pPlayer !== 0 && entry.pClient !== 0) {
-        NET_SendReassignUnitPacket15_113c(this.m, entry.pPlayer, entry.pClient, 1)
-      }
-      if (pending.kind === 'stash') {
-        this.executeStashOpen(entry)
-      } else if (pending.kind === 'portal') {
-        this.executePortalInteract(entry, pending.unitId)
-      } else {
-        this.executeWaypointOpen(entry, pObj)
-      }
-    } else if (isNeutral) {
-      entry.pendingInteraction = null
-    }
-  }
-
-  private handleC2SUnitInteract(
-    entry: InternalClientEntry113c,
-    targetType: number,
-    targetId: number,
-  ): void {
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0) return
-    const plrX = UNITS_GetX113c(this.m, pPlayer) & 0xffff
-    const plrY = UNITS_GetY113c(this.m, pPlayer) & 0xffff
-
-    if (targetType === UNIT_MONSTER) {
-      const pNpc = this.findUnitInActiveRoom(UNIT_MONSTER, targetId)
-      if (pNpc === 0) return
-      const npcClassId = this.m.get(pNpc, D2UnitStrc.dwClassId) >>> 0
-      if (!isInteractiveNpcClassId113c(this.m, npcClassId)) return
-      const npcX = UNITS_GetX113c(this.m, pNpc) & 0xffff
-      const npcY = UNITS_GetY113c(this.m, pNpc) & 0xffff
-      if (Math.hypot(plrX - npcX, plrY - npcY) <= INTERACT_IMMEDIATE_RANGE_SUBTILES_113C) {
-        entry.pendingInteraction = null
-        this.executeNpcInteractHandshake(entry, pNpc, true)
-      } else {
-        entry.pendingInteraction = { kind: 'npc', unitId: targetId }
-        this.walkPlayerTowardTarget(entry, npcX, npcY)
-      }
-      return
-    }
-
-    if (targetType === UNIT_OBJECT_113C) {
-      const pObj = this.findUnitInActiveRoom(UNIT_OBJECT_113C, targetId)
-      if (pObj === 0) return
-      const objClassId = this.m.get(pObj, D2UnitStrc.dwClassId) >>> 0
-      const isWp = WAYPOINT_CLASS_IDS_113C.has(objClassId)
-      const isStash = objClassId === OBJECT_CLASS_STASH_113C
-      const isPortal = objClassId === OBJECT_CLASS_PORTAL_113C
-      if (!isWp && !isStash && !isPortal) return
-      const objX = UNITS_GetX113c(this.m, pObj) & 0xffff
-      const objY = UNITS_GetY113c(this.m, pObj) & 0xffff
-      if (Math.hypot(plrX - objX, plrY - objY) <= INTERACT_IMMEDIATE_RANGE_SUBTILES_113C) {
-        entry.pendingInteraction = null
-        if (isStash) {
-          this.executeStashOpen(entry)
-        } else if (isPortal) {
-          this.executePortalInteract(entry, targetId)
-        } else {
-          this.executeWaypointOpen(entry, pObj)
-        }
-      } else {
-        entry.pendingInteraction = {
-          kind: isStash ? 'stash' : isPortal ? 'portal' : 'waypoint',
-          unitId: targetId,
-        }
-        this.walkPlayerTowardTarget(entry, objX, objY)
-      }
-    }
-  }
-
-  private healPlayerAtTownHealer(entry: InternalClientEntry113c): void {
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0 || entry.pClient === 0) return
-    const m = this.m
-    const maxHp = STATLIST_GetUnitStat113c(m, pPlayer, STAT_MAXHP, 0) | 0
-    const maxMana = STATLIST_GetUnitStat113c(m, pPlayer, STAT_MAXMANA, 0) | 0
-    const maxStamina = STATLIST_GetUnitStat113c(m, pPlayer, STAT_MAXSTAMINA, 0) | 0
-
-    if (maxHp > 0) {
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_HITPOINTS, maxHp, 0)
-      D2GAME_PACKET_SendStatByteWordDword113c(
-        m,
-        entry.pClient,
-        STAT_HITPOINTS,
-        maxHp,
-        this.gapBCallees,
-      )
-    }
-    if (maxMana >= 0) {
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_MANA, maxMana, 0)
-      D2GAME_PACKET_SendStatByteWordDword113c(
-        m,
-        entry.pClient,
-        STAT_MANA,
-        maxMana,
-        this.gapBCallees,
-      )
-    }
-    if (maxStamina >= 0) {
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_STAMINA, maxStamina, 0)
-      D2GAME_PACKET_SendStatByteWordDword113c(
-        m,
-        entry.pClient,
-        STAT_STAMINA,
-        maxStamina,
-        this.gapBCallees,
-      )
-    }
-
-    const curX = UNITS_GetX113c(m, pPlayer) & 0xffff
-    const curY = UNITS_GetY113c(m, pPlayer) & 0xffff
-    NET_SendPacket95_LifeManaStamina_6FCAB7F0_113c(
-      m,
-      entry.pClient,
-      (maxHp >> 8) & 0x7fff,
-      (maxMana >> 8) & 0x7fff,
-      (maxStamina >> 8) & 0x7fff,
-      curX,
-      curY,
-      0,
-      0,
-    )
-  }
-
-  private executeNpcInteractHandshake(
-    entry: InternalClientEntry113c,
-    pNpc: number,
-    fromInteractPacket: boolean,
-  ): void {
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0 || entry.pClient === 0 || pNpc === 0) return
-    const npcUnitId = this.m.get(pNpc, D2UnitStrc.dwUnitId) >>> 0
-    const npcClassId = this.m.get(pNpc, D2UnitStrc.dwClassId) >>> 0
-
-    this.stopPlayerMovementInPlace(entry)
-    entry.activeNpcUnitId = npcUnitId
-    entry.activeWaypointUnitId = 0
-
-    if (TOWN_HEALER_CLASS_IDS_113C.has(npcClassId)) {
-      this.healPlayerAtTownHealer(entry)
-    }
-
-    const pQuestRec =
-      PLAYER_GetQuestRecordForDifficulty_6FC21020_113c(this.m, pPlayer, this.pGame) >>> 0
-    if (pQuestRec === 0) return
-
-    if (fromInteractPacket) {
-      entry.lastNpcHandshakeUnitId = npcUnitId
-      NET_SendPacket103B_QuestRecord_6FCAAD40_113c(
-        this.m,
-        0x28,
-        UNIT_MONSTER,
-        npcUnitId,
-        entry.pClient,
-        pQuestRec,
-        0,
-      )
-    } else if (entry.lastNpcHandshakeUnitId === npcUnitId) {
-      entry.lastNpcHandshakeUnitId = 0
-    } else {
-      entry.lastNpcHandshakeUnitId = npcUnitId
-      NET_SendPacket103B_QuestRecord_6FCAAD40_113c(
-        this.m,
-        0x28,
-        UNIT_MONSTER,
-        npcUnitId,
-        entry.pClient,
-        pQuestRec,
-        0,
-      )
-    }
-  }
-
-  private executeWaypointOpen(entry: InternalClientEntry113c, pObject: number): void {
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0 || entry.pClient === 0 || pObject === 0) return
-    const objUnitId = this.m.get(pObject, D2UnitStrc.dwUnitId) >>> 0
-
-    this.stopPlayerMovementInPlace(entry)
-    entry.activeWaypointUnitId = objUnitId
-    entry.activeNpcUnitId = 0
-    entry.lastNpcHandshakeUnitId = 0
-
-    const pWpData =
-      PLAYER_GetWaypointDataForDifficulty_6FC21720_113c(this.m, pPlayer, this.pGame) >>> 0
-    if (pWpData === 0) return
-
-    if (WAYPOINT_GetWaypointNoFromLevelId113c(this.m, this.areaId, this.pSmallScratch) !== 0) {
-      const wpIdx = this.m.u16(this.pSmallScratch) & 0xffff
-      WAYPOINT_ActivateWaypoint113c(this.m, pWpData, wpIdx)
-    }
-
-    if ((this.m.get(pObject, D2UnitStrc.dwAnimMode) >>> 0) === 0) {
-      this.m.set(pObject, D2UnitStrc.dwAnimMode, 2)
-      const pkt0e = new Uint8Array(12)
-      const dv0e = new DataView(pkt0e.buffer)
-      pkt0e[0] = 0x0e
-      pkt0e[1] = UNIT_OBJECT_113C
-      dv0e.setUint32(2, objUnitId >>> 0, true)
-      pkt0e[6] = 0x03 // ObjectEvent 3 = set mode (`D2Client.dll` `0x6FAD59F0`)
-      pkt0e[7] = 0x00
-      dv0e.setUint32(8, 2, true)
-      for (const recipient of this.clients.values()) {
-        if (recipient.closed || recipient.pClient === 0) continue
-        if (this.m.u32((recipient.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) !== 4) {
-          continue
-        }
-        this.queueBytesToClientBuffer(this.m, recipient.pClient, pkt0e)
-      }
-    }
-
-    this.m.setU8(this.pSmallScratch, 0x63)
-    this.m.setU32((this.pSmallScratch + 1) >>> 0, objUnitId >>> 0)
-    WAYPOINT_CopyAndValidateWaypointData113c(
-      this.m,
-      pWpData,
-      (this.pSmallScratch + 5) >>> 0,
-    )
-    NET_SendPacketBuffer21B_Alt_6FCAB2F0_113c(this.m, this.pSmallScratch, entry.pClient)
-  }
-
   private handleC2SWaypointTravel(
     entry: InternalClientEntry113c,
     waypointUnitId: number,
@@ -5262,10 +4692,11 @@ export class D2gsKernelBridge113c {
   ): void {
     const pPlayer = entry.pPlayer >>> 0
     if (pPlayer === 0 || entry.pClient === 0) return
+    // Clear `pPlayer->bInteract (+0x6C)` set by kernel `OBJ_OperateWaypoint_6FC8CF90_113c` on close/travel
+    this.m.setU8((pPlayer + 0x6c) >>> 0, 0)
 
     if (destAreaId === 0 || destAreaId === this.areaId) {
       entry.activeWaypointUnitId = 0
-      entry.pendingInteraction = null
       return
     }
 
@@ -5393,13 +4824,7 @@ export class D2gsKernelBridge113c {
     }
 
     entry.activeWaypointUnitId = 0
-    entry.activeNpcUnitId = 0
-    entry.lastNpcHandshakeUnitId = 0
-    entry.activeVendorNpcId = 0
-    entry.activeVendorMode = null
-    entry.stashOpen = false
-    entry.cubeOpen = false
-    entry.pendingInteraction = null
+    m.setU8((pPlayer + 0x6c) >>> 0, 0)
 
     const flushIfNearCapacity = (): void => {
       if (this.getQueuedByteCount(entry.pClient) >= 0x280) {
@@ -5729,42 +5154,8 @@ export class D2gsKernelBridge113c {
   }
 
   // ============================================================================
-  // Wave 3 Wire, Stat, Inventory-Grid & Pricing Helpers
+  // Kernel Sync, Grid Lookup, Skill Validation & Phase 2E Portal Helpers
   // ============================================================================
-
-  private queueServerEventToClient(entry: InternalClientEntry113c, ev: ServerEvent): void {
-    if (entry.closed || entry.pClient === 0) return
-    const pkts = serverEventToS2cPackets(ev, this.tables)
-    for (let i = 0; i < pkts.length; i++) {
-      this.queueBytesToClientBuffer(this.m, entry.pClient, pkts[i]!)
-      if (this.getQueuedByteCount(entry.pClient) >= 0x280) {
-        this.flushClientQueueToSink(entry)
-      }
-    }
-  }
-
-  private broadcastServerEventToInGameClients(ev: ServerEvent): void {
-    const pkts = serverEventToS2cPackets(ev, this.tables)
-    if (pkts.length === 0) return
-    for (const recipient of this.clients.values()) {
-      if (recipient.closed || recipient.pClient === 0) continue
-      if (this.m.u32((recipient.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) !== 4) continue
-      for (let i = 0; i < pkts.length; i++) {
-        this.queueBytesToClientBuffer(this.m, recipient.pClient, pkts[i]!)
-        if (this.getQueuedByteCount(recipient.pClient) >= 0x280) {
-          this.flushClientQueueToSink(recipient)
-        }
-      }
-    }
-  }
-
-  private sendPlaySound(entry: InternalClientEntry113c, soundId: number): void {
-    this.queueServerEventToClient(entry, {
-      type: 'PlaySound',
-      unit: { unitType: 0, id: entry.playerUnitId },
-      sound: soundId & 0xffff,
-    })
-  }
 
   private syncClientSaveHeaderShadow113c(
     entry: InternalClientEntry113c,
@@ -5821,270 +5212,15 @@ export class D2gsKernelBridge113c {
     }
   }
 
-  private sendPlayerStatUpdate(
-    entry: InternalClientEntry113c,
-    statId: number,
-    value: number,
-  ): void {
-    if (entry.closed || entry.pClient === 0) return
-    D2GAME_PACKET_SendStatByteWordDword113c(
-      this.m,
-      entry.pClient,
-      statId,
-      value,
-      this.gapBCallees,
-    )
-    this.syncClientSaveHeaderShadow113c(entry, statId)
-    if (this.getQueuedByteCount(entry.pClient) >= 0x280) {
-      this.flushClientQueueToSink(entry)
-    }
-  }
-
-  private sendPlayerVitals95(entry: InternalClientEntry113c): void {
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0 || entry.pClient === 0) return
-    const hp = (STATLIST_GetUnitStat113c(this.m, pPlayer, STAT_HITPOINTS, 0) >> 8) & 0x7fff
-    const mana = (STATLIST_GetUnitStat113c(this.m, pPlayer, STAT_MANA, 0) >> 8) & 0x7fff
-    const stamina = (STATLIST_GetUnitStat113c(this.m, pPlayer, STAT_STAMINA, 0) >> 8) & 0x7fff
-    const curX = UNITS_GetX113c(this.m, pPlayer) & 0xffff
-    const curY = UNITS_GetY113c(this.m, pPlayer) & 0xffff
-    NET_SendPacket95_LifeManaStamina_6FCAB7F0_113c(
-      this.m,
-      entry.pClient,
-      hp,
-      mana,
-      stamina,
-      curX,
-      curY,
-      0,
-      0,
-    )
-    this.syncClientSaveHeaderShadow113c(entry)
-    if (this.getQueuedByteCount(entry.pClient) >= 0x280) {
-      this.flushClientQueueToSink(entry)
-    }
-  }
-
   private getItemGridSize(item: {
     readonly code: string
     readonly invWidth?: number | undefined
     readonly invHeight?: number | undefined
   }): { readonly width: number; readonly height: number } {
-    const code = item.code.trim()
-    const base = getEmbeddedDropTables().getBase(code)
-    if (base === undefined) {
-      throw new Error(`Unknown 1.13c item code "${code}" in getItemGridSize`)
-    }
-    return { width: base.invWidth, height: base.invHeight }
-  }
-
-  private getContainerGridDims(storePage: number): {
-    readonly width: number
-    readonly height: number
-    readonly container: 'inventory' | 'cube' | 'stash'
-  } | null {
-    if (storePage === 1) return { width: 10, height: 4, container: 'inventory' }
-    if (storePage === 4) return { width: 3, height: 4, container: 'cube' }
-    if (storePage === 5) return { width: 6, height: 8, container: 'stash' }
-    return null
-  }
-
-  private canFitInContainerGrid(
-    entry: InternalClientEntry113c,
-    storePage: number,
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-    ignoreItemId = 0,
-  ): boolean {
-    const dims = this.getContainerGridDims(storePage)
-    if (dims === null) return false
-    if (x < 0 || y < 0 || x + width > dims.width || y + height > dims.height) return false
-    for (let i = 0; i < entry.ownedItems.length; i++) {
-      const other = entry.ownedItems[i]!
-      if (other.id === ignoreItemId) continue
-      if (other.location !== 0) continue
-      const otherPage = (other.storePage ?? other.storagePage ?? 1) || 1
-      if (otherPage !== storePage) continue
-      const ox = other.gridX ?? other.x ?? 0
-      const oy = other.gridY ?? other.y ?? 0
-      const oSize = this.getItemGridSize(other)
-      const overlaps =
-        x < ox + oSize.width &&
-        x + width > ox &&
-        y < oy + oSize.height &&
-        y + height > oy
-      if (overlaps) return false
-    }
-    return true
-  }
-
-  private findFreeContainerSlot(
-    entry: InternalClientEntry113c,
-    storePage: number,
-    width: number,
-    height: number,
-  ): { readonly x: number; readonly y: number } | null {
-    const dims = this.getContainerGridDims(storePage)
-    if (dims === null) return null
-    for (let x = 0; x <= dims.width - width; x++) {
-      for (let y = 0; y <= dims.height - height; y++) {
-        if (this.canFitInContainerGrid(entry, storePage, x, y, width, height)) {
-          return { x, y }
-        }
-      }
-    }
-    return null
-  }
-
-  private getPlayerBeltMaxRows(entry: InternalClientEntry113c): number {
-    for (let i = 0; i < entry.ownedItems.length; i++) {
-      const item = entry.ownedItems[i]!
-      if (item.location === 1 && (item.bodyLoc ?? item.equippedSlot ?? 0) === 8) {
-        const rows = BELT_CODE_TO_ROWS[item.code.trim().toLowerCase()]
-        if (rows !== undefined) return rows
-      }
-    }
-    return NO_BELT_ROWS
-  }
-
-  private findAvailableBeltSlot(
-    entry: InternalClientEntry113c,
-    itemCode: string,
-  ): number | null {
-    const catalog = BELT_POTION_CATALOG[itemCode.trim().toLowerCase()]
-    if (catalog === undefined) return null
-    const maxRows = this.getPlayerBeltMaxRows(entry)
-    const occupied = new Map<number, ItemData>()
-    for (let i = 0; i < entry.ownedItems.length; i++) {
-      const item = entry.ownedItems[i]!
-      if (item.location !== 2) continue
-      const linear = (item.gridX ?? item.x ?? 0) & 0x0f
-      occupied.set(linear, item)
-    }
-    // Prefer matching column family first (row 0 defines column family)
-    for (let col = 0; col < 4; col++) {
-      const base = occupied.get(col)
-      if (base === undefined) continue
-      const baseCat = BELT_POTION_CATALOG[base.code.trim().toLowerCase()]
-      const sameFamily =
-        baseCat !== undefined &&
-        (catalog.kind === 'scroll' || baseCat.kind === 'scroll'
-          ? catalog.code === baseCat.code
-          : catalog.kind === baseCat.kind)
-      if (!sameFamily) continue
-      for (let row = 1; row < maxRows; row++) {
-        const slot = row * 4 + col
-        if (!occupied.has(slot)) return slot
-      }
-    }
-    // Otherwise pick first empty bottom slot
-    for (let col = 0; col < 4; col++) {
-      if (!occupied.has(col)) return col
-    }
-    return null
-  }
-
-  private shiftBeltColumnDown(
-    entry: InternalClientEntry113c,
-    col: number,
-    removedRow: number,
-  ): void {
-    const upper: Array<{ readonly index: number; readonly row: number }> = []
-    for (let i = 0; i < entry.ownedItems.length; i++) {
-      const item = entry.ownedItems[i]!
-      if (item.location !== 2) continue
-      const linear = (item.gridX ?? item.x ?? 0) & 0x0f
-      const itemCol = linear & 3
-      const itemRow = linear >> 2
-      if (itemCol === col && itemRow > removedRow) {
-        upper.push({ index: i, row: itemRow })
-      }
-    }
-    upper.sort((a, b) => a.row - b.row)
-    for (let k = 0; k < upper.length; k++) {
-      const idx = upper[k]!.index
-      const prev = entry.ownedItems[idx]!
-      const nextSlot = (upper[k]!.row - 1) * 4 + col
-      const shifted: ItemData = {
-        ...prev,
-        location: 2,
-        container: 'belt',
-        gridX: nextSlot,
-        gridY: 0,
-        x: nextSlot,
-        y: 0,
-      }
-      entry.ownedItems[idx] = shifted
-      this.queueServerEventToClient(entry, {
-        type: 'ItemEvent',
-        action: 'beltPut',
-        itemId: shifted.id,
-        code: shifted.code,
-        x: nextSlot,
-        y: 0,
-        container: 'belt',
-        item: shifted,
-      })
-    }
-  }
-
-  private getOwnedSocketChildren(entry: InternalClientEntry113c, hostId: number): ItemData[] {
-    const out: ItemData[] = []
-    for (let i = 0; i < entry.ownedItems.length; i++) {
-      const item = entry.ownedItems[i]!
-      if ((item.location === 6 || Boolean(item.inSocket)) && item.ownerId === hostId) {
-        out.push(item)
-      }
-    }
-    return out
-  }
-
-  private removeOwnedItemAndChildren(
-    entry: InternalClientEntry113c,
-    itemId: number,
-  ): { readonly item: ItemData; readonly children: ItemData[] } | null {
-    const idx = entry.ownedItems.findIndex((i) => i.id === itemId)
-    if (idx === -1) return null
-    const [item] = entry.ownedItems.splice(idx, 1)
-    if (item === undefined) return null
-    const children: ItemData[] = []
-    for (let i = entry.ownedItems.length - 1; i >= 0; i--) {
-      const cand = entry.ownedItems[i]!
-      if ((cand.location === 6 || Boolean(cand.inSocket)) && cand.ownerId === itemId) {
-        children.unshift(cand)
-        entry.ownedItems.splice(i, 1)
-      }
-    }
-    return { item, children }
-  }
-
-  private getEffectiveEquippedStatSum(entry: InternalClientEntry113c, statId: number): number {
-    let sum = 0
-    const activeHosts = new Set<number>()
-    for (let i = 0; i < entry.ownedItems.length; i++) {
-      const item = entry.ownedItems[i]!
-      if (item.location !== 1) continue
-      const bodyLoc = item.bodyLoc ?? item.equippedSlot ?? 0
-      if (bodyLoc < 1 || bodyLoc > 10) continue
-      activeHosts.add(item.id)
-      for (const st of item.stats ?? []) {
-        if (st.statId === statId) sum += st.value | 0
-      }
-      for (const st of item.runewordStats ?? []) {
-        if (st.statId === statId) sum += st.value | 0
-      }
-    }
-    for (let i = 0; i < entry.ownedItems.length; i++) {
-      const item = entry.ownedItems[i]!
-      if (item.location === 6 && item.ownerId !== undefined && activeHosts.has(item.ownerId)) {
-        for (const st of item.stats ?? []) {
-          if (st.statId === statId) sum += st.value | 0
-        }
-      }
-    }
-    return sum
+    const { pRec } = this.getKernelItemsTxtPtrByCode(item.code)
+    const width = Math.max(1, this.m.get(pRec, D2ItemsTxt.nInvWidth))
+    const height = Math.max(1, this.m.get(pRec, D2ItemsTxt.nInvHeight))
+    return { width, height }
   }
 
   private findWalkableDropCoord(originX: number, originY: number): { readonly x: number; readonly y: number } {
@@ -6105,10 +5241,6 @@ export class D2gsKernelBridge113c {
     return { x: originX & 0xffff, y: originY & 0xffff }
   }
 
-  // ============================================================================
-  // Phase 2B-2b Combat Validation & Pre-2C Fresh-World Monster Drop Seam
-  // ============================================================================
-
   private requirePlayerSkillsTxtRecord(
     skillId: number,
     caller: string,
@@ -6128,872 +5260,6 @@ export class D2gsKernelBridge113c {
     throw new Error(`Unknown 1.13c player skillId=${skillId} in ${caller}`)
   }
 
-  private validateEquippedWeaponHandSlots113c(entry: InternalClientEntry113c): void {
-    const tables = getEmbeddedDropTables()
-    for (let i = 0; i < entry.ownedItems.length; i++) {
-      const item = entry.ownedItems[i]!
-      if (item.location !== 1) continue
-      const slot = item.bodyLoc ?? item.equippedSlot ?? 0
-      if (slot !== 4 && slot !== 5) continue
-      const code = item.code.trim()
-      const base = tables.getBase(code)
-      if (base === undefined) {
-        throw new Error(`Unknown 1.13c item code "${code}" equipped in weapon hand slot ${slot}`)
-      }
-      if (base.kind !== 'weapon') {
-        const itemType =
-          base.type !== undefined ? tables.itemTypes.byCode.get(base.type) : undefined
-        const isValidHandNonWeapon =
-          itemType !== undefined &&
-          itemType.body &&
-          (itemType.bodyLoc1 === 'rarm' ||
-            itemType.bodyLoc1 === 'larm' ||
-            itemType.bodyLoc2 === 'rarm' ||
-            itemType.bodyLoc2 === 'larm')
-        if (isValidHandNonWeapon) continue
-        throw new Error(
-          `Non-weapon item code "${code}" (kind=${base.kind}, type=${base.type ?? 'unknown'}) cannot be equipped in weapon hand slot ${slot}`,
-        )
-      }
-      const wBase = tables.weapons.get(code)
-      if (wBase === undefined) {
-        throw new Error(
-          `Missing 1.13c Weapons.txt row for weapon code "${code}" in hand slot ${slot}`,
-        )
-      }
-      const twoHMin = wBase.twoHandedMindam ?? 0
-      const twoHMax = wBase.twoHandedMaxdam ?? 0
-      const has1H = wBase.mindam > 0 || wBase.maxdam > 0
-      const has2H = twoHMin > 0 || twoHMax > 0
-      if (!has1H && !has2H) {
-        throw new Error(
-          `Weapon "${code}" in hand slot ${slot} has zero 1H and 2H base damage in Weapons.txt`,
-        )
-      }
-    }
-  }
-
-  // ============================================================================
-  // Wave 3 Part 2: Ground, Inventory, Equipment, Belt, Consumables, Gold & Swap
-  // ============================================================================
-
-  private handleC2SPickItem(
-    entry: InternalClientEntry113c,
-    itemId: number,
-    toCursor: boolean,
-  ): void {
-    const m = this.m
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0 || this.pGame === 0) return
-
-    const pItem = SUNIT_GetServerUnit113c(m, this.pGame, UNIT_ITEM_113C, itemId >>> 0) >>> 0
-    if (pItem === 0) return
-    if (m.get(pItem, D2UnitStrc.dwUnitType) !== UNIT_ITEM_113C) return
-    const dwMode = m.get(pItem, D2UnitStrc.dwAnimMode) >>> 0
-    if (dwMode !== 3 && dwMode !== 5) return
-    const pItemRoom = UNITS_GetRoom113c(m, pItem) >>> 0
-    if (pItemRoom === 0) return
-    const pPlayerRoom = UNITS_GetRoom113c(m, pPlayer) >>> 0
-    if (pPlayerRoom !== 0 && pItemRoom !== pPlayerRoom) {
-      const itemLevel =
-        m.u32((pItemRoom + 0x10) >>> 0) !== 0
-          ? (DUNGEON_GetLevelIdFromRoom113c(m, pItemRoom) | 0)
-          : this.areaId
-      if (itemLevel !== this.areaId) return
-    }
-
-    const itemX = UNITS_GetX113c(m, pItem) & 0xffff
-    const itemY = UNITS_GetY113c(m, pItem) & 0xffff
-    const plrX = UNITS_GetX113c(m, pPlayer) & 0xffff
-    const plrY = UNITS_GetY113c(m, pPlayer) & 0xffff
-    if (Math.hypot(plrX - itemX, plrY - itemY) > ITEM_PICKUP_RANGE_SUBTILES_113C) {
-      return
-    }
-
-    const gRec = this.projectKernelGroundItemRecord(pItem)
-    if (gRec === null || gRec.areaId !== this.areaId) return
-
-    const codeLower = gRec.item.code.trim().toLowerCase()
-    if (codeLower === 'gld') {
-      const goldAmt = Math.max(
-        1,
-        Math.trunc(STATLIST_GetUnitStat113c(m, pItem, STAT_GOLD, 0) | 0 || gRec.item.goldAmount || 1),
-      )
-      const clvl = Math.max(1, STATLIST_GetUnitStat113c(m, pPlayer, STAT_LEVEL, 0) | 0)
-      const curGold = STATLIST_GetUnitStat113c(m, pPlayer, STAT_GOLD, 0) >>> 0
-      const cap = getInventoryGoldLimit(clvl)
-      const added = Math.min(goldAmt, Math.max(0, cap - curGold))
-      const overflow = goldAmt - added
-
-      this.removeKernelGroundItem(pItem, itemId)
-      this.broadcastServerEventToInGameClients({
-        type: 'UnitRemove',
-        unitType: UNIT_ITEM_113C,
-        id: itemId,
-        unitId: itemId,
-      })
-
-      if (added > 0) {
-        const nextGold = (curGold + added) >>> 0
-        STATLIST_SetUnitStat113c(m, pPlayer, STAT_GOLD, nextGold | 0, 0)
-        this.sendPlayerStatUpdate(entry, STAT_GOLD, nextGold)
-      }
-      if (overflow > 0) {
-        this.spawnGroundItemInRoom(
-          {
-            code: 'gld',
-            goldAmount: overflow,
-            quantity: overflow,
-            compact: true,
-            simple: true,
-            identified: true,
-            quality: 2,
-          },
-          plrX,
-          plrY,
-          'drop',
-        )
-      }
-      return
-    }
-
-    if (toCursor && entry.ownedItems.some((i) => i.location === 4)) {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-
-    const size = this.getItemGridSize(gRec.item)
-    const freeSlot = !toCursor
-      ? this.findFreeContainerSlot(entry, 1, size.width, size.height)
-      : null
-    if (!toCursor && freeSlot === null) {
-      this.sendPlaySound(entry, SOUND_CANT_CARRY_113C)
-      return
-    }
-
-    const nestedSocketChildren = gRec.item.socketedItems ?? []
-    this.removeKernelGroundItem(pItem, itemId)
-    this.broadcastServerEventToInGameClients({
-      type: 'UnitRemove',
-      unitType: UNIT_ITEM_113C,
-      id: itemId,
-      unitId: itemId,
-    })
-
-    const cleanFlags =
-      (Number(gRec.item.rawFlags ?? gRec.item.flags ?? ITEM_FLAG_IDENTIFIED_113C) &
-        ~ITEM_FLAG_DELETED_113C) >>>
-      0
-    const { socketedItems: _ignoredSocketed, ...basePicked } = gRec.item
-    const pickedItem: ItemData = toCursor
-      ? {
-          ...basePicked,
-          flags: cleanFlags,
-          rawFlags: cleanFlags,
-          location: 4,
-          container: 'cursor',
-          bodyLoc: 0,
-          equippedSlot: 0,
-          equipped: false,
-          storePage: 0,
-          storagePage: 0,
-          gridX: 0,
-          gridY: 0,
-          x: 0,
-          y: 0,
-          worldX: 0,
-          worldY: 0,
-          ownerType: 0,
-          ownerId: entry.playerUnitId,
-        }
-      : {
-          ...basePicked,
-          flags: cleanFlags,
-          rawFlags: cleanFlags,
-          location: 0,
-          container: 'inventory',
-          bodyLoc: 0,
-          equippedSlot: 0,
-          equipped: false,
-          storePage: 1,
-          storagePage: 1,
-          gridX: freeSlot!.x,
-          gridY: freeSlot!.y,
-          x: freeSlot!.x,
-          y: freeSlot!.y,
-          worldX: 0,
-          worldY: 0,
-          ownerType: 0,
-          ownerId: entry.playerUnitId,
-        }
-    entry.ownedItems.push(pickedItem)
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 'pickup',
-      itemId: pickedItem.id,
-      code: pickedItem.code,
-      x: pickedItem.gridX ?? 0,
-      y: pickedItem.gridY ?? 0,
-      container: toCursor ? 'cursor' : 'inventory',
-      ownerId: entry.playerUnitId,
-      item: pickedItem,
-    })
-    for (let c = 0; c < nestedSocketChildren.length; c++) {
-      const child = nestedSocketChildren[c]!
-      const flatChild: ItemData = {
-        ...child,
-        location: 6,
-        container: 'socket',
-        inSocket: true,
-        ownerType: 4,
-        ownerId: pickedItem.id,
-      }
-      entry.ownedItems.push(flatChild)
-      this.queueServerEventToClient(entry, {
-        type: 'ItemEvent',
-        action: 0x0c,
-        itemId: flatChild.id,
-        code: flatChild.code,
-        container: 'socket',
-        ownerId: pickedItem.id,
-        item: flatChild,
-      })
-    }
-  }
-
-  private handleC2SDropItem(entry: InternalClientEntry113c, itemId: number): void {
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0) return
-
-    const cursorIdx = entry.ownedItems.findIndex((i) => i.id === itemId && i.location === 4)
-    if (cursorIdx === -1) return
-
-    const prevOwnedItems = entry.ownedItems.slice()
-    const removed = this.removeOwnedItemAndChildren(entry, itemId)
-    if (removed === null) return
-
-    const plrX = UNITS_GetX113c(this.m, pPlayer) & 0xffff
-    const plrY = UNITS_GetY113c(this.m, pPlayer) & 0xffff
-    const dropPos = this.findWalkableDropCoord(plrX, plrY)
-
-    try {
-      this.spawnGroundItemInRoom(
-        {
-          ...removed.item,
-          ...(removed.children.length > 0 ? { socketedItems: removed.children } : {}),
-        },
-        dropPos.x,
-        dropPos.y,
-        'drop',
-      )
-    } catch (err) {
-      entry.ownedItems.splice(0, entry.ownedItems.length, ...prevOwnedItems)
-      throw err
-    }
-  }
-
-  private handleC2SItemToBuffer(
-    entry: InternalClientEntry113c,
-    itemId: number,
-    x: number,
-    y: number,
-    buffer: number,
-  ): void {
-    const storePage = buffer === 4 ? 5 : buffer === 3 ? 4 : buffer === 0 ? 1 : 0
-    const dims = this.getContainerGridDims(storePage)
-    if (dims === null) return
-
-    const idx = entry.ownedItems.findIndex((i) => i.id === itemId && i.location === 4)
-    if (idx === -1) return
-    const cur = entry.ownedItems[idx]!
-    // Prevent placing Horadric Cube (`box`) inside itself (`storePage === 4`)
-    if (storePage === 4 && cur.code.trim().toLowerCase() === 'box') {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-    const size = this.getItemGridSize(cur)
-    if (!this.canFitInContainerGrid(entry, storePage, x, y, size.width, size.height, itemId)) {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-
-    const cleanFlags =
-      (Number(cur.rawFlags ?? cur.flags ?? ITEM_FLAG_IDENTIFIED_113C) & ~ITEM_FLAG_DELETED_113C) >>>
-      0
-    const placed: ItemData = {
-      ...cur,
-      flags: cleanFlags,
-      rawFlags: cleanFlags,
-      location: 0,
-      container: dims.container,
-      storePage,
-      storagePage: storePage,
-      gridX: x,
-      gridY: y,
-      x,
-      y,
-      bodyLoc: 0,
-      equippedSlot: 0,
-      equipped: false,
-      ownerType: 0,
-      ownerId: entry.playerUnitId,
-    }
-    entry.ownedItems[idx] = placed
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 'add',
-      itemId: placed.id,
-      code: placed.code,
-      x,
-      y,
-      container: dims.container,
-      ownerId: entry.playerUnitId,
-      item: placed,
-    })
-  }
-
-  private handleC2SRemoveFromBuffer(entry: InternalClientEntry113c, itemId: number): void {
-    if (entry.ownedItems.some((i) => i.location === 4)) {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-    const idx = entry.ownedItems.findIndex((i) => i.id === itemId && i.location === 0)
-    if (idx === -1) return
-    const cur = entry.ownedItems[idx]!
-    const cleanFlags =
-      (Number(cur.rawFlags ?? cur.flags ?? ITEM_FLAG_IDENTIFIED_113C) & ~ITEM_FLAG_DELETED_113C) >>>
-      0
-    const onCursor: ItemData = {
-      ...cur,
-      flags: cleanFlags,
-      rawFlags: cleanFlags,
-      location: 4,
-      container: 'cursor',
-      storePage: 0,
-      storagePage: 0,
-      gridX: 0,
-      gridY: 0,
-      x: 0,
-      y: 0,
-      bodyLoc: 0,
-      equippedSlot: 0,
-      equipped: false,
-    }
-    entry.ownedItems[idx] = onCursor
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 0x05,
-      itemId: onCursor.id,
-      code: onCursor.code,
-      x: 0,
-      y: 0,
-      container: 'cursor',
-      ownerId: entry.playerUnitId,
-      item: onCursor,
-    })
-  }
-
-  private toEquipCandidate113c(
-    entry: InternalClientEntry113c,
-    item: ItemData,
-  ): EquipCandidateItem113c {
-    const children = this.getOwnedSocketChildren(entry, item.id)
-    return {
-      unitId: item.id,
-      id: item.id,
-      code: item.code.trim(),
-      bodyLoc: item.bodyLoc ?? item.equippedSlot ?? 0,
-      quality: item.quality,
-      ilvl: item.ilvl,
-      identified: item.identified,
-      ethereal: item.ethereal,
-      broken: item.broken,
-      durability: item.curDurability ?? item.durability,
-      maxDurability: item.maxDurability,
-      stats: item.stats,
-      runewordStats: item.runewordStats,
-      socketedItems: children.map((c) => ({
-        unitId: c.id,
-        id: c.id,
-        code: c.code.trim(),
-        stats: c.stats,
-      })),
-      rawItemData: item,
-    }
-  }
-
-  private validatePlayerEquip113c(
-    entry: InternalClientEntry113c,
-    candidateItem: ItemData,
-    targetBodyLoc: number,
-  ): ReturnType<typeof canUnitEquipItem113c> {
-    const m = this.m
-    const pPlayer = entry.pPlayer >>> 0
-    const clvl = Math.max(1, STATLIST_GetUnitBaseStat113c(m, pPlayer, STAT_LEVEL, 0) | 0)
-    const baseStr = STATLIST_GetUnitBaseStat113c(m, pPlayer, STAT_STRENGTH, 0) | 0
-    const baseDex = STATLIST_GetUnitBaseStat113c(m, pPlayer, STAT_DEXTERITY, 0) | 0
-    const classCode = requireCharClassCode113c(entry.charClass)
-    const equippedCandidates: EquipCandidateItem113c[] = []
-    for (let i = 0; i < entry.ownedItems.length; i++) {
-      const it = entry.ownedItems[i]!
-      if (it.location !== 1) continue
-      const bLoc = it.bodyLoc ?? it.equippedSlot ?? 0
-      if (bLoc < 1 || bLoc > 10) continue
-      equippedCandidates.push(this.toEquipCandidate113c(entry, it))
-    }
-    return canUnitEquipItem113c(
-      {
-        kind: 'player',
-        level: clvl,
-        baseStrength: baseStr,
-        baseDexterity: baseDex,
-        bonusStrength: 0,
-        bonusDexterity: 0,
-        classCode,
-      },
-      this.toEquipCandidate113c(entry, candidateItem),
-      targetBodyLoc,
-      equippedCandidates,
-      { dropTables: getEmbeddedDropTables() },
-    )
-  }
-
-  private handleC2SEquipItem(
-    entry: InternalClientEntry113c,
-    itemId: number,
-    bodyLoc: number,
-    allowOppositeDisplace = false,
-  ): void {
-    if (bodyLoc < 1 || bodyLoc > 10) return
-    const idx = entry.ownedItems.findIndex((i) => i.id === itemId && i.location === 4)
-    if (idx === -1) return
-    const candidate = entry.ownedItems[idx]!
-
-    const check = this.validatePlayerEquip113c(entry, candidate, bodyLoc)
-    if (!check.allowed) {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-    if (check.displacedTargetItem !== undefined) {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-    if (check.displacedOppositeItem !== undefined && !allowOppositeDisplace) {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-
-    if (check.displacedOppositeItem !== undefined) {
-      const oppId = check.displacedOppositeItem.id ?? check.displacedOppositeItem.unitId ?? 0
-      const oppIdx = entry.ownedItems.findIndex((i) => i.id === oppId && i.location === 1)
-      if (oppIdx !== -1) {
-        const oppPrev = entry.ownedItems[oppIdx]!
-        const oppCleanFlags =
-          (Number(oppPrev.rawFlags ?? oppPrev.flags ?? ITEM_FLAG_IDENTIFIED_113C) &
-            ~ITEM_FLAG_DELETED_113C) >>>
-          0
-        const oppCursor: ItemData = {
-          ...oppPrev,
-          flags: oppCleanFlags,
-          rawFlags: oppCleanFlags,
-          location: 4,
-          container: 'cursor',
-          bodyLoc: 0,
-          equippedSlot: 0,
-          equipped: false,
-        }
-        entry.ownedItems[oppIdx] = oppCursor
-        this.queueServerEventToClient(entry, {
-          type: 'ItemEvent',
-          action: 'unequip',
-          itemId: oppCursor.id,
-          code: oppCursor.code,
-          container: 'cursor',
-          ownerId: entry.playerUnitId,
-          item: oppCursor,
-        })
-      }
-    }
-
-    const cleanFlags =
-      (Number(candidate.rawFlags ?? candidate.flags ?? ITEM_FLAG_IDENTIFIED_113C) &
-        ~ITEM_FLAG_DELETED_113C) >>>
-      0
-    const equippedItem: ItemData = {
-      ...candidate,
-      flags: cleanFlags,
-      rawFlags: cleanFlags,
-      location: 1,
-      container: 'equipment',
-      bodyLoc,
-      equippedSlot: bodyLoc,
-      equipped: true,
-      storePage: 0,
-      storagePage: 0,
-      gridX: 0,
-      gridY: 0,
-      x: 0,
-      y: 0,
-      ownerType: 0,
-      ownerId: entry.playerUnitId,
-    }
-    entry.ownedItems[idx] = equippedItem
-    this.recomputeEquippedItemSkillBonuses(entry)
-
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 'equip',
-      itemId: equippedItem.id,
-      code: equippedItem.code,
-      bodyLoc,
-      container: 'equipment',
-      ownerId: entry.playerUnitId,
-      item: equippedItem,
-    })
-    this.sendPlayerVitals95(entry)
-  }
-
-  private handleC2SUnequipItem(entry: InternalClientEntry113c, bodyLoc: number): void {
-    if (bodyLoc < 1 || bodyLoc > 10) return
-    if (entry.ownedItems.some((i) => i.location === 4)) {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-    const idx = entry.ownedItems.findIndex(
-      (i) => i.location === 1 && (i.bodyLoc ?? i.equippedSlot ?? 0) === bodyLoc,
-    )
-    if (idx === -1) return
-    const prev = entry.ownedItems[idx]!
-    const cleanFlags =
-      (Number(prev.rawFlags ?? prev.flags ?? ITEM_FLAG_IDENTIFIED_113C) &
-        ~ITEM_FLAG_DELETED_113C) >>>
-      0
-    const onCursor: ItemData = {
-      ...prev,
-      flags: cleanFlags,
-      rawFlags: cleanFlags,
-      location: 4,
-      container: 'cursor',
-      bodyLoc: 0,
-      equippedSlot: 0,
-      equipped: false,
-      storePage: 0,
-      storagePage: 0,
-      gridX: 0,
-      gridY: 0,
-      x: 0,
-      y: 0,
-    }
-    entry.ownedItems[idx] = onCursor
-    this.recomputeEquippedItemSkillBonuses(entry)
-
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 'unequip',
-      itemId: onCursor.id,
-      code: onCursor.code,
-      container: 'cursor',
-      ownerId: entry.playerUnitId,
-      item: onCursor,
-    })
-    this.sendPlayerVitals95(entry)
-  }
-
-  private handleC2SSwapEquippedItem(
-    entry: InternalClientEntry113c,
-    itemId: number,
-    bodyLoc: number,
-  ): void {
-    if (bodyLoc < 1 || bodyLoc > 10) return
-    const curIdx = entry.ownedItems.findIndex((i) => i.id === itemId && i.location === 4)
-    if (curIdx === -1) return
-    const candidate = entry.ownedItems[curIdx]!
-
-    const check = this.validatePlayerEquip113c(entry, candidate, bodyLoc)
-    if (!check.allowed) {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-
-    const displaced = check.displacedItems
-    if (displaced.length > 2) {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-
-    // If 2 items are displaced (dual 1H replaced by 2H), second displaced item must fit in inventory
-    let secondDisplacedSlot: { readonly x: number; readonly y: number } | null = null
-    if (displaced.length === 2) {
-      const secondId = displaced[1]!.id ?? displaced[1]!.unitId ?? 0
-      const secondItem = entry.ownedItems.find((i) => i.id === secondId)
-      if (secondItem !== undefined) {
-        const sz = this.getItemGridSize(secondItem)
-        secondDisplacedSlot = this.findFreeContainerSlot(entry, 1, sz.width, sz.height)
-        if (secondDisplacedSlot === null) {
-          this.sendPlaySound(entry, SOUND_CANT_CARRY_113C)
-          return
-        }
-      }
-    }
-
-    for (let d = 0; d < displaced.length; d++) {
-      const dispId = displaced[d]!.id ?? displaced[d]!.unitId ?? 0
-      const dispIdx = entry.ownedItems.findIndex((i) => i.id === dispId && i.location === 1)
-      if (dispIdx === -1) continue
-      const dispPrev = entry.ownedItems[dispIdx]!
-      const cleanFlags =
-        (Number(dispPrev.rawFlags ?? dispPrev.flags ?? ITEM_FLAG_IDENTIFIED_113C) &
-          ~ITEM_FLAG_DELETED_113C) >>>
-        0
-      if (d === 0) {
-        const toCursor: ItemData = {
-          ...dispPrev,
-          flags: cleanFlags,
-          rawFlags: cleanFlags,
-          location: 4,
-          container: 'cursor',
-          bodyLoc: 0,
-          equippedSlot: 0,
-          equipped: false,
-        }
-        entry.ownedItems[dispIdx] = toCursor
-        this.queueServerEventToClient(entry, {
-          type: 'ItemEvent',
-          action: 'unequip',
-          itemId: toCursor.id,
-          code: toCursor.code,
-          container: 'cursor',
-          ownerId: entry.playerUnitId,
-          item: toCursor,
-        })
-      } else if (secondDisplacedSlot !== null) {
-        const toInv: ItemData = {
-          ...dispPrev,
-          flags: cleanFlags,
-          rawFlags: cleanFlags,
-          location: 0,
-          container: 'inventory',
-          storePage: 1,
-          storagePage: 1,
-          gridX: secondDisplacedSlot.x,
-          gridY: secondDisplacedSlot.y,
-          x: secondDisplacedSlot.x,
-          y: secondDisplacedSlot.y,
-          bodyLoc: 0,
-          equippedSlot: 0,
-          equipped: false,
-        }
-        entry.ownedItems[dispIdx] = toInv
-        this.queueServerEventToClient(entry, {
-          type: 'ItemEvent',
-          action: 'add',
-          itemId: toInv.id,
-          code: toInv.code,
-          x: secondDisplacedSlot.x,
-          y: secondDisplacedSlot.y,
-          container: 'inventory',
-          ownerId: entry.playerUnitId,
-          item: toInv,
-        })
-      }
-    }
-
-    const candFlags =
-      (Number(candidate.rawFlags ?? candidate.flags ?? ITEM_FLAG_IDENTIFIED_113C) &
-        ~ITEM_FLAG_DELETED_113C) >>>
-      0
-    const nextEquipped: ItemData = {
-      ...candidate,
-      flags: candFlags,
-      rawFlags: candFlags,
-      location: 1,
-      container: 'equipment',
-      bodyLoc,
-      equippedSlot: bodyLoc,
-      equipped: true,
-      storePage: 0,
-      storagePage: 0,
-      gridX: 0,
-      gridY: 0,
-      x: 0,
-      y: 0,
-      ownerType: 0,
-      ownerId: entry.playerUnitId,
-    }
-    entry.ownedItems[curIdx] = nextEquipped
-    this.recomputeEquippedItemSkillBonuses(entry)
-
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 'equip',
-      itemId: nextEquipped.id,
-      code: nextEquipped.code,
-      bodyLoc,
-      container: 'equipment',
-      ownerId: entry.playerUnitId,
-      item: nextEquipped,
-    })
-    this.sendPlayerVitals95(entry)
-  }
-
-  private handleC2SSwapContainerItem(
-    entry: InternalClientEntry113c,
-    cursorItemId: number,
-    targetItemId: number,
-    x: number,
-    y: number,
-  ): void {
-    const curIdx = entry.ownedItems.findIndex((i) => i.id === cursorItemId && i.location === 4)
-    const tgtIdx = entry.ownedItems.findIndex((i) => i.id === targetItemId && i.location === 0)
-    if (curIdx === -1 || tgtIdx === -1) return
-
-    const curItem = entry.ownedItems[curIdx]!
-    const tgtItem = entry.ownedItems[tgtIdx]!
-    const storePage = (tgtItem.storePage ?? tgtItem.storagePage ?? 1) || 1
-    const dims = this.getContainerGridDims(storePage)
-    if (dims === null) return
-
-    if (storePage === 4 && curItem.code.trim().toLowerCase() === 'box') {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-    const sz = this.getItemGridSize(curItem)
-    if (!this.canFitInContainerGrid(entry, storePage, x, y, sz.width, sz.height, targetItemId)) {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-
-    const tgtFlags =
-      (Number(tgtItem.rawFlags ?? tgtItem.flags ?? ITEM_FLAG_IDENTIFIED_113C) &
-        ~ITEM_FLAG_DELETED_113C) >>>
-      0
-    const nextCursor: ItemData = {
-      ...tgtItem,
-      flags: tgtFlags,
-      rawFlags: tgtFlags,
-      location: 4,
-      container: 'cursor',
-      storePage: 0,
-      storagePage: 0,
-      gridX: 0,
-      gridY: 0,
-      x: 0,
-      y: 0,
-    }
-    const curFlags =
-      (Number(curItem.rawFlags ?? curItem.flags ?? ITEM_FLAG_IDENTIFIED_113C) &
-        ~ITEM_FLAG_DELETED_113C) >>>
-      0
-    const nextPlaced: ItemData = {
-      ...curItem,
-      flags: curFlags,
-      rawFlags: curFlags,
-      location: 0,
-      container: dims.container,
-      storePage,
-      storagePage: storePage,
-      gridX: x,
-      gridY: y,
-      x,
-      y,
-      ownerType: 0,
-      ownerId: entry.playerUnitId,
-    }
-
-    entry.ownedItems[tgtIdx] = nextCursor
-    entry.ownedItems[curIdx] = nextPlaced
-
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 0x05,
-      itemId: nextCursor.id,
-      code: nextCursor.code,
-      x: 0,
-      y: 0,
-      container: 'cursor',
-      ownerId: entry.playerUnitId,
-      item: nextCursor,
-    })
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 'add',
-      itemId: nextPlaced.id,
-      code: nextPlaced.code,
-      x,
-      y,
-      container: dims.container,
-      ownerId: entry.playerUnitId,
-      item: nextPlaced,
-    })
-  }
-
-  private applyPotionEffect113c(entry: InternalClientEntry113c, codeLower: string): boolean {
-    const m = this.m
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0) return false
-    const catalog = BELT_POTION_CATALOG[codeLower]
-    if (catalog === undefined) return false
-
-    const curHp = STATLIST_GetUnitStat113c(m, pPlayer, STAT_HITPOINTS, 0) | 0
-    const maxHp = Math.max(256, STATLIST_GetUnitStat113c(m, pPlayer, STAT_MAXHP, 0) | 0)
-    const curMana = STATLIST_GetUnitStat113c(m, pPlayer, STAT_MANA, 0) | 0
-    const maxMana = Math.max(0, STATLIST_GetUnitStat113c(m, pPlayer, STAT_MAXMANA, 0) | 0)
-    const maxStam = Math.max(0, STATLIST_GetUnitStat113c(m, pPlayer, STAT_MAXSTAMINA, 0) | 0)
-
-    if (catalog.kind === 'hp') {
-      const nextHp = Math.min(maxHp, curHp + (catalog.healHp << 8))
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_HITPOINTS, nextHp, 0)
-      this.sendPlayerStatUpdate(entry, STAT_HITPOINTS, nextHp)
-      this.sendPlayerVitals95(entry)
-      return true
-    }
-    if (catalog.kind === 'mana') {
-      const nextMana = Math.min(maxMana, curMana + (catalog.healMana << 8))
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_MANA, nextMana, 0)
-      this.sendPlayerStatUpdate(entry, STAT_MANA, nextMana)
-      this.sendPlayerVitals95(entry)
-      return true
-    }
-    if (catalog.kind === 'rejuv') {
-      const pct = codeLower === 'rvl' ? 100 : 35
-      const nextHp = Math.min(maxHp, curHp + Math.floor((maxHp * pct) / 100))
-      const nextMana = Math.min(maxMana, curMana + Math.floor((maxMana * pct) / 100))
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_HITPOINTS, nextHp, 0)
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_MANA, nextMana, 0)
-      this.sendPlayerStatUpdate(entry, STAT_HITPOINTS, nextHp)
-      this.sendPlayerStatUpdate(entry, STAT_MANA, nextMana)
-      this.sendPlayerVitals95(entry)
-      return true
-    }
-    if (catalog.kind === 'stamina') {
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_STAMINA, maxStam, 0)
-      this.sendPlayerStatUpdate(entry, STAT_STAMINA, maxStam)
-      this.setUnitStateAndSync(pPlayer, 15, true)
-      this.sendPlayerVitals95(entry)
-      return true
-    }
-    if (catalog.kind === 'antidote') {
-      if (STATES_CheckState113c(m, pPlayer, 2) !== 0) {
-        this.setUnitStateAndSync(pPlayer, 2, false)
-      }
-      this.setUnitStateAndSync(pPlayer, 178, true)
-      this.sendPlayerVitals95(entry)
-      return true
-    }
-    if (catalog.kind === 'thawing') {
-      if (STATES_CheckState113c(m, pPlayer, 1) !== 0) {
-        this.setUnitStateAndSync(pPlayer, 1, false)
-      }
-      if (STATES_CheckState113c(m, pPlayer, 11) !== 0) {
-        this.setUnitStateAndSync(pPlayer, 11, false)
-      }
-      this.setUnitStateAndSync(pPlayer, 179, true)
-      this.sendPlayerVitals95(entry)
-      return true
-    }
-    return false
-  }
-
   private openTownPortalForPlayer(entry: InternalClientEntry113c): boolean {
     const m = this.m
     const pPlayer = entry.pPlayer >>> 0
@@ -7002,7 +5268,6 @@ export class D2gsKernelBridge113c {
       TOWN_AREA_IDS_113C.has(this.areaId) ||
       DUNGEON_CheckRoomIsTown113c(m, this.defaultRoomPtr) !== 0
     if (inTown) {
-      this.sendPlaySound(entry, SOUND_NOT_IN_TOWN_113C)
       return false
     }
     const plrX = UNITS_GetX113c(m, pPlayer) & 0xffff
@@ -7019,1772 +5284,11 @@ export class D2gsKernelBridge113c {
     return true
   }
 
-  private handleC2SUseInventoryItem(
-    entry: InternalClientEntry113c,
-    itemId: number,
-    _x: number,
-    _y: number,
-  ): void {
-    const idx = entry.ownedItems.findIndex(
-      (i) => i.id === itemId && i.location === 0 && ((i.storePage ?? i.storagePage ?? 1) || 1) === 1,
-    )
-    if (idx === -1) return
-    const item = entry.ownedItems[idx]!
-    const codeLower = item.code.trim().toLowerCase()
-
-    // Horadric Cube (`box`) -> emit `S2C 0x77` `UPDATEUI_OPENCUBE (0x15)`
-    if (codeLower === 'box') {
-      entry.cubeOpen = true
-      entry.stashOpen = false
-      this.queueServerEventToClient(entry, {
-        type: 'Trade',
-        action: BUTTON_OPEN_CUBE_113C,
-      })
-      return
-    }
-
-    // Identify Scroll (`isc`) or Tome of Identify (`ibk`) -> emit `S2C 0x3F` cursor identify mode
-    if (codeLower === 'isc' || codeLower === 'ibk') {
-      if (codeLower === 'ibk' && Math.max(0, Math.trunc(item.quantity ?? 0)) <= 0) {
-        this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-        return
-      }
-      entry.pendingIdentifyScrollId = item.id
-      this.queueServerEventToClient(entry, {
-        type: 'ActiveSkill',
-        unitId: 1,
-        hand: 'right',
-        skill: codeLower === 'ibk' ? 218 : 217,
-        itemId: item.id,
-        isUseStackableItem: true,
-      } as ServerEvent)
-      return
-    }
-
-    // Town Portal Scroll (`tsc`) or Tome of Town Portal (`tbk`)
-    if (codeLower === 'tsc' || codeLower === 'tbk') {
-      if (codeLower === 'tbk' && Math.max(0, Math.trunc(item.quantity ?? 0)) <= 0) {
-        this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-        return
-      }
-      if (!this.openTownPortalForPlayer(entry)) return
-      if (codeLower === 'tsc') {
-        const delFlags =
-          (Number(item.rawFlags ?? item.flags ?? ITEM_FLAG_IDENTIFIED_113C) |
-            ITEM_FLAG_DELETED_113C) >>>
-          0
-        entry.ownedItems.splice(idx, 1)
-        this.queueServerEventToClient(entry, {
-          type: 'ItemEvent',
-          action: 'remove',
-          itemId: item.id,
-          code: item.code,
-          x: item.gridX ?? 0,
-          y: item.gridY ?? 0,
-          container: 'inventory',
-          item: { ...item, flags: delFlags, rawFlags: delFlags },
-        })
-      } else {
-        const nextQty = Math.max(0, Math.trunc(item.quantity ?? 1) - 1)
-        const updated: ItemData = { ...item, quantity: nextQty }
-        entry.ownedItems[idx] = updated
-        this.queueServerEventToClient(entry, {
-          type: 'ItemEvent',
-          action: 'update',
-          itemId: updated.id,
-          code: updated.code,
-          x: updated.gridX ?? 0,
-          y: updated.gridY ?? 0,
-          container: 'inventory',
-          item: updated,
-        })
-      }
-      return
-    }
-
-    // Potions (`hp1..5`, `mp1..5`, `rvs`, `rvl`, `vps`, `yps`, `wms`, classic potions)
-    const catalog = BELT_POTION_CATALOG[codeLower]
-    if (catalog !== undefined && catalog.kind !== 'scroll') {
-      const delFlags =
-        (Number(item.rawFlags ?? item.flags ?? ITEM_FLAG_IDENTIFIED_113C) |
-          ITEM_FLAG_DELETED_113C) >>>
-        0
-      entry.ownedItems.splice(idx, 1)
-      this.queueServerEventToClient(entry, {
-        type: 'ItemEvent',
-        action: 'remove',
-        itemId: item.id,
-        code: item.code,
-        x: item.gridX ?? 0,
-        y: item.gridY ?? 0,
-        container: 'inventory',
-        item: { ...item, flags: delFlags, rawFlags: delFlags },
-      })
-      this.applyPotionEffect113c(entry, codeLower)
-    }
-  }
-
-  private handleC2SStackItems(
-    entry: InternalClientEntry113c,
-    cursorItemId: number,
-    targetItemId: number,
-  ): void {
-    const curIdx = entry.ownedItems.findIndex((i) => i.id === cursorItemId && i.location === 4)
-    const tgtIdx = entry.ownedItems.findIndex((i) => i.id === targetItemId && i.location === 0)
-    if (curIdx === -1 || tgtIdx === -1) return
-    const cur = entry.ownedItems[curIdx]!
-    const tgt = entry.ownedItems[tgtIdx]!
-    const code = cur.code.trim().toLowerCase()
-    if (code !== tgt.code.trim().toLowerCase()) return
-    const maxStack =
-      code === 'key'
-        ? 12
-        : code === 'aqv'
-          ? 350
-          : code === 'cqv'
-            ? 250
-            : code === 'tbk' || code === 'ibk'
-              ? 20
-              : 0
-    if (maxStack <= 0) return
-    const curQty = Math.max(1, Math.trunc(cur.quantity ?? 1))
-    const tgtQty = Math.max(1, Math.trunc(tgt.quantity ?? 1))
-    const add = Math.min(curQty, Math.max(0, maxStack - tgtQty))
-    if (add <= 0) return
-
-    const updatedTgt: ItemData = { ...tgt, quantity: tgtQty + add }
-    entry.ownedItems[tgtIdx] = updatedTgt
-    const tgtContainer =
-      (updatedTgt.storePage ?? updatedTgt.storagePage) === 5
-        ? 'stash'
-        : (updatedTgt.storePage ?? updatedTgt.storagePage) === 4
-          ? 'cube'
-          : 'inventory'
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 'update',
-      itemId: updatedTgt.id,
-      code: updatedTgt.code,
-      x: updatedTgt.gridX ?? 0,
-      y: updatedTgt.gridY ?? 0,
-      container: tgtContainer,
-      item: updatedTgt,
-    })
-
-    const rem = curQty - add
-    if (rem <= 0) {
-      const delFlags =
-        (Number(cur.rawFlags ?? cur.flags ?? ITEM_FLAG_IDENTIFIED_113C) | ITEM_FLAG_DELETED_113C) >>>
-        0
-      entry.ownedItems.splice(curIdx, 1)
-      this.queueServerEventToClient(entry, {
-        type: 'ItemEvent',
-        action: 'remove',
-        itemId: cur.id,
-        code: cur.code,
-        container: 'cursor',
-        item: { ...cur, flags: delFlags, rawFlags: delFlags },
-      })
-      this.queueServerEventToClient(entry, {
-        type: 'CursorClear',
-        unitType: 0,
-        id: entry.playerUnitId,
-      })
-    } else {
-      const updatedCur: ItemData = { ...cur, quantity: rem }
-      entry.ownedItems[curIdx] = updatedCur
-      this.queueServerEventToClient(entry, {
-        type: 'ItemEvent',
-        action: 'update',
-        itemId: updatedCur.id,
-        code: updatedCur.code,
-        container: 'cursor',
-        item: updatedCur,
-      })
-    }
-  }
-
-  private handleC2SUnstackItems(entry: InternalClientEntry113c, itemId: number): void {
-    if (entry.ownedItems.some((i) => i.location === 4)) return
-    const idx = entry.ownedItems.findIndex((i) => i.id === itemId && i.location === 0)
-    if (idx === -1) return
-    const cur = entry.ownedItems[idx]!
-    const qty = Math.max(1, Math.trunc(cur.quantity ?? 1))
-    if (qty <= 1) return
-
-    const updated: ItemData = { ...cur, quantity: qty - 1 }
-    entry.ownedItems[idx] = updated
-    const newId = this.allocUnitId()
-    const splitItem: ItemData = {
-      ...cur,
-      id: newId,
-      itemId: newId,
-      quantity: 1,
-      location: 4,
-      container: 'cursor',
-      storePage: 0,
-      storagePage: 0,
-      gridX: 0,
-      gridY: 0,
-      x: 0,
-      y: 0,
-    }
-    entry.ownedItems.push(splitItem)
-    const container =
-      (updated.storePage ?? updated.storagePage) === 5
-        ? 'stash'
-        : (updated.storePage ?? updated.storagePage) === 4
-          ? 'cube'
-          : 'inventory'
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 'update',
-      itemId: updated.id,
-      code: updated.code,
-      x: updated.gridX ?? 0,
-      y: updated.gridY ?? 0,
-      container,
-      item: updated,
-    })
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 'pickup',
-      itemId: splitItem.id,
-      code: splitItem.code,
-      container: 'cursor',
-      item: splitItem,
-    })
-  }
-
-  private handleC2SItemToBelt(
-    entry: InternalClientEntry113c,
-    itemId: number,
-    rawSlot: number,
-  ): void {
-    const idx = entry.ownedItems.findIndex((i) => i.id === itemId)
-    if (idx === -1) return
-    const item = entry.ownedItems[idx]!
-    const codeLower = item.code.trim().toLowerCase()
-    if (BELT_POTION_CATALOG[codeLower] === undefined) {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-    const slot = Math.max(0, Math.min(15, Math.trunc(rawSlot)))
-    const row = slot >> 2
-    if (row >= this.getPlayerBeltMaxRows(entry)) {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-    const occupied = entry.ownedItems.some(
-      (other) =>
-        other.id !== item.id &&
-        other.location === 2 &&
-        ((other.gridX ?? other.x ?? 0) & 0x0f) === slot,
-    )
-    if (occupied) {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-
-    const cleanFlags =
-      (Number(item.rawFlags ?? item.flags ?? ITEM_FLAG_IDENTIFIED_113C) &
-        ~ITEM_FLAG_DELETED_113C) >>>
-      0
-    const placed: ItemData = {
-      ...item,
-      flags: cleanFlags,
-      rawFlags: cleanFlags,
-      location: 2,
-      container: 'belt',
-      storePage: 0,
-      storagePage: 0,
-      gridX: slot,
-      gridY: 0,
-      x: slot,
-      y: 0,
-      bodyLoc: 0,
-      equippedSlot: 0,
-      equipped: false,
-      ownerType: 0,
-      ownerId: entry.playerUnitId,
-    }
-    entry.ownedItems[idx] = placed
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 'beltPut',
-      itemId: placed.id,
-      code: placed.code,
-      x: slot,
-      y: 0,
-      container: 'belt',
-      ownerId: entry.playerUnitId,
-      item: placed,
-    })
-  }
-
-  private handleC2SQuickItemToBelt(entry: InternalClientEntry113c, itemId: number): void {
-    const item = entry.ownedItems.find((i) => i.id === itemId && i.location === 0)
-    if (item === undefined) return
-    const slot = this.findAvailableBeltSlot(entry, item.code)
-    if (slot === null) {
-      this.sendPlaySound(entry, SOUND_CANT_CARRY_113C)
-      return
-    }
-    this.handleC2SItemToBelt(entry, itemId, slot)
-  }
-
-  private handleC2SRemoveFromBelt(entry: InternalClientEntry113c, itemId: number): void {
-    if (entry.ownedItems.some((i) => i.location === 4)) {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-    const idx = entry.ownedItems.findIndex((i) => i.id === itemId && i.location === 2)
-    if (idx === -1) return
-    const prev = entry.ownedItems[idx]!
-    const linear = (prev.gridX ?? prev.x ?? 0) & 0x0f
-    const col = linear & 3
-    const row = linear >> 2
-    const cleanFlags =
-      (Number(prev.rawFlags ?? prev.flags ?? ITEM_FLAG_IDENTIFIED_113C) &
-        ~ITEM_FLAG_DELETED_113C) >>>
-      0
-    const onCursor: ItemData = {
-      ...prev,
-      flags: cleanFlags,
-      rawFlags: cleanFlags,
-      location: 4,
-      container: 'cursor',
-      storePage: 0,
-      storagePage: 0,
-      gridX: 0,
-      gridY: 0,
-      x: 0,
-      y: 0,
-    }
-    entry.ownedItems[idx] = onCursor
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 0x0f,
-      itemId: onCursor.id,
-      code: onCursor.code,
-      x: 0,
-      y: 0,
-      container: 'cursor',
-      ownerId: entry.playerUnitId,
-      item: onCursor,
-    })
-    this.shiftBeltColumnDown(entry, col, row)
-  }
-
-  private handleC2SSwapBeltItem(
-    entry: InternalClientEntry113c,
-    cursorItemId: number,
-    beltItemId: number,
-  ): void {
-    const curIdx = entry.ownedItems.findIndex((i) => i.id === cursorItemId && i.location === 4)
-    const beltIdx = entry.ownedItems.findIndex((i) => i.id === beltItemId && i.location === 2)
-    if (curIdx === -1 || beltIdx === -1) return
-    const cur = entry.ownedItems[curIdx]!
-    const belt = entry.ownedItems[beltIdx]!
-    if (BELT_POTION_CATALOG[cur.code.trim().toLowerCase()] === undefined) {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-    const slot = (belt.gridX ?? belt.x ?? 0) & 0x0f
-    const beltCleanFlags =
-      (Number(belt.rawFlags ?? belt.flags ?? ITEM_FLAG_IDENTIFIED_113C) &
-        ~ITEM_FLAG_DELETED_113C) >>>
-      0
-    const curCleanFlags =
-      (Number(cur.rawFlags ?? cur.flags ?? ITEM_FLAG_IDENTIFIED_113C) &
-        ~ITEM_FLAG_DELETED_113C) >>>
-      0
-    const nextCursor: ItemData = {
-      ...belt,
-      flags: beltCleanFlags,
-      rawFlags: beltCleanFlags,
-      location: 4,
-      container: 'cursor',
-      gridX: 0,
-      gridY: 0,
-      x: 0,
-      y: 0,
-    }
-    const nextBelt: ItemData = {
-      ...cur,
-      flags: curCleanFlags,
-      rawFlags: curCleanFlags,
-      location: 2,
-      container: 'belt',
-      gridX: slot,
-      gridY: 0,
-      x: slot,
-      y: 0,
-    }
-    entry.ownedItems[beltIdx] = nextCursor
-    entry.ownedItems[curIdx] = nextBelt
-
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 0x0f,
-      itemId: nextCursor.id,
-      code: nextCursor.code,
-      container: 'cursor',
-      item: nextCursor,
-    })
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 'beltPut',
-      itemId: nextBelt.id,
-      code: nextBelt.code,
-      x: slot,
-      y: 0,
-      container: 'belt',
-      item: nextBelt,
-    })
-  }
-
-  private handleC2SUseBeltItem(
-    entry: InternalClientEntry113c,
-    itemId: number,
-    _shiftUseOnMerc: boolean,
-  ): void {
-    const idx = entry.ownedItems.findIndex((i) => i.id === itemId && i.location === 2)
-    if (idx === -1) return
-    const item = entry.ownedItems[idx]!
-    const codeLower = item.code.trim().toLowerCase()
-    const linear = (item.gridX ?? item.x ?? 0) & 0x0f
-    const col = linear & 3
-    const row = linear >> 2
-
-    if (codeLower === 'isc') {
-      entry.pendingIdentifyScrollId = item.id
-      this.queueServerEventToClient(entry, {
-        type: 'ActiveSkill',
-        unitId: 1,
-        hand: 'right',
-        skill: 217,
-        itemId: item.id,
-        isUseStackableItem: true,
-      } as ServerEvent)
-      return
-    }
-    if (codeLower === 'tsc') {
-      if (!this.openTownPortalForPlayer(entry)) return
-    }
-
-    const delFlags =
-      (Number(item.rawFlags ?? item.flags ?? ITEM_FLAG_IDENTIFIED_113C) | ITEM_FLAG_DELETED_113C) >>>
-      0
-    entry.ownedItems.splice(idx, 1)
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 0x0f,
-      itemId: item.id,
-      code: item.code,
-      x: linear,
-      y: 0,
-      container: 'belt',
-      ownerId: entry.playerUnitId,
-      item: { ...item, location: 2, container: 'belt', flags: delFlags, rawFlags: delFlags },
-    })
-    this.shiftBeltColumnDown(entry, col, row)
-
-    if (codeLower !== 'tsc') {
-      this.applyPotionEffect113c(entry, codeLower)
-    }
-  }
-
-  private handleC2SIdentifyItem(
-    entry: InternalClientEntry113c,
-    targetItemId: number,
-    scrollItemId: number,
-  ): void {
-    const scrollIdx = entry.ownedItems.findIndex((i) => i.id === scrollItemId)
-    const targetIdx = entry.ownedItems.findIndex((i) => i.id === targetItemId)
-    if (scrollIdx === -1 || targetIdx === -1) return
-    const scroll = entry.ownedItems[scrollIdx]!
-    const target = entry.ownedItems[targetIdx]!
-    const sCode = scroll.code.trim().toLowerCase()
-    if (sCode !== 'isc' && sCode !== 'ibk') return
-    if (target.identified) return
-
-    if (sCode === 'ibk') {
-      const qty = Math.max(0, Math.trunc(scroll.quantity ?? 0))
-      if (qty <= 0) return
-      const updatedBook: ItemData = { ...scroll, quantity: qty - 1 }
-      entry.ownedItems[scrollIdx] = updatedBook
-      this.queueServerEventToClient(entry, {
-        type: 'ItemEvent',
-        action: 'update',
-        itemId: updatedBook.id,
-        code: updatedBook.code,
-        x: updatedBook.gridX ?? 0,
-        y: updatedBook.gridY ?? 0,
-        container: 'inventory',
-        item: updatedBook,
-      })
-    } else {
-      const wasBelt = scroll.location === 2
-      const linear = (scroll.gridX ?? scroll.x ?? 0) & 0x0f
-      const delFlags =
-        (Number(scroll.rawFlags ?? scroll.flags ?? ITEM_FLAG_IDENTIFIED_113C) |
-          ITEM_FLAG_DELETED_113C) >>>
-        0
-      entry.ownedItems.splice(scrollIdx, 1)
-      if (wasBelt) {
-        this.queueServerEventToClient(entry, {
-          type: 'ItemEvent',
-          action: 0x0f,
-          itemId: scroll.id,
-          code: scroll.code,
-          x: linear,
-          y: 0,
-          container: 'belt',
-          item: { ...scroll, flags: delFlags, rawFlags: delFlags },
-        })
-        this.shiftBeltColumnDown(entry, linear & 3, linear >> 2)
-      } else {
-        this.queueServerEventToClient(entry, {
-          type: 'ItemEvent',
-          action: 'remove',
-          itemId: scroll.id,
-          code: scroll.code,
-          x: scroll.gridX ?? 0,
-          y: scroll.gridY ?? 0,
-          container: 'inventory',
-          item: { ...scroll, flags: delFlags, rawFlags: delFlags },
-        })
-      }
-    }
-
-    const realTargetIdx = entry.ownedItems.findIndex((i) => i.id === targetItemId)
-    if (realTargetIdx === -1) return
-    const curTarget = entry.ownedItems[realTargetIdx]!
-    const idFlags =
-      (Number(curTarget.rawFlags ?? curTarget.flags ?? 0) | ITEM_FLAG_IDENTIFIED_113C) >>> 0
-    const identified: ItemData = {
-      ...curTarget,
-      identified: true,
-      flags: idFlags,
-      rawFlags: idFlags,
-    }
-    entry.ownedItems[realTargetIdx] = identified
-    entry.pendingIdentifyScrollId = 0
-    const container =
-      identified.location === 1
-        ? 'equipment'
-        : (identified.storePage ?? identified.storagePage) === 5
-          ? 'stash'
-          : (identified.storePage ?? identified.storagePage) === 4
-            ? 'cube'
-            : 'inventory'
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 'identify',
-      itemId: identified.id,
-      code: identified.code,
-      x: identified.gridX ?? 0,
-      y: identified.gridY ?? 0,
-      container,
-      ownerId: entry.playerUnitId,
-      item: identified,
-    })
-  }
-
-  private handleC2SSocketItem(
-    entry: InternalClientEntry113c,
-    fillerId: number,
-    hostId: number,
-  ): void {
-    const fillerIdx = entry.ownedItems.findIndex((i) => i.id === fillerId && i.location === 4)
-    const hostIdx = entry.ownedItems.findIndex(
-      (i) => i.id === hostId && (i.location === 0 || i.location === 1),
-    )
-    if (fillerIdx === -1 || hostIdx === -1) return
-    const filler = entry.ownedItems[fillerIdx]!
-    const host = entry.ownedItems[hostIdx]!
-    const existingChildren = this.getOwnedSocketChildren(entry, host.id)
-    const pPlayer = entry.pPlayer >>> 0
-    const clvl = Math.max(1, STATLIST_GetUnitStat113c(this.m, pPlayer, STAT_LEVEL, 0) | 0)
-
-    const result = executeSocketItem113c({
-      host: { ...host, socketedItems: existingChildren },
-      filler,
-      rng: this.rng,
-      playerLevel: clvl,
-      isHostEquipped: host.location === 1,
-      isLadder: true,
-      tables: getEmbeddedDropTables(),
-    })
-    if (!result.ok) {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-
-    entry.ownedItems.splice(fillerIdx, 1)
-    const newHostIdx = entry.ownedItems.findIndex((i) => i.id === hostId)
-    if (newHostIdx === -1) return
-    entry.ownedItems[newHostIdx] = result.hostItem
-    // Insert socketed child AFTER all existing socket children of `hostId` to preserve exact
-    // chronological socketing order (matching `INVENTORY_PlaceItemInSocket113c` & Runeword lookup).
-    let insertIdx = newHostIdx + 1
-    for (let i = 0; i < entry.ownedItems.length; i++) {
-      const cand = entry.ownedItems[i]!
-      if ((cand.location === 6 || Boolean(cand.inSocket)) && cand.ownerId === hostId) {
-        if (i + 1 > insertIdx) insertIdx = i + 1
-      }
-    }
-    entry.ownedItems.splice(insertIdx, 0, result.socketChild)
-    if (result.hostItem.location === 1) {
-      this.recomputeEquippedItemSkillBonuses(entry)
-    }
-
-    const hostContainer =
-      result.hostItem.location === 1
-        ? 'equipment'
-        : (result.hostItem.storePage ?? result.hostItem.storagePage) === 5
-          ? 'stash'
-          : (result.hostItem.storePage ?? result.hostItem.storagePage) === 4
-            ? 'cube'
-            : 'inventory'
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 0x0a,
-      itemId: result.socketChild.id,
-      code: result.socketChild.code,
-      container: 'socket',
-      ownerId: result.hostItem.id,
-      item: result.socketChild,
-    })
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 'update',
-      itemId: result.hostItem.id,
-      code: result.hostItem.code,
-      x: result.hostItem.gridX ?? 0,
-      y: result.hostItem.gridY ?? 0,
-      container: hostContainer,
-      ownerId: entry.playerUnitId,
-      item: result.hostItem,
-    })
-  }
-
-  private handleC2SScrollToBook(
-    entry: InternalClientEntry113c,
-    scrollId: number,
-    bookId: number,
-  ): void {
-    const scrollIdx = entry.ownedItems.findIndex((i) => i.id === scrollId)
-    const bookIdx = entry.ownedItems.findIndex((i) => i.id === bookId)
-    if (scrollIdx === -1 || bookIdx === -1) return
-    const scroll = entry.ownedItems[scrollIdx]!
-    const book = entry.ownedItems[bookIdx]!
-    const sCode = scroll.code.trim().toLowerCase()
-    const bCode = book.code.trim().toLowerCase()
-    const compatible = (sCode === 'tsc' && bCode === 'tbk') || (sCode === 'isc' && bCode === 'ibk')
-    if (!compatible) return
-    const curQty = Math.max(0, Math.trunc(book.quantity ?? 0))
-    if (curQty >= 20) return
-
-    const updatedBook: ItemData = { ...book, quantity: curQty + 1 }
-    entry.ownedItems[bookIdx] = updatedBook
-    const delFlags =
-      (Number(scroll.rawFlags ?? scroll.flags ?? ITEM_FLAG_IDENTIFIED_113C) |
-        ITEM_FLAG_DELETED_113C) >>>
-      0
-    entry.ownedItems.splice(scrollIdx, 1)
-
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 'remove',
-      itemId: scroll.id,
-      code: scroll.code,
-      container: scroll.location === 4 ? 'cursor' : 'inventory',
-      item: { ...scroll, flags: delFlags, rawFlags: delFlags },
-    })
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 'update',
-      itemId: updatedBook.id,
-      code: updatedBook.code,
-      x: updatedBook.gridX ?? 0,
-      y: updatedBook.gridY ?? 0,
-      container: 'inventory',
-      item: updatedBook,
-    })
-  }
-
-  private handleC2SItemToCube(entry: InternalClientEntry113c, itemId: number): void {
-    const cur = entry.ownedItems.find((i) => i.id === itemId && i.location === 4)
-    if (cur === undefined) return
-    if (cur.code.trim().toLowerCase() === 'box') {
-      this.sendPlaySound(entry, SOUND_IMPOSSIBLE_113C)
-      return
-    }
-    const sz = this.getItemGridSize(cur)
-    const slot = this.findFreeContainerSlot(entry, 4, sz.width, sz.height)
-    if (slot === null) {
-      this.sendPlaySound(entry, SOUND_CANT_CARRY_113C)
-      return
-    }
-    this.handleC2SItemToBuffer(entry, itemId, slot.x, slot.y, 3)
-  }
-
-  private handleC2SDropGold(entry: InternalClientEntry113c, rawAmount: number): void {
-    const m = this.m
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0) return
-    const amount = Math.floor(rawAmount) >>> 0
-    const curGold = STATLIST_GetUnitStat113c(m, pPlayer, STAT_GOLD, 0) >>> 0
-    if (amount === 0 || amount > curGold) return
-
-    const nextGold = (curGold - amount) >>> 0
-    const plrX = UNITS_GetX113c(m, pPlayer) & 0xffff
-    const plrY = UNITS_GetY113c(m, pPlayer) & 0xffff
-    const dropPos = this.findWalkableDropCoord(plrX, plrY)
-    this.spawnGroundItemInRoom(
-      {
-        code: 'gld',
-        goldAmount: amount,
-        quantity: amount,
-        compact: true,
-        simple: true,
-        identified: true,
-        quality: 2,
-      },
-      dropPos.x,
-      dropPos.y,
-      'drop',
-    )
-    STATLIST_SetUnitStat113c(m, pPlayer, STAT_GOLD, nextGold | 0, 0)
-    this.sendPlayerStatUpdate(entry, STAT_GOLD, nextGold)
-  }
-
-  private handleC2SSwapWeapons(entry: InternalClientEntry113c): void {
-    const m = this.m
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0 || entry.pClient === 0) return
-
-    const movedItems: ItemData[] = []
-    for (let i = 0; i < entry.ownedItems.length; i++) {
-      const item = entry.ownedItems[i]!
-      if (item.location !== 1) continue
-      const slot = item.bodyLoc ?? item.equippedSlot ?? 0
-      let nextSlot = 0
-      if (slot === 4) nextSlot = 11
-      else if (slot === 11) nextSlot = 4
-      else if (slot === 5) nextSlot = 12
-      else if (slot === 12) nextSlot = 5
-      if (nextSlot === 0) continue
-
-      const moved: ItemData = {
-        ...item,
-        bodyLoc: nextSlot,
-        equippedSlot: nextSlot,
-      }
-      entry.ownedItems[i] = moved
-      movedItems.push(moved)
-    }
-
-    entry.weaponSet = entry.weaponSet === 1 ? 0 : 1
-
-    // Swap live active left/right hand skills with alternate set
-    const pSkills = m.get(pPlayer, D2UnitStrc.pSkills) >>> 0
-    let prevLeft = 0
-    let prevRight = 0
-    if (pSkills !== 0) {
-      const pLeft = SKILLS_GetLeftSkillFromSkillList113c(m, pSkills) >>> 0
-      if (pLeft !== 0) prevLeft = SKILLS_GetSkillIdFromSkill113c(m, pLeft, 0, 0) | 0
-      const pRight = m.get(pSkills, D2SkillListStrc.pRightSkill) >>> 0
-      if (pRight !== 0) prevRight = SKILLS_GetSkillIdFromSkill113c(m, pRight, 0, 0) | 0
-    }
-    const nextLeft = entry.altLeftSkill
-    const nextRight = entry.altRightSkill
-    entry.altLeftSkill = prevLeft
-    entry.altRightSkill = prevRight
-
-    this.recomputeEquippedItemSkillBonuses(entry, { suppressResetAssignSkill: true })
-
-    const resolveHandSkill = (skId: number): number => {
-      if (skId <= 0 || skId >= SKILLS_TXT_COUNT_113C) return 0
-      const pSk = SKILLS_GetSkillById113c(m, pPlayer, skId, -1) >>> 0
-      if (pSk === 0) return 0
-      return SKILLS_GetSkillLevel113c(m, pPlayer, pSk, 1) > 0 ? skId : 0
-    }
-    const finalLeft = resolveHandSkill(nextLeft)
-    const finalRight = resolveHandSkill(nextRight)
-    SKILLS_SetLeftSkill113c(m, pPlayer, finalLeft, -1)
-    SKILLS_SetRightSkill113c(m, pPlayer, finalRight, -1)
-    PLAYER_StoreLeftSkill113c(m, pPlayer)
-    PLAYER_StoreRightSkill113c(m, pPlayer)
-
-    for (let i = 0; i < movedItems.length; i++) {
-      const moved = movedItems[i]!
-      this.queueServerEventToClient(entry, {
-        type: 'ItemEvent',
-        action: 0x17,
-        itemId: moved.id,
-        code: moved.code,
-        bodyLoc: moved.bodyLoc,
-        container: 'equipment',
-        ownerId: entry.playerUnitId,
-        item: moved,
-      })
-    }
-
-    this.queueServerEventToClient(entry, { type: 'WeaponSwitch' })
-
-    if (finalLeft !== prevLeft) {
-      NET_SendPacket0x23_AssignSkill113c(
-        m,
-        UNIT_PLAYER,
-        entry.playerUnitId,
-        entry.pClient,
-        1,
-        finalLeft,
-        -1,
-        {
-          queuePacket: (mem, cli, pktPtr, pktSize) => {
-            NET_QueuePacketToClientBuffer113c(mem, cli, 1, pktPtr, pktSize)
-          },
-        },
-      )
-    }
-    if (finalRight !== prevRight) {
-      NET_SendPacket0x23_AssignSkill113c(
-        m,
-        UNIT_PLAYER,
-        entry.playerUnitId,
-        entry.pClient,
-        0,
-        finalRight,
-        -1,
-        {
-          queuePacket: (mem, cli, pktPtr, pktSize) => {
-            NET_QueuePacketToClientBuffer113c(mem, cli, 1, pktPtr, pktSize)
-          },
-        },
-      )
-    }
-    this.sendPlayerVitals95(entry)
-  }
-
-  // ============================================================================
-  // Wave 3 Part 3: Vendor, Repair, IdentifyAll, QuestMessage, Stash & ClickButton
-  // ============================================================================
-
-  private executeStashOpen(entry: InternalClientEntry113c): void {
-    this.stopPlayerMovementInPlace(entry)
-    entry.stashOpen = true
-    entry.cubeOpen = false
-    entry.activeNpcUnitId = 0
-    entry.activeVendorNpcId = 0
-    entry.activeVendorMode = null
-    this.queueServerEventToClient(entry, {
-      type: 'Trade',
-      action: BUTTON_OPEN_STASH_113C,
-    })
-  }
-
   private executePortalInteract(entry: InternalClientEntry113c, portalObjId: number): void {
     const rec = this.portalsByObjectId.get(portalObjId)
     if (rec === undefined) return
     this.stopPlayerMovementInPlace(entry)
     this.warpClientToArea(entry, rec.destAreaId)
-  }
-
-  private buildTransactionCostContext(
-    entry: InternalClientEntry113c,
-    npcClassId: number,
-  ): TransactionCostContext {
-    const m = this.m
-    const pPlayer = entry.pPlayer >>> 0
-    const clvl = Math.max(1, STATLIST_GetUnitStat113c(m, pPlayer, STAT_LEVEL, 0) | 0)
-    const reducedPricesPct = Math.min(
-      99,
-      Math.max(
-        0,
-        (STATLIST_GetUnitStat113c(m, pPlayer, STAT_ITEM_REDUCEDPRICES, 0) | 0) +
-          this.getEffectiveEquippedStatSum(entry, STAT_ITEM_REDUCEDPRICES),
-      ),
-    )
-    const pQuestRec = this.getPlayerQuestRecordPtr(entry.clientId, this.difficultyValue)
-    return {
-      playerLevel: clvl,
-      playerReducedPricesPct: reducedPricesPct,
-      difficulty: this.difficultyValue,
-      npcClass: npcClassId,
-      isQuestFlagSet: (questId: number, state: 0 | 1): boolean => {
-        if (pQuestRec === 0) return false
-        const pBuf = m.u32(pQuestRec) >>> 0
-        if (pBuf === 0) return false
-        const bitIdx = ((questId << 4) + state) | 0
-        if (bitIdx < 0 || (bitIdx >> 3) >= 96) return false
-        return ((m.u8((pBuf + (bitIdx >> 3)) >>> 0) >>> (bitIdx & 7)) & 1) !== 0
-      },
-      tables: getCanonicalTransactionCostTables(),
-    }
-  }
-
-  private itemDataToTransactionCostInput(
-    entry: InternalClientEntry113c,
-    item: ItemData,
-  ): TransactionCostInput {
-    const acc = new Map<string, { statId: number; param: number; value: number; base: number }>()
-    const add = (statId: number, param: number, value: number, isBase: boolean): void => {
-      const k = `${statId}:${param}`
-      const cur = acc.get(k) ?? { statId, param, value: 0, base: 0 }
-      cur.value += value
-      if (isBase) cur.base += value
-      acc.set(k, cur)
-    }
-    const maxDur = item.maxDurability
-    const curDur = item.curDurability ?? item.durability
-    const qty = item.quantity
-    if (item.defense !== undefined) add(31, 0, item.defense, true)
-    if (maxDur !== undefined) add(73, 0, maxDur, true)
-    if (curDur !== undefined) add(72, 0, curDur, true)
-    if (qty !== undefined) add(70, 0, qty, true)
-    for (const s of item.stats ?? []) {
-      if (s.statId === 72 && curDur !== undefined) continue
-      if (s.statId === 73 && maxDur !== undefined) continue
-      if (s.statId === 70 && qty !== undefined) continue
-      add(s.statId, s.param ?? 0, s.value, false)
-    }
-    for (const s of item.runewordStats ?? []) {
-      add(s.statId, s.param ?? 0, s.value, false)
-    }
-
-    const code = item.code.trim()
-    const codeLower = code.toLowerCase()
-    let bookId = item.tomeData
-    if (bookId === undefined && codeLower === 'tbk') bookId = 0
-    if (bookId === undefined && codeLower === 'ibk') bookId = 1
-
-    const rawQuality = typeof item.quality === 'number' ? item.quality : 2
-    const quality = Math.max(1, Math.min(9, Math.trunc(rawQuality))) as ItemQuality113c
-    const ra = item.rareAffixes
-    const rarePrefixIds: readonly [number, number, number] =
-      ra !== undefined && ra.length >= 6 ? [ra[0] ?? 0, ra[2] ?? 0, ra[4] ?? 0] : [0, 0, 0]
-    const rareSuffixIds: readonly [number, number, number] =
-      ra !== undefined && ra.length >= 6 ? [ra[1] ?? 0, ra[3] ?? 0, ra[5] ?? 0] : [0, 0, 0]
-    const children = this.getOwnedSocketChildren(entry, item.id)
-
-    const stats: TransactionCostStat[] = [...acc.values()]
-    return {
-      code,
-      itemFormat: item.version ?? 101,
-      quality,
-      identified: item.identified !== false || quality < 4,
-      ethereal: Boolean(item.ethereal),
-      starterItem: Boolean(item.starterItem),
-      isEar: Boolean(item.isEar),
-      earLevel: item.earLevel ?? 0,
-      bodyPartMonsterClass: item.bodyPartMonsterClass ?? 0,
-      ...(bookId !== undefined ? { bookId } : {}),
-      magicPrefixId: item.magicPrefixId ?? 0,
-      magicSuffixId: item.magicSuffixId ?? 0,
-      ...(item.autoAffixId !== undefined ? { autoAffixId: item.autoAffixId } : {}),
-      uniqueItemId: item.uniqueItemId ?? -1,
-      setItemId: item.setItemId ?? -1,
-      rarePrefixIds,
-      rareSuffixIds,
-      stats,
-      socketedChildCodes: children.map((c) => c.code.trim()).filter((c) => c.length > 0),
-    }
-  }
-
-  private spendPlayerGold(entry: InternalClientEntry113c, cost: number): boolean {
-    const m = this.m
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0 || cost < 0) return false
-    const amt = Math.trunc(cost)
-    if (amt === 0) return true
-    const curGold = STATLIST_GetUnitStat113c(m, pPlayer, STAT_GOLD, 0) >>> 0
-    const curBank = STATLIST_GetUnitStat113c(m, pPlayer, STAT_GOLDBANK, 0) >>> 0
-    if (curGold + curBank < amt) return false
-
-    const fromInv = Math.min(curGold, amt)
-    const fromBank = amt - fromInv
-    const nextGold = (curGold - fromInv) >>> 0
-    const nextBank = (curBank - fromBank) >>> 0
-
-    if (fromInv > 0) {
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_GOLD, nextGold | 0, 0)
-      this.sendPlayerStatUpdate(entry, STAT_GOLD, nextGold)
-    }
-    if (fromBank > 0) {
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_GOLDBANK, nextBank | 0, 0)
-      this.sendPlayerStatUpdate(entry, STAT_GOLDBANK, nextBank)
-    }
-    return true
-  }
-
-  private addPlayerGold(entry: InternalClientEntry113c, amount: number): boolean {
-    const m = this.m
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0 || amount < 0) return false
-    const amt = Math.trunc(amount)
-    if (amt === 0) return true
-    const clvl = Math.max(1, STATLIST_GetUnitStat113c(m, pPlayer, STAT_LEVEL, 0) | 0)
-    const curGold = STATLIST_GetUnitStat113c(m, pPlayer, STAT_GOLD, 0) >>> 0
-    const curBank = STATLIST_GetUnitStat113c(m, pPlayer, STAT_GOLDBANK, 0) >>> 0
-    const invRoom = Math.max(0, getInventoryGoldLimit(clvl) - curGold)
-    const bankRoom = Math.max(0, getStashGoldLimit(clvl) - curBank)
-    if (amt > invRoom + bankRoom) return false
-
-    const toInv = Math.min(amt, invRoom)
-    const toBank = amt - toInv
-    if (toInv > 0) {
-      const nextGold = (curGold + toInv) >>> 0
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_GOLD, nextGold | 0, 0)
-      this.sendPlayerStatUpdate(entry, STAT_GOLD, nextGold)
-    }
-    if (toBank > 0) {
-      const nextBank = (curBank + toBank) >>> 0
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_GOLDBANK, nextBank | 0, 0)
-      this.sendPlayerStatUpdate(entry, STAT_GOLDBANK, nextBank)
-    }
-    return true
-  }
-
-  private getOrCreateVendorPool(
-    entry: InternalClientEntry113c,
-    npcUnitId: number,
-    npcClassId: number,
-    gamble: boolean,
-  ): VendorPoolEntry113c[] {
-    const desc = getTownNpcDescriptorByHcIdx(npcClassId)
-    if (desc === undefined || desc.vendorId === null) return []
-    if (gamble ? !desc.canGamble : !desc.canTrade) return []
-
-    const poolKey = `${this.areaId}:${npcUnitId}:${gamble ? 'gamble' : 'trade'}`
-    if (!gamble) {
-      const existing = this.vendorStockByKey.get(poolKey)
-      if (existing !== undefined && existing.length > 0) return existing
-    }
-
-    const tables = getEmbeddedDropTables()
-    const pPlayer = entry.pPlayer >>> 0
-    const clvl = Math.max(1, STATLIST_GetUnitStat113c(this.m, pPlayer, STAT_LEVEL, 0) | 0)
-    const poolRng = new D2Rng(this.rng.rand(0x7fffffff) || 1)
-    const pool: VendorPoolEntry113c[] = []
-
-    if (gamble) {
-      const grid = generateGambleInventory({
-        vendorId: desc.vendorId,
-        cLvl: clvl,
-        isExpansion: true,
-        tables,
-        rng: poolRng,
-      })
-      for (const placed of grid.items) {
-        const unitId = this.allocUnitId()
-        const itemData = domainItemToItemData113c(placed.item, tables, {
-          unitId,
-          compactSave: false,
-        })
-        const shopItem: ItemData = {
-          ...itemData,
-          location: 0,
-          container: 'shop',
-          storePage: 1,
-          storagePage: 1,
-          gridX: placed.x,
-          gridY: placed.y,
-          x: placed.x,
-          y: placed.y,
-          ownerType: 1,
-          ownerId: npcUnitId,
-        }
-        pool.push({ item: shopItem, permStore: false, gamble: true, sourceItem: placed.item })
-      }
-      this.vendorStockByKey.set(poolKey, pool)
-      return pool
-    }
-
-    const store = generateVendorStoreInventory({
-      vendorId: desc.vendorId,
-      difficulty: this.difficultyValue,
-      cLvl: clvl,
-      actIndex: desc.actIndex,
-      isExpansion: true,
-      tables,
-      rng: poolRng,
-    })
-    for (let tabIdx = 0; tabIdx < VENDOR_TAB_KEYS.length; tabIdx++) {
-      const tabKey = VENDOR_TAB_KEYS[tabIdx]!
-      const storePage = tabIdx + 1
-      for (const placed of store.tabs[tabKey].items) {
-        const finalized = finalizeDroppedItem113c(placed.item)
-        const code = (finalized.code ?? finalized.base.id).trim()
-        const baseMeta = this.tables.getItemBaseMeta(code)
-        const unitId = this.allocUnitId()
-        const itemData = domainItemToItemData113c(finalized, tables, {
-          unitId,
-          compactSave:
-            Boolean(baseMeta?.compactSave) &&
-            finalized.base.kind === 'misc' &&
-            code !== 'tbk' &&
-            code !== 'ibk',
-        })
-        const shopItem: ItemData = {
-          ...itemData,
-          identified: true,
-          flags: ((itemData.rawFlags ?? itemData.flags ?? 0) | ITEM_FLAG_IDENTIFIED_113C) >>> 0,
-          rawFlags: ((itemData.rawFlags ?? itemData.flags ?? 0) | ITEM_FLAG_IDENTIFIED_113C) >>> 0,
-          location: 0,
-          container: 'shop',
-          storePage,
-          storagePage: storePage,
-          gridX: placed.x,
-          gridY: placed.y,
-          x: placed.x,
-          y: placed.y,
-          ownerType: 1,
-          ownerId: npcUnitId,
-        }
-        pool.push({
-          item: shopItem,
-          permStore: Boolean(finalized.base.permStoreItem),
-          gamble: false,
-          sourceItem: finalized,
-        })
-      }
-    }
-    this.vendorStockByKey.set(poolKey, pool)
-    return pool
-  }
-
-  private handleC2SQuestMessage(
-    entry: InternalClientEntry113c,
-    npcId: number,
-    messageId: number,
-  ): void {
-    const pNpc = this.findUnitInActiveRoom(UNIT_MONSTER, npcId)
-    if (pNpc === 0) return
-    this.queueServerEventToClient(entry, {
-      type: 'Npc',
-      kind: 'info',
-      unitType: 1,
-      npcId,
-      count: 1,
-      messages: [{ menu: 0, stringId: messageId & 0xffff }],
-    })
-  }
-
-  private handleC2SEntityAction(
-    entry: InternalClientEntry113c,
-    action: number,
-    npcId: number,
-  ): void {
-    const m = this.m
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0) return
-    const pNpc = this.findUnitInActiveRoom(UNIT_MONSTER, npcId)
-    if (pNpc === 0) return
-    const npcClassId = m.get(pNpc, D2UnitStrc.dwClassId) >>> 0
-    const plrX = UNITS_GetX113c(m, pPlayer) & 0xffff
-    const plrY = UNITS_GetY113c(m, pPlayer) & 0xffff
-    const npcX = UNITS_GetX113c(m, pNpc) & 0xffff
-    const npcY = UNITS_GetY113c(m, pNpc) & 0xffff
-    if (Math.hypot(plrX - npcX, plrY - npcY) > NPC_TETHER_RANGE_SUBTILES_113C) return
-
-    if (action !== 1 && action !== 2) return
-    const gamble = action === 2
-    const desc = getTownNpcDescriptorByHcIdx(npcClassId)
-    if (desc === undefined || desc.vendorId === null) return
-    if (gamble ? !desc.canGamble : !desc.canTrade) return
-
-    this.stopPlayerMovementInPlace(entry)
-    entry.activeNpcUnitId = npcId
-    entry.activeVendorNpcId = npcId
-    entry.activeVendorMode = gamble ? 'gamble' : 'trade'
-
-    const pool = this.getOrCreateVendorPool(entry, npcId, npcClassId, gamble)
-    for (let i = 0; i < pool.length; i++) {
-      const vEntry = pool[i]!
-      this.queueServerEventToClient(entry, {
-        type: 'ItemEvent',
-        action: 'vendorPool',
-        itemId: vEntry.item.id,
-        code: vEntry.item.code,
-        x: vEntry.item.gridX ?? 0,
-        y: vEntry.item.gridY ?? 0,
-        container: 'shop',
-        ownerId: npcId,
-        item: vEntry.item,
-      })
-    }
-
-    this.queueServerEventToClient(entry, {
-      type: 'Npc',
-      kind: 'info',
-      unitType: 1,
-      npcId,
-      count: 0,
-      messages: [],
-    })
-  }
-
-  private handleC2SBuyItem(
-    entry: InternalClientEntry113c,
-    npcId: number,
-    itemId: number,
-    isGamble: boolean,
-    _shiftFill: boolean,
-  ): void {
-    const m = this.m
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0) return
-    if (entry.activeVendorNpcId !== npcId || entry.activeVendorMode === null) return
-    if ((entry.activeVendorMode === 'gamble') !== isGamble) return
-
-    const pNpc = this.findUnitInActiveRoom(UNIT_MONSTER, npcId)
-    if (pNpc === 0) return
-    const npcClassId = m.get(pNpc, D2UnitStrc.dwClassId) >>> 0
-    const plrX = UNITS_GetX113c(m, pPlayer) & 0xffff
-    const plrY = UNITS_GetY113c(m, pPlayer) & 0xffff
-    const npcX = UNITS_GetX113c(m, pNpc) & 0xffff
-    const npcY = UNITS_GetY113c(m, pNpc) & 0xffff
-    if (Math.hypot(plrX - npcX, plrY - npcY) > NPC_TETHER_RANGE_SUBTILES_113C) return
-
-    const poolKey = `${this.areaId}:${npcId}:${isGamble ? 'gamble' : 'trade'}`
-    const pool = this.vendorStockByKey.get(poolKey)
-    if (pool === undefined) return
-    const poolIdx = pool.findIndex((e) => e.item.id === itemId)
-    if (poolIdx === -1) return
-    const vEntry = pool[poolIdx]!
-
-    const txCtx = this.buildTransactionCostContext(entry, npcClassId)
-    const cost = computeTransactionCost113c(
-      this.itemDataToTransactionCostInput(entry, vEntry.item),
-      txCtx,
-      isGamble ? 2 : 0,
-    )
-
-    const curGold = STATLIST_GetUnitStat113c(m, pPlayer, STAT_GOLD, 0) >>> 0
-    const curBank = STATLIST_GetUnitStat113c(m, pPlayer, STAT_GOLDBANK, 0) >>> 0
-    if (curGold + curBank < cost) {
-      this.queueServerEventToClient(entry, {
-        type: 'NpcTransaction',
-        flag: 0,
-        result: 0x0c,
-        itemId,
-        gold: curGold,
-      })
-      return
-    }
-
-    const tables = getEmbeddedDropTables()
-    let deliveredBaseItem: ItemData
-    if (isGamble && vEntry.sourceItem !== undefined) {
-      const clvl = Math.max(1, STATLIST_GetUnitStat113c(m, pPlayer, STAT_LEVEL, 0) | 0)
-      const revealed = finalizeDroppedItem113c(
-        resolveGambledItem({
-          mysteryItem: vEntry.sourceItem,
-          cLvl: clvl,
-          isExpansion: true,
-          tables,
-          rng: this.rng,
-          spawnedUniqueIds: this.spawnedUniqueIds,
-        }),
-      )
-      const rCode = (revealed.code ?? revealed.base.id).trim()
-      const baseMeta = this.tables.getItemBaseMeta(rCode)
-      deliveredBaseItem = domainItemToItemData113c(revealed, tables, {
-        unitId: this.allocUnitId(),
-        compactSave: Boolean(baseMeta?.compactSave) && revealed.base.kind === 'misc',
-      })
-    } else {
-      const newUnitId = vEntry.permStore ? this.allocUnitId() : vEntry.item.id
-      deliveredBaseItem = {
-        ...vEntry.item,
-        id: newUnitId,
-        itemId: newUnitId,
-      }
-    }
-
-    const codeLower = deliveredBaseItem.code.trim().toLowerCase()
-    const beltSlot =
-      BELT_POTION_CATALOG[codeLower] !== undefined
-        ? this.findAvailableBeltSlot(entry, codeLower)
-        : null
-    const sz = this.getItemGridSize(deliveredBaseItem)
-    const invSlot =
-      beltSlot === null ? this.findFreeContainerSlot(entry, 1, sz.width, sz.height) : null
-
-    if (beltSlot === null && invSlot === null) {
-      this.queueServerEventToClient(entry, {
-        type: 'NpcTransaction',
-        flag: 0,
-        result: 0x01,
-        itemId,
-        gold: curGold,
-      })
-      return
-    }
-
-    if (!this.spendPlayerGold(entry, cost)) return
-
-    if (!vEntry.permStore || isGamble) {
-      pool.splice(poolIdx, 1)
-      this.queueServerEventToClient(entry, {
-        type: 'UnitRemove',
-        unitType: UNIT_ITEM_113C,
-        id: itemId,
-        unitId: itemId,
-      })
-    }
-
-    const cleanFlags =
-      ((Number(deliveredBaseItem.rawFlags ?? deliveredBaseItem.flags ?? 0) |
-        ITEM_FLAG_IDENTIFIED_113C) &
-        ~ITEM_FLAG_DELETED_113C) >>>
-      0
-    const purchased: ItemData =
-      beltSlot !== null
-        ? {
-            ...deliveredBaseItem,
-            identified: true,
-            flags: cleanFlags,
-            rawFlags: cleanFlags,
-            location: 2,
-            container: 'belt',
-            storePage: 0,
-            storagePage: 0,
-            gridX: beltSlot,
-            gridY: 0,
-            x: beltSlot,
-            y: 0,
-            bodyLoc: 0,
-            equippedSlot: 0,
-            equipped: false,
-            ownerType: 0,
-            ownerId: entry.playerUnitId,
-          }
-        : {
-            ...deliveredBaseItem,
-            identified: true,
-            flags: cleanFlags,
-            rawFlags: cleanFlags,
-            location: 0,
-            container: 'inventory',
-            storePage: 1,
-            storagePage: 1,
-            gridX: invSlot!.x,
-            gridY: invSlot!.y,
-            x: invSlot!.x,
-            y: invSlot!.y,
-            bodyLoc: 0,
-            equippedSlot: 0,
-            equipped: false,
-            ownerType: 0,
-            ownerId: entry.playerUnitId,
-          }
-
-    entry.ownedItems.push(purchased)
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: beltSlot !== null ? 'beltPut' : 'add',
-      itemId: purchased.id,
-      code: purchased.code,
-      x: purchased.gridX ?? 0,
-      y: purchased.gridY ?? 0,
-      container: beltSlot !== null ? 'belt' : 'inventory',
-      ownerId: entry.playerUnitId,
-      item: purchased,
-    })
-
-    const nextGold = STATLIST_GetUnitStat113c(m, pPlayer, STAT_GOLD, 0) >>> 0
-    this.queueServerEventToClient(entry, {
-      type: 'NpcTransaction',
-      flag: 0,
-      result: 0,
-      itemId: purchased.id,
-      gold: nextGold,
-    })
-  }
-
-  private handleC2SSellItem(
-    entry: InternalClientEntry113c,
-    npcId: number,
-    itemId: number,
-  ): void {
-    const m = this.m
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0) return
-    if (entry.activeVendorNpcId !== npcId || entry.activeVendorMode !== 'trade') return
-
-    const pNpc = this.findUnitInActiveRoom(UNIT_MONSTER, npcId)
-    if (pNpc === 0) return
-    const npcClassId = m.get(pNpc, D2UnitStrc.dwClassId) >>> 0
-    const plrX = UNITS_GetX113c(m, pPlayer) & 0xffff
-    const plrY = UNITS_GetY113c(m, pPlayer) & 0xffff
-    const npcX = UNITS_GetX113c(m, pNpc) & 0xffff
-    const npcY = UNITS_GetY113c(m, pNpc) & 0xffff
-    if (Math.hypot(plrX - npcX, plrY - npcY) > NPC_TETHER_RANGE_SUBTILES_113C) return
-
-    const sold = entry.ownedItems.find(
-      (i) =>
-        i.id === itemId &&
-        (i.location === 4 ||
-          (i.location === 0 && ((i.storePage ?? i.storagePage ?? 1) || 1) === 1)),
-    )
-    if (sold === undefined) return
-
-    const tables = getEmbeddedDropTables()
-    const base = tables.getBase(sold.code.trim())
-    const codeLower = sold.code.trim().toLowerCase()
-    const rawFlags = Number(sold.rawFlags ?? sold.flags ?? 0)
-    const isUnsellable =
-      (base?.quest ?? 0) > 0 ||
-      base?.type?.trim().toLowerCase() === 'ques' ||
-      codeLower === 'box' ||
-      codeLower === 'play' ||
-      Boolean(sold.isEar) ||
-      (rawFlags & ITEM_FLAG_EAR_113C) !== 0
-    const curGold = STATLIST_GetUnitStat113c(m, pPlayer, STAT_GOLD, 0) >>> 0
-    if (isUnsellable) {
-      this.queueServerEventToClient(entry, {
-        type: 'NpcTransaction',
-        flag: 0,
-        result: 0x09,
-        itemId,
-        gold: curGold,
-      })
-      return
-    }
-
-    const txCtx = this.buildTransactionCostContext(entry, npcClassId)
-    const sellValue = computeTransactionCost113c(
-      this.itemDataToTransactionCostInput(entry, sold),
-      txCtx,
-      1,
-    )
-
-    if (!this.addPlayerGold(entry, sellValue)) {
-      this.queueServerEventToClient(entry, {
-        type: 'NpcTransaction',
-        flag: 0,
-        result: 0x0c,
-        itemId,
-        gold: curGold,
-      })
-      return
-    }
-
-    this.removeOwnedItemAndChildren(entry, itemId)
-    const delFlags = (rawFlags | ITEM_FLAG_DELETED_113C) >>> 0
-    this.queueServerEventToClient(entry, {
-      type: 'ItemEvent',
-      action: 'sell',
-      itemId: sold.id,
-      code: sold.code,
-      x: sold.gridX ?? 0,
-      y: sold.gridY ?? 0,
-      container: sold.location === 4 ? 'cursor' : 'inventory',
-      item: { ...sold, flags: delFlags, rawFlags: delFlags },
-    })
-
-    const nextGold = STATLIST_GetUnitStat113c(m, pPlayer, STAT_GOLD, 0) >>> 0
-    this.queueServerEventToClient(entry, {
-      type: 'NpcTransaction',
-      flag: 3,
-      result: 1,
-      itemId: sold.id,
-      gold: nextGold,
-    })
-  }
-
-  private handleC2SCainIdentifyAll(entry: InternalClientEntry113c, npcId: number): void {
-    const pNpc = this.findUnitInActiveRoom(UNIT_MONSTER, npcId)
-    if (pNpc === 0) return
-    const npcClassId = this.m.get(pNpc, D2UnitStrc.dwClassId) >>> 0
-    const desc = getTownNpcDescriptorByHcIdx(npcClassId)
-    if (desc === undefined || !desc.canIdentify) return
-
-    const targets: number[] = []
-    for (let i = 0; i < entry.ownedItems.length; i++) {
-      const it = entry.ownedItems[i]!
-      if (
-        !it.identified &&
-        (it.location === 1 ||
-          (it.location === 0 && ((it.storePage ?? it.storagePage ?? 1) || 1) === 1))
-      ) {
-        targets.push(i)
-      }
-    }
-    if (targets.length === 0) return
-
-    const freeIdentify = npcClassId === 146
-    if (!freeIdentify) {
-      if (!this.spendPlayerGold(entry, targets.length * 100)) return
-    }
-
-    for (let k = 0; k < targets.length; k++) {
-      const idx = targets[k]!
-      const prev = entry.ownedItems[idx]!
-      const idFlags =
-        (Number(prev.rawFlags ?? prev.flags ?? 0) | ITEM_FLAG_IDENTIFIED_113C) >>> 0
-      const updated: ItemData = {
-        ...prev,
-        identified: true,
-        flags: idFlags,
-        rawFlags: idFlags,
-      }
-      entry.ownedItems[idx] = updated
-      this.queueServerEventToClient(entry, {
-        type: 'ItemEvent',
-        action: 'identify',
-        itemId: updated.id,
-        code: updated.code,
-        x: updated.gridX ?? 0,
-        y: updated.gridY ?? 0,
-        container: updated.location === 1 ? 'equipment' : 'inventory',
-        ownerId: entry.playerUnitId,
-        item: updated,
-      })
-    }
-  }
-
-  private doesItemNeedRepair113c(item: ItemData): boolean {
-    if (item.ethereal || ((Number(item.rawFlags ?? item.flags ?? 0) & ITEM_FLAG_ETHEREAL_113C) !== 0)) {
-      return false
-    }
-    const maxDur = item.maxDurability ?? 0
-    if (maxDur <= 0) return false
-    const curDur = item.curDurability ?? item.durability ?? maxDur
-    return curDur < maxDur || Boolean(item.broken)
-  }
-
-  private handleC2SRepairItem(
-    entry: InternalClientEntry113c,
-    npcId: number,
-    singleItemId?: number,
-  ): void {
-    const m = this.m
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0) return
-    const pNpc = this.findUnitInActiveRoom(UNIT_MONSTER, npcId)
-    if (pNpc === 0) return
-    const npcClassId = m.get(pNpc, D2UnitStrc.dwClassId) >>> 0
-    const desc = getTownNpcDescriptorByHcIdx(npcClassId)
-    if (desc === undefined || !desc.canRepair) return
-
-    const plrX = UNITS_GetX113c(m, pPlayer) & 0xffff
-    const plrY = UNITS_GetY113c(m, pPlayer) & 0xffff
-    const npcX = UNITS_GetX113c(m, pNpc) & 0xffff
-    const npcY = UNITS_GetY113c(m, pNpc) & 0xffff
-    if (Math.hypot(plrX - npcX, plrY - npcY) > NPC_TETHER_RANGE_SUBTILES_113C) return
-
-    const txCtx = this.buildTransactionCostContext(entry, npcClassId)
-    const targetIndices: number[] = []
-    let totalCost = 0
-
-    if (singleItemId === undefined) {
-      const slots: (TransactionCostInput | null)[] = new Array(13).fill(null)
-      for (let i = 0; i < entry.ownedItems.length; i++) {
-        const it = entry.ownedItems[i]!
-        if (it.location !== 1) continue
-        targetIndices.push(i)
-        const bLoc = it.bodyLoc ?? it.equippedSlot ?? 0
-        const txIn = this.itemDataToTransactionCostInput(entry, it)
-        if (bLoc > 0 && bLoc < 13) slots[bLoc] = txIn
-        else slots.push(txIn)
-      }
-      totalCost = computeRepairAllCost113c(slots, txCtx)
-    } else {
-      const idx = entry.ownedItems.findIndex((i) => i.id === singleItemId)
-      if (idx === -1) return
-      const it = entry.ownedItems[idx]!
-      if (!this.doesItemNeedRepair113c(it)) return
-      targetIndices.push(idx)
-      totalCost = computeTransactionCost113c(
-        this.itemDataToTransactionCostInput(entry, it),
-        txCtx,
-        3,
-      )
-    }
-
-    if (totalCost <= 0) return
-    if (!this.spendPlayerGold(entry, totalCost)) return
-
-    for (let k = 0; k < targetIndices.length; k++) {
-      const idx = targetIndices[k]!
-      const prev = entry.ownedItems[idx]!
-      if (!this.doesItemNeedRepair113c(prev)) continue
-      const maxDur = prev.maxDurability ?? 0
-      const cleanFlags =
-        (Number(prev.rawFlags ?? prev.flags ?? ITEM_FLAG_IDENTIFIED_113C) &
-          ~ITEM_FLAG_BROKEN_113C) >>>
-        0
-      const repaired: ItemData = {
-        ...prev,
-        durability: maxDur,
-        curDurability: maxDur,
-        broken: false,
-        flags: cleanFlags,
-        rawFlags: cleanFlags,
-      }
-      entry.ownedItems[idx] = repaired
-      const container =
-        repaired.location === 1
-          ? 'equipment'
-          : repaired.location === 4
-            ? 'cursor'
-            : (repaired.storePage ?? repaired.storagePage) === 5
-              ? 'stash'
-              : (repaired.storePage ?? repaired.storagePage) === 4
-                ? 'cube'
-                : 'inventory'
-      this.queueServerEventToClient(entry, {
-        type: 'ItemEvent',
-        action: 'repair',
-        itemId: repaired.id,
-        code: repaired.code,
-        x: repaired.gridX ?? 0,
-        y: repaired.gridY ?? 0,
-        container,
-        ownerId: entry.playerUnitId,
-        item: repaired,
-      })
-    }
-  }
-
-  private handleC2SClickButton(
-    entry: InternalClientEntry113c,
-    buttonId: number,
-    rawAmount: number,
-  ): void {
-    const m = this.m
-    const pPlayer = entry.pPlayer >>> 0
-    if (pPlayer === 0) return
-    const amount = Math.max(0, Math.floor(rawAmount))
-
-    if (buttonId === 0x12) {
-      entry.stashOpen = false
-      this.queueServerEventToClient(entry, {
-        type: 'Trade',
-        action: BUTTON_CLOSE_STASH_113C,
-      })
-      return
-    }
-    if (buttonId === 0x17) {
-      entry.cubeOpen = false
-      return
-    }
-    if (buttonId === 0x13) {
-      // WithdrawGold: stash -> inventory (`STAT_GOLDBANK` -> `STAT_GOLD`)
-      const clvl = Math.max(1, STATLIST_GetUnitStat113c(m, pPlayer, STAT_LEVEL, 0) | 0)
-      const curGold = STATLIST_GetUnitStat113c(m, pPlayer, STAT_GOLD, 0) >>> 0
-      const curBank = STATLIST_GetUnitStat113c(m, pPlayer, STAT_GOLDBANK, 0) >>> 0
-      if (amount <= 0 || amount > curBank) return
-      if (curGold + amount > getInventoryGoldLimit(clvl)) return
-      const nextGold = (curGold + amount) >>> 0
-      const nextBank = (curBank - amount) >>> 0
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_GOLD, nextGold | 0, 0)
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_GOLDBANK, nextBank | 0, 0)
-      this.sendPlayerStatUpdate(entry, STAT_GOLD, nextGold)
-      this.sendPlayerStatUpdate(entry, STAT_GOLDBANK, nextBank)
-      return
-    }
-    if (buttonId === 0x14) {
-      // DepositGold: inventory -> stash (`STAT_GOLD` -> `STAT_GOLDBANK`)
-      const clvl = Math.max(1, STATLIST_GetUnitStat113c(m, pPlayer, STAT_LEVEL, 0) | 0)
-      const curGold = STATLIST_GetUnitStat113c(m, pPlayer, STAT_GOLD, 0) >>> 0
-      const curBank = STATLIST_GetUnitStat113c(m, pPlayer, STAT_GOLDBANK, 0) >>> 0
-      if (amount <= 0 || amount > curGold) return
-      const deposit = Math.min(amount, Math.max(0, getStashGoldLimit(clvl) - curBank))
-      if (deposit <= 0) return
-      const nextGold = (curGold - deposit) >>> 0
-      const nextBank = (curBank + deposit) >>> 0
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_GOLD, nextGold | 0, 0)
-      STATLIST_SetUnitStat113c(m, pPlayer, STAT_GOLDBANK, nextBank | 0, 0)
-      this.sendPlayerStatUpdate(entry, STAT_GOLD, nextGold)
-      this.sendPlayerStatUpdate(entry, STAT_GOLDBANK, nextBank)
-      return
-    }
-    if (buttonId === 0x18) {
-      // Horadric Cube Transmute (`Cubemain.txt` via `executeCubeTransmute113c`)
-      const cubeItems = entry.ownedItems.filter(
-        (i) => i.location === 0 && (i.storePage ?? i.storagePage ?? 0) === 4,
-      )
-      if (cubeItems.length === 0) return
-      const clvl = Math.max(1, STATLIST_GetUnitStat113c(m, pPlayer, STAT_LEVEL, 0) | 0)
-      const classCode = requireCharClassCode113c(entry.charClass)
-      const result = executeCubeTransmute113c({
-        cubeItems,
-        playerLevel: clvl,
-        playerClassCode: classCode,
-        difficulty: this.difficultyValue,
-        areaId: this.areaId,
-        isExpansion: true,
-        isLadder: true,
-        rng: this.rng,
-        allocateUnitId: () => this.allocUnitId(),
-        tables: getEmbeddedDropTables(),
-      })
-      if (!result.matched) return
-
-      for (let i = 0; i < result.consumedItemIds.length; i++) {
-        const cid = result.consumedItemIds[i]!
-        const removed = this.removeOwnedItemAndChildren(entry, cid)
-        if (removed !== null) {
-          const delFlags =
-            (Number(removed.item.rawFlags ?? removed.item.flags ?? ITEM_FLAG_IDENTIFIED_113C) |
-              ITEM_FLAG_DELETED_113C) >>>
-            0
-          this.queueServerEventToClient(entry, {
-            type: 'ItemEvent',
-            action: 'remove',
-            itemId: removed.item.id,
-            code: removed.item.code,
-            x: removed.item.gridX ?? 0,
-            y: removed.item.gridY ?? 0,
-            container: 'cube',
-            item: { ...removed.item, flags: delFlags, rawFlags: delFlags },
-          })
-        }
-      }
-      for (let i = 0; i < result.createdItems.length; i++) {
-        const createdEntry = result.createdItems[i]!
-        const createdItem = createdEntry.item
-        const sz = this.getItemGridSize(createdItem)
-        const slot = this.findFreeContainerSlot(entry, 4, sz.width, sz.height)
-        if (slot === null) {
-          throw new Error(
-            `Horadric Cube has no free slot for transmute output "${createdItem.code}" (${sz.width}x${sz.height})`,
-          )
-        }
-        const placed: ItemData = {
-          ...createdItem,
-          location: 0,
-          container: 'cube',
-          storePage: 4,
-          storagePage: 4,
-          gridX: slot.x,
-          gridY: slot.y,
-          x: slot.x,
-          y: slot.y,
-          ownerType: 0,
-          ownerId: entry.playerUnitId,
-        }
-        entry.ownedItems.push(placed)
-        this.queueServerEventToClient(entry, {
-          type: 'ItemEvent',
-          action: 'add',
-          itemId: placed.id,
-          code: placed.code,
-          x: slot.x,
-          y: slot.y,
-          container: 'cube',
-          ownerId: entry.playerUnitId,
-          item: placed,
-        })
-      }
-    }
   }
 
   private broadcastPlayerMove0F(pPlayer: number, animMode: number): void {

@@ -19,6 +19,7 @@ import {
 } from '../common/inline-helpers.ts'
 import type { Memory113c } from '../mem/sparse-memory.ts'
 import { hydrateD2GameItemTablesIntoMemory113c } from './item-datatbls-113c.ts'
+import { hydratePhase2dBinTablesIntoMemory113c } from './phase2d-datatbls-113c.ts'
 import { hydrateD2GameSkillTablesIntoMemory113c } from './skills-datatbls-113c.ts'
 
 export const D2COMMON_SGPT_DATATABLES_STATIC_VA_113C = 0x6fdefed8
@@ -1047,6 +1048,10 @@ export function hydrateD2GameMonsterTablesIntoMemory113c(m: Memory113c): number 
   // `pItemsCode`, `ArmType`, `Composit`, `MonItemPercent`, `UniqueTitle..Appellation`,
   // `sgpt+0xC6C/+0xC70`, 45 Chest TC pointers, and `D2Common` static item/grid tables)
   hydrateD2GameItemTablesIntoMemory113c(m, sgpt)
+
+  // Hydrate compiled 1.13c Phase 2D tables (`CubeMain`, `Npc`, full post-load `Objects`,
+  // `Hireling`, `Shrines`, `ObjGroup`, `CharTemplate`)
+  hydratePhase2dBinTablesIntoMemory113c(m)
 
   // Hydrate Fog Items linker (`0x6FDEFF6C` = `sgpt + 0x94`) via Fog.#10211 / #10215
   DATATBLS_HydrateItemsLinkerFromItemsTxt113c(m)

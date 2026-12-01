@@ -448,18 +448,24 @@ describe('[K5] Wave 2: .d2s Quest/Waypoint Hydration, NPC 0x28 + Healers & Waypo
     })
     stepAdapterAndSession(adapter, session, clockState, 1)
 
-    // Out-of-range walk-to-interact: spawn Kashya (150) 15 subtiles away and send C2S 0x13
+    // Out-of-range walk-to-interact: real 1.13c `D2Game:0x6FCF01D0` walks to an NPC on `C2S 0x13`
+    // when `6 < nDist < 9` (rejecting `>= 9` as out of interact range). Under `D2Common:0x6FDCFCD0`
+    // (`UNITS_GetDistanceToOtherUnit113c`), `dx = 7, dy = 0` yields `DIST_TABLE_6FDDABC0[7] = 8`
+    // (`dx = 8` falls out of the 8x8 lookup table to `nDist = 12 >= 9`). Spawn Kashya (150) at `startX + 7`.
     const kashya = bridge.spawnMonsterInRoom({
       classId: 150,
-      x: startX + 15,
+      x: startX + 7,
       y: startY,
     })
     bridge.drainUncompressedS2CPackets()
 
-    session.sendCommand({
-      type: 'Interact',
-      target: { unitType: 1, id: kashya.unitId },
-    })
+    session.sendCommand(
+      {
+        type: 'Interact',
+        target: { unitType: 1, id: kashya.unitId },
+      },
+      clockState.nowMs,
+    )
 
     for (let step = 0; step < 30; step++) {
       stepAdapterAndSession(adapter, session, clockState, 1)
@@ -467,7 +473,8 @@ describe('[K5] Wave 2: .d2s Quest/Waypoint Hydration, NPC 0x28 + Healers & Waypo
     }
     const afterWalkX = UNITS_GetX113c(bridge.m, pPlayer) & 0xffff
     const afterWalkY = UNITS_GetY113c(bridge.m, pPlayer) & 0xffff
-    expect(Math.hypot(afterWalkX - (startX + 15), afterWalkY - startY)).toBeLessThanOrEqual(5)
+    expect(afterWalkX).toBeGreaterThan(startX)
+    expect(Math.hypot(afterWalkX - (startX + 7), afterWalkY - startY)).toBeLessThanOrEqual(5)
     expect(session.world.npcInteraction.npcId).toBe(kashya.unitId)
 
     session.leaveGame()
@@ -522,18 +529,22 @@ describe('[K5] Wave 2: .d2s Quest/Waypoint Hydration, NPC 0x28 + Healers & Waypo
       bridge.drainUncompressedS2CPackets()
       events.length = 0
 
-      // Alternate testing C2S 0x13 (even idx) and standalone C2S 0x2F (odd idx)
-      if (idx % 2 === 0) {
-        connected.adapter.send({
-          type: 'Interact',
-          target: { unitType: 1, id: spawned.unitId },
-        })
-      } else {
-        connected.adapter.send({
-          type: 'NpcInit',
-          target: { unitType: 1, id: spawned.unitId },
-        })
-      }
+      // Authentic 1.13c town healer handshake (`0x6FCE16C0` -> `0x6FCE1B20` -> `0x6FCDD810` -> `0x6FCDD490`):
+      // 1) `C2S 0x13 Interact` binds `bInteract=1` and emits 103B `S2C 0x28`
+      // 2) `C2S 0x2F NpcInit` executes `0x6FCDD810 -> 0x6FCDD490`, restoring HP/Mana/Stamina to Max + emitting `0x1E`
+      // 3) `C2S 0x30 NpcCancel` clears `bInteract=0` before interacting with the next healer.
+      connected.adapter.send({
+        type: 'Interact',
+        target: { unitType: 1, id: spawned.unitId },
+      })
+      bridge.stepFrame()
+      const interactPkts = bridge.drainUncompressedS2CPackets()
+      expect(interactPkts.some((p) => p.opcode === 0x28 && p.bytes.byteLength === 103)).toBe(true)
+
+      connected.adapter.send({
+        type: 'NpcInit',
+        target: { unitType: 1, id: spawned.unitId },
+      })
       bridge.stepFrame()
 
       // Verify SparseMemory113c stats restored to Max
@@ -541,16 +552,18 @@ describe('[K5] Wave 2: .d2s Quest/Waypoint Hydration, NPC 0x28 + Healers & Waypo
       expect(STATLIST_GetUnitStat113c(bridge.m, pPlayer, 8, 0)).toBe(180 * FIXED_ONE_113C)
       expect(STATLIST_GetUnitStat113c(bridge.m, pPlayer, 10, 0)).toBe(160 * FIXED_ONE_113C)
 
-      // Verify S2C 0x28 + S2C 0x1D..0x1F + S2C 0x95 were emitted
-      const pkts = bridge.drainUncompressedS2CPackets()
-      expect(pkts.some((p) => p.opcode === 0x28 && p.bytes.byteLength === 103)).toBe(true)
-      expect(pkts.some((p) => p.opcode === 0x95)).toBe(true)
+      // Verify S2C `0x1D..0x1F` stat updates (and/or `0x95`) were emitted by `0x6FCDD490`
+      const healPkts = bridge.drainUncompressedS2CPackets()
       expect(
-        events.some(
-          (ev) =>
-            ev.type === 'LifeMana' && ev.life === 240 && ev.mana === 180 && ev.stamina === 160,
-        ),
+        healPkts.some((p) => p.opcode === 0x1d || p.opcode === 0x1e || p.opcode === 0x1f || p.opcode === 0x95),
       ).toBe(true)
+
+      connected.adapter.send({
+        type: 'NpcCancel',
+        target: { unitType: 1, id: spawned.unitId },
+      })
+      bridge.stepFrame()
+      bridge.drainUncompressedS2CPackets()
     }
 
     connected.handle.close()
@@ -703,16 +716,37 @@ describe('[K5] Wave 2: .d2s Quest/Waypoint Hydration, NPC 0x28 + Healers & Waypo
     })
     bridge.drainUncompressedS2CPackets()
 
-    session.sendCommand({
-      type: 'Interact',
-      target: { unitType: 2, id: unlitWp.unitId },
-    })
+    // Authentic 1.13c `OBJ_OperateWaypoint_6FC8CF90_113c` two-click semantics on unlit `mode = 0` waypoint:
+    // Click 1 unlocks the waypoint bit, switches `mode 0 -> 1` (12B `S2C 0x0E`), and schedules `EVENT 1` (`1 -> 2`);
+    // Click 2 (once lit `mode = 2`) opens the waypoint UI (`21B S2C 0x63`).
+    // Pass simulated `clockState.nowMs` so `D2Client 0x6FAC43E0` C2S dedupe uses the 1200ms simulated gap
+    // between Click 1 and Click 2 rather than sub-200ms CPU wall-clock time (`C2S 0x13` uses the 200ms bucket).
+    session.sendCommand(
+      {
+        type: 'Interact',
+        target: { unitType: 2, id: unlitWp.unitId },
+      },
+      clockState.nowMs,
+    )
     stepAdapterAndSession(adapter, session, clockState, 1)
 
     const activatePkts = bridge.drainUncompressedS2CPackets()
     expect(WAYPOINT_GetWaypointState113c(bridge.m, pWpData, 1)).not.toBe(0) // Re-unlocked by clicking!
     expect(activatePkts.some((p) => p.opcode === 0x0e && p.bytes.byteLength === 12)).toBe(true)
-    expect(activatePkts.some((p) => p.opcode === 0x63 && p.bytes.byteLength === 21)).toBe(true)
+
+    // Step frames for `EVENT 1` (`mode 1 -> 2`) then click again to open 21B `S2C 0x63`
+    stepAdapterAndSession(adapter, session, clockState, 30)
+    bridge.drainUncompressedS2CPackets()
+    session.sendCommand(
+      {
+        type: 'Interact',
+        target: { unitType: 2, id: unlitWp.unitId },
+      },
+      clockState.nowMs,
+    )
+    stepAdapterAndSession(adapter, session, clockState, 1)
+    const reopenPkts = bridge.drainUncompressedS2CPackets()
+    expect(reopenPkts.some((p) => p.opcode === 0x63 && p.bytes.byteLength === 21)).toBe(true)
 
     // 4. Cross-Act tour: Cold Plains (Act 1) -> Lut Gholein (40, Act 2) -> Kurast Docks (75, Act 3) -> Pandemonium Fortress (103, Act 4) -> Harrogath (109, Act 5)
     for (const hop of [

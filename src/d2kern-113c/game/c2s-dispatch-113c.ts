@@ -157,6 +157,9 @@ import {
   getOrHydrateSliceWorld113c,
   syncAndPruneSliceWorld113c,
 } from './replay-kernel-113c.ts';
+import { ensureSpellIconDispatchRegistered113c } from './spell-icon-dispatch-113c.ts';
+
+ensureSpellIconDispatchRegistered113c();
 
 /** Dedicated virtual scratch buffer (`0x7F001000..`) for staging `Uint8Array` C2S packets. */
 const C2S_DISPATCH_PKT_SCRATCH_VA_113C = 0x7f001000;

@@ -892,7 +892,8 @@ export function encodeItemBitstream(
             bw.writeBits((item.bodyPartMonsterClass ?? 0) & 0x3ff, 10)
           }
           if (code === 'tbk' || code === 'ibk' || code === 'tsc' || code === 'isc') {
-            bw.writeBits((item.tomeData ?? 0) & 0x1f, 5)
+            const defaultBookId = code === 'ibk' || code === 'isc' ? 1 : 0
+            bw.writeBits((item.tomeData ?? defaultBookId) & 0x1f, 5)
           }
           break
         case 4:

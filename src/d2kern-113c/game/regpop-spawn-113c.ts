@@ -131,6 +131,7 @@ import {
 } from '../tables/datatbls-113c.ts'
 import { DUNGEON_GameTileToSubtileCoords113c } from '../tables/field-tbls-113c.ts'
 import { hydrateD2CommonItemStaticTables113c } from '../tables/item-datatbls-113c.ts'
+import { hydratePhase2dStaticTablesAndBss113c } from '../tables/phase2d-datatbls-113c.ts'
 import { DATATBLS_GetLevelsTxtRecord113c } from '../tables/lvl-tbls-113c.ts'
 import { DATATBLS_GetMonsterChainInfo113c } from '../tables/monster-tbls-113c.ts'
 import {
@@ -698,6 +699,7 @@ export function initD2GameGlobalsInMem113c(m: Memory113c, pDataTables: number): 
   // and D2Game static item/drop/quest-item/cube/save `.rdata`/`.data`/`.bss` tables.
   hydrateD2CommonItemStaticTables113c(m)
   hydrateD2GameItemStaticTables113c(m)
+  hydratePhase2dStaticTablesAndBss113c(m)
   // Hydrate D2Game item-event callback table (0x6FD277A8, 50 dwords, indices 1..31 from D2Game.dll)
   if (
     !hasLoadedU32_113c(m, 0x6fd277a8) ||

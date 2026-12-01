@@ -229,40 +229,11 @@ export interface ExpectedBridgeReplayDivergence113c {
  * Retired in Phase 2B-1: `monster-spawn-stats` (8 -> 7).
  * Retired in Phase 2B-2b: `combat-skills-and-exp` (7 -> 6).
  * Retired in Phase 2C-2: `monster-drops` (6 -> 5; ground items also migrated to kernel `UNIT_ITEM`).
+ * Retired in Phase 2D-2: `kernel-item-units`, `inventory-equip-belt-potions`,
+ * `npc-trade-vendor-gamble`, `cube-socket-gold` (5 -> 1; all Feature 9/10/11 C2S opcodes and
+ * `pPlayer->pInventory` cut over to kernel with 0-mismatch dual-drive parity across 4 K6 gates).
  */
 export const EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C: readonly ExpectedBridgeReplayDivergence113c[] = [
-  {
-    id: 'kernel-item-units',
-    targetPhase: '2D',
-    bridgeIntercept: 'D2gsKernelBridge113c.ownedItems',
-    targetKernelSymbol: 'ITEMS_DeserializeAndPlaceItemListFromJMStream_6FC74810_113c',
-    parityScenario: 'k2-item-pickup-drop',
-    notes: 'Owned player items remain in TS ItemData arrays until Phase 2D zero-shim cutover (ground items migrated to kernel UNIT_ITEM in Phase 2C-2).',
-  },
-  {
-    id: 'inventory-equip-belt-potions',
-    targetPhase: '2D',
-    bridgeIntercept: 'D2gsKernelBridge113c.onUnhandledOpcode (0x16..0x26, 0x29, 0x2A, 0x60, 0x63)',
-    targetKernelSymbol: 'C2S_Packet16..26_* / POTION_UsePotion_6FCCEDC0_113c',
-    parityScenario: 'k4-inventory-potion-belt',
-    notes: 'Inventory, equipment, belt, and potion C2S opcodes still route through legacy bridge handlers.',
-  },
-  {
-    id: 'npc-trade-vendor-gamble',
-    targetPhase: '2D',
-    bridgeIntercept: 'D2gsKernelBridge113c.onUnhandledOpcode (0x13, 0x2F..0x35, 0x38)',
-    targetKernelSymbol: 'NPCTRADE_* / NPCS_* / ITEMS_GetTransactionCost113c',
-    parityScenario: 'k4-vendor-gamble',
-    notes: 'NPC interact, trade, vendor stock, gamble, repair, and Cain identify still use legacy bridge handlers.',
-  },
-  {
-    id: 'cube-socket-gold',
-    targetPhase: '2D',
-    bridgeIntercept: 'D2gsKernelBridge113c.onUnhandledOpcode (0x28, 0x4F, 0x50)',
-    targetKernelSymbol: 'CUBE_TransmuteHoradricCubeItems_6FC92FC0_113c / C2S_Packet28 / C2S_Packet50',
-    parityScenario: 'k4-cube-transmute',
-    notes: 'Horadric Cube transmute, socketing, stash gold, and gold drop still route through legacy bridge handlers.',
-  },
   {
     id: 'drlg-world-and-slice-standins',
     targetPhase: '2E',
@@ -285,6 +256,10 @@ const BASELINE_PARITY_SCENARIOS = new Set([
   'k6s3-assassin-full-30-skills',
   'k6s2-sorceress-skills',
   'k6s3-druid-full-30-skills',
+  'k6-town-npc-gamble-waypoint',
+  'k6-items-potions-belt-combat',
+  'k6s2-act2-sewers-cube-merc',
+  'k6s3-crafting-runewords-c2s-monai',
 ])
 
 describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113c vs ReplayKernel113c)', () => {
@@ -772,6 +747,202 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     expect(decodeD2gsItemPacket(drops[0]!.bytes, ITEM_TABLES_113C).code.trim()).toBe('gld')
   }, 120_000)
 
+  it('achieves 0-mismatch raw byte-for-byte S2C equality on k6-town-npc-gamble-waypoint (273F, 126 pkts, 1,570 B, Feature 10/11 vendor/gamble/repair/stash/cube)', () => {
+    const scenarioPath = join(
+      REPO_ROOT_113C,
+      'tools/oracle/k6/scenarios/k6-town-npc-gamble-waypoint.json',
+    )
+    const snapshotPath = join(
+      REPO_ROOT_113C,
+      'tests/fixtures/oracle/k6/k6-town-npc-gamble-waypoint.snap-f002.ndjson.gz',
+    )
+    const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'))
+    beginVaTrace113c()
+    let res: DualDriveResult113c
+    let vaHits: Set<string>
+    try {
+      res = runDualDriveS2C113c({
+        scenarioName: 'k6-town-npc-gamble-waypoint',
+        scenario,
+        snapshotPath,
+      })
+    } finally {
+      vaHits = endVaTrace113c()
+    }
+    console.log(res.summary)
+
+    expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
+    expect(res.worldsIndependent).toBe(true)
+    expect(res.bridgeMemory).not.toBe(res.replayMemory)
+    expect(res.framesCompared).toBe(273)
+    expect(res.replayS2cByFrame.length).toBe(273)
+    expect(res.bridgeS2cByFrame.length).toBe(273)
+    expect(res.comparison.replayPackets).toBe(126)
+    expect(res.comparison.bridgePackets).toBe(126)
+    expect(res.comparison.replayBytes).toBe(1570)
+    expect(res.comparison.bridgeBytes).toBe(1570)
+    expect(res.comparison.firstMismatch).toBeNull()
+    expect(res.comparison.mismatchCount).toBe(0)
+    expect(res.comparison.equal).toBe(true)
+    for (const va of [
+      'D2Game:0x6FCDF990', // NPCTRADE_SellItem
+      'D2Game:0x6FCDDE60', // NPCTRADE_RepairItem
+      'D2Game:0x6FCDF810', // NPCS_OpenNpcShopOrGambleSession
+      'D2Game:0x6FC92FC0', // CUBE_TransmuteHoradricCubeItems
+      'D2Game:0x6FC94200', // C2S_Packet4F button dispatch
+      'D2Game:0x6FCEF730', // C2S_Packet20 UseItem
+    ]) {
+      expect(vaHits.has(va), `k6-town-npc-gamble-waypoint must execute ${va}`).toBe(true)
+    }
+  }, 120_000)
+
+  it('achieves 0-mismatch raw byte-for-byte S2C equality on k6-items-potions-belt-combat (338F, 171 pkts, 1,966 B, Feature 9/11 inventory/belt/potion/drop-gold)', () => {
+    const scenarioPath = join(
+      REPO_ROOT_113C,
+      'tools/oracle/k6/scenarios/k6-items-potions-belt-combat.json',
+    )
+    const snapshotPath = join(
+      REPO_ROOT_113C,
+      'tests/fixtures/oracle/k6/k6-items-potions-belt-combat.snap-f002.ndjson.gz',
+    )
+    const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'))
+    beginVaTrace113c()
+    let res: DualDriveResult113c
+    let vaHits: Set<string>
+    try {
+      res = runDualDriveS2C113c({
+        scenarioName: 'k6-items-potions-belt-combat',
+        scenario,
+        snapshotPath,
+      })
+    } finally {
+      vaHits = endVaTrace113c()
+    }
+    console.log(res.summary)
+
+    expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
+    expect(res.worldsIndependent).toBe(true)
+    expect(res.bridgeMemory).not.toBe(res.replayMemory)
+    expect(res.framesCompared).toBe(338)
+    expect(res.replayS2cByFrame.length).toBe(338)
+    expect(res.bridgeS2cByFrame.length).toBe(338)
+    expect(res.comparison.replayPackets).toBe(171)
+    expect(res.comparison.bridgePackets).toBe(171)
+    expect(res.comparison.replayBytes).toBe(1966)
+    expect(res.comparison.bridgeBytes).toBe(1966)
+    expect(res.comparison.firstMismatch).toBeNull()
+    expect(res.comparison.mismatchCount).toBe(0)
+    expect(res.comparison.equal).toBe(true)
+    for (const va of [
+      'D2Game:0x6FC57F80', // DropGold 0x50
+      'D2Game:0x6FCCEDC0', // POTION_UsePotion
+      'D2Game:0x6FCEF730', // C2S_Packet20 UseItem
+    ]) {
+      expect(vaHits.has(va), `k6-items-potions-belt-combat must execute ${va}`).toBe(true)
+    }
+  }, 120_000)
+
+  it('achieves 0-mismatch raw byte-for-byte S2C equality on k6s2-act2-sewers-cube-merc (1,288F, 1,191 pkts, 15,183 B, Feature 10/11 buy/cain/repair/socket/cube)', () => {
+    const scenarioPath = join(
+      REPO_ROOT_113C,
+      'tools/oracle/k6-s2/scenarios/k6s2-act2-sewers-cube-merc.json',
+    )
+    const snapshotPath = join(
+      REPO_ROOT_113C,
+      'tests/fixtures/oracle/k6-s2/k6s2-act2-sewers-cube-merc.snap-f002.ndjson.gz',
+    )
+    const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'))
+    beginVaTrace113c()
+    let res: DualDriveResult113c
+    let vaHits: Set<string>
+    try {
+      res = runDualDriveS2C113c({
+        scenarioName: 'k6s2-act2-sewers-cube-merc',
+        scenario,
+        snapshotPath,
+      })
+    } finally {
+      vaHits = endVaTrace113c()
+    }
+    console.log(res.summary)
+
+    expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
+    expect(res.worldsIndependent).toBe(true)
+    expect(res.bridgeMemory).not.toBe(res.replayMemory)
+    expect(res.framesCompared).toBe(1288)
+    expect(res.replayS2cByFrame.length).toBe(1288)
+    expect(res.bridgeS2cByFrame.length).toBe(1288)
+    expect(res.comparison.replayPackets).toBe(1191)
+    expect(res.comparison.bridgePackets).toBe(1191)
+    expect(res.comparison.replayBytes).toBe(15183)
+    expect(res.comparison.bridgeBytes).toBe(15183)
+    expect(res.comparison.firstMismatch).toBeNull()
+    expect(res.comparison.mismatchCount).toBe(0)
+    expect(res.comparison.equal).toBe(true)
+    for (const va of [
+      'D2Game:0x6FCDF200', // NPCTRADE_BuyItem
+      'D2Game:0x6FCDDB10', // NPCTRADE_CainIdentifyItems
+      'D2Game:0x6FCDDE60', // NPCTRADE_RepairItem
+      'D2Game:0x6FCDF810', // NPCS_OpenNpcShopOrGambleSession
+      'D2Game:0x6FC92FC0', // CUBE_TransmuteHoradricCubeItems
+      'D2Game:0x6FCF4A70', // ITEMS_InsertItemIntoSocket
+      'D2Game:0x6FC94200', // C2S_Packet4F button dispatch
+      'D2Game:0x6FCCEDC0', // POTION_UsePotion
+      'D2Game:0x6FCEF730', // C2S_Packet20 UseItem
+    ]) {
+      expect(vaHits.has(va), `k6s2-act2-sewers-cube-merc must execute ${va}`).toBe(true)
+    }
+  }, 120_000)
+
+  it('achieves 0-mismatch raw byte-for-byte S2C equality on k6s3-crafting-runewords-c2s-monai (1,832F, 1,421 pkts, 19,475 B, Feature 9/10/11 crafting/runewords/vendor)', () => {
+    const scenarioPath = join(
+      REPO_ROOT_113C,
+      'tools/oracle/k6-s3/scenarios/k6s3-crafting-runewords-c2s-monai.json',
+    )
+    const snapshotPath = join(
+      REPO_ROOT_113C,
+      'tests/fixtures/oracle/k6-s3/k6s3-crafting-runewords-c2s-monai.snap-f002.ndjson.gz',
+    )
+    const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'))
+    beginVaTrace113c()
+    let res: DualDriveResult113c
+    let vaHits: Set<string>
+    try {
+      res = runDualDriveS2C113c({
+        scenarioName: 'k6s3-crafting-runewords-c2s-monai',
+        scenario,
+        snapshotPath,
+      })
+    } finally {
+      vaHits = endVaTrace113c()
+    }
+    console.log(res.summary)
+
+    expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
+    expect(res.worldsIndependent).toBe(true)
+    expect(res.bridgeMemory).not.toBe(res.replayMemory)
+    expect(res.framesCompared).toBe(1832)
+    expect(res.replayS2cByFrame.length).toBe(1832)
+    expect(res.bridgeS2cByFrame.length).toBe(1832)
+    expect(res.comparison.replayPackets).toBe(1421)
+    expect(res.comparison.bridgePackets).toBe(1421)
+    expect(res.comparison.replayBytes).toBe(19475)
+    expect(res.comparison.bridgeBytes).toBe(19475)
+    expect(res.comparison.firstMismatch).toBeNull()
+    expect(res.comparison.mismatchCount).toBe(0)
+    expect(res.comparison.equal).toBe(true)
+    for (const va of [
+      'D2Game:0x6FCDF200', // NPCTRADE_BuyItem
+      'D2Game:0x6FCDF810', // NPCS_OpenNpcShopOrGambleSession
+      'D2Game:0x6FC92FC0', // CUBE_TransmuteHoradricCubeItems
+      'D2Game:0x6FCF4A70', // ITEMS_InsertItemIntoSocket
+      'D2Game:0x6FC94200', // C2S_Packet4F button dispatch
+      'D2Game:0x6FCEF730', // C2S_Packet20 UseItem
+    ]) {
+      expect(vaHits.has(va), `k6s3-crafting-runewords-c2s-monai must execute ${va}`).toBe(true)
+    }
+  }, 120_000)
+
   it('negative comparator self-checks fail loudly on every class of S2C stream diff (byte, order, length, count, frame)', () => {
     const res = townWalkResult ?? runDualDriveS2C113c({ scenarioName: 'a1-town-walk' })
     const cloneStream = (src: readonly (readonly Uint8Array[])[]): Uint8Array[][] =>
@@ -864,14 +1035,14 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     expect(Array.from(hexToBytes113c('0a 1b FF'))).toEqual([0x0a, 0x1b, 0xff])
   }, 120_000)
 
-  it('validates EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C invariants (Phase 2B & 2C monster-drops retired; 5 entries remaining)', () => {
-    expect(EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C.length).toBe(5)
+  it('validates EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C invariants (Phase 2B/2C/2D retired; only 1 Phase 2E entry remaining)', () => {
+    expect(EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C.length).toBe(1)
     const ids = new Set<string>()
     for (const d of EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C) {
       expect(d.id.trim().length).toBeGreaterThan(0)
       expect(ids.has(d.id), `duplicate divergence id ${d.id}`).toBe(false)
       ids.add(d.id)
-      expect(['2D', '2E']).toContain(d.targetPhase)
+      expect(['2E']).toContain(d.targetPhase)
       expect(d.bridgeIntercept.trim().length).toBeGreaterThan(0)
       expect(d.targetKernelSymbol.trim().length).toBeGreaterThan(0)
       expect(d.parityScenario.trim().length).toBeGreaterThan(0)
@@ -879,5 +1050,10 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     }
     expect(ids.has('combat-skills-and-exp')).toBe(false)
     expect(ids.has('monster-drops')).toBe(false)
+    expect(ids.has('kernel-item-units')).toBe(false)
+    expect(ids.has('inventory-equip-belt-potions')).toBe(false)
+    expect(ids.has('npc-trade-vendor-gamble')).toBe(false)
+    expect(ids.has('cube-socket-gold')).toBe(false)
+    expect(ids.has('drlg-world-and-slice-standins')).toBe(true)
   })
 })

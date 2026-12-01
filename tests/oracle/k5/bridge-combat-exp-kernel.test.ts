@@ -401,8 +401,11 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
     expect(tpTrace.has('D2Game:0x6FC63450')).toBe(true) // SKILLS_SrvDo029_Teleport
     expect(UNITS_GetX113c(fieldBridge.m, pPlr)).toBe(5568)
     expect(UNITS_GetY113c(fieldBridge.m, pPlr)).toBe(5920)
+    // Teleport `#54` consumes exact 24 mana (`24 << 8`) at action frame 6; with authentic 1.13c
+    // recurring `EVENT 3` (`0x6FC99B10`) scheduled at player spawn, the remaining 10 frames of
+    // `stepFrames(16)` regenerate `floor(51200 / 3000) = 17` 256ths/frame (`+170`).
     expect(STATLIST_GetUnitStat113c(fieldBridge.m, pPlr, STAT_MANA, 0)).toBe(
-      manaBeforeTp - (24 << 8),
+      manaBeforeTp - (24 << 8) + 10 * 17,
     )
     const tpPkts = fieldBridge.drainUncompressedS2CPackets(1)
     expect(tpPkts.some((p) => p.bytes[0] === 0x15)).toBe(true) // S2C 0x15 UnitReassign
@@ -423,7 +426,11 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
     const boltTrace = endVaTrace113c()
     expect(boltTrace.has('D2Game:0x6FCC28F0')).toBe(true) // SKILLS_CreateDirectionalProjectile
     expect(boltTrace.has('D2Game:0x6FC8F930')).toBe(true) // MISSILE_CreateServerProjectile
-    expect(STATLIST_GetUnitStat113c(fieldBridge.m, pPlr, STAT_MANA, 0)).toBe(manaBeforeBolt - 640)
+    // Fire Bolt `#36` costs 2.5 mana (`640`); all 18 frames stay below `maxMana = 51200`, so
+    // authentic `EVENT 3` (`0x6FC99B10`) adds `18 * floor(51200 / 3000) = 18 * 17` 256ths.
+    expect(STATLIST_GetUnitStat113c(fieldBridge.m, pPlr, STAT_MANA, 0)).toBe(
+      manaBeforeBolt - 640 + 18 * 17,
+    )
     expect(STATLIST_GetUnitStat113c(fieldBridge.m, zBolt.pMonster, STAT_HITPOINTS, 0) >> 8).toBeLessThan(80)
 
     // (c) Fire Ball `#47` (right click `0x0D`, slvl 5 -> mana = (5 + 0.5*4) = 7 -> 1792): kills Fallen & emits `0x69` DT+DD
@@ -441,8 +448,10 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
     const manaBeforeBall = STATLIST_GetUnitStat113c(fieldBridge.m, pPlr, STAT_MANA, 0)
     fieldBridge.feedC2SPacket(1, makeC2sSkillOnUnit(0x0d, 1, fallen.unitId))
     stepFrames(fieldBridge, 45)
+    // Fire Ball `#47` (slvl 5) costs 7 mana (`7 << 8 = 1792`); all 45 frames stay below `51200`,
+    // adding `45 * 17` 256ths of authentic `EVENT 3` passive mana regeneration.
     expect(STATLIST_GetUnitStat113c(fieldBridge.m, pPlr, STAT_MANA, 0)).toBe(
-      manaBeforeBall - (7 << 8),
+      manaBeforeBall - (7 << 8) + 45 * 17,
     )
     expect(fieldBridge.m.get(fallen.pMonster, D2UnitStrc.dwAnimMode) >>> 0).toBe(12)
     const fbPkts = fieldBridge.drainUncompressedS2CPackets(1)
@@ -683,11 +692,14 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
     expect(STATLIST_GetUnitStat113c(bridge.m, monEast.pMonster, STAT_HITPOINTS, 0) >> 8).toBeLessThan(100)
     expect(STATLIST_GetUnitStat113c(bridge.m, monWest.pMonster, STAT_HITPOINTS, 0) >> 8).toBe(100)
 
-    // Client 2 casts `#47 Fire Ball` (`0x0D`) at `monWest` ONLY: Client 1 mana stays constant, `monWest` takes damage.
+    // Client 2 casts `#47 Fire Ball` (`0x0D`) at `monWest` ONLY: Client 1 spends 0 mana (only
+    // authentic `EVENT 3` passive mana regen `+17/frame × 20 frames = +340`), `monWest` takes damage.
     const c1ManaAfter1 = STATLIST_GetUnitStat113c(bridge.m, p1, STAT_MANA, 0)
     bridge.feedC2SPacket(2, makeC2sSkillOnUnit(0x0d, 1, monWest.unitId))
     stepFrames(bridge, 20)
-    expect(STATLIST_GetUnitStat113c(bridge.m, p1, STAT_MANA, 0)).toBe(c1ManaAfter1)
+    expect(STATLIST_GetUnitStat113c(bridge.m, p1, STAT_MANA, 0)).toBe(
+      Math.min(200 << 8, c1ManaAfter1 + 20 * 17),
+    )
     expect(STATLIST_GetUnitStat113c(bridge.m, p2, STAT_MANA, 0)).toBeLessThan(c2Mana0)
     expect(STATLIST_GetUnitStat113c(bridge.m, monWest.pMonster, STAT_HITPOINTS, 0) >> 8).toBeLessThan(100)
 
@@ -711,7 +723,10 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
     stepFrames(tpBridge, 16)
     expect(UNITS_GetX113c(tpBridge.m, tpP1)).toBe(5566)
     expect(UNITS_GetY113c(tpBridge.m, tpP1)).toBe(5924)
-    expect(STATLIST_GetUnitStat113c(tpBridge.m, tpP1, STAT_MANA, 0)).toBe(tpMana1Before - (24 << 8))
+    // Teleport `#54` deducts 24 mana on action frame 6; remaining 10 frames regenerate `+10 * 17` 256ths.
+    expect(STATLIST_GetUnitStat113c(tpBridge.m, tpP1, STAT_MANA, 0)).toBe(
+      tpMana1Before - (24 << 8) + 10 * 17,
+    )
     expect(UNITS_GetX113c(tpBridge.m, tpP2)).toBe(5560)
     expect(UNITS_GetY113c(tpBridge.m, tpP2)).toBe(5920)
     expect(STATLIST_GetUnitStat113c(tpBridge.m, tpP2, STAT_MANA, 0)).toBe(tpMana2Before)
@@ -891,11 +906,9 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
       initialLeftSkill: 0,
       initialItems: [makeTestItem(7010, 'zzz', { location: 1, bodyLoc: 4 })],
     })
-    bootFreshClient(badWeaponBridge, 4, 1, 'BadWepBarb')
-    const zBad = badWeaponBridge.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 50, maxHp: 50 })
-    badWeaponBridge.feedC2SPacket(1, makeC2sSkillOnUnit(0x06, 1, zBad.unitId))
-    expect(() => badWeaponBridge.stepFrame()).toThrow(
-      /Unknown 1\.13c item code "zzz" equipped in weapon hand slot 4/,
+    // Authentic Phase 2D-2 kernel JM hydration fails fast at join on unknown item code 'zzz'
+    expect(() => bootFreshClient(badWeaponBridge, 4, 1, 'BadWepBarb')).toThrow(
+      /Unknown 1\.13c item code "zzz" in kernel ItemsTxt linker/,
     )
 
     // 3. Zero legacy `D2Rng` (`this.rng`) consumption during kernel melee, Fire Ball, kill XP, and level-up
@@ -1341,15 +1354,15 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
   })
 
   it('isolates dual-wield off-hand local stats, selects 2H damage for hybrid 1or2handed swords, avoids +STR/+DEX equip-req double-counting, and projects compact socketed runes via 0x28', () => {
-    // 1. Dual-wield Barbarian: `ssd` (+50% ED, 2..7 -> 3..10) + off-hand `bsd` (+200% ED, +30 maxdmg,
+    // 1. Dual-wield Barbarian: `ssd` (+50% ED, 2..7 -> 3..10) + off-hand `bsd` (reqstr=48, +200% ED, +30 maxdmg,
     // plus socketed `r10` Thul cold damage and `r19` Fal +10 STR).
     // Off-hand `ISC_FLAG_DAMAGE_RELATED` stats (`17, 18, 21..24, 54, 55, 56`) MUST NOT leak onto `pPlayer`,
-    // while off-hand non-damage global stats (`r19` +10 STR) MUST still project!
+    // while off-hand non-damage global stats (`r19` +10 STR) MUST still project (base STR=50 meets `bsd` reqstr=48 -> 60)!
     const dwBridge = new D2gsKernelBridge113c({
       areaId: 2,
       spawnX: 5560,
       spawnY: 5920,
-      initialPlayerStats: { 0: 30, 12: 45 },
+      initialPlayerStats: { 0: 50, 12: 45 },
       initialItems: [
         makeTestItem(8001, 'ssd', {
           location: 1,
@@ -1384,14 +1397,14 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
     expect(STATLIST_GetUnitStat113c(dwBridge.m, pDw, 54, 0)).toBe(0) // off-hand coldmindam isolated
     expect(STATLIST_GetUnitStat113c(dwBridge.m, pDw, 55, 0)).toBe(0) // off-hand coldmaxdam isolated
     expect(STATLIST_GetUnitStat113c(dwBridge.m, pDw, 56, 0)).toBe(0) // off-hand coldlength isolated
-    expect(STATLIST_GetUnitStat113c(dwBridge.m, pDw, STAT_STRENGTH, 0)).toBe(40) // 30 base + 10 from off-hand Fal
+    expect(STATLIST_GetUnitStat113c(dwBridge.m, pDw, STAT_STRENGTH, 0)).toBe(60) // 50 base + 10 from off-hand Fal
 
     // Main-hand `r10` Thul MUST project its non-physical damage-related cold stats (3..14, len 75) onto `pPlayer`.
     const dwMainThulBridge = new D2gsKernelBridge113c({
       areaId: 2,
       spawnX: 5560,
       spawnY: 5920,
-      initialPlayerStats: { 0: 30, 12: 45 },
+      initialPlayerStats: { 0: 50, 12: 45 },
       initialItems: [
         makeTestItem(8005, 'ssd', { location: 1, bodyLoc: 4, sockets: 1 }),
         makeTestItem(8006, 'r10', { location: 6, inSocket: true, compact: true }), // Thul in main-hand `ssd`
@@ -1403,24 +1416,28 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
     expect(STATLIST_GetUnitStat113c(dwMainThulBridge.m, pDwMain, 55, 0)).toBe(14)
     expect(STATLIST_GetUnitStat113c(dwMainThulBridge.m, pDwMain, 56, 0)).toBe(75)
 
-    // 2. Hybrid `1or2handed` Claymore (`clm`, 1H 5..12, 2H 13..30):
-    // Non-Barbarians and solo-wielding Barbarian use 2H (13..30); Barbarian + shield uses 1H (5..12).
+    // 2. Hybrid `1or2handed` Claymore (`clm`, reqstr=47, 1H 5..12 on stats 21/22, 2H 13..30 on stats 23/24):
+    // Authentic 1.13c D2Common stores 1H damage on stats 21/22 (`5..12`) and 2H damage on stats 23/24 (`13..30`).
     // With compact `r06` (+9 max -> stats 22 & 24) + `r12` (+9 min -> stats 21 & 23), NO 2x double-count:
-    // 2H = (13+9, 30+9) = (22, 39), Barbarian 1H + `buc` = (5+9, 12+9) = (14, 21).
+    // 2H stats 23/24 = (13+9, 30+9) = (22, 39), 1H stats 21/22 = (5+9, 12+9) = (14, 21).
     const clmSorcBridge = new D2gsKernelBridge113c({
       areaId: 2,
       spawnX: 5560,
       spawnY: 5920,
+      initialPlayerStats: { 0: 60, 12: 45 },
       initialItems: [makeTestItem(8010, 'clm', { location: 1, bodyLoc: 4 })],
     })
     const pClmSorc = bootFreshClient(clmSorcBridge, 1, 1, 'ClmSorc').getPlayerPtr()
-    expect(STATLIST_GetUnitStat113c(clmSorcBridge.m, pClmSorc, STAT_MINDAMAGE, 0)).toBe(13)
-    expect(STATLIST_GetUnitStat113c(clmSorcBridge.m, pClmSorc, STAT_MAXDAMAGE, 0)).toBe(30)
+    expect(STATLIST_GetUnitStat113c(clmSorcBridge.m, pClmSorc, STAT_MINDAMAGE, 0)).toBe(5)
+    expect(STATLIST_GetUnitStat113c(clmSorcBridge.m, pClmSorc, STAT_MAXDAMAGE, 0)).toBe(12)
+    expect(STATLIST_GetUnitStat113c(clmSorcBridge.m, pClmSorc, 23, 0)).toBe(13)
+    expect(STATLIST_GetUnitStat113c(clmSorcBridge.m, pClmSorc, 24, 0)).toBe(30)
 
     const clmSorcSockBridge = new D2gsKernelBridge113c({
       areaId: 2,
       spawnX: 5560,
       spawnY: 5920,
+      initialPlayerStats: { 0: 60, 12: 45 },
       initialItems: [
         makeTestItem(8013, 'clm', { location: 1, bodyLoc: 4, sockets: 2 }),
         makeTestItem(8014, 'r06', { location: 6, inSocket: true, compact: true }), // Ith (+9 max)
@@ -1428,13 +1445,16 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
       ],
     })
     const pClmSorcSock = bootFreshClient(clmSorcSockBridge, 1, 1, 'ClmSorcSock').getPlayerPtr()
-    expect(STATLIST_GetUnitStat113c(clmSorcSockBridge.m, pClmSorcSock, STAT_MINDAMAGE, 0)).toBe(22)
-    expect(STATLIST_GetUnitStat113c(clmSorcSockBridge.m, pClmSorcSock, STAT_MAXDAMAGE, 0)).toBe(39)
+    expect(STATLIST_GetUnitStat113c(clmSorcSockBridge.m, pClmSorcSock, STAT_MINDAMAGE, 0)).toBe(14)
+    expect(STATLIST_GetUnitStat113c(clmSorcSockBridge.m, pClmSorcSock, STAT_MAXDAMAGE, 0)).toBe(21)
+    expect(STATLIST_GetUnitStat113c(clmSorcSockBridge.m, pClmSorcSock, 23, 0)).toBe(22)
+    expect(STATLIST_GetUnitStat113c(clmSorcSockBridge.m, pClmSorcSock, 24, 0)).toBe(39)
 
     const clmBarbSoloSockBridge = new D2gsKernelBridge113c({
       areaId: 2,
       spawnX: 5560,
       spawnY: 5920,
+      initialPlayerStats: { 0: 60, 12: 45 },
       initialItems: [
         makeTestItem(8016, 'clm', { location: 1, bodyLoc: 4, sockets: 2 }),
         makeTestItem(8017, 'r06', { location: 6, inSocket: true, compact: true }),
@@ -1442,13 +1462,16 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
       ],
     })
     const pClmBarbSoloSock = bootFreshClient(clmBarbSoloSockBridge, 4, 1, 'ClmBarbSolo').getPlayerPtr()
-    expect(STATLIST_GetUnitStat113c(clmBarbSoloSockBridge.m, pClmBarbSoloSock, STAT_MINDAMAGE, 0)).toBe(22)
-    expect(STATLIST_GetUnitStat113c(clmBarbSoloSockBridge.m, pClmBarbSoloSock, STAT_MAXDAMAGE, 0)).toBe(39)
+    expect(STATLIST_GetUnitStat113c(clmBarbSoloSockBridge.m, pClmBarbSoloSock, STAT_MINDAMAGE, 0)).toBe(14)
+    expect(STATLIST_GetUnitStat113c(clmBarbSoloSockBridge.m, pClmBarbSoloSock, STAT_MAXDAMAGE, 0)).toBe(21)
+    expect(STATLIST_GetUnitStat113c(clmBarbSoloSockBridge.m, pClmBarbSoloSock, 23, 0)).toBe(22)
+    expect(STATLIST_GetUnitStat113c(clmBarbSoloSockBridge.m, pClmBarbSoloSock, 24, 0)).toBe(39)
 
     const clmBarbShieldBridge = new D2gsKernelBridge113c({
       areaId: 2,
       spawnX: 5560,
       spawnY: 5920,
+      initialPlayerStats: { 0: 60, 12: 45 },
       initialItems: [
         makeTestItem(8011, 'clm', { location: 1, bodyLoc: 4 }),
         makeTestItem(8012, 'buc', { location: 1, bodyLoc: 5 }),
@@ -1462,6 +1485,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
       areaId: 2,
       spawnX: 5560,
       spawnY: 5920,
+      initialPlayerStats: { 0: 60, 12: 45 },
       initialItems: [
         makeTestItem(8019, 'clm', { location: 1, bodyLoc: 4, sockets: 2 }),
         makeTestItem(8020, 'r06', { location: 6, inSocket: true, compact: true }),
@@ -1491,15 +1515,16 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
       ],
     })
     bootFreshClient(reqBridge, 1, 1, 'EquipReqSorc')
-    reqBridge.feedC2SPacket(1, makeC2sEquipFromCursor(8102, 3))
+    const rngId = reqBridge.getPlayerOwnedItems(1).find((i) => i.code.trim() === 'rng')!.id
+    reqBridge.feedC2SPacket(1, makeC2sEquipFromCursor(rngId, 3))
     reqBridge.stepFrame()
-    expect(reqBridge.getPlayerOwnedItems(1).find((i) => i.id === 8102)?.location).toBe(4) // rejected!
+    expect(reqBridge.getPlayerOwnedItems(1).find((i) => i.id === rngId)?.location).toBe(4) // rejected!
 
     reqBridge.feedC2SPacket(1, new Uint8Array([0x3a, 0x00, 0x00])) // +1 STR -> base=21, eff=36
     reqBridge.stepFrame()
-    reqBridge.feedC2SPacket(1, makeC2sEquipFromCursor(8102, 3))
+    reqBridge.feedC2SPacket(1, makeC2sEquipFromCursor(rngId, 3))
     reqBridge.stepFrame()
-    expect(reqBridge.getPlayerOwnedItems(1).find((i) => i.id === 8102)?.location).toBe(1) // equipped!
+    expect(reqBridge.getPlayerOwnedItems(1).find((i) => i.id === rngId)?.location).toBe(1) // equipped!
 
     // 4. Compact socketed runes via live C2S `0x28`: El (`r01`, +50 AR in weapon) & Fal (`r19`, +10 STR in armor)
     // MUST project into `STATLIST_GetUnitStat113c` immediately while leaving `STATLIST_GetUnitBaseStat113c` unpolluted.
@@ -1516,22 +1541,27 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
       ],
     })
     const pSock = bootFreshClient(sockBridge, 1, 1, 'RuneSockSorc').getPlayerPtr()
+    const sockOwned = sockBridge.getPlayerOwnedItems(1)
+    const ssdId = sockOwned.find((i) => i.code.trim() === 'ssd')!.id
+    const quiId = sockOwned.find((i) => i.code.trim() === 'qui')!.id
+    const r01Id = sockOwned.find((i) => i.code.trim() === 'r01')!.id
+    const r19Id = sockOwned.find((i) => i.code.trim() === 'r19')!.id
     const arBefore = STATLIST_GetUnitStat113c(sockBridge.m, pSock, 19, 0) | 0
 
     const sockElPkt = new Uint8Array(9)
     sockElPkt[0] = 0x28
-    new DataView(sockElPkt.buffer).setUint32(1, 8203, true)
-    new DataView(sockElPkt.buffer).setUint32(5, 8201, true)
+    new DataView(sockElPkt.buffer).setUint32(1, r01Id, true)
+    new DataView(sockElPkt.buffer).setUint32(5, ssdId, true)
     sockBridge.feedC2SPacket(1, sockElPkt)
     sockBridge.stepFrame()
     expect(STATLIST_GetUnitStat113c(sockBridge.m, pSock, 19, 0) | 0).toBe(arBefore + 50)
 
-    sockBridge.feedC2SPacket(1, makeC2sPickFromInv(8204))
+    sockBridge.feedC2SPacket(1, makeC2sPickFromInv(r19Id))
     sockBridge.stepFrame()
     const sockFalPkt = new Uint8Array(9)
     sockFalPkt[0] = 0x28
-    new DataView(sockFalPkt.buffer).setUint32(1, 8204, true)
-    new DataView(sockFalPkt.buffer).setUint32(5, 8202, true)
+    new DataView(sockFalPkt.buffer).setUint32(1, r19Id, true)
+    new DataView(sockFalPkt.buffer).setUint32(5, quiId, true)
     sockBridge.feedC2SPacket(1, sockFalPkt)
     sockBridge.stepFrame()
     expect(STATLIST_GetUnitStat113c(sockBridge.m, pSock, STAT_STRENGTH, 0) | 0).toBe(35)
@@ -1746,7 +1776,8 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
         areaId: 2,
         spawnX: 5560,
         spawnY: 5920,
-        initialPlayerStats: { 6: 500 << 8, 7: 500 << 8, 12: 30 },
+        // Authentic 1.13c `Armor.txt`: Buckler (`buc`) requires `reqstr = 12` (Sorceress base STR = 10)
+        initialPlayerStats: { 0: 20, 6: 500 << 8, 7: 500 << 8, 12: 30 },
         initialItems: items,
       })
       const pDef = bootFreshClient(fb, 1, 1, 'FireDefSorc').getPlayerPtr()
@@ -1969,7 +2000,9 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
     m4Bridge.stepFrame()
     m4Bridge.feedC2SPacket(1, makeC2sSkillAtLoc(0x0c, 5568, 5920))
     stepFrames(m4Bridge, 16)
-    expect(STATLIST_GetUnitStat113c(m4Bridge.m, pM4, STAT_MANA, 0)).toBe(m4Mana0 - (24 << 8))
+    expect(STATLIST_GetUnitStat113c(m4Bridge.m, pM4, STAT_MANA, 0)).toBe(
+      m4Mana0 - (24 << 8) + 10 * 17,
+    )
     expect(UNITS_GetX113c(m4Bridge.m, pM4)).toBe(5568)
 
     // 4. Kill M5 (`x === 0 || y === 0` gate on `0x0C` within 50-subtile radius): player at `(10, 10)`

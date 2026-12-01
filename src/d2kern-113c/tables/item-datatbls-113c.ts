@@ -311,7 +311,7 @@ function inflateRaw113c(src: Uint8Array, expectedLen: number): Uint8Array {
   return out
 }
 
-function inflateBase64Bytes113c(b64: string, expectedLen: number): Uint8Array {
+export function inflateBase64Bytes113c(b64: string, expectedLen: number): Uint8Array {
   return inflateRaw113c(decodeBase64Bytes113c(b64), expectedLen)
 }
 

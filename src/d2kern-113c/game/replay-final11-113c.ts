@@ -6,6 +6,7 @@
  */
 import type { Memory113c, SparseMemory113c } from '../mem/sparse-memory.ts'
 import { D2InventoryNodeStrc, D2InventoryStrc, D2ItemDataStrc } from '../mem/layout.generated.ts'
+import { hasLoadedU32_113c } from '../common/fog-linker-113c.ts'
 import { D2CommonAssertError } from '../common/inline-helpers.ts'
 import { INVENTORY_FreeInventory113c, INVENTORY_GetFirstNode113c } from '../common/inventory.ts'
 import { UNITS_FreePlayerData113c } from '../common/quest-record.ts'
@@ -830,48 +831,34 @@ export function SUNIT_SendRemovePortalsInAdjacentRooms113c(
 }
 
 /**
- * Walks all 5 `pGame->pAct[0..4]` (`+0xBC..+0xCC`): when `pAct != 0` and `*pAct != 0` (`bHasPendingRoomUpdates`),
- * iterates active rooms via `DUNGEON_GetRoomExFromRoom113c(pAct)` along `pRoomNext (+0x7C)`, deactivates
- * update-list units (`pRoom + 0x1C` along `pRoomUpdateNext +0xE0`) via `SUNIT_DeactivateUnitStatesAndEvents113c`,
- * clears each room's update queue (`UNITROOM_ClearUpdateQueue113c`), zeroes `*pAct = 0`, and clears bit `0x400`
- * on `pGame->pArenaCtrl->dwFlags` (`+0x1D28 -> +0x08`).
- *
- * @va D2Game:0x6FCBD850
+ * Runs `0x6FCBB3B0` (`D2GAME_INVENTORY_DestroyUnitInventoryItems113c`) with full item deletion
+ * callbacks (`0x6FC2E7E0` + `SUNIT_FreeUnit113c`) whenever `pUnit->pInventory->pFirstNode !== 0`.
  */
-export function GAME_ClearAllActRoomUpdateLists113c(m: Memory113c, pGame: number): void {
-  hitD2GameVa113c(0x6FCBD850)
-  for (let actIdx = 0; actIdx < 5; actIdx++) {
-    const pAct = m.u32((pGame + 0xbc + actIdx * 4) >>> 0) >>> 0
-    if (pAct !== 0 && m.u32(pAct) !== 0) {
-      let pRoom = DUNGEON_GetRoomExFromRoom113c(m, pAct) >>> 0
-      while (pRoom !== 0) {
-        let pUnit = m.u32((pRoom + 0x1c) >>> 0) >>> 0
-        while (pUnit !== 0) {
-          const pInv = m.u32((pUnit + 0x60) >>> 0) >>> 0
-          let hasInvNodes = false
-          if (pInv !== 0) {
-            try {
-              hasInvNodes = INVENTORY_GetFirstNode113c(m, pInv) !== 0
-            } catch {
-              hasInvNodes = false
-            }
-          }
-          if (hasInvNodes) {
-            D2GAME_INVENTORY_DestroyUnitInventoryItems113c(m, pUnit, pGame, {
-              onDeleteItemCallback: (mem, _pg, pPlr, pItem) =>
-                ITEMS_RemoveUnitInventoryOrCursorItem_6FC2E7E0_113c(mem, pPlr, pItem),
-              freeItemServerUnit: (mem, pg, pItem) => SUNIT_FreeUnit113c(mem, pg, pItem),
-            })
-          }
-          SUNIT_DeactivateUnitStatesAndEvents113c(m, pUnit, pGame)
-          pUnit = m.u32((pUnit + 0xe0) >>> 0) >>> 0
-        }
-        UNITROOM_ClearUpdateQueue113c(m, pRoom)
-        pRoom = m.u32((pRoom + 0x7c) >>> 0) >>> 0
-      }
-      m.setU32(pAct, 0)
-    }
+export function destroyUnitInventoryNodesIfAny113c(
+  m: Memory113c,
+  pUnit: number,
+  pGame: number,
+): void {
+  const pInv = m.u32((pUnit + 0x60) >>> 0) >>> 0
+  const hasInvNodes =
+    pInv !== 0 &&
+    hasLoadedU32_113c(m, pInv) &&
+    hasLoadedU32_113c(m, (pInv + 0x2c) >>> 0) &&
+    INVENTORY_GetFirstNode113c(m, pInv) !== 0
+  if (hasInvNodes) {
+    D2GAME_INVENTORY_DestroyUnitInventoryItems113c(m, pUnit, pGame, {
+      onDeleteItemCallback: (mem, _pg, pPlr, pItem) =>
+        ITEMS_RemoveUnitInventoryOrCursorItem_6FC2E7E0_113c(mem, pPlr, pItem),
+      freeItemServerUnit: (mem, pg, pItem) => SUNIT_FreeUnit113c(mem, pg, pItem),
+    })
   }
+}
+
+/**
+ * Deletes any items deferred for end-of-frame `flag 1` removal (`pendingEndOfFrameFlag1Items`)
+ * matching `(m, pGame)`.
+ */
+export function flushPendingEndOfFrameFlag1Items113c(m: Memory113c, pGame: number): void {
   if (
     pendingEndOfFrameFlag1Items !== null &&
     pendingEndOfFrameFlag1Items.m === m &&
@@ -898,6 +885,37 @@ export function GAME_ClearAllActRoomUpdateLists113c(m: Memory113c, pGame: number
       }
     }
   }
+}
+
+/**
+ * Walks all 5 `pGame->pAct[0..4]` (`+0xBC..+0xCC`): when `pAct != 0` and `*pAct != 0` (`bHasPendingRoomUpdates`),
+ * iterates active rooms via `DUNGEON_GetRoomExFromRoom113c(pAct)` along `pRoomNext (+0x7C)`, deactivates
+ * update-list units (`pRoom + 0x1C` along `pRoomUpdateNext +0xE0`) via `SUNIT_DeactivateUnitStatesAndEvents113c`,
+ * clears each room's update queue (`UNITROOM_ClearUpdateQueue113c`), zeroes `*pAct = 0`, and clears bit `0x400`
+ * on `pGame->pArenaCtrl->dwFlags` (`+0x1D28 -> +0x08`).
+ *
+ * @va D2Game:0x6FCBD850
+ */
+export function GAME_ClearAllActRoomUpdateLists113c(m: Memory113c, pGame: number): void {
+  hitD2GameVa113c(0x6FCBD850)
+  for (let actIdx = 0; actIdx < 5; actIdx++) {
+    const pAct = m.u32((pGame + 0xbc + actIdx * 4) >>> 0) >>> 0
+    if (pAct !== 0 && m.u32(pAct) !== 0) {
+      let pRoom = DUNGEON_GetRoomExFromRoom113c(m, pAct) >>> 0
+      while (pRoom !== 0) {
+        let pUnit = m.u32((pRoom + 0x1c) >>> 0) >>> 0
+        while (pUnit !== 0) {
+          destroyUnitInventoryNodesIfAny113c(m, pUnit, pGame)
+          SUNIT_DeactivateUnitStatesAndEvents113c(m, pUnit, pGame)
+          pUnit = m.u32((pUnit + 0xe0) >>> 0) >>> 0
+        }
+        UNITROOM_ClearUpdateQueue113c(m, pRoom)
+        pRoom = m.u32((pRoom + 0x7c) >>> 0) >>> 0
+      }
+      m.setU32(pAct, 0)
+    }
+  }
+  flushPendingEndOfFrameFlag1Items113c(m, pGame)
   const pArena = m.u32((pGame + 0x1d28) >>> 0) >>> 0
   if (pArena !== 0) {
     m.setU32((pArena + 8) >>> 0, (m.u32((pArena + 8) >>> 0) & 0xfffffbff) >>> 0)

@@ -181,14 +181,12 @@ import {
   AI_ClearState12InitThinkFnAndStall1_6FC9C8C0_113c,
   NET_SendPacket15B_TransactionResult_6FCAAC90_113c,
 } from './k2-w2b3-113c.ts'
-import { SUNITPROXY_GetPlayerNodeItemInNpcSlot_6FCAFAA0_113c } from './k2-w2b4-113c.ts'
 import {
   MONAI_CountSameClassAliveMonstersInRangeCallback_6FCD0DB0_113c,
   MONAI_FindClosestClosedDoorCallback_6FCD0DF0_113c,
   MONAI_MatchImpregnatableMonsterWithin25Callback_6FCC4180_113c,
   MONAI_MatchNearbyWorldstoneObject233Callback_6FCC39E0_113c,
   MONAI_TrackPackCorpseInRangeCallback_6FCD12B0_113c,
-  MONAI_TransferItemCellStatFromItemToUnit_6FCCCA20_113c,
 } from './k2-w2b5-113c.ts'
 import {
   ACT2Q4_StatusFilter_6FCE1970_113c,
@@ -291,7 +289,6 @@ import {
   MONUMOD_ApplyPoisonEnchantedStats_6FC421D0_113c,
 } from './k2-w4b1-113c.ts'
 import {
-  ITEMS_SendUseScrollOrTomePacket3F_6FCCCFD0_113c,
   MONAI_FindNearestFriendlyMonsterCallback_6FCD14B0_113c,
   MONAI_UnburrowThink_6FCC59B0_113c,
 } from './k2-w4b7-113c.ts'
@@ -315,7 +312,6 @@ import { NPCS_FreePlayerGambleInventoryForNpc_6FCAF620_113c } from './k2-w5b2-11
 import {
   ACT4Prologue_InitQuestDescriptor_6FCD9D80_113c,
   ACT4Q2_InitHadrielQuestDescriptor_6FCD97D0_113c,
-  ITEMS_UseTimedStateBuffPotion_6FCCE4D0_113c,
   MONAI_FindClosestWalkableHostileMeleeTargetCallback_6FCD1520_113c,
   registerDefaultSpellIconHandler113c,
 } from './k2-w5b3-113c.ts'
@@ -336,7 +332,6 @@ import {
   ACT2Q8_ActiveFilter_6FCE25F0_113c,
   ACT2Q8_Callback00_NpcActivate_6FCE2680_113c,
   NPC_DeductPlayerGoldAndStash_6FCDCC60_113c,
-  NPC_TransferInventoryItemsToOwner_6FCDCD90_113c,
 } from './k2-w5b4-113c.ts'
 import {
   ACT2Intro_Callback_NpcActivateDialog_6FCE4690_113c,
@@ -355,9 +350,6 @@ import {
 } from './k2-w5b5-113c.ts'
 import {
   A5Q4_OpenTemplePortalObject_6FCE94E0_113c,
-  ITEMS_UseFlatOrBuffPotion_6FCCEA40_113c,
-  ITEMS_UseHealingOrManaPotion_6FCCEDC0_113c,
-  ITEMS_UsePercentagePotion_6FCCE6D0_113c,
   NPCS_InitGameNpcControl_6FCAFBE0_113c,
 } from './k2-w5b6-113c.ts'
 import { SUNIT_FindFirstLivingPlayerOrMonsterMatching_6FCFFCC0_113c } from './k2-w5b7-113c.ts'
@@ -399,7 +391,6 @@ import {
   ACT2Q2_Callback00_NpcActivateCainHoradricDialog_6FCE5310_113c,
   ACT2Q7_InitQuestData_6FCE5790_113c,
   ACT2Q8_InitQuestData_6FCE4880_113c,
-  ITEMS_UseAntidoteOrThawingCurePotion_6FCCF370_113c,
 } from './k2-w6b2-113c.ts'
 import {
   ACT3Q0_InitQuestData_6FD05920_113c,
@@ -434,9 +425,6 @@ import {
   ACT4Q1_TimerSpawnIzualSpirit_6FCDA960_113c,
   ACT4Q2_OnQuestTarget0F6Callback_6FCD9DE0_113c,
   ACT4Q3_OnTyraelTalkOpenHarrogathPortal_6FCDB1B0_113c,
-  ITEMS_SpellCastFireballAtCoords_6FCCDEE0_113c,
-  ITEMS_SpellCastFireballAtTargetOrPath_6FCCDF20_113c,
-  ITEMS_SpellIdentifyInventoryItem_6FCCDAC0_113c,
 } from './k2-w6b5-113c.ts'
 import {
   ACT3Q0_InitHratliIntroQuestTable_6FD06660_113c,
@@ -452,7 +440,6 @@ import { ACT1Q4_SpawnTristramPortalAtCairnStones_6FC87A90_113c } from './k2-w7b2
 import {
   ACT2Q5_OnScrollMessage_6FCE67C0_113c,
   ACT4Q3_OnScrollMessage_6FCDB250_113c,
-  ITEMS_UseScrollOrTomeOfIdentify_6FCCD9C0_113c,
 } from './k2-w7b3-113c.ts'
 import {
   ACT3Q4_OnLamEsensTomeDropped_6FD07A40_113c,
@@ -470,8 +457,8 @@ import {
 import {
   ACT1Q6_TimerTickAndarielDeathSequence_6FC87C60_113c,
   ACT4Q1_OnNpcMessage_6FCDA5E0_113c,
-  SKILLS_SrvDo_BookOrScrollOfTownPortal_6FCCF450_113c,
 } from './k2-w8b2-113c.ts'
+import { dispatchSpellIconHandler113c } from './spell-icon-dispatch-113c.ts'
 import {
   ACT2Q1_Callback01_NpcDeactivate_6FCE6E90_113c,
   ACT2Q3_Callback01_NpcDeactivate_6FCE6B30_113c,
@@ -2510,56 +2497,7 @@ export function tryApplyQuestAndNpcC2SPacketK4_113c(
         STATLIST_SetUnitStat113c(m, pPlayer, 0x0f, origGoldStash, 0)
       }
     }
-  } else if (op === 0x38) {
-    let pPlrInv38 = 0
-    let savedFirstNode38 = 0
-    let savedLastNode38 = 0
-    let nMenuOpt38 = 0
-    let dwNpcGuid38 = 0
-    if (nLen === 0x0d && pPlayer !== 0) {
-      nMenuOpt38 = m.u32((pPkt + 1) >>> 0) | 0
-      dwNpcGuid38 = m.u32((pPkt + 5) >>> 0) >>> 0
-      if (nMenuOpt38 === 1 || nMenuOpt38 === 2) {
-        pPlrInv38 = m.u32((pPlayer + 0x60) >>> 0) >>> 0
-        if (pPlrInv38 !== 0) {
-          savedFirstNode38 = m.u32((pPlrInv38 + 0x2c) >>> 0) >>> 0
-          savedLastNode38 = m.u32((pPlrInv38 + 0x30) >>> 0) >>> 0
-        }
-      }
-    }
-    rc = withTmpArenaIfMissingK4_113c(m, pGame, () =>
-      dispatchC2SHandlerByVa113c(entry.handlerVa, m, pGame, pPlayer, pPkt, nLen),
-    )
-    if (pPlrInv38 !== 0 && (nMenuOpt38 === 1 || nMenuOpt38 === 2)) {
-      if (m.u32((pPlrInv38 + 0x30) >>> 0) >>> 0 !== savedLastNode38) {
-        m.setU32((pPlrInv38 + 0x2c) >>> 0, savedFirstNode38)
-        m.setU32((pPlrInv38 + 0x30) >>> 0, savedLastNode38)
-        if (savedLastNode38 !== 0) {
-          m.setU32((savedLastNode38 + 4) >>> 0, 0)
-        }
-      }
-      const pNpc38 = SUNIT_GetServerUnit113c(m, pGame, 1, dwNpcGuid38) >>> 0
-      if (pNpc38 !== 0) {
-        if (nMenuOpt38 === 1) {
-          NPC_TransferInventoryItemsToOwner_6FCDCD90_113c(
-            sm,
-            m.u32((pNpc38 + 0x60) >>> 0) >>> 0,
-            pNpc38,
-          )
-        } else {
-          const pGambleInv38 = SUNITPROXY_GetPlayerNodeItemInNpcSlot_6FCAFAA0_113c(
-            sm,
-            pNpc38,
-            pGame,
-            pPlayer,
-          ) >>> 0
-          if (pGambleInv38 !== 0) {
-            NPC_TransferInventoryItemsToOwner_6FCDCD90_113c(sm, pGambleInv38, pNpc38)
-          }
-        }
-      }
-    }
-  } else if (op === 0x49) {
+  } else if (op === 0x38 || op === 0x49) {
     rc = withTmpArenaIfMissingK4_113c(m, pGame, () =>
       dispatchC2SHandlerByVa113c(entry.handlerVa, m, pGame, pPlayer, pPkt, nLen),
     )
@@ -2695,146 +2633,6 @@ export function dispatchK4QuestStatusFilter113c(
     return ACT5Q4_StatusFilter_6FC768C0_113c(sm, pQuest, pPlayerUnit, pGameQuestFlags, pPlayerQuestFlags, pOutByte)
   }
   return 0
-}
-
-function dispatchK4SpellIconHandler113c(
-  m: Memory113c,
-  pHandlerFn: number,
-  pGame: number,
-  pOwnerUnit: number,
-  pItem: number,
-  pTargetUnit: number,
-  nX: number,
-  nY: number,
-  nSpellParam: number,
-): number {
-  const sm = m as SparseMemory113c
-  switch (pHandlerFn >>> 0) {
-    case 0x6fcccfd0:
-      return ITEMS_SendUseScrollOrTomePacket3F_6FCCCFD0_113c(sm, nSpellParam, pOwnerUnit, pItem)
-    case 0x6fccdac0:
-      return ITEMS_SpellIdentifyInventoryItem_6FCCDAC0_113c(
-        sm,
-        pGame,
-        pOwnerUnit,
-        pItem,
-        pTargetUnit,
-        nX,
-        nY,
-        nSpellParam,
-      )
-    case 0x6fccf450:
-      return SKILLS_SrvDo_BookOrScrollOfTownPortal_6FCCF450_113c(
-        sm,
-        pGame,
-        pOwnerUnit,
-        pItem,
-        pTargetUnit,
-        nX,
-        nY,
-        nSpellParam,
-      )
-    case 0x6fccedc0:
-      return ITEMS_UseHealingOrManaPotion_6FCCEDC0_113c(
-        sm,
-        pGame,
-        pOwnerUnit,
-        pItem,
-        nX,
-        nY,
-        0,
-        nSpellParam,
-      )
-    case 0x6fccea40:
-      return ITEMS_UseFlatOrBuffPotion_6FCCEA40_113c(
-        sm,
-        pGame,
-        pOwnerUnit,
-        pItem,
-        nX,
-        nY,
-        0,
-        nSpellParam,
-      )
-    case 0x6fcce6d0:
-      return ITEMS_UsePercentagePotion_6FCCE6D0_113c(
-        sm,
-        pGame,
-        pOwnerUnit,
-        pItem,
-        nX,
-        nY,
-        0,
-        nSpellParam,
-      )
-    case 0x6fccf370:
-      return ITEMS_UseAntidoteOrThawingCurePotion_6FCCF370_113c(
-        sm,
-        pGame,
-        pOwnerUnit,
-        pItem,
-        pTargetUnit,
-        nX,
-        nY,
-        nSpellParam,
-      )
-    case 0x6fccd9c0:
-      return ITEMS_UseScrollOrTomeOfIdentify_6FCCD9C0_113c(
-        sm,
-        pGame,
-        pOwnerUnit,
-        pItem,
-        pTargetUnit,
-        nX,
-        nY,
-        nSpellParam,
-      )
-    case 0x6fccca20:
-      return MONAI_TransferItemCellStatFromItemToUnit_6FCCCA20_113c(m, pOwnerUnit, pItem)
-    case 0x6fcce4d0:
-      return ITEMS_UseTimedStateBuffPotion_6FCCE4D0_113c(
-        sm,
-        pGame,
-        pOwnerUnit,
-        pItem,
-        pTargetUnit,
-        nX,
-        nY,
-        nSpellParam,
-      )
-    case 0x6fccdf20: {
-      const nItemId = pItem !== 0 ? (m.u32((pItem + 0x04) >>> 0) | 0) : -1
-      const hasTxt = (DATATBLS_GetItemsTxtRecordMemPort113c(m, nItemId) >>> 0) !== 0
-      ITEMS_SpellCastFireballAtTargetOrPath_6FCCDF20_113c(
-        sm,
-        pGame,
-        pOwnerUnit,
-        pItem,
-        pTargetUnit,
-        nX,
-        nY,
-        nSpellParam,
-      )
-      return hasTxt ? 1 : 0
-    }
-    case 0x6fccdee0: {
-      const nItemId = pItem !== 0 ? (m.u32((pItem + 0x04) >>> 0) | 0) : -1
-      const hasTxt = (DATATBLS_GetItemsTxtRecordMemPort113c(m, nItemId) >>> 0) !== 0
-      ITEMS_SpellCastFireballAtCoords_6FCCDEE0_113c(
-        sm,
-        pGame,
-        pOwnerUnit,
-        pItem,
-        pTargetUnit,
-        nX,
-        nY,
-        nSpellParam,
-      )
-      return hasTxt ? 1 : 0
-    }
-    default:
-      return 0
-  }
 }
 
 function registerK4MonsterAltThinkHandlers113c(): void {
@@ -3264,7 +3062,7 @@ export function installK4QuestReplay113c(): void {
   registerPreSliceFrameSetupHook113c(onK4PreSliceFrameSetup113c)
   registerPostActRoomsUpdateHook113c(onK4PostActRoomsUpdate113c)
   registerPostSliceFrameCleanupHook113c(onK4PostSliceFrameCleanup113c)
-  registerDefaultSpellIconHandler113c(dispatchK4SpellIconHandler113c)
+  registerDefaultSpellIconHandler113c(dispatchSpellIconHandler113c)
   registerK4QuestCallbackDispatcher113c(dispatchK4QuestCallback113c)
   registerK4QuestNpcAlertDispatcher113c(dispatchK4QuestNpcAlert113c)
   registerK4QuestStatusFilterDispatcher113c(dispatchK4QuestStatusFilter113c)
