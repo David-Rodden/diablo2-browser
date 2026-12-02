@@ -17,9 +17,8 @@ export async function loadPackedTileBundleFromDir(
   const catalogIndex = JSON.parse(
     fs.readFileSync(indexJsonPath, 'utf8'),
   ) as PackedTileCatalogIndex
-  const manifest = JSON.parse(
-    fs.readFileSync(manifestPath, 'utf8'),
-  ) as PackedDrlgBundleManifest
+  const manifestJson = fs.readFileSync(manifestPath, 'utf8')
+  const manifest = JSON.parse(manifestJson) as PackedDrlgBundleManifest
   const bundleBuf = fs.readFileSync(bundleBinPath)
   const bundleBytes = new Uint8Array(bundleBuf.buffer, bundleBuf.byteOffset, bundleBuf.byteLength)
 
@@ -27,6 +26,7 @@ export async function loadPackedTileBundleFromDir(
     manifest,
     bundleBytes,
     catalogIndex,
+    manifestJson,
   }
 }
 

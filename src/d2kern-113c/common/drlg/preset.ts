@@ -41,6 +41,7 @@ import { DRLGVER_FreeVertices113c } from './drlg-ver.ts'
 import { DRLGROOMTILE_GetWarpLevelsArray113c } from './room-tile.ts'
 import { DRLG_GetLevel113c, DRLG_InitLevelCoordsFromLevelsTxt113c } from './drlg.ts'
 import { DRLGROOM_BuildRoomGridsAndTiles113c, DRLG_InitLevelRooms113c } from './drlg-room.ts'
+import { getDrlgMemoryHooks113c } from './drlg-hooks.ts'
 import { hitD2CommonVa113c } from '../../va-trace-113c.ts'
 
 const PRESET_STACK_BASE = 0x7ff90000
@@ -541,10 +542,11 @@ export function DRLGPRESET_LoadFileFromArchive113c(
   if (fileNamePtr === 0) {
     return 0
   }
+  const perMemHook = getDrlgMemoryHooks113c(m)?.loadMpqDs1
   const g = globalThis as unknown as {
     __d2LoadMpqDs1?: (m: Memory113c, relPath: string) => Uint8Array | null
   }
-  const hook = g.__d2LoadMpqDs1
+  const hook = typeof perMemHook === 'function' ? perMemHook : g.__d2LoadMpqDs1
   if (typeof hook === 'function') {
     let relPath = ''
     for (let p = fileNamePtr; ; p = (p + 1) >>> 0) {

@@ -438,11 +438,7 @@ import {
   NET_SendMonsterSkillCastPacket4COr4D_6FD134C0_113c,
   NET_SendPacket57MonsterUniqueEnchants_6FD13410_113c,
 } from './k2-w5b10-113c.ts'
-import {
-  COLLISION_CheckMaskWithPattern2_113c,
-  COLLISION_SetMaskWithPattern113c,
-  COLLISION_SetMaskWithSizeXY113c,
-} from '../common/collision.ts'
+import { COLLISION_CheckMaskWithPattern2_113c } from '../common/collision.ts'
 import {
   ensureK3SkillsSrvStRegistered113c,
   MISSILE_BuildK3Hooks113c,
@@ -460,10 +456,8 @@ import {
   syncVirtualTickCountK3_113c,
 } from './k3-summon-curse-replay-113c.ts'
 import {
-  ACT1_TOWN_DS1_PRESETS_113C,
   bindRoomCollisionGrid113c,
   ensureObjectsTxtTable113c,
-  OBJECT_TXT_EXACT_113C,
   getMonStatsTxtPtrPure113c,
   getMonsterModeBaseAnimSpeed256Pure113c,
   getMonsterModeFlagsPure113c,
@@ -478,7 +472,6 @@ import {
   getItemsTxtRecordPure113c,
   getMonLvlXpRow113c,
   getMonStatsRowByClassId113c,
-  getMonsterModeBaseFrameCountPure113c,
   playerAnimStartFramePure113c,
   type CharStatsPure113c,
   type MonStatsRow113c,
@@ -4067,14 +4060,6 @@ export function stepFallenSliceFrame113c(
   }
 
   // 0x6FC4E050 step 1: `GAME_UpdateActRooms` (`0x6FC4CBE0` / `0x6FCBD5B0`)
-  let playerInTown = true
-  for (const pPlr of world.playerById.values()) {
-    const pPlrRoom = UNITS_GetRoom113c(m, pPlr) >>> 0
-    if (pPlrRoom !== 0 && DUNGEON_GetLevelIdFromRoom113c(m, pPlrRoom) !== 1) {
-      playerInTown = false
-      break
-    }
-  }
   let bRoomListDirty = 0
   for (let actIdx = 0; actIdx < 5; actIdx++) {
     const pActCur = m.u32((pGame + 0xbc + actIdx * 4) >>> 0) >>> 0
@@ -4082,9 +4067,6 @@ export function stepFallenSliceFrame113c(
       bRoomListDirty = 1
       break
     }
-  }
-  if (!world.hasFullDrlg && playerInTown && bRoomListDirty === 0) {
-    SLICE_UpdateAllRooms113c(world)
   }
   if (bRoomListDirty !== 0) {
     const actCallees = buildActRoomsCallees113c(world)
@@ -4247,21 +4229,34 @@ export function stepFallenSliceFrame113c(
                       targetId,
                     )
                   } else {
-                    C2S_ExecuteEntityInteractionOrRunToTarget_6FCF01D0_113c(
-                      mem as SparseMemory113c,
-                      targetType >>> 0,
-                      pg >>> 0,
-                      interactAction === -2 ? 1 : 0,
-                      plr >>> 0,
-                      targetId >>> 0,
-                    )
-                    if (plr !== 0 && mem.u32(plr >>> 0) === 0) {
-                      const pPd = mem.u32((plr + 0x14) >>> 0) >>> 0
-                      if (pPd !== 0) {
-                        mem.setU32((pPd + 0x150) >>> 0, 0)
+                    const arenaField = ((pg >>> 0) + 0x1d28) >>> 0
+                    const needTmpArena = (pg >>> 0) !== 0 && (mem.u32(arenaField) >>> 0) === 0
+                    if (needTmpArena) {
+                      const tmpArenaVa = 0x7e1ff000
+                      mem.fill(tmpArenaVa, 0x10, 0)
+                      mem.setU32(arenaField, tmpArenaVa)
+                    }
+                    try {
+                      C2S_ExecuteEntityInteractionOrRunToTarget_6FCF01D0_113c(
+                        mem as SparseMemory113c,
+                        targetType >>> 0,
+                        pg >>> 0,
+                        interactAction === -2 ? 1 : 0,
+                        plr >>> 0,
+                        targetId >>> 0,
+                      )
+                      if (plr !== 0 && mem.u32(plr >>> 0) === 0) {
+                        const pPd = mem.u32((plr + 0x14) >>> 0) >>> 0
+                        if (pPd !== 0) {
+                          mem.setU32((pPd + 0x150) >>> 0, 0)
+                        }
+                      }
+                      PLAYER_FinishModeAndResetToNeutral113c(mem, pg >>> 0, plr >>> 0, 0, 0)
+                    } finally {
+                      if (needTmpArena) {
+                        mem.setU32(arenaField, 0)
                       }
                     }
-                    PLAYER_FinishModeAndResetToNeutral113c(mem, pg >>> 0, plr >>> 0, 0, 0)
                   }
                   syncActRoomsAndUnitsIntoWorld113c(world)
                   return 1
@@ -4845,7 +4840,7 @@ export function stepFallenSliceFrame113c(
         }
       },
     })
-    if (hasHydratedItemTables113c(m)) {
+    if (hasHydratedItemTables113c(m) || world.hasFullDrlg === true) {
       GAME_StepClientJoinStatesAndTimeouts113c(m, pGame, 0, {
         getClientRoomOpts: (_mem, pWalkClient, pWalkPlr) =>
           buildClientRoomOpts(pWalkClient, pWalkPlr),
@@ -5190,7 +5185,7 @@ function emitPlayer0DPacket113c(
   NET_QueuePacketToClient113c(m, pClient, pkt)
 }
 
-function buildClientRoomSyncCallees113c(
+export function buildClientRoomSyncCallees113c(
   world: FallenSliceWorld113c,
   pClient: number,
   pPlr: number,
@@ -5619,36 +5614,10 @@ function buildClientRoomSyncCallees113c(
 // Town NPC AI (`0x6FC3DB40`, `0x6FC39C20`, `0x6FC3BBC0`, `0x6FCBCB00`)
 // ---------------------------------------------------------------------------
 
-interface NpcWaypoint113c {
-  readonly action: number
-  readonly x: number
-  readonly y: number
-}
-
 const SLICE_WORLD_BY_MEM = new WeakMap<Memory113c, FallenSliceWorld113c>()
 
-function writeNpcWaypointsToMem113c(
-  m: Memory113c,
-  pMonster: number,
-  pts: readonly NpcWaypoint113c[],
-): void {
-  if (pts.length === 0) return
-  const pMonData = m.get(pMonster, D2UnitStrc.pUnitData) >>> 0
-  if (pMonData === 0) return
-  const pAiGen = m.get(pMonData, D2MonsterDataStrc.pAiGeneral) >>> 0
-  if (pAiGen === 0) return
-  const pMapAi = m.alloc(8 + pts.length * 12) >>> 0
-  const pArr = (pMapAi + 8) >>> 0
-  m.setU32(pMapAi, pts.length >>> 0)
-  m.setU32((pMapAi + 4) >>> 0, pArr)
-  for (let i = 0; i < pts.length; i++) {
-    const wp = pts[i]!
-    const base = (pArr + i * 12) >>> 0
-    m.setU32(base, wp.action >>> 0)
-    m.setU32((base + 4) >>> 0, wp.x >>> 0)
-    m.setU32((base + 8) >>> 0, wp.y >>> 0)
-  }
-  m.setU32((pAiGen + 0x38) >>> 0, pMapAi)
+export function registerSliceWorldForMem113c(m: Memory113c, world: FallenSliceWorld113c): void {
+  SLICE_WORLD_BY_MEM.set(m, world)
 }
 
 function getTownNpcAiGeneralPtr113c(m: Memory113c, pMonster: number): number {
@@ -5924,257 +5893,6 @@ export function AI_RogueTown113c(world: FallenSliceWorld113c, pMonster: number):
   const { m, pGame } = world
   EVENT_DeleteEventByArg14_113c(m, pGame, pMonster, MON_EVENT_AI_THINK, 0)
   AI_Stall113c(world, pMonster, 15)
-}
-
-function findRoomAtSubtileOrigin113c(
-  world: FallenSliceWorld113c,
-  subX: number,
-  subY: number,
-): MutablePathRoom113c | undefined {
-  for (const r of world.roomByPtr.values()) {
-    if (r.subX === subX && r.subY === subY) return r
-  }
-  return undefined
-}
-
-function rebuildRoomAdjacency113c(world: FallenSliceWorld113c): void {
-  const { m } = world
-  const rooms = [...world.roomByPtr.values()]
-  for (let i = 0; i < rooms.length; i++) {
-    const r = rooms[i]!
-    const nearPtrs: number[] = []
-    const adjObjs: MutablePathRoom113c[] = []
-    for (let j = 0; j < rooms.length; j++) {
-      const other = rooms[j]!
-      if (Math.abs(other.subX - r.subX) <= 40 && Math.abs(other.subY - r.subY) <= 40) {
-        nearPtrs.push(other.ptr)
-        if (other.ptr !== r.ptr) adjObjs.push(other)
-      }
-    }
-    r.adjacentRooms = adjObjs
-    const ppNear = m.alloc(nearPtrs.length * 4)
-    for (let k = 0; k < nearPtrs.length; k++) {
-      m.setU32((ppNear + k * 4) >>> 0, nearPtrs[k]! >>> 0)
-    }
-    m.set(r.ptr, D2ActiveRoomStrc.ppRoomsNear, ppNear >>> 0)
-    m.set(r.ptr, D2ActiveRoomStrc.nRoomsNear, nearPtrs.length >>> 0)
-  }
-}
-
-/**
- * K0 slice stand-in (NOT a DLL port, no `@va` claim): synthesises the Rogue Encampment rooms around
- * the player from the hard-coded `townN1` DS1 presets and spawns their preset NPCs. The real
- * per-frame act room loop is `D2Game:0x6FC4CBE0` (`GAME_UpdateActRooms113c` in
- * `game/act-rooms-113c.ts`), which needs D2Common room activation of DRLG-generated `D2RoomExStrc`s
- * that the F2 boot snapshot does not contain; this stand-in is kept only until that path is wired.
- */
-export function SLICE_StreamTownRoomWindow113c(
-  world: FallenSliceWorld113c,
-  pPlayer: number,
-): void {
-  const { m, pGame } = world
-  const pCurRoom = UNITS_GetRoom113c(m, pPlayer) >>> 0
-  if (pCurRoom === 0) return
-  const lvlId = DUNGEON_GetLevelIdFromRoom113c(m, pCurRoom)
-  if (lvlId !== 1) return
-
-  const curSubX = m.get(pCurRoom, D2ActiveRoomStrc.nSubtileX) | 0
-  const curSubY = m.get(pCurRoom, D2ActiveRoomStrc.nSubtileY) | 0
-  const curRoomEx = m.get(pCurRoom, D2ActiveRoomStrc.pRoomEx) >>> 0
-  const pLevel = curRoomEx !== 0 ? m.u32((curRoomEx + 0x58) >>> 0) : 0
-  const exFlags = curRoomEx !== 0 ? m.get(curRoomEx, D2RoomExStrc.dwFlags) >>> 0 : 0
-
-  const townPresets = ACT1_TOWN_DS1_PRESETS_113C['townN1']
-  if (townPresets === undefined) return
-  const townOriginX = 5520
-  const townOriginY = 5880
-
-  const dummyGrid: SlicePathCollisionGrid113c = {
-    get: () => COLLIDE_MASK_INVALID_113C,
-    set: () => {},
-  }
-
-  const newlyCreated: MutablePathRoom113c[] = []
-  for (let dy = -40; dy <= 40; dy += 40) {
-    const ry = curSubY + dy
-    if (ry < 5880 || ry >= 6000) continue
-    for (let dx = 40; dx >= -40; dx -= 40) {
-      const rx = curSubX + dx
-      if (rx < 5520 || rx >= 5720) continue
-      if (findRoomAtSubtileOrigin113c(world, rx, ry) !== undefined) continue
-
-      const rPtr = m.alloc(0x80)
-      const pRoomEx = m.alloc(0x100)
-      m.set(rPtr, D2ActiveRoomStrc.pRoomEx, pRoomEx >>> 0)
-      m.set(rPtr, D2ActiveRoomStrc.nSubtileX, rx >>> 0)
-      m.set(rPtr, D2ActiveRoomStrc.nSubtileY, ry >>> 0)
-      m.set(rPtr, D2ActiveRoomStrc.nSubtileWidth, 40)
-      m.set(rPtr, D2ActiveRoomStrc.nSubtileHeight, 40)
-      m.set(rPtr, D2ActiveRoomStrc.dwFlags, 3)
-      m.set(pRoomEx, D2RoomExStrc.dwFlags, exFlags)
-      m.setU32((pRoomEx + 0x58) >>> 0, pLevel >>> 0)
-      bindRoomCollisionGrid113c(m, rPtr, rx, ry, 40, 40, () => 0)
-
-      const roomObj: MutablePathRoom113c = {
-        ptr: rPtr,
-        subX: rx,
-        subY: ry,
-        subW: 40,
-        subH: 40,
-        isTown: true,
-        adjacentRooms: [],
-        grid: dummyGrid,
-      }
-      world.roomByPtr.set(rPtr, roomObj)
-      newlyCreated.push(roomObj)
-    }
-  }
-
-  if (newlyCreated.length === 0) return
-  rebuildRoomAdjacency113c(world)
-
-  let nextMonId = 0
-  for (const id of world.monsterById.keys()) {
-    if (id > nextMonId) nextMonId = id
-  }
-  const frame = m.get(pGame, D2GameStrc.dwGameFrame) >>> 0
-
-  for (let rIdx = 0; rIdx < newlyCreated.length; rIdx++) {
-    const rm = newlyCreated[rIdx]!
-    const rx = rm.subX
-    const ry = rm.subY
-    const rPtr = rm.ptr
-    for (let pIdx = townPresets.length - 1; pIdx >= 0; pIdx--) {
-      const pr = townPresets[pIdx]!
-      const wx = townOriginX + pr.x
-      const wy = townOriginY + pr.y
-      if (wx < rx || wx >= rx + 40 || wy < ry || wy >= ry + 40) continue
-
-      const gameSeed: D2SeedStrc = {
-        lo: m.get(pGame, D2GameStrc.seedLo) >>> 0,
-        hi: m.get(pGame, D2GameStrc.seedHi) >>> 0,
-      }
-      seedNext(gameSeed)
-      m.set(pGame, D2GameStrc.seedLo, gameSeed.lo >>> 0)
-      m.set(pGame, D2GameStrc.seedHi, gameSeed.hi >>> 0)
-      const seedDraw = gameSeed
-      if (pr.uType === 2) {
-        const objRow = OBJECT_TXT_EXACT_113C[pr.txtId]
-        if (objRow !== undefined && (objRow[2] & 1) !== 0 && objRow[0] > 0 && objRow[1] > 0) {
-          COLLISION_SetMaskWithSizeXY113c(m, rPtr, wx, wy, objRow[0], objRow[1], 0x3c09)
-        }
-        continue
-      }
-      if (pr.uType !== 1 || pr.txtId === 149) {
-        continue
-      }
-
-      nextMonId += 1
-      const monId = nextMonId >>> 0
-      const classId = pr.txtId >>> 0
-      const pMon = m.alloc(0xf4)
-      const pMonData = m.alloc(0x60)
-      const pAiGen = m.alloc(0x40)
-      const pAiCtrl = m.alloc(0x28)
-      const pPath = m.alloc(0x200)
-
-      m.set(pMon, D2UnitStrc.dwUnitType, UNIT_MONSTER)
-      m.set(pMon, D2UnitStrc.dwClassId, classId)
-      m.set(pMon, D2UnitStrc.dwUnitId, monId)
-      m.set(pMon, D2UnitStrc.dwAnimMode, pr.mode >>> 0)
-      m.set(pMon, D2UnitStrc.pUnitData, pMonData >>> 0)
-      m.set(pMon, D2UnitStrc.pPath, pPath >>> 0)
-      m.set(pMon, D2UnitStrc.pGame, pGame >>> 0)
-
-      const pTemplateMon = world.monsterById.get(3)
-      if (pTemplateMon !== undefined) {
-        m.set(pMon, D2UnitStrc.pStatListEx, m.get(pTemplateMon, D2UnitStrc.pStatListEx) >>> 0)
-      }
-
-      const pTxt = getMonStatsTxtPtrPure113c(m, classId)
-      m.set(pMonData, D2MonsterDataStrc.pMonStatsTxt, pTxt >>> 0)
-      m.set(pMonData, D2MonsterDataStrc.pAiGeneral, pAiGen >>> 0)
-      m.set(pMonData, D2MonsterDataStrc.pAiControl, pAiCtrl >>> 0)
-      m.set(pAiGen, D2AiGeneralStrc.pfnThink, VA_AI_ZOMBIE_113C)
-
-      const uSeed: D2SeedStrc = { lo: seedDraw.lo >>> 0, hi: 0x29a }
-      seedNext(uSeed)
-      seedNext(uSeed)
-      UNITS_SetSeed113c(m, pMon, uSeed.lo, uSeed.hi)
-
-      const row = getMonStatsRow113c(m, pMon)
-      const nuFrames = getMonsterModeBaseFrameCountPure113c(row.hcIdx, pr.mode)
-      writeUnitAnimState113c(m, pMon, 0, 0, nuFrames << 8, 256, 0)
-
-      m.set(pPath, D2DynamicPathStrc.wOffsetX, 0x8000)
-      m.set(pPath, D2DynamicPathStrc.wPosX, wx & 0xffff)
-      m.set(pPath, D2DynamicPathStrc.wOffsetY, 0x8000)
-      m.set(pPath, D2DynamicPathStrc.wPosY, wy & 0xffff)
-      m.set(pPath, D2DynamicPathStrc.wTargetX, wx & 0xffff)
-      m.set(pPath, D2DynamicPathStrc.wTargetY, wy & 0xffff)
-      m.set(pPath, D2DynamicPathStrc.pRoom, rPtr >>> 0)
-      m.set(pPath, D2DynamicPathStrc.pUnit, pMon >>> 0)
-      m.setU32((pPath + 0x38) >>> 0, 0x0f)
-      m.set(pPath, D2DynamicPathStrc.dwPathType, 2)
-      m.set(pPath, D2DynamicPathStrc.dwUnitSize, row.sizeX >>> 0)
-      m.set(pPath, D2DynamicPathStrc.dwCollisionPattern, classId === 152 ? 3 : 1)
-      m.set(pPath, D2DynamicPathStrc.nFootprintCollisionMask, 0x100)
-      m.set(pPath, D2DynamicPathStrc.nMoveTestCollisionMask, 0x3c01)
-      m.set(pPath, D2DynamicPathStrc.dwVelocity, (row.velocity << 8) >>> 0)
-      m.set(pPath, D2DynamicPathStrc.dwMaxVelocity, (row.velocity << 8) >>> 0)
-      m.set(pPath, D2DynamicPathStrc.nDistMax, 0x0e)
-      m.setU32((pPath + 0x94) >>> 0, 0x14)
-      m.set(pPath, D2DynamicPathStrc.nStepNum, 0)
-
-      COLLISION_SetMaskWithPattern113c(m, rPtr, wx, wy, classId === 152 ? 3 : 1, 0x100)
-
-      const bucketAddr = (pGame + SUNIT_HASH_OFFSET_BY_TYPE_113C[UNIT_MONSTER]! + ((monId & 0x7f) << 2)) >>> 0
-      const oldHead = m.u32(bucketAddr) >>> 0
-      m.set(pMon, D2UnitStrc.pGameHashNext, oldHead)
-      m.setU32(bucketAddr, pMon >>> 0)
-
-      world.unitsByKey.set(unitKey(UNIT_MONSTER, monId), pMon)
-      world.monsterById.set(monId, pMon)
-      world.pathUnitByPtr.set(pMon, {
-        pUnit: pMon,
-        pPath,
-        dwUnitType: UNIT_MONSTER,
-        dwClassId: classId,
-        dwUnitId: monId,
-        dwAnimMode: pr.mode >>> 0,
-        dwFlags: 0,
-        dwFlagEx: 0,
-      })
-
-      if (pr.mapAi !== null) {
-        const pts: NpcWaypoint113c[] = []
-        for (let k = 0; k < pr.mapAi.length; k++) {
-          const entry = pr.mapAi[k]!
-          pts.push({
-            action: entry[0],
-            x: townOriginX + entry[1],
-            y: townOriginY + entry[2],
-          })
-        }
-        writeNpcWaypointsToMem113c(m, pMon, pts)
-      }
-
-      if (classId === 147 || classId === 148 || classId === 150 || classId === 154 || classId === 155 || classId === 152) {
-        EVENT_SetEventFull113c(m, pGame, pMon, MON_EVENT_AI_THINK, (frame + 2) >>> 0, 0, 0, 0)
-      }
-    }
-  }
-}
-
-/**
- * K0 slice stand-in (NOT a DLL port, no `@va` claim): runs `SLICE_StreamTownRoomWindow113c` for every
- * player. `D2Game:0x6FC6B400` (previously mislabelled here) is the per-client room-change handler
- * (`0x6FC6AD10` / `0x6FCBD780` / `0x6FCBDEC0` / `0x6FC6B1D0`), not an all-rooms update.
- */
-export function SLICE_UpdateAllRooms113c(world: FallenSliceWorld113c): void {
-  for (const pPlayer of world.playerById.values()) {
-    SLICE_StreamTownRoomWindow113c(world, pPlayer)
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -6678,7 +6396,7 @@ export function ensureDrlgActTablesHydrated113c(m: Memory113c, pGame: number): b
   return true
 }
 
-function buildActRoomsCallees113c(_world: FallenSliceWorld113c): ActRoomsCallees113c {
+export function buildActRoomsCallees113c(_world: FallenSliceWorld113c): ActRoomsCallees113c {
   const spawnHooks: RegpopSpawnHooks113c = {
     getLevelRoomCountInAct(mem, pAct, nLevelId) {
       return DUNGEON_CountNonPresetRoomsInLevel113c(mem, pAct, nLevelId)
@@ -7038,10 +6756,6 @@ export function hydrateSnapshotKernelTables113c(
   const clientById = new Map<number, number>()
   const roomPtrs = new Set<number>()
 
-  const townPresets = ACT1_TOWN_DS1_PRESETS_113C['townN1']
-  const townOriginX = 5520
-  const townOriginY = 5880
-
   const addRoomTree = (rPtr: number): void => {
     if (rPtr === 0 || roomPtrs.has(rPtr)) return
     roomPtrs.add(rPtr)
@@ -7083,39 +6797,6 @@ export function hydrateSnapshotKernelTables113c(
         const pMonData = m.get(pUnit, D2UnitStrc.pUnitData) >>> 0
         if (pMonData !== 0) {
           m.set(pMonData, D2MonsterDataStrc.pMonStatsTxt, pTxt >>> 0)
-        }
-      }
-      if (
-        !hasFullDrlg &&
-        townPresets !== undefined &&
-        pRoom !== 0 &&
-        DUNGEON_GetLevelIdFromRoom113c(m, pRoom) === 1
-      ) {
-        const pos = getUnitPosSubtile113c(m, pUnit)
-        let bestPreset: (typeof townPresets)[number] | null = null
-        let bestDist = 0x7fffffff
-        for (let i = 0; i < townPresets.length; i++) {
-          const pr = townPresets[i]!
-          if (pr.uType !== 1 || (pr.txtId >>> 0) !== classId || pr.mapAi === null) continue
-          const px = townOriginX + pr.x
-          const py = townOriginY + pr.y
-          const d = Math.abs(pos.x - px) + Math.abs(pos.y - py)
-          if (d < bestDist) {
-            bestDist = d
-            bestPreset = pr
-          }
-        }
-        if (bestPreset !== null && bestPreset.mapAi !== null && bestDist <= 32) {
-          const pts: NpcWaypoint113c[] = []
-          for (let j = 0; j < bestPreset.mapAi.length; j++) {
-            const entry = bestPreset.mapAi[j]!
-            pts.push({
-              action: entry[0],
-              x: townOriginX + entry[1],
-              y: townOriginY + entry[2],
-            })
-          }
-          writeNpcWaypointsToMem113c(m, pUnit, pts)
         }
       }
     } else if (uType === 2) {

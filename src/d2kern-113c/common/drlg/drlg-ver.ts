@@ -37,7 +37,8 @@ function withDrlgVerStackScratch113c(m: Memory113c): Memory113c {
     const u = p >>> 0;
     return u >= DRLGVER_STACK_BASE && u < DRLGVER_STACK_BASE + DRLGVER_STACK_SIZE;
   };
-  return {
+  const self: Memory113c & { readonly inner: Memory113c } = {
+    inner: m,
     alloc: size => m.alloc(size),
     u8: p => (isStack(p) ? _drlgVerStackU8[(p >>> 0) - DRLGVER_STACK_BASE]! : m.u8(p)),
     u16: p => (isStack(p) ? _drlgVerStackDV.getUint16((p >>> 0) - DRLGVER_STACK_BASE, true) : m.u16(p)),
@@ -65,6 +66,7 @@ function withDrlgVerStackScratch113c(m: Memory113c): Memory113c {
       }
     },
   };
+  return self;
 }
 
 /**
@@ -1051,7 +1053,8 @@ function withMazeLinkStack113c(m: Memory113c): Memory113c {
     const u = p >>> 0;
     return u >= MAZE_LINK_STACK_BASE && u < MAZE_LINK_STACK_BASE + 0x9000;
   };
-  return {
+  const self: Memory113c & { readonly inner: Memory113c } = {
+    inner: m,
     alloc: (size) => m.alloc(size),
     u8: (p) => (isStack(p) ? _mazeLinkStackU8[(p >>> 0) - MAZE_LINK_STACK_BASE]! : m.u8(p)),
     u16: (p) => (isStack(p) ? _mazeLinkStackDV.getUint16((p >>> 0) - MAZE_LINK_STACK_BASE, true) : m.u16(p)),
@@ -1075,6 +1078,7 @@ function withMazeLinkStack113c(m: Memory113c): Memory113c {
       else m.fill(p, len, byte);
     },
   };
+  return self;
 }
 
 /**

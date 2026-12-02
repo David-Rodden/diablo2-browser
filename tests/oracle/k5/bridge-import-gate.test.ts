@@ -57,166 +57,44 @@ export const EXPECTED_NAMED_2031_STATUS: Readonly<
 }
 
 // ============================================================================
-// Bridge (`src/server/net/d2gs-kernel-bridge-113c.ts`) Shrink-Only Allow-Lists
-// Phase 2D-2 ratchet: 3 direct (3 value + 0 type-only), 24 transitive (13 value + 11 type-only).
-// Retired in Phase 2D-2: ALL 11 item/vendor/NPC/cube/rng direct imports (`14->3` direct, `81->24`
-// transitive): `belt-model.ts`, `embedded-drop-tables.ts`, `equip-req-113c.ts`, `inventory-model.ts`,
-// `transaction-cost.ts`, `vendor-generator.ts`, `items.ts` (type-only), `npc-table.ts`,
-// `cube-engine-113c.ts`, `server-item-data.ts`, and direct `d2-rng.ts` (remains transitively
-// reached via Phase 2E `act-spawn-location.ts`/`acts.ts`). ALL 5/5 #2031-named files reach
-// `{ direct: 'none', transitive: 'none' }` and ZERO `src/*/items/*` modules remain anywhere!
-// Retired in Phase 2C-2: direct `src/common/items/drop-tables.ts` (`15->14` direct).
-// Retired in Phase 2B-2b: direct & transitive `calc-ast.ts`, `experience-113c.ts`, `formulas.ts`
-// (first #2031-named file to reach `{ direct: 'none', transitive: 'none' }`!), plus transitive
-// `mul-div-113c.ts` (value) and `data-registry.ts`, `animdata.ts`, `levels-meta.ts` (type-only).
-// Retired in Phase 2B-2a: direct `skills-catalog.ts` & `skills-meta.ts` (`20->18` direct),
-// demoting `skills-meta.ts` transitively from value (`71->70`) to type-only (`17->18`).
-// Retired in Phase 2B-1: direct `monsters-data.ts` & `monstats2-flags.ts`, and transitive
-// `monstats2-flags.ts`, `monstats2-flags-data.ts`, `monster-path-data.ts`.
+// Bridge (`src/server/net/d2gs-kernel-bridge-113c.ts`) Zero-Legacy Ratchet (Phase 2E-1)
+// 0 direct (0 value + 0 type-only), 0 transitive (0 value + 0 type-only).
+// Retired in Phase 2E-1: final 3 direct bridge imports (`classes.ts`, `act-spawn-location.ts`,
+// `objects-meta.ts`) and ALL 24 transitive imports (13 value + 11 type-only), plus `ko: 1 -> 0`
+// (`c2s-dispatch-113c.ts -> netproto` removed via `D2NET_C2S_PACKET_SIZES_6FBFABD8_113C`).
 // ============================================================================
 
-export const MAX_BRIDGE_DIRECT_LEGACY = 3
-export const MAX_BRIDGE_TRANSITIVE_VALUE_LEGACY = 13
-export const MAX_BRIDGE_TRANSITIVE_TYPE_ONLY_LEGACY = 11
-export const MAX_BRIDGE_TRANSITIVE_TOTAL_LEGACY = 24
+export const MAX_BRIDGE_DIRECT_LEGACY = 0
+export const MAX_BRIDGE_TRANSITIVE_VALUE_LEGACY = 0
+export const MAX_BRIDGE_TRANSITIVE_TYPE_ONLY_LEGACY = 0
+export const MAX_BRIDGE_TRANSITIVE_TOTAL_LEGACY = 0
 
-export const ALLOWED_BRIDGE_DIRECT_LEGACY_VALUE_FILES: readonly string[] = [
-  'src/common/units/classes.ts',
-  'src/common/world/act-spawn-location.ts',
-  'src/common/world/objects-meta.ts',
-]
+export const ALLOWED_BRIDGE_DIRECT_LEGACY_VALUE_FILES: readonly string[] = []
 
 export const ALLOWED_BRIDGE_DIRECT_LEGACY_TYPE_ONLY_FILES: readonly string[] = []
 
-export const ALLOWED_BRIDGE_TRANSITIVE_LEGACY_VALUE_FILES: readonly string[] = [
-  'src/common/formats/automap-table.ts',
-  'src/common/formats/ds1.ts',
-  'src/common/formats/dt1.ts',
-  'src/common/formats/pl2.ts',
-  'src/common/formats/reader.ts',
-  'src/common/formats/sprite.ts',
-  'src/common/rng/d2-rng.ts',
-  'src/common/units/classes.ts',
-  'src/common/units/cof-boxes-113c.ts',
-  'src/common/units/monstats-113c-data.ts',
-  'src/common/world/act-spawn-location.ts',
-  'src/common/world/acts.ts',
-  'src/common/world/objects-meta.ts',
-]
+export const ALLOWED_BRIDGE_TRANSITIVE_LEGACY_VALUE_FILES: readonly string[] = []
 
-export const ALLOWED_BRIDGE_TRANSITIVE_LEGACY_TYPE_ONLY_FILES: readonly string[] = [
-  'src/common/mpq/adpcm-tables.ts',
-  'src/common/mpq/adpcm.ts',
-  'src/common/mpq/archive.ts',
-  'src/common/mpq/crypt.ts',
-  'src/common/mpq/decompress.ts',
-  'src/common/mpq/huffman-tables.ts',
-  'src/common/mpq/huffman.ts',
-  'src/common/mpq/implode-tables.ts',
-  'src/common/mpq/implode.ts',
-  'src/common/mpq/mount.ts',
-  'src/common/mpq/source.ts',
-]
+export const ALLOWED_BRIDGE_TRANSITIVE_LEGACY_TYPE_ONLY_FILES: readonly string[] = []
 
 // ============================================================================
-// Adapter (`src/server/net/local-kernel-d2gs-adapter-113c.ts`) Non-Bridge Ratchet
-// Walked with `stopAt: [BRIDGE_ENTRY]` so bridge shrinkage does not churn adapter counts.
+// Adapter (`src/server/net/local-kernel-d2gs-adapter-113c.ts`) Zero-Legacy Ratchet (Phase 2E-1)
+// Both non-bridge (`stopAt: [BRIDGE_ENTRY]`) and full unstopped graphs now have 0/0/0 legacy!
+// Retired in Phase 2E-1: all 5 direct adapter imports (`classes.ts`, `objects-meta.ts`,
+// `d2s-reader.ts`, `d2s-writer.ts`, `area-bootstrap.ts`) and all 75 transitive imports.
 // ============================================================================
 
-export const MAX_ADAPTER_DIRECT_LEGACY = 5
-export const MAX_ADAPTER_TRANSITIVE_NON_BRIDGE_VALUE = 61
-export const MAX_ADAPTER_TRANSITIVE_NON_BRIDGE_TYPE_ONLY = 14
+export const MAX_ADAPTER_DIRECT_LEGACY = 0
+export const MAX_ADAPTER_TRANSITIVE_NON_BRIDGE_VALUE = 0
+export const MAX_ADAPTER_TRANSITIVE_NON_BRIDGE_TYPE_ONLY = 0
 
-export const ALLOWED_ADAPTER_DIRECT_LEGACY_VALUE_FILES: readonly string[] = [
-  'src/common/units/classes.ts',
-  'src/common/world/objects-meta.ts',
-  'src/server/save/d2s-reader.ts',
-  'src/server/save/d2s-writer.ts',
-  'src/server/world/area-bootstrap.ts',
-]
+export const ALLOWED_ADAPTER_DIRECT_LEGACY_VALUE_FILES: readonly string[] = []
 
 export const ALLOWED_ADAPTER_DIRECT_LEGACY_TYPE_ONLY_FILES: readonly string[] = []
 
-export const ALLOWED_ADAPTER_TRANSITIVE_NON_BRIDGE_VALUE_FILES: readonly string[] = [
-  'src/common/data/canonical-drop-data.ts',
-  'src/common/data/canonical-npc-dialog-table.ts',
-  'src/common/data/canonical-tbl-strings.ts',
-  'src/common/data/canonical-vendor-data.ts',
-  'src/common/data/skills-catalog.ts',
-  'src/common/formats/automap-table.ts',
-  'src/common/formats/d2s.ts',
-  'src/common/formats/ds1.ts',
-  'src/common/formats/dt1.ts',
-  'src/common/formats/pl2.ts',
-  'src/common/formats/reader.ts',
-  'src/common/formats/sprite.ts',
-  'src/common/formats/tbl.ts',
-  'src/common/i18n/tooltip-i18n.ts',
-  'src/common/items/affix-generator.ts',
-  'src/common/items/affixes.ts',
-  'src/common/items/armor.ts',
-  'src/common/items/auto-tc.ts',
-  'src/common/items/automagic.ts',
-  'src/common/items/charged-skill.ts',
-  'src/common/items/damage-merge.ts',
-  'src/common/items/dgrp-line.ts',
-  'src/common/items/drop-tables.ts',
-  'src/common/items/embedded-drop-tables.ts',
-  'src/common/items/gems-data.ts',
-  'src/common/items/gems.ts',
-  'src/common/items/item-ratio.ts',
-  'src/common/items/item-tooltip.ts',
-  'src/common/items/item-types.ts',
-  'src/common/items/item-upgrade.ts',
-  'src/common/items/items.ts',
-  'src/common/items/misc-items.ts',
-  'src/common/items/properties.ts',
-  'src/common/items/rare-names.ts',
-  'src/common/items/runeword.ts',
-  'src/common/items/set-items.ts',
-  'src/common/items/tables.ts',
-  'src/common/items/treasure-class.ts',
-  'src/common/items/treasure-engine.ts',
-  'src/common/items/unique-items.ts',
-  'src/common/items/weapons.ts',
-  'src/common/rng/d2-rng.ts',
-  'src/common/skills/skills-data.ts',
-  'src/common/units/classes.ts',
-  'src/common/units/cof-boxes-113c.ts',
-  'src/common/units/monai-113c.ts',
-  'src/common/units/monstats-113c-data.ts',
-  'src/common/units/monster-mode-missiles-113c.ts',
-  'src/common/units/monsters-data.ts',
-  'src/common/units/npc-table.ts',
-  'src/common/world/act-spawn-location.ts',
-  'src/common/world/acts.ts',
-  'src/common/world/object-operate-113c.ts',
-  'src/common/world/objects-meta.ts',
-  'src/common/world/objects-txt-113c.ts',
-  'src/server/save/d2s-reader.ts',
-  'src/server/save/d2s-writer.ts',
-  'src/server/world/area-bootstrap.ts',
-  'src/server/world/objgroup-113c.ts',
-  'src/server/world/objgroup-data-113c.ts',
-  'src/server/world/pandemonium-113c.ts',
-]
+export const ALLOWED_ADAPTER_TRANSITIVE_NON_BRIDGE_VALUE_FILES: readonly string[] = []
 
-export const ALLOWED_ADAPTER_TRANSITIVE_NON_BRIDGE_TYPE_ONLY_FILES: readonly string[] = [
-  'src/common/mpq/adpcm-tables.ts',
-  'src/common/mpq/adpcm.ts',
-  'src/common/mpq/archive.ts',
-  'src/common/mpq/crypt.ts',
-  'src/common/mpq/decompress.ts',
-  'src/common/mpq/huffman-tables.ts',
-  'src/common/mpq/huffman.ts',
-  'src/common/mpq/implode-tables.ts',
-  'src/common/mpq/implode.ts',
-  'src/common/mpq/mount.ts',
-  'src/common/mpq/source.ts',
-  'src/common/units/unit-types.ts',
-  'src/common/world/npc.ts',
-  'src/common/world/quests.ts',
-]
+export const ALLOWED_ADAPTER_TRANSITIVE_NON_BRIDGE_TYPE_ONLY_FILES: readonly string[] = []
 
 const BRIDGE_GATE_POLICY: LegacyImportGatePolicy = {
   allowedDirectValue: ALLOWED_BRIDGE_DIRECT_LEGACY_VALUE_FILES,
@@ -314,7 +192,7 @@ describe('[K5 / #2031] Bridge AST import-graph ratchet gate (src/server/net/d2gs
     expect(report.nonItemsServerFiles).toEqual([])
   })
 
-  it('enforces exact shrink-only direct legacy allow-list (3 value + 0 type-only, 0 padding, 0 additions)', () => {
+  it('enforces exact shrink-only direct legacy allow-list (0 value + 0 type-only, 0 padding, 0 additions)', () => {
     const report = evaluateLegacyImportGate(bridgeGraph, BRIDGE_GATE_POLICY)
     const fmt = (files: readonly string[], valOnly: boolean): string =>
       files.map((f) => `${f}: ${formatShortestImportChain(bridgeGraph, f, valOnly)}`).join('\n')
@@ -336,7 +214,7 @@ describe('[K5 / #2031] Bridge AST import-graph ratchet gate (src/server/net/d2gs
     expect(report.directLegacyTypeOnly).toEqual(ALLOWED_BRIDGE_DIRECT_LEGACY_TYPE_ONLY_FILES)
   })
 
-  it('enforces exact shrink-only transitive legacy allow-list (13 value + 11 type-only, 0 padding, 0 additions)', () => {
+  it('enforces exact shrink-only transitive legacy allow-list (0 value + 0 type-only, 0 padding, 0 additions)', () => {
     const report = evaluateLegacyImportGate(bridgeGraph, BRIDGE_GATE_POLICY)
     const fmt = (files: readonly string[], valOnly: boolean): string =>
       files.map((f) => `${f}: ${formatShortestImportChain(bridgeGraph, f, valOnly)}`).join('\n')
@@ -378,13 +256,17 @@ describe('[K5 / #2031] Bridge AST import-graph ratchet gate (src/server/net/d2gs
     }
   })
 
-  it('reachable src/d2kern-113c/** and src/netproto/** modules have zero legacy edges', () => {
-    const badEdges = bridgeGraph.edges.filter(
+  it('reachable src/d2kern-113c/** modules have zero outgoing edges outside src/d2kern-113c/** (ko=0) and src/netproto/** has zero legacy edges', () => {
+    const badKernelEdges = bridgeGraph.edges.filter(
+      (e) => e.from.startsWith('src/d2kern-113c/') && !e.to.startsWith('src/d2kern-113c/'),
+    )
+    expect(badKernelEdges, 'src/d2kern-113c/** must have ZERO outgoing edges outside src/d2kern-113c/**').toEqual([])
+    const badNetprotoEdges = bridgeGraph.edges.filter(
       (e) =>
-        (e.from.startsWith('src/d2kern-113c/') || e.from.startsWith('src/netproto/')) &&
+        e.from.startsWith('src/netproto/') &&
         (e.to.startsWith('src/common/') || e.to.startsWith('src/server/')),
     )
-    expect(badEdges).toEqual([])
+    expect(badNetprotoEdges).toEqual([])
   })
 
   it('Phase 2B-1 zero-tolerance retirement: monstats2-flags subtree completely absent and direct monsters-data absent from bridge', () => {
@@ -519,6 +401,47 @@ describe('[K5 / #2031] Bridge AST import-graph ratchet gate (src/server/net/d2gs
       }
     }
   })
+
+  it('Phase 2E-1 zero-legacy completion: classes.ts, act-spawn-location.ts, objects-meta.ts, d2-rng.ts, and area-bootstrap.ts completely unreachable from bridge (with negative re-import controls)', () => {
+    const retiredFinal = [
+      'src/common/units/classes.ts',
+      'src/common/world/act-spawn-location.ts',
+      'src/common/world/objects-meta.ts',
+      'src/common/rng/d2-rng.ts',
+      'src/server/world/area-bootstrap.ts',
+    ]
+    for (const file of retiredFinal) {
+      expect(bridgeGraph.valueReachable.has(file), `${file} must not be value-reachable from bridge`).toBe(false)
+      expect(bridgeGraph.typeOnlyReachable.has(file), `${file} must not be type-reachable from bridge`).toBe(false)
+      expect(bridgeGraph.directValueFiles).not.toContain(file)
+      expect(bridgeGraph.directTypeOnlyFiles).not.toContain(file)
+    }
+
+    const realBridgeSrc = readFileSync(resolve(REPO_ROOT, BRIDGE_ENTRY), 'utf8')
+    const reimportCases: ReadonlyArray<readonly [string, string]> = [
+      ['src/common/units/classes.ts', "import * as __cls from '../../common/units/classes.ts'\nvoid __cls\n"],
+      ['src/common/world/act-spawn-location.ts', "import * as __asl from '../../common/world/act-spawn-location.ts'\nvoid __asl\n"],
+      ['src/common/world/objects-meta.ts', "import * as __om from '../../common/world/objects-meta.ts'\nvoid __om\n"],
+      ['src/common/rng/d2-rng.ts', "import * as __rng from '../../common/rng/d2-rng.ts'\nvoid __rng\n"],
+      ['src/server/world/area-bootstrap.ts', "import * as __ab from '../world/area-bootstrap.ts'\nvoid __ab\n"],
+    ]
+    for (const [targetFile, snippet] of reimportCases) {
+      const host = createOverlayHost(REPO_ROOT, {
+        [BRIDGE_ENTRY]: `${snippet}\n${realBridgeSrc}`,
+      })
+      const modGraph = collectAstImportGraph(REPO_ROOT, BRIDGE_ENTRY, {
+        host,
+        parseCache: sharedParseCache,
+      })
+      const modReport = evaluateLegacyImportGate(modGraph, BRIDGE_GATE_POLICY)
+      expect(modReport.ok, `Re-importing ${targetFile} must fail BRIDGE_GATE_POLICY`).toBe(false)
+      if (targetFile.startsWith('src/common/')) {
+        expect(modReport.unexpectedDirectValue).toContain(targetFile)
+      } else {
+        expect(modReport.nonItemsServerFiles).toContain(targetFile)
+      }
+    }
+  })
 })
 
 describe('[K5 / #2031] Adapter AST import-graph ratchet gate (src/server/net/local-kernel-d2gs-adapter-113c.ts)', () => {
@@ -583,6 +506,32 @@ describe('[K5 / #2031] Adapter AST import-graph ratchet gate (src/server/net/loc
       expect(adapterGraph.typeOnlyReachable.has(retired), `${retired} must not be type-reachable from adapter`).toBe(false)
     }
   })
+
+  it('enforces unstopped full transitive zero-legacy gate on ADAPTER_ENTRY (0 direct, 0 transitive, 0 non-bridge server files)', () => {
+    const fullAdapterGraph = collectAstImportGraph(REPO_ROOT, ADAPTER_ENTRY, {
+      parseCache: sharedParseCache,
+    })
+    expect(fullAdapterGraph.allFiles.size).toBeGreaterThan(200)
+    expect(fullAdapterGraph.unresolved).toEqual([])
+    expect(fullAdapterGraph.packages).toEqual([])
+    expect(fullAdapterGraph.opaques).toEqual([])
+    const fullReport = evaluateLegacyImportGate(fullAdapterGraph, {
+      allowedDirectValue: [],
+      allowedDirectTypeOnly: [],
+      allowedTransitiveValue: [],
+      allowedTransitiveTypeOnly: [],
+      exemptFiles: [BRIDGE_ENTRY],
+      forbidNonItemsServer: true,
+      namedFiles: NAMED_2031_LEGACY_FILES,
+    })
+    expect(fullReport.directLegacyValue).toEqual([])
+    expect(fullReport.directLegacyTypeOnly).toEqual([])
+    expect(fullReport.transitiveLegacyValue).toEqual([])
+    expect(fullReport.transitiveLegacyTypeOnly).toEqual([])
+    expect(fullReport.nonItemsServerFiles).toEqual([])
+    expect(fullReport.violations, fullReport.violations.join('\n')).toEqual([])
+    expect(fullReport.ok).toBe(true)
+  }, 120_000)
 })
 
 describe('[K5 / #2031] AST import-graph walker negative & positive controls', () => {
@@ -1135,5 +1084,33 @@ describe('[K5 / #2031] AST import-graph walker negative & positive controls', ()
     expect(graph.valueReachable.has('src/d2kern-113c/game/pure-helper.ts')).toBe(true)
     expect(graph.valueReachable.has('src/d2kern-113c/game/extensionless-helper.ts')).toBe(true)
     expect(report.ok).toBe(true)
+  })
+
+  it('B03-M6: rejects wildcard/glob patterns in any allow-list or exemptFiles policy field', () => {
+    const cleanVirtual = runVirtual({
+      [BRIDGE_ENTRY]: `import { PURE } from '../../d2kern-113c/game/pure-helper.ts'; export const v = PURE;`,
+    })
+    expect(cleanVirtual.report.ok).toBe(true)
+    const globSamples = ['src/common/**', 'src/common/items/*.ts', 'src/common/?.ts', 'src/common/[a-z].ts']
+    for (const pattern of globSamples) {
+      const r1 = evaluateLegacyImportGate(cleanVirtual.graph, {
+        allowedDirectValue: [pattern],
+        allowedDirectTypeOnly: [],
+        allowedTransitiveValue: [],
+        allowedTransitiveTypeOnly: [],
+      })
+      expect(r1.ok, `Wildcard ${pattern} in allowedDirectValue must fail`).toBe(false)
+      expect(r1.violations.some((v) => v.includes('wildcard-allowlist-entry'))).toBe(true)
+
+      const r2 = evaluateLegacyImportGate(cleanVirtual.graph, {
+        allowedDirectValue: [],
+        allowedDirectTypeOnly: [],
+        allowedTransitiveValue: [],
+        allowedTransitiveTypeOnly: [],
+        exemptFiles: [pattern],
+      })
+      expect(r2.ok, `Wildcard ${pattern} in exemptFiles must fail`).toBe(false)
+      expect(r2.violations.some((v) => v.includes('wildcard-allowlist-entry'))).toBe(true)
+    }
   })
 })

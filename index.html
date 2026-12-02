@@ -843,6 +843,12 @@
           copiedPrefix: "已复制：",
           fallbackUpdates: [
             {
+              date: "2026-12-03",
+              version: "v1.13c",
+              title: "地牢布局改用原版内核",
+              summary: "地下城与野外地图的房间、走廊和迷宫布局改由原版内核直接生成，进出地图和小站衔接更稳定；同时完成多人同屏与高分辨率画面的端到端验证，怪物刷新更贴近原版。"
+            },
+            {
               date: "2026-12-02",
               version: "v1.13c",
               title: "背包与 NPC 交易改由内核接管",
@@ -871,12 +877,6 @@
               version: "v1.13c",
               title: "服务端封包路由修复与协议加固",
               summary: "修正 91 项技能与物品封包的处理函数路由，网关不再静默降级而是明确报错。本次无新增玩法内容，主要降低异常断线与动作错乱。"
-            },
-            {
-              date: "2026-11-27",
-              version: "v1.13c",
-              title: "掉落表与技能数值全量对齐原版",
-              summary: "补齐 136 个场景等级的怪物生成表与全部 8 种品质的物品掉落向量，技能数值覆盖 210 个技能各 60 级；并新增里程碑交互展示页，可现场回放战斗、掉落与技能演算。"
             }
           ]
         },
@@ -908,6 +908,12 @@
           copiedPrefix: "Copied: ",
           fallbackUpdates: [
             {
+              date: "2026-12-03",
+              version: "v1.13c",
+              title: "Real-kernel dungeon layout",
+              summary: "Vanilla kernel now builds dungeon and outdoor layouts; entry and waypoint links are steadier and spawns sit closer to the original."
+            },
+            {
               date: "2026-12-02",
               version: "v1.13c",
               title: "Inventory and NPC trade now kernel-driven",
@@ -936,12 +942,6 @@
               version: "v1.13c",
               title: "Server packet routing fixes and protocol hardening",
               summary: "Corrected handler routing for 91 skill and item packets, and gateway failures now surface explicitly instead of silently degrading. No new content; fewer desyncs and dropped actions."
-            },
-            {
-              date: "2026-11-27",
-              version: "v1.13c",
-              title: "Drop tables & skills aligned",
-              summary: "All 136 area spawn tables, all 8 item qualities and 210 skills to level 60 aligned, plus new K0-K6 replay showcases."
             }
           ]
         }

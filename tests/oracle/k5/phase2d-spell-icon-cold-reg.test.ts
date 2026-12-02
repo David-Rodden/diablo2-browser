@@ -206,7 +206,7 @@ describe('[K5 / #2031] Phase 2D-1 Cold ESM Spell-Icon Self-Registration (no k4-q
     expect(pkts20.some((p) => p.opcode === 0x7c)).toBe(false)
 
     // 2. C2S 0x26 bShiftMerc=1 on belt 'hp1 ' -> gItemSpellTable[3] 0x6FCCEDC0 heals hired merc
-    const merc = bridge.spawnMonsterInRoom({ classId: 271, x: 5562, y: 5920, hp: 20, maxHp: 200 })
+    const merc = bridge.createKernelMonsterInRoom({ classId: 271, x: 5562, y: 5920, hp: 20, maxHp: 200 })
     const pPlrData = bridge.m.get(pPlayer, D2UnitStrc.pUnitData) >>> 0
     const pPetBase = bridge.m.u32(bridge.m.u32((pPlrData + 0x44) >>> 0) >>> 0) >>> 0
     const pMercNode = bridge.m.alloc(0x20) >>> 0

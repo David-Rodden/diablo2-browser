@@ -409,7 +409,7 @@ describe('[K5] Wave 2: .d2s Quest/Waypoint Hydration, NPC 0x28 + Healers & Waypo
     const startY = UNITS_GetY113c(bridge.m, pPlayer) & 0xffff
 
     // Spawn Charsi (154, non-healer vendor/artisan) adjacent to player
-    const charsi = bridge.spawnMonsterInRoom({
+    const charsi = bridge.createKernelMonsterInRoom({
       classId: 154,
       x: startX + 3,
       y: startY + 2,
@@ -452,7 +452,7 @@ describe('[K5] Wave 2: .d2s Quest/Waypoint Hydration, NPC 0x28 + Healers & Waypo
     // when `6 < nDist < 9` (rejecting `>= 9` as out of interact range). Under `D2Common:0x6FDCFCD0`
     // (`UNITS_GetDistanceToOtherUnit113c`), `dx = 7, dy = 0` yields `DIST_TABLE_6FDDABC0[7] = 8`
     // (`dx = 8` falls out of the 8x8 lookup table to `nDist = 12 >= 9`). Spawn Kashya (150) at `startX + 7`.
-    const kashya = bridge.spawnMonsterInRoom({
+    const kashya = bridge.createKernelMonsterInRoom({
       classId: 150,
       x: startX + 7,
       y: startY,
@@ -516,7 +516,7 @@ describe('[K5] Wave 2: .d2s Quest/Waypoint Hydration, NPC 0x28 + Healers & Waypo
 
     for (let idx = 0; idx < healers.length; idx++) {
       const healer = healers[idx]!
-      const spawned = bridge.spawnMonsterInRoom({
+      const spawned = bridge.createKernelMonsterInRoom({
         classId: healer.classId,
         x: 5562,
         y: 5921,

@@ -135,7 +135,8 @@ function withPathStackScratch113c(m: Memory113c): Memory113c {
     const u = p >>> 0
     return u >= PATH_STACK_SCRATCH_BASE && u < PATH_STACK_SCRATCH_BASE + PATH_STACK_SCRATCH_SIZE
   }
-  const self: Memory113c = {
+  const self: Memory113c & { readonly inner: Memory113c } = {
+    inner: m,
     alloc: size => m.alloc(size),
     u8: p => (isStack(p) ? _pathStackU8[(p >>> 0) - PATH_STACK_SCRATCH_BASE]! : m.u8(p)),
     u16: p => (isStack(p) ? _pathStackDV.getUint16((p >>> 0) - PATH_STACK_SCRATCH_BASE, true) : m.u16(p)),

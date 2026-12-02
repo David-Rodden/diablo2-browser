@@ -7,6 +7,7 @@ import {
 import { INVENTORY_AllocInventory113c } from '../../../src/d2kern-113c/common/inventory.ts'
 import { STATLIST_CreateEx113c } from '../../../src/d2kern-113c/common/statlist.ts'
 import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+import { ACT2Q6_OperateHoradricOrificeObject_6FCE6240_113c } from '../../../src/d2kern-113c/game/k2-w5b5-113c.ts'
 import {
   ACT1Q4_OnCainModeOrInteract_6FC88150_113c,
   ACT1Q4_StepCainObjectAnimAndReschedule_6FC88F00_113c,
@@ -378,5 +379,94 @@ describe('D2Game 1.13c K2 Wave 3 Batch 7 (0x6FC88150..0x6FC97D90)', () => {
     // [45/45] PLAYER_ClearCursorItemAndNotify42_6FC97D90_113c
     m.setU32(pPlayer + 0x60, INVENTORY_AllocInventory113c(m, 0, pPlayer))
     PLAYER_ClearCursorItemAndNotify42_6FC97D90_113c(m, pPlayer, 0)
+  })
+
+  it('OBJ_ValidateAndDispatchOperateFn_6FC8A330_113c dispatches 0x6FCE6240 with S2C 0x58 buf[6]=0x87 while direct call keeps 0x00', () => {
+    const { m, pGame, pObjectsTxt } = createW3B7TestWorld()
+    m.fill(0x7e780000, 0x1000, 0)
+    m.fill(0x6fd27b00, 0x400, 0)
+
+    // Register 0x6FCE6240 (ACT2Q6_OperateHoradricOrificeObject) at operate fn slot 17
+    const bOperateFn = 17
+    const orificeClassId = 152
+    const orificeGuid = 0x0157
+    m.setU32((0x6fd27bb8 + (bOperateFn << 2)) >>> 0, 0x6fce6240)
+    const pOrificeTxt = (pObjectsTxt + orificeClassId * 0x1c0) >>> 0
+    m.setU8((pOrificeTxt + 0x1b3) >>> 0, bOperateFn)
+
+    // Quest control list containing Act 2 Q6 (quest id 0x0d)
+    const pQuestCtrl = m.alloc(0x10) >>> 0
+    const pQuest = m.alloc(0x100) >>> 0
+    m.setU32(pQuest, 0x0d)
+    m.setU32(pQuestCtrl, pQuest)
+    m.setU32((pGame + 0x10f4) >>> 0, pQuestCtrl)
+
+    // Horadric Orifice object unit (mode 0)
+    const pObj = m.alloc(0x100) >>> 0
+    const pObjData = m.alloc(0x40) >>> 0
+    const pObjPath = m.alloc(0x40) >>> 0
+    m.setU32(pObj, 2)
+    m.setU32((pObj + 0x04) >>> 0, orificeClassId)
+    m.setU32((pObj + 0x0c) >>> 0, orificeGuid)
+    m.setU32((pObj + 0x10) >>> 0, 0)
+    m.setU32((pObj + 0x14) >>> 0, pObjData)
+    m.setU32((pObj + 0x2c) >>> 0, pObjPath)
+    m.setU32((pObj + 0x80) >>> 0, pGame)
+    m.setU32(pObjData, pOrificeTxt)
+    SUNIT_InsertServerUnit113c(m, pGame, pObj)
+
+    // Player + client + inventory holding Horadric Staff ('hst ' = 0x20747368)
+    const pItemsTxt = m.u32((SG_ITEM_DATATABLES_VA_113C + 4) >>> 0) >>> 0
+    const hstClassId = 5
+    m.setU32((pItemsTxt + hstClassId * D2ItemsTxt_SIZE + 0x80) >>> 0, 0x20747368)
+
+    const pPlayer = m.alloc(0x100) >>> 0
+    const pPlayerData = m.alloc(0x100) >>> 0
+    const pPlayerPath = m.alloc(0x80) >>> 0
+    const pClient = m.alloc(0x200) >>> 0
+    m.setU32((pPlayerData + 0x9c) >>> 0, pClient)
+    m.setU32(pPlayer, 0)
+    m.setU32((pPlayer + 0x14) >>> 0, pPlayerData)
+    m.setU32((pPlayer + 0x2c) >>> 0, pPlayerPath)
+    m.setU32((pPlayer + 0x80) >>> 0, pGame)
+    const pInv = INVENTORY_AllocInventory113c(m, 0, pPlayer) >>> 0
+    m.setU32((pPlayer + 0x60) >>> 0, pInv)
+
+    const pStaffItem = m.alloc(0x100) >>> 0
+    const pStaffData = m.alloc(0x80) >>> 0
+    m.setU32(pStaffItem, 4)
+    m.setU32((pStaffItem + 0x04) >>> 0, hstClassId)
+    m.setU32((pStaffItem + 0x14) >>> 0, pStaffData)
+    m.setU8((pStaffData + 0x45) >>> 0, 0) // inv page 0 (inventory)
+    m.setU32((pInv + 0x0c) >>> 0, pStaffItem)
+
+    // 1. Dispatch via OBJ_ValidateAndDispatchOperateFn_6FC8A330_113c -> dispatchObjectOperateFnByVa113c
+    const pOutFlag = m.alloc(4) >>> 0
+    expect(OBJ_ValidateAndDispatchOperateFn_6FC8A330_113c(m, pOutFlag, orificeGuid, pGame, pPlayer, 2)).toBe(0)
+    const pNodeDispatched = m.u32((pClient + 0x1b8) >>> 0) >>> 0
+    expect(pNodeDispatched).not.toBe(0)
+    expect(m.u32(pNodeDispatched)).toBe(7)
+    expect(m.u8((pNodeDispatched + 4) >>> 0)).toBe(0x58)
+    expect(m.u32((pNodeDispatched + 5) >>> 0)).toBe(orificeGuid)
+    expect(m.u8((pNodeDispatched + 9) >>> 0)).toBe(0x00)
+    expect(m.u8((pNodeDispatched + 10) >>> 0)).toBe(0x87)
+
+    // 2. Direct call ACT2Q6_OperateHoradricOrificeObject_6FCE6240_113c keeps buf[6] === 0x00
+    m.setU32((pObj + 0x10) >>> 0, 0)
+    m.setU8((pPlayer + 0x6c) >>> 0, 0)
+    m.setU32((pClient + 0x1b8) >>> 0, 0)
+    m.setU32((pClient + 0x1bc) >>> 0, 0)
+    const pOpArgs = m.alloc(0x20) >>> 0
+    m.setU32(pOpArgs, pGame)
+    m.setU32((pOpArgs + 0x04) >>> 0, pObj)
+    m.setU32((pOpArgs + 0x08) >>> 0, pPlayer)
+    expect(ACT2Q6_OperateHoradricOrificeObject_6FCE6240_113c(m, pOpArgs)).toBe(0)
+    const pNodeDirect = m.u32((pClient + 0x1b8) >>> 0) >>> 0
+    expect(pNodeDirect).not.toBe(0)
+    expect(m.u32(pNodeDirect)).toBe(7)
+    expect(m.u8((pNodeDirect + 4) >>> 0)).toBe(0x58)
+    expect(m.u32((pNodeDirect + 5) >>> 0)).toBe(orificeGuid)
+    expect(m.u8((pNodeDirect + 9) >>> 0)).toBe(0x00)
+    expect(m.u8((pNodeDirect + 10) >>> 0)).toBe(0x00)
   })
 })

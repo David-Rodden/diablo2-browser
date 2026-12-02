@@ -411,7 +411,7 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     expect(fieldEvents.some((e) => e.type === 'LifeMana')).toBe(true)
 
     // 2. Spawn a durable Blood Moor Zombie (`classId = 5`, `maxHp = 80`) to verify non-fatal S2C 0x73/0x0C/0xAB hit
-    const zombie = fieldAdapter.bridge.spawnMonsterInRoom({
+    const zombie = fieldAdapter.bridge.createKernelMonsterInRoom({
       classId: 5,
       x: tpDestX + 2,
       y: tpDestY,
@@ -486,7 +486,7 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     fieldSession.sendCommand({ type: 'SelectSkill', hand: 'right', skill: 47 })
     stepAll(fieldAdapter, fieldSession, clock, 1)
 
-    const fallen = fieldAdapter.bridge.spawnMonsterInRoom({
+    const fallen = fieldAdapter.bridge.createKernelMonsterInRoom({
       classId: 19,
       x: tpDestX + 1,
       y: tpDestY + 1,
@@ -530,7 +530,7 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     // authentic NoDrop=0, ~54 XP so player remains Level 2) to prove real kernel ground drop + `0x9C`.
     let expAfterCombat = expAfterKill
     if (fieldAdapter.bridge.getGroundItems().length === 0) {
-      const champ = fieldAdapter.bridge.spawnMonsterInRoom({
+      const champ = fieldAdapter.bridge.createKernelMonsterInRoom({
         classId: 19,
         x: tpDestX + 1,
         y: tpDestY + 1,
@@ -1209,7 +1209,7 @@ describe('[K5] Wave 3 singleplayer combat, items, belt, weapon swap & vendor par
     // 1. Cast location skill `#36 Fire Bolt` (`0x0C` RightSkillAt) toward a Blood Moor Zombie
     const plrX = UNITS_GetX113c(m, pPlayer) & 0xffff
     const plrY = UNITS_GetY113c(m, pPlayer) & 0xffff
-    const targetZombie = adapter.bridge.spawnMonsterInRoom({
+    const targetZombie = adapter.bridge.createKernelMonsterInRoom({
       classId: 5,
       x: plrX + 2,
       y: plrY,

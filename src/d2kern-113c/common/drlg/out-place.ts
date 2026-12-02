@@ -1009,7 +1009,8 @@ function withOutPlaceScratch113c(m: Memory113c): Memory113c {
   const buf = new Uint8Array(0x400);
   const dv = new DataView(buf.buffer);
   const end = (OUTPLACE_STACK_BASE + 0x400) >>> 0;
-  const self: Memory113c & { free?: (ptr: number) => void } = {
+  const self: Memory113c & { readonly inner: Memory113c; free?: (ptr: number) => void } = {
+    inner: m,
     u8(addr: number): number {
       const a = addr >>> 0;
       if (a >= OUTPLACE_STACK_BASE && a < end) return buf[a - OUTPLACE_STACK_BASE]!;

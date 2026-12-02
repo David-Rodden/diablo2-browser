@@ -951,7 +951,8 @@ function withAnimTblStackScratch113c(m: Memory113c): Memory113c {
     const u = p >>> 0
     return u >= ANIMTBL_STACK_BASE && u < ANIMTBL_STACK_BASE + ANIMTBL_STACK_SIZE
   }
-  return {
+  const self: Memory113c & { readonly inner: Memory113c } = {
+    inner: m,
     alloc: (size) => m.alloc(size),
     u8: (p) => (isStack(p) ? _animTblStackU8[(p >>> 0) - ANIMTBL_STACK_BASE]! : m.u8(p)),
     u16: (p) => (isStack(p) ? _animTblStackDV.getUint16((p >>> 0) - ANIMTBL_STACK_BASE, true) : m.u16(p)),
@@ -975,6 +976,7 @@ function withAnimTblStackScratch113c(m: Memory113c): Memory113c {
       else m.fill(p, len, byte)
     },
   }
+  return self
 }
 
 /**

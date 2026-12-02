@@ -1,7 +1,7 @@
 /**
  * @file tests/oracle/k5/bridge-monster-spawn-kernel.test.ts
  * `[K5 / #2031]` Phase 2B-1 Layer 2 verification suite:
- * - Two-world raw S2C `0xAC` byte-exact parity between `D2gsKernelBridge113c.spawnMonsterInRoom`
+ * - Two-world raw S2C `0xAC` byte-exact parity between `D2gsKernelBridge113c.createKernelMonsterInRoom`
  *   and standalone pure-kernel `MONSTER_Create113c` + `D2GAME_PACKET_SendMonsterAssign113c`
  *   across Normal, Nightmare, and Hell real-DLL snapshots.
  * - Authentic `/players 1..8` HP & XP scaling without kill-XP double-scaling.
@@ -54,8 +54,8 @@ import {
 import {
   ensureD2CommonPathGlobals113c,
   isMonsterCritterPure113c,
-  resolveTreasureClassNameByIdPure113c,
 } from '../../../src/d2kern-113c/game/tables-bootstrap-113c.ts'
+import { DATATBLS_GetTreasureClassExRecordFromIdAndLevel113c } from '../../../src/d2kern-113c/tables/monster-tbls-113c.ts'
 import { Heap113c } from '../../../src/d2kern-113c/mem/heap.ts'
 import {
   D2ActiveRoomStrc,
@@ -70,10 +70,10 @@ import { k6S2SnapshotPath113c } from '../../../tools/oracle/k6-s2/k6-s2-replay.t
 import { compareS2CStreamsByteExact113c } from '../../../tools/oracle/kern-replay/bridge-driver.ts'
 import {
   REPO_ROOT_113C,
-  bootFromSnapshot113c,
+  loadHydratedSnapshotMemory113c,
   loadSnapshotFile113c,
   snapshotPath113c,
-} from '../../../tools/oracle/kern-replay/replay-113c.ts'
+} from '../../../tools/oracle/kern-replay/snapshot-loader.ts'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(__dirname, '../../..')
@@ -133,7 +133,7 @@ function runTwoWorldSpawnParity113c(
   const snap = loadSnapshotFile113c(snapPath)
 
   // World A: D2gsKernelBridge113c (`adoptSnapshot: true`)
-  const worldA = bootFromSnapshot113c(snap)
+  const worldA = loadHydratedSnapshotMemory113c(snap)
   expect(worldA.m.u8((worldA.pGame + 0x6d) >>> 0)).toBe(expectedDiff)
   const bridge = new D2gsKernelBridge113c({
     adoptSnapshot: true,
@@ -160,7 +160,7 @@ function runTwoWorldSpawnParity113c(
   let vaHits: Set<string>
   try {
     for (let i = 0; i < classIds.length; i++) {
-      const spawned = bridge.spawnMonsterInRoom({
+      const spawned = bridge.createKernelMonsterInRoom({
         classId: classIds[i]!,
         x: coords[i]!.x,
         y: coords[i]!.y,
@@ -177,11 +177,11 @@ function runTwoWorldSpawnParity113c(
   }
 
   for (const va of TARGET_SPAWN_VAS_113C) {
-    expect(vaHits.has(va), `bridge.spawnMonsterInRoom (diff=${expectedDiff}) must execute ${va}`).toBe(true)
+    expect(vaHits.has(va), `bridge.createKernelMonsterInRoom (diff=${expectedDiff}) must execute ${va}`).toBe(true)
   }
 
   // World B: Independent pure-kernel world executing MONSTER_Create113c + D2GAME_PACKET_SendMonsterAssign113c directly
-  const worldB = bootFromSnapshot113c(snap)
+  const worldB = loadHydratedSnapshotMemory113c(snap)
   expect(worldA.m).not.toBe(worldB.m)
   const { pClient: kernClient, pRoom: kernRoom } = findInGameClientAndRoom113c(worldB.m, worldB.pGame)
   const kernelMons: number[] = []
@@ -311,8 +311,8 @@ describe('[K5 / #2031] Phase 2B-1 Monster Creation, Stats & 0xAC Kernel Parity',
     const w1 = mkBridge(1)
     const w8 = mkBridge(8)
 
-    const m1 = w1.bridge.spawnMonsterInRoom({ classId: 5, x: 5562, y: 5920 }) // Zombie (mlvl 1, exp 33)
-    const m8 = w8.bridge.spawnMonsterInRoom({ classId: 5, x: 5562, y: 5920 })
+    const m1 = w1.bridge.createKernelMonsterInRoom({ classId: 5, x: 5562, y: 5920 }) // Zombie (mlvl 1, exp 33)
+    const m8 = w8.bridge.createKernelMonsterInRoom({ classId: 5, x: 5562, y: 5920 })
 
     const hp1 = STATLIST_GetUnitStat113c(w1.bridge.m, m1.pMonster, 7, 0) >> 8
     const hp8 = STATLIST_GetUnitStat113c(w8.bridge.m, m8.pMonster, 7, 0) >> 8
@@ -371,7 +371,7 @@ describe('[K5 / #2031] Phase 2B-1 Monster Creation, Stats & 0xAC Kernel Parity',
   it('0xAC D2GAME_PACKET_SendMonsterAssign113c omits trailing 0 bit after 0x1FF SendOther terminator and leaves bump heap untouched', () => {
     const bridge = new D2gsKernelBridge113c({ areaId: 2, spawnX: 5560, spawnY: 5920 })
     bootFreshInGameClient(bridge, 1)
-    const mon = bridge.spawnMonsterInRoom({ classId: 19, x: 5562, y: 5920 })
+    const mon = bridge.createKernelMonsterInRoom({ classId: 19, x: 5562, y: 5920 })
     const { pClient } = findInGameClientAndRoom113c(bridge.m, bridge.pGame)
 
     const emitAc = (): Uint8Array => {
@@ -496,7 +496,7 @@ describe('[K5 / #2031] Phase 2B-1 Monster Creation, Stats & 0xAC Kernel Parity',
     expect(m.u32((sp + 16) >>> 0) | 0).toBe(7)
   })
 
-  it('SUNIT_AllocUnitData113c rejects disabled monster (MonStats+0x0F bit 1 == 0) and spawnMonsterInRoom throws explicitly', () => {
+  it('SUNIT_AllocUnitData113c rejects disabled monster (MonStats+0x0F bit 1 == 0) and createKernelMonsterInRoom throws explicitly', () => {
     const bridge = new D2gsKernelBridge113c({ areaId: 2, spawnX: 5560, spawnY: 5920 })
     const pMonStats = DATATBLS_GetMonStatsTxtRecordInline113c(bridge.m, 19) >>> 0
     const origFlag3 = bridge.m.u8((pMonStats + 0x0f) >>> 0)
@@ -507,13 +507,13 @@ describe('[K5 / #2031] Phase 2B-1 Monster Creation, Stats & 0xAC Kernel Parity',
     expect(
       SUNIT_AllocUnitData113c(bridge.m, 1, 19, 5562, 5920, bridge.pGame, 0, 0, 1, 0),
     ).toBe(0)
-    expect(() => bridge.spawnMonsterInRoom({ classId: 19, x: 5562, y: 5920 })).toThrow(
+    expect(() => bridge.createKernelMonsterInRoom({ classId: 19, x: 5562, y: 5920 })).toThrow(
       /MONSTER_Create113c failed for classId=19/,
     )
 
     // Restore bit 1 -> spawn succeeds again
     bridge.m.setU8((pMonStats + 0x0f) >>> 0, origFlag3)
-    const ok = bridge.spawnMonsterInRoom({ classId: 19, x: 5562, y: 5920 })
+    const ok = bridge.createKernelMonsterInRoom({ classId: 19, x: 5562, y: 5920 })
     expect(ok.pMonster).not.toBe(0)
   })
 
@@ -564,26 +564,29 @@ describe('[K5 / #2031] Phase 2B-1 Monster Creation, Stats & 0xAC Kernel Parity',
     // Calling DATATBLS_HydrateItemsLinkerFromItemsTxt113c again is idempotent
     expect(DATATBLS_HydrateItemsLinkerFromItemsTxt113c(bridge.m)).toBe(hydratedLinker)
 
-    const bloodRaven = bridge.spawnMonsterInRoom({ classId: 267, x: 5562, y: 5920 })
+    const bloodRaven = bridge.createKernelMonsterInRoom({ classId: 267, x: 5562, y: 5920 })
     const pBrInv = bridge.m.get(bloodRaven.pMonster, D2UnitStrc.pInventory) >>> 0
     expect(pBrInv, 'Blood Raven (267) must have allocated inventory').not.toBe(0)
     expect(bridge.m.u32((pBrInv + 0x0c) >>> 0) >>> 0, 'Blood Raven must have MonEquip weapon equipped').not.toBe(0)
 
-    const scimitar = bridge.spawnMonsterInRoom({ classId: 234, x: 5565, y: 5920 })
+    const scimitar = bridge.createKernelMonsterInRoom({ classId: 234, x: 5565, y: 5920 })
     const pScInv = bridge.m.get(scimitar.pMonster, D2UnitStrc.pInventory) >>> 0
     expect(pScInv, 'Flying Scimitar (234) must have allocated inventory').not.toBe(0)
     expect(bridge.m.u32((pScInv + 0x0c) >>> 0) >>> 0, 'Flying Scimitar must have MonEquip weapon equipped').not.toBe(0)
   })
 
-  it('throws explicitly when sgptDataTables->pMonLvlTxt is missing and resolves pure TC IDs strictly', () => {
-    expect(resolveTreasureClassNameByIdPure113c(430)).toBe('Act 1 H2H A')
-    expect(resolveTreasureClassNameByIdPure113c(0)).toBeUndefined()
-    expect(resolveTreasureClassNameByIdPure113c(0xffff)).toBeUndefined()
-
+  it('throws explicitly when sgptDataTables->pMonLvlTxt is missing and resolves compiled TreasureClassEx.bin records strictly', () => {
     const bridge = new D2gsKernelBridge113c({ areaId: 2, spawnX: 5560, spawnY: 5920 })
+    const pTc430 = DATATBLS_GetTreasureClassExRecordFromIdAndLevel113c(bridge.m, 430, 0) >>> 0
+    expect(pTc430).not.toBe(0)
+    expect(bridge.m.u32((pTc430 + 0x04) >>> 0)).toBeGreaterThan(0)
+    expect(bridge.m.u32((pTc430 + 0x0c) >>> 0)).toBeGreaterThan(0)
+    expect(DATATBLS_GetTreasureClassExRecordFromIdAndLevel113c(bridge.m, 0, 0)).toBe(0)
+    expect(DATATBLS_GetTreasureClassExRecordFromIdAndLevel113c(bridge.m, 0xffff, 0)).toBe(0)
+
     const sgpt = bridge.m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0
     bridge.m.setU32((sgpt + 0xb70) >>> 0, 0)
-    expect(() => bridge.spawnMonsterInRoom({ classId: 19, x: 5562, y: 5920 })).toThrow(
+    expect(() => bridge.createKernelMonsterInRoom({ classId: 19, x: 5562, y: 5920 })).toThrow(
       /Missing 1\.13c MonLvl\.txt table/,
     )
   })
@@ -701,7 +704,7 @@ describe('[K5 / #2031] Phase 2B-1 Monster Creation, Stats & 0xAC Kernel Parity',
 
     // 1. Act 5 Ancients (Talic 540, Madawc 541, Korlic 542) hydrate 0x6fd1c2f8 and emit 0xAC cleanly
     for (const cid of [540, 541, 542] as const) {
-      const spawned = bridge.spawnMonsterInRoom({ classId: cid, x: 5562 + (cid - 540) * 2, y: 5920 })
+      const spawned = bridge.createKernelMonsterInRoom({ classId: cid, x: 5562 + (cid - 540) * 2, y: 5920 })
       expect(spawned.pMonster, `Ancient cid=${cid} pMonster`).not.toBe(0)
       expect(spawned.unitId, `Ancient cid=${cid} unitId`).not.toBe(0)
       const ac = bridge.drainUncompressedS2CPackets(clientId).filter((p) => p.opcode === 0xac)
@@ -715,7 +718,13 @@ describe('[K5 / #2031] Phase 2B-1 Monster Creation, Stats & 0xAC Kernel Parity',
     // Place each monster on a non-overlapping 6-subtile grid inside the 80x80 room (refreshing every 64 classes)
     // so earlier monster footprints never block MONSTER_CheckSpawnTileFree113c (e.g. cid 228 checks y+2).
     const mkSweepBridge = (): D2gsKernelBridge113c => {
-      const b = new D2gsKernelBridge113c({ areaId: 2, spawnX: 5524, spawnY: 5884 })
+      const b = new D2gsKernelBridge113c({
+        areaId: 2,
+        roomSubtileX: 5520,
+        roomSubtileY: 5880,
+        spawnX: 5524,
+        spawnY: 5884,
+      })
       bootFreshInGameClient(b, 1)
       return b
     }
@@ -732,7 +741,7 @@ describe('[K5 / #2031] Phase 2B-1 Monster Creation, Stats & 0xAC Kernel Parity',
       const pMonStats = DATATBLS_GetMonStatsTxtRecordInline113c(sweepBridge.m, cid) >>> 0
       const enabled = (sweepBridge.m.u8((pMonStats + 0x0f) >>> 0) & 0x02) !== 0
       try {
-        const res = sweepBridge.spawnMonsterInRoom({ classId: cid, x: gx, y: gy })
+        const res = sweepBridge.createKernelMonsterInRoom({ classId: cid, x: gx, y: gy })
         expect(res.pMonster).not.toBe(0)
         spawnedCount++
       } catch (e) {

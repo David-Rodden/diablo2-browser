@@ -136,7 +136,10 @@ import { decodeD2gsItemPacket } from '../../../src/netproto/d2gs/items/item-bits
 import { encodeC2sGameLogon, type CharClassId } from '../../../src/netproto/index.ts'
 import { LocalLobbyProvider, getServerItemDataTables } from '../../../src/server/index.ts'
 import { D2gsKernelBridge113c } from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
-import { bootFromSnapshot113c, loadSnapshotFile113c } from '../../../tools/oracle/kern-replay/replay-113c.ts'
+import {
+  loadHydratedSnapshotMemory113c,
+  loadSnapshotFile113c,
+} from '../../../tools/oracle/kern-replay/snapshot-loader.ts'
 import { CopyOnWritePageMemory113c } from '../../../tools/oracle/vectors/monspawn-vector.ts'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -721,7 +724,7 @@ describe('[K5 / #2031] Phase 2C-1: 1.13c Item/Drop Tables, PE/BSS Statics, Bitst
 
     for (const snapPath of snapFiles) {
       const snap = loadSnapshotFile113c(snapPath)
-      const booted = bootFromSnapshot113c(snap)
+      const booted = loadHydratedSnapshotMemory113c(snap)
       const bm = booted.m
       // Booted snapshot must preserve valid ~(1<<i) on BOTH 0x6fdd9078 & 0x6fd18bac and never clobber 0x6fdf094c
       expect(bm.u32(bm.u32(0x6fdd9078)), snapPath).toBe(0xfffffffe)
@@ -1453,7 +1456,7 @@ describe('[K5 / #2031] Phase 2C-1: 1.13c Item/Drop Tables, PE/BSS Statics, Bitst
       [409, 0], // Hephasto Normal
     ] as const) {
       m.setU8((bridge.pGame + 0x6d) >>> 0, diff)
-      const mon = bridge.spawnMonsterInRoom({ classId: cid, x: 5562, y: 5920, hp: 100, maxHp: 100 })
+      const mon = bridge.createKernelMonsterInRoom({ classId: cid, x: 5562, y: 5920, hp: 100, maxHp: 100 })
       MONSTER_DropDeathItems_6FC95900_113c(m, bridge.pGame, mon.pMonster, pPlayer)
       const drops = collectNewGroundItems()
       expect(drops.length, `boss cid=${cid} dropped items`).toBeGreaterThan(0)

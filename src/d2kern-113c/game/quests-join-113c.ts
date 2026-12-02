@@ -142,15 +142,51 @@ const D2GAME_QUEST_DESCRIPTOR_DATA_113C: readonly number[] = [
 ]
 
 /**
- * Loads the static `.data` quest descriptor tables (`0x6FD2DBE8..0x6FD2DF8F`) into `m` unless the
- * memory image already carries them (e.g. a real-DLL snapshot).
+ * Initialized `D2Game.dll` `.data` dwords `0x6FD2DF90..0x6FD2E00B` (Act 1/2/3/5 town NPC intro ID
+ * arrays consumed by `QUESTS_SendNpcIntroPacket91_6FC55B60_113c` -> `QUESTS_PackNpcIntroFlags_6FC54C70_113c`).
+ */
+const D2GAME_ACT_NPC_INTRO_IDS_VA_113C = 0x6fd2df90
+const D2GAME_ACT_NPC_INTRO_IDS_DATA_113C: readonly number[] = [
+  // Act 1 (6): Akara, Charsi, Kashya, Gheed, Warriv, Cain
+  0x00000094, 0x0000009a, 0x00000096, 0x00000093, 0x0000009b, 0x00000109,
+  // Act 2 (11): Warriv, Atma, Drognan, Fara, Lysander, Geglash, Meshif, Jerhyn, Greiz, Elzix, Cain
+  0x000000af, 0x000000b0, 0x000000b1, 0x000000b2, 0x000000ca, 0x000000c8,
+  0x000000d2, 0x000000c9, 0x000000c6, 0x000000c7, 0x000000f4,
+  // Act 3 (7): Cain, Asheara, Hratli, Alkor, Ormus, Meshif, Natalya
+  0x000000f5, 0x000000fc, 0x000000fd, 0x000000fe, 0x000000ff, 0x00000108, 0x00000129,
+  // Act 5 (7): Cain, Tyrael, Larzuk, Anya, Malah, Qual-Kehk, Nihlathak
+  0x00000208, 0x00000209, 0x000001ff, 0x00000200, 0x00000201, 0x00000202, 0x00000203,
+]
+
+/**
+ * Loads the static `.data` quest descriptor tables (`0x6FD2DBE8..0x6FD2DF8F`) and Act NPC intro ID
+ * arrays (`0x6FD2DF90..0x6FD2E00B`) into `m` unless already present (e.g. a real-DLL snapshot).
  */
 export function hydrateD2GameQuestDescriptorData113c(m: Memory113c): void {
-  if (hasLoadedU32_113c(m, D2GAME_QUEST_DESC_COUNT_VA_113C) && (m.u32(D2GAME_QUEST_DESC_COUNT_VA_113C) | 0) !== 0) {
-    return
+  if (
+    !hasLoadedU32_113c(m, D2GAME_QUEST_DESC_COUNT_VA_113C) ||
+    (m.u32(D2GAME_QUEST_DESC_COUNT_VA_113C) | 0) === 0
+  ) {
+    for (let i = 0; i < D2GAME_QUEST_DESCRIPTOR_DATA_113C.length; i++) {
+      m.setU32(
+        (D2GAME_QUEST_DESCRIPTOR_DATA_VA_113C + i * 4) >>> 0,
+        D2GAME_QUEST_DESCRIPTOR_DATA_113C[i]! >>> 0,
+      )
+    }
   }
-  for (let i = 0; i < D2GAME_QUEST_DESCRIPTOR_DATA_113C.length; i++) {
-    m.setU32((D2GAME_QUEST_DESCRIPTOR_DATA_VA_113C + i * 4) >>> 0, D2GAME_QUEST_DESCRIPTOR_DATA_113C[i]! >>> 0)
+  const lastIntroVa = (D2GAME_ACT_NPC_INTRO_IDS_VA_113C + (D2GAME_ACT_NPC_INTRO_IDS_DATA_113C.length - 1) * 4) >>> 0
+  if (
+    !hasLoadedU32_113c(m, D2GAME_ACT_NPC_INTRO_IDS_VA_113C) ||
+    (m.u32(D2GAME_ACT_NPC_INTRO_IDS_VA_113C) >>> 0) === 0 ||
+    !hasLoadedU32_113c(m, lastIntroVa) ||
+    (m.u32(lastIntroVa) >>> 0) === 0
+  ) {
+    for (let i = 0; i < D2GAME_ACT_NPC_INTRO_IDS_DATA_113C.length; i++) {
+      const addr = (D2GAME_ACT_NPC_INTRO_IDS_VA_113C + i * 4) >>> 0
+      if (!hasLoadedU32_113c(m, addr) || (m.u32(addr) >>> 0) === 0) {
+        m.setU32(addr, D2GAME_ACT_NPC_INTRO_IDS_DATA_113C[i]! >>> 0)
+      }
+    }
   }
 }
 

@@ -58,7 +58,8 @@ function withDungeonStackScratch113c(m: Memory113c): Memory113c {
     const u = p >>> 0
     return u >= DUNGEON_STACK_BASE && u < DUNGEON_STACK_BASE + DUNGEON_STACK_SIZE
   }
-  const self: Memory113c = {
+  const self: Memory113c & { readonly inner: Memory113c } = {
+    inner: m,
     alloc: size => m.alloc(size),
     u8: p => (isStack(p) ? _dungeonStackU8[(p >>> 0) - DUNGEON_STACK_BASE]! : m.u8(p)),
     u16: p => (isStack(p) ? _dungeonStackDV.getUint16((p >>> 0) - DUNGEON_STACK_BASE, true) : m.u16(p)),

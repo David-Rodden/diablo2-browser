@@ -59,18 +59,21 @@ import { ITEMS_BroadcastUnitInventoryCommandFlags_6FCBBB10_113c } from '../../..
 import { installK4QuestReplay113c } from '../../../src/d2kern-113c/game/k4-quest-replay-113c.ts'
 import {
   CLIENTS_UpdatePlayerRoom113c,
+  collectPendingEndOfFrameFlag1Items113c,
   destroyUnitInventoryNodesIfAny113c,
 } from '../../../src/d2kern-113c/game/replay-final11-113c.ts'
 import {
+  getK4ReplayKernelBridge113c,
   getOrHydrateSliceWorld113c,
   hasHydratedItemTables113c,
   stepFallenSliceFrame113c,
 } from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
+import { EVENT_SetEventFull113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
 import {
   ensureD2CommonPathGlobals113c,
   ensureObjectsTxtTable113c,
 } from '../../../src/d2kern-113c/game/tables-bootstrap-113c.ts'
-import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+import { D2GameStrc, D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
 import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
 import { seedInit, seedNext } from '../../../src/d2kern-113c/prng.ts'
 import {
@@ -139,7 +142,10 @@ import { getServerItemDataTables } from '../../../src/server/index.ts'
 import { D2gsKernelBridge113c } from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
 import { readItemListSection } from '../../../src/server/save/d2s-reader.ts'
 import { writeItemListSection } from '../../../src/server/save/d2s-writer.ts'
-import { bootFromSnapshot113c, loadSnapshotFile113c } from '../../../tools/oracle/kern-replay/replay-113c.ts'
+import {
+  loadHydratedSnapshotMemory113c,
+  loadSnapshotFile113c,
+} from '../../../tools/oracle/kern-replay/snapshot-loader.ts'
 import { CopyOnWritePageMemory113c } from '../../../tools/oracle/vectors/monspawn-vector.ts'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -570,6 +576,111 @@ function mkPkt63(itemId: number): Uint8Array {
 }
 
 describe('[K5 / #2031] Phase 2D-1 Foundation: Tables, PE Statics, Kernel Fixes & E2E Proofs', () => {
+  it('M12a: queued entity interact via C2S_ExecuteEntityInteractionOrRunToTarget_6FCF01D0_113c restores pGame+0x1d28 in finally (normal, thrown, and pre-existing ptr)', () => {
+    expect(getK4ReplayKernelBridge113c()).toBeNull()
+    const setupQueuedInteract = (
+      allocatePreExistingArena: boolean,
+      throwOnFirstReadAfterTmpArena: boolean,
+    ): {
+      readonly bridge: D2gsKernelBridge113c
+      readonly arenaField: number
+      readonly preExistingPtr: number
+      readonly arenaWrites: number[]
+      readonly runFrame: () => void
+    } => {
+      const bridge = new D2gsKernelBridge113c({
+        areaId: 1,
+        spawnX: 5560,
+        spawnY: 5920,
+        expansion: true,
+      })
+      const { pPlayer } = bootFreshPlayer(bridge, 1, 1, 'ArenaGuard')
+      const baseMem = bridge.m
+      const pGame = bridge.pGame
+      const arenaField = (pGame + 0x1d28) >>> 0
+      const preExistingPtr = allocatePreExistingArena ? (baseMem.alloc(0x10) >>> 0) : 0
+      if (preExistingPtr !== 0) {
+        baseMem.fill(preExistingPtr, 0x10, 0)
+      }
+      baseMem.setU32(arenaField, preExistingPtr >>> 0)
+
+      // Place player in PLRMODE_TOWN_WALK (6) with 0 remaining path points so PATH_Step113c
+      // returns 0 and immediately enters the k4ReplayBridge===null queued interact branch
+      // (replay-kernel-113c.ts:4232-4259).
+      const pPath = baseMem.get(pPlayer, D2UnitStrc.pPath) >>> 0
+      const pPlayerData = baseMem.get(pPlayer, D2UnitStrc.pUnitData) >>> 0
+      baseMem.set(pPlayer, D2UnitStrc.dwAnimMode, 6)
+      baseMem.setU16((pPath + 0x26) >>> 0, 0)
+      baseMem.setU32((pPath + 0x28) >>> 0, 0)
+      baseMem.setU32((pPlayerData + 0x150) >>> 0, 1)
+      baseMem.setU32((pPlayerData + 0x154) >>> 0, (-1) >>> 0)
+      baseMem.setU32((pPlayerData + 0x158) >>> 0, 2)
+      baseMem.setU32((pPlayerData + 0x15c) >>> 0, 0x9999)
+      const nextFrame = ((baseMem.get(pGame, D2GameStrc.dwGameFrame) >>> 0) + 1) >>> 0
+      EVENT_SetEventFull113c(baseMem, pGame, pPlayer, 0, nextFrame)
+
+      const world = getOrHydrateSliceWorld113c(baseMem, pGame)
+      const arenaWrites: number[] = []
+      let armedFault = false
+      const spyMem: Memory113c & { readonly inner: Memory113c } = {
+        inner: baseMem,
+        alloc: (size) => baseMem.alloc(size),
+        u8: (p) => baseMem.u8(p),
+        u16: (p) => baseMem.u16(p),
+        u32: (p) => {
+          if (armedFault) {
+            armedFault = false
+            throw new Error('injected-tmp-arena-interact-fault')
+          }
+          return baseMem.u32(p)
+        },
+        setU8: (p, v) => baseMem.setU8(p, v),
+        setU16: (p, v) => baseMem.setU16(p, v),
+        setU32: (p, v) => {
+          if ((p >>> 0) === arenaField) {
+            arenaWrites.push(v >>> 0)
+            if (throwOnFirstReadAfterTmpArena && (v >>> 0) !== 0) {
+              armedFault = true
+            }
+          }
+          baseMem.setU32(p, v)
+        },
+        get: (b, f, idx) => baseMem.get(b, f, idx),
+        set: (b, f, v, idx) => baseMem.set(b, f, v, idx),
+        fill: (p, len, v) => baseMem.fill(p, len, v),
+      }
+      const wrappedWorld = { ...world, m: spyMem }
+      return {
+        bridge,
+        arenaField,
+        preExistingPtr,
+        arenaWrites,
+        runFrame: () => {
+          stepFallenSliceFrame113c(wrappedWorld, [])
+        },
+      }
+    }
+
+    // 1. Normal completion: sets tmp arena (0x7e1ff000) then restores pGame+0x1d28 to 0 in finally
+    const normalCase = setupQueuedInteract(false, false)
+    expect(() => normalCase.runFrame()).not.toThrow()
+    expect(normalCase.arenaWrites).toEqual([0x7e1ff000, 0])
+    expect(normalCase.bridge.m.u32(normalCase.arenaField) >>> 0).toBe(0)
+
+    // 2. Thrown error mid-interact: finally STILL restores pGame+0x1d28 back to 0
+    const throwCase = setupQueuedInteract(false, true)
+    expect(() => throwCase.runFrame()).toThrow('injected-tmp-arena-interact-fault')
+    expect(throwCase.arenaWrites).toEqual([0x7e1ff000, 0])
+    expect(throwCase.bridge.m.u32(throwCase.arenaField) >>> 0).toBe(0)
+
+    // 3. Pre-existing non-zero pointer: untouched and preserved across interaction
+    const preserveCase = setupQueuedInteract(true, false)
+    expect(preserveCase.preExistingPtr).not.toBe(0)
+    expect(() => preserveCase.runFrame()).not.toThrow()
+    expect(preserveCase.arenaWrites).toEqual([])
+    expect(preserveCase.bridge.m.u32(preserveCase.arenaField) >>> 0).toBe(preserveCase.preExistingPtr)
+  })
+
   it('verifies strict { writes: 0, allocs: 0, overlayPages: 0 } invariance on realImg and all 42/42 real booted snapshots', () => {
     // 1a. d2game-datatbls-113c.img.gz on SparseMemory113c
     const realImg = loadRealDatatblsImage()
@@ -608,7 +719,7 @@ describe('[K5 / #2031] Phase 2D-1 Foundation: Tables, PE Statics, Kernel Fixes &
     cowSnap.loadBaseImageFile(DATATBLS_IMG_PATH)
     for (const snapPath of snapFiles) {
       const snap = loadSnapshotFile113c(snapPath)
-      const booted = bootFromSnapshot113c(snap)
+      const booted = loadHydratedSnapshotMemory113c(snap)
       const { spy, getCounts } = makeCountingSpy(booted.m)
       hydratePhase2dBinTablesIntoMemory113c(spy)
       hydratePhase2dStaticTablesAndBss113c(spy)
@@ -848,7 +959,7 @@ describe('[K5 / #2031] Phase 2D-1 Foundation: Tables, PE Statics, Kernel Fixes &
     const pObjData = bridge.m.get(stash.pObject, D2UnitStrc.pUnitData) >>> 0
     expect(bridge.m.u32(pObjData) >>> 0).toBe(DATATBLS_GetObjectsTxtRecord113c(bridge.m, 267) >>> 0)
 
-    const akara = bridge.spawnMonsterInRoom({ classId: 148, x: 5564, y: 5920 })
+    const akara = bridge.createKernelMonsterInRoom({ classId: 148, x: 5564, y: 5920 })
     const pAkaraSlot = D2GAME_ARENA_FindPlayerSlotByUnit113c(bridge.m, SCRATCH_OUT_VA, bridge.pGame, 148) >>> 0
     expect(pAkaraSlot).not.toBe(0)
     const pAkaraInv = bridge.m.u32((pAkaraSlot + 0x04) >>> 0) >>> 0
@@ -1060,7 +1171,7 @@ describe('[K5 / #2031] Phase 2D-1 Foundation: Tables, PE Statics, Kernel Fixes &
     expect(STATLIST_GetUnitStat113c(bridge.m, pPlayer, 0x1a, 0)).toBe(0)
 
     // 8. C2S 0x26 bShiftMerc=1 -> feeds belt hp1 directly to player's hired mercenary!
-    const merc = bridge.spawnMonsterInRoom({ classId: 271, x: 5562, y: 5920, hp: 20, maxHp: 200 })
+    const merc = bridge.createKernelMonsterInRoom({ classId: 271, x: 5562, y: 5920, hp: 20, maxHp: 200 })
     const pPlrData = bridge.m.get(pPlayer, D2UnitStrc.pUnitData) >>> 0
     const pPetBase = bridge.m.u32(bridge.m.u32((pPlrData + 0x44) >>> 0) >>> 0) >>> 0
     const pMercNode = bridge.m.alloc(0x20) >>> 0
@@ -1097,7 +1208,7 @@ describe('[K5 / #2031] Phase 2D-1 Foundation: Tables, PE Statics, Kernel Fixes &
     const { pPlayer, pInv } = bootFreshPlayer(bridge, 1, 1, 'Feat10Sorc')
 
     // 1. Akara (148): 0x13 -> 0x2F heal -> 0x38 Trade(1) -> 0x32 Buy -> 0x33 Sell -> 0x30 Cancel
-    const akara = bridge.spawnMonsterInRoom({ classId: 148, x: 5563, y: 5920 })
+    const akara = bridge.createKernelMonsterInRoom({ classId: 148, x: 5563, y: 5920 })
     bridge.stepFrame()
     bridge.drainUncompressedS2CPackets(1)
 
@@ -1162,7 +1273,7 @@ describe('[K5 / #2031] Phase 2D-1 Foundation: Tables, PE Statics, Kernel Fixes &
     expect(dispatchKernelC2S(bridge, pPlayer, mkPkt30(1, akara.unitId))).toBe(0)
 
     // 2. Gheed (147): 0x13 -> 0x2F -> 0x38 Gamble(2) -> stepFrame() emits 14x 0x9C (D6 fix!) -> 0x32 (dwBufferType=2) Buy!
-    const gheed = bridge.spawnMonsterInRoom({ classId: 147, x: 5565, y: 5920 })
+    const gheed = bridge.createKernelMonsterInRoom({ classId: 147, x: 5565, y: 5920 })
     bridge.stepFrame()
     bridge.drainUncompressedS2CPackets(1)
     expect(dispatchKernelC2S(bridge, pPlayer, mkPkt13(1, gheed.unitId))).toBe(0)
@@ -1237,7 +1348,7 @@ describe('[K5 / #2031] Phase 2D-1 Foundation: Tables, PE Statics, Kernel Fixes &
     expect(pSsd).not.toBe(0)
     expect(p9bs).not.toBe(0)
 
-    const charsi = bridge.spawnMonsterInRoom({ classId: 154, x: 5563, y: 5922 })
+    const charsi = bridge.createKernelMonsterInRoom({ classId: 154, x: 5563, y: 5922 })
     bridge.stepFrame()
     bridge.drainUncompressedS2CPackets(1)
     expect(dispatchKernelC2S(bridge, pPlayer, mkPkt13(1, charsi.unitId))).toBe(0)
@@ -1279,7 +1390,7 @@ describe('[K5 / #2031] Phase 2D-1 Foundation: Tables, PE Statics, Kernel Fixes &
     expect(pUnidAmu).not.toBe(0)
 
     // 4a. Tristram Cain (146) MUST be silently rejected (`0x6FCDDBB0 -> 0x6FCDDD6E`: no 0x2A, 0 gold charged, items remain unid)
-    const badCain = bridge.spawnMonsterInRoom({ classId: 146, x: 5562, y: 5923 })
+    const badCain = bridge.createKernelMonsterInRoom({ classId: 146, x: 5562, y: 5923 })
     bridge.stepFrame()
     bridge.drainUncompressedS2CPackets(1)
     STATLIST_SetUnitStat113c(bridge.m, pPlayer, 14, 50000, 0)
@@ -1293,7 +1404,7 @@ describe('[K5 / #2031] Phase 2D-1 Foundation: Tables, PE Statics, Kernel Fixes &
     expect(dispatchKernelC2S(bridge, pPlayer, mkPkt30(1, badCain.unitId))).toBe(0)
 
     // 4b. Town Cain (265): Paid 200g (2 unid items)
-    const townCain = bridge.spawnMonsterInRoom({ classId: 265, x: 5564, y: 5923 })
+    const townCain = bridge.createKernelMonsterInRoom({ classId: 265, x: 5564, y: 5923 })
     bridge.stepFrame()
     bridge.drainUncompressedS2CPackets(1)
     expect(dispatchKernelC2S(bridge, pPlayer, mkPkt13(1, townCain.unitId))).toBe(0)
@@ -1478,7 +1589,7 @@ describe('[K5 / #2031] Phase 2D-1 Foundation: Tables, PE Statics, Kernel Fixes &
       const { pPlayer } = bootFreshPlayer(b, 1, 1, `Act${actCfg.areaId}Sorc`)
       for (let i = 0; i < actCfg.npcs.length; i++) {
         const classId = actCfg.npcs[i]!
-        const npc = b.spawnMonsterInRoom({ classId, x: 5562 + (i % 4), y: 5920 + Math.floor(i / 4) })
+        const npc = b.createKernelMonsterInRoom({ classId, x: 5562 + (i % 4), y: 5920 + Math.floor(i / 4) })
         b.stepFrame()
         b.drainUncompressedS2CPackets(1)
         expect(dispatchKernelC2S(b, pPlayer, mkPkt13(1, npc.unitId)), `0x13 area=${actCfg.areaId} cid=${classId}`).toBe(0)
@@ -1514,7 +1625,7 @@ describe('[K5 / #2031] Phase 2D-1 Foundation: Tables, PE Statics, Kernel Fixes &
       // Healers
       for (const hCid of flow.healerIds) {
         STATLIST_SetUnitStat113c(b.m, pPlayer, 6, 15 << 8, 0)
-        const healer = b.spawnMonsterInRoom({ classId: hCid, x: 5562, y: 5920 })
+        const healer = b.createKernelMonsterInRoom({ classId: hCid, x: 5562, y: 5920 })
         b.stepFrame()
         b.drainUncompressedS2CPackets(1)
         expect(dispatchKernelC2S(b, pPlayer, mkPkt13(1, healer.unitId))).toBe(0)
@@ -1524,7 +1635,7 @@ describe('[K5 / #2031] Phase 2D-1 Foundation: Tables, PE Statics, Kernel Fixes &
       }
 
       // Gambler (14x 0x9C + D6 pNpc node ownership before stepFrame)
-      const gambler = b.spawnMonsterInRoom({ classId: flow.gamblerId, x: 5563, y: 5920 })
+      const gambler = b.createKernelMonsterInRoom({ classId: flow.gamblerId, x: 5563, y: 5920 })
       b.stepFrame()
       b.drainUncompressedS2CPackets(1)
       expect(dispatchKernelC2S(b, pPlayer, mkPkt13(1, gambler.unitId))).toBe(0)
@@ -1563,7 +1674,7 @@ describe('[K5 / #2031] Phase 2D-1 Foundation: Tables, PE Statics, Kernel Fixes &
       expect(pSsd).not.toBe(0)
       expect(pRin).not.toBe(0)
 
-      const smith = b.spawnMonsterInRoom({ classId: flow.repairId, x: 5564, y: 5920 })
+      const smith = b.createKernelMonsterInRoom({ classId: flow.repairId, x: 5564, y: 5920 })
       b.stepFrame()
       b.drainUncompressedS2CPackets(1)
       expect(dispatchKernelC2S(b, pPlayer, mkPkt13(1, smith.unitId))).toBe(0)
@@ -1573,7 +1684,7 @@ describe('[K5 / #2031] Phase 2D-1 Foundation: Tables, PE Statics, Kernel Fixes &
       expect(STATLIST_GetUnitStat113c(b.m, pSsd, 72, 0)).toBe(24)
       expect(dispatchKernelC2S(b, pPlayer, mkPkt30(1, smith.unitId))).toBe(0)
 
-      const cain = b.spawnMonsterInRoom({ classId: flow.cainId, x: 5565, y: 5920 })
+      const cain = b.createKernelMonsterInRoom({ classId: flow.cainId, x: 5565, y: 5920 })
       b.stepFrame()
       b.drainUncompressedS2CPackets(1)
       const goldBeforeCain = STATLIST_GetUnitStat113c(b.m, pPlayer, 14, 0)
@@ -1626,7 +1737,7 @@ describe('[K5 / #2031] Phase 2D-1 Foundation: Tables, PE Statics, Kernel Fixes &
     // 4. M15a regression: adoptSnapshot: true MUST NOT schedule or modify player EVENT 3 nodes
     {
       const snapPath = join(REPO_ROOT, 'tests/fixtures/oracle/k1/replay/a1-town-walk.snap-f002.ndjson.gz')
-      const booted = bootFromSnapshot113c(loadSnapshotFile113c(snapPath))
+      const booted = loadHydratedSnapshotMemory113c(loadSnapshotFile113c(snapPath))
       const pSnapClient = booted.m.u32((booted.pGame + 0x88) >>> 0) >>> 0
       const pSnapPlr = booted.m.u32((pSnapClient + 0x174) >>> 0) >>> 0
       expect(pSnapPlr).not.toBe(0)
@@ -1648,7 +1759,7 @@ describe('[K5 / #2031] Phase 2D-1 Foundation: Tables, PE Statics, Kernel Fixes &
     //    and unlinks them from `pPlayer->pInventory`.
     {
       const snapPath = join(REPO_ROOT, 'tests/fixtures/oracle/k1/replay/a1-town-walk.snap-f002.ndjson.gz')
-      const booted = bootFromSnapshot113c(loadSnapshotFile113c(snapPath))
+      const booted = loadHydratedSnapshotMemory113c(loadSnapshotFile113c(snapPath))
       expect(hasHydratedItemTables113c(booted.m)).toBe(true)
       const world = getOrHydrateSliceWorld113c(booted.m, booted.pGame)
       const pSnapClient = booted.m.u32((booted.pGame + 0x88) >>> 0) >>> 0
@@ -1768,5 +1879,53 @@ describe('[K5 / #2031] Phase 2D-1 Foundation: Tables, PE Statics, Kernel Fixes &
     expect(() => destroyUnitInventoryNodesIfAny113c(spyB.spy, pUnit, 0)).not.toThrow()
     expect(spyB.getCounts()).toEqual({ writes: 0, allocs: 0, overlayPages: 0 })
     expect(hasLoadedU32_113c(memB, 0x2000002c)).toBe(false)
+
+    // (c) M6a boundary: pInventory spans page edge (`0x20000FE0`) so `+0x2c` (`0x2000100C`) IS loaded
+    //     while `+0x00` (`0x20000FE0`) is UNLOADED -> 0 throws, 0 writes, `+0x00` stays unloaded
+    const memC = new SparseMemory113c()
+    const pInvCross = 0x20000fe0
+    memC.setU32((pUnit + 0x60) >>> 0, pInvCross)
+    memC.setU32((pInvCross + 0x2c) >>> 0, 0x12345678)
+    expect(hasLoadedU32_113c(memC, pInvCross)).toBe(false)
+    expect(hasLoadedU32_113c(memC, (pInvCross + 0x2c) >>> 0)).toBe(true)
+    const spyC = makeCountingSpy(memC)
+    expect(() => destroyUnitInventoryNodesIfAny113c(spyC.spy, pUnit, 0)).not.toThrow()
+    expect(spyC.getCounts()).toEqual({ writes: 0, allocs: 0, overlayPages: 0 })
+    expect(hasLoadedU32_113c(memC, pInvCross)).toBe(false)
+  })
+
+  it('R1 F3 Part A: collectPendingEndOfFrameFlag1Items113c uses explicit hasLoadedU32_113c guards on sparse memory (0 throws, 0 writes)', () => {
+    const pGame = 0x10000000
+
+    // (a) Unloaded pGame act slots
+    const memEmpty = new SparseMemory113c()
+    const spyEmpty = makeCountingSpy(memEmpty)
+    expect(() => collectPendingEndOfFrameFlag1Items113c(spyEmpty.spy, pGame)).not.toThrow()
+    expect(spyEmpty.getCounts()).toEqual({ writes: 0, allocs: 0, overlayPages: 0 })
+
+    // (b) Loaded act slot pointing to unloaded pAct, and loaded pAct/pRoom pointing to unloaded pUnit/pInv/pNode
+    const memPartial = new SparseMemory113c()
+    const pAct0 = 0x21000000 // completely unloaded page
+    const pAct1 = 0x22000000
+    const pRoom1 = 0x23000000
+    const pUnit1 = 0x24000000
+    const pInv1 = 0x25000000
+    const pNode1 = 0x26000000 // completely unloaded node page
+    memPartial.setU32((pGame + 0xbc) >>> 0, pAct0)
+    memPartial.setU32((pGame + 0xc0) >>> 0, pAct1)
+    memPartial.setU32(pAct1, 1)
+    memPartial.setU32((pAct1 + 0x10) >>> 0, pRoom1)
+    memPartial.setU32((pRoom1 + 0x1c) >>> 0, pUnit1)
+    memPartial.setU32((pUnit1 + 0x60) >>> 0, pInv1)
+    memPartial.setU32(pInv1, 0x01020304)
+    memPartial.setU32((pInv1 + 0x2c) >>> 0, pNode1)
+    expect(hasLoadedU32_113c(memPartial, pAct0)).toBe(false)
+    expect(hasLoadedU32_113c(memPartial, pNode1)).toBe(false)
+
+    const spyPartial = makeCountingSpy(memPartial)
+    expect(() => collectPendingEndOfFrameFlag1Items113c(spyPartial.spy, pGame)).not.toThrow()
+    expect(spyPartial.getCounts()).toEqual({ writes: 0, allocs: 0, overlayPages: 0 })
+    expect(hasLoadedU32_113c(memPartial, pAct0)).toBe(false)
+    expect(hasLoadedU32_113c(memPartial, pNode1)).toBe(false)
   })
 })

@@ -15,12 +15,14 @@ import type {
   PackedTileCatalogIndex,
 } from '../../common/pack-contract/index.ts'
 import type { DrlgEnv } from '../../common/drlg/drlg-types.ts'
+import type { LocalDrlgBundleData } from '../../netproto/index.ts'
 import type { TileAtlas } from '../map/tile-atlas.ts'
 
 export interface SharedDrlgBundleEntry {
   readonly env: DrlgEnv
   readonly ctx: DrlgMapContext
   readonly tileAtlas: TileAtlas
+  readonly drlgBundleData?: LocalDrlgBundleData | undefined
 }
 
 export class SharedAssetPool {
@@ -102,16 +104,18 @@ export class SharedAssetPool {
             `MapService.fromPackedUrlsLazy: failed to fetch drlg-bundle.bin (${String(bundleRes.status)})`,
           )
         }
-        const [catalogIndex, manifest, bundleBuffer] = await Promise.all([
+        const [catalogIndex, manifestJson, bundleBuffer] = await Promise.all([
           indexRes.json() as Promise<PackedTileCatalogIndex>,
-          manifestRes.json() as Promise<PackedDrlgBundleManifest>,
+          manifestRes.text(),
           bundleRes.arrayBuffer(),
         ])
-        const entry = createEnvFromPackedBundle(
-          manifest,
-          new Uint8Array(bundleBuffer),
-          catalogIndex,
-        )
+        const manifest = JSON.parse(manifestJson) as PackedDrlgBundleManifest
+        const binData = new Uint8Array(bundleBuffer)
+        const built = createEnvFromPackedBundle(manifest, binData, catalogIndex)
+        const entry: SharedDrlgBundleEntry = {
+          ...built,
+          drlgBundleData: { manifestJson, binData },
+        }
         this.drlgBundleEntries.set(cleanBase, entry)
         return entry
       })()

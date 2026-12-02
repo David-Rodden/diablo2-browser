@@ -450,6 +450,7 @@ export function buildAreaBootstrap(
     isWalkable: (checkAreaId, x, y, isFlying) =>
       checkAreaId === areaId && isLevelSubTileWalkable(level, x, y, Boolean(isFlying)),
     ...(locate !== undefined ? { findActSpawnLocation: locate } : {}),
+    ...(level.drlgBundleData !== undefined ? { drlgBundleData: level.drlgBundleData } : {}),
   }
 }
 

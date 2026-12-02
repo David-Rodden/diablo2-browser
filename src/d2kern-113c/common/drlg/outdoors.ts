@@ -570,7 +570,8 @@ function withOutdoorsStackScratch113c(m: Memory113c): Memory113c {
     const u = p >>> 0;
     return u >= OUTDOORS_STACK_BASE && u < OUTDOORS_STACK_BASE + OUTDOORS_STACK_SIZE;
   };
-  return {
+  const self: Memory113c & { readonly inner: Memory113c } = {
+    inner: m,
     alloc: size => m.alloc(size),
     u8: p => (isStack(p) ? _outdoorsStackU8[(p >>> 0) - OUTDOORS_STACK_BASE]! : m.u8(p)),
     u16: p => (isStack(p) ? _outdoorsStackDV.getUint16((p >>> 0) - OUTDOORS_STACK_BASE, true) : m.u16(p)),
@@ -601,6 +602,7 @@ function withOutdoorsStackScratch113c(m: Memory113c): Memory113c {
       }
     },
   };
+  return self;
 }
 
 function lcgNextBound113c(m: Memory113c, level: number, bound: number): number {

@@ -11,8 +11,6 @@
  * - Imports `src/netproto/index.ts` and `src/d2kern-113c/**` one-way (leaving `src/d2kern-113c/**` 100% pure).
  */
 
-import { CANONICAL_CHARSTATS, type CharacterClassCode } from '../../common/units/classes.ts'
-import { WAYPOINT_CLASS_IDS_113C } from '../../common/world/objects-meta.ts'
 import { DATATBLS_CheckMonStats2FlagInline113c } from '../../d2kern-113c/common/inline-helpers.ts'
 import {
   SKILLS_GetLeftSkillFromSkillList113c,
@@ -23,40 +21,40 @@ import {
 import { STATLIST_GetUnitBaseStat113c } from '../../d2kern-113c/common/statlist.ts'
 import { D2SkillListStrc, D2UnitStrc } from '../../d2kern-113c/mem/layout.generated.ts'
 import {
+  getCharStatsBaseFromBin113c,
+  type CharClassCode113c,
+} from '../../d2kern-113c/tables/monster-datatbls-113c.ts'
+import { isWaypointObjectClassIdInMem113c } from '../../d2kern-113c/tables/phase2d-datatbls-113c.ts'
+import {
   TypedEmitter,
+  createDefaultNpcIntroData,
+  createDefaultQuestData,
+  createDefaultWaypointData,
+  getDefault113cItemDataTables,
+  readD2sSave113c,
+  writeD2sSave113c,
   type CharClassId,
   type ClientCommand,
   type CloseReason,
   type D2gsAdapter,
   type D2gsSession,
+  type D2sCharacterData,
   type GameServerAdapter,
   type GameServerStats,
   type ItemDataTables,
   type LocalAreaBootstrap,
   type LocalAreaBootstrapResolver,
   type LocalAreaLevelSource,
+  type LocalDrlgBundleData,
   type MemoryStream,
   type ServerEvent,
 } from '../../netproto/index.ts'
-import {
-  getServerItemDataTables,
-  readD2sSave113c,
-  type D2sCharacterData,
-} from '../save/d2s-reader.ts'
-import {
-  createDefaultNpcIntroData,
-  createDefaultQuestData,
-  createDefaultWaypointData,
-  writeD2sSave113c,
-} from '../save/d2s-writer.ts'
-import { createAreaBootstrapResolver } from '../world/area-bootstrap.ts'
 import {
   D2GS_KERNEL_FRAME_MS_113C,
   D2gsKernelBridge113c,
   SERVER_ONLY_NPC_SPAWNER_OBJECT_IDS_113C,
   WAYPOINT_AREA_IDS_113C,
   areaIdToActIdx113c,
-  requireCharClassCode113c,
   requireClassSkillBase113c,
   requireTownAreaForAct113c,
   requireValidCharClassId113c,
@@ -86,7 +84,7 @@ const CLASS_CODE_TO_ID_113C: Readonly<Record<string, CharClassId>> = {
 }
 
 function resolveCharClassId113c(
-  raw: CharClassId | CharacterClassCode | number | string | undefined,
+  raw: CharClassId | CharClassCode113c | number | string | undefined,
 ): CharClassId {
   if (raw === undefined) return 0
   if (typeof raw === 'number') {
@@ -120,8 +118,8 @@ export interface LocalKernelD2gsAdapterOptions113c {
   readonly charName?: string | undefined
   readonly playerName?: string | undefined
   readonly name?: string | undefined
-  readonly classId?: CharClassId | CharacterClassCode | number | string | undefined
-  readonly charClass?: CharClassId | CharacterClassCode | number | string | undefined
+  readonly classId?: CharClassId | CharClassCode113c | number | string | undefined
+  readonly charClass?: CharClassId | CharClassCode113c | number | string | undefined
   readonly level?: number | undefined
   readonly difficulty?: 0 | 1 | 2 | undefined
   readonly mapSeed?: number | undefined
@@ -137,6 +135,7 @@ export interface LocalKernelD2gsAdapterOptions113c {
   readonly onAutoSave?: ((d2sBytes: Uint8Array) => void) | undefined
   readonly areaLevelSource?: LocalAreaLevelSource | undefined
   readonly resolveAreaBootstrap?: LocalAreaBootstrapResolver | undefined
+  readonly drlgBundleData?: LocalDrlgBundleData | undefined
   readonly tables?: ItemDataTables | undefined
 }
 
@@ -232,12 +231,10 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
     const actIdx = areaIdToActIdx113c(targetAreaId)
     this.activeAct = actIdx
 
-    const resolver =
-      options.resolveAreaBootstrap !== undefined
-        ? options.resolveAreaBootstrap
-        : options.areaLevelSource !== undefined
-          ? createAreaBootstrapResolver(options.areaLevelSource)
-          : undefined
+    if (options.resolveAreaBootstrap === undefined && options.areaLevelSource !== undefined) {
+      throw new Error('Kernel D2GS adapter requires resolveAreaBootstrap when areaLevelSource is provided')
+    }
+    const resolver = options.resolveAreaBootstrap
 
     const rawBootstrap =
       resolver !== undefined
@@ -259,18 +256,22 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
       bootstrap !== null && bootstrap.subHeight !== undefined && bootstrap.subHeight > 0
         ? bootstrap.subHeight
         : 80
+    const defaultOriginX =
+      options.x !== undefined ? Math.max(0, options.x - (roomSubW >> 1)) : 5000
+    const defaultOriginY =
+      options.y !== undefined ? Math.max(0, options.y - (roomSubH >> 1)) : 5000
     const roomSubX =
       bootstrap !== null
         ? bootstrap.originX !== undefined
           ? bootstrap.originX
           : Math.max(0, bootstrap.spawnX - (roomSubW >> 1))
-        : 5520
+        : defaultOriginX
     const roomSubY =
       bootstrap !== null
         ? bootstrap.originY !== undefined
           ? bootstrap.originY
           : Math.max(0, bootstrap.spawnY - (roomSubH >> 1))
-        : 5880
+        : defaultOriginY
     const spawnX =
       options.x !== undefined
         ? options.x
@@ -348,6 +349,11 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
       }
     }
 
+    const drlgBundleData =
+      options.drlgBundleData !== undefined ? options.drlgBundleData : bootstrap?.drlgBundleData
+    const passExplicitSpawn =
+      drlgBundleData === undefined || options.x !== undefined || options.y !== undefined
+
     this.bridge = new D2gsKernelBridge113c({
       initSeed: this.mapSeed,
       objectSeed: ((this.mapSeed ^ 0x9e3779b9) >>> 0) || 1,
@@ -361,9 +367,9 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
       roomSubtileY: roomSubY,
       roomSubtileWidth: roomSubW,
       roomSubtileHeight: roomSubH,
-      spawnX,
-      spawnY,
+      ...(passExplicitSpawn ? { spawnX, spawnY } : {}),
       collisionMaskAt,
+      ...(drlgBundleData !== undefined ? { drlgBundleData } : {}),
       ...(bootstrap !== null ? { extraRevealedRooms: bootstrap.rooms } : {}),
       ...(initialPlayerStats !== undefined ? { initialPlayerStats } : {}),
       ...(initialSkillLevels !== undefined ? { initialSkillLevels } : {}),
@@ -395,16 +401,17 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
             initialAltRightSkill: parsedD2s.altRightSkill ?? 0,
           }
         : {}),
-      tables: options.tables !== undefined ? options.tables : getServerItemDataTables(),
+      tables: options.tables !== undefined ? options.tables : getDefault113cItemDataTables(),
     })
 
     // Populate DRLG preset NPCs/monsters & town objects into SparseMemory113c prior to client handshake
-    // so D2gsKernelBridge113c.enterGameAndSyncWorld streams them over the compressed ByteStream.
-    if (bootstrap !== null) {
+    // ONLY in single-room sandbox mode; when full kernel DRLG is active, `GAME_UpdateActRooms113c`
+    // populates all preset NPCs, objects, and random monsters natively from DS1/DT1 bundles.
+    if (bootstrap !== null && !this.bridge.hasFullDrlg) {
       for (let i = 0; i < bootstrap.monsters.length; i++) {
         const mon = bootstrap.monsters[i]!
         if (DATATBLS_CheckMonStats2FlagInline113c(this.bridge.m, mon.classId, 13) !== 0) continue
-        this.bridge.spawnMonsterInRoom({
+        this.bridge.createKernelMonsterInRoom({
           classId: mon.classId,
           x: mon.x,
           y: mon.y,
@@ -419,7 +426,8 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
       for (let i = 0; i < bootstrap.objects.length; i++) {
         const obj = bootstrap.objects[i]!
         if (SERVER_ONLY_NPC_SPAWNER_OBJECT_IDS_113C.has(obj.classId)) continue
-        const isWp = obj.isWaypoint === true || WAYPOINT_CLASS_IDS_113C.has(obj.classId)
+        const isWp =
+          obj.isWaypoint === true || isWaypointObjectClassIdInMem113c(this.bridge.m, obj.classId)
         const mode = isWp
           ? isInitialWpUnlocked
             ? 2
@@ -591,8 +599,7 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
     const pPlayer = this.handle.getPlayerPtr()
     const pClient = this.handle.pClient >>> 0
     const m = this.bridge.m
-    const classCode = requireCharClassCode113c(this.charClass)
-    const fallbackBase = CANONICAL_CHARSTATS[classCode]
+    const fallbackBase = getCharStatsBaseFromBin113c(this.charClass)
 
     const readStat = (statId: number, fallback: number): number =>
       pPlayer !== 0 ? STATLIST_GetUnitBaseStat113c(m, pPlayer, statId, 0) | 0 : fallback
@@ -736,29 +743,29 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
             ? base.npcIntro
             : createDefaultNpcIntroData(),
         attributes: {
-          strength: readStat(0, fallbackBase.baseAttributes.strength),
-          energy: readStat(1, fallbackBase.baseAttributes.energy),
-          dexterity: readStat(2, fallbackBase.baseAttributes.dexterity),
-          vitality: readStat(3, fallbackBase.baseAttributes.vitality),
+          strength: readStat(0, fallbackBase.strength),
+          energy: readStat(1, fallbackBase.energy),
+          dexterity: readStat(2, fallbackBase.dexterity),
+          vitality: readStat(3, fallbackBase.vitality),
           statPts: Math.max(0, readStat(4, 0)),
           newSkills: Math.max(0, readStat(5, 0)),
           hitpointsFixed: Math.max(
             FIXED_ONE_113C,
-            readStat(6, fallbackBase.baseVitals.life * FIXED_ONE_113C),
+            readStat(6, fallbackBase.baseLife * FIXED_ONE_113C),
           ),
           maxHpFixed: Math.max(
             FIXED_ONE_113C,
-            readStat(7, fallbackBase.baseVitals.life * FIXED_ONE_113C),
+            readStat(7, fallbackBase.baseLife * FIXED_ONE_113C),
           ),
-          manaFixed: Math.max(0, readStat(8, fallbackBase.baseVitals.mana * FIXED_ONE_113C)),
-          maxManaFixed: Math.max(0, readStat(9, fallbackBase.baseVitals.mana * FIXED_ONE_113C)),
+          manaFixed: Math.max(0, readStat(8, fallbackBase.baseMana * FIXED_ONE_113C)),
+          maxManaFixed: Math.max(0, readStat(9, fallbackBase.baseMana * FIXED_ONE_113C)),
           staminaFixed: Math.max(
             0,
-            readStat(10, fallbackBase.baseVitals.stamina * FIXED_ONE_113C),
+            readStat(10, fallbackBase.stamina * FIXED_ONE_113C),
           ),
           maxStaminaFixed: Math.max(
             0,
-            readStat(11, fallbackBase.baseVitals.stamina * FIXED_ONE_113C),
+            readStat(11, fallbackBase.stamina * FIXED_ONE_113C),
           ),
           level: Math.max(1, readStat(12, 1)),
           experience: Math.max(0, readStat(13, 0)),
@@ -772,7 +779,7 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
         ...(base !== null && base.corpseY !== undefined ? { corpseY: base.corpseY } : {}),
         ironGolem: base !== null && base.ironGolem !== undefined ? base.ironGolem : null,
       },
-      getServerItemDataTables(),
+      getDefault113cItemDataTables(),
     )
     this.savedD2sBytes = bytes
     return bytes

@@ -37,7 +37,8 @@ function withOutJungStackScratch113c(m: Memory113c): Memory113c {
     const u = p >>> 0;
     return u >= OUTJUNG_STACK_BASE && u < OUTJUNG_STACK_BASE + OUTJUNG_STACK_SIZE;
   };
-  const self: Memory113c = {
+  const self: Memory113c & { readonly inner: Memory113c } = {
+    inner: m,
     alloc: size => m.alloc(size),
     u8: p => (isStack(p) ? _outJungStackU8[(p >>> 0) - OUTJUNG_STACK_BASE]! : m.u8(p)),
     u16: p => (isStack(p) ? _outJungStackDV.getUint16((p >>> 0) - OUTJUNG_STACK_BASE, true) : m.u16(p)),

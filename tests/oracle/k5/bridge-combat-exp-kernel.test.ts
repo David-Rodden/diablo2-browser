@@ -270,7 +270,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
     })
     const handle = bootFreshClient(bridge, 4, 1, 'MeleeBarb')
     expect(handle.getPlayerPtr()).not.toBe(0)
-    const adjZombie = bridge.spawnMonsterInRoom({
+    const adjZombie = bridge.createKernelMonsterInRoom({
       classId: 5,
       x: 5561,
       y: 5920,
@@ -313,7 +313,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
     })
     const farHandle = bootFreshClient(farBridge, 4, 1, 'RunnerBarb')
     const pFarPlr = farHandle.getPlayerPtr()
-    const farZombie = farBridge.spawnMonsterInRoom({
+    const farZombie = farBridge.createKernelMonsterInRoom({
       classId: 5,
       x: 5570,
       y: 5920,
@@ -411,7 +411,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
     expect(tpPkts.some((p) => p.bytes[0] === 0x15)).toBe(true) // S2C 0x15 UnitReassign
 
     // (b) Fire Bolt `#36` (left click `0x06`): exact `D2SkillsTxt` mana cost `2.5` (`640`), spawns projectile & hits Zombie
-    const zBolt = fieldBridge.spawnMonsterInRoom({
+    const zBolt = fieldBridge.createKernelMonsterInRoom({
       classId: 5,
       x: 5571,
       y: 5920,
@@ -436,7 +436,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
     // (c) Fire Ball `#47` (right click `0x0D`, slvl 5 -> mana = (5 + 0.5*4) = 7 -> 1792): kills Fallen & emits `0x69` DT+DD
     fieldBridge.feedC2SPacket(1, makeC2sSelectSkill(47, false))
     fieldBridge.stepFrame()
-    const fallen = fieldBridge.spawnMonsterInRoom({
+    const fallen = fieldBridge.createKernelMonsterInRoom({
       classId: 19,
       x: 5570,
       y: 5920,
@@ -473,8 +473,8 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
       })
       const aoeHandle = bootFreshClient(aoeBridge, 1, 1, `AoeSorc${skId}`)
       const pAoePlr = aoeHandle.getPlayerPtr()
-      const eastMon = aoeBridge.spawnMonsterInRoom({ classId: 5, x: 5563, y: 5920, hp: 100, maxHp: 100 })
-      const westMon = aoeBridge.spawnMonsterInRoom({ classId: 5, x: 5557, y: 5920, hp: 100, maxHp: 100 })
+      const eastMon = aoeBridge.createKernelMonsterInRoom({ classId: 5, x: 5563, y: 5920, hp: 100, maxHp: 100 })
+      const westMon = aoeBridge.createKernelMonsterInRoom({ classId: 5, x: 5557, y: 5920, hp: 100, maxHp: 100 })
       const aoeMana0 = STATLIST_GetUnitStat113c(aoeBridge.m, pAoePlr, STAT_MANA, 0)
       beginVaTrace113c()
       stepFrames(aoeBridge, 2)
@@ -501,7 +501,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
       initialPlayerStats: { 8: 200 << 8, 9: 200 << 8, 12: 10 },
     })
     bootFreshClient(bridge, 1, 1, 'MissileSorc')
-    const farTarget = bridge.spawnMonsterInRoom({ classId: 5, x: 5580, y: 5920, hp: 100, maxHp: 100 })
+    const farTarget = bridge.createKernelMonsterInRoom({ classId: 5, x: 5580, y: 5920, hp: 100, maxHp: 100 })
     bridge.feedC2SPacket(1, makeC2sSkillOnUnit(0x0d, 1, farTarget.unitId))
     // Step F1..F7 so Fire Ball missile spawns into `pGame` unit hash (`0x1920`).
     stepFrames(bridge, 7)
@@ -581,7 +581,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
       const h = bootFreshClient(b, 1, 1, `XpSorc_${playersX}_${clvl}`)
       const pPlr = h.getPlayerPtr()
       const exp0 = STATLIST_GetUnitStat113c(b.m, pPlr, STAT_EXPERIENCE, 0) >>> 0
-      const z = b.spawnMonsterInRoom({ classId: 5, x: 5563, y: 5920, hp: 10, maxHp: 10 })
+      const z = b.createKernelMonsterInRoom({ classId: 5, x: 5563, y: 5920, hp: 10, maxHp: 10 })
       b.feedC2SPacket(1, makeC2sSkillOnUnit(0x0d, 1, z.unitId))
       stepFrames(b, 30)
       return ((STATLIST_GetUnitStat113c(b.m, pPlr, STAT_EXPERIENCE, 0) >>> 0) - exp0) >>> 0
@@ -622,7 +622,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
     expect(preLvlTrace.has('D2Game:0x6FD0B090')).toBe(false)
     lvlBridge.drainUncompressedS2CPackets(1)
 
-    const fallen = lvlBridge.spawnMonsterInRoom({ classId: 19, x: 5562, y: 5920, hp: 10, maxHp: 10 })
+    const fallen = lvlBridge.createKernelMonsterInRoom({ classId: 19, x: 5562, y: 5920, hp: 10, maxHp: 10 })
     lvlBridge.stepFrame()
     lvlBridge.drainUncompressedS2CPackets(1)
 
@@ -677,8 +677,8 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
     const p2 = h2.getPlayerPtr()
     expect(p1).not.toBe(p2)
 
-    const monEast = bridge.spawnMonsterInRoom({ classId: 5, x: 5564, y: 5920, hp: 100, maxHp: 100 })
-    const monWest = bridge.spawnMonsterInRoom({ classId: 5, x: 5556, y: 5920, hp: 100, maxHp: 100 })
+    const monEast = bridge.createKernelMonsterInRoom({ classId: 5, x: 5564, y: 5920, hp: 100, maxHp: 100 })
+    const monWest = bridge.createKernelMonsterInRoom({ classId: 5, x: 5556, y: 5920, hp: 100, maxHp: 100 })
     bridge.stepFrame()
 
     const c1Mana0 = STATLIST_GetUnitStat113c(bridge.m, p1, STAT_MANA, 0)
@@ -928,7 +928,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
       },
     })
     bootFreshClient(meleeRngBridge, 4, 1, 'ZeroRngBarb')
-    const meleeZombie = meleeRngBridge.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 100, maxHp: 100 })
+    const meleeZombie = meleeRngBridge.createKernelMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 100, maxHp: 100 })
     meleeRngBridge.stepFrame()
 
     const killRngBridge = new D2gsKernelBridge113c({
@@ -949,7 +949,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
     const killRngHandle = bootFreshClient(killRngBridge, 1, 1, 'ZeroRngSorc')
     const pKillRngPlr = killRngHandle.getPlayerPtr()
     // `maggotbaby1` (`classId=180`) has legitimate `wTcId === 0` (no Phase-2C drop RNG) and positive XP!
-    const zeroTcMon = killRngBridge.spawnMonsterInRoom({ classId: 180, x: 5562, y: 5920, hp: 1, maxHp: 1 })
+    const zeroTcMon = killRngBridge.createKernelMonsterInRoom({ classId: 180, x: 5562, y: 5920, hp: 1, maxHp: 1 })
     killRngBridge.stepFrame()
 
     const randSpy = vi.spyOn(D2Rng.prototype, 'rand')
@@ -1012,7 +1012,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
             initialSkillLevels: { [sk]: 10 },
           })
           bootFreshClient(bridge, charClass, 1, `Sk${sk}`)
-          const mon = bridge.spawnMonsterInRoom({ classId: 5, x: 5563, y: 5920, hp: 500, maxHp: 500 })
+          const mon = bridge.createKernelMonsterInRoom({ classId: 5, x: 5563, y: 5920, hp: 500, maxHp: 500 })
           bridge.feedC2SPacket(1, makeC2sSkillOnUnit(0x0d, 1, mon.unitId))
           stepFrames(bridge, 12)
           bridge.feedC2SPacket(1, makeC2sSkillAtLoc(0x0c, 5563, 5920))
@@ -1050,7 +1050,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
           initialSkillLevels: { [sk]: 10 },
         })
         bootFreshClient(bridge, charClass, 1, `Corpse${sk}`)
-        const corpse = bridge.spawnMonsterInRoom({ classId: 19, x: 5562, y: 5920, hp: 1, maxHp: 10 })
+        const corpse = bridge.createKernelMonsterInRoom({ classId: 19, x: 5562, y: 5920, hp: 1, maxHp: 10 })
         bridge.m.set(corpse.pMonster, D2UnitStrc.dwAnimMode, 12)
         bridge.feedC2SPacket(1, makeC2sSkillOnUnit(0x0d, 1, corpse.unitId))
         stepFrames(bridge, 12)
@@ -1070,7 +1070,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
       initialSkillLevels: { 58: 10 },
     })
     bootFreshClient(esBridge, 1, 1, 'EsStruckSorc')
-    esBridge.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 500, maxHp: 500 })
+    esBridge.createKernelMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 500, maxHp: 500 })
     esBridge.feedC2SPacket(1, makeC2sSkillAtLoc(0x0c, 5560, 5920))
     expect(() => stepFrames(esBridge, 65)).not.toThrow()
 
@@ -1126,7 +1126,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
           initialSkillLevels: { [morphSkill]: 10, ...(attackSkill > 0 ? { [attackSkill]: 10 } : {}) },
         })
         bootFreshClient(mb, 5, 1, `Morph${morphSkill}_${attackSkill}`)
-        const mon = mb.spawnMonsterInRoom({ classId: 5, x: 5566, y: 5920, hp: 500, maxHp: 500 })
+        const mon = mb.createKernelMonsterInRoom({ classId: 5, x: 5566, y: 5920, hp: 500, maxHp: 500 })
         mb.feedC2SPacket(1, makeC2sSkillAtLoc(0x0c, 5560, 5920))
         stepFrames(mb, 10)
         mb.feedC2SPacket(1, makeC2sSkillOnUnit(0x06, 1, mon.unitId))
@@ -1147,8 +1147,8 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
       initialSkillLevels: { 237: 10 },
     })
     bootFreshClient(wolfBridge, 5, 1, 'DireWolfChase')
-    wolfBridge.spawnMonsterInRoom({ classId: 5, x: 5566, y: 5920, hp: 500, maxHp: 500 })
-    const act5RunMon = wolfBridge.spawnMonsterInRoom({ classId: 441, x: 5564, y: 5922, hp: 500, maxHp: 500 })
+    wolfBridge.createKernelMonsterInRoom({ classId: 5, x: 5566, y: 5920, hp: 500, maxHp: 500 })
+    const act5RunMon = wolfBridge.createKernelMonsterInRoom({ classId: 441, x: 5564, y: 5922, hp: 500, maxHp: 500 })
     // Verify full 1,040-byte `plrSwitch6fddc5f8` tail + Iter 4 swept D2Common/D2Game static tables are hydrated in memory.
     expect(hasLoadedU32_113c(wolfBridge.m, 0x6fddc9f8)).toBe(true)
     expect(wolfBridge.m.u32(0x6fddc9f8)).toBe(1)
@@ -1188,7 +1188,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
       initialSkillLevels: { 47: 20 },
     })
     bootFreshClient(spectralHitBridge, 1, 1, 'SpectralBossTest')
-    const specBoss1 = spectralHitBridge.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 5000, maxHp: 5000 })
+    const specBoss1 = spectralHitBridge.createKernelMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 5000, maxHp: 5000 })
     const pSpecMonData1 = spectralHitBridge.m.get(specBoss1.pMonster, D2UnitStrc.pUnitData) >>> 0
     spectralHitBridge.m.setU8((pSpecMonData1 + 0x16) >>> 0, spectralHitBridge.m.u8((pSpecMonData1 + 0x16) >>> 0) | 0x08)
     spectralHitBridge.m.setU8((pSpecMonData1 + 0x1c) >>> 0, 27)
@@ -1198,7 +1198,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
     expect(specHitTrace.has('D2Game:0x6FC42B60')).toBe(true)
 
     // Player-kills-monster mode on a `uMod = 27` Spectral Hit boss.
-    const specBoss2 = spectralHitBridge.spawnMonsterInRoom({ classId: 5, x: 5562, y: 5920, hp: 20, maxHp: 20 })
+    const specBoss2 = spectralHitBridge.createKernelMonsterInRoom({ classId: 5, x: 5562, y: 5920, hp: 20, maxHp: 20 })
     const pSpecMonData2 = spectralHitBridge.m.get(specBoss2.pMonster, D2UnitStrc.pUnitData) >>> 0
     spectralHitBridge.m.setU8((pSpecMonData2 + 0x16) >>> 0, spectralHitBridge.m.u8((pSpecMonData2 + 0x16) >>> 0) | 0x08)
     spectralHitBridge.m.setU8((pSpecMonData2 + 0x1c) >>> 0, 27)
@@ -1781,7 +1781,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
         initialItems: items,
       })
       const pDef = bootFreshClient(fb, 1, 1, 'FireDefSorc').getPlayerPtr()
-      const attacker = fb.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 100, maxHp: 100 })
+      const attacker = fb.createKernelMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 100, maxHp: 100 })
       const pDmg = fb.m.alloc(D2DamageStrc_SIZE)
       fb.m.set(pDmg, D2DamageStrc.dwFireDamage, 100 << 8)
       SUNITDMG_ApplyResistancesAndAbsorb113c(fb.m, fb.pGame, attacker.pMonster, pDef, pDmg, true)
@@ -2063,7 +2063,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
       expect(deathBridge.m.u32((pPortals + 15 * 4) >>> 0)).toBe(134)
       expect(deathBridge.m.u32(0x6fd2d8bc)).toBe(1)
 
-      deathBridge.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 500, maxHp: 500 })
+      deathBridge.createKernelMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 500, maxHp: 500 })
       beginVaTrace113c()
       expect(() => stepFrames(deathBridge, 120)).not.toThrow()
       const deathTrace = endVaTrace113c()
@@ -2096,16 +2096,16 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
         p2 = h2.getPlayerPtr()
         id2 = coopBridge.m.get(p2, D2UnitStrc.dwUnitId) >>> 0
         expect(coopBridge.m.u32((coopBridge.pGame + 0x90) >>> 0) >>> 0).toBeGreaterThanOrEqual(id2)
-        coopBridge.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 500, maxHp: 500 })
-        coopBridge.spawnMonsterInRoom({ classId: 5, x: 5559, y: 5920, hp: 500, maxHp: 500 })
+        coopBridge.createKernelMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 500, maxHp: 500 })
+        coopBridge.createKernelMonsterInRoom({ classId: 5, x: 5559, y: 5920, hp: 500, maxHp: 500 })
         expect(() => stepFrames(coopBridge, 250)).not.toThrow()
       } else {
-        coopBridge.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 500, maxHp: 500 })
+        coopBridge.createKernelMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 500, maxHp: 500 })
         expect(() => stepFrames(coopBridge, 120)).not.toThrow()
         const h2 = bootFreshClient(coopBridge, 4, 2, 'CoopDie2')
         p2 = h2.getPlayerPtr()
         id2 = coopBridge.m.get(p2, D2UnitStrc.dwUnitId) >>> 0
-        coopBridge.spawnMonsterInRoom({ classId: 5, x: 5559, y: 5920, hp: 500, maxHp: 500 })
+        coopBridge.createKernelMonsterInRoom({ classId: 5, x: 5559, y: 5920, hp: 500, maxHp: 500 })
         expect(() => stepFrames(coopBridge, 250)).not.toThrow()
       }
       expect(coopBridge.m.get(p1, D2UnitStrc.dwAnimMode) >>> 0).toBe(17)
@@ -2129,7 +2129,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
     bootFreshClient(baalBridge, 1, 1, 'BaalCheck')
     expect(hasLoadedU32_113c(baalBridge.m, 0x6fd18d14)).toBe(true)
     expect(baalBridge.m.u32(0x6fd18d14)).toBe(0)
-    baalBridge.spawnMonsterInRoom({ classId: 543, x: 5563, y: 5920, hp: 500, maxHp: 500 })
+    baalBridge.createKernelMonsterInRoom({ classId: 543, x: 5563, y: 5920, hp: 500, maxHp: 500 })
     expect(() => stepFrames(baalBridge, 35)).not.toThrow()
 
     // 4. Barbarian `#131 Find Potion` on corpse, Act 1-4 Boss Kills (`156`, `229`, `242`, `409`),
@@ -2167,7 +2167,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
       0x20767367, 0x20727367, 0x20627367, 0x20797367, 0x20677367, 0x20777367, 0x20756b73,
     ])
 
-    const corpseMon = barbBridge.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 1, maxHp: 100 })
+    const corpseMon = barbBridge.createKernelMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 1, maxHp: 100 })
     barbBridge.feedC2SPacket(1, makeC2sSkillOnUnit(0x06, 1, corpseMon.unitId))
     stepFrames(barbBridge, 35)
     expect(
@@ -2203,7 +2203,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
         initialSkillLevels: { 47: 20 },
       })
       bootFreshClient(bossBridge, 1, 1, `KillBoss${bossCid}`)
-      const boss = bossBridge.spawnMonsterInRoom({ classId: bossCid, x: 5562, y: 5920, hp: 1, maxHp: 100 })
+      const boss = bossBridge.createKernelMonsterInRoom({ classId: bossCid, x: 5562, y: 5920, hp: 1, maxHp: 100 })
       expect(() => {
         bossBridge.feedC2SPacket(1, makeC2sSkillOnUnit(0x0d, 1, boss.unitId))
         stepFrames(bossBridge, 20)
@@ -2218,7 +2218,7 @@ describe('[K5 / #2031] Phase 2B-2b Combat, Missiles, Kill XP & Level-Up via 1.13
     // `uMod = 21` `MONSTER_Event7_MonUModEvent2_113c`
     const um21Bridge = new D2gsKernelBridge113c({ areaId: 2, spawnX: 5560, spawnY: 5920 })
     bootFreshClient(um21Bridge, 1, 1, 'UMod21Test')
-    const um21Mon = um21Bridge.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 500, maxHp: 500 })
+    const um21Mon = um21Bridge.createKernelMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 500, maxHp: 500 })
     const pUm21Data = um21Bridge.m.get(um21Mon.pMonster, D2UnitStrc.pUnitData) >>> 0
     um21Bridge.m.setU8((pUm21Data + 0x16) >>> 0, um21Bridge.m.u8((pUm21Data + 0x16) >>> 0) | 0x08)
     um21Bridge.m.setU8((pUm21Data + 0x1c) >>> 0, 21)

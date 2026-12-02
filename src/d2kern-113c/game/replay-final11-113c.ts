@@ -136,17 +136,23 @@ let pendingEndOfFrameFlag1Items: { m: Memory113c; pGame: number; itemGuids: numb
 
 function findServerItemByGuid113c(m: Memory113c, pGame: number, dwItemGuid: number): number {
   const guid = dwItemGuid >>> 0
-  let pItem = m.u32((pGame + 0x1720 + (guid & 0x7f) * 4) >>> 0) >>> 0
+  const bucketAddr = (pGame + 0x1720 + (guid & 0x7f) * 4) >>> 0
+  if (!hasLoadedU32_113c(m, bucketAddr)) return 0
+  let pItem = m.u32(bucketAddr) >>> 0
   while (pItem !== 0) {
-    if ((m.u32((pItem + 0x0c) >>> 0) >>> 0) === guid) {
+    const idAddr = (pItem + 0x0c) >>> 0
+    if (!hasLoadedU32_113c(m, idAddr)) return 0
+    if ((m.u32(idAddr) >>> 0) === guid) {
       return pItem
     }
-    pItem = m.u32((pItem + 0xe4) >>> 0) >>> 0
+    const nextAddr = (pItem + 0xe4) >>> 0
+    if (!hasLoadedU32_113c(m, nextAddr)) return 0
+    pItem = m.u32(nextAddr) >>> 0
   }
   return 0
 }
 
-function collectPendingEndOfFrameFlag1Items113c(m: Memory113c, pGame: number): void {
+export function collectPendingEndOfFrameFlag1Items113c(m: Memory113c, pGame: number): void {
   const game = pGame >>> 0
   if (
     pendingEndOfFrameFlag1Items === null ||
@@ -156,40 +162,63 @@ function collectPendingEndOfFrameFlag1Items113c(m: Memory113c, pGame: number): v
     pendingEndOfFrameFlag1Items = { m, pGame: game, itemGuids: [] }
   }
   const guids = pendingEndOfFrameFlag1Items.itemGuids
-  try {
-    for (let actIdx = 0; actIdx < 5; actIdx++) {
-      const pAct = m.u32((game + 0xbc + actIdx * 4) >>> 0) >>> 0
-      if (pAct === 0 || m.u32(pAct) === 0) continue
-      let pRoom = m.u32((pAct + 0x10) >>> 0) >>> 0
-      while (pRoom !== 0) {
-        let pUnit = m.u32((pRoom + 0x1c) >>> 0) >>> 0
-        while (pUnit !== 0) {
-          const pInv = m.u32((pUnit + 0x60) >>> 0) >>> 0
-          if (pInv !== 0 && (m.get(pInv, D2InventoryStrc.dwSignature) >>> 0) === 0x01020304) {
-            let pNode = m.get(pInv, D2InventoryStrc.pFirstNode) >>> 0
-            while (pNode !== 0) {
-              const dwItemGuid = m.get(pNode, D2InventoryNodeStrc.dwItemId) >>> 0
-              const pItem = findServerItemByGuid113c(m, game, dwItemGuid)
-              if (pItem !== 0 && m.u32(pItem >>> 0) === 4) {
-                const pItemData = m.u32((pItem + 0x14) >>> 0) >>> 0
-                if (
-                  pItemData !== 0 &&
-                  ((m.get(pItemData, D2ItemDataStrc.dwItemFlags) & 1) !== 0) &&
-                  !guids.includes(dwItemGuid)
-                ) {
-                  guids.push(dwItemGuid)
-                }
+  for (let actIdx = 0; actIdx < 5; actIdx++) {
+    const actSlotAddr = (game + 0xbc + actIdx * 4) >>> 0
+    if (!hasLoadedU32_113c(m, actSlotAddr)) continue
+    const pAct = m.u32(actSlotAddr) >>> 0
+    if (pAct === 0 || !hasLoadedU32_113c(m, pAct) || m.u32(pAct) === 0) continue
+    const firstRoomAddr = (pAct + 0x10) >>> 0
+    if (!hasLoadedU32_113c(m, firstRoomAddr)) continue
+    let pRoom = m.u32(firstRoomAddr) >>> 0
+    while (pRoom !== 0) {
+      const firstUnitAddr = (pRoom + 0x1c) >>> 0
+      const nextRoomAddr = (pRoom + 0x7c) >>> 0
+      if (!hasLoadedU32_113c(m, firstUnitAddr)) break
+      let pUnit = m.u32(firstUnitAddr) >>> 0
+      while (pUnit !== 0) {
+        const invPtrAddr = (pUnit + 0x60) >>> 0
+        const nextUnitAddr = (pUnit + 0xe0) >>> 0
+        if (!hasLoadedU32_113c(m, invPtrAddr)) break
+        const pInv = m.u32(invPtrAddr) >>> 0
+        if (
+          pInv !== 0 &&
+          hasLoadedU32_113c(m, (pInv + D2InventoryStrc.dwSignature.off) >>> 0) &&
+          (m.get(pInv, D2InventoryStrc.dwSignature) >>> 0) === 0x01020304 &&
+          hasLoadedU32_113c(m, (pInv + D2InventoryStrc.pFirstNode.off) >>> 0)
+        ) {
+          let pNode = m.get(pInv, D2InventoryStrc.pFirstNode) >>> 0
+          while (pNode !== 0) {
+            const nodeIdAddr = (pNode + D2InventoryNodeStrc.dwItemId.off) >>> 0
+            const nodeNextAddr = (pNode + D2InventoryNodeStrc.pNext.off) >>> 0
+            if (!hasLoadedU32_113c(m, nodeIdAddr)) break
+            const dwItemGuid = m.get(pNode, D2InventoryNodeStrc.dwItemId) >>> 0
+            const pItem = findServerItemByGuid113c(m, game, dwItemGuid)
+            if (
+              pItem !== 0 &&
+              hasLoadedU32_113c(m, pItem >>> 0) &&
+              m.u32(pItem >>> 0) === 4 &&
+              hasLoadedU32_113c(m, (pItem + 0x14) >>> 0)
+            ) {
+              const pItemData = m.u32((pItem + 0x14) >>> 0) >>> 0
+              if (
+                pItemData !== 0 &&
+                hasLoadedU32_113c(m, (pItemData + D2ItemDataStrc.dwItemFlags.off) >>> 0) &&
+                ((m.get(pItemData, D2ItemDataStrc.dwItemFlags) & 1) !== 0) &&
+                !guids.includes(dwItemGuid)
+              ) {
+                guids.push(dwItemGuid)
               }
-              pNode = m.get(pNode, D2InventoryNodeStrc.pNext) >>> 0
             }
+            if (!hasLoadedU32_113c(m, nodeNextAddr)) break
+            pNode = m.get(pNode, D2InventoryNodeStrc.pNext) >>> 0
           }
-          pUnit = m.u32((pUnit + 0xe0) >>> 0) >>> 0
         }
-        pRoom = m.u32((pRoom + 0x7c) >>> 0) >>> 0
+        if (!hasLoadedU32_113c(m, nextUnitAddr)) break
+        pUnit = m.u32(nextUnitAddr) >>> 0
       }
+      if (!hasLoadedU32_113c(m, nextRoomAddr)) break
+      pRoom = m.u32(nextRoomAddr) >>> 0
     }
-  } catch {
-    // Sparse vector snapshots may omit inactive rooms/inventories; preserve collected GUIDs cleanly.
   }
 }
 

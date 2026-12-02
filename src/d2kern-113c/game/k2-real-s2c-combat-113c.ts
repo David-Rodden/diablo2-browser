@@ -8850,7 +8850,7 @@ export function SUNITDMG_AllocCombat113c(
     const wFlags = m.get(pDmg, D2DamageStrc.wResultFlags) >>> 0
     if ((wFlags & 0x8380) === 0 && (wFlags & 0x0001) !== 0) {
       if ((m.u8(pDmg >>> 0) & 0x02) === 0) {
-        SUNITDMG_FillDamageValues113c(m, pGame, pAttacker, pDefender, pDmg, 0, srcDam, 1)
+        SUNITDMG_FillDamageValues113c(m, pGame, pAttacker, pDefender, pDmg, 0, srcDam, 1, true)
       }
       SUNITDMG_ApplyResistancesAndAbsorb113c(m, pAttacker, pDefender, pDmg, pGame)
       let sum =
@@ -10678,7 +10678,13 @@ function dispatchMonsterModeStartEntryK2(
     return MONSTER_StartGetHitMode113c(m, pGame, pModeChange) | 0
   }
   if (pfnStart === 0x6fc95510) {
-    return MONSTER_StartAttackOrCast113c(m, pGame, pModeChange) | 0
+    return (
+      MONSTER_StartAttackOrCast113c(m, pGame, pModeChange, {
+        onSkillDoStart: (mem, pu, pg) => {
+          SKILLS_StartUsedSkill113c(mem, pu, pg)
+        },
+      }) | 0
+    )
   }
   if (pfnStart === 0x6fc954e0) {
     hitD2GameVa113c(0x6FC954E0)
@@ -10849,7 +10855,7 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
       }
       MONSTER_DispatchMinionComponentCallbacks113c(m, pGame, pMonster, 0, 0)
       if (
-        !(animHydrated && entry.pfnStart === 0x6fc954e0) &&
+        !(animHydrated && (entry.pfnStart === 0x6fc954e0 || entry.pfnStart === 0x6fc95510)) &&
         !(bClearUsedSkill !== 0 && (mode === 1 || mode === 6 || mode === 12 || mode === 13))
       ) {
         world.onMonsterStartSkillMode?.(m, pGame, pMonster)

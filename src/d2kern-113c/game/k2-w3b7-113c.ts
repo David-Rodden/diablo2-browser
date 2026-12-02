@@ -1219,7 +1219,9 @@ function dispatchObjectOperateFnByVa113c(
     case 0x6fce76b0:
       return ACT2Q3_OperateTaintedSunAltar_6FCE76B0_113c(sm, pOperateArgs) | 0
     case 0x6fce6240:
-      return ACT2Q6_OperateHoradricOrificeObject_6FCE6240_113c(m, pOperateArgs) | 0
+      // 0x6FCE6240 leaves S2C 0x58 buf[6] uninitialized on its x86 stack; live D2Game.dll
+      // caller stack via OBJ_ValidateAndDispatchOperateFn_6FC8A330 leaves 0x87 at that slot.
+      return ACT2Q6_OperateHoradricOrificeObject_6FCE6240_113c(m, pOperateArgs, 0, 0x87) | 0
     case 0x6fc8b340:
       return OBJ_OperateTomeOrScrollStand_6FC8B340_113c(m, pOperateArgs) | 0
     case 0x6fc8be40:

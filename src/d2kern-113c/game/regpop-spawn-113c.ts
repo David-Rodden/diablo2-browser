@@ -893,6 +893,60 @@ export function initD2GameGlobalsInMem113c(m: Memory113c, pDataTables: number): 
     m.setU32(0x6fd2e600, 1)
     m.setU32(0x6fd2e604, 2)
   }
+  // Hydrate D2Game .data object spawner & preset object dispatch tables (`0x6FD2E190..0x6FD2E348`,
+  // 110 dwords = 440B verified byte-for-byte against D2Game.dll v1.13c: room spawners `0x6FD2E190`,
+  // max act flag `0x6FD2E1B8=2`, preset object spawner VAs `0x6FD2E1BC..0x6FD2E1DC` + count
+  // `0x6FD2E1E0=9`, theme/crate tables `0x6FD2E1E4..0x6FD2E22C`, chest-cluster offsets + count
+  // `0x6FD2E230..0x6FD2E2F8=4`, sub-spawners `0x6FD2E2FC..0x6FD2E330`, edge object table + count
+  // `0x6FD2E334..0x6FD2E344=2`). Guard zero start `0x6FD2E190` strictly with `hasLoadedU32_113c`.
+  if (
+    !hasLoadedU32_113c(m, 0x6fd2e190) ||
+    !hasLoadedU32_113c(m, 0x6fd2e194) ||
+    m.u32(0x6fd2e194) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2e1e0) ||
+    m.u32(0x6fd2e1e0) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2e2f8) ||
+    m.u32(0x6fd2e2f8) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2e344) ||
+    m.u32(0x6fd2e344) === 0
+  ) {
+    const objectSpawnerData: readonly number[] = [
+      0x00000000, 0x6fc51000, 0x6fc527d0, 0x6fc52ce0, 0x6fc50800, 0x6fc50150, 0x6fc53260, 0x6fc52df0,
+      0x6fc52a10, 0x6fc52bc0, 0x00000002, 0x6fc525c0, 0x6fc525c0, 0x6fc525c0, 0x6fc525c0, 0x6fc525c0,
+      0x6fc525c0, 0x6fc531b0, 0x6fc522b0, 0x6fc52110, 0x00000009, 0x0000004f, 0x00000035, 0x00000001,
+      0x00000003, 0x0000001c, 0x00000004, 0x00000009, 0x00000034, 0x0000005e, 0x0000005f, 0x00000059,
+      0x0000011c, 0x000000d0, 0x000000d1, 0x00000003, 0x00000002, 0x00000005, 0x00000002, 0x00000002,
+      0xfffffffc, 0x00000000, 0x00000000, 0x00000000, 0x00000004, 0x00000000, 0x00000008, 0x00000000,
+      0x00000000, 0x00000004, 0x00000000, 0xfffffffc, 0x00000006, 0xfffffff8, 0x00000000, 0xfffffffc,
+      0x00000000, 0x00000000, 0x00000000, 0x00000004, 0x00000000, 0x00000008, 0x00000000, 0x00000005,
+      0x00000000, 0xfffffff8, 0x00000000, 0xfffffffc, 0x00000000, 0x00000000, 0x00000000, 0x00000004,
+      0x00000000, 0x00000008, 0x00000005, 0xfffffff9, 0xfffffffb, 0xfffffffb, 0xfffffffd, 0xfffffffd,
+      0xffffffff, 0x00000000, 0x00000000, 0x00000003, 0xffffffff, 0x00000005, 0xfffffffd, 0x00000007,
+      0xfffffffb, 0x00000007, 0x00000004, 0x00000000, 0x00000000, 0x00000001, 0x6fc4e5c0, 0x00000001,
+      0x6fc4fec0, 0x00000000, 0x00000000, 0x00000001, 0x6fc4f4b0, 0x00000001, 0x6fc527b0, 0x00000001,
+      0x6fc52790, 0x00000068, 0x00000069, 0x0000006a, 0x0000006b, 0x00000002,
+    ]
+    for (let i = 0; i < objectSpawnerData.length; i++) {
+      m.setU32((0x6fd2e190 + i * 4) >>> 0, objectSpawnerData[i]! >>> 0)
+    }
+  }
+  // Hydrate D2Game .data chest-cluster descriptor block (`0x6FD2E608..0x6FD2E628`, 8 dwords = 32B
+  // populated by D2Game.dll CRT `_initterm` static initializer `0x6FD17920` via `__xc_a` slot
+  // `0x6FD1F014` at `DllMain`, read by `OBJECTS_SpawnChestClusterInRoom_6FC52DF0_113c`).
+  // Guard tail `0x6FD2E624` strictly with `hasLoadedU32_113c` (not `=== 0`, because pre-`DllMain`
+  // `d2game-datatbls-113c.img.gz` holds zero there and must remain zero-write).
+  if (
+    !hasLoadedU32_113c(m, 0x6fd2e608) ||
+    (m.u32(0x6fd2e608) >>> 0) === 0 ||
+    !hasLoadedU32_113c(m, 0x6fd2e624)
+  ) {
+    const chestClusterDesc: readonly number[] = [
+      0x6fd2e230, 6, 0x6fd2e264, 5, 0x6fd2e290, 5, 0x6fd2e2bc, 7,
+    ]
+    for (let i = 0; i < chestClusterDesc.length; i++) {
+      m.setU32((0x6fd2e608 + i * 4) >>> 0, chestClusterDesc[i]! >>> 0)
+    }
+  }
   // Hydrate D2Game .data Fallen Shaman preset pack table (`0x6FD2F3C0..0x6FD2F3FC`, 60B = 15 dwords).
   if (
     !hasLoadedU32_113c(m, 0x6fd2f3c0) ||

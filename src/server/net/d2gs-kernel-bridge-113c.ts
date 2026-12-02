@@ -10,17 +10,13 @@
  */
 
 import {
-  CHARACTER_CLASS_CODES,
-  CHARACTER_CLASS_NAMES,
-  type CharacterClassCode,
-} from '../../common/units/classes.ts'
-import {
-  collisionGetFreeCoordinates,
-  isBlockedWithUnitSize,
-} from '../../common/world/act-spawn-location.ts'
-import { WAYPOINT_CLASS_IDS_113C } from '../../common/world/objects-meta.ts'
+  COLLISION_CheckMaskWithPattern1_113c,
+  COLLISION_FindFreePosition113c,
+} from '../../d2kern-113c/common/collision.ts'
 import {
   DUNGEON_AddClientToRoom113c,
+  DUNGEON_FindFreeSpawnPositionInLevel113c,
+  DUNGEON_GetAdjacentRoomsListFromRoom113c,
   DUNGEON_GetLevelIdFromRoom113c,
   DUNGEON_RemoveClientFromRoom113c,
 } from '../../d2kern-113c/common/dungeon.ts'
@@ -100,6 +96,11 @@ import {
 } from '../../d2kern-113c/common/unit.ts'
 import { S2C_SendPacket9C_ItemActionWorld113c } from '../../d2kern-113c/game/a1c-post150-f786-f1040-113c.ts'
 import {
+  CLIENTS_SetPlayerCurrentRoom113c,
+  GAME_UpdateActRooms113c,
+} from '../../d2kern-113c/game/act-rooms-113c.ts'
+import {
+  GAME_SyncNewClientWithExistingPlayers113c,
   NET_QueuePacketToClientBuffer113c,
   UNIT_SendAllStatesBitstreamToClient113c,
 } from '../../d2kern-113c/game/boot-init-gap-a-113c.ts'
@@ -129,6 +130,7 @@ import {
   PLAYER_GetQuestRecordForDifficulty_6FC21020_113c,
   PLAYER_GetWaypointDataForDifficulty_6FC21720_113c,
 } from '../../d2kern-113c/game/k2-laneH-0x6fc2-w1-113c.ts'
+import { CLIENT_BroadcastPlayerLeftPacket5C_6FC4BED0_113c } from '../../d2kern-113c/game/k2-laneJ-0x6fc4-w1-113c.ts'
 import { PETS_AllocAndInitPlayerPetTable_6FCB7120_113c } from '../../d2kern-113c/game/k2-w10b1-113c.ts'
 import { ITEMS_DeserializeAndPlaceItemListFromJMStream_6FC74810_113c } from '../../d2kern-113c/game/k2-w12b1-113c.ts'
 import { NET_SendPacket07_RoomTileCoords_6FCABF50_113c } from '../../d2kern-113c/game/k2-w2b3-113c.ts'
@@ -137,7 +139,10 @@ import { OBJRGN_AllocObjectControl_6FC2B9A0_113c } from '../../d2kern-113c/game/
 import { QUESTS_AllocAndInitGameQuests_6FC548A0_113c } from '../../d2kern-113c/game/k2-w3b3-113c.ts'
 import { PLAYER_AllocPlayerDataQuestBitBuffers_6FC576F0_113c } from '../../d2kern-113c/game/k2-w4b2-113c.ts'
 import { PETS_FindPetTypeByGuid_6FCB6600_113c } from '../../d2kern-113c/game/k2-w4b5-113c.ts'
-import { CLIENT_SendLoadActAndEnvStatePackets_6FCBD610_113c } from '../../d2kern-113c/game/k2-w4b6-113c.ts'
+import {
+  ACT_AllocGameActAndInitEclipse_6FCBD6F0_113c,
+  CLIENT_SendLoadActAndEnvStatePackets_6FCBD610_113c,
+} from '../../d2kern-113c/game/k2-w4b6-113c.ts'
 import { CLIENTS_SendHandshakeAndSetInitState1_6FC4AC60_113c } from '../../d2kern-113c/game/k2-w5b1-113c.ts'
 import { NET_SendPacket59_AssignPlayerAndPartyRoster_6FCAD710_113c } from '../../d2kern-113c/game/k2-w5b2-113c.ts'
 import { PACKET_Srv3C_SetSkillHotkey_6FCEBC70_113c } from '../../d2kern-113c/game/k2-w5b5-113c.ts'
@@ -148,10 +153,12 @@ import {
 import { ITEMS_ConsumeGridItemAndNotify9D_6FCF39B0_113c } from '../../d2kern-113c/game/k2-w6b6-113c.ts'
 import { PLAYER_CheckAndSendCharSaveToClient_6FC4BE20_113c } from '../../d2kern-113c/game/k2-w7b1-113c.ts'
 import { ITEMS_BroadcastUnitInventoryCommandFlags_6FCBBB10_113c } from '../../d2kern-113c/game/k2-w7b3-113c.ts'
+import { MONREG_InitGameMonsterRegionsFromGameSeed_6FCEACC0_113c } from '../../d2kern-113c/game/k2-w7b4-113c.ts'
 import {
   PLAYER_StartCastSkillOnUnitK3_113c,
   ensureK3SkillsSrvStRegistered113c,
 } from '../../d2kern-113c/game/k3-p52-sorc-handlers-113c.ts'
+import { syncVirtualTickCountK3_113c } from '../../d2kern-113c/game/k3-summon-curse-replay-113c.ts'
 import {
   SUNITNPC_BuildVendorStaticTable_6FCAF1B0_113c,
   tryApplyQuestAndNpcC2SPacketK4_113c,
@@ -171,6 +178,8 @@ import {
   initD2GameGlobalsInMem113c,
 } from '../../d2kern-113c/game/regpop-spawn-113c.ts'
 import {
+  CLIENTS_UpdatePlayerRoom113c,
+  GAME_ClearAllActRoomUpdateLists113c,
   SUNIT_FreeUnit113c,
   destroyUnitInventoryNodesIfAny113c,
 } from '../../d2kern-113c/game/replay-final11-113c.ts'
@@ -180,10 +189,13 @@ import {
 } from '../../d2kern-113c/game/quests-join-113c.ts'
 import {
   DUNGEON_CheckRoomIsTown113c,
+  GAME_UpdateGameFrame113c,
+  buildActRoomsCallees113c,
+  buildClientRoomSyncCallees113c,
   buildSliceC2SCallees113c,
   ensureSliceWorldPathMemory113c,
   getOrHydrateSliceWorld113c,
-  stepFallenSliceFrame113c,
+  registerSliceWorldForMem113c,
   syncAndPruneSliceWorld113c,
   type FallenSliceWorld113c,
   type MutablePathRoom113c,
@@ -225,6 +237,17 @@ import {
 } from '../../d2kern-113c/mem/layout.generated.ts'
 import { SparseMemory113c, type Memory113c } from '../../d2kern-113c/mem/sparse-memory.ts'
 import { SEED_InitLowSeed113c, SEED_InitSeed113c } from '../../d2kern-113c/prng.ts'
+import {
+  hydrateDrlgDataTablesIntoMemory113c,
+  registerDrlgBundleHooks113c,
+  type DrlgBundleData113c,
+} from '../../d2kern-113c/tables/drlg-datatbls-113c.ts'
+import {
+  CHAR_CLASS_CODES_113C,
+  getCharClassNameFromBin113c,
+  type CharClassCode113c,
+} from '../../d2kern-113c/tables/monster-datatbls-113c.ts'
+import { isWaypointObjectClassIdInMem113c } from '../../d2kern-113c/tables/phase2d-datatbls-113c.ts'
 import {
   D2NET_MODE_SERVER_113C,
   D2NetPacketSink113c,
@@ -301,22 +324,51 @@ export function requireValidCharClassId113c(rawClass: number): CharClassId {
   return rawClass as CharClassId
 }
 
-export function requireCharClassCode113c(charClass: number): CharacterClassCode {
+function computeCleanItemFlags113c(
+  baseFlags: number,
+  isCompact: boolean,
+  resolvedIdentified: boolean,
+  isSocketed: boolean,
+): number {
+  return (
+    ((baseFlags &
+      ~ITEM_FLAG_DELETED_113C &
+      ~ITEM_FLAG_IDENTIFIED_113C &
+      ~(isCompact ? 0 : ITEM_FLAG_COMPACT_113C)) |
+      (resolvedIdentified ? ITEM_FLAG_IDENTIFIED_113C : 0) |
+      (isCompact ? ITEM_FLAG_COMPACT_113C : 0) |
+      (isSocketed ? ITEM_FLAG_SOCKETED_113C : 0)) >>>
+    0
+  )
+}
+
+function requireValidNonCompactItemQuality113c(
+  isCompact: boolean,
+  quality: number | undefined,
+  code: string,
+  contextLabel: string,
+): void {
+  if (!isCompact && quality !== undefined) {
+    if (!Number.isInteger(quality) || quality < 1 || quality > 8) {
+      throw new RangeError(
+        `Invalid 1.13c ${contextLabel} quality=${quality} for code="${code}" (expected 1..8)`,
+      )
+    }
+  }
+}
+
+export function requireCharClassCode113c(charClass: number): CharClassCode113c {
   const validId = requireValidCharClassId113c(charClass)
-  const code = CHARACTER_CLASS_CODES[validId]
+  const code = CHAR_CLASS_CODES_113C[validId]
   if (code === undefined) {
     throw new RangeError(`Missing 1.13c character class code for class ID: ${validId}`)
   }
   return code
 }
 
-export function requireCharClassName113c(charClass: number): (typeof CHARACTER_CLASS_NAMES)[number] {
+export function requireCharClassName113c(charClass: number): string {
   const validId = requireValidCharClassId113c(charClass)
-  const name = CHARACTER_CLASS_NAMES[validId]
-  if (name === undefined) {
-    throw new RangeError(`Missing 1.13c character class name for class ID: ${validId}`)
-  }
-  return name
+  return getCharClassNameFromBin113c(validId)
 }
 
 export function requireClassSkillBase113c(charClass: number): number {
@@ -552,9 +604,9 @@ export interface D2gsKernelBridgeOptions113c {
   readonly act?: 0 | 1 | 2 | 3 | 4
   /** Starting area ID `1..136` (`default 1`, Rogue Encampment). */
   readonly areaId?: number
-  /** Room subtile origin X (`default 5520`). */
+  /** Room subtile origin X (defaults to `spawnX - roomSubtileWidth / 2` when `spawnX` is given, else `5000`). */
   readonly roomSubtileX?: number
-  /** Room subtile origin Y (`default 5880`). */
+  /** Room subtile origin Y (defaults to `spawnY - roomSubtileHeight / 2` when `spawnY` is given, else `5000`). */
   readonly roomSubtileY?: number
   /** Room subtile width (`default 80`). */
   readonly roomSubtileWidth?: number
@@ -566,6 +618,12 @@ export interface D2gsKernelBridgeOptions113c {
   readonly spawnY?: number
   /** Optional custom collision mask callback `(subX, subY) => u16Mask` (`0` = walkable floor). */
   readonly collisionMaskAt?: ((subX: number, subY: number) => number) | undefined
+  /**
+   * Optional plain-data `drlg-bundle` payload (`manifestJson` + `binData`, zero callbacks) enabling
+   * full 1.13c multi-room kernel DRLG (`DUNGEON_AllocAct113c`, `GAME_UpdateActRooms113c`, native
+   * `C2S 0x49` / `0x20` / `0x13` portal & waypoint traversal).
+   */
+  readonly drlgBundleData?: DrlgBundleData113c | undefined
   /** Additional DRLG rooms (`0x07 RoomReveal`) revealed to clients upon room entry. */
   readonly extraRevealedRooms?:
     | readonly { readonly areaId: number; readonly tileX: number; readonly tileY: number }[]
@@ -781,6 +839,9 @@ export class D2gsKernelBridge113c {
   private actIdx: 0 | 1 | 2 | 3 | 4
   private areaId: number
   private defaultRoomPtr: number
+  private readonly initialActIdx: 0 | 1 | 2 | 3 | 4
+  private readonly initialAreaId: number
+  private readonly initialSpawnRoomPtr: number
   private readonly difficultyValue: 0 | 1 | 2
   private readonly initSeedValue: number
   private readonly spawnX: number
@@ -817,6 +878,7 @@ export class D2gsKernelBridge113c {
   private readonly pSendScratch: number
   private readonly pSmallScratch: number
   private readonly adoptedSnapshot: boolean
+  private readonly hasFullDrlgWorld: boolean
 
   private nextClientId = 1
   private nextUnitId = 1
@@ -944,6 +1006,7 @@ export class D2gsKernelBridge113c {
       this.spawnY = options.spawnY !== undefined ? options.spawnY : 5920
 
       this.sliceWorld = getOrHydrateSliceWorld113c(this.m, this.pGame)
+      this.hasFullDrlgWorld = this.sliceWorld.hasFullDrlg === true
       this.activeRevealedRooms = []
       this.pRecvScratch = BRIDGE_SNAPSHOT_RECV_SCRATCH_VA_113C
       this.pSendScratch = BRIDGE_SNAPSHOT_SEND_SCRATCH_VA_113C
@@ -965,6 +1028,9 @@ export class D2gsKernelBridge113c {
           break
         }
       }
+      this.initialActIdx = this.actIdx
+      this.initialAreaId = this.areaId
+      this.initialSpawnRoomPtr = this.defaultRoomPtr
       return
     }
 
@@ -1006,18 +1072,24 @@ export class D2gsKernelBridge113c {
     ensureK3SkillsSrvStRegistered113c()
     this.ensureD2GameBitMasksGlobal()
 
-    const roomSubX = options.roomSubtileX !== undefined ? options.roomSubtileX : 5520
-    const roomSubY = options.roomSubtileY !== undefined ? options.roomSubtileY : 5880
     const roomSubW = options.roomSubtileWidth !== undefined ? options.roomSubtileWidth : 80
     const roomSubH = options.roomSubtileHeight !== undefined ? options.roomSubtileHeight : 80
-    this.spawnX = options.spawnX !== undefined ? options.spawnX : roomSubX + (roomSubW >> 1)
-    this.spawnY = options.spawnY !== undefined ? options.spawnY : roomSubY + (roomSubW > 0 ? roomSubH >> 1 : 40)
+    const defaultRoomSubX =
+      options.spawnX !== undefined ? Math.max(0, options.spawnX - (roomSubW >> 1)) : 5000
+    const defaultRoomSubY =
+      options.spawnY !== undefined ? Math.max(0, options.spawnY - (roomSubH >> 1)) : 5000
+    const roomSubX = options.roomSubtileX !== undefined ? options.roomSubtileX : defaultRoomSubX
+    const roomSubY = options.roomSubtileY !== undefined ? options.roomSubtileY : defaultRoomSubY
+    let resolvedSpawnX = options.spawnX !== undefined ? options.spawnX : roomSubX + (roomSubW >> 1)
+    let resolvedSpawnY =
+      options.spawnY !== undefined ? options.spawnY : roomSubY + (roomSubW > 0 ? roomSubH >> 1 : 40)
 
     if (options.pGame !== undefined && options.pGame !== 0) {
       this.pGame = options.pGame >>> 0
       this.wGameId = this.m.u16((this.pGame + 0x28) >>> 0) || 1
       const pAct = this.m.u32((this.pGame + 0xbc + this.actIdx * 4) >>> 0) >>> 0
       this.defaultRoomPtr = pAct !== 0 ? this.m.u32((pAct + 0x10) >>> 0) >>> 0 : 0
+      this.hasFullDrlgWorld = false
     } else {
       const booted = this.initFreshKernelWorld({
         initSeed: options.initSeed !== undefined ? options.initSeed : 0x12345678,
@@ -1033,15 +1105,31 @@ export class D2gsKernelBridge113c {
         roomSubW,
         roomSubH,
         collisionMaskAt: options.collisionMaskAt,
+        drlgBundleData: options.drlgBundleData,
+        explicitSpawnX: options.spawnX,
+        explicitSpawnY: options.spawnY,
       })
       this.pGame = booted.pGame
       this.defaultRoomPtr = booted.pRoom
       this.wGameId = booted.wGameId
+      this.hasFullDrlgWorld = booted.hasFullDrlg
+      if (booted.hasFullDrlg) {
+        resolvedSpawnX = booted.spawnX
+        resolvedSpawnY = booted.spawnY
+      }
     }
+    this.spawnX = resolvedSpawnX
+    this.spawnY = resolvedSpawnY
+    this.initialActIdx = this.actIdx
+    this.initialAreaId = this.areaId
+    this.initialSpawnRoomPtr = this.defaultRoomPtr
 
     this.applyPlayersXToKernelMemory(this.playersXValue)
 
     this.sliceWorld = this.buildSliceWorld()
+    if (this.hasFullDrlgWorld) {
+      syncAndPruneSliceWorld113c(this.sliceWorld)
+    }
     this.activeRevealedRooms = this.collectActiveRevealedRooms(this.defaultRoomPtr)
 
     this.pRecvScratch = this.m.alloc(0x600) >>> 0
@@ -1083,6 +1171,11 @@ export class D2gsKernelBridge113c {
   /** Game difficulty (`0` Normal, `1` Nightmare, `2` Hell). */
   get difficulty(): 0 | 1 | 2 {
     return this.difficultyValue
+  }
+
+  /** True when the live 1.13c multi-room kernel DRLG world is active (`pAct->pDrlg`). */
+  get hasFullDrlg(): boolean {
+    return this.sliceWorld.hasFullDrlg === true
   }
 
   /**
@@ -1400,12 +1493,7 @@ export class D2gsKernelBridge113c {
     const isCompactTxt = this.m.get(pRec, D2ItemsTxt.nDropSound) !== 0
     const isCompact = isGold || isCompactTxt
 
-    if (!isCompact && rawItem.quality !== undefined) {
-      const q = rawItem.quality
-      if (!Number.isInteger(q) || q < 1 || q > 8) {
-        throw new RangeError(`Invalid 1.13c initial item quality=${q} for code="${code}" (expected 1..8)`)
-      }
-    }
+    requireValidNonCompactItemQuality113c(isCompact, rawItem.quality, code, 'initial item')
 
     const hasExplicitFlags = rawItem.rawFlags !== undefined || rawItem.flags !== undefined
     const defaultFlags = rawItem.identified === false ? 0 : ITEM_FLAG_IDENTIFIED_113C
@@ -1436,15 +1524,7 @@ export class D2gsKernelBridge113c {
           socketedChildCount > 0),
     )
 
-    const cleanFlags =
-      ((baseFlags &
-        ~ITEM_FLAG_DELETED_113C &
-        ~ITEM_FLAG_IDENTIFIED_113C &
-        ~(isCompact ? 0 : ITEM_FLAG_COMPACT_113C)) |
-        (resolvedIdentified ? ITEM_FLAG_IDENTIFIED_113C : 0) |
-        (isCompact ? ITEM_FLAG_COMPACT_113C : 0) |
-        (isSocketed ? ITEM_FLAG_SOCKETED_113C : 0)) >>>
-      0
+    const cleanFlags = computeCleanItemFlags113c(baseFlags, isCompact, resolvedIdentified, isSocketed)
 
     const filteredStats =
       isSocketed && rawItem.stats !== undefined
@@ -1888,15 +1968,7 @@ export class D2gsKernelBridge113c {
       !isCompact &&
         (itemData.socketed || (baseFlags & ITEM_FLAG_SOCKETED_113C) !== 0 || resolvedTotalSockets > 0),
     )
-    const cleanFlags =
-      ((baseFlags &
-        ~ITEM_FLAG_DELETED_113C &
-        ~ITEM_FLAG_IDENTIFIED_113C &
-        ~(isCompact ? 0 : ITEM_FLAG_COMPACT_113C)) |
-        (resolvedIdentified ? ITEM_FLAG_IDENTIFIED_113C : 0) |
-        (isCompact ? ITEM_FLAG_COMPACT_113C : 0) |
-        (isSocketed ? ITEM_FLAG_SOCKETED_113C : 0)) >>>
-      0
+    const cleanFlags = computeCleanItemFlags113c(baseFlags, isCompact, resolvedIdentified, isSocketed)
     const goldAmt = isGold
       ? Math.max(0, Math.trunc(itemData.goldAmount ?? itemData.quantity ?? 1))
       : undefined
@@ -2023,7 +2095,12 @@ export class D2gsKernelBridge113c {
     if (nClassId < 0) {
       throw new Error(`Unknown 1.13c item code "${code}" in kernel ItemsTxt linker`)
     }
-    const pRoom = this.defaultRoomPtr >>> 0
+    const { pRec } = this.getKernelItemsTxtPtrByCode(code)
+    const isGold = code.toLowerCase() === 'gld'
+    const isCompactTxt = m.get(pRec, D2ItemsTxt.nDropSound) !== 0
+    const isCompact = isGold || isCompactTxt
+    requireValidNonCompactItemQuality113c(isCompact, rawItem.quality, code, 'ground item')
+    const pRoom = this.resolveRoomAtSubtile(x | 0, y | 0)
     if (pRoom === 0) {
       throw new Error(`Cannot spawn kernel ground item "${code}" without an active room`)
     }
@@ -2105,7 +2182,6 @@ export class D2gsKernelBridge113c {
     const assignedId = m.get(pItem, D2UnitStrc.dwUnitId) >>> 0
     this.syncItemUnitIdCounters()
 
-    const isGold = code.toLowerCase() === 'gld'
     const hasExplicitFlags = rawItem.rawFlags !== undefined || rawItem.flags !== undefined
     const defaultFlags = rawItem.identified === false ? 0 : ITEM_FLAG_IDENTIFIED_113C
     const baseFlags = Number(rawItem.rawFlags ?? rawItem.flags ?? defaultFlags)
@@ -2115,12 +2191,14 @@ export class D2gsKernelBridge113c {
         : hasExplicitFlags
           ? (baseFlags & ITEM_FLAG_IDENTIFIED_113C) !== 0
           : true
-    const cleanFlags =
-      ((baseFlags &
-        ~ITEM_FLAG_DELETED_113C &
-        ~(rawItem.identified === false && !hasExplicitFlags ? ITEM_FLAG_IDENTIFIED_113C : 0)) |
-        (isGold ? ITEM_FLAG_COMPACT_113C : 0)) >>>
-      0
+    const isSocketed = Boolean(
+      !isCompact &&
+        (rawItem.socketed ||
+          (baseFlags & ITEM_FLAG_SOCKETED_113C) !== 0 ||
+          validatedSocketChildren.length > 0 ||
+          (rawItem.totalSockets ?? 0) > 0),
+    )
+    const cleanFlags = computeCleanItemFlags113c(baseFlags, isCompact, resolvedIdentified, isSocketed)
     const normalizedInput: ItemData = {
       opcode: 0x9c,
       action: dropAction === 'drop' ? 0x02 : 0x00,
@@ -2434,10 +2512,78 @@ export class D2gsKernelBridge113c {
       minionIdsByLeaderId,
       lastFrameOrd: [],
       lastFrameDmg: [],
-      hasFullDrlg: false,
+      hasFullDrlg: this.hasFullDrlgWorld,
     }
     this.syncUnitIntoSliceWorld(world)
+    registerSliceWorldForMem113c(m, world)
     return world
+  }
+
+  private findActiveRoomInActAtSubtile(pAct: number, subX: number, subY: number): number {
+    const actPtr = pAct >>> 0
+    if (actPtr === 0) return 0
+    let rPtr = this.m.u32((actPtr + 0x10) >>> 0) >>> 0
+    let guard = 0
+    while (rPtr !== 0 && guard++ < 512) {
+      const rx = this.m.get(rPtr, D2ActiveRoomStrc.nSubtileX) | 0
+      const ry = this.m.get(rPtr, D2ActiveRoomStrc.nSubtileY) | 0
+      const rw = this.m.get(rPtr, D2ActiveRoomStrc.nSubtileWidth) | 0
+      const rh = this.m.get(rPtr, D2ActiveRoomStrc.nSubtileHeight) | 0
+      if (subX >= rx && subX < rx + rw && subY >= ry && subY < ry + rh) {
+        return rPtr
+      }
+      rPtr = this.m.get(rPtr, D2ActiveRoomStrc.pRoomNext) >>> 0
+    }
+    return 0
+  }
+
+  private resolveRoomAtSubtile(
+    subX: number,
+    subY: number,
+    fallbackRoom: number = this.defaultRoomPtr,
+  ): number {
+    const base = fallbackRoom >>> 0
+    if (base !== 0) {
+      const found = ROOM_FindRoomContainingSubtile113c(this.m, base, subX | 0, subY | 0) >>> 0
+      if (found !== 0) return found
+    }
+    if (this.pGame !== 0) {
+      const pCurAct = this.m.u32((this.pGame + 0xbc + this.actIdx * 4) >>> 0) >>> 0
+      const inCurAct = this.findActiveRoomInActAtSubtile(pCurAct, subX, subY)
+      if (inCurAct !== 0) return inCurAct
+      for (let act = 0; act < 5; act++) {
+        if (act === this.actIdx) continue
+        const pAct = this.m.u32((this.pGame + 0xbc + act * 4) >>> 0) >>> 0
+        const inOtherAct = this.findActiveRoomInActAtSubtile(pAct, subX, subY)
+        if (inOtherAct !== 0) return inOtherAct
+      }
+    }
+    return base
+  }
+
+  private syncLivePlayerRoomAndAreaState(): void {
+    if (this.adoptedSnapshot || !this.sliceWorld.hasFullDrlg) return
+    for (const entry of this.clients.values()) {
+      if (entry.closed || entry.pPlayer === 0) continue
+      if (
+        entry.pClient !== 0 &&
+        (this.m.u32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) >>> 0) === 5
+      ) {
+        continue
+      }
+      const pPlrRoom = UNITS_GetRoom113c(this.m, entry.pPlayer) >>> 0
+      if (pPlrRoom === 0) continue
+      this.defaultRoomPtr = pPlrRoom
+      const nextAreaId = DUNGEON_GetLevelIdFromRoom113c(this.m, pPlrRoom) | 0
+      if (nextAreaId >= 1 && nextAreaId <= 136 && nextAreaId !== this.areaId) {
+        this.areaId = nextAreaId
+        this.actIdx = areaIdToActIdx113c(nextAreaId)
+        if (this.onAreaChange !== undefined) {
+          this.onAreaChange(this.areaId, this.actIdx)
+        }
+      }
+      break
+    }
   }
 
   private syncUnitIntoSliceWorld(world: FallenSliceWorld113c = this.sliceWorld): void {
@@ -2518,8 +2664,19 @@ export class D2gsKernelBridge113c {
     readonly roomSubW: number
     readonly roomSubH: number
     readonly collisionMaskAt?: ((subX: number, subY: number) => number) | undefined
-  }): { readonly pGame: number; readonly pRoom: number; readonly wGameId: number } {
+    readonly drlgBundleData?: DrlgBundleData113c | undefined
+    readonly explicitSpawnX?: number | undefined
+    readonly explicitSpawnY?: number | undefined
+  }): {
+    readonly pGame: number
+    readonly pRoom: number
+    readonly wGameId: number
+    readonly spawnX: number
+    readonly spawnY: number
+    readonly hasFullDrlg: boolean
+  } {
     const m = this.m
+    syncVirtualTickCountK3_113c(m, 0)
     const pGame = m.alloc(D2GameStrc_SIZE) >>> 0
     const wGameId = 1
     m.setU16((pGame + 0x28) >>> 0, wGameId)
@@ -2541,6 +2698,78 @@ export class D2gsKernelBridge113c {
     m.setU32((pGame + 0x1d28) >>> 0, pArena)
 
     EVENT_InitTimerQueue113c(m, pGame)
+
+    // `GAME_CreateNewGame` -> `OBJRGN_AllocObjectControl` (`0x6FC2B9A0`), `QUESTS_AllocAndInitGameQuests`
+    // (`0x6FC548A0`), and `NPCS_InitGameNpcControl` (`0x6FCAFBE0`) MUST precede Act allocation so
+    // `ACT_AllocGameActAndInitEclipse_6FCBD6F0_113c` sees live `pQuestControl (+0x10F4)`.
+    if (m.u32((pGame + 0x10f0) >>> 0) === 0) {
+      const savedObjGameSeedLo = m.u32((pGame + 0xd0) >>> 0) >>> 0
+      const savedObjGameSeedHi = m.u32((pGame + 0xd4) >>> 0) >>> 0
+      OBJRGN_AllocObjectControl_6FC2B9A0_113c(m, pGame)
+      m.setU32((pGame + 0xd0) >>> 0, savedObjGameSeedLo)
+      m.setU32((pGame + 0xd4) >>> 0, savedObjGameSeedHi)
+    }
+
+    hydrateD2GameQuestDescriptorData113c(m)
+    QUESTS_AllocAndInitGameQuests_6FC548A0_113c(m, pGame)
+
+    if (!hasLoadedU32_113c(m, 0x6fd31c0c)) {
+      m.setU32(0x6fd31c0c, 0)
+    }
+    if (!hasLoadedU32_113c(m, 0x6fd31c10)) {
+      m.setU32(0x6fd31c10, 0)
+    }
+    if (!hasLoadedU32_113c(m, 0x6fd301f0)) {
+      m.fill(0x6fd301f0, 0x128, 0)
+    }
+    for (let vIdx = 0; vIdx <= 0x10; vIdx++) {
+      SUNITNPC_BuildVendorStaticTable_6FCAF1B0_113c(m, vIdx)
+    }
+    NPCS_InitGameNpcControl_6FCAFBE0_113c(m, pGame)
+
+    if (cfg.drlgBundleData !== undefined) {
+      hydrateDrlgDataTablesIntoMemory113c(m)
+      registerDrlgBundleHooks113c(m, cfg.drlgBundleData)
+      MONREG_InitGameMonsterRegionsFromGameSeed_6FCEACC0_113c(m, pGame)
+      ACT_AllocGameActAndInitEclipse_6FCBD6F0_113c(m, pGame, cfg.act)
+      const pAct = m.u32((pGame + 0xbc + cfg.act * 4) >>> 0) >>> 0
+      if (pAct === 0) {
+        throw new Error(`ACT_AllocGameActAndInitEclipse_6FCBD6F0_113c failed for act=${cfg.act}`)
+      }
+      const pSpawnBuf = m.alloc(16) >>> 0
+      const pOutX = pSpawnBuf
+      const pOutY = (pSpawnBuf + 4) >>> 0
+      m.setU32(pOutX, 0)
+      m.setU32(pOutY, 0)
+      const pSpawnRoom =
+        DUNGEON_FindFreeSpawnPositionInLevel113c(m, pAct, cfg.areaId, 0, pOutX, pOutY, 2) >>> 0
+      if (pSpawnRoom === 0) {
+        throw new Error(
+          `DUNGEON_FindFreeSpawnPositionInLevel113c failed for act=${cfg.act} areaId=${cfg.areaId}`,
+        )
+      }
+      let finalRoom = pSpawnRoom
+      let finalSpawnX = m.u32(pOutX) | 0
+      let finalSpawnY = m.u32(pOutY) | 0
+      if (cfg.explicitSpawnX !== undefined && cfg.explicitSpawnY !== undefined) {
+        const explicitRoom =
+          ROOM_FindRoomContainingSubtile113c(m, pSpawnRoom, cfg.explicitSpawnX | 0, cfg.explicitSpawnY | 0) >>> 0
+        if (explicitRoom !== 0) {
+          finalRoom = explicitRoom
+          finalSpawnX = cfg.explicitSpawnX | 0
+          finalSpawnY = cfg.explicitSpawnY | 0
+        }
+      }
+      return {
+        pGame,
+        pRoom: finalRoom,
+        wGameId,
+        spawnX: finalSpawnX,
+        spawnY: finalSpawnY,
+        hasFullDrlg: true,
+      }
+    }
+
     this.ensureMonRegForArea(cfg.areaId, pGame)
 
     const pAct = m.alloc(D2ActStrc_SIZE) >>> 0
@@ -2607,40 +2836,14 @@ export class D2gsKernelBridge113c {
     m.set(pAct, D2ActStrc.pActMisc, pActMisc)
     m.setU32((pGame + 0xbc + cfg.act * 4) >>> 0, pAct)
 
-    // `GAME_CreateNewGame` -> `OBJRGN_AllocObjectControl` (`0x6FC2B9A0`): builds
-    // `pGame->pObjectControl (+0x10F0)` (per-level regions, shrine buckets, object seed) while
-    // preserving `pGame->tSeed (+0xD0..+0xD4)` so existing fresh-world RNG sequences stay exact.
-    if (m.u32((pGame + 0x10f0) >>> 0) === 0) {
-      const savedObjGameSeedLo = m.u32((pGame + 0xd0) >>> 0) >>> 0
-      const savedObjGameSeedHi = m.u32((pGame + 0xd4) >>> 0) >>> 0
-      OBJRGN_AllocObjectControl_6FC2B9A0_113c(m, pGame)
-      m.setU32((pGame + 0xd0) >>> 0, savedObjGameSeedLo)
-      m.setU32((pGame + 0xd4) >>> 0, savedObjGameSeedHi)
+    return {
+      pGame,
+      pRoom,
+      wGameId,
+      spawnX: cfg.explicitSpawnX !== undefined ? cfg.explicitSpawnX : cfg.roomSubX + (cfg.roomSubW >> 1),
+      spawnY: cfg.explicitSpawnY !== undefined ? cfg.explicitSpawnY : cfg.roomSubY + (cfg.roomSubH >> 1),
+      hasFullDrlg: false,
     }
-
-    // `GAME_CreateNewGame` -> `QUESTS_AllocAndInitGameQuests` (`D2Game:0x6FC548A0`) over the static
-    // `.data` quest descriptors (`0x6FD2DBE8..0x6FD2DF8F`): builds `pGame->pQuestControl (+0x10F4)`.
-    hydrateD2GameQuestDescriptorData113c(m)
-    QUESTS_AllocAndInitGameQuests_6FC548A0_113c(m, pGame)
-
-    // `GAME_CreateNewGame` -> `SUNITNPC_BuildVendorStaticTable` (`0x6FCAF1B0`) + `NPCS_InitGameNpcControl`
-    // (`0x6FCAFBE0`): builds `pGame->pNpcControl (+0x1D24)` so `PLAYER_LevelUp_6FD0B090_113c` ->
-    // `NPCS_RecordEvent4ForActiveNpcSlots_6FCAF720_113c` operates on authentic kernel NPC control state.
-    if (!hasLoadedU32_113c(m, 0x6fd31c0c)) {
-      m.setU32(0x6fd31c0c, 0)
-    }
-    if (!hasLoadedU32_113c(m, 0x6fd31c10)) {
-      m.setU32(0x6fd31c10, 0)
-    }
-    if (!hasLoadedU32_113c(m, 0x6fd301f0)) {
-      m.fill(0x6fd301f0, 0x128, 0)
-    }
-    for (let vIdx = 0; vIdx <= 0x10; vIdx++) {
-      SUNITNPC_BuildVendorStaticTable_6FCAF1B0_113c(m, vIdx)
-    }
-    NPCS_InitGameNpcControl_6FCAFBE0_113c(m, pGame)
-
-    return { pGame, pRoom, wGameId }
   }
 
   /** Subscribe to discrete uncompressed S2C game-stream packets emitted by `d2kern-113c`. */
@@ -2914,8 +3117,9 @@ export class D2gsKernelBridge113c {
       }
     }
 
-    stepFallenSliceFrame113c(this.sliceWorld, [])
+    GAME_UpdateGameFrame113c(this.m, this.pGame)
     this.syncItemUnitIdCounters()
+    this.syncLivePlayerRoomAndAreaState()
     this.virtualTickMs = (this.virtualTickMs + D2GS_KERNEL_FRAME_MS_113C) >>> 0
 
     if (!this.adoptedSnapshot) {
@@ -2936,6 +3140,7 @@ export class D2gsKernelBridge113c {
           const lifePct = Math.min(100, Math.max(0, Math.trunc((curHp * 100) / maxHp)))
           for (const recipient of this.clients.values()) {
             if (recipient.closed || recipient.pClient === 0) continue
+            if (this.sliceWorld.hasFullDrlg && recipient.clientId === entry.clientId) continue
             if (this.m.u32((recipient.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) !== 4) {
               continue
             }
@@ -2986,22 +3191,22 @@ export class D2gsKernelBridge113c {
    * and broadcast S2C `0xAC AssignNpc` via `D2GAME_PACKET_SendMonsterAssign113c` (`0x6FCACA20`)
    * to all in-game clients.
    */
-  spawnMonsterInRoom(opts: SpawnBridgeMonsterOptions113c): {
+  createKernelMonsterInRoom(opts: SpawnBridgeMonsterOptions113c): {
     readonly pMonster: number
     readonly unitId: number
   } {
     if (!Number.isInteger(opts.classId) || opts.classId < 0 || opts.classId > 0xffffffff) {
-      throw new RangeError(`Invalid 1.13c monster classId=${opts.classId} in spawnMonsterInRoom`)
+      throw new RangeError(`Invalid 1.13c monster classId=${opts.classId} in createKernelMonsterInRoom`)
     }
     const classId = opts.classId
     const pMonStats = DATATBLS_GetMonStatsTxtRecordInline113c(this.m, classId) >>> 0
     if (pMonStats === 0) {
-      throw new Error(`Unknown 1.13c MonStats classId=${classId} in spawnMonsterInRoom`)
+      throw new Error(`Unknown 1.13c MonStats classId=${classId} in createKernelMonsterInRoom`)
     }
     const pMonStats2 =
       DATATBLS_GetMonStats2TxtRecordFromMonStatsIdInline113c(this.m, classId) >>> 0
     if (pMonStats2 === 0) {
-      throw new Error(`Unknown 1.13c MonStats2 record for classId=${classId} in spawnMonsterInRoom`)
+      throw new Error(`Unknown 1.13c MonStats2 record for classId=${classId} in createKernelMonsterInRoom`)
     }
     const sgpt = hasLoadedU32_113c(this.m, D2COMMON_SGPT_DATATABLES_VA_113C)
       ? (this.m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0)
@@ -3012,20 +3217,16 @@ export class D2gsKernelBridge113c {
       (this.m.u32((sgpt + 0xb74) >>> 0) | 0) <= 0
     ) {
       throw new Error(
-        `Missing 1.13c MonLvl.txt table in sgptDataTables during spawnMonsterInRoom (classId=${classId})`,
+        `Missing 1.13c MonLvl.txt table in sgptDataTables during createKernelMonsterInRoom (classId=${classId})`,
       )
     }
 
     const posX = opts.x | 0
     const posY = opts.y | 0
-    const foundRoom =
-      this.defaultRoomPtr !== 0
-        ? (ROOM_FindRoomContainingSubtile113c(this.m, this.defaultRoomPtr, posX, posY) >>> 0)
-        : 0
-    const pRoom = foundRoom !== 0 ? foundRoom : this.defaultRoomPtr
+    const pRoom = this.resolveRoomAtSubtile(posX, posY)
     if (pRoom === 0) {
       throw new Error(
-        `Missing active D2ActiveRoomStrc in spawnMonsterInRoom (classId=${classId} at ${posX},${posY})`,
+        `Missing active D2ActiveRoomStrc in createKernelMonsterInRoom (classId=${classId} at ${posX},${posY})`,
       )
     }
     const roomLevelId = DUNGEON_GetLevelIdFromRoom113c(this.m, pRoom) | 0
@@ -3140,14 +3341,18 @@ export class D2gsKernelBridge113c {
       unitId,
       this.pGame,
     )
-    const pObjAct = this.m.u32((this.pGame + 0xbc + this.actIdx * 4) >>> 0) >>> 0
-    this.m.set(pObject, D2UnitStrc.nAct, this.actIdx & 0xff)
+    const pObjRoom = this.resolveRoomAtSubtile(opts.x | 0, opts.y | 0)
+    const objRoomAreaId = pObjRoom !== 0 ? (DUNGEON_GetLevelIdFromRoom113c(this.m, pObjRoom) | 0) : 0
+    const objActIdx =
+      objRoomAreaId >= 1 && objRoomAreaId <= 136 ? areaIdToActIdx113c(objRoomAreaId) : this.actIdx
+    const pObjAct = this.m.u32((this.pGame + 0xbc + objActIdx * 4) >>> 0) >>> 0
+    this.m.set(pObject, D2UnitStrc.nAct, objActIdx & 0xff)
     this.m.set(pObject, D2UnitStrc.pAct, pObjAct)
     this.m.set(pObject, D2UnitStrc.dwAnimMode, mode)
     this.m.setU32((pObject + 0x80) >>> 0, this.pGame)
 
     const pStaticPath = this.m.alloc(0x20) >>> 0
-    this.m.setU32(pStaticPath, this.defaultRoomPtr >>> 0)
+    this.m.setU32(pStaticPath, pObjRoom)
     this.m.setU32((pStaticPath + 0x0c) >>> 0, opts.x >>> 0)
     this.m.setU32((pStaticPath + 0x10) >>> 0, opts.y >>> 0)
     this.m.set(pObject, D2UnitStrc.pPath, pStaticPath)
@@ -3158,8 +3363,8 @@ export class D2gsKernelBridge113c {
     this.m.setU8((pObjData + 0x04) >>> 0, flags)
     this.m.set(pObject, D2UnitStrc.pUnitData, pObjData)
 
-    if (this.defaultRoomPtr !== 0) {
-      UNITROOM_AddUnitToRoom113c(this.m, pObject, this.defaultRoomPtr)
+    if (pObjRoom !== 0) {
+      UNITROOM_AddUnitToRoom113c(this.m, pObject, pObjRoom)
     }
     this.insertUnitIntoGameHash(pObject, UNIT_OBJECT_113C, unitId)
     this.syncUnitIntoSliceWorld()
@@ -3517,7 +3722,8 @@ export class D2gsKernelBridge113c {
     writeFixedAscii16(m, (pClient + 0x0d) >>> 0, charName)
     m.setU32((pClient + 0x19c) >>> 0, this.virtualTickMs >>> 0)
     m.setU32((pClient + 0x1a8) >>> 0, this.pGame)
-    m.setU8((pClient + 0x1ac) >>> 0, this.actIdx & 0xff)
+    const clientInitAct = this.hasFullDrlgWorld ? this.initialActIdx : this.actIdx
+    m.setU8((pClient + 0x1ac) >>> 0, clientInitAct & 0xff)
 
     m.setU32((pClient + 0x1b8) >>> 0, 0)
     m.setU32((pClient + 0x1bc) >>> 0, 0)
@@ -3705,7 +3911,7 @@ export class D2gsKernelBridge113c {
       }
 
       case 0x69: {
-        // `0x69 LeaveGame` (1B, `0x6FCEB08A` -> `0x6FC4DC70` -> `0x6FCAA4A0` `0x06 GameLogoutSuccess` + `#10000`)
+        // `0x69 LeaveGame` (1B, `0x6FCEB08A` -> `0x6FC4DC70` -> `0x6FCAA4A0` `0x06 GameLogoutSuccess` + `0x6FC4BED0` `0x5C` + `#10000`)
         this.flushClientQueueToSink(entry)
         this.m.setU8(this.pSendScratch, 0x06)
         this.packetSink.dispatchIat(D2GAME_NET_IAT_VA_113C.sendPacket_10002, this.m, [
@@ -3716,17 +3922,49 @@ export class D2gsKernelBridge113c {
         ])
         this.drainSinkToConsumers()
 
+        this.m.setU32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0, 5)
         if (entry.pPlayer !== 0) {
+          CLIENT_BroadcastPlayerLeftPacket5C_6FC4BED0_113c(this.m, entry.pClient, this.pGame)
           const pRoom = UNITS_GetRoom113c(this.m, entry.pPlayer) >>> 0
-          if (pRoom !== 0) {
+          if (this.sliceWorld.hasFullDrlg) {
+            CLIENTS_SetPlayerCurrentRoom113c(this.m, entry.pClient, 0)
+            // Drop any room-hide packets queued onto the disconnecting client after `0x06`
+            this.m.setU32((entry.pClient + 0x1b8) >>> 0, 0)
+            this.m.setU32((entry.pClient + 0x1bc) >>> 0, 0)
+            if (pRoom !== 0) {
+              UNITROOM_RemoveUnitFromRoom113c(this.m, entry.pPlayer)
+            }
+          } else if (pRoom !== 0) {
             UNITROOM_RemoveUnitFromRoom113c(this.m, entry.pPlayer)
             DUNGEON_RemoveClientFromRoom113c(this.m, pRoom, entry.pClient)
           }
+          this.removeUnitFromGameHash(entry.pPlayer, UNIT_PLAYER, entry.playerUnitId)
         }
-        this.m.setU32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0, 5)
+        // Unlink disconnected client from `pGame->pClientList (+0x88)` so `0x6FC4D9B0` does not
+        // treat `dwClientState == 5` as an active act-transitioning client on future frames.
+        let pPrev = 0
+        let pCur = this.m.u32((this.pGame + 0x88) >>> 0) >>> 0
+        let unlinkGuard = 0
+        while (pCur !== 0 && unlinkGuard++ < 64) {
+          const pNext = this.m.u32((pCur + 0x4a8) >>> 0) >>> 0
+          if (pCur === (entry.pClient >>> 0)) {
+            if (pPrev === 0) {
+              this.m.setU32((this.pGame + 0x88) >>> 0, pNext)
+            } else {
+              this.m.setU32((pPrev + 0x4a8) >>> 0, pNext)
+            }
+            this.m.setU32((entry.pClient + 0x4a8) >>> 0, 0)
+            break
+          }
+          pPrev = pCur
+          pCur = pNext
+        }
+        this.sliceClientById.delete(clientId)
         this.packetSink.dispatchIat(D2GAME_NET_IAT_VA_113C.disconnectClient_10000, this.m, [
           clientId,
         ])
+        this.flushAllClientQueuesToSink()
+        this.drainSinkToConsumers()
         break
       }
 
@@ -3770,15 +4008,26 @@ export class D2gsKernelBridge113c {
     }
 
     const pPlayer = entry.pPlayer >>> 0
-    const pRoom = (UNITS_GetRoom113c(m, pPlayer) || this.defaultRoomPtr) >>> 0
+    const useFullDrlg = this.sliceWorld.hasFullDrlg === true
+    const pRoom =
+      (UNITS_GetRoom113c(m, pPlayer) || (useFullDrlg ? this.initialSpawnRoomPtr : this.defaultRoomPtr)) >>>
+      0
+    if (!this.adoptedSnapshot) {
+      m.setU8((entry.pClient + 0x1ac) >>> 0, m.get(pPlayer, D2UnitStrc.nAct) & 0xff)
+    }
 
     m.setU32((entry.pClient + 0x16c) >>> 0, UNIT_PLAYER)
     m.setU32((entry.pClient + 0x170) >>> 0, entry.playerUnitId >>> 0)
     m.setU32((entry.pClient + D2ClientStrcOffsets.pPlayer) >>> 0, pPlayer)
-    m.setU32((entry.pClient + 0x1b4) >>> 0, pRoom)
-
-    if (pRoom !== 0) {
-      DUNGEON_AddClientToRoom113c(m, pRoom, entry.pClient)
+    if (useFullDrlg) {
+      // Leave `pClient->pRoom (+0x1B4) = 0` until `CLIENTS_SetPlayerCurrentRoom113c` runs below
+      // so `0x6FC6B1D0` -> `0x6FCBDC10` emits `0x07` and registers the client across all adjacent rooms.
+      m.setU32((entry.pClient + 0x1b4) >>> 0, 0)
+    } else {
+      m.setU32((entry.pClient + 0x1b4) >>> 0, pRoom)
+      if (pRoom !== 0) {
+        DUNGEON_AddClientToRoom113c(m, pRoom, entry.pClient)
+      }
     }
 
     this.sliceClientById.set(entry.clientId, pPlayer)
@@ -3820,17 +4069,44 @@ export class D2gsKernelBridge113c {
     CLIENT_SendLoadActAndEnvStatePackets_6FCBD610_113c(m, entry.pClient, this.pGame)
 
     // 3. `0x07 RoomReveal` (`MapAdd`, 6B) (`0x6FCABF50`)
-    this.activeRevealedRooms = this.collectActiveRevealedRooms(pRoom)
-    for (let i = 0; i < this.activeRevealedRooms.length; i++) {
-      const rm = this.activeRevealedRooms[i]!
-      NET_SendPacket07_RoomTileCoords_6FCABF50_113c(
-        m,
-        rm.tileX & 0xffff,
-        rm.tileY & 0xffff,
-        entry.pClient,
-        rm.areaId & 0xff,
-      )
+    if (useFullDrlg && pRoom !== 0) {
       flushIfNearCapacity()
+      CLIENTS_SetPlayerCurrentRoom113c(m, entry.pClient, pRoom)
+      flushIfNearCapacity()
+      GAME_UpdateActRooms113c(m, this.pGame, buildActRoomsCallees113c(this.sliceWorld))
+      syncAndPruneSliceWorld113c(this.sliceWorld)
+      CLIENTS_UpdatePlayerRoom113c(m, entry.pClient, this.pGame, {
+        syncCallees: buildClientRoomSyncCallees113c(this.sliceWorld, entry.pClient, pPlayer),
+        ignoreActDirtyFlag: true,
+        skipArenaSync: true,
+        skipRefreshUnit: true,
+      })
+      if (this.clients.size <= 1) {
+        GAME_ClearAllActRoomUpdateLists113c(m, this.pGame)
+        for (const pUnit of this.sliceWorld.unitsByKey.values()) {
+          const curFlags = m.get(pUnit, D2UnitStrc.dwFlags) >>> 0
+          if ((curFlags & 0x11) !== 0) {
+            const cleared = (curFlags & ~0x11) >>> 0
+            m.set(pUnit, D2UnitStrc.dwFlags, cleared)
+            const pu = this.sliceWorld.pathUnitByPtr.get(pUnit)
+            if (pu !== undefined) pu.dwFlags = cleared
+          }
+        }
+      }
+      flushIfNearCapacity()
+    } else {
+      this.activeRevealedRooms = this.collectActiveRevealedRooms(pRoom)
+      for (let i = 0; i < this.activeRevealedRooms.length; i++) {
+        const rm = this.activeRevealedRooms[i]!
+        NET_SendPacket07_RoomTileCoords_6FCABF50_113c(
+          m,
+          rm.tileX & 0xffff,
+          rm.tileY & 0xffff,
+          entry.pClient,
+          rm.areaId & 0xff,
+        )
+        flushIfNearCapacity()
+      }
     }
 
     // 4. `0x15 ReassignPlayer` (11B, `bFlash = 1`) (`0x6FCEBB10`)
@@ -3970,72 +4246,75 @@ export class D2gsKernelBridge113c {
     flushIfNearCapacity()
 
     // 8. Active room monsters (`0xAC AssignNpc`, `0x6FCACA20`), objects (`0x51 AssignObject`) &
-    // ground `UNIT_ITEM` units (`0x9C`, deduped across `pRoom` + `pGame + 0x1720` for `this.areaId`)
-    const sentGroundItemPtrs = new Set<number>()
-    if (pRoom !== 0) {
-      let pUnit = m.get(pRoom, D2ActiveRoomStrc.pUnitFirst) >>> 0
-      let guard = 0
-      while (pUnit !== 0 && guard++ < 2048) {
-        const uType = m.get(pUnit, D2UnitStrc.dwUnitType) >>> 0
-        if (uType === UNIT_MONSTER) {
-          D2GAME_PACKET_SendMonsterAssign113c(
-            m,
-            pUnit,
-            entry.pClient,
-            D2COMMON_SGPT_DATATABLES_VA_113C,
-            this.gapBCallees,
-          )
-          flushIfNearCapacity()
-        } else if (uType === 2) {
-          const objId = m.get(pUnit, D2UnitStrc.dwUnitId) >>> 0
-          const objClass = m.get(pUnit, D2UnitStrc.dwClassId) & 0xffff
-          const objX = UNITS_GetX113c(m, pUnit) & 0xffff
-          const objY = UNITS_GetY113c(m, pUnit) & 0xffff
-          const objMode = m.get(pUnit, D2UnitStrc.dwAnimMode) & 0xff
-          const pObjData = m.get(pUnit, D2UnitStrc.pUnitData) >>> 0
-          const objFlags = pObjData !== 0 ? m.u8((pObjData + 0x04) >>> 0) : 0
-          this.queueBytesToClientBuffer(
-            m,
-            entry.pClient,
-            this.encodePacket0x51AssignObject(objId, objClass, objX, objY, objMode, objFlags),
-          )
-          flushIfNearCapacity()
-        } else if (uType === UNIT_ITEM_113C) {
-          const itemMode = m.get(pUnit, D2UnitStrc.dwAnimMode) >>> 0
-          if (itemMode === 3 || itemMode === 5) {
-            S2C_SendPacket9C_ItemActionWorld113c(m, entry.pClient, pUnit, 0x00, 0, 0)
-            sentGroundItemPtrs.add(pUnit)
+    // ground `UNIT_ITEM` units (`0x9C`) — skipped under `useFullDrlg` because `0x6FC6B1D0` +
+    // `0x6FC6B400` already streamed all units in `pRoom` and its adjacent DRLG rooms.
+    if (!useFullDrlg) {
+      const sentGroundItemPtrs = new Set<number>()
+      if (pRoom !== 0) {
+        let pUnit = m.get(pRoom, D2ActiveRoomStrc.pUnitFirst) >>> 0
+        let guard = 0
+        while (pUnit !== 0 && guard++ < 2048) {
+          const uType = m.get(pUnit, D2UnitStrc.dwUnitType) >>> 0
+          if (uType === UNIT_MONSTER) {
+            D2GAME_PACKET_SendMonsterAssign113c(
+              m,
+              pUnit,
+              entry.pClient,
+              D2COMMON_SGPT_DATATABLES_VA_113C,
+              this.gapBCallees,
+            )
             flushIfNearCapacity()
-          }
-        }
-        pUnit = m.get(pUnit, D2UnitStrc.pRoomUnitNext) >>> 0
-      }
-    }
-    if (this.pGame !== 0) {
-      const activeAreaId = this.areaId | 0
-      const itemHashBase = (this.pGame + SUNIT_HASH_OFFSET_BY_TYPE_113C[UNIT_ITEM_113C]!) >>> 0
-      for (let b = 0; b < 128; b++) {
-        let pHashItem = m.u32((itemHashBase + (b << 2)) >>> 0) >>> 0
-        let hashGuard = 0
-        while (pHashItem !== 0 && hashGuard++ < 256) {
-          if (
-            !sentGroundItemPtrs.has(pHashItem) &&
-            m.get(pHashItem, D2UnitStrc.dwUnitType) === UNIT_ITEM_113C
-          ) {
-            const itemMode = m.get(pHashItem, D2UnitStrc.dwAnimMode) >>> 0
+          } else if (uType === 2) {
+            const objId = m.get(pUnit, D2UnitStrc.dwUnitId) >>> 0
+            const objClass = m.get(pUnit, D2UnitStrc.dwClassId) & 0xffff
+            const objX = UNITS_GetX113c(m, pUnit) & 0xffff
+            const objY = UNITS_GetY113c(m, pUnit) & 0xffff
+            const objMode = m.get(pUnit, D2UnitStrc.dwAnimMode) & 0xff
+            const pObjData = m.get(pUnit, D2UnitStrc.pUnitData) >>> 0
+            const objFlags = pObjData !== 0 ? m.u8((pObjData + 0x04) >>> 0) : 0
+            this.queueBytesToClientBuffer(
+              m,
+              entry.pClient,
+              this.encodePacket0x51AssignObject(objId, objClass, objX, objY, objMode, objFlags),
+            )
+            flushIfNearCapacity()
+          } else if (uType === UNIT_ITEM_113C) {
+            const itemMode = m.get(pUnit, D2UnitStrc.dwAnimMode) >>> 0
             if (itemMode === 3 || itemMode === 5) {
-              const pItemRoom = UNITS_GetRoom113c(m, pHashItem) >>> 0
-              if (pItemRoom !== 0 && m.u32((pItemRoom + 0x10) >>> 0) !== 0) {
-                const itemAreaId = DUNGEON_GetLevelIdFromRoom113c(m, pItemRoom) | 0
-                if (itemAreaId === activeAreaId) {
-                  S2C_SendPacket9C_ItemActionWorld113c(m, entry.pClient, pHashItem, 0x00, 0, 0)
-                  sentGroundItemPtrs.add(pHashItem)
-                  flushIfNearCapacity()
+              S2C_SendPacket9C_ItemActionWorld113c(m, entry.pClient, pUnit, 0x00, 0, 0)
+              sentGroundItemPtrs.add(pUnit)
+              flushIfNearCapacity()
+            }
+          }
+          pUnit = m.get(pUnit, D2UnitStrc.pRoomUnitNext) >>> 0
+        }
+      }
+      if (this.pGame !== 0) {
+        const activeAreaId = this.areaId | 0
+        const itemHashBase = (this.pGame + SUNIT_HASH_OFFSET_BY_TYPE_113C[UNIT_ITEM_113C]!) >>> 0
+        for (let b = 0; b < 128; b++) {
+          let pHashItem = m.u32((itemHashBase + (b << 2)) >>> 0) >>> 0
+          let hashGuard = 0
+          while (pHashItem !== 0 && hashGuard++ < 256) {
+            if (
+              !sentGroundItemPtrs.has(pHashItem) &&
+              m.get(pHashItem, D2UnitStrc.dwUnitType) === UNIT_ITEM_113C
+            ) {
+              const itemMode = m.get(pHashItem, D2UnitStrc.dwAnimMode) >>> 0
+              if (itemMode === 3 || itemMode === 5) {
+                const pItemRoom = UNITS_GetRoom113c(m, pHashItem) >>> 0
+                if (pItemRoom !== 0 && m.u32((pItemRoom + 0x10) >>> 0) !== 0) {
+                  const itemAreaId = DUNGEON_GetLevelIdFromRoom113c(m, pItemRoom) | 0
+                  if (itemAreaId === activeAreaId) {
+                    S2C_SendPacket9C_ItemActionWorld113c(m, entry.pClient, pHashItem, 0x00, 0, 0)
+                    sentGroundItemPtrs.add(pHashItem)
+                    flushIfNearCapacity()
+                  }
                 }
               }
             }
+            pHashItem = m.get(pHashItem, D2UnitStrc.pGameHashNext) >>> 0
           }
-          pHashItem = m.get(pHashItem, D2UnitStrc.pGameHashNext) >>> 0
         }
       }
     }
@@ -4043,7 +4322,70 @@ export class D2gsKernelBridge113c {
     // 9. `0x04 LoadDone` (1B) + `dwClientState = 4` (`0x6FC4DA98..0x6FC4DAAC`)
     this.queueBytesToClientBuffer(m, entry.pClient, new Uint8Array([0x04]))
     m.setU32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0, 4)
+
+    // 9b. Multi-client join broadcast (`0x6FC4C120`: bidirectional `0x5B PlayerInGame` + peer `0x59` in shared rooms)
+    if (this.clients.size > 1) {
+      let hasActivePeer = false
+      for (const peer of this.clients.values()) {
+        if (peer.clientId === entry.clientId || peer.closed || peer.pClient === 0 || peer.pPlayer === 0) {
+          continue
+        }
+        if (m.u32((peer.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) !== 4) continue
+        hasActivePeer = true
+        let peerSeesNew = !useFullDrlg
+        if (useFullDrlg && pRoom !== 0) {
+          const peerRoom = UNITS_GetRoom113c(m, peer.pPlayer) >>> 0
+          if (peerRoom === pRoom) {
+            peerSeesNew = true
+          } else if (peerRoom !== 0) {
+            DUNGEON_GetAdjacentRoomsListFromRoom113c(
+              m,
+              peerRoom,
+              this.pSmallScratch,
+              (this.pSmallScratch + 4) >>> 0,
+            )
+            const ppAdj = m.u32(this.pSmallScratch) >>> 0
+            const nAdj = m.u32((this.pSmallScratch + 4) >>> 0) | 0
+            for (let a = 0; a < nAdj; a++) {
+              if ((m.u32((ppAdj + a * 4) >>> 0) >>> 0) === pRoom) {
+                peerSeesNew = true
+                break
+              }
+            }
+          }
+        }
+        if (peerSeesNew) {
+          NET_SendPacket59_AssignPlayerAndPartyRoster_6FCAD710_113c(
+            m,
+            peer.pClient,
+            entry.charClass,
+            entry.playerUnitId,
+            (entry.pClient + 0x0d) >>> 0,
+            posX,
+            posY,
+          )
+          if (!useFullDrlg) {
+            const peerX = UNITS_GetX113c(m, peer.pPlayer) & 0xffff
+            const peerY = UNITS_GetY113c(m, peer.pPlayer) & 0xffff
+            NET_SendPacket59_AssignPlayerAndPartyRoster_6FCAD710_113c(
+              m,
+              entry.pClient,
+              peer.charClass,
+              peer.playerUnitId,
+              (peer.pClient + 0x0d) >>> 0,
+              peerX,
+              peerY,
+            )
+          }
+        }
+      }
+      if (hasActivePeer) {
+        GAME_SyncNewClientWithExistingPlayers113c(m, this.pGame, entry.pClient)
+      }
+    }
+
     if (!this.adoptedSnapshot) {
+      this.syncLivePlayerRoomAndAreaState()
       STATLIST_FreeModStats113c(m, pPlayer)
       this.syncClientSaveHeaderShadow113c(entry)
     }
@@ -4097,8 +4439,10 @@ export class D2gsKernelBridge113c {
     const pPlayer = UNITS_Create113c(m, UNIT_PLAYER, entry.charClass, unitId, this.pGame)
     // `PLAYER_InitPlayerUnitSubsystems` (`D2Game:0x6FC58620`): set `UNITFLAG_TARGETABLE|CANBEATTACKED|ISALIVE` (`0x0E`).
     m.set(pPlayer, D2UnitStrc.dwFlags, (m.get(pPlayer, D2UnitStrc.dwFlags) | 0x0e) >>> 0)
-    const pAct = m.u32((this.pGame + 0xbc + this.actIdx * 4) >>> 0) >>> 0
-    m.set(pPlayer, D2UnitStrc.nAct, this.actIdx & 0xff)
+    const useFullDrlg = this.sliceWorld.hasFullDrlg === true
+    const spawnActIdx = useFullDrlg ? this.initialActIdx : this.actIdx
+    const pAct = m.u32((this.pGame + 0xbc + spawnActIdx * 4) >>> 0) >>> 0
+    m.set(pPlayer, D2UnitStrc.nAct, spawnActIdx & 0xff)
     m.set(pPlayer, D2UnitStrc.pAct, pAct)
     const playerSeed = ((this.initSeedValue ^ Math.imul(unitId, 0x9e3779b1)) >>> 0) || 1
     SEED_InitSeed113c(m, (pPlayer + 0x20) >>> 0)
@@ -4147,9 +4491,51 @@ export class D2gsKernelBridge113c {
     m.set(pInventory, D2InventoryStrc.dwWeaponId, 0xffffffff)
     m.set(pPlayer, D2UnitStrc.pInventory, pInventory)
 
-    this.initDynamicPathOnUnit(pPlayer, this.spawnX, this.spawnY, this.defaultRoomPtr, true)
-    if (this.defaultRoomPtr !== 0) {
-      UNITROOM_AddUnitToRoom113c(m, pPlayer, this.defaultRoomPtr)
+    let pSpawnRoom = this.defaultRoomPtr >>> 0
+    let spawnX = this.spawnX
+    let spawnY = this.spawnY
+    if (useFullDrlg) {
+      if (pAct === 0) {
+        throw new Error(
+          `Missing pGame->pAct[${spawnActIdx}] for full-DRLG player spawn (areaId=${this.initialAreaId})`,
+        )
+      }
+      const existingSpawnRoom = this.findActiveRoomInActAtSubtile(pAct, this.spawnX, this.spawnY)
+      if (
+        existingSpawnRoom !== 0 &&
+        (COLLISION_CheckMaskWithPattern1_113c(m, existingSpawnRoom, this.spawnX, this.spawnY, 2, 0x1c09) &
+          0xffff) === 0
+      ) {
+        pSpawnRoom = existingSpawnRoom
+      } else {
+        const pOutX = this.pSmallScratch >>> 0
+        const pOutY = (this.pSmallScratch + 4) >>> 0
+        m.setU32(pOutX, 0)
+        m.setU32(pOutY, 0)
+        const pFreshRoom =
+          DUNGEON_FindFreeSpawnPositionInLevel113c(
+            m,
+            pAct,
+            this.initialAreaId,
+            0,
+            pOutX,
+            pOutY,
+            2,
+          ) >>> 0
+        if (pFreshRoom === 0) {
+          throw new Error(
+            `DUNGEON_FindFreeSpawnPositionInLevel113c failed for act=${spawnActIdx} areaId=${this.initialAreaId}`,
+          )
+        }
+        pSpawnRoom = pFreshRoom
+        spawnX = m.u32(pOutX) | 0
+        spawnY = m.u32(pOutY) | 0
+      }
+    }
+
+    this.initDynamicPathOnUnit(pPlayer, spawnX, spawnY, pSpawnRoom, true)
+    if (pSpawnRoom !== 0) {
+      UNITROOM_AddUnitToRoom113c(m, pPlayer, pSpawnRoom)
     }
     this.insertUnitIntoGameHash(pPlayer, UNIT_PLAYER, unitId)
 
@@ -4386,7 +4772,7 @@ export class D2gsKernelBridge113c {
         },
         onAfterModeStarted: (mem, plr) => {
           sliceCallees.onAfterModeStarted?.(mem, plr)
-          if (!this.adoptedSnapshot) {
+          if (!this.adoptedSnapshot && !this.sliceWorld.hasFullDrlg) {
             const activeMode = mem.get(plr, D2UnitStrc.dwAnimMode) >>> 0
             if (
               activeMode === PLRMODE_WALK ||
@@ -4421,7 +4807,7 @@ export class D2gsKernelBridge113c {
       onStartWalkOrRun: (mem, pg, plr, nPlrMode, nX, nY, pTargetUnit) => {
         entry.activeWaypointUnitId = 0
         sliceCallees.onStartWalkOrRun?.(mem, pg, plr, nPlrMode, nX, nY, pTargetUnit)
-        if (!this.adoptedSnapshot) {
+        if (!this.adoptedSnapshot && !this.sliceWorld.hasFullDrlg) {
           const activeMode = mem.get(plr, D2UnitStrc.dwAnimMode) >>> 0
           if (
             activeMode === PLRMODE_WALK ||
@@ -4434,24 +4820,27 @@ export class D2gsKernelBridge113c {
       },
       onUnhandledOpcode: (mem, pGame, pPlayer, opcode, pktPtr, len) => {
         if (!this.adoptedSnapshot) {
-          // Phase 2E single-room boundaries (before DRLG multi-room wiring):
-          if (opcode === 0x49 && len >= 9) {
-            const waypointUnitId = mem.u32((pktPtr + 1) >>> 0) >>> 0
-            const destAreaId = mem.u32((pktPtr + 5) >>> 0) >>> 0
-            this.handleC2SWaypointTravel(entry, waypointUnitId, destAreaId)
-            return 9
-          }
-          if (opcode === 0x13 && len >= 9) {
-            const targetType = mem.u32((pktPtr + 1) >>> 0) >>> 0
-            const targetId = mem.u32((pktPtr + 5) >>> 0) >>> 0
-            if (targetType === UNIT_OBJECT_113C && this.portalsByObjectId.has(targetId)) {
-              this.executePortalInteract(entry, targetId)
+          // Single-room sandbox boundaries (bypassed when full kernel DRLG is active so C2S 0x49
+          // and C2S 0x13 execute natively through `0x6FCF0D30` / `0x6FCF0910` -> `0x6FC8D0F0`):
+          if (!this.sliceWorld.hasFullDrlg) {
+            if (opcode === 0x49 && len >= 9) {
+              const waypointUnitId = mem.u32((pktPtr + 1) >>> 0) >>> 0
+              const destAreaId = mem.u32((pktPtr + 5) >>> 0) >>> 0
+              this.handleC2SWaypointTravel(entry, waypointUnitId, destAreaId)
               return 9
             }
-            if (targetType === UNIT_OBJECT_113C) {
-              const pObj = SUNIT_GetServerUnit113c(mem, pGame, UNIT_OBJECT_113C, targetId) >>> 0
-              if (pObj !== 0 && WAYPOINT_CLASS_IDS_113C.has(mem.get(pObj, D2UnitStrc.dwClassId) >>> 0)) {
-                entry.activeWaypointUnitId = targetId
+            if (opcode === 0x13 && len >= 9) {
+              const targetType = mem.u32((pktPtr + 1) >>> 0) >>> 0
+              const targetId = mem.u32((pktPtr + 5) >>> 0) >>> 0
+              if (targetType === UNIT_OBJECT_113C && this.portalsByObjectId.has(targetId)) {
+                this.executePortalInteract(entry, targetId)
+                return 9
+              }
+              if (targetType === UNIT_OBJECT_113C) {
+                const pObj = SUNIT_GetServerUnit113c(mem, pGame, UNIT_OBJECT_113C, targetId) >>> 0
+                if (pObj !== 0 && isWaypointObjectClassIdInMem113c(mem, mem.get(pObj, D2UnitStrc.dwClassId) >>> 0)) {
+                  entry.activeWaypointUnitId = targetId
+                }
               }
             }
           }
@@ -4635,7 +5024,7 @@ export class D2gsKernelBridge113c {
       return 5
     }
 
-    return C2S_DispatchPacketMem113c(
+    const dispatchRc = C2S_DispatchPacketMem113c(
       this.m,
       this.pGame,
       entry.pClient,
@@ -4643,9 +5032,15 @@ export class D2gsKernelBridge113c {
       pktLen,
       callees,
     )
+    this.syncLivePlayerRoomAndAreaState()
+    return dispatchRc
   }
 
   private findUnitInActiveRoom(unitType: number, unitId: number): number {
+    if (this.pGame !== 0) {
+      const fromHash = SUNIT_GetServerUnit113c(this.m, this.pGame, unitType >>> 0, unitId >>> 0) >>> 0
+      if (fromHash !== 0) return fromHash
+    }
     const pRoom = this.defaultRoomPtr >>> 0
     if (pRoom === 0) return 0
     let pUnit = this.m.get(pRoom, D2ActiveRoomStrc.pUnitFirst) >>> 0
@@ -4665,7 +5060,8 @@ export class D2gsKernelBridge113c {
   private stopPlayerMovementInPlace(entry: InternalClientEntry113c): void {
     const pPlayer = entry.pPlayer >>> 0
     if (pPlayer === 0) return
-    const isTown = DUNGEON_CheckRoomIsTown113c(this.m, this.defaultRoomPtr) !== 0
+    const pPlrRoom = (UNITS_GetRoom113c(this.m, pPlayer) >>> 0) || this.defaultRoomPtr
+    const isTown = DUNGEON_CheckRoomIsTown113c(this.m, pPlrRoom) !== 0
     const neutralMode = isTown ? PLRMODE_TOWN_NEUTRAL : PLRMODE_NEUTRAL
     this.m.set(pPlayer, D2UnitStrc.dwAnimMode, neutralMode)
     const pPath = this.m.get(pPlayer, D2UnitStrc.pPath) >>> 0
@@ -4727,7 +5123,7 @@ export class D2gsKernelBridge113c {
       return
     }
     const wpObjClass = this.m.get(pWpObj, D2UnitStrc.dwClassId) >>> 0
-    if (!WAYPOINT_CLASS_IDS_113C.has(wpObjClass)) {
+    if (!isWaypointObjectClassIdInMem113c(this.m, wpObjClass)) {
       entry.activeWaypointUnitId = 0
       return
     }
@@ -4780,48 +5176,22 @@ export class D2gsKernelBridge113c {
         ? bootstrap.originX !== undefined
           ? bootstrap.originX
           : Math.max(0, bootstrap.spawnX - 20)
-        : 5520 + destAreaId * 160
+        : 4000 + destAreaId * 160
     const roomSubY =
       bootstrap !== null
         ? bootstrap.originY !== undefined
           ? bootstrap.originY
           : Math.max(0, bootstrap.spawnY - 20)
-        : 5880
+        : 4000
 
     let destX = bootstrap !== null ? bootstrap.spawnX : roomSubX + 20
     let destY = bootstrap !== null ? bootstrap.spawnY : roomSubY + 20
-    if (bootstrap !== null) {
-      const wpPreset = bootstrap.objects.find(
-        (o) => o.isWaypoint === true || WAYPOINT_CLASS_IDS_113C.has(o.classId),
-      )
-      if (wpPreset !== undefined) {
-        const free2 = collisionGetFreeCoordinates(
-          (x, y) =>
-            !isBlockedWithUnitSize(
-              (cx, cy) => !bootstrap.isWalkable(destAreaId, cx, cy),
-              x,
-              y,
-              2,
-            ),
-          wpPreset.x,
-          wpPreset.y,
-          50,
-          1,
-        )
-        const free1 =
-          free2 !== null
-            ? free2
-            : collisionGetFreeCoordinates(
-                (x, y) => bootstrap.isWalkable(destAreaId, x, y),
-                wpPreset.x,
-                wpPreset.y,
-                50,
-                1,
-              )
-        destX = free1 !== null ? free1.x : wpPreset.x
-        destY = free1 !== null ? free1.y : wpPreset.y
-      }
-    }
+    const wpPreset =
+      bootstrap !== null
+        ? bootstrap.objects.find(
+            (o) => o.isWaypoint === true || isWaypointObjectClassIdInMem113c(m, o.classId),
+          )
+        : undefined
 
     entry.activeWaypointUnitId = 0
     m.setU8((pPlayer + 0x6c) >>> 0, 0)
@@ -5018,6 +5388,25 @@ export class D2gsKernelBridge113c {
           }
     bindRoomCollisionGrid113c(m, pNewRoom, roomSubX, roomSubY, roomSubW, roomSubH, maskFn)
 
+    if (wpPreset !== undefined) {
+      const pCoords = this.pSmallScratch >>> 0
+      m.setU32(pCoords, wpPreset.x >>> 0)
+      m.setU32((pCoords + 4) >>> 0, wpPreset.y >>> 0)
+      let foundRoom = COLLISION_FindFreePosition113c(m, pNewRoom, pCoords, 0, 2, 0x1c09, 0x1c09, 0, 50, 1) >>> 0
+      if (foundRoom === 0) {
+        m.setU32(pCoords, wpPreset.x >>> 0)
+        m.setU32((pCoords + 4) >>> 0, wpPreset.y >>> 0)
+        foundRoom = COLLISION_FindFreePosition113c(m, pNewRoom, pCoords, 0, 1, 0x1c09, 0x1c09, 0, 50, 1) >>> 0
+      }
+      if (foundRoom !== 0) {
+        destX = m.u32(pCoords) | 0
+        destY = m.u32((pCoords + 4) >>> 0) | 0
+      } else {
+        destX = wpPreset.x
+        destY = wpPreset.y
+      }
+    }
+
     m.set(pAct, D2ActStrc.pRoom1, pNewRoom)
     this.defaultRoomPtr = pNewRoom
     this.registerRoomInSliceMap(pNewRoom, this.sliceWorld.roomByPtr)
@@ -5081,7 +5470,7 @@ export class D2gsKernelBridge113c {
       for (let i = 0; i < bootstrap.monsters.length; i++) {
         const mon = bootstrap.monsters[i]!
         if (DATATBLS_CheckMonStats2FlagInline113c(this.m, mon.classId, 13) !== 0) continue
-        this.spawnMonsterInRoom({
+        this.createKernelMonsterInRoom({
           classId: mon.classId,
           x: mon.x,
           y: mon.y,
@@ -5092,7 +5481,7 @@ export class D2gsKernelBridge113c {
       for (let i = 0; i < bootstrap.objects.length; i++) {
         const obj = bootstrap.objects[i]!
         if (SERVER_ONLY_NPC_SPAWNER_OBJECT_IDS_113C.has(obj.classId)) continue
-        const isWp = obj.isWaypoint === true || WAYPOINT_CLASS_IDS_113C.has(obj.classId)
+        const isWp = obj.isWaypoint === true || isWaypointObjectClassIdInMem113c(m, obj.classId)
         const mode = isWp
           ? isDestWpUnlocked
             ? 2
@@ -5224,19 +5613,20 @@ export class D2gsKernelBridge113c {
   }
 
   private findWalkableDropCoord(originX: number, originY: number): { readonly x: number; readonly y: number } {
-    const room = this.sliceWorld.roomByPtr.get(this.defaultRoomPtr)
-    if (room === undefined) {
-      return { x: originX & 0xffff, y: originY & 0xffff }
+    const pRoom = this.resolveRoomAtSubtile(originX | 0, originY | 0)
+    if (pRoom === 0) {
+      throw new Error('Missing active D2ActiveRoomStrc in findWalkableDropCoord')
     }
-    const free = collisionGetFreeCoordinates(
-      (x, y) => (room.grid.get(x, y) & 0x1c09) === 0,
-      originX,
-      originY,
-      8,
-      1,
-    )
-    if (free !== null) {
-      return { x: free.x & 0xffff, y: free.y & 0xffff }
+    const pCoords = this.pSmallScratch >>> 0
+    this.m.setU32(pCoords, originX >>> 0)
+    this.m.setU32((pCoords + 4) >>> 0, originY >>> 0)
+    const foundRoom =
+      COLLISION_FindFreePosition113c(this.m, pRoom, pCoords, 0, 1, 0x1c09, 0x1c09, 0, 8, 1) >>> 0
+    if (foundRoom !== 0) {
+      return {
+        x: this.m.u32(pCoords) & 0xffff,
+        y: this.m.u32((pCoords + 4) >>> 0) & 0xffff,
+      }
     }
     return { x: originX & 0xffff, y: originY & 0xffff }
   }
@@ -5264,9 +5654,10 @@ export class D2gsKernelBridge113c {
     const m = this.m
     const pPlayer = entry.pPlayer >>> 0
     if (pPlayer === 0) return false
+    const pPlrRoom = (UNITS_GetRoom113c(m, pPlayer) >>> 0) || this.defaultRoomPtr
     const inTown =
       TOWN_AREA_IDS_113C.has(this.areaId) ||
-      DUNGEON_CheckRoomIsTown113c(m, this.defaultRoomPtr) !== 0
+      DUNGEON_CheckRoomIsTown113c(m, pPlrRoom) !== 0
     if (inTown) {
       return false
     }
@@ -5331,7 +5722,7 @@ export class D2gsKernelBridge113c {
     let totalQueued = 0
     let walk = pHeadQueue
     let guard = 0
-    while (walk !== 0 && guard++ < 64) {
+    while (walk !== 0 && guard++ < 256) {
       const used = m.u32(walk) >>> 0
       totalQueued += used <= 0x200 ? used : 0x200
       walk = m.u32((walk + 0x204) >>> 0) >>> 0
@@ -5348,7 +5739,7 @@ export class D2gsKernelBridge113c {
     m.setU32((entry.pClient + 0x1b8) >>> 0, 0)
     m.setU32((entry.pClient + 0x1bc) >>> 0, 0)
     guard = 0
-    while (walk !== 0 && guard++ < 64) {
+    while (walk !== 0 && guard++ < 256) {
       const rawUsed = m.u32(walk) >>> 0
       const used = rawUsed <= 0x200 ? rawUsed : 0x200
       for (let i = 0; i < used; i++) {

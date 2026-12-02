@@ -192,9 +192,32 @@ export interface D2C2SPacketTableEntry113c {
 }
 
 /**
+ * Exact 113-entry (`0x00..0x70`) C2S framing byte-length table from `D2Net.dll:0x6FBFABD8`
+ * (file offset `0xABD8`, 113 × `int32`; `-1` = variable-length packet, `0` = unused/invalid).
+ */
+export const D2NET_C2S_PACKET_SIZES_6FBFABD8_113C: readonly number[] = [
+  // 0x00..0x0F
+  0, 5, 9, 5, 9, 5, 9, 9, 5, 9, 9, 1, 5, 9, 9, 5,
+  // 0x10..0x1F
+  9, 9, 1, 9, -1, -1, 13, 5, 17, 5, 9, 9, 3, 9, 9, 17,
+  // 0x20..0x2F
+  13, 9, 5, 9, 5, 9, 13, 9, 9, 9, 9, 0, 0, 1, 3, 9,
+  // 0x30..0x3F
+  9, 9, 17, 17, 5, 17, 9, 5, 13, 5, 3, 3, 9, 5, 5, 3,
+  // 0x40..0x4F
+  1, 1, 1, 1, 17, 9, 13, 13, 1, 9, 0, 9, 5, 3, 0, 7,
+  // 0x50..0x5F
+  9, 9, 5, 1, 1, 0, 0, 0, 3, 17, 0, 0, 0, 7, 6, 5,
+  // 0x60..0x6F
+  1, 3, 5, 5, 0, 0, -1, 46, 37, 1, 1, 1, -1, 13, 1, 0,
+  // 0x70
+  1,
+];
+
+/**
  * Exact 103-entry (`0x00..0x66`, `8` bytes/entry = `0x338` bytes) C2S packet handler table
  * at `D2Game.dll:0x6FD1A078` (`.rdata` file offset `0x0FA078`, 91 non-null handlers + 12 NULL slots).
- * C2S framing byte lengths live separately in `D2Net.dll:0x6FBFABD8` (`C2S_PACKET_SIZES`).
+ * C2S framing byte lengths live in `D2Net.dll:0x6FBFABD8` (`D2NET_C2S_PACKET_SIZES_6FBFABD8_113C`).
  */
 export const C2S_PACKET_TABLE_6FD1A078_113C: readonly D2C2SPacketTableEntry113c[] = [
   { opcode: 0x00, handlerVa: 0x00000000, flag: 0 },

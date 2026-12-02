@@ -88,6 +88,7 @@ export type {
   LocalAreaRoomRect,
   LocalAreaRoomReveal,
   LocalAreaWarp,
+  LocalDrlgBundleData,
   LocalServerFactory,
   LocalServerOptions,
   LocalServerSessionFactory,
@@ -478,3 +479,47 @@ export function decodePacket(
   }
   return { ok: true, opcode }
 }
+
+export {
+  D2S_ATTR_BITS,
+  D2S_CHECKSUM_OFFSET,
+  D2S_MAGIC,
+  D2S_VERSION,
+  computeD2sChecksum,
+  d2sChecksum,
+  decodeGfStatSection,
+  encodeGfStatSection,
+  verifyD2sChecksum,
+  writeD2sChecksum,
+  type D2sAttributes,
+  type D2sAttributesInput,
+  type D2sDecodedAttributes,
+} from './d2s/d2s-format.ts'
+export {
+  D2S_HEADER_SIZE_113C,
+  extractCharSummaryFromD2s,
+  isD2sNewCharacterHeader113c,
+  readD2s,
+  readD2sNewCharacterHeader113c,
+  readD2sSave,
+  readD2sSave113c,
+  readItemListSection,
+  type D2sCharacterData,
+  type D2sCharacterSave,
+  type D2sDecodedCharacterSave,
+  type D2sDecodedMercData,
+  type D2sItemInput,
+  type D2sMercData,
+  type D2sMercenaryHeader,
+  type D2sNewCharacterHeader113c,
+  type D2sSavedItem,
+} from './d2s/d2s-reader.ts'
+export {
+  createDefaultNpcIntroData,
+  createDefaultQuestData,
+  createDefaultWaypointData,
+  writeD2s,
+  writeD2sSave,
+  writeD2sSave113c,
+  writeItemListSection,
+} from './d2s/d2s-writer.ts'

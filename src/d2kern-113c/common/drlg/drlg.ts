@@ -30,6 +30,19 @@ import {
   DRLGROOMTILE_GetWarpLevelsArray113c,
 } from './room-tile.ts';
 import { hitD2CommonVa113c } from '../../va-trace-113c.ts';
+import {
+  getDrlgMemoryHooks113c,
+  registerDrlgMemoryHooks113c,
+  unregisterDrlgMemoryHooks113c,
+  type DrlgMemoryHooks113c,
+} from './drlg-hooks.ts';
+
+export {
+  getDrlgMemoryHooks113c,
+  registerDrlgMemoryHooks113c,
+  unregisterDrlgMemoryHooks113c,
+  type DrlgMemoryHooks113c,
+};
 
 /**
  * Act level threshold table at `0x6FDE4668` (`int32[6] = [1, 40, 75, 103, 109, 1024]`).
@@ -66,10 +79,11 @@ function hashDt1PathIntoTiles113c(
   ppTiles: number,
   path: string,
 ): void {
+  const perMemHook = getDrlgMemoryHooks113c(m)?.loadMpqDt1Hash;
   const g = globalThis as unknown as {
     __d2LoadMpqDt1Hash?: (m: Memory113c, path: string) => number;
   };
-  const hook = g.__d2LoadMpqDt1Hash;
+  const hook = typeof perMemHook === 'function' ? perMemHook : g.__d2LoadMpqDt1Hash;
   if (typeof hook === 'function') {
     const trimmed = path.trim();
     if (trimmed.length === 0 || trimmed === '0' || trimmed.toLowerCase() === 'none') {

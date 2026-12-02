@@ -202,6 +202,12 @@ export interface LocalAreaWarp {
   readonly destAreaId: number
 }
 
+/** Plain-data packed 1.13c DRLG asset bundle (`drlg-bundle.json` text + `drlg-bundle.bin` bytes). */
+export interface LocalDrlgBundleData {
+  readonly manifestJson: string
+  readonly binData: Uint8Array
+}
+
 /**
  * Everything the local game server needs to bring one area online (collision, rooms, presets, warps,
  * spawn), built by the server-side area bootstrap resolver (`src/server/world/area-bootstrap.ts`).
@@ -234,6 +240,8 @@ export interface LocalAreaBootstrap {
    * Absent when the level geometry carried no spawn capture.
    */
   readonly findActSpawnLocation?: ((nTileIndex: number, nUnitSize: number) => { x: number; y: number }) | undefined
+  /** Optional plain-data packed DS1/DT1 bundle so the 1.13c kernel executes multi-room DRLG directly. */
+  readonly drlgBundleData?: LocalDrlgBundleData | undefined
 }
 
 export type LocalAreaBootstrapResolver = (params: {
@@ -310,6 +318,8 @@ export interface LocalAreaLevelGeometry {
   readonly warps: readonly LocalAreaLevelWarp[]
   /** `DUNGEON_FindActSpawnLocationEx` inputs (special tiles, rooms, level seed). */
   readonly actSpawn?: LocalAreaActSpawn | undefined
+  /** Optional plain-data packed DS1/DT1 bundle so the 1.13c kernel executes multi-room DRLG directly. */
+  readonly drlgBundleData?: LocalDrlgBundleData | undefined
 }
 
 export interface LocalAreaLevelRequest {

@@ -106,6 +106,10 @@ describe('issue #1335: seamless outdoor area seams', () => {
       presetUnits: [],
       entrances: [],
     }
+    const sentinelDrlgBundle = {
+      manifestJson: '{}',
+      binData: new Uint8Array([1, 2, 3]),
+    }
     const mapService = {
       isLoaded: () => true,
       getActiveAct: () => 0,
@@ -113,10 +117,12 @@ describe('issue #1335: seamless outdoor area seams', () => {
       getActiveDifficulty: () => 0,
       peekLevelView: () => view,
       getLevelPreloadPlan: () => ({ neighborAreaIds: [2, 3] }),
+      getDrlgBundleData: () => sentinelDrlgBundle,
     }
     const source = createMapServiceAreaLevelSource(mapService as never)
     const geo = source({ act: 0, areaId: 1, mapSeed: 1, difficulty: 0 })!
     expect(geo.adjacentAreaIds).toEqual([2, 3])
+    expect(geo.drlgBundleData).toBe(sentinelDrlgBundle)
   })
 
   it('lets a monster target and hit a player across a loaded seam', () => {

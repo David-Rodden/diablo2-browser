@@ -121,7 +121,7 @@ export interface KernWorld113c {
 
 let loadedReplayHydrationAssets113c: ReplayHydrationAssets113c | null = null
 
-function ensureReplayHydrationAssetsLoaded113c(): void {
+export function ensureReplayHydrationAssetsLoaded113c(): void {
   if (loadedReplayHydrationAssets113c !== null) return
   const drlgDataTblsImg = new Uint8Array(
     gunzipSync(readFileSync(join(REPO_ROOT_113C, 'tests/fixtures/oracle/vectors/drlg-datatbls-113c.img.gz'))),

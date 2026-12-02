@@ -5231,6 +5231,7 @@ export function D2Game_6FCE1030_113c(
         const sp2 = k2W13B1StackPtr;
         k2W13B1StackPtr = (sp2 + 0x10) >>> 0;
         try {
+          m.fill(sp2, 15, 0);
           m.setU8(sp2 + 0, 0x50);
           m.setU16(sp2 + 1, 2);
           m.setU16(sp2 + 3, wHireId);

@@ -324,325 +324,6 @@ export function getExpFieldD2Bytes113c(): Uint8Array {
   return cachedExpFieldD2Bytes113c
 }
 
-/** Exact 1.13c non-zero `MonStats.wTreasureClass` ID -> `TreasureClassEx` name (`0` = no-drop). */
-export const TREASURE_CLASS_NAME_BY_ID_113C: Readonly<Record<number, string>> = {
-  430: "Act 1 H2H A",
-  431: "Act 1 H2H B",
-  432: "Act 1 H2H C",
-  433: "Act 2 H2H A",
-  434: "Act 2 H2H B",
-  435: "Act 2 H2H C",
-  436: "Act 3 H2H A",
-  437: "Act 3 H2H B",
-  438: "Act 3 H2H C",
-  439: "Act 4 H2H A",
-  440: "Act 4 H2H B",
-  441: "Act 5 H2H A",
-  442: "Act 5 H2H B",
-  443: "Act 5 H2H C",
-  444: "Act 1 (N) H2H A",
-  445: "Act 1 (N) H2H B",
-  446: "Act 1 (N) H2H C",
-  447: "Act 2 (N) H2H A",
-  448: "Act 2 (N) H2H B",
-  449: "Act 2 (N) H2H C",
-  450: "Act 3 (N) H2H A",
-  451: "Act 3 (N) H2H B",
-  452: "Act 3 (N) H2H C",
-  453: "Act 4 (N) H2H A",
-  454: "Act 4 (N) H2H B",
-  455: "Act 5 (N) H2H A",
-  456: "Act 5 (N) H2H B",
-  457: "Act 5 (N) H2H C",
-  458: "Act 1 (H) H2H A",
-  459: "Act 1 (H) H2H B",
-  460: "Act 1 (H) H2H C",
-  461: "Act 2 (H) H2H A",
-  462: "Act 2 (H) H2H B",
-  463: "Act 2 (H) H2H C",
-  464: "Act 3 (H) H2H A",
-  465: "Act 3 (H) H2H B",
-  466: "Act 3 (H) H2H C",
-  467: "Act 4 (H) H2H A",
-  468: "Act 4 (H) H2H B",
-  469: "Act 5 (H) H2H A",
-  470: "Act 5 (H) H2H B",
-  471: "Act 5 (H) H2H C",
-  472: "Act 1 Cast A",
-  473: "Act 1 Cast B",
-  474: "Act 1 Cast C",
-  475: "Act 2 Cast A",
-  476: "Act 2 Cast B",
-  477: "Act 2 Cast C",
-  478: "Act 3 Cast A",
-  479: "Act 3 Cast B",
-  480: "Act 3 Cast C",
-  481: "Act 4 Cast A",
-  482: "Act 4 Cast B",
-  483: "Act 5 Cast A",
-  484: "Act 5 Cast B",
-  485: "Act 5 Cast C",
-  486: "Act 1 (N) Cast A",
-  487: "Act 1 (N) Cast B",
-  488: "Act 1 (N) Cast C",
-  489: "Act 2 (N) Cast A",
-  490: "Act 2 (N) Cast B",
-  491: "Act 2 (N) Cast C",
-  492: "Act 3 (N) Cast A",
-  493: "Act 3 (N) Cast B",
-  494: "Act 3 (N) Cast C",
-  495: "Act 4 (N) Cast A",
-  496: "Act 4 (N) Cast B",
-  497: "Act 5 (N) Cast A",
-  498: "Act 5 (N) Cast B",
-  499: "Act 5 (N) Cast C",
-  500: "Act 1 (H) Cast A",
-  501: "Act 1 (H) Cast B",
-  502: "Act 1 (H) Cast C",
-  503: "Act 2 (H) Cast A",
-  504: "Act 2 (H) Cast B",
-  505: "Act 2 (H) Cast C",
-  506: "Act 3 (H) Cast A",
-  507: "Act 3 (H) Cast B",
-  508: "Act 3 (H) Cast C",
-  509: "Act 4 (H) Cast A",
-  510: "Act 4 (H) Cast B",
-  511: "Act 5 (H) Cast A",
-  512: "Act 5 (H) Cast B",
-  513: "Act 5 (H) Cast C",
-  514: "Act 1 Miss A",
-  515: "Act 1 Miss B",
-  516: "Act 1 Miss C",
-  517: "Act 2 Miss A",
-  518: "Act 2 Miss B",
-  519: "Act 2 Miss C",
-  521: "Act 3 Miss B",
-  528: "Act 1 (N) Miss A",
-  529: "Act 1 (N) Miss B",
-  530: "Act 1 (N) Miss C",
-  531: "Act 2 (N) Miss A",
-  532: "Act 2 (N) Miss B",
-  533: "Act 2 (N) Miss C",
-  535: "Act 3 (N) Miss B",
-  542: "Act 1 (H) Miss A",
-  543: "Act 1 (H) Miss B",
-  544: "Act 1 (H) Miss C",
-  545: "Act 2 (H) Miss A",
-  546: "Act 2 (H) Miss B",
-  547: "Act 2 (H) Miss C",
-  549: "Act 3 (H) Miss B",
-  557: "Act 1 Wraith B",
-  558: "Act 1 Wraith C",
-  561: "Act 2 Wraith C",
-  562: "Act 3 Wraith A",
-  563: "Act 3 Wraith B",
-  565: "Act 4 Wraith A",
-  566: "Act 4 Wraith B",
-  571: "Act 1 (N) Wraith B",
-  572: "Act 1 (N) Wraith C",
-  575: "Act 2 (N) Wraith C",
-  576: "Act 3 (N) Wraith A",
-  577: "Act 3 (N) Wraith B",
-  579: "Act 4 (N) Wraith A",
-  580: "Act 4 (N) Wraith B",
-  585: "Act 1 (H) Wraith B",
-  586: "Act 1 (H) Wraith C",
-  589: "Act 2 (H) Wraith C",
-  590: "Act 3 (H) Wraith A",
-  591: "Act 3 (H) Wraith B",
-  593: "Act 4 (H) Wraith A",
-  594: "Act 4 (H) Wraith B",
-  682: "Act 1 Champ A",
-  683: "Act 1 Champ B",
-  684: "Act 1 Champ C",
-  685: "Act 2 Champ A",
-  686: "Act 2 Champ B",
-  687: "Act 2 Champ C",
-  688: "Act 3 Champ A",
-  689: "Act 3 Champ B",
-  690: "Act 3 Champ C",
-  691: "Act 4 Champ A",
-  692: "Act 4 Champ B",
-  693: "Act 5 Champ A",
-  694: "Act 5 Champ B",
-  695: "Act 5 Champ C",
-  696: "Act 1 (N) Champ A",
-  697: "Act 1 (N) Champ B",
-  698: "Act 1 (N) Champ C",
-  699: "Act 2 (N) Champ A",
-  700: "Act 2 (N) Champ B",
-  701: "Act 2 (N) Champ C",
-  702: "Act 3 (N) Champ A",
-  703: "Act 3 (N) Champ B",
-  704: "Act 3 (N) Champ C",
-  705: "Act 4 (N) Champ A",
-  706: "Act 4 (N) Champ B",
-  708: "Act 5 (N) Champ A",
-  709: "Act 5 (N) Champ B",
-  710: "Act 5 (N) Champ C",
-  711: "Act 1 (H) Champ A",
-  712: "Act 1 (H) Champ B",
-  713: "Act 1 (H) Champ C",
-  714: "Act 2 (H) Champ A",
-  715: "Act 2 (H) Champ B",
-  716: "Act 2 (H) Champ C",
-  717: "Act 3 (H) Champ A",
-  718: "Act 3 (H) Champ B",
-  719: "Act 3 (H) Champ C",
-  720: "Act 4 (H) Champ A",
-  721: "Act 4 (H) Champ B",
-  722: "Act 5 (H) Champ A",
-  723: "Act 5 (H) Champ B",
-  724: "Act 5 (H) Champ C",
-  767: "Act 1 Unique A",
-  768: "Act 1 Unique B",
-  769: "Act 1 Unique C",
-  770: "Act 2 Unique A",
-  771: "Act 2 Unique B",
-  772: "Act 2 Unique C",
-  773: "Act 3 Unique A",
-  774: "Act 3 Unique B",
-  775: "Act 3 Unique C",
-  776: "Act 4 Unique A",
-  777: "Act 4 Unique B",
-  778: "Act 5 Unique A",
-  779: "Act 5 Unique B",
-  780: "Act 5 Unique C",
-  781: "Act 1 (N) Unique A",
-  782: "Act 1 (N) Unique B",
-  783: "Act 1 (N) Unique C",
-  784: "Act 2 (N) Unique A",
-  785: "Act 2 (N) Unique B",
-  786: "Act 2 (N) Unique C",
-  787: "Act 3 (N) Unique A",
-  788: "Act 3 (N) Unique B",
-  789: "Act 3 (N) Unique C",
-  790: "Act 4 (N) Unique A",
-  791: "Act 4 (N) Unique B",
-  792: "Act 5 (N) Unique A",
-  793: "Act 5 (N) Unique B",
-  794: "Act 5 (N) Unique C",
-  795: "Act 1 (H) Unique A",
-  796: "Act 1 (H) Unique B",
-  797: "Act 1 (H) Unique C",
-  798: "Act 2 (H) Unique A",
-  799: "Act 2 (H) Unique B",
-  800: "Act 2 (H) Unique C",
-  801: "Act 3 (H) Unique A",
-  802: "Act 3 (H) Unique B",
-  803: "Act 3 (H) Unique C",
-  804: "Act 4 (H) Unique A",
-  805: "Act 4 (H) Unique B",
-  806: "Act 5 (H) Unique A",
-  807: "Act 5 (H) Unique B",
-  808: "Act 5 (H) Unique C",
-  809: "Quill 1",
-  810: "Quill 2",
-  811: "Quill 3",
-  812: "Quill 4",
-  813: "Quill 5",
-  814: "Quill 1 (N)",
-  815: "Quill 2 (N)",
-  816: "Quill 3 (N)",
-  817: "Quill 4 (N)",
-  818: "Quill 5 (N)",
-  819: "Quill 1 (H)",
-  820: "Quill 2 (H)",
-  821: "Quill 3 (H)",
-  822: "Quill 4 (H)",
-  823: "Quill 5 (H)",
-  824: "Swarm 1",
-  825: "Swarm 2",
-  826: "Swarm 1 (N)",
-  827: "Swarm 2 (N)",
-  828: "Swarm 1 (H)",
-  829: "Swarm 2 (H)",
-  830: "Andariel",
-  831: "Andariel (N)",
-  832: "Andariel (H)",
-  833: "Andarielq",
-  834: "Andarielq (N)",
-  835: "Andarielq (H)",
-  842: "Radament",
-  843: "Radament (N)",
-  844: "Radament (H)",
-  845: "Flying Scimitar",
-  846: "Flying Scimitar (N)",
-  847: "Flying Scimitar (H)",
-  848: "Mephisto",
-  849: "Mephisto (N)",
-  850: "Mephisto (H)",
-  851: "Mephistoq",
-  852: "Mephistoq (N)",
-  853: "Mephistoq (H)",
-  854: "Diablo",
-  855: "Diablo (N)",
-  856: "Diablo (H)",
-  857: "Diabloq",
-  858: "Diabloq (N)",
-  859: "Diabloq (H)",
-  860: "Summoner",
-  861: "Summoner (N)",
-  862: "Summoner (H)",
-  863: "Council",
-  864: "Council (N)",
-  865: "Council (H)",
-  866: "Griswold",
-  867: "Griswold (N)",
-  868: "Griswold (H)",
-  869: "Cow",
-  870: "Cow (N)",
-  871: "Cow (H)",
-  872: "Trapped Soul",
-  873: "Trapped Soul (N)",
-  874: "Trapped Soul (H)",
-  875: "Haphesto",
-  876: "Haphesto (N)",
-  877: "Haphesto (H)",
-  878: "Nihlathak",
-  879: "Nihlathak (N)",
-  880: "Nihlathak (H)",
-  881: "Baal",
-  882: "Baal (N)",
-  883: "Baal (H)",
-  884: "Baalq",
-  885: "Baalq (N)",
-  886: "Baalq (H)",
-  887: "Blood Raven",
-  888: "Blood Raven (N)",
-  889: "Blood Raven (H)",
-  890: "Smith",
-  891: "Smith (N)",
-  892: "Smith (H)",
-  893: "Izual",
-  894: "Izual (N)",
-  895: "Izual (H)",
-  989: "Duriel",
-  990: "Duriel (N)",
-  991: "Duriel (H)",
-  992: "Durielq",
-  993: "Durielq (N)",
-  994: "Durielq (H)",
-  995: "ROP",
-  996: "ROP (N)",
-  997: "ROP (H)",
-  1007: "Uber Andariel",
-  1008: "Uber Duriel",
-  1009: "Uber Izual",
-}
-
-/**
- * Resolves a compiled 1.13c `D2MonStatsTxt.wTreasureClass` (`u16` at `+0x86 + diff*8`) ID to its
- * canonical `TreasureClassEx` string name.
- * - `wTcId === 0` explicitly means no TreasureClass (returns `undefined`).
- * - Any unknown / out-of-range `wTcId` returns `undefined` (callers MUST treat non-zero `undefined` as an error).
- */
-export function resolveTreasureClassNameByIdPure113c(wTcId: number): string | undefined {
-  const id = wTcId >>> 0
-  if (id === 0) return undefined
-  return TREASURE_CLASS_NAME_BY_ID_113C[id]
-}
-
 export interface DecodedMonsterDataTables113c {
   readonly monStats: Uint8Array
   readonly monStats2: Uint8Array
@@ -772,26 +453,62 @@ function writeBytesToAddr113c(m: Memory113c, va: number, data: Uint8Array): void
  * `0x6FDEFF6C` Fog Items linker).
  *
  * Strictly preserves any already-hydrated `sgptDataTables` (e.g., `adoptSnapshot: true`
- * worlds or pre-loaded oracle fixtures) — NEVER overwrites `[0x6FDE9E1C] !== 0`.
+ * worlds or pre-loaded oracle fixtures where `sgpt->pMonStatsTxt` is loaded and non-zero)
+ * and commutes cleanly with `hydrateDrlgDataTablesIntoMemory113c` in either call order by
+ * preserving pre-hydrated DRLG slots (`MonPreset`, `Levels`, `LevelDefs`, `LvlPrest`).
  */
 export function hydrateD2GameMonsterTablesIntoMemory113c(m: Memory113c): number {
   if (hasLoadedU32_113c(m, D2COMMON_SGPT_DATATABLES_VA_113C)) {
     const existing = m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0
     if (existing !== 0) {
-      if (!hasLoadedU32_113c(m, D2GAME_IAT_SGPT_DATATABLES_VA_113C) || m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C) === 0) {
-        m.setU32(D2GAME_IAT_SGPT_DATATABLES_VA_113C, D2COMMON_SGPT_DATATABLES_VA_113C)
+      const pMonStatsSlot = (existing + DATATABLES_OFF_113C.pMonStatsTxt) >>> 0
+      if (hasLoadedU32_113c(m, pMonStatsSlot) && (m.u32(pMonStatsSlot) >>> 0) !== 0) {
+        if (
+          !hasLoadedU32_113c(m, D2GAME_IAT_SGPT_DATATABLES_VA_113C) ||
+          m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C) === 0
+        ) {
+          m.setU32(D2GAME_IAT_SGPT_DATATABLES_VA_113C, D2COMMON_SGPT_DATATABLES_VA_113C)
+        }
+        return existing
       }
-      return existing
     }
   }
 
   const sgpt = D2COMMON_SGPT_DATATABLES_STATIC_VA_113C
-  // Preserve Objects.txt slots (`0x6FDF0B94`/`0x6FDF0B98` = `sgpt + 0xCBC`/`0xCC0`) if already set
+  // Preserve pre-hydrated `sgptDataTables` pointers (Objects.txt, AnimData, Experience, and
+  // DRLG tables `MonPreset`, `Levels`, `LevelDefs`, `LvlPrest` if `hydrateDrlgDataTablesIntoMemory113c`
+  // ran first) across the zero-fill so hydration is strictly order-independent.
+  const savedMonPresetSlots: number[] = []
+  const hasSavedMonPreset =
+    hasLoadedU32_113c(m, 0x6fdf0980) && (m.u32(0x6fdf0980) >>> 0) !== 0
+  if (hasSavedMonPreset) {
+    for (let i = 0; i < 11; i++) {
+      const va = (0x6fdf0980 + i * 4) >>> 0
+      savedMonPresetSlots.push(hasLoadedU32_113c(m, va) ? (m.u32(va) >>> 0) : 0)
+    }
+  }
+  const savedLevelsPtr = hasLoadedU32_113c(m, 0x6fdf0b30) ? (m.u32(0x6fdf0b30) >>> 0) : 0
+  const savedLevelsCnt = hasLoadedU32_113c(m, 0x6fdf0b34) ? (m.u32(0x6fdf0b34) >>> 0) : 0
+  const savedLevelDefsPtr = hasLoadedU32_113c(m, 0x6fdf0b38) ? (m.u32(0x6fdf0b38) >>> 0) : 0
+  const savedLvlPrestPtr = hasLoadedU32_113c(m, 0x6fdf0b3c) ? (m.u32(0x6fdf0b3c) >>> 0) : 0
+  const savedLvlPrestCnt = hasLoadedU32_113c(m, 0x6fdf0b40) ? (m.u32(0x6fdf0b40) >>> 0) : 0
   const savedAnimDataPtr = hasLoadedU32_113c(m, 0x6fdf0b4c) ? (m.u32(0x6fdf0b4c) >>> 0) : 0
   const savedExperiencePtr = hasLoadedU32_113c(m, 0x6fdf0b50) ? (m.u32(0x6fdf0b50) >>> 0) : 0
   const savedObjectsPtr = hasLoadedU32_113c(m, 0x6fdf0b94) ? (m.u32(0x6fdf0b94) >>> 0) : 0
   const savedObjectsCnt = hasLoadedU32_113c(m, 0x6fdf0b98) ? (m.u32(0x6fdf0b98) >>> 0) : 0
   m.fill(sgpt, D2COMMON_SGPT_DATATABLES_SIZE_113C, 0)
+  if (hasSavedMonPreset) {
+    for (let i = 0; i < 11; i++) {
+      m.setU32((0x6fdf0980 + i * 4) >>> 0, savedMonPresetSlots[i]!)
+    }
+  }
+  if (savedLevelDefsPtr !== 0) {
+    m.setU32(0x6fdf0b38, savedLevelDefsPtr)
+  }
+  if (savedLvlPrestPtr !== 0 && savedLvlPrestCnt !== 0) {
+    m.setU32(0x6fdf0b3c, savedLvlPrestPtr)
+    m.setU32(0x6fdf0b40, savedLvlPrestCnt)
+  }
   if (savedAnimDataPtr !== 0) {
     m.setU32(0x6fdf0b4c, savedAnimDataPtr)
   }
@@ -812,7 +529,10 @@ export function hydrateD2GameMonsterTablesIntoMemory113c(m: Memory113c): number 
   const pMonProp = allocAndLoadBytes113c(m, t.monProp)
   const pMonEquip = allocAndLoadBytes113c(m, t.monEquip)
   const pProperties = allocAndLoadBytes113c(m, t.properties)
-  const pLevels = allocAndLoadBytes113c(m, t.levels)
+  const pLevels =
+    savedLevelsPtr !== 0 && savedLevelsCnt >= 137
+      ? savedLevelsPtr
+      : allocAndLoadBytes113c(m, t.levels)
   const pSuperUniques = allocAndLoadBytes113c(m, t.superUniques)
   const pMonUMod = allocAndLoadBytes113c(m, t.monUMod)
   const pMonType = allocAndLoadBytes113c(m, t.monType)
@@ -1056,4 +776,87 @@ export function hydrateD2GameMonsterTablesIntoMemory113c(m: Memory113c): number 
   // Hydrate Fog Items linker (`0x6FDEFF6C` = `sgpt + 0x94`) via Fog.#10211 / #10215
   DATATBLS_HydrateItemsLinkerFromItemsTxt113c(m)
   return sgpt
+}
+
+export type CharClassCode113c = 'ama' | 'sor' | 'nec' | 'pal' | 'bar' | 'dru' | 'ass'
+
+export const CHAR_CLASS_CODES_113C: readonly CharClassCode113c[] = [
+  'ama',
+  'sor',
+  'nec',
+  'pal',
+  'bar',
+  'dru',
+  'ass',
+]
+
+export interface CharStatsBase113c {
+  readonly classId: number
+  readonly code: CharClassCode113c
+  readonly name: string
+  readonly strength: number
+  readonly dexterity: number
+  readonly energy: number
+  readonly vitality: number
+  readonly stamina: number
+  readonly hpAdd: number
+  readonly baseLife: number
+  readonly baseMana: number
+}
+
+const CHARSTATS_RECORD_STRIDE_113C = 0xc4
+const CHARSTATS_CLASS_COUNT_113C = 7
+
+function requireValidCharStatsClassId113c(classId: number): number {
+  if (!Number.isInteger(classId) || classId < 0 || classId >= CHARSTATS_CLASS_COUNT_113C) {
+    throw new RangeError(`Invalid 1.13c CharStats classId: ${String(classId)} (expected integer 0..6)`)
+  }
+  return classId
+}
+
+/**
+ * Reads the canonical ASCII class name (`szName[16]` at `+0x20`) directly from compiled
+ * 1.13c `CharStats.bin` (`7 × 0xC4`). Throws `RangeError` for out-of-range class IDs.
+ */
+export function getCharClassNameFromBin113c(classId: number): string {
+  const id = requireValidCharStatsClassId113c(classId)
+  const cs = getDecodedMonsterDataTables113c().charStats
+  const base = id * CHARSTATS_RECORD_STRIDE_113C + 0x20
+  let out = ''
+  for (let i = 0; i < 16; i++) {
+    const ch = cs[base + i]!
+    if (ch === 0) break
+    out += String.fromCharCode(ch)
+  }
+  return out
+}
+
+/**
+ * Reads base attributes and level-1 vitals directly from compiled 1.13c `CharStats.bin`
+ * (`+0x30 bStr`, `+0x31 bDex`, `+0x32 bInt`, `+0x33 bVit`, `+0x34 bStamina`, `+0x35 bHpAdd`;
+ * `baseLife = bVit + bHpAdd`, `baseMana = bInt`). Throws `RangeError` outside `0..6`.
+ */
+export function getCharStatsBaseFromBin113c(classId: number): CharStatsBase113c {
+  const id = requireValidCharStatsClassId113c(classId)
+  const cs = getDecodedMonsterDataTables113c().charStats
+  const rec = id * CHARSTATS_RECORD_STRIDE_113C
+  const strength = cs[rec + 0x30]!
+  const dexterity = cs[rec + 0x31]!
+  const energy = cs[rec + 0x32]!
+  const vitality = cs[rec + 0x33]!
+  const stamina = cs[rec + 0x34]!
+  const hpAdd = cs[rec + 0x35]!
+  return {
+    classId: id,
+    code: CHAR_CLASS_CODES_113C[id]!,
+    name: getCharClassNameFromBin113c(id),
+    strength,
+    dexterity,
+    energy,
+    vitality,
+    stamina,
+    hpAdd,
+    baseLife: vitality + hpAdd,
+    baseMana: energy,
+  }
 }

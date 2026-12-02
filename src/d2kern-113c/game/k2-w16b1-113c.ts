@@ -565,6 +565,7 @@ export function CLIENTS_DisconnectAndSaveClientById_6FC4DC70_113c(
   getClientGameKey?: (dwClientId: number) => number,
 ): void {
   hitD2GameVa113c(0x6FC4DC70);
+  // Matches `D2Net.#10015` returning null (`wGameKey = 0`) when no client-to-game-key hook is bound.
   const wGameKey =
     getClientGameKey !== undefined ? getClientGameKey(dwClientId >>> 0) & 0xffff : 0;
   const pGame = GAME_LookupAndLockGameByKey_6FC4AAE0_113c(m, wGameKey);

@@ -301,7 +301,7 @@ import {
 } from './k2-w4b6-113c'
 import {
   MONAI_CheckLineOfWalkFreeCoordsBetweenUnits_6FCD0E90_113c,
-  MONAI_ForEachUnitInNonTownAdjacentRoomsWithPlayer_6FCD0CE0_113c,
+  MONAI_ForEachUnitInAdjacentRooms_6FCD0720_113c,
 } from './k2-w4b7-113c'
 import { NET_SendPacket9D_ItemAction05WithNodePage_6FCAC810_113c } from './k2-w5b2-113c'
 import { MONAI_FindTargetOrNearestBlockingObstacle_6FCD1BC0_113c } from './k2-w5b3-113c'
@@ -2915,7 +2915,7 @@ export function AI_Think_BurrowingScarabOrFrog_6FCA9C30_113c(
   w32(m, pScanCtx + 0x04, 0x79)
   w32(m, pScanCtx + 0x08, i16(m, pMonStatsTxt + u8(m, pGame + 0x6d) * 2 + 0x62) >>> 0)
   hitD2GameVa113c(0x6FCD17B0)
-  MONAI_ForEachUnitInNonTownAdjacentRoomsWithPlayer_6FCD0CE0_113c(
+  MONAI_ForEachUnitInAdjacentRooms_6FCD0720_113c(
     m,
     pUnit,
     0x6fc9b860,

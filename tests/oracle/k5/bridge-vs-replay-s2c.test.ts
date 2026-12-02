@@ -10,16 +10,18 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import { STATLIST_GetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
 import { UNIT_MONSTER } from '../../../src/d2kern-113c/common/unit.ts'
 import { SUNIT_GetServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
 import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
-import { decodeD2gsItemPacket, getDefault113cItemDataTables } from '../../../src/netproto/index.ts'
+import { decodeD2gsItemPacket } from '../../../src/netproto/d2gs/items/item-bitstream.ts'
+import { getDefault113cItemDataTables } from '../../../src/netproto/d2gs/tables/item-tables-113c.ts'
 import { D2gsKernelBridge113c } from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
 import {
+  DualDriveDumpCollector113c,
   compareS2CStreamsByteExact113c,
+  flushDualDriveClientSaveSync113c,
   hexToBytes113c,
   runDualDriveS2C113c,
   type DualDriveResult113c,
@@ -74,6 +76,27 @@ const PHASE_2C_GROUND_ITEM_DROP_VAS_113C: readonly string[] = [
 
 const ITEM_TABLES_113C = getDefault113cItemDataTables()
 
+function readLeadingByte113c(bytes: Uint8Array): number {
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint8(0)
+}
+
+function countPacketsByLeadingByte113c(
+  s2cByFrame: readonly (readonly Uint8Array[])[],
+  targetByte: number,
+): number {
+  let count = 0
+  for (let i = 0; i < s2cByFrame.length; i++) {
+    const pkts = s2cByFrame[i]!
+    for (let j = 0; j < pkts.length; j++) {
+      const pkt = pkts[j]!
+      if (pkt.byteLength > 0 && readLeadingByte113c(pkt) === targetByte) {
+        count++
+      }
+    }
+  }
+  return count
+}
+
 interface Extracted0x9cRecord113c {
   readonly frame: number
   readonly bytes: Uint8Array
@@ -89,7 +112,7 @@ function extract0x9cPackets113c(
     const pkts = s2cByFrame[i]!
     for (let j = 0; j < pkts.length; j++) {
       const pkt = pkts[j]!
-      if (pkt.byteLength >= 8 && pkt[0] === 0x9c) {
+      if (pkt.byteLength >= 8 && readLeadingByte113c(pkt) === 0x9c) {
         out.push({
           frame: firstFrame + i,
           bytes: pkt,
@@ -118,7 +141,7 @@ function assert0x9cMatchGoldenByteExact113c(
     const gf = golden.frames.get(f)
     for (const h of gf?.s2c ?? []) {
       const b = hexToBytes113c(h)
-      if (b.byteLength >= 8 && b[0] === 0x9c) {
+      if (b.byteLength >= 8 && readLeadingByte113c(b) === 0x9c) {
         golden9c.push({ frame: f, bytes: b, hex: Buffer.from(b).toString('hex') })
       }
     }
@@ -154,7 +177,7 @@ function extract0xAcPackets113c(
     const pkts = s2cByFrame[i]!
     for (let j = 0; j < pkts.length; j++) {
       const pkt = pkts[j]!
-      if (pkt.byteLength >= 7 && pkt[0] === 0xac) {
+      if (pkt.byteLength >= 7 && readLeadingByte113c(pkt) === 0xac) {
         const dv = new DataView(pkt.buffer, pkt.byteOffset, pkt.byteLength)
         out.push({
           frame: firstFrame + i,
@@ -232,17 +255,11 @@ export interface ExpectedBridgeReplayDivergence113c {
  * Retired in Phase 2D-2: `kernel-item-units`, `inventory-equip-belt-potions`,
  * `npc-trade-vendor-gamble`, `cube-socket-gold` (5 -> 1; all Feature 9/10/11 C2S opcodes and
  * `pPlayer->pInventory` cut over to kernel with 0-mismatch dual-drive parity across 4 K6 gates).
+ * Retired in Phase 2E-2: `drlg-world-and-slice-standins` (1 -> 0; live full multi-room kernel
+ * DRLG, native C2S 0x49/0x20/0x13, multi-client sync, and 18/18 0-mismatch S2C parity).
  */
-export const EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C: readonly ExpectedBridgeReplayDivergence113c[] = [
-  {
-    id: 'drlg-world-and-slice-standins',
-    targetPhase: '2E',
-    bridgeIntercept: 'D2gsKernelBridge113c.initFreshKernelWorld / warpClientToArea / 0x49 / standalone synthetic 0x0F,0x0D / SLICE_*',
-    targetKernelSymbol: 'DRLG full world + GAME_UpdateActRooms113c + full 0x6FC4E050',
-    parityScenario: 'k4-waypoint-travel',
-    notes: 'Standalone single-room bootstrap, synthetic local-sync shims (0x0F/0x0D), and SLICE_* stand-ins remain until Phase 2E.',
-  },
-]
+export const EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C: readonly ExpectedBridgeReplayDivergence113c[] =
+  []
 
 const BASELINE_PARITY_SCENARIOS = new Set([
   'a1-town-walk',
@@ -260,14 +277,26 @@ const BASELINE_PARITY_SCENARIOS = new Set([
   'k6-items-potions-belt-combat',
   'k6s2-act2-sewers-cube-merc',
   'k6s3-crafting-runewords-c2s-monai',
+  'k6s2-act4-hell-chaos-shrines',
+  'k6s3-act2-bosses-staff-duriel',
+  'k6s3-act3-council-mephisto-quests',
 ])
 
 describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113c vs ReplayKernel113c)', () => {
   let townWalkResult: DualDriveResult113c | null = null
+  const dualDumpCollector = new DualDriveDumpCollector113c()
+
+  afterAll(() => {
+    const dumpDir = process.env.D2W_DUAL_DUMP_DIR?.trim()
+    if (dumpDir) {
+      dualDumpCollector.flushToDir(dumpDir)
+    }
+  })
 
   it('achieves 0-mismatch raw whole-packet byte-for-byte S2C equality on a1-town-walk (748F, 103 pkts, 1,060 B)', () => {
     const res = runDualDriveS2C113c({ scenarioName: 'a1-town-walk' })
     townWalkResult = res
+    dualDumpCollector.record(res)
     console.log(res.summary)
 
     expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
@@ -291,17 +320,13 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     expect(res.comparison.firstMismatch).toBeNull()
     expect(res.comparison.mismatchCount).toBe(0)
     expect(res.comparison.equal).toBe(true)
+    expect(res.bridgeVaHits.has('D2Game:0x6FCEC550')).toBe(true)
   }, 120_000)
 
   it('achieves 0-mismatch raw byte-for-byte S2C equality on p52-item-defense (1,598F, 134 pkts, 1,470 B) + 3-way real-DLL golden match + 5 post-boot 0xAC spawns', () => {
-    beginVaTrace113c()
-    let res: DualDriveResult113c
-    let vaHits: Set<string>
-    try {
-      res = runDualDriveS2C113c({ scenarioName: 'p52-item-defense' })
-    } finally {
-      vaHits = endVaTrace113c()
-    }
+    const res = runDualDriveS2C113c({ scenarioName: 'p52-item-defense' })
+    const vaHits = res.bridgeVaHits
+    dualDumpCollector.record(res)
     console.log(res.summary)
 
     expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
@@ -363,14 +388,8 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
   }, 120_000)
 
   it('achieves 0-mismatch raw byte-for-byte S2C equality on a1-bloodmoor-melee (1,798F, 163 pkts, 1,839 B) + 3-way real-DLL golden match + combat/XP VA hits', () => {
-    beginVaTrace113c()
-    let res: DualDriveResult113c
-    let vaHits: Set<string>
-    try {
-      res = runDualDriveS2C113c({ scenarioName: 'a1-bloodmoor-melee' })
-    } finally {
-      vaHits = endVaTrace113c()
-    }
+    const res = runDualDriveS2C113c({ scenarioName: 'a1-bloodmoor-melee' })
+    const vaHits = res.bridgeVaHits
     console.log(res.summary)
 
     expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
@@ -415,17 +434,26 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     expect(vsGolden.firstMismatch).toBeNull()
     expect(vsGolden.mismatchCount).toBe(0)
     expect(vsGolden.equal).toBe(true)
+
+    // Authentic post-kill periodic save/stat sync (`D2Game:0x6FC4BE20` -> `0x6FCEC030`) on BOTH
+    // independent worlds to verify exact S2C `0x1A..1C` experience delta packet parity.
+    const expFlush = flushDualDriveClientSaveSync113c(res)
+    expect(expFlush.comparison.equal).toBe(true)
+    expect(expFlush.comparison.mismatchCount).toBe(0)
+    expect(expFlush.bridgePackets.length).toBeGreaterThan(0)
+    expect(expFlush.bridgeVaHits.has('D2Game:0x6FC4BE20')).toBe(true)
+    const expDeltaCount =
+      countPacketsByLeadingByte113c([expFlush.bridgePackets], 0x1a) +
+      countPacketsByLeadingByte113c([expFlush.bridgePackets], 0x1b) +
+      countPacketsByLeadingByte113c([expFlush.bridgePackets], 0x1c)
+    expect(expDeltaCount).toBeGreaterThan(0)
+    dualDumpCollector.record(res, expFlush)
   }, 120_000)
 
   it('achieves 0-mismatch raw byte-for-byte S2C equality on a1c-bloodmoor-fallen (full 1,998F, 289 pkts, 3,283 B, Zombie + Fallen spawns & combat)', () => {
-    beginVaTrace113c()
-    let res: DualDriveResult113c
-    let vaHits: Set<string>
-    try {
-      res = runDualDriveS2C113c({ scenarioName: 'a1c-bloodmoor-fallen' })
-    } finally {
-      vaHits = endVaTrace113c()
-    }
+    const res = runDualDriveS2C113c({ scenarioName: 'a1c-bloodmoor-fallen' })
+    const vaHits = res.bridgeVaHits
+    dualDumpCollector.record(res)
     console.log(res.summary)
 
     expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
@@ -454,14 +482,9 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
   }, 120_000)
 
   it('achieves 0-mismatch raw byte-for-byte S2C equality on p52-dot-ticks (1,198F, 117 pkts, 1,183 B) + 3-way real-DLL golden match + 11/11 drop VAs', () => {
-    beginVaTrace113c()
-    let res: DualDriveResult113c
-    let vaHits: Set<string>
-    try {
-      res = runDualDriveS2C113c({ scenarioName: 'p52-dot-ticks' })
-    } finally {
-      vaHits = endVaTrace113c()
-    }
+    const res = runDualDriveS2C113c({ scenarioName: 'p52-dot-ticks' })
+    const vaHits = res.bridgeVaHits
+    dualDumpCollector.record(res)
     console.log(res.summary)
 
     expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
@@ -513,6 +536,7 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
         'tests/fixtures/oracle/k3/replay/p52-sorceress-elemental.snap-f002.ndjson.gz',
       ),
     })
+    dualDumpCollector.record(res)
     console.log(res.summary)
 
     expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
@@ -538,6 +562,7 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
         'tests/fixtures/oracle/k3/replay/p52-necromancer-curses.snap-f002.ndjson.gz',
       ),
     })
+    dualDumpCollector.record(res)
     console.log(res.summary)
 
     expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
@@ -565,18 +590,13 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
       'tests/fixtures/oracle/k6/k6-nightmare-bloodmoor-combat.snap-f002.ndjson.gz',
     )
     const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'))
-    beginVaTrace113c()
-    let res: DualDriveResult113c
-    let vaHits: Set<string>
-    try {
-      res = runDualDriveS2C113c({
-        scenarioName: 'k6-nightmare-bloodmoor-combat',
-        scenario,
-        snapshotPath,
-      })
-    } finally {
-      vaHits = endVaTrace113c()
-    }
+    const res = runDualDriveS2C113c({
+      scenarioName: 'k6-nightmare-bloodmoor-combat',
+      scenario,
+      snapshotPath,
+    })
+    const vaHits = res.bridgeVaHits
+    dualDumpCollector.record(res)
     console.log(res.summary)
 
     expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
@@ -610,18 +630,13 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
       'tests/fixtures/oracle/k6-s3/k6s3-assassin-full-30-skills.oracle.ndjson.gz',
     )
     const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'))
-    beginVaTrace113c()
-    let res: DualDriveResult113c
-    let vaHits: Set<string>
-    try {
-      res = runDualDriveS2C113c({
-        scenarioName: 'k6s3-assassin-full-30-skills',
-        scenario,
-        snapshotPath,
-      })
-    } finally {
-      vaHits = endVaTrace113c()
-    }
+    const res = runDualDriveS2C113c({
+      scenarioName: 'k6s3-assassin-full-30-skills',
+      scenario,
+      snapshotPath,
+    })
+    const vaHits = res.bridgeVaHits
+    dualDumpCollector.record(res)
     console.log(res.summary)
 
     expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
@@ -661,18 +676,13 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
       'tests/fixtures/oracle/k6-s2/k6s2-sorceress-skills.oracle.ndjson.gz',
     )
     const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'))
-    beginVaTrace113c()
-    let res: DualDriveResult113c
-    let vaHits: Set<string>
-    try {
-      res = runDualDriveS2C113c({
-        scenarioName: 'k6s2-sorceress-skills',
-        scenario,
-        snapshotPath,
-      })
-    } finally {
-      vaHits = endVaTrace113c()
-    }
+    const res = runDualDriveS2C113c({
+      scenarioName: 'k6s2-sorceress-skills',
+      scenario,
+      snapshotPath,
+    })
+    const vaHits = res.bridgeVaHits
+    dualDumpCollector.record(res)
     console.log(res.summary)
 
     expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
@@ -710,18 +720,13 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
       'tests/fixtures/oracle/k6-s3/k6s3-druid-full-30-skills.oracle.ndjson.gz',
     )
     const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'))
-    beginVaTrace113c()
-    let res: DualDriveResult113c
-    let vaHits: Set<string>
-    try {
-      res = runDualDriveS2C113c({
-        scenarioName: 'k6s3-druid-full-30-skills',
-        scenario,
-        snapshotPath,
-      })
-    } finally {
-      vaHits = endVaTrace113c()
-    }
+    const res = runDualDriveS2C113c({
+      scenarioName: 'k6s3-druid-full-30-skills',
+      scenario,
+      snapshotPath,
+    })
+    const vaHits = res.bridgeVaHits
+    dualDumpCollector.record(res)
     console.log(res.summary)
 
     expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
@@ -757,18 +762,13 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
       'tests/fixtures/oracle/k6/k6-town-npc-gamble-waypoint.snap-f002.ndjson.gz',
     )
     const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'))
-    beginVaTrace113c()
-    let res: DualDriveResult113c
-    let vaHits: Set<string>
-    try {
-      res = runDualDriveS2C113c({
-        scenarioName: 'k6-town-npc-gamble-waypoint',
-        scenario,
-        snapshotPath,
-      })
-    } finally {
-      vaHits = endVaTrace113c()
-    }
+    const res = runDualDriveS2C113c({
+      scenarioName: 'k6-town-npc-gamble-waypoint',
+      scenario,
+      snapshotPath,
+    })
+    const vaHits = res.bridgeVaHits
+    dualDumpCollector.record(res)
     console.log(res.summary)
 
     expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
@@ -806,18 +806,13 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
       'tests/fixtures/oracle/k6/k6-items-potions-belt-combat.snap-f002.ndjson.gz',
     )
     const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'))
-    beginVaTrace113c()
-    let res: DualDriveResult113c
-    let vaHits: Set<string>
-    try {
-      res = runDualDriveS2C113c({
-        scenarioName: 'k6-items-potions-belt-combat',
-        scenario,
-        snapshotPath,
-      })
-    } finally {
-      vaHits = endVaTrace113c()
-    }
+    const res = runDualDriveS2C113c({
+      scenarioName: 'k6-items-potions-belt-combat',
+      scenario,
+      snapshotPath,
+    })
+    const vaHits = res.bridgeVaHits
+    dualDumpCollector.record(res)
     console.log(res.summary)
 
     expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
@@ -852,18 +847,13 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
       'tests/fixtures/oracle/k6-s2/k6s2-act2-sewers-cube-merc.snap-f002.ndjson.gz',
     )
     const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'))
-    beginVaTrace113c()
-    let res: DualDriveResult113c
-    let vaHits: Set<string>
-    try {
-      res = runDualDriveS2C113c({
-        scenarioName: 'k6s2-act2-sewers-cube-merc',
-        scenario,
-        snapshotPath,
-      })
-    } finally {
-      vaHits = endVaTrace113c()
-    }
+    const res = runDualDriveS2C113c({
+      scenarioName: 'k6s2-act2-sewers-cube-merc',
+      scenario,
+      snapshotPath,
+    })
+    const vaHits = res.bridgeVaHits
+    dualDumpCollector.record(res)
     console.log(res.summary)
 
     expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
@@ -904,18 +894,13 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
       'tests/fixtures/oracle/k6-s3/k6s3-crafting-runewords-c2s-monai.snap-f002.ndjson.gz',
     )
     const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'))
-    beginVaTrace113c()
-    let res: DualDriveResult113c
-    let vaHits: Set<string>
-    try {
-      res = runDualDriveS2C113c({
-        scenarioName: 'k6s3-crafting-runewords-c2s-monai',
-        scenario,
-        snapshotPath,
-      })
-    } finally {
-      vaHits = endVaTrace113c()
-    }
+    const res = runDualDriveS2C113c({
+      scenarioName: 'k6s3-crafting-runewords-c2s-monai',
+      scenario,
+      snapshotPath,
+    })
+    const vaHits = res.bridgeVaHits
+    dualDumpCollector.record(res)
     console.log(res.summary)
 
     expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
@@ -943,17 +928,137 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     }
   }, 120_000)
 
+  it('achieves 0-mismatch raw byte-for-byte S2C equality on k6s2-act4-hell-chaos-shrines (1,223F, 604 pkts, 7,231 B, Act 4 Hell 0x49 + gamble + combat)', () => {
+    const scenarioPath = join(
+      REPO_ROOT_113C,
+      'tools/oracle/k6-s2/scenarios/k6s2-act4-hell-chaos-shrines.json',
+    )
+    const snapshotPath = join(
+      REPO_ROOT_113C,
+      'tests/fixtures/oracle/k6-s2/k6s2-act4-hell-chaos-shrines.snap-f002.ndjson.gz',
+    )
+    const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'))
+    const res = runDualDriveS2C113c({
+      scenarioName: 'k6s2-act4-hell-chaos-shrines',
+      scenario,
+      snapshotPath,
+    })
+    const vaHits = res.bridgeVaHits
+    dualDumpCollector.record(res)
+    console.log(res.summary)
+
+    expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
+    expect(res.worldsIndependent).toBe(true)
+    expect(res.bridgeMemory).not.toBe(res.replayMemory)
+    expect(res.framesCompared).toBe(1223)
+    expect(res.replayS2cByFrame.length).toBe(1223)
+    expect(res.bridgeS2cByFrame.length).toBe(1223)
+    expect(res.comparison.replayPackets).toBe(604)
+    expect(res.comparison.bridgePackets).toBe(604)
+    expect(res.comparison.replayBytes).toBe(7231)
+    expect(res.comparison.bridgeBytes).toBe(7231)
+    expect(res.comparison.firstMismatch).toBeNull()
+    expect(res.comparison.mismatchCount).toBe(0)
+    expect(res.comparison.equal).toBe(true)
+    expect(vaHits.has('D2Game:0x6FCF0D30')).toBe(true) // C2S_Packet49_WaypointInteract
+    expect(vaHits.has('D2Game:0x6FC8E930')).toBe(true) // Waypoint travel handler
+  }, 120_000)
+
+  it('achieves 0-mismatch raw byte-for-byte S2C equality on k6s3-act2-bosses-staff-duriel (3,026F, 5,273 pkts, 61,170 B, Act 2 bosses + 0x58 + 0x49)', () => {
+    const scenarioPath = join(
+      REPO_ROOT_113C,
+      'tools/oracle/k6-s3/scenarios/k6s3-act2-bosses-staff-duriel.json',
+    )
+    const snapshotPath = join(
+      REPO_ROOT_113C,
+      'tests/fixtures/oracle/k6-s3/k6s3-act2-bosses-staff-duriel.snap-f002.ndjson.gz',
+    )
+    const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'))
+    const res = runDualDriveS2C113c({
+      scenarioName: 'k6s3-act2-bosses-staff-duriel',
+      scenario,
+      snapshotPath,
+    })
+    const vaHits = res.bridgeVaHits
+    dualDumpCollector.record(res)
+    console.log(res.summary)
+
+    expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
+    expect(res.worldsIndependent).toBe(true)
+    expect(res.bridgeMemory).not.toBe(res.replayMemory)
+    expect(res.framesCompared).toBe(3026)
+    expect(res.replayS2cByFrame.length).toBe(3026)
+    expect(res.bridgeS2cByFrame.length).toBe(3026)
+    expect(res.comparison.replayPackets).toBe(5273)
+    expect(res.comparison.bridgePackets).toBe(5273)
+    expect(res.comparison.replayBytes).toBe(61170)
+    expect(res.comparison.bridgeBytes).toBe(61170)
+    expect(res.comparison.firstMismatch).toBeNull()
+    expect(res.comparison.mismatchCount).toBe(0)
+    expect(res.comparison.equal).toBe(true)
+    expect(vaHits.has('D2Game:0x6FCF0D30')).toBe(true) // C2S_Packet49_WaypointInteract
+    expect(vaHits.has('D2Game:0x6FC8E930')).toBe(true) // Waypoint travel handler
+    expect(countPacketsByLeadingByte113c(res.bridgeS2cByFrame, 0x58)).toBeGreaterThanOrEqual(1)
+  }, 180_000)
+
+  it('achieves 0-mismatch raw byte-for-byte S2C equality on k6s3-act3-council-mephisto-quests (1,999F, 2,203 pkts, 25,958 B, Act 3 + cross-Act 0x03 LoadAct + 0x49)', () => {
+    const scenarioPath = join(
+      REPO_ROOT_113C,
+      'tools/oracle/k6-s3/scenarios/k6s3-act3-council-mephisto-quests.json',
+    )
+    const snapshotPath = join(
+      REPO_ROOT_113C,
+      'tests/fixtures/oracle/k6-s3/k6s3-act3-council-mephisto-quests.snap-f002.ndjson.gz',
+    )
+    const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'))
+    const res = runDualDriveS2C113c({
+      scenarioName: 'k6s3-act3-council-mephisto-quests',
+      scenario,
+      snapshotPath,
+    })
+    const vaHits = res.bridgeVaHits
+    dualDumpCollector.record(res)
+    console.log(res.summary)
+
+    expect(res.bridge).toBeInstanceOf(D2gsKernelBridge113c)
+    expect(res.worldsIndependent).toBe(true)
+    expect(res.bridgeMemory).not.toBe(res.replayMemory)
+    expect(res.framesCompared).toBe(1999)
+    expect(res.replayS2cByFrame.length).toBe(1999)
+    expect(res.bridgeS2cByFrame.length).toBe(1999)
+    expect(res.comparison.replayPackets).toBe(2203)
+    expect(res.comparison.bridgePackets).toBe(2203)
+    expect(res.comparison.replayBytes).toBe(25958)
+    expect(res.comparison.bridgeBytes).toBe(25958)
+    expect(res.comparison.firstMismatch).toBeNull()
+    expect(res.comparison.mismatchCount).toBe(0)
+    expect(res.comparison.equal).toBe(true)
+    expect(vaHits.has('D2Game:0x6FCF0D30')).toBe(true) // C2S_Packet49_WaypointInteract
+    expect(vaHits.has('D2Game:0x6FC8E930')).toBe(true) // Waypoint travel handler
+    expect(vaHits.has('D2Game:0x6FCBE170')).toBe(true) // PLAYER_ChangeLevelOrActTransition
+    expect(countPacketsByLeadingByte113c(res.bridgeS2cByFrame, 0x03)).toBeGreaterThanOrEqual(1)
+  }, 180_000)
+
   it('negative comparator self-checks fail loudly on every class of S2C stream diff (byte, order, length, count, frame)', () => {
     const res = townWalkResult ?? runDualDriveS2C113c({ scenarioName: 'a1-town-walk' })
+    const firstIdx = 0
+    const secondIdx = 1
     const cloneStream = (src: readonly (readonly Uint8Array[])[]): Uint8Array[][] =>
-      src.map((framePkts) => framePkts.map((p) => p.slice()))
+      src.map((framePkts) => framePkts.map((p) => Uint8Array.from(p)))
+    const copyPrefixBytes = (src: Uint8Array, len: number): Uint8Array => {
+      const out = new Uint8Array(len)
+      for (let i = 0; i < len; i++) {
+        out[i] = src[i]!
+      }
+      return out
+    }
 
     const firstNonEmptyIdx = res.replayS2cByFrame.findIndex((pkts) => pkts.length > 0)
     expect(firstNonEmptyIdx).toBeGreaterThanOrEqual(0)
     const multiPktIdx = res.replayS2cByFrame.findIndex((pkts) => {
       if (pkts.length < 2) return false
-      const a = pkts[0]!
-      const b = pkts[1]!
+      const a = pkts[firstIdx]!
+      const b = pkts[secondIdx]!
       if (a.byteLength !== b.byteLength) return true
       for (let i = 0; i < a.byteLength; i++) {
         if (a[i] !== b[i]) return true
@@ -964,7 +1069,8 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
 
     // 1. 1-byte mutation in bridge stream
     const modBridgeByte = cloneStream(res.bridgeS2cByFrame)
-    modBridgeByte[firstNonEmptyIdx]![0]![0] ^= 0x01
+    const modBridgePkt = modBridgeByte[firstNonEmptyIdx]![firstIdx]!
+    modBridgePkt[firstIdx] = (modBridgePkt[firstIdx]! ^ 0x01) & 0xff
     const cmp1 = compareS2CStreamsByteExact113c(res.replayS2cByFrame, modBridgeByte, 3)
     expect(cmp1.equal).toBe(false)
     expect(cmp1.firstMismatch?.kind).toBe('packet-byte')
@@ -974,8 +1080,9 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
 
     // 2. 1-byte mutation in replay stream
     const modReplayByte = cloneStream(res.replayS2cByFrame)
-    const lastByteIdx = modReplayByte[firstNonEmptyIdx]![0]!.byteLength - 1
-    modReplayByte[firstNonEmptyIdx]![0]![lastByteIdx] ^= 0xff
+    const modReplayPkt = modReplayByte[firstNonEmptyIdx]![firstIdx]!
+    const lastByteIdx = modReplayPkt.byteLength - 1
+    modReplayPkt[lastByteIdx] = (modReplayPkt[lastByteIdx]! ^ 0xff) & 0xff
     const cmp2 = compareS2CStreamsByteExact113c(modReplayByte, res.bridgeS2cByFrame, 3)
     expect(cmp2.equal).toBe(false)
     expect(cmp2.firstMismatch?.kind).toBe('packet-byte')
@@ -984,44 +1091,45 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     // 3. Packet-order swap within a multi-packet frame (no sorting)
     const swappedBridge = cloneStream(res.bridgeS2cByFrame)
     const framePkts = swappedBridge[multiPktIdx]!
-    const tmp = framePkts[0]!
-    framePkts[0] = framePkts[1]!
-    framePkts[1] = tmp
+    const tmp = framePkts[firstIdx]!
+    framePkts[firstIdx] = framePkts[secondIdx]!
+    framePkts[secondIdx] = tmp
     const cmp3 = compareS2CStreamsByteExact113c(res.replayS2cByFrame, swappedBridge, 3)
     expect(cmp3.equal).toBe(false)
     expect(cmp3.firstMismatch?.frame).toBe(3 + multiPktIdx)
 
     // 4. Packet-length diffs (+1 trailing zero byte and -1 truncated byte; no masking/truncation)
     const paddedBridge = cloneStream(res.bridgeS2cByFrame)
-    const origPkt = paddedBridge[firstNonEmptyIdx]![0]!
+    const origPkt = paddedBridge[firstNonEmptyIdx]![firstIdx]!
     const extended = new Uint8Array(origPkt.byteLength + 1)
     extended.set(origPkt, 0)
-    paddedBridge[firstNonEmptyIdx]![0] = extended
+    paddedBridge[firstNonEmptyIdx]![firstIdx] = extended
     const cmp4a = compareS2CStreamsByteExact113c(res.replayS2cByFrame, paddedBridge, 3)
     expect(cmp4a.equal).toBe(false)
     expect(cmp4a.firstMismatch?.kind).toBe('packet-length')
 
     const truncBridge = cloneStream(res.bridgeS2cByFrame)
-    truncBridge[firstNonEmptyIdx]![0] = origPkt.slice(0, origPkt.byteLength - 1)
+    truncBridge[firstNonEmptyIdx]![firstIdx] = copyPrefixBytes(origPkt, origPkt.byteLength - 1)
     const cmp4b = compareS2CStreamsByteExact113c(res.replayS2cByFrame, truncBridge, 3)
     expect(cmp4b.equal).toBe(false)
     expect(cmp4b.firstMismatch?.kind).toBe('packet-length')
 
-    // 5. Packet-count diffs (drop 1 packet and duplicate 1 packet; no filtering/deduping)
-    const droppedBridge = cloneStream(res.bridgeS2cByFrame)
-    droppedBridge[firstNonEmptyIdx]!.pop()
-    const cmp5a = compareS2CStreamsByteExact113c(res.replayS2cByFrame, droppedBridge, 3)
+    // 5. Packet-count diffs (remove 1 packet and duplicate 1 packet; no filtering/deduping)
+    const fewerPktBridge = cloneStream(res.bridgeS2cByFrame)
+    fewerPktBridge[firstNonEmptyIdx]!.pop()
+    const cmp5a = compareS2CStreamsByteExact113c(res.replayS2cByFrame, fewerPktBridge, 3)
     expect(cmp5a.equal).toBe(false)
     expect(cmp5a.firstMismatch?.kind).toBe('packet-count')
 
     const dupBridge = cloneStream(res.bridgeS2cByFrame)
-    dupBridge[firstNonEmptyIdx]!.push(dupBridge[firstNonEmptyIdx]![0]!.slice())
+    dupBridge[firstNonEmptyIdx]!.push(Uint8Array.from(dupBridge[firstNonEmptyIdx]![firstIdx]!))
     const cmp5b = compareS2CStreamsByteExact113c(res.replayS2cByFrame, dupBridge, 3)
     expect(cmp5b.equal).toBe(false)
     expect(cmp5b.firstMismatch?.kind).toBe('packet-count')
 
     // 6. Frame-count diff
-    const shorterBridge = cloneStream(res.bridgeS2cByFrame).slice(0, -1)
+    const shorterBridge = cloneStream(res.bridgeS2cByFrame)
+    shorterBridge.pop()
     const cmp6 = compareS2CStreamsByteExact113c(res.replayS2cByFrame, shorterBridge, 3)
     expect(cmp6.equal).toBe(false)
     expect(cmp6.firstMismatch?.kind).toBe('frame-count')
@@ -1035,25 +1143,20 @@ describe('[K5 / #2031] Dual-Drive S2C Byte-Equality Harness (D2gsKernelBridge113
     expect(Array.from(hexToBytes113c('0a 1b FF'))).toEqual([0x0a, 0x1b, 0xff])
   }, 120_000)
 
-  it('validates EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C invariants (Phase 2B/2C/2D retired; only 1 Phase 2E entry remaining)', () => {
-    expect(EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C.length).toBe(1)
-    const ids = new Set<string>()
-    for (const d of EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C) {
-      expect(d.id.trim().length).toBeGreaterThan(0)
-      expect(ids.has(d.id), `duplicate divergence id ${d.id}`).toBe(false)
-      ids.add(d.id)
-      expect(['2E']).toContain(d.targetPhase)
-      expect(d.bridgeIntercept.trim().length).toBeGreaterThan(0)
-      expect(d.targetKernelSymbol.trim().length).toBeGreaterThan(0)
-      expect(d.parityScenario.trim().length).toBeGreaterThan(0)
-      expect(BASELINE_PARITY_SCENARIOS.has(d.parityScenario)).toBe(false)
-    }
+  it('validates EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C invariants (all Phase 2B/2C/2D/2E divergences retired; ledger is empty)', () => {
+    expect(EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C.length).toBe(0)
+    expect(BASELINE_PARITY_SCENARIOS.size).toBe(18)
+    expect(BASELINE_PARITY_SCENARIOS.has('k6s2-act4-hell-chaos-shrines')).toBe(true)
+    expect(BASELINE_PARITY_SCENARIOS.has('k6s3-act2-bosses-staff-duriel')).toBe(true)
+    expect(BASELINE_PARITY_SCENARIOS.has('k6s3-act3-council-mephisto-quests')).toBe(true)
+    const ids = new Set<string>(EXPECTED_BRIDGE_REPLAY_DIVERGENCES_113C.map((d) => d.id))
+    expect(ids.size).toBe(0)
     expect(ids.has('combat-skills-and-exp')).toBe(false)
     expect(ids.has('monster-drops')).toBe(false)
     expect(ids.has('kernel-item-units')).toBe(false)
     expect(ids.has('inventory-equip-belt-potions')).toBe(false)
     expect(ids.has('npc-trade-vendor-gamble')).toBe(false)
     expect(ids.has('cube-socket-gold')).toBe(false)
-    expect(ids.has('drlg-world-and-slice-standins')).toBe(true)
+    expect(ids.has('drlg-world-and-slice-standins')).toBe(false)
   })
 })

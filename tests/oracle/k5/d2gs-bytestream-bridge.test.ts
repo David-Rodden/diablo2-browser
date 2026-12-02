@@ -252,7 +252,7 @@ describe('[K5] ByteStream <-> d2kern-113c D2gsKernelBridge113c', () => {
     expect(events.some((e) => e.type === 'LifeMana' || e.type === 'WalkVerify')).toBe(true)
 
     // 3. Spawn a monster and test C2S `0x02 WalkToUnit` & `0x04 RunToUnit` over raw ByteStream
-    const mon = bridge.spawnMonsterInRoom({
+    const mon = bridge.createKernelMonsterInRoom({
       classId: 1, // Skeleton (classId 1)
       x: 5052,
       y: 5032,
@@ -289,7 +289,7 @@ describe('[K5] ByteStream <-> d2kern-113c D2gsKernelBridge113c', () => {
     const pPlayer = conn.handle.getPlayerPtr()
 
     // 1. Unit packet `0xAC AssignNpc`
-    const fallen = bridge.spawnMonsterInRoom({
+    const fallen = bridge.createKernelMonsterInRoom({
       classId: 1,
       x: 5570,
       y: 5924,
@@ -527,7 +527,7 @@ describe('[K5] ByteStream <-> d2kern-113c D2gsKernelBridge113c', () => {
       expect(uncompChunks.length).toBeGreaterThan(0)
       expect(uncompChunks[0]![0]).not.toBe(0xaf)
 
-      bridge.spawnMonsterInRoom({ classId: 1, x: 5255, y: 5245 })
+      bridge.createKernelMonsterInRoom({ classId: 1, x: 5255, y: 5245 })
       uncompClient.write(encodeC2sMove(true, { x: 5248, y: 5240 }))
       for (let f = 0; f < 20; f++) {
         bridge.stepFrame()

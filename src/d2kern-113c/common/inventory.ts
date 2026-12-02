@@ -3257,8 +3257,9 @@ function withInvStackScratch113c(m: Memory113c): Memory113c {
     const u = p >>> 0
     return u >= INV_STACK_SCRATCH_BASE && u < INV_STACK_SCRATCH_BASE + INV_STACK_SCRATCH_SIZE
   }
-  const wrapped: Memory113c & { __hasInvStackScratch: boolean; free?: (p: number) => void } = {
+  const wrapped: Memory113c & { __hasInvStackScratch: boolean; readonly inner: Memory113c; free?: (p: number) => void } = {
     __hasInvStackScratch: true,
+    inner: m,
     alloc: (size) => m.alloc(size),
     free: (p) => (m as { free?: (addr: number) => void }).free?.(p),
     u8: (p) => (isStack(p) ? _invStackU8[(p >>> 0) - INV_STACK_SCRATCH_BASE]! : m.u8(p)),

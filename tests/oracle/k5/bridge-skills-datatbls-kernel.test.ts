@@ -94,9 +94,9 @@ import {
 import { encodeC2sGameLogon } from '../../../src/netproto/index.ts'
 import { D2gsKernelBridge113c } from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
 import {
-  bootFromSnapshot113c,
+  loadHydratedSnapshotMemory113c,
   loadSnapshotFile113c,
-} from '../../../tools/oracle/kern-replay/replay-113c.ts'
+} from '../../../tools/oracle/kern-replay/snapshot-loader.ts'
 import { CopyOnWritePageMemory113c } from '../../../tools/oracle/vectors/monspawn-vector.ts'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -322,7 +322,7 @@ describe('[K5 / #2031] Phase 2B-2a: Authentic 1.13c Skill/Missile/Calc Binary Ta
     const snap = loadSnapshotFile113c(
       join(REPO_ROOT, 'tests/fixtures/oracle/k1/replay/a1-bloodmoor-melee.snap-f002.ndjson.gz'),
     )
-    const realMem = bootFromSnapshot113c(snap).m
+    const realMem = loadHydratedSnapshotMemory113c(snap).m
     const bridge = new D2gsKernelBridge113c({ areaId: 2 })
     const freshMem = bridge.m
 
@@ -842,7 +842,7 @@ describe('[K5 / #2031] Phase 2B-2a: Authentic 1.13c Skill/Missile/Calc Binary Ta
     ]
     for (const snapFile of snapshots) {
       const snap = loadSnapshotFile113c(snapFile)
-      const booted = bootFromSnapshot113c(snap)
+      const booted = loadHydratedSnapshotMemory113c(snap)
       const bridge = new D2gsKernelBridge113c({
         adoptSnapshot: true,
         memory: booted.m,

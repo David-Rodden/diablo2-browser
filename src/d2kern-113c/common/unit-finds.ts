@@ -184,8 +184,9 @@ function withUnitFindsScratch113c(m: Memory113c): Memory113c {
     const u = p >>> 0
     return u >= UNITFINDS_STACK_BASE && u < UNITFINDS_STACK_BASE + UNITFINDS_STACK_SIZE
   }
-  const wrapped: Memory113c & { __hasUfScratch: boolean } = {
+  const wrapped: Memory113c & { __hasUfScratch: boolean; readonly inner: Memory113c } = {
     __hasUfScratch: true,
+    inner: m,
     alloc: (size) => m.alloc(size),
     u8: (p) => (isScratch(p) ? _ufDv.getUint8((p >>> 0) - UNITFINDS_STACK_BASE) : m.u8(p)),
     u16: (p) => (isScratch(p) ? _ufDv.getUint16((p >>> 0) - UNITFINDS_STACK_BASE, true) : m.u16(p)),

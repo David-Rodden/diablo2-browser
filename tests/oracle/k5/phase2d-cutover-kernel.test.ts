@@ -305,7 +305,7 @@ describe('[K5 / #2031] Phase 2D-2 Atomic Single-Truth pPlayer->pInventory Cutove
 
     // 1. Gheed Gamble (`147`): `0x13 -> 0x2F -> 0x38(2)` emits exact 14x `0x9C (action=0x0B)`,
     //    then `0x32 (gamble=true -> dwBufferType=2)` buys item into inventory, and `0x30` frees gamble inv.
-    const gheed = bridge.spawnMonsterInRoom({ classId: 147, x: 5562, y: 5920 })
+    const gheed = bridge.createKernelMonsterInRoom({ classId: 147, x: 5562, y: 5920 })
     bridge.stepFrame()
     bridge.drainUncompressedS2CPackets(1)
     bridge.feedC2SPacket(1, encodeC2sInteract({ unitType: 1, id: gheed.unitId }))
@@ -345,7 +345,7 @@ describe('[K5 / #2031] Phase 2D-2 Atomic Single-Truth pPlayer->pInventory Cutove
     bridge.drainUncompressedS2CPackets(1)
 
     // 2. Tristram Cain (`146`) MUST reject `0x34` per `D2Game:0x6FCDDBA0..0x6FCDDBCD`
-    const tristramCain = bridge.spawnMonsterInRoom({ classId: 146, x: 5563, y: 5920 })
+    const tristramCain = bridge.createKernelMonsterInRoom({ classId: 146, x: 5563, y: 5920 })
     bridge.stepFrame()
     bridge.feedC2SPacket(1, encodeC2sInteract({ unitType: 1, id: tristramCain.unitId }))
     bridge.stepFrame()
@@ -357,7 +357,7 @@ describe('[K5 / #2031] Phase 2D-2 Atomic Single-Truth pPlayer->pInventory Cutove
     bridge.stepFrame()
 
     // 3. Town Cain (`265`) Paid (100g per unidentified item without Q4b0: rin + amu + any unid gambled item)
-    const townCain = bridge.spawnMonsterInRoom({ classId: 265, x: 5564, y: 5920 })
+    const townCain = bridge.createKernelMonsterInRoom({ classId: 265, x: 5564, y: 5920 })
     bridge.stepFrame()
     const unidCountBeforeCain = bridge
       .getPlayerOwnedItems(1)
@@ -399,7 +399,7 @@ describe('[K5 / #2031] Phase 2D-2 Atomic Single-Truth pPlayer->pInventory Cutove
     bridge.stepFrame()
 
     // 5. Charsi (`154`) Single Repair (`cap` 4 -> 12) + Repair-All (`qui` 2 -> 20)
-    const charsi = bridge.spawnMonsterInRoom({ classId: 154, x: 5562, y: 5921 })
+    const charsi = bridge.createKernelMonsterInRoom({ classId: 154, x: 5562, y: 5921 })
     bridge.stepFrame()
     const capId = bridge.getPlayerOwnedItems(1).find((i) => i.code.trim() === 'cap')!.id
     bridge.feedC2SPacket(1, encodeC2sInteract({ unitType: 1, id: charsi.unitId }))
@@ -436,7 +436,7 @@ describe('[K5 / #2031] Phase 2D-2 Atomic Single-Truth pPlayer->pInventory Cutove
       4,
       'PartialBarb',
     )
-    const charsi2 = partial.bridge.spawnMonsterInRoom({ classId: 154, x: 5562, y: 5920 })
+    const charsi2 = partial.bridge.createKernelMonsterInRoom({ classId: 154, x: 5562, y: 5920 })
     partial.bridge.stepFrame()
     const swordId = partial.bridge.getPlayerOwnedItems(1).find((i) => i.code.trim() === '9bs')!.id
     partial.bridge.feedC2SPacket(1, encodeC2sInteract({ unitType: 1, id: charsi2.unitId }))

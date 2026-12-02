@@ -978,3 +978,49 @@ export function hydratePhase2dStaticTablesAndBss113c(m: Memory113c): void {
     m.setU32(D2COMMON_TIME_IAT_2_VA_113C, D2COMMON_TIME_IAT_SENTINEL_113C)
   }
 }
+
+const OBJECTS_SUBCLASS_OFF_113C = 0x167
+const OBJECTS_OPERATE_FN_OFF_113C = 0x1b3
+const OBJECTS_SUBCLASS_WAYPOINT_BIT_113C = 0x40
+const OBJECTS_OPERATE_FN_WAYPOINT_113C = 23
+
+/**
+ * Returns `true` iff `classId` is an official 1.13c waypoint object according to compiled
+ * `Objects.bin` (`bOperateFn (+0x1B3) === 23` and `(bSubClass (+0x167) & 0x40) !== 0`).
+ */
+export function isWaypointObjectClassId113c(classId: number): boolean {
+  if (!Number.isInteger(classId) || classId < 0 || classId >= OBJECTS_TXT_COUNT_113C) {
+    return false
+  }
+  const objs = getDecodedPhase2dBinTables113c().objects
+  const recOff = classId * OBJECTS_TXT_STRIDE_113C
+  return (
+    objs[recOff + OBJECTS_OPERATE_FN_OFF_113C] === OBJECTS_OPERATE_FN_WAYPOINT_113C &&
+    ((objs[recOff + OBJECTS_SUBCLASS_OFF_113C]! & OBJECTS_SUBCLASS_WAYPOINT_BIT_113C) !== 0)
+  )
+}
+
+/**
+ * Returns `true` iff `classId` is a waypoint object in the live hydrated `Objects.bin` table in `m`
+ * (`0x6FDF0B94` / `0x6FDF0B98`). Throws if `Objects.bin` is not hydrated in `m`.
+ */
+export function isWaypointObjectClassIdInMem113c(m: Memory113c, classId: number): boolean {
+  if (!Number.isInteger(classId) || classId < 0) {
+    return false
+  }
+  const pObjs = readU32IfLoaded113c(m, OBJECTS_TXT_PTR_VA_113C)
+  const nObjs = readU32IfLoaded113c(m, OBJECTS_TXT_COUNT_VA_113C)
+  if (pObjs === 0 || nObjs === 0) {
+    throw new Error('Objects.bin is not hydrated in kernel memory (0x6FDF0B94/0x6FDF0B98)')
+  }
+  if (classId >= nObjs) {
+    return false
+  }
+  const recVa = (pObjs + classId * OBJECTS_TXT_STRIDE_113C) >>> 0
+  const operateFn = m.u8((recVa + OBJECTS_OPERATE_FN_OFF_113C) >>> 0)
+  const subClass = m.u8((recVa + OBJECTS_SUBCLASS_OFF_113C) >>> 0)
+  return (
+    operateFn === OBJECTS_OPERATE_FN_WAYPOINT_113C &&
+    ((subClass & OBJECTS_SUBCLASS_WAYPOINT_BIT_113C) !== 0)
+  )
+}

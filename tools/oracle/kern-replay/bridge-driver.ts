@@ -8,10 +8,15 @@
  * compares every packet byte-for-byte with zero filtering, masking, sorting, deduping, or truncation.
  */
 
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { isFrameS2CTraceActive113c } from '../../../src/d2kern-113c/net/packet-sink.ts'
+import { PLAYER_CheckAndSendCharSaveToClient_6FC4BE20_113c } from '../../../src/d2kern-113c/game/k2-w7b1-113c.ts'
 import type { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+import {
+  drainClientS2CPackets113c,
+  isFrameS2CTraceActive113c,
+} from '../../../src/d2kern-113c/net/packet-sink.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
 import { D2gsKernelBridge113c } from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
 import {
   REPO_ROOT_113C,
@@ -57,6 +62,19 @@ export interface S2CStreamComparison113c {
   readonly mismatchCount: number
 }
 
+export interface DualDriveC2SInput113c {
+  readonly frame: number
+  readonly c2s: string
+}
+
+export interface DualDriveFlushResult113c {
+  readonly replayPackets: readonly Uint8Array[]
+  readonly bridgePackets: readonly Uint8Array[]
+  readonly replayVaHits: ReadonlySet<string>
+  readonly bridgeVaHits: ReadonlySet<string>
+  readonly comparison: S2CStreamComparison113c
+}
+
 export interface DualDriveResult113c {
   readonly scenario: string
   readonly bootFrame: number
@@ -71,6 +89,9 @@ export interface DualDriveResult113c {
   readonly bridgePGame: number
   readonly replayS2cByFrame: readonly (readonly Uint8Array[])[]
   readonly bridgeS2cByFrame: readonly (readonly Uint8Array[])[]
+  readonly c2sInputs: readonly DualDriveC2SInput113c[]
+  readonly replayVaHits: ReadonlySet<string>
+  readonly bridgeVaHits: ReadonlySet<string>
   readonly comparison: S2CStreamComparison113c
   readonly summary: string
 }
@@ -93,7 +114,7 @@ export function hexToBytes113c(hex: string): Uint8Array {
   }
   const out = new Uint8Array(clean.length >>> 1)
   for (let i = 0; i < out.byteLength; i++) {
-    out[i] = Number.parseInt(clean.slice(i * 2, i * 2 + 2), 16) & 0xff
+    out[i] = Number.parseInt(clean.substring(i * 2, i * 2 + 2), 16) & 0xff
   }
   return out
 }
@@ -259,6 +280,7 @@ export function runDualDriveS2C113c(options: DualDriveOptions113c): DualDriveRes
   }
 
   const inputsByFrame = new Map<number, Uint8Array[]>()
+  const c2sInputs: DualDriveC2SInput113c[] = []
   for (const inp of scenario.inputs) {
     if (inp.frame <= bootFrame || inp.frame > endFrame) continue
     let list = inputsByFrame.get(inp.frame)
@@ -267,21 +289,32 @@ export function runDualDriveS2C113c(options: DualDriveOptions113c): DualDriveRes
       inputsByFrame.set(inp.frame, list)
     }
     list.push(hexToBytes113c(inp.c2s))
+    c2sInputs.push({ frame: inp.frame, c2s: inp.c2s })
   }
 
-  // Pass 1: ReplayKernel113c (strictly sequential)
-  const replayWorld = bootFromSnapshot113c(snap, saveBytes)
-  if (replayWorld.bootFrame !== bootFrame) {
-    throw new Error(
-      `runDualDriveS2C113c(${options.scenarioName}): replay booted at F${replayWorld.bootFrame}, expected F${bootFrame}`,
-    )
-  }
+  // Pass 1: ReplayKernel113c (strictly sequential, independent VA trace)
   const replayS2cByFrame: Uint8Array[][] = []
-  for (let f = bootFrame + 1; f <= endFrame; f++) {
-    const rawInputs = inputsByFrame.get(f) ?? []
-    const frameInputs = rawInputs.map((pkt) => pkt.slice())
-    stepFrame113c(replayWorld, frameInputs)
-    replayS2cByFrame.push(replayWorld.lastFrameS2c.map(hexToBytes113c))
+  let replayWorld!: ReturnType<typeof bootFromSnapshot113c>
+  let replayVaHits: Set<string> = new Set<string>()
+  beginVaTrace113c()
+  try {
+    replayWorld = bootFromSnapshot113c(snap, saveBytes)
+    if (replayWorld.bootFrame !== bootFrame) {
+      throw new Error(
+        `runDualDriveS2C113c(${options.scenarioName}): replay booted at F${replayWorld.bootFrame}, expected F${bootFrame}`,
+      )
+    }
+    for (let f = bootFrame + 1; f <= endFrame; f++) {
+      const rawInputs = inputsByFrame.get(f) ?? []
+      const frameInputs: Uint8Array[] = []
+      for (let i = 0; i < rawInputs.length; i++) {
+        frameInputs.push(Uint8Array.from(rawInputs[i]!))
+      }
+      stepFrame113c(replayWorld, frameInputs)
+      replayS2cByFrame.push(replayWorld.lastFrameS2c.map(hexToBytes113c))
+    }
+  } finally {
+    replayVaHits = endVaTrace113c()
   }
 
   if (isFrameS2CTraceActive113c()) {
@@ -290,54 +323,68 @@ export function runDualDriveS2C113c(options: DualDriveOptions113c): DualDriveRes
     )
   }
 
-  // Pass 2: D2gsKernelBridge113c on a SECOND independent world
-  const bridgeWorld = bootFromSnapshot113c(snap, saveBytes)
-  if (bridgeWorld.bootFrame !== bootFrame) {
-    throw new Error(
-      `runDualDriveS2C113c(${options.scenarioName}): bridge booted at F${bridgeWorld.bootFrame}, expected F${bootFrame}`,
-    )
-  }
-  const worldsIndependent = bridgeWorld.m !== replayWorld.m
-  if (!worldsIndependent) {
-    throw new Error(
-      `runDualDriveS2C113c(${options.scenarioName}): bridge and replay must use independent SparseMemory113c worlds`,
-    )
-  }
-
-  const bridge = new D2gsKernelBridge113c({
-    memory: bridgeWorld.m,
-    pGame: bridgeWorld.pGame,
-    adoptSnapshot: true,
-  })
-  const adoptedIds = bridge.getAdoptedClientIds()
-  if (adoptedIds.length === 0) {
-    throw new Error(
-      `runDualDriveS2C113c(${options.scenarioName}): bridge adopted 0 snapshot clients`,
-    )
-  }
-  const clientId = adoptedIds[0]!
-  const preStepPackets = bridge.drainUncompressedS2CPackets(clientId)
-  if (preStepPackets.length !== 0) {
-    throw new Error(
-      `runDualDriveS2C113c(${options.scenarioName}): bridge emitted ${preStepPackets.length} unexpected pre-step S2C packets`,
-    )
-  }
-
+  // Pass 2: D2gsKernelBridge113c on a SECOND independent world (independent VA trace)
   const bridgeS2cByFrame: Uint8Array[][] = []
-  for (let f = bootFrame + 1; f <= endFrame; f++) {
-    const rawInputs = inputsByFrame.get(f) ?? []
-    for (let i = 0; i < rawInputs.length; i++) {
-      const ok = bridge.feedC2SPacket(clientId, rawInputs[i]!.slice())
-      if (!ok) {
-        throw new Error(
-          `runDualDriveS2C113c(${options.scenarioName}): bridge.feedC2SPacket returned false at F${f} input[${i}]`,
-        )
-      }
+  let bridgeWorld!: ReturnType<typeof bootFromSnapshot113c>
+  let bridge!: D2gsKernelBridge113c
+  let worldsIndependent = false
+  let clientId = 0
+  let bridgeVaHits: Set<string> = new Set<string>()
+  beginVaTrace113c()
+  try {
+    bridgeWorld = bootFromSnapshot113c(snap, saveBytes)
+    if (bridgeWorld.bootFrame !== bootFrame) {
+      throw new Error(
+        `runDualDriveS2C113c(${options.scenarioName}): bridge booted at F${bridgeWorld.bootFrame}, expected F${bootFrame}`,
+      )
     }
-    bridge.stepFrame()
-    const drained = bridge.drainUncompressedS2CPackets(clientId)
-    bridgeS2cByFrame.push(drained.map((rec) => rec.bytes.slice()))
-    bridge.drainWirePackets(clientId)
+    worldsIndependent = bridgeWorld.m !== replayWorld.m
+    if (!worldsIndependent) {
+      throw new Error(
+        `runDualDriveS2C113c(${options.scenarioName}): bridge and replay must use independent SparseMemory113c worlds`,
+      )
+    }
+
+    bridge = new D2gsKernelBridge113c({
+      memory: bridgeWorld.m,
+      pGame: bridgeWorld.pGame,
+      adoptSnapshot: true,
+    })
+    const adoptedIds = bridge.getAdoptedClientIds()
+    if (adoptedIds.length === 0) {
+      throw new Error(
+        `runDualDriveS2C113c(${options.scenarioName}): bridge adopted 0 snapshot clients`,
+      )
+    }
+    clientId = adoptedIds[0]!
+    const preStepPackets = bridge.drainUncompressedS2CPackets(clientId)
+    if (preStepPackets.length !== 0) {
+      throw new Error(
+        `runDualDriveS2C113c(${options.scenarioName}): bridge emitted ${preStepPackets.length} unexpected pre-step S2C packets`,
+      )
+    }
+
+    for (let f = bootFrame + 1; f <= endFrame; f++) {
+      const rawInputs = inputsByFrame.get(f) ?? []
+      for (let i = 0; i < rawInputs.length; i++) {
+        const ok = bridge.feedC2SPacket(clientId, Uint8Array.from(rawInputs[i]!))
+        if (!ok) {
+          throw new Error(
+            `runDualDriveS2C113c(${options.scenarioName}): bridge.feedC2SPacket returned false at F${f} input[${i}]`,
+          )
+        }
+      }
+      bridge.stepFrame()
+      const drained = bridge.drainUncompressedS2CPackets(clientId)
+      const framePkts: Uint8Array[] = []
+      for (let i = 0; i < drained.length; i++) {
+        framePkts.push(Uint8Array.from(drained[i]!.bytes))
+      }
+      bridgeS2cByFrame.push(framePkts)
+      bridge.drainWirePackets(clientId)
+    }
+  } finally {
+    bridgeVaHits = endVaTrace113c()
   }
 
   const comparison = compareS2CStreamsByteExact113c(
@@ -361,7 +408,193 @@ export function runDualDriveS2C113c(options: DualDriveOptions113c): DualDriveRes
     bridgePGame: bridgeWorld.pGame,
     replayS2cByFrame,
     bridgeS2cByFrame,
+    c2sInputs,
+    replayVaHits,
+    bridgeVaHits,
     comparison,
     summary,
+  }
+}
+
+/**
+ * Triggers authentic `D2Game:0x6FC4BE20` (`PLAYER_CheckAndSendCharSaveToClient_6FC4BE20_113c` ->
+ * `0x6FCEC030`) on BOTH independent worlds after a dual-drive run, draining and byte-comparing
+ * the emitted periodic vital/gold/experience sync packets (`0x95` + `0x1A..1C`).
+ */
+export function flushDualDriveClientSaveSync113c(
+  res: DualDriveResult113c,
+): DualDriveFlushResult113c {
+  const pReplayClient = res.replayMemory.u32((res.replayPGame + 0x88) >>> 0) >>> 0
+  const pBridgeClient = res.bridgeMemory.u32((res.bridgePGame + 0x88) >>> 0) >>> 0
+  if (pReplayClient === 0 || pBridgeClient === 0) {
+    throw new Error(
+      `flushDualDriveClientSaveSync113c(${res.scenario}): missing active client pointer`,
+    )
+  }
+
+  let replayVaHits: Set<string> = new Set<string>()
+  const replayPackets: Uint8Array[] = []
+  beginVaTrace113c()
+  try {
+    PLAYER_CheckAndSendCharSaveToClient_6FC4BE20_113c(res.replayMemory, pReplayClient)
+    const hexPkts = drainClientS2CPackets113c(res.replayMemory, pReplayClient)
+    for (let i = 0; i < hexPkts.length; i++) {
+      replayPackets.push(hexToBytes113c(hexPkts[i]!))
+    }
+  } finally {
+    replayVaHits = endVaTrace113c()
+  }
+
+  let bridgeVaHits: Set<string> = new Set<string>()
+  const bridgePackets: Uint8Array[] = []
+  beginVaTrace113c()
+  try {
+    PLAYER_CheckAndSendCharSaveToClient_6FC4BE20_113c(res.bridgeMemory, pBridgeClient)
+    res.bridge.pumpInboundQueues()
+    const drained = res.bridge.drainUncompressedS2CPackets(res.clientId)
+    for (let i = 0; i < drained.length; i++) {
+      bridgePackets.push(Uint8Array.from(drained[i]!.bytes))
+    }
+    res.bridge.drainWirePackets(res.clientId)
+  } finally {
+    bridgeVaHits = endVaTrace113c()
+  }
+
+  const comparison = compareS2CStreamsByteExact113c(
+    [replayPackets],
+    [bridgePackets],
+    res.endFrame + 1,
+  )
+  return {
+    replayPackets,
+    bridgePackets,
+    replayVaHits,
+    bridgeVaHits,
+    comparison,
+  }
+}
+
+interface RecordedDualDriveDumpEntry113c {
+  readonly scenario: string
+  readonly bootFrame: number
+  readonly replayS2cByFrame: readonly (readonly Uint8Array[])[]
+  readonly bridgeS2cByFrame: readonly (readonly Uint8Array[])[]
+  readonly c2sInputs: readonly DualDriveC2SInput113c[]
+  readonly replayVaHits: ReadonlySet<string>
+  readonly bridgeVaHits: ReadonlySet<string>
+}
+
+function formatScenarioStreamNdjson113c(
+  scenario: string,
+  firstFrame: number,
+  frames: readonly (readonly Uint8Array[])[],
+): string {
+  const lines: string[] = [JSON.stringify({ k: 'hdr', scenario, firstFrame, frames: frames.length })]
+  for (let i = 0; i < frames.length; i++) {
+    const pkts = frames[i]!
+    const hexList: string[] = []
+    for (let j = 0; j < pkts.length; j++) {
+      hexList.push(bytesToHex113c(pkts[j]!))
+    }
+    lines.push(JSON.stringify({ frame: firstFrame + i, s2c: hexList }))
+  }
+  return `${lines.join('\n')}\n`
+}
+
+/**
+ * Accumulates dual-drive S2C streams, C2S scripts, and per-pass VA traces across scenarios
+ * and flushes per-scenario + canonical frame-rebased merged artifacts to `D2W_DUAL_DUMP_DIR`.
+ */
+export class DualDriveDumpCollector113c {
+  private readonly entries: RecordedDualDriveDumpEntry113c[] = []
+
+  record(res: DualDriveResult113c, flush?: DualDriveFlushResult113c): void {
+    const replayFrames: (readonly Uint8Array[])[] = []
+    const bridgeFrames: (readonly Uint8Array[])[] = []
+    for (let i = 0; i < res.replayS2cByFrame.length; i++) {
+      replayFrames.push(res.replayS2cByFrame[i]!)
+    }
+    for (let i = 0; i < res.bridgeS2cByFrame.length; i++) {
+      bridgeFrames.push(res.bridgeS2cByFrame[i]!)
+    }
+    const replayVas = new Set<string>(res.replayVaHits)
+    const bridgeVas = new Set<string>(res.bridgeVaHits)
+    if (flush !== undefined) {
+      replayFrames.push(flush.replayPackets)
+      bridgeFrames.push(flush.bridgePackets)
+      for (const va of flush.replayVaHits) replayVas.add(va)
+      for (const va of flush.bridgeVaHits) bridgeVas.add(va)
+    }
+    this.entries.push({
+      scenario: res.scenario,
+      bootFrame: res.bootFrame,
+      replayS2cByFrame: replayFrames,
+      bridgeS2cByFrame: bridgeFrames,
+      c2sInputs: res.c2sInputs,
+      replayVaHits: replayVas,
+      bridgeVaHits: bridgeVas,
+    })
+  }
+
+  flushToDir(dumpDir: string): void {
+    mkdirSync(dumpDir, { recursive: true })
+    const mergedBridgeLines: string[] = [
+      JSON.stringify({ k: 'hdr', merged: true, scenarios: this.entries.length }),
+    ]
+    const mergedReplayLines: string[] = [
+      JSON.stringify({ k: 'hdr', merged: true, scenarios: this.entries.length }),
+    ]
+    const mergedInputs: Array<{ readonly frame: number; readonly c2s: string; readonly scenario: string }> = []
+    const mergedBridgeVas = new Set<string>()
+    const mergedReplayVas = new Set<string>()
+
+    let globalFrameBase = 1
+    for (let eIdx = 0; eIdx < this.entries.length; eIdx++) {
+      const entry = this.entries[eIdx]!
+      const firstFrame = entry.bootFrame + 1
+      writeFileSync(
+        join(dumpDir, `${entry.scenario}.bridge.ndjson`),
+        formatScenarioStreamNdjson113c(entry.scenario, firstFrame, entry.bridgeS2cByFrame),
+      )
+      writeFileSync(
+        join(dumpDir, `${entry.scenario}.replay.ndjson`),
+        formatScenarioStreamNdjson113c(entry.scenario, firstFrame, entry.replayS2cByFrame),
+      )
+
+      const nFrames = Math.max(entry.bridgeS2cByFrame.length, entry.replayS2cByFrame.length)
+      for (let i = 0; i < entry.bridgeS2cByFrame.length; i++) {
+        const pkts = entry.bridgeS2cByFrame[i]!
+        const hexList: string[] = []
+        for (let j = 0; j < pkts.length; j++) {
+          hexList.push(bytesToHex113c(pkts[j]!))
+        }
+        mergedBridgeLines.push(JSON.stringify({ frame: globalFrameBase + i, s2c: hexList }))
+      }
+      for (let i = 0; i < entry.replayS2cByFrame.length; i++) {
+        const pkts = entry.replayS2cByFrame[i]!
+        const hexList: string[] = []
+        for (let j = 0; j < pkts.length; j++) {
+          hexList.push(bytesToHex113c(pkts[j]!))
+        }
+        mergedReplayLines.push(JSON.stringify({ frame: globalFrameBase + i, s2c: hexList }))
+      }
+      for (let k = 0; k < entry.c2sInputs.length; k++) {
+        const inp = entry.c2sInputs[k]!
+        mergedInputs.push({
+          frame: globalFrameBase + (inp.frame - firstFrame),
+          c2s: inp.c2s,
+          scenario: entry.scenario,
+        })
+      }
+      for (const va of entry.bridgeVaHits) mergedBridgeVas.add(va)
+      for (const va of entry.replayVaHits) mergedReplayVas.add(va)
+      globalFrameBase += nFrames
+    }
+
+    writeFileSync(join(dumpDir, 'bridge.ndjson'), `${mergedBridgeLines.join('\n')}\n`)
+    writeFileSync(join(dumpDir, 'replay.ndjson'), `${mergedReplayLines.join('\n')}\n`)
+    writeFileSync(join(dumpDir, 'c2s.json'), `${JSON.stringify({ inputs: mergedInputs }, null, 2)}\n`)
+    writeFileSync(join(dumpDir, 'va-bridge.json'), `${JSON.stringify(Array.from(mergedBridgeVas), null, 2)}\n`)
+    writeFileSync(join(dumpDir, 'va-replay.json'), `${JSON.stringify(Array.from(mergedReplayVas), null, 2)}\n`)
   }
 }

@@ -12,6 +12,7 @@
 
 import type { DrlgMapContext } from '../../common/drlg/drlg-map.ts'
 import type { DrlgEnv } from '../../common/drlg/drlg-types.ts'
+import type { LocalDrlgBundleData } from '../../netproto/index.ts'
 import { SharedAssetPool } from '../multibox/shared-asset-pool.ts'
 import {
   UNIVERSAL_DT1_PATHS,
@@ -96,6 +97,7 @@ export interface PackedTileBundleAssets {
   readonly manifest: PackedDrlgBundleManifest
   readonly bundleBytes: Uint8Array
   readonly catalogIndex: PackedTileCatalogIndex
+  readonly manifestJson?: string | undefined
 }
 
 export type PackedTileBundleLoader = () => Promise<PackedTileBundleAssets> | PackedTileBundleAssets
@@ -186,6 +188,11 @@ export class MapService {
     return this.engine?.getDrlgEnv() ?? null
   }
 
+  /** Plain-data packed `drlg-bundle.{json,bin}` payload when initialized from a packed bundle, else `null`. */
+  getDrlgBundleData(): LocalDrlgBundleData | null {
+    return this.engine?.getDrlgBundleData() ?? null
+  }
+
   /**
    * Register a platform-specific directory loader (e.g. from `tools/lib/node-map-loader.ts`).
    */
@@ -210,9 +217,10 @@ export class MapService {
     manifest: PackedDrlgBundleManifest,
     bundleBytes: Uint8Array,
     catalogIndex: PackedTileCatalogIndex,
+    manifestJson?: string,
   ): MapService {
     const engine = new MapWorkerEngine()
-    engine.initFromBundle(manifest, bundleBytes, catalogIndex)
+    engine.initFromBundle(manifest, bundleBytes, catalogIndex, manifestJson)
     return new MapService({ engine, tileAtlas: engine.getTileAtlas() })
   }
 
@@ -220,8 +228,8 @@ export class MapService {
    * Create a `MapService` using an injected `PackedTileBundleLoader`.
    */
   static async fromLoader(loader: PackedTileBundleLoader): Promise<MapService> {
-    const { manifest, bundleBytes, catalogIndex } = await loader()
-    return MapService.fromPackedBundle(manifest, bundleBytes, catalogIndex)
+    const { manifest, bundleBytes, catalogIndex, manifestJson } = await loader()
+    return MapService.fromPackedBundle(manifest, bundleBytes, catalogIndex, manifestJson)
   }
 
   /**
@@ -261,15 +269,17 @@ export class MapService {
           `MapService.fromPackedUrls: failed to fetch drlg-bundle.bin (${String(bundleRes.status)})`,
         )
       }
-      const [catalogIndex, manifest, bundleBuffer] = await Promise.all([
+      const [catalogIndex, manifestJson, bundleBuffer] = await Promise.all([
         indexRes.json() as Promise<PackedTileCatalogIndex>,
-        manifestRes.json() as Promise<PackedDrlgBundleManifest>,
+        manifestRes.text(),
         bundleRes.arrayBuffer(),
       ])
+      const manifest = JSON.parse(manifestJson) as PackedDrlgBundleManifest
       return {
         manifest,
         bundleBytes: new Uint8Array(bundleBuffer),
         catalogIndex,
+        manifestJson,
       }
     })
   }
@@ -293,14 +303,14 @@ export class MapService {
     const pool = SharedAssetPool.getGlobal()
     const cached = pool.getCachedDrlgBundle(cleanBase)
     if (cached) {
-      engine.initWithEnv(cached.env, cached.ctx, cached.tileAtlas)
+      engine.initWithEnv(cached.env, cached.ctx, cached.tileAtlas, cached.drlgBundleData)
       mapService.tileAtlas = engine.getTileAtlas()
       mapService.readyPromise = Promise.resolve(mapService)
       return mapService
     }
     mapService.readyPromise = (async (): Promise<MapService> => {
       const entry = await pool.getOrLoadDrlgBundle(cleanBase)
-      engine.initWithEnv(entry.env, entry.ctx, entry.tileAtlas)
+      engine.initWithEnv(entry.env, entry.ctx, entry.tileAtlas, entry.drlgBundleData)
       mapService.tileAtlas = engine.getTileAtlas()
       return mapService
     })()

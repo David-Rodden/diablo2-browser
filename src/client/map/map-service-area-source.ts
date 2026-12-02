@@ -12,6 +12,7 @@ import type {
   LocalAreaLevelGeometry as AreaLevelGeometry,
   LocalAreaLevelRequest as AreaLevelRequest,
   LocalAreaLevelSource as AreaLevelSource,
+  LocalDrlgBundleData,
 } from '../../netproto/index.ts'
 import type { LevelView } from './level-view.ts'
 import type { MapService } from './map-service.ts'
@@ -20,6 +21,7 @@ import type { MapService } from './map-service.ts'
 export function levelViewToAreaGeometry(
   view: LevelView,
   adjacentAreaIds: readonly number[] = [],
+  drlgBundleData?: LocalDrlgBundleData | null,
 ): AreaLevelGeometry {
   return {
     areaId: view.areaId,
@@ -58,6 +60,7 @@ export function levelViewToAreaGeometry(
         : [],
     ),
     ...(view.actSpawn !== undefined ? { actSpawn: view.actSpawn } : {}),
+    ...(drlgBundleData !== undefined && drlgBundleData !== null ? { drlgBundleData } : {}),
   }
 }
 
@@ -92,6 +95,6 @@ export function createMapServiceAreaLevelSource(mapService: MapService): AreaLev
     // #1335: expose the level graph's 1-hop neighbours so the server can
     // preload the regions that share an outdoor seam and composite collision.
     const plan = mapService.getLevelPreloadPlan(request.areaId)
-    return levelViewToAreaGeometry(view, plan?.neighborAreaIds ?? [])
+    return levelViewToAreaGeometry(view, plan?.neighborAreaIds ?? [], mapService.getDrlgBundleData())
   }
 }

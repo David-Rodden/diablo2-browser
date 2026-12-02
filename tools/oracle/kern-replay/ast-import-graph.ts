@@ -1763,6 +1763,20 @@ export function evaluateLegacyImportGate(
   )
 
   const violations: string[] = []
+  const allowLists: ReadonlyArray<readonly [string, readonly string[]]> = [
+    ['allowedDirectValue', policy.allowedDirectValue],
+    ['allowedDirectTypeOnly', policy.allowedDirectTypeOnly],
+    ['allowedTransitiveValue', policy.allowedTransitiveValue],
+    ['allowedTransitiveTypeOnly', policy.allowedTransitiveTypeOnly],
+    ['exemptFiles', policy.exemptFiles ?? []],
+  ]
+  for (const [listName, entries] of allowLists) {
+    for (const entry of entries) {
+      if (/[*?[\]]/.test(entry)) {
+        violations.push(`wildcard-allowlist-entry[${listName}]: ${entry}`)
+      }
+    }
+  }
   for (const opq of graph.opaques) {
     violations.push(`opaque[${opq.kind}] at ${opq.file}:${opq.line}: ${opq.text}`)
   }

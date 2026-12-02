@@ -817,7 +817,8 @@ function withMazeStackAndRdata113c(m: Memory113c): Memory113c {
     const u = p >>> 0
     return u >= 0x6fde5f98 && u < 0x6fde6cc8
   }
-  const self: Memory113c = {
+  const self: Memory113c & { readonly inner: Memory113c } = {
+    inner: m,
     alloc: size => m.alloc(size),
     u8: p => {
       const u = p >>> 0
@@ -894,7 +895,8 @@ function stepMazeSeed64_113c(m: Memory113c, pLevel: number): number {
 const MAZE_RDATA_BASE = 0x6fde5f98
 const MAZE_RDATA_END = (0x6fde5f98 + (MAZE_RDATA_6FDE5F98.length << 2)) >>> 0
 function withMazeRdata113c(m: Memory113c): Memory113c {
-  const self: Memory113c = {
+  const self: Memory113c & { readonly inner: Memory113c } = {
+    inner: m,
     get: m.get.bind(m),
     set: m.set.bind(m),
     u8: (addr: number): number => {

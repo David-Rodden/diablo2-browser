@@ -199,13 +199,20 @@ describe('[K5] Single-Player d2kern-113c Loopback & Multi-Resolution Real Browse
     'verifies live play.html boot, Single-Player town entry, HUD/panels, walk movement, and zero errors across 800x600, 1068x600, and 1280x720',
     async () => {
       const outDir = join(tmpdir(), 'd2w-k5-screenshots')
-      const res = await runK5BrowserMultiresE2e({ outDir })
+      const res = await runK5BrowserMultiresE2e({
+        outDir,
+        forceLocalWorktreeServer: !process.env.D2_PLAY_URL,
+      })
 
       expect(res.bootProgressPercent).toBe(100)
       expect(res.singlePlayerEnabled).toBe(true)
+      expect(res.singlePlayerBackend).toBe('d2kern-113c')
+      expect(res.hasFullDrlg).toBe(true)
       expect(res.areaId).toBe(1)
       expect(res.consoleErrors).toEqual([])
       expect(res.pageExceptions).toEqual([])
+      expect(res.protocolErrors).toBe(0)
+      expect(res.listenerErrors).toBe(0)
       expect(res.resolutions.map((r) => r.viewport)).toEqual(['800x600', '1068x600', '1280x720'])
 
       for (const audit of res.resolutions) {
@@ -227,10 +234,22 @@ describe('[K5] Single-Player d2kern-113c Loopback & Multi-Resolution Real Browse
         expect(audit.moveCommandsSent).toBeGreaterThanOrEqual(1)
         expect(audit.movedDistanceSubtiles).toBeGreaterThanOrEqual(1.5)
         expect(audit.missingArtCount).toBe(0)
+        expect(audit.revealedRoomsCount).toBeGreaterThanOrEqual(2)
+        expect(audit.townNpcCount).toBeGreaterThanOrEqual(3)
+        expect(audit.npcVendorOpened).toBe(true)
+        expect(audit.npcVendorShopItems).toBeGreaterThan(0)
+        expect(audit.npcVendorClosedCleanly).toBe(true)
+        expect(audit.bloodMoorAreaId).toBe(2)
+        expect(audit.bloodMoorWebglNonBlackRatio).toBeGreaterThanOrEqual(0.08)
+        expect(audit.bloodMoorCombatConfirmed).toBe(true)
+        expect(audit.returnedToTownAreaId).toBe(1)
+        expect(audit.returnMethod).toBe('portal')
+        expect(audit.protocolErrors).toBe(0)
+        expect(audit.listenerErrors).toBe(0)
       }
 
-      // 1 main_menu + 3 * (town + panels + walk) = 10 clean metadata-stripped screenshots
-      expect(res.screenshots.length).toBe(10)
+      // 1 main_menu + 3 * (town + panels + walk + bloodmoor) = 13 clean metadata-stripped screenshots
+      expect(res.screenshots.length).toBe(13)
       for (const shot of res.screenshots) {
         expect(existsSync(shot.filePath)).toBe(true)
         expect(shot.byteLength).toBeGreaterThan(5000)

@@ -426,7 +426,7 @@ describe('[K5] Single-Player d2kern-113c Runtime Switch & Live Multi-Resolution 
         expect(audit.movedDistanceSubtiles).toBeGreaterThanOrEqual(1.0)
       }
 
-      expect(res.screenshots.length).toBe(10)
+      expect(res.screenshots.length).toBe(13)
       for (const shot of res.screenshots) {
         expect(existsSync(shot.filePath)).toBe(true)
         const diskBytes = new Uint8Array(readFileSync(shot.filePath))

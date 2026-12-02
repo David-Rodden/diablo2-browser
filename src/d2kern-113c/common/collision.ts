@@ -36,8 +36,9 @@ function withStackScratch113c(m: Memory113c): Memory113c {
     const u = p >>> 0;
     return u >= STACK_SCRATCH_BASE && u < STACK_SCRATCH_BASE + STACK_SCRATCH_SIZE;
   };
-  const wrapped: Memory113c & { __hasStackScratch: boolean; free?: (p: number) => void } = {
+  const wrapped: Memory113c & { __hasStackScratch: boolean; readonly inner: Memory113c; free?: (p: number) => void } = {
     __hasStackScratch: true,
+    inner: m,
     alloc: size => m.alloc(size),
     free: p => (m as { free?: (addr: number) => void }).free?.(p),
     u8: p => (isStack(p) ? _stackU8[(p >>> 0) - STACK_SCRATCH_BASE]! : m.u8(p)),

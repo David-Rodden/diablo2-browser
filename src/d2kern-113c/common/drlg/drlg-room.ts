@@ -43,6 +43,7 @@ import {
   DRLGROOMTILE_InitOutdoorRoomTilesAndWallGrids113c,
 } from './room-tile.ts';
 import { DRLG_GetRoomExFromCoordinates113c } from '../dungeon.ts';
+import { getDrlgMemoryHooks113c } from './drlg-hooks.ts';
 import {
   DRLG_AllocAndInitLevel113c,
   DRLG_CollectWarpAndSpecialRoomCenters113c,
@@ -91,7 +92,8 @@ function withDrlgRoomStackScratch113c(m: Memory113c): Memory113c {
     const u = p >>> 0;
     return u >= DRLGROOM_STACK_BASE && u < DRLGROOM_STACK_BASE + DRLGROOM_STACK_SIZE;
   };
-  const self: Memory113c = {
+  const self: Memory113c & { readonly inner: Memory113c } = {
+    inner: m,
     alloc: size => m.alloc(size),
     u8: p => (isStack(p) ? _drlgRoomStackU8[(p >>> 0) - DRLGROOM_STACK_BASE]! : m.u8(p)),
     u16: p => (isStack(p) ? _drlgRoomStackDV.getUint16((p >>> 0) - DRLGROOM_STACK_BASE, true) : m.u16(p)),
@@ -1086,10 +1088,11 @@ function hashDt1PathIntoTiles113c(
   ppTiles: number,
   path: string,
 ): void {
+  const perMemHook = getDrlgMemoryHooks113c(m)?.loadMpqDt1Hash;
   const g = globalThis as unknown as {
     __d2LoadMpqDt1Hash?: (m: Memory113c, path: string) => number;
   };
-  const hook = g.__d2LoadMpqDt1Hash;
+  const hook = typeof perMemHook === 'function' ? perMemHook : g.__d2LoadMpqDt1Hash;
   if (typeof hook === 'function') {
     const trimmed = path.trim();
     if (trimmed.length === 0 || trimmed === '0' || trimmed.toLowerCase() === 'none') {

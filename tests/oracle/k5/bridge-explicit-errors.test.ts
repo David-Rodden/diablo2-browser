@@ -247,7 +247,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
       // Positive control: uncorrupted Griswold (classId=365, Normal TC 866 "Griswold", guaranteed 3 TC drops,
       // zero separate quest-item drop callback unlike Andariel's Act 1 Q6 3-gem callback 0x6FC87E00).
       const ctrl = createFireBallFieldBridge()
-      const ctrlMon = ctrl.bridge.spawnMonsterInRoom({
+      const ctrlMon = ctrl.bridge.createKernelMonsterInRoom({
         classId: 365,
         x: 5562,
         y: 5920,
@@ -277,7 +277,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
       bridge.m.setU16((pGriswoldStats + 0x8a) >>> 0, 0xffff)
       bridge.m.setU16((pGriswoldStats + 0x8c) >>> 0, 0xffff)
 
-      const mon = bridge.spawnMonsterInRoom({
+      const mon = bridge.createKernelMonsterInRoom({
         classId: 365,
         x: 5562,
         y: 5920,
@@ -306,7 +306,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
 
     it('throws explicit RangeError on out-of-range monster dwClassId=9999 in kernel without falling back to "Act 1 H2H A" or invented gold', () => {
       const { bridge, clientId } = createFireBallFieldBridge()
-      const mon = bridge.spawnMonsterInRoom({
+      const mon = bridge.createKernelMonsterInRoom({
         classId: 156, // Andariel (would always drop 4-6 items if fallback triggered)
         x: 5562,
         y: 5920,
@@ -325,7 +325,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
 
     it('positive control: legitimate wTcId===0 monster (maggotbaby1, classId=180) drops 0 items without throwing', () => {
       const { bridge, clientId } = createFireBallFieldBridge()
-      const mon = bridge.spawnMonsterInRoom({
+      const mon = bridge.createKernelMonsterInRoom({
         classId: 180, // maggotbaby1: MonStats.txt tc[0] === ''
         x: 5562,
         y: 5920,
@@ -346,7 +346,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
 
       // Kill authentic 1.13c hostile (`Align=0`, `killable=1`, `isAtt=1`, `Exp=0`) barricadedoor1 (`hcIdx=432`):
       // must die (`mode===12`) and grant exact 0 XP (C14: no 0 -> 1 clamp).
-      const zeroExpTarget = bridge.spawnMonsterInRoom({
+      const zeroExpTarget = bridge.createKernelMonsterInRoom({
         classId: 432,
         x: 5562,
         y: 5920,
@@ -360,7 +360,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
 
       // Authentic 1.13c friendly critter `rat` (`hcIdx=151`, `MonStats.Align=1` -> alignment=2 GOOD)
       // must NOT be harmed by player Fire Ball.
-      const rat = bridge.spawnMonsterInRoom({
+      const rat = bridge.createKernelMonsterInRoom({
         classId: 151,
         x: 5563,
         y: 5920,
@@ -378,7 +378,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
       let zeroDropFallenKills = 0
       for (let i = 0; i < 8; i++) {
         const countBefore = bridge.getGroundItems().length
-        const mon = bridge.spawnMonsterInRoom({
+        const mon = bridge.createKernelMonsterInRoom({
           classId: 19,
           x: 5563,
           y: 5920,
@@ -398,7 +398,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
       expect(zeroDropFallenKills).toBeGreaterThanOrEqual(1)
 
       const groundBeforeBoss = bridge.getGroundItems().length
-      const boss = bridge.spawnMonsterInRoom({
+      const boss = bridge.createKernelMonsterInRoom({
         classId: 156,
         x: 5563,
         y: 5920,
@@ -525,7 +525,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
       c2sQuiverBridge.stepFrame()
       c2sQuiverBridge.feedC2SPacket(cidC2s, makeC2sEquipItem(sbwId, 4))
       c2sQuiverBridge.stepFrame()
-      const zC2s = c2sQuiverBridge.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 200, maxHp: 200 })
+      const zC2s = c2sQuiverBridge.createKernelMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 200, maxHp: 200 })
       expect(() => attackUpTo5Frames(c2sQuiverBridge, cidC2s, zC2s.unitId)).not.toThrow()
       expect(STATLIST_GetUnitStat113c(c2sQuiverBridge.m, zC2s.pMonster, STAT_HITPOINTS, 0) >> 8).toBeLessThan(200)
 
@@ -542,7 +542,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         ],
       })
       const cidBow = bootHeadlessInGame(bowQuiver, 0)
-      const zBow = bowQuiver.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 200, maxHp: 200 })
+      const zBow = bowQuiver.createKernelMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 200, maxHp: 200 })
       expect(() => attackUpTo5Frames(bowQuiver, cidBow, zBow.unitId)).not.toThrow()
       expect(STATLIST_GetUnitStat113c(bowQuiver.m, zBow.pMonster, STAT_HITPOINTS, 0) >> 8).toBeLessThan(200)
 
@@ -559,7 +559,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         ],
       })
       const cidXbow = bootHeadlessInGame(xbowQuiver, 0)
-      const zXbow = xbowQuiver.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 200, maxHp: 200 })
+      const zXbow = xbowQuiver.createKernelMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 200, maxHp: 200 })
       expect(() => attackUpTo5Frames(xbowQuiver, cidXbow, zXbow.unitId)).not.toThrow()
       expect(STATLIST_GetUnitStat113c(xbowQuiver.m, zXbow.pMonster, STAT_HITPOINTS, 0) >> 8).toBeLessThan(200)
 
@@ -573,7 +573,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         initialItems: [{ ...makeEquippedItem(9036, 'aqv', 5), quantity: 50 }],
       })
       const cidQ = bootHeadlessInGame(quiverOnly, 0)
-      const zQ = quiverOnly.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 200, maxHp: 200 })
+      const zQ = quiverOnly.createKernelMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 200, maxHp: 200 })
       expect(() => attackUpTo5Frames(quiverOnly, cidQ, zQ.unitId)).not.toThrow()
       expect(STATLIST_GetUnitStat113c(quiverOnly.m, zQ.pMonster, STAT_HITPOINTS, 0) >> 8).toBeLessThan(200)
     })
@@ -589,7 +589,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         initialItems: [],
       })
       const cidA = bootHeadlessInGame(unarmed, 4)
-      const zA = unarmed.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 200, maxHp: 200 })
+      const zA = unarmed.createKernelMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 200, maxHp: 200 })
       const startHpA = STATLIST_GetUnitStat113c(unarmed.m, zA.pMonster, STAT_HITPOINTS, 0) >> 8
       expect(() => attackUpTo5Frames(unarmed, cidA, zA.unitId)).not.toThrow()
       const endHpA = STATLIST_GetUnitStat113c(unarmed.m, zA.pMonster, STAT_HITPOINTS, 0) >> 8
@@ -605,7 +605,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         initialItems: [makeEquippedItem(9003, 'buc', 5)],
       })
       const cidB = bootHeadlessInGame(shieldOnly, 3)
-      const zB = shieldOnly.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 200, maxHp: 200 })
+      const zB = shieldOnly.createKernelMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 200, maxHp: 200 })
       expect(() => attackUpTo5Frames(shieldOnly, cidB, zB.unitId)).not.toThrow()
       const endHpB = STATLIST_GetUnitStat113c(shieldOnly.m, zB.pMonster, STAT_HITPOINTS, 0) >> 8
       expect(endHpB).toBeLessThan(200)
@@ -647,6 +647,45 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
       expect(() => bootHeadlessInGame(bridgeQ0, 1)).toThrow(
         new RangeError('Invalid 1.13c initial item quality=0 for code="cap" (expected 1..8)'),
       )
+
+      // M2c_int: fractional `quality: 2.5` is rejected as non-integer
+      const bridgeQFrac = new D2gsKernelBridge113c({
+        areaId: 1,
+        spawnX: 5560,
+        spawnY: 5920,
+        initialItems: [
+          makeTestItem({
+            id: 9032,
+            code: 'cap',
+            location: 0,
+            container: 'inventory',
+            storePage: 1,
+            gridX: 0,
+            gridY: 0,
+            quality: 2.5 as unknown as ItemQualityLevel,
+          }),
+        ],
+      })
+      expect(() => bootHeadlessInGame(bridgeQFrac, 1)).toThrow(
+        new RangeError('Invalid 1.13c initial item quality=2.5 for code="cap" (expected 1..8)'),
+      )
+
+      // C1 Ch4: `spawnGroundItemInRoom` enforces identical 1..8 integer validation BEFORE allocation
+      const groundBridge = new D2gsKernelBridge113c({ areaId: 1, spawnX: 5560, spawnY: 5920 })
+      for (const badQuality of [0, 9, 2.5]) {
+        expect(() =>
+          groundBridge.spawnGroundItemInRoom(
+            { code: 'cap', quality: badQuality as unknown as ItemQualityLevel },
+            5562,
+            5920,
+          ),
+        ).toThrow(
+          new RangeError(
+            `Invalid 1.13c ground item quality=${badQuality} for code="cap" (expected 1..8)`,
+          ),
+        )
+      }
+      expect(groundBridge.getGroundItems()).toEqual([])
     })
 
     it('positive control: 1H ("ssd"), 2H melee ("pax"), and 2H bow ("sbw" + "aqv" ammo) weapons attack cleanly', () => {
@@ -676,7 +715,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         } else {
           expect(STATLIST_GetUnitStat113c(bridge.m, pPlayer, 21, 0)).toBeGreaterThan(0)
         }
-        const zombie = bridge.spawnMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 200, maxHp: 200 })
+        const zombie = bridge.createKernelMonsterInRoom({ classId: 5, x: 5561, y: 5920, hp: 200, maxHp: 200 })
         expect(() => attackUpTo5Frames(bridge, cid, zombie.unitId)).not.toThrow()
         const endHp = STATLIST_GetUnitStat113c(bridge.m, zombie.pMonster, STAT_HITPOINTS, 0) >> 8
         expect(endHp, `weapon ${code} should deal damage`).toBeLessThan(200)
@@ -746,24 +785,24 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
   })
 
   describe('Fallback 4: Monster stats (no 128 / 0 / 18 fallback)', () => {
-    it('throws explicitly on unknown, boundary, negative, and 32-bit wrap-around monster classId in spawnMonsterInRoom', () => {
+    it('throws explicitly on unknown, boundary, negative, and 32-bit wrap-around monster classId in createKernelMonsterInRoom', () => {
       const bridge = new D2gsKernelBridge113c({ areaId: 2 })
-      expect(() => bridge.spawnMonsterInRoom({ classId: 9999, x: 5560, y: 5920 })).toThrow(
+      expect(() => bridge.createKernelMonsterInRoom({ classId: 9999, x: 5560, y: 5920 })).toThrow(
         /Unknown 1\.13c MonStats classId=9999/,
       )
-      expect(() => bridge.spawnMonsterInRoom({ classId: 734, x: 5560, y: 5920 })).toThrow(
+      expect(() => bridge.createKernelMonsterInRoom({ classId: 734, x: 5560, y: 5920 })).toThrow(
         /Unknown 1\.13c MonStats classId=734/,
       )
-      expect(() => bridge.spawnMonsterInRoom({ classId: -1, x: 5560, y: 5920 })).toThrow(
+      expect(() => bridge.createKernelMonsterInRoom({ classId: -1, x: 5560, y: 5920 })).toThrow(
         RangeError,
       )
-      expect(() => bridge.spawnMonsterInRoom({ classId: 0x100000000, x: 5560, y: 5920 })).toThrow(
+      expect(() => bridge.createKernelMonsterInRoom({ classId: 0x100000000, x: 5560, y: 5920 })).toThrow(
         RangeError,
       )
-      expect(() => bridge.spawnMonsterInRoom({ classId: 0x100000013, x: 5560, y: 5920 })).toThrow(
+      expect(() => bridge.createKernelMonsterInRoom({ classId: 0x100000013, x: 5560, y: 5920 })).toThrow(
         RangeError,
       )
-      expect(() => bridge.spawnMonsterInRoom({ classId: 0x20000009a, x: 5560, y: 5920 })).toThrow(
+      expect(() => bridge.createKernelMonsterInRoom({ classId: 0x20000009a, x: 5560, y: 5920 })).toThrow(
         RangeError,
       )
     })
@@ -775,7 +814,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
 
       for (let i = 0; i < npcIds.length; i++) {
         const classId = npcIds[i]!
-        const spawned = bridge.spawnMonsterInRoom({ classId, x: 5562 + i, y: 5920 })
+        const spawned = bridge.createKernelMonsterInRoom({ classId, x: 5562 + i, y: 5920 })
         expect(STATLIST_GetUnitStat113c(bridge.m, spawned.pMonster, STAT_MAXHP, 0)).toBe(0)
         expect(STATLIST_GetUnitStat113c(bridge.m, spawned.pMonster, STAT_EXPERIENCE, 0)).toBe(0)
         const pkts = bridge.drainUncompressedS2CPackets(cid)
@@ -788,7 +827,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
 
     it('positive control: combat monsters compute exact MonStats x MonLvl stats (not 128/18 fallback) and exp=0 stays 0', () => {
       const bridge = new D2gsKernelBridge113c({ areaId: 2, spawnX: 5560, spawnY: 5920 })
-      const fallen = bridge.spawnMonsterInRoom({ classId: 19, x: 5562, y: 5920 })
+      const fallen = bridge.createKernelMonsterInRoom({ classId: 19, x: 5562, y: 5920 })
       const fallenMaxHp = STATLIST_GetUnitStat113c(bridge.m, fallen.pMonster, STAT_MAXHP, 0) >> 8
       const fallenExp = STATLIST_GetUnitStat113c(bridge.m, fallen.pMonster, STAT_EXPERIENCE, 0)
       expect(fallenMaxHp).toBeGreaterThanOrEqual(1)
@@ -796,12 +835,12 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
       expect(fallenMaxHp).not.toBe(128)
       expect(fallenExp).toBe(18)
 
-      const skel = bridge.spawnMonsterInRoom({ classId: 0, x: 5563, y: 5920 })
+      const skel = bridge.createKernelMonsterInRoom({ classId: 0, x: 5563, y: 5920 })
       const skelMaxHp = STATLIST_GetUnitStat113c(bridge.m, skel.pMonster, STAT_MAXHP, 0) >> 8
       expect(skelMaxHp).toBeGreaterThanOrEqual(1)
       expect(skelMaxHp).not.toBe(128)
 
-      const rat = bridge.spawnMonsterInRoom({ classId: 151, x: 5564, y: 5920 })
+      const rat = bridge.createKernelMonsterInRoom({ classId: 151, x: 5564, y: 5920 })
       expect(STATLIST_GetUnitStat113c(bridge.m, rat.pMonster, STAT_EXPERIENCE, 0)).toBe(0)
     })
   })
@@ -847,7 +886,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         initialPlayerStats: { 14: 10000 },
       })
       const cid = bootHeadlessInGame(okBridge, 1)
-      const charsi = okBridge.spawnMonsterInRoom({ classId: 154, x: 5561, y: 5920 })
+      const charsi = okBridge.createKernelMonsterInRoom({ classId: 154, x: 5561, y: 5920 })
       const p13 = new Uint8Array(9)
       p13[0] = 0x13
       new DataView(p13.buffer).setUint32(1, 1, true)
@@ -886,7 +925,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         initialPlayerStats: { 14: 10000 },
       })
       const cid = bootHeadlessInGame(okBridge, 1)
-      const charsi = okBridge.spawnMonsterInRoom({ classId: 154, x: 5561, y: 5920 })
+      const charsi = okBridge.createKernelMonsterInRoom({ classId: 154, x: 5561, y: 5920 })
       const p13 = new Uint8Array(9)
       p13[0] = 0x13
       new DataView(p13.buffer).setUint32(1, 1, true)
@@ -966,6 +1005,15 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
       ).toThrow(/adoptSnapshot requires non-zero options\.pGame/)
     })
 
+    it('LocalKernelD2gsAdapter113c throws explicitly when areaLevelSource is provided without resolveAreaBootstrap', () => {
+      expect(
+        () =>
+          new LocalKernelD2gsAdapter113c({
+            areaLevelSource: () => null,
+          }),
+      ).toThrow(/requires resolveAreaBootstrap when areaLevelSource is provided/)
+    })
+
     it('static regression guard: forbidden silent-fallback patterns and DEFAULT_* constants are absent from bridge & adapter', () => {
       const bridgeSrc = readFileSync(
         resolve(REPO_ROOT, 'src/server/net/d2gs-kernel-bridge-113c.ts'),
@@ -991,29 +1039,89 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         expect(re.test(combined), `Forbidden silent fallback resurfaced: ${label}`).toBe(false)
       }
 
-      // AST CatchClause guard across local-kernel-d2gs-adapter-113c.ts AND the ENTIRE d2gs-kernel-bridge-113c.ts:
-      // detects bare `catch {}`, comment-separated `catch /*...*/ {}`, empty `catch (e) {}`, and
-      // silent non-rethrowing catches alike.
+      // AST CatchClause & Promise `.catch()` / `.then(_, onRejected)` guard across
+      // local-kernel-d2gs-adapter-113c.ts, d2gs-kernel-bridge-113c.ts, AND
+      // src/d2kern-113c/game/replay-final11-113c.ts: detects bare `catch {}`,
+      // comment-separated `catch /*...*/ {}`, empty `catch (e) {}`, conditional-only /
+      // non-terminating throws (`if (false) throw e; return 0`), any `return` or enclosing-loop
+      // `break`/`continue` inside a catch block, and silent Promise rejection handlers alike.
       const findSilentCatchClauses = (fileName: string, src: string): readonly string[] => {
         const sf = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, true)
         const violations: string[] = []
-        const hasDirectThrow = (node: ts.Node): boolean => {
-          if (ts.isThrowStatement(node)) return true
+        const hasDirectReturn = (node: ts.Node): boolean => {
+          if (ts.isReturnStatement(node)) return true
           let found = false
           ts.forEachChild(node, (child) => {
-            if (!found && !ts.isFunctionLike(child) && hasDirectThrow(child)) found = true
+            if (!found && !ts.isFunctionLike(child) && hasDirectReturn(child)) found = true
           })
           return found
+        }
+        const hasEnclosingLoopJump = (node: ts.Node): boolean => {
+          if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) return true
+          let found = false
+          ts.forEachChild(node, (child) => {
+            if (
+              !found &&
+              !ts.isFunctionLike(child) &&
+              !ts.isIterationStatement(child, false) &&
+              !ts.isSwitchStatement(child) &&
+              hasEnclosingLoopJump(child)
+            ) {
+              found = true
+            }
+          })
+          return found
+        }
+        const checkBlockTerminatesWithThrow = (block: ts.Block, label: string, pos: number): void => {
+          const { line } = sf.getLineAndCharacterOfPosition(pos)
+          if (block.statements.length === 0) {
+            violations.push(`${fileName}:${line + 1} empty ${label}`)
+            return
+          }
+          if (hasDirectReturn(block)) {
+            violations.push(`${fileName}:${line + 1} ${label} returns instead of rethrowing`)
+            return
+          }
+          if (hasEnclosingLoopJump(block)) {
+            violations.push(`${fileName}:${line + 1} ${label} breaks/continues instead of rethrowing`)
+            return
+          }
+          const lastStmt = block.statements[block.statements.length - 1]!
+          if (!ts.isThrowStatement(lastStmt)) {
+            violations.push(`${fileName}:${line + 1} ${label} final statement is not a throw`)
+          }
+        }
+        const checkRejectionHandlerArg = (cb: ts.Expression, label: string, pos: number): void => {
+          if (ts.isArrowFunction(cb) || ts.isFunctionExpression(cb)) {
+            if (ts.isBlock(cb.body)) {
+              checkBlockTerminatesWithThrow(cb.body, label, pos)
+            } else {
+              const { line } = sf.getLineAndCharacterOfPosition(pos)
+              violations.push(`${fileName}:${line + 1} ${label} expression swallows rejection`)
+            }
+          }
         }
         const visit = (node: ts.Node): void => {
           if (ts.isCatchClause(node)) {
             const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf))
             if (node.variableDeclaration === undefined) {
               violations.push(`${fileName}:${line + 1} bare catch without variable declaration`)
-            } else if (node.block.statements.length === 0) {
-              violations.push(`${fileName}:${line + 1} empty catch block`)
-            } else if (!hasDirectThrow(node.block)) {
-              violations.push(`${fileName}:${line + 1} catch block does not rethrow`)
+            } else {
+              checkBlockTerminatesWithThrow(node.block, 'catch block', node.getStart(sf))
+            }
+          } else if (
+            ts.isCallExpression(node) &&
+            ts.isPropertyAccessExpression(node.expression)
+          ) {
+            const propName = node.expression.name.text
+            if (propName === 'catch' && node.arguments.length > 0) {
+              checkRejectionHandlerArg(node.arguments[0]!, 'Promise .catch() handler', node.getStart(sf))
+            } else if (propName === 'then' && node.arguments.length >= 2) {
+              checkRejectionHandlerArg(
+                node.arguments[1]!,
+                'Promise .then() rejection handler',
+                node.getStart(sf),
+              )
             }
           }
           ts.forEachChild(node, visit)
@@ -1022,12 +1130,34 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         return violations
       }
 
-      // Self-checks verifying AST guard rejects every silent-catch bypass syntax
+      // Self-checks verifying AST guard rejects every silent-catch & Promise rejection bypass syntax
       expect(findSilentCatchClauses('synthetic.ts', 'try { f() } catch {}')).toHaveLength(1)
       expect(findSilentCatchClauses('synthetic.ts', 'try { f() } catch /* ignore */ {}')).toHaveLength(1)
       expect(findSilentCatchClauses('synthetic.ts', 'try { f() } catch (e) {}')).toHaveLength(1)
       expect(findSilentCatchClauses('synthetic.ts', 'try { f() } catch (e) { /* swallow */ }')).toHaveLength(1)
       expect(findSilentCatchClauses('synthetic.ts', 'try { f() } catch (e) { cleanup(e) }')).toHaveLength(1)
+      expect(
+        findSilentCatchClauses('synthetic.ts', 'try { f() } catch (e) { if (false) throw e; return 0 }'),
+      ).toHaveLength(1)
+      expect(
+        findSilentCatchClauses('synthetic.ts', 'try { f() } catch (e) { return 0 }'),
+      ).toHaveLength(1)
+      expect(
+        findSilentCatchClauses('synthetic.ts', 'for (;;) { try { f() } catch (e) { break; throw e } }'),
+      ).toHaveLength(1)
+      expect(
+        findSilentCatchClauses('synthetic.ts', 'for (;;) { try { f() } catch (e) { if (ok) continue; throw e } }'),
+      ).toHaveLength(1)
+      expect(findSilentCatchClauses('synthetic.ts', 'p.catch(() => {})')).toHaveLength(1)
+      expect(findSilentCatchClauses('synthetic.ts', 'p.catch(() => null)')).toHaveLength(1)
+      expect(findSilentCatchClauses('synthetic.ts', 'p.then(ok, () => {})')).toHaveLength(1)
+      expect(findSilentCatchClauses('synthetic.ts', 'p.then(ok, () => null)')).toHaveLength(1)
+      expect(
+        findSilentCatchClauses('synthetic.ts', 'p.catch((e) => { cleanup(); throw e })'),
+      ).toHaveLength(0)
+      expect(
+        findSilentCatchClauses('synthetic.ts', 'p.then(ok, (e) => { cleanup(); throw e })'),
+      ).toHaveLength(0)
       expect(
         findSilentCatchClauses('synthetic.ts', 'try { f() } catch (e) { cleanup(); throw e }'),
       ).toHaveLength(0)
@@ -1039,6 +1169,14 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
       expect(
         findSilentCatchClauses('d2gs-kernel-bridge-113c.ts', bridgeSrc),
         'Silent/bare/empty catch forbidden across ENTIRE bridge',
+      ).toEqual([])
+      const replayFinal11Src = readFileSync(
+        resolve(REPO_ROOT, 'src/d2kern-113c/game/replay-final11-113c.ts'),
+        'utf8',
+      )
+      expect(
+        findSilentCatchClauses('replay-final11-113c.ts', replayFinal11Src),
+        'Silent/bare/empty catch forbidden in replay-final11-113c.ts (R1 F3 Part A)',
       ).toEqual([])
 
       // Phase 2D-2 retirement guard: legacy shadow handlers and ownedItems array must not resurface

@@ -60,7 +60,8 @@ function withRoomTileStackScratch113c(m: Memory113c): Memory113c {
     const u = p >>> 0;
     return u >= ROOMTILE_STACK_BASE && u < ROOMTILE_STACK_BASE + ROOMTILE_STACK_SIZE;
   };
-  const self: Memory113c = {
+  const self: Memory113c & { readonly inner: Memory113c } = {
+    inner: m,
     alloc: size => m.alloc(size),
     u8: p => (isStack(p) ? _roomTileStackU8[(p >>> 0) - ROOMTILE_STACK_BASE]! : m.u8(p)),
     u16: p => (isStack(p) ? _roomTileStackDV.getUint16((p >>> 0) - ROOMTILE_STACK_BASE, true) : m.u16(p)),

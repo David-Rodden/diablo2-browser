@@ -9,7 +9,6 @@
  * strictly deterministic and strongly typed.
  */
 
-import { C2S_PACKET_SIZES } from '../../netproto/index.ts';
 import { UNITS_GetLeftSkill113c } from '../common/quest-record.ts';
 import { SKILLS_AddSkillToUnit113c, SKILLS_GetSkillById113c } from '../common/skills.ts';
 import { STATES_CheckState113c } from '../common/statlist.ts';
@@ -18,6 +17,7 @@ import { SparseMemory113c, type Memory113c } from '../mem/sparse-memory.ts';
 import { hitD2GameVa113c } from '../va-trace-113c.ts';
 import {
   C2S_PACKET_TABLE_6FD1A078_113C,
+  D2NET_C2S_PACKET_SIZES_6FBFABD8_113C,
   C2S_Packet01_WalkToLocation113c,
   C2S_Packet02_WalkToUnit113c,
   C2S_Packet03_RunToLocation113c,
@@ -924,7 +924,7 @@ export function C2S_DispatchPacketMem113c(
     return 3;
   }
 
-  const expectedSize = C2S_PACKET_SIZES[opcode] ?? 0;
+  const expectedSize = D2NET_C2S_PACKET_SIZES_6FBFABD8_113C[opcode] ?? 0;
   if (expectedSize !== -1 && (expectedSize <= 0 || len < expectedSize)) {
     return 3;
   }
@@ -969,6 +969,10 @@ export function C2S_DispatchPacketMem113c(
     return callees.onUnhandledOpcode(mem, pGame, pPlayer, opcode, pPacket, nPacketLen);
   }
 
-  const rc = C2S_DispatchRawMem113c(mem, pGame, pPlayer, pPacket, handlerLen, callees);
+  const pktBytes = new Uint8Array(handlerLen);
+  for (let i = 0; i < handlerLen; i++) {
+    pktBytes[i] = mem.u8((pPacket + i) >>> 0);
+  }
+  const rc = C2S_Dispatch113c(mem, pGame, pPlayer, pktBytes, callees);
   return rc === 0 ? handlerLen : rc;
 }

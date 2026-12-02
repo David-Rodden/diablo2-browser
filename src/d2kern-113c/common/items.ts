@@ -4150,8 +4150,9 @@ function withItemsStackScratch113c(m: Memory113c): Memory113c {
     const u = p >>> 0
     return u >= ITEMS_STACK_SCRATCH_BASE && u < ITEMS_STACK_SCRATCH_BASE + ITEMS_STACK_SCRATCH_SIZE
   }
-  const wrapped: Memory113c & { __hasItemsStackScratch: boolean } = {
+  const wrapped: Memory113c & { __hasItemsStackScratch: boolean; readonly inner: Memory113c } = {
     __hasItemsStackScratch: true,
+    inner: m,
     alloc: (size) => m.alloc(size),
     u8: (p) => (isScratch(p) ? _itemsScratchU8[(p >>> 0) - ITEMS_STACK_SCRATCH_BASE]! : m.u8(p)),
     u16: (p) =>

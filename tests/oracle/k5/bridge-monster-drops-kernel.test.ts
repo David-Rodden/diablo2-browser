@@ -72,10 +72,10 @@ import {
   type UncompressedS2CPacketRecord113c,
 } from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
 import {
-  bootFromSnapshot113c,
+  loadHydratedSnapshotMemory113c,
   loadSnapshotFile113c,
   snapshotPath113c,
-} from '../../../tools/oracle/kern-replay/replay-113c.ts'
+} from '../../../tools/oracle/kern-replay/snapshot-loader.ts'
 
 const ITEM_TABLES_113C = getDefault113cItemDataTables()
 
@@ -566,7 +566,7 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
       let trace: Set<string>
       try {
         for (let i = 0; i < tc.count; i++) {
-          const mon = bridge.spawnMonsterInRoom({
+          const mon = bridge.createKernelMonsterInRoom({
             classId: tc.classId,
             x: 5652,
             y: 5950,
@@ -683,7 +683,7 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
 
     // SuperUnique drop check: spawn Fallen SuperUnique (monTypeFlag=0x02, wBossHcIdx at +0x26 = 0 Bishibosh)
     packets.length = 0
-    const suMon = bridge.spawnMonsterInRoom({
+    const suMon = bridge.createKernelMonsterInRoom({
       classId: 19,
       x: 5652,
       y: 5950,
@@ -713,7 +713,7 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
         areaId: 2,
         initSeed: (0x77110001 + trial * 0x9e3779b1) >>> 0,
       })
-      const mon = bridge.spawnMonsterInRoom({
+      const mon = bridge.createKernelMonsterInRoom({
         classId: 19, // Fallen (Normal Act 1 H2H A -> 62.5% NoDrop)
         x: 5652,
         y: 5950,
@@ -865,7 +865,7 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
     expect(lastAfterJoin).toBeGreaterThanOrEqual(maxJoinItemId)
 
     // 2. Kill Andariel so kernel allocates multiple UNIT_ITEM GUIDs via pGame+0xA0
-    const andy = bridge.spawnMonsterInRoom({ classId: 156, x: 5652, y: 5950, animMode: 1 })
+    const andy = bridge.createKernelMonsterInRoom({ classId: 156, x: 5652, y: 5950, animMode: 1 })
     killMonsterWithMelee(bridge, client, andy.unitId, andy.pMonster)
     const dropped = bridge.getGroundItems()
     expect(dropped.length).toBeGreaterThanOrEqual(2)
@@ -920,7 +920,7 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
     const pRoom = UNITS_GetRoom113c(m, pPlayer) >>> 0
 
     // Kill Andariel for real kernel non-gold drops + drop an exact 250-gold kernel pile via C2S 0x50
-    const andy = bridge.spawnMonsterInRoom({ classId: 156, x: 5652, y: 5950, animMode: 1 })
+    const andy = bridge.createKernelMonsterInRoom({ classId: 156, x: 5652, y: 5950, animMode: 1 })
     killMonsterWithMelee(bridge, client, andy.unitId, andy.pMonster)
     const idsBeforeGoldDrop = new Set(bridge.getGroundItems().map((g) => g.item.id))
     bridge.feedC2SPacket(client.clientId, encodeC2sDropGold(client.getPlayerUnitId(), 250))
@@ -1407,7 +1407,7 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
     expect(bridgeSrc).not.toMatch(/from\s+['"][^'"]*items\/drop-tables\.ts['"]/)
 
     const snap = loadSnapshotFile113c(snapshotPath113c('a1-town-walk', 2))
-    const booted = bootFromSnapshot113c(snap)
+    const booted = loadHydratedSnapshotMemory113c(snap)
     const snapLastItemIdBefore = booted.m.u32((booted.pGame + 0xa0) >>> 0) >>> 0
     const bridge = new D2gsKernelBridge113c({
       adoptSnapshot: true,
@@ -1420,7 +1420,7 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
 
     // Second adoptedSnapshot invariance check with `pGame+0xA0 = 0 < playerUnitId`:
     // proves `syncItemUnitIdCounters()` guard (`this.adoptedSnapshot ||`) never overwrites `0 -> 1`.
-    const bootedZero = bootFromSnapshot113c(snap)
+    const bootedZero = loadHydratedSnapshotMemory113c(snap)
     bootedZero.m.setU32((bootedZero.pGame + 0xa0) >>> 0, 0)
     const bridgeZero = new D2gsKernelBridge113c({
       adoptSnapshot: true,
