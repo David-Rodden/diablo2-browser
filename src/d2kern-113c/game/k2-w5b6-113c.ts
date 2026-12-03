@@ -1035,16 +1035,19 @@ function startMonsterAttackModeWithMonStats2Check(
   maskOffset: number,
 ): void {
   SKILLS_SetUsedSkillMemPort113c(m, pUnit >>> 0, 0)
+  let bPathType = 0x64
   if (pUnit !== 0) {
     const pMonStats2 = MONSTATS2_GetRecordPtr113c(m, rdI32(m, (pUnit + 0x04) >>> 0)) >>> 0
     if (pMonStats2 !== 0) {
       const pBitMasks = m.u32(D2GAME_IAT_GDW_BITMASKS_VA_113C >>> 0) >>> 0
       if (pBitMasks !== 0) {
-        void (m.u8((pMonStats2 + 0x104) >>> 0) & m.u32((pBitMasks + maskOffset) >>> 0))
+        if ((m.u8((pMonStats2 + 0x104) >>> 0) & m.u32((pBitMasks + maskOffset) >>> 0)) !== 0) {
+          bPathType = 0x65
+        }
       }
     }
   }
-  MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, nMode | 0, pTarget >>> 0, 0, 0)
+  MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, nMode | 0, pTarget >>> 0, 0, 0, bPathType, 1)
 }
 
 /**
@@ -1635,7 +1638,7 @@ export function MONAI_OblivionKnightThink_6FCA7E60_113c(
       const shift = bInMeleeRange !== 0 ? 2 : 0
       const castX = (tx + ((tx - ux) << shift)) | 0
       const castY = (ty + ((ty - uy) << shift)) | 0
-      if ((SKILLS_CanMonsterCastAtTarget113c(m, castY, 0, pUnit >>> 0, skill3, castX) | 0) !== 0) {
+      if ((SKILLS_CanMonsterCastAtTarget113c(m, castY, 0, pUnit >>> 0, skill3, castX, undefined, pGame >>> 0) | 0) !== 0) {
         const mode3 = m.u8((pMonStatsTxt + 0x182) >>> 0)
         AI_CastSkillWithMode113c(m, mode3, pUnit >>> 0, pGame >>> 0, skill3, 0, castX, castY)
         return
@@ -1819,7 +1822,7 @@ export function MONAI_SuccubusThink_6FCA8A70_113c(
   ) {
     const ty = UNIT_GetPosY113c(m, pTarget) | 0
     const tx = UNIT_GetPosX113c(m, pTarget) | 0
-    if ((SKILLS_CanMonsterCastAtTarget113c(m, ty, pTarget, pUnit >>> 0, skill1, tx) | 0) !== 0) {
+    if ((SKILLS_CanMonsterCastAtTarget113c(m, ty, pTarget, pUnit >>> 0, skill1, tx, undefined, pGame >>> 0) | 0) !== 0) {
       const mode1 = m.u8((pMonStatsTxt + 0x180) >>> 0)
       AI_CastSkillWithMode113c(m, mode1, pUnit >>> 0, pGame >>> 0, skill1, pTarget, 0, 0)
       const aip6 = sx16(m.u16((pMonStatsTxt + diff * 2 + 0x74) >>> 0))
@@ -1890,7 +1893,7 @@ export function MONAI_FetishShamanOrCasterThink_6FCA8D80_113c(
     if (rollSkill < aip1) {
       const ty = UNIT_GetPosY113c(m, pTarget) | 0
       const tx = UNIT_GetPosX113c(m, pTarget) | 0
-      if ((SKILLS_CanMonsterCastAtTarget113c(m, ty, pTarget, pUnit >>> 0, skill1, tx) | 0) !== 0) {
+      if ((SKILLS_CanMonsterCastAtTarget113c(m, ty, pTarget, pUnit >>> 0, skill1, tx, undefined, pGame >>> 0) | 0) !== 0) {
         const mode1 = m.u8((pMonStatsTxt + 0x180) >>> 0)
         AI_CastSkillWithMode113c(m, mode1, pUnit >>> 0, pGame >>> 0, skill1, pTarget, 0, 0)
         const aip6 = sx16(m.u16((pMonStatsTxt + diff * 2 + 0x74) >>> 0))
@@ -3244,13 +3247,13 @@ export function AIBAAL_SelectCombatAction_6FCC8E80_113c(
     }
   }
 
-  if ((SKILLS_CanMonsterCastAtTarget113c(m, 0, pTarget >>> 0, pBaalUnit >>> 0, 0xc7, 0) | 0) !== 0) {
+  if ((SKILLS_CanMonsterCastAtTarget113c(m, 0, pTarget >>> 0, pBaalUnit >>> 0, 0xc7, 0, undefined, pGame >>> 0) | 0) !== 0) {
     weights[9] = 0
   }
   if (
     weights[15]! !== 0 &&
     pPortalObj !== 0 &&
-    (SKILLS_CanMonsterCastAtTarget113c(m, 0, pPortalObj, pBaalUnit >>> 0, 0xc7, 0) | 0) === 0
+    (SKILLS_CanMonsterCastAtTarget113c(m, 0, pPortalObj, pBaalUnit >>> 0, 0xc7, 0, undefined, pGame >>> 0) | 0) === 0
   ) {
     weights[15] = 0
   }

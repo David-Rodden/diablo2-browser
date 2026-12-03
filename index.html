@@ -843,6 +843,12 @@
           copiedPrefix: "已复制：",
           fallbackUpdates: [
             {
+              date: "2026-12-04",
+              version: "v1.13c",
+              title: "原版引擎回归校验再扩两批",
+              summary: "继续用原版游戏二进制对新内核做逐条向量校验，补齐战斗与事件场景，并把尚未覆盖的部分登记成清单，后续改动能更早发现偏差。"
+            },
+            {
               date: "2026-12-03",
               version: "v1.13c",
               title: "地牢布局改用原版内核",
@@ -871,12 +877,6 @@
               version: "v1.13c",
               title: "怪物生成与属性统一走 1.13c 内核",
               summary: "怪物生成、属性表与 0xAC 封包改由 1.13c 内核统一驱动，修正部分怪物血量与经验偏差；任务加入与堕落者 AI 同步更新。"
-            },
-            {
-              date: "2026-11-28",
-              version: "v1.13c",
-              title: "服务端封包路由修复与协议加固",
-              summary: "修正 91 项技能与物品封包的处理函数路由，网关不再静默降级而是明确报错。本次无新增玩法内容，主要降低异常断线与动作错乱。"
             }
           ]
         },
@@ -908,6 +908,12 @@
           copiedPrefix: "Copied: ",
           fallbackUpdates: [
             {
+              date: "2026-12-04",
+              version: "v1.13c",
+              title: "Broader original-engine regression coverage",
+              summary: "Expanded vector checks against the original game binary for combat and event scenarios, plus a ledger of what is still unverified, so regressions surface earlier."
+            },
+            {
               date: "2026-12-03",
               version: "v1.13c",
               title: "Real-kernel dungeon layout",
@@ -936,12 +942,6 @@
               version: "v1.13c",
               title: "Monster spawns and stats now driven by the 1.13c kernel",
               summary: "Monster creation, stat tables and the 0xAC packet now run through the 1.13c kernel, fixing some HP and experience mismatches; quest joining and Fallen AI were updated too."
-            },
-            {
-              date: "2026-11-28",
-              version: "v1.13c",
-              title: "Server packet routing fixes and protocol hardening",
-              summary: "Corrected handler routing for 91 skill and item packets, and gateway failures now surface explicitly instead of silently degrading. No new content; fewer desyncs and dropped actions."
             }
           ]
         }

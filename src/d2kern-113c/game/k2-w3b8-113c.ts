@@ -1007,7 +1007,7 @@ export function AI_StationaryMeleeTrap_6FC9BF50_113c(
     }
     m.setU8((sp + 0x15) >>> 0, bAnimRate)
     m.setU32((sp + 0x08) >>> 0, pTarget)
-    MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0)
+    MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0, bAnimRate, 1)
   } finally {
     k2W3B8StackPtr = (sp + 0x20) >>> 0
   }
@@ -1973,7 +1973,7 @@ export function AI_BasicMeleeOrStepApproach_6FC9D7C0_113c(
       }
       m.setU8((sp + 0x15) >>> 0, bAnimRate)
       m.setU32((sp + 0x08) >>> 0, pTarget)
-      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0)
+      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0, bAnimRate, 1)
     } finally {
       k2W3B8StackPtr = (sp + 0x20) >>> 0
     }
@@ -2043,7 +2043,7 @@ export function AI_PackBroadcastOrMeleeApproach_6FC9D910_113c(
         }
         m.setU8((sp + 0x15) >>> 0, bAnimRate)
         m.setU32((sp + 0x08) >>> 0, pTarget)
-        MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0)
+        MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0, bAnimRate, 1)
         return
       }
       aiApproachTarget6FD12540(m, pGame >>> 0, pUnit >>> 0, pTarget, 2, 0, 0, 1, 7)
@@ -2085,7 +2085,7 @@ export function AI_PackBroadcastOrMeleeApproach_6FC9D910_113c(
       }
       m.setU8((sp + 0x15) >>> 0, bAnimRate)
       m.setU32((sp + 0x08) >>> 0, pTarget)
-      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0)
+      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0, bAnimRate, 1)
     } finally {
       k2W3B8StackPtr = (sp + 0x20) >>> 0
     }
@@ -2185,7 +2185,7 @@ export function AI_SelfBuffOrSkillAndStrafe_6FC9DB70_113c(
       }
       m.setU8((sp + 0x15) >>> 0, bAnimRate)
       m.setU32((sp + 0x08) >>> 0, pTarget)
-      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0)
+      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0, bAnimRate, 1)
     } finally {
       k2W3B8StackPtr = (sp + 0x20) >>> 0
     }
@@ -2322,7 +2322,7 @@ export function AI_MeleeOrPathType13Approach_6FC9DF00_113c(
       }
       m.setU8((sp + 0x15) >>> 0, bAnimRate)
       m.setU32((sp + 0x08) >>> 0, pTarget)
-      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0)
+      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0, bAnimRate, 1)
     } finally {
       k2W3B8StackPtr = (sp + 0x20) >>> 0
     }
@@ -2401,7 +2401,7 @@ export function AI_InitialStall5ThenMeleeApproach_6FC9E4D0_113c(
       }
       m.setU8((sp + 0x15) >>> 0, bAnimRate)
       m.setU32((sp + 0x08) >>> 0, pTarget)
-      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0)
+      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0, bAnimRate, 1)
     } finally {
       k2W3B8StackPtr = (sp + 0x20) >>> 0
     }
@@ -2593,7 +2593,7 @@ export function AI_AuraBuffAndLineOfSightSkillCaster_6FC9E640_113c(
     }
     m.setU8((sp + 0x15) >>> 0, bAnimRate)
     m.setU32((sp + 0x08) >>> 0, pTarget)
-    MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0)
+    MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0, bAnimRate, 1)
   } finally {
     k2W3B8StackPtr = (sp + 0x20) >>> 0
   }
@@ -2645,7 +2645,7 @@ export function AI_MeleeStrafeOrStepApproach_6FC9F370_113c(
         }
         m.setU8((sp + 0x15) >>> 0, bAnimRate)
         m.setU32((sp + 0x08) >>> 0, pTarget)
-        MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0)
+        MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0, bAnimRate, 1)
       } finally {
         k2W3B8StackPtr = (sp + 0x20) >>> 0
       }
@@ -2757,7 +2757,7 @@ export function AI_ThreeStageSuicideMinion_6FC9F5A0_113c(
         }
         m.setU8((sp + 0x15) >>> 0, bAnimRate)
         m.setU32((sp + 0x08) >>> 0, pTarget)
-        MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 8, pTarget, 0, 0)
+        MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 8, pTarget, 0, 0, bAnimRate, 1)
       } finally {
         k2W3B8StackPtr = (sp + 0x20) >>> 0
       }
@@ -2868,7 +2868,7 @@ export function AI_ComboMeleeAndDualSkill_6FC9F760_113c(
       }
       m.setU8((sp + 0x15) >>> 0, bAnimRate)
       m.setU32((sp + 0x08) >>> 0, pTarget)
-      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0)
+      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0, bAnimRate, 1)
     } finally {
       k2W3B8StackPtr = (sp + 0x20) >>> 0
     }
@@ -2938,7 +2938,7 @@ export function AI_AlternatingMeleeOrApproach_6FC9F9A0_113c(
           }
           m.setU8((sp + 0x15) >>> 0, bAnimRate)
           m.setU32((sp + 0x08) >>> 0, pTarget)
-          MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0)
+          MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0, bAnimRate, 1)
         } finally {
           k2W3B8StackPtr = (sp + 0x20) >>> 0
         }
@@ -3154,7 +3154,7 @@ export function AI_MeleeOrDualSkillPathType7_6FC9FE60_113c(
       }
       m.setU8((sp + 0x15) >>> 0, bAnimRate)
       m.setU32((sp + 0x08) >>> 0, pTarget)
-      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0)
+      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0, bAnimRate, 1)
     } finally {
       k2W3B8StackPtr = (sp + 0x20) >>> 0
     }
@@ -3256,7 +3256,7 @@ export function AI_RegeneratingMultiStateMonster_6FCA0450_113c(
       }
       m.setU8((sp + 0x15) >>> 0, bAnimRate)
       m.setU32((sp + 0x08) >>> 0, 0)
-      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 0x0a, 0, 0, 0)
+      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 0x0a, 0, 0, 0, bAnimRate, 1)
     } finally {
       k2W3B8StackPtr = (sp + 0x20) >>> 0
     }

@@ -483,13 +483,13 @@ describe('[K6] Issue #2030 milestone scope & real-DLL vector deepening ledger', 
     }
     expect(summaryValues).toEqual([
       '105 / 105',
-      '41 / 105',
+      '105 / 105',
       '22 / 22',
       '0 / 105 flagged',
       '10 / 10',
       '0',
       '16 / 16',
-      '36',
+      '38',
     ])
 
     for (let i = 0; i < 105; i++) {
@@ -548,9 +548,15 @@ describe('[K6] Issue #2030 milestone scope & real-DLL vector deepening ledger', 
     }
   })
 
-  it('recomputes live mem_delta vector depth, dual-wiring, and zero degenerates across all 36 K6 suites', () => {
-    expect(k6VectorFiles).toHaveLength(36)
+  it('recomputes live mem_delta vector depth, dual-wiring, and zero degenerates across all 38 K6 suites', () => {
+    expect(k6VectorFiles).toHaveLength(38)
     expect(unwiredFiles).toEqual([])
+    const vectorBasenames: string[] = []
+    for (const vf of k6VectorFiles) {
+      vectorBasenames.push(basename(vf))
+    }
+    expect(vectorBasenames).toContain('k6-depth3-d2game-vectors.ndjson.gz')
+    expect(vectorBasenames).toContain('k6-depth4-d2game-vectors.ndjson.gz')
 
     let deepenedCount = 0
     let ge1000TotalCount = 0
@@ -673,24 +679,25 @@ describe('[K6] Issue #2030 milestone scope & real-DLL vector deepening ledger', 
       if (!anyOk) globalAllFogAssertCount++
     }
 
-    expect(deepenedCount).toBe(41)
+    expect(deepenedCount).toBe(105)
     expect(ge1000TotalCount).toBe(22)
     expect(ge1000DeepenedCount).toBe(22)
     expect(flaggedCount).toBe(0)
     expect(issue2030ClosedCount).toBe(10)
     expect(globalAllFogAssertCount).toBe(0)
 
+    expect(ledger.phase).toBe('4B')
     expect(ledger.manifest_d2game_total).toBe(3331)
     expect(ledger.manifest_d2common_total).toBe(1479)
     expect(ledger.d2game_105_total).toBe(105)
     expect(ledger.d2common_16_total).toBe(16)
     expect(ledger.issue_2030_named_10_total).toBe(10)
-    expect(ledger.deepened_count).toBe(41)
+    expect(ledger.deepened_count).toBe(105)
     expect(ledger.ge1000_total).toBe(22)
     expect(ledger.ge1000_deepened_count).toBe(22)
     expect(ledger.flagged_count).toBe(0)
     expect(ledger.issue_2030_closed_count).toBe(10)
     expect(ledger.global_all_fog_assert_count).toBe(0)
-    expect(ledger.k6_vector_suite_count).toBe(36)
+    expect(ledger.k6_vector_suite_count).toBe(38)
   })
 })

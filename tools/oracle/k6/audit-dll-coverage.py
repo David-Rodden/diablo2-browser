@@ -8,9 +8,12 @@ Scans:
      `D2Common.dll` and `D2Game.dll`, strictly excluding hooked/patched-out stubs).
 
 Computes honest, non-inflated [K6] real-DLL metrics against `manifest-113c.json`:
-  - D2Common (`1,479` functions): scenario VAs, emitter VAs, combined VAs, remaining VAs
-  - D2Game (`3,331` functions): scenario VAs (baseline vs K6), emitter VAs (baseline vs K6),
-    combined real-DLL-verified VAs, and remaining un-hit VAs grouped into 9 subsystems:
+  - D2Common (`1,479` functions): scenarioExecuted, scenarioUncovered, registeredUnreached
+    (from `docs/oracle/k6-coverage/scenario-unreached.json`), with emitter source-text references
+    isolated as supplemental non-scenario metrics
+  - D2Game (`3,331` functions): scenarioExecuted (baseline vs K6), scenarioUncovered,
+    registeredUnreached, and 9-subsystem scenario-only breakdown (with emitter source-text
+    references reported separately as supplemental):
       1. C2S
       2. Skills
       3. Missiles
@@ -265,9 +268,15 @@ def compute_audit() -> dict:
     sub_totals = defaultdict(int)
     sub_hit = defaultdict(int)
     sub_unhit = defaultdict(list)
+    sub_scn_hit = defaultdict(int)
+    sub_scn_unc = defaultdict(int)
     for va, fn in sorted(by_mod['D2Game'].items()):
         sub = classify_d2game_subsystem(fn)
         sub_totals[sub] += 1
+        if va in scn_all_g:
+            sub_scn_hit[sub] += 1
+        else:
+            sub_scn_unc[sub] += 1
         if va in comb_all_g:
             sub_hit[sub] += 1
         else:
@@ -281,16 +290,39 @@ def compute_audit() -> dict:
         subsystems.append({
             'subsystem': sub,
             'total': tot,
+            'scenarioExecuted': sub_scn_hit[sub],
+            'scenarioUncovered': sub_scn_unc[sub],
             'verified': hit,
             'unhit': len(unhit_list),
             'sampleUnhitVas': unhit_list[:5],
         })
+
+    scn_all = {'D2Common': scn_all_c, 'D2Game': scn_all_g}
+    reg_counts = {'D2Common': 0, 'D2Game': 0}
+    reg_path = os.path.join(REPO, 'docs', 'oracle', 'k6-coverage', 'scenario-unreached.json')
+    if os.path.isfile(reg_path):
+        reg_data = json.load(open(reg_path, encoding='utf-8'))
+        reg_seen: dict[str, set[int]] = {'D2Common': set(), 'D2Game': set()}
+        for item in reg_data.get('entries', []):
+            va_str = item.get('va')
+            mod = item.get('module')
+            if isinstance(va_str, str) and mod in by_mod:
+                v = int(va_str, 16)
+                if v in by_mod[mod] and v not in scn_all[mod]:
+                    reg_seen[mod].add(v)
+        reg_counts = {m: len(s) for m, s in reg_seen.items()}
+
+    scn_unc_c = len(by_mod['D2Common']) - len(scn_all_c)
+    scn_unc_g = len(by_mod['D2Game']) - len(scn_all_g)
 
     return {
         'd2Common': {
             'total': len(by_mod['D2Common']),
             'baselineScenarioExecuted': len(cov_base['D2Common']),
             'scenarioExecuted': len(scn_all_c),
+            'scenarioUncovered': scn_unc_c,
+            'scenarioPct': round(len(scn_all_c) * 100.0 / len(by_mod['D2Common']), 2),
+            'registeredUnreached': reg_counts['D2Common'],
             'newScenarioVas': len(scn_all_c - cov_base['D2Common']),
             'emitterVerified': len(emit_all_c),
             'combinedVerified': len(comb_all_c),
@@ -301,6 +333,9 @@ def compute_audit() -> dict:
             'total': len(by_mod['D2Game']),
             'baselineScenarioExecuted': len(cov_base['D2Game']),
             'scenarioExecuted': len(scn_all_g),
+            'scenarioUncovered': scn_unc_g,
+            'scenarioPct': round(len(scn_all_g) * 100.0 / len(by_mod['D2Game']), 2),
+            'registeredUnreached': reg_counts['D2Game'],
             'newScenarioVas': len(scn_all_g - cov_base['D2Game']),
             'baselineEmitterVerified': len(emit_base['D2Game']),
             'emitterVerified': len(emit_all_g),
@@ -319,36 +354,57 @@ def compute_audit() -> dict:
 def print_report(res: dict) -> None:
     c = res['d2Common']
     g = res['d2Game']
-    print('=== [K6] Real 1.13c DLL Coverage Audit ===')
+    print('=== [K6] Real 1.13c DLL Scenario-Only Audit ===')
     print()
+    print('Scenario-Only Real-DLL Execution (INT3 entry hits):')
     print(f"D2Common ({c['total']:,} manifest functions):")
-    print(f"  Scenario DLL-executed VAs : {c['scenarioExecuted']:4d} / {c['total']:,} (baseline: {c['baselineScenarioExecuted']} / {c['total']:,}, +{c['newScenarioVas']} new)")
-    print(f"  Real-DLL emitter VAs      : {c['emitterVerified']:4d} / {c['total']:,}")
-    print(f"  Combined real-DLL VAs     : {c['combinedVerified']:4d} / {c['total']:,} ({c['combinedVerified'] * 100.0 / c['total']:.2f}%)")
-    print(f"  Remaining un-hit VAs      : {c['remainingUnhit']:4d} / {c['total']:,} {c['remainingVas']}")
+    print(
+        f"  Scenario DLL-executed VAs : {c['scenarioExecuted']:,} / {c['total']:,} "
+        f"({c['scenarioPct']:.2f}%; baseline: {c['baselineScenarioExecuted']:,} / {c['total']:,}, +{c['newScenarioVas']:,} new)"
+    )
+    print(
+        f"  Scenario-uncovered VAs    : {c['scenarioUncovered']:,} / {c['total']:,} "
+        f"(registered reasons: {c['registeredUnreached']:,})"
+    )
     print()
     print(f"D2Game ({g['total']:,} manifest functions):")
-    print(f"  Scenario DLL-executed VAs : {g['scenarioExecuted']:4d} / {g['total']:,} (baseline: {g['baselineScenarioExecuted']} / {g['total']:,}, +{g['newScenarioVas']} new)")
-    print(f"  Real-DLL emitter VAs      : {g['emitterVerified']:4d} / {g['total']:,} (baseline: {g['baselineEmitterVerified']} / {g['total']:,}, +{g['newEmitterVas']} new)")
-    print(f"  Combined real-DLL VAs     : {g['combinedVerified']:4d} / {g['total']:,} (baseline: {g['baselineCombinedVerified']} / {g['total']:,}, +{g['netNewCombinedVas']} net new, {g['combinedVerified'] * 100.0 / g['total']:.2f}%)")
-    print(f"  Remaining un-hit VAs      : {g['remainingUnhit']:4d} / {g['total']:,}")
+    print(
+        f"  Scenario DLL-executed VAs : {g['scenarioExecuted']:,} / {g['total']:,} "
+        f"({g['scenarioPct']:.2f}%; baseline: {g['baselineScenarioExecuted']:,} / {g['total']:,}, +{g['newScenarioVas']:,} new)"
+    )
+    print(
+        f"  Scenario-uncovered VAs    : {g['scenarioUncovered']:,} / {g['total']:,} "
+        f"(registered reasons: {g['registeredUnreached']:,})"
+    )
     print()
-    print('Remaining Un-hit D2Game VAs by Subsystem:')
-    print(f"  {'Subsystem':22s} {'Verified':>8s} {'Unhit':>8s} {'Total':>8s} {'Pct':>7s}")
-    print('  ' + '-' * 57)
+    print('D2Game Scenario-Only Breakdown by Subsystem:')
+    print(f"  {'Subsystem':22s} {'Scenario':>8s} {'Uncovered':>10s} {'Total':>8s} {'Pct':>7s}")
+    print('  ' + '-' * 59)
     for s in g['subsystems']:
-        pct = (s['verified'] * 100.0 / s['total']) if s['total'] else 0.0
-        print(f"  {s['subsystem']:22s} {s['verified']:8d} {s['unhit']:8d} {s['total']:8d} {pct:6.1f}%")
+        pct = (s['scenarioExecuted'] * 100.0 / s['total']) if s['total'] else 0.0
+        print(
+            f"  {s['subsystem']:22s} {s['scenarioExecuted']:8d} "
+            f"{s['scenarioUncovered']:10d} {s['total']:8d} {pct:6.1f}%"
+        )
     print()
-    k6_scns = [s for s in res['scenarios'] if s['suite'] == 'k6']
+    k6_scns = [s for s in res['scenarios'] if s['suite'].startswith('k6')]
     if k6_scns:
-        print('K6 Golden Scenarios Recorded:')
+        print(f'K6 Golden Scenarios Recorded ({len(k6_scns)}):')
         for s in k6_scns:
             print(
-                f"  {s['scenario']:32s} frames={s['frames']:3d} "
+                f"  [{s['suite']:5s}] {s['scenario']:42s} frames={s['frames']:4d} "
                 f"D2Common={s['d2CommonHits']:3d} D2Game={s['d2GameHits']:3d} "
                 f"(+{s['d2GameNewVsBaseline']} vs pre-K6 baseline)"
             )
+        print()
+    print('Supplemental (Non-Scenario): Emitter C Source-Referenced VAs:')
+    print(f"  D2Common source-referenced VAs : {c['emitterVerified']:,} / {c['total']:,} (NOT scenario execution)")
+    print(f"  D2Game source-referenced VAs   : {g['emitterVerified']:,} / {g['total']:,} (NOT scenario execution)")
+    print(
+        f"  Scenario U Emitter union (informational only; NOT scenario execution): "
+        f"D2Common {c['combinedVerified']:,} / {c['total']:,}, "
+        f"D2Game {g['combinedVerified']:,} / {g['total']:,}"
+    )
 
 
 def main() -> None:

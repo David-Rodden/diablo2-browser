@@ -732,8 +732,8 @@ export function AI_ThinkSuccubus_6FC3A9F0_113c(
     const nDiffMelee = m.u8((game + 0x6d) >>> 0)
     if (rollMelee < sx16(m.u16((pMonStatsTxt + nDiffMelee * 2 + 0x56) >>> 0))) {
       SKILLS_SetUsedSkillMemPort113c(m, unit, 0)
-      resolveMonStats2AttackModeFlagBit4(m, unit)
-      MONSTER_StartMode113c(m, game, unit, 4, pTarget, 0, 0)
+      const bPathType = resolveMonStats2AttackModeFlagBit4(m, unit)
+      MONSTER_StartMode113c(m, game, unit, 4, pTarget, 0, 0, bPathType, 1)
       return
     }
     AI_Stall113c(m, game, unit, sx16(m.u16((pMonStatsTxt + nDiffMelee * 2 + 0x74) >>> 0)))
@@ -940,8 +940,8 @@ export function AI_ThinkCurseCaster_6FC3AF80_113c(
     const nDiffM = m.u8((game + 0x6d) >>> 0)
     if (rollMelee < sx16(m.u16((pMonStatsTxt + nDiffM * 2 + 0x56) >>> 0))) {
       SKILLS_SetUsedSkillMemPort113c(m, unit, 0)
-      resolveMonStats2AttackModeFlagBit4(m, unit)
-      MONSTER_StartMode113c(m, game, unit, 4, pTarget, 0, 0)
+      const bPathType = resolveMonStats2AttackModeFlagBit4(m, unit)
+      MONSTER_StartMode113c(m, game, unit, 4, pTarget, 0, 0, bPathType, 1)
       return
     }
     AI_Stall113c(m, game, unit, sx16(m.u16((pMonStatsTxt + nDiffM * 2 + 0x6e) >>> 0)))

@@ -686,6 +686,7 @@ export function AI_StepTurnAndCastSkill4_6FC3C1E0_113c(
         wCurSkill,
         destX,
         hooks !== undefined ? hooks.aiFallen : undefined,
+        pGame,
       )
       if (canCastDest !== 0) {
         const tY = UNIT_GetPosY113c(m, pTarget) | 0
@@ -698,6 +699,7 @@ export function AI_StepTurnAndCastSkill4_6FC3C1E0_113c(
           sx16(m.u16((pMonStatsTxt + 0x170) >>> 0)),
           tX,
           hooks !== undefined ? hooks.aiFallen : undefined,
+          pGame,
         )
         if (canCastTarget !== 0) {
           const nCastSkill = sx16(m.u16((pMonStatsTxt + 0x170) >>> 0))

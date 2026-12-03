@@ -7,7 +7,7 @@
 - **Total opcode space (`0x00..0xAF`)**: `176` opcodes (`0xB0..0xB4` are out-of-range client/sentinel entries in `D2Net.dll` and are omitted from the 176-row specification table).
 - **Server-reachable (`LIST`)**: **`122`** opcodes (`114` single-player or general server-reachable + `8` multiplayer-only `mp-only` opcodes retained in `LIST` because the 1.13c server genuinely emits them in multi-client games).
 - **Excluded (`EXCL`)**: **`54`** opcodes (`37` with `D2Net.dll` `0xA900` table size `0` + `17` non-zero table entries with no live server send-site in 1.13c `D2Game.dll` / `D2Net.dll`).
-- **Real-DLL Golden S2C coverage (`G ∩ LIST`)**: **`90 / 122`** (**73.77%**) across `45` committed `.oracle.ndjson.gz` recordings (`29` with live S2C frames, `16` legacy pre-S2C recordings listed below).
+- **Real-DLL Golden S2C coverage (`G ∩ LIST`)**: **`90 / 122`** (**73.77%**) across `53` committed `.oracle.ndjson.gz` recordings (`37` with live S2C frames, `16` legacy pre-S2C recordings listed below).
 - **D2TV-only supplemental evidence (`T - G`)**: **`8`** opcodes present in `tests/fixtures/oracle/k4/s2c-113c.d2tv.gz` (`34` total D2TV opcodes) that occur outside the headless oracle per-frame `p_UpdateGames(1)` capture window: `0x18`, `0x19`, `0x1A`, `0x1B`, `0x1C`, `0x95`, `0x96`, `0xAF`.
 - **Combined `G ∪ T` evidence (`(G ∪ T) ∩ LIST`)**: **`98 / 122`** (**80.33%**).
 - **New `#2034` real-DLL golden scenarios (`tests/fixtures/oracle/k6-s2c/`)**:

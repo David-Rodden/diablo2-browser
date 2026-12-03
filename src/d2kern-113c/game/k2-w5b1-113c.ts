@@ -1145,8 +1145,15 @@ export function AI_Thinker_PutridDefiler_6FC38730_113c(
       const maxDistSq = imul32(aip1, aip1)
       m.setU32(sp, maxDistSq >>> 0)
       const pFound =
-        AITARGET_ScanUnitsByModeTable113c(m, 1, sp, ebx, esi, 0x6fc35b00) >>> 0
-      void AI_CheckTargetIsUnboundPutridDefiler_6FC35B00_113c
+        AITARGET_ScanUnitsByModeTable113c(
+          m,
+          1,
+          sp,
+          ebx,
+          esi,
+          0x6fc35b00,
+          AI_CheckTargetIsUnboundPutridDefiler_6FC35B00_113c,
+        ) >>> 0
       if (pFound !== 0) {
         AI_UpdateCloserTrackedTargetGuid_6FC358F0_113c(m, pFound, esi)
       }
@@ -1237,7 +1244,7 @@ export function AI_Thinker_PutridDefiler_6FC38730_113c(
         }
       }
     }
-    AI_StepRelativeToTargetUnit113c(m, ebx, esi, pTarget, 12, 2)
+    AI_StepRelativeToTargetUnit113c(m, ebx, esi, pTarget, 12, 2, 0)
   } finally {
     k2W5B1StackPtr = sp
   }
@@ -1333,7 +1340,7 @@ export function AI_Thinker_MeleeRangedApproachStall_6FC38A90_113c(
   const diff3 = m.u8((ebx + 0x6d) >>> 0)
   const aip6 = sx16(m.u16((ebp + diff3 * 2 + 0x74) >>> 0))
   if (rem3 < aip6) {
-    AI_StepRelativeToTargetUnit113c(m, ebx, esi, pTarget, 4, 2)
+    AI_StepRelativeToTargetUnit113c(m, ebx, esi, pTarget, 4, 2, 0)
     return
   }
 

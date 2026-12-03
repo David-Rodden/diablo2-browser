@@ -11304,10 +11304,31 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
     MONSTER_StartDeath113c(m, pGame, pMonster, pTargetUnit)
     return 1 as never
   }
-  if (mMode !== 3 && pathTypeArg !== 0 && pathTypeArg !== 0x64) {
+  if (mMode !== 3 && pathTypeArg !== 0) {
+    // Non-hydrated legacy fallback (hydrated real-DLL path at L11172-11299 runs full 0x6FC94F90).
+    // Do NOT mutate pMonsterData->pAiControl (+0x2C) here: several legacy synthetic k2 unit tests
+    // (e.g. wave10 Death Sentry, w13b1 0x6FCCA710) alias pAiTickParam[0] (1.13c pAiGeneral +0x28)
+    // to pAiControl (+0x2C), matching MONSTER_StartMove113c's non-hydrated fallback (L10511-10589).
     const pPathFb = m.get(pMonster, D2UnitStrc.pPath) >>> 0
-    if (pPathFb !== 0) {
-      PATH_SetType113c(m, pPathFb, pathTypeArg === 0x65 ? 0x0d : pathTypeArg)
+    let pathIdx = 0
+    if (pathTypeArg !== 0x64 && pPathFb !== 0) {
+      const finalPathType = pathTypeArg === 0x65 ? 0x0d : pathTypeArg
+      PATH_SetNewDistance113c(m, pPathFb, 5)
+      PATH_SetType113c(m, pPathFb, finalPathType)
+      const pRoomFb = safeReadU32K2(m, (pPathFb + 0x1c) >>> 0)
+      const pRoomExFb = pRoomFb !== 0 ? safeReadU32K2(m, (pRoomFb + 0x10) >>> 0) : 0
+      if (pRoomExFb !== 0 && safeReadU32K2(m, (pRoomExFb + 0x6c) >>> 0) !== 0) {
+        pathIdx = PATH_Compute113c(m, pPathFb, pMonster, 0) !== 0 ? 1 : 0
+      } else {
+        pathIdx = 1
+      }
+    }
+    if (pGame !== 0) {
+      const statAddr = (pGame + 0x1d70 + ((pathIdx & 0xff) << 2)) >>> 0
+      m.setU32(statAddr, (safeReadU32K2(m, statAddr) + 1) >>> 0)
+      if (pathIdx !== 0) {
+        m.setU32((pGame + 0x1db4) >>> 0, (safeReadU32K2(m, (pGame + 0x1db4) >>> 0) + 1) >>> 0)
+      }
     }
   }
 

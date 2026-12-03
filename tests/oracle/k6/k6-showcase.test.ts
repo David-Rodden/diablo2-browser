@@ -199,7 +199,7 @@ describe('[K6] Interactive Visual Showcase Backend & Route Wiring', () => {
     expect(ov.scenarioCount).toBe(23)
     expect(ov.totalScenarioFrames).toBe(31_453)
     expect(ov.allHorizonsComplete).toBe(true)
-    expect(ov.emitterSuiteCount).toBe(36)
+    expect(ov.emitterSuiteCount).toBe(38)
 
     const audit = await getJson<K6AuditResponse>('/api/k6-showcase/audit')
     const src = await getJson<{ ok: true; totalLines: number; preview: string }>(

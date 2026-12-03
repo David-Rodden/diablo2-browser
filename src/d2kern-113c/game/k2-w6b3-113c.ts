@@ -4812,7 +4812,7 @@ export function AI_ThinkFetishShaman_6FCA7BB0_113c(
       const reviveChance = sx16(m.u16((pMonStatsTxt + (m.u8((game + 0x6d) >>> 0)) * 2 + 0x56) >>> 0))
       if (rollRevive < reviveChance) {
         const skill2 = sx16(m.u16((pMonStatsTxt + 0x174) >>> 0))
-        if (SKILLS_CanMonsterCastAtTarget113c(m, 0, pBestCorpse, u, skill2, 0, hooks) !== 0) {
+        if (SKILLS_CanMonsterCastAtTarget113c(m, 0, pBestCorpse, u, skill2, 0, hooks, game) !== 0) {
           for (let i = 0; i < 7; i = (i + 1) | 0) {
             m.setU32((sp + i * 4) >>> 0, 0)
           }
@@ -4885,7 +4885,7 @@ export function AI_ThinkBloodLord_6FCA8810_113c(
     const skillChance = sx16(m.u16((pMonStatsTxt + (m.u8((game + 0x6d) >>> 0)) * 2 + 0x56) >>> 0))
     if (
       rollSkill < skillChance &&
-      SKILLS_CanMonsterCastAtTarget113c(m, 0, pTarget, u, skill0, 0, hooks) !== 0
+      SKILLS_CanMonsterCastAtTarget113c(m, 0, pTarget, u, skill0, 0, hooks, game) !== 0
     ) {
       castSkillWithMode6FD12380(
         m,

@@ -27,15 +27,7 @@ import {
   DATATBLS_GetItemsTxtRecordMemPort113c,
   SKILLS_SetUsedSkillMemPort113c,
 } from '../common/k0-d2common-memports'
-import {
-  PATH_Compute113c,
-  PATH_GetNumberOfPathPoints113c,
-  PATH_GetTargetTypeAndPosition113c,
-  PATH_SetDistance113c,
-  PATH_SetNewDistance113c,
-  PATH_SetTargetUnit113c,
-  PATH_SetType113c,
-} from '../common/path'
+import { PATH_GetTargetTypeAndPosition113c } from '../common/path'
 import {
   STATES_SetMonsterSkillIconOnUnit113c,
   STATES_ToggleGfxStateFlag113c,
@@ -147,10 +139,7 @@ import {
   ITEMS_FinalizeNormalExpansionItem_6FC30550_113c,
   ITEMS_RollItemQualityOnCreatedItem_6FC2EE90_113c,
 } from './k2-real-itemdrop-113c'
-import {
-  MONSTER_RegisterContinuousModeEvent113c,
-  UNITS_ChangeAnimMode113c,
-} from './monster-events'
+import { UNITS_ChangeAnimMode113c } from './monster-events'
 import { MONAI_ForEachUnitInNonTownAdjacentRoomsWithPlayer_6FCD0CE0_113c } from './k2-w4b7-113c'
 import {
   AI_InitMonsterAiThinkFn113c,
@@ -1908,114 +1897,39 @@ function startMonsterAttackModeWithMonStats2MoveCheck113c(
   const mode = nMode | 0
 
   SKILLS_SetUsedSkillMemPort113c(m, esiMon, 0)
-  const pModeArgs = allocStackFrame113c(0x20)
-  try {
-    for (let i = 0; i < 0x20; i += 4) {
-      m.setU32((pModeArgs + i) >>> 0, 0)
-    }
-    m.setU32(pModeArgs, mode >>> 0)
-    m.setU32((pModeArgs + 0x04) >>> 0, esiMon)
-    m.setU32((pModeArgs + 0x08) >>> 0, target)
-
-    let bPathType = 0x64
-    if (esiMon !== 0) {
-      const pMonStats2 = MONSTATS2_GetRecordPtr113c(m, i32(m, (esiMon + 0x04) >>> 0)) >>> 0
-      if (pMonStats2 !== 0) {
-        const pMasks = tryReadU32(m, D2GAME_IAT_GDW_BITMASKS_VA_113C)
-        const byteOff = (mode >>> 3) & 3
-        const bitIdx = mode & 7
-        const mask =
-          pMasks !== 0 ? m.u32((pMasks + (bitIdx << 2)) >>> 0) >>> 0 : (1 << bitIdx) >>> 0
-        if ((m.u8((pMonStats2 + 0x104 + byteOff) >>> 0) & mask) !== 0) {
-          bPathType = 0x65
-        }
+  let bPathType = 0x64
+  if (esiMon !== 0) {
+    const pMonStats2 = MONSTATS2_GetRecordPtr113c(m, i32(m, (esiMon + 0x04) >>> 0)) >>> 0
+    if (pMonStats2 !== 0) {
+      const pMasks = tryReadU32(m, D2GAME_IAT_GDW_BITMASKS_VA_113C)
+      const byteOff = (mode >>> 3) & 3
+      const bitIdx = mode & 7
+      const mask =
+        pMasks !== 0 ? m.u32((pMasks + (bitIdx << 2)) >>> 0) >>> 0 : (1 << bitIdx) >>> 0
+      if ((m.u8((pMonStats2 + 0x104 + byteOff) >>> 0) & mask) !== 0) {
+        bPathType = 0x65
       }
     }
-    m.setU8((pModeArgs + 0x15) >>> 0, bPathType)
-
-    if (hooks?.aiFallen?.onMonsterStartMode) {
-      hooks.aiFallen.onMonsterStartMode(m, ediGame, pModeArgs, 1)
-      return
-    }
-
-    const pPath = esiMon !== 0 ? m.u32((esiMon + 0x2c) >>> 0) >>> 0 : 0
-    if (pPath !== 0 && mode !== 3) {
-      if (target !== 0) {
-        PATH_SetTargetUnit113c(m, pPath, target)
-      }
-      PATH_SetDistance113c(m, pPath, 0x14)
-    }
-
-    let pAiCtrl = 0
-    if (esiMon !== 0 && (m.u32(esiMon) | 0) === 1) {
-      const pMonData = m.u32((esiMon + 0x14) >>> 0) >>> 0
-      if (pMonData !== 0) {
-        pAiCtrl = m.u32((pMonData + 0x2c) >>> 0) >>> 0
-      }
-    }
-
-    let rawPathType = bPathType
-    let velOv = 0
-    let distOv = 0
-    if (pAiCtrl !== 0) {
-      const ptOv = m.u32((pAiCtrl + 0x18) >>> 0) | 0
-      if (ptOv !== 0) {
-        rawPathType = ptOv
-      }
-      velOv = m.u32((pAiCtrl + 0x1c) >>> 0) | 0
-      distOv = m.u8((pAiCtrl + 0x20) >>> 0) & 0xff
-      m.setU32((pAiCtrl + 0x18) >>> 0, 0)
-      m.setU32((pAiCtrl + 0x1c) >>> 0, 0)
-      m.setU8((pAiCtrl + 0x20) >>> 0, 0)
-    }
-
-    if (rawPathType === 0x64) {
-      if (pAiCtrl !== 0) {
-        m.setU32((pAiCtrl + 0x10) >>> 0, 0)
-        m.setU32((pAiCtrl + 0x14) >>> 0, 0xffffffff)
-      }
-      if (ediGame !== 0) {
-        m.setU32((ediGame + 0x1d70) >>> 0, (m.u32((ediGame + 0x1d70) >>> 0) + 1) >>> 0)
-      }
-      MONSTER_StartMode113c(m, ediGame, esiMon, mode, target, 0, 0)
-      return
-    }
-
-    const mappedPathType = rawPathType === 0x65 ? 0x0d : rawPathType
-    const newDist = distOv !== 0 ? distOv : 5
-    let pathOk = 0
-    if (pPath !== 0) {
-      PATH_SetNewDistance113c(m, pPath, newDist)
-      PATH_SetType113c(m, pPath, mappedPathType)
-      const pRoom = m.u32((pPath + 0x1c) >>> 0) >>> 0
-      const pRoomEx = pRoom !== 0 ? m.u32((pRoom + 0x10) >>> 0) >>> 0 : 0
-      if (pRoomEx !== 0 && m.u32((pRoomEx + 0x6c) >>> 0) !== 0) {
-        pathOk = PATH_Compute113c(m, pPath, esiMon, 0) !== 0 ? 1 : 0
-      } else {
-        m.setU32((pPath + 0x10) >>> 0, 1)
-        pathOk = 1
-      }
-    }
-    if (pAiCtrl !== 0) {
-      const hasPts = pPath !== 0 && PATH_GetNumberOfPathPoints113c(m, pPath) !== 0
-      m.setU32((pAiCtrl + 0x10) >>> 0, velOv >>> 0)
-      m.setU32((pAiCtrl + 0x14) >>> 0, pathOk !== 1 && hasPts ? 0x0a : 0xffffffff)
-    }
-    if (ediGame !== 0) {
-      const slotOff = (0x1d70 + (pathOk << 2)) >>> 0
-      m.setU32((ediGame + slotOff) >>> 0, (m.u32((ediGame + slotOff) >>> 0) + 1) >>> 0)
-      if (pathOk !== 0) {
-        m.setU32((ediGame + 0x1db4) >>> 0, (m.u32((ediGame + 0x1db4) >>> 0) + 1) >>> 0)
-      }
-    }
-
-    MONSTER_StartMode113c(m, ediGame, esiMon, mode, target, 0, 0)
-    if (pPath !== 0 && PATH_GetNumberOfPathPoints113c(m, pPath) !== 0) {
-      MONSTER_RegisterContinuousModeEvent113c(m, ediGame, esiMon)
-    }
-  } finally {
-    freeStackFrame113c(0x20)
   }
+
+  if (hooks?.aiFallen?.onMonsterStartMode) {
+    const pModeArgs = allocStackFrame113c(0x20)
+    try {
+      for (let i = 0; i < 0x20; i += 4) {
+        m.setU32((pModeArgs + i) >>> 0, 0)
+      }
+      m.setU32(pModeArgs, mode >>> 0)
+      m.setU32((pModeArgs + 0x04) >>> 0, esiMon)
+      m.setU32((pModeArgs + 0x08) >>> 0, target)
+      m.setU8((pModeArgs + 0x15) >>> 0, bPathType)
+      hooks.aiFallen.onMonsterStartMode(m, ediGame, pModeArgs, 1)
+    } finally {
+      freeStackFrame113c(0x20)
+    }
+    return
+  }
+
+  MONSTER_StartMode113c(m, ediGame, esiMon, mode, target, 0, 0, bPathType, 1)
 }
 
 function executeSimpleMeleeOrApproachAi113c(

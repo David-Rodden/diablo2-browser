@@ -1372,6 +1372,7 @@ export function AITARGET_IterateRoomActiveClients113c(
   pOriginUnit: number,
   pCtx: number,
   pfnCallback: number,
+  overrideCb?: AiTargetModeCallback113c,
 ): number {
   hitD2GameVa113c(0x6FCD11A0);
   const pRoom = UNITS_GetRoom113c(m, pOriginUnit);
@@ -1407,7 +1408,10 @@ export function AITARGET_IterateRoomActiveClients113c(
         }
       }
       if (pPlayerUnit !== 0) {
-        const res = dispatchAiTargetCallback(m, pfnCallback, pGame, pOriginUnit, pPlayerUnit, pCtx);
+        const res =
+          overrideCb !== undefined
+            ? overrideCb(m, pGame, pOriginUnit, pPlayerUnit, pCtx)
+            : dispatchAiTargetCallback(m, pfnCallback, pGame, pOriginUnit, pPlayerUnit, pCtx);
         if (res !== 0) {
           return res;
         }
@@ -1531,6 +1535,7 @@ export function AITARGET_ScanUnitsByModeTable113c(
   pGame: number,
   pOriginUnit: number,
   pfnOverrideCallback: number,
+  overrideCb?: AiTargetModeCallback113c,
 ): number {
   hitD2GameVa113c(0x6FCD17B0);
   const entry = AITARGET_SCAN_MODE_TABLE[nScanIndex];
@@ -1540,8 +1545,16 @@ export function AITARGET_ScanUnitsByModeTable113c(
   if (pfnCb === 0) {
     return 0;
   }
+  const activeOverrideCb = defaultCb === 0 ? overrideCb : undefined;
   if (mode === 1) {
-    return AITARGET_IterateRoomActiveClients113c(m, pGame, pOriginUnit, pCtx, pfnCb);
+    return AITARGET_IterateRoomActiveClients113c(
+      m,
+      pGame,
+      pOriginUnit,
+      pCtx,
+      pfnCb,
+      activeOverrideCb,
+    );
   }
   if (mode === 2) {
     return MONAI_ForEachUnitInNonTownAdjacentRoomsWithPlayer_6FCD0CE0_113c(
@@ -1550,8 +1563,10 @@ export function AITARGET_ScanUnitsByModeTable113c(
       pfnCb,
       pGame,
       pCtx,
-      (mem, pg, origin, roomUnit, ctx) =>
-        dispatchAiTargetCallback(mem, pfnCb, pg, origin, roomUnit, ctx),
+      activeOverrideCb !== undefined
+        ? activeOverrideCb
+        : (mem, pg, origin, roomUnit, ctx) =>
+            dispatchAiTargetCallback(mem, pfnCb, pg, origin, roomUnit, ctx),
     );
   }
   if (mode === 3) {
@@ -1563,8 +1578,10 @@ export function AITARGET_ScanUnitsByModeTable113c(
     pfnCb,
     pGame,
     pCtx,
-    (mem, pg, origin, roomUnit, ctx) =>
-      dispatchAiTargetCallback(mem, pfnCb, pg, origin, roomUnit, ctx),
+    activeOverrideCb !== undefined
+      ? activeOverrideCb
+      : (mem, pg, origin, roomUnit, ctx) =>
+          dispatchAiTargetCallback(mem, pfnCb, pg, origin, roomUnit, ctx),
   );
 }
 

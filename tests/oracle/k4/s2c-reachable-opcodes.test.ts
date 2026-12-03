@@ -441,7 +441,7 @@ describe('M3-K4 (#2034) milestone scope gate: 1.13c server-reachable S2C opcode 
       .sort((a, b) => a - b)
       .map(fmtHex)
 
-    expect(golden.fileCount).toBe(45)
+    expect(golden.fileCount).toBe(53)
     expect(goldenCovered).toHaveLength(90)
     expect(d2tv.size).toBe(34)
     expect(d2tvOnlyHex).toEqual(EXPECTED_D2TV_ONLY_OPCODES)
@@ -470,7 +470,7 @@ describe('M3-K4 (#2034) milestone scope gate: 1.13c server-reachable S2C opcode 
       )
     expect(coverageMatch?.[1]).toBe('90 / 122')
     expect(coverageMatch?.[2]).toBe('73.77%')
-    expect(coverageMatch?.[3]).toBe('45')
+    expect(coverageMatch?.[3]).toBe('53')
 
     const combinedMatch =
       /Combined `G ∪ T` evidence \(`\(G ∪ T\) ∩ LIST`\)\*\*:\s*\*\*`(\d+ \/ \d+)`\*\*\s*\(\*\*(\d+\.\d+%)\*\*\)/.exec(

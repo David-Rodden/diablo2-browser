@@ -2098,7 +2098,16 @@ export function AI_ThinkPutridDefiler_6FC389E0_113c(
     m.fill(pScanCtx, 0x20, 0)
     m.setU32(pScanCtx + 0x00, 0x190)
     m.setU32(pScanCtx + 0x04, 0)
-    let pFound = AITARGET_ScanUnitsByModeTable113c(m, 1, pScanCtx, pGame, pUnit, 0x6fc35b00) >>> 0
+    let pFound =
+      AITARGET_ScanUnitsByModeTable113c(
+        m,
+        1,
+        pScanCtx,
+        pGame,
+        pUnit,
+        0x6fc35b00,
+        AI_CheckTargetIsUnboundPutridDefiler_6FC35B00_113c,
+      ) >>> 0
     if (pFound === 0) {
       const pRoom = UNITS_GetRoom113c(m, pUnit) >>> 0
       if (pRoom !== 0) {

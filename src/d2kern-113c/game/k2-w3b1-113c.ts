@@ -3508,7 +3508,15 @@ export function AI_ThinkMinionSpawner_6FC37BC0_113c(
   }
 
   const pCount = allocZeroedScratch113c(m, 4)
-  AITARGET_ScanUnitsByModeTable113c(m, 1, pCount, pGame, pUnit, 0x6fc35890)
+  AITARGET_ScanUnitsByModeTable113c(
+    m,
+    1,
+    pCount,
+    pGame,
+    pUnit,
+    0x6fc35890,
+    AI_CountNearbyMinion453Or461Callback_6FC35890_113c,
+  )
   if (m.u32(pCount) === 0) {
     const pRoom = UNITS_GetRoom113c(m, pUnit) >>> 0
     let pCand = pRoom !== 0 ? m.u32(pRoom + 0x74) >>> 0 : 0

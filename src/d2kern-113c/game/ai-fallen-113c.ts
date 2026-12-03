@@ -1012,7 +1012,7 @@ export function AI_FallenShaman113c(
       const aip1Raise = sx16(m.u16((pMonStatsTxt + 0x56 + bDiff3 * 2) >>> 0))
       if ((raiseRoll | 0) < aip1Raise) {
         const wSkill1 = sx16(m.u16((pMonStatsTxt + 0x170) >>> 0))
-        if (SKILLS_CanMonsterCastAtTarget113c(m, 0, pCorpse, pUnit, wSkill1, 0, hooks) !== 0) {
+        if (SKILLS_CanMonsterCastAtTarget113c(m, 0, pCorpse, pUnit, wSkill1, 0, hooks, pGame) !== 0) {
           const wSkill1Reload = sx16(m.u16((pMonStatsTxt + 0x170) >>> 0))
           AI_CastSkillMode14_113c(m, pUnit, wSkill1Reload, pGame, pCorpse, 0, 0, world, hooks)
           return
