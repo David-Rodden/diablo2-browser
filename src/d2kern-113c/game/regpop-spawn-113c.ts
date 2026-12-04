@@ -191,6 +191,7 @@ import { NET_BroadcastSystemChatMessage_6FCEBE70_113c } from './k2-w6b3-113c.ts'
 import { MONSTER_SpawnAndEquipMonEquipRecordItem_6FCCFCE0_113c } from './k2-w8b2-113c.ts'
 import { PETS_RecalcAndClampAllPlayerPetCountsFromSkills_6FCB6FA0_113c } from './k2-w9b1-113c.ts'
 import { SKILLS_EquipSummonedPetItems_6FD0E6F0_113c } from './k2-w9b2-113c.ts'
+import { MONSTER_SpawnUniqueBossWithChampionMinionPack_6FC679B0_113c } from './k2-w12b1-113c.ts'
 import { OBJECTS_InitObjectUnit113c } from './objects-populate-113c.ts'
 import { SUNIT_IsDeadOrDying113c, UNITS_ChangeAnimMode113c } from './monster-events.ts'
 import {
@@ -2085,6 +2086,8 @@ export function REGPOP_SpawnMonsterPack113c(
     const ly = UNIT_GetPosY113c(m, pLeader)
     if (hooks !== undefined && hooks.onAllocUnitData !== undefined) {
       hooks.onAllocUnitData(m, 2, 0x232, lx, ly, pGame, pRoom, 1, 0, 0)
+    } else {
+      SUNIT_AllocUnitData113c(m, 2, 0x232, lx, ly, pGame, pRoom, 1, 0, 0)
     }
   }
 
@@ -2181,7 +2184,13 @@ export function REGPOP_PopulateRoomMonsters113c(
                 spawned =
                   hooks !== undefined && hooks.onSpawnChampionOrUniquePack !== undefined
                     ? hooks.onSpawnChampionOrUniquePack(m, rarity, pRoom, pGame, champClassId, pCoord)
-                    : 0
+                    : MONSTER_SpawnUniqueBossWithChampionMinionPack_6FC679B0_113c(
+                        m as SparseMemory113c,
+                        pCoord,
+                        pRoom,
+                        pGame,
+                        champClassId,
+                      )
               } else if (rarity === 1) {
                 const pRoomSeed = pRoom !== 0 ? (pRoom + 0x6c) >>> 0 : 0
                 stepSeed64Inline(m, pRoomSeed)
@@ -4813,7 +4822,8 @@ export function SUNIT_AllocUnitData113c(
       )
       break
     case 1:
-      if (MONSTER_InitMonsterUnit113c(m, pUnit, pRoom, pGame, nMode) === 0) {
+      m.setU32((pUnit + 0x10) >>> 0, nMode >>> 0)
+      if (MONSTER_InitMonsterUnit113c(m, pUnit, pRoom, pGame, dwUnitId, true) === 0) {
         return 0
       }
       break

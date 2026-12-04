@@ -5,9 +5,10 @@
  * D2Common.dll @ 0x6FD50000, D2Net.dll, D2Game.dll @ 0x6FC20000) and MPQ
  * data tables (D2Common.#10943), then executes real D2Common.dll skill
  * formula, skill level, mana cost, physical/elemental damage, elemental
- * length, and attack rating evaluators on real D2UnitStrc + D2StatListExStrc
- * + D2SkillListStrc units across 12,600 vectors (all 210 player skills across
- * all 7 classes x exact base slvl 1..60 with synergy/bonus/mastery sweeps):
+ * length, attack rating, aura duration/range, and all 32 server calc-column
+ * evaluators on real D2UnitStrc + D2StatListExStrc + D2SkillListStrc units
+ * across 12,600 vectors (all 210 player skills across all 7 classes x exact
+ * effective slvl 1..60 with calibrated bonus/synergy/mastery sweeps):
  *
  *   1.  D2Common:0x6FDA05C0 (#10306) SKILLS_EvaluateSkillLevel
  *   2.  D2Common:0x6FDA0EA0 (#11008) SKILLS_GetSkillLevelByIdWithBonus
@@ -26,6 +27,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,7 +47,7 @@ typedef struct {
   /* Inputs (22 bytes, +0..+21) */
   uint16_t skillId;             /* +0  (Skills.bin row ID across all 7 classes) */
   uint8_t  charClass;           /* +2  (0..6: Ama, Sor, Nec, Pal, Bar, Dru, Ass) */
-  uint8_t  baseSlvl;            /* +3  (1..60 exact per skill) */
+  uint8_t  baseSlvl;            /* +3  (calibrated 1..60 so effSlvl == target 1..60) */
   uint16_t synSkillId[3];       /* +4..+9  (synergy / cross-skill IDs or 0xFFFF) */
   uint8_t  synBaseLvl[3];       /* +10..+12 (0..20 hard points per synergy) */
   uint8_t  allSkillsBonus;      /* +13 (0..8 STAT_ITEM_ALLSKILLS = 127) */
@@ -57,8 +59,8 @@ typedef struct {
   uint8_t  weapMinDmg;          /* +20 (1..80 base weapon min damage) */
   uint8_t  charLvl;             /* +21 (1..99 STAT_LEVEL = 12) */
 
-  /* Outputs from real 1.13c DLL calls (42 bytes, +22..+63) */
-  int16_t  effSlvl;             /* +22 (#10306 & #11008) */
+  /* Outputs from real 1.13c DLL calls (58 bytes, +22..+79) */
+  int16_t  effSlvl;             /* +22 (#10306 & #11008; exact 1..60 per skill) */
   int16_t  bonusSlvl;           /* +24 (#11146) */
   int16_t  manaCost;            /* +26 (#10102) */
   int32_t  manaCost256;         /* +28 (#10090) */
@@ -70,10 +72,13 @@ typedef struct {
   int32_t  elemMaxDmg;          /* +52 (#11091) */
   int32_t  elemLength;          /* +56 (#10510) */
   int32_t  toHitBonus;          /* +60 (#10653) */
+  int32_t  auraLen;             /* +64 (#10786 @ 0x060 auralencalc) */
+  int32_t  auraRange;           /* +68 (#10786 @ 0x064 aurarangecalc) */
+  uint64_t allSrvCalcsHash;     /* +72 (64-bit FNV-1a LE over all 32 kAllCalcSlotOffs) */
 } SkillCalcVectorRecord;
 #pragma pack(pop)
 
-typedef char SkillCalcSizeCheck[(sizeof(SkillCalcVectorRecord) == 64) ? 1 : -1];
+static_assert(sizeof(SkillCalcVectorRecord) == 80, "SkillCalcVectorRecord must be 80 bytes");
 
 typedef void(__fastcall *Fog_InitLogPrefix_t)(const char *);
 typedef void(__fastcall *Fog_InitFileSystem_t)(int, void *);
@@ -170,13 +175,17 @@ static int open_mpq_if_exists(SFileOpenArchive_t fnOpen, const char *name, DWORD
   return 1;
 }
 
-static const uint16_t kAllCalcSlotOffs[] = {
-  0x138u, 0x13Cu, 0x140u, 0x144u, /* calc1..calc4 */
-  0x1D8u, 0x210u, 0x224u, 0x1A0u, /* DmgSymPerCalc, EDmgSymPerCalc, ELenSymPerCalc, ToHitCalc */
-  0x060u, 0x064u,                 /* auralencalc, aurarangecalc */
+static const uint16_t kAllCalcSlotOffs[32] = {
+  0x038u, 0x03Cu, 0x040u,                         /* prgcalc1..3 */
+  0x060u, 0x064u,                                 /* auralencalc, aurarangecalc */
   0x068u, 0x06Cu, 0x070u, 0x074u, 0x078u, 0x07Cu, /* aurastatcalc1..6 */
   0x0A4u, 0x0A8u, 0x0ACu, 0x0B0u, 0x0B4u,         /* passivecalc1..5 */
-  0x0C0u, 0x0D4u, 0x128u                          /* petmax, sumsk1calc, perdelay */
+  0x0C0u,                                         /* petmax */
+  0x0D0u, 0x0D4u, 0x0D8u, 0x0DCu, 0x0E0u,         /* sumsk1..5calc */
+  0x128u,                                         /* perdelay */
+  0x138u, 0x13Cu, 0x140u, 0x144u,                 /* calc1..4 */
+  0x190u,                                         /* delay */
+  0x1A0u, 0x1D8u, 0x210u, 0x224u                  /* ToHitCalc, DmgSymPerCalc, EDmgSymPerCalc, ELenSymPerCalc */
 };
 #define NUM_CALC_SLOT_OFFS (sizeof(kAllCalcSlotOffs) / sizeof(kAllCalcSlotOffs[0]))
 
@@ -275,6 +284,7 @@ static uint32_t derive_unit_seed_hi(const SkillCalcVectorRecord *rec) {
 }
 
 static uint8_t __attribute__((aligned(16))) s_unit[0x200];
+static uint8_t __attribute__((aligned(16))) s_probe_unit[0x200];
 
 int main(int argc, char **argv) {
   const char *outPath = argc > 1 ? argv[1] : "skillcalc-113c.d2tv";
@@ -446,18 +456,23 @@ int main(int argc, char **argv) {
       SkillCalcVectorRecord *rec = &records[idx];
       rec->skillId = skillId;
 
-      /* Every 15th slvl (15, 30, 45, 60) tests cross-class oskill usage on every 3rd skill */
-      if (((rep % 15u) == 14u) && (skIdx % 3u) == 0u) {
+      const uint32_t targetSlvl = rep + 1u; /* exact effSlvl 1..60 per skill */
+      const uint32_t band = rep % 7u;
+      const int zeroBonusPoint = (rep == 0u || (rep % 10u) == 9u); /* targetSlvl in {1,10,20,30,40,50,60} */
+
+      /* Cross-class uncapped oskill on non-zero-bonus targetSlvl in {15,25,45,55} for every 3rd skill */
+      const int isCrossClassOskill =
+          ((rep == 14u || rep == 24u || rep == 44u || rep == 54u) && ((skIdx % 3u) == 0u));
+      if (isCrossClassOskill) {
         rec->charClass = (uint8_t)((nativeClass + 1u + ((skIdx + rep) % 6u)) % 7u);
       } else {
         rec->charClass = nativeClass;
       }
 
-      /* Exact exhaustive base slvl 1..60 for every one of the 210 player skills */
-      rec->baseSlvl = (uint8_t)(rep + 1u);
-
-      const uint32_t band = rep % 7u;
-      const int zeroBonusPoint = (rep == 0u || (rep % 10u) == 9u);
+      /* Native cap-3 oskill on band == 3 for every 4th skill (non-zero-bonus, non-cross-class) */
+      const int isNativeOskill =
+          (!zeroBonusPoint && !isCrossClassOskill && (band == 3u) && ((skIdx % 4u) == 0u));
+      const int isOskill = (isCrossClassOskill || isNativeOskill);
 
       for (int k = 0; k < 3; k++) {
         rec->synSkillId[k] = synRefs[k];
@@ -476,23 +491,78 @@ int main(int argc, char **argv) {
         }
       }
 
+      uint8_t allB = 0u, clsB = 0u, tabB = 0u, sngB = 0u;
+      uint8_t uFlags = 0u;
+      if (isOskill) uFlags |= 0x01u; /* oskill (stat 97) */
+
       if (zeroBonusPoint) {
         rec->allSkillsBonus = 0u;
         rec->packedSkillBonuses = 0u;
         rec->elemMasteryPct = 0u;
       } else {
-        rec->allSkillsBonus = (uint8_t)((idx * 3u + rep) % 9u);
-        uint8_t clsB = (uint8_t)((skIdx + rep) % 4u);
-        uint8_t tabB = (uint8_t)((skIdx * 3u + rep) % 6u);
-        uint8_t sngB = (uint8_t)((skIdx * 5u + rep * 2u) % 6u);
-        rec->packedSkillBonuses = (uint8_t)((clsB & 0x03u) | ((tabB & 0x07u) << 2) | ((sngB & 0x07u) << 5));
+        uint32_t rem = targetSlvl - 1u; /* == rep >= 1; worst-case bonus budget */
+
+        if (isCrossClassOskill) {
+          sngB = (uint8_t)(4u + ((skIdx + rep) % 4u)); /* 4..7 uncapped */
+          if (sngB > rem) sngB = (uint8_t)rem;
+          rem -= sngB;
+          /* Non-zero clsB/tabB cost 0 budget on cross-class and verify D2Common skips stat 83/188 */
+          clsB = (uint8_t)((skIdx + rep) % 4u);
+          tabB = (uint8_t)((skIdx * 3u + rep) % 6u);
+        } else if (isNativeOskill) {
+          uint8_t rawOsk = (uint8_t)(4u + ((skIdx + rep) % 4u)); /* 4..7 -> capped to +3 */
+          if (rem >= 3u) {
+            sngB = rawOsk;
+            rem -= 3u;
+          } else {
+            sngB = (uint8_t)rem;
+            rem = 0u;
+          }
+        }
+
+        if ((band == 2u || band == 5u) && rem >= 2u) {
+          uFlags |= 0x02u; /* STATE_SHRINE_SKILL (+2) */
+          rem -= 2u;
+        }
+        if ((((skIdx + rep) % 5u) == 0u) && rem >= 2u) {
+          uFlags |= 0x04u; /* +2 Fire Skills (stat 126, layer 1; worst-case +2 on EType==1) */
+          rem -= 2u;
+        }
+
+        uint8_t wantAll = (uint8_t)((skIdx * 5u + rep * 3u) % 9u);
+        uint8_t wantCls = isCrossClassOskill ? 0u : (uint8_t)((skIdx + rep) % 4u);
+        uint8_t wantTab = isCrossClassOskill ? 0u : (uint8_t)((skIdx * 3u + rep) % 6u);
+        uint8_t wantSng = isOskill ? 0u : (uint8_t)((skIdx * 5u + rep * 2u) % 6u);
+
+        if (rem > 0u && sngB == 0u && (uFlags & 0x02u) == 0u &&
+            wantAll == 0u && wantCls == 0u && wantTab == 0u && wantSng == 0u) {
+          wantAll = 1u;
+        }
+
+        const uint32_t startSlot = (skIdx + rep) % 4u;
+        for (uint32_t step = 0u; step < 4u && rem > 0u; step++) {
+          const uint32_t slot = (startSlot + step) % 4u;
+          if (slot == 0u && wantAll > 0u) {
+            allB = (wantAll <= rem) ? wantAll : (uint8_t)rem;
+            rem -= allB;
+          } else if (slot == 1u && wantCls > 0u) {
+            clsB = (wantCls <= rem) ? wantCls : (uint8_t)rem;
+            rem -= clsB;
+          } else if (slot == 2u && wantTab > 0u) {
+            tabB = (wantTab <= rem) ? wantTab : (uint8_t)rem;
+            rem -= tabB;
+          } else if (slot == 3u && wantSng > 0u) {
+            sngB = (wantSng <= rem) ? wantSng : (uint8_t)rem;
+            rem -= sngB;
+          }
+        }
+
+        rec->allSkillsBonus = allB;
+        rec->packedSkillBonuses =
+            (uint8_t)((clsB & 0x03u) | ((tabB & 0x07u) << 2) | ((sngB & 0x07u) << 5));
         rec->elemMasteryPct = (uint8_t)(((rep % 2u) == 0u) ? 0u : (15u + ((idx * 13u) % 136u)));
       }
 
-      uint8_t uFlags = 0u;
-      if (((rep % 15u) == 14u) || ((band == 3u) && (skIdx % 4u == 0u))) uFlags |= 0x01u; /* oskill */
-      if (!zeroBonusPoint && (band == 2u || band == 5u)) uFlags |= 0x02u;               /* skill shrine */
-      if (!zeroBonusPoint && (idx % 5u) == 0u) uFlags |= 0x04u;                         /* +2 fire skills */
       if ((rep % 2u) == 1u || band == 4u) uFlags |= 0x08u;                              /* bApplyMastery */
       if (band >= 2u && (rep % 2u) == 0u) uFlags |= 0x10u;                              /* bIncludeSrcDmg */
       uFlags |= (uint8_t)(((idx * 5u + rep) & 0x07u) << 5);                             /* weapMaxDelta */
@@ -501,15 +571,54 @@ int main(int argc, char **argv) {
       /* Sweep all 73 SkillCalc.txt field codes (0..72) */
       rec->calcFieldCode = (uint8_t)((idx * 11u + rep * 3u) % 73u);
 
-      /* Prefer active RPN calc slots on band 0..4, and sweep calc1..calc4 / aura / passive on band 5..6 */
+      /* Prefer active RPN calc slots on band 0..4; coprime stride across all 32 slots on band 5..6 */
       if (activeSlotCount > 0 && band < 5u) {
         rec->calcSlotOff = activeSlots[(skIdx + rep) % (uint32_t)activeSlotCount];
       } else {
-        rec->calcSlotOff = kAllCalcSlotOffs[(idx + rep * 3u) % NUM_CALC_SLOT_OFFS];
+        rec->calcSlotOff = kAllCalcSlotOffs[(skIdx + rep * 3u) % NUM_CALC_SLOT_OFFS];
       }
 
       rec->weapMinDmg = (uint8_t)(5u + ((idx * 7u + skIdx) % 75u));
       rec->charLvl = (uint8_t)(1u + ((skIdx * 3u + rep * 13u) % 99u));
+
+      /* Probe real D2Common.#11146 bonus on isolated s_probe_unit to calibrate baseSlvl = targetSlvl - probeBonus */
+      int32_t probeBonus = 0;
+      if (!zeroBonusPoint) {
+        memset(s_probe_unit, 0, sizeof(s_probe_unit));
+        write_u32(s_probe_unit, 0x00, 0u);
+        write_u32(s_probe_unit, 0x04, rec->charClass);
+        write_u32(s_probe_unit, 0x0C, idx + 1u);
+        pCreateStatListEx(s_probe_unit, 0u, NULL, NULL);
+        void *pProbeBonus = pAllocStatList(NULL, 0x40u, 0u, 0, (int32_t)(idx + 1u));
+        if (rec->allSkillsBonus > 0u) {
+          pSetStatIfValid(pProbeBonus, 127, (int32_t)rec->allSkillsBonus, 0);
+        }
+        int32_t pCls = (int32_t)(rec->packedSkillBonuses & 0x03u);
+        int32_t pTab = (int32_t)((rec->packedSkillBonuses >> 2) & 0x07u);
+        int32_t pSng = (int32_t)((rec->packedSkillBonuses >> 5) & 0x07u);
+        if (pCls > 0) pSetStatIfValid(pProbeBonus, 83, pCls, (int32_t)rec->charClass);
+        if (pTab > 0) {
+          for (int32_t tab = 0; tab < 3; tab++) {
+            pSetStatIfValid(pProbeBonus, 188, pTab, (int32_t)rec->charClass * 8 + tab);
+          }
+        }
+        if (pSng > 0) {
+          int32_t statId = ((rec->unitFlags & 0x01u) != 0u) ? 97 : 107;
+          pSetStatIfValid(pProbeBonus, statId, pSng, (int32_t)rec->skillId);
+        }
+        if ((rec->unitFlags & 0x04u) != 0u) pSetStatIfValid(pProbeBonus, 126, 2, 1);
+        pMergeStatLists(s_probe_unit, pProbeBonus, 1);
+        if ((rec->unitFlags & 0x02u) != 0u) pToggleGfxStateFlag(s_probe_unit, 134, 1);
+        *(void **)(s_probe_unit + 0xA8) = pAllocSkillList(NULL);
+        pSetSkillLevelOnUnit(s_probe_unit, (int32_t)rec->skillId, 1, 0, NULL, 0);
+        probeBonus = pGetUnitSkillBonusBySkillId(s_probe_unit, (int32_t)rec->skillId);
+        if (probeBonus < 0 || probeBonus >= (int32_t)targetSlvl) {
+          fprintf(stderr, "[skillcalc-emitter] calibration overflow idx=%u sk=%u target=%u bonus=%d\n",
+                  idx, (unsigned)rec->skillId, (unsigned)targetSlvl, (int)probeBonus);
+          return 8;
+        }
+      }
+      rec->baseSlvl = (uint8_t)(targetSlvl - (uint32_t)probeBonus);
 
       /* Construct real D2UnitStrc + D2StatListExStrc + D2SkillListStrc */
       memset(s_unit, 0, sizeof(s_unit));
@@ -535,8 +644,8 @@ int main(int argc, char **argv) {
 
       /* Bonus statlist for +skills, masteries, and attribute bonuses */
       void *pBonus = pAllocStatList(NULL, 0x40u, 0u, 0, (int32_t)(idx + 1u));
-      pSetStatIfValid(pBonus, 0, 10 + ((int32_t)rec->baseSlvl % 15), 0);
-      pSetStatIfValid(pBonus, 2, 10 + ((int32_t)rec->charLvl % 20),  0);
+      pSetStatIfValid(pBonus, 0, 10 + ((int32_t)rec->charLvl % 15), 0);
+      pSetStatIfValid(pBonus, 2, 10 + ((int32_t)rec->charLvl % 20), 0);
       if (rec->allSkillsBonus > 0u) {
         pSetStatIfValid(pBonus, 127, (int32_t)rec->allSkillsBonus, 0);
       }
@@ -586,12 +695,17 @@ int main(int argc, char **argv) {
       void *pSkill = pGetSkillById(s_unit, (int32_t)rec->skillId, -1);
       int32_t effSlvl = pEvaluateSkillLevel(s_unit, pSkill, 1);
       int32_t effSlvlById = pGetSkillLevelByIdWithBonus(s_unit, (int32_t)rec->skillId);
-      if (effSlvl != effSlvlById) {
-        fprintf(stderr, "[skillcalc-emitter] effSlvl mismatch idx=%u: %d vs %d\n",
-                idx, (int)effSlvl, (int)effSlvlById);
+      int32_t bonusSlvl = pGetUnitSkillBonusBySkillId(s_unit, (int32_t)rec->skillId);
+      if (effSlvl != effSlvlById ||
+          effSlvl != (int32_t)targetSlvl ||
+          bonusSlvl != probeBonus ||
+          effSlvl != (int32_t)rec->baseSlvl + bonusSlvl) {
+        fprintf(stderr,
+                "[skillcalc-emitter] effSlvl invariant failed idx=%u sk=%u target=%u base=%u bonus=%d probe=%d eff=%d effById=%d\n",
+                idx, (unsigned)rec->skillId, (unsigned)targetSlvl, (unsigned)rec->baseSlvl,
+                (int)bonusSlvl, (int)probeBonus, (int)effSlvl, (int)effSlvlById);
         return 8;
       }
-      int32_t bonusSlvl = pGetUnitSkillBonusBySkillId(s_unit, (int32_t)rec->skillId);
       int32_t manaCost = pEvaluateSkillManaCost((int32_t)rec->skillId, effSlvl);
       int32_t manaCost256 = pEvaluateManaCost256ths((int32_t)rec->skillId, effSlvl);
 
@@ -611,18 +725,38 @@ int main(int argc, char **argv) {
       int32_t elemLength = pGetSkillElemLength(s_unit, (int32_t)rec->skillId, effSlvl, 0);
       int32_t toHitBonus = pGetSkillToHitBonus(s_unit, (int32_t)rec->skillId, effSlvl);
 
-      rec->effSlvl      = (int16_t)effSlvl;
-      rec->bonusSlvl    = (int16_t)bonusSlvl;
-      rec->manaCost     = (int16_t)manaCost;
-      rec->manaCost256  = manaCost256;
-      rec->formulaVal   = formulaVal;
-      rec->calcFieldVal = calcFieldVal;
-      rec->physMinDmg   = physMinDmg;
-      rec->physMaxDmg   = physMaxDmg;
-      rec->elemMinDmg   = elemMinDmg;
-      rec->elemMaxDmg   = elemMaxDmg;
-      rec->elemLength   = elemLength;
-      rec->toHitBonus   = toHitBonus;
+      int32_t auraLen = 0;
+      int32_t auraRange = 0;
+      uint64_t allSrvCalcsHash = 0xcbf29ce484222325ULL;
+      const uint64_t fnvPrime = 0x100000001b3ULL;
+      for (size_t s = 0; s < NUM_CALC_SLOT_OFFS; s++) {
+        uint16_t slotOff = kAllCalcSlotOffs[s];
+        uint32_t slotCalcOff = read_u32(pSkTxt, slotOff);
+        int32_t slotVal = pEvaluateSkillFormula(s_unit, slotCalcOff, (int32_t)rec->skillId, effSlvl);
+        if (slotOff == 0x060u) auraLen = slotVal;
+        else if (slotOff == 0x064u) auraRange = slotVal;
+        uint32_t u = (uint32_t)slotVal;
+        allSrvCalcsHash ^= (uint64_t)(u & 0xFFu);         allSrvCalcsHash *= fnvPrime;
+        allSrvCalcsHash ^= (uint64_t)((u >> 8) & 0xFFu);  allSrvCalcsHash *= fnvPrime;
+        allSrvCalcsHash ^= (uint64_t)((u >> 16) & 0xFFu); allSrvCalcsHash *= fnvPrime;
+        allSrvCalcsHash ^= (uint64_t)((u >> 24) & 0xFFu); allSrvCalcsHash *= fnvPrime;
+      }
+
+      rec->effSlvl         = (int16_t)effSlvl;
+      rec->bonusSlvl       = (int16_t)bonusSlvl;
+      rec->manaCost        = (int16_t)manaCost;
+      rec->manaCost256     = manaCost256;
+      rec->formulaVal      = formulaVal;
+      rec->calcFieldVal    = calcFieldVal;
+      rec->physMinDmg      = physMinDmg;
+      rec->physMaxDmg      = physMaxDmg;
+      rec->elemMinDmg      = elemMinDmg;
+      rec->elemMaxDmg      = elemMaxDmg;
+      rec->elemLength      = elemLength;
+      rec->toHitBonus      = toHitBonus;
+      rec->auraLen         = auraLen;
+      rec->auraRange       = auraRange;
+      rec->allSrvCalcsHash = allSrvCalcsHash;
     }
   }
 

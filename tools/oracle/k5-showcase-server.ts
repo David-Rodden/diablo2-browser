@@ -126,8 +126,8 @@ const K5_D2TV_SPECS: readonly K5D2tvSpec[] = [
     relPath: 'tests/fixtures/oracle/k2/monspawn-113c.d2tv.gz',
     gzipped: true,
     isD2tv: true,
-    pinnedSha256: '7d35dcb158a1748828a953ad5eb19972e881eca4503793761a775ec5c93a653f',
-    description: '2,448 all-136-level / Act 1–5 / Diff 0..2 monster pack & boss spawn records',
+    pinnedSha256: 'f90396f8347f225cf38817c700293493b12105b2a5a216d8513c2026a233f5b3',
+    description: '2,448 all-136-level / Act 1–5 / Diff 0..2 unhooked 0x6FC67A20 full-sequence monster spawn records',
   },
   {
     suite: '6. TCDROP',
@@ -144,8 +144,8 @@ const K5_D2TV_SPECS: readonly K5D2tvSpec[] = [
     relPath: 'tests/fixtures/oracle/k2/itemgen-113c.d2tv.gz',
     gzipped: true,
     isD2tv: true,
-    pinnedSha256: '10c61d8fc4b1b4f97fcfc98a380df690d84caa31c21102dd636018afd3812ce9',
-    description: '2,400 all-8-quality (incl. Set/Unique/Crafted) item generation + #10987 bitstream records',
+    pinnedSha256: '78d2c85f662cd467c1451b1ca8f81d7a593687f2bceba4ac6b94c31469dcbc26',
+    description: '3,600 unhooked 0x6FC31490 + 0x6FC32380 (8×99 ilvls, 98 Misc, 128 TCs) + #10987 bitstream records',
   },
   {
     suite: '8. SKILLCALC',
@@ -153,8 +153,8 @@ const K5_D2TV_SPECS: readonly K5D2tvSpec[] = [
     relPath: 'tests/fixtures/oracle/k3/skillcalc-113c.d2tv.gz',
     gzipped: true,
     isD2tv: true,
-    pinnedSha256: '336145e033b11206340f76113f34794e7631c6dc93c9e237f1bdec57d801d6c1',
-    description: '12,600 7-class / 210-skill × slvl 1..60 / 73-field-code calculation vectors',
+    pinnedSha256: '289ec5a1ea795107800bfa06b13ec4eba78ae8c7c3ebea1654c96e314c45f303',
+    description: '12,600 7-class / 210-skill × effSlvl 1..60 / 32-server-calc + auraLen/auraRange / 73-field-code vectors (80 B)',
   },
   {
     suite: '9. S2C',

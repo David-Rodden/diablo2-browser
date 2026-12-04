@@ -1251,7 +1251,7 @@ export function MONUMOD_PromoteToBossWithSingleUMod_6FC44BF0_113c(
         0,
       )
     } else {
-      MONUMOD_InitBossAndMinionPackUMods_6FC448A0_113c(m, 1, pRoom, esi, edi, 0)
+      MONUMOD_InitBossAndMinionPackUMods_6FC448A0_113c(m, 1, pRoom, esi, edi, 0, 0, 0)
     }
   }
 }

@@ -907,9 +907,8 @@ export function ITEMS_RollItemQuality_6FC2FC40_113c(
   }
 
   const diff = game !== 0 ? m.u8((game + 0x6d) >>> 0) : 0
-  const bExp = game !== 0 ? m.u32((game + 0x70) >>> 0) : 1
-  const versionArg = bExp !== 0 ? 100 : 0
-  const pRatio = DATATBLS_GetItemRatioTxtRecord113c(m, nItemId, diff, versionArg) >>> 0
+  // D2Game:0x6FC2FCE0: push 0x64 (unconditionally passes version 100 even in Classic)
+  const pRatio = DATATBLS_GetItemRatioTxtRecord113c(m, nItemId, diff, 100) >>> 0
   if (pRatio === 0) return 2
 
   const pSeed =
@@ -920,10 +919,10 @@ export function ITEMS_RollItemQuality_6FC2FC40_113c(
   const lvlDiff = (nItemLevel - baseQlvl) | 0
   const mfBonus = pKiller !== 0 ? ITEMS_GetUnitAndLeaderMagicFind113c(m, pKiller) | 0 : 0
 
-  const fMagic = pTcFactors !== 0 ? sx16(m.u16(pTcFactors >>> 0)) : 0
-  const fRare = pTcFactors !== 0 ? sx16(m.u16((pTcFactors + 2) >>> 0)) : 0
-  const fSet = pTcFactors !== 0 ? sx16(m.u16((pTcFactors + 4) >>> 0)) : 0
-  const fUnique = pTcFactors !== 0 ? sx16(m.u16((pTcFactors + 6) >>> 0)) : 0
+  const fMagic = pTcFactors !== 0 ? m.u16(pTcFactors >>> 0) : 0
+  const fRare = pTcFactors !== 0 ? m.u16((pTcFactors + 2) >>> 0) : 0
+  const fSet = pTcFactors !== 0 ? m.u16((pTcFactors + 4) >>> 0) : 0
+  const fUnique = pTcFactors !== 0 ? m.u16((pTcFactors + 6) >>> 0) : 0
 
   if (mfBonus === 0 || mfBonus > -100) {
     const hasMf = mfBonus !== 0 ? 1 : 0
@@ -2011,8 +2010,8 @@ export function ITEMS_CreateDroppedItemAtUnit_6FC31880_113c(
       return 0
     }
 
+    // D2Game:0x6FC318E2..0x6FC318E6 copies pGame+0x78 verbatim to pDrop+0x2A with no 0-fallback
     const wItemFormat = m.u16((game + 0x78) >>> 0)
-    const effFormat = wItemFormat !== 0 ? wItemFormat : m.u32((game + 0x70) >>> 0) !== 0 ? 101 : 1
     const ilvl = ITEMS_GetDropItemLevel_6FC2E5D0_113c(m, game, dropper, 0) | 0
 
     let extraFlags2 = dwFlags2 >>> 0
@@ -2030,9 +2029,10 @@ export function ITEMS_CreateDroppedItemAtUnit_6FC31880_113c(
     m.setU32((pDrop + 0x20) >>> 0, m.u32((pOutCoords + 4) >>> 0) >>> 0)
     m.setU32((pDrop + 0x24) >>> 0, pFoundRoom)
     m.setU16((pDrop + 0x28) >>> 0, 1)
-    m.setU16((pDrop + 0x2a) >>> 0, effFormat & 0xffff)
+    m.setU16((pDrop + 0x2a) >>> 0, wItemFormat & 0xffff)
     m.setU32((pDrop + 0x30) >>> 0, nQuality >>> 0)
-    m.setU32((pDrop + 0x3c) >>> 0, nUniqueSetIdx >>> 0)
+    // D2Game:0x6FC31936 writes nUniqueSetIdx to pDrop+0x40 ([esp+0x58] with pDrop at [esp+0x18])
+    m.setU32((pDrop + 0x40) >>> 0, nUniqueSetIdx >>> 0)
     m.setU32((pDrop + 0x80) >>> 0, extraFlags2)
 
     return D2GAME_CreateItemEx_6FC31490_113c(m, game, pDrop, 0) >>> 0
@@ -2068,7 +2068,8 @@ function computeEffectiveTcNoDrop_6FC324B5_113c(
   }
 
   const effGamePlayers = GAME_GetEffectivePlayerCount113c(m, pGame) | 0
-  let nPartyFactor = (partyCount + sar32((effGamePlayers - partyCount) | 0, 1)) | 0
+  // D2Game:0x6FC324FC..0x6FC32503: cdq; sub eax,edx; sar eax,1 (signed division by 2 toward 0)
+  let nPartyFactor = (partyCount + sdiv32((effGamePlayers - partyCount) | 0, 2)) | 0
 
   if (pDropper !== 0 && m.u32(pDropper) === 1) {
     let monPlrCnt = STATLIST_GetUnitStat113c(m, pDropper, 0x64, 0) | 0

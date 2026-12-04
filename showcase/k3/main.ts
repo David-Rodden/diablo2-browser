@@ -97,6 +97,9 @@ interface K3SkillCalcResp {
     readonly elemMaxDmg: number
     readonly elemLength: number
     readonly toHitBonus: number
+    readonly auraLen: number
+    readonly auraRange: number
+    readonly allSrvCalcsHash: string
   }[]
 }
 
@@ -364,7 +367,7 @@ function mountZone4SkillCalc(container: HTMLElement): ShowcaseZoneController {
         <div class="d2ks-table-scroll d2ks-table-scroll--tall">
           <table class="d2ks-table d2ks-table--compact">
             <thead>
-              <tr><th>#</th><th>Class</th><th>SkillId</th><th>Base/Eff</th><th>Mana</th><th>Formula</th><th>Phys Min..Max</th><th>Elem Min..Max</th><th>Len</th><th>AR%</th></tr>
+              <tr><th>#</th><th>Class</th><th>SkillId</th><th>Base/Eff</th><th>Mana</th><th>Formula</th><th>Phys Min..Max</th><th>Elem Min..Max</th><th>Len</th><th>AR%</th><th>AuraLen/Rng</th><th>CalcsHash</th></tr>
             </thead>
             <tbody id="k3-sc-tbody"></tbody>
           </table>
@@ -416,6 +419,8 @@ function mountZone4SkillCalc(container: HTMLElement): ShowcaseZoneController {
                 <td class="d2ks-mono d2ks-text--cyan">${r.elemMinDmg}..${r.elemMaxDmg}</td>
                 <td class="d2ks-mono">${r.elemLength}</td>
                 <td class="d2ks-mono">${r.toHitBonus}</td>
+                <td class="d2ks-mono">${r.auraLen} / ${r.auraRange}</td>
+                <td class="d2ks-mono d2ks-muted">${escapeHtml(r.allSrvCalcsHash.slice(0, 8))}</td>
               </tr>
             `,
           )

@@ -71,6 +71,14 @@ describe('[K3] Interactive Visual Showcase Backend & Route Wiring', () => {
     expect(sc.totalRecords).toBe(12_600)
     expect(sc.records.length).toBe(50)
     expect(sc.records.every((r) => r.charClass === 1)).toBe(true)
+    expect(
+      sc.records.every(
+        (r) =>
+          typeof r.auraLen === 'number' &&
+          typeof r.auraRange === 'number' &&
+          /^[0-9a-f]{16}$/.test(r.allSrvCalcsHash),
+      ),
+    ).toBe(true)
   })
 
   it('serves live K3 replay with 0 strict divergences and 0 runtimeExecGap', async () => {

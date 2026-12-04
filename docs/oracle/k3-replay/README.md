@@ -2,7 +2,7 @@
 
 Pure-kernel (`src/d2kern-113c/`) frame-by-frame longitudinal replay suite covering all 9 Milestone 34 (`[K3]`) class combat, passive defense, summon, curse, warcry, aura, mercenary, and elemental/DoT missile scenarios in `tests/fixtures/oracle/golden/p52-*.oracle.ndjson.gz`.
 
-All **9 / 9** scenarios (`15,700` golden frames, `15,682 / 15,682` post-boot frames) run at **100% full-horizon strict zero divergence** (`firstDivergence = null`, `firstPosDivergence = null`), **`0` manifest unported VAs**, **`0` impure `kernFile` VAs**, and **`runtimeExecGap = 0` (`dllExecuted ⊆ tsExecuted`)** across both `D2Common.dll` (`780 / 780` union VAs) and `D2Game.dll` (`652 / 652` union VAs).
+All **9 / 9** scenarios (`15,700` golden frames, `15,682 / 15,682` post-boot frames) run at **full-horizon strict zero divergence** (`firstDivergence = null`, `firstPosDivergence = null`), **`0` manifest unported VAs**, **`0` impure `kernFile` VAs**, and **`runtimeExecGap = 0` (`dllExecuted ⊆ tsExecuted`)** across both `D2Common.dll` (`780 / 780` aggregate VAs) and `D2Game.dll` (`652 / 652` aggregate VAs). *(Note: This document covers the 9 longitudinal `p52-*` replay scenarios; the companion `[K3]` `SKILLCALC` `210 × effSlvl 1..60` (`12,600 × 80 B`, full `0x060` `auralencalc` / `0x064` `aurarangecalc` / 32 server calc slots + P5.3 golden linkage) exit gate is closed and verified in `tests/oracle/k3/exitgate-skillcalc-vectors.test.ts`.)*
 
 ## Architecture & Paths
 
@@ -30,7 +30,7 @@ tools/oracle/kern-replay/record-boot-headless.sh <scenario> snap
 tools/oracle/kern-replay/record-boot-headless.sh <scenario> cover
 ```
 
-All 18 headless recordings (`9 × snap` + `9 × cover`, `15,700` simulated frames each pass) verified **100% frame-by-frame identity** (`t0,t1,t3`) against the checked-in `Game.exe` goldens, aided by `d2host-113c.c`'s deterministic `25 fps` (`+40 ms/frame`) virtual `GetTickCount` IAT hook (`0x6FD18D10`) for `PLAYER_StepModeWalkOrRun` (`0x6FC99BE7`, `+25 ms` gate on `pPlayerData+0xA4` -> 20-entry breadcrumb ring `pPlayerData+0xA8` read by `NecroPet` `PetMove` state `1` `0x6FC3CE2A`).
+All 18 headless recordings (`9 × snap` + `9 × cover`, `15,700` simulated frames each pass) verified **frame-by-frame identity (`0` diff)** (`t0,t1,t3`) against the checked-in `Game.exe` goldens, aided by `d2host-113c.c`'s deterministic `25 fps` (`+40 ms/frame`) virtual `GetTickCount` IAT hook (`0x6FD18D10`) for `PLAYER_StepModeWalkOrRun` (`0x6FC99BE7`, `+25 ms` gate on `pPlayerData+0xA4` -> 20-entry breadcrumb ring `pPlayerData+0xA8` read by `NecroPet` `PetMove` state `1` `0x6FC3CE2A`).
 
 ---
 
@@ -53,9 +53,9 @@ Measured via `npx tsx tools/oracle/kern-replay/k3-replay.ts --write` and enforce
 
 **Aggregate closure gates**:
 - **Boot hydration**: `9 / 9` scenarios strictly match `F2` across every unit field, seed, level, stat, and `gs` (`bootCheck === null`), with per-scenario single-bit player `seedLo` negative controls.
-- **Full-frame strict parity**: `15,682 / 15,682` stepped frames (`100.00%`) match strictly across `t0`, `t1`, `t3`, stats, seeds, levels, and `gs`.
-- **Static & purity gap**: `0` `manifestGap` (`100.00%` `diff-verified` across all `4,810` closure VAs) and `0` impure `kernFile` imports (`src/d2kern-113c/` reaches zero legacy `src/common` / `src/server` modules).
-- **Dynamic runtime execution gap (`dllExecuted - tsExecuted`)**: **`0`** on every scenario and across the 9-scenario union (`780 / 780` `D2Common` + `652 / 652` `D2Game` = **`1,432 / 1,432 = 100.00%`** DLL-executed VAs hit at runtime in TypeScript).
+- **Full-frame strict parity**: `15,682 / 15,682` stepped frames (`0` divergences) match strictly across `t0`, `t1`, `t3`, stats, seeds, levels, and `gs`.
+- **Static & purity gap**: `0` `manifestGap` (all `4,810` closure VAs tagged `diff-verified` in manifest) and `0` impure `kernFile` imports (`src/d2kern-113c/` reaches zero legacy `src/common` / `src/server` modules).
+- **Dynamic runtime execution gap (`dllExecuted - tsExecuted`)**: **`0`** on every scenario and across the 9-scenario aggregate (`780 / 780` `D2Common` + `652 / 652` `D2Game` = **`1,432 / 1,432`** DLL-executed VAs hit in TypeScript replay, `0` unhit).
 
 ---
 

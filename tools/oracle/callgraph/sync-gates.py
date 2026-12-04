@@ -25,6 +25,8 @@ Inputs are the reviewed bindings (KERN_BINDINGS_113C + tools/oracle/callgraph/bi
 derived files are a pure function of the repository state. See tools/oracle/callgraph/bindings/README.md.
 """
 import argparse
+import collections
+import glob
 import importlib.util
 import json
 import os
@@ -149,6 +151,132 @@ def rewrite_function_map(text: str, manifest: dict) -> str:
         pos = end
     out.append(text[pos:])
     return "".join(out)
+
+
+def check_function_map_prose(text: str, manifest: dict, repo_root: str) -> list[str]:
+    """Validates prose & table metrics in docs/oracle/function-map.md against manifest and oracle fixtures."""
+    s = manifest["summary"]
+    sb = s["statusBreakdown"]
+    golden_count = len(
+        glob.glob(os.path.join(repo_root, "tests", "fixtures", "oracle", "**", "*.oracle.ndjson.gz"), recursive=True)
+    )
+    truth = {
+        "sccs": int(s["sccCount"]),
+        "layers": int(s["maxTopoLevel"]) + 1,
+        "layer_range_hi": int(s["maxTopoLevel"]),
+        "unported": int(sb.get("unported", 0)),
+        "ported": int(sb.get("ported", 0)),
+        "diff-verified": int(sb.get("diff-verified", 0)),
+        "D2Game": int(s["d2GameReachable"]),
+        "D2Common": int(s["d2CommonReachable"]),
+        "total": int(s["totalReachable"]),
+        "golden_scenarios": golden_count,
+    }
+
+    n_raw = r"[*`]*(?<![A-Za-z0-9])(\d[\d,]*)"
+    n_tok = n_raw + r"[*`]*"
+    tbl = r"(?m)^\|\s*(?:\d+\s*\|\s*)?"
+    flat = re.sub(r"\n>\s?", " ", text)
+
+    pats = {
+        "sccs": [
+            n_tok + r"\s+(?:Tarjan\s+)?SCCs?\b",
+            tbl + r"[*`]*(?:Tarjan\s+)?SCCs?[*`]*\s*\|\s*" + n_tok + r"\s*\|",
+        ],
+        "layers": [
+            n_tok + r"\s+(?:topological\s+)?layers?\b",
+            tbl + r"[*`]*(?:Topological\s+)?Layers?[*`]*\s*\|\s*" + n_tok + r"\s*\|",
+        ],
+        "layer_range_hi": [
+            r"layers?\s+[*`]*0\.\.(\d+)[*`]*",
+            tbl + r"[*`]*Max\s+Topo(?:logical)?\s+Level[*`]*\s*\|\s*" + n_tok + r"\s*\|",
+        ],
+        "unported": [
+            n_tok + r"\s+`?unported`?\b",
+            r"\(" + n_tok + r"\s+closure functions\)\s+remain",
+            tbl + r"[*`]*unported[*`]*\s*\|\s*" + n_tok + r"\s*\|",
+        ],
+        "ported": [
+            n_tok + r"\s+`?ported`?\b",
+            tbl + r"[*`]*ported[*`]*\s*\|\s*" + n_tok + r"\s*\|",
+        ],
+        "diff-verified": [
+            n_tok + r"\s+`?diff-verified`?\b",
+            tbl + r"[*`]*diff-verified[*`]*\s*\|\s*" + n_tok + r"\s*\|",
+        ],
+        "D2Game": [
+            r"`?D2Game(?:\.dll)?`?\s*\(\s*" + n_tok + r"\s*\)",
+            r"D2Game(?:\.dll)?\s*[:：]\s*" + n_tok,
+            r"[*`]*D2Game\.dll\b[*`]*\s+" + n_raw + r"(?![0-9A-Za-z_,])(?!\.\d)(?![*`]*\s*(?:\+[^)\n]*)?outside\s+closure)[*`]*",
+            n_tok + r"\s+[*`]*D2Game(?:\.dll)?\b(?!\.dll)(?![*`]*\s*(?:\+[^)\n]*)?outside\s+closure)",
+            tbl + r"[*`]*D2Game(?:\.dll)?[*`]*\s*\|\s*" + n_tok + r"\s*\|",
+        ],
+        "D2Common": [
+            r"`?D2Common(?:\.dll)?`?\s*\(\s*" + n_tok + r"\s*\)",
+            r"D2Common(?:\.dll)?\s*[:：]\s*" + n_tok,
+            r"[*`]*D2Common\.dll\b[*`]*\s+" + n_raw + r"(?![0-9A-Za-z_,])(?!\.\d)(?![*`]*\s*(?:\+[^)\n]*)?outside\s+closure)[*`]*",
+            n_tok + r"\s+[*`]*D2Common(?:\.dll)?\b(?!\.dll)(?![*`]*\s*(?:\+[^)\n]*)?outside\s+closure)",
+            tbl + r"[*`]*D2Common(?:\.dll)?[*`]*\s*\|\s*" + n_tok + r"\s*\|",
+        ],
+        "total": [
+            n_tok + r"\s+reachable\b",
+            tbl + r"[*`]*(?:Total|Reachable(?:\s+functions)?)[*`]*\s*\|\s*" + n_tok + r"\s*\|",
+        ],
+        "golden_scenarios": [
+            r"Golden\s+(?:scenarios|recordings)\s*[:：]\s*" + n_tok,
+            tbl + r"[*`]*Golden\s+(?:scenarios|recordings)[*`]*\s*\|\s*" + n_tok + r"\s*\|",
+        ],
+    }
+
+    claims: dict[str, list[str]] = collections.defaultdict(list)
+    for key, plist in pats.items():
+        seen_spans: set[tuple[int, int]] = set()
+        for pat in plist:
+            for match in re.finditer(pat, flat, flags=re.I | re.M):
+                if match.span() in seen_spans:
+                    continue
+                seen_spans.add(match.span())
+                claims[key].append(match.group(1))
+
+    top_prose = text.split("\n## ", 1)[0]
+    all_scn_top = re.findall(r"(?:all|for the)\s+" + n_tok + r"\s+(?:golden\s+)?scenarios\b", top_prose, flags=re.I)
+    all_scn_any = re.findall(r"(?:all|for the)\s+" + n_tok + r"\s+(?:golden\s+)?scenarios\b", flat, flags=re.I)
+    if all_scn_top:
+        claims["all_N_scenarios(top)"] = all_scn_top
+
+    errors: list[str] = []
+    parse_int = lambda raw: int(raw.replace(",", ""))
+
+    for key, expected in truth.items():
+        for raw_val in claims.get(key, []):
+            if parse_int(raw_val) != expected:
+                errors.append(f"{key}: doc says {raw_val}, expected {expected}")
+
+    for raw_val in all_scn_top:
+        if parse_int(raw_val) != golden_count:
+            errors.append(f'top-summary "all {raw_val} scenarios" != golden recordings {golden_count}')
+    for raw_val in all_scn_any:
+        if parse_int(raw_val) > golden_count:
+            errors.append(f'doc claims "all {raw_val} scenarios" > actual golden recordings {golden_count}')
+
+    for key, vals in claims.items():
+        uniq = sorted({parse_int(v) for v in vals})
+        if len(uniq) > 1:
+            errors.append(f"{key}: {uniq} disagree inside function-map.md")
+
+    if re.search(r"^#\s+.*\(\s*draft\s*\)", text, flags=re.I | re.M):
+        errors.append("title still says (draft)")
+
+    if re.search(r"(?:100(?:\.0+)?%\s+`?diff-verified`?|`?diff-verified`?[^.\n]{0,30}100(?:\.0+)?%)", flat, flags=re.I):
+        if truth["diff-verified"] != truth["total"]:
+            errors.append(f"doc claims 100% diff-verified but manifest has {truth['diff-verified']}/{truth['total']}")
+
+    required_families = ("sccs", "layers", "unported", "D2Game", "D2Common", "total", "golden_scenarios")
+    missing = [key for key in required_families if not claims.get(key)]
+    if missing:
+        errors.append(f"missing required metric families: {missing}")
+
+    return errors
 
 
 def _legacy_refs_of_text(ex, text: str) -> dict:
@@ -708,6 +836,34 @@ def self_test() -> int:
         raise AssertionError("two ported rows must be rejected")
     except ValueError:
         pass
+
+    prose_man = {
+        "summary": {
+            "totalReachable": 4810,
+            "d2GameReachable": 3331,
+            "d2CommonReachable": 1479,
+            "sccCount": 4285,
+            "maxTopoLevel": 36,
+            "statusBreakdown": {"diff-verified": 4810, "ported": 0, "unported": 0},
+        }
+    }
+    prose_clean = (
+        "# Function Map — D2Game / D2Common 1.13c → TS server\n\n"
+        "> the **`4,810` reachable `D2Game.dll` (`3,331`) + `D2Common.dll` (`1,479`)** closure\n"
+        "> functions (`4,285` Tarjan SCCs across `37` topological layers `0..36`).\n"
+        "> **`4,810` `diff-verified` (`100.00%`) + `0` `ported` (`0.00%`)** (`0` `unported`).\n\n"
+        "Golden recordings: 0 (`tests/fixtures/oracle/`).\n"
+    )
+    with tempfile.TemporaryDirectory() as td:
+        clean_errs = check_function_map_prose(prose_clean, prose_man, td)
+        _check(clean_errs == [], f"clean prose check should pass, got {clean_errs}")
+        scc_mut_errs = check_function_map_prose(prose_clean.replace("4,285", "9,999"), prose_man, td)
+        _check(any("sccs" in e for e in scc_mut_errs), f"9,999 SCC mutation must fail, got {scc_mut_errs}")
+        draft_mut_errs = check_function_map_prose(
+            prose_clean.replace("→ TS server", "→ TS server (draft)"), prose_man, td
+        )
+        _check(any("draft" in e for e in draft_mut_errs), f"(draft) title must fail, got {draft_mut_errs}")
+
     print("[sync-gates] SELF-TEST OK")
     return 0
 
@@ -776,6 +932,10 @@ def main(argv=None) -> int:
             ok = False
         if fnmap_old != fnmap_new:
             print("[sync-gates] STALE docs/oracle/function-map.md (summary span or ported row)")
+            ok = False
+        prose_errors = check_function_map_prose(fnmap_old, manifest, REPO_ROOT)
+        for err in prose_errors:
+            print(f"[sync-gates] FUNCTION-MAP CONSISTENCY VIOLATION: {err}")
             ok = False
         if not ok:
             print("[sync-gates] CHECK FAILED: run tools/oracle/callgraph/sync-gates.py and commit the result")

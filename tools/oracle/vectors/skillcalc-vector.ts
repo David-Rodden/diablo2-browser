@@ -39,8 +39,22 @@ import {
 } from './vector-format.ts'
 
 export const SKILLCALC_INPUT_BYTES = 22
-export const SKILLCALC_OUTPUT_BYTES = 42
-export const SKILLCALC_RECORD_SIZE = 64
+export const SKILLCALC_OUTPUT_BYTES = 58
+export const SKILLCALC_RECORD_SIZE = 80
+
+/** All 32 verified D2Common.dll server calc column byte offsets in D2SkillsTxt (ascending). */
+export const K_ALL_SRV_CALC_SLOT_OFFS: readonly number[] = [
+  0x038, 0x03c, 0x040, // prgcalc1..3
+  0x060, 0x064, // auralencalc, aurarangecalc
+  0x068, 0x06c, 0x070, 0x074, 0x078, 0x07c, // aurastatcalc1..6
+  0x0a4, 0x0a8, 0x0ac, 0x0b0, 0x0b4, // passivecalc1..5
+  0x0c0, // petmax
+  0x0d0, 0x0d4, 0x0d8, 0x0dc, 0x0e0, // sumsk1..5calc
+  0x128, // perdelay
+  0x138, 0x13c, 0x140, 0x144, // calc1..4
+  0x190, // delay
+  0x1a0, 0x1d8, 0x210, 0x224, // ToHitCalc, DmgSymPerCalc, EDmgSymPerCalc, ELenSymPerCalc
+]
 
 export interface SkillCalcVectorInput113c {
   readonly skillId: number
@@ -71,6 +85,10 @@ export interface SkillCalcVectorOutput113c {
   readonly elemMaxDmg: number
   readonly elemLength: number
   readonly toHitBonus: number
+  readonly auraLen: number
+  readonly auraRange: number
+  /** 16-char lowercase hex of 64-bit FNV-1a over all 32 server calc columns (JSON-safe string). */
+  readonly allSrvCalcsHash: string
 }
 
 export interface SkillCalcVectorRecord
@@ -153,7 +171,7 @@ export function evaluateSkillCalcVector113c(
   STATLIST_SetUnitStat113c(m, pUnit, 22, weapMaxDmg, 0)
 
   const pBonus = STATLIST_AllocList113c(m, 0x40, 0, unitGuid >>> 0, 0, 0)
-  STATLIST_SetStat113c(m, pBonus, 0, (10 + (input.baseSlvl % 15)) | 0, 0)
+  STATLIST_SetStat113c(m, pBonus, 0, (10 + (input.charLvl % 15)) | 0, 0)
   STATLIST_SetStat113c(m, pBonus, 2, (10 + (input.charLvl % 20)) | 0, 0)
   if (input.allSkillsBonus > 0) {
     STATLIST_SetStat113c(m, pBonus, 127, input.allSkillsBonus | 0, 0)
@@ -234,6 +252,25 @@ export function evaluateSkillCalcVector113c(
     SKILLS_GetSkillPeriodicDelayOrLength113c(m, pUnit, input.skillId, effSlvl, 0) | 0
   const toHitBonus = SKILLS_GetSkillToHitBonus113c(m, pUnit, input.skillId, effSlvl) | 0
 
+  let auraLen = 0
+  let auraRange = 0
+  let fnv = 0xcbf29ce484222325n
+  const fnvPrime = 0x100000001b3n
+  const mask64 = 0xffffffffffffffffn
+  for (let s = 0; s < K_ALL_SRV_CALC_SLOT_OFFS.length; s++) {
+    const slotOff = K_ALL_SRV_CALC_SLOT_OFFS[s]!
+    const slotCalcOff = pSkTxt !== 0 ? m.u32((pSkTxt + slotOff) >>> 0) : 0xffffffff
+    const slotVal = SKILLS_EvaluateSkillFormula113c(m, pUnit, slotCalcOff, input.skillId, effSlvl) | 0
+    if (slotOff === 0x060) auraLen = slotVal
+    else if (slotOff === 0x064) auraRange = slotVal
+    const u = slotVal >>> 0
+    fnv = ((fnv ^ BigInt(u & 0xff)) * fnvPrime) & mask64
+    fnv = ((fnv ^ BigInt((u >>> 8) & 0xff)) * fnvPrime) & mask64
+    fnv = ((fnv ^ BigInt((u >>> 16) & 0xff)) * fnvPrime) & mask64
+    fnv = ((fnv ^ BigInt((u >>> 24) & 0xff)) * fnvPrime) & mask64
+  }
+  const allSrvCalcsHash = fnv.toString(16).padStart(16, '0')
+
   return {
     effSlvl: sx16(effSlvl),
     bonusSlvl: sx16(bonusSlvl),
@@ -247,6 +284,9 @@ export function evaluateSkillCalcVector113c(
     elemMaxDmg,
     elemLength,
     toHitBonus,
+    auraLen,
+    auraRange,
+    allSrvCalcsHash,
   }
 }
 
@@ -298,6 +338,9 @@ export function parseSkillCalcVectors(rawBuffer: Uint8Array): {
       elemMaxDmg: view.getInt32(off + 52, true),
       elemLength: view.getInt32(off + 56, true),
       toHitBonus: view.getInt32(off + 60, true),
+      auraLen: view.getInt32(off + 64, true),
+      auraRange: view.getInt32(off + 68, true),
+      allSrvCalcsHash: view.getBigUint64(off + 72, true).toString(16).padStart(16, '0'),
     })
     off += SKILLCALC_RECORD_SIZE
   }
@@ -309,8 +352,8 @@ export const readSkillCalcVectors = parseSkillCalcVectors
 export interface SkillCalcMismatch {
   readonly index: number
   readonly field: string
-  readonly expected: number
-  readonly actual: number
+  readonly expected: number | string
+  readonly actual: number | string
   readonly record: SkillCalcVectorRecord
 }
 
@@ -329,8 +372,8 @@ export function verifySkillCalcVectors(
   const check = (
     rec: SkillCalcVectorRecord,
     field: string,
-    expected: number,
-    actual: number,
+    expected: number | string,
+    actual: number | string,
   ): void => {
     if (expected !== actual) {
       mismatches.push({ index: rec.index, field, expected, actual, record: rec })
@@ -351,6 +394,9 @@ export function verifySkillCalcVectors(
     check(rec, 'elemMaxDmg', rec.elemMaxDmg, out.elemMaxDmg)
     check(rec, 'elemLength', rec.elemLength, out.elemLength)
     check(rec, 'toHitBonus', rec.toHitBonus, out.toHitBonus)
+    check(rec, 'auraLen', rec.auraLen, out.auraLen)
+    check(rec, 'auraRange', rec.auraRange, out.auraRange)
+    check(rec, 'allSrvCalcsHash', rec.allSrvCalcsHash, out.allSrvCalcsHash)
   }
 
   return { header, totalRecords: records.length, mismatches }

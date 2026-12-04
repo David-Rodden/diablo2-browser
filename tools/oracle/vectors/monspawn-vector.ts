@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
@@ -10,10 +11,13 @@ import {
 import type { Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
 import { parseVectorHeader, type VectorHeader } from './vector-format.ts'
 
-export const MONSPAWN_RECORD_SIZE = 64
+export const MONSPAWN_RECORD_SIZE = 96
 
-export interface MonSpawnVectorRecord extends MonSpawnVectorInput113c, MonSpawnVectorOutput113c {
+export interface MonSpawnVectorRecord
+  extends MonSpawnVectorInput113c,
+    Omit<MonSpawnVectorOutput113c, 'seqBytes'> {
   readonly index: number
+  readonly seqSha256: string
 }
 
 export class CopyOnWritePageMemory113c implements Memory113c {
@@ -35,7 +39,7 @@ export class CopyOnWritePageMemory113c implements Memory113c {
     for (let i = 0; i < hdr.recordCount; i++) {
       const va = view.getUint32(off, true) >>> 0
       const page = va >>> CopyOnWritePageMemory113c.PAGE_BITS
-      this.basePages.set(page, raw.subarray(off + 4, off + 4 + 4096).slice())
+      this.basePages.set(page, new Uint8Array(raw.subarray(off + 4, off + 4 + 4096)))
       off += 4100
     }
   }
@@ -69,7 +73,7 @@ export class CopyOnWritePageMemory113c implements Memory113c {
     let p = this.overlayPages.get(page)
     if (p !== undefined) return p
     const base = this.basePages.get(page)
-    p = base !== undefined ? base.slice() : new Uint8Array(CopyOnWritePageMemory113c.PAGE_SIZE)
+    p = base !== undefined ? new Uint8Array(base) : new Uint8Array(CopyOnWritePageMemory113c.PAGE_SIZE)
     this.overlayPages.set(page, p)
     return p
   }
@@ -190,6 +194,14 @@ export function createK2DatatblsMemory113c(repoRoot?: string): CopyOnWritePageMe
   return mem
 }
 
+function bytesToHex(buf: Uint8Array): string {
+  let out = ''
+  for (let i = 0; i < buf.length; i++) {
+    out += buf[i]!.toString(16).padStart(2, '0')
+  }
+  return out
+}
+
 export function parseMonSpawnVectors(rawBuffer: Uint8Array): {
   header: VectorHeader
   records: MonSpawnVectorRecord[]
@@ -209,42 +221,36 @@ export function parseMonSpawnVectors(rawBuffer: Uint8Array): {
   for (let i = 0; i < header.recordCount; i++) {
     records.push({
       index: i,
-      initSeedLo: view.getUint32(off + 0, true),
-      initSeedHi: view.getUint32(off + 4, true),
-      levelId: view.getUint16(off + 8, true),
-      difficulty: rawBuffer[off + 10]!,
-      bExpansion: rawBuffer[off + 11]!,
-      nPlayers: rawBuffer[off + 12]!,
-      roomsVisited: rawBuffer[off + 13]!,
-      totalRooms: rawBuffer[off + 14]!,
-      spawnedBosses: rawBuffer[off + 15]!,
-      bossMode: rawBuffer[off + 16]!,
-      superPct: rawBuffer[off + 17]!,
-      poolCount: rawBuffer[off + 18]!,
-      totalRarity: rawBuffer[off + 19]!,
-      slot0ClassId: view.getInt16(off + 20, true),
-      packRarityType: rawBuffer[off + 22]!,
-      packCount: rawBuffer[off + 23]!,
-      chosenClassId: view.getInt16(off + 24, true),
-      monFlags: rawBuffer[off + 26]!,
-      umods: [
-        rawBuffer[off + 27]!,
-        rawBuffer[off + 28]!,
-        rawBuffer[off + 29]!,
-        rawBuffer[off + 30]!,
-        rawBuffer[off + 31]!,
-        rawBuffer[off + 32]!,
-      ],
-      mlvl: view.getUint16(off + 34, true),
-      maxHp: view.getInt32(off + 36, true),
-      exp: view.getInt32(off + 40, true),
-      ac: view.getInt16(off + 44, true),
-      fireRes: view.getInt16(off + 46, true),
-      lightRes: view.getInt16(off + 48, true),
-      coldRes: view.getInt16(off + 50, true),
-      hpRegen: view.getInt32(off + 52, true),
-      outSeedLo: view.getUint32(off + 56, true),
-      outSeedHi: view.getUint32(off + 60, true),
+      initGameSeedLo: view.getUint32(off + 0, true),
+      initGameSeedHi: view.getUint32(off + 4, true),
+      initRoomSeedLo: view.getUint32(off + 8, true),
+      initRoomSeedHi: view.getUint32(off + 12, true),
+      levelId: view.getUint16(off + 16, true),
+      difficulty: rawBuffer[off + 18]!,
+      bExpansion: rawBuffer[off + 19]!,
+      nPlayers: rawBuffer[off + 20]!,
+      roomsVisited: rawBuffer[off + 21]!,
+      totalRooms: rawBuffer[off + 22]!,
+      spawnedBosses: rawBuffer[off + 23]!,
+      roomSubW: rawBuffer[off + 24]!,
+      roomSubH: rawBuffer[off + 25]!,
+      poolCount: rawBuffer[off + 28]!,
+      totalRarity: rawBuffer[off + 29]!,
+      slot0ClassId: view.getInt16(off + 30, true),
+      spawnedTotal: view.getUint16(off + 32, true),
+      normalPackMembers: view.getUint16(off + 34, true),
+      partyMinions: view.getUint16(off + 36, true),
+      uniqueBosses: view.getUint16(off + 38, true),
+      bossMinions: view.getUint16(off + 40, true),
+      champions: view.getUint16(off + 42, true),
+      finalSpawnedBosses: rawBuffer[off + 44]!,
+      finalRoomsPopulated: rawBuffer[off + 45]!,
+      monRegSpawnCount: view.getUint16(off + 46, true),
+      seqSha256: bytesToHex(rawBuffer.subarray(off + 48, off + 80)),
+      outGameSeedLo: view.getUint32(off + 80, true),
+      outGameSeedHi: view.getUint32(off + 84, true),
+      outRoomSeedLo: view.getUint32(off + 88, true),
+      outRoomSeedHi: view.getUint32(off + 92, true),
     })
     off += MONSPAWN_RECORD_SIZE
   }
@@ -285,24 +291,24 @@ export function verifyMonSpawnVectors(
   for (const rec of records) {
     m.resetOverlay()
     const out = evaluateMonSpawnVector113c(m, rec)
+    const actualSeqSha256 = createHash('sha256').update(out.seqBytes).digest('hex')
     check(rec, 'poolCount', rec.poolCount, out.poolCount)
     check(rec, 'totalRarity', rec.totalRarity, out.totalRarity)
     check(rec, 'slot0ClassId', rec.slot0ClassId, out.slot0ClassId)
-    check(rec, 'packRarityType', rec.packRarityType, out.packRarityType)
-    check(rec, 'chosenClassId', rec.chosenClassId, out.chosenClassId)
-    check(rec, 'packCount', rec.packCount, out.packCount)
-    check(rec, 'monFlags', rec.monFlags, out.monFlags)
-    check(rec, 'umods', rec.umods.join(','), out.umods.join(','))
-    check(rec, 'mlvl', rec.mlvl, out.mlvl)
-    check(rec, 'maxHp', rec.maxHp, out.maxHp)
-    check(rec, 'exp', rec.exp, out.exp)
-    check(rec, 'ac', rec.ac, out.ac)
-    check(rec, 'fireRes', rec.fireRes, out.fireRes)
-    check(rec, 'lightRes', rec.lightRes, out.lightRes)
-    check(rec, 'coldRes', rec.coldRes, out.coldRes)
-    check(rec, 'hpRegen', rec.hpRegen, out.hpRegen)
-    check(rec, 'outSeedLo', rec.outSeedLo, out.outSeedLo)
-    check(rec, 'outSeedHi', rec.outSeedHi, out.outSeedHi)
+    check(rec, 'spawnedTotal', rec.spawnedTotal, out.spawnedTotal)
+    check(rec, 'normalPackMembers', rec.normalPackMembers, out.normalPackMembers)
+    check(rec, 'partyMinions', rec.partyMinions, out.partyMinions)
+    check(rec, 'uniqueBosses', rec.uniqueBosses, out.uniqueBosses)
+    check(rec, 'bossMinions', rec.bossMinions, out.bossMinions)
+    check(rec, 'champions', rec.champions, out.champions)
+    check(rec, 'finalSpawnedBosses', rec.finalSpawnedBosses, out.finalSpawnedBosses)
+    check(rec, 'finalRoomsPopulated', rec.finalRoomsPopulated, out.finalRoomsPopulated)
+    check(rec, 'monRegSpawnCount', rec.monRegSpawnCount, out.monRegSpawnCount)
+    check(rec, 'seqSha256', rec.seqSha256, actualSeqSha256)
+    check(rec, 'outGameSeedLo', rec.outGameSeedLo, out.outGameSeedLo)
+    check(rec, 'outGameSeedHi', rec.outGameSeedHi, out.outGameSeedHi)
+    check(rec, 'outRoomSeedLo', rec.outRoomSeedLo, out.outRoomSeedLo)
+    check(rec, 'outRoomSeedHi', rec.outRoomSeedHi, out.outRoomSeedHi)
   }
 
   return { header, totalRecords: records.length, mismatches }

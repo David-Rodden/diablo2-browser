@@ -1,4 +1,4 @@
-# Function Map — D2Game / D2Common 1.13c → TS server (draft)
+# Function Map — D2Game / D2Common 1.13c → TS server
 
 Status legend: **diff-verified** = covered by a real-DLL differential suite or oracle golden scenario with
 no divergence in the relevant columns; **ported** = implemented in `src/d2kern-113c/`, awaiting direct
@@ -12,21 +12,22 @@ metric is the share of rows in **diff-verified**.
 
 > **Manifest Status Accounting (`manifest-113c.json` / `src/d2kern-113c/`)**: `manifest-113c.json` binds
 > the **`4,810` reachable `D2Game.dll` (`3,331`) + `D2Common.dll` (`1,479`)** room-tick/packet closure
-> functions (`4,626` Tarjan SCCs across `31` topological layers `0..30`, `45` binary-verified dispatch
+> functions (`4,285` Tarjan SCCs across `37` topological layers `0..36`, `45` binary-verified dispatch
 > tables, `49` pruned host/CRT/Realm targets, `721` `D2Game` + `880` `D2Common` outside closure) strictly
 > 1-to-1 against `src/d2kern-113c/**/*.ts`: **`4,810` `diff-verified` (`100.00%`) + `0` `ported` (`0.00%`) =
 > `4,810` implemented closure functions** (`0` `unported`, **`0` unblocked `ready`** = `0`
 > `readyPureLeaf` + `0` `readyHostImport` + `0` `readyInternalComposite`). Startup `.bin` loaders
 > (`0x6FDC3330`, `0x6FDB0A80`), outer loop / standalone persistent-event wrappers (`0x6FC4E460`,
 > `0x6FCAE940`, `0x6FCAE960`), and the external 11-slot `D2Net.dll` IAT boundary
-> (`0x6FD18B48..0x6FD18B70`) sit outside the room-tick closure. Earlier rows mapped only to legacy
-> `src/server/`, `src/client/`, or `src/common/` modules (`52` closure functions) remain
-> `status: "unported"` in `manifest-113c.json` with `legacyRef` metadata until ported into
-> `src/d2kern-113c/`.
+> (`0x6FD18B48..0x6FD18B70`) sit outside the room-tick closure. Historical non-kernel rows below
+> (`src/server/`, `src/client/`, `src/common/`) are retained for P4/P5 provenance only (`0` `legacyRef`
+> entries remain in `manifest-113c.json`; all `4,810` closure functions are bound 1-to-1 in
+> `src/d2kern-113c/`).
 
-Golden scenarios: 13 (`a1-town-walk`, `a1-bloodmoor-melee` and the 11 `p52-*` combat scenarios; ratchet in
-`tests/fixtures/oracle/golden/parity-baseline.json`). Rows that say "all 10 scenarios" are from P4 and
-still hold for the 13 scenarios.
+Golden recordings: 53 (`*.oracle.ndjson.gz` under `tests/fixtures/oracle/`: `14` legacy `golden/`
+recordings including `parity-baseline.json`, `5` `k4/` quest recordings, and `34` `k6*` longitudinal
+recordings [`7` `k6`, `8` `k6-s2`, `3` `k6-s2c`, `8` `k6-s3`, `8` `k6-s4`]; scenario-only coverage is audited by
+`tools/oracle/k6/audit-dll-coverage.py`). Historical P4/P5 rows below note earlier 10- and 13-scenario pilot cohorts.
 
 ## Engine core
 

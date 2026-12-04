@@ -117,4 +117,4 @@ Separately from live gameplay scenarios, `tools/oracle/k6/audit-dll-coverage.py`
 
 - `D2Common` source-referenced VAs: `1,479` of `1,479` manifest VAs (source-text reference count; **not** scenario execution).
 - `D2Game` source-referenced VAs: `3,323` of `3,331` manifest VAs (`99.76%`; source-text reference count; **not** scenario execution).
-- Informational `Scenario U Emitter` union: `D2Common` `1,479` of `1,479`, `D2Game` `3,331` of `3,331`. This union is **not** scenario execution coverage and does not close Milestone #37 (`[K6]`). Actual per-function differential vector execution and depth are verified separately by each emitter's dual-wired vector test gate under `tests/oracle/k6*/`.
+- Informational combined Scenario-or-Emitter count: `D2Common` `1,479` of `1,479`, `D2Game` `3,331` of `3,331`. This combined figure is **not** scenario execution coverage and does not close Milestone #37 (`[K6]`). Actual per-function differential vector execution and depth are verified separately by each emitter's dual-wired vector test gate under `tests/oracle/k6*/`.
