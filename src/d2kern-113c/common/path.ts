@@ -5193,7 +5193,6 @@ export function PATH_MarkUnitDeadCollision113c(
   if (skipDeadCollisionUnit113c !== 0 && unit === skipDeadCollisionUnit113c && (bIsCorpse | 0) === 1) {
     return
   }
-  hitD2CommonVa113c(0x6FD865A0)
   const pPath = m.u32((unit + 0x2c) >>> 0)
   if ((bIsCorpse | 0) === 0 && m.u32(unit) === 1) {
     PATH_RemoveUnitCollisionFootprint113c(m, unit, 1)

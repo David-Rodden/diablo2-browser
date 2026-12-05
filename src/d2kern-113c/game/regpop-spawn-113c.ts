@@ -2430,7 +2430,10 @@ export function MONREG_UpdateActiveCountOnMode113c(
     return
   }
   const nLevelId = pMonsterData !== 0 ? m.u32((pMonsterData + 0x58) >>> 0) | 0 : 0
-  const pMonReg = m.u32((ppMonRegTable + nLevelId * 4) >>> 0)
+  if (nLevelId < 0 || nLevelId >= 256) return
+  const regSlot = (ppMonRegTable + ((nLevelId | 0) << 2)) >>> 0
+  if (!hasLoadedU32_113c(m, regSlot)) return
+  const pMonReg = m.u32(regSlot)
   if (pMonReg === 0) return
   if (m.u8((pMonReg + 0x2d8) >>> 0) !== 0) return
   const oldM = nOldMode | 0
@@ -3505,24 +3508,7 @@ export function MONSTER_UpdateMonsterRoomAllyCount113c(
   const prevAlign = oldAlign | 0
 
   if (bRefreshStats !== 0) {
-    hitD2GameVa113c(0x6FCEA530)
-    if (SUNIT_IsDeadOrDying113c(m, pUnit) === 0) {
-      const pMonData = m.u32((pUnit + 0x14) >>> 0) >>> 0
-      if (pMonData !== 0 && (m.u8((pMonData + 0x5c) >>> 0) & 2) === 0) {
-        const lvl = m.u32((pMonData + 0x58) >>> 0) >>> 0
-        if (lvl < 136) {
-          const pMonReg = m.u32((pGame + 0xf0 + lvl * 4) >>> 0) >>> 0
-          if (pMonReg !== 0 && m.u8((pMonReg + 0x2d8) >>> 0) === 0 && prevAlign !== curAlign) {
-            if (prevAlign === 0 && (curAlign === 1 || curAlign === 2)) {
-              const cnt = m.u32((pMonReg + 0x2cc) >>> 0) | 0
-              if (cnt > 0) m.setU32((pMonReg + 0x2cc) >>> 0, (cnt - 1) >>> 0)
-            } else if (curAlign === 0 && prevAlign !== 4) {
-              m.setU32((pMonReg + 0x2cc) >>> 0, ((m.u32((pMonReg + 0x2cc) >>> 0) | 0) + 1) >>> 0)
-            }
-          }
-        }
-      }
-    }
+    MONREG_UpdateActiveCountOnMode113c(m, pUnit, prevAlign, curAlign, (pGame + 0xf0) >>> 0)
   }
 
   if (prevAlign === curAlign) return

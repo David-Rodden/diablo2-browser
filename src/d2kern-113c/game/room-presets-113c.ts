@@ -744,10 +744,10 @@ export function ROOM_SpawnMonsterPreset113c(
           pGame,
           pRoom,
           0,
-          x,
-          y,
+          0,
           0,
           1,
+          0,
           cid,
         )
         return 0

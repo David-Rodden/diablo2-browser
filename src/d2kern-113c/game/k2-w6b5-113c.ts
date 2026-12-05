@@ -357,7 +357,7 @@ export function SKILLS_RollHitAndAllocKickProgressiveCombat_6FCB2BB0_113c(
       if (pRow !== 0 && slvl > 0) {
         physPct = ((m.u32((pRow + 0x148) >>> 0) | 0) + imul32((slvl - 1) | 0, (m.u32((pRow + 0x14c) >>> 0) | 0))) | 0
       }
-      m.setU32((pDmg + 0x0c) >>> 0, physPct)
+      m.setU32((pDmg + 0x0c) >>> 0, physPct >>> 0)
       SKILLS_CalcKickAndProgressiveFinishDamage_6FCB2360_113c(m, att, game, pDmg, def, skillId, slvl)
     }
     let srcDam = m.u8(((pSkillsTxt >>> 0) + 0x1a5) >>> 0)

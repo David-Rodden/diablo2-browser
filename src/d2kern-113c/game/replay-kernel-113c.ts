@@ -399,6 +399,7 @@ import {
 import {
   MONSTER_ModeChangeKnockback_6FC95160_113c,
   MONSTER_StartGetHitOrScheduleAi_6FC965E0_113c,
+  MONSTER_StepSkillCastAnim_6FC96F20_113c,
 } from './k2-w3b7-113c.ts'
 import { OBJECTS_TrySpawnTargetSpotObject67_6FC50E50_113c } from './k2-w3b2-113c.ts'
 import { registerQuestDefaultSeqFilterHook113c } from './k2-w3b5-113c.ts'
@@ -490,7 +491,6 @@ import { OBJECTS_SpawnSingleDensityObjectInRoom_6FC52BC0_113c } from './k2-laneJ
 import {
   AI_SpawnPackMinionOrStartMode_6FC3BCA0_113c,
   AI_StepTurnAndCastSkill4_6FC3C1E0_113c,
-  ITEMS_SaveItemToNodeAndFree_6FC403D0_113c,
   OBJECTS_DispatchPresetObjectSpawner_6FC4E830_113c,
   OBJECTS_PopulateBarrelClustersInRoom_6FC50800_113c,
   OBJECTS_PopulateCrateClustersInRoom_6FC50150_113c,
@@ -2284,7 +2284,6 @@ function fixMonsterNoTargetStallDelay113c(
   if (pRow === 0) return
   const aiMode = m.u32(pRow) >>> 0
   if (aiMode === 4 || aiMode === 5) {
-    hitD2GameVa113c(0x6FD13150)
     AI_ScheduleAiThinkTimer_6FD120C0_113c(m as SparseMemory113c, pGame >>> 0, pMonster >>> 0, 0x14)
     if (aiMode === 5 && pfnThink === 0x6fca9870) {
       const savedSp5 = replayStackPtr113c
@@ -4629,47 +4628,22 @@ export function stepFallenSliceFrame113c(
                 }
               }
             } else if (entry.pfnStep === 0x6fc96f20) {
-              hitD2GameVa113c(0x6FC96F20)
-              if ((UNITS_HasAnimFinished113c(m, pMon) | 0) !== 0) {
-                const preStall = snapshotMonsterAiPreState113c(m, pMon)
-                MONSTER_EndToAiOrNeutral113c(world, pMon)
-                fixMonsterNoTargetStallDelay113c(world, pMon, preStall)
+              const seqRes =
+                MONSTER_StepSkillCastAnim_6FC96F20_113c(m, pGame, pMon, undefined, {
+                  onAnimFinished(m2, _pg2, mon2) {
+                    const preStall = snapshotMonsterAiPreState113c(m2, mon2)
+                    MONSTER_EndToAiOrNeutral113c(world, mon2)
+                    fixMonsterNoTargetStallDelay113c(world, mon2, preStall)
+                  },
+                  onDoUsedSkillAction(m2, mon2, pg2) {
+                    bindK2KernelGlobals113c(m2)
+                    SKILLS_DoUsedSkillActionK3_113c(m2, mon2, pg2, k2MeleeDotHooks)
+                    syncActRoomsAndUnitsIntoWorld113c(world)
+                  },
+                }) | 0
+              if (seqRes === 2) {
                 return
               }
-              const pSkill = SKILLS_GetUsedSkillMemPort113c(m, pMon) >>> 0
-              const dwSkillFlags = SKILLS_GetFlags113c(m, pSkill) >>> 0
-              let bAllowFrameTrigger = 1
-              if ((dwSkillFlags & 1) !== 0) {
-                SUNIT_ValidatePathTargetUnit113c(m, pMon, pGame)
-                hitD2GameVa113c(0x6FD01930)
-                SUNIT_ValidatePathTargetUnit113c(m, pMon, pGame)
-                const nStepped = PATH_Step113c(m, pMon, 0x400) | 0
-                const nStepRes = nStepped !== 0 ? 1 : 2
-                if ((UNITS_GetPathRoomRefreshFlag113c(m, pMon) | 0) !== 0) {
-                  SUNIT_UpdateUnitPositionAndRoom113c(m, 0, pMon, pGame)
-                }
-                if (nStepRes === 2) {
-                  if (pSkill !== 0) {
-                    m.setU32((pSkill + 0x0c) >>> 0, (dwSkillFlags | 2) >>> 0)
-                  }
-                  bindK2KernelGlobals113c(m)
-                  SKILLS_DoUsedSkillActionK3_113c(m, pMon, pGame, k2MeleeDotHooks)
-                  syncActRoomsAndUnitsIntoWorld113c(world)
-                  bAllowFrameTrigger = 0
-                }
-              }
-              const bActionFlag = m.u8((pMon + 0x4e) >>> 0)
-              if (
-                bActionFlag === 4 ||
-                (bAllowFrameTrigger !== 0 &&
-                  ((m.u32((pMon + 0xc4) >>> 0) >>> 6) & 1) === 0 &&
-                  (bActionFlag === 1 || bActionFlag === 2))
-              ) {
-                bindK2KernelGlobals113c(m)
-                SKILLS_DoUsedSkillActionK3_113c(m, pMon, pGame, k2MeleeDotHooks)
-                syncActRoomsAndUnitsIntoWorld113c(world)
-              }
-              UNITS_AdvanceAnimFrame113c(m, pMon)
               const puSeq = world.pathUnitByPtr.get(pMon)
               if (puSeq !== undefined) {
                 puSeq.dwAnimMode = m.get(pMon, D2UnitStrc.dwAnimMode)
@@ -5083,8 +5057,6 @@ function deactivateUnusedRoomsTickWithItemBitstream113c(
   onRoomDeactivated: (pRoom: number) => void,
   onUnitRemoved: (pUnit: number, dwUnitType: number, dwUnitId: number) => void,
 ): void {
-  const useBitstreamItems = hasHydratedItemTables113c(m)
-  const scratchCoords = 0x7fef9d80 >>> 0
   GAME_DeactivateUnusedRoomsTick113c(
     m,
     pGame,
@@ -5092,65 +5064,31 @@ function deactivateUnusedRoomsTickWithItemBitstream113c(
     onUnitRemoved,
     (mem, pUnit, pg, onRem) => {
       const dwUnitType = mem.u32(pUnit >>> 0) >>> 0
-      if (useBitstreamItems && dwUnitType === 4) {
-        hitD2GameVa113c(0x6FC409B0)
-        const uRoom = UNITS_GetRoom113c(mem, pUnit) >>> 0
-        const dwUnitId = mem.u32((pUnit + 0x0c) >>> 0) >>> 0
-        const nLevelId = DUNGEON_GetLevelIdFromRoom113c(mem, uRoom)
-        if (uRoom !== 0) {
-          hitD2GameVa113c(0x6FC404E0)
-          const actNo = DRLG_GetActNoFromLevelId113c(mem, nLevelId) & 0xff
-          if (actNo < 5) {
-            DUNGEON_GetRoomCoordinates113c(mem, uRoom, scratchCoords)
-            const roomX = mem.u32(scratchCoords) | 0
-            const roomY = mem.u32((scratchCoords + 0x04) >>> 0) | 0
-            const pRoomNode = MONREG_FindOrAllocActRoomNode113c(
-              mem,
-              pg,
-              actNo,
-              roomX,
-              roomY,
-              1,
-            )
-            if (pRoomNode !== 0) {
-              ITEMS_SaveItemToNodeAndFree_6FC403D0_113c(
+      let bKeptPetInHash = 0
+      if (dwUnitType === 1 && (mem.u32((pUnit + 0xc4) >>> 0) >>> 31) !== 0) {
+        const pMonDataPet = mem.u32((pUnit + 0x14) >>> 0) >>> 0
+        const pAiGenPet = pMonDataPet !== 0 ? (mem.u32((pMonDataPet + 0x28) >>> 0) >>> 0) : 0
+        const pAiGamePet = pAiGenPet !== 0 ? (mem.u32((pAiGenPet + 0x28) >>> 0) >>> 0) : 0
+        if (pAiGamePet !== 0) {
+          const ownerGuid = mem.u32((pAiGenPet + 0x2c) >>> 0) >>> 0
+          const ownerType = mem.u32((pAiGenPet + 0x30) >>> 0) | 0
+          const pOwner = SUNIT_GetServerUnit113c(mem, pAiGamePet, ownerType, ownerGuid) >>> 0
+          if (pOwner !== 0 && (mem.u32(pOwner) | 0) === 0) {
+            bKeptPetInHash =
+              PETS_UnsummonPetAndCheckNodeStillExists_6FCB8070_113c(
                 mem as SparseMemory113c,
-                pg,
                 pUnit,
-                pRoomNode,
-                0,
-              )
-              onRem?.(pUnit, 4, dwUnitId)
-            }
+                pOwner,
+                pg,
+              ) | 0
           }
         }
+      }
+      if (bKeptPetInHash !== 0) {
+        mem.setU32((pUnit + 0xc8) >>> 0, (mem.u32((pUnit + 0xc8) >>> 0) | 0x100) >>> 0)
+        UNITROOM_ClearUnitRoom113c(mem, pUnit)
       } else {
-        let bKeptPetInHash = 0
-        if (dwUnitType === 1 && (mem.u32((pUnit + 0xc4) >>> 0) >>> 31) !== 0) {
-          const pMonDataPet = mem.u32((pUnit + 0x14) >>> 0) >>> 0
-          const pAiGenPet = pMonDataPet !== 0 ? (mem.u32((pMonDataPet + 0x28) >>> 0) >>> 0) : 0
-          const pAiGamePet = pAiGenPet !== 0 ? (mem.u32((pAiGenPet + 0x28) >>> 0) >>> 0) : 0
-          if (pAiGamePet !== 0) {
-            const ownerGuid = mem.u32((pAiGenPet + 0x2c) >>> 0) >>> 0
-            const ownerType = mem.u32((pAiGenPet + 0x30) >>> 0) | 0
-            const pOwner = SUNIT_GetServerUnit113c(mem, pAiGamePet, ownerType, ownerGuid) >>> 0
-            if (pOwner !== 0 && (mem.u32(pOwner) | 0) === 0) {
-              bKeptPetInHash =
-                PETS_UnsummonPetAndCheckNodeStillExists_6FCB8070_113c(
-                  mem as SparseMemory113c,
-                  pUnit,
-                  pOwner,
-                  pg,
-                ) | 0
-            }
-          }
-        }
-        if (bKeptPetInHash !== 0) {
-          mem.setU32((pUnit + 0xc8) >>> 0, (mem.u32((pUnit + 0xc8) >>> 0) | 0x100) >>> 0)
-          UNITROOM_ClearUnitRoom113c(mem, pUnit)
-        } else {
-          ROOM_DeactivateAnyUnitInRoom113c(mem, pUnit, pg, onRem)
-        }
+        ROOM_DeactivateAnyUnitInRoom113c(mem, pUnit, pg, onRem)
       }
     },
   )

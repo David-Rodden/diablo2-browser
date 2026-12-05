@@ -16,7 +16,6 @@ import {
   PATH_SetNewDirection113c,
   PATH_SetStepNum113c,
 } from '../common/path.ts';
-import { STATES_CheckState113c } from '../common/statlist.ts';
 import {
   UNIT_MONSTER,
   UNIT_PLAYER,
@@ -68,7 +67,6 @@ import {
   UNIT_GetPosX113c,
   UNIT_GetPosY113c,
 } from './regpop-spawn-113c.ts';
-import { EVENT_FreeNode113c } from './timer-wheel.ts';
 import {
   AI_FindNearestPlayerCallback113c,
   AITARGET_ScanUnitsByModeTable113c,
@@ -241,84 +239,20 @@ function aiApproachTargetTown113c(
   } catch {
     hasHydratedTables = false;
   }
-  if (!hasHydratedTables) {
-    return AI_ApproachTarget113c(mem, pGame, pUnit, pTarget, nMode, targetX, targetY, nStepNum, bFlags) | 0;
-  }
-  hitD2GameVa113c(0x6FD12540);
-  if (pUnit === 0) return 0;
-
-  let mode = nMode | 0;
-  if (mode === 0x0f && (STATES_CheckState113c(mem, pUnit >>> 0, 0x3c) | 0) !== 0) {
-    let pAiParam = 0;
-    if ((mem.u32(pUnit >>> 0) | 0) === 1) {
-      const pMonData = mem.u32((pUnit + 0x14) >>> 0) >>> 0;
-      if (pMonData !== 0) {
-        pAiParam = mem.u32((pMonData + 0x2c) >>> 0) >>> 0;
-      }
-    }
-    if (pAiParam !== 0) {
-      mem.setU32((pAiParam + 0x18) >>> 0, 0);
-      mem.setU32((pAiParam + 0x1c) >>> 0, 0);
-      mem.setU8((pAiParam + 0x20) >>> 0, 0);
-    }
-    mode = 2;
-  }
-
-  const pPath = mem.u32((pUnit + 0x2c) >>> 0) >>> 0;
-  if (pPath !== 0) {
-    PATH_SetStepNum113c(mem, pPath, nStepNum | 0);
-  }
-
-  const sp = townNpcAiStackPtr;
-  townNpcAiStackPtr = (sp + 0x28) >>> 0;
-  let ok = 0;
-  try {
-    MONSTER_InitModeChangeStrc113c(mem, pUnit >>> 0, sp, mode);
-    if ((pTarget >>> 0) !== 0) {
-      mem.setU32((sp + 0x08) >>> 0, pTarget >>> 0);
-    } else {
-      mem.setU32((sp + 0x0c) >>> 0, targetX >>> 0);
-      mem.setU32((sp + 0x10) >>> 0, targetY >>> 0);
-    }
-    ok = MONSTER_StartMode113c(mem, pGame >>> 0, sp, 1, 0, 0, 0, 0, 1, true) | 0;
-  } finally {
-    townNpcAiStackPtr = sp;
-  }
-
-  if (ok !== 0) {
-    return ok;
-  }
-
-  const flagsByte = bFlags & 0xff;
-  if ((flagsByte & 4) !== 0) {
-    let pEvt = mem.u32((pUnit + 0xdc) >>> 0) >>> 0;
-    while (pEvt !== 0) {
-      const pNext = mem.u32((pEvt + 0x24) >>> 0) >>> 0;
-      if (mem.u8(pEvt) === 2) {
-        EVENT_FreeNode113c(mem, pGame >>> 0, pEvt);
-      }
-      pEvt = pNext;
-    }
-  }
-  if ((flagsByte & 1) !== 0 && (mem.u32(pUnit >>> 0) | 0) === 1) {
-    const pMonData = mem.u32((pUnit + 0x14) >>> 0) >>> 0;
-    if (pMonData !== 0) {
-      const pAiGen = mem.u32((pMonData + 0x28) >>> 0) >>> 0;
-      if (pAiGen !== 0) {
-        mem.setU8((pAiGen + 0x08) >>> 0, (mem.u8((pAiGen + 0x08) >>> 0) | 0x40) & 0xff);
-      }
-    }
-  }
-  if ((flagsByte & 2) !== 0) {
-    const roll = (stepSeed64At113c(mem, (pUnit + 0x20) >>> 0) >>> 0) % 100;
-    if (roll < 70) {
-      AI_IdleWander113c(mem, pGame >>> 0, pUnit >>> 0, 4);
-    } else {
-      AI_Stall113c(mem, pGame >>> 0, pUnit >>> 0, 10);
-    }
-    return 1;
-  }
-  return 0;
+  return (
+    AI_ApproachTarget113c(
+      mem,
+      pGame,
+      pUnit,
+      pTarget,
+      nMode,
+      targetX,
+      targetY,
+      nStepNum,
+      bFlags,
+      hasHydratedTables ? { dllModeChangeAbi: true } : undefined,
+    ) | 0
+  );
 }
 
 function resolveMapAiCoords113c(
@@ -461,6 +395,7 @@ export function AI_StepRelativeToTargetUnit113c(
   nMaxStep: number,
   nModeOrToward: number,
   nTargetDistOrCallees?: number | TownNpcAiCallees113c,
+  onMonsterStartMode?: (m: Memory113c, pGame: number, pModeArgs: number, bUpdateAnim: number) => number,
 ): number {
   hitD2GameVa113c(0x6FD11D90);
   if (pUnit === 0 || pTargetUnit === 0) return 0;
@@ -539,6 +474,9 @@ export function AI_StepRelativeToTargetUnit113c(
     }
     mem.setU32((sp + 0x0c) >>> 0, destX >>> 0);
     mem.setU32((sp + 0x10) >>> 0, destY >>> 0);
+    if (onMonsterStartMode !== undefined) {
+      return onMonsterStartMode(mem, pGame >>> 0, sp, 1) | 0;
+    }
     return MONSTER_StartMode113c(mem, pGame >>> 0, pUnit >>> 0, nMode, 0, destX, destY) | 0;
   } finally {
     townNpcAiStackPtr = sp;

@@ -347,8 +347,9 @@ export function ROOM_DeactivateAnyUnitInRoom113c(
       return
     }
     case 4: {
-      if (bSave !== 0) {
+      if (pRoom !== 0) {
         UNIT_SaveInactiveUnitNode113c(m, pGame, pUnit)
+        onUnitRemoved?.(pUnit, dwUnitType, dwUnitId)
       }
       return
     }

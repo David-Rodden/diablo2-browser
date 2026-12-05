@@ -48,6 +48,7 @@ import {
   type LocalDrlgBundleData,
   type MemoryStream,
   type ServerEvent,
+  type PacketTap,
 } from '../../netproto/index.ts'
 import {
   D2GS_KERNEL_FRAME_MS_113C,
@@ -114,6 +115,25 @@ function isWaypointUnlockedInRawD2s(
   return byteIdx < waypointsRaw.byteLength && (waypointsRaw[byteIdx]! & bitMask) !== 0
 }
 
+/**
+ * Structural sink for the `#2037` Single-Player play recorder. Declared here (instead of importing
+ * the recorder module) so the adapter keeps a bridge-only import graph. Implementations must be
+ * passive: they may only copy what they are handed.
+ */
+export interface LocalKernelPlayRecorderSink113c extends PacketTap {
+  begin(init: {
+    readonly charName: string
+    readonly charClass: number
+    readonly difficulty: 0 | 1 | 2
+    readonly mapSeed: number
+    readonly playersX: number
+    readonly areaId: number
+    readonly d2s: Uint8Array
+  }): void
+  markHandshakeComplete(): void
+  recordC2s(frame: number, queue: 0 | 1, packetBytes: Uint8Array, paused: boolean): void
+}
+
 export interface LocalKernelD2gsAdapterOptions113c {
   readonly charName?: string | undefined
   readonly playerName?: string | undefined
@@ -137,6 +157,12 @@ export interface LocalKernelD2gsAdapterOptions113c {
   readonly resolveAreaBootstrap?: LocalAreaBootstrapResolver | undefined
   readonly drlgBundleData?: LocalDrlgBundleData | undefined
   readonly tables?: ItemDataTables | undefined
+  /**
+   * Optional `#2037` play recorder. When provided, the whole game is passively recorded from
+   * frame `0` (initial `.d2s`, boot parameters, frame-stamped C2S, bidirectional `.d2cap`).
+   * Omitted by default: no recording and no recording overhead.
+   */
+  readonly playRecorder?: LocalKernelPlayRecorderSink113c | undefined
 }
 
 /**
@@ -169,6 +195,10 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
   private playersXValue: number
   private accumMs = 0
   private savedD2sBytes: Uint8Array | undefined
+  /** `#2037` play recorder attached at construction, or `null` when this game is not recorded. */
+  readonly playRecorder: LocalKernelPlayRecorderSink113c | null
+  /** Area bootstrap resolver this game was booted with (needed to replay a recording of it). */
+  readonly areaBootstrapResolver: LocalAreaBootstrapResolver | undefined
 
   constructor(options: LocalKernelD2gsAdapterOptions113c = {}) {
     const rawD2s = options.d2s !== undefined ? options.d2s : options.d2sBytes
@@ -177,6 +207,8 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
     this.onAutoSave = options.onAutoSave
     this.onPlayersXChange = options.onPlayersXChange
     this.allowPause = options.allowPause !== false
+    const playRecorder = options.playRecorder !== undefined ? options.playRecorder : null
+    this.playRecorder = playRecorder
 
     const resolvedName =
       options.charName !== undefined
@@ -235,6 +267,7 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
       throw new Error('Kernel D2GS adapter requires resolveAreaBootstrap when areaLevelSource is provided')
     }
     const resolver = options.resolveAreaBootstrap
+    this.areaBootstrapResolver = resolver
 
     const rawBootstrap =
       resolver !== undefined
@@ -402,6 +435,13 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
           }
         : {}),
       tables: options.tables !== undefined ? options.tables : getDefault113cItemDataTables(),
+      ...(playRecorder !== null
+        ? {
+            onC2sPacket: (frame: number, queue: 0 | 1, packetBytes: Uint8Array) => {
+              playRecorder.recordC2s(frame, queue, packetBytes, this.paused)
+            },
+          }
+        : {}),
     })
 
     // Populate DRLG preset NPCs/monsters & town objects into SparseMemory113c prior to client handshake
@@ -453,6 +493,7 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
         charName: this.charName,
       },
       tables: this.bridge.tables,
+      ...(playRecorder !== null ? { tap: playRecorder } : {}),
     })
 
     this.d2gsAdapter = connected.adapter
@@ -468,6 +509,26 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
         this.closeEmitter.emit(reason)
       }
     })
+
+    if (playRecorder !== null) {
+      let initialD2s = rawD2s
+      if (initialD2s === undefined) {
+        // No source save: snapshot the freshly booted character without leaving a trace in
+        // `lastSavedD2s`.
+        initialD2s = this.exportD2s()
+        this.savedD2sBytes = undefined
+      }
+      playRecorder.begin({
+        charName: this.charName,
+        charClass: this.charClass,
+        difficulty: this.difficulty,
+        mapSeed: this.mapSeed,
+        playersX: initialPlayersX,
+        areaId: targetAreaId,
+        d2s: initialD2s,
+      })
+      playRecorder.markHandshakeComplete()
+    }
   }
 
   get playerId(): number {

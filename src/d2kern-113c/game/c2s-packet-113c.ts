@@ -716,7 +716,6 @@ export function PLAYER_StartModeOnUnit113c(
   if (mem.get(pGame, D2GameStrc.pTimer) !== 0 && getSgptDataTablesPtr113c(mem) !== 0) {
     applyPlayerPacket113c(mem, pGame, pPlayer, mode, resolvedTarget);
   } else {
-    hitD2GameVa113c(0x6fc987c0);
     if (pPath !== 0) {
       const targetX = getUnitPosXByType113c(mem, resolvedTarget);
       const targetY = getUnitPosYByType113c(mem, resolvedTarget);

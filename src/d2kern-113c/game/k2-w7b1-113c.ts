@@ -81,7 +81,7 @@ import {
 } from '../common/unit.ts'
 import { UNITS_SetTargetUnitForDynamicUnit113c } from '../common/waypoint.ts'
 import type { Memory113c } from '../mem/sparse-memory.ts'
-import { SEED_InitLowSeed113c, SEED_InitSeed113c, seedRoll } from '../prng.ts'
+import { SEED_InitLowSeed113c, SEED_InitSeed113c, seedRoll, type D2SeedStrc } from '../prng.ts'
 import {
   DATATBLS_GetMaxLevel113c,
   DATATBLS_GetMonLvlTxtRecord113c,
@@ -91,7 +91,6 @@ import { DATATBLS_GetMonsterChainInfo113c } from '../tables/monster-tbls-113c.ts
 import { SUNIT_AreUnitsHostileOrUnaligned113c } from './a1c-post150-f786-f1040-113c.ts'
 import { AI_CastSkillWithMode113c, MONSTER_CheckTypeFlagsMask113c } from './ai-fallen-113c.ts'
 import {
-  AI_IdleWander113c,
   AI_Stall113c,
   MONSTER_StartMode113c,
   SUNITDMG_AllocCombat113c,
@@ -102,7 +101,11 @@ import {
   ITEMS_ScheduleReplenishDurabilityEvent_6FC2EA70_113c,
   ITEMS_ScheduleReplenishQuantityEvent_6FC2EA10_113c,
 } from './k2-real-itemdrop-113c.ts'
-import { SUNITDMG_RollMeleeToHitAndBlock_6FCFE5A0_113c } from './k2-real-s2c-combat-113c.ts'
+import {
+  AI_ApproachTarget113c,
+  AI_FleeFrom113c,
+  SUNITDMG_RollMeleeToHitAndBlock_6FCFE5A0_113c,
+} from './k2-real-s2c-combat-113c.ts'
 import { SUNIT_GetServerUnit113c } from './game-strc.ts'
 import {
   AURA_ForEachUnitInRadius113c,
@@ -314,19 +317,32 @@ function stepSeed64At113c(m: D2KernMemory113c, pSeed: number): number {
   return nextLo | 0
 }
 
+/**
+ * `call 0x6FC21180` (`ecx = pSeed`, `eax = nMax`). Forwards the caller's real seed pointer and bound:
+ * the routine itself returns 0 for `nMax <= 0` without touching `[pSeed]`, otherwise it steps the
+ * 64-bit seed in place. A null `pSeed` with a positive bound faults in the original and is never rolled.
+ */
 function rollSeedPtr113c(m: D2KernMemory113c, pSeed: number, nMax: number): number {
   const addr = pSeed >>> 0
   const max = nMax | 0
-  hitD2GameVa113c(0x6FC21180)
-  if (addr === 0 || max <= 0) return 0
-  const seed = { lo: m.u32(addr), hi: m.u32((addr + 0x04) >>> 0) }
-  if (((max - 1) & max) === 0) {
-    return (stepSeed64At113c(m, addr) & (max - 1)) | 0
+  if (addr === 0 && max > 0) {
+    return 0
   }
-  const res = seedRoll(seed, max)
-  m.setU32(addr, seed.lo >>> 0)
-  m.setU32((addr + 0x04) >>> 0, seed.hi >>> 0)
-  return res | 0
+  const seed: D2SeedStrc = {
+    get lo(): number {
+      return m.u32(addr) >>> 0
+    },
+    set lo(v: number) {
+      m.setU32(addr, v >>> 0)
+    },
+    get hi(): number {
+      return m.u32((addr + 0x04) >>> 0) >>> 0
+    },
+    set hi(v: number) {
+      m.setU32((addr + 0x04) >>> 0, v >>> 0)
+    },
+  }
+  return seedRoll(seed, max) | 0
 }
 
 function readUnitPosXInline113c(m: D2KernMemory113c, pUnit: number): number {
@@ -362,50 +378,20 @@ function aiApproachTarget6FD12540(
   nStepNum: number,
   dwFlags: number,
 ): number {
-  let mode = nMode | 0
-  hitD2GameVa113c(0x6FD12540)
-  if (mode === 0x0f && (STATES_CheckState113c(m, pUnit >>> 0, 0x3c) | 0) !== 0) {
-    let pAiControl = 0
-    if (pUnit !== 0 && i32(m, pUnit >>> 0) === 1) {
-      const pMonData = m.u32((pUnit + 0x14) >>> 0) >>> 0
-      if (pMonData !== 0) pAiControl = m.u32((pMonData + 0x2c) >>> 0) >>> 0
-    }
-    if (pAiControl !== 0) {
-      m.setU32((pAiControl + 0x18) >>> 0, 0)
-      m.setU32((pAiControl + 0x1c) >>> 0, 0)
-      m.setU8((pAiControl + 0x20) >>> 0, 0)
-    }
-    mode = 2
-  }
-  const pPath = pUnit !== 0 ? m.u32((pUnit + 0x2c) >>> 0) >>> 0 : 0
-  if (pPath !== 0) PATH_SetStepNum113c(m, pPath, nStepNum | 0)
-  const res =
-    MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, mode, pTarget >>> 0, nX | 0, nY | 0) | 0
-  if (res !== 0) return res
-  const flagsByte = dwFlags & 0xff
-  if ((flagsByte & 4) !== 0 && pUnit !== 0) {
-    let pEvent = m.u32((pUnit + 0xdc) >>> 0) >>> 0
-    while (pEvent !== 0) {
-      const pNext = m.u32((pEvent + 0x24) >>> 0) >>> 0
-      if (m.u8(pEvent) === 2) EVENT_FreeNode113c(m, pGame >>> 0, pEvent)
-      pEvent = pNext
-    }
-  }
-  if ((flagsByte & 1) !== 0 && pUnit !== 0 && i32(m, pUnit >>> 0) === 1) {
-    const pMonData = m.u32((pUnit + 0x14) >>> 0) >>> 0
-    const pAiGen = pMonData !== 0 ? m.u32((pMonData + 0x28) >>> 0) >>> 0 : 0
-    if (pAiGen !== 0) m.setU8((pAiGen + 0x08) >>> 0, (m.u8((pAiGen + 0x08) >>> 0) | 0x40) & 0xff)
-  }
-  if ((flagsByte & 2) !== 0 && pUnit !== 0) {
-    const roll = (stepSeed64At113c(m, (pUnit + 0x20) >>> 0) >>> 0) % 100
-    if (roll < 0x46) {
-      AI_IdleWander113c(m, pGame >>> 0, pUnit >>> 0, 4)
-      return 1
-    }
-    AI_Stall113c(m, pGame >>> 0, pUnit >>> 0, 10)
-    return 1
-  }
-  return res
+  return (
+    AI_ApproachTarget113c(
+      m,
+      pGame >>> 0,
+      pUnit >>> 0,
+      pTarget >>> 0,
+      nMode | 0,
+      nX | 0,
+      nY | 0,
+      nStepNum | 0,
+      dwFlags | 0,
+      { skipClearUsedSkill: true },
+    ) | 0
+  )
 }
 
 function aiFleeFrom6FD12D80(
@@ -416,36 +402,16 @@ function aiFleeFrom6FD12D80(
   nDistByte: number,
   bClearThinkOnFail: number,
 ): number {
-  const unit = pUnit >>> 0
-  const from = pFrom >>> 0
-  hitD2GameVa113c(0x6FD12D80)
-  if (unit === 0 || from === 0) return 0
-  const mx = readUnitPosXInline113c(m, unit)
-  const my = readUnitPosYInline113c(m, unit)
-  const fx = readUnitPosXInline113c(m, from)
-  const fy = readUnitPosYInline113c(m, from)
-  const sx = fx > mx ? -1 : fx < mx ? 1 : 0
-  const sy = fy > my ? -1 : fy < my ? 1 : 0
-  const dist = nDistByte & 0xff
-  const tx = (mx + imul32(dist, sx)) | 0
-  const ty = (my + imul32(dist, sy)) | 0
-  if (dist > 5 && i32(m, unit) === 1) {
-    const pMonData = m.u32((unit + 0x14) >>> 0) >>> 0
-    const pAiCtrl = pMonData !== 0 ? m.u32((pMonData + 0x2c) >>> 0) >>> 0 : 0
-    if (pAiCtrl !== 0) {
-      m.setU8((pAiCtrl + 0x20) >>> 0, dist < 0x4e ? dist : 0x4d)
-    }
-  }
-  return aiApproachTarget6FD12540(
-    m,
-    pGame,
-    unit,
-    0,
-    2,
-    tx,
-    ty,
-    1,
-    bClearThinkOnFail !== 0 ? 4 : 0,
+  return (
+    AI_FleeFrom113c(
+      m,
+      pGame >>> 0,
+      pUnit >>> 0,
+      pFrom >>> 0,
+      nDistByte | 0,
+      bClearThinkOnFail | 0,
+      { skipClearUsedSkill: true },
+    ) | 0
   )
 }
 

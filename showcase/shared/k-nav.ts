@@ -21,7 +21,7 @@ export const K_SHOWCASE_CATALOG: readonly KShowcaseCatalogEntry[] = [
   { id: 'K3', href: '/k3-showcase.html', shortTitle: '技能召唤', fullTitle: '[K3] 9场景职业技能/召唤/光环/佣兵' },
   { id: 'K4', href: '/k4-showcase.html', shortTitle: '五幕任务', fullTitle: '[K4] Act 1–5 城镇 NPC AI 与任务状态机' },
   { id: 'K5', href: '/k5-showcase.html', shortTitle: '单机切换', fullTitle: '[K5] 单机内核切换、回环与多分辨率 E2E' },
-  { id: 'K6', href: '/k6-showcase.html', shortTitle: '全量收官', fullTitle: '[K6] 4,810/4,810 实机闭环与 23 场景大满贯' },
+  { id: 'K6', href: '/k6-showcase.html', shortTitle: '实机审计', fullTitle: '[K6] 实机场景覆盖审计与 23 场景零分歧零缺口' },
 ] as const
 
 export function renderKNavStripHtml(activeId: KMilestoneId, variant: 'd2ks' | 'k1' | 'k2' = 'd2ks'): string {

@@ -40,7 +40,7 @@ import {
   QUEST_Act1TownPortalUpdateState113c,
 } from '../../../src/d2kern-113c/game/boot-init-gap-a-113c'
 import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
-import { PLAYER_StartModeSkill113c } from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c'
+import { PLAYER_ConsumeStackableWeaponQuantity_6FC98DD0_113c } from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c'
 import { ACT2Q4_JerhynPalaceNpcAiOverride_6FCE8990_113c } from '../../../src/d2kern-113c/game/k2-w11b1-113c'
 import {
   C2S_Packet49_WaypointInteract_6FCF0D30_113c,
@@ -115,7 +115,7 @@ const DISPATCH_BY_VA: Record<string, DispatchFn> = {
   '0x6FC97CB0': (m, a) => PLAYER_UpdateHpRegen113c(m, a[0]!),
   '0x6FC99B10': (m, a) => PLAYER_Event3_RegenTick113c(m, a[0]!, a[1]!, a[2]!, a[3]!),
   '0x6FC99A60': (m, a) => PLAYER_Event11_PeriodicTick113c(m, a[0]!, a[1]!),
-  '0x6FC98DD0': (m, a) => PLAYER_StartModeSkill113c(m, a[0]!, a[1]!, a[2]!),
+  '0x6FC98DD0': (m, a) => PLAYER_ConsumeStackableWeaponQuantity_6FC98DD0_113c(m, a[1]!, a[2]!, a[0]!, true),
   '0x6FCE8990': (m, a) => ACT2Q4_JerhynPalaceNpcAiOverride_6FCE8990_113c(m, a[0]!, a[1]!, a[2]!, a[3]!),
   '0x6FCEFBC0': (m, a) => ITEMS_EquipMercBodyLocFromPlayerCursor_6FCEFBC0_113c(m, a[0]!, a[1]!, a[2]!, a[3]!),
   '0x6FCFF7B0': (m, a) => SUNIT_ScheduleModeAnimEvents113c(m, a[0]!, a[1]!, 0, 1),

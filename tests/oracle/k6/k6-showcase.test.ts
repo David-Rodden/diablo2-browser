@@ -150,6 +150,9 @@ describe('[K6] Interactive Visual Showcase Backend & Route Wiring', () => {
     expect(ov.totalVerified).toBe(audit.combined.combinedVerified)
     expect(ov.d2CommonVerified).toBe(audit.d2Common.combinedVerified)
     expect(ov.d2GameVerified).toBe(audit.d2Game.combinedVerified)
+    expect(ov.d2CommonScenarioExecuted).toBe(audit.d2Common.scenarioExecuted)
+    expect(ov.d2GameScenarioExecuted).toBe(audit.d2Game.scenarioExecuted)
+    expect(ov.totalScenarioExecuted).toBe(audit.d2Common.scenarioExecuted + audit.d2Game.scenarioExecuted)
     // The cumulative emitter ledger ends at the emitter-referenced totals (not at the inventory size).
     const lastLedgerRow = audit.k6Emitters[audit.k6Emitters.length - 1]!
     expect(lastLedgerRow.cumD2Common).toBe(audit.d2Common.emitterVerified)
@@ -194,7 +197,7 @@ describe('[K6] Interactive Visual Showcase Backend & Route Wiring', () => {
     }
   })
 
-  it('serves 23 scenarios over 31,453 golden frames, 34 emitter suites, emitter source and fn detail', async () => {
+  it('serves 23 scenarios over 31,453 golden frames, 38 emitter suites, emitter source and fn detail', async () => {
     const ov = await getJson<K6OverviewResponse>('/api/k6-showcase/overview')
     expect(ov.scenarioCount).toBe(23)
     expect(ov.totalScenarioFrames).toBe(31_453)

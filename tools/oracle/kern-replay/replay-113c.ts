@@ -17,6 +17,10 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
+import {
+  beginVaTrace113c,
+  endVaTrace113c,
+} from '../../../src/d2kern-113c/va-trace-113c.ts'
 import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
 import { D2DynamicPathStrc, D2GameStrc, D2StaticPathStrc, D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
 // Ensure items.ts is entered before statlist.ts so circular Vite SSR ESM init completes statlist.ts before items.ts populates top-level mod tables.
@@ -36,12 +40,6 @@ import {
   beginFrameS2CTrace113c,
   endFrameS2CTrace113c,
 } from '../../../src/d2kern-113c/net/packet-sink.ts'
-import {
-  beginVaTrace113c,
-  endVaTrace113c,
-  hitD2CommonVa113c,
-  hitD2GameVa113c,
-} from '../../../src/d2kern-113c/va-trace-113c.ts'
 import {
   diffItemFrameRows,
   diffS2cFramePackets,
@@ -296,8 +294,6 @@ export function callKernel113c(world: KernWorld113c, module: string, va: number,
     const { status, reason } = unavailableReason(loadManifest113c().get(key))
     throw new UnportedFunction113c(module, va, status, reason)
   }
-  if (module === 'D2Game') hitD2GameVa113c(va)
-  else if (module === 'D2Common') hitD2CommonVa113c(va)
   return entry(world, args)
 }
 

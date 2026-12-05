@@ -207,6 +207,27 @@ let capturedLocalLobbyProvider: ReturnType<typeof getLocalLobbyProvider> | undef
 let capturedLocalServerFactory: ReturnType<typeof getLocalServerFactory> | undefined
 let sharedSiteConfigPromise: Promise<SiteConfig> | null = null
 
+/** `#2037`: a Single Player adapter that was started with play recording enabled. */
+interface PlayRecordingExportSource {
+  readonly tickCount: number
+  readonly playRecorder: {
+    exportBundle(options: { readonly frames: number; readonly createdAt?: string | undefined }): {
+      readonly name: string
+    }
+  }
+}
+
+function isPlayRecordingExportSource(adapter: unknown): adapter is PlayRecordingExportSource {
+  if (typeof adapter !== 'object' || adapter === null) return false
+  const a = adapter as { playRecorder?: unknown; tickCount?: unknown }
+  return (
+    typeof a.tickCount === 'number' &&
+    typeof a.playRecorder === 'object' &&
+    a.playRecorder !== null &&
+    typeof (a.playRecorder as { exportBundle?: unknown }).exportBundle === 'function'
+  )
+}
+
 function uint8ToBase64(bytes: Uint8Array): string {
   let binary = ''
   for (let i = 0; i < bytes.byteLength; i++) {
@@ -1310,6 +1331,46 @@ export async function startPlayApp(options?: {
     }
   }
 
+  // `#2037` Single Player play recording: a toolbar export button exists only while a recorded game
+  // (started with the `char_select` "record this game" option) is attached.
+  let disposePlayRecordingExportButton: (() => void) | null = null
+  const removePlayRecordingExportButton = (): void => {
+    if (disposePlayRecordingExportButton !== null) {
+      disposePlayRecordingExportButton()
+      disposePlayRecordingExportButton = null
+    }
+  }
+  const installPlayRecordingExportButton = (source: PlayRecordingExportSource): void => {
+    removePlayRecordingExportButton()
+    const handle = toolbar.addContribution({
+      domId: 'd2-toolbar-play-recording-export-btn',
+      kind: 'button',
+      label: { zh: '导出录制', en: 'Export Recording' },
+      tooltip: {
+        zh: '导出本局实玩录制包（初始 .d2s + Oracle 场景 + .d2cap）',
+        en: 'Export this game as a play recording bundle (initial .d2s + Oracle scenario + .d2cap)',
+      },
+      onClick: () => {
+        const bundle = source.playRecorder.exportBundle({
+          frames: source.tickCount,
+          createdAt: new Date().toISOString(),
+        })
+        const blob = new Blob([JSON.stringify(bundle)], { type: 'application/json' })
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `${bundle.name}.d2play.json`
+        document.body.appendChild(link)
+        link.click()
+        link.remove()
+        URL.revokeObjectURL(url)
+      },
+    })
+    disposePlayRecordingExportButton = () => {
+      handle.dispose()
+    }
+  }
+
   const startSinglePlayerGame = async (st: BnetFlowState, charName: string): Promise<void> => {
     assertSinglePlayerAllowed()
     closeAllModals()
@@ -1339,6 +1400,7 @@ export async function startPlayApp(options?: {
         charName,
         difficulty: diffNum,
         areaLevelSource: createMapServiceAreaLevelSource(mapService),
+        ...(st.recordSinglePlayer === true ? { recordPlay: true } : {}),
       })
       const writeCharacterProgression = lobby.writeCharacterProgression?.bind(lobby)
       if (!writeCharacterProgression) {
@@ -1364,6 +1426,9 @@ export async function startPlayApp(options?: {
         },
       })
       session.tick(D2_LOGIC_TICK_MS, performance.now())
+      if (isPlayRecordingExportSource(adapter)) {
+        installPlayRecordingExportButton(adapter)
+      }
       await persistSinglePlayerSavesToStorage()
       st.sceneReady = true
       st.stage = 'in_game'
@@ -1391,6 +1456,7 @@ export async function startPlayApp(options?: {
 
   const returnToLobby = (): void => {
     closeAllModals()
+    removePlayRecordingExportButton()
     // Normally reached after the session already left the game (phase `idle`/`lobby`); a Single Player
     // game still attached must finish `leaveGame()` (which writes the updated `.d2s` save) before
     // `persistSinglePlayerSavesToStorage()` and `lobby.listCharacters()` reload `flowState.roster`.

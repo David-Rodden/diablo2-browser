@@ -6,7 +6,7 @@
  *   2. K6 #2028 scenario-only real-DLL coverage (scenarioCovered) + unreachable reason registry (3,331 / 1,479 / 4,810)
  *   3. K4 #2034 server-reachable S2C opcodes (176 slots = 122 reachable + 54 excluded) & golden S2C coverage
  *   4. K6 #2030 frozen 105-row depth list & deepened real-DLL vector ledger (JSON + Markdown + live mem_delta)
- *   5. K6 #2029 scenario horizon inventory & VA-trace instrumentation gate (honest under Decision #4)
+ *   5. K6 #2029 scenario horizon inventory, full-AST VA-trace instrumentation gate & frozen pre-boot exemptions
  *   6. #2035 doc-vs-artifact consistency for docs/oracle/function-map.md and docs/oracle/k6-coverage/README.md
  */
 import { spawnSync } from 'node:child_process'
@@ -15,6 +15,11 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
+import {
+  K6_PREBOOT_EXEMPTIONS_FREEZE_113C,
+  K6_PREBOOT_EXEMPTIONS_PATH_113C,
+  verifyK6PrebootExemptionsFreeze113c,
+} from '../../tools/oracle/k6/k6-runtime-exec-exemptions.ts'
 import { parseDrlgDigestFile } from '../../tools/oracle/vectors/drlg-vector.ts'
 import { ITEMGEN_RECORD_SIZE, parseItemGenVectors } from '../../tools/oracle/vectors/itemgen-vector.ts'
 import { MONSPAWN_RECORD_SIZE, parseMonSpawnVectors } from '../../tools/oracle/vectors/monspawn-vector.ts'
@@ -1103,69 +1108,112 @@ describe('Milestone M5 (#2035) Scope Gates (里程碑范围断言: K2–K6)', ()
     expect(liveVsLedgerMismatches).toEqual([])
   })
 
-  it('Block 5 (K6 #2029): verifies K6 scenario horizon inventory (23 horizon suites / 34 total K6 recordings) and VA-trace instrumentation check', () => {
-    // Note: #2029 (per-scenario TS >= DLL without HAND credits) remains OPEN per Master Decision #4;
-    // this block locks the committed K6 horizon inventory and instrument-va-trace.py --check gate honestly.
-    const horizonDirs = ['k6', 'k6-s2', 'k6-s3']
-    let horizonScenarioCount = 0
-    let horizonTotalFrames = 0
-    const horizonMismatches: string[] = []
+  it(
+    'Block 5 (K6 #2029): verifies K6 scenario horizon inventory (23 horizon suites / 34 total K6 recordings), full-AST VA-trace gate, and frozen pre-boot exemptions',
+    () => {
+      const horizonDirs = ['k6', 'k6-s2', 'k6-s3']
+      let horizonScenarioCount = 0
+      let horizonTotalFrames = 0
+      const horizonMismatches: string[] = []
 
-    for (const sub of horizonDirs) {
-      const dir = join(ORACLE_FIXTURES_DIR, sub)
-      const horizons = JSON.parse(readFileSync(join(dir, 'horizons.json'), 'utf8')) as Record<
-        string,
-        { bootFrame: number; strict: number; pos: number }
-      >
-      for (const [stem, h] of Object.entries(horizons)) {
-        horizonScenarioCount++
-        const gLines = gunzipSync(readFileSync(join(dir, `${stem}.oracle.ndjson.gz`)))
-          .toString('utf8')
-          .split('\n')
-          .filter((l) => l.trim().length > 0)
-        const lastRow = JSON.parse(gLines[gLines.length - 1]!) as { frame?: number; f?: number }
-        const goldenLastFrame = lastRow.frame ?? lastRow.f ?? gLines.length - 1
-        horizonTotalFrames += gLines.length - 1
-        if (h.bootFrame !== 2 || h.strict !== goldenLastFrame || h.pos !== goldenLastFrame) {
-          horizonMismatches.push(`${sub}/${stem}:boot=${h.bootFrame},strict=${h.strict},pos=${h.pos},last=${goldenLastFrame}`)
+      for (const sub of horizonDirs) {
+        const dir = join(ORACLE_FIXTURES_DIR, sub)
+        const horizons = JSON.parse(readFileSync(join(dir, 'horizons.json'), 'utf8')) as Record<
+          string,
+          { bootFrame: number; strict: number; pos: number }
+        >
+        for (const [stem, h] of Object.entries(horizons)) {
+          horizonScenarioCount++
+          const gLines = gunzipSync(readFileSync(join(dir, `${stem}.oracle.ndjson.gz`)))
+            .toString('utf8')
+            .split('\n')
+            .filter((l) => l.trim().length > 0)
+          const lastRow = JSON.parse(gLines[gLines.length - 1]!) as { frame?: number; f?: number }
+          const goldenLastFrame = lastRow.frame ?? lastRow.f ?? gLines.length - 1
+          horizonTotalFrames += gLines.length - 1
+          if (h.bootFrame !== 2 || h.strict !== goldenLastFrame || h.pos !== goldenLastFrame) {
+            horizonMismatches.push(`${sub}/${stem}:boot=${h.bootFrame},strict=${h.strict},pos=${h.pos},last=${goldenLastFrame}`)
+          }
         }
       }
-    }
 
-    const allK6Dirs = ['k6', 'k6-s2', 'k6-s2c', 'k6-s3', 'k6-s4']
-    let k6TotalRecordings = 0
-    let k6TotalFrames = 0
-    const k6HeaderProblems: string[] = []
-    for (const sub of allK6Dirs) {
-      const dir = join(ORACLE_FIXTURES_DIR, sub)
-      for (const fname of readdirSync(dir).sort()) {
-        if (!fname.endsWith('.oracle.ndjson.gz')) continue
-        k6TotalRecordings++
-        const gLines = gunzipSync(readFileSync(join(dir, fname)))
-          .toString('utf8')
-          .split('\n')
-          .filter((l) => l.trim().length > 0)
-        const hdr = JSON.parse(gLines[0]!) as { source?: string; s2c?: boolean }
-        if (hdr.source !== 'oracle' || hdr.s2c !== true) {
-          k6HeaderProblems.push(`${sub}/${fname}:source=${String(hdr.source)},s2c=${String(hdr.s2c)}`)
+      const allK6Dirs = ['k6', 'k6-s2', 'k6-s2c', 'k6-s3', 'k6-s4']
+      let k6TotalRecordings = 0
+      let k6TotalFrames = 0
+      const k6HeaderProblems: string[] = []
+      for (const sub of allK6Dirs) {
+        const dir = join(ORACLE_FIXTURES_DIR, sub)
+        for (const fname of readdirSync(dir).sort()) {
+          if (!fname.endsWith('.oracle.ndjson.gz')) continue
+          k6TotalRecordings++
+          const gLines = gunzipSync(readFileSync(join(dir, fname)))
+            .toString('utf8')
+            .split('\n')
+            .filter((l) => l.trim().length > 0)
+          const hdr = JSON.parse(gLines[0]!) as { source?: string; s2c?: boolean }
+          if (hdr.source !== 'oracle' || hdr.s2c !== true) {
+            k6HeaderProblems.push(`${sub}/${fname}:source=${String(hdr.source)},s2c=${String(hdr.s2c)}`)
+          }
+          k6TotalFrames += gLines.length - 1
         }
-        k6TotalFrames += gLines.length - 1
       }
-    }
 
-    const vaTraceRes = spawnSync('python3', ['-B', 'tools/oracle/callgraph/instrument-va-trace.py', '--check'], {
-      cwd: REPO_ROOT,
-      encoding: 'utf8',
-    })
+      const vaTraceRes = spawnSync(
+        'python3',
+        ['-B', 'tools/oracle/callgraph/instrument-va-trace.py', '--check', '--json'],
+        {
+          cwd: REPO_ROOT,
+          encoding: 'utf8',
+        },
+      )
+      expect(vaTraceRes.status, vaTraceRes.stderr).toBe(0)
+      const vaTraceReport = JSON.parse(vaTraceRes.stdout) as {
+        ok: boolean
+        expectedBoundSymbols: number
+        expectedBoundVas: number
+        instrumentedSymbols: number
+        legitimateHits: number
+        uniqueLegitVas: number
+        dirtyPass1Files: number
+        auditedFiles: number
+        violations: unknown[]
+      }
 
-    expect(horizonScenarioCount).toBe(23)
-    expect(horizonTotalFrames).toBe(31453)
-    expect(horizonMismatches).toEqual([])
-    expect(k6TotalRecordings).toBe(34)
-    expect(k6TotalFrames).toBe(37930)
-    expect(k6HeaderProblems).toEqual([])
-    expect(vaTraceRes.status).toBe(0)
-  })
+      const freezeReport = verifyK6PrebootExemptionsFreeze113c(
+        readFileSync(K6_PREBOOT_EXEMPTIONS_PATH_113C, 'utf8'),
+      )
+
+      expect(horizonScenarioCount).toBe(23)
+      expect(horizonTotalFrames).toBe(31453)
+      expect(horizonMismatches).toEqual([])
+      expect(k6TotalRecordings).toBe(34)
+      expect(k6TotalFrames).toBe(37930)
+      expect(k6HeaderProblems).toEqual([])
+      expect(vaTraceReport.ok).toBe(true)
+      expect(vaTraceReport.expectedBoundSymbols).toBe(4804)
+      expect(vaTraceReport.expectedBoundVas).toBe(4810)
+      expect(vaTraceReport.instrumentedSymbols).toBe(4804)
+      expect(vaTraceReport.legitimateHits).toBe(4810)
+      expect(vaTraceReport.uniqueLegitVas).toBe(4810)
+      expect(vaTraceReport.dirtyPass1Files).toBe(0)
+      // The gate audits the whole repository: exactly the source files git knows about (tracked or
+      // untracked-and-not-ignored), minus the gate script itself.
+      const repoSources = spawnSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+      })
+      expect(repoSources.status, repoSources.stderr).toBe(0)
+      const expectedAuditedFiles = repoSources.stdout
+        .split('\0')
+        .filter((f) => /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/.test(f))
+        .filter((f) => f !== 'tools/oracle/callgraph/audit-va-trace-ast.mjs').length
+      expect(vaTraceReport.auditedFiles).toBe(expectedAuditedFiles)
+      expect(vaTraceReport.violations).toEqual([])
+      expect(freezeReport).toEqual(K6_PREBOOT_EXEMPTIONS_FREEZE_113C)
+    },
+    240_000,
+  )
 
   it('Block 6 (#2035): enforces doc-vs-artifact consistency on docs/oracle/function-map.md and non-union headline on docs/oracle/k6-coverage/README.md', () => {
     const manifestDoc = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8')) as ManifestDoc

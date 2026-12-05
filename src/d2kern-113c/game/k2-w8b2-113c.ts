@@ -1804,7 +1804,6 @@ export function MONAI_DarkWandererThink_6FCC6E60_113c(
   const nDestX = (m.u32(pScratchCoords) | 0);
   const nDestY = (m.u32((pScratchCoords + 0x04) >>> 0) | 0);
   if (nAiState === 1) {
-    hitD2GameVa113c(0x6FD12540);
     AI_ApproachTarget113c(m, pGame, pUnit, 0, 2, nDestX, nDestY, 1, 0);
     m.setU32((pAiControl + 0x14) >>> 0, 2);
     return;
@@ -1826,7 +1825,6 @@ export function MONAI_DarkWandererThink_6FCC6E60_113c(
     if (pMonAiCtrl !== 0) {
       m.setU32((pMonAiCtrl + 0x18) >>> 0, 7);
     }
-    hitD2GameVa113c(0x6FD12540);
     AI_ApproachTarget113c(m, pGame, pUnit, 0, 2, nDestX, nDestY, 1, 0);
     return;
   }

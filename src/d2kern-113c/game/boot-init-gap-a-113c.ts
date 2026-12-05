@@ -102,7 +102,12 @@ import {
   SKILLS_GetFlags113c,
 } from './replay-kernel-113c.ts'
 import { bindK2KernelGlobals113c } from './k2-d2tv-evaluators-113c.ts'
-import { MONSTER_StartMode113c, MONSTER_StepPath113c } from './k2-real-s2c-combat-113c.ts'
+import {
+  MONSTER_EndToAiOrNeutral113c,
+  MONSTER_StartMode113c,
+  MONSTER_StepPath113c,
+  SUNITDMG_TriggerBlockEvents113c,
+} from './k2-real-s2c-combat-113c.ts'
 import {
   MISSILE_BuildK3Hooks113c,
   SKILLS_DoUsedSkillActionK3_113c,
@@ -238,7 +243,10 @@ import {
   MONUMOD_SpawnFireEnchantedBolts_6FC460D0_113c,
   MONUMOD_SpawnLightningEnchantedBolts_6FC45CC0_113c,
   MONUMOD_SpawnScarabChargedBolts_6FC46320_113c,
+  MONUMOD_SpawnSuperUniqueOrBoss_6FC446D0_113c,
 } from './k2-w3b2-113c.ts'
+import { MONREG_UpdateMonsterRegionTransferCounts_6FCEA410_113c } from './k2-w5b5-113c.ts'
+import { MONUMOD_SpawnPresetUniqueOrSuperUnique_6FC44E70_113c } from './k2-w12b1-113c.ts'
 import {
   MONUMOD_ApplyRandomElementalHitBonus_6FC42B60_113c,
   MONUMOD_EventScarabChargedBoltsWrapper_6FC468C0_113c,
@@ -1121,7 +1129,8 @@ export function MONREG_RestoreRoomMonstersFromNode113c(
 
     let pMon = m.u32((pRoomNode + 0x0c) >>> 0) >>> 0
     let bChaosSealsCleared = 0
-    if (DUNGEON_GetLevelIdFromRoom113c(m, pRoom) === 0x6c) {
+    const roomLevelId = DUNGEON_GetLevelIdFromRoom113c(m, pRoom) | 0
+    if (roomLevelId === 0x6c) {
       if (QUEST_Act4DiabloSealCheck113c(m, pGame) !== 0) {
         bChaosSealsCleared = 1
       }
@@ -1182,20 +1191,41 @@ export function MONREG_RestoreRoomMonstersFromNode113c(
             wSpawnFlags |= 0x80
           }
           const dwSavedGuid = m.u32((pMon + 0x0c) >>> 0) >>> 0
-          let pSpawned = MONSTER_SpawnAtCoords_6FD0F450_113c(
-            m,
-            dwSavedGuid,
-            nClassId,
-            nAnimMode,
-            pGame,
-            pRoom,
-            posX,
-            posY,
-            -1,
-            wSpawnFlags,
-            hooks,
-          )
-          if (pSpawned === 0) {
+          let spawnKind = 0
+          if ((dwFlags18 & 0x01) !== 0) spawnKind = 1
+          if ((dwFlags18 & 0x20) !== 0) spawnKind = 2
+          const sm = m as SparseMemory113c
+          let pSpawned = 0
+          if (spawnKind === 1) {
+            pSpawned = MONUMOD_SpawnPresetUniqueOrSuperUnique_6FC44E70_113c(
+              sm,
+              pGame,
+              pRoom,
+              nClassId,
+              posX,
+              posY,
+              dwSavedGuid,
+              m.u16((pMon + 0x30) >>> 0),
+              dwFlags18 & 0x02,
+              dwFlags18 & 0x0800,
+              m.u16((pMon + 0x3c) >>> 0),
+              (pMon + 0x32) >>> 0,
+            ) >>> 0
+          } else if (spawnKind === 2) {
+            pSpawned = MONUMOD_SpawnSuperUniqueOrBoss_6FC446D0_113c(
+              sm,
+              pGame,
+              pRoom,
+              0,
+              posX,
+              posY,
+              -1,
+              nClassId,
+              wSpawnFlags,
+              (pMon + 0x32) >>> 0,
+              dwSavedGuid,
+            ) >>> 0
+          } else {
             pSpawned = MONSTER_SpawnAtCoords_6FD0F450_113c(
               m,
               dwSavedGuid,
@@ -1205,15 +1235,33 @@ export function MONREG_RestoreRoomMonstersFromNode113c(
               pRoom,
               posX,
               posY,
-              5,
+              -1,
               wSpawnFlags,
               hooks,
             )
+            if (pSpawned === 0) {
+              pSpawned = MONSTER_SpawnAtCoords_6FD0F450_113c(
+                m,
+                dwSavedGuid,
+                nClassId,
+                nAnimMode,
+                pGame,
+                pRoom,
+                posX,
+                posY,
+                5,
+                wSpawnFlags,
+                hooks,
+              )
+            }
           }
           let nAlignment = 0
           if ((dwFlags18 & 0x0100) !== 0) nAlignment = 2
           if ((dwFlags18 & 0x80) !== 0) nAlignment = 1
           if (pSpawned !== 0) {
+            if (spawnKind !== 0 && nAnimMode === 0x0c) {
+              m.setU32((pSpawned + 0x10) >>> 0, 0x0c)
+            }
             AIGENERAL_ReplaceMinionListAndInitBossGroup_6FC41210_113c(
               m,
               pGame,
@@ -1301,6 +1349,29 @@ export function MONREG_RestoreRoomMonstersFromNode113c(
               pGame,
               m.u32((pMon + 0x20) >>> 0) >>> 0,
             )
+          }
+          const origLevel2C = m.u32((pMon + 0x2c) >>> 0) | 0
+          const ppReg = (pGame + 0xf0) >>> 0
+          if (origLevel2C >= 0 && roomLevelId >= 0) {
+            const slotOrig = (ppReg + ((origLevel2C | 0) << 2)) >>> 0
+            const slotRoom = (ppReg + ((roomLevelId | 0) << 2)) >>> 0
+            if (
+              hasLoadedU32_113c(m, slotOrig) &&
+              hasLoadedU32_113c(m, slotRoom) &&
+              m.u32(slotOrig) !== 0 &&
+              m.u32(slotRoom) !== 0
+            ) {
+              MONREG_UpdateMonsterRegionTransferCounts_6FCEA410_113c(
+                sm,
+                ppReg,
+                origLevel2C,
+                dwFlags18 & 0x40,
+                roomLevelId,
+                nAlignment,
+                nAnimMode === 0x0c ? 1 : 0,
+                pSpawned,
+              )
+            }
           }
         }
       }
@@ -1587,10 +1658,12 @@ export function MONSTER_DispatchMinionComponentCallbacks113c(
     for (let i = 0; i < 9; i++) {
       const uModId = m.u8((pUMods + i) >>> 0)
       const tblIdx = imul32(uModId, 6) + 5
+      const memFnAddr = (0x6fd2f448 + ((tblIdx << 2) >>> 0)) >>> 0
       const pfn =
-        tblIdx >= 0 && tblIdx < MONUMOD_CALLBACK_TABLE_6FD2F448.length
+        (hasLoadedU32_113c(m, memFnAddr) ? m.u32(memFnAddr) >>> 0 : 0) ||
+        (tblIdx >= 0 && tblIdx < MONUMOD_CALLBACK_TABLE_6FD2F448.length
           ? MONUMOD_CALLBACK_TABLE_6FD2F448[tblIdx]! >>> 0
-          : 0
+          : 0)
       if (pfn !== 0) {
         if (callees !== undefined && callees.onComponentCallback !== undefined) {
           callees.onComponentCallback(m, pfn, pGame, pArg0, uModId, isUnique)
@@ -1606,10 +1679,12 @@ export function MONSTER_DispatchMinionComponentCallbacks113c(
   for (let i = 0; i < 9; i++) {
     const uModId = m.u8((pUMods + i) >>> 0)
     const tblIdx = imul32(uModId, 6) + slot
+    const memFnAddr = (0x6fd2f448 + ((tblIdx << 2) >>> 0)) >>> 0
     const pfn =
-      tblIdx >= 0 && tblIdx < MONUMOD_CALLBACK_TABLE_6FD2F448.length
+      (hasLoadedU32_113c(m, memFnAddr) ? m.u32(memFnAddr) >>> 0 : 0) ||
+      (tblIdx >= 0 && tblIdx < MONUMOD_CALLBACK_TABLE_6FD2F448.length
         ? MONUMOD_CALLBACK_TABLE_6FD2F448[tblIdx]! >>> 0
-        : 0
+        : 0)
     if (pfn !== 0) {
       if (callees !== undefined && callees.onComponentCallback !== undefined) {
         callees.onComponentCallback(m, pfn, pGame, pMonster, uModId, isUnique)
@@ -2952,42 +3027,6 @@ export function MONSTER_ApplyElementalDamageAndResistStats113c(
   }
 }
 
-function sendPlayerStop0DUncond_6FCEB950_113c(
-  m: Memory113c,
-  pUnit: number,
-  pClient: number,
-  nPlayerMode: number,
-): void {
-  const hitClass = m.u8((pUnit + 0xb0) >>> 0)
-  hitD2GameVa113c(0x6FCEB950)
-  const modeIdx = nPlayerMode | 0
-  let actionByte = 0x09
-  if (modeIdx === 0) actionByte = 0x08
-  else if (modeIdx === 4) actionByte = 0x06
-  else if (modeIdx === 9) actionByte = 0x12
-  else if (modeIdx === 0x11) actionByte = 0x09
-  const lifePct = STATLIST_GetUnitLifePercent113c(m, pUnit >>> 0) & 0xff
-  const uy = UNIT_GetPosY113c(m, pUnit >>> 0) & 0xffff
-  const ux = UNIT_GetPosX113c(m, pUnit >>> 0) & 0xffff
-  const unitId = m.u32((pUnit + 0x0c) >>> 0) >>> 0
-  const sp = bootInitGapStackPtr
-  bootInitGapStackPtr = (sp + 0x10) >>> 0
-  try {
-    m.fill(sp, 0x10, 0)
-    m.setU8(sp, 0x0d)
-    m.setU8((sp + 0x01) >>> 0, 0)
-    m.setU32((sp + 0x02) >>> 0, unitId)
-    m.setU8((sp + 0x06) >>> 0, actionByte)
-    m.setU16((sp + 0x07) >>> 0, ux)
-    m.setU16((sp + 0x09) >>> 0, uy)
-    m.setU8((sp + 0x0b) >>> 0, hitClass)
-    m.setU8((sp + 0x0c) >>> 0, lifePct)
-    NET_QueuePacketToClientBuffer113c(m, pClient >>> 0, 1, sp, 0x0d)
-  } finally {
-    bootInitGapStackPtr = sp
-  }
-}
-
 /**
  * Syncs unit gfx states, modified stats, sound events, and event notification queue to `pClient`.
  *
@@ -3061,12 +3100,21 @@ export function UNIT_SyncStateAndStatsToClient113c(
   // 0x6FC989A0..0x6FC989B8: `dwFlags & 0x01` -> player mode sync
   if (pUnit !== 0 && (dwFlags & 0x01) !== 0) {
     const plrMode = m.u32(pUnit >>> 0) === 0 ? (m.u32((pUnit + 0x10) >>> 0) >>> 0) : 0xffffffff
-    if (plrMode === 0) {
-      hitD2GameVa113c(0x6FCEB8F0)
-      PLRMODES_SendPlayerStop0DAndSyncStatAF_6FCED2C0_113c(m as SparseMemory113c, pUnit, pClient, 0)
-    } else if (plrMode === 0x11) {
-      hitD2GameVa113c(0x6FCEB8F0)
-      sendPlayerStop0DUncond_6FCEB950_113c(m, pUnit, pClient, 0x11)
+    if (plrMode === 0 || plrMode === 0x11) {
+      D2GAME_PLRMODES_DispatchModeSyncToClient113c(m, pUnit, pGame, pClient, {
+        dispatchPlayerModeHandler(m3, modeIdx, _g3, u3, cl3) {
+          if (modeIdx === 0) {
+            PLRMODES_SendPlayerStop0DAndSyncStatAF_6FCED2C0_113c(
+              m3 as SparseMemory113c,
+              u3,
+              cl3,
+              0,
+            )
+          } else if (modeIdx === 0x11) {
+            SUNITDMG_TriggerBlockEvents113c(m3, cl3 >>> 0, u3 >>> 0, undefined, 0x11, true)
+          }
+        },
+      })
     } else if (callees !== undefined && callees.syncPlayerMode !== undefined) {
       callees.syncPlayerMode(m, pGame, pClient, pUnit)
     }
@@ -3847,7 +3895,7 @@ export function UNIT_SendFullUnitSyncToClient113c(
                   0,
                 )
               } else if (modeIdx === 0x11) {
-                sendPlayerStop0DUncond_6FCEB950_113c(m3, u3, cl3, 0x11)
+                SUNITDMG_TriggerBlockEvents113c(m3, cl3 >>> 0, u3 >>> 0, undefined, 0x11, true)
               }
             },
           })
@@ -4151,7 +4199,7 @@ export function UNIT_SendFullUnitSyncToClient113c(
                 0,
               )
             } else if (modeIdx === 0x11) {
-              sendPlayerStop0DUncond_6FCEB950_113c(m3, u3, cl3, 0x11)
+              SUNITDMG_TriggerBlockEvents113c(m3, cl3 >>> 0, u3 >>> 0, undefined, 0x11, true)
             }
           },
         })
@@ -4445,9 +4493,8 @@ export function stepMonsterSequenceMode14_6FC96F20_113c(
   pMonster: number,
 ): number {
   if ((UNITS_HasAnimFinished113c(m, pMonster >>> 0) | 0) !== 0) {
-    hitD2GameVa113c(0x6FC96BF0)
     SKILLS_SetUsedSkillMemPort113c(m, pMonster >>> 0, 0)
-    MONSTER_StartMode113c(m, pGame >>> 0, pMonster >>> 0, 1, 0, 0, 0)
+    MONSTER_EndToAiOrNeutral113c(m, pGame >>> 0, pMonster >>> 0)
     return 2
   }
   const pSkill = SKILLS_GetUsedSkillMemPort113c(m, pMonster >>> 0) >>> 0

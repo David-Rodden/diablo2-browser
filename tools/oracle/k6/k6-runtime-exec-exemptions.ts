@@ -9,6 +9,7 @@
  * - Zero stepped F3+ runtime gaps (`d2CommonUnexemptedGap === 0 && d2GameUnexemptedGap === 0`)
  *   are permitted across all 23 scenarios.
  */
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Coverage113c } from '../kern-replay/gap-report.ts'
@@ -53,13 +54,192 @@ export const K6_PREBOOT_EXEMPTIONS_PATH_113C = join(
   'docs/oracle/k6-coverage/preboot-f1-f2-exemptions.json',
 )
 
+export const K6_PREBOOT_EXEMPTIONS_FREEZE_113C = {
+  schema: 'd2kern-113c-k6-preboot-exemptions-v1',
+  bootFrame: 2,
+  scenarioCount: 23,
+  totalEntryCount: 1498,
+  d2CommonEntryCount: 652,
+  d2GameEntryCount: 846,
+  uniqueVaCount: 304,
+  uniqueD2CommonVaCount: 183,
+  uniqueD2GameVaCount: 121,
+  vaMetadataCount: 304,
+  rawSha256: '17ac902b52a3151ff2cd97b55011a42dd83a5d9604d75c823adb848e44afbc03',
+  canonicalSha256: '2710be1fa678e221421c8d6069b1f3a4e68b951664d6e3a6da2150f4dd740429',
+} as const
+
+export interface K6PrebootExemptionsFreezeReport113c {
+  readonly schema: string
+  readonly bootFrame: number
+  readonly scenarioCount: number
+  readonly totalEntryCount: number
+  readonly d2CommonEntryCount: number
+  readonly d2GameEntryCount: number
+  readonly uniqueVaCount: number
+  readonly uniqueD2CommonVaCount: number
+  readonly uniqueD2GameVaCount: number
+  readonly vaMetadataCount: number
+  readonly rawSha256: string
+  readonly canonicalSha256: string
+}
+
+export function canonicalizeJson113c(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value)
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalizeJson113c(item)).join(',')}]`
+  }
+  const obj = value as Record<string, unknown>
+  const keys = Object.keys(obj).sort()
+  const parts: string[] = []
+  for (const k of keys) {
+    const v = obj[k]
+    if (v === undefined) continue
+    parts.push(`${JSON.stringify(k)}:${canonicalizeJson113c(v)}`)
+  }
+  return `{${parts.join(',')}}`
+}
+
+export function verifyK6PrebootExemptionsFreeze113c(
+  rawJsonText: string,
+): K6PrebootExemptionsFreezeReport113c {
+  const rawSha256 = createHash('sha256').update(rawJsonText, 'utf8').digest('hex')
+  const parsed = JSON.parse(rawJsonText) as Partial<K6PrebootExemptionsFile113c>
+  const canonicalSha256 = createHash('sha256').update(canonicalizeJson113c(parsed), 'utf8').digest('hex')
+
+  if (parsed.schema !== K6_PREBOOT_EXEMPTIONS_FREEZE_113C.schema) {
+    throw new Error(
+      `Preboot exemptions freeze violation: schema=${String(parsed.schema)} != ${K6_PREBOOT_EXEMPTIONS_FREEZE_113C.schema}`,
+    )
+  }
+  if (parsed.bootFrame !== K6_PREBOOT_EXEMPTIONS_FREEZE_113C.bootFrame) {
+    throw new Error(
+      `Preboot exemptions freeze violation: bootFrame=${String(parsed.bootFrame)} != ${K6_PREBOOT_EXEMPTIONS_FREEZE_113C.bootFrame}`,
+    )
+  }
+  if (!parsed.scenarios || typeof parsed.scenarios !== 'object' || Array.isArray(parsed.scenarios)) {
+    throw new Error('Preboot exemptions freeze violation: missing scenarios object')
+  }
+  if (!parsed.vaMetadata || typeof parsed.vaMetadata !== 'object' || Array.isArray(parsed.vaMetadata)) {
+    throw new Error('Preboot exemptions freeze violation: missing vaMetadata object')
+  }
+
+  const scenarioEntries = Object.entries(parsed.scenarios)
+  const scenarioCount = scenarioEntries.length
+  let d2CommonEntryCount = 0
+  let d2GameEntryCount = 0
+  const uniqueD2CommonVas = new Set<string>()
+  const uniqueD2GameVas = new Set<string>()
+
+  for (const [scenarioName, entry] of scenarioEntries) {
+    if (!entry || !Array.isArray(entry.d2CommonPrebootOnlyVas) || !Array.isArray(entry.d2GamePrebootOnlyVas)) {
+      throw new Error(`Preboot exemptions freeze violation: malformed scenario '${scenarioName}'`)
+    }
+    const seenC = new Set<string>()
+    for (const va of entry.d2CommonPrebootOnlyVas) {
+      if (typeof va !== 'string' || !va.startsWith('D2Common:')) {
+        throw new Error(`Preboot exemptions freeze violation: invalid D2Common VA '${String(va)}' in '${scenarioName}'`)
+      }
+      if (seenC.has(va)) {
+        throw new Error(`Preboot exemptions freeze violation: duplicate D2Common VA '${va}' in '${scenarioName}'`)
+      }
+      seenC.add(va)
+      uniqueD2CommonVas.add(va)
+      d2CommonEntryCount++
+    }
+
+    const seenG = new Set<string>()
+    for (const va of entry.d2GamePrebootOnlyVas) {
+      if (typeof va !== 'string' || !va.startsWith('D2Game:')) {
+        throw new Error(`Preboot exemptions freeze violation: invalid D2Game VA '${String(va)}' in '${scenarioName}'`)
+      }
+      if (seenG.has(va)) {
+        throw new Error(`Preboot exemptions freeze violation: duplicate D2Game VA '${va}' in '${scenarioName}'`)
+      }
+      seenG.add(va)
+      uniqueD2GameVas.add(va)
+      d2GameEntryCount++
+    }
+  }
+
+  const totalEntryCount = d2CommonEntryCount + d2GameEntryCount
+  const uniqueVas = new Set<string>([...uniqueD2CommonVas, ...uniqueD2GameVas])
+  const vaMetadataEntries = Object.entries(parsed.vaMetadata)
+  const vaMetadataCount = vaMetadataEntries.length
+
+  for (const va of uniqueVas) {
+    const meta = parsed.vaMetadata[va]
+    if (!meta || typeof meta.symbol !== 'string' || meta.symbol.length === 0 || typeof meta.reason !== 'string' || meta.reason.length === 0) {
+      throw new Error(`Preboot exemptions freeze violation: missing or invalid vaMetadata for '${va}'`)
+    }
+  }
+  for (const [va] of vaMetadataEntries) {
+    if (!uniqueVas.has(va)) {
+      throw new Error(`Preboot exemptions freeze violation: unused extra vaMetadata key '${va}'`)
+    }
+  }
+
+  const f = K6_PREBOOT_EXEMPTIONS_FREEZE_113C
+  if (scenarioCount !== f.scenarioCount) {
+    throw new Error(`Preboot exemptions freeze violation: scenarioCount=${scenarioCount} != ${f.scenarioCount}`)
+  }
+  if (d2CommonEntryCount !== f.d2CommonEntryCount) {
+    throw new Error(`Preboot exemptions freeze violation: d2CommonEntryCount=${d2CommonEntryCount} != ${f.d2CommonEntryCount}`)
+  }
+  if (d2GameEntryCount !== f.d2GameEntryCount) {
+    throw new Error(`Preboot exemptions freeze violation: d2GameEntryCount=${d2GameEntryCount} != ${f.d2GameEntryCount}`)
+  }
+  if (totalEntryCount !== f.totalEntryCount) {
+    throw new Error(`Preboot exemptions freeze violation: totalEntryCount=${totalEntryCount} != ${f.totalEntryCount}`)
+  }
+  if (uniqueD2CommonVas.size !== f.uniqueD2CommonVaCount) {
+    throw new Error(`Preboot exemptions freeze violation: uniqueD2CommonVaCount=${uniqueD2CommonVas.size} != ${f.uniqueD2CommonVaCount}`)
+  }
+  if (uniqueD2GameVas.size !== f.uniqueD2GameVaCount) {
+    throw new Error(`Preboot exemptions freeze violation: uniqueD2GameVaCount=${uniqueD2GameVas.size} != ${f.uniqueD2GameVaCount}`)
+  }
+  if (uniqueVas.size !== f.uniqueVaCount) {
+    throw new Error(`Preboot exemptions freeze violation: uniqueVaCount=${uniqueVas.size} != ${f.uniqueVaCount}`)
+  }
+  if (vaMetadataCount !== f.vaMetadataCount) {
+    throw new Error(`Preboot exemptions freeze violation: vaMetadataCount=${vaMetadataCount} != ${f.vaMetadataCount}`)
+  }
+  if (canonicalSha256 !== f.canonicalSha256) {
+    throw new Error(
+      `Preboot exemptions freeze violation: canonicalSha256=${canonicalSha256} != ${f.canonicalSha256}`,
+    )
+  }
+  if (rawSha256 !== f.rawSha256) {
+    throw new Error(
+      `Preboot exemptions freeze violation: rawSha256=${rawSha256} != ${f.rawSha256}`,
+    )
+  }
+
+  return {
+    schema: parsed.schema,
+    bootFrame: parsed.bootFrame,
+    scenarioCount,
+    totalEntryCount,
+    d2CommonEntryCount,
+    d2GameEntryCount,
+    uniqueVaCount: uniqueVas.size,
+    uniqueD2CommonVaCount: uniqueD2CommonVas.size,
+    uniqueD2GameVaCount: uniqueD2GameVas.size,
+    vaMetadataCount,
+    rawSha256,
+    canonicalSha256,
+  }
+}
+
 let cachedExemptions113c: K6PrebootExemptionsFile113c | null = null
 
 export function loadK6PrebootExemptions113c(): K6PrebootExemptionsFile113c {
   if (cachedExemptions113c === null) {
-    cachedExemptions113c = JSON.parse(
-      readFileSync(K6_PREBOOT_EXEMPTIONS_PATH_113C, 'utf8'),
-    ) as K6PrebootExemptionsFile113c
+    const raw = readFileSync(K6_PREBOOT_EXEMPTIONS_PATH_113C, 'utf8')
+    verifyK6PrebootExemptionsFreeze113c(raw)
+    cachedExemptions113c = JSON.parse(raw) as K6PrebootExemptionsFile113c
   }
   return cachedExemptions113c
 }

@@ -13,6 +13,8 @@ export * from './room-host.ts'
 export * from './net/aoi.ts'
 export * from './net/d2gs-kernel-bridge-113c.ts'
 export * from './net/local-kernel-d2gs-adapter-113c.ts'
+export * from './net/play-recorder-113c.ts'
+export * from './net/play-recording-replay-113c.ts'
 export * from './net/party.ts'
 export * from './net/session.ts'
 export {

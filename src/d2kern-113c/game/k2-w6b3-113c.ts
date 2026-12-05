@@ -57,7 +57,7 @@ import {
   UNIT_GetAlignment113c,
 } from '../common/unit'
 import type { Memory113c as D2KernMemory113c } from '../mem/sparse-memory'
-import { seedRoll } from '../prng'
+import { seedRoll, type D2SeedStrc } from '../prng'
 import {
   AIGENERAL_BroadcastCmdToMinions113c,
   AIGENERAL_GetPackLeaderUnit113c,
@@ -276,23 +276,32 @@ function stepSeed64At113c(m: D2KernMemory113c, pSeed: number): number {
   return newLo
 }
 
+/**
+ * `call 0x6FC21180` (`ecx = pSeed`, `eax = nMax`). Forwards the caller's real seed pointer and bound:
+ * the routine itself returns 0 for `nMax <= 0` without touching `[pSeed]`, otherwise it steps the
+ * 64-bit seed in place. A null `pSeed` with a positive bound faults in the original and is never rolled.
+ */
 function rollSeedAt6FC21180(m: D2KernMemory113c, pSeed: number, nMax: number): number {
   const addr = pSeed >>> 0
   const max = nMax | 0
-  if (addr === 0 || max <= 0) {
-    hitD2GameVa113c(0x6FC21180)
+  if (addr === 0 && max > 0) {
     return 0
   }
-  if (((max - 1) & max) === 0) {
-    hitD2GameVa113c(0x6FC21180)
-    const raw = stepSeed64At113c(m, addr)
-    return (raw & (max - 1)) >>> 0
+  const seed: D2SeedStrc = {
+    get lo(): number {
+      return m.u32(addr) >>> 0
+    },
+    set lo(v: number) {
+      m.setU32(addr, v >>> 0)
+    },
+    get hi(): number {
+      return m.u32((addr + 4) >>> 0) >>> 0
+    },
+    set hi(v: number) {
+      m.setU32((addr + 4) >>> 0, v >>> 0)
+    },
   }
-  const seed = { lo: m.u32(addr) >>> 0, hi: m.u32((addr + 4) >>> 0) >>> 0 }
-  const res = seedRoll(seed, max) >>> 0
-  m.setU32(addr, seed.lo >>> 0)
-  m.setU32((addr + 4) >>> 0, seed.hi >>> 0)
-  return res
+  return seedRoll(seed, max) >>> 0
 }
 
 function getUnitXInline113c(m: D2KernMemory113c, pUnit: number): number {
@@ -464,25 +473,12 @@ function aiIdleWander6FD11B10(
   ) {
     return AI_IdleWander113c(m, pGame >>> 0, pUnit >>> 0, range | 0) | 0
   }
-  hitD2GameVa113c(0x6FD11B10)
-  const u = pUnit >>> 0
-  const x = getUnitXInline113c(m, u)
-  const y = getUnitYInline113c(m, u)
-  const pSeed = (u + 0x20) >>> 0
-  const bl = range & 0xff
-  const axisRoll = stepSeed64At113c(m, pSeed)
-  let dx: number
-  let dy: number
-  if ((axisRoll & 1) !== 0) {
-    dy = SEED_RollLimitedFast113c(m, pSeed, bl) | 0
-    dx = bl
-  } else {
-    dx = SEED_RollLimitedFast113c(m, pSeed, bl) | 0
-    dy = bl
-  }
-  if ((stepSeed64At113c(m, pSeed) & 1) !== 0) dx = (-dx) | 0
-  if ((stepSeed64At113c(m, pSeed) & 1) !== 0) dy = (-dy) | 0
-  return aiApproachTarget6FD12540(m, pGame >>> 0, u, 0, 2, (x + dx) | 0, (y + dy) | 0, 1, 0, hooks) | 0
+  return (
+    AI_IdleWander113c(m, pGame >>> 0, pUnit >>> 0, range | 0, {
+      useModeChangeStrc: true,
+      onMonsterStartMode: hooks?.onMonsterStartMode,
+    }) | 0
+  )
 }
 
 function aiApproachTarget6FD12540(
@@ -511,55 +507,23 @@ function aiApproachTarget6FD12540(
       ? 1
       : 0
   }
-
-  hitD2GameVa113c(0x6FD12540)
-  let mode = nMode | 0
-  if (mode === 0x0f && (STATES_CheckState113c(m, pUnit >>> 0, 0x3c) | 0) !== 0) {
-    const pAiControl = getMonsterAiControlPtr113c(m, pUnit)
-    m.setU32((pAiControl + 0x18) >>> 0, 0)
-    m.setU32((pAiControl + 0x1c) >>> 0, 0)
-    m.setU8((pAiControl + 0x20) >>> 0, 0)
-    mode = 2
-  }
-
-  PATH_SetStepNum113c(m, m.u32(((pUnit >>> 0) + 0x2c) >>> 0), nStepNum | 0)
-
-  const sp = (k2W6B3StackPtr - 0x20) >>> 0
-  k2W6B3StackPtr = sp
-  try {
-    MONSTER_InitModeChangeStrc113c(m, pUnit >>> 0, sp, mode)
-    if ((pTarget >>> 0) !== 0) {
-      m.setU32((sp + 0x08) >>> 0, pTarget >>> 0)
-    } else {
-      m.setU32((sp + 0x0c) >>> 0, nX >>> 0)
-      m.setU32((sp + 0x10) >>> 0, nY >>> 0)
-    }
-    const res = dispatchMonsterStartMode6FC95E10(m, pGame >>> 0, sp, 1, hooks) | 0
-    if (res !== 0) return res
-
-    const flagsByte = dwFlags & 0xff
-    if ((flagsByte & 4) !== 0) {
-      freeUnitType2TimerEvents113c(m, pGame >>> 0, pUnit >>> 0)
-    }
-    if ((flagsByte & 1) !== 0) {
-      const pAiGeneral = getMonsterAiGeneralPtr113c(m, pUnit)
-      if (pAiGeneral !== 0) {
-        m.setU8((pAiGeneral + 8) >>> 0, (m.u8((pAiGeneral + 8) >>> 0) | 0x40) & 0xff)
-      }
-    }
-    if ((flagsByte & 2) !== 0) {
-      const roll = (stepSeed64At113c(m, ((pUnit >>> 0) + 0x20) >>> 0) >>> 0) % 100
-      if (roll < 0x46) {
-        aiIdleWander6FD11B10(m, pGame >>> 0, pUnit >>> 0, 4, hooks)
-        return 1
-      }
-      aiStall6FD122C0(m, pGame >>> 0, pUnit >>> 0, 10, hooks)
-      return 1
-    }
-    return res
-  } finally {
-    k2W6B3StackPtr = (sp + 0x20) >>> 0
-  }
+  return (
+    AI_ApproachTarget113c(
+      m,
+      pGame >>> 0,
+      pUnit >>> 0,
+      pTarget >>> 0,
+      nMode | 0,
+      nX | 0,
+      nY | 0,
+      nStepNum | 0,
+      dwFlags | 0,
+      {
+        useModeChangeStrc: true,
+        onMonsterStartMode: hooks?.onMonsterStartMode,
+      },
+    ) | 0
+  )
 }
 
 function aiFleeFrom6FD12D80(
@@ -582,37 +546,19 @@ function aiFleeFrom6FD12D80(
       ? 1
       : 0
   }
-  hitD2GameVa113c(0x6FD12D80)
-  if ((pFromUnit >>> 0) === 0) return 0
-  const unitX = getUnitXInline113c(m, pUnit)
-  const unitY = getUnitYInline113c(m, pUnit)
-  const fromX = getUnitXInline113c(m, pFromUnit)
-  const fromY = getUnitYInline113c(m, pFromUnit)
-  let sx = 0
-  if ((fromX >>> 0) > (unitX >>> 0)) sx = -1
-  if ((fromX >>> 0) < (unitX >>> 0)) sx = 1
-  let sy = 0
-  if ((fromY >>> 0) > (unitY >>> 0)) sy = -1
-  if ((fromY >>> 0) < (unitY >>> 0)) sy = 1
-
-  const uDist = nDistSteps & 0xff
-  if (uDist > 5) {
-    const pAiControl = getMonsterAiControlPtr113c(m, pUnit)
-    const clampedDist = uDist >= 0x4e ? 0x4d : uDist
-    m.setU8((pAiControl + 0x20) >>> 0, clampedDist)
-  }
-  const flags = (bClearAiThinkOnFail | 0) !== 0 ? 4 : 0
-  return aiApproachTarget6FD12540(
-    m,
-    pGame >>> 0,
-    pUnit >>> 0,
-    0,
-    2,
-    (unitX + imul32(uDist, sx)) | 0,
-    (unitY + imul32(uDist, sy)) | 0,
-    1,
-    flags,
-    hooks,
+  return (
+    AI_FleeFrom113c(
+      m,
+      pGame >>> 0,
+      pUnit >>> 0,
+      pFromUnit >>> 0,
+      nDistSteps | 0,
+      bClearAiThinkOnFail | 0,
+      {
+        useModeChangeStrc: true,
+        onMonsterStartMode: hooks?.onMonsterStartMode,
+      },
+    ) | 0
   )
 }
 
@@ -3489,45 +3435,16 @@ function aiMaintainIdealDist6FD11D90(
       hooks.townNpc,
     )
   }
-  hitD2GameVa113c(0x6FD11D90)
-  const tx = getUnitXInline113c(m, pTarget)
-  const ty = getUnitYInline113c(m, pTarget)
-  const ux = getUnitXInline113c(m, pUnit)
-  const uy = getUnitYInline113c(m, pUnit)
-  let absDx = (tx - ux) | 0
-  if (absDx < 0) absDx = (-absDx) | 0
-  let absDy = (ty - uy) | 0
-  if (absDy < 0) absDy = (-absDy) | 0
-  let denom = (absDx + absDy) | 0
-  if (denom < stepDist) denom = stepDist
-  let stepX = 0
-  let stepY = 0
-  if (denom > 0) {
-    stepX = sdiv32(imul32(absDx, stepDist), denom)
-    stepY = sdiv32(imul32(absDy, stepDist), denom)
-    while (((stepX + stepY) | 0) < stepDist) {
-      stepX = (stepX + 1) | 0
-      stepY = (stepY + 1) | 0
-    }
-  }
-  let sx = 0
-  if (tx > ux) sx = 1
-  else if (tx < ux) sx = -1
-  let sy = 0
-  if (ty > uy) sy = 1
-  else if (ty < uy) sy = -1
-
-  const sp = (k2W6B3StackPtr - 0x20) >>> 0
-  k2W6B3StackPtr = sp
-  try {
-    MONSTER_InitModeChangeStrc113c(m, pUnit >>> 0, sp, nMode | 0)
-    PATH_SetStepNum113c(m, m.u32(((pUnit >>> 0) + 0x2c) >>> 0), 1)
-    m.setU32((sp + 0x0c) >>> 0, (ux + imul32(imul32(sx, stepX), dirSign)) >>> 0)
-    m.setU32((sp + 0x10) >>> 0, (uy + imul32(imul32(sy, stepY), dirSign)) >>> 0)
-    return dispatchMonsterStartMode6FC95E10(m, pGame >>> 0, sp, 1, hooks)
-  } finally {
-    k2W6B3StackPtr = (sp + 0x20) >>> 0
-  }
+  return AI_StepRelativeToTargetUnit113c(
+    m,
+    pGame >>> 0,
+    pUnit >>> 0,
+    pTarget >>> 0,
+    nMaxStep | 0,
+    nMode | 0,
+    nIdealDist | 0,
+    (mem, pg, pModeArgs, bUpd) => dispatchMonsterStartMode6FC95E10(mem, pg, pModeArgs, bUpd, hooks),
+  )
 }
 
 /**

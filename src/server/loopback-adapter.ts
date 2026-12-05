@@ -50,6 +50,7 @@ import {
   LocalKernelD2gsAdapter113c,
   type LocalKernelD2gsAdapterOptions113c,
 } from './net/local-kernel-d2gs-adapter-113c.ts'
+import { PlayRecorder113c } from './net/play-recorder-113c.ts'
 
 export {
   LocalKernelD2gsAdapter113c,
@@ -1044,8 +1045,16 @@ export class LocalLobbyProvider implements LobbyProvider {
       (target && 'areaLevelSource' in target ? target.areaLevelSource : undefined) ??
       this.lastAreaLevelSource
 
+    const recordPlay = target !== undefined && 'recordPlay' in target && target.recordPlay === true
+    if (recordPlay && backend !== 'd2kern-113c') {
+      throw new Error(
+        `LocalLobbyProvider.enterGame: recordPlay requires the d2kern-113c backend (got "${backend}")`,
+      )
+    }
+
     if (backend === 'd2kern-113c') {
       return new LocalKernelD2gsAdapter113c({
+        ...(recordPlay ? { playRecorder: new PlayRecorder113c() } : {}),
         charName: key,
         d2s: d2sBytes,
         difficulty: requestedDifficulty,

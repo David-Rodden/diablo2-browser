@@ -1,14 +1,16 @@
 /**
- * [K6] Grand Slam `4,810 / 4,810 (100.00%)` Real-DLL Verification & `23 / 23` (`31,453` Frames)
- * Longitudinal Closure Interactive Visual Showcase Backend (`tools/oracle/k6-showcase-server.ts`).
+ * [K6] Scenario-Only Real-DLL Audit (`3,516 / 4,810 = 73.10%`) & `23 / 23` (`31,453` Frames,
+ * AST-Gated `F3+ Gap = 0`) Longitudinal Closure Interactive Visual Showcase Backend
+ * (`tools/oracle/k6-showcase-server.ts`).
  *
- * Serves 100% real-time audited & replayed data under `/api/k6-showcase/*`:
- *   - `/api/k6-showcase/overview`    — Aggregate `4,810/4,810` audit summary + 23-scenario catalog.
+ * Serves real-time audited & replayed data under `/api/k6-showcase/*`:
+ *   - `/api/k6-showcase/overview`    — Separate scenario-only & supplemental emitter audit summary + 23-scenario catalog.
  *   - `/api/k6-showcase/replay`      — Live `src/d2kern-113c` replay for any of the 23 K6 scenarios
  *     (`k6` 7 + `k6-s2` 8 + `k6-s3` 8).
  *   - `/api/k6-showcase/audit`       — Full deterministic TypeScript mirror of `audit-dll-coverage.py`
- *     across `manifest-113c.json`, all `.coverage.ndjson.gz` files, all 34 C emitters, and all 9 `D2Game` subsystems.
- *   - `/api/k6-showcase/emitter-src` — Sanitized real C emitter source preview (`tools/oracle/k6-emitter/*.c`).
+ *     across `manifest-113c.json`, all `.coverage.ndjson.gz` files, all 38 supplemental C emitter suites,
+ *     and all 9 `D2Game` subsystems.
+ *   - `/api/k6-showcase/emitter-src` — Sanitized real C emitter source preview (`tools/oracle/k6-<suite>/*.c`).
  *   - `/api/k6-showcase/callgraph`   — All `4,810` functions (`D2Common 1,479` + `D2Game 3,331`) tagged
  *     with subsystem, status, scenarioHit, emitterHit, topoLevel, and kernFile.
  *   - `/api/k6-showcase/fn`          — Live x86 Intel disassembly + AST TS source + callers/callees.
@@ -123,6 +125,9 @@ export interface K6AuditResponse {
 export interface K6OverviewResponse {
   readonly ok: true
   readonly totalFunctions: number
+  readonly totalScenarioExecuted: number
+  readonly d2CommonScenarioExecuted: number
+  readonly d2GameScenarioExecuted: number
   readonly totalVerified: number
   readonly totalEmitterVerified: number
   readonly d2CommonVerified: number
@@ -170,7 +175,7 @@ const D2COMMON_ORDINAL_TO_VA: Readonly<Record<number, number>> = {
 }
 
 const K6_SCENARIO_FOCUS: Readonly<Record<string, string>> = {
-  'k6-bloodmoor-consumables-auras-combat': '战斗、药水、光环（runtimeExecGap = 0）',
+  'k6-bloodmoor-consumables-auras-combat': '战斗、药水、光环',
   'k6-act3-consumables-quest': 'Act 3 黄金鸟 / 蓝·依森古书任务消耗品',
   'k6-druid-skills': '德鲁伊技能树 (221..250)、召唤、变形',
   'k6-assassin-skills': '刺客技能树 (251..280)、陷阱、聚气终结技',
@@ -488,6 +493,9 @@ export function getK6OverviewData(rootDir: string = DEFAULT_REPO_ROOT): K6Overvi
   return {
     ok: true,
     totalFunctions: audit.combined.total,
+    totalScenarioExecuted: audit.d2Common.scenarioExecuted + audit.d2Game.scenarioExecuted,
+    d2CommonScenarioExecuted: audit.d2Common.scenarioExecuted,
+    d2GameScenarioExecuted: audit.d2Game.scenarioExecuted,
     totalVerified: audit.combined.combinedVerified,
     totalEmitterVerified: audit.combined.emitterVerified,
     d2CommonVerified: audit.d2Common.combinedVerified,

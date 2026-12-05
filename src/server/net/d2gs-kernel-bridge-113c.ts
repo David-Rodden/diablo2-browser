@@ -174,6 +174,7 @@ import {
   ROOM_FindRoomContainingSubtile113c,
   SKILLS_GetRecordPtrFast113c,
   SUNIT_AllocUnitData113c,
+  SUNIT_InitUnitSeed113c,
   SUNIT_SetMonsterAlignmentState113c,
   initD2GameGlobalsInMem113c,
 } from '../../d2kern-113c/game/regpop-spawn-113c.ts'
@@ -236,6 +237,7 @@ import {
   D2UnitStrc,
 } from '../../d2kern-113c/mem/layout.generated.ts'
 import { SparseMemory113c, type Memory113c } from '../../d2kern-113c/mem/sparse-memory.ts'
+import { PATH_AllocDynamicPath113c } from '../../d2kern-113c/common/path.ts'
 import { SEED_InitLowSeed113c, SEED_InitSeed113c } from '../../d2kern-113c/prng.ts'
 import {
   hydrateDrlgDataTablesIntoMemory113c,
@@ -275,6 +277,7 @@ import {
   type LocalAreaBootstrapResolver,
   type MemoryStream,
   type ServerEvent,
+  type PacketTap,
 } from '../../netproto/index.ts'
 
 /** Canonical 25fps (`40ms`) server tick interval of `D2Game.dll` v1.13c. */
@@ -672,6 +675,14 @@ export interface D2gsKernelBridgeOptions113c {
    * system packet thread) so `D2gsSession` / `D2gsAdapter` handshakes complete without blocking.
    */
   readonly autoProcessSystemPackets?: boolean
+  /**
+   * Optional passive observer invoked for every inbound C2S packet accepted into a `D2Net` queue,
+   * with the kernel frame at enqueue time (`#2037` Single-Player play recorder). Must not mutate
+   * `packetBytes` or kernel state.
+   */
+  readonly onC2sPacket?:
+    | ((frame: number, queue: 0 | 1, packetBytes: Uint8Array) => void)
+    | undefined
 }
 
 export interface D2gsAttachClientStreamOptions113c {
@@ -698,6 +709,8 @@ export interface D2gsConnectAdapterOptions113c extends D2gsAttachClientStreamOpt
   readonly clock?: Clock
   /** Optional listener registered on `D2gsAdapter` prior to `[0xAF, 0x01]` stream greeting. */
   readonly onEvent?: (ev: ServerEvent) => void
+  /** Optional `PacketTap` handed to the client-side `D2gsSession` (captures the handshake too). */
+  readonly tap?: PacketTap | undefined
 }
 
 export interface UncompressedS2CPacketRecord113c {
@@ -848,6 +861,9 @@ export class D2gsKernelBridge113c {
   private readonly spawnY: number
   private readonly wGameId: number
   private readonly autoProcessSystemPackets: boolean
+  private readonly onC2sPacket:
+    | ((frame: number, queue: 0 | 1, packetBytes: Uint8Array) => void)
+    | undefined
   private extraRevealedRooms: readonly {
     readonly areaId: number
     readonly tileX: number
@@ -910,6 +926,7 @@ export class D2gsKernelBridge113c {
     this.m = options.memory !== undefined ? options.memory : new SparseMemory113c()
     this.tables = options.tables !== undefined ? options.tables : getDefault113cItemDataTables()
     this.autoProcessSystemPackets = options.autoProcessSystemPackets !== false
+    this.onC2sPacket = options.onC2sPacket
     this.extraRevealedRooms =
       options.extraRevealedRooms !== undefined ? options.extraRevealedRooms : []
     this.activeRevealedRooms = []
@@ -1114,8 +1131,10 @@ export class D2gsKernelBridge113c {
       this.wGameId = booted.wGameId
       this.hasFullDrlgWorld = booted.hasFullDrlg
       if (booted.hasFullDrlg) {
-        resolvedSpawnX = booted.spawnX
-        resolvedSpawnY = booted.spawnY
+        const spawn = this.resolveFreshDrlgSpawn(options.spawnX, options.spawnY)
+        this.defaultRoomPtr = spawn.pRoom
+        resolvedSpawnX = spawn.spawnX
+        resolvedSpawnY = spawn.spawnY
       }
     }
     this.spawnX = resolvedSpawnX
@@ -2475,6 +2494,52 @@ export class D2gsKernelBridge113c {
     return out
   }
 
+  /**
+   * Full-DRLG fresh boot, Single Player logon order (`Game.exe`, reproduced by `d2host-113c.exe`):
+   * the freshly created game (Act allocated, no room active, no client) has run its empty frames 1
+   * and 2 by the time the first `0x6B EnterGame` takes effect, and only then is the join spawn
+   * location searched (`DUNGEON_FindFreeSpawnPositionInLevel`), which allocates the spawn rooms.
+   * The join state therefore carries `dwGameFrame == 2` (real DLL frame-2 trace row and snapshot)
+   * with the game seed untouched by rooms, and the first post-join step is frame 3.
+   */
+  private resolveFreshDrlgSpawn(
+    explicitSpawnX: number | undefined,
+    explicitSpawnY: number | undefined,
+  ): { readonly pRoom: number; readonly spawnX: number; readonly spawnY: number } {
+    const m = this.m
+    const pGame = this.pGame
+    this.buildSliceWorld()
+    GAME_UpdateGameFrame113c(m, pGame)
+    GAME_UpdateGameFrame113c(m, pGame)
+
+    const pAct = m.u32((pGame + 0xbc + this.actIdx * 4) >>> 0) >>> 0
+    const pSpawnBuf = m.alloc(16) >>> 0
+    const pOutX = pSpawnBuf
+    const pOutY = (pSpawnBuf + 4) >>> 0
+    m.setU32(pOutX, 0)
+    m.setU32(pOutY, 0)
+    const pSpawnRoom =
+      DUNGEON_FindFreeSpawnPositionInLevel113c(m, pAct, this.areaId, 0, pOutX, pOutY, 2) >>> 0
+    if (pSpawnRoom === 0) {
+      throw new Error(
+        `DUNGEON_FindFreeSpawnPositionInLevel113c failed for act=${this.actIdx} areaId=${this.areaId}`,
+      )
+    }
+    let finalRoom = pSpawnRoom
+    let finalSpawnX = m.u32(pOutX) | 0
+    let finalSpawnY = m.u32(pOutY) | 0
+    if (explicitSpawnX !== undefined && explicitSpawnY !== undefined) {
+      const explicitRoom =
+        ROOM_FindRoomContainingSubtile113c(m, pSpawnRoom, explicitSpawnX | 0, explicitSpawnY | 0) >>> 0
+      if (explicitRoom !== 0) {
+        finalRoom = explicitRoom
+        finalSpawnX = explicitSpawnX | 0
+        finalSpawnY = explicitSpawnY | 0
+      }
+    }
+    return { pRoom: finalRoom, spawnX: finalSpawnX, spawnY: finalSpawnY }
+  }
+
   private buildSliceWorld(): FallenSliceWorld113c {
     const m = this.m
     let pTimer = m.get(this.pGame, D2GameStrc.pTimer) >>> 0
@@ -2702,70 +2767,69 @@ export class D2gsKernelBridge113c {
     // `GAME_CreateNewGame` -> `OBJRGN_AllocObjectControl` (`0x6FC2B9A0`), `QUESTS_AllocAndInitGameQuests`
     // (`0x6FC548A0`), and `NPCS_InitGameNpcControl` (`0x6FCAFBE0`) MUST precede Act allocation so
     // `ACT_AllocGameActAndInitEclipse_6FCBD6F0_113c` sees live `pQuestControl (+0x10F4)`.
-    if (m.u32((pGame + 0x10f0) >>> 0) === 0) {
-      const savedObjGameSeedLo = m.u32((pGame + 0xd0) >>> 0) >>> 0
-      const savedObjGameSeedHi = m.u32((pGame + 0xd4) >>> 0) >>> 0
-      OBJRGN_AllocObjectControl_6FC2B9A0_113c(m, pGame)
-      m.setU32((pGame + 0xd0) >>> 0, savedObjGameSeedLo)
-      m.setU32((pGame + 0xd4) >>> 0, savedObjGameSeedHi)
+    const initNpcControl = (): void => {
+      if (!hasLoadedU32_113c(m, 0x6fd31c0c)) {
+        m.setU32(0x6fd31c0c, 0)
+      }
+      if (!hasLoadedU32_113c(m, 0x6fd31c10)) {
+        m.setU32(0x6fd31c10, 0)
+      }
+      if (!hasLoadedU32_113c(m, 0x6fd301f0)) {
+        m.fill(0x6fd301f0, 0x128, 0)
+      }
+      for (let vIdx = 0; vIdx <= 0x10; vIdx++) {
+        SUNITNPC_BuildVendorStaticTable_6FCAF1B0_113c(m, vIdx)
+      }
+      NPCS_InitGameNpcControl_6FCAFBE0_113c(m, pGame)
     }
-
-    hydrateD2GameQuestDescriptorData113c(m)
-    QUESTS_AllocAndInitGameQuests_6FC548A0_113c(m, pGame)
-
-    if (!hasLoadedU32_113c(m, 0x6fd31c0c)) {
-      m.setU32(0x6fd31c0c, 0)
+    const initQuestControl = (): void => {
+      hydrateD2GameQuestDescriptorData113c(m)
+      QUESTS_AllocAndInitGameQuests_6FC548A0_113c(m, pGame)
     }
-    if (!hasLoadedU32_113c(m, 0x6fd31c10)) {
-      m.setU32(0x6fd31c10, 0)
-    }
-    if (!hasLoadedU32_113c(m, 0x6fd301f0)) {
-      m.fill(0x6fd301f0, 0x128, 0)
-    }
-    for (let vIdx = 0; vIdx <= 0x10; vIdx++) {
-      SUNITNPC_BuildVendorStaticTable_6FCAF1B0_113c(m, vIdx)
-    }
-    NPCS_InitGameNpcControl_6FCAFBE0_113c(m, pGame)
 
     if (cfg.drlgBundleData !== undefined) {
+      // Full-DRLG world: real 1.13c game-creation order of the four `pGame->pGameSeed (+0xD0)` rolls
+      // (DLL frame-2 snapshot): roll 1 -> `MONREG_InitGameMonsterRegionsFromGameSeed`
+      // (`pGame+0xEC`), roll 2 -> `OBJRGN_AllocObjectControl` (object-control seed, mirrored in
+      // `pGame+0x80`), roll 3 -> NPC control, roll 4 -> quest control.
       hydrateDrlgDataTablesIntoMemory113c(m)
       registerDrlgBundleHooks113c(m, cfg.drlgBundleData)
       MONREG_InitGameMonsterRegionsFromGameSeed_6FCEACC0_113c(m, pGame)
+      if (m.u32((pGame + 0x10f0) >>> 0) === 0) {
+        OBJRGN_AllocObjectControl_6FC2B9A0_113c(m, pGame)
+        const pObjectCtrl = m.u32((pGame + 0x10f0) >>> 0) >>> 0
+        m.setU32((pGame + 0x80) >>> 0, m.u32(pObjectCtrl) >>> 0)
+      }
+      initNpcControl()
+      initQuestControl()
+    } else {
+      // Single-room sandbox stand-in (no real-DLL counterpart): keeps its historical game-seed
+      // stream, i.e. `OBJRGN_AllocObjectControl` leaves `pGame->pGameSeed` untouched and quest
+      // control is seeded before NPC control.
+      if (m.u32((pGame + 0x10f0) >>> 0) === 0) {
+        const savedObjGameSeedLo = m.u32((pGame + 0xd0) >>> 0) >>> 0
+        const savedObjGameSeedHi = m.u32((pGame + 0xd4) >>> 0) >>> 0
+        OBJRGN_AllocObjectControl_6FC2B9A0_113c(m, pGame)
+        m.setU32((pGame + 0xd0) >>> 0, savedObjGameSeedLo)
+        m.setU32((pGame + 0xd4) >>> 0, savedObjGameSeedHi)
+      }
+      initQuestControl()
+      initNpcControl()
+    }
+
+    if (cfg.drlgBundleData !== undefined) {
       ACT_AllocGameActAndInitEclipse_6FCBD6F0_113c(m, pGame, cfg.act)
       const pAct = m.u32((pGame + 0xbc + cfg.act * 4) >>> 0) >>> 0
       if (pAct === 0) {
         throw new Error(`ACT_AllocGameActAndInitEclipse_6FCBD6F0_113c failed for act=${cfg.act}`)
       }
-      const pSpawnBuf = m.alloc(16) >>> 0
-      const pOutX = pSpawnBuf
-      const pOutY = (pSpawnBuf + 4) >>> 0
-      m.setU32(pOutX, 0)
-      m.setU32(pOutY, 0)
-      const pSpawnRoom =
-        DUNGEON_FindFreeSpawnPositionInLevel113c(m, pAct, cfg.areaId, 0, pOutX, pOutY, 2) >>> 0
-      if (pSpawnRoom === 0) {
-        throw new Error(
-          `DUNGEON_FindFreeSpawnPositionInLevel113c failed for act=${cfg.act} areaId=${cfg.areaId}`,
-        )
-      }
-      let finalRoom = pSpawnRoom
-      let finalSpawnX = m.u32(pOutX) | 0
-      let finalSpawnY = m.u32(pOutY) | 0
-      if (cfg.explicitSpawnX !== undefined && cfg.explicitSpawnY !== undefined) {
-        const explicitRoom =
-          ROOM_FindRoomContainingSubtile113c(m, pSpawnRoom, cfg.explicitSpawnX | 0, cfg.explicitSpawnY | 0) >>> 0
-        if (explicitRoom !== 0) {
-          finalRoom = explicitRoom
-          finalSpawnX = cfg.explicitSpawnX | 0
-          finalSpawnY = cfg.explicitSpawnY | 0
-        }
-      }
+      // The spawn room is resolved by `resolveFreshDrlgSpawn` after the pre-join frame.
       return {
         pGame,
-        pRoom: finalRoom,
+        pRoom: 0,
         wGameId,
-        spawnX: finalSpawnX,
-        spawnY: finalSpawnY,
+        spawnX: 0,
+        spawnY: 0,
         hasFullDrlg: true,
       }
     }
@@ -2988,6 +3052,7 @@ export class D2gsKernelBridge113c {
       stream: clientStream,
       logon,
       clock: virtualClock,
+      ...(options.tap !== undefined ? { tap: options.tap } : {}),
     })
     const adapter = new D2gsAdapter({
       session,
@@ -3070,6 +3135,9 @@ export class D2gsKernelBridge113c {
     const opcode = packetBytes[0]!
     const queue: 0 | 1 = isSystemQueue0C2sOpcode113c(opcode) ? 0 : 1
     const ok = this.packetSink.enqueueC2SPacket(cid, packetBytes, queue)
+    if (ok && this.onC2sPacket !== undefined) {
+      this.onC2sPacket(this.frame, queue, packetBytes)
+    }
     if (ok && queue === 0 && this.autoProcessSystemPackets) {
       this.pumpSystemQueue0()
       this.flushAllClientQueuesToSink()
@@ -4065,6 +4133,12 @@ export class D2gsKernelBridge113c {
     // `0x03 LoadAct`, matching the captured D2GS join order.
     QUESTS_OnClientJoinGame_6FC55090_113c(m, this.pGame, pPlayer, 0)
 
+    // Save items are deserialized into `pPlayer->pInventory` (`0x6FC74810`) once the client knows
+    // its player unit (`0x59`) and before the spawn rooms activate, so their unit/item seeds take
+    // the game-seed rolls that follow the player's (real 1.13c join order: player, items, room
+    // presets). Streaming `0x9C`/`0x9D` to the client stays in 5a.
+    this.loadInitialItemsIntoKernelInventory(entry)
+
     // 2. `0x03 LoadAct` (12B) + `0x53 EnvironmentSync` (10B) (`0x6FCBD610`)
     CLIENT_SendLoadActAndEnvStatePackets_6FCBD610_113c(m, entry.pClient, this.pGame)
 
@@ -4398,6 +4472,16 @@ export class D2gsKernelBridge113c {
     pRoom: number,
     isPlayer: boolean,
   ): number {
+    if (isPlayer) {
+      // Players get the genuine `D2Common.#11003 PATH_AllocDynamicPath` (`0x6FD86030`) layout:
+      // path type `7`, velocity `0x800`, `nDistMax 0x49`, IDA* init f-score `0x46`, saved step 0.
+      PATH_AllocDynamicPath113c(this.m, 0, pRoom >>> 0, x, y, pUnit >>> 0, 0)
+      const pKernelPath = this.m.get(pUnit, D2UnitStrc.pPath) >>> 0
+      if (pKernelPath === 0) {
+        throw new Error('PATH_AllocDynamicPath113c failed for player unit')
+      }
+      return pKernelPath
+    }
     const m = this.m
     const pPath = m.alloc(D2DynamicPathStrc_SIZE) >>> 0
     m.set(pUnit, D2UnitStrc.pPath, pPath)
@@ -4425,7 +4509,14 @@ export class D2gsKernelBridge113c {
         this.nextUnitId = (curPlrCounter + 1) >>> 0
       }
     }
-    const unitId = this.allocUnitId()
+    // Full-DRLG worlds number players from the per-type `pGame->dwUnitCounter[UNIT_PLAYER]` (`+0x90`)
+    // alone, as the real DLL does, leaving the item counter (`+0xA0`) untouched so the save's items
+    // get GUIDs `1..n` (DLL frame-2 snapshot: 8 starter items, item counter `8`). The single-room
+    // sandbox keeps its shared bridge allocator.
+    const unitId =
+      this.hasFullDrlgWorld && this.pGame !== 0
+        ? ((m.u32((this.pGame + 0x90) >>> 0) + 1) >>> 0)
+        : this.allocUnitId()
     entry.playerUnitId = unitId
     // Keep `pGame->dwUnitCounter[UNIT_PLAYER]` (`+0x90`) at least `unitId` so kernel corpse
     // creation (`PLAYER_CreateCorpseOnDeath_6FC99210_113c`) allocates a distinct corpse GUID.
@@ -4444,11 +4535,26 @@ export class D2gsKernelBridge113c {
     const pAct = m.u32((this.pGame + 0xbc + spawnActIdx * 4) >>> 0) >>> 0
     m.set(pPlayer, D2UnitStrc.nAct, spawnActIdx & 0xff)
     m.set(pPlayer, D2UnitStrc.pAct, pAct)
-    const playerSeed = ((this.initSeedValue ^ Math.imul(unitId, 0x9e3779b1)) >>> 0) || 1
-    SEED_InitSeed113c(m, (pPlayer + 0x20) >>> 0)
-    SEED_InitLowSeed113c(m, (pPlayer + 0x20) >>> 0, playerSeed)
-    m.setU32((pPlayer + 0x28) >>> 0, playerSeed)
-    m.set(pPlayer, D2UnitStrc.dwAnimMode, PLRMODE_NEUTRAL)
+    if (useFullDrlg) {
+      // `SUNIT_AllocUnitData` -> `SUNIT_InitUnitSeed` (`D2Game:0x6FD00110`): the player unit seed is
+      // the next `pGame->pGameSeed (+0xD0)` roll, drawn before the save's items and the spawn
+      // rooms' presets (real 1.13c join order).
+      SUNIT_InitUnitSeed113c(m, pPlayer, (this.pGame + 0xd0) >>> 0)
+    } else {
+      // Single-room sandbox stand-in: historical per-unit seed that leaves the game seed untouched.
+      const playerSeed = ((this.initSeedValue ^ Math.imul(unitId, 0x9e3779b1)) >>> 0) || 1
+      SEED_InitSeed113c(m, (pPlayer + 0x20) >>> 0)
+      SEED_InitLowSeed113c(m, (pPlayer + 0x20) >>> 0, playerSeed)
+      m.setU32((pPlayer + 0x28) >>> 0, playerSeed)
+    }
+    // A player standing in a town level idles in `PLRMODE_TNEUTRAL (5)`, elsewhere in
+    // `PLRMODE_NEUTRAL (1)` (real 1.13c DLL join state in the Rogue Encampment: mode `5`).
+    const spawnAreaId = useFullDrlg ? this.initialAreaId : this.areaId
+    m.set(
+      pPlayer,
+      D2UnitStrc.dwAnimMode,
+      TOWN_AREA_IDS_113C.has(spawnAreaId) ? PLRMODE_TOWN_NEUTRAL : PLRMODE_NEUTRAL,
+    )
     m.setU32((pPlayer + 0x80) >>> 0, this.pGame)
 
     const pPlayerData = m.alloc(D2PlayerDataStrc_SIZE) >>> 0
@@ -4533,10 +4639,9 @@ export class D2gsKernelBridge113c {
       }
     }
 
+    // `PATH_AllocDynamicPath` (`0x6FD86030`) stamps the collision footprint and links the unit into
+    // `pSpawnRoom` itself when the room is non-NULL.
     this.initDynamicPathOnUnit(pPlayer, spawnX, spawnY, pSpawnRoom, true)
-    if (pSpawnRoom !== 0) {
-      UNITROOM_AddUnitToRoom113c(m, pPlayer, pSpawnRoom)
-    }
     this.insertUnitIntoGameHash(pPlayer, UNIT_PLAYER, unitId)
 
     // Create the player's extended stat list with `fpStatChanged = 0` while hydrating base &
@@ -4912,6 +5017,10 @@ export class D2gsKernelBridge113c {
             const s2c26 = new Uint8Array(10 + nameLen + 1 + msgBytes.byteLength + 1)
             s2c26[0] = 0x26
             s2c26[1] = 0x01
+            // `nUnitType = 2` (+0x03) and name colour `1` (+0x09), as emitted by the real 1.13c DLL and
+            // captured from a live D2GS (`26 01 00 02 00000000 00 01 <name>\0 <text>\0`).
+            s2c26[3] = 0x02
+            s2c26[9] = 0x01
             for (let i = 0; i < nameLen; i++) {
               s2c26[10 + i] = entry.charName.charCodeAt(i) & 0x7f
             }

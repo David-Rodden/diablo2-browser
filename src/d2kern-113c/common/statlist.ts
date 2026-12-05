@@ -101,7 +101,11 @@ import {
   SKILLS_GetReqLevel113c,
   STATES_CheckStateMaskOnUnitFast113c,
 } from './skills.ts'
-import { STATLIST_ExpireStateListsOnModeChangeMemPort113c } from './k0-d2common-memports.ts'
+import {
+  STATLIST_AddStatMemPort113c,
+  STATLIST_AddUnitStatMemPort113c,
+  STATLIST_ExpireStateListsOnModeChangeMemPort113c,
+} from './k0-d2common-memports.ts'
 import { DATATBLS_GetHirelingTxtRecordFromActAndDifficulty113c } from '../tables/monster-tbls-113c.ts'
 import { UNITROOM_RefreshUnit113c, UNITS_UpdateAnimFrame113c } from './unit.ts'
 import {
@@ -926,6 +930,46 @@ function hasLoadedU32PtrStatlist113c(m: Memory113c, addr: number): boolean {
   return false
 }
 
+function hasLoadedStatlistMemTables113c(m: Memory113c, statId: number): boolean {
+  if (
+    !hasLoadedU32PtrStatlist113c(m, D2COMMON_SGPT_DATATABLES_VA_113C) ||
+    !hasLoadedU32PtrStatlist113c(m, D2COMMON_GDWBITMASKS_IAT_VA_113C)
+  ) {
+    return false
+  }
+  const sgpt = m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0
+  if (
+    !hasLoadedU32PtrStatlist113c(m, (sgpt + 0xbcc) >>> 0) ||
+    !hasLoadedU32PtrStatlist113c(m, (sgpt + 0xbd4) >>> 0)
+  ) {
+    return false
+  }
+  const iscBase = m.u32((sgpt + 0xbcc) >>> 0) >>> 0
+  const iscCount = m.u32((sgpt + 0xbd4) >>> 0) | 0
+  if (iscBase === 0 || iscCount < 2) return false
+  // Real 1.13c ItemStatCost.bin in RAM stores `wStatId == index` at `+0x00` of every record;
+  // sparse unit/differential test arenas that zero-fill or truncate `pItemStatCostTxt` leave
+  // `[1].wStatId === 0` or leave high stat IDs (e.g. 0x146) unloaded.
+  const rec1 = (iscBase + 0x144) >>> 0
+  if (!hasLoadedByteStatlist113c(m, rec1) || !hasLoadedByteStatlist113c(m, (rec1 + 1) >>> 0)) {
+    return false
+  }
+  if (m.u16(rec1) !== 1) return false
+  const sid = statId | 0
+  if (sid >= 0 && sid < iscCount) {
+    const pIscRec = (iscBase + imul32(sid, 0x144)) >>> 0
+    if (
+      !hasLoadedByteStatlist113c(m, pIscRec) ||
+      !hasLoadedByteStatlist113c(m, (pIscRec + 1) >>> 0) ||
+      !hasLoadedByteStatlist113c(m, (pIscRec + 0x53) >>> 0)
+    ) {
+      return false
+    }
+    if (m.u16(pIscRec) !== (sid & 0xffff)) return false
+  }
+  return true
+}
+
 export function EvalStatWithOps113c(
   m: Memory113c,
   pList: number,
@@ -1569,8 +1613,10 @@ export function STATLIST_AddStat113c(
   layer = 0,
   registry: StatTableRegistry113c = DEFAULT_STAT_REGISTRY_113C,
 ): number {
+  if (registry === DEFAULT_STAT_REGISTRY_113C && hasLoadedStatlistMemTables113c(m, statId)) {
+    return STATLIST_AddStatMemPort113c(m, pList, statId, delta, layer)
+  }
   const d = delta | 0
-  hitD2CommonVa113c(0x6FD8A330)
   if (pList === 0 || d === 0) return 0
   const key = statKey113c(statId, layer)
   const cur = readStatFromArray(m, pList + D2StatListStrc.pStat.off, key)
@@ -1619,8 +1665,10 @@ export function STATLIST_AddUnitStat113c(
   layer = 0,
   registry: StatTableRegistry113c = DEFAULT_STAT_REGISTRY_113C,
 ): number {
+  if (registry === DEFAULT_STAT_REGISTRY_113C && hasLoadedStatlistMemTables113c(m, statId)) {
+    return STATLIST_AddUnitStatMemPort113c(m, pUnit, statId, delta, layer)
+  }
   const d = delta | 0
-  hitD2CommonVa113c(0x6FD8A710)
   if (pUnit === 0 || d === 0) return 0
   const pList = m.get(pUnit, D2UnitStrc.pStatListEx)
   if (pList === 0) return 0
@@ -3189,7 +3237,6 @@ function propagateDeltaMem113c(
 
 function recordModStatMem113c(m: Memory113c, pListEx: number, dwKey: number): void {
   const s = pListEx >>> 0
-  hitD2CommonVa113c(0x6FD88550)
   if (s === 0 || (m.u32((s + 0x10) >>> 0) | 0) >= 0) return
   const statId = (dwKey >> 16) & 0xffff
   if (statId === 6 || statId === 8 || statId === 10 || statId === 13 || statId === 14) return
@@ -3461,7 +3508,7 @@ export function STATLIST_SetBaseStatEx113c(
   }
   propagateDeltaMem113c(m, s, dwKey, delta, pUnit >>> 0)
   if ((m.u32((s + 0x10) >>> 0) | 0) < 0 && m.u32((s + 0x08) >>> 0) === 0) {
-    recordModStatMem113c(m, s, dwKey)
+    STATLIST_RecordModStat113c(m, s, dwKey)
   }
   return 1
 }
@@ -3664,7 +3711,7 @@ export function STATLIST_ClearBaseStats113c(m: Memory113c, pStatList: number): v
           removeStatSlot(m, pBaseHdr, idx)
           propagateDeltaMem113c(m, s, dwKey, negVal, 0)
           if ((m.u32((s + 0x10) >>> 0) | 0) < 0 && m.u32((s + 0x08) >>> 0) === 0) {
-            recordModStatMem113c(m, s, dwKey)
+            STATLIST_RecordModStat113c(m, s, dwKey)
           }
         }
       }
@@ -3737,12 +3784,12 @@ export function STATLIST_RemoveItemDurabilityStatsModHandler113c(
             removeStatSlot(m, pBaseHdr, idx)
             propagateDeltaMem113c(m, pStatList, statKey, negVal, 0)
             if ((m.u32((pStatList + 0x10) >>> 0) | 0) < 0 && m.u32((pStatList + 0x08) >>> 0) === 0) {
-              recordModStatMem113c(m, pStatList, statKey)
+              STATLIST_RecordModStat113c(m, pStatList, statKey)
             }
             if (m.u32(u) === 0) {
               const pTargetList = m.u32((u + 0x5c) >>> 0)
               if (pTargetList !== 0 && (m.u32((pTargetList + 0x10) >>> 0) | 0) < 0) {
-                recordModStatMem113c(m, pTargetList, statKey)
+                STATLIST_RecordModStat113c(m, pTargetList, statKey)
               }
             }
           }
@@ -4037,7 +4084,7 @@ function addStatMem113c(
   }
   propagateDeltaMem113c(m, s, dwKey, delta, 0)
   if ((m.u32((s + 0x10) >>> 0) | 0) < 0 && m.u32((s + 0x08) >>> 0) === 0) {
-    recordModStatMem113c(m, s, dwKey)
+    STATLIST_RecordModStat113c(m, s, dwKey)
   }
 }
 
@@ -4057,7 +4104,7 @@ function setUnitStatMem113c(
     const pTargetList = m.u32((u + 0x5c) >>> 0)
     if (pTargetList !== 0 && (m.u32((pTargetList + 0x10) >>> 0) | 0) < 0) {
       const dwKey = ((nStatId << 16) + (nLayer & 0xffff)) >>> 0
-      recordModStatMem113c(m, pTargetList, dwKey)
+      STATLIST_RecordModStat113c(m, pTargetList, dwKey)
     }
   }
 }
@@ -5276,7 +5323,7 @@ export function ITEMS_AddOrSetStatOnStatList113c(
           m.setU32((pEntry + 4) >>> 0, 1)
           propagateDeltaMem113c(m, ebx, 0x01460000, delta, 0)
           if ((m.u32((ebx + 0x10) >>> 0) | 0) < 0 && m.u32((ebx + 0x08) >>> 0) === 0) {
-            recordModStatMem113c(m, ebx, 0x01460000)
+            STATLIST_RecordModStat113c(m, ebx, 0x01460000)
           }
         }
       }

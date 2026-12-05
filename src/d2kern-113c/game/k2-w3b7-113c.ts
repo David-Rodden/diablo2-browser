@@ -169,7 +169,11 @@ import {
   ITEMS_FindFreeGroundDropCoords_6FC2E930_113c,
   ITEMS_GetDropItemLevel_6FC2E5D0_113c,
 } from './k2-real-itemdrop-113c.js'
-import { MONSTER_StartMode113c as MONSTER_StartModeReal113c } from './k2-real-s2c-combat-113c.js'
+import {
+  MONSTER_StartMode113c as MONSTER_StartModeReal113c,
+  MONSTER_StepPath113c,
+  SUNITDMG_DistributeExperience113c,
+} from './k2-real-s2c-combat-113c.js'
 import {
   DATATBLS_GetItemStatCostRecordFast113c,
   STATES_CreateOrUpdateAuraStatList113c,
@@ -480,60 +484,6 @@ function resolveSgptDataTables113c(m: D2KernMemory113c): number {
     }
   }
   return 0
-}
-
-/** Exact internal `0x6FCFEEE0` (`SUNITDMG_KillMonster`) path for `pAttacker == 0, bAwardExp == 1`. */
-function sunitdmgKillUnit_6FCFEEE0(
-  m: D2KernMemory113c,
-  pGame: number,
-  pDefender: number,
-): void {
-  const def = pDefender >>> 0
-  const game = pGame >>> 0
-  hitD2GameVa113c(0x6FCFEEE0)
-  if (def === 0) return
-  const defType = m.u32(def) | 0
-  if (defType === 1) {
-    const curMode = m.u32((def + 0x10) >>> 0) | 0
-    if (curMode === 0 || curMode === 0x0c) return
-    if ((MONSTATS_CheckFlagBit113c(m, m.u32((def + 4) >>> 0) | 0, 0x0f) | 0) === 0) return
-    SUNITDMG_FreeAttackerCombatList113c(m, def, game)
-    MONSTER_ClearModeEvents113c(m, game, def)
-    UNITS_ChangeAnimMode113c(m, def, 0)
-    m.setU32((def + 0xc4) >>> 0, (m.u32((def + 0xc4) >>> 0) | 0x10000) >>> 0)
-    if (game !== 0) {
-      const nextFrame = ((m.u32((game + 0xa8) >>> 0) | 0) + 1) | 0
-      EVENT_SetEventFull113c(m, game, def, 1, nextFrame, 0, 0, 0)
-    }
-  } else if (defType === 0) {
-    const curMode = m.u32((def + 0x10) >>> 0) | 0
-    if (curMode === 0 || curMode === 0x11) return
-    SUNITDMG_FreeAttackerCombatList113c(m, def, game)
-    MONSTER_ClearModeEvents113c(m, game, def)
-    UNITS_ChangeAnimMode113c(m, def, 0)
-    m.setU32((def + 0xc4) >>> 0, (m.u32((def + 0xc4) >>> 0) | 0x10000) >>> 0)
-  }
-}
-
-/** Exact internal `0x6FD01930` (`MONSTER_StepPath`): returns `1` (moving) or `2` (arrived). */
-function stepMonsterPathRaw_6FD01930(
-  m: D2KernMemory113c,
-  pGame: number,
-  pMonster: number,
-): number {
-  const game = pGame >>> 0
-  const mon = pMonster >>> 0
-  if (game === 0) {
-    throw new D2CommonAssertError('SUnitMove.cpp', 0x72f)
-  }
-  hitD2GameVa113c(0x6FD01930)
-  SUNIT_ValidatePathTargetUnit113c(m, mon, game)
-  const nStepped = PATH_Step113c(m, mon, 0x400) | 0
-  const nRes = nStepped !== 0 ? 1 : 2
-  if ((UNITS_GetPathRoomRefreshFlag113c(m, mon) | 0) !== 0) {
-    SUNIT_UpdateUnitPositionAndRoom113c(m, 0, mon, game)
-  }
-  return nRes
 }
 
 function stepSeed64InPlace113c(m: D2KernMemory113c, pSeed: number): number {
@@ -3522,7 +3472,7 @@ export function MONSTER_NotifyOwnerOrDistributeExpOnDeath_6FC960F0_113c(
       }
     }
 
-    sunitdmgKillUnit_6FCFEEE0(m, pGame >>> 0, pOwner)
+    SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pOwner, 0, 1, true)
   } finally {
     freeStackFrame113c(pCoords)
   }
@@ -3652,7 +3602,6 @@ function startMonsterMode8WithTargetValidation113c(
     const pEffectiveTarget = pTarget === mon ? 0 : pTarget
     m.setU32((sp + 0x08) >>> 0, pEffectiveTarget)
 
-    hitD2GameVa113c(0x6FC95E10)
     MONSTER_StartModeReal113c(m, game, mon, 8, pEffectiveTarget, 0, 0, blPathMode, 1)
 
     const bHasState1 = STATES_CheckState113c(m, mon, 1) | 0
@@ -3726,10 +3675,18 @@ export function MONSTER_StepSkillCastAnim_6FC96F20_113c(
   pGame: number,
   pMonster: number,
   stepPathOverride?: (m: D2KernMemory113c, pMonster: number) => number,
+  hooks?: {
+    readonly onAnimFinished?: ((m: D2KernMemory113c, pGame: number, pMonster: number) => void) | undefined
+    readonly onDoUsedSkillAction?: ((m: D2KernMemory113c, pMonster: number, pGame: number) => void) | undefined
+  },
 ): number {
   hitD2GameVa113c(0x6FC96F20)
   if ((UNITS_HasAnimFinished113c(m, pMonster >>> 0) | 0) !== 0) {
-    MONSTER_EndToAiOrNeutral113c(m, pGame >>> 0, pMonster >>> 0)
+    if (hooks?.onAnimFinished !== undefined) {
+      hooks.onAnimFinished(m, pGame >>> 0, pMonster >>> 0)
+    } else {
+      MONSTER_EndToAiOrNeutral113c(m, pGame >>> 0, pMonster >>> 0)
+    }
     return 2
   }
 
@@ -3742,21 +3699,35 @@ export function MONSTER_StepSkillCastAnim_6FC96F20_113c(
     const nStepRes =
       stepPathOverride !== undefined
         ? stepPathOverride(m, pMonster >>> 0) | 0
-        : stepMonsterPathRaw_6FD01930(m, pGame >>> 0, pMonster >>> 0)
+        : MONSTER_StepPath113c(m, pMonster >>> 0, pGame >>> 0, true) | 0
     if (nStepRes === 2) {
-      SKILLS_SetParam0C113c(m, pSkill, (dwSkillFlags | 2) >>> 0)
-      SKILLS_DoUsedSkillAction113c(m, pMonster >>> 0, pGame >>> 0)
+      if (pSkill !== 0) {
+        SKILLS_SetParam0C113c(m, pSkill, (dwSkillFlags | 2) >>> 0)
+      }
+      if (hooks?.onDoUsedSkillAction !== undefined) {
+        hooks.onDoUsedSkillAction(m, pMonster >>> 0, pGame >>> 0)
+      } else {
+        SKILLS_DoUsedSkillAction113c(m, pMonster >>> 0, pGame >>> 0)
+      }
       bAllowFrameTrigger = 0
     }
   }
 
   const bActionFlag = m.u8((pMonster + 0x4e) >>> 0)
   if (bActionFlag === 4) {
-    SKILLS_DoUsedSkillAction113c(m, pMonster >>> 0, pGame >>> 0)
+    if (hooks?.onDoUsedSkillAction !== undefined) {
+      hooks.onDoUsedSkillAction(m, pMonster >>> 0, pGame >>> 0)
+    } else {
+      SKILLS_DoUsedSkillAction113c(m, pMonster >>> 0, pGame >>> 0)
+    }
   } else if (bAllowFrameTrigger !== 0) {
     const bInSkillMode = (m.u32((pMonster + 0xc4) >>> 0) >>> 6) & 1
     if (bInSkillMode === 0 && (bActionFlag === 1 || bActionFlag === 2)) {
-      SKILLS_DoUsedSkillAction113c(m, pMonster >>> 0, pGame >>> 0)
+      if (hooks?.onDoUsedSkillAction !== undefined) {
+        hooks.onDoUsedSkillAction(m, pMonster >>> 0, pGame >>> 0)
+      } else {
+        SKILLS_DoUsedSkillAction113c(m, pMonster >>> 0, pGame >>> 0)
+      }
     }
   }
 

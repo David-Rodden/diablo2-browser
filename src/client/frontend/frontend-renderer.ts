@@ -439,6 +439,12 @@ export function shouldRenderMenuFrame(
   return false
 }
 
+/**
+ * `#2037` Single Player `char_select` "record this game" checkbox hit box (800x600 frontend space).
+ * Sits in the empty strip between the roster frame and the bottom button row.
+ */
+export const SINGLE_PLAYER_RECORD_CHECKBOX = { x: 240, y: 548, w: 150, h: 20 } as const
+
 export class FrontendRenderer {
   readonly canvas: HTMLCanvasElement
   readonly ctx: CanvasRenderingContext2D
@@ -2851,6 +2857,18 @@ export class FrontendRenderer {
       }
     }
 
+    // `#2037` Single Player "record this game" option (web-port developer tool, not a 1.13c control).
+    if (this.state.playMode === 'single') {
+      const recordOn = this.state.recordSinglePlayer === true
+      this.drawCheckbox(
+        SINGLE_PLAYER_RECORD_CHECKBOX.x,
+        SINGLE_PLAYER_RECORD_CHECKBOX.y,
+        recordOn,
+        isChiFrontendActive() ? '錄製本局' : 'Record Game',
+        recordOn ? 1 : 4,
+      )
+    }
+
     for (const btn of this.getActiveButtons()) {
       this.drawButton(btn)
     }
@@ -3459,6 +3477,17 @@ export class FrontendRenderer {
 
     if (this.state.stage === 'char_select') {
       this.setActiveInput(null, false)
+      if (
+        this.state.playMode === 'single' &&
+        x >= SINGLE_PLAYER_RECORD_CHECKBOX.x &&
+        x <= SINGLE_PLAYER_RECORD_CHECKBOX.x + SINGLE_PLAYER_RECORD_CHECKBOX.w &&
+        y >= SINGLE_PLAYER_RECORD_CHECKBOX.y &&
+        y <= SINGLE_PLAYER_RECORD_CHECKBOX.y + SINGLE_PLAYER_RECORD_CHECKBOX.h
+      ) {
+        this.onPlaySound?.(4)
+        this.state.recordSinglePlayer = this.state.recordSinglePlayer !== true
+        return
+      }
       const maxSteps = getCharSelectMaxScrollStep(this.state.roster.length)
       if (maxSteps > 0 && x >= 581 && x <= 602 && y >= 85 && y <= 457) {
         this.onPlaySound?.(4)

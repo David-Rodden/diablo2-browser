@@ -646,15 +646,16 @@ export function MONAI_PutridDefilerThink_6FCC7290_113c(
     m.fill(sp, 0x24, 0)
     m.setU32(sp, 0)
     m.setU32((sp + 4) >>> 0, 0x19)
-    hitD2GameVa113c(0x6FCD17B0)
-    pCandidate = MONAI_ForEachUnitInNonTownAdjacentRoomsWithPlayer_6FCD0CE0_113c(
-      m,
-      pUnit >>> 0,
-      0x6fcc4180,
-      pGame >>> 0,
-      sp,
-      MONAI_MatchImpregnatableMonsterWithin25Callback_6FCC4180_113c,
-    ) >>> 0
+    pCandidate =
+      AITARGET_ScanUnitsByModeTable113c(
+        m,
+        1,
+        sp,
+        pGame >>> 0,
+        pUnit >>> 0,
+        0x6fcc4180,
+        MONAI_MatchImpregnatableMonsterWithin25Callback_6FCC4180_113c,
+      ) >>> 0
   } finally {
     k2W4B7StackPtr = (sp + 0x28) >>> 0
   }
@@ -1441,6 +1442,7 @@ export function MONSTER_MorphMonsterClassId_6FCCFC50_113c(
   pGame: number,
   nNewClassId: number,
   nAnimMode: number,
+  dllAbi = false,
 ): number {
   hitD2GameVa113c(0x6FCCFC50)
   if (pUnit === 0 || m.u32(pUnit >>> 0) !== 1 || (nNewClassId | 0) < 0) return 0;
@@ -1459,7 +1461,7 @@ export function MONSTER_MorphMonsterClassId_6FCCFC50_113c(
   const dwUnitId = m.u32((pUnit + 0x0c) >>> 0);
   MONSTER_DestroyMonsterUnit113c(m, pGame, pUnit);
   m.setU32((pUnit + 0x04) >>> 0, nNewClassId >>> 0);
-  MONSTER_InitMonsterUnit113c(m, pUnit, pRoom, pGame, dwUnitId);
+  MONSTER_InitMonsterUnit113c(m, pUnit, pRoom, pGame, dwUnitId, dllAbi);
   UNITS_ChangeAnimMode113c(m, pUnit, nAnimMode);
   return 1;
 }

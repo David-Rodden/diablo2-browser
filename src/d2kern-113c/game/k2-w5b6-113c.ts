@@ -119,7 +119,7 @@ import {
   UNITFINDS_InitUnitFindData113c,
 } from '../common/unit-finds'
 import { WAYPOINT_GetWaypointNoFromLevelId113c, WAYPOINT_GetWaypointState113c } from '../common/waypoint'
-import { SEED_InitLowSeed113c, SEED_InitSeed113c, seedRoll } from '../prng'
+import { SEED_InitLowSeed113c, SEED_InitSeed113c, seedRoll, type D2SeedStrc } from '../prng'
 import {
   DATATBLS_AdjustMonsterPresetIndex113c,
   DATATBLS_GetItemsTxtRecordByCode113c,
@@ -131,7 +131,6 @@ import {
   DATATBLS_GetMonsterChainInfo113c,
   DATATBLS_GetSuperUniquesTxtRecord113c,
 } from '../tables/monster-tbls-113c'
-import { MONSTER_DestroyMonsterUnit113c } from './a1c-post150-f150-f276-113c'
 import {
   SKILLS_ApplyProgressiveAttackRatingAndPhysBonuses113c,
   SKILLS_ApplyProgressiveChargesToDamage113c,
@@ -157,6 +156,7 @@ import {
   MONSTER_StartMode113c,
   SUNITDMG_ExecuteEvents113c,
   SUNITDMG_FillDamageValues113c,
+  SUNITDMG_TriggerBlockEvents113c,
 } from './combat-a1c-113c'
 import {
   AIGENERAL_PopAiCommand113c,
@@ -229,6 +229,7 @@ import {
 } from './k2-w4b6-113c'
 import {
   AI_CalcApproxDistFromUnitToCoords_6FCD0980_113c,
+  MONSTER_MorphMonsterClassId_6FCCFC50_113c,
 } from './k2-w4b7-113c'
 import { SUNIT_IsDeadOrDying113c, UNITS_ChangeAnimMode113c } from './monster-events'
 import { OBJECTS_InitObjectUnit113c } from './objects-populate-113c'
@@ -241,7 +242,6 @@ import {
   MONSTER_AddSkillToUnit113c,
   MONSTER_GetBaseIdFromUnit113c,
   MONSTER_GetDifficultyAndPlayerBonus113c,
-  MONSTER_InitMonsterUnit113c,
   MONSTER_SpawnAtCoords113c,
   ROOM_FindRoomContainingSubtile113c,
   SEED_RollLimitedFast113c,
@@ -357,18 +357,32 @@ function rollSeedInlineMod113c(m: D2KernMemory113c, pSeed: number, nMax: number)
   return (newLo % uMax) | 0
 }
 
+/**
+ * `call 0x6FC21180` (`ecx = pSeed`, `eax = nMax`). Forwards the caller's real seed pointer and bound:
+ * the routine itself returns 0 for `nMax <= 0` without touching `[pSeed]`, otherwise it steps the
+ * 64-bit seed in place. A null `pSeed` with a positive bound faults in the original and is never rolled.
+ */
 function rollSeedAt6FC21180(m: D2KernMemory113c, pSeed: number, nMax: number): number {
   const addr = pSeed >>> 0
   const max = nMax | 0
-  if (addr === 0 || max <= 0) {
-    hitD2GameVa113c(0x6FC21180)
+  if (addr === 0 && max > 0) {
     return 0
   }
-  const seed = { lo: m.u32(addr) >>> 0, hi: m.u32((addr + 4) >>> 0) >>> 0 }
-  const res = seedRoll(seed, max) | 0
-  m.setU32(addr, seed.lo >>> 0)
-  m.setU32((addr + 4) >>> 0, seed.hi >>> 0)
-  return res
+  const seed: D2SeedStrc = {
+    get lo(): number {
+      return m.u32(addr) >>> 0
+    },
+    set lo(v: number) {
+      m.setU32(addr, v >>> 0)
+    },
+    get hi(): number {
+      return m.u32((addr + 4) >>> 0) >>> 0
+    },
+    set hi(v: number) {
+      m.setU32((addr + 4) >>> 0, v >>> 0)
+    },
+  }
+  return seedRoll(seed, max) | 0
 }
 
 function getUnitSubtileXInline(m: D2KernMemory113c, pUnit: number): number {
@@ -2953,26 +2967,9 @@ export function MONAI_BaalThroneThink_6FCC8430_113c(
 
     if (waveIdx >= 5) {
       // 0x6FCC8555..0x6FCC8577: MONSTER_MorphMonsterClassId(pUnit, pGame, 0x22f, 1) (`0x6FCCFC50` -> `0x6FCD0320` dllAbi)
-      hitD2GameVa113c(0x6FCCFC50)
       const uPtr = pUnit >>> 0
       const gPtr = pGame >>> 0
-      const pTablesMorph = getSgptDataTablesPtr(m)
-      const nMonStatsMorph = pTablesMorph !== 0 ? rdI32(m, (pTablesMorph + 0xa80) >>> 0) : 0
-      const pMonStatsBaseMorph = pTablesMorph !== 0 ? (m.u32((pTablesMorph + 0xa78) >>> 0) >>> 0) : 0
-      const pMorphTxt =
-        pMonStatsBaseMorph !== 0 && 0x22f < nMonStatsMorph
-          ? ((pMonStatsBaseMorph + imul32(0x22f, 0x1a8)) >>> 0)
-          : 0
-      const pMasksMorph = m.u32(D2GAME_IAT_GDW_BITMASKS_VA_113C >>> 0) >>> 0
-      const mask1Morph = pMasksMorph !== 0 ? m.u8((pMasksMorph + 0x04) >>> 0) : 0x02
-      if (uPtr !== 0 && m.u32(uPtr) === 1 && pMorphTxt !== 0 && (m.u8((pMorphTxt + 0x0f) >>> 0) & mask1Morph) !== 0) {
-        const pRoomMorph = UNITS_GetRoom113c(m, uPtr) >>> 0
-        const dwUnitIdMorph = m.u32((uPtr + 0x0c) >>> 0) >>> 0
-        MONSTER_DestroyMonsterUnit113c(m, gPtr, uPtr)
-        m.setU32((uPtr + 0x04) >>> 0, 0x22f)
-        MONSTER_InitMonsterUnit113c(m, uPtr, pRoomMorph, gPtr, dwUnitIdMorph, true)
-        UNITS_ChangeAnimMode113c(m, uPtr, 1)
-      }
+      MONSTER_MorphMonsterClassId_6FCCFC50_113c(m, uPtr, gPtr, 0x22f, 1, true)
       const pNewAiGen = MONSTER_GetAiGeneralPtr_6FC218E0_113c(m, uPtr) >>> 0
       AI_InitMonsterAiThinkFn113c(m, uPtr, gPtr, pNewAiGen, 0)
       STATES_ToggleGfxStateFlag113c(m, uPtr, 0x8e, 1)
@@ -4495,48 +4492,6 @@ export function PLRMODES_SyncBaseStatsToOtherClient_6FCED0E0_113c(
 }
 
 
-const PLAYER_MODE_P0D_ACTION_BYTE_6FD22CE4: readonly number[] = [
-  8, 7, 1, 23, 6, 7, 1, 21, 21, 18, 21, 21, 21, 21, 21, 21, 21, 9, 21,
-]
-
-function sendPacket0DPlayerStop6FCEB950(
-  m: D2KernMemory113c,
-  pUnit: number,
-  pClient: number,
-  nPlayerMode: number,
-): void {
-  const hitClass = m.u8((pUnit + 0xb0) >>> 0)
-  hitD2GameVa113c(0x6FCEB950)
-  const modeIdx = nPlayerMode | 0
-  let actionByte = 0
-  const memVal = readOptionalGlobalU32(m, (0x6fd22ce4 + modeIdx * 12) >>> 0, 0)
-  if (memVal !== 0) {
-    actionByte = memVal & 0xff
-  } else if (modeIdx >= 0 && modeIdx < PLAYER_MODE_P0D_ACTION_BYTE_6FD22CE4.length) {
-    actionByte = PLAYER_MODE_P0D_ACTION_BYTE_6FD22CE4[modeIdx]! & 0xff
-  }
-  const lifePct = STATLIST_GetUnitLifePercent113c(m, pUnit >>> 0) & 0xff
-  const uy = getUnitSubtileYInline(m, pUnit >>> 0) & 0xffff
-  const ux = getUnitSubtileXInline(m, pUnit >>> 0) & 0xffff
-  const unitId = m.u32((pUnit + 0x0c) >>> 0) >>> 0
-
-  const sp = allocScratch(m, 0x10)
-  try {
-    m.fill(sp, 0x10, 0)
-    m.setU8(sp, 0x0d)
-    m.setU8((sp + 0x01) >>> 0, 0)
-    m.setU32((sp + 0x02) >>> 0, unitId)
-    m.setU8((sp + 0x06) >>> 0, actionByte)
-    m.setU16((sp + 0x07) >>> 0, ux)
-    m.setU16((sp + 0x09) >>> 0, uy)
-    m.setU8((sp + 0x0b) >>> 0, hitClass)
-    m.setU8((sp + 0x0c) >>> 0, lifePct)
-    NET_QueuePacketToClientBuffer113c(m, pClient >>> 0, 1, sp, 0x0d)
-  } finally {
-    freeScratch(m, 0x10)
-  }
-}
-
 /**
  * Queues S2C `0x0D` (`PLAYER_STOP`) for `(pUnit, nPlayerMode)` to `pClient` (`0x6FCEB950`), and
  * when `pClient`'s own player unit is `pUnit`, syncs stat `0xAF` (`175`) via `0x6FCEC2F0`.
@@ -4550,7 +4505,7 @@ export function PLRMODES_SendPlayerStop0DAndSyncStatAF_6FCED2C0_113c(
   nPlayerMode: number,
 ): void {
   hitD2GameVa113c(0x6FCED2C0)
-  sendPacket0DPlayerStop6FCEB950(m, pUnit >>> 0, pClient >>> 0, nPlayerMode | 0)
+  SUNITDMG_TriggerBlockEvents113c(m, pClient >>> 0, pUnit >>> 0, undefined, nPlayerMode | 0, true)
   if (pClient === 0) throw new D2CommonAssertError('PlrModes.cpp', 0xfb)
   const pClientPlayer = resolveClientPlayerUnitInline(m, pClient >>> 0)
   if ((pUnit >>> 0) === pClientPlayer) {

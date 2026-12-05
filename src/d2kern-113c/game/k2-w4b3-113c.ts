@@ -1014,7 +1014,6 @@ export function MONUMOD_PropagatePackDeathToBoss_6FC43BF0_113c(
       } else if (hooks !== undefined && hooks.onMonsterStartMode_6FC95E10 !== undefined) {
         hooks.onMonsterStartMode_6FC95E10(m, ebp, pModeChange, 1)
       } else {
-        hitD2GameVa113c(0x6FC95E10)
         MONSTER_StartModeReal113c(m, ebp, ediBoss, 0, 0, 0, 0)
       }
     } finally {

@@ -2785,49 +2785,16 @@ export function rollHitAndAllocKickProgressiveCombatFixed113c(
   nSkillLevel: number,
   bForceKnockbackFlags: number,
 ): number {
-  void SKILLS_RollHitAndAllocKickProgressiveCombat_6FCB2BB0_113c
-  hitD2GameVa113c(0x6FCB2BB0)
-  const att = pAttacker >>> 0
-  const def = pDefender >>> 0
-  const game = pGame >>> 0
-  const skillId = nSkillId | 0
-  const slvl = nSkillLevel | 0
-  const nToHit =
-    ((SKILLS_GetSkillToHitBonus113c(m, att, skillId, slvl) | 0) +
-      (STATLIST_GetUnitStat113c(m, att, 0x145, 0) | 0)) |
-    0
-  const pDmg = allocScratch(m, 0x70)
-  try {
-    for (let i = 0; i < 0x1c; i += 1) m.setU32((pDmg + i * 4) >>> 0, 0)
-    let wFlags = SUNITDMG_RollMeleeToHitAndBlock_6FCFE5A0_113c(m, att, def, game, nToHit, 0) & 0xffff
-    m.setU16((pDmg + 0x04) >>> 0, wFlags)
-    if ((wFlags & 1) !== 0) {
-      if ((bForceKnockbackFlags | 0) !== 0) {
-        wFlags = (wFlags | 0x0c) & 0xffff
-        m.setU16((pDmg + 0x04) >>> 0, wFlags)
-      }
-      let pRow = 0
-      if (skillId >= 0) {
-        const pTables = getSgptDataTablesPtr(m)
-        if (pTables !== 0 && skillId < (m.u32((pTables + 0xba0) >>> 0) | 0)) {
-          const pBase = m.u32((pTables + 0xb98) >>> 0) >>> 0
-          pRow = (pBase + imul32(skillId, 0x23c)) >>> 0
-        }
-      }
-      let physPct = 0
-      if (pRow !== 0 && slvl > 0) {
-        physPct = ((m.u32((pRow + 0x148) >>> 0) | 0) + imul32((slvl - 1) | 0, (m.u32((pRow + 0x14c) >>> 0) | 0))) | 0
-      }
-      m.setU32((pDmg + 0x0c) >>> 0, physPct >>> 0)
-      calcKickAndProgressiveFinishDamageFixed113c(m, att, game, pDmg, def, skillId, slvl)
-    }
-    let srcDam = m.u8(((pSkillsTxt >>> 0) + 0x1a5) >>> 0)
-    m.setU32((pDmg + 0x60) >>> 0, 1)
-    if (srcDam === 0) srcDam = 0x80
-    return SUNITDMG_AllocCombat113c(m, game, att, def, pDmg, srcDam) >>> 0
-  } finally {
-    freeScratch(0x70)
-  }
+  return SKILLS_RollHitAndAllocKickProgressiveCombat_6FCB2BB0_113c(
+    m,
+    nSkillId,
+    pGame,
+    pAttacker,
+    pDefender,
+    pSkillsTxt,
+    nSkillLevel,
+    bForceKnockbackFlags,
+  )
 }
 
 /**

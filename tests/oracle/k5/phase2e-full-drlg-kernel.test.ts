@@ -1045,7 +1045,10 @@ describe('[K5 / #2031] Phase 2E-2 Full Kernel DRLG Live Bridge/Adapter Cutover',
       const rw = m.get(pRoom, D2ActiveRoomStrc.nSubtileWidth) | 0
       const rh = m.get(pRoom, D2ActiveRoomStrc.nSubtileHeight) | 0
       expect(startX >= rx && startX < rx + rw && startY >= ry && startY < ry + rh).toBe(true)
-      expect(COLLISION_CheckMaskWithPattern1_113c(m, pRoom, startX, startY, 2, 0x1c09) & 0xffff).toBe(0)
+      // A standing player's own `PATH_AddUnitCollisionFootprint` (`0x6FD859D0`) stamp is `0x1080` under
+      // its size-2 pattern (real 1.13c DLL frame-2 snapshot); within the `0x1C09` move-test mask only
+      // that `0x1000` player bit may be set, i.e. no wall / object / door blocks the spawn tile.
+      expect(COLLISION_CheckMaskWithPattern1_113c(m, pRoom, startX, startY, 2, 0x1c09) & 0xffff).toBe(0x1000)
 
       let walkTargetX = startX + 4
       let walkTargetY = startY

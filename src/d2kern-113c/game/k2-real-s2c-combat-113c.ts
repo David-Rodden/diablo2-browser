@@ -24,6 +24,7 @@ import {
   D2UnitStrc,
 } from '../mem/layout.generated.ts'
 import { seedNext, seedRoll, type D2SeedStrc } from '../prng.ts'
+import { hasLoadedU32_113c } from '../common/fog-linker-113c.ts'
 import { D2CommonAssertError } from '../common/inline-helpers.ts'
 import { imul32, mulDiv113c, sar32, sdiv32 } from '../common/int-math.ts'
 import { COLLISION_CheckMaskWithPattern2_113c } from '../common/collision.ts'
@@ -242,6 +243,7 @@ import { SUNIT_GetServerUnit113c } from './game-strc.ts'
 import {
   MONMODE_EnterAnimMode10_6FC94C90_113c,
   MONMODE_EnterMode11AndScheduleEndAnim15_6FC96700_113c,
+  MONMODE_EnterSequenceMode14_6FC954E0_113c,
 } from './k2-w2b3-113c.ts'
 import { SUNITDMG_GetDefenderColdEffect113c } from './k2-combat-core-w1-113c.ts'
 import {
@@ -412,6 +414,7 @@ import { SUNIT_GetOwnerUnit113c } from './k2-sunit-spawn-w1-113c.ts'
 import { SKILLS_SpawnBlazeTrailMissileOnStep_6FC639A0_113c } from './k2-w3b4-113c.ts'
 import {
   MONSTER_ApplyRoomCrushDamageToNearbyPlayers_6FC955C0_113c,
+  MONSTER_ModeChangeCorpse_6FC95460_113c,
   MONSTER_NotifyOwnerOrDistributeExpOnDeath_6FC960F0_113c,
 } from './k2-w3b7-113c.ts'
 import {
@@ -426,7 +429,13 @@ import {
   PLAYER_GetEquippedWeapon113c,
   SKILLS_GetFlags113c,
   SUNIT_ScheduleModeAnimEvents113c,
+  type FallenSliceWorld113c,
 } from './replay-kernel-113c.ts'
+import {
+  PLAYER_StartModeAtCoords113c,
+  PLAYER_StartModeOnUnit113c,
+} from './c2s-packet-113c.ts'
+import { AI_FindTargetOrUnstickOverlap_6FD13150_113c } from './k2-w5b10-113c.ts'
 import { MONTYPE_TestNestedBit_6FC21620_113c } from './k2-laneH-0x6fc2-w1-113c.ts'
 import { SUNITDMG_AddManaToUnitClamped_6FCFAE70_113c } from './k2-w2b8-113c.ts'
 import { PETS_FindPetArgByGuid_6FCB6570_113c } from './k2-w4b5-113c.ts'
@@ -516,7 +525,8 @@ export const D2GAME_XP_RATIO_OVER_6FD1A048: readonly number[] = [
 
 const D2GAME_DEATH_OVERLAY_ROTOR_VA_113C = 0x6fd31f98
 const D2GAME_BLOCK_ACTION_MODES_6FD22CE4: readonly number[] = [
-  0x08, 0x07, 0x01, 0x17, 0x06, 0x07, 0x01, 0x15, 0x15, 0x12, 0x15, 0x15, 0x15, 0x15,
+  0x08, 0x07, 0x01, 0x17, 0x06, 0x07, 0x01, 0x15, 0x15, 0x12,
+  0x15, 0x15, 0x15, 0x15, 0x15, 0x15, 0x15, 0x09, 0x15, 0x14,
 ]
 const D2GAME_GETHIT_DIVISOR_BY_HITTYPE_113C: readonly number[] = [
   16, 8, 16, 32, 64, 8, 16, 32, 16, 8, 8, 16,
@@ -574,48 +584,14 @@ function applySingleChannelResistanceDll113c(
     m.setU32(dmgPtr, 0)
     return 0
   }
-  hitD2GameVa113c(0x6FCFB3C0)
   const att = m.u32((combat + 0x08) >>> 0) >>> 0
   const def = m.u32((combat + 0x0c) >>> 0) >>> 0
-  const bDefNonHireMon = m.u32((combat + 0x14) >>> 0) | 0
-  let res = resStat !== -1 ? (STATLIST_GetUnitStat113c(m, def, resStat, 0) | 0) : 0
-  if (pierceStat !== -1 && (res < 100 || bDefNonHireMon === 0)) {
-    const pierce = STATLIST_GetUnitStat113c(m, att, pierceStat, 0) | 0
-    if (pierce !== 0) res = (res - pierce) | 0
-  }
-  if (bDefNonHireMon === 0 && resStat !== 0x24 && resStat !== 0x25) {
-    const pGame = m.u32(combat) >>> 0
-    if (m.u32((pGame + 0x70) >>> 0) !== 0) {
-      const pMonLvl = m.u32((combat + 4) >>> 0) >>> 0
-      res = (res + (m.u32(pMonLvl) | 0)) | 0
-    } else {
-      const diff = m.u8((pGame + 0x6d) >>> 0)
-      if (diff === 1) res = (res - 0x14) | 0
-      else if (diff === 2) res = (res - 0x32) | 0
-    }
-  }
-  if (res <= 0) {
-    if (res <= -100) res = -100
-  } else {
-    if (bDefNonHireMon === 0) {
-      let cap =
-        maxResStat === -1
-          ? resStat === 0x24
-            ? 0x32
-            : 0x4b
-          : ((STATLIST_GetUnitStat113c(m, def, maxResStat, 0) | 0) + 0x4b) | 0
-      if (maxResStat !== -1 && cap >= 0x5f) cap = 0x5f
-      if (res <= -100) res = -100
-      if (res >= cap) res = cap
-    }
-    if (
-      resStat === 0x24 &&
-      STATES_CheckState113c(m, att, 0x2f) !== 0 &&
-      MONSTERS_IsDemonOrUndead113c(m, def) !== 0
-    ) {
-      res = 0
-    }
-  }
+  let res =
+    SUNITDMG_GetEffectiveResistance113c(m, def, resStat, att, {
+      pCombat: combat,
+      maxResStat,
+      pierceStat,
+    }) | 0
 
   if (bSkipAbsorb !== 0) {
     if (res > 0) res = 0
@@ -627,22 +603,7 @@ function applySingleChannelResistanceDll113c(
     dmgVal = mulDiv113c(100 - effRes, dmgVal, 100) | 0
   }
   if (bSkipAbsorb === 0) {
-    hitD2GameVa113c(0x6FCFAD00)
-    if (absPctStat !== -1) {
-      let absPct = STATLIST_GetUnitStat113c(m, def, absPctStat, 0) | 0
-      if (absPct >= 0x28) absPct = 0x28
-      if (absPct > 0) {
-        const abs = mulDiv113c(absPct, dmgVal, 100) | 0
-        m.setU32((pDmg + 0x48) >>> 0, ((m.u32((pDmg + 0x48) >>> 0) | 0) + abs) >>> 0)
-        dmgVal = (dmgVal - abs) | 0
-      }
-    }
-    const flat = (STATLIST_GetUnitStat113c(m, def, absFlatStat, 0) | 0) << 8
-    if (flat > 0) {
-      const take = flat < dmgVal ? flat : dmgVal
-      m.setU32((pDmg + 0x48) >>> 0, ((m.u32((pDmg + 0x48) >>> 0) | 0) + take) >>> 0)
-      dmgVal = (dmgVal - take) | 0
-    }
+    dmgVal = SUNITDMG_ApplyElementalAbsorb113c(m, def, dmgVal, absPctStat, absFlatStat, pDmg, true) | 0
   }
   m.setU32(dmgPtr, dmgVal >>> 0)
   return dmgVal >>> 0
@@ -1312,6 +1273,7 @@ export function PLAYER_ConsumeStackableWeaponQuantity_6FC98DD0_113c(
   pWeapon: number,
   exactDllMode = false,
 ): number {
+  hitD2GameVa113c(0x6FC98DD0)
   const game = pGame >>> 0
   const plr = pPlayer >>> 0
   const wpn = pWeapon >>> 0
@@ -1434,12 +1396,10 @@ export function PLAYER_ConsumeDualHandWeaponQuantity_6FC99100_113c(
     PLAYER_SnapshotHandSkillsToStruct113c(m, pPlayer, pSnap)
     const pRight = findItemInInventoryByBodyLocK2(m, pInv, 4)
     if (pRight !== 0) {
-      hitD2GameVa113c(0x6FC98DD0)
       PLAYER_ConsumeStackableWeaponQuantity_6FC98DD0_113c(m, pGame, pPlayer, pRight, true)
     }
     const pLeft = findItemInInventoryByBodyLocK2(m, pInv, 5)
     if (pLeft !== 0 && pLeft !== pRight) {
-      hitD2GameVa113c(0x6FC98DD0)
       PLAYER_ConsumeStackableWeaponQuantity_6FC98DD0_113c(m, pGame, pPlayer, pLeft, true)
     }
     PLAYER_AdvanceSkillModeFrame113c(m, 0, pPlayer, pSnap)
@@ -1493,7 +1453,6 @@ export function PLAYER_StartModeSkill113c(
   pTarget = 0,
   weaponClassCode = '1HS',
 ): number {
-  hitD2GameVa113c(0x6FC98DD0)
   if (pGame !== 0 && m.u32(pGame >>> 0) === 4 && (mode | 0) > 0x100) {
     return PLAYER_ConsumeStackableWeaponQuantity_6FC98DD0_113c(m, pPlayer, mode, pGame, true)
   }
@@ -2008,8 +1967,61 @@ export function SUNITDMG_GetEffectiveResistance113c(
   pDefender: number,
   resStatId: number,
   pAttacker = 0,
+  dllCombat?: {
+    readonly pCombat: number
+    readonly maxResStat: number
+    readonly pierceStat: number
+  },
 ): number {
   hitD2GameVa113c(0x6FCFB3C0)
+  if (dllCombat !== undefined) {
+    const combat = dllCombat.pCombat >>> 0
+    const att = pAttacker >>> 0
+    const def = pDefender >>> 0
+    const resStat = resStatId | 0
+    const maxResStat = dllCombat.maxResStat | 0
+    const pierceStat = dllCombat.pierceStat | 0
+    const bDefNonHireMon = m.u32((combat + 0x14) >>> 0) | 0
+    let res = resStat !== -1 ? (STATLIST_GetUnitStat113c(m, def, resStat, 0) | 0) : 0
+    if (pierceStat !== -1 && (res < 100 || bDefNonHireMon === 0)) {
+      const pierce = STATLIST_GetUnitStat113c(m, att, pierceStat, 0) | 0
+      if (pierce !== 0) res = (res - pierce) | 0
+    }
+    if (bDefNonHireMon === 0 && resStat !== 0x24 && resStat !== 0x25) {
+      const pGame = m.u32(combat) >>> 0
+      if (m.u32((pGame + 0x70) >>> 0) !== 0) {
+        const pMonLvl = m.u32((combat + 4) >>> 0) >>> 0
+        res = (res + (m.u32(pMonLvl) | 0)) | 0
+      } else {
+        const diff = m.u8((pGame + 0x6d) >>> 0)
+        if (diff === 1) res = (res - 0x14) | 0
+        else if (diff === 2) res = (res - 0x32) | 0
+      }
+    }
+    if (res <= 0) {
+      if (res <= -100) res = -100
+    } else {
+      if (bDefNonHireMon === 0) {
+        let cap =
+          maxResStat === -1
+            ? resStat === 0x24
+              ? 0x32
+              : 0x4b
+            : ((STATLIST_GetUnitStat113c(m, def, maxResStat, 0) | 0) + 0x4b) | 0
+        if (maxResStat !== -1 && cap >= 0x5f) cap = 0x5f
+        if (res <= -100) res = -100
+        if (res >= cap) res = cap
+      }
+      if (
+        resStat === 0x24 &&
+        STATES_CheckState113c(m, att, 0x2f) !== 0 &&
+        MONSTERS_IsDemonOrUndead113c(m, def) !== 0
+      ) {
+        res = 0
+      }
+    }
+    return res
+  }
   if (pDefender === 0) return 0
   let res = STATLIST_GetUnitStat113c(m, pDefender, resStatId, 0) | 0
 
@@ -2110,7 +2122,7 @@ export function SUNITDMG_ClampManaBurnByMonsterSkill113c(
     const petArg = PETS_FindPetArgByGuid_6FCB6570_113c(m, owner, m.u32((unit + 0x0c) >>> 0)) >>> 0
     if (petArg === 0) return 0
     const hireId = m.u32((petArg + 0x08) >>> 0)
-    const isExp = m.u32((game + 0x70) >>> 0)
+    const isExp = game !== 0 ? m.u32((game + 0x70) >>> 0) : 0
     const pRec = DATATBLS_GetHirelingTxtRecordFromIdAndLevel113c(m, isExp, hireId, lvl) >>> 0
     if (pRec === 0) return 0
     const expPerLvl = m.u32((pRec + 0x20) >>> 0)
@@ -2177,21 +2189,7 @@ export function SUNITDMG_GetTotalSkillDamageBonus113c(
     const cls = pUnit !== 0 && m.u32(pUnit) === 0 ? (m.u32((pUnit + 4) >>> 0) | 0) : 0
     const maxLvl = DATATBLS_GetMaxLevel113c(m, cls) | 0
     if (clvl >= maxLvl) return 0
-    hitD2GameVa113c(0x6FCFAA40)
-    let scaled: number
-    if (mlvl <= clvl) {
-      let over = (clvl - mlvl) | 0
-      if (over >= 0x0b) over = 0x0a
-      const ratio = D2GAME_XP_RATIO_UNDER25_6FD1A01C[over]!
-      scaled = ratio === 0x100 ? rawExp : (mulDiv113c(ratio, rawExp, 0x100) | 0)
-    } else if (clvl >= 0x19 && mlvl > 0) {
-      scaled = mulDiv113c(clvl, rawExp, mlvl) | 0
-    } else {
-      let diff = (mlvl - clvl) | 0
-      if (diff >= 0x0b) diff = 0x0a
-      const ratio = D2GAME_XP_RATIO_OVER_6FD1A048[diff]!
-      scaled = ratio === 0x100 ? rawExp : (mulDiv113c(ratio, rawExp, 0x100) | 0)
-    }
+    const scaled = SUNITDMG_ApplyLevelDiffExpRatio_6FCFAA40_113c(rawExp, clvl, mlvl, true)
     let exp = SUNITDMG_CheckMonTypeFlag113c(m, scaled, clvl, true) | 0
     const addPct = STATLIST_GetUnitStat113c(m, pUnit, 0x55, 0) | 0
     if (addPct !== 0) {
@@ -2213,15 +2211,10 @@ export function SUNITDMG_GetTotalSkillDamageBonus113c(
     else if (exp <= 0) return 1
     const monsterLevel = expArgs.mlvl > 0 ? Math.floor(expArgs.mlvl) : characterLevel
     exp = SUNITDMG_ApplyLevelDiffExpRatio_6FCFAA40_113c(exp, characterLevel, monsterLevel)
+    const clampedLv = Math.max(1, Math.min(99, characterLevel))
     if (hasExpBin) {
-      hitD2GameVa113c(0x6FCFA9E0)
-    }
-    if (exp > 0) {
-      const clampedLv = Math.max(1, Math.min(99, characterLevel))
-      if (hasExpBin) {
-        DATATBLS_GetExpRatio113c(m, clampedLv)
-        DATATBLS_GetExpRatio113c(m, 0)
-      }
+      exp = SUNITDMG_CheckMonTypeFlag113c(m, exp > 0 ? exp : 0, clampedLv, true) | 0
+    } else if (exp > 0) {
       const expRatio = EXP_RATIOS_113C[clampedLv]!
       const shift = 10
       const limit = 0x7fffffff >> ((shift + (expRatio >> shift)) & 31)
@@ -2233,10 +2226,10 @@ export function SUNITDMG_GetTotalSkillDamageBonus113c(
     if (stat85 !== 0) {
       exp += mulDiv113c(stat85, exp, 100)
     }
-    if (hasExpBin) {
-      hitD2GameVa113c(0x6FCFB6B0)
-    }
-    return exp > 0 ? exp : 0
+    const clampedExp = exp > 0 ? exp : 0
+    return hasExpBin
+      ? (SUNITDMG_ClampManaBurnByMonsterSkill113c(m, pAttacker, pGameArg, characterLevel, clampedExp, true) | 0)
+      : clampedExp
   }
   if (pAttacker === 0) return skillBonusPct | 0
   const basePct = STATLIST_GetUnitStat113c(m, pAttacker, 25, 0) | 0
@@ -3506,12 +3499,18 @@ export function SUNITDMG_ComputeExperienceGain113c(
       const killerLvl =
         nPlayerLvl !== undefined ? (nPlayerLvl | 0) : (STATLIST_GetUnitStat113c(m, pPlayer, 12, 0) | 0)
       const addExpPct = STATLIST_GetUnitStat113c(m, pPlayer, 85, 0) | 0
-      const gain = SUNITDMG_GetTotalSkillDamageBonus113c(m, pPlayer, 0, {
-        rawExp: rawBase,
-        clvl: killerLvl > 0 ? killerLvl : 1,
-        mlvl,
-        addExpPct,
-      })
+      const gain = SUNITDMG_GetTotalSkillDamageBonus113c(
+        m,
+        pPlayer,
+        0,
+        {
+          rawExp: rawBase,
+          clvl: killerLvl > 0 ? killerLvl : 1,
+          mlvl,
+          addExpPct,
+        },
+        pGame,
+      )
       SUNITDMG_AddPlayerExperienceAndCheckLevelUp113c(
         m,
         pGame,
@@ -3531,12 +3530,18 @@ export function SUNITDMG_ComputeExperienceGain113c(
       const memberLvl = m.u32((pExpCtx + 0x24 + i * 4) >>> 0) | 0
       const share = Math.trunc(memberLvl * expPerLevel) | 0
       const addExpPct = STATLIST_GetUnitStat113c(m, pMember, 85, 0) | 0
-      const gain = SUNITDMG_GetTotalSkillDamageBonus113c(m, pMember, 0, {
-        rawExp: share,
-        clvl: memberLvl > 0 ? memberLvl : 1,
-        mlvl,
-        addExpPct,
-      })
+      const gain = SUNITDMG_GetTotalSkillDamageBonus113c(
+        m,
+        pMember,
+        0,
+        {
+          rawExp: share,
+          clvl: memberLvl > 0 ? memberLvl : 1,
+          mlvl,
+          addExpPct,
+        },
+        pGame,
+      )
       SUNITDMG_AddPlayerExperienceAndCheckLevelUp113c(
         m,
         pGame,
@@ -4077,12 +4082,18 @@ export function SUNITDMG_TriggerPostCombatEvents113c(
       const mercAddExpPct = STATLIST_GetUnitStat113c(m, pLiveMerc, 85, 0) | 0
       let mercGain = dllAbi
         ? (SUNITDMG_GetTotalSkillDamageBonus113c(m, rawExp, pLiveMerc, mercLvl, pGame, mlvl, true) | 0)
-        : SUNITDMG_GetTotalSkillDamageBonus113c(m, pLiveMerc, 0, {
-            rawExp,
-            clvl: mercLvl,
-            mlvl,
-            addExpPct: mercAddExpPct,
-          })
+        : SUNITDMG_GetTotalSkillDamageBonus113c(
+            m,
+            pLiveMerc,
+            0,
+            {
+              rawExp,
+              clvl: mercLvl,
+              mlvl,
+              addExpPct: mercAddExpPct,
+            },
+            pGame,
+          )
       if (pAttacker !== pLiveMerc) {
         mercGain = sdiv32(Math.imul(mercGain, 0x56), 256)
       }
@@ -4116,12 +4127,18 @@ export function SUNITDMG_TriggerPostCombatEvents113c(
     const addExpPct = STATLIST_GetUnitStat113c(m, pKillerPlayer, 85, 0) | 0
     const gain = dllAbi
       ? (SUNITDMG_GetTotalSkillDamageBonus113c(m, rawExp, pKillerPlayer, clvl, pGame, mlvl, true) | 0)
-      : SUNITDMG_GetTotalSkillDamageBonus113c(m, pKillerPlayer, 0, {
-          rawExp,
-          clvl,
-          mlvl,
-          addExpPct,
-        })
+      : SUNITDMG_GetTotalSkillDamageBonus113c(
+          m,
+          pKillerPlayer,
+          0,
+          {
+            rawExp,
+            clvl,
+            mlvl,
+            addExpPct,
+          },
+          pGame,
+        )
     SUNITDMG_AddPlayerExperienceAndCheckLevelUp113c(m, pGame, pKillerPlayer, gain, bSuppressS2c, clvl)
     return gain
   }
@@ -6356,35 +6373,17 @@ export function aiFindTargetOrUnstickOverlapMem113c(
   pGame: number,
   pUnit: number,
 ): number {
-  const unitRoom0 = UNITS_GetRoom113c(m, pUnit >>> 0) >>> 0
-  if (unitRoom0 !== 0) {
-    const foundTarget = aiFindNearestPlayerOrAllyDirect113c(
+  return (
+    AI_FindTargetOrUnstickOverlap_6FD13150_113c(
       m,
+      pOutInMeleeRange >>> 0,
+      pOutDistance >>> 0,
+      pAiControl >>> 0,
       pGame >>> 0,
       pUnit >>> 0,
-      pAiControl >>> 0,
-      pOutDistance >>> 0,
-      pOutInMeleeRange >>> 0,
+      { useDirectTargetFinder: true },
     ) >>> 0
-    if (foundTarget !== 0) {
-      return foundTarget
-    }
-  }
-  const nCollisionPattern = PATH_GetUnitCollisionPattern113c(m, pUnit >>> 0) | 0
-  const { x: unitX, y: unitY } = getUnitPosSubtileK2(m, pUnit >>> 0)
-  const pRoom = UNITS_GetRoom113c(m, pUnit >>> 0) >>> 0
-  if (COLLISION_CheckMaskWithPattern2_113c(m, pRoom, unitX, unitY, nCollisionPattern, 0x40) !== 0) {
-    const nClassId = m.u32((pUnit + 0x04) >>> 0) | 0
-    if ((MONSTATS2_CheckModeBit113c(m, nClassId, 2) | 0) !== 0) {
-      AI_IdleWander113c(m, pGame >>> 0, pUnit >>> 0, 5)
-      return 0
-    }
-  }
-  hitD2GameVa113c(0x6FD120C0)
-  EVENT_DeleteEventByType113c(m, pGame >>> 0, pUnit >>> 0, 2)
-  const curFrame = m.u32((pGame + 0xa8) >>> 0) >>> 0
-  EVENT_SetEventFull113c(m, pGame >>> 0, pUnit >>> 0, 2, (curFrame + 0x14) >>> 0, 0, 0, 0)
-  return 0
+  )
 }
 
 /**
@@ -6603,44 +6602,42 @@ export function AI_DispatchTargetByAiFlag113c(
       return
     }
     if (aiMode === 4 || aiMode === 5) {
-      hitD2GameVa113c(0x6FD13150)
-      const pMonRoom0 = UNITS_GetRoom113c(m, pMonster) >>> 0
-      const targetInfo =
-        pMonRoom0 !== 0
-          ? AI_FindNearestPlayerOrAlly113c(world, pMonster)
-          : { pTarget: 0, distance: 0x7fffffff, inMeleeRange: 0 }
-      if (targetInfo.pTarget === 0) {
-        ensureSliceWorldPathMemoryK2(world)
-        const nCollisionPattern = PATH_GetUnitCollisionPattern113c(m, pMonster >>> 0) | 0
-        const { x: unitX, y: unitY } = getUnitPosSubtileK2(m, pMonster >>> 0)
-        const pRoom = UNITS_GetRoom113c(m, pMonster >>> 0) >>> 0
-        if (COLLISION_CheckMaskWithPattern2_113c(m, pRoom, unitX, unitY, nCollisionPattern, 0x40) !== 0) {
-          const nClassId = m.get(pMonster, D2UnitStrc.dwClassId) | 0
-          if ((MONSTATS2_CheckModeBit113c(m, nClassId, 2) | 0) !== 0) {
-            AI_IdleWander113c(world, pMonster, 5)
-            if (aiMode === 4) return
-          } else {
-            hitD2GameVa113c(0x6FD120C0)
-            EVENT_DeleteEventByType113c(m, pGame >>> 0, pMonster >>> 0, 2)
-            const curFrame = m.u32((pGame + 0xa8) >>> 0) >>> 0
-            EVENT_SetEventFull113c(m, pGame >>> 0, pMonster >>> 0, 2, (curFrame + 0x14) >>> 0, 0, 0, 0)
-            if (aiMode === 4) return
-          }
-        } else {
-          hitD2GameVa113c(0x6FD120C0)
-          EVENT_DeleteEventByType113c(m, pGame >>> 0, pMonster >>> 0, 2)
-          const curFrame = m.u32((pGame + 0xa8) >>> 0) >>> 0
-          EVENT_SetEventFull113c(m, pGame >>> 0, pMonster >>> 0, 2, (curFrame + 0x14) >>> 0, 0, 0, 0)
-          if (aiMode === 4) return
-        }
+      const spAi45 = (MON_MODE_CHANGE_SCRATCH_VA_K2 + monModeScratchDepthK2 * 0x40) >>> 0
+      monModeScratchDepthK2 = (monModeScratchDepthK2 + 1) | 0
+      let pFoundTarget = 0
+      let inMelee = 0
+      let dist = 0x7fffffff
+      try {
+        m.setU32(spAi45, 0)
+        m.setU32((spAi45 + 4) >>> 0, 0x7fffffff)
+        pFoundTarget =
+          AI_FindTargetOrUnstickOverlap_6FD13150_113c(
+            m,
+            spAi45,
+            (spAi45 + 4) >>> 0,
+            0,
+            pGame >>> 0,
+            pMonster >>> 0,
+            {
+              world: world as unknown as FallenSliceWorld113c,
+              onBeforeOverlapCheck: () => ensureSliceWorldPathMemoryK2(world),
+            },
+          ) >>> 0
+        inMelee = m.u32(spAi45) | 0
+        dist = m.u32((spAi45 + 4) >>> 0) | 0
+      } finally {
+        monModeScratchDepthK2 = (monModeScratchDepthK2 - 1) | 0
+      }
+      if (pFoundTarget === 0 && aiMode === 4) {
+        return
       }
       runSliceWorldAiThinkWithStackK2(
         world,
         pMonster,
         pfnThink,
-        targetInfo.pTarget,
-        targetInfo.distance,
-        targetInfo.inMeleeRange !== 0,
+        pFoundTarget,
+        dist,
+        inMelee !== 0,
         true,
       )
       return
@@ -6887,8 +6884,27 @@ export function SUNITDMG_ApplyLevelDiffExpRatio_6FCFAA40_113c(
   baseExp: number,
   clvl: number,
   mlvl: number,
+  dllRaw = false,
 ): number {
   hitD2GameVa113c(0x6FCFAA40)
+  if (dllRaw) {
+    const rawExp = baseExp | 0
+    const pLvl = clvl | 0
+    const mLvl = mlvl | 0
+    if (mLvl <= pLvl) {
+      let over = (pLvl - mLvl) | 0
+      if (over >= 0x0b) over = 0x0a
+      const ratio = D2GAME_XP_RATIO_UNDER25_6FD1A01C[over]!
+      return ratio === 0x100 ? rawExp : (mulDiv113c(ratio, rawExp, 0x100) | 0)
+    }
+    if (pLvl >= 0x19 && mLvl > 0) {
+      return mulDiv113c(pLvl, rawExp, mLvl) | 0
+    }
+    let diff = (mLvl - pLvl) | 0
+    if (diff >= 0x0b) diff = 0x0a
+    const ratio = D2GAME_XP_RATIO_OVER_6FD1A048[diff]!
+    return ratio === 0x100 ? rawExp : (mulDiv113c(ratio, rawExp, 0x100) | 0)
+  }
   if ((baseExp | 0) <= 0) return 0
   const pLvl = clvl > 0 ? (clvl | 0) : 1
   const mLvl = mlvl > 0 ? (mlvl | 0) : 1
@@ -7557,10 +7573,15 @@ export function SUNITDMG_TriggerBlockEvents113c(
     const pClient = pGame >>> 0
     const def = pDefender >>> 0
     const idx = actionIdx | 0
-    const modeByte =
+    const tblAddr = (0x6fd22ce4 + imul32(idx, 12)) >>> 0
+    let modeByte =
       idx >= 0 && idx < D2GAME_BLOCK_ACTION_MODES_6FD22CE4.length
         ? (D2GAME_BLOCK_ACTION_MODES_6FD22CE4[idx] as number)
         : 0
+    if (hasLoadedU32_113c(m, tblAddr)) {
+      const memMode = m.u32(tblAddr) & 0xff
+      if (memMode !== 0) modeByte = memMode
+    }
     const cl = m.u8((def + 0xb0) >>> 0) & 0xff
     const lifePct = STATLIST_GetUnitLifePercent113c(m, def) & 0xff
     const uType = m.u32(def) | 0
@@ -7674,8 +7695,29 @@ export function SUNITDMG_ApplyElementalAbsorb113c(
   absPctStatId: number,
   absFlatStatId: number,
   pDmg = 0,
+  dllAbi = false,
 ): number {
   hitD2GameVa113c(0x6FCFAD00)
+  if (dllAbi) {
+    const def = pDefender >>> 0
+    let dmgVal = dmgValue | 0
+    if (absPctStatId !== -1) {
+      let absPct = STATLIST_GetUnitStat113c(m, def, absPctStatId, 0) | 0
+      if (absPct >= 0x28) absPct = 0x28
+      if (absPct > 0) {
+        const abs = mulDiv113c(absPct, dmgVal, 100) | 0
+        m.setU32((pDmg + 0x48) >>> 0, ((m.u32((pDmg + 0x48) >>> 0) | 0) + abs) >>> 0)
+        dmgVal = (dmgVal - abs) | 0
+      }
+    }
+    const flat = (STATLIST_GetUnitStat113c(m, def, absFlatStatId, 0) | 0) << 8
+    if (flat > 0) {
+      const take = flat < dmgVal ? flat : dmgVal
+      m.setU32((pDmg + 0x48) >>> 0, ((m.u32((pDmg + 0x48) >>> 0) | 0) + take) >>> 0)
+      dmgVal = (dmgVal - take) | 0
+    }
+    return dmgVal
+  }
   if (pDefender === 0 || (dmgValue | 0) <= 0) return (dmgValue | 0) > 0 ? (dmgValue | 0) : 0
   let pct = absPctStatId >= 0 ? (STATLIST_GetUnitStat113c(m, pDefender, absPctStatId, 0) | 0) : 0
   if (pct > 40) pct = 40
@@ -9143,28 +9185,24 @@ export function SUNITDMG_ApplySideEffectsAndKill113c(
     // 0x6FCFD3A6..0x6FCFD3EA: player knockback (`RESULTFLAG_KNOCKBACK = 0x08`) -> `0x6FC98430` (`PLRMODE_KNOCKBACK = 19`)
     if ((flags & 0x08) !== 0) {
       if (g !== 0) {
-        hitD2GameVa113c(0x6FC98430)
-        const kbTarget =
-          att !== 0
-            ? (SUNIT_GetServerUnit113c(
-                m,
-                g,
-                m.u32(att) >>> 0,
-                m.u32((att + 0x0c) >>> 0) >>> 0,
-              ) >>> 0)
-            : 0
-        if (
-          kbTarget !== 0 &&
-          AITHINK_CanPlayerSwitchToMode113c(m, def, g, 0x13) !== 0 &&
-          AITHINK_CanPlayerStartSkillOrCast113c(m, def, g, 0x13, 1, 0, () => {}) !== 0
-        ) {
-          const pPlrData = m.u32((def + 0x14) >>> 0) >>> 0
-          if (pPlrData !== 0) {
-            m.setU32((pPlrData + 0x154) >>> 0, 0)
-            m.setU32((pPlrData + 0x150) >>> 0, 0)
-          }
-          PLAYER_ScheduleAttackActionFrameEvents113c(m, g, def, -2, 0x13, kbTarget)
-        }
+        PLAYER_StartModeOnUnit113c(
+          m,
+          g,
+          def,
+          0,
+          0x13,
+          0,
+          0,
+          0,
+          0,
+          {
+            onStartWalkOrRun: (mem, pg, plr, mode, _x, _y, tgt) => {
+              PLAYER_ScheduleAttackActionFrameEvents113c(mem, pg, plr, -2, mode, tgt)
+            },
+          },
+          att !== 0 ? (m.u32(att) >>> 0) : undefined,
+          att !== 0 ? (m.u32((att + 0x0c) >>> 0) >>> 0) : undefined,
+        )
       }
       return 0
     }
@@ -9177,18 +9215,7 @@ export function SUNITDMG_ApplySideEffectsAndKill113c(
         SUNITDMG_TriggerGetHitStateAndMode113c(m, g, def, dmg, effHooks) !== 0
       if (playerEnteredGh) {
         if (g !== 0) {
-          hitD2GameVa113c(0x6FC98550)
-          if (
-            AITHINK_CanPlayerSwitchToMode113c(m, def, g, 4) !== 0 &&
-            AITHINK_CanPlayerStartSkillOrCast113c(m, def, g, 4, 1, 0, () => {}) !== 0
-          ) {
-            const dmgTotal = m.get(dmg, D2DamageStrc.dwDmgTotal) | 0
-            if (m.get(g, D2GameStrc.pTimer) !== 0) {
-              MONMODE_SetUnitAnimModeAndRescheduleEvents_6FC98150_113c(m, g, def, 4, dmgTotal, 0)
-            } else {
-              m.set(def, D2UnitStrc.dwAnimMode, 4)
-            }
-          }
+          PLAYER_StartModeAtCoords113c(m, g, def, 4, m.get(dmg, D2DamageStrc.dwDmgTotal) | 0, 0, 0)
         }
         return 0
       }
@@ -10290,11 +10317,11 @@ export function MONSTER_StartMove113c<T extends MonsterSliceWorldLike113c | Memo
     if (pathType === 0x64) {
       velArg = 0
       resType = 0
-    } else {
+    } else if (pPath !== 0) {
       const effDist = distByte !== 0 ? distByte : 5
       const effType = pathType === 0x65 ? 0x0d : pathType
       resType = PLAYER_RecalcTargetUnitPath113c(m, effDist, pAiCtrl, pMonster, effType) | 0
-      if (resType !== 1 && pPath !== 0 && (PATH_GetTargetUnit113c(m, pPath) >>> 0) !== 0) {
+      if (resType !== 1 && (PATH_GetTargetUnit113c(m, pPath) >>> 0) !== 0) {
         resDist = 10
       }
     }
@@ -10687,11 +10714,7 @@ function dispatchMonsterModeStartEntryK2(
     )
   }
   if (pfnStart === 0x6fc954e0) {
-    hitD2GameVa113c(0x6FC954E0)
-    SUNITDMG_FreeAttackerCombatList113c(m, pMonster, pGame)
-    UNITS_ChangeAnimMode113c(m, pMonster, 0x0e)
-    m.setU32((pMonster + 0xc4) >>> 0, (m.u32((pMonster + 0xc4) >>> 0) & 0xffffffbf) >>> 0)
-    return SKILLS_StartUsedSkill113c(m, pMonster, pGame) | 0
+    return MONMODE_EnterSequenceMode14_6FC954E0_113c(m, pGame, pModeChange) | 0
   }
   if (pfnStart === 0x6fc94c90) {
     return MONMODE_EnterAnimMode10_6FC94C90_113c(m, pGame, pModeChange) | 0
@@ -10705,50 +10728,10 @@ function dispatchMonsterModeStartEntryK2(
     return MONMODE_EnterMode11AndScheduleEndAnim15_6FC96700_113c(m, pGame, pModeChange) | 0
   }
   if (pfnStart === 0x6fc95460) {
-    hitD2GameVa113c(0x6FC95460)
-    if ((m.u32((pMonster + 0x10) >>> 0) | 0) !== 0) {
-      MONSTER_SetDeathPathAndAnim113c(m, pGame >>> 0, pMonster, m.u8((pModeChange + 0x14) >>> 0))
-    }
-    SUNITDMG_FreeAttackerCombatList113c(m, pMonster, pGame)
-    UNITS_ChangeAnimMode113c(m, pMonster, 0x0c)
-    let pEvt8 = m.u32((pMonster + 0xdc) >>> 0) >>> 0
-    while (pEvt8 !== 0) {
-      const pNext = m.u32((pEvt8 + 0x24) >>> 0) >>> 0
-      if (m.u8(pEvt8) === 8) EVENT_FreeNode113c(m, pGame >>> 0, pEvt8)
-      pEvt8 = pNext
-    }
-    let pEvt9 = m.u32((pMonster + 0xdc) >>> 0) >>> 0
-    while (pEvt9 !== 0) {
-      const pNext = m.u32((pEvt9 + 0x24) >>> 0) >>> 0
-      if (m.u8(pEvt9) === 9) EVENT_FreeNode113c(m, pGame >>> 0, pEvt9)
-      pEvt9 = pNext
-    }
-    return 1
+    return MONSTER_ModeChangeCorpse_6FC95460_113c(m, pGame, pModeChange) | 0
   }
   if (pfnStart === 0x6fc96270) {
-    if (useDllStartDeath) {
-      return (MONSTER_StartDeath113c(m, pGame, pModeChange, 0, false, true) as number) | 0
-    }
-    hitD2GameVa113c(0x6FC96270)
-    SUNITDMG_FreeAttackerCombatList113c(m, pMonster, pGame)
-    UNITS_ChangeAnimMode113c(m, pMonster, 0)
-    MONSTER_SetDeathPathAndAnim113c(m, pGame >>> 0, pMonster, m.u8((pModeChange + 0x14) >>> 0))
-    const pTargetUnit = m.u32((pModeChange + 0x08) >>> 0) >>> 0
-    const prevDropGuid = pGame !== 0 ? (m.u32((pGame + 0xa0) >>> 0) >>> 0) : 0
-    MONSTER_DropDeathItems_6FC95900_113c(m, pGame >>> 0, pMonster, pTargetUnit)
-    const nextDropGuid = pGame !== 0 ? (m.u32((pGame + 0xa0) >>> 0) >>> 0) : 0
-    applyMissingNormalInferiorAutoAffixInRange113c(m, pGame >>> 0, prevDropGuid, nextDropGuid)
-    const pMonDataD = m.u32((pMonster + 0x14) >>> 0) >>> 0
-    if (pMonDataD === 0 || (m.u8((pMonDataD + 0x5c) >>> 0) & 2) === 0) {
-      const lvlIdD = pMonDataD !== 0 ? (m.u32((pMonDataD + 0x58) >>> 0) >>> 0) : 0
-      const pMonRegD = m.u32((pGame + 0xf0 + (lvlIdD << 2)) >>> 0) >>> 0
-      if (pMonRegD !== 0 && UNIT_GetAlignment113c(m, pMonster) === 0) {
-        m.setU32((pMonRegD + 0x2d0) >>> 0, (m.u32((pMonRegD + 0x2d0) >>> 0) + 1) >>> 0)
-      }
-    }
-    const pDeathRoom = UNITS_GetRoom113c(m, pMonster) >>> 0
-    ROOM_RecordMonsterDeath113c(m, pDeathRoom, m.u32((pMonster + 0x0c) >>> 0) >>> 0)
-    return 1
+    return (MONSTER_StartDeath113c(m, pGame, pModeChange, 0, false, true, false, !useDllStartDeath) as number) | 0
   }
   if (pfnStart === 0x6fc95160) {
     return applyMonsterModeChangeKnockbackK2(m, pGame, pMonster, pModeChange)
@@ -11201,38 +11184,18 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
       const pMonData = m.get(pMonster, D2UnitStrc.pUnitData) >>> 0
       pAiCtrl = pMonData !== 0 ? (m.get(pMonData, D2MonsterDataStrc.pAiControl) >>> 0) : 0
       if (pAiCtrl !== 0) {
-        // 0x6FC94F90: consume overrides on pAiCtrl (+0x18/+0x1C/+0x20), call 0x6FC94D50,
-        // write +0x10/+0x14, bump pGame+0x1D70[idx] and pGame+0x1DB4 when idx != 0.
-        hitD2GameVa113c(0x6FC94F90)
-        const ovType = m.get(pAiCtrl, D2AiControlStrc.dwPathTypeOverride) | 0
-        const ovVel = m.get(pAiCtrl, D2AiControlStrc.dwVelocityOverride) | 0
-        const ovDist = m.get(pAiCtrl, D2AiControlStrc.bNewDistOverride) & 0xff
-        m.set(pAiCtrl, D2AiControlStrc.dwPathTypeOverride, 0)
-        m.set(pAiCtrl, D2AiControlStrc.dwVelocityOverride, 0)
-        m.set(pAiCtrl, D2AiControlStrc.bNewDistOverride, 0)
         const defaultPathType = MONSTER_IsContinuousMode113c(m, pMonster, mMode) ? 0x65 : 0x64
-        const effType = ovType !== 0 ? ovType : pathTypeArg !== 0 ? pathTypeArg : defaultPathType
-        let resVel = ovVel
-        let resDist = -1
-        let pathIdx = 0
-        if (effType === 0x64) {
-          resVel = 0
-          pathIdx = 0
-        } else if (pPath !== 0) {
-          const effNewDist = ovDist !== 0 ? ovDist : 5
-          const finalPathType = effType === 0x65 ? 0x0d : effType
-          pathIdx = PLAYER_RecalcTargetUnitPath113c(m, effNewDist, pAiCtrl, pMonster, finalPathType) | 0
-          if (pathIdx !== 1 && (PATH_GetTargetUnit113c(m, pPath) >>> 0) !== 0) {
-            resDist = 10
-          }
-        }
-        m.setU32((pAiCtrl + 0x10) >>> 0, resVel >>> 0)
-        m.setU32((pAiCtrl + 0x14) >>> 0, resDist >>> 0)
-        const statAddr = (pGame + 0x1d70 + ((pathIdx & 0xff) << 2)) >>> 0
-        m.setU32(statAddr, (m.u32(statAddr) + 1) >>> 0)
-        if (pathIdx !== 0) {
-          m.setU32((pGame + 0x1db4) >>> 0, (m.u32((pGame + 0x1db4) >>> 0) + 1) >>> 0)
-        }
+        MONSTER_StartMove113c(
+          m,
+          pGame,
+          pMonster,
+          pAiCtrl,
+          pathTypeArg !== 0 ? pathTypeArg : defaultPathType,
+          0,
+          0,
+          undefined,
+          true,
+        )
       }
       MONSTER_ApplyElementalDamageAndResistStats113c(m, pGame, pMonster, mMode)
       MONSTER_DispatchMinionComponentCallbacks113c(m, pGame, pMonster, 0, 0)
@@ -11687,6 +11650,7 @@ export function MONSTER_StartDeath113c(
   arg4 = false,
   dllAbi = false,
   skipKillAward = false,
+  skipDeathEffect = false,
 ): void | number {
   hitD2GameVa113c(0x6FC96270)
   if (isMonsterSliceWorldK2(arg0)) {
@@ -11944,7 +11908,7 @@ export function MONSTER_StartDeath113c(
     }
     const unitIdD = mon !== 0 ? (m.u32((mon + 0x0c) >>> 0) >>> 0) : 0xffffffff
     ROOM_RecordMonsterDeath113c(m, UNITS_GetRoom113c(m, mon) >>> 0, unitIdD)
-    if (mon !== 0) {
+    if (!skipDeathEffect && mon !== 0) {
       const cid = m.u32((mon + 0x04) >>> 0) | 0
       const pTables = m.u32(m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C)) >>> 0
       const nCount = pTables !== 0 ? (m.u32((pTables + 0xa80) >>> 0) | 0) : 0
@@ -12731,6 +12695,19 @@ export function AI_Stall113c(
   EVENT_SetEventFull113c(m, pGame, pMonster, MON_EVENT_AI_THINK, (curFrame + (d >>> 0)) >>> 0, 0, 0, 0)
 }
 
+export interface AiApproachOpts113c {
+  /** Exact 0x6FD12540 D2ModeChangeStrc + MONSTER_StartMode(..., dllAbi=true) (no SKILLS_SetUsedSkill). */
+  readonly dllModeChangeAbi?: boolean | undefined
+  /** Exact 0x6FD12540 D2ModeChangeStrc + non-dllAbi MONSTER_StartMode (or custom onMonsterStartMode). */
+  readonly useModeChangeStrc?: boolean | undefined
+  /** Non-dllAbi MONSTER_StartMode without SKILLS_SetUsedSkill or approachPathType override. */
+  readonly skipClearUsedSkill?: boolean | undefined
+  /** Optional hook invoked with stack-allocated D2ModeChangeStrc. */
+  readonly onMonsterStartMode?:
+    | ((m: Memory113c, pGame: number, pModeArgs: number, bUpdateAnim: number) => number)
+    | undefined
+}
+
 /**
  * `@va D2Game:0x6FD11B10` (`AI_IdleWander`, `282B`):
  * 4 LCG draws on `pMonster->pSeed` (`axisRoll`, `rollUnitLimited(range)`, `signX`, `signY`),
@@ -12741,6 +12718,7 @@ export function AI_IdleWander113c<T extends MonsterSliceWorldLike113c | Memory11
   arg1: number,
   arg2 = 8,
   arg3 = 4,
+  opts?: AiApproachOpts113c,
 ): T extends MonsterSliceWorldLike113c ? boolean : number {
   hitD2GameVa113c(0x6FD11B10)
   if (isMonsterSliceWorldK2(arg0)) {
@@ -12768,6 +12746,25 @@ export function AI_IdleWander113c<T extends MonsterSliceWorldLike113c | Memory11
   const m = arg0 as Memory113c
   const pGame = arg1
   const pMonster = arg2
+  if (opts !== undefined) {
+    const u = pMonster >>> 0
+    const { x, y } = getUnitCoordsK2(m, u)
+    const pSeed = (u + 0x20) >>> 0
+    const bl = arg3 & 0xff
+    const axisRoll = stepUnitSeedObjK2(m, u)
+    let dx: number
+    let dy: number
+    if ((axisRoll.lo & 1) !== 0) {
+      dy = SEED_RollLimitedFast113c(m, pSeed, bl) | 0
+      dx = bl
+    } else {
+      dx = SEED_RollLimitedFast113c(m, pSeed, bl) | 0
+      dy = bl
+    }
+    if ((stepUnitSeedObjK2(m, u).lo & 1) !== 0) dx = (-dx) | 0
+    if ((stepUnitSeedObjK2(m, u).lo & 1) !== 0) dy = (-dy) | 0
+    return AI_ApproachTarget113c(m, pGame >>> 0, u, 0, 2, (x + dx) | 0, (y + dy) | 0, 1, 0, opts) as never
+  }
   const r = (arg3 | 0) > 0 ? (arg3 | 0) : 8
   if (pGame === 0 || pMonster === 0) return 0 as never
   const bridge = KERNEL_MONSTER_AI_BRIDGE_BY_MEM_113C.get(m)
@@ -12819,6 +12816,7 @@ export function AI_ApproachTarget113c<T extends MonsterSliceWorldLike113c | Memo
   arg6 = 0,
   arg7 = 12,
   arg8 = 0,
+  opts?: AiApproachOpts113c,
 ): T extends MonsterSliceWorldLike113c ? boolean : number {
   hitD2GameVa113c(0x6FD12540)
   if (isMonsterSliceWorldK2(arg0)) {
@@ -12881,6 +12879,104 @@ export function AI_ApproachTarget113c<T extends MonsterSliceWorldLike113c | Memo
   const targetY = arg6
   const stepNum = arg7
   const flags = arg8
+  if (opts !== undefined) {
+    if (pMonster === 0) return 0 as never
+    let actualMode = mode | 0
+    if (actualMode === 0x0f && (STATES_CheckState113c(m, pMonster >>> 0, 0x3c) | 0) !== 0) {
+      let pAiParam = 0
+      if ((m.u32(pMonster >>> 0) | 0) === 1) {
+        const pMonData = m.u32((pMonster + 0x14) >>> 0) >>> 0
+        if (pMonData !== 0) {
+          pAiParam = m.u32((pMonData + 0x2c) >>> 0) >>> 0
+        }
+      }
+      if (pAiParam !== 0) {
+        m.setU32((pAiParam + 0x18) >>> 0, 0)
+        m.setU32((pAiParam + 0x1c) >>> 0, 0)
+        m.setU8((pAiParam + 0x20) >>> 0, 0)
+      }
+      actualMode = 2
+    }
+    const pPath0 = m.u32((pMonster + 0x2c) >>> 0) >>> 0
+    if (pPath0 !== 0) {
+      PATH_SetStepNum113c(m, pPath0, stepNum | 0)
+    }
+    let res = 0
+    if (opts.dllModeChangeAbi || opts.useModeChangeStrc || opts.onMonsterStartMode !== undefined) {
+      const sp = (MON_MODE_CHANGE_SCRATCH_VA_K2 + monModeScratchDepthK2 * 0x40) >>> 0
+      monModeScratchDepthK2 = (monModeScratchDepthK2 + 1) | 0
+      try {
+        MONSTER_InitModeChangeStrc113c(m, pMonster >>> 0, sp, actualMode)
+        if ((pTarget >>> 0) !== 0) {
+          m.setU32((sp + 0x08) >>> 0, pTarget >>> 0)
+        } else {
+          m.setU32((sp + 0x0c) >>> 0, targetX >>> 0)
+          m.setU32((sp + 0x10) >>> 0, targetY >>> 0)
+        }
+        if (opts.onMonsterStartMode !== undefined) {
+          res = opts.onMonsterStartMode(m, pGame >>> 0, sp, 1) | 0
+        } else if (opts.dllModeChangeAbi) {
+          res = MONSTER_StartMode113c(m, pGame >>> 0, sp, 1, 0, 0, 0, 0, 1, true) | 0
+        } else {
+          res =
+            MONSTER_StartMode113c(
+              m,
+              pGame >>> 0,
+              pMonster >>> 0,
+              actualMode,
+              pTarget >>> 0,
+              targetX | 0,
+              targetY | 0,
+              m.u8((sp + 0x15) >>> 0),
+              1,
+            ) | 0
+        }
+      } finally {
+        monModeScratchDepthK2 = (monModeScratchDepthK2 - 1) | 0
+      }
+    } else {
+      res =
+        MONSTER_StartMode113c(
+          m,
+          pGame >>> 0,
+          pMonster >>> 0,
+          actualMode,
+          pTarget >>> 0,
+          targetX | 0,
+          targetY | 0,
+        ) | 0
+    }
+    if (res !== 0) {
+      return res as never
+    }
+    const flagsByte = flags & 0xff
+    if ((flagsByte & 4) !== 0) {
+      EVENT_DeleteEventByArg14_113c(m, pGame >>> 0, pMonster >>> 0, MON_EVENT_AI_THINK, 0)
+    }
+    if ((flagsByte & 1) !== 0 && (m.u32(pMonster >>> 0) | 0) === 1) {
+      const pMonData = m.u32((pMonster + 0x14) >>> 0) >>> 0
+      const pAiGen = pMonData !== 0 ? (m.u32((pMonData + 0x28) >>> 0) >>> 0) : 0
+      if (pAiGen !== 0) {
+        m.setU8((pAiGen + 0x08) >>> 0, (m.u8((pAiGen + 0x08) >>> 0) | 0x40) & 0xff)
+      }
+    }
+    if ((flagsByte & 2) !== 0) {
+      const roll = (stepUnitSeedObjK2(m, pMonster >>> 0).lo >>> 0) % 100
+      if (roll < 0x46) {
+        AI_IdleWander113c(
+          m,
+          pGame >>> 0,
+          pMonster >>> 0,
+          4,
+          opts.useModeChangeStrc || opts.onMonsterStartMode !== undefined ? opts : undefined,
+        )
+        return 1 as never
+      }
+      AI_Stall113c(m, pGame >>> 0, pMonster >>> 0, 10)
+      return 1 as never
+    }
+    return res as never
+  }
   if (KERNEL_MONSTER_AI_BRIDGE_BY_MEM_113C.has(m) || stepNum <= 1 || hasHydratedAnimDataTableK2(m)) {
     let actualMode = mode | 0
     if (actualMode === 0x0f && (STATES_CheckState113c(m, pMonster >>> 0, 0x3c) | 0) !== 0) {
@@ -12974,6 +13070,7 @@ export function AI_FleeFrom113c<T extends MonsterSliceWorldLike113c | Memory113c
   arg3 = 0,
   arg4: number | boolean = 12,
   arg5 = 0,
+  opts?: AiApproachOpts113c,
 ): T extends MonsterSliceWorldLike113c ? boolean : number {
   hitD2GameVa113c(0x6FD12D80)
   if (isMonsterSliceWorldK2(arg0)) {
@@ -13013,7 +13110,7 @@ export function AI_FleeFrom113c<T extends MonsterSliceWorldLike113c | Memory113c
   const pFrom = arg3
   const distSteps = Number(arg4) | 0
   const bRun = arg5
-  if (hasHydratedAnimDataTableK2(m)) {
+  if (hasHydratedAnimDataTableK2(m) || opts !== undefined) {
     if (pMonster === 0 || pFrom === 0) return 0 as never
     const mPos = getUnitCoordsK2(m, pMonster)
     const fPos = getUnitCoordsK2(m, pFrom)
@@ -13044,6 +13141,7 @@ export function AI_FleeFrom113c<T extends MonsterSliceWorldLike113c | Memory113c
       ty,
       1,
       bRun !== 0 ? 4 : 0,
+      opts,
     ) as never
   }
   if (pGame === 0 || pMonster === 0 || pFrom === 0) return 0 as never

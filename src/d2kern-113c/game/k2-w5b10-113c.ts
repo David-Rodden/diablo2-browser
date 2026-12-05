@@ -71,6 +71,8 @@ let k2W5B10StackPtr = 0x7e070000
 export interface K2W5B10Hooks113c extends AiFallenHooks113c {
   readonly world?: FallenSliceWorld113c | undefined
   readonly eventHooks?: EventWheelHooks113c | undefined
+  readonly onBeforeOverlapCheck?: (() => void) | undefined
+  readonly useDirectTargetFinder?: boolean | undefined
 }
 
 function stepSeed64At113c(m: D2KernMemory113c, pSeed: number): number {
@@ -765,7 +767,44 @@ export function AI_FindTargetOrUnstickOverlap_6FD13150_113c(
 ): number {
   hitD2GameVa113c(0x6FD13150)
   const unitRoom0 = UNITS_GetRoom113c(m, pUnit >>> 0) >>> 0
-  if (unitRoom0 !== 0) {
+  if (hooks !== undefined && hooks.world !== undefined) {
+    if (unitRoom0 !== 0) {
+      const found = AI_FindNearestPlayerOrAlly113c(hooks.world, pUnit >>> 0)
+      if ((pOutInMeleeRange >>> 0) !== 0) {
+        m.setU32(pOutInMeleeRange >>> 0, found.inMeleeRange >>> 0)
+      }
+      if ((pOutDistance >>> 0) !== 0) {
+        m.setU32(pOutDistance >>> 0, found.distance >>> 0)
+      }
+      if ((found.pTarget >>> 0) !== 0) {
+        return found.pTarget >>> 0
+      }
+    } else {
+      if ((pOutInMeleeRange >>> 0) !== 0) {
+        m.setU32(pOutInMeleeRange >>> 0, 0)
+      }
+      if ((pOutDistance >>> 0) !== 0) {
+        m.setU32(pOutDistance >>> 0, 0x7fffffff)
+      }
+    }
+    hooks.onBeforeOverlapCheck?.()
+  } else if (hooks !== undefined && hooks.useDirectTargetFinder === true) {
+    if (unitRoom0 !== 0) {
+      const pFound =
+        AI_FindNearestPlayerOrAlly113c(
+          m,
+          pGame >>> 0,
+          pUnit >>> 0,
+          pAiControl >>> 0,
+          pOutDistance >>> 0,
+          pOutInMeleeRange >>> 0,
+          true,
+        ) >>> 0
+      if (pFound !== 0) {
+        return pFound
+      }
+    }
+  } else if (unitRoom0 !== 0) {
     if ((pAiControl >>> 0) !== 0) {
       const wAiFlags = m.u16((pAiControl + 0x08) >>> 0)
       if ((wAiFlags & 0x40) !== 0) {
@@ -804,6 +843,8 @@ export function AI_FindTargetOrUnstickOverlap_6FD13150_113c(
     if ((MONSTATS2_CheckModeBit113c(m, nClassId, 2) | 0) !== 0) {
       if (hooks !== undefined && hooks.world !== undefined) {
         AI_IdleWander113c(hooks.world, pUnit >>> 0, 5)
+      } else if (hooks !== undefined && hooks.useDirectTargetFinder === true) {
+        AI_IdleWander113c(m, pGame >>> 0, pUnit >>> 0, 5)
       } else {
         AI_WalkWanderAroundSelf_6FD129B0_113c(m, 5, pGame >>> 0, pUnit >>> 0, hooks)
       }

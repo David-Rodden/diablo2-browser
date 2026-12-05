@@ -85645,8 +85645,8 @@
       "size": 458,
       "status": "diff-verified",
       "topoLevel": 21,
-      "tsReference": "PLAYER_StartModeSkill113c (src/d2kern-113c/game/k2-real-s2c-combat-113c.ts)",
-      "tsSymbol": "PLAYER_StartModeSkill113c",
+      "tsReference": "PLAYER_ConsumeStackableWeaponQuantity_6FC98DD0_113c (src/d2kern-113c/game/k2-real-s2c-combat-113c.ts)",
+      "tsSymbol": "PLAYER_ConsumeStackableWeaponQuantity_6FC98DD0_113c",
       "va": "0x6FC98DD0"
     },
     {

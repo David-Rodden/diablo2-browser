@@ -57,6 +57,11 @@ print('SEED=%d' % int(s['seed']))
 print('SAVE=%s' % shlex.quote(s['save']))
 print('FRAMES=%d' % int(s['frames']))
 print('DIFF=%d' % int(s.get('difficulty', 0)))
+# Play recordings (#2037) keep the recorded character name; authored scenarios use "Oracle".
+char = str(s.get('charName', 'Oracle'))
+if not (1 <= len(char) <= 15) or not all(c.isalnum() or c in '_-' for c in char) or not char.isascii():
+    raise SystemExit(f'invalid charName {char!r} in scenario')
+print('CHAR=%s' % shlex.quote(char))
 EOF
 )"
 
@@ -89,7 +94,7 @@ C="$PFX/drive_c"
 mkdir -p "$C/oracle/out" "$C/D2/Save"
 rm -f "$C/oracle/out/"* "$C/oracle/menu.txt" "$C/D2/Save/"*
 cp "$WORK/scenario.txt" "$C/oracle/scenario.txt"
-cp "$SAVE" "$C/D2/Save/Oracle.d2s"
+cp "$SAVE" "$C/D2/Save/$CHAR.d2s"
 cp "$BUILD_DIR/d2oracle.dll" "$BUILD_DIR/d2host-113c.exe" "$C/D2/"
 
 cd "$C/D2"
@@ -98,6 +103,7 @@ rc=0
   --seed "$SEED" \
   --frames "$FRAMES" \
   --difficulty "$DIFF" \
+  --char "$CHAR" \
   --oracle-dll "d2oracle.dll" \
   >"$WORK/host.log" 2>&1 || rc=$?
 "$W/wineserver" -k 2>/dev/null || true

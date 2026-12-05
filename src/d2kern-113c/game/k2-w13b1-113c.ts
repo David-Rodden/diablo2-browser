@@ -3981,13 +3981,13 @@ export function D2Game_6FCCB580_113c(
     m.setU32(sp + 0x1c, 0);
     m.setU32(sp + 0x20, 0);
     m.setU32(sp + 0x24, 0);
-    hitD2GameVa113c(0x6FCD17B0);
-    MONAI_ForEachUnitInNonTownAdjacentRoomsWithPlayer_6FCD0CE0_113c(
+    AITARGET_ScanUnitsByModeTable113c(
       m,
+      1,
+      sp,
+      pGame,
       pUnit,
       0x6fcc5230,
-      pGame,
-      sp,
       AI_ScanRoomTargetAndCountAlliesCallback_6FCC5230_113c,
     );
     if (bInCombat === 0) {

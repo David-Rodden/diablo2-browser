@@ -670,6 +670,7 @@ export function C2S_Dispatch113c(
   pPlayer: number,
   packet: Uint8Array,
   callees?: C2SPacketCallees113c,
+  onValidatedDispatch?: (op: number, handlerVa: number, pPkt: number, len: number) => number,
 ): number {
   hitD2GameVa113c(0x6FCEC550);
   const len = packet.length | 0;
@@ -692,13 +693,16 @@ export function C2S_Dispatch113c(
   for (let i = 0; i < len; i++) {
     m.setU8((pPkt + i) >>> 0, packet[i]!);
   }
+  if (onValidatedDispatch !== undefined) {
+    return onValidatedDispatch(op, entry.handlerVa, pPkt, len);
+  }
   return dispatchC2SHandlerByVa113c(entry.handlerVa, m, pGame, pPlayer, pPkt, len, callees);
 }
 
 /**
  * Longitudinal replay adapter for `KERNEL_REGISTRY_113C['D2Game:0x6FCEC550']`.
  * Resolves the active snapshot player, enforces the exact `0x6FCEC550` bounds/table/jump-table
- * gates, and dispatches every opcode through `C2S_PACKET_TABLE_6FD1A078_113C` +
+ * gates, and dispatches every opcode through `C2S_Dispatch113c` + `C2S_PACKET_TABLE_6FD1A078_113C` +
  * `C2S_HANDLER_BY_VA_113C` while supplying slice-world callees, K3 right-skill `onStartAttackOnUnit`,
  * K4/K6 snapshot pre/post hooks, and K0 non-hydrated fallbacks.
  */
@@ -710,15 +714,15 @@ export function C2S_DispatchFromMem113c(
 ): number {
   const len = nSize | 0;
   if (pPacket === 0 || len <= 0) {
-    return 3;
+    return C2S_Dispatch113c(m, pGame, 0, new Uint8Array(0));
   }
   const op = m.u8(pPacket >>> 0);
   if (op === 0 || op >= 0x67) {
-    return 3;
+    return C2S_Dispatch113c(m, pGame, 0, Uint8Array.of(op));
   }
   const entry = C2S_PACKET_TABLE_6FD1A078_113C[op];
   if (entry === undefined || entry.handlerVa === 0) {
-    return 3;
+    return C2S_Dispatch113c(m, pGame, 0, Uint8Array.of(op));
   }
 
   // Match `D2Game.dll:0x6FCEAE80` (`0x6FCEAE96` pGame!=NULL, `0x6FCEAF04..0x6FCEAF0B` pPlayer!=NULL):
@@ -735,154 +739,146 @@ export function C2S_DispatchFromMem113c(
   if (pPlayer === 0) {
     return 0;
   }
-  if (!passesC2SDispatchGate113c(m, pPlayer, op)) {
-    return 0;
-  }
 
   // Copy input bytes FIRST so aliasing `pPacket` inside `C2S_DISPATCH_PKT_SCRATCH_VA_113C` is safe.
   const pktBytes = new Uint8Array(len);
   for (let i = 0; i < len; i++) {
     pktBytes[i] = m.u8((pPacket + i) >>> 0);
   }
-  // Stage packet into a zero-padded scratch buffer for variable-length string handlers (`0x14`/`0x15`).
-  const pPkt = C2S_DISPATCH_PKT_SCRATCH_VA_113C;
-  m.fill(pPkt, Math.max(64, len + 16), 0);
-  for (let i = 0; i < len; i++) {
-    m.setU8((pPkt + i) >>> 0, pktBytes[i]!);
-  }
-
-  // Opcodes 0x12..0x66 (excluding 0x3C and 0x5F): route via K4/K6 replay hooks (wrapping real table
-  // dispatch) when installed, or directly via `dispatchC2SHandlerByVa113c`.
-  if (op >= 0x12 && op !== 0x3c && op !== 0x5f) {
-    const k4Bridge = getK4ReplayKernelBridge113c();
-    if (k4Bridge !== null) {
-      const k4Rc = k4Bridge.tryApplyQuestAndNpcC2SPacket(m, pGame, pPlayer, pktBytes, () => {
-        syncAndPruneSliceWorld113c(world);
-      });
-      if (k4Rc !== null) {
-        return k4Rc | 0;
+  return C2S_Dispatch113c(m, pGame, pPlayer, pktBytes, undefined, (validatedOp, handlerVa, pPkt, pktLen) => {
+    // Opcodes 0x12..0x66 (excluding 0x3C and 0x5F): route via K4/K6 replay hooks (wrapping real table
+    // dispatch) when installed, or directly via `dispatchC2SHandlerByVa113c`.
+    if (validatedOp >= 0x12 && validatedOp !== 0x3c && validatedOp !== 0x5f) {
+      const k4Bridge = getK4ReplayKernelBridge113c();
+      if (k4Bridge !== null) {
+        const k4Rc = k4Bridge.tryApplyQuestAndNpcC2SPacket(m, pGame, pPlayer, pktBytes, () => {
+          syncAndPruneSliceWorld113c(world);
+        });
+        if (k4Rc !== null) {
+          return k4Rc | 0;
+        }
       }
+      return dispatchC2SHandlerByVa113c(handlerVa, m, pGame, pPlayer, pPkt, pktLen);
     }
-    return dispatchC2SHandlerByVa113c(entry.handlerVa, m, pGame, pPlayer, pPkt, len);
-  }
 
-  if (op === 0x0b) {
-    return dispatchC2SHandlerByVa113c(entry.handlerVa, m, pGame, pPlayer, pPkt, len);
-  }
-
-  if (op === 0x3c) {
-    if (pPlayer !== 0 && pGame !== 0) {
-      m.set(pPlayer, D2UnitStrc.pGame, pGame);
+    if (validatedOp === 0x0b) {
+      return dispatchC2SHandlerByVa113c(handlerVa, m, pGame, pPlayer, pPkt, pktLen);
     }
-    const hydrated = isSgptDataTablesLoaded113c(m);
-    if (!hydrated && pPlayer !== 0 && len >= 9) {
-      const wSkillId = m.u16((pPkt + 1) >>> 0);
-      const bLeft = m.u8((pPkt + 4) >>> 0) !== 0 ? 1 : 0;
-      const dwItemGuid = m.u32((pPkt + 5) >>> 0) | 0;
-      if (dwItemGuid === -1 && SKILLS_GetSkillById113c(m, pPlayer, wSkillId, -1) === 0) {
-        SKILLS_AddSkillToUnit113c(m, pPlayer, wSkillId);
+
+    if (validatedOp === 0x3c) {
+      if (pPlayer !== 0 && pGame !== 0) {
+        m.set(pPlayer, D2UnitStrc.pGame, pGame);
       }
-      const rc = dispatchC2SHandlerByVa113c(entry.handlerVa, m, pGame, pPlayer, pPkt, len);
-      if (rc !== 0) {
-        SKILLS_AssignHandSkillAndSyncAura113c(m, pPlayer, bLeft, wSkillId, dwItemGuid);
+      const hydrated = isSgptDataTablesLoaded113c(m);
+      if (!hydrated && pPlayer !== 0 && pktLen >= 9) {
+        const wSkillId = m.u16((pPkt + 1) >>> 0);
+        const bLeft = m.u8((pPkt + 4) >>> 0) !== 0 ? 1 : 0;
+        const dwItemGuid = m.u32((pPkt + 5) >>> 0) | 0;
+        if (dwItemGuid === -1 && SKILLS_GetSkillById113c(m, pPlayer, wSkillId, -1) === 0) {
+          SKILLS_AddSkillToUnit113c(m, pPlayer, wSkillId);
+        }
+        const rc = dispatchC2SHandlerByVa113c(handlerVa, m, pGame, pPlayer, pPkt, pktLen);
+        if (rc !== 0) {
+          SKILLS_AssignHandSkillAndSyncAura113c(m, pPlayer, bLeft, wSkillId, dwItemGuid);
+        }
+        return rc;
       }
-      return rc;
+      return dispatchC2SHandlerByVa113c(handlerVa, m, pGame, pPlayer, pPkt, pktLen);
     }
-    return dispatchC2SHandlerByVa113c(entry.handlerVa, m, pGame, pPlayer, pPkt, len);
-  }
 
-  if (op === 0x5f) {
-    ensureSliceWorldPathMemory113c(world);
-    return dispatchC2SHandlerByVa113c(
-      entry.handlerVa,
-      m,
-      pGame,
-      pPlayer,
-      pPkt,
-      len,
-      buildSliceC2SCallees113c(world),
-    );
-  }
-
-  if (op >= 0x01 && op <= 0x04) {
-    ensureSliceWorldPathMemory113c(world);
-    if (m.get(pPlayer, D2UnitStrc.pUnitData) !== 0) {
+    if (validatedOp === 0x5f) {
+      ensureSliceWorldPathMemory113c(world);
       return dispatchC2SHandlerByVa113c(
-        entry.handlerVa,
+        handlerVa,
         m,
         pGame,
         pPlayer,
         pPkt,
-        len,
+        pktLen,
         buildSliceC2SCallees113c(world),
       );
     }
-    return applyNonHydratedSliceC2SFallbackK0_113c(world, pPlayer, pktBytes) ? 0 : 3;
-  }
 
-  if (op >= 0x0c && op <= 0x11) {
-    ensureSliceWorldPathMemory113c(world);
-    if (
-      m.get(pPlayer, D2UnitStrc.pStatListEx) !== 0 &&
-      STATES_CheckState113c(m, pPlayer, 1) !== 0
-    ) {
-      return 0;
+    if (validatedOp >= 0x01 && validatedOp <= 0x04) {
+      ensureSliceWorldPathMemory113c(world);
+      if (m.get(pPlayer, D2UnitStrc.pUnitData) !== 0) {
+        return dispatchC2SHandlerByVa113c(
+          handlerVa,
+          m,
+          pGame,
+          pPlayer,
+          pPkt,
+          pktLen,
+          buildSliceC2SCallees113c(world),
+        );
+      }
+      return applyNonHydratedSliceC2SFallbackK0_113c(world, pPlayer, pktBytes) ? 0 : 3;
     }
-    if ((op === 0x0c || op === 0x0f) && len >= 5) {
-      const x = m.u16((pPkt + 1) >>> 0);
-      const y = m.u16((pPkt + 3) >>> 0);
-      if (x === 0 || y === 0) {
+
+    if (validatedOp >= 0x0c && validatedOp <= 0x11) {
+      ensureSliceWorldPathMemory113c(world);
+      if (
+        m.get(pPlayer, D2UnitStrc.pStatListEx) !== 0 &&
+        STATES_CheckState113c(m, pPlayer, 1) !== 0
+      ) {
         return 0;
       }
+      if ((validatedOp === 0x0c || validatedOp === 0x0f) && pktLen >= 5) {
+        const x = m.u16((pPkt + 1) >>> 0);
+        const y = m.u16((pPkt + 3) >>> 0);
+        if (x === 0 || y === 0) {
+          return 0;
+        }
+      }
+      const baseCallees = buildSliceC2SCallees113c(world);
+      const rightSkillCallees: C2SPacketCallees113c = {
+        ...(baseCallees.findServerUnit !== undefined
+          ? { findServerUnit: baseCallees.findServerUnit }
+          : {}),
+        onStartAttackOnUnit(mem, pg, plr, tgt, mode) {
+          PLAYER_StartCastSkillOnUnitK3_113c(mem, pg, plr, mode, tgt);
+        },
+        ...(baseCallees.onAfterModeStarted !== undefined
+          ? { onAfterModeStarted: baseCallees.onAfterModeStarted }
+          : {}),
+      };
+      return dispatchC2SHandlerByVa113c(
+        handlerVa,
+        m,
+        pGame,
+        pPlayer,
+        pPkt,
+        pktLen,
+        rightSkillCallees,
+      );
     }
-    const baseCallees = buildSliceC2SCallees113c(world);
-    const rightSkillCallees: C2SPacketCallees113c = {
-      ...(baseCallees.findServerUnit !== undefined
-        ? { findServerUnit: baseCallees.findServerUnit }
-        : {}),
-      onStartAttackOnUnit(mem, pg, plr, tgt, mode) {
-        PLAYER_StartCastSkillOnUnitK3_113c(mem, pg, plr, mode, tgt);
-      },
-      ...(baseCallees.onAfterModeStarted !== undefined
-        ? { onAfterModeStarted: baseCallees.onAfterModeStarted }
-        : {}),
-    };
-    return dispatchC2SHandlerByVa113c(
-      entry.handlerVa,
-      m,
-      pGame,
-      pPlayer,
-      pPkt,
-      len,
-      rightSkillCallees,
-    );
-  }
 
-  // Opcodes 0x05..0x0A (left skill on location/unit)
-  ensureSliceWorldPathMemory113c(world);
-  if (isSgptDataTablesLoaded113c(m) && UNITS_GetLeftSkill113c(m, pPlayer) !== 0) {
+    // Opcodes 0x05..0x0A (left skill on location/unit)
+    ensureSliceWorldPathMemory113c(world);
+    if (isSgptDataTablesLoaded113c(m) && UNITS_GetLeftSkill113c(m, pPlayer) !== 0) {
+      return dispatchC2SHandlerByVa113c(
+        handlerVa,
+        m,
+        pGame,
+        pPlayer,
+        pPkt,
+        pktLen,
+        buildSliceC2SCallees113c(world),
+      );
+    }
+    if (validatedOp === 0x06 && pktLen >= 9) {
+      return applyNonHydratedSliceC2SFallbackK0_113c(world, pPlayer, pktBytes) ? 0 : 3;
+    }
     return dispatchC2SHandlerByVa113c(
-      entry.handlerVa,
+      handlerVa,
       m,
       pGame,
       pPlayer,
       pPkt,
-      len,
+      pktLen,
       buildSliceC2SCallees113c(world),
     );
-  }
-  if (op === 0x06 && len >= 9) {
-    return applyNonHydratedSliceC2SFallbackK0_113c(world, pPlayer, pktBytes) ? 0 : 3;
-  }
-  return dispatchC2SHandlerByVa113c(
-    entry.handlerVa,
-    m,
-    pGame,
-    pPlayer,
-    pPkt,
-    len,
-    buildSliceC2SCallees113c(world),
-  );
+  });
 }
 
 function isCoreMovementOrSkillOpcode113c(opcode: number): boolean {

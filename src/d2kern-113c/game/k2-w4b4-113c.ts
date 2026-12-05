@@ -140,7 +140,6 @@ import {
   ITEMS_RollItemQualityOnCreatedItem_6FC2EE90_113c,
 } from './k2-real-itemdrop-113c'
 import { UNITS_ChangeAnimMode113c } from './monster-events'
-import { MONAI_ForEachUnitInNonTownAdjacentRoomsWithPlayer_6FCD0CE0_113c } from './k2-w4b7-113c'
 import {
   AI_InitMonsterAiThinkFn113c,
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
@@ -2187,13 +2186,13 @@ export function AI_SelectHostileTargetByMetrics_6FCA4720_113c(
     m.setU32((pCtx + 0x10) >>> 0, 0x7fffffff)
     m.setU32((pCtx + 0x18) >>> 0, 0x7fffffff)
 
-    hitD2GameVa113c(0x6FCD17B0)
-    MONAI_ForEachUnitInNonTownAdjacentRoomsWithPlayer_6FCD0CE0_113c(
+    AITARGET_ScanUnitsByModeTable113c(
       m,
+      1,
+      pCtx,
+      ediGame,
       esiMon,
       0x6fc9cf10,
-      ediGame,
-      pCtx,
       AI_ScanCallbackHostileTargetsMetrics_6FC9CF10_113c,
     )
 
@@ -2281,13 +2280,13 @@ export function AI_ThinkPackFollowerMelee_6FCA4800_113c(
   try {
     m.setU32(pBestCtx, 0)
     m.setU32((pBestCtx + 4) >>> 0, 0x7fffffff)
-    hitD2GameVa113c(0x6FCD17B0)
-    MONAI_ForEachUnitInNonTownAdjacentRoomsWithPlayer_6FCD0CE0_113c(
+    AITARGET_ScanUnitsByModeTable113c(
       m,
+      1,
+      pBestCtx,
+      ediGame,
       esiMon,
       0x6fcbca00,
-      ediGame,
-      pBestCtx,
       (mem, _pg, orig, cand, ctx) =>
         SKILLS_FindClosestSameBaseMonsterCallback_6FCBCA00_113c(mem, orig, cand, ctx),
     )

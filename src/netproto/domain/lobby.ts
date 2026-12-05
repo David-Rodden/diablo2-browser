@@ -354,6 +354,11 @@ export interface LobbyEnterGameTarget {
   readonly gameHash?: number | undefined
   /** Single Player: DRLG host the local game server builds areas from (server-side area bootstrap). */
   readonly areaLevelSource?: LocalAreaLevelSource | undefined
+  /**
+   * Single Player (`d2kern-113c` backend only): passively record the whole game from frame `0`
+   * for Oracle scenario / `.d2cap` export (`#2037`). Default `false` (no recording).
+   */
+  readonly recordPlay?: boolean | undefined
 }
 
 export interface LobbyProvider {

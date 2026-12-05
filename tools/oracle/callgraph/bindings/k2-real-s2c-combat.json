@@ -85,7 +85,7 @@
     "va": "0x6FC98DD0",
     "name": "PLAYER_StartModeSkill",
     "kernFile": "src/d2kern-113c/game/k2-real-s2c-combat-113c.ts",
-    "tsSymbol": "PLAYER_StartModeSkill113c",
+    "tsSymbol": "PLAYER_ConsumeStackableWeaponQuantity_6FC98DD0_113c",
     "status": "diff-verified",
     "diffEvidence": "1:1 SparseMemory113c port in src/d2kern-113c/game/k2-real-s2c-combat-113c.ts verified against D2Game.dll disassembly and K2 t4+s2c replay; tests/oracle/k2/replay-k2-coverage.test.ts: dll \u2229 ts replay-executed with 0 strict divergence across K1/K2 scenarios against real D2Game.dll 1.13c golden traces; 1:1 SparseMemory113c port in src/d2kern-113c/game/k2-real-s2c-combat-113c.ts verified against D2Game.dll disassembly and K2 t4+s2c replay"
   },

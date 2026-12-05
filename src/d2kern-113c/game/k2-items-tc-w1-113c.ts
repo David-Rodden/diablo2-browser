@@ -101,51 +101,16 @@ function dispatchMonUModMatrix6FC468E0(
   nSlot: number,
   hooks?: K2ItemsTcW1Hooks113c,
 ): void {
-  if (hooks === undefined || hooks.onMonUModMatrixCallback === undefined) {
-    MONSTER_DispatchMinionComponentCallbacks113c(
-      m,
-      pGame >>> 0,
-      pMonster >>> 0,
-      pTarget >>> 0,
-      nSlot | 0,
-    )
-    return
-  }
-  hitD2GameVa113c(0x6FC468E0)
-  let bBoss = 0
-  if (pMonster !== 0 && (m.u32(pMonster >>> 0) >>> 0) === 1) {
-    const pMonData0 = m.u32((pMonster + 0x14) >>> 0) >>> 0
-    if (pMonData0 !== 0) {
-      bBoss = (m.u8((pMonData0 + 0x16) >>> 0) >>> 3) & 1
-    }
-  }
-  if (pMonster === 0) return
-  if ((m.u32(pMonster >>> 0) >>> 0) !== 1) return
-  const pMonData = m.u32((pMonster + 0x14) >>> 0) >>> 0
-  if (pMonData === 0) return
-  const pUMods = (pMonData + 0x1c) >>> 0
-  if (pUMods === 0) return
-  if (m.u8(pUMods) === 0) return
-
-  if ((nSlot | 0) === 5) {
-    for (let i = 0; i < 9; i++) {
-      const uMod = m.u8((pUMods + i) >>> 0)
-      const pfn = m.u32((0x6fd2f45c + uMod * 24) >>> 0) >>> 0
-      if (pfn !== 0 && hooks !== undefined && hooks.onMonUModMatrixCallback !== undefined) {
-        hooks.onMonUModMatrixCallback(m, pfn, pGame >>> 0, pTarget >>> 0, uMod, bBoss)
-      }
-    }
-    return
-  }
-
-  for (let i = 0; i < 9; i++) {
-    const uMod = m.u8((pUMods + i) >>> 0)
-    const idx = ((uMod * 6 + (nSlot | 0)) << 2) >>> 0
-    const pfn = m.u32((D2GAME_MONUMOD_CALLBACK_MATRIX_VA_113C + idx) >>> 0) >>> 0
-    if (pfn !== 0 && hooks !== undefined && hooks.onMonUModMatrixCallback !== undefined) {
-      hooks.onMonUModMatrixCallback(m, pfn, pGame >>> 0, pMonster >>> 0, uMod, bBoss)
-    }
-  }
+  MONSTER_DispatchMinionComponentCallbacks113c(
+    m,
+    pGame >>> 0,
+    pMonster >>> 0,
+    pTarget >>> 0,
+    nSlot | 0,
+    hooks?.onMonUModMatrixCallback !== undefined
+      ? { onComponentCallback: hooks.onMonUModMatrixCallback }
+      : undefined,
+  )
 }
 
 /**

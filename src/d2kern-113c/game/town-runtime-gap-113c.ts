@@ -737,7 +737,6 @@ export function QUESTS_StepQuestTimers113c(
     pendingEndOfFrameSliceQuestTimer = { m, pGame: pGame >>> 0 };
     return;
   }
-  hitD2GameVa113c(0x6FC53B70);
   const pQuestControl = m.u32(pGame + 0x10f4);
   if (pQuestControl === 0) {
     return;

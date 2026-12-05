@@ -78,7 +78,10 @@ import {
   D2GAME_PARTY_GetPartyIdForUnit113c,
   D2GAME_SUNIT_IterateAllLivingPlayers113c,
 } from './boot-init-gap-b-113c.ts'
-import { AIGENERAL_CopyAiCommandParams113c } from './replay-kernel-113c.ts'
+import {
+  AIGENERAL_CopyAiCommandParams113c,
+  hasHydratedItemTables113c,
+} from './replay-kernel-113c.ts'
 import { SUNIT_RemoveServerUnit113c } from './game-strc.ts'
 import { UNITS_ChangeAnimMode113c } from './monster-events.ts'
 import { ITEMS_DeactivateEquippedItemStats113c } from './k2-gap-itemdef-113c.ts'
@@ -146,7 +149,10 @@ import {
   MONSTER_HasAnyInteractingPlayer113c,
 } from './k2-sunit-spawn-w1-113c.ts'
 import { ACT2Q6_UnitIterateSetQuest14State2_6FCE2A90_113c } from './k2-w2b7-113c.ts'
-import { SUNIT_BroadcastRemoveAndFreeUnit_6FC4CD10_113c } from './k2-w3b2-113c.ts'
+import {
+  ITEMS_SaveItemToNodeAndFree_6FC403D0_113c,
+  SUNIT_BroadcastRemoveAndFreeUnit_6FC4CD10_113c,
+} from './k2-w3b2-113c.ts'
 import { SUNIT_FindFirstLivingPlayerOrMonsterMatching_6FCFFCC0_113c } from './k2-w5b7-113c.ts'
 import {
   ACT2Q3_UnitIterate_SyncQuestProgress_6FCE3750_113c,
@@ -3581,7 +3587,16 @@ export function UNIT_SaveInactiveUnitNode113c(
         }
         return
       }
-      hitD2GameVa113c(0x6fc403d0)
+      if (hasHydratedItemTables113c(m)) {
+        ITEMS_SaveItemToNodeAndFree_6FC403D0_113c(
+          m as SparseMemory113c,
+          pGame >>> 0,
+          pUnit >>> 0,
+          pRoomNode >>> 0,
+          0,
+        )
+        return
+      }
       const pItemData = m.u32((pUnit + 0x14) >>> 0) >>> 0
       const expireFrame =
         pItemData !== 0 && m.u32((pItemData + 0x50) >>> 0) !== 0
