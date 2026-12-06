@@ -263,7 +263,7 @@ export function AIGENERAL_InitBossGroup113c(
 }
 
 /**
- * Promotes the first active minion in `pBossAiGen->pMinionList` (`+0x34`) to new pack boss
+ * Promotes the first still-existing minion in `pBossAiGen->pMinionList` (`+0x34`) to new pack boss
  * when the current Fallen/group leader dies, linking `pOldBossUnit` and all remaining minions
  * onto the newly promoted leader (`F801: #12 -> #13`, `F1040: #13 -> #14`, `F1402: #14 -> #15`).
  *
@@ -288,12 +288,13 @@ export function AIGENERAL_ReassignPackOnBossDeath113c(
       throw new D2CommonAssertError('AiUtil.cpp', 723)
     }
     const candGuid = m.u32(pWalk) >>> 0
+    // `0x6FC410FC..0x6FC41114`: the first minion GUID whose unit is still in the game's monster
+    // hash wins. There is no dead/dying test, so a corpse (mode 12) can become the pack boss.
     pNewBoss = SUNIT_GetServerUnit113c(m, pGame, 1, candGuid)
-    if (pNewBoss !== 0 && SUNIT_IsDeadOrDying113c(m, pNewBoss) === 0) {
+    if (pNewBoss !== 0) {
       newBossGuid = candGuid
       break
     }
-    pNewBoss = 0
     pWalk = m.u32((pWalk + 4) >>> 0)
   }
 
@@ -692,9 +693,7 @@ export function MONSTER_ExecuteMeleeSwing113c(
   hooks?: AiFallenHooks113c,
 ): void {
   hitD2GameVa113c(0x6FC97790)
-  if (world === undefined) {
-    SUNIT_ValidatePathTargetUnit113c(m, pAttacker, pGame)
-  }
+  SUNIT_ValidatePathTargetUnit113c(m, pAttacker, pGame)
   const pPath = m.u32((pAttacker + 0x2c) >>> 0)
   const pDefender = PATH_GetTargetUnit113c(m, pPath)
   if (pDefender === pAttacker || pDefender === 0) return
@@ -711,7 +710,7 @@ export function MONSTER_ExecuteMeleeSwing113c(
     return
   }
 
-  if (world !== undefined && SUNIT_IsDeadOrDying113c(m, pDefender) === 0) {
+  if (world !== undefined) {
     SUNITDMG_ExecuteMissileOrMeleeDmg113c(world, pAttacker, pDefender, 0, 0)
   }
 }

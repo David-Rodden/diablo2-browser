@@ -1175,7 +1175,7 @@ export function hasHydratedItemTables113c(m: Memory113c): boolean {
  * snapshots and fresh bridge worlds hydrated via `hydrateD2GameMonsterTablesIntoMemory113c`),
  * without requiring the full-snapshot `Fog.#10209` IAT marker (`0x6FDD908C`).
  */
-function hasHydratedCoreItemTables113c(m: Memory113c): boolean {
+export function hasHydratedCoreItemTables113c(m: Memory113c): boolean {
   if (!hasLoadedU32_113c(m, D2COMMON_SGPT_DATATABLES_VA_113C)) return false
   const sgpt = m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0
   if (sgpt === 0) return false
@@ -2098,7 +2098,14 @@ function attachSliceWorldCallbacks113c(world: FallenSliceWorld113c): void {
         const pg = world.pGame
         bindK2KernelGlobals113c(m)
         AIGENERAL_GetPackLeaderUnit113c(m, pMonster)
-        if (m.get(pKiller, D2UnitStrc.dwUnitType) !== UNIT_PLAYER) {
+        const killerType = m.get(pKiller, D2UnitStrc.dwUnitType)
+        if (killerType === UNIT_MONSTER) {
+          // `0x6FCFEEE0` hands the killing unit itself to `ARENA_ProcessKillScoreUpdate`
+          // (`0x6FCFEF86: push ebx; push ebp; call 0x6FCD2940`); only the experience path
+          // (`0x6FCFEA48`) resolves a pet to its owner. A pet (e.g. Valkyrie) melee kill therefore
+          // leaves the owner's arena kill count and its `0x65` broadcast untouched (real DLL trace).
+          ARENA_ProcessKillScoreUpdate113c(m, pg, pKiller, pMonster)
+        } else if (killerType !== UNIT_PLAYER) {
           const pOwnerPlayer = resolveKillerPlayerForMonsterDeathK3_113c(m, pg, pKiller)
           if (pOwnerPlayer !== 0) {
             ARENA_ProcessKillScoreUpdate113c(m, pg, pOwnerPlayer, pMonster)
@@ -2465,7 +2472,9 @@ function buildSliceMeleeCombatHooks113c(
           ),
         (mode, flags) => {
           const curIsUpdate = mem.get(pDef, D2UnitStrc.dwFlags) & 0x2000
-          mem.set(pDef, D2UnitStrc.dwFlags, (flags | curIsUpdate | 0x01) >>> 0)
+          // The mode-13 start handler `0x6FC987C0` only clears `0x40` in `dwFlags`; it never sets the
+          // update bit `0x01` (which would add a `0x0D` next to the `0x4C`).
+          mem.set(pDef, D2UnitStrc.dwFlags, (flags | curIsUpdate) >>> 0)
           UNITROOM_RefreshUnit113c(mem, pDef)
           const updFlags = mem.get(pDef, D2UnitStrc.dwFlags)
           const pu = world.pathUnitByPtr.get(pDef)
@@ -3239,7 +3248,12 @@ export function buildSliceC2SCallees113c(world: FallenSliceWorld113c): C2SPacket
         return foundMon !== undefined ? foundMon : 0
       }
       const foundAny = world.unitsByKey.get(unitKey(dwUnitType, dwUnitId))
-      return foundAny !== undefined ? foundAny : 0
+      if (foundAny !== undefined) return foundAny
+      // The real handlers look the target up in the game's unit hash (`0x6FD003A0`); the slice
+      // world's own maps do not track every unit type (e.g. `UNIT_TILE` warps, type 5).
+      return world.pGame !== 0 && (dwUnitType >>> 0) < 6
+        ? SUNIT_GetServerUnit113c(world.m, world.pGame, dwUnitType >>> 0, dwUnitId >>> 0) >>> 0
+        : 0
     },
     onStartWalkOrRun(mem, _pg, plr, nPlrMode, nX, nY, pTargetUnit) {
       const isRun = nPlrMode === PLRMODE_RUN
@@ -4907,17 +4921,23 @@ export function stepFallenSliceFrame113c(
   // `UNITROOM_ClearUpdateQueue113c` wipes `pRoom + 0x1C` so `0x6FCBB3B0` sees live update-list
   // units and cleans up `pInventory->pFirstNode`, `D2ItemData+0x14`, `dwFlagsEx`, and `flag 1`
   // consumed items (preventing infinite S2C re-broadcasts).
-  if (hasHydratedItemTables113c(m)) {
+  // Full snapshots and fresh full-DRLG bridge worlds both carry the tables `0x6FD00860` /
+  // `0x6FCBB3B0` need, so both run the genuine end-of-frame unit reset; only table-less legacy
+  // slices keep the reduced fallback below. (Without it a fresh world never clears
+  // `dwFlagsEx & 1` / statlist flag `0x100`, and `0x6FC98xxx` re-sends `0x47`/`0x48`/`0x11` on
+  // every later sync, which the real DLL does not.)
+  const realEndOfFrameReset = hasHydratedItemTables113c(m) || world.hasFullDrlg === true
+  if (realEndOfFrameReset) {
     GAME_ClearAllActRoomUpdateLists113c(m, pGame)
     for (const [uPtr, pu] of world.pathUnitByPtr) {
       pu.dwFlags = m.get(uPtr, D2UnitStrc.dwFlags) >>> 0
     }
   }
   const clearRoomUnitPerTickState = (uUpd: number): void => {
-    if (!hasHydratedItemTables113c(m)) {
+    if (!realEndOfFrameReset) {
       destroyUnitInventoryNodesIfAny113c(m, uUpd, pGame)
     }
-    if (hasHydratedItemTables113c(m)) {
+    if (realEndOfFrameReset) {
       SUNIT_DeactivateUnitStatesAndEvents113c(m, uUpd, pGame)
       const pu = world.pathUnitByPtr.get(uUpd)
       if (pu !== undefined) {

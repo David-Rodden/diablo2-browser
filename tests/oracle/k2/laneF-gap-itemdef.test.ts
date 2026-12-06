@@ -1,3 +1,4 @@
+import { registerTriggeredSkillSrvDoDispatcher113c } from '../../../src/d2kern-113c/game/triggered-skill-dispatch-113c.ts'
 import { describe, expect, it } from 'vitest'
 import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
@@ -655,6 +656,9 @@ describe('Lane K2-F: p52-item-defense 32 Dynamic-Gap D2Game.dll VAs (8,978 B)', 
     m.setU16(pProcSkillTxt + 0x16a, 2) // wItemEffect != 0 required by 0x6FD114F0
     m.setU8(pProcSkillTxt + 0x120, 1) // target self mode 1
 
+    // This synthetic world cannot run the real srvdofunc 2 body; the step only checks the
+    // 0x6FD114F0 -> 0x6FC9A4C0 plumbing, so run it without the live srvdofunc table dispatcher.
+    registerTriggeredSkillSrvDoDispatcher113c(null)
     const encodedLayer = (38 << 6) | 3
     STATLIST_SetStat113c(m, m.u32(pDefender + 0x5c), 198, 100, encodedLayer)
     expect(STATLIST_GetUnitStatWithLayer113c(m, pDefender, 198, encodedLayer)).toBe(100)

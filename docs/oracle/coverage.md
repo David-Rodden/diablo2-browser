@@ -1,6 +1,7 @@
 # Oracle 覆盖率基线（Diablo II LoD 1.13c 服务端复刻）
 
 > 统计日期：2026-11-05，M23 收尾（分支 `feat/oracle-closeout`，基于 `main` @ `cb807325`）。
+> **历史档案说明**：§1–§8 保留 2026-11-05 M23（14 个 K0/P5 `.oracle.ndjson.gz` 场景）的历史档案记录；K7 试点分母定义见 §9，按真实 DLL trace（F3+）严格口径重算的试点前基线（13 份手动录制）及实时自动度量见 §10（`npx tsx tools/oracle/report-parity-metrics.ts --write-docs`）。
 > 本文档是"服务端复刻完成度"的统一度量；每完成一个里程碑（M23 起）都要重新计数并更新本页。
 > 所有数字都可以复现，计数方法见文末"计数方法"一节。
 
@@ -118,3 +119,97 @@ Act1 需要新移植的 MonAI（括号内为使用该 AI 的怪物类数）：
 - 场景对齐：`parity-baseline.json` 的值减 1（以总帧数为上限），与 `tools/oracle/parity-report.ts` 的输出一致。
 - function-map：统计 `docs/oracle/function-map.md` 中以 `| D2` / `| Fog` 开头的表格行，按最后一列的状态分类。
 - 代码行数：`git ls-files` 列出文件后逐个计行。
+
+## 9. K7 第一幕普通难度试点分母定义（`#2056`）
+
+> 以下分母由 1.13c 原始 MPQ 表自动抽取并由 `tests/oracle/play/act1-catalog.test.ts` 校验，为 K7 机器人录制真 DLL 对拍试点（Milestone #38）的统一口径。
+> 复现命令：`npx tsx tools/oracle/extract-act1-catalog-data.ts`（JSON 输出：`npx tsx tools/oracle/extract-act1-catalog-data.ts --json`）。
+
+| 维度 | K7 第一幕普通难度分母 | 全局 1.13c 分母 | 口径与来源 |
+|---|---:|---:|---|
+| 关卡（Levels） | **38**（`L1..L38`，明确排除 `L39` 秘密奶牛关 `Moo Moo Farm`） | 136 | `Levels.txt` (`Act = 0`, `Id = 1..38`)，按 `G1..G6` 无重叠划分为 `3 / 6 / 5 / 9 / 9 / 6` 关 |
+| 怪物类（`Levels.txt` 常规 + 精英池） | **56**（`mon1..10` 54 类 ∪ `umon1..10` 54 类，排除 `npc = 1`） | **644**（`MonStats.txt` `enabled = 1 && npc != 1`；全表 734 行、启用 703 行、城镇 NPC 59 行） | `Levels.txt` + `MonStats.txt`；其中仅 `umon` 2 类（`15:foulcrow1`、`16:foulcrow2`）、仅 `mon` 2 类（`206:crownest1`、`207:crownest2`），不含 `391:hellbovine` |
+| 怪物类（预设 / SuperUnique Boss） | **5**（`156:andariel`、`267:bloodraven`、`276:skmage_pois3` [Bone Ash]、`365:griswold`、`402:smith`） | — | `MonPreset.txt` (`Act = 1`) + `SuperUniques.txt` + `MonStats.txt`（不含 `The Cow King`） |
+| 怪物类（第一幕敌对合计） | **61**（`56 + 5`，零城镇 NPC） | **644** | 城镇 NPC 排除表由 `MonStats.txt` (`npc = 1`, 59 类) 严格派生 |
+| 任务（全任务链与里程碑） | **6 条全任务链 / 19 个关键里程碑** | 27 | `D2Game.dll` `0x6FD2DBF0` `Woo!` 字索引：`Word 1` A1Q1 (3)、`Word 2` A1Q2 (3)、`Word 3` A1Q5 马鲁斯 (3)、`Word 4` A1Q3 凯恩 (5)、`Word 5` A1Q4 高塔 (2)、`Word 6` A1Q6 安达利尔 (2) + `Word 7` 通行第二幕 (1)；另 `Word 41 (0x29)` 为阿卡拉洗点标记 |
+| 技能（Skills） | 保留 13 份手动录制的法师元素 / 圣骑士光环流派技能构建 | **150**（经典 5 职业）/ **210**（LoD 7 职业）；`Skills.txt` 共 357 行 | 实机覆盖按真 DLL `in` 记录中 `rc = 0` 的 `C2S 0x3C` 及施法封包单独统计 |
+
+### G1–G6 分组与 `numMon = 3` 多种子规则
+
+- **G1–G6 38 关完整划分**（见 `tools/oracle/act1-normal-catalog.json`，共 28 个单元）：
+  - **G1**（3 关）：`1, 2, 8` + A1Q1 邪恶洞窟（含法师 + 圣骑士两套基线单元）
+  - **G2**（6 关）：`3, 9, 13, 17, 18, 19` + A1Q2 埋骨之地（血鸟 `267` → 卡夏佣兵）
+  - **G3**（5 关）：`4, 10, 14, 5, 38` + A1Q3 拯救凯恩（格里斯沃德 `365` → 阿卡拉戒指 + 凯恩）
+  - **G4**（9 关）：`6, 11, 15, 20, 21, 22, 23, 24, 25` + A1Q4 遗忘之塔（女伯爵 `45` + 宝箱爆金）
+  - **G5**（9 关）：`7, 12, 16, 26, 27, 28, 29, 30, 31` + A1Q5 贸易工具（铁匠 `402` → 恰西注魔）
+  - **G6**（6 关）：`32, 33, 34, 35, 36, 37` + A1Q6 杀戮姐妹（骨灰 `276`、安达利尔 `156` → 瓦瑞夫东行至 L40 鲁·高因）
+- **`numMon = 3` 多种子覆盖**：`Levels.txt` 中所有第一幕普通战斗关卡均设定 `NumMon = 3`，单一种子最多仅抽取 3 种候选怪物。目录为 7 个独占单关且候选池超过 3 类的关卡（`L3`、`L4`、`L5`、`L6`、`L7`、`L26`、`L27`）配置了确定性副种子单元，确保全部 56 类 `Levels.txt` 怪物 + 5 个预设 Boss（61 类）均可完整触发。
+- **相关校验文件**：`tools/oracle/extract-act1-catalog-data.ts`、`tools/oracle/act1-catalog-schema.ts`、`tools/oracle/act1-normal-catalog.json`、`tests/oracle/play/act1-catalog.test.ts`。
+
+<!-- K7-METRICS:START -->
+## 10. K7 自动化真 DLL 对拍度量（`#2059`）
+
+> 本节由 `npx tsx tools/oracle/report-parity-metrics.ts --write-docs` 从真实 1.13c DLL trace（`*.dll-trace.ndjson.gz`，F3+ 锁步窗口）自动计算生成；一致性校验命令：`npx tsx tools/oracle/report-parity-metrics.ts --check`。
+> **历史档案区分**：上文 §1–§8 为 **2026-11-05 历史档案基线**（M23 收尾 `cb807325`，14 个 K0/P5 `.oracle.ndjson.gz` 场景，当时尚无 13 份 `#2037` 手动录制）。下表按 K7 严格 DLL trace 口径重算了 **K7 试点前基线（`main` @ `62d02495` 13 份手动录制：13/13 零分歧、20,596/20,596 帧、关卡 3/38、第一幕怪物 3/56 + 0/5、全局非 NPC 16/644、经典技能 106/150 选用 / 86/150 施法、任务 0/6 [0/19]、真 DLL 函数覆盖 3,516/4,810 = 73.10%）**，并与当前机器人录制与合并结果并列展示。
+> **任务证据采集决策（Option A — 零 Hook 风险）**：任务里程碑证据直接解析真实 DLL 在 `s2c[]` 中发出的原版任务封包（`0x28` 玩家任务字 `bytes 7..102`、`0x29` 局内任务字 `bytes 1..96`、`0x5D` 状态、`0x50` 任务物品状态、`0x52` 任务历史、`0x61` 切幕许可、`0x89` 特殊事件，及 A1Q6 `t0[7] === 40` / `S2C 0x03(act=1, areaId=40)` 抵达鲁·高因），配合机器人合法 `C2S 0x40`（RequestQuestLog）检查点，不修改 `d2oracle.c` 钩子格式，同时在 S2C 锁步中验证原版 `D2QuestRecordStrc` 线协议序列化。其中 A1Q3 里程碑 2（`a1q3-akara-decode-scroll`）与里程碑 1 共享 `word[4] bit 3 (0x0008)`，额外要求同 trace 内出现译码后独立证据（`S2C 0x50 questId=4`、`S2C 0x52[4] >= 3`、`S2C 0x5D(4)` 或 Cairn Stones `word[4] & 0x0010`）。
+
+### 10.1 Tier 1 — 录制级与帧级真 DLL 对拍率
+
+| 录制集 | 零分歧 / 总录制 | 录制零分歧率 | 分歧 | 阻塞 | 帧级完全一致 / 对比帧（F3+） | 帧级一致率 |
+|---|---:|---:|---:|---:|---:|---:|
+| 手动录制（`recordings/`，试点前基线） | 13 / 13 | 100.00% | 0 | 0 | 20,596 / 20,596 | 100.00% |
+| 机器人录制（`bot-recordings/`） | 0 / 0 | — | 0 | 0 | 0 / 0 | — |
+| **合计（Manual + Bot）** | **13 / 13** | **100.00%** | 0 | 0 | **20,596 / 20,596** | **100.00%** |
+
+**Act 1 普通难度目录执行进度（0 / 28 = 0.00%）**：零分歧 0、分歧 0、阻塞 0、未运行 28。
+
+| 分组 | 目录单元数 | 零分歧 | 分歧 | 阻塞 | 未运行 |
+|---|---:|---:|---:|---:|---:|
+| G1 | 3 | 0 | 0 | 0 | 3 |
+| G2 | 5 | 0 | 0 | 0 | 5 |
+| G3 | 6 | 0 | 0 | 0 | 6 |
+| G4 | 5 | 0 | 0 | 0 | 5 |
+| G5 | 7 | 0 | 0 | 0 | 7 |
+| G6 | 2 | 0 | 0 | 0 | 2 |
+
+### 10.2 Tier 2 — 四维内容覆盖率（仅计入零分歧真 DLL Trace F3+ 证据）
+
+> 严格校验门禁：仅当 `outcome !== "blocked" && dllFirstDivergence === null && dllFirstStateDivergence === null` 时才计入已验证覆盖率；绝不以录制文件名或目录预期字段推断覆盖。
+
+| 维度 | 2026-11-05 历史档案（K0/P5） | 手动录制（13 份，试点前基线） | 机器人录制（Bot） | **当前合并（Manual ∪ Bot）** | 分母与口径 |
+|---|---|---|---|---|---|
+| 关卡 — 第一幕普通（`L1..L38`） | 2 / 39（含 L39 口径） | 3 / 38 (7.89%) | 0 / 38 (0.00%) | **3 / 38 (7.89%)** | 38（`t0[7]`，排除 L39 奶牛关） |
+| 关卡 — 全局（`1..136`） | 2 / 136 (1.47%) | 3 / 136 (2.21%) | 0 / 136 (0.00%) | **3 / 136 (2.21%)** | 136（全五幕 `Levels.txt`） |
+| 怪物类 — 第一幕 `Levels.txt`（非 NPC） | 3 / 57（旧口径含奶牛） | 3 / 56 (5.36%) | 0 / 56 (0.00%) | **3 / 56 (5.36%)** | 56（`t1[1]` 排除 `npc=1`） |
+| 怪物类 — 第一幕预设 Boss（非 NPC） | 0 / 5 (0.00%) | 0 / 5 (0.00%) | 0 / 5 (0.00%) | **0 / 5 (0.00%)** | 5（血鸟/铁匠/格里斯沃德/骨灰/安达利尔） |
+| 怪物类 — 第一幕敌对合计（56 + 5） | 3 / 62（旧口径） | 3 / 61 (4.92%) | 0 / 61 (0.00%) | **3 / 61 (4.92%)** | 61（零城镇 NPC） |
+| 怪物类 — 全局启用非 NPC | 14 / 703（旧口径含 6 NPC） | 16 / 644 (2.48%) | 0 / 644 (0.00%) | **16 / 644 (2.48%)** | 644（`MonStats.txt` 703 启用 − 59 NPC） |
+| 技能 — 经典 5 职业（`0x3C` 选用 / 实发施法） | 21 / 150 (14.00%) | 106 / 150 (70.67%) / 86 / 150 (57.33%) | 0 / 150 (0.00%) / 0 / 150 (0.00%) | **106 / 150 (70.67%)** / **86 / 150 (57.33%)** | 150（5 职业 × 30；`rc=0`） |
+| 技能 — LoD 7 职业（`0x3C` 选用 / 实发施法） | 21 / 210 (10.00%) | 106 / 210 (50.48%) / 86 / 210 (40.95%) | 0 / 210 (0.00%) / 0 / 210 (0.00%) | **106 / 210 (50.48%)** / **86 / 210 (40.95%)** | 210（7 职业 × 30；全表含通用共选用 107 / 施法 88） |
+| 任务 — 第一幕全任务链（含奖励/切幕） | 0 / 6 (0.00%) | 0 / 6 (0.00%) | 0 / 6 (0.00%) | **0 / 6 (0.00%)** | 6（全局 27；须全部里程碑通过） |
+| 任务 — 第一幕关键里程碑（`0x28`/`0x29`） | 0 / 19 (0.00%) | 0 / 19 (0.00%) | 0 / 19 (0.00%) | **0 / 19 (0.00%)** | 19（见下表任务链明细） |
+
+- **已验证关卡 ID（第一幕普通）**：L1, L2, L8（尚缺 35 关）。
+- **已排除城镇 NPC 观测审计**：F3+ trace 共观测到 6 类 `npc=1` 城镇 NPC（147, 148, 150, 152, 154, 155），已全部从怪物覆盖率排除。
+- **已验证技能分职业统计（选用 / 施法）**：ama 14/14、sor 26/26、nec 27/27、pal 20/0（含被动光环）、bar 19/19、dru 0/0、ass 0/0、generic 1/2（未归属施法封包：0）。
+- **任务 S2C 封包观测计数（零分歧 F3+）**：`0x28`=2、`0x29`=2、`0x5D`=1、`0x50`=0、`0x52`=0、`0x61`=0、`0x89`=0、`0x03`=0。
+
+#### 第一幕 6 条全任务链验证明细
+
+| 任务 | 全任务链验证 | 已验证里程碑 | 里程碑状态 |
+|---|---|---:|---|
+| A1Q1 | PENDING | 0 / 3 | PENDING `a1q1-enter-den`；PENDING `a1q1-clear-den`；PENDING `a1q1-akara-reward` |
+| A1Q2 | PENDING | 0 / 3 | PENDING `a1q2-enter-burial-grounds`；PENDING `a1q2-kill-blood-raven`；PENDING `a1q2-kashya-reward` |
+| A1Q3 | PENDING | 0 / 5 | PENDING `a1q3-inifuss-scroll`；PENDING `a1q3-akara-decode-scroll`；PENDING `a1q3-cairn-stones-portal`；PENDING `a1q3-rescue-cain-gibbet`；PENDING `a1q3-akara-ring-and-cain-town` |
+| A1Q4 | PENDING | 0 / 2 | PENDING `a1q4-activate-tower`；PENDING `a1q4-kill-countess-chest` |
+| A1Q5 | PENDING | 0 / 3 | PENDING `a1q5-pickup-malus`；PENDING `a1q5-charsi-malus-turnin`；PENDING `a1q5-charsi-imbue-reward` |
+| A1Q6 | PENDING | 0 / 3 | PENDING `a1q6-kill-andariel`；PENDING `a1q6-warriv-talk-complete`；PENDING `a1q6-warriv-travel-act2` |
+
+### 10.3 Tier 3 — 真 DLL 函数覆盖率底线（`tools/oracle/k6/audit-dll-coverage.py`）
+
+| 模块 | 真实 DLL 场景执行函数 | Manifest 总计 | 覆盖率 | 已登记未达 | 底线要求 |
+|---|---:|---:|---:|---:|---|
+| `D2Common.dll` | 1,322 | 1,479 | 89.38% | 157 | — |
+| `D2Game.dll` | 2,194 | 3,331 | 65.87% | 1,137 | — |
+| **合计（D2Common + D2Game）** | **3,516** | **4,810** | **73.10%** | 1,294 | **>= 3,516 (73.10%) — PASS** |
+<!-- K7-METRICS:END -->

@@ -113,7 +113,16 @@ describe('[K5] Single-Player .d2s Skills, Hotkeys, playersX & Items Round-Trip P
         .drainUncompressedS2CPackets(adapter.handle.clientId)
         .filter((p) => p.opcode === 0x94)
       expect(s2c94.length).toBe(1)
-      expect(s2c94[0]!.bytes.byteLength).toBe(6 + nonZeroCount * 3)
+      // `0x94` lists the `CharStats.txt` start skills first (Attack, Throw, Kick, ...; real D2GS
+      // joins do the same, see `tests/fixtures/netproto/02-d2gs-town-walk-chat.d2cap`), then the
+      // 30 class skills that have hard points.
+      const bytes94 = s2c94[0]!.bytes
+      const ids94: number[] = []
+      for (let k = 0; k < bytes94[1]!; k++) ids94.push(bytes94[6 + k * 3]! | (bytes94[7 + k * 3]! << 8))
+      expect(bytes94.byteLength).toBe(6 + ids94.length * 3)
+      expect(ids94.slice(0, 3)).toEqual([0, 2, 1])
+      const startSkillIds = new Set([0, 1, 2, 3, 4, 5, 217, 218, 219, 220])
+      expect(ids94.filter((id) => !startSkillIds.has(id)).length).toBe(nonZeroCount)
 
       // Verify SparseMemory113c pPlayer->pSkills matches exact hard points
       const pPlayer = adapter.handle.getPlayerPtr()

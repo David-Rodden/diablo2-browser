@@ -80,6 +80,7 @@ import {
 } from './boot-init-gap-b-113c.ts'
 import {
   AIGENERAL_CopyAiCommandParams113c,
+  hasHydratedCoreItemTables113c,
   hasHydratedItemTables113c,
 } from './replay-kernel-113c.ts'
 import { SUNIT_RemoveServerUnit113c } from './game-strc.ts'
@@ -3587,7 +3588,10 @@ export function UNIT_SaveInactiveUnitNode113c(
         }
         return
       }
-      if (hasHydratedItemTables113c(m)) {
+      // Real `0x6FC403D0`: the ground item is serialized (`JM` bitstream) into the room's save node
+      // and freed; `0x6FC3FB40` re-creates it (with a new GUID) when the room is activated again.
+      // Fresh bridge worlds have the item tables too, they only lack the snapshot-only Fog marker.
+      if (hasHydratedItemTables113c(m) || hasHydratedCoreItemTables113c(m)) {
         ITEMS_SaveItemToNodeAndFree_6FC403D0_113c(
           m as SparseMemory113c,
           pGame >>> 0,

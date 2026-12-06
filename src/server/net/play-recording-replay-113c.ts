@@ -27,6 +27,8 @@ export interface PlayRecordingReplayOptions113c {
   /** Must be equivalent to the resolver the recorded game ran with (same map assets). */
   readonly resolveAreaBootstrap?: LocalAreaBootstrapResolver | undefined
   readonly tables?: ItemDataTables | undefined
+  /** Called once after the join and once after every stepped frame (state inspection hooks). */
+  readonly onFrame?: ((adapter: LocalKernelD2gsAdapter113c) => void) | undefined
 }
 
 export interface PlayRecordingReplayMismatch113c {
@@ -47,6 +49,8 @@ export interface PlayRecordingReplayResult113c {
   readonly firstMismatch: PlayRecordingReplayMismatch113c | null
   /** `.d2s` exported from the replayed game at the final frame. */
   readonly finalD2s: Uint8Array
+  /** The bundle today's kernel produces for the same save + inputs (used to re-record fixtures). */
+  readonly replayed: PlayRecordingBundle113c
 }
 
 function gameS2cRecords(d2capText: string): D2CapRecord[] {
@@ -147,6 +151,7 @@ export function replayPlayRecording113c(
     }
     setReplayPaused(false)
   }
+  options.onFrame?.(adapter)
   while (adapter.bridge.frame < sc.frames) {
     feedDue()
     const before = adapter.bridge.frame
@@ -155,6 +160,7 @@ export function replayPlayRecording113c(
       throw new Error(`Replay kernel frame did not advance past F${before}`)
     }
     framesStepped++
+    options.onFrame?.(adapter)
   }
   // Inputs enqueued at the export frame itself were recorded but not yet stepped.
   feedDue()
@@ -208,5 +214,6 @@ export function replayPlayRecording113c(
     s2cBytesCompared: bytesCompared,
     firstMismatch,
     finalD2s,
+    replayed,
   }
 }

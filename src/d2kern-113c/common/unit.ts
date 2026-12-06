@@ -282,7 +282,12 @@ export function UNITROOM_RefreshUnit113c(m: Memory113c, pUnit: number): void {
  */
 function hasLoadedU32Unit113c(m: Memory113c, addr: number): boolean {
   const a = addr >>> 0
-  const mAny = m as unknown as {
+  // Unwrap tracing wrappers (`{ inner }`) so the known-byte maps of the backing memory are consulted.
+  let backing: unknown = m
+  while (backing !== null && typeof backing === 'object' && 'inner' in backing) {
+    backing = (backing as { inner: unknown }).inner
+  }
+  const mAny = backing as unknown as {
     overlayKnown?: Map<number, Uint8Array>
     baseKnown?: Map<number, Uint8Array>
     known?: Map<number, Uint8Array>
@@ -348,7 +353,6 @@ export function UNIT_GetAlignment113c(m: Memory113c, pUnit: number): number {
   if (pUnit === 0) return 0
   const uType = m.get(pUnit, D2UnitStrc.dwUnitType)
   if (uType !== UNIT_MONSTER) return 2
-  if (STATES_CheckState113c(m, pUnit, 17) !== 0) return 2
   const pListEx = m.get(pUnit, D2UnitStrc.pStatListEx)
   if (pListEx === 0) return 0
   const fl = m.get(pListEx, D2StatListStrc.dwFlags)
@@ -361,7 +365,9 @@ export function UNIT_GetAlignment113c(m: Memory113c, pUnit: number): number {
     ) {
       return STATLIST_GetTotalStatWithLayerInline113c(m, pAlignSub, 0xac, 0) | 0
     }
-    return STATLIST_GetStatValue113c(m, pAlignSub, 0xac, 0) | 0
+    // Memory images without `sgptDataTables` (function-level real-DLL vectors): read the sub-list's
+    // `(0xAC, layer 0)` entry directly; `0x6FD88BD0` only needs the ItemStatCost row for its min clamp.
+    return getBaseStatWithMinFromList113c(m, pAlignSub, (0xac << 16) >>> 0, 0) | 0
   }
   if ((fl & 0x0700) === 0) return 0
   if ((fl & 0x0100) !== 0) return 0

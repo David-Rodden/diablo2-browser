@@ -1,3 +1,4 @@
+import { SKILLS_EvaluateSkillLevel113c } from '../common/skills.ts'
 /**
  * @file src/d2kern-113c/game/k3-p52-handlers-113c.ts
  * Clean-room 1:1 binary dispatch helpers for Milestone 34 (`[K3]`) longitudinal
@@ -179,7 +180,8 @@ export function PLAYER_TryStartDodgeOrAvoidModeK3_113c(
       pAttacker !== 0 ? m.u32((pAttacker + 0x0c) >>> 0) : 0xffffffff,
       nSkillId & 0xffff,
       0,
-      1,
+      // `0x6FC98430` sends the skill's effective level (a level-20 Dodge with +3 skills reports 23).
+      SKILLS_EvaluateSkillLevel113c(m, pDefender, pSkill, 1) & 0xff,
     )
   }
   if (syncPathUnit !== undefined) {

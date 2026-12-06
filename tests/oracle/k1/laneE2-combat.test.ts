@@ -1,3 +1,4 @@
+import { AIGENERAL_RemoveFromMinionList_6FC416A0_113c } from '../../../src/d2kern-113c/game/k2-w3b2-113c.ts'
 import { describe, expect, it } from 'vitest'
 import {
   AI_DispatchTargetByAiFlag113c,
@@ -441,12 +442,18 @@ describe('K1R14-LaneE2: a1c-bloodmoor-fallen Combat, Zombie/Fallen AI, Boss Prom
     m.set(pGame, D2GameStrc.seedLo, 2900923968)
     m.set(pGame, D2GameStrc.seedHi, 1362170134)
 
+    // `0x6FC410D0` promotes the first minion whose unit still exists (it has no dead test; a real
+    // 1.13c snapshot shows a mode-12 corpse promoted two frames after it died). Long-dead corpses
+    // are no candidates only because they were unlinked from the pack list (`0x6FC416A0`) in the
+    // ~600 / ~360 frames between these deaths, which this hand-built fixture has to do itself.
     m.set(pFallen12, D2UnitStrc.dwAnimMode, 12)
     const pAiGen12 = m.get(m.get(pFallen12, D2UnitStrc.pUnitData), D2MonsterDataStrc.pAiGeneral)
     AIGENERAL_ReassignPackOnBossDeath113c(m, pAiGen12, pFallen12)
+    AIGENERAL_RemoveFromMinionList_6FC416A0_113c(m, pGame, pFallen12)
     m.set(pFallen13, D2UnitStrc.dwAnimMode, 12)
     const pAiGen13 = m.get(m.get(pFallen13, D2UnitStrc.pUnitData), D2MonsterDataStrc.pAiGeneral)
     AIGENERAL_ReassignPackOnBossDeath113c(m, pAiGen13, pFallen13)
+    AIGENERAL_RemoveFromMinionList_6FC416A0_113c(m, pGame, pFallen13)
 
     // F1402: Barbarian kills Fallen #14
     m.set(pGame, D2GameStrc.dwGameFrame, 1402)

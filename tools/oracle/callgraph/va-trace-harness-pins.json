@@ -84,7 +84,7 @@
       ]
     },
     "tools/oracle/kern-replay/bridge-driver.ts": {
-      "sha256": "b6c1024472f18c8ca217b0f939fcae59b97e2a8eec80391937a0ed503b15e81a",
+      "sha256": "ec1a632fc9e4c57bce477ddcf7246d03527b7732226ff9404172d63f655cdb51",
       "kernelSymbols": [
         "src/d2kern-113c/common/collision.ts::COLLISION_CheckMaskWithPattern1_113c",
         "src/d2kern-113c/common/collision.ts::COLLISION_FindFreePosition113c",
@@ -127,6 +127,7 @@
         "src/d2kern-113c/common/skills.ts::SKILLS_GetSkillById113c",
         "src/d2kern-113c/common/skills.ts::SKILLS_GetSkillIdFromSkill113c",
         "src/d2kern-113c/common/skills.ts::SKILLS_GetSkillLevel113c",
+        "src/d2kern-113c/common/skills.ts::SKILLS_InitCharStartSkills113c",
         "src/d2kern-113c/common/skills.ts::SKILLS_SetLeftSkill113c",
         "src/d2kern-113c/common/skills.ts::SKILLS_SetRightSkill113c",
         "src/d2kern-113c/common/skills.ts::SKILLS_SetSkillLevelOnUnit113c",
@@ -175,8 +176,10 @@
         "src/d2kern-113c/game/game-strc.ts::SUNIT_RemoveServerUnit113c",
         "src/d2kern-113c/game/k2-combat-core-w1-113c.ts::NET_SendReassignUnitPacket15_113c",
         "src/d2kern-113c/game/k2-combat-core-w1-113c.ts::NET_SendUnitMovePacket0F113c",
+        "src/d2kern-113c/game/k2-gap-itemdef-113c.ts::SKILLS_Event08_AuraPulseTick113c",
         "src/d2kern-113c/game/k2-gap-melee-dot-113c.ts::NET_SendPacket0x23_AssignSkill113c",
         "src/d2kern-113c/game/k2-gap-melee-dot-113c.ts::NET_SendPacket0x3E_ItemStatBitStream113c",
+        "src/d2kern-113c/game/k2-gap-melee-dot-113c.ts::SKILLS_AssignHandSkillAndSyncAura113c",
         "src/d2kern-113c/game/k2-items-tc-w1-113c.ts::PLAYER_SetClientSkillHotkeySlot113c",
         "src/d2kern-113c/game/k2-laneH-0x6fc2-w1-113c.ts::PLAYER_GetQuestRecordForDifficulty_6FC21020_113c",
         "src/d2kern-113c/game/k2-laneH-0x6fc2-w1-113c.ts::PLAYER_GetWaypointDataForDifficulty_6FC21720_113c",
@@ -196,6 +199,7 @@
         "src/d2kern-113c/game/k2-w5b5-113c.ts::PACKET_Srv3C_SetSkillHotkey_6FCEBC70_113c",
         "src/d2kern-113c/game/k2-w5b6-113c.ts::C2S_ValidateStoredItem_6FCECF00_113c",
         "src/d2kern-113c/game/k2-w5b6-113c.ts::NPCS_InitGameNpcControl_6FCAFBE0_113c",
+        "src/d2kern-113c/game/k2-w5b9-113c.ts::SUBPARTY_CreatePlayerBucketHead_6FD0FED0_113c",
         "src/d2kern-113c/game/k2-w6b6-113c.ts::ITEMS_ConsumeGridItemAndNotify9D_6FCF39B0_113c",
         "src/d2kern-113c/game/k2-w7b1-113c.ts::PLAYER_CheckAndSendCharSaveToClient_6FC4BE20_113c",
         "src/d2kern-113c/game/k2-w7b3-113c.ts::ITEMS_BroadcastUnitInventoryCommandFlags_6FCBBB10_113c",
@@ -239,6 +243,7 @@
         "src/d2kern-113c/game/tables-bootstrap-113c.ts::ensureD2CommonPathGlobals113c",
         "src/d2kern-113c/game/tables-bootstrap-113c.ts::ensureObjectsTxtTable113c",
         "src/d2kern-113c/game/tables-bootstrap-113c.ts::getCharStatsPure113c",
+        "src/d2kern-113c/game/timer-wheel.ts::EVENT_FreeNode113c",
         "src/d2kern-113c/game/timer-wheel.ts::EVENT_InitTimerQueue113c",
         "src/d2kern-113c/game/timer-wheel.ts::EVENT_SetEventFull113c",
         "src/d2kern-113c/mem/layout.generated.ts::D2ActStrc",

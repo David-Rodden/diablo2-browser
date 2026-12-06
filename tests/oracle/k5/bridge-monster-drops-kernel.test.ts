@@ -1339,7 +1339,11 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
     // by `D2Game:0x6FCF9470` (`0x6FCF977D..0x6FCF9786`): no `D2SkillStrc` node is created on Barbarian
     // (D2Common keeps the raw item stat on the player's item statlist while 0x6FCF9470 gates skill grants).
     expect(SKILLS_GetSkillById113c(m, pPlayer, SKILL_FIRE_BOLT, -1)).toBe(0)
-    expect(SKILLS_GetSkillById113c(m, pPlayer, SKILL_TOWN_PORTAL, -1)).toBe(0)
+    // Town Portal (220) is a `CharStats.txt` start skill (`D2Common.#10506`), so its node exists on
+    // every class with base level 1 whatever the item grants.
+    const pTownPortalSkill = SKILLS_GetSkillById113c(m, pPlayer, SKILL_TOWN_PORTAL, -1)
+    expect(pTownPortalSkill).not.toBe(0)
+    expect(SKILLS_GetSkillLevel113c(m, pPlayer, pTownPortalSkill, 0)).toBe(1)
 
     // Same-class stat 107 (Bash) & cross-class stat 97 (Teleport) granted with 0 base + bonus effective level
     const pBash = SKILLS_GetSkillById113c(m, pPlayer, SKILL_BASH, -1) >>> 0

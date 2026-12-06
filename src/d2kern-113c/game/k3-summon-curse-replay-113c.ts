@@ -43,7 +43,6 @@ import {
   AIGENERAL_GetPackLeaderUnit113c,
   MONSTER_ApplyCritDamage113c,
 } from './ai-fallen-113c.ts'
-import { D2GAME_SUNIT_IterateAllLivingPlayers113c } from './boot-init-gap-b-113c.ts'
 import { SUNIT_GetServerUnit113c } from './game-strc.ts'
 import { bindK2KernelGlobals113c } from './k2-d2tv-evaluators-113c.ts'
 import { SEED_RollRangeWithMinFast113c } from './k2-gap-melee-dot-113c.ts'
@@ -56,11 +55,7 @@ import {
   SUNITDMG_TriggerAttackerBlindOrFlee113c,
 } from './k2-real-s2c-combat-113c.ts'
 import { MONSTER_IsPlayerInteractInTradeState113c } from './k2-sunit-spawn-w1-113c.ts'
-import { PETS_InsertPetIntoPlayerPetSlot_6FCB7A20_113c } from './k2-w10b1-113c.ts'
-import {
-  type PetMoveActionOps113c,
-  PETS_RegisterSummonPetAndClampCount_6FCB7F50_113c,
-} from './k2-w11b1-113c.ts'
+import { type PetMoveActionOps113c } from './k2-w11b1-113c.ts'
 import { D2Game_6FCC3610_113c } from './k2-w13b1-113c.ts'
 import {
   ITEMS_EvaluateMonsterDropTableEntry_6FC3E900_113c,
@@ -77,18 +72,10 @@ import {
   SKILLS_SrvDo_Valkyrie_6FCB5980_113c,
 } from './k2-w14b1-113c.ts'
 import { SKILLS_SrvDo_SummonPetWithAiInit_6FCB6310_113c } from './k2-w15b1-113c.ts'
-import {
-  ITEMS_ClearAllDupeAndCommandFlags_6FCBB340_113c,
-  SUMMON_GetPetTypeBucketPtr_6FCB6540_113c,
-} from './k2-w2b4-113c.ts'
-import { PETS_SendPetOrMercAssignPacket_6FCB66E0_113c } from './k2-w4b5-113c.ts'
+import { ITEMS_ClearAllDupeAndCommandFlags_6FCBB340_113c } from './k2-w2b4-113c.ts'
 import { PLAYER_SendInventoryItemsSyncPackets_6FC57C90_113c } from './k2-w5b1-113c.ts'
 import { NET_SendPacket7F_PartyMemberLifeAndLevel_6FCAE2A0_113c } from './k2-w6b2-113c.ts'
 import { SKILLS_SrvDo067_NecromancerCurseRadius_6FC705D0_113c } from './k2-w7b1-113c.ts'
-import {
-  PETS_ClampPlayerPetTypeMaxAndUnsummonExcess_6FCB6EA0_113c,
-  PETS_UnsummonSameGroupPetTypes_6FCB7C20_113c,
-} from './k2-w8b2-113c.ts'
 import { ITEMS_ProcessItemDurabilityAndStackReplenish_6FCFA480_113c } from './k2-w9b2-113c.ts'
 import { SUNIT_IsDeadOrDying113c } from './monster-events.ts'
 import {
@@ -98,7 +85,6 @@ import {
   UNIT_GetPosX113c,
   UNIT_GetPosY113c,
 } from './regpop-spawn-113c.ts'
-import { EVENT_FreeNode113c } from './timer-wheel.ts'
 import { UNITS_GetOctileDistanceToCoordinates113c } from './town-npc-ai-113c.ts'
 
 /** Virtual `GetTickCount` slot (`0x6FD18D10` IAT -> `g_virtual_tick_ms` in `d2host-113c.c`). */
@@ -332,114 +318,15 @@ function fixSummonStatsAfter6FC6F970_K3(
   }
 }
 
-function ensureSummonRegisteredInPetSlotK3_113c(
-  m: SparseMemory113c,
-  pGame: number,
-  pSpawnDesc: number,
-  pPetUnit: number,
-): void {
-  if (pPetUnit === 0) return
-  const pOwner = m.u32((pSpawnDesc + 0x04) >>> 0) >>> 0
-  if (pOwner === 0 || (m.u32(pOwner) | 0) !== UNIT_PLAYER) return
-  const nPetType = m.u32((pSpawnDesc + 0x1c) >>> 0) | 0
-  const sgpt = m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0
-  const nPetTypesCount = sgpt !== 0 ? (m.u32((sgpt + 0xbf0) >>> 0) | 0) : 0
-  if (nPetType <= 0 || nPetType >= nPetTypesCount) return
-
-  const pPlrData = UNITS_GetPlayerData113c(m, pOwner) >>> 0
-  const pPlayerPets = pPlrData !== 0 ? (m.u32((pPlrData + 0x44) >>> 0) >>> 0) : 0
-  if (pPlayerPets === 0) return
-
-  const pPetTypeSlot = SUMMON_GetPetTypeBucketPtr_6FCB6540_113c(m, nPetType, pPlayerPets) >>> 0
-  if (pPetTypeSlot === 0) return
-
-  const dwPetGuid = m.u32((pPetUnit + 0x0c) >>> 0) >>> 0
-  let node = m.u32(pPetTypeSlot) >>> 0
-  while (node !== 0) {
-    if ((m.u32((node + 0x04) >>> 0) >>> 0) === dwPetGuid) {
-      return
-    }
-    node = m.u32((node + 0x14) >>> 0) >>> 0
-  }
-
-  const rawMax = m.u32((pSpawnDesc + 0x20) >>> 0) | 0
-  const nMaxPets = rawMax < 1 ? 1 : rawMax
-  const sp = allocK3Scratch(m, 0x30)
-  try {
-    const pInfo12 = sp >>> 0
-    const pAssignCtx = (sp + 0x10) >>> 0
-    PETS_UnsummonSameGroupPetTypes_6FCB7C20_113c(m, pGame, pOwner, nPetType)
-    PETS_ClampPlayerPetTypeMaxAndUnsummonExcess_6FCB6EA0_113c(m, nPetType, pOwner, pGame, nMaxPets)
-    if (
-      PETS_InsertPetIntoPlayerPetSlot_6FCB7A20_113c(
-        m,
-        pPetTypeSlot,
-        pGame,
-        pOwner,
-        pPetUnit,
-        pInfo12,
-      ) === 0
-    ) {
-      return
-    }
-    m.setU32(pAssignCtx, dwPetGuid)
-    m.setU32((pAssignCtx + 0x04) >>> 0, m.u32((pOwner + 0x0c) >>> 0))
-    m.setU16((pAssignCtx + 0x08) >>> 0, m.u16((pPetUnit + 0x04) >>> 0))
-    m.setU32((pAssignCtx + 0x0c) >>> 0, nPetType >>> 0)
-    D2GAME_SUNIT_IterateAllLivingPlayers113c(
-      m,
-      pGame,
-      (mem, _g, pTargetPlr, pCtx) => {
-        PETS_SendPetOrMercAssignPacket_6FCB66E0_113c(mem as SparseMemory113c, pTargetPlr, pCtx)
-      },
-      pAssignCtx,
-    )
-  } finally {
-    freeK3Scratch(sp)
-  }
-}
-
 function spawnSummonPetWithSafePetInfoK3_113c(
   m: SparseMemory113c,
   pGame: number,
   pSpawnDesc: number,
 ): number {
-  const pOwner = m.u32((pSpawnDesc + 0x04) >>> 0) >>> 0
-  const pPlrData =
-    pOwner !== 0 && (m.u32(pOwner) | 0) === UNIT_PLAYER ? (UNITS_GetPlayerData113c(m, pOwner) >>> 0) : 0
-  const savedPetTable = pPlrData !== 0 ? (m.u32((pPlrData + 0x44) >>> 0) >>> 0) : 0
-  if (pPlrData !== 0 && savedPetTable !== 0) {
-    m.setU32((pPlrData + 0x44) >>> 0, 0)
-  }
-  const pMon = D2Game_6FCC3610_113c(m, pSpawnDesc, pGame) >>> 0
-  if (pPlrData !== 0 && savedPetTable !== 0) {
-    m.setU32((pPlrData + 0x44) >>> 0, savedPetTable)
-  }
-  if (pMon !== 0) {
-    const spawnMode = m.u32((pSpawnDesc + 0x10) >>> 0) | 0
-    if (spawnMode !== 1) {
-      let pEvt = m.u32((pMon + 0xdc) >>> 0) >>> 0
-      while (pEvt !== 0) {
-        const pNext = m.u32((pEvt + 0x24) >>> 0) >>> 0
-        if (m.u8(pEvt) === 1) {
-          EVENT_FreeNode113c(m, pGame, pEvt)
-        }
-        pEvt = pNext
-      }
-    }
-  }
-  if (pMon !== 0 && pOwner !== 0 && (m.u32(pOwner) | 0) === UNIT_PLAYER) {
-    const rawMax = m.u32((pSpawnDesc + 0x20) >>> 0) | 0
-    const nMaxPets = rawMax < 1 ? 1 : rawMax
-    const sp = allocK3Scratch(m, 0x10)
-    try {
-      PETS_RegisterSummonPetAndClampCount_6FCB7F50_113c(m, -1, pOwner, pGame, pMon, nMaxPets, sp)
-    } finally {
-      freeK3Scratch(sp)
-    }
-    ensureSummonRegisteredInPetSlotK3_113c(m, pGame, pSpawnDesc, pMon)
-  }
-  return pMon
+  // `D2Game 0x6FCC3610` registers the pet itself (`0x6FCC3090`, which unsummons the pets it
+  // replaces) before it queues the new pet's first AI event. Registering afterwards swaps the
+  // timer-wheel order of "old pet death end" and "new pet AI think" (real DLL wheel dump).
+  return D2Game_6FCC3610_113c(m, pSpawnDesc, pGame) >>> 0
 }
 
 /**

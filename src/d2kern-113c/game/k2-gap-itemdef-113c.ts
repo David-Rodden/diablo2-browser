@@ -1,3 +1,4 @@
+import { getTriggeredSkillSrvDoDispatcher113c } from './triggered-skill-dispatch-113c.ts'
 /**
  * Pure 1:1 `D2Game.dll` v1.13c item-defense, aura, static-field, item-event,
  * scroll/tome charge, equipment stat activation, alignment, and triggered-skill
@@ -3176,6 +3177,7 @@ export function SKILLS_CastTriggeredSkillCore113c(
       startOk = SKILLS_ExecuteSkillStart113c(m, skillId, pGame, pCasterUnit, nSkillLevel, 1)
     }
     if (startOk !== 0) {
+      const doDispatcher = getTriggeredSkillSrvDoDispatcher113c()
       result = SKILLS_ExecuteSkillDoFunc113c(
         m,
         pCasterUnit,
@@ -3185,6 +3187,10 @@ export function SKILLS_CastTriggeredSkillCore113c(
         bConsumeMana,
         1,
         1,
+        doDispatcher !== null
+          ? (wDoFuncIdx, sid, effLvl) =>
+              doDispatcher(m, pGame, pCasterUnit, wDoFuncIdx, sid, effLvl)
+          : undefined,
       )
     }
   }

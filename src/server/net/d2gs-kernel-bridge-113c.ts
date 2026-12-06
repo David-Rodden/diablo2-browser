@@ -9,6 +9,9 @@
  * - Zero DOM globals, zero Node built-ins, zero ambient RNG or wall-clock calls.
  */
 
+import { SUBPARTY_CreatePlayerBucketHead_6FD0FED0_113c } from '../../d2kern-113c/game/k2-w5b9-113c.ts'
+import { EVENT_FreeNode113c } from '../../d2kern-113c/game/timer-wheel.ts'
+import { SKILLS_Event08_AuraPulseTick113c } from '../../d2kern-113c/game/k2-gap-itemdef-113c.ts'
 import {
   COLLISION_CheckMaskWithPattern1_113c,
   COLLISION_FindFreePosition113c,
@@ -71,6 +74,7 @@ import {
   SKILLS_SetLeftSkill113c,
   SKILLS_SetRightSkill113c,
   SKILLS_SetSkillLevelOnUnit113c,
+  SKILLS_InitCharStartSkills113c,
 } from '../../d2kern-113c/common/skills.ts'
 import {
   ITEMMODS_GetOrCreateStatList113c,
@@ -124,6 +128,7 @@ import {
 import {
   NET_SendPacket0x23_AssignSkill113c,
   NET_SendPacket0x3E_ItemStatBitStream113c,
+  SKILLS_AssignHandSkillAndSyncAura113c,
 } from '../../d2kern-113c/game/k2-gap-melee-dot-113c.ts'
 import { PLAYER_SetClientSkillHotkeySlot113c } from '../../d2kern-113c/game/k2-items-tc-w1-113c.ts'
 import {
@@ -161,6 +166,7 @@ import {
 import { syncVirtualTickCountK3_113c } from '../../d2kern-113c/game/k3-summon-curse-replay-113c.ts'
 import {
   SUNITNPC_BuildVendorStaticTable_6FCAF1B0_113c,
+  installK4QuestReplay113c,
   tryApplyQuestAndNpcC2SPacketK4_113c,
 } from '../../d2kern-113c/game/k4-quest-replay-113c.ts'
 import {
@@ -913,6 +919,7 @@ export class D2gsKernelBridge113c {
   private readonly gapBCallees: BootInitGapBCallees113c
 
   constructor(options: D2gsKernelBridgeOptions113c = {}) {
+    installK4QuestReplay113c()
     this.adoptedSnapshot = options.adoptSnapshot === true
     if (this.adoptedSnapshot) {
       if (options.memory === undefined) {
@@ -1626,8 +1633,11 @@ export class D2gsKernelBridge113c {
         continue
       }
       const loc = item.location ?? 0
-      // Equip items (incl. belts at bodyLoc=8) before storage/belt potions so 4-row belt slots validate
-      const locPriority = loc === 1 ? 0 : loc === 0 ? 1 : loc === 2 ? 2 : 3
+      // The real 1.13c loader creates item units in save-file order (item GUIDs `1..n` follow the
+      // `JM` list), and a save lists the equipped items first. Hand-built item lists may not, so
+      // equipped items (incl. the belt that validates 4-row belt slots) are still moved to the
+      // front and a cursor item to the back; everything else keeps its original order.
+      const locPriority = loc === 1 ? 0 : loc === 4 ? 2 : 1
       const nextIsFlat =
         i + 1 < items.length &&
         (items[i + 1]!.location === 6 || Boolean(items[i + 1]!.inSocket))
@@ -4139,6 +4149,46 @@ export class D2gsKernelBridge113c {
     // presets). Streaming `0x9C`/`0x9D` to the client stays in 5a.
     this.loadInitialItemsIntoKernelInventory(entry)
 
+    // Saved hand skills are assigned as soon as the items (and their +skills) exist, i.e. before the
+    // spawn rooms are synced: the real join burst lists a saved right-hand aura's `0xA8` with the
+    // player's other states (ascending state id), not one frame later.
+    if (
+      this.initialLeftSkill > 0 &&
+      this.initialLeftSkill < SKILLS_TXT_COUNT_113C &&
+      SKILLS_GetSkillById113c(m, pPlayer, this.initialLeftSkill, -1) !== 0
+    ) {
+      SKILLS_SetLeftSkill113c(m, pPlayer, this.initialLeftSkill, -1)
+      PLAYER_StoreLeftSkill113c(m, pPlayer)
+    }
+    if (
+      this.initialRightSkill > 0 &&
+      this.initialRightSkill < SKILLS_TXT_COUNT_113C &&
+      SKILLS_GetSkillById113c(m, pPlayer, this.initialRightSkill, -1) !== 0
+    ) {
+      // Real `0x6FCC2100`: besides selecting the skill it starts a right-hand aura (the real DLL has
+      // the saved aura's state on the player from the join frame on). Its `0x23` is swallowed here;
+      // step 5d below sends the initial `0x23` pair.
+      SKILLS_AssignHandSkillAndSyncAura113c(m, pPlayer, 0, this.initialRightSkill, 0xffffffff, {
+        queuePacket: () => {},
+      })
+      // The real DLL creates the player before the join frame's update, so the right-hand aura's
+      // first pulse (`EVENT_AURAPULSE`, `0x6FCC1E80`) runs inside the join frame and the aura state
+      // is part of the join burst. Here the player is created after that frame's update: run the
+      // pending first pulse now instead of one frame late.
+      let pEvent = m.u32((pPlayer + 0xdc) >>> 0) >>> 0
+      let hadAuraPulse = false
+      while (pEvent !== 0) {
+        const pNext = m.u32((pEvent + 0x24) >>> 0) >>> 0
+        if (m.u8(pEvent) === 8 && m.u32((pEvent + 0x14) >>> 0) === 0xffffffff) {
+          EVENT_FreeNode113c(m, this.pGame, pEvent)
+          hadAuraPulse = true
+        }
+        pEvent = pNext
+      }
+      if (hadAuraPulse) SKILLS_Event08_AuraPulseTick113c(m, this.pGame, pPlayer, -1)
+      PLAYER_StoreRightSkill113c(m, pPlayer)
+    }
+
     // 2. `0x03 LoadAct` (12B) + `0x53 EnvironmentSync` (10B) (`0x6FCBD610`)
     CLIENT_SendLoadActAndEnvStatePackets_6FCBD610_113c(m, entry.pClient, this.pGame)
 
@@ -4189,28 +4239,12 @@ export class D2gsKernelBridge113c {
     // 5a. Owned items loaded directly into kernel `pPlayer->pInventory` via `0x6FC74810` and
     // streamed via authentic kernel `0x6FCBBB10` (`0x9C`/`0x9D` incl. socketed children).
     this.loadInitialItemsIntoKernelInventory(entry)
-    if (
-      this.initialLeftSkill > 0 &&
-      this.initialLeftSkill < SKILLS_TXT_COUNT_113C &&
-      SKILLS_GetSkillById113c(m, pPlayer, this.initialLeftSkill, -1) !== 0
-    ) {
-      SKILLS_SetLeftSkill113c(m, pPlayer, this.initialLeftSkill, -1)
-      PLAYER_StoreLeftSkill113c(m, pPlayer)
-    }
-    if (
-      this.initialRightSkill > 0 &&
-      this.initialRightSkill < SKILLS_TXT_COUNT_113C &&
-      SKILLS_GetSkillById113c(m, pPlayer, this.initialRightSkill, -1) !== 0
-    ) {
-      SKILLS_SetRightSkill113c(m, pPlayer, this.initialRightSkill, -1)
-      PLAYER_StoreRightSkill113c(m, pPlayer)
-    }
     ITEMS_BroadcastUnitInventoryCommandFlags_6FCBBB10_113c(m, 0, this.pGame, pPlayer, entry.pClient)
     flushIfNearCapacity()
     destroyUnitInventoryNodesIfAny113c(m, pPlayer, this.pGame)
     m.setU32((pPlayer + 0xc4) >>> 0, (m.u32((pPlayer + 0xc4) >>> 0) & ~0x01) >>> 0)
 
-    // 5b. Base skill levels (`0x94 BaseSkillLevels`, emitted when >= 1 learned skill has baseLevel > 0)
+    // 5b. Base skill levels (`0x94 BaseSkillLevels`) for every skill node with a base level
     const pSkillsList = m.get(pPlayer, D2UnitStrc.pSkills) >>> 0
     if (pSkillsList !== 0) {
       const learnedBaseSkills: Array<{ readonly skillId: number; readonly baseLevel: number }> = []
@@ -4220,14 +4254,16 @@ export class D2gsKernelBridge113c {
         if ((SKILLS_GetOwnerItemGuid113c(m, pSk) >>> 0) === 0xffffffff) {
           const skId = SKILLS_GetSkillIdFromSkill113c(m, pSk, 0, 0) | 0
           const baseLvl = SKILLS_GetSkillLevel113c(m, pPlayer, pSk, 0) | 0
-          if (skId > 0 && baseLvl > 0) {
+          if (skId >= 0 && baseLvl > 0) {
             learnedBaseSkills.push({ skillId: skId, baseLevel: Math.min(255, baseLvl) })
           }
         }
         pSk = SKILLS_GetNextSkill113c(m, pSk) >>> 0
       }
       if (learnedBaseSkills.length > 0) {
-        learnedBaseSkills.sort((a, b) => a.skillId - b.skillId)
+        // Skill-list order, Attack included: a real D2GS join sends e.g.
+        // `(0,1) (2,1) (1,1) (217,1) (218,1) (219,1) (220,1) (5,1) (3,1)` for a fresh character
+        // (`tests/fixtures/netproto/02-d2gs-town-walk-chat.d2cap`).
         for (let start = 0; start < learnedBaseSkills.length; start += 160) {
           const chunk = learnedBaseSkills.slice(start, start + 160)
           const pkt94 = new Uint8Array(6 + chunk.length * 3)
@@ -4531,6 +4567,14 @@ export class D2gsKernelBridge113c {
     // `PLAYER_InitPlayerUnitSubsystems` (`D2Game:0x6FC58620`): set `UNITFLAG_TARGETABLE|CANBEATTACKED|ISALIVE` (`0x0E`).
     m.set(pPlayer, D2UnitStrc.dwFlags, (m.get(pPlayer, D2UnitStrc.dwFlags) | 0x0e) >>> 0)
     const useFullDrlg = this.sliceWorld.hasFullDrlg === true
+    if (useFullDrlg && this.pGame !== 0) {
+      // Save-load player creation (`D2Game:0x6FD0D613..0x6FD0D642`, same tail as `0x6FC75913..0x6FC75942`):
+      // `pUnit->dwGroupIdx (+0xD0) = 0x0B`, then `SUBPARTY_CreatePlayerBucketHead (0x6FD0FED0)` gives the
+      // player the head node of a free `pGame + 0x10F8` bucket. Monster target search (`0x6FCD1C90`)
+      // and summon linking (`0x6FD0FE40`) walk these buckets.
+      m.setU32((pPlayer + 0xd0) >>> 0, 0x0b)
+      SUBPARTY_CreatePlayerBucketHead_6FD0FED0_113c(m, this.pGame, pPlayer, 0)
+    }
     const spawnActIdx = useFullDrlg ? this.initialActIdx : this.actIdx
     const pAct = m.u32((this.pGame + 0xbc + spawnActIdx * 4) >>> 0) >>> 0
     m.set(pPlayer, D2UnitStrc.nAct, spawnActIdx & 0xff)
@@ -4692,6 +4736,10 @@ export class D2gsKernelBridge113c {
     STATLIST_SetUnitStat113c(m, pPlayer, STAT_GOLDBANK, 0, 0)
     STATLIST_SetUnitStat113c(m, pPlayer, STAT_VELOCITYPERCENT, 100, 0)
     STATLIST_SetUnitStat113c(m, pPlayer, STAT_ATTACKRATE, 100, 0)
+    // `other_animrate` (stat `0x45`) scales every animation that is neither cast / walk / run /
+    // get-hit / attack (`D2Common 0x6FD83110` default branch, clamped to `15..175`). A real player
+    // has 100 here (a 9-frame Dodge ends after 9 frames); 0 would run those modes at 15% speed.
+    STATLIST_SetUnitStat113c(m, pPlayer, 0x45, 100, 0)
     if (this.initialPlayerStats !== undefined) {
       for (const [rawKey, val] of Object.entries(this.initialPlayerStats)) {
         const statId = Number(rawKey)
@@ -4709,7 +4757,9 @@ export class D2gsKernelBridge113c {
 
     const pSkills = SKILLS_AllocSkillList113c(m, 0) >>> 0
     m.set(pPlayer, D2UnitStrc.pSkills, pSkills)
-    SKILLS_SetSkillLevelOnUnit113c(m, pPlayer, 0, 1, 1, 0, 0)
+    // Real player init (`D2Game 0x6FC5864D` + `D2Common.#10506`): Attack plus the class's
+    // `CharStats.txt` `Skill 1..10` (Kick, Throw, Unsummon, ...), then default hand skills.
+    SKILLS_InitCharStartSkills113c(m, pPlayer)
     entry.pPlayer = pPlayer
 
     if (this.initialSkillLevels !== undefined) {
@@ -4797,6 +4847,12 @@ export class D2gsKernelBridge113c {
       // and timed potion regen (`0x6FCCEDC0`) tick identically to real `D2Game.dll` player spawn.
       const curFrame = m.get(this.pGame, D2GameStrc.dwGameFrame) >>> 0
       EVENT_SetEventFull113c(m, this.pGame, pPlayer, 3, (curFrame + 1) >>> 0, 0, 0, 0)
+      // `0x6FC57E20` also schedules `EVENT 0x0B` (`PLAYER_Event11_PeriodicTick`, `0x6FC99A60`) at
+      // `dwGameFrame + 250`; it re-arms itself every 30 frames and is what announces new pets
+      // (`0x7F`). The real DLL places the player one frame before a full-DRLG join frame here
+      // (its ticks land on frames `251 + 30k`).
+      const placedFrame = this.sliceWorld.hasFullDrlg === true && curFrame > 0 ? curFrame - 1 : curFrame
+      EVENT_SetEventFull113c(m, this.pGame, pPlayer, 0x0b, (placedFrame + 0xfa) >>> 0, 0, 0, 0)
     }
 
     return pPlayer
@@ -5122,17 +5178,9 @@ export class D2gsKernelBridge113c {
       },
     }
 
-    if (firstOp === 0x5f && !this.adoptedSnapshot && pktLen >= 5 && entry.pPlayer !== 0) {
-      const clientX = this.m.u16((pPacket + 1) >>> 0) & 0xffff
-      const clientY = this.m.u16((pPacket + 3) >>> 0) & 0xffff
-      const srvX = UNITS_GetX113c(this.m, entry.pPlayer) & 0xffff
-      const srvY = UNITS_GetY113c(this.m, entry.pPlayer) & 0xffff
-      if (Math.hypot(clientX - srvX, clientY - srvY) > 5 && entry.pClient !== 0) {
-        NET_SendReassignUnitPacket15_113c(this.m, entry.pPlayer, entry.pClient, 1)
-      }
-      return 5
-    }
-
+    // `0x5F` goes through the real `C2S_Packet5F_UpdatePlayerPos` (`D2Game 0x6FCF0790`) like every
+    // other opcode: the handler ignores the report while a skill is in use / the player is dying /
+    // the drift is below 5 sub-tiles, and never answers with an unconditional `0x15`.
     const dispatchRc = C2S_DispatchPacketMem113c(
       this.m,
       this.pGame,

@@ -13,26 +13,42 @@
  * Usage:
  *   npx tsx tools/oracle/import-play-recording.ts <bundle.d2play.json>
  *     [--out-dir <dir>] [--name <name>] [--tiles <public/act-packs/tiles>] [--verify-ts] [--oracle]
+ *     [--manifest-dir <dir> | --bot] [--issue <int>] [--cell-id <id>] [--group <G1..G6>]
+ *     [--frozen-at <str>] [--allow-diverged]
  */
 
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { gzipSync } from 'node:zlib'
+import { gunzipSync, gzipSync } from 'node:zlib'
 
 import { parseD2CapJsonl } from '../../src/netproto/index.ts'
 
 import { createMapServiceAreaLevelSource } from '../../src/client/map/map-service-area-source.ts'
+import { UNITS_GetX113c, UNITS_GetY113c } from '../../src/d2kern-113c/common/unit.ts'
 import {
   parsePlayRecordingBundle113c,
   playRecordingBase64ToBytes,
   replayPlayRecording113c,
   sanitizePlayRecordingName113c,
+  type LocalKernelD2gsAdapter113c,
   type PlayRecordingBundle113c,
 } from '../../src/server/index.ts'
 import { createAreaBootstrapResolver } from '../../src/server/world/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../lib/node-map-loader.ts'
+import {
+  MANUAL_PLAY_RECORDINGS_DIR,
+  PLAY_RECORDING_MANIFEST_FILENAME,
+  computePlayRecordingOutcome,
+  isBotManifestDir,
+  readPlayRecordingManifest,
+  resolvePlayRecordingDir,
+  upsertPlayRecordingManifestEntry,
+  validatePlayRecordingManifestEntry,
+  writeFileAtomic,
+  type PlayRecordingManifestEntry,
+} from './play-recording-manifest.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, '../..')
@@ -45,6 +61,20 @@ export interface ImportPlayRecordingOptions {
   readonly tilesDir?: string | undefined
   readonly verifyTs?: boolean | undefined
   readonly oracle?: boolean | undefined
+  /** Optional target manifest directory (or `'manual'` / `'bot'`) for copying fixtures and upserting `manifest.json`. */
+  readonly manifestDir?: string | undefined
+  /** Shorthand for `manifestDir: 'bot'` (`tests/fixtures/oracle/play/bot-recordings`). */
+  readonly bot?: boolean | undefined
+  /** Optional positive integer Gitea issue number for the upserted manifest entry. */
+  readonly issue?: number | undefined
+  /** Optional K7 catalog cell ID for bot manifest entries. */
+  readonly cellId?: string | undefined
+  /** Optional K7 group (`G1`..`G6`) for bot manifest entries. */
+  readonly group?: string | undefined
+  /** Optional ISO timestamp or git SHA when inputs were frozen. */
+  readonly frozenAt?: string | undefined
+  /** When true, allow importing/upserting a recording with S2C packet or unit-state divergence instead of throwing. */
+  readonly allowDiverged?: boolean | undefined
 }
 
 export interface ImportedPlayRecording {
@@ -56,6 +86,8 @@ export interface ImportedPlayRecording {
   readonly oracleTracePath: string | null
   readonly frames: number
   readonly inputs: number
+  readonly manifestPath?: string | null
+  readonly manifestEntry?: PlayRecordingManifestEntry | null
 }
 
 /** Oracle scenario JSON consumed by `tools/oracle/run-headless-oracle.sh`. */
@@ -112,6 +144,34 @@ export const PLAY_RECORDING_JOIN_DLL_FRAME = 2
 export const ORACLE_INVISIBLE_S2C_OPCODES: ReadonlySet<number> = new Set([
   0x8f, 0x95, 0x96, 0x18, 0x19, 0x1a, 0x1b, 0x1c,
 ])
+
+/**
+ * `0x6FCABE10` (gold `0x19` / `0x1D..0x1F` with stat `0x0E`) is only called from `0x6FCEC030`, whose
+ * only callers are the out-of-frame client-sync cadence (`0x6FC4BE20`) and the join sync
+ * (`0x6FC6BEF2`). `d2oracle` therefore never sees these gold updates; a recorded one is dropped
+ * unless the DLL frame carries the identical packet (an in-frame `0x6FCABD00` stat send).
+ */
+function isOutOfFrameGoldSetAttribute(hex: string): boolean {
+  const op = hex.slice(0, 2)
+  return (op === '1d' || op === '1e' || op === '1f') && hex.slice(2, 4) === '0e'
+}
+
+/**
+ * `0x2A` transaction results built by `0x6FCAAC90` leave packet bytes `+3..+6` uninitialised (the
+ * function writes `+0`, `+1`, `+2`, `+7..+0xA`, `+0xB..+0xE` of a `sub esp,0x10` buffer), so the real
+ * DLL sends stack residue there. Those four bytes are zeroed on both sides before comparing.
+ * Likewise `0x22` built by `0x6FCAD570` (`sub esp,0xc`) never writes `+2` and `+0xA`, and the
+ * overhead-text `0x26` of `0x6FC9ACB0` never writes `+8..+9`.
+ */
+function normalizeLockstepPacket(hex: string): string {
+  if (hex.length === 30 && hex.startsWith('2a')) return `${hex.slice(0, 6)}00000000${hex.slice(14)}`
+  if (hex.length === 24 && hex.startsWith('22')) {
+    return `${hex.slice(0, 4)}00${hex.slice(6, 20)}00${hex.slice(22)}`
+  }
+  // Overhead text `0x26` type 5 built by `0x6FC9ACB0` never writes `+8..+9` either.
+  if (hex.length >= 22 && hex.startsWith('2605')) return `${hex.slice(0, 16)}0000${hex.slice(20)}`
+  return hex
+}
 
 /** First DLL frame of the strict lockstep window (the frame after the join burst, as in K5/K6). */
 export const PLAY_RECORDING_FIRST_LOCKSTEP_FRAME = 3
@@ -177,14 +237,26 @@ export function compareOracleWithRecording(
   let recordingPackets = 0
   let firstDivergence: OracleLockstepDivergence | null = null
   for (let f = firstFrame; f <= lastFrame; f++) {
-    const o = oracle.get(f)
-    if (o === undefined) {
+    const rawOracle = oracle.get(f)
+    if (rawOracle === undefined) {
       throw new Error(`Real DLL trace has no frame ${f} (trace ends early)`)
     }
-    const c = recording.get(f) ?? []
+    const o = rawOracle.map(normalizeLockstepPacket)
+    const c = (recording.get(f) ?? [])
+      .filter((hex) => !isOutOfFrameGoldSetAttribute(hex) || rawOracle.includes(hex))
+      .map(normalizeLockstepPacket)
     oraclePackets += o.length
     recordingPackets += c.length
-    if (o.length === c.length && o.every((hex, i) => hex === c[i])) matchingFrames++
+    // `d2oracle` logs one entry per server-side queue call, the recording one entry per client-side
+    // packet. A queued buffer can be longer than the client's packet size (`0x3E` is queued as
+    // `0x22` bytes with a smaller size byte, the client reads the zero tail as `0x00` packets), so
+    // a frame also matches when both sides carry the identical byte stream.
+    if (
+      (o.length === c.length && o.every((hex, i) => hex === c[i])) ||
+      o.join('') === c.join('')
+    ) {
+      matchingFrames++
+    }
     else if (firstDivergence === null) firstDivergence = { frame: f, oracle: o, recording: c }
   }
 
@@ -211,6 +283,101 @@ export function compareOracleWithRecording(
   }
 }
 
+export interface OracleUnitStateDivergence {
+  readonly frame: number
+  readonly unitType: 0 | 1
+  readonly oracle: readonly string[]
+  readonly kernel: readonly string[]
+}
+
+/** `frame -> { t0, t1 }` rows (`id,class,mode,x,y,seedLo,seedHi`) of a `d2oracle` trace. */
+export function parseOracleUnitRows(
+  oracleNdjson: string,
+): Map<number, { readonly t0: string[]; readonly t1: string[] }> {
+  const out = new Map<number, { t0: string[]; t1: string[] }>()
+  const lines = oracleNdjson.split('\n')
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i]!.trim()
+    if (line.length === 0) continue
+    const row = JSON.parse(line) as { frame: number; t0?: number[][]; t1?: number[][] }
+    const key = (rows: number[][] | undefined): string[] =>
+      (rows ?? []).map((r) => r.slice(0, 7).join(',')).sort()
+    out.set(row.frame, { t0: key(row.t0), t1: key(row.t1) })
+  }
+  return out
+}
+
+/**
+ * Compares one frame of kernel unit rows with the DLL's. The S2C lockstep only sees what is sent;
+ * a unit that is in another mode / position / RNG state can stay invisible for many frames.
+ */
+export function compareOracleUnitRows(
+  oracle: { readonly t0: readonly string[]; readonly t1: readonly string[] } | undefined,
+  frame: number,
+  kernelPlayers: readonly string[],
+  kernelMonsters: readonly string[],
+): OracleUnitStateDivergence | null {
+  if (oracle === undefined) throw new Error(`Real DLL trace has no frame ${frame}`)
+  const same = (a: readonly string[], b: readonly string[]): boolean =>
+    a.length === b.length && a.every((v, i) => v === b[i])
+  const kp = [...kernelPlayers].sort()
+  if (!same(oracle.t0, kp)) return { frame, unitType: 0, oracle: oracle.t0, kernel: kp }
+  const km = [...kernelMonsters].sort()
+  if (!same(oracle.t1, km)) return { frame, unitType: 1, oracle: oracle.t1, kernel: km }
+  return null
+}
+
+/** `id,class,mode,x,y,seedLo,seedHi` of every unit of `unitType` in the game's unit hash. */
+export function collectKernelUnitRows(
+  adapter: LocalKernelD2gsAdapter113c,
+  unitType: 0 | 1,
+): string[] {
+  const m = adapter.bridge.m
+  const base = (adapter.bridge.pGame + (unitType === 0 ? 0x1120 : 0x1320)) >>> 0
+  const out: string[] = []
+  for (let bucket = 0; bucket < 128; bucket++) {
+    let p = m.u32((base + bucket * 4) >>> 0) >>> 0
+    let guard = 0
+    while (p !== 0 && guard++ < 4096) {
+      out.push(
+        [
+          m.u32((p + 0x0c) >>> 0),
+          m.u32((p + 0x04) >>> 0),
+          m.u32((p + 0x10) >>> 0),
+          UNITS_GetX113c(m, p),
+          UNITS_GetY113c(m, p),
+          m.u32((p + 0x20) >>> 0),
+          m.u32((p + 0x24) >>> 0),
+        ].join(','),
+      )
+      p = m.u32((p + 0xe4) >>> 0) >>> 0
+    }
+  }
+  return out
+}
+
+/** `onFrame` hook that records the first unit-state divergence from the DLL (frame 3 on). */
+export function createUnitStateProbe(oracleText: string): {
+  readonly onFrame: (adapter: LocalKernelD2gsAdapter113c) => void
+  readonly first: () => OracleUnitStateDivergence | null
+} {
+  const rows = parseOracleUnitRows(oracleText)
+  let first: OracleUnitStateDivergence | null = null
+  return {
+    onFrame: (adapter) => {
+      const frame = adapter.bridge.frame
+      if (first !== null || frame < PLAY_RECORDING_FIRST_LOCKSTEP_FRAME) return
+      first = compareOracleUnitRows(
+        rows.get(frame),
+        frame,
+        collectKernelUnitRows(adapter, 0),
+        collectKernelUnitRows(adapter, 1),
+      )
+    },
+    first: () => first,
+  }
+}
+
 function repoRelativeOrAbsolute(path: string): string {
   const rel = relative(REPO_ROOT, path)
   return rel.startsWith('..') || isAbsolute(rel) ? path : rel.split('\\').join('/')
@@ -219,6 +386,40 @@ function repoRelativeOrAbsolute(path: string): string {
 export async function importPlayRecording(
   options: ImportPlayRecordingOptions,
 ): Promise<ImportedPlayRecording> {
+  if (options.bot === true && options.manifestDir !== undefined) {
+    throw new Error('Cannot specify both --bot and --manifest-dir')
+  }
+  if (
+    options.issue !== undefined &&
+    (!Number.isInteger(options.issue) || options.issue <= 0)
+  ) {
+    throw new Error(`--issue must be a positive integer (got ${String(options.issue)})`)
+  }
+  const targetManifestDir =
+    options.bot === true
+      ? resolvePlayRecordingDir('bot')
+      : options.manifestDir !== undefined
+        ? resolvePlayRecordingDir(options.manifestDir)
+        : null
+  const isManualTarget =
+    targetManifestDir !== null && resolve(targetManifestDir) === MANUAL_PLAY_RECORDINGS_DIR
+  if (isManualTarget) {
+    if (options.issue === undefined) {
+      throw new Error(
+        `Manual manifest ${repoRelativeOrAbsolute(targetManifestDir)} requires --issue <positive-int>`,
+      )
+    }
+    if (
+      options.cellId !== undefined ||
+      options.group !== undefined ||
+      options.frozenAt !== undefined
+    ) {
+      throw new Error(
+        `Manual manifest ${repoRelativeOrAbsolute(targetManifestDir)} does not accept bot-only fields (--cell-id/--group/--frozen-at)`,
+      )
+    }
+  }
+
   const bundle = parsePlayRecordingBundle113c(
     JSON.parse(readFileSync(resolve(options.bundlePath), 'utf8')),
   )
@@ -245,29 +446,9 @@ export async function importPlayRecording(
     `${LOG} ${name}: ${bundle.scenario.frames} frames, ${bundle.scenario.inputs.length} inputs -> ${repoRelativeOrAbsolute(outDir)}`,
   )
 
-  if (options.verifyTs === true) {
-    const tilesDir = resolve(
-      options.tilesDir !== undefined ? options.tilesDir : join(REPO_ROOT, 'public/act-packs/tiles'),
-    )
-    if (!existsSync(join(tilesDir, 'index.json'))) {
-      throw new Error(`Missing packed tiles at ${tilesDir} (pass --tiles <public/act-packs/tiles>)`)
-    }
-    const mapService = await loadMapServiceFromDir(tilesDir)
-    if (mapService.getDrlgBundleData() === null) {
-      throw new Error(`Packed tiles at ${tilesDir} carry no DRLG bundle`)
-    }
-    const res = replayPlayRecording113c(bundle, {
-      resolveAreaBootstrap: createAreaBootstrapResolver(createMapServiceAreaLevelSource(mapService)),
-    })
-    if (res.firstMismatch !== null) {
-      throw new Error(`TS kernel replay diverged: ${JSON.stringify(res.firstMismatch)}`)
-    }
-    console.log(
-      `${LOG} TS kernel replay: ${res.framesStepped} frames, ${res.s2cPacketsActual} S2C packets, ${res.s2cBytesCompared} bytes, zero divergence`,
-    )
-  }
-
   let oracleTracePath: string | null = null
+  let oracleText: string | null = null
+
   if (options.oracle === true) {
     const rawTrace = join(outDir, `${name}.dll-trace.ndjson`)
     const run = spawnSync(
@@ -283,32 +464,152 @@ export async function importPlayRecording(
     oracleTracePath = `${rawTrace}.gz`
     const rawTraceBytes = readFileSync(rawTrace)
     writeFileSync(oracleTracePath, gzipSync(rawTraceBytes, { level: 9 }))
+    // Only the gzipped trace is kept, whether or not the lockstep gate below passes.
+    rmSync(rawTrace)
+    rmSync(`${rawTrace}.d`, { recursive: true, force: true })
+    oracleText = rawTraceBytes.toString('utf8')
+  } else if (targetManifestDir !== null) {
+    const manifestTraceCandidate = join(targetManifestDir, `${name}.dll-trace.ndjson.gz`)
+    const outTraceCandidate = join(outDir, `${name}.dll-trace.ndjson.gz`)
+    const existingTrace = existsSync(manifestTraceCandidate)
+      ? manifestTraceCandidate
+      : existsSync(outTraceCandidate)
+        ? outTraceCandidate
+        : null
+    if (existingTrace === null) {
+      throw new Error(
+        `Manifest upsert into ${repoRelativeOrAbsolute(targetManifestDir)} requires --oracle or an existing ${name}.dll-trace.ndjson.gz`,
+      )
+    }
+    oracleTracePath = existingTrace
+    oracleText = gunzipSync(readFileSync(existingTrace)).toString('utf8')
+  }
+
+  let stateDiv: OracleUnitStateDivergence | null = null
+  if (options.verifyTs === true || targetManifestDir !== null) {
+    const tilesDir = resolve(
+      options.tilesDir !== undefined ? options.tilesDir : join(REPO_ROOT, 'public/act-packs/tiles'),
+    )
+    if (!existsSync(join(tilesDir, 'index.json'))) {
+      throw new Error(`Missing packed tiles at ${tilesDir} (pass --tiles <public/act-packs/tiles>)`)
+    }
+    const mapService = await loadMapServiceFromDir(tilesDir)
+    if (mapService.getDrlgBundleData() === null) {
+      throw new Error(`Packed tiles at ${tilesDir} carry no DRLG bundle`)
+    }
+    const probe = oracleText !== null ? createUnitStateProbe(oracleText) : null
+    const res = replayPlayRecording113c(bundle, {
+      resolveAreaBootstrap: createAreaBootstrapResolver(createMapServiceAreaLevelSource(mapService)),
+      ...(probe !== null ? { onFrame: probe.onFrame } : {}),
+    })
+    if (res.firstMismatch !== null) {
+      throw new Error(`TS kernel replay diverged: ${JSON.stringify(res.firstMismatch)}`)
+    }
+    if (probe !== null) {
+      stateDiv = probe.first()
+    }
+    console.log(
+      `${LOG} TS kernel replay: ${res.framesStepped} frames, ${res.s2cPacketsActual} S2C packets, ${res.s2cBytesCompared} bytes, zero divergence`,
+    )
+  }
+
+  let manifestPath: string | null = null
+  let manifestEntry: PlayRecordingManifestEntry | null = null
+
+  if (oracleText !== null) {
     const joinFrame = bundle.scenario.handshakeInputs[0]?.frame
     if (joinFrame !== PLAY_RECORDING_JOIN_KERNEL_FRAME) {
       throw new Error(
         `Recording joined at kernel frame ${String(joinFrame)}; real-DLL lockstep needs a full-DRLG Single Player recording that joins at frame ${PLAY_RECORDING_JOIN_KERNEL_FRAME}`,
       )
     }
-    const cmp = compareOracleWithRecording(
-      rawTraceBytes.toString('utf8'),
-      bundle.d2cap,
-      bundle.scenario.frames,
-    )
+    const cmp = compareOracleWithRecording(oracleText, bundle.d2cap, bundle.scenario.frames)
     console.log(
       `${LOG} real DLL lockstep F${cmp.firstFrame}..F${cmp.lastFrame}: ${cmp.matchingFrames}/${cmp.framesCompared} frames identical (${cmp.oraclePackets} DLL / ${cmp.recordingPackets} recorded S2C packets)`,
     )
     console.log(
       `${LOG} join burst (F2, informational): ${cmp.joinOraclePackets - cmp.joinOraclePacketsMissingFromRecording}/${cmp.joinOraclePackets} DLL packets present in the recording`,
     )
-    if (cmp.firstDivergence !== null) {
-      const d = cmp.firstDivergence
-      throw new Error(
-        `Real DLL lockstep diverged at F${d.frame}:\n  DLL:       ${d.oracle.join(' | ') || '<none>'}\n  recording: ${d.recording.join(' | ') || '<none>'}`,
-      )
+    if (options.allowDiverged !== true) {
+      if (cmp.firstDivergence !== null) {
+        const d = cmp.firstDivergence
+        throw new Error(
+          `Real DLL lockstep diverged at F${d.frame}:\n  DLL:       ${d.oracle.join(' | ') || '<none>'}\n  recording: ${d.recording.join(' | ') || '<none>'}`,
+        )
+      }
+      if (stateDiv !== null) {
+        const only = (a: readonly string[], b: readonly string[]): string =>
+          a
+            .filter((v) => !b.includes(v))
+            .slice(0, 3)
+            .join(' | ')
+        throw new Error(
+          `Real DLL unit-state diverged at F${stateDiv.frame} (type ${stateDiv.unitType}):\n  DLL:    ${only(stateDiv.oracle, stateDiv.kernel) || '<none>'}\n  kernel: ${only(stateDiv.kernel, stateDiv.oracle) || '<none>'}`,
+        )
+      }
     }
-    rmSync(rawTrace)
-    rmSync(`${rawTrace}.d`, { recursive: true, force: true })
-    console.log(`${LOG} real 1.13c DLL trace: ${repoRelativeOrAbsolute(oracleTracePath)}`)
+    if (oracleTracePath !== null) {
+      console.log(`${LOG} real 1.13c DLL trace: ${repoRelativeOrAbsolute(oracleTracePath)}`)
+    }
+
+    if (targetManifestDir !== null) {
+      const dllFirstDivergence = cmp.firstDivergence === null ? null : cmp.firstDivergence.frame
+      const dllFirstStateDivergence = stateDiv === null ? null : stateDiv.frame
+      const isBotTarget =
+        !isManualTarget &&
+        (options.bot === true ||
+          isBotManifestDir(targetManifestDir) ||
+          options.cellId !== undefined ||
+          options.group !== undefined ||
+          options.frozenAt !== undefined ||
+          options.issue === undefined)
+      const validatedEntry = validatePlayRecordingManifestEntry(
+        {
+          name,
+          ...(options.issue !== undefined ? { issue: options.issue } : {}),
+          frames: bundle.scenario.frames,
+          inputs: bundle.scenario.inputs.length,
+          dllFramesCompared: cmp.framesCompared,
+          dllMatchingFrames: cmp.matchingFrames,
+          dllFirstDivergence,
+          dllFirstStateDivergence,
+          ...(isBotTarget
+            ? { outcome: computePlayRecordingOutcome(dllFirstDivergence, dllFirstStateDivergence) }
+            : {}),
+          ...(options.cellId !== undefined ? { cellId: options.cellId } : {}),
+          ...(options.group !== undefined ? { group: options.group } : {}),
+          ...(options.frozenAt !== undefined ? { frozenAt: options.frozenAt } : {}),
+        },
+        'import manifest entry',
+      )
+      const targetManifestPath = join(targetManifestDir, PLAY_RECORDING_MANIFEST_FILENAME)
+      if (existsSync(targetManifestPath)) {
+        const existingManifest = readPlayRecordingManifest(targetManifestDir)
+        if (isManualTarget && validatedEntry.issue !== undefined) {
+          const conflicting = existingManifest.recordings.find(
+            (r) => r.name !== validatedEntry.name && r.issue === validatedEntry.issue,
+          )
+          if (conflicting !== undefined) {
+            throw new Error(
+              `Manual manifest ${repoRelativeOrAbsolute(targetManifestDir)} already assigns issue #${validatedEntry.issue} to ${conflicting.name}`,
+            )
+          }
+        }
+      }
+
+      const destBundlePath = join(targetManifestDir, `${name}.d2play.json`)
+      const bundleToWrite: PlayRecordingBundle113c =
+        name === bundle.name ? bundle : { ...bundle, name }
+      writeFileAtomic(destBundlePath, JSON.stringify(bundleToWrite))
+      const destTracePath = join(targetManifestDir, `${name}.dll-trace.ndjson.gz`)
+      if (oracleTracePath !== null && resolve(oracleTracePath) !== resolve(destTracePath)) {
+        writeFileAtomic(destTracePath, readFileSync(oracleTracePath))
+      }
+      upsertPlayRecordingManifestEntry(targetManifestDir, validatedEntry)
+      manifestPath = targetManifestPath
+      manifestEntry = validatedEntry
+      console.log(`${LOG} manifest updated: ${repoRelativeOrAbsolute(manifestPath)}`)
+    }
   }
 
   return {
@@ -320,16 +621,24 @@ export async function importPlayRecording(
     oracleTracePath,
     frames: bundle.scenario.frames,
     inputs: bundle.scenario.inputs.length,
+    ...(manifestPath !== null ? { manifestPath, manifestEntry } : {}),
   }
 }
 
-function parseCli(argv: readonly string[]): ImportPlayRecordingOptions {
+export function parseImportPlayRecordingCli(argv: readonly string[]): ImportPlayRecordingOptions {
   let bundlePath: string | undefined
   let outDir: string | undefined
   let name: string | undefined
   let tilesDir: string | undefined
   let verifyTs = false
   let oracle = false
+  let manifestDir: string | undefined
+  let bot = false
+  let issue: number | undefined
+  let cellId: string | undefined
+  let group: string | undefined
+  let frozenAt: string | undefined
+  let allowDiverged = false
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
     const value = (flag: string): string => {
@@ -342,20 +651,49 @@ function parseCli(argv: readonly string[]): ImportPlayRecordingOptions {
     else if (arg === '--tiles') tilesDir = value(arg)
     else if (arg === '--verify-ts') verifyTs = true
     else if (arg === '--oracle') oracle = true
+    else if (arg === '--manifest-dir') manifestDir = value(arg)
+    else if (arg === '--bot') bot = true
+    else if (arg === '--issue') {
+      const raw = value(arg)
+      if (!/^[1-9][0-9]*$/.test(raw)) {
+        throw new Error(`--issue must be a positive integer (got ${JSON.stringify(raw)})`)
+      }
+      issue = Number.parseInt(raw, 10)
+    } else if (arg === '--cell-id') cellId = value(arg)
+    else if (arg === '--group') group = value(arg)
+    else if (arg === '--frozen-at') frozenAt = value(arg)
+    else if (arg === '--allow-diverged') allowDiverged = true
     else if (arg.startsWith('--')) throw new Error(`Unknown option ${arg}`)
     else if (bundlePath === undefined) bundlePath = arg
     else throw new Error(`Unexpected argument ${arg}`)
   }
+  if (bot && manifestDir !== undefined) {
+    throw new Error('Cannot specify both --bot and --manifest-dir')
+  }
   if (bundlePath === undefined) {
     throw new Error(
-      'Usage: import-play-recording.ts <bundle.d2play.json> [--out-dir <dir>] [--name <name>] [--tiles <dir>] [--verify-ts] [--oracle]',
+      'Usage: import-play-recording.ts <bundle.d2play.json> [--out-dir <dir>] [--name <name>] [--tiles <dir>] [--verify-ts] [--oracle] [--manifest-dir <dir> | --bot] [--issue <int>] [--cell-id <id>] [--group <G1..G6>] [--frozen-at <str>] [--allow-diverged]',
     )
   }
-  return { bundlePath, outDir, name, tilesDir, verifyTs, oracle }
+  return {
+    bundlePath,
+    outDir,
+    name,
+    tilesDir,
+    verifyTs,
+    oracle,
+    ...(manifestDir !== undefined ? { manifestDir } : {}),
+    ...(bot ? { bot } : {}),
+    ...(issue !== undefined ? { issue } : {}),
+    ...(cellId !== undefined ? { cellId } : {}),
+    ...(group !== undefined ? { group } : {}),
+    ...(frozenAt !== undefined ? { frozenAt } : {}),
+    ...(allowDiverged ? { allowDiverged } : {}),
+  }
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  importPlayRecording(parseCli(process.argv.slice(2))).then(
+  importPlayRecording(parseImportPlayRecordingCli(process.argv.slice(2))).then(
     () => process.exit(0),
     (err) => {
       console.error(`${LOG} FAIL:`, err instanceof Error ? err.message : err)

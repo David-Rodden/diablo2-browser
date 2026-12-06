@@ -177,6 +177,7 @@ import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
+  SUNIT_SetMonsterAlignmentState113c,
 } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
 import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
 import {
@@ -908,8 +909,9 @@ describe('K2 Disassembly Verification Wave 10 (+108 D2Game.dll v1.13c VAs)', () 
     // Wire trap's summon owner (pPlayer guid 1001, type 0) so AI_UpdateSummonOwnerTownAndChargeCounter passes
     m.setU32((trapAiGen + 0x2c) >>> 0, 1001)
     m.setU32((trapAiGen + 0x30) >>> 0, 0)
-    // Player-aligned trap (state 17 -> alignment 2) targeting hostile monster (alignment 0)
-    STATES_ToggleState113c(m, trap, 17, 1)
+    // Player-aligned trap targeting hostile monster (alignment 0). Alignment lives in the state
+    // `0x69` sub-list's stat `0xAC` (`D2Common 0x6FD891F0`); state 17 is `innersight`, not alignment.
+    SUNIT_SetMonsterAlignmentState113c(m, trap, 2, 0)
     m.setU32((trap + 0x94) >>> 0, targetMon)
     m.setU32((corpseMon + 0x10) >>> 0, 0x0c)
     m.setU8((pMonStats2Txt + 22 * D2MonStats2Txt_SIZE + 0x04) >>> 0, 0x80)

@@ -1,3 +1,4 @@
+import { registerTriggeredSkillSrvDoDispatcher113c } from './triggered-skill-dispatch-113c.ts'
 /**
  * @file src/d2kern-113c/game/k3-p52-sorc-handlers-113c.ts
  * Clean-room 1:1 binary dispatch helpers for Milestone 34 (`[K3]`) Sorceress
@@ -2050,6 +2051,10 @@ export function MISSILE_BuildK3Hooks113c(
       return 1
     },
   }
+
+  registerTriggeredSkillSrvDoDispatcher113c((mem, pg, pu, doIdx, skId, skLvl) =>
+    dispatchSkillSrvDoByIdxK3_113c(mem, pg, pu, doIdx, skId, skLvl, hooks),
+  )
 
   w3b3Hooks = {
     ...hooks,

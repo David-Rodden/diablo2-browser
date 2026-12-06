@@ -2730,7 +2730,14 @@ export function SUNITDMG_ApplyColdOrFreezeState113c(
     }
   }
   const coldLen = m.get(pDmg, D2DamageStrc.dwColdLen) | 0
-  SUNITDMG_ApplyColdChilledEffect113c(m, pGame, pAttacker, pDefender, coldLen)
+  // `0x6FCFE28C..0x6FCFE292`: `0x6FCFC780` runs for every hit, lethal ones included (it has no
+  // dead-defender check); a chill applied by the killing blow is removed again by the death
+  // cleanup, which is what queues the `0xA9` for state 11.
+  const chillDllAbi =
+    isSgptDataTablesLoaded113c(m) &&
+    pAttacker !== 0 &&
+    m.u32(((pAttacker >>> 0) + 0x80) >>> 0) !== 0
+  SUNITDMG_ApplyColdChilledEffect113c(m, pGame, pAttacker, pDefender, coldLen, chillDllAbi)
   SUNITDMG_ApplyFreezeEffect113c(m, pGame, pAttacker, pDefender, frzLen)
   const burnDmg = m.get(pDmg, D2DamageStrc.dwBurnDamage) | 0
   const burnLen = m.get(pDmg, D2DamageStrc.dwBurnLen) | 0
@@ -3967,7 +3974,19 @@ export function SUNITDMG_ApplyDamage113c(
     if (effHooks !== undefined && effHooks.onApplyPoison !== undefined && pDmgVal > 0 && pLenVal > 0) {
       effHooks.onApplyPoison(m, g, att, def, pDmgVal, pLenVal)
     } else {
-      SUNITDMG_ApplyPoisonEffect113c(m, g, att, def, 0, 0)
+      // `0x6FCFE2A4..0x6FCFE2AE`: `0x6FCFCAB0` gets the hit's real poison damage / length before the
+      // `hp <= 0` test at `0x6FCFE2CE`, so a killing blow still poisons (and the death cleanup then
+      // removes state 2 again).
+      const lethalPoisonDllAbi =
+        isSgptDataTablesLoaded113c(m) && att !== 0 && m.u32(((att >>> 0) + 0x80) >>> 0) !== 0
+      SUNITDMG_ApplyPoisonEffect113c(
+        m,
+        g,
+        att,
+        def,
+        lethalPoisonDllAbi ? pDmgVal : 0,
+        lethalPoisonDllAbi ? pLenVal : 0,
+      )
     }
   }
 
@@ -4479,6 +4498,7 @@ export function MONSTER_SetDeathPathAndAnim113c(
     const animHydrated = hasHydratedAnimDataTableK2(m)
     const pu = world.pathUnitByPtr.get(pMonster)
     const pPath = m.get(pMonster, D2UnitStrc.pPath)
+    let corpseUnselectable = false
     if (pPath !== 0) {
       ensureSliceWorldPathMemoryK2(world)
       if (!forceZeroHitDir) {
@@ -4515,8 +4535,14 @@ export function MONSTER_SetDeathPathAndAnim113c(
           const savedDeathActFlag = pDeathActFlag !== 0 ? m.u32(pDeathActFlag) : 0
           const isNoDeathAnim = MONSTERS_CheckMonStatsFlagBit6_113c(m, 0, pMonster)
           STATES_UpdateGfxStateFlagsByMask113c(m, pMonster, isNoDeathAnim)
-          STATES_CheckStateMask2OnUnit113c(m, pMonster)
-          m.setU32((pMonster + 0xc4) >>> 0, savedC4)
+          // `0x6FC95350`: a monster that dies with one of the `sgptDataTables + 0xD4` mask states
+          // (frozen, ...) loses `dwFlags & 0x02`, so its corpse is no valid skill target any more
+          // (`0x6FCBFCA2` then clears the caster's target and the skill is cancelled).
+          corpseUnselectable = STATES_CheckStateMask2OnUnit113c(m, pMonster) !== 0
+          m.setU32(
+            (pMonster + 0xc4) >>> 0,
+            corpseUnselectable ? (savedC4 & 0xfffffffd) >>> 0 : savedC4,
+          )
           m.setU32((pMonster + 0xc8) >>> 0, savedC8)
           m.setU32((pMonster + 0xdc) >>> 0, savedDc)
           m.setU32((pMonster + 0xe0) >>> 0, savedE0)
@@ -4531,7 +4557,7 @@ export function MONSTER_SetDeathPathAndAnim113c(
       }
       if (pu !== undefined) {
         pu.dwAnimMode = 0
-        pu.dwFlags = nextFlags
+        pu.dwFlags = corpseUnselectable ? (nextFlags & 0xfffffffd) >>> 0 : nextFlags
         pu.dwFlagEx = nextFlags2
       }
       PATH_MarkUnitDeadCollision113c(m, pMonster, 1)
@@ -4557,8 +4583,14 @@ export function MONSTER_SetDeathPathAndAnim113c(
           const savedDeathActFlag = pDeathActFlag !== 0 ? m.u32(pDeathActFlag) : 0
           const isNoDeathAnim = MONSTERS_CheckMonStatsFlagBit6_113c(m, 0, pMonster)
           STATES_UpdateGfxStateFlagsByMask113c(m, pMonster, isNoDeathAnim)
-          STATES_CheckStateMask2OnUnit113c(m, pMonster)
-          m.setU32((pMonster + 0xc4) >>> 0, savedC4)
+          // `0x6FC95350`: a monster that dies with one of the `sgptDataTables + 0xD4` mask states
+          // (frozen, ...) loses `dwFlags & 0x02`, so its corpse is no valid skill target any more
+          // (`0x6FCBFCA2` then clears the caster's target and the skill is cancelled).
+          corpseUnselectable = STATES_CheckStateMask2OnUnit113c(m, pMonster) !== 0
+          m.setU32(
+            (pMonster + 0xc4) >>> 0,
+            corpseUnselectable ? (savedC4 & 0xfffffffd) >>> 0 : savedC4,
+          )
           m.setU32((pMonster + 0xc8) >>> 0, savedC8)
           m.setU32((pMonster + 0xdc) >>> 0, savedDc)
           m.setU32((pMonster + 0xe0) >>> 0, savedE0)
@@ -8408,14 +8440,11 @@ export function SUNITDMG_RollElementalStatDamage113c(
   if (magDmg > 0) m.set(pDmg, D2DamageStrc.dwMagDamage, magDmg >>> 0)
 
   const attType = m.get(pAttacker, D2UnitStrc.dwUnitType)
-  const pInv = m.get(pAttacker, D2UnitStrc.pInventory)
-  const monHasItems =
-    attType === UNIT_MONSTER &&
-    pInv !== 0 &&
-    (findItemInInventoryByBodyLocK2(m, pInv, 4) !== 0 ||
-      findItemInInventoryByBodyLocK2(m, pInv, 5) !== 0 ||
-      findItemInInventoryByBodyLocK2(m, pInv, 3) !== 0)
-  if (attType === UNIT_PLAYER || monHasItems || !isSgptDataTablesLoaded113c(m)) {
+  // `0x6FCFD6D7..0x6FCFD6EF`: players and hirelings (`D2Common.#11104 != 0`) copy stats 60/62/64
+  // straight into the damage; every other monster (Valkyrie, golems, ... whatever they wear)
+  // rolls `min..max` (61/63/65), which is 0 without a max stat.
+  const isHireling = attType === UNIT_MONSTER && MONSTERS_GetHirelingTypeId113c(m, pAttacker) !== 0
+  if (attType === UNIT_PLAYER || isHireling || !isSgptDataTablesLoaded113c(m)) {
     m.set(pDmg, D2DamageStrc.dwLifeLeech, (STATLIST_GetUnitStat113c(m, pAttacker, 60, 0) | 0) >>> 0)
     m.set(pDmg, D2DamageStrc.dwManaLeech, (STATLIST_GetUnitStat113c(m, pAttacker, 62, 0) | 0) >>> 0)
     m.set(pDmg, D2DamageStrc.dwStamLeech, (STATLIST_GetUnitStat113c(m, pAttacker, 64, 0) | 0) >>> 0)
@@ -9698,9 +9727,11 @@ export function SUNITDMG_ExecuteEvents113c(
       }
 
       if (hydratedCombat && pGame !== 0) {
-        // 0x6FCFEE40..0x6FCFEE66: `ITEMEVENT` `7` on defender and `3` on attacker
-        dispatchItemEventsSafeK2(m, pDefender, pGame, 7, pAttacker, pDmg)
-        dispatchItemEventsSafeK2(m, pAttacker, pGame, 3, pDefender, pDmg)
+        // 0x6FCFEE40..0x6FCFEE66 (`ebp` = attacker, `[esp+0x8c]` = defender, unit in `ebx`): event `7`
+        // on the attacker (target = defender), then event `3` on the defender (target = attacker).
+        // Event `3` is what fires the defender's Shiver/Chilling Armor node on the attacker.
+        dispatchItemEventsSafeK2(m, pAttacker, pGame, 7, pDefender, pDmg)
+        dispatchItemEventsSafeK2(m, pDefender, pGame, 3, pAttacker, pDmg)
       }
 
       // 0x6FCFEE67..0x6FCFEE8E: dead-attacker guard before `0x6FCB8A70` Thorns
@@ -9754,8 +9785,8 @@ export function SUNITDMG_ExecuteEvents113c(
       }
     } else {
       if (hydratedCombat && pGame !== 0) {
-        dispatchItemEventsSafeK2(m, pDefender, pGame, 7, pAttacker, pDmg)
-        dispatchItemEventsSafeK2(m, pAttacker, pGame, 3, pDefender, pDmg)
+        dispatchItemEventsSafeK2(m, pAttacker, pGame, 7, pDefender, pDmg)
+        dispatchItemEventsSafeK2(m, pDefender, pGame, 3, pAttacker, pDmg)
       }
       if (hydrated || (preFlags & 0x8190) !== 0) {
         SUNITDMG_ApplySideEffectsAndKill113c(m, pGame, pAttacker, pDefender, pDmg, effHooks)
@@ -10165,13 +10196,21 @@ export function promotePackLeaderOnDeath113c(
 
   let newLeaderId = 0
   let newLeaderIdx = -1
-  for (let i = 0; i < minions.length; i++) {
-    const candId = minions[i]!
-    const pCand = world.monsterById.get(candId)
-    if (pCand !== undefined && SUNIT_IsDeadOrDying113c(m, pCand) === 0) {
-      newLeaderId = candId
-      newLeaderIdx = i
-      break
+  // When the kernel's `0x6FC410D0` ran above it already chose the new boss (first minion whose unit
+  // still exists, dead or not) and wrote it to the old boss's `dwLeaderId`; mirror that choice.
+  const kernelLeaderId = m.get(pAiGen, D2AiGeneralStrc.dwLeaderId) >>> 0
+  if (kernelLeaderId !== (selfId >>> 0) && minions.includes(kernelLeaderId)) {
+    newLeaderId = kernelLeaderId
+    newLeaderIdx = minions.indexOf(kernelLeaderId)
+  } else {
+    for (let i = 0; i < minions.length; i++) {
+      const candId = minions[i]!
+      const pCand = world.monsterById.get(candId)
+      if (pCand !== undefined && SUNIT_IsDeadOrDying113c(m, pCand) === 0) {
+        newLeaderId = candId
+        newLeaderIdx = i
+        break
+      }
     }
   }
   if (newLeaderIdx < 0) return
