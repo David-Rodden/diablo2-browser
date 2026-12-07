@@ -37,7 +37,8 @@
  *
  * Usage:
  *   npx tsx tools/oracle/cluster-play-divergences.ts
- *     [--both | --dir manual|bot|<path>] [--group G1..G6] [--tiles <dir>] [--kb <path>] [--json]
+ *     [--both | --dir manual|bot|<path>] [--group G1..G6|A2G1..A2G5|A3G1..A3G4|A4G1..A4G2|A5G1..A5G5|COW]
+ *     [--tiles <dir>] [--kb <path>] [--json]
  */
 
 import { existsSync, readFileSync } from 'node:fs'
@@ -53,6 +54,7 @@ import {
 } from '../../src/server/index.ts'
 import { createAreaBootstrapResolver } from '../../src/server/world/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../lib/node-map-loader.ts'
+import { ALL_CATALOG_GROUP_IDS } from './act-catalog-schema.ts'
 import {
   compareOracleWithRecording,
   createUnitStateProbe,
@@ -62,6 +64,7 @@ import {
 import {
   BOT_PLAY_RECORDINGS_DIR,
   MANUAL_PLAY_RECORDINGS_DIR,
+  assertDocumentedExceptionsProven,
   readPlayRecordingManifest,
   resolvePlayRecordingDir,
   type PlayRecordingManifestEntry,
@@ -187,6 +190,13 @@ export interface ClusteredRecordingMember {
   readonly dllFirstDivergence: number | null
   readonly dllFirstStateDivergence: number | null
   readonly exceptionReason: string | null
+  /** `kb/` disassembly proof of a documented exception; `null` for an ordinary divergence. */
+  readonly exceptionKbProof: string | null
+  /**
+   * `true` when the member is a documented exception (reason + tracked issue + `kb/` proof that
+   * exists on disk). It is still a divergence, never coverage, but it is not an active one.
+   */
+  readonly isDocumentedException: boolean
   readonly packetDetail?: PacketDivergenceDetail
   readonly earlyStatePrecursor?: EarlyStatePrecursorDetail
   readonly stateDetail?: UnitStateDivergenceDetail
@@ -203,6 +213,10 @@ export interface DivergenceCluster {
   readonly clusterKey: string
   readonly kind: ClusterKind
   readonly affectedCount: number
+  /** Members that are documented exceptions (subset of `affectedCount`). */
+  readonly exceptedCount: number
+  /** Members that are ordinary, unexcepted divergences / blocks (`affectedCount - exceptedCount`). */
+  readonly unexceptedCount: number
   readonly blockedPriorityBoost: 0 | 1
   readonly earliestDivergenceFrame: number | null
   readonly title: string
@@ -244,6 +258,12 @@ export interface ClusterPlayDivergencesReport {
   readonly totalStateOnlyDiverged: number
   readonly totalBlocked: number
   readonly clusterCount: number
+  /** Clusters with at least one member that is NOT a documented exception. The gate needs 0. */
+  readonly activeUnexceptedClusterCount: number
+  /** Clusters whose members are all documented exceptions. */
+  readonly fullyExceptedClusterCount: number
+  /** Diverged / blocked recordings that are documented exceptions. */
+  readonly totalDocumentedExceptions: number
   readonly clusters: readonly DivergenceCluster[]
 }
 
@@ -254,7 +274,7 @@ export interface ClusterPlayDivergencesOptions {
   readonly both?: boolean | undefined
   /** Explicit list of manifest directories (programmatic convenience). */
   readonly dirs?: readonly string[] | undefined
-  /** Optional K7 group filter (`'G1'`..`'G6'`). */
+  /** Optional K7/K8 catalog group filter (`'G1'`..`'G6'`, `'A2G1'`..`'A5G5'`, `'COW'`). */
   readonly group?: string | undefined
   /** Optional packed tiles directory for TS replay when inspecting unit-state divergences. */
   readonly tilesDir?: string | undefined
@@ -279,7 +299,7 @@ const VALID_KB_STATUSES: ReadonlySet<string> = new Set([
   'unframeable (size 0)',
 ])
 const REACHABLE_KB_STATUSES: ReadonlySet<string> = new Set(['reachable', 'mp-only'])
-const VALID_GROUPS: ReadonlySet<string> = new Set(['G1', 'G2', 'G3', 'G4', 'G5', 'G6'])
+const VALID_GROUPS: ReadonlySet<string> = new Set<string>(ALL_CATALOG_GROUP_IDS)
 const TABLE_SEP_RE = /^\|\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|$/
 const HEX_VA_8_RE = /^0x[0-9A-Fa-f]{8}$/
 const D2GAME_VA_EXACT_RE = /^0x6F[CD][0-9A-Fa-f]{5}$/i
@@ -1018,7 +1038,7 @@ export async function clusterPlayDivergences(
 ): Promise<ClusterPlayDivergencesReport> {
   if (options.group !== undefined && !VALID_GROUPS.has(options.group)) {
     throw new Error(
-      `Invalid --group ${JSON.stringify(options.group)} (expected G1..G6)`,
+      `Invalid --group ${JSON.stringify(options.group)} (expected one of: ${ALL_CATALOG_GROUP_IDS.join(', ')})`,
     )
   }
   const groupFilter = options.group ?? null
@@ -1077,6 +1097,8 @@ export async function clusterPlayDivergences(
 
   for (const absDir of targetDirs) {
     const manifest = readPlayRecordingManifest(absDir)
+    // A documented exception needs a reason, a tracked issue and a kb/ proof that exists on disk.
+    assertDocumentedExceptionsProven(manifest)
     const sourceMode = classifySourceMode(absDir)
     const sourceDirDisplay = repoRelativeOrAbsolute(absDir)
     const filtered =
@@ -1120,6 +1142,8 @@ export async function clusterPlayDivergences(
           dllFirstDivergence: entry.dllFirstDivergence,
           dllFirstStateDivergence: entry.dllFirstStateDivergence,
           exceptionReason: entry.exceptionReason ?? null,
+          exceptionKbProof: entry.exceptionKbProof ?? null,
+          isDocumentedException: entry.exceptionReason !== undefined,
           blockedDetail: {
             va,
             symbol,
@@ -1219,6 +1243,8 @@ export async function clusterPlayDivergences(
           dllFirstDivergence: packetDetail.frame,
           dllFirstStateDivergence: entry.dllFirstStateDivergence,
           exceptionReason: entry.exceptionReason ?? null,
+          exceptionKbProof: entry.exceptionKbProof ?? null,
+          isDocumentedException: entry.exceptionReason !== undefined,
           packetDetail,
           ...(earlyStatePrecursor !== undefined ? { earlyStatePrecursor } : {}),
         }
@@ -1268,6 +1294,8 @@ export async function clusterPlayDivergences(
         dllFirstDivergence: null,
         dllFirstStateDivergence: stateDetail.frame,
         exceptionReason: entry.exceptionReason ?? null,
+        exceptionKbProof: entry.exceptionKbProof ?? null,
+        isDocumentedException: entry.exceptionReason !== undefined,
         stateDetail,
       }
       let bucket = buckets.get(clusterKey)
@@ -1354,6 +1382,8 @@ export async function clusterPlayDivergences(
       clusterKey: bucket.clusterKey,
       kind: bucket.kind,
       affectedCount: sortedMembers.length,
+      exceptedCount: sortedMembers.filter((m) => m.isDocumentedException).length,
+      unexceptedCount: sortedMembers.filter((m) => !m.isDocumentedException).length,
       blockedPriorityBoost: bucket.blockedPriorityBoost,
       earliestDivergenceFrame,
       title: bucket.title,
@@ -1389,6 +1419,9 @@ export async function clusterPlayDivergences(
     totalStateOnlyDiverged,
     totalBlocked,
     clusterCount: clusters.length,
+    activeUnexceptedClusterCount: clusters.filter((c) => c.unexceptedCount > 0).length,
+    fullyExceptedClusterCount: clusters.filter((c) => c.unexceptedCount === 0).length,
+    totalDocumentedExceptions: clusters.reduce((n, c) => n + c.exceptedCount, 0),
     clusters,
   }
 }
@@ -1416,6 +1449,9 @@ export function formatClusterReportMarkdown(report: ClusterPlayDivergencesReport
   )
   lines.push(
     `- **Clusters**: **${report.clusterCount}** (ranked by \`affectedCount DESC, blockedPriorityBoost DESC, earliestDivergenceFrame ASC, clusterKey ASC\`)`,
+  )
+  lines.push(
+    `- **Active unexcepted clusters**: **${report.activeUnexceptedClusterCount}** | **Fully excepted clusters**: **${report.fullyExceptedClusterCount}** | **Documented exceptions**: **${report.totalDocumentedExceptions}** recording(s) (each has \`exceptionReason\`, a tracked issue and a \`kb/\` proof on disk; an exception is still a divergence and is never counted as covered)`,
   )
   lines.push('')
   lines.push('## Manifest Sources')
@@ -1474,6 +1510,9 @@ export function formatClusterReportMarkdown(report: ClusterPlayDivergencesReport
     const c = report.clusters[i]!
     lines.push(`### ${i + 1}. \`${c.clusterKey}\` — ${c.title}`)
     lines.push('')
+    lines.push(
+      `- **Status**: ${c.unexceptedCount > 0 ? 'ACTIVE' : 'EXCEPTED'} — ${c.unexceptedCount} unexcepted, ${c.exceptedCount} documented exception(s)`,
+    )
     if (c.constructorVas.length > 0) {
       lines.push(`- **Builder VAs**: ${c.constructorVas.map((v) => `\`${v}\``).join(', ')}`)
     }
@@ -1488,6 +1527,9 @@ export function formatClusterReportMarkdown(report: ClusterPlayDivergencesReport
       const tags: string[] = []
       if (r.group !== null) tags.push(r.group)
       if (r.issue !== null) tags.push(`#${r.issue}`)
+      if (r.isDocumentedException) {
+        tags.push(`EXCEPTION: ${r.exceptionReason ?? ''} [proof \`${r.exceptionKbProof ?? ''}\`]`)
+      }
       const tagStr = tags.length > 0 ? ` (${tags.join(', ')})` : ''
       if (r.packetDetail !== undefined) {
         const p = r.packetDetail
@@ -1555,7 +1597,9 @@ export function parseClusterPlayDivergencesCli(argv: readonly string[]): ParsedC
     throw new Error('Cannot specify both --both and --dir')
   }
   if (group !== undefined && !VALID_GROUPS.has(group)) {
-    throw new Error(`Invalid --group ${JSON.stringify(group)} (expected G1..G6)`)
+    throw new Error(
+      `Invalid --group ${JSON.stringify(group)} (expected one of: ${ALL_CATALOG_GROUP_IDS.join(', ')})`,
+    )
   }
 
   return {

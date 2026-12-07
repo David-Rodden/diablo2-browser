@@ -1,6 +1,4 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
@@ -18,27 +16,25 @@ import {
 } from '../../../tools/oracle/k0-showcase-server.ts'
 import type { SharedReplayPayload } from '../../../tools/oracle/showcase-common.ts'
 import viteConfig from '../../../vite.config.ts'
+import {
+  SHOWCASE_LIVE_REPLAY_TEST_TIMEOUT_MS,
+  startShowcaseTestServer,
+  type ShowcaseTestServer,
+} from '../../helpers/showcase-test-server.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../../..')
 
 describe('[K0] Interactive Visual Showcase Backend, Browser Sandbox & Route Wiring', () => {
-  let server: Server
+  let showcase: ShowcaseTestServer
   let baseUrl = ''
 
   beforeAll(async () => {
-    const mw = createK0ShowcaseHttpMiddleware({ rootDir: REPO_ROOT })
-    server = createServer((req, res) => {
-      mw(req, res, () => {
-        res.statusCode = 404
-        res.end('Not Found')
-      })
-    })
-    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
-    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    showcase = await startShowcaseTestServer(createK0ShowcaseHttpMiddleware({ rootDir: REPO_ROOT }))
+    baseUrl = showcase.baseUrl
   })
 
   afterAll(async () => {
-    await new Promise<void>((r) => server.close(() => r()))
+    await showcase.close()
   })
 
   async function getJson<T>(path: string): Promise<T> {
@@ -106,13 +102,17 @@ describe('[K0] Interactive Visual Showcase Backend, Browser Sandbox & Route Wiri
     expect(huf.framedLen).toBeGreaterThan(2)
   })
 
-  it('serves live a1c-bloodmoor-fallen F786..F825 vertical slice replay with 0 strict divergences', async () => {
-    const rp = await getJson<SharedReplayPayload>('/api/k0-showcase/replay')
-    expect(rp.scenario).toBe('a1c-bloodmoor-fallen')
-    expect(rp.windowStartFrame).toBe(786)
-    expect(rp.windowEndFrame).toBe(825)
-    expect(rp.frames.length).toBe(40)
-    expect(rp.divergedFrames).toBe(0)
-    expect(rp.firstStrictDivergence).toBeNull()
-  })
+  it(
+    'serves live a1c-bloodmoor-fallen F786..F825 vertical slice replay with 0 strict divergences',
+    async () => {
+      const rp = await getJson<SharedReplayPayload>('/api/k0-showcase/replay')
+      expect(rp.scenario).toBe('a1c-bloodmoor-fallen')
+      expect(rp.windowStartFrame).toBe(786)
+      expect(rp.windowEndFrame).toBe(825)
+      expect(rp.frames.length).toBe(40)
+      expect(rp.divergedFrames).toBe(0)
+      expect(rp.firstStrictDivergence).toBeNull()
+    },
+    SHOWCASE_LIVE_REPLAY_TEST_TIMEOUT_MS,
+  )
 })

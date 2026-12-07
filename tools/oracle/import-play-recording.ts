@@ -160,8 +160,11 @@ function isOutOfFrameGoldSetAttribute(hex: string): boolean {
  * `0x2A` transaction results built by `0x6FCAAC90` leave packet bytes `+3..+6` uninitialised (the
  * function writes `+0`, `+1`, `+2`, `+7..+0xA`, `+0xB..+0xE` of a `sub esp,0x10` buffer), so the real
  * DLL sends stack residue there. Those four bytes are zeroed on both sides before comparing.
- * Likewise `0x22` built by `0x6FCAD570` (`sub esp,0xc`) never writes `+2` and `+0xA`, and the
- * overhead-text `0x26` of `0x6FC9ACB0` never writes `+8..+9`.
+ * Likewise `0x22` built by `0x6FCAD570` (`sub esp,0xc`) never writes `+2` and `+0xA`, the
+ * overhead-text `0x26` of `0x6FC9ACB0` never writes `+8..+9`, and `0x82` (`PortalOwnership`, 29 bytes)
+ * built by `0x6FCAD040` (`sub esp,0x20`) copies `szName` via `Storm.#501 SStrCopy` into bytes
+ * `+5..+20`, leaving bytes strictly after the first NUL terminator within `[+5..+20]` uninitialised
+ * (verified in `kb/network/d2game-s2c-82-portal-owner-padding-6fcad040-113c.md`).
  */
 function normalizeLockstepPacket(hex: string): string {
   if (hex.length === 30 && hex.startsWith('2a')) return `${hex.slice(0, 6)}00000000${hex.slice(14)}`
@@ -170,6 +173,41 @@ function normalizeLockstepPacket(hex: string): string {
   }
   // Overhead text `0x26` type 5 built by `0x6FC9ACB0` never writes `+8..+9` either.
   if (hex.length >= 22 && hex.startsWith('2605')) return `${hex.slice(0, 16)}0000${hex.slice(20)}`
+  // NPCInfo `0x27` (40 bytes) built on uninitialized C stack frames in `D2Game.dll:0x6FC68BA0`
+  // (`HIRELING_LevelUpHirelingAndSyncSkills`) and `0x6FC54B80` (`QUESTS_SendNpcMessagePacket27`)
+  // never writes alignment byte `+7`, per-slot alignment bytes `+9 + 4*i`, or unused slots
+  // `i >= bCount` (`+(8 + 4*bCount)..+39`); `D2Client:0x6FB5D680 -> D2Common.#10485` reads only
+  // `+0..+6` and each active slot's `nMenu` (`+8+4*i`) and `wStringId` (`+10+4*i..+11+4*i`)
+  // (verified in `kb/network/d2game-s2c-27-npc-info-padding-113c.md`).
+  if (hex.length === 80 && hex.startsWith('27')) {
+    const rawCount = Number.parseInt(hex.slice(12, 14), 16)
+    const count = Number.isFinite(rawCount) ? Math.min(rawCount, 8) : 0
+    let out = `${hex.slice(0, 14)}00`
+    for (let i = 0; i < 8; i++) {
+      const off = 16 + i * 8
+      if (i < count) {
+        out += `${hex.slice(off, off + 2)}00${hex.slice(off + 4, off + 8)}`
+      } else {
+        out += '00000000'
+      }
+    }
+    return out
+  }
+  // PortalOwnership `0x82` (29 bytes) built by `0x6FCAD040` uses `Storm.#501 SStrCopy` on an
+  // uninitialized stack frame, leaving bytes after the first NUL within `szName[16]` (`+5..+20`)
+  // as stack residue while bytes `+0..+4`, `szName` up to NUL, and `+21..+28` are exact.
+  if (hex.length === 58 && hex.startsWith('82')) {
+    for (let i = 0; i < 16; i++) {
+      const pos = 10 + i * 2
+      if (hex.slice(pos, pos + 2) === '00') {
+        const padBytes = 15 - i
+        if (padBytes > 0) {
+          return `${hex.slice(0, pos + 2)}${'00'.repeat(padBytes)}${hex.slice(42)}`
+        }
+        break
+      }
+    }
+  }
   return hex
 }
 

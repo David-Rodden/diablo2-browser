@@ -332,12 +332,97 @@ function isNearUnloaded(grid: LoadedCollisionWorld, x: number, y: number): boole
 }
 
 /**
+ * Verify a diagonal sub-tile step `(cx, cy) -> (cx + dx, cy + dy)` does not clip corners in
+ * narrow 1-tile corridors (Maggot Lair `L62..64`, Arcane Sanctuary `L74`, Jungle bridges `L76..78`).
+ *
+ * Requires both orthogonal neighbor sub-tiles `(cx + dx, cy)` and `(cx, cy + dy)` to be genuinely
+ * walkable (`PLAYER_MOVE_COLLIDE_MASK_113C`, excluding walls, objects, and closed doors) and inside
+ * `allowedLevelIds` when constrained.
+ */
+export function isDiagonalStepSafe(
+  grid: LoadedCollisionWorld,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+  allowedLevelIds?: ReadonlySet<number>,
+): boolean {
+  if (dx === 0 || dy === 0) return true
+  const ox = (cx | 0) + (dx | 0)
+  const oy = (cy | 0) + (dy | 0)
+  if (!grid.isWalkable(ox, cy | 0, PLAYER_MOVE_COLLIDE_MASK_113C)) return false
+  if (!grid.isWalkable(cx | 0, oy, PLAYER_MOVE_COLLIDE_MASK_113C)) return false
+  if (allowedLevelIds !== undefined) {
+    const l1 = grid.getLevelIdAt(ox, cy | 0)
+    const l2 = grid.getLevelIdAt(cx | 0, oy)
+    if (l1 === null || !allowedLevelIds.has(l1)) return false
+    if (l2 === null || !allowedLevelIds.has(l2)) return false
+  }
+  return true
+}
+
+function hasWalkableSegmentNoCornerClip(
+  grid: LoadedCollisionWorld,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): boolean {
+  let cx = x0 | 0
+  let cy = y0 | 0
+  const tx = x1 | 0
+  const ty = y1 | 0
+  const dx = Math.abs(tx - cx)
+  const dy = Math.abs(ty - cy)
+  const sx = cx < tx ? 1 : -1
+  const sy = cy < ty ? 1 : -1
+  let err = dx - dy
+  let guard = 0
+
+  while (guard++ < 512) {
+    if (cx === tx && cy === ty) return true
+    const prevX = cx
+    const prevY = cy
+    const e2 = err * 2
+    let stepX = 0
+    let stepY = 0
+    if (e2 > -dy) {
+      err -= dy
+      cx += sx
+      stepX = sx
+    }
+    if (e2 < dx) {
+      err += dx
+      cy += sy
+      stepY = sy
+    }
+    if (stepX !== 0 && stepY !== 0) {
+      if (!isDiagonalStepSafe(grid, prevX, prevY, stepX, stepY)) {
+        return false
+      }
+    }
+    if (!grid.isWalkable(cx, cy, PLAYER_MOVE_COLLIDE_MASK_113C)) {
+      return false
+    }
+  }
+  return false
+}
+
+/**
  * Compress a dense subtile path into movement waypoints spaced at most `maxStep` subtiles apart
  * (always keeping corners and the final destination, safely under `C2S 0x03`'s 50-subtile limit).
+ *
+ * When `grid` is provided, every emitted segment (previous waypoint, or `path[0]`, to the next
+ * waypoint) is guaranteed to be a straight line over walkable subtiles with no diagonal corner
+ * clip: as soon as the straight line from the current anchor to the next path cell would cross a
+ * blocked subtile, the preceding path cell is emitted as a waypoint. The check runs on every path
+ * cell, so it also covers long runs and `maxStep` splits, not only short corridor turns. A single
+ * dense path step is always clear because `findPath` only produces walkable, corner-safe steps.
  */
 export function compressPathToWaypoints(
   path: readonly ObservedPoint[],
   maxStep = 14,
+  grid?: LoadedCollisionWorld,
 ): readonly ObservedPoint[] {
   if (path.length <= 1) return path.slice()
   const out: ObservedPoint[] = []
@@ -353,7 +438,12 @@ export function compressPathToWaypoints(
     const dy = cur.y - prev.y
     const distFromAnchor = chebyshevDist(anchor.x, anchor.y, cur.x, cur.y)
     const turned = dx !== prevDx || dy !== prevDy
-    if (turned && runLen >= 2) {
+    // Invariant with a grid: at the end of each iteration the segment anchor -> cur is clear.
+    const segmentBlocked =
+      grid !== undefined &&
+      prev !== anchor &&
+      !hasWalkableSegmentNoCornerClip(grid, anchor.x, anchor.y, cur.x, cur.y)
+    if ((turned && runLen >= 2) || segmentBlocked) {
       out.push(prev)
       anchor = prev
       prevDx = dx
@@ -557,9 +647,11 @@ export function findPath(
       const step = canEnterCell(nx, ny)
       if (!step.ok) continue
 
-      // Disallow diagonal corner-cutting across blocked cardinal neighbors.
+      // Disallow diagonal corner-cutting in narrow 1-tile corridors (Maggot Lair L62..64,
+      // Arcane Sanctuary L74, Jungle bridges L76..78) and across closed door frames:
+      // both orthogonal neighbor sub-tiles must be genuinely walkable.
       if (dir.dx !== 0 && dir.dy !== 0) {
-        if (!canEnterCell(cx + dir.dx, cy).ok || !canEnterCell(cx, cy + dir.dy).ok) {
+        if (!isDiagonalStepSafe(grid, cx, cy, dir.dx, dir.dy, allowedLevels)) {
           continue
         }
       }
@@ -624,7 +716,7 @@ export function findPath(
     reachedGoal,
     goalTile: revPath[revPath.length - 1]!,
     path: revPath,
-    waypoints: compressPathToWaypoints(revPath, waypointMaxStep),
+    waypoints: compressPathToWaypoints(revPath, waypointMaxStep, grid),
     doorsAlongPath,
     exploredCount: expanded,
   }

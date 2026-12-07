@@ -33,7 +33,7 @@ import {
 import { DATATBLS_GetItemsTxtRecordMemPort113c } from '../common/k0-d2common-memports.ts'
 import {
   QUESTRECORD_AllocRecord113c,
-  QUESTRECORD_ClearQuestState113c,
+  QUESTRECORD_CopyBufferToRecord113c,
   QUESTRECORD_SetQuestState113c,
 } from '../common/quest-record.ts'
 import {
@@ -50,7 +50,7 @@ import {
   UNIT_PLAYER,
   UNITS_GetRoom113c,
 } from '../common/unit.ts'
-import { GW_WAYPOINT_TABLE_BASE_VA_113C } from '../common/waypoint.ts'
+import { GW_WAYPOINT_TABLE_BASE_VA_113C, WAYPOINT_LoadWaypointData113c } from '../common/waypoint.ts'
 import {
   D2AiGeneralStrc,
   D2DynamicPathStrc,
@@ -1790,14 +1790,9 @@ export function hydrateK4QuestAndNpcState113c(
               for (let k = 0; k < 0x60; k++) {
                 m.setU8((pBuf + k) >>> 0, saveBytes[srcOff + k]!)
               }
-              // 0x6FD7D180..0x6FD7D1BF (bConvert = 1 from 0x6FC73132): clear bits 13 & 14; if bit 1 set, set bit 15
-              for (let q = 0; q < 42; q++) {
-                QUESTRECORD_ClearQuestState113c(m, pRec, q, 13)
-                QUESTRECORD_ClearQuestState113c(m, pRec, q, 14)
-                if (DRLGWARP_TestRoomTileBit113c(m, pRec, q, 1) !== 0) {
-                  QUESTRECORD_SetQuestState113c(m, pRec, q, 15)
-                }
-              }
+              // `.d2s` `Woo!` load (`D2Game:0x6FC73138`): `D2Common:0x6FD7D140` with `wSize = 0x60`,
+              // `bResetSessionBits = 1` (the raw words already sit in `pBuf`, so source == destination).
+              QUESTRECORD_CopyBufferToRecord113c(m, pRec, pBuf, 0x60, 1)
             }
             m.setU32((pPlrData + diff * 4 + 0x10) >>> 0, pRec)
           }
@@ -1817,17 +1812,17 @@ export function hydrateK4QuestAndNpcState113c(
               for (let k = 0; k < 0x10; k++) {
                 m.setU8((curWp + k) >>> 0, saveBytes[wpSrc + k]!)
               }
-              const wMagic = m.u16(curWp)
-              if (wMagic !== 0x0102 && (wMagic === 0 || wMagic === 0x0101)) {
-                m.fill(curWp, 0x10, 0)
-                m.setU16(curWp, 0x0102)
-                if (isByteAddrLoaded113c(m, GW_WAYPOINT_TABLE_BASE_VA_113C)) {
-                  const wordIdx = m.u16(GW_WAYPOINT_TABLE_BASE_VA_113C)
-                  const bitMask = m.u16((GW_WAYPOINT_TABLE_BASE_VA_113C + 2) >>> 0)
-                  const wordAddr = (curWp + wordIdx * 2) >>> 0
-                  m.setU16(wordAddr, (m.u16(wordAddr) | bitMask) & 0xffff)
+              // `D2Common.dll` `.data` `0x6FDE9C58..0x6FDE9C5B` (`01 00 01 00`): waypoint table entry `0`
+              // (word index `1`, mask `0x0001`), absent from sparse snapshots that never read it.
+              for (let k = 0; k < 4; k += 2) {
+                const tblAddr = (GW_WAYPOINT_TABLE_BASE_VA_113C + k) >>> 0
+                if (!isByteAddrLoaded113c(m, tblAddr) || !isByteAddrLoaded113c(m, (tblAddr + 1) >>> 0)) {
+                  m.setU16(tblAddr, 1)
                 }
               }
+              // `.d2s` `WS` load (`D2Game:0x6FC7309D`): `D2Common:0x6FDB7D60` (the raw slot already
+              // sits in `curWp`, so source == destination).
+              WAYPOINT_LoadWaypointData113c(m, curWp, curWp)
             } else {
               m.fill(curWp, 0x10, 0)
             }

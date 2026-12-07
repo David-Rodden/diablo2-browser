@@ -25,7 +25,9 @@ import {
   buildAndVerifyPrereqSave,
   buildHeadlessVerificationRecording,
   buildPrereqSaveBytes,
+  computeExpectedWaypointMenuIndices113c,
   normalizeQuestWordForLoad113c,
+  readLoadedWaypointIndices113c,
   readUnlockedWaypointIndices113c,
   requireWaypointIndexForAreaId113c,
   resolveCanonicalBaseSave,
@@ -566,4 +568,234 @@ describe('[#2054] prerequisite .d2s save builder & Act 1 waypoint/quest layout',
       }
     }
   }, 120_000)
+
+  it('supports tbk/ibk tome quantity serialization, default stackable quantity=1, and strict validation', async () => {
+    // Positive validation & defaults for stackable tomes (`tbk` & `ibk`).
+    expect(validatePrereqSaveItemSpec({ code: 'tbk', quantity: 1 })).toEqual({
+      code: 'tbk',
+      quantity: 1,
+    })
+    expect(validatePrereqSaveItemSpec({ code: 'tbk', quantity: 20 })).toEqual({
+      code: 'tbk',
+      quantity: 20,
+    })
+    expect(validatePrereqSaveItemSpec({ code: 'ibk', quantity: 0 })).toEqual({
+      code: 'ibk',
+      quantity: 0,
+    })
+
+    // Reject out-of-range quantities, non-integer quantities, equipped quantity, and non-stackable quantity.
+    for (const badQty of [-1, 512, 1.5, Number.NaN]) {
+      expect(() => validatePrereqSaveItemSpec({ code: 'tbk', quantity: badQty })).toThrow(
+        /quantity/,
+      )
+    }
+    expect(() =>
+      validatePrereqSaveItemSpec({ code: 'tbk', bodyLoc: 4, quantity: 1 }),
+    ).toThrow(/bodyLoc/)
+    expect(() =>
+      buildPrereqSaveBytes(
+        baseBytes,
+        {
+          charClass: 1,
+          difficulty: 0,
+          act: 0,
+          unlockWaypointAreaIds: [1],
+          questWords: {},
+          items: [{ code: 'cap', quality: 2, quantity: 3 }],
+        },
+        tables,
+      ),
+    ).toThrow(/non-stackable/)
+
+    // Build Cow-ready inventory with `box`, `leg`, explicit `tbk` (quantity=1), and default-quantity `ibk` (defaults to 1).
+    const built = buildPrereqSaveBytes(
+      baseBytes,
+      {
+        charClass: 1,
+        difficulty: 0,
+        act: 0,
+        unlockWaypointAreaIds: [1],
+        questWords: { 4: 0x0000, 40: 0x0401 },
+        items: [
+          { code: 'box' },
+          { code: 'leg', quality: 2, ilvl: 12 },
+          { code: 'tbk', quantity: 7 },
+          { code: 'ibk' },
+        ],
+      },
+      tables,
+    )
+
+    expect(verifyD2sChecksum(built.bytes)).toBe(true)
+    const tbkItem = built.parsed.items.find((it) => it.code.trim() === 'tbk')
+    const ibkItem = built.parsed.items.find((it) => it.code.trim() === 'ibk')
+    expect(tbkItem).toBeDefined()
+    expect(tbkItem!.quantity).toBe(7)
+    expect(tbkItem!.tomeData).toBe(0)
+    expect(tbkItem!.container).toBe('inventory')
+    expect(ibkItem).toBeDefined()
+    expect(ibkItem!.quantity).toBe(1)
+    expect(ibkItem!.tomeData).toBe(1)
+
+    // Post-writeback assertion enforces exact quantity match when specified.
+    assertSaveMatchesSpecPostWriteback(
+      built.parsed,
+      {
+        charClass: 1,
+        difficulty: 0,
+        act: 0,
+        items: [
+          { code: 'box' },
+          { code: 'leg', quality: 2 },
+          { code: 'tbk', quantity: 7 },
+          { code: 'ibk', quantity: 1 },
+        ],
+      },
+      built,
+    )
+    expect(() =>
+      assertSaveMatchesSpecPostWriteback(
+        built.parsed,
+        {
+          charClass: 1,
+          difficulty: 0,
+          act: 0,
+          items: [{ code: 'tbk', quantity: 20 }],
+        },
+        built,
+      ),
+    ).toThrow(/missing requested item\[0\] code="tbk".*quantity=20/)
+
+    // Verify live TS kernel loads the patched save with `tbk` cleanly and replays byte-identically.
+    const mapService = await loadMapServiceFromDir(TILES_PACK_DIR)
+    const resolveAreaBootstrap = createAreaBootstrapResolver(
+      createMapServiceAreaLevelSource(mapService),
+    )
+    const rec = buildHeadlessVerificationRecording(built.bytes, {
+      name: 'unit-verify-cow-tbk',
+      resolveAreaBootstrap,
+      tables,
+    })
+    expect(rec.ts52Seen).toBe(true)
+    expect(rec.tsWaypointIndices).toEqual([0])
+  }, 60_000)
+
+  it('discovers and walks to town waypoints across all 5 Acts (L40 Obj 156, L75 Obj 237, L103 Obj 398, L109 Obj 429)', async () => {
+    const mapService = await loadMapServiceFromDir(TILES_PACK_DIR)
+    const resolveAreaBootstrap = createAreaBootstrapResolver(
+      createMapServiceAreaLevelSource(mapService),
+    )
+
+    const multiActSaves: readonly {
+      readonly relPath: string
+      readonly expectedAreaId: number
+      readonly expectedTownWpIdx: number
+    }[] = [
+      { relPath: 'tests/fixtures/oracle/saves/k4-act2-quest.d2s', expectedAreaId: 40, expectedTownWpIdx: 9 },
+      { relPath: 'tests/fixtures/oracle/saves/k4-act3-quest.d2s', expectedAreaId: 75, expectedTownWpIdx: 18 },
+      { relPath: 'tests/fixtures/oracle/saves/k4-act4-quest.d2s', expectedAreaId: 103, expectedTownWpIdx: 27 },
+      { relPath: 'tests/fixtures/oracle/saves/k4-act5-quest.d2s', expectedAreaId: 109, expectedTownWpIdx: 30 },
+    ]
+
+    for (let i = 0; i < multiActSaves.length; i++) {
+      const entry = multiActSaves[i]!
+      const fullPath = resolve(REPO_ROOT, entry.relPath)
+      expect(existsSync(fullPath), `missing multi-Act save ${entry.relPath}`).toBe(true)
+
+      const raw = new Uint8Array(readFileSync(fullPath))
+      expect(verifyD2sChecksum(raw)).toBe(true)
+      const parsed = readD2sSave113c(raw, tables)
+      const saveWpIndices = readUnlockedWaypointIndices113c(parsed, parsed.activeDifficulty)
+      // Clicking the town waypoint activates that Act's town waypoint bit if not already set in the .d2s.
+      const expectedAfterTownClick = Array.from(
+        new Set([...saveWpIndices, entry.expectedTownWpIdx]),
+      ).sort((a, b) => a - b)
+
+      const rec = buildHeadlessVerificationRecording(raw, {
+        name: `verify-multiact-L${String(entry.expectedAreaId)}`,
+        resolveAreaBootstrap,
+        tables,
+      })
+      expect(rec.wpUnitId).toBeGreaterThan(0)
+      expect(rec.townAreaId).toBe(entry.expectedAreaId)
+      expect(rec.ts52Seen).toBe(true)
+      expect(rec.tsWaypointIndices).toEqual(expectedAfterTownClick)
+      expect(rec.tsQuestWords).toHaveLength(48)
+    }
+  }, 120_000)
+})
+
+describe('[#2067] expected S2C 0x63 waypoint set of the headless verifier', () => {
+  const tables = getDefault113cItemDataTables()
+  const TOWNS = [
+    { act: 1, areaId: 1, wpIdx: 0 },
+    { act: 2, areaId: 40, wpIdx: 9 },
+    { act: 3, areaId: 75, wpIdx: 18 },
+    { act: 4, areaId: 103, wpIdx: 27 },
+    { act: 5, areaId: 109, wpIdx: 30 },
+  ] as const
+
+  it('without a spec: waypoints held after load plus the town waypoint the click activates, for every Act', () => {
+    for (const town of TOWNS) {
+      expect(requireWaypointIndexForAreaId113c(town.areaId)).toBe(town.wpIdx)
+      // A save that holds only the Rogue Encampment waypoint.
+      expect(computeExpectedWaypointMenuIndices113c([0], town.wpIdx)).toEqual(
+        town.wpIdx === 0 ? [0] : [0, town.wpIdx],
+      )
+      // A save that already holds its town waypoint and a later one: nothing is duplicated.
+      expect(
+        computeExpectedWaypointMenuIndices113c([0, town.wpIdx, 38], town.wpIdx),
+      ).toEqual([...new Set([0, town.wpIdx, 38])].sort((a, b) => a - b))
+    }
+
+    // The committed multi-Act quest saves store index 0 only; their town bit comes from the click.
+    for (const town of TOWNS.slice(1)) {
+      const raw = new Uint8Array(
+        readFileSync(resolve(REPO_ROOT, `tests/fixtures/oracle/saves/k4-act${String(town.act)}-quest.d2s`)),
+      )
+      const parsed = readD2sSave113c(raw, tables)
+      const loaded = readLoadedWaypointIndices113c(parsed, parsed.activeDifficulty)
+      expect(loaded).toEqual([0])
+      expect(computeExpectedWaypointMenuIndices113c(loaded, town.wpIdx)).toEqual([0, town.wpIdx])
+    }
+  })
+
+  it('with a spec: exactly the waypoints the spec lists', () => {
+    expect(computeExpectedWaypointMenuIndices113c([0], 9, [1, 40])).toEqual([0, 9])
+    expect(computeExpectedWaypointMenuIndices113c([0], 9, [40, 1, 40, 42])).toEqual([
+      0,
+      9,
+      requireWaypointIndexForAreaId113c(42),
+    ])
+    // The spec is authoritative: the town is not added behind its back.
+    expect(computeExpectedWaypointMenuIndices113c([0], 9, [1])).toEqual([0])
+    expect(() => computeExpectedWaypointMenuIndices113c([0], 9, [2])).toThrow(RangeError)
+  })
+
+  it('applies the DLL waypoint-slot load rule: stale header drops the bits, index 0 is always set', () => {
+    const raw = new Uint8Array(
+      readFileSync(resolve(REPO_ROOT, 'tests/fixtures/oracle/saves/k4-act2-quest.d2s')),
+    )
+    const parsed = readD2sSave113c(raw, tables)
+    const diff = parsed.activeDifficulty
+    const withSlot = (slot: Uint8Array): typeof parsed => {
+      const waypoints = parsed.waypoints.map((w, i) => (i === diff ? slot : w))
+      return { ...parsed, waypoints } as unknown as typeof parsed
+    }
+    const slot = (header: readonly [number, number], bits: readonly number[]): Uint8Array => {
+      const out = new Uint8Array(parsed.waypoints[diff]!.byteLength)
+      out[0] = header[0]
+      out[1] = header[1]
+      for (const wpIdx of bits) out[2 + (wpIdx >> 3)]! |= 1 << (wpIdx & 7)
+      return out
+    }
+    // Current header 0x0102: stored bits are kept and index 0 is OR-ed in.
+    expect(readLoadedWaypointIndices113c(withSlot(slot([0x02, 0x01], [3, 9])), diff)).toEqual([0, 3, 9])
+    // Header 0x0101 or 0x0000: the stored bits are dropped, only index 0 remains.
+    expect(readLoadedWaypointIndices113c(withSlot(slot([0x01, 0x01], [3, 9])), diff)).toEqual([0])
+    expect(readLoadedWaypointIndices113c(withSlot(slot([0x00, 0x00], [3, 9])), diff)).toEqual([0])
+    // The raw reader still reports exactly the stored bits.
+    expect(readUnlockedWaypointIndices113c(withSlot(slot([0x02, 0x01], [3, 9])), diff)).toEqual([3, 9])
+  })
 })

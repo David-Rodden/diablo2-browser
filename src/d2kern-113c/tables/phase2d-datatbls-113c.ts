@@ -39,6 +39,8 @@ export const HIRELING_TXT_COUNT_113C = 120
 export const HIRELING_TXT_STRIDE_113C = 0x118
 export const HIRELING_TXT_PTR_VA_113C = 0x6fdf0078
 export const HIRELING_TXT_COUNT_VA_113C = 0x6fdf007c
+export const HIRELING_SUBTYPE_LUT_VA_113C = 0x6fdf0080
+export const HIRELING_SUBTYPE_LUT_SLOTS_113C = 512
 
 // Note: `D2Common:0x6FD8E900`/`0x6FD8E910` read `0x6FDF0B8C`/`0x6FDF0B90` (stride `0xB8`,
 // `Shrines.bin`), while `D2Common:0x6FD8E960` reads `0x6FDF0B9C`/`0x6FDF0BA0` (stride `0x34`,
@@ -771,7 +773,8 @@ export function hydratePhase2dBinTablesIntoMemory113c(m: Memory113c): void {
   // 3. Full post-load `Objects.bin` (`0x6FDF0B94` ptr, `0x6FDF0B98` cnt = 573, stride 0x1C0)
   ensureFullObjectsTxtTable113c(m)
 
-  // 4. `Hireling.bin` (`0x6FDF0078` ptr, `0x6FDF007C` cnt = 120, stride 0x118)
+  // 4. `Hireling.bin` (`0x6FDF0078` ptr, `0x6FDF007C` cnt = 120, stride 0x118) +
+  //    `nHirelingSubTypeStartIndices[2][256]` LUT at `0x6FDF0080..0x6FDF0880` (`D2Common:0x6FDA971D..0x6FDA9825`).
   if (
     readU32IfLoaded113c(m, HIRELING_TXT_PTR_VA_113C) === 0 ||
     readU32IfLoaded113c(m, HIRELING_TXT_COUNT_VA_113C) < HIRELING_TXT_COUNT_113C
@@ -779,6 +782,20 @@ export function hydratePhase2dBinTablesIntoMemory113c(m: Memory113c): void {
     const pHireling = allocAndLoadBytes113c(m, t.hireling)
     m.setU32(HIRELING_TXT_PTR_VA_113C, pHireling)
     m.setU32(HIRELING_TXT_COUNT_VA_113C, HIRELING_TXT_COUNT_113C)
+    for (let i = 0; i < HIRELING_SUBTYPE_LUT_SLOTS_113C; i++) {
+      m.setU32((HIRELING_SUBTYPE_LUT_VA_113C + i * 4) >>> 0, 0xffffffff)
+    }
+    for (let i = 0; i < HIRELING_TXT_COUNT_113C; i++) {
+      const pRec = (pHireling + Math.imul(i, HIRELING_TXT_STRIDE_113C)) >>> 0
+      const dwSubTypeId = m.u32((pRec + 0x04) >>> 0) | 0
+      if (dwSubTypeId >= 0 && dwSubTypeId < 0x100) {
+        const isExp = m.u16(pRec) >= 0x64 ? 1 : 0
+        const lutAddr = (HIRELING_SUBTYPE_LUT_VA_113C + (((isExp << 8) + dwSubTypeId) << 2)) >>> 0
+        if ((m.u32(lutAddr) | 0) < 0) {
+          m.setU32(lutAddr, i >>> 0)
+        }
+      }
+    }
   }
 
   // 5. `Shrines.bin` (`0x6FDF0B8C` ptr, `0x6FDF0B90` cnt = 23, stride 0x0B8)

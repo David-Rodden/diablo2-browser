@@ -1,6 +1,4 @@
 import { existsSync } from 'node:fs'
-import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
@@ -17,27 +15,24 @@ import {
   type K5ViewportsResponse,
 } from '../../../tools/oracle/k5-showcase-server.ts'
 import viteConfig from '../../../vite.config.ts'
+import {
+  startShowcaseTestServer,
+  type ShowcaseTestServer,
+} from '../../helpers/showcase-test-server.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../../..')
 
 describe('[K5] Interactive Visual Showcase Backend, Browser Loopback Sandbox & Route Wiring', () => {
-  let server: Server
+  let showcase: ShowcaseTestServer
   let baseUrl = ''
 
   beforeAll(async () => {
-    const mw = createK5ShowcaseHttpMiddleware({ rootDir: REPO_ROOT })
-    server = createServer((req, res) => {
-      mw(req, res, () => {
-        res.statusCode = 404
-        res.end('Not Found')
-      })
-    })
-    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
-    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    showcase = await startShowcaseTestServer(createK5ShowcaseHttpMiddleware({ rootDir: REPO_ROOT }))
+    baseUrl = showcase.baseUrl
   })
 
   afterAll(async () => {
-    await new Promise<void>((r) => server.close(() => r()))
+    await showcase.close()
   })
 
   async function getJson<T>(path: string): Promise<T> {

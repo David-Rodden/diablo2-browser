@@ -99,7 +99,7 @@ export function DRLG_SetWarpId113c(
 }
 
 /**
- * `@va D2Common:0x6FD7CF40` (`D2Common.#10697` `QUESTRECORD_CopyRecordToBuffer`,
+ * `@va D2Common:0x6FD7CF40` (`D2Common.#10579` `QUESTRECORD_CopyRecordToBuffer`,
  * stdcall `[esp+4] = pQuestData`, `[esp+8] = pBuffer`, `[esp+0xC] = wSize`, `[esp+0x10] = bUnused`, `ret 0x10`, void).
  *
  * Asserts `(wSize & 0xFFFF) == 0x60` (`line 0x84`), then copies 24 dwords (`0x60` bytes)
@@ -124,8 +124,58 @@ export function QUESTRECORD_CopyRecordToBuffer113c(
   }
 }
 
+/** First quest word past the range rewritten by `0x6FD7D140` (`cmp esi, 0x2AE` at `0x6FD7D1B9`: `(0x2AE - 0xE) / 0x10`). */
+export const QUESTRECORD_LOAD_NORMALIZED_WORD_COUNT_113C = 42
+
 /**
- * `@va D2Common:0x6FD7CFC0` (`D2Common.#10218` `QUESTRECORD_AllocRecord`,
+ * `D2Common:0x6FD7D140` (export ordinal `10795`, `QUESTRECORD_CopyBufferToRecord`,
+ * stdcall `[esp+4] = pQuestData`, `[esp+8] = pBuffer`, `[esp+0xC] = wSize`,
+ * `[esp+0x10] = bResetSessionBits`, `ret 0x10`, void).
+ *
+ * The `.d2s` `Woo!` loaders `D2Game:0x6FD0B560` (`0x6FD0B5A9`) and `D2Game:0x6FC730D0`
+ * (`0x6FC73138`) call it once per difficulty with `wSize = 0x60`, `bResetSessionBits = 1`.
+ *
+ * - `0x6FD7D140`: asserts `(wSize & 0xFFFF) == 0x60` (`line 0x6E`).
+ * - `0x6FD7D175..0x6FD7D17C`: copies 24 dwords from `pBuffer` to `pQuestData->pBuffer` (`+0x00`).
+ * - `0x6FD7D17E`: `bResetSessionBits == 0` returns with the verbatim copy.
+ * - `0x6FD7D180..0x6FD7D1BF`: for every quest word `q` in `0..41`, clears bit `13` and bit `14`
+ *   (`Fog.#10120`), then sets bit `15` (`Fog.#10118`) when bit `1` is set (`Fog.#10119`).
+ *   Words `42..47` and all other bits are left as copied.
+ *
+ * `pQuestData` is dereferenced without a NULL check. The routine is outside the callgraph
+ * manifest, so it records no VA-trace hit (see `kb/save/d2s-load-time-normalisation-113c.md`).
+ */
+export function QUESTRECORD_CopyBufferToRecord113c(
+  m: Memory113c,
+  pQuestData: number,
+  pBuffer: number,
+  wSize: number,
+  bResetSessionBits: number,
+): void {
+  if ((wSize & 0xffff) !== 0x60) {
+    throw new D2CommonAssertError(QUESTRECORD_ASSERT_FILE_113C, 0x6e)
+  }
+  const qd = pQuestData >>> 0
+  const src = pBuffer >>> 0
+  const pDst = m.u32(qd) >>> 0
+  for (let i = 0; i < 0x60; i += 4) {
+    m.setU32((pDst + i) >>> 0, m.u32((src + i) >>> 0))
+  }
+  if ((bResetSessionBits | 0) === 0) return
+  for (let nBit = 0x0e; nBit < 0x2ae; nBit += 0x10) {
+    const pBuf = m.u32(qd) >>> 0
+    // Bits 13 / 14 / 15 share the word's high byte; bit 1 sits in its low byte.
+    const hiAddr = (pBuf + (nBit >> 3)) >>> 0
+    let hi = m.u8(hiAddr) & ~((1 << ((nBit - 1) & 7)) | (1 << (nBit & 7))) & 0xff
+    if ((m.u8((pBuf + ((nBit - 0x0d) >> 3)) >>> 0) & (1 << ((nBit - 0x0d) & 7))) !== 0) {
+      hi |= 1 << ((nBit + 1) & 7)
+    }
+    m.setU8(hiAddr, hi & 0xff)
+  }
+}
+
+/**
+ * `@va D2Common:0x6FD7CFC0` (`D2Common.#10939` `QUESTRECORD_AllocRecord`,
  * stdcall `[esp+4] = pMemPool`, `ret 4` -> `D2BitBufferStrc*`).
  *
  * Allocates a 20-byte `D2BitBufferStrc` (`0x14`) and a zeroed 96-byte (`0x60`) backing bit buffer via `Fog.#10045`,
@@ -148,7 +198,7 @@ export function QUESTRECORD_AllocRecord113c(m: Memory113c, _pMemPool: number): n
 }
 
 /**
- * `@va D2Common:0x6FD7D020` (`D2Common.#10627` `QUESTRECORD_ClearQuestStateBits2To11`,
+ * `@va D2Common:0x6FD7D020` (`D2Common.#10495` `QUESTRECORD_ClearQuestStateBits2To11`,
  * stdcall `[esp+4] = pQuestData`, `[esp+8] = nQuest`, `ret 8`, void).
  *
  * Asserts `pQuestData != 0` (`line 0x3E`), then loops `nState = 2..11` (`0x02..0x0B`),
@@ -175,7 +225,7 @@ export function QUESTRECORD_ClearQuestStateBits2To11_113c(
 }
 
 /**
- * `@va D2Common:0x6FD7D070` (`D2Common.#11085` `QUESTRECORD_ClearQuestState`,
+ * `@va D2Common:0x6FD7D070` (`D2Common.#10593` `QUESTRECORD_ClearQuestState`,
  * stdcall `[esp+4] = pQuestData`, `[esp+8] = nQuest`, `[esp+0xC] = nState`, `ret 0xC`, void).
  *
  * Asserts `pQuestData != 0` (`line 0x34`), then clears bit `(nQuest << 4) + nState` in
@@ -260,7 +310,7 @@ export function UNITS_InitStaticPathCoords113c(
 }
 
 /**
- * `@va D2Common:0x6FD80420` (`D2Common.#10557` `UNITS_GetRightSkill`,
+ * `@va D2Common:0x6FD80420` (`D2Common.#10507` `UNITS_GetRightSkill`,
  * stdcall `[esp+4] = pUnit`, `ret 4` -> `D2SkillStrc*`).
  *
  * Asserts `pUnit != 0` (`line 0x64A`) and `pUnit->pSkills (+0xA8) != 0` (`line 0x40F`),
@@ -280,7 +330,7 @@ export function UNITS_GetRightSkill113c(m: Memory113c, pUnit: number): number {
 }
 
 /**
- * `@va D2Common:0x6FD80460` (`D2Common.#10926` `UNITS_GetLeftSkill`,
+ * `@va D2Common:0x6FD80460` (`D2Common.#10828` `UNITS_GetLeftSkill`,
  * stdcall `[esp+4] = pUnit`, `ret 4` -> `D2SkillStrc*`).
  *
  * Asserts `pUnit != 0` (`line 0x641`) and `pUnit->pSkills (+0xA8) != 0` (`line 0x3EA`),
@@ -300,7 +350,7 @@ export function UNITS_GetLeftSkill113c(m: Memory113c, pUnit: number): number {
 }
 
 /**
- * `@va D2Common:0x6FD80880` (`D2Common.#11132` `UNITS_FreePlayerData`,
+ * `@va D2Common:0x6FD80880` (`D2Common.#11002` `UNITS_FreePlayerData`,
  * stdcall `[esp+4] = pMemPool`, `[esp+8] = pPlayerUnit`, `ret 8`, void).
  *
  * Asserts `pPlayerUnit != 0` (`line 0xF6B`) and `pPlayerUnit->pPlayerData (+0x14) != 0` (`line 0xF6D`),
@@ -343,7 +393,7 @@ export function UNITS_FreePlayerData113c(
 }
 
 /**
- * `@va D2Common:0x6FD80970` (`D2Common.#10955` `UNITS_InitPlayerData`,
+ * `@va D2Common:0x6FD80970` (`D2Common.#10356` `UNITS_InitPlayerData`,
  * stdcall `[esp+4] = pPlayerUnit`, `ret 4`, void).
  *
  * Asserts `pPlayerUnit != 0` (`line 0xF4F`) and `pPlayerUnit->pPlayerData (+0x14) == 0` (`line 0xF51`).

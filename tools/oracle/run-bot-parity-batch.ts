@@ -1,9 +1,11 @@
 #!/usr/bin/env npx tsx
 /**
- * `#2057`: Resumable parallel batch parity pipeline for Act 1 Normal K7 bot recordings.
+ * `#2057` / `#2067`: Resumable parallel batch parity pipeline for K7/K8 Normal bot recordings
+ * across Acts 1–5 + Cow Level.
  *
  * Orchestrates:
- * 1. Strict catalog loading (`act1-catalog-schema.ts`) & pre-flight on-disk save verification.
+ * 1. Strict catalog loading (`act-catalog-schema.ts`, supporting `--catalog <path>` or
+ *    `--act 1|2|3|4|5|cow|all`) & pre-flight on-disk save verification.
  * 2. Input freeze semantics: once `<out-dir>/<cellId>.d2play.json` exists, re-runs replay the
  *    frozen C2S inputs on today's TS kernel without re-running the bot (unless `--reset-cell`),
  *    and reuse `<out-dir>/<cellId>.dll-trace.ndjson.gz` (unless missing or `--rerecord-dll`).
@@ -18,11 +20,11 @@
  *
  * Usage:
  *   npx tsx tools/oracle/run-bot-parity-batch.ts
- *     [--catalog tools/oracle/act1-normal-catalog.json]
+ *     [--catalog tools/oracle/act1-normal-catalog.json | --act 1|2|3|4|5|cow|all]
  *     [--out-dir tests/fixtures/oracle/play/bot-recordings]
  *     [--tiles public/act-packs/tiles]
  *     [--cells id1,id2,...]
- *     [--group G1[,G2...]]
+ *     [--group G1[,A2G1,...]]
  *     [--concurrency 4]
  *     [--resume]
  *     [--only-diverged]
@@ -50,13 +52,28 @@ import {
 import { createAreaBootstrapResolver } from '../../src/server/world/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../lib/node-map-loader.ts'
 import {
-  ACT1_GROUP_IDS,
+  BOT_GOAL_KINDS,
   DEFAULT_ACT1_CATALOG_PATH,
-  loadAndValidateAct1Catalog,
   type Act1CatalogCell,
-  type Act1GroupId,
 } from './act1-catalog-schema.ts'
-import { BotDriver, runAct1CatalogGoal, type Act1GoalRunSummary } from './bot/index.ts'
+import {
+  ALL_CATALOG_GROUP_IDS,
+  discoverExistingActCatalogPaths,
+  loadAndValidateActCatalog,
+  resolveCatalogPathForScope,
+  type ActCatalogCell,
+  type CatalogGroupId,
+  type MultiActBotGoalKind,
+} from './act-catalog-schema.ts'
+import { ALL_ACT_SCOPES, type ActScope } from './extract-act-catalog-data.ts'
+import {
+  BotDriver,
+  listRegisteredCatalogGoalRunners,
+  registerCatalogGoalRunner,
+  resolveCatalogGoalRunner,
+  runAct1CatalogGoal,
+  type CatalogGoalRunner,
+} from './bot/index.ts'
 import {
   buildOracleScenarioJson,
   compareOracleWithRecording,
@@ -74,6 +91,10 @@ import {
   type PlayRecordingManifestEntry,
   type PlayRecordingOutcome,
 } from './play-recording-manifest.ts'
+import {
+  UngroundedQuestMilestoneMaskError,
+  assertQuestMilestoneMaskGrounded,
+} from './report-parity-metrics.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, '../..')
@@ -88,12 +109,14 @@ export const DEFAULT_BOT_BATCH_CONCURRENCY = 4
 export const MIN_BOT_BATCH_CONCURRENCY = 1
 export const MAX_BOT_BATCH_CONCURRENCY = 16
 
-const ACT1_GROUP_SET: ReadonlySet<string> = new Set(ACT1_GROUP_IDS)
+const ALL_CATALOG_GROUP_SET: ReadonlySet<string> = new Set<string>(ALL_CATALOG_GROUP_IDS)
 const BLOCKED_VA_RE = /\b0x6f[cd][0-9a-f]{5}\b/i
 const MAX_BLOCKED_ERROR_LEN = 240
 
+export type BotParityActSelection = ActScope | 'all'
+
 export interface WineOracleRunRequest {
-  readonly cell: Act1CatalogCell
+  readonly cell: ActCatalogCell
   readonly bundle: PlayRecordingBundle113c
   readonly scratchParent: string
 }
@@ -103,9 +126,19 @@ export interface WineOracleRunOutput {
   readonly rawBytes: Buffer
 }
 
+export interface BotGoalRunSummary {
+  readonly cellId: string
+  readonly goal: MultiActBotGoalKind
+  readonly framesUsed: number
+  readonly visitedLevels: readonly number[]
+  readonly finalAreaId: number
+  readonly questCheckpoints: number
+  readonly notes: readonly string[]
+}
+
 export interface BotParityBatchHooks {
-  /** Override goal execution (defaults to `runAct1CatalogGoal`). */
-  readonly runGoal?: ((driver: BotDriver, cell: Act1CatalogCell) => Act1GoalRunSummary) | undefined
+  /** Override goal execution (defaults to `defaultRunCatalogGoal`). */
+  readonly runGoal?: ((driver: BotDriver, cell: ActCatalogCell) => BotGoalRunSummary) | undefined
   /** Override headless Wine execution (defaults to `runHeadlessWineForBundle`). */
   readonly runWine?: ((req: WineOracleRunRequest) => Promise<WineOracleRunOutput>) | undefined
   /** Override frozen timestamp/tag generator for deterministic tests. */
@@ -116,11 +149,14 @@ export interface BotParityBatchHooks {
 
 export interface BotParityBatchOptions {
   readonly catalogPath?: string | undefined
+  readonly act?: BotParityActSelection | undefined
+  /** Optional directory override used to locate per-Act catalogs when `act` is set. */
+  readonly catalogDir?: string | undefined
   readonly outDir?: string | undefined
   readonly tilesDir?: string | undefined
   readonly workDir?: string | undefined
   readonly cells?: readonly string[] | undefined
-  readonly groups?: readonly Act1GroupId[] | undefined
+  readonly groups?: readonly CatalogGroupId[] | undefined
   readonly concurrency?: number | undefined
   readonly resume?: boolean | undefined
   readonly onlyDiverged?: boolean | undefined
@@ -140,7 +176,7 @@ export interface TraceCoverageEvidence {
 
 export interface BotParityCellResult {
   readonly cellId: string
-  readonly group: Act1GroupId
+  readonly group: CatalogGroupId
   readonly outcome: PlayRecordingOutcome
   readonly inputsFrozen: boolean
   readonly botInvoked: boolean
@@ -160,6 +196,7 @@ export interface BotParityCellResult {
 
 export interface BotParityBatchReport {
   readonly catalogPath: string
+  readonly catalogPaths: readonly string[]
   readonly outDir: string
   readonly concurrency: number
   readonly selectedCellIds: readonly string[]
@@ -194,17 +231,32 @@ function splitCsvFlag(raw: string, flag: string): string[] {
   return parts
 }
 
+function parseActSelection(raw: string): BotParityActSelection {
+  if (raw === '1') return 1
+  if (raw === '2') return 2
+  if (raw === '3') return 3
+  if (raw === '4') return 4
+  if (raw === '5') return 5
+  if (raw === 'cow') return 'cow'
+  if (raw === 'all') return 'all'
+  throw new Error(
+    `--act: invalid value ${JSON.stringify(raw)} (allowed: 1, 2, 3, 4, 5, cow, all)`,
+  )
+}
+
 /**
  * Strictly parse CLI arguments for `run-bot-parity-batch.ts`.
- * Rejects unknown flags, malformed `--concurrency`, invalid `--group`, and conflicting resume filters.
+ * Rejects unknown flags, malformed `--concurrency`, invalid `--group`, invalid `--act`,
+ * and conflicting option combinations (`--act` + `--catalog`, `--resume` + `--only-*`).
  */
 export function parseBotParityBatchCli(argv: readonly string[]): BotParityBatchOptions {
   let catalogPath: string | undefined
+  let act: BotParityActSelection | undefined
   let outDir: string | undefined
   let tilesDir: string | undefined
   let workDir: string | undefined
   const cells: string[] = []
-  const groups: Act1GroupId[] = []
+  const groups: CatalogGroupId[] = []
   let concurrency: number | undefined
   let resume = false
   let onlyDiverged = false
@@ -225,6 +277,8 @@ export function parseBotParityBatchCli(argv: readonly string[]): BotParityBatchO
 
     if (arg === '--catalog') {
       catalogPath = requireValue(arg)
+    } else if (arg === '--act') {
+      act = parseActSelection(requireValue(arg))
     } else if (arg === '--out-dir') {
       outDir = requireValue(arg)
     } else if (arg === '--tiles') {
@@ -237,12 +291,12 @@ export function parseBotParityBatchCli(argv: readonly string[]): BotParityBatchO
       }
     } else if (arg === '--group') {
       for (const g of splitCsvFlag(requireValue(arg), arg)) {
-        if (!ACT1_GROUP_SET.has(g)) {
+        if (!ALL_CATALOG_GROUP_SET.has(g)) {
           throw new Error(
-            `--group: invalid group ${JSON.stringify(g)} (allowed: ${ACT1_GROUP_IDS.join(', ')})`,
+            `--group: invalid group ${JSON.stringify(g)} (allowed: ${ALL_CATALOG_GROUP_IDS.join(', ')})`,
           )
         }
-        const gid = g as Act1GroupId
+        const gid = g as CatalogGroupId
         if (!groups.includes(gid)) groups.push(gid)
       }
     } else if (arg === '--concurrency') {
@@ -280,12 +334,16 @@ export function parseBotParityBatchCli(argv: readonly string[]): BotParityBatchO
     }
   }
 
+  if (act !== undefined && catalogPath !== undefined) {
+    throw new Error('Cannot combine --act with --catalog')
+  }
   if (resume && (onlyDiverged || onlyBlocked)) {
     throw new Error('Cannot combine --resume with --only-diverged or --only-blocked')
   }
 
   return {
     ...(catalogPath !== undefined ? { catalogPath } : {}),
+    ...(act !== undefined ? { act } : {}),
     ...(outDir !== undefined ? { outDir } : {}),
     ...(tilesDir !== undefined ? { tilesDir } : {}),
     ...(workDir !== undefined ? { workDir } : {}),
@@ -483,7 +541,7 @@ export async function runHeadlessWineForBundle(
  */
 export function inspectDllTraceCoverage(
   oracleText: string,
-  cell: Act1CatalogCell,
+  cell: ActCatalogCell,
 ): TraceCoverageEvidence {
   const observedLevelSet = new Set<number>()
   const observedQuestWords = new Map<number, number>()
@@ -545,6 +603,8 @@ export function inspectDllTraceCoverage(
   const missingQuestMilestones: string[] = []
   for (let i = 0; i < cell.expectedQuestMilestones.length; i++) {
     const ms = cell.expectedQuestMilestones[i]!
+    // The check below is a raw quest-word mask test; an ungrounded placeholder mask must fail loudly.
+    assertQuestMilestoneMaskGrounded(ms, `Cell "${cell.cellId}"`)
     const observedBits = observedQuestWords.get(ms.questWordIndex) ?? 0
     if ((observedBits & ms.requiredBitsMask) !== ms.requiredBitsMask) {
       missingQuestMilestones.push(ms.milestoneId)
@@ -564,7 +624,7 @@ function resolvePrereqSavePath(saveSpec: string): string {
 }
 
 function buildBlockedManifestEntry(
-  cell: Act1CatalogCell,
+  cell: ActCatalogCell,
   existingEntry: PlayRecordingManifestEntry | undefined,
   err: unknown,
 ): {
@@ -586,8 +646,13 @@ function buildBlockedManifestEntry(
     outcome: 'blocked',
     cellId: cell.cellId,
     group: cell.group,
-    ...(existingEntry?.issue !== undefined && existingEntry.exceptionReason !== undefined
-      ? { exceptionReason: existingEntry.exceptionReason }
+    ...(existingEntry?.issue !== undefined &&
+    existingEntry.exceptionReason !== undefined &&
+    existingEntry.exceptionKbProof !== undefined
+      ? {
+          exceptionReason: existingEntry.exceptionReason,
+          exceptionKbProof: existingEntry.exceptionKbProof,
+        }
       : {}),
     ...(blockedFunction !== undefined ? { blockedFunction } : {}),
     blockedError,
@@ -628,13 +693,123 @@ function formatDivFrame(frame: number | null): string {
   return frame === null ? 'none' : `F${String(frame)}`
 }
 
+// Built-in goal runners. Act 1 owns every K7 goal kind. The generic `visit-and-clear-levels`
+// goal is also registered for Acts 2-5 and Cow so such a cell can run at all: it reaches its
+// levels through `params.startWaypointAreaId` only, because the level-to-level graph inside
+// `runAct1CatalogGoal` is Act 1's. A per-Act goal module replaces it (and adds its quest goals)
+// with `registerCatalogGoalRunner`, without editing this file.
+const runAct1GoalForAnyScope: CatalogGoalRunner = (driver, cell) =>
+  runAct1CatalogGoal(driver, cell as Act1CatalogCell)
+for (const goalKind of BOT_GOAL_KINDS) {
+  registerCatalogGoalRunner(1, goalKind, runAct1GoalForAnyScope)
+}
+for (const scope of ALL_ACT_SCOPES) {
+  if (scope !== 1) {
+    registerCatalogGoalRunner(scope, 'visit-and-clear-levels', runAct1GoalForAnyScope)
+  }
+}
+
 /**
- * Execute the resumable parallel Act 1 Normal K7 bot parity batch pipeline.
+ * Refuse, before anything runs, every cell that lists a milestone whose quest-word mask is an
+ * unsourced placeholder: this runner verifies `expectedQuestMilestones` by raw mask only.
+ */
+export function assertCellsUseOnlySourcedMilestoneMasks(cells: readonly ActCatalogCell[]): void {
+  for (const cell of cells) {
+    for (const ms of cell.expectedQuestMilestones) {
+      assertQuestMilestoneMaskGrounded(ms, `Cell "${cell.cellId}"`)
+    }
+  }
+}
+
+/** Run a catalog cell with the runner registered for its Act scope and goal kind. */
+export function defaultRunCatalogGoal(driver: BotDriver, cell: ActCatalogCell): BotGoalRunSummary {
+  const runner = resolveCatalogGoalRunner(cell)
+  if (runner === undefined) {
+    throw new Error(
+      `No goal runner is registered for goal "${cell.goal}" in group "${cell.group}" (registerCatalogGoalRunner in tools/oracle/bot/goal-registry.ts; registered: ${listRegisteredCatalogGoalRunners().join(', ')})`,
+    )
+  }
+  return runner(driver, cell)
+}
+
+function loadBatchCatalogs(options: BotParityBatchOptions): {
+  readonly catalogPath: string
+  readonly catalogPaths: readonly string[]
+  readonly cells: readonly ActCatalogCell[]
+} {
+  if (options.act !== undefined && options.catalogPath !== undefined) {
+    throw new Error('Cannot combine --act with --catalog')
+  }
+
+  if (options.catalogPath !== undefined) {
+    const absPath = resolve(options.catalogPath)
+    const doc = loadAndValidateActCatalog(absPath)
+    return {
+      catalogPath: absPath,
+      catalogPaths: [absPath],
+      cells: doc.cells,
+    }
+  }
+
+  const catalogDir = options.catalogDir !== undefined ? resolve(options.catalogDir) : HERE
+
+  if (options.act === 'all') {
+    const discovered = discoverExistingActCatalogPaths(catalogDir)
+    if (discovered.length === 0) {
+      throw new Error(`No Act catalogs found under ${catalogDir} for --act all`)
+    }
+    const allCells: ActCatalogCell[] = []
+    const seenIds = new Set<string>()
+    const paths: string[] = []
+    for (const item of discovered) {
+      const doc = loadAndValidateActCatalog(item.path, item.scope)
+      paths.push(item.path)
+      for (const cell of doc.cells) {
+        if (seenIds.has(cell.cellId)) {
+          throw new Error(
+            `Duplicate cellId ${JSON.stringify(cell.cellId)} across multi-Act catalogs (${item.path})`,
+          )
+        }
+        seenIds.add(cell.cellId)
+        allCells.push(cell)
+      }
+    }
+    return {
+      catalogPath: paths.join(','),
+      catalogPaths: paths,
+      cells: allCells,
+    }
+  }
+
+  if (options.act !== undefined) {
+    const absPath = resolveCatalogPathForScope(options.act, catalogDir)
+    if (!existsSync(absPath)) {
+      throw new Error(`Missing catalog for --act ${String(options.act)}: ${absPath}`)
+    }
+    const doc = loadAndValidateActCatalog(absPath, options.act)
+    return {
+      catalogPath: absPath,
+      catalogPaths: [absPath],
+      cells: doc.cells,
+    }
+  }
+
+  // Default: preserve K7 Act 1 behavior when neither `--catalog` nor `--act` is provided.
+  const defaultPath = resolve(DEFAULT_ACT1_CATALOG_PATH)
+  const doc = loadAndValidateActCatalog(defaultPath, 1)
+  return {
+    catalogPath: defaultPath,
+    catalogPaths: [defaultPath],
+    cells: doc.cells,
+  }
+}
+
+/**
+ * Execute the resumable parallel K7/K8 Normal bot parity batch pipeline.
  */
 export async function runBotParityBatch(
   options: BotParityBatchOptions = {},
 ): Promise<BotParityBatchReport> {
-  const catalogPath = resolve(options.catalogPath ?? DEFAULT_ACT1_CATALOG_PATH)
   const outDir = resolve(options.outDir ?? BOT_PLAY_RECORDINGS_DIR)
   const tilesDir = resolve(options.tilesDir ?? DEFAULT_TILES_DIR)
   const concurrency = options.concurrency ?? DEFAULT_BOT_BATCH_CONCURRENCY
@@ -666,11 +841,13 @@ export async function runBotParityBatch(
     }
   }
 
-  // 1. Pre-flight: strictly load & validate Act 1 catalog.
-  const catalog = loadAndValidateAct1Catalog(catalogPath)
-  const cellById = new Map<string, Act1CatalogCell>()
-  for (let i = 0; i < catalog.cells.length; i++) {
-    const c = catalog.cells[i]!
+  // 1. Pre-flight: strictly load & validate selected catalog(s).
+  const loadedCatalogs = loadBatchCatalogs(options)
+  const { catalogPath, catalogPaths, cells: catalogCells } = loadedCatalogs
+  assertCellsUseOnlySourcedMilestoneMasks(catalogCells)
+  const cellById = new Map<string, ActCatalogCell>()
+  for (let i = 0; i < catalogCells.length; i++) {
+    const c = catalogCells[i]!
     cellById.set(c.cellId, c)
   }
 
@@ -690,7 +867,7 @@ export async function runBotParityBatch(
   }
   const requestedGroups = options.groups ?? []
   for (let i = 0; i < requestedGroups.length; i++) {
-    if (!ACT1_GROUP_SET.has(requestedGroups[i]!)) {
+    if (!ALL_CATALOG_GROUP_SET.has(requestedGroups[i]!)) {
       throw new Error(`Unknown group in --group: ${JSON.stringify(requestedGroups[i])}`)
     }
   }
@@ -708,13 +885,13 @@ export async function runBotParityBatch(
   }
 
   // 3. Apply cell selection filters (`--group`, `--cells`, `--only-diverged`, `--only-blocked`).
-  const groupFilter = requestedGroups.length > 0 ? new Set<Act1GroupId>(requestedGroups) : null
+  const groupFilter = requestedGroups.length > 0 ? new Set<CatalogGroupId>(requestedGroups) : null
   const cellFilter = requestedCellIds.length > 0 ? new Set<string>(requestedCellIds) : null
   const resetCellSet = new Set<string>(resetCellIds)
 
-  const selectedCells: Act1CatalogCell[] = []
-  for (let i = 0; i < catalog.cells.length; i++) {
-    const cell = catalog.cells[i]!
+  const selectedCells: ActCatalogCell[] = []
+  for (let i = 0; i < catalogCells.length; i++) {
+    const cell = catalogCells[i]!
     if (groupFilter !== null && !groupFilter.has(cell.group)) continue
     if (cellFilter !== null && !cellFilter.has(cell.cellId)) continue
     if (onlyDiverged || onlyBlocked) {
@@ -741,7 +918,7 @@ export async function runBotParityBatch(
   // 5. Apply `--resume`: skip ANY cell already present in `manifest.json` regardless of outcome
   //    (`'zero-divergence'`, `'diverged'`, OR `'blocked'`), unless explicitly reset via `--reset-cell`.
   const skippedCellIds: string[] = []
-  const cellsToExecute: Act1CatalogCell[] = []
+  const cellsToExecute: ActCatalogCell[] = []
   for (let i = 0; i < selectedCells.length; i++) {
     const cell = selectedCells[i]!
     if (resume && existingByName.has(cell.cellId) && !resetCellSet.has(cell.cellId)) {
@@ -757,6 +934,7 @@ export async function runBotParityBatch(
     )
     return {
       catalogPath,
+      catalogPaths,
       outDir,
       concurrency,
       selectedCellIds: selectedCells.map((c) => c.cellId),
@@ -787,7 +965,7 @@ export async function runBotParityBatch(
     resolveAreaBootstrap = createAreaBootstrapResolver(createMapServiceAreaLevelSource(mapService))
   }
 
-  const runGoalFn = hooks.runGoal ?? runAct1CatalogGoal
+  const runGoalFn = hooks.runGoal ?? defaultRunCatalogGoal
   const runWineFn = hooks.runWine ?? runHeadlessWineForBundle
   const getFrozenAtFn = hooks.getFrozenAt ?? defaultGetFrozenAt
 
@@ -822,7 +1000,7 @@ export async function runBotParityBatch(
 
   let latestManifest = initialManifest
 
-  const executeOneCell = async (cell: Act1CatalogCell): Promise<BotParityCellResult> => {
+  const executeOneCell = async (cell: ActCatalogCell): Promise<BotParityCellResult> => {
     const bundlePath = join(outDir, `${cell.cellId}.d2play.json`)
     const traceGzPath = join(outDir, `${cell.cellId}.dll-trace.ndjson.gz`)
     const existingEntry = existingByName.get(cell.cellId)
@@ -970,8 +1148,12 @@ export async function runBotParityBatch(
         group: cell.group,
         ...(outcome === 'diverged' &&
         existingEntry?.issue !== undefined &&
-        existingEntry.exceptionReason !== undefined
-          ? { exceptionReason: existingEntry.exceptionReason }
+        existingEntry.exceptionReason !== undefined &&
+        existingEntry.exceptionKbProof !== undefined
+          ? {
+              exceptionReason: existingEntry.exceptionReason,
+              exceptionKbProof: existingEntry.exceptionKbProof,
+            }
           : {}),
         frozenAt,
       }
@@ -998,6 +1180,10 @@ export async function runBotParityBatch(
         manifestEntry,
       }
     } catch (err: unknown) {
+      // Never swallow an ungrounded placeholder mask error into a `'blocked'` manifest row.
+      if (err instanceof UngroundedQuestMilestoneMaskError) {
+        throw err
+      }
       // Blocked path: remove any partial/orphan bundle or trace so manifest & disk stay 1-to-1 clean.
       rmSync(bundlePath, { force: true })
       rmSync(traceGzPath, { force: true })
@@ -1061,6 +1247,7 @@ export async function runBotParityBatch(
 
   return {
     catalogPath,
+    catalogPaths,
     outDir,
     concurrency,
     selectedCellIds: selectedCells.map((c) => c.cellId),

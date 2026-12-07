@@ -50,6 +50,30 @@ export const EVENT_FLAG_DEFERRED_FREE = 0x08
 export const STATE_UNINTERRUPTABLE_113C = 0x36
 export const STATE_CORPSE_DELAY_113C = 0x5c
 
+export type MonsterCorpseNoDrawKillHook113c = (
+  m: Memory113c,
+  pGame: number,
+  pUnit: number,
+  pKiller: number,
+) => void
+
+let registeredMonsterCorpseNoDrawKillHook113c: MonsterCorpseNoDrawKillHook113c | undefined
+
+/**
+ * Registers the kernel-wide deferred `STATE_DEATH_DELAY` (`0x5C`) kill dispatcher invoked by
+ * `MONSTER_RefreshAiEvent113c` (`D2Game:0x6FD02240`) when `bSet == 0` clears `STATE_UNINTERRUPTABLE`
+ * (`0x36`) on a unit carrying `STATE_DEATH_DELAY` (`0x5C`).
+ *
+ * Mirrors `D2Game:0x6FD022A3..0x6FD022D1`:
+ * - `pKiller != 0` -> zeroed `0x70`-byte `D2DamageStrc` with `wResultFlags = 0x02` into `0x6FCFCF20`.
+ * - `pKiller == 0` -> `0x6FCFEEE0(pGame, pUnit, 0, 1)`.
+ */
+export function registerMonsterCorpseNoDrawKillHook113c(
+  hook: MonsterCorpseNoDrawKillHook113c | undefined,
+): void {
+  registeredMonsterCorpseNoDrawKillHook113c = hook
+}
+
 export type EventDispatchCallback113c = (
   m: Memory113c,
   pGame: number,
@@ -254,8 +278,12 @@ export function MONSTER_RefreshAiEvent113c(
   if (bSet === 0 && STATES_CheckState113c(m, pUnit, STATE_CORPSE_DELAY_113C) !== 0) {
     STATES_ToggleGfxStateFlag113c(m, pUnit, STATE_CORPSE_DELAY_113C, 0)
     const pKiller = SUNIT_GetLastAttacker113c(m, pGame, pUnit)
-    if (onCorpseNoDrawKill !== undefined) {
-      onCorpseNoDrawKill(m, pGame, pUnit, pKiller)
+    const killHook =
+      onCorpseNoDrawKill !== undefined
+        ? onCorpseNoDrawKill
+        : registeredMonsterCorpseNoDrawKillHook113c
+    if (killHook !== undefined) {
+      killHook(m, pGame, pUnit, pKiller)
     } else {
       const uType = m.get(pUnit, D2UnitStrc.dwUnitType)
       const curMode = m.get(pUnit, D2UnitStrc.dwAnimMode)

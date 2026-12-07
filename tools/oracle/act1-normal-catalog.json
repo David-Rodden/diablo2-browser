@@ -49,7 +49,7 @@
       "prereqSave": "tests/fixtures/oracle/saves/k7/k7-a1-fresh.d2s",
       "seed": 12345,
       "difficulty": 0,
-      "maxFrames": 3600,
+      "maxFrames": 5200,
       "goal": "quest-a1q1-den-of-evil",
       "targetLevels": [1, 2, 8],
       "expectedMonsters": [5, 19, 28, 58, 63],
@@ -104,7 +104,7 @@
       "group": "G2",
       "title": "Cold Plains secondary seed for full 4-class pool coverage (numMon=3)",
       "prereqSave": "tests/fixtures/oracle/saves/k7/k7-a1-wp-coldplains.d2s",
-      "seed": 23456,
+      "seed": 23457,
       "difficulty": 0,
       "maxFrames": 2200,
       "goal": "visit-and-clear-levels",
@@ -146,7 +146,7 @@
       "prereqSave": "tests/fixtures/oracle/saves/k7/k7-a1-wp-coldplains.d2s",
       "seed": 12345,
       "difficulty": 0,
-      "maxFrames": 3000,
+      "maxFrames": 3600,
       "goal": "quest-a1q2-blood-raven",
       "targetLevels": [3, 17],
       "expectedMonsters": [0, 6, 267],
@@ -192,9 +192,9 @@
       "expectedQuestMilestones": [],
       "params": {
         "startWaypointAreaId": 3,
-        "clearRoomsPerLevel": 2,
+        "clearRoomsPerLevel": 1,
         "returnToTown": false,
-        "primarySkillId": 59
+        "primarySkillId": 64
       }
     },
     {
@@ -280,9 +280,9 @@
     {
       "cellId": "g3-dark-wood-alt-seed",
       "group": "G3",
-      "title": "Dark Wood secondary seed for quillrat2/cr_lancer2 coverage (numMon=3)",
+      "title": "Dark Wood secondary seed for corruptrogue2/cr_lancer2/quillrat2 coverage (numMon=3)",
       "prereqSave": "tests/fixtures/oracle/saves/k7/k7-a1-wp-stony-darkwood.d2s",
-      "seed": 45678,
+      "seed": 45684,
       "difficulty": 0,
       "maxFrames": 2400,
       "goal": "visit-and-clear-levels",
@@ -393,7 +393,7 @@
       "group": "G4",
       "title": "Black Marsh secondary seed #2 for crownest2/foulcrow2 full coverage (numMon=3)",
       "prereqSave": "tests/fixtures/oracle/saves/k7/k7-a1-wp-blackmarsh.d2s",
-      "seed": 67890,
+      "seed": 67894,
       "difficulty": 0,
       "maxFrames": 2400,
       "goal": "visit-and-clear-levels",
@@ -505,7 +505,7 @@
       "group": "G5",
       "title": "Pit Level 1 and Pit Level 2 descent and combat",
       "prereqSave": "tests/fixtures/oracle/saves/k7/k7-a1-wp-outercloister-jail.d2s",
-      "seed": 12345,
+      "seed": 12346,
       "difficulty": 0,
       "maxFrames": 3400,
       "goal": "visit-and-clear-levels",
@@ -515,9 +515,9 @@
       "expectedQuestMilestones": [],
       "params": {
         "startWaypointAreaId": 27,
-        "clearRoomsPerLevel": 2,
+        "clearRoomsPerLevel": 1,
         "returnToTown": false,
-        "primarySkillId": 64
+        "primarySkillId": 47
       }
     },
     {
@@ -601,9 +601,9 @@
     {
       "cellId": "g5-jail-l1-l2-l3",
       "group": "G5",
-      "title": "Jail Level 1, Level 2, and Level 3 traversal and combat",
+      "title": "Jail Level 1, Level 2, and Level 3 traversal and combat (seed=12354 covers full 6-class pool including skmage_pois1 #388)",
       "prereqSave": "tests/fixtures/oracle/saves/k7/k7-a1-wp-outercloister-jail.d2s",
-      "seed": 12345,
+      "seed": 12354,
       "difficulty": 0,
       "maxFrames": 3600,
       "goal": "visit-and-clear-levels",
@@ -621,9 +621,9 @@
     {
       "cellId": "g6-inner-cloister-cathedral-cata1",
       "group": "G6",
-      "title": "Inner Cloister, Cathedral (Bone Ash), and Catacombs Level 1 clear",
+      "title": "Inner Cloister, Cathedral (Bone Ash), and Catacombs Level 1 clear (seed=12355 covers L32 full 3-class pool including cr_archer4 #163)",
       "prereqSave": "tests/fixtures/oracle/saves/k7/k7-a1-wp-innercloister-cata2.d2s",
-      "seed": 12345,
+      "seed": 12355,
       "difficulty": 0,
       "maxFrames": 3400,
       "goal": "visit-and-clear-levels",

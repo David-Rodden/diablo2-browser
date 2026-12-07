@@ -129,3 +129,13 @@ Exact binary behavior verified against `samples/d2/D2Common.dll` (`0x6FD7A600..0
 - **`Fog!gdwInvBitMasks` (`~(1 << i)`)**: bound to both `D2Common` IAT `0x6FDD9078` and `D2Game` IAT `0x6FD18BAC` (never aliased to `gdwBitMasks` `1 << i`).
 - **`D2Game.dll`**: `0x6FD1D058` (`RareAffixCountTable`, 32 B `[3,4,4,5,5,5,6,6]`), `0x6FD22CC0` (`QuestItemCompleteTable`, 32 B), `0x6FD1A5E8` (`CubeQuestValidateCbTable`, 16 B), `0x6FD1B39C` (`"Cracked\0"`, 8 B), `.bss` `0x6FD31F74..0x6FD31F88`, `0x6FD31F94`, `0x6FD39FA0..0x6FD39FA8`.
 - **`D2Common.dll`**: `0x6FDED354` (`ItemCalcCallbackTable`, 36 B), `0x6FDED378` (`Grid0Info` `13×1`, 24 B), `0x6FDED390` (`Grid1Info` `16×1`, 24 B), `0x6FDED888` (`ItemGfxDefTable`, 2,268 B = `283×8` + count `0x11B` at `0x6FDEE160`), `0x6FDEEFA0` (`ItemGraphicCellCount=6`, 28 B), `0x6FDEEFE4` (`CharInvRecCount=7`, 60 B), `0x6FDEF068` (`StackablePotionGroups`, 60 B), `.bss` `0x6FDF1488` (`ItemGfxInitFlag`, 4 B).
+
+---
+
+## 6. `.d2s` `"JM"` Item Stream Order & Sequential `dwUnitId` Assignment
+
+`0x6FC74810` (`ITEMS_DeserializeAndPlaceItemListFromJMStream`) loops `i = 0 .. nItemCount - 1` strictly in `.d2s` `"JM"` file order, allocating each item's `dwUnitId` sequentially (`1..N`) via `0x6FC2EAE0` -> `SUNIT_AllocUnitData` (`0x6FD01D90`).
+
+In real 1.13c `.d2s` files (verified across all 25 real saves in `tests/fixtures/oracle/saves/`), `PLAYERSAVE_WriteInventoryAndCursorItems` (`0x6FC737D0`) writes non-hand items first (e.g., belt potions `hp1[0..3]`, inventory scrolls `tsc`, `isc`) and equipped hand weapons (`bodyLoc 4/5`) in pass 2, with any cursor item (`loc == 4`) last. Reordering `loc == 1` equipped items to the front before invoking `0x6FC74810` shifts every subsequent item's `dwUnitId` (e.g., `tsc` shifted from `5` to `6`, `isc` from `6` to `7`), causing `C2S 0x20` (`UseItem`) on a real-DLL recording to target the wrong item.
+
+`encodeJmItemList113c` in `src/server/net/d2gs-kernel-bridge-113c.ts` therefore preserves the exact `.d2s` item order (only promoting an equipped belt `bodyLoc === 8` ahead of row-2+ belt potions `x >= 4` when needed for synthetic hand-built lists, and keeping `loc === 4` cursor items last).

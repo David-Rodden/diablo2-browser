@@ -11,6 +11,8 @@
  * 5. 100,000 tick continuous stress simulation: verifying stability, bounded active missile count,
  *    zero NaNs, zero crashes, and zero memory leaks over 2,222+ Blizzard casts.
  */
+import v8 from 'node:v8'
+import vm from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import {
   tickProjectiles,
@@ -544,6 +546,14 @@ describe('[Skill #059] Blizzard — Empirical Stress & Physics Challenger Suite'
   // =========================================================================
   describe('Dimension 5: 100,000-Tick Long-Run Stress Simulation (Crashes, NaNs, Leaks)', () => {
     it('runs 100,000 ticks of continuous Blizzard casting without crashes, NaNs, or memory leaks', () => {
+      // The leak check compares RETAINED heap, so both samples are taken right after a forced full
+      // collection (same technique as tests/meteor-stress.test.ts). A raw `heapUsed` delta also counts
+      // garbage that simply has not been collected yet: the 100,000 ticks churn far more short-lived
+      // objects than the 15 MB bound, so whether a major GC happened to run inside the window decided
+      // the result (observed raw deltas ranged from about -36 MB to +27 MB with no leak present).
+      v8.setFlagsFromString('--expose-gc')
+      const forceGc = vm.runInNewContext('gc') as () => void
+      forceGc()
       const simStartMs = Date.now()
       const heapBefore = process.memoryUsage().heapUsed
 
@@ -635,6 +645,7 @@ describe('[Skill #059] Blizzard — Empirical Stress & Physics Challenger Suite'
       }
 
       const simElapsedMs = Date.now() - simStartMs
+      forceGc()
       const heapAfter = process.memoryUsage().heapUsed
       const heapDiffMb = (heapAfter - heapBefore) / (1024 * 1024)
 
@@ -643,7 +654,7 @@ describe('[Skill #059] Blizzard — Empirical Stress & Physics Challenger Suite'
       expect(totalHits).toBeGreaterThan(1000) // thousands of hits registered
       expect(peakActiveCount).toBeLessThanOrEqual(45) // comfortably bounded
       expect(activeProjectiles.length).toBeLessThanOrEqual(25) // final active count is bounded
-      expect(heapDiffMb).toBeLessThan(15) // stable heap (< 15 MB variance)
+      expect(heapDiffMb).toBeLessThan(15) // retained heap growth after full GC stays < 15 MB
 
       console.log(`[100,000-Tick Blizzard Stress Sim Completed]`)
       console.log(`  Duration: ${simElapsedMs} ms (${(100000 / (simElapsedMs / 1000)).toFixed(0)} ticks/sec)`)
@@ -654,6 +665,6 @@ describe('[Skill #059] Blizzard — Empirical Stress & Physics Challenger Suite'
       console.log(`  Peak Active Projectiles: ${peakActiveCount}`)
       console.log(`  Final Active Projectiles: ${activeProjectiles.length}`)
       console.log(`  Heap Diff: ${heapDiffMb.toFixed(2)} MB`)
-    })
+    }, 15_000)
   })
 })

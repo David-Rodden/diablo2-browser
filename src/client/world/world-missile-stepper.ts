@@ -4,6 +4,7 @@
 
 import {
   checkMissileSubtileRayFootprintOverlap113c,
+  missileStepMayReachSubtile113c,
   stepMissileSubtileRay113c,
 } from '../../common/skills/missile-size-footprint-113c.ts'
 import { resolveUnitMonSoundRow113c } from '../../common/audio/mon-sounds-113c.ts'
@@ -1491,8 +1492,8 @@ export function triggerMissileImpactImpl(
         }
       }
       if (ownerIsMonster) {
-        for (const u of this._units.values()) {
-          if (u.unitType === 'player' && !u.dead) consider(u)
+        for (const u of this._units.playerUnits()) {
+          if (!u.dead) consider(u)
         }
       } else {
         for (const m of this._monsters.values()) {
@@ -1520,6 +1521,65 @@ export function triggerMissileImpactImpl(
   }
 }
 
+const NON_HOSTILE_MONSTER_CLASS_CACHE = new Map<number, boolean>()
+
+/**
+ * The `classId`-only part of {@link isFriendlyOrNonHostileMonsterImpl} (hireling / player-summon HCIdx ranges and the
+ * MonStats.txt `Align` / `npc`, MonStats2.txt `isAtt` / `critter` columns). It is a pure function of `classId`, so
+ * the answer is computed once per class instead of once per missile, per monster, per tick.
+ */
+function isNonHostileMonsterClass(classId: number): boolean {
+  const cached = NON_HOSTILE_MONSTER_CLASS_CACHE.get(classId)
+  if (cached !== undefined) return cached
+  const result = computeIsNonHostileMonsterClass(classId)
+  NON_HOSTILE_MONSTER_CLASS_CACHE.set(classId, result)
+  return result
+}
+
+function computeIsNonHostileMonsterClass(classId: number): boolean {
+  // Hireling HCIdx (Rogue 271, Desert Merc 338, Iron Wolf 359, Barbarian 560/561)
+  if (
+    classId === 271 ||
+    classId === 338 ||
+    classId === 359 ||
+    classId === 560 ||
+    classId === 561
+  ) {
+    return true
+  }
+  // Player summons/totems/sentries (Clay/Blood/Iron/Fire Golem 289..292, Bone Wall/Prison 344, Hydra 351..353,
+  // Decoy/Dopplezon 356, Valkyrie 357, Iron Wolf/Necro Skeletons 363..364, Assassin traps/Shadow & Druid pets 410..428)
+  if (
+    (classId >= 289 && classId <= 292) ||
+    classId === 344 ||
+    (classId >= 351 && classId <= 353) ||
+    classId === 356 ||
+    classId === 357 ||
+    classId === 363 ||
+    classId === 364 ||
+    (classId >= 410 && classId <= 428)
+  ) {
+    return true
+  }
+  // 1.13c D2Client 0x6FB562A0 / 0x6FB51620 & D2Game sub_6FD0FA00:
+  // Non-hostile alignment (MonStats.txt Align != 0), NPC flag (npc == 1), non-attackable
+  // units (MonStats2.txt isAtt == 0 / UNITFLAG_CANBEATTACKED == 0), and critters (critter == 1)
+  // are never valid hostile missile/skill/melee targets.
+  if (Number.isInteger(classId) && classId >= 0 && classId < MONSTATS_113C_ROWS.length) {
+    const monRow = MONSTATS_113C_ROWS[classId]
+    if (monRow !== undefined) {
+      if (monRow.align !== 0 || monRow.npc) return true
+      if (
+        !hasMonStats2Flag(classId, MONSTATS2_FLAGINDEX.ISATT) ||
+        hasMonStats2Flag(classId, MONSTATS2_FLAGINDEX.CRITTER)
+      ) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
 export function isFriendlyOrNonHostileMonsterImpl(
   this: ClientWorldInternal,
   m: ClientUnit,
@@ -1530,49 +1590,9 @@ export function isFriendlyOrNonHostileMonsterImpl(
   if (m.states.has(96) || m.states.has(53)) return true
   if (this._merc && m.id === this._merc.mercId) return true
   if (this._pets.has(m.id)) return true
-  // Hireling HCIdx (Rogue 271, Desert Merc 338, Iron Wolf 359, Barbarian 560/561)
-  if (
-    m.classId === 271 ||
-    m.classId === 338 ||
-    m.classId === 359 ||
-    m.classId === 560 ||
-    m.classId === 561
-  ) {
-    return true
-  }
-  // Player summons/totems/sentries (Clay/Blood/Iron/Fire Golem 289..292, Bone Wall/Prison 344, Hydra 351..353,
-  // Decoy/Dopplezon 356, Valkyrie 357, Iron Wolf/Necro Skeletons 363..364, Assassin traps/Shadow & Druid pets 410..428)
-  if (
-    (m.classId >= 289 && m.classId <= 292) ||
-    m.classId === 344 ||
-    (m.classId >= 351 && m.classId <= 353) ||
-    m.classId === 356 ||
-    m.classId === 357 ||
-    m.classId === 363 ||
-    m.classId === 364 ||
-    (m.classId >= 410 && m.classId <= 428)
-  ) {
-    return true
-  }
   if ((m as { align?: number }).align === 1 || (m as { align?: number }).align === 2) return true
   if ((m as { killable?: boolean }).killable === false) return true
-  // 1.13c D2Client 0x6FB562A0 / 0x6FB51620 & D2Game sub_6FD0FA00:
-  // Non-hostile alignment (MonStats.txt Align != 0), NPC flag (npc == 1), non-attackable
-  // units (MonStats2.txt isAtt == 0 / UNITFLAG_CANBEATTACKED == 0), and critters (critter == 1)
-  // are never valid hostile missile/skill/melee targets.
-  if (Number.isInteger(m.classId) && m.classId >= 0 && m.classId < MONSTATS_113C_ROWS.length) {
-    const monRow = MONSTATS_113C_ROWS[m.classId]
-    if (monRow !== undefined) {
-      if (monRow.align !== 0 || monRow.npc) return true
-      if (
-        !hasMonStats2Flag(m.classId, MONSTATS2_FLAGINDEX.ISATT) ||
-        hasMonStats2Flag(m.classId, MONSTATS2_FLAGINDEX.CRITTER)
-      ) {
-        return true
-      }
-    }
-  }
-  return false
+  return isNonHostileMonsterClass(m.classId)
 }
 
 export function syncPlayerTownModesImpl(this: ClientWorldInternal): void {
@@ -1585,6 +1605,30 @@ export function syncPlayerTownModesImpl(this: ClientWorldInternal): void {
       unit.mode = inTown ? 6 : 2
     }
   }
+}
+
+/**
+ * Monsters a missile step `(prevX, prevY) -> (x, y)` can possibly collide with, nearest to the step origin first.
+ *
+ * Equivalent to sorting every monster by distance and testing each one, minus the monsters the #10389 footprint
+ * cannot reach from this step (`missileStepMayReachSubtile113c`): the per-missile cost follows the few monsters
+ * next to the step instead of every monster of the level.
+ */
+export function collectMissileStepCollisionCandidates(
+  monsters: Iterable<ClientUnit>,
+  prevX: number,
+  prevY: number,
+  x: number,
+  y: number,
+): ClientUnit[] {
+  const candidates: ClientUnit[] = []
+  for (const m of monsters) {
+    if (missileStepMayReachSubtile113c(prevX, prevY, x, y, m.x, m.y)) candidates.push(m)
+  }
+  if (candidates.length > 1) {
+    candidates.sort((a, b) => Math.hypot(a.x - prevX, a.y - prevY) - Math.hypot(b.x - prevX, b.y - prevY))
+  }
+  return candidates
 }
 
 export function stepMissileUnitImpl(this: ClientWorldInternal, unit: ClientUnit): void {
@@ -1841,8 +1885,7 @@ export function stepMissileUnitImpl(this: ClientWorldInternal, unit: ClientUnit)
             let nearest: ClientUnit | undefined
             let bestDist = 15
             if (unit.ownerType === 'monster') {
-              for (const cand of this._units.values()) {
-                if (cand.unitType !== 'player' && !(this._merc && cand.id === this._merc.mercId)) continue
+              for (const cand of this._units.playersAndUnitsWithId(this._merc ? this._merc.mercId : undefined)) {
                 if (!isAliveHostileBoneSpiritTarget(cand)) continue
                 const d = Math.hypot(cand.x - unit.x, cand.y - unit.y)
                 if (d <= bestDist) {
@@ -3662,8 +3705,7 @@ export function stepMissileUnitImpl(this: ClientWorldInternal, unit: ClientUnit)
       return false
     }
     if (stepMissileRow?.pCltHitFunc === 9 || stepMissileRow?.collideFriend) {
-      for (const target of this._units.values()) {
-        if (target.unitType !== 'player' && target.unitType !== 'monster') continue
+      for (const target of this._units.playerAndMonsterUnits()) {
         if (target.dead) continue
         if (target.unitType === unit.ownerType && target.id === unit.ownerId) continue
         if (!isFriendlyTargetForMissile113c(this, unit, target)) continue
@@ -3693,10 +3735,7 @@ export function stepMissileUnitImpl(this: ClientWorldInternal, unit: ClientUnit)
       }
     }
     if (unit.ownerType === 'monster') {
-      for (const target of this._units.values()) {
-        if (target.unitType !== 'player' && !(this._merc && target.id === this._merc.mercId)) {
-          continue
-        }
+      for (const target of this._units.playersAndUnitsWithId(this._merc ? this._merc.mercId : undefined)) {
         if (target.dead) continue
         if (hasNextHitRule && target.states.has(NEXT_DELAY_STATE_ID_113C)) continue
         if (unit.hitUnitIds?.has(target.id)) continue
@@ -3709,9 +3748,9 @@ export function stepMissileUnitImpl(this: ClientWorldInternal, unit: ClientUnit)
         }
       }
     } else if (stepMissileRow?.pCltHitFunc !== 40 && cltRow?.pCltHitFunc !== 40) {
-      const candidates = Array.from(this._monsters.values()).sort(
-        (a, b) => Math.hypot(a.x - prevX, a.y - prevY) - Math.hypot(b.x - prevX, b.y - prevY),
-      )
+      // Broad phase: only monsters whose sub-tile lies in the step segment's sub-tile box grown by the largest
+      // #10389 footprint reach can pass `hitsTarget`; the survivors keep the nearest-first order of the full sort.
+      const candidates = collectMissileStepCollisionCandidates(this._monsters.values(), prevX, prevY, unit.x, unit.y)
       for (const target of candidates) {
         if (hasNextHitRule && target.states.has(NEXT_DELAY_STATE_ID_113C)) continue
         const isDeadOrCorpse =
@@ -5178,8 +5217,8 @@ export function stepDiscreteSimulationTickImpl(this: ClientWorldInternal, _tickD
           }
         }
         if (!stomped) {
-          for (const u of this._units.values()) {
-            if (u.unitType === 'player' && !u.dead && Math.hypot(u.x - unit.x, u.y - unit.y) <= 1.5) {
+          for (const u of this._units.playerUnits()) {
+            if (!u.dead && Math.hypot(u.x - unit.x, u.y - unit.y) <= 1.5) {
               stomped = true
               break
             }

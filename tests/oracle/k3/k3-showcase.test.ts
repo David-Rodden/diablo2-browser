@@ -1,6 +1,4 @@
 import { existsSync } from 'node:fs'
-import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { shouldRedirectUnknownPageToHome } from '../../../src/baker/io/server-status-probe.ts'
@@ -12,27 +10,25 @@ import {
 } from '../../../tools/oracle/k3-showcase-server.ts'
 import type { SharedFnDetailResponse, SharedReplayPayload } from '../../../tools/oracle/showcase-common.ts'
 import viteConfig from '../../../vite.config.ts'
+import {
+  SHOWCASE_LIVE_REPLAY_TEST_TIMEOUT_MS,
+  startShowcaseTestServer,
+  type ShowcaseTestServer,
+} from '../../helpers/showcase-test-server.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../../..')
 
 describe('[K3] Interactive Visual Showcase Backend & Route Wiring', () => {
-  let server: Server
+  let showcase: ShowcaseTestServer
   let baseUrl = ''
 
   beforeAll(async () => {
-    const mw = createK3ShowcaseHttpMiddleware({ rootDir: REPO_ROOT })
-    server = createServer((req, res) => {
-      mw(req, res, () => {
-        res.statusCode = 404
-        res.end('Not Found')
-      })
-    })
-    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
-    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    showcase = await startShowcaseTestServer(createK3ShowcaseHttpMiddleware({ rootDir: REPO_ROOT }))
+    baseUrl = showcase.baseUrl
   })
 
   afterAll(async () => {
-    await new Promise<void>((r) => server.close(() => r()))
+    await showcase.close()
   })
 
   async function getJson<T>(path: string): Promise<T> {
@@ -81,12 +77,16 @@ describe('[K3] Interactive Visual Showcase Backend & Route Wiring', () => {
     ).toBe(true)
   })
 
-  it('serves live K3 replay with 0 strict divergences and 0 runtimeExecGap', async () => {
-    const rp = await getJson<SharedReplayPayload>('/api/k3-showcase/replay?scenario=p52-amazon-valkyrie')
-    expect(rp.scenario).toBe('p52-amazon-valkyrie')
-    expect(rp.divergedFrames).toBe(0)
-    expect(rp.strictHorizon).toBe(1500)
-    expect(rp.runtimeExec?.d2CommonGap).toBe(0)
-    expect(rp.runtimeExec?.d2GameGap).toBe(0)
-  })
+  it(
+    'serves live K3 replay with 0 strict divergences and 0 runtimeExecGap',
+    async () => {
+      const rp = await getJson<SharedReplayPayload>('/api/k3-showcase/replay?scenario=p52-amazon-valkyrie')
+      expect(rp.scenario).toBe('p52-amazon-valkyrie')
+      expect(rp.divergedFrames).toBe(0)
+      expect(rp.strictHorizon).toBe(1500)
+      expect(rp.runtimeExec?.d2CommonGap).toBe(0)
+      expect(rp.runtimeExec?.d2GameGap).toBe(0)
+    },
+    SHOWCASE_LIVE_REPLAY_TEST_TIMEOUT_MS,
+  )
 })

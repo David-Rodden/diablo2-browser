@@ -544,6 +544,92 @@ export interface SpawnMissileOptions {
 }
 
 export class UnitMap extends Map<string, ClientUnit> {
+  /**
+   * Bumped whenever a non-missile unit is added, replaced or removed. Missiles come and go many times per tick, the
+   * other unit types rarely, so the per-type lists below stay valid across a whole burst of missile steps.
+   */
+  private nonMissileRevision = 0
+  private cachedListsRevision = -1
+  private cachedPlayerUnits: readonly ClientUnit[] = []
+  private cachedPlayerAndMonsterUnits: readonly ClientUnit[] = []
+  private cachedPlayersOrIdRevision = -1
+  private cachedPlayersOrIdKey: number | undefined = undefined
+  private cachedPlayersOrId: readonly ClientUnit[] = []
+
+  override set(key: string, unit: ClientUnit): this {
+    const prev = super.get(key)
+    if (unit.unitType !== 'missile' || (prev !== undefined && prev.unitType !== 'missile')) {
+      this.nonMissileRevision++
+    }
+    return super.set(key, unit)
+  }
+
+  override delete(key: string): boolean {
+    const prev = super.get(key)
+    if (prev !== undefined && prev.unitType !== 'missile') {
+      this.nonMissileRevision++
+    }
+    return super.delete(key)
+  }
+
+  override clear(): void {
+    this.nonMissileRevision++
+    super.clear()
+  }
+
+  private refreshCachedLists(): void {
+    if (this.cachedListsRevision === this.nonMissileRevision) return
+    const players: ClientUnit[] = []
+    const playersAndMonsters: ClientUnit[] = []
+    for (const u of this.values()) {
+      if (u.unitType === 'player') {
+        players.push(u)
+        playersAndMonsters.push(u)
+      } else if (u.unitType === 'monster') {
+        playersAndMonsters.push(u)
+      }
+    }
+    this.cachedPlayerUnits = players
+    this.cachedPlayerAndMonsterUnits = playersAndMonsters
+    this.cachedListsRevision = this.nonMissileRevision
+  }
+
+  /**
+   * Every `player` unit, in map order. Same units a `values()` scan filtered by `unitType === 'player'` yields,
+   * without walking the missiles: a per-missile target scan costs the players, not every unit of the level.
+   * The returned array is never mutated (a membership change builds a new one), so it is safe to iterate while
+   * units are added or removed.
+   */
+  playerUnits(): readonly ClientUnit[] {
+    this.refreshCachedLists()
+    return this.cachedPlayerUnits
+  }
+
+  /** Every `player` and `monster` unit, in map order (see {@link playerUnits}). */
+  playerAndMonsterUnits(): readonly ClientUnit[] {
+    this.refreshCachedLists()
+    return this.cachedPlayerAndMonsterUnits
+  }
+
+  /**
+   * Every non-missile unit that is a `player` or whose id is `id` (the hireling id of the missile-vs-player scans),
+   * in map order. `id === undefined` yields the players only.
+   */
+  playersAndUnitsWithId(id: number | undefined): readonly ClientUnit[] {
+    if (id === undefined) return this.playerUnits()
+    if (this.cachedPlayersOrIdRevision !== this.nonMissileRevision || this.cachedPlayersOrIdKey !== id) {
+      const out: ClientUnit[] = []
+      for (const u of this.values()) {
+        if (u.unitType === 'missile') continue
+        if (u.unitType === 'player' || u.id === id) out.push(u)
+      }
+      this.cachedPlayersOrId = out
+      this.cachedPlayersOrIdKey = id
+      this.cachedPlayersOrIdRevision = this.nonMissileRevision
+    }
+    return this.cachedPlayersOrId
+  }
+
   override get(key: string | number): ClientUnit | undefined {
     if (typeof key === 'number') {
       for (const prefix of ['player', 'monster', 'object', 'missile', 'item', 'tile']) {

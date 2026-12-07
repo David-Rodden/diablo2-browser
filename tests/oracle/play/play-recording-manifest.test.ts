@@ -32,9 +32,12 @@ import {
   BOT_PLAY_RECORDINGS_DIR,
   MANUAL_PLAY_RECORDINGS_DIR,
   PLAY_RECORDING_MANIFEST_FILENAME,
+  assertDocumentedExceptionsProven,
   auditPlayRecordingDirectory,
   computePlayRecordingOutcome,
   hasDivergenceRegressed,
+  isDocumentedExceptionEntry,
+  listDocumentedExceptionProblems,
   readPlayRecordingManifest,
   resolvePlayRecordingDir,
   upsertPlayRecordingManifestEntry,
@@ -176,6 +179,7 @@ describe('[#2053] strict manifest schema validation', () => {
           outcome: 'diverged',
           issue: 2060,
           exceptionReason: 'Tracked divergence under investigation',
+          exceptionKbProof: 'kb/network/d2game-walk-run-packet-gate-113c.md',
         }),
         {
           name: 'g2-blocked-cell',
@@ -192,6 +196,7 @@ describe('[#2053] strict manifest schema validation', () => {
           blockedFunction: '0x6FC81234',
           blockedError: 'Unimplemented quest trigger',
           exceptionReason: 'Documented blocked cell',
+          exceptionKbProof: 'kb/network/d2game-walk-run-packet-gate-113c.md',
         },
       ],
     })
@@ -299,6 +304,79 @@ describe('[#2053] strict manifest schema validation', () => {
         issue: '2038',
       }),
     ).toThrow(/issue must be a positive integer/)
+  })
+
+  it('[#2067] accepts a documented exception only with reason, tracked issue and an existing kb/ proof', () => {
+    const KB_PROOF = 'kb/network/d2game-walk-run-packet-gate-113c.md'
+    const diverged = { outcome: 'diverged' as const, dllFirstStateDivergence: 5 }
+
+    // All three present: accepted, and the proof survives a parse round-trip.
+    const ok = validatePlayRecordingManifestEntry(
+      makeValidBotZeroEntry({
+        ...diverged,
+        issue: 2067,
+        exceptionReason: 'documented',
+        exceptionKbProof: KB_PROOF,
+      }),
+    )
+    expect(ok.exceptionKbProof).toBe(KB_PROOF)
+    expect(isDocumentedExceptionEntry(ok)).toBe(true)
+    expect(listDocumentedExceptionProblems(ok)).toEqual([])
+
+    // Missing kb proof.
+    expect(() =>
+      validatePlayRecordingManifestEntry(
+        makeValidBotZeroEntry({ ...diverged, issue: 2067, exceptionReason: 'no kb proof at all' }),
+      ),
+    ).toThrow(/exceptionReason requires exceptionKbProof/)
+    // Missing issue.
+    expect(() =>
+      validatePlayRecordingManifestEntry(
+        makeValidBotZeroEntry({ ...diverged, exceptionReason: 'no issue', exceptionKbProof: KB_PROOF }),
+      ),
+    ).toThrow(/exceptionReason requires a positive integer tracking issue/)
+    // Missing reason.
+    expect(() =>
+      validatePlayRecordingManifestEntry(
+        makeValidBotZeroEntry({ ...diverged, issue: 2067, exceptionKbProof: KB_PROOF }),
+      ),
+    ).toThrow(/exceptionKbProof is only valid together with exceptionReason/)
+    // Proof path outside kb/, not markdown, or escaping the repository.
+    for (const bad of ['docs/oracle/coverage.md', 'kb/README', '/abs/kb/x.md', 'kb/../src/x.md', '']) {
+      expect(() =>
+        validatePlayRecordingManifestEntry(
+          makeValidBotZeroEntry({
+            ...diverged,
+            issue: 2067,
+            exceptionReason: 'bad proof path',
+            exceptionKbProof: bad,
+          }),
+        ),
+      ).toThrow(/exceptionKbProof/)
+    }
+    // An exception can never sit on a zero-divergence (covered) entry.
+    expect(() =>
+      validatePlayRecordingManifestEntry(
+        makeValidBotZeroEntry({ issue: 2067, exceptionReason: 'covered?', exceptionKbProof: KB_PROOF }),
+      ),
+    ).toThrow(/never on a zero-divergence one/)
+
+    // A well-formed proof path that does not exist on disk is reported and rejected.
+    const missingProof = validatePlayRecordingManifestEntry(
+      makeValidBotZeroEntry({
+        ...diverged,
+        issue: 2067,
+        exceptionReason: 'proof file missing',
+        exceptionKbProof: 'kb/quests/this-proof-does-not-exist-113c.md',
+      }),
+    )
+    expect(listDocumentedExceptionProblems(missingProof)).toEqual([
+      expect.stringMatching(/does not exist on disk/),
+    ])
+    expect(() => assertDocumentedExceptionsProven({ recordings: [missingProof] })).toThrow(
+      /Invalid documented exception/,
+    )
+    expect(() => assertDocumentedExceptionsProven({ recordings: [ok] })).not.toThrow()
   })
 
   it('rejects invalid outcome, blocked missing blockedError/cellId, bad blockedFunction, and exceptionReason without issue', () => {
@@ -623,6 +701,7 @@ describe('[#2053] sample bot recording end-to-end import + rerecord ratchet life
         blockedFunction: '0x6FC81234',
         blockedError: 'Synthetic blocked error',
         exceptionReason: 'Documented synthetic blocked cell',
+        exceptionKbProof: 'kb/network/d2game-walk-run-packet-gate-113c.md',
       }
       upsertPlayRecordingManifestEntry(botManifestDir, blockedEntry)
       expect(auditPlayRecordingDirectory(botManifestDir, 'bot').errors).toEqual([])

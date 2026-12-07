@@ -422,6 +422,8 @@ describe('[#2058] packet, unit-state, blocked classifiers & impact ranking', () 
       clusterKey,
       kind,
       affectedCount,
+      exceptedCount: 0,
+      unexceptedCount: affectedCount,
       blockedPriorityBoost: kind === 'blocked' ? 1 : 0,
       earliestDivergenceFrame,
       title: clusterKey,
@@ -467,8 +469,25 @@ describe('[#2058] packet, unit-state, blocked classifiers & impact ranking', () 
       /Cannot specify both --both and --dir/,
     )
     expect(() => parseClusterPlayDivergencesCli(['--group', 'G7'])).toThrow(/Invalid --group/)
+    expect(() => parseClusterPlayDivergencesCli(['--group', 'A2G6'])).toThrow(/Invalid --group/)
     expect(() => parseClusterPlayDivergencesCli(['--bogus'])).toThrow(/Unknown option/)
     expect(() => parseClusterPlayDivergencesCli(['extra-positional'])).toThrow(/Unexpected positional/)
+    // Multi-Act K8 groups (A2G1..A5G5, COW) are accepted cleanly.
+    expect(parseClusterPlayDivergencesCli(['--dir', 'bot', '--group', 'A2G1'])).toEqual({
+      dir: 'bot',
+      group: 'A2G1',
+      json: false,
+    })
+    expect(parseClusterPlayDivergencesCli(['--both', '--group', 'A5G5'])).toEqual({
+      both: true,
+      group: 'A5G5',
+      json: false,
+    })
+    expect(parseClusterPlayDivergencesCli(['--both', '--group', 'COW'])).toEqual({
+      both: true,
+      group: 'COW',
+      json: false,
+    })
   })
 })
 

@@ -366,15 +366,12 @@ export function MONSTER_AssignAuraEnchantedSkill_6FC44CD0_113c(
       bx = m.u16((pMonData + 0x14) >>> 0)
     }
   }
-  const pTempSeed = 0x004000f0
-  const savedLo = m.u32(pTempSeed)
-  const savedHi = m.u32((pTempSeed + 4) >>> 0)
-  SEED_InitSeed113c(m, pTempSeed)
-  SEED_InitLowSeed113c(m, pTempSeed, bx & 0xffff)
-  const seedObj = { lo: m.u32(pTempSeed), hi: m.u32((pTempSeed + 4) >>> 0) }
-  let eax = seedRoll(seedObj, edi) | 0
-  m.setU32(pTempSeed, savedLo)
-  m.setU32((pTempSeed + 4) >>> 0, savedHi)
+  let eax = withW10B1Stack(m, 8, (pTempSeed) => {
+    SEED_InitSeed113c(m, pTempSeed)
+    SEED_InitLowSeed113c(m, pTempSeed, bx & 0xffff)
+    const seedObj = { lo: m.u32(pTempSeed), hi: m.u32((pTempSeed + 4) >>> 0) }
+    return seedRoll(seedObj, edi) | 0
+  })
 
   if (m.u32(esi) === 1) {
     const pMonData = m.u32((esi + 0x14) >>> 0)
@@ -891,25 +888,23 @@ export function SKILLS_SrvDo_Telekinesis_6FC631C0_113c(
     m.setU32((esi + 0x24) >>> 0, unitSeed.hi >>> 0)
     const nParam2 = SKILLS_GetParam2Fast_6FC21BC0_113c(m, ebx) | 0
     const bKnockback = nRoll < nParam2 ? 1 : 0
-    const pDmg = 0x00400100
-    for (let i = 0; i < 0x1c; i += 1) {
-      m.setU32((pDmg + i * 4) >>> 0, 0)
-    }
-    SKILLS_RollAndAddSkillPhysDamage_6FCBF1A0_113c(m, esi, ebx, pDmg, nSkillLevel | 0)
-    SKILLS_RollAndAddSkillElemDamage_6FCBF210_113c(m, ebx, esi, pDmg, nSkillLevel | 0)
-    const wResFlags = m.u16((pSkillsTxt + 0x12e) >>> 0)
-    const dwHitFlags = m.u32((pSkillsTxt + 0x130) >>> 0)
-    const dwHitClass = m.u32((pSkillsTxt + 0x134) >>> 0)
-    m.setU16((pDmg + 0x4) >>> 0, (m.u16((pDmg + 0x4) >>> 0) | wResFlags) & 0xffff)
-    m.setU32(pDmg, (m.u32(pDmg) | dwHitFlags) >>> 0)
-    if (dwHitClass !== 0) {
-      m.setU32((pDmg + 0x60) >>> 0, dwHitClass >>> 0)
-    }
-    if (bKnockback !== 0) {
-      m.setU8((pDmg + 0x4) >>> 0, (m.u8((pDmg + 0x4) >>> 0) | 0x9) & 0xff)
-    }
-    SUNITDMG_ApplyDamage113c(m, edi, esi, ebp, pDmg)
-    SUNITDMG_ApplySideEffectsAndKill113c(m, edi, esi, ebp, pDmg)
+    withW10B1Stack(m, 0x70, (pDmg) => {
+      SKILLS_RollAndAddSkillPhysDamage_6FCBF1A0_113c(m, esi, ebx, pDmg, nSkillLevel | 0)
+      SKILLS_RollAndAddSkillElemDamage_6FCBF210_113c(m, ebx, esi, pDmg, nSkillLevel | 0)
+      const wResFlags = m.u16((pSkillsTxt + 0x12e) >>> 0)
+      const dwHitFlags = m.u32((pSkillsTxt + 0x130) >>> 0)
+      const dwHitClass = m.u32((pSkillsTxt + 0x134) >>> 0)
+      m.setU16((pDmg + 0x4) >>> 0, (m.u16((pDmg + 0x4) >>> 0) | wResFlags) & 0xffff)
+      m.setU32(pDmg, (m.u32(pDmg) | dwHitFlags) >>> 0)
+      if (dwHitClass !== 0) {
+        m.setU32((pDmg + 0x60) >>> 0, dwHitClass >>> 0)
+      }
+      if (bKnockback !== 0) {
+        m.setU8((pDmg + 0x4) >>> 0, (m.u8((pDmg + 0x4) >>> 0) | 0x9) & 0xff)
+      }
+      SUNITDMG_ApplyDamage113c(m, edi, esi, ebp, pDmg)
+      SUNITDMG_ApplySideEffectsAndKill113c(m, edi, esi, ebp, pDmg)
+    })
     return 1
   }
   if (targetType === 4) {
@@ -921,29 +916,31 @@ export function SKILLS_SrvDo_Telekinesis_6FC631C0_113c(
       ITEMS_CheckItemTypeIdMemPort113c(m, ebp, 0x09) !== 0 ||
       ITEMS_CheckItemTypeIdMemPort113c(m, ebp, 0x29) !== 0
     ) {
-      const pOutErr = 0x004000f8
-      ITEMS_PickupGroundItemToInventoryOrEquip_6FCF6E30_113c(
-        m,
-        m.u32((ebp + 0xc) >>> 0),
-        edi,
-        esi,
-        pOutErr,
-      )
+      withW10B1Stack(m, 4, (pOutErr) => {
+        ITEMS_PickupGroundItemToInventoryOrEquip_6FCF6E30_113c(
+          m,
+          m.u32((ebp + 0xc) >>> 0),
+          edi,
+          esi,
+          pOutErr,
+        )
+      })
       return 1
     }
     SUNIT_SetUnitEventSound113c(m, esi, 0x13, esi)
     return 1
   }
   if (targetType === 2) {
-    const pOutFlag = 0x004000fc
-    OBJ_ValidateAndDispatchOperateFn_6FC8A330_113c(
-      m,
-      pOutFlag,
-      m.u32((ebp + 0xc) >>> 0),
-      edi,
-      esi,
-      targetType,
-    )
+    withW10B1Stack(m, 4, (pOutFlag) => {
+      OBJ_ValidateAndDispatchOperateFn_6FC8A330_113c(
+        m,
+        pOutFlag,
+        m.u32((ebp + 0xc) >>> 0),
+        edi,
+        esi,
+        targetType,
+      )
+    })
     return 1
   }
   return 1

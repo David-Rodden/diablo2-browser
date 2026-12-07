@@ -20,6 +20,7 @@ import { parsePlayRecordingBundle113c } from '../../../src/server/index.ts'
 import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import type { Act1CatalogCell, Act1CatalogDocument } from '../../../tools/oracle/act1-catalog-schema.ts'
+import type { ActCatalogCell, ActCatalogDocument } from '../../../tools/oracle/act-catalog-schema.ts'
 import {
   ACT1_NPC_AND_BOSS_IDS,
   BotDriver,
@@ -35,7 +36,13 @@ import {
   readPlayRecordingManifest,
 } from '../../../tools/oracle/play-recording-manifest.ts'
 import {
+  QUEST_CHAIN_DEFINITIONS,
+  UNGROUNDED_QUEST_MILESTONE_IDS,
+  UngroundedQuestMilestoneMaskError,
+} from '../../../tools/oracle/report-parity-metrics.ts'
+import {
   DEFAULT_BOT_BATCH_CONCURRENCY,
+  assertCellsUseOnlySourcedMilestoneMasks,
   extractBlockedFunctionVa,
   inspectDllTraceCoverage,
   parseBotParityBatchCli,
@@ -341,7 +348,7 @@ describe('[#2057] Batch parity pipeline E2E (real headless Wine, 3 outcomes, fre
         const makeHooks = () => ({
           resolveAreaBootstrap,
           getFrozenAt: () => `testsha@2026-12-06T00:00:0${String(++frozenClock)}Z`,
-          runGoal: (driver: BotDriver, cell: Act1CatalogCell) => {
+          runGoal: (driver: BotDriver, cell: ActCatalogCell) => {
             bump(goalCallsByCell, cell.cellId)
             if (cell.cellId === blockedCell.cellId && shouldFailBlocked) {
               throw new Error(
@@ -349,7 +356,7 @@ describe('[#2057] Batch parity pipeline E2E (real headless Wine, 3 outcomes, fre
               )
             }
             if (cell.cellId === zeroCell.cellId) {
-              return runAct1CatalogGoal(driver, cell)
+              return runAct1CatalogGoal(driver, cell as Act1CatalogCell)
             }
             // Fast deterministic town walk + C2S 0x40 checkpoint for short test cells.
             driver.stepFrames(1)
@@ -758,4 +765,254 @@ describe('[#2057] Batch parity pipeline E2E (real headless Wine, 3 outcomes, fre
     },
     60_000,
   )
+})
+
+describe('[#2067] Multi-Act --act & --group CLI parsing and multi-catalog loading', () => {
+  it('parses --act 1|2|3|4|5|cow|all and multi-Act --group values while rejecting invalid/conflicting flags', () => {
+    expect(parseBotParityBatchCli(['--act', '2', '--group', 'A2G1,A2G5'])).toMatchObject({
+      act: 2,
+      groups: ['A2G1', 'A2G5'],
+    })
+    expect(parseBotParityBatchCli(['--act', 'cow', '--group', 'COW'])).toMatchObject({
+      act: 'cow',
+      groups: ['COW'],
+    })
+    expect(parseBotParityBatchCli(['--act', 'all', '--group', 'G1,A3G4,A4G2,A5G5,COW'])).toMatchObject(
+      {
+        act: 'all',
+        groups: ['G1', 'A3G4', 'A4G2', 'A5G5', 'COW'],
+      },
+    )
+
+    expect(() =>
+      parseBotParityBatchCli(['--act', '2', '--catalog', 'tools/oracle/act2-normal-catalog.json']),
+    ).toThrow(/Cannot combine --act with --catalog/)
+    expect(() => parseBotParityBatchCli(['--act', '0'])).toThrow(/--act/)
+    expect(() => parseBotParityBatchCli(['--act', '6'])).toThrow(/--act/)
+    expect(() => parseBotParityBatchCli(['--act', 'hell'])).toThrow(/--act/)
+    expect(() => parseBotParityBatchCli(['--group', 'G7'])).toThrow(/--group/)
+    expect(() => parseBotParityBatchCli(['--group', 'A2G6'])).toThrow(/--group/)
+    // Explicitly dropped per K8a-1 spec (no prefix pooling in run-bot-parity-batch.ts).
+    expect(() => parseBotParityBatchCli(['--pool-wine-prefixes'])).toThrow(/Unknown option/)
+  })
+
+  it('loads multiple Act catalogs via --act all and fails fast on missing --act catalog', async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'd2w-batch-multiact-'))
+    try {
+      const catDir = join(tmpDir, 'catalogs')
+      const outDir = join(tmpDir, 'out')
+      writeFileSync(
+        join(tmpDir, 'placeholder.txt'),
+        'marker',
+        'utf8',
+      )
+      const act1Doc: ActCatalogDocument = {
+        schemaVersion: 1,
+        act: 1,
+        difficulty: 0,
+        excludedLevels: [39],
+        cells: [makeShortTownCell('g1-multi-a1')],
+      }
+      const act2Doc: ActCatalogDocument = {
+        schemaVersion: 1,
+        act: 2,
+        difficulty: 0,
+        excludedLevels: [133, 134, 135, 136],
+        cells: [
+          {
+            cellId: 'a2g1-multi-a2',
+            group: 'A2G1',
+            title: 'Synthetic Act 2 cell',
+            prereqSave: K7_FRESH_SAVE,
+            seed: 12345,
+            difficulty: 0,
+            maxFrames: 60,
+            goal: 'visit-and-clear-levels',
+            targetLevels: [40],
+            expectedMonsters: [],
+            expectedSkills: [47],
+            expectedQuestMilestones: [],
+          },
+        ],
+      }
+      const { mkdirSync } = await import('node:fs')
+      mkdirSync(catDir, { recursive: true })
+      writeFileSync(join(catDir, 'act1-normal-catalog.json'), JSON.stringify(act1Doc, null, 2))
+      writeFileSync(join(catDir, 'act2-normal-catalog.json'), JSON.stringify(act2Doc, null, 2))
+
+      // Missing catalog for `--act 3` throws loudly.
+      await expect(
+        runBotParityBatch({ act: 3, catalogDir: catDir, outDir }),
+      ).rejects.toThrow(/Missing catalog for --act 3/)
+
+      // Combining `act` + `catalogPath` throws loudly.
+      await expect(
+        runBotParityBatch({
+          act: 2,
+          catalogPath: join(catDir, 'act2-normal-catalog.json'),
+          outDir,
+        }),
+      ).rejects.toThrow(/Cannot combine --act with --catalog/)
+
+      // `--act all` with `--group A2G1` selects only the Act 2 cell (and skips nothing if onlyDiverged=true -> 0 selected).
+      const reportAll = await runBotParityBatch({
+        act: 'all',
+        catalogDir: catDir,
+        outDir,
+        groups: ['A2G1'],
+        onlyDiverged: true,
+      })
+      expect(reportAll.catalogPaths).toHaveLength(2)
+      expect(reportAll.selectedCellIds).toEqual([])
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('fails loudly when any cell references any of the 17 ungrounded milestone masks while allowing all 67 grounded masks', async () => {
+    const allMilestones = QUEST_CHAIN_DEFINITIONS.flatMap((c) =>
+      c.milestones.map((m) => ({ actScope: c.actScope ?? 1, ms: m })),
+    )
+    const ungrounded = allMilestones.filter(({ ms }) =>
+      UNGROUNDED_QUEST_MILESTONE_IDS.has(ms.milestoneId),
+    )
+    const grounded = allMilestones.filter(
+      ({ ms }) => !UNGROUNDED_QUEST_MILESTONE_IDS.has(ms.milestoneId),
+    )
+    expect(ungrounded).toHaveLength(17)
+    expect(grounded).toHaveLength(67)
+
+    const makeS2C28Trace = (wordIndex: number, wordVal: number): string => {
+      const pkt28 = new Uint8Array(103)
+      pkt28[0] = 0x28
+      pkt28[7 + wordIndex * 2] = wordVal & 0xff
+      pkt28[7 + wordIndex * 2 + 1] = (wordVal >>> 8) & 0xff
+      return [
+        '{"format":"d2oracle/1"}',
+        JSON.stringify({
+          frame: 3,
+          t0: [[1, 1, 1, 5090, 5050, 0, 0, 40]],
+          s2c: [Buffer.from(pkt28).toString('hex')],
+        }),
+      ].join('\n')
+    }
+
+    const cellForMilestone = (
+      milestoneId: string,
+      questWordIndex: number,
+      requiredBitsMask: number,
+    ): ActCatalogCell => ({
+      cellId: 'a2g2-ungrounded-check',
+      group: 'A2G2',
+      title: 'Probe cell for milestone mask grounding',
+      prereqSave: K7_FRESH_SAVE,
+      seed: 12345,
+      difficulty: 0,
+      maxFrames: 100,
+      goal: 'visit-and-clear-levels',
+      targetLevels: [42],
+      expectedMonsters: [],
+      expectedSkills: [47],
+      expectedQuestMilestones: [
+        {
+          questWordIndex,
+          requiredBitsMask,
+          milestoneId,
+          description: 'probe',
+        },
+      ],
+    })
+
+    // Every single one of the 17 ungrounded milestones fails loudly in both pre-flight and trace coverage checks.
+    for (const { ms } of ungrounded) {
+      const badCell = cellForMilestone(ms.milestoneId, ms.questWordIndex, ms.requiredBitsMask)
+      expect(() => assertCellsUseOnlySourcedMilestoneMasks([badCell]), ms.milestoneId).toThrow(
+        UngroundedQuestMilestoneMaskError,
+      )
+      expect(() => assertCellsUseOnlySourcedMilestoneMasks([badCell]), ms.milestoneId).toThrow(
+        /evaluateMilestoneOnTrace/,
+      )
+      const trace = makeS2C28Trace(ms.questWordIndex, ms.requiredBitsMask)
+      expect(() => inspectDllTraceCoverage(trace, badCell), ms.milestoneId).toThrow(
+        UngroundedQuestMilestoneMaskError,
+      )
+
+      // Even if a catalog cell renames the milestoneId to a custom alias while keeping the
+      // ungrounded placeholder (questWordIndex, requiredBitsMask), it still fails loudly!
+      const aliasCell = cellForMilestone(
+        `custom-alias-${ms.milestoneId}`,
+        ms.questWordIndex,
+        ms.requiredBitsMask,
+      )
+      expect(() => assertCellsUseOnlySourcedMilestoneMasks([aliasCell]), aliasCell.cellId).toThrow(
+        UngroundedQuestMilestoneMaskError,
+      )
+      expect(() => inspectDllTraceCoverage(trace, aliasCell), aliasCell.cellId).toThrow(
+        UngroundedQuestMilestoneMaskError,
+      )
+    }
+
+    // All 67 grounded milestones (19 Act 1 K7 + 48 grounded Acts 2-5 & Cow, including
+    // `a5q3-find-anya` at `(37, 0x0010)`) pass both pre-flight and raw-bitmask trace checks.
+    for (const { ms } of grounded) {
+      const okCell = cellForMilestone(ms.milestoneId, ms.questWordIndex, ms.requiredBitsMask)
+      expect(() => assertCellsUseOnlySourcedMilestoneMasks([okCell]), ms.milestoneId).not.toThrow()
+      const tracePresent = makeS2C28Trace(ms.questWordIndex, ms.requiredBitsMask)
+      expect(inspectDllTraceCoverage(tracePresent, okCell).missingQuestMilestones, ms.milestoneId).toEqual(
+        [],
+      )
+      const traceAbsent = makeS2C28Trace(ms.questWordIndex, 0)
+      expect(inspectDllTraceCoverage(traceAbsent, okCell).missingQuestMilestones, ms.milestoneId).toEqual(
+        [ms.milestoneId],
+      )
+    }
+
+    // End-to-end `runBotParityBatch`: rejects loudly before running any cell (never silently
+    // passes or downgrades to `'blocked'`) for both direct ungrounded ID and aliased placeholder mask.
+    const tmpDir = mkdtempSync(join(tmpdir(), 'd2w-batch-ungrounded-'))
+    try {
+      const outDir = join(tmpDir, 'out')
+      const directPath = join(tmpDir, 'act2-ungrounded-direct.json')
+      writeFileSync(
+        directPath,
+        JSON.stringify(
+          {
+            schemaVersion: 1,
+            act: 2,
+            difficulty: 0,
+            excludedLevels: [133, 134, 135, 136],
+            cells: [cellForMilestone('a2q2-acquire-cube', 10, 0x0010)],
+          },
+          null,
+          2,
+        ),
+        'utf8',
+      )
+      await expect(
+        runBotParityBatch({ catalogPath: directPath, outDir }),
+      ).rejects.toThrow(/no sourced quest-word mask/)
+
+      const aliasPath = join(tmpDir, 'act2-ungrounded-alias.json')
+      writeFileSync(
+        aliasPath,
+        JSON.stringify(
+          {
+            schemaVersion: 1,
+            act: 2,
+            difficulty: 0,
+            excludedLevels: [133, 134, 135, 136],
+            cells: [cellForMilestone('a2q2-cube-alias', 10, 0x0010)],
+          },
+          null,
+          2,
+        ),
+        'utf8',
+      )
+      await expect(
+        runBotParityBatch({ catalogPath: aliasPath, outDir }),
+      ).rejects.toThrow(UngroundedQuestMilestoneMaskError)
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
 })

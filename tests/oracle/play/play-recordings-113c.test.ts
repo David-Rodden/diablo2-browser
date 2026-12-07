@@ -1,10 +1,14 @@
 /**
- * `#2037` / `#2053` play-recording fixtures (manual `tests/fixtures/oracle/play/recordings/` and
- * K7 bot `tests/fixtures/oracle/play/bot-recordings/`).
+ * `#2037` / `#2053` / `#2067` play-recording fixtures (manual `tests/fixtures/oracle/play/recordings/`
+ * and K7/K8 bot directory audit + shard exhaustiveness + parameterized unit tests).
  *
- * Each non-blocked recording is a Single Player session (save + C2S inputs) exported by the
- * `play.html` recorder or the headless K7 bot, together with the trace of the same save + inputs
- * on the real 1.13c `D2Game.dll` / `D2Common.dll`.
+ * Per-Act bot recording replays are sharded across parallel Vitest files:
+ * - `tests/oracle/play/play-bot-act1-113c.test.ts` (`G1..G6`)
+ * - `tests/oracle/play/play-bot-act2-113c.test.ts` (`A2G1..A2G5`)
+ * - `tests/oracle/play/play-bot-act3-113c.test.ts` (`A3G1..A3G4`)
+ * - `tests/oracle/play/play-bot-act4-113c.test.ts` (`A4G1..A4G2`)
+ * - `tests/oracle/play/play-bot-act5-113c.test.ts` (`A5G1..A5G5`)
+ * - `tests/oracle/play/play-bot-cow-113c.test.ts` (`COW`)
  *
  * Manual recordings keep 100% strict `#2037` gates (required unique `issue`, 1-to-1 fixtures on
  * disk, exact frame/match counts, exact first packet & unit-state divergence).
@@ -15,215 +19,71 @@
  * clean empty-manifest (`recordings: []`) handling.
  */
 
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { parsePlayRecordingBundle113c, replayPlayRecording113c } from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
-import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
-import {
-  PLAY_RECORDING_FIRST_LOCKSTEP_FRAME,
-  PLAY_RECORDING_JOIN_KERNEL_FRAME,
-  compareOracleWithRecording,
-} from '../../../tools/oracle/import-play-recording.ts'
+import { parsePlayRecordingBundle113c } from '../../../src/server/index.ts'
+import { PLAY_RECORDING_FIRST_LOCKSTEP_FRAME } from '../../../tools/oracle/import-play-recording.ts'
 import {
   auditPlayRecordingDirectory,
-  hasDivergenceRegressed,
-  readPlayRecordingManifest,
   resolvePlayRecordingDir,
   upsertPlayRecordingManifestEntry,
-  type PlayRecordingDirectoryMode,
   type PlayRecordingManifestEntry,
 } from '../../../tools/oracle/play-recording-manifest.ts'
-import { createUnitStateProbe } from '../../../tools/oracle/rerecord-play-recordings.ts'
+import {
+  BOT_SHARD_GROUPS,
+  assertBotShardExhaustivenessAndDisjointness,
+  assertPlayRecordingEntry,
+  getSharedBootstrapResolver,
+  registerPlayRecordingSuite,
+} from './play-recording-suite-helper.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, '../../..')
-const TILES_PACK_DIR = resolve(REPO_ROOT, 'public/act-packs/tiles')
 const PLAY_FIXTURES_ROOT = resolve(REPO_ROOT, 'tests/fixtures/oracle/play')
 
-type AreaBootstrapResolver = ReturnType<typeof createAreaBootstrapResolver>
-
-interface EntryVerificationOutcome {
-  readonly actualPktDiv: number | null
-  readonly actualStateDiv: number | null
-  readonly matchingFrames: number
-  readonly framesCompared: number
-}
-
-async function loadBootstrapResolver(): Promise<AreaBootstrapResolver> {
-  const mapService = await loadMapServiceFromDir(TILES_PACK_DIR)
-  expect(mapService.getDrlgBundleData()).not.toBeNull()
-  return createAreaBootstrapResolver(createMapServiceAreaLevelSource(mapService))
-}
-
-async function assertPlayRecordingEntry(
-  dir: string,
-  mode: PlayRecordingDirectoryMode,
-  entry: PlayRecordingManifestEntry,
-  preloadedResolver?: AreaBootstrapResolver,
-): Promise<EntryVerificationOutcome | null> {
-  if (mode === 'bot' && entry.outcome === 'blocked') {
-    expect(typeof entry.blockedError === 'string' && entry.blockedError.trim().length > 0).toBe(
-      true,
-    )
-    expect(typeof entry.cellId === 'string' && entry.cellId.trim().length > 0).toBe(true)
-    expect(existsSync(resolve(dir, `${entry.name}.d2play.json`))).toBe(false)
-    expect(existsSync(resolve(dir, `${entry.name}.dll-trace.ndjson.gz`))).toBe(false)
-    if (entry.issue !== undefined) {
-      expect(Number.isInteger(entry.issue) && entry.issue > 0).toBe(true)
-    }
-    if (entry.exceptionReason !== undefined) {
-      expect(entry.exceptionReason.trim().length).toBeGreaterThan(0)
-      expect(typeof entry.issue === 'number' && Number.isInteger(entry.issue) && entry.issue > 0).toBe(
-        true,
-      )
-    }
-    return null
-  }
-
-  const bundle = parsePlayRecordingBundle113c(
-    JSON.parse(readFileSync(resolve(dir, `${entry.name}.d2play.json`), 'utf8')),
-  )
-  const sc = bundle.scenario
-  expect(sc.frames).toBe(entry.frames)
-  expect(sc.inputs.length).toBe(entry.inputs)
-  expect(sc.handshakeInputs[0]?.frame).toBe(PLAY_RECORDING_JOIN_KERNEL_FRAME)
-
-  // Real DLL comparison of the recorded stream.
-  const oracleText = gunzipSync(
-    readFileSync(resolve(dir, `${entry.name}.dll-trace.ndjson.gz`)),
-  ).toString('utf8')
-  const cmp = compareOracleWithRecording(oracleText, bundle.d2cap, sc.frames)
-  expect(cmp.framesCompared).toBe(entry.dllFramesCompared)
-  const actualPktDiv = cmp.firstDivergence === null ? null : cmp.firstDivergence.frame
-
-  // Stage 1: today's kernel reproduces the recording byte-for-byte + frame-by-frame unit state.
-  const resolveAreaBootstrap = preloadedResolver ?? (await loadBootstrapResolver())
-  const probe = createUnitStateProbe(oracleText)
-  const replay = replayPlayRecording113c(bundle, {
-    resolveAreaBootstrap,
-    onFrame: probe.onFrame,
-  })
-  expect(replay.firstMismatch).toBeNull()
-  const stateDiv = probe.first()
-  const actualStateDiv = stateDiv === null ? null : stateDiv.frame
-  expect(replay.framesStepped).toBe(sc.frames - PLAY_RECORDING_JOIN_KERNEL_FRAME)
-  expect(replay.inputsFed).toBe(sc.inputs.length)
-  expect(replay.s2cPacketsActual).toBe(replay.s2cPacketsExpected)
-
-  if (mode === 'manual') {
-    expect(cmp.matchingFrames).toBe(entry.dllMatchingFrames)
-    expect(actualPktDiv).toBe(entry.dllFirstDivergence)
-    expect(hasDivergenceRegressed(entry.dllFirstDivergence, actualPktDiv)).toBe(false)
-    if (entry.dllFirstDivergence === null) {
-      expect(cmp.matchingFrames).toBe(cmp.framesCompared)
-    }
-    expect(actualStateDiv).toBe(entry.dllFirstStateDivergence)
-    expect(hasDivergenceRegressed(entry.dllFirstStateDivergence, actualStateDiv)).toBe(false)
-    if (entry.dllFirstDivergence === null) {
-      expect(stateDiv).toBeNull()
-    }
-  } else {
-    if (entry.issue !== undefined) {
-      expect(Number.isInteger(entry.issue) && entry.issue > 0).toBe(true)
-    }
-    if (entry.exceptionReason !== undefined) {
-      expect(entry.exceptionReason.trim().length).toBeGreaterThan(0)
-      expect(typeof entry.issue === 'number' && Number.isInteger(entry.issue) && entry.issue > 0).toBe(
-        true,
-      )
-    }
-    const isZeroDivergence =
-      entry.outcome === 'zero-divergence' ||
-      (entry.outcome === undefined &&
-        entry.dllFirstDivergence === null &&
-        entry.dllFirstStateDivergence === null)
-    if (isZeroDivergence) {
-      expect(actualPktDiv).toBeNull()
-      expect(actualStateDiv).toBeNull()
-      expect(cmp.matchingFrames).toBe(cmp.framesCompared)
-    } else {
-      // Null-safe non-regression gate on BOTH S2C packets and unit state.
-      expect(hasDivergenceRegressed(entry.dllFirstDivergence, actualPktDiv)).toBe(false)
-      expect(hasDivergenceRegressed(entry.dllFirstStateDivergence, actualStateDiv)).toBe(false)
-      if (actualPktDiv === null) {
-        expect(cmp.matchingFrames).toBe(cmp.framesCompared)
-      }
-    }
-  }
-
-  return {
-    actualPktDiv,
-    actualStateDiv,
-    matchingFrames: cmp.matchingFrames,
-    framesCompared: cmp.framesCompared,
-  }
-}
-
-function registerPlayRecordingSuite(options: {
-  readonly title: string
-  readonly dir: string
-  readonly mode: PlayRecordingDirectoryMode
-}): void {
-  const { title, dir, mode } = options
-  const manifest = readPlayRecordingManifest(dir)
-
-  describe(title, () => {
-    it(
-      mode === 'manual'
-        ? 'manifest lists exactly the fixtures on disk, one tracking issue each'
-        : 'bot manifest lists non-blocked fixtures on disk and satisfies K7 schema invariants',
-      () => {
-        const audit = auditPlayRecordingDirectory(dir, mode)
-        expect(audit.errors).toEqual([])
-        if (mode === 'manual') {
-          const names = manifest.recordings.map((r) => r.name)
-          expect([...names].sort()).toEqual([...audit.bundleNames])
-          expect([...names].sort()).toEqual([...audit.traceNames])
-          expect(new Set(manifest.recordings.map((r) => r.issue)).size).toBe(names.length)
-          for (const r of manifest.recordings) {
-            expect(r.dllFramesCompared).toBe(r.frames - PLAY_RECORDING_FIRST_LOCKSTEP_FRAME + 1)
-            expect(r.dllMatchingFrames).toBeGreaterThan(0)
-            expect(r.dllMatchingFrames).toBeLessThanOrEqual(r.dllFramesCompared)
-          }
-        }
-      },
-    )
-
-    for (const entry of manifest.recordings) {
-      const issueLabel = entry.issue !== undefined ? ` (#${entry.issue})` : ''
-      const statusLabel =
-        mode === 'bot' && entry.outcome === 'blocked'
-          ? `blocked (${entry.cellId ?? entry.name})`
-          : entry.dllFirstDivergence === null && entry.dllFirstStateDivergence === null
-            ? 'full lockstep'
-            : `first divergence pkt=${entry.dllFirstDivergence === null ? 'none' : `F${entry.dllFirstDivergence}`} state=${entry.dllFirstStateDivergence === null ? 'none' : `F${entry.dllFirstStateDivergence}`}`
-      it(
-        `${entry.name}${issueLabel}: ${mode === 'bot' && entry.outcome === 'blocked' ? statusLabel : `kernel replay is byte-identical; real DLL ${statusLabel}`}`,
-        async () => {
-          await assertPlayRecordingEntry(dir, mode, entry)
-        },
-        120_000,
-      )
-    }
-  })
-}
-
-registerPlayRecordingSuite({
+registerPlayRecordingSuite({ describe, it }, {
   title: '[#2037] play-recording fixtures vs TS kernel and real 1.13c DLL',
   dir: resolvePlayRecordingDir('manual'),
   mode: 'manual',
 })
 
-registerPlayRecordingSuite({
-  title: '[#2053] bot play-recording fixtures vs TS kernel and real 1.13c DLL',
-  dir: resolvePlayRecordingDir('bot'),
-  mode: 'bot',
+describe('[#2053] / [#2067] bot play-recording directory audit & per-Act shard exhaustiveness', () => {
+  it('bot manifest lists non-blocked fixtures on disk and every recording belongs to exactly one shard', () => {
+    const botDir = resolvePlayRecordingDir('bot')
+    const audit = auditPlayRecordingDirectory(botDir, 'bot')
+    expect(audit.errors).toEqual([])
+    expect(Object.keys(BOT_SHARD_GROUPS).sort()).toEqual([
+      'act1',
+      'act2',
+      'act3',
+      'act4',
+      'act5',
+      'cow',
+    ])
+    assertBotShardExhaustivenessAndDisjointness(audit.manifest.recordings)
+  })
+
+  it('rejects missing or unknown groups in shard exhaustiveness guard', () => {
+    const base: PlayRecordingManifestEntry = {
+      name: 'synthetic-unassigned',
+      frames: 10,
+      inputs: 0,
+      dllFramesCompared: 8,
+      dllMatchingFrames: 8,
+      dllFirstDivergence: null,
+      dllFirstStateDivergence: null,
+      outcome: 'zero-divergence',
+      cellId: 'synthetic-unassigned',
+    }
+    expect(() => assertBotShardExhaustivenessAndDisjointness([base])).toThrow()
+    expect(() =>
+      assertBotShardExhaustivenessAndDisjointness([{ ...base, group: 'G7' }]),
+    ).toThrow()
+  })
 })
 
 describe('[#2053] parameterized bot suite verification with sample bot recordings', () => {
@@ -235,7 +95,7 @@ describe('[#2053] parameterized bot suite verification with sample bot recording
       const sampleBundle = parsePlayRecordingBundle113c(
         JSON.parse(readFileSync(sampleBundlePath, 'utf8')),
       )
-      const resolver = await loadBootstrapResolver()
+      const resolver = await getSharedBootstrapResolver()
 
       // 1. Sample zero-divergence bot recording (no issue required)
       const zeroName = 'g1-sample-town-walk'
@@ -294,6 +154,7 @@ describe('[#2053] parameterized bot suite verification with sample bot recording
         cellId: divName,
         group: 'G1',
         exceptionReason: 'Synthetic sample state divergence for parameterized bot harness check',
+        exceptionKbProof: 'kb/network/d2game-walk-run-packet-gate-113c.md',
       }
       upsertPlayRecordingManifestEntry(tmpDir, divergedEntry)
 
@@ -329,6 +190,7 @@ describe('[#2053] parameterized bot suite verification with sample bot recording
         cellId: pktDivName,
         group: 'G1',
         exceptionReason: 'Synthetic sample packet divergence for parameterized bot harness check',
+        exceptionKbProof: 'kb/network/d2game-walk-run-packet-gate-113c.md',
       }
       upsertPlayRecordingManifestEntry(tmpDir, packetDivergedEntry)
 
@@ -348,6 +210,7 @@ describe('[#2053] parameterized bot suite verification with sample bot recording
         blockedFunction: '0x6FC81234',
         blockedError: 'Unsupported opcode in synthetic test',
         exceptionReason: 'Documented synthetic blocked cell',
+        exceptionKbProof: 'kb/network/d2game-walk-run-packet-gate-113c.md',
       }
       upsertPlayRecordingManifestEntry(tmpDir, blockedEntry)
 

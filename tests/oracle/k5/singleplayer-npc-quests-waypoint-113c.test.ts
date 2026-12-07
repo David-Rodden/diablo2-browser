@@ -307,7 +307,10 @@ describe('[K5] Wave 2: .d2s Quest/Waypoint Hydration, NPC 0x28 + Healers & Waypo
     // Verify hydrated Nightmare quest states in D2BitBufferStrc
     expect(getQuestBitInKernelRecord(m, pQuestNm, 1, 2)).toBe(1) // word 1 bit 2 (0x0004)
     expect(getQuestBitInKernelRecord(m, pQuestNm, 6, 0)).toBe(1) // word 6 bit 0 (0x0001)
-    expect(getQuestBitInKernelRecord(m, pQuestNm, 6, 13)).toBe(1) // word 6 bit 13 (0x2000)
+    // Bit 13 (0x2000) is cleared on load for every difficulty: `D2Common:0x6FD7D140` (ordinal 10795),
+    // called with `bResetSessionBits = 1` at `D2Game:0x6FD0B5A9` / `0x6FC73138`
+    // (`kb/save/d2s-load-time-normalisation-113c.md` section 3).
+    expect(getQuestBitInKernelRecord(m, pQuestNm, 6, 13)).toBe(0) // word 6 loads as 0x0001
 
     // Verify hydrated Nightmare waypoint states via 1.13c D2Common WAYPOINT_GetWaypointState113c
     const pWpNm = m.u32((pPlayerData + 0x20) >>> 0) >>> 0
@@ -351,7 +354,8 @@ describe('[K5] Wave 2: .d2s Quest/Waypoint Hydration, NPC 0x28 + Healers & Waypo
 
     // Nightmare quest & waypoint mutations were spliced cleanly into active difficulty slot
     expect(getRawQuestWord(reparsed.questsRaw, 1, 14) & 0x0001).toBe(0x0001)
-    expect(getRawQuestWord(reparsed.questsRaw, 1, 6)).toBe(0x2001)
+    // The writer `D2Game:0x6FD0B7B0` copies the record back verbatim, so the load-normalised word is saved.
+    expect(getRawQuestWord(reparsed.questsRaw, 1, 6)).toBe(0x0001)
     expect(hasRawWaypointBit(reparsed.waypointsRaw, 1, 9)).toBe(true)
     expect(hasRawWaypointBit(reparsed.waypointsRaw, 1, 18)).toBe(true)
     expect(hasRawWaypointBit(reparsed.waypointsRaw, 1, 26)).toBe(true)

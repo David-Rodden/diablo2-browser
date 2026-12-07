@@ -371,6 +371,8 @@ import {
   MONSTER_ApplyElementalDamageAndResistStats113c,
   MONSTER_DispatchMinionComponentCallbacks113c,
   NET_QueuePacketToClientBuffer113c,
+  cleanupUnusedTempDeathArena113c,
+  prepareArenaForPlayerDeath113c,
 } from './boot-init-gap-a-113c.ts'
 import {
   D2GAME_PACKET_SendMonsterAssign113c,
@@ -2043,10 +2045,10 @@ export function SUNITDMG_GetEffectiveResistance113c(
     if (resStatId === 39) pierceStat = 333
     else if (resStatId === 41) pierceStat = 334
     else if (resStatId === 43) pierceStat = 335
-    else if (resStatId === 45) pierceStat = 336
+    else if (resStatId === 45 || resStatId === 110) pierceStat = 336
     if (pierceStat >= 0) {
       const pierce = STATLIST_GetUnitStat113c(m, pAttacker, pierceStat, 0) | 0
-      if (pierce > 0) res -= pierce
+      if (pierce !== 0) res -= pierce
     }
   }
 
@@ -2738,7 +2740,7 @@ export function SUNITDMG_ApplyColdOrFreezeState113c(
     pAttacker !== 0 &&
     m.u32(((pAttacker >>> 0) + 0x80) >>> 0) !== 0
   SUNITDMG_ApplyColdChilledEffect113c(m, pGame, pAttacker, pDefender, coldLen, chillDllAbi)
-  SUNITDMG_ApplyFreezeEffect113c(m, pGame, pAttacker, pDefender, frzLen)
+  SUNITDMG_ApplyFreezeEffect113c(m, pGame, pAttacker, pDefender, frzLen, chillDllAbi)
   const burnDmg = m.get(pDmg, D2DamageStrc.dwBurnDamage) | 0
   const burnLen = m.get(pDmg, D2DamageStrc.dwBurnLen) | 0
   SUNITDMG_ApplyBurnEffect_6FCFC940_113c(m, pGame, pAttacker, pDefender, burnDmg, burnLen)
@@ -4296,6 +4298,11 @@ export interface MonsterSliceWorldLike113c {
     pKiller: number,
     row: MonStatsRow113c,
   ) => void
+  onMonsterArenaKillScore?: (
+    world: MonsterSliceWorldLike113c,
+    pMonster: number,
+    pKiller: number,
+  ) => void
 }
 
 const VA_AI_HIREABLE_K2 = 0x6fc3dd40
@@ -4664,8 +4671,15 @@ export function MONSTER_SetDeathPathAndAnim113c(
   MONSTER_ClearModeEvents113c(m, pGame, pUnit)
   const pMonData = m.get(pUnit, D2UnitStrc.pUnitData)
   const pAiGen = pMonData !== 0 ? m.get(pMonData, D2MonsterDataStrc.pAiGeneral) : 0
-  if (pAiGen !== 0 && (m.u8((pAiGen + 0x08) >>> 0) & 3) === 3) {
-    AIGENERAL_ReassignPackOnBossDeath113c(m, pAiGen, pUnit)
+  if (pAiGen !== 0) {
+    const wFlags = m.u16((pAiGen + 0x08) >>> 0)
+    if ((wFlags & 1) !== 0) {
+      if ((wFlags & 2) !== 0) {
+        AIGENERAL_ReassignPackOnBossDeath113c(m, pAiGen, pUnit)
+      } else {
+        AIGENERAL_DissolveMinionPackLeaderRefs_6FC41040_113c(m, pAiGen)
+      }
+    }
   }
 
   const pPath = m.get(pUnit, D2UnitStrc.pPath)
@@ -7995,6 +8009,22 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
   mag = SUNITDMG_ApplyElementalAbsorb113c(m, pDefender, mag, 146, 147, pDmg)
   cold = SUNITDMG_ApplySingleChannelResistance113c(m, pDefender, cold, 43, pAttacker)
   cold = SUNITDMG_ApplyElementalAbsorb113c(m, pDefender, cold, 148, 149, pDmg)
+  // `D2Game.dll:0x6FD22AB0` Rows 5 & 6 (`dwColdLen +0x30`, `dwFrzLen +0x34`): scaled by
+  // `STAT_COLDRESIST (43)` + `STAT_PASSIVE_COLD_PIERCE (335)` (`drIdx = 0`, `scalePvP = 0`).
+  const coldLen = SUNITDMG_ApplySingleChannelResistance113c(
+    m,
+    pDefender,
+    m.get(pDmg, D2DamageStrc.dwColdLen) | 0,
+    43,
+    pAttacker,
+  )
+  const frzLen = SUNITDMG_ApplySingleChannelResistance113c(
+    m,
+    pDefender,
+    m.get(pDmg, D2DamageStrc.dwFrzLen) | 0,
+    43,
+    pAttacker,
+  )
   let pois = SUNITDMG_ApplySingleChannelResistance113c(
     m,
     pDefender,
@@ -8071,6 +8101,8 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
   m.set(pDmg, D2DamageStrc.dwLtngDamage, ltng >>> 0)
   m.set(pDmg, D2DamageStrc.dwMagDamage, mag >>> 0)
   m.set(pDmg, D2DamageStrc.dwColdDamage, cold >>> 0)
+  m.set(pDmg, D2DamageStrc.dwColdLen, coldLen >>> 0)
+  m.set(pDmg, D2DamageStrc.dwFrzLen, frzLen >>> 0)
   m.set(pDmg, D2DamageStrc.dwPoisDamage, pois >>> 0)
   m.set(pDmg, D2DamageStrc.dwPoisLen, poisLen >>> 0)
 
@@ -9177,18 +9209,7 @@ export function SUNITDMG_ApplySideEffectsAndKill113c(
 
   const defType = m.u32(def) >>> 0
   if (defType === UNIT_PLAYER) {
-    if ((flags & 0x02) !== 0) {
-      if (effHooks !== undefined && effHooks.onKillUnit !== undefined) {
-        effHooks.onKillUnit(m, g, def, att, 0)
-      } else {
-        const curMode = m.get(def, D2UnitStrc.dwAnimMode) | 0
-        if (curMode !== 0 && curMode !== 0x11) {
-          UNITS_ChangeAnimMode113c(m, def, 0)
-          m.setU32((def + 0xc4) >>> 0, (m.u32((def + 0xc4) >>> 0) | 0x10000) >>> 0)
-        }
-      }
-      return 1
-    }
+    // D2Game:0x6FCFD1CE..0x6FCFD345: Dodge/Avoid (`0x80`/`0x100`), Block (`0x8010`) precede Death (`0x02`).
     if ((flags & 0x180) !== 0 && g !== 0) {
       if (effHooks !== undefined && effHooks.onPlayerDodgeOrAvoid !== undefined) {
         effHooks.onPlayerDodgeOrAvoid(m, g, def, att, flags)
@@ -9210,6 +9231,43 @@ export function SUNITDMG_ApplySideEffectsAndKill113c(
         SUNITDMG_TriggerBlockEvents113c(m, g, def, effHooks)
       }
       return 0
+    }
+    // D2Game:0x6FCFD346..0x6FCFD3A3: player death (`RESULTFLAG_DEATH = 0x02`) calls
+    // `PLAYER_StartModeOnUnit(0x6FC98430, mode = PLRMODE_DEATH (0), attType, attGuid)` ->
+    // `PLAYER_ProcessPlayerDeathAndPenalties_6FC99E40_113c` (NOT `0x6FCFEEE0`).
+    if ((flags & 0x02) !== 0) {
+      const curMode = m.get(def, D2UnitStrc.dwAnimMode) | 0
+      if (curMode !== 0 && curMode !== 0x11) {
+        const pPlrData = UNITS_GetPlayerData113c(m, def) >>> 0
+        const pPlrClient = pPlrData !== 0 ? (safeReadU32K2(m, (pPlrData + 0x9c) >>> 0) >>> 0) : 0
+        if (g !== 0 && pPlrClient !== 0) {
+          const installedTempArena = prepareArenaForPlayerDeath113c(m, g, def)
+          PLAYER_StartModeOnUnit113c(
+            m,
+            g,
+            def,
+            att,
+            0,
+            0,
+            0,
+            0,
+            0,
+            undefined,
+            att !== 0 ? (m.u32(att) >>> 0) : 6,
+            att !== 0 ? (m.u32((att + 0x0c) >>> 0) >>> 0) : 0xffffffff,
+          )
+          cleanupUnusedTempDeathArena113c(m, g, installedTempArena)
+          if (effHooks !== undefined && effHooks.onUnitFlagsUpdated !== undefined) {
+            effHooks.onUnitFlagsUpdated(m, def, m.get(def, D2UnitStrc.dwFlags) >>> 0)
+          }
+        } else if (effHooks !== undefined && effHooks.onKillUnit !== undefined) {
+          effHooks.onKillUnit(m, g, def, att, 0)
+        } else {
+          UNITS_ChangeAnimMode113c(m, def, 0)
+          m.setU32((def + 0xc4) >>> 0, (m.u32((def + 0xc4) >>> 0) | 0x10000) >>> 0)
+        }
+      }
+      return 1
     }
     // 0x6FCFD3A6..0x6FCFD3EA: player knockback (`RESULTFLAG_KNOCKBACK = 0x08`) -> `0x6FC98430` (`PLRMODE_KNOCKBACK = 19`)
     if ((flags & 0x08) !== 0) {
@@ -9280,6 +9338,12 @@ export function SUNITDMG_ApplySideEffectsAndKill113c(
     if ((flags & 0x02) !== 0) {
       if (effHooks !== undefined && effHooks.onKillUnit !== undefined) {
         effHooks.onKillUnit(m, g, def, att, 1)
+      } else if (
+        hasHydratedAnimDataTableK2(m) &&
+        g !== 0 &&
+        safeReadU32K2(m, 0x6fdf0b50) !== 0
+      ) {
+        SUNITDMG_DistributeExperience113c(m, g, def, att, 1, true)
       } else {
         SUNITDMG_DistributeExperience113c(m, g, att, def)
         const pRealKiller = att !== 0 ? SUNITDMG_ResolveAttackerPlayer113c(m, g, att) : 0
@@ -9609,6 +9673,66 @@ export function SUNITDMG_DistributeExperience113c(
     UNITS_GetDirectionToCoords113c(m, pDefender, attPos.x, attPos.y)
   }
   return MONSTER_ExecuteEventsWrapper113c(m, pGame, pAttacker, pDefender, 0, Boolean(bSuppressS2c))
+}
+
+/**
+ * Dispatches the deferred `STATE_DEATH_DELAY` (`0x5C`) kill branch inside `D2Game:0x6FD02240`
+ * (`MONSTER_RefreshAiEvent113c`, `0x6FD022A3..0x6FD022D1`) once `STATE_UNINTERRUPTABLE` (`0x36`)
+ * is cleared (`bSet == 0`):
+ * - `pKiller !== 0` (`0x6FD022A7..0x6FD022C7`): allocates a zeroed `0x70`-byte `D2DamageStrc`,
+ *   sets `wResultFlags (+0x04) |= 0x02` (`RESULTFLAG_KILL`), and invokes `0x6FCFCF20`
+ *   (`SUNITDMG_ApplySideEffectsAndKill113c`).
+ * - `pKiller === 0` (`0x6FD022C9..0x6FD022D1`): invokes `0x6FCFEEE0`
+ *   (`SUNITDMG_DistributeExperience113c(m, pGame, pUnit, 0, 1, true)` or active `onKillUnit` hook).
+ */
+export function SUNITDMG_ExecuteDeferredDeathDelayKill113c(
+  m: Memory113c,
+  pGame: number,
+  pUnit: number,
+  pKiller: number,
+): void {
+  if (pUnit === 0 || pGame === 0) return
+  if (pKiller !== 0) {
+    const savedSp = k2RealStackPtr
+    const pDmg = savedSp >>> 0
+    k2RealStackPtr = (savedSp + D2DamageStrc_SIZE) >>> 0
+    try {
+      m.fill(pDmg, D2DamageStrc_SIZE, 0)
+      m.setU8((pDmg + 0x04) >>> 0, 0x02)
+      SUNITDMG_ApplySideEffectsAndKill113c(m, pGame, pKiller, pUnit, pDmg)
+    } finally {
+      k2RealStackPtr = savedSp
+    }
+    return
+  }
+
+  const effHooks = k2DefaultSUnitDmgHooks
+  if (effHooks !== undefined && effHooks.onKillUnit !== undefined) {
+    const def = pUnit >>> 0
+    const defType = m.u32(def) | 0
+    if (defType === UNIT_MONSTER) {
+      const curMode = m.u32((def + 0x10) >>> 0) | 0
+      if (curMode === 0 || curMode === 0x0c) return
+      if (
+        isSgptDataTablesLoaded113c(m) &&
+        safeReadU32K2(m, D2GAME_IAT_GDW_BITMASKS_VA_113C) !== 0 &&
+        MONSTATS_CheckFlagBit113c(m, m.u32((def + 4) >>> 0) | 0, 0x0f) === 0
+      ) {
+        return
+      }
+      if (isSgptDataTablesLoaded113c(m)) {
+        const leader = AIGENERAL_GetPackLeaderUnit113c(m, def) >>> 0
+        if (leader !== 0 && m.u32(leader) === 0) {
+          PETS_OnPetOrMercKilled_6FCB8120_113c(m as SparseMemory113c, pGame >>> 0, leader, def)
+        }
+      }
+      effHooks.onKillUnit(m, pGame >>> 0, def, 0, 1)
+    }
+    // D2Game:0x6FCFEFAF..0x6FCFF05E: `0x6FCFEEE0` is a no-op for `UNIT_PLAYER` when `pAttacker == 0`.
+    return
+  }
+
+  SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pUnit >>> 0, 0, 1, true)
 }
 
 /**
@@ -10186,6 +10310,35 @@ export function promotePackLeaderOnDeath113c(
   const leaderId = m.get(pAiGen, D2AiGeneralStrc.dwLeaderId)
   const leaderType = m.get(pAiGen, D2AiGeneralStrc.dwLeaderType)
   if (leaderType !== 1 || leaderId !== selfId) return
+
+  // `D2Game.dll@0x6FC9539C..0x6FC953B8` (`MONSTER_SetDeathPathAndAnim`) and `0x6FC41460`:
+  // - `(wFlags & 0x01) === 0`: not a boss-group leader -> no pack action.
+  // - `(wFlags & 0x03) === 0x01` (`SetBoss=1, BossXfer=0`, e.g. Fallen Shamans, Unique bosses):
+  //   dissolve minion leader refs (`0x6FC41040`, sets `dwLeaderId = 0xFFFFFFFF`), do NOT transfer boss.
+  // - `(wFlags & 0x03) === 0x03` (`SetBoss=1, BossXfer=1`, e.g. Fallen packs):
+  //   reassign pack boss to first still-existing minion (`0x6FC410D0`).
+  const wFlags = m.u16((pAiGen + 0x08) >>> 0)
+  if ((wFlags & 1) === 0) return
+  if ((wFlags & 2) === 0) {
+    if (m.u32((pAiGen + 0x34) >>> 0) !== 0) {
+      AIGENERAL_DissolveMinionPackLeaderRefs_6FC41040_113c(m, pAiGen)
+    }
+    const minionsDissolve = world.minionIdsByLeaderId.get(selfId)
+    if (minionsDissolve !== undefined) {
+      world.minionIdsByLeaderId.delete(selfId)
+      for (const memberId of minionsDissolve) {
+        const pMember = world.monsterById.get(memberId)
+        if (pMember === undefined) continue
+        const pMemData = m.get(pMember, D2UnitStrc.pUnitData)
+        if (pMemData === 0) continue
+        const pMemAi = m.get(pMemData, D2MonsterDataStrc.pAiGeneral)
+        if (pMemAi !== 0) {
+          m.set(pMemAi, D2AiGeneralStrc.dwLeaderId, 0xffffffff)
+        }
+      }
+    }
+    return
+  }
 
   if (m.u32((pAiGen + 0x34) >>> 0) !== 0) {
     AIGENERAL_ReassignPackOnBossDeath113c(m, pAiGen, pMonster)
@@ -11761,6 +11914,23 @@ export function MONSTER_StartDeath113c(
 
     const pPath = m.get(pMonster, D2UnitStrc.pPath)
     const pRoom = pPath !== 0 ? m.get(pPath, D2DynamicPathStrc.pRoom) : 0
+    // 0x6FC962AC..0x6FC962EE: increment level monster-region kill counter `pMonReg[lvlId]+0x2D0`
+    // unless `pMonData->bFlags (+0x5C) & 2` or unit is aligned (pet/friendly/converted).
+    if (pGame !== 0) {
+      const monTypeD = pMonster !== 0 ? (m.u32(pMonster >>> 0) | 0) : 0
+      const pMonDataD = pMonster !== 0 ? (m.u32((pMonster + 0x14) >>> 0) >>> 0) : 0
+      const monFlags5c = pMonDataD !== 0 ? (safeReadU32K2(m, (pMonDataD + 0x5c) >>> 0) & 0xff) : 0
+      if (pMonster === 0 || monTypeD !== 1 || pMonDataD === 0 || (monFlags5c & 2) === 0) {
+        const lvlIdD =
+          pMonster !== 0 && monTypeD === 1 && pMonDataD !== 0
+            ? (safeReadU32K2(m, (pMonDataD + 0x58) >>> 0) >>> 0)
+            : 0
+        const pMonRegD = safeReadU32K2(m, (pGame + 0xf0 + (lvlIdD << 2)) >>> 0) >>> 0
+        if (pMonRegD !== 0 && UNIT_GetAlignment113c(m, pMonster) === 0) {
+          m.setU32((pMonRegD + 0x2d0) >>> 0, (safeReadU32K2(m, (pMonRegD + 0x2d0) >>> 0) + 1) >>> 0)
+        }
+      }
+    }
     ROOM_RecordMonsterDeath113c(m, pRoom, m.get(pMonster, D2UnitStrc.dwUnitId))
 
     promotePackLeaderOnDeath113c(world, pMonster)
@@ -11916,6 +12086,11 @@ export function MONSTER_StartDeath113c(
           awardMonsterKillExperienceK2(m, pGame, pMonster, effKiller, row)
         }
       })
+      // 0x6FCFEF81..0x6FCFEF8A: `ARENA_ProcessKillScoreUpdate` (`0x6FCD2940`) runs unconditionally
+      // after `0x6FC977F0`, even when `UNITFLAG_NOEXP` (`0x04000000`, e.g. resurrected Fallen) skips XP.
+      if (world.onMonsterArenaKillScore !== undefined) {
+        world.onMonsterArenaKillScore(world, pMonster, pKiller)
+      }
     }
     return
   }

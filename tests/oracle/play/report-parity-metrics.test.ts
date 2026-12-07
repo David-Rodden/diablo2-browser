@@ -9,6 +9,7 @@ import {
   loadAndValidateAct1Catalog,
   type Act1CatalogDocument,
 } from '../../../tools/oracle/act1-catalog-schema.ts'
+import type { ActCatalogDocument } from '../../../tools/oracle/act-catalog-schema.ts'
 import { extractAct1CatalogData } from '../../../tools/oracle/extract-act1-catalog-data.ts'
 import {
   writePlayRecordingManifestAtomic,
@@ -20,9 +21,11 @@ import {
   DLL_COVERAGE_FLOOR_PCT,
   K7_METRICS_END_MARKER,
   K7_METRICS_START_MARKER,
+  QUEST_CHAIN_DEFINITIONS,
   applyK7MetricsSectionToMarkdown,
   assertDllCoverageFloor,
   checkCoverageDocSync,
+  computeBotCatalogProgress,
   computeParityMetrics,
   evaluateMilestoneOnTrace,
   extractCatalogQuestChains,
@@ -1067,24 +1070,32 @@ describe('Tier 3 DLL Coverage Floor & Coverage Doc Sync (--write-docs / --check)
       writeFileSync(docPath, '# Temporary Coverage Doc\n\nPreserved body.\n', 'utf8')
       const dirFlags = ['--manual-dir', manualDir, '--bot-dir', botDir, '--docs', docPath]
 
-      // Missing markers -> --check returns 1
-      expect(runReportParityMetricsCli(['--check', ...dirFlags])).toBe(1)
+      // Missing markers -> --check returns 1 (explicit opt-in skips K7 baseline on synthetic 1-recording set)
+      expect(
+        runReportParityMetricsCli(['--check', '--skip-k7-baseline-check', ...dirFlags]),
+      ).toBe(1)
 
       // --write-docs succeeds (exit 0) and updates file
-      expect(runReportParityMetricsCli(['--write-docs', ...dirFlags])).toBe(0)
+      expect(
+        runReportParityMetricsCli(['--write-docs', '--skip-k7-baseline-check', ...dirFlags]),
+      ).toBe(0)
       const written = readFileSync(docPath, 'utf8')
       expect(written).toContain('Preserved body.')
       expect(written).toContain(K7_METRICS_START_MARKER)
       expect(written).toContain(K7_METRICS_END_MARKER)
 
       // --check now exits 0
-      expect(runReportParityMetricsCli(['--check', ...dirFlags])).toBe(0)
+      expect(
+        runReportParityMetricsCli(['--check', '--skip-k7-baseline-check', ...dirFlags]),
+      ).toBe(0)
 
       // Mutate inside markers -> --check detects drift and returns 1
       const mutated = written.replace('3,516', '3,000')
       expect(mutated).not.toBe(written)
       writeFileSync(docPath, mutated, 'utf8')
-      expect(runReportParityMetricsCli(['--check', ...dirFlags])).toBe(1)
+      expect(
+        runReportParityMetricsCli(['--check', '--skip-k7-baseline-check', ...dirFlags]),
+      ).toBe(1)
     },
     30_000,
   )
@@ -1164,5 +1175,296 @@ describe('Live Repository Parity Metrics Reproducibility (13 Manual Recordings +
     expect(check.hasMarkers).toBe(true)
     expect(check.upToDate).toBe(true)
     expect(check.reason).toBeNull()
+  })
+})
+
+// ============================================================================
+// 6. [#2067] Multi-Act Normal Metrics (27 Quests / 84 Milestones + Multi-Catalog)
+// ============================================================================
+
+describe('[#2067] Multi-Act Normal Metrics (27 Quests / 84 Milestones & Multi-Catalog Aggregation)', () => {
+  const milestoneById = new Map(
+    QUEST_CHAIN_DEFINITIONS.flatMap((c) => c.milestones.map((m) => [m.milestoneId, m] as const)),
+  )
+
+  it('defines all 27 main quests (82 milestones) + Cow Portal (2 milestones) = 84 milestones total', () => {
+    const mainChains = QUEST_CHAIN_DEFINITIONS.filter((c) => c.actScope !== 'cow')
+    const cowChains = QUEST_CHAIN_DEFINITIONS.filter((c) => c.actScope === 'cow')
+    expect(mainChains).toHaveLength(27)
+    expect(cowChains).toHaveLength(1)
+
+    const byAct = new Map<string, { quests: number; milestones: number }>()
+    for (const c of QUEST_CHAIN_DEFINITIONS) {
+      const k = String(c.actScope)
+      const prev = byAct.get(k) ?? { quests: 0, milestones: 0 }
+      byAct.set(k, { quests: prev.quests + 1, milestones: prev.milestones + c.milestones.length })
+    }
+    expect(byAct.get('1')).toEqual({ quests: 6, milestones: 19 })
+    expect(byAct.get('2')).toEqual({ quests: 6, milestones: 20 })
+    expect(byAct.get('3')).toEqual({ quests: 6, milestones: 18 })
+    expect(byAct.get('4')).toEqual({ quests: 3, milestones: 10 })
+    expect(byAct.get('5')).toEqual({ quests: 6, milestones: 15 })
+    expect(byAct.get('cow')).toEqual({ quests: 1, milestones: 2 })
+
+    const mainMilestoneCount = mainChains.reduce((s, c) => s + c.milestones.length, 0)
+    expect(mainMilestoneCount).toBe(82)
+    expect(milestoneById.size).toBe(84)
+  })
+
+  it('enforces exact Option A S2C rules for C3 A2Q4, C4 A4Q3, C8 A2Q6/A5Q2/A5Q3, C9 A5Q6, consumables, and Cow Portal', () => {
+    const makeInitWords = (entries: Readonly<Record<number, number>>): number[] => {
+      const words = new Array<number>(48).fill(0)
+      for (const [k, v] of Object.entries(entries)) {
+        words[Number.parseInt(k, 10)] = v
+      }
+      return words
+    }
+
+    // C3: A2Q4 `a2q4-enter-arcane` verifies `w12 & 0x0020`, `a2q4-horazons-journal` verifies `w12 & 0x2001`,
+    // and pre-completed `w12 & 0x0001` is flagged by `isPreCompletedInInitialSave`.
+    const a2q4Enter = milestoneById.get('a2q4-enter-arcane')!
+    const a2q4Journal = milestoneById.get('a2q4-horazons-journal')!
+    const a2q4Trace = extractTraceEvidence(
+      buildTraceNdjson([
+        { frame: 3, playerAreaId: 74, s2c: [buildS2C28Hex({ 12: 0x0000 })] },
+        { frame: 25, playerAreaId: 74, s2c: [buildS2C28Hex({ 12: 0x0020 })] },
+        { frame: 40, playerAreaId: 74, s2c: [buildS2C28Hex({ 12: 0x2021 })] },
+      ]),
+      'a2q4-test',
+    )
+    expect(evaluateMilestoneOnTrace(a2q4Trace, a2q4Enter)).toBe('word-bitmask')
+    expect(evaluateMilestoneOnTrace(a2q4Trace, a2q4Journal)).toBe('word-bitmask')
+    expect(
+      isPreCompletedInInitialSave(
+        makeInitWords({ 12: 0x0001 }),
+        a2q4Journal.questWordIndex,
+        a2q4Journal.requiredBitsMask,
+      ),
+    ).toBe(true)
+
+    // C4: A4Q3 Diablo Kill accepts Expansion `w26 & 0x2001` (not Classic-only 0x00C0),
+    // and `a4q3-enter-act5` accepts `w28 & 0x2001` + `S2C 0x61 0x05` / L109 Harrogath.
+    const a4q3Kill = milestoneById.get('a4q3-kill-diablo')!
+    const a4q3Enter = milestoneById.get('a4q3-enter-act5')!
+    const a4q3Trace = extractTraceEvidence(
+      buildTraceNdjson([
+        { frame: 3, playerAreaId: 108, monsterClassIds: [243], s2c: [buildS2C28Hex({ 26: 0, 28: 0 })] },
+        { frame: 50, playerAreaId: 108, s2c: [buildS2C28Hex({ 26: 0x2001, 28: 0 })] },
+        {
+          frame: 80,
+          playerAreaId: 109,
+          s2c: [buildS2C61Hex(5), buildS2C03Hex(4, 109), buildS2C28Hex({ 26: 0x2001, 28: 0x2001 })],
+        },
+      ]),
+      'a4q3-test',
+    )
+    expect(evaluateMilestoneOnTrace(a4q3Trace, a4q3Kill)).not.toBeNull()
+    expect(evaluateMilestoneOnTrace(a4q3Trace, a4q3Enter)).not.toBeNull()
+
+    // C8: A2Q6 Tyrael/Jerhyn/Meshif+Sail (`w14 & 0x0020`, `w14 & 0x2008`, `w14 & 0x0010` + `w15 & 0x2001` + `S2C 0x61 0x03`).
+    const a2q6Trace = extractTraceEvidence(
+      buildTraceNdjson([
+        { frame: 3, playerAreaId: 73, monsterClassIds: [211], s2c: [buildS2C28Hex({ 14: 0, 15: 0 })] },
+        { frame: 30, playerAreaId: 73, s2c: [buildS2C28Hex({ 14: 0x0020 })] },
+        { frame: 40, playerAreaId: 40, s2c: [buildS2C28Hex({ 14: 0x2028 })] },
+        {
+          frame: 60,
+          playerAreaId: 75,
+          s2c: [buildS2C61Hex(3), buildS2C03Hex(2, 75), buildS2C28Hex({ 14: 0x2039, 15: 0x2001 })],
+        },
+      ]),
+      'a2q6-test',
+    )
+    expect(evaluateMilestoneOnTrace(a2q6Trace, milestoneById.get('a2q6-kill-duriel')!)).not.toBeNull()
+    expect(evaluateMilestoneOnTrace(a2q6Trace, milestoneById.get('a2q6-talk-tyrael')!)).not.toBeNull()
+    expect(evaluateMilestoneOnTrace(a2q6Trace, milestoneById.get('a2q6-talk-jerhyn')!)).not.toBeNull()
+    expect(
+      evaluateMilestoneOnTrace(a2q6Trace, milestoneById.get('a2q6-meshif-talk-and-sail')!),
+    ).not.toBeNull()
+
+    // C8: A5Q2 accepts `w36 & 0x2002` + ANY of reward-tier bits `0x0020 | 0x0040 | 0x0080`.
+    const a5q2Free = milestoneById.get('a5q2-free-barbarians')!
+    for (const tierBit of [0x0020, 0x0040, 0x0080]) {
+      const t = extractTraceEvidence(
+        buildTraceNdjson([
+          { frame: 3, playerAreaId: 111, s2c: [buildS2C28Hex({ 36: 0x0000 })] },
+          { frame: 40, playerAreaId: 111, s2c: [buildS2C28Hex({ 36: 0x2002 | tierBit })] },
+        ]),
+        `a5q2-tier-${tierBit.toString(16)}`,
+      )
+      expect(evaluateMilestoneOnTrace(t, a5q2Free)).not.toBeNull()
+    }
+
+    // C8: A5Q3 `a5q3-malah-scroll-and-anya-rare` verifies `w37 & 0x0701 === 0x0701` (bits 0+8+9+10).
+    const a5q3Final = milestoneById.get('a5q3-malah-scroll-and-anya-rare')!
+    const a5q3Trace = extractTraceEvidence(
+      buildTraceNdjson([
+        { frame: 3, playerAreaId: 109, s2c: [buildS2C28Hex({ 37: 0x2002 })] },
+        { frame: 25, playerAreaId: 109, s2c: [buildS2C28Hex({ 37: 0x2182 })] },
+        { frame: 40, playerAreaId: 109, s2c: [buildS2C28Hex({ 37: 0x2781 })] },
+      ]),
+      'a5q3-test',
+    )
+    expect(evaluateMilestoneOnTrace(a5q3Trace, a5q3Final)).not.toBeNull()
+
+    // C9: A5Q6 `a5q6-destruction-end-portal` accepts `S2C 0x61 0x07` directly (even without a follow-up 0x28),
+    // and rejects traces whose initial `.d2s` already had `w40 & 0x0400` pre-set.
+    const a5q6Portal = milestoneById.get('a5q6-destruction-end-portal')!
+    const a5q6PortalNdjson = buildTraceNdjson([
+      { frame: 3, playerAreaId: 132, s2c: [buildS2C28Hex({ 40: 0x2001 })] },
+      { frame: 20, playerAreaId: 109, s2c: [buildS2C61Hex(7)] },
+    ])
+    expect(
+      evaluateMilestoneOnTrace(
+        extractTraceEvidence(a5q6PortalNdjson, 'a5q6-portal-fresh', {
+          initialQuestWords: makeInitWords({ 40: 0x0000 }),
+        }),
+        a5q6Portal,
+      ),
+    ).toBe('completion-61-07')
+    expect(
+      evaluateMilestoneOnTrace(
+        extractTraceEvidence(a5q6PortalNdjson, 'a5q6-portal-preset', {
+          initialQuestWords: makeInitWords({ 40: 0x0401 }),
+        }),
+        a5q6Portal,
+      ),
+    ).toBeNull()
+
+    // Consumable bit-5 clear (`1 -> 0` transition) for A2Q1 Book of Skill (`w9`).
+    const a2q1Book = milestoneById.get('a2q1-use-book')!
+    const a2q1BookTrace = extractTraceEvidence(
+      buildTraceNdjson([
+        { frame: 3, playerAreaId: 49, s2c: [buildS2C28Hex({ 9: 0x2022 })] },
+        { frame: 20, playerAreaId: 49, s2c: [buildS2C28Hex({ 9: 0x2002 })] },
+      ]),
+      'a2q1-book-test',
+    )
+    expect(evaluateMilestoneOnTrace(a2q1BookTrace, a2q1Book)).toBe('word-bitmask-clear')
+
+    // Cow Portal (`w4` bit 11 `0x0800` / bit 10 `0x0400`): NOT falsely blocked by A1Q3 `w4 & 0x0001`,
+    // and properly blocked if `0x0800` / `0x0400` was already set in the initial `.d2s`!
+    const cowTransmute = milestoneById.get('cow-transmute-portal')!
+    const cowClear = milestoneById.get('cow-enter-and-clear')!
+    const cowNdjson = buildTraceNdjson([
+      { frame: 3, playerAreaId: 1, s2c: [buildS2C28Hex({ 4: 0x0001 })] },
+      { frame: 20, playerAreaId: 1, s2c: [buildS2C29Hex({ 4: 0x0800 })] },
+      { frame: 35, playerAreaId: 39, monsterClassIds: [391], s2c: [buildS2C28Hex({ 4: 0x0401 })] },
+    ])
+    const cowTraceWithA1Q3Done = extractTraceEvidence(cowNdjson, 'cow-test-a1q3-done', {
+      initialQuestWords: makeInitWords({ 4: 0x0001 }),
+    })
+    expect(evaluateMilestoneOnTrace(cowTraceWithA1Q3Done, cowTransmute)).not.toBeNull()
+    expect(evaluateMilestoneOnTrace(cowTraceWithA1Q3Done, cowClear)).not.toBeNull()
+
+    const cowTraceAlreadyDone = extractTraceEvidence(cowNdjson, 'cow-test-already-done', {
+      initialQuestWords: makeInitWords({ 4: 0x0c01 }),
+    })
+    expect(evaluateMilestoneOnTrace(cowTraceAlreadyDone, cowTransmute)).toBeNull()
+    expect(evaluateMilestoneOnTrace(cowTraceAlreadyDone, cowClear)).toBeNull()
+  })
+
+  it('aggregates multi-Act catalogs in computeBotCatalogProgress so Act 2..5 & Cow recordings are never falsely flagged as extra', () => {
+    const act2Catalog: ActCatalogDocument = {
+      schemaVersion: 1,
+      act: 2,
+      difficulty: 0,
+      excludedLevels: [133, 134, 135, 136],
+      cells: [
+        {
+          cellId: 'a2g1-town-sewers',
+          group: 'A2G1',
+          title: 'Act 2 Sewers',
+          prereqSave: 'tests/fixtures/oracle/saves/k8/k8a-a2-fresh.d2s',
+          seed: 12345,
+          difficulty: 0,
+          maxFrames: 2000,
+          goal: 'visit-and-clear-levels',
+          targetLevels: [40, 47],
+          expectedMonsters: [3],
+          expectedSkills: [47],
+          expectedQuestMilestones: [],
+        },
+      ],
+    }
+    const cowCatalog: ActCatalogDocument = {
+      schemaVersion: 1,
+      act: 'cow',
+      difficulty: 0,
+      excludedLevels: [133, 134, 135, 136],
+      cells: [
+        {
+          cellId: 'cow-moo-moo-farm',
+          group: 'COW',
+          title: 'Cow Level',
+          prereqSave: 'tests/fixtures/oracle/saves/k8/k8b-cow-ready.d2s',
+          seed: 12345,
+          difficulty: 0,
+          maxFrames: 2000,
+          goal: 'quest-cow-portal',
+          targetLevels: [39],
+          expectedMonsters: [391],
+          expectedSkills: [47],
+          expectedQuestMilestones: [],
+        },
+      ],
+    }
+    const botManifest: PlayRecordingManifest = {
+      recordings: [
+        {
+          name: 'a2g1-town-sewers',
+          frames: 100,
+          inputs: 10,
+          dllFramesCompared: 98,
+          dllMatchingFrames: 98,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          outcome: 'zero-divergence',
+          cellId: 'a2g1-town-sewers',
+          group: 'A2G1',
+        },
+        {
+          name: 'cow-moo-moo-farm',
+          frames: 100,
+          inputs: 10,
+          dllFramesCompared: 98,
+          dllMatchingFrames: 98,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          outcome: 'zero-divergence',
+          cellId: 'cow-moo-moo-farm',
+          group: 'COW',
+        },
+      ],
+    }
+
+    const progress = computeBotCatalogProgress(botManifest, [catalog, act2Catalog, cowCatalog])
+    expect(progress.totalCells).toBe(catalog.cells.length + 2)
+    expect(progress.loadedScopes).toEqual([1, 2, 'cow'])
+    expect(progress.zeroDivergenceCells).toBe(2)
+    expect(progress.extraBotRecordingsOutsideCatalog).toEqual([])
+    expect(progress.byGroup.find((g) => g.group === 'A2G1')?.zeroDivergenceCells).toBe(1)
+    expect(progress.byGroup.find((g) => g.group === 'COW')?.zeroDivergenceCells).toBe(1)
+  })
+
+  it('populates global Normal (132 levels / 244 monsters / 23 bosses / 27 quests / 84 milestones) on live report', () => {
+    const live = computeParityMetrics({ extractedData: extracted, catalog })
+    const combined = live.tier2.combined
+    expect(combined.levels.globalNormalPlayableDenominator).toBe(132)
+    expect(Object.keys(combined.levels.byAct)).toHaveLength(6)
+    expect(combined.monsters.globalNormalLevelsTxtDenominator).toBe(244)
+    expect(combined.monsters.globalPresetBossSlotsDenominator).toBe(23)
+    expect(Object.keys(combined.monsters.byAct)).toHaveLength(6)
+    expect(combined.quests.globalQuestDenominator).toBe(27)
+    expect(combined.quests.globalMilestoneDenominator).toBe(82)
+    expect(combined.quests.cowPortalMilestoneDenominator).toBe(2)
+    expect(combined.quests.totalWithCowMilestoneDenominator).toBe(84)
+    expect(combined.quests.allChains).toHaveLength(28)
+    // Act 1 K7 baseline never regresses: 38/38 levels, 56/56 + 5/5 monsters, 6/6 quests (19/19).
+    expect(combined.levels.act1NormalCoveredCount).toBe(38)
+    expect(combined.monsters.act1LevelsTxtCoveredCount).toBe(56)
+    expect(combined.monsters.act1PresetBossCoveredCount).toBe(5)
+    expect(combined.quests.verifiedFullQuestsCount).toBe(6)
+    expect(combined.quests.verifiedMilestonesCount).toBe(19)
   })
 })

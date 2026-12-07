@@ -194,6 +194,45 @@ export function WAYPOINT_CopyAndValidateWaypointData113c(
   }
 }
 
+/**
+ * `D2Common:0x6FDB7D60` (export ordinal `10979`, `WAYPOINT_LoadWaypointData`,
+ * stdcall `[esp+4] = pDst`, `[esp+8] = pSrc`, `ret 0x8`, void).
+ *
+ * Load-direction counterpart of `0x6FDB7D00`: the `.d2s` `WS` loaders `D2Game:0x6FD0B4E0`
+ * (`0x6FD0B52C`) and `D2Game:0x6FC73040` (`0x6FC7309D`) call it once per difficulty.
+ *
+ * - `0x6FDB7D69..0x6FDB7D7E`: copies the 16-byte `D2WaypointDataStrc` from `pSrc` to `pDst`.
+ * - `0x6FDB7D81..0x6FDB7D96`: header `0x0102` keeps the copy; `0x0000` / `0x0101` writes `0x0102`
+ *   (`0x6FDB7DB7`) and then zeroes all four dwords of `pDst` (`0x6FDB7DBC..0x6FDB7DC8`), header
+ *   included; any other header asserts (`line 0x113`).
+ * - `0x6FDB7DCB..0x6FDB7DD9`: always ORs waypoint table entry `0` (`0x6FDE9C58` word index,
+ *   `0x6FDE9C5A` mask: the Act 1 town waypoint) into `pDst`.
+ *
+ * The routine is outside the callgraph manifest, so it records no VA-trace hit
+ * (see `kb/save/d2s-load-time-normalisation-113c.md`).
+ */
+export function WAYPOINT_LoadWaypointData113c(m: Memory113c, pDst: number, pSrc: number): void {
+  const dst = pDst >>> 0
+  const src = pSrc >>> 0
+  for (let i = 0; i < 0x10; i += 4) {
+    m.setU32((dst + i) >>> 0, m.u32((src + i) >>> 0))
+  }
+  const wMagic = m.u16(dst)
+  if (wMagic !== 0x0102) {
+    if (wMagic !== 0 && wMagic !== 0x0101) {
+      throw new D2CommonAssertError(WAYPOINT_ASSERT_FILE_113C, 0x113)
+    }
+    m.setU16(dst, 0x0102)
+    for (let i = 0; i < 0x10; i += 4) {
+      m.setU32((dst + i) >>> 0, 0)
+    }
+  }
+  const wordIdx = m.u16(GW_WAYPOINT_TABLE_BASE_VA_113C)
+  const bitMask = m.u16((GW_WAYPOINT_TABLE_BASE_VA_113C + 2) >>> 0)
+  const wordAddr = (dst + wordIdx * 2) >>> 0
+  m.setU16(wordAddr, (m.u16(wordAddr) | bitMask) & 0xffff)
+}
+
 const UNITS_ASSERT_FILE_113C = '..\\Source\\D2Common\\Units\\Units.cpp'
 
 /** `UNITS_IsInMovingMode` monster mode (`mode - 2` in `0..13`) case index byte table at `0x6FD81490`. */

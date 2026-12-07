@@ -1034,8 +1034,14 @@ export function MONUMOD_OnHitApplyCursedAmplifyDamage_6FC44250_113c(
     pGame >>> 0,
     att,
     3,
-    (mem, cbGame, cbAttacker, pFoundUnit) => {
-      MONUMOD_ApplyCursedAmplifyDamage_6FC44030_113c(mem, cbGame, cbAttacker, pFoundUnit)
+    (mem, cbGame, cbAttacker, pFoundUnit, cbSkillLvl) => {
+      MONUMOD_ApplyCursedAmplifyDamage_6FC44030_113c(
+        mem,
+        cbGame,
+        cbAttacker,
+        pFoundUnit,
+        cbSkillLvl | 0,
+      )
     },
     skillLvl,
   )

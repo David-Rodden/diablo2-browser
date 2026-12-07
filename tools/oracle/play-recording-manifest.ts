@@ -39,7 +39,16 @@ export interface PlayRecordingManifestEntry {
   readonly outcome?: PlayRecordingOutcome
   readonly cellId?: string
   readonly group?: string
+  /**
+   * Why a `diverged` / `blocked` bot cell is accepted as a documented exception. Requires a
+   * tracked Gitea `issue` and an `exceptionKbProof`; never valid on a zero-divergence entry.
+   */
   readonly exceptionReason?: string
+  /**
+   * Repo-relative markdown document under `kb/` holding the 1.13c disassembly proof for the exception.
+   * Required together with `exceptionReason`; the file must exist on disk.
+   */
+  readonly exceptionKbProof?: string
   readonly blockedFunction?: string
   readonly blockedError?: string
   readonly frozenAt?: string
@@ -77,11 +86,66 @@ const ALLOWED_ENTRY_KEYS: ReadonlySet<string> = new Set([
   'cellId',
   'group',
   'exceptionReason',
+  'exceptionKbProof',
   'blockedFunction',
   'blockedError',
   'frozenAt',
 ])
 const VALID_OUTCOMES: ReadonlySet<string> = new Set(['zero-divergence', 'diverged', 'blocked'])
+const EXCEPTION_KB_PROOF_RE = /^kb\/[A-Za-z0-9._\-/]+\.md$/
+
+/**
+ * A documented exception (Q2 rule): a `diverged` / `blocked` entry that is accepted because it
+ * carries all three of `exceptionReason`, `exceptionKbProof` and a tracked Gitea `issue`.
+ * It is never coverage and never an ordinary, unexplained divergence.
+ */
+export function isDocumentedExceptionEntry(entry: PlayRecordingManifestEntry): boolean {
+  return entry.exceptionReason !== undefined
+}
+
+/**
+ * Problems that make a documented exception unacceptable: a missing reason / issue / kb proof,
+ * or a kb proof file that does not exist under `repoRoot`. Empty for a non-exception entry.
+ */
+export function listDocumentedExceptionProblems(
+  entry: PlayRecordingManifestEntry,
+  repoRoot: string = REPO_ROOT,
+): string[] {
+  if (entry.exceptionReason === undefined && entry.exceptionKbProof === undefined) return []
+  const problems: string[] = []
+  if (entry.exceptionReason === undefined || entry.exceptionReason.trim().length === 0) {
+    problems.push(`exception "${entry.name}" has no exceptionReason`)
+  }
+  if (typeof entry.issue !== 'number' || !Number.isInteger(entry.issue) || entry.issue <= 0) {
+    problems.push(`exception "${entry.name}" has no tracked Gitea issue`)
+  }
+  if (entry.exceptionKbProof === undefined) {
+    problems.push(`exception "${entry.name}" has no exceptionKbProof (kb/ disassembly proof)`)
+  } else if (
+    !EXCEPTION_KB_PROOF_RE.test(entry.exceptionKbProof) ||
+    entry.exceptionKbProof.includes('..')
+  ) {
+    problems.push(
+      `exception "${entry.name}" exceptionKbProof "${entry.exceptionKbProof}" is not a repo-relative kb/ markdown path`,
+    )
+  } else if (!existsSync(join(repoRoot, entry.exceptionKbProof))) {
+    problems.push(
+      `exception "${entry.name}" exceptionKbProof "${entry.exceptionKbProof}" does not exist on disk`,
+    )
+  }
+  return problems
+}
+
+/** Throws when any entry of `manifest` is a malformed or unproven documented exception. */
+export function assertDocumentedExceptionsProven(
+  manifest: PlayRecordingManifest,
+  repoRoot: string = REPO_ROOT,
+): void {
+  const problems = manifest.recordings.flatMap((e) => listDocumentedExceptionProblems(e, repoRoot))
+  if (problems.length > 0) {
+    throw new Error(`Invalid documented exception(s): ${problems.join('; ')}`)
+  }
+}
 const SAFE_RECORDING_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/
 const HEX_VA_RE = /^0x[0-9A-Fa-f]{8}$/
 
@@ -129,6 +193,7 @@ export function isBotManifestEntry(entry: PlayRecordingManifestEntry): boolean {
     entry.cellId !== undefined ||
     entry.group !== undefined ||
     entry.exceptionReason !== undefined ||
+    entry.exceptionKbProof !== undefined ||
     entry.blockedFunction !== undefined ||
     entry.blockedError !== undefined ||
     entry.frozenAt !== undefined ||
@@ -267,6 +332,15 @@ export function validatePlayRecordingManifestEntry(
     raw.exceptionReason !== undefined
       ? assertNonEmptyString(raw.exceptionReason, `${label}.exceptionReason`)
       : undefined
+  let exceptionKbProof: string | undefined
+  if (raw.exceptionKbProof !== undefined) {
+    exceptionKbProof = assertNonEmptyString(raw.exceptionKbProof, `${label}.exceptionKbProof`)
+    if (!EXCEPTION_KB_PROOF_RE.test(exceptionKbProof) || exceptionKbProof.includes('..')) {
+      throw new Error(
+        `${label}.exceptionKbProof must be a repo-relative kb/ markdown path like "kb/quests/example-113c.md" (got ${JSON.stringify(exceptionKbProof)})`,
+      )
+    }
+  }
   let blockedFunction: string | undefined
   if (raw.blockedFunction !== undefined) {
     blockedFunction = assertNonEmptyString(raw.blockedFunction, `${label}.blockedFunction`)
@@ -298,6 +372,24 @@ export function validatePlayRecordingManifestEntry(
   if (exceptionReason !== undefined && issue === undefined) {
     throw new Error(
       `${label}: exceptionReason requires a positive integer tracking issue (Q2 rule)`,
+    )
+  }
+  if (exceptionReason !== undefined && exceptionKbProof === undefined) {
+    throw new Error(
+      `${label}: exceptionReason requires exceptionKbProof, a kb/ document with the disassembly proof (Q2 rule)`,
+    )
+  }
+  if (exceptionKbProof !== undefined && exceptionReason === undefined) {
+    throw new Error(`${label}: exceptionKbProof is only valid together with exceptionReason`)
+  }
+  if (
+    exceptionReason !== undefined &&
+    outcome !== 'blocked' &&
+    dllFirstDivergence === null &&
+    dllFirstStateDivergence === null
+  ) {
+    throw new Error(
+      `${label}: exceptionReason is only valid on a diverged or blocked entry, never on a zero-divergence one`,
     )
   }
   if (outcome === 'zero-divergence') {
@@ -339,6 +431,7 @@ export function validatePlayRecordingManifestEntry(
     ...(cellId !== undefined ? { cellId } : {}),
     ...(group !== undefined ? { group } : {}),
     ...(exceptionReason !== undefined ? { exceptionReason } : {}),
+    ...(exceptionKbProof !== undefined ? { exceptionKbProof } : {}),
     ...(blockedFunction !== undefined ? { blockedFunction } : {}),
     ...(blockedError !== undefined ? { blockedError } : {}),
     ...(frozenAt !== undefined ? { frozenAt } : {}),
@@ -503,6 +596,11 @@ export function auditPlayRecordingDirectory(
     .sort()
 
   const errors: string[] = []
+  for (const r of manifest.recordings) {
+    for (const problem of listDocumentedExceptionProblems(r)) {
+      errors.push(problem)
+    }
+  }
 
   if (mode === 'manual') {
     const names = manifest.recordings.map((r) => r.name)

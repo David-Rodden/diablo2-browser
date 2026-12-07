@@ -141,6 +141,34 @@ export function checkMissileSubtileRayFootprintOverlap113c(
   return false
 }
 
+/**
+ * Largest sub-tile distance per axis at which `checkMissileSizeFootprintOverlap113c` can still report an overlap
+ * (case `(3, 3)`: `dx <= 2 && dy <= 2`), plus one sub-tile of slack for the floating-point stepped ray points.
+ */
+export const MISSILE_FOOTPRINT_BROAD_PHASE_REACH_SUBTILES = 3
+
+/**
+ * Broad phase of {@link checkMissileSubtileRayFootprintOverlap113c}: `false` only when no `Size` / `SizeX` pair can
+ * overlap, i.e. the target sub-tile is outside the sub-tile bounding box of the step segment grown by
+ * {@link MISSILE_FOOTPRINT_BROAD_PHASE_REACH_SUBTILES}. Every stepped ray point lies on the segment, so a `false`
+ * here implies the exact test is `false` too; a `true` still needs the exact test.
+ */
+export function missileStepMayReachSubtile113c(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  tx: number,
+  ty: number,
+): boolean {
+  const reach = MISSILE_FOOTPRINT_BROAD_PHASE_REACH_SUBTILES
+  const tSubX = Math.floor(tx)
+  if (tSubX < Math.floor(Math.min(x0, x1)) - reach || tSubX > Math.floor(Math.max(x0, x1)) + reach) return false
+  const tSubY = Math.floor(ty)
+  if (tSubY < Math.floor(Math.min(y0, y1)) - reach || tSubY > Math.floor(Math.max(y0, y1)) + reach) return false
+  return true
+}
+
 const MISSILE_WALL_FOOTPRINT_SIZE_1: readonly (readonly [number, number])[] = Object.freeze([[0, 0]])
 const MISSILE_WALL_FOOTPRINT_SIZE_2: readonly (readonly [number, number])[] = Object.freeze([
   [0, 0],

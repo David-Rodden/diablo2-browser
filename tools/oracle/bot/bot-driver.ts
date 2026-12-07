@@ -63,6 +63,7 @@ import {
   type ObservedMonster,
   type ObservedObject,
   type ObservedPlayerState,
+  type ObservedRoom2,
   type ObservedPoint,
   type ObservedWarpTile,
 } from './kernel-observer.ts'
@@ -206,6 +207,7 @@ export interface EngageMonstersOptions {
   readonly levelId?: number | undefined
   readonly roomPtr?: number | undefined
   readonly targetClassIds?: readonly number[] | undefined
+  readonly priorityClassIds?: readonly number[] | undefined
   readonly maxKills?: number | undefined
   readonly maxFrames?: number | undefined
   readonly castIntervalFrames?: number | undefined
@@ -246,7 +248,15 @@ export interface PickupItemOptions {
 export interface ExploreLevelOptions {
   readonly maxFrames?: number | undefined
   readonly engageMonsters?: boolean | undefined
+  readonly engageBlockingMonsters?: boolean | undefined
   readonly primarySkillId?: number | undefined
+  readonly skillRotation?: readonly number[] | undefined
+  readonly visitedRoomExPtrs?: Set<number> | undefined
+  readonly preferUnpopulated?: boolean | undefined
+  readonly engageSearchRadius?: number | undefined
+  readonly engageMaxFrames?: number | undefined
+  readonly walkMaxFramesPerRoom?: number | undefined
+  readonly priorityClassIds?: readonly number[] | undefined
   readonly stopWhen?: (() => boolean) | undefined
 }
 
@@ -1364,6 +1374,8 @@ export class BotDriver {
     const castInterval = options.castIntervalFrames !== undefined ? options.castIntervalFrames : 8
     const targetClassSet =
       options.targetClassIds !== undefined ? new Set<number>(options.targetClassIds) : undefined
+    const priorityClassSet =
+      options.priorityClassIds !== undefined ? new Set<number>(options.priorityClassIds) : undefined
 
     const skillCfg = this.resolveCombatSkill({
       skillId: options.skillId,
@@ -1382,6 +1394,8 @@ export class BotDriver {
     const trackedAlive = new Set<number>()
     const killedIds: number[] = []
     const killedSet = new Set<number>()
+    const failedLosAttempts = new Map<number, number>()
+    const noDamageHits = new Map<number, number>()
 
     const getMatchingTargets = (plr: ObservedPlayerState): ObservedMonster[] => {
       const units = readActiveUnits(this.adapter)
@@ -1395,13 +1409,22 @@ export class BotDriver {
         if (distSq(plr.x, plr.y, mon.x, mon.y) > searchRadiusSq) continue
         list.push(mon)
       }
-      list.sort(
-        (a, b) =>
+      list.sort((a, b) => {
+        const aBlocked = (failedLosAttempts.get(a.unitId) ?? 0) >= 2 ? 1 : 0
+        const bBlocked = (failedLosAttempts.get(b.unitId) ?? 0) >= 2 ? 1 : 0
+        if (aBlocked !== bBlocked) return aBlocked - bBlocked
+        if (priorityClassSet !== undefined) {
+          const aPri = priorityClassSet.has(a.classId) ? 0 : 1
+          const bPri = priorityClassSet.has(b.classId) ? 0 : 1
+          if (aPri !== bPri) return aPri - bPri
+        }
+        return (
           distSq(plr.x, plr.y, a.x, a.y) - distSq(plr.x, plr.y, b.x, b.y) ||
           a.unitId - b.unitId ||
           a.y - b.y ||
-          a.x - b.x,
-      )
+          a.x - b.x
+        )
+      })
       return list
     }
 
@@ -1432,7 +1455,9 @@ export class BotDriver {
       }
     }
 
-    while (this.frame < endFrame) {
+    let loopIter = 0
+    const maxLoopIters = Math.max(64, (endFrame - startFrame) * 2 + 32)
+    while (this.frame < endFrame && loopIter++ < maxLoopIters) {
       if (options.stopWhen !== undefined && options.stopWhen()) break
       if (options.maxKills !== undefined && killedIds.length >= options.maxKills) break
 
@@ -1457,9 +1482,17 @@ export class BotDriver {
         !needLos || hasClearLine(grid, plr.x, plr.y, target.x, target.y, MISSILE_LOS_COLLIDE_MASK_113C)
 
       if (d > skillCfg.castRange || !clearLos) {
-        this.walkTo(target.x, target.y, {
-          arrivalRadius: Math.max(2, Math.min(skillCfg.castRange - 2, 8)),
-          maxFrames: Math.min(25, this.remainingFrames(endFrame)),
+        if ((failedLosAttempts.get(target.unitId) ?? 0) >= 2) {
+          break
+        }
+        const beforeX = plr.x
+        const beforeY = plr.y
+        const desiredRadius = !clearLos
+          ? 2
+          : Math.max(2, Math.min(skillCfg.castRange - 2, 8))
+        const walkRes = this.walkTo(target.x, target.y, {
+          arrivalRadius: desiredRadius,
+          maxFrames: Math.min(45, this.remainingFrames(endFrame)),
           engageBlockingMonsters: false,
           stopWhen: () => {
             const pNow = this.observePlayer()
@@ -1473,22 +1506,101 @@ export class BotDriver {
             return hasClearLine(gNow, pNow.x, pNow.y, fresh.x, fresh.y, MISSILE_LOS_COLLIDE_MASK_113C)
           },
         })
+        const afterPlr = this.observePlayer()
+        const afterUnits = readActiveUnits(this.adapter)
+        const afterMon = afterUnits.monsters.find((m) => m.unitId === target.unitId)
+        if (afterMon !== undefined && afterMon.isHostile) {
+          const afterDist = chebyshevDist(afterPlr.x, afterPlr.y, afterMon.x, afterMon.y)
+          const afterGrid = readLoadedCollisionGrid(this.adapter)
+          const afterLos =
+            !needLos ||
+            hasClearLine(afterGrid, afterPlr.x, afterPlr.y, afterMon.x, afterMon.y, MISSILE_LOS_COLLIDE_MASK_113C)
+          if (afterDist > skillCfg.castRange || !afterLos) {
+            if (
+              walkRes.framesUsed === 0 ||
+              (!walkRes.reached &&
+                (afterDist >= d - 3 || chebyshevDist(beforeX, beforeY, afterPlr.x, afterPlr.y) <= 3))
+            ) {
+              failedLosAttempts.set(target.unitId, (failedLosAttempts.get(target.unitId) ?? 0) + 1)
+            }
+          } else {
+            failedLosAttempts.delete(target.unitId)
+          }
+        }
         updateKills()
         continue
+      }
+
+      // Target is in range and line-of-sight: if consecutive ranged casts dealt zero damage
+      // (e.g., missile radius clipped a cave pillar), step closer around the corner first.
+      const priorNoDmg = noDamageHits.get(target.unitId) ?? 0
+      if (needLos && priorNoDmg >= 2 && d > 5) {
+        if ((failedLosAttempts.get(target.unitId) ?? 0) >= 2) {
+          break
+        }
+        const walkRes = this.walkTo(target.x, target.y, {
+          arrivalRadius: 3,
+          maxFrames: Math.min(40, this.remainingFrames(endFrame)),
+          engageBlockingMonsters: false,
+          stopWhen: () => {
+            const pNow = this.observePlayer()
+            const curUnits = readActiveUnits(this.adapter)
+            const fresh = curUnits.monsters.find((m) => m.unitId === target.unitId)
+            return fresh === undefined || !fresh.isHostile || chebyshevDist(pNow.x, pNow.y, fresh.x, fresh.y) <= 3
+          },
+        })
+        const afterPlr = this.observePlayer()
+        const afterUnits = readActiveUnits(this.adapter)
+        const afterMon = afterUnits.monsters.find((m) => m.unitId === target.unitId)
+        const afterDist = afterMon !== undefined ? chebyshevDist(afterPlr.x, afterPlr.y, afterMon.x, afterMon.y) : 0
+        if (walkRes.framesUsed === 0 || (!walkRes.reached && afterDist >= d - 3)) {
+          failedLosAttempts.set(target.unitId, (failedLosAttempts.get(target.unitId) ?? 0) + 1)
+        }
+        noDamageHits.delete(target.unitId)
+        updateKills()
+        continue
+      }
+
+      // Mana-aware fallback: if casting an expensive spell with critically low mana, fall back
+      // to a cheaper learned offensive spell (Fireball 47 / Fire Bolt 36 / Charged Bolt 38 / Attack 0)
+      // so the bot never deadlocks on zero mana.
+      let activeSkillCfg = skillCfg
+      if (plr.mana < 30 && (skillCfg.skillId === 64 || skillCfg.skillId === 53 || skillCfg.skillId === 59 || skillCfg.skillId === 49)) {
+        const learned = new Set<number>()
+        for (let i = 0; i < plr.learnedSkills.length; i++) {
+          const sk = plr.learnedSkills[i]!
+          if (sk.level > 0 && sk.itemGuid === 0xffffffff) learned.add(sk.skillId)
+        }
+        const fallbackId =
+          plr.mana >= 12 && learned.has(47)
+            ? 47
+            : plr.mana >= 5 && learned.has(36)
+              ? 36
+              : plr.mana >= 5 && learned.has(38)
+                ? 38
+                : 0
+        activeSkillCfg = this.resolveCombatSkill({ skillId: fallbackId })
+        this.selectSkill(activeSkillCfg.hand, activeSkillCfg.skillId)
+      } else if (
+        (activeSkillCfg.hand === 'right' && plr.rightSkillId !== activeSkillCfg.skillId) ||
+        (activeSkillCfg.hand === 'left' && plr.leftSkillId !== activeSkillCfg.skillId)
+      ) {
+        this.selectSkill(activeSkillCfg.hand, activeSkillCfg.skillId)
       }
 
       if (this.frame >= endFrame) break
 
       // Target is in range and line-of-sight: emit genuine C2S skill packet.
+      const hpBeforeCast = target.hp
       const clampedTarget = clampWaypointToward(plr, { x: target.x, y: target.y }, 40)
-      if (skillCfg.hand === 'right') {
-        if (skillCfg.targetMode === 'unit') {
+      if (activeSkillCfg.hand === 'right') {
+        if (activeSkillCfg.targetMode === 'unit') {
           this.sendC2S(encodeRightSkillOnUnit(C2S_UNIT_TYPE_MONSTER, target.unitId))
         } else {
           this.sendC2S(encodeRightSkillOnLocation(clampedTarget.x, clampedTarget.y))
         }
       } else {
-        if (skillCfg.targetMode === 'unit') {
+        if (activeSkillCfg.targetMode === 'unit') {
           this.sendC2S(encodeLeftSkillOnUnit(C2S_UNIT_TYPE_MONSTER, target.unitId))
         } else {
           this.sendC2S(encodeLeftSkillOnLocation(clampedTarget.x, clampedTarget.y))
@@ -1501,6 +1613,17 @@ export class BotDriver {
         const fresh = curUnits.monsters.find((m) => m.unitId === target.unitId)
         return fresh === undefined || !fresh.isHostile
       })
+      const postUnits = readActiveUnits(this.adapter)
+      const postMon = postUnits.monsters.find((m) => m.unitId === target.unitId)
+      if (postMon !== undefined && postMon.isHostile) {
+        if (postMon.hp >= hpBeforeCast) {
+          noDamageHits.set(target.unitId, (noDamageHits.get(target.unitId) ?? 0) + 1)
+        } else {
+          noDamageHits.delete(target.unitId)
+        }
+      } else {
+        noDamageHits.delete(target.unitId)
+      }
       updateKills()
     }
 
@@ -1655,12 +1778,15 @@ export class BotDriver {
       return units.npcs.find((n) => n.classId === cid && n.levelId === this.currentAreaId)
     }
 
-    // If NPC is not yet in an active Room1, walk toward its Room2 preset.
+    // If NPC is not yet in an active Room1, walk toward its Room2 preset (or explore current level
+    // rooms when returning via waypoint after the NPC's room was unloaded and `pPresetUnits` cleared).
     if (findNpc() === undefined && this.frame < endFrame) {
+      let foundPreset = false
       const room2s = readGeneratedLevelRooms(this.adapter, startArea)
       for (let i = 0; i < room2s.length; i++) {
         const pre = room2s[i]!.presets.find((p) => p.unitType === 1 && p.classId === cid)
         if (pre !== undefined) {
+          foundPreset = true
           this.walkTo(pre.x, pre.y, {
             arrivalRadius: 6,
             maxFrames: this.walkBudgetWithReserve(endFrame, 40),
@@ -1673,6 +1799,14 @@ export class BotDriver {
           })
           break
         }
+      }
+      if (!foundPreset && findNpc() === undefined && this.frame < endFrame) {
+        this.exploreCurrentLevel({
+          maxFrames: this.walkBudgetWithReserve(endFrame, 50),
+          engageMonsters: false,
+          walkMaxFramesPerRoom: 55,
+          stopWhen: () => findNpc() !== undefined,
+        })
       }
     }
 
@@ -1944,49 +2078,166 @@ export class BotDriver {
     const endFrame = Math.min(this.maxFrames, startFrame + localBudget)
     const levelId = this.currentAreaId
     const shouldFight = options.engageMonsters === true && !TOWN_AREA_IDS_113C.has(levelId)
+    const shouldFightBlockers =
+      (options.engageBlockingMonsters !== undefined ? options.engageBlockingMonsters : shouldFight) &&
+      !TOWN_AREA_IDS_113C.has(levelId)
+    const preferUnpopulated = options.preferUnpopulated === true
+    const searchRadius = options.engageSearchRadius !== undefined ? options.engageSearchRadius : 24
+    const engageMaxFrames = options.engageMaxFrames !== undefined ? options.engageMaxFrames : 120
+    const walkBudget = options.walkMaxFramesPerRoom !== undefined ? options.walkMaxFramesPerRoom : 140
+    const rotation =
+      options.skillRotation !== undefined && options.skillRotation.length > 0
+        ? options.skillRotation
+        : undefined
 
-    const room2s = readGeneratedLevelRooms(this.adapter, levelId)
-    const visited = new Set<number>()
+    const initialRoom2s = readGeneratedLevelRooms(this.adapter, levelId)
+    const visited = options.visitedRoomExPtrs ?? new Set<number>()
+    const deferredUnpopulated = new Set<number>()
+    let populatedAnyThisPass = false
     let roomsVisited = 0
     let monstersKilled = 0
     let stoppedByCondition = false
 
-    while (this.frame < endFrame && visited.size < room2s.length) {
+    while (this.frame < endFrame && visited.size < initialRoom2s.length) {
       if (options.stopWhen !== undefined && options.stopWhen()) {
         stoppedByCondition = true
         break
       }
 
-      const plr = this.observePlayer()
-      let nextRoom = room2s[0]
-      let bestD = Number.MAX_SAFE_INTEGER
-      let found = false
-      for (let i = 0; i < room2s.length; i++) {
-        const r = room2s[i]!
-        if (visited.has(r.roomExPtr)) continue
-        const cx = r.subX + (r.subW >> 1)
-        const cy = r.subY + (r.subH >> 1)
-        const d = distSq(plr.x, plr.y, cx, cy)
-        if (!found || d < bestD || (d === bestD && (r.subY < nextRoom!.subY || (r.subY === nextRoom!.subY && r.subX < nextRoom!.subX)))) {
-          nextRoom = r
-          bestD = d
-          found = true
+      if (shouldFight && preferUnpopulated && this.frame < endFrame) {
+        const preSkillId =
+          rotation !== undefined ? rotation[roomsVisited % rotation.length] : options.primarySkillId
+        const preFight = this.engageMonsters({
+          skillId: preSkillId,
+          levelId,
+          searchRadius,
+          priorityClassIds: options.priorityClassIds,
+          maxFrames: Math.min(engageMaxFrames, this.remainingFrames(endFrame)),
+          stopWhen: options.stopWhen,
+        })
+        monstersKilled += preFight.killedCount
+        if (options.stopWhen !== undefined && options.stopWhen()) {
+          stoppedByCondition = true
+          break
         }
       }
-      if (!found || nextRoom === undefined) break
 
-      visited.add(nextRoom.roomExPtr)
+      const room2s = preferUnpopulated ? readGeneratedLevelRooms(this.adapter, levelId) : initialRoom2s
+      const plr = this.observePlayer()
+      const pickNextRoom = (): ObservedRoom2 | undefined => {
+        let candidate = room2s[0]
+        let bestPriority = 2
+        let bestD = Number.MAX_SAFE_INTEGER
+        let found = false
+        for (let i = 0; i < room2s.length; i++) {
+          const r = room2s[i]!
+          if (visited.has(r.roomExPtr) || deferredUnpopulated.has(r.roomExPtr)) continue
+          const pri = preferUnpopulated && !r.isPopulated ? 0 : 1
+          const cx = r.subX + (r.subW >> 1)
+          const cy = r.subY + (r.subH >> 1)
+          const d = distSq(plr.x, plr.y, cx, cy)
+          if (
+            !found ||
+            pri < bestPriority ||
+            (pri === bestPriority &&
+              (d < bestD ||
+                (d === bestD &&
+                  (r.subY < candidate!.subY ||
+                    (r.subY === candidate!.subY && r.subX < candidate!.subX)))))
+          ) {
+            candidate = r
+            bestPriority = pri
+            bestD = d
+            found = true
+          }
+        }
+        return found ? candidate : undefined
+      }
+
+      let nextRoom = pickNextRoom()
+      if (
+        (nextRoom === undefined || (preferUnpopulated && nextRoom.isPopulated)) &&
+        preferUnpopulated &&
+        deferredUnpopulated.size > 0 &&
+        populatedAnyThisPass
+      ) {
+        // Retry previously unreachable unpopulated rooms now that new corridors around U-bends
+        // have been revealed; only retry if at least one room was populated during the last pass.
+        deferredUnpopulated.clear()
+        populatedAnyThisPass = false
+        nextRoom = pickNextRoom()
+      }
+      if (nextRoom === undefined) break
+
+      const targetRoomExPtr = nextRoom.roomExPtr
+      const wasUnpopulated = !nextRoom.isPopulated
       roomsVisited++
-      const cx = nextRoom.subX + (nextRoom.subW >> 1)
-      const cy = nextRoom.subY + (nextRoom.subH >> 1)
+      let tx = nextRoom.subX + (nextRoom.subW >> 1)
+      let ty = nextRoom.subY + (nextRoom.subH >> 1)
+      let skipWalk = false
+      if (preferUnpopulated) {
+        const grid = readLoadedCollisionGrid(this.adapter)
+        const centerLoaded = grid.getMask(tx, ty) !== null
+        if (centerLoaded && !grid.isWalkable(tx, ty)) {
+          let bestTileD = Number.MAX_SAFE_INTEGER
+          for (let y = nextRoom.subY + 2; y < nextRoom.subY + nextRoom.subH - 2; y += 2) {
+            for (let x = nextRoom.subX + 2; x < nextRoom.subX + nextRoom.subW - 2; x += 2) {
+              if (grid.isWalkable(x, y)) {
+                const td = distSq(x, y, tx, ty)
+                if (td < bestTileD) {
+                  bestTileD = td
+                  tx = x
+                  ty = y
+                }
+              }
+            }
+          }
+          // If the entire loaded Room2 is solid rock and already populated, no need to bump its wall.
+          if (bestTileD === Number.MAX_SAFE_INTEGER && !wasUnpopulated) {
+            skipWalk = true
+          }
+        }
+      }
+      const roomSkillId =
+        rotation !== undefined ? rotation[(roomsVisited - 1) % rotation.length] : options.primarySkillId
 
-      this.walkTo(cx, cy, {
-        arrivalRadius: 8,
-        maxFrames: Math.min(140, this.remainingFrames(endFrame)),
-        engageBlockingMonsters: shouldFight,
-        primarySkillId: options.primarySkillId,
-        stopWhen: options.stopWhen,
-      })
+      const popCountBefore = preferUnpopulated
+        ? room2s.filter((rr) => rr.isPopulated).length
+        : 0
+
+      if (!skipWalk) {
+        this.walkTo(tx, ty, {
+          arrivalRadius: 8,
+          maxFrames: Math.min(walkBudget, this.remainingFrames(endFrame)),
+          engageBlockingMonsters: shouldFightBlockers,
+          primarySkillId: roomSkillId,
+          stopWhen: () => {
+            if (options.stopWhen !== undefined && options.stopWhen()) return true
+            if (preferUnpopulated && wasUnpopulated) {
+              const refreshed = readGeneratedLevelRooms(this.adapter, levelId)
+              const curR = refreshed.find((rr) => rr.roomExPtr === targetRoomExPtr)
+              if (curR !== undefined && curR.isPopulated) return true
+            }
+            return false
+          },
+        })
+      }
+
+      if (preferUnpopulated && wasUnpopulated) {
+        const refreshed = readGeneratedLevelRooms(this.adapter, levelId)
+        const popCountAfter = refreshed.filter((rr) => rr.isPopulated).length
+        if (popCountAfter > popCountBefore) {
+          populatedAnyThisPass = true
+        }
+        const curR = refreshed.find((rr) => rr.roomExPtr === targetRoomExPtr)
+        if (curR !== undefined && !curR.isPopulated) {
+          deferredUnpopulated.add(targetRoomExPtr)
+        } else {
+          visited.add(targetRoomExPtr)
+        }
+      } else {
+        visited.add(targetRoomExPtr)
+      }
 
       if (options.stopWhen !== undefined && options.stopWhen()) {
         stoppedByCondition = true
@@ -1995,10 +2246,11 @@ export class BotDriver {
 
       if (shouldFight && this.frame < endFrame) {
         const fight = this.engageMonsters({
-          skillId: options.primarySkillId,
+          skillId: roomSkillId,
           levelId,
-          searchRadius: 24,
-          maxFrames: Math.min(120, this.remainingFrames(endFrame)),
+          searchRadius,
+          priorityClassIds: options.priorityClassIds,
+          maxFrames: Math.min(engageMaxFrames, this.remainingFrames(endFrame)),
           stopWhen: options.stopWhen,
         })
         monstersKilled += fight.killedCount

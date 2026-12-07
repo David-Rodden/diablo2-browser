@@ -84,7 +84,7 @@
       ]
     },
     "tools/oracle/kern-replay/bridge-driver.ts": {
-      "sha256": "ec1a632fc9e4c57bce477ddcf7246d03527b7732226ff9404172d63f655cdb51",
+      "sha256": "a2eccb684f52d8d72dc093bfce65fbfb843a1193f8a1de7d66b31c21cd34a49d",
       "kernelSymbols": [
         "src/d2kern-113c/common/collision.ts::COLLISION_CheckMaskWithPattern1_113c",
         "src/d2kern-113c/common/collision.ts::COLLISION_FindFreePosition113c",
@@ -118,6 +118,7 @@
         "src/d2kern-113c/common/quest-record.ts::PLAYER_StoreLeftSkill113c",
         "src/d2kern-113c/common/quest-record.ts::PLAYER_StoreRightSkill113c",
         "src/d2kern-113c/common/quest-record.ts::QUESTRECORD_AllocRecord113c",
+        "src/d2kern-113c/common/quest-record.ts::QUESTRECORD_CopyBufferToRecord113c",
         "src/d2kern-113c/common/quest-record.ts::QUESTRECORD_CopyRecordToBuffer113c",
         "src/d2kern-113c/common/skills.ts::SKILLS_AllocSkillList113c",
         "src/d2kern-113c/common/skills.ts::SKILLS_GetFirstSkillFromSkillList113c",
@@ -154,6 +155,7 @@
         "src/d2kern-113c/common/waypoint.ts::WAYPOINT_CopyAndValidateWaypointData113c",
         "src/d2kern-113c/common/waypoint.ts::WAYPOINT_GetWaypointNoFromLevelId113c",
         "src/d2kern-113c/common/waypoint.ts::WAYPOINT_GetWaypointState113c",
+        "src/d2kern-113c/common/waypoint.ts::WAYPOINT_LoadWaypointData113c",
         "src/d2kern-113c/game/a1c-post150-f786-f1040-113c.ts::S2C_SendPacket9C_ItemActionWorld113c",
         "src/d2kern-113c/game/act-rooms-113c.ts::CLIENTS_SetPlayerCurrentRoom113c",
         "src/d2kern-113c/game/act-rooms-113c.ts::GAME_UpdateActRooms113c",

@@ -156,7 +156,6 @@ import {
 } from '../common/unit.ts'
 import { UNITS_SetTargetUnitForDynamicUnit113c } from '../common/waypoint.ts'
 import {
-  PATH_AddUnitCollisionFootprint113c,
   PATH_Compute113c,
   PATH_ComputeDirection113c,
   PATH_ForceDirection113c,
@@ -187,6 +186,7 @@ import {
   EVENT_InitTimerQueue113c,
   EVENT_SetEventFull113c,
   EVENT_UpdateTimers113c,
+  registerMonsterCorpseNoDrawKillHook113c,
 } from './timer-wheel.ts'
 import {
   MON_EVENT_AI_THINK,
@@ -219,6 +219,7 @@ import {
   QUESTS_StepQuestTimers113c,
   SPLAYER_BroadcastUnitMovementToClient113c,
   SUNIT_UpdateUnitPositionAndRoom113c,
+  flushDeferredSliceQuestTimers113c,
   registerUnitEnterClientRoomSyncHook113c,
 } from './town-runtime-gap-113c.ts'
 import {
@@ -561,6 +562,8 @@ import {
   UNIT_SendFullUnitSyncToClient113c,
   UNIT_SendGfxStatesBitstreamToClient113c,
   UNIT_SyncStateAndStatsToClient113c,
+  cleanupUnusedTempDeathArena113c,
+  prepareArenaForPlayerDeath113c,
   type BootInitGapACallees113c,
 } from './boot-init-gap-a-113c.ts'
 import {
@@ -629,6 +632,7 @@ import {
   SUNITDMG_ConsumeManaCost113c,
   SUNITDMG_ConsumeStaminaCost113c,
   SUNITDMG_DistributeExperience113c,
+  SUNITDMG_ExecuteDeferredDeathDelayKill113c,
   SUNITDMG_ExecuteEvents113c,
   SUNITDMG_FillDamageValues113c,
   SUNITDMG_FindCombatDamageData113c,
@@ -858,15 +862,15 @@ const K2_ALL_MONSTER_AI_THINK_HANDLERS_113C: ReadonlyArray<
   readonly [number, (m: Memory113c, pGame: number, pUnit: number, pAiParam: number) => void]
 > = [
   [0x6fc35e00, (m, pGame, pUnit, pAiParam) => AI_ThinkBaalThroneSpawner_6FC35E00_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
-  [0x6fc36060, AI_InitClearFreezeAndStall_6FC36060_113c],
-  [0x6fc360b0, AI_ThinkSingleStrikeTurret_6FC360B0_113c],
-  [0x6fc36190, AI_ThinkStaticTrapAttack_6FC36190_113c],
+  [0x6fc36060, (m, pGame, pUnit, pAiParam) => AI_InitClearFreezeAndStall_6FC36060_113c(m, pGame, pUnit, pAiParam)],
+  [0x6fc360b0, (m, pGame, pUnit, pAiParam) => AI_ThinkSingleStrikeTurret_6FC360B0_113c(m, pGame, pUnit, pAiParam)],
+  [0x6fc36190, (m, pGame, pUnit, pAiParam) => AI_ThinkStaticTrapAttack_6FC36190_113c(m, pGame, pUnit, pAiParam)],
   [0x6fc36270, (m, pGame, pUnit, pAiParam) => AI_ThinkBloodLordFrenzy_6FC36270_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
-  [0x6fc36410, AI_ThinkTimedExpireOrStall_6FC36410_113c],
+  [0x6fc36410, (m, pGame, pUnit, pAiParam) => AI_ThinkTimedExpireOrStall_6FC36410_113c(m, pGame, pUnit, pAiParam)],
   [0x6fc364a0, (m, pGame, pUnit, pAiParam) => AI_ThinkPainWormSpawner_6FC364A0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fc366d0, (m, pGame, pUnit, pAiParam) => AI_ThinkImpregnatedMonster_6FC366D0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fc36e30, (m, pGame, pUnit, pAiParam) => AI_ThinkPatrolAndAttack_6FC36E30_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
-  [0x6fc372b0, AI_ThinkMeleeOrApproach7_6FC372B0_113c],
+  [0x6fc372b0, (m, pGame, pUnit, pAiParam) => AI_ThinkMeleeOrApproach7_6FC372B0_113c(m, pGame, pUnit, pAiParam)],
   [0x6fc373d0, (m, pGame, pUnit, pAiParam) => AI_ThinkPackIdlePatrol_6FC373D0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fc376b0, (m, pGame, pUnit, pAiParam) => AI_ThinkBloodHawk_6FC376B0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fc377e0, (m, pGame, pUnit, pAiParam) => AI_ThinkGiantSpider_6FC377E0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
@@ -881,7 +885,7 @@ const K2_ALL_MONSTER_AI_THINK_HANDLERS_113C: ReadonlyArray<
   [0x6fc38a90, (m, pGame, pUnit, pAiParam) => AI_Thinker_MeleeRangedApproachStall_6FC38A90_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fc38ce0, (m, pGame, pUnit, pAiParam) => AI_ThinkClawViper_6FC38CE0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fc39080, (m, pGame, pUnit, pAiParam) => AI_ThinkZakarumHealerOrPriest_6FC39080_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
-  [0x6fc39640, AI_ThinkSpecialGuard_6FC39640_113c],
+  [0x6fc39640, (m, pGame, pUnit, pAiParam) => AI_ThinkSpecialGuard_6FC39640_113c(m, pGame, pUnit, pAiParam)],
   [0x6fc39740, (m, pGame, pUnit, pAiParam) => AI_ThinkTownRogueGuard_6FC39740_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fc39880, (m, pGame, pUnit, pAiParam) => AI_ThinkTyraelOrIzualGhost_6FC39880_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fc39e70, (m, pGame, pUnit, pAiParam) => AI_ThinkHomeLeashedCaster_6FC39E70_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
@@ -891,14 +895,14 @@ const K2_ALL_MONSTER_AI_THINK_HANDLERS_113C: ReadonlyArray<
   [0x6fc3b2f0, (m, pGame, pUnit, pAiParam) => AI_ThinkMinionCommandSkirmisher_6FC3B2F0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fc3b780, (m, pGame, pUnit, pAiParam) => AI_ThinkPackRegroupSkirmisher_6FC3B780_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fc3b950, (m, pGame, pUnit, pAiParam) => AI_ThinkAct2SewerTownNpc_6FC3B950_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
-  [0x6fc3bc60, AI_SimpleMapAiNpc113c],
+  [0x6fc3bc60, (m, pGame, pUnit, pAiParam) => AI_SimpleMapAiNpc113c(m, pGame, pUnit, pAiParam)],
   [0x6fc3bca0, (m, pGame, pUnit, pAiParam) => AI_SpawnPackMinionOrStartMode_6FC3BCA0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fc3bf60, (m, pGame, pUnit, pAiParam) => AI_Think_CainAndAnyaPrisonPortal_6FC3BF60_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fc3c1e0, (m, pGame, pUnit, pAiParam) => AI_StepTurnAndCastSkill4_6FC3C1E0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
-  [0x6fc3db40, AI_TownNpcMem113c],
+  [0x6fc3db40, (m, pGame, pUnit, pAiParam) => AI_TownNpcMem113c(m, pGame, pUnit, pAiParam)],
   [0x6fc3dd40, (m, pGame, pUnit, pAiParam) => AI_ThinkMercenaryMain_6FC3DD40_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fc3e900, (m, pGame, pUnit, pAiParam) => ITEMS_EvaluateMonsterDropTableEntry_6FC3E900_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
-  [0x6fc9b4e0, AITHINK_Fn146_UberMephistoNoop113c],
+  [0x6fc9b4e0, (m, pGame, pUnit, pAiParam) => AITHINK_Fn146_UberMephistoNoop113c(m, pGame, pUnit, pAiParam)],
   [0x6fc9bf50, (m, pGame, pUnit, pAiParam) => AI_StationaryMeleeTrap_6FC9BF50_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fc9c060, (m, pGame, pUnit, pAiParam) => AI_TentacleSkillCastA_6FC9C060_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fc9c1d0, (m, pGame, pUnit, pAiParam) => AI_TentacleSkillCastB_6FC9C1D0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
@@ -939,9 +943,9 @@ const K2_ALL_MONSTER_AI_THINK_HANDLERS_113C: ReadonlyArray<
   [0x6fca26b0, (m, pGame, pUnit, pAiParam) => MONAI_CorruptRogueArcherThink_6FCA26B0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fca2990, (m, pGame, pUnit, pAiParam) => AI_ThinkRegenBoostRetreatMelee_6FCA2990_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fca2ec0, (m, pGame, pUnit, pAiParam) => AI_ThinkChargerRunOrAttack_6FCA2EC0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
-  [0x6fca3130, AiFallen113c],
-  [0x6fca3550, AI_Skeleton113c],
-  [0x6fca38b0, AiZombie113c],
+  [0x6fca3130, (m, pGame, pUnit, pAiParam) => AiFallen113c(m, pGame, pUnit, pAiParam)],
+  [0x6fca3550, (m, pGame, pUnit, pAiParam) => AI_Skeleton113c(m, pGame, pUnit, pAiParam)],
+  [0x6fca38b0, (m, pGame, pUnit, pAiParam) => AiZombie113c(m, pGame, pUnit, pAiParam)],
   [0x6fca3ac0, (m, pGame, pUnit, pAiParam) => AI_ThinkDualAttackMelee_6FCA3AC0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fca3ce0, (m, pGame, pUnit, pAiParam) => MONAI_BlunderboreThink_6FCA3CE0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fca3fe0, (m, pGame, pUnit, pAiParam) => MONAI_CorpseSpitterThink_6FCA3FE0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
@@ -966,14 +970,14 @@ const K2_ALL_MONSTER_AI_THINK_HANDLERS_113C: ReadonlyArray<
   [0x6fca8810, (m, pGame, pUnit, pAiParam) => AI_ThinkBloodLord_6FCA8810_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fca8a70, (m, pGame, pUnit, pAiParam) => MONAI_SuccubusThink_6FCA8A70_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fca8d80, (m, pGame, pUnit, pAiParam) => MONAI_FetishShamanOrCasterThink_6FCA8D80_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
-  [0x6fca90a0, AI_FallenShaman113c],
+  [0x6fca90a0, (m, pGame, pUnit, pAiParam) => AI_FallenShaman113c(m, pGame, pUnit, pAiParam)],
   [0x6fca9430, (m, pGame, pUnit, pAiParam) => MONAI_AuraKnightOrZealotThink_6FCA9430_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fca9870, (m, pGame, pUnit, pAiParam) => AI_Think_SandMaggot_6FCA9870_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fca9c30, (m, pGame, pUnit, pAiParam) => AI_Think_BurrowingScarabOrFrog_6FCA9C30_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fcbc990, (m, pGame) => MONAI_NoOpStub_6FCBC990_113c(m, pGame)],
-  [0x6fcbcb00, AI_RogueTownMem113c],
+  [0x6fcbcb00, (m, pGame, pUnit, pAiParam) => AI_RogueTownMem113c(m, pGame, pUnit, pAiParam)],
   [0x6fcbcc00, (m, pGame, pUnit, pAiParam) => AI_ThinkSpecialAiState3_6FCBCC00_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
-  [0x6fcc39d0, MONAI_NoOpRet4_6FCC39D0_113c],
+  [0x6fcc39d0, (m, pGame, pUnit, pAiParam) => MONAI_NoOpRet4_6FCC39D0_113c(m, pGame, pUnit, pAiParam)],
   [0x6fcc4b90, (m, pGame, pUnit, pAiParam) => AI_AttackWestOffsetThenDie_6FCC4B90_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fcc4d10, (m, pGame, pUnit, pAiParam) => AI_TickSummonedTimedAttacker_6FCC4D10_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fcc4f40, (m, pGame, pUnit, pAiParam) => AI_TickAncientStatueRevertCheck_6FCC4F40_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
@@ -984,7 +988,7 @@ const K2_ALL_MONSTER_AI_THINK_HANDLERS_113C: ReadonlyArray<
   [0x6fcc58d0, (m, pGame, pUnit, pAiParam) => AI_TickAmbientMode8OrStall30_6FCC58D0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fcc5b30, (m, pGame, pUnit, pAiParam) => MONAI_NestOrMeleeWanderThink_6FCC5B30_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fcc5c80, (m, pGame, pUnit, pAiParam) => MONAI_MinionSwitchToBaseAiThink_6FCC5C80_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
-  [0x6fcc5d40, MONAI_Stall200IfUnitHasRoom_6FCC5D40_113c],
+  [0x6fcc5d40, (m, pGame, pUnit, pAiParam) => MONAI_Stall200IfUnitHasRoom_6FCC5D40_113c(m, pGame, pUnit, pAiParam)],
   [0x6fcc5d70, (m, pGame, pUnit, pAiParam) => MONAI_MeleeSkillOrApproachWithTimerThink_6FCC5D70_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fcc6530, (m, pGame, pUnit, pAiParam) => MONAI_MeleeAndRangedSkillThink_6FCC6530_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fcc66e0, (m, pGame, pUnit, pAiParam) => MONAI_SiegeRunnerThink_6FCC66E0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
@@ -1013,7 +1017,7 @@ const K2_ALL_MONSTER_AI_THINK_HANDLERS_113C: ReadonlyArray<
   [0x6fccb580, (m, pGame, pUnit, pAiParam) => D2Game_6FCCB580_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fccc410, (m, pGame, pUnit, pAiParam) => D2Game_6FCCC410_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fccc8e0, (m, pGame, pUnit, pAiParam) => AI_MercOrShadowWarriorThink_6FCCC8E0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
-  [0x6fcd6c80, AIBAAL_NoopThink_6FCD6C80_113c],
+  [0x6fcd6c80, (m, pGame, pUnit, pAiParam) => AIBAAL_NoopThink_6FCD6C80_113c(m, pGame, pUnit, pAiParam)],
   [0x6fcd8460, (m, pGame, pUnit, pAiParam) => AIBAAL_CloneThink_6FCD8460_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fcd8610, (m, pGame, pUnit, pAiParam) => AIBAAL_ThroneRoomThink_6FCD8610_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
 ]
@@ -1461,6 +1465,7 @@ export function ensureKernelRuntimeHooksRegistered113c(): void {
   registerUnitEnterClientRoomSyncHook113c((m, pClient, pUnit, pGame) => {
     UNIT_SendFullUnitSyncToClient113c(m, pClient, pUnit, 0, undefined, pGame)
   })
+  registerMonsterCorpseNoDrawKillHook113c(SUNITDMG_ExecuteDeferredDeathDelayKill113c)
 }
 
 /**
@@ -1674,6 +1679,11 @@ export interface FallenSliceWorld113c {
     pKiller: number,
     row: MonStatsRow113c,
   ) => void
+  onMonsterArenaKillScore?: (
+    world: MonsterSliceWorldLike113c,
+    pMonster: number,
+    pKiller: number,
+  ) => void
 }
 
 function unitKey(type: number, id: number): string {
@@ -1809,15 +1819,6 @@ function SUNIT_ScheduleUnitModeAnimEventsFromMem113c(
 
 let inMonsterSeqStartDepth113c = 0
 
-function refreshLivingMonsterFootprintIfRoomGrid113c(m: Memory113c, pUnit: number): void {
-  if (pUnit === 0 || (m.u32(pUnit >>> 0) | 0) !== UNIT_MONSTER) return
-  if (SUNIT_IsDeadOrDying113c(m, pUnit) !== 0) return
-  const r = UNITS_GetRoom113c(m, pUnit) >>> 0
-  if (r !== 0 && m.u32((r + 0x20) >>> 0) !== 0) {
-    PATH_AddUnitCollisionFootprint113c(m, pUnit)
-  }
-}
-
 function preserveMonsterSameRoomCoordNode113c<T>(
   m: Memory113c,
   pUnit: number,
@@ -1828,8 +1829,6 @@ function preserveMonsterSameRoomCoordNode113c<T>(
   const pMonData = isMon ? (m.u32((pUnit + 0x14) >>> 0) >>> 0) : 0
   const coordBefore = preserveCoord && pMonData !== 0 ? (m.u32((pMonData + 0x50) >>> 0) >>> 0) : 0
   const roomBefore = coordBefore !== 0 ? (UNITS_GetRoom113c(m, pUnit) >>> 0) : 0
-  const modeBefore = isMon ? m.get(pUnit, D2UnitStrc.dwAnimMode) : 0
-  const flagsBefore = isMon ? m.get(pUnit, D2UnitStrc.dwFlags) : 0
   const res = fn()
   if (isMon) {
     if (
@@ -1843,14 +1842,6 @@ function preserveMonsterSameRoomCoordNode113c<T>(
         m.setU32((mdAfter + 0x50) >>> 0, coordBefore)
       }
     }
-    const modeAfter = m.get(pUnit, D2UnitStrc.dwAnimMode)
-    const flagsAfter = m.get(pUnit, D2UnitStrc.dwFlags)
-    if (
-      (modeAfter !== modeBefore || ((flagsAfter & 0x80000) !== 0 && (flagsBefore & 0x80000) === 0)) &&
-      !MONSTER_IsContinuousMode113c(m, pUnit, modeAfter)
-    ) {
-      refreshLivingMonsterFootprintIfRoomGrid113c(m, pUnit)
-    }
   }
   return res
 }
@@ -1863,7 +1854,6 @@ function startMonsterModeFromBridge113c(
   targetX: number,
   targetY: number,
 ): boolean {
-  refreshLivingMonsterFootprintIfRoomGrid113c(world.m, pUnit)
   if ((mode | 0) === 14) {
     if (pTargetUnit === 0 && targetX === 0 && targetY === 0) {
       const pMonData = world.m.get(pUnit, D2UnitStrc.pUnitData) >>> 0
@@ -2028,8 +2018,24 @@ function attachSliceWorldCallbacks113c(world: FallenSliceWorld113c): void {
   }
   if (world.onMonsterAwardKillExp === undefined) {
     world.onMonsterAwardKillExp = (_w, pMonster, pKiller, row) => {
+      if (inDeferMonsterQuestKillDepth113c > 0 && pKiller !== 0 && pMonster !== 0) {
+        const m = world.m
+        const pg = world.pGame
+        bindK2KernelGlobals113c(m)
+        SUNITDMG_DistributeExperience113c(m, pg, pKiller, pMonster, true)
+      } else {
+        awardMonsterKillExperienceWithMercK3_113c(world, pMonster, pKiller, row)
+      }
+    }
+  }
+  if (world.onMonsterArenaKillScore === undefined) {
+    world.onMonsterArenaKillScore = (_w, pMonster, pKiller) => {
       if (pKiller !== 0 && world.m.get(pKiller, D2UnitStrc.dwUnitType) === UNIT_PLAYER) {
-        if (inDeferMonsterQuestKillDepth113c === 0) {
+        if (
+          inDeferMonsterQuestKillDepth113c === 0 &&
+          pMonster !== 0 &&
+          ((world.m.u32((pMonster + 0xc4) >>> 0) >>> 31) & 1) === 0
+        ) {
           QUESTS_OnMonsterKill113c(world.m, world.pGame, pKiller, pMonster)
         }
         ARENA_GetPlayerArenaFlags113c(world.m, pKiller)
@@ -2111,9 +2117,6 @@ function attachSliceWorldCallbacks113c(world: FallenSliceWorld113c): void {
             ARENA_ProcessKillScoreUpdate113c(m, pg, pOwnerPlayer, pMonster)
           }
         }
-        SUNITDMG_DistributeExperience113c(m, pg, pKiller, pMonster, true)
-      } else {
-        awardMonsterKillExperienceWithMercK3_113c(world, pMonster, pKiller, row)
       }
     }
   }
@@ -2498,18 +2501,31 @@ function buildSliceMeleeCombatHooks113c(
       } else if (defType === UNIT_PLAYER) {
         const curMode = mem.get(pDef, D2UnitStrc.dwAnimMode) | 0
         if (curMode !== 0 && curMode !== 0x11) {
-          UNITS_ChangeAnimMode113c(mem, pDef, 0)
-          mem.setU32((pDef + 0xc4) >>> 0, (mem.u32((pDef + 0xc4) >>> 0) | 0x10000) >>> 0)
+          const installedTempArena = prepareArenaForPlayerDeath113c(mem, world.pGame, pDef)
+          PLAYER_StartModeOnUnit113c(
+            mem,
+            world.pGame,
+            pDef,
+            pAtt,
+            0,
+            0,
+            0,
+            0,
+            0,
+            undefined,
+            pAtt !== 0 ? (mem.u32(pAtt >>> 0) >>> 0) : 6,
+            pAtt !== 0 ? (mem.u32(((pAtt >>> 0) + 0x0c) >>> 0) >>> 0) : 0xffffffff,
+          )
+          cleanupUnusedTempDeathArena113c(mem, world.pGame, installedTempArena)
           const pu = world.pathUnitByPtr.get(pDef)
           if (pu !== undefined) {
-            pu.dwAnimMode = 0
+            pu.dwAnimMode = mem.get(pDef, D2UnitStrc.dwAnimMode) >>> 0
             pu.dwFlags = mem.get(pDef, D2UnitStrc.dwFlags) >>> 0
           }
         }
       }
     },
     onMonsterStartMode: (_mem, _pg, pDef, mode, pTarget) => {
-      refreshLivingMonsterFootprintIfRoomGrid113c(world.m, pDef)
       preserveMonsterSameRoomCoordNode113c(
         world.m,
         pDef,
@@ -2520,9 +2536,12 @@ function buildSliceMeleeCombatHooks113c(
         SKILLS_SetUsedSkillMemPort113c(world.m, pDef, 0)
       }
     },
-    onUnitFlagsUpdated: (_mem, pUnit, nextFlags) => {
+    onUnitFlagsUpdated: (mem, pUnit, nextFlags) => {
       const pu = world.pathUnitByPtr.get(pUnit)
-      if (pu !== undefined) pu.dwFlags = nextFlags
+      if (pu !== undefined) {
+        pu.dwFlags = nextFlags
+        pu.dwAnimMode = mem.get(pUnit, D2UnitStrc.dwAnimMode) >>> 0
+      }
     },
   }
 }
@@ -4064,10 +4083,10 @@ export function stepFallenSliceFrame113c(
   const nextFrame = ((m.get(pGame, D2GameStrc.dwGameFrame) >>> 0) + 1) >>> 0
   m.set(pGame, D2GameStrc.dwGameFrame, nextFrame)
   syncVirtualTickCountK3_113c(m, nextFrame)
-  if (hasHydratedItemTables113c(m)) {
+  if (hasHydratedItemTables113c(m) || world.hasFullDrlg === true) {
     GAME_StepActEnvironmentCycles113c(m, pGame)
     GAME_UpdateTickRateMetrics113c(m, pGame)
-    if (m.u32((pGame + 0x10f4) >>> 0) !== 0) {
+    if (hasHydratedItemTables113c(m) && m.u32((pGame + 0x10f4) >>> 0) !== 0) {
       QUESTS_StepQuestTimers113c(m, pGame)
     }
   }
@@ -4089,11 +4108,37 @@ export function stepFallenSliceFrame113c(
 
   const k2MeleeDotHooksBase: K2GapMeleeDotHooks113c = MISSILE_BuildK3Hooks113c(
     (_mem, _pg, pDefender, pAttacker) => {
-      if (m.get(pDefender, D2UnitStrc.dwUnitType) === UNIT_MONSTER) {
+      const defType = m.get(pDefender, D2UnitStrc.dwUnitType)
+      if (defType === UNIT_MONSTER) {
         const curMode = m.get(pDefender, D2UnitStrc.dwAnimMode)
         if (curMode !== 0 && curMode !== 12) {
           attachSliceWorldCallbacks113c(world)
           killMonsterWithQuestAfterDeath113c(world, pDefender, pAttacker)
+        }
+      } else if (defType === UNIT_PLAYER) {
+        const curMode = m.get(pDefender, D2UnitStrc.dwAnimMode) | 0
+        if (curMode !== 0 && curMode !== 0x11) {
+          const installedTempArena = prepareArenaForPlayerDeath113c(m, pGame, pDefender)
+          PLAYER_StartModeOnUnit113c(
+            m,
+            pGame,
+            pDefender,
+            pAttacker,
+            0,
+            0,
+            0,
+            0,
+            0,
+            undefined,
+            pAttacker !== 0 ? (m.u32(pAttacker >>> 0) >>> 0) : 6,
+            pAttacker !== 0 ? (m.u32(((pAttacker >>> 0) + 0x0c) >>> 0) >>> 0) : 0xffffffff,
+          )
+          cleanupUnusedTempDeathArena113c(m, pGame, installedTempArena)
+          const pu = world.pathUnitByPtr.get(pDefender)
+          if (pu !== undefined) {
+            pu.dwAnimMode = m.get(pDefender, D2UnitStrc.dwAnimMode) >>> 0
+            pu.dwFlags = m.get(pDefender, D2UnitStrc.dwFlags) >>> 0
+          }
         }
       }
     },
@@ -4506,6 +4551,14 @@ export function stepFallenSliceFrame113c(
           (m.get(pUnit, D2UnitStrc.dwAnimMode) >>> 0) === curPlrMode
         ) {
           PLAYER_FinishModeAndResetToNeutral113c(m, pGame, pUnit, arg14, arg18)
+          const puDone = world.pathUnitByPtr.get(pUnit)
+          if (puDone !== undefined) {
+            puDone.dwAnimMode = m.get(pUnit, D2UnitStrc.dwAnimMode) >>> 0
+            puDone.dwFlags = m.get(pUnit, D2UnitStrc.dwFlags) >>> 0
+          }
+          if (curPlrMode === 0) {
+            syncActRoomsAndUnitsIntoWorld113c(world)
+          }
         }
       } else if (evType === PLR_EVENT_STAMINA) {
         PLAYER_Event3_RegenTick113c(m, pGame, pUnit)
@@ -4809,8 +4862,12 @@ export function stepFallenSliceFrame113c(
           const pArenaUnit = pPlrData !== 0 ? (m.u32((pPlrData + 0x34) >>> 0) >>> 0) : 0
           const kc = world.playerKillsById.get(plrId)
           if (pArenaUnit !== 0 && pArenaCtrl !== 0) {
-            m.setU16(pArenaUnit, (kc !== undefined ? kc : 0) & 0xffff)
-            m.setU32((pArenaUnit + 4) >>> 0, 1)
+            if (m.u32((pArenaUnit + 4) >>> 0) === 0) {
+              m.setU16(pArenaUnit, (kc !== undefined ? kc : 0) & 0xffff)
+              m.setU32((pArenaUnit + 4) >>> 0, 1)
+            } else {
+              world.playerKillsById.set(plrId, m.u16(pArenaUnit) & 0xffff)
+            }
             m.setU32((pArenaCtrl + 8) >>> 0, (m.u32((pArenaCtrl + 8) >>> 0) | 0x400) >>> 0)
             world.dirtyKillPlayerIds.delete(plrId)
           }
@@ -5018,6 +5075,19 @@ export function stepFallenSliceFrame113c(
         DUNGEON_FreeRoomPortalList113c(m, r)
         r = m.u32((r + 0x7c) >>> 0) >>> 0
       }
+    }
+  }
+  // 0x6FC4E0EE..0x6FC4E101: `QUESTS_StepQuestTimers` (`0x6FC53B70`) runs every 20 frames on full-DRLG worlds.
+  if (
+    world.hasFullDrlg === true &&
+    !hasHydratedItemTables113c(m) &&
+    m.u32((pGame + 0x10f4) >>> 0) !== 0
+  ) {
+    // Disarm `armedSliceQuestTimerDefer` set by `GAME_UpdateTickRateMetrics113c` so
+    // `QUESTS_StepQuestTimers113c` executes directly here after `ACT_FreeAllActRoomPortalLists`.
+    flushDeferredSliceQuestTimers113c(m, pGame)
+    if (nextFrame % 20 === 0) {
+      QUESTS_StepQuestTimers113c(m, pGame)
     }
   }
   if (isFrameS2CTraceActive113c()) {

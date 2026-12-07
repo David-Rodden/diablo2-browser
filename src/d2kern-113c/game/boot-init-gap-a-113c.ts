@@ -4482,7 +4482,9 @@ const monsterSeqMode14Hooks113c = MISSILE_BuildK3Hooks113c(
     if (pDef !== 0 && isByteKnownInMem113c(m2, pDef) && m2.u32(pDef) === 1) {
       MONSTER_StartMode113c(m2, pg2, pDef, 0, pAtt, 0, 0)
     } else if (pDef !== 0 && isByteKnownInMem113c(m2, pDef) && m2.u32(pDef) === 0) {
+      const installedTempArena = prepareArenaForPlayerDeath113c(m2, pg2, pDef)
       PLAYER_StartModeOnUnit113c(m2, pg2, pDef, pAtt, 0)
+      cleanupUnusedTempDeathArena113c(m2, pg2, installedTempArena)
     }
   },
 )
@@ -4963,6 +4965,71 @@ function resolveEventKillerUnit113c(m: Memory113c, pGame: number, pEventUnit: nu
 }
 
 const TEMP_DEATH_ARENA_CTRL_VA_113C = 0x7fb94320
+const SGPT_ARENA_TXT_PTR_VA_GAP_A_113C = 0x6fdf1400
+
+/**
+ * Ensures `pPlayerData->pArenaUnit (+0x34)` and (when an F2 snapshot cleared `pGame + 0x1D28`
+ * while `Arena.txt` is hydrated) a temporary `D2ArenaStrc` (`dwFlags = 0x04`) exist before
+ * `PLAYER_StartModeOnUnit(..., PLRMODE_DEATH)` -> `0x6FC99E40` -> `0x6FCD2940`
+ * (`ARENA_ProcessKillScoreUpdate`), so `S2C 0x65` (`6501000000ffff`) is queued via `0x6FCD2D90` ->
+ * `0x6FCD2760` and cleaned up at end-of-frame by `ACT_FreeAllActRoomPortalLists113c`.
+ * No-op in live games where `pGame + 0x1D28` and `pPlayerData + 0x34` are already allocated.
+ */
+export function prepareArenaForPlayerDeath113c(
+  m: Memory113c,
+  pGame: number,
+  pPlayer: number,
+): boolean {
+  const g = pGame >>> 0
+  const plr = pPlayer >>> 0
+  if (plr !== 0 && isByteKnownInMem113c(m, (plr + 0x14) >>> 0)) {
+    const pPlrData = m.u32((plr + 0x14) >>> 0) >>> 0
+    if (pPlrData !== 0 && isByteKnownInMem113c(m, (pPlrData + 0x34) >>> 0)) {
+      let pArenaUnit = m.u32((pPlrData + 0x34) >>> 0) >>> 0
+      if (pArenaUnit === 0) {
+        pArenaUnit = m.alloc(8) >>> 0
+        m.fill(pArenaUnit, 8, 0)
+        m.setU32((pPlrData + 0x34) >>> 0, pArenaUnit)
+      } else if (!isByteKnownInMem113c(m, pArenaUnit)) {
+        m.fill(pArenaUnit, 8, 0)
+      }
+    }
+  }
+  if (
+    g !== 0 &&
+    isByteKnownInMem113c(m, (g + 0x1d28) >>> 0) &&
+    m.u32((g + 0x1d28) >>> 0) === 0 &&
+    isByteKnownInMem113c(m, SGPT_ARENA_TXT_PTR_VA_GAP_A_113C) &&
+    m.u32(SGPT_ARENA_TXT_PTR_VA_GAP_A_113C) !== 0
+  ) {
+    m.fill(TEMP_DEATH_ARENA_CTRL_VA_113C, 0x10, 0)
+    m.setU32((TEMP_DEATH_ARENA_CTRL_VA_113C + 0x08) >>> 0, 0x04)
+    m.setU32((g + 0x1d28) >>> 0, TEMP_DEATH_ARENA_CTRL_VA_113C)
+    return true
+  }
+  return false
+}
+
+/**
+ * Restores `pGame + 0x1D28 = 0` immediately if `prepareArenaForPlayerDeath113c` installed the
+ * temporary snapshot arena control block and `PLAYER_StartModeOnUnit(..., 0)` did not mark
+ * `ARENAFLAG_UPDATE (0x400)` (e.g., Werewolf/Werebear un-transform or rejected mode change).
+ */
+export function cleanupUnusedTempDeathArena113c(
+  m: Memory113c,
+  pGame: number,
+  installedTempArena: boolean,
+): void {
+  const g = pGame >>> 0
+  if (
+    installedTempArena &&
+    g !== 0 &&
+    (m.u32((g + 0x1d28) >>> 0) >>> 0) === TEMP_DEATH_ARENA_CTRL_VA_113C &&
+    (m.u32((TEMP_DEATH_ARENA_CTRL_VA_113C + 0x08) >>> 0) & 0x400) === 0
+  ) {
+    m.setU32((g + 0x1d28) >>> 0, 0)
+  }
+}
 
 function finalizeStubbedPlayerDeaths113c(
   m: Memory113c,
@@ -4989,24 +5056,10 @@ function finalizeStubbedPlayerDeaths113c(
       m.setU32((snap.pPlayer + 0xc4) >>> 0, (m.u32((snap.pPlayer + 0xc4) >>> 0) & ~0x10000) >>> 0)
     }
     m.setU32((snap.pPlayer + 0x10) >>> 0, snap.preMode)
-    const pPlrData = m.u32((snap.pPlayer + 0x14) >>> 0) >>> 0
-    if (pPlrData !== 0 && isByteKnownInMem113c(m, (pPlrData + 0x34) >>> 0)) {
-      let pArenaUnit = m.u32((pPlrData + 0x34) >>> 0) >>> 0
-      if (pArenaUnit === 0) {
-        pArenaUnit = m.alloc(8) >>> 0
-        m.fill(pArenaUnit, 8, 0)
-        m.setU32((pPlrData + 0x34) >>> 0, pArenaUnit)
-      } else if (!isByteKnownInMem113c(m, pArenaUnit)) {
-        m.fill(pArenaUnit, 8, 0)
-      }
-    }
-    if (pGame !== 0 && m.u32((pGame + 0x1d28) >>> 0) === 0) {
-      m.fill(TEMP_DEATH_ARENA_CTRL_VA_113C, 0x10, 0)
-      m.setU32((TEMP_DEATH_ARENA_CTRL_VA_113C + 0x08) >>> 0, 0x04)
-      m.setU32((pGame + 0x1d28) >>> 0, TEMP_DEATH_ARENA_CTRL_VA_113C)
-    }
+    const installedTempArena = prepareArenaForPlayerDeath113c(m, pGame, snap.pPlayer)
     const pKiller = resolveEventKillerUnit113c(m, pGame, pEventUnit)
     PLAYER_StartModeOnUnit113c(m, pGame >>> 0, snap.pPlayer, pKiller, 0, 0, 0, 0)
+    cleanupUnusedTempDeathArena113c(m, pGame, installedTempArena)
   }
 }
 

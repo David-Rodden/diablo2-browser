@@ -53,12 +53,14 @@ import {
   PLAYER_StoreLeftSkill113c,
   PLAYER_StoreRightSkill113c,
   QUESTRECORD_AllocRecord113c,
+  QUESTRECORD_CopyBufferToRecord113c,
   QUESTRECORD_CopyRecordToBuffer113c,
 } from '../../d2kern-113c/common/quest-record.ts'
 import {
   GDW_WAYPOINT_TABLE_COUNT_VA_113C,
   GW_WAYPOINT_TABLE_BASE_VA_113C,
   WAYPOINT_CopyAndValidateWaypointData113c,
+  WAYPOINT_LoadWaypointData113c,
   WAYPOINT_GetWaypointNoFromLevelId113c,
   WAYPOINT_GetWaypointState113c,
 } from '../../d2kern-113c/common/waypoint.ts'
@@ -901,6 +903,12 @@ export class D2gsKernelBridge113c {
   private readonly pSmallScratch: number
   private readonly adoptedSnapshot: boolean
   private readonly hasFullDrlgWorld: boolean
+  private preFrame2EnvState: {
+    readonly pEnv: number
+    readonly dwCycleIndex: number
+    readonly dwTicks: number
+    readonly bEclipse: number
+  } | null = null
 
   private nextClientId = 1
   private nextUnitId = 1
@@ -1633,11 +1641,14 @@ export class D2gsKernelBridge113c {
         continue
       }
       const loc = item.location ?? 0
-      // The real 1.13c loader creates item units in save-file order (item GUIDs `1..n` follow the
-      // `JM` list), and a save lists the equipped items first. Hand-built item lists may not, so
-      // equipped items (incl. the belt that validates 4-row belt slots) are still moved to the
-      // front and a cursor item to the back; everything else keeps its original order.
-      const locPriority = loc === 1 ? 0 : loc === 4 ? 2 : 1
+      // Real 1.13c `0x6FC74810` (`ITEMS_DeserializeAndPlaceItemListFromJMStream`) loads `.d2s`
+      // `JM` items in exact save-file order (assigning `dwUnitId` `1..N` sequentially). Real
+      // game saves routinely store belt potions/scrolls BEFORE equipped weapons/armor (e.g.
+      // `hp1[0..3], tsc, isc, sst`). Preserve exact save-file order so every item receives the
+      // identical `dwUnitId` as real `D2Game.dll`; only promote an equipped belt (`bodyLoc == 8`)
+      // if a hand-built list placed a row-2+ belt potion (`x >= 4`) before it, and keep any
+      // cursor item (`loc == 4`) last.
+      const locPriority = loc === 4 ? 2 : 1
       const nextIsFlat =
         i + 1 < items.length &&
         (items[i + 1]!.location === 6 || Boolean(items[i + 1]!.inSocket))
@@ -1650,7 +1661,20 @@ export class D2gsKernelBridge113c {
       groups.push({ host: item, children, locPriority, origIndex: groups.length })
     }
 
-    groups.sort((a, b) => a.locPriority - b.locPriority || a.origIndex - b.origIndex)
+    const firstRow2BeltPotIdx = groups.findIndex(
+      (g) => (g.host.location ?? 0) === 2 && (g.host.x ?? 0) >= 4,
+    )
+    const equippedBeltIdx = groups.findIndex(
+      (g) => (g.host.location ?? 0) === 1 && (g.host.equippedSlot ?? g.host.bodyLoc ?? 0) === 8,
+    )
+    const needsBeltFirst =
+      firstRow2BeltPotIdx !== -1 && equippedBeltIdx !== -1 && equippedBeltIdx > firstRow2BeltPotIdx
+
+    groups.sort((a, b) => {
+      const pa = needsBeltFirst && a.origIndex === equippedBeltIdx ? 0 : a.locPriority
+      const pb = needsBeltFirst && b.origIndex === equippedBeltIdx ? 0 : b.locPriority
+      return pa - pb || a.origIndex - b.origIndex
+    })
 
     const chunks: Uint8Array[] = []
     let socketChildCount = 0
@@ -2519,7 +2543,29 @@ export class D2gsKernelBridge113c {
     const m = this.m
     const pGame = this.pGame
     this.buildSliceWorld()
+    // Real SP logon order (`d2host-113c.c` steps 10-12):
+    //   Step 10 (Frame 1): `pAct[actIdx]` is NULL -> `pEnv->dwTicks` stays `0`.
+    //   Step 11 (`C2S 0x6B`): creates `pAct[actIdx]` and sends `0x03` + `0x53` with pre-Frame-2
+    //     `pEnv` state (`dwTicks == 0`).
+    //   Step 12 (Frame 2): `GAME_StepActEnvironmentCycles` steps `pEnv->dwTicks` (`0 -> 1` in Act 1),
+    //     so Frame 2177 reaches `0x880 = 2176` -> `S2C 0x53`.
+    // Because `resolveFreshDrlgSpawn` advances Frame 2 before `handleJoinGame` runs, capture the
+    // pre-Frame-2 `pEnv` tuple here so initial logon `0x53` emits `dwTicks == 0` while Frame 3+
+    // continues from the post-Frame-2 environment state.
+    const actSlotAddr = (pGame + 0xbc + this.actIdx * 4) >>> 0
+    const savedActPtr = m.u32(actSlotAddr) >>> 0
+    m.setU32(actSlotAddr, 0)
     GAME_UpdateGameFrame113c(m, pGame)
+    m.setU32(actSlotAddr, savedActPtr)
+    const pPreEnv = savedActPtr !== 0 ? m.u32((savedActPtr + 0x04) >>> 0) >>> 0 : 0
+    if (pPreEnv !== 0) {
+      this.preFrame2EnvState = {
+        pEnv: pPreEnv,
+        dwCycleIndex: m.u32(pPreEnv) >>> 0,
+        dwTicks: m.u32((pPreEnv + 0x08) >>> 0) >>> 0,
+        bEclipse: m.u32((pPreEnv + 0x30) >>> 0) >>> 0,
+      }
+    }
     GAME_UpdateGameFrame113c(m, pGame)
 
     const pAct = m.u32((pGame + 0xbc + this.actIdx * 4) >>> 0) >>> 0
@@ -4138,16 +4184,19 @@ export class D2gsKernelBridge113c {
       posY,
     )
 
-    // Quest join (`D2Game:0x6FC55090`, `bSkipRestore = 0` as at the save-load join sites
-    // `0x6FC76238` / `0x6FC7640E`): S2C `0x5E` / `0x28` / `0x29` (/ `0x89`) follow `0x59` and precede
-    // `0x03 LoadAct`, matching the captured D2GS join order.
-    QUESTS_OnClientJoinGame_6FC55090_113c(m, this.pGame, pPlayer, 0)
-
     // Save items are deserialized into `pPlayer->pInventory` (`0x6FC74810`) once the client knows
     // its player unit (`0x59`) and before the spawn rooms activate, so their unit/item seeds take
     // the game-seed rolls that follow the player's (real 1.13c join order: player, items, room
     // presets). Streaming `0x9C`/`0x9D` to the client stays in 5a.
+    // They are loaded before the quest join: `D2Game:0x6FC761A0` runs the whole save load
+    // (`0x6FC76201`, item list at `0x6FD0DC83`) and only then `0x6FC55090` (`0x6FC76238`), whose
+    // node callbacks look for quest items in the player's inventory (`0x6FC2E660`).
     this.loadInitialItemsIntoKernelInventory(entry)
+
+    // Quest join (`D2Game:0x6FC55090`, `bSkipRestore = 0` as at the save-load join sites
+    // `0x6FC76238` / `0x6FC7640E`): S2C `0x5E` / `0x28` / `0x29` (/ `0x89`) follow `0x59` and precede
+    // `0x03 LoadAct`, matching the captured D2GS join order.
+    QUESTS_OnClientJoinGame_6FC55090_113c(m, this.pGame, pPlayer, 0)
 
     // Saved hand skills are assigned as soon as the items (and their +skills) exist, i.e. before the
     // spawn rooms are synced: the real join burst lists a saved right-hand aura's `0xA8` with the
@@ -4190,7 +4239,26 @@ export class D2gsKernelBridge113c {
     }
 
     // 2. `0x03 LoadAct` (12B) + `0x53 EnvironmentSync` (10B) (`0x6FCBD610`)
-    CLIENT_SendLoadActAndEnvStatePackets_6FCBD610_113c(m, entry.pClient, this.pGame)
+    const preFrame2Env = this.frame === 2 ? this.preFrame2EnvState : null
+    if (preFrame2Env !== null) {
+      this.preFrame2EnvState = null
+      const pEnv = preFrame2Env.pEnv
+      const postCycleIndex = m.u32(pEnv) >>> 0
+      const postTicks = m.u32((pEnv + 0x08) >>> 0) >>> 0
+      const postEclipse = m.u32((pEnv + 0x30) >>> 0) >>> 0
+      m.setU32(pEnv, preFrame2Env.dwCycleIndex)
+      m.setU32((pEnv + 0x08) >>> 0, preFrame2Env.dwTicks)
+      m.setU32((pEnv + 0x30) >>> 0, preFrame2Env.bEclipse)
+      try {
+        CLIENT_SendLoadActAndEnvStatePackets_6FCBD610_113c(m, entry.pClient, this.pGame)
+      } finally {
+        m.setU32(pEnv, postCycleIndex)
+        m.setU32((pEnv + 0x08) >>> 0, postTicks)
+        m.setU32((pEnv + 0x30) >>> 0, postEclipse)
+      }
+    } else {
+      CLIENT_SendLoadActAndEnvStatePackets_6FCBD610_113c(m, entry.pClient, this.pGame)
+    }
 
     // 3. `0x07 RoomReveal` (`MapAdd`, 6B) (`0x6FCABF50`)
     if (useFullDrlg && pRoom !== 0) {
@@ -4613,11 +4681,13 @@ export class D2gsKernelBridge113c {
     }
     for (let d = 0; d < 3; d++) {
       const pQuestRec = QUESTRECORD_AllocRecord113c(m, 0) >>> 0
-      const pQuestBuf = m.u32(pQuestRec) >>> 0
       const initQuest = this.initialQuestBuffers[d as 0 | 1 | 2]
       for (let b = 0; b < 96; b++) {
-        m.setU8((pQuestBuf + b) >>> 0, initQuest[b]!)
+        m.setU8((this.pSmallScratch + b) >>> 0, initQuest[b]!)
       }
+      // `.d2s` `Woo!` load (`D2Game:0x6FD0B5A9` / `0x6FC73138`): `D2Common:0x6FD7D140` with
+      // `wSize = 0x60`, `bResetSessionBits = 1`.
+      QUESTRECORD_CopyBufferToRecord113c(m, pQuestRec, this.pSmallScratch, 0x60, 1)
       m.setU32((pPlayerData + 0x10 + d * 4) >>> 0, pQuestRec)
 
       const initWp = this.initialWaypointBuffers[d as 0 | 1 | 2]
@@ -4625,7 +4695,8 @@ export class D2gsKernelBridge113c {
         m.setU8((this.pSmallScratch + b) >>> 0, initWp[b]!)
       }
       const pWpData = m.alloc(0x10) >>> 0
-      WAYPOINT_CopyAndValidateWaypointData113c(m, this.pSmallScratch, pWpData)
+      // `.d2s` `WS` load (`D2Game:0x6FD0B52C` / `0x6FC7309D`): `D2Common:0x6FDB7D60`.
+      WAYPOINT_LoadWaypointData113c(m, pWpData, this.pSmallScratch)
       m.setU32((pPlayerData + 0x1c + d * 4) >>> 0, pWpData)
     }
     m.set(pPlayer, D2UnitStrc.pUnitData, pPlayerData)

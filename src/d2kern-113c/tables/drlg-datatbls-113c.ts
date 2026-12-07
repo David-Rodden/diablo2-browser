@@ -49,7 +49,7 @@ export const LVL_PREST_STRIDE_113C = 0x1b0
 export const LVL_TYPES_PTR_VA_113C = 0x6fdf141c
 export const LVL_TYPES_COUNT_VA_113C = 0x6fdf1428
 export const LVL_TYPES_COUNT_113C = 36
-export const LVL_TYPES_STRIDE_113C = 0x2ec
+export const LVL_TYPES_STRIDE_113C = 0x788
 
 export const PORTAL_LEVEL_IDS_PTR_VA_113C = 0x6fdf1420
 export const PORTAL_LEVEL_IDS_COUNT_VA_113C = 0x6fdf1424
@@ -387,21 +387,47 @@ const LVL_PREST_BIN_B64_113C =
   'vTwT/Obycf9st9jhIS7xiv851//+Pw=='
 
 const LVL_TYPES_BIN_B64_113C =
-  '7dzfTtswFAbwbQ80Qd+gDWuFVASinXaTm9PYbbMldnTsUHj7pZQGaWrs2iEDpC8XwM0Pn9ROv9j5' +
-  'c/ElfruAhYWFhYWF7bVdjZfjdDa/nYzn6fJ6/mORjjN7mS71TqXTQmv+LuxlhL1d/ZaZNZ3a2a5U' +
-  'mQxv97a2oinYpPf5g+yq22eN1UruqChOeFfNlqU0jpov3r6P2ppdn7XPLpu6Z6zr6gT32QnnYtPR' +
-  'UTgWYWFhYd3b14FzeOnJpQHysLWuHB8yl/rkvyvTfDahnFVku30yPCny9XoUWfPeXgbZGdODfCIW' +
-  '6eb5LxYRYyPRrLo6ydu/dd71MXvtYj+eTVy7zQEVPa6mzSEkVVy7lVYidn+rWohC9tjfSZBNmgFh' +
-  'nn8KDj33b9u1upTR/bujsgrrozeZcyTaWtqcHll95knI0g+Rw6/jeqA5HiwsLCwsLHK4O4f5qbLp' +
-  'hEzXnNRrPZNp9BUsLCwsLHK4O0t1zd4sHWBNu88a76HmMWfbiHOHZ9u07qBd9kYrMpaf0illJCLX' +
-  '4oa6Lt1nHR7HEywsLOynzOH3ysMJMVP2x6RrR9nOdu8KUtaMAtt9sSv9GL6/bc0rx9KD37KRNij/' +
-  'WysfcytUnNWOa0w4FmFhYWF75fCnzofoHO6Z/0vNtmYZcs/TWZk2wLlS266xlHNdIUthYWFhkcP/' +
-  'JYcHeH5o8BwesmbkMCwsLOyHzOGE7FYKLtJxYYOv0x5totdryWFzvKNdNPmgpIjKtJj58LHdTBd1' +
-  'GZb/febSvdb/jzVPWZpMBz270FquN52Xl3E8wcLCwr5nDlOmy1V7y7Q5//6h1u6/7I3lwBw+2Kud' +
-  '6qJe+7PqpF4bl+EHS0oQ5/JkFmNswsLCwsIG5HCv93hw3uQglalt/knsc/F93uPR530aQ72bCmMT' +
-  'FhYWFvbsHB4dcnifKd1v1HHbXx1z6HPspM4LEWkTUlTE2ppXsTXPyLpeeeK2NXHs/i62uoptd0nN' +
-  '+YqK7d+NVuE131FBmXz5FXSONno932l0GWtvpCGsw8PCwn4E+839vbWQO8m+MHXaZEvlKtJeW1nG' +
-  'tntPgkqp7AD3acHCwsLCwv5r/wI='
+  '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'
 
 const PORTAL_LEVEL_IDS_BIN_B64_113C = 'Y2RgYGAGYlYgZgdiaSCWBWJFIFYBYg0g1gZiXSDWA2JTIDYDYi8gbgNiAA=='
 
@@ -607,7 +633,7 @@ export function hydrateDrlgDataTablesIntoMemory113c(m: Memory113c): void {
     m.setU32(LVL_PREST_COUNT_VA_113C, LVL_PREST_COUNT_113C)
   }
 
-  // 3. `LvlTypes.bin` (`0x6FDF141C` ptr, `0x6FDF1428` cnt = 36, stride 0x2EC)
+  // 3. `LvlTypes.bin` (`0x6FDF141C` ptr, `0x6FDF1428` cnt = 36, stride 0x788)
   if (
     readU32IfLoaded113c(m, LVL_TYPES_PTR_VA_113C) === 0 ||
     readU32IfLoaded113c(m, LVL_TYPES_COUNT_VA_113C) < LVL_TYPES_COUNT_113C

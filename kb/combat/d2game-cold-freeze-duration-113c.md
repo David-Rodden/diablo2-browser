@@ -29,10 +29,21 @@
 
 ## 2. Cold & Freeze Duration Pipeline (`D2Game.dll`)
 
-### 2.1 Resistance Mitigation (`0x6FCFBD00`)
-Before applying elemental damage and durations to a defender:
-- `+0x1C` (`ColdDamage`) and `+0x20` (`ColdLen`) are mitigated by `STAT_COLDRESIST` (`43`, max `STAT_MAXCOLDRESIST` `44`, min `-100`).
-- `+0x40` (`FreezeLen`) is also scaled by `100 - ColdResist` at `0x6FCFC125..0x6FCFC167` (`FreezeLen - FreezeLen * ColdResist / 100`), dropping to `0` when `ColdResist >= 100` (`0x6FCFC10C`).
+### 2.1 Resistance Mitigation (`0x6FCFC0B0` -> `0x6FCFBD00` -> `0x6FCFB3C0`, Table `0x6FD22AB0`)
+Before `SUNITDMG_ApplyDamage` (`0x6FCFE0C0`) invokes `SUNITDMG_ApplyCold` (`0x6FCFC780`), `SUNITDMG_ApplyFreeze` (`0x6FCFDAC0`), or `SUNITDMG_ApplyPoison` (`0x6FCFCAB0`), `SUNITDMG_ApplyResistancesAndAbsorb` (`0x6FCFC0B0`) iterates the 12-row channel descriptor table at `D2Game.dll:0x6FD22AB0` (44 bytes per row) and calls `SUNITDMG_ApplySingleChannelResistance` (`0x6FCFBD00`) -> `SUNITDMG_GetEffectiveResistance` (`0x6FCFB3C0`) on every damage AND duration channel:
+
+| Row | `D2DamageStrc` Offset | Field | `resStat` | `maxResStat` | `pierceStat` | `drIdx` | `scalePvP` |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 3 | `+0x24` | `dwColdDamage` | `43` (`coldresist`) | `44` | `335` (`passive_cold_pierce`) | `2` (MDR) | `1` |
+| 5 | `+0x30` | `dwColdLen` | `43` (`coldresist`) | `44` | `335` (`passive_cold_pierce`) | `0` | `0` |
+| 6 | `+0x34` | `dwFrzLen` | `43` (`coldresist`) | `44` | `335` (`passive_cold_pierce`) | `0` | `0` |
+| 7 | `+0x2C` | `dwPoisLen` | `110` (`item_poisonlengthresist`) | `-1` | `336` (`passive_pois_pierce`) | `0` | `0` |
+
+Key consequences verified in `0x6FCFB3C0` / `0x6FCFBD00`:
+- Cold Mastery (`STAT_PASSIVE_COLD_PIERCE = 335`) pierces `dwColdLen (+0x30)` and `dwFrzLen (+0x34)` identically to `dwColdDamage (+0x24)` (e.g., Level 1 Cold Mastery `-20%` against a `0%` cold-resist monster scales a 50-frame chill to `60` frames and a 150-frame Ice Bolt chill to `180` frames).
+- Poison pierce (`STAT_PASSIVE_POIS_PIERCE = 336`) pierces `dwPoisLen (+0x2C)` via `STAT_ITEM_POISONLENGTHRESIST (110)` when `res < 100` (or against players/hirelings).
+- `SUNITDMG_ApplyCold` (`0x6FCFC780`) and `SUNITDMG_ApplyFreeze` (`0x6FCFDAC0`) do **not** re-apply cold resistance or pierce; they only divide monster durations by `DifficultyLevels.txt` `MonsterColdDivisor (+0x18)` / `MonsterFreezeDivisor (+0x14)`.
+- When `STATE_FREEZE (1)` expires (`Event 12`), its `fpRemove` callback `0x6FCFBD90` (`SUNITDMG_OnStunOrFreezeEndNeutralCallback`) clears GFX state `1` (`0xA9`), frees the unit's attacker combat list (`0x6FCFA750`), transitions anim mode to `1` (neutral), deletes pending `Event 2`s, and reschedules `Event 2` at `dwGameFrame + MonStats.nAiDelay[diff]` (default `15`).
 
 ### 2.2 `SUNITDMG_ApplyCold` (`0x6FCFC780`) — State `11` (`STATE_COLD`)
 1. Reads `coldLen` (`arg_4`, in frames at 25 fps). Returns `0` immediately if `coldLen <= 0`.

@@ -295,7 +295,15 @@ export async function rerecordPlayRecordings(
         : {}),
       ...(entry.cellId !== undefined ? { cellId: entry.cellId } : {}),
       ...(entry.group !== undefined ? { group: entry.group } : {}),
-      ...(entry.exceptionReason !== undefined ? { exceptionReason: entry.exceptionReason } : {}),
+      // A documented exception stays one only while the entry still diverges.
+      ...(entry.exceptionReason !== undefined && (firstFrame !== null || firstStateFrame !== null)
+        ? {
+            exceptionReason: entry.exceptionReason,
+            ...(entry.exceptionKbProof !== undefined
+              ? { exceptionKbProof: entry.exceptionKbProof }
+              : {}),
+          }
+        : {}),
       ...(entry.frozenAt !== undefined ? { frozenAt: entry.frozenAt } : {}),
     }
     nextRecordings.push(updatedEntry)

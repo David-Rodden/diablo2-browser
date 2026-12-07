@@ -472,6 +472,33 @@
       "why": "Pre-existing primitive coercion callback (.map/.filter/.every with Number/String/Boolean) on a non-literal array receiver; content-pinned to prevent custom-object builtin leaks."
     },
     {
+      "file": "tests/blizzard-stress.test.ts",
+      "enclosingSymbol": "<top-level>",
+      "category": "DYNAMIC_EVAL",
+      "sha256": "7c495b62f90af412ed7201d04b8eab069c6f7ef775480f9d14c5b2511944070e",
+      "statement": "const forceGc = vm.runInNewContext('gc') as () => void",
+      "allowedImporterPrefixes": [],
+      "why": "Memory stress test obtains the gc() hook; imports no kernel or trace code and cannot be imported."
+    },
+    {
+      "file": "tests/blizzard-stress.test.ts",
+      "enclosingSymbol": "<top-level>",
+      "category": "DYNAMIC_IMPORT",
+      "sha256": "07fbced3d01b009c8c48f3645348309be5b324aedcd7f836f7661d5eb7eea088",
+      "statement": "import v8 from 'node:v8'",
+      "allowedImporterPrefixes": [],
+      "why": "Memory stress test exposes GC via v8; imports no kernel or trace code and cannot be imported."
+    },
+    {
+      "file": "tests/blizzard-stress.test.ts",
+      "enclosingSymbol": "<top-level>",
+      "category": "DYNAMIC_IMPORT",
+      "sha256": "7a669304df3e8daff420123ed2e78e5186954269b51e53c1439d2dc2c4cc80fc",
+      "statement": "import vm from 'node:vm'",
+      "allowedImporterPrefixes": [],
+      "why": "Memory stress test obtains the gc() hook; imports no kernel or trace code and cannot be imported."
+    },
+    {
       "file": "tests/boot-progress.test.ts",
       "enclosingSymbol": "createMockDomEnvironment",
       "category": "GLOBAL_ESCAPE",

@@ -19,19 +19,15 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createMapServiceAreaLevelSource } from '../../src/client/map/map-service-area-source.ts'
 import { getExpThreshold113c } from '../../src/common/progression/experience-113c.ts'
-import { UNITS_GetX113c, UNITS_GetY113c } from '../../src/d2kern-113c/common/unit.ts'
-import { D2UnitStrc } from '../../src/d2kern-113c/mem/layout.generated.ts'
 import {
   ITEM_FLAG_COMPACT,
   ITEM_FLAG_IDENTIFIED,
-  asSubTile,
   asUnitId,
   createDefaultQuestData,
   createDefaultWaypointData,
   decode0x28QuestInfo,
   decode0x63WaypointMenu,
   encodeC2sInteract,
-  encodeC2sMove,
   encodeC2sRequestQuestData,
   getDefault113cItemDataTables,
   hexToBytes,
@@ -56,6 +52,14 @@ import {
 import { WAYPOINT_AREA_IDS_113C } from '../../src/server/net/d2gs-kernel-bridge-113c.ts'
 import { createAreaBootstrapResolver } from '../../src/server/world/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../lib/node-map-loader.ts'
+import { BotDriver } from './bot/bot-driver.ts'
+import {
+  readActiveUnits,
+  readGeneratedLevelRooms,
+  type ObservedObject,
+  type ObservedPoint,
+} from './bot/kernel-observer.ts'
+import { chebyshevDist } from './bot/pathfinder.ts'
 import {
   buildOracleScenarioJson,
   compareOracleWithRecording,
@@ -121,6 +125,7 @@ const ALLOWED_PREREQ_ITEM_SPEC_KEYS: ReadonlySet<string> = new Set([
   'bodyLoc',
   'quality',
   'ilvl',
+  'quantity',
 ])
 
 const ALLOWED_SPEC_WRAPPER_KEYS: ReadonlySet<string> = new Set(['specs'])
@@ -130,6 +135,7 @@ export interface PrereqSaveItemSpec {
   readonly bodyLoc?: number | undefined
   readonly quality?: number | undefined
   readonly ilvl?: number | undefined
+  readonly quantity?: number | undefined
 }
 
 export interface PrereqSaveSpec {
@@ -164,6 +170,15 @@ export interface HeadlessSaveVerificationReport {
   readonly s2c28QuestWords: readonly number[]
   readonly s2c52Seen: boolean
   readonly s2c63WaypointIndices: readonly number[]
+  /** Waypoint indices set in the `.d2s` bytes for the active difficulty, before any click. */
+  readonly savedWaypointIndices: readonly number[]
+  /** Waypoint index of the town the character loads into (the waypoint the verifier operates). */
+  readonly townWaypointIndex: number
+  /**
+   * `true` when the `.d2s` did not have the town waypoint bit and the verifier's `C2S 0x13` on the
+   * town waypoint set it, so `s2c63WaypointIndices` holds one index more than `savedWaypointIndices`.
+   */
+  readonly townWaypointActivatedByClick: boolean
   readonly dllFirstPacketDivergence: number | null
   readonly dllFirstStateDivergence: number | null
   readonly matchedItemCodes: readonly string[]
@@ -216,6 +231,25 @@ export function readUnlockedWaypointIndices113c(
     }
   }
   return indices
+}
+
+/**
+ * Waypoint indices the real DLL holds in memory right after loading a `.d2s`, before any click.
+ *
+ * Per-difficulty slot load (`D2Game` `0x6FD0B4E0` / `0x6FC73040` -> `D2Common.#10979`
+ * `0x6FDB7D60`, `kb/save/d2s-quests-waypoints-layout-113c.md` §3): the 16-byte slot is copied; a
+ * slot whose header is `0x0000` or `0x0101` (not the current `0x0102`) has its saved bits dropped;
+ * then waypoint-table entry 0 (index 0, Rogue Encampment) is always OR-ed in. The current Act's
+ * town waypoint is NOT added by the load.
+ */
+export function readLoadedWaypointIndices113c(
+  parsed: D2sDecodedCharacterSave,
+  difficulty: 0 | 1 | 2,
+): number[] {
+  const wpSlice = parsed.waypoints[difficulty]
+  const header = wpSlice.byteLength >= 2 ? wpSlice[0]! | (wpSlice[1]! << 8) : 0
+  const saved = header === 0x0102 ? readUnlockedWaypointIndices113c(parsed, difficulty) : []
+  return Array.from(new Set([0, ...saved])).sort((a, b) => a - b)
 }
 
 /** Resolve the canonical real-DLL base `.d2s` path when `spec.baseSave` is omitted. */
@@ -357,11 +391,32 @@ export function validatePrereqSaveItemSpec(
     ilvl = raw.ilvl
   }
 
+  let quantity: number | undefined
+  if (raw.quantity !== undefined) {
+    if (
+      typeof raw.quantity !== 'number' ||
+      !Number.isInteger(raw.quantity) ||
+      raw.quantity < 0 ||
+      raw.quantity > 511
+    ) {
+      throw new RangeError(
+        `Invalid ${label}.quantity=${String(raw.quantity)} (expected 9-bit integer 0..511)`,
+      )
+    }
+    if (bodyLoc !== undefined) {
+      throw new RangeError(
+        `Invalid ${label}: quantity cannot be combined with equipped bodyLoc=${String(bodyLoc)}`,
+      )
+    }
+    quantity = raw.quantity
+  }
+
   return {
     code: trimmedCode,
     ...(bodyLoc !== undefined ? { bodyLoc } : {}),
     ...(quality !== undefined ? { quality } : {}),
     ...(ilvl !== undefined ? { ilvl } : {}),
+    ...(quantity !== undefined ? { quantity } : {}),
   }
 }
 
@@ -751,6 +806,11 @@ function buildInventoryItemData(
   }
 
   const nextId = existingItems.length + 1
+  if (specItem.quantity !== undefined && !meta.stackable) {
+    throw new RangeError(
+      `Invalid item quantity=${String(specItem.quantity)} for non-stackable item "${code}"`,
+    )
+  }
   if (meta.compactSave) {
     const flags = (ITEM_FLAG_COMPACT | ITEM_FLAG_IDENTIFIED) >>> 0
     return {
@@ -803,6 +863,8 @@ function buildInventoryItemData(
   const flags = ITEM_FLAG_IDENTIFIED >>> 0
   const defense = meta.kind === 'armor' ? Math.max(1, meta.minDefense) : undefined
   const maxDurability = meta.hasDurability ? 12 : undefined
+  const quantity = meta.stackable ? (specItem.quantity ?? 1) : undefined
+  const tomeData = code === 'tbk' || code === 'ibk' ? (code === 'ibk' ? 1 : 0) : undefined
   return {
     id: asUnitId(nextId),
     itemId: asUnitId(nextId),
@@ -851,6 +913,8 @@ function buildInventoryItemData(
     ...(maxDurability !== undefined
       ? { maxDurability, curDurability: maxDurability, durability: maxDurability }
       : {}),
+    ...(tomeData !== undefined ? { tomeData } : {}),
+    ...(quantity !== undefined ? { quantity } : {}),
     stats: [],
     setBonusStats: [],
     runewordStats: [],
@@ -1075,6 +1139,7 @@ function assertItemsPresentInSave(
     readonly bodyLoc: number
     readonly compact: boolean
     readonly quality?: number | undefined
+    readonly quantity?: number | undefined
   }[],
   expectedItems: readonly PrereqSaveItemSpec[],
   contextLabel: string,
@@ -1090,12 +1155,13 @@ function assertItemsPresentInSave(
       if (it.code.trim() !== reqCode) continue
       if (req.bodyLoc !== undefined && it.bodyLoc !== req.bodyLoc) continue
       if (req.quality !== undefined && !it.compact && it.quality !== req.quality) continue
+      if (req.quantity !== undefined && it.quantity !== req.quantity) continue
       matchedIdx = j
       break
     }
     if (matchedIdx < 0) {
       throw new Error(
-        `${contextLabel}: missing requested item[${String(i)}] code="${reqCode}" bodyLoc=${String(req.bodyLoc ?? 'any')} quality=${String(req.quality ?? 'any')}`,
+        `${contextLabel}: missing requested item[${String(i)}] code="${reqCode}" bodyLoc=${String(req.bodyLoc ?? 'any')} quality=${String(req.quality ?? 'any')} quantity=${String(req.quantity ?? 'any')}`,
       )
     }
     used[matchedIdx] = 1
@@ -1157,164 +1223,89 @@ export function assertSaveMatchesSpecPostWriteback(
   }
 }
 
-interface CollisionRoomSnapshot {
-  readonly x: number
-  readonly y: number
-  readonly w: number
-  readonly h: number
-  readonly masks: Uint16Array
+/**
+ * Waypoint indices the real DLL must report in `S2C 0x63` after the verifier operates the town
+ * waypoint of the Act the save loads into.
+ *
+ * Operating a waypoint object (`Objects.txt` `OperateFn 23`) calls `WAYPOINT_ActivateWaypoint`
+ * (`D2Common.#11154`, `0x6FDB7C20`, `kb/save/d2s-quests-waypoints-layout-113c.md` §3) for that
+ * waypoint before the menu packet is built, so the town bit is always present in `S2C 0x63` even
+ * when the `.d2s` bytes do not have it.
+ *
+ * - With `specUnlockWaypointAreaIds`: exactly the spec's set. The spec is the author's statement
+ *   of the in-game result and must itself list the town.
+ * - Without a spec: the waypoints the DLL holds after load (`readLoadedWaypointIndices113c`) plus
+ *   the town waypoint index, for every Act.
+ */
+export function computeExpectedWaypointMenuIndices113c(
+  loadedWaypointIndices: readonly number[],
+  townWaypointIndex: number,
+  specUnlockWaypointAreaIds?: readonly number[] | undefined,
+): number[] {
+  const indices =
+    specUnlockWaypointAreaIds !== undefined
+      ? specUnlockWaypointAreaIds.map((id) => requireWaypointIndexForAreaId113c(id))
+      : [...loadedWaypointIndices, townWaypointIndex]
+  return Array.from(new Set(indices)).sort((a, b) => a - b)
 }
 
-function findTownWaypointAndRooms(adapter: LocalKernelD2gsAdapter113c): {
-  readonly wpUnitId: number
-  readonly wpX: number
-  readonly wpY: number
-  readonly rooms: readonly CollisionRoomSnapshot[]
-} {
-  const m = adapter.bridge.m
-  const pGame = adapter.bridge.pGame >>> 0
-  const actIdx = adapter.bridge.currentAct
-  const pAct = m.u32((pGame + 0xbc + actIdx * 4) >>> 0) >>> 0
-  if (pAct === 0) {
-    throw new Error(`No active D2ActStrc for act=${String(actIdx)}`)
-  }
-  const rooms: CollisionRoomSnapshot[] = []
-  let wpUnitId = 0
-  let wpX = 0
-  let wpY = 0
-  let pRoom = m.u32((pAct + 0x10) >>> 0) >>> 0
-  let roomGuard = 0
-  while (pRoom !== 0 && roomGuard++ < 512) {
-    const pGrid = m.u32((pRoom + 0x20) >>> 0) >>> 0
-    if (pGrid !== 0) {
-      const gx = m.u32(pGrid) | 0
-      const gy = m.u32((pGrid + 0x04) >>> 0) | 0
-      const gw = m.u32((pGrid + 0x08) >>> 0) | 0
-      const gh = m.u32((pGrid + 0x0c) >>> 0) | 0
-      const pMap = m.u32((pGrid + 0x20) >>> 0) >>> 0
-      if (gw > 0 && gh > 0 && gw <= 256 && gh <= 256 && pMap !== 0) {
-        const masks = new Uint16Array(gw * gh)
-        for (let k = 0; k < masks.length; k++) {
-          masks[k] = m.u16((pMap + k * 2) >>> 0)
-        }
-        rooms.push({ x: gx, y: gy, w: gw, h: gh, masks })
-      }
-    }
-
-    let pUnit = m.u32((pRoom + 0x74) >>> 0) >>> 0
-    let unitGuard = 0
-    while (pUnit !== 0 && unitGuard++ < 2048) {
-      const uType = m.get(pUnit, D2UnitStrc.dwUnitType)
-      const uClass = m.get(pUnit, D2UnitStrc.dwClassId)
-      if (uType === 2 && TOWN_WAYPOINT_CLASS_IDS.has(uClass) && wpUnitId === 0) {
-        wpUnitId = m.get(pUnit, D2UnitStrc.dwUnitId) >>> 0
-        wpX = UNITS_GetX113c(m, pUnit)
-        wpY = UNITS_GetY113c(m, pUnit)
-      }
-      pUnit = m.u32((pUnit + 0xe8) >>> 0) >>> 0
-    }
-
-    pRoom = m.u32((pRoom + 0x7c) >>> 0) >>> 0
-  }
-
-  if (wpUnitId === 0) {
-    throw new Error(`Town waypoint object not found in active rooms (areaId=${String(adapter.bridge.currentAreaId)})`)
-  }
-  return { wpUnitId, wpX, wpY, rooms }
+function findActiveTownWaypoint(
+  adapter: LocalKernelD2gsAdapter113c,
+  areaId: number,
+): ObservedObject | undefined {
+  const units = readActiveUnits(adapter)
+  return units.objects.find(
+    (o) => o.levelId === areaId && TOWN_WAYPOINT_CLASS_IDS.has(o.classId),
+  )
 }
 
-function isSubtileWalkable(rooms: readonly CollisionRoomSnapshot[], x: number, y: number): boolean {
-  for (let i = 0; i < rooms.length; i++) {
-    const r = rooms[i]!
-    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) {
-      const mask = r.masks[(y - r.y) * r.w + (x - r.x)]!
-      return (mask & 0x0001) === 0
-    }
-  }
-  return false
-}
-
-function computeWalkPathToTarget(
-  rooms: readonly CollisionRoomSnapshot[],
-  startX: number,
-  startY: number,
-  goalX: number,
-  goalY: number,
-): readonly (readonly [number, number])[] {
-  const minX = Math.min(startX, goalX) - 32
-  const maxX = Math.max(startX, goalX) + 32
-  const minY = Math.min(startY, goalY) - 32
-  const maxY = Math.max(startY, goalY) + 32
-  const spanX = maxX - minX + 1
-  const spanY = maxY - minY + 1
-  const total = spanX * spanY
-  const visited = new Uint8Array(total)
-  const parent = new Int32Array(total)
-  parent.fill(-1)
-
-  const encode = (x: number, y: number): number => (y - minY) * spanX + (x - minX)
-  const startIdx = encode(startX, startY)
-  const queue = new Int32Array(total)
-  let head = 0
-  let tail = 0
-  visited[startIdx] = 1
-  queue[tail++] = startIdx
-
-  let goalIdx = -1
-  const dirs: readonly (readonly [number, number])[] = [
-    [1, 0],
-    [-1, 0],
-    [0, 1],
-    [0, -1],
-    [1, 1],
-    [1, -1],
-    [-1, 1],
-    [-1, -1],
-  ]
-
-  while (head < tail) {
-    const cur = queue[head++]!
-    const cx = minX + (cur % spanX)
-    const cy = minY + Math.floor(cur / spanX)
-    if (Math.max(Math.abs(cx - goalX), Math.abs(cy - goalY)) <= 3) {
-      goalIdx = cur
-      break
-    }
-    for (let d = 0; d < dirs.length; d++) {
-      const nx = cx + dirs[d]![0]
-      const ny = cy + dirs[d]![1]
-      if (nx < minX || nx > maxX || ny < minY || ny > maxY) continue
-      const nIdx = encode(nx, ny)
-      if (visited[nIdx] !== 0) continue
-      if (!isSubtileWalkable(rooms, nx, ny)) continue
-      visited[nIdx] = 1
-      parent[nIdx] = cur
-      queue[tail++] = nIdx
-    }
-  }
-
-  if (goalIdx < 0) {
-    throw new Error(
-      `No walkable town path found from (${String(startX)},${String(startY)}) to waypoint (${String(goalX)},${String(goalY)})`,
+function findRoom2TownWaypointPreset(
+  adapter: LocalKernelD2gsAdapter113c,
+  areaId: number,
+): ObservedPoint | null {
+  const room2s = readGeneratedLevelRooms(adapter, areaId)
+  for (let i = 0; i < room2s.length; i++) {
+    const pre = room2s[i]!.presets.find(
+      (p) => p.unitType === 2 && TOWN_WAYPOINT_CLASS_IDS.has(p.classId),
     )
+    if (pre !== undefined) {
+      return { x: pre.x, y: pre.y }
+    }
   }
+  return null
+}
 
-  const rev: (readonly [number, number])[] = []
-  let cur = goalIdx
-  while (cur !== -1 && cur !== startIdx) {
-    const cx = minX + (cur % spanX)
-    const cy = minY + Math.floor(cur / spanX)
-    rev.push([cx, cy])
-    cur = parent[cur]!
+function computeTownRoom2Center(
+  adapter: LocalKernelD2gsAdapter113c,
+  areaId: number,
+): ObservedPoint | null {
+  const room2s = readGeneratedLevelRooms(adapter, areaId)
+  if (room2s.length === 0) return null
+  let minX = Number.MAX_SAFE_INTEGER
+  let minY = Number.MAX_SAFE_INTEGER
+  let maxX = Number.MIN_SAFE_INTEGER
+  let maxY = Number.MIN_SAFE_INTEGER
+  for (let i = 0; i < room2s.length; i++) {
+    const r = room2s[i]!
+    if (r.subX < minX) minX = r.subX
+    if (r.subY < minY) minY = r.subY
+    if (r.subX + r.subW > maxX) maxX = r.subX + r.subW
+    if (r.subY + r.subH > maxY) maxY = r.subY + r.subH
   }
-  rev.reverse()
-  return rev
+  return { x: (minX + maxX) >> 1, y: (minY + maxY) >> 1 }
 }
 
 /**
  * Pure TS helper: drives `LocalKernelD2gsAdapter113c` from spawn to the town waypoint on a `.d2s`
- * save, injects F3+ `C2S 0x40` (RequestQuestLog) and `C2S 0x13` (Interact town waypoint), and
- * exports a deterministic `PlayRecordingBundle113c` verified via byte-identical TS replay.
+ * save across ALL 5 Act towns (`L1` Obj 119, `L40` Obj 156, `L75` Obj 237, `L103` Obj 398,
+ * `L109` Obj 429), injects F3+ `C2S 0x40` (RequestQuestLog) and `C2S 0x13` (Interact town
+ * waypoint), and exports a deterministic `PlayRecordingBundle113c` verified via byte-identical TS
+ * replay.
+ *
+ * When a town waypoint is outside the initial spawn `Room1` ring (Act 2 `L40` Lut Gholein and
+ * Act 3 `L75` Kurast Docks), locates its `Room2` preset (or walks progressively through town via
+ * `C2S 0x03` as `Room1`s and preset units stream in) until the waypoint spawns in `Room1`, then
+ * walks adjacent via live A* without any ±32 bounding clamp and emits `C2S 0x13`.
  */
 export function buildHeadlessVerificationRecording(
   d2sBytes: Uint8Array,
@@ -1327,6 +1318,8 @@ export function buildHeadlessVerificationRecording(
 ): {
   readonly bundle: PlayRecordingBundle113c
   readonly wpUnitId: number
+  /** `Levels.txt` id of the town the character loaded into; its waypoint is the one operated. */
+  readonly townAreaId: number
   readonly tsQuestWords: readonly number[]
   readonly tsWaypointIndices: readonly number[]
   readonly ts52Seen: boolean
@@ -1356,57 +1349,113 @@ export function buildHeadlessVerificationRecording(
     adapter.bridge.stepFrame()
   }
 
-  // Locate town waypoint and walk to it via genuine C2S 0x03 RunToLocation packets.
-  const { wpUnitId, wpX, wpY, rooms } = findTownWaypointAndRooms(adapter)
-  const m = adapter.bridge.m
-  const pPlayer = adapter.handle.getPlayerPtr()
-  const startX = UNITS_GetX113c(m, pPlayer)
-  const startY = UNITS_GetY113c(m, pPlayer)
-  const path = computeWalkPathToTarget(rooms, startX, startY, wpX, wpY)
+  // Discover and walk progressively to the town waypoint via genuine C2S 0x03 packets across all 5 Acts.
+  const driver = new BotDriver(adapter, { maxFrames: 1200 })
+  const townAreaId = driver.currentAreaId
+  const allowedTownLevels: ReadonlySet<number> = new Set([townAreaId])
 
-  const stride = 6
-  const waypointsToWalk: (readonly [number, number])[] = []
-  for (let i = stride - 1; i < path.length; i += stride) {
-    waypointsToWalk.push(path[i]!)
-  }
-  if (path.length > 0) {
-    const last = path[path.length - 1]!
-    const prev = waypointsToWalk[waypointsToWalk.length - 1]
-    if (prev === undefined || prev[0] !== last[0] || prev[1] !== last[1]) {
-      waypointsToWalk.push(last)
-    }
-  }
-
-  for (let i = 0; i < waypointsToWalk.length; i++) {
-    const step = waypointsToWalk[i]!
-    adapter.bridge.feedC2SPacket(
-      clientId,
-      encodeC2sMove(true, { x: asSubTile(step[0]), y: asSubTile(step[1]) }),
-    )
-    for (let f = 0; f < 10; f++) {
-      adapter.bridge.stepFrame()
-      const px = UNITS_GetX113c(m, pPlayer)
-      const py = UNITS_GetY113c(m, pPlayer)
-      if (Math.max(Math.abs(px - step[0]), Math.abs(py - step[1])) <= 2) {
-        break
+  let wp = findActiveTownWaypoint(adapter, townAreaId)
+  if (wp === undefined) {
+    let preset = findRoom2TownWaypointPreset(adapter, townAreaId)
+    if (preset === null) {
+      // In large preset towns (`L40` Lut Gholein, `L75` Kurast Docks), distant Room2 `pPresetUnits`
+      // stream in as the player approaches town center. Walk toward the Room2 center first.
+      const center = computeTownRoom2Center(adapter, townAreaId)
+      if (center !== null) {
+        driver.walkTo(center.x, center.y, {
+          arrivalRadius: 6,
+          maxFrames: 260,
+          allowedLevelIds: allowedTownLevels,
+          engageBlockingMonsters: false,
+          stopWhen: () =>
+            findActiveTownWaypoint(adapter, townAreaId) !== undefined ||
+            findRoom2TownWaypointPreset(adapter, townAreaId) !== null,
+        })
       }
+      wp = findActiveTownWaypoint(adapter, townAreaId)
+      preset = findRoom2TownWaypointPreset(adapter, townAreaId)
+    }
+
+    if (wp === undefined && preset === null) {
+      // Fallback: systematically sweep town Room2s until the waypoint spawns or its preset loads.
+      driver.exploreCurrentLevel({
+        maxFrames: 500,
+        engageMonsters: false,
+        engageBlockingMonsters: false,
+        walkMaxFramesPerRoom: 80,
+        stopWhen: () =>
+          findActiveTownWaypoint(adapter, townAreaId) !== undefined ||
+          findRoom2TownWaypointPreset(adapter, townAreaId) !== null,
+      })
+      wp = findActiveTownWaypoint(adapter, townAreaId)
+      preset = findRoom2TownWaypointPreset(adapter, townAreaId)
+    }
+
+    if (wp === undefined && preset !== null) {
+      driver.walkTo(preset.x, preset.y, {
+        arrivalRadius: 5,
+        maxFrames: 320,
+        allowedLevelIds: allowedTownLevels,
+        engageBlockingMonsters: false,
+        stopWhen: () => {
+          const loaded = findActiveTownWaypoint(adapter, townAreaId)
+          if (loaded === undefined) return false
+          const pNow = driver.observePlayer()
+          return chebyshevDist(pNow.x, pNow.y, loaded.x, loaded.y) <= 12
+        },
+      })
+      wp = findActiveTownWaypoint(adapter, townAreaId)
     }
   }
+
+  if (wp === undefined) {
+    throw new Error(
+      `Town waypoint object not found in active or generated town rooms (areaId=${String(townAreaId)})`,
+    )
+  }
+
+  driver.walkTo(wp.x, wp.y, {
+    arrivalRadius: 3,
+    maxFrames: 320,
+    allowedLevelIds: allowedTownLevels,
+    engageBlockingMonsters: false,
+  })
 
   // Ensure arrival within waypoint interact radius before sending C2S 0x13.
+  wp = findActiveTownWaypoint(adapter, townAreaId) ?? wp
   for (let f = 0; f < 25; f++) {
-    const px = UNITS_GetX113c(m, pPlayer)
-    const py = UNITS_GetY113c(m, pPlayer)
-    if (Math.max(Math.abs(px - wpX), Math.abs(py - wpY)) <= 4) {
+    const plr = driver.observePlayer()
+    if (chebyshevDist(plr.x, plr.y, wp.x, wp.y) <= 4) {
       break
     }
     adapter.bridge.stepFrame()
   }
 
-  adapter.bridge.feedC2SPacket(
-    clientId,
-    encodeC2sInteract({ unitType: 'object', id: asUnitId(wpUnitId) }),
-  )
+  const wpUnitId = wp.unitId
+  // If a town waypoint spawns unlit (`animMode === 0`), activate it first (`0 -> 1`) before opening S2C 0x63.
+  if (wp.animMode === 0) {
+    adapter.bridge.feedC2SPacket(
+      clientId,
+      encodeC2sInteract({ unitType: 'object', id: asUnitId(wpUnitId) }),
+    )
+    for (let f = 0; f < 10; f++) {
+      adapter.bridge.stepFrame()
+      const fresh = findActiveTownWaypoint(adapter, townAreaId)
+      if (fresh !== undefined && fresh.animMode !== 0) break
+    }
+  }
+
+  const plrBeforeInteract = driver.observePlayer()
+  if (
+    !plrBeforeInteract.isInteracting ||
+    plrBeforeInteract.interactType !== 2 ||
+    plrBeforeInteract.interactUnitId !== wpUnitId
+  ) {
+    adapter.bridge.feedC2SPacket(
+      clientId,
+      encodeC2sInteract({ unitType: 'object', id: asUnitId(wpUnitId) }),
+    )
+  }
   for (let f = 0; f < 10; f++) {
     adapter.bridge.stepFrame()
   }
@@ -1459,6 +1508,7 @@ export function buildHeadlessVerificationRecording(
   return {
     bundle,
     wpUnitId,
+    townAreaId,
     tsQuestWords,
     tsWaypointIndices,
     ts52Seen,
@@ -1515,14 +1565,8 @@ export async function verifySaveOnHeadlessDll(
     }
     assertItemsPresentInSave(parsed.items, validatedExpected.items, `verifySaveOnHeadlessDll (${saveAbs})`)
   }
-  const expectedWpIndices =
-    validatedExpected?.unlockWaypointAreaIds !== undefined
-      ? Array.from(
-          new Set(
-            validatedExpected.unlockWaypointAreaIds.map((id) => requireWaypointIndexForAreaId113c(id)),
-          ),
-        ).sort((a, b) => a - b)
-      : readUnlockedWaypointIndices113c(parsed, parsed.activeDifficulty)
+  const savedWaypointIndices = readUnlockedWaypointIndices113c(parsed, parsed.activeDifficulty)
+  const loadedWaypointIndices = readLoadedWaypointIndices113c(parsed, parsed.activeDifficulty)
 
   const expectedQuestWords: number[] = Array.from(parsed.quests[parsed.activeDifficulty]).map(
     (w, idx) => normalizeQuestWordForLoad113c(idx, w),
@@ -1549,6 +1593,13 @@ export async function verifySaveOnHeadlessDll(
     seed: options.seed ?? DEFAULT_VERIFY_SEED,
     tables,
   })
+
+  const townWaypointIndex = requireWaypointIndexForAreaId113c(rec.townAreaId)
+  const expectedWpIndices = computeExpectedWaypointMenuIndices113c(
+    loadedWaypointIndices,
+    townWaypointIndex,
+    validatedExpected?.unlockWaypointAreaIds,
+  )
 
   const workDir = mkdtempSync(join(tmpdir(), 'verify-prereq-dll-'))
   try {
@@ -1578,6 +1629,7 @@ export async function verifySaveOnHeadlessDll(
     let dll52Seen = false
     let dll63Waypoints: number[] | null = null
     let lastT4Count = 0
+    let firstRejectedInput: { frame: number; rc: number; c2s: string } | null = null
 
     for (let i = 1; i < lines.length; i++) {
       const row = JSON.parse(lines[i]!) as OracleTraceRow
@@ -1585,10 +1637,8 @@ export async function verifySaveOnHeadlessDll(
       if (row.in !== undefined) {
         for (let k = 0; k < row.in.length; k++) {
           const rc = row.in[k]![0]
-          if (rc !== 0) {
-            throw new Error(
-              `Real D2Game.dll returned rc=${String(rc)} for C2S "${row.in[k]![1]}" on frame ${String(row.frame)}`,
-            )
+          if (rc !== 0 && firstRejectedInput === null) {
+            firstRejectedInput = { frame: row.frame, rc, c2s: row.in[k]![1] }
           }
         }
       }
@@ -1616,6 +1666,31 @@ export async function verifySaveOnHeadlessDll(
       }
     }
 
+    if (firstRejectedInput !== null) {
+      // A non-zero handler return means the real DLL refused an input that the TS kernel accepted
+      // while the recording was driven. The two sides had usually drifted apart earlier, so name
+      // the first S2C / unit-state divergence alongside the refused input.
+      const cmpForContext = compareOracleWithRecording(
+        oracleText,
+        rec.bundle.d2cap,
+        rec.bundle.scenario.frames,
+      )
+      const probeForContext = createUnitStateProbe(oracleText)
+      replayPlayRecording113c(rec.bundle, {
+        resolveAreaBootstrap,
+        tables,
+        onFrame: probeForContext.onFrame,
+      })
+      const stateForContext = probeForContext.first()
+      const pktFrame =
+        cmpForContext.firstDivergence === null
+          ? 'none'
+          : `F${String(cmpForContext.firstDivergence.frame)}`
+      const stateFrame = stateForContext === null ? 'none' : `F${String(stateForContext.frame)}`
+      throw new Error(
+        `Real D2Game.dll returned rc=${String(firstRejectedInput.rc)} for C2S "${firstRejectedInput.c2s}" on frame ${String(firstRejectedInput.frame)} (first S2C packet divergence vs TS kernel: ${pktFrame}; first unit-state divergence vs TS kernel: ${stateFrame})`,
+      )
+    }
     if (dll28Words === null) {
       throw new Error(`Real D2Game.dll trace for ${saveAbs} did not emit F3+ S2C 0x28`)
     }
@@ -1672,6 +1747,9 @@ export async function verifySaveOnHeadlessDll(
       s2c28QuestWords: dll28Words,
       s2c52Seen: dll52Seen,
       s2c63WaypointIndices: dll63Waypoints,
+      savedWaypointIndices,
+      townWaypointIndex,
+      townWaypointActivatedByClick: !savedWaypointIndices.includes(townWaypointIndex),
       dllFirstPacketDivergence: null,
       dllFirstStateDivergence: null,
       matchedItemCodes,
@@ -1760,7 +1838,7 @@ async function runCli(argv: readonly string[]): Promise<void> {
         : undefined
     const report = await verifySaveOnHeadlessDll(verifyOnlyPath, expectedSpec)
     console.log(
-      `[build-prereq-save] VERIFIED ${basename(report.savePath)}: frames=${String(report.frames)} inputs=${String(report.inputs)} wp=[${report.s2c63WaypointIndices.join(',')}] items=${String(report.matchedItemCodes.length)} pktDiv=null stateDiv=null`,
+      `[build-prereq-save] VERIFIED ${basename(report.savePath)}: frames=${String(report.frames)} inputs=${String(report.inputs)} wp=[${report.s2c63WaypointIndices.join(',')}] savedWp=[${report.savedWaypointIndices.join(',')}] townWp=${String(report.townWaypointIndex)}${report.townWaypointActivatedByClick ? ' (activated by the verifier click)' : ''} items=${String(report.matchedItemCodes.length)} pktDiv=null stateDiv=null`,
     )
     return
   }

@@ -99,7 +99,12 @@ export const READ_ONLY_KERNEL_ACCESS_WHITELIST = {
   },
   D2DrlgStrc: {
     pWarp: 0x90,
+    nBossTombLevel: 0x94,
     pLevel: 0x47c,
+  },
+  D2StaticPathStrc: {
+    nPosX: 0x0c,
+    nPosY: 0x10,
   },
   D2DrlgLevelStrc: {
     nDrlgType: 0x00,
@@ -114,6 +119,7 @@ export const READ_ONLY_KERNEL_ACCESS_WHITELIST = {
     nLevelId: 0x1d0,
   },
   D2RoomExStrc: {
+    pTypeData: 0x20,
     pRoomNext: 0x24,
     dwFlags: 0x28,
     pRoom1: 0x30,
@@ -121,9 +127,13 @@ export const READ_ONLY_KERNEL_ACCESS_WHITELIST = {
     nTileYPos: 0x38,
     nTileWidth: 0x3c,
     nTileHeight: 0x40,
+    nType: 0x48,
     pRoomTiles: 0x4c,
     pLevel: 0x58,
     pPresetUnits: 0x5c,
+  },
+  D2DrlgPresetRoomStrc: {
+    nLevelPrest: 0x00,
   },
   D2RoomTileStrc: {
     pTargetRoomEx: 0x00,
@@ -187,6 +197,14 @@ export const READ_ONLY_KERNEL_ACCESS_WHITELIST = {
     bPortalDestLevel: 0x04,
     nPortalFlags: 0x05,
   },
+  D2MonsterDataStrc: {
+    pAiGeneral: 0x28,
+  },
+  D2AiGeneralStrc: {
+    bHasOwner: 0x28,
+    dwOwnerId: 0x2c,
+    dwOwnerType: 0x30,
+  },
   D2ItemDataStrc: {
     dwQuality: 0x00,
     nBodyLoc: 0x44,
@@ -230,6 +248,18 @@ const OBJ_OPERATE_VA_WAYPOINT = 0x6fc8cf90
 const OBJ_OPERATE_VA_TOWN_OR_PERM_PORTAL = 0x6fc8d0f0
 const OBJ_OPERATE_VA_COW_OR_SPECIAL_PORTAL = 0x6fc8bb60
 const OBJ_OPERATE_VA_STAIR_WARP_OBJECT = 0x6fc8bcb0
+
+/** Canonical 1.13c red / special portal object class IDs across Acts 1–5 (`Objects.txt`). */
+const SPECIAL_PORTAL_OBJECT_CLASS_IDS: ReadonlySet<number> = new Set([
+  59, // Town Portal
+  60, // Permanent Red Portal (Tristram / Canyon / Cow / Anya)
+  100, // Duriel's Lair opening (Act 2)
+  298, // Arcane Sanctuary portal (Act 2 Palace Cellar L3 -> L74)
+  342, // Red Portal to Act 4 (Durance L3 -> L103)
+  563, // Worldstone Chamber portal (L131 -> L132)
+  565, // Destruction's End portal (L132 -> L109)
+  566, // Harrogath portal (L103 -> L109)
+])
 
 const STAT_STATPTS = 4
 const STAT_NEWSKILLS = 5
@@ -296,6 +326,8 @@ export interface ObservedInventoryItem {
   readonly quality: number
   readonly bodyLoc: number
   readonly invPage: number
+  readonly gridX: number
+  readonly gridY: number
   readonly isCursor: boolean
   readonly isBelt: boolean
   readonly isInventory: boolean
@@ -418,6 +450,11 @@ export interface ObservedRoom2 {
   readonly roomExPtr: number
   readonly room1Ptr: number
   readonly levelId: number
+  readonly roomType: number
+  /** `LvlPrest.txt` `Def` ID when `roomType === 2` (`DRLGTYPE_PRESET`), else `null`. */
+  readonly levelPresetId: number | null
+  readonly flags: number
+  readonly isPopulated: boolean
   readonly subX: number
   readonly subY: number
   readonly subW: number
@@ -675,8 +712,7 @@ function readObjectTxtInfo(
   const isPortal =
     operateFnVa === OBJ_OPERATE_VA_TOWN_OR_PERM_PORTAL ||
     operateFnVa === OBJ_OPERATE_VA_COW_OR_SPECIAL_PORTAL ||
-    cid === 59 ||
-    cid === 60
+    SPECIAL_PORTAL_OBJECT_CLASS_IDS.has(cid)
   const isStairWarpObject = operateFnVa === OBJ_OPERATE_VA_STAIR_WARP_OBJECT
   return {
     isDoor,
@@ -938,6 +974,7 @@ export function readPlayerInventoryItems(
     const quality = pItemData !== 0 ? (m.get(pItemData, D2ItemDataStrc.dwQuality) >>> 0) : 0
     const bodyLoc = pItemData !== 0 ? (m.get(pItemData, D2ItemDataStrc.nBodyLoc) & 0xff) : 0
     const invPage = pItemData !== 0 ? (m.get(pItemData, D2ItemDataStrc.nInvPage) & 0xff) : 0xff
+    const gridPos = readUnitPos(m, ptr)
     const code = readItemCode(m, classId)
     const isCursor = isCursorItem || animMode === 4
     const isBelt = !isCursor && animMode === 2
@@ -951,6 +988,8 @@ export function readPlayerInventoryItems(
       quality,
       bodyLoc,
       invPage,
+      gridX: gridPos.x,
+      gridY: gridPos.y,
       isCursor,
       isBelt,
       isInventory,
@@ -1215,9 +1254,37 @@ export function readActiveUnits(
       const isDead = animMode === MONMODE_DEATH || animMode === MONMODE_DEAD
       const pStatListEx = m.get(u, D2UnitStrc.pStatListEx) >>> 0
       const statFlags = pStatListEx !== 0 ? (m.get(pStatListEx, D2StatListStrc.dwFlags) >>> 0) : 0
-      const ownerType = m.get(u, D2UnitStrc.dwOwnerType) >>> 0
-      const ownerId = m.get(u, D2UnitStrc.dwOwnerId) >>> 0
-      const isPlayerOwned = ownerType === 0 && ownerId !== 0 && ownerId !== 0xffffffff
+      // Pet/summon/hireling ownership lives in `pMonsterData->pAiGeneral` (`D2Game:0x6FC40D50`
+      // `AIGENERAL_GetOwnerData`), NOT `D2UnitStrc.dwOwnerType/dwOwnerId` (which `UNITS_SetOwner`
+      // overwrites with the last attacker whenever a monster takes damage!).
+      const pMonData = m.get(u, D2UnitStrc.pUnitData) >>> 0
+      const pAiGen =
+        pMonData !== 0
+          ? readU32Safe(
+              m,
+              (pMonData + READ_ONLY_KERNEL_ACCESS_WHITELIST.D2MonsterDataStrc.pAiGeneral) >>> 0,
+            )
+          : 0
+      const aiHasOwner =
+        pAiGen !== 0 &&
+        readU32Safe(
+          m,
+          (pAiGen + READ_ONLY_KERNEL_ACCESS_WHITELIST.D2AiGeneralStrc.bHasOwner) >>> 0,
+        ) !== 0
+      const aiOwnerId = aiHasOwner
+        ? readU32Safe(
+            m,
+            (pAiGen + READ_ONLY_KERNEL_ACCESS_WHITELIST.D2AiGeneralStrc.dwOwnerId) >>> 0,
+          )
+        : 0xffffffff
+      const aiOwnerType = aiHasOwner
+        ? readU32Safe(
+            m,
+            (pAiGen + READ_ONLY_KERNEL_ACCESS_WHITELIST.D2AiGeneralStrc.dwOwnerType) >>> 0,
+          )
+        : 0xffffffff
+      const isPlayerOwned =
+        aiHasOwner && aiOwnerType === 0 && aiOwnerId !== 0 && aiOwnerId !== 0xffffffff
       const isFriendly =
         ms.isNpc || ms.align === 1 || (statFlags & STATLIST_FLAG_ALLIED) !== 0 || isPlayerOwned
       const isHostile = !isDead && !isFriendly && ms.isKillable && ms.align === 0 && hp > 0
@@ -1524,10 +1591,27 @@ export function readGeneratedLevelRooms(
         a.unitType - b.unitType || a.classId - b.classId || a.y - b.y || a.x - b.x,
     )
 
+    const roomType = m.get(pRx, D2RoomExStrc.nType) | 0
+    let levelPresetId: number | null = null
+    if (roomType === 2) {
+      const pTypeData = m.get(pRx, D2RoomExStrc.pTypeData) >>> 0
+      if (pTypeData !== 0) {
+        levelPresetId =
+          readU32Safe(
+            m,
+            (pTypeData + READ_ONLY_KERNEL_ACCESS_WHITELIST.D2DrlgPresetRoomStrc.nLevelPrest) >>> 0,
+          ) | 0
+      }
+    }
+
     rooms.push({
       roomExPtr: pRx,
       room1Ptr,
       levelId: levelId | 0,
+      roomType,
+      levelPresetId,
+      flags: rxFlags >>> 0,
+      isPopulated: (rxFlags & 0x04000000) !== 0,
       subX,
       subY,
       subW,
@@ -1540,4 +1624,26 @@ export function readGeneratedLevelRooms(
 
   rooms.sort((a, b) => a.subY - b.subY || a.subX - b.subX || a.roomExPtr - b.roomExPtr)
   return rooms
+}
+
+/**
+ * Pure read-only lookup of Act 2's true Tal Rasha's Tomb level ID (`66..72`) from
+ * `pGame->pAct[1] (+0xBC + 4) -> pDrlg (+0x48) -> nBossTombLevel (+0x94)`
+ * (`D2Common.#10518` `DRLGLOGIC_GetBossTombLevel`).
+ *
+ * Returns `null` if Act 2 (`pAct[1]`) or its `D2DrlgStrc` is not loaded or `nBossTombLevel`
+ * is outside `66..72`. Zero writes, zero RNG mutation, zero VA hits.
+ */
+export function observeTrueTalRashaTombLevelId(
+  source: LocalKernelD2gsAdapter113c | ReadOnlyKernelView,
+): number | null {
+  const v = asView(source)
+  if (v.pGame === 0) return null
+  const pAct2 = v.m.u32((v.pGame + READ_ONLY_KERNEL_ACCESS_WHITELIST.D2GameStrc.pAct + 1 * 4) >>> 0) >>> 0
+  if (pAct2 === 0) return null
+  const pDrlg = v.m.u32((pAct2 + READ_ONLY_KERNEL_ACCESS_WHITELIST.D2ActStrc.pDrlg) >>> 0) >>> 0
+  if (pDrlg === 0) return null
+  const tombLevelId =
+    v.m.u32((pDrlg + READ_ONLY_KERNEL_ACCESS_WHITELIST.D2DrlgStrc.nBossTombLevel) >>> 0) | 0
+  return tombLevelId >= 66 && tombLevelId <= 72 ? tombLevelId : null
 }

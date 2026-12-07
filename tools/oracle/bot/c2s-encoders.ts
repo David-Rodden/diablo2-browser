@@ -21,6 +21,30 @@ export const C2S_UNIT_TYPE_TILE = 5 as const
 /** Sentinel `dwItemGuid` in `C2S 0x3C` for native/non-charged character skills. */
 export const C2S_NATIVE_SKILL_ITEM_GUID = 0xffffffff as const
 
+/** Canonical 1.13c inventory storage page IDs (`C2S 0x18` `dwPage`, `D2Game:0x6FCEF0E0`). */
+export const C2S_INV_PAGE_INVENTORY = 0 as const
+export const C2S_INV_PAGE_TRADE = 2 as const
+export const C2S_INV_PAGE_CUBE = 3 as const
+export const C2S_INV_PAGE_STASH = 4 as const
+
+/** Canonical 1.13c body location slot for primary right-hand weapon (`C2S 0x1A/0x1C/0x1D`). */
+export const C2S_BODY_LOC_RIGHT_ARM = 4 as const
+
+/** Canonical 1.13c `C2S 0x44` Horadric Orifice sub-action codes (`D2Game:0x6FCF0E90`). */
+export const C2S_ORIFICE_SUBACTION_CANCEL = 2 as const
+export const C2S_ORIFICE_SUBACTION_INSERT = 3 as const
+
+/** Canonical 1.13c `C2S 0x4F` trade/cube button IDs (`D2Game:0x6FCF1470`). */
+export const C2S_TRADE_BUTTON_CLOSE_CUBE = 0x17 as const
+export const C2S_TRADE_BUTTON_TRANSMUTE_CUBE = 0x18 as const
+
+function requireBodyLoc(bodyLoc: number): number {
+  if (!Number.isInteger(bodyLoc) || bodyLoc < 1 || bodyLoc > 10) {
+    throw new RangeError(`bodyLoc must be integer 1..10, got ${String(bodyLoc)}`)
+  }
+  return bodyLoc & 0xff
+}
+
 function requireU8(value: number, label: string): number {
   if (!Number.isInteger(value) || value < 0 || value > 0xff) {
     throw new RangeError(`${label} must be uint8 (0..255), got ${String(value)}`)
@@ -166,6 +190,30 @@ export function encodePickupGroundItem(itemUnitId: number, toCursor = false): Ui
 }
 
 /**
+ * `C2S 0x18` (`PlaceCursorInBuffer`, 17B):
+ * `[0x18, u32LE itemGuid, u32LE gridX, u32LE gridY, u32LE invPage]` (`D2Game:0x6FCEF0E0`).
+ * `invPage`: `0 = inventory`, `2 = trade`, `3 = cube`, `4 = stash`.
+ */
+export function encodeC2sPlaceCursorInBuffer(
+  itemGuid: number,
+  gridX: number,
+  gridY: number,
+  invPage: number,
+): Uint8Array {
+  const uid = requireU32(itemGuid, 'itemGuid')
+  const gx = requireU32(gridX, 'gridX')
+  const gy = requireU32(gridY, 'gridY')
+  const page = requireU32(invPage, 'invPage')
+  const out = new Uint8Array(17)
+  out[0] = 0x18
+  writeU32LE(out, 1, uid)
+  writeU32LE(out, 5, gx)
+  writeU32LE(out, 9, gy)
+  writeU32LE(out, 13, page)
+  return out
+}
+
+/**
  * `C2S 0x19` (`PickupInventoryToCursor`, 5B): `[0x19, u32LE itemUnitId]` (`D2Game:0x6FCF1370`).
  * Required before Charsi Imbue (`C2S 0x38`) to move a normal white item onto the cursor.
  */
@@ -174,6 +222,45 @@ export function encodePickupInventoryToCursor(itemUnitId: number): Uint8Array {
   const out = new Uint8Array(5)
   out[0] = 0x19
   writeU32LE(out, 1, uid)
+  return out
+}
+
+/**
+ * `C2S 0x1A` (`EquipCursorItem`, 9B): `[0x1A, u32LE itemGuid, u8 bodyLoc, 0, 0, 0]`
+ * (`D2Game:0x6FCEEE60`, handler reads `u8 bodyLoc` at `+5`, zero-padded `+6..+8`).
+ */
+export function encodeC2sEquipCursorItem(itemGuid: number, bodyLoc: number): Uint8Array {
+  const uid = requireU32(itemGuid, 'itemGuid')
+  const loc = requireBodyLoc(bodyLoc)
+  const out = new Uint8Array(9)
+  out[0] = 0x1a
+  writeU32LE(out, 1, uid)
+  out[5] = loc
+  return out
+}
+
+/**
+ * `C2S 0x1C` (`UnequipBodyLoc`, 3B): `[0x1C, u16LE bodyLoc]` (`D2Game:0x6FCF12E0`).
+ */
+export function encodeC2sUnequipBodyLoc(bodyLoc: number): Uint8Array {
+  const loc = requireBodyLoc(bodyLoc)
+  const out = new Uint8Array(3)
+  out[0] = 0x1c
+  writeU16LE(out, 1, loc)
+  return out
+}
+
+/**
+ * `C2S 0x1D` (`SwapCursorWithBodyItem`, 9B): `[0x1D, u32LE itemGuid, u8 bodyLoc, 0, 0, 0]`
+ * (`D2Game:0x6FCF1200`, handler reads `u8 bodyLoc` at `+5`, zero-padded `+6..+8`).
+ */
+export function encodeC2sSwapCursorWithBodyItem(itemGuid: number, bodyLoc: number): Uint8Array {
+  const uid = requireU32(itemGuid, 'itemGuid')
+  const loc = requireBodyLoc(bodyLoc)
+  const out = new Uint8Array(9)
+  out[0] = 0x1d
+  writeU32LE(out, 1, uid)
+  out[5] = loc
   return out
 }
 
@@ -204,6 +291,24 @@ export function encodeUseBeltItem(itemUnitId: number, shiftToMerc = false): Uint
   writeU32LE(out, 1, uid)
   writeU32LE(out, 5, shiftToMerc ? 1 : 0)
   writeU32LE(out, 9, 0)
+  return out
+}
+
+/**
+ * `C2S 0x2A` (`PlaceCursorInContainer`, 9B):
+ * `[0x2A, u32LE cursorItemGuid, u32LE containerItemGuid]` (`D2Game:0x6FCEF270`).
+ * Places cursor item directly into Horadric Cube (`box`).
+ */
+export function encodeC2sPlaceCursorInContainer(
+  cursorItemGuid: number,
+  containerItemGuid: number,
+): Uint8Array {
+  const cursorUid = requireU32(cursorItemGuid, 'cursorItemGuid')
+  const containerUid = requireU32(containerItemGuid, 'containerItemGuid')
+  const out = new Uint8Array(9)
+  out[0] = 0x2a
+  writeU32LE(out, 1, cursorUid)
+  writeU32LE(out, 5, containerUid)
   return out
 }
 
@@ -331,6 +436,38 @@ export function encodeResurrectPlayer(): Uint8Array {
 }
 
 /**
+ * `C2S 0x44` (`StaffInOrifice`, 17B):
+ * `[0x44, u32LE 2, u32LE orificeUnitId, u32LE staffItemGuid, u16LE subAction, 0, 0]`
+ * (`D2Game:0x6FCF0E90`, handler reads `u16LE wSubAction` at `+13..+14`, zero-padded `+15..+16`).
+ * `subAction`: `3 = insert Horadric Staff`, `2 = cancel`.
+ */
+export function encodeC2sStaffInOrifice(
+  orificeUnitId: number,
+  staffItemGuid: number,
+  subAction: number = C2S_ORIFICE_SUBACTION_INSERT,
+): Uint8Array {
+  const orificeUid = requireU32(orificeUnitId, 'orificeUnitId')
+  const staffUid = requireU32(staffItemGuid, 'staffItemGuid')
+  const sub = requireU16(subAction, 'subAction')
+  const out = new Uint8Array(17)
+  out[0] = 0x44
+  writeU32LE(out, 1, C2S_UNIT_TYPE_OBJECT)
+  writeU32LE(out, 5, orificeUid)
+  writeU32LE(out, 9, staffUid)
+  writeU16LE(out, 13, sub)
+  return out
+}
+
+/**
+ * `C2S 0x48` (`ClearPlayerIntro`, 1B): `[0x48]` (`D2Game:0x6FCEB4E0`).
+ * Clears `pPlayerData + 0x4C` (`bBusy`) set after `S2C 0x61` Act transitions, re-enabling
+ * item manipulation.
+ */
+export function encodeC2sClearPlayerIntro(): Uint8Array {
+  return new Uint8Array([0x48])
+}
+
+/**
  * `C2S 0x49` (`WaypointInteract`, 9B): `[0x49, u32LE waypointUnitId, u16LE destLevelId, u16LE 0]`
  * (`D2Game:0x6FCF0D30`). Enforces a 10,000ms (250-frame) server cooldown against `pPlayerData+0x160`.
  */
@@ -342,6 +479,26 @@ export function encodeWaypointInteract(waypointUnitId: number, destLevelId: numb
   writeU32LE(out, 1, wpUid)
   writeU16LE(out, 5, dest)
   writeU16LE(out, 7, 0)
+  return out
+}
+
+/**
+ * `C2S 0x4F` (`TradeButton`, 7B): `[0x4F, u16LE buttonId, u16LE goldHi, u16LE goldLo]`
+ * (`D2Game:0x6FCF1470`). `buttonId`: `0x18 = Cube Transmute`, `0x17 = Close Cube`.
+ */
+export function encodeC2sTradeButton(
+  buttonId: number,
+  goldHi = 0,
+  goldLo = 0,
+): Uint8Array {
+  const btn = requireU16(buttonId, 'buttonId')
+  const hi = requireU16(goldHi, 'goldHi')
+  const lo = requireU16(goldLo, 'goldLo')
+  const out = new Uint8Array(7)
+  out[0] = 0x4f
+  writeU16LE(out, 1, btn)
+  writeU16LE(out, 3, hi)
+  writeU16LE(out, 5, lo)
   return out
 }
 

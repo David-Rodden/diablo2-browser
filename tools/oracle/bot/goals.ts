@@ -36,13 +36,15 @@ import {
   isPlayerWaypointUnlocked,
   readActiveUnits,
   readGeneratedLevelRooms,
+  readLoadedCollisionGrid,
   readPlayerInventoryItems,
   readPlayerQuestWord,
   type ObservedMonster,
   type ObservedObject,
   type ObservedPoint,
+  type ObservedRoom2,
 } from './kernel-observer.ts'
-import { chebyshevDist, distSq } from './pathfinder.ts'
+import { chebyshevDist, distSq, findPath } from './pathfinder.ts'
 
 /** Canonical Act 1 quest object class IDs verified from 1.13c `Objects.txt`. */
 export const ACT1_QUEST_OBJECT_IDS = {
@@ -68,6 +70,25 @@ export const ACT1_CAIRN_STONE_IDS: readonly number[] = [
   ACT1_QUEST_OBJECT_IDS.CAIRN_STONE_LAMBDA,
 ]
 
+/** Canonical Act 1 quest landmark `LvlPrest.txt` `Def` IDs verified from 1.13c MPQ `LvlPrest.txt`. */
+export const ACT1_QUEST_LVL_PREST_IDS = {
+  COUNTESS_ROOM: 159,
+  CAIRN_STONES: 160,
+  INIFUSS_TREE: 161,
+  TOWER_TOME: 162,
+  BARRACKS_FORGE_W: 202,
+  BARRACKS_FORGE_E: 203,
+  BARRACKS_FORGE_S: 204,
+  BARRACKS_FORGE_N: 205,
+} as const
+
+export const ACT1_BARRACKS_FORGE_PRESET_IDS: readonly number[] = [
+  ACT1_QUEST_LVL_PREST_IDS.BARRACKS_FORGE_W,
+  ACT1_QUEST_LVL_PREST_IDS.BARRACKS_FORGE_E,
+  ACT1_QUEST_LVL_PREST_IDS.BARRACKS_FORGE_S,
+  ACT1_QUEST_LVL_PREST_IDS.BARRACKS_FORGE_N,
+]
+
 /** Canonical Act 1 NPC & quest boss class IDs (`hcIdx`) verified from 1.13c `MonStats.txt`. */
 export const ACT1_NPC_AND_BOSS_IDS = {
   CAIN_TRISTRAM: 146,
@@ -78,10 +99,20 @@ export const ACT1_NPC_AND_BOSS_IDS = {
   ANDARIEL: 156,
   CAIN_TOWN: 265,
   BLOOD_RAVEN: 267,
+  BONE_ASH: 276,
   GRISWOLD: 365,
   THE_SMITH: 402,
   COUNTESS_CLASS: 45,
 } as const
+
+/** Canonical Act 1 preset / SuperUnique boss class IDs keyed by their `Levels.txt` area ID. */
+const ACT1_PRESET_BOSS_BY_LEVEL: ReadonlyMap<number, number> = new Map([
+  [17, ACT1_NPC_AND_BOSS_IDS.BLOOD_RAVEN],
+  [28, ACT1_NPC_AND_BOSS_IDS.THE_SMITH],
+  [33, ACT1_NPC_AND_BOSS_IDS.BONE_ASH],
+  [37, ACT1_NPC_AND_BOSS_IDS.ANDARIEL],
+  [38, ACT1_NPC_AND_BOSS_IDS.GRISWOLD],
+])
 
 /** Canonical Act 1 quest NPC scroll IDs (`C2S 0x31`) verified from `D2Game.dll`. */
 export const ACT1_QUEST_SCROLL_IDS = {
@@ -538,6 +569,139 @@ export function findAct1LevelPath(fromArea: number, toArea: number): readonly Ac
   return null
 }
 
+/** Return true when two `Room2` rectangles touch along an edge or corner (8-connected). */
+function roomExRectsTouch(a: ObservedRoom2, b: ObservedRoom2): boolean {
+  const ax0 = a.subX
+  const ay0 = a.subY
+  const ax1 = ax0 + a.subW
+  const ay1 = ay0 + a.subH
+  const bx0 = b.subX
+  const by0 = b.subY
+  const bx1 = bx0 + b.subW
+  const by1 = by0 + b.subH
+  return ax0 <= bx1 && bx0 <= ax1 && ay0 <= by1 && by0 <= ay1
+}
+
+/**
+ * Deterministically navigate around U-bend cave/maze corridors until the destination `UNIT_TILE`
+ * (`destLevelId`) loads in an active `Room1`. Walks strictly between currently loaded, A*-reachable
+ * `Room2`s, prioritizing rooms bordering unpopulated `Room2`s closest to the warp `Room2`.
+ */
+function exploreMazeForWarp(
+  driver: BotDriver,
+  curLvl: number,
+  destLevelId: number,
+  opts: {
+    readonly primarySkillId?: number | undefined
+    readonly reserveFrames: number
+    readonly maxFrames: number
+  },
+): boolean {
+  const startFrame = driver.frame
+  const endFrame = Math.min(driver.maxFrames - opts.reserveFrames, startFrame + opts.maxFrames)
+  const isWarpLoaded = (): boolean =>
+    readActiveUnits(driver.adapter).warps.some(
+      (w) => w.levelId === curLvl && w.destLevelId === destLevelId,
+    )
+  if (isWarpLoaded()) return true
+
+  const initRooms = readGeneratedLevelRooms(driver.adapter, curLvl)
+  const warpRoom = initRooms.find((r) => r.warps.some((w) => w.destLevelId === destLevelId))
+  const wx = warpRoom !== undefined ? warpRoom.subX + (warpRoom.subW >> 1) : driver.observePlayer().x
+  const wy = warpRoom !== undefined ? warpRoom.subY + (warpRoom.subH >> 1) : driver.observePlayer().y
+
+  const visitedRooms = new Set<number>()
+  for (let step = 0; step < 48 && driver.frame < endFrame; step++) {
+    if (isWarpLoaded()) return true
+    const plr = driver.observePlayer()
+    if (plr.areaId !== curLvl) break
+    const grid = readLoadedCollisionGrid(driver.adapter)
+    const rooms = readGeneratedLevelRooms(driver.adapter, curLvl)
+    const closedDoors = readActiveUnits(driver.adapter).objects.filter((o) => o.isClosedDoor)
+
+    const candidates: Array<{
+      readonly r: ObservedRoom2
+      readonly pt: ObservedPoint
+      readonly bordersUnpop: boolean
+      readonly distWarp: number
+      readonly distPlr: number
+    }> = []
+
+    for (let i = 0; i < rooms.length; i++) {
+      const r = rooms[i]!
+      if (visitedRooms.has(r.roomExPtr)) continue
+      if (r.room1Ptr === 0) continue
+      let bestPt: ObservedPoint | null = null
+      let bestDist = Number.MAX_SAFE_INTEGER
+      const cx = r.subX + (r.subW >> 1)
+      const cy = r.subY + (r.subH >> 1)
+      for (let y = r.subY + 4; y < r.subY + r.subH - 4; y += 4) {
+        for (let x = r.subX + 4; x < r.subX + r.subW - 4; x += 4) {
+          if (grid.isWalkable(x, y)) {
+            const d = distSq(x, y, cx, cy)
+            if (d < bestDist) {
+              bestDist = d
+              bestPt = { x, y }
+            }
+          }
+        }
+      }
+      if (bestPt === null) {
+        visitedRooms.add(r.roomExPtr)
+        continue
+      }
+      const path = findPath(grid, { x: plr.x, y: plr.y }, bestPt, {
+        arrivalRadius: 4,
+        maxNodes: 8000,
+        closedDoors,
+        allowClosedDoors: true,
+      })
+      if (!path.reachedGoal) continue
+      const bordersUnpop = rooms.some((o) => !o.isPopulated && roomExRectsTouch(r, o))
+      candidates.push({
+        r,
+        pt: bestPt,
+        bordersUnpop,
+        distWarp: distSq(bestPt.x, bestPt.y, wx, wy),
+        distPlr: distSq(bestPt.x, bestPt.y, plr.x, plr.y),
+      })
+    }
+
+    if (candidates.length === 0) break
+    candidates.sort((a, b) => {
+      if (a.bordersUnpop !== b.bordersUnpop) return a.bordersUnpop ? -1 : 1
+      return (
+        a.distWarp - b.distWarp ||
+        a.distPlr - b.distPlr ||
+        a.r.subY - b.r.subY ||
+        a.r.subX - b.r.subX
+      )
+    })
+
+    const pick = candidates[0]!
+    const hopBudget = Math.min(260, Math.max(0, endFrame - driver.frame))
+    if (hopBudget <= 0) break
+    const res = driver.walkTo(pick.pt.x, pick.pt.y, {
+      arrivalRadius: 6,
+      maxFrames: hopBudget,
+      engageBlockingMonsters: true,
+      primarySkillId: opts.primarySkillId,
+      stopWhen: isWarpLoaded,
+    })
+    const pAfter = driver.observePlayer()
+    const inside =
+      pAfter.x >= pick.r.subX &&
+      pAfter.x < pick.r.subX + pick.r.subW &&
+      pAfter.y >= pick.r.subY &&
+      pAfter.y < pick.r.subY + pick.r.subH
+    if (res.reached || inside || res.framesUsed >= Math.min(240, hopBudget)) {
+      visitedRooms.add(pick.r.roomExPtr)
+    }
+  }
+
+  return isWarpLoaded()
+}
+
 /**
  * Navigate deterministically from `driver.currentAreaId` to `destAreaId` using unlocked waypoints
  * when faster (from town or waypoint levels) and `ACT1_LEVEL_GRAPH` outdoor/warp steps otherwise.
@@ -620,31 +784,29 @@ function navigateAct1ToLevel(
         primarySkillId: opts.primarySkillId,
       })
     } else {
-      moved = driver.enterWarp({ destLevelId: edge.to }, { maxFrames: edgeBudget })
+      const warpAlreadyLoaded = readActiveUnits(driver.adapter).warps.some(
+        (w) => w.levelId === driver.currentAreaId && w.destLevelId === edge.to,
+      )
+      const firstWarpBudget = warpAlreadyLoaded ? edgeBudget : Math.min(edgeBudget, 350)
+      moved = driver.enterWarp({ destLevelId: edge.to }, { maxFrames: firstWarpBudget })
     }
     recordVisitedLevel(visited, driver.currentAreaId)
     if (!moved || driver.currentAreaId !== edge.to) {
-      // If a warp Room2 wasn't immediately reachable in a maze, briefly explore the current level
-      // looking for the destination warp before giving up on this edge.
+      // If a warp Room2 wasn't directly reachable via straight-line walk (e.g., U-bend cave/maze
+      // corridor), traverse reachable loaded rooms along unpopulated borders toward the warp Room2
+      // until the destination `UNIT_TILE` loads in an active `Room1`, then enter the warp.
       if (edge.kind === 'warp' && budgetLeft(driver, reserve) > 40) {
         const curLvl = driver.currentAreaId
-        driver.exploreCurrentLevel({
-          maxFrames: capBudget(driver, 300, reserve),
-          engageMonsters: true,
+        const warpSearchBudget = capBudget(driver, Math.max(2400, stepCap), reserve)
+        exploreMazeForWarp(driver, curLvl, edge.to, {
           primarySkillId: opts.primarySkillId,
-          stopWhen: () => {
-            const units = readActiveUnits(driver.adapter)
-            if (units.warps.some((w) => w.levelId === curLvl && w.destLevelId === edge.to)) {
-              return true
-            }
-            const room2s = readGeneratedLevelRooms(driver.adapter, curLvl)
-            return room2s.some((r) => r.warps.some((w) => w.destLevelId === edge.to))
-          },
+          reserveFrames: reserve,
+          maxFrames: warpSearchBudget,
         })
         if (budgetLeft(driver, reserve) > 20) {
           moved = driver.enterWarp(
             { destLevelId: edge.to },
-            { maxFrames: capBudget(driver, stepCap, reserve) },
+            { maxFrames: capBudget(driver, Math.max(500, stepCap), reserve) },
           )
           recordVisitedLevel(visited, driver.currentAreaId)
         }
@@ -809,6 +971,22 @@ function findRoom2ObjectPresetPos(driver: BotDriver, levelId: number, classId: n
   return null
 }
 
+/** Locate the center of an already-generated `DRLGTYPE_PRESET` Room2 by `LvlPrest.txt` `Def` ID. */
+function findRoom2LevelPresetCenter(
+  driver: BotDriver,
+  levelId: number,
+  levelPresetId: number,
+): ObservedPoint | null {
+  const room2s = readGeneratedLevelRooms(driver.adapter, levelId)
+  for (let i = 0; i < room2s.length; i++) {
+    const rm = room2s[i]!
+    if (rm.levelPresetId === levelPresetId) {
+      return { x: rm.subX + (rm.subW >> 1), y: rm.subY + (rm.subH >> 1) }
+    }
+  }
+  return null
+}
+
 /** Locate a specific monster (`classId`) via active units or Room2 exploration, then kill it. */
 function locateAndKillMonsterByClass(
   driver: BotDriver,
@@ -872,22 +1050,47 @@ function locateAndKillMonsterByClass(
     })
   }
 
-  // Engage the boss until dead or budget exhausted.
-  while (driver.frame - startFrame < maxFrames && budgetLeft(driver, reserve) > 0) {
+  // Engage the boss until dead or budget exhausted (explicit iteration cap + frame-advance guard).
+  let engageIter = 0
+  while (
+    engageIter++ < 32 &&
+    driver.frame - startFrame < maxFrames &&
+    budgetLeft(driver, reserve) > 0
+  ) {
     const boss = findAliveBoss()
     if (boss === undefined) {
       return findDeadBoss() !== undefined
     }
     const rem = Math.min(maxFrames - (driver.frame - startFrame), budgetLeft(driver, reserve))
     if (rem <= 0) break
-    driver.engageMonsters({
-      skillId: opts.primarySkillId,
-      levelId,
-      targetClassIds: [bossClassId],
-      searchRadius: 60,
-      maxFrames: Math.min(300, rem),
-      stopWhen: () => findAliveBoss() === undefined,
-    })
+    const frameBefore = driver.frame
+    const plr = driver.observePlayer()
+    if (chebyshevDist(plr.x, plr.y, boss.x, boss.y) > 14) {
+      driver.walkTo(boss.x, boss.y, {
+        arrivalRadius: 10,
+        maxFrames: Math.min(250, rem),
+        engageBlockingMonsters: true,
+        primarySkillId: opts.primarySkillId,
+        stopWhen: () => {
+          const curBoss = findAliveBoss()
+          if (curBoss === undefined) return true
+          const pNow = driver.observePlayer()
+          return chebyshevDist(pNow.x, pNow.y, curBoss.x, curBoss.y) <= 10
+        },
+      })
+    }
+    const remEngage = Math.min(maxFrames - (driver.frame - startFrame), budgetLeft(driver, reserve))
+    if (remEngage > 0 && findAliveBoss() !== undefined) {
+      driver.engageMonsters({
+        skillId: opts.primarySkillId,
+        levelId,
+        targetClassIds: [bossClassId],
+        searchRadius: 80,
+        maxFrames: Math.min(300, remEngage),
+        stopWhen: () => findAliveBoss() === undefined,
+      })
+    }
+    if (driver.frame === frameBefore) break
   }
 
   return findAliveBoss() === undefined && findDeadBoss() !== undefined
@@ -904,6 +1107,7 @@ function locateAndOperateQuestObject(
     readonly clearNearbyMonsters?: boolean | undefined
     readonly primarySkillId?: number | undefined
     readonly waitForMode?: number | undefined
+    readonly levelPresetId?: number | undefined
     readonly reserveFrames?: number | undefined
     readonly maxFrames?: number | undefined
   } = {},
@@ -919,11 +1123,15 @@ function locateAndOperateQuestObject(
   }
 
   if (findObj() === undefined) {
-    const prePos = findRoom2ObjectPresetPos(driver, levelId, objectClassId)
+    const prePos =
+      findRoom2ObjectPresetPos(driver, levelId, objectClassId) ??
+      (opts.levelPresetId !== undefined
+        ? findRoom2LevelPresetCenter(driver, levelId, opts.levelPresetId)
+        : null)
     if (prePos !== null && budgetLeft(driver, reserve) > 0) {
       driver.walkTo(prePos.x, prePos.y, {
         arrivalRadius: 6,
-        maxFrames: capBudget(driver, Math.min(450, maxFrames), reserve),
+        maxFrames: capBudget(driver, Math.min(550, maxFrames), reserve),
         engageBlockingMonsters: true,
         primarySkillId: opts.primarySkillId,
         stopWhen: () => findObj() !== undefined,
@@ -1088,6 +1296,25 @@ function runVisitAndClearLevels(
         }
       }
     }
+
+    // If this level hosts a canonical Act 1 preset boss listed in `cell.expectedMonsters`
+    // (e.g., SuperUnique Bone Ash `276` in L33 Cathedral), locate and kill it cleanly before
+    // advancing to the next level so its combat AI and death effects are differential-tested.
+    const presetBossId = ACT1_PRESET_BOSS_BY_LEVEL.get(targetLvl)
+    if (
+      presetBossId !== undefined &&
+      cell.expectedMonsters.includes(presetBossId) &&
+      driver.frame < levelEndFrame - 20
+    ) {
+      const bossSkill =
+        skillPlan.offensiveSkills.find((sk) => sk === 47) ??
+        skillPlan.primarySkillId
+      locateAndKillMonsterByClass(driver, presetBossId, {
+        primarySkillId: bossSkill,
+        reserveFrames: reserveForTownReturn,
+        maxFrames: Math.max(0, levelEndFrame - driver.frame),
+      })
+    }
   }
 
   if (params.returnToTown === true && driver.currentAreaId !== 1) {
@@ -1118,7 +1345,7 @@ function runQuestA1Q1DenOfEvil(
   const skillPlan = resolveLearnedSkillPlan(driver, cell, params.primarySkillId)
   primeInitialSkills(driver, skillPlan)
 
-  const returnReserve = params.claimAkaraReward !== false ? 550 : FINAL_CHECKPOINT_RESERVE_FRAMES
+  const returnReserve = params.claimAkaraReward !== false ? 320 : FINAL_CHECKPOINT_RESERVE_FRAMES
 
   if (
     !navigateAct1ToLevel(driver, 8, visited, {
@@ -1134,19 +1361,43 @@ function runQuestA1Q1DenOfEvil(
   safeCheckpointQuestLog(driver, state)
 
   const isDenCleared = (): boolean => (readPlayerQuestWord(driver.adapter, 1) & 0x0003) !== 0
+  const RESURRECTOR_CLASS_IDS: readonly number[] = [58, 59, 60, 61, 62]
+  const cleanupSkillId =
+    skillPlan.offensiveSkills.includes(47)
+      ? 47
+      : skillPlan.offensiveSkills.includes(53)
+        ? 53
+        : skillPlan.primarySkillId
+  const denSkillRotation: number[] =
+    skillPlan.offensiveSkills.length > 0
+      ? [
+          ...skillPlan.offensiveSkills,
+          ...(cleanupSkillId !== undefined
+            ? [cleanupSkillId, cleanupSkillId, cleanupSkillId, cleanupSkillId, cleanupSkillId]
+            : []),
+        ]
+      : skillPlan.primarySkillId !== undefined
+        ? [skillPlan.primarySkillId]
+        : []
 
-  // Sweep all generated rooms in L8 Den of Evil and engage every hostile monster until A1Q1
+  // Sweep all generated rooms in L8 Den of Evil (preferring unpopulated rooms first and
+  // persisting visited Room2s across sub-passes) and engage every hostile monster until A1Q1
   // sets bit 1 (`QFLAG_REWARDPENDING`) or bit 0 (`QFLAG_REWARDGRANTED`).
+  const visitedDenRooms = new Set<number>()
   let pass = 0
-  while (!isDenCleared() && budgetLeft(driver, returnReserve) > 25 && pass < 4) {
+  while (!isDenCleared() && budgetLeft(driver, returnReserve) > 25 && pass < 6) {
     pass++
     driver.exploreCurrentLevel({
-      maxFrames: capBudget(driver, 900, returnReserve),
+      maxFrames: capBudget(driver, 2800, returnReserve),
       engageMonsters: true,
-      primarySkillId:
-        skillPlan.offensiveSkills.length > 0
-          ? skillPlan.offensiveSkills[(pass - 1) % skillPlan.offensiveSkills.length]
-          : skillPlan.primarySkillId,
+      primarySkillId: cleanupSkillId,
+      skillRotation: denSkillRotation,
+      visitedRoomExPtrs: visitedDenRooms,
+      preferUnpopulated: true,
+      engageSearchRadius: 56,
+      engageMaxFrames: 450,
+      walkMaxFramesPerRoom: 95,
+      priorityClassIds: RESURRECTOR_CLASS_IDS,
       stopWhen: isDenCleared,
     })
     if (isDenCleared()) break
@@ -1157,17 +1408,44 @@ function runQuestA1Q1DenOfEvil(
     )
     if (remHostiles.length > 0 && budgetLeft(driver, returnReserve) > 20) {
       driver.engageMonsters({
-        skillId: skillPlan.primarySkillId,
+        skillId: cleanupSkillId,
         levelId: 8,
-        searchRadius: 80,
+        searchRadius: 120,
+        priorityClassIds: RESURRECTOR_CLASS_IDS,
         maxFrames: capBudget(driver, 350, returnReserve),
         stopWhen: isDenCleared,
       })
+    }
+    if (isDenCleared()) break
+
+    // If all rooms were visited once yet Den is not cleared, re-open any unpopulated Room2s
+    // (or reset visitedDenRooms so deactivated rooms with stragglers reactivate on the next pass).
+    const room2s = readGeneratedLevelRooms(driver.adapter, 8)
+    let reopened = false
+    for (let i = 0; i < room2s.length; i++) {
+      const r = room2s[i]!
+      if (!r.isPopulated) {
+        visitedDenRooms.delete(r.roomExPtr)
+        reopened = true
+      }
+    }
+    if (!reopened && visitedDenRooms.size >= room2s.length) {
+      visitedDenRooms.clear()
     }
     // Give the periodic Den-clear quest timer a few frames to fire once 0 hostiles remain.
     if (!isDenCleared()) {
       safeStepFrames(driver, 15, isDenCleared, returnReserve)
     }
+  }
+
+  // Wait briefly for the Den-clear celebration / quest flag sync (`0x2002`) before checkpointing.
+  if (isDenCleared()) {
+    safeStepFrames(
+      driver,
+      25,
+      () => (readPlayerQuestWord(driver.adapter, 1) & 0x2002) === 0x2002,
+      returnReserve,
+    )
   }
 
   safeCheckpointQuestLog(driver, state)
@@ -1215,7 +1493,7 @@ function runQuestA1Q2BloodRaven(
     !navigateAct1ToLevel(driver, 17, visited, {
       primarySkillId: skillPlan.primarySkillId,
       reserveFrames: returnReserve,
-      stepMaxFrames: 750,
+      stepMaxFrames: 1200,
     })
   ) {
     notes.push('failed-to-enter-burial-grounds')
@@ -1228,13 +1506,19 @@ function runQuestA1Q2BloodRaven(
   locateAndKillMonsterByClass(driver, ACT1_NPC_AND_BOSS_IDS.BLOOD_RAVEN, {
     primarySkillId: skillPlan.primarySkillId,
     reserveFrames: returnReserve,
-    maxFrames: capBudget(driver, 1400, returnReserve),
+    maxFrames: capBudget(driver, 1800, returnReserve),
   })
 
-  // Wait for Blood Raven's lightning death animation to set word 2 bit 1 (`0x0002`).
-  if (!isBloodRavenDone()) {
-    safeStepFrames(driver, 75, isBloodRavenDone, returnReserve)
+  // Wait for Blood Raven's lightning death animation to set word 2 bit 1 | bit 13 (`0x2002`).
+  if ((readPlayerQuestWord(driver.adapter, 2) & 0x2002) !== 0x2002) {
+    safeStepFrames(
+      driver,
+      75,
+      () => (readPlayerQuestWord(driver.adapter, 2) & 0x2002) === 0x2002,
+      returnReserve,
+    )
   }
+  void isBloodRavenDone
   safeCheckpointQuestLog(driver, state)
 
   if (params.claimKashyaReward !== false) {
@@ -1292,6 +1576,7 @@ function runQuestA1Q3SearchForCain(
       locateAndOperateQuestObject(driver, ACT1_QUEST_OBJECT_IDS.INIFUSS_TREE, {
         clearNearbyMonsters: true,
         primarySkillId: skillPlan.primarySkillId,
+        levelPresetId: ACT1_QUEST_LVL_PREST_IDS.INIFUSS_TREE,
         reserveFrames: 1400,
         maxFrames: 900,
       })
@@ -1318,7 +1603,7 @@ function runQuestA1Q3SearchForCain(
     ) {
       driver.talkToNpc(ACT1_NPC_AND_BOSS_IDS.AKARA, {
         scrollIds: [ACT1_QUEST_SCROLL_IDS.A1Q3_AKARA_DECODE],
-        maxFrames: capBudget(driver, 260, 1000),
+        maxFrames: capBudget(driver, 360, 1000),
       })
       safeCheckpointQuestLog(driver, state)
     } else {
@@ -1342,8 +1627,10 @@ function runQuestA1Q3SearchForCain(
       )
 
     if (findTristramPortal() === undefined) {
-      // Walk to the Cairn Stones cluster (using StoneAlpha preset `17` or exploring L4).
-      const stonePos = findRoom2ObjectPresetPos(driver, 4, ACT1_QUEST_OBJECT_IDS.CAIRN_STONE_ALPHA)
+      // Walk to the Cairn Stones cluster (using StoneAlpha preset `17`, LvlPrest `160`, or exploring L4).
+      const stonePos =
+        findRoom2ObjectPresetPos(driver, 4, ACT1_QUEST_OBJECT_IDS.CAIRN_STONE_ALPHA) ??
+        findRoom2LevelPresetCenter(driver, 4, ACT1_QUEST_LVL_PREST_IDS.CAIRN_STONES)
       if (stonePos !== null) {
         driver.walkTo(stonePos.x, stonePos.y, {
           arrivalRadius: 8,
@@ -1568,7 +1855,8 @@ function runQuestA1Q4ForgottenTower(
 
   // Per `kb/quests/d2game-a1q4-countess-tower-chest-113c.md`, Countess Chest (`Objects.txt 371`)
   // has `OperateFn = 0` (non-clickable) and opens automatically `+150` frames after Countess dies
-  // via `towerchestspawner` missile `#332`. Wait until chest transitions `animMode !== 0` (+165f max).
+  // via `towerchestspawner` missile `#332` (`Range = 400`: chest opens at `+150`, 31 gold fountain
+  // piles erupt across `+152..+392`, and `S2C 0x2C` quest stinger `0x5C` plays at `+399`).
   if (isCountessDone()) {
     safeStepFrames(
       driver,
@@ -1581,6 +1869,9 @@ function runQuestA1Q4ForgottenTower(
       },
       FINAL_CHECKPOINT_RESERVE_FRAMES,
     )
+    // Wait out the remaining `250` frames of the 400-frame `towerchestspawner` gold fountain
+    // eruption + `S2C 0x2C` `0x5C` quest stinger so the full burst is differential-tested.
+    safeStepFrames(driver, 255, undefined, FINAL_CHECKPOINT_RESERVE_FRAMES)
   }
 }
 
@@ -1691,11 +1982,58 @@ function runQuestA1Q5ToolsOfTheTrade(
     return
   }
 
+  // Walk directly to the Barracks Forge room (`LvlPrest.txt` 202..205: Bar{W,E,S,N}Forge.ds1)
+  // so D2Game populates the Forge Room1s, spawning The Smith (`402`) and Malus Stand (`108`).
+  // Note: DS1 presets for the Forge are not populated on unvisited Room2s before approach.
+  const forgeCenter = (() => {
+    const r28 = readGeneratedLevelRooms(driver.adapter, 28)
+    for (let i = 0; i < r28.length; i++) {
+      const rm = r28[i]!
+      if (rm.levelPresetId !== null && ACT1_BARRACKS_FORGE_PRESET_IDS.includes(rm.levelPresetId)) {
+        return { x: rm.subX + (rm.subW >> 1), y: rm.subY + (rm.subH >> 1) }
+      }
+    }
+    return null
+  })()
+  if (forgeCenter !== null && budgetLeft(driver, returnReserve) > 40) {
+    driver.walkTo(forgeCenter.x, forgeCenter.y, {
+      arrivalRadius: 8,
+      maxFrames: capBudget(driver, 1100, returnReserve),
+      engageBlockingMonsters: true,
+      primarySkillId: skillPlan.primarySkillId,
+      stopWhen: () => {
+        const a = readActiveUnits(driver.adapter)
+        return (
+          a.monsters.some((m) => m.levelId === 28 && m.classId === ACT1_NPC_AND_BOSS_IDS.THE_SMITH) &&
+          a.objects.some((o) => o.levelId === 28 && o.classId === ACT1_QUEST_OBJECT_IDS.MALUS_STAND)
+        )
+      },
+    })
+  }
+  if (
+    budgetLeft(driver, returnReserve) > 40 &&
+    !readActiveUnits(driver.adapter).monsters.some(
+      (m) => m.levelId === 28 && m.classId === ACT1_NPC_AND_BOSS_IDS.THE_SMITH,
+    )
+  ) {
+    driver.exploreCurrentLevel({
+      maxFrames: capBudget(driver, 700, returnReserve),
+      engageMonsters: true,
+      preferUnpopulated: true,
+      walkMaxFramesPerRoom: 90,
+      primarySkillId: skillPlan.primarySkillId,
+      stopWhen: () =>
+        readActiveUnits(driver.adapter).monsters.some(
+          (m) => m.levelId === 28 && m.classId === ACT1_NPC_AND_BOSS_IDS.THE_SMITH,
+        ),
+    })
+  }
+
   // Locate & kill The Smith (`402`), then operate Malus Stand (`108`) and pick up `hdm`.
   locateAndKillMonsterByClass(driver, ACT1_NPC_AND_BOSS_IDS.THE_SMITH, {
     primarySkillId: skillPlan.primarySkillId,
     reserveFrames: returnReserve,
-    maxFrames: capBudget(driver, 1200, returnReserve),
+    maxFrames: capBudget(driver, 900, returnReserve),
   })
 
   locateAndOperateQuestObject(driver, ACT1_QUEST_OBJECT_IDS.MALUS_STAND, {
@@ -1808,13 +2146,19 @@ function runQuestA1Q6AndarielAndAct2(
 
       // Wait for Andariel's death fire pillars and automatic town portal to spawn.
       // `ACT1Q6_TimerTickAndarielDeathSequence_6FC87C60_113c` spawns the return portal at
-      // `nSignedTicks === 10` (9 timer fires * 40 frames = 341..360 frames after death).
+      // `nSignedTicks === 10` (9 timer fires * 40 frames = 341..360 frames after death) and
+      // finalizes quest state `bQuestState = 3` + `S2C 0x5D` alert `0x06` at `nSignedTicks === 12`
+      // (+80 frames later). Wait through both milestones so the full 400+ frame sequence is
+      // differential-tested against real `D2Game.dll`.
       safeStepFrames(
         driver,
         400,
         () => isAndarielDeadDone() && hasTownPortal(),
         returnReserve,
       )
+      if (isAndarielDeadDone() && hasTownPortal()) {
+        safeStepFrames(driver, 85, undefined, returnReserve)
+      }
       safeCheckpointQuestLog(driver, state)
 
       // Return to L1 Rogue Encampment via Andariel's portal (falling back to TP / walk).

@@ -3486,7 +3486,8 @@ export function SKILLS_SrvDo062_StrikeTrackedPetTargetAndAdvanceChain_6FC6DAC0_1
     ) >>> 0;
     if (pNextTarget !== 0) {
       SKILLS_SetParam08113c(m, pSkill, m.u32(pNextTarget));
-      SKILLS_SetParam0C113c(m, pSkill, m.u32((pNextTarget + 0x0c) >>> 0));
+      // 0x6FC6DC9F: call 0x6FC2AD0C (D2Common.#10748 SKILLS_SetParam3 at +0x20, NOT dwFlags at +0x0C)
+      SKILLS_SetParam3113c(m, pSkill, m.u32((pNextTarget + 0x0c) >>> 0));
       const rollback = SKILLS_GetAnimActionFrame_6FC21BC0_113c(m, nSkillId) | 0;
       SKILLS_RollbackUnitAnimationFrame_6FCC35D0_113c(m, pUnit, rollback);
     }
@@ -3609,7 +3610,8 @@ export function SKILLS_SrvDo063_RangedMultiShotAtTrackedPetTargets_6FC6DCD0_113c
   ) >>> 0;
   if (pNextTarget !== 0) {
     SKILLS_SetParam08113c(m, pSkill, m.u32(pNextTarget));
-    SKILLS_SetParam0C113c(m, pSkill, m.u32((pNextTarget + 0x0c) >>> 0));
+    // 0x6FC6DEE3: call 0x6FC2AD0C (D2Common.#10748 SKILLS_SetParam3 at +0x20, NOT dwFlags at +0x0C)
+    SKILLS_SetParam3113c(m, pSkill, m.u32((pNextTarget + 0x0c) >>> 0));
     const rollback = SKILLS_GetSeqRollbackFrame_6FC21EC0_113c(m, nSkillId) | 0;
     SKILLS_RollbackUnitAnimationFrame_6FCC35D0_113c(m, pUnit, rollback);
   }

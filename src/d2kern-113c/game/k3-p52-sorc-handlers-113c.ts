@@ -335,7 +335,10 @@ import {
   SKILLS_SrvDo_PulseElementalAura_6FCBAF50_113c,
   SKILLS_SrvDo_PulseUndeadAura_6FCBABC0_113c,
 } from './k2-w5b6-113c.ts'
-import { SUNITDMG_OnFreezeStateExpiredCallback_6FCFB4C0_113c } from './k2-w5b7-113c.ts'
+import {
+  SUNITDMG_OnFreezeStateExpiredCallback_6FCFB4C0_113c,
+  SUNITDMG_OnStunOrFreezeEndNeutralCallback_6FCFBD90_113c,
+} from './k2-w5b7-113c.ts'
 import {
   MISSILE_SrvDo_BlazeTrailAndFollowOwner_6FC61EB0_113c,
   MISSILE_SrvDo_PeriodicRadialDamageAndStep_6FC60280_113c,
@@ -2025,6 +2028,8 @@ export function MISSILE_BuildK3Hooks113c(
         STATES_RemoveMorphStateAndClampVitals_6FCB8450_113c(m, pUnit, nState, pStatList)
       } else if (fnVa === 0x6fcfb4c0) {
         SUNITDMG_OnFreezeStateExpiredCallback_6FCFB4C0_113c(m, pUnit, nState, pStatList)
+      } else if (fnVa === 0x6fcfbd90) {
+        SUNITDMG_OnStunOrFreezeEndNeutralCallback_6FCFBD90_113c(m, pUnit, nState, pStatList)
       }
     },
     killUnit(m, pGame, pDefender, pAttacker) {
