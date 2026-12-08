@@ -2117,24 +2117,28 @@ function resolveClientPlayerUnitForRoomDiff113c(m: Memory113c, pClient: number):
 // @va D2Game:0x6FD01610
 export function SUNIT_UpdateUnitPositionAndRoom113c(
   m: Memory113c,
-  pTargetRoomArg: number,
+  pPrevRoomArg: number,
   pUnit: number,
   pGame?: number,
 ): void {
   hitD2GameVa113c(0x6FD01610);
-  const gamePtr = pGame !== undefined ? pGame : pTargetRoomArg;
-  const targetRoomIn = pGame !== undefined ? pTargetRoomArg : 0;
+  const gamePtr = pGame !== undefined ? pGame : pPrevRoomArg;
+  const prevRoomIn = pGame !== undefined ? pPrevRoomArg : 0;
   if (UNITS_GetPathRoomRefreshFlag113c(m, pUnit) === 0) {
     return;
   }
-  const pOldRoom = UNITS_GetRoom113c(m, pUnit);
-  let pNewRoom = targetRoomIn;
-  if (pNewRoom === 0) {
-    pNewRoom = SUNIT_FindValidNextRoomInAct113c(m, pUnit, gamePtr);
-    if (pNewRoom !== 0 && pOldRoom === pNewRoom) {
+  // In D2Game:0x6FD01610, pUnit has already moved into its destination room (`edi = UNITS_GetRoom(pUnit)`),
+  // while `esi = prevRoomIn || SUNIT_FindValidNextRoomInAct(pUnit, pGame)` is the room it just left.
+  // Clients in `curClients \ prevClients` newly see `pUnit` (0x6FC9B0A0); clients in `prevClients \ curClients`
+  // lose sight of `pUnit` (S2C 0x0A for non-missiles).
+  const pCurRoom = UNITS_GetRoom113c(m, pUnit);
+  let pPrevRoom = prevRoomIn;
+  if (pPrevRoom === 0) {
+    pPrevRoom = SUNIT_FindValidNextRoomInAct113c(m, pUnit, gamePtr);
+    if (pPrevRoom !== 0 && pCurRoom === pPrevRoom) {
       return;
     }
-  } else if (pOldRoom === pNewRoom) {
+  } else if (pCurRoom === pPrevRoom) {
     return;
   }
   if (pUnit !== 0 && m.u32(pUnit) === 1) {
@@ -2143,105 +2147,105 @@ export function SUNIT_UpdateUnitPositionAndRoom113c(
       m.setU32(pMonsterData + 0x50, 0);
     }
   }
-  const oldClients = pOldRoom !== 0 ? m.u32(pOldRoom + 0x48) : 0;
-  const oldCount = pOldRoom !== 0 ? m.u32(pOldRoom + 0x78) : 0;
-  const newClients = pNewRoom !== 0 ? m.u32(pNewRoom + 0x48) : 0;
-  const newCount = pNewRoom !== 0 ? m.u32(pNewRoom + 0x78) : 0;
-  let idxOld = 0;
-  let idxNew = 0;
-  while (idxOld < oldCount && idxNew < newCount) {
-    if (oldClients === 0) {
-      throw new D2CommonAssertError('SUNIT_UpdateUnitPositionAndRoom113c: null oldClients', 0x107);
+  const curClients = pCurRoom !== 0 ? m.u32(pCurRoom + 0x48) : 0;
+  const curCount = pCurRoom !== 0 ? m.u32(pCurRoom + 0x78) : 0;
+  const prevClients = pPrevRoom !== 0 ? m.u32(pPrevRoom + 0x48) : 0;
+  const prevCount = pPrevRoom !== 0 ? m.u32(pPrevRoom + 0x78) : 0;
+  let idxCur = 0;
+  let idxPrev = 0;
+  while (idxCur < curCount && idxPrev < prevCount) {
+    if (curClients === 0) {
+      throw new D2CommonAssertError('SUNIT_UpdateUnitPositionAndRoom113c: null curClients', 0x107);
     }
-    if (newClients === 0) {
-      throw new D2CommonAssertError('SUNIT_UpdateUnitPositionAndRoom113c: null newClients', 0x108);
+    if (prevClients === 0) {
+      throw new D2CommonAssertError('SUNIT_UpdateUnitPositionAndRoom113c: null prevClients', 0x108);
     }
-    const pClientOld = m.u32(oldClients + idxOld * 4);
-    const pClientNew = m.u32(newClients + idxNew * 4);
-    if (pClientOld < pClientNew) {
-      if (unitEnterClientRoomSyncHook113c !== undefined && pClientOld !== 0 && m.u8(pUnit) === 3) {
-        const pPlayerOld = resolveClientPlayerUnitForRoomDiff113c(m, pClientOld);
-        if (pUnit !== pPlayerOld) {
-          unitEnterClientRoomSyncHook113c(m, pClientOld, pUnit, pGame ?? 0);
+    const pClientCur = m.u32(curClients + idxCur * 4);
+    const pClientPrev = m.u32(prevClients + idxPrev * 4);
+    if (pClientCur < pClientPrev) {
+      if (unitEnterClientRoomSyncHook113c !== undefined && pClientCur !== 0) {
+        const pPlayerCur = resolveClientPlayerUnitForRoomDiff113c(m, pClientCur);
+        if (pUnit !== pPlayerCur) {
+          unitEnterClientRoomSyncHook113c(m, pClientCur, pUnit, gamePtr);
         }
       }
-      idxOld++;
-    } else if (pClientOld > pClientNew) {
-      if (pClientNew === 0) {
-        throw new D2CommonAssertError('SUNIT_UpdateUnitPositionAndRoom113c: null pClientNew', 0xfb);
+      idxCur++;
+    } else if (pClientCur > pClientPrev) {
+      if (pClientPrev === 0) {
+        throw new D2CommonAssertError('SUNIT_UpdateUnitPositionAndRoom113c: null pClientPrev', 0xfb);
       }
-      let pPlayerNew = 0;
-      if ((m.u8(pClientNew + 0x3d4) & 1) !== 0) {
-        pPlayerNew = m.u32(pClientNew + 0x174);
-      } else if (m.u32(pClientNew + 0x174) !== 0) {
-        pPlayerNew = SUNIT_GetServerUnit113c(
+      let pPlayerPrev = 0;
+      if ((m.u8(pClientPrev + 0x3d4) & 1) !== 0) {
+        pPlayerPrev = m.u32(pClientPrev + 0x174);
+      } else if (m.u32(pClientPrev + 0x174) !== 0) {
+        pPlayerPrev = SUNIT_GetServerUnit113c(
           m,
-          m.u32(pClientNew + 0x1a8),
-          i32(m, pClientNew + 0x16c),
-          i32(m, pClientNew + 0x170),
+          m.u32(pClientPrev + 0x1a8),
+          i32(m, pClientPrev + 0x16c),
+          i32(m, pClientPrev + 0x170),
         );
-        if (pPlayerNew === 0) {
-          m.setU32(pClientNew + 0x174, 0);
+        if (pPlayerPrev === 0) {
+          m.setU32(pClientPrev + 0x174, 0);
         }
       }
-      if (pUnit !== pPlayerNew && m.u8(pUnit) !== 3) {
+      if (pUnit !== pPlayerPrev && m.u8(pUnit) !== 3) {
         withTownRuntimeGapStack(8, (pkt) => {
           m.setU8(pkt, 0x0a);
           m.setU8(pkt + 1, m.u8(pUnit));
           m.setU32(pkt + 2, m.u32(pUnit + 0xc));
-          appendClientNetPacketNode(m, pClientNew, pkt, 6);
+          appendClientNetPacketNode(m, pClientPrev, pkt, 6);
         });
       }
-      idxNew++;
+      idxPrev++;
     } else {
-      idxOld++;
-      idxNew++;
+      idxCur++;
+      idxPrev++;
     }
   }
-  while (idxOld < oldCount) {
-    if (oldClients === 0) {
-      throw new D2CommonAssertError('SUNIT_UpdateUnitPositionAndRoom113c: null oldClients tail', 0x11c);
+  while (idxCur < curCount) {
+    if (curClients === 0) {
+      throw new D2CommonAssertError('SUNIT_UpdateUnitPositionAndRoom113c: null curClients tail', 0x11c);
     }
-    const pClientOld = m.u32(oldClients + idxOld * 4);
-    if (unitEnterClientRoomSyncHook113c !== undefined && pClientOld !== 0 && m.u8(pUnit) === 3) {
-      const pPlayerOld = resolveClientPlayerUnitForRoomDiff113c(m, pClientOld);
-      if (pUnit !== pPlayerOld) {
-        unitEnterClientRoomSyncHook113c(m, pClientOld, pUnit, pGame ?? 0);
+    const pClientCur = m.u32(curClients + idxCur * 4);
+    if (unitEnterClientRoomSyncHook113c !== undefined && pClientCur !== 0) {
+      const pPlayerCur = resolveClientPlayerUnitForRoomDiff113c(m, pClientCur);
+      if (pUnit !== pPlayerCur) {
+        unitEnterClientRoomSyncHook113c(m, pClientCur, pUnit, gamePtr);
       }
     }
-    idxOld++;
+    idxCur++;
   }
-  while (idxNew < newCount) {
-    if (newClients === 0) {
-      throw new D2CommonAssertError('SUNIT_UpdateUnitPositionAndRoom113c: null newClients tail', 0x122);
+  while (idxPrev < prevCount) {
+    if (prevClients === 0) {
+      throw new D2CommonAssertError('SUNIT_UpdateUnitPositionAndRoom113c: null prevClients tail', 0x122);
     }
-    const pClientNew = m.u32(newClients + idxNew * 4);
-    if (pClientNew === 0) {
-      throw new D2CommonAssertError('SUNIT_UpdateUnitPositionAndRoom113c: null pClientNew tail', 0xfb);
+    const pClientPrev = m.u32(prevClients + idxPrev * 4);
+    if (pClientPrev === 0) {
+      throw new D2CommonAssertError('SUNIT_UpdateUnitPositionAndRoom113c: null pClientPrev tail', 0xfb);
     }
-    let pPlayerNew = 0;
-    if ((m.u8(pClientNew + 0x3d4) & 1) !== 0) {
-      pPlayerNew = m.u32(pClientNew + 0x174);
-    } else if (m.u32(pClientNew + 0x174) !== 0) {
-      pPlayerNew = SUNIT_GetServerUnit113c(
+    let pPlayerPrev = 0;
+    if ((m.u8(pClientPrev + 0x3d4) & 1) !== 0) {
+      pPlayerPrev = m.u32(pClientPrev + 0x174);
+    } else if (m.u32(pClientPrev + 0x174) !== 0) {
+      pPlayerPrev = SUNIT_GetServerUnit113c(
         m,
-        m.u32(pClientNew + 0x1a8),
-        i32(m, pClientNew + 0x16c),
-        i32(m, pClientNew + 0x170),
+        m.u32(pClientPrev + 0x1a8),
+        i32(m, pClientPrev + 0x16c),
+        i32(m, pClientPrev + 0x170),
       );
-      if (pPlayerNew === 0) {
-        m.setU32(pClientNew + 0x174, 0);
+      if (pPlayerPrev === 0) {
+        m.setU32(pClientPrev + 0x174, 0);
       }
     }
-    if (pUnit !== pPlayerNew && m.u8(pUnit) !== 3) {
+    if (pUnit !== pPlayerPrev && m.u8(pUnit) !== 3) {
       withTownRuntimeGapStack(8, (pkt) => {
         m.setU8(pkt, 0x0a);
         m.setU8(pkt + 1, m.u8(pUnit));
         m.setU32(pkt + 2, m.u32(pUnit + 0xc));
-        appendClientNetPacketNode(m, pClientNew, pkt, 6);
+        appendClientNetPacketNode(m, pClientPrev, pkt, 6);
       });
     }
-    idxNew++;
+    idxPrev++;
   }
   const pPath = m.u32(pUnit + 0x2c);
   PATH_SetCurrentRoomInvalid113c(m, pPath, 0);

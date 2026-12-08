@@ -158,10 +158,10 @@ Act1 需要新移植的 MonAI（括号内为使用该 AI 的怪物类数）：
 | 录制集 | 零分歧 / 总录制 | 录制零分歧率 | 分歧 | 阻塞 | 帧级完全一致 / 对比帧（F3+） | 帧级一致率 |
 |---|---:|---:|---:|---:|---:|---:|
 | 手动录制（`recordings/`，试点前基线） | 13 / 13 | 100.00% | 0 | 0 | 20,596 / 20,596 | 100.00% |
-| 机器人录制（`bot-recordings/`） | 28 / 28 | 100.00% | 0 | 0 | 47,241 / 47,241 | 100.00% |
-| **合计（Manual + Bot）** | **41 / 41** | **100.00%** | 0 | 0 | **67,837 / 67,837** | **100.00%** |
+| 机器人录制（`bot-recordings/`） | 104 / 104 | 100.00% | 0 | 0 | 258,390 / 258,390 | 100.00% |
+| **合计（Manual + Bot）** | **117 / 117** | **100.00%** | 0 | 0 | **278,986 / 278,986** | **100.00%** |
 
-**已加载普通难度目录执行进度（28 / 28 = 100.00%，已加载范围：Act 1）**：零分歧 28、分歧 0、阻塞 0、未运行 0；其中已登记例外（exception，不计入覆盖）0。
+**已加载普通难度目录执行进度（104 / 104 = 100.00%，已加载范围：Act 1, Act 2, Act 3, Act 4, Act 5）**：零分歧 104、分歧 0、阻塞 0、未运行 0；其中已登记例外（exception，不计入覆盖）0。
 
 | 分组 | 目录单元数 | 零分歧 | 分歧 | 阻塞 | 未运行 | 其中已登记例外 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -171,6 +171,22 @@ Act1 需要新移植的 MonAI（括号内为使用该 AI 的怪物类数）：
 | G4 | 5 | 5 | 0 | 0 | 0 | 0 |
 | G5 | 7 | 7 | 0 | 0 | 0 | 0 |
 | G6 | 2 | 2 | 0 | 0 | 0 | 0 |
+| A2G1 | 5 | 5 | 0 | 0 | 0 | 0 |
+| A2G2 | 7 | 7 | 0 | 0 | 0 | 0 |
+| A2G3 | 8 | 8 | 0 | 0 | 0 | 0 |
+| A2G4 | 4 | 4 | 0 | 0 | 0 | 0 |
+| A2G5 | 4 | 4 | 0 | 0 | 0 | 0 |
+| A3G1 | 7 | 7 | 0 | 0 | 0 | 0 |
+| A3G2 | 9 | 9 | 0 | 0 | 0 | 0 |
+| A3G3 | 11 | 11 | 0 | 0 | 0 | 0 |
+| A3G4 | 3 | 3 | 0 | 0 | 0 | 0 |
+| A4G1 | 11 | 11 | 0 | 0 | 0 | 0 |
+| A4G2 | 1 | 1 | 0 | 0 | 0 | 0 |
+| A5G1 | 6 | 6 | 0 | 0 | 0 | 0 |
+| A5G2 | 0 | 0 | 0 | 0 | 0 | 0 |
+| A5G3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| A5G4 | 0 | 0 | 0 | 0 | 0 | 0 |
+| A5G5 | 0 | 0 | 0 | 0 | 0 | 0 |
 
 **已登记例外（documented exceptions）：0**。例外单元属于分歧或阻塞，**不计入任何覆盖率**，也不同于未说明的普通分歧；每条必须同时具备 `exceptionReason`、磁盘上存在的 `kb/` 反汇编证明（`exceptionKbProof`）与 Gitea issue。
 
@@ -181,35 +197,35 @@ Act1 需要新移植的 MonAI（括号内为使用该 AI 的怪物类数）：
 | 维度 | 2026-11-05 历史档案（K0/P5） | 手动录制（13 份，试点前基线） | 机器人录制（Bot） | **当前合并（Manual ∪ Bot）** | 分母与口径 |
 |---|---|---|---|---|---|
 | 关卡 — 第一幕普通（`L1..L38`） | 2 / 39（含 L39 口径） | 3 / 38 (7.89%) | 38 / 38 (100.00%) | **38 / 38 (100.00%)** | 38（`t0[7]`，排除 L39 奶牛关） |
-| 关卡 — 全局普通可玩（`L1..L132`） | 2 / 132 (1.52%) | 3 / 132 (2.27%) | 39 / 132 (29.55%) | **39 / 132 (29.55%)** | 132（全五幕 + L39；排除地狱专属 L133..L136） |
-| 关卡 — 全局（`1..136`） | 2 / 136 (1.47%) | 3 / 136 (2.21%) | 39 / 136 (28.68%) | **39 / 136 (28.68%)** | 136（全五幕 `Levels.txt`） |
+| 关卡 — 全局普通可玩（`L1..L132`） | 2 / 132 (1.52%) | 3 / 132 (2.27%) | 113 / 132 (85.61%) | **113 / 132 (85.61%)** | 132（全五幕 + L39；排除地狱专属 L133..L136） |
+| 关卡 — 全局（`1..136`） | 2 / 136 (1.47%) | 3 / 136 (2.21%) | 113 / 136 (83.09%) | **113 / 136 (83.09%)** | 136（全五幕 `Levels.txt`） |
 | 怪物类 — 第一幕 `Levels.txt`（非 NPC） | 3 / 57（旧口径含奶牛） | 3 / 56 (5.36%) | 56 / 56 (100.00%) | **56 / 56 (100.00%)** | 56（`t1[1]` 排除 `npc=1`） |
 | 怪物类 — 第一幕预设 Boss（非 NPC） | 0 / 5 (0.00%) | 0 / 5 (0.00%) | 5 / 5 (100.00%) | **5 / 5 (100.00%)** | 5（血鸟/铁匠/格里斯沃德/骨灰/安达利尔） |
-| 怪物类 — 全局普通 `Levels.txt` 并集（非 NPC） | 3 / 244 (1.23%) | 3 / 244 (1.23%) | 57 / 244 (23.36%) | **57 / 244 (23.36%)** | 244（`L1..L132` `mon ∪ umon` 非 NPC） |
-| 怪物类 — 分幕预设/脚本 Boss 槽位 | 0 / 23 (0.00%) | 0 / 23 (0.00%) | 5 / 23 (21.74%) | **5 / 23 (21.74%)** | 23（Act 1:5 / Act 2:4 / Act 3:4 / Act 4:3 / Act 5:7） |
-| 怪物类 — 全局启用非 NPC | 14 / 703（旧口径含 6 NPC） | 16 / 644 (2.48%) | 65 / 644 (10.09%) | **77 / 644 (11.96%)** | 644（`MonStats.txt` 703 启用 − 59 NPC） |
+| 怪物类 — 全局普通 `Levels.txt` 并集（非 NPC） | 3 / 244 (1.23%) | 3 / 244 (1.23%) | 203 / 244 (83.20%) | **203 / 244 (83.20%)** | 244（`L1..L132` `mon ∪ umon` 非 NPC） |
+| 怪物类 — 分幕预设/脚本 Boss 槽位 | 0 / 23 (0.00%) | 0 / 23 (0.00%) | 18 / 23 (78.26%) | **18 / 23 (78.26%)** | 23（Act 1:5 / Act 2:4 / Act 3:4 / Act 4:3 / Act 5:7） |
+| 怪物类 — 全局启用非 NPC | 14 / 703（旧口径含 6 NPC） | 16 / 644 (2.48%) | 280 / 644 (43.48%) | **289 / 644 (44.88%)** | 644（`MonStats.txt` 703 启用 − 59 NPC） |
 | 技能 — 经典 5 职业（`0x3C` 选用 / 实发施法） | 21 / 150 (14.00%) | 106 / 150 (70.67%) / 86 / 150 (57.33%) | 14 / 150 (9.33%) / 11 / 150 (7.33%) | **107 / 150 (71.33%)** / **87 / 150 (58.00%)** | 150（5 职业 × 30；`rc=0`） |
 | 技能 — LoD 7 职业（`0x3C` 选用 / 实发施法） | 21 / 210 (10.00%) | 106 / 210 (50.48%) / 86 / 210 (40.95%) | 14 / 210 (6.67%) / 11 / 210 (5.24%) | **107 / 210 (50.95%)** / **87 / 210 (41.43%)** | 210（7 职业 × 30；全表含通用共选用 108 / 施法 89） |
 | 任务 — 第一幕全任务链（含奖励/切幕） | 0 / 6 (0.00%) | 0 / 6 (0.00%) | 6 / 6 (100.00%) | **6 / 6 (100.00%)** | 6（第一幕全里程碑通过） |
-| 任务 — 全局五幕全任务链（`A1..A5`） | 0 / 27 (0.00%) | 0 / 27 (0.00%) | 6 / 27 (22.22%) | **6 / 27 (22.22%)** | 27（+ 奶牛传送门 PENDING） |
-| 任务 — 全局关键里程碑（含奶牛传送门） | 0 / 84 (0.00%) | 0 / 84 (0.00%) | 19 / 84 (22.62%) | **19 / 84 (22.62%)** | 84（第一幕 19 + 2–5 幕 63 + 奶牛 2） |
+| 任务 — 全局五幕全任务链（`A1..A5`） | 0 / 27 (0.00%) | 0 / 27 (0.00%) | 23 / 27 (85.19%) | **23 / 27 (85.19%)** | 27（+ 奶牛传送门 PENDING） |
+| 任务 — 全局关键里程碑（含奶牛传送门） | 0 / 84 (0.00%) | 0 / 84 (0.00%) | 71 / 84 (84.52%) | **71 / 84 (84.52%)** | 84（第一幕 19 + 2–5 幕 63 + 奶牛 2） |
 
 #### 分幕与全局普通难度覆盖汇总（Manual ∪ Bot，零分歧 F3+）
 
 | 幕次范围 | 关卡（Normal） | `Levels.txt` 怪物（非 NPC） | 预设/脚本 Boss | 全任务链 | 里程碑 |
 |---|---:|---:|---:|---:|---:|
 | Act 1 (L1..L38) | 38 / 38 (100.00%) | 56 / 56 (100.00%) | 5 / 5 (100.00%) | 6 / 6 (100.00%) | 19 / 19 (100.00%) |
-| Act 2 (L40..L74) | 1 / 35 (2.86%) | 1 / 58 (1.72%) | 0 / 4 (0.00%) | 0 / 6 (0.00%) | 0 / 20 (0.00%) |
-| Act 3 (L75..L102) | 0 / 28 (0.00%) | 0 / 57 (0.00%) | 0 / 4 (0.00%) | 0 / 6 (0.00%) | 0 / 18 (0.00%) |
-| Act 4 (L103..L108) | 0 / 6 (0.00%) | 0 / 21 (0.00%) | 0 / 3 (0.00%) | 0 / 3 (0.00%) | 0 / 10 (0.00%) |
-| Act 5 (L109..L132) | 0 / 24 (0.00%) | 0 / 52 (0.00%) | 0 / 7 (0.00%) | 0 / 6 (0.00%) | 0 / 15 (0.00%) |
+| Act 2 (L40..L74) | 35 / 35 (100.00%) | 58 / 58 (100.00%) | 4 / 4 (100.00%) | 6 / 6 (100.00%) | 20 / 20 (100.00%) |
+| Act 3 (L75..L102) | 28 / 28 (100.00%) | 57 / 57 (100.00%) | 4 / 4 (100.00%) | 6 / 6 (100.00%) | 18 / 18 (100.00%) |
+| Act 4 (L103..L108) | 6 / 6 (100.00%) | 21 / 21 (100.00%) | 3 / 3 (100.00%) | 3 / 3 (100.00%) | 10 / 10 (100.00%) |
+| Act 5 (L109..L132) | 6 / 24 (25.00%) | 12 / 52 (23.08%) | 2 / 7 (28.57%) | 2 / 6 (33.33%) | 4 / 15 (26.67%) |
 | Cow (L39) | 0 / 1 (0.00%) | 0 / 1 (0.00%) | — | PENDING (Portal) | 0 / 2 (0.00%) |
-| **全局普通合计（`L1..L132` / `136`）** | **39 / 132 (29.55%)** | **57 / 244 (23.36%)** | **5 / 23 (21.74%)** | **6 / 27 (22.22%)** | **19 / 84 (22.62%)** |
+| **全局普通合计（`L1..L132` / `136`）** | **113 / 132 (85.61%)** | **203 / 244 (83.20%)** | **18 / 23 (78.26%)** | **23 / 27 (85.19%)** | **71 / 84 (84.52%)** |
 
 - **已验证关卡 ID（第一幕普通）**：L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L11, L12, L13, L14, L15, L16, L17, L18, L19, L20, L21, L22, L23, L24, L25, L26, L27, L28, L29, L30, L31, L32, L33, L34, L35, L36, L37, L38（尚缺 0 关）。
-- **已排除城镇 NPC 观测审计**：F3+ trace 共观测到 13 类 `npc=1` 城镇 NPC（146, 147, 148, 150, 152, 154, 155, 175, 195, 196, 201, 265, 266），已全部从怪物覆盖率排除。
+- **已排除城镇 NPC 观测审计**：F3+ trace 共观测到 45 类 `npc=1` 城镇 NPC（146, 147, 148, 150, 152, 154, 155, 175, 176, 177, 178, 195, 196, 198, 199, 200, 201, 202, 203, 205, 210, 244, 245, 246, 251, 252, 253, 254, 255, 257, 264, 265, 266, 294, 296, 331, 367, 405, 406, 408, 511, 513, 514, 515, 520），已全部从怪物覆盖率排除。
 - **已验证技能分职业统计（选用 / 施法）**：ama 14/14、sor 26/26、nec 27/27、pal 21/1（含被动光环）、bar 19/19、dru 0/0、ass 0/0、generic 1/2（未归属施法封包：0）。
-- **任务 S2C 封包观测计数（零分歧 F3+）**：`0x28`=87、`0x29`=16、`0x5D`=23、`0x50`=4、`0x52`=69、`0x61`=1、`0x89`=2、`0x03`=1。
+- **任务 S2C 封包观测计数（零分歧 F3+）**：`0x28`=330、`0x29`=58、`0x5D`=120、`0x50`=20、`0x52`=262、`0x61`=4、`0x89`=13、`0x03`=4。
 
 #### 全五幕 27 条主线任务链 + 奶牛关传送门验证明细（84 里程碑）
 
@@ -221,23 +237,23 @@ Act1 需要新移植的 MonAI（括号内为使用该 AI 的怪物类数）：
 | A1Q4 | **PASS** | 2 / 2 | PASS `a1q4-activate-tower`；PASS `a1q4-kill-countess-chest` |
 | A1Q5 | **PASS** | 3 / 3 | PASS `a1q5-pickup-malus`；PASS `a1q5-charsi-malus-turnin`；PASS `a1q5-charsi-imbue-reward` |
 | A1Q6 | **PASS** | 3 / 3 | PASS `a1q6-kill-andariel`；PASS `a1q6-warriv-talk-complete`；PASS `a1q6-warriv-travel-act2` |
-| A2Q1 | PENDING | 0 / 3 | PENDING `a2q1-kill-radament`；PENDING `a2q1-use-book`；PENDING `a2q1-atma-reward` |
-| A2Q2 | PENDING | 0 / 5 | PENDING `a2q2-acquire-cube`；PENDING `a2q2-acquire-staff`；PENDING `a2q2-acquire-amulet`；PENDING `a2q2-transmute-staff`；PENDING `a2q2-open-orifice` |
-| A2Q3 | PENDING | 0 / 3 | PENDING `a2q3-enter-eclipse`；PENDING `a2q3-smash-altar`；PENDING `a2q3-drognan-complete` |
-| A2Q4 | PENDING | 0 / 3 | PENDING `a2q4-drognan-jerhyn`；PENDING `a2q4-enter-arcane`；PENDING `a2q4-horazons-journal` |
-| A2Q5 | PENDING | 0 / 2 | PENDING `a2q5-kill-summoner`；PENDING `a2q5-town-complete` |
-| A2Q6 | PENDING | 0 / 4 | PENDING `a2q6-kill-duriel`；PENDING `a2q6-talk-tyrael`；PENDING `a2q6-talk-jerhyn`；PENDING `a2q6-meshif-talk-and-sail` |
-| A3Q1 | PENDING | 0 / 4 | PENDING `a3q1-jade-figurine`；PENDING `a3q1-meshif-bird`；PENDING `a3q1-alkor-potion`；PENDING `a3q1-drink-potion` |
-| A3Q2 | PENDING | 0 / 3 | PENDING `a3q2-gidbinn-drop`；PENDING `a3q2-ormus-ring`；PENDING `a3q2-asheara-merc` |
-| A3Q3 | PENDING | 0 / 5 | PENDING `a3q3-eye`；PENDING `a3q3-brain`；PENDING `a3q3-heart`；PENDING `a3q3-flail-and-transmute`；PENDING `a3q3-smash-orb` |
-| A3Q4 | PENDING | 0 / 2 | PENDING `a3q4-acquire-tome`；PENDING `a3q4-alkor-reward` |
-| A3Q5 | PENDING | 0 / 2 | PENDING `a3q5-kill-council`；PENDING `a3q5-cain-complete` |
-| A3Q6 | PENDING | 0 / 2 | PENDING `a3q6-kill-mephisto`；PENDING `a3q6-enter-act4-portal` |
-| A4Q1 | PENDING | 0 / 3 | PENDING `a4q1-kill-izual`；PENDING `a4q1-talk-ghost`；PENDING `a4q1-tyrael-reward` |
-| A4Q2 | PENDING | 0 / 4 | PENDING `a4q2-kill-hephasto`；PENDING `a4q2-place-soulstone`；PENDING `a4q2-smash-forge`；PENDING `a4q2-cain-complete` |
-| A4Q3 | PENDING | 0 / 3 | PENDING `a4q3-open-seals-bosses`；PENDING `a4q3-kill-diablo`；PENDING `a4q3-enter-act5` |
-| A5Q1 | PENDING | 0 / 2 | PENDING `a5q1-kill-shenk`；PENDING `a5q1-larzuk-socket` |
-| A5Q2 | PENDING | 0 / 2 | PENDING `a5q2-free-barbarians`；PENDING `a5q2-qualkehk-runes` |
+| A2Q1 | **PASS** | 3 / 3 | PASS `a2q1-kill-radament`；PASS `a2q1-use-book`；PASS `a2q1-atma-reward` |
+| A2Q2 | **PASS** | 5 / 5 | PASS `a2q2-acquire-cube`；PASS `a2q2-acquire-staff`；PASS `a2q2-acquire-amulet`；PASS `a2q2-transmute-staff`；PASS `a2q2-open-orifice` |
+| A2Q3 | **PASS** | 3 / 3 | PASS `a2q3-enter-eclipse`；PASS `a2q3-smash-altar`；PASS `a2q3-drognan-complete` |
+| A2Q4 | **PASS** | 3 / 3 | PASS `a2q4-drognan-jerhyn`；PASS `a2q4-enter-arcane`；PASS `a2q4-horazons-journal` |
+| A2Q5 | **PASS** | 2 / 2 | PASS `a2q5-kill-summoner`；PASS `a2q5-town-complete` |
+| A2Q6 | **PASS** | 4 / 4 | PASS `a2q6-kill-duriel`；PASS `a2q6-talk-tyrael`；PASS `a2q6-talk-jerhyn`；PASS `a2q6-meshif-talk-and-sail` |
+| A3Q1 | **PASS** | 4 / 4 | PASS `a3q1-jade-figurine`；PASS `a3q1-meshif-bird`；PASS `a3q1-alkor-potion`；PASS `a3q1-drink-potion` |
+| A3Q2 | **PASS** | 3 / 3 | PASS `a3q2-gidbinn-drop`；PASS `a3q2-ormus-ring`；PASS `a3q2-asheara-merc` |
+| A3Q3 | **PASS** | 5 / 5 | PASS `a3q3-eye`；PASS `a3q3-brain`；PASS `a3q3-heart`；PASS `a3q3-flail-and-transmute`；PASS `a3q3-smash-orb` |
+| A3Q4 | **PASS** | 2 / 2 | PASS `a3q4-acquire-tome`；PASS `a3q4-alkor-reward` |
+| A3Q5 | **PASS** | 2 / 2 | PASS `a3q5-kill-council`；PASS `a3q5-cain-complete` |
+| A3Q6 | **PASS** | 2 / 2 | PASS `a3q6-kill-mephisto`；PASS `a3q6-enter-act4-portal` |
+| A4Q1 | **PASS** | 3 / 3 | PASS `a4q1-kill-izual`；PASS `a4q1-talk-ghost`；PASS `a4q1-tyrael-reward` |
+| A4Q2 | **PASS** | 4 / 4 | PASS `a4q2-kill-hephasto`；PASS `a4q2-place-soulstone`；PASS `a4q2-smash-forge`；PASS `a4q2-cain-complete` |
+| A4Q3 | **PASS** | 3 / 3 | PASS `a4q3-open-seals-bosses`；PASS `a4q3-kill-diablo`；PASS `a4q3-enter-act5` |
+| A5Q1 | **PASS** | 2 / 2 | PASS `a5q1-kill-shenk`；PASS `a5q1-larzuk-socket` |
+| A5Q2 | **PASS** | 2 / 2 | PASS `a5q2-free-barbarians`；PASS `a5q2-qualkehk-runes` |
 | A5Q3 | PENDING | 0 / 4 | PENDING `a5q3-find-anya`；PENDING `a5q3-malah-potion`；PENDING `a5q3-thaw-anya`；PENDING `a5q3-malah-scroll-and-anya-rare` |
 | A5Q4 | PENDING | 0 / 2 | PENDING `a5q4-kill-nihlathak`；PENDING `a5q4-anya-personalize` |
 | A5Q5 | PENDING | 0 / 2 | PENDING `a5q5-wake-ancients`；PENDING `a5q5-defeat-ancients` |

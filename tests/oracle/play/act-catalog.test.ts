@@ -229,7 +229,7 @@ describe('[#2067] Multi-Act Catalog Schema (act-catalog-schema.ts)', () => {
     expect([...seen.keys()].sort((a, b) => a - b)).toEqual(world.allNormalLevelIds)
   })
 
-  it('validates the committed Act 1 catalog under requireComplete: true and discovers it on disk', () => {
+  it('validates the committed Act 1, Act 2, Act 3, and Act 4 catalogs under requireComplete: true and discovers them on disk', () => {
     const doc = loadAndValidateActCatalog(DEFAULT_ACT1_CATALOG_PATH, 1, world.byScope[1], {
       requireComplete: true,
     })
@@ -238,6 +238,29 @@ describe('[#2067] Multi-Act Catalog Schema (act-catalog-schema.ts)', () => {
 
     const discovered = discoverExistingActCatalogPaths()
     expect(discovered.some((d) => d.scope === 1)).toBe(true)
+    const act2Entry = discovered.find((d) => d.scope === 2)
+    expect(act2Entry).toBeDefined()
+    const act2Doc = loadAndValidateActCatalog(act2Entry!.path, 2, world.byScope[2], {
+      requireComplete: true,
+    })
+    expect(act2Doc.act).toBe(2)
+    expect(act2Doc.cells).toHaveLength(28)
+
+    const act3Entry = discovered.find((d) => d.scope === 3)
+    expect(act3Entry).toBeDefined()
+    const act3Doc = loadAndValidateActCatalog(act3Entry!.path, 3, world.byScope[3], {
+      requireComplete: true,
+    })
+    expect(act3Doc.act).toBe(3)
+    expect(act3Doc.cells).toHaveLength(30)
+
+    const act4Entry = discovered.find((d) => d.scope === 4)
+    expect(act4Entry).toBeDefined()
+    const act4Doc = loadAndValidateActCatalog(act4Entry!.path, 4, world.byScope[4], {
+      requireComplete: true,
+    })
+    expect(act4Doc.act).toBe(4)
+    expect(act4Doc.cells).toHaveLength(12)
   })
 
   it('supports incremental group-by-group Act 2..5 & Cow validation and enforces strict invariants', () => {

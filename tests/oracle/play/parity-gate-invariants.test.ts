@@ -519,13 +519,15 @@ describe('[#2067] K7 baseline floor, documented exceptions and catalog progress'
     )
 
     // An Act 2 cell with its own id but a recording that belongs to group G1.
+    const act1CellIds = new Set(act1.cells.map((c) => c.cellId))
+    const act1Recordings = botManifest.recordings.filter((r) => act1CellIds.has(r.name))
     const renamed: ActCatalogDocument = {
       ...act2,
       cells: [{ ...act2Cell, cellId: 'a2g1-own-cell' }],
     }
     const strayRecording: PlayRecordingManifest = {
       recordings: [
-        ...botManifest.recordings,
+        ...act1Recordings,
         {
           ...botManifest.recordings.find((r) => r.name === EXCEPTED_CELL)!,
           name: 'a2g1-own-cell',

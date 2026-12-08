@@ -976,46 +976,47 @@ export function SKILLS_SrvDo133_LeaderLifeLeechHit_6FC2CF00_113c(
 }
 
 /**
- * [10/45] Mounts an Imp (`wBaseId == 0x1B3 || 0x1B9`, `ecx = pImpUnit`) onto a Siege Beast
- * (`wBaseId == 0x1EC`, `esi = pBeastUnit`, `eax = dwArg14`, `[esp+4] = pGame`, `[esp+8] = dwArg18`, `ret 8`):
- * enables state `0x8F`, links state `98` transforms, schedules persistent event `5`, clears low flags `0x0E`,
- * and transitions Siege Beast special AI state to `0x10` (`16`).
+ * [10/45] Mounts an Imp (`wBaseId == 0x1EC`, `esi = pImpUnit`) onto a Barricade Tower or Siege Beast
+ * (`wBaseId == 0x1B3 || 0x1B9`, `ecx = pMountUnit`, `eax = dwArg14`, `[esp+4] = pGame`, `[esp+8] = dwArg18`, `ret 8`):
+ * enables state `0x8F` on the Imp, links state `98` (`0x62`) transforms on both units, schedules persistent
+ * event `5` on the Imp (running `0x6FCBE8E0 -> 0x6FC2C170` to track the mount's position each frame),
+ * clears low flags `0x0E` on the Imp, and transitions the Imp's special AI state to `0x10` (`16`).
  *
  * @va D2Game:0x6FC2D040
  */
 export function SKILLS_MountImpOnSiegeBeast_6FC2D040_113c(
   m: D2KernMemory113c,
-  pBeastUnit: number,
   pImpUnit: number,
+  pMountUnit: number,
   dwArg14: number,
   pGame: number,
   dwArg18: number,
 ): void {
   hitD2GameVa113c(0x6FC2D040)
-  const beast = pBeastUnit >>> 0
   const imp = pImpUnit >>> 0
-  if (beast === 0 || imp === 0) return
+  const mount = pMountUnit >>> 0
+  if (imp === 0 || mount === 0) return
 
-  const beastBaseId = MONSTER_GetBaseIdFromUnit113c(m, beast) | 0
-  if (beastBaseId < 0) return
+  const impBaseId = MONSTER_GetBaseIdFromUnit113c(m, imp) | 0
+  if (impBaseId < 0) return
   const pDataTables = getDataTablesPtr113c(m)
   const nMonStatsCount = pDataTables !== 0 ? m.u32((pDataTables + 0xa80) >>> 0) | 0 : 0
-  if (beastBaseId >= nMonStatsCount || beastBaseId !== 0x1ec) return
+  if (impBaseId >= nMonStatsCount || impBaseId !== 0x1ec) return
 
-  let impBaseId = MONSTER_GetBaseIdFromUnit113c(m, imp) | 0
-  if (impBaseId < 0 || impBaseId >= nMonStatsCount) {
-    impBaseId = -1
+  let mountBaseId = MONSTER_GetBaseIdFromUnit113c(m, mount) | 0
+  if (mountBaseId < 0 || mountBaseId >= nMonStatsCount) {
+    mountBaseId = -1
   }
-  if (impBaseId !== 0x1b3 && impBaseId !== 0x1b9) return
+  if (mountBaseId !== 0x1b3 && mountBaseId !== 0x1b9) return
 
-  STATES_ToggleGfxStateFlag113c(m, beast, 0x8f, 1)
-  STATES_UpdateOrClearState98Transform113c(m, beast, imp)
-  STATES_UpdateOrClearState98Transform113c(m, imp, beast)
+  STATES_ToggleGfxStateFlag113c(m, imp, 0x8f, 1)
+  STATES_UpdateOrClearState98Transform113c(m, imp, mount)
+  STATES_UpdateOrClearState98Transform113c(m, mount, imp)
 
   const game = pGame >>> 0
-  EVENT_DeleteEventByArg14_113c(m, game, beast, 5, 0)
+  EVENT_DeleteEventByArg14_113c(m, game, imp, 5, 0)
 
-  const pNode = EVENT_CreateNodeWithGrowth113c(m, game, beast) >>> 0
+  const pNode = EVENT_CreateNodeWithGrowth113c(m, game, imp) >>> 0
   m.setU8((pNode + 0x02) >>> 0, (m.u8((pNode + 0x02) >>> 0) | 0x04) & 0xff)
   m.setU8(pNode, 5)
   m.setU32((pNode + 0x04) >>> 0, 0xffffffff)
@@ -1023,7 +1024,7 @@ export function SKILLS_MountImpOnSiegeBeast_6FC2D040_113c(
   m.setU32((pNode + 0x18) >>> 0, dwArg18 >>> 0)
   m.setU32((pNode + 0x2c) >>> 0, 0)
 
-  const uType = m.u32(beast) >>> 0
+  const uType = m.u32(imp) >>> 0
   const part = uType < 6 ? EVENT_PARTITION_BY_UNIT_TYPE_113C[uType]! : 0
   const pTimer = m.u32((game + 0xb8) >>> 0) >>> 0
   if (pTimer !== 0) {
@@ -1037,77 +1038,78 @@ export function SKILLS_MountImpOnSiegeBeast_6FC2D040_113c(
     m.setU32(headAddr, pNode)
   }
 
-  m.setU32((beast + 0xc4) >>> 0, (m.u32((beast + 0xc4) >>> 0) & 0xfffffff1) >>> 0)
+  m.setU32((imp + 0xc4) >>> 0, (m.u32((imp + 0xc4) >>> 0) & 0xfffffff1) >>> 0)
   let pAiGeneral = 0
-  if (m.u32(beast) === 1) {
-    const pMonData = m.u32((beast + 0x14) >>> 0) >>> 0
+  if (m.u32(imp) === 1) {
+    const pMonData = m.u32((imp + 0x14) >>> 0) >>> 0
     if (pMonData !== 0) {
       pAiGeneral = m.u32((pMonData + 0x28) >>> 0) >>> 0
     }
   }
-  AI_InitMonsterAiThinkFn113c(m, beast, game, pAiGeneral, 0x10)
+  AI_InitMonsterAiThinkFn113c(m, imp, game, pAiGeneral, 0x10)
 }
 
 /**
- * [11/45] Dismounts an Imp (`wBaseId == 0x1B3 || 0x1B9`, `eax = pImpUnit`) from a Siege Beast
- * (`wBaseId == 0x1EC`, `esi = pBeastUnit`, `[esp+4] = pGame`, `[esp+8] = nUnused`, `ret 8`):
- * clears state `0x8F` and state `98` transforms; if Siege Beast life percent `< 10`, kills it via
- * `0x6FCFEEE0`, else restores flags `0x0E`, deletes event `5`, and resets special AI state to `0`.
+ * [11/45] Dismounts an Imp (`wBaseId == 0x1EC`, `esi = pImpUnit`) from a Barricade Tower or Siege Beast
+ * (`wBaseId == 0x1B3 || 0x1B9`, `eax = pMountUnit`, `[esp+4] = pGame`, `[esp+8] = nUnused`, `ret 8`):
+ * clears state `0x8F` on the Imp and state `98` (`0x62`) transforms on both units; if the Imp's life
+ * percent `< 10`, kills it via `0x6FCFEEE0`, else restores flags `0x0E`, deletes event `5`, and resets
+ * its special AI state to `0`.
  *
  * @va D2Game:0x6FC2DB00
  */
 export function SKILLS_DismountImpFromSiegeBeast_6FC2DB00_113c(
   m: D2KernMemory113c,
-  pBeastUnit: number,
   pImpUnit: number,
+  pMountUnit: number,
   pGame: number,
   _nUnused = 0,
   hooks?: K2W3B1Hooks113c,
 ): void {
   hitD2GameVa113c(0x6FC2DB00)
-  const beast = pBeastUnit >>> 0
   const imp = pImpUnit >>> 0
-  if (beast === 0 || imp === 0) return
+  const mount = pMountUnit >>> 0
+  if (imp === 0 || mount === 0) return
 
-  const beastBaseId = MONSTER_GetBaseIdFromUnit113c(m, beast) | 0
-  if (beastBaseId < 0) return
+  const impBaseId = MONSTER_GetBaseIdFromUnit113c(m, imp) | 0
+  if (impBaseId < 0) return
   const pDataTables = getDataTablesPtr113c(m)
   const nMonStatsCount = pDataTables !== 0 ? m.u32((pDataTables + 0xa80) >>> 0) | 0 : 0
-  if (beastBaseId >= nMonStatsCount || beastBaseId !== 0x1ec) return
+  if (impBaseId >= nMonStatsCount || impBaseId !== 0x1ec) return
 
-  let impBaseId = MONSTER_GetBaseIdFromUnit113c(m, imp) | 0
-  if (impBaseId < 0 || impBaseId >= nMonStatsCount) {
-    impBaseId = -1
+  let mountBaseId = MONSTER_GetBaseIdFromUnit113c(m, mount) | 0
+  if (mountBaseId < 0 || mountBaseId >= nMonStatsCount) {
+    mountBaseId = -1
   }
-  if (impBaseId !== 0x1b3 && impBaseId !== 0x1b9) return
+  if (mountBaseId !== 0x1b3 && mountBaseId !== 0x1b9) return
 
-  STATES_ToggleGfxStateFlag113c(m, beast, 0x8f, 0)
-  STATES_UpdateOrClearState98Transform113c(m, beast, 0)
+  STATES_ToggleGfxStateFlag113c(m, imp, 0x8f, 0)
   STATES_UpdateOrClearState98Transform113c(m, imp, 0)
+  STATES_UpdateOrClearState98Transform113c(m, mount, 0)
 
   const game = pGame >>> 0
-  const lifePct = STATLIST_GetUnitLifePercent113c(m, beast) | 0
+  const lifePct = STATLIST_GetUnitLifePercent113c(m, imp) | 0
   if (lifePct < 10) {
     if (
       hooks !== undefined &&
       hooks.meleeDot !== undefined &&
       hooks.meleeDot.killUnit !== undefined
     ) {
-      hooks.meleeDot.killUnit(m, game, beast, 0, 1)
+      hooks.meleeDot.killUnit(m, game, imp, 0, 1)
       return
     }
-    SUNITDMG_DistributeExperience113c(m, game, 0, beast)
-    if (m.u32(beast) === 1) {
-      const curMode = m.u32((beast + 0x10) >>> 0) | 0
+    SUNITDMG_DistributeExperience113c(m, game, 0, imp)
+    if (m.u32(imp) === 1) {
+      const curMode = m.u32((imp + 0x10) >>> 0) | 0
       if (curMode !== 0 && curMode !== 0x0c) {
-        if (MONSTATS_CheckFlagBit113c(m, m.u32((beast + 0x04) >>> 0) | 0, 0x0f) !== 0) {
-          SUNITDMG_FreeAttackerCombatList113c(m, beast, game)
-          MONSTER_ClearModeEvents113c(m, game, beast)
-          UNITS_ChangeAnimMode113c(m, beast, 0)
-          m.setU32((beast + 0xc4) >>> 0, (m.u32((beast + 0xc4) >>> 0) | 0x10000) >>> 0)
+        if (MONSTATS_CheckFlagBit113c(m, m.u32((imp + 0x04) >>> 0) | 0, 0x0f) !== 0) {
+          SUNITDMG_FreeAttackerCombatList113c(m, imp, game)
+          MONSTER_ClearModeEvents113c(m, game, imp)
+          UNITS_ChangeAnimMode113c(m, imp, 0)
+          m.setU32((imp + 0xc4) >>> 0, (m.u32((imp + 0xc4) >>> 0) | 0x10000) >>> 0)
           if (game !== 0) {
             const nextFrame = ((m.u32((game + 0xa8) >>> 0) | 0) + 1) | 0
-            EVENT_SetEventFull113c(m, game, beast, 1, nextFrame, 0, 0, 0)
+            EVENT_SetEventFull113c(m, game, imp, 1, nextFrame, 0, 0, 0)
           }
         }
       }
@@ -1115,10 +1117,10 @@ export function SKILLS_DismountImpFromSiegeBeast_6FC2DB00_113c(
     return
   }
 
-  m.setU32((beast + 0xc4) >>> 0, (m.u32((beast + 0xc4) >>> 0) | 0x0e) >>> 0)
-  EVENT_DeleteEventByArg14_113c(m, game, beast, 5, 0)
-  const pAiGen = MONSTER_GetAiGeneralPtr_6FC218E0_113c(m, beast) >>> 0
-  AI_InitMonsterAiThinkFn113c(m, beast, game, pAiGen, 0)
+  m.setU32((imp + 0xc4) >>> 0, (m.u32((imp + 0xc4) >>> 0) | 0x0e) >>> 0)
+  EVENT_DeleteEventByArg14_113c(m, game, imp, 5, 0)
+  const pAiGen = MONSTER_GetAiGeneralPtr_6FC218E0_113c(m, imp) >>> 0
+  AI_InitMonsterAiThinkFn113c(m, imp, game, pAiGen, 0)
 }
 
 /**

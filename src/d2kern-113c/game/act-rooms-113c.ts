@@ -458,6 +458,12 @@ function allocAndPlaceSavedUnit113c(
   if (UNITS_GetRoom113c(m, pUnit) === 0) {
     relocateSavedUnitToRoom113c(m, pGame, pUnit, pRoom, posX, posY)
   }
+  // `D2Game.dll@0x6FC401D2 -> 0x6FD012D0` (`SUNIT_CreatePresetUnit` at `0x6FD0139B`):
+  // `or dword ptr [eax+0xC4], 0x03000000` — marks the restored unit itself with
+  // `UNITFLAG_SAVE` (`0x02000000`) | `0x01000000` so town objects/tiles persist across
+  // subsequent room unloads (`0x6FC409E7`) without mis-tagging side-effect units spawned
+  // inside `OBJECTS_InitObjectUnit` (e.g., `Kaelan 331` spawned by `Obj 122` `nInitFn=19`).
+  m.setU32((pUnit + 0xc4) >>> 0, (m.u32((pUnit + 0xc4) >>> 0) | 0x03000000) >>> 0)
   return pUnit
 }
 
@@ -767,10 +773,7 @@ export function ROOM_ActivateRoomForClient113c(
           return MONSTER_CalcLifePercentage128_113c(mem, u)
         },
         checkMonsterTargetValid(mem, pTarget) {
-          const inRoom = UNITROOM_IsClientInUnitRoom113c(mem, pTarget, pClient)
-          if (inRoom !== 0) return 1
-          const pTargetRoom = UNITS_GetRoom113c(mem, pTarget)
-          return pTargetRoom !== 0 && (mem.u32((pTargetRoom + 0x78) >>> 0) | 0) === 0 ? 1 : 0
+          return UNITROOM_IsClientInUnitRoom113c(mem, pTarget, pClient)
         },
       }
       UNIT_SendFullUnitSyncToClient113c(m, pClient, pUnit, 0, {

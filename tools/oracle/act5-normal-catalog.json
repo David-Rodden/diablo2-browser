@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 1,
+  "act": 5,
+  "difficulty": 0,
+  "excludedLevels": [133, 134, 135, 136],
+  "cells": [
+    {
+      "cellId": "a5g1-a5q1-shenk-larzuk",
+      "group": "A5G1",
+      "title": "A5Q1 Siege on Harrogath full 2-milestone quest chain (kill Shenk 479 SU#42 in L110 -> Larzuk 511 scroll 0x4E7A + C2S 0x38 socket white cap)",
+      "prereqSave": "tests/fixtures/oracle/saves/k8/k8b-a5-fresh.d2s",
+      "seed": 12345,
+      "difficulty": 0,
+      "maxFrames": 1400,
+      "goal": "quest-a5q1-siege-on-harrogath",
+      "targetLevels": [109, 111, 110],
+      "expectedMonsters": [453, 479, 529],
+      "expectedSkills": [47, 53, 64],
+      "expectedQuestMilestones": [
+        {
+          "questWordIndex": 35,
+          "requiredBitsMask": 8194,
+          "milestoneId": "a5q1-kill-shenk",
+          "description": "Kill Shenk the Overseer (479, SU#42) in L110 Bloody Foothills (word 35 bits 1+13 = 0x2002)"
+        },
+        {
+          "questWordIndex": 35,
+          "requiredBitsMask": 1,
+          "milestoneId": "a5q1-larzuk-socket",
+          "description": "Complete Larzuk socket reward in Harrogath (511, scroll 0x4E7A + C2S 0x38 on cap -> word 35 bit 0 = 0x0001)"
+        }
+      ],
+      "params": {
+        "startWaypointAreaId": 111,
+        "primarySkillId": 64,
+        "itemCode": "cap",
+        "claimReward": true
+      }
+    },
+    {
+      "cellId": "a5g1-bloody-foothills-seed1",
+      "group": "A5G1",
+      "title": "Harrogath town gate (Obj 449) into Bloody Foothills siege sweep + Dac Farren (494:imp3, 453:minion1, 529:deathmauler1)",
+      "prereqSave": "tests/fixtures/oracle/saves/k8/k8b-a5-fresh.d2s",
+      "seed": 12345,
+      "difficulty": 0,
+      "maxFrames": 2900,
+      "goal": "visit-and-clear-levels",
+      "targetLevels": [109, 110],
+      "expectedMonsters": [453, 494, 529],
+      "expectedSkills": [47, 53, 64],
+      "expectedQuestMilestones": [],
+      "params": {
+        "clearRoomsPerLevel": 5,
+        "returnToTown": false,
+        "primarySkillId": 64
+      }
+    },
+    {
+      "cellId": "a5g1-a5q2-rescue-barbarians",
+      "group": "A5G1",
+      "title": "A5Q2 Rescue on Mount Arreat full 2-milestone quest chain (destroy 3x 434:prisondoor in L111 -> Qual-Kehk 515 scroll 0x4E8E Ral/Ort/Tal)",
+      "prereqSave": "tests/fixtures/oracle/saves/k8/k8b-a5-fresh.d2s",
+      "seed": 12345,
+      "difficulty": 0,
+      "maxFrames": 4400,
+      "goal": "quest-a5q2-rescue-on-mt-arreat",
+      "targetLevels": [109, 111],
+      "expectedMonsters": [434, 435, 442, 492, 493],
+      "expectedSkills": [47, 53, 64],
+      "expectedQuestMilestones": [
+        {
+          "questWordIndex": 36,
+          "requiredBitsMask": 8194,
+          "milestoneId": "a5q2-free-barbarians",
+          "description": "Destroy all 3 prison doors (434) in L111 Frigid Highlands (word 36 |= 0x2002 + reward tier bit)"
+        },
+        {
+          "questWordIndex": 36,
+          "requiredBitsMask": 1,
+          "milestoneId": "a5q2-qualkehk-runes",
+          "description": "Claim Qual-Kehk rune reward in Harrogath (515, scroll 0x4E8E -> Ral/Ort/Tal + word 36 bit 0 = 0x0001)"
+        }
+      ],
+      "params": {
+        "startWaypointAreaId": 111,
+        "primarySkillId": 64,
+        "claimReward": true
+      }
+    },
+    {
+      "cellId": "a5g1-arreat-plateau-thresh",
+      "group": "A5G1",
+      "title": "Arreat Plateau sweep and Thresh Socket (443:siegebeast3, 435:barricadetower, 454:minion2, 480:overseer2)",
+      "prereqSave": "tests/fixtures/oracle/saves/k8/k8b-a5-fresh.d2s",
+      "seed": 12345,
+      "difficulty": 0,
+      "maxFrames": 3400,
+      "goal": "visit-and-clear-levels",
+      "targetLevels": [112],
+      "expectedMonsters": [435, 443, 454, 480],
+      "expectedSkills": [47, 53, 64],
+      "expectedQuestMilestones": [],
+      "params": {
+        "startWaypointAreaId": 112,
+        "clearRoomsPerLevel": 5,
+        "returnToTown": false,
+        "primarySkillId": 64
+      }
+    },
+    {
+      "cellId": "a5g1-abaddon-seed1",
+      "group": "A5G1",
+      "title": "Abaddon via L111 Red Portal (493:imp2, 508:bloodlord3, umon 480:overseer2)",
+      "prereqSave": "tests/fixtures/oracle/saves/k8/k8b-a5-fresh.d2s",
+      "seed": 45678,
+      "difficulty": 0,
+      "maxFrames": 3400,
+      "goal": "visit-and-clear-levels",
+      "targetLevels": [125],
+      "expectedMonsters": [493, 508],
+      "expectedSkills": [47, 53, 64],
+      "expectedQuestMilestones": [],
+      "params": {
+        "startWaypointAreaId": 111,
+        "clearRoomsPerLevel": 6,
+        "returnToTown": false,
+        "primarySkillId": 64
+      }
+    },
+    {
+      "cellId": "a5g1-pit-of-acheron-seed1",
+      "group": "A5G1",
+      "title": "Pit of Acheron via L112 Red Portal (481:overseer3, 507:bloodlord2, umon 509:bloodlord4)",
+      "prereqSave": "tests/fixtures/oracle/saves/k8/k8b-a5-fresh.d2s",
+      "seed": 10029,
+      "difficulty": 0,
+      "maxFrames": 3000,
+      "goal": "visit-and-clear-levels",
+      "targetLevels": [126],
+      "expectedMonsters": [481, 507, 509],
+      "expectedSkills": [47, 53, 64],
+      "expectedQuestMilestones": [],
+      "params": {
+        "startWaypointAreaId": 112,
+        "clearRoomsPerLevel": 14,
+        "returnToTown": false,
+        "primarySkillId": 64
+      }
+    }
+  ]
+}

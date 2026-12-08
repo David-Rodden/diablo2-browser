@@ -149,6 +149,7 @@ import {
   ACT5Q3_SpawnAnyaThawProjectile_6FC7D960_113c,
   ACT5Q4_Callback00_NpcActivate_6FC77A60_113c,
 } from './k2-w3b5-113c'
+import { MONUMOD_DispatchInitByVa113c } from './monumod-init-dispatch-113c'
 import {
   ACT1Q6_Callback00_NpcActivate_6FC80A80_113c,
   ACT1Q6_Callback13_RefreshQuestState_6FC808B0_113c,
@@ -1313,6 +1314,8 @@ export function SKILLS_ApplySummonStatsPassivesAndEquip_6FC6F970_113c(
             MONSTER_AssignAuraEnchantedSkill_6FC44CD0_113c(m, ebp, 1)
           } else if (onDispatchMonUMod !== undefined) {
             onDispatchMonUMod(m, pfnUMod, ebp, wSummonUMod, 1)
+          } else {
+            MONUMOD_DispatchInitByVa113c(m, pfnUMod, ebp, wSummonUMod, 1)
           }
         }
       }

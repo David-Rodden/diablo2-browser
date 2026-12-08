@@ -3974,7 +3974,9 @@ export function computeParityMetrics(options?: ComputeParityMetricsOptions): Par
       for (const item of siblingPaths) {
         if (item.scope === 1) continue
         loadedCatalogs.push(
-          loadAndValidateActCatalog(item.path, item.scope, worldData.byScope[item.scope]),
+          loadAndValidateActCatalog(item.path, item.scope, worldData.byScope[item.scope], {
+            requireComplete: item.scope === 2 || item.scope === 3 || item.scope === 4,
+          }),
         )
       }
     }

@@ -3906,6 +3906,20 @@ export function SUNITDMG_ApplyDamage113c(
     }
   }
 
+  // 0x6FCFE211..0x6FCFE218: `SUNITDMG_ApplyLifeManaSteal` (`0x6FCFBA40`) runs BEFORE HP subtraction
+  // and BEFORE `0x6FCFA970`/`0x6FCFA930` so monster mana/stamina drain reads `pDefender`'s pre-drain
+  // `STAT_MANA`/`STAT_STAMINA` and leaves final drain amounts in `pDmg+0x3C` / `pDmg+0x40`.
+  // Note: `D2Game.dll:0x6FCFE211` does NOT check `STATE_LIFETAP (58)` inline — Life Tap healing
+  // and overlay `0x97` (`151`) are dispatched solely via registered unit events (`0x6FC57030` ->
+  // `SKILLS_LifeTapHealAttackerOnHit` `0x6FC6E760`) above at `0x6FCFE1D0..0x6FCFE1F6`.
+  if (att !== 0) {
+    if (hasHydratedGdw && g !== 0 && isSgptDataTablesLoaded113c(m)) {
+      SUNITDMG_ApplyLifeManaSteal113c(m, att, def, dmg, g, true)
+    } else {
+      SUNITDMG_ApplyLifeManaSteal113c(m, att, def, dmg)
+    }
+  }
+
   // 0x6FCFE226: monster attacker minion hit callback (`slot = 3`)
   if (att !== 0 && m.u32(att) === UNIT_MONSTER && (m.u8((dmg + 0x04) >>> 0) & 0x01) !== 0) {
     if (effHooks !== undefined && effHooks.onMonsterAttackerHit !== undefined) {
@@ -3929,23 +3943,12 @@ export function SUNITDMG_ApplyDamage113c(
     STATLIST_SetUnitStat113c(m, def, 6, nextHp, 0)
   }
 
-  // 0x6FCFE26E..0x6FCFE276: unconditional mana/stamina drain calls (`<= 0` guard inside callee;
-  // attacker leech/stamina-drain `%` in `+0x3C`/`+0x40` is applied in `SUNITDMG_ApplyLifeManaSteal113c` below)
-  SUNITDMG_ConsumeManaCost113c(m, def, 0)
-  SUNITDMG_ConsumeStaminaCost113c(m, def, 0)
-
-  // Non-lethal & elemental timed states + leech (`0x6FCFBA40`, `0x6FCFCC20`, `0x6FCFC780`, `0x6FCFDAC0`, `0x6FCFCAB0`, `0x6FCFC940`)
-  if (att !== 0) {
-    if (hasHydratedGdw && g !== 0 && isSgptDataTablesLoaded113c(m)) {
-      if (STATES_CheckState113c(m, def, 58) !== 0 && phys > 0) {
-        SUNITDMG_AddLeechedLifeToUnit113c(m, att, 6, 7, phys >> 1, true)
-        STATES_SetMonsterSkillIconOnUnit113c(m, att, 0x97, 0)
-      }
-      SUNITDMG_ApplyLifeManaSteal113c(m, att, def, dmg, g, true)
-    } else {
-      SUNITDMG_ApplyLifeManaSteal113c(m, att, def, dmg)
-    }
-  }
+  // 0x6FCFE269..0x6FCFE276: unconditional defender mana (`pDmg+0x3C`) and stamina (`pDmg+0x40`)
+  // drain via `0x6FCFA970` / `0x6FCFA930` (`<= 0` guard and `< 0x100 -> 0` clamp inside callees).
+  const manaDrainVal = m.u32((dmg + 0x3c) >>> 0) | 0
+  const stamDrainVal = m.u32((dmg + 0x40) >>> 0) | 0
+  SUNITDMG_ConsumeManaCost113c(m, def, manaDrainVal, true)
+  SUNITDMG_ConsumeStaminaCost113c(m, def, stamDrainVal, true)
   const stunLenVal = m.get(dmg, D2DamageStrc.dwStunLen) | 0
   if (g !== 0) {
     // 0x6FCFE27B..0x6FCFE287: SUNITDMG_ApplyStunEffect runs unconditionally before afterHp <= 0 check
@@ -5977,7 +5980,13 @@ export function AI_GeneralFindTargetOrThrottle113c(
 
     if (bestTarget === 0) {
       if (world.hasFullDrlg !== undefined) {
-        if (MONSTER_HasAlwaysChaseFlag113c(m, pMonster) !== 0 && row.modeFrames[2] > 0) {
+        const clsNoTgt = m.get(pMonster, D2UnitStrc.dwClassId) | 0
+        const hasWalkMode = (): boolean =>
+          isSgptDataTablesLoaded113c(m) &&
+          safeReadU32K2(m, D2GAME_IAT_GDW_BITMASKS_VA_113C) !== 0
+            ? MONSTATS2_CheckModeBit113c(m, clsNoTgt, 2) !== 0
+            : row.modeFrames[2] > 0
+        if (MONSTER_HasAlwaysChaseFlag113c(m, pMonster) !== 0 && hasWalkMode()) {
           ensureSliceWorldPathMemoryK2(world)
           AI_IdleWander113c(world, pMonster, 5)
           return
@@ -5989,7 +5998,7 @@ export function AI_GeneralFindTargetOrThrottle113c(
         if (
           pMonRoom !== 0 &&
           COLLISION_CheckMaskWithPattern2_113c(m, pMonRoom, mx, my, pat, 0x40) !== 0 &&
-          row.modeFrames[2] > 0
+          hasWalkMode()
         ) {
           ensureSliceWorldPathMemoryK2(world)
           AI_IdleWander113c(world, pMonster, 5)
@@ -8508,9 +8517,10 @@ export function SUNITDMG_RollElementalStatDamage113c(
       }
     }
   }
-  if (coldDmg > 0) {
+  if ((m.get(pDmg, D2DamageStrc.dwColdDamage) | 0) > 0) {
     const rawColdLen = STATLIST_GetUnitStat113c(m, pAttacker, 56, 0) | 0
-    m.set(pDmg, D2DamageStrc.dwColdLen, scaleSrc(rawColdLen) >>> 0)
+    const curColdLen = m.get(pDmg, D2DamageStrc.dwColdLen) | 0
+    m.set(pDmg, D2DamageStrc.dwColdLen, (curColdLen + scaleSrc(rawColdLen)) >>> 0)
   }
   return 0
 }
@@ -8861,16 +8871,38 @@ export function SUNITDMG_FillDamageValues113c(
   }
 
   // 0x6FCFD5B4..0x6FCFD8ED: Elemental & Poison stat rolls AFTER Critical/Deadly Strike!
+  const effSrcNonDll = (srcDam & 0xff) === 0 ? 0x80 : (srcDam & 0xff)
   if (attackerType === UNIT_PLAYER || attackerType === UNIT_MONSTER) {
-    SUNITDMG_RollElementalStatDamage113c(m, pAttacker, pDmg, srcDam)
+    SUNITDMG_RollElementalStatDamage113c(m, pAttacker, pDmg, effSrcNonDll)
+  }
+
+  // 0x6FCFD8CB..0x6FCFD8EF: STAT_STUNLENGTH (0x42 = 66) -> pDmg->dwStunLen (+0x44) when 0
+  // (e.g., Thorned Hulk / Duriel / Abominable El*Type=stun applied to flag=1 list by 0x6FC97240)
+  if ((m.get(pDmg, D2DamageStrc.dwStunLen) | 0) === 0) {
+    const addStun = sdiv32(
+      imul32(STATLIST_GetUnitStat113c(m, pAttacker, 0x42, 0) | 0, effSrcNonDll),
+      128,
+    )
+    if (addStun !== 0) {
+      m.set(pDmg, D2DamageStrc.dwStunLen, addStun >>> 0)
+    }
   }
 
   // 0x6FCFD8F0..0x6FCFD92D: burn damage rounding (`SEED_RollLimited(pAttacker->pSeed, 1)` at `0x6FCFD908`)
   const rawBurn = m.get(pDmg, D2DamageStrc.dwBurnDamage) | 0
-  const burnScaled = (Math.imul(rawBurn, srcDam | 0) + 0x13c) | 0
+  const burnScaled = (Math.imul(rawBurn, effSrcNonDll) + 0x13c) | 0
   const burnRoll = rollSeedMemK2(m, pAttacker + D2UnitStrc.seedLo.off, 1) | 0
   const burnTotal = (burnScaled + burnRoll - 0x13c) | 0
   m.set(pDmg, D2DamageStrc.dwBurnDamage, (burnTotal > 0 ? burnTotal >> 7 : 0) >>> 0)
+  // 0x6FCFD928..0x6FCFD957: STAT_BURNLEN (0x13B) scaled by effSrc/128 added to dwBurnLen when dwBurnLen != 0
+  const curBurnLen = m.get(pDmg, D2DamageStrc.dwBurnLen) | 0
+  if (curBurnLen !== 0) {
+    const addBurnLen = sdiv32(
+      imul32(STATLIST_GetUnitStat113c(m, pAttacker, 0x13b, 0) | 0, effSrcNonDll),
+      128,
+    )
+    m.set(pDmg, D2DamageStrc.dwBurnLen, (curBurnLen + addBurnLen) >>> 0)
+  }
 
   // 0x6FC970E0 (`MONSTER_ApplyCritDamage`, called on monster swings after `0x6FCFD450`)
   if (attackerType === UNIT_MONSTER) {
@@ -9348,6 +9380,16 @@ export function SUNITDMG_ApplySideEffectsAndKill113c(
         SUNITDMG_DistributeExperience113c(m, g, att, def)
         const pRealKiller = att !== 0 ? SUNITDMG_ResolveAttackerPlayer113c(m, g, att) : 0
         MONSTER_StartDeath113c(m, g, def, pRealKiller !== 0 ? pRealKiller : att)
+        if (isSgptDataTablesLoaded113c(m)) {
+          const cid = m.u32((def + 4) >>> 0) | 0
+          if (MONSTATS2_CheckFlagBit113c(m, cid, 0x12) !== 0) {
+            if (cid === 0x1b0) {
+              SUNITDMG_OpenMatchingObjectAtUnitPos_6FCFAB00_113c(m as SparseMemory113c, def, 0x23b)
+            } else if (cid === 0x1b1) {
+              SUNITDMG_OpenMatchingObjectAtUnitPos_6FCFAB00_113c(m as SparseMemory113c, def, 0x23c)
+            }
+          }
+        }
       }
       return 1
     }
@@ -10341,7 +10383,27 @@ export function promotePackLeaderOnDeath113c(
   }
 
   if (m.u32((pAiGen + 0x34) >>> 0) !== 0) {
+    // Real `D2Game.dll@0x6FC410D0` (`AIGENERAL_ReassignPackOnBossDeath`) is authoritative:
+    // it promotes the first minion in `pMinionList` still present in `pGame->pUnitHash[1]`
+    // (including dead corpses — e.g. a previously dead original boss linked via `0x6FC41192`),
+    // updates `dwLeaderId` on every pack member, and links `pOldBossUnit` + remaining members
+    // onto the new boss's `pMinionList`. Mirror into `world.minionIdsByLeaderId` without ever
+    // overriding `dwLeaderId` with a synthetic living-minion fallback.
     AIGENERAL_ReassignPackOnBossDeath113c(m, pAiGen, pMonster)
+    const prevMinions = world.minionIdsByLeaderId.get(selfId)
+    world.minionIdsByLeaderId.delete(selfId)
+    const kernelLeaderId = m.get(pAiGen, D2AiGeneralStrc.dwLeaderId) >>> 0
+    if (kernelLeaderId !== (selfId >>> 0) && kernelLeaderId !== 0xffffffff && prevMinions !== undefined) {
+      const nextMinions: number[] = []
+      for (const id of prevMinions) {
+        if ((id >>> 0) !== kernelLeaderId) nextMinions.push(id)
+      }
+      if (!nextMinions.includes(selfId)) {
+        nextMinions.push(selfId)
+      }
+      world.minionIdsByLeaderId.set(kernelLeaderId, nextMinions)
+    }
+    return
   }
 
   const minions = world.minionIdsByLeaderId.get(selfId)
@@ -10349,21 +10411,13 @@ export function promotePackLeaderOnDeath113c(
 
   let newLeaderId = 0
   let newLeaderIdx = -1
-  // When the kernel's `0x6FC410D0` ran above it already chose the new boss (first minion whose unit
-  // still exists, dead or not) and wrote it to the old boss's `dwLeaderId`; mirror that choice.
-  const kernelLeaderId = m.get(pAiGen, D2AiGeneralStrc.dwLeaderId) >>> 0
-  if (kernelLeaderId !== (selfId >>> 0) && minions.includes(kernelLeaderId)) {
-    newLeaderId = kernelLeaderId
-    newLeaderIdx = minions.indexOf(kernelLeaderId)
-  } else {
-    for (let i = 0; i < minions.length; i++) {
-      const candId = minions[i]!
-      const pCand = world.monsterById.get(candId)
-      if (pCand !== undefined && SUNIT_IsDeadOrDying113c(m, pCand) === 0) {
-        newLeaderId = candId
-        newLeaderIdx = i
-        break
-      }
+  for (let i = 0; i < minions.length; i++) {
+    const candId = minions[i]!
+    const pCand = world.monsterById.get(candId)
+    if (pCand !== undefined && SUNIT_IsDeadOrDying113c(m, pCand) === 0) {
+      newLeaderId = candId
+      newLeaderIdx = i
+      break
     }
   }
   if (newLeaderIdx < 0) return
@@ -11687,6 +11741,7 @@ export function MONSTER_EndDeath113c(
     const pMonster = arg1
     const { m, pGame } = world
     const syncRoomFlags = world.hasFullDrlg !== undefined
+    SUNITDMG_FreeAttackerCombatList113c(m, pMonster, pGame)
     MONSTER_ClearModeEvents113c(m, pGame, pMonster)
     m.set(pMonster, D2UnitStrc.dwAnimMode, 12)
     if (pGame !== 0 && isSgptDataTablesLoaded113c(m)) {
@@ -11707,6 +11762,40 @@ export function MONSTER_EndDeath113c(
       const pu = world.pathUnitByPtr.get(pMonster)
       if (pu !== undefined) {
         pu.dwAnimMode = 12
+      }
+    }
+    // D2Game:0x6FC9606B..0x6FC960E2: MonStats.bSplEndDeath (+0x1A4):
+    // 1 -> morph in-place into wMinion1 (+0x26) in mode 1 (NU) and schedule initial AI (+2f)
+    // 2 -> kill owner unit via 0x6FCFEEE0(pGame, pOwner, 0, 1)
+    if (pGame !== 0 && isSgptDataTablesLoaded113c(m)) {
+      const cid = m.u32((pMonster + 0x04) >>> 0) | 0
+      if (cid >= 0) {
+        const pTables = m.u32(m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C)) >>> 0
+        const nCount = pTables !== 0 ? (m.u32((pTables + 0xa80) >>> 0) | 0) : 0
+        if (cid < nCount) {
+          const pMonStats = (m.u32((pTables + 0xa78) >>> 0) + Math.imul(cid, 0x1a8)) >>> 0
+          if (pMonStats !== 0) {
+            const flagA4 = m.u8((pMonStats + 0x1a4) >>> 0)
+            if (flagA4 === 1) {
+              const morphId = (m.u16((pMonStats + 0x26) >>> 0) << 16) >> 16
+              if (morphId >= 0 && morphId <= nCount) {
+                MONSTER_MorphMonsterClassId_6FCCFC50_113c(m, pMonster, pGame, morphId, 1, true)
+                MONSTER_ScheduleInitialAiEvent113c(m, pGame, pMonster)
+                const pu = world.pathUnitByPtr.get(pMonster)
+                if (pu !== undefined) {
+                  pu.dwAnimMode = m.get(pMonster, D2UnitStrc.dwAnimMode)
+                  pu.dwFlags = m.get(pMonster, D2UnitStrc.dwFlags)
+                  pu.dwFlagEx = m.get(pMonster, D2UnitStrc.dwFlags2)
+                }
+              }
+            } else if (flagA4 === 2) {
+              const pOwner = SUNIT_GetOwnerUnit113c(m, pMonster, pGame) >>> 0
+              if (pOwner !== 0) {
+                SUNITDMG_DistributeExperience113c(m, pGame, pOwner, 0, 1, true)
+              }
+            }
+          }
+        }
       }
     }
     return
@@ -12552,7 +12641,6 @@ export function MONSTER_StepPath113c(
     const prevRoom = m.u32((pPath + 0x1c) >>> 0) >>> 0
     const stepped = PATH_Step113c(m, pMonster, 0x400)
     if (world.hasFullDrlg === true && world.pGame !== 0 && UNITS_GetPathRoomRefreshFlag113c(m, pMonster) !== 0) {
-      notifyNewlyEnteredRoomClientsK2(world, pMonster)
       SUNIT_UpdateUnitPositionAndRoom113c(m, 0, pMonster, world.pGame)
     } else if (
       world.hasFullDrlg !== true &&
@@ -12616,11 +12704,29 @@ export function MONSTER_StepWalk113c(
     const world = arg0
     const pMonster = arg1
     const { m } = world
-    const hasBlazeOrInferno =
-      STATES_CheckState113c(m, pMonster, 0x0d) !== 0 ||
-      STATES_CheckState113c(m, pMonster, 0x16) !== 0
-    if (hasBlazeOrInferno) {
-      m.set(pMonster, D2UnitStrc.dwFlags, (m.get(pMonster, D2UnitStrc.dwFlags) | 1) >>> 0)
+    // 0x6FC97014..0x6FC97035: check `STATE_BLAZE (0x0D)` -> `0x6FC639A0` and
+    // `STATE_SPIDERLAY (0x16)` -> `0x6FCD4870` (missile 143 `spidergoo`) BEFORE stepping path.
+    const hasBlaze = STATES_CheckState113c(m, pMonster, 0x0d) !== 0
+    const hasSpiderLay = STATES_CheckState113c(m, pMonster, 0x16) !== 0
+    if (hasBlaze || hasSpiderLay) {
+      if (world.pGame !== 0 && isSgptDataTablesLoaded113c(m)) {
+        if (hasBlaze) {
+          SKILLS_SpawnBlazeTrailMissileOnStep_6FC639A0_113c(
+            m as SparseMemory113c,
+            pMonster >>> 0,
+            world.pGame >>> 0,
+          )
+        }
+        if (hasSpiderLay) {
+          SKILLS_FireDirectionalMissile143ForSkill173_6FCD4870_113c(
+            m as SparseMemory113c,
+            pMonster >>> 0,
+            world.pGame >>> 0,
+          )
+        }
+      } else {
+        m.set(pMonster, D2UnitStrc.dwFlags, (m.get(pMonster, D2UnitStrc.dwFlags) | 1) >>> 0)
+      }
     }
     if (MONSTER_StepPath113c(world, pMonster) === 0) {
       MONSTER_EndToAiOrNeutral113c(world, pMonster)
@@ -12648,6 +12754,22 @@ export function MONSTER_StepWalk113c(
     return 1
   }
   if (pMonster !== 0) {
+    if (pGame !== 0 && isSgptDataTablesLoaded113c(m)) {
+      if (STATES_CheckState113c(m, pMonster >>> 0, 0x0d) !== 0) {
+        SKILLS_SpawnBlazeTrailMissileOnStep_6FC639A0_113c(
+          m as SparseMemory113c,
+          pMonster >>> 0,
+          pGame >>> 0,
+        )
+      }
+      if (STATES_CheckState113c(m, pMonster >>> 0, 0x16) !== 0) {
+        SKILLS_FireDirectionalMissile143ForSkill173_6FCD4870_113c(
+          m as SparseMemory113c,
+          pMonster >>> 0,
+          pGame >>> 0,
+        )
+      }
+    }
     const pPath = m.get(pMonster, D2UnitStrc.pPath)
     if (pPath !== 0) {
       PATH_SetVelocity113c(m, pPath, computeMonsterMoveVelocityK2(m, pMonster, 2))
@@ -12960,8 +13082,17 @@ export function AI_IdleWander113c<T extends MonsterSliceWorldLike113c | Memory11
   const m = arg0 as Memory113c
   const pGame = arg1
   const pMonster = arg2
-  if (opts !== undefined) {
+  if (opts === undefined) {
+    if (pGame === 0 || pMonster === 0) return 0 as never
+    const bridge = KERNEL_MONSTER_AI_BRIDGE_BY_MEM_113C.get(m)
+    if (bridge !== undefined) {
+      const r = (arg3 | 0) > 0 ? (arg3 | 0) : 8
+      return bridge.idleWander(pMonster, r) as never
+    }
+  }
+  if (opts !== undefined || hasHydratedAnimDataTableK2(m)) {
     const u = pMonster >>> 0
+    if (u === 0) return 0 as never
     const { x, y } = getUnitCoordsK2(m, u)
     const pSeed = (u + 0x20) >>> 0
     const bl = arg3 & 0xff
@@ -12980,11 +13111,6 @@ export function AI_IdleWander113c<T extends MonsterSliceWorldLike113c | Memory11
     return AI_ApproachTarget113c(m, pGame >>> 0, u, 0, 2, (x + dx) | 0, (y + dy) | 0, 1, 0, opts) as never
   }
   const r = (arg3 | 0) > 0 ? (arg3 | 0) : 8
-  if (pGame === 0 || pMonster === 0) return 0 as never
-  const bridge = KERNEL_MONSTER_AI_BRIDGE_BY_MEM_113C.get(m)
-  if (bridge !== undefined) {
-    return bridge.idleWander(pMonster, r) as never
-  }
   if (SUNIT_IsDeadOrDying113c(m, pMonster) !== 0) return 0 as never
   const coords = getUnitCoordsK2(m, pMonster)
   const axisRoll = stepUnitSeedObjK2(m, pMonster)

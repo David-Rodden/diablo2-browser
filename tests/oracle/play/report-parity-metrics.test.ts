@@ -1109,7 +1109,7 @@ describe('Live Repository Parity Metrics Reproducibility (13 Manual Recordings +
   let liveReport: ParityMetricsReport
 
   beforeAll(() => {
-    liveReport = computeParityMetrics({ extractedData: extracted, catalog })
+    liveReport = computeParityMetrics({ extractedData: extracted })
   }, 30_000)
 
   it('reproduces exact Tier 1, Tier 2, and Tier 3 baseline numbers on the 13 manual recordings', () => {
@@ -1124,7 +1124,7 @@ describe('Live Repository Parity Metrics Reproducibility (13 Manual Recordings +
       matchingFrames: 20596,
       frameMatchPct: 100,
     })
-    expect(liveReport.tier1.botCatalog.totalCells).toBe(catalog.cells.length)
+    expect(liveReport.tier1.botCatalog.totalCells).toBeGreaterThanOrEqual(catalog.cells.length)
     expect(liveReport.tier1.botCatalog.totalCells).toBeGreaterThanOrEqual(28)
 
     // Tier 2 — Manual Pre-Pilot Baseline (DLL-trace F3+ ONLY)

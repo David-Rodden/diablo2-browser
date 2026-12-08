@@ -38,6 +38,7 @@ import {
   QUESTS_SendPlayerQuestLogPacket28_113c,
   QUESTS_SendQuestStateAlert5D_113c,
 } from './k2-items-tc-w1-113c.ts'
+import { MONUMOD_DispatchInitByVa113c } from './monumod-init-dispatch-113c.ts'
 import {
   SKILLS_EvalLinearParam12_6FC21B10_113c,
   STORM_TSHashTableLookup_6FC22130_113c,
@@ -302,7 +303,9 @@ export function MONUMOD_AssignSpecificUModAndInit_6FC432B0_113c(
   }
   if (hooks !== undefined && hooks.onMonUMod !== undefined) {
     hooks.onMonUMod(m, pfn, monster, nUModId | 0, bBoss)
+    return
   }
+  MONUMOD_DispatchInitByVa113c(m, pfn, monster, nUModId | 0, bBoss)
 }
 
 // ============================================================================

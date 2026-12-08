@@ -2808,7 +2808,7 @@ export function AI_TickEmergeQuadrantAttackAndSubmerge_6FCC5580_113c(
         }
         m.setU8(pModeStrc + 0x15, bAnimSpeed);
         m.setU32(pModeStrc + 0x08, pTarget);
-        MONSTER_StartMode113c(m, pGame, pUnit, 9, pTarget, 0, 0);
+        MONSTER_StartMode113c(m, pGame, pUnit, 9, pTarget, 0, 0, bAnimSpeed, 1);
         return;
       }
       if (bHasTargetInRange !== 0 && (m.u32(pGame + 0xa8) | 0) > (m.u32(pAiCmd + 0x18) | 0)) {
@@ -2854,7 +2854,7 @@ export function AI_TickEmergeQuadrantAttackAndSubmerge_6FCC5580_113c(
       }
       m.setU8(pModeStrc + 0x15, bAnimSpeed);
       m.setU32(pModeStrc + 0x08, pTarget);
-      MONSTER_StartMode113c(m, pGame, pUnit, 8, pTarget, 0, 0);
+      MONSTER_StartMode113c(m, pGame, pUnit, 8, pTarget, 0, 0, bAnimSpeed, 1);
       return;
     }
     AI_Stall113c(m, pGame, pUnit, 0x0f);

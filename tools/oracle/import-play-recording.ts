@@ -208,6 +208,23 @@ function normalizeLockstepPacket(hex: string): string {
       }
     }
   }
+  // QuestItemState `0x50` (15 bytes): five `D2Game.dll` builders allocate the 15-byte packet on
+  // uninitialized stack frames and write only their active fields (`0x0002` free merc @ `0x6FCE119D`
+  // writes `+0..+4`; `0x0004` Cairn order @ `0x6FC847FA` writes `+0..+12`; `0x000D` True Tomb @
+  // `0x6FCE4B38` writes `+0..+4`; `0x0017` A4Q3 @ `0x6FCDBD56` writes `+0..+2`; `0x0024` A5Q6 @
+  // `0x6FC78A68` writes `+0..+4`); verified in `kb/network/d2game-s2c-50-quest-item-state-padding-113c.md`.
+  if (hex.length === 30 && hex.startsWith('50')) {
+    const qType = hex.slice(2, 6)
+    if (qType === '0200' || qType === '0d00' || qType === '2400') {
+      return `${hex.slice(0, 10)}${'00'.repeat(10)}`
+    }
+    if (qType === '0400') {
+      return `${hex.slice(0, 26)}0000`
+    }
+    if (qType === '1700') {
+      return `${hex.slice(0, 6)}${'00'.repeat(12)}`
+    }
+  }
   return hex
 }
 

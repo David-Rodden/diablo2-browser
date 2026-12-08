@@ -889,53 +889,6 @@ export function MONREG_FindOrAllocActRoomNode113c(
   return pNew
 }
 
-interface PendingStep4Restore113c {
-  readonly memRef: Memory113c
-  readonly pRoom: number
-  readonly preStep4Head: number
-  readonly relocated: readonly number[]
-  readonly freshCount: number
-}
-
-let stagedStep4MemRef113c: Memory113c | null = null
-let stagedStep4Room113c = 0
-let stagedStep4Relocated113c: number[] = []
-let stagedStep4FreshCount113c = 0
-const pendingStep4Restores113c: PendingStep4Restore113c[] = []
-
-function flushPendingRestoredRoomUnits113c(m: Memory113c): void {
-  if (pendingStep4Restores113c.length === 0) return
-  while (pendingStep4Restores113c.length > 0) {
-    const entry = pendingStep4Restores113c.shift()!
-    if (entry.memRef !== m) continue
-    if (!isByteKnownInMem113c(m, (entry.pRoom + 0x74) >>> 0)) continue
-    const added: number[] = []
-    let cur = m.u32((entry.pRoom + 0x74) >>> 0) >>> 0
-    let guard = 0
-    while (cur !== 0 && cur !== entry.preStep4Head && guard < 512) {
-      if (!isByteKnownInMem113c(m, (cur + 0xe8) >>> 0)) break
-      added.push(cur)
-      cur = m.u32((cur + 0xe8) >>> 0) >>> 0
-      guard++
-    }
-    const maxStep4 = entry.relocated.length + entry.freshCount
-    const startIdx = added.length > maxStep4 ? added.length - maxStep4 : 0
-    for (let i = startIdx; i < added.length; i++) {
-      const u = added[i]!
-      let isRelocated = false
-      for (let j = 0; j < entry.relocated.length; j++) {
-        if (entry.relocated[j] === u) {
-          isRelocated = true
-          break
-        }
-      }
-      if (!isRelocated && isByteKnownInMem113c(m, (u + 0xc4) >>> 0)) {
-        m.setU32((u + 0xc4) >>> 0, (m.u32((u + 0xc4) >>> 0) | 0x03000000) >>> 0)
-      }
-    }
-  }
-}
-
 /**
  * Unlinks the `0x18`-byte inactive room node for `pRoom` from `[pGame + nAct * 4 + 0xD8]`,
  * writes `*ppOutUnits = [pNode + 0x10]` and `*ppOutItems = [pNode + 0x08]`, and frees `pNode`.
@@ -950,11 +903,6 @@ export function MONREG_UnlinkAndFreeActRoomNode113c(
   ppOutItems: number,
 ): void {
   hitD2GameVa113c(0x6FC3EA40)
-  flushPendingRestoredRoomUnits113c(m)
-  stagedStep4MemRef113c = null
-  stagedStep4Room113c = 0
-  stagedStep4FreshCount113c = 0
-  stagedStep4Relocated113c = []
   if (ppOutUnits !== 0) m.setU32(ppOutUnits >>> 0, 0)
   if (ppOutItems !== 0) m.setU32(ppOutItems >>> 0, 0)
   if (pRoom === 0 || pGame === 0) return
@@ -995,33 +943,6 @@ export function MONREG_UnlinkAndFreeActRoomNode113c(
       if (ppOutItems !== 0) {
         m.setU32(ppOutItems >>> 0, m.u32((pCur + 0x08) >>> 0) >>> 0)
       }
-      if (pSavedUnits !== 0) {
-        const relocated: number[] = []
-        let freshCount = 0
-        let pSU = pSavedUnits
-        let suGuard = 0
-        while (pSU !== 0 && suGuard < 512) {
-          const uType = m.u32((pSU + 0x08) >>> 0) >>> 0
-          const flags1C = m.u32((pSU + 0x1c) >>> 0) >>> 0
-          if ((flags1C & 0x0100) !== 0) {
-            const dwGuid = m.u32((pSU + 0x20) >>> 0) >>> 0
-            const pEx = SUNIT_GetServerUnit113c(m, pGame, uType, dwGuid) >>> 0
-            if (pEx !== 0 && UNITS_GetRoom113c(m, pEx) >>> 0 !== (pRoom >>> 0)) {
-              relocated.push(pEx)
-            }
-          } else if (uType !== 1) {
-            freshCount++
-          }
-          pSU = m.u32((pSU + 0x30) >>> 0) >>> 0
-          suGuard++
-        }
-        if (freshCount > 0) {
-          stagedStep4MemRef113c = m
-          stagedStep4Room113c = pRoom >>> 0
-          stagedStep4Relocated113c = relocated
-          stagedStep4FreshCount113c = freshCount
-        }
-      }
       fogFreeMemPool113c(m, pCur)
       return
     }
@@ -1043,28 +964,7 @@ export function MONREG_FlushAndFreePendingSpawnNodes113c(
   pRoom: number,
 ): void {
   hitD2GameVa113c(0x6FC3FB40)
-  const commitStagedStep4 = (): void => {
-    if (
-      pRoom !== 0 &&
-      stagedStep4MemRef113c === m &&
-      stagedStep4Room113c === (pRoom >>> 0) &&
-      stagedStep4FreshCount113c > 0
-    ) {
-      pendingStep4Restores113c.push({
-        memRef: m,
-        pRoom: pRoom >>> 0,
-        preStep4Head: m.u32((pRoom + 0x74) >>> 0) >>> 0,
-        relocated: stagedStep4Relocated113c,
-        freshCount: stagedStep4FreshCount113c,
-      })
-      stagedStep4MemRef113c = null
-      stagedStep4Room113c = 0
-      stagedStep4FreshCount113c = 0
-      stagedStep4Relocated113c = []
-    }
-  }
   if (pSavedItems === 0) {
-    commitStagedStep4()
     return
   }
   const curGameFrame = pGame !== 0 ? (m.u32((pGame + 0xa8) >>> 0) | 0) : 0
@@ -1097,7 +997,6 @@ export function MONREG_FlushAndFreePendingSpawnNodes113c(
     fogFreeMemPool113c(m, pCur)
     pCur = pNext
   }
-  commitStagedStep4()
 }
 
 /**
@@ -1113,7 +1012,6 @@ export function MONREG_RestoreRoomMonstersFromNode113c(
   callees?: BootInitGapACallees113c,
 ): void {
   hitD2GameVa113c(0x6FC3FB90)
-  flushPendingRestoredRoomUnits113c(m)
   if (pGame === 0 || pRoom === 0) return
 
   const sp = bootInitGapStackPtr
@@ -1966,14 +1864,19 @@ export function GAME_SyncNewClientWithExistingPlayers113c(
 }
 
 /**
- * Steps environment lighting cycles across all 5 acts and broadcasts `0x53` when any cycle or Act 2 eclipse state changes.
+ * Steps environment lighting cycles across all 5 acts (`pGame->pAct[0..4]`). Whenever an act's
+ * `ENV_StepCycle` (`D2Common:0x6FD87660`) returns non-zero, reads that act's cycle state via
+ * `ENV_GetCycleState` (`D2Common:0x6FD873B0`), refreshes equipment/inventory stats for every
+ * resolved player unit, and queues that act's 10-byte `S2C 0x53`
+ * (`[0x53, u32 nCycleIndex, u32 dwTicks, u8 bEclipse]`) to each in-game client currently in
+ * that act (`pClient->dwClientState === 4 && pClient->nAct === nAct`).
  *
  * @va D2Game:0x6FC4CA20
  */
 export function GAME_StepActEnvironmentCycles113c(
   m: Memory113c,
   pGame: number,
-  callees?: BootInitGapACallees113c,
+  _callees?: BootInitGapACallees113c,
 ): void {
   hitD2GameVa113c(0x6FC4CA20)
   if (pGame === 0) {
@@ -1986,74 +1889,53 @@ export function GAME_StepActEnvironmentCycles113c(
   const pEclipse = (sp + 8) >>> 0
   const pPkt53 = (sp + 0x10) >>> 0
   try {
-    let bBroadcast53 = 0
     m.setU32(pCycleIdx, 0)
     m.setU32(pTicks, 0)
     m.setU32(pEclipse, 0)
 
     for (let nAct = 0; nAct < 5; nAct++) {
       const pAct = m.u32((pGame + 0xbc + nAct * 4) >>> 0) >>> 0
-      if (pAct !== 0) {
-        if (ENV_StepCycle113c(m, pAct, nAct) !== 0) {
-          ENV_GetCycleState113c(m, pAct, pCycleIdx, pTicks, pEclipse)
-          bBroadcast53 = 1
-          if (m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) !== 0) {
-            let pClAct = m.u32((pGame + 0x88) >>> 0) >>> 0
-            while (pClAct !== 0) {
-              let pPlrAct = 0
-              if ((m.u8((pClAct + 0x3d4) >>> 0) & 1) !== 0) {
-                pPlrAct = m.u32((pClAct + 0x174) >>> 0) >>> 0
-              } else if (m.u32((pClAct + 0x174) >>> 0) !== 0) {
-                pPlrAct = SUNIT_GetServerUnit113c(
-                  m,
-                  m.u32((pClAct + 0x1a8) >>> 0),
-                  m.u32((pClAct + 0x16c) >>> 0) | 0,
-                  m.u32((pClAct + 0x170) >>> 0) | 0,
-                ) >>> 0
-              }
-              if (pPlrAct !== 0) {
-                D2GAME_ITEMS_UpdateAllInventoryAndEquipmentStats113c(m, pGame, pPlrAct, 0)
-                UNITS_SetUnitUpdateFlags113c(m, pPlrAct, 1)
-              }
-              pClAct = m.u32((pClAct + 0x4a8) >>> 0) >>> 0
-            }
-          }
-        }
-        if (nAct === 1) {
-          ENV_GetCycleState113c(m, pAct, pCycleIdx, pTicks, pEclipse)
-          const curEclipse = m.u32(pEclipse)
-          const questEclipse =
-            callees !== undefined && callees.checkAct2EclipseQuest !== undefined
-              ? callees.checkAct2EclipseQuest(m, pGame) >>> 0
-              : 0
-          if (questEclipse !== curEclipse) {
-            bBroadcast53 = 1
-          }
-        }
-      }
-    }
+      if (pAct === 0) continue
+      if (ENV_StepCycle113c(m, pAct, nAct) === 0) continue
 
-    if (bBroadcast53 !== 0) {
-      const pAct0 = m.u32((pGame + 0xbc) >>> 0) >>> 0
-      if (pAct0 !== 0) {
-        ENV_GetCycleState113c(m, pAct0, pCycleIdx, pTicks, pEclipse)
-      }
+      ENV_GetCycleState113c(m, pAct, pCycleIdx, pTicks, pEclipse)
+
       let pClient = m.u32((pGame + 0x88) >>> 0) >>> 0
+      if (pClient === 0) continue
+
+      m.setU8(pPkt53, 0x53)
+      m.setU32((pPkt53 + 1) >>> 0, m.u32(pCycleIdx))
+      m.setU32((pPkt53 + 5) >>> 0, m.u32(pTicks))
+      m.setU8((pPkt53 + 9) >>> 0, m.u8(pEclipse) & 0xff)
+
+      const hasTables = m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) !== 0
       while (pClient !== 0) {
-        if (m.u32((pClient + 0x04) >>> 0) === 4) {
-          let bClientEclipse = 0
-          if (m.u8((pClient + 0x16d) >>> 0) === 1) {
-            const questEclipse =
-              callees !== undefined && callees.checkAct2EclipseQuest !== undefined
-                ? callees.checkAct2EclipseQuest(m, pGame)
-                : 0
-            if (questEclipse !== 0) bClientEclipse = 1
+        let pUnit = 0
+        if ((m.u8((pClient + 0x3d4) >>> 0) & 1) !== 0) {
+          pUnit = m.u32((pClient + 0x174) >>> 0) >>> 0
+        } else if (m.u32((pClient + 0x174) >>> 0) !== 0) {
+          pUnit =
+            SUNIT_GetServerUnit113c(
+              m,
+              m.u32((pClient + 0x1a8) >>> 0),
+              m.u32((pClient + 0x16c) >>> 0) | 0,
+              m.u32((pClient + 0x170) >>> 0) | 0,
+            ) >>> 0
+          if (pUnit === 0) {
+            m.setU32((pClient + 0x174) >>> 0, 0)
           }
-          m.setU8(pPkt53, 0x53)
-          m.setU32((pPkt53 + 1) >>> 0, m.u32(pCycleIdx))
-          m.setU32((pPkt53 + 5) >>> 0, m.u32(pTicks))
-          m.setU8((pPkt53 + 9) >>> 0, bClientEclipse & 0xff)
-          NET_QueuePacketToClientBuffer113c(m, pClient, 1, pPkt53, 10)
+        }
+        if (pUnit !== 0) {
+          if (hasTables) {
+            D2GAME_ITEMS_UpdateAllInventoryAndEquipmentStats113c(m, pGame, pUnit, 0)
+            UNITS_SetUnitUpdateFlags113c(m, pUnit, 1)
+          }
+          if (
+            m.u32((pClient + 0x04) >>> 0) === 4 &&
+            m.u8((pClient + 0x1ac) >>> 0) === nAct
+          ) {
+            NET_QueuePacketToClientBuffer113c(m, pClient, 1, pPkt53, 10)
+          }
         }
         pClient = m.u32((pClient + 0x4a8) >>> 0) >>> 0
       }
@@ -3531,10 +3413,7 @@ function buildFullMonsterMovementSyncCallees113c(
       return pClient !== 0 ? (CLIENTS_GetPlayerUnit113c(mem, pClient, 0) >>> 0) : 0
     },
     checkMonsterTargetValid(mem, pTarget) {
-      const inRoom = UNITROOM_IsClientInUnitRoom113c(mem, pTarget, pClient)
-      if (inRoom !== 0) return 1
-      const pTargetRoom = UNITS_GetRoom113c(mem, pTarget)
-      return pTargetRoom !== 0 && (mem.u32((pTargetRoom + 0x78) >>> 0) | 0) === 0 ? 1 : 0
+      return UNITROOM_IsClientInUnitRoom113c(mem, pTarget, pClient)
     },
     syncMonsterSkillCast(mem, u, _nFlag, pTargetUnit, pCl) {
       if (pCl !== 0 && mem.u32((pCl + 0x1a8) >>> 0) === 0 && pGame !== 0) {
@@ -3911,7 +3790,7 @@ export function UNIT_SendFullUnitSyncToClient113c(
           D2GAME_MONSTER_SendMonsterMovementSync113c(
             m,
             pUnit,
-            dwFlags,
+            pGame,
             pClient,
             buildFullMonsterMovementSyncCallees113c(pGame, pClient),
           )
@@ -4540,7 +4419,6 @@ export function EVENT_ExecutePlayerEvents113c(
   callees?: BootInitGapACallees113c,
 ): number {
   hitD2GameVa113c(0x6FCAECC0)
-  flushPendingRestoredRoomUnits113c(m)
   let firedCount = 0
   let node = m.get(pTimer, D2TimerStrc.pPersistentHead, 0)
   while (node !== 0) {
@@ -5236,7 +5114,6 @@ export function EVENT_ExecuteItemEvents113c(
  */
 export function ACT_FreeAllActRoomPortalLists113c(m: Memory113c, pGame: number): void {
   hitD2GameVa113c(0x6FCBD5B0)
-  flushPendingRestoredRoomUnits113c(m)
   if (pGame === 0) return
   for (let nAct = 0; nAct < 5; nAct++) {
     const pAct = m.u32((pGame + 0xbc + nAct * 4) >>> 0) >>> 0

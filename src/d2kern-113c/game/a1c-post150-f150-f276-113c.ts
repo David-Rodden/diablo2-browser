@@ -103,6 +103,7 @@ import {
   QUESTS_SetGlobalQuestState_6FC53920_113c,
 } from './k2-laneJ-0x6fc4-w1-113c.ts'
 import { MONSTER_CloseAllNpcInteractionsAndNotify_6FC68410_113c } from './k2-laneL-0x6fc6-w1-113c.ts'
+import { ACT3Q4_OnQuestUnitDeactivate113c } from './k2-sunit-spawn-w1-113c.ts'
 import {
   ACT5Q3_SyncPrisonOfIceQuestStateCallback_6FC78110_113c,
   ACT5Q4_SyncNihlathakQuestStateCallback_6FC77C00_113c,
@@ -2517,7 +2518,10 @@ export function ACT3Q4_Callback03_LevelChanged113c(
   if (nToLevel === 0x64) {
     let bSync = false
     const fLast = m.u8((pQuest + 0x0b) >>> 0)
-    if (fLast === 2 || fLast === 1) {
+    // D2Game.dll 1.13c @ 0x6FD072A5: `xor ecx, ecx` (`cl = 0`);
+    // 0x6FD072CC: `cmp al, 2; jne 0x6FD07317`; 0x6FD07317: `cmp al, cl; jne 0x6FD072F9`.
+    // Triggers when entering L100 (Durance of Hate L1) with `bLastState === 2` OR `0` (NOT `1`).
+    if (fLast === 2 || fLast === 0) {
       m.setU8((pQuest + 0x14) >>> 0, 0)
       m.setU8((pQuest + 0x0b) >>> 0, 3)
       SUNIT_FindFirstLivingPlayerOrMonsterMatching_6FCFFCC0_113c(
@@ -3457,7 +3461,26 @@ export function MONSTER_SaveInactiveMonsterNode113c(
       flags18 |= 0x0800
       m.setU16((pNode + 0x3c) >>> 0, m.u16((pMonsterData + 0x26) >>> 0))
     }
-    if ((monTypeFlags & 0x01) !== 0) flags18 |= 0x01
+    if ((monTypeFlags & 0x01) !== 0) {
+      flags18 |= 0x01
+      // D2Game.dll 0x6FC3F7DE..0x6FC3F812: release Act 3 Golden Bird (`nQuestId == 0x14`)
+      // boss slot via 0x6FD03B00 when an armed Act 3 boss is compressed to inactive storage.
+      const pQuestNode = m.u32((pUnit + 0x74) >>> 0) >>> 0
+      if (pQuestNode !== 0) {
+        const nQuestRoom = UNITS_GetRoom113c(m, pUnit) >>> 0
+        const nQuestLevel = DUNGEON_GetLevelIdFromRoom113c(m, nQuestRoom)
+        if ((DRLG_GetActNoFromLevelId113c(m, nQuestLevel) & 0xff) === 2) {
+          const pQuest = m.u32(pQuestNode >>> 0) >>> 0
+          if (
+            pQuest !== 0 &&
+            m.u32((pQuest + 0xe0) >>> 0) === 0x14 &&
+            m.u8((pQuest + 0x0a) >>> 0) === 1
+          ) {
+            ACT3Q4_OnQuestUnitDeactivate113c(m, pQuest, pUnit)
+          }
+        }
+      }
+    }
     if ((monTypeFlags & 0x10) !== 0) flags18 |= 0x20
     if ((m.u8((pMonsterData + 0x5c) >>> 0) & 0x02) !== 0) flags18 |= 0x40
   }

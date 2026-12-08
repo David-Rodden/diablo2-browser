@@ -3322,7 +3322,7 @@ export function AI_RegeneratingMultiStateMonster_6FCA0450_113c(
     const diff = m.u8((pGame + 0x6d) >>> 0)
     const aip1 = (m.u16((pMonStatsTxt + diff * 2 + 0x56) >>> 0) << 16) >> 16
     if (lifePct < aip1) {
-      if ((AI_FleeFrom113c(m, pTarget, pGame >>> 0, pUnit >>> 0, 0x0f, 0) | 0) !== 0) {
+      if ((AI_FleeFrom113c(m, pGame >>> 0, pUnit >>> 0, pTarget, 0x0f, 0) | 0) !== 0) {
         m.setU32((pAiControl + 0x14) >>> 0, 4)
         return
       }
@@ -3344,7 +3344,7 @@ export function AI_RegeneratingMultiStateMonster_6FCA0450_113c(
     const diff0 = m.u8((pGame + 0x6d) >>> 0)
     const aip1 = (m.u16((pMonStatsTxt + diff0 * 2 + 0x56) >>> 0) << 16) >> 16
     if (lifePct < aip1) {
-      if ((AI_FleeFrom113c(m, pTarget, pGame >>> 0, pUnit >>> 0, 0x0f, 0) | 0) !== 0) {
+      if ((AI_FleeFrom113c(m, pGame >>> 0, pUnit >>> 0, pTarget, 0x0f, 0) | 0) !== 0) {
         m.setU32((pAiControl + 0x14) >>> 0, 4)
         return
       }
@@ -3363,7 +3363,7 @@ export function AI_RegeneratingMultiStateMonster_6FCA0450_113c(
       const diff1 = m.u8((pGame + 0x6d) >>> 0)
       const aip2 = (m.u16((pMonStatsTxt + diff1 * 2 + 0x5c) >>> 0) << 16) >> 16
       if (rollChase < aip2) {
-        if ((AI_FleeFrom113c(m, pTarget, pGame >>> 0, pUnit >>> 0, 0x0c, 0) | 0) !== 0) {
+        if ((AI_FleeFrom113c(m, pGame >>> 0, pUnit >>> 0, pTarget, 0x0c, 0) | 0) !== 0) {
           m.setU32((pAiControl + 0x14) >>> 0, 2)
           return
         }

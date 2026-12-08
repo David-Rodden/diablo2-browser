@@ -41,3 +41,56 @@ Authoritative disassembly reference for monster corpse resurrection state machin
 3. **Probability & Walk-Closer Gate (`0x6FCA7CE7..0x6FCA7D98`)**:
    - Rolls `rand(100) < aip1` (`+0x56` = `40..45%`) at `0x6FCA7D0D` and checks `0x6FD13E30`.
    - Compares `corpseDist` against `aip3` (`+0x62` = `15..22` sub-tiles) at `0x6FCA7D5F..0x6FCA7D8C`: if `corpseDist > aip3`, walks toward the corpse instead of casting from 50 sub-tiles away; once `corpseDist <= aip3`, casts `#327 Resurrect2`.
+
+## 3. `SKILLS_SrvDo_MonResurrectCorpse` (`0x6FCD5BD0`) & `MONSTER_StartMode` (`0x6FC95E10`) `bClearUsedSkill` Contract
+
+When `#181 Resurrect` or `#327 Resurrect2` executes `SKILLS_SrvDo_MonResurrectCorpse` (`D2Game.dll@0x6FCD5BD0`), the resurrected corpse transitions via `AI_SelectMonsterResurrectSkillAndMode` (`0x6FD13CB0`), `MONSTER_InitModeChangeStrc` (`0x6FC95070`), and `MONSTER_StartMode` (`0x6FC95E10`):
+
+```asm
+; D2Game.dll@0x6FCD5CD7..0x6FCD5CFF
+6fcd5cd7: call 0x6fd13cb0        ; ebx = AI_SelectMonsterResurrectSkillAndMode(pTarget, 1)
+                                 ;       reads pMonStats2->wResurrectSkill (+0x10C, e.g. 0x9E SkeletonRaise)
+                                 ;       returns pMonStats2->nResurrectMode (+0x10B, e.g. 0x0E MONMODE_SEQUENCE)
+6fcd5cde: push ebx
+6fcd5cdf: lea  esi, [esp+0x20]   ; D2ModeChangeStrc
+6fcd5ce3: call 0x6fc95070        ; MONSTER_InitModeChangeStrc(pTarget, &modeStrc, ebx) — zeroes pUsedSkill
+6fcd5ce8: mov  eax, 1
+6fcd5ced: call 0x6fd13cb0        ; re-arms pUsedSkill = highest-level skill matching wResurrectSkill
+6fcd5cf2: xor  eax, eax
+6fcd5cf4: cmp  ebx, 0xe          ; nResMode == MONMODE_SEQUENCE (14)?
+6fcd5cf7: setne al               ; bClearUsedSkill = (nResMode != 0x0E) ? 1 : 0
+6fcd5cfa: mov  ecx, esi
+6fcd5cfc: push eax               ; arg3 = bClearUsedSkill (0 for mode 14!)
+6fcd5cfd: push ecx               ; arg2 = &modeStrc
+6fcd5cfe: push ebp               ; arg1 = pGame
+6fcd5cff: call 0x6fc95e10        ; MONSTER_StartMode(pGame, &modeStrc, bClearUsedSkill)
+```
+
+Inside `MONSTER_StartMode` (`D2Game.dll@0x6FC95FC4..0x6FC95FDD`):
+
+```asm
+6fc95fc4: mov  eax, DWORD PTR [esp+0x20]  ; bClearUsedSkill (arg3)
+6fc95fc8: test eax, eax
+6fc95fca: mov  edi, DWORD PTR [esi+0x10]  ; actualMode = pMonster->dwAnimMode
+6fc95fcd: je   0x6fc95fdd                 ; preserve pUsedSkill when bClearUsedSkill == 0
+6fc95fcf: cmp  DWORD PTR [esp+0x1c], edi  ; requestedMode == actualMode?
+6fc95fd3: jne  0x6fc95fdd
+6fc95fd5: push 0x0
+6fc95fd7: push esi
+6fc95fd8: call 0x6fc2a496                 ; SKILLS_SetUsedSkill(pMonster, NULL)
+```
+
+- When a skeleton / skeleton mage (`MonStats2.ResurrectMode == 14`, `ResurrectSkill == 158` `SkeletonRaise`) is resurrected by Radament or an Unraveler, `bClearUsedSkill` **must be `0`** so `pUsedSkill` stays armed with `SkeletonRaise` (`0x9E`) through end-of-frame `MONSTER_SyncUpdateToClient` (`0x6FD135C0`).
+- At `0x6FD13683`, `animMode == 14` jumps to `0x6FD139F5 -> NET_SendMonsterSkillCastPacket4COr4D` (`0x6FD134C0`), which reads `SKILLS_GetUsedSkill(pMonster)` and emits the 17-byte **`S2C 0x4D`** (`CastSkillOnGround`, `skillId=0x9E`, `lvl=1`, `x=0, y=0`). If `bClearUsedSkill` defaulted to `1`, `MONSTER_StartMode` wiped `pUsedSkill` to `NULL` and `0x6FD134C0` silently returned without sending `0x4D`.
+
+### Full `D2Game.dll` Callsite Sweep (`0x6FC95E10`, 150 total callsites)
+
+A full `.text` scan of all 150 `call 0x6FC95E10` sites in `D2Game.dll` shows 145 pass `push 0x1` (`bClearUsedSkill = 1`) and exactly **5** pass `0` or a dynamic flag:
+
+| Callsite VA | Enclosing Function (`@va`) | `bClearUsedSkill` | Purpose |
+|---|---|---|---|
+| `0x6FCC6503` | `MONAI_SiegeMinionThinkC` (`0x6FCC62D0`) | `push 0x0` (`0`, `bPathType=0x64`) | Keeps armed `MonStats.Skill1` across mode transition |
+| `0x6FCCE49B` | `ITEMEVENT_ReanimateCorpseAsReturned` (`0x6FCCE200`) | `push 0x0` (`0`) | Keeps armed `0x9E SkeletonRaise` on mode `0x0E` reanimation |
+| `0x6FCD5CFF` | `SKILLS_SrvDo_MonResurrectCorpse` (`0x6FCD5BD0`) | `setne al` (`nResMode != 0x0E`) | Keeps armed `wResurrectSkill` on mode `0x0E` corpse resurrection |
+| `0x6FD121C5` | `AI_CastSkillMode14` (`0x6FD12120`) | `push 0x0` (`0`) | Generic monster sequence-cast helper |
+| `0x6FD123EB` | `AI_CastSkillWithMode` (`0x6FD12380`) | `push 0x0` (`0`) | Generic monster explicit-mode skill cast helper |

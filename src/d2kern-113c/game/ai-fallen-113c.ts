@@ -94,6 +94,10 @@ import {
   type FallenSliceWorld113c,
 } from './replay-kernel-113c.ts'
 import { SEED_RollLimitedRandomNumber113c } from './combat-a1c-113c.ts'
+import {
+  SUNITDMG_AllocCombat113c,
+  SUNITDMG_RollMeleeToHitAndBlock_6FCFE5A0_113c,
+} from './k2-real-s2c-combat-113c.ts'
 import { AITARGET_ScanUnitsByModeTable113c } from './town-runtime-gap-113c.ts'
 import { MONAI_FindTargetOrNearestBlockingObstacle_6FCD1BC0_113c } from './k2-w5b3-113c.ts'
 import { MONSTER_SpawnFallenShamanPack_6FD0FB80_113c } from './k2-w7b4-113c.ts'
@@ -712,6 +716,27 @@ export function MONSTER_ExecuteMeleeSwing113c(
 
   if (world !== undefined) {
     SUNITDMG_ExecuteMissileOrMeleeDmg113c(world, pAttacker, pDefender, 0, 0)
+    return
+  }
+
+  const sp = aiFallenStackPtr
+  aiFallenStackPtr = (sp + 0x70) >>> 0
+  try {
+    m.fill(sp, 0x70, 0)
+    const wResultFlags =
+      SUNITDMG_RollMeleeToHitAndBlock_6FCFE5A0_113c(
+        m,
+        pAttacker >>> 0,
+        pDefender >>> 0,
+        pGame >>> 0,
+        0,
+        0,
+        sp,
+      ) & 0xffff
+    m.setU16((sp + 0x04) >>> 0, wResultFlags)
+    SUNITDMG_AllocCombat113c(m, pGame >>> 0, pAttacker >>> 0, pDefender >>> 0, sp, 0x80)
+  } finally {
+    aiFallenStackPtr = sp
   }
 }
 

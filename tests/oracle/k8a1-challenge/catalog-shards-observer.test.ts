@@ -288,7 +288,11 @@ describe('[#2067] challenge: multi-Act catalog schema & extractor', () => {
 
   it('reports a catalog cell without any recording as unrun, never as covered', () => {
     const act1 = loadAndValidateAct1Catalog(DEFAULT_ACT1_CATALOG_PATH)
-    const act2 = validateActCatalog(makeA2Doc([makeA2Cell()]), 2, world.byScope[2]) as ActCatalogDocument
+    const act2 = validateActCatalog(
+      makeA2Doc([makeA2Cell({ cellId: 'a2g1-synthetic-unrun-cell' })]),
+      2,
+      world.byScope[2],
+    ) as ActCatalogDocument
     const manifest = readPlayRecordingManifest(BOT_PLAY_RECORDINGS_DIR)
     const progress = computeBotCatalogProgress(manifest, [act1, act2])
     expect(progress.totalCells).toBe(29)
@@ -307,11 +311,22 @@ describe('[#2067] challenge: per-Act Vitest shard partition', () => {
 
   it('assigns every committed bot recording to exactly one shard and the shard sizes add up', () => {
     assertBotShardExhaustivenessAndDisjointness(manifest.recordings)
+    const shardNames = Object.keys(BOT_SHARD_GROUPS).sort()
+    expect(shardNames).toEqual(['act1', 'act2', 'act3', 'act4', 'act5', 'cow'])
     const perShard = Object.entries(BOT_SHARD_GROUPS).map(([shard, groups]) => {
       const set = new Set<string>(groups)
       return [shard, manifest.recordings.filter((r) => r.group !== undefined && set.has(r.group)).length] as const
     })
-    expect(Object.fromEntries(perShard)).toEqual({ act1: 28, act2: 0, act3: 0, act4: 0, act5: 0, cow: 0 })
+    const counts = Object.fromEntries(perShard) as Record<string, number>
+    expect(counts.act1).toBe(28)
+    expect(counts.act2).toBeGreaterThanOrEqual(5)
+    for (const r of manifest.recordings) {
+      expect(r.group).toBeDefined()
+      const matchingShards = Object.entries(BOT_SHARD_GROUPS)
+        .filter(([, groups]) => (groups as readonly string[]).includes(r.group!))
+        .map(([shard]) => shard)
+      expect(matchingShards).toEqual([groupToActShard(r.group!)])
+    }
     expect(perShard.reduce((n, [, c]) => n + c, 0)).toBe(manifest.recordings.length)
   })
 

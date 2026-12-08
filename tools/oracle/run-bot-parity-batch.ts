@@ -698,13 +698,16 @@ function formatDivFrame(frame: number | null): string {
 // levels through `params.startWaypointAreaId` only, because the level-to-level graph inside
 // `runAct1CatalogGoal` is Act 1's. A per-Act goal module replaces it (and adds its quest goals)
 // with `registerCatalogGoalRunner`, without editing this file.
+const alreadyRegisteredRunners = new Set<string>(listRegisteredCatalogGoalRunners())
 const runAct1GoalForAnyScope: CatalogGoalRunner = (driver, cell) =>
   runAct1CatalogGoal(driver, cell as Act1CatalogCell)
 for (const goalKind of BOT_GOAL_KINDS) {
-  registerCatalogGoalRunner(1, goalKind, runAct1GoalForAnyScope)
+  if (!alreadyRegisteredRunners.has(`1:${goalKind}`)) {
+    registerCatalogGoalRunner(1, goalKind, runAct1GoalForAnyScope)
+  }
 }
 for (const scope of ALL_ACT_SCOPES) {
-  if (scope !== 1) {
+  if (scope !== 1 && !alreadyRegisteredRunners.has(`${String(scope)}:visit-and-clear-levels`)) {
     registerCatalogGoalRunner(scope, 'visit-and-clear-levels', runAct1GoalForAnyScope)
   }
 }

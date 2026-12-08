@@ -38,6 +38,7 @@ import {
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   MONSTATS_CheckFlagBit113c,
 } from './regpop-spawn-113c.ts'
+import { MONUMOD_DispatchInitByVa113c } from './monumod-init-dispatch-113c.ts'
 import { hitD2GameVa113c } from '../va-trace-113c.ts'
 
 /** `D2Game.dll` `.rdata` `0x6FD1CEE8`: Shadow Master init `(nSkillSlot, dwParam)` 2-entry table (`{2, 0}, {4, 0}`). */
@@ -533,7 +534,9 @@ export function MONUMOD_ApplyToMinionCallback113c(
   }
   if (hooks !== undefined && hooks.onMonUMod !== undefined) {
     hooks.onMonUMod(m, pfn, pMinion, nUModId, bBoss)
+    return
   }
+  MONUMOD_DispatchInitByVa113c(m, pfn, pMinion, nUModId, bBoss)
 }
 
 /**

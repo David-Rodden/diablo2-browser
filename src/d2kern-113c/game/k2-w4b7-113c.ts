@@ -1442,7 +1442,7 @@ export function MONSTER_MorphMonsterClassId_6FCCFC50_113c(
   pGame: number,
   nNewClassId: number,
   nAnimMode: number,
-  dllAbi = false,
+  dllAbi = true,
 ): number {
   hitD2GameVa113c(0x6FCCFC50)
   if (pUnit === 0 || m.u32(pUnit >>> 0) !== 1 || (nNewClassId | 0) < 0) return 0;

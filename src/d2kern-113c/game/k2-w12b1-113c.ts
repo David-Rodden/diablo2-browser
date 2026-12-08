@@ -502,7 +502,7 @@ export function SKILLS_SrvDo_ImpTeleportOrMountSiegeBeast_6FC2DBD0_113c(
       0,
       0,
     )
-    SKILLS_DismountImpFromSiegeBeast_6FC2DB00_113c(m, pOwner, pUnit, pGame, nSkillId)
+    SKILLS_DismountImpFromSiegeBeast_6FC2DB00_113c(m, pUnit, pOwner, pGame, nSkillId)
     return 1
   }
 
@@ -540,7 +540,7 @@ export function SKILLS_SrvDo_ImpTeleportOrMountSiegeBeast_6FC2DBD0_113c(
   ) {
     return 0
   }
-  SKILLS_MountImpOnSiegeBeast_6FC2D040_113c(m, pTarget, pUnit, nSkillId, pGame, nSkillLevel)
+  SKILLS_MountImpOnSiegeBeast_6FC2D040_113c(m, pUnit, pTarget, nSkillId, pGame, nSkillLevel)
   return 1
 }
 
@@ -2295,7 +2295,7 @@ export function OBJ_OperateFn_SparklyChestOrTrapSpawner_6FC8EDB0_113c(
           )
           if (pMonster !== 0) {
             MONUMOD_RollChampionOrUniqueUMods_6FC43CA0_113c(m, pGame, pMonster, 1)
-            MONUMOD_InitBossAndMinionPackUMods_6FC448A0_113c(m, 1, pRoom, pGame, pMonster)
+            MONUMOD_InitBossAndMinionPackUMods_6FC448A0_113c(m, 1, pRoom, pGame, pMonster, 0, 3, 6)
           }
           break
         }
@@ -4219,7 +4219,7 @@ export function ACT1Q4_SpawnSmithBossInBarracks_6FD08780_113c(
   )
   if (pSmith !== 0) {
     MONUMOD_RollChampionOrUniqueUMods_6FC43CA0_113c(m, pGame, pSmith, 1)
-    MONUMOD_InitBossAndMinionPackUMods_6FC448A0_113c(m, 1, pRoom, pGame, pSmith)
+    MONUMOD_InitBossAndMinionPackUMods_6FC448A0_113c(m, 1, pRoom, pGame, pSmith, 0, 3, 6)
     w8(m, pQuestState + 0x03, 0)
     w8(m, pQuestState + 0x02, 1)
     w32(m, pQuestState + 0x24, u32(m, pSmith + 0x0c))

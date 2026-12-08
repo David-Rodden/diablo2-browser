@@ -2295,6 +2295,7 @@ export function SKILLS_SrvDo_MonResurrectCorpse_6FCD5BD0_113c(
     AI_SelectMonsterResurrectSkillAndMode_6FD13CB0_113c(m, pTarget, 1);
     const pModeUnit = m.u32((pModeStrc + 0x04) >>> 0);
     const nReqMode = m.u32(pModeStrc) | 0;
+    const nClearUsedSkill = (nResMode | 0) !== 0x0e ? 1 : 0;
     MONSTER_StartMode113c(
       m,
       pGame,
@@ -2303,9 +2304,11 @@ export function SKILLS_SrvDo_MonResurrectCorpse_6FCD5BD0_113c(
       m.u32((pModeStrc + 0x08) >>> 0),
       m.u32((pModeStrc + 0x0c) >>> 0) | 0,
       m.u32((pModeStrc + 0x10) >>> 0) | 0,
+      m.u8((pModeStrc + 0x15) >>> 0),
+      nClearUsedSkill,
     );
     if (
-      (nResMode | 0) !== 0x0e &&
+      nClearUsedSkill !== 0 &&
       pModeUnit !== 0 &&
       (m.u32((pModeUnit + 0x10) >>> 0) | 0) === nReqMode
     ) {

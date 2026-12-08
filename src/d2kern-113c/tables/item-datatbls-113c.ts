@@ -5,7 +5,7 @@
  * `Composit`, `MonItemPercent`, `UniqueTitle/Prefix/Suffix/Appellation`, `sgpt+0xC6C/+0xC70`,
  * 45 Chest TC pointers) and `D2Common.dll` static `.data`/`.bss` item/grid tables
  * (`0x6FDED354`, `0x6FDED378`, `0x6FDED390`, `0x6FDED888`, `0x6FDEEFA0`, `0x6FDEEFE4`,
- * `0x6FDEF068`, `0x6FDF1488`).
+ * `0x6FDEF068`, `0x6FDF13A0`, `0x6FDF1488`).
  *
  * Pure browser-isomorphic TypeScript:
  * - Zero Node built-ins (`node:*`), zero external imports outside `src/d2kern-113c/`.
@@ -47,6 +47,7 @@ export const ITEM_GFX_DEF_TABLE_SIZE_113C = 2268
 export const ITEM_GRAPHIC_CELL_TABLE_VA_113C = 0x6fdeefa0
 export const CHAR_INV_REC_TABLE_VA_113C = 0x6fdeefe4
 export const STACKABLE_POTION_GROUPS_VA_113C = 0x6fdef068
+export const ITEM_GFX_CACHE_COUNT_VA_113C = 0x6fdf13a0
 export const ITEM_GFX_INIT_FLAG_VA_113C = 0x6fdf1488
 
 /** Compiled `sgGambleDataTables.nLevelBuckets[100]` (`0x6FDEFBF8..0x6FDEFD84`). */
@@ -1065,7 +1066,7 @@ function readU32IfLoaded113c(m: Memory113c, va: number): number {
 }
 
 /**
- * Hydrates all 8 `D2Common.dll` static `.data`/`.bss` item & inventory tables into `m`:
+ * Hydrates all 9 `D2Common.dll` static `.data`/`.bss` item & inventory tables into `m`:
  * - `0x6FDED354..0x6FDED377` (36 B, `ItemCalcCallbackTable`)
  * - `0x6FDED378..0x6FDED38F` (24 B, `Grid0Info` 13x1)
  * - `0x6FDED390..0x6FDED3A7` (24 B, `Grid1Info` 16x1)
@@ -1073,6 +1074,7 @@ function readU32IfLoaded113c(m: Memory113c, va: number): number {
  * - `0x6FDEEFA0..0x6FDEEFBB` (28 B, `ItemGraphicCellCount=6`)
  * - `0x6FDEEFE4..0x6FDEF01F` (60 B, `CharInvRecCount=7`)
  * - `0x6FDEF068..0x6FDEF0A3` (60 B, `StackablePotionGroups`)
+ * - `0x6FDF13A0..0x6FDF13A3` (4 B `.bss`, `ItemGfxCacheCount`, zero-sentinel past `0x6FDF0BA8[255]`)
  * - `0x6FDF1488..0x6FDF148B` (4 B `.bss`, `ItemGfxInitFlag`)
  *
  * Uses zero-boundary-safe guards so invoking over real 1.13c snapshots (`d2game-datatbls-113c.img.gz`
@@ -1161,7 +1163,16 @@ export function hydrateD2CommonItemStaticTables113c(m: Memory113c): void {
     }
   }
 
-  // 8. `0x6FDF1488..0x6FDF148B` (4 B `.bss`, `ItemGfxInitFlag = 0`; NEVER check `=== 0`!)
+  // 8. `0x6FDF13A0..0x6FDF13A3` (4 B `.bss`, `ItemGfxCacheCount = 0`; NEVER check `=== 0`!)
+  // `INVENTORY_InitItemGfxCodeTable` (`D2Common.dll:0x6FD6E920`) scans `[s*8 + 0x6FDF0BA8]`
+  // at `0x6FD6EBAB` up to `s = 0xFF` (`0x6FDF13A0`), relying on this `.bss` zero-terminator
+  // immediately after the 255-slot cache (`0x6FDF0BA8..0x6FDF139F`) to exit the loop and
+  // clamp `s >= 0xFF` back to `nextFree` (`0x6FD6EBBF`) before writing `0xFF` at `0x6FD6EC1D`.
+  if (!hasLoadedU32_113c(m, ITEM_GFX_CACHE_COUNT_VA_113C)) {
+    m.setU32(ITEM_GFX_CACHE_COUNT_VA_113C, 0)
+  }
+
+  // 9. `0x6FDF1488..0x6FDF148B` (4 B `.bss`, `ItemGfxInitFlag = 0`; NEVER check `=== 0`!)
   if (!hasLoadedU32_113c(m, ITEM_GFX_INIT_FLAG_VA_113C)) {
     m.setU32(ITEM_GFX_INIT_FLAG_VA_113C, 0)
   }

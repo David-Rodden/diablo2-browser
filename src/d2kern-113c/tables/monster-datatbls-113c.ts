@@ -583,12 +583,26 @@ export function hydrateD2GameMonsterTablesIntoMemory113c(m: Memory113c): number 
   m.setU32((sgpt + 0x9c0) >>> 0, nTcEx >>> 0)
 
   // MonStats (`+0xA78` / `+0xA80`), MonStats2 (`+0xA90` / `+0xA98`), SuperUniques (`+0xAD4` / `+0xADC`)
+  // and `nSuperUniqueIds[66]` (`+0xAE0..+0xB63` = `0x6FDF09B8..0x6FDF0A3B`).
+  // Mirrors `DATATBLS_LoadSuperUniquesTxt` (`D2Common.dll:0x6FDA9C10..0x6FDA9C60`): fills all 66
+  // `u16` slots with `0xFFFF`, then maps each record's `dwHcIdx` (`+0x08`, `0 <= id < 0x42`) to its
+  // row index (`0..65`). Consumed by Chaos Sanctuary seal boss spawning (`0x6FCDBC00`: `+0xB28`
+  // Infector `36`, `+0xB2A` Lord De Seis `37`, `+0xB2C` Grand Vizier `38`) and Act 5 Ancients/Baal.
   m.setU32((sgpt + DATATABLES_OFF_113C.pMonStatsTxt) >>> 0, pMonStats)
   m.setU32((sgpt + DATATABLES_OFF_113C.nMonStatsTxtRecordCount) >>> 0, 734)
   m.setU32((sgpt + DATATABLES_OFF_113C.pMonStats2Txt) >>> 0, pMonStats2)
   m.setU32((sgpt + DATATABLES_OFF_113C.nMonStats2TxtRecordCount) >>> 0, 609)
   m.setU32((sgpt + 0xad4) >>> 0, pSuperUniques)
   m.setU32((sgpt + 0xadc) >>> 0, 66)
+  for (let i = 0; i < 66; i++) {
+    m.setU16((sgpt + 0xae0 + i * 2) >>> 0, 0xffff)
+  }
+  for (let i = 0; i < 66; i++) {
+    const hcIdx = m.u32((pSuperUniques + i * 0x34 + 0x08) >>> 0) | 0
+    if (hcIdx >= 0 && hcIdx < 0x42 && m.u16((sgpt + 0xae0 + hcIdx * 2) >>> 0) === 0xffff) {
+      m.setU16((sgpt + 0xae0 + hcIdx * 2) >>> 0, i & 0xffff)
+    }
+  }
 
   // MonLvl (`+0xB70` / `+0xB74`)
   m.setU32((sgpt + 0xb70) >>> 0, pMonLvl)

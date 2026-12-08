@@ -1469,7 +1469,7 @@ export function MONAI_SiegeMinionThinkC_6FCC62D0_113c(
           m.setU32((sp + 0x0c) >>> 0, destX >>> 0)
           m.setU32((sp + 0x10) >>> 0, destY >>> 0)
           m.setU8((sp + 0x15) >>> 0, 0x64)
-          MONSTER_StartMode113c(m, game, unit, nMode, 0, destX, destY)
+          MONSTER_StartMode113c(m, game, unit, nMode, 0, destX, destY, 0x64, 0)
         } finally {
           freeScratch(0x20)
         }

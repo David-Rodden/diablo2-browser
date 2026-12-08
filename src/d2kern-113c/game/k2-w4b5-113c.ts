@@ -137,8 +137,8 @@ import {
 } from './k2-gap-melee-dot-113c.js'
 import {
   MONUMOD_MarkBossAndIncrementUniqueCount113c,
-  MONUMOD_RollBossOrMinionNameSeed113c,
 } from './k2-items-tc-w1-113c.js'
+import { MONUMOD_DispatchInitByVa113c } from './monumod-init-dispatch-113c.js'
 import {
   SKILLS_EvalLinearParam12_6FC21B10_113c,
   STATLIST_AddUnitStatGoldGuarded_6FC21670_113c,
@@ -1230,8 +1230,8 @@ export function SKILLS_ApplyMonsterSkillBuffAndUMod_6FCB1660_113c(
             if (pfnUMod !== 0) {
               if (onMonUMod !== undefined) {
                 onMonUMod(m, pfnUMod, pMonster >>> 0, nMonUMod, 1)
-              } else if (pfnUMod === 0x6fc43020) {
-                MONUMOD_RollBossOrMinionNameSeed113c(m, pMonster >>> 0, nMonUMod, 1)
+              } else {
+                MONUMOD_DispatchInitByVa113c(m, pfnUMod, pMonster >>> 0, nMonUMod, 1)
               }
             }
             break
@@ -1822,12 +1822,6 @@ export function PETS_WarpPetUnitToRoomAndCoord_6FCB71F0_113c(
   pGame: number,
   nX: number,
   nY: number,
-  syncClientsBeforeUpdate?: (
-    m: D2KernMemory113c,
-    pOldRoom: number,
-    pPetUnit: number,
-    pGame: number,
-  ) => void,
 ): void {
   hitD2GameVa113c(0x6FCB71F0)
   const pOldRoom = UNITS_GetRoom113c(m, pPetUnit >>> 0) >>> 0
@@ -1857,9 +1851,6 @@ export function PETS_WarpPetUnitToRoomAndCoord_6FCB71F0_113c(
 
   if ((pTargetRoom >>> 0) !== pOldRoom) {
     UNITS_SetPathRoomRefreshFlag113c(m, pPetUnit >>> 0, 1)
-    if (syncClientsBeforeUpdate !== undefined) {
-      syncClientsBeforeUpdate(m, pOldRoom, pPetUnit >>> 0, pGame >>> 0)
-    }
     SUNIT_UpdateUnitPositionAndRoom113c(m, pOldRoom, pPetUnit >>> 0, pGame >>> 0)
   }
 

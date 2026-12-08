@@ -398,8 +398,11 @@ import {
   SKILLS_SrvDo_DruidChargeUpHit_6FC66000_113c,
 } from './k2-w3b4-113c.ts'
 import {
+  MONSTER_EventHoverMsgTimeout_6FC96570_113c,
   MONSTER_ModeChangeKnockback_6FC95160_113c,
   MONSTER_StartGetHitOrScheduleAi_6FC965E0_113c,
+  MONSTER_StartMode8CastA_6FC96A50_113c,
+  MONSTER_StartMode8CastB_6FC96B20_113c,
   MONSTER_StepSkillCastAnim_6FC96F20_113c,
 } from './k2-w3b7-113c.ts'
 import { OBJECTS_TrySpawnTargetSpotObject67_6FC50E50_113c } from './k2-w3b2-113c.ts'
@@ -629,8 +632,6 @@ import {
   SUNITDMG_AllocCombat113c,
   SUNITDMG_ApplyArmorDurabilityAndGetHit113c,
   SUNITDMG_CheckToHit113c,
-  SUNITDMG_ConsumeManaCost113c,
-  SUNITDMG_ConsumeStaminaCost113c,
   SUNITDMG_DistributeExperience113c,
   SUNITDMG_ExecuteDeferredDeathDelayKill113c,
   SUNITDMG_ExecuteEvents113c,
@@ -641,7 +642,6 @@ import {
   SUNITDMG_RollMeleeToHitAndBlock_6FCFE5A0_113c,
   UNITS_GetDistanceToCoordinates113c,
   getDefaultSUnitDmgHooks113c,
-  notifyNewlyEnteredRoomClientsK2,
   registerKernelMonsterAiBridge113c,
   setDefaultSUnitDmgHooks113c,
   type MonsterSliceWorldLike113c,
@@ -754,7 +754,9 @@ import {
 import {
   AI_ReverseCheckAndCastRandomPosSkill_6FCC4FD0_113c,
   SKILLS_ConsumeThrowOrQuiverQuantityForPlayer_6FCC1790_113c,
+  SKILLS_OnPeriodicItemAuraEvent9_6FCC37D0_113c,
 } from './k2-w5b3-113c.ts'
+import { SUNITDMG_OpenMatchingObjectAtUnitPos_6FCFAB00_113c } from './k2-w5b7-113c.ts'
 import {
   AI_ThinkCurseCaster_6FC3AF80_113c,
   AI_ThinkSuccubus_6FC3A9F0_113c,
@@ -1047,6 +1049,8 @@ export const VA_MONSTER_STEP_KNOCKBACK_113C = 0x6fc96a10
 export const VA_MONSTER_CLEAR_STEP_113C = 0x6fc95320
 export const VA_MONSTER_END_DEATH_113C = 0x6fc96040
 export const VA_MONSTER_END_KNOCKBACK_113C = 0x6fc965e0
+export const VA_MONSTER_END_MODE8_CAST_A_113C = 0x6fc96a50
+export const VA_MONSTER_END_MODE8_CAST_B_113C = 0x6fc96b20
 export const VA_MONSTER_END_TO_AI_113C = 0x6fc96bf0
 
 const STAT_STRENGTH = 0
@@ -1917,19 +1921,33 @@ function killMonsterWithQuestAfterDeath113c(
       setSkipDeadCollisionUnit113c(0)
     }
   }
-  if (pMonster === 0 || ((m.u32((pMonster + 0xc4) >>> 0) >>> 31) & 1) !== 0) {
+  if (pMonster === 0) {
     return
   }
-  let pQuestKiller = 0
-  if (pKiller !== 0) {
-    if (m.get(pKiller, D2UnitStrc.dwUnitType) === UNIT_PLAYER) {
-      pQuestKiller = pKiller
-    } else {
-      pQuestKiller = resolveKillerPlayerForMonsterDeathK3_113c(m, pGame, pKiller)
+  if (((m.u32((pMonster + 0xc4) >>> 0) >>> 31) & 1) === 0) {
+    let pQuestKiller = 0
+    if (pKiller !== 0) {
+      if (m.get(pKiller, D2UnitStrc.dwUnitType) === UNIT_PLAYER) {
+        pQuestKiller = pKiller
+      } else {
+        pQuestKiller = resolveKillerPlayerForMonsterDeathK3_113c(m, pGame, pKiller)
+      }
+    }
+    if (pQuestKiller !== 0) {
+      QUESTS_OnMonsterKill113c(m, pGame, pQuestKiller, pMonster)
     }
   }
-  if (pQuestKiller !== 0) {
-    QUESTS_OnMonsterKill113c(m, pGame, pQuestKiller, pMonster)
+  // D2Game:0x6FCFF01E..0x6FCFF05D: barricade door monsters (0x1B0=432, 0x1B1=433 with MonStats2 flag 0x12)
+  // transition their co-located door object (0x23B=571, 0x23C=572) to OBJMODE_OPENED (2) via 0x6FCFAB00.
+  if (isSgptDataTablesLoaded113c(m)) {
+    const cid = m.u32((pMonster + 0x04) >>> 0) | 0
+    if (MONSTATS2_CheckFlagBit113c(m, cid, 0x12) !== 0) {
+      if (cid === 0x1b0) {
+        SUNITDMG_OpenMatchingObjectAtUnitPos_6FCFAB00_113c(m as SparseMemory113c, pMonster, 0x23b)
+      } else if (cid === 0x1b1) {
+        SUNITDMG_OpenMatchingObjectAtUnitPos_6FCFAB00_113c(m as SparseMemory113c, pMonster, 0x23c)
+      }
+    }
   }
 }
 
@@ -2401,7 +2419,6 @@ export function runMonsterAiDriver113c(
 function buildSliceMeleeCombatHooks113c(
   world: FallenSliceWorld113c,
   onRetDmg: (pAtt: number, pDef: number, retDmg: number) => void,
-  onMonsterDrainCaptured?: (manaDrain: number, stamDrain: number) => void,
 ): SUnitDmgHooks113c {
   return {
     suppressDirectS2c: true,
@@ -2411,19 +2428,6 @@ function buildSliceMeleeCombatHooks113c(
     onDamagedInMeleeEvents: (mem, pg, pAtt, pDef, dmgPtr) => {
       const retDmg = mem.get(dmgPtr, D2DamageStrc.dwDmgTotal) | 0
       onRetDmg(pAtt, pDef, retDmg)
-      if (
-        onMonsterDrainCaptured !== undefined &&
-        pAtt !== 0 &&
-        mem.u32(pAtt >>> 0) === UNIT_MONSTER &&
-        MONSTERS_GetHirelingTypeId113c(mem, pAtt) === 0 &&
-        mem.u32(pDef >>> 0) === UNIT_PLAYER
-      ) {
-        const manaDrain = mem.get(dmgPtr, D2DamageStrc.dwManaLeech) | 0
-        const stamDrain = mem.get(dmgPtr, D2DamageStrc.dwStamLeech) | 0
-        if (manaDrain > 0 || stamDrain > 0) {
-          onMonsterDrainCaptured(manaDrain, stamDrain)
-        }
-      }
       setItemdefGapMonsterKillHook113c((_mem, _pg, pMon, pKill) => {
         if (mem.get(pMon, D2UnitStrc.dwUnitType) === UNIT_MONSTER) {
           const curMode = mem.get(pMon, D2UnitStrc.dwAnimMode)
@@ -2576,16 +2580,10 @@ export function SUNITDMG_ExecuteMissileOrMeleeDmg113c(
   )
 
   let frameRetDmg = 0
-  let landedManaDrain = 0
-  let landedStamDrain = 0
   const hooks = buildSliceMeleeCombatHooks113c(
     world,
     (_pAtt, _pDef, ret) => {
       frameRetDmg = ret
-    },
-    (manaDrain, stamDrain) => {
-      landedManaDrain = manaDrain
-      landedStamDrain = stamDrain
     },
   )
 
@@ -2602,14 +2600,6 @@ export function SUNITDMG_ExecuteMissileOrMeleeDmg113c(
   SUNITDMG_AllocCombat113c(m, pGame, pAttacker, pDefender, pDmg, 128)
   SUNITDMG_FindCombatDamageData113c(m, pAttacker, pDefender)
   SUNITDMG_ExecuteEvents113c(m, pGame, pAttacker, pDefender, 1, 0, hooks)
-  // 0x6FCFE269..0x6FCFE276: SUNITDMG_ApplyDamage calls SUNITDMG_ConsumeManaCost / SUNITDMG_ConsumeStaminaCost
-  // with pDmg->dwManaLeech (+0x3C) / dwStamLeech (+0x40) for non-hireling monster drains against players.
-  if (landedManaDrain > 0) {
-    SUNITDMG_ConsumeManaCost113c(m, pDefender, landedManaDrain, true)
-  }
-  if (landedStamDrain > 0) {
-    SUNITDMG_ConsumeStaminaCost113c(m, pDefender, landedStamDrain, true)
-  }
   world.lastFrameDmg.push({
     att: [m.get(pAttacker, D2UnitStrc.dwUnitType), m.get(pAttacker, D2UnitStrc.dwUnitId)],
     def: [m.get(pDefender, D2UnitStrc.dwUnitType), m.get(pDefender, D2UnitStrc.dwUnitId)],
@@ -2757,41 +2747,50 @@ export function PLAYER_UpdateHpRegen113c(m: Memory113c, pPlayer: number): number
 
 /**
  * `@va D2Game:0x6FC97950` (`PLAYER_UpdateManaRegen`):
- * Skips when `STATE_INFERNO (85)` is active (`0x6FC97972`), uses `7500` (`0x1D4C`) default divisor,
- * scales `maxMana / (25 * manaRegenSeconds)` by `100 + stat 27` (`manarecoverybonus`), adds `stat 26`
- * (`manarecovery`), removes `STATE_MANAPOT (106)` when reaching `maxMana` (`0x6FC97A00..0x6FC97A27`),
- * and clamps `delta` to `[-curMana, maxMana - curMana]`.
+ * Computes natural mana regen (`max(1, trunc(maxMana / (25 * manaRegenSeconds)))` with `7500` (`0x1D4C`)
+ * default divisor, scaled by `mulDiv(baseRate, 100 + stat 27, 100)`) unless `STATE_INFERNO (85)` is active
+ * (`0x6FC97972..0x6FC97980`), then adds `stat 26` (`manarecovery`), removes `STATE_MANAPOT (0x6A)` when
+ * `curMana >= maxMana && delta > 0` BEFORE adding `delta` (`0x6FC979FF..0x6FC97A22`), clamps `delta` to
+ * `[-curMana, maxMana - curMana]`, and applies `STATLIST_AddUnitStat(pPlayer, STAT_MANA, delta, 0)`.
  */
 export function PLAYER_UpdateManaRegen113c(m: Memory113c, pPlayer: number): void {
   hitD2GameVa113c(0x6FC97950)
   if (pPlayer === 0 || m.get(pPlayer, D2UnitStrc.dwUnitType) !== UNIT_PLAYER) return
+  const curMana = STATLIST_GetUnitStat113c(m, pPlayer, STAT_MANA, 0) | 0
   const maxMana = isSgptDataTablesLoaded113c(m)
     ? STATLIST_GetMaxManaFromUnit113c(m, pPlayer) | 0
     : STATLIST_GetUnitStat113c(m, pPlayer, STAT_MAXMANA, 0) | 0
-  if (STATES_CheckState113c(m, pPlayer, 85) !== 0) return
-  if (maxMana <= 0) return
 
-  const classId = m.get(pPlayer, D2UnitStrc.dwClassId) >>> 0
-  const charStats = getCharStatsByClassId113c(classId)
-  const regenFrames =
-    charStats.manaRegenSeconds > 0 ? Math.imul(charStats.manaRegenSeconds, 25) : 7500
-  const baseRate = Math.trunc(maxMana / regenFrames) | 0
-  const manaBonusPct = STATLIST_GetUnitStat113c(m, pPlayer, STAT_MANARECOVERYBONUS, 0) | 0
-  const scaledRate = Math.trunc(Math.imul(baseRate, 100 + manaBonusPct) / 100) | 0
+  let delta = 0
+  if (STATES_CheckState113c(m, pPlayer, 85) === 0) {
+    const classId = m.get(pPlayer, D2UnitStrc.dwClassId) | 0
+    if (classId < 0 || classId >= 7) return
+    const charStats = getCharStatsByClassId113c(classId)
+    const regenFrames =
+      charStats.manaRegenSeconds > 0 ? Math.imul(charStats.manaRegenSeconds, 25) : 7500
+    let baseRate = Math.trunc(maxMana / regenFrames) | 0
+    if (baseRate < 1) baseRate = 1
+    const manaBonusPct = STATLIST_GetUnitStat113c(m, pPlayer, STAT_MANARECOVERYBONUS, 0) | 0
+    delta = mulDiv113c(baseRate, (100 + manaBonusPct) | 0, 100) | 0
+  }
+
   const flatManaRec = STATLIST_GetUnitStat113c(m, pPlayer, STAT_MANARECOVERY, 0) | 0
-  let delta = (scaledRate + flatManaRec) | 0
-  if (delta === 0) return
+  delta = (delta + flatManaRec) | 0
 
-  const curMana = STATLIST_GetUnitStat113c(m, pPlayer, STAT_MANA, 0) | 0
-  const maxAdd = (maxMana - curMana) | 0
-  if (delta >= maxAdd) {
-    if (STATES_CheckState113c(m, pPlayer, 106) !== 0) {
-      const pPotList = STATLIST_GetStatListFromUnitAndStateMemPort113c(m, pPlayer, 106)
-      if (pPotList !== 0) {
-        STATLIST_RemoveStatListFromUnit113c(m, pPlayer, pPotList)
+  if (curMana >= maxMana && delta > 0) {
+    const pPotList = STATLIST_GetStatListFromUnitAndStateMemPort113c(m, pPlayer, 0x6a)
+    if (pPotList !== 0) {
+      const fpRemove = m.get(pPotList, D2StatListStrc.fpRemove) >>> 0
+      STATLIST_UnlinkSubList113c(m, pPlayer, pPotList)
+      if (fpRemove === D2GAME_FP_REMOVE_TIMED_STATE_VA_113C) {
+        STATES_OnTimedStateRemoved113c(m, pPlayer, 0x6a, pPotList)
       }
-      STATES_ToggleState113c(m, pPlayer, 106, false)
+      STATLIST_FreeStatListIfNonExtended113c(m, pPotList)
     }
+  }
+
+  const maxAdd = (maxMana - curMana) | 0
+  if (delta > maxAdd) {
     delta = maxAdd
   }
   const minSub = -curMana | 0
@@ -2799,7 +2798,7 @@ export function PLAYER_UpdateManaRegen113c(m: Memory113c, pPlayer: number): void
     delta = minSub
   }
   if (delta !== 0) {
-    STATLIST_SetUnitStat113c(m, pPlayer, STAT_MANA, (curMana + delta) | 0, 0)
+    STATLIST_AddUnitStatMemPort113c(m, pPlayer, STAT_MANA, delta, 0)
   }
 }
 
@@ -4261,9 +4260,6 @@ export function stepFallenSliceFrame113c(
             }
             const stepped = PATH_Step113c(mem, plr, 0)
             if (UNITS_GetPathRoomRefreshFlag113c(mem, plr) !== 0) {
-              if (world.hasFullDrlg === true && pg !== 0) {
-                notifyNewlyEnteredRoomClientsK2(world, plr)
-              }
               SUNIT_UpdateUnitPositionAndRoom113c(mem, 0, plr, pg)
             }
             recordPlayerWalkBreadcrumbK3_113c(mem, pg, plr)
@@ -4636,6 +4632,9 @@ export function stepFallenSliceFrame113c(
           onModeStep(_m, _pg, pMon, entry) {
             if (entry.pfnStep === VA_MONSTER_STEP_WALK_113C) {
               const preStall = snapshotMonsterAiPreState113c(m, pMon)
+              const hadTrailState =
+                STATES_CheckState113c(m, pMon, 0x0d) !== 0 ||
+                STATES_CheckState113c(m, pMon, 0x16) !== 0
               preserveMonsterSameRoomCoordNode113c(
                 m,
                 pMon,
@@ -4645,6 +4644,9 @@ export function stepFallenSliceFrame113c(
                 world.hasFullDrlg === true,
               )
               fixMonsterNoTargetStallDelay113c(world, pMon, preStall)
+              if (hadTrailState) {
+                syncActRoomsAndUnitsIntoWorld113c(world)
+              }
             } else if (entry.pfnStep === VA_MONSTER_STEP_RUN_113C) {
               const preStall = snapshotMonsterAiPreState113c(m, pMon)
               preserveMonsterSameRoomCoordNode113c(
@@ -4735,6 +4737,31 @@ export function stepFallenSliceFrame113c(
                 },
                 world.hasFullDrlg === true,
               )
+            } else if (
+              entry.pfnEnd === VA_MONSTER_END_MODE8_CAST_A_113C ||
+              entry.pfnEnd === VA_MONSTER_END_MODE8_CAST_B_113C
+            ) {
+              const fnMode8End =
+                entry.pfnEnd === VA_MONSTER_END_MODE8_CAST_A_113C
+                  ? MONSTER_StartMode8CastA_6FC96A50_113c
+                  : MONSTER_StartMode8CastB_6FC96B20_113c
+              preserveMonsterSameRoomCoordNode113c(
+                m,
+                pMon,
+                () => {
+                  fnMode8End(m, pGame, pMon, (m2, _pg2, mon2) => {
+                    const pMonData2 = m2.get(mon2, D2UnitStrc.pUnitData)
+                    const pAiGen2 =
+                      pMonData2 !== 0 ? m2.get(pMonData2, D2MonsterDataStrc.pAiGeneral) : 0
+                    const pfnThink2 =
+                      pAiGen2 !== 0 ? (m2.get(pAiGen2, D2AiGeneralStrc.pfnThink) >>> 0) : 0
+                    if (pfnThink2 !== 0) {
+                      runMonsterAiDriver113c(world, mon2, pfnThink2)
+                    }
+                  })
+                },
+                world.hasFullDrlg === true,
+              )
             } else if (entry.pfnEnd === VA_MONSTER_END_TO_AI_113C) {
               const preStall = snapshotMonsterAiPreState113c(m, pMon)
               preserveMonsterSameRoomCoordNode113c(
@@ -4762,12 +4789,38 @@ export function stepFallenSliceFrame113c(
             MONSTER_Event03_RegenAndPoisonTick113c(mem, pg, pMon, a1, a2, dotHooks)
           },
           onOtherEvent(mem, pg, pMon, ev, _hVa, a1, a2) {
-            if (ev === 7) {
+            if (ev === 5) {
+              const sm = mem as SparseMemory113c
+              SKILLS_DispatchStateOnSrvDoFuncForSkill_6FCBE8E0_113c(sm, pg, pMon, a1, a2, {
+                onSrvDoFunc: (_m2, pfn, pg2, pu2, skId, lvl) => {
+                  if ((pfn >>> 0) === 0x6fc65af0) {
+                    return SKILLS_EventFunc05_MoltenBoulderOrPerFrameAura_6FC65AF0_113c(
+                      sm,
+                      pg2,
+                      pu2,
+                      skId,
+                      lvl,
+                    )
+                  }
+                  return SKILLS_DispatchStateOnSrvDoFuncForSkill_6FCBE8E0_113c(sm, pg2, pu2, skId, lvl)
+                },
+              })
+            } else if (ev === 6) {
+              MONSTER_EventHoverMsgTimeout_6FC96570_113c(mem as SparseMemory113c, pg, pMon, a1, a2)
+            } else if (ev === 7) {
               MONSTER_Event7_MonUModEvent2_113c(mem, pg, pMon, a1, a2)
               syncActRoomsAndUnitsIntoWorld113c(world)
               pruneRemovedUnitsFromWorld113c(world)
             } else if (ev === 8) {
               SKILLS_Event08_AuraPulseTick113c(mem, pg, pMon, a1, a2)
+            } else if (ev === 9) {
+              SKILLS_OnPeriodicItemAuraEvent9_6FCC37D0_113c(
+                mem as SparseMemory113c,
+                pg,
+                pMon,
+                a1,
+                a2,
+              )
             } else if (ev === 10) {
               MONSTER_Event10_ClearMonsterFields34And38_113c(mem, pg, pMon, a1, a2)
             } else if (ev === 12) {

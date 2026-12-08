@@ -4435,9 +4435,9 @@ export function MONSTER_InitStats113c(
       }
     }
 
-    if (m.u32((pUnit + 0xa8) >>> 0) === 0) {
-      m.setU32((pUnit + 0xa8) >>> 0, SKILLS_AllocSkillList113c(m, m.u32((pGame + 0x1c) >>> 0)) >>> 0)
-    }
+    // 0x6FCD0188..0x6FCD0195: unconditionally allocates a fresh skill list on pUnit+0xA8
+    // (critical on MONSTER_MorphMonsterClassId so morphed monsters do not retain old skills).
+    m.setU32((pUnit + 0xa8) >>> 0, SKILLS_AllocSkillList113c(m, m.u32((pGame + 0x1c) >>> 0)) >>> 0)
 
     for (let i = 0; i < 8; i++) {
       const wSkill = sx16(m.u16((pMonStats + 0x170 + i * 2) >>> 0))
