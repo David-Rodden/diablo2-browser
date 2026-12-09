@@ -630,25 +630,45 @@ export function extractCharSummaryFromD2s(
   const difficulty = (parsed.activeDifficulty ?? parsed.difficulty ?? 0) as 0 | 1 | 2
   const equipmentGraphics = new Uint8Array(9)
   equipmentGraphics.fill(0xff)
-  if (parsed.appearance && parsed.appearance.byteLength >= 9) {
-    equipmentGraphics.set(parsed.appearance.subarray(0, 9), 0)
-  } else if (parsed.menuAppearance && parsed.menuAppearance.byteLength >= 9) {
-    equipmentGraphics.set(parsed.menuAppearance.subarray(0, 9), 0)
+  const appearanceBytes =
+    parsed.appearance && parsed.appearance.byteLength >= 9
+      ? parsed.appearance
+      : parsed.menuAppearance && parsed.menuAppearance.byteLength >= 9
+        ? parsed.menuAppearance
+        : undefined
+  if (appearanceBytes) {
+    equipmentGraphics.set(appearanceBytes.subarray(0, 9), 0)
   }
+  const clampedLevel = Math.max(1, Math.min(99, Math.trunc(parsed.level ?? 1)))
+  const clampedProgression = (parsed.progression ?? 0) & 0x1f
   const rawStatString = new Uint8Array(33)
   rawStatString.fill(0xff)
+  rawStatString[0] = 0x84
+  rawStatString[1] = 0x80
+  if (appearanceBytes) {
+    const compLen = Math.min(11, appearanceBytes.byteLength)
+    rawStatString.set(appearanceBytes.subarray(0, compLen), 2)
+    if (appearanceBytes.byteLength >= 27) {
+      rawStatString.set(appearanceBytes.subarray(16, 27), 14)
+    }
+  }
+  rawStatString[13] = (charClass + 1) & 0xff
+  rawStatString[25] = clampedLevel & 0xff
+  rawStatString[26] = (statusFlags | 0x80) & 0xff
+  rawStatString[27] = ((clampedProgression << 1) | 0x80) & 0xff
+  rawStatString[32] = 0x00
   return {
     name: parsed.name,
     charClass,
     classId: charClass,
-    level: Math.max(1, parsed.level ?? 1),
+    level: clampedLevel,
     hardcore,
     dead,
     expansion,
     ladder,
     act,
     difficulty,
-    ...(parsed.progression !== undefined ? { progression: parsed.progression } : {}),
+    progression: clampedProgression,
     expiresAt: 0,
     equipmentGraphics,
     rawStatString,

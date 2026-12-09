@@ -3,7 +3,7 @@
  */
 
 import type { DeathKillerKind113c } from '../../../common/progression/experience-113c.ts'
-import type { ClientCommand, ServerEvent } from '../../../netproto/index.ts'
+import type { ClientCommand, ItemData, ServerEvent } from '../../../netproto/index.ts'
 import type { SummonManager, CreatePetOutcome, SummonedPetUnit } from '../../ai/summon-manager.ts'
 import type { SUnitDmgPacket } from '../combat-pipeline.ts'
 import type { AnimDispatcher } from '../anim-dispatcher.ts'
@@ -101,6 +101,10 @@ export interface GameInstancePublicMethods {
       }>
     | undefined
 }): number
+  spawnCustomGroundItemNearPlayer(
+    playerUnitId: number,
+    rawItem: Partial<ItemData> & { readonly code: string },
+  ): ItemData
   getGroundItems(): readonly ServerItemEntry[]
   lookupWorldUnitArea(unitType: 'player' | 'monster' | 'object' | 'item' | 'missile' | 'tile', unitId: number): number | undefined
   hasLiveWorldEntity(unitType: 'player' | 'monster' | 'object' | 'item' | 'missile' | 'tile', unitId: number): boolean

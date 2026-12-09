@@ -365,6 +365,14 @@ export const STATIC_UI_IMAGES = [
 
 export interface FrontendAsyncHandlers {
   readonly onSinglePlayer?: ((state: BnetFlowState) => Promise<void> | void) | undefined
+  readonly onOpenSinglePlayerSaveManager?: ((state: BnetFlowState) => Promise<void> | void) | undefined
+  readonly onExportSinglePlayerCharacter?:
+    | ((state: BnetFlowState, charName: string) => Promise<void> | void)
+    | undefined
+  readonly onEditSinglePlayerCharacter?:
+    | ((state: BnetFlowState, charName: string) => Promise<void> | void)
+    | undefined
+  readonly onFrontendStageChange?: ((state: BnetFlowState) => void) | undefined
   readonly onConnect?: ((state: BnetFlowState) => Promise<void> | void) | undefined
   readonly onLogin?: ((state: BnetFlowState, createNewAccount: boolean) => Promise<void> | void) | undefined
   readonly onCreateCharacter?: ((state: BnetFlowState) => Promise<void> | void) | undefined
@@ -1605,8 +1613,8 @@ export class FrontendRenderer {
           },
         ]
 
-      case 'char_create':
-        return [
+      case 'char_create': {
+        const buttons: UiButtonDef[] = [
           {
             id: 'char_create_exit',
             x: 33,
@@ -1630,6 +1638,7 @@ export class FrontendRenderer {
                 this.state.stageTicks = 0
                 this.setActiveInput('accountName', false)
               }
+              this.asyncHandlers?.onFrontendStageChange?.(this.state)
             },
           },
           {
@@ -1659,11 +1668,31 @@ export class FrontendRenderer {
             },
           },
         ]
+        if (
+          this.state.playMode === 'single' &&
+          this.state.singlePlayerEnabled === true &&
+          this.asyncHandlers?.onOpenSinglePlayerSaveManager
+        ) {
+          buttons.push({
+            id: 'char_create_import_d2s',
+            x: 639,
+            y: 496,
+            w: 128,
+            h: 35,
+            sprite: 'btn-medium.png',
+            label: isChiFrontendActive() ? '匯入存檔' : 'IMPORT .D2S',
+            onClick: () => {
+              void this.asyncHandlers?.onOpenSinglePlayerSaveManager?.(this.state)
+            },
+          })
+        }
+        return buttons
+      }
 
       case 'char_select': {
         const hasChars = this.state.roster.length > 0
         const selectedChar = this.state.roster[this.state.selectedSlotIndex]
-        return [
+        const buttons: UiButtonDef[] = [
           {
             id: 'char_select_create_new',
             x: 33,
@@ -1675,6 +1704,7 @@ export class FrontendRenderer {
             onClick: () => {
               enterCharCreate(this.state)
               this.setActiveInput(null, false)
+              this.asyncHandlers?.onFrontendStageChange?.(this.state)
             },
           },
           {
@@ -1733,6 +1763,7 @@ export class FrontendRenderer {
               this.state.stage = 'main_menu'
               this.state.stageTicks = 0
               this.setActiveInput(null, false)
+              this.asyncHandlers?.onFrontendStageChange?.(this.state)
             },
           },
           {
@@ -1753,6 +1784,63 @@ export class FrontendRenderer {
             },
           },
         ]
+        if (this.state.playMode === 'single' && this.state.singlePlayerEnabled === true) {
+          if (this.asyncHandlers?.onEditSinglePlayerCharacter) {
+            buttons.push({
+              id: 'char_select_edit_d2s',
+              x: 639,
+              y: 416,
+              w: 128,
+              h: 35,
+              sprite: 'btn-medium.png',
+              label: isChiFrontendActive() ? '修改人物' : 'EDIT HERO',
+              disabled: !selectedChar,
+              onClick: () => {
+                if (selectedChar) {
+                  void this.asyncHandlers?.onEditSinglePlayerCharacter?.(
+                    this.state,
+                    selectedChar.name,
+                  )
+                }
+              },
+            })
+          }
+          if (this.asyncHandlers?.onOpenSinglePlayerSaveManager) {
+            buttons.push({
+              id: 'char_select_import_d2s',
+              x: 639,
+              y: 456,
+              w: 128,
+              h: 35,
+              sprite: 'btn-medium.png',
+              label: isChiFrontendActive() ? '匯入存檔' : 'IMPORT .D2S',
+              onClick: () => {
+                void this.asyncHandlers?.onOpenSinglePlayerSaveManager?.(this.state)
+              },
+            })
+          }
+          if (this.asyncHandlers?.onExportSinglePlayerCharacter) {
+            buttons.push({
+              id: 'char_select_export_d2s',
+              x: 639,
+              y: 496,
+              w: 128,
+              h: 35,
+              sprite: 'btn-medium.png',
+              label: isChiFrontendActive() ? '匯出存檔' : 'EXPORT .D2S',
+              disabled: !selectedChar,
+              onClick: () => {
+                if (selectedChar) {
+                  void this.asyncHandlers?.onExportSinglePlayerCharacter?.(
+                    this.state,
+                    selectedChar.name,
+                  )
+                }
+              },
+            })
+          }
+        }
+        return buttons
       }
 
       case 'bnet_lobby': {
@@ -3865,11 +3953,13 @@ export class FrontendRenderer {
           this.state.stageTicks = 0
           this.setActiveInput('accountName', false)
         }
+        this.asyncHandlers?.onFrontendStageChange?.(this.state)
       } else if (this.state.stage === 'char_select') {
         this.onPlaySound?.(4)
         this.state.stage = 'main_menu'
         this.state.stageTicks = 0
         this.setActiveInput(null, false)
+        this.asyncHandlers?.onFrontendStageChange?.(this.state)
       } else if (this.state.stage === 'bnet_lobby') {
         this.onPlaySound?.(4)
         this.state.stage = 'char_select'

@@ -2,6 +2,7 @@
  * Protocol-neutral `GameServerAdapter` interface (PROJECT.md § Interface Contracts).
  */
 
+import type { ItemData } from './ids.ts'
 import type { CloseReason } from '../transport/byte-stream.ts'
 import type { ClientCommand } from './client-command.ts'
 import type { ServerEvent } from './server-event.ts'
@@ -37,5 +38,18 @@ export interface GameServerAdapter {
    */
   readonly getPlayersX?: (() => number) | undefined
   readonly setPlayersX?: ((value: number) => number) | undefined
+  /**
+   * In-process Single Player game servers only (`LocalKernelD2gsAdapter113c` / `LocalLoopbackAdapter`):
+   * authoritatively construct and drop a custom item on a valid walkable ground sub-tile near the
+   * local player, broadcasting S2C `0x9C` (`action = 0x02`) + socketed children `0x9D` (`0x13`).
+   * Remote Battle.net/D2GS adapters omit this method.
+   */
+  readonly spawnGroundItem?: ((item: Partial<ItemData> & { readonly code: string }) => ItemData) | undefined
+  /**
+   * In-process Single Player game servers only (`LocalKernelD2gsAdapter113c` / `LocalLoopbackAdapter`):
+   * serialize the active player's live authoritative state into a 1.13c v96 `.d2s` binary buffer.
+   * Remote Battle.net/D2GS adapters omit this method.
+   */
+  readonly exportD2s?: (() => Uint8Array) | undefined
   readonly stats: GameServerStats
 }

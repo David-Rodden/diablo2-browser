@@ -574,6 +574,21 @@
   color: var(--ink-dim);
 }
 
+.d2-mods__sp-tag {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 2px;
+  border: 1px solid rgba(226, 199, 126, 0.45);
+  background: rgba(143, 114, 64, 0.22);
+  color: var(--gold);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
 .d2-mods-overlay * {
   scrollbar-width: thin;
   scrollbar-color: #5d4a2a transparent;

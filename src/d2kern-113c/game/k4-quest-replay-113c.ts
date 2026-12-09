@@ -409,6 +409,7 @@ import {
   ACT5Q1_Callback00_NpcActivateLarzuk_6FC7A720_113c,
   ACT5Q2_Callback00_NpcActivateQualKehk_6FC7A530_113c,
   ACT5Q3_Callback00_NpcActivateMalah_6FC7A0A0_113c,
+  ACT5Q4_TimerPromoteState4_6FC79CD0_113c,
   ACT5Q5_Callback00_NpcActivateQualKehk_6FC79BE0_113c,
   ACT5Q6_Callback00_NpcActivateTyraelSpawnPortal_6FC7D920_113c,
   AI_ThinkTyraelOrIzualGhost_6FC39880_113c,
@@ -436,7 +437,10 @@ import {
   ACT3_InitKurastNpcIntroQuestTable_6FD06700_113c,
 } from './k2-w6b6-113c.ts'
 import { QUESTS_Act2RadamentSetStateAndDebugPrint_6FC55EB0_113c } from './k2-w7b1-113c.ts'
-import { ACT1Q4_SpawnTristramPortalAtCairnStones_6FC87A90_113c } from './k2-w7b2-113c.ts'
+import {
+  ACT1Q3_ActivateQuestState1_6FC83D20_113c,
+  ACT1Q4_SpawnTristramPortalAtCairnStones_6FC87A90_113c,
+} from './k2-w7b2-113c.ts'
 import {
   ACT2Q5_OnScrollMessage_6FCE67C0_113c,
   ACT4Q3_OnScrollMessage_6FCDB250_113c,
@@ -2968,7 +2972,7 @@ registerK4MonsterAltThinkHandlers113c()
 
 let k4Installed = false
 
-function dispatchK4QuestTimer113c(
+export function dispatchK4QuestTimer113c(
   m: Memory113c,
   pfnTimer: number,
   pGame: number,
@@ -2977,7 +2981,13 @@ function dispatchK4QuestTimer113c(
   const beforeDirty = pGame !== 0 ? collectRoomUpdateDirtyUnits113c(m, pGame) : null
   const sm = m as SparseMemory113c
   let rc = 0
+  // All 21 `QUESTS_AppendQuestTimer` (`0x6FC53AF0`) callback immediates of `D2Game.dll`
+  // (`kb/quests/d2game-quest-timer-callbacks-113c.md`). `0x6FC53BE5` calls the stored pointer
+  // unconditionally, so a callback missing here is a kernel gap, never a no-op.
   switch (pfnTimer >>> 0) {
+    case 0x6fc79cd0:
+      rc = ACT5Q4_TimerPromoteState4_6FC79CD0_113c(sm, pQuestData) | 0
+      break
     case 0x6fc7c480:
       rc = ACT5Q4_AdvanceObjectToMonsterSpawn_6FC7C480_113c(sm, pGame, pQuestData) | 0
       break
@@ -2992,6 +3002,9 @@ function dispatchK4QuestTimer113c(
       break
     case 0x6fc83b50:
       rc = ACT1Q1_TimerPromoteState5_6FC83B50_113c(sm, pQuestData) | 0
+      break
+    case 0x6fc83d20:
+      rc = ACT1Q3_ActivateQuestState1_6FC83D20_113c(sm, pQuestData) | 0
       break
     case 0x6fc87a90:
       rc = ACT1Q4_SpawnTristramPortalAtCairnStones_6FC87A90_113c(sm, pGame, pQuestData) | 0
@@ -3036,8 +3049,10 @@ function dispatchK4QuestTimer113c(
       rc = D2Game_6FD08F30_113c(sm, pGame, pQuestData) | 0
       break
     default:
-      rc = 0
-      break
+      throw new D2CommonAssertError(
+        `dispatchK4QuestTimer113c: unported quest timer callback 0x${(pfnTimer >>> 0).toString(16)}`,
+        0x3f0,
+      )
   }
   if (beforeDirty !== null) {
     const afterDirty = collectRoomUpdateDirtyUnits113c(m, pGame)

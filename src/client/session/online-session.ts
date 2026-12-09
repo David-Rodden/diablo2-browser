@@ -21,7 +21,7 @@ import {
   type CharCreateSpec, type CharSummary, type ChatEvent, type ClientCommand, type CloseReason, type D2CapRecord,
   type D2OnlineConfig, type D2OnlineFlow, type D2OnlineSessionKind, type D2OnlineSessionLost,
   type D2OnlineSessionLostCause, type D2OnlineState, type EndpointResolver, type GameCreateSpec,
-  type GameInfoDetail, type GameListEntry, type GameServerAdapter, type ItemDataTables,
+  type GameInfoDetail, type GameListEntry, type GameServerAdapter, type ItemData, type ItemDataTables,
   type RealmSummary, type ServerEvent, type UnitType,
 } from '../../netproto/index.ts'
 import {
@@ -119,6 +119,18 @@ export type OnlineSessionPhase =
   | 'replay'
   | 'disconnected'
   | 'error'
+
+export function isOnlineSessionSnapshot(snap: OnlineSessionLobbySnapshot): boolean {
+  if (snap.isSinglePlayer === true) return false
+  if (snap.flowState !== 'idle') return true
+  return (
+    snap.phase === 'connecting' ||
+    snap.phase === 'lobby' ||
+    snap.phase === 'entering-game' ||
+    snap.phase === 'ingame' ||
+    snap.phase === 'replay'
+  )
+}
 
 export interface OnlineSessionLoginParams {
   readonly host?: string | undefined
@@ -816,6 +828,33 @@ export class OnlineSession {
       isSinglePlayer:
         this.localCharacterContext !== null && this.flow === null && this.gameAdapter !== null,
     }
+  }
+
+  /**
+   * Single-Player-only authoritative ground item spawn. Refuses unconditionally in any online
+   * Battle.net/D2GS session or outside a live Single Player game.
+   */
+  spawnSinglePlayerGroundItem(item: Partial<ItemData> & { readonly code: string }): ItemData {
+    const snap = this.getSnapshot()
+    if (snap.phase !== 'ingame' || !snap.isSinglePlayer || !this.gameAdapter?.spawnGroundItem) {
+      throw new Error(
+        'spawnSinglePlayerGroundItem is only available during an active Single Player game',
+      )
+    }
+    return this.gameAdapter.spawnGroundItem(item)
+  }
+
+  /**
+   * Single-Player-only live `.d2s` export. Serializes the active local player's authoritative
+   * in-game state without leaving the game. Refuses unconditionally in any online Battle.net/D2GS
+   * session or outside an active Single Player game.
+   */
+  exportSinglePlayerD2s(): Uint8Array {
+    const snap = this.getSnapshot()
+    if (snap.phase !== 'ingame' || !snap.isSinglePlayer || !this.gameAdapter?.exportD2s) {
+      throw new Error('exportSinglePlayerD2s is only available during an active Single Player game')
+    }
+    return new Uint8Array(this.gameAdapter.exportD2s())
   }
 
   onStateChange(cb: (snapshot: OnlineSessionLobbySnapshot) => void): () => void {

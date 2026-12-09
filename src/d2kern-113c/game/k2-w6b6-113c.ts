@@ -5,7 +5,11 @@
  * the 0x6FCEEC70..0x6FD10390 address range.
  */
 
-import { UNITS_GetPlayerData113c, UNITS_GetPlayerName113c } from '../common/composit'
+import {
+  UNITS_GetPlayerData113c,
+  UNITS_GetPlayerName113c,
+  UNITS_GetStashGoldLimit113c,
+} from '../common/composit'
 import { DUNGEON_AddRoomPortalNode113c, DUNGEON_GetLevelIdFromRoom113c } from '../common/dungeon'
 import { D2CommonAssertError } from '../common/inline-helpers'
 import {
@@ -93,6 +97,7 @@ import {
   STATLIST_GetMaxManaFromUnit113c,
   STATLIST_GetMaxStaminaFromUnit113c,
   STATLIST_GetUnitBaseStat113c,
+  STATLIST_GetUnitGoldBankLimit113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
   STATLIST_UpdateUnitByTimeStats113c,
@@ -2675,6 +2680,43 @@ export function PLAYERSTATS_ResetBaseAttributesToCharStats_6FD0AF80_113c(
   PLAYERSTATS_AllocateVitalityPoints_6FD0AD10_113c(m, nDeltaVit, pPlayerUnit)
 }
 
+
+/**
+ * Stat writes of the `.d2s` load fix-up `0x6FD0CC90` (called last by the v96 loader, `0x6FD0DD9A`):
+ * - `0x6FD0CCBC..0x6FD0CCF2`: `gold` (stat `0xe`) outside `0..#10049(unit)` is reset to 0,
+ * - `0x6FD0CCF7..0x6FD0CD27`: `goldbank` (stat `0xf`) outside `0..#11060(unit)` is reset to 0,
+ * - `0x6FD0CD2C..0x6FD0CD39`: `stamina` (stat `0xa`) = `#10578` maximum stamina,
+ * - `0x6FD0CEDD..0x6FD0CF00`: `nextexp` (stat `0x1e`) = `#10399(class, base level)`, the experience
+ *   at which the current level ends. The legacy loader `0x6FC75E10` writes the same value at
+ *   `0x6FC760EA..0x6FC7610D`; its only reader on a player is the Ancients reward `0x6FC7BF70`
+ *   (`0x6FC7C004`), which levels the player up when the reward reaches `nextexp - experience`.
+ *
+ * The skill-id remap, the hand skills (`0x6FD0CE96`), the saved hit points / mana and the three
+ * rate stats of the same function are applied by the caller of this port.
+ *
+ * @dll D2Game.dll
+ * @va 0x6FD0CC90
+ * @ordinalOrName PLAYERSAVE_ApplyLoadedStatFixups (stat writes of 0x6FD0CC90)
+ */
+export function PLAYERSAVE_ApplyLoadedStatFixups_6FD0CC90_113c(
+  m: D2KernMemory113c,
+  pPlayerUnit: number,
+): void {
+  const nGold = STATLIST_GetUnitStat113c(m, pPlayerUnit, 0x0e, 0) | 0
+  if (nGold < 0 || nGold > (STATLIST_GetUnitGoldBankLimit113c(m, pPlayerUnit) | 0)) {
+    if (pPlayerUnit !== 0) STATLIST_SetUnitStat113c(m, pPlayerUnit, 0x0e, 0, 0)
+  }
+  const nGoldBank = STATLIST_GetUnitStat113c(m, pPlayerUnit, 0x0f, 0) | 0
+  if (nGoldBank < 0 || nGoldBank > (UNITS_GetStashGoldLimit113c(pPlayerUnit) | 0)) {
+    if (pPlayerUnit !== 0) STATLIST_SetUnitStat113c(m, pPlayerUnit, 0x0f, 0, 0)
+  }
+  STATLIST_SetUnitStat113c(m, pPlayerUnit, 0x0a, STATLIST_GetMaxStaminaFromUnit113c(m, pPlayerUnit) | 0, 0)
+
+  const nClass = pPlayerUnit !== 0 ? (m.u32((pPlayerUnit + 0x04) >>> 0) | 0) : -1
+  const nLevel = STATLIST_GetUnitBaseStat113c(m, pPlayerUnit, 0x0c, 0) | 0
+  const dwNextExp = DATATBLS_GetStartExpForLevel113c(m, nClass, nLevel) >>> 0
+  STATLIST_SetUnitStat113c(m, pPlayerUnit, 0x1e, dwNextExp, 0)
+}
 
 /**
  * [41/45] Levels up a player unit based on current experience, granting life, mana, stamina, `statpts`, and `newskills`.

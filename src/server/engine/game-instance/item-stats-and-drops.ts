@@ -1119,6 +1119,123 @@ function spawnDroppedItems(this: GameInstanceHost, items: readonly Item[], areaI
   return ids
 }
 
+/**
+ * Authoritatively spawns a custom Single-Player `ItemData` on an unobstructed, walkable ground
+ * sub-tile near `playerUnitId`, emitting `ItemEvent` (`action: 'drop'`, `IFLAG_NEWITEM`) + socketed
+ * child items (`0x13`) and returning the server-assigned `ItemData`.
+ */
+function spawnCustomGroundItemNearPlayer(
+  this: GameInstanceHost,
+  playerUnitId: number,
+  rawItem: Partial<ItemData> & { readonly code: string },
+): ItemData {
+  const player = this.players.get(playerUnitId)
+  if (!player) {
+    throw new Error(`Cannot spawn ground item: unknown player unitId=${playerUnitId}`)
+  }
+  const code = rawItem.code.trim()
+  if (!code) {
+    throw new Error('Cannot spawn ground item: empty item code')
+  }
+  const position = this.findDropPosition(player.areaId, player.x, player.y, new Set())
+  const info = lookupBaseInfo(code)
+  const isGold = code.toLowerCase() === 'gld'
+  const rawBaseFlags = Number(rawItem.rawFlags ?? rawItem.flags ?? (rawItem.identified === false ? 0 : 0x00000010)) >>> 0
+  const normalizedFlags = (
+    rawBaseFlags |
+    (rawItem.identified === false ? 0 : 0x00000010) |
+    (rawItem.ethereal ? 0x00400000 : 0) |
+    (rawItem.runeword ? 0x04000000 : 0) |
+    (rawItem.personalized ? 0x01000000 : 0) |
+    (rawItem.socketed || (rawItem.totalSockets ?? 0) > 0 || (rawItem.socketedItems?.length ?? 0) > 0 ? 0x00000800 : 0) |
+    (isGold ? 0x00200000 : 0)
+  ) >>> 0
+  const inputData: ItemData = {
+    opcode: 0x9c,
+    action: 0x02,
+    category: 0,
+    ownerType: 0,
+    ownerId: 0 as UnitId,
+    version: 101,
+    bodyLoc: 0,
+    equippedSlot: 0,
+    gridX: 0,
+    gridY: 0,
+    storePage: 0,
+    storagePage: 0,
+    compact: isGold,
+    simple: isGold,
+    socketed: false,
+    ethereal: false,
+    runeword: false,
+    personalized: false,
+    isEar: false,
+    newItem: true,
+    starterItem: false,
+    broken: false,
+    inSocket: false,
+    equipped: false,
+    socketedChildCount: rawItem.socketedItems?.length ?? 0,
+    usedSockets: rawItem.socketedItems?.length ?? 0,
+    totalSockets: rawItem.totalSockets ?? 0,
+    ilvl: rawItem.ilvl ?? 1,
+    quality: (rawItem.quality ?? 2) as ItemQuality,
+    stats: [],
+    setBonusStats: [],
+    runewordStats: [],
+    ...rawItem,
+    id: 0 as UnitId,
+    itemId: 0 as UnitId,
+    code,
+    rawCode: code.padEnd(4, ' ').slice(0, 4),
+    identified: rawItem.identified !== false,
+    invWidth: rawItem.invWidth ?? info.width,
+    invHeight: rawItem.invHeight ?? info.height,
+    flags: normalizedFlags,
+    rawFlags: normalizedFlags,
+    location: 3,
+    container: 'ground',
+    x: position.x,
+    y: position.y,
+    worldX: position.x,
+    worldY: position.y,
+  }
+  const entry = this.itemDataToServerEntry(inputData, 0, player.areaId, true)
+  entry.location = 'ground'
+  entry.x = position.x
+  entry.y = position.y
+  entry.areaId = player.areaId
+  entry.ownerId = 0
+  entry.storePage = 0
+  for (const child of entry.socketedItems) {
+    child.location = 'socket'
+    child.ownerId = entry.unitId
+    child.areaId = player.areaId
+  }
+  this.registerGroundItem113c(entry)
+  const projected = this.serverEntryToItemData(entry)
+  const dropFlags = ((projected.rawFlags ?? projected.flags ?? 0x00000010) | 0x00002000) >>> 0
+  const wireItem: ItemData = {
+    ...projected,
+    action: 0x02,
+    flags: dropFlags,
+    rawFlags: dropFlags,
+    newItem: true,
+  }
+  this.broadcastToArea(player.areaId, {
+    type: 'ItemEvent',
+    action: 'drop',
+    itemId: entry.unitId,
+    code: entry.code,
+    x: entry.x,
+    y: entry.y,
+    container: 'ground',
+    item: wireItem,
+  })
+  this.emitSocketChildrenToArea(player.areaId, entry, 0x13)
+  return wireItem
+}
+
 
 
 /**
@@ -2297,6 +2414,10 @@ export interface ItemStatsAndDropsMethods {
   cloneVendorEntryForPlayer(vItem: ServerItemEntry, player: InternalPlayerRecord, cell: { readonly x: number; readonly y: number }, location?: 'inventory' | 'belt' | undefined): ServerItemEntry
   createVendorStorePool(npc: InternalMonsterRecord, player: InternalPlayerRecord, gamble: boolean): ServerItemEntry[]
   spawnDroppedItems(items: readonly Item[], areaId: number, x: number, y: number): number[]
+  spawnCustomGroundItemNearPlayer(
+    playerUnitId: number,
+    rawItem: Partial<ItemData> & { readonly code: string },
+  ): ItemData
   findDropPosition(areaId: number, originX: number, originY: number, used: ReadonlySet<string>): { readonly x: number; readonly y: number }
   sumEquippedItemStat(player: InternalPlayerRecord, statId: number): number
   playerStealPct(player: InternalPlayerRecord, statId: 60 | 62): number
@@ -2348,6 +2469,7 @@ export const itemStatsAndDropsMethods: Record<keyof ItemStatsAndDropsMethods, un
   cloneVendorEntryForPlayer,
   createVendorStorePool,
   spawnDroppedItems,
+  spawnCustomGroundItemNearPlayer,
   findDropPosition,
   sumEquippedItemStat,
   playerStealPct,

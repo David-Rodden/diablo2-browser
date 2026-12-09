@@ -404,6 +404,7 @@ import {
   MONSTER_StartMode8CastA_6FC96A50_113c,
   MONSTER_StartMode8CastB_6FC96B20_113c,
   MONSTER_StepSkillCastAnim_6FC96F20_113c,
+  OBJ_OnStaminaShrineStateRemoved_6FC8A900_113c,
 } from './k2-w3b7-113c.ts'
 import { OBJECTS_TrySpawnTargetSpotObject67_6FC50E50_113c } from './k2-w3b2-113c.ts'
 import { registerQuestDefaultSeqFilterHook113c } from './k2-w3b5-113c.ts'
@@ -683,9 +684,12 @@ import {
   STATES_ClearGfxStateFlagAndSetUpdate40_6FCB0F10_113c,
   STATES_ClearGfxStateFlagCallback_6FCB0F00_113c,
 } from './k2-w2b4-113c.ts'
+import { STATES_OnRemoveImpregnatedSpawn_6FC2C000_113c } from './k2-laneH-0x6fc2-w1-113c.ts'
 import { SKILLS_StatListExpireClearState_6FC62290_113c } from './k2-laneK-0x6fc5-w1-113c.ts'
+import { STATES_ClearGfxStateFlag_6FCEB1A0_113c } from './k2-w2b7-113c.ts'
 import { STATES_OnTransformStateRemoved_6FC64A60_113c } from './k2-w5b1-113c.ts'
 import {
+  SHRINES_OnShrineStateRemoved_6FC8A930_113c,
   STATES_OnBuffStateRemovedRefreshAnim_6FC622B0_113c,
   STATES_OnSkillStateRemovedRefreshAnim_6FC47190_113c,
 } from './k2-w10b1-113c.ts'
@@ -1373,26 +1377,39 @@ function dispatchKernelCustomStatListRemoveProc113c(
 ): void {
   const fn = fpRemove >>> 0
   if (
+    fn !== 0x6fc2c000 &&
     fn !== 0x6fc622b0 &&
     fn !== 0x6fc47190 &&
     fn !== 0x6fc62290 &&
     fn !== 0x6fc64a60 &&
+    fn !== 0x6fc8a900 &&
+    fn !== 0x6fc8a930 &&
     fn !== 0x6fcb0f00 &&
     fn !== 0x6fcb0f10 &&
-    fn !== 0x6fcbf7a0
+    fn !== 0x6fcbf7a0 &&
+    fn !== 0x6fceb1a0
   ) {
     return
   }
   const unit = pUnit >>> 0
   if (unit === 0) return
   if (
-    (fn === 0x6fc622b0 || fn === 0x6fc47190 || fn === 0x6fcbf7a0) &&
+    (fn === 0x6fc2c000 ||
+      fn === 0x6fc622b0 ||
+      fn === 0x6fc47190 ||
+      fn === 0x6fc8a900 ||
+      fn === 0x6fc8a930 ||
+      fn === 0x6fcbf7a0) &&
     (!isByteKnownInMemReplay113c(m, (unit + 0x80) >>> 0) || m.u32((unit + 0x80) >>> 0) === 0)
   ) {
     return
   }
   if (
-    (fn === 0x6fc64a60 || fn === 0x6fcbf7a0) &&
+    (fn === 0x6fc2c000 ||
+      fn === 0x6fc64a60 ||
+      fn === 0x6fc8a900 ||
+      fn === 0x6fc8a930 ||
+      fn === 0x6fcbf7a0) &&
     (!isByteKnownInMemReplay113c(m, D2COMMON_SGPT_DATATABLES_VA_113C) ||
       m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) === 0)
   ) {
@@ -1409,7 +1426,9 @@ function dispatchKernelCustomStatListRemoveProc113c(
   }
   const sm = m as SparseMemory113c
   try {
-    if (fn === 0x6fc622b0) {
+    if (fn === 0x6fc2c000) {
+      STATES_OnRemoveImpregnatedSpawn_6FC2C000_113c(m, unit, stateNo | 0, pStatList >>> 0)
+    } else if (fn === 0x6fc622b0) {
       STATES_OnBuffStateRemovedRefreshAnim_6FC622B0_113c(sm, unit, stateNo | 0, pStatList >>> 0)
     } else if (fn === 0x6fc47190) {
       STATES_OnSkillStateRemovedRefreshAnim_6FC47190_113c(sm, unit, stateNo | 0, pStatList >>> 0)
@@ -1417,12 +1436,18 @@ function dispatchKernelCustomStatListRemoveProc113c(
       SKILLS_StatListExpireClearState_6FC62290_113c(m, unit, stateNo | 0, pStatList >>> 0)
     } else if (fn === 0x6fc64a60) {
       STATES_OnTransformStateRemoved_6FC64A60_113c(sm, unit, stateNo | 0, pStatList >>> 0)
+    } else if (fn === 0x6fc8a900) {
+      OBJ_OnStaminaShrineStateRemoved_6FC8A900_113c(sm, unit, stateNo | 0, pStatList >>> 0)
+    } else if (fn === 0x6fc8a930) {
+      SHRINES_OnShrineStateRemoved_6FC8A930_113c(sm, unit, stateNo | 0, pStatList >>> 0)
     } else if (fn === 0x6fcb0f00) {
       STATES_ClearGfxStateFlagCallback_6FCB0F00_113c(m, unit, stateNo | 0, pStatList >>> 0)
     } else if (fn === 0x6fcb0f10) {
       STATES_ClearGfxStateFlagAndSetUpdate40_6FCB0F10_113c(m, unit, stateNo | 0, pStatList >>> 0)
     } else if (fn === 0x6fcbf7a0) {
       STATES_OnTimedStateRemoved113c(m, unit, stateNo | 0, pStatList >>> 0)
+    } else if (fn === 0x6fceb1a0) {
+      STATES_ClearGfxStateFlag_6FCEB1A0_113c(m, unit, stateNo | 0, pStatList >>> 0)
     }
   } finally {
     for (let i = 0; i < D2GAME_FP_REMOVE_BSS_GUARDS_113C.length; i++) {

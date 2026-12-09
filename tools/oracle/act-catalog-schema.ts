@@ -172,6 +172,7 @@ export const PRESET_BOSS_HOME_LEVELS_BY_SCOPE: Readonly<
     [542, [120]], // Korlic (Arreat Summit)
     [543, [131]], // Baal on Throne (Throne of Destruction)
     [544, [132]], // Baal Crab (Worldstone Chamber)
+    [545, [128, 129, 130]], // Baal Taunt (WSK L1..L3 Def 1074..1077 Baal Prev * DS1 preset)
     [557, [131]], // Baal Wave 3 (Bartuc / baalhighpriest)
     [558, [131]], // Baal Wave 4 (Ventar / venomlord)
     [562, [132]], // Baal Tentacle (Worldstone Chamber)
@@ -287,9 +288,10 @@ export interface ActCatalogDocument {
 export interface ValidateActCatalogOptions {
   /**
    * When `true`, additionally verifies full per-Act completeness across every group, every
-   * level in `extractedData.levelIds`, and every hostile monster class in
-   * `extractedData.allHostileMonsterIds`. Defaults to `false` to support incremental group-by-group
-   * catalog authoring across issues.
+   * level in `extractedData.levelIds`, and every Normal-spawnable hostile monster class in
+   * `extractedData.allHostileMonsterIds` (excluding classes proven Normal-unspawnable in
+   * `NORMAL_UNSPAWNABLE_LEVELS_TXT_MONSTER_IDS_BY_SCOPE`). Defaults to `false` to support
+   * incremental group-by-group catalog authoring across issues.
    */
   readonly requireComplete?: boolean
 }
@@ -345,6 +347,7 @@ export const UNSOURCED_QUEST_MILESTONE_IDS: ReadonlySet<string> = new Set([
   'a4q2-kill-hephasto',
   'a4q2-place-soulstone',
   'a4q3-open-seals-bosses',
+  'a5q3-find-anya',
   'a5q3-malah-potion',
   'a5q5-wake-ancients',
   'a5q6-clear-throne-waves',
@@ -353,6 +356,38 @@ export const UNSOURCED_QUEST_MILESTONE_IDS: ReadonlySet<string> = new Set([
 /** Error text shared by every consumer that refuses an unsourced milestone mask. */
 export function describeUnsourcedMilestoneMask(milestoneId: string): string {
   return `quest milestone "${milestoneId}" has no sourced quest-word mask (its requiredBitsMask is an unsourced placeholder) and cannot be referenced by a catalog cell or checked by mask; source the bit from 1.13c disassembly in kb/ first (UNSOURCED_QUEST_MILESTONE_IDS in tools/oracle/act-catalog-schema.ts)`
+}
+
+/**
+ * Normal-difficulty `Levels.txt` monster `hcIdx` classes proven unspawnable anywhere in Normal
+ * difficulty in real 1.13c `D2Game.dll` (every entry MUST cite a verified `kb/` disassembly proof).
+ *
+ * - Act 5 `[575, 580, 605]` (`575:sk_archer6`, `580:bighead6`, `605:quillrat6`): appear in Normal
+ *   `Levels.txt` strictly in `L110` Bloody Foothills `mon5..7`, where `MonDen[Normal] = 0`
+ *   (`D2Game.dll 0x6FC66D0E` skips room population), `nUMon = 0` (`0x6FCFF4D4` returns `NULL`),
+ *   and zero `L110` DS1 / `MonPreset.txt` / `SuperUniques.txt` entries spawn them. See
+ *   `kb/monsters/a5-l110-normal-monden0-113c.md`.
+ *
+ * Kept strictly separate from raw MPQ extraction (`extract-act-catalog-data.ts` retains raw `52`
+ * Act 5 / `244` global `Levels.txt` denominators for full transparency), while:
+ * - `validateActCatalog` rejects any cell that falsely lists an unspawnable class in
+ *   `expectedMonsters`;
+ * - `requireComplete: true` does not demand unspawnable classes.
+ */
+export const NORMAL_UNSPAWNABLE_LEVELS_TXT_MONSTER_IDS_BY_SCOPE: Readonly<
+  Record<ActScope, ReadonlySet<number>>
+> = {
+  1: new Set(),
+  2: new Set(),
+  3: new Set(),
+  4: new Set(),
+  5: new Set([575, 580, 605]),
+  cow: new Set(),
+}
+
+/** Error text for rejecting a proven Normal-unspawnable monster class in `expectedMonsters`. */
+export function describeNormalUnspawnableMonster(scope: ActScope, hcIdx: number): string {
+  return `monster hcIdx ${String(hcIdx)} is proven unspawnable in Normal difficulty for scope "${String(scope)}" (see NORMAL_UNSPAWNABLE_LEVELS_TXT_MONSTER_IDS_BY_SCOPE and kb/monsters/a5-l110-normal-monden0-113c.md) and is forbidden in expectedMonsters`
 }
 
 /**
@@ -909,6 +944,11 @@ function validateCell(
         `${ctx}.expectedMonsters[${String(i)}]: duplicate monster hcIdx ${String(hcIdx)}`,
       )
     }
+    if (NORMAL_UNSPAWNABLE_LEVELS_TXT_MONSTER_IDS_BY_SCOPE[expectedScope].has(hcIdx)) {
+      throw new ActCatalogValidationError(
+        `${ctx}.expectedMonsters[${String(i)}]: ${describeNormalUnspawnableMonster(expectedScope, hcIdx)}`,
+      )
+    }
     if (extractedData) {
       if (extractedData.townNpcClassIdSet.has(hcIdx)) {
         const npcRec = extractedData.monsterByHcIdx.get(hcIdx)
@@ -1122,8 +1162,9 @@ export function validateActCatalog(
       )
     }
     if (extractedData !== undefined) {
+      const normalUnspawnable = NORMAL_UNSPAWNABLE_LEVELS_TXT_MONSTER_IDS_BY_SCOPE[expectedScope]
       const missingMonsters = extractedData.allHostileMonsterIds.filter(
-        (id) => !coveredMonsters.has(id),
+        (id) => !coveredMonsters.has(id) && !normalUnspawnable.has(id),
       )
       if (missingMonsters.length > 0) {
         throw new ActCatalogValidationError(

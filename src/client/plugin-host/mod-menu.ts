@@ -290,6 +290,9 @@ export class ModMenu {
     })
     row.appendChild(Object.assign(doc.createElement('span'), { className: `d2-mods__dot d2-mods__dot--${card.statusLevel}` }))
     row.appendChild(Object.assign(doc.createElement('span'), { className: 'd2-mods__name', textContent: card.name }))
+    if (card.singlePlayerOnly) {
+      row.appendChild(Object.assign(doc.createElement('span'), { className: 'd2-mods__sp-tag', textContent: menuText('singlePlayerBadge', lang) }))
+    }
     row.appendChild(this.switchFor(doc, card, lang))
     return row
   }
@@ -307,6 +310,9 @@ export class ModMenu {
     switchLabel.appendChild(this.switchFor(doc, card, lang, true))
     const titles = Object.assign(doc.createElement('div'), { className: 'd2-mods__card-titles' })
     titles.appendChild(name)
+    if (card.singlePlayerOnly) {
+      titles.appendChild(Object.assign(doc.createElement('span'), { className: 'd2-mods__sp-tag', textContent: menuText('singlePlayerBadge', lang) }))
+    }
     titles.appendChild(status)
     head.appendChild(titles)
     head.appendChild(switchLabel)

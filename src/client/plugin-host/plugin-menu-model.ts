@@ -49,6 +49,7 @@ export interface PluginMenuCardViewModel {
   readonly name: string
   readonly description: string
   readonly author?: string | undefined
+  readonly singlePlayerOnly?: boolean | undefined
   readonly enabled: boolean
   readonly toggleLabel: string
   readonly statusLevel: PluginStatus['level'] | 'disabled'
@@ -78,7 +79,7 @@ export function buildPluginMenuViewModel(
   lang: GameLang,
   preferredPluginId?: string | null,
 ): PluginMenuViewModel {
-  const snapshots = host.list()
+  const snapshots = host.list().filter((snap) => host.isPluginAvailable(snap.id))
   const alertMessages: string[] = []
 
   if (host.hasCorruptionError()) {
@@ -158,6 +159,7 @@ export function buildPluginMenuViewModel(
       name,
       description,
       author: plugin.author,
+      singlePlayerOnly: plugin.singlePlayerOnly === true,
       enabled: snap.enabled,
       toggleLabel: snap.enabled
         ? tPluginMenu('pluginMenu.toggle.enable', lang)

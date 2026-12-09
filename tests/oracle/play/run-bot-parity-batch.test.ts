@@ -869,7 +869,7 @@ describe('[#2067] Multi-Act --act & --group CLI parsing and multi-catalog loadin
     }
   })
 
-  it('fails loudly when any cell references any of the 17 ungrounded milestone masks while allowing all 67 grounded masks', async () => {
+  it('fails loudly when any cell references any of the 18 ungrounded milestone masks while allowing all 66 grounded masks', async () => {
     const allMilestones = QUEST_CHAIN_DEFINITIONS.flatMap((c) =>
       c.milestones.map((m) => ({ actScope: c.actScope ?? 1, ms: m })),
     )
@@ -879,8 +879,8 @@ describe('[#2067] Multi-Act --act & --group CLI parsing and multi-catalog loadin
     const grounded = allMilestones.filter(
       ({ ms }) => !UNGROUNDED_QUEST_MILESTONE_IDS.has(ms.milestoneId),
     )
-    expect(ungrounded).toHaveLength(17)
-    expect(grounded).toHaveLength(67)
+    expect(ungrounded).toHaveLength(18)
+    expect(grounded).toHaveLength(66)
 
     const makeS2C28Trace = (wordIndex: number, wordVal: number): string => {
       const pkt28 = new Uint8Array(103)
@@ -923,7 +923,7 @@ describe('[#2067] Multi-Act --act & --group CLI parsing and multi-catalog loadin
       ],
     })
 
-    // Every single one of the 17 ungrounded milestones fails loudly in both pre-flight and trace coverage checks.
+    // Every single one of the 18 ungrounded milestones fails loudly in both pre-flight and trace coverage checks.
     for (const { ms } of ungrounded) {
       const badCell = cellForMilestone(ms.milestoneId, ms.questWordIndex, ms.requiredBitsMask)
       expect(() => assertCellsUseOnlySourcedMilestoneMasks([badCell]), ms.milestoneId).toThrow(
@@ -952,8 +952,7 @@ describe('[#2067] Multi-Act --act & --group CLI parsing and multi-catalog loadin
       )
     }
 
-    // All 67 grounded milestones (19 Act 1 K7 + 48 grounded Acts 2-5 & Cow, including
-    // `a5q3-find-anya` at `(37, 0x0010)`) pass both pre-flight and raw-bitmask trace checks.
+    // All 66 grounded milestones (19 Act 1 K7 + 47 grounded Acts 2-5 & Cow) pass both pre-flight and raw-bitmask trace checks.
     for (const { ms } of grounded) {
       const okCell = cellForMilestone(ms.milestoneId, ms.questWordIndex, ms.requiredBitsMask)
       expect(() => assertCellsUseOnlySourcedMilestoneMasks([okCell]), ms.milestoneId).not.toThrow()

@@ -1701,11 +1701,12 @@ export const QUEST_CHAIN_DEFINITIONS: readonly CatalogQuestChainDef[] = [
         questWordIndex: 37,
         requiredBitsMask: 0x0010,
         milestoneId: 'a5q3-find-anya',
-        description: 'Interact with Frozen Anya (Obj 558, unitType=2) in L114 Frozen River (word 37 bit 4 = 0x0010)',
+        maskUnsourced: true,
+        description: 'Interact with Frozen Anya (Obj 558, unitType=2) in L114 Frozen River + scroll 0x4EA3 (S2C 0x5D status 3 evidence; no quest-word bit)',
       },
       {
         questWordIndex: 37,
-        requiredBitsMask: 0x0010,
+        requiredBitsMask: 0x0020,
         milestoneId: 'a5q3-malah-potion',
         maskUnsourced: true,
         description: "Obtain Malah's Potion (ice) via Malah scroll 0x4E9F (item / quest-status evidence; no quest-word bit)",
@@ -1927,13 +1928,12 @@ const NON_SPEC_MASK_SOURCES: Readonly<Record<string, QuestMilestoneMaskSource>> 
     note: 'w26 bits 2/3/4 mirror the game quest sequence (ACT4Q3_SyncPlayerQuest1AState_6FCD9290); the event behind bit 2 was not traced',
   },
   'a5q3-find-anya': {
-    source: 'kb',
-    ref: 'kb/quests/d2game-quest-item-grant-pickup-113c.md',
-    note: 'finding Frozen Anya without the potion sets QFLAG_CUSTOM4 (0x0010) and status 3',
+    source: 'none',
+    note: 'Obj 558 OperateFn 67 (0x6FC7CD50) + scroll 0x4EA3 (0x6FC7FAC5) advance per-game fState=4 and send S2C 0x5D 21 00 03 without setting any bit on w37 (verified in D2Game.dll; w37 bit 4 is never written)',
   },
   'a5q3-malah-potion': {
     source: 'none',
-    note: 'w37 bit 4 belongs to finding Anya; the potion hand-out sets no quest-word bit (status 4 only)',
+    note: 'Malah scroll 0x4E9F (0x6FC7F692) grants ice and sends S2C 0x5D 21 00 04 without setting any bit on w37',
   },
   'a5q5-wake-ancients': {
     source: 'none',
@@ -1991,7 +1991,7 @@ export class UngroundedQuestMilestoneMaskError extends Error {
 
 /**
  * Canonical set of quest milestone IDs whose numeric `requiredBitsMask` is an ungrounded
- * placeholder (`QUEST_MILESTONE_MASK_SOURCES[id].source === 'none'`, 17 entries). Never valid for
+ * placeholder (`QUEST_MILESTONE_MASK_SOURCES[id].source === 'none'`, 18 entries). Never valid for
  * raw bitmask checks in `run-bot-parity-batch.ts` or bitmask credit in `evaluateMilestoneOnTrace`;
  * must be verified via Option A trace evidence (`evaluateMilestoneOnTrace`) instead.
  */
@@ -2005,7 +2005,7 @@ export const UNGROUNDED_QUEST_MILESTONE_IDS: ReadonlySet<string> = new Set(
  * Lookup from `"<questWordIndex>:<requiredBitsMask>"` to the ungrounded milestone IDs using that
  * placeholder `(word, mask)` pair. Used to reject aliased/renamed entries attempting to check a
  * raw placeholder mask under a different `milestoneId` while preserving known grounded milestones
- * that share a bit (e.g. grounded `a5q3-find-anya` at `(37, 0x0010)`).
+ * that happen to share a bit.
  */
 export const UNGROUNDED_QUEST_MILESTONE_MASKS: ReadonlyMap<string, readonly string[]> = (() => {
   const byMask = new Map<string, string[]>()
@@ -2051,8 +2051,7 @@ export function isQuestMilestoneMaskGrounded(milestoneOrId: QuestMilestoneMaskRe
  * Fails loudly with `UngroundedQuestMilestoneMaskError` if `milestoneOrId` references an
  * ungrounded/placeholder quest milestone mask (either by milestone ID or via an unregistered
  * milestone reusing an ungrounded `(questWordIndex, requiredBitsMask)` placeholder pair).
- * Known grounded milestones (all 19 Act 1 K7 + 48 grounded Acts 2–5 & Cow milestones, including
- * `a5q3-find-anya`) pass cleanly.
+ * Known grounded milestones (all 19 Act 1 K7 + 47 grounded Acts 2–5 & Cow milestones) pass cleanly.
  */
 export function assertQuestMilestoneMaskGrounded(
   milestoneOrId: QuestMilestoneMaskRef,
@@ -2664,12 +2663,11 @@ export function evaluateMilestoneOnTrace(
     return null
   }
 
-  // A5Q3: finding Frozen Anya sets `QFLAG_CUSTOM4` (0x0010) and status 3 = `qstsa5q32`
-  // (`kb/quests/d2game-quest-item-grant-pickup-113c.md` §2).
+  // A5Q3: finding Frozen Anya (`Obj 558` OperateFn 67 `0x6FC7CD50` + scroll `0x4EA3` `0x6FC7FAC5`)
+  // advances per-game `fState=4` and sends `S2C 0x5D 21 00 03` (`qstsa5q32`) without setting any
+  // bit on word 37 (`kb/quests/d2game-quest-item-grant-pickup-113c.md` §2).
   if (milestoneId === 'a5q3-find-anya') {
-    if (isPreCompletedInInitialSave(trace.initialQuestWords, 37, requiredBitsMask)) return null
     if (isPreCompletedInInitialSave(trace.initialQuestWords, 37, 0x0003)) return null
-    if (hasQuestWordBitmaskTransition(trace, 37, 0x0010)) return 'word-bitmask'
     if (hasQuestStatusAdvance(trace, 37, 3, 0x21)) return 'status-evidence'
     return null
   }
@@ -3942,6 +3940,28 @@ export function assertDllCoverageFloor(tier3: DllFunctionCoverageTier): void {
 // Full Parity Metrics Computation
 // ============================================================================
 
+/**
+ * Auto-discovers and validates all sibling Normal multi-Act catalogs (`act2..5-normal-catalog.json`,
+ * `cow-normal-catalog.json`) in `catalogDir`, enforcing `{ requireComplete: true }` across every
+ * sibling scope (Acts 2–5 and Cow alongside Act 1).
+ */
+export function loadDefaultSiblingActCatalogs(
+  catalogDir: string,
+  worldData: NormalWorldCatalogData,
+): ActCatalogDocument[] {
+  const siblingPaths = discoverExistingActCatalogPaths(catalogDir)
+  const catalogs: ActCatalogDocument[] = []
+  for (const item of siblingPaths) {
+    if (item.scope === 1) continue
+    catalogs.push(
+      loadAndValidateActCatalog(item.path, item.scope, worldData.byScope[item.scope], {
+        requireComplete: true,
+      }),
+    )
+  }
+  return catalogs
+}
+
 export function computeParityMetrics(options?: ComputeParityMetricsOptions): ParityMetricsReport {
   const manualDir = resolve(options?.manualDir ?? MANUAL_PLAY_RECORDINGS_DIR)
   const botDir = resolve(options?.botDir ?? BOT_PLAY_RECORDINGS_DIR)
@@ -3970,15 +3990,7 @@ export function computeParityMetrics(options?: ComputeParityMetricsOptions): Par
     // Auto-discover any existing sibling multi-Act catalogs (`act2..5-normal-catalog.json`,
     // `cow-normal-catalog.json`) when running with the default Act 1 catalog path.
     if (catalogPath === DEFAULT_ACT1_CATALOG_PATH) {
-      const siblingPaths = discoverExistingActCatalogPaths(dirname(catalogPath))
-      for (const item of siblingPaths) {
-        if (item.scope === 1) continue
-        loadedCatalogs.push(
-          loadAndValidateActCatalog(item.path, item.scope, worldData.byScope[item.scope], {
-            requireComplete: item.scope === 2 || item.scope === 3 || item.scope === 4,
-          }),
-        )
-      }
+      loadedCatalogs.push(...loadDefaultSiblingActCatalogs(dirname(catalogPath), worldData))
     }
   }
 

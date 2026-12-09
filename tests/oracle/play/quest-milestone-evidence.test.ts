@@ -448,6 +448,19 @@ describe('[#2067] M1: item evidence needs the real acquisition or use', () => {
     expect(evaluate('a5q3-malah-potion', [{ frame: 9, area: 109, s2c: [s2c5d(0x21, 4)] }])).toBe(
       'status-evidence',
     )
+
+    // A5Q3 find-anya sets no quest-word bit in 1.13c D2Game.dll (w37 stays 0x0008 from L113/L114
+    // entry, and bit 0x0010 is never written); only S2C 0x5D status 3 (or S2C 0x52 advance to 3) proves it.
+    expect(
+      evaluate('a5q3-find-anya', [
+        { frame: 3, area: 113, s2c: [s2c28({ 37: 0 })] },
+        { frame: 30, area: 114, s2c: [s2c28({ 37: 0x0018 })] },
+      ]),
+    ).toBeNull()
+    expect(evaluate('a5q3-find-anya', [{ frame: 3, area: 114, s2c: [s2c52({ 37: 3 })] }])).toBeNull()
+    expect(evaluate('a5q3-find-anya', [{ frame: 9, area: 114, s2c: [s2c5d(0x21, 3)] }])).toBe(
+      'status-evidence',
+    )
   })
 
   it('requires the Hephasto kill for the hammer milestone', () => {
@@ -709,7 +722,7 @@ describe('[#2067] m5: every quest-word mask has a stated source', () => {
       .sort()
     expect(flagged).toEqual([...UNSOURCED_QUEST_MILESTONE_IDS].sort())
     expect(bySource).toEqual(flagged)
-    expect(flagged).toHaveLength(17)
+    expect(flagged).toHaveLength(18)
     // No Act 1 (K7) milestone is unsourced.
     expect(flagged.filter((id) => id.startsWith('a1'))).toEqual([])
   })

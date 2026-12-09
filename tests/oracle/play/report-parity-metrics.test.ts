@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 
@@ -9,7 +9,12 @@ import {
   loadAndValidateAct1Catalog,
   type Act1CatalogDocument,
 } from '../../../tools/oracle/act1-catalog-schema.ts'
-import type { ActCatalogDocument } from '../../../tools/oracle/act-catalog-schema.ts'
+import {
+  ActCatalogValidationError,
+  CATALOG_FILENAMES_BY_SCOPE,
+  type ActCatalogDocument,
+} from '../../../tools/oracle/act-catalog-schema.ts'
+import { extractAllNormalCatalogData } from '../../../tools/oracle/extract-act-catalog-data.ts'
 import { extractAct1CatalogData } from '../../../tools/oracle/extract-act1-catalog-data.ts'
 import {
   writePlayRecordingManifestAtomic,
@@ -31,6 +36,7 @@ import {
   extractCatalogQuestChains,
   extractTraceEvidence,
   isPreCompletedInInitialSave,
+  loadDefaultSiblingActCatalogs,
   parseC2S3CSelectSkillHex,
   parseS2C03LoadActHex,
   parseS2C23AssignSkillHex,
@@ -1466,5 +1472,48 @@ describe('[#2067] Multi-Act Normal Metrics (27 Quests / 84 Milestones & Multi-Ca
     expect(combined.monsters.act1PresetBossCoveredCount).toBe(5)
     expect(combined.quests.verifiedFullQuestsCount).toBe(6)
     expect(combined.quests.verifiedMilestonesCount).toBe(19)
+  })
+
+  it('enforces requireComplete: true across all sibling Normal catalogs (Acts 2-5 and Cow) in loadDefaultSiblingActCatalogs', () => {
+    const worldData = extractAllNormalCatalogData()
+    const oracleDir = dirname(DEFAULT_ACT1_CATALOG_PATH)
+
+    // Committed repo catalogs pass completeness validation across all 5 sibling scopes.
+    const committedSiblings = loadDefaultSiblingActCatalogs(oracleDir, worldData)
+    expect(committedSiblings.map((c) => c.act)).toEqual([2, 3, 4, 5, 'cow'])
+
+    // Dropping a cell from Act 5 (`act5-normal-catalog.json`) in a temp dir MUST throw `ActCatalogValidationError`.
+    const act5TmpDir = makeTempDir('k8b-req-complete-a5-')
+    const act5Raw = JSON.parse(
+      readFileSync(join(oracleDir, CATALOG_FILENAMES_BY_SCOPE[5]), 'utf8'),
+    ) as ActCatalogDocument
+    writeFileSync(
+      join(act5TmpDir, CATALOG_FILENAMES_BY_SCOPE[5]),
+      JSON.stringify({ ...act5Raw, cells: act5Raw.cells.slice(0, -1) }, null, 2),
+      'utf8',
+    )
+    expect(() => loadDefaultSiblingActCatalogs(act5TmpDir, worldData)).toThrow(
+      ActCatalogValidationError,
+    )
+
+    // Dropping a required milestone from Cow (`cow-normal-catalog.json`) in a temp dir MUST throw `ActCatalogValidationError`.
+    const cowTmpDir = makeTempDir('k8b-req-complete-cow-')
+    const cowRaw = JSON.parse(
+      readFileSync(join(oracleDir, CATALOG_FILENAMES_BY_SCOPE.cow), 'utf8'),
+    ) as ActCatalogDocument
+    const incompleteCowCells = cowRaw.cells.map((cell) => ({
+      ...cell,
+      expectedQuestMilestones: cell.expectedQuestMilestones.filter(
+        (m) => m.milestoneId !== 'cow-enter-and-clear',
+      ),
+    }))
+    writeFileSync(
+      join(cowTmpDir, CATALOG_FILENAMES_BY_SCOPE.cow),
+      JSON.stringify({ ...cowRaw, cells: incompleteCowCells }, null, 2),
+      'utf8',
+    )
+    expect(() => loadDefaultSiblingActCatalogs(cowTmpDir, worldData)).toThrow(
+      ActCatalogValidationError,
+    )
   })
 })

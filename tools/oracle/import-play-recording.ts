@@ -164,13 +164,19 @@ function isOutOfFrameGoldSetAttribute(hex: string): boolean {
  * overhead-text `0x26` of `0x6FC9ACB0` never writes `+8..+9`, and `0x82` (`PortalOwnership`, 29 bytes)
  * built by `0x6FCAD040` (`sub esp,0x20`) copies `szName` via `Storm.#501 SStrCopy` into bytes
  * `+5..+20`, leaving bytes strictly after the first NUL terminator within `[+5..+20]` uninitialised
- * (verified in `kb/network/d2game-s2c-82-portal-owner-padding-6fcad040-113c.md`).
+ * (verified in `kb/network/d2game-s2c-82-portal-owner-padding-6fcad040-113c.md`). `0x21` built by
+ * `0x6FCAD5F0` (`sub esp,0xc`) never writes its last byte `+0xB`.
  */
-function normalizeLockstepPacket(hex: string): string {
+export function normalizeLockstepPacket(hex: string): string {
   if (hex.length === 30 && hex.startsWith('2a')) return `${hex.slice(0, 6)}00000000${hex.slice(14)}`
   if (hex.length === 24 && hex.startsWith('22')) {
     return `${hex.slice(0, 4)}00${hex.slice(6, 20)}00${hex.slice(22)}`
   }
+  // UpdateSkill `0x21` (12 bytes) built by `0x6FCAD5F0` on a `sub esp,0xc` buffer writes `+0..+0xA`
+  // only (`+1` unit type, `+2` flag, `+3..+6` id, `+7..+8` skill, `+9` base level, `+0xA` bonus);
+  // `+0xB` is stack residue and `D2Client:0x6FB5C910` reads `+1..+9` only (verified in
+  // `kb/network/d2game-s2c-21-update-skill-padding-6fcad5f0-113c.md`).
+  if (hex.length === 24 && hex.startsWith('21')) return `${hex.slice(0, 22)}00`
   // Overhead text `0x26` type 5 built by `0x6FC9ACB0` never writes `+8..+9` either.
   if (hex.length >= 22 && hex.startsWith('2605')) return `${hex.slice(0, 16)}0000${hex.slice(20)}`
   // NPCInfo `0x27` (40 bytes) built on uninitialized C stack frames in `D2Game.dll:0x6FC68BA0`

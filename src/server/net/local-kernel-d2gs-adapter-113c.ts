@@ -41,6 +41,7 @@ import {
   type D2sCharacterData,
   type GameServerAdapter,
   type GameServerStats,
+  type ItemData,
   type ItemDataTables,
   type LocalAreaBootstrap,
   type LocalAreaBootstrapResolver,
@@ -651,6 +652,13 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
 
   setPlayersX(value: number): number {
     return this.bridge.setPlayersX(value)
+  }
+
+  spawnGroundItem(item: Partial<ItemData> & { readonly code: string }): ItemData {
+    if (this.closed) {
+      throw new Error('Cannot spawn ground item on a closed Single Player session')
+    }
+    return this.bridge.spawnGroundItemNearPlayer(item, this.handle.clientId)
   }
 
   exportD2s(): Uint8Array {

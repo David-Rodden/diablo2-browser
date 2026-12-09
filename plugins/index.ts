@@ -20,6 +20,7 @@ import { experienceBarPlugin } from './experience-bar/index.ts'
 import { extendedViewportsPlugin } from './extended-viewports/index.ts'
 import { groundItemBeamPlugin } from './ground-item-beam/index.ts'
 import { hudEnhancementsPlugin } from './hud-enhancements/index.ts'
+import { itemForgePlugin } from './item-forge/index.ts'
 import { itemInfoPlugin } from './item-info/index.ts'
 import { killStatsPlugin } from './kill-stats/index.ts'
 import { lootAlertsPlugin } from './loot-alerts/index.ts'
@@ -57,6 +58,7 @@ export const BUILTIN_PLUGINS: readonly D2WebPlugin[] = [
   upgradeHintsPlugin,
   pathGuidePlugin,
   itemInfoPlugin,
+  itemForgePlugin,
   lootAlertsPlugin,
   monsterResistsPlugin,
   runTimerPlugin,
@@ -73,6 +75,7 @@ export const PLUGIN_MENU_LAYOUT: MenuLayout = {
     'drag-interact': 'combat',
     'monster-resists': 'combat',
     'item-info': 'loot',
+    'item-forge': 'loot',
     'loot-alerts': 'loot',
     'upgrade-hints': 'loot',
     'ground-item-beam': 'loot',
@@ -172,6 +175,17 @@ export const PLUGIN_MENU_LAYOUT: MenuLayout = {
         en: 'Pick a bigger or wider view from the PD2 resolution list (1068×600 by default). It is the same setting as the one in the toolbar.',
       },
       settings: { viewport: { zh: '画面尺寸', en: 'View size' } },
+    },
+    'item-forge': {
+      name: { zh: '单机物品工坊', en: 'Single-Player Item Forge' },
+      description: {
+        zh: '仅限单机模式：可任意构造暗金、套装、符文之语与自定义属性/官方词缀/凹槽镶嵌物品，实时预览原版浮窗并直接掉落在角色脚下地面。',
+        en: 'Single-Player only: construct Unique, Set, Runeword, or custom items with official affixes, custom stats, and socket fillers, preview the authentic tooltip, and drop straight to the ground.',
+      },
+      settings: {
+        showFloatingButton: { zh: '游戏内显示工坊快捷按钮', en: 'Show floating forge button in-game' },
+        showToolbarShortcut: { zh: '顶部工具栏显示物品工坊入口', en: 'Show Item Forge shortcut in toolbar' },
+      },
     },
   },
 }

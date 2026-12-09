@@ -6,12 +6,15 @@
 
 import { describe, expect, it } from 'vitest'
 
+import { getSharedMountedArchives } from '../../../src/baker/mpq-archive-source.ts'
+import { numberCell, parseTable, textCell } from '../../../src/common/items/tables.ts'
 import { DEFAULT_ACT1_CATALOG_PATH } from '../../../tools/oracle/act1-catalog-schema.ts'
 import {
   ACT_GROUP_IDS_BY_SCOPE,
   ALL_CATALOG_GROUP_IDS,
   CATALOG_FILENAMES_BY_SCOPE,
   GROUP_LEVEL_PARTITION,
+  NORMAL_UNSPAWNABLE_LEVELS_TXT_MONSTER_IDS_BY_SCOPE,
   ActCatalogValidationError,
   discoverExistingActCatalogPaths,
   groupToActShard,
@@ -229,7 +232,7 @@ describe('[#2067] Multi-Act Catalog Schema (act-catalog-schema.ts)', () => {
     expect([...seen.keys()].sort((a, b) => a - b)).toEqual(world.allNormalLevelIds)
   })
 
-  it('validates the committed Act 1, Act 2, Act 3, and Act 4 catalogs under requireComplete: true and discovers them on disk', () => {
+  it('validates the committed Act 1, Act 2, Act 3, Act 4, Act 5, and Cow catalogs under requireComplete: true and discovers them on disk', () => {
     const doc = loadAndValidateActCatalog(DEFAULT_ACT1_CATALOG_PATH, 1, world.byScope[1], {
       requireComplete: true,
     })
@@ -261,6 +264,33 @@ describe('[#2067] Multi-Act Catalog Schema (act-catalog-schema.ts)', () => {
     })
     expect(act4Doc.act).toBe(4)
     expect(act4Doc.cells).toHaveLength(12)
+
+    const act5Entry = discovered.find((d) => d.scope === 5)
+    expect(act5Entry).toBeDefined()
+    const act5Doc = loadAndValidateActCatalog(act5Entry!.path, 5, world.byScope[5], {
+      requireComplete: true,
+    })
+    expect(act5Doc.act).toBe(5)
+    expect(act5Doc.cells).toHaveLength(29)
+    const act5CoveredGroups = new Set(act5Doc.cells.map((c) => c.group))
+    const act5CoveredLevels = new Set(act5Doc.cells.flatMap((c) => c.targetLevels))
+    const act5CoveredMonsters = new Set(act5Doc.cells.flatMap((c) => c.expectedMonsters))
+    expect(act5CoveredGroups.size).toBe(5)
+    expect(act5CoveredLevels.size).toBe(24)
+    expect(
+      world.byScope[5].levelsTxtMonsterIds.filter((id) => act5CoveredMonsters.has(id)),
+    ).toHaveLength(49)
+    expect(world.byScope[5].presetBossIds.filter((id) => act5CoveredMonsters.has(id))).toHaveLength(
+      7,
+    )
+
+    const cowEntry = discovered.find((d) => d.scope === 'cow')
+    expect(cowEntry).toBeDefined()
+    const cowCommittedDoc = loadAndValidateActCatalog(cowEntry!.path, 'cow', world.byScope.cow, {
+      requireComplete: true,
+    })
+    expect(cowCommittedDoc.act).toBe('cow')
+    expect(cowCommittedDoc.cells).toHaveLength(3)
   })
 
   it('supports incremental group-by-group Act 2..5 & Cow validation and enforces strict invariants', () => {
@@ -426,5 +456,100 @@ describe('[#2067] Multi-Act Catalog Schema (act-catalog-schema.ts)', () => {
       cells: [{ ...a2g1Cell, group: 'G7' }],
     }
     expect(() => validateActCatalog(badGroupDoc, 2, world.byScope[2])).toThrow(/invalid group/)
+  })
+
+  it('rejects any Act 5 cell listing Normal-unspawnable classes [575, 580, 605] in expectedMonsters', () => {
+    expect([...NORMAL_UNSPAWNABLE_LEVELS_TXT_MONSTER_IDS_BY_SCOPE[5]].sort((a, b) => a - b)).toEqual(
+      [575, 580, 605],
+    )
+    for (const unspawnableHcIdx of [575, 580, 605]) {
+      const badAct5Doc: ActCatalogDocument = {
+        schemaVersion: 1,
+        act: 5,
+        difficulty: 0,
+        excludedLevels: [133, 134, 135, 136],
+        cells: [
+          {
+            cellId: `a5g1-illegal-unspawnable-${String(unspawnableHcIdx)}`,
+            group: 'A5G1',
+            title: 'Illegal L110 Normal-unspawnable monster entry',
+            prereqSave: 'tests/fixtures/oracle/saves/k8/k8b-a5-fresh.d2s',
+            seed: 12345,
+            difficulty: 0,
+            maxFrames: 2000,
+            goal: 'visit-and-clear-levels',
+            targetLevels: [110],
+            expectedMonsters: [unspawnableHcIdx],
+            expectedSkills: [47],
+            expectedQuestMilestones: [],
+            params: { primarySkillId: 47 },
+          },
+        ],
+      }
+      expect(() => validateActCatalog(badAct5Doc, 5, world.byScope[5])).toThrow(
+        /proven unspawnable in Normal difficulty/,
+      )
+      expect(() => validateActCatalog(badAct5Doc, 5)).toThrow(
+        /proven unspawnable in Normal difficulty/,
+      )
+    }
+  })
+
+  it('pins mounted 1.13c Levels.txt proof that [575, 580, 605] appear strictly in L110 (MonDen[Normal]=0, nUMon=0)', () => {
+    const mpq = getSharedMountedArchives()
+    const levelsTable = parseTable(mpq.readText('data\\global\\excel\\levels.txt'))
+    const monStatsTable = parseTable(mpq.readText('data\\global\\excel\\monstats.txt'))
+    const monPresetTable = parseTable(mpq.readText('data\\global\\excel\\monpreset.txt'))
+    const superUniquesTable = parseTable(mpq.readText('data\\global\\excel\\superuniques.txt'))
+
+    const unspawnableIds = new Set<number>(NORMAL_UNSPAWNABLE_LEVELS_TXT_MONSTER_IDS_BY_SCOPE[5])
+    const idByLower = new Map<string, number>()
+    for (const row of monStatsTable.rows) {
+      const id = textCell(row, 'Id').trim().toLowerCase()
+      const hcIdx = numberCell(row, 'hcIdx', -1)
+      if (id && hcIdx >= 0) idByLower.set(id, hcIdx)
+    }
+
+    // Confirm L110 itself has MonDen[Normal] === 0 and empty umon1..10.
+    const l110Row = levelsTable.rows.find((row) => numberCell(row, 'Id', -1) === 110)
+    expect(l110Row).toBeDefined()
+    expect(numberCell(l110Row!, 'MonDen', -1)).toBe(0)
+    const l110Umon = Array.from({ length: 10 }, (_v, idx) =>
+      textCell(l110Row!, `umon${String(idx + 1)}`).trim(),
+    ).filter((v) => v.length > 0)
+    expect(l110Umon).toEqual([])
+
+    // Across all 132 playable Normal levels (L1..L132), [575, 580, 605] appear ONLY in L110 mon1..10.
+    const seenLevelsByClass = new Map<number, number[]>()
+    for (const hcIdx of unspawnableIds) seenLevelsByClass.set(hcIdx, [])
+    for (const row of levelsTable.rows) {
+      const lvlId = numberCell(row, 'Id', -1)
+      if (lvlId < 1 || lvlId > 132) continue
+      for (const prefix of ['mon', 'umon'] as const) {
+        for (let i = 1; i <= 10; i++) {
+          const monName = textCell(row, `${prefix}${String(i)}`).trim().toLowerCase()
+          if (!monName) continue
+          const hcIdx = idByLower.get(monName)
+          if (hcIdx !== undefined && unspawnableIds.has(hcIdx)) {
+            seenLevelsByClass.get(hcIdx)!.push(lvlId)
+          }
+        }
+      }
+    }
+    expect(seenLevelsByClass.get(575)).toEqual([110])
+    expect(seenLevelsByClass.get(580)).toEqual([110])
+    expect(seenLevelsByClass.get(605)).toEqual([110])
+
+    // Neither MonPreset.txt nor SuperUniques.txt spawns 575, 580, or 605.
+    const unspawnableNames = new Set(['sk_archer6', 'bighead6', 'quillrat6'])
+    for (const row of monPresetTable.rows) {
+      const place = textCell(row, 'Place').trim().toLowerCase()
+      const normalized = place.startsWith('place_') ? place.slice('place_'.length) : place
+      expect(unspawnableNames.has(normalized)).toBe(false)
+    }
+    for (const row of superUniquesTable.rows) {
+      const cls = textCell(row, 'Class').trim().toLowerCase()
+      expect(unspawnableNames.has(cls)).toBe(false)
+    }
   })
 })

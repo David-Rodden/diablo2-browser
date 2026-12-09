@@ -22,11 +22,18 @@ import {
   DuplicateCharacterLoginError,
   OnlineSession,
   formatLobbyGameEnterError,
+  isOnlineSessionSnapshot,
   parseMcpGameErrorStatus,
   type OnlineSessionLobbySnapshot,
   type OnlineSessionLoginParams,
   type OnlineSessionOptions,
 } from '../session/online-session.ts'
+import {
+  closeModalDomOverlay,
+  openModalDomOverlay,
+  removeStaleModalOverlayById,
+} from '../ui/dom-overlay.ts'
+import type { ItemData } from '../../netproto/index.ts'
 import type { AutoPotionThresholds } from '../input/auto-potion.ts'
 import type { AutoLootRules, LootCategories } from '../input/auto-loot.ts'
 import type { InventoryCareConfig } from '../input/inventory-care.ts'
@@ -98,6 +105,7 @@ export {
   VALID_VIEWPORT_RESOLUTIONS,
   VALID_WEATHER_OVERRIDES,
   VIEWPORT_PROFILES,
+  closeModalDomOverlay,
   findFreeGridSlot,
   formatLobbyGameEnterError,
   formatViewportLabel,
@@ -105,7 +113,10 @@ export {
   getStashGoldLimit,
   getViewportProfile,
   isExtendedViewport,
+  isOnlineSessionSnapshot,
+  openModalDomOverlay,
   parseMcpGameErrorStatus,
+  removeStaleModalOverlayById,
   type AutomapRadarConfig,
   type AutomapRevealMode,
   type ChatLogEntry,
@@ -175,6 +186,8 @@ export interface D2WebPlugin {
   readonly description: LocalizedText
   readonly author?: string | undefined
   readonly defaultEnabled: boolean
+  /** When true, hidden in ModMenu and automatically deactivated in online/multiplayer sessions. */
+  readonly singlePlayerOnly?: boolean | undefined
   readonly settings?: readonly PluginSettingSpec[]
   readonly actions?: readonly PluginActionSpec[]
   activate(ctx: PluginContext): PluginInstance | Promise<PluginInstance>
@@ -352,6 +365,26 @@ export interface PluginCharacterSkinPort {
   openManagerModal(): void
 }
 
+export interface PluginModalOverlayOwnerHandle {
+  readonly element: () => HTMLElement | null
+  readonly isOpen: () => boolean
+  readonly close: () => void
+}
+
+export interface PluginLocalItemDropPort {
+  isSinglePlayerInGame(): boolean
+  isSinglePlayerMode(): boolean
+  spawnGroundItem(item: Partial<ItemData> & { readonly code: string }): ItemData
+  getPlayerContext(): {
+    readonly level: number
+    readonly charClass: number
+    readonly areaId: number
+  }
+  subscribe(fn: () => void): () => void
+  registerModalOwner(owner: PluginModalOverlayOwnerHandle): () => void
+  closeOtherModals(): void
+}
+
 const ACTIVE_STATUS: PluginStatus = { level: 'ok', text: { zh: '已开启', en: 'Active' } }
 const INACTIVE_STATUS: PluginStatus = { level: 'warn', text: { zh: '未开启', en: 'Inactive' } }
 
@@ -387,6 +420,9 @@ export const TOOLBAR_DROP_TRACKER_ICON_SVG =
 
 export const TOOLBAR_TRADE_HALL_ICON_SVG =
   '<svg class="d2-toolbar__icon-svg" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M2.5 5.5h11l-2.5-2.5M13.5 10.5h-11l2.5 2.5"/></svg>'
+
+export const TOOLBAR_ITEM_FORGE_ICON_SVG =
+  '<svg class="d2-toolbar__icon-svg" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M3 7h10l-1.5 3H5.5L3 7Z"/><path d="M6 10v3h4v-3"/><path d="M4.5 13h7"/><path d="M6.5 4.5L9.5 2l2 2-3 2.5"/></svg>'
 
 export interface ToolbarContributionHandle {
   (): void
@@ -458,6 +494,7 @@ export interface PluginContext {
   readonly autoLoot: PluginAutoLootPort
   readonly inventoryCare: PluginInventoryCarePort
   readonly characterSkins: PluginCharacterSkinPort
+  readonly localItemDrop: PluginLocalItemDropPort
   readonly lang: {
     get(): GameLang
     subscribe(fn: (lang: GameLang) => void): () => void

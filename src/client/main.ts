@@ -93,6 +93,16 @@ import {
   openCharacterSkinManagerModal,
 } from './render/character-skin-cache.ts'
 import {
+  createSinglePlayerSaveModal,
+  type SinglePlayerSaveModalController,
+  type SinglePlayerSaveRosterEntry,
+} from './ui/single-player-save-modal.ts'
+import {
+  createSinglePlayerSaveEditorModal,
+  type SinglePlayerSaveEditorController,
+} from './ui/single-player-save-editor-modal.ts'
+import { sanitizeD2sDownloadFilename } from './session/single-player-d2s.ts'
+import {
   BootProgressTracker,
   type BootProgressSnapshot,
 } from './ui/boot-progress.ts'
@@ -115,7 +125,12 @@ import { MotionSmoothing } from './loop/motion-smoothing.ts'
 import { SceneMotionSmoother } from './loop/scene-motion-smoothing.ts'
 import { MapService } from './map/map-service.ts'
 import { createMapServiceAreaLevelSource } from './map/map-service-area-source.ts'
-import type { D2WebPlugin, PluginQuickCastPort } from './plugin-host/api.ts'
+import {
+  isOnlineSessionSnapshot,
+  type D2WebPlugin,
+  type PluginModalOverlayOwnerHandle,
+  type PluginQuickCastPort,
+} from './plugin-host/api.ts'
 import { PluginHost } from './plugin-host/plugin-host.ts'
 import { ModMenu } from './plugin-host/mod-menu.ts'
 import type { MenuLayout } from './plugin-host/mod-menu-text.ts'
@@ -202,6 +217,8 @@ const STARTER_EQUIP_BY_HERO_TOKEN: Readonly<Record<string, EquippedAppearanceInp
 }
 
 const SINGLE_PLAYER_SAVES_STORAGE_KEY = 'd2_sp_saves_v1'
+const TOOLBAR_SP_SAVES_ICON_SVG =
+  '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2.5h8.2L13.5 4.8V13.5H3z"/><path d="M5.2 2.5v3.6h5V2.5"/><path d="M5.2 13.5V9.2h5.6v4.3"/></svg>'
 
 let capturedLocalLobbyProvider: ReturnType<typeof getLocalLobbyProvider> | undefined
 let capturedLocalServerFactory: ReturnType<typeof getLocalServerFactory> | undefined
@@ -554,6 +571,8 @@ export async function startPlayApp(options?: {
         refreshDisplayFn?.()
       },
       onModalOpen: () => {
+        singlePlayerSaveModalRef?.close()
+        singlePlayerSaveEditorModalRef?.close()
         pluginMenuRef?.close()
       },
       getBugReportContext: () => ({
@@ -928,12 +947,27 @@ export async function startPlayApp(options?: {
     }
     setInterval(() => playLog.tick(performance.now()), 250)
   }
+  const pluginModalOwners = new Set<PluginModalOverlayOwnerHandle>()
+  let singlePlayerSaveModalRef: SinglePlayerSaveModalController | null = null
+  let singlePlayerSaveEditorModalRef: SinglePlayerSaveEditorController | null = null
+  const localItemDropSubscribers = new Set<() => void>()
+  const notifyLocalItemDropSubscribers = (): void => {
+    for (const fn of [...localItemDropSubscribers]) {
+      fn()
+    }
+  }
+  const closeRegisteredPluginModals = (): void => {
+    for (const owner of [...pluginModalOwners]) {
+      owner.close()
+    }
+  }
   const plugins = new PluginHost({
     plugins: options?.plugins ?? [],
     session,
     toolbar,
     settingsStore,
     enforceClientDefaults: true,
+    isSinglePlayerAvailable: () => singlePlayerAllowed,
     quickCast: quickCastPort,
     dragInteract: togglePortFor(session.commandMapper, 'dragInteractMode'),
     stashDepositAll: togglePortFor(hudManager.worldPanels, 'stashDepositAllEnabled'),
@@ -999,6 +1033,38 @@ export async function startPlayApp(options?: {
         },
       }
     })(),
+    localItemDrop: {
+      isSinglePlayerInGame: () => {
+        const snap = session.getSnapshot()
+        return singlePlayerAllowed && snap.phase === 'ingame' && snap.isSinglePlayer === true
+      },
+      isSinglePlayerMode: () => singlePlayerAllowed && !isOnlineSessionSnapshot(session.getSnapshot()),
+      spawnGroundItem: (item) => session.spawnSinglePlayerGroundItem(item),
+      getPlayerContext: () => ({
+        level: session.world.self.level || 1,
+        charClass: session.world.self.charClass || 0,
+        areaId: session.world.areaId || 1,
+      }),
+      subscribe: (fn) => {
+        localItemDropSubscribers.add(fn)
+        return () => {
+          localItemDropSubscribers.delete(fn)
+        }
+      },
+      registerModalOwner: (owner) => {
+        pluginModalOwners.add(owner)
+        return () => {
+          pluginModalOwners.delete(owner)
+        }
+      },
+      closeOtherModals: () => {
+        closeCharacterSkinManagerModal()
+        singlePlayerSaveModalRef?.close()
+        singlePlayerSaveEditorModalRef?.close()
+        pluginMenuRef?.close()
+        toolbar.closeModals()
+      },
+    },
   })
   const pluginMenu = new ModMenu({
     host: plugins,
@@ -1006,6 +1072,9 @@ export async function startPlayApp(options?: {
     container: isChildSlot ? null : undefined,
     layout: options?.menuLayout,
     onOpen: () => {
+      singlePlayerSaveModalRef?.close()
+      singlePlayerSaveEditorModalRef?.close()
+      closeRegisteredPluginModals()
       toolbar.closeModals()
     },
   })
@@ -1017,6 +1086,24 @@ export async function startPlayApp(options?: {
       isOpen: () => pluginMenu.isOpen(),
       close: () => pluginMenu.close(),
     },
+    ...(singlePlayerSaveModalRef
+      ? [
+          {
+            element: singlePlayerSaveModalRef.getElement(),
+            isOpen: () => singlePlayerSaveModalRef?.isOpen() ?? false,
+            close: () => singlePlayerSaveModalRef?.close(),
+          },
+        ]
+      : []),
+    ...(singlePlayerSaveEditorModalRef
+      ? [
+          {
+            element: singlePlayerSaveEditorModalRef.getElement(),
+            isOpen: () => singlePlayerSaveEditorModalRef?.isOpen() ?? false,
+            close: () => singlePlayerSaveEditorModalRef?.close(),
+          },
+        ]
+      : []),
     {
       element: toolbar.getConfigModalOverlayElement(),
       isOpen: () => toolbar.isConfigModalOpen(),
@@ -1027,10 +1114,18 @@ export async function startPlayApp(options?: {
       isOpen: () => toolbar.isBugModalOpen(),
       close: () => toolbar.closeBugModal(),
     },
+    ...[...pluginModalOwners].map((owner) => ({
+      element: owner.element(),
+      isOpen: () => owner.isOpen(),
+      close: () => owner.close(),
+    })),
   ]
 
   const closeAllModals = (): void => {
     closeCharacterSkinManagerModal()
+    singlePlayerSaveModalRef?.close()
+    singlePlayerSaveEditorModalRef?.close()
+    closeRegisteredPluginModals()
     pluginMenu.close()
     toolbar.closeModals()
     if (!isChildSlot) {
@@ -1241,6 +1336,8 @@ export async function startPlayApp(options?: {
     if (next.lang !== prev.lang) {
       setLang(next.lang)
       session.hudManager.setLang(next.lang)
+      singlePlayerSaveModalRef?.refresh()
+      singlePlayerSaveEditorModalRef?.refresh()
       if (!inGameView && frontendRenderer.ready) {
         if (flowState.stage === 'bnet_connecting') {
           setBnetConnectStage(
@@ -1291,9 +1388,12 @@ export async function startPlayApp(options?: {
     }
   }
 
-  const syncSinglePlayerSavesFromStorage = async (): Promise<void> => {
+  let singlePlayerSavesHydrated = false
+  const ensureSinglePlayerSavesHydrated = async (): Promise<void> => {
+    if (singlePlayerSavesHydrated) return
     const lobby = getLocalLobbyProvider()
     if (!lobby || typeof lobby.importCharacterD2s !== 'function') return
+    singlePlayerSavesHydrated = true
     try {
       const raw = window.localStorage?.getItem(SINGLE_PLAYER_SAVES_STORAGE_KEY)
       if (!raw) return
@@ -1313,9 +1413,12 @@ export async function startPlayApp(options?: {
     }
   }
 
-  const persistSinglePlayerSavesToStorage = async (): Promise<void> => {
+  const persistSinglePlayerSavesToStorage = async (): Promise<{
+    readonly ok: boolean
+    readonly error?: string | undefined
+  }> => {
     const lobby = getLocalLobbyProvider()
-    if (!lobby || typeof lobby.exportCharacterD2s !== 'function') return
+    if (!lobby || typeof lobby.exportCharacterD2s !== 'function') return { ok: true }
     try {
       const chars = await lobby.listCharacters()
       const out: Record<string, string> = {}
@@ -1326,10 +1429,336 @@ export async function startPlayApp(options?: {
         }
       }
       window.localStorage?.setItem(SINGLE_PLAYER_SAVES_STORAGE_KEY, JSON.stringify(out))
-    } catch {
-      // Ignore localStorage write errors
+      return { ok: true }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err)
+      return {
+        ok: false,
+        error:
+          settingsStore.get().lang === 'en'
+            ? `Browser storage could not persist saves (${detail}); please download .d2s backup`
+            : `浏览器本地存储写入失败（${detail}），请及时下载 .d2s 备份`,
+      }
     }
   }
+
+  const triggerBrowserFileDownload = (
+    bytes: Uint8Array,
+    filename: string,
+    mimeType = 'application/octet-stream',
+  ): void => {
+    const blob = new Blob([new Uint8Array(bytes)], { type: mimeType })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => {
+      URL.revokeObjectURL(url)
+    }, 1000)
+  }
+
+  const isSinglePlayerSaveManagerAvailable = (): boolean => {
+    if (!singlePlayerAllowed || isChildSlot) return false
+    const snap = session.getSnapshot()
+    if (isOnlineSessionSnapshot(snap) || snap.phase === 'replay') return false
+    if (snap.isSinglePlayer === true) return true
+    return (
+      flowState.playMode === 'single' &&
+      (flowState.stage === 'char_create' ||
+        flowState.stage === 'char_select' ||
+        flowState.stage === 'door_loading' ||
+        flowState.stage === 'in_game' ||
+        flowState.stage === 'end_game')
+    )
+  }
+
+  const isSinglePlayerSaveEditorAvailable = (): boolean => {
+    if (!singlePlayerAllowed || isChildSlot || inGameView) return false
+    const snap = session.getSnapshot()
+    if (isOnlineSessionSnapshot(snap) || snap.phase === 'replay' || snap.phase === 'ingame') {
+      return false
+    }
+    return (
+      flowState.playMode === 'single' &&
+      (flowState.stage === 'char_select' || flowState.stage === 'char_create')
+    )
+  }
+
+  const getActiveSinglePlayerCharName = (): string | null => {
+    const snap = session.getSnapshot()
+    if (snap.phase !== 'ingame' || !snap.isSinglePlayer) return null
+    return (
+      snap.selectedChar ||
+      flowState.roster[flowState.selectedSlotIndex]?.name ||
+      null
+    )
+  }
+
+  const refreshSinglePlayerFrontendRoster = async (
+    preserveSelectedName?: string,
+  ): Promise<void> => {
+    if (inGameView || flowState.playMode !== 'single') return
+    const lobby = getLocalLobbyProvider()
+    if (!lobby) return
+    const chars = await lobby.listCharacters()
+    applyOnlineCharactersToFlowState(flowState, chars, {
+      stayOnCharSelect: chars.length > 0,
+      ...(preserveSelectedName ? { preserveSelectedName } : {}),
+    })
+    flowState.onlineConnected = false
+    preloadSelectedCharacterAssets(flowState)
+    syncSinglePlayerSavesToolbarButton()
+    frontendRenderer.render(performance.now())
+  }
+
+  let disposeSinglePlayerSavesToolbarButton: (() => void) | null = null
+  const removeSinglePlayerSavesToolbarButton = (): void => {
+    if (disposeSinglePlayerSavesToolbarButton !== null) {
+      disposeSinglePlayerSavesToolbarButton()
+      disposeSinglePlayerSavesToolbarButton = null
+    }
+  }
+  const syncSinglePlayerSavesToolbarButton = (): void => {
+    if (!isSinglePlayerSaveEditorAvailable()) {
+      singlePlayerSaveEditorModalRef?.close()
+    }
+    if (!isSinglePlayerSaveManagerAvailable()) {
+      removeSinglePlayerSavesToolbarButton()
+      singlePlayerSaveModalRef?.close()
+      return
+    }
+    if (disposeSinglePlayerSavesToolbarButton !== null) return
+    const handle = toolbar.addContribution({
+      domId: 'd2-toolbar-sp-saves-btn',
+      kind: 'button',
+      iconSvg: TOOLBAR_SP_SAVES_ICON_SVG,
+      label: { zh: '单机存档', en: 'SP Saves' },
+      tooltip: {
+        zh: '上传、下载与管理单机 .d2s 角色存档（支持局内实时导出）',
+        en: 'Upload, download & manage Single-Player .d2s saves (with live in-game export)',
+      },
+      onClick: () => {
+        singlePlayerSaveModalRef?.open()
+      },
+    })
+    disposeSinglePlayerSavesToolbarButton = () => {
+      handle.dispose()
+    }
+  }
+
+  const listSinglePlayerSaveEntries = async (): Promise<readonly SinglePlayerSaveRosterEntry[]> => {
+    if (!singlePlayerAllowed) return []
+    await ensureSinglePlayerSavesHydrated()
+    const lobby = getLocalLobbyProvider()
+    if (!lobby) return []
+    const chars = await lobby.listCharacters()
+    const activeName = getActiveSinglePlayerCharName()
+    const entries: SinglePlayerSaveRosterEntry[] = []
+    for (const c of chars) {
+      const bytes =
+        typeof lobby.exportCharacterD2s === 'function'
+          ? await lobby.exportCharacterD2s(c.name)
+          : null
+      const isActive =
+        activeName !== null && activeName.toLowerCase() === c.name.toLowerCase()
+      entries.push({
+        name: c.name,
+        classId: c.charClass,
+        level: Math.max(1, Math.min(99, c.level || 1)),
+        isExpansion: c.expansion,
+        isHardcore: c.hardcore,
+        isDead: c.dead,
+        progression: c.progression ?? 0,
+        activeDifficulty: c.difficulty,
+        activeAct: Math.max(0, Math.min(4, c.act)) as 0 | 1 | 2 | 3 | 4,
+        byteLength: bytes?.byteLength ?? 0,
+        isActiveInGame: isActive,
+      })
+    }
+    return entries
+  }
+
+  const singlePlayerSaveModal = createSinglePlayerSaveModal({
+    getLang: () => settingsStore.get().lang,
+    isAvailable: isSinglePlayerSaveManagerAvailable,
+    isInGame: () => {
+      const snap = session.getSnapshot()
+      return singlePlayerAllowed && snap.phase === 'ingame' && snap.isSinglePlayer === true
+    },
+    getActiveInGameCharName: getActiveSinglePlayerCharName,
+    listSaves: listSinglePlayerSaveEntries,
+    importSaveBytes: async (bytes) => {
+      if (!isSinglePlayerSaveManagerAvailable()) {
+        return { ok: false, error: 'Single Player save import is not available' }
+      }
+      await ensureSinglePlayerSavesHydrated()
+      const lobby = getLocalLobbyProvider()
+      if (!lobby || typeof lobby.importCharacterD2s !== 'function') {
+        return { ok: false, error: 'Single Player local lobby provider is not registered' }
+      }
+      try {
+        const res = await lobby.importCharacterD2s(bytes)
+        const importedChar = 'character' in res ? res.character : undefined
+        const persisted = await persistSinglePlayerSavesToStorage()
+        await refreshSinglePlayerFrontendRoster(importedChar?.name)
+        return {
+          ok: true,
+          charName: importedChar?.name,
+          ...(persisted.ok ? {} : { storageWarning: persisted.error }),
+        }
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        }
+      }
+    },
+    exportSaveBytes: async (charName) => {
+      if (!isSinglePlayerSaveManagerAvailable()) return null
+      await ensureSinglePlayerSavesHydrated()
+      const lobby = getLocalLobbyProvider()
+      if (!lobby || typeof lobby.exportCharacterD2s !== 'function') return null
+      return await lobby.exportCharacterD2s(charName)
+    },
+    exportLiveInGameSaveBytes: async () => {
+      if (!isSinglePlayerSaveManagerAvailable()) return null
+      const snap = session.getSnapshot()
+      if (snap.phase !== 'ingame' || !snap.isSinglePlayer) return null
+      const bytes = session.exportSinglePlayerD2s()
+      const name = getActiveSinglePlayerCharName() || 'Hero'
+      const lobby = getLocalLobbyProvider()
+      let storageWarning: string | undefined
+      if (lobby && typeof lobby.importCharacterD2s === 'function') {
+        try {
+          await lobby.importCharacterD2s(bytes)
+          const persisted = await persistSinglePlayerSavesToStorage()
+          if (!persisted.ok) storageWarning = persisted.error
+        } catch {
+          // Best-effort sync to localStorage; still return authoritative live bytes
+        }
+      }
+      return { name, bytes, ...(storageWarning ? { storageWarning } : {}) }
+    },
+    deleteSave: async (charName) => {
+      if (!isSinglePlayerSaveManagerAvailable()) {
+        return { ok: false, error: 'Single Player save delete is not available' }
+      }
+      const activeName = getActiveSinglePlayerCharName()
+      if (activeName && activeName.toLowerCase() === charName.toLowerCase()) {
+        return { ok: false, error: 'Cannot delete the active in-game character' }
+      }
+      await ensureSinglePlayerSavesHydrated()
+      const lobby = getLocalLobbyProvider()
+      if (!lobby) {
+        return { ok: false, error: 'Single Player local lobby provider is not registered' }
+      }
+      try {
+        await lobby.deleteCharacter(charName)
+        const persisted = await persistSinglePlayerSavesToStorage()
+        await refreshSinglePlayerFrontendRoster()
+        return {
+          ok: true,
+          ...(persisted.ok ? {} : { storageWarning: persisted.error }),
+        }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+    enterCharacter: async (charName) => {
+      if (inGameView || !isSinglePlayerSaveManagerAvailable()) return
+      const lobby = getLocalLobbyProvider()
+      if (!lobby) return
+      await lobby.selectCharacter(charName)
+      const idx = flowState.roster.findIndex(
+        (c) => c.name.toLowerCase() === charName.toLowerCase(),
+      )
+      if (idx >= 0) flowState.selectedSlotIndex = idx
+      preloadSelectedCharacterAssets(flowState)
+      await startSinglePlayerGame(flowState, charName)
+    },
+    editSave: async (charName) => {
+      if (!isSinglePlayerSaveEditorAvailable()) return
+      await singlePlayerSaveEditorModalRef?.open(charName)
+    },
+    downloadFile: triggerBrowserFileDownload,
+    closeOtherModals: () => {
+      closeCharacterSkinManagerModal()
+      singlePlayerSaveEditorModalRef?.close()
+      closeRegisteredPluginModals()
+      pluginMenuRef?.close()
+      toolbar.closeModals()
+    },
+    onNotify: (msg, color) => {
+      const lang = settingsStore.get().lang
+      hudManager.toasts.push(
+        {
+          title: lang === 'en' ? msg.en : msg.zh,
+          color,
+        },
+        performance.now(),
+      )
+    },
+  })
+  singlePlayerSaveModalRef = singlePlayerSaveModal
+
+  const singlePlayerSaveEditorModal = createSinglePlayerSaveEditorModal({
+    getLang: () => settingsStore.get().lang,
+    isAvailable: isSinglePlayerSaveEditorAvailable,
+    loadSaveBytes: async (charName) => {
+      if (!isSinglePlayerSaveEditorAvailable()) return null
+      await ensureSinglePlayerSavesHydrated()
+      const lobby = getLocalLobbyProvider()
+      if (!lobby || typeof lobby.exportCharacterD2s !== 'function') return null
+      return await lobby.exportCharacterD2s(charName)
+    },
+    saveEditedBytes: async (charName, bytes) => {
+      if (!isSinglePlayerSaveEditorAvailable()) {
+        return { ok: false, error: 'Single Player save editor is only available on Character Select' }
+      }
+      await ensureSinglePlayerSavesHydrated()
+      const lobby = getLocalLobbyProvider()
+      if (!lobby || typeof lobby.importCharacterD2s !== 'function') {
+        return { ok: false, error: 'Single Player local lobby provider is not registered' }
+      }
+      try {
+        await lobby.importCharacterD2s(bytes)
+        const persisted = await persistSinglePlayerSavesToStorage()
+        await refreshSinglePlayerFrontendRoster(charName)
+        singlePlayerSaveModalRef?.refresh()
+        return {
+          ok: true,
+          ...(persisted.ok ? {} : { storageWarning: persisted.error }),
+        }
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        }
+      }
+    },
+    downloadFile: triggerBrowserFileDownload,
+    closeOtherModals: () => {
+      closeCharacterSkinManagerModal()
+      singlePlayerSaveModalRef?.close()
+      closeRegisteredPluginModals()
+      pluginMenuRef?.close()
+      toolbar.closeModals()
+    },
+    onNotify: (msg, color) => {
+      const lang = settingsStore.get().lang
+      hudManager.toasts.push(
+        {
+          title: lang === 'en' ? msg.en : msg.zh,
+          color,
+        },
+        performance.now(),
+      )
+    },
+  })
+  singlePlayerSaveEditorModalRef = singlePlayerSaveEditorModal
 
   // `#2037` Single Player play recording: a toolbar export button exists only while a recorded game
   // (started with the `char_select` "record this game" option) is attached.
@@ -1436,6 +1865,7 @@ export async function startPlayApp(options?: {
       st.tickAccumulatorMs = 0
       st.lastFrameTimeMs = null
       inGameView = true
+      syncSinglePlayerSavesToolbarButton()
       syncVisibility()
     } catch (err) {
       const friendlyMsg = err instanceof Error ? err.message : String(err)
@@ -1505,6 +1935,7 @@ export async function startPlayApp(options?: {
     flowState.tickAccumulatorMs = 0
     flowState.lastFrameTimeMs = null
     resetHeroAvatarAnims(flowState)
+    syncSinglePlayerSavesToolbarButton()
     session.audioRuntime.playTitleMusic()
     syncVisibility()
     frontendRenderer.render(performance.now())
@@ -1723,18 +2154,50 @@ export async function startPlayApp(options?: {
     toolbar.setConnectionState({ phase: 'disconnected', rttMs: null })
     const lobby = getLocalLobbyProvider()
     if (lobby) {
-      await syncSinglePlayerSavesFromStorage()
+      await ensureSinglePlayerSavesHydrated()
       const chars = await lobby.listCharacters()
       applyOnlineCharactersToFlowState(st, chars)
       st.onlineConnected = false
       preloadSelectedCharacterAssets(st)
     }
+    syncSinglePlayerSavesToolbarButton()
     frontendRenderer.render(performance.now())
   }
 
+  const handleExportSinglePlayerCharacter = async (
+    st: BnetFlowState,
+    charName: string,
+  ): Promise<void> => {
+    assertSinglePlayerAllowed()
+    await ensureSinglePlayerSavesHydrated()
+    const lobby = getLocalLobbyProvider()
+    if (!lobby || typeof lobby.exportCharacterD2s !== 'function') return
+    try {
+      const bytes = await lobby.exportCharacterD2s(charName)
+      if (!bytes || bytes.byteLength === 0) {
+        const msg =
+          settingsStore.get().lang === 'en'
+            ? `Save file for "${charName}" was not found.`
+            : `未找到角色「${charName}」的存档数据。`
+        openPopupModal(st, msg, 'char_select')
+        frontendRenderer.render(performance.now())
+        return
+      }
+      triggerBrowserFileDownload(bytes, sanitizeD2sDownloadFilename(charName))
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      openPopupModal(st, msg, 'char_select')
+      frontendRenderer.render(performance.now())
+    }
+  }
+
   const baseAsyncHandlers: FrontendAsyncHandlers = {
+    onFrontendStageChange: () => {
+      syncSinglePlayerSavesToolbarButton()
+    },
     onConnect: async (st) => {
       st.playMode = 'bnet'
+      syncSinglePlayerSavesToolbarButton()
       bnetConnectPending = true
       setBnetConnectStage(st, 0, frontendRenderer.getLocalizedStrings())
       st.lastError = null
@@ -2223,6 +2686,8 @@ export async function startPlayApp(options?: {
   const [, siteConfig] = await Promise.all([frontendRenderer.load('/ui/frontend'), siteConfigPromise])
   singlePlayerAllowed = siteConfig.singlePlayerEnabled === true
   flowState.singlePlayerEnabled = singlePlayerAllowed
+  plugins.refreshAvailability()
+  notifyLocalItemDropSubscribers()
   if (singlePlayerAllowed) {
     if (capturedLocalLobbyProvider) {
       registerLocalLobbyProvider(capturedLocalLobbyProvider)
@@ -2234,11 +2699,19 @@ export async function startPlayApp(options?: {
     frontendRenderer.setAsyncHandlers({
       ...baseAsyncHandlers,
       onSinglePlayer: handleSinglePlayerEntry,
+      onOpenSinglePlayerSaveManager: () => {
+        singlePlayerSaveModal.open()
+      },
+      onExportSinglePlayerCharacter: handleExportSinglePlayerCharacter,
+      onEditSinglePlayerCharacter: (_st, charName) => {
+        void singlePlayerSaveEditorModal.open(charName)
+      },
     })
   } else if (!isChildSlot) {
     registerLocalLobbyProvider(null)
     registerLocalServerFactory(null)
   }
+  syncSinglePlayerSavesToolbarButton()
   session.audioRuntime.playTitleMusic()
   bootProgress.setStageFloor(100, '主菜单与大厅界面')
   await bootProgress.waitForIdle(200)
@@ -2374,6 +2847,7 @@ export async function startPlayApp(options?: {
         diagnosticMessage: snap.disconnectReason ?? undefined,
       })
     }
+    syncSinglePlayerSavesToolbarButton()
     syncVisibility()
   })
 
@@ -3069,6 +3543,8 @@ export async function startPlayApp(options?: {
       for (const disposeOne of bootDisposers) disposeOne()
       chatInputEl.remove()
       closeAllModals()
+      removeSinglePlayerSavesToolbarButton()
+      singlePlayerSaveModal.destroy()
       pluginMenu.destroy()
       toolbar.destroy()
       void plugins.destroy().catch(() => {
@@ -3085,6 +3561,7 @@ export async function startPlayApp(options?: {
       inGameView = true
       const count = session.loadD2CapReplay(jsonlText)
       session.replayAllD2Cap()
+      syncSinglePlayerSavesToolbarButton()
       syncVisibility()
       renderFrame(performance.now())
       return count

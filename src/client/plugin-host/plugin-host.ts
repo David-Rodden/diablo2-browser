@@ -35,6 +35,7 @@ import {
 } from '../settings/settings-store.ts'
 import { DEFAULT_ALLOWED_VIEWPORT_RESOLUTIONS, pickFallbackViewport } from '../view/viewport-profile.ts'
 import {
+  isOnlineSessionSnapshot,
   isRelativePluginHref,
   isValidLocalizedText,
   validatePluginRegistry,
@@ -44,7 +45,9 @@ import {
   type PluginClientCapabilities,
   type PluginContext,
   type PluginInstance,
+  type PluginLocalItemDropPort,
   type PluginLogger,
+  type PluginModalOverlayOwnerHandle,
   type PluginQuickCastPort,
   type PluginNotifyPort,
   type PluginTogglePort,
@@ -126,11 +129,13 @@ export interface PluginHostOptions {
    */
   readonly quickCast?: PluginQuickCastPort | null | undefined
   readonly notify?: PluginNotifyPort | null | undefined
+  /** Optional host gate for `singlePlayerOnly` plugins (defaults to `true` when not online). */
+  readonly isSinglePlayerAvailable?: (() => boolean) | undefined
 }
 
 const TOGGLE_PORT_NAMES = ['dragInteract', 'stashDepositAll', 'xpBar', 'autoGoldPickup', 'beltRefill', 'upgradeHints', 'monsterResists', 'lowLifeWarning', 'smartSkills', 'spendPoints'] as const
 type TogglePortName = (typeof TOGGLE_PORT_NAMES)[number]
-type SettingPortName = 'autoCombat' | 'townPortal' | 'autopilot' | 'autoPotion' | 'autoLoot' | 'inventoryCare' | 'itemInfo' | 'pathGuide' | 'characterSkins'
+type SettingPortName = 'autoCombat' | 'townPortal' | 'autopilot' | 'autoPotion' | 'autoLoot' | 'inventoryCare' | 'itemInfo' | 'pathGuide' | 'characterSkins' | 'localItemDrop'
 type WiredPortOptions = { readonly [K in TogglePortName | SettingPortName]?: PluginContext[K] | null | undefined }
 
 export interface PluginHostOptions extends WiredPortOptions {}
@@ -171,6 +176,8 @@ export class PluginHost {
   private fallbackAllowedViewports: readonly ViewportResolution[] =
     DEFAULT_ALLOWED_VIEWPORT_RESOLUTIONS
   private readonly unsubConfig: () => void
+  private readonly unsubSessionState: () => void
+  private readonly isSinglePlayerAvailableFn: (() => boolean) | null
   private readonly quickCastPort: PluginQuickCastPort | null
   private readonly notifyPort: PluginNotifyPort | null
   /** Plugins currently claiming Quick Cast (Issue #952); empty set = vanilla behavior. */
@@ -188,7 +195,8 @@ export class PluginHost {
     this.toolbar = options.toolbar ?? null
     this.quickCastPort = options.quickCast ?? null
     this.notifyPort = options.notify ?? null
-    this.settingPorts = { autoCombat: options.autoCombat, townPortal: options.townPortal, autopilot: options.autopilot, autoPotion: options.autoPotion, autoLoot: options.autoLoot, inventoryCare: options.inventoryCare, itemInfo: options.itemInfo, pathGuide: options.pathGuide, characterSkins: options.characterSkins }
+    this.isSinglePlayerAvailableFn = options.isSinglePlayerAvailable ?? null
+    this.settingPorts = { autoCombat: options.autoCombat, townPortal: options.townPortal, autopilot: options.autopilot, autoPotion: options.autoPotion, autoLoot: options.autoLoot, inventoryCare: options.inventoryCare, itemInfo: options.itemInfo, pathGuide: options.pathGuide, characterSkins: options.characterSkins, localItemDrop: options.localItemDrop }
     this.togglePorts = new Map(TOGGLE_PORT_NAMES.map((name) => [name, { port: options[name] ?? null, claims: new Set<string>() }]))
     this.settingsStore = options.settingsStore ?? getGlobalSettingsStore()
     this.enforceClientDefaults = options.enforceClientDefaults ?? false
@@ -223,7 +231,7 @@ export class PluginHost {
         for (const [pluginId, record] of this.records.entries()) {
           const next = record.queue.then(async () => {
             if (this.destroyed) return
-            const desired = this.configStore.isEnabled(pluginId)
+            const desired = this.configStore.isEnabled(pluginId) && this.isPluginAvailable(pluginId)
             if (desired !== record.active) {
               if (desired) {
                 await this.activateRecord(record)
@@ -245,11 +253,47 @@ export class PluginHost {
       }
     })
 
+    this.unsubSessionState = this.session.onStateChange(() => {
+      this.refreshAvailability()
+    })
+
     this.syncToolbarState()
 
     if (options.autoStart !== false) {
       this.startPromise = this.start()
     }
+  }
+
+  isPluginAvailable(id: string): boolean {
+    const record = this.records.get(id)
+    if (!record) return false
+    if (record.plugin.singlePlayerOnly !== true) return true
+    if (this.isSinglePlayerAvailableFn && !this.isSinglePlayerAvailableFn()) {
+      return false
+    }
+    return !isOnlineSessionSnapshot(this.session.getSnapshot())
+  }
+
+  refreshAvailability(): Promise<void> {
+    if (this.destroyed) return Promise.resolve()
+    let changed = false
+    const tasks: Promise<void>[] = []
+    for (const [pluginId, record] of this.records.entries()) {
+      if (record.plugin.singlePlayerOnly !== true) continue
+      const available = this.isPluginAvailable(pluginId)
+      const desired = this.configStore.isEnabled(pluginId) && available
+      if (desired !== record.active) {
+        changed = true
+        if (this.ready || !desired) {
+          tasks.push(this.enqueueTransition(record, desired))
+        }
+      }
+    }
+    this.syncToolbarState()
+    if (changed || this.listeners.size > 0) {
+      this.notifyListeners()
+    }
+    return Promise.all(tasks).then(() => undefined)
   }
 
   start(): Promise<void> {
@@ -258,7 +302,7 @@ export class PluginHost {
     }
     const tasks: Promise<void>[] = []
     for (const [pluginId, record] of this.records.entries()) {
-      if (this.configStore.isEnabled(pluginId)) {
+      if (this.configStore.isEnabled(pluginId) && this.isPluginAvailable(pluginId)) {
         tasks.push(this.enqueueTransition(record, true))
       }
     }
@@ -349,7 +393,8 @@ export class PluginHost {
     this.configStore.setEnabled(id, enabled)
     this.syncToolbarState()
     this.notifyListeners()
-    return this.enqueueTransition(record, enabled)
+    const effectiveEnabled = enabled && this.isPluginAvailable(id)
+    return this.enqueueTransition(record, effectiveEnabled)
   }
 
   getSetting<T extends boolean | string = boolean | string>(
@@ -455,7 +500,7 @@ export class PluginHost {
     this.configStore.resetAllToDefaults()
     const tasks: Promise<void>[] = []
     for (const [pluginId, record] of this.records.entries()) {
-      const targetEnabled = this.configStore.isEnabled(pluginId)
+      const targetEnabled = this.configStore.isEnabled(pluginId) && this.isPluginAvailable(pluginId)
       record.error = null
       tasks.push(this.enqueueTransition(record, targetEnabled))
       if (targetEnabled && record.active) {
@@ -483,6 +528,7 @@ export class PluginHost {
     if (this.destroyed) return
     this.destroyed = true
     this.unsubConfig()
+    this.unsubSessionState()
     this.configStore.detachStorageListener()
     const tasks: Promise<void>[] = []
     for (const record of this.records.values()) {
@@ -639,6 +685,85 @@ export class PluginHost {
     }
   }
 
+  private createLocalItemDropPort(
+    record: InternalPluginRecord,
+    isDisposed: () => boolean,
+  ): PluginLocalItemDropPort {
+    const pluginId = record.plugin.id
+    const rawPort = this.settingPorts.localItemDrop ?? null
+    return {
+      isSinglePlayerInGame: () => {
+        if (isDisposed()) return false
+        if (rawPort) return rawPort.isSinglePlayerInGame()
+        const snap = this.session.getSnapshot()
+        return snap.phase === 'ingame' && snap.isSinglePlayer === true
+      },
+      isSinglePlayerMode: () => {
+        if (isDisposed()) return false
+        if (rawPort) return rawPort.isSinglePlayerMode()
+        return this.isPluginAvailable(pluginId)
+      },
+      spawnGroundItem: (item) => {
+        if (isDisposed()) {
+          throw new Error(`[plugin-host] Cannot spawn ground item after plugin "${pluginId}" deactivated`)
+        }
+        return requireWiredPort(rawPort, 'localItemDrop', pluginId).spawnGroundItem(item)
+      },
+      getPlayerContext: () => {
+        if (rawPort) return rawPort.getPlayerContext()
+        return {
+          level: this.session.world.self.level || 1,
+          charClass: this.session.world.self.charClass || 0,
+          areaId: this.session.world.areaId || 1,
+        }
+      },
+      subscribe: (fn) => {
+        if (isDisposed()) return () => {}
+        const unsubs: (() => void)[] = []
+        const safeNotify = (): void => {
+          if (isDisposed()) return
+          try {
+            fn()
+          } catch (err) {
+            this.recordPluginError(record, 'localItemDrop subscriber', err)
+            this.syncToolbarState()
+            this.notifyListeners()
+          }
+        }
+        if (rawPort) {
+          unsubs.push(rawPort.subscribe(safeNotify))
+        }
+        unsubs.push(this.session.onStateChange(safeNotify))
+        let removed = false
+        const dispose = (): void => {
+          if (removed) return
+          removed = true
+          record.disposers.delete(dispose)
+          for (const unsub of unsubs) unsub()
+        }
+        record.disposers.add(dispose)
+        return dispose
+      },
+      registerModalOwner: (owner: PluginModalOverlayOwnerHandle) => {
+        if (isDisposed() || !rawPort) return () => {}
+        const unsub = rawPort.registerModalOwner(owner)
+        let removed = false
+        const dispose = (): void => {
+          if (removed) return
+          removed = true
+          record.disposers.delete(dispose)
+          unsub()
+        }
+        record.disposers.add(dispose)
+        return dispose
+      },
+      closeOtherModals: () => {
+        if (isDisposed() || !rawPort) return
+        rawPort.closeOtherModals()
+      },
+    }
+  }
+
   private createWiredPorts(record: InternalPluginRecord, isDisposed: () => boolean): Pick<PluginContext, TogglePortName | SettingPortName> {
     const pluginId = record.plugin.id
     const { autoCombat, townPortal, autopilot, autoPotion, autoLoot, inventoryCare, itemInfo, pathGuide } = this.settingPorts
@@ -654,6 +779,7 @@ export class PluginHost {
       itemInfo: { getConfig: () => itemInfo?.getConfig() ?? null, setConfig: (config) => wired('itemInfo').setConfig(config) },
       pathGuide: { getMode: () => pathGuide?.getMode() ?? null, setMode: (mode) => wired('pathGuide').setMode(mode) },
       characterSkins: this.createCharacterSkinPort(record, isDisposed),
+      localItemDrop: this.createLocalItemDropPort(record, isDisposed),
     }
   }
 

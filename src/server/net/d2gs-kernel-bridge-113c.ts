@@ -11,7 +11,16 @@
 
 import { SUBPARTY_CreatePlayerBucketHead_6FD0FED0_113c } from '../../d2kern-113c/game/k2-w5b9-113c.ts'
 import { EVENT_FreeNode113c } from '../../d2kern-113c/game/timer-wheel.ts'
-import { SKILLS_Event08_AuraPulseTick113c } from '../../d2kern-113c/game/k2-gap-itemdef-113c.ts'
+import {
+  ITEMS_ActivateEquippedItemStats113c,
+  SKILLS_Event08_AuraPulseTick113c,
+} from '../../d2kern-113c/game/k2-gap-itemdef-113c.ts'
+import {
+  ITEMS_FindFreeGroundDropCoords_6FC2E930_113c,
+  ITEMS_ScheduleReplenishDurabilityEvent_6FC2EA70_113c,
+  ITEMS_ScheduleReplenishQuantityEvent_6FC2EA10_113c,
+} from '../../d2kern-113c/game/k2-real-itemdrop-113c.ts'
+import { UNITS_ChangeAnimMode113c } from '../../d2kern-113c/game/monster-events.ts'
 import {
   COLLISION_CheckMaskWithPattern1_113c,
   COLLISION_FindFreePosition113c,
@@ -88,6 +97,7 @@ import {
   STATLIST_GetUnitBaseStat113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
+  STATLIST_UpdateUnitByTimeStats113c,
 } from '../../d2kern-113c/common/statlist.ts'
 import {
   DATATBLS_GetObjectsTxtRecord113c,
@@ -97,6 +107,7 @@ import {
   UNITS_GetRoom113c,
   UNITS_GetX113c,
   UNITS_GetY113c,
+  UNITS_SetCollisionMaskAtCoords113c,
   UNIT_MONSTER,
   UNIT_PLAYER,
 } from '../../d2kern-113c/common/unit.ts'
@@ -157,7 +168,10 @@ import {
   C2S_ValidateStoredItem_6FCECF00_113c,
   NPCS_InitGameNpcControl_6FCAFBE0_113c,
 } from '../../d2kern-113c/game/k2-w5b6-113c.ts'
-import { ITEMS_ConsumeGridItemAndNotify9D_6FCF39B0_113c } from '../../d2kern-113c/game/k2-w6b6-113c.ts'
+import {
+  ITEMS_ConsumeGridItemAndNotify9D_6FCF39B0_113c,
+  PLAYERSAVE_ApplyLoadedStatFixups_6FD0CC90_113c,
+} from '../../d2kern-113c/game/k2-w6b6-113c.ts'
 import { PLAYER_CheckAndSendCharSaveToClient_6FC4BE20_113c } from '../../d2kern-113c/game/k2-w7b1-113c.ts'
 import { ITEMS_BroadcastUnitInventoryCommandFlags_6FCBBB10_113c } from '../../d2kern-113c/game/k2-w7b3-113c.ts'
 import { MONREG_InitGameMonsterRegionsFromGameSeed_6FCEACC0_113c } from '../../d2kern-113c/game/k2-w7b4-113c.ts'
@@ -1531,7 +1545,10 @@ export class D2gsKernelBridge113c {
 
     const hasExplicitFlags = rawItem.rawFlags !== undefined || rawItem.flags !== undefined
     const defaultFlags = rawItem.identified === false ? 0 : ITEM_FLAG_IDENTIFIED_113C
-    const baseFlags = Number(rawItem.rawFlags ?? rawItem.flags ?? defaultFlags)
+    let baseFlags = Number(rawItem.rawFlags ?? rawItem.flags ?? defaultFlags) >>> 0
+    if (rawItem.ethereal) baseFlags = (baseFlags | 0x00400000) >>> 0
+    if (rawItem.runeword) baseFlags = (baseFlags | 0x04000000) >>> 0
+    if (rawItem.personalized) baseFlags = (baseFlags | 0x01000000) >>> 0
     const resolvedIdentified =
       rawItem.identified !== undefined
         ? rawItem.identified
@@ -1999,7 +2016,10 @@ export class D2gsKernelBridge113c {
     const isCompact = isGold || isCompactTxt
     const hasExplicitFlags = itemData.rawFlags !== undefined || itemData.flags !== undefined
     const defaultFlags = itemData.identified === false ? 0 : ITEM_FLAG_IDENTIFIED_113C
-    const baseFlags = Number(itemData.rawFlags ?? itemData.flags ?? defaultFlags)
+    let baseFlags = Number(itemData.rawFlags ?? itemData.flags ?? defaultFlags) >>> 0
+    if (itemData.ethereal) baseFlags = (baseFlags | 0x00400000) >>> 0
+    if (itemData.runeword) baseFlags = (baseFlags | 0x04000000) >>> 0
+    if (itemData.personalized) baseFlags = (baseFlags | 0x01000000) >>> 0
     const resolvedIdentified =
       itemData.identified !== undefined
         ? itemData.identified
@@ -2237,7 +2257,10 @@ export class D2gsKernelBridge113c {
 
     const hasExplicitFlags = rawItem.rawFlags !== undefined || rawItem.flags !== undefined
     const defaultFlags = rawItem.identified === false ? 0 : ITEM_FLAG_IDENTIFIED_113C
-    const baseFlags = Number(rawItem.rawFlags ?? rawItem.flags ?? defaultFlags)
+    let baseFlags = Number(rawItem.rawFlags ?? rawItem.flags ?? defaultFlags) >>> 0
+    if (rawItem.ethereal) baseFlags = (baseFlags | 0x00400000) >>> 0
+    if (rawItem.runeword) baseFlags = (baseFlags | 0x04000000) >>> 0
+    if (rawItem.personalized) baseFlags = (baseFlags | 0x01000000) >>> 0
     const resolvedIdentified =
       rawItem.identified !== undefined
         ? rawItem.identified
@@ -2370,6 +2393,9 @@ export class D2gsKernelBridge113c {
               6,
             )
             INVENTORY_PlaceItemInSocket113c(m, pInv, pChild, 1)
+            ITEMS_ActivateEquippedItemStats113c(m, pItem, pChild, 0)
+            STATLIST_UpdateUnitByTimeStats113c(m, pChild, pItem)
+            UNITS_ChangeAnimMode113c(m, pChild, 6)
           } catch (childErr) {
             this.removeKernelGroundItem(pChild, childAssignedId)
             throw childErr
@@ -2384,6 +2410,13 @@ export class D2gsKernelBridge113c {
     }
 
     this.sliceWorld.unitsByKey.set(`${UNIT_ITEM_113C}:${assignedId}`, pItem)
+    if (pRoom !== 0) {
+      UNITS_SetCollisionMaskAtCoords113c(m, pItem, pRoom, posX, posY)
+    }
+    if (this.pGame !== 0) {
+      ITEMS_ScheduleReplenishDurabilityEvent_6FC2EA70_113c(m, this.pGame, pItem)
+      ITEMS_ScheduleReplenishQuantityEvent_6FC2EA10_113c(m, this.pGame, pItem)
+    }
 
     const bAction = dropAction === 'drop' ? 0x02 : 0x00
     for (const entry of this.clients.values()) {
@@ -2405,6 +2438,87 @@ export class D2gsKernelBridge113c {
       throw new Error(`Failed to project spawned kernel ground item unitId=${assignedId} code="${code}"`)
     }
     return projected
+  }
+
+  /**
+   * Find an unobstructed, walkable ground sub-tile near the local player via 1.13c
+   * `ITEMS_FindFreeGroundDropCoords_6FC2E930_113c` (`COLLISION_FindFreePositionBasic`) and
+   * spawn `rawItem` on the ground with authentic drop action (`0x02`).
+   */
+  spawnGroundItemNearPlayer(
+    rawItem: Partial<ItemData> & { readonly code: string },
+    clientId?: number,
+  ): ItemData {
+    const m = this.m
+    let pPlayer = 0
+    if (clientId !== undefined) {
+      pPlayer = this.clients.get(clientId >>> 0)?.pPlayer ?? 0
+    } else {
+      for (const entry of this.clients.values()) {
+        if (!entry.closed && entry.pPlayer !== 0) {
+          pPlayer = entry.pPlayer
+          break
+        }
+      }
+    }
+    if (pPlayer === 0) {
+      throw new Error('Cannot spawn ground item: no active player unit in kernel session')
+    }
+    const px = UNITS_GetX113c(m, pPlayer) | 0
+    const py = UNITS_GetY113c(m, pPlayer) | 0
+    const pRoom = UNITS_GetRoom113c(m, pPlayer) >>> 0
+
+    const occupied = new Set<string>()
+    for (const rec of this.getGroundItems()) {
+      occupied.add(`${rec.x}:${rec.y}`)
+    }
+
+    let dropX = px
+    let dropY = py
+    let foundFree = false
+    if (pRoom !== 0) {
+      const pCenter = this.pSmallScratch >>> 0
+      const pOut = (pCenter + 8) >>> 0
+      m.setU32(pCenter, px >>> 0)
+      m.setU32((pCenter + 4) >>> 0, py >>> 0)
+      m.setU32(pOut, px >>> 0)
+      m.setU32((pOut + 4) >>> 0, py >>> 0)
+      const pFoundRoom = ITEMS_FindFreeGroundDropCoords_6FC2E930_113c(m, pRoom, pCenter, pOut, 1) >>> 0
+      if (pFoundRoom !== 0) {
+        const cx = m.u32(pOut) | 0
+        const cy = m.u32((pOut + 4) >>> 0) | 0
+        if (!occupied.has(`${cx}:${cy}`) && this.resolveRoomAtSubtile(cx, cy) !== 0) {
+          dropX = cx
+          dropY = cy
+          foundFree = true
+        }
+      }
+    }
+
+    if (!foundFree) {
+      outer: for (let radius = 0; radius <= 12; radius++) {
+        for (let dy = -radius; dy <= radius; dy++) {
+          for (let dx = -radius; dx <= radius; dx++) {
+            if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue
+            const candX = (px + dx) | 0
+            const candY = (py + dy) | 0
+            if (occupied.has(`${candX}:${candY}`)) continue
+            const candRoom = this.resolveRoomAtSubtile(candX, candY)
+            if (candRoom === 0) continue
+            if (COLLISION_CheckMaskWithPattern1_113c(m, candRoom, candX, candY, 1, 0x3e01) !== 0) {
+              continue
+            }
+            dropX = candX
+            dropY = candY
+            foundFree = true
+            break outer
+          }
+        }
+      }
+    }
+
+    const { id: _ignoredId, itemId: _ignoredItemId, ...itemWithoutId } = rawItem
+    return this.spawnGroundItemInRoom(itemWithoutId, dropX, dropY, 'drop')
   }
 
   /**
@@ -4192,6 +4306,13 @@ export class D2gsKernelBridge113c {
     // (`0x6FC76201`, item list at `0x6FD0DC83`) and only then `0x6FC55090` (`0x6FC76238`), whose
     // node callbacks look for quest items in the player's inventory (`0x6FC2E660`).
     this.loadInitialItemsIntoKernelInventory(entry)
+
+    // Last loader step (`0x6FD0DD9A` -> `0x6FD0CC90`), still ahead of the quest join: gold limits,
+    // stamina refilled to its maximum and `nextexp` (stat `0x1e`) derived from the loaded level.
+    // Skip for adopted mid-game memory snapshots, which already ran `0x6FD0CC90` on real DLL load.
+    if (!this.adoptedSnapshot) {
+      PLAYERSAVE_ApplyLoadedStatFixups_6FD0CC90_113c(m, pPlayer)
+    }
 
     // Quest join (`D2Game:0x6FC55090`, `bSkipRestore = 0` as at the save-load join sites
     // `0x6FC76238` / `0x6FC7640E`): S2C `0x5E` / `0x28` / `0x29` (/ `0x89`) follow `0x59` and precede

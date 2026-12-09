@@ -1692,7 +1692,18 @@ export function MONAI_NihlathakThink_6FCC7580_113c(
           m.setU32((pScanCtx + 0x0c) >>> 0, 0)
           m.setU32((pScanCtx + 0x10) >>> 0, 0)
           m.setU32((pScanCtx + 0x14) >>> 0, 0)
-          AITARGET_ScanUnitsByModeTable113c(m, 1, pScanCtx, game, unit, 0x6fc35c40)
+          // `0x6FCC7844: push 0x6fc35c40` -> `0x6FCD17B0`: the scan callback is an immediate operand of
+          // this think function, so it is passed directly instead of relying on the VA registry
+          // (which only `AI_Think_Overlord` (`0x6FC37CB0`) populates, right before its own scan).
+          AITARGET_ScanUnitsByModeTable113c(
+            m,
+            1,
+            pScanCtx,
+            game,
+            unit,
+            0x6fc35c40,
+            AI_ScanOverlordMinionTargetsCallback_6FC35C40_113c,
+          )
           pMinionTarget = m.u32((pScanCtx + 0x10) >>> 0) >>> 0
         } finally {
           freeScratch(0x18)

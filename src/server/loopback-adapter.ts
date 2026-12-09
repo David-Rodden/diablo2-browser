@@ -26,6 +26,7 @@ import {
   type GameServerAdapter,
   type GameServerStats,
   type GameSummary,
+  type ItemData,
   type JoinGameForm,
   type ListGamesOptions,
   type LobbyEnterGameTarget,
@@ -61,6 +62,8 @@ import { createAreaBootstrapResolver } from './world/area-bootstrap.ts'
 import {
   extractCharSummaryFromD2s,
   getServerItemDataTables,
+  isD2sNewCharacterHeader113c,
+  readD2sNewCharacterHeader113c,
   readD2sSave113c,
   type D2sItemInput,
 } from './save/d2s-reader.ts'
@@ -550,6 +553,15 @@ export class LocalLoopbackAdapter implements GameServerAdapter {
     return this.gameInstance.setPlayersX(value)
   }
 
+  spawnGroundItem(item: Partial<ItemData> & { readonly code: string }): ItemData {
+    if (this.closed) {
+      throw new Error('Cannot spawn ground item on a closed Single Player session')
+    }
+    const spawned = this.gameInstance.spawnCustomGroundItemNearPlayer(this.playerUnitId, item)
+    this.flushEvents()
+    return spawned
+  }
+
   computeFrameLockstepHash(): number {
     return this.gameInstance.computeFrameLockstepHash()
   }
@@ -906,21 +918,109 @@ export class LocalLobbyProvider implements LobbyProvider {
     return this.toLobbyCharSummary(bytes, key)
   }
 
-  putCharacterD2s(name: string, d2sBytes: Uint8Array): CharSummary {
+  private normalizeImportedD2sBytes(d2sBytes: Uint8Array): {
+    readonly name: string
+    readonly bytes: Uint8Array
+  } {
+    if (isD2sNewCharacterHeader113c(d2sBytes)) {
+      const hdr = readD2sNewCharacterHeader113c(d2sBytes)
+      const trimmedName = hdr.name.trim()
+      if (!trimmedName) {
+        throw new Error('LocalLobbyProvider.importCharacterD2s: .d2s header has empty character name')
+      }
+      if (!Number.isInteger(hdr.classId) || hdr.classId < 0 || hdr.classId > 6) {
+        throw new Error(
+          `LocalLobbyProvider.importCharacterD2s: invalid classId ${String(hdr.classId)}`,
+        )
+      }
+      const view = new DataView(d2sBytes.buffer, d2sBytes.byteOffset, d2sBytes.byteLength)
+      const classCode = CLASS_ID_TO_CODE[hdr.classId] ?? 'ama'
+      const base = CANONICAL_CHARSTATS[classCode]
+      const initialMapSeed =
+        hdr.mapSeed !== 0
+          ? hdr.mapSeed >>> 0
+          : (this.defaultMapSeed ?? this.generateNextMapSeed(0))
+      const starterRightSkill = STARTER_RIGHT_SKILL_BY_CLASS_113C[hdr.classId] ?? 0
+      const starterItems = buildStarterCharacterItems113c(hdr.classId, initialMapSeed)
+      const createdTimestamp = view.getUint32(0x2c, true) >>> 0
+      const lastPlayedTimestamp = view.getUint32(0x30, true) >>> 0
+      const appearance = d2sBytes.slice(0x88, 0xa8)
+      const difficultyLocation = d2sBytes.slice(0xa8, 0xab)
+      const hasActiveDiff =
+        ((difficultyLocation[0]! | difficultyLocation[1]! | difficultyLocation[2]!) & 0x80) !== 0
+      const materialized = writeD2sSave113c(
+        {
+          name: trimmedName,
+          classId: hdr.classId,
+          level: Math.max(1, Math.min(99, hdr.level || 1)),
+          statusFlags: hdr.statusFlags & 0xff,
+          progression: hdr.progression & 0x1f,
+          activeWeapon: view.getUint32(0x10, true) !== 0 ? 1 : 0,
+          createdTimestamp,
+          lastPlayedTimestamp,
+          leftSkill: 0,
+          rightSkill: starterRightSkill,
+          altLeftSkill: 0,
+          altRightSkill: 0,
+          appearance,
+          ...(hasActiveDiff ? { difficultyLocation } : { activeDifficulty: 0, activeAct: 0 }),
+          mapSeed: initialMapSeed,
+          questsRaw: createDefaultQuestData(),
+          waypointsRaw: createDefaultWaypointData(),
+          npcIntro: createDefaultNpcIntroData(),
+          attributes: {
+            strength: base.baseAttributes.strength,
+            energy: base.baseAttributes.energy,
+            dexterity: base.baseAttributes.dexterity,
+            vitality: base.baseAttributes.vitality,
+            statPts: 0,
+            newSkills: 0,
+            hitpointsFixed: base.baseVitals.life * FIXED_ONE,
+            maxHpFixed: base.baseVitals.life * FIXED_ONE,
+            manaFixed: base.baseVitals.mana * FIXED_ONE,
+            maxManaFixed: base.baseVitals.mana * FIXED_ONE,
+            staminaFixed: base.baseVitals.stamina * FIXED_ONE,
+            maxStaminaFixed: base.baseVitals.stamina * FIXED_ONE,
+            level: Math.max(1, Math.min(99, hdr.level || 1)),
+            experience: 0,
+            gold: 0,
+            goldBank: 0,
+          },
+          skills: new Uint8Array(30),
+          items: starterItems,
+          corpseItems: [],
+          ironGolem: null,
+        },
+        getServerItemDataTables(),
+      )
+      return { name: trimmedName, bytes: materialized }
+    }
     const parsed = readD2sSave113c(d2sBytes)
-    const canonicalName = name.trim() || parsed.name
-    const existingKey = this.findCanonicalKey(canonicalName) ?? canonicalName
-    this.saves.set(existingKey, new Uint8Array(d2sBytes))
-    this.selectedCharName = existingKey
-    return this.toLobbyCharSummary(d2sBytes)
+    const trimmedName = parsed.name.trim()
+    if (!trimmedName) {
+      throw new Error('LocalLobbyProvider.importCharacterD2s: .d2s has empty character name')
+    }
+    return { name: trimmedName, bytes: new Uint8Array(d2sBytes) }
+  }
+
+  putCharacterD2s(name: string, d2sBytes: Uint8Array): CharSummary {
+    const normalized = this.normalizeImportedD2sBytes(d2sBytes)
+    const canonicalName = name.trim() || normalized.name
+    const existingKey = this.findCanonicalKey(canonicalName)
+    if (existingKey !== undefined && existingKey !== canonicalName) {
+      this.saves.delete(existingKey)
+    }
+    this.saves.set(canonicalName, normalized.bytes)
+    this.selectedCharName = canonicalName
+    return this.toLobbyCharSummary(normalized.bytes, canonicalName)
   }
 
   async importCharacterD2s(d2sBytes: Uint8Array): Promise<CharacterManageResult> {
-    const parsed = readD2sSave113c(d2sBytes)
-    const summary = this.putCharacterD2s(parsed.name, d2sBytes)
+    const normalized = this.normalizeImportedD2sBytes(d2sBytes)
+    const summary = this.putCharacterD2s(normalized.name, normalized.bytes)
     const allChars: CharSummary[] = []
-    for (const b of this.saves.values()) {
-      allChars.push(this.toLobbyCharSummary(b))
+    for (const [charName, b] of this.saves.entries()) {
+      allChars.push(this.toLobbyCharSummary(b, charName))
     }
     return {
       ok: true,
@@ -976,8 +1076,8 @@ export class LocalLobbyProvider implements LobbyProvider {
     backend: SinglePlayerBackendMode,
   ): Promise<LocalLoopbackAdapter | LocalKernelD2gsAdapter113c> {
     if (target && 'd2sBytes' in target && target.d2sBytes instanceof Uint8Array) {
-      const parsed = readD2sSave113c(target.d2sBytes)
-      this.putCharacterD2s(parsed.name, target.d2sBytes)
+      const normalized = this.normalizeImportedD2sBytes(target.d2sBytes)
+      this.putCharacterD2s(normalized.name, normalized.bytes)
     }
 
     const rawName =
@@ -1021,10 +1121,18 @@ export class LocalLobbyProvider implements LobbyProvider {
       requestedDifficulty !== parsed.activeDifficulty ||
       effectiveSeed !== (parsed.mapSeed >>> 0)
     ) {
+      const targetDifficultyAct = Math.min(
+        4,
+        (parsed.difficultyLocation?.[requestedDifficulty] ?? 0) & 0x07,
+      ) as 0 | 1 | 2 | 3 | 4
       d2sBytes = writeD2sSave113c(
         {
           ...parsed,
           activeDifficulty: requestedDifficulty,
+          activeAct:
+            requestedDifficulty !== parsed.activeDifficulty
+              ? targetDifficultyAct
+              : parsed.activeAct,
           mapSeed: effectiveSeed,
         },
         getServerItemDataTables(),
