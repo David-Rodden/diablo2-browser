@@ -22,6 +22,7 @@ import { getExpThreshold113c } from '../../src/common/progression/experience-113
 import {
   ITEM_FLAG_COMPACT,
   ITEM_FLAG_IDENTIFIED,
+  ITEM_FLAG_SOCKETED,
   asUnitId,
   createDefaultQuestData,
   createDefaultWaypointData,
@@ -95,6 +96,8 @@ const CANONICAL_L40_BASE_SAVES: Readonly<Record<number, string>> = {
   2: 'tests/fixtures/oracle/saves/necromancer-l40-curses-summons.d2s',
   3: 'tests/fixtures/oracle/saves/paladin-l40-auras.d2s',
   4: 'tests/fixtures/oracle/saves/barbarian-l40-warcries.d2s',
+  5: 'tests/fixtures/oracle/saves/druid-l40-base.d2s',
+  6: 'tests/fixtures/oracle/saves/assassin-l40-base.d2s',
 }
 
 const CANONICAL_L1_BASE_SAVES: Readonly<Record<number, string>> = {
@@ -102,6 +105,8 @@ const CANONICAL_L1_BASE_SAVES: Readonly<Record<number, string>> = {
   1: 'tests/fixtures/oracle/saves/a1-sorceress-l1.d2s',
   2: 'tests/fixtures/oracle/saves/a1-necromancer-l1.d2s',
   3: 'tests/fixtures/oracle/saves/a1-paladin-l1.d2s',
+  5: 'tests/fixtures/oracle/saves/a1-druid-l1.d2s',
+  6: 'tests/fixtures/oracle/saves/a1-assassin-l1.d2s',
 }
 
 const ALLOWED_PREREQ_SAVE_SPEC_KEYS: ReadonlySet<string> = new Set([
@@ -109,8 +114,11 @@ const ALLOWED_PREREQ_SAVE_SPEC_KEYS: ReadonlySet<string> = new Set([
   'charClass',
   'level',
   'exp',
+  'gold',
   'skills',
   'stats',
+  'unequip',
+  'c2s',
   'difficulty',
   'act',
   'mapSeed',
@@ -126,6 +134,9 @@ const ALLOWED_PREREQ_ITEM_SPEC_KEYS: ReadonlySet<string> = new Set([
   'quality',
   'ilvl',
   'quantity',
+  'identified',
+  'totalSockets',
+  'curDurability',
 ])
 
 const ALLOWED_SPEC_WRAPPER_KEYS: ReadonlySet<string> = new Set(['specs'])
@@ -136,6 +147,9 @@ export interface PrereqSaveItemSpec {
   readonly quality?: number | undefined
   readonly ilvl?: number | undefined
   readonly quantity?: number | undefined
+  readonly identified?: boolean | undefined
+  readonly totalSockets?: number | undefined
+  readonly curDurability?: number | undefined
 }
 
 export interface PrereqSaveSpec {
@@ -143,8 +157,11 @@ export interface PrereqSaveSpec {
   readonly charClass: 0 | 1 | 2 | 3 | 4 | 5 | 6
   readonly level?: number | undefined
   readonly exp?: number | undefined
+  readonly gold?: number | undefined
   readonly skills?: readonly (readonly [number, number])[] | undefined
   readonly stats?: readonly (readonly [number, number])[] | undefined
+  readonly unequip?: readonly number[] | undefined
+  readonly c2s?: readonly string[] | undefined
   readonly difficulty: 0 | 1 | 2
   readonly act: 0 | 1 | 2 | 3 | 4
   readonly mapSeed?: number | undefined
@@ -411,12 +428,68 @@ export function validatePrereqSaveItemSpec(
     quantity = raw.quantity
   }
 
+  let identified: boolean | undefined
+  if (raw.identified !== undefined) {
+    if (typeof raw.identified !== 'boolean') {
+      throw new TypeError(`Invalid ${label}.identified: expected boolean`)
+    }
+    if (raw.identified === false && bodyLoc !== undefined) {
+      throw new RangeError(
+        `Invalid ${label}: identified=false cannot be combined with equipped bodyLoc=${String(bodyLoc)}`,
+      )
+    }
+    identified = raw.identified
+  }
+
+  let totalSockets: number | undefined
+  if (raw.totalSockets !== undefined) {
+    if (
+      typeof raw.totalSockets !== 'number' ||
+      !Number.isInteger(raw.totalSockets) ||
+      raw.totalSockets < 0 ||
+      raw.totalSockets > 6
+    ) {
+      throw new RangeError(
+        `Invalid ${label}.totalSockets=${String(raw.totalSockets)} (expected integer 0..6)`,
+      )
+    }
+    if (bodyLoc !== undefined) {
+      throw new RangeError(
+        `Invalid ${label}: totalSockets cannot be combined with equipped bodyLoc=${String(bodyLoc)}`,
+      )
+    }
+    totalSockets = raw.totalSockets
+  }
+
+  let curDurability: number | undefined
+  if (raw.curDurability !== undefined) {
+    if (
+      typeof raw.curDurability !== 'number' ||
+      !Number.isInteger(raw.curDurability) ||
+      raw.curDurability < 0 ||
+      raw.curDurability > 255
+    ) {
+      throw new RangeError(
+        `Invalid ${label}.curDurability=${String(raw.curDurability)} (expected integer 0..255)`,
+      )
+    }
+    if (bodyLoc !== undefined) {
+      throw new RangeError(
+        `Invalid ${label}: curDurability cannot be combined with equipped bodyLoc=${String(bodyLoc)}`,
+      )
+    }
+    curDurability = raw.curDurability
+  }
+
   return {
     code: trimmedCode,
     ...(bodyLoc !== undefined ? { bodyLoc } : {}),
     ...(quality !== undefined ? { quality } : {}),
     ...(ilvl !== undefined ? { ilvl } : {}),
     ...(quantity !== undefined ? { quantity } : {}),
+    ...(identified !== undefined ? { identified } : {}),
+    ...(totalSockets !== undefined ? { totalSockets } : {}),
+    ...(curDurability !== undefined ? { curDurability } : {}),
   }
 }
 
@@ -465,6 +538,44 @@ function validateItemsArray(raw: unknown, label = 'items'): PrereqSaveItemSpec[]
   const out: PrereqSaveItemSpec[] = []
   for (let i = 0; i < raw.length; i++) {
     out.push(validatePrereqSaveItemSpec(raw[i], `${label}[${String(i)}]`))
+  }
+  return out
+}
+
+function validateUnequipSlots(raw: unknown, label = 'unequip'): readonly number[] {
+  if (!Array.isArray(raw)) {
+    throw new TypeError(`Invalid ${label}: expected array of bodyLoc integers 1..12`)
+  }
+  const out: number[] = []
+  for (let i = 0; i < raw.length; i++) {
+    const slot: unknown = raw[i]
+    if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < 1 || slot > 12) {
+      throw new RangeError(
+        `Invalid ${label}[${String(i)}]=${String(slot)} (expected bodyLoc integer 1..12)`,
+      )
+    }
+    out.push(slot)
+  }
+  return out
+}
+
+function validateC2sHexArray(raw: unknown, label = 'c2s'): readonly string[] {
+  if (!Array.isArray(raw)) {
+    throw new TypeError(`Invalid ${label}: expected array of hex C2S packet strings`)
+  }
+  const out: string[] = []
+  for (let i = 0; i < raw.length; i++) {
+    const pkt: unknown = raw[i]
+    if (typeof pkt !== 'string') {
+      throw new TypeError(`Invalid ${label}[${String(i)}]: expected hex string`)
+    }
+    const clean = pkt.replace(/\s+/g, '').toLowerCase()
+    if (clean.length === 0 || clean.length % 2 !== 0 || !/^[0-9a-f]+$/.test(clean)) {
+      throw new RangeError(
+        `Invalid ${label}[${String(i)}]="${pkt}" (expected non-empty even-length hex string)`,
+      )
+    }
+    out.push(clean)
   }
   return out
 }
@@ -532,9 +643,27 @@ export function validatePrereqSaveSpec(
     exp = raw.exp
   }
 
+  let gold: number | undefined
+  if (raw.gold !== undefined) {
+    if (
+      typeof raw.gold !== 'number' ||
+      !Number.isInteger(raw.gold) ||
+      raw.gold < 0 ||
+      raw.gold > 0xffffffff
+    ) {
+      throw new RangeError(
+        `Invalid ${label}.gold=${String(raw.gold)} (expected uint32 integer 0..4294967295)`,
+      )
+    }
+    gold = raw.gold
+  }
+
   const skills =
     raw.skills !== undefined ? validateSkillOrStatPairs(raw.skills, 'skills') : undefined
   const stats = raw.stats !== undefined ? validateSkillOrStatPairs(raw.stats, 'stats') : undefined
+  const unequip =
+    raw.unequip !== undefined ? validateUnequipSlots(raw.unequip, `${label}.unequip`) : undefined
+  const c2s = raw.c2s !== undefined ? validateC2sHexArray(raw.c2s, `${label}.c2s`) : undefined
 
   if (raw.difficulty !== 0 && raw.difficulty !== 1 && raw.difficulty !== 2) {
     throw new RangeError(
@@ -590,8 +719,11 @@ export function validatePrereqSaveSpec(
     charClass,
     ...(level !== undefined ? { level } : {}),
     ...(exp !== undefined ? { exp } : {}),
+    ...(gold !== undefined ? { gold } : {}),
     ...(skills !== undefined ? { skills } : {}),
     ...(stats !== undefined ? { stats } : {}),
+    ...(unequip !== undefined ? { unequip } : {}),
+    ...(c2s !== undefined ? { c2s } : {}),
     difficulty,
     act,
     ...(mapSeed !== undefined ? { mapSeed } : {}),
@@ -663,11 +795,23 @@ export function validateExpectedVerifySpec(
   ) {
     throw new RangeError(`Invalid ${label}.exp=${String(raw.exp)} (expected uint32 integer)`)
   }
+  if (
+    raw.gold !== undefined &&
+    (typeof raw.gold !== 'number' || !Number.isInteger(raw.gold) || raw.gold < 0 || raw.gold > 0xffffffff)
+  ) {
+    throw new RangeError(`Invalid ${label}.gold=${String(raw.gold)} (expected uint32 integer)`)
+  }
   if (raw.skills !== undefined) {
     validateSkillOrStatPairs(raw.skills, 'skills')
   }
   if (raw.stats !== undefined) {
     validateSkillOrStatPairs(raw.stats, 'stats')
+  }
+  if (raw.unequip !== undefined) {
+    validateUnequipSlots(raw.unequip, `${label}.unequip`)
+  }
+  if (raw.c2s !== undefined) {
+    validateC2sHexArray(raw.c2s, `${label}.c2s`)
   }
   if (raw.act !== undefined && (typeof raw.act !== 'number' || !Number.isInteger(raw.act) || raw.act < 0 || raw.act > 4)) {
     throw new RangeError(`Invalid ${label}.act=${String(raw.act)} (expected integer 0..4)`)
@@ -812,6 +956,19 @@ function buildInventoryItemData(
     )
   }
   if (meta.compactSave) {
+    if (specItem.identified === false) {
+      throw new RangeError(`Invalid item identified=false for compact item "${code}"`)
+    }
+    if ((specItem.totalSockets ?? 0) > 0) {
+      throw new RangeError(
+        `Invalid item totalSockets=${String(specItem.totalSockets)} for compact item "${code}"`,
+      )
+    }
+    if (specItem.curDurability !== undefined) {
+      throw new RangeError(
+        `Invalid item curDurability=${String(specItem.curDurability)} for compact item "${code}"`,
+      )
+    }
     const flags = (ITEM_FLAG_COMPACT | ITEM_FLAG_IDENTIFIED) >>> 0
     return {
       id: asUnitId(nextId),
@@ -860,9 +1017,24 @@ function buildInventoryItemData(
     }
   }
 
-  const flags = ITEM_FLAG_IDENTIFIED >>> 0
+  if (specItem.curDurability !== undefined && !meta.hasDurability) {
+    throw new RangeError(
+      `Invalid item curDurability=${String(specItem.curDurability)} for non-durability item "${code}"`,
+    )
+  }
+  const identified = specItem.identified ?? true
+  const totalSockets = specItem.totalSockets ?? 0
+  const socketed = totalSockets > 0
+  const flags =
+    ((identified ? ITEM_FLAG_IDENTIFIED : 0) | (socketed ? ITEM_FLAG_SOCKETED : 0)) >>> 0
   const defense = meta.kind === 'armor' ? Math.max(1, meta.minDefense) : undefined
   const maxDurability = meta.hasDurability ? 12 : undefined
+  const curDurability =
+    maxDurability !== undefined
+      ? specItem.curDurability !== undefined
+        ? Math.max(0, Math.min(specItem.curDurability, maxDurability))
+        : maxDurability
+      : undefined
   const quantity = meta.stackable ? (specItem.quantity ?? 1) : undefined
   const tomeData = code === 'tbk' || code === 'ibk' ? (code === 'ibk' ? 1 : 0) : undefined
   return {
@@ -890,8 +1062,8 @@ function buildInventoryItemData(
     rawCode,
     compact: false,
     simple: false,
-    identified: true,
-    socketed: false,
+    identified,
+    socketed,
     ethereal: false,
     runeword: false,
     personalized: false,
@@ -903,7 +1075,7 @@ function buildInventoryItemData(
     equipped: false,
     socketedChildCount: 0,
     usedSockets: 0,
-    totalSockets: 0,
+    totalSockets,
     invWidth: meta.invWidth,
     invHeight: meta.invHeight,
     guid: deterministicItemGuid(rawCode, itemOrdinal),
@@ -911,7 +1083,7 @@ function buildInventoryItemData(
     quality: quality as ItemQualityLevel,
     ...(defense !== undefined ? { defense } : {}),
     ...(maxDurability !== undefined
-      ? { maxDurability, curDurability: maxDurability, durability: maxDurability }
+      ? { maxDurability, curDurability: curDurability!, durability: curDurability! }
       : {}),
     ...(tomeData !== undefined ? { tomeData } : {}),
     ...(quantity !== undefined ? { quantity } : {}),
@@ -1006,8 +1178,17 @@ export function buildPrereqSaveBytes(
   }
   difficultyLocation[validated.difficulty] = (0x80 | (validated.act & 0x07)) & 0xff
 
-  // Handle items: equipped items go to author-save.py `oracleEquip`; inventory items are encoded directly.
-  const items: D2sItemInput[] = base.items.map((it) => ({ ...it }))
+  // Handle items: drop starter equipped slots listed in `unequip` before equipping new gear so
+  // `author_equip_item` never swaps occupied starter items onto the cursor; equipped items go to
+  // author-save.py `oracleEquip`; inventory items are encoded directly.
+  const unequipSet = new Set<number>(validated.unequip ?? [])
+  const items: D2sItemInput[] = base.items
+    .filter((it) => {
+      if (unequipSet.size === 0) return true
+      const isEquipped = it.container === 'equipment' || it.location === 1
+      return !(isEquipped && unequipSet.has(it.bodyLoc))
+    })
+    .map((it) => ({ ...it }))
   const equipSpecs: (readonly [string, number, number, number])[] = []
   if (validated.items !== undefined) {
     for (let i = 0; i < validated.items.length; i++) {
@@ -1096,11 +1277,17 @@ export function writeBackSaveViaAuthorSave(
     if (targetExp !== undefined) {
       authorSpec.exp = targetExp
     }
+    if (spec.gold !== undefined) {
+      authorSpec.gold = spec.gold
+    }
     if (spec.skills !== undefined && spec.skills.length > 0) {
       authorSpec.skills = spec.skills.map((pair) => [pair[0], pair[1]])
     }
     if (spec.stats !== undefined && spec.stats.length > 0) {
       authorSpec.stats = spec.stats.map((pair) => [pair[0], pair[1]])
+    }
+    if (spec.c2s !== undefined && spec.c2s.length > 0) {
+      authorSpec.c2s = [...spec.c2s]
     }
     if (built.equipSpecs.length > 0) {
       authorSpec.equip = built.equipSpecs.map((e) => [e[0], e[1], e[2], e[3]])
@@ -1138,6 +1325,10 @@ function assertItemsPresentInSave(
     readonly code: string
     readonly bodyLoc: number
     readonly compact: boolean
+    readonly identified?: boolean | undefined
+    readonly totalSockets?: number | undefined
+    readonly curDurability?: number | undefined
+    readonly maxDurability?: number | undefined
     readonly quality?: number | undefined
     readonly quantity?: number | undefined
   }[],
@@ -1156,12 +1347,23 @@ function assertItemsPresentInSave(
       if (req.bodyLoc !== undefined && it.bodyLoc !== req.bodyLoc) continue
       if (req.quality !== undefined && !it.compact && it.quality !== req.quality) continue
       if (req.quantity !== undefined && it.quantity !== req.quantity) continue
+      if (req.identified !== undefined && !it.compact && it.identified !== req.identified) continue
+      if (req.totalSockets !== undefined && !it.compact && it.totalSockets !== req.totalSockets) {
+        continue
+      }
+      if (req.curDurability !== undefined && !it.compact) {
+        const expectedDur =
+          it.maxDurability !== undefined
+            ? Math.max(0, Math.min(req.curDurability, it.maxDurability))
+            : req.curDurability
+        if (it.curDurability !== expectedDur) continue
+      }
       matchedIdx = j
       break
     }
     if (matchedIdx < 0) {
       throw new Error(
-        `${contextLabel}: missing requested item[${String(i)}] code="${reqCode}" bodyLoc=${String(req.bodyLoc ?? 'any')} quality=${String(req.quality ?? 'any')} quantity=${String(req.quantity ?? 'any')}`,
+        `${contextLabel}: missing requested item[${String(i)}] code="${reqCode}" bodyLoc=${String(req.bodyLoc ?? 'any')} quality=${String(req.quality ?? 'any')} quantity=${String(req.quantity ?? 'any')} identified=${String(req.identified ?? 'any')} totalSockets=${String(req.totalSockets ?? 'any')} curDurability=${String(req.curDurability ?? 'any')}`,
       )
     }
     used[matchedIdx] = 1
@@ -1679,9 +1881,11 @@ export async function verifySaveOnHeadlessDll(
       replayPlayRecording113c(rec.bundle, {
         resolveAreaBootstrap,
         tables,
+        onBeforeReplay: probeForContext.onBeforeReplay,
         onFrame: probeForContext.onFrame,
+        onAfterReplay: probeForContext.onAfterReplay,
       })
-      const stateForContext = probeForContext.first()
+      const stateForContext = probeForContext.finish()
       const pktFrame =
         cmpForContext.firstDivergence === null
           ? 'none'
@@ -1730,12 +1934,14 @@ export async function verifySaveOnHeadlessDll(
     replayPlayRecording113c(rec.bundle, {
       resolveAreaBootstrap,
       tables,
+      onBeforeReplay: probe.onBeforeReplay,
       onFrame: probe.onFrame,
+      onAfterReplay: probe.onAfterReplay,
     })
-    const stateDiv = probe.first()
+    const stateDiv = probe.finish()
     if (stateDiv !== null) {
       throw new Error(
-        `Unit-state divergence on ${saveAbs} at F${String(stateDiv.frame)} (unitType=${String(stateDiv.unitType)}): oracle=${JSON.stringify(stateDiv.oracle)} ts=${JSON.stringify(stateDiv.kernel)}`,
+        `Unit-state divergence on ${saveAbs} at F${String(stateDiv.frame)} (${stateDiv.kind}${stateDiv.field !== undefined ? `:${stateDiv.field}` : ''}): oracle=${JSON.stringify(stateDiv.oracle)} ts=${JSON.stringify(stateDiv.kernel)}`,
       )
     }
 

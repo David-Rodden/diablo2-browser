@@ -23,6 +23,7 @@ import {
 } from '../../../tools/oracle/act1-catalog-schema.ts'
 import {
   ACT_GROUP_IDS_BY_SCOPE,
+  ALL_BOT_RECORDING_GROUP_IDS,
   ALL_CATALOG_GROUP_IDS,
   groupToActShard,
   loadAndValidateActCatalog,
@@ -312,7 +313,18 @@ describe('[#2067] challenge: per-Act Vitest shard partition', () => {
   it('assigns every committed bot recording to exactly one shard and the shard sizes add up', () => {
     assertBotShardExhaustivenessAndDisjointness(manifest.recordings)
     const shardNames = Object.keys(BOT_SHARD_GROUPS).sort()
-    expect(shardNames).toEqual(['act1', 'act2', 'act3', 'act4', 'act5', 'cow'])
+    expect(shardNames).toEqual([
+      'act1',
+      'act2',
+      'act3',
+      'act4',
+      'act5',
+      'cow',
+      'k9-core',
+      'k9-exp',
+      'k9-quests',
+      'k9-skills',
+    ])
     const perShard = Object.entries(BOT_SHARD_GROUPS).map(([shard, groups]) => {
       const set = new Set<string>(groups)
       return [shard, manifest.recordings.filter((r) => r.group !== undefined && set.has(r.group)).length] as const
@@ -342,7 +354,7 @@ describe('[#2067] challenge: per-Act Vitest shard partition', () => {
       outcome: 'zero-divergence',
       cellId: 'synthetic',
     }
-    for (const group of ALL_CATALOG_GROUP_IDS) {
+    for (const group of ALL_BOT_RECORDING_GROUP_IDS) {
       const owners = Object.entries(BOT_SHARD_GROUPS)
         .filter(([, groups]) => (groups as readonly string[]).includes(group))
         .map(([shard]) => shard)
@@ -351,6 +363,7 @@ describe('[#2067] challenge: per-Act Vitest shard partition', () => {
         assertBotShardExhaustivenessAndDisjointness([...manifest.recordings, { ...base, group }]),
       ).not.toThrow()
     }
+    expect(ALL_CATALOG_GROUP_IDS).toHaveLength(23)
     expect(ACT_GROUP_IDS_BY_SCOPE[2]).toContain('A2G3')
     for (const group of [undefined, '', 'G7', 'A2G6', 'a2g1', 'A2G1 ', 'COW2']) {
       const entry = group === undefined ? base : { ...base, group }

@@ -319,6 +319,7 @@ describe('[#2058] packet, unit-state, blocked classifiers & impact ranking', () 
   it('classifies unit-state divergences across t0/t1 and x/y, mode, classId, seed, count-mismatch, id-mismatch', () => {
     const xy = classifyUnitStateDivergence({
       frame: 20,
+      kind: 't0',
       unitType: 0,
       oracle: ['1,1,2,5010,5020,111,222'],
       kernel: ['1,1,2,5011,5020,111,222'],
@@ -329,6 +330,7 @@ describe('[#2058] packet, unit-state, blocked classifiers & impact ranking', () 
 
     const multi = classifyUnitStateDivergence({
       frame: 55,
+      kind: 't1',
       unitType: 1,
       oracle: ['10,5,1,100,200,11,22', '11,19,2,300,400,33,44'],
       kernel: ['10,5,1,100,200,11,22', '11,20,4,300,400,33,99'],
@@ -339,6 +341,7 @@ describe('[#2058] packet, unit-state, blocked classifiers & impact ranking', () 
 
     const countMismatch = classifyUnitStateDivergence({
       frame: 88,
+      kind: 't1',
       unitType: 1,
       oracle: ['10,5,1,100,200,11,22', '12,19,1,102,202,55,66'],
       kernel: ['10,5,1,100,200,11,22'],
@@ -350,6 +353,7 @@ describe('[#2058] packet, unit-state, blocked classifiers & impact ranking', () 
 
     const idMismatch = classifyUnitStateDivergence({
       frame: 99,
+      kind: 't1',
       unitType: 1,
       oracle: ['10,5,1,100,200,11,22'],
       kernel: ['11,5,1,100,200,11,22'],

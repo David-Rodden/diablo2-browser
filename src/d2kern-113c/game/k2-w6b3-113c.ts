@@ -210,7 +210,10 @@ import {
   UNITS_GetOctileDistanceToCoordinates113c,
   type TownNpcAiCallees113c,
 } from './town-npc-ai-113c'
-import { AITARGET_ScanUnitsByModeTable113c } from './town-runtime-gap-113c'
+import {
+  AITARGET_ScanUnitsByModeTable113c,
+  type AiTargetModeCallback113c,
+} from './town-runtime-gap-113c'
 import { hitD2GameVa113c } from '../va-trace-113c'
 
 export type { D2KernMemory113c }
@@ -620,7 +623,32 @@ function scanUnitsByModeWithCb113c(
   pOriginUnit: number,
   pfnOverrideVa: number,
 ): number {
-  const baseRes =
+  let directCb: AiTargetModeCallback113c | undefined
+  switch (pfnOverrideVa >>> 0) {
+    case 0x6fc35660:
+      directCb = (mem, pg, origin, cand, ctx) =>
+        AI_FindLowestLifeInjuredAllyCallback_6FC35660_113c(mem, pg, origin, cand, ctx)
+      break
+    case 0x6fc9b9f0:
+      directCb = (mem, pg, origin, cand, ctx) =>
+        AI_FindClosestEvilMonsterCallback_6FC9B9F0_113c(mem, pg, origin, cand, ctx)
+      break
+    case 0x6fc9bb90:
+      directCb = (mem, _pg, origin, cand, ctx) =>
+        AI_ScanCallbackFetishMinions_6FC9BB90_113c(mem, origin, cand, ctx)
+      break
+    case 0x6fc9ba40:
+      directCb = (mem, _pg, origin, cand, ctx) =>
+        AI_ScanCallbackNearestBaseId136_6FC9BA40_113c(mem, origin, cand, ctx)
+      break
+    case 0x6fcbca00:
+      directCb = (mem, _pg, origin, cand, ctx) =>
+        SKILLS_FindClosestSameBaseMonsterCallback_6FCBCA00_113c(mem, origin, cand, ctx)
+      break
+    default:
+      break
+  }
+  return (
     AITARGET_ScanUnitsByModeTable113c(
       m,
       nScanIndex | 0,
@@ -628,83 +656,9 @@ function scanUnitsByModeWithCb113c(
       pGame >>> 0,
       pOriginUnit >>> 0,
       pfnOverrideVa >>> 0,
+      directCb,
     ) | 0
-  if (baseRes !== 0 || (pfnOverrideVa >>> 0) === 0) return baseRes
-
-  const pRoom = UNITS_GetRoom113c(m, pOriginUnit >>> 0) >>> 0
-  if (pRoom === 0) return 0
-  const sp = (k2W6B3StackPtr - 0x08) >>> 0
-  k2W6B3StackPtr = sp
-  let ppRooms = 0
-  let numRooms = 0
-  try {
-    m.setU32(sp, 0)
-    m.setU32((sp + 4) >>> 0, 0)
-    DUNGEON_GetAdjacentRoomsListFromRoom113c(m, pRoom, sp, (sp + 4) >>> 0)
-    ppRooms = m.u32(sp) >>> 0
-    numRooms = m.u32((sp + 4) >>> 0) >>> 0
-  } finally {
-    k2W6B3StackPtr = (sp + 0x08) >>> 0
-  }
-
-  const runOnRoom = (roomPtr: number): number => {
-    let pCand = m.u32((roomPtr + 0x74) >>> 0) >>> 0
-    while (pCand !== 0) {
-      let cbRes = 0
-      switch (pfnOverrideVa >>> 0) {
-        case 0x6fc35660:
-          cbRes = AI_FindLowestLifeInjuredAllyCallback_6FC35660_113c(
-            m,
-            pGame >>> 0,
-            pOriginUnit >>> 0,
-            pCand,
-            pCtx >>> 0,
-          )
-          break
-        case 0x6fc9b9f0:
-          cbRes = AI_FindClosestEvilMonsterCallback_6FC9B9F0_113c(
-            m,
-            pGame >>> 0,
-            pOriginUnit >>> 0,
-            pCand,
-            pCtx >>> 0,
-          )
-          break
-        case 0x6fc9bb90:
-          cbRes = AI_ScanCallbackFetishMinions_6FC9BB90_113c(m, pOriginUnit >>> 0, pCand, pCtx >>> 0)
-          break
-        case 0x6fc9ba40:
-          cbRes = AI_ScanCallbackNearestBaseId136_6FC9BA40_113c(m, pOriginUnit >>> 0, pCand, pCtx >>> 0)
-          break
-        case 0x6fcbca00:
-          cbRes = SKILLS_FindClosestSameBaseMonsterCallback_6FCBCA00_113c(
-            m,
-            pOriginUnit >>> 0,
-            pCand,
-            pCtx >>> 0,
-          )
-          break
-        default:
-          break
-      }
-      if (cbRes !== 0) return cbRes | 0
-      pCand = m.u32((pCand + 0xe8) >>> 0) >>> 0
-    }
-    return 0
-  }
-
-  if (numRooms > 0 && ppRooms !== 0) {
-    for (let i = 0; i < numRooms; i = (i + 1) >>> 0) {
-      const pAdjRoom = m.u32((ppRooms + i * 4) >>> 0) >>> 0
-      if (pAdjRoom !== 0) {
-        const r = runOnRoom(pAdjRoom)
-        if (r !== 0) return r
-      }
-    }
-  } else {
-    return runOnRoom(pRoom)
-  }
-  return 0
+  )
 }
 
 /**

@@ -263,11 +263,27 @@ turned into `0x0102` the next time `#10027` reads the struct.
 
 ## 5. NPC intro flags: no normalisation
 
-`0x6FD0B440` checks the `0x7701` header (else returns `0x11`) and stores the six 8-byte groups with
-plain `mov` pairs into `pPlayerData->pNpcIntro[d]->{pIntroFlags, pWelcomeFlags}->pBuffer`
-(`0x6FD0B466..0x6FD0B4D2`). `0x6FC73340` does the same in a loop (`0x6FC73380..0x6FC733B9`, header
-failure returns `0xB`). Neither calls `D2Common` or `Fog` bit helpers; the bytes are loaded as
-stored.
+`D2Game:0x6FD0B440` (`159B`, custom ABI `ebx = ppCurPos`, `eax = pBufEnd`, `[esp+4] = pPlayerUnit`,
+`ret 0x4`) checks that at least `0x34` bytes remain (`0x6FD0B444..0x6FD0B449`) and checks the
+`0x7701` header (`cmp WORD PTR [esi], 0x7701` at `0x6FD0B44B`), returning `0x11` on failure without
+inspecting bytes `+0x02..+0x03`. On match it resolves `pPlayerData` via `0x6FC2A4C0`
+(`UNITS_GetPlayerData`) and stores the six 8-byte groups verbatim with plain `mov` dword pairs
+(`0x6FD0B466..0x6FD0B4D2`) into
+`pPlayerData->pNpcIntro[d]->{pIntroFlags (+0x00), pWelcomeFlags (+0x04)}->pBuffer (+0x00)`:
+
+| Section offset | Size | Destination (`pPlayerData`) |
+|---|---|---|
+| `+0x04..+0x0B` | 8 | `pNpcIntro[0]->pIntroFlags->pBuffer` (`+0x60 -> *[0] -> *[0]`) |
+| `+0x0C..+0x13` | 8 | `pNpcIntro[1]->pIntroFlags->pBuffer` (`+0x64 -> *[0] -> *[0]`) |
+| `+0x14..+0x1B` | 8 | `pNpcIntro[2]->pIntroFlags->pBuffer` (`+0x68 -> *[0] -> *[0]`) |
+| `+0x1C..+0x23` | 8 | `pNpcIntro[0]->pWelcomeFlags->pBuffer` (`+0x60 -> *[1] -> *[0]`) |
+| `+0x24..+0x2B` | 8 | `pNpcIntro[1]->pWelcomeFlags->pBuffer` (`+0x64 -> *[1] -> *[0]`) |
+| `+0x2C..+0x33` | 8 | `pNpcIntro[2]->pWelcomeFlags->pBuffer` (`+0x68 -> *[1] -> *[0]`) |
+
+`0x6FC73340` does the same in a loop (`0x6FC73380..0x6FC733B9`, header failure returns `0xB`).
+Neither calls `D2Common` or `Fog` bit helpers; the bytes are loaded as stored. Its writer inverse
+is `D2Game:0x6FD0B610` (`PLAYERSAVE_WritePlrIntroSection`), which writes header `0x7701`, size
+`0x0034`, and the same six 8-byte groups.
 
 ## 6. TS kernel mapping
 
@@ -276,14 +292,18 @@ stored.
 | `D2Common:0x6FD7D140` | `QUESTRECORD_CopyBufferToRecord113c` (`src/d2kern-113c/common/quest-record.ts`) |
 | `D2Common:0x6FDB7D60` | `WAYPOINT_LoadWaypointData113c` (`src/d2kern-113c/common/waypoint.ts`) |
 | `D2Common:0x6FDB7D00` | `WAYPOINT_CopyAndValidateWaypointData113c` (same file, unchanged) |
+| `D2Game:0x6FD0B440` | `PLAYERSAVE_LoadPlrIntroSection_6FD0B440_113c` (`src/d2kern-113c/game/playersave-load-113c.ts`), called in `spawnPlayerUnitForClient` right after `PLAYER_AllocPlayerDataQuestBitBuffers_6FC576F0_113c` |
+| `D2Game:0x6FD0B610` | `PLAYERSAVE_WritePlrIntroSection_6FD0B610_113c` (`src/d2kern-113c/game/k2-w5b9-113c.ts`), invoked by `D2gsKernelBridge113c.getPlayerNpcIntroBytes` and `LocalKernelD2gsAdapter113c.exportD2s` |
 | loader loops `0x6FD0B5A1..0x6FD0B5B5`, `0x6FD0B514..0x6FD0B53B` | per-difficulty loop in `spawnPlayerUnitForClient` (`src/server/net/d2gs-kernel-bridge-113c.ts`) and the snapshot hydrate in `src/d2kern-113c/game/k4-quest-replay-113c.ts` |
 
-Before this change the bridge copied the 96 quest bytes verbatim and loaded waypoints through the
-save-direction `0x6FDB7D00` port. Neither `0x6FD7D140` nor `0x6FDB7D60`, nor any of the D2Game
-section loaders in section 2, is listed in `tools/oracle/callgraph/manifest-113c.json`, so the two
-ports carry no VA-trace hit call.
+Before this change the bridge copied the 96 quest bytes verbatim, loaded waypoints through the
+save-direction `0x6FDB7D00` port, and never loaded `.d2s 0x7701` NPC intro bytes into the kernel.
+Neither `0x6FD7D140`, `0x6FDB7D60`, nor any of the D2Game section loaders in section 2 (including
+`0x6FD0B440`) is listed in `tools/oracle/callgraph/manifest-113c.json`, so those load ports carry
+no VA-trace hit call (`0x6FD0B610` is manifest-bound and keeps its `hitD2GameVa113c(0x6FD0B610)`).
 
-Regression test: `tests/oracle/k8a/save-load-normalisation-113c.test.ts`.
+Regression tests: `tests/oracle/k8a/save-load-normalisation-113c.test.ts` and
+`tests/oracle/k9/save-load-npc-intro-113c.test.ts`.
 
 ## 7. Related behaviour that is not part of this rule
 

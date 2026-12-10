@@ -343,7 +343,10 @@ export function writeD2sSave113c(
   const tailChunks: Uint8Array[] = []
   if (isExpansion) {
     tailChunks.push(new Uint8Array([0x6a, 0x66])) // "jf"
-    if (mercSeed !== 0) {
+    // D2Game:0x6FD0D960 spawns a mercenary whenever !(dwMercExp == 0 && dwMercSeed == 0 && wMercNameId == 0),
+    // D2Game:0x6FD0C1E0 emits a 'JM' item list after 'jf' whenever pMerc != NULL, and D2Game:0x6FD0CBD0
+    // requires 'JM' immediately after 'jf' whenever pMerc != NULL (regardless of dwMercSeed == 0).
+    if (mercSeed !== 0 || mercExp !== 0 || (mercNameId & 0xffff) !== 0) {
       const mercItemList = merc?.items ?? save.mercItems ?? []
       tailChunks.push(writeItemListSection(mercItemList, tables))
     }

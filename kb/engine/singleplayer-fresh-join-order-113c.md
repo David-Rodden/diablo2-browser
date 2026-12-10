@@ -49,12 +49,15 @@
 `CLIENTS_QueuePacket` (`0x6FCAA3E0`) 钩子只在 `on_pre_frame .. on_frame` 之间生效，因此看不到握手期的包，也看不到帧更新之外
 入队的 `0x8F`、`0x95`、`0x96`、`0x18..0x1C`（仓库全部真 DLL 黄金轨迹中这 8 个 opcode 均未出现）。
 
-## 6. 尚未对齐的已知差异
+## 6. 进房帧（第 2 帧）对齐记录（`#2097`）
 
-- 进房帧（第 2 帧）的包序列：真 DLL 可观测的包中仍有 `1D`×3（紧随 `A8`）、`48`×2、`5B`、`65`、`8D`、`5A` 未由单机桥接层按同样方式发出；
-  物品 `9C`/`9D` 的下发位置也与实机（早于 `03`/`07`）不同。
-- 玩家单位字段 `dwFrameCountPrecise (+0x48) = 0x1000`、`wAnimSpeed (+0x4C) = 0x80`、`dwFlags2 (+0xC8) = 0x06000002` 尚未对齐。
-- 以上结论只在罗格营地（走位、聊天）验证过；出城战斗、拾取、NPC 交互、切换区域未验证。
+- 进房帧（第 2 帧）包序列已按真实 `D2Game.dll`（详见 `kb/engine/d2game-frame2-join-burst-113c.md`）完整对齐：
+  - `C2S 0x6B` 阶段按 `0x6FC6BCC0` → `0x6FC6B500` 顺序先发 `0x94` / 物品 `0x9C` / `0x9D`（`0x6FCBBB10`，并置 `dwFlags2 |= 0x00200000`）/ `0x7B` / `0x23`，再发 `0x03` / `0x53` / `0x07` / `0x15`，与实机抓包 `tests/fixtures/netproto/02-d2gs-town-walk-chat.d2cap` 一致。
+  - 第 2 帧由 `GAME_StepClientJoinStatesAndTimeouts`（`0x6FC4D9B0`，状态 `3 -> 4`）统一完成：`CLIENTS_UpdatePlayerRoom`（`0x6FC6B400`，含自身 `0xA8`/`0xA7` + `0x6FC988B0` 的 `1D/1E`（stat `0x0C/0x00/0x02`）+ `0x6FC6B463` 的 copy-list `1D/1E/1F` + 首次 `0x6FCF51A0(..., 1)` 的 `0x21`/`0x48`）→ `0x04 LoadDone` → 二次 `0x6FCF51A0(..., 1)` 的 `0x21`/`0x48` → `0x5B` → `0x65` → `0x8D` → `0x5A`，随后由 `GAME_ClearAllActRoomUpdateLists`（`0x6FCBD850` → `0x6FD00860`）复位帧末标志。
+  - `tools/oracle/import-play-recording.ts` 与 `tests/oracle/play/play-recording-suite-helper.ts` 已对第 2 帧启用严格门禁（缺失包数为 `0` 且真 DLL 可观测子序列顺序完全一致）。
+- 玩家单位字段已按 `D2Game:0x6FD01D90` / `0x6FD00860` 与 `D2Common:0x6FD835F0`（`UNITS_UpdateAnimFrame` 查 `AnimData.d2`）完整对齐：
+  - `dwFrameCountPrecise (+0x48)` 与 `wAnimSpeed (+0x4C)` 按职业、武器类别与 `stat 0x45 = 100` 动态计算（例如圣骑士 `play-town-walk` 为 `0x1000` / `0x80`）。
+  - `dwFlags2 (+0xC8)` 在第 2 帧末精确为资料片 `0x06000002`、经典版 `0x04000002`。
 
 ## 7. 出城战斗对拍得到的三处结论
 
@@ -122,9 +125,15 @@ CharStats 基础技能有效等级的影响未经真 DLL 验证。
 
 ## 11. 单位状态对拍、目标桶与召唤 / 近战的三处结论
 
-- **单位状态对拍**：封包相同不代表内部状态相同。`tools/oracle/rerecord-play-recordings.ts` 在每帧结束后把移植内核里的
-  玩家 / 怪物 / 飞行物 / 物品行（类别、模式、坐标、单位种子、核心属性）与真 DLL 轨迹的 `t0/t1/t3/t4` 行逐行比较，
-  第一处不同记入 `manifest.json` 的 `dllFirstStateDivergence`。13 份录像目前封包与单位状态都逐帧一致。
+- **单位状态对拍**：封包相同不代表内部状态相同。`tools/oracle/import-play-recording.ts` 的 `createUnitStateProbe`
+  （通过与 `tools/oracle/kern-replay/replay-113c.ts` 共用的 `tools/oracle/lib/kernel-frame-sampler.ts`）在每帧
+  （`F3+`）结束后对真 DLL 轨迹里的全部快照字段逐项严格对拍：`t0` 玩家（全部 22 列：8 项单位字段含 `level` +
+  `statIds` 14 项核心属性）、`t1` 怪物（全部 22 列）、`t3` 飞行物（全部 8 列）、`t4` 物品（全部 30 项标量字段 +
+  尾部 `[statId, param, value]` 三元组）、`gs`（游戏双字种子）、`st`（玩家与怪物经 `D2Common.#10871`
+  `0x6FD88520` `STATLIST_GetStatListFromUnitAndState` 在 `0..182` 范围内的全部激活状态表）、`dot`（`0x6FC9684A` /
+  `0x6FC97D12` 帧内 `stat 6` 变化事件）与 `dmg`（`0x6FCFC0B0` 伤害抗性结算后的 `att/def/hp/ret/raw[0..17]`），
+  第一处不同记入 `manifest.json` 的 `dllFirstStateDivergence`。全部 143 份录像（13 份手工 + 130 份自动化脚本）
+  在全字段状态对拍与逐帧封包对拍下均已实现 0 差异。
 - **逐帧比较规则**：一帧内两侧封包拼接后的字节流相同即视为一致（真 DLL 轨迹按单包切分，录像按发送批次切分）。
 - **玩家初始属性**：stat `0x45` 在真 DLL 第 2 帧快照里为 100；缺少它时玩家动作模式无法按时结束。
 - **C2S 目标解析**：`0x6FD003A0` 按 `(类型, GUID)` 查游戏单位哈希表，传送点（类型 5）也在其中。

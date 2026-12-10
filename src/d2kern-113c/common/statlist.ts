@@ -1881,6 +1881,10 @@ export function registerStatListRemoveProcHook113c(
   statListRemoveProcHook113c = fn
 }
 
+export function hasStatListRemoveProcHook113c(): boolean {
+  return statListRemoveProcHook113c !== null
+}
+
 export function STATLIST_RemoveSubList113c(
   m: Memory113c,
   pSubList: number,

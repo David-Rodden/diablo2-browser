@@ -85,26 +85,53 @@ Real-DLL evidence:
 Fix: `MONAI_NihlathakThink_6FCC7580_113c` (`src/d2kern-113c/game/k2-w7b3-113c.ts`) passes
 `AI_ScanOverlordMinionTargetsCallback_6FC35C40_113c` as the scan's direct callback.
 
-## Class-Of-Bug Sweep (All `AITARGET_ScanUnitsByModeTable113c` Call Sites)
+## Class-Of-Bug Sweep & Hardening (All 29 `0x6FCD17B0` Call Sites, `#2083` & `#2094`)
 
-Every call site that passes a non-zero override VA was checked for "VA only, no direct callback":
+`D2Game.dll@0x6FD1B588` defines the 14-entry scan mode table `(mode, defaultCb)` used by
+`AITARGET_ScanUnitsByModeTable` (`0x6FCD17B0`):
 
-| Call site | Override VA | Direct callback passed? | Registry / switch coverage |
-| --- | --- | --- | --- |
-| `k2-w7b3-113c.ts` Nihlathak (`0x6FCC7580`) | `0x6FC35C40` | **yes (fixed)** | previously only after an Overlord think |
-| `k2-w7b1-113c.ts` Overlord (`0x6FC37CB0`) | `0x6FC35C40` | no | registered on the line before the scan |
-| `k2-w7b3-113c.ts` (`0x6FCC39E0` scan) | `0x6FCC39E0` | no | registered at kernel install (`k4-quest-replay-113c.ts`) |
-| `ai-fallen-113c.ts` | `0x6FC9BD50` | no | registered at kernel install |
-| `town-npc-ai-113c.ts` | `0x6FD11A90` | no | built-in `dispatchAiTargetCallback` case |
-| `k2-w5b6-113c.ts`, `k2-w6b3-113c.ts` wrappers | caller-supplied | n/a | run their own candidate loop when the base scan returns `0` |
-| `k2-w3b1`, `k2-w4b1`, `k2-w4b4` (×2), `k2-w4b7`, `k2-w5b1`, `k2-w9b1`, `k2-w12b1`, `k2-w13b1` | various | yes | — |
+| Index | Mode | `defaultCb` | Kernel implementation |
+| ---: | ---: | --- | --- |
+| `0`, `1`, `13` | `0` (`0x6FCD0720` adjacent rooms) | `0` (override) | caller-supplied `overrideCb` |
+| `2` | `1` (`0x6FCD11A0` room clients) | `0` (override) | `0x6FD11A90` built-in in `dispatchAiTargetCallback` |
+| `3` | `0` | `0x6FCD14B0` | built-in `case 3` / `0x6FCD14B0` in `dispatchAiTargetCallback` (`#2094`) |
+| `4` | `0` | `0x6FCD0E30` | built-in `case 4` / `0x6FCD0E30` in `dispatchAiTargetCallback` |
+| `5` | `2` (`0x6FCD0CE0` non-town w/ players) | `0x6FCD1660` | top-level registration (`5` & `0x6FCD1660`) in `k2-real-s2c-combat-113c.ts` |
+| `6` | `0` | `0x6FCD15E0` | top-level registration (`6` & `0x6FCD15E0`) in `k2-w5b3-113c.ts` |
+| `7` | `0` | `0x6FCD1580` | top-level registration (`7` & `0x6FCD1580`) in `k2-w5b3-113c.ts` |
+| `8` | `0` | `0x6FCD0DF0` | built-in in `dispatchAiTargetCallback` |
+| `9` | `3` (`0x6FCD1320` pack members -> `0x6FCD06F0`) | `0x6FCD12B0` | built-in in `MONAI_InvokeUnitFindFilterIfUnmatched_6FCD06F0_113c` |
+| `10` | `3` | `0` (override) | `MONAI_InvokeUnitFindFilterIfUnmatched_6FCD06F0_113c` |
+| `11` | `2` | `0x6FCD1520` | built-in in `dispatchAiTargetCallback` |
+| `12` | `0` | `0x6FCD0DB0` | built-in in `dispatchAiTargetCallback` |
 
-Nihlathak was the only site whose callback could be unregistered at call time. The registry's silent
-`0` for an unknown VA itself is unchanged (two wrapper scans depend on it); hardening it is tracked
-in Gitea `#2094`.
+Every one of the 29 `call 0x6fcd17b0` sites in `D2Game.dll` is now directly or statically wired
+without relying on lazy `installK4QuestReplay113c()` registration (`#2094`):
+
+| Call site | Override / Default VA | Direct / Static Wiring (`#2094`) |
+| --- | --- | --- |
+| `k2-w7b3-113c.ts` Nihlathak (`0x6FCC7580`) | `0x6FC35C40` | direct `overrideCb` (`#2083`) |
+| `k2-w7b1-113c.ts` Overlord (`0x6FC37CB0`) | `0x6FC35C40` | direct `overrideCb` (lazy register removed, `#2094`) |
+| `k2-w7b3-113c.ts` Worldstone (`0x6FCC7410`) | `0x6FCC39E0` | direct `overrideCb` (`#2094`) |
+| `ai-fallen-113c.ts` Shaman (`0x6FCA91E0`) | `0x6FC9BD50` / mode `9` (`0x6FCD12B0`) | direct `overrideCb` + static `dispatchAiTargetCallback` case (`#2094`) |
+| `k2-w5b6-113c.ts` Baal Throne (`0x6FCC84A6`) | mode `3` (`0x6FCD14B0`) | static `case 3` / `0x6FCD14B0` in `dispatchAiTargetCallback` (`#2094`) |
+| `k2-w5b6-113c.ts` `scanAdjacentRoomUnitsWithCb` (`0x6FC9BB00`, `0x6FC9BC70`) | caller-supplied | direct `overrideCb`; duplicate manual loop & `pRoom + 0x30` bug removed (`#2094`) |
+| `k2-w6b3-113c.ts` `scanUnitsByModeWithCb113c` (`0x6FC35660`, `0x6FCBCA00`, `0x6FC9B9F0`, `0x6FC9BA40`, `0x6FC9BB90`) | caller-supplied | direct `overrideCb`; duplicate manual loop removed (`#2094`) |
+| `town-npc-ai-113c.ts` (`0x6FD130F6`) | `0x6FD11A90` | built-in `dispatchAiTargetCallback` case |
+| `k2-w3b1`, `k2-w4b1`, `k2-w4b4` (×2), `k2-w4b7`, `k2-w5b1`, `k2-w9b1`, `k2-w12b1`, `k2-w13b1` | various | direct `overrideCb` |
+
+Hardened dispatchers (`#2094`):
+- `dispatchAiTargetCallback` (`src/d2kern-113c/game/town-runtime-gap-113c.ts`) throws loudly on any
+  unregistered non-zero callback VA instead of returning `0`.
+- `MONAI_InvokeUnitFindFilterIfUnmatched_6FCD06F0_113c` (`src/d2kern-113c/game/k2-w2b5-113c.ts`)
+  and `MONAI_ForEachUnitInAdjacentRooms_6FCD0720_113c` /
+  `MONAI_ForEachUnitInNonTownAdjacentRoomsWithPlayer_6FCD0CE0_113c` (`k2-w4b7-113c.ts`) throw
+  loudly on any unregistered non-zero filter/callback VA while preserving `0` no-op semantics.
 
 ## Regression Test
 
 `tests/oracle/k8b/a5g3-kernel-parity-113c.test.ts` replays the real `a5g3-a5q4-nihlathak-personalize`
 inputs and requires the kernel to emit every real-DLL `S2C 0x4C` skill-`0x0127` cast by unit class
-`526` on the DLL's frame, in a game that contains no Overlord.
+`526` on the DLL's frame, in a game that contains no Overlord, and verifies live execution throwing
+on unregistered non-zero AI callbacks in both `dispatchAiTargetCallback` and
+`MONAI_InvokeUnitFindFilterIfUnmatched_6FCD06F0_113c`.

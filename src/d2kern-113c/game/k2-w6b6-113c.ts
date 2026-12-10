@@ -2701,6 +2701,8 @@ export function PLAYERSTATS_ResetBaseAttributesToCharStats_6FD0AF80_113c(
 export function PLAYERSAVE_ApplyLoadedStatFixups_6FD0CC90_113c(
   m: D2KernMemory113c,
   pPlayerUnit: number,
+  savedHp?: number,
+  savedMana?: number,
 ): void {
   const nGold = STATLIST_GetUnitStat113c(m, pPlayerUnit, 0x0e, 0) | 0
   if (nGold < 0 || nGold > (STATLIST_GetUnitGoldBankLimit113c(m, pPlayerUnit) | 0)) {
@@ -2711,6 +2713,16 @@ export function PLAYERSAVE_ApplyLoadedStatFixups_6FD0CC90_113c(
     if (pPlayerUnit !== 0) STATLIST_SetUnitStat113c(m, pPlayerUnit, 0x0f, 0, 0)
   }
   STATLIST_SetUnitStat113c(m, pPlayerUnit, 0x0a, STATLIST_GetMaxStaminaFromUnit113c(m, pPlayerUnit) | 0, 0)
+
+  // `0x6FD0CE9B..0x6FD0CEB8`: restore pre-item-equip saved HP (`stat 6`) and Mana (`stat 8`)
+  // captured at `0x6FD0DC3C` / `0x6FD0DC49` in `0x6FD0DB50` so `0x6FCF9470`'s `scaleResourceStat`
+  // during initial equipment load does not refill depleted vitals to the new item-boosted max.
+  if (savedHp !== undefined && pPlayerUnit !== 0) {
+    STATLIST_SetUnitStat113c(m, pPlayerUnit, 0x06, savedHp | 0, 0)
+  }
+  if (savedMana !== undefined && pPlayerUnit !== 0) {
+    STATLIST_SetUnitStat113c(m, pPlayerUnit, 0x08, savedMana | 0, 0)
+  }
 
   const nClass = pPlayerUnit !== 0 ? (m.u32((pPlayerUnit + 0x04) >>> 0) | 0) : -1
   const nLevel = STATLIST_GetUnitBaseStat113c(m, pPlayerUnit, 0x0c, 0) | 0

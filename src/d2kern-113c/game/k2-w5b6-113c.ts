@@ -1234,38 +1234,17 @@ function scanAdjacentRoomUnitsWithCb(
   pfnVa: number,
   cb: (mem: D2KernMemory113c, pOrigin: number, pCand: number, ctx: number) => number,
 ): number {
-  const baseRes = AITARGET_ScanUnitsByModeTable113c(
-    m,
-    nScanIndex,
-    pCtx >>> 0,
-    pGame >>> 0,
-    pOriginUnit >>> 0,
-    pfnVa >>> 0,
-  ) | 0
-  if (baseRes !== 0) return baseRes
-  const pRoom = UNITS_GetRoom113c(m, pOriginUnit >>> 0) >>> 0
-  if (pRoom === 0) return 0
-  const ppRoomsNear = m.u32(pRoom) >>> 0
-  const nRoomsNear = m.u32((pRoom + 0x30) >>> 0) >>> 0
-  if (ppRoomsNear !== 0 && nRoomsNear > 0) {
-    for (let i = 0; i < nRoomsNear; i++) {
-      const pAdjRoom = m.u32((ppRoomsNear + i * 4) >>> 0) >>> 0
-      let pCand = pAdjRoom !== 0 ? m.u32((pAdjRoom + 0x74) >>> 0) >>> 0 : 0
-      while (pCand !== 0) {
-        const r = cb(m, pOriginUnit >>> 0, pCand, pCtx >>> 0) | 0
-        if (r !== 0) return r
-        pCand = m.u32((pCand + 0xe8) >>> 0) >>> 0
-      }
-    }
-  } else {
-    let pCand = m.u32((pRoom + 0x74) >>> 0) >>> 0
-    while (pCand !== 0) {
-      const r = cb(m, pOriginUnit >>> 0, pCand, pCtx >>> 0) | 0
-      if (r !== 0) return r
-      pCand = m.u32((pCand + 0xe8) >>> 0) >>> 0
-    }
-  }
-  return 0
+  return (
+    AITARGET_ScanUnitsByModeTable113c(
+      m,
+      nScanIndex,
+      pCtx >>> 0,
+      pGame >>> 0,
+      pOriginUnit >>> 0,
+      pfnVa >>> 0,
+      (mem, _pg, origin, cand, ctx) => cb(mem, origin, cand, ctx),
+    ) | 0
+  )
 }
 
 function findMonsterByGuidInGameHash(m: D2KernMemory113c, pGame: number, guid: number): number {

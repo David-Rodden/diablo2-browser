@@ -27,10 +27,10 @@ import { createAreaBootstrapResolver } from '../../../src/server/world/area-boot
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import {
   ACT_GROUP_IDS_BY_SCOPE,
-  ALL_CATALOG_GROUP_IDS,
+  ALL_BOT_RECORDING_GROUP_IDS,
   groupToActShard,
-  type ActShardId,
-  type CatalogGroupId,
+  type BotRecordingGroupId,
+  type BotShardId,
 } from '../../../tools/oracle/act-catalog-schema.ts'
 import {
   PLAY_RECORDING_FIRST_LOCKSTEP_FRAME,
@@ -60,17 +60,22 @@ export interface EntryVerificationOutcome {
 }
 
 /**
- * Exact disjoint per-Act shard partition covering all 23 K7/K8 catalog groups.
+ * Exact disjoint per-Act & K9 shard partition covering all 23 K7/K8 catalog groups plus the 4 K9
+ * recording groups (`K9-SKILLS`, `K9-EXP`, `K9-CORE`, `K9-QUESTS`).
  * Every entry in `tests/fixtures/oracle/play/bot-recordings/manifest.json` must belong
  * to exactly one shard below (verified by `play-recordings-113c.test.ts`).
  */
-export const BOT_SHARD_GROUPS: Readonly<Record<ActShardId, readonly CatalogGroupId[]>> = {
+export const BOT_SHARD_GROUPS: Readonly<Record<BotShardId, readonly BotRecordingGroupId[]>> = {
   act1: ACT_GROUP_IDS_BY_SCOPE[1],
   act2: ACT_GROUP_IDS_BY_SCOPE[2],
   act3: ACT_GROUP_IDS_BY_SCOPE[3],
   act4: ACT_GROUP_IDS_BY_SCOPE[4],
   act5: ACT_GROUP_IDS_BY_SCOPE[5],
   cow: ACT_GROUP_IDS_BY_SCOPE.cow,
+  'k9-skills': ['K9-SKILLS'],
+  'k9-exp': ['K9-EXP'],
+  'k9-core': ['K9-CORE'],
+  'k9-quests': ['K9-QUESTS'],
 }
 
 /** Raised by every verification in this helper; the message names the violated invariant. */
@@ -204,13 +209,15 @@ export async function assertPlayRecordingEntry(
   const probe = createUnitStateProbe(oracleText)
   const replay = replayPlayRecording113c(bundle, {
     resolveAreaBootstrap,
+    onBeforeReplay: probe.onBeforeReplay,
     onFrame: probe.onFrame,
+    onAfterReplay: probe.onAfterReplay,
   })
   requireThat(
     replay.firstMismatch === null,
     `${n}: TS kernel replay mismatch: ${describeValue(replay.firstMismatch)}`,
   )
-  const stateDiv = probe.first()
+  const stateDiv = probe.finish()
   const actualStateDiv = stateDiv === null ? null : stateDiv.frame
   requireSame(
     replay.framesStepped,
@@ -229,6 +236,16 @@ export async function assertPlayRecordingEntry(
     )
     if (entry.dllFirstDivergence === null) {
       requireSame(cmp.matchingFrames, cmp.framesCompared, `${n}: matching vs compared frames`)
+      requireSame(
+        cmp.joinOraclePacketsMissingFromRecording,
+        0,
+        `${n}: F2 join-burst missing packets (${describeValue(cmp.joinOracleMissingPackets.slice(0, 8))})`,
+      )
+      requireSame(
+        cmp.joinOracleOrderMatches,
+        true,
+        `${n}: F2 join-burst observable order (${describeValue(cmp.joinFirstOrderMismatch)})`,
+      )
     }
     requireSame(actualStateDiv, entry.dllFirstStateDivergence, `${n}: dllFirstStateDivergence`)
     requireThat(
@@ -256,6 +273,16 @@ export async function assertPlayRecordingEntry(
         `${n}: first unit-state divergence of a zero-divergence entry`,
       )
       requireSame(cmp.matchingFrames, cmp.framesCompared, `${n}: matching vs compared frames`)
+      requireSame(
+        cmp.joinOraclePacketsMissingFromRecording,
+        0,
+        `${n}: F2 join-burst missing packets (${describeValue(cmp.joinOracleMissingPackets.slice(0, 8))})`,
+      )
+      requireSame(
+        cmp.joinOracleOrderMatches,
+        true,
+        `${n}: F2 join-burst observable order (${describeValue(cmp.joinFirstOrderMismatch)})`,
+      )
     } else {
       // Null-safe non-regression gate on BOTH S2C packets and unit state.
       requireThat(
@@ -281,7 +308,7 @@ export async function assertPlayRecordingEntry(
 }
 
 /**
- * Verify that `BOT_SHARD_GROUPS` is an exact disjoint partition of `ALL_CATALOG_GROUP_IDS`
+ * Verify that `BOT_SHARD_GROUPS` is an exact disjoint partition of `ALL_BOT_RECORDING_GROUP_IDS`
  * and that every recording in a bot manifest maps to exactly one shard (preventing any
  * committed bot recording from silently falling through un-tested).
  */
@@ -289,9 +316,9 @@ export function assertBotShardExhaustivenessAndDisjointness(
   recordings: readonly PlayRecordingManifestEntry[],
 ): void {
   const shardEntries = Object.entries(BOT_SHARD_GROUPS) as Array<
-    [ActShardId, readonly CatalogGroupId[]]
+    [BotShardId, readonly BotRecordingGroupId[]]
   >
-  const seenGroupToShard = new Map<string, ActShardId>()
+  const seenGroupToShard = new Map<string, BotShardId>()
   for (const [shardId, groups] of shardEntries) {
     for (const group of groups) {
       requireThat(!seenGroupToShard.has(group), `Duplicate group "${group}" across BOT_SHARD_GROUPS`)
@@ -301,8 +328,8 @@ export function assertBotShardExhaustivenessAndDisjointness(
   }
   requireSameList(
     [...seenGroupToShard.keys()].sort(),
-    [...ALL_CATALOG_GROUP_IDS].sort(),
-    'BOT_SHARD_GROUPS groups vs ALL_CATALOG_GROUP_IDS',
+    [...ALL_BOT_RECORDING_GROUP_IDS].sort(),
+    'BOT_SHARD_GROUPS groups vs ALL_BOT_RECORDING_GROUP_IDS',
   )
 
   for (const entry of recordings) {
@@ -311,7 +338,7 @@ export function assertBotShardExhaustivenessAndDisjointness(
       `Bot recording "${entry.name}" must specify a catalog group so a sharded Vitest file executes it`,
     )
     const matchingShards = shardEntries
-      .filter(([, groups]) => groups.includes(entry.group as CatalogGroupId))
+      .filter(([, groups]) => groups.includes(entry.group as BotRecordingGroupId))
       .map(([shardId]) => shardId)
     requireThat(
       matchingShards.length === 1,

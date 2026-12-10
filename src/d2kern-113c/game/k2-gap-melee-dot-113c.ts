@@ -6,6 +6,7 @@
  * and zero permissive fallbacks.
  */
 import type { Memory113c, SparseMemory113c } from '../mem/sparse-memory.ts'
+import { getFrameDotObserver113c } from './frame-observers-113c.ts'
 import {
   D2DamageStrc,
   D2EventStrc,
@@ -116,6 +117,7 @@ import {
   STATLIST_SetState113c,
   STATLIST_SetUnitStat113c,
   STATLIST_UnlinkSubList113c,
+  hasStatListRemoveProcHook113c,
 } from '../common/statlist.ts'
 import {
   UNIT_GetAlignment113c,
@@ -939,7 +941,7 @@ function buildMeleeDotCombatHooks(hooks?: K2GapMeleeDotHooks113c): SUnitDmgHooks
           pg,
           def,
           mode,
-          mode === 6 || mode === 13 ? (pTarget !== undefined ? pTarget : 0) : 0,
+          mode === 13 ? (pTarget !== undefined ? pTarget : 0) : 0,
           0,
           0,
         )
@@ -1222,7 +1224,11 @@ export function dispatchUnlinkedCurseRemoveProc113c(
   }
 }
 
-/** Unlinks `pSub` via `STATLIST_UnlinkSubList113c` AND executes `D2Common:0x6FD8A5A7` `fpRemove(pUnit, dwStateNo, pSub)`. */
+/**
+ * Unlinks `pSub` via `STATLIST_UnlinkSubList113c` AND executes `D2Common:0x6FD8A5A7`
+ * `fpRemove(pUnit, dwStateNo, pSub)` as a fallback only when no D2Common-level
+ * `statListRemoveProcHook113c` is registered (preventing double dispatch).
+ */
 function unlinkSubListWithRemoveProc113c(
   m: Memory113c,
   pTargetUnit: number,
@@ -1231,11 +1237,18 @@ function unlinkSubListWithRemoveProc113c(
 ): void {
   const s = pSub >>> 0
   if (s === 0) return
-  const savedUnit = m.get(s, D2StatListStrc.pUnit) !== 0 ? m.get(s, D2StatListStrc.pUnit) : (pTargetUnit >>> 0)
-  const fpRemove = m.get(s, D2StatListStrc.fpRemove)
-  const dwStateNo = m.get(s, D2StatListStrc.dwStateNo) | 0
+  const hookInstalled = hasStatListRemoveProcHook113c()
+  const savedUnit = hookInstalled
+    ? 0
+    : m.get(s, D2StatListStrc.pUnit) !== 0
+      ? m.get(s, D2StatListStrc.pUnit)
+      : (pTargetUnit >>> 0)
+  const fpRemove = hookInstalled ? 0 : m.get(s, D2StatListStrc.fpRemove)
+  const dwStateNo = hookInstalled ? 0 : (m.get(s, D2StatListStrc.dwStateNo) | 0)
   STATLIST_UnlinkSubList113c(m, pTargetUnit, s)
-  dispatchUnlinkedCurseRemoveProc113c(m, savedUnit, dwStateNo, fpRemove, s, hooks)
+  if (!hookInstalled) {
+    dispatchUnlinkedCurseRemoveProc113c(m, savedUnit, dwStateNo, fpRemove, s, hooks)
+  }
 }
 
 /**
@@ -2812,7 +2825,13 @@ export function MONSTER_Event03_RegenAndPoisonTick113c(
   if (ediHp < 1) {
     ediHp = 0
   }
+  const dotObs = getFrameDotObserver113c()
+  const hp0BeforeSet =
+    dotObs !== null && esi !== 0 ? (STATLIST_GetUnitStat113c(m, esi, 0x06, 0) | 0) : ediHp
   STATLIST_SetUnitStat113c(m, esi, 0x06, ediHp, 0)
+  if (dotObs !== null && esi !== 0 && ediHp !== hp0BeforeSet) {
+    dotObs([m.u32(esi) | 0, m.u32((esi + 0x0c) >>> 0) >>> 0, hp0BeforeSet, ediHp])
+  }
 
   const oldPct = STATLIST_GetUnitStat113c(m, esi, 0x160, 0) & 0xff
   const newPct = calcUnitLifePct128_113c(m, esi) & 0xff

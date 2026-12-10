@@ -22,13 +22,45 @@ import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
+import { UNITS_GetPlayerData113c } from '../../../src/d2kern-113c/common/composit.ts'
+import {
+  STATES_CheckState113c,
+  STATES_ToggleGfxStateFlag113c,
+  STATLIST_AllocList113c,
+  STATLIST_GetMaxStaminaFromUnit113c,
+  STATLIST_GetUnitStat113c,
+  STATLIST_MergeStatLists113c,
+  STATLIST_SetExpireFrame113c,
+  STATLIST_SetStatRemoveProc113c,
+  STATLIST_SetState113c,
+  STATLIST_SetUnitStat113c,
+  STATLIST_UnlinkSubList113c,
+  hasStatListRemoveProcHook113c,
+  registerStatListRemoveProcHook113c,
+} from '../../../src/d2kern-113c/common/statlist.ts'
+import {
+  MONSTER_Event12_ExpireTimedStats113c,
+  MONSTER_ExpireDeathStateSubLists113c,
+} from '../../../src/d2kern-113c/game/k2-gap-melee-dot-113c.ts'
+import { PETS_AllocAndInitPlayerPetTable_6FCB7120_113c } from '../../../src/d2kern-113c/game/k2-w10b1-113c.ts'
+import { MONAI_InvokeUnitFindFilterIfUnmatched_6FCD06F0_113c } from '../../../src/d2kern-113c/game/k2-w2b5-113c.ts'
 import { dispatchK4QuestTimer113c } from '../../../src/d2kern-113c/game/k4-quest-replay-113c.ts'
-import type { Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+import {
+  dispatchKernelCustomStatListRemoveProc113c,
+  ensureKernelRuntimeHooksRegistered113c,
+} from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
+import {
+  AITARGET_ScanUnitsByModeTable113c,
+  dispatchAiTargetCallback,
+} from '../../../src/d2kern-113c/game/town-runtime-gap-113c.ts'
+import { D2GameStrc, D2StatListStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+import type { Memory113c, SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
 import { parseD2CapJsonl } from '../../../src/netproto/index.ts'
 import {
+  LocalKernelD2gsAdapter113c,
   parsePlayRecordingBundle113c,
   replayPlayRecording113c,
-  type LocalKernelD2gsAdapter113c,
 } from '../../../src/server/index.ts'
 import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
@@ -51,10 +83,11 @@ const QUEST_TIMER_CALLBACK_VAS_113C: readonly number[] = [
   0x6fce6af0, 0x6fce94e0, 0x6fd057d0, 0x6fd068b0, 0x6fd08f30,
 ]
 
-/** `fpRemove` callbacks owned by the D2Common-level stat-list hook of the replay kernel. */
-const HOOK_FP_REMOVE_VAS_113C: readonly number[] = [
-  0x6fc2c000, 0x6fc47190, 0x6fc62290, 0x6fc622b0, 0x6fc64a60, 0x6fc8a900, 0x6fc8a930, 0x6fcb0f00,
-  0x6fcb0f10, 0x6fcbf7a0, 0x6fceb1a0,
+/** All 20 `fpRemove` callbacks swept from 1.13c `D2Game.dll` (`D2Common.#10911` + `0x6FCC00B0`). */
+const ALL_FP_REMOVE_VAS_113C: readonly number[] = [
+  0x6fc2c000, 0x6fc47190, 0x6fc58e60, 0x6fc62290, 0x6fc622b0, 0x6fc64a60, 0x6fc6eb90, 0x6fc6ebe0,
+  0x6fc70130, 0x6fc8a900, 0x6fc8a930, 0x6fcb0f00, 0x6fcb0f10, 0x6fcb14f0, 0x6fcb8450, 0x6fcb8950,
+  0x6fcbf7a0, 0x6fceb1a0, 0x6fcfb4c0, 0x6fcfbd90,
 ]
 
 interface OracleRow {
@@ -76,13 +109,25 @@ function readOracleRows(name: string): OracleRow[] {
   return out
 }
 
-function functionSource(file: string, signature: string): string {
-  const src = readFileSync(resolve(REPO_ROOT, file), 'utf8')
-  const start = src.indexOf(signature)
-  expect(start, `${signature} not found in ${file}`).toBeGreaterThanOrEqual(0)
-  const end = src.indexOf('\n}\n', start)
-  expect(end).toBeGreaterThan(start)
-  return src.slice(start, end)
+function formatD2GameVa(va: number): string {
+  return `D2Game:0x${(va >>> 0).toString(16).toUpperCase().padStart(8, '0')}`
+}
+
+function attachStatListWithFpRemove(
+  m: Memory113c,
+  pUnit: number,
+  stateId: number,
+  fpRemove: number,
+  expireFrame: number,
+  flags = 0x02,
+): number {
+  const pSub = STATLIST_AllocList113c(m, flags, 0, 0, 0, expireFrame) >>> 0
+  STATLIST_SetState113c(m, pSub, stateId)
+  STATLIST_SetExpireFrame113c(m, pSub, expireFrame)
+  STATLIST_SetStatRemoveProc113c(m, pSub, fpRemove >>> 0)
+  STATLIST_MergeStatLists113c(m, pUnit, pSub, 1)
+  STATES_ToggleGfxStateFlag113c(m, pUnit, stateId, 1)
+  return pSub
 }
 
 function sortedHex(vas: Iterable<number>): string[] {
@@ -150,16 +195,57 @@ describe('[#2083] S2C 0x21 UpdateSkill trailing byte +0xB (0x6FCAD5F0 stack resi
   })
 })
 
-describe('[#2083] quest timer dispatcher covers all 21 D2Game 0x6FC53AF0 callbacks', () => {
-  it('dispatches exactly the 21 swept callback VAs', () => {
-    const body = functionSource(
-      'src/d2kern-113c/game/k4-quest-replay-113c.ts',
-      'export function dispatchK4QuestTimer113c(',
-    )
-    const cases = new Set<number>()
-    for (const match of body.matchAll(/case (0x[0-9a-f]{8}):/g)) cases.add(Number(match[1]))
-    expect(sortedHex(cases)).toEqual(sortedHex(QUEST_TIMER_CALLBACK_VAS_113C))
+describe('[#2083/#2094] quest timer dispatcher covers all 21 D2Game 0x6FC53AF0 callbacks', () => {
+  it('executes every one of the 21 swept callback VAs through dispatchK4QuestTimer113c', () => {
+    const adapter = new LocalKernelD2gsAdapter113c({ areaId: 1, x: 5096, y: 5042, classId: 1 })
+    const m = adapter.bridge.m
+    const pGame = adapter.bridge.pGame
     expect(QUEST_TIMER_CALLBACK_VAS_113C).toHaveLength(21)
+
+    for (const va of QUEST_TIMER_CALLBACK_VAS_113C) {
+      const pQuestData = m.alloc(0x80) >>> 0
+      const pQuestDataEx = m.alloc(0x200) >>> 0
+      m.setU32((pQuestData + 0x04) >>> 0, pGame >>> 0)
+      m.setU32((pQuestData + 0x18) >>> 0, pQuestDataEx >>> 0)
+      beginVaTrace113c()
+      let hits: Set<string>
+      try {
+        try {
+          dispatchK4QuestTimer113c(m, va, pGame, pQuestData)
+        } catch (err) {
+          // A callback may assert on quest-specific state, but must NEVER fail as unported.
+          expect(String(err)).not.toMatch(/unported quest timer callback/)
+        }
+      } finally {
+        hits = endVaTrace113c()
+      }
+      expect(hits.has(formatD2GameVa(va)), `Expected live execution of ${formatD2GameVa(va)}`).toBe(
+        true,
+      )
+    }
+  })
+
+  it('[#2094] 0x6FC83D20 (A1Q3 timer) promotes bState 0 -> 1 and preserves non-zero bState', () => {
+    const adapter = new LocalKernelD2gsAdapter113c({ areaId: 1, x: 5096, y: 5042, classId: 1 })
+    const m = adapter.bridge.m
+    const pGame = adapter.bridge.pGame
+    const pQuestData = m.alloc(0x40) >>> 0
+    m.setU32((pQuestData + 0x04) >>> 0, pGame >>> 0)
+    m.setU8((pQuestData + 0x0c) >>> 0, 0)
+    m.setU32(0x6fd31c20, 0)
+
+    beginVaTrace113c()
+    const rc0 = dispatchK4QuestTimer113c(m, 0x6fc83d20, pGame, pQuestData)
+    const hits = endVaTrace113c()
+    expect(rc0).toBe(1)
+    expect(m.u8((pQuestData + 0x0c) >>> 0)).toBe(1)
+    expect(hits.has(formatD2GameVa(0x6fc83d20))).toBe(true)
+
+    // Non-zero bState must stay untouched while still returning 1 (free timer node).
+    m.setU8((pQuestData + 0x0c) >>> 0, 2)
+    const rc1 = dispatchK4QuestTimer113c(m, 0x6fc83d20, pGame, pQuestData)
+    expect(rc1).toBe(1)
+    expect(m.u8((pQuestData + 0x0c) >>> 0)).toBe(2)
   })
 
   it('throws on an unported timer callback instead of silently re-arming it', () => {
@@ -215,24 +301,348 @@ describe('[#2083] quest timer dispatcher covers all 21 D2Game 0x6FC53AF0 callbac
   )
 })
 
-describe('[#2083] stat-list fpRemove hook dispatches the swept D2Game callbacks', () => {
-  it('owns the 11 first-layer fpRemove VAs incl. 0x6FC2C000 / 0x6FC8A900 / 0x6FC8A930 / 0x6FCEB1A0', () => {
-    const body = functionSource(
-      'src/d2kern-113c/game/replay-kernel-113c.ts',
-      'function dispatchKernelCustomStatListRemoveProc113c(',
+describe('[#2083/#2094] unified stat-list fpRemove hook dispatches all 20 swept D2Game callbacks once', () => {
+  it('dispatches every one of the 20 fpRemove VAs exactly once across direct unlink, timed expiry, and death cleanup', () => {
+    ensureKernelRuntimeHooksRegistered113c()
+    expect(hasStatListRemoveProcHook113c()).toBe(true)
+    expect(ALL_FP_REMOVE_VAS_113C).toHaveLength(20)
+
+    const adapter = new LocalKernelD2gsAdapter113c({ areaId: 4, x: 5258, y: 5258, classId: 1 })
+    const bridge = adapter.bridge
+    const m = bridge.m
+    const pGame = bridge.pGame
+    const curFrame = m.get(pGame, D2GameStrc.dwGameFrame) >>> 0
+
+    // Spy wrapper around the single authoritative dispatcher to count exact invocations per unlink.
+    const hookCounts = new Map<number, number>()
+    registerStatListRemoveProcHook113c((mem, fpRemove, pUnit, stateNo, pStatList) => {
+      const key = fpRemove >>> 0
+      hookCounts.set(key, (hookCounts.get(key) ?? 0) + 1)
+      dispatchKernelCustomStatListRemoveProc113c(mem, fpRemove, pUnit, stateNo, pStatList)
+    })
+
+    try {
+      // 1. Direct STATLIST_UnlinkSubList113c path for all 20 VAs (proving none of the 9 Layer-2/3 VAs are dropped).
+      for (let i = 0; i < ALL_FP_REMOVE_VAS_113C.length; i++) {
+        const va = ALL_FP_REMOVE_VAS_113C[i]!
+        const { pMonster } = bridge.createKernelMonsterInRoom({
+          classId: 53,
+          x: 5260 + (i % 4),
+          y: 5258 + Math.floor(i / 4),
+          hp: 100,
+          maxHp: 100,
+        })
+        const stateId = 0x35
+        const pSub = attachStatListWithFpRemove(m, pMonster, stateId, va, curFrame + 10)
+        hookCounts.clear()
+        beginVaTrace113c()
+        STATLIST_UnlinkSubList113c(m, pMonster, pSub)
+        const hits = endVaTrace113c()
+
+        expect(hookCounts.get(va), `direct unlink count for ${formatD2GameVa(va)}`).toBe(1)
+        expect(
+          hits.has(formatD2GameVa(va)),
+          `direct unlink VA hit for ${formatD2GameVa(va)}`,
+        ).toBe(true)
+      }
+
+      // 2. Timed expiry (MONSTER_Event12_ExpireTimedStats113c -> unlinkSubListWithRemoveProc113c)
+      //    for all 20 VAs: fires hook EXACTLY once (fixing 0x6FCBF7A0 double-call) and 0 Layer-3 fallbacks.
+      let fallbackCalls = 0
+      const spyHooks = {
+        onStatRemoveProc: () => {
+          fallbackCalls++
+        },
+      }
+      for (let i = 0; i < ALL_FP_REMOVE_VAS_113C.length; i++) {
+        const va = ALL_FP_REMOVE_VAS_113C[i]!
+        const { pMonster } = bridge.createKernelMonsterInRoom({
+          classId: 53,
+          x: 5264 + (i % 4),
+          y: 5258 + Math.floor(i / 4),
+          hp: 100,
+          maxHp: 100,
+        })
+        const stateId = 0x35
+        attachStatListWithFpRemove(m, pMonster, stateId, va, curFrame)
+        hookCounts.clear()
+        fallbackCalls = 0
+        beginVaTrace113c()
+        MONSTER_Event12_ExpireTimedStats113c(m, pGame, pMonster, 0, 0, spyHooks)
+        const hits = endVaTrace113c()
+
+        expect(hookCounts.get(va), `timed expiry count for ${formatD2GameVa(va)}`).toBe(1)
+        expect(fallbackCalls, `Layer-3 fallback must not re-fire for ${formatD2GameVa(va)}`).toBe(0)
+        expect(
+          hits.has(formatD2GameVa(va)),
+          `timed expiry VA hit for ${formatD2GameVa(va)}`,
+        ).toBe(true)
+      }
+
+      // 3. Death cleanup (MONSTER_ExpireDeathStateSubLists113c -> unlinkSubListWithRemoveProc113c)
+      //    for 0x6FCBF7A0 and Layer-2/3 VAs: fires EXACTLY once.
+      for (const va of [0x6fcbf7a0, 0x6fc58e60, 0x6fcfb4c0, 0x6fcfbd90, 0x6fcb14f0, 0x6fcb8950]) {
+        const { pMonster } = bridge.createKernelMonsterInRoom({
+          classId: 53,
+          x: 5262,
+          y: 5262,
+          hp: 100,
+          maxHp: 100,
+        })
+        attachStatListWithFpRemove(m, pMonster, 0x35, va, curFrame + 50)
+        hookCounts.clear()
+        fallbackCalls = 0
+        beginVaTrace113c()
+        MONSTER_ExpireDeathStateSubLists113c(m, pMonster, spyHooks)
+        const hits = endVaTrace113c()
+
+        expect(hookCounts.get(va), `death cleanup count for ${formatD2GameVa(va)}`).toBe(1)
+        expect(fallbackCalls).toBe(0)
+        expect(hits.has(formatD2GameVa(va))).toBe(true)
+      }
+    } finally {
+      registerStatListRemoveProcHook113c(dispatchKernelCustomStatListRemoveProc113c)
+    }
+  })
+
+  it('[#2094] throws loudly on an unknown non-zero fpRemove VA (both direct and via STATLIST_UnlinkSubList113c)', () => {
+    ensureKernelRuntimeHooksRegistered113c()
+    const adapter = new LocalKernelD2gsAdapter113c({ areaId: 4, x: 5258, y: 5258, classId: 1 })
+    const m = adapter.bridge.m
+    const pPlayer = adapter.handle.getPlayerPtr()
+
+    expect(() =>
+      dispatchKernelCustomStatListRemoveProc113c(m, 0x6fc0dead, pPlayer, 0x35, 0),
+    ).toThrow(/unknown fpRemove VA 0x6fc0dead/)
+
+    const pSub = attachStatListWithFpRemove(m, pPlayer, 0x35, 0x6fc0dead, 100)
+    expect(() => STATLIST_UnlinkSubList113c(m, pPlayer, pSub)).toThrow(
+      /unknown fpRemove VA 0x6fc0dead/,
     )
-    const guardEnd = body.indexOf('const unit = pUnit >>> 0')
-    expect(guardEnd).toBeGreaterThan(0)
-    const allow = new Set<number>()
-    for (const match of body.slice(0, guardEnd).matchAll(/fn !== (0x[0-9a-f]{8})/g)) {
-      allow.add(Number(match[1]))
-    }
-    expect(sortedHex(allow)).toEqual(sortedHex(HOOK_FP_REMOVE_VAS_113C))
-    // Every allow-listed VA has a dispatch branch.
-    for (const va of HOOK_FP_REMOVE_VAS_113C) {
-      const hex = `0x${va.toString(16)}`
-      expect(body.includes(`fn === ${hex}) {`), `no dispatch branch for ${hex}`).toBe(true)
-    }
+    expect(m.get(pSub, D2StatListStrc.pUnit)).toBe(0)
+  })
+
+  it('[#2094] 0x6FC8A900 (Stamina Shrine fpRemove) clears state via 0x6FCBF7A0 and refills STAT_STAMINA to max', () => {
+    ensureKernelRuntimeHooksRegistered113c()
+    const adapter = new LocalKernelD2gsAdapter113c({ areaId: 4, x: 5258, y: 5258, classId: 1 })
+    const m = adapter.bridge.m
+    const pPlayer = adapter.handle.getPlayerPtr()
+
+    const maxStam = STATLIST_GetMaxStaminaFromUnit113c(m, pPlayer) | 0
+    expect(maxStam).toBeGreaterThan(0)
+    const lowStam = Math.max(1, Math.floor(maxStam / 4))
+    STATLIST_SetUnitStat113c(m, pPlayer, 0x0a, lowStam, 0)
+    expect(STATLIST_GetUnitStat113c(m, pPlayer, 0x0a, 0)).toBe(lowStam)
+
+    const shrineState = 0x87 // STATE_SHRINE_STAMINA
+    const pSub = attachStatListWithFpRemove(m, pPlayer, shrineState, 0x6fc8a900, 500)
+    expect(STATES_CheckState113c(m, pPlayer, shrineState)).not.toBe(0)
+
+    beginVaTrace113c()
+    STATLIST_UnlinkSubList113c(m, pPlayer, pSub)
+    const hits = endVaTrace113c()
+
+    expect(hits.has(formatD2GameVa(0x6fc8a900))).toBe(true)
+    expect(hits.has(formatD2GameVa(0x6fcbf7a0))).toBe(true)
+    expect(STATES_CheckState113c(m, pPlayer, shrineState)).toBe(0)
+    expect(STATLIST_GetUnitStat113c(m, pPlayer, 0x0a, 0)).toBe(maxStam)
+  })
+
+  it('[#2094] 0x6FC8A930 (Timed Shrines fpRemove) clears state, refreshes passive/aura skills, and clamps player pet caps', () => {
+    ensureKernelRuntimeHooksRegistered113c()
+    const adapter = new LocalKernelD2gsAdapter113c({ areaId: 4, x: 5258, y: 5258, classId: 2 })
+    const m = adapter.bridge.m as SparseMemory113c
+    const pGame = adapter.bridge.pGame
+    const pPlayer = adapter.handle.getPlayerPtr()
+
+    // Ensure player pet table exists and inflate petType 3 (Golem, default baseMax = 0) cap to 99.
+    PETS_AllocAndInitPlayerPetTable_6FCB7120_113c(m, pGame, pPlayer)
+    const pPlayerData = UNITS_GetPlayerData113c(m, pPlayer) >>> 0
+    const pPetWrapper = m.u32((pPlayerData + 0x44) >>> 0) >>> 0
+    const pPetSlots = m.u32(pPetWrapper) >>> 0
+    expect(pPetSlots).toBeGreaterThan(0)
+    const golemCapAddr = (pPetSlots + 3 * 12 + 0x08) >>> 0
+    const defaultGolemCap = m.u32(golemCapAddr)
+    m.setU32(golemCapAddr, (defaultGolemCap + 99) >>> 0)
+    expect(m.u32(golemCapAddr)).toBe((defaultGolemCap + 99) >>> 0)
+
+    const shrineState = 0x89 // STATE_SHRINE_SKILL
+    const pSub = attachStatListWithFpRemove(m, pPlayer, shrineState, 0x6fc8a930, 500)
+    expect(STATES_CheckState113c(m, pPlayer, shrineState)).not.toBe(0)
+
+    beginVaTrace113c()
+    STATLIST_UnlinkSubList113c(m, pPlayer, pSub)
+    const hits = endVaTrace113c()
+
+    expect(hits.has(formatD2GameVa(0x6fc8a930))).toBe(true)
+    expect(hits.has(formatD2GameVa(0x6fcbf7a0))).toBe(true)
+    expect(hits.has('D2Common:0x6FDA2AE0')).toBe(true)
+    expect(hits.has(formatD2GameVa(0x6fcb6fa0))).toBe(true)
+    expect(STATES_CheckState113c(m, pPlayer, shrineState)).toBe(0)
+    expect(m.u32(golemCapAddr)).toBe(defaultGolemCap)
+  })
+
+  it.skipIf(!existsSync(D2GAME_DLL))(
+    '[#2094] matches all 20 fpRemove callback immediates swept from real D2Game.dll',
+    () => {
+      const dll = readFileSync(D2GAME_DLL)
+      const pe = dll.readUInt32LE(0x3c)
+      const sectionCount = dll.readUInt16LE(pe + 6)
+      const sectionTable = pe + 24 + dll.readUInt16LE(pe + 20)
+      expect(dll.readUInt32LE(pe + 24 + 28)).toBe(D2GAME_IMAGE_BASE)
+      let textRva = 0
+      let textOff = 0
+      let textSize = 0
+      for (let i = 0; i < sectionCount; i++) {
+        const s = sectionTable + i * 40
+        if (dll.toString('latin1', s, s + 5) === '.text') {
+          textSize = dll.readUInt32LE(s + 8)
+          textRva = dll.readUInt32LE(s + 12)
+          textOff = dll.readUInt32LE(s + 20)
+        }
+      }
+      expect(textSize).toBeGreaterThan(0)
+      const textVa = D2GAME_IMAGE_BASE + textRva
+      const found = new Set<number>()
+      let directSetRemoveProcSites = 0
+      const addPushImmNear = (callPos: number, maxBack: number): void => {
+        for (let back = 5; back <= maxBack; back++) {
+          const p = callPos - back
+          if (p < textOff) break
+          if (dll[p] === 0x68) {
+            const imm = dll.readUInt32LE(p + 1)
+            if (imm >= textVa && imm < textVa + textSize) {
+              found.add(imm)
+              return
+            }
+          }
+        }
+      }
+      for (let off = 0; off + 5 <= textSize; off++) {
+        if (dll[textOff + off] !== 0xe8) continue
+        const callVa = textVa + off
+        const dest = (callVa + 5 + dll.readInt32LE(textOff + off + 1)) >>> 0
+        if (dest === 0x6fc2a75a) {
+          directSetRemoveProcSites++
+          addPushImmNear(textOff + off, 16)
+        } else if (dest === 0x6fcc00b0 || dest === 0x6fc8a960) {
+          // Setup struct stores `mov dword ptr [esp+disp8], imm32` (`c7 44 24 xx <imm32>`)
+          // or `and edx, imm32` (`81 e2 <imm32>`) or `push imm32` (`68 <imm32>`).
+          for (let back = 5; back <= 96; back++) {
+            const p = textOff + off - back
+            if (p < textOff) break
+            if (dll[p] === 0x68) {
+              const imm = dll.readUInt32LE(p + 1)
+              if (imm >= textVa && imm < textVa + textSize) found.add(imm)
+            } else if (
+              p + 8 <= textOff + textSize &&
+              dll[p] === 0xc7 &&
+              dll[p + 1] === 0x44 &&
+              dll[p + 2] === 0x24
+            ) {
+              const imm = dll.readUInt32LE(p + 4)
+              if (imm >= textVa && imm < textVa + textSize) found.add(imm)
+            } else if (
+              p + 6 <= textOff + textSize &&
+              dll[p] === 0x81 &&
+              (dll[p + 1]! & 0xf8) === 0xe0
+            ) {
+              const imm = dll.readUInt32LE(p + 2)
+              if (imm >= textVa && imm < textVa + textSize) found.add(imm)
+            }
+          }
+        }
+      }
+      expect(directSetRemoveProcSites).toBe(34)
+      expect(sortedHex(found)).toEqual(sortedHex(ALL_FP_REMOVE_VAS_113C))
+    },
+  )
+
+  it('[#2094] 0x6FCEB1A0 clears only target gfx state flag nState and invokes nothing else', () => {
+    ensureKernelRuntimeHooksRegistered113c()
+    const adapter = new LocalKernelD2gsAdapter113c({ areaId: 4, x: 5258, y: 5258, classId: 1 })
+    const m = adapter.bridge.m
+    const pPlayer = adapter.handle.getPlayerPtr()
+
+    const maxStam = STATLIST_GetMaxStaminaFromUnit113c(m, pPlayer) | 0
+    const lowStam = Math.max(1, Math.floor(maxStam / 4))
+    STATLIST_SetUnitStat113c(m, pPlayer, 0x0a, lowStam, 0)
+
+    const targetState = 0x35
+    const unrelatedState = 0x10
+    STATES_ToggleGfxStateFlag113c(m, pPlayer, unrelatedState, 1)
+    const pSub = attachStatListWithFpRemove(m, pPlayer, targetState, 0x6fceb1a0, 500)
+    expect(STATES_CheckState113c(m, pPlayer, targetState)).not.toBe(0)
+
+    beginVaTrace113c()
+    STATLIST_UnlinkSubList113c(m, pPlayer, pSub)
+    const hits = endVaTrace113c()
+
+    expect(hits.has(formatD2GameVa(0x6fceb1a0))).toBe(true)
+    expect(hits.has(formatD2GameVa(0x6fcbf7a0))).toBe(false)
+    expect(STATES_CheckState113c(m, pPlayer, targetState)).toBe(0)
+    expect(STATES_CheckState113c(m, pPlayer, unrelatedState)).not.toBe(0)
+    expect(STATLIST_GetUnitStat113c(m, pPlayer, 0x0a, 0)).toBe(lowStam)
+  })
+
+  it('[#2094] hardened AI scan/filter dispatchers throw loudly on unknown non-zero VAs and wire mode 3 statically', () => {
+    const adapter = new LocalKernelD2gsAdapter113c({ areaId: 4, x: 5258, y: 5258, classId: 1 })
+    const bridge = adapter.bridge
+    const m = bridge.m
+    const pGame = bridge.pGame
+    const { pMonster: pOrigin } = bridge.createKernelMonsterInRoom({
+      classId: 53,
+      x: 5260,
+      y: 5258,
+      hp: 100,
+      maxHp: 100,
+    })
+    const { pMonster: pAlly } = bridge.createKernelMonsterInRoom({
+      classId: 53,
+      x: 5263,
+      y: 5258,
+      hp: 100,
+      maxHp: 100,
+    })
+
+    // 1. dispatchAiTargetCallback: returns 0 on VA=0, throws on unknown non-zero VA.
+    expect(dispatchAiTargetCallback(m, 0, pGame, pOrigin, pAlly, 0)).toBe(0)
+    expect(() => dispatchAiTargetCallback(m, 0x6fc0dead, pGame, pOrigin, pAlly, 0)).toThrow(
+      /unregistered AI target callback 0x6fc0dead/,
+    )
+    expect(() =>
+      AITARGET_ScanUnitsByModeTable113c(m, 1, 0, pGame, pOrigin, 0x6fc0dead),
+    ).toThrow(/unregistered AI target callback 0x6fc0dead/)
+
+    // 2. Mode 3 (defaultCb = 3 -> 0x6FCD14B0) works statically without installK4QuestReplay113c().
+    const pCtx = m.alloc(0x10) >>> 0
+    m.setU32(pCtx, 0)
+    m.setU32((pCtx + 0x04) >>> 0, 0x40)
+    m.setU32((pCtx + 0x08) >>> 0, 0)
+    m.setU32((pCtx + 0x0c) >>> 0, 0x40)
+    beginVaTrace113c()
+    AITARGET_ScanUnitsByModeTable113c(m, 3, pCtx, pGame, pOrigin, 0)
+    const scanHits = endVaTrace113c()
+    expect(scanHits.has(formatD2GameVa(0x6fcd14b0))).toBe(true)
+    expect(m.u32((pCtx + 0x08) >>> 0)).toBeGreaterThanOrEqual(1)
+
+    // 3. MONAI_InvokeUnitFindFilterIfUnmatched_6FCD06F0_113c: 0 -> no-op, unknown non-zero -> throws.
+    const pFilterArgs = m.alloc(0x10) >>> 0
+    const pOut = m.alloc(4) >>> 0
+    m.setU32(pOut, 0)
+    m.setU32(pFilterArgs, 0)
+    m.setU32((pFilterArgs + 0x04) >>> 0, pGame)
+    m.setU32((pFilterArgs + 0x08) >>> 0, pOrigin)
+    m.setU32((pFilterArgs + 0x0c) >>> 0, pCtx)
+    expect(() =>
+      MONAI_InvokeUnitFindFilterIfUnmatched_6FCD06F0_113c(m, pAlly, pFilterArgs, pOut),
+    ).not.toThrow()
+    expect(m.u32(pOut)).toBe(0)
+
+    m.setU32(pFilterArgs, 0x6fc0dead)
+    expect(() =>
+      MONAI_InvokeUnitFindFilterIfUnmatched_6FCD06F0_113c(m, pAlly, pFilterArgs, pOut),
+    ).toThrow(/unregistered AI filter callback 0x6fc0dead/)
   })
 
   it(

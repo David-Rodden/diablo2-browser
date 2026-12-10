@@ -15,6 +15,7 @@
  * Zero legacy server imports: runs purely against `SparseMemory113c` + `D2TimerStrc` (`0x6FCAF070`).
  */
 import type { Memory113c, SparseMemory113c } from '../mem/sparse-memory.ts'
+import { getFrameDotObserver113c } from './frame-observers-113c.ts'
 import {
   D2ActiveRoomStrc,
   D2ActiveRoomStrc_SIZE,
@@ -358,6 +359,7 @@ import {
 import {
   D2GAME_FP_REMOVE_TIMED_STATE_VA_113C,
   MISSILES_GetTxtRecordFast113c,
+  MISSILE_ClearStateGfxRemoveProc113c,
   MISSILE_DestroyDataAndEvents113c,
   MISSILE_DispatchFrameTick113c,
   MONSTER_Event03_RegenAndPoisonTick113c,
@@ -505,6 +507,7 @@ import {
   ACT5Q1_InitPresetQuestObject21F_6FC7A5C0_113c,
   ACT5Q3_InitPresetQuestObject1CB_6FC79E10_113c,
   ACT5Q3_InitPresetQuestObject1CD_6FC79D30_113c,
+  STATES_OnStateRemovedResetMonsterAi_6FC70130_113c,
 } from './k2-w3b5-113c.ts'
 import {
   AI_ThinkPackIdlePatrol_6FC373D0_113c,
@@ -760,7 +763,16 @@ import {
   SKILLS_ConsumeThrowOrQuiverQuantityForPlayer_6FCC1790_113c,
   SKILLS_OnPeriodicItemAuraEvent9_6FCC37D0_113c,
 } from './k2-w5b3-113c.ts'
-import { SUNITDMG_OpenMatchingObjectAtUnitPos_6FCFAB00_113c } from './k2-w5b7-113c.ts'
+import {
+  SKILLS_OnCurseExpireResetAlignmentA_6FC6EB90_113c,
+  SKILLS_OnCurseExpireResetAlignmentB_6FC6EBE0_113c,
+} from './k2-laneL-0x6fc6-w1-113c.ts'
+import { STATES_RemoveMorphStateAndClampVitals_6FCB8450_113c } from './k2-w5b2-113c.ts'
+import {
+  SUNITDMG_OnFreezeStateExpiredCallback_6FCFB4C0_113c,
+  SUNITDMG_OnStunOrFreezeEndNeutralCallback_6FCFBD90_113c,
+  SUNITDMG_OpenMatchingObjectAtUnitPos_6FCFAB00_113c,
+} from './k2-w5b7-113c.ts'
 import {
   AI_ThinkCurseCaster_6FC3AF80_113c,
   AI_ThinkSuccubus_6FC3A9F0_113c,
@@ -768,6 +780,7 @@ import {
   MISSILE_SrvHit_RadialStatsDamageByAuraRange_6FC5B5F0_113c,
   MISSILE_SrvHit_SpawnSubMissileAndCopyTargetX_6FC5AB30_113c,
   OBJECTS_SpawnPresetFalseTombSymbol_6FC52110_113c,
+  SKILLS_Event05_PeriodicAuraRandomMissileStrike_6FC65850_113c,
 } from './k2-w6b1-113c.ts'
 import {
   MONAI_BarricadeTauntAndAttackThink_6FCC80C0_113c,
@@ -1368,7 +1381,7 @@ function isByteKnownInMemReplay113c(m: Memory113c, va: number): boolean {
   return true
 }
 
-function dispatchKernelCustomStatListRemoveProc113c(
+export function dispatchKernelCustomStatListRemoveProc113c(
   m: Memory113c,
   fpRemove: number,
   pUnit: number,
@@ -1376,27 +1389,40 @@ function dispatchKernelCustomStatListRemoveProc113c(
   pStatList: number,
 ): void {
   const fn = fpRemove >>> 0
+  if (fn === 0) return
   if (
     fn !== 0x6fc2c000 &&
-    fn !== 0x6fc622b0 &&
     fn !== 0x6fc47190 &&
+    fn !== 0x6fc58e60 &&
     fn !== 0x6fc62290 &&
+    fn !== 0x6fc622b0 &&
     fn !== 0x6fc64a60 &&
+    fn !== 0x6fc6eb90 &&
+    fn !== 0x6fc6ebe0 &&
+    fn !== 0x6fc70130 &&
     fn !== 0x6fc8a900 &&
     fn !== 0x6fc8a930 &&
     fn !== 0x6fcb0f00 &&
     fn !== 0x6fcb0f10 &&
+    fn !== 0x6fcb14f0 &&
+    fn !== 0x6fcb8450 &&
+    fn !== 0x6fcb8950 &&
     fn !== 0x6fcbf7a0 &&
-    fn !== 0x6fceb1a0
+    fn !== 0x6fceb1a0 &&
+    fn !== 0x6fcfb4c0 &&
+    fn !== 0x6fcfbd90
   ) {
-    return
+    throw new Error(
+      `dispatchKernelCustomStatListRemoveProc113c: unknown fpRemove VA 0x${fn.toString(16)}`,
+    )
   }
   const unit = pUnit >>> 0
   if (unit === 0) return
   if (
     (fn === 0x6fc2c000 ||
-      fn === 0x6fc622b0 ||
       fn === 0x6fc47190 ||
+      fn === 0x6fc622b0 ||
+      fn === 0x6fc70130 ||
       fn === 0x6fc8a900 ||
       fn === 0x6fc8a930 ||
       fn === 0x6fcbf7a0) &&
@@ -1405,11 +1431,25 @@ function dispatchKernelCustomStatListRemoveProc113c(
     return
   }
   if (
+    (fn === 0x6fc6eb90 ||
+      fn === 0x6fc6ebe0 ||
+      fn === 0x6fcb14f0 ||
+      fn === 0x6fcb8950 ||
+      fn === 0x6fcfbd90) &&
+    !isByteKnownInMemReplay113c(m, (unit + 0x80) >>> 0)
+  ) {
+    return
+  }
+  if (
     (fn === 0x6fc2c000 ||
       fn === 0x6fc64a60 ||
+      fn === 0x6fc70130 ||
       fn === 0x6fc8a900 ||
       fn === 0x6fc8a930 ||
-      fn === 0x6fcbf7a0) &&
+      fn === 0x6fcb8450 ||
+      fn === 0x6fcbf7a0 ||
+      fn === 0x6fcfb4c0 ||
+      fn === 0x6fcfbd90) &&
     (!isByteKnownInMemReplay113c(m, D2COMMON_SGPT_DATATABLES_VA_113C) ||
       m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) === 0)
   ) {
@@ -1425,29 +1465,70 @@ function dispatchKernelCustomStatListRemoveProc113c(
     }
   }
   const sm = m as SparseMemory113c
+  const st = stateNo | 0
+  const sub = pStatList >>> 0
   try {
-    if (fn === 0x6fc2c000) {
-      STATES_OnRemoveImpregnatedSpawn_6FC2C000_113c(m, unit, stateNo | 0, pStatList >>> 0)
-    } else if (fn === 0x6fc622b0) {
-      STATES_OnBuffStateRemovedRefreshAnim_6FC622B0_113c(sm, unit, stateNo | 0, pStatList >>> 0)
-    } else if (fn === 0x6fc47190) {
-      STATES_OnSkillStateRemovedRefreshAnim_6FC47190_113c(sm, unit, stateNo | 0, pStatList >>> 0)
-    } else if (fn === 0x6fc62290) {
-      SKILLS_StatListExpireClearState_6FC62290_113c(m, unit, stateNo | 0, pStatList >>> 0)
-    } else if (fn === 0x6fc64a60) {
-      STATES_OnTransformStateRemoved_6FC64A60_113c(sm, unit, stateNo | 0, pStatList >>> 0)
-    } else if (fn === 0x6fc8a900) {
-      OBJ_OnStaminaShrineStateRemoved_6FC8A900_113c(sm, unit, stateNo | 0, pStatList >>> 0)
-    } else if (fn === 0x6fc8a930) {
-      SHRINES_OnShrineStateRemoved_6FC8A930_113c(sm, unit, stateNo | 0, pStatList >>> 0)
-    } else if (fn === 0x6fcb0f00) {
-      STATES_ClearGfxStateFlagCallback_6FCB0F00_113c(m, unit, stateNo | 0, pStatList >>> 0)
-    } else if (fn === 0x6fcb0f10) {
-      STATES_ClearGfxStateFlagAndSetUpdate40_6FCB0F10_113c(m, unit, stateNo | 0, pStatList >>> 0)
-    } else if (fn === 0x6fcbf7a0) {
-      STATES_OnTimedStateRemoved113c(m, unit, stateNo | 0, pStatList >>> 0)
-    } else if (fn === 0x6fceb1a0) {
-      STATES_ClearGfxStateFlag_6FCEB1A0_113c(m, unit, stateNo | 0, pStatList >>> 0)
+    switch (fn) {
+      case 0x6fc2c000:
+        STATES_OnRemoveImpregnatedSpawn_6FC2C000_113c(m, unit, st, sub)
+        break
+      case 0x6fc47190:
+        STATES_OnSkillStateRemovedRefreshAnim_6FC47190_113c(sm, unit, st, sub)
+        break
+      case 0x6fc58e60:
+        MISSILE_ClearStateGfxRemoveProc113c(m, unit, st, sub)
+        break
+      case 0x6fc62290:
+        SKILLS_StatListExpireClearState_6FC62290_113c(m, unit, st, sub)
+        break
+      case 0x6fc622b0:
+        STATES_OnBuffStateRemovedRefreshAnim_6FC622B0_113c(sm, unit, st, sub)
+        break
+      case 0x6fc64a60:
+        STATES_OnTransformStateRemoved_6FC64A60_113c(sm, unit, st, sub)
+        break
+      case 0x6fc6eb90:
+        SKILLS_OnCurseExpireResetAlignmentA_6FC6EB90_113c(m, unit, st, sub)
+        break
+      case 0x6fc6ebe0:
+        SKILLS_OnCurseExpireResetAlignmentB_6FC6EBE0_113c(m, unit, st, sub)
+        break
+      case 0x6fc70130:
+        STATES_OnStateRemovedResetMonsterAi_6FC70130_113c(m, unit, st, sub)
+        break
+      case 0x6fc8a900:
+        OBJ_OnStaminaShrineStateRemoved_6FC8A900_113c(sm, unit, st, sub)
+        break
+      case 0x6fc8a930:
+        SHRINES_OnShrineStateRemoved_6FC8A930_113c(sm, unit, st, sub)
+        break
+      case 0x6fcb0f00:
+        STATES_ClearGfxStateFlagCallback_6FCB0F00_113c(m, unit, st, sub)
+        break
+      case 0x6fcb0f10:
+        STATES_ClearGfxStateFlagAndSetUpdate40_6FCB0F10_113c(m, unit, st, sub)
+        break
+      case 0x6fcb14f0:
+        SKILLS_RestoreConvertedMonsterAlignmentAndStats_6FCB14F0_113c(sm, unit, st, sub)
+        break
+      case 0x6fcb8450:
+        STATES_RemoveMorphStateAndClampVitals_6FCB8450_113c(sm, unit, st, sub)
+        break
+      case 0x6fcb8950:
+        SKILLS_RestoreMindBlastConvertedMonster_6FCB8950_113c(sm, unit, st, sub)
+        break
+      case 0x6fcbf7a0:
+        STATES_OnTimedStateRemoved113c(m, unit, st, sub)
+        break
+      case 0x6fceb1a0:
+        STATES_ClearGfxStateFlag_6FCEB1A0_113c(m, unit, st, sub)
+        break
+      case 0x6fcfb4c0:
+        SUNITDMG_OnFreezeStateExpiredCallback_6FCFB4C0_113c(m, unit, st, sub)
+        break
+      case 0x6fcfbd90:
+        SUNITDMG_OnStunOrFreezeEndNeutralCallback_6FCFBD90_113c(m, unit, st, sub)
+        break
     }
   } finally {
     for (let i = 0; i < D2GAME_FP_REMOVE_BSS_GUARDS_113C.length; i++) {
@@ -2587,9 +2668,12 @@ export function SUNITDMG_ExecuteMissileOrMeleeDmg113c(
   if (pAttacker === 0 || pDefender === 0) return false
 
   const attType = m.get(pAttacker, D2UnitStrc.dwUnitType)
+  const hydratedAnim = hasLoadedU32_113c(m, 0x6fdf0b4c)
   const pDmg = 0x004ff700
   m.fill(pDmg, D2DamageStrc_SIZE, 0)
-  m.set(pDmg, D2DamageStrc.dwHitFlags, 0x20)
+  if (!hydratedAnim) {
+    m.set(pDmg, D2DamageStrc.dwHitFlags, 0x20)
+  }
   m.set(pDmg, D2DamageStrc.dwEnhDmgPct, enhDmgPct >>> 0)
 
   // 0x6FCFE5A0: melee reach + to-hit + passive avoidance/shield block + `0x36` uninterruptable check
@@ -2614,14 +2698,32 @@ export function SUNITDMG_ExecuteMissileOrMeleeDmg113c(
 
   if ((resFlags & 0x01) === 0) {
     if (attType === UNIT_PLAYER) {
-      SUNITDMG_FillDamageValues113c(m, pGame, pAttacker, pDefender, pDmg, 0, 128, 1)
+      if (hydratedAnim) {
+        // `D2Game:0x6FCC2D54` (`SKILLS_SrvDo001_Attack`): sets `dwHitFlags |= 0x02` before `0x6FCFD450`.
+        m.set(pDmg, D2DamageStrc.dwHitFlags, (m.get(pDmg, D2DamageStrc.dwHitFlags) | 0x02) >>> 0)
+        SUNITDMG_FillDamageValues113c(m, pGame, pAttacker, pDefender, pDmg, 0, 128, 1, true)
+      } else {
+        SUNITDMG_FillDamageValues113c(m, pGame, pAttacker, pDefender, pDmg, 0, 128, 1)
+      }
     }
     SUNITDMG_AllocCombat113c(m, pGame, pAttacker, pDefender, pDmg, 128)
     SUNITDMG_ExecuteEvents113c(m, pGame, pAttacker, pDefender, 1, 0, hooks)
     return false
   }
 
-  SUNITDMG_FillDamageValues113c(m, pGame, pAttacker, pDefender, pDmg, 0, 128, 1)
+  if (hydratedAnim) {
+    if (attType === UNIT_PLAYER) {
+      // `D2Game:0x6FCC2D54` (`SKILLS_SrvDo001_Attack`): player melee sets bit `0x02`, calls
+      // `0x6FCFD450` (`dwHitFlags |= 0x20` -> `0x22`), then `0x6FCFDDE0` skips re-filling.
+      m.set(pDmg, D2DamageStrc.dwHitFlags, (m.get(pDmg, D2DamageStrc.dwHitFlags) | 0x02) >>> 0)
+      SUNITDMG_FillDamageValues113c(m, pGame, pAttacker, pDefender, pDmg, 0, 128, 1, true)
+    }
+    // Monster melee (`D2Game:0x6FC97790` -> `0x6FCFDDE0`): `dwHitFlags` starts at `0`; `0x6FCFDDE0`
+    // sees `(dwHitFlags & 0x02) == 0` and invokes `0x6FCFD450` (`dwHitFlags |= 0x20` -> `0x20`)
+    // plus the authentic `0x6FCFD8FE` `+0x14` burn roll (`2`) before `0x6FCFC0B0`.
+  } else {
+    SUNITDMG_FillDamageValues113c(m, pGame, pAttacker, pDefender, pDmg, 0, 128, 1)
+  }
   SUNITDMG_AllocCombat113c(m, pGame, pAttacker, pDefender, pDmg, 128)
   SUNITDMG_FindCombatDamageData113c(m, pAttacker, pDefender)
   SUNITDMG_ExecuteEvents113c(m, pGame, pAttacker, pDefender, 1, 0, hooks)
@@ -2750,7 +2852,13 @@ export function PLAYER_UpdateHpRegen113c(m: Memory113c, pPlayer: number): number
     }
   }
   if (nextHp < 0x100) nextHp = 0x100
+  const dotObs = getFrameDotObserver113c()
+  const hp0BeforeSet =
+    dotObs !== null && esi !== 0 ? (STATLIST_GetUnitStat113c(m, esi, STAT_HITPOINTS, 0) | 0) : nextHp
   STATLIST_SetUnitStat113c(m, esi, STAT_HITPOINTS, nextHp, 0)
+  if (dotObs !== null && esi !== 0 && nextHp !== hp0BeforeSet) {
+    dotObs([m.u32(esi) | 0, m.u32((esi + 0x0c) >>> 0) >>> 0, hp0BeforeSet, nextHp])
+  }
 
   const prevPct = STATLIST_GetUnitStat113c(m, esi, STAT_LAST_SENT_HP_PCT, 0) & 0xff
   let pctByte = 0x80
@@ -4169,35 +4277,7 @@ export function stepFallenSliceFrame113c(
   )
   const baseSrvDoMissile = k2MeleeDotHooksBase.srvDoMissile
   const baseSrvHitMissile = k2MeleeDotHooksBase.srvHitMissile
-  const baseOnStatRemoveProc = k2MeleeDotHooksBase.onStatRemoveProc
   const k2MeleeDotHooks: K2GapMeleeDotHooks113c = k2MeleeDotHooksBase
-  k2MeleeDotHooksBase.onStatRemoveProc = (mem, fnVa, pu, nState, pStatList) => {
-    const va = fnVa >>> 0
-    if (va === 0x6fcb14f0 || va === 0x6fcb8950) {
-      if (pu !== 0 && mem.u32((pu + 0x80) >>> 0) === 0 && pGame !== 0) {
-        mem.setU32((pu + 0x80) >>> 0, pGame >>> 0)
-      }
-      if (va === 0x6fcb14f0) {
-        SKILLS_RestoreConvertedMonsterAlignmentAndStats_6FCB14F0_113c(
-          mem as SparseMemory113c,
-          pu,
-          nState,
-          pStatList,
-        )
-      } else {
-        SKILLS_RestoreMindBlastConvertedMonster_6FCB8950_113c(
-          mem as SparseMemory113c,
-          pu,
-          nState,
-          pStatList,
-        )
-      }
-      return
-    }
-    if (baseOnStatRemoveProc !== undefined) {
-      baseOnStatRemoveProc(mem, fnVa, pu, nState, pStatList)
-    }
-  }
   k2MeleeDotHooksBase.srvDoMissile = (mem, wSrvDoIdx, fnVa, pg, pMis) => {
     if ((fnVa >>> 0) === 0x6fc60280) {
       return MISSILE_SrvDo_PeriodicRadialDamageAndStep_6FC60280_113c(
@@ -4585,6 +4665,7 @@ export function stepFallenSliceFrame113c(
         PLAYER_Event3_RegenTick113c(m, pGame, pUnit)
       } else if (evType === 5) {
         const sm = m as SparseMemory113c
+        let syncAfterEvent5 = false
         SKILLS_DispatchStateOnSrvDoFuncForSkill_6FCBE8E0_113c(sm, pGame, pUnit, arg14, arg18, {
           onSrvDoFunc: (_mem, pfn, pg, pu, skId, lvl) => {
             if ((pfn >>> 0) === 0x6fc65af0) {
@@ -4596,9 +4677,22 @@ export function stepFallenSliceFrame113c(
                 lvl,
               )
             }
+            if ((pfn >>> 0) === 0x6fc65850) {
+              syncAfterEvent5 = true
+              return SKILLS_Event05_PeriodicAuraRandomMissileStrike_6FC65850_113c(
+                sm,
+                pg,
+                pu,
+                skId,
+                lvl,
+              )
+            }
             return SKILLS_DispatchStateOnSrvDoFuncForSkill_6FCBE8E0_113c(sm, pg, pu, skId, lvl)
           },
         })
+        if (syncAfterEvent5) {
+          syncActRoomsAndUnitsIntoWorld113c(world)
+        }
       } else if (evType === PLR_EVENT_IDLE) {
         PLAYER_Event11_PeriodicTick113c(m, pGame, pUnit)
       } else if (evType === 8) {
@@ -4816,6 +4910,7 @@ export function stepFallenSliceFrame113c(
           onOtherEvent(mem, pg, pMon, ev, _hVa, a1, a2) {
             if (ev === 5) {
               const sm = mem as SparseMemory113c
+              let syncAfterEvent5 = false
               SKILLS_DispatchStateOnSrvDoFuncForSkill_6FCBE8E0_113c(sm, pg, pMon, a1, a2, {
                 onSrvDoFunc: (_m2, pfn, pg2, pu2, skId, lvl) => {
                   if ((pfn >>> 0) === 0x6fc65af0) {
@@ -4827,9 +4922,22 @@ export function stepFallenSliceFrame113c(
                       lvl,
                     )
                   }
+                  if ((pfn >>> 0) === 0x6fc65850) {
+                    syncAfterEvent5 = true
+                    return SKILLS_Event05_PeriodicAuraRandomMissileStrike_6FC65850_113c(
+                      sm,
+                      pg2,
+                      pu2,
+                      skId,
+                      lvl,
+                    )
+                  }
                   return SKILLS_DispatchStateOnSrvDoFuncForSkill_6FCBE8E0_113c(sm, pg2, pu2, skId, lvl)
                 },
               })
+              if (syncAfterEvent5) {
+                syncActRoomsAndUnitsIntoWorld113c(world)
+              }
             } else if (ev === 6) {
               MONSTER_EventHoverMsgTimeout_6FC96570_113c(mem as SparseMemory113c, pg, pMon, a1, a2)
             } else if (ev === 7) {

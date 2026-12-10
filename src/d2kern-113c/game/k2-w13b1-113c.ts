@@ -1006,6 +1006,21 @@ function aiFindTarget6FCD1C90(
     if (pOutDistance !== 0) m.setU32(pOutDistance >>> 0, 0)
     return 0
   }
+  const pRoomEx = m.u32((unitRoom + 0x10) >>> 0) >>> 0
+  const pLogicalRoomInfo = pRoomEx !== 0 ? (m.u32((pRoomEx + 0x64) >>> 0) >>> 0) : 0
+  if (isSgptDataTablesLoaded113c(m) && pLogicalRoomInfo !== 0) {
+    return (
+      AI_FindNearestPlayerOrAlly113c(
+        m,
+        pGame >>> 0,
+        pUnit >>> 0,
+        pAiControl >>> 0,
+        pOutDistance >>> 0,
+        pOutInMeleeRange >>> 0,
+        true,
+      ) >>> 0
+    )
+  }
   if (pAiControl !== 0) {
     const wAiFlags = m.u16((pAiControl + 0x08) >>> 0)
     if ((wAiFlags & 0x40) !== 0) {

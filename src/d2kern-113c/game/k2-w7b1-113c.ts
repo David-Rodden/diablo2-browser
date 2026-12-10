@@ -67,6 +67,7 @@ import {
   STATLIST_SetStatRemoveProc113c,
   STATLIST_SetUnitStat113c,
   STATLIST_UnlinkSubList113c,
+  hasStatListRemoveProcHook113c,
 } from '../common/statlist.ts'
 import {
   TEXT_AllocTextList113c,
@@ -255,10 +256,7 @@ import {
   PLAYER_LevelUp_6FD0B090_113c,
   QUESTS_OnUberTristramBossKilledDropTorchAndStandards_6FD0AA30_113c,
 } from './k2-w6b6-113c.ts'
-import {
-  registerAiTargetModeCallback113c,
-  UNITS_ChangeAnimMode113c,
-} from './monster-events.ts'
+import { UNITS_ChangeAnimMode113c } from './monster-events.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
@@ -838,8 +836,15 @@ export function AI_Think_Overlord_6FC37CB0_113c(
     m.setU32((sp + 0x0c) >>> 0, 0)
     m.setU32((sp + 0x10) >>> 0, 0)
     m.setU32((sp + 0x14) >>> 0, 0)
-    registerAiTargetModeCallback113c(0x6fc35c40, AI_ScanOverlordMinionTargetsCallback_6FC35C40_113c)
-    AITARGET_ScanUnitsByModeTable113c(m, 1, sp, game, unit, 0x6fc35c40)
+    AITARGET_ScanUnitsByModeTable113c(
+      m,
+      1,
+      sp,
+      game,
+      unit,
+      0x6fc35c40,
+      AI_ScanOverlordMinionTargetsCallback_6FC35C40_113c,
+    )
     pScanTarget0C = m.u32((sp + 0x0c) >>> 0) >>> 0
     pScanTarget10 = m.u32((sp + 0x10) >>> 0) >>> 0
     nScanFlag14 = i32(m, (sp + 0x14) >>> 0)
@@ -1849,7 +1854,10 @@ function applyCurseWithUnlinkRemoveProc113c(
   const target = pTarget >>> 0;
   const ctx = pCurseCtx >>> 0;
   const va = fnVa >>> 0;
-  const pOldCurse = STATLIST_GetStatListFromUnitAndFlag113c(m, target, 0x20) >>> 0;
+  const hookInstalled = hasStatListRemoveProcHook113c();
+  const pOldCurse = hookInstalled
+    ? 0
+    : (STATLIST_GetStatListFromUnitAndFlag113c(m, target, 0x20) >>> 0);
   const oldState = pOldCurse !== 0 ? (STATLIST_GetState113c(m, pOldCurse) | 0) : -1;
   const oldFpRemove = pOldCurse !== 0 ? (m.u32((pOldCurse + 0x38) >>> 0) >>> 0) : 0;
 
@@ -1860,7 +1868,7 @@ function applyCurseWithUnlinkRemoveProc113c(
     rc = SKILLS_ApplyAttractCurseCallback_6FC70B70_113c(m, target, ctx) | 0;
   }
 
-  if (pOldCurse !== 0) {
+  if (!hookInstalled && pOldCurse !== 0) {
     const pNowCurse = STATLIST_GetStatListFromUnitAndFlag113c(m, target, 0x20) >>> 0;
     if (pNowCurse !== pOldCurse) {
       dispatchUnlinkedCurseRemoveProc113c(m, target, oldState, oldFpRemove, pOldCurse);

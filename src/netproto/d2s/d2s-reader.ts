@@ -442,7 +442,14 @@ export function readD2sSave113c(
 
   if (cursor + 2 <= buf.byteLength && buf[cursor] === 0x6a && buf[cursor] + 1 > 0 && buf[cursor + 1] === 0x66) {
     cursor += 2
-    if (mercSeed !== 0 && cursor + 4 <= buf.byteLength && buf[cursor] === 0x4a && buf[cursor + 1] === 0x4d) {
+    // Match D2Game:0x6FD0D960 / 0x6FD0C1E0 / 0x6FD0CBD0: a mercenary is present whenever any of
+    // (mercSeed, mercExp, mercNameId) is non-zero, so 'JM' immediately follows 'jf' even if mercSeed === 0.
+    if (
+      (mercSeed !== 0 || mercExp !== 0 || mercNameId !== 0) &&
+      cursor + 4 <= buf.byteLength &&
+      buf[cursor] === 0x4a &&
+      buf[cursor + 1] === 0x4d
+    ) {
       const mercListRes = readItemListSection(buf, cursor, tables)
       mercItems = mercListRes.items
       cursor = mercListRes.nextOffset

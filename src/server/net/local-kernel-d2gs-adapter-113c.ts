@@ -409,11 +409,43 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
       ...(initialSkillLevels !== undefined ? { initialSkillLevels } : {}),
       ...(parsedD2s !== null ? { initialHotkeys: parsedD2s.hotkeys } : {}),
       ...(parsedD2s !== null ? { initialItems: parsedD2s.items } : {}),
+      ...(parsedD2s !== null && parsedD2s.corpseItems.length > 0
+        ? {
+            initialCorpseItems: parsedD2s.corpseItems,
+            ...(parsedD2s.corpseX !== undefined ? { initialCorpseX: parsedD2s.corpseX } : {}),
+            ...(parsedD2s.corpseY !== undefined ? { initialCorpseY: parsedD2s.corpseY } : {}),
+          }
+        : {}),
+      ...(parsedD2s !== null
+        ? {
+            initialMerc: {
+              flags:
+                rawD2s !== undefined && rawD2s.byteLength >= 0xbf
+                  ? new DataView(rawD2s.buffer, rawD2s.byteOffset, rawD2s.byteLength).getUint32(
+                      0xaf,
+                      true,
+                    ) >>> 0
+                  : (((parsedD2s.merc.flags & 0xffff) << 16) >>> 0),
+              dead: parsedD2s.merc.dead,
+              seed: parsedD2s.merc.seed,
+              nameId: parsedD2s.merc.nameId,
+              typeId: parsedD2s.merc.typeId,
+              experience: parsedD2s.merc.experience,
+            },
+            ...(parsedD2s.mercItems.length > 0 ? { initialMercItems: parsedD2s.mercItems } : {}),
+          }
+        : {}),
+      ...(parsedD2s !== null && parsedD2s.ironGolem !== null
+        ? { initialIronGolem: parsedD2s.ironGolem }
+        : {}),
       ...(parsedD2s !== null && parsedD2s.questsRaw !== undefined
         ? { initialQuestData: parsedD2s.questsRaw }
         : {}),
       ...(parsedD2s !== null && parsedD2s.waypointsRaw !== undefined
         ? { initialWaypointData: parsedD2s.waypointsRaw }
+        : {}),
+      ...(parsedD2s !== null && parsedD2s.npcIntro.byteLength === 52
+        ? { initialNpcIntroData: parsedD2s.npcIntro }
         : {}),
       ...(resolver !== undefined ? { resolveAreaBootstrap: resolver } : {}),
       onAreaChange: (_nextAreaId, nextAct) => {
@@ -773,6 +805,17 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
           ? base.items
           : []
 
+    const liveCorpseState =
+      pPlayer !== 0 ? this.bridge.getPlayerCorpseExportState(this.handle.clientId) : null
+    const liveMercState =
+      pPlayer !== 0 ? this.bridge.getPlayerMercExportState(this.handle.clientId) : null
+    const liveIronGolem =
+      pPlayer !== 0
+        ? this.bridge.getPlayerIronGolemExportItem(this.handle.clientId)
+        : base !== null && base.ironGolem !== undefined
+          ? base.ironGolem
+          : null
+
     const bytes = writeD2sSave113c(
       {
         name: this.charName,
@@ -804,13 +847,22 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
         activeDifficulty: this.difficulty,
         activeAct: liveAct,
         mapSeed: this.mapSeed,
-        ...(base !== null ? { merc: base.merc, mercItems: base.mercItems } : {}),
+        ...(liveMercState !== null
+          ? {
+              merc: liveMercState.merc,
+              mercItems: liveMercState.mercItems,
+            }
+          : base !== null
+            ? { merc: base.merc, mercItems: base.mercItems }
+            : {}),
         questsRaw: liveQuestsRaw,
         waypointsRaw: liveWaypointsRaw,
         npcIntro:
-          base !== null && base.npcIntro !== undefined
-            ? base.npcIntro
-            : createDefaultNpcIntroData(),
+          pPlayer !== 0
+            ? this.bridge.getPlayerNpcIntroBytes(this.handle.clientId)
+            : base !== null && base.npcIntro !== undefined
+              ? base.npcIntro
+              : createDefaultNpcIntroData(),
         attributes: {
           strength: readStat(0, fallbackBase.strength),
           energy: readStat(1, fallbackBase.energy),
@@ -843,10 +895,22 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
         },
         skills: liveSkills,
         items: liveItems,
-        corpseItems: base !== null && base.corpseItems !== undefined ? base.corpseItems : [],
-        ...(base !== null && base.corpseX !== undefined ? { corpseX: base.corpseX } : {}),
-        ...(base !== null && base.corpseY !== undefined ? { corpseY: base.corpseY } : {}),
-        ironGolem: base !== null && base.ironGolem !== undefined ? base.ironGolem : null,
+        corpseItems:
+          liveCorpseState !== null
+            ? liveCorpseState.items
+            : base !== null && base.corpseItems !== undefined
+              ? base.corpseItems
+              : [],
+        ...(liveCorpseState !== null
+          ? {
+              ...(liveCorpseState.x !== undefined ? { corpseX: liveCorpseState.x } : {}),
+              ...(liveCorpseState.y !== undefined ? { corpseY: liveCorpseState.y } : {}),
+            }
+          : {
+              ...(base !== null && base.corpseX !== undefined ? { corpseX: base.corpseX } : {}),
+              ...(base !== null && base.corpseY !== undefined ? { corpseY: base.corpseY } : {}),
+            }),
+        ironGolem: liveIronGolem,
       },
       getDefault113cItemDataTables(),
     )

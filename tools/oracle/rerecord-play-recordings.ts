@@ -210,9 +210,11 @@ export async function rerecordPlayRecordings(
     const probe = createUnitStateProbe(oracleText)
     const res = replayPlayRecording113c(bundle, {
       resolveAreaBootstrap: resolveAreaBootstrap!,
+      onBeforeReplay: probe.onBeforeReplay,
       onFrame: probe.onFrame,
+      onAfterReplay: probe.onAfterReplay,
     })
-    const stateDiv = probe.first()
+    const stateDiv = probe.finish()
     if (
       res.firstMismatch !== null &&
       res.firstMismatch.kind !== 's2c-record' &&
@@ -227,7 +229,7 @@ export async function rerecordPlayRecordings(
     const show = (f: number | null): string => (f === null ? 'none' : `F${f}`)
     const issueTag = entry.issue !== undefined ? ` (#${entry.issue})` : ''
     console.log(
-      `${LOG} ${entry.name}${issueTag}: DLL-identical ${cmp.matchingFrames}/${cmp.framesCompared} (was ${entry.dllMatchingFrames}), first divergence ${show(firstFrame)} (was ${show(entry.dllFirstDivergence)}), first state divergence ${show(firstStateFrame)} (was ${show(entry.dllFirstStateDivergence)}), stream ${changed ? 'CHANGED' : 'unchanged'}`,
+      `${LOG} ${entry.name}${issueTag}: DLL-identical ${cmp.matchingFrames}/${cmp.framesCompared} (was ${entry.dllMatchingFrames}), F2 ${cmp.joinOraclePackets - cmp.joinOraclePacketsMissingFromRecording}/${cmp.joinOraclePackets} (order=${cmp.joinOracleOrderMatches ? 'ok' : 'MISMATCH'}), first divergence ${show(firstFrame)} (was ${show(entry.dllFirstDivergence)}), first state divergence ${show(firstStateFrame)} (was ${show(entry.dllFirstStateDivergence)}), stream ${changed ? 'CHANGED' : 'unchanged'}`,
     )
     if (stateDiv !== null) {
       const only = (a: readonly string[], b: readonly string[]): string =>
@@ -235,12 +237,17 @@ export async function rerecordPlayRecordings(
           .filter((v) => !b.includes(v))
           .slice(0, 3)
           .join(' | ')
+      const fieldSuffix = stateDiv.field !== undefined ? `:${stateDiv.field}` : ''
+      const idSuffix = stateDiv.unitId != null ? ` id=${stateDiv.unitId}` : ''
       console.log(
-        `${LOG}   unit state first differs at F${stateDiv.frame} (type ${stateDiv.unitType}): DLL ${only(stateDiv.oracle, stateDiv.kernel)} / kernel ${only(stateDiv.kernel, stateDiv.oracle)}`,
+        `${LOG}   unit state first differs at F${stateDiv.frame} (${stateDiv.kind}${fieldSuffix}${idSuffix}): DLL ${only(stateDiv.oracle, stateDiv.kernel)} / kernel ${only(stateDiv.kernel, stateDiv.oracle)}`,
       )
     }
 
-    const packetRegressed = hasDivergenceRegressed(entry.dllFirstDivergence, firstFrame)
+    const f2Failed =
+      firstFrame === null &&
+      (cmp.joinOraclePacketsMissingFromRecording !== 0 || !cmp.joinOracleOrderMatches)
+    const packetRegressed = hasDivergenceRegressed(entry.dllFirstDivergence, firstFrame) || f2Failed
     const stateRegressed = hasDivergenceRegressed(entry.dllFirstStateDivergence, firstStateFrame)
     const regressed = packetRegressed || stateRegressed
 

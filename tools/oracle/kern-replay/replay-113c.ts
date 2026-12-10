@@ -22,12 +22,9 @@ import {
   endVaTrace113c,
 } from '../../../src/d2kern-113c/va-trace-113c.ts'
 import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { D2DynamicPathStrc, D2GameStrc, D2StaticPathStrc, D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+import { D2GameStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
 // Ensure items.ts is entered before statlist.ts so circular Vite SSR ESM init completes statlist.ts before items.ts populates top-level mod tables.
 import '../../../src/d2kern-113c/common/items.ts'
-import { STATLIST_GetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNITS_GetRoom113c } from '../../../src/d2kern-113c/common/unit.ts'
-import { DUNGEON_GetLevelIdFromRoom113c } from '../../../src/d2kern-113c/common/dungeon.ts'
 import { C2S_DispatchFromMem113c } from '../../../src/d2kern-113c/game/c2s-dispatch-113c.ts'
 import {
   configureReplayHydrationAssets113c,
@@ -41,13 +38,18 @@ import {
   endFrameS2CTrace113c,
 } from '../../../src/d2kern-113c/net/packet-sink.ts'
 import {
-  diffItemFrameRows,
-  diffS2cFramePackets,
+  diffFrame113c,
+  sampleFrameFromMemory113c,
+  sampleMode113c,
+  type DiffPolicy113c,
+  type FieldDivergence113c,
+  type SampleMode113c,
+} from '../lib/kernel-frame-sampler.ts'
+import {
   parseTrace,
   type Trace,
   type TraceFrame,
   type TraceHeader,
-  type UnitRow,
 } from '../lib/trace-diff.ts'
 import { collectImportGraph, legacyReachable } from './import-graph.ts'
 
@@ -324,264 +326,14 @@ export function stepFrame113c(world: KernWorld113c, packets: readonly Uint8Array
 
 // ------------------------------------------------------------------ sample
 
-/**
- * `type`: current hook - `tN` lists units with `dwUnitType == N` over all 5 hash lists (header has
- * the `level` column). `list`: goldens recorded before commit eb4aa6a2 - `tN` lists every unit of
- * hash list N (list 3 holds the items), identified by the missing `level` column.
- */
-export type SampleMode113c = 'type' | 'list'
-
-export function sampleMode113c(header: TraceHeader): SampleMode113c {
-  return header.unitFields.includes('level') ? 'type' : 'list'
-}
-
-const SAMPLED_KEYS_113C = [0, 1, 3] as const
-
-function unitXY(m: SparseMemory113c, pUnit: number): [number, number] {
-  const t = m.get(pUnit, D2UnitStrc.dwUnitType)
-  const pPath = m.get(pUnit, D2UnitStrc.pPath)
-  if (pPath === 0) return [0, 0]
-  if (t === 2 || t === 4 || t === 5) return [m.get(pPath, D2StaticPathStrc.nPosX), m.get(pPath, D2StaticPathStrc.nPosY)]
-  return [m.get(pPath, D2DynamicPathStrc.wPosX), m.get(pPath, D2DynamicPathStrc.wPosY)]
-}
-
-function unitRow(world: KernWorld113c, header: TraceHeader, pUnit: number, key: number): UnitRow {
-  const { m } = world
-  const t = m.get(pUnit, D2UnitStrc.dwUnitType)
-  const [x, y] = unitXY(m, pUnit)
-  const row: number[] = []
-  for (const field of header.unitFields) {
-    switch (field) {
-      case 'id': row.push(m.get(pUnit, D2UnitStrc.dwUnitId)); break
-      case 'class': row.push(m.get(pUnit, D2UnitStrc.dwClassId)); break
-      case 'mode': row.push(m.get(pUnit, D2UnitStrc.dwAnimMode)); break
-      case 'x': row.push(x); break
-      case 'y': row.push(y); break
-      case 'seedLo': row.push(m.get(pUnit, D2UnitStrc.seedLo)); break
-      case 'seedHi': row.push(m.get(pUnit, D2UnitStrc.seedHi)); break
-      case 'level': {
-        // Hook: types other than missiles/items -> DUNGEON_GetLevelIdFromRoom(UNITS_GetRoom(u)), else -1.
-        let lvl = -1
-        if (t !== 3 && t !== 4) {
-          const pRoom = UNITS_GetRoom113c(m, pUnit)
-          if (pRoom !== 0) lvl = DUNGEON_GetLevelIdFromRoom113c(m, pRoom)
-        }
-        row.push(lvl)
-        break
-      }
-      default:
-        throw new Error(`sampleFrame: unsupported unit field '${field}'`)
-    }
-  }
-  if (key === 0 || key === 1) {
-    for (const stat of header.statIds) row.push(STATLIST_GetUnitStat113c(m, pUnit, stat, 0))
-  }
-  return row
-}
-
-function itemRow113c(world: KernWorld113c, header: TraceHeader, pUnit: number): UnitRow {
-  const { m } = world
-  const [x, y] = unitXY(m, pUnit)
-  const itd = m.u32((pUnit + 0x14) >>> 0) >>> 0
-  const itemFields = header.itemFields ?? []
-  const row: number[] = []
-  for (const field of itemFields) {
-    switch (field) {
-      case 'id': row.push(m.get(pUnit, D2UnitStrc.dwUnitId) >>> 0); break
-      case 'class': row.push(m.get(pUnit, D2UnitStrc.dwClassId) >>> 0); break
-      case 'mode': row.push(m.get(pUnit, D2UnitStrc.dwAnimMode) >>> 0); break
-      case 'x': row.push(x >>> 0); break
-      case 'y': row.push(y >>> 0); break
-      case 'seedLo': row.push(m.get(pUnit, D2UnitStrc.seedLo) >>> 0); break
-      case 'seedHi': row.push(m.get(pUnit, D2UnitStrc.seedHi) >>> 0); break
-      case 'itemSeedLo': row.push(itd !== 0 ? (m.u32((itd + 0x04) >>> 0) >>> 0) : 0); break
-      case 'itemSeedHi': row.push(itd !== 0 ? (m.u32((itd + 0x08) >>> 0) >>> 0) : 0); break
-      case 'initSeed': row.push(itd !== 0 ? (m.u32((itd + 0x10) >>> 0) >>> 0) : 0); break
-      case 'ownerId': row.push(itd !== 0 ? (m.u32((itd + 0x0c) >>> 0) | 0) : -1); break
-      case 'quality': row.push(itd !== 0 ? (m.u32((itd + 0x00) >>> 0) >>> 0) : 0); break
-      case 'ilvl': row.push(itd !== 0 ? (m.u32((itd + 0x2c) >>> 0) >>> 0) : 0); break
-      case 'itemFlags': row.push(itd !== 0 ? (m.u32((itd + 0x18) >>> 0) >>> 0) : 0); break
-      case 'cmdFlags': row.push(itd !== 0 ? (m.u32((itd + 0x14) >>> 0) >>> 0) : 0); break
-      case 'fileIndex': row.push(itd !== 0 ? (m.u32((itd + 0x28) >>> 0) | 0) : 0); break
-      case 'itemFormat': row.push(itd !== 0 ? m.u16((itd + 0x30) >>> 0) : 0); break
-      case 'rarePrefix': row.push(itd !== 0 ? m.u16((itd + 0x32) >>> 0) : 0); break
-      case 'rareSuffix': row.push(itd !== 0 ? m.u16((itd + 0x34) >>> 0) : 0); break
-      case 'autoPrefix': row.push(itd !== 0 ? m.u16((itd + 0x36) >>> 0) : 0); break
-      case 'magicPrefix0': row.push(itd !== 0 ? m.u16((itd + 0x38) >>> 0) : 0); break
-      case 'magicPrefix1': row.push(itd !== 0 ? m.u16((itd + 0x3a) >>> 0) : 0); break
-      case 'magicPrefix2': row.push(itd !== 0 ? m.u16((itd + 0x3c) >>> 0) : 0); break
-      case 'magicSuffix0': row.push(itd !== 0 ? m.u16((itd + 0x3e) >>> 0) : 0); break
-      case 'magicSuffix1': row.push(itd !== 0 ? m.u16((itd + 0x40) >>> 0) : 0); break
-      case 'magicSuffix2': row.push(itd !== 0 ? m.u16((itd + 0x42) >>> 0) : 0); break
-      case 'bodyLoc': row.push(itd !== 0 ? m.u8((itd + 0x44) >>> 0) : 0); break
-      case 'itemPage': row.push(itd !== 0 ? m.u8((itd + 0x45) >>> 0) : 0xff); break
-      case 'earLevel': row.push(itd !== 0 ? m.u8((itd + 0x48) >>> 0) : 0); break
-      case 'invGfxIdx': row.push(itd !== 0 ? m.u8((itd + 0x49) >>> 0) : 0xff); break
-      default:
-        throw new Error(`sampleFrame: unsupported item field '${field}'`)
-    }
-  }
-  const slex = m.u32((pUnit + 0x5c) >>> 0) >>> 0
-  if (slex !== 0) {
-    const slOff = (m.u32((slex + 0x10) >>> 0) & 0x80000000) !== 0 ? 0x48 : 0x24
-    const stats = m.u32((slex + slOff) >>> 0) >>> 0
-    const cnt = m.u16((slex + slOff + 4) >>> 0)
-    if (stats !== 0 && cnt > 0 && cnt <= 256) {
-      for (let si = 0; si < cnt; si++) {
-        const param = m.u16((stats + si * 8) >>> 0)
-        const statId = m.u16((stats + si * 8 + 2) >>> 0)
-        const val = m.u32((stats + si * 8 + 4) >>> 0) | 0
-        row.push(statId, param, val)
-      }
-    }
-  }
-  return row
-}
+export { diffFrame113c, sampleMode113c, type DiffPolicy113c, type FieldDivergence113c, type SampleMode113c }
 
 /** Samples the world the way the hook samples the original game after `GAME_UpdateGameFrame`. */
 export function sampleFrame113c(world: KernWorld113c, header: TraceHeader): TraceFrame {
-  const { m, pGame } = world
-  const mode = sampleMode113c(header)
-  const out: TraceFrame = { frame: m.get(pGame, D2GameStrc.dwGameFrame) >>> 0 }
-  for (const key of SAMPLED_KEYS_113C) {
-    const rows: UnitRow[] = []
-    const lists = mode === 'type' ? [0, 1, 2, 3, 4] : [key]
-    for (const list of lists) {
-      for (let b = 0; b < 128; b++) {
-        let u = m.get(pGame, D2GameStrc.pUnitHash, list * 128 + b)
-        while (u !== 0) {
-          if (mode === 'list' || m.get(u, D2UnitStrc.dwUnitType) === key) rows.push(unitRow(world, header, u, key))
-          u = m.get(u, D2UnitStrc.pGameHashNext)
-        }
-      }
-    }
-    out[`t${key}`] = rows
-  }
-  if (header.itemFields !== undefined) {
-    const itemRows: UnitRow[] = []
-    for (let list = 0; list < 5; list++) {
-      for (let b = 0; b < 128; b++) {
-        let u = m.get(pGame, D2GameStrc.pUnitHash, list * 128 + b)
-        while (u !== 0) {
-          if (m.get(u, D2UnitStrc.dwUnitType) === 4) itemRows.push(itemRow113c(world, header, u))
-          u = m.get(u, D2UnitStrc.pGameHashNext)
-        }
-      }
-    }
-    out.t4 = itemRows
-  }
-  if (header.s2c === true && out.frame > world.bootFrame) {
-    out.s2c = [...world.lastFrameS2c]
-  }
-  out.gs = [m.get(pGame, D2GameStrc.seedLo), m.get(pGame, D2GameStrc.seedHi)]
-  return out
-}
-
-// -------------------------------------------------------------------- diff
-
-export type DiffPolicy113c = 'strict' | 'pos'
-
-export interface FieldDivergence113c {
-  readonly frame: number
-  /** `t0`/`t1`/`t3`/`t4`, `s2c`, `gs`, or `step` when the kernel could not run the frame. */
-  readonly key: string
-  readonly id: number | null
-  readonly field: string
-  readonly expected: unknown
-  readonly actual: unknown
-}
-
-const POS_FIELDS_113C = new Set(['id', 'class', 'mode', 'x', 'y'])
-
-function normalizeS2c22UninitPad113c(hex: string): string {
-  const lc = hex.toLowerCase()
-  // D2Game.dll@0x6FCAD570..0x6FCAD5D2 (NET_SendPacket22_UnitSkillAmmoCount) allocates 0x0C
-  // stack bytes via `sub esp, 0xc` and writes bytes [0, 1, 3..6, 7..8, 9, 11], leaving
-  // byte [2] (chars 4..5) and byte [10] (chars 20..21) as uninitialized MSVC stack bytes.
-  if (lc.length === 24 && lc.startsWith('22')) {
-    return `${lc.slice(0, 4)}00${lc.slice(6, 20)}00${lc.slice(22, 24)}`
-  }
-  // D2Game.dll@0x6FCAAC90 (all 29 callers) and all 10 inline 0x2A senders allocate 0x0F/0x10 stack
-  // bytes and write buf[0]=0x2a, buf[1]=type, buf[2]=result, buf[7..10]=dwParam7, buf[11..14]=gold,
-  // leaving buf[3..6] (chars 6..13) as uninitialized MSVC stack bytes.
-  if (lc.length === 30 && lc.startsWith('2a')) {
-    return `${lc.slice(0, 6)}00000000${lc.slice(14)}`
-  }
-  return hex
-}
-
-/** First field mismatch of `actual` against `golden` under `policy` (unit rows keyed by id). */
-export function diffFrame113c(
-  golden: TraceFrame,
-  actual: TraceFrame,
-  header: TraceHeader,
-  policy: DiffPolicy113c,
-): FieldDivergence113c | null {
-  const frame = golden.frame
-  for (const key of SAMPLED_KEYS_113C) {
-    const k = `t${key}` as const
-    const g = golden[k]
-    if (g === undefined) continue
-    const a = actual[k]
-    if (a === undefined) return { frame, key: k, id: null, field: 'list', expected: g.length, actual: null }
-    const byId = new Map<number, UnitRow>()
-    for (const row of a) byId.set(row[0] as number, row)
-    const goldIds = new Set<number>()
-    for (const grow of g) {
-      const id = grow[0] as number
-      goldIds.add(id)
-      const arow = byId.get(id)
-      if (arow === undefined) return { frame, key: k, id, field: 'presence', expected: grow, actual: null }
-      const nCols = Math.max(grow.length, arow.length)
-      for (let c = 0; c < nCols; c++) {
-        const name =
-          c < header.unitFields.length ? (header.unitFields[c] as string) : `stat${String(header.statIds[c - header.unitFields.length])}`
-        if (policy === 'pos' && !POS_FIELDS_113C.has(name)) continue
-        if (grow[c] !== arow[c]) return { frame, key: k, id, field: name, expected: grow[c], actual: arow[c] }
-      }
-    }
-    for (const row of a) {
-      const id = row[0] as number
-      if (!goldIds.has(id)) return { frame, key: k, id, field: 'presence', expected: null, actual: row }
-    }
-  }
-  if (header.itemFields !== undefined && golden.t4 !== undefined) {
-    const idiff = diffItemFrameRows(golden.t4, actual.t4, header.itemFields, policy)
-    if (idiff !== null) {
-      return {
-        frame,
-        key: 't4',
-        id: idiff.id,
-        field: idiff.field,
-        expected: idiff.expected,
-        actual: idiff.actual,
-      }
-    }
-  }
-  if (policy === 'strict' && golden.gs !== undefined) {
-    const ga = actual.gs
-    if (ga === undefined || ga[0] !== golden.gs[0] || ga[1] !== golden.gs[1]) {
-      return { frame, key: 'gs', id: null, field: 'gs', expected: golden.gs, actual: ga }
-    }
-  }
-  if (policy === 'strict' && header.s2c === true && golden.s2c !== undefined && frame > 2) {
-    const normGold = golden.s2c.map(normalizeS2c22UninitPad113c)
-    const normAct = actual.s2c !== undefined ? actual.s2c.map(normalizeS2c22UninitPad113c) : undefined
-    const sdiff = diffS2cFramePackets(normGold, normAct)
-    if (sdiff !== null) {
-      const m = /^s2c\[(\d+)\]$/.exec(sdiff.field)
-      const idx = m !== null ? Number(m[1]) : -1
-      return {
-        frame,
-        key: 's2c',
-        id: sdiff.id,
-        field: sdiff.field,
-        expected: idx >= 0 ? (golden.s2c[idx] ?? null) : sdiff.expected,
-        actual: idx >= 0 && actual.s2c !== undefined ? (actual.s2c[idx] ?? null) : sdiff.actual,
-      }
-    }
-  }
-  return null
+  const frame = world.m.get(world.pGame, D2GameStrc.dwGameFrame) >>> 0
+  return sampleFrameFromMemory113c(world.m, world.pGame, header, {
+    ...(header.s2c === true && frame > world.bootFrame ? { s2c: world.lastFrameS2c } : {}),
+  })
 }
 
 // ------------------------------------------------------------------ replay

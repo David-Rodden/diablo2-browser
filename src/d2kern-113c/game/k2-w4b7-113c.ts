@@ -1509,6 +1509,10 @@ export function MONAI_ForEachUnitInAdjacentRooms_6FCD0720_113c(
             pContext,
           );
           res = m.u32(pContext >>> 0) | 0;
+        } else if ((pfnCallback >>> 0) !== 0) {
+          throw new Error(
+            `MONAI_ForEachUnitInAdjacentRooms_6FCD0720_113c: unregistered AI callback 0x${(pfnCallback >>> 0).toString(16)}`,
+          );
         }
         if (res !== 0) return res;
         pRoomUnit = m.u32((pRoomUnit + 0xe8) >>> 0);
@@ -1650,6 +1654,10 @@ export function MONAI_ForEachUnitInNonTownAdjacentRoomsWithPlayer_6FCD0CE0_113c(
                 pContext,
               );
               res = m.u32(pContext >>> 0) | 0;
+            } else if ((pfnCallback >>> 0) !== 0) {
+              throw new Error(
+                `MONAI_ForEachUnitInNonTownAdjacentRoomsWithPlayer_6FCD0CE0_113c: unregistered AI callback 0x${(pfnCallback >>> 0).toString(16)}`,
+              );
             }
             if (res !== 0) return res;
             pRoomUnit = m.u32((pRoomUnit + 0xe8) >>> 0);

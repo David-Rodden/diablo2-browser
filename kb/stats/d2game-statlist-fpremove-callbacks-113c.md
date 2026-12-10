@@ -77,7 +77,7 @@ Distinct `fpRemove` callbacks: **20** (`0x6FC2C000`, `0x6FC47190`, `0x6FC58E60`,
 `0x6FCB0F00`, `0x6FCB0F10`, `0x6FCB14F0`, `0x6FCB8450`, `0x6FCB8950`, `0x6FCBF7A0`, `0x6FCEB1A0`,
 `0x6FCFB4C0`, `0x6FCFBD90`).
 
-## Callback Bodies Verified For `#2083`
+## Callback Bodies Verified For `#2083` & `#2094`
 
 - `0x6FC2C000` (`STATES_OnRemoveImpregnatedSpawn`): clears gfx state `nState`
   (`D2Common.#10945(pUnit, nState, 0)` at `0x6FC2C00A`); reads the removed sub-list's skill record
@@ -88,41 +88,79 @@ Distinct `fpRemove` callbacks: **20** (`0x6FC2C000`, `0x6FC47190`, `0x6FC58E60`,
   `0x6FC2B204(pRoom)` accepts, calls `0x6FC2ADFC(pRoom, classId)` and `0x6FD0DDB0` to spawn. This
   is what turns a `546/547:putriddefiler` "Impregnate" (`STATE 0x6E`) into a `painworm` when the
   carrier dies.
-- `0x6FC8A900`: `call 0x6fcbf7a0`, then `STAT_STAMINA (0x0A) = max stamina`.
-- `0x6FC8A930`: `call 0x6fcbf7a0`, `call 0x6fc2aeb6` (refresh passive/aura skills), and for players
-  `0x6FCB6FA0(pUnit->pGame, pUnit)` (pet count clamp).
-- `0x6FCEB1A0`: `D2Common.#10945(pUnit, nState, 0)` only.
+- `0x6FC8A900` (`0x6FC8A900..0x6FC8A91F`): calls `0x6FCBF7A0` (`STATES_OnTimedStateRemoved`), then
+  reads `D2Common.#10523` (`STATLIST_GetMaxStaminaFromUnit`, `0x6FC2A460`) and writes
+  `D2Common.#10887` (`STATLIST_SetUnitStat(pUnit, STAT_STAMINA = 0x0A, maxStamina, 0)`,
+  `0x6FC2A472`).
+- `0x6FC8A930` (`0x6FC8A930..0x6FC8A95A`): calls `0x6FCBF7A0`, calls `D2Common.#11240`
+  (`SKILLS_RefreshPassiveAuraSkills`, `0x6FC2AEB6`), and for `UNIT_PLAYER` (`[pUnit] == 0`) calls
+  `0x6FCB6FA0(pUnit->pGame, pUnit)` (`PETS_RecalcAndClampAllPlayerPetCountsFromSkills`).
+- `0x6FCEB1A0` (`0x6FCEB1A0..0x6FCEB1A9`): calls `D2Common.#10945(pUnit, nState, 0)` (`0x6FC2A3CA`)
+  only, then `ret 4`.
+- `0x6FCFB4C0` (`0x6FCFB4C0..0x6FCFB568`, `SUNITDMG_OnFreezeStateExpiredCallback`): skips clearing
+  if dead/flagged with `STATES_CheckStateMaskExpOnUnit(pUnit, nState) != 0`; otherwise clears
+  `nState`, clears `STATE_SHATTER (0x6B)` if living player/monster, and calls
+  `UNITS_SetUnitAnimMode(pUnit, "SUnitDmg.cpp", 0x14E)` (`k2-w5b7-113c.ts`).
+- `0x6FCFBD90` (`0x6FCFBD90..0x6FCFBEA5`, `SUNITDMG_OnStunOrFreezeEndNeutralCallback`): checks
+  living/exp mask, clears `nState`, frees attacker combat list (`0x6FCFA750`), sets neutral anim
+  mode `1`, and for monsters clears pending AI events (`type == 2`) and reschedules `EVENTTYPE_AITHINK`
+  at `dwGameFrame + nAiDelay` (`k2-w5b7-113c.ts`).
 
-## Kernel Dispatch Map After `#2083`
+## Direct Unlink Timing Verification (`samples/d2/D2Game.dll`)
 
-The kernel dispatches `fpRemove` in three places; every one of the 20 callbacks has exactly one
-owner layer except `0x6FCBF7A0`, which is listed in two (pre-existing, unchanged by `#2083`):
+Sweeping all 34 call sites of `D2Common.#10911` (`STATLIST_SetRemoveProc`, thunk `0x6FC2A75A`) and
+all 39 call sites of `D2Common.#11111` (`STATLIST_UnlinkSubList`, thunk `0x6FC2ABB6`):
 
-| Layer | Callbacks |
-| --- | --- |
-| D2Common-level hook `dispatchKernelCustomStatListRemoveProc113c` (`replay-kernel-113c.ts`, runs inside `STATLIST_RemoveSubList113c`) | `0x6FC2C000`\*, `0x6FC47190`, `0x6FC62290`, `0x6FC622B0`, `0x6FC64A60`, `0x6FC8A900`\*, `0x6FC8A930`\*, `0x6FCB0F00`, `0x6FCB0F10`, `0x6FCBF7A0`, `0x6FCEB1A0`\* |
-| `dispatchUnlinkedCurseRemoveProc113c` (`k2-gap-melee-dot-113c.ts`, explicit call after unlink) | `0x6FC58E60`, `0x6FCBF7A0`, `0x6FC70130`, `0x6FC6EB90`, `0x6FC6EBE0`, `0x6FCB8450` |
-| `hooks.onStatRemoveProc` (`k2-real-s2c-combat-113c.ts` + `replay-kernel-113c.ts`) | `0x6FCFB4C0`, `0x6FCFBD90`, `0x6FCB14F0`, `0x6FCB8950` |
+1. **Zero callers ever clear `fpRemove` to `0` before unlinking**: every one of the 34
+   `0x6FC2A75A` sites installs one of the 20 non-null callback VAs (or forwards non-null
+   `pSetup->fpRemove` inside `0x6FCC00B0`, defaulting null to `0x6FCBF7A0`). Thus `D2Common:0x6FD8A3B0`
+   unconditionally fires `fpRemove` on every unlink, expiry, overwrite, and death cleanup.
+2. **Cold / Freeze (`0x6FCFC780` / `0x6FCFDAC0`)**: `0x6FCFC780` registers `0x6FCFB4C0` (`0x6FCFC86A`)
+   and `0x6FCFDAC0` registers `0x6FCFBD90` (`0x6FCFDBEE`). In `D2Game.dll`, `0x6FCFDAC0` does not
+   unlink `STATE_COLD` (none of the 39 `0x6FC2ABB6` call sites lies inside `0x6FCFDAC0`); on any
+   direct unlink of `STATE_COLD` (e.g. non-`dllAbi` helper paths or cleanse/death), `0x6FCFB4C0`
+   runs cleanly.
+3. **Curse Overwrite (`0x6FC70250` / `0x6FC70B70` -> `0x6FCC00B0`)**: `0x6FC70250` calls `0x6FCC00B0`
+   (`0x6FC7034C`), which unlinks any existing flag-`0x20` curse via `0x6FC2ABB6` (`0x6FCC0265`)
+   **before** allocating/merging the new curse, toggling the new curse's gfx state flag, and
+   calling `0x6FC700A0` (`0x6FC70373`). Firing `oldFpRemove` inside `STATLIST_RemoveSubList113c`
+   matches the exact DLL ordering and removes the post-curse re-enable workaround when the D2Common
+   hook is active.
 
-\* Added by `#2083`. Before it these four callbacks had **no** dispatcher in any layer, so the hook
-silently dropped them. A5G3 exercises `0x6FC2C000` (`STATE 0x6E` removal in
-`a5g3-halls-of-pain-seed2`, which spawns `552:painworm2`); `0x6FC8A900`, `0x6FC8A930` and
-`0x6FCEB1A0` were added from the sweep and are not reached by any A5G3 recording.
+## Unified Kernel Dispatch Map (Hardened In `#2094`)
 
-Known limitation (not changed here): the hook keeps an allow-list rather than dispatching every
-pointer like the DLL does, because the second and third layers dispatch their callbacks explicitly
-after the unlink and would otherwise run twice. Removal paths other than the timed-expiry event for
-the second/third-layer callbacks were not audited in `#2083`.
+All **20** swept `fpRemove` VAs are consolidated in the single authoritative D2Common-level hook
+`dispatchKernelCustomStatListRemoveProc113c` (`src/d2kern-113c/game/replay-kernel-113c.ts`,
+registered via `registerStatListRemoveProcHook113c` in `ensureKernelRuntimeHooksRegistered113c`):
+
+- `0x6FC2C000`, `0x6FC47190`, `0x6FC58E60`, `0x6FC62290`, `0x6FC622B0`, `0x6FC64A60`,
+  `0x6FC6EB90`, `0x6FC6EBE0`, `0x6FC70130`, `0x6FC8A900`, `0x6FC8A930`, `0x6FCB0F00`,
+  `0x6FCB0F10`, `0x6FCB14F0`, `0x6FCB8450`, `0x6FCB8950`, `0x6FCBF7A0`, `0x6FCEB1A0`,
+  `0x6FCFB4C0` (`k2-w5b7-113c.ts`), `0x6FCFBD90` (`k2-w5b7-113c.ts`).
+- Any unknown non-zero `fpRemove` VA throws loudly
+  (`dispatchKernelCustomStatListRemoveProc113c: unknown fpRemove VA 0x...`) rather than returning
+  silently.
+- `hasStatListRemoveProcHook113c()` (`src/d2kern-113c/common/statlist.ts`) gates the legacy
+  Layer-2 fallbacks (`unlinkSubListWithRemoveProc113c` in `k2-gap-melee-dot-113c.ts`, plus
+  curse-overwrite wrappers in `k2-w5b3-113c.ts` and `k2-w7b1-113c.ts`) so that when the D2Common
+  hook is installed (every replay and bridge runtime), every VA dispatches **exactly once** across
+  direct `STATLIST_UnlinkSubList113c`, timed expiry (`0x6FC94870`), death cleanup (`0x6FD8AD60`),
+  and curse overwrite — fixing both the `0x6FCBF7A0` double-call and the 9 previously dropped
+  Layer-2/3 direct-unlink callbacks.
+- The simplified Layer-3 stubs in `k2-real-s2c-combat-113c.ts` now delegate to the canonical
+  manifest-bound `k2-w5b7-113c.ts` ports (`SUNITDMG_OnFreezeStateExpiredCallback_6FCFB4C0_113c` and
+  `SUNITDMG_OnStunOrFreezeEndNeutralCallback_6FCFBD90_113c`), and the redundant `replay-kernel-113c.ts`
+  Layer-3 `onStatRemoveProc` wrapper and `k3-p52-sorc-handlers-113c.ts` `0x6FCB8450` drift are removed.
 
 ## Regression Test
 
-`tests/oracle/k8b/a5g3-kernel-parity-113c.test.ts` covers two things only:
-- a source-level check that the hook's allow-list is exactly the 11 first-layer VAs and that each
-  has a dispatch branch;
-- a behavioural check for `0x6FC2C000`: replaying `a5g3-halls-of-pain-seed2` produces the Pain
-  Worm (`552`) on the same frame and with the same unit row as the real DLL.
-
-Not covered by any test: the 20-VA union across the three layers (the dispatch map above was
-established by reading the three dispatchers, not by a test), and behavioural checks for
-`0x6FC8A900`, `0x6FC8A930` and `0x6FCEB1A0`, which no recording reaches. These gaps and the
-allow-list limitation above are tracked in Gitea `#2094`.
+`tests/oracle/k8b/a5g3-kernel-parity-113c.test.ts` proves by live execution (no source-regex
+scraping):
+- real PE binary sweep of `samples/d2/D2Game.dll` yields the exact 20 `fpRemove` VAs;
+- every one of the 20 VAs executes its canonical manifest-bound `D2Game:0x...` function **exactly
+  once** across direct `STATLIST_UnlinkSubList113c`, timed expiry (`MONSTER_Event12_ExpireTimedStats113c`),
+  and death cleanup (`MONSTER_ExpireDeathStateSubLists113c`), with `0` Layer-3 fallback invocations;
+- an unknown non-zero `fpRemove` VA (`0x6FC0DEAD`) throws loudly;
+- behavioural execution proofs for `0x6FC2C000` (real recording Pain Worm `552` spawn),
+  `0x6FC8A900` (Stamina Shrine refill to `maxStamina`), `0x6FC8A930` (passive/aura refresh + player
+  pet cap clamp via `0x6FCB6FA0`), and `0x6FCEB1A0` (clears only target gfx state flag).

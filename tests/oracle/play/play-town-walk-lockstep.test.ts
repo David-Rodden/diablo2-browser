@@ -93,9 +93,12 @@ describe('[#2037] play recording vs real 1.13c DLL lockstep (Rogue Encampment wa
     expect(report.matchingFrames).toBe(599)
     expect(report.oraclePackets).toBe(76)
     expect(report.recordingPackets).toBe(76)
-    // Join burst (informational): what `d2oracle` can see of frame 2 is mostly, not yet fully, emitted.
+    // Join burst (strict F2 gate, #2097): every DLL-observable frame-2 packet must be present in exact order.
     expect(report.joinOraclePackets).toBe(90)
-    expect(report.joinOraclePacketsMissingFromRecording).toBe(8)
+    expect(report.joinOraclePacketsMissingFromRecording).toBe(0)
+    expect(report.joinOracleMissingPackets).toEqual([])
+    expect(report.joinOracleOrderMatches).toBe(true)
+    expect(report.joinFirstOrderMismatch).toBeNull()
 
     // Negative self-check: flipping one recorded S2C byte after the join must be detected.
     const lines = bundle.d2cap.trimEnd().split('\n')

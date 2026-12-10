@@ -21,10 +21,8 @@ import { imul32, sar32 } from '../common/int-math.ts'
 import {
   INVENTORY_GetCorpseUnitId113c,
   INVENTORY_GetFirstCorpse113c,
-  INVENTORY_GetFirstItem113c,
   INVENTORY_GetLeftItemGuid113c,
   INVENTORY_GetNextCorpse113c,
-  INVENTORY_GetNextItem113c,
 } from '../common/inventory.ts'
 import {
   DUNGEON_CheckRoomIsTownMemPort113c,
@@ -48,7 +46,6 @@ import {
   STATLIST_CopyBaseStatsToBuffer113c,
   STATLIST_GetMaxLifeFromUnit113c,
   STATLIST_GetStatListFromUnitAndFlag113c,
-  STATLIST_GetUnitBaseStat113c,
   STATLIST_GetUnitLifePercent113c,
   STATLIST_GetUnitStat113c,
   STATLIST_NotifyIfStatModified113c,
@@ -259,7 +256,10 @@ import {
 } from './k2-w4b3-113c.ts'
 import { SUNIT_SendHoverMsgOrClearPacketToClient_6FC9ACB0_113c } from './k2-w5b2-113c.ts'
 import { UNIT_SendStatB2Packet11ToClient_6FC9A570_113c } from './k2-w3b8-113c.ts'
-import { MONUMOD_OnHitApplyCursedAmplifyDamage_6FC44250_113c } from './k2-w6b1-113c.ts'
+import {
+  MONUMOD_OnHitApplyCursedAmplifyDamage_6FC44250_113c,
+  SKILLS_Event05_PeriodicAuraRandomMissileStrike_6FC65850_113c,
+} from './k2-w6b1-113c.ts'
 import { MONSTER_ApplyDeathExplosionSplashDamage_6FC44300_113c } from './k2-w6b4-113c.ts'
 import {
   MISSILE_SplitForkedProjectilesOnTarget_6FC45AD0_113c,
@@ -268,6 +268,7 @@ import {
   MONSTER_OnDeathSpawnFireExplosion75_6FC465E0_113c,
   MONSTER_OnDeathSpawnPoisonCloud_6FC46230_113c,
   MONSTER_OnDeathSuicideMinionExplosion_6FC457D0_113c,
+  SKILLS_EventFunc05_MoltenBoulderOrPerFrameAura_6FC65AF0_113c,
 } from './k2-w7b1-113c.ts'
 import { ITEMS_BroadcastUnitInventoryCommandFlags_6FCBBB10_113c } from './k2-w7b3-113c.ts'
 import {
@@ -4248,7 +4249,29 @@ function dispatchDefaultPlayerTimerEvent113c(
       PLAYER_Event3_RegenTick113c(m, pGame, pUnit)
       break
     case 5:
-      SKILLS_DispatchStateOnSrvDoFuncForSkill_6FCBE8E0_113c(sm, pGame, pUnit, arg14, arg18)
+      SKILLS_DispatchStateOnSrvDoFuncForSkill_6FCBE8E0_113c(sm, pGame, pUnit, arg14, arg18, {
+        onSrvDoFunc: (_mem, pfn, pg, pu, skId, lvl) => {
+          if ((pfn >>> 0) === 0x6fc65af0) {
+            return SKILLS_EventFunc05_MoltenBoulderOrPerFrameAura_6FC65AF0_113c(
+              sm,
+              pg,
+              pu,
+              skId,
+              lvl,
+            )
+          }
+          if ((pfn >>> 0) === 0x6fc65850) {
+            return SKILLS_Event05_PeriodicAuraRandomMissileStrike_6FC65850_113c(
+              sm,
+              pg,
+              pu,
+              skId,
+              lvl,
+            )
+          }
+          return SKILLS_DispatchStateOnSrvDoFuncForSkill_6FCBE8E0_113c(sm, pg, pu, skId, lvl)
+        },
+      })
       break
     case 6:
       EVENT_HandleFreeHoverMsg_6FC99AA0_113c(sm, pGame, pUnit, arg14, arg18)
@@ -4503,53 +4526,7 @@ export function EVENT_ExecuteMonsterEvents113c(
     let savedTrack40 = 0
     let savedTrack48 = 0
     let ownerHasEv11 = false
-    let appliedUnarmedMercStr = false
-    let savedMercBase25 = 0
     if (pUnit !== 0 && isByteKnownInMem113c(m, pUnit) && m.u32(pUnit) === 1) {
-      if (evType === 0 && (arg14 === 1 || arg14 === 2)) {
-        const cls = m.u32((pUnit + 0x04) >>> 0) | 0
-        const mode = m.u32((pUnit + 0x10) >>> 0) | 0
-        if (
-          (mode === 4 || mode === 5) &&
-          (cls === 0x10f || cls === 0x152 || cls === 0x167 || cls === 0x230 || cls === 0x231)
-        ) {
-          const pSkills = isByteKnownInMem113c(m, (pUnit + 0xa8) >>> 0)
-            ? (m.u32((pUnit + 0xa8) >>> 0) >>> 0)
-            : 0
-          const usedSk =
-            pSkills !== 0 && isByteKnownInMem113c(m, pSkills) ? (m.u32(pSkills) >>> 0) : 0
-          const pInv = isByteKnownInMem113c(m, (pUnit + 0x60) >>> 0)
-            ? (m.u32((pUnit + 0x60) >>> 0) >>> 0)
-            : 0
-          if (usedSk === 0 && pInv !== 0 && isByteKnownInMem113c(m, pInv)) {
-            let hasWeapon = false
-            let pIt = INVENTORY_GetFirstItem113c(m, pInv) >>> 0
-            let itGuard = 0
-            while (pIt !== 0 && itGuard < 32 && isByteKnownInMem113c(m, pIt)) {
-              if (m.u32((pIt + 0x10) >>> 0) === 1) {
-                const pItData = m.u32((pIt + 0x14) >>> 0) >>> 0
-                if (pItData !== 0 && isByteKnownInMem113c(m, (pItData + 0x44) >>> 0)) {
-                  const bLoc = m.u8((pItData + 0x44) >>> 0)
-                  if (bLoc === 4 || bLoc === 5) {
-                    hasWeapon = true
-                    break
-                  }
-                }
-              }
-              pIt = INVENTORY_GetNextItem113c(m, pIt) >>> 0
-              itGuard++
-            }
-            if (!hasWeapon) {
-              const strBonus = STATLIST_GetUnitStat113c(m, pUnit, 0, 0) | 0
-              if (strBonus !== 0) {
-                savedMercBase25 = STATLIST_GetUnitBaseStat113c(m, pUnit, 25, 0) | 0
-                STATLIST_SetUnitStat113c(m, pUnit, 25, (savedMercBase25 + strBonus) | 0, 0)
-                appliedUnarmedMercStr = true
-              }
-            }
-          }
-        }
-      }
       pMonData = isByteKnownInMem113c(m, (pUnit + 0x14) >>> 0)
         ? (m.u32((pUnit + 0x14) >>> 0) >>> 0)
         : 0
@@ -4617,9 +4594,6 @@ export function EVENT_ExecuteMonsterEvents113c(
         if (cur === 0 || (addr === 0x6fd31f90 && cur < savedBssVals[i]!)) {
           m.setU32(addr, savedBssVals[i]!)
         }
-      }
-      if (appliedUnarmedMercStr) {
-        STATLIST_SetUnitStat113c(m, pUnit, 25, savedMercBase25, 0)
       }
       if (hasTrack && (suppressedMon7FThisEvent113c || ownerHasEv11)) {
         m.setU32((pMonData + 0x40) >>> 0, savedTrack40)

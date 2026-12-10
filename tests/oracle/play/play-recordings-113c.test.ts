@@ -63,6 +63,10 @@ describe('[#2053] / [#2067] bot play-recording directory audit & per-Act shard e
       'act4',
       'act5',
       'cow',
+      'k9-core',
+      'k9-exp',
+      'k9-quests',
+      'k9-skills',
     ])
     assertBotShardExhaustivenessAndDisjointness(audit.manifest.recordings)
   })

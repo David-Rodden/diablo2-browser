@@ -495,10 +495,12 @@ describe('[#2055] Headless BotDriver full-DRLG purity, smoke run, replay & deter
         const probe = createUnitStateProbe(oracleText)
         const probedReplay = replayPlayRecording113c(bundle, {
           resolveAreaBootstrap,
+          onBeforeReplay: probe.onBeforeReplay,
           onFrame: probe.onFrame,
+          onAfterReplay: probe.onAfterReplay,
         })
         expect(probedReplay.firstMismatch).toBeNull()
-        expect(probe.first()).toBeNull()
+        expect(probe.finish()).toBeNull()
       } finally {
         rmSync(workDir, { recursive: true, force: true })
       }

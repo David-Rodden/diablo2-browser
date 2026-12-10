@@ -754,9 +754,11 @@ export async function runBenchmark(options: BenchOptions): Promise<BenchReport> 
             const probe = createUnitStateProbe(rawText)
             replayPlayRecording113c(rec.bundle, {
               resolveAreaBootstrap,
+              onBeforeReplay: probe.onBeforeReplay,
               onFrame: probe.onFrame,
+              onAfterReplay: probe.onAfterReplay,
             })
-            const stateDiv = probe.first()
+            const stateDiv = probe.finish()
             parityChecks.push({
               name: rec.name,
               framesCompared: cmp.framesCompared,

@@ -88,6 +88,7 @@ import { bindK2KernelGlobals113c } from './k2-d2tv-evaluators-113c.ts'
 import { PLAYER_GetQuestRecordForDifficulty_6FC21020_113c } from './k2-laneH-0x6fc2-w1-113c.ts'
 import {
   AI_InitClearFreezeAndStall_6FC36060_113c,
+  AI_ScanOverlordMinionTargetsCallback_6FC35C40_113c,
   MONUMOD_ApplyBossLevelAndExpBonus_6FC41E80_113c,
   MONUMOD_ApplyExtraFastVelocity_6FC42880_113c,
 } from './k2-laneI-0x6fc3-w1-113c.ts'
@@ -2700,6 +2701,7 @@ function registerK4MonsterAltThinkHandlers113c(): void {
   registerAiTargetModeCallback113c(0x6fc9bc70, (m, _pGame, pOrigin, pCand, pCtx) =>
     AI_ScanCallbackLowestLifeBaseIdEBOrEE_6FC9BC70_113c(m as SparseMemory113c, pOrigin, pCand, pCtx),
   )
+  registerAiTargetModeCallback113c(0x6fc35c40, AI_ScanOverlordMinionTargetsCallback_6FC35C40_113c)
   registerAiTargetModeCallback113c(0x6fc9cf10, (m, pGame, pOrigin, pCand, pCtx) =>
     AI_ScanCallbackHostileTargetsMetrics_6FC9CF10_113c(
       m as SparseMemory113c,

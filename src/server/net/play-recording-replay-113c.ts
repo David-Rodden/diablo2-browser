@@ -27,8 +27,12 @@ export interface PlayRecordingReplayOptions113c {
   /** Must be equivalent to the resolver the recorded game ran with (same map assets). */
   readonly resolveAreaBootstrap?: LocalAreaBootstrapResolver | undefined
   readonly tables?: ItemDataTables | undefined
+  /** Called immediately before the replay loop starts (e.g. to arm per-frame kernel observers). */
+  readonly onBeforeReplay?: ((adapter: LocalKernelD2gsAdapter113c) => void) | undefined
   /** Called once after the join and once after every stepped frame (state inspection hooks). */
   readonly onFrame?: ((adapter: LocalKernelD2gsAdapter113c) => void) | undefined
+  /** Called unconditionally in a `finally` block after the replay loop completes or throws. */
+  readonly onAfterReplay?: ((adapter: LocalKernelD2gsAdapter113c) => void) | undefined
 }
 
 export interface PlayRecordingReplayMismatch113c {
@@ -151,19 +155,24 @@ export function replayPlayRecording113c(
     }
     setReplayPaused(false)
   }
-  options.onFrame?.(adapter)
-  while (adapter.bridge.frame < sc.frames) {
-    feedDue()
-    const before = adapter.bridge.frame
-    adapter.bridge.stepFrame()
-    if (adapter.bridge.frame <= before) {
-      throw new Error(`Replay kernel frame did not advance past F${before}`)
-    }
-    framesStepped++
+  options.onBeforeReplay?.(adapter)
+  try {
     options.onFrame?.(adapter)
+    while (adapter.bridge.frame < sc.frames) {
+      feedDue()
+      const before = adapter.bridge.frame
+      adapter.bridge.stepFrame()
+      if (adapter.bridge.frame <= before) {
+        throw new Error(`Replay kernel frame did not advance past F${before}`)
+      }
+      framesStepped++
+      options.onFrame?.(adapter)
+    }
+    // Inputs enqueued at the export frame itself were recorded but not yet stepped.
+    feedDue()
+  } finally {
+    options.onAfterReplay?.(adapter)
   }
-  // Inputs enqueued at the export frame itself were recorded but not yet stepped.
-  feedDue()
   if (cursor !== inputs.length) {
     throw new Error(
       `Play recording has ${inputs.length - cursor} inputs stamped after the final frame F${sc.frames}`,

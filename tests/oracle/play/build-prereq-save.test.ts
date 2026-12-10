@@ -382,6 +382,33 @@ describe('[#2054] prerequisite .d2s save builder & Act 1 waypoint/quest layout',
     expect(() => resolveCanonicalBaseSave(4, 15, REPO_ROOT)).toThrow(/specify spec\.baseSave explicitly/)
     expect(basename(resolveCanonicalBaseSave(4, 40, REPO_ROOT))).toBe('barbarian-l40-warcries.d2s')
 
+    // Expansion classes: Druid (5) & Assassin (6) canonical L1 and L40 full base saves (#2100).
+    expect(basename(resolveCanonicalBaseSave(5, 1, REPO_ROOT))).toBe('a1-druid-l1.d2s')
+    expect(basename(resolveCanonicalBaseSave(5, 20, REPO_ROOT))).toBe('a1-druid-l1.d2s')
+    expect(basename(resolveCanonicalBaseSave(5, 40, REPO_ROOT))).toBe('druid-l40-base.d2s')
+    expect(basename(resolveCanonicalBaseSave(5, undefined, REPO_ROOT))).toBe('druid-l40-base.d2s')
+    expect(basename(resolveCanonicalBaseSave(6, 1, REPO_ROOT))).toBe('a1-assassin-l1.d2s')
+    expect(basename(resolveCanonicalBaseSave(6, 20, REPO_ROOT))).toBe('a1-assassin-l1.d2s')
+    expect(basename(resolveCanonicalBaseSave(6, 40, REPO_ROOT))).toBe('assassin-l40-base.d2s')
+    expect(basename(resolveCanonicalBaseSave(6, undefined, REPO_ROOT))).toBe('assassin-l40-base.d2s')
+
+    for (const [charClass, targetLevel, expectedLevel] of [
+      [5, 1, 1],
+      [5, 40, 40],
+      [6, 1, 1],
+      [6, 40, 40],
+    ] as const) {
+      const saveBytes = new Uint8Array(
+        readFileSync(resolveCanonicalBaseSave(charClass, targetLevel, REPO_ROOT)),
+      )
+      expect(saveBytes.byteLength).toBeGreaterThanOrEqual(400)
+      expect(verifyD2sChecksum(saveBytes)).toBe(true)
+      const parsed = readD2sSave113c(saveBytes, tables)
+      expect(parsed.classId).toBe(charClass)
+      expect(parsed.level).toBe(expectedLevel)
+      expect(parsed.name).toBe('Oracle')
+    }
+
     // Invalid levels rejected cleanly.
     expect(() => resolveCanonicalBaseSave(1, 0, REPO_ROOT)).toThrow(/Invalid targetLevel/)
     expect(() => resolveCanonicalBaseSave(1, 100, REPO_ROOT)).toThrow(/Invalid targetLevel/)
@@ -797,5 +824,211 @@ describe('[#2067] expected S2C 0x63 waypoint set of the headless verifier', () =
     expect(readLoadedWaypointIndices113c(withSlot(slot([0x00, 0x00], [3, 9])), diff)).toEqual([0])
     // The raw reader still reports exactly the stored bits.
     expect(readUnlockedWaypointIndices113c(withSlot(slot([0x02, 0x01], [3, 9])), diff)).toEqual([3, 9])
+  })
+})
+
+describe('[#2099] K9 prereq save builder extensions (gold, unequip, c2s, identified, totalSockets, curDurability)', () => {
+  const baseBytes = new Uint8Array(readFileSync(BASE_SORC_SAVE))
+  const tables = getDefault113cItemDataTables()
+
+  it('validates and preserves gold, unequip, and c2s fields while rejecting malformed values', () => {
+    const spec = validatePrereqSaveSpec({
+      charClass: 1,
+      difficulty: 0,
+      act: 0,
+      gold: 50000,
+      unequip: [4, 5],
+      c2s: ['40', '1c 04 00'],
+      unlockWaypointAreaIds: [1],
+      questWords: {},
+      outPath: 'tests/fixtures/oracle/saves/k9/sample.d2s',
+    })
+    expect(spec.gold).toBe(50000)
+    expect(spec.unequip).toEqual([4, 5])
+    expect(spec.c2s).toEqual(['40', '1c0400'])
+    expect(
+      validateExpectedVerifySpec({
+        difficulty: 0,
+        gold: 50000,
+        unequip: [4, 5],
+        c2s: ['40'],
+      }),
+    ).toEqual({ difficulty: 0 })
+
+    expect(() => validatePrereqSaveSpec({ ...spec, gold: -1 })).toThrow(/\.gold/)
+    expect(() => validatePrereqSaveSpec({ ...spec, gold: 0x1_0000_0000 })).toThrow(/\.gold/)
+    expect(() => validatePrereqSaveSpec({ ...spec, gold: 1.5 })).toThrow(/\.gold/)
+    expect(() => validatePrereqSaveSpec({ ...spec, unequip: [0] })).toThrow(/\.unequip/)
+    expect(() => validatePrereqSaveSpec({ ...spec, unequip: [13] })).toThrow(/\.unequip/)
+    expect(() => validatePrereqSaveSpec({ ...spec, c2s: [''] })).toThrow(/\.c2s/)
+    expect(() => validatePrereqSaveSpec({ ...spec, c2s: ['abc'] })).toThrow(/\.c2s/)
+    expect(() => validatePrereqSaveSpec({ ...spec, c2s: ['zz'] })).toThrow(/\.c2s/)
+
+    // `unequip` removes equipped items at the requested bodyLoc slots from pre-writeback bytes
+    // so occupied starter slots never swap onto the cursor during oracleEquip.
+    const amaBase = new Uint8Array(
+      readFileSync(resolve(REPO_ROOT, 'tests/fixtures/oracle/saves/a1-amazon-l1.d2s')),
+    )
+    const unequipped = buildPrereqSaveBytes(
+      amaBase,
+      {
+        charClass: 0,
+        difficulty: 0,
+        act: 0,
+        unequip: [4, 5],
+        unlockWaypointAreaIds: [1],
+        questWords: {},
+        items: [
+          { code: 'lbb', bodyLoc: 4, quality: 2, ilvl: 40 },
+          { code: 'aqv', bodyLoc: 5, quality: 2, ilvl: 40 },
+        ],
+      },
+      tables,
+    )
+    expect(unequipped.parsed.items.some((it) => it.bodyLoc === 4 || it.bodyLoc === 5)).toBe(false)
+    expect(unequipped.equipSpecs).toEqual([
+      ['lbb', 4, 2, 40],
+      ['aqv', 5, 2, 40],
+    ])
+  })
+
+  it('encodes unidentified magic, socketed armor, and damaged durability items in .d2s round-trip', () => {
+    const built = buildPrereqSaveBytes(
+      baseBytes,
+      {
+        charClass: 1,
+        difficulty: 0,
+        act: 0,
+        unlockWaypointAreaIds: [1],
+        questWords: {},
+        items: [
+          { code: 'cap', quality: 4, ilvl: 12, identified: false },
+          { code: 'qui', quality: 2, ilvl: 12, totalSockets: 2 },
+          { code: 'buc', quality: 2, ilvl: 12, curDurability: 3 },
+          { code: 'hlm', quality: 2, ilvl: 12, curDurability: 99 },
+        ],
+      },
+      tables,
+    )
+
+    expect(verifyD2sChecksum(built.bytes)).toBe(true)
+    const unidCap = built.parsed.items.find((it) => it.code.trim() === 'cap')
+    expect(unidCap).toBeDefined()
+    expect(unidCap!.identified).toBe(false)
+    expect(unidCap!.quality).toBe(4)
+
+    const sockQui = built.parsed.items.find((it) => it.code.trim() === 'qui')
+    expect(sockQui).toBeDefined()
+    expect(sockQui!.socketed).toBe(true)
+    expect(sockQui!.totalSockets).toBe(2)
+
+    const dmgBuc = built.parsed.items.find((it) => it.code.trim() === 'buc')
+    expect(dmgBuc).toBeDefined()
+    expect(dmgBuc!.curDurability).toBe(3)
+    expect(dmgBuc!.maxDurability).toBe(12)
+
+    // curDurability > maxDurability is clamped cleanly to maxDurability (12).
+    const clampedHlm = built.parsed.items.find((it) => it.code.trim() === 'hlm')
+    expect(clampedHlm).toBeDefined()
+    expect(clampedHlm!.curDurability).toBe(12)
+    expect(clampedHlm!.maxDurability).toBe(12)
+
+    // Post-writeback item matching verifies identified, totalSockets, and clamped curDurability.
+    assertSaveMatchesSpecPostWriteback(
+      built.parsed,
+      {
+        charClass: 1,
+        difficulty: 0,
+        act: 0,
+        items: [
+          { code: 'cap', quality: 4, identified: false },
+          { code: 'qui', quality: 2, totalSockets: 2 },
+          { code: 'buc', quality: 2, curDurability: 3 },
+          { code: 'hlm', quality: 2, curDurability: 99 },
+        ],
+      },
+      built,
+    )
+    expect(() =>
+      assertSaveMatchesSpecPostWriteback(
+        built.parsed,
+        {
+          charClass: 1,
+          difficulty: 0,
+          act: 0,
+          items: [{ code: 'cap', quality: 4, identified: true }],
+        },
+        built,
+      ),
+    ).toThrow(/identified=true/)
+    expect(() =>
+      assertSaveMatchesSpecPostWriteback(
+        built.parsed,
+        {
+          charClass: 1,
+          difficulty: 0,
+          act: 0,
+          items: [{ code: 'qui', quality: 2, totalSockets: 3 }],
+        },
+        built,
+      ),
+    ).toThrow(/totalSockets=3/)
+    expect(() =>
+      assertSaveMatchesSpecPostWriteback(
+        built.parsed,
+        {
+          charClass: 1,
+          difficulty: 0,
+          act: 0,
+          items: [{ code: 'buc', quality: 2, curDurability: 7 }],
+        },
+        built,
+      ),
+    ).toThrow(/curDurability=7/)
+
+    // Reject invalid combinations and ranges.
+    expect(() =>
+      validatePrereqSaveItemSpec({ code: 'cap', bodyLoc: 1, identified: false }),
+    ).toThrow(/bodyLoc/)
+    expect(() =>
+      validatePrereqSaveItemSpec({ code: 'qui', bodyLoc: 3, totalSockets: 2 }),
+    ).toThrow(/bodyLoc/)
+    expect(() =>
+      validatePrereqSaveItemSpec({ code: 'qui', bodyLoc: 3, curDurability: 3 }),
+    ).toThrow(/bodyLoc/)
+    expect(() => validatePrereqSaveItemSpec({ code: 'qui', totalSockets: 7 })).toThrow(
+      /totalSockets/,
+    )
+    expect(() => validatePrereqSaveItemSpec({ code: 'qui', curDurability: -1 })).toThrow(
+      /curDurability/,
+    )
+    expect(() =>
+      buildPrereqSaveBytes(
+        baseBytes,
+        {
+          charClass: 1,
+          difficulty: 0,
+          act: 0,
+          unlockWaypointAreaIds: [1],
+          questWords: {},
+          items: [{ code: 'rvl', identified: false }],
+        },
+        tables,
+      ),
+    ).toThrow(/compact item/)
+    expect(() =>
+      buildPrereqSaveBytes(
+        baseBytes,
+        {
+          charClass: 1,
+          difficulty: 0,
+          act: 0,
+          unlockWaypointAreaIds: [1],
+          questWords: {},
+          items: [{ code: 'tbk', curDurability: 1 }],
+        },
+        tables,
+      ),
+    ).toThrow(/non-durability/)
   })
 })

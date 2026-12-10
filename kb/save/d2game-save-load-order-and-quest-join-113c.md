@@ -197,9 +197,50 @@ Position of the other loader steps in the bridge relative to the quest join:
 | quest words, waypoints | `spawnPlayerUnitForClient` | yes |
 | stats, skills | `spawnPlayerUnitForClient` (`initialPlayerStats`, `initialSkillLevels`) | yes |
 | player items | `loadInitialItemsIntoKernelInventory` | yes (this change) |
-| saved hand skills (`0x6FCC2100`) | block after the join in `enterGameAndSyncWorld` | no; no join callback reads the hand skill |
-| NPC intro flags | buffers allocated (`0x6FC576F0`), `0x7701` contents not loaded from the save | not loaded |
-| corpse, mercenary, mercenary items, iron golem | not loaded from the save by the bridge | not loaded |
+| saved hand skills (`0x6FD0CC90` -> `0x6FCC2100`) | `enterGameAndSyncWorld` right alongside `PLAYERSAVE_ApplyLoadedStatFixups_6FD0CC90_113c` (skipped on `adoptedSnapshot`; `S2C 0x23` intentionally suppressed via `{ queuePacket: () => {} }` until `#2097` aligns the full F2 join burst; delegates directly to `0x6FCC2100 -> 0x6FCC1D10 -> 0x6FCBF3B0` without forcing `0x6FCC1E80`) | yes (`#2092`) |
+| NPC intro flags (`0x6FD0B440`) | `spawnPlayerUnitForClient` (`initialNpcIntroData` via `PLAYERSAVE_LoadPlrIntroSection_6FD0B440_113c`, right after `0x6FC576F0`; live export via `PLAYERSAVE_WritePlrIntroSection_6FD0B610_113c`) | yes (`#2090`) |
+| corpse (`0x6FD0CF30`), mercenary (`0x6FD0D960`), `jf` mercenary items (`0x6FD0CBD0`), merc stats (`0x6FC68950`), `kf` iron golem (`0x6FD0D880`) | `enterGameAndSyncWorld` (`loadInitialCompanionsFromSave`, strictly after `loadInitialItemsIntoKernelInventory` and before `0x6FD0CC90` / `0x6FC55090`; skipped on `adoptedSnapshot`; town-entry placement `0x6FC6B624..0x6FC6B7DE` runs before `GAME_UpdateActRooms113c`; live `.d2s` export projections via `getPlayerCorpseExportState`, `getPlayerMercExportState`, `getPlayerIronGolemExportItem`) | yes (`#2091`) |
+
+Verified `D2Game.dll` hand-skill and aura activation behavior before `QUESTS_OnClientJoinGame`
+(`0x6FC55090` at `0x6FC76238` / `0x6FC7640E`):
+- `'if'` skill loader `0x6FD0CA60` (`0x6FD0CAEA..0x6FD0CAEC`) skips `baseLvl == 0` entries and never
+  synthesizes a `D2SkillStrc` node for unlearned class skills; hotkey loading
+  (`0x6FD0D411..0x6FD0D453` -> `0x6FC694E0`) writes only `pClient+0x3DC` slots. Thus `+All Skills`
+  / `+Class Skills` gear (`D2Common:0x6FDA05C0`) never activates an unlearned class skill saved in
+  `leftSkill`, `rightSkill`, or `hotkeys` (only innate `CharStats` start skills, `baseLvl > 0`
+  skills, and item-granted `+Specific Skill` `107` / `oskill` `97` / charged `204` skills added via
+  `0x6FCF9470` during `0x6FC74810` exist in `pPlayer->pSkills`).
+- v96 loader `0x6FD0DB50` calls `0x6FD0CC90` at `0x6FD0DD9A`:
+  - `0x6FD0CDF1..0x6FD0CE85`: left skill `[pPlayerData+0x74]` (skips `0` and `5`), validates via
+    `SKILLS_GetSkillById` (`0x6FC2A3D0`), sets via `SKILLS_SetLeftSkill` (`0x6FC2ADF0`), and queues
+    `S2C 0x23` (`bLeft=1`) via `0x6FCAA3E0` (`0x6FD0CE7C`).
+  - `0x6FD0CE85..0x6FD0CE96`: right skill `[pPlayerData+0x70]` (skips `0`; `0x6FCC2100` skips `5`),
+    calls `SKILLS_AssignHandSkillAndSyncAura` (`0x6FCC2100` at `0x6FD0CE96`, `bLeft=0`) ->
+    `SKILLS_ActivateAuraSkillOnUnit` (`0x6FCC1D10`) -> `SKILLS_SetSkillDelayTimer` (`0x6FCBF3B0`):
+    - For the 10 `immediate` auras (`pSkillsTxt+0x05 & 0x80 !== 0`: `98, 100, 104, 105, 108, 110,
+      113, 115, 122, 125`), `0x6FCC1D10` (`0x6FCC1DAA..0x6FCC1DD0`) calls
+      `SKILLS_ExecuteSkillDoFunc` (`0x6FCC19A0`) once and schedules `EVENT_AURAPULSE` (`ev8`) at
+      `floor((curFrame + 50 - 1) / 50) * 50 + 1 = 51`.
+    - For the 10 non-`immediate` auras (`99, 102, 103, 109, 114, 118, 119, 120, 123, 124`),
+      `0x6FCC1D10` (`0x6FCC1DD3..0x6FCC1E77`) toggles gfx state `auraState`, creates `pStatList`
+      holding only `[stat 350 (0x15e) = skillId, stat 351 (0x15f) = effLvl]`, and schedules
+      `ev8(51)` without running `SKILLS_ExecuteSkillDoFunc` or `SKILLS_Event08_AuraPulseTick`
+      (`0x6FCC1E80` has 0 direct `E8` callers in `D2Game.dll` — only event-wheel tables
+      `0x6FD1BB94` / `0x6FD1BC34`). Thus non-`immediate` auras produce zero F2 mana drain, zero F2
+      heal, and zero F2 pulse-added stats; their first pulse runs on Frame 51.
+- Legacy loader `0x6FC75E10` calls `0x6FCC2100` for left (`bLeft=1` at `0x6FC75FEA`) and right
+  (`bLeft=0` at `0x6FC75FFE`) before returning to `0x6FC761A0` -> `0x6FC55090`.
 
 Regression tests: `tests/oracle/k8a/save-load-quest-join-order-113c.test.ts` (quest state and
-join-burst order against the server captures).
+join-burst order against the server captures), `tests/oracle/k9/save-load-npc-intro-113c.test.ts`
+(NPC intro `0x7701` load before `0x6FC55090`, live `exportD2s()` round-trip, `0x6FC79450` join
+callback observation, and real-DLL parity), and `tests/oracle/k9/save-load-hand-skills-order-113c.test.ts`
+(saved hand skills and right-hand aura active inside quest-join callbacks before `0x6FC55090`
+returns, all 20 Paladin auras `immediate` vs non-`immediate` F2 statlist / zero F2 Prayer &
+Sanctuary HP/Mana delta / `ev8(51)` schedule, real 1.13c DLL lockstep for `Prayer (99)` +
+`Holy Fire (102)` + `pal-offensive` + `pal-deffensive` + F3 `S2C 0xA9` switch, unlearned class skill
+with `+5` Paladin skills gear rejected, and `adoptedSnapshot` preservation), and
+`tests/oracle/k9/save-load-corpse-merc-golem-113c.test.ts` (corpse `0x6FD0CF30`, alive & dead
+mercenary `0x6FD0D960`, `jf` merc items `0x6FD0CBD0`, `0x6FC68950`, `kf` Iron Golem `0x6FD0D880`,
+town-entry placement `0x6FC6B624..0x6FC6B7DE`, live `exportD2s()` round-trips, `adoptedSnapshot`
+guard, and real 1.13c DLL lockstep — detailed in `kb/save/d2game-save-load-corpse-merc-golem-113c.md`).

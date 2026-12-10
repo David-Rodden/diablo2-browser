@@ -54,7 +54,7 @@ import {
 } from '../../src/server/index.ts'
 import { createAreaBootstrapResolver } from '../../src/server/world/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../lib/node-map-loader.ts'
-import { ALL_CATALOG_GROUP_IDS } from './act-catalog-schema.ts'
+import { ALL_BOT_RECORDING_GROUP_IDS } from './act-catalog-schema.ts'
 import {
   compareOracleWithRecording,
   createUnitStateProbe,
@@ -141,13 +141,32 @@ export interface PacketDivergenceDetail {
   readonly swappedOrder: boolean
 }
 
-export type UnitTypeTag = 't0' | 't1'
-export type UnitStateFieldTag = 'classId' | 'mode' | 'x/y' | 'seed'
+export type UnitTypeTag = 't0' | 't1' | 't3' | 't4' | 'gs' | 'st' | 'dot' | 'dmg'
+export type UnitTypeLabel =
+  | 'player'
+  | 'monster'
+  | 'missile'
+  | 'item'
+  | 'seed'
+  | 'state'
+  | 'dot'
+  | 'dmg'
+export type UnitStateFieldTag =
+  | 'classId'
+  | 'mode'
+  | 'x/y'
+  | 'seed'
+  | 'level'
+  | 'stat'
+  | 'item'
+  | 'state'
+  | 'dot'
+  | 'dmg'
 
 export interface UnitStateDivergenceDetail {
   readonly frame: number
   readonly unitType: UnitTypeTag
-  readonly unitTypeLabel: 'player' | 'monster'
+  readonly unitTypeLabel: UnitTypeLabel
   readonly fieldSignature: string
   readonly fields: readonly UnitStateFieldTag[]
   readonly countMismatch: boolean
@@ -163,7 +182,7 @@ export interface EarlyStatePrecursorDetail {
   readonly frame: number
   readonly reproducedOnCurrentKernel: boolean
   readonly unitType: UnitTypeTag | null
-  readonly unitTypeLabel: 'player' | 'monster' | null
+  readonly unitTypeLabel: UnitTypeLabel | null
   readonly fieldSignature: string
   readonly detail: UnitStateDivergenceDetail | null
 }
@@ -299,12 +318,23 @@ const VALID_KB_STATUSES: ReadonlySet<string> = new Set([
   'unframeable (size 0)',
 ])
 const REACHABLE_KB_STATUSES: ReadonlySet<string> = new Set(['reachable', 'mp-only'])
-const VALID_GROUPS: ReadonlySet<string> = new Set<string>(ALL_CATALOG_GROUP_IDS)
+const VALID_GROUPS: ReadonlySet<string> = new Set<string>(ALL_BOT_RECORDING_GROUP_IDS)
 const TABLE_SEP_RE = /^\|\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|$/
 const HEX_VA_8_RE = /^0x[0-9A-Fa-f]{8}$/
 const D2GAME_VA_EXACT_RE = /^0x6F[CD][0-9A-Fa-f]{5}$/i
 const D2GAME_VA_INLINE_RE = /\b0x6F[CD][0-9A-Fa-f]{5}\b/i
-const UNIT_FIELD_ORDER: readonly UnitStateFieldTag[] = ['classId', 'mode', 'x/y', 'seed']
+const UNIT_FIELD_ORDER: readonly UnitStateFieldTag[] = [
+  'classId',
+  'mode',
+  'x/y',
+  'seed',
+  'level',
+  'stat',
+  'item',
+  'state',
+  'dot',
+  'dmg',
+]
 
 function formatOpcodeHex(opcode: number): string {
   return `0x${(opcode & 0xff).toString(16).toUpperCase().padStart(2, '0')}`
@@ -788,13 +818,15 @@ interface ParsedUnitRow {
   readonly y: number
   readonly seedLo: number
   readonly seedHi: number
+  readonly level: number | null
+  readonly stats: readonly number[]
   readonly raw: string
 }
 
 function parseUnitRow(raw: string): ParsedUnitRow {
   const parts = raw.split(',')
-  if (parts.length !== 7) {
-    throw new Error(`Malformed unit-state row (expected 7 fields): ${JSON.stringify(raw)}`)
+  if (parts.length < 7) {
+    throw new Error(`Malformed unit-state row (expected >= 7 fields): ${JSON.stringify(raw)}`)
   }
   const nums = parts.map((p) => {
     if (!/^-?\d+$/.test(p.trim())) {
@@ -810,8 +842,21 @@ function parseUnitRow(raw: string): ParsedUnitRow {
     y: nums[4]!,
     seedLo: nums[5]!,
     seedHi: nums[6]!,
+    level: nums.length >= 8 ? nums[7]! : null,
+    stats: nums.length > 8 ? nums.slice(8) : [],
     raw,
   }
+}
+
+const UNIT_TYPE_LABEL_BY_TAG: Readonly<Record<UnitTypeTag, UnitTypeLabel>> = {
+  t0: 'player',
+  t1: 'monster',
+  t3: 'missile',
+  t4: 'item',
+  gs: 'seed',
+  st: 'state',
+  dot: 'dot',
+  dmg: 'dmg',
 }
 
 function multisetDifference(
@@ -832,14 +877,14 @@ function multisetDifference(
 }
 
 /**
- * Classify a unit-state divergence (`t0` player vs `t1` monster) into canonical field-diff
- * signature (`classId`, `mode`, `x/y`, `seed`, `count-mismatch`, `id-mismatch`).
+ * Classify a full-snapshot unit-state divergence (`t0`, `t1`, `t3`, `t4`, `gs`, `st`, `dot`, `dmg`)
+ * into a canonical field-diff signature.
  */
 export function classifyUnitStateDivergence(
   div: OracleUnitStateDivergence,
 ): UnitStateDivergenceDetail {
-  const unitType: UnitTypeTag = div.unitType === 0 ? 't0' : 't1'
-  const unitTypeLabel: 'player' | 'monster' = div.unitType === 0 ? 'player' : 'monster'
+  const unitType: UnitTypeTag = div.kind
+  const unitTypeLabel: UnitTypeLabel = UNIT_TYPE_LABEL_BY_TAG[unitType]
   const countMismatch = div.oracle.length !== div.kernel.length
 
   const oracleOnlyRaw = multisetDifference(div.oracle, div.kernel)
@@ -850,60 +895,147 @@ export function classifyUnitStateDivergence(
     )
   }
 
-  const oracleParsed = oracleOnlyRaw.map((raw) => parseUnitRow(raw))
-  const kernelParsed = kernelOnlyRaw.map((raw) => parseUnitRow(raw))
+  if (unitType === 't0' || unitType === 't1' || unitType === 't3') {
+    const oracleParsed = oracleOnlyRaw.map((raw) => parseUnitRow(raw))
+    const kernelParsed = kernelOnlyRaw.map((raw) => parseUnitRow(raw))
 
-  const oracleById = new Map<number, ParsedUnitRow[]>()
-  for (const row of oracleParsed) {
-    const list = oracleById.get(row.id)
-    if (list === undefined) oracleById.set(row.id, [row])
-    else list.push(row)
-  }
-  const kernelById = new Map<number, ParsedUnitRow[]>()
-  for (const row of kernelParsed) {
-    const list = kernelById.get(row.id)
-    if (list === undefined) kernelById.set(row.id, [row])
-    else list.push(row)
-  }
+    const oracleById = new Map<number, ParsedUnitRow[]>()
+    for (const row of oracleParsed) {
+      const list = oracleById.get(row.id)
+      if (list === undefined) oracleById.set(row.id, [row])
+      else list.push(row)
+    }
+    const kernelById = new Map<number, ParsedUnitRow[]>()
+    for (const row of kernelParsed) {
+      const list = kernelById.get(row.id)
+      if (list === undefined) kernelById.set(row.id, [row])
+      else list.push(row)
+    }
 
-  const allDiffIds = new Set<number>([...oracleById.keys(), ...kernelById.keys()])
-  const sortedDiffIds = [...allDiffIds].sort((a, b) => a - b)
+    const allDiffIds = new Set<number>([...oracleById.keys(), ...kernelById.keys()])
+    const sortedDiffIds = [...allDiffIds].sort((a, b) => a - b)
 
-  const fieldSet = new Set<UnitStateFieldTag>()
-  let sampleOracleRow: string | null = null
-  let sampleKernelRow: string | null = null
+    const fieldSet = new Set<UnitStateFieldTag>()
+    let sampleOracleRow: string | null = null
+    let sampleKernelRow: string | null = null
 
-  for (const id of sortedDiffIds) {
-    const oList = oracleById.get(id) ?? []
-    const kList = kernelById.get(id) ?? []
-    const pairs = Math.min(oList.length, kList.length)
-    for (let i = 0; i < pairs; i++) {
-      const o = oList[i]!
-      const k = kList[i]!
-      if (sampleOracleRow === null && sampleKernelRow === null) {
-        sampleOracleRow = o.raw
-        sampleKernelRow = k.raw
+    for (const id of sortedDiffIds) {
+      const oList = oracleById.get(id) ?? []
+      const kList = kernelById.get(id) ?? []
+      const pairs = Math.min(oList.length, kList.length)
+      for (let i = 0; i < pairs; i++) {
+        const o = oList[i]!
+        const k = kList[i]!
+        if (sampleOracleRow === null && sampleKernelRow === null) {
+          sampleOracleRow = o.raw
+          sampleKernelRow = k.raw
+        }
+        if (o.classId !== k.classId) fieldSet.add('classId')
+        if (o.mode !== k.mode) fieldSet.add('mode')
+        if (o.x !== k.x || o.y !== k.y) fieldSet.add('x/y')
+        if (o.seedLo !== k.seedLo || o.seedHi !== k.seedHi) fieldSet.add('seed')
+        if (o.level !== k.level) fieldSet.add('level')
+        if (
+          o.stats.length !== k.stats.length ||
+          o.stats.some((v, idx) => v !== k.stats[idx])
+        ) {
+          fieldSet.add('stat')
+        }
       }
-      if (o.classId !== k.classId) fieldSet.add('classId')
-      if (o.mode !== k.mode) fieldSet.add('mode')
-      if (o.x !== k.x || o.y !== k.y) fieldSet.add('x/y')
-      if (o.seedLo !== k.seedLo || o.seedHi !== k.seedHi) fieldSet.add('seed')
+    }
+
+    if (sampleOracleRow === null && oracleParsed.length > 0) {
+      sampleOracleRow = oracleParsed[0]!.raw
+    }
+    if (sampleKernelRow === null && kernelParsed.length > 0) {
+      sampleKernelRow = kernelParsed[0]!.raw
+    }
+
+    const fields = UNIT_FIELD_ORDER.filter((f) => fieldSet.has(f))
+    const fieldSignature = countMismatch
+      ? 'count-mismatch'
+      : fields.length > 0
+        ? fields.join('+')
+        : 'id-mismatch'
+
+    return {
+      frame: div.frame,
+      unitType,
+      unitTypeLabel,
+      fieldSignature,
+      fields,
+      countMismatch,
+      oracleCount: div.oracle.length,
+      kernelCount: div.kernel.length,
+      differingUnitIds: sortedDiffIds,
+      sampleOracleRow,
+      sampleKernelRow,
     }
   }
 
-  if (sampleOracleRow === null && oracleParsed.length > 0) {
-    sampleOracleRow = oracleParsed[0]!.raw
+  const sampleOracleRow = oracleOnlyRaw[0] ?? null
+  const sampleKernelRow = kernelOnlyRaw[0] ?? null
+  const diffIdSet = new Set<number>()
+  if (div.unitId !== undefined && div.unitId !== null) {
+    diffIdSet.add(div.unitId)
   }
-  if (sampleKernelRow === null && kernelParsed.length > 0) {
-    sampleKernelRow = kernelParsed[0]!.raw
+  if (unitType === 't4') {
+    for (const raw of [...oracleOnlyRaw, ...kernelOnlyRaw]) {
+      const id = Number.parseInt(raw.split(',')[0] ?? '', 10)
+      if (Number.isInteger(id)) diffIdSet.add(id)
+    }
+    const fields: UnitStateFieldTag[] = countMismatch ? [] : ['item']
+    const fieldSignature = countMismatch
+      ? 'count-mismatch'
+      : div.field !== undefined && div.field.length > 0 && div.field !== 'presence'
+        ? `item:${div.field}`
+        : 'item'
+    return {
+      frame: div.frame,
+      unitType,
+      unitTypeLabel,
+      fieldSignature,
+      fields,
+      countMismatch,
+      oracleCount: div.oracle.length,
+      kernelCount: div.kernel.length,
+      differingUnitIds: [...diffIdSet].sort((a, b) => a - b),
+      sampleOracleRow,
+      sampleKernelRow,
+    }
   }
 
-  const fields = UNIT_FIELD_ORDER.filter((f) => fieldSet.has(f))
-  const fieldSignature = countMismatch
-    ? 'count-mismatch'
-    : fields.length > 0
-      ? fields.join('+')
-      : 'id-mismatch'
+  if (unitType === 'st') {
+    for (const raw of [...oracleOnlyRaw, ...kernelOnlyRaw]) {
+      const parts = raw.split(':')
+      const id = Number.parseInt(parts[1] ?? '', 10)
+      if (Number.isInteger(id)) diffIdSet.add(id)
+    }
+  } else if (unitType === 'dot') {
+    for (const raw of [...oracleOnlyRaw, ...kernelOnlyRaw]) {
+      const parts = raw.split(',')
+      const id = Number.parseInt(parts[1] ?? '', 10)
+      if (Number.isInteger(id)) diffIdSet.add(id)
+    }
+  }
+
+  const primaryField: UnitStateFieldTag =
+    unitType === 'gs'
+      ? 'seed'
+      : unitType === 'st'
+        ? 'state'
+        : unitType === 'dot'
+          ? 'dot'
+          : 'dmg'
+  const fields: UnitStateFieldTag[] = countMismatch && unitType !== 'gs' ? [] : [primaryField]
+  const fieldSignature =
+    unitType === 'gs'
+      ? 'gs'
+      : countMismatch
+        ? 'count-mismatch'
+        : div.field !== undefined && div.field.length > 0
+          ? div.field
+          : primaryField
 
   return {
     frame: div.frame,
@@ -914,7 +1046,7 @@ export function classifyUnitStateDivergence(
     countMismatch,
     oracleCount: div.oracle.length,
     kernelCount: div.kernel.length,
-    differingUnitIds: sortedDiffIds,
+    differingUnitIds: [...diffIdSet].sort((a, b) => a - b),
     sampleOracleRow,
     sampleKernelRow,
   }
@@ -1038,7 +1170,7 @@ export async function clusterPlayDivergences(
 ): Promise<ClusterPlayDivergencesReport> {
   if (options.group !== undefined && !VALID_GROUPS.has(options.group)) {
     throw new Error(
-      `Invalid --group ${JSON.stringify(options.group)} (expected one of: ${ALL_CATALOG_GROUP_IDS.join(', ')})`,
+      `Invalid --group ${JSON.stringify(options.group)} (expected one of: ${ALL_BOT_RECORDING_GROUP_IDS.join(', ')})`,
     )
   }
   const groupFilter = options.group ?? null
@@ -1082,9 +1214,11 @@ export async function clusterPlayDivergences(
     const probe = createUnitStateProbe(oracleText)
     replayPlayRecording113c(bundle, {
       resolveAreaBootstrap: resolver,
+      onBeforeReplay: probe.onBeforeReplay,
       onFrame: probe.onFrame,
+      onAfterReplay: probe.onAfterReplay,
     })
-    return probe.first()
+    return probe.finish()
   }
 
   const buckets = new Map<string, MutableClusterBucket>()
@@ -1598,7 +1732,7 @@ export function parseClusterPlayDivergencesCli(argv: readonly string[]): ParsedC
   }
   if (group !== undefined && !VALID_GROUPS.has(group)) {
     throw new Error(
-      `Invalid --group ${JSON.stringify(group)} (expected one of: ${ALL_CATALOG_GROUP_IDS.join(', ')})`,
+      `Invalid --group ${JSON.stringify(group)} (expected one of: ${ALL_BOT_RECORDING_GROUP_IDS.join(', ')})`,
     )
   }
 

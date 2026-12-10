@@ -152,7 +152,11 @@ import { SKILLS_RedemptionCorpseCallback_6FC59930_113c } from './k2-laneK-0x6fc5
 import { ACT5Q5_GetSummitPlayerCount_6FC766D0_113c } from './k2-laneM-0x6fc7-w1-113c'
 import { SKILLS_SetTargetAndDoNihlathakCorpseExplosion_6FC2C8D0_113c } from './k2-w4b1-113c'
 import { MISSILES_RedeemCorpseWithSkill124_6FC59910_113c } from './k2-w5b1-113c'
-import { SKILLS_CanUnownedMonsterUseSkillInMode12_6FC47130_113c } from './k2-w6b1-113c'
+import {
+  SKILLS_CanUnownedMonsterUseSkillInMode12_6FC47130_113c,
+  SKILLS_Event05_PeriodicAuraRandomMissileStrike_6FC65850_113c,
+} from './k2-w6b1-113c'
+import { SKILLS_EventFunc05_MoltenBoulderOrPerFrameAura_6FC65AF0_113c } from './k2-w7b1-113c'
 import { SUNIT_GetOwnerUnit113c } from './k2-sunit-spawn-w1-113c'
 import { SKILLS_CorpseSearchFilterCallback_6FCBE2E0_113c } from './k2-w2b4-113c'
 import {
@@ -717,6 +721,26 @@ export function SKILLS_DispatchStateOnSrvDoFuncForSkill_6FCBE8E0_113c(
     case 0x6fc2c170:
       return (
         SKILLS_SrvDo147_SyncOwnerPos_6FC2C170_113c(
+          m,
+          pGame >>> 0,
+          pUnit >>> 0,
+          skillId,
+          nSkillLevel | 0,
+        ) | 0
+      )
+    case 0x6fc65af0:
+      return (
+        SKILLS_EventFunc05_MoltenBoulderOrPerFrameAura_6FC65AF0_113c(
+          m,
+          pGame >>> 0,
+          pUnit >>> 0,
+          skillId,
+          nSkillLevel | 0,
+        ) | 0
+      )
+    case 0x6fc65850:
+      return (
+        SKILLS_Event05_PeriodicAuraRandomMissileStrike_6FC65850_113c(
           m,
           pGame >>> 0,
           pUnit >>> 0,

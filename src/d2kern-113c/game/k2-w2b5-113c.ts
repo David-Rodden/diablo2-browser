@@ -55,6 +55,7 @@ import {
   SUNITDMG_ExecuteEvents113c,
 } from './combat-a1c-113c.ts'
 import { SUNITDMG_RollMeleeToHitAndBlock_6FCFE5A0_113c } from './k2-real-s2c-combat-113c.ts'
+import { getRegisteredAiTargetModeCallback113c } from './monster-events.ts'
 import { UNITS_GetDistanceToCoordinates113c } from './replay-kernel-113c.ts'
 import {
   SKILLS_ApplyBloodManaHealthCost_6FC2BE20_113c,
@@ -1096,6 +1097,9 @@ export function MONAI_InvokeUnitFindFilterIfUnmatched_6FCD06F0_113c(
       0
   } else {
     switch (pfnFilter) {
+      case 0:
+        res = 0
+        break
       case 0x6fcc39e0:
         res = MONAI_MatchNearbyWorldstoneObject233Callback_6FCC39E0_113c(
           m,
@@ -1150,9 +1154,16 @@ export function MONAI_InvokeUnitFindFilterIfUnmatched_6FCD06F0_113c(
           pUserContext,
         )
         break
-      default:
-        res = 0
-        break
+      default: {
+        const regCb = getRegisteredAiTargetModeCallback113c(pfnFilter)
+        if (regCb !== undefined) {
+          res = regCb(m, pGame, pSelfUnit, pCandidateUnit >>> 0, pUserContext) | 0
+          break
+        }
+        throw new Error(
+          `MONAI_InvokeUnitFindFilterIfUnmatched_6FCD06F0_113c: unregistered AI filter callback 0x${pfnFilter.toString(16)}`,
+        )
+      }
     }
   }
   if (res !== 0) {

@@ -94,6 +94,7 @@ import {
   STATLIST_SetStatRemoveProc113c,
   STATLIST_SetState113c,
   STATLIST_SetUnitStat113c,
+  hasStatListRemoveProcHook113c,
 } from '../common/statlist'
 import {
   UNITS_AreUnitsAligned113c,
@@ -939,11 +940,14 @@ export function AURA_ForEachUnitInTargetRadius_6FCC0AD0_113c(
               pfnCallback(m, pCand, pCallbackArg >>> 0)
             } else if ((pfnCallback >>> 0) === 0x6fc70250) {
               const ctx = pCallbackArg >>> 0
-              const pOldCurse = STATLIST_GetStatListFromUnitAndFlag113c(m, pCand, 0x20) >>> 0
+              const hookInstalled = hasStatListRemoveProcHook113c()
+              const pOldCurse = hookInstalled
+                ? 0
+                : (STATLIST_GetStatListFromUnitAndFlag113c(m, pCand, 0x20) >>> 0)
               const oldState = pOldCurse !== 0 ? (STATLIST_GetState113c(m, pOldCurse) | 0) : -1
               const oldFpRemove = pOldCurse !== 0 ? (m.u32((pOldCurse + 0x38) >>> 0) >>> 0) : 0
               SKILLS_ApplyCurseStateAndStatsCallback_6FC70250_113c(m, pCand, ctx)
-              if (pOldCurse !== 0) {
+              if (!hookInstalled && pOldCurse !== 0) {
                 const pNowCurse = STATLIST_GetStatListFromUnitAndFlag113c(m, pCand, 0x20) >>> 0
                 if (pNowCurse !== pOldCurse) {
                   dispatchUnlinkedCurseRemoveProc113c(m, pCand, oldState, oldFpRemove, pOldCurse)
@@ -1986,24 +1990,38 @@ export function MONAI_FindClosestLoSHostileMeleeAndRangedTargetCallback_6FCD15E0
   return 0
 }
 
-registerAiTargetModeCallback113c(6, (m, pGame, pOriginUnit, pCandidateUnit, pBestCtx) =>
+const aiScanMode6Cb113c = (
+  m: D2KernMemory113c,
+  pGame: number,
+  pOriginUnit: number,
+  pCandidateUnit: number,
+  pBestCtx: number,
+): number =>
   MONAI_FindClosestLoSHostileMeleeAndRangedTargetCallback_6FCD15E0_113c(
     m,
     pGame,
     pOriginUnit,
     pCandidateUnit,
     pBestCtx,
-  ),
-)
-registerAiTargetModeCallback113c(7, (m, pGame, pOriginUnit, pCandidateUnit, pBestCtx) =>
+  )
+const aiScanMode7Cb113c = (
+  m: D2KernMemory113c,
+  pGame: number,
+  pOriginUnit: number,
+  pCandidateUnit: number,
+  pBestCtx: number,
+): number =>
   MONAI_FindClosestLoSHostileMeleeTargetCallback_6FCD1580_113c(
     m,
     pGame,
     pOriginUnit,
     pCandidateUnit,
     pBestCtx,
-  ),
-)
+  )
+registerAiTargetModeCallback113c(6, aiScanMode6Cb113c)
+registerAiTargetModeCallback113c(0x6fcd15e0, aiScanMode6Cb113c)
+registerAiTargetModeCallback113c(7, aiScanMode7Cb113c)
+registerAiTargetModeCallback113c(0x6fcd1580, aiScanMode7Cb113c)
 
 
 /**

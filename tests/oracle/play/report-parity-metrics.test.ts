@@ -27,6 +27,8 @@ import {
   K7_METRICS_END_MARKER,
   K7_METRICS_START_MARKER,
   QUEST_CHAIN_DEFINITIONS,
+  REACHABLE_EXPANSION_MONAI_IDS,
+  REACHABLE_EXPANSION_SUMMON_CLASS_IDS,
   applyK7MetricsSectionToMarkdown,
   assertDllCoverageFloor,
   checkCoverageDocSync,
@@ -1515,5 +1517,84 @@ describe('[#2067] Multi-Act Normal Metrics (27 Quests / 84 Milestones & Multi-Ca
     expect(() => loadDefaultSiblingActCatalogs(cowTmpDir, worldData)).toThrow(
       ActCatalogValidationError,
     )
+  })
+
+  it('tracks selectable/castable LoD skill denominators and live MonAI coverage resolved from MonStats.AI -> MonAI.txt (#2100)', () => {
+    const manualDir = makeTempDir('k9-monai-manual-')
+    const botDir = makeTempDir('k9-monai-bot-')
+
+    // Write a synthetic zero-divergence bot trace containing Druid & Assassin skills + expansion summons/traps.
+    writeGzippedTrace(botDir, 'exp-synthetic', [
+      {
+        frame: 3,
+        playerAreaId: 2,
+        monsterClassIds: [410, 413, 416, 417, 418, 419, 420, 424, 425, 426, 428],
+        inputs: [
+          [0, buildC2S3CHex('right', 225)], // Druid Firestorm
+          [0, '0c80138011'], // RightSkillOnLocation -> Firestorm cast
+          [0, buildC2S3CHex('right', 276)], // Assassin Death Sentry
+          [0, '0c80138011'], // RightSkillOnLocation -> Death Sentry cast
+        ],
+      },
+    ])
+    writePlayRecordingManifestAtomic(manualDir, { recordings: [] })
+    writePlayRecordingManifestAtomic(botDir, {
+      recordings: [
+        {
+          name: 'exp-synthetic',
+          frames: 4,
+          inputs: 4,
+          dllFramesCompared: 1,
+          dllMatchingFrames: 1,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          outcome: 'zero-divergence',
+          group: 'K9-EXP',
+          issue: 2100,
+        },
+      ],
+    })
+
+    const report = computeParityMetrics({
+      manualDir,
+      botDir,
+      extractedData: extracted,
+      catalog,
+      dllCoverageOverride: makePassingDllCoverage(),
+    })
+    const combined = report.tier2.combined
+
+    // Selectable/castable denominators derived directly from MPQ Skills.txt
+    expect(combined.skills.classicDenominator).toBe(150)
+    expect(combined.skills.classicSelectableDenominator).toBe(127)
+    expect(combined.skills.classicCastableDenominator).toBe(107)
+    expect(combined.skills.lodDenominator).toBe(210)
+    expect(combined.skills.lodSelectableDenominator).toBe(184)
+    expect(combined.skills.lodCastableDenominator).toBe(164)
+    expect(combined.skills.selectedLodCount).toBe(2)
+    expect(combined.skills.castLodCount).toBe(2)
+    expect(combined.skills.selectedByClass.dru).toBe(1)
+    expect(combined.skills.selectedByClass.ass).toBe(1)
+    expect(combined.skills.castByClass.dru).toBe(1)
+    expect(combined.skills.castByClass.ass).toBe(1)
+
+    // MonAI resolution from MonStats.AI -> MonAI.txt (144 used across enabled monsters)
+    const monAi = combined.monsters.monAi
+    expect(monAi.totalMonAiRows).toBe(148)
+    expect(monAi.usedDenominator).toBe(144)
+    expect(monAi.nonNpcUsedDenominator).toBe(134)
+    expect(monAi.expansionDenominator).toBe(REACHABLE_EXPANSION_MONAI_IDS.length)
+    expect(monAi.expansionDenominator).toBe(11)
+    expect(monAi.expansionCoveredIds).toEqual([...REACHABLE_EXPANSION_MONAI_IDS])
+    expect(monAi.expansionCoveredCount).toBe(11)
+    expect(monAi.expansionPct).toBe(100)
+    expect(monAi.expansionSummonClassesDenominator).toBe(REACHABLE_EXPANSION_SUMMON_CLASS_IDS.length)
+    expect(monAi.expansionSummonClassesCoveredCount).toBe(11)
+
+    const md = renderCoverageMarkdownSection(report)
+    expect(md).toContain('怪物 AI — `MonAI.txt`')
+    expect(md).toContain('11 / 11 (100.00%)')
+    expect(md).toContain('可选 2 / 184')
+    expect(md).toContain('可施放主动 2 / 164')
   })
 })

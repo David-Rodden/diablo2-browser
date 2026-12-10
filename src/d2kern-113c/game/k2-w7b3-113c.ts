@@ -1523,6 +1523,7 @@ export function MONAI_WorldstoneMinionThink_6FCC7410_113c(
         game,
         unit,
         0x6fcc39e0,
+        MONAI_MatchNearbyWorldstoneObject233Callback_6FCC39E0_113c,
       ) >>> 0
   } finally {
     freeScratch(8)

@@ -1912,7 +1912,9 @@ export function SKILLS_SrvDo_DruidShapeShift_6FC65CE0_113c(
   STATLIST_SetStat113c(m, pStatList, 0x15f, nSkillLevel, 0)
   const nParam4 = SKILLS_GetParam4Fast_6FC21C20_113c(m, nSkillId) | 0
   const event5Frame = ((m.u32((pGame + 0xa8) >>> 0) | 0) + nParam4) >>> 0
-  EVENT_DeleteEventByArg14_113c(m, pGame, pUnit, 5, 0)
+  // `D2Game:0x6FC65E8F..0x6FC65E97`: `ebx = nSkillId` — only deletes prior Event 5 for THIS skillId
+  // so casting Armageddon (249) while Hurricane (250) is active preserves Hurricane's Event 5 (and vice versa).
+  EVENT_DeleteEventByArg14_113c(m, pGame, pUnit, 5, nSkillId)
   EVENT_SetEventFull113c(m, pGame, pUnit, 5, event5Frame, 0, nSkillId, nSkillLevel)
   SKILLS_SetParam1113c(m, pSkill, nRand)
   return 1

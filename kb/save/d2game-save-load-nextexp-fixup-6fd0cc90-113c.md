@@ -145,11 +145,20 @@ So a loaded player always starts with full stamina, and gold above a limit is dr
   right after the item load and before the quest join, where the loader calls `0x6FD0CC90`
   (`0x6FD0DD9A`, then `0x6FC55090` from `0x6FC76238`). A character without save stats is level 1
   there, so the same call also yields the creation value `threshold(class, 1)`.
-- Rest of `0x6FD0CC90` against the bridge: the saved hand skills (`0x6FD0CE96`), saved hit points
-  and mana (`0x6FD0CEA5`, `0x6FD0CEB4`) and the three `100` rate stats (`0x44`, `0x43`, `0x45`) were
-  already applied by the bridge. The legacy skill-id remap (`0x6FD0B8B0`, hotkeys and hand skills)
-  and the `S2C 0x97` sent when the save was written on the alternate weapon set
-  (`0x6FD0CF05..0x6FD0CF21`) are not ported by this change.
+- Rest of `0x6FD0CC90` against the bridge: `PLAYERSAVE_ApplyLoadedStatFixups_6FD0CC90_113c` also
+  restores the raw saved `stat 6` (HP) and `stat 8` (Mana) captured before item load (`0x6FD0DC3C`,
+  `0x6FD0DC49` -> `0x6FD0CEA5`, `0x6FD0CEB4`, written directly via `STATLIST_SetUnitStat` without
+  clamping inside `0x6FD0CC90`), preventing item activation (`0x6FCF9470`) from refilling missing
+  vitals on saves below max HP/Mana (`nec-pb`, `pal-deffensive`, `sor-ice`). During Frame-2 join
+  (`enterGameAndSyncWorld`), the bridge also runs
+  Frame-2's `EVENT 3` regen tick (`0x6FC57E81` -> `0x6FC99B10`, fixing `bar-combat-1`) followed by
+  both Frame-2 `D2GAME_ITEMS_UpdateAllInventoryAndEquipmentStats` (`0x6FCF51A0`) passes
+  (`0x6FC6B480` via `dwFlags2 & 0x200000` set at `0x6FC6BE3D`, then `0x6FC4DB26` on client state
+  `3 -> 4`), matching both `1/256` fixed-point set-item vital scaling and the 40 real-DLL Trang-Oul
+  `S2C 0x21` oskill updates before end-of-frame cleanup (`0x6FD00860`). The saved hand skills
+  (`0x6FD0CE96`) and the three `100` rate stats (`0x44`, `0x43`, `0x45`) are applied by the bridge;
+  the legacy skill-id remap (`0x6FD0B8B0`) and `S2C 0x97` alternate-weapon sync
+  (`0x6FD0CF05..0x6FD0CF21`) remain separate.
 
 `ItemStatCost` row 30 has `dwFlags == 0` (no `fCallback`, no send bits), so writing `nextexp` runs
 no stat-change callback and produces no packet. Before this change the bridge hydrated `stamina`

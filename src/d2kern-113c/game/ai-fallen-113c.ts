@@ -1017,6 +1017,9 @@ export function AI_FallenShaman113c(
         pGame,
         pUnit,
         useCustomCorpseFilter ? 0x6fc9bd50 : 0,
+        useCustomCorpseFilter
+          ? (mem, _pg, orig, cand, ctx) => AI_FallenShamanCorpseFilter113c(mem, orig, cand, ctx)
+          : undefined,
       )
     }
 

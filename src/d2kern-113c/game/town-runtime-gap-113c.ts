@@ -76,6 +76,7 @@ import {
   AIGENERAL_GetPackLeaderUnit113c,
   AI_CalcApproxUnitDistSubtiles113c,
   AI_CheckApproachTauntSound113c,
+  AI_FallenShamanCorpseFilter113c,
   AI_LookupDispatchTableRow113c,
   AI_TryMonsterTeleportEscape113c,
   SUNITDMG_FreeAttackerCombatList113c,
@@ -98,6 +99,7 @@ import { OBJ_TryOperateObjectIfInRange_6FC8A720_113c } from './k2-w4b3-113c.ts';
 import { PLAYER_CanInterruptCurrentSkillOrEvent113c } from './k2-combat-core-w1-113c.ts';
 import {
   MONAI_CheckLineOfWalkFreeCoordsBetweenUnits_6FCD0E90_113c,
+  MONAI_FindNearestFriendlyMonsterCallback_6FCD14B0_113c,
   MONAI_ForEachPackMemberWithFilter_6FCD1320_113c,
   MONAI_ForEachUnitInAdjacentRooms_6FCD0720_113c,
   MONAI_ForEachUnitInNonTownAdjacentRoomsWithPlayer_6FCD0CE0_113c,
@@ -1427,7 +1429,7 @@ const CB_ID_MODE_8 = 0x6fcd0df0;
 const CB_ID_MODE_11 = 0x6fcd1520;
 const CB_ID_MODE_12 = 0x6fcd0db0;
 
-function dispatchAiTargetCallback(
+export function dispatchAiTargetCallback(
   m: Memory113c,
   pfnCallback: number,
   pGame: number,
@@ -1435,14 +1437,30 @@ function dispatchAiTargetCallback(
   pCandidateUnit: number,
   pCtx: number,
 ): number {
-  const regCb = getRegisteredAiTargetModeCallback113c(pfnCallback >>> 0);
+  const cbId = pfnCallback >>> 0;
+  if (cbId === 0) {
+    return 0;
+  }
+  const regCb = getRegisteredAiTargetModeCallback113c(cbId);
   if (regCb !== undefined) {
     return regCb(m, pGame, pOriginUnit, pCandidateUnit, pCtx);
   }
-  switch (pfnCallback >>> 0) {
+  switch (cbId) {
     case 0x6fd11a90:
       return AI_FindNearestPlayerCallback113c(m, pGame, pOriginUnit, pCandidateUnit, pCtx);
-    case CB_ID_MODE_4: {
+    case 3:
+    case 0x6fcd14b0:
+      return MONAI_FindNearestFriendlyMonsterCallback_6FCD14B0_113c(
+        m,
+        pGame,
+        pOriginUnit,
+        pCandidateUnit,
+        pCtx,
+      );
+    case 0x6fc9bd50:
+      return AI_FallenShamanCorpseFilter113c(m, pOriginUnit, pCandidateUnit, pCtx);
+    case CB_ID_MODE_4:
+    case 0x6fcd0e30: {
       if (pCandidateUnit === 0 || m.u32(pCandidateUnit) !== 1 || m.u32(pCandidateUnit + 0x10) !== 0) {
         return 0;
       }
@@ -1505,7 +1523,9 @@ function dispatchAiTargetCallback(
       return 0;
     }
     default:
-      return 0;
+      throw new Error(
+        `dispatchAiTargetCallback: unregistered AI target callback 0x${cbId.toString(16)}`,
+      );
   }
 }
 

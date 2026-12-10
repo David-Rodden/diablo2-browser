@@ -309,7 +309,6 @@ import {
   SKILLS_SrvDo_SpawnChargeScaledClusterMissiles_6FCB3BC0_113c,
   SKILLS_SrvDo_SpawnLeapOrChargeProjectile_6FCB94C0_113c,
   SKILLS_SrvSt_ApplyChargedMissileSelfAura_6FCB20C0_113c,
-  STATES_RemoveMorphStateAndClampVitals_6FCB8450_113c,
 } from './k2-w5b2-113c.ts'
 import {
   SKILLS_ConsumeThrowOrQuiverQuantityForPlayer_6FCC1790_113c,
@@ -2023,12 +2022,14 @@ export function MISSILE_BuildK3Hooks113c(
         MISSILE_InitSpiderWebOrChargedBoltPath_6FCD31D0_113c(m as SparseMemory113c, pMissile, dwParam | 0)
       }
     },
+    // Isolated K3 fallback when the D2Common-level stat-list remove proc hook is not installed;
+    // when installed (`hasStatListRemoveProcHook113c()`), `dispatchKernelCustomStatListRemoveProc113c`
+    // dispatches all 20 `fpRemove` VAs directly inside `STATLIST_RemoveSubList113c`.
     onStatRemoveProc(m, fnVa, pUnit, nState, pStatList) {
-      if (fnVa === 0x6fcb8450) {
-        STATES_RemoveMorphStateAndClampVitals_6FCB8450_113c(m, pUnit, nState, pStatList)
-      } else if (fnVa === 0x6fcfb4c0) {
+      const va = fnVa >>> 0
+      if (va === 0x6fcfb4c0) {
         SUNITDMG_OnFreezeStateExpiredCallback_6FCFB4C0_113c(m, pUnit, nState, pStatList)
-      } else if (fnVa === 0x6fcfbd90) {
+      } else if (va === 0x6fcfbd90) {
         SUNITDMG_OnStunOrFreezeEndNeutralCallback_6FCFBD90_113c(m, pUnit, nState, pStatList)
       }
     },

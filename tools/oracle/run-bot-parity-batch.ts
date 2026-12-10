@@ -1041,7 +1041,9 @@ export async function runBotParityBatch(
         const probe = createUnitStateProbe(oracleText)
         const replay = replayPlayRecording113c(bundle, {
           resolveAreaBootstrap: resolveAreaBootstrap!,
+          onBeforeReplay: probe.onBeforeReplay,
           onFrame: probe.onFrame,
+          onAfterReplay: probe.onAfterReplay,
         })
         if (
           replay.firstMismatch !== null &&
@@ -1057,7 +1059,7 @@ export async function runBotParityBatch(
           // Today's TS kernel produced updated S2C bytes for the identical frozen C2S inputs.
           writeFileAtomic(bundlePath, JSON.stringify({ ...bundle, d2cap: d2capForCompare }))
         }
-        const stateDiv = probe.first()
+        const stateDiv = probe.finish()
         stateDivFrame = stateDiv === null ? null : stateDiv.frame
       } else {
         // FRESH RUN OR `--reset-cell`: run deterministic bot -> export (with replay self-check) -> Wine.
@@ -1092,7 +1094,9 @@ export async function runBotParityBatch(
         const probe = createUnitStateProbe(oracleText)
         const probedReplay = replayPlayRecording113c(bundle, {
           resolveAreaBootstrap: resolveAreaBootstrap!,
+          onBeforeReplay: probe.onBeforeReplay,
           onFrame: probe.onFrame,
+          onAfterReplay: probe.onAfterReplay,
         })
         if (probedReplay.firstMismatch !== null) {
           throw new Error(
@@ -1100,7 +1104,7 @@ export async function runBotParityBatch(
           )
         }
         d2capForCompare = bundle.d2cap
-        const stateDiv = probe.first()
+        const stateDiv = probe.finish()
         stateDivFrame = stateDiv === null ? null : stateDiv.frame
       }
 

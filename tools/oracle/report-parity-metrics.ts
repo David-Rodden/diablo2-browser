@@ -44,6 +44,13 @@ import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 
 import {
+  DEFAULT_NODE_MPQ_DIR,
+  getSharedMountedArchives,
+  mountNodeArchives,
+} from '../../src/baker/mpq-archive-source.ts'
+import { numberCell, parseTable, textCell } from '../../src/common/items/tables.ts'
+import { MONAI_113C_ROWS } from '../../src/common/units/monstats-113c-data.ts'
+import {
   decodeD2gsItemPacket,
   getDefault113cItemDataTables,
   readD2sSave113c,
@@ -133,6 +140,87 @@ const LOD_SKILL_CLASSES: ReadonlySet<string> = new Set([
   'dru',
   'ass',
 ])
+
+/**
+ * All 18 MPQ-reachable Expansion summon/trap `MonStats.txt` `hcIdx` classes (`410..413`, `415..428`).
+ * `414:invisopet` and `429..431` (`eagle`/`wolf`/`bear`) are proven non-spawnable as `UNIT_MONSTER`
+ * in unmodded 1.13c (`kb/monsters/d2game-expansion-summons-414-429-431-113c.md`).
+ */
+export const REACHABLE_EXPANSION_SUMMON_CLASS_IDS = [
+  410, 411, 412, 413, 415, 416, 417, 418, 419, 420, 421, 422, 423, 424, 425, 426, 427, 428,
+] as const
+
+/**
+ * All 11 MPQ-reachable Expansion summon/trap `MonAI.txt` indices (`101, 102, 104..112`).
+ * `103:InvisoPet` is referenced only by unreachable `414:invisopet`
+ * (`kb/monsters/d2game-expansion-summons-414-429-431-113c.md`).
+ */
+export const REACHABLE_EXPANSION_MONAI_IDS = [
+  101, 102, 104, 105, 106, 107, 108, 109, 110, 111, 112,
+] as const
+
+interface SkillSelectabilitySummary {
+  readonly classicSelectableCount: number
+  readonly classicCastableCount: number
+  readonly lodSelectableCount: number
+  readonly lodCastableCount: number
+}
+
+const cachedSkillSelectabilityByMpqDir = new Map<string, SkillSelectabilitySummary>()
+
+function getSkillSelectabilitySummary(mpqDir: string): SkillSelectabilitySummary {
+  const key = mpqDir || DEFAULT_NODE_MPQ_DIR
+  const cached = cachedSkillSelectabilityByMpqDir.get(key)
+  if (cached !== undefined) return cached
+
+  const archives =
+    key === DEFAULT_NODE_MPQ_DIR ? getSharedMountedArchives(key) : mountNodeArchives(key)
+  const skillsTable = parseTable(archives.readText('data\\global\\excel\\Skills.txt'))
+
+  let classicSelectableCount = 0
+  let classicCastableCount = 0
+  let lodSelectableCount = 0
+  let lodCastableCount = 0
+
+  for (const row of skillsTable.rows) {
+    const skillName = textCell(row, 'skill').trim()
+    if (!skillName || skillName === 'Expansion') continue
+    const id = numberCell(row, 'Id', -1)
+    if (id < 0) continue
+    const cc = textCell(row, 'charclass').trim().toLowerCase()
+    if (!LOD_SKILL_CLASSES.has(cc)) continue
+    const isPassive = numberCell(row, 'passive', 0) === 1
+    const isAura = numberCell(row, 'aura', 0) === 1
+    if (!isPassive) {
+      lodSelectableCount += 1
+      if (CLASSIC_SKILL_CLASSES.has(cc)) classicSelectableCount += 1
+      if (!isAura) {
+        lodCastableCount += 1
+        if (CLASSIC_SKILL_CLASSES.has(cc)) classicCastableCount += 1
+      }
+    }
+  }
+
+  const summary: SkillSelectabilitySummary = {
+    classicSelectableCount,
+    classicCastableCount,
+    lodSelectableCount,
+    lodCastableCount,
+  }
+  cachedSkillSelectabilityByMpqDir.set(key, summary)
+  return summary
+}
+
+const MONAI_INDEX_BY_NAME = new Map<string, number>(MONAI_113C_ROWS.map((r) => [r.ai, r.index]))
+const MONAI_INDEX_BY_LOWER = new Map<string, number>(
+  MONAI_113C_ROWS.map((r) => [r.ai.toLowerCase(), r.index]),
+)
+const MONAI_NAME_BY_INDEX = new Map<number, string>(MONAI_113C_ROWS.map((r) => [r.index, r.ai]))
+
+function resolveMonAiIndexByName(aiName: string): number | undefined {
+  if (!aiName) return undefined
+  return MONAI_INDEX_BY_NAME.get(aiName) ?? MONAI_INDEX_BY_LOWER.get(aiName.toLowerCase())
+}
 
 /**
  * Verified from `D2Game.dll:0x6FD1A078` (`kb/network/d2gs-c2s-dispatch-and-sizes-113c.md`):
@@ -2932,6 +3020,27 @@ export interface ActMonsterCoverageSummary {
   readonly combinedHostilePct: number
 }
 
+export interface MonAiCoverageMetrics {
+  readonly coveredIds: readonly number[]
+  readonly coveredNames: readonly string[]
+  readonly coveredCount: number
+  readonly usedDenominator: number
+  readonly totalMonAiRows: number
+  readonly pct: number
+  readonly nonNpcCoveredCount: number
+  readonly nonNpcUsedDenominator: number
+  readonly nonNpcPct: number
+  readonly expansionCoveredIds: readonly number[]
+  readonly expansionCoveredNames: readonly string[]
+  readonly expansionCoveredCount: number
+  readonly expansionDenominator: number
+  readonly expansionPct: number
+  readonly expansionSummonClassesCoveredIds: readonly number[]
+  readonly expansionSummonClassesCoveredCount: number
+  readonly expansionSummonClassesDenominator: number
+  readonly expansionSummonClassesPct: number
+}
+
 export interface MonsterCoverageMetrics {
   readonly act1LevelsTxtCoveredIds: readonly number[]
   readonly act1LevelsTxtCoveredCount: number
@@ -2964,6 +3073,7 @@ export interface MonsterCoverageMetrics {
   readonly globalMonStatsTotalRows: number
   readonly excludedNpcIdsObserved: readonly number[]
   readonly byAct: Readonly<Record<ActScope, ActMonsterCoverageSummary>>
+  readonly monAi: MonAiCoverageMetrics
 }
 
 export interface SkillCoverageMetrics {
@@ -2973,9 +3083,13 @@ export interface SkillCoverageMetrics {
   readonly selectedClassicCount: number
   readonly classicDenominator: number
   readonly selectedClassicPct: number
+  readonly classicSelectableDenominator: number
+  readonly selectedClassicSelectablePct: number
   readonly selectedLodCount: number
   readonly lodDenominator: number
   readonly selectedLodPct: number
+  readonly lodSelectableDenominator: number
+  readonly selectedLodSelectablePct: number
   readonly selectedAllCount: number
   readonly totalSkillsTxtDenominator: number
   readonly castAllIds: readonly number[]
@@ -2983,8 +3097,12 @@ export interface SkillCoverageMetrics {
   readonly castLodIds: readonly number[]
   readonly castClassicCount: number
   readonly castClassicPct: number
+  readonly classicCastableDenominator: number
+  readonly castClassicCastablePct: number
   readonly castLodCount: number
   readonly castLodPct: number
+  readonly lodCastableDenominator: number
+  readonly castLodCastablePct: number
   readonly castAllCount: number
   readonly totalSelectPackets: number
   readonly totalCastPackets: number
@@ -3596,6 +3714,62 @@ function aggregateContentCoverage(
     [...nonNpcMonsters].filter((id) => extracted.globalEnabledNonNpcMonsterIdSet.has(id)),
   )
 
+  // Resolve live `MonAI` coverage via `MonStats.txt` `AI` column -> `MonAI.txt` (`144` used AIs).
+  const usedMonAiIdSet = new Set<number>()
+  const nonNpcUsedMonAiIdSet = new Set<number>()
+  for (const mon of extracted.monsterByHcIdx.values()) {
+    if (!mon.enabled || !mon.ai) continue
+    const aiIdx = resolveMonAiIndexByName(mon.ai)
+    if (aiIdx === undefined) continue
+    usedMonAiIdSet.add(aiIdx)
+    if (!mon.npc) nonNpcUsedMonAiIdSet.add(aiIdx)
+  }
+  const observedMonAiIdSet = new Set<number>()
+  const observedNonNpcMonAiIdSet = new Set<number>()
+  for (const hcIdx of allRawMonsters) {
+    const mon = extracted.monsterByHcIdx.get(hcIdx)
+    if (mon === undefined || !mon.enabled || !mon.ai) continue
+    const aiIdx = resolveMonAiIndexByName(mon.ai)
+    if (aiIdx === undefined) continue
+    if (usedMonAiIdSet.has(aiIdx)) observedMonAiIdSet.add(aiIdx)
+    if (!mon.npc && nonNpcUsedMonAiIdSet.has(aiIdx)) observedNonNpcMonAiIdSet.add(aiIdx)
+  }
+  const monAiCoveredIds = sortNumsAsc(observedMonAiIdSet)
+  const monAiCoveredNames = monAiCoveredIds.map((idx) => MONAI_NAME_BY_INDEX.get(idx) ?? String(idx))
+  const reachableExpMonAiSet = new Set<number>(REACHABLE_EXPANSION_MONAI_IDS)
+  const expansionMonAiCoveredIds = monAiCoveredIds.filter((idx) => reachableExpMonAiSet.has(idx))
+  const expansionMonAiCoveredNames = expansionMonAiCoveredIds.map(
+    (idx) => MONAI_NAME_BY_INDEX.get(idx) ?? String(idx),
+  )
+  const reachableExpSummonSet = new Set<number>(REACHABLE_EXPANSION_SUMMON_CLASS_IDS)
+  const expansionSummonClassesCoveredIds = sortNumsAsc(
+    [...nonNpcMonsters].filter((id) => reachableExpSummonSet.has(id)),
+  )
+
+  const monAi: MonAiCoverageMetrics = {
+    coveredIds: monAiCoveredIds,
+    coveredNames: monAiCoveredNames,
+    coveredCount: monAiCoveredIds.length,
+    usedDenominator: usedMonAiIdSet.size,
+    totalMonAiRows: MONAI_113C_ROWS.length,
+    pct: roundPct(monAiCoveredIds.length, usedMonAiIdSet.size),
+    nonNpcCoveredCount: observedNonNpcMonAiIdSet.size,
+    nonNpcUsedDenominator: nonNpcUsedMonAiIdSet.size,
+    nonNpcPct: roundPct(observedNonNpcMonAiIdSet.size, nonNpcUsedMonAiIdSet.size),
+    expansionCoveredIds: expansionMonAiCoveredIds,
+    expansionCoveredNames: expansionMonAiCoveredNames,
+    expansionCoveredCount: expansionMonAiCoveredIds.length,
+    expansionDenominator: REACHABLE_EXPANSION_MONAI_IDS.length,
+    expansionPct: roundPct(expansionMonAiCoveredIds.length, REACHABLE_EXPANSION_MONAI_IDS.length),
+    expansionSummonClassesCoveredIds,
+    expansionSummonClassesCoveredCount: expansionSummonClassesCoveredIds.length,
+    expansionSummonClassesDenominator: REACHABLE_EXPANSION_SUMMON_CLASS_IDS.length,
+    expansionSummonClassesPct: roundPct(
+      expansionSummonClassesCoveredIds.length,
+      REACHABLE_EXPANSION_SUMMON_CLASS_IDS.length,
+    ),
+  }
+
   const monsters: MonsterCoverageMetrics = {
     act1LevelsTxtCoveredIds,
     act1LevelsTxtCoveredCount: act1LevelsTxtCoveredIds.length,
@@ -3646,6 +3820,7 @@ function aggregateContentCoverage(
     globalMonStatsTotalRows: extracted.globalMonStatsSummary.totalRows,
     excludedNpcIdsObserved,
     byAct: monstersByAct,
+    monAi,
   }
 
   // Dimension 3: Skills (filtered against valid Skills.txt rows; classic / LoD / all)
@@ -3687,6 +3862,7 @@ function aggregateContentCoverage(
 
   const selGrouped = classifySkillIds(validSelectedAll)
   const castGrouped = classifySkillIds(validCastAll)
+  const selectability = getSkillSelectabilitySummary(extracted.mpqDir)
 
   const skills: SkillCoverageMetrics = {
     selectedAllIds: validSelectedAll,
@@ -3698,9 +3874,16 @@ function aggregateContentCoverage(
       selGrouped.classic.length,
       extracted.skillsSummary.classicPlayerSkills,
     ),
+    classicSelectableDenominator: selectability.classicSelectableCount,
+    selectedClassicSelectablePct: roundPct(
+      selGrouped.classic.length,
+      selectability.classicSelectableCount,
+    ),
     selectedLodCount: selGrouped.lod.length,
     lodDenominator: extracted.skillsSummary.allPlayerSkills,
     selectedLodPct: roundPct(selGrouped.lod.length, extracted.skillsSummary.allPlayerSkills),
+    lodSelectableDenominator: selectability.lodSelectableCount,
+    selectedLodSelectablePct: roundPct(selGrouped.lod.length, selectability.lodSelectableCount),
     selectedAllCount: validSelectedAll.length,
     totalSkillsTxtDenominator: extracted.skillsSummary.totalRows,
     castAllIds: validCastAll,
@@ -3711,8 +3894,15 @@ function aggregateContentCoverage(
       castGrouped.classic.length,
       extracted.skillsSummary.classicPlayerSkills,
     ),
+    classicCastableDenominator: selectability.classicCastableCount,
+    castClassicCastablePct: roundPct(
+      castGrouped.classic.length,
+      selectability.classicCastableCount,
+    ),
     castLodCount: castGrouped.lod.length,
     castLodPct: roundPct(castGrouped.lod.length, extracted.skillsSummary.allPlayerSkills),
+    lodCastableDenominator: selectability.lodCastableCount,
+    castLodCastablePct: roundPct(castGrouped.lod.length, selectability.lodCastableCount),
     castAllCount: validCastAll.length,
     totalSelectPackets,
     totalCastPackets,
@@ -4142,10 +4332,13 @@ export function formatParityMetricsConsole(report: ParityMetricsReport): string 
     `  Monsters (Global Non-NPC)        : combined ${fmtRatio(c.monsters.globalEnabledNonNpcCoveredCount, c.monsters.globalEnabledNonNpcDenominator, c.monsters.globalEnabledNonNpcPct)} (excluded ${String(c.monsters.excludedNpcIdsObserved.length)} observed town NPC classes; ${String(c.monsters.globalNpcRowsExcluded)} NPC rows excluded from ${String(c.monsters.globalEnabledTotalRows)} enabled)`,
   )
   lines.push(
-    `  Skills   (Classic 5-Class / 150) : selected ${fmtRatio(c.skills.selectedClassicCount, c.skills.classicDenominator, c.skills.selectedClassicPct)} | cast ${fmtRatio(c.skills.castClassicCount, c.skills.classicDenominator, c.skills.castClassicPct)}`,
+    `  MonAI    (MonStats.AI / 144)     : combined ${fmtRatio(c.monsters.monAi.coveredCount, c.monsters.monAi.usedDenominator, c.monsters.monAi.pct)} | non-NPC ${fmtRatio(c.monsters.monAi.nonNpcCoveredCount, c.monsters.monAi.nonNpcUsedDenominator, c.monsters.monAi.nonNpcPct)} | Expansion AI ${fmtRatio(c.monsters.monAi.expansionCoveredCount, c.monsters.monAi.expansionDenominator, c.monsters.monAi.expansionPct)} | Expansion summons ${fmtRatio(c.monsters.monAi.expansionSummonClassesCoveredCount, c.monsters.monAi.expansionSummonClassesDenominator, c.monsters.monAi.expansionSummonClassesPct)}`,
   )
   lines.push(
-    `  Skills   (LoD 7-Class / 210)     : selected ${fmtRatio(c.skills.selectedLodCount, c.skills.lodDenominator, c.skills.selectedLodPct)} | cast ${fmtRatio(c.skills.castLodCount, c.skills.lodDenominator, c.skills.castLodPct)} | all Skills.txt: selected=${String(c.skills.selectedAllCount)} cast=${String(c.skills.castAllCount)}`,
+    `  Skills   (Classic 5-Class / 150) : selected ${fmtRatio(c.skills.selectedClassicCount, c.skills.classicDenominator, c.skills.selectedClassicPct)} (${fmtRatio(c.skills.selectedClassicCount, c.skills.classicSelectableDenominator, c.skills.selectedClassicSelectablePct)} selectable) | cast ${fmtRatio(c.skills.castClassicCount, c.skills.classicDenominator, c.skills.castClassicPct)} (${fmtRatio(c.skills.castClassicCount, c.skills.classicCastableDenominator, c.skills.castClassicCastablePct)} active)`,
+  )
+  lines.push(
+    `  Skills   (LoD 7-Class / 210)     : selected ${fmtRatio(c.skills.selectedLodCount, c.skills.lodDenominator, c.skills.selectedLodPct)} (${fmtRatio(c.skills.selectedLodCount, c.skills.lodSelectableDenominator, c.skills.selectedLodSelectablePct)} selectable) | cast ${fmtRatio(c.skills.castLodCount, c.skills.lodDenominator, c.skills.castLodPct)} (${fmtRatio(c.skills.castLodCount, c.skills.lodCastableDenominator, c.skills.castLodCastablePct)} active) | all Skills.txt: selected=${String(c.skills.selectedAllCount)} cast=${String(c.skills.castAllCount)}`,
   )
   lines.push(
     `  Quests   (Act 1 / Global 27)     : Act 1 ${fmtRatio(c.quests.verifiedFullQuestsCount, c.quests.act1QuestDenominator, c.quests.act1QuestPct)} | Global ${fmtRatio(c.quests.globalVerifiedFullQuestsCount, c.quests.globalQuestDenominator, c.quests.globalQuestPct)} | milestones ${fmtRatio(c.quests.totalWithCowVerifiedMilestonesCount, c.quests.totalWithCowMilestoneDenominator, c.quests.totalWithCowMilestonePct)} (incl. Cow ${String(c.quests.cowPortalVerifiedMilestonesCount)}/${String(c.quests.cowPortalMilestoneDenominator)})`,
@@ -4275,10 +4468,13 @@ export function renderCoverageMarkdownSection(report: ParityMetricsReport): stri
     `| 怪物类 — 全局启用非 NPC | 14 / 703（旧口径含 6 NPC） | ${fmtRatio(m.monsters.globalEnabledNonNpcCoveredCount, m.monsters.globalEnabledNonNpcDenominator, m.monsters.globalEnabledNonNpcPct)} | ${fmtRatio(b.monsters.globalEnabledNonNpcCoveredCount, b.monsters.globalEnabledNonNpcDenominator, b.monsters.globalEnabledNonNpcPct)} | **${fmtRatio(c.monsters.globalEnabledNonNpcCoveredCount, c.monsters.globalEnabledNonNpcDenominator, c.monsters.globalEnabledNonNpcPct)}** | 644（\`MonStats.txt\` 703 启用 − 59 NPC） |`,
   )
   lines.push(
-    `| 技能 — 经典 5 职业（\`0x3C\` 选用 / 实发施法） | 21 / 150 (14.00%) | ${fmtRatio(m.skills.selectedClassicCount, m.skills.classicDenominator, m.skills.selectedClassicPct)} / ${fmtRatio(m.skills.castClassicCount, m.skills.classicDenominator, m.skills.castClassicPct)} | ${fmtRatio(b.skills.selectedClassicCount, b.skills.classicDenominator, b.skills.selectedClassicPct)} / ${fmtRatio(b.skills.castClassicCount, b.skills.classicDenominator, b.skills.castClassicPct)} | **${fmtRatio(c.skills.selectedClassicCount, c.skills.classicDenominator, c.skills.selectedClassicPct)}** / **${fmtRatio(c.skills.castClassicCount, c.skills.classicDenominator, c.skills.castClassicPct)}** | 150（5 职业 × 30；\`rc=0\`） |`,
+    `| 怪物 AI — \`MonAI.txt\`（\`MonStats.AI\`） | — | ${fmtRatio(m.monsters.monAi.coveredCount, m.monsters.monAi.usedDenominator, m.monsters.monAi.pct)} | ${fmtRatio(b.monsters.monAi.coveredCount, b.monsters.monAi.usedDenominator, b.monsters.monAi.pct)} | **${fmtRatio(c.monsters.monAi.coveredCount, c.monsters.monAi.usedDenominator, c.monsters.monAi.pct)}** | ${fmtInt(c.monsters.monAi.usedDenominator)}（启用怪物引用；非 NPC ${fmtRatio(c.monsters.monAi.nonNpcCoveredCount, c.monsters.monAi.nonNpcUsedDenominator, c.monsters.monAi.nonNpcPct)}；资料片召唤/陷阱 AI ${fmtRatio(c.monsters.monAi.expansionCoveredCount, c.monsters.monAi.expansionDenominator, c.monsters.monAi.expansionPct)}） |`,
   )
   lines.push(
-    `| 技能 — LoD 7 职业（\`0x3C\` 选用 / 实发施法） | 21 / 210 (10.00%) | ${fmtRatio(m.skills.selectedLodCount, m.skills.lodDenominator, m.skills.selectedLodPct)} / ${fmtRatio(m.skills.castLodCount, m.skills.lodDenominator, m.skills.castLodPct)} | ${fmtRatio(b.skills.selectedLodCount, b.skills.lodDenominator, b.skills.selectedLodPct)} / ${fmtRatio(b.skills.castLodCount, b.skills.lodDenominator, b.skills.castLodPct)} | **${fmtRatio(c.skills.selectedLodCount, c.skills.lodDenominator, c.skills.selectedLodPct)}** / **${fmtRatio(c.skills.castLodCount, c.skills.lodDenominator, c.skills.castLodPct)}** | 210（7 职业 × 30；全表含通用共选用 ${fmtInt(c.skills.selectedAllCount)} / 施法 ${fmtInt(c.skills.castAllCount)}） |`,
+    `| 技能 — 经典 5 职业（\`0x3C\` 选用 / 实发施法） | 21 / 150 (14.00%) | ${fmtRatio(m.skills.selectedClassicCount, m.skills.classicDenominator, m.skills.selectedClassicPct)} / ${fmtRatio(m.skills.castClassicCount, m.skills.classicDenominator, m.skills.castClassicPct)} | ${fmtRatio(b.skills.selectedClassicCount, b.skills.classicDenominator, b.skills.selectedClassicPct)} / ${fmtRatio(b.skills.castClassicCount, b.skills.classicDenominator, b.skills.castClassicPct)} | **${fmtRatio(c.skills.selectedClassicCount, c.skills.classicDenominator, c.skills.selectedClassicPct)}** / **${fmtRatio(c.skills.castClassicCount, c.skills.classicDenominator, c.skills.castClassicPct)}** | 150（可选 ${fmtRatio(c.skills.selectedClassicCount, c.skills.classicSelectableDenominator, c.skills.selectedClassicSelectablePct)}；可施放主动 ${fmtRatio(c.skills.castClassicCount, c.skills.classicCastableDenominator, c.skills.castClassicCastablePct)}） |`,
+  )
+  lines.push(
+    `| 技能 — LoD 7 职业（\`0x3C\` 选用 / 实发施法） | 21 / 210 (10.00%) | ${fmtRatio(m.skills.selectedLodCount, m.skills.lodDenominator, m.skills.selectedLodPct)} / ${fmtRatio(m.skills.castLodCount, m.skills.lodDenominator, m.skills.castLodPct)} | ${fmtRatio(b.skills.selectedLodCount, b.skills.lodDenominator, b.skills.selectedLodPct)} / ${fmtRatio(b.skills.castLodCount, b.skills.lodDenominator, b.skills.castLodPct)} | **${fmtRatio(c.skills.selectedLodCount, c.skills.lodDenominator, c.skills.selectedLodPct)}** / **${fmtRatio(c.skills.castLodCount, c.skills.lodDenominator, c.skills.castLodPct)}** | 210（可选 ${fmtRatio(c.skills.selectedLodCount, c.skills.lodSelectableDenominator, c.skills.selectedLodSelectablePct)}；可施放主动 ${fmtRatio(c.skills.castLodCount, c.skills.lodCastableDenominator, c.skills.castLodCastablePct)}；全表选用 ${fmtInt(c.skills.selectedAllCount)} / 施法 ${fmtInt(c.skills.castAllCount)}） |`,
   )
   lines.push(
     `| 任务 — 第一幕全任务链（含奖励/切幕） | 0 / 6 (0.00%) | ${fmtRatio(m.quests.verifiedFullQuestsCount, m.quests.act1QuestDenominator, m.quests.act1QuestPct)} | ${fmtRatio(b.quests.verifiedFullQuestsCount, b.quests.act1QuestDenominator, b.quests.act1QuestPct)} | **${fmtRatio(c.quests.verifiedFullQuestsCount, c.quests.act1QuestDenominator, c.quests.act1QuestPct)}** | 6（第一幕全里程碑通过） |`,
@@ -4322,6 +4518,9 @@ export function renderCoverageMarkdownSection(report: ParityMetricsReport): stri
   )
   lines.push(
     `- **已验证技能分职业统计（选用 / 施法）**：ama ${String(c.skills.selectedByClass.ama ?? 0)}/${String(c.skills.castByClass.ama ?? 0)}、sor ${String(c.skills.selectedByClass.sor ?? 0)}/${String(c.skills.castByClass.sor ?? 0)}、nec ${String(c.skills.selectedByClass.nec ?? 0)}/${String(c.skills.castByClass.nec ?? 0)}、pal ${String(c.skills.selectedByClass.pal ?? 0)}/${String(c.skills.castByClass.pal ?? 0)}（含被动光环）、bar ${String(c.skills.selectedByClass.bar ?? 0)}/${String(c.skills.castByClass.bar ?? 0)}、dru ${String(c.skills.selectedByClass.dru ?? 0)}/${String(c.skills.castByClass.dru ?? 0)}、ass ${String(c.skills.selectedByClass.ass ?? 0)}/${String(c.skills.castByClass.ass ?? 0)}、generic ${String(c.skills.selectedByClass.generic ?? 0)}/${String(c.skills.castByClass.generic ?? 0)}（未归属施法封包：${String(c.skills.unattributedCastPackets)}）。`,
+  )
+  lines.push(
+    `- **资料片召唤/陷阱与 \`MonAI\` 覆盖**：已验证 \`MonAI\` ${fmtRatio(c.monsters.monAi.coveredCount, c.monsters.monAi.usedDenominator, c.monsters.monAi.pct)}（全表 ${String(c.monsters.monAi.totalMonAiRows)} 行，其中 ${String(c.monsters.monAi.usedDenominator)} 行被启用怪物引用）；资料片可达召唤/陷阱类 ${fmtRatio(c.monsters.monAi.expansionSummonClassesCoveredCount, c.monsters.monAi.expansionSummonClassesDenominator, c.monsters.monAi.expansionSummonClassesPct)}、资料片可达 \`MonAI\` ${fmtRatio(c.monsters.monAi.expansionCoveredCount, c.monsters.monAi.expansionDenominator, c.monsters.monAi.expansionPct)}（${c.monsters.monAi.expansionCoveredNames.length > 0 ? c.monsters.monAi.expansionCoveredNames.join(', ') : '无'}；\`414:invisopet\` / \`MonAI 103\` 及 \`429..431\` 为原版不可生成行，见 \`kb/monsters/d2game-expansion-summons-414-429-431-113c.md\`）。`,
   )
   lines.push(
     `- **任务 S2C 封包观测计数（零分歧 F3+）**：\`0x28\`=${fmtInt(c.quests.s2cPacketCounts.pkt28QuestInfo)}、\`0x29\`=${fmtInt(c.quests.s2cPacketCounts.pkt29GameQuestLog)}、\`0x5D\`=${fmtInt(c.quests.s2cPacketCounts.pkt5DQuestStatus)}、\`0x50\`=${fmtInt(c.quests.s2cPacketCounts.pkt50QuestItemState)}、\`0x52\`=${fmtInt(c.quests.s2cPacketCounts.pkt52QuestHistory)}、\`0x61\`=${fmtInt(c.quests.s2cPacketCounts.pkt61CanGoToAct)}、\`0x89\`=${fmtInt(c.quests.s2cPacketCounts.pkt89SpecialQuestEvent)}、\`0x03\`=${fmtInt(c.quests.s2cPacketCounts.pkt03LoadAct)}。`,

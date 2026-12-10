@@ -3676,7 +3676,10 @@ export function SUNIT_PlaceServerUnitInRoom113c(
   hitD2GameVa113c(0x6FD00F40)
   if (pUnit === 0 || pGame === 0) return
   const dwType = m.u32(pUnit) | 0
-  if (pRoom === 0 && (dwType !== 4 || (m.u32((pUnit + 0x10) >>> 0) | 0) === 3)) return
+  // D2Game:0x6FD00F40 only requires non-NULL pRoom for UNIT_OBJECT (2, 0x6FD01033) and
+  // UNIT_TILE (5, 0x6FD0108B); save-loaded corpses (0x6FD0CF30, dwType=0) and mercenaries
+  // (0x6FCE1250, dwType=1) intentionally call 0x6FD00F40 with pRoom=0, x=0, y=0.
+  if (pRoom === 0 && (dwType === 2 || dwType === 5)) return
   switch (dwType) {
     case 0: {
       PATH_AllocDynamicPath113c(m, m.u32((pGame + 0x1c) >>> 0), pRoom, x, y, pUnit, 0)
@@ -3714,8 +3717,8 @@ export function SUNIT_PlaceServerUnitInRoom113c(
           UNITS_AllocStaticPath113c(m, pUnit)
         }
         UNITS_InitStaticPathCoords113c(m, pUnit, pRoom, x, y)
-        UNITS_SetCollisionMaskAtCoords113c(m, pUnit, pRoom, x, y)
         if (pRoom !== 0) {
+          UNITS_SetCollisionMaskAtCoords113c(m, pUnit, pRoom, x, y)
           UNITROOM_AddUnitToRoom113c(m, pUnit, pRoom)
         }
       }

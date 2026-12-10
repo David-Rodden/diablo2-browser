@@ -37,6 +37,12 @@ export type CatalogGroupId =
 
 export type ActShardId = 'act1' | 'act2' | 'act3' | 'act4' | 'act5' | 'cow'
 
+export const K9_RECORDING_GROUP_IDS = ['K9-SKILLS', 'K9-EXP', 'K9-CORE', 'K9-QUESTS'] as const
+export type K9RecordingGroupId = (typeof K9_RECORDING_GROUP_IDS)[number]
+export type BotRecordingGroupId = CatalogGroupId | K9RecordingGroupId
+export type K9ShardId = 'k9-skills' | 'k9-exp' | 'k9-core' | 'k9-quests'
+export type BotShardId = ActShardId | K9ShardId
+
 export const ACT_GROUP_IDS_BY_SCOPE: Readonly<Record<ActScope, readonly CatalogGroupId[]>> = {
   1: ACT1_GROUP_IDS,
   2: ['A2G1', 'A2G2', 'A2G3', 'A2G4', 'A2G5'],
@@ -53,6 +59,11 @@ export const ALL_CATALOG_GROUP_IDS: readonly CatalogGroupId[] = [
   ...ACT_GROUP_IDS_BY_SCOPE[4],
   ...ACT_GROUP_IDS_BY_SCOPE[5],
   ...ACT_GROUP_IDS_BY_SCOPE.cow,
+]
+
+export const ALL_BOT_RECORDING_GROUP_IDS: readonly BotRecordingGroupId[] = [
+  ...ALL_CATALOG_GROUP_IDS,
+  ...K9_RECORDING_GROUP_IDS,
 ]
 
 export const CATALOG_FILENAMES_BY_SCOPE: Readonly<Record<ActScope, string>> = {
@@ -304,20 +315,25 @@ export class ActCatalogValidationError extends Error {
 }
 
 const KEBAB_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
-const PREREQ_SAVE_PATH_RE = /^tests\/fixtures\/oracle\/saves\/(?:k7\/|k8\/)?[a-z0-9][a-z0-9-]*\.d2s$/
+const PREREQ_SAVE_PATH_RE = /^tests\/fixtures\/oracle\/saves\/(?:k7\/|k8\/|k9\/)?[a-z0-9][a-z0-9-]*\.d2s$/
 const ITEM_CODE_RE = /^[a-z0-9]{3,4}$/
 const PINNED_K7_SAVE_SET = new Set<string>(PINNED_K7_PREREQ_SAVES)
 const ALL_GROUP_SET = new Set<string>(ALL_CATALOG_GROUP_IDS)
+const ALL_BOT_GROUP_SET = new Set<string>(ALL_BOT_RECORDING_GROUP_IDS)
 const MULTI_ACT_GOAL_SET = new Set<string>(MULTI_ACT_BOT_GOAL_KINDS)
 const HELL_ONLY_SET = new Set<number>(EXCLUDED_HELL_ONLY_LEVEL_IDS)
 
-const GROUP_TO_SHARD_MAP: ReadonlyMap<string, ActShardId> = new Map([
-  ...ACT_GROUP_IDS_BY_SCOPE[1].map((g): [string, ActShardId] => [g, 'act1']),
-  ...ACT_GROUP_IDS_BY_SCOPE[2].map((g): [string, ActShardId] => [g, 'act2']),
-  ...ACT_GROUP_IDS_BY_SCOPE[3].map((g): [string, ActShardId] => [g, 'act3']),
-  ...ACT_GROUP_IDS_BY_SCOPE[4].map((g): [string, ActShardId] => [g, 'act4']),
-  ...ACT_GROUP_IDS_BY_SCOPE[5].map((g): [string, ActShardId] => [g, 'act5']),
-  ...ACT_GROUP_IDS_BY_SCOPE.cow.map((g): [string, ActShardId] => [g, 'cow']),
+const GROUP_TO_SHARD_MAP: ReadonlyMap<string, BotShardId> = new Map([
+  ...ACT_GROUP_IDS_BY_SCOPE[1].map((g): [string, BotShardId] => [g, 'act1']),
+  ...ACT_GROUP_IDS_BY_SCOPE[2].map((g): [string, BotShardId] => [g, 'act2']),
+  ...ACT_GROUP_IDS_BY_SCOPE[3].map((g): [string, BotShardId] => [g, 'act3']),
+  ...ACT_GROUP_IDS_BY_SCOPE[4].map((g): [string, BotShardId] => [g, 'act4']),
+  ...ACT_GROUP_IDS_BY_SCOPE[5].map((g): [string, BotShardId] => [g, 'act5']),
+  ...ACT_GROUP_IDS_BY_SCOPE.cow.map((g): [string, BotShardId] => [g, 'cow']),
+  ['K9-SKILLS', 'k9-skills'],
+  ['K9-EXP', 'k9-exp'],
+  ['K9-CORE', 'k9-core'],
+  ['K9-QUESTS', 'k9-quests'],
 ])
 
 /**
@@ -495,14 +511,15 @@ export const REQUIRED_QUEST_MILESTONE_IDS_BY_SCOPE: Readonly<Record<ActScope, re
 }
 
 /**
- * Maps a validated catalog group ID (`G1..G6`, `A2G1..A2G5`, `A3G1..A3G4`, `A4G1..A4G2`,
- * `A5G1..A5G5`, `COW`) to its Vitest per-Act shard identifier. Rejects invalid groups loudly.
+ * Maps a validated bot recording group ID (`G1..G6`, `A2G1..A2G5`, `A3G1..A3G4`, `A4G1..A4G2`,
+ * `A5G1..A5G5`, `COW`, `K9-SKILLS`, `K9-EXP`, `K9-CORE`, `K9-QUESTS`) to its Vitest shard
+ * identifier. Rejects invalid groups loudly.
  */
-export function groupToActShard(group: string): ActShardId {
+export function groupToActShard(group: string): BotShardId {
   const shard = GROUP_TO_SHARD_MAP.get(group)
   if (shard === undefined) {
     throw new ActCatalogValidationError(
-      `Invalid catalog group ${JSON.stringify(group)} (allowed: ${ALL_CATALOG_GROUP_IDS.join(', ')})`,
+      `Invalid catalog group ${JSON.stringify(group)} (allowed: ${ALL_BOT_RECORDING_GROUP_IDS.join(', ')})`,
     )
   }
   return shard
@@ -510,6 +527,10 @@ export function groupToActShard(group: string): ActShardId {
 
 export function isValidCatalogGroupId(group: string): group is CatalogGroupId {
   return ALL_GROUP_SET.has(group)
+}
+
+export function isValidBotRecordingGroupId(group: string): group is BotRecordingGroupId {
+  return ALL_BOT_GROUP_SET.has(group)
 }
 
 export function actScopeToShard(scope: ActScope): ActShardId {
@@ -652,7 +673,7 @@ function validatePrereqSaveSyntax(value: unknown, scope: ActScope, context: stri
   const savePath = assertNonEmptyString(value, context)
   if (!PREREQ_SAVE_PATH_RE.test(savePath)) {
     throw new ActCatalogValidationError(
-      `${context}: invalid prereqSave "${savePath}" (must match tests/fixtures/oracle/saves/[k7/|k8/]<kebab-name>.d2s)`,
+      `${context}: invalid prereqSave "${savePath}" (must match tests/fixtures/oracle/saves/[k7/|k8/|k9/]<kebab-name>.d2s)`,
     )
   }
   if (

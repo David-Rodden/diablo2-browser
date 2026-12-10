@@ -7,6 +7,7 @@
  * zero `./combat-a1c-113c.ts` dependencies, and `hitD2GameVa113c` instrumentation on every `D2Game` VA.
  */
 import type { Memory113c, SparseMemory113c } from '../mem/sparse-memory.ts'
+import { getFrameDmgObserver113c } from './frame-observers-113c.ts'
 import {
   D2ActiveRoomStrc,
   D2AiCmdStrc,
@@ -339,6 +340,8 @@ import {
 import {
   ITEMS_BreakEquippedItemAtZeroDurability_6FCF5740_113c,
   SUNITDMG_CollectPartyExpMemberCallback_6FCFAED0_113c,
+  SUNITDMG_OnFreezeStateExpiredCallback_6FCFB4C0_113c,
+  SUNITDMG_OnStunOrFreezeEndNeutralCallback_6FCFBD90_113c,
   SUNITDMG_OpenMatchingObjectAtUnitPos_6FCFAB00_113c,
 } from './k2-w5b7-113c.ts'
 import {
@@ -2256,35 +2259,31 @@ function lookupChillEffectiveness113c(m: Memory113c, pDefender: number, diff: 0 
 }
 
 /**
- * `@va D2Game:0x6FCFB4C0` (`STATES_OnColdStateRemoved`):
- * `fpRemove` callback on `STATE_COLD (11)` (`D2StatListStrc`): clears `STATES_ToggleState(pUnit, 11, 0)`
- * and `STATES_ToggleState(pUnit, 107, 0)` (`STATE_SHATTER`), recomputes movement/anim speed, and queues `0xA9`.
+ * Backward-compatible alias delegating to canonical manifest-bound
+ * `SUNITDMG_OnFreezeStateExpiredCallback_6FCFB4C0_113c` (`k2-w5b7-113c.ts`).
  */
 export function STATES_OnColdStateRemoved_6FCFB4C0_113c(
   m: Memory113c,
   pUnit: number,
+  nState = 11,
+  pStatList = 0,
 ): void {
   if (pUnit === 0) return
-  STATES_ToggleGfxStateFlag113c(m, pUnit, 11, 0)
-  STATES_ToggleGfxStateFlag113c(m, pUnit, 107, 0)
+  SUNITDMG_OnFreezeStateExpiredCallback_6FCFB4C0_113c(m, pUnit, nState, pStatList)
 }
 
 /**
- * `@va D2Game:0x6FCFBD90` (`STATES_OnFreezeStateRemoved`):
- * `fpRemove` callback on `STATE_FREEZE (1)` (`D2StatListStrc`): clears `STATES_ToggleState(pUnit, 1, 0)`,
- * wakes monster AI (`Event 2` at `curFrame + 1`), and flags GFX state dirty (`0xA9`).
+ * Backward-compatible alias delegating to canonical manifest-bound
+ * `SUNITDMG_OnStunOrFreezeEndNeutralCallback_6FCFBD90_113c` (`k2-w5b7-113c.ts`).
  */
 export function STATES_OnFreezeStateRemoved_6FCFBD90_113c(
   m: Memory113c,
   pUnit: number,
+  nState = 1,
+  pStatList = 0,
 ): void {
   if (pUnit === 0) return
-  STATES_ToggleGfxStateFlag113c(m, pUnit, 1, 0)
-  const pGame = m.u32((pUnit + 0x80) >>> 0) >>> 0
-  if (pGame !== 0 && m.u32(pUnit) === UNIT_MONSTER && SUNIT_IsDeadOrDying113c(m, pUnit) === 0) {
-    const curFrame = m.get(pGame, D2GameStrc.dwGameFrame) >>> 0
-    EVENT_SetEventFull113c(m, pGame, pUnit, MON_EVENT_AI_THINK, (curFrame + 1) >>> 0, 0, 0, 0)
-  }
+  SUNITDMG_OnStunOrFreezeEndNeutralCallback_6FCFBD90_113c(m, pUnit, nState, pStatList)
 }
 
 /**
@@ -5261,7 +5260,13 @@ function monGetThreatPriorityK2(m: Memory113c, pUnit: number): number {
   return pMonStats !== 0 ? m.u8((pMonStats + 0x4e) >>> 0) : 0
 }
 
-registerAiTargetModeCallback113c(5, (m, pGame, pOriginUnit, pCandidateUnit, pCtx) => {
+const aiScanMode5Cb113c = (
+  m: Memory113c,
+  pGame: number,
+  pOriginUnit: number,
+  pCandidateUnit: number,
+  pCtx: number,
+): number => {
   if (isSgptDataTablesLoaded113c(m)) {
     return MONAI_EvaluateTargetCandidateCallback_6FCD1660_113c(
       m as SparseMemory113c,
@@ -5325,7 +5330,9 @@ registerAiTargetModeCallback113c(5, (m, pGame, pOriginUnit, pCandidateUnit, pCtx
     }
   }
   return 0
-})
+}
+registerAiTargetModeCallback113c(5, aiScanMode5Cb113c)
+registerAiTargetModeCallback113c(0x6fcd1660, aiScanMode5Cb113c)
 
 /**
  * `@va D2Game:0x6FCD1820` (`AI_FindTargetScanRoomCallback`, `468B`):
@@ -5825,7 +5832,13 @@ export function AI_FindNearestPlayerOrAlly113c<A3 extends number | undefined = u
     }
   }
   const meleeRng = row !== undefined ? Math.max(1, row.meleeRng + 1) : 2
-  const inMeleeRange = state.bestDist <= meleeRng ? 1 : 0
+  const inMeleeRange = hasHydratedAnimDataTableK2(m)
+    ? UNITS_CanUnitMeleeAttackTarget113c(m, pMonster, state.pBestUnit, 0) !== 0
+      ? 1
+      : 0
+    : state.bestDist <= meleeRng
+      ? 1
+      : 0
   return { pTarget: state.pBestUnit, distance: state.bestDist, inMeleeRange } as never
 }
 
@@ -7869,6 +7882,34 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
   bSkipMeleeDotPreScaled = false,
 ): number {
   hitD2GameVa113c(0x6FCFC0B0)
+  const dmgObs = getFrameDmgObserver113c()
+  const obsAtt = (dllAbi ? pDefender : pAttacker) >>> 0
+  const obsDef = (dllAbi ? pDmg : pDefender) >>> 0
+  const obsDmg = (dllAbi ? pDmgArg : pDmg) >>> 0
+  const hp0 = dmgObs !== null && obsDef !== 0 ? (STATLIST_GetUnitStat113c(m, obsDef, 6, 0) | 0) : 0
+  const emitDmg = (ret: number): number => {
+    if (dmgObs !== null) {
+      const hp1 = obsDef !== 0 ? (STATLIST_GetUnitStat113c(m, obsDef, 6, 0) | 0) : 0
+      const raw: number[] = []
+      for (let i = 0; i < 18; i++) {
+        raw.push(obsDmg !== 0 ? (m.u32((obsDmg + i * 4) >>> 0) >>> 0) : 0)
+      }
+      dmgObs({
+        att: [
+          obsAtt !== 0 ? (m.u32(obsAtt) | 0) : -1,
+          obsAtt !== 0 ? (m.u32((obsAtt + 0x0c) >>> 0) >>> 0) : 0,
+        ],
+        def: [
+          obsDef !== 0 ? (m.u32(obsDef) | 0) : -1,
+          obsDef !== 0 ? (m.u32((obsDef + 0x0c) >>> 0) >>> 0) : 0,
+        ],
+        hp: [hp0, hp1],
+        ret: ret | 0,
+        raw,
+      })
+    }
+    return ret
+  }
   if (dllAbi) {
     const pGame = pAttacker >>> 0
     const att = pDefender >>> 0
@@ -7957,12 +7998,12 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
         total = (total + (m.u32((dmg + 0x38) >>> 0) | 0)) | 0
         m.setU32((dmg + 0x4c) >>> 0, total >>> 0)
       }
-      return total >>> 0
+      return emitDmg(total >>> 0)
     } finally {
       k2RealStackPtr = savedSp
     }
   }
-  if (pDefender === 0 || pDmg === 0) return 0
+  if (pDefender === 0 || pDmg === 0) return emitDmg(0)
   const pResGame =
     pDmgArg !== 0
       ? (pDmgArg >>> 0)
@@ -8005,13 +8046,9 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
   phys = SUNITDMG_ApplySingleChannelResistance113c(m, pDefender, phys, 36, pAttacker)
   fire = SUNITDMG_ApplySingleChannelResistance113c(m, pDefender, fire, 39, pAttacker)
   fire = SUNITDMG_ApplyElementalAbsorb113c(m, pDefender, fire, 142, 143, pDmg)
-  let burn = SUNITDMG_ApplySingleChannelResistance113c(
-    m,
-    pDefender,
-    m.get(pDmg, D2DamageStrc.dwBurnDamage) | 0,
-    39,
-    pAttacker,
-  )
+  // `D2Game.dll:0x6FD22AB0` (12-entry damage resistance table iterated at `0x6FCFC4CC..0x6FCFC4F5`)
+  // intentionally omits `dwBurnDamage (+0x14)` and `dwBurnLen (+0x18)` — `0x6FCFC0B0` neither
+  // resists, PvP-scales, nor sums `dwBurnDamage` into `dwDmgTotal (+0x4C)`.
   ltng = SUNITDMG_ApplySingleChannelResistance113c(m, pDefender, ltng, 41, pAttacker)
   ltng = SUNITDMG_ApplyElementalAbsorb113c(m, pDefender, ltng, 144, 145, pDmg)
   mag = SUNITDMG_ApplySingleChannelResistance113c(m, pDefender, mag, 37, pAttacker)
@@ -8034,6 +8071,16 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
     43,
     pAttacker,
   )
+  // `D2Game.dll:0x6FD22AB0` Row 7 (`dwPoisLen +0x2C`): scaled independently BEFORE Row 8
+  // (`dwPoisDamage +0x28`) by `STAT_ITEM_POISONLENGTHRESIST (110)` + `STAT_PASSIVE_POIS_PIERCE (336)`
+  // (`drIdx = 0`, `scalePvP = 0`). Never zeroed when `dwPoisDamage <= 0`.
+  const poisLen = SUNITDMG_ApplySingleChannelResistance113c(
+    m,
+    pDefender,
+    m.get(pDmg, D2DamageStrc.dwPoisLen) | 0,
+    110,
+    pAttacker,
+  )
   let pois = SUNITDMG_ApplySingleChannelResistance113c(
     m,
     pDefender,
@@ -8041,17 +8088,6 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
     45,
     pAttacker,
   )
-  let poisLen = m.get(pDmg, D2DamageStrc.dwPoisLen) | 0
-  if (pois <= 0) {
-    poisLen = 0
-  } else {
-    const plr = SUNITDMG_GetEffectiveResistance113c(m, pDefender, 110, pAttacker)
-    if (plr !== 0) {
-      const effPlr = plr < 100 ? plr : 100
-      poisLen = mulDiv113c(100 - effPlr, poisLen, 100) | 0
-      if (poisLen < 0) poisLen = 0
-    }
-  }
 
   let alreadyPreScaledByMeleeDot = false
   if (bSkipMeleeDotPreScaled && pAttacker !== 0 && pDefender !== 0 && pAttacker !== pDefender) {
@@ -8097,7 +8133,6 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
   if (pvpMult !== 1000) {
     phys = mulDiv113c(pvpMult, phys, 1000)
     fire = mulDiv113c(pvpMult, fire, 1000)
-    burn = mulDiv113c(pvpMult, burn, 1000)
     ltng = mulDiv113c(pvpMult, ltng, 1000)
     mag = mulDiv113c(pvpMult, mag, 1000)
     cold = mulDiv113c(pvpMult, cold, 1000)
@@ -8106,7 +8141,6 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
 
   m.set(pDmg, D2DamageStrc.dwPhysDamage, phys >>> 0)
   m.set(pDmg, D2DamageStrc.dwFireDamage, fire >>> 0)
-  m.set(pDmg, D2DamageStrc.dwBurnDamage, burn >>> 0)
   m.set(pDmg, D2DamageStrc.dwLtngDamage, ltng >>> 0)
   m.set(pDmg, D2DamageStrc.dwMagDamage, mag >>> 0)
   m.set(pDmg, D2DamageStrc.dwColdDamage, cold >>> 0)
@@ -8120,11 +8154,9 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
     SUNITDMG_AddLeechedLifeToUnit113c(m, pDefender, 6, 7, absorbHeal)
   }
 
-  const burnLen = m.get(pDmg, D2DamageStrc.dwBurnLen) | 0
-  const inlineBurn = !isSgptDataTablesLoaded113c(m) && burnLen <= 0 && burn > 0 ? burn : 0
-  const total = phys + fire + inlineBurn + ltng + mag + cold + pois
+  const total = phys + fire + ltng + mag + cold + pois
   m.set(pDmg, D2DamageStrc.dwDmgTotal, (total > 0 ? total : 0) >>> 0)
-  return total > 0 ? total : 0
+  return emitDmg(total > 0 ? total : 0)
 }
 
 /**
@@ -8546,7 +8578,8 @@ export function SUNITDMG_FillDamageValues113c(
     (pAttacker !== 0 &&
       pDefender !== 0 &&
       pDmg !== 0 &&
-      (m.u32(pAttacker >>> 0) | 0) === UNIT_PLAYER &&
+      ((m.u32(pAttacker >>> 0) | 0) === UNIT_PLAYER ||
+        (m.u32(pAttacker >>> 0) | 0) === UNIT_MONSTER) &&
       isSgptDataTablesLoaded113c(m) &&
       hasHydratedAnimDataTableK2(m) &&
       (bSkipAutoToHit !== 0 || (m.get(pDmg, D2DamageStrc.wResultFlags) & 0x8391) !== 0))
@@ -9421,10 +9454,12 @@ export function SUNITDMG_ApplySideEffectsAndKill113c(
         return 0
       }
       if (g !== 0) {
+        // `D2Game:0x6FCFD0D4..0x6FCFD0E9`: unlike knockback (`0x08`, `0x6FCFD07F`), block (`0x10`)
+        // leaves `D2ModeChangeStrc.pTargetUnit = 0` so `0x6FD135C0` emits `S2C 0x69` (`0000 ffff`).
         if (effHooks !== undefined && effHooks.onMonsterStartMode !== undefined) {
-          effHooks.onMonsterStartMode(m, g, def, 6, att)
+          effHooks.onMonsterStartMode(m, g, def, 6, 0)
         } else {
-          MONSTER_StartMode113c(m, g, def, 6, att, 0, 0)
+          MONSTER_StartMode113c(m, g, def, 6, 0, 0, 0)
         }
       }
       return 0
@@ -14168,12 +14203,14 @@ const k2ExpireHooks = {
     mem: Memory113c,
     fnVa: number,
     pUnit: number,
+    nState: number,
+    pStatList: number,
   ): void => {
     const uVa = fnVa >>> 0
     if (uVa === D2GAME_FP_REMOVE_COLD_VA_113C) {
-      STATES_OnColdStateRemoved_6FCFB4C0_113c(mem, pUnit)
+      SUNITDMG_OnFreezeStateExpiredCallback_6FCFB4C0_113c(mem, pUnit, nState, pStatList)
     } else if (uVa === D2GAME_FP_REMOVE_FREEZE_VA_113C) {
-      STATES_OnFreezeStateRemoved_6FCFBD90_113c(mem, pUnit)
+      SUNITDMG_OnStunOrFreezeEndNeutralCallback_6FCFBD90_113c(mem, pUnit, nState, pStatList)
     }
   },
 }
