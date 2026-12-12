@@ -64,6 +64,93 @@ export const ACT5_SCRIPTED_WAVE_AND_DESTRUCTIBLE_CLASSES: readonly number[] = [
   62, 105, 434, 435, 557, 558,
 ] as const
 
+/**
+ * Normal-unspawnable Act 5 `L110` Bloody Foothills `Levels.txt` classes (`MonDen[Normal] = 0`,
+ * `kb/monsters/a5-l110-normal-monden0-113c.md`) that unlock in Nightmare & Hell Act 5 `nmon1..10`:
+ * - `575:sk_archer6` (`L110`, `L111` `nmon`)
+ * - `580:bighead6` (`L116`, `L118` `nmon`)
+ * - `605:quillrat6` (`L110` `nmon`)
+ */
+export const ACT5_NORMAL_UNSPAWNABLE_UNLOCKED_IDS: readonly number[] = [575, 580, 605] as const
+
+/**
+ * The 7 Act 5 NM/Hell guest-monster minion classes (`MonStats.txt` `minion1`/`minion2`) outside
+ * BOTH Normal `L1..L132` `mon ∪ umon` AND Act 5 `nmon1..10`:
+ * - `642:fallen6` (`645:fallenshaman6` in `L112, L118`)
+ * - `643:fallen7` (`646:fallenshaman7` in `L122`)
+ * - `644:fallen8` (`647:fallenshaman8` in `L125`)
+ * - `671:zealot4` (`673:cantor5` in `L123`)
+ * - `672:zealot5` (`674:cantor6` in `L128`)
+ * - `699:dkfig1` (`701:dkmag1` in `L127`)
+ * - `700:dkfig2` (`702:dkmag2` in `L130, L131`)
+ */
+export const ACT5_GUEST_MINION_IDS: readonly number[] = [
+  642, 643, 644, 671, 672, 699, 700,
+] as const
+
+/** Non-spawnable (`isSpawn=0`) Act 5 `L120` Ancients entries listed in `Levels.txt` `nmon1..3`. */
+export const ACT5_NON_SPAWNABLE_NMON_IDS: readonly number[] = [540, 541, 542] as const
+
+export interface Act5GuestLevelPoolRecord {
+  readonly id: number
+  readonly name: string
+  readonly act: number
+  readonly waypoint: number | null
+  readonly numMon: number
+  readonly monDenNm: number
+  readonly monDenHell: number
+  readonly rangedSpawn: boolean
+  /** Distinct non-NPC `hcIdx` values from `Levels.txt` `nmon1..10` (`isSpawn === true`), sorted ascending. */
+  readonly nmonClasses: readonly number[]
+  /** Distinct guest minion `hcIdx` values spawned by `nmonClasses` on this level, sorted ascending. */
+  readonly guestMinionClasses: readonly number[]
+  /** Union of `nmonClasses` and `guestMinionClasses`, sorted ascending. */
+  readonly allGuestClasses: readonly number[]
+}
+
+export interface Act5GuestMinionRecord {
+  readonly hcIdx: number
+  readonly id: string
+  readonly parentHcIdxIds: readonly number[]
+  readonly parentLevelIds: readonly number[]
+}
+
+export interface Act5GuestMonsterPoolData {
+  readonly actScope: 5
+  readonly difficulties: readonly [1, 2]
+  readonly mpqDir: string
+  /** All 20 active random-population Act 5 NM/Hell levels (`L110..L119, L122..L131`). */
+  readonly activeLevels: readonly Act5GuestLevelPoolRecord[]
+  readonly activeLevelIds: readonly number[]
+  readonly levelById: ReadonlyMap<number, Act5GuestLevelPoolRecord>
+  readonly waypointAreaIds: readonly number[]
+  /** All 146 distinct non-NPC `nmon1..10` classes in `L109..L132` (including `isSpawn=0` `[540,541,542]`). */
+  readonly rawAct5NmonIds: readonly number[]
+  /** Non-spawnable (`isSpawn=0`) `nmon` classes excluded from random population (`[540, 541, 542]`). */
+  readonly nonSpawnableAct5NmonIds: readonly number[]
+  /** All 143 spawnable (`isSpawn=1`) non-NPC `nmon1..10` classes across the 20 active Act 5 NM/Hell levels (incl. `[575, 580, 605]`). */
+  readonly spawnableAct5NmonIds: readonly number[]
+  /** Subset of `spawnableAct5NmonIds` absent from Normal `L1..L132` `mon ∪ umon` (`109` classes). */
+  readonly nmonOnlyOutsideNormalIds: readonly number[]
+  /** Normal-unspawnable `L110` classes unlocked in Act 5 NM/Hell (`[575, 580, 605]`). */
+  readonly normalUnspawnableUnlockedIds: readonly number[]
+  /** The 7 guest-monster `MonStats.txt` `minion1`/`minion2` classes outside Normal `mon ∪ umon` and Act 5 `nmon`. */
+  readonly guestMinionIds: readonly number[]
+  readonly guestMinions: readonly Act5GuestMinionRecord[]
+  /** Parent `hcIdx` -> guest minion `hcIdx[]` mapping for Act 5 NM/Hell guest spawners. */
+  readonly guestMinionIdsByParent: ReadonlyMap<number, readonly number[]>
+  /**
+   * Complete required Act 5 NM/Hell guest monster pool (`150` classes = `143` spawnable `nmon`
+   * incl. `[575, 580, 605]` + `7` guest minions `[642..644, 671..672, 699..700]`).
+   */
+  readonly allRequiredGuestMonsterIds: readonly number[]
+  readonly allRequiredGuestMonsterIdSet: ReadonlySet<number>
+  readonly townNpcClassIds: readonly number[]
+  readonly townNpcClassIdSet: ReadonlySet<number>
+  readonly monsterByHcIdx: ReadonlyMap<number, MonsterClassRecord>
+  readonly validSkillIdSet: ReadonlySet<number>
+}
+
 export interface MonsterClassRecord {
   readonly hcIdx: number
   readonly id: string
@@ -511,7 +598,7 @@ function sortNumsAsc(values: Iterable<number>): number[] {
 
 function readUniqueLevelColumnMonsters(
   row: Readonly<Record<string, string>>,
-  prefix: 'mon' | 'umon',
+  prefix: 'mon' | 'umon' | 'nmon',
   monByIdLower: ReadonlyMap<string, MonsterClassRecord>,
   levelId: number,
 ): number[] {
@@ -535,6 +622,7 @@ interface ParsedMpqTables {
   readonly mpqDir: string
   readonly monByIdLower: ReadonlyMap<string, MonsterClassRecord>
   readonly monsterByHcIdx: ReadonlyMap<number, MonsterClassRecord>
+  readonly monMinionNamesByHcIdx: ReadonlyMap<number, readonly string[]>
   readonly townNpcClassIds: readonly number[]
   readonly townNpcClassIdSet: ReadonlySet<number>
   readonly globalEnabledNonNpcMonsterIdSet: ReadonlySet<number>
@@ -561,6 +649,7 @@ function parseSharedMpqTables(mpqDir: string): ParsedMpqTables {
   // 1. Parse MonStats.txt (skipping blank lines and Expansion separator rows).
   const monByIdLower = new Map<string, MonsterClassRecord>()
   const monsterByHcIdx = new Map<number, MonsterClassRecord>()
+  const monMinionNamesByHcIdx = new Map<number, readonly string[]>()
   const townNpcClassIdSet = new Set<number>()
   const globalEnabledNonNpcMonsterIdSet = new Set<number>()
   let totalRows = 0
@@ -604,8 +693,22 @@ function parseSharedMpqTables(mpqDir: string): ParsedMpqTables {
       isSpawn,
       source: 'other',
     }
-    monByIdLower.set(id.toLowerCase(), rec)
+    // Blizzard's 1.13c `D2Common` linker resolves duplicate `MonStats.txt` `Id` strings by first
+    // occurrence (specifically `"cr_lancer8"` exists at both `hcIdx=617` and `hcIdx=723`;
+    // `Patch_D2.mpq` `levels.bin` compiles `L128 nmon6` at offset `+0x72` to `617`, never `723`).
+    const idLower = id.toLowerCase()
+    if (!monByIdLower.has(idLower)) {
+      monByIdLower.set(idLower, rec)
+    }
     monsterByHcIdx.set(hcIdx, rec)
+    const minionNames: string[] = []
+    for (const col of ['minion1', 'minion2'] as const) {
+      const mn = textCell(row, col).trim()
+      if (mn.length > 0) minionNames.push(mn)
+    }
+    if (minionNames.length > 0) {
+      monMinionNamesByHcIdx.set(hcIdx, minionNames)
+    }
   }
 
   // 2. Parse SuperUniques.txt
@@ -662,6 +765,7 @@ function parseSharedMpqTables(mpqDir: string): ParsedMpqTables {
     mpqDir,
     monByIdLower,
     monsterByHcIdx,
+    monMinionNamesByHcIdx,
     townNpcClassIds: sortNumsAsc(townNpcClassIdSet),
     townNpcClassIdSet,
     globalEnabledNonNpcMonsterIdSet,
@@ -1004,6 +1108,235 @@ export function extractAllNormalCatalogData(mpqDir = DEFAULT_NODE_MPQ_DIR): Norm
     skillById: parsed.skillById,
     validSkillIdSet: parsed.validSkillIdSet,
     questWordMap: ALL_QUEST_WORD_MAP,
+  }
+}
+
+/**
+ * Deterministically extracts the Act 5 Nightmare & Hell guest monster pool directly from live
+ * 1.13c MPQ `Levels.txt` (`L109..L132` `nmon1..10`) and `MonStats.txt` (`isSpawn`, `npc`,
+ * `minion1`/`minion2`):
+ * - Excludes `npc=1` and `isSpawn=0` (`L120` Ancients `[540, 541, 542]`).
+ * - Verifies all 20 active random-population Act 5 NM/Hell levels (`L110..L119, L122..L131`) and
+ *   all `143` spawnable `nmon1..10` classes (which include `[575:sk_archer6, 580:bighead6, 605:quillrat6]`).
+ * - Derives all `7` guest-monster `minion1`/`minion2` classes outside BOTH Normal `L1..L132`
+ *   `mon ∪ umon` AND Act 5 `nmon` (`[642, 643, 644, 671, 672, 699, 700]`).
+ */
+export function extractAct5GuestMonsterPool(
+  mpqDir = DEFAULT_NODE_MPQ_DIR,
+): Act5GuestMonsterPoolData {
+  const parsed = parseSharedMpqTables(mpqDir)
+
+  // Collect global Normal L1..L132 mon ∪ umon (non-NPC) to isolate NM/Hell-only guests & minions.
+  const normalGlobalSet = new Set<number>()
+  for (const row of parsed.levelsTable.rows) {
+    const id = numberCell(row, 'Id', -1)
+    if (id < 1 || id > 132) continue
+    for (const hcIdx of readUniqueLevelColumnMonsters(row, 'mon', parsed.monByIdLower, id)) {
+      normalGlobalSet.add(hcIdx)
+    }
+    for (const hcIdx of readUniqueLevelColumnMonsters(row, 'umon', parsed.monByIdLower, id)) {
+      normalGlobalSet.add(hcIdx)
+    }
+  }
+
+  const rawAct5NmonSet = new Set<number>()
+  const spawnableAct5NmonSet = new Set<number>()
+  const nonSpawnableAct5NmonSet = new Set<number>()
+  const rawActiveLevels: {
+    readonly id: number
+    readonly name: string
+    readonly act: number
+    readonly waypoint: number | null
+    readonly numMon: number
+    readonly monDenNm: number
+    readonly monDenHell: number
+    readonly rangedSpawn: boolean
+    readonly nmonClasses: readonly number[]
+  }[] = []
+
+  const [a5Min, a5Max] = ACT_NORMAL_LEVEL_RANGES[5]
+  for (const row of parsed.levelsTable.rows) {
+    const name = textCell(row, 'Name').trim()
+    if (!name || name === 'Expansion') continue
+    const id = numberCell(row, 'Id', -1)
+    if (id < a5Min || id > a5Max) continue
+    const act = numberCell(row, 'Act', -1)
+    if (act !== 4) {
+      throw new Error(`Expected Act 5 level ${String(id)} (${name}) to have Act=4, got ${String(act)}`)
+    }
+
+    const rowNmon = readUniqueLevelColumnMonsters(row, 'nmon', parsed.monByIdLower, id)
+    const spawnableRowNmon: number[] = []
+    for (const hcIdx of rowNmon) {
+      rawAct5NmonSet.add(hcIdx)
+      const rec = parsed.monsterByHcIdx.get(hcIdx)
+      if (!rec) {
+        throw new Error(`Missing MonStats record for Act 5 nmon hcIdx=${String(hcIdx)}`)
+      }
+      if (rec.isSpawn) {
+        spawnableAct5NmonSet.add(hcIdx)
+        spawnableRowNmon.push(hcIdx)
+      } else {
+        nonSpawnableAct5NmonSet.add(hcIdx)
+      }
+    }
+
+    const monDenNm = numberCell(row, 'MonDen(N)', 0)
+    const monDenHell = numberCell(row, 'MonDen(H)', 0)
+    const numMon = numberCell(row, 'NumMon', 0)
+    if (spawnableRowNmon.length > 0 && monDenNm > 0 && monDenHell > 0 && numMon > 0) {
+      const rawWp = numberCell(row, 'Waypoint', 255)
+      rawActiveLevels.push({
+        id,
+        name,
+        act,
+        waypoint: rawWp === 255 ? null : rawWp,
+        numMon,
+        monDenNm,
+        monDenHell,
+        rangedSpawn: numberCell(row, 'rangedspawn', 0) !== 0,
+        nmonClasses: sortNumsAsc(spawnableRowNmon),
+      })
+    }
+  }
+
+  rawActiveLevels.sort((a, b) => a.id - b.id)
+
+  const rawAct5NmonIds = sortNumsAsc(rawAct5NmonSet)
+  const nonSpawnableAct5NmonIds = sortNumsAsc(nonSpawnableAct5NmonSet)
+  const spawnableAct5NmonIds = sortNumsAsc(spawnableAct5NmonSet)
+
+  // Cross-check non-spawnable Ancients exclusion (`540..542`) and unlocked L110 classes (`575, 580, 605`).
+  if (
+    nonSpawnableAct5NmonIds.length !== ACT5_NON_SPAWNABLE_NMON_IDS.length ||
+    nonSpawnableAct5NmonIds.some((id, idx) => id !== ACT5_NON_SPAWNABLE_NMON_IDS[idx])
+  ) {
+    throw new Error(
+      `Act 5 non-spawnable nmon mismatch: MPQ [${nonSpawnableAct5NmonIds.join(',')}] vs expected [${ACT5_NON_SPAWNABLE_NMON_IDS.join(',')}]`,
+    )
+  }
+  for (const unlockedId of ACT5_NORMAL_UNSPAWNABLE_UNLOCKED_IDS) {
+    if (!spawnableAct5NmonSet.has(unlockedId)) {
+      throw new Error(
+        `Expected Normal-unspawnable Act 5 class ${String(unlockedId)} to appear in spawnable Act 5 NM/Hell nmon1..10`,
+      )
+    }
+  }
+
+  // Derive guest-monster minions (`MonStats.txt` `minion1`/`minion2`) outside Normal mon∪umon and Act 5 nmon.
+  const guestMinionParents = new Map<number, Set<number>>()
+  const guestMinionIdsByParentMut = new Map<number, Set<number>>()
+  for (const parentHcIdx of spawnableAct5NmonIds) {
+    const minionNames = parsed.monMinionNamesByHcIdx.get(parentHcIdx)
+    if (!minionNames) continue
+    for (const mn of minionNames) {
+      const mRec = parsed.monByIdLower.get(mn.toLowerCase())
+      if (!mRec || mRec.npc || !mRec.enabled || !mRec.isSpawn) continue
+      if (normalGlobalSet.has(mRec.hcIdx) || spawnableAct5NmonSet.has(mRec.hcIdx)) continue
+      let parents = guestMinionParents.get(mRec.hcIdx)
+      if (!parents) {
+        parents = new Set<number>()
+        guestMinionParents.set(mRec.hcIdx, parents)
+      }
+      parents.add(parentHcIdx)
+      let children = guestMinionIdsByParentMut.get(parentHcIdx)
+      if (!children) {
+        children = new Set<number>()
+        guestMinionIdsByParentMut.set(parentHcIdx, children)
+      }
+      children.add(mRec.hcIdx)
+    }
+  }
+
+  const guestMinionIds = sortNumsAsc(guestMinionParents.keys())
+  if (
+    guestMinionIds.length !== ACT5_GUEST_MINION_IDS.length ||
+    guestMinionIds.some((id, idx) => id !== ACT5_GUEST_MINION_IDS[idx])
+  ) {
+    throw new Error(
+      `Act 5 guest minion mismatch: MPQ derived [${guestMinionIds.join(',')}] vs expected [${ACT5_GUEST_MINION_IDS.join(',')}]`,
+    )
+  }
+
+  const guestMinionIdsByParent = new Map<number, readonly number[]>(
+    [...guestMinionIdsByParentMut.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([parentId, set]) => [parentId, sortNumsAsc(set)]),
+  )
+
+  const activeLevels: Act5GuestLevelPoolRecord[] = []
+  const levelById = new Map<number, Act5GuestLevelPoolRecord>()
+  const minionLevels = new Map<number, Set<number>>()
+  for (const rawLvl of rawActiveLevels) {
+    const lvlMinions = new Set<number>()
+    for (const parentId of rawLvl.nmonClasses) {
+      const children = guestMinionIdsByParent.get(parentId)
+      if (!children) continue
+      for (const mid of children) {
+        lvlMinions.add(mid)
+        let lvls = minionLevels.get(mid)
+        if (!lvls) {
+          lvls = new Set<number>()
+          minionLevels.set(mid, lvls)
+        }
+        lvls.add(rawLvl.id)
+      }
+    }
+    const guestMinionClasses = sortNumsAsc(lvlMinions)
+    const rec: Act5GuestLevelPoolRecord = {
+      ...rawLvl,
+      guestMinionClasses,
+      allGuestClasses: sortNumsAsc(new Set([...rawLvl.nmonClasses, ...guestMinionClasses])),
+    }
+    activeLevels.push(rec)
+    levelById.set(rec.id, rec)
+  }
+
+  const guestMinions: Act5GuestMinionRecord[] = guestMinionIds.map((hcIdx) => {
+    const rec = parsed.monsterByHcIdx.get(hcIdx)
+    if (!rec) {
+      throw new Error(`Missing MonStats record for guest minion hcIdx=${String(hcIdx)}`)
+    }
+    return {
+      hcIdx,
+      id: rec.id,
+      parentHcIdxIds: sortNumsAsc(guestMinionParents.get(hcIdx) ?? []),
+      parentLevelIds: sortNumsAsc(minionLevels.get(hcIdx) ?? []),
+    }
+  })
+
+  const nmonOnlyOutsideNormalIds = spawnableAct5NmonIds.filter((id) => !normalGlobalSet.has(id))
+  const allRequiredGuestMonsterIds = sortNumsAsc(
+    new Set([
+      ...spawnableAct5NmonIds,
+      ...ACT5_NORMAL_UNSPAWNABLE_UNLOCKED_IDS,
+      ...guestMinionIds,
+    ]),
+  )
+  const waypointAreaIds = WAYPOINT_AREA_IDS_113C.filter((areaId) => areaId >= a5Min && areaId <= a5Max)
+
+  return {
+    actScope: 5,
+    difficulties: [1, 2],
+    mpqDir: parsed.mpqDir,
+    activeLevels,
+    activeLevelIds: activeLevels.map((l) => l.id),
+    levelById,
+    waypointAreaIds,
+    rawAct5NmonIds,
+    nonSpawnableAct5NmonIds,
+    spawnableAct5NmonIds,
+    nmonOnlyOutsideNormalIds,
+    normalUnspawnableUnlockedIds: [...ACT5_NORMAL_UNSPAWNABLE_UNLOCKED_IDS],
+    guestMinionIds,
+    guestMinions,
+    guestMinionIdsByParent,
+    allRequiredGuestMonsterIds,
+    allRequiredGuestMonsterIdSet: new Set(allRequiredGuestMonsterIds),
+    townNpcClassIds: parsed.townNpcClassIds,
+    townNpcClassIdSet: parsed.townNpcClassIdSet,
+    monsterByHcIdx: parsed.monsterByHcIdx,
+    validSkillIdSet: parsed.validSkillIdSet,
   }
 }
 

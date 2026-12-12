@@ -6,10 +6,10 @@ genuine C2S 0x3B AddSkill / 0x3A AddStat packets or equip items via
 `oracleEquip`, and finally Save & Exit through the in-game menu so original
 D2Game.dll writes the canonical .d2s.
 
-Usage: author-save.py [--keep-work] <spec.json> <out.d2s>
+Usage: author-save.py [--keep-work] [--difficulty 0|1|2] <spec.json> <out.d2s>
 spec: {"base": "tests/fixtures/oracle/saves/<base>.d2s",
        "exp": N (optional),
-       "difficulty": 0 (optional),
+       "difficulty": 0|1|2 (optional, overridden by --difficulty),
        "seed": 12345 (optional),
        "charName": "Oracle" (optional; must match base .d2s header name),
        "skills": [[skillId, points], ...], "stats": [[statId, points], ...],
@@ -62,6 +62,36 @@ def zero_d2s_timestamp_and_rechecksum(data: bytes) -> bytes:
   return bytes(buf)
 
 
+# Exact 1.13c D2Launch.dll 800x600 difficulty-overlay button centers:
+#   Normal    0x6FA62EA0: x=264, y_bot=297, w=272, h=35 -> (400, 280), hotkey 'R'
+#   Nightmare 0x6FA62ED0: x=264, y_bot=340, w=272, h=35 -> (400, 323), hotkey 'N'
+#   Hell      0x6FA62F00: x=264, y_bot=383, w=272, h=35 -> (400, 366), hotkey 'H'
+DIFFICULTY_OVERLAY_BUTTON_XY: dict[int, tuple[int, int]] = {
+    0: (400, 280),
+    1: (400, 323),
+    2: (400, 366),
+}
+
+
+def read_d2s_status_and_progression(data: bytes) -> tuple[int, int]:
+  if len(data) < 0x26 or data[:4] != D2S_MAGIC:
+    return (0x20, 0)
+  return (data[0x24], data[0x25] & 0x1F)
+
+
+def d2launch_opens_difficulty_overlay(status_flags: int, progression: int) -> bool:
+  """Exact D2Launch.dll 0x6FA4E0D0..0x6FA4E0DF threshold for the SP difficulty modal."""
+  is_expansion = (status_flags & 0x20) != 0
+  return progression >= (5 if is_expansion else 4)
+
+
+def min_progression_for_difficulty(status_flags: int, difficulty: int) -> int:
+  """Exact D2Launch.dll 0x6FA4E0D0 / 0x6FA4A849 minimum progression per difficulty."""
+  is_expansion = (status_flags & 0x20) != 0
+  acts_per_diff = 5 if is_expansion else 4
+  return difficulty * acts_per_diff
+
+
 def read_d2s_char_name(path: str) -> str | None:
   with open(path, 'rb') as f:
     hdr = f.read(0x24)
@@ -97,12 +127,23 @@ def dump_oracle_log_tails(oracle_work_dir: str) -> None:
 def main() -> None:
   ap = argparse.ArgumentParser(description='Author / write-back a 1.13c .d2s via original Game.exe.')
   ap.add_argument('--keep-work', action='store_true', help='Retain temporary work directory after exit')
+  ap.add_argument(
+      '--difficulty',
+      type=int,
+      choices=(0, 1, 2),
+      default=None,
+      help='Override spec difficulty (0=Normal, 1=Nightmare, 2=Hell)',
+  )
   ap.add_argument('spec_path', help='Path to JSON spec')
   ap.add_argument('out_path', help='Output .d2s path')
   args = ap.parse_args()
 
   with open(args.spec_path, 'r', encoding='utf-8') as f:
     spec = json.load(f)
+
+  difficulty = int(args.difficulty if args.difficulty is not None else spec.get('difficulty', 0))
+  if difficulty not in (0, 1, 2):
+    raise SystemExit(f'invalid difficulty={difficulty} (expected 0, 1, or 2)')
 
   out = os.path.abspath(args.out_path)
   base_raw = str(spec['base'])
@@ -115,6 +156,21 @@ def main() -> None:
   base_is_d2s = len(base_bytes) >= 0x34 and base_bytes[:4] == D2S_MAGIC
   base_char_name = read_d2s_char_name(base_abs)
   base_ts = read_d2s_timestamp(base_bytes)
+  status_flags, progression = read_d2s_status_and_progression(base_bytes)
+
+  if (status_flags & 0x04) != 0 and (status_flags & 0x08) != 0:
+    raise SystemExit(
+        f'cannot enter game with dead Hardcore character '
+        f'(statusFlags=0x{status_flags:02x}, progression={progression})'
+    )
+  req_prog = min_progression_for_difficulty(status_flags, difficulty)
+  if progression < req_prog:
+    mode_label = 'LoD' if (status_flags & 0x20) != 0 else 'Classic'
+    raise SystemExit(
+        f'staged .d2s progression={progression} ({mode_label}, statusFlags=0x{status_flags:02x}) '
+        f'cannot enter difficulty={difficulty} (requires progression >= {req_prog})'
+    )
+  needs_diff_overlay = d2launch_opens_difficulty_overlay(status_flags, progression)
 
   if spec.get('charName') is not None:
     requested_name = validate_char_name(str(spec['charName']))
@@ -180,6 +236,11 @@ def main() -> None:
       base_menu = mf.read()
     with open(menu, 'w', encoding='utf-8') as f:
       f.write(base_menu)
+      if not base_menu.endswith('\n'):
+        f.write('\n')
+      if needs_diff_overlay:
+        btn_x, btn_y = DIFFICULTY_OVERLAY_BUTTON_XY[difficulty]
+        f.write(f'wait 1500\nclick {btn_x} {btn_y}\n')
       # In game (640x480): Esc menu, "Save and Exit Game" is the 2nd item.
       close_dlg = 'key Escape\nwait 800\n' if spec.get('closeDialogBeforeExit') else ''
       f.write(
@@ -191,7 +252,8 @@ def main() -> None:
         'name': 'author-save',
         'seed': int(spec.get('seed', 12345)),
         'save': staged_base,
-        'difficulty': int(spec.get('difficulty', 0)),
+        'charName': char_name,
+        'difficulty': difficulty,
         'frames': 100000,
         'inputs': inputs,
         'oracleMenu': menu,
@@ -208,6 +270,8 @@ def main() -> None:
       json.dump(scn, f)
 
     env = os.environ.copy()
+    env['ORACLE_CHAR_NAME'] = char_name
+    env.setdefault('ORACLE_SECS', str(game_secs + 60))
     if not env.get('ORACLE_PREFIX'):
       src_prefix = os.path.join(oracle_root, 'wine', 'prefix')
       if not os.path.isdir(src_prefix):

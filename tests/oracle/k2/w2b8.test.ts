@@ -821,9 +821,7 @@ describe('D2Game.dll [K2] Wave 2 Batch 8 (w2b8: 0x6FCEB590..0x6FD13CB0)', () => 
     m.setU32(pPlayerData + 0x38, pNode1)
 
     // 37. SetHostileDelayTick updates +0x08 on matching node and records tick count at +0x160
-    const pTickVal = m.alloc(4)
-    m.setU32(pTickVal, 987654)
-    m.setU32(D2GAME_IAT_GET_TICK_COUNT_VA_113C, pTickVal)
+    m.setU32(D2GAME_IAT_GET_TICK_COUNT_VA_113C, 987654)
 
     PLAYERLIST_SetHostileDelayTick_6FD10090_113c(m, pTarget2, pOwner, 5000)
     expect(m.u32(pNode2 + 8)).toBe(5000)

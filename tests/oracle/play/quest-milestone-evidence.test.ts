@@ -311,7 +311,9 @@ describe('[#2067] M1: item evidence needs the real acquisition or use', () => {
     expect(evaluate('a2q2-acquire-cube', speechOnly(10, 0x0010))).toBeNull()
     expect(evaluate('a2q2-acquire-staff', speechOnly(10, 0x0020))).toBeNull()
     expect(evaluate('a2q2-acquire-amulet', speechOnly(10, 0x0040))).toBeNull()
+    // w10 bit 10 (0x0400) is Cain speech 0x153 (must stay rejected); grounded transmute bit is w10 bit 11 (0x0800).
     expect(evaluate('a2q2-transmute-staff', speechOnly(10, 0x0400))).toBeNull()
+    expect(evaluate('a2q2-transmute-staff', speechOnly(10, 0x0800))).toBe('word-bitmask')
     expect(evaluate('a3q3-eye', speechOnly(18, 0x0008))).toBeNull()
     expect(evaluate('a3q3-brain', speechOnly(18, 0x0010))).toBeNull()
     expect(evaluate('a3q3-heart', speechOnly(18, 0x0020))).toBeNull()
@@ -567,13 +569,19 @@ describe('[#2067] M2: encounter evidence needs the kill / object change / quest 
         { frame: 30, area: 50 },
       ]),
     ).toBeNull()
-    // The sequence-sync bits that used to stand in for the talks are not evidence either.
+    // Only Drognan bit 2 (0x0004) without Jerhyn bit 3 (0x0008) is not sufficient; grounded mask is 0x000C.
     expect(
       evaluate('a2q4-drognan-jerhyn', [
         { frame: 3, area: 40, s2c: [s2c28({ 12: 0 })] },
         { frame: 30, area: 50, s2c: [s2c28({ 12: 0x0004 })] },
       ]),
     ).toBeNull()
+    expect(
+      evaluate('a2q4-drognan-jerhyn', [
+        { frame: 3, area: 40, s2c: [s2c28({ 12: 0 })] },
+        { frame: 30, area: 50, s2c: [s2c28({ 12: 0x000c })] },
+      ]),
+    ).toBe('word-bitmask')
     const talks: Frame[] = [
       { frame: 3, area: 40, inputs: [[0, c2sQuestScroll(0x175)]] },
       { frame: 9, area: 40, inputs: [[0, c2sQuestScroll(0x179)]] },
@@ -589,13 +597,31 @@ describe('[#2067] M2: encounter evidence needs the kill / object change / quest 
       ]),
     ).toBeNull()
     expect(evaluate('a2q4-drognan-jerhyn', talks.slice(0, 2))).toBeNull()
-    // A save that already completed the quest is not credited again.
+    // A save that already completed the quest (w12 bit 0) or already completed both talks
+    // (w12 = 0x000C) is not credited again, even via the scroll fallback.
     expect(
       evaluate('a2q4-drognan-jerhyn', talks, {
         initialQuestWords: words({ 12: 0x0001 }),
         initialItemCodes: [],
       }),
     ).toBeNull()
+    expect(
+      evaluate('a2q4-drognan-jerhyn', talks, {
+        initialQuestWords: words({ 12: 0x000c }),
+        initialItemCodes: [],
+      }),
+    ).toBeNull()
+    // Enforces full grounded mask 0x000C even if a synthetic caller passes a weaker requiredBitsMask.
+    const weakenedMs = { ...MILESTONES.get('a2q4-drognan-jerhyn')!, requiredBitsMask: 0x0004 }
+    const bit2OnlyTrace = extractTraceEvidence(
+      ndjson([
+        { frame: 3, area: 40, s2c: [s2c28({ 12: 0 })] },
+        { frame: 30, area: 50, s2c: [s2c28({ 12: 0x0004 })] },
+      ]),
+      'synthetic',
+      { initialQuestWords: words(), initialItemCodes: [] },
+    )
+    expect(evaluateMilestoneOnTrace(bit2OnlyTrace, weakenedMs)).toBeNull()
   })
 
   it('needs the seal-boss kills, not only Diablo standing in L108', () => {
@@ -722,7 +748,7 @@ describe('[#2067] m5: every quest-word mask has a stated source', () => {
       .sort()
     expect(flagged).toEqual([...UNSOURCED_QUEST_MILESTONE_IDS].sort())
     expect(bySource).toEqual(flagged)
-    expect(flagged).toHaveLength(18)
+    expect(flagged).toHaveLength(16)
     // No Act 1 (K7) milestone is unsourced.
     expect(flagged.filter((id) => id.startsWith('a1'))).toEqual([])
   })

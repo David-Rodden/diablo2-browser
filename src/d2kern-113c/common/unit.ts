@@ -2184,7 +2184,18 @@ export function UNITROOM_ClearUnitRoom113c(m: Memory113c, pUnit: number): void {
   PATH_ResetDynamicPathRoomAndCoordsInline113c(m, pPath)
 }
 
+let unitCanDualWieldHook113c: ((m: Memory113c, pUnit: number) => number) | null = null
+
+export function registerUnitCanDualWieldHook113c(
+  fn: (m: Memory113c, pUnit: number) => number,
+): void {
+  unitCanDualWieldHook113c = fn
+}
+
 function unitsCanDualWieldMem113c(m: Memory113c, pUnit: number): number {
+  if (unitCanDualWieldHook113c !== null) {
+    return unitCanDualWieldHook113c(m, pUnit)
+  }
   const ptr = pUnit >>> 0
   const uType = ptr !== 0 ? m.u32(ptr) : 6
   const classId = ptr !== 0 ? m.u32((ptr + 0x04) >>> 0) | 0 : -1

@@ -151,6 +151,7 @@ import {
   SUNITDMG_RollDodgeAvoidEvadeBlock113c,
   SUNITDMG_RollPassiveWeaponBlockOrShieldBlock113c,
   SUNITDMG_SelectDeathOverlayFlag113c,
+  notifyPetOrMercKilledIfPlayerOwned113c,
   type SUnitDmgHooks113c,
 } from './k2-real-s2c-combat-113c.ts'
 import { MISSILES_ConsumePierceStat_6FC58F40_113c } from './k2-laneK-0x6fc5-w1-113c.ts'
@@ -1105,6 +1106,9 @@ function killUnit0x6FCFEEE0(
     const curMode = m.u32((def + 0x10) >>> 0) | 0
     if (curMode === 0 || curMode === 0x0c) return
     if (MONSTATS_CheckFlagBit113c(m, m.u32((def + 4) >>> 0) | 0, 0x0f) === 0) return
+    if (bAwardExp !== 0) {
+      notifyPetOrMercKilledIfPlayerOwned113c(m, pGame, def)
+    }
     SUNITDMG_FreeAttackerCombatList113c(m, def, pGame)
     MONSTER_ClearModeEvents113c(m, pGame, def)
     UNITS_ChangeAnimMode113c(m, def, 0)

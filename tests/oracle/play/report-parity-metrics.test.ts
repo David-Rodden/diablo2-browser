@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { gzipSync } from 'node:zlib'
@@ -24,15 +24,20 @@ import {
   DEFAULT_COVERAGE_DOC_PATH,
   DLL_COVERAGE_FLOOR_EXECUTED,
   DLL_COVERAGE_FLOOR_PCT,
+  FUNCTIONAL_C2S_OPCODES_113C,
   K7_METRICS_END_MARKER,
   K7_METRICS_START_MARKER,
+  MULTIPLAYER_ONLY_C2S_OPCODES_113C,
+  MULTIPLAYER_ONLY_S2C_OPCODES_113C,
   QUEST_CHAIN_DEFINITIONS,
   REACHABLE_EXPANSION_MONAI_IDS,
   REACHABLE_EXPANSION_SUMMON_CLASS_IDS,
+  REACHABLE_S2C_OPCODES_113C,
   applyK7MetricsSectionToMarkdown,
   assertDllCoverageFloor,
   checkCoverageDocSync,
   computeBotCatalogProgress,
+  computeDifficultyPlayersCoverage,
   computeParityMetrics,
   evaluateMilestoneOnTrace,
   extractCatalogQuestChains,
@@ -193,7 +198,9 @@ interface SyntheticFrame {
   readonly playerAreaId?: number
   readonly monsterClassIds?: readonly number[]
   readonly inputs?: readonly (readonly [number, string])[]
+  readonly s2cPre?: readonly string[]
   readonly s2c?: readonly string[]
+  readonly s2cPost?: readonly string[]
 }
 
 function buildTraceNdjson(frames: readonly SyntheticFrame[]): string {
@@ -226,7 +233,9 @@ function buildTraceNdjson(frames: readonly SyntheticFrame[]): string {
       t4: [],
       gs: [1, 2],
       st: [],
+      ...(fr.s2cPre !== undefined && fr.s2cPre.length > 0 ? { s2cPre: fr.s2cPre } : {}),
       s2c: fr.s2c ?? [],
+      ...(fr.s2cPost !== undefined && fr.s2cPost.length > 0 ? { s2cPost: fr.s2cPost } : {}),
     }
     if (fr.inputs !== undefined && fr.inputs.length > 0) {
       row.in = fr.inputs
@@ -986,14 +995,14 @@ describe('Quest Milestone & Full-Chain Verification (Option A S2C Evidence)', ()
 // ============================================================================
 
 describe('Tier 3 DLL Coverage Floor & Coverage Doc Sync (--write-docs / --check)', () => {
-  it('passes Tier 3 floor at 3,516 / 4,810 (73.10%) and fails loudly at 3,515 / 4,810 (73.08%)', () => {
-    const atFloor = makePassingDllCoverage(3516)
-    expect(atFloor.combinedPct).toBe(73.1)
+  it('passes Tier 3 floor at 4,089 / 4,810 (85.01%) and fails loudly at 4,088 / 4,810 (84.99%)', () => {
+    const atFloor = makePassingDllCoverage(4089)
+    expect(atFloor.combinedPct).toBe(85.01)
     expect(atFloor.floorPassed).toBe(true)
     expect(() => assertDllCoverageFloor(atFloor)).not.toThrow()
 
-    const belowFloor = makePassingDllCoverage(3515)
-    expect(belowFloor.combinedPct).toBe(73.08)
+    const belowFloor = makePassingDllCoverage(4088)
+    expect(belowFloor.combinedPct).toBe(84.99)
     expect(belowFloor.floorPassed).toBe(false)
     expect(() => assertDllCoverageFloor(belowFloor)).toThrow(/floor violated/)
   })
@@ -1596,5 +1605,305 @@ describe('[#2067] Multi-Act Normal Metrics (27 Quests / 84 Milestones & Multi-Ca
     expect(md).toContain('11 / 11 (100.00%)')
     expect(md).toContain('可选 2 / 184')
     expect(md).toContain('可施放主动 2 / 164')
+  })
+
+  it('tracks live Functional C2S (rc===0, /82) and Observable F3+ S2C (s2cPre ∪ s2c ∪ s2cPost, /122) protocol coverage (#2101)', () => {
+    expect(FUNCTIONAL_C2S_OPCODES_113C).toHaveLength(82)
+    expect(MULTIPLAYER_ONLY_C2S_OPCODES_113C).toEqual([0x5d, 0x5e])
+    expect(REACHABLE_S2C_OPCODES_113C).toHaveLength(122)
+    expect(MULTIPLAYER_ONLY_S2C_OPCODES_113C).toHaveLength(8)
+
+    const manualDir = makeTempDir('k9-proto-manual-')
+    const botDir = makeTempDir('k9-proto-bot-')
+
+    // Zero-divergence trace: tests F2 exclusion, rc!==0 exclusion, non-functional C2S exclusion,
+    // and OOF S2C union (`s2cPre` + `s2c` + `s2cPost`).
+    writeGzippedTrace(botDir, 'proto-ok', [
+      {
+        frame: 2,
+        playerAreaId: 1,
+        inputs: [[0, '0100100020']], // F2 must be ignored
+        s2cPre: ['590100000003'], // F2 s2cPre must be ignored
+        s2c: ['04'], // F2 s2c must be ignored
+        s2cPost: ['1800'], // F2 s2cPost must be ignored
+      },
+      {
+        frame: 3,
+        playerAreaId: 1,
+        inputs: [
+          [0, '0300100020'], // C2S 0x03 accepted -> counts
+          [3, '3501000000'], // C2S 0x35 rejected (rc=3) -> MUST NOT count
+          [0, '2c'], // Non-functional always-reject slot -> MUST NOT count
+          [0, '6201000000'], // C2S 0x62 accepted -> counts
+        ],
+        s2cPre: [`8f${'00'.repeat(32)}`], // OOF pre-frame pong -> counts!
+        s2c: ['9b01003804'], // in-frame merc revive cost -> counts!
+        s2cPost: ['95000000000000000000000000', '1f0e00000100'], // OOF post-frame -> counts!
+      },
+    ])
+    // Diverged trace: its C2S/S2C MUST be excluded from verified combined coverage!
+    writeGzippedTrace(botDir, 'proto-div', [
+      {
+        frame: 3,
+        playerAreaId: 1,
+        inputs: [[0, '41']],
+        s2c: ['8e0100'],
+      },
+    ])
+
+    writePlayRecordingManifestAtomic(manualDir, { recordings: [] })
+    writePlayRecordingManifestAtomic(botDir, {
+      recordings: [
+        {
+          name: 'proto-ok',
+          frames: 4,
+          inputs: 4,
+          dllFramesCompared: 1,
+          dllMatchingFrames: 1,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          outcome: 'zero-divergence',
+          group: 'K9-CORE',
+          issue: 2101,
+        },
+        {
+          name: 'proto-div',
+          frames: 4,
+          inputs: 1,
+          dllFramesCompared: 1,
+          dllMatchingFrames: 0,
+          dllFirstDivergence: 3,
+          dllFirstStateDivergence: null,
+          outcome: 'diverged',
+          group: 'K9-CORE',
+          issue: 2101,
+        },
+      ],
+    })
+
+    const report = computeParityMetrics({
+      manualDir,
+      botDir,
+      extractedData: extracted,
+      catalog,
+      dllCoverageOverride: makePassingDllCoverage(),
+    })
+    const proto = report.tier2.combined.protocol
+    expect(proto.c2sFunctionalDenominator).toBe(82)
+    expect(proto.c2sSinglePlayerDenominator).toBe(80)
+    expect(proto.c2sFunctionalCoveredOpcodes).toEqual([0x03, 0x62])
+    expect(proto.c2sFunctionalCoveredCount).toBe(2)
+    expect(proto.c2sSinglePlayerCoveredCount).toBe(2)
+    expect(proto.c2sFunctionalMissingOpcodes).toHaveLength(80)
+    expect(proto.c2sFunctionalMissingOpcodes).toContain(0x35)
+    expect(proto.c2sFunctionalMissingOpcodes).toContain(0x41)
+
+    expect(proto.s2cReachableDenominator).toBe(122)
+    expect(proto.s2cSinglePlayerDenominator).toBe(114)
+    expect(proto.s2cReachableCoveredOpcodes).toEqual([0x1f, 0x8f, 0x95, 0x9b])
+    expect(proto.s2cReachableCoveredCount).toBe(4)
+    expect(proto.s2cSinglePlayerCoveredCount).toBe(4)
+
+    const md = renderCoverageMarkdownSection(report)
+    expect(md).toContain('协议 — 功能 C2S 封包')
+    expect(md).toContain('2 / 82 (2.44%)')
+    expect(md).toContain('协议 — 可观测 F3+ S2C 封包')
+    expect(md).toContain('4 / 122 (3.28%)')
+    expect(md).toContain('协议封包覆盖明细（零分歧 F3+）')
+  })
+
+  it('[#2103] aggregates Difficulty & /players coverage matrix from zero-divergence F3+ traces + bundle scenarios and excludes diverged traces', () => {
+    const tmp = makeTempDir('k9-diff-metrics-')
+    const manualDir = join(tmp, 'manual')
+    const botDir = join(tmp, 'bot')
+    mkdirSync(manualDir, { recursive: true })
+    mkdirSync(botDir, { recursive: true })
+
+    const dummyD2sBase64 = readFileSync(
+      'tests/fixtures/oracle/saves/sorceress-l40-elemental.d2s',
+    ).toString('base64')
+    // Helper to write both .d2play.json bundle (with difficulty & playersX) and .dll-trace.ndjson.gz.
+    const writeBundleAndTrace = (
+      dir: string,
+      name: string,
+      difficulty: 0 | 1 | 2,
+      playersX: number,
+      frames: readonly {
+        readonly frame: number
+        readonly playerAreaId: number
+        readonly monsterClassIds?: readonly number[]
+      }[],
+    ) => {
+      writeGzippedTrace(dir, name, frames)
+      writeFileSync(
+        join(dir, `${name}.d2play.json`),
+        JSON.stringify({
+          d2sBase64: dummyD2sBase64,
+          scenario: { difficulty, playersX },
+        }),
+        'utf8',
+      )
+    }
+
+    // Normal d=0 playersX=4 (zero-div): L2 with Fallen (19) & town NPC (148, excluded!).
+    writeBundleAndTrace(botDir, 'diff-n-p4', 0, 4, [
+      { frame: 3, playerAreaId: 2, monsterClassIds: [19, 148] },
+      { frame: 4, playerAreaId: 2, monsterClassIds: [19] },
+    ])
+    // Normal d=0 playersX=8 (zero-div): L3 with Zombie (0).
+    writeBundleAndTrace(botDir, 'diff-n-p8', 0, 8, [
+      { frame: 3, playerAreaId: 3, monsterClassIds: [0] },
+    ])
+    // Nightmare d=1 playersX=1 (zero-div): L2 with Fallen (19) & Skeleton (1).
+    writeBundleAndTrace(botDir, 'diff-nm-p1', 1, 1, [
+      { frame: 3, playerAreaId: 2, monsterClassIds: [19, 1] },
+      { frame: 4, playerAreaId: 2, monsterClassIds: [1] },
+      { frame: 5, playerAreaId: 2, monsterClassIds: [1] },
+    ])
+    // Pick an actual `enabled=0` non-NPC monster ID from 1.13c MonStats.txt to verify per-difficulty
+    // monster counts exclude non-enabled classes identically to the cross-difficulty Total row (#2103 MINOR-4).
+    let disabledNonNpcId = -1
+    for (let cid = 0; cid < 734; cid++) {
+      if (
+        !extracted.townNpcClassIdSet.has(cid) &&
+        !extracted.globalEnabledNonNpcMonsterIdSet.has(cid)
+      ) {
+        disabledNonNpcId = cid
+        break
+      }
+    }
+    expect(disabledNonNpcId).toBeGreaterThanOrEqual(0)
+
+    // Hell d=2 playersX=1 (zero-div): L109 with Guest monster (575) + disabled non-NPC class (excluded!).
+    writeBundleAndTrace(botDir, 'diff-h-p1', 2, 1, [
+      { frame: 3, playerAreaId: 109, monsterClassIds: [575, disabledNonNpcId] },
+    ])
+    // Hell d=2 playersX=7 (DIVERGED!): must be excluded completely from verified difficulty/players matrix!
+    writeBundleAndTrace(botDir, 'diff-h-div', 2, 7, [
+      { frame: 3, playerAreaId: 132, monsterClassIds: [544] },
+    ])
+
+    writePlayRecordingManifestAtomic(manualDir, { recordings: [] })
+    writePlayRecordingManifestAtomic(botDir, {
+      recordings: [
+        {
+          name: 'diff-n-p4',
+          frames: 5,
+          inputs: 1,
+          dllFramesCompared: 2,
+          dllMatchingFrames: 2,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          outcome: 'zero-divergence',
+          group: 'K9-DIFF',
+          issue: 2103,
+        },
+        {
+          name: 'diff-n-p8',
+          frames: 4,
+          inputs: 1,
+          dllFramesCompared: 1,
+          dllMatchingFrames: 1,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          outcome: 'zero-divergence',
+          group: 'K9-DIFF',
+          issue: 2103,
+        },
+        {
+          name: 'diff-nm-p1',
+          frames: 6,
+          inputs: 1,
+          dllFramesCompared: 3,
+          dllMatchingFrames: 3,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          outcome: 'zero-divergence',
+          group: 'K9-DIFF',
+          issue: 2103,
+        },
+        {
+          name: 'diff-h-p1',
+          frames: 4,
+          inputs: 1,
+          dllFramesCompared: 1,
+          dllMatchingFrames: 1,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          outcome: 'zero-divergence',
+          group: 'K9-DIFF',
+          issue: 2103,
+        },
+        {
+          name: 'diff-h-div',
+          frames: 4,
+          inputs: 1,
+          dllFramesCompared: 1,
+          dllMatchingFrames: 0,
+          dllFirstDivergence: 3,
+          dllFirstStateDivergence: null,
+          outcome: 'diverged',
+          group: 'K9-DIFF',
+          issue: 2103,
+        },
+      ],
+    })
+
+    const report = computeParityMetrics({
+      manualDir,
+      botDir,
+      extractedData: extracted,
+      catalog,
+      dllCoverageOverride: makePassingDllCoverage(),
+    })
+
+    const dp = report.tier2.combined.difficultyPlayers
+    expect(dp.exercisedPlayersX).toEqual([1, 4, 8])
+    expect(dp.recordingsByPlayersX).toEqual({ 1: 2, 4: 1, 8: 1 })
+    expect(dp.byDifficulty[0]).toMatchObject({
+      difficulty: 0,
+      label: 'Normal (d=0)',
+      recordingCount: 2,
+      framesScanned: 3,
+      observedLevelCount: 2,
+      observedNonNpcMonsterCount: 2,
+      exercisedPlayersX: [4, 8],
+    })
+    expect(dp.byDifficulty[1]).toMatchObject({
+      difficulty: 1,
+      label: 'Nightmare (d=1)',
+      recordingCount: 1,
+      framesScanned: 3,
+      observedLevelCount: 1,
+      observedNonNpcMonsterCount: 2,
+      exercisedPlayersX: [1],
+    })
+    expect(dp.byDifficulty[2]).toMatchObject({
+      difficulty: 2,
+      label: 'Hell (d=2)',
+      recordingCount: 1,
+      framesScanned: 1,
+      observedLevelCount: 1,
+      observedNonNpcMonsterCount: 1,
+      exercisedPlayersX: [1],
+    })
+
+    // Direct helper unit check: empty input produces 3 zeroed difficulty rows.
+    const emptyDp = computeDifficultyPlayersCoverage(
+      [],
+      new Set([148]),
+      extracted.globalEnabledNonNpcMonsterIdSet,
+    )
+    expect(emptyDp.exercisedPlayersX).toEqual([])
+    expect(emptyDp.byDifficulty.map((r) => r.recordingCount)).toEqual([0, 0, 0])
+    expect(dp.byDifficulty[2].observedNonNpcMonsterIds).toEqual([575])
+    expect(dp.byDifficulty[2].observedNonNpcMonsterIds).not.toContain(disabledNonNpcId)
+
+    const md = renderCoverageMarkdownSection(report)
+    expect(md).toContain('难度与 `/players` 覆盖矩阵（Manual ∪ Bot，零分歧 F3+）')
+    expect(md).toContain('| Normal (d=0) | 2 | 3 | 2 | 2 | `4`, `8` |')
+    expect(md).toContain('| Nightmare (d=1) | 1 | 3 | 1 | 2 | `1` |')
+    expect(md).toContain('| Hell (d=2) | 1 | 1 | 1 | 1 | `1` |')
+    expect(md).toContain('`/players 1` (2)、`/players 4` (1)、`/players 8` (1)')
   })
 })

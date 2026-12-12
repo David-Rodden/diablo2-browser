@@ -29,6 +29,8 @@ import { isOracleToolchainAvailable113c } from '../../../tools/oracle/fn-daemon.
 import {
   buildOracleScenarioJson,
   compareOracleWithRecording,
+  oracleQueue0InputsFromScenario,
+  strictLockstepViolations,
 } from '../../../tools/oracle/import-play-recording.ts'
 import { createUnitStateProbe } from '../../../tools/oracle/rerecord-play-recordings.ts'
 import {
@@ -487,9 +489,12 @@ describe('[#2055] Headless BotDriver full-DRLG purity, smoke run, replay & deter
         })
 
         const oracleText = readFileSync(outTracePath, 'utf8')
-        const cmp = compareOracleWithRecording(oracleText, bundle.d2cap, bundle.scenario.frames)
+        const cmp = compareOracleWithRecording(oracleText, bundle.d2cap, bundle.scenario.frames, {
+          expectedQueue0: oracleQueue0InputsFromScenario(bundle.scenario),
+        })
         expect(cmp.framesCompared).toBeGreaterThan(0)
         expect(cmp.firstDivergence).toBeNull()
+        expect(strictLockstepViolations(cmp)).toEqual([])
         expect(cmp.matchingFrames).toBe(cmp.framesCompared)
 
         const probe = createUnitStateProbe(oracleText)

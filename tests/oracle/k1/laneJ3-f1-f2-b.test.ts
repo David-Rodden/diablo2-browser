@@ -186,7 +186,8 @@ describe('K1R14-LaneJ3: D2Game.dll Boot/Init Coverage Gap Closure Part B (37 VAs
 
     // 9. 0x6FCBB3B0: D2GAME_INVENTORY_DestroyUnitInventoryItems113c
     const pInv = mem.alloc(0x40);
-    mem.setU32(pInv + 0x00, 0x10203040); // signature
+    mem.setU32(pInv + 0x00, 0x01020304); // INVENTORY_SIGNATURE_113C
+    mem.setU32(pInv + 0x24, 10); // dwOwnerId (D2Common:0x6FD6E766) matching pPlayer guid 10
     mem.setU32(pPlayer + 0x60, pInv);
     D2GAME_INVENTORY_DestroyUnitInventoryItems113c(mem, pPlayer, pGame, callees);
     expect((mem.u32(pPlayer + 0xc4) >>> 6) & 1).toBe(0);

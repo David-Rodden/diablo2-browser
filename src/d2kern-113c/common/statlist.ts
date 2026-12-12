@@ -15,6 +15,7 @@
  * - `#10494` (`0x6FD83CD0`): `STATES_CheckState` (`dwUnitType` in `{0, 1, 3}`, `0 <= stateId < 185`)
  * - `0x6FD88730`: `STATES_ToggleState` (active dwords `[0..5]` + dirty/gfx dwords `[6..11]`)
  */
+import { STATLIST_GetStatsByIdFromList113c } from './missile.ts'
 import type { Memory113c } from '../mem/sparse-memory.ts'
 import {
   D2ActStrc,
@@ -5924,7 +5925,10 @@ export function ITEMMODS_UpdateSetItemBonusStates113c(
     for (let i = 0; i < 6; i++) {
       if (i === selfIdx) continue
       const slotIdx = i > selfIdx ? i - 1 : i
-      const stateId = SET_BONUS_STATES_6FDDCA08[slotIdx]!
+      const stateId = slotIdx >= 0 && slotIdx < SET_BONUS_STATES_6FDDCA08.length
+        ? SET_BONUS_STATES_6FDDCA08[slotIdx]!
+        : 0
+      if (stateId === 0) continue
       const bOff = (dwMask & (1 << i)) !== 0 ? 0 : 1
       STATLIST_UpdateUnitStateSetFlag113c(m, item, stateId, bOff)
     }
@@ -5936,10 +5940,19 @@ export function ITEMMODS_UpdateSetItemBonusStates113c(
     const count = maskU < 0x40 ? SET_MASK_POPCOUNT_6FDDE4748[maskU]! : 0
     const nActive = (count - 1) | 0
     for (let i = 0; i < nActive; i++) {
-      STATLIST_UpdateUnitStateSetFlag113c(m, item, SET_BONUS_STATES_6FDDCA08[i]!, 0)
+      const stateId = i >= 0 && i < SET_BONUS_STATES_6FDDCA08.length
+        ? SET_BONUS_STATES_6FDDCA08[i]!
+        : 0
+      if (stateId === 0) continue
+      STATLIST_UpdateUnitStateSetFlag113c(m, item, stateId, 0)
     }
+    // D2Common:0x6FD7C84A..0x6FD7C864: when count == 0, edi = -1 reads DWORD [0x6FDDCA04] == 0
+    // and skips via `test edx, edx; je 0x6FD7C89B`. Clamp out-of-range reads to 0 so `undefined`
+    // never slips past `stateId === 0` and tags the item's own state=0 magic sublist with 0x2000.
     for (let j = nActive; j < 5; j++) {
-      const stateId = SET_BONUS_STATES_6FDDCA08[j]!
+      const stateId = j >= 0 && j < SET_BONUS_STATES_6FDDCA08.length
+        ? SET_BONUS_STATES_6FDDCA08[j]!
+        : 0
       if (stateId === 0) continue
       const pListEx = m.get(item, D2UnitStrc.pStatListEx) >>> 0
       if (pListEx === 0 || (m.get(pListEx, D2StatListStrc.dwFlags) | 0) >= 0) continue
@@ -6830,23 +6843,13 @@ export function MISSILE_ApplyDamageDataToStatList113c(
   const srcList = m.get(src, D2UnitStrc.pStatListEx) >>> 0
   if (srcList === 0 || (m.get(srcList, D2StatListStrc.dwFlags) | 0) >= 0) return
 
-  const pHdr = (srcList + 0x48) >>> 0
-  let idx = STATLIST_FindStatFirstIndexOrLowerBound113c(m, pHdr, 0x00b40000) | 0
-  if (idx < 0) return
-  const count = (m.u16((pHdr + 4) >>> 0) << 16) >> 16
-  let pEntry = (m.u32(pHdr) + imul32(idx, 8)) >>> 0
-  const copied: Array<readonly [number, number]> = []
-  while (idx < count && copied.length < 0x80) {
-    const key = m.u32(pEntry)
-    if (((key >> 16) & 0xffff) !== 0xb4) break
-    copied.push([key & 0xffff, m.u32((pEntry + 4) >>> 0) | 0])
-    idx++
-    pEntry = (pEntry + 8) >>> 0
-  }
+  // D2Common:0x6FDBBA32..0x6FDBBA45: `push 0x80; push 0xb4; lea ecx,[esp+0x18]; call 0x6fd882f0`
+  const entries = STATLIST_GetStatsByIdFromList113c(m, srcList, 0xb4, 0x80)
+  if (entries.length === 0) return
   const destList = m.get(missile, D2UnitStrc.pStatListEx) >>> 0
-  for (let i = 0; i < copied.length; i++) {
-    const [layer, val] = copied[i]!
-    STATLIST_SetStat113c(m, destList, 0xb4, val, layer)
+  for (let i = 0; i < entries.length; i++) {
+    const [key, val] = entries[i]!
+    STATLIST_SetStat113c(m, destList, 0xb4, val | 0, key & 0xffff)
   }
 }
 

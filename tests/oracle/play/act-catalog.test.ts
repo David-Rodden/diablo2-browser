@@ -25,10 +25,22 @@ import {
   type ActCatalogDocument,
 } from '../../../tools/oracle/act-catalog-schema.ts'
 import {
+  ACT5_GUEST_GROUP_ID,
+  Act5GuestCatalogValidationError,
+  DEFAULT_ACT5_GUEST_CATALOG_PATH,
+  loadAndValidateAct5GuestCatalog,
+  validateAct5GuestCatalog,
+  type Act5GuestCatalogDocument,
+} from '../../../tools/oracle/act5-guest-catalog-schema.ts'
+import {
+  ACT5_GUEST_MINION_IDS,
+  ACT5_NON_SPAWNABLE_NMON_IDS,
+  ACT5_NORMAL_UNSPAWNABLE_UNLOCKED_IDS,
   ACT_NORMAL_LEVEL_RANGES,
   ALL_ACT_SCOPES,
   EXCLUDED_HELL_ONLY_LEVEL_IDS,
   PRESET_SCRIPTED_BOSS_CLASSES_BY_ACT,
+  extractAct5GuestMonsterPool,
   extractActCatalogData,
   extractAllNormalCatalogData,
   formatNormalWorldCatalogSummary,
@@ -551,5 +563,87 @@ describe('[#2067] Multi-Act Catalog Schema (act-catalog-schema.ts)', () => {
       const cls = textCell(row, 'Class').trim().toLowerCase()
       expect(unspawnableNames.has(cls)).toBe(false)
     }
+  })
+})
+
+describe('[#2105] Act 5 Nightmare & Hell Guest Monster Catalog Schema (act5-guest-catalog-schema.ts)', () => {
+  const pool = extractAct5GuestMonsterPool()
+
+  it('extracts exact spawnable Act 5 NM/Hell guest pool (143 nmon incl. [575,580,605] + 7 minions = 150) with cr_lancer8=617', () => {
+    expect(pool.activeLevelIds).toHaveLength(20)
+    expect(pool.activeLevelIds).not.toContain(109)
+    expect(pool.activeLevelIds).not.toContain(120)
+    expect(pool.activeLevelIds).not.toContain(121)
+    expect(pool.activeLevelIds).not.toContain(132)
+    expect(pool.spawnableAct5NmonIds).toHaveLength(143)
+    expect(pool.normalUnspawnableUnlockedIds).toEqual([575, 580, 605])
+    for (const id of ACT5_NORMAL_UNSPAWNABLE_UNLOCKED_IDS) {
+      expect(pool.spawnableAct5NmonIds).toContain(id)
+    }
+    expect(pool.spawnableAct5NmonIds).toContain(617)
+    expect(pool.spawnableAct5NmonIds).not.toContain(723)
+    for (const id of ACT5_NON_SPAWNABLE_NMON_IDS) {
+      expect(pool.spawnableAct5NmonIds).not.toContain(id)
+      expect(pool.allRequiredGuestMonsterIds).not.toContain(id)
+    }
+    expect(pool.guestMinionIds).toEqual([...ACT5_GUEST_MINION_IDS])
+    expect(pool.guestMinionIds).toEqual([642, 643, 644, 671, 672, 699, 700])
+    expect(pool.allRequiredGuestMonsterIds).toHaveLength(150)
+  })
+
+  it('validates committed tools/oracle/act5-nm-hell-guest-catalog.json under requireComplete: true', () => {
+    const doc = loadAndValidateAct5GuestCatalog(DEFAULT_ACT5_GUEST_CATALOG_PATH, pool, {
+      requireComplete: true,
+    })
+    expect(doc.act).toBe(5)
+    expect(doc.group).toBe(ACT5_GUEST_GROUP_ID)
+    expect(doc.difficulties).toEqual([1, 2])
+    expect(doc.cells.some((c) => c.difficulty === 1)).toBe(true)
+    expect(doc.cells.some((c) => c.difficulty === 2)).toBe(true)
+    const covered = new Set(doc.cells.flatMap((c) => c.expectedMonsters))
+    for (const id of pool.allRequiredGuestMonsterIds) {
+      expect(covered.has(id), `missing required Act 5 guest monster ${String(id)}`).toBe(true)
+    }
+    // Normal-only Act 5 validator remains strictly unchanged (still rejects difficulty != 0 and [575,580,605]).
+    expect([...NORMAL_UNSPAWNABLE_LEVELS_TXT_MONSTER_IDS_BY_SCOPE[5]].sort((a, b) => a - b)).toEqual([
+      575, 580, 605,
+    ])
+  })
+
+  it('rejects difficulty: 0, Hell-only L133, non-spawnable 540..542, NPCs, and incomplete catalogs under requireComplete: true', () => {
+    const valid = loadAndValidateAct5GuestCatalog(DEFAULT_ACT5_GUEST_CATALOG_PATH, pool, {
+      requireComplete: true,
+    })
+    const first = valid.cells[0]!
+    const badDiff = { ...valid, cells: [{ ...first, difficulty: 0 }, ...valid.cells.slice(1)] }
+    expect(() => validateAct5GuestCatalog(badDiff, pool)).toThrow(Act5GuestCatalogValidationError)
+
+    const badLevel = { ...valid, cells: [{ ...first, targetLevels: [133] }, ...valid.cells.slice(1)] }
+    expect(() => validateAct5GuestCatalog(badLevel, pool)).toThrow(Act5GuestCatalogValidationError)
+
+    for (const badMon of [540, 541, 542, 511]) {
+      const badMonDoc = {
+        ...valid,
+        cells: [{ ...first, expectedMonsters: [...first.expectedMonsters, badMon] }, ...valid.cells.slice(1)],
+      }
+      expect(() => validateAct5GuestCatalog(badMonDoc, pool)).toThrow(Act5GuestCatalogValidationError)
+    }
+
+    // Missing any required monster fails requireComplete: true.
+    const partialDoc: Act5GuestCatalogDocument = {
+      ...valid,
+      cells: valid.cells.slice(0, 2),
+    }
+    expect(() => validateAct5GuestCatalog(partialDoc, pool, { requireComplete: true })).toThrow(
+      Act5GuestCatalogValidationError,
+    )
+    // Single-difficulty catalog fails requireComplete: true.
+    const nmOnlyDoc: Act5GuestCatalogDocument = {
+      ...valid,
+      cells: valid.cells.map((c) => ({ ...c, difficulty: 1 as const })),
+    }
+    expect(() => validateAct5GuestCatalog(nmOnlyDoc, pool, { requireComplete: true })).toThrow(
+      Act5GuestCatalogValidationError,
+    )
   })
 })

@@ -21,7 +21,7 @@ import { STATES_CheckState113c, STATLIST_CopyBaseStatsToBuffer113c, STATLIST_Get
 import { DATATBLS_GetObjectsTxtRecord113c, UNIT_GetAlignment113c, UNITS_GetDistanceToOtherUnit113c, UNITS_GetRoom113c, UNITS_SetTargetUnitForDynamicUnitEx113c } from '../common/unit'
 import { UNITFINDS_FindAllMatchingUnitsInAdjacentRooms113c, UNITFINDS_FindUnitInAdjacentRooms113c, UNITFINDS_FreeUnitFindData113c, UNITFINDS_InitUnitFindData113c } from '../common/unit-finds'
 import { UNITS_SetTargetUnitForDynamicUnit113c, WAYPOINT_CopyAndValidateWaypointData113c } from '../common/waypoint'
-import type { Memory113c as D2KernMemory113c } from '../mem/sparse-memory'
+import type { Memory113c as D2KernMemory113c, SparseMemory113c } from '../mem/sparse-memory'
 import { MONSTERS_IsDemonOrUndead113c } from '../tables/datatbls-113c'
 import { DATATBLS_GetLevelsTxtRecord113c } from '../tables/lvl-tbls-113c'
 import { DATATBLS_GetHirelingTxtRecordFromIdAndLevel113c } from '../tables/monster-tbls-113c'
@@ -42,6 +42,16 @@ import { UNITMSG_QueuePacket9ACoords_6FC9A440_113c } from './k2-w3b8-113c'
 import { PLAYERSAVE_WriteInventoryOrCachedSaveBuffer_6FC73B40_113c } from './k2-w4b2-113c'
 import { NET_SendPacket75_PartyUnitRosterUpdate_6FCAD120_113c, PARTY_ForEachSubPartyPlayerUnit_6FCBC160_113c, PETS_FindPetArgByGuid_6FCB6570_113c, PETS_GetFirstPetUnitByType_6FCB6A40_113c } from './k2-w4b5-113c'
 import { SKILLS_FindFirstCorpseInRadius10_6FCBE810_113c } from './k2-w4b6-113c'
+import {
+  PARTY_CancelPartyInvitation_6FD10900_113c,
+  PARTY_InvitePlayerToParty_6FD10870_113c,
+  PARTY_UpdateMuteFlag02AndSyncRoster_6FD10EE0_113c,
+  PARTY_UpdateSquelchFlag04AndSyncRoster_6FD10E80_113c,
+} from './k2-w6b7-113c'
+import { PARTY_ToggleLootPermission_6FD10F40_113c } from './k2-w7b4-113c'
+import { PARTY_AcceptInviteAndSyncParty_6FD10D50_113c } from './k2-w8b4-113c'
+import { PARTY_NotifySubPartyAndLeaveParty_6FD110F0_113c } from './k2-w9b2-113c'
+import { PARTY_SetOrClearPlayerHostility_6FD11130_113c } from './k2-w10b1-113c'
 import { SUNIT_IsDeadOrDying113c, UNITS_ChangeAnimMode113c } from './monster-events'
 import { D2GAME_IAT_SGPT_DATATABLES_VA_113C, MONSTER_Create113c, MONSTER_SpawnAtCoords113c, MONSTER_SpawnPartyMinionInRing113c, ROOM_FindRoomContainingSubtile113c, SEED_RollLimitedFast113c, SUNIT_ValidatePathTargetUnit113c } from './regpop-spawn-113c'
 import { EVENT_SetEventFull113c, SUNIT_GetLastAttacker113c } from './timer-wheel'
@@ -1941,6 +1951,91 @@ export function PARTY_DispatchRelationAction_6FD10A70_113c(
     m.setU32(sp, 0)
     if (onDispatchAction !== undefined) {
       onDispatchAction(m, pfnHandler, pGame >>> 0, pSourcePlayer >>> 0, pTarget, dwExtraArg >>> 0, sp)
+    } else {
+      switch (pfnHandler >>> 0) {
+        case 0x6fd10f40:
+          PARTY_ToggleLootPermission_6FD10F40_113c(
+            m,
+            pGame >>> 0,
+            pSourcePlayer >>> 0,
+            pTarget,
+            dwExtraArg >>> 0,
+            sp,
+          )
+          break
+        case 0x6fd10ee0:
+          PARTY_UpdateMuteFlag02AndSyncRoster_6FD10EE0_113c(
+            m,
+            pGame >>> 0,
+            pSourcePlayer >>> 0,
+            pTarget,
+            dwExtraArg >>> 0,
+            sp,
+          )
+          break
+        case 0x6fd10e80:
+          PARTY_UpdateSquelchFlag04AndSyncRoster_6FD10E80_113c(
+            m,
+            pGame >>> 0,
+            pSourcePlayer >>> 0,
+            pTarget,
+            dwExtraArg >>> 0,
+            sp,
+          )
+          break
+        case 0x6fd11130:
+          PARTY_SetOrClearPlayerHostility_6FD11130_113c(
+            m as SparseMemory113c,
+            pGame >>> 0,
+            pSourcePlayer >>> 0,
+            pTarget,
+            dwExtraArg >>> 0,
+            sp,
+          )
+          break
+        case 0x6fd10870:
+          PARTY_InvitePlayerToParty_6FD10870_113c(
+            m,
+            pGame >>> 0,
+            pSourcePlayer >>> 0,
+            pTarget,
+            dwExtraArg >>> 0,
+            sp,
+          )
+          break
+        case 0x6fd10900:
+          PARTY_CancelPartyInvitation_6FD10900_113c(
+            m,
+            pGame >>> 0,
+            pSourcePlayer >>> 0,
+            pTarget,
+            dwExtraArg >>> 0,
+            sp,
+          )
+          break
+        case 0x6fd10d50:
+          PARTY_AcceptInviteAndSyncParty_6FD10D50_113c(
+            m,
+            pGame >>> 0,
+            pSourcePlayer >>> 0,
+            pTarget,
+            dwExtraArg >>> 0,
+            sp,
+          )
+          break
+        case 0x6fd110f0:
+          PARTY_NotifySubPartyAndLeaveParty_6FD110F0_113c(
+            m as SparseMemory113c,
+            pGame >>> 0,
+            pSourcePlayer >>> 0,
+            pTarget,
+            dwExtraArg >>> 0,
+            sp,
+          )
+          break
+        default:
+          break
+      }
     }
     return m.u32(sp) !== 0 ? 3 : 0
   } finally {
@@ -2120,7 +2215,7 @@ export function SKILLS_CastTriggeredCoordSkillAndQueue9A_6FD11730_113c(
   nSkillId: number,
   nSkillLevel: number,
   nX: number,
-  bConsumeMana: number,
+  bUseItemEffect: number,
 ): number {
   hitD2GameVa113c(0x6FD11730)
   if (pCasterUnit === 0) return 0
@@ -2149,7 +2244,7 @@ export function SKILLS_CastTriggeredCoordSkillAndQueue9A_6FD11730_113c(
       pOutTargetId,
       pOutX,
       pOutY,
-      bConsumeMana,
+      bUseItemEffect,
     ) | 0
     if (ok === 0) return 0
 
@@ -2168,7 +2263,7 @@ export function SKILLS_CastTriggeredCoordSkillAndQueue9A_6FD11730_113c(
       nSkillLevel,
       finalX,
       finalY,
-      bConsumeMana,
+      bUseItemEffect,
     )
     return 1
   } finally {

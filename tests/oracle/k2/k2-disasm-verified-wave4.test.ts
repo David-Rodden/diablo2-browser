@@ -710,11 +710,12 @@ function allocPlayerUnit(
   const pPlayerData = m.alloc(0x180) >>> 0
   const pPath = m.alloc(Math.max(D2DynamicPathStrc_SIZE, 0x100)) >>> 0
   const pQuestFlags = QUESTRECORD_AllocRecord113c(m, 0) >>> 0
-  const pInventory = INVENTORY_AllocInventory113c(m, 0, pPlayer) >>> 0
 
   m.setU32(pPlayer, 0)
   m.setU32((pPlayer + 0x04) >>> 0, classId)
   m.setU32((pPlayer + 0x0c) >>> 0, unitId)
+  // Call after setting dwUnitId (+0x0c) so D2Common:0x6FD6E766 populates pInv->dwOwnerId (+0x24).
+  const pInventory = INVENTORY_AllocInventory113c(m, 0, pPlayer) >>> 0
   m.setU32((pPlayer + 0x10) >>> 0, 1)
   m.setU32((pPlayer + 0x14) >>> 0, pPlayerData)
   m.setU32((pPlayer + 0x20) >>> 0, 0x12345)
@@ -1228,9 +1229,7 @@ describe('[K2] D2Game 1.13c Disassembly-Verified Promotion Wave 4 (+164 VAs)', (
       const pRelNode = m.alloc(0x14) >>> 0
       m.setU32(pRelNode, 2)
       m.setU32((plr.pPlayerData + 0x38) >>> 0, pRelNode)
-      const pTick = m.alloc(4) >>> 0
-      m.setU32(pTick, 7777)
-      m.setU32(D2GAME_IAT_GET_TICK_COUNT_VA_113C, pTick)
+      m.setU32(D2GAME_IAT_GET_TICK_COUNT_VA_113C, 7777)
       PLAYERLIST_SetHostileDelayTick_6FD10090_113c(m, plr2.pPlayer, plr.pPlayer, 4321)
       expect(m.u32((pRelNode + 8) >>> 0)).toBe(4321)
       expect(m.u32((plr.pPlayerData + 0x160) >>> 0)).toBe(7777)

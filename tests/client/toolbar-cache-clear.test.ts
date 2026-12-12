@@ -109,6 +109,22 @@ class FakeElement {
     return child
   }
 
+  insertBefore(newChild: FakeElement, refChild: FakeElement | null): FakeElement {
+    if (newChild.parentNode) {
+      newChild.parentNode.removeChild(newChild)
+    }
+    if (!refChild) {
+      return this.appendChild(newChild)
+    }
+    const idx = this.children.indexOf(refChild)
+    if (idx < 0) {
+      return this.appendChild(newChild)
+    }
+    newChild.parentNode = this
+    this.children.splice(idx, 0, newChild)
+    return newChild
+  }
+
   replaceChild(newChild: FakeElement, oldChild: FakeElement): FakeElement {
     const idx = this.children.indexOf(oldChild)
     if (idx >= 0) {
@@ -829,7 +845,7 @@ describe('Toolbar fullscreen toggle button', () => {
     }
   })
 
-  it('provides a Touch HUD Layout mode selector (#d2-toolbar-hud-layout-select: auto / classic / compact-d2r) inside the top-right Config modal (#1491)', () => {
+  it('provides Touch HUD Layout and Left Joystick selectors inside the top-right Config modal on mobile environments (#1491)', () => {
     const prevDoc = (globalThis as { document?: unknown }).document
     const head = new FakeElement('head')
     const body = new FakeElement('body')
@@ -857,6 +873,7 @@ describe('Toolbar fullscreen toggle button', () => {
       const toolbar = new Toolbar({
         store,
         container: container as unknown as HTMLElement,
+        isMobile: true,
         callbacks: {
           onHudLayoutModeChange: (mode) => {
             observedModes.push(mode)
@@ -907,10 +924,6 @@ describe('Toolbar fullscreen toggle button', () => {
         'Compact D2R (Force Touch)',
       ])
 
-      const playHtml = readFileSync(resolve(process.cwd(), 'play.html'), 'utf8')
-      expect(playHtml).toContain('id="d2-config-hud-layout-row"')
-      expect(playHtml).toContain('id="d2-toolbar-hud-layout-select"')
-
       // Left Joystick Mode selector (#d2-toolbar-joystick-mode-select) bidirectional sync & i18n
       const joystickRow = configModal.querySelector('#d2-config-joystick-mode-row')!
       const joystickLabel = configModal.querySelector('#d2-config-joystick-mode-label')!
@@ -938,8 +951,84 @@ describe('Toolbar fullscreen toggle button', () => {
         '浮动 (随落点移动)',
         '固定 (锁定当前位置)',
       ])
-      expect(playHtml).toContain('id="d2-config-joystick-mode-row"')
-      expect(playHtml).toContain('id="d2-toolbar-joystick-mode-select"')
+
+      toolbar.destroy()
+    } finally {
+      ;(globalThis as { document?: unknown }).document = prevDoc
+    }
+  })
+
+  it('omits Touch HUD Layout and Left Joystick rows from the top-right Config modal on non-mobile environments and toggles dynamically', () => {
+    const prevDoc = (globalThis as { document?: unknown }).document
+    const head = new FakeElement('head')
+    const body = new FakeElement('body')
+    const container = new FakeElement('div')
+    body.appendChild(container)
+    ;(globalThis as { document?: unknown }).document = {
+      head,
+      body,
+      createElement(tag: string) {
+        return new FakeElement(tag)
+      },
+      getElementById(id: string) {
+        return body.querySelector(`#${id}`) ?? head.querySelector(`#${id}`)
+      },
+    }
+    try {
+      const storage = new MemoryStorage()
+      const store = new SettingsStore({
+        storage,
+        defaultLang: 'zh',
+        pageProtocol: 'https:',
+        syncGlobalLang: false,
+      })
+      // Default in non-mobile environment (no window / desktop) must omit both mobile rows
+      const toolbar = new Toolbar({
+        store,
+        container: container as unknown as HTMLElement,
+      })
+
+      expect(toolbar.isMobile()).toBe(false)
+      const root = toolbar.getElement() as unknown as FakeElement
+      const configModal = root.querySelector('#d2-config-modal')!
+      expect(configModal.querySelector('#d2-config-hud-layout-row')).toBeNull()
+      expect(configModal.querySelector('#d2-toolbar-hud-layout-select')).toBeNull()
+      expect(configModal.querySelector('#d2-config-joystick-mode-row')).toBeNull()
+      expect(configModal.querySelector('#d2-toolbar-joystick-mode-select')).toBeNull()
+      // Non-mobile rows remain intact
+      expect(configModal.querySelector('#d2-config-server-row')).not.toBeNull()
+      expect(configModal.querySelector('#d2-toolbar-viewport-select')).not.toBeNull()
+
+      // Static pre-mount markup in play.html also omits mobile-only rows on desktop
+      const playHtml = readFileSync(resolve(process.cwd(), 'play.html'), 'utf8')
+      expect(playHtml).not.toContain('id="d2-config-hud-layout-row"')
+      expect(playHtml).not.toContain('id="d2-toolbar-hud-layout-select"')
+      expect(playHtml).not.toContain('id="d2-config-joystick-mode-row"')
+      expect(playHtml).not.toContain('id="d2-toolbar-joystick-mode-select"')
+
+      // Transitioning to mobile inserts both rows immediately before #d2-config-server-row
+      toolbar.setMobileEnvironment(true)
+      expect(toolbar.isMobile()).toBe(true)
+      const hudRow = configModal.querySelector('#d2-config-hud-layout-row')!
+      const joyRow = configModal.querySelector('#d2-config-joystick-mode-row')!
+      const serverRow = configModal.querySelector('#d2-config-server-row')!
+      expect(hudRow).not.toBeNull()
+      expect(joyRow).not.toBeNull()
+      const configBody = serverRow.parentNode!
+      const hudIdx = configBody.children.indexOf(hudRow)
+      const joyIdx = configBody.children.indexOf(joyRow)
+      const serverIdx = configBody.children.indexOf(serverRow)
+      expect(hudIdx).toBeGreaterThanOrEqual(0)
+      expect(joyIdx).toBe(hudIdx + 1)
+      expect(serverIdx).toBe(joyIdx + 1)
+      expect(configModal.querySelector('#d2-config-hud-layout-label')!.textContent).toBe('触控界面')
+      expect(configModal.querySelector('#d2-config-joystick-mode-label')!.textContent).toBe('左摇杆模式')
+
+      // Transitioning back to desktop removes both mobile rows cleanly
+      toolbar.setMobileEnvironment(false)
+      expect(toolbar.isMobile()).toBe(false)
+      expect(configModal.querySelector('#d2-config-hud-layout-row')).toBeNull()
+      expect(configModal.querySelector('#d2-config-joystick-mode-row')).toBeNull()
 
       toolbar.destroy()
     } finally {

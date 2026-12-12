@@ -104,6 +104,7 @@ import {
   MONSTER_StartMode113c,
   MONSTER_StepPath113c,
   SUNITDMG_TriggerBlockEvents113c,
+  notifyPetOrMercKilledIfPlayerOwned113c,
 } from './k2-real-s2c-combat-113c.ts'
 import {
   MISSILE_BuildK3Hooks113c,
@@ -112,6 +113,7 @@ import {
 import {
   ITEMMODE_UnitTimerNoop113c,
   NET_SendReassignUnitPacket15_113c,
+  NET_SendUnitMovePacket0F113c,
 } from './k2-combat-core-w1-113c.ts'
 import {
   PLAYER_Event0C_ExpireTimedStats113c,
@@ -166,6 +168,7 @@ import {
 } from './k2-w8b2-113c.ts'
 import { ITEMS_ProcessItemDurabilityAndStackReplenish_6FCFA480_113c } from './k2-w9b2-113c.ts'
 import {
+  C2S_BroadcastPlayerSkillOrAttackAction113c,
   S2C_SendPacket0D_UnitStop113c,
   S2C_SendPacket0E_UnitCorpseState113c,
   S2C_SendPacket0F_UnitWalkToTarget113c,
@@ -192,6 +195,7 @@ import {
   flushDeferredSliceQuestTimers113c,
   PLAYER_FinishModeAndResetToNeutral113c,
   PLAYER_StepAnimationModeTick113c,
+  SPLAYER_BroadcastUnitMovementToClient113c,
 } from './town-runtime-gap-113c.ts'
 import { PLAYER_StartModeOnUnit113c } from './c2s-packet-113c.ts'
 import {
@@ -2149,7 +2153,19 @@ export function GAME_StepClientJoinStatesAndTimeouts113c(
             if (pUnit1 !== 0) {
               D2GAME_ITEMS_UpdateAllInventoryAndEquipmentStats113c(m, pGame, pUnit1, 1)
             }
-            GAME_SyncNewClientWithExistingPlayers113c(m, pGame, pClient, callees)
+            const hasLegacyJoinSyncCallees =
+              callees !== undefined &&
+              (callees.getClientPartyId !== undefined ||
+                callees.syncPlayerPartyRelations !== undefined ||
+                callees.sendCorpseSyncPacket !== undefined ||
+                callees.onPostClientJoinSync !== undefined ||
+                callees.stepJoinState3Ready !== undefined)
+            GAME_SyncNewClientWithExistingPlayers113c(
+              m,
+              pGame,
+              pClient,
+              hasLegacyJoinSyncCallees ? callees : undefined,
+            )
             const pJoinUnit = m.u32((pClient + 0x174) >>> 0) >>> 0
             if (pJoinUnit === 0) {
               throw new Error('GAME_StepClientJoinStatesAndTimeouts113c: pUnit == NULL (line 335)')
@@ -3011,8 +3027,31 @@ export function UNIT_SyncStateAndStatsToClient113c(
   // 0x6FC989C3..0x6FC989DE: `dwFlags & 0x400` -> unit event sound (`0x6FC9AC50`)
   if (pUnit !== 0 && (dwFlags & 0x400) !== 0) {
     if (callees !== undefined && callees.sendUnitEventSound !== undefined) {
+      // Legacy callee contract (`tests/oracle/k1/laneJ2-f1-f2-a.test.ts` writes `+0xd8`);
+      // live replay (`replay-kernel-113c.ts:5668`) ignores arg 4 and reads `pUnit + 0x6e`.
       callees.sendUnitEventSound(m, pClient, pUnit, m.u16((pUnit + 0xd8) >>> 0))
+    } else {
+      const pOwnerRestrict = m.u32((pUnit + 0x70) >>> 0) >>> 0
+      if (pOwnerRestrict === 0 || CLIENTS_GetPlayerUnit113c(m, pClient, 0) === pOwnerRestrict) {
+        const sp = bootInitGapStackPtr
+        bootInitGapStackPtr = (sp + 0x10) >>> 0
+        try {
+          m.fill(sp, 8, 0)
+          m.setU8(sp, 0x2c)
+          m.setU8((sp + 1) >>> 0, m.u8(pUnit))
+          m.setU32((sp + 2) >>> 0, m.u32((pUnit + 0x0c) >>> 0))
+          m.setU16((sp + 6) >>> 0, m.u16((pUnit + 0x6e) >>> 0))
+          NET_QueuePacketToClientBuffer113c(m, pClient, 1, sp, 8)
+        } finally {
+          bootInitGapStackPtr = sp
+        }
+      }
     }
+  }
+
+  // 0x6FC989E2..0x6FC989FC: `dwFlags & 0x100` -> overhead hover text (`0x6FC9ACB0`)
+  if (pUnit !== 0 && ((dwFlags >>> 8) & 1) !== 0) {
+    SUNIT_SendHoverMsgOrClearPacketToClient_6FC9ACB0_113c(m as SparseMemory113c, pUnit, pClient)
   }
 
   // 0x6FC989FC..0x6FC98A16: `dwFlags & 0x8000` -> hit/gethit stop sync (`0x6FCEBBB0`)
@@ -3315,14 +3354,20 @@ export function UNIT_FlushEventNotifyQueueToClient113c(
       const opcode = m.u8((pNode + 0x04) >>> 0)
       switch (opcode) {
         case 0x9a:
+          // D2Game:0x6FC9AE67..0x6FC9AEB4 (S2C 0x9A triggered skill cast at coords, 0x11 bytes):
+          // +0x00: u8 0x9A, +0x01: u8 pUnit->dwUnitType, +0x02: u32 pUnit->dwUnitId,
+          // +0x06: u32 zero-ext u16[pNode+0x08] (wSkillId), +0x0A: u8[pNode+0x0A] (bLevel),
+          // +0x0B: u16[pNode+0x0C] (wTargetX), +0x0D: u16[pNode+0x0E] (wTargetY),
+          // +0x0F: u16 zero-ext u8[pNode+0x10] (bExtra).
           m.fill(pPkt, 0x11, 0)
           m.setU8(pPkt, 0x9a)
-          m.setU32((pPkt + 1) >>> 0, m.u32((pUnit + 0x0c) >>> 0))
-          m.setU16((pPkt + 5) >>> 0, m.u16((pNode + 0x0a) >>> 0))
-          m.setU16((pPkt + 7) >>> 0, m.u16((pNode + 0x08) >>> 0))
-          m.setU32((pPkt + 9) >>> 0, m.u32(pNode >>> 0))
-          m.setU16((pPkt + 13) >>> 0, m.u32((pNode + 0x0c) >>> 0) & 0xffff)
-          m.setU16((pPkt + 15) >>> 0, (m.u32((pNode + 0x0c) >>> 0) >>> 16) & 0xffff)
+          m.setU8((pPkt + 0x01) >>> 0, m.u8(pUnit >>> 0))
+          m.setU32((pPkt + 0x02) >>> 0, m.u32((pUnit + 0x0c) >>> 0))
+          m.setU32((pPkt + 0x06) >>> 0, m.u16((pNode + 0x08) >>> 0) >>> 0)
+          m.setU8((pPkt + 0x0a) >>> 0, m.u8((pNode + 0x0a) >>> 0))
+          m.setU16((pPkt + 0x0b) >>> 0, m.u16((pNode + 0x0c) >>> 0))
+          m.setU16((pPkt + 0x0d) >>> 0, m.u16((pNode + 0x0e) >>> 0))
+          m.setU16((pPkt + 0x0f) >>> 0, m.u8((pNode + 0x10) >>> 0))
           NET_QueuePacketToClientBuffer113c(m, pClient, 1, pPkt, 0x11)
           break
         case 0xa4:
@@ -3534,6 +3579,32 @@ function buildFullMonsterMovementSyncCallees113c(
         )
       }
     },
+  }
+}
+
+/**
+ * Exact 1:1 non-neutral dispatch for `D2Game.dll@0x6FD22CE0[0..19]` called from `0x6FCEB8F0`
+ * inside `UNIT_SendFullUnitSyncToClient113c` (`0x6FC9B0A0`, e.g., when a peer player enters
+ * another client's room visibility while running, attacking, casting, hit, blocking, or dead).
+ * Neutral modes 1 & 5 are dispatched directly via `0x6FCED190` inside `0x6FCEB8F0`.
+ */
+function dispatchFullPlayerModeSyncHandler113c(
+  m3: Memory113c,
+  modeIdx: number,
+  g3: number,
+  u3: number,
+  cl3: number,
+): void {
+  if (modeIdx === 0) {
+    PLRMODES_SendPlayerStop0DAndSyncStatAF_6FCED2C0_113c(m3 as SparseMemory113c, u3, cl3, 0)
+  } else if (modeIdx === 2 || modeIdx === 3 || modeIdx === 6) {
+    SPLAYER_BroadcastUnitMovementToClient113c(m3, g3, u3, cl3, modeIdx)
+  } else if (modeIdx === 4 || modeIdx === 9 || modeIdx === 17) {
+    SUNITDMG_TriggerBlockEvents113c(m3, cl3 >>> 0, u3 >>> 0, undefined, modeIdx, true)
+  } else if (modeIdx === 7 || modeIdx === 8 || (modeIdx >= 10 && modeIdx <= 16) || modeIdx === 18) {
+    C2S_BroadcastPlayerSkillOrAttackAction113c(m3, g3, u3, cl3, 0)
+  } else if (modeIdx === 19) {
+    NET_SendUnitMovePacket0F113c(m3, g3, u3, cl3, 19)
   }
 }
 
@@ -3766,18 +3837,7 @@ export function UNIT_SendFullUnitSyncToClient113c(
           }
           UNIT_SendAllStatesBitstreamToClient113c(m, pUnit, pClient)
           D2GAME_PLRMODES_DispatchModeSyncToClient113c(m, pUnit, pGame, pClient, {
-            dispatchPlayerModeHandler(m3, modeIdx, _g3, u3, cl3) {
-              if (modeIdx === 0) {
-                PLRMODES_SendPlayerStop0DAndSyncStatAF_6FCED2C0_113c(
-                  m3 as SparseMemory113c,
-                  u3,
-                  cl3,
-                  0,
-                )
-              } else if (modeIdx === 0x11) {
-                SUNITDMG_TriggerBlockEvents113c(m3, cl3 >>> 0, u3 >>> 0, undefined, 0x11, true)
-              }
-            },
+            dispatchPlayerModeHandler: dispatchFullPlayerModeSyncHandler113c,
           })
           UNIT_FlushEventNotifyQueueToClient113c(m, pClient, pUnit)
           SUNIT_SendHoverMsgOrClearPacketToClient_6FC9ACB0_113c(
@@ -4070,18 +4130,7 @@ export function UNIT_SendFullUnitSyncToClient113c(
         }
         UNIT_SendAllStatesBitstreamToClient113c(m, pUnit, pClient)
         D2GAME_PLRMODES_DispatchModeSyncToClient113c(m, pUnit, pGame, pClient, {
-          dispatchPlayerModeHandler(m3, modeIdx, _g3, u3, cl3) {
-            if (modeIdx === 0) {
-              PLRMODES_SendPlayerStop0DAndSyncStatAF_6FCED2C0_113c(
-                m3 as SparseMemory113c,
-                u3,
-                cl3,
-                0,
-              )
-            } else if (modeIdx === 0x11) {
-              SUNITDMG_TriggerBlockEvents113c(m3, cl3 >>> 0, u3 >>> 0, undefined, 0x11, true)
-            }
-          },
+          dispatchPlayerModeHandler: dispatchFullPlayerModeSyncHandler113c,
         })
         UNIT_FlushEventNotifyQueueToClient113c(m, pClient, pUnit, callees)
         SUNIT_SendHoverMsgOrClearPacketToClient_6FC9ACB0_113c(
@@ -4379,10 +4428,17 @@ function bindUnitGamePtrIfMissing113c(m: Memory113c, pGame: number, pUnit: numbe
 }
 
 const monsterSeqMode14Hooks113c = MISSILE_BuildK3Hooks113c(
-  (...args: [Memory113c, number, number, number]) => {
-    const [m2, pg2, pDef, pAtt] = args
+  // Rest parameter keeps `onKillUnit.length === 0` so module-init skips `setItemdefGapFrameHooks113c`.
+  (...args: [Memory113c, number, number, number, number?]) => {
+    const [m2, pg2, pDef, pAtt, bUpdatePetKill = 1] = args
     if (pDef !== 0 && isByteKnownInMem113c(m2, pDef) && m2.u32(pDef) === 1) {
-      MONSTER_StartMode113c(m2, pg2, pDef, 0, pAtt, 0, 0)
+      const curMode = m2.u32((pDef + 0x10) >>> 0) | 0
+      if (curMode !== 0 && curMode !== 0x0c) {
+        if (bUpdatePetKill !== 0) {
+          notifyPetOrMercKilledIfPlayerOwned113c(m2, pg2, pDef)
+        }
+        MONSTER_StartMode113c(m2, pg2, pDef, 0, pAtt, 0, 0)
+      }
     } else if (pDef !== 0 && isByteKnownInMem113c(m2, pDef) && m2.u32(pDef) === 0) {
       const installedTempArena = prepareArenaForPlayerDeath113c(m2, pg2, pDef)
       PLAYER_StartModeOnUnit113c(m2, pg2, pDef, pAtt, 0)

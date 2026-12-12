@@ -18,10 +18,14 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createMapServiceAreaLevelSource } from '../../src/client/map/map-service-area-source.ts'
+import { getEmbeddedDropTables } from '../../src/common/items/embedded-drop-tables.ts'
 import { getExpThreshold113c } from '../../src/common/progression/experience-113c.ts'
 import {
   ITEM_FLAG_COMPACT,
+  ITEM_FLAG_ETHEREAL,
   ITEM_FLAG_IDENTIFIED,
+  ITEM_FLAG_PERSONALIZED,
+  ITEM_FLAG_RUNEWORD,
   ITEM_FLAG_SOCKETED,
   asUnitId,
   createDefaultQuestData,
@@ -64,6 +68,8 @@ import { chebyshevDist } from './bot/pathfinder.ts'
 import {
   buildOracleScenarioJson,
   compareOracleWithRecording,
+  oracleQueue0InputsFromScenario,
+  strictLockstepViolations,
 } from './import-play-recording.ts'
 import { createUnitStateProbe } from './rerecord-play-recordings.ts'
 
@@ -76,6 +82,15 @@ const CANONICAL_ORACLE_CHAR_NAME = 'Oracle'
 const DEFAULT_VERIFY_SEED = 12345
 const INVENTORY_COLS = 10
 const INVENTORY_ROWS = 4
+/** Classic personal stash dimensions (`Inventory.bin` rows 8/24: `gridX = 6, gridY = 4`). */
+const CLASSIC_STASH_COLS = 6
+const CLASSIC_STASH_ROWS = 4
+/** Valid `.d2s` header `+0x24` `statusFlags` masks accepted by `PrereqSaveSpec`. */
+const ALLOWED_PREREQ_STATUS_FLAGS: ReadonlySet<number> = new Set([0x00, 0x04, 0x20, 0x24])
+/** Act 5 quest words scrubbed when authoring a Classic (`(statusFlags & 0x20) === 0`) save. */
+const ACT5_QUEST_WORDS_TO_SCRUB: readonly number[] = [28, 34, 35, 36, 37, 38, 39, 40]
+/** First Act 5 waypoint index in `WAYPOINT_AREA_IDS_113C` (`30..38` = Harrogath..WSK2). */
+const ACT5_FIRST_WP_INDEX = 30
 
 /** Canonical town waypoint object class IDs in 1.13c (`Objects.txt`). */
 const TOWN_WAYPOINT_CLASS_IDS: ReadonlySet<number> = new Set([119, 156, 237, 398, 429])
@@ -111,6 +126,7 @@ const CANONICAL_L1_BASE_SAVES: Readonly<Record<number, string>> = {
 
 const ALLOWED_PREREQ_SAVE_SPEC_KEYS: ReadonlySet<string> = new Set([
   'baseSave',
+  'charName',
   'charClass',
   'level',
   'exp',
@@ -121,10 +137,14 @@ const ALLOWED_PREREQ_SAVE_SPEC_KEYS: ReadonlySet<string> = new Set([
   'c2s',
   'difficulty',
   'act',
+  'progression',
+  'statusFlags',
   'mapSeed',
   'unlockWaypointAreaIds',
   'questWords',
+  'questWordsByDifficulty',
   'items',
+  'mercItems',
   'outPath',
 ])
 
@@ -137,9 +157,15 @@ const ALLOWED_PREREQ_ITEM_SPEC_KEYS: ReadonlySet<string> = new Set([
   'identified',
   'totalSockets',
   'curDurability',
+  'uniqueItemId',
+  'stats',
 ])
 
 const ALLOWED_SPEC_WRAPPER_KEYS: ReadonlySet<string> = new Set(['specs'])
+
+export type PrereqSaveItemStatTuple =
+  | readonly [number, number]
+  | readonly [number, number, number]
 
 export interface PrereqSaveItemSpec {
   readonly code: string
@@ -150,10 +176,14 @@ export interface PrereqSaveItemSpec {
   readonly identified?: boolean | undefined
   readonly totalSockets?: number | undefined
   readonly curDurability?: number | undefined
+  readonly uniqueItemId?: number | undefined
+  readonly stats?: readonly PrereqSaveItemStatTuple[] | undefined
 }
 
 export interface PrereqSaveSpec {
   readonly baseSave?: string | undefined
+  /** Optional character name (`[A-Za-z][A-Za-z_-]{1,14}`, default `"Oracle"`). Required for distinct multi-client saves. */
+  readonly charName?: string | undefined
   readonly charClass: 0 | 1 | 2 | 3 | 4 | 5 | 6
   readonly level?: number | undefined
   readonly exp?: number | undefined
@@ -164,10 +194,16 @@ export interface PrereqSaveSpec {
   readonly c2s?: readonly string[] | undefined
   readonly difficulty: 0 | 1 | 2
   readonly act: 0 | 1 | 2 | 3 | 4
+  readonly progression?: number | undefined
+  readonly statusFlags?: number | undefined
   readonly mapSeed?: number | undefined
   readonly unlockWaypointAreaIds: readonly number[]
   readonly questWords: Readonly<Record<number, number>>
+  readonly questWordsByDifficulty?:
+    | Partial<Readonly<Record<0 | 1 | 2, Readonly<Record<number, number>>>>>
+    | undefined
   readonly items?: readonly PrereqSaveItemSpec[] | undefined
+  readonly mercItems?: readonly PrereqSaveItemSpec[] | undefined
   readonly outPath: string
 }
 
@@ -481,6 +517,63 @@ export function validatePrereqSaveItemSpec(
     curDurability = raw.curDurability
   }
 
+  let uniqueItemId: number | undefined
+  if (raw.uniqueItemId !== undefined) {
+    if (
+      typeof raw.uniqueItemId !== 'number' ||
+      !Number.isInteger(raw.uniqueItemId) ||
+      raw.uniqueItemId < 0 ||
+      raw.uniqueItemId > 0xfff
+    ) {
+      throw new RangeError(
+        `Invalid ${label}.uniqueItemId=${String(raw.uniqueItemId)} (expected 12-bit integer 0..4095)`,
+      )
+    }
+    if (bodyLoc !== undefined) {
+      throw new RangeError(
+        `Invalid ${label}: uniqueItemId cannot be combined with equipped bodyLoc=${String(bodyLoc)}`,
+      )
+    }
+    if (quality !== 7) {
+      throw new RangeError(
+        `Invalid ${label}: uniqueItemId=${String(raw.uniqueItemId)} requires quality=7 (Unique)`,
+      )
+    }
+    uniqueItemId = raw.uniqueItemId
+  }
+
+  let stats: PrereqSaveItemStatTuple[] | undefined
+  if (raw.stats !== undefined) {
+    if (!Array.isArray(raw.stats)) {
+      throw new TypeError(`Invalid ${label}.stats: expected array of [statId, value] or [statId, value, param] tuples`)
+    }
+    if (bodyLoc !== undefined) {
+      throw new RangeError(
+        `Invalid ${label}: stats cannot be combined with equipped bodyLoc=${String(bodyLoc)}`,
+      )
+    }
+    stats = []
+    for (let i = 0; i < raw.stats.length; i++) {
+      const entry = raw.stats[i]
+      if (!Array.isArray(entry) || (entry.length !== 2 && entry.length !== 3)) {
+        throw new TypeError(`Invalid ${label}.stats[${String(i)}]: expected [statId, value] or [statId, value, param]`)
+      }
+      const statId = entry[0]
+      const value = entry[1]
+      const param = entry.length === 3 ? entry[2] : 0
+      if (typeof statId !== 'number' || !Number.isInteger(statId) || statId < 0 || statId >= 511) {
+        throw new RangeError(`Invalid ${label}.stats[${String(i)}].statId=${String(statId)} (expected 0..510)`)
+      }
+      if (typeof value !== 'number' || !Number.isInteger(value)) {
+        throw new RangeError(`Invalid ${label}.stats[${String(i)}].value=${String(value)} (expected integer)`)
+      }
+      if (typeof param !== 'number' || !Number.isInteger(param) || param < 0) {
+        throw new RangeError(`Invalid ${label}.stats[${String(i)}].param=${String(param)} (expected non-negative integer)`)
+      }
+      stats.push(entry.length === 3 ? [statId, value, param] : [statId, value])
+    }
+  }
+
   return {
     code: trimmedCode,
     ...(bodyLoc !== undefined ? { bodyLoc } : {}),
@@ -490,6 +583,8 @@ export function validatePrereqSaveItemSpec(
     ...(identified !== undefined ? { identified } : {}),
     ...(totalSockets !== undefined ? { totalSockets } : {}),
     ...(curDurability !== undefined ? { curDurability } : {}),
+    ...(uniqueItemId !== undefined ? { uniqueItemId } : {}),
+    ...(stats !== undefined ? { stats } : {}),
   }
 }
 
@@ -511,6 +606,32 @@ export function validateQuestWordsRecord(
       throw new RangeError(`Invalid ${label} key "${rawKey}" (expected integer 0..47)`)
     }
     out[wIdx] = parseQuestWordValue(rawVal, rawKey)
+  }
+  return out
+}
+
+function validateQuestWordsByDifficultyRecord(
+  raw: unknown,
+  label = 'questWordsByDifficulty',
+): Partial<Record<0 | 1 | 2, Record<number, number>>> {
+  if (!isPlainRecord(raw)) {
+    throw new TypeError(
+      `Invalid ${label}: expected plain object mapping difficulty "0"|"1"|"2" -> questWords`,
+    )
+  }
+  const out: Partial<Record<0 | 1 | 2, Record<number, number>>> = {}
+  const entries = Object.entries(raw)
+  for (let i = 0; i < entries.length; i++) {
+    const rawDiffKey = entries[i]![0]
+    const rawDiffVal = entries[i]![1]
+    const diffNum = Number(rawDiffKey)
+    if (
+      (diffNum !== 0 && diffNum !== 1 && diffNum !== 2) ||
+      String(diffNum) !== rawDiffKey.trim()
+    ) {
+      throw new RangeError(`Invalid ${label} difficulty key "${rawDiffKey}" (expected "0", "1", or "2")`)
+    }
+    out[diffNum] = validateQuestWordsRecord(rawDiffVal, `${label}["${rawDiffKey}"]`)
   }
   return out
 }
@@ -603,6 +724,16 @@ export function validatePrereqSaveSpec(
     baseSave = raw.baseSave
   }
 
+  let charName: string | undefined
+  if (raw.charName !== undefined) {
+    if (typeof raw.charName !== 'string' || !/^[A-Za-z][A-Za-z_-]{1,14}$/.test(raw.charName)) {
+      throw new TypeError(
+        `Invalid ${label}.charName=${String(raw.charName)} (expected /^[A-Za-z][A-Za-z_-]{1,14}$/)`,
+      )
+    }
+    charName = raw.charName
+  }
+
   if (
     typeof raw.charClass !== 'number' ||
     !Number.isInteger(raw.charClass) ||
@@ -682,6 +813,54 @@ export function validatePrereqSaveSpec(
   }
   const act = raw.act as 0 | 1 | 2 | 3 | 4
 
+  let progression: number | undefined
+  if (raw.progression !== undefined) {
+    if (
+      typeof raw.progression !== 'number' ||
+      !Number.isInteger(raw.progression) ||
+      raw.progression < 0 ||
+      raw.progression > 15
+    ) {
+      throw new RangeError(
+        `Invalid ${label}.progression=${String(raw.progression)} (expected integer 0..15)`,
+      )
+    }
+    progression = raw.progression
+  }
+
+  let statusFlags: number | undefined
+  if (raw.statusFlags !== undefined) {
+    if (
+      typeof raw.statusFlags !== 'number' ||
+      !Number.isInteger(raw.statusFlags) ||
+      !ALLOWED_PREREQ_STATUS_FLAGS.has(raw.statusFlags)
+    ) {
+      throw new RangeError(
+        `Invalid ${label}.statusFlags=${String(raw.statusFlags)} (expected 0x00 Classic, 0x04 Classic HC, 0x20 LoD, or 0x24 LoD HC)`,
+      )
+    }
+    statusFlags = raw.statusFlags
+  }
+
+  const isClassicSpec = statusFlags !== undefined && (statusFlags & 0x20) === 0
+  if (isClassicSpec) {
+    if (charClass > 4) {
+      throw new RangeError(
+        `Invalid ${label}.charClass=${String(charClass)} for Classic statusFlags=0x${statusFlags!.toString(16)} (expected 0..4; Druid/Assassin require Expansion 0x20)`,
+      )
+    }
+    if (act > 3) {
+      throw new RangeError(
+        `Invalid ${label}.act=${String(act)} for Classic statusFlags=0x${statusFlags!.toString(16)} (expected 0..3; Act 5 requires Expansion 0x20)`,
+      )
+    }
+    if (progression !== undefined && progression > 12) {
+      throw new RangeError(
+        `Invalid ${label}.progression=${String(progression)} for Classic statusFlags=0x${statusFlags!.toString(16)} (expected integer 0..12; Classic has 4 acts per difficulty)`,
+      )
+    }
+  }
+
   let mapSeed: number | undefined
   if (raw.mapSeed !== undefined) {
     if (
@@ -702,7 +881,61 @@ export function validatePrereqSaveSpec(
     `${label}.unlockWaypointAreaIds`,
   )
   const questWords = validateQuestWordsRecord(raw.questWords, `${label}.questWords`)
+  const questWordsByDifficulty =
+    raw.questWordsByDifficulty !== undefined
+      ? validateQuestWordsByDifficultyRecord(
+          raw.questWordsByDifficulty,
+          `${label}.questWordsByDifficulty`,
+        )
+      : undefined
   const items = raw.items !== undefined ? validateItemsArray(raw.items, `${label}.items`) : undefined
+  const mercItems =
+    raw.mercItems !== undefined ? validateItemsArray(raw.mercItems, `${label}.mercItems`) : undefined
+  if (isClassicSpec) {
+    for (let i = 0; i < unlockWaypointAreaIds.length; i++) {
+      const wpIdx = requireWaypointIndexForAreaId113c(unlockWaypointAreaIds[i]!)
+      if (wpIdx >= ACT5_FIRST_WP_INDEX) {
+        throw new RangeError(
+          `Invalid ${label}.unlockWaypointAreaIds[${String(i)}]=${String(unlockWaypointAreaIds[i])} for Classic statusFlags=0x${statusFlags!.toString(16)} (Act 5 waypoints require Expansion 0x20)`,
+        )
+      }
+    }
+    if (questWordsByDifficulty !== undefined) {
+      for (const [dKey, qMap] of Object.entries(questWordsByDifficulty)) {
+        if (qMap === undefined) continue
+        for (const [wKey, wVal] of Object.entries(qMap)) {
+          const wIdx = Number(wKey)
+          if (ACT5_QUEST_WORDS_TO_SCRUB.includes(wIdx) && wVal !== 0) {
+            throw new RangeError(
+              `Invalid ${label}.questWordsByDifficulty["${dKey}"]: Classic save cannot set non-zero Act 5 quest word ${String(wIdx)}=0x${wVal.toString(16)}`,
+            )
+          }
+        }
+      }
+    }
+    if (mercItems !== undefined && mercItems.length > 0) {
+      throw new RangeError(
+        `Invalid ${label}.mercItems for Classic statusFlags=0x${statusFlags!.toString(16)} (Classic mercenaries cannot carry equipment)`,
+      )
+    }
+  }
+  if (mercItems !== undefined) {
+    const usedBodyLocs = new Set<number>()
+    for (let i = 0; i < mercItems.length; i++) {
+      const mi = mercItems[i]!
+      if (mi.bodyLoc !== 1 && mi.bodyLoc !== 3 && mi.bodyLoc !== 4) {
+        throw new RangeError(
+          `Invalid ${label}.mercItems[${String(i)}].bodyLoc=${String(mi.bodyLoc)} (merc items require bodyLoc 1, 3, or 4)`,
+        )
+      }
+      if (usedBodyLocs.has(mi.bodyLoc)) {
+        throw new RangeError(
+          `Duplicate ${label}.mercItems bodyLoc=${String(mi.bodyLoc)}`,
+        )
+      }
+      usedBodyLocs.add(mi.bodyLoc)
+    }
+  }
 
   let outPath = ''
   if (raw.outPath !== undefined) {
@@ -716,6 +949,7 @@ export function validatePrereqSaveSpec(
 
   return {
     ...(baseSave !== undefined ? { baseSave } : {}),
+    ...(charName !== undefined ? { charName } : {}),
     charClass,
     ...(level !== undefined ? { level } : {}),
     ...(exp !== undefined ? { exp } : {}),
@@ -726,10 +960,14 @@ export function validatePrereqSaveSpec(
     ...(c2s !== undefined ? { c2s } : {}),
     difficulty,
     act,
+    ...(progression !== undefined ? { progression } : {}),
+    ...(statusFlags !== undefined ? { statusFlags } : {}),
     ...(mapSeed !== undefined ? { mapSeed } : {}),
     unlockWaypointAreaIds,
     questWords,
+    ...(questWordsByDifficulty !== undefined ? { questWordsByDifficulty } : {}),
     ...(items !== undefined ? { items } : {}),
+    ...(mercItems !== undefined ? { mercItems } : {}),
     outPath,
   }
 }
@@ -768,7 +1006,12 @@ export function validatePrereqSaveSpecFile(raw: unknown): PrereqSaveSpec[] {
 export function validateExpectedVerifySpec(
   raw: unknown,
   label = 'expectedSpec',
-): Partial<Pick<PrereqSaveSpec, 'difficulty' | 'unlockWaypointAreaIds' | 'questWords' | 'items'>> {
+): Partial<
+  Pick<
+    PrereqSaveSpec,
+    'difficulty' | 'progression' | 'statusFlags' | 'unlockWaypointAreaIds' | 'questWords' | 'items' | 'mercItems'
+  >
+> {
   if (!isPlainRecord(raw)) {
     throw new TypeError(`Invalid ${label}: expected plain object`)
   }
@@ -816,6 +1059,33 @@ export function validateExpectedVerifySpec(
   if (raw.act !== undefined && (typeof raw.act !== 'number' || !Number.isInteger(raw.act) || raw.act < 0 || raw.act > 4)) {
     throw new RangeError(`Invalid ${label}.act=${String(raw.act)} (expected integer 0..4)`)
   }
+  let progression: number | undefined
+  if (raw.progression !== undefined) {
+    if (
+      typeof raw.progression !== 'number' ||
+      !Number.isInteger(raw.progression) ||
+      raw.progression < 0 ||
+      raw.progression > 15
+    ) {
+      throw new RangeError(
+        `Invalid ${label}.progression=${String(raw.progression)} (expected integer 0..15)`,
+      )
+    }
+    progression = raw.progression
+  }
+  let statusFlags: number | undefined
+  if (raw.statusFlags !== undefined) {
+    if (
+      typeof raw.statusFlags !== 'number' ||
+      !Number.isInteger(raw.statusFlags) ||
+      !ALLOWED_PREREQ_STATUS_FLAGS.has(raw.statusFlags)
+    ) {
+      throw new RangeError(
+        `Invalid ${label}.statusFlags=${String(raw.statusFlags)} (expected 0x00, 0x04, 0x20, or 0x24)`,
+      )
+    }
+    statusFlags = raw.statusFlags
+  }
   if (
     raw.mapSeed !== undefined &&
     (typeof raw.mapSeed !== 'number' || !Number.isInteger(raw.mapSeed) || raw.mapSeed <= 0 || raw.mapSeed > 0xffffffff)
@@ -843,12 +1113,17 @@ export function validateExpectedVerifySpec(
       : undefined
   const items =
     raw.items !== undefined ? validateItemsArray(raw.items, `${label}.items`) : undefined
+  const mercItems =
+    raw.mercItems !== undefined ? validateItemsArray(raw.mercItems, `${label}.mercItems`) : undefined
 
   return {
     ...(difficulty !== undefined ? { difficulty } : {}),
+    ...(progression !== undefined ? { progression } : {}),
+    ...(statusFlags !== undefined ? { statusFlags } : {}),
     ...(unlockWaypointAreaIds !== undefined ? { unlockWaypointAreaIds } : {}),
     ...(questWords !== undefined ? { questWords } : {}),
     ...(items !== undefined ? { items } : {}),
+    ...(mercItems !== undefined ? { mercItems } : {}),
   }
 }
 
@@ -969,6 +1244,14 @@ function buildInventoryItemData(
         `Invalid item curDurability=${String(specItem.curDurability)} for compact item "${code}"`,
       )
     }
+    if (specItem.uniqueItemId !== undefined) {
+      throw new RangeError(
+        `Invalid item uniqueItemId=${String(specItem.uniqueItemId)} for compact item "${code}"`,
+      )
+    }
+    if (specItem.stats !== undefined && specItem.stats.length > 0) {
+      throw new RangeError(`Invalid item stats for compact item "${code}"`)
+    }
     const flags = (ITEM_FLAG_COMPACT | ITEM_FLAG_IDENTIFIED) >>> 0
     return {
       id: asUnitId(nextId),
@@ -1081,22 +1364,215 @@ function buildInventoryItemData(
     guid: deterministicItemGuid(rawCode, itemOrdinal),
     ilvl,
     quality: quality as ItemQualityLevel,
+    ...(specItem.uniqueItemId !== undefined ? { uniqueItemId: specItem.uniqueItemId } : {}),
+    ...(code === 'rin' || code === 'amu' || code === 'cm1' || code === 'cm2' || code === 'cm3' || code === 'jew'
+      ? { graphicIndex: 0 }
+      : {}),
     ...(defense !== undefined ? { defense } : {}),
     ...(maxDurability !== undefined
       ? { maxDurability, curDurability: curDurability!, durability: curDurability! }
       : {}),
     ...(tomeData !== undefined ? { tomeData } : {}),
     ...(quantity !== undefined ? { quantity } : {}),
-    stats: [],
+    stats: (specItem.stats ?? []).map((tuple) => ({
+      statId: tuple[0],
+      value: tuple[1],
+      param: tuple.length === 3 ? tuple[2] : 0,
+    })),
     setBonusStats: [],
     runewordStats: [],
   }
 }
 
+let cachedExpansionItemCodes113c: ReadonlySet<string> | null = null
+
+/**
+ * Returns the exact set of Expansion-only (`version >= 100`) item codes from canonical 1.13c MPQ
+ * `Weapons.txt`, `Armor.txt`, and `Misc.txt` (`getEmbeddedDropTables()`).
+ */
+export function getExpansionOnlyItemCodes113c(): ReadonlySet<string> {
+  if (cachedExpansionItemCodes113c !== null) {
+    return cachedExpansionItemCodes113c
+  }
+  const dropTables = getEmbeddedDropTables()
+  const codes = new Set<string>()
+  for (const w of dropTables.weapons.all) {
+    if (w.version >= 100) codes.add(w.code.trim())
+  }
+  for (const a of dropTables.armor.all) {
+    if (a.version >= 100) codes.add(a.code.trim())
+  }
+  for (const m of dropTables.misc.all) {
+    if (m.version >= 100) codes.add(m.code.trim())
+  }
+  cachedExpansionItemCodes113c = codes
+  return codes
+}
+
+export function isExpansionOnlyItemCode113c(code: string): boolean {
+  return getExpansionOnlyItemCodes113c().has(code.trim())
+}
+
+function isStashItem(it: Partial<ItemData>): boolean {
+  return (
+    it.container === 'stash' ||
+    (it.location === 0 && (it.storePage === 5 || it.storagePage === 5))
+  )
+}
+
+function scrubItemsForClassic113c(
+  rawItems: readonly D2sItemInput[],
+  tables: ItemDataTables,
+): D2sItemInput[] {
+  const expansionCodes = getExpansionOnlyItemCodes113c()
+  const kept: D2sItemInput[] = []
+  const stashOccupied = new Uint8Array(CLASSIC_STASH_COLS * CLASSIC_STASH_ROWS)
+
+  const canPlaceInClassicStash = (gx: number, gy: number, w: number, h: number): boolean => {
+    if (gx < 0 || gy < 0 || gx + w > CLASSIC_STASH_COLS || gy + h > CLASSIC_STASH_ROWS) {
+      return false
+    }
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) {
+        if (stashOccupied[(gy + dy) * CLASSIC_STASH_COLS + (gx + dx)] !== 0) {
+          return false
+        }
+      }
+    }
+    return true
+  }
+
+  const markClassicStash = (gx: number, gy: number, w: number, h: number): void => {
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) {
+        stashOccupied[(gy + dy) * CLASSIC_STASH_COLS + (gx + dx)] = 1
+      }
+    }
+  }
+
+  for (let i = 0; i < rawItems.length; i++) {
+    const it = rawItems[i]! as ItemData
+    if (it.location === 6 || Boolean(it.inSocket)) {
+      continue
+    }
+    const flatChildren: ItemData[] = []
+    while (i + 1 < rawItems.length) {
+      const next = rawItems[i + 1]! as ItemData
+      if (next.location === 6 || Boolean(next.inSocket)) {
+        flatChildren.push(next)
+        i++
+      } else {
+        break
+      }
+    }
+
+    const code = typeof it.code === 'string' ? it.code.trim() : ''
+    if (expansionCodes.has(code)) {
+      continue
+    }
+    // Classic has no Crafted item quality (`8`, Horadric Cube LoD crafting).
+    if (it.quality === 8) {
+      continue
+    }
+    const isEquipped = it.container === 'equipment' || it.location === 1
+    // Classic has no weapon switch (bodyLoc 11/12).
+    if (isEquipped && (it.bodyLoc === 11 || it.bodyLoc === 12)) {
+      continue
+    }
+
+    const scrubExpansionItemFlags = (item: ItemData): ItemData => {
+      const hasRuneword =
+        Boolean(item.runeword) ||
+        (((item.flags ?? 0) & ITEM_FLAG_RUNEWORD) !== 0) ||
+        (((item.rawFlags ?? 0) & ITEM_FLAG_RUNEWORD) !== 0)
+      const hasPersonalized =
+        Boolean(item.personalized) ||
+        (((item.flags ?? 0) & ITEM_FLAG_PERSONALIZED) !== 0) ||
+        (((item.rawFlags ?? 0) & ITEM_FLAG_PERSONALIZED) !== 0)
+      const hasEthereal =
+        Boolean(item.ethereal) ||
+        (((item.flags ?? 0) & ITEM_FLAG_ETHEREAL) !== 0) ||
+        (((item.rawFlags ?? 0) & ITEM_FLAG_ETHEREAL) !== 0)
+      if (!hasRuneword && !hasPersonalized && !hasEthereal) {
+        return item
+      }
+      const clearMask = (ITEM_FLAG_RUNEWORD | ITEM_FLAG_PERSONALIZED | ITEM_FLAG_ETHEREAL) >>> 0
+      const cleanFlags = ((item.flags ?? 0) & ~clearMask) >>> 0
+      const cleanRawFlags = ((item.rawFlags ?? item.flags ?? 0) & ~clearMask) >>> 0
+      return {
+        ...item,
+        flags: cleanFlags,
+        rawFlags: cleanRawFlags,
+        ...(hasRuneword ? { runeword: false, runewordData: undefined, runewordStats: [] } : {}),
+        ...(hasPersonalized ? { personalized: false, personalizedName: undefined } : {}),
+        ...(hasEthereal ? { ethereal: false } : {}),
+      }
+    }
+
+    const keptFlatChildren = flatChildren
+      .filter((c) => !expansionCodes.has(typeof c.code === 'string' ? c.code.trim() : ''))
+      .map(scrubExpansionItemFlags)
+    const keptNestedChildren = (it.socketedItems ?? [])
+      .filter((c) => !expansionCodes.has(typeof c.code === 'string' ? c.code.trim() : ''))
+      .map(scrubExpansionItemFlags)
+    const childCount =
+      keptFlatChildren.length > 0 ? keptFlatChildren.length : keptNestedChildren.length
+
+    let adjustedHost: ItemData = scrubExpansionItemFlags({
+      ...it,
+      ...(it.socketedItems !== undefined ? { socketedItems: keptNestedChildren } : {}),
+      socketedChildCount: childCount,
+      usedSockets: childCount,
+    })
+
+    if (isStashItem(adjustedHost)) {
+      const meta = tables.getItemBaseMeta(code)
+      const w = adjustedHost.invWidth ?? meta?.invWidth ?? 1
+      const h = adjustedHost.invHeight ?? meta?.invHeight ?? 1
+      const origX = adjustedHost.gridX ?? adjustedHost.x ?? 0
+      const origY = adjustedHost.gridY ?? adjustedHost.y ?? 0
+      let placedX = -1
+      let placedY = -1
+      if (canPlaceInClassicStash(origX, origY, w, h)) {
+        placedX = origX
+        placedY = origY
+      } else {
+        outer: for (let y = 0; y <= CLASSIC_STASH_ROWS - h; y++) {
+          for (let x = 0; x <= CLASSIC_STASH_COLS - w; x++) {
+            if (canPlaceInClassicStash(x, y, w, h)) {
+              placedX = x
+              placedY = y
+              break outer
+            }
+          }
+        }
+      }
+      if (placedX < 0 || placedY < 0) {
+        continue
+      }
+      markClassicStash(placedX, placedY, w, h)
+      adjustedHost = {
+        ...adjustedHost,
+        gridX: placedX,
+        gridY: placedY,
+        x: placedX,
+        y: placedY,
+      }
+    }
+
+    kept.push(adjustedHost)
+    for (let c = 0; c < keptFlatChildren.length; c++) {
+      kept.push({ ...keptFlatChildren[c]! })
+    }
+  }
+  return kept
+}
+
 /**
  * Pure `.d2s` binary patcher: validates all spec constraints strictly, updates `Woo!` quests,
- * `WS` waypoints, `difficultyLocation`, optional `mapSeed`, and inventory items, and re-encodes
- * via `writeD2sSave113c` with verified size (`0x08`) and rotating-add checksum (`0x0C`).
+ * `WS` waypoints, `difficultyLocation`, optional `progression`/`statusFlags`/`mapSeed`, and
+ * inventory items, and re-encodes via `writeD2sSave113c` with verified size (`0x08`) and
+ * rotating-add checksum (`0x0C`).
  */
 export function buildPrereqSaveBytes(
   baseBytes: Uint8Array,
@@ -1117,11 +1593,41 @@ export function buildPrereqSaveBytes(
     )
   }
 
+  const effectiveStatusFlags =
+    validated.statusFlags !== undefined ? validated.statusFlags : base.statusFlags
+  const isExpansion = (effectiveStatusFlags & 0x20) !== 0
+  const effectiveProgression =
+    validated.progression !== undefined ? validated.progression : base.progression
+
+  if (!isExpansion) {
+    if (validated.charClass > 4) {
+      throw new RangeError(
+        `Classic save (statusFlags=0x${effectiveStatusFlags.toString(16)}) cannot use expansion classId=${String(validated.charClass)}`,
+      )
+    }
+    if (validated.act > 3) {
+      throw new RangeError(
+        `Classic save (statusFlags=0x${effectiveStatusFlags.toString(16)}) cannot start in Act 5 (act=${String(validated.act)})`,
+      )
+    }
+    if (effectiveProgression > 12) {
+      throw new RangeError(
+        `Classic save (statusFlags=0x${effectiveStatusFlags.toString(16)}) cannot have progression=${String(effectiveProgression)} (expected 0..12; Classic has 4 acts per difficulty)`,
+      )
+    }
+  }
+
   // Validate and deduplicate waypoint indices strictly against WAYPOINT_AREA_IDS_113C.
   const wpSet = new Set<number>()
   for (let i = 0; i < validated.unlockWaypointAreaIds.length; i++) {
     const areaId = validated.unlockWaypointAreaIds[i]!
-    wpSet.add(requireWaypointIndexForAreaId113c(areaId))
+    const wpIdx = requireWaypointIndexForAreaId113c(areaId)
+    if (!isExpansion && wpIdx >= ACT5_FIRST_WP_INDEX) {
+      throw new RangeError(
+        `Classic save cannot unlock Act 5 waypoint areaId=${String(areaId)} (wpIdx=${String(wpIdx)})`,
+      )
+    }
+    wpSet.add(wpIdx)
   }
   const expectedWaypointIndices = Array.from(wpSet).sort((a, b) => a - b)
 
@@ -1130,6 +1636,16 @@ export function buildPrereqSaveBytes(
     waypointsRaw.set(base.waypointsRaw)
   } else {
     waypointsRaw.set(createDefaultWaypointData())
+  }
+  if (!isExpansion) {
+    // Scrub Act 5 waypoints (indices 30..38) across all 3 difficulties for Classic saves.
+    for (let d = 0; d < 3; d++) {
+      const slot = 8 + d * 24
+      for (let wpIdx = ACT5_FIRST_WP_INDEX; wpIdx < WAYPOINT_AREA_IDS_113C.length; wpIdx++) {
+        const byteOff = slot + 2 + (wpIdx >> 3)
+        waypointsRaw[byteOff] = waypointsRaw[byteOff]! & ~(1 << (wpIdx & 7))
+      }
+    }
   }
   const wpSlotBase = 8 + validated.difficulty * 24
   waypointsRaw.fill(0, wpSlotBase, wpSlotBase + 24)
@@ -1150,6 +1666,31 @@ export function buildPrereqSaveBytes(
     questsRaw.set(createDefaultQuestData())
   }
   const qView = new DataView(questsRaw.buffer, questsRaw.byteOffset, questsRaw.byteLength)
+  if (!isExpansion) {
+    // Scrub Act 5 quest words across all 3 difficulties for Classic saves.
+    for (let d = 0; d < 3; d++) {
+      const dBase = 10 + d * 96
+      for (let k = 0; k < ACT5_QUEST_WORDS_TO_SCRUB.length; k++) {
+        qView.setUint16(dBase + ACT5_QUEST_WORDS_TO_SCRUB[k]! * 2, 0, true)
+      }
+    }
+  }
+  if (validated.questWordsByDifficulty !== undefined) {
+    for (const d of [0, 1, 2] as const) {
+      const perDiff = validated.questWordsByDifficulty[d]
+      if (perDiff === undefined) continue
+      const dBase = 10 + d * 96
+      for (const [k, wordVal] of Object.entries(perDiff)) {
+        const wIdx = Number(k)
+        if (!isExpansion && ACT5_QUEST_WORDS_TO_SCRUB.includes(wIdx) && wordVal !== 0) {
+          throw new RangeError(
+            `Classic save cannot set non-zero Act 5 quest word ${String(wIdx)}=0x${wordVal.toString(16)} in questWordsByDifficulty["${String(d)}"]`,
+          )
+        }
+        qView.setUint16(dBase + wIdx * 2, wordVal, true)
+      }
+    }
+  }
   const qDiffBase = 10 + validated.difficulty * 96
   const expectedQuestWordsRaw: Record<number, number> = {}
   const expectedQuestWordsNormalized: Record<number, number> = {}
@@ -1165,6 +1706,11 @@ export function buildPrereqSaveBytes(
     const entry = questEntries[i]!
     const wIdx = Number(entry[0])
     const wordVal = entry[1]!
+    if (!isExpansion && ACT5_QUEST_WORDS_TO_SCRUB.includes(wIdx) && wordVal !== 0) {
+      throw new RangeError(
+        `Classic save cannot set non-zero Act 5 quest word ${String(wIdx)}=0x${wordVal.toString(16)}`,
+      )
+    }
     qView.setUint16(qDiffBase + wIdx * 2, wordVal, true)
     expectedQuestWordsRaw[wIdx] = wordVal
     expectedQuestWordsNormalized[wIdx] = normalizeQuestWordForLoad113c(wIdx, wordVal)
@@ -1174,7 +1720,11 @@ export function buildPrereqSaveBytes(
   const difficultyLocation = new Uint8Array(3)
   difficultyLocation.set(base.difficultyLocation.subarray(0, 3))
   for (let d = 0; d < 3; d++) {
-    difficultyLocation[d] = difficultyLocation[d]! & 0x7f
+    let actNibble = difficultyLocation[d]! & 0x07
+    if (!isExpansion && actNibble > 3) {
+      actNibble = 0
+    }
+    difficultyLocation[d] = actNibble
   }
   difficultyLocation[validated.difficulty] = (0x80 | (validated.act & 0x07)) & 0xff
 
@@ -1182,13 +1732,19 @@ export function buildPrereqSaveBytes(
   // `author_equip_item` never swaps occupied starter items onto the cursor; equipped items go to
   // author-save.py `oracleEquip`; inventory items are encoded directly.
   const unequipSet = new Set<number>(validated.unequip ?? [])
-  const items: D2sItemInput[] = base.items
+  const rawBaseItems: D2sItemInput[] = base.items
     .filter((it) => {
       if (unequipSet.size === 0) return true
       const isEquipped = it.container === 'equipment' || it.location === 1
       return !(isEquipped && unequipSet.has(it.bodyLoc))
     })
     .map((it) => ({ ...it }))
+  const items: D2sItemInput[] = isExpansion
+    ? rawBaseItems
+    : scrubItemsForClassic113c(rawBaseItems, tables)
+  const corpseItems: readonly D2sItemInput[] = isExpansion
+    ? base.corpseItems
+    : scrubItemsForClassic113c(base.corpseItems, tables)
   const equipSpecs: (readonly [string, number, number, number])[] = []
   if (validated.items !== undefined) {
     for (let i = 0; i < validated.items.length; i++) {
@@ -1196,6 +1752,16 @@ export function buildPrereqSaveBytes(
       const code = specItem.code.trim()
       if (tables.getItemBaseMeta(code) === undefined) {
         throw new RangeError(`Unknown 1.13c item code "${specItem.code}"`)
+      }
+      if (!isExpansion && isExpansionOnlyItemCode113c(code)) {
+        throw new RangeError(
+          `Classic save cannot include expansion-only item code "${code}" (version >= 100 in 1.13c tables)`,
+        )
+      }
+      if (!isExpansion && (specItem.bodyLoc === 11 || specItem.bodyLoc === 12)) {
+        throw new RangeError(
+          `Classic save cannot equip weapon-switch slot bodyLoc=${String(specItem.bodyLoc)}`,
+        )
       }
       if (specItem.bodyLoc !== undefined) {
         equipSpecs.push([
@@ -1212,10 +1778,125 @@ export function buildPrereqSaveBytes(
   }
 
   const mapSeed = validated.mapSeed !== undefined ? validated.mapSeed : base.mapSeed
+  let merc = isExpansion
+    ? base.merc
+    : {
+        dead: false,
+        flags: 0,
+        isDead: false,
+        seed: 0,
+        guid: 0,
+        nameId: 0,
+        typeId: 0,
+        experience: 0,
+        items: [],
+      }
+  let mercItems: readonly D2sItemInput[] | undefined = isExpansion ? base.mercItems : []
+  const ironGolem = isExpansion ? base.ironGolem : null
+  if (validated.mercItems !== undefined && validated.mercItems.length > 0) {
+    if (!isExpansion) {
+      throw new RangeError('Classic save cannot include mercItems')
+    }
+    if (base.merc === undefined || base.merc.seed === 0) {
+      throw new Error('mercItems requires a base save with an existing hired mercenary (merc.seed != 0)')
+    }
+    const builtMercItems: ItemData[] = []
+    for (let i = 0; i < validated.mercItems.length; i++) {
+      const mi = validated.mercItems[i]!
+      const code = mi.code.trim()
+      const meta = tables.getItemBaseMeta(code)
+      if (meta === undefined) {
+        throw new RangeError(`Unknown 1.13c merc item code "${mi.code}"`)
+      }
+      if (meta.compactSave) {
+        throw new RangeError(`Merc item "${code}" cannot be a compact item`)
+      }
+      const bodyLoc = mi.bodyLoc!
+      const ilvl = mi.ilvl ?? validated.level ?? base.level
+      const quality = (mi.quality ?? 2) as ItemQualityLevel
+      const defense = meta.kind === 'armor' ? Math.max(1, meta.minDefense) : undefined
+      const maxDurability = meta.hasDurability ? 20 : undefined
+      const curDurability =
+        maxDurability !== undefined
+          ? mi.curDurability !== undefined
+            ? Math.max(0, Math.min(mi.curDurability, maxDurability))
+            : maxDurability
+          : undefined
+      builtMercItems.push({
+        id: asUnitId(100 + i),
+        itemId: asUnitId(100 + i),
+        opcode: 0x9c,
+        action: 0,
+        category: 0,
+        flags: ITEM_FLAG_IDENTIFIED,
+        rawFlags: ITEM_FLAG_IDENTIFIED,
+        version: 101,
+        location: 1,
+        container: 'equipment',
+        bodyLoc,
+        equippedSlot: bodyLoc,
+        gridX: 0,
+        gridY: 0,
+        storePage: 0,
+        storagePage: 0,
+        worldX: 0,
+        worldY: 0,
+        x: 0,
+        y: 0,
+        code,
+        rawCode: code.padEnd(4, ' '),
+        compact: false,
+        simple: false,
+        identified: true,
+        socketed: false,
+        ethereal: false,
+        runeword: false,
+        personalized: false,
+        isEar: false,
+        newItem: false,
+        starterItem: false,
+        broken: false,
+        inSocket: false,
+        equipped: true,
+        socketedChildCount: 0,
+        usedSockets: 0,
+        totalSockets: 0,
+        invWidth: meta.invWidth,
+        invHeight: meta.invHeight,
+        guid: deterministicItemGuid(code.padEnd(4, ' '), 1000 + i),
+        ilvl,
+        quality,
+        ...(defense !== undefined ? { defense } : {}),
+        ...(maxDurability !== undefined
+          ? { maxDurability, curDurability: curDurability!, durability: curDurability! }
+          : {}),
+        stats: [],
+        setBonusStats: [],
+        runewordStats: [],
+      })
+    }
+    merc = { ...base.merc, items: builtMercItems }
+    mercItems = builtMercItems
+  }
+
+  const targetCharName = validated.charName ?? CANONICAL_ORACLE_CHAR_NAME
   const bytes = writeD2sSave113c(
     {
       ...base,
-      name: CANONICAL_ORACLE_CHAR_NAME,
+      name: targetCharName,
+      statusFlags: effectiveStatusFlags,
+      isExpansion,
+      isHardcore: (effectiveStatusFlags & 0x04) !== 0,
+      isDead: (effectiveStatusFlags & 0x08) !== 0,
+      progression: effectiveProgression,
+      ...(isExpansion
+        ? {}
+        : {
+            activeWeapon: 0,
+            altLeftSkill: 0,
+            altRightSkill: 0,
+            leftRightSkills: [base.leftSkill, base.rightSkill, 0, 0] as const,
+          }),
       activeDifficulty: validated.difficulty,
       activeAct: validated.act,
       difficultyLocation,
@@ -1225,6 +1906,11 @@ export function buildPrereqSaveBytes(
       waypoints: undefined,
       waypointsRaw,
       items,
+      corpseItems,
+      ironGolem,
+      ironGolemItem: ironGolem,
+      ...(merc !== undefined ? { merc } : {}),
+      ...(mercItems !== undefined ? { mercItems } : {}),
     },
     tables,
   )
@@ -1272,7 +1958,7 @@ export function writeBackSaveViaAuthorSave(
       base: prePath,
       difficulty: spec.difficulty,
       seed: spec.mapSeed ?? DEFAULT_VERIFY_SEED,
-      charName: CANONICAL_ORACLE_CHAR_NAME,
+      charName: spec.charName ?? CANONICAL_ORACLE_CHAR_NAME,
     }
     if (targetExp !== undefined) {
       authorSpec.exp = targetExp
@@ -1331,6 +2017,7 @@ function assertItemsPresentInSave(
     readonly maxDurability?: number | undefined
     readonly quality?: number | undefined
     readonly quantity?: number | undefined
+    readonly uniqueItemId?: number | undefined
   }[],
   expectedItems: readonly PrereqSaveItemSpec[],
   contextLabel: string,
@@ -1346,6 +2033,7 @@ function assertItemsPresentInSave(
       if (it.code.trim() !== reqCode) continue
       if (req.bodyLoc !== undefined && it.bodyLoc !== req.bodyLoc) continue
       if (req.quality !== undefined && !it.compact && it.quality !== req.quality) continue
+      if (req.uniqueItemId !== undefined && !it.compact && it.uniqueItemId !== req.uniqueItemId) continue
       if (req.quantity !== undefined && it.quantity !== req.quantity) continue
       if (req.identified !== undefined && !it.compact && it.identified !== req.identified) continue
       if (req.totalSockets !== undefined && !it.compact && it.totalSockets !== req.totalSockets) {
@@ -1373,11 +2061,24 @@ function assertItemsPresentInSave(
 /** Verify post-writeback `.d2s` matches expected character, waypoints, normalized quest words, and items. */
 export function assertSaveMatchesSpecPostWriteback(
   finalParsed: D2sDecodedCharacterSave,
-  spec: Pick<PrereqSaveSpec, 'charClass' | 'difficulty' | 'act' | 'level' | 'items'>,
+  spec: Pick<
+    PrereqSaveSpec,
+    | 'charName'
+    | 'charClass'
+    | 'difficulty'
+    | 'act'
+    | 'level'
+    | 'progression'
+    | 'statusFlags'
+    | 'questWordsByDifficulty'
+    | 'items'
+    | 'mercItems'
+  >,
   built: Pick<BuiltPrereqSaveBytes, 'expectedWaypointIndices' | 'expectedQuestWordsNormalized'>,
 ): void {
-  if (finalParsed.name !== CANONICAL_ORACLE_CHAR_NAME) {
-    throw new Error(`Post-writeback charName="${finalParsed.name}" (expected "${CANONICAL_ORACLE_CHAR_NAME}")`)
+  const expectedName = spec.charName ?? CANONICAL_ORACLE_CHAR_NAME
+  if (finalParsed.name !== expectedName) {
+    throw new Error(`Post-writeback charName="${finalParsed.name}" (expected "${expectedName}")`)
   }
   if (finalParsed.classId !== spec.charClass) {
     throw new Error(
@@ -1392,6 +2093,16 @@ export function assertSaveMatchesSpecPostWriteback(
   if (finalParsed.activeAct !== spec.act) {
     throw new Error(
       `Post-writeback activeAct=${String(finalParsed.activeAct)} (expected ${String(spec.act)})`,
+    )
+  }
+  if (spec.progression !== undefined && finalParsed.progression !== spec.progression) {
+    throw new Error(
+      `Post-writeback progression=${String(finalParsed.progression)} (expected ${String(spec.progression)})`,
+    )
+  }
+  if (spec.statusFlags !== undefined && finalParsed.statusFlags !== spec.statusFlags) {
+    throw new Error(
+      `Post-writeback statusFlags=0x${finalParsed.statusFlags.toString(16)} (expected 0x${spec.statusFlags.toString(16)})`,
     )
   }
   if (spec.level !== undefined && finalParsed.level < spec.level) {
@@ -1419,9 +2130,30 @@ export function assertSaveMatchesSpecPostWriteback(
       )
     }
   }
+  if (spec.questWordsByDifficulty !== undefined) {
+    for (const d of [0, 1, 2] as const) {
+      if (d === spec.difficulty) continue
+      const perDiff = spec.questWordsByDifficulty[d]
+      if (perDiff === undefined) continue
+      const diffQuests = finalParsed.quests[d]
+      for (const [k, rawWord] of Object.entries(perDiff)) {
+        const wIdx = Number(k)
+        const expected = normalizeQuestWordForLoad113c(wIdx, rawWord)
+        const actual = diffQuests[wIdx] ?? 0
+        if (actual !== expected) {
+          throw new Error(
+            `Post-writeback difficulty=${String(d)} quest word ${String(wIdx)} mismatch: actual=0x${actual.toString(16)} expected=0x${expected.toString(16)}`,
+          )
+        }
+      }
+    }
+  }
 
   if (spec.items !== undefined) {
     assertItemsPresentInSave(finalParsed.items, spec.items, 'Post-writeback save')
+  }
+  if (spec.mercItems !== undefined) {
+    assertItemsPresentInSave(finalParsed.mercItems ?? [], spec.mercItems, 'Post-writeback save mercItems')
   }
 }
 
@@ -1732,7 +2464,12 @@ interface OracleTraceRow {
  */
 export async function verifySaveOnHeadlessDll(
   savePath: string,
-  expectedSpec?: Partial<Pick<PrereqSaveSpec, 'difficulty' | 'unlockWaypointAreaIds' | 'questWords' | 'items'>>,
+  expectedSpec?: Partial<
+    Pick<
+      PrereqSaveSpec,
+      'difficulty' | 'progression' | 'statusFlags' | 'unlockWaypointAreaIds' | 'questWords' | 'items'
+    >
+  >,
   options: {
     readonly repoRoot?: string | undefined
     readonly tilesDir?: string | undefined
@@ -1758,6 +2495,22 @@ export async function verifySaveOnHeadlessDll(
       `verifySaveOnHeadlessDll: activeDifficulty=${String(parsed.activeDifficulty)} does not match expected difficulty=${String(validatedExpected.difficulty)} for ${saveAbs}`,
     )
   }
+  if (
+    validatedExpected?.progression !== undefined &&
+    parsed.progression !== validatedExpected.progression
+  ) {
+    throw new Error(
+      `verifySaveOnHeadlessDll: progression=${String(parsed.progression)} does not match expected progression=${String(validatedExpected.progression)} for ${saveAbs}`,
+    )
+  }
+  if (
+    validatedExpected?.statusFlags !== undefined &&
+    parsed.statusFlags !== validatedExpected.statusFlags
+  ) {
+    throw new Error(
+      `verifySaveOnHeadlessDll: statusFlags=0x${parsed.statusFlags.toString(16)} does not match expected statusFlags=0x${validatedExpected.statusFlags.toString(16)} for ${saveAbs}`,
+    )
+  }
   if (validatedExpected?.items !== undefined) {
     for (let i = 0; i < validatedExpected.items.length; i++) {
       const code = validatedExpected.items[i]!.code.trim()
@@ -1766,6 +2519,13 @@ export async function verifySaveOnHeadlessDll(
       }
     }
     assertItemsPresentInSave(parsed.items, validatedExpected.items, `verifySaveOnHeadlessDll (${saveAbs})`)
+  }
+  if (validatedExpected?.mercItems !== undefined) {
+    assertItemsPresentInSave(
+      parsed.mercItems ?? [],
+      validatedExpected.mercItems,
+      `verifySaveOnHeadlessDll mercItems (${saveAbs})`,
+    )
   }
   const savedWaypointIndices = readUnlockedWaypointIndices113c(parsed, parsed.activeDifficulty)
   const loadedWaypointIndices = readLoadedWaypointIndices113c(parsed, parsed.activeDifficulty)
@@ -1876,6 +2636,7 @@ export async function verifySaveOnHeadlessDll(
         oracleText,
         rec.bundle.d2cap,
         rec.bundle.scenario.frames,
+        { expectedQueue0: oracleQueue0InputsFromScenario(rec.bundle.scenario) },
       )
       const probeForContext = createUnitStateProbe(oracleText)
       replayPlayRecording113c(rec.bundle, {
@@ -1923,11 +2684,17 @@ export async function verifySaveOnHeadlessDll(
       )
     }
 
-    const cmp = compareOracleWithRecording(oracleText, rec.bundle.d2cap, rec.bundle.scenario.frames)
+    const cmp = compareOracleWithRecording(oracleText, rec.bundle.d2cap, rec.bundle.scenario.frames, {
+      expectedQueue0: oracleQueue0InputsFromScenario(rec.bundle.scenario),
+    })
     if (cmp.firstDivergence !== null) {
       throw new Error(
         `S2C packet divergence on ${saveAbs} at F${String(cmp.firstDivergence.frame)}: oracle=${JSON.stringify(cmp.firstDivergence.oracle)} ts=${JSON.stringify(cmp.firstDivergence.recording)}`,
       )
+    }
+    const strictViolations = strictLockstepViolations(cmp)
+    if (strictViolations.length > 0) {
+      throw new Error(`Real DLL lockstep rejected on ${saveAbs}: ${strictViolations.join('; ')}`)
     }
 
     const probe = createUnitStateProbe(oracleText)

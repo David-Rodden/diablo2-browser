@@ -38,6 +38,13 @@ import {
   D2COMMON_SGPT_DATATABLES_VA_113C,
   D2CommonAssertError,
 } from '../common/inline-helpers.ts'
+import {
+  PATH_AllocDynamicPath113c,
+  PATH_FreeDynamicPath113c,
+  PATH_RemoveUnitCollisionFootprint113c,
+  PATH_SetCollisionMask113c,
+  PATH_SetUnitCollisionPattern113c,
+} from '../common/path.ts'
 import { STATES_CheckStateMask33OnUnit113c } from '../common/statlist.ts'
 import {
   DATATBLS_GetObjectsTxtRecord113c,
@@ -45,7 +52,7 @@ import {
   UNITROOM_ClearUnitRoom113c,
   UNITROOM_RefreshUnit113c,
   UNITS_GetRoom113c,
-  UNITS_SetUnitAnimMode113c,
+  UNITS_SetPathRoomRefreshFlag113c,
 } from '../common/unit.ts'
 import type { Memory113c } from '../mem/sparse-memory.ts'
 import { seedRoll } from '../prng.ts'
@@ -90,6 +97,8 @@ import {
   SUNIT_SetMonsterAlignmentState113c,
   type RegpopSpawnHooks113c,
 } from './regpop-spawn-113c.ts'
+import { SUNIT_PlaceUnitAtRoomAndCoords_6FD00D00_113c } from './k2-w5b7-113c.ts'
+import { UNITS_ChangeAnimMode113c } from './monster-events.ts'
 import { OBJECTS_PopulateRoom113c, type ObjectsPopulateCallees113c } from './objects-populate-113c.ts'
 import {
   CLIENTS_GetPlayerUnit113c,
@@ -361,8 +370,15 @@ function relocateSavedUnitToRoom113c(
   posX: number,
   posY: number,
 ): void {
-  void pGame
   if (pUnit === 0 || pRoom === 0) return
+  const nLevelId = DUNGEON_GetLevelIdFromRoom113c(m, pRoom)
+  const nAct = DRLG_GetActNoFromLevelId113c(m, nLevelId) & 0xff
+  m.setU8((pUnit + 0x18) >>> 0, nAct)
+  if (pGame !== 0) {
+    m.setU32((pUnit + 0x1c) >>> 0, m.u32((pGame + 0xbc + nAct * 4) >>> 0))
+  }
+  m.setU32((pUnit + 0xc8) >>> 0, (m.u32((pUnit + 0xc8) >>> 0) & ~0x100) >>> 0)
+
   const oldRoom = UNITS_GetRoom113c(m, pUnit) >>> 0
   if (oldRoom !== 0 && oldRoom !== (pRoom >>> 0)) {
     let prev = 0
@@ -383,8 +399,33 @@ function relocateSavedUnitToRoom113c(
   }
 
   const uType = m.u32(pUnit) >>> 0
+  if (uType === 0) {
+    // D2Game:0x6FC4016A -> call 0x6FD00D00 (`SUNIT_PlaceUnitAtRoomAndCoords`).
+    if (pGame !== 0) {
+      SUNIT_PlaceUnitAtRoomAndCoords_6FD00D00_113c(m, posY, pRoom, pUnit, pGame, posX)
+      return
+    }
+    const oldPath = m.u32((pUnit + 0x2c) >>> 0) >>> 0
+    if (oldPath !== 0) {
+      PATH_FreeDynamicPath113c(m, 0, oldPath)
+      m.setU32((pUnit + 0x2c) >>> 0, 0)
+    }
+    PATH_AllocDynamicPath113c(m, 0, pRoom, posX, posY, pUnit, 0)
+    const curMode = m.u32((pUnit + 0x10) >>> 0) >>> 0
+    if (curMode === 0x11 || curMode === 0) {
+      PATH_RemoveUnitCollisionFootprint113c(m, pUnit, 1)
+      PATH_SetUnitCollisionPattern113c(m, pUnit, 5)
+      PATH_SetCollisionMask113c(m, m.u32((pUnit + 0x2c) >>> 0), 0x8000)
+    }
+    if (UNITS_GetRoom113c(m, pUnit) !== 0) {
+      UNITROOM_RefreshUnit113c(m, pUnit)
+    }
+    UNITS_SetPathRoomRefreshFlag113c(m, pUnit, 1)
+    return
+  }
+
   let pPath = m.u32((pUnit + 0x2c) >>> 0) >>> 0
-  if (uType === 0 || uType === 1 || uType === 3) {
+  if (uType === 1 || uType === 3) {
     if (pPath === 0) {
       pPath = m.alloc(0x200) >>> 0
       m.setU32((pUnit + 0x2c) >>> 0, pPath)
@@ -411,7 +452,10 @@ function relocateSavedUnitToRoom113c(
     m.setU32((pUnit + 0xe8) >>> 0, m.u32((pRoom + 0x74) >>> 0) >>> 0)
     m.setU32((pRoom + 0x74) >>> 0, pUnit >>> 0)
   }
-  UNITROOM_RefreshUnit113c(m, pUnit)
+  if (UNITS_GetRoom113c(m, pUnit) !== 0) {
+    UNITROOM_RefreshUnit113c(m, pUnit)
+  }
+  UNITS_SetPathRoomRefreshFlag113c(m, pUnit, 1)
 }
 
 function freeMemNodeAct113c(m: Memory113c, ptr: number): void {
@@ -530,7 +574,9 @@ export function ROOM_RefreshUnitsAndLoadSaved113c(
           if (animMode !== 0x11) {
             throw new Error('ROOM_RefreshUnitsAndLoadSaved113c: player corpse animMode != 0x11 (line 343)')
           }
-          UNITS_SetUnitAnimMode113c(m, pExisting, 0x11)
+          // D2Game:0x6FC401A7..0x6FC401AA: `D2Common.#11090 UNITS_ChangeAnimMode(pExisting, 0x11)`
+          // (`0x6FD83920`; sets `dwAnimMode = 0x11` and `dwFlags |= 0x01`).
+          UNITS_ChangeAnimMode113c(m, pExisting, 0x11)
         } else if (unitType === 2) {
           const pObjData = m.u32((pExisting + 0x14) >>> 0) >>> 0
           if (pObjData !== 0) {

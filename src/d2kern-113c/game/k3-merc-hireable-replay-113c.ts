@@ -269,6 +269,7 @@ export function hydrateMercHireableSnapshotStateK3_113c(
       m.setU32((pHydratedInv + 0x04) >>> 0, m.u32((pGame + 0x1c) >>> 0))
       m.setU32((pHydratedInv + 0x08) >>> 0, pMon >>> 0)
       m.setU32((pHydratedInv + 0x1c) >>> 0, 0xffffffff)
+      m.setU32((pHydratedInv + 0x24) >>> 0, m.u32((pMon + 0x0c) >>> 0))
       m.setU32((pMon + 0x60) >>> 0, pHydratedInv)
     }
     const pSkills = m.u32((pMon + 0xa8) >>> 0) >>> 0
@@ -334,6 +335,8 @@ export function hydrateMercHireableSnapshotStateK3_113c(
           k3MercHeapPtr = (pTmpInv + 0x40) >>> 0
           m.fill(pTmpInv, 0x40, 0)
           m.setU32(pTmpInv, 0x01020304)
+          m.setU32((pTmpInv + 0x08) >>> 0, pMon >>> 0)
+          m.setU32((pTmpInv + 0x24) >>> 0, m.u32((pMon + 0x0c) >>> 0))
           m.setU32((pMon + 0x60) >>> 0, pTmpInv)
           try {
             ITEMS_BroadcastUnitInventoryCommandFlags_6FCBBB10_113c(sm, 0, pGame, pMon, pClient)

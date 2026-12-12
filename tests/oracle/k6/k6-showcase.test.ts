@@ -96,7 +96,9 @@ describe('[K6] Interactive Visual Showcase Backend & Route Wiring', () => {
     }
     const root = resolve(REPO_ROOT, 'tests/fixtures/oracle')
     for (const sub of readdirSync(root)) {
-      if (sub === 'k1' || sub === 'k3' || sub === 'k4' || sub.startsWith('k6')) walk(join(root, sub))
+      if (sub === 'k1' || sub === 'k3' || sub === 'k4' || sub.startsWith('k6') || sub === 'k9-coverage') {
+        walk(join(root, sub))
+      }
     }
     expect(coverageFiles).toBeGreaterThanOrEqual(23)
     return { inventory, scenario }

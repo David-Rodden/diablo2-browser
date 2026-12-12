@@ -292,7 +292,7 @@ describe('[#2037] Single-Player play recorder', () => {
         `{"frame":9,"s2c":${JSON.stringify(f9)}}`,
         '{"frame":10,"s2c":[]}',
       ].join('\n')
-    const ok = compareOracleWithRecording(oracle(['8a01', '6701']), cap, 10)
+    const ok = compareOracleWithRecording(oracle(['8a01', '6701']), cap, 10, { legacyInFrameOnlyTrace: true })
     expect(ok.firstDivergence).toBeNull()
     expect(ok.framesCompared).toBe(8)
     expect(ok.matchingFrames).toBe(8)
@@ -302,10 +302,10 @@ describe('[#2037] Single-Player play recorder', () => {
     expect(ok.joinOraclePacketsMissingFromRecording).toBe(1)
 
     // Order matters, bytes matter, and a short trace is an explicit error.
-    expect(compareOracleWithRecording(oracle(['6701', '8a01']), cap, 10).firstDivergence?.frame).toBe(9)
-    expect(compareOracleWithRecording(oracle(['8a01', '6702']), cap, 10).firstDivergence?.frame).toBe(9)
-    expect(compareOracleWithRecording(oracle(['8a01']), cap, 10).matchingFrames).toBe(7)
-    expect(() => compareOracleWithRecording(oracle(['8a01', '6701']), cap, 11)).toThrow(/no frame 11/)
+    expect(compareOracleWithRecording(oracle(['6701', '8a01']), cap, 10, { legacyInFrameOnlyTrace: true }).firstDivergence?.frame).toBe(9)
+    expect(compareOracleWithRecording(oracle(['8a01', '6702']), cap, 10, { legacyInFrameOnlyTrace: true }).firstDivergence?.frame).toBe(9)
+    expect(compareOracleWithRecording(oracle(['8a01']), cap, 10, { legacyInFrameOnlyTrace: true }).matchingFrames).toBe(7)
+    expect(() => compareOracleWithRecording(oracle(['8a01', '6701']), cap, 11, { legacyInFrameOnlyTrace: true })).toThrow(/no frame 11/)
   })
 
   it('parsePlayRecordingBundle113c and helpers reject malformed input explicitly', () => {

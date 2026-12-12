@@ -152,7 +152,10 @@ import {
   SKILLS_DeductFromStatPool113c,
   SUNIT_GetOwnerUnit113c,
 } from './k2-sunit-spawn-w1-113c.ts'
-import { SKILLS_DispatchSrvDoFunc_6FCBE420_113c } from './k2-w2b4-113c.ts'
+import {
+  SKILLS_DispatchSrvDoFunc_6FCBE420_113c,
+  type K2W2B4Hooks113c,
+} from './k2-w2b4-113c.ts'
 import {
   ARENA_CheckFlagBit8_6FCD2620_113c,
   ARENA_GetModeByte_6FCD22D0_113c,
@@ -588,6 +591,8 @@ export function MISSILE_SrvDo_PeriodicSrvDoFunc_6FC60E10_113c(
   m: D2KernMemory113c,
   pGame: number,
   pMissile: number,
+  w2b4Hooks?: K2W2B4Hooks113c,
+  meleeDotHooks?: K2GapMeleeDotHooks113c,
 ): number {
   hitD2GameVa113c(0x6FC60E10)
   if (pMissile === 0) {
@@ -615,9 +620,10 @@ export function MISSILE_SrvDo_PeriodicSrvDoFunc_6FC60E10_113c(
       pMissile,
       nSkillId,
       nLevel,
+      w2b4Hooks,
     )
   }
-  return MISSILE_SrvDo01_LinearProjectile113c(m, pMissile, pGame) | 0
+  return MISSILE_SrvDo01_LinearProjectile113c(m, pMissile, pGame, meleeDotHooks) | 0
 }
 
 /**

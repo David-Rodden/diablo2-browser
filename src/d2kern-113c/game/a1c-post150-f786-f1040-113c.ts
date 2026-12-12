@@ -183,9 +183,11 @@ import {
   SKILLS_RollAuraStateToHitAndAllocCombat_6FC64AC0_113c,
   SKILLS_TransferGolemDamageToOwnerLife_6FC6E500_113c,
 } from './k2-w3b4-113c.ts';
+import { MISSILES_GetTxtRecordFast113c } from './k2-gap-melee-dot-113c.ts';
 import {
   SKILLS_ConsumeEquippedItemSkillCharge_6FCBF4A0_113c,
   SKILLS_EnsurePlayerWeaponOrQuiverQuantity_6FCBEB80_113c,
+  SKILLS_GetUnitTargetOrFirstPathCoords_6FCBFA30_113c,
 } from './k2-w4b6-113c.ts';
 import {
   ITEMMODS_ApplyAttackerTakesDamage_6FCCD6C0_113c,
@@ -207,6 +209,7 @@ import {
 } from './k2-w5b3-113c.ts';
 import {
   SKILLS_CreateDirectionalProjectileWithToHitAndAmmo_6FCC28F0_113c,
+  SKILLS_CreateProjectileAtOffsetWithAmmoCheck_6FCC1880_113c,
   SKILLS_SrvDo_ExecuteEventsAndTargetRadialDamage_6FCB3340_113c,
   SKILLS_SrvDo_SpawnChargedProjectileAtTarget_6FCB2230_113c,
 } from './k2-w6b2-113c.ts';
@@ -2148,20 +2151,19 @@ export function SKILLS_ExecuteSkillDoFunc113c(
   ) {
     return 0;
   }
+  // D2Game:0x6FCC1AF9..0x6FCC1B36: read wSrvDoFunc (+0x2e), override with wItemEffect (+0x16a)
+  // when both bCheckItem (arg5) and bUseAltFunc (arg6) are non-zero and wItemEffect > 1.
+  // Never fall back to +0x0a/+0x0c (those are Skills.txt flag bytes; e.g. Fire Ball #47 has
+  // wSrvDoFunc=0, wSrvMissile=62, and +0x0c=1 which would erroneously dispatch Attack).
   const srvDoFunc2e = (m.u16(pSkillsTxt + 0x2e) << 16) >> 16;
-  let wDoFuncIdx =
-    srvDoFunc2e !== 0
-      ? srvDoFunc2e
-      : bUseAltFunc !== 0
-        ? (m.u16(pSkillsTxt + 0x0c) << 16) >> 16
-        : (m.u16(pSkillsTxt + 0x0a) << 16) >> 16;
-  if (srvDoFunc2e !== 0 && bUseAltFunc !== 0 && bCheckItem !== 0) {
+  let wDoFuncIdx = srvDoFunc2e;
+  if (bUseAltFunc !== 0 && bCheckItem !== 0) {
     const itemEffect = (m.u16(pSkillsTxt + 0x16a) << 16) >> 16;
     if (itemEffect > 1) {
       wDoFuncIdx = itemEffect;
     }
   }
-  let doResult = 1;
+  let doResult = 0;
   if (wDoFuncIdx > 0 && wDoFuncIdx < 0xbf) {
     if (wDoFuncIdx === 1) {
       doResult = SrvDoFunc_001_Attack113c(m, pGame, pUnit, nSkillId, effLevel, combatHooks);
@@ -2171,38 +2173,126 @@ export function SKILLS_ExecuteSkillDoFunc113c(
       doResult = SrvDoFunc_065_AuraRadialStatBuff113c(m, pGame, pUnit, nSkillId, effLevel);
     } else if (onSrvDoFunc !== undefined) {
       doResult = onSrvDoFunc(wDoFuncIdx, nSkillId, effLevel);
+    } else {
+      doResult = 1;
     }
+  }
+  // D2Game:0x6FCC1B3A..0x6FCC1C3D: validate Skills.txt->wSrvMissile (+0x46) via 0x6FC21250;
+  // when valid, set doResult = 1 (0x6FCC1C10/0x6FCC1C35) so the caller / cost tail runs
+  // (0x6FCBF850 mana consume, 0x6FCC1790 decquant). Spawn the missile here for triggered/item-cast
+  // calls (`bConsumeMana === 0 && bCheckItem !== 0`, e.g. 0x6FD114F0 -> Fire Ball #47 -> missile 62);
+  // active casts (`bConsumeMana !== 0`) via SKILLS_DoUsedSkillActionK3_113c spawn wSrvMissile
+  // directly before calling SKILLS_DoUsedSkillAction113c.
+  const wSrvMissile = (m.u16((pSkillsTxt + 0x46) >>> 0) << 16) >> 16;
+  let pMissilesTxt = 0;
+  if (wSrvMissile >= 0) {
+    try {
+      pMissilesTxt = MISSILES_GetTxtRecordFast113c(m, wSrvMissile) >>> 0;
+    } catch {
+      pMissilesTxt = 0;
+    }
+  }
+  if (pMissilesTxt !== 0) {
+    if (bConsumeMana === 0 && bCheckItem !== 0) {
+      m.setU32((pUnit + 0xc4) >>> 0, (m.u32((pUnit + 0xc4) >>> 0) | 0x40) >>> 0);
+      let offX = 0;
+      let offY = 0;
+      let dstX = 0;
+      let dstY = 0;
+      if (bUseAltFunc !== 0) {
+        const sp = a1cPost150AttackStackPtr;
+        a1cPost150AttackStackPtr = (sp + 0x10) >>> 0;
+        try {
+          m.setU32(sp, 0);
+          m.setU32((sp + 4) >>> 0, 0);
+          SKILLS_GetUnitTargetOrFirstPathCoords_6FCBFA30_113c(
+            m as SparseMemory113c,
+            pUnit,
+            pGame,
+            sp,
+            (sp + 4) >>> 0,
+          );
+          const tx = m.u32(sp) | 0;
+          const ty = m.u32((sp + 4) >>> 0) | 0;
+          if (tx !== 0 && ty !== 0) {
+            const ux = UNIT_GetPosX113c(m, pUnit) | 0;
+            const uy = UNIT_GetPosY113c(m, pUnit) | 0;
+            offX = (tx - ux) | 0;
+            offY = (ty - uy) | 0;
+            dstX = (tx + offX) | 0;
+            dstY = (ty + offY) | 0;
+          }
+        } finally {
+          a1cPost150AttackStackPtr = sp;
+        }
+      }
+      const flags0 = m.u8((pSkillsTxt + 0x04) >>> 0);
+      if ((flags0 & 0x02) !== 0) {
+        SKILLS_CreateProjectileAtOffsetWithAmmoCheck_6FCC1880_113c(
+          m as SparseMemory113c,
+          dstX,
+          pUnit,
+          pGame,
+          wSrvMissile,
+          nSkillId,
+          effLevel,
+          offX,
+          offY,
+          dstY,
+          0,
+        );
+      } else {
+        SKILLS_CreateDirectionalProjectileWithToHitAndAmmo_6FCC28F0_113c(
+          m as SparseMemory113c,
+          pGame,
+          wSrvMissile,
+          pUnit,
+          nSkillId,
+          effLevel,
+          offX,
+          offY,
+          dstX,
+          dstY,
+          0,
+        );
+      }
+    }
+    doResult = 1;
   }
   if (doResult === 0) {
     return 0;
   }
-  const wSrvStFunc = (m.u16(pSkillsTxt + 0x2c) << 16) >> 16;
-  if (bNoMana === 0 && (wSrvStFunc === 0 || (m.u8(pSkillsTxt + 0x08) & 0x20) !== 0)) {
-    SKILLS_ConsumeSkillManaOrCharge113c(m, pUnit, nSkillId, pGame, effLevel);
-  }
-  const delayCalc = m.u32((pSkillsTxt + 0x190) >>> 0);
-  const delay = SKILLS_EvalCalcByOffset113c(m, pUnit, delayCalc, nSkillId, effLevel);
-  if (delay > 0 && (m.u32(pUnit >>> 0) | 0) === 0) {
-    if (
-      m.u8((pSkillsTxt + 0x10) >>> 0) !== 0x12 ||
-      (m.u32((pUnit + 0x38) >>> 0) & 0xffffff00) === 0
-    ) {
-      const expireFrame = ((m.u32((pGame + 0xa8) >>> 0) | 0) + (delay | 0)) >>> 0;
-      let pStatList = STATLIST_GetStatListFromUnitAndStateMemPort113c(m, pUnit >>> 0, 0x79) >>> 0;
-      if (pStatList === 0) {
-        const dwOwnerId = m.u32((pUnit + 0x0c) >>> 0) >>> 0;
-        const dwOwnerType = m.u32(pUnit >>> 0) >>> 0;
-        pStatList = STATLIST_AllocList113c(m, 2, dwOwnerType, dwOwnerId, 0, expireFrame) >>> 0;
-        if (pStatList !== 0) {
-          STATLIST_SetState113c(m, pStatList, 0x79);
-          STATLIST_SetStatRemoveProc113c(m, pStatList, 0x6fcbf7a0);
-          STATLIST_MergeStatLists113c(m, pUnit >>> 0, pStatList, 1);
-          STATES_ToggleGfxStateFlag113c(m, pUnit >>> 0, 0x79, 1);
+  // D2Game:0x6FCC1C4B..0x6FCC1C51: arg4 (`bConsumeMana`) == 0 skips BOTH mana/charge consumption
+  // (`0x6FCBF850`) AND skill delay timer (`0x6FCBFF70`), jumping straight to `0x6FCC1CF5`.
+  if (bConsumeMana !== 0) {
+    const wSrvStFunc = (m.u16(pSkillsTxt + 0x2c) << 16) >> 16;
+    if (bNoMana === 0 && (wSrvStFunc === 0 || (m.u8(pSkillsTxt + 0x08) & 0x20) !== 0)) {
+      SKILLS_ConsumeSkillManaOrCharge113c(m, pUnit, nSkillId, pGame, effLevel);
+    }
+    const delayCalc = m.u32((pSkillsTxt + 0x190) >>> 0);
+    const delay = SKILLS_EvalCalcByOffset113c(m, pUnit, delayCalc, nSkillId, effLevel);
+    if (delay > 0 && (m.u32(pUnit >>> 0) | 0) === 0) {
+      if (
+        m.u8((pSkillsTxt + 0x10) >>> 0) !== 0x12 ||
+        (m.u32((pUnit + 0x38) >>> 0) & 0xffffff00) === 0
+      ) {
+        const expireFrame = ((m.u32((pGame + 0xa8) >>> 0) | 0) + (delay | 0)) >>> 0;
+        let pStatList = STATLIST_GetStatListFromUnitAndStateMemPort113c(m, pUnit >>> 0, 0x79) >>> 0;
+        if (pStatList === 0) {
+          const dwOwnerId = m.u32((pUnit + 0x0c) >>> 0) >>> 0;
+          const dwOwnerType = m.u32(pUnit >>> 0) >>> 0;
+          pStatList = STATLIST_AllocList113c(m, 2, dwOwnerType, dwOwnerId, 0, expireFrame) >>> 0;
+          if (pStatList !== 0) {
+            STATLIST_SetState113c(m, pStatList, 0x79);
+            STATLIST_SetStatRemoveProc113c(m, pStatList, 0x6fcbf7a0);
+            STATLIST_MergeStatLists113c(m, pUnit >>> 0, pStatList, 1);
+            STATES_ToggleGfxStateFlag113c(m, pUnit >>> 0, 0x79, 1);
+          }
         }
-      }
-      if (pStatList !== 0) {
-        STATLIST_SetExpireFrameEx113c(m, pStatList, expireFrame);
-        EVENT_SetEventFull113c(m, pGame >>> 0, pUnit >>> 0, 0x0c, expireFrame, 0, 0, 0);
+        if (pStatList !== 0) {
+          STATLIST_SetExpireFrameEx113c(m, pStatList, expireFrame);
+          EVENT_SetEventFull113c(m, pGame >>> 0, pUnit >>> 0, 0x0c, expireFrame, 0, 0, 0);
+        }
       }
     }
   }

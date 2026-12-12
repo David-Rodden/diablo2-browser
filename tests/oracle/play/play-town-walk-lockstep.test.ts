@@ -88,11 +88,15 @@ describe('[#2037] play recording vs real 1.13c DLL lockstep (Rogue Encampment wa
   it('recorded S2C stream is in exact per-frame lockstep with the real DLL from frame 3 on', () => {
     const report = compareOracleWithRecording(oracleText, bundle.d2cap, bundle.scenario.frames)
     expect(report.firstDivergence).toBeNull()
+    expect(report.s2cOutOfFrame).toBe(true)
+    expect(report.outOfFrameOraclePackets).toBe(5)
+    expect(report.droppedInvisibleRecordingPackets).toBe(0)
     expect(report.firstFrame).toBe(PLAY_RECORDING_FIRST_LOCKSTEP_FRAME)
     expect(report.framesCompared).toBe(599)
     expect(report.matchingFrames).toBe(599)
-    expect(report.oraclePackets).toBe(76)
-    expect(report.recordingPackets).toBe(76)
+    // 76 in-frame + 5 post-frame `0x96` WalkVerify packets (#2098 zero-drop F3+ lockstep).
+    expect(report.oraclePackets).toBe(81)
+    expect(report.recordingPackets).toBe(81)
     // Join burst (strict F2 gate, #2097): every DLL-observable frame-2 packet must be present in exact order.
     expect(report.joinOraclePackets).toBe(90)
     expect(report.joinOraclePacketsMissingFromRecording).toBe(0)
@@ -100,7 +104,7 @@ describe('[#2037] play recording vs real 1.13c DLL lockstep (Rogue Encampment wa
     expect(report.joinOracleOrderMatches).toBe(true)
     expect(report.joinFirstOrderMismatch).toBeNull()
 
-    // Negative self-check: flipping one recorded S2C byte after the join must be detected.
+    // Negative self-check 1: flipping one in-frame recorded S2C byte after the join must be detected.
     const lines = bundle.d2cap.trimEnd().split('\n')
     const idx = lines.findIndex((l) => l.includes('"dir":"s2c"') && l.includes('"hex":"8a'))
     expect(idx).toBeGreaterThan(0)
@@ -110,6 +114,19 @@ describe('[#2037] play recording vs real 1.13c DLL lockstep (Rogue Encampment wa
       .join('\n')
     expect(
       compareOracleWithRecording(oracleText, tampered, bundle.scenario.frames).firstDivergence,
+    ).not.toBeNull()
+
+    // Negative self-check 2 (#2098): flipping one post-frame `0x96` WalkVerify byte must be detected.
+    const idx96 = lines.findIndex((l) => l.includes('"dir":"s2c"') && l.includes('"hex":"96'))
+    expect(idx96).toBeGreaterThan(0)
+    const rec96 = JSON.parse(lines[idx96]!) as { hex: string }
+    const tampered96 = lines
+      .map((l, i) =>
+        i === idx96 ? JSON.stringify({ ...rec96, hex: `${rec96.hex.slice(0, -2)}ff` }) : l,
+      )
+      .join('\n')
+    expect(
+      compareOracleWithRecording(oracleText, tampered96, bundle.scenario.frames).firstDivergence,
     ).not.toBeNull()
   })
 

@@ -193,11 +193,22 @@ describe('[#2096] Negative & malformed boundary checks', () => {
     expect(normalizeS2cPacket113c('260500021b000000308a00')).toBe('260500021b000000308a00')
     // Odd length (25 hex chars)
     expect(normalizeS2cPacket113c('260500021b000000308a0000a')).toBe('260500021b000000308a0000a')
-    // Non-0x05 chat types (0x01 normal, 0x02 whisper, 0x04 system, 0x06 echo) keep +8..+9 intact
-    for (const chatType of ['01', '02', '04', '06', '07']) {
+    // Non-0x05/0x06 chat types (0x01 normal, 0x02 whisper, 0x04 system, 0x07) keep +8..+9 intact
+    for (const chatType of ['01', '02', '04', '07']) {
       const pkt = `26${chatType}00021b00000004aa003336393800`
       expect(normalizeS2cPacket113c(pkt), `chatType=${chatType}`).toBe(pkt)
     }
+    // 0x2606 (WhisperEcho, #2107): D2Game:0x6FCEDE9B..0x6FCEDF11 -> 0x6FCAB470 writes +0..+8
+    // and leaves ONLY byte +9 uninitialized (unread by D2Client:0x6FB5F9F0 -> 0x6FB2F780);
+    // byte +8 (bColor) and all other bytes remain strictly unmasked, and <12B/odd-len untouched.
+    expect(normalizeS2cPacket113c('260600020000000000714d70486f7374006f6d7700')).toBe(
+      '260600020000000000004d70486f7374006f6d7700',
+    )
+    expect(normalizeS2cPacket113c('260600021b00000004aa003336393800')).toBe(
+      '260600021b0000000400003336393800',
+    )
+    expect(normalizeS2cPacket113c('2606000200000000007100')).toBe('2606000200000000007100')
+    expect(normalizeS2cPacket113c('260600020000000000710000a')).toBe('260600020000000000710000a')
   })
 
   it('0x27 clamps rawCount > 8 per D2Common.#10619 while preserving byte +6, and rejects non-hex rawCount', () => {
@@ -216,6 +227,34 @@ describe('[#2096] Negative & malformed boundary checks', () => {
     const bad0g = `2701090000000gff${'01bb3412'.repeat(8)}`
     expect(normalizeS2cPacket113c(badZz)).toBe(badZz)
     expect(normalizeS2cPacket113c(bad0g)).toBe(bad0g)
+  })
+
+  it('0x16 is NOT masked (0x6FCAA44B zero-fills client chunks, so all 9*nCount+13 bytes stay strictly compared)', () => {
+    // Authentic real-DLL `PlayerPos = 1` capture (`nCount = 1`, `wLen = 22`):
+    // header 4B + 1*9B unit entry + 9B zero-filled tail (`D2Game:0x6FCAA442..0x6FCAA44B`).
+    const pkt1 = `16160001000100000087174513${'00'.repeat(9)}`
+    assertExactByteMask('0x16 nCount=1 strict (zero masks)', pkt1, new Set())
+
+    // nCount = 2 -> wLen = 31 (0x001F): every header, entry, and tail byte stays strict
+    const pkt2 = `161f0002010200000080174c13010300000096174513${'00'.repeat(9)}`
+    assertExactByteMask('0x16 nCount=2 strict (zero masks)', pkt2, new Set())
+
+    // Non-zero tail bytes are NOT zeroed out (unlike stack-residue masks)
+    const dirtyTail1 = `16160001000100000087174513${'ab'.repeat(9)}`
+    expect(normalizeS2cPacket113c(dirtyTail1)).toBe(dirtyTail1)
+    expect(normalizeS2cPacket113c(dirtyTail1)).not.toBe(normalizeS2cPacket113c(pkt1))
+  })
+
+  it('0x58 masks only uninitialized byte +6 for uiType 0x00/0x01/0x04/0x06/0x07 while keeping 0x05 and invalid subtypes strict', () => {
+    for (const uiType of ['00', '01', '04', '06', '07']) {
+      assertExactByteMask(`0x58 uiType=0x${uiType}`, `58f6000000${uiType}8d`, new Set([6]))
+    }
+    // uiType 0x05 writes and reads byte +6 (D2Game:0x6FC8E81C / D2Client:0x6FB502B0) -> unmasked!
+    assertExactByteMask('0x58 uiType=0x05', '58f60000000501', new Set())
+    // Invalid / unproven uiTypes (0x02, 0x03, 0x08) -> unmasked!
+    for (const badType of ['02', '03', '08']) {
+      assertExactByteMask(`0x58 invalid uiType=0x${badType}`, `58f6000000${badType}ab`, new Set())
+    }
   })
 
   it('0x50 leaves unknown subtypes untouched and 0x82 leaves no-NUL szName untouched', () => {
@@ -299,6 +338,12 @@ describe('[#2096] Alignment across trace-diff.ts, replay-113c.ts, and import-pla
       badSemantic: `5024009abd${'00'.repeat(10)}`,
     },
     {
+      name: '0x58 (0x00)',
+      dll: '58f6000000008d',
+      ts: '58f60000000087',
+      badSemantic: '58f70000000087',
+    },
+    {
       name: '0x82',
       dll: '82010000004f7261636c650000168f01540100007c5401000057010000',
       ts: '82010000004f7261636c65000000000000000000005401000057010000',
@@ -311,7 +356,7 @@ describe('[#2096] Alignment across trace-diff.ts, replay-113c.ts, and import-pla
       expect(normalizeLockstepPacket(p.dll), p.name).toBe(normalizeLockstepPacket(p.ts))
       expect(diffS2cFramePackets([p.dll], [p.ts]), `${p.name} diffS2cFramePackets accept`).toBeNull()
       expect(
-        compareOracleWithRecording(mkOracle([p.dll]), mkCap([p.ts]), 3).firstDivergence,
+        compareOracleWithRecording(mkOracle([p.dll]), mkCap([p.ts]), 3, { legacyInFrameOnlyTrace: true }).firstDivergence,
         `${p.name} compareOracleWithRecording accept`,
       ).toBeNull()
 
@@ -325,7 +370,7 @@ describe('[#2096] Alignment across trace-diff.ts, replay-113c.ts, and import-pla
         `${p.name} diffS2cFramePackets reject`,
       ).not.toBeNull()
       expect(
-        compareOracleWithRecording(mkOracle([p.dll]), mkCap([p.badSemantic]), 3).firstDivergence,
+        compareOracleWithRecording(mkOracle([p.dll]), mkCap([p.badSemantic]), 3, { legacyInFrameOnlyTrace: true }).firstDivergence,
         `${p.name} compareOracleWithRecording reject`,
       ).not.toBeNull()
       expect(
@@ -333,6 +378,25 @@ describe('[#2096] Alignment across trace-diff.ts, replay-113c.ts, and import-pla
         `${p.name} diffFrame113c reject`,
       ).not.toBeNull()
     }
+
+    // S2C 0x16 is unmasked across all three comparators: identical zero-tail passes, non-zero tail fails.
+    const pkt16Zero = `16160001000100000087174513${'00'.repeat(9)}`
+    const pkt16DirtyTail = `16160001000100000087174513${'ef'.repeat(9)}`
+    expect(diffS2cFramePackets([pkt16Zero], [pkt16Zero])).toBeNull()
+    expect(diffS2cFramePackets([pkt16DirtyTail], [pkt16Zero])).not.toBeNull()
+    expect(
+      compareOracleWithRecording(mkOracle([pkt16DirtyTail]), mkCap([pkt16Zero]), 3, {
+        legacyInFrameOnlyTrace: true,
+      }).firstDivergence,
+    ).not.toBeNull()
+    expect(
+      diffFrame113c(
+        { frame: 3, s2c: [pkt16DirtyTail] },
+        { frame: 3, s2c: [pkt16Zero] },
+        header,
+        'strict',
+      ),
+    ).not.toBeNull()
   })
 })
 
@@ -343,7 +407,7 @@ describe('[#2096] Narrowed 0x3E + 0x00 framing expansion vs generic concat rejec
     const expanded = expandOracle0x3eZeroTailPackets113c([pkt3e])
     expect(expanded).toEqual(['3e070422b10300', ...Array<string>(27).fill('00')])
 
-    const report = compareOracleWithRecording(mkOracle([pkt3e]), mkCap(expanded), 3)
+    const report = compareOracleWithRecording(mkOracle([pkt3e]), mkCap(expanded), 3, { legacyInFrameOnlyTrace: true })
     expect(report.firstDivergence).toBeNull()
     expect(report.matchingFrames).toBe(1)
     expect(report.oraclePackets).toBe(28)
@@ -362,16 +426,17 @@ describe('[#2096] Narrowed 0x3E + 0x00 framing expansion vs generic concat rejec
   it('rejects arbitrary non-0x3E concatenation and non-zero or malformed 0x3E tails', () => {
     // Non-0x3E concatenation MUST fail (formerly passed under `o.join('') === c.join('')`)
     expect(
-      compareOracleWithRecording(mkOracle(['0d00', '01']), mkCap(['0d0001']), 3).firstDivergence,
+      compareOracleWithRecording(mkOracle(['0d00', '01']), mkCap(['0d0001']), 3, { legacyInFrameOnlyTrace: true }).firstDivergence,
     ).not.toBeNull()
     expect(
-      compareOracleWithRecording(mkOracle(['0d0001']), mkCap(['0d00', '01']), 3).firstDivergence,
+      compareOracleWithRecording(mkOracle(['0d0001']), mkCap(['0d00', '01']), 3, { legacyInFrameOnlyTrace: true }).firstDivergence,
     ).not.toBeNull()
     expect(
       compareOracleWithRecording(
         mkOracle(['6d01000000541146128000']),
         mkCap(['6d010000005411461280', '00']),
         3,
+        { legacyInFrameOnlyTrace: true },
       ).firstDivergence,
     ).not.toBeNull()
 
@@ -383,6 +448,7 @@ describe('[#2096] Narrowed 0x3E + 0x00 framing expansion vs generic concat rejec
         mkOracle([dirtyTail3e]),
         mkCap(['3e070422b10300', ...Array<string>(26).fill('00'), '01']),
         3,
+        { legacyInFrameOnlyTrace: true },
       ).firstDivergence,
     ).not.toBeNull()
 
@@ -405,46 +471,46 @@ describe('[#2096] isOutOfFrameGoldSetAttribute multiplicity enforcement', () => 
   it('allows at most 1 unmatched out-of-frame gold stat-0x0E packet per frame (bar-combat-1 pattern)', () => {
     // 0x1E (bar-combat-1 F255/F272/F406), 0x1D, and 0x1F single out-of-frame gold packets
     expect(
-      compareOracleWithRecording(mkOracle([]), mkCap(['1e0e7506']), 3).firstDivergence,
+      compareOracleWithRecording(mkOracle([]), mkCap(['1e0e7506']), 3, { legacyInFrameOnlyTrace: true }).firstDivergence,
     ).toBeNull()
     expect(
-      compareOracleWithRecording(mkOracle([]), mkCap(['1d0e05']), 3).firstDivergence,
+      compareOracleWithRecording(mkOracle([]), mkCap(['1d0e05']), 3, { legacyInFrameOnlyTrace: true }).firstDivergence,
     ).toBeNull()
     expect(
-      compareOracleWithRecording(mkOracle([]), mkCap(['1f0e75060000']), 3).firstDivergence,
+      compareOracleWithRecording(mkOracle([]), mkCap(['1f0e75060000']), 3, { legacyInFrameOnlyTrace: true }).firstDivergence,
     ).toBeNull()
     // Uppercase hex also handled consistently
     expect(
-      compareOracleWithRecording(mkOracle([]), mkCap(['1E0E7506']), 3).firstDivergence,
+      compareOracleWithRecording(mkOracle([]), mkCap(['1E0E7506']), 3, { legacyInFrameOnlyTrace: true }).firstDivergence,
     ).toBeNull()
   })
 
   it('rejects >= 2 excess unmatched gold stat-0x0E packets on a single frame', () => {
     // 2 identical excess gold packets when oracle has 0
     expect(
-      compareOracleWithRecording(mkOracle([]), mkCap(['1e0e7506', '1e0e7506']), 3).firstDivergence,
+      compareOracleWithRecording(mkOracle([]), mkCap(['1e0e7506', '1e0e7506']), 3, { legacyInFrameOnlyTrace: true }).firstDivergence,
     ).not.toBeNull()
 
     // 2 distinct excess gold packets when oracle has 0
     expect(
-      compareOracleWithRecording(mkOracle([]), mkCap(['1e0e7506', '1e0e5508']), 3).firstDivergence,
+      compareOracleWithRecording(mkOracle([]), mkCap(['1e0e7506', '1e0e5508']), 3, { legacyInFrameOnlyTrace: true }).firstDivergence,
     ).not.toBeNull()
 
     // Mixed 0x1D + 0x1E excess gold packets when oracle has 0
     expect(
-      compareOracleWithRecording(mkOracle([]), mkCap(['1d0e05', '1e0e7506']), 3).firstDivergence,
+      compareOracleWithRecording(mkOracle([]), mkCap(['1d0e05', '1e0e7506']), 3, { legacyInFrameOnlyTrace: true }).firstDivergence,
     ).not.toBeNull()
   })
 
   it('accounts for oracle gold packets by exact multiplicity and never drops non-gold stat packets', () => {
     // 1 matched in-frame gold packet -> accepted
     expect(
-      compareOracleWithRecording(mkOracle(['1e0e7506']), mkCap(['1e0e7506']), 3).firstDivergence,
+      compareOracleWithRecording(mkOracle(['1e0e7506']), mkCap(['1e0e7506']), 3, { legacyInFrameOnlyTrace: true }).firstDivergence,
     ).toBeNull()
 
     // 1 matched in-frame + 1 legitimate post-frame out-of-frame gold packet -> accepted
     expect(
-      compareOracleWithRecording(mkOracle(['1e0e7506']), mkCap(['1e0e7506', '1e0e7506']), 3)
+      compareOracleWithRecording(mkOracle(['1e0e7506']), mkCap(['1e0e7506', '1e0e7506']), 3, { legacyInFrameOnlyTrace: true })
         .firstDivergence,
     ).toBeNull()
 
@@ -454,20 +520,21 @@ describe('[#2096] isOutOfFrameGoldSetAttribute multiplicity enforcement', () => 
         mkOracle(['1e0e7506']),
         mkCap(['1e0e7506', '1e0e7506', '1e0e7506']),
         3,
+        { legacyInFrameOnlyTrace: true },
       ).firstDivergence,
     ).not.toBeNull()
 
     // Wrong gold value compared to oracle -> REJECTED
     expect(
-      compareOracleWithRecording(mkOracle(['1e0e7506']), mkCap(['1e0e9999']), 3).firstDivergence,
+      compareOracleWithRecording(mkOracle(['1e0e7506']), mkCap(['1e0e9999']), 3, { legacyInFrameOnlyTrace: true }).firstDivergence,
     ).not.toBeNull()
 
     // Non-gold stat packet (stat 0x0F goldbank or stat 0x06 HP) MUST NOT be dropped
     expect(
-      compareOracleWithRecording(mkOracle([]), mkCap(['1e0f7506']), 3).firstDivergence,
+      compareOracleWithRecording(mkOracle([]), mkCap(['1e0f7506']), 3, { legacyInFrameOnlyTrace: true }).firstDivergence,
     ).not.toBeNull()
     expect(
-      compareOracleWithRecording(mkOracle([]), mkCap(['1d0605']), 3).firstDivergence,
+      compareOracleWithRecording(mkOracle([]), mkCap(['1d0605']), 3, { legacyInFrameOnlyTrace: true }).firstDivergence,
     ).not.toBeNull()
   })
 })

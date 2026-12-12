@@ -246,6 +246,8 @@ function createRealK2World(levelId = 2): RealK2World {
     m.setU16((pM + 0x06) >>> 0, i)
     m.setU16((pM + 0x18) >>> 0, i)
     m.setU32((pM + 0x0c) >>> 0, 0x8000)
+    // Default wVelocity = 6 at +0x32 (`D2Game@0x6FCFCC8C` skips stun when Velocity == 0)
+    m.setU16((pM + 0x32) >>> 0, 6)
     // Default nColdEffect = -50 (`0xCE` signed i8) at +0x168..+0x16A (`D2Game@0x6FCFAE5A`)
     m.setU8((pM + 0x168) >>> 0, 0xce)
     m.setU8((pM + 0x169) >>> 0, 0xce)

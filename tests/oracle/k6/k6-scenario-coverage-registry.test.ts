@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
+import { checkPlayCoverageDirectory } from '../../../tools/oracle/k6/collect-play-coverage.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../../..')
 
@@ -10,14 +11,18 @@ const MANIFEST_D2GAME_TOTAL = 3331
 const MANIFEST_D2COMMON_TOTAL = 1479
 const MANIFEST_COMBINED_TOTAL = 4810
 
-const EXPECTED_D2GAME_SCENARIO_EXECUTED = 2194
-const EXPECTED_D2COMMON_SCENARIO_EXECUTED = 1322
-const EXPECTED_D2GAME_UNREACHED_REGISTERED = 1137
-const EXPECTED_D2COMMON_UNREACHED_REGISTERED = 157
-const EXPECTED_TOTAL_UNREACHED_REGISTERED = 1294
-const EXPECTED_STRUCTURAL_COUNT = 364
-const EXPECTED_SP_REACHABLE_COUNT = 930
+const EXPECTED_D2GAME_SCENARIO_EXECUTED = 2759
+const EXPECTED_D2COMMON_SCENARIO_EXECUTED = 1370
+const EXPECTED_D2GAME_UNREACHED_REGISTERED = 572
+const EXPECTED_D2COMMON_UNREACHED_REGISTERED = 109
+const EXPECTED_TOTAL_UNREACHED_REGISTERED = 681
+const EXPECTED_STRUCTURAL_COUNT = 245
+const EXPECTED_SP_REACHABLE_COUNT = 436
 const EXPECTED_K6_S4_SCENARIO_COUNT = 8
+const EXPECTED_K9_COVERAGE_FILE_COUNT = 230
+// #2108 Tier 3 floor: ceil(4810 * 0.85) = 4089 (85.01%), strictly >= 4,088 and >= 85.00%
+const TIER3_COVERAGE_FLOOR_EXECUTED = 4089
+const TIER3_COVERAGE_FLOOR_PCT = 85.0
 
 const VALID_STRUCTURAL_CATEGORIES = new Set([
   'noop_or_const_return_stub',
@@ -205,7 +210,7 @@ function collectScenarioCoverage(inventory: Record<Mod, Set<number>>): {
 
   const fxRoot = resolve(REPO_ROOT, 'tests/fixtures/oracle')
   for (const sub of readdirSync(fxRoot).sort()) {
-    if (sub === 'k1' || sub === 'k3' || sub === 'k4' || sub.startsWith('k6')) {
+    if (sub === 'k1' || sub === 'k3' || sub === 'k4' || sub.startsWith('k6') || sub === 'k9-coverage') {
       const subDir = join(fxRoot, sub)
       if (statSync(subDir).isDirectory()) walk(subDir)
     }
@@ -420,6 +425,13 @@ describe('[K6 #2028] Honest Scenario-Only Real-DLL Coverage & Dual-Module Unreac
     }
   })
 
+  it('enforces Zero-Divergence Coupling Invariant and deterministic gzip headers for all k9-coverage play files', () => {
+    const report = checkPlayCoverageDirectory({})
+    expect(report.errors).toEqual([])
+    expect(report.ok).toBe(true)
+    expect(report.fileCount).toBe(EXPECTED_K9_COVERAGE_FILE_COUNT)
+  })
+
   it('keeps tools/oracle/k6/audit-dll-coverage.py --json aligned with scenario-only truth and registry counts', () => {
     const res = spawnSync('python3', ['-B', 'tools/oracle/k6/audit-dll-coverage.py', '--json'], {
       cwd: REPO_ROOT,
@@ -429,6 +441,14 @@ describe('[K6 #2028] Honest Scenario-Only Real-DLL Coverage & Dual-Module Unreac
     const audit = JSON.parse(res.stdout) as {
       d2Common: { total: number; scenarioExecuted: number; scenarioUncovered: number; registeredUnreached: number }
       d2Game: { total: number; scenarioExecuted: number; scenarioUncovered: number; registeredUnreached: number }
+      breakdown: {
+        k1ToK4: { files: number; d2Common: number; d2Game: number; total: number }
+        k6: { files: number; d2Common: number; d2Game: number; total: number }
+        k1ToK6: { files: number; d2Common: number; d2Game: number; total: number }
+        k9Coverage: { files: number; d2Common: number; d2Game: number; total: number; netNewVsK1K6: { total: number } }
+        combined: { files: number; d2Common: number; d2Game: number; total: number; pct: number }
+      }
+      floor: { executed: number; total: number; pct: number; actualExecuted: number; actualPct: number; passed: boolean }
     }
 
     expect(audit.d2Common.total).toBe(MANIFEST_D2COMMON_TOTAL)
@@ -440,5 +460,21 @@ describe('[K6 #2028] Honest Scenario-Only Real-DLL Coverage & Dual-Module Unreac
     expect(audit.d2Game.scenarioExecuted).toBe(EXPECTED_D2GAME_SCENARIO_EXECUTED)
     expect(audit.d2Game.scenarioUncovered).toBe(EXPECTED_D2GAME_UNREACHED_REGISTERED)
     expect(audit.d2Game.registeredUnreached).toBe(EXPECTED_D2GAME_UNREACHED_REGISTERED)
+
+    expect(audit.breakdown.k1ToK4.files).toBe(19)
+    expect(audit.breakdown.k6.files).toBe(34)
+    expect(audit.breakdown.k1ToK6.total).toBe(3516)
+    expect(audit.breakdown.k9Coverage.files).toBe(EXPECTED_K9_COVERAGE_FILE_COUNT)
+    expect(audit.breakdown.k9Coverage.netNewVsK1K6.total).toBe(
+      EXPECTED_D2COMMON_SCENARIO_EXECUTED + EXPECTED_D2GAME_SCENARIO_EXECUTED - 3516,
+    )
+    const combinedTotal = EXPECTED_D2COMMON_SCENARIO_EXECUTED + EXPECTED_D2GAME_SCENARIO_EXECUTED
+    expect(audit.breakdown.combined.total).toBe(combinedTotal)
+    expect(combinedTotal).toBeGreaterThanOrEqual(TIER3_COVERAGE_FLOOR_EXECUTED)
+    expect((combinedTotal * 100) / MANIFEST_COMBINED_TOTAL).toBeGreaterThanOrEqual(TIER3_COVERAGE_FLOOR_PCT)
+    expect(audit.floor.executed).toBe(TIER3_COVERAGE_FLOOR_EXECUTED)
+    expect(audit.floor.pct).toBe(TIER3_COVERAGE_FLOOR_PCT)
+    expect(audit.floor.actualExecuted).toBe(combinedTotal)
+    expect(audit.floor.passed).toBe(true)
   })
 })

@@ -816,7 +816,8 @@ describe('[K9] #2092 saved hand skills assigned during save load before QUESTS_O
       }
 
       // Pre-0x03 burst stays exact: no premature 0x23 or stray S2C ahead of 0x5E / 0x28 / 0x29,
-      // followed by `0x94` -> `0x9C`/`0x9D` -> `0x7B` -> `0x23`×2 ahead of `0x03` (`#2097`).
+      // followed by `0x94` -> `0x9C`/`0x9D` -> `0x7B` -> `0x23`×2 -> `0x6FC6BEF2` join sync
+      // (`0x95` + `0x1C`, `#2098`) ahead of `0x03` (`#2097`).
       const pre03Ops: string[] = []
       for (const h of joinS2cHex) {
         const op = h.slice(0, 2)
@@ -839,8 +840,8 @@ describe('[K9] #2092 saved hand skills assigned during save load before QUESTS_O
       ])
       const postQuestPre03 = pre03Ops.slice(12)
       expect(postQuestPre03[0], name).toBe('94')
-      expect(postQuestPre03.slice(-2), name).toEqual(['23', '23'])
-      for (const midOp of postQuestPre03.slice(1, -2)) {
+      expect(postQuestPre03.slice(-4), name).toEqual(['23', '23', '95', '1c'])
+      for (const midOp of postQuestPre03.slice(1, -4)) {
         expect(['9c', '9d', '7b'], name).toContain(midOp)
       }
       // F2 player state 0xA8 / 0xA7 packets remain strictly ascending with the saved aura state first.

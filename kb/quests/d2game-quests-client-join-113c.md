@@ -100,3 +100,19 @@ Ground truth: `D2Game.dll` 1.13c (image base `0x6FC20000`, `.text` `0x6FC21000..
 - 验证: `tests/oracle/k5/quests-join-kernel.test.ts` 将入局 `0x5E`/`0x28`/`0x29` 与抓包
   `tests/fixtures/netproto/01-bncs-mcp-lobby.d2cap` (新角色) 及 `11-d2gs-waypoint-teleport.d2cap`
   (已完成任务的角色，走恢复路径) 逐字节比对。
+
+## 5. 入局时 `pPlayer->pDynamicPath->pRoom == NULL` 时序约束 (`0x6FD0D3DC` / `0x6FC6BCC0` / `0x6FC6B500`)
+
+实测 Nightmare/Hell Act 5 存档 (`k9-nm-a5-guests.d2s`, `act=4` Harrogath, `A5Q1..A5Q5=0x0001`,
+`A5Q6=0x0000`) 触发全 5 幕任务入局时序核查。反汇编确认 `D2Game.dll` 全部三条入局路径
+(`0x6FC4E3B7` / `0x6FC6C01A` / `0x6FC6C125`) 均严格满足以下先后顺序：
+
+1. `CLIENTS_JoinPlayerToGame` (`0x6FC6BCC0`) 调用 `0x6FC76430` → `0x6FC761A0` → `PLAYERSAVE_ReadPlayerSaveData` (`0x6FD0DB50`) → `0x6FD0D250`：
+   - `0x6FD0D3DC` 调用 `SUNIT_AllocUnit(0, charClass, 0, 0, pGame, pRoom = 0, 0, 0, 0)` (`0x6FD01D90`)：
+     新入局玩家 `pPlayer` 此时**尚未放入任何房间** (`UNITS_GetRoom(pPlayer) == 0`)。
+2. `0x6FC76238` / `0x6FC7640E` 调用 `QUESTS_OnClientJoinGame` (`0x6FC55090`)，期间入局玩家的 `pDynamicPath->pRoom` 仍为 `0`：
+   - 当 `A5Q1..A5Q5` 全部完成且 `A5Q6` 未完成时，`+0xF0` 链沿 `0x6FC76D10` → `0x6FC76BD0` → `0x6FC76B10` → `0x6FC7AFB0` → `0x6FC767A0` → `0x6FC79930` (`ACT5Q6_PromoteQuest24ToState1AndSync`) 将 `pQ24->bLastState` 设为 `2`、再经 `0x6FCFFCC0` 调用 `0x6FC78D40` (`0x6FC554F0` S2C `0x5D`) 与 `0x6FC77320` (`ACT5Q6_SyncBaalQuestStateCallback`)。
+   - `0x6FC554F0` (`0x6FC55537..0x6FC5553E`) 与 `0x6FC77320` (`0x6FC77354..0x6FC7735B`) 均先查 `UNITS_GetRoom(pPlayer)`，对 `pRoom == 0` 直接返回：因此**不会**在入局 `0x28` 中误写 `word 40 |= 0x0004`，也**不会**在全 5 幕任务入局回调 (`ACT3Q1/Q2/Q4`, `ACT5Q4/Q6`) 中发送伪造 `0x5D`。
+3. 直至 `0x6FC6BCC0` 返回之后，调用者才执行 `0x6FC6B500` (`0x6FC4E43E` / `0x6FC6C035` / `0x6FC6C140`) 将玩家放置到城镇房间并发送 `0x03 LoadAct` / `0x07` / `0x15`。
+
+`D2gsKernelBridge113c.enterGameAndSyncWorld()` 在调用 `QUESTS_OnClientJoinGame_6FC55090_113c` 期间临时清零新入局玩家的 `pDynamicPath->pRoom` 并在 `finally` 中恢复，使全部 5 幕任务入局回调与原版 `D2Game.dll` 时序完全一致。

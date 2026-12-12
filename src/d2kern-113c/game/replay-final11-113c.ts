@@ -102,6 +102,7 @@ import { PLAYER_StartModeAttack113c } from './k2-real-s2c-combat-113c.ts'
 import { MISSILE_DestroyDataAndEvents113c } from './k2-gap-melee-dot-113c.ts'
 import { ITEMS_DestroyItemEventsAndSubInventory_6FC30700_113c } from './k2-laneI-0x6fc3-w1-113c.ts'
 import { QUESTS_FreeUnitQuestChain_6FC53FF0_113c } from './k2-laneJ-0x6fc4-w1-113c.ts'
+import { PLAYER_FreePlayerCorpses_6FC579E0_113c } from './k2-laneK-0x6fc5-w1-113c.ts'
 import { SUNIT_GetServerUnit113c } from './game-strc.ts'
 import { MONSTER_ClearModeEvents113c, UNITS_ChangeAnimMode113c } from './monster-events.ts'
 import {
@@ -1123,6 +1124,11 @@ export function SUNIT_FreeUnit113c(m: Memory113c, pGame: number, pUnit: number):
         m.setU32((pGame + 0x10f8 + dwNodeIdx * 4) >>> 0, 0)
       }
       SUNITDMG_FreeAttackerCombatList113c(m, pUnit, pGame)
+      // D2Game:0x6FD02120 -> 0x6FC587E0 (`0x6FC58806: call 0x6FC579E0` `PLAYER_FreePlayerCorpses`):
+      // unconditionally call canonical `0x6FC579E0` (even when `pInventory === 0`, where
+      // `INVENTORY_GetFirstCorpse` returns `0`) to free every corpse unit owned by this player
+      // before clearing and freeing the player's inventory.
+      PLAYER_FreePlayerCorpses_6FC579E0_113c(m, pUnit, pGame)
       SUNIT_ClearUnitInventoryItems113c(m, pGame, pUnit)
       const pPlayerData0 = UNITS_GetPlayerData113c(m, pUnit) >>> 0
       const pInv0 = m.u32((pUnit + 0x60) >>> 0) >>> 0

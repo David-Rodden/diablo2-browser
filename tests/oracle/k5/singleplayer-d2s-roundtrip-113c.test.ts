@@ -16,7 +16,6 @@ import {
 import { GAME_GetEffectivePlayerCount113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
 import {
   encodeC2sAddSkillPoint,
-  encodeC2sAssignSkillHotkey,
   encodeC2sChat,
   encodeC2sSelectSkill,
   type CharClassId,
@@ -236,8 +235,22 @@ describe('[K5] Single-Player .d2s Skills, Hotkeys, playersX & Items Round-Trip P
     adapter2.clientStream.write(encodeC2sSelectSkill('left', 45, 0xffffffff))
     adapter2.clientStream.write(encodeC2sSelectSkill('right', 42, 0xffffffff))
     // Bind F1 (slot 0) -> right Static Field (42), F2 (slot 1) -> left Ice Blast (45) via C2S 0x51
-    adapter2.clientStream.write(encodeC2sAssignSkillHotkey(0, 'right', 42, 0xffffffff))
-    adapter2.clientStream.write(encodeC2sAssignSkillHotkey(1, 'left', 45, 0xffffffff))
+    // (1.13c `D2Game:0x6FCEBC70 -> 0x6FC57890` updates `D2ClientStrc+0x3DC` silently without echoing S2C 0x7B;
+    // the client updates its local hotkey map on `AssignSkillHotkey` and receives `0x7B` on rejoin.)
+    session2.sendCommand({
+      type: 'AssignSkillHotkey',
+      slot: 0,
+      hand: 'right',
+      skill: 42,
+      itemId: 0xffffffff,
+    })
+    session2.sendCommand({
+      type: 'AssignSkillHotkey',
+      slot: 1,
+      hand: 'left',
+      skill: 45,
+      itemId: 0xffffffff,
+    })
     step40(session2)
 
     expect(session2.world.self.leftSkill).toBe(45)

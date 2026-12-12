@@ -31,6 +31,8 @@
  *     [--only-blocked]
  *     [--reset-cell id1,id2,...]
  *     [--rerecord-dll]
+ *     [--cover] [--cover-dir <dir>]
+ *     [--pool-wine-prefixes]
  *     [--json]
  */
 
@@ -62,6 +64,7 @@ import {
   loadAndValidateActCatalog,
   resolveCatalogPathForScope,
   type ActCatalogCell,
+  type BotRecordingGroupId,
   type CatalogGroupId,
   type MultiActBotGoalKind,
 } from './act-catalog-schema.ts'
@@ -78,6 +81,8 @@ import {
   buildOracleScenarioJson,
   compareOracleWithRecording,
   createUnitStateProbe,
+  oracleQueue0InputsFromScenario,
+  strictLockstepViolations,
 } from './import-play-recording.ts'
 import {
   BOT_PLAY_RECORDINGS_DIR,
@@ -95,6 +100,36 @@ import {
   UngroundedQuestMilestoneMaskError,
   assertQuestMilestoneMaskGrounded,
 } from './report-parity-metrics.ts'
+import {
+  DEFAULT_K9_COVERAGE_DIR,
+  PLAY_COVERAGE_FIRST_FRAME,
+  checkDeterministicGzipHeader,
+  gzipDeterministic113c,
+  validateCoverageNdjson,
+} from './k6/collect-play-coverage.ts'
+import {
+  assertNoOraclePrefixConflict,
+  buildHeadlessOracleEnv,
+  createWinePrefixPool,
+  resolveOracleRoot,
+  type WinePrefixPool,
+} from './wine-prefix-pool.ts'
+
+function isValidCachedPlayCoverage(coverGzPath: string, name: string, expectedFrames: number): boolean {
+  if (!existsSync(coverGzPath)) return false
+  try {
+    const gz = readFileSync(coverGzPath)
+    if (checkDeterministicGzipHeader(gz) !== null) return false
+    const text = gunzipSync(gz).toString('utf8')
+    validateCoverageNdjson(text, name, {
+      from: PLAY_COVERAGE_FIRST_FRAME,
+      to: expectedFrames,
+    })
+    return true
+  } catch {
+    return false
+  }
+}
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, '../..')
@@ -115,15 +150,52 @@ const MAX_BLOCKED_ERROR_LEN = 240
 
 export type BotParityActSelection = ActScope | 'all'
 
+/**
+ * Shared bot-runner cell contract supporting optional multi-difficulty (`0 | 1 | 2`, default `0`)
+ * and `/players 1..8` (`playersX`, default `1`) overrides while keeping Normal `ActCatalogCell`
+ * (`difficulty: 0`) strictly untouched.
+ */
+export interface BotRunnerCellContract extends Omit<ActCatalogCell, 'difficulty' | 'group'> {
+  readonly group: BotRecordingGroupId
+  readonly difficulty?: 0 | 1 | 2 | undefined
+  readonly playersX?: number | undefined
+}
+
+export function resolveBotRunnerCellRuntimeConfig(
+  cell: Pick<BotRunnerCellContract, 'difficulty' | 'playersX'>,
+): { readonly difficulty: 0 | 1 | 2; readonly playersX: number } {
+  const difficulty = cell.difficulty ?? 0
+  if (difficulty !== 0 && difficulty !== 1 && difficulty !== 2) {
+    throw new RangeError(
+      `Invalid cell difficulty=${String(difficulty)} (expected 0, 1, or 2)`,
+    )
+  }
+  const playersX = cell.playersX ?? 1
+  if (!Number.isInteger(playersX) || playersX < 1 || playersX > 8) {
+    throw new RangeError(
+      `Invalid cell playersX=${String(playersX)} (expected integer 1..8)`,
+    )
+  }
+  return { difficulty, playersX }
+}
+
 export interface WineOracleRunRequest {
   readonly cell: ActCatalogCell
   readonly bundle: PlayRecordingBundle113c
   readonly scratchParent: string
+  /** When true, request `oracleCover: [3, frames]` INT3 DLL coverage from the headless oracle. */
+  readonly collectCover?: boolean | undefined
+  /** Zero-based exclusive worker slot index (`0 <= workerIdx < concurrency`). */
+  readonly workerIdx?: number | undefined
+  /** Worker-exclusive pooled `ORACLE_PREFIX` when `--pool-wine-prefixes` is enabled. */
+  readonly oraclePrefix?: string | undefined
 }
 
 export interface WineOracleRunOutput {
   readonly oracleText: string
   readonly rawBytes: Buffer
+  /** Raw `cover.ndjson` bytes emitted by `d2oracle` when `collectCover` was requested. */
+  readonly coverageRawBytes?: Buffer | undefined
 }
 
 export interface BotGoalRunSummary {
@@ -145,6 +217,10 @@ export interface BotParityBatchHooks {
   readonly getFrozenAt?: (() => string) | undefined
   /** Pre-loaded area bootstrap resolver (avoids reloading packed tiles repeatedly in tests). */
   readonly resolveAreaBootstrap?: LocalAreaBootstrapResolver | undefined
+  /** Override Wine prefix pool construction when `poolWinePrefixes` is enabled (used in tests). */
+  readonly createPrefixPool?:
+    | ((size: number, parentDir: string) => Promise<WinePrefixPool>)
+    | undefined
 }
 
 export interface BotParityBatchOptions {
@@ -163,6 +239,12 @@ export interface BotParityBatchOptions {
   readonly onlyBlocked?: boolean | undefined
   readonly resetCells?: readonly string[] | undefined
   readonly rerecordDll?: boolean | undefined
+  /** Collect Tier 3 INT3 DLL coverage (`oracleCover: [3, frames]`) and persist ONLY for `zero-divergence` cells. */
+  readonly cover?: boolean | undefined
+  /** Output directory for `--cover` `.coverage.ndjson.gz` files (defaults to `tests/fixtures/oracle/k9-coverage`). */
+  readonly coverDir?: string | undefined
+  /** Reuse at most `concurrency` worker-exclusive pooled Wine prefixes (default `false`). */
+  readonly poolWinePrefixes?: boolean | undefined
   readonly json?: boolean | undefined
   readonly hooks?: BotParityBatchHooks | undefined
 }
@@ -263,6 +345,9 @@ export function parseBotParityBatchCli(argv: readonly string[]): BotParityBatchO
   let onlyBlocked = false
   const resetCells: string[] = []
   let rerecordDll = false
+  let cover = false
+  let coverDir: string | undefined
+  let poolWinePrefixes = false
   let json = false
 
   for (let i = 0; i < argv.length; i++) {
@@ -275,16 +360,24 @@ export function parseBotParityBatchCli(argv: readonly string[]): BotParityBatchO
       return val
     }
 
+    const requireNonEmptyPath = (flag: string): string => {
+      const val = requireValue(flag)
+      if (val.trim().length === 0) {
+        throw new Error(`${flag} requires a non-empty value`)
+      }
+      return val
+    }
+
     if (arg === '--catalog') {
-      catalogPath = requireValue(arg)
+      catalogPath = requireNonEmptyPath(arg)
     } else if (arg === '--act') {
       act = parseActSelection(requireValue(arg))
     } else if (arg === '--out-dir') {
-      outDir = requireValue(arg)
+      outDir = requireNonEmptyPath(arg)
     } else if (arg === '--tiles') {
-      tilesDir = requireValue(arg)
+      tilesDir = requireNonEmptyPath(arg)
     } else if (arg === '--work-dir') {
-      workDir = requireValue(arg)
+      workDir = requireNonEmptyPath(arg)
     } else if (arg === '--cells') {
       for (const id of splitCsvFlag(requireValue(arg), arg)) {
         if (!cells.includes(id)) cells.push(id)
@@ -325,6 +418,12 @@ export function parseBotParityBatchCli(argv: readonly string[]): BotParityBatchO
       }
     } else if (arg === '--rerecord-dll') {
       rerecordDll = true
+    } else if (arg === '--cover') {
+      cover = true
+    } else if (arg === '--cover-dir') {
+      coverDir = requireNonEmptyPath(arg)
+    } else if (arg === '--pool-wine-prefixes') {
+      poolWinePrefixes = true
     } else if (arg === '--json') {
       json = true
     } else if (arg.startsWith('--')) {
@@ -355,6 +454,9 @@ export function parseBotParityBatchCli(argv: readonly string[]): BotParityBatchO
     onlyBlocked,
     ...(resetCells.length > 0 ? { resetCells } : {}),
     rerecordDll,
+    ...(cover ? { cover: true } : {}),
+    ...(coverDir !== undefined ? { coverDir } : {}),
+    poolWinePrefixes,
     json,
   }
 }
@@ -419,12 +521,6 @@ function defaultGetFrozenAt(): string {
   return sha.length > 0 ? `${sha}@${iso}` : iso
 }
 
-function resolveOracleRoot(): string {
-  const envRoot = process.env.D2_ORACLE_ROOT
-  if (envRoot !== undefined && envRoot.length > 0) return resolve(envRoot)
-  return join(homedir(), '.local', 'opt', 'd2oracle')
-}
-
 function warmupHeadlessOracleBinaries(): void {
   const oracleRoot = resolveOracleRoot()
   const buildDir =
@@ -481,8 +577,9 @@ function spawnAsync(
 
 /**
  * Run `tools/oracle/run-headless-oracle.sh` in an isolated per-invocation scratch directory with
- * `ORACLE_PREFIX: ''` and an isolated `TMPDIR`, returning the raw trace bytes and unconditionally
- * removing raw `.ndjson`, `<raw>.d`, and temp scenario/save/prefix directories in `finally`.
+ * `ORACLE_PREFIX` (`req.oraclePrefix ?? ''`, pooled worker slot or ephemeral) and an isolated
+ * `TMPDIR`, returning the raw trace bytes and unconditionally removing raw `.ndjson`, `<raw>.d`,
+ * and temp scenario/save/ephemeral-prefix directories in `finally`.
  */
 export async function runHeadlessWineForBundle(
   req: WineOracleRunRequest,
@@ -499,17 +596,20 @@ export async function runHeadlessWineForBundle(
 
   try {
     writeFileSync(d2sPath, playRecordingBase64ToBytes(req.bundle.d2sBase64))
-    writeFileSync(
-      scenarioPath,
-      `${JSON.stringify(buildOracleScenarioJson(req.bundle, req.cell.cellId, d2sPath), null, 2)}\n`,
-      'utf8',
-    )
+    const baseScenario = buildOracleScenarioJson(req.bundle, req.cell.cellId, d2sPath)
+    const scenarioObj =
+      req.collectCover === true
+        ? {
+            ...baseScenario,
+            oracleCover: [PLAY_COVERAGE_FIRST_FRAME, req.bundle.scenario.frames],
+          }
+        : baseScenario
+    writeFileSync(scenarioPath, `${JSON.stringify(scenarioObj, null, 2)}\n`, 'utf8')
 
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      ORACLE_PREFIX: '',
-      TMPDIR: pfxTmpDir,
-    }
+    const env = buildHeadlessOracleEnv(process.env, {
+      oraclePrefix: req.oraclePrefix ?? '',
+      tmpDir: pfxTmpDir,
+    })
     const proc = await spawnAsync(
       'bash',
       [RUN_HEADLESS_SCRIPT, scenarioPath, rawTracePath],
@@ -524,9 +624,20 @@ export async function runHeadlessWineForBundle(
     }
 
     const rawBytes = readFileSync(rawTracePath)
+    const coverPath = join(rawWorkDir, 'cover.ndjson')
+    let coverageRawBytes: Buffer | undefined
+    if (req.collectCover === true) {
+      if (!existsSync(coverPath)) {
+        throw new Error(
+          `Headless oracle coverage missing for ${req.cell.cellId}: expected ${coverPath} when --cover is enabled`,
+        )
+      }
+      coverageRawBytes = readFileSync(coverPath)
+    }
     return {
       oracleText: rawBytes.toString('utf8'),
       rawBytes,
+      ...(coverageRawBytes !== undefined ? { coverageRawBytes } : {}),
     }
   } finally {
     rmSync(rawTracePath, { force: true })
@@ -663,7 +774,7 @@ function buildBlockedManifestEntry(
 async function runBoundedPool<T, R>(
   items: readonly T[],
   concurrency: number,
-  worker: (item: T, index: number) => Promise<R>,
+  worker: (item: T, index: number, workerIdx: number) => Promise<R>,
   onComplete: (result: R, index: number) => void,
 ): Promise<R[]> {
   const results = new Array<R>(items.length)
@@ -671,12 +782,13 @@ async function runBoundedPool<T, R>(
   const workerCount = Math.min(Math.max(1, concurrency), items.length)
   const runners: Promise<void>[] = []
   for (let w = 0; w < workerCount; w++) {
+    const workerIdx = w
     runners.push(
       (async () => {
         while (true) {
           const idx = nextIdx++
           if (idx >= items.length) break
-          const res = await worker(items[idx]!, idx)
+          const res = await worker(items[idx]!, idx, workerIdx)
           results[idx] = res
           // Coordinator callback runs atomically on the single JS event loop thread (no awaits),
           // guaranteeing serialized, race-free `manifest.json` upserts after every completed cell.
@@ -813,6 +925,12 @@ function loadBatchCatalogs(options: BotParityBatchOptions): {
 export async function runBotParityBatch(
   options: BotParityBatchOptions = {},
 ): Promise<BotParityBatchReport> {
+  if (options.outDir !== undefined && options.outDir.trim().length === 0) {
+    throw new Error('--out-dir requires a non-empty value')
+  }
+  if (options.coverDir !== undefined && options.coverDir.trim().length === 0) {
+    throw new Error('--cover-dir requires a non-empty value')
+  }
   const outDir = resolve(options.outDir ?? BOT_PLAY_RECORDINGS_DIR)
   const tilesDir = resolve(options.tilesDir ?? DEFAULT_TILES_DIR)
   const concurrency = options.concurrency ?? DEFAULT_BOT_BATCH_CONCURRENCY
@@ -820,8 +938,13 @@ export async function runBotParityBatch(
   const onlyDiverged = options.onlyDiverged === true
   const onlyBlocked = options.onlyBlocked === true
   const rerecordDll = options.rerecordDll === true
+  const poolWinePrefixes = options.poolWinePrefixes === true
   const jsonOutput = options.json === true
   const hooks = options.hooks ?? {}
+
+  if (poolWinePrefixes) {
+    assertNoOraclePrefixConflict()
+  }
 
   if (
     !Number.isInteger(concurrency) ||
@@ -972,17 +1095,42 @@ export async function runBotParityBatch(
   const runWineFn = hooks.runWine ?? runHeadlessWineForBundle
   const getFrozenAtFn = hooks.getFrozenAt ?? defaultGetFrozenAt
 
-  // Determine whether any cell will invoke the real headless Wine binary so we warm up builds
-  // once before concurrent workers launch (eliminating MingW parallel build races).
-  const needsRealWine =
-    hooks.runWine === undefined &&
-    cellsToExecute.some((cell) => {
-      const bundlePath = join(outDir, `${cell.cellId}.d2play.json`)
-      const tracePath = join(outDir, `${cell.cellId}.dll-trace.ndjson.gz`)
-      const isReset = resetCellSet.has(cell.cellId)
-      const isFrozen = existsSync(bundlePath) && !isReset
-      return !isFrozen || !existsSync(tracePath) || rerecordDll
-    })
+  const collectCover = options.cover === true
+  const coverDir =
+    options.coverDir !== undefined ? resolve(options.coverDir) : DEFAULT_K9_COVERAGE_DIR
+  if (collectCover) {
+    mkdirSync(coverDir, { recursive: true })
+  }
+
+  // Determine whether any cell will invoke Wine (including `--cover` backfill) so we warm up
+  // builds and seed pooled prefixes once before concurrent workers launch.
+  const needsAnyWine = cellsToExecute.some((cell) => {
+    const bundlePath = join(outDir, `${cell.cellId}.d2play.json`)
+    const tracePath = join(outDir, `${cell.cellId}.dll-trace.ndjson.gz`)
+    const coverPath = join(coverDir, `${cell.cellId}.coverage.ndjson.gz`)
+    const isReset = resetCellSet.has(cell.cellId)
+    const isFrozen = existsSync(bundlePath) && !isReset
+    const existing = existingByName.get(cell.cellId)
+    let needsCoverBackfill = false
+    if (collectCover) {
+      if (!existsSync(coverPath)) {
+        needsCoverBackfill = true
+      } else if (isFrozen) {
+        // Match executeOneCell(): validate against the frozen bundle's authoritative
+        // `scenario.frames` rather than potentially stale `manifest.json` frame counts.
+        try {
+          const b = parsePlayRecordingBundle113c(JSON.parse(readFileSync(bundlePath, 'utf8')))
+          needsCoverBackfill = !isValidCachedPlayCoverage(coverPath, cell.cellId, b.scenario.frames)
+        } catch {
+          needsCoverBackfill = true
+        }
+      } else if (existing !== undefined) {
+        needsCoverBackfill = !isValidCachedPlayCoverage(coverPath, cell.cellId, existing.frames)
+      }
+    }
+    return !isFrozen || !existsSync(tracePath) || rerecordDll || needsCoverBackfill
+  })
+  const needsRealWine = hooks.runWine === undefined && needsAnyWine
 
   if (needsRealWine) {
     warmupHeadlessOracleBinaries()
@@ -996,22 +1144,69 @@ export async function runBotParityBatch(
         : join(tmpdir(), 'd2w-k7-batch')
   mkdirSync(scratchParent, { recursive: true })
   const batchScratchRoot = mkdtempSync(join(scratchParent, 'batch-'))
+  const workerCount = Math.min(Math.max(1, concurrency), cellsToExecute.length)
+  const poolParentDir = options.workDir !== undefined ? batchScratchRoot : tmpdir()
+  let prefixPool: WinePrefixPool | null = null
 
-  logInfo(
-    `${LOG} Running ${String(cellsToExecute.length)} cell(s) (skipped=${String(skippedCellIds.length)}, concurrency=${String(concurrency)}) -> ${outDir}`,
-  )
-
+  let executed: BotParityCellResult[]
   let latestManifest = initialManifest
 
-  const executeOneCell = async (cell: ActCatalogCell): Promise<BotParityCellResult> => {
+  try {
+    if (poolWinePrefixes && needsAnyWine && (needsRealWine || hooks.createPrefixPool !== undefined)) {
+      prefixPool =
+        hooks.createPrefixPool !== undefined
+          ? await hooks.createPrefixPool(workerCount, poolParentDir)
+          : await createWinePrefixPool({ size: workerCount, parentDir: poolParentDir })
+      logInfo(
+        `${LOG} Seeded ${String(prefixPool.size)} pooled Wine prefix(es) in ${prefixPool.seedWallMs.toFixed(1)} ms`,
+      )
+    }
+
+    logInfo(
+      `${LOG} Running ${String(cellsToExecute.length)} cell(s) (skipped=${String(skippedCellIds.length)}, concurrency=${String(concurrency)}, winePrefixMode=${prefixPool !== null ? 'pooled' : 'ephemeral'}) -> ${outDir}`,
+    )
+
+    const invokeWineForWorker = async (
+      cell: ActCatalogCell,
+      bundle: PlayRecordingBundle113c,
+      workerIdx: number,
+    ): Promise<WineOracleRunOutput> => {
+      const coverOpt = collectCover ? { collectCover: true as const } : {}
+      if (prefixPool !== null) {
+        return prefixPool.withWorkerPrefix(workerIdx, (oraclePrefix) =>
+          runWineFn({
+            cell,
+            bundle,
+            scratchParent: batchScratchRoot,
+            workerIdx,
+            oraclePrefix,
+            ...coverOpt,
+          }),
+        )
+      }
+      return runWineFn({
+        cell,
+        bundle,
+        scratchParent: batchScratchRoot,
+        workerIdx,
+        ...coverOpt,
+      })
+    }
+
+    const executeOneCell = async (
+      cell: ActCatalogCell,
+      workerIdx: number,
+    ): Promise<BotParityCellResult> => {
     const bundlePath = join(outDir, `${cell.cellId}.d2play.json`)
     const traceGzPath = join(outDir, `${cell.cellId}.dll-trace.ndjson.gz`)
+    const coverGzPath = join(coverDir, `${cell.cellId}.coverage.ndjson.gz`)
     const existingEntry = existingByName.get(cell.cellId)
     const isReset = resetCellSet.has(cell.cellId)
     const inputsFrozen = existsSync(bundlePath) && !isReset
     const warnings: string[] = []
     let botInvoked = false
     let wineInvoked = false
+    let coverageRawBytes: Buffer | undefined
 
     try {
       let bundle: PlayRecordingBundle113c
@@ -1025,15 +1220,16 @@ export async function runBotParityBatch(
         bundle = parsePlayRecordingBundle113c(JSON.parse(readFileSync(bundlePath, 'utf8')))
         frozenAt = existingEntry?.frozenAt ?? getFrozenAtFn()
 
-        if (!existsSync(traceGzPath) || rerecordDll) {
+        if (
+          !existsSync(traceGzPath) ||
+          rerecordDll ||
+          (collectCover && !isValidCachedPlayCoverage(coverGzPath, cell.cellId, bundle.scenario.frames))
+        ) {
           wineInvoked = true
-          const wineOut = await runWineFn({
-            cell,
-            bundle,
-            scratchParent: batchScratchRoot,
-          })
+          const wineOut = await invokeWineForWorker(cell, bundle, workerIdx)
           writeFileAtomic(traceGzPath, gzipSync(wineOut.rawBytes, { level: 9 }))
           oracleText = wineOut.oracleText
+          coverageRawBytes = wineOut.coverageRawBytes
         } else {
           oracleText = gunzipSync(readFileSync(traceGzPath)).toString('utf8')
         }
@@ -1065,10 +1261,12 @@ export async function runBotParityBatch(
         // FRESH RUN OR `--reset-cell`: run deterministic bot -> export (with replay self-check) -> Wine.
         botInvoked = true
         const d2sBytes = new Uint8Array(readFileSync(resolvePrereqSavePath(cell.prereqSave)))
+        const runtimeCfg = resolveBotRunnerCellRuntimeConfig(cell as BotRunnerCellContract)
         const driver = BotDriver.create({
           d2s: d2sBytes,
           mapSeed: cell.seed,
-          difficulty: cell.difficulty,
+          difficulty: runtimeCfg.difficulty,
+          playersX: runtimeCfg.playersX,
           maxFrames: cell.maxFrames,
           resolveAreaBootstrap: resolveAreaBootstrap!,
         })
@@ -1079,12 +1277,9 @@ export async function runBotParityBatch(
         bundle = exported.bundle
 
         wineInvoked = true
-        const wineOut = await runWineFn({
-          cell,
-          bundle,
-          scratchParent: batchScratchRoot,
-        })
+        const wineOut = await invokeWineForWorker(cell, bundle, workerIdx)
         oracleText = wineOut.oracleText
+        coverageRawBytes = wineOut.coverageRawBytes
 
         // Atomically persist trace & bundle only after both TS self-check and Wine succeed.
         writeFileAtomic(traceGzPath, gzipSync(wineOut.rawBytes, { level: 9 }))
@@ -1108,8 +1303,18 @@ export async function runBotParityBatch(
         stateDivFrame = stateDiv === null ? null : stateDiv.frame
       }
 
-      const cmp = compareOracleWithRecording(oracleText, d2capForCompare, bundle.scenario.frames)
+      const cmp = compareOracleWithRecording(oracleText, d2capForCompare, bundle.scenario.frames, {
+        expectedQueue0: oracleQueue0InputsFromScenario(bundle.scenario),
+      })
       const pktDivFrame = cmp.firstDivergence === null ? null : cmp.firstDivergence.frame
+      // A cell may only come out as zero-divergence when the Frame-2 join burst, the join sync
+      // group, the logon pong, the Queue-0 input log and the capture mode are sound as well.
+      const strictViolations = strictLockstepViolations(cmp)
+      if (pktDivFrame === null && strictViolations.length > 0) {
+        throw new Error(
+          `Real DLL lockstep rejected for "${cell.cellId}": ${strictViolations.join('; ')}`,
+        )
+      }
       const outcome = computePlayRecordingOutcome(pktDivFrame, stateDivFrame)
 
       // Check non-regression against previously recorded non-blocked manifest entry.
@@ -1123,6 +1328,26 @@ export async function runBotParityBatch(
           const warn = `REGRESSION on ${cell.cellId}: unit-state first divergence moved ${formatDivFrame(existingEntry.dllFirstStateDivergence)} -> ${formatDivFrame(stateDivFrame)}`
           warnings.push(warn)
           console.error(`${LOG} WARNING: ${warn}`)
+        }
+      }
+
+      // Zero-Divergence Coupling Invariant (#2108): persist Tier 3 INT3 coverage ONLY when the
+      // cell passes strict zero-divergence; otherwise discard/remove any stale coverage artifact.
+      if (collectCover) {
+        if (outcome === 'zero-divergence') {
+          if (coverageRawBytes !== undefined) {
+            validateCoverageNdjson(coverageRawBytes.toString('utf8'), cell.cellId, {
+              from: PLAY_COVERAGE_FIRST_FRAME,
+              to: bundle.scenario.frames,
+            })
+            writeFileAtomic(coverGzPath, gzipDeterministic113c(coverageRawBytes))
+          } else if (wineInvoked || !existsSync(coverGzPath)) {
+            throw new Error(
+              `${cell.cellId}: --cover enabled but Wine run produced no coverageRawBytes for zero-divergence cell`,
+            )
+          }
+        } else {
+          rmSync(coverGzPath, { force: true })
         }
       }
 
@@ -1194,6 +1419,9 @@ export async function runBotParityBatch(
       // Blocked path: remove any partial/orphan bundle or trace so manifest & disk stay 1-to-1 clean.
       rmSync(bundlePath, { force: true })
       rmSync(traceGzPath, { force: true })
+      if (collectCover) {
+        rmSync(coverGzPath, { force: true })
+      }
 
       const { manifestEntry, blockedFunction, blockedError } = buildBlockedManifestEntry(
         cell,
@@ -1224,18 +1452,20 @@ export async function runBotParityBatch(
     }
   }
 
-  let executed: BotParityCellResult[]
-  try {
     executed = await runBoundedPool(
       cellsToExecute,
       concurrency,
-      (cell) => executeOneCell(cell),
+      (cell, _idx, workerIdx) => executeOneCell(cell, workerIdx),
       (result) => {
         latestManifest = upsertPlayRecordingManifestEntry(outDir, result.manifestEntry)
       },
     )
   } finally {
-    rmSync(batchScratchRoot, { recursive: true, force: true })
+    try {
+      prefixPool?.dispose()
+    } finally {
+      rmSync(batchScratchRoot, { recursive: true, force: true })
+    }
   }
 
   let zeroDivergence = 0

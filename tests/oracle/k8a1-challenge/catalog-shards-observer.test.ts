@@ -320,10 +320,16 @@ describe('[#2067] challenge: per-Act Vitest shard partition', () => {
       'act4',
       'act5',
       'cow',
+      'k9-a5nmh',
       'k9-core',
+      'k9-diff',
       'k9-exp',
+      'k9-long',
+      'k9-mp',
       'k9-quests',
+      'k9-rules',
       'k9-skills',
+      'k9-ubers',
     ])
     const perShard = Object.entries(BOT_SHARD_GROUPS).map(([shard, groups]) => {
       const set = new Set<string>(groups)

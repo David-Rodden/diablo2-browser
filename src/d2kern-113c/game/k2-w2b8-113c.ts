@@ -1267,8 +1267,9 @@ export function PLAYERLIST_SetHostileDelayTick_6FD10090_113c(
     if (hooks !== undefined && hooks.getTickCount !== undefined) {
       tick = hooks.getTickCount(m) >>> 0
     } else {
-      const pTickSlot = m.u32(D2GAME_IAT_GET_TICK_COUNT_VA_113C) >>> 0
-      tick = pTickSlot !== 0 ? m.u32(pTickSlot) >>> 0 : 0
+      // `D2Game:0x6FD100D0`: `call DWORD PTR ds:0x6FD18D10` (`KERNEL32.GetTickCount`).
+      // Read the virtual clock scalar directly (matching all sibling `0x6FD18D10` sites).
+      tick = m.u32(D2GAME_IAT_GET_TICK_COUNT_VA_113C) >>> 0
     }
     m.setU32((pOwnerData2 + 0x160) >>> 0, tick)
   }

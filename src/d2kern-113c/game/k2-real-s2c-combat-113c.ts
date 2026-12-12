@@ -276,6 +276,7 @@ import {
   SKILLS_SetUsedSkill113c,
   SUNIT_IsDeadOrDying113c,
   UNITS_ChangeAnimMode113c,
+  getBattleNetPrimeEvilAiHook113c,
   getK2MonsterDropLootHook113c,
   getRegisteredMonsterAiThinkVaHandler113c,
   runPostSliceFrameCleanupHooks113c,
@@ -320,6 +321,7 @@ import {
   MONSTER_DropDeathItems_6FC95900_113c,
   isItemRatioTableLoaded113c,
   isSgptDataTablesLoaded113c,
+  setItemDropConsumeDualHandWeaponHook113c,
 } from './k2-real-itemdrop-113c.ts'
 import { ITEMS_RollMagicAffixByFormat_6FC34B50_113c } from './k2-w4b1-113c.ts'
 import { SUNIT_UnlinkFromRoomUpdateList113c } from './a1c-post150-f150-f276-113c.ts'
@@ -1663,6 +1665,7 @@ export function SUNITDMG_GetPvpOrPetDamageMultiplier113c(
   pAttacker: number,
   pDefender: number,
   dllAbi = false,
+  pGameOverride = 0,
 ): number {
   hitD2GameVa113c(0x6FCFAC10)
   if (dllAbi) {
@@ -1704,9 +1707,11 @@ export function SUNITDMG_GetPvpOrPetDamageMultiplier113c(
       MONSTERS_CheckMonStatsFlagBit6_113c(m, 0, pDefender) !== 0
     ) {
       const pGame =
-        m.u32((pAttacker + 0x80) >>> 0) !== 0
-          ? (m.u32((pAttacker + 0x80) >>> 0) >>> 0)
-          : (m.u32((pDefender + 0x80) >>> 0) >>> 0)
+        pGameOverride !== 0
+          ? (pGameOverride >>> 0)
+          : m.u32((pAttacker + 0x80) >>> 0) !== 0
+            ? (m.u32((pAttacker + 0x80) >>> 0) >>> 0)
+            : (m.u32((pDefender + 0x80) >>> 0) >>> 0)
       const diff = getEffectiveDiffK2(m, pGame)
       const pMonLvl =
         (safeReadU32K2(m, 0x6fdf0b58) | 0) > 0 && safeReadU32K2(m, 0x6fdf0b54) !== 0
@@ -1735,7 +1740,12 @@ export function SUNITDMG_GetPvpOrPetDamageMultiplier113c(
     const attRow = getMonStatsRecordPtrSafeK2(m, m.get(pAttacker, D2UnitStrc.dwClassId) | 0)
     const attIsHireling = attRow !== 0 && (m.u8((attRow + 0x18) >>> 0) & 0x80) !== 0
     if (attIsHireling && defIsActBoss) {
-      const pGame = m.u32((pAttacker + 0x80) >>> 0) >>> 0
+      const pGame =
+        pGameOverride !== 0
+          ? (pGameOverride >>> 0)
+          : m.u32((pAttacker + 0x80) >>> 0) !== 0
+            ? (m.u32((pAttacker + 0x80) >>> 0) >>> 0)
+            : (m.u32((pDefender + 0x80) >>> 0) >>> 0)
       const diff = getEffectiveDiffK2(m, pGame)
       return diff === 0 ? 500 : diff === 1 ? 350 : 250
     }
@@ -1977,6 +1987,7 @@ export function SUNITDMG_GetEffectiveResistance113c(
     readonly maxResStat: number
     readonly pierceStat: number
   },
+  pGameOverride = 0,
 ): number {
   hitD2GameVa113c(0x6FCFB3C0)
   if (dllCombat !== undefined) {
@@ -2028,13 +2039,18 @@ export function SUNITDMG_GetEffectiveResistance113c(
     return res
   }
   if (pDefender === 0) return 0
-  let res = STATLIST_GetUnitStat113c(m, pDefender, resStatId, 0) | 0
+  let res = resStatId === -1 ? 0 : (STATLIST_GetUnitStat113c(m, pDefender, resStatId, 0) | 0)
 
   const defType = m.u32(pDefender) >>> 0
   const isPlrOrHire =
     defType === UNIT_PLAYER || (defType === UNIT_MONSTER && isHireableMonsterK2(m, pDefender))
-  if (isPlrOrHire && ((resStatId >= 39 && resStatId <= 45) || resStatId === 110)) {
-    const pGame = safeReadU32K2(m, (pDefender + 0x80) >>> 0)
+  // `D2Game.dll:0x6FCFB405..0x6FCFB433`: applies NM/Hell difficulty resist penalty (`0 / -40 / -100`
+  // Expansion, `0 / -20 / -50` Classic) to players & hirelings for ALL channels except
+  // `STAT_DAMAGERESIST (36)` and `STAT_MAGICRESIST (37)` — including `resStatId == -1`
+  // (Rows 9..11: monster `dwLifeLeech`, `dwManaLeech`, `dwStamLeech` -> `1.4x` NM, `2.0x` Hell).
+  if (isPlrOrHire && resStatId !== 36 && resStatId !== 37) {
+    const pGame =
+      pGameOverride !== 0 ? (pGameOverride >>> 0) : safeReadU32K2(m, (pDefender + 0x80) >>> 0)
     if (pGame !== 0) {
       const diff = getEffectiveDiffK2(m, pGame)
       const isExp = m.u32((pGame + 0x70) >>> 0) !== 0
@@ -2841,12 +2857,12 @@ export function SUNITDMG_ApplyPoisonEffect113c(
 /**
  * `@va D2Game:0x6FCFCC20` (`SUNITDMG_ApplyStunEffect`, `337B`):
  * Exact 1.13c binary implementation of `STATE_STUNNED (21)` (`0x15`) on `Memory113c`:
- * - Boss / SuperUnique monsters (`MonStats.boss` or `MONSTER_CheckTypeFlagsMask113c(0x0A)`) are stun-immune.
- * - Champion monsters (`typeFlags & 0x04`) only suffer stun on a `10%` roll (`rollSeedMemK2(100) < 10`).
- * - Clamps `stunLen` to `250` frames (`10s`) on monsters and `13` frames on players (`0x6FCFCC95`).
- * - Allocates/updates real timed `D2StatListStrc` (`STATLIST_FLAG_TIMED = 0x40`, `state = 21`,
- *   `fpRemove = 0x6FCBF7A0`), merges onto `pDefender`, toggles `STATES_ToggleState(pDefender, 21, 1)` +
- *   `STATES_ToggleGfxStateFlag`, and schedules `Event 12` at `expireFrame`.
+ * - If `pDefender` is `UNIT_MONSTER` with `pMonsterData->fTypeFlag (+0x16) & 0x08` (`fUnique`),
+ *   rolls `pAttacker->dwSeed (+0x20) % 100 < 0x5A` (90% resist) BEFORE boss/velocity immunity (`0x6FCFCC43..0x6FCFCC6E`).
+ * - Rejects `D2Common.#10064(0, pDefender) != 0` (`MonStats` boss bit 6, `0x6FCFCC77`) or `MonStats.Velocity (+0x32) == 0` (`0x6FCFCC8C`).
+ * - Clamps `stunLen` to `13` (`0x0D`) frames on hirelings (`D2Common.#11104`, `0x6FCFCC98`) and `250` (`0xFA`) frames otherwise (`0x6FCFCCB0`).
+ * - Allocates or unconditionally refreshes (`0x6FCFCD52`) real timed `D2StatListStrc` (`state = 21`,
+ *   `fpRemove = 0x6FCBF7A0`) and schedules `Event 12` at `dwGameFrame + effLen`.
  */
 export function SUNITDMG_ApplyStunEffect113c(
   m: Memory113c,
@@ -2912,20 +2928,37 @@ export function SUNITDMG_ApplyStunEffect113c(
 
   let effLen = stunLen | 0
   if (defType === UNIT_MONSTER) {
-    const monRow = getMonStatsRecordPtrSafeK2(m, m.get(pDefender, D2UnitStrc.dwClassId) | 0)
-    if (monRow !== 0 && (m.u8((monRow + 0x0c) >>> 0) & 0x40) !== 0) return
-    if (MONSTER_CheckTypeFlagsMask113c(m, pDefender, 0x0a) !== 0) return
-    if (MONSTER_CheckTypeFlagsMask113c(m, pDefender, 0x04) !== 0) {
-      if (rollSeedMemK2(m, pDefender + D2UnitStrc.seedLo.off, 100) >= 10) return
+    // D2Game:0x6FCFCC3C..0x6FCFCC6E: `pMonsterData->fTypeFlag & 0x08` (`fUnique` — incl. Ubers &
+    // DClone) rolls `pAttacker->dwSeed % 100 < 0x5A` (90) BEFORE the boss / velocity checks!
+    const pMonData = m.u32((pDefender + 0x14) >>> 0) >>> 0
+    if (pMonData !== 0 && (m.u8((pMonData + 0x16) >>> 0) & 0x08) !== 0 && pAttacker !== 0) {
+      const rem = (stepSeedMemK2(m, (pAttacker + 0x20) >>> 0) >>> 0) % 100
+      if (rem < 0x5a) return
     }
-    if (isSgptDataTablesLoaded113c(m) && MONSTERS_GetHirelingTypeId113c(m, pDefender) !== 0) {
-      if (effLen >= 13) effLen = 13
-    } else if (effLen > 250) {
-      effLen = 250
+    if (isSgptDataTablesLoaded113c(m)) {
+      // D2Game:0x6FCFCC74..0x6FCFCC91: `D2Common.#10064(0, pDefender)` (boss/primeevil bit) +
+      // `MonStats.Velocity (+0x32) == 0` guard.
+      if (MONSTERS_CheckMonStatsFlagBit6_113c(m, 0, pDefender) !== 0) return
+      const pMonTxt = MONSTATS_GetRecordPtr113c(m, m.get(pDefender, D2UnitStrc.dwClassId) | 0) >>> 0
+      if (pMonTxt === 0 || m.u16((pMonTxt + 0x32) >>> 0) === 0) return
+      if (MONSTERS_GetHirelingTypeId113c(m, pDefender) !== 0) {
+        if (effLen >= 0x0d) effLen = 0x0d
+      } else if (effLen > 0xfa) {
+        effLen = 0xfa
+      }
+    } else {
+      const monRow = getMonStatsRecordPtrSafeK2(m, m.get(pDefender, D2UnitStrc.dwClassId) | 0)
+      if (
+        monRow !== 0 &&
+        ((m.u8((monRow + 0x0c) >>> 0) & 0x40) !== 0 || m.u16((monRow + 0x32) >>> 0) === 0)
+      ) {
+        return
+      }
+      if (effLen > 0xfa) effLen = 0xfa
     }
   } else {
     // D2Game@0x6FCFCC35..0x6FCFCCBF: players jump directly to the 250f (0xFA) cap; only hirelings cap at 13f (0x0D).
-    if (effLen > 250) effLen = 250
+    if (effLen > 0xfa) effLen = 0xfa
   }
 
   const curFrame = m.get(pGame, D2GameStrc.dwGameFrame) >>> 0
@@ -2935,10 +2968,9 @@ export function SUNITDMG_ApplyStunEffect113c(
 
   let pStatList = STATLIST_GetStatListFromUnitAndStateMemPort113c(m, pDefender, 21) >>> 0
   if (pStatList !== 0) {
-    const oldExp = STATLIST_GetExpireFrame113c(m, pStatList) >>> 0
-    const nextExp = (expireFrame | 0) > (oldExp | 0) ? expireFrame : oldExp
-    STATLIST_SetExpireFrame113c(m, pStatList, nextExp)
-    EVENT_SetEventFull113c(m, pGame, pDefender, 12, nextExp, 0, 0, 0)
+    // D2Game:0x6FCFCD52: unconditionally updates expire frame and Event 12 timer (no max-clamp).
+    STATLIST_SetExpireFrame113c(m, pStatList, expireFrame)
+    EVENT_SetEventFull113c(m, pGame, pDefender, 12, expireFrame, 0, 0, 0)
     return
   }
 
@@ -3587,6 +3619,7 @@ export function SUNITDMG_ApplyWeaponAndArmorDurabilityLoss113c(
   hooks?: SUnitDmgHooks113c,
 ): number {
   hitD2GameVa113c(0x6FCFEBA0)
+  setItemDropConsumeDualHandWeaponHook113c(PLAYER_ConsumeDualHandWeaponQuantity_6FC99100_113c)
   const effHooks = hooks !== undefined ? hooks : k2DefaultSUnitDmgHooks
   const suppressS2c = effHooks !== undefined && effHooks.suppressDirectS2c === true
   let lost = 0
@@ -3786,7 +3819,7 @@ export function SUNITDMG_ApplyDamage113c(
   const att = pAttacker >>> 0
   const g = pGame >>> 0
   const dmg = pDmg >>> 0
-  const combatFlags = m.get(dmg, D2DamageStrc.dwHitFlags) >>> 0
+  let combatFlags = m.get(dmg, D2DamageStrc.dwHitFlags) >>> 0
   const hasHydratedGdw =
     safeReadU32K2(m, D2GAME_IAT_GDW_BITMASKS_VA_113C) !== 0 && isItemRatioTableLoaded113c(m)
 
@@ -3832,20 +3865,29 @@ export function SUNITDMG_ApplyDamage113c(
     const bSkipMeleeDotPreScaled = effHooks !== undefined && effHooks.onApplyPoison !== undefined
     SUNITDMG_ApplyResistancesAndAbsorb113c(m, att, def, dmg, g, false, bSkipMeleeDotPreScaled)
     resFlags = m.get(dmg, D2DamageStrc.wResultFlags) >>> 0
+    // `D2Game:0x6FCFE1B9`: reload `dwHitFlags` from `[ebp+0x0]` after `0x6FCFC0B0` (`event=0x0b`).
+    combatFlags = m.get(dmg, D2DamageStrc.dwHitFlags) >>> 0
   }
 
-  if ((resFlags & 0x10) !== 0 && bApplyResists === 0) {
-    return 0
-  }
+  // D2Game:0x6FCFE194..0x6FCFE1AF: NEVER early-return on `RESULTFLAG_BLOCK (0x10)` here!
+  // Paladin Smite (`0x6FCB91DD..0x6FCB91E2`) calls `0x6FCFE5A0` and executes `or eax, 1`,
+  // producing `wResultFlags = 0x19` (`HIT | KNOCKBACK | BLOCK`) on blocked swings; `0x6FCFE0C0`
+  // gates only on `(wResultFlags & 0x01) != 0 && (wResultFlags & 0x20) == 0` so Smite still runs
+  // melee item events (CtC/OW/CB), HP subtraction, and stun on blocked hits.
 
-  // 0x6FCFE195..0x6FCFE1EC: pre-damage item events `1`/`5` (melee) or `2`/`6` (`bApplyResists` + missile `0x20`)
-  if ((resFlags & 0x01) !== 0) {
-    if (effHooks !== undefined && effHooks.onDamagedInMeleeEvents !== undefined) {
+  // 0x6FCFE1A5..0x6FCFE1F2 (next insn 0x6FCFE1F7): pre-damage item/skill unit events, gated by
+  // `(wResultFlags & 0x01) != 0 && (wResultFlags & 0x20) == 0`:
+  // - `bApplyResists == 0`: melee attacker event `5` & defender event `1`.
+  // - `bApplyResists != 0`: missile path ONLY when reloaded `(dwHitFlags & 0x20) != 0` -> event `6`
+  //   (if `!(dwHitFlags & 0x80)`) & defender event `2`; never invoke melee hook or events `5`/`1`.
+  if ((resFlags & 0x01) !== 0 && (resFlags & 0x20) === 0) {
+    if (bApplyResists === 0 && effHooks !== undefined && effHooks.onDamagedInMeleeEvents !== undefined) {
       effHooks.onDamagedInMeleeEvents(m, g, att, def, dmg)
-    } else if (g !== 0 && (resFlags & 0x20) === 0) {
+    } else if (g !== 0) {
       if (bApplyResists !== 0) {
-        if ((combatFlags & 0x20) !== 0) {
-          if ((combatFlags & 0x80) === 0 && att !== 0) {
+        const curHitFlags = combatFlags
+        if ((curHitFlags & 0x20) !== 0) {
+          if ((curHitFlags & 0x80) === 0 && att !== 0) {
             dispatchItemEventsSafeK2(m, att, g, 6, def, dmg)
           }
           dispatchItemEventsSafeK2(m, def, g, 2, att, dmg)
@@ -3879,10 +3921,18 @@ export function SUNITDMG_ApplyDamage113c(
   const inlinePois = poisLen <= 0 || bApplyResists !== 0 ? pois : 0
   const channelSum = (phys + fire + inlineBurn + ltng + mag + cold + inlinePois) | 0
   const presetTotal = m.get(dmg, D2DamageStrc.dwDmgTotal) | 0
-  // 0x6FCFE242: `mov edi, [ebp+0x4c]` reads `dwDmgTotal` directly rather than re-summing
-  // `dwPhysDamage` (e.g., `0x6FC4755B` Bash adds `calc2 << 8` to `+0x08` after `0x6FCFDDE0`).
-  const hitTotal = presetTotal > 0 ? presetTotal : channelSum > 0 ? channelSum : 0
-  if (presetTotal <= 0) {
+  // 0x6FCFE242..0x6FCFE247: `mov edi, [ebp+0x4c]; test edi, edi; jle` reads signed `dwDmgTotal`
+  // directly rather than re-summing channels (e.g. Bash `+0x08` after `0x6FCFDDE0`, and negative
+  // DR/MDR overflow skips HP loss while keeping signed `pDmg->dwDmgTotal` intact).
+  const hitTotal =
+    presetTotal > 0
+      ? presetTotal
+      : presetTotal < 0 || bApplyResists !== 0
+        ? 0
+        : channelSum > 0
+          ? channelSum
+          : 0
+  if (presetTotal === 0 && bApplyResists === 0) {
     m.set(dmg, D2DamageStrc.dwDmgTotal, hitTotal >>> 0)
   }
 
@@ -3928,13 +3978,13 @@ export function SUNITDMG_ApplyDamage113c(
     }
   }
 
-  // 0x6FCFE23D: `SUNITDMG_AddLeechedLifeToUnit(pDefender, dwAbsorbLife)` (no-op when <= 0; avoids double heal if ApplyResistances already healed)
+  // 0x6FCFE237..0x6FCFE23D -> 0x6FCFB570..0x6FCFB58E: heal `dwAbsorbLife` here (NOT in `0x6FCFC0B0`);
+  // `SUNITDMG_AddLeechedLifeToUnit113c` unconditionally hits `0x6FCFB570` and enforces
+  // `SUNIT_IsDeadOrDying == 0` and `STATE_DEATH_DELAY (0x5c) == 0`.
   const absorbLifeInDmg = m.get(dmg, D2DamageStrc.dwAbsorbLife) | 0
-  if (absorbLifeInDmg <= 0) {
-    SUNITDMG_AddLeechedLifeToUnit113c(m, def, 6, 7, 0)
-  }
+  SUNITDMG_AddLeechedLifeToUnit113c(m, def, 6, 7, absorbLifeInDmg > 0 ? absorbLifeInDmg : 0)
 
-  // 0x6FCFE23D..0x6FCFE25F: subtract HP with `< 0x100 -> 0` fixed-point clamp at `0x6FCFE255`
+  // 0x6FCFE242..0x6FCFE264: subtract HP with `< 0x100 -> 0` fixed-point clamp at `0x6FCFE255`
   if (hitTotal > 0) {
     const curHpNow = STATLIST_GetUnitStat113c(m, def, 6, 0) | 0
     let nextHp = (curHpNow - (hitTotal < curHpNow ? hitTotal : curHpNow)) | 0
@@ -3999,7 +4049,9 @@ export function SUNITDMG_ApplyDamage113c(
   if (afterHp > 0) {
     resFlags = (resFlags & ~0x02) >>> 0
     m.set(dmg, D2DamageStrc.wResultFlags, resFlags & 0xffff)
-    if (hitTotal !== 0 && defType === UNIT_MONSTER && g !== 0) {
+    // 0x6FCFE2D0..0x6FCFE2E0: `mov eax, [ebp+0x4c]; test eax, eax; je` — skips ONLY when == 0;
+    // negative DR/MDR overflow (`dwDmgTotal < 0`) still reschedules Event 3 and clears curse states.
+    if ((m.get(dmg, D2DamageStrc.dwDmgTotal) | 0) !== 0 && defType === UNIT_MONSTER && g !== 0) {
       if ((STATLIST_GetUnitStat113c(m, def, 74, 0) | 0) !== 0) {
         EVENT_DeleteEventByType113c(m, g, def, 3)
         const nextFrame = ((m.get(g, D2GameStrc.dwGameFrame) | 0) + 1) >>> 0
@@ -5887,6 +5939,16 @@ function dispatchCoreAiThinkByVaK2(
     case 0x6fca90a0:
       AI_FallenShaman113c(m, pGame, pUnit, pAiParam)
       return true
+    case 0x6fc9b4e0:
+    case 0x6fcc39d0:
+    case 0x6fcd6c80: {
+      const bnetAi = getBattleNetPrimeEvilAiHook113c(m)
+      if (bnetAi !== undefined) {
+        bnetAi(m, pGame, pUnit, pfnThink >>> 0, pAiParam)
+        return true
+      }
+      return false
+    }
     default:
       return false
   }
@@ -7298,6 +7360,13 @@ export function SUNITDMG_AddLeechedLifeToUnit113c(
     return (next === max ? max - cur : add) >>> 0
   }
   if (pUnit === 0 || (addAmount | 0) <= 0) return 0
+  // `D2Game:0x6FCFB57B..0x6FCFB58E`: never heal HP on dead/dying units or under `STATE_DEATH_DELAY (0x5c)`.
+  if (
+    statId === 6 &&
+    (SUNIT_IsDeadOrDying113c(m, pUnit) !== 0 || STATES_CheckState113c(m, pUnit, 0x5c) !== 0)
+  ) {
+    return 0
+  }
   const cur = STATLIST_GetUnitStat113c(m, pUnit, statId, 0) | 0
   let max =
     maxStatId === 7
@@ -7565,11 +7634,10 @@ export function SUNITDMG_RollPassiveWeaponBlockOrShieldBlock113c(
     blockChance = STATLIST_GetUnitStat113c(m, pDefender, 20, 0) | 0
   } else if (defType === UNIT_PLAYER) {
     const pInv = m.get(pDefender, D2UnitStrc.pInventory)
-    const isExp =
-      effGame !== 0 &&
-      (m.u32((effGame + 0x70) >>> 0) !== 0 ||
-        m.u8((effGame + 0x6a) >>> 0) !== 0 ||
-        m.u32((effGame + 0x74) >>> 0) !== 0)
+    // `D2Game.dll:0x6FCFB7A9..0x6FCFB7B3`: `mov ecx, [pGame+0x70]; push ecx; push pDefender; call D2Common.#10212`.
+    // Only `pGame+0x70` (`bExpansion`: 0=Classic flat shield block, 1=Expansion Dex/clvl formula) controls
+    // `bApplyDexFormula` — NOT `pGame+0x6A` (`nGameType=3` in SP/Open) or `pGame+0x74` (`dwLadder`).
+    const isExp = effGame !== 0 && m.u32((effGame + 0x70) >>> 0) !== 0
     const sgpt = safeReadU32K2(m, 0x6fde9e1c)
     if (pInv !== 0) {
       if (sgpt !== 0 && (safeReadU32K2(m, (sgpt + 0xbd4) >>> 0) | 0) > 0x14 && safeReadU32K2(m, 0x6fdf0b4c) !== 0) {
@@ -7724,6 +7792,14 @@ export function SUNITDMG_ApplySingleChannelResistance113c(
   resStatId: number,
   pAttacker = 0,
   dllAbi = false,
+  channelOpts?: {
+    readonly drAmt: number
+    readonly bSkipAbsorb: number
+    readonly absPctStatId: number
+    readonly absFlatStatId: number
+    readonly pDmg: number
+    readonly pGameOverride: number
+  },
 ): number {
   hitD2GameVa113c(0x6FCFBD00)
   if (dllAbi) {
@@ -7742,6 +7818,47 @@ export function SUNITDMG_ApplySingleChannelResistance113c(
       m.u32((resDesc + 0x18) >>> 0) | 0,
       bSkipAbsorb,
     )
+  }
+  if (channelOpts !== undefined) {
+    // Exact `D2Game.dll:0x6FCFBD0D..0x6FCFBD85`:
+    // 1. `raw <= 0` -> zero channel & return `0`.
+    // 2. If `bSkipAbsorb != 0`, clamp positive resist to `0`; else subtract independent `drAmt` (may go negative).
+    // 3. Only if `v > 0` (`6fcfbd47: jle 0x6fcfbd6c`), apply `mulDiv(100 - min(res, 100), v, 100)`.
+    // 4. If `bSkipAbsorb == 0`, ALWAYS call `0x6FCFAD00` (`SUNITDMG_ApplyElementalAbsorb113c`, even for
+    //    `absPctStatId == -1` and even when `v <= 0`, matching `6fcfbd78: call 0x6fcfad00`).
+    let v = dmgValue | 0
+    if (v <= 0) return 0
+    let res =
+      SUNITDMG_GetEffectiveResistance113c(
+        m,
+        pDefender,
+        resStatId,
+        pAttacker,
+        undefined,
+        channelOpts.pGameOverride,
+      ) | 0
+    if (channelOpts.bSkipAbsorb !== 0) {
+      if (res > 0) res = 0
+    } else if (channelOpts.drAmt !== 0) {
+      v = (v - channelOpts.drAmt) | 0
+    }
+    if (v > 0 && res !== 0) {
+      const effRes = res < 100 ? res : 100
+      v = mulDiv113c(100 - effRes, v, 100) | 0
+    }
+    if (channelOpts.bSkipAbsorb === 0) {
+      v =
+        SUNITDMG_ApplyElementalAbsorb113c(
+          m,
+          pDefender,
+          v,
+          channelOpts.absPctStatId,
+          channelOpts.absFlatStatId,
+          channelOpts.pDmg,
+          true,
+        ) | 0
+    }
+    return v
   }
   if ((dmgValue | 0) <= 0) return 0
   const res = SUNITDMG_GetEffectiveResistance113c(m, pDefender, resStatId, pAttacker)
@@ -7769,14 +7886,14 @@ export function SUNITDMG_ApplyElementalAbsorb113c(
   if (dllAbi) {
     const def = pDefender >>> 0
     let dmgVal = dmgValue | 0
-    if (absPctStatId !== -1) {
-      let absPct = STATLIST_GetUnitStat113c(m, def, absPctStatId, 0) | 0
-      if (absPct >= 0x28) absPct = 0x28
-      if (absPct > 0) {
-        const abs = mulDiv113c(absPct, dmgVal, 100) | 0
-        m.setU32((pDmg + 0x48) >>> 0, ((m.u32((pDmg + 0x48) >>> 0) | 0) + abs) >>> 0)
-        dmgVal = (dmgVal - abs) | 0
-      }
+    // `D2Game.dll:0x6FCFAD04..0x6FCFAD0C`: `cmp [ebx+0x10], -1; je 0x6fcfad62` returns immediately.
+    if (absPctStatId === -1) return dmgVal
+    let absPct = STATLIST_GetUnitStat113c(m, def, absPctStatId, 0) | 0
+    if (absPct >= 0x28) absPct = 0x28
+    if (absPct > 0) {
+      const abs = mulDiv113c(absPct, dmgVal, 100) | 0
+      m.setU32((pDmg + 0x48) >>> 0, ((m.u32((pDmg + 0x48) >>> 0) | 0) + abs) >>> 0)
+      dmgVal = (dmgVal - abs) | 0
     }
     const flat = (STATLIST_GetUnitStat113c(m, def, absFlatStatId, 0) | 0) << 8
     if (flat > 0) {
@@ -7786,22 +7903,39 @@ export function SUNITDMG_ApplyElementalAbsorb113c(
     }
     return dmgVal
   }
-  if (pDefender === 0 || (dmgValue | 0) <= 0) return (dmgValue | 0) > 0 ? (dmgValue | 0) : 0
-  let pct = absPctStatId >= 0 ? (STATLIST_GetUnitStat113c(m, pDefender, absPctStatId, 0) | 0) : 0
-  if (pct > 40) pct = 40
-  if (pct < 0) pct = 0
-  const flat = absFlatStatId >= 0 ? ((STATLIST_GetUnitStat113c(m, pDefender, absFlatStatId, 0) | 0) << 8) : 0
-  let absorbed = (pct > 0 ? mulDiv113c(pct, dmgValue | 0, 100) : 0) + (flat > 0 ? flat : 0)
-  if (absorbed > (dmgValue | 0)) absorbed = dmgValue | 0
-  const remaining = (dmgValue | 0) - absorbed
-  if (pDmg !== 0 && absorbed > 0) {
-    m.set(
-      pDmg,
-      D2DamageStrc.dwAbsorbLife,
-      ((m.get(pDmg, D2DamageStrc.dwAbsorbLife) | 0) + absorbed) >>> 0,
-    )
+  // Exact `D2Game:0x6FCFAD00`: returns immediately when `absPctStatId < 0` (`0x6FCFAD07: cmp eax, -1; je`),
+  // and does NOT clamp negative `dmgValue` (MDR overflow passes through intact, and flat absorb uses
+  // signed `cmp flat, dmgVal; jl` per `0x6FCFAD54`).
+  if (pDefender === 0 || (absPctStatId | 0) < 0) return dmgValue | 0
+  let dmgVal = dmgValue | 0
+  let pct = STATLIST_GetUnitStat113c(m, pDefender, absPctStatId, 0) | 0
+  if (pct >= 0x28) pct = 0x28
+  if (pct > 0) {
+    const abs = mulDiv113c(pct, dmgVal, 100) | 0
+    if (pDmg !== 0) {
+      m.set(
+        pDmg,
+        D2DamageStrc.dwAbsorbLife,
+        ((m.get(pDmg, D2DamageStrc.dwAbsorbLife) | 0) + abs) >>> 0,
+      )
+    }
+    dmgVal = (dmgVal - abs) | 0
   }
-  return remaining > 0 ? remaining : 0
+  if ((absFlatStatId | 0) >= 0) {
+    const flat = (STATLIST_GetUnitStat113c(m, pDefender, absFlatStatId, 0) | 0) << 8
+    if (flat > 0) {
+      const take = flat < dmgVal ? flat : dmgVal
+      if (pDmg !== 0) {
+        m.set(
+          pDmg,
+          D2DamageStrc.dwAbsorbLife,
+          ((m.get(pDmg, D2DamageStrc.dwAbsorbLife) | 0) + take) >>> 0,
+        )
+      }
+      dmgVal = (dmgVal - take) | 0
+    }
+  }
+  return dmgVal | 0
 }
 
 /**
@@ -7865,12 +7999,13 @@ export function SUNITDMG_ApplyCannotBeFrozenAndShrineImmunities_6FCFA7B0_113c(
 /**
  * `@va D2Game:0x6FCFC0B0` (`SUNITDMG_ApplyResistancesAndAbsorb`, `1152B`):
  * Full 1.13c multi-channel damage mitigation pipeline (`D2Game.dll:0x6FD22AB0`):
- * 1. Applies `0x6FCFA7B0` CBF / half-freeze / resist-shrine immunities.
- * 2. Applies flat Damage Reduced (`STAT_NORMAL_DAMAGE_REDUCTION = 34 << 8`) to `dwPhysDamage` and
- *    flat Magic Damage Reduced (`STAT_MAGIC_DAMAGE_REDUCTION = 35 << 8`) across `Mag`, `Fire`, `Ltng`, `Cold`.
- * 3. Applies effective resistances + attacker pierce (`0x6FCFBD00`) and elemental absorb (`0x6FCFAD00`).
- * 4. Applies `SUNITDMG_GetPvpOrPetDamageMultiplier113c` (`0x6FCFAC10`, `/ 1000`),
- *    heals `dwAbsorbLife` onto `pDefender` if alive, and writes `dwDmgTotal`.
+ * 1. Loads flat PDR (`stat 34 << 8`) and MDR (`stat 35 << 8`), scaled by `pDmg+0x54 / 0x400` (`0x6FCFC125..0x6FCFC17B`).
+ * 2. Applies `SUNITDMG_GetPvpOrPetDamageMultiplier113c` (`0x6FCFAC10`) via `/ 100` `scaleDivRatioDll113c`
+ *    in place across all `scalePvP=1` rows including Rows 9..11 (`0x6FCFC17F..0x6FCFC462`).
+ * 3. Dispatches defender event `0x0b` (Bone Armor / ES / Cyclone Armor, `0x6FCFC46E`), applies
+ *    `0x6FCFA7B0` CBF/half-freeze/shrine immunities (`0x6FCFC477`), and computes `bSkipAbsorb` (`0x6FCFC47C..0x6FCFC4CC`).
+ * 4. Iterates `0x6FD22AB0` Rows 0..11 via `SUNITDMG_ApplySingleChannelResistance113c` (`0x6FCFBD00`) +
+ *    `SUNITDMG_ApplyElementalAbsorb113c` (`0x6FCFAD00`), and writes signed `dwDmgTotal` (`0x6FCFC4F7..0x6FCFC525`).
  */
 export function SUNITDMG_ApplyResistancesAndAbsorb113c(
   m: Memory113c,
@@ -8015,80 +8150,23 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
   if ((safeReadU32K2(m, 0x6fdf0b58) | 0) > 0 && safeReadU32K2(m, 0x6fdf0b54) !== 0) {
     DATATBLS_GetMonLvlTxtRecord113c(m, pResGame !== 0 ? getEffectiveDiffK2(m, pResGame) : 0)
   }
-  if (isSgptDataTablesLoaded113c(m) && safeReadU32K2(m, 0x6fdd90b0) !== 0 && pResGame !== 0) {
-    dispatchItemEventsSafeK2(m, pDefender, pResGame, 0x0b, pAttacker, pDmg)
-  }
-  if (isSgptDataTablesLoaded113c(m) && safeReadU32K2(m, 0x6fdd90b0) !== 0 && m.u32(pDefender) === UNIT_MONSTER) {
-    MONSTERS_IsDemonOrUndead113c(m, pDefender)
-    MONSTER_CheckMonTypeFlag0x20_113c(m, pDefender)
-  }
 
-  SUNITDMG_ApplyCannotBeFrozenAndShrineImmunities_6FCFA7B0_113c(m, pDefender, pDmg)
+  const bAttNonHireMon =
+    pAttacker !== 0 &&
+    m.u32(pAttacker >>> 0) === UNIT_MONSTER &&
+    MONSTERS_GetHirelingTypeId113c(m, pAttacker) === 0
 
-  const flatDr = (STATLIST_GetUnitStat113c(m, pDefender, 34, 0) | 0) << 8
-  let phys = m.get(pDmg, D2DamageStrc.dwPhysDamage) | 0
-  if (flatDr > 0 && phys > 0) {
-    phys = phys > flatDr ? phys - flatDr : 0
-  }
+  // 1. `D2Game.dll:0x6FCFC125..0x6FCFC17B`: flat PDR (`stat 34 << 8`) & MDR (`stat 35 << 8`),
+  // scaled by `pDmg+0x54` (`mulDiv(pDmg+0x54, dr, 0x400)`) when both are positive.
+  const dmgPierce = m.u32((pDmg + 0x54) >>> 0) | 0
+  let flatDr = (STATLIST_GetUnitStat113c(m, pDefender, 34, 0) | 0) << 8
+  if (flatDr > 0 && dmgPierce > 0) flatDr = mulDiv113c(dmgPierce, flatDr, 0x400) | 0
+  let flatMdr = (STATLIST_GetUnitStat113c(m, pDefender, 35, 0) | 0) << 8
+  if (flatMdr > 0 && dmgPierce > 0) flatMdr = mulDiv113c(dmgPierce, flatMdr, 0x400) | 0
 
-  let mdrPool = (STATLIST_GetUnitStat113c(m, pDefender, 35, 0) | 0) << 8
-  const subMdr = (v: number): number => {
-    if (mdrPool <= 0 || v <= 0) return v
-    const take = mdrPool >= v ? v : mdrPool
-    mdrPool -= take
-    return v - take
-  }
-  let mag = subMdr(m.get(pDmg, D2DamageStrc.dwMagDamage) | 0)
-  let fire = subMdr(m.get(pDmg, D2DamageStrc.dwFireDamage) | 0)
-  let ltng = subMdr(m.get(pDmg, D2DamageStrc.dwLtngDamage) | 0)
-  let cold = subMdr(m.get(pDmg, D2DamageStrc.dwColdDamage) | 0)
-
-  phys = SUNITDMG_ApplySingleChannelResistance113c(m, pDefender, phys, 36, pAttacker)
-  fire = SUNITDMG_ApplySingleChannelResistance113c(m, pDefender, fire, 39, pAttacker)
-  fire = SUNITDMG_ApplyElementalAbsorb113c(m, pDefender, fire, 142, 143, pDmg)
-  // `D2Game.dll:0x6FD22AB0` (12-entry damage resistance table iterated at `0x6FCFC4CC..0x6FCFC4F5`)
-  // intentionally omits `dwBurnDamage (+0x14)` and `dwBurnLen (+0x18)` — `0x6FCFC0B0` neither
-  // resists, PvP-scales, nor sums `dwBurnDamage` into `dwDmgTotal (+0x4C)`.
-  ltng = SUNITDMG_ApplySingleChannelResistance113c(m, pDefender, ltng, 41, pAttacker)
-  ltng = SUNITDMG_ApplyElementalAbsorb113c(m, pDefender, ltng, 144, 145, pDmg)
-  mag = SUNITDMG_ApplySingleChannelResistance113c(m, pDefender, mag, 37, pAttacker)
-  mag = SUNITDMG_ApplyElementalAbsorb113c(m, pDefender, mag, 146, 147, pDmg)
-  cold = SUNITDMG_ApplySingleChannelResistance113c(m, pDefender, cold, 43, pAttacker)
-  cold = SUNITDMG_ApplyElementalAbsorb113c(m, pDefender, cold, 148, 149, pDmg)
-  // `D2Game.dll:0x6FD22AB0` Rows 5 & 6 (`dwColdLen +0x30`, `dwFrzLen +0x34`): scaled by
-  // `STAT_COLDRESIST (43)` + `STAT_PASSIVE_COLD_PIERCE (335)` (`drIdx = 0`, `scalePvP = 0`).
-  const coldLen = SUNITDMG_ApplySingleChannelResistance113c(
-    m,
-    pDefender,
-    m.get(pDmg, D2DamageStrc.dwColdLen) | 0,
-    43,
-    pAttacker,
-  )
-  const frzLen = SUNITDMG_ApplySingleChannelResistance113c(
-    m,
-    pDefender,
-    m.get(pDmg, D2DamageStrc.dwFrzLen) | 0,
-    43,
-    pAttacker,
-  )
-  // `D2Game.dll:0x6FD22AB0` Row 7 (`dwPoisLen +0x2C`): scaled independently BEFORE Row 8
-  // (`dwPoisDamage +0x28`) by `STAT_ITEM_POISONLENGTHRESIST (110)` + `STAT_PASSIVE_POIS_PIERCE (336)`
-  // (`drIdx = 0`, `scalePvP = 0`). Never zeroed when `dwPoisDamage <= 0`.
-  const poisLen = SUNITDMG_ApplySingleChannelResistance113c(
-    m,
-    pDefender,
-    m.get(pDmg, D2DamageStrc.dwPoisLen) | 0,
-    110,
-    pAttacker,
-  )
-  let pois = SUNITDMG_ApplySingleChannelResistance113c(
-    m,
-    pDefender,
-    m.get(pDmg, D2DamageStrc.dwPoisDamage) | 0,
-    45,
-    pAttacker,
-  )
-
+  // 2. `D2Game.dll:0x6FCFC17F..0x6FCFC462`: PvP/pet multiplier (`0x6FCFAC10`) scaled in place
+  // BEFORE defender event `0x0b` across ALL `scalePvP=1` rows (including Rows 9..11 even when
+  // `!bAttNonHireMon`) using `/ 100` `scaleDivRatioDll113c` (exact parity with `dllAbi=true`).
   let alreadyPreScaledByMeleeDot = false
   if (bSkipMeleeDotPreScaled && pAttacker !== 0 && pDefender !== 0 && pAttacker !== pDefender) {
     const attType0 = m.u32(pAttacker >>> 0) >>> 0
@@ -8128,35 +8206,82 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
   }
   const pvpMult =
     pAttacker !== 0 && !alreadyPreScaledByMeleeDot
-      ? SUNITDMG_GetPvpOrPetDamageMultiplier113c(m, pAttacker, pDefender)
+      ? SUNITDMG_GetPvpOrPetDamageMultiplier113c(m, pAttacker, pDefender, false, pResGame)
       : 1000
   if (pvpMult !== 1000) {
-    phys = mulDiv113c(pvpMult, phys, 1000)
-    fire = mulDiv113c(pvpMult, fire, 1000)
-    ltng = mulDiv113c(pvpMult, ltng, 1000)
-    mag = mulDiv113c(pvpMult, mag, 1000)
-    cold = mulDiv113c(pvpMult, cold, 1000)
-    pois = mulDiv113c(pvpMult, pois, 1000)
+    const mult100 = Math.trunc(pvpMult / 10) | 0
+    for (const row of D2GAME_RES_ABSORB_CHANNELS_6FD22AB0) {
+      if (row[8] === 0) continue
+      const ptr = (pDmg + row[0]) >>> 0
+      const cur = m.u32(ptr) | 0
+      if (cur > 0) {
+        m.setU32(ptr, scaleDivRatioDll113c(cur, mult100, 100) >>> 0)
+      }
+    }
   }
 
-  m.set(pDmg, D2DamageStrc.dwPhysDamage, phys >>> 0)
-  m.set(pDmg, D2DamageStrc.dwFireDamage, fire >>> 0)
-  m.set(pDmg, D2DamageStrc.dwLtngDamage, ltng >>> 0)
-  m.set(pDmg, D2DamageStrc.dwMagDamage, mag >>> 0)
-  m.set(pDmg, D2DamageStrc.dwColdDamage, cold >>> 0)
-  m.set(pDmg, D2DamageStrc.dwColdLen, coldLen >>> 0)
-  m.set(pDmg, D2DamageStrc.dwFrzLen, frzLen >>> 0)
-  m.set(pDmg, D2DamageStrc.dwPoisDamage, pois >>> 0)
-  m.set(pDmg, D2DamageStrc.dwPoisLen, poisLen >>> 0)
+  // 3. `D2Game.dll:0x6FCFC463..0x6FCFC477`: defender event `0x0b` (Bone Armor / ES / Cyclone)
+  // followed by CBF / half-freeze / shrine immunities (`0x6FCFA7B0`).
+  if (isSgptDataTablesLoaded113c(m) && safeReadU32K2(m, 0x6fdd90b0) !== 0 && pResGame !== 0) {
+    dispatchItemEventsSafeK2(m, pDefender, pResGame, 0x0b, pAttacker, pDmg)
+  }
+  SUNITDMG_ApplyCannotBeFrozenAndShrineImmunities_6FCFA7B0_113c(m, pDefender, pDmg)
 
-  const absorbHeal = m.get(pDmg, D2DamageStrc.dwAbsorbLife) | 0
-  if (absorbHeal > 0) {
-    SUNITDMG_AddLeechedLifeToUnit113c(m, pDefender, 6, 7, absorbHeal)
+  // 4. `D2Game.dll:0x6FCFC47C..0x6FCFC4CC`: compute `bSkipAbsorb` (`0x100`/`0x200`/`0x400`).
+  let bSkipAbsorb = 0
+  const hitFlags = m.u32(pDmg >>> 0) >>> 0
+  if (isSgptDataTablesLoaded113c(m) && safeReadU32K2(m, 0x6fdd90b0) !== 0 && m.u32(pDefender) === UNIT_MONSTER) {
+    const isDemUnd = MONSTERS_IsDemonOrUndead113c(m, pDefender) | 0
+    const isDemFlag20 = MONSTER_CheckMonTypeFlag0x20_113c(m, pDefender) | 0
+    if (isDemUnd !== 0 && (hitFlags & 0x100) !== 0) bSkipAbsorb = 1
+    if (isDemFlag20 !== 0 && (hitFlags & 0x200) !== 0) bSkipAbsorb = 1
+    if (isDemUnd === 0 && isDemFlag20 === 0 && (hitFlags & 0x400) !== 0) bSkipAbsorb = 1
+  } else if ((hitFlags & 0x400) !== 0) {
+    bSkipAbsorb = 1
   }
 
-  const total = phys + fire + ltng + mag + cold + pois
-  m.set(pDmg, D2DamageStrc.dwDmgTotal, (total > 0 ? total : 0) >>> 0)
-  return emitDmg(total > 0 ? total : 0)
+  // 5. `D2Game.dll:0x6FCFC4CC..0x6FCFC4F5`: iterate all 12 rows of `0x6FD22AB0` through the
+  // `@va D2Game:0x6FCFBD00` helper (breaking at Row 9 if `!bAttNonHireMon`; `dwBurnDamage +0x14`
+  // and `dwBurnLen +0x18` are intentionally absent from `0x6FD22AB0`).
+  for (const row of D2GAME_RES_ABSORB_CHANNELS_6FD22AB0) {
+    if (row[7] !== 0 && !bAttNonHireMon) break
+    const ptr = (pDmg + row[0]) >>> 0
+    const drAmt = row[6] === 1 ? flatDr : row[6] === 2 ? flatMdr : 0
+    const out = SUNITDMG_ApplySingleChannelResistance113c(
+      m,
+      pDefender,
+      m.u32(ptr) | 0,
+      row[1],
+      pAttacker,
+      false,
+      {
+        drAmt,
+        bSkipAbsorb,
+        absPctStatId: row[4],
+        absFlatStatId: row[5],
+        pDmg,
+        pGameOverride: pResGame,
+      },
+    )
+    m.setU32(ptr, out >>> 0)
+  }
+
+  // `dwAbsorbLife` is accumulated by `0x6FCFAD00` above and healed later in `SUNITDMG_ApplyDamage113c`
+  // at `D2Game.dll:0x6FCFE23D` (NEVER eagerly inside `0x6FCFC0B0`).
+  // 6. `D2Game.dll:0x6FCFC4F7..0x6FCFC525`: signed sum across all damage channels (+ monster life drain).
+  let total =
+    ((m.u32((pDmg + 0x28) >>> 0) | 0) +
+      (m.u32((pDmg + 0x24) >>> 0) | 0) +
+      (m.u32((pDmg + 0x20) >>> 0) | 0) +
+      (m.u32((pDmg + 0x1c) >>> 0) | 0) +
+      (m.u32((pDmg + 0x10) >>> 0) | 0) +
+      (m.u32((pDmg + 0x08) >>> 0) | 0)) |
+    0
+  if (bAttNonHireMon) {
+    total = (total + (m.u32((pDmg + 0x38) >>> 0) | 0)) | 0
+  }
+  m.set(pDmg, D2DamageStrc.dwDmgTotal, total >>> 0)
+  return emitDmg(total | 0)
 }
 
 /**
@@ -9179,7 +9304,7 @@ export function SUNITDMG_TriggerGetHitStateAndMode113c(
  *   `STATE_UNINTERRUPTABLE (0x36)` -> `0x5C` GFX state flag short-circuit.
  * - `UNIT_PLAYER`:
  *   - `0x180` (`Dodge 0x80` / `Avoid 0x100`) -> `onPlayerDodgeOrAvoid` / `PLRMODE_SPECIAL1 (13)`.
- *   - `0x8010` (`WeaponBlock 0x8000` / `Block 0x10`) -> `stat 95` (`0x5F`) cooldown `> (fbr >> 3) + 15` -> `PLRMODE_BLOCK (9)`.
+ *   - `0x8010` (`WeaponBlock 0x8000` / `Block 0x10`) -> `stat 95` (`0x5F`) cooldown `> trunc(fbr / 8) + 15` -> `PLRMODE_BLOCK (9)`.
  *   - `0x02` (`Death`) -> `onKillUnit` / `PLRMODE_DEATH (0)`.
  *   - `0x04` / `0x4000` -> `UNITROOM_RefreshUnit` + `dwFlags |= 0x8000` (and `0x0D` S2C when not `suppressDirectS2c`).
  * - `UNIT_MONSTER`:
@@ -9284,12 +9409,25 @@ export function SUNITDMG_ApplySideEffectsAndKill113c(
       return 0
     }
     if ((flags & 0x8010) !== 0) {
+      // D2Game:0x6FCFD2D9: `test ah, 0x40; jne 0x6FCFD442` skips block animation when bit 14 is set.
+      if ((flags & 0x4000) !== 0) return 0
       if (g !== 0) {
         const lastBlockFrame = STATLIST_GetUnitStat113c(m, def, 0x5f, 0) | 0
         const fbr = STATLIST_GetUnitStat113c(m, def, 0x66, 0) | 0
         const curFrame = m.get(g, D2GameStrc.dwGameFrame) | 0
-        if (lastBlockFrame === 0 || curFrame - lastBlockFrame > ((fbr >> 3) + 15)) {
-          SUNITDMG_TriggerBlockEvents113c(m, g, def, effHooks)
+        // D2Game:0x6FCFD302..0x6FCFD312: signed `trunc(fbr / 8) + 15` (`cdq; and edx,7; add eax,edx; sar eax,3; add eax,0xf`).
+        const cooldown = (Math.trunc(fbr / 8) + 15) | 0
+        if ((!hasHydratedAnimDataTableK2(m) && lastBlockFrame === 0) || curFrame - lastBlockFrame > cooldown) {
+          // D2Game:0x6FCFD326 calls `PLAYER_StartModeAtCoords(0x6FC98550, mode = PLRMODE_BLOCK (9))`,
+          // which gates through `0x6FC98340` (`AITHINK_CanPlayerSwitchToMode` — rejects DEATH=0, GETHIT=4,
+          // BLOCK=9, DEAD=17) and `0x6FC97FA0` (`AITHINK_CanPlayerStartSkillOrCast`), then unconditionally
+          // records `stat 0x5f = dwGameFrame` at `0x6FCFD32B..0x6FCFD337`.
+          const canBlock =
+            AITHINK_CanPlayerSwitchToMode113c(m, def, g, 9) !== 0 &&
+            AITHINK_CanPlayerStartSkillOrCast113c(m, def, g, 9, 1, 0, () => {}) !== 0
+          if (canBlock) {
+            SUNITDMG_TriggerBlockEvents113c(m, g, def, effHooks)
+          }
           STATLIST_SetUnitStat113c(m, def, 0x5f, curFrame, 0)
         }
       } else {
@@ -9640,6 +9778,28 @@ export function SUNITDMG_CalcMonsterExperience113c(
  * `0x6FCFEA00` (`SUNITDMG_TriggerPostCombatEvents113c`) -> `0x6FCFC030` (`SUNITDMG_GetTotalSkillDamageBonus113c`) ->
  * `0x6FCFAA40` (`SUNITDMG_ApplyLevelDiffExpRatio_6FCFAA40_113c`) + `0x6FCFFA60` + `0x6FCFE6D0`.
  */
+/**
+ * `D2Game:0x6FCFEF35..0x6FCFEF55` (`SUNITDMG_KillUnit`): notify pet/merc owner when a
+ * player-owned monster (mercenary or summon) dies (`PETS_OnPetOrMercKilled_6FCB8120`).
+ */
+export function notifyPetOrMercKilledIfPlayerOwned113c(
+  m: Memory113c,
+  pGame: number,
+  pMonster: number,
+): void {
+  if (pMonster === 0 || pGame === 0 || !isSgptDataTablesLoaded113c(m)) return
+  if (safeReadU32K2(m, 0x6fd1829c) === 0) return
+  const leader = AIGENERAL_GetPackLeaderUnit113c(m, pMonster) >>> 0
+  if (leader !== 0 && (m.u32(leader) | 0) === UNIT_PLAYER) {
+    PETS_OnPetOrMercKilled_6FCB8120_113c(
+      m as SparseMemory113c,
+      pGame >>> 0,
+      leader,
+      pMonster >>> 0,
+    )
+  }
+}
+
 export function SUNITDMG_DistributeExperience113c(
   m: Memory113c,
   pGame: number,
@@ -9730,17 +9890,23 @@ export function SUNITDMG_DistributeExperience113c(
       return 0
     }
   }
-  if (defType === UNIT_MONSTER && isSgptDataTablesLoaded113c(m)) {
-    const defModeNow = m.u32((pDefender + 0x10) >>> 0) | 0
-    if (defModeNow !== 0 && defModeNow !== 0x0c) {
-      AIGENERAL_GetPackLeaderUnit113c(m, pDefender)
-    }
-  }
   if (pAttacker === 0) {
     if (!bSuppressS2c && hasHydratedAnimDataTableK2(m)) {
       return SUNITDMG_DistributeExperience113c(m, pGame, pDefender, 0, 1, true)
     }
+    if (!bSuppressS2c && defType === UNIT_MONSTER && isSgptDataTablesLoaded113c(m)) {
+      const defModeNow = m.u32((pDefender + 0x10) >>> 0) | 0
+      if (defModeNow !== 0 && defModeNow !== 0x0c) {
+        notifyPetOrMercKilledIfPlayerOwned113c(m, pGame, pDefender)
+      }
+    }
     return 0
+  }
+  if (!bSuppressS2c && defType === UNIT_MONSTER && isSgptDataTablesLoaded113c(m)) {
+    const defModeNow = m.u32((pDefender + 0x10) >>> 0) | 0
+    if (defModeNow !== 0 && defModeNow !== 0x0c) {
+      notifyPetOrMercKilledIfPlayerOwned113c(m, pGame, pDefender)
+    }
   }
   if (isSgptDataTablesLoaded113c(m) && m.u32(pAttacker) === UNIT_PLAYER) {
     DATATBLS_UnusedStub10469_113c(m, pAttacker, m.u32((pDefender + 4) >>> 0))
@@ -9803,7 +9969,8 @@ export function SUNITDMG_ExecuteDeferredDeathDelayKill113c(
           PETS_OnPetOrMercKilled_6FCB8120_113c(m as SparseMemory113c, pGame >>> 0, leader, def)
         }
       }
-      effHooks.onKillUnit(m, pGame >>> 0, def, 0, 1)
+      // Pass `bUpdatePetKill = 0` so `onKillUnit` does not double-fire `0x6FCB8120` above.
+      effHooks.onKillUnit(m, pGame >>> 0, def, 0, 0)
     }
     // D2Game:0x6FCFEFAF..0x6FCFF05E: `0x6FCFEEE0` is a no-op for `UNIT_PLAYER` when `pAttacker == 0`.
     return
@@ -11845,7 +12012,7 @@ export function MONSTER_EndDeath113c(
     const mon = pMonster >>> 0
     SUNITDMG_FreeAttackerCombatList113c(m, mon, game)
     UNITS_ChangeAnimMode113c(m, mon, 12)
-    SUNIT_DispatchItemEventCallbacks113c(m, game, mon, 0x0d, 0, 0)
+    SUNIT_DispatchItemEventCallbacks113c(m, mon, game, 0x0d, 0, 0)
     const cid = m.u32((mon + 0x04) >>> 0) | 0
     if (cid >= 0) {
       const pTables = m.u32(m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C)) >>> 0
@@ -11975,6 +12142,23 @@ export function MONSTER_StartDeath113c(
     const pKiller = arg2
     const { m, pGame } = world
     const syncRoomFlags = world.hasFullDrlg !== undefined
+    const row = getMonStatsRowStrictK2(m, pMonster)
+    const pKillerPlayer = pKiller !== 0 ? SUNITDMG_ResolveAttackerPlayer113c(m, pGame, pKiller) : 0
+    const effKiller = pKillerPlayer !== 0 ? pKillerPlayer : pKiller
+    // D2Game:0x6FCFEF81 (`SUNITDMG_KillUnit` `0x6FCFEEE0`): experience distribution (`0x6FC977F0` ->
+    // `0x6FCFEA00` -> `0x6FCFDCB0` hireling XP & level-up -> `0x6FC68950` `UNITROOM_RefreshUnit(pMerc)`)
+    // executes BEFORE `0x6FCFF002` (`MONSTER_StartMode(0)` -> `0x6FC96270` `UNITROOM_RefreshUnit(pMonster)`).
+    // Because `pRoom->pUpdateList` (`D2Common.#10158`) is LIFO, refreshing `pMerc` before `pMonster`
+    // guarantees the killed monster's `S2C 0x69` flushes before the leveling merc's `S2C 0x9E/0x9F + 0x2C`.
+    if (!skipKillAward) {
+      MONSTER_ExecuteEventsWrapper113c(m, pGame, pKiller, pMonster, 0, () => {
+        if (world.onMonsterAwardKillExp !== undefined) {
+          world.onMonsterAwardKillExp(world, pMonster, pKiller, row)
+        } else {
+          awardMonsterKillExperienceK2(m, pGame, pMonster, effKiller, row)
+        }
+      })
+    }
     const prevMode = m.get(pMonster, D2UnitStrc.dwAnimMode)
     const pMonData = m.get(pMonster, D2UnitStrc.pUnitData)
     if (!skipKillAward && prevMode !== 1) {
@@ -12012,8 +12196,6 @@ export function MONSTER_StartDeath113c(
     m.set(pMonster, D2UnitStrc.dwFlags, nextFlags)
     m.set(pMonster, D2UnitStrc.dwFlags2, nextFlags2)
 
-    const row = getMonStatsRowStrictK2(m, pMonster)
-    const pKillerPlayer = pKiller !== 0 ? SUNITDMG_ResolveAttackerPlayer113c(m, pGame, pKiller) : 0
     if (!skipKillAward && row.killable && pKiller !== 0 && m.get(pKiller, D2UnitStrc.dwUnitType) === UNIT_PLAYER) {
       const plrId = m.get(pKiller, D2UnitStrc.dwUnitId) >>> 0
       if (world.playerKillsById !== undefined && world.dirtyKillPlayerIds !== undefined) {
@@ -12058,7 +12240,6 @@ export function MONSTER_StartDeath113c(
     ROOM_RecordMonsterDeath113c(m, pRoom, m.get(pMonster, D2UnitStrc.dwUnitId))
 
     promotePackLeaderOnDeath113c(world, pMonster)
-    const effKiller = pKillerPlayer !== 0 ? pKillerPlayer : pKiller
     if (pGame !== 0 && isSgptDataTablesLoaded113c(m)) {
       if (row.killable) {
         const prevDropGuid = m.u32((pGame + 0xa0) >>> 0) >>> 0
@@ -12203,13 +12384,6 @@ export function MONSTER_StartDeath113c(
     }
 
     if (!skipKillAward) {
-      MONSTER_ExecuteEventsWrapper113c(m, pGame, pKiller, pMonster, 0, () => {
-        if (world.onMonsterAwardKillExp !== undefined) {
-          world.onMonsterAwardKillExp(world, pMonster, pKiller, row)
-        } else {
-          awardMonsterKillExperienceK2(m, pGame, pMonster, effKiller, row)
-        }
-      })
       // 0x6FCFEF81..0x6FCFEF8A: `ARENA_ProcessKillScoreUpdate` (`0x6FCD2940`) runs unconditionally
       // after `0x6FC977F0`, even when `UNITFLAG_NOEXP` (`0x04000000`, e.g. resurrected Fallen) skips XP.
       if (world.onMonsterArenaKillScore !== undefined) {
@@ -13734,7 +13908,7 @@ export function AiZombie113c(
     const atkChance = 75
     if (rollSeedMemK2(m, pMonster + D2UnitStrc.seedLo.off, 100) < atkChance) {
       const atkMode = rollSeedMemK2(m, pMonster + D2UnitStrc.seedLo.off, 100) < 50 ? 4 : 5
-      AI_StartAttackMode113c(m, pGame, pMonster, atkMode, pTarget)
+      AI_StartAttackMode113c(m, atkMode, pMonster, pGame, pTarget)
       if ((m.get(pMonster, D2UnitStrc.dwAnimMode) | 0) !== atkMode) {
         MONSTER_StartMode113c(m, pGame, pMonster, atkMode, pTarget, 0, 0)
       }
@@ -13910,7 +14084,20 @@ export function AiFallen113c(
           }
         }
         AIGENERAL_CopyAiCommandParams113c(m, pMonster, 1, 0, 0, 0, 0)
-        MONSTER_StartMode113c(world, pMonster, 9, pTarget, 0, 0)
+        // D2Game:0x6FCA33AD..0x6FCA33B4: mov eax, 9; call 0x6FD12220 (AI_StartAttackMode)
+        AI_StartAttackMode113c(m, 9, pMonster, pGame, pTarget, undefined, {
+          onMonsterStartMode: (mem, _g, sp) =>
+            MONSTER_StartMode113c(
+              world,
+              mem.u32((sp + 0x04) >>> 0),
+              mem.u32(sp) | 0,
+              mem.u32((sp + 0x08) >>> 0),
+              mem.u32((sp + 0x0c) >>> 0) | 0,
+              mem.u32((sp + 0x10) >>> 0) | 0,
+            )
+              ? 1
+              : 0,
+        })
         return
       }
     }
@@ -13919,7 +14106,20 @@ export function AiFallen113c(
       const bAfraid = m.get(pAiGen, D2AiGeneralStrc.bAfraid)
       if (bAfraid === 0 && stepUnitSeedObjK2(m, pMonster).lo % 100 >= aip3) {
         if (stepUnitSeedObjK2(m, pMonster).lo % 100 < 30) {
-          MONSTER_StartMode113c(world, pMonster, 9, pTarget, 0, 0)
+          // D2Game:0x6FCA340C..0x6FCA3413: mov eax, 9; call 0x6FD12220 (AI_StartAttackMode)
+          AI_StartAttackMode113c(m, 9, pMonster, pGame, pTarget, undefined, {
+            onMonsterStartMode: (mem, _g, sp) =>
+              MONSTER_StartMode113c(
+                world,
+                mem.u32((sp + 0x04) >>> 0),
+                mem.u32(sp) | 0,
+                mem.u32((sp + 0x08) >>> 0),
+                mem.u32((sp + 0x0c) >>> 0) | 0,
+                mem.u32((sp + 0x10) >>> 0) | 0,
+              )
+                ? 1
+                : 0,
+          })
         } else {
           AI_Stall113c(world, pMonster, 10)
         }

@@ -185,9 +185,9 @@ describe('[#2061] G2 kernel, oracle & bot parity regressions', () => {
         JSON.stringify({ t: 1120, conn: 'game', dir: 's2c', hex, packetId: 0x27 }),
       ].join('\n')
 
-    expect(compareOracleWithRecording(oracleNdjson, makeCap(tsMercGreet), 3).firstDivergence).toBeNull()
-    expect(compareOracleWithRecording(oracleNdjson, makeCap(tsWrongStringId), 3).firstDivergence?.frame).toBe(3)
-    expect(compareOracleWithRecording(oracleNdjson, makeCap(tsWrongMenu), 3).firstDivergence?.frame).toBe(3)
+    expect(compareOracleWithRecording(oracleNdjson, makeCap(tsMercGreet), 3, { legacyInFrameOnlyTrace: true }).firstDivergence).toBeNull()
+    expect(compareOracleWithRecording(oracleNdjson, makeCap(tsWrongStringId), 3, { legacyInFrameOnlyTrace: true }).firstDivergence?.frame).toBe(3)
+    expect(compareOracleWithRecording(oracleNdjson, makeCap(tsWrongMenu), 3, { legacyInFrameOnlyTrace: true }).firstDivergence?.frame).toBe(3)
   })
 
   it('readActiveUnits keeps damaged hostile monsters hostile even after UNITS_SetOwner sets dwOwnerType=0/dwOwnerId=playerId, while recognizing pAiGeneral pets as friendly', () => {

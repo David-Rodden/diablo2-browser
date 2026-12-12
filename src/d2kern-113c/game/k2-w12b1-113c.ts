@@ -1224,6 +1224,35 @@ export function MONUMOD_SpawnPresetUniqueOrSuperUnique_6FC44E70_113c(
   return pMonster
 }
 /**
+ * Optional opt-in Battle.net World Event SuperUnique override (`#2106`, Layer 3).
+ * Registered per-`SparseMemory113c` ONLY when `enableBattleNetEvents === true` (default off).
+ * Returning `null` preserves vanilla SuperUnique pack spawning.
+ */
+export type SuperUniqueSpawnOverride113c = (
+  m: SparseMemory113c,
+  pGame: number,
+  pRoom: number,
+  nX: number,
+  nY: number,
+  nSuperUniqueId: number,
+  baseClassId: number,
+  isAutoPos: boolean,
+) => number | null
+
+const superUniqueSpawnOverrides = new WeakMap<SparseMemory113c, SuperUniqueSpawnOverride113c>()
+
+export function registerSuperUniqueSpawnOverride113c(
+  m: SparseMemory113c,
+  override: SuperUniqueSpawnOverride113c | null,
+): void {
+  if (override === null) {
+    superUniqueSpawnOverrides.delete(m)
+  } else {
+    superUniqueSpawnOverrides.set(m, override)
+  }
+}
+
+/**
  * @dll D2Game.dll
  * @va 0x6FC451F0
  * @ordinalOrName D2Game_6FC451F0
@@ -1251,9 +1280,32 @@ export function MONUMOD_SpawnSuperUniqueMonsterPack_6FC451F0_113c(
     }
   }
 
-  const bReplaceable = u8(m, pSuRec + 0x24)
-  const spawnX = bReplaceable !== 0 ? 0 : nX
-  const spawnY = bReplaceable !== 0 ? 0 : nY
+  // D2Game:0x6FC45253: superuniques.bin +0x24 is AutoPos (1 = auto-pick coords in 0x6FC44950;
+  // +0x27 is Replaceable). Evaluate before invoking any opt-in override so callers observe it.
+  const bAutoPos = u8(m, pSuRec + 0x24)
+  const spawnX = bAutoPos !== 0 ? 0 : nX
+  const spawnY = bAutoPos !== 0 ? 0 : nY
+
+  const suOverride = superUniqueSpawnOverrides.get(m)
+  if (suOverride !== undefined) {
+    const pReplaced = suOverride(
+      m,
+      pGame,
+      pRoom,
+      nX,
+      nY,
+      nSuperUniqueId,
+      nMonHcIdx,
+      bAutoPos !== 0,
+    )
+    if (pReplaced !== null) {
+      if (pReplaced !== 0) {
+        const repByteOff = (pGame + 0x1d30 + (nSuperUniqueId >> 3)) >>> 0
+        w8(m, repByteOff, u8(m, repByteOff) | (1 << (nSuperUniqueId & 7)))
+      }
+      return pReplaced >>> 0
+    }
+  }
 
   const pMonster = MONUMOD_SpawnMinionOrUniqueMonster_6FC44950_113c(
     m,
@@ -3621,7 +3673,7 @@ export function C2S_ExecuteEntityInteractionOrRunToTarget_6FCF01D0_113c(
           PLRTRADE_IsInteractingWithValidPlayer113c(m, pPlayerUnit, pGame) === 0 &&
           PLRTRADE_IsInteractingWithValidPlayer113c(m, pTarget, pGame) === 0
         ) {
-          PLAYER_LootPlayerCorpseUnit_6FC99910_113c(m, pPlayerUnit, pGame, pTarget)
+          PLAYER_LootPlayerCorpseUnit_6FC99910_113c(m, pGame, pPlayerUnit, pTarget)
           return 0
         }
       }

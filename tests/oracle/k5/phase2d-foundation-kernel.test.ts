@@ -1,7 +1,7 @@
 /**
  * @file tests/oracle/k5/phase2d-foundation-kernel.test.ts
  * `[K5 / #2031]` Phase 2D-1 Foundation Verification Suite:
- * 1. Strict `{ writes: 0, allocs: 0, overlayPages: 0 }` snapshot invariance across all 42/42 real
+ * 1. Strict `{ writes: 0, allocs: 0, overlayPages: 0 }` snapshot invariance across all 53/53 real
  *    booted 1.13c snapshots + `d2game-datatbls-113c.img.gz` for all Phase 2D `.bin` tables,
  *    `D2Game.dll` PE static tables, `.bss` ranges, and `D2Common` time IATs.
  * 2. Fresh `SparseMemory113c` & fresh `D2gsKernelBridge113c` 0-byte-diff parity vs PE/`realImg`,
@@ -681,7 +681,7 @@ describe('[K5 / #2031] Phase 2D-1 Foundation: Tables, PE Statics, Kernel Fixes &
     expect(preserveCase.bridge.m.u32(preserveCase.arenaField) >>> 0).toBe(preserveCase.preExistingPtr)
   })
 
-  it('verifies strict { writes: 0, allocs: 0, overlayPages: 0 } invariance on realImg and all 42/42 real booted snapshots', () => {
+  it('verifies strict { writes: 0, allocs: 0, overlayPages: 0 } invariance on realImg and all 53/53 real booted snapshots', () => {
     // 1a. d2game-datatbls-113c.img.gz on SparseMemory113c
     const realImg = loadRealDatatblsImage()
     {
@@ -711,9 +711,9 @@ describe('[K5 / #2031] Phase 2D-1 Foundation: Tables, PE Statics, Kernel Fixes &
       })
     }
 
-    // 2. All 42/42 real booted snapshots across tests/fixtures/oracle/** (both Sparse & CoW)
+    // 2. All 53/53 real booted snapshots across tests/fixtures/oracle/** (both Sparse & CoW)
     const snapFiles = collectAllOracleSnapshots()
-    expect(snapFiles.length).toBe(42)
+    expect(snapFiles.length).toBe(53)
 
     const cowSnap = new CopyOnWritePageMemory113c()
     cowSnap.loadBaseImageFile(DATATBLS_IMG_PATH)

@@ -114,6 +114,38 @@ export const SPL_GET_MODE_CHART_HCIDX_SET_113C: ReadonlySet<number> = new Set<nu
   243, 333, 403, 404, 417, 418, 543, 544, 546, 547, 548, 549, 550, 559, 570, 571, 572, 573, 705, 709,
 ])
 
+/**
+ * Optional opt-in Battle.net Uber Prime Evil AI hook (`#2106`, Layer 3) for the three stripped
+ * client-DLL stubs (`0x6FCD6C80` UberBaal, `0x6FC9B4E0` UberMephisto, `0x6FCC39D0` UberDiablo).
+ * Registered per-`Memory113c` ONLY when `enableBattleNetEvents === true` (default off).
+ */
+export type BattleNetPrimeEvilAiHook113c = (
+  m: Memory113c,
+  pGame: number,
+  pUnit: number,
+  pfnThink: number,
+  pAiParam: number,
+) => void
+
+const battleNetPrimeEvilAiHooks = new WeakMap<Memory113c, BattleNetPrimeEvilAiHook113c>()
+
+export function registerBattleNetPrimeEvilAiHook113c(
+  m: Memory113c,
+  hook: BattleNetPrimeEvilAiHook113c | null,
+): void {
+  if (hook === null) {
+    battleNetPrimeEvilAiHooks.delete(m)
+  } else {
+    battleNetPrimeEvilAiHooks.set(m, hook)
+  }
+}
+
+export function getBattleNetPrimeEvilAiHook113c(
+  m: Memory113c,
+): BattleNetPrimeEvilAiHook113c | undefined {
+  return battleNetPrimeEvilAiHooks.get(m)
+}
+
 // 0x6FD1A598: Diablo (243, 333, 705) mode 11 (S4)
 const SPECIAL_MODE_DIABLO_S4: MonsterModeEntry113c = {
   mode: 11,
@@ -964,7 +996,14 @@ export function AI_RunMonsterAI113c(
       throw new D2CommonAssertError('D2Game\\MONSTER\\MonsterAI.cpp', 0x39e)
     }
 
-    if (pfnThink === 0x6fcbc990 || pfnThink === 0x6fcd6c80 || pfnThink === 0x6fc9b4e0 || pfnThink === 0x6fcc39d0) {
+    if (pfnThink === 0x6fcbc990) {
+      return
+    }
+    if (pfnThink === 0x6fcd6c80 || pfnThink === 0x6fc9b4e0 || pfnThink === 0x6fcc39d0) {
+      const bnetAi = battleNetPrimeEvilAiHooks.get(m)
+      if (bnetAi !== undefined) {
+        bnetAi(m, pGame, pUnit, pfnThink, sp)
+      }
       return
     }
     if (pfnThink === 0x6fcbcb00 && hooks?.runRogueTownAi !== undefined) {

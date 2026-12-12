@@ -694,7 +694,7 @@
         flex: 0 0 auto;
       }
 
-      /* Mobile Phase 1 (#1381 / #1968): Collapsible Top Toolbar Pill docked at top-left safe offset so it never falls inside the bottom-left floating joystick zone */
+      /* Mobile Phase 1 (#1381 / #1968): Collapsible Top Toolbar Pill docked at top-left safe offset by default and draggable across the viewport */
       #d2-mobile-toolbar-pill {
         position: fixed;
         top: calc(var(--safe-top, 0px) + 6px);
@@ -714,7 +714,17 @@
         font-size: 11.5px;
         letter-spacing: 0.04em;
         box-shadow: 0 2px 8px rgba(0, 0, 0, 0.82);
-        cursor: pointer;
+        cursor: grab;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      #d2-mobile-toolbar-pill[data-d2-pill-dragging="true"] {
+        cursor: grabbing;
+        opacity: 0.96;
+        border-color: #d9b262;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.92), 0 0 8px rgba(217, 178, 98, 0.35);
       }
 
       @media (pointer: coarse) {
@@ -889,21 +899,6 @@
                   <option value="30">30 FPS</option>
                 </select>
               </div>
-              <div id="d2-config-hud-layout-row" class="d2-toolbar-modal__row">
-                <label id="d2-config-hud-layout-label" class="d2-toolbar__label d2-toolbar-modal__row-label" for="d2-toolbar-hud-layout-select">触控界面</label>
-                <select id="d2-toolbar-hud-layout-select" class="d2-toolbar__select">
-                  <option value="auto" selected>自动 (按设备检测)</option>
-                  <option value="classic">关闭 (经典 PC 界面)</option>
-                  <option value="compact-d2r">紧凑 D2R (强制开启触控)</option>
-                </select>
-              </div>
-              <div id="d2-config-joystick-mode-row" class="d2-toolbar-modal__row">
-                <label id="d2-config-joystick-mode-label" class="d2-toolbar__label d2-toolbar-modal__row-label" for="d2-toolbar-joystick-mode-select">左摇杆模式</label>
-                <select id="d2-toolbar-joystick-mode-select" class="d2-toolbar__select">
-                  <option value="floating" selected>浮动 (随落点移动)</option>
-                  <option value="fixed">固定 (锁定当前位置)</option>
-                </select>
-              </div>
               <div id="d2-config-server-row" class="d2-toolbar-modal__row">
                 <label id="d2-config-server-label" class="d2-toolbar__label d2-toolbar-modal__row-label" for="d2-toolbar-server-input">Battle.net Server</label>
                 <div class="d2-toolbar-modal__row-control">
@@ -1006,7 +1001,7 @@
         </div>
       </div>
     </div>
-    <button id="d2-mobile-toolbar-pill" type="button" aria-label="Show or hide the top toolbar" title="Show/hide the top toolbar">
+    <button id="d2-mobile-toolbar-pill" type="button" aria-label="Show or hide the top toolbar（可拖动）" title="Show/hide the top toolbar（可拖动）">
       <span aria-hidden="true">⚙</span>
       <span id="d2-mobile-toolbar-pill-label">Toolbar</span>
     </button>
@@ -1069,7 +1064,40 @@
         syncCompactMobileToolbar();
         window.addEventListener('resize', syncCompactMobileToolbar);
         if (pillBtn) {
+          try {
+            const rawPos = window.localStorage && window.localStorage.getItem('d2web.mobileToolbarPillPos.v1');
+            if (rawPos) {
+              const parsedPos = JSON.parse(rawPos);
+              if (
+                parsedPos &&
+                typeof parsedPos.rx === 'number' &&
+                Number.isFinite(parsedPos.rx) &&
+                typeof parsedPos.ry === 'number' &&
+                Number.isFinite(parsedPos.ry)
+              ) {
+                const rx = Math.max(0, Math.min(1, parsedPos.rx));
+                const ry = Math.max(0, Math.min(1, parsedPos.ry));
+                const rect = pillBtn.getBoundingClientRect();
+                const pw = rect && rect.width > 0 ? rect.width : 84;
+                const ph = rect && rect.height > 0 ? rect.height : 28;
+                const cs = window.getComputedStyle ? window.getComputedStyle(document.documentElement) : null;
+                const sVal = (k) => {
+                  const n = cs ? parseFloat(cs.getPropertyValue(k) || '0') : 0;
+                  return Number.isFinite(n) && n > 0 ? n : 0;
+                };
+                const minX = sVal('--safe-left') + 4;
+                const minY = sVal('--safe-top') + 4;
+                const maxX = Math.max(minX, window.innerWidth - sVal('--safe-right') - pw - 4);
+                const maxY = Math.max(minY, window.innerHeight - sVal('--safe-bottom') - ph - 4);
+                pillBtn.style.left = `${Math.round(minX + rx * (maxX - minX))}px`;
+                pillBtn.style.top = `${Math.round(minY + ry * (maxY - minY))}px`;
+                pillBtn.style.right = 'auto';
+                pillBtn.style.bottom = 'auto';
+              }
+            }
+          } catch {}
           pillBtn.addEventListener('click', () => {
+            if (pillBtn.getAttribute('data-d2-pill-managed') === 'true') return;
             const cur = document.body.getAttribute('data-d2-mobile-toolbar');
             document.body.setAttribute('data-d2-mobile-toolbar', cur === 'collapsed' ? 'expanded' : 'collapsed');
           });

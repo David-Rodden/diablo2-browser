@@ -73,7 +73,6 @@ import {
   SKILLS_SrvDo_NovaRing113c,
   withScopedMeleeDotHooks113c,
 } from './k2-gap-melee-dot-113c.ts'
-import { MONUMOD_DispatchOnKillEvent5_113c } from './k2-items-tc-w1-113c.ts'
 import {
   SKILLS_SrvDo128_MinionAttackCmd_6FC2C310_113c,
   SKILLS_SrvDo147_SyncOwnerPos_6FC2C170_113c,
@@ -187,6 +186,7 @@ import {
   MISSILE_SrvDo_HomingTargetStep_6FC61240_113c,
   MISSILE_SrvDo_PerpendicularSubMissiles_6FC606D0_113c,
   MISSILE_SrvDo_RadialRingSubMissile_6FC60CA0_113c,
+  MISSILE_SrvDo_PeriodicSrvDoFunc_6FC60E10_113c,
   MISSILE_SrvDo_ScatterSubMissile_6FC60070_113c,
   MISSILE_SrvDo_SpiralPath_6FC60BD0_113c,
   MISSILE_SrvDo_StoppedSubtileCollision_6FC61AE0_113c,
@@ -989,19 +989,13 @@ function dispatchSkillSrvDoByIdxK3_113c(
     return SKILLS_SrvDo_ApplyRadiusAuraStatList_6FC6C2A0_113c(sm, pGame, pUnit, skId, effLvl)
   }
   if (doIdx === 17) {
-    const r = SKILLS_SrvDo031_ChargedBoltProjectiles_6FC63B60_113c(sm, pGame, pUnit, skId, effLvl)
-    if (r !== 0) MONUMOD_DispatchOnKillEvent5_113c(m, pUnit, pUnit, pGame)
-    return r
+    return SKILLS_SrvDo031_ChargedBoltProjectiles_6FC63B60_113c(sm, pGame, pUnit, skId, effLvl)
   }
   if (doIdx === 18) {
-    const r = SKILLS_SrvDo067_ApplyBuffStateAndItemEvents_6FC628F0_113c(sm, pGame, pUnit, skId, effLvl)
-    if (r !== 0) MONUMOD_DispatchOnKillEvent5_113c(m, pUnit, pUnit, pGame)
-    return r
+    return SKILLS_SrvDo067_ApplyBuffStateAndItemEvents_6FC628F0_113c(sm, pGame, pUnit, skId, effLvl)
   }
   if (doIdx === 19) {
-    const r = SKILLS_SrvDo047_SpawnSkillMissileAtTargetPos_6FC64390_113c(sm, pGame, pUnit, skId, effLvl)
-    if (r !== 0) MONUMOD_DispatchOnKillEvent5_113c(m, pUnit, pUnit, pGame)
-    return r
+    return SKILLS_SrvDo047_SpawnSkillMissileAtTargetPos_6FC64390_113c(sm, pGame, pUnit, skId, effLvl)
   }
   if (doIdx === 21) {
     return SKILLS_SrvDo_Telekinesis_6FC631C0_113c(sm, pGame, pUnit, skId, effLvl)
@@ -1010,22 +1004,16 @@ function dispatchSkillSrvDoByIdxK3_113c(
     return SKILLS_SrvDo_NovaRing113c(m, pGame, pUnit, skId, effLvl, hooks)
   }
   if (doIdx === 23) {
-    const r = SKILLS_SrvDo_ApplySelfAuraAndItemEvents_6FC62730_113c(sm, pGame, pUnit, skId, effLvl)
-    if (r !== 0) MONUMOD_DispatchOnKillEvent5_113c(m, pUnit, pUnit, pGame)
-    return r
+    return SKILLS_SrvDo_ApplySelfAuraAndItemEvents_6FC62730_113c(sm, pGame, pUnit, skId, effLvl)
   }
   if (doIdx === 24) {
-    const r = SKILLS_SrvDo_FireWallPerpendicularControllers_6FC637D0_113c(sm, pGame, pUnit, skId, effLvl)
-    if (r !== 0) MONUMOD_DispatchOnKillEvent5_113c(m, pUnit, pUnit, pGame)
-    return r
+    return SKILLS_SrvDo_FireWallPerpendicularControllers_6FC637D0_113c(sm, pGame, pUnit, skId, effLvl)
   }
   if (doIdx === 25) {
     return SKILLS_SrvDo_ApplyAlliedTargetAuraStats_6FC62570_113c(sm, pGame, pUnit, skId, effLvl)
   }
   if (doIdx === 26) {
-    const r = SKILLS_SrvDo043_SpawnSrvMissileWithRange_6FC63720_113c(sm, pGame, pUnit, skId, effLvl)
-    if (r !== 0) MONUMOD_DispatchOnKillEvent5_113c(m, pUnit, pUnit, pGame)
-    return r
+    return SKILLS_SrvDo043_SpawnSrvMissileWithRange_6FC63720_113c(sm, pGame, pUnit, skId, effLvl)
   }
   if (doIdx === 27) {
     return SKILLS_SrvDo029_Teleport_6FC63450_113c(sm, pGame, pUnit, skId, effLvl)
@@ -1049,14 +1037,10 @@ function dispatchSkillSrvDoByIdxK3_113c(
     return SKILLS_SrvDo070_NecromancerWeakenOrDecrepify_6FC71A90_113c(sm, pGame, pUnit, skId, effLvl)
   }
   if (doIdx === 68) {
-    const r = SKILLS_SrvDo068_BasicShoutK3_113c(m, pGame, pUnit, skId, effLvl, hooks)
-    if (r !== 0) MONUMOD_DispatchOnKillEvent5_113c(m, pUnit, pUnit, pGame)
-    return r
+    return SKILLS_SrvDo068_BasicShoutK3_113c(m, pGame, pUnit, skId, effLvl, hooks)
   }
   if (doIdx === 110) {
-    const r = SKILLS_SrvDo120_LaunchSkillOrWeaponMissile_6FCD49F0_113c(sm, pGame, pUnit, skId, effLvl)
-    if (r !== 0) MONUMOD_DispatchOnKillEvent5_113c(m, pUnit, pUnit, pGame)
-    return r
+    return SKILLS_SrvDo120_LaunchSkillOrWeaponMissile_6FCD49F0_113c(sm, pGame, pUnit, skId, effLvl)
   }
   if (doIdx === 116) {
     return SKILLS_SrvDo_ToggleOrApplyTimedSkillState_6FC66210_113c(sm, pGame, pUnit, skId, effLvl)
@@ -1408,35 +1392,37 @@ export function SKILLS_DoUsedSkillActionK3_113c(
       ) {
         m.setU32((pUnit + 0xc4) >>> 0, (m.u32((pUnit + 0xc4) >>> 0) | 0x40) >>> 0)
         const isLob = (m.u8((pSkillsTxt + 0x04) >>> 0) & 0x02) !== 0
-        const pMis = isLob
-          ? (SKILLS_CreateProjectileAtOffsetWithAmmoCheck_6FCC1880_113c(
-              m as SparseMemory113c,
-              0,
-              pUnit >>> 0,
-              pGame >>> 0,
-              wSrvMissile,
-              nSkillId,
-              effLevel,
-              0,
-              0,
-              0,
-              0,
-            ) >>> 0)
-          : (SKILLS_CreateDirectionalProjectileWithToHitAndAmmo_6FCC28F0_113c(
-              m as SparseMemory113c,
-              pGame >>> 0,
-              wSrvMissile,
-              pUnit >>> 0,
-              nSkillId,
-              effLevel,
-              0,
-              0,
-              0,
-              0,
-              0,
-            ) >>> 0)
-        if (pMis !== 0) {
-          MONUMOD_DispatchOnKillEvent5_113c(m, pMis, pUnit, pGame)
+        // `D2Game:0x6FCC1C03..0x6FCC1C3D`: `0x6FCC1880` / `0x6FCC28F0` delegate to `0x6FC8F930`,
+        // which contains the sole `call 0x6FC41880` (`0x6FC8FE97`) in `D2Game.dll`; do NOT dispatch
+        // `MONUMOD` event 5 a second time here (which double-steps `pMissile->tSeed` on Spectral Hit).
+        if (isLob) {
+          SKILLS_CreateProjectileAtOffsetWithAmmoCheck_6FCC1880_113c(
+            m as SparseMemory113c,
+            0,
+            pUnit >>> 0,
+            pGame >>> 0,
+            wSrvMissile,
+            nSkillId,
+            effLevel,
+            0,
+            0,
+            0,
+            0,
+          )
+        } else {
+          SKILLS_CreateDirectionalProjectileWithToHitAndAmmo_6FCC28F0_113c(
+            m as SparseMemory113c,
+            pGame >>> 0,
+            wSrvMissile,
+            pUnit >>> 0,
+            nSkillId,
+            effLevel,
+            0,
+            0,
+            0,
+            0,
+            0,
+          )
         }
       }
 
@@ -1526,7 +1512,13 @@ export function PLAYER_IsNonMeleeSequenceSkillK3_113c(m: Memory113c, pPlayer: nu
  * `0x6FC59600`).
  */
 export function MISSILE_BuildK3Hooks113c(
-  onKillUnit: (m: Memory113c, pGame: number, pDefender: number, pAttacker: number) => void,
+  onKillUnit: (
+    m: Memory113c,
+    pGame: number,
+    pDefender: number,
+    pAttacker: number,
+    bUpdatePetKill?: number,
+  ) => void,
 ): K2GapMeleeDotHooks113c {
   if (typeof flushPendingSavedObjectInitModes113c === 'function') {
     flushPendingSavedObjectInitModes113c()
@@ -1536,10 +1528,10 @@ export function MISSILE_BuildK3Hooks113c(
   }
   const radialCombatHooks: SUnitDmgHooks113c = {
     suppressDirectS2c: true,
-    onKillUnit(m, pGame, pDefender, pAttacker) {
+    onKillUnit(m, pGame, pDefender, pAttacker, bUpdatePetKill = 1) {
       SUNITDMG_CheckMonTypeFlag113c(m, pDefender, 0x08)
       SUNITDMG_ClampManaBurnByMonsterSkill113c(m, pAttacker, 0)
-      onKillUnit(m, pGame, pDefender, pAttacker)
+      onKillUnit(m, pGame, pDefender, pAttacker, bUpdatePetKill)
     },
     onMonsterStartMode(m, pGame, pDefender, mode, pTarget) {
       if (hasHydratedAnimDataTableK3_113c(m)) {
@@ -1614,29 +1606,14 @@ export function MISSILE_BuildK3Hooks113c(
               return MISSILE_SrvDo_TrailOwnerSubMissile_6FC61110_113c(sm, pGame, pMissile)
             case 13:
               return MISSILE_SrvDo_MonsterCarrierSubSpawn_6FC60EB0_113c(sm, pGame, pMissile)
-            case 14: {
-              if (pMissile === 0) return 2
-              const pMisTxt = MISSILES_GetTxtRecordFast113c(m, m.u32((pMissile + 0x04) >>> 0) | 0) >>> 0
-              if (pMisTxt === 0) return 2
-              let nStep = m.u32((pMisTxt + 0x38) >>> 0) | 0
-              if (nStep < 1) nStep = 1
-              const nElapsed = MISSILE_GetElapsedFrames113c(m, pMissile) | 0
-              if ((nElapsed % nStep | 0) === 0) {
-                const nSkillId = MISSILE_GetSkill113c(m, pMissile) | 0
-                const nLevel = MISSILE_GetLevel113c(m, pMissile) | 0
-                if (nSkillId <= 0 || nLevel <= 0) return 2
-                SKILLS_DispatchSrvDoFunc_6FCBE420_113c(
-                  m,
-                  m.u32((pMisTxt + 0x3c) >>> 0) | 0,
-                  pGame,
-                  pMissile,
-                  nSkillId,
-                  nLevel,
-                  w2b4Hooks,
-                )
-              }
-              return MISSILE_SrvDo01_LinearProjectile113c(m, pMissile, pGame, hooks) | 0
-            }
+            case 14:
+              return MISSILE_SrvDo_PeriodicSrvDoFunc_6FC60E10_113c(
+                sm,
+                pGame,
+                pMissile,
+                w2b4Hooks,
+                hooks,
+              )
             case 15:
               return MISSILE_SrvDo_RadialRingSubMissile_6FC60CA0_113c(m, pGame, pMissile, hooks)
             case 16:
@@ -2033,10 +2010,10 @@ export function MISSILE_BuildK3Hooks113c(
         SUNITDMG_OnStunOrFreezeEndNeutralCallback_6FCFBD90_113c(m, pUnit, nState, pStatList)
       }
     },
-    killUnit(m, pGame, pDefender, pAttacker) {
+    killUnit(m, pGame, pDefender, pAttacker, bAwardExp = 1) {
       SUNITDMG_CheckMonTypeFlag113c(m, pDefender, 0x08)
       SUNITDMG_ClampManaBurnByMonsterSkill113c(m, pAttacker, 0)
-      onKillUnit(m, pGame, pDefender, pAttacker)
+      onKillUnit(m, pGame, pDefender, pAttacker, bAwardExp)
     },
   }
 

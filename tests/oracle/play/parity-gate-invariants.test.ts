@@ -644,11 +644,11 @@ describe('[#2067] m5: ungrounded quest milestone masks fail loudly and never ear
     return Buffer.from(buf).toString('hex')
   }
 
-  it('exports UNGROUNDED_QUEST_MILESTONE_IDS in exact sync with mask sources (18 ungrounded, 66 grounded)', () => {
+  it('exports UNGROUNDED_QUEST_MILESTONE_IDS in exact sync with mask sources (16 ungrounded, 68 grounded)', () => {
     expect(allMilestones).toHaveLength(84)
-    expect(UNGROUNDED_QUEST_MILESTONE_IDS.size).toBe(18)
-    expect(ungroundedMilestones).toHaveLength(18)
-    expect(groundedMilestones).toHaveLength(66)
+    expect(UNGROUNDED_QUEST_MILESTONE_IDS.size).toBe(16)
+    expect(ungroundedMilestones).toHaveLength(16)
+    expect(groundedMilestones).toHaveLength(68)
     expect([...UNGROUNDED_QUEST_MILESTONE_IDS].sort()).toEqual(
       [...UNSOURCED_QUEST_MILESTONE_IDS].sort(),
     )
@@ -658,10 +658,10 @@ describe('[#2067] m5: ungrounded quest milestone masks fail loudly and never ear
         .map(([id]) => id)
         .sort(),
     ).toEqual([...UNGROUNDED_QUEST_MILESTONE_IDS].sort())
-    expect(UNGROUNDED_QUEST_MILESTONE_MASKS.size).toBe(18)
+    expect(UNGROUNDED_QUEST_MILESTONE_MASKS.size).toBe(16)
   })
 
-  it('assertQuestMilestoneMaskGrounded rejects all 18 ungrounded IDs and placeholder aliases while accepting all 66 grounded milestones', () => {
+  it('assertQuestMilestoneMaskGrounded rejects all 16 ungrounded IDs and placeholder aliases while accepting all 68 grounded milestones', () => {
     for (const ms of ungroundedMilestones) {
       expect(isQuestMilestoneMaskGrounded(ms.milestoneId), ms.milestoneId).toBe(false)
       expect(isQuestMilestoneMaskGrounded(ms), ms.milestoneId).toBe(false)
@@ -686,7 +686,7 @@ describe('[#2067] m5: ungrounded quest milestone masks fail loudly and never ear
       ).toThrow(UngroundedQuestMilestoneMaskError)
     }
 
-    // All 66 grounded milestones (19 Act 1 K7 + 47 grounded Acts 2-5 & Cow) pass.
+    // All 68 grounded milestones (19 Act 1 K7 + 49 grounded Acts 2-5 & Cow) pass.
     for (const ms of groundedMilestones) {
       expect(isQuestMilestoneMaskGrounded(ms.milestoneId), ms.milestoneId).toBe(true)
       expect(isQuestMilestoneMaskGrounded(ms), ms.milestoneId).toBe(true)
@@ -710,7 +710,7 @@ describe('[#2067] m5: ungrounded quest milestone masks fail loudly and never ear
     )
   })
 
-  it('evaluateMilestoneOnTrace never credits any of the 18 ungrounded milestones from S2C 0x28 or 0x29 bitmasks', () => {
+  it('evaluateMilestoneOnTrace never credits any of the 16 ungrounded milestones from S2C 0x28 or 0x29 bitmasks', () => {
     for (const ms of ungroundedMilestones) {
       for (const opcode of [0x28, 0x29] as const) {
         const ndjson = [

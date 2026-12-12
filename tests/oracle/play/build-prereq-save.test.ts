@@ -13,9 +13,14 @@ import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-ser
 import { ITEMS_CheckIfImbueable113c } from '../../../src/d2kern-113c/common/items.ts'
 import { D2InventoryStrc, D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
 import {
+  ITEM_FLAG_ETHEREAL,
+  ITEM_FLAG_PERSONALIZED,
+  ITEM_FLAG_RUNEWORD,
   getDefault113cItemDataTables,
   readD2sSave113c,
   verifyD2sChecksum,
+  writeD2sChecksum,
+  writeD2sSave113c,
 } from '../../../src/netproto/index.ts'
 import { LocalKernelD2gsAdapter113c } from '../../../src/server/index.ts'
 import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
@@ -26,6 +31,7 @@ import {
   buildHeadlessVerificationRecording,
   buildPrereqSaveBytes,
   computeExpectedWaypointMenuIndices113c,
+  isExpansionOnlyItemCode113c,
   normalizeQuestWordForLoad113c,
   readLoadedWaypointIndices113c,
   readUnlockedWaypointIndices113c,
@@ -1030,5 +1036,613 @@ describe('[#2099] K9 prereq save builder extensions (gold, unequip, c2s, identif
         tables,
       ),
     ).toThrow(/non-durability/)
+  })
+
+  it('validates and serializes mercItems on saves with a hired mercenary (#2101)', () => {
+    const validMercSpec = validatePrereqSaveSpec({
+      charClass: 3,
+      difficulty: 0,
+      act: 4,
+      unlockWaypointAreaIds: [1, 109],
+      questWords: {},
+      mercItems: [
+        { code: 'cap', bodyLoc: 1, quality: 2, ilvl: 20 },
+        { code: 'qui', bodyLoc: 3, quality: 2, ilvl: 20 },
+        { code: 'sbw', bodyLoc: 4, quality: 2, ilvl: 20 },
+      ],
+      outPath: 'tests/fixtures/oracle/saves/k9/sample-merc.d2s',
+    })
+    expect(validMercSpec.mercItems).toHaveLength(3)
+
+    // Reject invalid merc bodyLoc, duplicate bodyLoc, and mercItems on a base save with no hired merc.
+    expect(() =>
+      validatePrereqSaveSpec({
+        ...validMercSpec,
+        mercItems: [{ code: 'cap', bodyLoc: 5, quality: 2 }],
+      }),
+    ).toThrow(/merc items require bodyLoc 1, 3, or 4/)
+    expect(() =>
+      validatePrereqSaveSpec({
+        ...validMercSpec,
+        mercItems: [
+          { code: 'cap', bodyLoc: 1, quality: 2 },
+          { code: 'hlm', bodyLoc: 1, quality: 2 },
+        ],
+      }),
+    ).toThrow(/Duplicate .*mercItems bodyLoc=1/)
+    expect(() =>
+      buildPrereqSaveBytes(
+        baseBytes,
+        {
+          charClass: 1,
+          difficulty: 0,
+          act: 0,
+          unlockWaypointAreaIds: [1],
+          questWords: {},
+          mercItems: [{ code: 'cap', bodyLoc: 1, quality: 2 }],
+        },
+        tables,
+      ),
+    ).toThrow(/existing hired mercenary/)
+
+    // Round-trip mercItems against a real pre-hired mercenary base save.
+    const preHiredBase = new Uint8Array(
+      readFileSync(resolve(REPO_ROOT, 'tests/fixtures/oracle/saves/k9/k9-core-merc-a5-prehired.d2s')),
+    )
+    const builtMerc = buildPrereqSaveBytes(
+      preHiredBase,
+      {
+        charClass: 3,
+        difficulty: 0,
+        act: 4,
+        unlockWaypointAreaIds: [1, 109],
+        questWords: {},
+        mercItems: [
+          { code: 'hlm', bodyLoc: 1, quality: 2, ilvl: 25 },
+          { code: 'hla', bodyLoc: 3, quality: 2, ilvl: 25 },
+          { code: 'sbw', bodyLoc: 4, quality: 2, ilvl: 25 },
+        ],
+      },
+      tables,
+    )
+    expect(verifyD2sChecksum(builtMerc.bytes)).toBe(true)
+    expect(builtMerc.parsed.mercItems?.map((it) => `${it.code.trim()}@${String(it.bodyLoc)}`)).toEqual([
+      'hlm@1',
+      'hla@3',
+      'sbw@4',
+    ])
+    assertSaveMatchesSpecPostWriteback(
+      builtMerc.parsed,
+      {
+        charClass: 3,
+        difficulty: 0,
+        act: 4,
+        mercItems: [
+          { code: 'hlm', bodyLoc: 1, quality: 2 },
+          { code: 'hla', bodyLoc: 3, quality: 2 },
+          { code: 'sbw', bodyLoc: 4, quality: 2 },
+        ],
+      },
+      builtMerc,
+    )
+    expect(() =>
+      assertSaveMatchesSpecPostWriteback(
+        builtMerc.parsed,
+        {
+          charClass: 3,
+          difficulty: 0,
+          act: 4,
+          mercItems: [{ code: 'cap', bodyLoc: 1, quality: 2 }],
+        },
+        builtMerc,
+      ),
+    ).toThrow(/mercItems.*missing requested item/)
+  })
+})
+
+describe('[#2103] progression, statusFlags (Classic / Hardcore), Classic scrubbing, and author-save.py gates', () => {
+  const baseBytes = new Uint8Array(readFileSync(BASE_SORC_SAVE))
+  const tables = getDefault113cItemDataTables()
+
+  it('validates progression (0..15 LoD, 0..12 Classic) and statusFlags (0x00/0x04/0x20/0x24) and rejects invalid values', () => {
+    for (const flags of [0x00, 0x04, 0x20, 0x24] as const) {
+      const validProgs = (flags & 0x20) !== 0 ? ([0, 4, 5, 8, 10, 12, 15] as const) : ([0, 4, 5, 8, 10, 12] as const)
+      for (const prog of validProgs) {
+        const spec = validatePrereqSaveSpec({
+          charClass: 1,
+          difficulty: 0,
+          act: 0,
+          progression: prog,
+          statusFlags: flags,
+          unlockWaypointAreaIds: [1],
+          questWords: {},
+          outPath: 'tests/fixtures/oracle/saves/k9/tmp.d2s',
+        })
+        expect(spec.progression).toBe(prog)
+        expect(spec.statusFlags).toBe(flags)
+      }
+    }
+
+    expect(validateExpectedVerifySpec({ difficulty: 1, progression: 5, statusFlags: 0x24 })).toEqual({
+      difficulty: 1,
+      progression: 5,
+      statusFlags: 0x24,
+    })
+
+    for (const badProg of [-1, 16, 1.5, Number.NaN]) {
+      expect(() =>
+        validatePrereqSaveSpec({
+          charClass: 1,
+          difficulty: 0,
+          act: 0,
+          progression: badProg,
+          unlockWaypointAreaIds: [1],
+          questWords: {},
+          outPath: 'tmp.d2s',
+        }),
+      ).toThrow(/\.progression/)
+    }
+
+    for (const badFlags of [-1, 0x01, 0x08, 0x28, 0x40, 0xff]) {
+      expect(() =>
+        validatePrereqSaveSpec({
+          charClass: 1,
+          difficulty: 0,
+          act: 0,
+          statusFlags: badFlags,
+          unlockWaypointAreaIds: [1],
+          questWords: {},
+          outPath: 'tmp.d2s',
+        }),
+      ).toThrow(/\.statusFlags/)
+    }
+
+    // Classic (0x00 / 0x04) rejects expansion classes, Act 5, Act 5 WPs, mercItems, and expansion items.
+    expect(() =>
+      validatePrereqSaveSpec({
+        charClass: 5,
+        difficulty: 0,
+        act: 0,
+        statusFlags: 0x00,
+        unlockWaypointAreaIds: [1],
+        questWords: {},
+        outPath: 'tmp.d2s',
+      }),
+    ).toThrow(/Classic statusFlags=0x0/)
+    expect(() =>
+      validatePrereqSaveSpec({
+        charClass: 1,
+        difficulty: 0,
+        act: 4,
+        statusFlags: 0x04,
+        unlockWaypointAreaIds: [1],
+        questWords: {},
+        outPath: 'tmp.d2s',
+      }),
+    ).toThrow(/Act 5 requires Expansion/)
+    expect(() =>
+      validatePrereqSaveSpec({
+        charClass: 1,
+        difficulty: 0,
+        act: 0,
+        statusFlags: 0x00,
+        unlockWaypointAreaIds: [1, 109],
+        questWords: {},
+        outPath: 'tmp.d2s',
+      }),
+    ).toThrow(/Act 5 waypoints require Expansion/)
+    expect(() =>
+      validatePrereqSaveSpec({
+        charClass: 1,
+        difficulty: 0,
+        act: 0,
+        statusFlags: 0x00,
+        unlockWaypointAreaIds: [1],
+        questWords: {},
+        mercItems: [{ code: 'cap', bodyLoc: 1, quality: 2 }],
+        outPath: 'tmp.d2s',
+      }),
+    ).toThrow(/Classic mercenaries cannot carry equipment/)
+    expect(() =>
+      buildPrereqSaveBytes(
+        baseBytes,
+        {
+          charClass: 1,
+          difficulty: 0,
+          act: 0,
+          statusFlags: 0x00,
+          unlockWaypointAreaIds: [1],
+          questWords: {},
+          items: [{ code: 'r01' }],
+        },
+        tables,
+      ),
+    ).toThrow(/expansion-only item code "r01"/)
+  })
+
+  it('scrubs Act 5 quests/waypoints, merc, golem, expansion items, weapon switch, and LoD 6x8 stash when building Classic saves', () => {
+    expect(isExpansionOnlyItemCode113c('r01')).toBe(true)
+    expect(isExpansionOnlyItemCode113c('cm1')).toBe(true)
+    expect(isExpansionOnlyItemCode113c('jew')).toBe(true)
+    expect(isExpansionOnlyItemCode113c('uap')).toBe(true)
+    expect(isExpansionOnlyItemCode113c('cap')).toBe(false)
+    expect(isExpansionOnlyItemCode113c('qui')).toBe(false)
+    expect(isExpansionOnlyItemCode113c('hp1')).toBe(false)
+
+    // Construct a LoD intermediate save containing Act 5 quests/WPs, hired merc + mercItems,
+    // expansion items (r01, jew), and a Classic item sitting in LoD stash row y=6 (outside 6x4).
+    const preHiredLod = new Uint8Array(
+      readFileSync(resolve(REPO_ROOT, 'tests/fixtures/oracle/saves/k9/k9-core-merc-a5-prehired.d2s')),
+    )
+    const lodParsed = readD2sSave113c(preHiredLod, tables)
+    const pollutedLod = buildPrereqSaveBytes(
+      preHiredLod,
+      {
+        charClass: 3,
+        difficulty: 0,
+        act: 4,
+        progression: 5,
+        statusFlags: 0x20,
+        unlockWaypointAreaIds: [1, 40, 75, 103, 109, 129],
+        questWords: { 6: 1, 26: 1, 28: 1, 35: 1, 40: 1 },
+        items: [{ code: 'r01' }, { code: 'jew', quality: 4, ilvl: 30 }],
+      },
+      tables,
+    )
+    // Inject a stash item at y=6 (LoD-only stash row >= 4) and a weapon-switch item at bodyLoc=11.
+    const withOverflowStash = readD2sSave113c(pollutedLod.bytes, tables)
+    const capTemplate = withOverflowStash.items.find((it) => it.code.trim() === 'cap')!
+    const overflowStashCap = {
+      ...capTemplate,
+      location: 0,
+      container: 'stash' as const,
+      bodyLoc: 0,
+      equippedSlot: 0,
+      equipped: false,
+      storePage: 5,
+      storagePage: 5,
+      gridX: 4,
+      gridY: 6,
+      x: 4,
+      y: 6,
+    }
+    const swapWeapon = {
+      ...withOverflowStash.items.find((it) => it.code.trim() === 'lsd')!,
+      location: 1,
+      container: 'equipment' as const,
+      bodyLoc: 11,
+      equippedSlot: 11,
+      equipped: true,
+      storePage: 0,
+      storagePage: 0,
+    }
+    const pollutedBytes = writeD2sSave113c(
+      {
+        ...withOverflowStash,
+        activeWeapon: 1,
+        items: [...withOverflowStash.items, overflowStashCap, swapWeapon],
+      },
+      tables,
+    )
+
+    // Convert to Classic Hardcore (statusFlags=0x04, progression=4).
+    const classicHc = buildPrereqSaveBytes(
+      pollutedBytes,
+      {
+        charClass: 3,
+        difficulty: 0,
+        act: 3,
+        progression: 4,
+        statusFlags: 0x04,
+        unlockWaypointAreaIds: [1, 40, 75, 103],
+        questWords: { 6: 1, 26: 1 },
+      },
+      tables,
+    )
+
+    expect(verifyD2sChecksum(classicHc.bytes)).toBe(true)
+    expect(classicHc.bytes[0x24]).toBe(0x04)
+    expect(classicHc.bytes[0x25]).toBe(4)
+    expect(classicHc.parsed.isExpansion).toBe(false)
+    expect(classicHc.parsed.isHardcore).toBe(true)
+    expect(classicHc.parsed.progression).toBe(4)
+    expect(classicHc.parsed.activeWeapon).toBe(0)
+
+    // Act 5 quests & waypoints scrubbed across all 3 difficulties.
+    for (const d of [0, 1, 2] as const) {
+      for (const w of [28, 34, 35, 36, 37, 38, 39, 40]) {
+        expect(classicHc.parsed.quests[d][w]).toBe(0)
+      }
+      expect(readUnlockedWaypointIndices113c(classicHc.parsed, d).every((idx) => idx < 30)).toBe(true)
+    }
+
+    // Mercenary, mercItems, Iron Golem, expansion items, and weapon-switch slot 11 scrubbed.
+    expect(lodParsed.merc.seed).not.toBe(0)
+    expect(classicHc.parsed.merc.seed).toBe(0)
+    expect(classicHc.parsed.merc.experience).toBe(0)
+    expect(classicHc.parsed.mercItems).toEqual([])
+    expect(classicHc.parsed.ironGolem).toBeNull()
+    expect(classicHc.parsed.items.some((it) => isExpansionOnlyItemCode113c(it.code))).toBe(false)
+    expect(classicHc.parsed.items.some((it) => it.bodyLoc === 11 || it.bodyLoc === 12)).toBe(false)
+
+    // Surviving Classic stash item was relocated cleanly inside Classic 6x4 stash bounds (x in 0..5, y in 0..3).
+    const stashItems = classicHc.parsed.items.filter((it) => it.container === 'stash')
+    expect(stashItems.length).toBeGreaterThanOrEqual(1)
+    for (const si of stashItems) {
+      expect(si.gridX).toBeGreaterThanOrEqual(0)
+      expect(si.gridY).toBeGreaterThanOrEqual(0)
+      expect(si.gridX + si.invWidth).toBeLessThanOrEqual(6)
+      expect(si.gridY + si.invHeight).toBeLessThanOrEqual(4)
+    }
+
+    // Binary tail must end directly after empty corpse section (no 'jf' or 'kf' tags).
+    const tailStr = Buffer.from(classicHc.bytes.subarray(classicHc.bytes.byteLength - 6)).toString('latin1')
+    expect(tailStr).not.toContain('jf')
+    expect(tailStr).not.toContain('kf')
+  })
+
+  it('author-save.py rejects dead Hardcore and insufficient progression for Nightmare/Hell before launching Wine', () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'author-save-diff-gate-'))
+    try {
+      // 1. LoD progression=0 attempting Nightmare (difficulty=1) -> rejected before Wine.
+      const nmSpec = join(tmpDir, 'nm-low-prog.json')
+      writeFileSync(nmSpec, JSON.stringify({ base: BASE_SORC_SAVE, difficulty: 1 }), 'utf8')
+      const procNm = spawnSync(
+        'python3',
+        ['-B', resolve(REPO_ROOT, 'tools/oracle/author-save.py'), nmSpec, join(tmpDir, 'nm.d2s')],
+        { cwd: REPO_ROOT, encoding: 'utf8' },
+      )
+      expect(procNm.status).not.toBe(0)
+      expect(procNm.stderr).toMatch(/progression=0.*cannot enter difficulty=1.*requires progression >= 5/)
+
+      // 2. Classic progression=4 attempting Hell (difficulty=2) -> requires progression >= 8.
+      const classicProg4 = buildPrereqSaveBytes(
+        baseBytes,
+        {
+          charClass: 1,
+          difficulty: 0,
+          act: 0,
+          progression: 4,
+          statusFlags: 0x00,
+          unlockWaypointAreaIds: [1],
+          questWords: {},
+        },
+        tables,
+      )
+      const classicSavePath = join(tmpDir, 'classic-p4.d2s')
+      writeFileSync(classicSavePath, classicProg4.bytes)
+      const classicHellSpec = join(tmpDir, 'classic-hell.json')
+      writeFileSync(classicHellSpec, JSON.stringify({ base: classicSavePath, difficulty: 2 }), 'utf8')
+      const procClassicHell = spawnSync(
+        'python3',
+        ['-B', resolve(REPO_ROOT, 'tools/oracle/author-save.py'), classicHellSpec, join(tmpDir, 'ch.d2s')],
+        { cwd: REPO_ROOT, encoding: 'utf8' },
+      )
+      expect(procClassicHell.status).not.toBe(0)
+      expect(procClassicHell.stderr).toMatch(/progression=4 \(Classic.*requires progression >= 8/)
+
+      // 3. Dead Hardcore save (0x2c) rejected before Wine.
+      const deadHcBytes = new Uint8Array(baseBytes)
+      deadHcBytes[0x24] = 0x2c
+      writeD2sChecksum(deadHcBytes)
+      const deadHcPath = join(tmpDir, 'dead-hc.d2s')
+      writeFileSync(deadHcPath, deadHcBytes)
+      const deadHcSpec = join(tmpDir, 'dead-hc.json')
+      writeFileSync(deadHcSpec, JSON.stringify({ base: deadHcPath, difficulty: 0 }), 'utf8')
+      const procDead = spawnSync(
+        'python3',
+        ['-B', resolve(REPO_ROOT, 'tools/oracle/author-save.py'), deadHcSpec, join(tmpDir, 'dead.d2s')],
+        { cwd: REPO_ROOT, encoding: 'utf8' },
+      )
+      expect(procDead.status).not.toBe(0)
+      expect(procDead.stderr).toMatch(/dead Hardcore/)
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects Classic progression > 12 (explicit & implicit), scrubs LoD-only item flags/crafted items, and validates questWordsByDifficulty', () => {
+    // 1. Classic progression 13..15 rejected on explicit Classic statusFlags (0x00 and 0x04).
+    for (const flags of [0x00, 0x04] as const) {
+      for (const badProg of [13, 14, 15] as const) {
+        expect(() =>
+          validatePrereqSaveSpec({
+            charClass: 1,
+            difficulty: 2,
+            act: 3,
+            progression: badProg,
+            statusFlags: flags,
+            unlockWaypointAreaIds: [1],
+            questWords: {},
+            outPath: 'tmp.d2s',
+          }),
+        ).toThrow(/expected integer 0\.\.12/)
+      }
+      // Classic progression=12 (Baron/Baroness, 3 diffs * 4 acts) is valid.
+      const okClassic = validatePrereqSaveSpec({
+        charClass: 1,
+        difficulty: 2,
+        act: 3,
+        progression: 12,
+        statusFlags: flags,
+        unlockWaypointAreaIds: [1],
+        questWords: {},
+        outPath: 'tmp.d2s',
+      })
+      expect(okClassic.progression).toBe(12)
+    }
+
+    // Implicit Classic base save (statusFlags omitted) also rejects progression > 12.
+    const classicBase = buildPrereqSaveBytes(
+      baseBytes,
+      {
+        charClass: 1,
+        difficulty: 0,
+        act: 0,
+        progression: 0,
+        statusFlags: 0x00,
+        unlockWaypointAreaIds: [1],
+        questWords: {},
+      },
+      tables,
+    )
+    expect(() =>
+      buildPrereqSaveBytes(
+        classicBase.bytes,
+        {
+          charClass: 1,
+          difficulty: 2,
+          act: 3,
+          progression: 13,
+          unlockWaypointAreaIds: [1],
+          questWords: {},
+        },
+        tables,
+      ),
+    ).toThrow(/cannot have progression=13/)
+
+    // 2. Classic scrubbing clears ITEM_FLAG_RUNEWORD, ITEM_FLAG_PERSONALIZED, ITEM_FLAG_ETHEREAL
+    //    and drops LoD Crafted (quality === 8) items cleanly.
+    const withBaseArmor = buildPrereqSaveBytes(
+      baseBytes,
+      {
+        charClass: 1,
+        difficulty: 0,
+        act: 0,
+        statusFlags: 0x20,
+        unlockWaypointAreaIds: [1],
+        questWords: {},
+        items: [
+          { code: 'qui', quality: 2, ilvl: 20, totalSockets: 2 },
+          { code: 'cap', quality: 2, ilvl: 20 },
+        ],
+      },
+      tables,
+    )
+    const parsedLod = readD2sSave113c(withBaseArmor.bytes, tables)
+    const cleanQui = parsedLod.items.find((it) => it.code.trim() === 'qui')!
+    const cleanCap = parsedLod.items.find((it) => it.code.trim() === 'cap')!
+    const dirtyQui = {
+      ...cleanQui,
+      runeword: true,
+      runewordData: 0x504f,
+      runewordStats: [{ statId: 105, param: 0, value: 25 }],
+      personalized: true,
+      personalizedName: 'Oracle',
+      ethereal: true,
+      flags: (cleanQui.flags | ITEM_FLAG_RUNEWORD | ITEM_FLAG_PERSONALIZED | ITEM_FLAG_ETHEREAL) >>> 0,
+      rawFlags:
+        (cleanQui.rawFlags | ITEM_FLAG_RUNEWORD | ITEM_FLAG_PERSONALIZED | ITEM_FLAG_ETHEREAL) >>> 0,
+    }
+    const craftedCap = {
+      ...cleanCap,
+      quality: 8 as const,
+      rareName1: 1,
+      rareName2: 2,
+      affixPrefixes: [1],
+      affixSuffixes: [],
+    }
+    const dirtyLodBytes = writeD2sSave113c(
+      {
+        ...parsedLod,
+        items: [
+          ...parsedLod.items.filter((it) => it.code.trim() !== 'qui' && it.code.trim() !== 'cap'),
+          dirtyQui,
+          craftedCap,
+        ],
+      },
+      tables,
+    )
+    const scrubbedClassic = buildPrereqSaveBytes(
+      dirtyLodBytes,
+      {
+        charClass: 1,
+        difficulty: 0,
+        act: 0,
+        progression: 0,
+        statusFlags: 0x00,
+        unlockWaypointAreaIds: [1],
+        questWords: {},
+      },
+      tables,
+    )
+    expect(verifyD2sChecksum(scrubbedClassic.bytes)).toBe(true)
+    const outQui = scrubbedClassic.parsed.items.find((it) => it.code.trim() === 'qui')
+    expect(outQui).toBeDefined()
+    expect(outQui!.runeword).toBe(false)
+    expect(outQui!.personalized).toBe(false)
+    expect(outQui!.ethereal).toBe(false)
+    expect((outQui!.flags & (ITEM_FLAG_RUNEWORD | ITEM_FLAG_PERSONALIZED | ITEM_FLAG_ETHEREAL)) >>> 0).toBe(0)
+    expect(outQui!.runewordStats).toEqual([])
+    expect(scrubbedClassic.parsed.items.some((it) => it.code.trim() === 'cap')).toBe(false)
+
+    // 3. questWordsByDifficulty validates keys strictly and populates prior-difficulty quest blocks.
+    expect(() =>
+      validatePrereqSaveSpec({
+        charClass: 1,
+        difficulty: 1,
+        act: 0,
+        unlockWaypointAreaIds: [1],
+        questWords: {},
+        questWordsByDifficulty: { 3: { 1: 1 } } as unknown as Record<0 | 1 | 2, Record<number, number>>,
+        outPath: 'tmp.d2s',
+      }),
+    ).toThrow(/questWordsByDifficulty difficulty key "3"/)
+    expect(() =>
+      validatePrereqSaveSpec({
+        charClass: 1,
+        difficulty: 1,
+        act: 0,
+        statusFlags: 0x00,
+        unlockWaypointAreaIds: [1],
+        questWords: {},
+        questWordsByDifficulty: { 0: { 40: 1025 } },
+        outPath: 'tmp.d2s',
+      }),
+    ).toThrow(/Act 5 quest word 40/)
+
+    const nmWithPrior = buildPrereqSaveBytes(
+      baseBytes,
+      {
+        charClass: 1,
+        difficulty: 1,
+        act: 0,
+        progression: 5,
+        statusFlags: 0x20,
+        unlockWaypointAreaIds: [1],
+        questWords: { 6: 1, 7: 1 },
+        questWordsByDifficulty: { 0: { 1: 1, 6: 1, 7: 1, 40: 0x0401 } },
+      },
+      tables,
+    )
+    expect(nmWithPrior.parsed.quests[0]![1]).toBe(1)
+    expect(nmWithPrior.parsed.quests[0]![40]).toBe(0x0401)
+    expect(nmWithPrior.parsed.quests[1]![6]).toBe(1)
+    assertSaveMatchesSpecPostWriteback(
+      nmWithPrior.parsed,
+      {
+        charClass: 1,
+        difficulty: 1,
+        act: 0,
+        progression: 5,
+        statusFlags: 0x20,
+        questWordsByDifficulty: { 0: { 1: 1, 6: 1, 7: 1, 40: 0x0401 } },
+      },
+      nmWithPrior,
+    )
+    expect(() =>
+      assertSaveMatchesSpecPostWriteback(
+        nmWithPrior.parsed,
+        {
+          charClass: 1,
+          difficulty: 1,
+          act: 0,
+          progression: 5,
+          statusFlags: 0x20,
+          questWordsByDifficulty: { 0: { 40: 0x0001 } },
+        },
+        nmWithPrior,
+      ),
+    ).toThrow(/difficulty=0 quest word 40 mismatch/)
   })
 })

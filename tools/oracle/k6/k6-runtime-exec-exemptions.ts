@@ -1,13 +1,14 @@
 /**
  * Loads and validates the real-DLL-proven F1..F2 pre-boot exemption registry
- * (`docs/oracle/k6-coverage/preboot-f1-f2-exemptions.json`) for all 23 [K6] scenarios.
+ * (`docs/oracle/k6-coverage/preboot-f1-f2-exemptions.json`) for all 34 [K6] scenarios
+ * (`k6`, `k6-s2`, `k6-s3`, `k6-s2c`, `k6-s4`).
  *
  * Invariant enforced at runtime:
  * - Every exempted VA for a scenario MUST exist in `<scenario>.coverage.ndjson.gz` with
  *   `firstFrame <= bootFrame` (2), proving it ran only during pre-boot F1..F2 setup before
  *   `snap-f002.ndjson.gz` was captured and never during stepped frames F3..lastGoldenFrame.
  * - Zero stepped F3+ runtime gaps (`d2CommonUnexemptedGap === 0 && d2GameUnexemptedGap === 0`)
- *   are permitted across all 23 scenarios.
+ *   are permitted across all 34 scenarios.
  */
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -16,7 +17,7 @@ import type { Coverage113c } from '../kern-replay/gap-report.ts'
 import { REPO_ROOT_113C, manifestKey113c } from '../kern-replay/replay-113c.ts'
 
 export interface K6PrebootScenarioEntry113c {
-  readonly suite: 'k6' | 'k6-s2' | 'k6-s3'
+  readonly suite: 'k6' | 'k6-s2' | 'k6-s3' | 'k6-s2c' | 'k6-s4'
   readonly frames: number
   readonly d2CommonPrebootOnlyVas: readonly string[]
   readonly d2GamePrebootOnlyVas: readonly string[]
@@ -57,16 +58,16 @@ export const K6_PREBOOT_EXEMPTIONS_PATH_113C = join(
 export const K6_PREBOOT_EXEMPTIONS_FREEZE_113C = {
   schema: 'd2kern-113c-k6-preboot-exemptions-v1',
   bootFrame: 2,
-  scenarioCount: 23,
-  totalEntryCount: 1498,
-  d2CommonEntryCount: 652,
-  d2GameEntryCount: 846,
-  uniqueVaCount: 304,
-  uniqueD2CommonVaCount: 183,
-  uniqueD2GameVaCount: 121,
-  vaMetadataCount: 304,
-  rawSha256: '17ac902b52a3151ff2cd97b55011a42dd83a5d9604d75c823adb848e44afbc03',
-  canonicalSha256: '2710be1fa678e221421c8d6069b1f3a4e68b951664d6e3a6da2150f4dd740429',
+  scenarioCount: 34,
+  totalEntryCount: 1008,
+  d2CommonEntryCount: 591,
+  d2GameEntryCount: 417,
+  uniqueVaCount: 194,
+  uniqueD2CommonVaCount: 131,
+  uniqueD2GameVaCount: 63,
+  vaMetadataCount: 194,
+  rawSha256: '1e049b00b4be3a0fea31a0fade1ae360c41ddbce49b0d6e70646ad92b99a5090',
+  canonicalSha256: 'ab710ffa40c6b0e400db3eac9193729290f841152651d9ae5fb37a2077c54f60',
 } as const
 
 export interface K6PrebootExemptionsFreezeReport113c {

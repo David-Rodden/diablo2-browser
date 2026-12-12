@@ -2,7 +2,9 @@
 """Deterministic [K6] Real-DLL Coverage Audit CLI for D2Common.dll & D2Game.dll (v1.13c).
 
 Scans:
-  1. All `.coverage.ndjson.gz` files across `tests/fixtures/oracle/{k1,k3,k4,k6*}/**`
+  1. All `.coverage.ndjson.gz` files across `tests/fixtures/oracle/{k1,k3,k4,k6*,k9-coverage}/**`
+     (where `k9-coverage` holds INT3 coverage collected strictly from manifest-verified
+     `zero-divergence` play recordings via `tools/oracle/k6/collect-play-coverage.ts`)
   2. All real-DLL vector emitters in `tools/oracle/vectors/*.c` (+ `requests/*.req.json`)
      and `tools/oracle/k6*/*.c` (extracting target VAs invoked against real
      `D2Common.dll` and `D2Game.dll`, strictly excluding hooked/patched-out stubs).
@@ -49,6 +51,14 @@ SUBSYSTEM_ORDER = (
     'DRLG/Room/SUnit',
     'Party/Player/Client',
 )
+
+# Tier 3 real-DLL scenario-executed coverage floor (#2108, raised from K1-K6 baseline 3,516 / 73.10%).
+# ceil(4810 * 0.85) = 4089 (85.01%; 4088 / 4810 = 84.99%), strictly enforcing >= 4,088 and >= 85.00%.
+K1_K6_BASELINE_EXECUTED = 3516
+K1_K6_BASELINE_PCT = 73.1
+TIER3_COVERAGE_FLOOR_EXECUTED = 4089
+TIER3_COVERAGE_FLOOR_TOTAL = 4810
+TIER3_COVERAGE_FLOOR_PCT = 85.0
 
 # Canonical 1.13c D2Common.dll export ordinal -> preferred-base VA mapping for
 # `GetProcAddress(hCom*, MAKEINTRESOURCEA(ord))` calls in `tools/oracle/vectors/*.c`.
@@ -168,9 +178,11 @@ def compute_audit() -> dict:
     for fn in manifest:
         by_mod[fn['module']][int(fn['va'], 16)] = fn
 
-    # 1. Scan .coverage.ndjson.gz across tests/fixtures/oracle/{k1,k3,k4,k6*}/**
+    # 1. Scan .coverage.ndjson.gz across tests/fixtures/oracle/{k1,k3,k4,k6*,k9-coverage}/**
     cov_base: dict[str, set[int]] = {'D2Common': set(), 'D2Game': set()}
     cov_k6: dict[str, set[int]] = {'D2Common': set(), 'D2Game': set()}
+    cov_k9: dict[str, set[int]] = {'D2Common': set(), 'D2Game': set()}
+    files_by_tier = {'k1ToK4': 0, 'k6': 0, 'k9Coverage': 0}
     per_scenario = []
 
     k6_fixture_dirs = sorted(
@@ -178,7 +190,8 @@ def compute_audit() -> dict:
         for d in glob.glob(os.path.join(REPO, 'tests', 'fixtures', 'oracle', 'k6*'))
         if os.path.isdir(d)
     )
-    for sub in ('k1', 'k3', 'k4', *k6_fixture_dirs):
+    k9_cov_dirs = ['k9-coverage'] if os.path.isdir(os.path.join(REPO, 'tests', 'fixtures', 'oracle', 'k9-coverage')) else []
+    for sub in ('k1', 'k3', 'k4', *k6_fixture_dirs, *k9_cov_dirs):
         pattern = os.path.join(REPO, 'tests', 'fixtures', 'oracle', sub, '**', '*.coverage.ndjson.gz')
         for cf in sorted(glob.glob(pattern, recursive=True)):
             rel = os.path.relpath(cf, REPO)
@@ -191,6 +204,11 @@ def compute_audit() -> dict:
                 obj = json.loads(line)
                 if obj.get('k') == 'hdr':
                     frames_to = int(obj.get('to', 0))
+                    other_thread_hits = int(obj.get('otherThreadHits', 0))
+                    if other_thread_hits != 0:
+                        raise ValueError(
+                            f'{rel}: non-zero otherThreadHits={other_thread_hits} in coverage header'
+                        )
                     continue
                 va = int(obj['va'], 16)
                 mod = obj['m']
@@ -198,7 +216,15 @@ def compute_audit() -> dict:
                     s_c.add(va)
                 elif mod == 'D2Game' and va in by_mod['D2Game']:
                     s_g.add(va)
-            bucket = cov_k6 if sub.startswith('k6') else cov_base
+            if sub == 'k9-coverage':
+                bucket = cov_k9
+                files_by_tier['k9Coverage'] += 1
+            elif sub.startswith('k6'):
+                bucket = cov_k6
+                files_by_tier['k6'] += 1
+            else:
+                bucket = cov_base
+                files_by_tier['k1ToK4'] += 1
             bucket['D2Common'] |= s_c
             bucket['D2Game'] |= s_g
             per_scenario.append({
@@ -211,11 +237,16 @@ def compute_audit() -> dict:
                 'd2GameVas': sorted(s_g),
             })
 
-    # Attach unique-vs-preK6-baseline counts for K6 scenarios
+    scn_k1_k6_c = cov_base['D2Common'] | cov_k6['D2Common']
+    scn_k1_k6_g = cov_base['D2Game'] | cov_k6['D2Game']
+
+    # Attach unique-vs-preK6-baseline (and vs k1..k6 for k9-coverage) counts
     for entry in per_scenario:
-        if entry['suite'].startswith('k6'):
+        if entry['suite'].startswith('k6') or entry['suite'] == 'k9-coverage':
             new_vs_base = set(entry['d2GameVas']) - cov_base['D2Game']
             entry['d2GameNewVsBaseline'] = len(new_vs_base)
+            if entry['suite'] == 'k9-coverage':
+                entry['d2GameNewVsK1K6'] = len(set(entry['d2GameVas']) - scn_k1_k6_g)
         else:
             entry['d2GameNewVsBaseline'] = 0
         del entry['d2GameVas']
@@ -255,11 +286,11 @@ def compute_audit() -> dict:
             'd2GameVas': len(found['D2Game']),
         })
 
-    scn_all_c = cov_base['D2Common'] | cov_k6['D2Common']
+    scn_all_c = scn_k1_k6_c | cov_k9['D2Common']
     emit_all_c = emit_base['D2Common'] | emit_k6['D2Common']
     comb_all_c = scn_all_c | emit_all_c
 
-    scn_all_g = cov_base['D2Game'] | cov_k6['D2Game']
+    scn_all_g = scn_k1_k6_g | cov_k9['D2Game']
     emit_all_g = emit_base['D2Game'] | emit_k6['D2Game']
     comb_base_g = cov_base['D2Game'] | emit_base['D2Game']
     comb_all_g = scn_all_g | emit_all_g
@@ -314,11 +345,28 @@ def compute_audit() -> dict:
 
     scn_unc_c = len(by_mod['D2Common']) - len(scn_all_c)
     scn_unc_g = len(by_mod['D2Game']) - len(scn_all_g)
+    manifest_total = len(by_mod['D2Common']) + len(by_mod['D2Game'])
+    k9_new_c = len(cov_k9['D2Common'] - scn_k1_k6_c)
+    k9_new_g = len(cov_k9['D2Game'] - scn_k1_k6_g)
+
+    def tier_row(files: int, set_c: set[int], set_g: set[int]) -> dict:
+        tot = len(set_c) + len(set_g)
+        return {
+            'files': files,
+            'd2Common': len(set_c),
+            'd2Game': len(set_g),
+            'total': tot,
+            'pct': round(tot * 100.0 / manifest_total, 2),
+        }
 
     return {
         'd2Common': {
             'total': len(by_mod['D2Common']),
             'baselineScenarioExecuted': len(cov_base['D2Common']),
+            'k6ScenarioExecuted': len(cov_k6['D2Common']),
+            'k1ToK6ScenarioExecuted': len(scn_k1_k6_c),
+            'k9PlayScenarioExecuted': len(cov_k9['D2Common']),
+            'k9PlayNewVsK1K6': k9_new_c,
             'scenarioExecuted': len(scn_all_c),
             'scenarioUncovered': scn_unc_c,
             'scenarioPct': round(len(scn_all_c) * 100.0 / len(by_mod['D2Common']), 2),
@@ -332,6 +380,10 @@ def compute_audit() -> dict:
         'd2Game': {
             'total': len(by_mod['D2Game']),
             'baselineScenarioExecuted': len(cov_base['D2Game']),
+            'k6ScenarioExecuted': len(cov_k6['D2Game']),
+            'k1ToK6ScenarioExecuted': len(scn_k1_k6_g),
+            'k9PlayScenarioExecuted': len(cov_k9['D2Game']),
+            'k9PlayNewVsK1K6': k9_new_g,
             'scenarioExecuted': len(scn_all_g),
             'scenarioUncovered': scn_unc_g,
             'scenarioPct': round(len(scn_all_g) * 100.0 / len(by_mod['D2Game']), 2),
@@ -346,6 +398,39 @@ def compute_audit() -> dict:
             'remainingUnhit': len(rem_g),
             'subsystems': subsystems,
         },
+        'breakdown': {
+            'manifestTotal': manifest_total,
+            'k1ToK4': tier_row(files_by_tier['k1ToK4'], cov_base['D2Common'], cov_base['D2Game']),
+            'k6': tier_row(files_by_tier['k6'], cov_k6['D2Common'], cov_k6['D2Game']),
+            'k1ToK6': tier_row(files_by_tier['k1ToK4'] + files_by_tier['k6'], scn_k1_k6_c, scn_k1_k6_g),
+            'k9Coverage': {
+                **tier_row(files_by_tier['k9Coverage'], cov_k9['D2Common'], cov_k9['D2Game']),
+                'netNewVsK1K6': {
+                    'd2Common': k9_new_c,
+                    'd2Game': k9_new_g,
+                    'total': k9_new_c + k9_new_g,
+                },
+            },
+            'combined': tier_row(
+                files_by_tier['k1ToK4'] + files_by_tier['k6'] + files_by_tier['k9Coverage'],
+                scn_all_c,
+                scn_all_g,
+            ),
+        },
+        'floor': {
+            'executed': TIER3_COVERAGE_FLOOR_EXECUTED,
+            'total': TIER3_COVERAGE_FLOOR_TOTAL,
+            'pct': TIER3_COVERAGE_FLOOR_PCT,
+            'actualExecuted': len(scn_all_c) + len(scn_all_g),
+            'actualPct': round((len(scn_all_c) + len(scn_all_g)) * 100.0 / manifest_total, 2) if manifest_total else 0.0,
+            'passed': (
+                (len(scn_all_c) + len(scn_all_g)) >= TIER3_COVERAGE_FLOOR_EXECUTED
+                and ((len(scn_all_c) + len(scn_all_g)) * 100.0 / manifest_total if manifest_total else 0.0)
+                >= TIER3_COVERAGE_FLOOR_PCT
+            ),
+            'k1ToK6BaselineExecuted': K1_K6_BASELINE_EXECUTED,
+            'k1ToK6BaselinePct': K1_K6_BASELINE_PCT,
+        },
         'scenarios': per_scenario,
         'k6Emitters': [e for e in per_emitter if e['suite'] == 'k6'],
     }
@@ -354,7 +439,33 @@ def compute_audit() -> dict:
 def print_report(res: dict) -> None:
     c = res['d2Common']
     g = res['d2Game']
-    print('=== [K6] Real 1.13c DLL Scenario-Only Audit ===')
+    bd = res['breakdown']
+    print('=== [K6/K9] Real 1.13c DLL Tier 3 Scenario-Only INT3 Coverage Audit ===')
+    print()
+    print('Transparent Source Breakdown (INT3 entry hits; zero-divergence coupled):')
+    print(f"  {'Source':16s} {'Files':>6s} {'D2Common':>9s} {'D2Game':>8s} {'Total':>8s} {'Pct':>8s}")
+    print('  ' + '-' * 60)
+    for label, row in (
+        ('k1..k4', bd['k1ToK4']),
+        ('k6*', bd['k6']),
+        ('k1..k6', bd['k1ToK6']),
+        ('k9-coverage', bd['k9Coverage']),
+        ('combined', bd['combined']),
+    ):
+        print(
+            f"  {label:16s} {row['files']:6d} {row['d2Common']:9d} {row['d2Game']:8d} "
+            f"{row['total']:8d} {row['pct']:7.2f}%"
+        )
+    nn = bd['k9Coverage']['netNewVsK1K6']
+    fl = res['floor']
+    print(
+        f"  (k9-coverage net-new over k1..k6: +{nn['d2Common']:,} D2Common, "
+        f"+{nn['d2Game']:,} D2Game, +{nn['total']:,} combined)"
+    )
+    print(
+        f"  Tier 3 Floor: {fl['actualExecuted']:,} / {fl['total']:,} ({fl['actualPct']:.2f}%) "
+        f"vs >= {fl['executed']:,} ({fl['pct']:.2f}%) -> {'PASS' if fl['passed'] else 'FAIL'}"
+    )
     print()
     print('Scenario-Only Real-DLL Execution (INT3 entry hits):')
     print(f"D2Common ({c['total']:,} manifest functions):")
@@ -397,6 +508,25 @@ def print_report(res: dict) -> None:
                 f"(+{s['d2GameNewVsBaseline']} vs pre-K6 baseline)"
             )
         print()
+    k9_scns = [s for s in res['scenarios'] if s['suite'] == 'k9-coverage']
+    if k9_scns:
+        tot_k9_frames = sum(s['frames'] for s in k9_scns)
+        print(
+            f"K9 Zero-Divergence Play Recordings ({len(k9_scns)} files, "
+            f"{tot_k9_frames:,} total frames; union D2Common={c['k9PlayScenarioExecuted']:,}, "
+            f"D2Game={g['k9PlayScenarioExecuted']:,}, +{g['k9PlayNewVsK1K6']:,} D2Game / "
+            f"+{c['k9PlayNewVsK1K6']:,} D2Common net-new vs k1..k6):"
+        )
+        top_k9 = sorted(k9_scns, key=lambda x: (-x.get('d2GameNewVsK1K6', 0), -x['d2GameHits'], x['scenario']))[:15]
+        for s in top_k9:
+            print(
+                f"  [k9   ] {s['scenario']:42s} frames={s['frames']:5d} "
+                f"D2Common={s['d2CommonHits']:4d} D2Game={s['d2GameHits']:4d} "
+                f"(+{s.get('d2GameNewVsK1K6', 0)} D2Game new vs k1..k6)"
+            )
+        if len(k9_scns) > len(top_k9):
+            print(f"  ... ({len(k9_scns) - len(top_k9)} more k9-coverage recordings; use --json for full list)")
+        print()
     print('Supplemental (Non-Scenario): Emitter C Source-Referenced VAs:')
     print(f"  D2Common source-referenced VAs : {c['emitterVerified']:,} / {c['total']:,} (NOT scenario execution)")
     print(f"  D2Game source-referenced VAs   : {g['emitterVerified']:,} / {g['total']:,} (NOT scenario execution)")
@@ -410,12 +540,23 @@ def print_report(res: dict) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument('--json', action='store_true', help='Emit machine-readable JSON')
+    ap.add_argument(
+        '--check-floor',
+        action='store_true',
+        help=f'Exit non-zero if combined scenario coverage is below {TIER3_COVERAGE_FLOOR_EXECUTED} ({TIER3_COVERAGE_FLOOR_PCT:.2f}%%)',
+    )
     args = ap.parse_args()
     res = compute_audit()
     if args.json:
         print(json.dumps(res, indent=2))
     else:
         print_report(res)
+    if args.check_floor and not res['floor']['passed']:
+        fl = res['floor']
+        raise SystemExit(
+            f"Tier 3 DLL coverage floor violated: {fl['actualExecuted']}/{fl['total']} "
+            f"({fl['actualPct']:.2f}%) < {fl['executed']} ({fl['pct']:.2f}%)"
+        )
 
 
 if __name__ == '__main__':

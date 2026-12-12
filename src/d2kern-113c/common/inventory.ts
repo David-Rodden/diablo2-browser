@@ -1921,8 +1921,8 @@ export function INVENTORY_GetEquippedShield113c(
     return 1
   }
   const pLeft = ppItems !== 0 ? m.u32((ppItems + 5 * 4) >>> 0) : 0
+  // D2Common:0x6FD6FFF2..0x6FD6FFF3 unconditionally calls #11006 (0x6FD73EF0) on pLeft (even when 0).
   if (
-    pLeft !== 0 &&
     isItemNotBrokenInvMem113c(m, pLeft) !== 0 &&
     ITEMS_CheckItemTypeIdMem113c(m, pLeft, 0x33) !== 0
   ) {

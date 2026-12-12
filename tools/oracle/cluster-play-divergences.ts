@@ -59,8 +59,16 @@ import {
   compareOracleWithRecording,
   createUnitStateProbe,
   type OracleLockstepDivergence,
+  oracleQueue0InputsFromScenario,
   type OracleUnitStateDivergence,
+  playTraceHasOutOfFrameCapture,
 } from './import-play-recording.ts'
+import {
+  compareMultiClientOracleWithRecording,
+  isMultiClientBundle,
+  oracleQueue0InputsForMultiClient,
+  replayMultiClientPlayRecording113c,
+} from './multi-client-replay.ts'
 import {
   BOT_PLAY_RECORDINGS_DIR,
   MANUAL_PLAY_RECORDINGS_DIR,
@@ -1212,12 +1220,17 @@ export async function clusterPlayDivergences(
     }
     const resolver = await ensureResolver()
     const probe = createUnitStateProbe(oracleText)
-    replayPlayRecording113c(bundle, {
+    const replayOpts = {
       resolveAreaBootstrap: resolver,
       onBeforeReplay: probe.onBeforeReplay,
       onFrame: probe.onFrame,
       onAfterReplay: probe.onAfterReplay,
-    })
+    }
+    if (isMultiClientBundle(bundle)) {
+      replayMultiClientPlayRecording113c(bundle, replayOpts)
+    } else {
+      replayPlayRecording113c(bundle, replayOpts)
+    }
     return probe.finish()
   }
 
@@ -1304,8 +1317,16 @@ export async function clusterPlayDivergences(
         continue
       }
 
-      // Zero-divergence recordings: no cluster needed
+      // Zero-divergence recordings: no cluster needed. The manifest verdict is only meaningful for
+      // a trace recorded with out-of-frame S2C capture; one recorded without it compared fewer
+      // packets and must never count as zero-divergence.
       if (entry.dllFirstDivergence === null && entry.dllFirstStateDivergence === null) {
+        const zeroTracePath = join(absDir, `${entry.name}.dll-trace.ndjson.gz`)
+        if (!playTraceHasOutOfFrameCapture(zeroTracePath)) {
+          throw new Error(
+            `${entry.name} (${sourceDirDisplay}): real-DLL trace lacks "s2cOutOfFrame": true; re-record it with out-of-frame S2C capture before it can count as zero-divergence`,
+          )
+        }
         zeroCount++
         totalZeroDivergence++
         continue
@@ -1320,7 +1341,13 @@ export async function clusterPlayDivergences(
       if (entry.dllFirstDivergence !== null) {
         s2cCount++
         totalS2cDiverged++
-        const cmp = compareOracleWithRecording(oracleText, bundle.d2cap, bundle.scenario.frames)
+        const cmp = isMultiClientBundle(bundle)
+          ? compareMultiClientOracleWithRecording(oracleText, bundle, bundle.scenario, {
+              expectedQueue0: oracleQueue0InputsForMultiClient(bundle.scenario),
+            })
+          : compareOracleWithRecording(oracleText, bundle.d2cap, bundle.scenario.frames, {
+              expectedQueue0: oracleQueue0InputsFromScenario(bundle.scenario),
+            })
         if (cmp.firstDivergence === null) {
           throw new Error(
             `Stale manifest entry ${entry.name} (${sourceDirDisplay}): manifest records dllFirstDivergence=F${entry.dllFirstDivergence}, but compareOracleWithRecording found zero S2C divergence`,

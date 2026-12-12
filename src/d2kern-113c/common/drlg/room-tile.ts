@@ -2190,12 +2190,17 @@ export function DRLGROOMTILE_AddLinkedWarpTileData113c(
     m.setU32((roofTile + 0x14) >>> 0, (m.u32((roofTile + 0x14) >>> 0) | 0x08) >>> 0);
   }
 
+  // `D2Common:0x6FDB925E` stores `baseStyle = (dwFlags >> 8) & 0xFF` at `[esp+0x1C]` (with `ebx`
+  // pushed), read back at `0x6FDB9319` (`cmp eax, [esp+0x18]` after `pop ebx`) — NOT `nLayer`.
+  // Note: linking matching floor tiles onto `pWarp->pOpenTileList (+0x0C)` reuses `pTile->pNext`
+  // (`+0x20`), matching 1.13c's intrusive-list truncation of `pRoomEx->pTileGrid->pMapLinks`
+  // behind border warp floor tiles (e.g. L122 `tempNWdown.ds1` `R0` `(3,0)/(4,0)` style `21:0/1`).
   const totalRoofs = m.u32((pTileGrid + 0x0c) >>> 0) | 0;
   let cur = m.u32((pTileGrid + 0x1c) >>> 0) >>> 0;
   for (let i = 0; i < totalRoofs; i++) {
     const pEntry = m.u32((cur + 0x18) >>> 0) >>> 0;
-    if (D2CMP_10045_GetTileIndex113c(m, pEntry) === nLayer >>> 0) {
-      if (D2CMP_10036_GetTileSubIndex113c(m, pEntry) < 4) {
+    if ((D2CMP_10045_GetTileIndex113c(m, pEntry) >>> 0) === (baseStyle >>> 0)) {
+      if ((D2CMP_10036_GetTileSubIndex113c(m, pEntry) >>> 0) < 4) {
         m.setU32((cur + 0x20) >>> 0, m.u32((pWarp + 0x0c) >>> 0) >>> 0);
         m.setU32((pWarp + 0x0c) >>> 0, cur);
       }
@@ -2401,7 +2406,8 @@ export function DRLGROOMTILE_UpdateTileData113c(
         skipCheck = true;
       }
     } else if (curType === 8 || curType === 9) {
-      if (x !== (m.u32((adjRoomEx + 0x34) >>> 0) | 0) && y !== (m.u32((adjRoomEx + 0x38) >>> 0) | 0)) {
+      // `D2Common:0x6FDB9624..0x6FDB9642`: return early if `x == adjRoomEx->nTileXPos || y == adjRoomEx->nTileYPos`.
+      if (x === (m.u32((adjRoomEx + 0x34) >>> 0) | 0) || y === (m.u32((adjRoomEx + 0x38) >>> 0) | 0)) {
         return;
       }
     }

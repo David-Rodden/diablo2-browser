@@ -18,6 +18,7 @@ import {
   DUNGEON_IsTownLevelId113c,
   DUNGEON_ToggleHasPortalFlag113c,
 } from '../common/dungeon'
+import { hasLoadedU32_113c } from '../common/fog-linker-113c'
 import { D2CommonAssertError } from '../common/inline-helpers'
 import { imul32, sdiv32 } from '../common/int-math'
 import {
@@ -3402,7 +3403,12 @@ export function PLRTRADE_TryInitiatePlayerTrade_6FC90D90_113c(
     return
   }
 
-  const ebpTick = hooks?.onGetTickCount ? hooks.onGetTickCount(m) >>> 0 : 0
+  // `D2Game:0x6FC90DDC`: `call DWORD PTR ds:0x6FD18D10` (`KERNEL32.GetTickCount`).
+  const ebpTick = hooks?.onGetTickCount
+    ? hooks.onGetTickCount(m) >>> 0
+    : hasLoadedU32_113c(m, 0x6fd18d10)
+      ? m.u32(0x6fd18d10) >>> 0
+      : 0
   const pPlrData2 = UNITS_GetPlayerData113c(m, edi) >>> 0
   const ebxPlrData1 = UNITS_GetPlayerData113c(m, esi) >>> 0
 

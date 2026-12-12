@@ -259,6 +259,7 @@ function setupTestItemFromInput113c(
     m.setU32(pItemInv + 0x08, pItem)
     m.setU32(pItemInv + 0x0c, pGem1)
     m.setU32(pItemInv + 0x10, numGems >= 2 ? pGem2 : pGem1)
+    m.setU32(pItemInv + 0x24, itemGuid >>> 0)
     m.setU32(pItem + 0x60, pItemInv)
 
     m.setU32(pGem1 + 0x00, 4)

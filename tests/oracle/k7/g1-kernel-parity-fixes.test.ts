@@ -273,18 +273,18 @@ describe('[#2060] G1 kernel & oracle parity regressions', () => {
     // Exact wire bytes from real 1.13c DLL (`0x6FCAD040`) vs clean zero-padded TS bytes.
     const dll82 = '82010000004f7261636c650000168f01650000007c6500000069000000'
     const ts82 = '82010000004f7261636c65000000000000000000006500000069000000'
-    expect(compareOracleWithRecording(mkOracle(dll82), mkCap(ts82), 3).firstDivergence).toBeNull()
+    expect(compareOracleWithRecording(mkOracle(dll82), mkCap(ts82), 3, { legacyInFrameOnlyTrace: true }).firstDivergence).toBeNull()
 
     // Semantic mismatch in name before NUL ('Oraclf') must still diverge.
     const badName82 = '82010000004f7261636c66000000000000000000006500000069000000'
     expect(
-      compareOracleWithRecording(mkOracle(dll82), mkCap(badName82), 3).firstDivergence,
+      compareOracleWithRecording(mkOracle(dll82), mkCap(badName82), 3, { legacyInFrameOnlyTrace: true }).firstDivergence,
     ).not.toBeNull()
 
     // Semantic mismatch in remote portal GUID must still diverge.
     const badPortal82 = '82010000004f7261636c6500000000000000000000650000006a000000'
     expect(
-      compareOracleWithRecording(mkOracle(dll82), mkCap(badPortal82), 3).firstDivergence,
+      compareOracleWithRecording(mkOracle(dll82), mkCap(badPortal82), 3, { legacyInFrameOnlyTrace: true }).firstDivergence,
     ).not.toBeNull()
   })
 })

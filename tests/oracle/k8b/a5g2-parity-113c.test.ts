@@ -23,9 +23,9 @@ describe('K8b-5 A5G2 oracle parity', () => {
   const ts21 = '210000010000002b00010000'
 
   it('S2C 0x21 lockstep comparison ignores the never-written tail byte +0x0B', () => {
-    expect(compareOracleWithRecording(mkOracle(dll21), mkCap(ts21), 3).firstDivergence).toBeNull()
+    expect(compareOracleWithRecording(mkOracle(dll21), mkCap(ts21), 3, { legacyInFrameOnlyTrace: true }).firstDivergence).toBeNull()
     expect(
-      compareOracleWithRecording(mkOracle('2100000100000036000100ff'), mkCap('210000010000003600010000'), 3)
+      compareOracleWithRecording(mkOracle('2100000100000036000100ff'), mkCap('210000010000003600010000'), 3, { legacyInFrameOnlyTrace: true })
         .firstDivergence,
     ).toBeNull()
   })
@@ -41,7 +41,7 @@ describe('K8b-5 A5G2 oracle parity', () => {
     ]
     for (const hex of variants) {
       expect(
-        compareOracleWithRecording(mkOracle(dll21), mkCap(hex), 3).firstDivergence,
+        compareOracleWithRecording(mkOracle(dll21), mkCap(hex), 3, { legacyInFrameOnlyTrace: true }).firstDivergence,
         hex,
       ).not.toBeNull()
     }
@@ -50,7 +50,7 @@ describe('K8b-5 A5G2 oracle parity', () => {
   it('the +0x0B rule applies to 12-byte S2C 0x21 only', () => {
     // `0x22` (`0x6FCAD570`) does write `+0x0B` (state-7 flag), so it must stay strict there.
     expect(
-      compareOracleWithRecording(mkOracle('220000010000002b00010001'), mkCap('220000010000002b00010000'), 3)
+      compareOracleWithRecording(mkOracle('220000010000002b00010001'), mkCap('220000010000002b00010000'), 3, { legacyInFrameOnlyTrace: true })
         .firstDivergence,
     ).not.toBeNull()
   })

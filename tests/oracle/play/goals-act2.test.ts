@@ -139,7 +139,7 @@ describe('[#2069/#2070/#2071/#2072/#2073] Act 2 Normal catalog & bot goals (A2G1
       expect(coveredMons.has(cls), `A2G3 catalog missing monster class ${String(cls)}`).toBe(true)
     }
 
-    // All 3 grounded A2Q3 milestones + grounded A2Q4 enter-arcane listed (unsourced a2q2-acquire-amulet & a2q4-drognan-jerhyn excluded).
+    // All 3 grounded A2Q3 milestones + both grounded A2Q4 milestones (drognan-jerhyn + enter-arcane) listed (unsourced a2q2-acquire-amulet excluded).
     const milestones = new Set<string>()
     for (const c of a2g3Cells) {
       for (const m of c.expectedQuestMilestones) milestones.add(m.milestoneId)
@@ -148,6 +148,7 @@ describe('[#2069/#2070/#2071/#2072/#2073] Act 2 Normal catalog & bot goals (A2G1
       'a2q3-drognan-complete',
       'a2q3-enter-eclipse',
       'a2q3-smash-altar',
+      'a2q4-drognan-jerhyn',
       'a2q4-enter-arcane',
     ])
 
@@ -226,13 +227,14 @@ describe('[#2069/#2070/#2071/#2072/#2073] Act 2 Normal catalog & bot goals (A2G1
       expect(coveredMons.has(cls), `A2G5 catalog missing monster class ${String(cls)}`).toBe(true)
     }
 
-    // All 5 grounded A2G5 milestones listed (A2Q2 Open Orifice + A2Q6 4/4).
+    // All 6 grounded A2G5 milestones listed (A2Q2 Transmute Staff + Open Orifice + A2Q6 4/4).
     const milestones = new Set<string>()
     for (const c of a2g5Cells) {
       for (const m of c.expectedQuestMilestones) milestones.add(m.milestoneId)
     }
     expect([...milestones].sort()).toEqual([
       'a2q2-open-orifice',
+      'a2q2-transmute-staff',
       'a2q6-kill-duriel',
       'a2q6-meshif-talk-and-sail',
       'a2q6-talk-jerhyn',

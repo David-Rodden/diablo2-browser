@@ -298,7 +298,9 @@ describe('Lane C I14C-2 real-DLL differential vectors (21 functions)', () => {
       const pNode = m.alloc(0x20);
       const pBlock = m.alloc(0x10);
       const pSeq4Entry = m.alloc(0x30);
-      m.setU32(pSeq4Entry + 0x18, 0);
+      // `D2Common:0x6FDB925E`/`0x6FDB9319` compares `D2CMP.#10045(pEntry)` against
+      // `baseStyle = (dwFlags >>> 8) & 0xff` (= 1, matching `pNode` style=1), not `nLayer` (= 0).
+      m.setU32(pSeq4Entry + 0x18, 1);
       m.setU32(pSeq4Entry + 0x1c, 2);
       m.setU32(pNode + 0x00, 1);
       m.setU32(pNode + 0x04, 4);

@@ -18,6 +18,7 @@ import { LocalKernelD2gsAdapter113c } from './local-kernel-d2gs-adapter-113c.ts'
 import {
   PlayRecorder113c,
   exportPlayRecording113c,
+  isMultiClientPlayBundle113c,
   playRecordingBase64ToBytes,
   type PlayRecordedInput113c,
   type PlayRecordingBundle113c,
@@ -107,6 +108,11 @@ export function replayPlayRecording113c(
   bundle: PlayRecordingBundle113c,
   options: PlayRecordingReplayOptions113c = {},
 ): PlayRecordingReplayResult113c {
+  if (isMultiClientPlayBundle113c(bundle)) {
+    throw new Error(
+      `replayPlayRecording113c(${bundle.name}): multi-client bundle (${bundle.scenario.clients?.length ?? 0} clients) requires replayMultiClientPlayRecording113c`,
+    )
+  }
   const sc = bundle.scenario
   const replayRecorder = new PlayRecorder113c()
   const adapter = new LocalKernelD2gsAdapter113c({
@@ -123,6 +129,16 @@ export function replayPlayRecording113c(
   })
 
   const clientId = adapter.handle.clientId
+  if (sc.oracleSpawnPortal !== undefined) {
+    for (const sp of sc.oracleSpawnPortal) {
+      adapter.bridge.scheduleOracleSpawnPortal(sp)
+    }
+  }
+  if (sc.oracleSpawnMonster !== undefined) {
+    for (const sm of sc.oracleSpawnMonster) {
+      adapter.bridge.scheduleOracleSpawnMonster(sm)
+    }
+  }
   let pausedForInput = false
   const setReplayPaused = (paused: boolean): void => {
     if (paused !== pausedForInput) {
@@ -179,7 +195,11 @@ export function replayPlayRecording113c(
     )
   }
 
-  const replayed = exportPlayRecording113c(adapter, { name: bundle.name })
+  const replayed = exportPlayRecording113c(adapter, {
+    name: bundle.name,
+    ...(sc.oracleSpawnPortal !== undefined ? { oracleSpawnPortal: sc.oracleSpawnPortal } : {}),
+    ...(sc.oracleSpawnMonster !== undefined ? { oracleSpawnMonster: sc.oracleSpawnMonster } : {}),
+  })
   const finalD2s = adapter.exportD2s()
 
   let firstMismatch: PlayRecordingReplayMismatch113c | null =

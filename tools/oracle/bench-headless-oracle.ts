@@ -13,9 +13,15 @@
  *
  * Usage:
  *   npx tsx tools/oracle/bench-headless-oracle.ts
- *     [--concurrency 1,2,4,8] [--json <path>] [--skip-ts] [--skip-wine]
+ *     [--concurrency 1,2,4,8] [--pool-wine-prefixes] [--verify-determinism]
+ *     [--json <path>] [--skip-ts] [--skip-wine]
  *     [--dir <recordings-dir>] [--tiles <tiles-dir>] [--work-dir <scratch-root>]
- *     [--recordings <csv>] [--max-retries <n>]
+ *     [--recordings <csv>] [--max-retries <n>] [--help]
+ *
+ * When `--pool-wine-prefixes` is passed (`#2110`), every requested concurrency level is measured
+ * in both `ephemeral` (fresh per-run prefix) and `pooled` (worker-exclusive `d2oracle-pool-*`
+ * prefixes reused across runs and scrubbed after bounded `wineserver -w`) modes, asserting 100%
+ * raw SHA-256 byte-for-byte identity against fresh ephemeral traces and 0 leaked prefix dirs.
  */
 
 import { spawn, spawnSync } from 'node:child_process'
@@ -24,7 +30,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -47,11 +52,21 @@ import { loadMapServiceFromDir } from '../lib/node-map-loader.ts'
 import {
   buildOracleScenarioJson,
   compareOracleWithRecording,
+  oracleQueue0InputsFromScenario,
+  strictLockstepViolations,
 } from './import-play-recording.ts'
 import {
   createUnitStateProbe,
   type PlayRecordingManifest,
 } from './rerecord-play-recordings.ts'
+import {
+  assertNoOraclePrefixConflict,
+  buildHeadlessOracleEnv,
+  countLeakedPrefixDirs,
+  createWinePrefixPool,
+  resolveOracleRoot,
+  type WinePrefixPool,
+} from './wine-prefix-pool.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, '../..')
@@ -133,12 +148,19 @@ export interface BaselineParityCheck {
   readonly unitStateFirstDivergenceFrame: number | null
 }
 
+export type WinePrefixMode = 'ephemeral' | 'pooled'
+
 export interface ConcurrencyLevelReport {
+  readonly prefixMode: WinePrefixMode
   readonly concurrency: number
   readonly recordingCount: number
   readonly totalFrames: number
+  readonly poolSeedWallMs: number
   readonly batchWallMs: number
+  readonly batchWallExclSeedMs: number
   readonly speedupVsSerial: number | null
+  readonly speedupVsEphemeralSameConcurrency: number | null
+  readonly speedupVsEphemeralSameConcurrencyExclSeed: number | null
   readonly aggregateFps: number
   readonly sumWrapperWallMs: number
   readonly sumHostTotalMs: number
@@ -158,8 +180,38 @@ export interface ConcurrencyLevelReport {
   readonly recordings: readonly WineRunResult[]
 }
 
+export interface PooledComparisonRow {
+  readonly concurrency: number
+  readonly ephemeralWallMs: number
+  readonly pooledWallInclSeedMs: number
+  readonly pooledWallExclSeedMs: number
+  readonly poolSeedWallMs: number
+  readonly speedupInclSeed: number
+  readonly speedupExclSeed: number
+  readonly sha256MatchedVsEphemeralBaseline: number
+  readonly sha256MatchedVsEphemeralSameC: number
+  readonly sha256Total: number
+  readonly allSha256Match: boolean
+  readonly mismatchedRecordings: readonly string[]
+  readonly ephemeralLeakedPrefixDirs: number
+  readonly pooledLeakedPrefixDirs: number
+}
+
+export interface RawSha256Comparison {
+  readonly total: number
+  readonly matched: number
+  readonly allMatch: boolean
+  readonly mismatches: readonly {
+    readonly name: string
+    readonly expected: string | null
+    readonly actual: string | null
+  }[]
+}
+
 export interface BenchOptions {
   readonly concurrencyLevels: readonly number[]
+  readonly poolWinePrefixes?: boolean | undefined
+  readonly verifyDeterminism?: boolean | undefined
   readonly recordingsDir?: string | undefined
   readonly tilesDir?: string | undefined
   readonly workDir?: string | undefined
@@ -168,6 +220,7 @@ export interface BenchOptions {
   readonly skipWine?: boolean | undefined
   readonly recordingFilter?: readonly string[] | undefined
   readonly maxRetries?: number | undefined
+  readonly help?: boolean | undefined
 }
 
 export interface BenchReport {
@@ -175,10 +228,12 @@ export interface BenchReport {
   readonly host: HostInfo
   readonly recordingCount: number
   readonly totalFrames: number
+  readonly poolWinePrefixes: boolean
   readonly buildWarmupMs: number | null
   readonly ts: TsBenchmarkSummary | null
   readonly baselineParity: readonly BaselineParityCheck[] | null
   readonly wine: readonly ConcurrencyLevelReport[]
+  readonly pooledComparison: readonly PooledComparisonRow[] | null
 }
 
 interface LoadedRecording {
@@ -233,10 +288,52 @@ function countLines(data: Buffer): number {
   return count
 }
 
-function resolveOracleRoot(): string {
-  const envRoot = process.env.D2_ORACLE_ROOT
-  if (envRoot !== undefined && envRoot.length > 0) return resolve(envRoot)
-  return join(homedir(), '.local', 'opt', 'd2oracle')
+/** Compare candidate raw trace SHA-256 digests against an authoritative reference map. */
+export function compareRawSha256Maps(
+  recordingNames: readonly string[],
+  expectedByName: ReadonlyMap<string, string>,
+  actualByName: ReadonlyMap<string, string>,
+): RawSha256Comparison {
+  const mismatches: {
+    readonly name: string
+    readonly expected: string | null
+    readonly actual: string | null
+  }[] = []
+  let matched = 0
+  for (const name of recordingNames) {
+    const expected = expectedByName.get(name) ?? null
+    const actual = actualByName.get(name) ?? null
+    if (expected !== null && actual !== null && expected.length > 0 && expected === actual) {
+      matched++
+    } else {
+      mismatches.push({ name, expected, actual })
+    }
+  }
+  return {
+    total: recordingNames.length,
+    matched,
+    allMatch: recordingNames.length > 0 && mismatches.length === 0 && matched === recordingNames.length,
+    mismatches,
+  }
+}
+
+/** Format a concise wall-clock speedup and SHA-256 identity table for pooled vs ephemeral runs. */
+export function formatPooledComparisonTable(rows: readonly PooledComparisonRow[]): string {
+  const lines = [
+    `${LOG} === Wine Prefix Pooling Comparison (Ephemeral vs Pooled) ===`,
+    `${LOG} | c  | Ephemeral  | Pooled (incl seed) | Pool Seed | Pooled (excl seed) | Speedup (incl) | Speedup (excl) | SHA-256 vs Eph | Leaked |`,
+    `${LOG} |----|------------|--------------------|-----------|--------------------|----------------|----------------|----------------|--------|`,
+  ]
+  for (const row of rows) {
+    const minMatched = Math.min(
+      row.sha256MatchedVsEphemeralBaseline,
+      row.sha256MatchedVsEphemeralSameC,
+    )
+    lines.push(
+      `${LOG} | ${String(row.concurrency).padEnd(2)} | ${formatSec(row.ephemeralWallMs).padStart(10)} | ${formatSec(row.pooledWallInclSeedMs).padStart(18)} | ${formatSec(row.poolSeedWallMs).padStart(9)} | ${formatSec(row.pooledWallExclSeedMs).padStart(18)} | ${(row.speedupInclSeed.toFixed(2) + 'x').padStart(14)} | ${(row.speedupExclSeed.toFixed(2) + 'x').padStart(14)} | ${(`${String(minMatched)}/${String(row.sha256Total)}`).padStart(14)} | ${String(row.ephemeralLeakedPrefixDirs + row.pooledLeakedPrefixDirs).padStart(6)} |`,
+    )
+  }
+  return lines.join('\n')
 }
 
 function collectHostInfo(): HostInfo {
@@ -371,19 +468,20 @@ function spawnAsync(
 async function runPool<T, R>(
   items: readonly T[],
   concurrency: number,
-  worker: (item: T, index: number) => Promise<R>,
+  worker: (item: T, index: number, workerIdx: number) => Promise<R>,
 ): Promise<R[]> {
   const results = new Array<R>(items.length)
   let nextIndex = 0
   const workerCount = Math.min(concurrency, items.length)
   const runners: Promise<void>[] = []
   for (let w = 0; w < workerCount; w++) {
+    const workerIdx = w
     runners.push(
       (async () => {
         while (true) {
           const idx = nextIndex++
           if (idx >= items.length) break
-          results[idx] = await worker(items[idx]!, idx)
+          results[idx] = await worker(items[idx]!, idx, workerIdx)
         }
       })(),
     )
@@ -398,6 +496,7 @@ function runWineOne(
   pfxTmpDir: string,
   maxRetries: number,
   keepRawText: boolean,
+  oraclePrefix?: string | undefined,
 ): Promise<{ readonly result: WineRunResult; readonly rawText: string | null }> {
   return (async () => {
     const rec = prepared.rec
@@ -410,7 +509,10 @@ function runWineOne(
       attempts = attempt
       const rawTracePath = join(traceOutDir, `${rec.name}.attempt${attempt}.ndjson`)
       const workDirPath = `${rawTracePath}.d`
-      const env: NodeJS.ProcessEnv = { ...process.env, ORACLE_PREFIX: '', TMPDIR: pfxTmpDir }
+      const env = buildHeadlessOracleEnv(process.env, {
+        oraclePrefix: oraclePrefix ?? '',
+        tmpDir: pfxTmpDir,
+      })
       const t0 = performance.now()
       try {
         const proc = await spawnAsync(
@@ -579,11 +681,16 @@ export async function runBenchmark(options: BenchOptions): Promise<BenchReport> 
   }
 
   // Stage 2: Headless Wine concurrency benchmark.
+  const poolWinePrefixes = options.poolWinePrefixes === true
   let buildWarmupMs: number | null = null
   const wineReports: ConcurrencyLevelReport[] = []
+  const pooledComparisonRows: PooledComparisonRow[] = []
   let baselineParity: BaselineParityCheck[] | null = null
 
   if (options.skipWine !== true && options.concurrencyLevels.length > 0) {
+    if (poolWinePrefixes) {
+      assertNoOraclePrefixConflict()
+    }
     buildWarmupMs = warmupOracleBinaries()
     console.log(`${LOG} Oracle binary build check/warmup: ${formatMs(buildWarmupMs)}`)
 
@@ -610,30 +717,82 @@ export async function runBenchmark(options: BenchOptions): Promise<BenchReport> 
         return { rec, d2sPath, scenarioPath }
       })
 
+      const recordingNames = recordings.map((r) => r.name)
       const serialShaByName = new Map<string, string>()
+      const ephemeralReportByC = new Map<number, ConcurrencyLevelReport>()
+      const ephemeralShaByC = new Map<number, Map<string, string>>()
       const baselineRawTraces = new Map<string, string>()
       let serialBatchWallMs: number | null = null
 
-      for (let levelIdx = 0; levelIdx < options.concurrencyLevels.length; levelIdx++) {
-        const concurrency = options.concurrencyLevels[levelIdx]!
-        const isBaselineLevel = levelIdx === 0
-        const levelTraceDir = join(runWorkDir, `traces-n${concurrency}`)
-        const levelPfxDir = join(runWorkDir, `pfx-n${concurrency}`)
+      const runPlan: readonly { readonly mode: WinePrefixMode; readonly concurrency: number }[] =
+        poolWinePrefixes
+          ? options.concurrencyLevels.flatMap((concurrency) => [
+              { mode: 'ephemeral' as const, concurrency },
+              { mode: 'pooled' as const, concurrency },
+            ])
+          : options.concurrencyLevels.map((concurrency) => ({
+              mode: 'ephemeral' as const,
+              concurrency,
+            }))
+
+      for (let planIdx = 0; planIdx < runPlan.length; planIdx++) {
+        const { mode: prefixMode, concurrency } = runPlan[planIdx]!
+        const isBaselineLevel = planIdx === 0
+        const levelTraceDir = join(runWorkDir, `traces-${prefixMode}-n${concurrency}`)
+        const levelPfxDir = join(runWorkDir, `pfx-${prefixMode}-n${concurrency}`)
         mkdirSync(levelTraceDir, { recursive: true })
         mkdirSync(levelPfxDir, { recursive: true })
 
-        console.log(`${LOG} Running headless Wine benchmark at concurrency N=${concurrency}...`)
-        const batchT0 = performance.now()
-        const rawOutputs = await runPool(preparedScenarios, concurrency, (prep) =>
-          runWineOne(prep, levelTraceDir, levelPfxDir, maxRetries, isBaselineLevel),
+        console.log(
+          `${LOG} Running headless Wine benchmark [${prefixMode}] at concurrency N=${concurrency}...`,
         )
+        let poolSeedWallMs = 0
+        let batchWallExclSeedMs = 0
+        let rawOutputs: { readonly result: WineRunResult; readonly rawText: string | null }[]
+        const batchT0 = performance.now()
+
+        if (prefixMode === 'pooled') {
+          const workerCount = Math.min(concurrency, preparedScenarios.length)
+          let pool: WinePrefixPool | null = null
+          try {
+            pool = await createWinePrefixPool({ size: workerCount, parentDir: levelPfxDir })
+            poolSeedWallMs = pool.seedWallMs
+            const execT0 = performance.now()
+            const activePool = pool
+            rawOutputs = await runPool(preparedScenarios, concurrency, (prep, _idx, workerIdx) =>
+              activePool.withWorkerPrefix(workerIdx, (workerPrefix) =>
+                runWineOne(
+                  prep,
+                  levelTraceDir,
+                  levelPfxDir,
+                  maxRetries,
+                  isBaselineLevel,
+                  workerPrefix,
+                ),
+              ),
+            )
+            batchWallExclSeedMs = performance.now() - execT0
+          } finally {
+            pool?.dispose()
+          }
+        } else {
+          rawOutputs = await runPool(preparedScenarios, concurrency, (prep) =>
+            runWineOne(prep, levelTraceDir, levelPfxDir, maxRetries, isBaselineLevel),
+          )
+          batchWallExclSeedMs = performance.now() - batchT0
+        }
         const batchWallMs = performance.now() - batchT0
 
-        const leakedPrefixDirs = existsSync(levelPfxDir)
-          ? readdirSync(levelPfxDir).filter((entry) => entry.startsWith('d2host-pfx.')).length
-          : 0
+        const leakedPrefixDirs = countLeakedPrefixDirs(levelPfxDir)
         rmSync(levelTraceDir, { recursive: true, force: true })
         rmSync(levelPfxDir, { recursive: true, force: true })
+
+        const levelShaByName = new Map<string, string>()
+        for (const item of rawOutputs) {
+          if (item.result.ok && item.result.rawSha256 !== null) {
+            levelShaByName.set(item.result.name, item.result.rawSha256)
+          }
+        }
 
         if (isBaselineLevel) {
           serialBatchWallMs = batchWallMs
@@ -674,7 +833,7 @@ export async function runBenchmark(options: BenchOptions): Promise<BenchReport> 
           totalRetries += r.retries
           if (!r.ok) {
             failures++
-            console.error(`${LOG}   FAIL N=${concurrency} ${r.name}: ${r.error}`)
+            console.error(`${LOG}   FAIL [${prefixMode}] N=${concurrency} ${r.name}: ${r.error}`)
             continue
           }
           okCount++
@@ -691,16 +850,25 @@ export async function runBenchmark(options: BenchOptions): Promise<BenchReport> 
             byteIdentityChecked++
             if (r.matchesSerialSha256) byteIdentityMatched++
           }
-          if (isBaselineLevel) {
+          if (isBaselineLevel || (prefixMode === 'pooled' && r.matchesSerialSha256 === false)) {
             const hm = r.hostMetrics!
             console.log(
-              `${LOG}   WINE N=${concurrency} ${r.name.padEnd(15)} frames=${String(r.frames).padStart(4)} init=${hm.initMs.toFixed(1).padStart(6)}ms sim=${hm.simMs.toFixed(1).padStart(6)}ms host=${hm.totalMs.toFixed(1).padStart(6)}ms fps=${hm.effectiveFps.toFixed(0).padStart(5)} wrap=${r.wrapperWallMs.toFixed(0).padStart(5)}ms sha256=${r.rawSha256!.slice(0, 12)}`,
+              `${LOG}   WINE [${prefixMode}] N=${concurrency} ${r.name.padEnd(15)} frames=${String(r.frames).padStart(4)} init=${hm.initMs.toFixed(1).padStart(6)}ms sim=${hm.simMs.toFixed(1).padStart(6)}ms host=${hm.totalMs.toFixed(1).padStart(6)}ms fps=${hm.effectiveFps.toFixed(0).padStart(5)} wrap=${r.wrapperWallMs.toFixed(0).padStart(5)}ms sha256=${r.rawSha256!.slice(0, 12)}${r.matchesSerialSha256 === false ? ' MISMATCH' : ''}`,
             )
           }
         }
 
+        const sameCEphemeral = prefixMode === 'pooled' ? ephemeralReportByC.get(concurrency) : undefined
         const speedupVsSerial =
           serialBatchWallMs !== null && batchWallMs > 0 ? serialBatchWallMs / batchWallMs : null
+        const speedupVsEphemeralSameConcurrency =
+          sameCEphemeral !== undefined && batchWallMs > 0
+            ? sameCEphemeral.batchWallMs / batchWallMs
+            : null
+        const speedupVsEphemeralSameConcurrencyExclSeed =
+          sameCEphemeral !== undefined && batchWallExclSeedMs > 0
+            ? sameCEphemeral.batchWallMs / batchWallExclSeedMs
+            : null
         const aggregateFps = batchWallMs > 0 ? (totalFrames * 1000) / batchWallMs : 0
         const byteIdentityAllMatch =
           failures === 0 &&
@@ -708,11 +876,16 @@ export async function runBenchmark(options: BenchOptions): Promise<BenchReport> 
           byteIdentityMatched === finalizedRuns.length
 
         const report: ConcurrencyLevelReport = {
+          prefixMode,
           concurrency,
           recordingCount: finalizedRuns.length,
           totalFrames,
+          poolSeedWallMs,
           batchWallMs,
+          batchWallExclSeedMs,
           speedupVsSerial,
+          speedupVsEphemeralSameConcurrency,
+          speedupVsEphemeralSameConcurrencyExclSeed,
           aggregateFps,
           sumWrapperWallMs,
           sumHostTotalMs,
@@ -733,8 +906,46 @@ export async function runBenchmark(options: BenchOptions): Promise<BenchReport> 
         }
         wineReports.push(report)
 
+        if (prefixMode === 'ephemeral') {
+          ephemeralReportByC.set(concurrency, report)
+          ephemeralShaByC.set(concurrency, levelShaByName)
+        } else if (sameCEphemeral !== undefined) {
+          const vsBaseline = compareRawSha256Maps(recordingNames, serialShaByName, levelShaByName)
+          const vsSameC = compareRawSha256Maps(
+            recordingNames,
+            ephemeralShaByC.get(concurrency) ?? serialShaByName,
+            levelShaByName,
+          )
+          const mismatchNames = [
+            ...new Set([
+              ...vsBaseline.mismatches.map((m) => m.name),
+              ...vsSameC.mismatches.map((m) => m.name),
+            ]),
+          ]
+          pooledComparisonRows.push({
+            concurrency,
+            ephemeralWallMs: sameCEphemeral.batchWallMs,
+            pooledWallInclSeedMs: batchWallMs,
+            pooledWallExclSeedMs: batchWallExclSeedMs,
+            poolSeedWallMs,
+            speedupInclSeed: speedupVsEphemeralSameConcurrency ?? 0,
+            speedupExclSeed: speedupVsEphemeralSameConcurrencyExclSeed ?? 0,
+            sha256MatchedVsEphemeralBaseline: vsBaseline.matched,
+            sha256MatchedVsEphemeralSameC: vsSameC.matched,
+            sha256Total: recordingNames.length,
+            allSha256Match: vsBaseline.allMatch && vsSameC.allMatch,
+            mismatchedRecordings: mismatchNames,
+            ephemeralLeakedPrefixDirs: sameCEphemeral.leakedPrefixDirs,
+            pooledLeakedPrefixDirs: leakedPrefixDirs,
+          })
+        }
+
+        const poolInfo =
+          prefixMode === 'pooled'
+            ? ` seed=${formatSec(poolSeedWallMs)} exec=${formatSec(batchWallExclSeedMs)} vs_eph=${speedupVsEphemeralSameConcurrency === null ? 'n/a' : `${speedupVsEphemeralSameConcurrency.toFixed(2)}x`}(excl=${speedupVsEphemeralSameConcurrencyExclSeed === null ? 'n/a' : `${speedupVsEphemeralSameConcurrencyExclSeed.toFixed(2)}x`})`
+            : ''
         console.log(
-          `${LOG} N=${concurrency} summary: wall=${formatSec(batchWallMs)} speedup=${speedupVsSerial === null ? 'n/a' : `${speedupVsSerial.toFixed(2)}x`} agg_fps=${aggregateFps.toFixed(1)} failures=${failures} retries=${totalRetries} sha256=${byteIdentityMatched}/${byteIdentityChecked} leaked_pfx=${leakedPrefixDirs}`,
+          `${LOG} [${prefixMode}] N=${concurrency} summary: wall=${formatSec(batchWallMs)}${poolInfo} speedup=${speedupVsSerial === null ? 'n/a' : `${speedupVsSerial.toFixed(2)}x`} agg_fps=${aggregateFps.toFixed(1)} mean_wrap=${formatMs(report.meanWrapperWallMs)} mean_ovh=${formatMs(report.meanWrapperOverheadMs)} failures=${failures} retries=${totalRetries} sha256=${byteIdentityMatched}/${byteIdentityChecked} leaked_pfx=${leakedPrefixDirs}`,
         )
 
         // Post-baseline parity verification (outside timed concurrency batch).
@@ -750,7 +961,15 @@ export async function runBenchmark(options: BenchOptions): Promise<BenchReport> 
           for (const rec of recordings) {
             const rawText = baselineRawTraces.get(rec.name)
             if (rawText === undefined) continue
-            const cmp = compareOracleWithRecording(rawText, rec.bundle.d2cap, rec.frames)
+            const cmp = compareOracleWithRecording(rawText, rec.bundle.d2cap, rec.frames, {
+              expectedQueue0: oracleQueue0InputsFromScenario(rec.bundle.scenario),
+            })
+            const strictViolations = strictLockstepViolations(cmp)
+            if (strictViolations.length > 0) {
+              throw new Error(
+                `Real DLL lockstep rejected for ${rec.name}: ${strictViolations.join('; ')}`,
+              )
+            }
             const probe = createUnitStateProbe(rawText)
             replayPlayRecording113c(rec.bundle, {
               resolveAreaBootstrap,
@@ -779,6 +998,9 @@ export async function runBenchmark(options: BenchOptions): Promise<BenchReport> 
           )
         }
       }
+      if (pooledComparisonRows.length > 0) {
+        console.log(formatPooledComparisonTable(pooledComparisonRows))
+      }
     } finally {
       rmSync(runWorkDir, { recursive: true, force: true })
     }
@@ -789,10 +1011,12 @@ export async function runBenchmark(options: BenchOptions): Promise<BenchReport> 
     host,
     recordingCount: recordings.length,
     totalFrames,
+    poolWinePrefixes,
     buildWarmupMs,
     ts: tsSummary,
     baselineParity,
     wine: wineReports,
+    pooledComparison: pooledComparisonRows.length > 0 ? pooledComparisonRows : null,
   }
 
   if (options.jsonOutPath !== undefined) {
@@ -806,25 +1030,50 @@ export async function runBenchmark(options: BenchOptions): Promise<BenchReport> 
 }
 
 function parseConcurrencyCsv(raw: string): number[] {
-  const parts = raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0)
-  if (parts.length === 0) {
+  if (raw.trim().length === 0) {
     throw new Error('--concurrency requires a comma-separated list of positive integers')
   }
+  const parts = raw.split(',').map((s) => s.trim())
+  if (parts.some((s) => s.length === 0)) {
+    throw new Error(`--concurrency contains an empty token in ${JSON.stringify(raw)}`)
+  }
   const nums: number[] = []
+  const seen = new Set<number>()
   for (const p of parts) {
-    if (!/^\d+$/.test(p)) throw new Error(`Invalid concurrency value: ${p}`)
+    if (p === '0') throw new Error(`Concurrency out of range (1..64): ${p}`)
+    if (!/^[1-9]\d*$/.test(p)) throw new Error(`Invalid concurrency value: ${p}`)
     const n = Number.parseInt(p, 10)
     if (n <= 0 || n > 64) throw new Error(`Concurrency out of range (1..64): ${p}`)
+    if (seen.has(n)) throw new Error(`Duplicate concurrency value: ${p}`)
+    seen.add(n)
     nums.push(n)
   }
   return nums
 }
 
-function parseCli(argv: readonly string[]): BenchOptions {
+export const BENCH_HEADLESS_ORACLE_USAGE = [
+  'Usage: npx tsx tools/oracle/bench-headless-oracle.ts [options]',
+  '',
+  'Options:',
+  '  --concurrency <csv>       Comma-separated worker counts (default: 1,2,4,8)',
+  '  --pool-wine-prefixes      Compare pooled worker-exclusive prefixes against fresh ephemeral',
+  '                            prefixes at every concurrency level with raw SHA-256 verification',
+  '  --verify-determinism      Explicitly enforce raw SHA-256 determinism verification (always on)',
+  '  --json <path>             Write structured JSON benchmark report to <path>',
+  '  --dir <path>              Recordings directory (default: tests/fixtures/oracle/play/recordings)',
+  '  --tiles <path>            Packed tiles directory (default: public/act-packs/tiles)',
+  '  --work-dir <path>         Scratch root for scenarios and temporary Wine prefixes',
+  '  --recordings <csv>        Run only the specified recording names',
+  '  --max-retries <n>         Retry failed Wine invocations up to <n> times (default: 0)',
+  '  --skip-ts                 Skip Stage 1 TS kernel replay benchmark',
+  '  --skip-wine               Skip Stage 2 headless Wine benchmark',
+  '  --help, -h                Show this help text and exit',
+].join('\n')
+
+export function parseBenchCli(argv: readonly string[]): BenchOptions {
   let concurrencyLevels: number[] = [1, 2, 4, 8]
+  let poolWinePrefixes = false
+  let verifyDeterminism = false
   let recordingsDir: string | undefined
   let tilesDir: string | undefined
   let workDir: string | undefined
@@ -833,29 +1082,47 @@ function parseCli(argv: readonly string[]): BenchOptions {
   let skipWine = false
   let recordingFilter: string[] | undefined
   let maxRetries = 0
+  let help = false
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
     const value = (flag: string): string => {
       const v = argv[++i]
-      if (v === undefined) throw new Error(`${flag} requires a value`)
+      if (v === undefined || v.startsWith('--')) throw new Error(`${flag} requires a value`)
       return v
     }
-    if (arg === '--concurrency') {
+    const nonEmptyPath = (flag: string): string => {
+      const v = value(flag)
+      if (v.trim().length === 0) throw new Error(`${flag} requires a non-empty value`)
+      return v
+    }
+    if (arg === '--help' || arg === '-h') {
+      help = true
+    } else if (arg === '--concurrency') {
       concurrencyLevels = parseConcurrencyCsv(value(arg))
+    } else if (arg === '--pool-wine-prefixes') {
+      poolWinePrefixes = true
+      verifyDeterminism = true
+    } else if (arg === '--verify-determinism') {
+      verifyDeterminism = true
     } else if (arg === '--json') {
-      jsonOutPath = value(arg)
+      jsonOutPath = nonEmptyPath(arg)
     } else if (arg === '--dir') {
-      recordingsDir = value(arg)
+      recordingsDir = nonEmptyPath(arg)
     } else if (arg === '--tiles') {
-      tilesDir = value(arg)
+      tilesDir = nonEmptyPath(arg)
     } else if (arg === '--work-dir') {
-      workDir = value(arg)
+      workDir = nonEmptyPath(arg)
     } else if (arg === '--recordings') {
-      recordingFilter = value(arg)
-        .split(',')
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0)
+      const rawRecs = value(arg)
+      if (rawRecs.trim().length === 0) {
+        throw new Error('--recordings requires at least one non-empty recording name')
+      }
+      const recParts = rawRecs.split(',').map((s) => s.trim())
+      if (recParts.some((s) => s.length === 0)) {
+        throw new Error(`--recordings contains an empty token in ${JSON.stringify(rawRecs)}`)
+      }
+      recordingFilter = recParts
     } else if (arg === '--max-retries') {
       const raw = value(arg)
       if (!/^\d+$/.test(raw)) throw new Error(`Invalid --max-retries value: ${raw}`)
@@ -871,6 +1138,8 @@ function parseCli(argv: readonly string[]): BenchOptions {
 
   return {
     concurrencyLevels,
+    poolWinePrefixes,
+    verifyDeterminism,
     recordingsDir,
     tilesDir,
     workDir,
@@ -879,10 +1148,11 @@ function parseCli(argv: readonly string[]): BenchOptions {
     skipWine,
     recordingFilter,
     maxRetries,
+    ...(help ? { help: true } : {}),
   }
 }
 
-function hasBenchmarkErrors(report: BenchReport): string[] {
+export function hasBenchmarkErrors(report: BenchReport): string[] {
   const errors: string[] = []
   if (report.ts !== null && report.ts.mismatchCount > 0) {
     errors.push(`TS replay had ${report.ts.mismatchCount} S2C mismatch(es)`)
@@ -900,18 +1170,31 @@ function hasBenchmarkErrors(report: BenchReport): string[] {
     }
   }
   for (const level of report.wine) {
+    const tag = `[${level.prefixMode}] N=${level.concurrency}`
     if (level.failures > 0) {
-      errors.push(`Wine concurrency N=${level.concurrency} had ${level.failures} failure(s)`)
+      errors.push(`Wine ${tag} had ${level.failures} failure(s)`)
     }
     if (!level.byteIdentityAllMatch) {
       errors.push(
-        `Wine concurrency N=${level.concurrency} raw SHA-256 byte-identity failed (${level.byteIdentityMatched}/${level.byteIdentityChecked})`,
+        `Wine ${tag} raw SHA-256 byte-identity failed (${level.byteIdentityMatched}/${level.byteIdentityChecked})`,
       )
     }
     if (level.leakedPrefixDirs > 0) {
-      errors.push(
-        `Wine concurrency N=${level.concurrency} leaked ${level.leakedPrefixDirs} Wine prefix dir(s)`,
-      )
+      errors.push(`Wine ${tag} leaked ${level.leakedPrefixDirs} Wine prefix dir(s)`)
+    }
+  }
+  if (report.pooledComparison !== null) {
+    for (const row of report.pooledComparison) {
+      if (!row.allSha256Match) {
+        errors.push(
+          `Pooled vs ephemeral SHA-256 mismatch at N=${row.concurrency} (baseline=${row.sha256MatchedVsEphemeralBaseline}/${row.sha256Total}, sameC=${row.sha256MatchedVsEphemeralSameC}/${row.sha256Total}; diffs: ${row.mismatchedRecordings.join(', ')})`,
+        )
+      }
+      if (row.ephemeralLeakedPrefixDirs > 0 || row.pooledLeakedPrefixDirs > 0) {
+        errors.push(
+          `Pooled comparison at N=${row.concurrency} leaked prefix dirs (ephemeral=${row.ephemeralLeakedPrefixDirs}, pooled=${row.pooledLeakedPrefixDirs})`,
+        )
+      }
     }
   }
   return errors
@@ -921,7 +1204,12 @@ const isDirectRun =
   process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 
 if (isDirectRun) {
-  runBenchmark(parseCli(process.argv.slice(2))).then(
+  const cliOpts = parseBenchCli(process.argv.slice(2))
+  if (cliOpts.help === true) {
+    console.log(BENCH_HEADLESS_ORACLE_USAGE)
+    process.exit(0)
+  }
+  runBenchmark(cliOpts).then(
     (report) => {
       const errors = hasBenchmarkErrors(report)
       if (errors.length > 0) {

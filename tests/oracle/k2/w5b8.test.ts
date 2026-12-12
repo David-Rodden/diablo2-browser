@@ -123,6 +123,8 @@ function setupEnv(m: SparseMemory113c, nDiff = 0): {
 
   const pInv = m.alloc(0x40)
   m.setU32(pInv, 0x01020304)
+  m.setU32(pInv + 0x08, pPlayer)
+  m.setU32(pInv + 0x24, 0x42) // dwOwnerId (D2Common:0x6FD6E766) matching pPlayer guid 0x42
   m.setU32(pPlayer + 0x60, pInv)
 
   return { pGame, pPlayer, pPlayerData, pQuestFlags, pGameQuestFlags, pQuestCtrl, pClient, pInv }

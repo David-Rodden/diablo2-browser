@@ -44,10 +44,14 @@
 `0x15` 普通聊天的回显为 `26 01 00 02 00000000 00 01 <name>\0 <text>\0`：`+0x03 = 2`、`+0x09 = 1`
 （真 DLL 轨迹与实机 D2GS 抓包 `tests/fixtures/netproto/02-d2gs-town-walk-chat.d2cap` 一致）。
 
-## 5. `d2oracle` 的 S2C 观测范围
+## 5. `d2oracle` 的 S2C 观测范围（`#2098` 已全量扩展至帧外 `s2cPre` / `s2cPost`）
 
-`CLIENTS_QueuePacket` (`0x6FCAA3E0`) 钩子只在 `on_pre_frame .. on_frame` 之间生效，因此看不到握手期的包，也看不到帧更新之外
-入队的 `0x8F`、`0x95`、`0x96`、`0x18..0x1C`（仓库全部真 DLL 黄金轨迹中这 8 个 opcode 均未出现）。
+- 早期 `d2oracle` 仅在 `on_pre_frame .. on_frame` 之间启用 `CLIENTS_QueuePacket`（`0x6FCAA3E0`）钩子；默认构建（`d2oracle.dll` + `d2host-113c.exe`）与 `#2098` 之前预处理字节完全一致，保障全部 K1–K6 黄金轨迹零扰动。
+- `#2098` 通过显式场景开关 `"oracleS2cOutOfFrame": true` 启用帧外采集变体（`d2oracle-oof.dll` + `d2host-113c-oof.exe`，头标记 `"s2cOutOfFrame": true`，详见 `kb/network/d2game-out-of-frame-s2c-sendupdates-113c.md`）：
+  - `"s2cPre"`：捕获 `D2Game.#10040`（`0x6FC4E460` -> `0x6FCEAF30`）Queue-0 阶段封包（含第 2 帧前的 Step 11 `C2S 0x6B` 完整进房包流，以及由 `q0 <frame> <hex>` 触发并在 `"q0"` 中留痕的 `C2S 0x6D -> S2C 0x8F`）；
+  - `"s2c"`：保持帧内 `p_UpdateGames(1)` 封包完全不变；
+  - `"s2cPost"`：捕获 `D2Game.#10024`（`SendUpdates` -> `0x6FC4D500`）帧后刷新阶段经 `0x6FC4BE20 -> 0x6FCEC030` 发出的 `0x95`、`0x96`、`0x18..0x1C`、帧外金币 `0x1D..0x1F`，以及直接写入 `[pClient+0x1B8]` 的 `0x6FCAA2A0`（`S2C 0x16`）。
+- 全部 158 份提交录像的 F3+ 对拍均已实现**零丢包严格逐包比较**（已彻底移除 F3+ 不可见包过滤导出；无 `"s2cOutOfFrame": true` 的旧轨迹默认报错拒收；第 2 帧 `D2gsSession` 自动握手 `0x8F` 严格限定为“恰好 1 个且位于第 2 帧末尾”，F3+ 永不隐藏 `0x8F`）。第 2 帧 `s2cPre` 中 `0x6FC6BEF2 -> 0x6FCEC030` 同步组（319 包）已 158/158 字节严格对齐，其余 7 类属于 `#2097` 进房包流范围的分歧在 `kb/network/d2game-out-of-frame-s2c-sendupdates-113c.md` §9 明确记为 **OPEN** 并由测试钉死计数。
 
 ## 6. 进房帧（第 2 帧）对齐记录（`#2097`）
 
@@ -103,10 +107,8 @@ CharStats 基础技能有效等级的影响未经真 DLL 验证。
 - **致命一击照样施加冰冷 / 中毒**：伤害结算 `0x6FCFE27B..0x6FCFE2C2` 依次调用眩晕 `0x6FCFCC20`、冰冷 `0x6FCFC780`、
   冻结 `0x6FCFDAC0`、中毒 `0x6FCFCAB0`、燃烧 `0x6FCFC940`，之后才在 `0x6FCFE2CE` 判断血量是否归零。
   因此致命一击也会挂上状态 11 / 2，死亡清理再移除它们并各发一条 `0xA9`；少挂状态还会连带改变后续掉落。
-- **未初始化的包字节**：`0x2A`（`0x6FCAAC90`）不写 `+3..+6`，`0x22`（`0x6FCAD570`）不写 `+2`、`+0xA`，真 DLL 发出的是
-  栈残留。对拍比较时双方这些字节置零。
-- **帧外金币同步**：`0x6FCABE10`（金币 `0x19` / stat `0x0E` 的 `0x1D..0x1F`）只被 `0x6FCEC030` 调用，后者只在帧外同步节拍
-  `0x6FC4BE20` 与进房同步 `0x6FC6BEF2` 中运行，`d2oracle` 看不到；比较时丢弃录像侧这类包（真 DLL 同帧有相同包时除外）。
+- **未初始化的包字节**：`tools/oracle/lib/s2c-normalizer.ts` 统一归零 8 个有 `D2Game.dll` + `D2Client.dll` 反汇编证明的未写栈残余字节（`0x21` `+0xB`、`0x22` `+2/+0xA`、`0x26` 类型 5 `+8..+9`、`0x27` 对齐与未使用槽、`0x2A` `+3..+6`、`0x50` 五个短构造器尾部、`0x58` `uiType ∈ {0,1,4,6,7}` `+6`、`0x82` NUL 后残余）；`0x16` 尾 9 字节因 `0x6FCAA44B` 分配/复取缓冲块时 `rep stos` 全零填充而确定为 `0x00`，不设掩码、全字节严格比对；其余全部语义字节严格逐字节比对。
+- **帧外金币与同步节拍（`#2098` 已纳入零丢包对拍）**：`0x6FCABE10`（金币 `0x19` / stat `0x0E` 的 `0x1D..0x1F`）与 `0x95`/`0x96`/`0x18`/`0x1A..0x1C` 由 `0x6FC4D500 -> 0x6FC4BE20 -> 0x6FCEC030` 发出，现由 `s2cPost` 完整捕获并零丢包逐帧校验。Step 11 的 `0x6FC6BEF2` 在 `0x6FC6B5E4` 落位之前（`pUnit+0x2C == NULL` -> `(0, 0)`）与第 2 帧 `EVENT 3` 之前调用已移植的 `PLAYER_SyncClientLifeManaStaminaGoldAndCoords_6FCEC030_113c(..., bForce=1)`，同时发出进房 `0x95`/`0x1C`/`0x19`/金币 `0x1E` 并用真实状态初始化 `pClient+0x48C` 影子；第 2 帧末执行 `0x6FC4BE20`；每帧 `0x6FC4D53F` 在 `GAME_UpdateGameFrame` 之后检查 `dwClientState == 4`（包含切幕 `5 -> 4` 帧）。
 
 ## 10. 近战结算事件方向与怪物吸血来源
 

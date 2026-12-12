@@ -36,7 +36,15 @@ import {
   PLAY_RECORDING_FIRST_LOCKSTEP_FRAME,
   PLAY_RECORDING_JOIN_KERNEL_FRAME,
   compareOracleWithRecording,
+  oracleQueue0InputsFromScenario,
+  strictLockstepViolations,
 } from '../../../tools/oracle/import-play-recording.ts'
+import {
+  compareMultiClientOracleWithRecording,
+  isMultiClientBundle,
+  oracleQueue0InputsForMultiClient,
+  replayMultiClientPlayRecording113c,
+} from '../../../tools/oracle/multi-client-replay.ts'
 import {
   auditPlayRecordingDirectory,
   hasDivergenceRegressed,
@@ -60,8 +68,9 @@ export interface EntryVerificationOutcome {
 }
 
 /**
- * Exact disjoint per-Act & K9 shard partition covering all 23 K7/K8 catalog groups plus the 4 K9
- * recording groups (`K9-SKILLS`, `K9-EXP`, `K9-CORE`, `K9-QUESTS`).
+ * Exact disjoint per-Act & K9 shard partition covering all 23 K7/K8 catalog groups plus all 10 K9
+ * recording groups (`K9-SKILLS`, `K9-EXP`, `K9-CORE`, `K9-QUESTS`, `K9-DIFF`, `K9-RULES`,
+ * `K9-A5NMH`, `K9-UBERS`, `K9-MP`, `K9-LONG`).
  * Every entry in `tests/fixtures/oracle/play/bot-recordings/manifest.json` must belong
  * to exactly one shard below (verified by `play-recordings-113c.test.ts`).
  */
@@ -76,6 +85,12 @@ export const BOT_SHARD_GROUPS: Readonly<Record<BotShardId, readonly BotRecording
   'k9-exp': ['K9-EXP'],
   'k9-core': ['K9-CORE'],
   'k9-quests': ['K9-QUESTS'],
+  'k9-diff': ['K9-DIFF'],
+  'k9-rules': ['K9-RULES'],
+  'k9-a5nmh': ['K9-A5NMH'],
+  'k9-ubers': ['K9-UBERS'],
+  'k9-mp': ['K9-MP'],
+  'k9-long': ['K9-LONG'],
 }
 
 /** Raised by every verification in this helper; the message names the violated invariant. */
@@ -197,22 +212,42 @@ export async function assertPlayRecordingEntry(
   )
 
   // Real DLL comparison of the recorded stream.
+  const multiClient = isMultiClientBundle(bundle)
   const oracleText = gunzipSync(readFileSync(resolve(dir, `${n}.dll-trace.ndjson.gz`))).toString(
     'utf8',
   )
-  const cmp = compareOracleWithRecording(oracleText, bundle.d2cap, sc.frames)
+  const cmp = multiClient
+    ? compareMultiClientOracleWithRecording(oracleText, bundle, sc, {
+        expectedQueue0: oracleQueue0InputsForMultiClient(sc),
+      })
+    : compareOracleWithRecording(oracleText, bundle.d2cap, sc.frames, {
+        expectedQueue0: oracleQueue0InputsFromScenario(sc),
+      })
+  requireSame(
+    cmp.s2cOutOfFrame,
+    true,
+    `${n}: real-DLL trace must advertise "s2cOutOfFrame": true`,
+  )
+  requireSame(
+    cmp.droppedInvisibleRecordingPackets,
+    0,
+    `${n}: F3+ lockstep must drop 0 out-of-frame recording packets`,
+  )
   requireSame(cmp.framesCompared, entry.dllFramesCompared, `${n}: dllFramesCompared`)
   const actualPktDiv = cmp.firstDivergence === null ? null : cmp.firstDivergence.frame
 
   // Stage 1: today's kernel reproduces the recording byte-for-byte + frame-by-frame unit state.
   const resolveAreaBootstrap = preloadedResolver ?? (await getSharedBootstrapResolver())
   const probe = createUnitStateProbe(oracleText)
-  const replay = replayPlayRecording113c(bundle, {
+  const replayOpts = {
     resolveAreaBootstrap,
     onBeforeReplay: probe.onBeforeReplay,
     onFrame: probe.onFrame,
     onAfterReplay: probe.onAfterReplay,
-  })
+  }
+  const replay = multiClient
+    ? replayMultiClientPlayRecording113c(bundle, replayOpts)
+    : replayPlayRecording113c(bundle, replayOpts)
   requireThat(
     replay.firstMismatch === null,
     `${n}: TS kernel replay mismatch: ${describeValue(replay.firstMismatch)}`,
@@ -245,6 +280,11 @@ export async function assertPlayRecordingEntry(
         cmp.joinOracleOrderMatches,
         true,
         `${n}: F2 join-burst observable order (${describeValue(cmp.joinFirstOrderMismatch)})`,
+      )
+      requireSameList(
+        strictLockstepViolations(cmp),
+        [],
+        `${n}: strict lockstep violations (join sync group, logon pong, Queue-0 input log)`,
       )
     }
     requireSame(actualStateDiv, entry.dllFirstStateDivergence, `${n}: dllFirstStateDivergence`)
@@ -282,6 +322,11 @@ export async function assertPlayRecordingEntry(
         cmp.joinOracleOrderMatches,
         true,
         `${n}: F2 join-burst observable order (${describeValue(cmp.joinFirstOrderMismatch)})`,
+      )
+      requireSameList(
+        strictLockstepViolations(cmp),
+        [],
+        `${n}: strict lockstep violations (join sync group, logon pong, Queue-0 input log)`,
       )
     } else {
       // Null-safe non-regression gate on BOTH S2C packets and unit state.

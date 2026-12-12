@@ -428,6 +428,12 @@
       "expectedQuestMilestones": [
         {
           "questWordIndex": 12,
+          "requiredBitsMask": 12,
+          "milestoneId": "a2q4-drognan-jerhyn",
+          "description": "Talk to Drognan (hcIdx=177, scroll 0x175 -> w12 bit 2) and Jerhyn (hcIdx=201, scroll 0x179 -> w12 bit 3) in L40 Lut Gholein to unlock Harem entrance (D2Game 0x6FCE85A0/0x6FCE3550 sets word 12 bits 2+3 = 0x000C)"
+        },
+        {
+          "questWordIndex": 12,
           "requiredBitsMask": 32,
           "milestoneId": "a2q4-enter-arcane",
           "description": "Walk L40 -> L50..L54 and enter Obj 298 Arcane Portal into L74 Arcane Sanctuary (D2Game 0x6FCE9190/0x6FCE3550 sets word 12 bit 5 = 0x0020)"
@@ -609,6 +615,12 @@
       "expectedMonsters": [94, 99, 131, 211],
       "expectedSkills": [47, 53, 64],
       "expectedQuestMilestones": [
+        {
+          "questWordIndex": 10,
+          "requiredBitsMask": 2048,
+          "milestoneId": "a2q2-transmute-staff",
+          "description": "Transmute Staff of Kings (msf) + Amulet of the Viper (vip) into Horadric Staff (hst) in Horadric Cube (C2S 0x4F wButton=0x18; D2Game 0x6FC92D3E/0x6FCE6CA0 sets word 10 bit 11 = 0x0800)"
+        },
         {
           "questWordIndex": 10,
           "requiredBitsMask": 8193,

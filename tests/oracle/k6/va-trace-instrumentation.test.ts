@@ -508,12 +508,14 @@ export function sneak(): void {
       /Preboot exemptions freeze violation/,
     )
 
-    // Negative 2: swapping 1 VA (same 1,498 entry count, different digest)
+    // Negative 2: swapping 1 VA (same entry count, different digest)
     const swapped = JSON.parse(raw) as {
       scenarios: Record<string, { d2GamePrebootOnlyVas: string[] }>
       vaMetadata: Record<string, { symbol: string; reason: string }>
     }
-    const list = swapped.scenarios['k6-bloodmoor-consumables-auras-combat']!.d2GamePrebootOnlyVas
+    const nonEmptyEntry = Object.values(swapped.scenarios).find((s) => s.d2GamePrebootOnlyVas.length > 0)
+    expect(nonEmptyEntry).toBeDefined()
+    const list = nonEmptyEntry!.d2GamePrebootOnlyVas
     const oldVa = list[0]!
     list[0] = 'D2Game:0x6FC99998'
     swapped.vaMetadata['D2Game:0x6FC99998'] = { symbol: 'FAKE_Swapped', reason: 'swapped' }

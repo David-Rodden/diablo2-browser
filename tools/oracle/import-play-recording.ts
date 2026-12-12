@@ -18,10 +18,19 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { gunzipSync, gzipSync } from 'node:zlib'
+import { constants as zlibConstants, gunzipSync } from 'node:zlib'
 
 import { parseD2CapJsonl } from '../../src/netproto/index.ts'
 
@@ -56,8 +65,8 @@ import {
   type TraceDotEvent,
 } from './lib/trace-diff.ts'
 import {
-  MANUAL_PLAY_RECORDINGS_DIR,
   PLAY_RECORDING_MANIFEST_FILENAME,
+  MANUAL_PLAY_RECORDINGS_DIR,
   computePlayRecordingOutcome,
   isBotManifestDir,
   readPlayRecordingManifest,
@@ -67,6 +76,14 @@ import {
   writeFileAtomic,
   type PlayRecordingManifestEntry,
 } from './play-recording-manifest.ts'
+import {
+  buildMultiClientOracleScenarioJson,
+  compareMultiClientOracleWithRecording,
+  deterministicGzipSync,
+  isMultiClientBundle,
+  oracleQueue0InputsForMultiClient,
+  replayMultiClientPlayRecording113c,
+} from './multi-client-replay.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, '../..')
@@ -108,13 +125,92 @@ export interface ImportedPlayRecording {
   readonly manifestEntry?: PlayRecordingManifestEntry | null
 }
 
-/** Oracle scenario JSON consumed by `tools/oracle/run-headless-oracle.sh`. */
+/** One Queue-0 (`D2Net.#10035`) C2S input of an oracle scenario (`oracleQueue0` / trace key `q0`). */
+export interface OracleQueue0Input {
+  /** DLL frame whose `D2Game.#10040` (`RecvPackets`) dispatches the packet. */
+  readonly frame: number
+  /** Raw C2S packet bytes, lowercase hex. */
+  readonly c2s: string
+}
+
+/**
+ * Queue-0 inputs of a recording as the real DLL host must receive them (`oracleQueue0`).
+ *
+ * - `scenario.inputs` entries with `queue === 0` (in-game system packets, e.g. `C2S 0x6D` Ping)
+ *   are dispatched by `D2Game.#10040` -> `0x6FCEAF30` at the start of the next server tick, so an
+ *   input recorded at kernel frame `n` is DLL frame `n + PLAY_RECORDING_INPUT_FRAME_OFFSET`, the
+ *   same mapping as gameplay inputs. Feeding them through the gameplay queue would be wrong: the
+ *   Queue-1 dispatcher (`0x6FCEC550`) does not handle them and the DLL would never answer.
+ * - An input stamped with the recording's last kernel frame has no following tick on either side
+ *   (the TS kernel never dispatched it either) and is therefore not part of the scenario.
+ * - `scenario.handshakeInputs` (logon `0x68` / `0x6B` and the session's logon ping) are modelled by
+ *   the host's own Steps 9-11 and never appear here.
+ */
+export function oracleQueue0InputsFromScenario(
+  sc: PlayRecordingBundle113c['scenario'],
+): OracleQueue0Input[] {
+  const out: OracleQueue0Input[] = []
+  for (const i of sc.inputs) {
+    if (i.queue !== 0) continue
+    if (i.paused === true) {
+      throw new Error(
+        `Queue-0 input ${i.c2s} at F${i.frame} was recorded while paused; the real DLL host cannot replay a frame-less Queue-0 dispatch`,
+      )
+    }
+    const frame = i.frame + PLAY_RECORDING_INPUT_FRAME_OFFSET
+    if (frame > sc.frames) continue
+    out.push({ frame, c2s: i.c2s.toLowerCase() })
+  }
+  return out
+}
+
+/**
+ * Oracle scenario JSON consumed by `tools/oracle/run-headless-oracle.sh`.
+ *
+ * Every play-recording scenario explicitly turns on out-of-frame S2C capture
+ * (`oracleS2cOutOfFrame: true`): the run then uses the capture build of the hook and host and the
+ * trace header advertises `"s2cOutOfFrame": true`. Scenarios without the key (K1-K6 goldens) keep
+ * the in-frame-only schema.
+ */
 export function buildOracleScenarioJson(
   bundle: PlayRecordingBundle113c,
   name: string,
   savePath: string,
 ): Record<string, unknown> {
   const sc = bundle.scenario
+  const queue0 = oracleQueue0InputsFromScenario(sc)
+  const oracleSpawnPortal = (sc.oracleSpawnPortal ?? []).map((sp, i) => {
+    const shiftedFrame = sp.frame + PLAY_RECORDING_INPUT_FRAME_OFFSET
+    if (shiftedFrame > sc.frames) {
+      throw new RangeError(
+        `oracleSpawnPortal[${i}] shifted frame ${shiftedFrame} (kernel ${sp.frame} + ${PLAY_RECORDING_INPUT_FRAME_OFFSET}) exceeds scenario.frames (${sc.frames})`,
+      )
+    }
+    return {
+      frame: shiftedFrame,
+      destLevel: sp.destLevel,
+      dx: sp.dx ?? 0,
+      dy: sp.dy ?? 0,
+      portalClass: sp.portalClass ?? 0x3c,
+      directCoords: sp.directCoords ?? 0,
+    }
+  })
+  const oracleSpawnMonster = (sc.oracleSpawnMonster ?? []).map((sm, i) => {
+    const shiftedFrame = sm.frame + PLAY_RECORDING_INPUT_FRAME_OFFSET
+    if (shiftedFrame > sc.frames) {
+      throw new RangeError(
+        `oracleSpawnMonster[${i}] shifted frame ${shiftedFrame} (kernel ${sm.frame} + ${PLAY_RECORDING_INPUT_FRAME_OFFSET}) exceeds scenario.frames (${sc.frames})`,
+      )
+    }
+    return {
+      frame: shiftedFrame,
+      classId: sm.classId,
+      dx: sm.dx,
+      dy: sm.dy,
+      maxRadius: sm.maxRadius ?? 4,
+      flags: sm.flags ?? 0,
+    }
+  })
   return {
     name,
     description: sc.description,
@@ -127,13 +223,19 @@ export function buildOracleScenarioJson(
     charClass: sc.charClass,
     charName: sc.charName,
     frames: sc.frames,
+    oracleS2cOutOfFrame: true,
     // The headless host needs the frame-2 snapshot for `ReplayKernel113c`-style replays.
     oracleSnapshot: [2],
-    inputs: sc.inputs.map((i) => ({
-      frame: i.frame + PLAY_RECORDING_INPUT_FRAME_OFFSET,
-      c2s: i.c2s,
-      ...(i.paused === true ? { paused: true } : {}),
-    })),
+    ...(queue0.length > 0 ? { oracleQueue0: queue0 } : {}),
+    ...(oracleSpawnPortal.length > 0 ? { oracleSpawnPortal } : {}),
+    ...(oracleSpawnMonster.length > 0 ? { oracleSpawnMonster } : {}),
+    inputs: sc.inputs
+      .filter((i) => i.queue === 1)
+      .map((i) => ({
+        frame: i.frame + PLAY_RECORDING_INPUT_FRAME_OFFSET,
+        c2s: i.c2s,
+        ...(i.paused === true ? { paused: true } : {}),
+      })),
   }
 }
 
@@ -154,24 +256,21 @@ export const PLAY_RECORDING_INPUT_FRAME_OFFSET = 1
 export const PLAY_RECORDING_JOIN_DLL_FRAME = 2
 
 /**
- * S2C opcodes `d2oracle` cannot observe: its `CLIENTS_QueuePacket` hook is only armed between
- * `on_pre_frame` and `on_frame`, while `0x8F Pong` and the `0x6FC4D500 -> 0x6FC4BE20` client-sync
- * cadence (`0x95`/`0x96`/`0x18..0x1C`) are queued outside the frame update. None of these opcodes
- * occurs in any real-DLL golden trace in the repository.
+ * Pre-`#2098` opcode filter for traces recorded WITHOUT out-of-frame capture (no
+ * `"s2cOutOfFrame": true` in the `d2oracle/1` header). It is applied only when the caller passes
+ * `legacyInFrameOnlyTrace: true`, which exists for synthetic unit tests of the lockstep rules.
+ * No tool passes it: a play trace recorded without out-of-frame capture is rejected outright.
  */
-export const ORACLE_INVISIBLE_S2C_OPCODES: ReadonlySet<number> = new Set([
+const LEGACY_ORACLE_INVISIBLE_S2C_OPCODES: ReadonlySet<number> = new Set([
   0x8f, 0x95, 0x96, 0x18, 0x19, 0x1a, 0x1b, 0x1c,
 ])
 
 /**
- * `0x6FCABE10` (gold `0x19` / `0x1D..0x1F` with stat `0x0E`) is only called from `0x6FCEC030`, whose
- * only callers are the out-of-frame client-sync cadence (`0x6FC4BE20`) and the join sync
- * (`0x6FC6BEF2`). `d2oracle` therefore never sees these gold updates; at most one unmatched
- * out-of-frame gold stat-`0x0E` packet per frame may be dropped (matching the single post-frame
- * `0x6FCEC030` sync per client per frame), while matched in-frame packets are accounted by
- * multiplicity and any 2nd+ excess unmatched gold packet fails strict lockstep.
+ * `0x6FCABE10` (gold `0x19` / `0x1D..0x1F` with stat `0x0E`) is only called from `0x6FCEC030`,
+ * whose only callers are the out-of-frame client-sync cadence (`0x6FC4BEB2`) and the join sync
+ * (`0x6FC6BEF2`).
  */
-function isOutOfFrameGoldSetAttribute(hex: string): boolean {
+function isGoldSetAttribute(hex: string): boolean {
   const lower = hex.toLowerCase()
   const op = lower.slice(0, 2)
   return (op === '1d' || op === '1e' || op === '1f') && lower.slice(2, 4) === '0e'
@@ -179,13 +278,84 @@ function isOutOfFrameGoldSetAttribute(hex: string): boolean {
 
 /**
  * Re-export of the unified v1.13c S2C padding normalizer (`tools/oracle/lib/s2c-normalizer.ts`)
- * covering all 7 disassembly-proven uninitialized stack padding masks (`0x21`, `0x22`, `0x2605`,
- * `0x27`, `0x2A`, `0x50`, `0x82`).
+ * covering all 8 disassembly-proven uninitialized stack padding masks (`0x21`, `0x22`, `0x2605`,
+ * `0x27`, `0x2A`, `0x50`, `0x58`, `0x82`).
  */
 export { normalizeS2cPacket113c as normalizeLockstepPacket } from './lib/s2c-normalizer.ts'
 
 /** First DLL frame of the strict lockstep window (the frame after the join burst, as in K5/K6). */
 export const PLAY_RECORDING_FIRST_LOCKSTEP_FRAME = 3
+
+/** `S2C 0x8F` Pong: `8f` + 32 zero bytes (`D2Game:0x6FC6A780`, queued at `0x6FC6A8D7`). */
+const S2C_PONG_OPCODE = 0x8f
+
+/**
+ * Vitals packet that opens every `0x6FCEC030` sync group (`0x6FCEC172..0x6FCEC27C`, mutually
+ * exclusive): `0x18` (`0x6FCAB8C0`), `0x95` (`0x6FCAB7F0`) or `0x96` (`0x6FCAB750`).
+ */
+function isJoinSyncVitalsPacket(hex: string): boolean {
+  const op = hex.slice(0, 2).toLowerCase()
+  return op === '95' || op === '18' || op === '96'
+}
+
+/**
+ * Packets `D2Game:0x6FCEC030` can emit: the vitals packet, the gold delta (`0x6FCABE10`: `0x19` or
+ * `0x1D..0x1F` with stat `0x0E`) and the experience delta (`0x6FCABDA0`: `0x1A` / `0x1B` / `0x1C`).
+ */
+function isJoinSyncClassPacket(hex: string): boolean {
+  const op = hex.slice(0, 2).toLowerCase()
+  return (
+    isJoinSyncVitalsPacket(hex) ||
+    op === '19' ||
+    op === '1a' ||
+    op === '1b' ||
+    op === '1c' ||
+    isGoldSetAttribute(hex)
+  )
+}
+
+/**
+ * Extract the `0x6FC6BEF2 -> 0x6FCEC030(pPlayer, pPlayer, bForce = 1)` join sync group from a
+ * pre-Frame-2 packet list: the packets from the (single) vitals packet up to, not including,
+ * `0x03 LoadAct` (the next emission, `0x6FC4E402 -> 0x6FC4BF90 -> 0x6FCBD610`).
+ * Fails closed: more or fewer than one vitals packet, a missing `0x03`, or any packet in the group
+ * that `0x6FCEC030` cannot emit is reported as an error instead of being skipped.
+ */
+function extractJoinSyncGroup(
+  packets: readonly string[],
+  side: string,
+): { readonly group: readonly string[]; readonly error: string | null } {
+  const vitals: number[] = []
+  for (let i = 0; i < packets.length; i++) {
+    if (isJoinSyncVitalsPacket(packets[i]!)) vitals.push(i)
+  }
+  if (vitals.length !== 1) {
+    return {
+      group: [],
+      error: `${side}: expected exactly 1 join vitals packet (0x95 / 0x18 / 0x96) before Frame 2, found ${vitals.length}`,
+    }
+  }
+  const start = vitals[0]!
+  let end = -1
+  for (let i = start + 1; i < packets.length; i++) {
+    if (packets[i]!.slice(0, 2).toLowerCase() === '03') {
+      end = i
+      break
+    }
+  }
+  if (end < 0) {
+    return { group: [], error: `${side}: no 0x03 LoadAct after the join vitals packet` }
+  }
+  const group = packets.slice(start, end)
+  const foreign = group.find((hex) => !isJoinSyncClassPacket(hex))
+  if (foreign !== undefined) {
+    return {
+      group,
+      error: `${side}: packet ${foreign} between the join vitals packet and 0x03 is not a 0x6FCEC030 packet`,
+    }
+  }
+  return { group, error: null }
+}
 
 export interface OracleLockstepDivergence {
   readonly frame: number
@@ -201,6 +371,21 @@ export interface OracleJoinOrderMismatch {
   readonly oracleCount: number
 }
 
+export interface CompareOracleWithRecordingOptions {
+  /**
+   * Explicit opt-in for traces recorded WITHOUT out-of-frame capture (header lacks
+   * `"s2cOutOfFrame": true`): compare in-frame `s2c` only and drop the recording's out-of-frame
+   * opcode classes. For synthetic unit tests of the lockstep rules only; without it such a trace
+   * throws. Passing it together with a trace that does advertise the capture throws as well.
+   */
+  readonly legacyInFrameOnlyTrace?: boolean | undefined
+  /**
+   * Queue-0 inputs the scenario asked the host to inject (`oracleQueue0InputsFromScenario`). When
+   * given, the trace's `q0` input log must list exactly these `(frame, bytes)` pairs.
+   */
+  readonly expectedQueue0?: readonly OracleQueue0Input[] | undefined
+}
+
 export interface OracleLockstepReport {
   readonly firstFrame: number
   readonly lastFrame: number
@@ -208,6 +393,15 @@ export interface OracleLockstepReport {
   readonly matchingFrames: number
   readonly oraclePackets: number
   readonly recordingPackets: number
+  /** `true` iff the `d2oracle/1` trace header advertises `"s2cOutOfFrame": true` (`#2098`). */
+  readonly s2cOutOfFrame: boolean
+  /** Count of out-of-frame (`s2cPre` + `s2cPost`) real-DLL packets compared in `[firstFrame, lastFrame]`. */
+  readonly outOfFrameOraclePackets: number
+  /**
+   * Count of F3+ recording S2C packets dropped by the legacy filter. Always `0` on a trace with
+   * out-of-frame capture; non-zero only under `legacyInFrameOnlyTrace`.
+   */
+  readonly droppedInvisibleRecordingPackets: number
   /** First frame in `[firstFrame, lastFrame]` whose S2C packets differ, or `null` on full lockstep. */
   readonly firstDivergence: OracleLockstepDivergence | null
   /** Join burst (DLL frame `2`): observable `GAME_UpdateGameFrame` packets emitted by the DLL. */
@@ -217,41 +411,124 @@ export interface OracleLockstepReport {
   /** Join burst (DLL frame `2`): normalized DLL packets missing from the recording (in oracle order). */
   readonly joinOracleMissingPackets: readonly string[]
   /**
-   * Join burst (DLL frame `2`): `true` iff the normalized DLL Frame-2 stream equals the exact
-   * contiguous suffix of the Frame-2 recording (after stripping `ORACLE_INVISIBLE_S2C_OPCODES`).
+   * Join burst (DLL frame `2`): `true` iff the normalized DLL Frame-2 stream (`s2c` + `s2cPost`)
+   * equals the exact contiguous suffix of the Frame-2 recording once the session's logon pong
+   * (see `joinHandshakePongs`) is set aside.
    */
   readonly joinOracleOrderMatches: boolean
   /** First DLL Frame-2 packet index where exact contiguous suffix equality failed, or `null` on match. */
   readonly joinFirstOrderMismatch: OracleJoinOrderMismatch | null
+  /**
+   * Number of `S2C 0x8F` packets in the Frame-2 recording. `D2gsSession` sends exactly one
+   * `C2S 0x6D` right after `0x6B` during logon and the kernel answers it before the first tick, so
+   * a sound recording has exactly one, and it is the last Frame-2 packet. The DLL host performs no
+   * logon ping, so this one packet has no real-DLL counterpart; every other `0x8F` is compared.
+   */
+  readonly joinHandshakePongs: number
+  /** `true` iff the last Frame-2 recording packet is an `S2C 0x8F`. */
+  readonly joinHandshakePongIsLast: boolean
+  /** Real-DLL Frame-2 `s2cPre` (Step-11 join burst) packet count. */
+  readonly joinPreOraclePackets: number
+  /** Real-DLL join sync group (`0x6FC6BEF2 -> 0x6FCEC030`), normalized, in emission order. */
+  readonly joinSyncOraclePackets: readonly string[]
+  /** TS join sync group found in the pre-Frame-2 part of the recording, normalized. */
+  readonly joinSyncRecordingPackets: readonly string[]
+  /**
+   * `true` iff both groups were found without error and are equal packet for packet. The rest of
+   * the Frame-2 `s2cPre` (`joinPreOraclePackets - joinSyncOraclePackets.length` packets) is
+   * captured but not compared; `tests/oracle/k9/out-of-frame-s2c-parity-113c.test.ts` pins its
+   * exact census. Always `false` under `legacyInFrameOnlyTrace`.
+   */
+  readonly joinSyncMatches: boolean
+  /** Why `joinSyncMatches` is `false`, or `null`. */
+  readonly joinSyncMismatch: string | null
+  /** Queue-0 inputs the host logged in the trace (`q0` row key), in trace order. */
+  readonly queue0Inputs: readonly OracleQueue0Input[]
+  /** `null` when no expectation was given; otherwise whether `queue0Inputs` equals it exactly. */
+  readonly queue0InputsMatchScenario: boolean | null
 }
 
 /**
  * Compare the real 1.13c DLL S2C stream against the recorded browser session frame by frame.
- * Frames `>= PLAY_RECORDING_FIRST_LOCKSTEP_FRAME` are compared strictly (exact packets, exact
- * order, after dropping `ORACLE_INVISIBLE_S2C_OPCODES` from the recording). Frame `2` (join burst)
- * is checked strictly for both zero missing normalized DLL packets and exact contiguous suffix
- * equality of `joinOracle` against the Frame-2 recording (since `d2oracle` does not see the pre-F2
- * `0x6B` packets emitted ahead of `GAME_UpdateGameFrame`).
+ *
+ * - The trace must have been recorded with out-of-frame capture (`"s2cOutOfFrame": true`); every
+ *   F3+ frame (`>= PLAY_RECORDING_FIRST_LOCKSTEP_FRAME`) compares `[...s2cPre, ...s2c, ...s2cPost]`
+ *   against the full, unfiltered recording packet list. A trace without the header flag throws
+ *   unless the caller opts into `legacyInFrameOnlyTrace` (synthetic tests only).
+ * - Frame `2` (join burst): `s2c` + `s2cPost` must equal the exact contiguous suffix of the Frame-2
+ *   recording (`#2097`); the `0x6FCEC030` join sync group inside `s2cPre` must equal the TS one
+ *   (`joinSync*`); the logon pong is counted and located (`joinHandshakePong*`).
+ * - A row carrying `"s2cOverflow": true` (the hook dropped a packet) throws.
+ *
+ * The report states facts; `strictLockstepViolations` turns it into the acceptance verdict.
  */
 export function compareOracleWithRecording(
   oracleNdjson: string,
   d2capText: string,
   lastFrame: number,
+  options: CompareOracleWithRecordingOptions = {},
 ): OracleLockstepReport {
-  const oracle = new Map<number, string[]>()
   const lines = oracleNdjson.split('\n')
+  const headerLine = lines[0]?.trim() ?? ''
+  const parsedHeader =
+    headerLine.length > 0 ? (JSON.parse(headerLine) as { s2cOutOfFrame?: unknown }) : {}
+  const s2cOutOfFrame = parsedHeader.s2cOutOfFrame === true
+  const legacy = options.legacyInFrameOnlyTrace === true
+  if (!s2cOutOfFrame && !legacy) {
+    throw new Error(
+      'Real DLL trace lacks "s2cOutOfFrame": true: it was recorded without out-of-frame S2C capture and cannot be compared (re-record it through a play-recording tool, which sets oracleS2cOutOfFrame)',
+    )
+  }
+  if (s2cOutOfFrame && legacy) {
+    throw new Error(
+      'legacyInFrameOnlyTrace was requested for a trace that advertises "s2cOutOfFrame": true',
+    )
+  }
+
+  const oracle = new Map<
+    number,
+    {
+      readonly pre: readonly string[]
+      readonly inFrame: readonly string[]
+      readonly post: readonly string[]
+    }
+  >()
+  const queue0Inputs: OracleQueue0Input[] = []
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i]!.trim()
     if (line.length === 0) continue
-    const row = JSON.parse(line) as { frame: number; s2c?: unknown }
-    oracle.set(row.frame, Array.isArray(row.s2c) ? (row.s2c as string[]) : [])
+    const row = JSON.parse(line) as {
+      frame: number
+      s2c?: unknown
+      s2cPre?: unknown
+      s2cPost?: unknown
+      s2cOverflow?: unknown
+      q0?: unknown
+    }
+    if (row.s2cOverflow !== undefined) {
+      throw new Error(
+        `Real DLL trace frame ${row.frame} carries "s2cOverflow": the hook dropped S2C packets, the trace is incomplete`,
+      )
+    }
+    oracle.set(row.frame, {
+      pre: Array.isArray(row.s2cPre) ? (row.s2cPre as string[]) : [],
+      inFrame: Array.isArray(row.s2c) ? (row.s2c as string[]) : [],
+      post: Array.isArray(row.s2cPost) ? (row.s2cPost as string[]) : [],
+    })
+    if (row.q0 !== undefined) {
+      if (!Array.isArray(row.q0) || row.q0.some((h) => typeof h !== 'string')) {
+        throw new Error(`Real DLL trace frame ${row.frame} has a malformed "q0" input log`)
+      }
+      for (const hex of row.q0 as string[]) {
+        queue0Inputs.push({ frame: row.frame, c2s: hex.toLowerCase() })
+      }
+    }
   }
+
   const recording = new Map<number, string[]>()
   const cap = parseD2CapJsonl(d2capText)
   for (const r of cap.records) {
     if (r.conn !== 'game' || r.dir !== 's2c') continue
-    const opcode = Number.parseInt(r.hex.slice(0, 2), 16)
-    if (ORACLE_INVISIBLE_S2C_OPCODES.has(opcode)) continue
     const k = (r.t - 1000) / 40
     if (!Number.isInteger(k) || k < 0) {
       throw new Error(`.d2cap S2C record has a non-frame timestamp t=${r.t}`)
@@ -266,35 +543,53 @@ export function compareOracleWithRecording(
   let matchingFrames = 0
   let oraclePackets = 0
   let recordingPackets = 0
+  let outOfFrameOraclePackets = 0
+  let droppedInvisibleRecordingPackets = 0
   let firstDivergence: OracleLockstepDivergence | null = null
   for (let f = firstFrame; f <= lastFrame; f++) {
-    const rawOracle = oracle.get(f)
-    if (rawOracle === undefined) {
+    const frameRow = oracle.get(f)
+    if (frameRow === undefined) {
       throw new Error(`Real DLL trace has no frame ${f} (trace ends early)`)
     }
-    const oracleGoldCounts = new Map<string, number>()
-    for (const hex of rawOracle) {
-      const lower = hex.toLowerCase()
-      if (isOutOfFrameGoldSetAttribute(lower)) {
-        oracleGoldCounts.set(lower, (oracleGoldCounts.get(lower) ?? 0) + 1)
+    let rawOracle: readonly string[]
+    let filteredRecording: string[]
+    if (!legacy) {
+      rawOracle = [...frameRow.pre, ...frameRow.inFrame, ...frameRow.post]
+      outOfFrameOraclePackets += frameRow.pre.length + frameRow.post.length
+      // Zero-drop F3+ lockstep (`#2098`): every recording packet on F3+ must match the real DLL.
+      filteredRecording = [...(recording.get(f) ?? [])]
+    } else {
+      rawOracle = frameRow.inFrame
+      const oracleGoldCounts = new Map<string, number>()
+      for (const hex of rawOracle) {
+        const lower = hex.toLowerCase()
+        if (isGoldSetAttribute(lower)) {
+          oracleGoldCounts.set(lower, (oracleGoldCounts.get(lower) ?? 0) + 1)
+        }
       }
-    }
-    let droppedOutOfFrameGold = 0
-    const filteredRecording: string[] = []
-    for (const hex of recording.get(f) ?? []) {
-      const lower = hex.toLowerCase()
-      if (!isOutOfFrameGoldSetAttribute(lower)) {
-        filteredRecording.push(hex)
-        continue
-      }
-      const remaining = oracleGoldCounts.get(lower) ?? 0
-      if (remaining > 0) {
-        oracleGoldCounts.set(lower, remaining - 1)
-        filteredRecording.push(hex)
-      } else if (droppedOutOfFrameGold === 0) {
-        droppedOutOfFrameGold = 1
-      } else {
-        filteredRecording.push(hex)
+      let droppedOutOfFrameGold = 0
+      filteredRecording = []
+      for (const hex of recording.get(f) ?? []) {
+        const opcode = Number.parseInt(hex.slice(0, 2), 16)
+        if (LEGACY_ORACLE_INVISIBLE_S2C_OPCODES.has(opcode)) {
+          droppedInvisibleRecordingPackets++
+          continue
+        }
+        const lower = hex.toLowerCase()
+        if (!isGoldSetAttribute(lower)) {
+          filteredRecording.push(hex)
+          continue
+        }
+        const remaining = oracleGoldCounts.get(lower) ?? 0
+        if (remaining > 0) {
+          oracleGoldCounts.set(lower, remaining - 1)
+          filteredRecording.push(hex)
+        } else if (droppedOutOfFrameGold === 0) {
+          droppedOutOfFrameGold = 1
+          droppedInvisibleRecordingPackets++
+        } else {
+          filteredRecording.push(hex)
+        }
       }
     }
     // `D2Game:0x6FCAB010` queues fixed 34-byte (`0x22`) `S2C 0x3E` buffers zero-filled after `bLen`
@@ -311,11 +606,24 @@ export function compareOracleWithRecording(
     }
   }
 
-  const rawJoinOracle = oracle.get(PLAY_RECORDING_JOIN_DLL_FRAME) ?? []
+  const joinRow = oracle.get(PLAY_RECORDING_JOIN_DLL_FRAME)
+  const rawJoinOracle =
+    joinRow === undefined ? [] : legacy ? joinRow.inFrame : [...joinRow.inFrame, ...joinRow.post]
   const joinOracle = expandOracle0x3eZeroTailPackets113c(rawJoinOracle.map(normalizeS2cPacket113c))
-  const joinRecording = (recording.get(PLAY_RECORDING_JOIN_DLL_FRAME) ?? []).map(
-    normalizeS2cPacket113c,
-  )
+  // `D2gsSession` sends its logon `C2S 0x6D` right after `0x6B` (`src/netproto/d2gs/session.ts`),
+  // and the kernel answers it before the first tick: the pong is stamped `t = 1080` (Frame 2), after
+  // `0x5A`. It is set aside here and judged on its own (`joinHandshakePongs`,
+  // `joinHandshakePongIsLast`); no `0x8F` is ever set aside on F3+.
+  const fullJoinRecording = recording.get(PLAY_RECORDING_JOIN_DLL_FRAME) ?? []
+  const isPong = (hex: string): boolean => Number.parseInt(hex.slice(0, 2), 16) === S2C_PONG_OPCODE
+  const joinHandshakePongs = fullJoinRecording.filter(isPong).length
+  const joinHandshakePongIsLast =
+    fullJoinRecording.length > 0 && isPong(fullJoinRecording[fullJoinRecording.length - 1]!)
+  const rawJoinRecording = fullJoinRecording.filter((hex) => {
+    const opcode = Number.parseInt(hex.slice(0, 2), 16)
+    return legacy ? !LEGACY_ORACLE_INVISIBLE_S2C_OPCODES.has(opcode) : opcode !== S2C_PONG_OPCODE
+  })
+  const joinRecording = rawJoinRecording.map(normalizeS2cPacket113c)
   const joinPool = new Map<string, number>()
   for (const hex of joinRecording) {
     joinPool.set(hex, (joinPool.get(hex) ?? 0) + 1)
@@ -327,7 +635,7 @@ export function compareOracleWithRecording(
     else joinMissingPackets.push(hex)
   }
   // Verify `joinOracle` equals the exact contiguous suffix of `joinRecording` (immediately
-  // following the pre-F2 `0x6B` handshake/join packets stripped of `ORACLE_INVISIBLE_S2C_OPCODES`).
+  // following the pre-F2 `0x6B` handshake/join packets).
   // Unlike a loose subsequence scan, exact suffix matching rejects duplicated, interleaved,
   // trailing extra, dropped, mutated, swapped, and pre-`0x03`-shadowed F2 packets.
   const suffixStart = joinRecording.length - joinOracle.length
@@ -358,6 +666,42 @@ export function compareOracleWithRecording(
   }
   const joinOracleOrderMatches = joinFirstOrderMismatch === null
 
+  // Join sync group (`0x6FC6BEF2 -> 0x6FCEC030`, `bForce = 1`): real-DLL Frame-2 `s2cPre` vs the
+  // pre-Frame-2 part of the recording (everything ahead of the strictly compared suffix).
+  const joinPre = joinRow === undefined ? [] : joinRow.pre.map(normalizeS2cPacket113c)
+  let joinSyncOraclePackets: readonly string[] = []
+  let joinSyncRecordingPackets: readonly string[] = []
+  let joinSyncMismatch: string | null = null
+  if (legacy) {
+    joinSyncMismatch = 'trace has no out-of-frame capture (legacyInFrameOnlyTrace)'
+  } else {
+    const dllGroup = extractJoinSyncGroup(joinPre, 'real DLL Frame-2 s2cPre')
+    const tsGroup = extractJoinSyncGroup(
+      suffixStart >= 0 ? joinRecording.slice(0, suffixStart) : [],
+      'recording before Frame 2',
+    )
+    joinSyncOraclePackets = dllGroup.group
+    joinSyncRecordingPackets = tsGroup.group
+    if (dllGroup.error !== null) joinSyncMismatch = dllGroup.error
+    else if (tsGroup.error !== null) joinSyncMismatch = tsGroup.error
+    else if (
+      dllGroup.group.length !== tsGroup.group.length ||
+      dllGroup.group.some((hex, i) => hex !== tsGroup.group[i])
+    ) {
+      joinSyncMismatch = `join sync group differs: real DLL [${dllGroup.group.join(' | ')}] vs recording [${tsGroup.group.join(' | ')}]`
+    }
+  }
+
+  let queue0InputsMatchScenario: boolean | null = null
+  if (options.expectedQueue0 !== undefined) {
+    const expected = options.expectedQueue0
+    queue0InputsMatchScenario =
+      expected.length === queue0Inputs.length &&
+      expected.every(
+        (e, i) => e.frame === queue0Inputs[i]!.frame && e.c2s.toLowerCase() === queue0Inputs[i]!.c2s,
+      )
+  }
+
   return {
     firstFrame,
     lastFrame,
@@ -365,13 +709,96 @@ export function compareOracleWithRecording(
     matchingFrames,
     oraclePackets,
     recordingPackets,
+    s2cOutOfFrame,
+    outOfFrameOraclePackets,
+    droppedInvisibleRecordingPackets,
     firstDivergence,
     joinOraclePackets: joinOracle.length,
     joinOraclePacketsMissingFromRecording: joinMissingPackets.length,
     joinOracleMissingPackets: joinMissingPackets,
     joinOracleOrderMatches,
     joinFirstOrderMismatch,
+    joinHandshakePongs,
+    joinHandshakePongIsLast,
+    joinPreOraclePackets: joinPre.length,
+    joinSyncOraclePackets,
+    joinSyncRecordingPackets,
+    joinSyncMatches: joinSyncMismatch === null,
+    joinSyncMismatch,
+    queue0Inputs,
+    queue0InputsMatchScenario,
   }
+}
+
+/**
+ * `true` iff the gzipped `d2oracle/1` trace at `tracePath` was recorded with out-of-frame S2C
+ * capture. Reads only the header line (first deflate block of the file).
+ */
+export function playTraceHasOutOfFrameCapture(tracePath: string): boolean {
+  const fd = openSync(tracePath, 'r')
+  let head: Buffer
+  try {
+    const buf = Buffer.alloc(64 * 1024)
+    const n = readSync(fd, buf, 0, buf.length, 0)
+    head = buf.subarray(0, n)
+  } finally {
+    closeSync(fd)
+  }
+  const text = gunzipSync(head, { finishFlush: zlibConstants.Z_SYNC_FLUSH }).toString('utf8')
+  const eol = text.indexOf('\n')
+  if (eol < 0) {
+    throw new Error(`${tracePath}: no complete d2oracle/1 header line in the first 64 KiB`)
+  }
+  const header = JSON.parse(text.slice(0, eol)) as { schema?: unknown; s2cOutOfFrame?: unknown }
+  if (header.schema !== 'd2oracle/1') {
+    throw new Error(`${tracePath}: not a d2oracle/1 trace`)
+  }
+  return header.s2cOutOfFrame === true
+}
+
+/**
+ * Everything a committed / freshly recorded play recording must satisfy beyond "no F3+ divergence"
+ * (`report.firstDivergence`), as human-readable violations. Empty means the Frame-2 join burst,
+ * the logon pong, the Queue-0 input log and the capture mode are all sound. Every tool that
+ * accepts a recording as zero-divergence requires this list to be empty.
+ */
+export function strictLockstepViolations(report: OracleLockstepReport): string[] {
+  const out: string[] = []
+  if (!report.s2cOutOfFrame) {
+    out.push('trace was recorded without out-of-frame S2C capture ("s2cOutOfFrame": true missing)')
+  }
+  if (report.droppedInvisibleRecordingPackets !== 0) {
+    out.push(`${report.droppedInvisibleRecordingPackets} recording packets were dropped uncompared`)
+  }
+  if (report.joinOraclePacketsMissingFromRecording !== 0 || !report.joinOracleOrderMatches) {
+    const m = report.joinFirstOrderMismatch
+    const order =
+      m === null
+        ? 'exact'
+        : m.actualHex === null
+          ? `suffix shorter than oracle (${m.recordingCount} < ${m.oracleCount})`
+          : `suffix mismatch at oracle[${m.oracleIndex}] expected=${m.expectedHex} actual=${m.actualHex}`
+    const missingSample = report.joinOracleMissingPackets.slice(0, 8).join(' | ') || '<none>'
+    out.push(
+      `Real DLL F2 join burst diverged: missing=${report.joinOraclePacketsMissingFromRecording}/${report.joinOraclePackets} (${missingSample}), order=${order}`,
+    )
+  }
+  if (!report.joinSyncMatches) {
+    out.push(`F2 join sync group (0x6FCEC030): ${report.joinSyncMismatch ?? 'mismatch'}`)
+  }
+  if (report.joinHandshakePongs !== 1 || !report.joinHandshakePongIsLast) {
+    out.push(
+      `F2 logon pong: expected exactly one S2C 0x8F as the last Frame-2 packet, found ${report.joinHandshakePongs}${report.joinHandshakePongIsLast ? '' : ' (not last)'}`,
+    )
+  }
+  if (report.queue0InputsMatchScenario === null) {
+    out.push('Queue-0 input log was not checked against the scenario (expectedQueue0 missing)')
+  } else if (!report.queue0InputsMatchScenario) {
+    out.push(
+      `Queue-0 inputs logged by the host [${report.queue0Inputs.map((q) => `F${q.frame}:${q.c2s}`).join(', ')}] do not match the scenario`,
+    )
+  }
+  return out
 }
 
 export type OracleUnitStateDivergenceKind = FullSnapshotDivergenceKind113c
@@ -601,12 +1028,30 @@ export async function importPlayRecording(
   const d2sPath = join(outDir, `${name}.d2s`)
   const scenarioPath = join(outDir, `${name}.json`)
   const d2capPath = join(outDir, `${name}.d2cap`)
+  const multiClient = isMultiClientBundle(bundle)
   writeFileSync(d2sPath, playRecordingBase64ToBytes(bundle.d2sBase64))
-  writeFileSync(
-    scenarioPath,
-    JSON.stringify(buildOracleScenarioJson(bundle, name, repoRelativeOrAbsolute(d2sPath)), null, 2) +
-      '\n',
-  )
+  if (multiClient && bundle.scenario.clients !== undefined) {
+    const savePathsByClient: Record<string, string> = {
+      '1': repoRelativeOrAbsolute(d2sPath),
+    }
+    for (const cl of bundle.scenario.clients) {
+      if (cl.clientId === 1) continue
+      const clD2sPath = join(outDir, `${name}-c${cl.clientId}.d2s`)
+      writeFileSync(clD2sPath, playRecordingBase64ToBytes(cl.d2sBase64))
+      savePathsByClient[String(cl.clientId)] = repoRelativeOrAbsolute(clD2sPath)
+    }
+    writeFileSync(
+      scenarioPath,
+      JSON.stringify(buildMultiClientOracleScenarioJson(bundle, name, savePathsByClient), null, 2) +
+        '\n',
+    )
+  } else {
+    writeFileSync(
+      scenarioPath,
+      JSON.stringify(buildOracleScenarioJson(bundle, name, repoRelativeOrAbsolute(d2sPath)), null, 2) +
+        '\n',
+    )
+  }
   writeFileSync(d2capPath, bundle.d2cap)
   console.log(
     `${LOG} ${name}: ${bundle.scenario.frames} frames, ${bundle.scenario.inputs.length} inputs -> ${repoRelativeOrAbsolute(outDir)}`,
@@ -629,7 +1074,7 @@ export async function importPlayRecording(
     }
     oracleTracePath = `${rawTrace}.gz`
     const rawTraceBytes = readFileSync(rawTrace)
-    writeFileSync(oracleTracePath, gzipSync(rawTraceBytes, { level: 9 }))
+    writeFileSync(oracleTracePath, deterministicGzipSync(rawTraceBytes))
     // Only the gzipped trace is kept, whether or not the lockstep gate below passes.
     rmSync(rawTrace)
     rmSync(`${rawTrace}.d`, { recursive: true, force: true })
@@ -664,7 +1109,7 @@ export async function importPlayRecording(
       throw new Error(`Packed tiles at ${tilesDir} carry no DRLG bundle`)
     }
     const probe = oracleText !== null ? createUnitStateProbe(oracleText) : null
-    const res = replayPlayRecording113c(bundle, {
+    const replayOpts = {
       resolveAreaBootstrap: createAreaBootstrapResolver(createMapServiceAreaLevelSource(mapService)),
       ...(probe !== null
         ? {
@@ -673,7 +1118,10 @@ export async function importPlayRecording(
             onAfterReplay: probe.onAfterReplay,
           }
         : {}),
-    })
+    }
+    const res = multiClient
+      ? replayMultiClientPlayRecording113c(bundle, replayOpts)
+      : replayPlayRecording113c(bundle, replayOpts)
     if (res.firstMismatch !== null) {
       throw new Error(`TS kernel replay diverged: ${JSON.stringify(res.firstMismatch)}`)
     }
@@ -695,25 +1143,23 @@ export async function importPlayRecording(
         `Recording joined at kernel frame ${String(joinFrame)}; real-DLL lockstep needs a full-DRLG Single Player recording that joins at frame ${PLAY_RECORDING_JOIN_KERNEL_FRAME}`,
       )
     }
-    const cmp = compareOracleWithRecording(oracleText, bundle.d2cap, bundle.scenario.frames)
+    const cmp = multiClient
+      ? compareMultiClientOracleWithRecording(oracleText, bundle, bundle.scenario, {
+          expectedQueue0: oracleQueue0InputsForMultiClient(bundle.scenario),
+        })
+      : compareOracleWithRecording(oracleText, bundle.d2cap, bundle.scenario.frames, {
+          expectedQueue0: oracleQueue0InputsFromScenario(bundle.scenario),
+        })
     console.log(
       `${LOG} real DLL lockstep F${cmp.firstFrame}..F${cmp.lastFrame}: ${cmp.matchingFrames}/${cmp.framesCompared} frames identical (${cmp.oraclePackets} DLL / ${cmp.recordingPackets} recorded S2C packets)`,
     )
     console.log(
-      `${LOG} join burst (F2): ${cmp.joinOraclePackets - cmp.joinOraclePacketsMissingFromRecording}/${cmp.joinOraclePackets} DLL packets present in the recording (order=${cmp.joinOracleOrderMatches ? 'exact' : 'MISMATCH'})`,
+      `${LOG} join burst (F2): ${cmp.joinOraclePackets - cmp.joinOraclePacketsMissingFromRecording}/${cmp.joinOraclePackets} DLL packets present in the recording (order=${cmp.joinOracleOrderMatches ? 'exact' : 'MISMATCH'}), join sync group ${cmp.joinSyncMatches ? `${cmp.joinSyncOraclePackets.length} packets identical` : 'MISMATCH'}`,
     )
     if (options.allowDiverged !== true) {
-      if (cmp.joinOraclePacketsMissingFromRecording !== 0 || !cmp.joinOracleOrderMatches) {
-        const missingSample = cmp.joinOracleMissingPackets.slice(0, 8).join(' | ') || '<none>'
-        const orderInfo =
-          cmp.joinFirstOrderMismatch === null
-            ? 'exact'
-            : cmp.joinFirstOrderMismatch.actualHex === null
-              ? `suffix shorter than oracle (${cmp.joinFirstOrderMismatch.recordingCount} < ${cmp.joinFirstOrderMismatch.oracleCount})`
-              : `suffix mismatch at oracle[${cmp.joinFirstOrderMismatch.oracleIndex}] expected=${cmp.joinFirstOrderMismatch.expectedHex} actual=${cmp.joinFirstOrderMismatch.actualHex}`
-        throw new Error(
-          `Real DLL F2 join burst diverged: missing=${cmp.joinOraclePacketsMissingFromRecording}/${cmp.joinOraclePackets} (${missingSample}), order=${orderInfo}`,
-        )
+      const violations = strictLockstepViolations(cmp)
+      if (violations.length > 0) {
+        throw new Error(`Real DLL lockstep rejected:\n  ${violations.join('\n  ')}`)
       }
       if (cmp.firstDivergence !== null) {
         const d = cmp.firstDivergence

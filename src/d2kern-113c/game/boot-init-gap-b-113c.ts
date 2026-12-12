@@ -1098,10 +1098,13 @@ export function D2GAME_PARTY_GetPartyIdForUnit113c(
   pGame: D2Ptr,
 ): number {
   hitD2GameVa113c(0x6FCBBEB0)
-  const dwUnitId = pUnit !== 0 ? mem.u32(pUnit + 0x0c) >>> 0 : 0xffffffff
+  // 0x6fcbbebc..0x6fcbbec7: when pUnit->pInventory (+0x60) != 0, D2Common.#11134
+  // (0x6FD6DE50, INVENTORY_GetOwnerId / dwLeftItemGuid at +0x24) replaces eax
+  // (dwUnitId) so player corpses resolve their owner's party ID (not 0xFFFF).
+  let dwUnitId = pUnit !== 0 ? mem.u32(pUnit + 0x0c) >>> 0 : 0xffffffff
   const pInventory = pUnit !== 0 ? mem.u32(pUnit + 0x60) >>> 0 : 0
   if (pInventory !== 0) {
-    INVENTORY_GetLeftItemGuid113c(mem, pInventory)
+    dwUnitId = INVENTORY_GetLeftItemGuid113c(mem, pInventory) >>> 0
   }
   if (pUnit === 0) {
     return 0xffff
@@ -2920,7 +2923,8 @@ export function D2GAME_MONSTER_SyncMonsterUnitToClient113c(
     }
 
     if (((mem.u32(pUnit + 0xc4) >>> 10) & 1) !== 0) {
-      MONSTER_BroadcastEventSoundToClients113c(mem, pUnit, mem.u16((pUnit + 0x6e) >>> 0), pClient)
+      // `D2Game:0x6FC9AC50(edi = pUnit, eax = pClient)`: respect `pUnit + 0x70` target-player filter!
+      MONSTER_BroadcastEventSoundToClients113c(mem, pUnit, pClient)
     }
 
     if (((mem.u32(pUnit + 0xc4) >>> 15) & 1) !== 0) {

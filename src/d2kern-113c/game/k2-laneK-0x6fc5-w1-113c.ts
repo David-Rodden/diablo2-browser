@@ -976,7 +976,7 @@ export function PLAYER_FreePlayerCorpses_6FC579E0_113c(
       throw new D2CommonAssertError('PLAYER_FreePlayerCorpses_6FC579E0_113c: pGame == NULL', 0x2d3)
     }
     const pCorpseUnit = findUnitInGameHashList113c(m, game, 0x1120, dwCorpseGuid)
-    if (pCorpseUnit !== 0) {
+    if (pCorpseUnit !== 0 && pCorpseUnit !== player) {
       const pRoom = UNITS_GetRoom113c(m, pCorpseUnit) >>> 0
       if (pRoom !== 0) {
         const dwGuid = m.u32((pCorpseUnit + 0x0c) >>> 0) >>> 0

@@ -272,22 +272,25 @@ function computeK6AuditInternal(rootDir: string): K6AuditInternal {
   const d2cMap = manifest.byModNum.D2Common
   const d2gMap = manifest.byModNum.D2Game
 
-  // 1. Scan all .coverage.ndjson.gz across tests/fixtures/oracle/{k1,k3,k4,k6*}/**
+  // 1. Scan all .coverage.ndjson.gz across tests/fixtures/oracle/{k1,k3,k4,k6*,k9-coverage}/**
   const covBaseC = new Set<number>()
   const covBaseG = new Set<number>()
   const covK6C = new Set<number>()
   const covK6G = new Set<number>()
+  const covK9C = new Set<number>()
+  const covK9G = new Set<number>()
   const scenarioHitCounts = new Map<string, { c: number; g: number; frames: number }>()
 
   const oracleFixturesRoot = resolve(rootDir, 'tests/fixtures/oracle')
   const subdirs = readdirSync(oracleFixturesRoot)
-    .filter((d) => d === 'k1' || d === 'k3' || d === 'k4' || d.startsWith('k6'))
+    .filter((d) => d === 'k1' || d === 'k3' || d === 'k4' || d.startsWith('k6') || d === 'k9-coverage')
     .filter((d) => statSync(join(oracleFixturesRoot, d)).isDirectory())
     .sort()
 
   for (const sub of subdirs) {
     const covFiles = walkFilesMatching(join(oracleFixturesRoot, sub), '.coverage.ndjson.gz')
     const isK6 = sub.startsWith('k6')
+    const isK9 = sub === 'k9-coverage'
     for (const cf of covFiles) {
       const lines = gunzipSync(readFileSync(cf))
         .toString('utf8')
@@ -307,12 +310,14 @@ function computeK6AuditInternal(rootDir: string): K6AuditInternal {
         if (obj.m === 'D2Common' && d2cMap.has(va)) sC.add(va)
         else if (obj.m === 'D2Game' && d2gMap.has(va)) sG.add(va)
       }
-      const targetC = isK6 ? covK6C : covBaseC
-      const targetG = isK6 ? covK6G : covBaseG
+      const targetC = isK9 ? covK9C : isK6 ? covK6C : covBaseC
+      const targetG = isK9 ? covK9G : isK6 ? covK6G : covBaseG
       for (const v of sC) targetC.add(v)
       for (const v of sG) targetG.add(v)
-      const baseName = cf.slice(cf.lastIndexOf('/') + 1).replace(/\.coverage\.ndjson\.gz$/, '')
-      scenarioHitCounts.set(baseName, { c: sC.size, g: sG.size, frames: framesTo })
+      if (!isK9) {
+        const baseName = cf.slice(cf.lastIndexOf('/') + 1).replace(/\.coverage\.ndjson\.gz$/, '')
+        scenarioHitCounts.set(baseName, { c: sC.size, g: sG.size, frames: framesTo })
+      }
     }
   }
 
@@ -382,11 +387,11 @@ function computeK6AuditInternal(rootDir: string): K6AuditInternal {
     }
   }
 
-  const scnAllC = new Set<number>([...covBaseC, ...covK6C])
+  const scnAllC = new Set<number>([...covBaseC, ...covK6C, ...covK9C])
   const emitAllC = new Set<number>([...emitBaseC, ...emitK6C])
   const combAllC = new Set<number>([...scnAllC, ...emitAllC])
 
-  const scnAllG = new Set<number>([...covBaseG, ...covK6G])
+  const scnAllG = new Set<number>([...covBaseG, ...covK6G, ...covK9G])
   const emitAllG = new Set<number>([...emitBaseG, ...emitK6G])
   const combBaseG = new Set<number>([...covBaseG, ...emitBaseG])
   const combAllG = new Set<number>([...scnAllG, ...emitAllG])

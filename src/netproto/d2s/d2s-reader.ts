@@ -283,6 +283,145 @@ export function readItemListSection(
 }
 
 /**
+ * `D2Game:0x6FC76140` / `0x6FD0D295` `.d2s` save validation rejection codes returned on Queue-0
+ * `S2C 0xB4`: `0x09` (corrupt/short/bad-magic/version/size/section/class/bitstream) and
+ * `0x0C` (header checksum mismatch).
+ */
+export type D2sReadErrorCode113c = 0x09 | 0x0c
+
+export type TryReadD2sSaveResult113c =
+  | { readonly ok: true; readonly save: D2sDecodedCharacterSave }
+  | { readonly ok: false; readonly errorCode: D2sReadErrorCode113c; readonly reason: string }
+
+function findInvalidDecodedItem(
+  items: readonly ItemData[],
+  tables: ItemDataTables,
+  isChild = false,
+): string | null {
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]!
+    const code = typeof it.code === 'string' ? it.code.trim() : ''
+    if (code.length < 3 || tables.getItemBaseMeta(code) === undefined) {
+      return `Unknown .d2s item base code "${code || '<empty>'}"`
+    }
+    const loc = it.location ?? 0
+    if (!isChild) {
+      if (loc === 6 || Boolean(it.inSocket)) {
+        return `Orphan socketed child item "${code}" at top level of .d2s item list`
+      }
+      if (loc !== 0 && loc !== 1 && loc !== 2 && loc !== 4) {
+        return `Invalid .d2s item location=${loc} on item "${code}"`
+      }
+    }
+    if (it.socketedItems !== undefined && it.socketedItems.length > 0) {
+      const childBad = findInvalidDecodedItem(it.socketedItems, tables, true)
+      if (childBad !== null) return childBad
+    }
+  }
+  return null
+}
+
+/**
+ * Validates and parses an untrusted 1.13c v96 `.d2s` wire buffer (e.g. `C2S 0x6C CS_SAVE_CHUNK`)
+ * into an explicit discriminated result matching `D2Game:0x6FC76140` (`0x09` bad header or corrupt
+ * body, `0x0C` checksum mismatch). Explicitly checks fixed header invariants (incl. `0x7701` NPC
+ * intro header at `0x2C9` per `D2Game:0x6FD0B440`) and validates decoded item base codes before
+ * returning `{ ok: true }`; never synthesizes fallback character state.
+ */
+export function tryReadD2sSave113c(
+  buf: Uint8Array,
+  tables: ItemDataTables = getDefault113cItemDataTables(),
+): TryReadD2sSaveResult113c {
+  if (buf.byteLength < 0x2fd) {
+    return {
+      ok: false,
+      errorCode: 0x09,
+      reason: `.d2s file too short: ${buf.byteLength} bytes (expected >= 765)`,
+    }
+  }
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
+  const magic = view.getUint32(0x00, true) >>> 0
+  if (magic !== D2S_MAGIC) {
+    return {
+      ok: false,
+      errorCode: 0x09,
+      reason: `Invalid .d2s magic 0x${magic.toString(16)} (expected 0xaa55aa55)`,
+    }
+  }
+  const version = view.getUint32(0x04, true) >>> 0
+  if (version !== D2S_VERSION) {
+    return {
+      ok: false,
+      errorCode: 0x09,
+      reason: `Unsupported .d2s version ${version} (expected ${D2S_VERSION})`,
+    }
+  }
+  const fileSize = view.getUint32(0x08, true) >>> 0
+  if (fileSize !== buf.byteLength) {
+    return {
+      ok: false,
+      errorCode: 0x09,
+      reason: `.d2s file size mismatch: header=${fileSize}, actual=${buf.byteLength}`,
+    }
+  }
+  if (!verifyD2sChecksum(buf)) {
+    const stored = view.getUint32(0x0c, true) >>> 0
+    return {
+      ok: false,
+      errorCode: 0x0c,
+      reason: `.d2s checksum mismatch (stored=0x${stored.toString(16)})`,
+    }
+  }
+  const rawClass = buf[0x28]! & 0xff
+  if (rawClass > 6) {
+    return {
+      ok: false,
+      errorCode: 0x09,
+      reason: `Invalid .d2s charClass ${rawClass} (expected 0..6)`,
+    }
+  }
+  if (buf[0x14f] !== 0x57 || buf[0x150] !== 0x6f || buf[0x151] !== 0x6f || buf[0x152] !== 0x21) {
+    return { ok: false, errorCode: 0x09, reason: 'Invalid .d2s "Woo!" quest header at 0x14F' }
+  }
+  if (buf[0x279] !== 0x57 || buf[0x27a] !== 0x53) {
+    return { ok: false, errorCode: 0x09, reason: 'Invalid .d2s "WS" waypoint header at 0x279' }
+  }
+  if (buf[0x2c9] !== 0x01 || buf[0x2ca] !== 0x77) {
+    const npcMagic = ((buf[0x2ca]! << 8) | buf[0x2c9]!) & 0xffff
+    return {
+      ok: false,
+      errorCode: 0x09,
+      reason: `Invalid .d2s NPC intro header 0x${npcMagic.toString(16).padStart(4, '0')} at 0x2C9 (expected 0x7701)`,
+    }
+  }
+  if (buf.byteLength < 0x2ff || buf[0x2fd] !== 0x67 || buf[0x2fe] !== 0x66) {
+    return { ok: false, errorCode: 0x09, reason: 'Invalid .d2s "gf" stats header at 0x2FD' }
+  }
+  let save: D2sDecodedCharacterSave
+  try {
+    save = readD2sSave113c(buf, tables)
+  } catch (err) {
+    if (err instanceof ReferenceError || err instanceof SyntaxError || err instanceof TypeError) {
+      throw err
+    }
+    const reason = err instanceof Error ? err.message : String(err)
+    return { ok: false, errorCode: 0x09, reason }
+  }
+  if (save.npcIntro.byteLength !== 52 || save.npcIntro[0] !== 0x01 || save.npcIntro[1] !== 0x77) {
+    return { ok: false, errorCode: 0x09, reason: 'Invalid .d2s NPC intro 0x7701 section' }
+  }
+  const badItemReason =
+    findInvalidDecodedItem(save.items, tables) ??
+    findInvalidDecodedItem(save.corpseItems, tables) ??
+    findInvalidDecodedItem(save.mercItems, tables) ??
+    (save.ironGolem !== null ? findInvalidDecodedItem([save.ironGolem], tables) : null)
+  if (badItemReason !== null) {
+    return { ok: false, errorCode: 0x09, reason: badItemReason }
+  }
+  return { ok: true, save }
+}
+
+/**
  * Parses a 1.13c v96 `.d2s` binary save buffer into `D2sDecodedCharacterSave`.
  */
 export function readD2sSave113c(

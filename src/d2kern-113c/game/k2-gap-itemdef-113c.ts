@@ -1002,7 +1002,7 @@ function triggerSkillAtCoords(
   nSkillId: number,
   nSkillLevel: number,
   nX: number,
-  bConsumeMana: number,
+  bUseItemEffect: number,
 ): number {
   if (pCaster === 0) return 0
   const pGame = m.u32((pCaster + 0x80) >>> 0) >>> 0
@@ -1029,7 +1029,7 @@ function triggerSkillAtCoords(
       0,
       pOutX,
       pOutY,
-      bConsumeMana,
+      bUseItemEffect,
     )
     if (ok === 0) return 0
     let finalX = m.u32(pOutX) | 0
@@ -1038,7 +1038,7 @@ function triggerSkillAtCoords(
       finalX = nX | 0
       finalY = nY | 0
     }
-    queueSkillCastGroundNotify9A(m, pCaster, nSkillId, nSkillLevel, finalX, finalY, bConsumeMana)
+    queueSkillCastGroundNotify9A(m, pCaster, nSkillId, nSkillLevel, finalX, finalY, bUseItemEffect)
     return 1
   } finally {
     itemdefGapStackPtr = sp
@@ -3077,7 +3077,7 @@ export function SKILLS_CastTriggeredSkillCore113c(
   pOutTargetId: number,
   pOutX: number,
   pOutY: number,
-  bConsumeMana: number,
+  bUseItemEffect: number,
 ): number {
   hitD2GameVa113c(0x6FD114F0)
   const skillId = nSkillId | 0
@@ -3178,15 +3178,17 @@ export function SKILLS_CastTriggeredSkillCore113c(
     }
     if (startOk !== 0) {
       const doDispatcher = getTriggeredSkillSrvDoDispatcher113c()
+      // D2Game:0x6FD116AA..0x6FD116B4: push [esp+0x44] (bUseItemEffect), push 1 (bItemCast),
+      // push 0 (bConsumeMana — item/proc triggered skills NEVER deduct mana or apply delay).
       result = SKILLS_ExecuteSkillDoFunc113c(
         m,
         pCasterUnit,
         pGame,
         skillId,
         nSkillLevel,
-        bConsumeMana,
+        0,
         1,
-        1,
+        bUseItemEffect,
         doDispatcher !== null
           ? (wDoFuncIdx, sid, effLvl) =>
               doDispatcher(m, pGame, pCasterUnit, wDoFuncIdx, sid, effLvl)
@@ -3223,7 +3225,7 @@ export function SKILLS_TriggerSkillOnTarget113c(
   pCasterUnit: number,
   nSkillId: number,
   nSkillLevel: number,
-  bConsumeMana: number,
+  bUseItemEffect: number,
 ): number {
   hitD2GameVa113c(0x6FD117E0)
   if (pCasterUnit === 0 || pTargetUnit === 0) return 0
@@ -3256,7 +3258,7 @@ export function SKILLS_TriggerSkillOnTarget113c(
       pOutTargetId,
       pOutX,
       pOutY,
-      bConsumeMana,
+      bUseItemEffect,
     )
     if (ok === 0) return 0
 
@@ -3274,7 +3276,7 @@ export function SKILLS_TriggerSkillOnTarget113c(
       nSkillLevel,
       notifyType,
       notifyId,
-      bConsumeMana,
+      bUseItemEffect,
     )
     return 1
   } finally {

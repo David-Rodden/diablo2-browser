@@ -52,6 +52,23 @@ export interface DecodeItemBitstreamOptions {
    */
   readonly saveFormat?: boolean
   readonly expectJmHeader?: boolean
+  /**
+   * Outer `.d2s` / protocol `dwSaveVersion` (`0x60` = 96 for 1.10–1.13c `.d2s` and live D2GS
+   * `0x9C`/`0x9D` packets), distinct from the 10-bit per-item `wItemFormat` header field
+   * (`0/1/2` = Classic, `100/101` = Expansion). See `D2Common.dll` `0x6FD7C470` / `0x6FD7A600` /
+   * `0x6FD7C0C0`. When omitted, Classic formats (`wItemFormat <= 2`) default to `0x60` while
+   * values `>= 3` (including `100/101` and synthetic legacy test versions `0x50..0x5f`) pass through.
+   */
+  readonly saveVersion?: number
+}
+
+/**
+ * Resolve `D2Common.dll` `dwSaveVersion` (`[esp+0x4c]` in `0x6FD7A600`, `[esp+0x14]` in `0x6FD7C0C0`)
+ * from the 10-bit per-item `wItemFormat` (`pItemData+0x30`) and optional explicit `saveVersion`.
+ */
+function resolveItemSaveVersion(wItemFormat: number, explicitSaveVersion?: number): number {
+  if (explicitSaveVersion !== undefined) return explicitSaveVersion
+  return wItemFormat <= 2 ? 0x60 : wItemFormat
 }
 
 /**
@@ -186,6 +203,7 @@ export function decodeItemBitstreamWithLength(
         : {
             saveFormat: hasJm || optionsOrVersion === 96,
             expectJmHeader: hasJm,
+            ...(typeof optionsOrVersion === 'number' ? { saveVersion: optionsOrVersion } : {}),
           }
   } else {
     header = headerOrTables
@@ -234,8 +252,10 @@ function decodeItemFromReader(
   const simpleExtended = (rawFlags & ITEM_FLAG_SIMPLE_EXTENDED) !== 0
   const runeword = (rawFlags & ITEM_FLAG_RUNEWORD) !== 0
 
-  // 2. 10-bit version (0x6fd7c0c1 / 0x6fd7a612)
+  // 2. 10-bit wItemFormat (0x6fd7c0c1 / 0x6fd7a612: 0/1/2 = Classic, 100/101 = LoD)
   const version = reader.readBits(10)
+  // Outer dwSaveVersion (0x60 = 96 in 1.10–1.13c), distinct from wItemFormat.
+  const saveVersion = resolveItemSaveVersion(version, options?.saveVersion)
 
   // 3. 3-bit mode / location (0x6fd7c10b / 0x6fd7a662)
   const location = reader.readBits(3)
@@ -283,8 +303,8 @@ function decodeItemFromReader(
         stats.push({ statId: 14, param: 0, value: goldAmount })
       }
     }
-    // D2Common.dll @ 0x6fd7c2d7: if version > 0x5c and item has quest && questDiffCheck
-    if (version > 0x5c) {
+    // D2Common.dll @ 0x6fd7c2d7: if dwSaveVersion > 0x5c and item has quest && questDiffCheck
+    if (saveVersion > 0x5c) {
       const baseItem = lookupBaseItem(code, tables)
       if (baseItem?.quest && baseItem?.questDiffCheck) {
         const stat356 = getStatField(tables, 356)
@@ -295,13 +315,13 @@ function decodeItemFromReader(
         }
       }
     }
-    // D2Common.dll @ 0x6fd7c3e3..0x6fd7c42c: realm-data bit when (bSave && version > 0x56), ears included.
-    if (saveFormat && version > 0x56 && reader.remainingBits >= 1) {
+    // D2Common.dll @ 0x6fd7c3e3..0x6fd7c42c: realm-data bit when (bSave && dwSaveVersion > 0x56), ears included.
+    if (saveFormat && saveVersion > 0x56 && reader.remainingBits >= 1) {
       const hasRealmData = reader.readBit()
       if (hasRealmData) {
         reader.readBits(32)
         reader.readBits(32)
-        if (version > 0x5d) reader.readBits(32)
+        if (saveVersion > 0x5d) reader.readBits(32)
       }
     }
 
@@ -541,13 +561,13 @@ function decodeItemFromReader(
     personalizedName = read7BitString(reader)
   }
 
-  // Save-only realmData (0x6fd7acdf)
-  if (saveFormat && version > 0x56) {
+  // Save-only realmData (0x6fd7acdf..0x6fd7ad1d: dwSaveVersion > 0x56, 3rd dword > 0x5d)
+  if (saveFormat && saveVersion > 0x56) {
     const hasRealmData = reader.readBit() === 1
     if (hasRealmData) {
       reader.readBits(32)
       reader.readBits(32)
-      if (version > 0x5d) reader.readBits(32)
+      if (saveVersion > 0x5d) reader.readBits(32)
     }
   }
 
@@ -569,7 +589,7 @@ function decodeItemFromReader(
     maxDurability = (reader.readBits(stat73.saveBits) - stat73.saveAdd) << stat73.valShift
     if (maxDurability > 0) {
       const stat72 = getStatField(tables, 72)
-      const durBits = version > 0x5f ? stat72.saveBits : 8
+      const durBits = saveVersion > 0x5f ? stat72.saveBits : 8
       curDurability = (reader.readBits(durBits) - stat72.saveAdd) << stat72.valShift
     }
   } else if (isWeapon) {
@@ -577,7 +597,7 @@ function decodeItemFromReader(
     maxDurability = (reader.readBits(stat73.saveBits) - stat73.saveAdd) << stat73.valShift
     if (maxDurability > 0) {
       const stat72 = getStatField(tables, 72)
-      const durBits = version > 0x5f ? stat72.saveBits : 8
+      const durBits = saveVersion > 0x5f ? stat72.saveBits : 8
       curDurability = (reader.readBits(durBits) - stat72.saveAdd) << stat72.valShift
     }
   } else if (rawCode === 'gld ') {
@@ -586,7 +606,7 @@ function decodeItemFromReader(
   }
 
   if (baseEntry?.stackable) {
-    quantity = reader.readBits(version > 0x50 ? 9 : 8)
+    quantity = reader.readBits(saveVersion > 0x50 ? 9 : 8)
   }
 
   if (socketed) {
@@ -601,23 +621,23 @@ function decodeItemFromReader(
 
   if (hasIdData) {
     let setBonusMask = 0
-    if (version > 0x54 && quality === 5) {
+    if (saveVersion > 0x54 && quality === 5) {
       setBonusMask = reader.readBits(5)
     }
 
     // Base stat list (listIdx == -1)
-    readStatList(reader, tables, version, stats)
+    readStatList(reader, tables, saveVersion, stats)
 
     // Set bonus stat lists: D2MOO `D2Common/src/Items/Items.cpp` item bitstream reader — for
     // counter 0..4 with bit `counter` set in the 5-bit `nSetItemMask`, one stat list is read into a
     // statlist with state `gnItemSetStates[counter]` (STATE_ITEMSET1..5) and flag
     // `STATLIST_SET | 0x40` (created disabled; SetItems.txt `add func` enables it later). Keep the
     // mask bit as `index` so the add-func gating can address list `index` exactly.
-    if (version > 0x54 && quality === 5) {
+    if (saveVersion > 0x54 && quality === 5) {
       for (let i = 0; i < 5; i++) {
         if ((setBonusMask & (1 << i)) !== 0) {
           const bonusList: ItemStat[] = []
-          readStatList(reader, tables, version, bonusList)
+          readStatList(reader, tables, saveVersion, bonusList)
           setBonusStats.push({ index: i, stats: bonusList })
         }
       }
@@ -625,7 +645,7 @@ function decodeItemFromReader(
 
     // Runeword stat list
     if (runeword) {
-      readStatList(reader, tables, version, runewordStats)
+      readStatList(reader, tables, saveVersion, runewordStats)
     }
   }
 
@@ -776,6 +796,7 @@ export function encodeItemBitstream(
   rawFlags >>>= 0
 
   const version = item.version ?? 100
+  const saveVersion = resolveItemSaveVersion(version, options?.saveVersion)
   const location = normalizeNumericLocation(item.location ?? item.container)
   const isCompact = Boolean(item.compact || item.simple || (rawFlags & ITEM_FLAG_COMPACT) !== 0)
   const isEar = Boolean(item.isEar || (rawFlags & ITEM_FLAG_ISEAR) !== 0)
@@ -828,7 +849,7 @@ export function encodeItemBitstream(
       }
     }
     // Shared compact tail (0x6fd7c2d7 / 0x6fd7c3e3), written for ears too (#1644).
-    if (version > 0x5c) {
+    if (saveVersion > 0x5c) {
       const baseItem = lookupBaseItem(code, tables)
       if (baseItem?.quest && baseItem?.questDiffCheck) {
         const stat356 = getStatField(tables, 356)
@@ -837,7 +858,7 @@ export function encodeItemBitstream(
         bw.writeBits(rawVal, stat356.saveBits)
       }
     }
-    if (saveFormat && version > 0x56) {
+    if (saveFormat && saveVersion > 0x56) {
       bw.writeBit(0)
     }
   } else {
@@ -951,7 +972,7 @@ export function encodeItemBitstream(
         write7BitString(bw, item.personalizedName ?? '')
       }
 
-      if (saveFormat && version > 0x56) {
+      if (saveFormat && saveVersion > 0x56) {
         bw.writeBit(0)
       }
 
@@ -967,7 +988,7 @@ export function encodeItemBitstream(
         bw.writeBits(((maxDur >> stat73.valShift) + stat73.saveAdd) >>> 0, stat73.saveBits)
         if (maxDur > 0) {
           const stat72 = getStatField(tables, 72)
-          const durBits = version > 0x5f ? stat72.saveBits : 8
+          const durBits = saveVersion > 0x5f ? stat72.saveBits : 8
           const curDur = item.curDurability ?? item.durability ?? maxDur
           bw.writeBits(((curDur >> stat72.valShift) + stat72.saveAdd) >>> 0, durBits)
         }
@@ -977,7 +998,7 @@ export function encodeItemBitstream(
         bw.writeBits(((maxDur >> stat73.valShift) + stat73.saveAdd) >>> 0, stat73.saveBits)
         if (maxDur > 0) {
           const stat72 = getStatField(tables, 72)
-          const durBits = version > 0x5f ? stat72.saveBits : 8
+          const durBits = saveVersion > 0x5f ? stat72.saveBits : 8
           const curDur = item.curDurability ?? item.durability ?? maxDur
           bw.writeBits(((curDur >> stat72.valShift) + stat72.saveAdd) >>> 0, durBits)
         }
@@ -989,7 +1010,7 @@ export function encodeItemBitstream(
       }
 
       if (baseEntry?.stackable) {
-        bw.writeBits((item.quantity ?? 1) >>> 0, version > 0x50 ? 9 : 8)
+        bw.writeBits((item.quantity ?? 1) >>> 0, saveVersion > 0x50 ? 9 : 8)
       }
 
       if (isSocketed) {
@@ -1007,10 +1028,10 @@ export function encodeItemBitstream(
         // item owns a statlist with state STATE_ITEMSET(i + 1) (flag `0x2040` or `0x40`, i.e. even
         // when it is disabled or empty); the lists are then written in ascending state order.
         const setLists =
-          version > 0x54 && quality === 5
+          saveVersion > 0x54 && quality === 5
             ? orderSetBonusListsForEncode(item.setBonusStats ?? [], item.opcode ?? 0x9c)
             : []
-        if (version > 0x54 && quality === 5) {
+        if (saveVersion > 0x54 && quality === 5) {
           let mask = 0
           for (const list of setLists) {
             mask |= 1 << list.index

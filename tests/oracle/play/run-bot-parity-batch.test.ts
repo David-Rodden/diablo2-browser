@@ -7,7 +7,7 @@
  * committed fixtures under `tests/fixtures/oracle/play/bot-recordings/`.
  */
 
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -52,6 +52,15 @@ import {
   type WineOracleRunOutput,
   type WineOracleRunRequest,
 } from '../../../tools/oracle/run-bot-parity-batch.ts'
+import {
+  checkDeterministicGzipHeader,
+  gzipDeterministic113c,
+} from '../../../tools/oracle/k6/collect-play-coverage.ts'
+import {
+  countLeakedPrefixDirs,
+  createWinePrefixPool,
+  type WinePrefixPool,
+} from '../../../tools/oracle/wine-prefix-pool.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, '../../..')
@@ -792,8 +801,10 @@ describe('[#2067] Multi-Act --act & --group CLI parsing and multi-catalog loadin
     expect(() => parseBotParityBatchCli(['--act', 'hell'])).toThrow(/--act/)
     expect(() => parseBotParityBatchCli(['--group', 'G7'])).toThrow(/--group/)
     expect(() => parseBotParityBatchCli(['--group', 'A2G6'])).toThrow(/--group/)
-    // Explicitly dropped per K8a-1 spec (no prefix pooling in run-bot-parity-batch.ts).
-    expect(() => parseBotParityBatchCli(['--pool-wine-prefixes'])).toThrow(/Unknown option/)
+    // Opt-in worker-exclusive Wine prefix pooling added in #2110 (default remains false).
+    expect(parseBotParityBatchCli(['--act', '1']).poolWinePrefixes).toBe(false)
+    expect(parseBotParityBatchCli(['--pool-wine-prefixes']).poolWinePrefixes).toBe(true)
+    expect(() => parseBotParityBatchCli(['--unknown-batch-flag'])).toThrow(/Unknown option/)
   })
 
   it('loads multiple Act catalogs via --act all and fails fast on missing --act catalog', async () => {
@@ -869,7 +880,7 @@ describe('[#2067] Multi-Act --act & --group CLI parsing and multi-catalog loadin
     }
   })
 
-  it('fails loudly when any cell references any of the 18 ungrounded milestone masks while allowing all 66 grounded masks', async () => {
+  it('fails loudly when any cell references any of the 16 ungrounded milestone masks while allowing all 68 grounded masks', async () => {
     const allMilestones = QUEST_CHAIN_DEFINITIONS.flatMap((c) =>
       c.milestones.map((m) => ({ actScope: c.actScope ?? 1, ms: m })),
     )
@@ -879,8 +890,8 @@ describe('[#2067] Multi-Act --act & --group CLI parsing and multi-catalog loadin
     const grounded = allMilestones.filter(
       ({ ms }) => !UNGROUNDED_QUEST_MILESTONE_IDS.has(ms.milestoneId),
     )
-    expect(ungrounded).toHaveLength(18)
-    expect(grounded).toHaveLength(66)
+    expect(ungrounded).toHaveLength(16)
+    expect(grounded).toHaveLength(68)
 
     const makeS2C28Trace = (wordIndex: number, wordVal: number): string => {
       const pkt28 = new Uint8Array(103)
@@ -923,7 +934,7 @@ describe('[#2067] Multi-Act --act & --group CLI parsing and multi-catalog loadin
       ],
     })
 
-    // Every single one of the 18 ungrounded milestones fails loudly in both pre-flight and trace coverage checks.
+    // Every single one of the 16 ungrounded milestones fails loudly in both pre-flight and trace coverage checks.
     for (const { ms } of ungrounded) {
       const badCell = cellForMilestone(ms.milestoneId, ms.questWordIndex, ms.requiredBitsMask)
       expect(() => assertCellsUseOnlySourcedMilestoneMasks([badCell]), ms.milestoneId).toThrow(
@@ -952,7 +963,7 @@ describe('[#2067] Multi-Act --act & --group CLI parsing and multi-catalog loadin
       )
     }
 
-    // All 66 grounded milestones (19 Act 1 K7 + 47 grounded Acts 2-5 & Cow) pass both pre-flight and raw-bitmask trace checks.
+    // All 68 grounded milestones (19 Act 1 K7 + 49 grounded Acts 2-5 & Cow) pass both pre-flight and raw-bitmask trace checks.
     for (const { ms } of grounded) {
       const okCell = cellForMilestone(ms.milestoneId, ms.questWordIndex, ms.requiredBitsMask)
       expect(() => assertCellsUseOnlySourcedMilestoneMasks([okCell]), ms.milestoneId).not.toThrow()
@@ -1014,4 +1025,450 @@ describe('[#2067] Multi-Act --act & --group CLI parsing and multi-catalog loadin
       rmSync(tmpDir, { recursive: true, force: true })
     }
   })
+
+  it('parses optional --cover and --cover-dir flags without altering default CLI output', () => {
+    const def = parseBotParityBatchCli([])
+    expect(def.cover).toBeUndefined()
+    expect(def.coverDir).toBeUndefined()
+
+    const withCover = parseBotParityBatchCli(['--cover', '--cover-dir', '/tmp/custom-k9-cov'])
+    expect(withCover.cover).toBe(true)
+    expect(withCover.coverDir).toBe('/tmp/custom-k9-cov')
+
+    expect(() => parseBotParityBatchCli(['--cover-dir'])).toThrow(/requires a value/)
+    expect(() => parseBotParityBatchCli(['--cover-dir', ''])).toThrow(/non-empty/)
+    expect(() => parseBotParityBatchCli(['--cover-dir', '   '])).toThrow(/non-empty/)
+  })
+
+  it('fails closed as blocked and removes stale coverage when --cover is enabled but runWine omits coverageRawBytes on a zero-divergence cell', async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'd2w-batch-cover-missing-'))
+    try {
+      const botSrcDir = resolve(REPO_ROOT, 'tests/fixtures/oracle/play/bot-recordings')
+      const srcManifest = readPlayRecordingManifest(botSrcDir)
+      const cellId = 'g1-town-and-blood-moor'
+      const srcEntry = srcManifest.recordings.find((r) => r.name === cellId)
+      expect(srcEntry).toBeDefined()
+
+      const outDir = join(tmpDir, 'out')
+      const coverDir = join(tmpDir, 'cover')
+      mkdirSync(outDir, { recursive: true })
+      mkdirSync(coverDir, { recursive: true })
+      copyFileSync(join(botSrcDir, `${cellId}.d2play.json`), join(outDir, `${cellId}.d2play.json`))
+      const traceGzPath = join(botSrcDir, `${cellId}.dll-trace.ndjson.gz`)
+      copyFileSync(traceGzPath, join(outDir, `${cellId}.dll-trace.ndjson.gz`))
+      writeFileSync(join(outDir, 'manifest.json'), JSON.stringify({ recordings: [srcEntry] }), 'utf8')
+      const rawTrace = gunzipSync(readFileSync(traceGzPath))
+
+      // Plant a stale invalid coverage file — must trigger Wine backfill, fail closed on missing coverageRawBytes, and remove stale file.
+      const staleCov = join(coverDir, `${cellId}.coverage.ndjson.gz`)
+      writeFileSync(staleCov, Buffer.from('stale-corrupt', 'utf8'))
+
+      let sawCollectCover: boolean | undefined
+      const rep = await runBotParityBatch({
+        catalogPath: resolve(REPO_ROOT, 'tools/oracle/act1-normal-catalog.json'),
+        outDir,
+        coverDir,
+        cover: true,
+        rerecordDll: false,
+        cells: [cellId],
+        hooks: {
+          runWine: async (req) => {
+            sawCollectCover = req.collectCover
+            return { oracleText: rawTrace.toString('utf8'), rawBytes: rawTrace }
+          },
+        },
+      })
+      expect(sawCollectCover).toBe(true)
+      expect(rep.executed[0]?.outcome).toBe('blocked')
+      expect(rep.executed[0]?.manifestEntry.blockedError).toMatch(/coverageRawBytes/)
+      expect(existsSync(staleCov)).toBe(false)
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+})
+
+describe('[#2110] run-bot-parity-batch --pool-wine-prefixes integration', () => {
+  it('defaults poolWinePrefixes to false, parses --pool-wine-prefixes, and rejects explicit ORACLE_PREFIX', async () => {
+    expect(parseBotParityBatchCli([]).poolWinePrefixes).toBe(false)
+    expect(parseBotParityBatchCli(['--pool-wine-prefixes', '--concurrency', '4']).poolWinePrefixes).toBe(
+      true,
+    )
+
+    const prev = process.env.ORACLE_PREFIX
+    process.env.ORACLE_PREFIX = '/tmp/explicit-caller-prefix'
+    try {
+      await expect(
+        runBotParityBatch({ poolWinePrefixes: true }),
+      ).rejects.toThrow(/Cannot combine --pool-wine-prefixes with an explicit ORACLE_PREFIX/)
+    } finally {
+      if (prev === undefined) delete process.env.ORACLE_PREFIX
+      else process.env.ORACLE_PREFIX = prev
+    }
+  })
+
+  it('allocates <= concurrency exclusive worker prefixes, reuses them safely with zero concurrent overlap, and disposes unconditionally on success and thrown error', async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'd2w-batch-pool-'))
+    const poolRoot = join(tmpDir, 'pools')
+    const prevOraclePrefix = process.env.ORACLE_PREFIX
+    delete process.env.ORACLE_PREFIX
+    try {
+      const mapService = await loadMapServiceFromDir(TILES_PACK_DIR)
+      const resolveAreaBootstrap = createAreaBootstrapResolver(
+        createMapServiceAreaLevelSource(mapService),
+      )
+      const cells = Array.from({ length: 6 }, (_, i) => makeShortTownCell(`g1-pool-${String(i)}`, 1000 + i))
+      const catalogPath = writeTestCatalog(tmpDir, 'pool-cat.json', cells)
+
+      let createdPool: WinePrefixPool | null = null
+      const activePrefixes = new Set<string>()
+      const prefixByWorker = new Map<number, Set<string>>()
+      const seenPrefixes = new Set<string>()
+      let maxConcurrent = 0
+
+      // 1. Normal completion across 6 cells at concurrency=3 (even when mock wine fails -> blocked,
+      //    slot exclusivity is preserved and every slot is torn down cleanly in finally).
+      const report = await runBotParityBatch({
+        catalogPath,
+        outDir: join(tmpDir, 'out-ok'),
+        workDir: tmpDir,
+        concurrency: 3,
+        poolWinePrefixes: true,
+        hooks: {
+          resolveAreaBootstrap,
+          runGoal: (_driver, cell) => ({
+            cellId: cell.cellId,
+            goal: cell.goal,
+            framesUsed: 1,
+            visitedLevels: [1],
+            finalAreaId: 1,
+            questCheckpoints: 0,
+            notes: [],
+          }),
+          createPrefixPool: async (size) => {
+            expect(size).toBe(3)
+            const p = await createWinePrefixPool({
+              size,
+              parentDir: poolRoot,
+              env: {},
+              seedPrefix: (_b, target) => {
+                writeFileSync(join(target, 'slot.marker'), 'ok')
+              },
+              stopWineserver: () => {},
+            })
+            createdPool = p
+            return p
+          },
+          runWine: async (req) => {
+            expect(req.oraclePrefix).toBeDefined()
+            expect(req.workerIdx).toBeGreaterThanOrEqual(0)
+            expect(req.workerIdx).toBeLessThan(3)
+            const pfx = req.oraclePrefix!
+            const w = req.workerIdx!
+            // Strict exclusivity: never shared concurrently across two in-flight invocations.
+            expect(activePrefixes.has(pfx)).toBe(false)
+            activePrefixes.add(pfx)
+            seenPrefixes.add(pfx)
+            maxConcurrent = Math.max(maxConcurrent, activePrefixes.size)
+            const setForW = prefixByWorker.get(w) ?? new Set<string>()
+            setForW.add(pfx)
+            prefixByWorker.set(w, setForW)
+            await new Promise((r) => setTimeout(r, 20))
+            activePrefixes.delete(pfx)
+            throw new Error(`simulated wine exit for ${req.cell.cellId}`)
+          },
+        },
+      })
+
+      expect(report.counts.executed).toBe(6)
+      expect(seenPrefixes.size).toBeLessThanOrEqual(3)
+      expect(maxConcurrent).toBe(3)
+      // Each workerIdx maps 1-to-1 to a single dedicated prefix directory.
+      for (const [, pfxSet] of prefixByWorker) {
+        expect(pfxSet.size).toBe(1)
+      }
+      expect(createdPool).not.toBeNull()
+      expect(createdPool!.disposed).toBe(true)
+      expect(countLeakedPrefixDirs(poolRoot)).toBe(0)
+
+      // 2. Fatal uncaught worker error (`UngroundedQuestMilestoneMaskError` bypasses blocked catch)
+      //    still unconditionally disposes every pooled prefix in `finally`.
+      let fatalPool: WinePrefixPool | null = null
+      await expect(
+        runBotParityBatch({
+          catalogPath,
+          outDir: join(tmpDir, 'out-fatal'),
+          workDir: tmpDir,
+          concurrency: 2,
+          poolWinePrefixes: true,
+          hooks: {
+            resolveAreaBootstrap,
+            runGoal: (_driver, cell) => ({
+              cellId: cell.cellId,
+              goal: cell.goal,
+              framesUsed: 1,
+              visitedLevels: [1],
+              finalAreaId: 1,
+              questCheckpoints: 0,
+              notes: [],
+            }),
+            createPrefixPool: async (size) => {
+              expect(size).toBe(2)
+              const p = await createWinePrefixPool({
+                size,
+                parentDir: poolRoot,
+                env: {},
+                seedPrefix: () => {},
+                stopWineserver: () => {},
+              })
+              fatalPool = p
+              return p
+            },
+            runWine: async () => {
+              throw new UngroundedQuestMilestoneMaskError('simulated fatal worker abort')
+            },
+          },
+        }),
+      ).rejects.toThrow(UngroundedQuestMilestoneMaskError)
+
+      expect(fatalPool).not.toBeNull()
+      expect(fatalPool!.disposed).toBe(true)
+      expect(countLeakedPrefixDirs(poolRoot)).toBe(0)
+    } finally {
+      if (prevOraclePrefix !== undefined) process.env.ORACLE_PREFIX = prevOraclePrefix
+      rmSync(tmpDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  it('composes --pool-wine-prefixes with --cover and --cover-dir (ZD writes deterministic gzip, diverged/blocked unlink stale cover, pool disposes cleanly) and rejects empty --out-dir', async () => {
+    const cli = parseBotParityBatchCli([
+      '--pool-wine-prefixes',
+      '--cover',
+      '--cover-dir',
+      '/tmp/cov-out',
+      '--out-dir',
+      '/tmp/bot-out',
+      '--concurrency',
+      '2',
+    ])
+    expect(cli.poolWinePrefixes).toBe(true)
+    expect(cli.cover).toBe(true)
+    expect(cli.coverDir).toBe('/tmp/cov-out')
+    expect(cli.outDir).toBe('/tmp/bot-out')
+    expect(() => parseBotParityBatchCli(['--out-dir', ''])).toThrow(/non-empty/)
+    expect(() => parseBotParityBatchCli(['--out-dir', '   '])).toThrow(/non-empty/)
+    await expect(runBotParityBatch({ outDir: '   ' })).rejects.toThrow(/non-empty/)
+
+    const tmpDir = mkdtempSync(join(tmpdir(), 'd2w-batch-pool-cover-'))
+    const poolRoot = join(tmpDir, 'pools')
+    const outDir = join(tmpDir, 'out')
+    const coverDir = join(tmpDir, 'cover')
+    mkdirSync(outDir, { recursive: true })
+    mkdirSync(coverDir, { recursive: true })
+    const prevOraclePrefix = process.env.ORACLE_PREFIX
+    delete process.env.ORACLE_PREFIX
+    try {
+      const botSrcDir = resolve(REPO_ROOT, 'tests/fixtures/oracle/play/bot-recordings')
+      const covSrcDir = resolve(REPO_ROOT, 'tests/fixtures/oracle/k9-coverage')
+      const srcCell = 'g1-town-and-blood-moor'
+      const srcManifest = readPlayRecordingManifest(botSrcDir)
+      const srcEntry = srcManifest.recordings.find((r) => r.name === srcCell)!
+      const rawBundle = readFileSync(join(botSrcDir, `${srcCell}.d2play.json`), 'utf8')
+      const rawTraceGz = readFileSync(join(botSrcDir, `${srcCell}.dll-trace.ndjson.gz`))
+      const rawTrace = gunzipSync(rawTraceGz)
+      const rawTraceText = rawTrace.toString('utf8')
+      const divTrace = Buffer.from(injectPacketDivergenceAtFrame(rawTraceText, 10), 'utf8')
+      const rawCover = gunzipSync(readFileSync(join(covSrcDir, `${srcCell}.coverage.ndjson.gz`)))
+
+      const ids = ['g1-pc-zd1', 'g1-pc-div', 'g1-pc-nocov', 'g1-pc-zd2'] as const
+      const cells = ids.map((id) => makeShortTownCell(id))
+      const catalogPath = writeTestCatalog(tmpDir, 'pool-cover-cat.json', cells)
+      const manifestEntries = ids.map((id) => ({ ...srcEntry, name: id, cellId: id }))
+      writeFileSync(join(outDir, 'manifest.json'), JSON.stringify({ recordings: manifestEntries }), 'utf8')
+      for (const id of ids) {
+        writeFileSync(join(outDir, `${id}.d2play.json`), rawBundle, 'utf8')
+        writeFileSync(join(outDir, `${id}.dll-trace.ndjson.gz`), rawTraceGz)
+        // Plant corrupt stale coverage on every cell to prove backfill triggers pool creation
+        // and stale artifacts are cleaned up for diverged/blocked outcomes.
+        writeFileSync(join(coverDir, `${id}.coverage.ndjson.gz`), Buffer.from('stale', 'utf8'))
+      }
+
+      const mapService = await loadMapServiceFromDir(TILES_PACK_DIR)
+      const resolveAreaBootstrap = createAreaBootstrapResolver(
+        createMapServiceAreaLevelSource(mapService),
+      )
+
+      let pool: WinePrefixPool | null = null
+      const activePrefixes = new Set<string>()
+      const sawSlots = new Set<string>()
+      let maxConcurrent = 0
+
+      const report = await runBotParityBatch({
+        catalogPath,
+        outDir,
+        coverDir,
+        workDir: tmpDir,
+        concurrency: 2,
+        poolWinePrefixes: true,
+        cover: true,
+        rerecordDll: false,
+        hooks: {
+          resolveAreaBootstrap,
+          createPrefixPool: async (size) => {
+            expect(size).toBe(2)
+            pool = await createWinePrefixPool({
+              size,
+              parentDir: poolRoot,
+              env: {},
+              seedPrefix: () => {},
+              stopWineserver: () => {},
+            })
+            return pool
+          },
+          runWine: async (req) => {
+            expect(req.collectCover).toBe(true)
+            expect(req.oraclePrefix).toBeDefined()
+            const pfx = req.oraclePrefix!
+            expect(activePrefixes.has(pfx)).toBe(false)
+            activePrefixes.add(pfx)
+            sawSlots.add(pfx)
+            maxConcurrent = Math.max(maxConcurrent, activePrefixes.size)
+            await new Promise((r) => setTimeout(r, 15))
+            activePrefixes.delete(pfx)
+            if (req.cell.cellId === 'g1-pc-div') {
+              return { oracleText: divTrace.toString('utf8'), rawBytes: divTrace, coverageRawBytes: rawCover }
+            }
+            if (req.cell.cellId === 'g1-pc-nocov') {
+              return { oracleText: rawTraceText, rawBytes: rawTrace }
+            }
+            return { oracleText: rawTraceText, rawBytes: rawTrace, coverageRawBytes: rawCover }
+          },
+        },
+      })
+
+      const byId = new Map(report.executed.map((r) => [r.cellId, r]))
+      expect(byId.get('g1-pc-zd1')?.outcome).toBe('zero-divergence')
+      expect(byId.get('g1-pc-zd2')?.outcome).toBe('zero-divergence')
+      expect(byId.get('g1-pc-div')?.outcome).toBe('diverged')
+      expect(byId.get('g1-pc-nocov')?.outcome).toBe('blocked')
+      expect(byId.get('g1-pc-nocov')?.manifestEntry.blockedError).toMatch(/coverageRawBytes/)
+
+      for (const zdId of ['g1-pc-zd1', 'g1-pc-zd2']) {
+        const gz = readFileSync(join(coverDir, `${zdId}.coverage.ndjson.gz`))
+        expect(checkDeterministicGzipHeader(gz)).toBeNull()
+        expect(gunzipSync(gz).equals(rawCover)).toBe(true)
+      }
+      expect(existsSync(join(coverDir, 'g1-pc-div.coverage.ndjson.gz'))).toBe(false)
+      expect(existsSync(join(coverDir, 'g1-pc-nocov.coverage.ndjson.gz'))).toBe(false)
+
+      expect(sawSlots.size).toBeLessThanOrEqual(2)
+      expect(maxConcurrent).toBe(2)
+      expect(pool).not.toBeNull()
+      expect(pool!.disposed).toBe(true)
+      expect(countLeakedPrefixDirs(poolRoot)).toBe(0)
+    } finally {
+      if (prevOraclePrefix !== undefined) process.env.ORACLE_PREFIX = prevOraclePrefix
+      rmSync(tmpDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  it('seeds WinePrefixPool for --cover backfill when manifest frames are stale relative to frozen bundle (F6)', async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'd2w-batch-stale-frames-'))
+    const poolRoot = join(tmpDir, 'pools')
+    const outDir = join(tmpDir, 'out')
+    const coverDir = join(tmpDir, 'cover')
+    mkdirSync(outDir, { recursive: true })
+    mkdirSync(coverDir, { recursive: true })
+    const prevOraclePrefix = process.env.ORACLE_PREFIX
+    delete process.env.ORACLE_PREFIX
+    try {
+      const botSrcDir = resolve(REPO_ROOT, 'tests/fixtures/oracle/play/bot-recordings')
+      const covSrcDir = resolve(REPO_ROOT, 'tests/fixtures/oracle/k9-coverage')
+      const srcCell = 'g1-town-and-blood-moor'
+      const srcManifest = readPlayRecordingManifest(botSrcDir)
+      const srcEntry = srcManifest.recordings.find((r) => r.name === srcCell)!
+      const rawBundle = readFileSync(join(botSrcDir, `${srcCell}.d2play.json`), 'utf8')
+      const rawTraceGz = readFileSync(join(botSrcDir, `${srcCell}.dll-trace.ndjson.gz`))
+      const rawTrace = gunzipSync(rawTraceGz)
+      const rawTraceText = rawTrace.toString('utf8')
+      const rawCover = gunzipSync(readFileSync(join(covSrcDir, `${srcCell}.coverage.ndjson.gz`)))
+      const coverLines = rawCover.toString('utf8').trimEnd().split('\n')
+      const hdr = JSON.parse(coverLines[0]!) as Record<string, unknown>
+      const staleFrames = 10
+      const staleHits = coverLines.slice(1).filter((ln) => (JSON.parse(ln) as { f: number }).f <= staleFrames)
+      expect(staleHits.length).toBeGreaterThan(0)
+      const staleCoverRaw = Buffer.from(
+        `${JSON.stringify({ ...hdr, to: staleFrames, hit: staleHits.length })}\n${staleHits.join('\n')}\n`,
+        'utf8',
+      )
+
+      const cellId = 'g1-stale-manifest'
+      const catalogPath = writeTestCatalog(tmpDir, 'stale-cat.json', [makeShortTownCell(cellId)])
+      // Manifest records stale `frames: 10`, matching cached cover, while frozen bundle has 1,053 frames.
+      writeFileSync(
+        join(outDir, 'manifest.json'),
+        JSON.stringify({ recordings: [{ ...srcEntry, name: cellId, cellId, frames: staleFrames }] }),
+        'utf8',
+      )
+      writeFileSync(join(outDir, `${cellId}.d2play.json`), rawBundle, 'utf8')
+      writeFileSync(join(outDir, `${cellId}.dll-trace.ndjson.gz`), rawTraceGz)
+      writeFileSync(join(coverDir, `${cellId}.coverage.ndjson.gz`), gzipDeterministic113c(staleCoverRaw))
+
+      const mapService = await loadMapServiceFromDir(TILES_PACK_DIR)
+      const resolveAreaBootstrap = createAreaBootstrapResolver(
+        createMapServiceAreaLevelSource(mapService),
+      )
+
+      let poolCreated = false
+      let pool: WinePrefixPool | null = null
+      let observedPrefix: string | undefined
+
+      const report = await runBotParityBatch({
+        catalogPath,
+        outDir,
+        coverDir,
+        workDir: tmpDir,
+        concurrency: 1,
+        poolWinePrefixes: true,
+        cover: true,
+        rerecordDll: false,
+        hooks: {
+          resolveAreaBootstrap,
+          createPrefixPool: async (size) => {
+            poolCreated = true
+            pool = await createWinePrefixPool({
+              size,
+              parentDir: poolRoot,
+              installSignalHandlers: false,
+              seedPrefix: (_b, target) => {
+                mkdirSync(join(target, 'drive_c', 'D2'), { recursive: true })
+              },
+              stopWineserver: () => {},
+            })
+            return pool
+          },
+          runWine: async (req) => {
+            observedPrefix = req.oraclePrefix
+            expect(req.collectCover).toBe(true)
+            return {
+              rawBytes: rawTrace,
+              oracleText: rawTraceText,
+              coverageRawBytes: rawCover,
+            }
+          },
+        },
+      })
+
+      expect(poolCreated).toBe(true)
+      expect(observedPrefix).toBeDefined()
+      expect(observedPrefix!.startsWith(poolRoot)).toBe(true)
+      expect(report.executed[0]?.outcome).toBe('zero-divergence')
+      expect(gunzipSync(readFileSync(join(coverDir, `${cellId}.coverage.ndjson.gz`))).equals(rawCover)).toBe(true)
+      expect(pool!.disposed).toBe(true)
+      expect(countLeakedPrefixDirs(poolRoot)).toBe(0)
+    } finally {
+      if (prevOraclePrefix !== undefined) process.env.ORACLE_PREFIX = prevOraclePrefix
+      rmSync(tmpDir, { recursive: true, force: true })
+    }
+  }, 60_000)
 })

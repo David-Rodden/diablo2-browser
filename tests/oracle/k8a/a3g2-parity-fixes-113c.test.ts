@@ -648,6 +648,7 @@ describe('[#2075 / K8a-9] Act 3 Group A3G2 real-1.13c-DLL parity fixes', () => {
         mkOracle(c.activeHex + c.tailHex),
         mkCap(c.activeHex + zeroTail),
         3,
+        { legacyInFrameOnlyTrace: true },
       )
       expect(repTail.firstDivergence, `${c.label}: tail residue`).toBeNull()
 
@@ -656,6 +657,7 @@ describe('[#2075 / K8a-9] Act 3 Group A3G2 real-1.13c-DLL parity fixes', () => {
         mkOracle(c.activeHex + zeroTail),
         mkCap(c.mutatedLastActiveHex + zeroTail),
         3,
+        { legacyInFrameOnlyTrace: true },
       )
       expect(repActive.firstDivergence?.frame, `${c.label}: active payload`).toBe(3)
     }
@@ -665,6 +667,7 @@ describe('[#2075 / K8a-9] Act 3 Group A3G2 real-1.13c-DLL parity fixes', () => {
       mkOracle('500100000000000000000000000001'),
       mkCap('500100000000000000000000000000'),
       3,
+      { legacyInFrameOnlyTrace: true },
     )
     expect(repQ1Bad.firstDivergence?.frame).toBe(3)
 
@@ -673,6 +676,7 @@ describe('[#2075 / K8a-9] Act 3 Group A3G2 real-1.13c-DLL parity fixes', () => {
       mkOracle('509900000000000000000000000001'),
       mkCap('509900000000000000000000000000'),
       3,
+      { legacyInFrameOnlyTrace: true },
     )
     expect(repUnknownBad.firstDivergence?.frame).toBe(3)
   })

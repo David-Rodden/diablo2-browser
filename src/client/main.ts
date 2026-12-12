@@ -116,6 +116,10 @@ import { HudManager } from './ui/hud-manager.ts'
 import { Minimap } from './ui/minimap.ts'
 import { clampMobileDevicePixelRatio, detectMobileTouchEnvironment } from './ui/touch-controls.ts'
 import {
+  attachMobileToolbarPill,
+  type MobileToolbarPillController,
+} from './toolbar/mobile-toolbar-pill.ts'
+import {
   installBrowserGestureGuard,
   type BrowserGestureGuardHandle,
 } from './input/browser-gesture-guard.ts'
@@ -509,15 +513,19 @@ export async function startPlayApp(options?: {
   }
   syncBodyHudLayoutAttr(initialSettings.hudLayoutMode)
 
+  let toolbarRef: Toolbar | null = null
+  let mobileToolbarPillRef: MobileToolbarPillController | null = null
+
   const syncStageViewportFit = (
     profileOrId?: ViewportProfile | typeof initialSettings.viewport,
   ): ViewportProfile => {
     const currentHudLayout = settingsStore.get().hudLayoutMode ?? 'auto'
+    const isMobileEnv = detectMobileTouchEnvironment(window)
     let effectiveProfileOrId = profileOrId ?? settingsStore.get().viewport
     if (
       profileOrId === undefined &&
       currentHudLayout !== 'classic' &&
-      detectMobileTouchEnvironment(window) &&
+      isMobileEnv &&
       typeof window !== 'undefined' &&
       window.innerWidth > window.innerHeight * 1.38
     ) {
@@ -534,6 +542,8 @@ export async function startPlayApp(options?: {
       glCanvas: viewCanvas,
       hudCanvas,
     })
+    toolbarRef?.setMobileEnvironment(isMobileEnv)
+    mobileToolbarPillRef?.syncViewport()
     sessionRef?.hudManager.touchControls.syncFromEnvironment(window)
     sessionRef?.hudManager.resize(profile.width, profile.height)
     sessionRef?.camera.resize(profile)
@@ -586,6 +596,13 @@ export async function startPlayApp(options?: {
       }),
     },
   })
+  toolbarRef = toolbar
+  if (!isChildSlot) {
+    mobileToolbarPillRef = attachMobileToolbarPill()
+    if (mobileToolbarPillRef) {
+      bootDisposers.push(() => mobileToolbarPillRef?.dispose())
+    }
+  }
 
   const initialCacheStatus = await registerAssetCache()
   toolbar.setAssetCacheUsageBytes(initialCacheStatus.usageBytes)

@@ -445,7 +445,9 @@ const PINNED_K6_RUNNER_FILES = [
   'tests/oracle/k6/k6-scenario-coverage-registry.test.ts',
   'tests/oracle/k6/va-trace-instrumentation.test.ts',
   'tests/oracle/k6-s2/replay-k6-wave4-scenarios.test.ts',
+  'tests/oracle/k6-s2c/replay-k6-s2c-scenarios.test.ts',
   'tests/oracle/k6-s3/replay-k6-wave9-scenarios.test.ts',
+  'tests/oracle/k6-s4/replay-k6-s4-scenarios.test.ts',
   'tests/oracle/milestone-scope-gates.test.ts',
 ]
 const NODE_BUILTIN_MODULES = new Set(builtinModules.filter((name) => !name.startsWith('_')))

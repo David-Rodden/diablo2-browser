@@ -98,6 +98,52 @@ let presetStackPtr = 0x7fd00000
 let presetRepairPoolPtr = 0x7fd20000
 const repairedPresetRooms = new WeakMap<Memory113c, Set<number>>()
 
+/**
+ * Optional opt-in Battle.net Pandemonium preset-anchor observer (`#2106`, Layer 3).
+ * Registered per-`Memory113c` ONLY when `enableBattleNetEvents === true` (default off).
+ */
+export type PandemoniumPresetAnchorObserver113c = (
+  m: Memory113c,
+  pGame: number,
+  pRoom: number,
+  levelId: number,
+  unitType: number,
+  classId: number,
+  x: number,
+  y: number,
+  externalL134ObjectCount?: number,
+) => void
+
+const pandemoniumPresetAnchorObservers = new WeakMap<Memory113c, PandemoniumPresetAnchorObserver113c>()
+
+export function registerPandemoniumPresetAnchorObserver113c(
+  m: Memory113c,
+  observer: PandemoniumPresetAnchorObserver113c | null,
+): void {
+  if (observer === null) {
+    pandemoniumPresetAnchorObservers.delete(m)
+  } else {
+    pandemoniumPresetAnchorObservers.set(m, observer)
+  }
+}
+
+function readPresetWorldCoords113c(
+  m: Memory113c,
+  pRoom: number,
+  pPreset: number,
+): readonly [number, number] {
+  const sp = presetStackPtr
+  presetStackPtr = (sp + 0x20) >>> 0
+  try {
+    DUNGEON_GetRoomCoordinates113c(m, pRoom, sp)
+    const x = ((m.u32((pPreset + PRESET_OFF_X) >>> 0) | 0) + (m.u32(sp) | 0)) | 0
+    const y = ((m.u32((pPreset + PRESET_OFF_Y) >>> 0) | 0) + (m.u32((sp + 4) >>> 0) | 0)) | 0
+    return [x, y] as const
+  } finally {
+    presetStackPtr = sp
+  }
+}
+
 function stepPresetSeed64_113c(seed: { lo: number; hi: number }): number {
   const prod = BigInt(seed.lo >>> 0) * 0x6ac690c5n + BigInt(seed.hi >>> 0)
   seed.lo = Number(prod & 0xffffffffn) >>> 0
@@ -526,6 +572,8 @@ export function ROOM_SpawnPresetUnits113c(
   repairSimPresetRoom245List113c(m, pRoom)
   const pFirst = DUNGEON_AcquireRoomExDT1Mask113c(m, pRoom) >>> 0
   const nLevelId = DUNGEON_GetLevelIdFromRoom113c(m, pRoom) | 0
+  const pandemoniumAnchorObs =
+    nLevelId >= 0x85 && nLevelId <= 0x88 ? pandemoniumPresetAnchorObservers.get(m) : undefined
   for (let pPreset = pFirst; pPreset !== 0; pPreset = m.u32((pPreset + PRESET_OFF_NEXT) >>> 0) >>> 0) {
     const nType = m.u32((pPreset + PRESET_OFF_TYPE) >>> 0) | 0
     if (nType === 1) continue
@@ -535,21 +583,39 @@ export function ROOM_SpawnPresetUnits113c(
       if (nType !== 2 || (nClassId() !== 0x10c && nClassId() !== 0x1a && nClassId() !== 0x10d)) {
         ROOM_SpawnPresetUnit113c(m, pGame, pRoom, pPreset, callees)
       }
-      if (nClassId() === 0x1a) DUNGEON_GetLevelIdFromRoom113c(m, pRoom)
+      if (nClassId() === 0x1a) {
+        DUNGEON_GetLevelIdFromRoom113c(m, pRoom)
+        if (pandemoniumAnchorObs !== undefined && nType === 2) {
+          const [ax, ay] = readPresetWorldCoords113c(m, pRoom, pPreset)
+          pandemoniumAnchorObs(m, pGame, pRoom, 0x88, 2, 0x1a, ax, ay)
+        }
+      }
     } else if (nLevelId === 0x85 || nLevelId === 0x87) {
-      if (nType === 2 && nClassId() === 0x18d) continue
+      if (nType === 2 && nClassId() === 0x18d) {
+        if (pandemoniumAnchorObs !== undefined) {
+          const [ax, ay] = readPresetWorldCoords113c(m, pRoom, pPreset)
+          pandemoniumAnchorObs(m, pGame, pRoom, nLevelId, 2, 0x18d, ax, ay)
+        }
+        continue
+      }
       ROOM_SpawnPresetUnit113c(m, pGame, pRoom, pPreset, callees)
     } else if (nLevelId === 0x86) {
       if (nType !== 2) {
         ROOM_SpawnPresetUnit113c(m, pGame, pRoom, pPreset, callees)
         continue
       }
-      if (nClassId() === 0x192) continue
+      const cls86 = nClassId()
+      if (cls86 === 0x192) continue
       const pCounter = (pGame + GAME_OFF_PRESET_COUNTER_86) >>> 0
       const cnt = ((m.u32(pCounter) | 0) + 1) >>> 0
       m.setU32(pCounter, cnt)
       const target = ((m.u32((pGame + GAME_OFF_7C) >>> 0) >>> 0) % 3) + 3
-      if (cnt !== target) ROOM_SpawnPresetUnit113c(m, pGame, pRoom, pPreset, callees)
+      if (cnt !== target) {
+        ROOM_SpawnPresetUnit113c(m, pGame, pRoom, pPreset, callees)
+      } else if (pandemoniumAnchorObs !== undefined) {
+        const [ax, ay] = readPresetWorldCoords113c(m, pRoom, pPreset)
+        pandemoniumAnchorObs(m, pGame, pRoom, 0x86, 2, cls86, ax, ay, cnt)
+      }
     } else {
       ROOM_SpawnPresetUnit113c(m, pGame, pRoom, pPreset, callees)
     }

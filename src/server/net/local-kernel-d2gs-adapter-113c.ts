@@ -11,6 +11,7 @@
  * - Imports `src/netproto/index.ts` and `src/d2kern-113c/**` one-way (leaving `src/d2kern-113c/**` 100% pure).
  */
 
+import { hasLoadedU32_113c } from '../../d2kern-113c/common/fog-linker-113c.ts'
 import { DATATBLS_CheckMonStats2FlagInline113c } from '../../d2kern-113c/common/inline-helpers.ts'
 import {
   SKILLS_GetLeftSkillFromSkillList113c,
@@ -143,6 +144,7 @@ export interface LocalKernelD2gsAdapterOptions113c {
   readonly charClass?: CharClassId | CharClassCode113c | number | string | undefined
   readonly level?: number | undefined
   readonly difficulty?: 0 | 1 | 2 | undefined
+  readonly gameType?: 0 | 1 | 2 | 3 | undefined
   readonly mapSeed?: number | undefined
   readonly seed?: number | undefined
   readonly areaId?: number | undefined
@@ -196,6 +198,7 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
   private playersXValue: number
   private accumMs = 0
   private savedD2sBytes: Uint8Array | undefined
+  private readonly unsubBeforeClientFree: () => void
   /** `#2037` play recorder attached at construction, or `null` when this game is not recorded. */
   readonly playRecorder: LocalKernelPlayRecorderSink113c | null
   /** Area bootstrap resolver this game was booted with (needed to replay a recording of it). */
@@ -392,9 +395,12 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
       initSeed: this.mapSeed,
       objectSeed: ((this.mapSeed ^ 0x9e3779b9) >>> 0) || 1,
       difficulty: this.difficulty,
+      ...(options.gameType !== undefined ? { gameType: options.gameType } : {}),
       expansion: isExpansion,
       hardcore: isHardcore,
       ladder: isLadder,
+      initialStatusFlags: statusFlags,
+      initialProgression: parsedD2s !== null ? parsedD2s.progression : 0,
       act: actIdx,
       areaId: targetAreaId,
       roomSubtileX: roomSubX,
@@ -535,6 +541,14 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
     this.serverStream = connected.serverStream
     this.handle = connected.handle
     this.playerUnitId = connected.handle.getPlayerUnitId()
+    // Matches `D2Game:0x6FC4D114 -> 0x6FC6B835..0x6FC6B847 -> 0x6FC4C910`: capture the live
+    // character `.d2s` snapshot right before `0x6FC6B7F0` unlinks `pClient` and frees `pPlayer`
+    // (e.g. Hardcore `C2S 0x41` permadeath disconnect after party corpse looting).
+    this.unsubBeforeClientFree = this.bridge.onBeforeClientFree((clientId) => {
+      if (clientId === this.handle.clientId && !this.closed) {
+        this.exportD2s()
+      }
+    })
 
     this.d2gsAdapter.onClose((reason) => {
       if (!this.closed) {
@@ -562,6 +576,9 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
       })
       playRecorder.markHandshakeComplete()
     }
+    // The `D2gsSession` logon exchange (`0x68`, `0x6B` and its logon ping) is over: from here on
+    // Queue 0 packets are dispatched per tick, as `D2Game.#10040` does.
+    this.bridge.markClientLogonComplete(this.handle.clientId)
   }
 
   get playerId(): number {
@@ -697,15 +714,31 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
     if (this.savedD2sBytes !== undefined && this.closed) {
       return this.savedD2sBytes
     }
-    const pPlayer = this.handle.getPlayerPtr()
+    const rawPlayer = this.handle.getPlayerPtr()
     const pClient = this.handle.pClient >>> 0
+    const pGame = this.bridge.pGame >>> 0
     const m = this.bridge.m
+    // Guard against post-disconnect export (e.g. Hardcore `C2S 0x41` permadeath disconnect via
+    // `CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c` unlinks `pClient` from `pGame+0x88`
+    // and frees `pPlayer` after saving at `0x6FC6B835..0x6FC6B847`).
+    const clientLinked = pClient === 0 || pGame === 0 || this.bridge.isClientLinkedInGame(pClient)
+    const pPlayer =
+      clientLinked &&
+      rawPlayer !== 0 &&
+      hasLoadedU32_113c(m, rawPlayer) &&
+      (m.u32(rawPlayer) >>> 0) === 0
+        ? rawPlayer
+        : 0
+    if (this.savedD2sBytes !== undefined && pPlayer === 0) {
+      return this.savedD2sBytes
+    }
     const fallbackBase = getCharStatsBaseFromBin113c(this.charClass)
 
     const readStat = (statId: number, fallback: number): number =>
       pPlayer !== 0 ? STATLIST_GetUnitBaseStat113c(m, pPlayer, statId, 0) | 0 : fallback
 
     const base = this.baseD2sParsed
+    const baseAttr = base !== null ? base.attributes : null
 
     let liveLeftSkill = base !== null && base.leftSkill !== undefined ? base.leftSkill : 0
     let liveRightSkill = base !== null && base.rightSkill !== undefined ? base.rightSkill : 0
@@ -797,7 +830,10 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
       liveDifficultyLocation[this.difficulty] = 0x80 | (liveAct & 0x07)
     }
 
-    const swapState = this.bridge.getPlayerWeaponSwapState(this.handle.clientId)
+    const swapState =
+      pPlayer !== 0
+        ? this.bridge.getPlayerWeaponSwapState(this.handle.clientId)
+        : { activeWeapon: 0 as const, altLeftSkill: 0, altRightSkill: 0 }
     const liveItems =
       pPlayer !== 0
         ? this.bridge.getPlayerOwnedItems(this.handle.clientId)
@@ -816,13 +852,29 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
           ? base.ironGolem
           : null
 
+    // Read live `wClientFlags` (`pClient + 0x0A`) and OR `pGame + 0x70` (expansion `0x20`) /
+    // `pGame + 0x74` (ladder `0x40`), matching `PLAYERSAVE_WriteSaveHeader335_6FD0C470_113c`
+    // (`D2Game:0x6FD0C53A..0x6FD0C55E`).
+    let liveFlags16 =
+      pClient !== 0
+        ? m.u16((pClient + 0x0a) >>> 0) & 0xffff
+        : (((base !== null ? base.statusFlags : 0x20) & 0xff) |
+            (((base !== null ? base.progression : 0) & 0x1f) << 8)) &
+          0xffff
+    if (this.bridge.pGame !== 0) {
+      if (m.u32((this.bridge.pGame + 0x70) >>> 0) !== 0) liveFlags16 |= 0x20
+      if (m.u32((this.bridge.pGame + 0x74) >>> 0) !== 0) liveFlags16 |= 0x40
+    }
+    const liveStatusFlags = liveFlags16 & 0xff
+    const liveProgression = (liveFlags16 >>> 8) & 0x1f
+
     const bytes = writeD2sSave113c(
       {
         name: this.charName,
         classId: this.charClass,
         level: Math.max(1, readStat(12, base !== null ? base.level : 1)),
-        statusFlags: base !== null ? base.statusFlags : 0x20,
-        progression: base !== null ? base.progression : 0,
+        statusFlags: liveStatusFlags,
+        progression: liveProgression,
         activeWeapon: pPlayer !== 0 ? swapState.activeWeapon : (base !== null ? base.activeWeapon : 0),
         timestampSec: base !== null ? base.timestampSec : 0,
         ...(base !== null ? { createdTimestamp: base.createdTimestamp } : {}),
@@ -864,34 +916,71 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
               ? base.npcIntro
               : createDefaultNpcIntroData(),
         attributes: {
-          strength: readStat(0, fallbackBase.strength),
-          energy: readStat(1, fallbackBase.energy),
-          dexterity: readStat(2, fallbackBase.dexterity),
-          vitality: readStat(3, fallbackBase.vitality),
-          statPts: Math.max(0, readStat(4, 0)),
-          newSkills: Math.max(0, readStat(5, 0)),
+          strength: readStat(0, baseAttr !== null ? baseAttr.strength : fallbackBase.strength),
+          energy: readStat(1, baseAttr !== null ? baseAttr.energy : fallbackBase.energy),
+          dexterity: readStat(2, baseAttr !== null ? baseAttr.dexterity : fallbackBase.dexterity),
+          vitality: readStat(3, baseAttr !== null ? baseAttr.vitality : fallbackBase.vitality),
+          statPts: Math.max(0, readStat(4, baseAttr !== null ? baseAttr.statPts : 0)),
+          newSkills: Math.max(
+            0,
+            readStat(
+              5,
+              baseAttr !== null
+                ? baseAttr.newSkills !== undefined
+                  ? baseAttr.newSkills
+                  : baseAttr.skillPts
+                : 0,
+            ),
+          ),
           hitpointsFixed: Math.max(
             FIXED_ONE_113C,
-            readStat(6, fallbackBase.baseLife * FIXED_ONE_113C),
+            readStat(
+              6,
+              baseAttr !== null ? baseAttr.hitpointsFixed : fallbackBase.baseLife * FIXED_ONE_113C,
+            ),
           ),
           maxHpFixed: Math.max(
             FIXED_ONE_113C,
-            readStat(7, fallbackBase.baseLife * FIXED_ONE_113C),
+            readStat(
+              7,
+              baseAttr !== null ? baseAttr.maxHpFixed : fallbackBase.baseLife * FIXED_ONE_113C,
+            ),
           ),
-          manaFixed: Math.max(0, readStat(8, fallbackBase.baseMana * FIXED_ONE_113C)),
-          maxManaFixed: Math.max(0, readStat(9, fallbackBase.baseMana * FIXED_ONE_113C)),
+          manaFixed: Math.max(
+            0,
+            readStat(
+              8,
+              baseAttr !== null ? baseAttr.manaFixed : fallbackBase.baseMana * FIXED_ONE_113C,
+            ),
+          ),
+          maxManaFixed: Math.max(
+            0,
+            readStat(
+              9,
+              baseAttr !== null ? baseAttr.maxManaFixed : fallbackBase.baseMana * FIXED_ONE_113C,
+            ),
+          ),
           staminaFixed: Math.max(
             0,
-            readStat(10, fallbackBase.stamina * FIXED_ONE_113C),
+            readStat(
+              10,
+              baseAttr !== null ? baseAttr.staminaFixed : fallbackBase.stamina * FIXED_ONE_113C,
+            ),
           ),
           maxStaminaFixed: Math.max(
             0,
-            readStat(11, fallbackBase.stamina * FIXED_ONE_113C),
+            readStat(
+              11,
+              baseAttr !== null ? baseAttr.maxStaminaFixed : fallbackBase.stamina * FIXED_ONE_113C,
+            ),
           ),
-          level: Math.max(1, readStat(12, 1)),
-          experience: Math.max(0, readStat(13, 0)),
-          gold: Math.max(0, readStat(14, 0)),
-          goldBank: Math.max(0, readStat(15, 0)),
+          level: Math.max(
+            1,
+            readStat(12, baseAttr !== null ? baseAttr.level : base !== null ? base.level : 1),
+          ),
+          experience: Math.max(0, readStat(13, baseAttr !== null ? baseAttr.experience : 0)),
+          gold: Math.max(0, readStat(14, baseAttr !== null ? baseAttr.gold : 0)),
+          goldBank: Math.max(0, readStat(15, baseAttr !== null ? baseAttr.goldBank : 0)),
         },
         skills: liveSkills,
         items: liveItems,
@@ -927,8 +1016,12 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
       }
     } finally {
       this.closed = true
+      this.unsubBeforeClientFree()
       this.accumMs = 0
       this.d2gsAdapter.leave()
+      // No further tick will run: dispatch the queued `0x69 LeaveGame` with a frame-less pump (as
+      // the paused path does) so the kernel still unlinks the client and answers `0x06`.
+      this.bridge.pumpInboundQueues()
       this.handle.close()
       this.closeEmitter.emit({ kind: 'local' })
     }

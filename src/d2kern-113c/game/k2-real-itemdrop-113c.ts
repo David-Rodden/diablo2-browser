@@ -2414,7 +2414,7 @@ export function ITEMS_DropMonsterTreasure_6FC32D60_113c(
   wTcId: number,
   nForcedQuality = 0,
   nDropIlvl = 1,
-  bNoUpgrade = 0,
+  bSkipNoDrop = 0,
   ppOutItems = 0,
   pnItemsDropped = 0,
   nMaxDrops = 6,
@@ -2425,11 +2425,13 @@ export function ITEMS_DropMonsterTreasure_6FC32D60_113c(
   if (game === 0 || mon === 0 || (wTcId & 0xffff) === 0) return 0
   if (!isSgptDataTablesLoaded113c(m)) return 0
 
+  // D2Game:0x6FC32D60..0x6FC32DA3: in Expansion Nightmare/Hell, monster TCs upgrade to stat 12
+  // (mlvl) unless MonStats+0x0C bit 2 (boss) or bit 6 (primeevil) is set; arg5 (bSkipNoDrop) is
+  // NOT checked here — it is forwarded verbatim to 0x6FC32380 (0x6FC32DB5..0x6FC32DDB).
   let lookupLvl = 0
   if (
     m.u32((game + 0x70) >>> 0) !== 0 &&
     m.u8((game + 0x6d) >>> 0) > 0 &&
-    bNoUpgrade === 0 &&
     m.u32(mon) === 1
   ) {
     const pMonStats = MONSTATS_GetRecordPtr113c(m, m.u32((mon + 0x04) >>> 0) | 0) >>> 0
@@ -2459,7 +2461,7 @@ export function ITEMS_DropMonsterTreasure_6FC32D60_113c(
     pTc,
     nForcedQuality,
     nDropIlvl,
-    0,
+    bSkipNoDrop,
     ppOutItems,
     pnItemsDropped,
     nMaxDrops,
@@ -2607,6 +2609,16 @@ export function MONSTER_DropDeathItems_6FC95900_113c(
  *
  * @va D2Game:0x6FC32EE0 (666B)
  */
+let k2ConsumeDualHandWeaponQtyHook:
+  | ((m: Memory113c, pGame: number, pPlayer: number) => void)
+  | undefined
+
+export function setItemDropConsumeDualHandWeaponHook113c(
+  fn: ((m: Memory113c, pGame: number, pPlayer: number) => void) | undefined,
+): void {
+  k2ConsumeDualHandWeaponQtyHook = fn
+}
+
 export function ITEMS_ApplyItemDurabilityLoss_6FC32EE0_113c(
   m: Memory113c,
   pGame: number,
@@ -2668,7 +2680,9 @@ export function ITEMS_ApplyItemDurabilityLoss_6FC32EE0_113c(
     return 1
   }
 
-  if (isWeapon === 0 || ITEMS_CheckCommandFlags113c(m, item, 0x100) === 0) {
+  // D2Game:0x6FC32FD8..0x6FC3300A: break only when non-weapon (`isWeapon == 0`) AND not already broken
+  // (`ITEMFLAG_BROKEN = 0x100`, D2Common.#10202). Weapons and already-broken armor fall through to `0x6FC3300C`.
+  if (isWeapon === 0 && ITEMS_CheckCommandFlags113c(m, item, 0x100) === 0) {
     if (game !== 0 && owner !== 0) {
       ITEMS_BreakEquippedItemAtZeroDurability_6FCF5740_113c(m, item, owner, game)
     } else {
@@ -2677,24 +2691,43 @@ export function ITEMS_ApplyItemDurabilityLoss_6FC32EE0_113c(
     return 1
   }
 
+  let pClient = 0
+  if (owner !== 0 && m.u32(owner) === 0) {
+    const pPlrData = UNITS_GetPlayerData113c(m, owner) >>> 0
+    if (pPlrData !== 0) pClient = m.u32((pPlrData + 0x9c) >>> 0) >>> 0
+  }
+
+  // D2Game:0x6FC3300C..0x6FC33174:
   if ((ITEMS_GetItemFormat113c(m, item) & 0xffff) >= 1) {
     const curQty = STATLIST_GetUnitStat113c(m, item, 0x46, 0) | 0
     if (curQty > 1) {
       const nextQty = (curQty - 1) | 0
       STATLIST_SetUnitStat113c(m, item, 0x46, nextQty, 0)
-      let pClient = 0
-      if (owner !== 0 && m.u32(owner) === 0) {
-        const pPlrData = UNITS_GetPlayerData113c(m, owner) >>> 0
-        if (pPlrData !== 0) pClient = m.u32((pPlrData + 0x9c) >>> 0) >>> 0
-      }
       NET_SendPacket0x3E_ItemStatBitStream113c(m, item, 0, pClient, 1, 0x46, nextQty)
       const resetDur = STATLIST_GetMaxDurabilityFromUnit113c(m, item) | 0
       STATLIST_SetUnitStat113c(m, item, 0x48, resetDur, 0)
       NET_SendPacket0x3E_ItemStatBitStream113c(m, item, 0, pClient, 1, 0x48, resetDur)
-      return 1
+    } else {
+      // 0x6FC330B4..0x6FC33120: zero durability & quantity with 0x3E updates (`0x48 -> 0`, `0x46 -> curQty`),
+      // then invoke `PLAYER_ConsumeDualHandWeaponQuantity_6FC99100`.
+      STATLIST_SetUnitStat113c(m, item, 0x48, 0, 0)
+      NET_SendPacket0x3E_ItemStatBitStream113c(m, item, 0, pClient, 1, 0x48, 0)
+      STATLIST_SetUnitStat113c(m, item, 0x46, 0, 0)
+      NET_SendPacket0x3E_ItemStatBitStream113c(m, item, 0, pClient, 1, 0x46, curQty)
+      if (game !== 0 && owner !== 0 && k2ConsumeDualHandWeaponQtyHook !== undefined) {
+        k2ConsumeDualHandWeaponQtyHook(m, game, owner)
+      }
     }
+    // 0x6FC33125..0x6FC3313B: schedule replenish event when `ITEMS_GetTotalMaxStack(item) > 0`.
+    if (game !== 0 && (ITEMS_GetTotalMaxStack113c(m, item) | 0) > 0) {
+      ITEMS_ScheduleReplenishDurabilityEvent_6FC2EA70_113c(m, game, item)
+    }
+    return 1
   }
+
+  // 0x6FC33141..0x6FC33174: `itemFormat < 1` -> zero durability & send `S2C 0x3E(0x48, 0)`.
   STATLIST_SetUnitStat113c(m, item, 0x48, 0, 0)
+  NET_SendPacket0x3E_ItemStatBitStream113c(m, item, 0, pClient, 1, 0x48, 0)
   return 1
 }
 

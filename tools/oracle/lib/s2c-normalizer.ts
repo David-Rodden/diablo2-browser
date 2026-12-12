@@ -15,10 +15,10 @@
 const HEX_BYTE_RE = /^[0-9a-f]{2}$/
 
 /**
- * Lowercases an S2C packet hex string and zeroes only disassembly-proven uninitialized MSVC stack
- * padding bytes across all 7 proven v1.13c S2C opcodes (`0x21`, `0x22`, `0x2605`, `0x27`, `0x2A`,
- * `0x50`, `0x82`). Malformed lengths, non-hex count bytes, and unproven subtypes are returned
- * untouched (lowercased only) so defects are never masked.
+ * Lowercases an S2C packet hex string and zeroes only disassembly-proven uninitialized stack
+ * padding bytes across the 8 proven v1.13c S2C opcodes (`0x21`, `0x22`, `0x2605`, `0x27`, `0x2A`,
+ * `0x50`, `0x58`, `0x82`). Malformed lengths, non-hex count bytes, and unproven subtypes are
+ * returned untouched (lowercased only) so defects are never masked.
  */
 export function normalizeS2cPacket113c(hex: string): string {
   const lower = hex.toLowerCase()
@@ -53,6 +53,15 @@ export function normalizeS2cPacket113c(hex: string): string {
   //    (`kb/network/d2game-s2c-26-overhead-chat-padding-6fc9acb0-113c.md`).
   if (lower.length >= 24 && (lower.length & 1) === 0 && lower.startsWith('2605')) {
     return `${lower.slice(0, 16)}0000${lower.slice(20)}`
+  }
+
+  // 4b. S2C 0x26 type 0x06 (`WhisperEcho`, >= 12B = even length >= 24 hex chars): `D2Game:0x6FCEDE9B`
+  //     -> `0x6FCAB470` builds the whisper-echo `D2GSPacketSrv26` on stack at `[esp+0x288]` without
+  //     zeroing it and never writes byte `+9` (`[esp+0x291]`), leaking raw stack residue;
+  //     `D2Client:0x6FB5F9F0 -> 0x6FB2F780` never reads `[ebp+0x09]` on `nChatType == 6`
+  //     (`kb/network/d2game-multiclient-parity-fixes-113c.md`).
+  if (lower.length >= 24 && (lower.length & 1) === 0 && lower.startsWith('2606')) {
+    return `${lower.slice(0, 18)}00${lower.slice(20)}`
   }
 
   // 5. S2C 0x27 (`NPCInfo`, 40B = 80 hex chars): `D2Game:0x6FC68BA0` / `0x6FC54B80` leave alignment
@@ -110,6 +119,32 @@ export function normalizeS2cPacket113c(hex: string): string {
     }
     if (qType === '1700') {
       return `${lower.slice(0, 6)}${'00'.repeat(12)}`
+    }
+  }
+
+  // S2C 0x16 (`D2Game:0x6FCAA2A0`, `9 * nCount + 13` bytes) is deliberately NOT masked: its 9
+  // trailing bytes are never written by the builder, but the packet is built in place inside a
+  // client packet chunk that `0x6FCAA3E0` zero-fills (`0x6FCAA442..0x6FCAA44B`, `rep stos` over all
+  // `0x208` bytes) on both acquisition paths (free-list pop `0x6FCAA41A` and fresh allocation
+  // `0x6FCAA43B`), so the tail is deterministically zero and compared strictly
+  // (`kb/network/d2game-out-of-frame-s2c-sendupdates-113c.md` section 2).
+
+  // 8. S2C 0x58 (`OpenUiBox`, 7B = 14 hex chars): `D2Game:0x6FCAAB20` callers for `uiType`
+  //    `0x00`, `0x01`, `0x04`, `0x06`, `0x07` never write byte `+6` (`0x6FC8A8CE`, `0x6FCE6373`,
+  //    `0x6FC8E8CE`, `0x6FC8E7B1`, `0x6FCE043F`, `0x6FCE0955`, etc.), and `D2Client:0x6FB50250`
+  //    never reads `[esi+6]` on those subtypes. `uiType == 0x05` (`0x6FC8E820` / `0x6FB5029E`)
+  //    writes and reads byte `+6` and stays strictly unmasked
+  //    (`kb/network/d2game-s2c-58-open-ui-padding-6fcaab20-113c.md`).
+  if (lower.length === 14 && lower.startsWith('58')) {
+    const uiType = lower.slice(10, 12)
+    if (
+      uiType === '00' ||
+      uiType === '01' ||
+      uiType === '04' ||
+      uiType === '06' ||
+      uiType === '07'
+    ) {
+      return `${lower.slice(0, 12)}00`
     }
   }
 

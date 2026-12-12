@@ -37,6 +37,23 @@ export interface PlayRecordingInit113c {
   readonly d2s: Uint8Array
 }
 
+export interface PlayRecordedClientSpec113c {
+  /** Deterministic `dwClientId` (`1..8`). Client `1` is the host/creator (`joinFrame = 2`). */
+  readonly clientId: number
+  /** Distinct character name in `D2Game.dll`. */
+  readonly charName: string
+  /** Character class ID (`0..6`). */
+  readonly charClass: number
+  /** Starting area ID (`1..136`). */
+  readonly areaId: number
+  /** DLL frame on which the client joins (`2` for Client 1; `>= 3` for Client `2..8`). */
+  readonly joinFrame: number
+  /** Repository-relative or bundle-relative `.d2s` filename. */
+  readonly save: string
+  /** Initial `.d2s` bytes encoded as base64. */
+  readonly d2sBase64: string
+}
+
 export interface PlayRecordedInput113c {
   /** `D2gsKernelBridge113c.frame` when the packet was enqueued (dispatched while `dwGameFrame === frame`). */
   readonly frame: number
@@ -44,11 +61,26 @@ export interface PlayRecordedInput113c {
   readonly queue: 0 | 1
   /** Raw C2S packet bytes, lowercase hex. */
   readonly c2s: string
+  /** Optional target `dwClientId` (`1..8`, default `1`) for multi-client (`2+` player) recordings. */
+  readonly clientId?: number | undefined
   /**
    * Present (`true`) when the game was paused at enqueue time: the packet was dispatched by a
    * frame-less inbound pump (`pumpInboundQueues`) instead of the next frame step.
    */
   readonly paused?: true | undefined
+}
+
+import {
+  MAX_ORACLE_SPAWN_MONSTERS_113C,
+  MAX_ORACLE_SPAWN_PORTALS_113C,
+  type OracleSpawnMonsterSpec113c,
+  type OracleSpawnPortalSpec113c,
+} from '../../d2kern-113c/game/pandemonium-world-event-113c.ts'
+export {
+  MAX_ORACLE_SPAWN_MONSTERS_113C,
+  MAX_ORACLE_SPAWN_PORTALS_113C,
+  type OracleSpawnMonsterSpec113c,
+  type OracleSpawnPortalSpec113c,
 }
 
 export interface PlayRecordingScenario113c {
@@ -62,6 +94,14 @@ export interface PlayRecordingScenario113c {
   readonly areaId: number
   readonly charClass: number
   readonly charName: string
+  /** Optional 1.13c `D2GameStrc.bGameType` (`pGame + 0x6A`; omitted = `3` SP, `2` = Open TCP/IP MP). */
+  readonly gameType?: 0 | 1 | 2 | 3 | undefined
+  /** Optional multi-client roster (`2..8` players). Omitted for single-client recordings. */
+  readonly clients?: readonly PlayRecordedClientSpec113c[] | undefined
+  /** Optional deterministic `D2Game:0x6FCC24C0` portal spawn directives (`#2106`, OOF build only). */
+  readonly oracleSpawnPortal?: readonly OracleSpawnPortalSpec113c[] | undefined
+  /** Optional deterministic `D2Game:0x6FD0EF10` monster spawn directives (`#2106`, OOF build only). */
+  readonly oracleSpawnMonster?: readonly OracleSpawnMonsterSpec113c[] | undefined
   /** Kernel frame at export time (number of frames stepped since boot). */
   readonly frames: number
   /** Post-handshake C2S inputs, in arrival order. */
@@ -76,8 +116,15 @@ export interface PlayRecordingBundle113c {
   readonly scenario: PlayRecordingScenario113c
   /** Initial `.d2s` bytes, base64. */
   readonly d2sBase64: string
-  /** `d2cap-v1` JSONL text (header line + one record per packet). */
+  /** `d2cap-v1` JSONL text (header line + one record per packet; Client 1 in multi-client bundles). */
   readonly d2cap: string
+  /** Optional per-client `d2cap-v1` JSONL streams keyed by `String(clientId)` (`"1"`, `"2"`, ...) for multi-client bundles. */
+  readonly d2capByClient?: Readonly<Record<string, string>> | undefined
+}
+
+/** `true` iff `bundle` is a multi-client (`2+` players) recording bundle. */
+export function isMultiClientPlayBundle113c(bundle: PlayRecordingBundle113c): boolean {
+  return Array.isArray(bundle.scenario.clients) && bundle.scenario.clients.length > 1
 }
 
 export interface PlayRecordingExportOptions113c {
@@ -88,6 +135,10 @@ export interface PlayRecordingExportOptions113c {
   readonly createdAt?: string | undefined
   /** Kernel frame at export time. */
   readonly frames: number
+  /** Optional deterministic `0x6FCC24C0` portal spawn directives to embed in the scenario. */
+  readonly oracleSpawnPortal?: readonly OracleSpawnPortalSpec113c[] | undefined
+  /** Optional deterministic `0x6FD0EF10` monster spawn directives to embed in the scenario. */
+  readonly oracleSpawnMonster?: readonly OracleSpawnMonsterSpec113c[] | undefined
 }
 
 const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
@@ -254,6 +305,12 @@ export class PlayRecorder113c implements PacketTap {
         areaId: init.areaId,
         charClass: init.charClass,
         charName: init.charName,
+        ...(options.oracleSpawnPortal !== undefined && options.oracleSpawnPortal.length > 0
+          ? { oracleSpawnPortal: options.oracleSpawnPortal.map((p) => ({ ...p })) }
+          : {}),
+        ...(options.oracleSpawnMonster !== undefined && options.oracleSpawnMonster.length > 0
+          ? { oracleSpawnMonster: options.oracleSpawnMonster.map((m) => ({ ...m })) }
+          : {}),
         frames: options.frames >>> 0,
         inputs: this.inputs.slice(),
         handshakeInputs: this.handshakeInputs.slice(),
@@ -312,6 +369,78 @@ export function parsePlayRecordingBundle113c(value: unknown): PlayRecordingBundl
   if (typeof sc.charName !== 'string' || typeof sc.name !== 'string') {
     throw new Error('Play recording scenario has invalid charName / name')
   }
+  if (
+    sc.gameType !== undefined &&
+    sc.gameType !== 0 &&
+    sc.gameType !== 1 &&
+    sc.gameType !== 2 &&
+    sc.gameType !== 3
+  ) {
+    throw new Error('Play recording scenario has invalid gameType')
+  }
+  const allowedClientIds = new Set<number>([1])
+  if (sc.clients !== undefined) {
+    if (!Array.isArray(sc.clients) || sc.clients.length < 2 || sc.clients.length > 8) {
+      throw new Error('Play recording scenario clients must be an array of 2..8 entries')
+    }
+    const seenIds = new Set<number>()
+    const seenNames = new Set<string>()
+    for (let i = 0; i < sc.clients.length; i++) {
+      const cl = sc.clients[i] as Record<string, unknown>
+      if (
+        typeof cl !== 'object' ||
+        cl === null ||
+        !isU32(cl.clientId) ||
+        cl.clientId < 1 ||
+        cl.clientId > 8 ||
+        typeof cl.charName !== 'string' ||
+        cl.charName.length === 0 ||
+        !isU32(cl.charClass) ||
+        cl.charClass > 6 ||
+        !isU32(cl.areaId) ||
+        cl.areaId < 1 ||
+        cl.areaId > 136 ||
+        !isU32(cl.joinFrame) ||
+        typeof cl.save !== 'string' ||
+        cl.save.length === 0 ||
+        typeof cl.d2sBase64 !== 'string' ||
+        cl.d2sBase64.length === 0
+      ) {
+        throw new Error(`Play recording scenario clients[${i}] is malformed`)
+      }
+      if (cl.clientId === 1 && cl.joinFrame !== 2) {
+        throw new Error(`Play recording scenario clients[${i}] clientId=1 must have joinFrame=2`)
+      }
+      if (cl.clientId > 1 && cl.joinFrame < 3) {
+        throw new Error(
+          `Play recording scenario clients[${i}] clientId=${cl.clientId} must have joinFrame>=3`,
+        )
+      }
+      if (seenIds.has(cl.clientId)) {
+        throw new Error(`Play recording scenario clients[${i}] duplicates clientId=${cl.clientId}`)
+      }
+      const lowerName = cl.charName.toLowerCase()
+      if (seenNames.has(lowerName)) {
+        throw new Error(`Play recording scenario clients[${i}] duplicates charName=${cl.charName}`)
+      }
+      seenIds.add(cl.clientId)
+      seenNames.add(lowerName)
+      allowedClientIds.add(cl.clientId)
+    }
+    if (!seenIds.has(1)) {
+      throw new Error('Play recording scenario clients must include clientId=1')
+    }
+  }
+  if (v.d2capByClient !== undefined) {
+    if (typeof v.d2capByClient !== 'object' || v.d2capByClient === null || Array.isArray(v.d2capByClient)) {
+      throw new Error('Play recording bundle d2capByClient must be a record of string -> string')
+    }
+    for (const [key, val] of Object.entries(v.d2capByClient as Record<string, unknown>)) {
+      if (!/^[1-8]$/.test(key) || typeof val !== 'string') {
+        throw new Error(`Play recording bundle d2capByClient[${JSON.stringify(key)}] is malformed`)
+      }
+    }
+  }
   const checkInputs = (list: unknown, label: string): void => {
     if (!Array.isArray(list)) throw new Error(`Play recording scenario ${label} is not an array`)
     let prev = 0
@@ -326,6 +455,7 @@ export function parsePlayRecordingBundle113c(value: unknown): PlayRecordingBundl
         it.c2s.length === 0 ||
         it.c2s.length % 2 !== 0 ||
         !/^[0-9a-f]+$/.test(it.c2s) ||
+        (it.clientId !== undefined && (!isU32(it.clientId) || !allowedClientIds.has(it.clientId))) ||
         (it.paused !== undefined && it.paused !== true)
       ) {
         throw new Error(`Play recording scenario ${label}[${i}] is malformed`)
@@ -338,5 +468,81 @@ export function parsePlayRecordingBundle113c(value: unknown): PlayRecordingBundl
   }
   checkInputs(sc.inputs, 'inputs')
   checkInputs(sc.handshakeInputs, 'handshakeInputs')
+  const isIntInRange = (n: unknown, lo: number, hi: number): n is number =>
+    typeof n === 'number' && Number.isInteger(n) && n >= lo && n <= hi
+  const allowedPortalKeys = new Set([
+    'frame',
+    'destLevel',
+    'dx',
+    'dy',
+    'portalClass',
+    'directCoords',
+  ])
+  const allowedMonsterKeys = new Set(['frame', 'classId', 'dx', 'dy', 'maxRadius', 'flags'])
+  if (sc.oracleSpawnPortal !== undefined) {
+    if (
+      !Array.isArray(sc.oracleSpawnPortal) ||
+      sc.oracleSpawnPortal.length > MAX_ORACLE_SPAWN_PORTALS_113C
+    ) {
+      throw new Error(
+        `Play recording scenario oracleSpawnPortal must be an array of at most ${MAX_ORACLE_SPAWN_PORTALS_113C} entries`,
+      )
+    }
+    let prev = 2
+    for (let i = 0; i < sc.oracleSpawnPortal.length; i++) {
+      const sp = sc.oracleSpawnPortal[i] as Record<string, unknown>
+      if (
+        typeof sp !== 'object' ||
+        sp === null ||
+        Array.isArray(sp) ||
+        !Object.keys(sp).every((k) => allowedPortalKeys.has(k)) ||
+        !isIntInRange(sp.frame, 2, 0x7ffffffe) ||
+        !isIntInRange(sp.destLevel, 1, 136) ||
+        (sp.dx !== undefined && !isIntInRange(sp.dx, -256, 256)) ||
+        (sp.dy !== undefined && !isIntInRange(sp.dy, -256, 256)) ||
+        (sp.portalClass !== undefined && sp.portalClass !== 0x3b && sp.portalClass !== 0x3c) ||
+        (sp.directCoords !== undefined && sp.directCoords !== 0 && sp.directCoords !== 1)
+      ) {
+        throw new Error(`Play recording scenario oracleSpawnPortal[${i}] is malformed`)
+      }
+      if (sp.frame < prev) {
+        throw new Error(`Play recording scenario oracleSpawnPortal[${i}] frame goes backwards`)
+      }
+      prev = sp.frame
+    }
+  }
+  if (sc.oracleSpawnMonster !== undefined) {
+    if (
+      !Array.isArray(sc.oracleSpawnMonster) ||
+      sc.oracleSpawnMonster.length > MAX_ORACLE_SPAWN_MONSTERS_113C
+    ) {
+      throw new Error(
+        `Play recording scenario oracleSpawnMonster must be an array of at most ${MAX_ORACLE_SPAWN_MONSTERS_113C} entries`,
+      )
+    }
+    let prev = 2
+    for (let i = 0; i < sc.oracleSpawnMonster.length; i++) {
+      const sm = sc.oracleSpawnMonster[i] as Record<string, unknown>
+      if (
+        typeof sm !== 'object' ||
+        sm === null ||
+        Array.isArray(sm) ||
+        !Object.keys(sm).every((k) => allowedMonsterKeys.has(k)) ||
+        !isIntInRange(sm.frame, 2, 0x7ffffffe) ||
+        !isIntInRange(sm.classId, 0, 733) ||
+        !isIntInRange(sm.dx, -256, 256) ||
+        !isIntInRange(sm.dy, -256, 256) ||
+        (sm.maxRadius !== undefined &&
+          (!isIntInRange(sm.maxRadius, -1, 64) || sm.maxRadius === 0)) ||
+        (sm.flags !== undefined && !isIntInRange(sm.flags, 0, 0xffff))
+      ) {
+        throw new Error(`Play recording scenario oracleSpawnMonster[${i}] is malformed`)
+      }
+      if (sm.frame < prev) {
+        throw new Error(`Play recording scenario oracleSpawnMonster[${i}] frame goes backwards`)
+      }
+      prev = sm.frame
+    }
+  }
   return value as PlayRecordingBundle113c
 }

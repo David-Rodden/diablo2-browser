@@ -145,6 +145,7 @@ function createItemDefTestEnv(): TestEnv {
   const pSkillsTxt = m.alloc(nSkills * 0x23c)
   for (let i = 0; i < nSkills; i++) {
     m.setU16(pSkillsTxt + i * 0x23c, i)
+    m.setU16(pSkillsTxt + i * 0x23c + 0x46, 0xffff) // wSrvMissile = -1 (none), matching compiled Skills.bin
     m.setU32(pSkillsTxt + i * 0x23c + 0x170, 0xffffffff)
   }
   m.setU32(pDataTables + 0xb98, pSkillsTxt)
@@ -651,8 +652,7 @@ describe('Lane K2-F: p52-item-defense 32 Dynamic-Gap D2Game.dll VAs (8,978 B)', 
 
     // 3. 0x6FCCDCE0 -> 0x6FD117E0 -> 0x6FD114F0 -> 0x6FC9A4C0 (100% Chance to Cast Skill #38 Charged Bolt slvl 3)
     const pProcSkillTxt = pSkillsTxt + 38 * 0x23c
-    m.setU16(pProcSkillTxt + 0x0a, 2) // SrvDoFunc
-    m.setU16(pProcSkillTxt + 0x0c, 2)
+    m.setU16(pProcSkillTxt + 0x2e, 2) // wSrvDoFunc (+0x2E per D2Game:0x6FCC1AF9; +0x0A/+0x0C are flag bytes)
     m.setU16(pProcSkillTxt + 0x16a, 2) // wItemEffect != 0 required by 0x6FD114F0
     m.setU8(pProcSkillTxt + 0x120, 1) // target self mode 1
 

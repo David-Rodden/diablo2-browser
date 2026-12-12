@@ -330,12 +330,30 @@ export class BotDriver {
    * a ready `BotDriver`.
    */
   static create(options: CreateBotDriverOptions): BotDriver {
+    if (
+      options.difficulty !== undefined &&
+      options.difficulty !== 0 &&
+      options.difficulty !== 1 &&
+      options.difficulty !== 2
+    ) {
+      throw new RangeError(
+        `BotDriver.create: invalid difficulty=${String(options.difficulty)} (expected 0, 1, or 2)`,
+      )
+    }
+    if (
+      options.playersX !== undefined &&
+      (!Number.isInteger(options.playersX) || options.playersX < 1 || options.playersX > 8)
+    ) {
+      throw new RangeError(
+        `BotDriver.create: invalid playersX=${String(options.playersX)} (expected integer 1..8)`,
+      )
+    }
     const recorder = new PlayRecorder113c()
     const adapter = new LocalKernelD2gsAdapter113c({
       d2s: options.d2s,
       mapSeed: options.mapSeed,
-      ...(options.difficulty !== undefined ? { difficulty: options.difficulty } : {}),
-      ...(options.playersX !== undefined ? { playersX: options.playersX } : {}),
+      difficulty: options.difficulty ?? 0,
+      playersX: options.playersX ?? 1,
       ...(options.areaId !== undefined ? { areaId: options.areaId } : {}),
       ...(options.charName !== undefined ? { charName: options.charName } : {}),
       resolveAreaBootstrap: options.resolveAreaBootstrap,

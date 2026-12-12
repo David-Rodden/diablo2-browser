@@ -15,6 +15,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
+import { checkPlayCoverageDirectory } from '../../tools/oracle/k6/collect-play-coverage.ts'
 import {
   K6_PREBOOT_EXEMPTIONS_FREEZE_113C,
   K6_PREBOOT_EXEMPTIONS_PATH_113C,
@@ -566,7 +567,13 @@ describe('Milestone M5 (#2035) Scope Gates (里程碑范围断言: K2–K6)', ()
     expect(manifestD2Common.size).toBe(1479)
     expect(manifestD2Game.size + manifestD2Common.size).toBe(4810)
 
-    const coverageFiles = walkFilesBySuffix(ORACLE_FIXTURES_DIR, '.coverage.ndjson.gz')
+    const allCoverageFiles = walkFilesBySuffix(ORACLE_FIXTURES_DIR, '.coverage.ndjson.gz')
+    const coverageFiles = allCoverageFiles.filter(
+      (p) => relative(REPO_ROOT, dirname(p)) !== 'tests/fixtures/oracle/k9-coverage',
+    )
+    const k9CoverageFiles = allCoverageFiles.filter(
+      (p) => relative(REPO_ROOT, dirname(p)) === 'tests/fixtures/oracle/k9-coverage',
+    )
     const scenarioJsonsByStem = findScenarioJsonFilesByStem()
     const d2GameScenarioCovered = new Set<number>()
     const d2CommonScenarioCovered = new Set<number>()
@@ -634,18 +641,49 @@ describe('Milestone M5 (#2035) Scope Gates (里程碑范围断言: K2–K6)', ()
     expect(d2GameScenarioCovered.size).toBe(2194)
     expect(d2CommonScenarioCovered.size).toBe(1322)
 
+    // Fold Tier 3 INT3 coverage from manifest-verified zero-divergence K9 play recordings (#2108).
+    const k9Check = checkPlayCoverageDirectory({})
+    expect(k9Check.errors).toEqual([])
+    expect(k9Check.ok).toBe(true)
+    expect(k9CoverageFiles.length).toBe(230)
+    let k9PerFileHitRows = 0
+    for (const covPath of k9CoverageFiles) {
+      const lines = gunzipSync(readFileSync(covPath))
+        .toString('utf8')
+        .split('\n')
+        .filter((l) => l.trim().length > 0)
+      for (const line of lines) {
+        const obj = JSON.parse(line) as { k?: string; m?: string; va?: string }
+        if (obj.k === 'hdr') continue
+        k9PerFileHitRows++
+        if (obj.m === 'D2Game' && obj.va) {
+          const va = Number.parseInt(obj.va, 16) >>> 0
+          if (manifestD2Game.has(va)) d2GameScenarioCovered.add(va)
+        } else if (obj.m === 'D2Common' && obj.va) {
+          const va = Number.parseInt(obj.va, 16) >>> 0
+          if (manifestD2Common.has(va)) d2CommonScenarioCovered.add(va)
+        }
+      }
+    }
+    expect(k9PerFileHitRows).toBe(304503)
+    expect(d2GameScenarioCovered.size).toBe(2759)
+    expect(d2CommonScenarioCovered.size).toBe(1370)
+    // #2108 Tier 3 coverage floor: strictly >= 4,089 / 4,810 (>= 85.00%)
+    expect(d2GameScenarioCovered.size + d2CommonScenarioCovered.size).toBeGreaterThanOrEqual(4089)
+    expect(((d2GameScenarioCovered.size + d2CommonScenarioCovered.size) * 100) / 4810).toBeGreaterThanOrEqual(85.0)
+
     const registryDoc = JSON.parse(readFileSync(REGISTRY_PATH, 'utf8')) as RegistryDoc
     expect(registryDoc.schema).toBe('d2w-k6-scenario-unreached-v1')
     expect(registryDoc.manifestD2GameTotal).toBe(3331)
     expect(registryDoc.manifestD2CommonTotal).toBe(1479)
-    expect(registryDoc.d2GameScenarioExecuted).toBe(2194)
-    expect(registryDoc.d2GameUncoveredRegistered).toBe(1137)
-    expect(registryDoc.d2CommonScenarioExecuted).toBe(1322)
-    expect(registryDoc.d2CommonUncoveredRegistered).toBe(157)
-    expect(registryDoc.totalUnreachedRegistered).toBe(1294)
-    expect(registryDoc.structuralCount).toBe(364)
-    expect(registryDoc.spReachableCount).toBe(930)
-    expect(registryDoc.entries.length).toBe(1294)
+    expect(registryDoc.d2GameScenarioExecuted).toBe(2759)
+    expect(registryDoc.d2GameUncoveredRegistered).toBe(572)
+    expect(registryDoc.d2CommonScenarioExecuted).toBe(1370)
+    expect(registryDoc.d2CommonUncoveredRegistered).toBe(109)
+    expect(registryDoc.totalUnreachedRegistered).toBe(681)
+    expect(registryDoc.structuralCount).toBe(245)
+    expect(registryDoc.spReachableCount).toBe(436)
+    expect(registryDoc.entries.length).toBe(681)
 
     const todoRe =
       /\b(?:TODO|TBD|WIP|FIXME|XXX|not\s+yet|planned|later|deferred|unrecorded|future|no\s+time|out\s+of\s+time)\b|尚未|待补|暂未|暂不|后续|未录|没时间|以后再/i
@@ -693,8 +731,8 @@ describe('Milestone M5 (#2035) Scope Gates (里程碑范围断言: K2–K6)', ()
     )
     const d2CommonStale = [...d2CommonRegistered].filter((v) => d2CommonScenarioCovered.has(v))
 
-    expect(d2GameRegistered.size).toBe(1137)
-    expect(d2CommonRegistered.size).toBe(157)
+    expect(d2GameRegistered.size).toBe(572)
+    expect(d2CommonRegistered.size).toBe(109)
     expect(d2GameScenarioCovered.size + d2GameRegistered.size).toBe(3331)
     expect(d2CommonScenarioCovered.size + d2CommonRegistered.size).toBe(1479)
     expect(
@@ -1109,9 +1147,9 @@ describe('Milestone M5 (#2035) Scope Gates (里程碑范围断言: K2–K6)', ()
   })
 
   it(
-    'Block 5 (K6 #2029): verifies K6 scenario horizon inventory (23 horizon suites / 34 total K6 recordings), full-AST VA-trace gate, and frozen pre-boot exemptions',
+    'Block 5 (K6 #2029 / K9 #2108): verifies K6 scenario horizon inventory (all 34/34 K6 recordings, 37,930 frames), full-AST VA-trace gate, and frozen pre-boot exemptions',
     () => {
-      const horizonDirs = ['k6', 'k6-s2', 'k6-s3']
+      const horizonDirs = ['k6', 'k6-s2', 'k6-s2c', 'k6-s3', 'k6-s4']
       let horizonScenarioCount = 0
       let horizonTotalFrames = 0
       const horizonMismatches: string[] = []
@@ -1183,8 +1221,8 @@ describe('Milestone M5 (#2035) Scope Gates (里程碑范围断言: K2–K6)', ()
         readFileSync(K6_PREBOOT_EXEMPTIONS_PATH_113C, 'utf8'),
       )
 
-      expect(horizonScenarioCount).toBe(23)
-      expect(horizonTotalFrames).toBe(31453)
+      expect(horizonScenarioCount).toBe(34)
+      expect(horizonTotalFrames).toBe(37930)
       expect(horizonMismatches).toEqual([])
       expect(k6TotalRecordings).toBe(34)
       expect(k6TotalFrames).toBe(37930)

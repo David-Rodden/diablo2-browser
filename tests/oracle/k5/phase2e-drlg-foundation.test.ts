@@ -7,7 +7,7 @@
  *    activating rooms, verifying outdoor levels (`2, 3, 48, 107, 111`), spawn coordinates,
  *    and `0x0B` town portal pads directly from `public/act-packs/tiles/drlg-bundle.{json,bin}`.
  * 2. Strict `{ writes: 0, allocs: 0, overlayPages: 0 }` snapshot invariance (`makeCountingSpy`)
- *    over ALL 42/42 real booted 1.13c snapshots, `d2game-datatbls-113c.img.gz`, AND
+ *    over ALL 53/53 real booted 1.13c snapshots, `d2game-datatbls-113c.img.gz`, AND
  *    `drlg-datatbls-113c.img.gz` (Sparse & CoW), plus 0-byte-diff parity of all 9 DRLG tables
  *    and sentinel protection (`0x6FDD908C === false`, `0x6FDE3D00 === false`).
  * 3. `D2NET_C2S_PACKET_SIZES_6FBFABD8_113C` `113/113` parity vs `C2S_PACKET_SIZES` (`netproto`)
@@ -192,7 +192,7 @@ function makeCountingSpy(base: Memory113c): {
 }
 
 describe('[K5 / #2031] Phase 2E-1: Browser-Isomorphic DRLG Foundation, SLICE Deletion & Kernel Parity', () => {
-  it('hydrates all 9 DRLG tables with 0-byte diff vs drlg-datatbls-113c.img.gz, 0 writes on all 42/42 real snapshots + both pageimgs (Sparse & CoW), and leaves sentinels unloaded', () => {
+  it('hydrates all 9 DRLG tables with 0-byte diff vs drlg-datatbls-113c.img.gz, 0 writes on all 53/53 real snapshots + both pageimgs (Sparse & CoW), and leaves sentinels unloaded', () => {
     const drlgImg = loadPageImg(DRLG_DATATBLS_IMG_PATH)
     const d2gameImg = loadPageImg(D2GAME_DATATBLS_IMG_PATH)
 
@@ -270,9 +270,9 @@ describe('[K5 / #2031] Phase 2E-1: Browser-Isomorphic DRLG Foundation, SLICE Del
       })
     }
 
-    // 3. Strictly 0 writes/allocs across ALL 42/42 real booted 1.13c snapshots (Sparse & CoW)
+    // 3. Strictly 0 writes/allocs across ALL 53/53 real booted 1.13c snapshots (Sparse & CoW)
     const snapshots = collectAllOracleSnapshots()
-    expect(snapshots.length).toBe(42)
+    expect(snapshots.length).toBe(53)
     const cowSnap = new CopyOnWritePageMemory113c()
     cowSnap.loadBaseImageFile(D2GAME_DATATBLS_IMG_PATH)
     for (const snapPath of snapshots) {

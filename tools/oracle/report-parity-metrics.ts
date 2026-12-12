@@ -23,7 +23,8 @@
  *                   and Act 2 arrival (`t0[7] === 40` / `S2C 0x03` `act=1, areaId=40`). Reports full Act 1
  *                   quest chains (`X / 6`, requiring ALL milestones through reward/Act 2) and milestones (`X / 19`).
  * - Tier 3: Real-DLL function coverage floor via `tools/oracle/k6/audit-dll-coverage.py --json`
- *           (fails loudly if combined `D2Common + D2Game` drops below `3,516 / 4,810` / `73.10%`).
+ *           (fails loudly if combined `D2Common + D2Game` drops below `4,089 / 4,810` / `85.00%`,
+ *           raised in `#2108` from the K7 baseline `3,516 / 4,810` / `73.10%`).
  *
  * Usage:
  *   npx tsx tools/oracle/report-parity-metrics.ts
@@ -81,9 +82,15 @@ import {
   type Act1ExtractedCatalogData,
 } from './extract-act1-catalog-data.ts'
 import {
+  DEFAULT_ACT5_GUEST_CATALOG_PATH,
+  loadAndValidateAct5GuestCatalog,
+} from './act5-guest-catalog-schema.ts'
+import {
   ACT_NORMAL_LEVEL_RANGES,
   ALL_ACT_SCOPES,
+  extractAct5GuestMonsterPool,
   extractAllNormalCatalogData,
+  type Act5GuestMonsterPoolData,
   type ActScope,
   type NormalWorldCatalogData,
 } from './extract-act-catalog-data.ts'
@@ -123,10 +130,15 @@ export const ACT3_TOWN_LEVEL_ID = 75
 export const ACT4_TOWN_LEVEL_ID = 103
 export const ACT5_TOWN_LEVEL_ID = 109
 
-/** Hard floor for real-DLL scenario-executed functions (`main` @ `62d02495`). */
-export const DLL_COVERAGE_FLOOR_EXECUTED = 3516
+/**
+ * Hard floor for Tier 3 real-DLL scenario-executed functions (`#2108`, raised from the K7
+ * pre-pilot baseline `3,516 / 4,810 = 73.10%` after folding verified zero-divergence K9
+ * play-recording INT3 coverage). `Math.ceil(4810 * 0.85) = 4089` (`85.01%`; `4088 / 4810 = 84.99%`),
+ * strictly enforcing both `>= 4,088` and `>= 85.00%`. (`K7_BASELINE_FLOORS` remains untouched.)
+ */
+export const DLL_COVERAGE_FLOOR_EXECUTED = 4089
 export const DLL_COVERAGE_FLOOR_TOTAL = 4810
-export const DLL_COVERAGE_FLOOR_PCT = 73.1
+export const DLL_COVERAGE_FLOOR_PCT = 85.0
 
 /** Classic 5 character class codes in `Skills.txt`. */
 const CLASSIC_SKILL_CLASSES: ReadonlySet<string> = new Set(['ama', 'sor', 'nec', 'pal', 'bar'])
@@ -230,6 +242,57 @@ function resolveMonAiIndexByName(aiName: string): number | undefined {
 const LEFT_SKILL_CAST_OPCODES: ReadonlySet<number> = new Set([0x05, 0x06, 0x07, 0x08, 0x09, 0x0a])
 const RIGHT_SKILL_CAST_OPCODES: ReadonlySet<number> = new Set([0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11])
 
+/**
+ * All 82 functional C2S handlers in `D2Game.dll:0x6FD1A078` (`0x00..0x66`, 103 slots minus
+ * 12 NULL slots, 5 always-reject stubs `0x2C/0x2D/0x39/0x45/0x52`, and 4 always-noop stubs
+ * `0x2E/0x42/0x43/0x66`; `kb/network/d2gs-c2s-dispatch-and-sizes-113c.md`).
+ */
+export const FUNCTIONAL_C2S_OPCODES_113C: readonly number[] = [
+  0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10,
+  0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20,
+  0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2f, 0x30, 0x31, 0x32, 0x33, 0x34,
+  0x35, 0x36, 0x37, 0x38, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x44, 0x46, 0x47, 0x48,
+  0x49, 0x4b, 0x4c, 0x4d, 0x4f, 0x50, 0x51, 0x53, 0x54, 0x58, 0x59, 0x5d, 0x5e, 0x5f, 0x60, 0x61,
+  0x62, 0x63,
+] as const
+
+/** The 2 multiplayer-only functional C2S opcodes (`0x5D` PartyRelationToggle, `0x5E` PartyRelationAction). */
+export const MULTIPLAYER_ONLY_C2S_OPCODES_113C: readonly number[] = [0x5d, 0x5e] as const
+
+/**
+ * All 122 server-reachable S2C opcodes in `0x00..0xAF` (`LIST` in
+ * `kb/network/d2gs-s2c-reachable-opcodes-113c.md`: 114 single-player/general + 8 mp-only).
+ */
+export const REACHABLE_S2C_OPCODES_113C: readonly number[] = [
+  0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+  0x10, 0x11, 0x15, 0x16, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23,
+  0x26, 0x27, 0x28, 0x29, 0x2a, 0x2c, 0x3e, 0x3f, 0x42, 0x47, 0x48, 0x4c, 0x4d, 0x4e, 0x4f, 0x50,
+  0x51, 0x52, 0x53, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x63,
+  0x65, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a,
+  0x7b, 0x7c, 0x7d, 0x7e, 0x7f, 0x81, 0x82, 0x89, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e, 0x8f, 0x90, 0x91,
+  0x92, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0x9b, 0x9c, 0x9d, 0x9e, 0x9f, 0xa0, 0xa1, 0xa2,
+  0xa3, 0xa4, 0xa5, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xaf,
+] as const
+
+/** The 8 multiplayer-only server-reachable S2C opcodes (`kb/network/d2gs-s2c-reachable-opcodes-113c.md`). */
+export const MULTIPLAYER_ONLY_S2C_OPCODES_113C: readonly number[] = [
+  0x10, 0x5c, 0x78, 0x79, 0x8b, 0x8c, 0x90, 0x92,
+] as const
+
+const FUNCTIONAL_C2S_OPCODE_SET = new Set<number>(FUNCTIONAL_C2S_OPCODES_113C)
+const MULTIPLAYER_ONLY_C2S_SET = new Set<number>(MULTIPLAYER_ONLY_C2S_OPCODES_113C)
+const SINGLE_PLAYER_C2S_OPCODES_113C = FUNCTIONAL_C2S_OPCODES_113C.filter(
+  (op) => !MULTIPLAYER_ONLY_C2S_SET.has(op),
+)
+const SINGLE_PLAYER_C2S_SET = new Set<number>(SINGLE_PLAYER_C2S_OPCODES_113C)
+
+const REACHABLE_S2C_OPCODE_SET = new Set<number>(REACHABLE_S2C_OPCODES_113C)
+const MULTIPLAYER_ONLY_S2C_SET = new Set<number>(MULTIPLAYER_ONLY_S2C_OPCODES_113C)
+const SINGLE_PLAYER_S2C_OPCODES_113C = REACHABLE_S2C_OPCODES_113C.filter(
+  (op) => !MULTIPLAYER_ONLY_S2C_SET.has(op),
+)
+const SINGLE_PLAYER_S2C_SET = new Set<number>(SINGLE_PLAYER_S2C_OPCODES_113C)
+
 // ============================================================================
 // S2C Quest & Skill Packet Parsers (1.13c Wire Ground Truth)
 // ============================================================================
@@ -292,7 +355,7 @@ export interface ParsedSelectSkill3C {
 }
 
 export interface TraceInitialState {
-  /** Normal difficulty `Woo!` 48 × u16LE quest words from `.d2s` before frame 3. */
+  /** Normal/NM/Hell `Woo!` 48 × u16LE quest words from `.d2s` before frame 3. */
   readonly initialQuestWords?: readonly number[] | null
   /** Initial active left-hand skill from `.d2s` before frame 3. */
   readonly initialLeftSkill?: number | null
@@ -304,6 +367,10 @@ export interface TraceInitialState {
    * trace can never prove its acquisition.
    */
   readonly initialItemCodes?: readonly string[] | null
+  /** Recording scenario difficulty (`0` Normal, `1` Nightmare, `2` Hell; default `0`). */
+  readonly difficulty?: 0 | 1 | 2
+  /** Recording scenario `/players 1..8` setting (`default 1`). */
+  readonly playersX?: number
 }
 
 export interface TraceQuestEvidence {
@@ -386,6 +453,10 @@ export interface TraceQuestEvidence {
 export interface TraceRecordingEvidence {
   readonly recordingName: string
   readonly framesScanned: number
+  /** Scenario difficulty (`0` Normal, `1` Nightmare, `2` Hell). */
+  readonly difficulty: 0 | 1 | 2
+  /** Scenario `/players 1..8` count (`1..8`). */
+  readonly playersX: number
   readonly levelIds: readonly number[]
   readonly rawMonsterClassIds: readonly number[]
   readonly selectedSkillIds: readonly number[]
@@ -393,6 +464,10 @@ export interface TraceRecordingEvidence {
   readonly totalSelectSkillPackets: number
   readonly totalCastSkillPackets: number
   readonly unattributedCastPackets: number
+  /** Sorted distinct accepted (`rc === 0`) F3+ C2S opcodes observed in `in[]`. */
+  readonly acceptedC2sOpcodes: readonly number[]
+  /** Sorted distinct F3+ S2C opcodes observed across `s2cPre ∪ s2c ∪ s2cPost`. */
+  readonly observedS2cOpcodes: readonly number[]
   readonly initialQuestWords: readonly number[] | null
   /** Lower-case item codes stored in the `.d2s` before frame 3, or `null` without a bundle. */
   readonly initialItemCodes: readonly string[] | null
@@ -557,22 +632,91 @@ function sortNumsAsc(values: Iterable<number>): number[] {
   return [...values].sort((a, b) => a - b)
 }
 
-function extractInEntry(entry: unknown): { readonly rc: number; readonly hex: string } | null {
+function extractInEntry(
+  entry: unknown,
+): { readonly rc: number; readonly hex: string; readonly clientId: number } | null {
   if (Array.isArray(entry) && entry.length >= 2) {
     const rc = entry[0]
     const hex = entry[1]
+    const rawCid = entry.length >= 3 ? entry[2] : 1
+    const clientId =
+      typeof rawCid === 'number' && Number.isInteger(rawCid) && rawCid >= 1 ? rawCid : 1
     if (typeof rc === 'number' && typeof hex === 'string') {
-      return { rc, hex }
+      return { rc, hex, clientId }
     }
     return null
   }
   if (typeof entry === 'object' && entry !== null) {
     const rec = entry as Record<string, unknown>
+    const rawCid = rec.clientId
+    const clientId =
+      typeof rawCid === 'number' && Number.isInteger(rawCid) && rawCid >= 1 ? rawCid : 1
     if (typeof rec.rc === 'number' && typeof rec.hex === 'string') {
-      return { rc: rec.rc, hex: rec.hex }
+      return { rc: rec.rc, hex: rec.hex, clientId }
     }
   }
   return null
+}
+
+/**
+ * Multi-client (`#2107`) S2C row aggregation helper: flattens both single-client arrays
+ * (`s2cPre`, `s2c`, `s2cPost`) and multi-client per-client maps (`s2cPreByClient`, `s2cByClient`,
+ * `s2cPostByClient`) in deterministic clientId order.
+ */
+function collectAllRowS2cPackets(row: {
+  readonly s2cPre?: unknown
+  readonly s2c?: unknown
+  readonly s2cPost?: unknown
+  readonly s2cPreByClient?: unknown
+  readonly s2cByClient?: unknown
+  readonly s2cPostByClient?: unknown
+}): unknown[] {
+  const out: unknown[] = []
+  const appendPhase = (singleArr: unknown, mapObj: unknown): void => {
+    if (typeof mapObj === 'object' && mapObj !== null && !Array.isArray(mapObj)) {
+      const keys = Object.keys(mapObj as Record<string, unknown>).sort(
+        (a, b) => Number(a) - Number(b),
+      )
+      for (const k of keys) {
+        const arr = (mapObj as Record<string, unknown>)[k]
+        if (Array.isArray(arr)) out.push(...arr)
+      }
+      return
+    }
+    if (Array.isArray(singleArr)) out.push(...singleArr)
+  }
+  appendPhase(row.s2cPre, row.s2cPreByClient)
+  appendPhase(row.s2c, row.s2cByClient)
+  appendPhase(row.s2cPost, row.s2cPostByClient)
+  return out
+}
+
+function collectInFrameRowS2cByClient(row: {
+  readonly s2c?: unknown
+  readonly s2cByClient?: unknown
+}): Array<{ readonly clientId: number; readonly hex: string }> {
+  const out: Array<{ readonly clientId: number; readonly hex: string }> = []
+  if (typeof row.s2cByClient === 'object' && row.s2cByClient !== null && !Array.isArray(row.s2cByClient)) {
+    const keys = Object.keys(row.s2cByClient as Record<string, unknown>).sort(
+      (a, b) => Number(a) - Number(b),
+    )
+    for (const k of keys) {
+      const cid = Number.parseInt(k, 10)
+      if (!Number.isInteger(cid) || cid < 1) continue
+      const arr = (row.s2cByClient as Record<string, unknown>)[k]
+      if (!Array.isArray(arr)) continue
+      for (const rawHex of arr) {
+        if (typeof rawHex === 'string') out.push({ clientId: cid, hex: rawHex })
+      }
+    }
+    return out
+  }
+  if (Array.isArray(row.s2c)) {
+    for (const rawHex of row.s2c) {
+      if (typeof rawHex === 'string') out.push({ clientId: 1, hex: rawHex })
+    }
+  }
+  return out
 }
 
 const TRACKED_QUEST_ITEM_CODES: ReadonlySet<string> = new Set([
@@ -630,6 +774,8 @@ export function extractTraceEvidence(
   const monsterSet = new Set<number>()
   const selectedSkillSet = new Set<number>()
   const castSkillSet = new Set<number>()
+  const acceptedC2sOpcodeSet = new Set<number>()
+  const observedS2cOpcodeSet = new Set<number>()
 
   const questWords28: ParsedQuestWordsSnapshot[] = []
   const questWords29: ParsedQuestWordsSnapshot[] = []
@@ -658,10 +804,12 @@ export function extractTraceEvidence(
       ? new Set(initial.initialItemCodes.map((c) => c.trim().toLowerCase()))
       : null
 
-  let activeLeftSkill: number | null =
-    initial?.initialLeftSkill !== undefined ? initial.initialLeftSkill : null
-  let activeRightSkill: number | null =
-    initial?.initialRightSkill !== undefined ? initial.initialRightSkill : null
+  const activeLeftSkillByClient = new Map<number, number | null>([
+    [1, initial?.initialLeftSkill !== undefined ? initial.initialLeftSkill : null],
+  ])
+  const activeRightSkillByClient = new Map<number, number | null>([
+    [1, initial?.initialRightSkill !== undefined ? initial.initialRightSkill : null],
+  ])
 
   let framesScanned = 0
   let totalSelectSkillPackets = 0
@@ -692,7 +840,12 @@ export function extractTraceEvidence(
       readonly t0?: unknown
       readonly t1?: unknown
       readonly in?: unknown
+      readonly s2cPre?: unknown
       readonly s2c?: unknown
+      readonly s2cPost?: unknown
+      readonly s2cPreByClient?: unknown
+      readonly s2cByClient?: unknown
+      readonly s2cPostByClient?: unknown
     }
     if (row.schema !== undefined) continue
     if (typeof row.frame !== 'number' || !Number.isInteger(row.frame)) continue
@@ -761,6 +914,28 @@ export function extractTraceEvidence(
       }
     }
 
+    // 2b. Per-client pre-frame `S2C 0x23` (`AssignSkill`, e.g. peer joinFrame `C2S 0x6B` sync)
+    //     runs in `p_RecvPackets()` BEFORE `on_pre_frame` C2S inputs (`row.in`), so update
+    //     hand-skill trackers prior to Step 3 attribution.
+    if (
+      typeof row.s2cPreByClient === 'object' &&
+      row.s2cPreByClient !== null &&
+      !Array.isArray(row.s2cPreByClient)
+    ) {
+      for (const [k, arr] of Object.entries(row.s2cPreByClient as Record<string, unknown>)) {
+        const cid = Number.parseInt(k, 10)
+        if (!Number.isInteger(cid) || cid < 1 || !Array.isArray(arr)) continue
+        for (const rawHex of arr) {
+          if (typeof rawHex !== 'string' || !rawHex.startsWith('23')) continue
+          const assign = parseS2C23AssignSkillHex(rawHex)
+          if (assign !== null && assign.unitType === 0) {
+            if (assign.hand === 'left') activeLeftSkillByClient.set(cid, assign.skillId)
+            else activeRightSkillByClient.set(cid, assign.skillId)
+          }
+        }
+      }
+    }
+
     // 3. C2S skill selections (`0x3C`) and casts (`0x05..0x0A`, `0x0C..0x11`) with `rc === 0`
     //    `d2oracle.c` dispatches `in` in `on_pre_frame` before S2C packets are logged for this frame.
     if (Array.isArray(row.in)) {
@@ -770,6 +945,7 @@ export function extractTraceEvidence(
         if (parsedIn.hex.length < 2) continue
         const op = Number.parseInt(parsedIn.hex.slice(0, 2), 16)
         if (Number.isNaN(op)) continue
+        acceptedC2sOpcodeSet.add(op)
 
         if (op === 0x3c) {
           const sel = parseC2S3CSelectSkillHex(parsedIn.hex)
@@ -777,22 +953,24 @@ export function extractTraceEvidence(
             totalSelectSkillPackets += 1
             selectedSkillSet.add(sel.skillId)
             if (sel.hand === 'left') {
-              activeLeftSkill = sel.skillId
+              activeLeftSkillByClient.set(parsedIn.clientId, sel.skillId)
             } else {
-              activeRightSkill = sel.skillId
+              activeRightSkillByClient.set(parsedIn.clientId, sel.skillId)
             }
           }
         } else if (LEFT_SKILL_CAST_OPCODES.has(op)) {
           totalCastSkillPackets += 1
-          if (activeLeftSkill !== null) {
-            castSkillSet.add(activeLeftSkill)
+          const activeLeft = activeLeftSkillByClient.get(parsedIn.clientId) ?? null
+          if (activeLeft !== null) {
+            castSkillSet.add(activeLeft)
           } else {
             unattributedCastPackets += 1
           }
         } else if (RIGHT_SKILL_CAST_OPCODES.has(op)) {
           totalCastSkillPackets += 1
-          if (activeRightSkill !== null) {
-            castSkillSet.add(activeRightSkill)
+          const activeRight = activeRightSkillByClient.get(parsedIn.clientId) ?? null
+          if (activeRight !== null) {
+            castSkillSet.add(activeRight)
           } else {
             unattributedCastPackets += 1
           }
@@ -813,18 +991,28 @@ export function extractTraceEvidence(
       }
     }
 
-    // 4. S2C quest packets + S2C `0x23` (`AssignSkill`) hand tracker + `0x03` (`LoadAct`)
-    if (Array.isArray(row.s2c)) {
-      for (const rawHex of row.s2c) {
-        if (typeof rawHex !== 'string' || rawHex.length < 2) continue
+    // 4a. Observable F3+ S2C opcodes across all `#2098` & `#2107` phase buckets
+    // (`s2cPre ∪ s2c ∪ s2cPost` or `s2cPreByClient ∪ s2cByClient ∪ s2cPostByClient`)
+    const allRowS2c = collectAllRowS2cPackets(row)
+    for (const rawHex of allRowS2c) {
+      if (typeof rawHex !== 'string' || rawHex.length < 2) continue
+      const op = Number.parseInt(rawHex.slice(0, 2), 16)
+      if (!Number.isNaN(op)) observedS2cOpcodeSet.add(op)
+    }
+
+    // 4b. S2C quest packets + S2C `0x23` (`AssignSkill`) hand tracker + `0x03` (`LoadAct`)
+    const inFrameS2cEntries = collectInFrameRowS2cByClient(row)
+    if (inFrameS2cEntries.length > 0) {
+      for (const { clientId: pktClientId, hex: rawHex } of inFrameS2cEntries) {
+        if (rawHex.length < 2) continue
         const op = Number.parseInt(rawHex.slice(0, 2), 16)
         if (Number.isNaN(op)) continue
 
         if (op === 0x23) {
           const assign = parseS2C23AssignSkillHex(rawHex)
           if (assign !== null && assign.unitType === 0) {
-            if (assign.hand === 'left') activeLeftSkill = assign.skillId
-            else activeRightSkill = assign.skillId
+            if (assign.hand === 'left') activeLeftSkillByClient.set(pktClientId, assign.skillId)
+            else activeRightSkillByClient.set(pktClientId, assign.skillId)
           }
         } else if (op === 0x28) {
           const snap = parseS2C28QuestInfoHex(rawHex, frame)
@@ -964,9 +1152,22 @@ export function extractTraceEvidence(
     }
   }
 
+  const difficulty: 0 | 1 | 2 =
+    initial?.difficulty === 1 || initial?.difficulty === 2 ? initial.difficulty : 0
+  const rawPlayersX = initial?.playersX
+  const playersX =
+    typeof rawPlayersX === 'number' &&
+    Number.isInteger(rawPlayersX) &&
+    rawPlayersX >= 1 &&
+    rawPlayersX <= 8
+      ? rawPlayersX
+      : 1
+
   return {
     recordingName,
     framesScanned,
+    difficulty,
+    playersX,
     levelIds: sortNumsAsc(levelSet),
     rawMonsterClassIds: sortNumsAsc(monsterSet),
     selectedSkillIds: sortNumsAsc(selectedSkillSet),
@@ -974,6 +1175,8 @@ export function extractTraceEvidence(
     totalSelectSkillPackets,
     totalCastSkillPackets,
     unattributedCastPackets,
+    acceptedC2sOpcodes: sortNumsAsc(acceptedC2sOpcodeSet),
+    observedS2cOpcodes: sortNumsAsc(observedS2cOpcodeSet),
     initialQuestWords:
       initial?.initialQuestWords !== undefined && initial.initialQuestWords !== null
         ? [...initial.initialQuestWords]
@@ -1025,7 +1228,7 @@ export function loadInitialStateFromBundle(dir: string, name: string): TraceInit
   }
   const parsed = JSON.parse(readFileSync(bundlePath, 'utf8')) as {
     readonly d2sBase64?: unknown
-    readonly scenario?: { readonly difficulty?: unknown }
+    readonly scenario?: { readonly difficulty?: unknown; readonly playersX?: unknown }
   }
   if (typeof parsed.d2sBase64 !== 'string' || parsed.d2sBase64.length === 0) {
     throw new Error(`Recording bundle ${bundlePath} is missing d2sBase64`)
@@ -1033,7 +1236,15 @@ export function loadInitialStateFromBundle(dir: string, name: string): TraceInit
   const d2sBytes = new Uint8Array(Buffer.from(parsed.d2sBase64, 'base64'))
   const save = readD2sSave113c(d2sBytes)
   const diffRaw = parsed.scenario?.difficulty
-  const diff = diffRaw === 1 || diffRaw === 2 ? diffRaw : 0
+  const diff: 0 | 1 | 2 = diffRaw === 1 || diffRaw === 2 ? diffRaw : 0
+  const rawPlayersX = parsed.scenario?.playersX
+  const playersX =
+    typeof rawPlayersX === 'number' &&
+    Number.isInteger(rawPlayersX) &&
+    rawPlayersX >= 1 &&
+    rawPlayersX <= 8
+      ? rawPlayersX
+      : 1
   const questWords = Array.from(save.quests[diff]!)
   const activeWep = save.activeWeapon === 1 ? 1 : 0
   const initialLeftSkill =
@@ -1048,6 +1259,8 @@ export function loadInitialStateFromBundle(dir: string, name: string): TraceInit
     initialItemCodes,
     initialLeftSkill: Number.isInteger(initialLeftSkill) ? initialLeftSkill : null,
     initialRightSkill: Number.isInteger(initialRightSkill) ? initialRightSkill : null,
+    difficulty: diff,
+    playersX,
   }
 }
 
@@ -1369,10 +1582,9 @@ export const QUEST_CHAIN_DEFINITIONS: readonly CatalogQuestChainDef[] = [
       },
       {
         questWordIndex: 10,
-        requiredBitsMask: 0x0400,
+        requiredBitsMask: 0x0800,
         milestoneId: 'a2q2-transmute-staff',
-        maskUnsourced: true,
-        description: 'Transmute msf + vip in Horadric Cube (C2S 0x4F 0x18 -> hst; item evidence; no quest-word bit)',
+        description: 'Transmute msf + vip in Horadric Cube (C2S 0x4F 0x18 -> hst; D2Game 0x6FC92D3E/0x6FCE6CA0 sets w10 bit 11 = 0x0800)',
       },
       {
         questWordIndex: 10,
@@ -1416,10 +1628,9 @@ export const QUEST_CHAIN_DEFINITIONS: readonly CatalogQuestChainDef[] = [
     milestones: [
       {
         questWordIndex: 12,
-        requiredBitsMask: 0x0004,
+        requiredBitsMask: 0x000c,
         milestoneId: 'a2q4-drognan-jerhyn',
-        maskUnsourced: true,
-        description: 'Talk to Drognan (0x175) and Jerhyn (0x179) to unlock Harem entrance (accepted C2S 0x31 scrolls + L50; no quest-word bit)',
+        description: 'Talk to Drognan (0x175 -> w12 bit 2) and Jerhyn (0x179 -> w12 bit 3) to unlock Harem entrance (D2Game 0x6FCE85A0/0x6FCE3550 sets w12 bits 2+3 = 0x000C)',
       },
       {
         questWordIndex: 12,
@@ -1948,8 +2159,9 @@ const NON_SPEC_MASK_SOURCES: Readonly<Record<string, QuestMilestoneMaskSource>> 
     note: 'w10 bit 6 is set by Cain (0xF4) speech 0x152 in ACT2Q2_OnNpcSpeechComplete_6FCE7DC0, not by taking the amulet',
   },
   'a2q2-transmute-staff': {
-    source: 'none',
-    note: 'w10 bit 10 is set by Cain (0xF4) speech 0x153 in ACT2Q2_OnNpcSpeechComplete_6FCE7DC0, not by the transmute',
+    source: 'kb',
+    ref: 'kb/quests/d2game-unsourced-quest-milestones-audit-113c.md',
+    note: "Cube transmute of 'hst ' (0x6FC92D29 -> 0x6FCE6CA0 -> 0x6FCE6D08) directly calls QUESTRECORD_SetQuestState(pRec, 0x0A, 0x0B), setting w10 bit 11 (0x0800); verified in a2g5-a2q2-a2q6-true-tomb-duriel-act3",
   },
   'a2q3-enter-eclipse': {
     source: 'kernel',
@@ -1958,8 +2170,9 @@ const NON_SPEC_MASK_SOURCES: Readonly<Record<string, QuestMilestoneMaskSource>> 
     note: 'sets (0x0b, 2) once the game quest sequence is >= 1 (quest started)',
   },
   'a2q4-drognan-jerhyn': {
-    source: 'none',
-    note: 'w12 bits 2/3 mirror the game quest sequence (ACT2Q4_UnitIterate_SyncQuestProgress_6FCE3550); which talk advances it was not traced',
+    source: 'kb',
+    ref: 'kb/quests/d2game-unsourced-quest-milestones-audit-113c.md',
+    note: 'ACT2Q4_OnNpcSpeechComplete_6FCE85A0: Drognan (0xB1) scroll 0x175 -> 0x6FCE5D10 sets w12 bit 2 (0x0004); Jerhyn (0xC9) scroll 0x179 -> 0x6FCE3550 sets w12 bit 3 (0x0008); combined mask 0x000C verified in a2g3-a2q4-harem-palace-arcane',
   },
   'a3q1-jade-figurine': {
     source: 'kernel',
@@ -2001,19 +2214,19 @@ const NON_SPEC_MASK_SOURCES: Readonly<Record<string, QuestMilestoneMaskSource>> 
   },
   'a3q4-acquire-tome': {
     source: 'none',
-    note: 'the event that sets w17 bit 2 was not traced',
+    note: "audited in kb/quests/d2game-unsourced-quest-milestones-audit-113c.md: pickup handler 0x6FD07AF0 ('bbb ') writes 0 quest bits; w17 bit 2 in 0x6FD05370 fires only on optional Alkor intro 0x225 / leaving L75 afterward",
   },
   'a4q2-kill-hephasto': {
     source: 'none',
-    note: 'w27 bits 2/3/5 mirror the game quest sequence (ACT4Q2_SyncPlayerQuest1BState_6FCD8E80); the event behind bit 2 was not traced',
+    note: "audited in kb/quests/d2game-unsourced-quest-milestones-audit-113c.md: Hephasto death 0x6FCDA810 drops 'hfh ' with 0 quest-bit writes; w27 bits 2/5/3 in 0x6FCD8E80 mirror optional Cain intro / leaving L103",
   },
   'a4q2-place-soulstone': {
     source: 'none',
-    note: 'w27 bits 2/3/5 mirror the game quest sequence (ACT4Q2_SyncPlayerQuest1BState_6FCD8E80); the event behind bit 3 was not traced',
+    note: "audited in kb/quests/d2game-unsourced-quest-milestones-audit-113c.md: Obj 376 OperateFn 0x6FCDB8D0 mode 0 consumes 'mss ' and sends S2C 0x5D only (0 quest-bit writes); w27 bits 2/5/3 in 0x6FCD8E80 mirror optional Cain intro",
   },
   'a4q3-open-seals-bosses': {
     source: 'none',
-    note: 'w26 bits 2/3/4 mirror the game quest sequence (ACT4Q3_SyncPlayerQuest1AState_6FCD9290); the event behind bit 2 was not traced',
+    note: 'audited in kb/quests/d2game-unsourced-quest-milestones-audit-113c.md: Seal OperateFn 52 (0x6FCDBF30) and Diablo spawn write 0 quest bits; w26 bits 2/3/4 in 0x6FCD9290 fire on Tyrael intro / leaving L103 / entering L108 before seals',
   },
   'a5q3-find-anya': {
     source: 'none',
@@ -2021,7 +2234,7 @@ const NON_SPEC_MASK_SOURCES: Readonly<Record<string, QuestMilestoneMaskSource>> 
   },
   'a5q3-malah-potion': {
     source: 'none',
-    note: 'Malah scroll 0x4E9F (0x6FC7F692) grants ice and sends S2C 0x5D 21 00 04 without setting any bit on w37',
+    note: 'Malah scroll 0x4E9F (0x6FC7F692) grants ice and sends S2C 0x5D 21 00 04 without setting any bit on w37 (w37 bit 5 is never written)',
   },
   'a5q5-wake-ancients': {
     source: 'none',
@@ -2029,7 +2242,7 @@ const NON_SPEC_MASK_SOURCES: Readonly<Record<string, QuestMilestoneMaskSource>> 
   },
   'a5q6-clear-throne-waves': {
     source: 'none',
-    note: 'no kernel write of w40 bit 2 was found',
+    note: 'audited in kb/quests/d2game-unsourced-quest-milestones-audit-113c.md: wave clears & Obj 563 retreat write 0 quest bits; w40 bits 2/3 in 0x6FC77320 fire only on quest activation / leaving L109 / entering L131/L132 before waves',
   },
 }
 
@@ -2079,7 +2292,7 @@ export class UngroundedQuestMilestoneMaskError extends Error {
 
 /**
  * Canonical set of quest milestone IDs whose numeric `requiredBitsMask` is an ungrounded
- * placeholder (`QUEST_MILESTONE_MASK_SOURCES[id].source === 'none'`, 18 entries). Never valid for
+ * placeholder (`QUEST_MILESTONE_MASK_SOURCES[id].source === 'none'`, 16 entries). Never valid for
  * raw bitmask checks in `run-bot-parity-batch.ts` or bitmask credit in `evaluateMilestoneOnTrace`;
  * must be verified via Option A trace evidence (`evaluateMilestoneOnTrace`) instead.
  */
@@ -2139,7 +2352,7 @@ export function isQuestMilestoneMaskGrounded(milestoneOrId: QuestMilestoneMaskRe
  * Fails loudly with `UngroundedQuestMilestoneMaskError` if `milestoneOrId` references an
  * ungrounded/placeholder quest milestone mask (either by milestone ID or via an unregistered
  * milestone reusing an ungrounded `(questWordIndex, requiredBitsMask)` placeholder pair).
- * Known grounded milestones (all 19 Act 1 K7 + 47 grounded Acts 2–5 & Cow milestones) pass cleanly.
+ * Known grounded milestones (all 19 Act 1 K7 + 49 grounded Acts 2–5 & Cow milestones) pass cleanly.
  */
 export function assertQuestMilestoneMaskGrounded(
   milestoneOrId: QuestMilestoneMaskRef,
@@ -2216,6 +2429,8 @@ interface CubeTransmuteMilestoneRule {
   /** Ingredients that must additionally be picked up from the ground in this trace. */
   readonly groundAcquiredCodes: readonly string[]
   readonly wordIdx: number
+  /** Quest-word bit the transmute handler itself sets, when one exists (`kb`/`kernel` mask source). */
+  readonly transmuteBitMask?: number
 }
 
 const CUBE_TRANSMUTE_MILESTONE_RULES: Readonly<Record<string, CubeTransmuteMilestoneRule>> = {
@@ -2224,6 +2439,7 @@ const CUBE_TRANSMUTE_MILESTONE_RULES: Readonly<Record<string, CubeTransmuteMiles
     ingredientCodes: ['msf', 'vip'],
     groundAcquiredCodes: [],
     wordIdx: 10,
+    transmuteBitMask: 0x0800,
   },
   // SPEC §2.3: the Travincal Council drops `qf1`, so the flail must be picked up in this trace.
   'a3q3-flail-and-transmute': {
@@ -2703,12 +2919,27 @@ export function evaluateMilestoneOnTrace(
   }
 
   // ---- Horadric Cube Transmutes (SPEC §2.3: `C2S 0x4F wButton=0x18`) ----
-  // Credit needs an accepted transmute input, every ingredient consumed, and the output created
-  // as a new item unit that the save did not contain.
+  // Credit needs either the grounded transmute bitmask transition (e.g. `w10` bit 11 = `0x0800`
+  // set directly by `0x6FC92D3E -> 0x6FCE6CA0` when transmuting `'hst '`) or an accepted transmute
+  // input, every ingredient consumed, and the output created as a new item unit not in the save.
   const transmute = CUBE_TRANSMUTE_MILESTONE_RULES[milestoneId]
   if (transmute !== undefined) {
     if ((trace.initialItemCodes ?? []).includes(transmute.outputCode)) return null
-    if (isPreCompletedInInitialSave(trace.initialQuestWords, transmute.wordIdx, 0x0001)) return null
+    if (
+      isPreCompletedInInitialSave(
+        trace.initialQuestWords,
+        transmute.wordIdx,
+        transmute.transmuteBitMask ?? 0x0001,
+      )
+    ) {
+      return null
+    }
+    if (
+      transmute.transmuteBitMask !== undefined &&
+      hasQuestWordBitmaskTransition(trace, transmute.wordIdx, transmute.transmuteBitMask)
+    ) {
+      return 'word-bitmask'
+    }
     if (
       trace.quest.acceptedCubeTransmuteCount > 0 &&
       trace.quest.grantedQuestItemCodes.includes(transmute.outputCode) &&
@@ -2786,10 +3017,15 @@ export function evaluateMilestoneOnTrace(
     return null
   }
 
-  // A2Q4: no quest-word bit is set by the Drognan (0x175) / Jerhyn (0x179) talks themselves.
-  // Credit needs both scrolls accepted by the DLL and the Harem (L50) they unlock entered.
+  // A2Q4: Drognan (0x175) sets w12 bit 2 (0x0004) via 0x6FCE8889 -> 0x6FCE5D10 and Jerhyn (0x179)
+  // sets w12 bit 3 (0x0008) via 0x6FCE88C9 -> 0x6FCE3550 (combined grounded mask 0x000C; bit 2
+  // alone never qualifies). Also accepts direct scroll + Harem L50 evidence when no 0x28 is present.
   if (milestoneId === 'a2q4-drognan-jerhyn') {
+    if (isPreCompletedInInitialSave(trace.initialQuestWords, 12, 0x000c)) return null
     if (!isQuestKnownOpenAtStart(trace, 12)) return null
+    if (hasQuestWordBitmaskTransition(trace, 12, 0x000c)) {
+      return 'word-bitmask'
+    }
     if (
       trace.quest.acceptedQuestScrollIds.includes(0x175) &&
       trace.quest.acceptedQuestScrollIds.includes(0x179) &&
@@ -3157,6 +3393,107 @@ export interface QuestCoverageMetrics {
   readonly s2cPacketCounts: QuestS2CPacketCounts
 }
 
+export interface ProtocolCoverageMetrics {
+  readonly c2sFunctionalCoveredOpcodes: readonly number[]
+  readonly c2sFunctionalCoveredCount: number
+  readonly c2sFunctionalDenominator: number
+  readonly c2sFunctionalPct: number
+  readonly c2sFunctionalMissingOpcodes: readonly number[]
+  readonly c2sSinglePlayerCoveredCount: number
+  readonly c2sSinglePlayerDenominator: number
+  readonly c2sSinglePlayerPct: number
+  readonly c2sAllAcceptedOpcodes: readonly number[]
+  readonly s2cReachableCoveredOpcodes: readonly number[]
+  readonly s2cReachableCoveredCount: number
+  readonly s2cReachableDenominator: number
+  readonly s2cReachablePct: number
+  readonly s2cReachableMissingOpcodes: readonly number[]
+  readonly s2cSinglePlayerCoveredCount: number
+  readonly s2cSinglePlayerDenominator: number
+  readonly s2cSinglePlayerPct: number
+  readonly s2cAllObservedOpcodes: readonly number[]
+}
+
+export interface DifficultyCoverageRow {
+  readonly difficulty: 0 | 1 | 2
+  readonly label: 'Normal (d=0)' | 'Nightmare (d=1)' | 'Hell (d=2)'
+  readonly recordingCount: number
+  readonly framesScanned: number
+  readonly observedLevelIds: readonly number[]
+  readonly observedLevelCount: number
+  readonly observedNonNpcMonsterIds: readonly number[]
+  readonly observedNonNpcMonsterCount: number
+  readonly exercisedPlayersX: readonly number[]
+}
+
+export interface DifficultyPlayersCoverageMetrics {
+  readonly byDifficulty: readonly [
+    DifficultyCoverageRow,
+    DifficultyCoverageRow,
+    DifficultyCoverageRow,
+  ]
+  readonly exercisedPlayersX: readonly number[]
+  readonly recordingsByPlayersX: Readonly<Record<number, number>>
+}
+
+export interface Act5GuestMonsterCoverageMetrics {
+  readonly nmRecordingCount: number
+  readonly hellRecordingCount: number
+  readonly activeLevelCoveredIds: readonly number[]
+  readonly activeLevelCoveredCount: number
+  readonly activeLevelDenominator: number
+  readonly activeLevelPct: number
+  readonly missingActiveLevelIds: readonly number[]
+  readonly nmonCoveredIds: readonly number[]
+  readonly nmonCoveredCount: number
+  readonly nmonDenominator: number
+  readonly nmonPct: number
+  readonly missingNmonIds: readonly number[]
+  readonly l110UnlockedCoveredIds: readonly number[]
+  readonly l110UnlockedCoveredCount: number
+  readonly l110UnlockedDenominator: number
+  readonly missingL110UnlockedIds: readonly number[]
+  readonly guestMinionCoveredIds: readonly number[]
+  readonly guestMinionCoveredCount: number
+  readonly guestMinionDenominator: number
+  readonly missingGuestMinionIds: readonly number[]
+  readonly requiredCoveredIds: readonly number[]
+  readonly requiredCoveredCount: number
+  readonly requiredDenominator: number
+  readonly requiredPct: number
+  readonly missingRequiredIds: readonly number[]
+  readonly complete: boolean
+}
+
+export interface PandemoniumWorldEventCoverageMetrics {
+  readonly hellRecordingCount: number
+  readonly levelCoveredIds: readonly number[]
+  readonly levelCoveredCount: number
+  readonly levelDenominator: number
+  readonly levelPct: number
+  readonly missingLevelIds: readonly number[]
+  readonly classCoveredIds: readonly number[]
+  readonly classCoveredCount: number
+  readonly classDenominator: number
+  readonly classPct: number
+  readonly missingClassIds: readonly number[]
+  readonly bossObservedIds: readonly number[]
+  readonly bossObservedCount: number
+  readonly bossKilledIds: readonly number[]
+  readonly bossKilledCount: number
+  readonly bossDenominator: number
+  readonly missingBossKilledIds: readonly number[]
+  readonly summonClassCoveredIds: readonly number[]
+  readonly summonClassCoveredCount: number
+  readonly summonClassDenominator: number
+  readonly missingSummonClassIds: readonly number[]
+  readonly monAiCoveredIds: readonly number[]
+  readonly monAiCoveredCount: number
+  readonly monAiDenominator: number
+  readonly missingMonAiIds: readonly number[]
+  readonly complete: boolean
+}
+
 export interface ContentCoverageSlice {
   readonly verifiedRecordingCount: number
   readonly verifiedRecordingNames: readonly string[]
@@ -3164,6 +3501,10 @@ export interface ContentCoverageSlice {
   readonly monsters: MonsterCoverageMetrics
   readonly skills: SkillCoverageMetrics
   readonly quests: QuestCoverageMetrics
+  readonly protocol: ProtocolCoverageMetrics
+  readonly difficultyPlayers: DifficultyPlayersCoverageMetrics
+  readonly act5Guests: Act5GuestMonsterCoverageMetrics
+  readonly pandemoniumWorldEvent: PandemoniumWorldEventCoverageMetrics
 }
 
 export interface DivergedSupplementalSlice {
@@ -3222,6 +3563,7 @@ export interface ComputeParityMetricsOptions {
   readonly mpqDir?: string
   readonly extractedData?: Act1ExtractedCatalogData
   readonly worldData?: NormalWorldCatalogData
+  readonly act5GuestPool?: Act5GuestMonsterPoolData
   readonly catalog?: Act1CatalogDocument
   /** Optional explicit list of per-Act catalogs to aggregate across (overrides auto-discovery). */
   readonly catalogs?: readonly (Act1CatalogDocument | ActCatalogDocument)[]
@@ -3524,11 +3866,14 @@ function aggregateContentCoverage(
   extracted: Act1ExtractedCatalogData,
   worldData: NormalWorldCatalogData,
   act1QuestChains: readonly CatalogQuestChainDef[],
+  act5GuestPool: Act5GuestMonsterPoolData,
 ): ContentCoverageSlice {
   const allLevels = new Set<number>()
   const allRawMonsters = new Set<number>()
   const selectedAllSkills = new Set<number>()
   const castAllSkills = new Set<number>()
+  const acceptedC2sOpcodes = new Set<number>()
+  const observedS2cOpcodes = new Set<number>()
 
   let totalSelectPackets = 0
   let totalCastPackets = 0
@@ -3548,6 +3893,8 @@ function aggregateContentCoverage(
     for (const mon of t.rawMonsterClassIds) allRawMonsters.add(mon)
     for (const sk of t.selectedSkillIds) selectedAllSkills.add(sk)
     for (const sk of t.castSkillIds) castAllSkills.add(sk)
+    for (const op of t.acceptedC2sOpcodes) acceptedC2sOpcodes.add(op)
+    for (const op of t.observedS2cOpcodes) observedS2cOpcodes.add(op)
     totalSelectPackets += t.totalSelectSkillPackets
     totalCastPackets += t.totalCastSkillPackets
     unattributedCastPackets += t.unattributedCastPackets
@@ -4001,6 +4348,70 @@ function aggregateContentCoverage(
     },
   }
 
+  // Dimension 5: Protocol Opcodes (Functional C2S / 82 & Observable F3+ S2C across s2cPre ∪ s2c ∪ s2cPost / 122)
+  const c2sFunctionalCoveredOpcodes = sortNumsAsc(
+    [...acceptedC2sOpcodes].filter((op) => FUNCTIONAL_C2S_OPCODE_SET.has(op)),
+  )
+  const c2sFunctionalCoveredSet = new Set<number>(c2sFunctionalCoveredOpcodes)
+  const c2sFunctionalMissingOpcodes = FUNCTIONAL_C2S_OPCODES_113C.filter(
+    (op) => !c2sFunctionalCoveredSet.has(op),
+  )
+  const c2sSinglePlayerCoveredCount = c2sFunctionalCoveredOpcodes.filter((op) =>
+    SINGLE_PLAYER_C2S_SET.has(op),
+  ).length
+
+  const s2cReachableCoveredOpcodes = sortNumsAsc(
+    [...observedS2cOpcodes].filter((op) => REACHABLE_S2C_OPCODE_SET.has(op)),
+  )
+  const s2cReachableCoveredSet = new Set<number>(s2cReachableCoveredOpcodes)
+  const s2cReachableMissingOpcodes = REACHABLE_S2C_OPCODES_113C.filter(
+    (op) => !s2cReachableCoveredSet.has(op),
+  )
+  const s2cSinglePlayerCoveredCount = s2cReachableCoveredOpcodes.filter((op) =>
+    SINGLE_PLAYER_S2C_SET.has(op),
+  ).length
+
+  const protocol: ProtocolCoverageMetrics = {
+    c2sFunctionalCoveredOpcodes,
+    c2sFunctionalCoveredCount: c2sFunctionalCoveredOpcodes.length,
+    c2sFunctionalDenominator: FUNCTIONAL_C2S_OPCODES_113C.length,
+    c2sFunctionalPct: roundPct(
+      c2sFunctionalCoveredOpcodes.length,
+      FUNCTIONAL_C2S_OPCODES_113C.length,
+    ),
+    c2sFunctionalMissingOpcodes,
+    c2sSinglePlayerCoveredCount,
+    c2sSinglePlayerDenominator: SINGLE_PLAYER_C2S_OPCODES_113C.length,
+    c2sSinglePlayerPct: roundPct(
+      c2sSinglePlayerCoveredCount,
+      SINGLE_PLAYER_C2S_OPCODES_113C.length,
+    ),
+    c2sAllAcceptedOpcodes: sortNumsAsc(acceptedC2sOpcodes),
+    s2cReachableCoveredOpcodes,
+    s2cReachableCoveredCount: s2cReachableCoveredOpcodes.length,
+    s2cReachableDenominator: REACHABLE_S2C_OPCODES_113C.length,
+    s2cReachablePct: roundPct(
+      s2cReachableCoveredOpcodes.length,
+      REACHABLE_S2C_OPCODES_113C.length,
+    ),
+    s2cReachableMissingOpcodes,
+    s2cSinglePlayerCoveredCount,
+    s2cSinglePlayerDenominator: SINGLE_PLAYER_S2C_OPCODES_113C.length,
+    s2cSinglePlayerPct: roundPct(
+      s2cSinglePlayerCoveredCount,
+      SINGLE_PLAYER_S2C_OPCODES_113C.length,
+    ),
+    s2cAllObservedOpcodes: sortNumsAsc(observedS2cOpcodes),
+  }
+
+  const difficultyPlayers = computeDifficultyPlayersCoverage(
+    traces,
+    extracted.townNpcClassIdSet,
+    extracted.globalEnabledNonNpcMonsterIdSet,
+  )
+  const act5Guests = computeAct5GuestMonsterCoverage(traces, act5GuestPool)
+  const pandemoniumWorldEvent = computePandemoniumWorldEventCoverage(traces, extracted.monsterByHcIdx)
+
   return {
     verifiedRecordingCount: traces.length,
     verifiedRecordingNames: traces.map((t) => t.recordingName).sort(),
@@ -4008,6 +4419,263 @@ function aggregateContentCoverage(
     monsters,
     skills,
     quests,
+    protocol,
+    difficultyPlayers,
+    act5Guests,
+    pandemoniumWorldEvent,
+  }
+}
+
+const DIFFICULTY_LABELS_113C: readonly [
+  'Normal (d=0)',
+  'Nightmare (d=1)',
+  'Hell (d=2)',
+] = ['Normal (d=0)', 'Nightmare (d=1)', 'Hell (d=2)']
+
+/**
+ * Compute Difficulty (`0` Normal / `1` Nightmare / `2` Hell) & `/players 1..8` coverage matrix
+ * strictly from verified zero-divergence F3+ DLL traces and their paired bundle scenarios.
+ */
+export function computeDifficultyPlayersCoverage(
+  traces: readonly TraceRecordingEvidence[],
+  townNpcClassIdSet: ReadonlySet<number>,
+  globalEnabledNonNpcMonsterIdSet?: ReadonlySet<number>,
+): DifficultyPlayersCoverageMetrics {
+  const buckets = ([0, 1, 2] as const).map((difficulty) => ({
+    difficulty,
+    label: DIFFICULTY_LABELS_113C[difficulty],
+    recordingCount: 0,
+    framesScanned: 0,
+    levelSet: new Set<number>(),
+    monsterSet: new Set<number>(),
+    playersSet: new Set<number>(),
+  }))
+  const allPlayersSet = new Set<number>()
+  const recordingsByPlayersX: Record<number, number> = {}
+
+  for (const t of traces) {
+    const diff = t.difficulty === 1 || t.difficulty === 2 ? t.difficulty : 0
+    const px =
+      Number.isInteger(t.playersX) && t.playersX >= 1 && t.playersX <= 8 ? t.playersX : 1
+    const bucket = buckets[diff]!
+    bucket.recordingCount += 1
+    bucket.framesScanned += t.framesScanned
+    bucket.playersSet.add(px)
+    allPlayersSet.add(px)
+    recordingsByPlayersX[px] = (recordingsByPlayersX[px] ?? 0) + 1
+    for (const lvl of t.levelIds) {
+      if (lvl >= 1 && lvl <= GLOBAL_LEVEL_COUNT_113C) bucket.levelSet.add(lvl)
+    }
+    for (const cid of t.rawMonsterClassIds) {
+      if (
+        !townNpcClassIdSet.has(cid) &&
+        (globalEnabledNonNpcMonsterIdSet === undefined ||
+          globalEnabledNonNpcMonsterIdSet.has(cid))
+      ) {
+        bucket.monsterSet.add(cid)
+      }
+    }
+  }
+
+  const rows = buckets.map((b): DifficultyCoverageRow => {
+    const observedLevelIds = sortNumsAsc(b.levelSet)
+    const observedNonNpcMonsterIds = sortNumsAsc(b.monsterSet)
+    const exercisedPlayersX = sortNumsAsc(b.playersSet)
+    return {
+      difficulty: b.difficulty,
+      label: b.label,
+      recordingCount: b.recordingCount,
+      framesScanned: b.framesScanned,
+      observedLevelIds,
+      observedLevelCount: observedLevelIds.length,
+      observedNonNpcMonsterIds,
+      observedNonNpcMonsterCount: observedNonNpcMonsterIds.length,
+      exercisedPlayersX,
+    }
+  }) as [DifficultyCoverageRow, DifficultyCoverageRow, DifficultyCoverageRow]
+
+  return {
+    byDifficulty: rows,
+    exercisedPlayersX: sortNumsAsc(allPlayersSet),
+    recordingsByPlayersX,
+  }
+}
+
+/**
+ * `#2105` (`[K9-11]`): Compute Act 5 Nightmare & Hell guest monster coverage strictly from
+ * verified zero-divergence F3+ real-DLL traces recorded at `difficulty === 1` (NM) or `2` (Hell).
+ * Covers all 143 spawnable Act 5 `nmon1..10` classes (incl. Normal-unspawnable `L110`
+ * `[575, 580, 605]` and Blizzard first-match `617:cr_lancer8`, excl. `isSpawn=0` `[540..542]`)
+ * plus all 7 guest-monster minion classes (`[642..644, 671..672, 699..700]`) = `150` total.
+ */
+export function computeAct5GuestMonsterCoverage(
+  traces: readonly TraceRecordingEvidence[],
+  guestPool: Act5GuestMonsterPoolData,
+): Act5GuestMonsterCoverageMetrics {
+  let nmRecordingCount = 0
+  let hellRecordingCount = 0
+  const nmHellLevels = new Set<number>()
+  const nmHellMonsters = new Set<number>()
+  for (const t of traces) {
+    if (t.difficulty !== 1 && t.difficulty !== 2) continue
+    if (t.difficulty === 1) nmRecordingCount += 1
+    else hellRecordingCount += 1
+    for (const lvl of t.levelIds) nmHellLevels.add(lvl)
+    for (const cid of t.rawMonsterClassIds) {
+      if (!guestPool.townNpcClassIdSet.has(cid)) nmHellMonsters.add(cid)
+    }
+  }
+  const split = (ids: readonly number[], seen: ReadonlySet<number>) => {
+    const covered: number[] = []
+    const missing: number[] = []
+    for (const id of ids) {
+      if (seen.has(id)) covered.push(id)
+      else missing.push(id)
+    }
+    return { covered, missing }
+  }
+  const lv = split(guestPool.activeLevelIds, nmHellLevels)
+  const nmon = split(guestPool.spawnableAct5NmonIds, nmHellMonsters)
+  const l110 = split(guestPool.normalUnspawnableUnlockedIds, nmHellMonsters)
+  const minions = split(guestPool.guestMinionIds, nmHellMonsters)
+  const req = split(guestPool.allRequiredGuestMonsterIds, nmHellMonsters)
+  return {
+    nmRecordingCount,
+    hellRecordingCount,
+    activeLevelCoveredIds: lv.covered,
+    activeLevelCoveredCount: lv.covered.length,
+    activeLevelDenominator: guestPool.activeLevelIds.length,
+    activeLevelPct: roundPct(lv.covered.length, guestPool.activeLevelIds.length),
+    missingActiveLevelIds: lv.missing,
+    nmonCoveredIds: nmon.covered,
+    nmonCoveredCount: nmon.covered.length,
+    nmonDenominator: guestPool.spawnableAct5NmonIds.length,
+    nmonPct: roundPct(nmon.covered.length, guestPool.spawnableAct5NmonIds.length),
+    missingNmonIds: nmon.missing,
+    l110UnlockedCoveredIds: l110.covered,
+    l110UnlockedCoveredCount: l110.covered.length,
+    l110UnlockedDenominator: guestPool.normalUnspawnableUnlockedIds.length,
+    missingL110UnlockedIds: l110.missing,
+    guestMinionCoveredIds: minions.covered,
+    guestMinionCoveredCount: minions.covered.length,
+    guestMinionDenominator: guestPool.guestMinionIds.length,
+    missingGuestMinionIds: minions.missing,
+    requiredCoveredIds: req.covered,
+    requiredCoveredCount: req.covered.length,
+    requiredDenominator: guestPool.allRequiredGuestMonsterIds.length,
+    requiredPct: roundPct(req.covered.length, guestPool.allRequiredGuestMonsterIds.length),
+    missingRequiredIds: req.missing,
+    complete:
+      nmRecordingCount > 0 &&
+      hellRecordingCount > 0 &&
+      lv.missing.length === 0 &&
+      req.missing.length === 0,
+  }
+}
+
+export const PANDEMONIUM_LEVEL_IDS_113C: readonly number[] = [133, 134, 135, 136]
+export const PANDEMONIUM_BOSS_CLASS_IDS_113C: readonly number[] = [
+  333, 704, 705, 706, 707, 708, 709,
+]
+export const PANDEMONIUM_SUMMON_CLASS_IDS_113C: readonly number[] = [
+  710, 711, 725, 726, 727, 728, 729, 730, 731, 732, 733,
+]
+export const PANDEMONIUM_ALL_CLASS_IDS_113C: readonly number[] = [
+  333,
+  704, 705, 706, 707, 708, 709, 710, 711, 712, 713,
+  714, 715, 716, 717, 718, 719, 720, 721, 722, 723,
+  724, 725, 726, 727, 728, 729, 730, 731, 732, 733,
+]
+export const PANDEMONIUM_MONAI_IDS_113C: readonly number[] = [144, 145, 146, 147]
+
+/**
+ * `#2106` (`[K9-12]`): Compute Hell Pandemonium Event (`L133..L136`, 6 Uber Bosses, 11 summons) &
+ * World Event Diablo Clone (`333`) coverage strictly from verified zero-divergence F3+ real-DLL
+ * traces recorded at `difficulty === 2` (Hell).
+ */
+export function computePandemoniumWorldEventCoverage(
+  traces: readonly TraceRecordingEvidence[],
+  monsterByHcIdx?: ReadonlyMap<number, { readonly enabled: boolean; readonly ai: string }>,
+): PandemoniumWorldEventCoverageMetrics {
+  let hellRecordingCount = 0
+  const hellLevels = new Set<number>()
+  const hellMonsters = new Set<number>()
+  const hellKilled = new Set<number>()
+  for (const t of traces) {
+    if (t.difficulty !== 2) continue
+    hellRecordingCount += 1
+    for (const lvl of t.levelIds) hellLevels.add(lvl)
+    for (const cid of t.rawMonsterClassIds) hellMonsters.add(cid)
+    for (const cid of t.quest.killedMonsterClassIds) hellKilled.add(cid)
+  }
+  const hellMonAi = new Set<number>()
+  // D2Game.dll .data gpAiTable @ 0x6FD2F088..0x6FD2F0B8 / MonAI.txt:
+  //   [144]=UberIzual (706), [145]=UberBaal (709), [146]=UberMephisto (704), [147]=UberDiablo (705)
+  const fallbackAiByClass = new Map<number, number>([
+    [706, 144],
+    [709, 145],
+    [704, 146],
+    [705, 147],
+  ])
+  for (const cid of hellMonsters) {
+    if (monsterByHcIdx !== undefined) {
+      const mon = monsterByHcIdx.get(cid)
+      if (mon !== undefined && mon.enabled && mon.ai) {
+        const aiIdx = resolveMonAiIndexByName(mon.ai)
+        if (aiIdx !== undefined) hellMonAi.add(aiIdx)
+      }
+    } else {
+      const aiIdx = fallbackAiByClass.get(cid)
+      if (aiIdx !== undefined) hellMonAi.add(aiIdx)
+    }
+  }
+  const split = (ids: readonly number[], seen: ReadonlySet<number>) => {
+    const covered: number[] = []
+    const missing: number[] = []
+    for (const id of ids) {
+      if (seen.has(id)) covered.push(id)
+      else missing.push(id)
+    }
+    return { covered, missing }
+  }
+  const lv = split(PANDEMONIUM_LEVEL_IDS_113C, hellLevels)
+  const cls = split(PANDEMONIUM_ALL_CLASS_IDS_113C, hellMonsters)
+  const bossObs = split(PANDEMONIUM_BOSS_CLASS_IDS_113C, hellMonsters)
+  const bossKill = split(PANDEMONIUM_BOSS_CLASS_IDS_113C, hellKilled)
+  const summ = split(PANDEMONIUM_SUMMON_CLASS_IDS_113C, hellMonsters)
+  const ai = split(PANDEMONIUM_MONAI_IDS_113C, hellMonAi)
+  return {
+    hellRecordingCount,
+    levelCoveredIds: lv.covered,
+    levelCoveredCount: lv.covered.length,
+    levelDenominator: PANDEMONIUM_LEVEL_IDS_113C.length,
+    levelPct: roundPct(lv.covered.length, PANDEMONIUM_LEVEL_IDS_113C.length),
+    missingLevelIds: lv.missing,
+    classCoveredIds: cls.covered,
+    classCoveredCount: cls.covered.length,
+    classDenominator: PANDEMONIUM_ALL_CLASS_IDS_113C.length,
+    classPct: roundPct(cls.covered.length, PANDEMONIUM_ALL_CLASS_IDS_113C.length),
+    missingClassIds: cls.missing,
+    bossObservedIds: bossObs.covered,
+    bossObservedCount: bossObs.covered.length,
+    bossKilledIds: bossKill.covered,
+    bossKilledCount: bossKill.covered.length,
+    bossDenominator: PANDEMONIUM_BOSS_CLASS_IDS_113C.length,
+    missingBossKilledIds: bossKill.missing,
+    summonClassCoveredIds: summ.covered,
+    summonClassCoveredCount: summ.covered.length,
+    summonClassDenominator: PANDEMONIUM_SUMMON_CLASS_IDS_113C.length,
+    missingSummonClassIds: summ.missing,
+    monAiCoveredIds: ai.covered,
+    monAiCoveredCount: ai.covered.length,
+    monAiDenominator: PANDEMONIUM_MONAI_IDS_113C.length,
+    missingMonAiIds: ai.missing,
+    complete:
+      hellRecordingCount > 0 &&
+      lv.missing.length === 0 &&
+      cls.missing.length === 0 &&
+      bossKill.missing.length === 0 &&
+      ai.missing.length === 0,
   }
 }
 
@@ -4159,6 +4827,7 @@ export function computeParityMetrics(options?: ComputeParityMetricsOptions): Par
 
   const extracted = options?.extractedData ?? extractAct1CatalogData(options?.mpqDir)
   const worldData = options?.worldData ?? extractAllNormalCatalogData(options?.mpqDir)
+  const act5GuestPool = options?.act5GuestPool ?? extractAct5GuestMonsterPool(options?.mpqDir)
 
   let loadedCatalogs: (Act1CatalogDocument | ActCatalogDocument)[]
   let act1Catalog: Act1CatalogDocument | ActCatalogDocument
@@ -4233,18 +4902,21 @@ export function computeParityMetrics(options?: ComputeParityMetricsOptions): Par
     extracted,
     worldData,
     act1QuestChains,
+    act5GuestPool,
   )
   const botCoverage = aggregateContentCoverage(
     botVerifiedTraces,
     extracted,
     worldData,
     act1QuestChains,
+    act5GuestPool,
   )
   const combinedCoverage = aggregateContentCoverage(
     [...manualVerifiedTraces, ...botVerifiedTraces],
     extracted,
     worldData,
     act1QuestChains,
+    act5GuestPool,
   )
   const divergedSupplemental = aggregateDivergedSupplemental(divergedTraces, extracted)
 
@@ -4332,6 +5004,13 @@ export function formatParityMetricsConsole(report: ParityMetricsReport): string 
     `  Monsters (Global Non-NPC)        : combined ${fmtRatio(c.monsters.globalEnabledNonNpcCoveredCount, c.monsters.globalEnabledNonNpcDenominator, c.monsters.globalEnabledNonNpcPct)} (excluded ${String(c.monsters.excludedNpcIdsObserved.length)} observed town NPC classes; ${String(c.monsters.globalNpcRowsExcluded)} NPC rows excluded from ${String(c.monsters.globalEnabledTotalRows)} enabled)`,
   )
   lines.push(
+    `  Monsters (Act 5 NM/Hell Guests)  : combined ${fmtRatio(c.act5Guests.requiredCoveredCount, c.act5Guests.requiredDenominator, c.act5Guests.requiredPct)} (nmon ${String(c.act5Guests.nmonCoveredCount)}/${String(c.act5Guests.nmonDenominator)} incl. L110 [575,580,605] ${String(c.act5Guests.l110UnlockedCoveredCount)}/${String(c.act5Guests.l110UnlockedDenominator)}; minions ${String(c.act5Guests.guestMinionCoveredCount)}/${String(c.act5Guests.guestMinionDenominator)}; lvls ${String(c.act5Guests.activeLevelCoveredCount)}/${String(c.act5Guests.activeLevelDenominator)}; NM=${String(c.act5Guests.nmRecordingCount)} Hell=${String(c.act5Guests.hellRecordingCount)})`,
+  )
+  const pw = c.pandemoniumWorldEvent
+  lines.push(
+    `  Pandemonium / DClone (Hell)      : classes ${fmtRatio(pw.classCoveredCount, pw.classDenominator, pw.classPct)} | lvls L133..L136 ${fmtRatio(pw.levelCoveredCount, pw.levelDenominator, pw.levelPct)} | bosses killed ${String(pw.bossKilledCount)}/${String(pw.bossDenominator)} (seen ${String(pw.bossObservedCount)}/${String(pw.bossDenominator)}) | summons ${String(pw.summonClassCoveredCount)}/${String(pw.summonClassDenominator)} | MonAI[144..147] ${String(pw.monAiCoveredCount)}/${String(pw.monAiDenominator)}`,
+  )
+  lines.push(
     `  MonAI    (MonStats.AI / 144)     : combined ${fmtRatio(c.monsters.monAi.coveredCount, c.monsters.monAi.usedDenominator, c.monsters.monAi.pct)} | non-NPC ${fmtRatio(c.monsters.monAi.nonNpcCoveredCount, c.monsters.monAi.nonNpcUsedDenominator, c.monsters.monAi.nonNpcPct)} | Expansion AI ${fmtRatio(c.monsters.monAi.expansionCoveredCount, c.monsters.monAi.expansionDenominator, c.monsters.monAi.expansionPct)} | Expansion summons ${fmtRatio(c.monsters.monAi.expansionSummonClassesCoveredCount, c.monsters.monAi.expansionSummonClassesDenominator, c.monsters.monAi.expansionSummonClassesPct)}`,
   )
   lines.push(
@@ -4342,6 +5021,22 @@ export function formatParityMetricsConsole(report: ParityMetricsReport): string 
   )
   lines.push(
     `  Quests   (Act 1 / Global 27)     : Act 1 ${fmtRatio(c.quests.verifiedFullQuestsCount, c.quests.act1QuestDenominator, c.quests.act1QuestPct)} | Global ${fmtRatio(c.quests.globalVerifiedFullQuestsCount, c.quests.globalQuestDenominator, c.quests.globalQuestPct)} | milestones ${fmtRatio(c.quests.totalWithCowVerifiedMilestonesCount, c.quests.totalWithCowMilestoneDenominator, c.quests.totalWithCowMilestonePct)} (incl. Cow ${String(c.quests.cowPortalVerifiedMilestonesCount)}/${String(c.quests.cowPortalMilestoneDenominator)})`,
+  )
+  lines.push(
+    `  Protocol (Functional C2S / 82)   : combined ${fmtRatio(c.protocol.c2sFunctionalCoveredCount, c.protocol.c2sFunctionalDenominator, c.protocol.c2sFunctionalPct)} (SP ${fmtRatio(c.protocol.c2sSinglePlayerCoveredCount, c.protocol.c2sSinglePlayerDenominator, c.protocol.c2sSinglePlayerPct)}) | manual ${fmtRatio(m.protocol.c2sFunctionalCoveredCount, m.protocol.c2sFunctionalDenominator, m.protocol.c2sFunctionalPct)} | bot ${fmtRatio(b.protocol.c2sFunctionalCoveredCount, b.protocol.c2sFunctionalDenominator, b.protocol.c2sFunctionalPct)}`,
+  )
+  lines.push(
+    `  Protocol (Observable F3+ S2C/122): combined ${fmtRatio(c.protocol.s2cReachableCoveredCount, c.protocol.s2cReachableDenominator, c.protocol.s2cReachablePct)} (SP ${fmtRatio(c.protocol.s2cSinglePlayerCoveredCount, c.protocol.s2cSinglePlayerDenominator, c.protocol.s2cSinglePlayerPct)}) | manual ${fmtRatio(m.protocol.s2cReachableCoveredCount, m.protocol.s2cReachableDenominator, m.protocol.s2cReachablePct)} | bot ${fmtRatio(b.protocol.s2cReachableCoveredCount, b.protocol.s2cReachableDenominator, b.protocol.s2cReachablePct)}`,
+  )
+  const dp = c.difficultyPlayers
+  const dpSummary = dp.byDifficulty
+    .map(
+      (r) =>
+        `${r.label}: rec=${String(r.recordingCount)} f=${fmtInt(r.framesScanned)} lvls=${String(r.observedLevelCount)} mons=${String(r.observedNonNpcMonsterCount)} px=[${r.exercisedPlayersX.join(',')}]`,
+    )
+    .join(' | ')
+  lines.push(
+    `  Diff & /players (F3+ verified)   : ${dpSummary} | all playersX=[${dp.exercisedPlayersX.join(',')}]`,
   )
   if (tier2.divergedSupplemental.divergedRecordingCount > 0) {
     lines.push(
@@ -4468,6 +5163,15 @@ export function renderCoverageMarkdownSection(report: ParityMetricsReport): stri
     `| 怪物类 — 全局启用非 NPC | 14 / 703（旧口径含 6 NPC） | ${fmtRatio(m.monsters.globalEnabledNonNpcCoveredCount, m.monsters.globalEnabledNonNpcDenominator, m.monsters.globalEnabledNonNpcPct)} | ${fmtRatio(b.monsters.globalEnabledNonNpcCoveredCount, b.monsters.globalEnabledNonNpcDenominator, b.monsters.globalEnabledNonNpcPct)} | **${fmtRatio(c.monsters.globalEnabledNonNpcCoveredCount, c.monsters.globalEnabledNonNpcDenominator, c.monsters.globalEnabledNonNpcPct)}** | 644（\`MonStats.txt\` 703 启用 − 59 NPC） |`,
   )
   lines.push(
+    `| 怪物类 — Act 5 NM/Hell Guest Monsters（\`K9-A5NMH\`） | — | ${fmtRatio(m.act5Guests.requiredCoveredCount, m.act5Guests.requiredDenominator, m.act5Guests.requiredPct)} | ${fmtRatio(b.act5Guests.requiredCoveredCount, b.act5Guests.requiredDenominator, b.act5Guests.requiredPct)} | **${fmtRatio(c.act5Guests.requiredCoveredCount, c.act5Guests.requiredDenominator, c.act5Guests.requiredPct)}** | 150（\`L110..L131\` \`nmon\` ${String(c.act5Guests.nmonCoveredCount)}/${String(c.act5Guests.nmonDenominator)} 含 \`L110 [575,580,605]\` ${String(c.act5Guests.l110UnlockedCoveredCount)}/${String(c.act5Guests.l110UnlockedDenominator)} & \`617:cr_lancer8\`、排除 \`540..542\` + 7 客座随从 ${String(c.act5Guests.guestMinionCoveredCount)}/${String(c.act5Guests.guestMinionDenominator)}；20 关 ${String(c.act5Guests.activeLevelCoveredCount)}/${String(c.act5Guests.activeLevelDenominator)}；仅计 \`d∈{1,2}\` 零分歧 F3+） |`,
+  )
+  const mpw = m.pandemoniumWorldEvent
+  const bpw = b.pandemoniumWorldEvent
+  const cpw = c.pandemoniumWorldEvent
+  lines.push(
+    `| 地狱红门 & 地表暗黑（\`K9-UBERS\`，\`#2106\`） | — | ${fmtRatio(mpw.classCoveredCount, mpw.classDenominator, mpw.classPct)} | ${fmtRatio(bpw.classCoveredCount, bpw.classDenominator, bpw.classPct)} | **${fmtRatio(cpw.classCoveredCount, cpw.classDenominator, cpw.classPct)}** | 31 类（\`{333, 704..733}\` 含 \`723:cr_lancer8\`；关卡 \`L133..L136\` ${String(cpw.levelCoveredCount)}/${String(cpw.levelDenominator)}；7 Boss 实杀 ${String(cpw.bossKilledCount)}/${String(cpw.bossDenominator)}；11 召唤物 ${String(cpw.summonClassCoveredCount)}/${String(cpw.summonClassDenominator)}；\`MonAI[144..147]\` ${String(cpw.monAiCoveredCount)}/${String(cpw.monAiDenominator)}；仅计 \`d=2\` 零分歧 F3+） |`,
+  )
+  lines.push(
     `| 怪物 AI — \`MonAI.txt\`（\`MonStats.AI\`） | — | ${fmtRatio(m.monsters.monAi.coveredCount, m.monsters.monAi.usedDenominator, m.monsters.monAi.pct)} | ${fmtRatio(b.monsters.monAi.coveredCount, b.monsters.monAi.usedDenominator, b.monsters.monAi.pct)} | **${fmtRatio(c.monsters.monAi.coveredCount, c.monsters.monAi.usedDenominator, c.monsters.monAi.pct)}** | ${fmtInt(c.monsters.monAi.usedDenominator)}（启用怪物引用；非 NPC ${fmtRatio(c.monsters.monAi.nonNpcCoveredCount, c.monsters.monAi.nonNpcUsedDenominator, c.monsters.monAi.nonNpcPct)}；资料片召唤/陷阱 AI ${fmtRatio(c.monsters.monAi.expansionCoveredCount, c.monsters.monAi.expansionDenominator, c.monsters.monAi.expansionPct)}） |`,
   )
   lines.push(
@@ -4484,6 +5188,12 @@ export function renderCoverageMarkdownSection(report: ParityMetricsReport): stri
   )
   lines.push(
     `| 任务 — 全局关键里程碑（含奶牛传送门） | 0 / 84 (0.00%) | ${fmtRatio(m.quests.totalWithCowVerifiedMilestonesCount, m.quests.totalWithCowMilestoneDenominator, m.quests.totalWithCowMilestonePct)} | ${fmtRatio(b.quests.totalWithCowVerifiedMilestonesCount, b.quests.totalWithCowMilestoneDenominator, b.quests.totalWithCowMilestonePct)} | **${fmtRatio(c.quests.totalWithCowVerifiedMilestonesCount, c.quests.totalWithCowMilestoneDenominator, c.quests.totalWithCowMilestonePct)}** | 84（第一幕 19 + 2–5 幕 63 + 奶牛 2） |`,
+  )
+  lines.push(
+    `| 协议 — 功能 C2S 封包（\`rc = 0\`，F3+） | 6 / 82 (7.32%) | ${fmtRatio(m.protocol.c2sFunctionalCoveredCount, m.protocol.c2sFunctionalDenominator, m.protocol.c2sFunctionalPct)} | ${fmtRatio(b.protocol.c2sFunctionalCoveredCount, b.protocol.c2sFunctionalDenominator, b.protocol.c2sFunctionalPct)} | **${fmtRatio(c.protocol.c2sFunctionalCoveredCount, c.protocol.c2sFunctionalDenominator, c.protocol.c2sFunctionalPct)}** | 82（\`D2Game:0x6FD1A078\` 去掉空槽/拒收/空操作；单人 ${fmtRatio(c.protocol.c2sSinglePlayerCoveredCount, c.protocol.c2sSinglePlayerDenominator, c.protocol.c2sSinglePlayerPct)}） |`,
+  )
+  lines.push(
+    `| 协议 — 可观测 F3+ S2C 封包（\`s2cPre ∪ s2c ∪ s2cPost\`） | — | ${fmtRatio(m.protocol.s2cReachableCoveredCount, m.protocol.s2cReachableDenominator, m.protocol.s2cReachablePct)} | ${fmtRatio(b.protocol.s2cReachableCoveredCount, b.protocol.s2cReachableDenominator, b.protocol.s2cReachablePct)} | **${fmtRatio(c.protocol.s2cReachableCoveredCount, c.protocol.s2cReachableDenominator, c.protocol.s2cReachablePct)}** | 122（\`kb/network/d2gs-s2c-reachable-opcodes-113c.md\`；单人 ${fmtRatio(c.protocol.s2cSinglePlayerCoveredCount, c.protocol.s2cSinglePlayerDenominator, c.protocol.s2cSinglePlayerPct)}） |`,
   )
   lines.push('')
   lines.push('#### 分幕与全局普通难度覆盖汇总（Manual ∪ Bot，零分歧 F3+）')
@@ -4510,6 +5220,32 @@ export function renderCoverageMarkdownSection(report: ParityMetricsReport): stri
     `| **全局普通合计（\`L1..L132\` / \`136\`）** | **${fmtRatio(c.levels.globalNormalPlayableCoveredCount, c.levels.globalNormalPlayableDenominator, c.levels.globalNormalPlayablePct)}** | **${fmtRatio(c.monsters.globalNormalLevelsTxtCoveredCount, c.monsters.globalNormalLevelsTxtDenominator, c.monsters.globalNormalLevelsTxtPct)}** | **${fmtRatio(c.monsters.globalPresetBossSlotsCoveredCount, c.monsters.globalPresetBossSlotsDenominator, c.monsters.globalPresetBossSlotsPct)}** | **${fmtRatio(c.quests.globalVerifiedFullQuestsCount, c.quests.globalQuestDenominator, c.quests.globalQuestPct)}** | **${fmtRatio(c.quests.totalWithCowVerifiedMilestonesCount, c.quests.totalWithCowMilestoneDenominator, c.quests.totalWithCowMilestonePct)}** |`,
   )
   lines.push('')
+  lines.push('#### 难度与 `/players` 覆盖矩阵（Manual ∪ Bot，零分歧 F3+）')
+  lines.push('')
+  lines.push('| 难度 | 零分歧录制数 | F3+ 帧数 | 观测关卡数 | 观测非 NPC 怪物类 | 已覆盖 `playersX` |')
+  lines.push('|---|---:|---:|---:|---:|---|')
+  for (const row of c.difficultyPlayers.byDifficulty) {
+    const pxCell =
+      row.exercisedPlayersX.length > 0
+        ? row.exercisedPlayersX.map((n) => `\`${String(n)}\``).join(', ')
+        : '—'
+    lines.push(
+      `| ${row.label} | ${fmtInt(row.recordingCount)} | ${fmtInt(row.framesScanned)} | ${fmtInt(row.observedLevelCount)} | ${fmtInt(row.observedNonNpcMonsterCount)} | ${pxCell} |`,
+    )
+  }
+  const allPxCell =
+    c.difficultyPlayers.exercisedPlayersX.length > 0
+      ? c.difficultyPlayers.exercisedPlayersX
+          .map(
+            (n) =>
+              `\`/players ${String(n)}\` (${fmtInt(c.difficultyPlayers.recordingsByPlayersX[n] ?? 0)})`,
+          )
+          .join('、')
+      : '—'
+  lines.push(
+    `| **合计（跨难度）** | **${fmtInt(c.verifiedRecordingCount)}** | **${fmtInt(c.difficultyPlayers.byDifficulty.reduce((s, r) => s + r.framesScanned, 0))}** | **${fmtInt(c.levels.globalCoveredCount)}** | **${fmtInt(c.monsters.globalEnabledNonNpcCoveredCount)}** | ${allPxCell} |`,
+  )
+  lines.push('')
   lines.push(
     `- **已验证关卡 ID（第一幕普通）**：${c.levels.act1NormalCoveredIds.length > 0 ? c.levels.act1NormalCoveredIds.map((id) => `L${String(id)}`).join(', ') : '无'}（尚缺 ${String(c.levels.act1NormalMissingIds.length)} 关）。`,
   )
@@ -4524,6 +5260,10 @@ export function renderCoverageMarkdownSection(report: ParityMetricsReport): stri
   )
   lines.push(
     `- **任务 S2C 封包观测计数（零分歧 F3+）**：\`0x28\`=${fmtInt(c.quests.s2cPacketCounts.pkt28QuestInfo)}、\`0x29\`=${fmtInt(c.quests.s2cPacketCounts.pkt29GameQuestLog)}、\`0x5D\`=${fmtInt(c.quests.s2cPacketCounts.pkt5DQuestStatus)}、\`0x50\`=${fmtInt(c.quests.s2cPacketCounts.pkt50QuestItemState)}、\`0x52\`=${fmtInt(c.quests.s2cPacketCounts.pkt52QuestHistory)}、\`0x61\`=${fmtInt(c.quests.s2cPacketCounts.pkt61CanGoToAct)}、\`0x89\`=${fmtInt(c.quests.s2cPacketCounts.pkt89SpecialQuestEvent)}、\`0x03\`=${fmtInt(c.quests.s2cPacketCounts.pkt03LoadAct)}。`,
+  )
+  const fmtHexOp = (op: number): string => `0x${op.toString(16).toUpperCase().padStart(2, '0')}`
+  lines.push(
+    `- **协议封包覆盖明细（零分歧 F3+）**：功能 C2S ${fmtRatio(c.protocol.c2sFunctionalCoveredCount, c.protocol.c2sFunctionalDenominator, c.protocol.c2sFunctionalPct)}（未覆盖 ${String(c.protocol.c2sFunctionalMissingOpcodes.length)}：${c.protocol.c2sFunctionalMissingOpcodes.length > 0 ? c.protocol.c2sFunctionalMissingOpcodes.map(fmtHexOp).join(', ') : '无'}）；可观测 F3+ S2C ${fmtRatio(c.protocol.s2cReachableCoveredCount, c.protocol.s2cReachableDenominator, c.protocol.s2cReachablePct)}（含 \`#2098\` \`s2cPre\`/\`s2cPost\` 帧外封包）。`,
   )
   lines.push('')
   lines.push('#### 全五幕 27 条主线任务链 + 奶牛关传送门验证明细（84 里程碑）')
@@ -4740,6 +5480,159 @@ export function checkK7BaselineInvariants(
   return { applicable: true, violations }
 }
 
+export interface Act5GuestCoverageGateInput {
+  readonly botManifest: PlayRecordingManifest
+  readonly catalogPath?: string
+  readonly guestPool?: Act5GuestMonsterPoolData
+  readonly skip?: boolean
+}
+
+export interface Act5GuestCoverageGateResult {
+  readonly applicable: boolean
+  readonly violations: readonly string[]
+}
+
+/**
+ * `#2105` (`[K9-11]`): Strict `requireComplete: true` gate for Act 5 Nightmare & Hell guest
+ * monster coverage (`act5-nm-hell-guest-catalog.json` + zero-divergence F3+ real-DLL evidence
+ * for all 143 spawnable `nmon` incl. `L110 [575,580,605]` + all 7 guest minions = 150 classes).
+ */
+export function checkAct5GuestCoverageGate(
+  report: ParityMetricsReport,
+  input: Act5GuestCoverageGateInput,
+): Act5GuestCoverageGateResult {
+  if (input.skip === true) {
+    return { applicable: false, violations: [] }
+  }
+  const violations: string[] = []
+  const catalogPath = resolve(input.catalogPath ?? DEFAULT_ACT5_GUEST_CATALOG_PATH)
+  let catalogCells: readonly { readonly cellId: string }[] = []
+  try {
+    const doc = loadAndValidateAct5GuestCatalog(catalogPath, input.guestPool, {
+      requireComplete: true,
+    })
+    catalogCells = doc.cells
+  } catch (err) {
+    violations.push(
+      `Act 5 NM/Hell guest catalog validation failed: ${err instanceof Error ? err.message : String(err)}`,
+    )
+  }
+
+  const botByCell = new Map(input.botManifest.recordings.map((e) => [e.cellId ?? e.name, e]))
+  for (const cell of catalogCells) {
+    const entry = botByCell.get(cell.cellId)
+    if (entry === undefined) {
+      violations.push(`Act 5 NM/Hell guest cell "${cell.cellId}" is missing from bot manifest`)
+    } else if (!isVerifiedZeroDivergenceEntry(entry)) {
+      violations.push(
+        `Act 5 NM/Hell guest cell "${cell.cellId}" is not zero-divergence (outcome=${entry.outcome}, s2c=${String(entry.dllFirstDivergence)}, state=${String(entry.dllFirstStateDivergence)})`,
+      )
+    }
+  }
+
+  const g = report.tier2.combined.act5Guests
+  if (g.nmRecordingCount === 0) {
+    violations.push('Act 5 NM/Hell guest gate: zero verified Nightmare (difficulty=1) traces')
+  }
+  if (g.hellRecordingCount === 0) {
+    violations.push('Act 5 NM/Hell guest gate: zero verified Hell (difficulty=2) traces')
+  }
+  if (g.missingActiveLevelIds.length > 0) {
+    violations.push(
+      `Act 5 NM/Hell guest gate: missing ${String(g.missingActiveLevelIds.length)} active levels in zero-div NM/Hell F3+ traces [${g.missingActiveLevelIds.join(', ')}]`,
+    )
+  }
+  if (g.missingNmonIds.length > 0) {
+    violations.push(
+      `Act 5 NM/Hell guest gate: missing ${String(g.missingNmonIds.length)} spawnable Act 5 nmon classes in zero-div NM/Hell F3+ traces [${g.missingNmonIds.join(', ')}]`,
+    )
+  }
+  if (g.missingL110UnlockedIds.length > 0) {
+    violations.push(
+      `Act 5 NM/Hell guest gate: missing L110 unlocked classes in zero-div NM/Hell F3+ traces [${g.missingL110UnlockedIds.join(', ')}]`,
+    )
+  }
+  if (g.missingGuestMinionIds.length > 0) {
+    violations.push(
+      `Act 5 NM/Hell guest gate: missing ${String(g.missingGuestMinionIds.length)} guest minion classes in zero-div NM/Hell F3+ traces [${g.missingGuestMinionIds.join(', ')}]`,
+    )
+  }
+  return { applicable: true, violations }
+}
+
+export const REQUIRED_PANDEMONIUM_RECORDING_NAMES_113C: readonly string[] = [
+  'k9-uber-l133-matrons-den',
+  'k9-uber-l134-forgotten-sands',
+  'k9-uber-l135-furnace-of-pain',
+  'k9-uber-l136-uber-tristram',
+  'k9-uber-diabloclone-annihilus',
+]
+
+export interface PandemoniumWorldEventGateInput {
+  readonly botManifest: PlayRecordingManifest
+  readonly skip?: boolean
+}
+
+export interface PandemoniumWorldEventGateResult {
+  readonly applicable: boolean
+  readonly violations: readonly string[]
+}
+
+/**
+ * `#2106` (`[K9-12]`): Enforce Hell Pandemonium (`L133..L136`, 6 Uber bosses + 11 summons) &
+ * World Event Diablo Clone (`333`) completeness across verified zero-divergence Hell F3+ traces.
+ */
+export function checkPandemoniumWorldEventGate(
+  report: ParityMetricsReport,
+  input: PandemoniumWorldEventGateInput,
+): PandemoniumWorldEventGateResult {
+  if (input.skip === true) {
+    return { applicable: false, violations: [] }
+  }
+  const violations: string[] = []
+  const botByName = new Map(input.botManifest.recordings.map((e) => [e.cellId ?? e.name, e]))
+  for (const name of REQUIRED_PANDEMONIUM_RECORDING_NAMES_113C) {
+    const entry = botByName.get(name)
+    if (entry === undefined) {
+      violations.push(`Pandemonium/DClone gate: recording "${name}" is missing from bot manifest`)
+    } else if (!isVerifiedZeroDivergenceEntry(entry)) {
+      violations.push(
+        `Pandemonium/DClone gate: recording "${name}" is not zero-divergence (outcome=${entry.outcome}, s2c=${String(entry.dllFirstDivergence)}, state=${String(entry.dllFirstStateDivergence)})`,
+      )
+    }
+  }
+  const pw = report.tier2.combined.pandemoniumWorldEvent
+  if (pw.hellRecordingCount === 0) {
+    violations.push('Pandemonium/DClone gate: zero verified Hell (difficulty=2) traces')
+  }
+  if (pw.missingLevelIds.length > 0) {
+    violations.push(
+      `Pandemonium/DClone gate: missing levels [${pw.missingLevelIds.join(', ')}]`,
+    )
+  }
+  if (pw.missingClassIds.length > 0) {
+    violations.push(
+      `Pandemonium/DClone gate: missing ${String(pw.missingClassIds.length)} classes [${pw.missingClassIds.join(', ')}]`,
+    )
+  }
+  if (pw.missingBossKilledIds.length > 0) {
+    violations.push(
+      `Pandemonium/DClone gate: missing boss kills [${pw.missingBossKilledIds.join(', ')}]`,
+    )
+  }
+  if (pw.missingSummonClassIds.length > 0) {
+    violations.push(
+      `Pandemonium/DClone gate: missing summon classes [${pw.missingSummonClassIds.join(', ')}]`,
+    )
+  }
+  if (pw.missingMonAiIds.length > 0) {
+    violations.push(
+      `Pandemonium/DClone gate: missing MonAI IDs [${pw.missingMonAiIds.join(', ')}]`,
+    )
+  }
+  return { applicable: true, violations }
+}
+
 export interface VaTraceIntegrityResult {
   readonly ok: boolean
   readonly violationCount: number
@@ -4870,6 +5763,7 @@ export interface ReportParityMetricsCliOptions {
   readonly manualDir: string
   readonly botDir: string
   readonly catalogPath: string
+  readonly act5GuestCatalogPath?: string
   readonly docsPath: string
   readonly mpqDir?: string
 }
@@ -4882,6 +5776,7 @@ export function parseReportParityMetricsCli(argv: readonly string[]): ReportPari
   let manualDir = MANUAL_PLAY_RECORDINGS_DIR
   let botDir = BOT_PLAY_RECORDINGS_DIR
   let catalogPath = DEFAULT_ACT1_CATALOG_PATH
+  let act5GuestCatalogPath: string | undefined
   let docsPath = DEFAULT_COVERAGE_DOC_PATH
   let mpqDir: string | undefined
 
@@ -4901,6 +5796,7 @@ export function parseReportParityMetricsCli(argv: readonly string[]): ReportPari
     else if (arg === '--manual-dir') manualDir = resolve(requireValue(arg))
     else if (arg === '--bot-dir') botDir = resolve(requireValue(arg))
     else if (arg === '--catalog') catalogPath = resolve(requireValue(arg))
+    else if (arg === '--act5-guest-catalog') act5GuestCatalogPath = resolve(requireValue(arg))
     else if (arg === '--docs') docsPath = resolve(requireValue(arg))
     else if (arg === '--mpq-dir') mpqDir = resolve(requireValue(arg))
     else throw new Error(`Unknown CLI flag: ${arg}`)
@@ -4918,6 +5814,7 @@ export function parseReportParityMetricsCli(argv: readonly string[]): ReportPari
     manualDir,
     botDir,
     catalogPath,
+    ...(act5GuestCatalogPath !== undefined ? { act5GuestCatalogPath } : {}),
     docsPath,
     ...(mpqDir !== undefined ? { mpqDir } : {}),
   }
@@ -4939,12 +5836,23 @@ export function runReportParityMetricsCli(argv: readonly string[]): number {
 
   assertDllCoverageFloor(report.tier3)
 
+  const botManifestForGate = readPlayRecordingManifest(opts.botDir)
   const baseline = checkK7BaselineInvariants(report, {
     manualManifest: readPlayRecordingManifest(opts.manualDir),
-    botManifest: readPlayRecordingManifest(opts.botDir),
+    botManifest: botManifestForGate,
     botBaselineCellIds: loadAndValidateAct1Catalog(DEFAULT_ACT1_CATALOG_PATH).cells.map(
       (cell) => cell.cellId,
     ),
+    skip: opts.skipK7BaselineCheck,
+  })
+  const act5GuestGate = checkAct5GuestCoverageGate(report, {
+    botManifest: botManifestForGate,
+    ...(opts.act5GuestCatalogPath !== undefined ? { catalogPath: opts.act5GuestCatalogPath } : {}),
+    guestPool: extractAct5GuestMonsterPool(opts.mpqDir),
+    skip: opts.skipK7BaselineCheck,
+  })
+  const pandemoniumGate = checkPandemoniumWorldEventGate(report, {
+    botManifest: botManifestForGate,
     skip: opts.skipK7BaselineCheck,
   })
 
@@ -4953,6 +5861,12 @@ export function runReportParityMetricsCli(argv: readonly string[]): number {
     // Writing the doc never hides a regression: `--check` fails on these regardless of the doc.
     for (const v of baseline.violations) {
       console.error(`[report-parity-metrics] WARNING (K7 baseline, --check will fail): ${v}`)
+    }
+    for (const v of act5GuestGate.violations) {
+      console.error(`[report-parity-metrics] WARNING (Act 5 NM/Hell guest gate, --check will fail): ${v}`)
+    }
+    for (const v of pandemoniumGate.violations) {
+      console.error(`[report-parity-metrics] WARNING (Pandemonium/DClone gate, --check will fail): ${v}`)
     }
     if (opts.asJson) {
       console.log(JSON.stringify({ ...report, docsUpdated: res.changed }, null, 2))
@@ -4973,12 +5887,16 @@ export function runReportParityMetricsCli(argv: readonly string[]): number {
     const docText = readFileSync(opts.docsPath, 'utf8')
     const sync = checkCoverageDocSync(docText, report)
     // Cheapest checks first: short-circuit before launching the slow VA-trace audit when doc
-    // sync or K7 baseline already failed, or when `--skip-k7-baseline-check` was explicitly set.
+    // sync, K7 baseline, Act 5 NM/Hell guest gate, or Pandemonium/DClone gate already failed.
     const baselineOk = baseline.violations.length === 0
+    const act5GuestOk = act5GuestGate.violations.length === 0
+    const pandemoniumOk = pandemoniumGate.violations.length === 0
     const vaTrace: VaTraceIntegrityResult | null =
-      sync.upToDate && baselineOk && baseline.applicable ? runVaTraceIntegrityCheck() : null
+      sync.upToDate && baselineOk && act5GuestOk && pandemoniumOk && baseline.applicable
+        ? runVaTraceIntegrityCheck()
+        : null
     const vaTraceOk = vaTrace === null || vaTrace.ok
-    const passed = sync.upToDate && baselineOk && vaTraceOk
+    const passed = sync.upToDate && baselineOk && act5GuestOk && pandemoniumOk && vaTraceOk
     if (opts.asJson) {
       console.log(
         JSON.stringify(
@@ -4993,6 +5911,16 @@ export function runReportParityMetricsCli(argv: readonly string[]): number {
               applicable: baseline.applicable,
               skipped: opts.skipK7BaselineCheck,
               violations: baseline.violations,
+            },
+            act5GuestCheck: {
+              applicable: act5GuestGate.applicable,
+              skipped: opts.skipK7BaselineCheck,
+              violations: act5GuestGate.violations,
+            },
+            pandemoniumWorldEventCheck: {
+              applicable: pandemoniumGate.applicable,
+              skipped: opts.skipK7BaselineCheck,
+              violations: pandemoniumGate.violations,
             },
             vaTraceCheck:
               vaTrace === null
@@ -5021,6 +5949,30 @@ export function runReportParityMetricsCli(argv: readonly string[]): number {
       } else {
         for (const v of baseline.violations) {
           console.log(`[report-parity-metrics] --check K7 baseline FAIL: ${v}`)
+        }
+      }
+      if (act5GuestGate.applicable) {
+        if (act5GuestOk) {
+          const g = report.tier2.combined.act5Guests
+          console.log(
+            `[report-parity-metrics] --check Act 5 NM/Hell guest gate PASS: ${String(g.requiredCoveredCount)}/${String(g.requiredDenominator)} required guests (nmon ${String(g.nmonCoveredCount)}/${String(g.nmonDenominator)}, L110 [575,580,605] ${String(g.l110UnlockedCoveredCount)}/${String(g.l110UnlockedDenominator)}, minions ${String(g.guestMinionCoveredCount)}/${String(g.guestMinionDenominator)}), ${String(g.activeLevelCoveredCount)}/${String(g.activeLevelDenominator)} levels (NM=${String(g.nmRecordingCount)}, Hell=${String(g.hellRecordingCount)})`,
+          )
+        } else {
+          for (const v of act5GuestGate.violations) {
+            console.log(`[report-parity-metrics] --check Act 5 NM/Hell guest gate FAIL: ${v}`)
+          }
+        }
+      }
+      if (pandemoniumGate.applicable) {
+        if (pandemoniumOk) {
+          const pw = report.tier2.combined.pandemoniumWorldEvent
+          console.log(
+            `[report-parity-metrics] --check Pandemonium/DClone gate PASS: ${String(pw.levelCoveredCount)}/${String(pw.levelDenominator)} levels (L133..L136), ${String(pw.classCoveredCount)}/${String(pw.classDenominator)} classes, ${String(pw.bossKilledCount)}/${String(pw.bossDenominator)} boss kills, ${String(pw.summonClassCoveredCount)}/${String(pw.summonClassDenominator)} summons, ${String(pw.monAiCoveredCount)}/${String(pw.monAiDenominator)} MonAI[144..147] (Hell=${String(pw.hellRecordingCount)})`,
+          )
+        } else {
+          for (const v of pandemoniumGate.violations) {
+            console.log(`[report-parity-metrics] --check Pandemonium/DClone gate FAIL: ${v}`)
+          }
         }
       }
       if (vaTrace !== null) {

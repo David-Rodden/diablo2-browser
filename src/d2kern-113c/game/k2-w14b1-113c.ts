@@ -313,7 +313,10 @@ import {
   UNIT_GetPosX113c,
   UNIT_GetPosY113c,
 } from './regpop-spawn-113c'
-import { CLIENTS_GetPlayerUnit113c, SUNIT_FreeUnit113c } from './replay-final11-113c'
+import {
+  CLIENTS_GetPlayerUnit113c,
+  SUNIT_FreeUnit113c,
+} from './replay-final11-113c'
 import { EVENT_FreeNode113c, EVENT_SetEventFull113c } from './timer-wheel'
 import { hitD2GameVa113c } from '../va-trace-113c'
 
@@ -1200,6 +1203,47 @@ function strnicmpAscii113c(m: SparseMemory113c, s1: number, s2: number, maxLen: 
   return 0
 }
 
+export type BeforeClientFreeSaveHook113c = (
+  pGame: number,
+  pClient: number,
+  dwClientId: number,
+) => void
+
+const beforeClientFreeSaveHooksByMem113c = new WeakMap<
+  SparseMemory113c,
+  Map<number, BeforeClientFreeSaveHook113c>
+>()
+
+/**
+ * Registers a per-`(m, pGame)` pre-free character-save hook invoked from
+ * `CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c` at `D2Game:0x6FC6B835..0x6FC6B847`
+ * (`bSendSave === 1`, right after `0x6FC4C910` and BEFORE unlinking `pClient` from `pGame+0x88`
+ * or calling `SUNIT_FreeUnit113c`). Performs zero writes to `SparseMemory113c`.
+ */
+export function registerBeforeClientFreeSaveHook113c(
+  m: SparseMemory113c,
+  pGame: number,
+  hook: BeforeClientFreeSaveHook113c | null,
+): void {
+  const gameKey = pGame >>> 0
+  if (gameKey === 0) return
+  let byGame = beforeClientFreeSaveHooksByMem113c.get(m)
+  if (hook === null) {
+    if (byGame !== undefined) {
+      byGame.delete(gameKey)
+      if (byGame.size === 0) {
+        beforeClientFreeSaveHooksByMem113c.delete(m)
+      }
+    }
+    return
+  }
+  if (byGame === undefined) {
+    byGame = new Map()
+    beforeClientFreeSaveHooksByMem113c.set(m, byGame)
+  }
+  byGame.set(gameKey, hook)
+}
+
 /**
  * [9/44] Removes a client from a game, optionally saves all players, unlinks from ID/name/game lists, cleans up player unit, and frees client memory.
  * @dll D2Game.dll
@@ -1241,6 +1285,12 @@ export function CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c(
   if (bSendSave === 1) {
     const pClientSave = CLIENTS_FindClientByIdInGame_6FC69FE0_113c(m, pGame, dwClientId) >>> 0
     PLAYERSAVE_SaveClientAndAllOtherPlayers_6FC4C910_113c(m, pClientSave, pGame)
+    if (pClientSave !== 0) {
+      const hook = beforeClientFreeSaveHooksByMem113c.get(m)?.get(pGame >>> 0)
+      if (hook !== undefined) {
+        hook(pGame >>> 0, pClientSave, dwClientId >>> 0)
+      }
+    }
   }
   const sp = allocW14B1Stack(m, 0x20)
   try {

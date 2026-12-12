@@ -37,10 +37,31 @@ export type CatalogGroupId =
 
 export type ActShardId = 'act1' | 'act2' | 'act3' | 'act4' | 'act5' | 'cow'
 
-export const K9_RECORDING_GROUP_IDS = ['K9-SKILLS', 'K9-EXP', 'K9-CORE', 'K9-QUESTS'] as const
+export const K9_RECORDING_GROUP_IDS = [
+  'K9-SKILLS',
+  'K9-EXP',
+  'K9-CORE',
+  'K9-QUESTS',
+  'K9-DIFF',
+  'K9-RULES',
+  'K9-A5NMH',
+  'K9-UBERS',
+  'K9-MP',
+  'K9-LONG',
+] as const
 export type K9RecordingGroupId = (typeof K9_RECORDING_GROUP_IDS)[number]
 export type BotRecordingGroupId = CatalogGroupId | K9RecordingGroupId
-export type K9ShardId = 'k9-skills' | 'k9-exp' | 'k9-core' | 'k9-quests'
+export type K9ShardId =
+  | 'k9-skills'
+  | 'k9-exp'
+  | 'k9-core'
+  | 'k9-quests'
+  | 'k9-diff'
+  | 'k9-rules'
+  | 'k9-a5nmh'
+  | 'k9-ubers'
+  | 'k9-mp'
+  | 'k9-long'
 export type BotShardId = ActShardId | K9ShardId
 
 export const ACT_GROUP_IDS_BY_SCOPE: Readonly<Record<ActScope, readonly CatalogGroupId[]>> = {
@@ -334,6 +355,12 @@ const GROUP_TO_SHARD_MAP: ReadonlyMap<string, BotShardId> = new Map([
   ['K9-EXP', 'k9-exp'],
   ['K9-CORE', 'k9-core'],
   ['K9-QUESTS', 'k9-quests'],
+  ['K9-DIFF', 'k9-diff'],
+  ['K9-RULES', 'k9-rules'],
+  ['K9-A5NMH', 'k9-a5nmh'],
+  ['K9-UBERS', 'k9-ubers'],
+  ['K9-MP', 'k9-mp'],
+  ['K9-LONG', 'k9-long'],
 ])
 
 /**
@@ -352,8 +379,6 @@ export const UNSOURCED_QUEST_MILESTONE_IDS: ReadonlySet<string> = new Set([
   'a2q2-acquire-cube',
   'a2q2-acquire-staff',
   'a2q2-acquire-amulet',
-  'a2q2-transmute-staff',
-  'a2q4-drognan-jerhyn',
   'a3q1-meshif-bird',
   'a3q3-eye',
   'a3q3-brain',
@@ -512,8 +537,9 @@ export const REQUIRED_QUEST_MILESTONE_IDS_BY_SCOPE: Readonly<Record<ActScope, re
 
 /**
  * Maps a validated bot recording group ID (`G1..G6`, `A2G1..A2G5`, `A3G1..A3G4`, `A4G1..A4G2`,
- * `A5G1..A5G5`, `COW`, `K9-SKILLS`, `K9-EXP`, `K9-CORE`, `K9-QUESTS`) to its Vitest shard
- * identifier. Rejects invalid groups loudly.
+ * `A5G1..A5G5`, `COW`, `K9-SKILLS`, `K9-EXP`, `K9-CORE`, `K9-QUESTS`, `K9-DIFF`, `K9-RULES`,
+ * `K9-A5NMH`, `K9-UBERS`, `K9-MP`, `K9-LONG`) to its Vitest shard identifier. Rejects invalid
+ * groups loudly.
  */
 export function groupToActShard(group: string): BotShardId {
   const shard = GROUP_TO_SHARD_MAP.get(group)

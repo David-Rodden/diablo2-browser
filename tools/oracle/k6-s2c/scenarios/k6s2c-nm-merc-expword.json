@@ -9,6 +9,9 @@
     2,
     1200000000
   ],
+  "oracleSnapshot": [
+    2
+  ],
   "inputs": [
     {
       "frame": 10,

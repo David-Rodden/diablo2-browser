@@ -100,6 +100,7 @@ import {
 } from '../common/inline-helpers.ts'
 import {
   DATATBLS_CalculateMonsterStatsByLevel113c,
+  STATLIST_ExpireStateListsOnModeChange113c,
   STATLIST_FreeModStats113c,
   STATLIST_FreeStatListIfNonExtended113c,
   STATLIST_GetMaxLifeFromUnit113c,
@@ -127,8 +128,11 @@ import {
   registerInventoryCheckNotBrokenHook113c,
 } from '../common/inventory.ts'
 import {
+  ITEMMODS_ApplyItemProperty113c,
   ITEMS_CanUseCharmInInventory113c,
   ITEMS_GetInvPage113c,
+  ITEMS_GetItemFormat113c,
+  ITEMS_GetSetItemsTxtRecordFromItem113c,
 } from '../common/items.ts'
 import {
   DATATBLS_GetObjectsTxtRecord113c,
@@ -154,6 +158,7 @@ import {
   UNITS_SetSeqFrameFromLowByte113c,
   UNITS_SetUnitAnimMode113c,
   UNITS_UpdateAnimFrame113c,
+  registerUnitCanDualWieldHook113c,
 } from '../common/unit.ts'
 import { UNITS_SetTargetUnitForDynamicUnit113c } from '../common/waypoint.ts'
 import {
@@ -203,6 +208,7 @@ import {
   MONSTER_RegisterContinuousModeEvent113c,
   SUNIT_IsDeadOrDying113c,
   UNITS_ChangeAnimMode113c,
+  getBattleNetPrimeEvilAiHook113c,
   registerMonsterAiThinkVaHandler113c,
 } from './monster-events.ts'
 import {
@@ -216,6 +222,7 @@ import {
   PLAYER_FinishModeAndResetToNeutral113c,
   PLAYER_SetNeutralOrTownNeutralMode113c,
   PLAYER_SetPathTargetCoordsAndWalk113c,
+  PLAYER_StartWalkOrRunMode113c,
   PLAYER_StepAnimationModeTick113c,
   QUESTS_StepQuestTimers113c,
   SPLAYER_BroadcastUnitMovementToClient113c,
@@ -374,9 +381,6 @@ import {
   type K2GapMeleeDotHooks113c,
 } from './k2-gap-melee-dot-113c.ts'
 import {
-  ITEMEVENT_AttackerTakesDamage113c,
-  ITEMEVENT_ChanceToCastSkill113c,
-  ITEMEVENT_ManaAfterKill113c,
   ITEMS_DeactivateEquippedItemStats113c,
   ITEMS_GetScrollOrTomeSkillId113c,
   NET_SendUnitTargetedSkillAction113c,
@@ -646,6 +650,7 @@ import {
   SUNITDMG_RollMeleeToHitAndBlock_6FCFE5A0_113c,
   UNITS_GetDistanceToCoordinates113c,
   getDefaultSUnitDmgHooks113c,
+  notifyPetOrMercKilledIfPlayerOwned113c,
   registerKernelMonsterAiBridge113c,
   setDefaultSUnitDmgHooks113c,
   type MonsterSliceWorldLike113c,
@@ -666,6 +671,7 @@ import {
 } from './k2-laneI-0x6fc3-w1-113c.ts'
 import { AI_Think_TeleportLeashOrApproachOwner_6FCC9D40_113c } from './k2-w11b1-113c.ts'
 import {
+  D2Game_6FC93570_113c,
   D2Game_6FCCA4D0_113c,
   D2Game_6FCCB070_113c,
   D2Game_6FCCB360_113c,
@@ -741,6 +747,7 @@ import {
   AI_ThreeStageSuicideMinion_6FC9F5A0_113c,
   AI_WallTrapHorizontalY_6FC9C340_113c,
   AI_WallTrapVerticalX_6FC9C460_113c,
+  EVENT_HandleFreeHoverMsg_6FC99AA0_113c,
   UNITMSG_QueuePacket9EMercStat_6FC9A3A0_113c,
   UNIT_SendStatB2Packet11ToClient_6FC9A570_113c,
 } from './k2-w3b8-113c.ts'
@@ -767,7 +774,10 @@ import {
   SKILLS_OnCurseExpireResetAlignmentA_6FC6EB90_113c,
   SKILLS_OnCurseExpireResetAlignmentB_6FC6EBE0_113c,
 } from './k2-laneL-0x6fc6-w1-113c.ts'
-import { STATES_RemoveMorphStateAndClampVitals_6FCB8450_113c } from './k2-w5b2-113c.ts'
+import {
+  STATES_RemoveMorphStateAndClampVitals_6FCB8450_113c,
+  SUNIT_SendHoverMsgOrClearPacketToClient_6FC9ACB0_113c,
+} from './k2-w5b2-113c.ts'
 import {
   SUNITDMG_OnFreezeStateExpiredCallback_6FCFB4C0_113c,
   SUNITDMG_OnStunOrFreezeEndNeutralCallback_6FCFBD90_113c,
@@ -921,7 +931,14 @@ const K2_ALL_MONSTER_AI_THINK_HANDLERS_113C: ReadonlyArray<
   [0x6fc3db40, (m, pGame, pUnit, pAiParam) => AI_TownNpcMem113c(m, pGame, pUnit, pAiParam)],
   [0x6fc3dd40, (m, pGame, pUnit, pAiParam) => AI_ThinkMercenaryMain_6FC3DD40_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fc3e900, (m, pGame, pUnit, pAiParam) => ITEMS_EvaluateMonsterDropTableEntry_6FC3E900_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
-  [0x6fc9b4e0, (m, pGame, pUnit, pAiParam) => AITHINK_Fn146_UberMephistoNoop113c(m, pGame, pUnit, pAiParam)],
+  [0x6fc9b4e0, (m, pGame, pUnit, pAiParam) => {
+    const bnetAi = getBattleNetPrimeEvilAiHook113c(m)
+    if (bnetAi !== undefined) {
+      bnetAi(m, pGame, pUnit, 0x6fc9b4e0, pAiParam)
+      return
+    }
+    AITHINK_Fn146_UberMephistoNoop113c(m, pGame, pUnit, pAiParam)
+  }],
   [0x6fc9bf50, (m, pGame, pUnit, pAiParam) => AI_StationaryMeleeTrap_6FC9BF50_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fc9c060, (m, pGame, pUnit, pAiParam) => AI_TentacleSkillCastA_6FC9C060_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fc9c1d0, (m, pGame, pUnit, pAiParam) => AI_TentacleSkillCastB_6FC9C1D0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
@@ -996,7 +1013,14 @@ const K2_ALL_MONSTER_AI_THINK_HANDLERS_113C: ReadonlyArray<
   [0x6fcbc990, (m, pGame) => MONAI_NoOpStub_6FCBC990_113c(m, pGame)],
   [0x6fcbcb00, (m, pGame, pUnit, pAiParam) => AI_RogueTownMem113c(m, pGame, pUnit, pAiParam)],
   [0x6fcbcc00, (m, pGame, pUnit, pAiParam) => AI_ThinkSpecialAiState3_6FCBCC00_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
-  [0x6fcc39d0, (m, pGame, pUnit, pAiParam) => MONAI_NoOpRet4_6FCC39D0_113c(m, pGame, pUnit, pAiParam)],
+  [0x6fcc39d0, (m, pGame, pUnit, pAiParam) => {
+    const bnetAi = getBattleNetPrimeEvilAiHook113c(m)
+    if (bnetAi !== undefined) {
+      bnetAi(m, pGame, pUnit, 0x6fcc39d0, pAiParam)
+      return
+    }
+    MONAI_NoOpRet4_6FCC39D0_113c(m, pGame, pUnit, pAiParam)
+  }],
   [0x6fcc4b90, (m, pGame, pUnit, pAiParam) => AI_AttackWestOffsetThenDie_6FCC4B90_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fcc4d10, (m, pGame, pUnit, pAiParam) => AI_TickSummonedTimedAttacker_6FCC4D10_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fcc4f40, (m, pGame, pUnit, pAiParam) => AI_TickAncientStatueRevertCheck_6FCC4F40_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
@@ -1036,7 +1060,14 @@ const K2_ALL_MONSTER_AI_THINK_HANDLERS_113C: ReadonlyArray<
   [0x6fccb580, (m, pGame, pUnit, pAiParam) => D2Game_6FCCB580_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fccc410, (m, pGame, pUnit, pAiParam) => D2Game_6FCCC410_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fccc8e0, (m, pGame, pUnit, pAiParam) => AI_MercOrShadowWarriorThink_6FCCC8E0_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
-  [0x6fcd6c80, (m, pGame, pUnit, pAiParam) => AIBAAL_NoopThink_6FCD6C80_113c(m, pGame, pUnit, pAiParam)],
+  [0x6fcd6c80, (m, pGame, pUnit, pAiParam) => {
+    const bnetAi = getBattleNetPrimeEvilAiHook113c(m)
+    if (bnetAi !== undefined) {
+      bnetAi(m, pGame, pUnit, 0x6fcd6c80, pAiParam)
+      return
+    }
+    AIBAAL_NoopThink_6FCD6C80_113c(m, pGame, pUnit, pAiParam)
+  }],
   [0x6fcd8460, (m, pGame, pUnit, pAiParam) => AIBAAL_CloneThink_6FCD8460_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
   [0x6fcd8610, (m, pGame, pUnit, pAiParam) => AIBAAL_ThroneRoomThink_6FCD8610_113c(m as SparseMemory113c, pGame, pUnit, pAiParam)],
 ]
@@ -1548,6 +1579,7 @@ export function ensureKernelRuntimeHooksRegistered113c(): void {
   if (kernelRuntimeHooksRegistered113c) return
   kernelRuntimeHooksRegistered113c = true
   registerInventoryCheckNotBrokenHook113c(ITEMS_CheckNotBrokenOrUnequipping113c)
+  registerUnitCanDualWieldHook113c(UNITS_CanDualWield113c)
   registerStatListFindSubListHook113c(STATLIST_FindSubListByStateAndFlags113c)
   registerStatListRemoveProcHook113c(dispatchKernelCustomStatListRemoveProc113c)
   registerMonsterModeKnockbackHook113c((m, pGame, pModeChangeArgs) =>
@@ -2007,8 +2039,17 @@ function killMonsterWithQuestAfterDeath113c(
   world: FallenSliceWorld113c,
   pMonster: number,
   pKiller: number,
+  bUpdatePetKill = 1,
 ): void {
   const { m, pGame } = world
+  // D2Game:0x6FCFEF35..0x6FCFEF55 (`SUNITDMG_KillUnit` `0x6FCFEEE0`):
+  // Before entering `MONMODE_DEATH` (`0x6FC95E10` -> `0x6FC96270`), if `bUpdatePetKill != 0`
+  // and the killed monster has a player pack leader (`AIGENERAL_GetPackLeaderUnit`), notify
+  // pet/merc death (`0x6FCB8120`: sets merc pet-node dead flag + sends `S2C 0x9B`, unsummons
+  // non-merc pets, and broadcasts `S2C 0x7A`).
+  if (bUpdatePetKill !== 0) {
+    notifyPetOrMercKilledIfPlayerOwned113c(m, pGame, pMonster)
+  }
   // 0x6FC95423..0x6FC9543F: monsters with MonStats2.deadCol (bit 0x13, e.g. Duriel cls=211)
   // retain their living collision footprint on death instead of calling PATH_MarkUnitDeadCollision(pUnit, 1).
   const keepDeadCol =
@@ -2542,30 +2583,34 @@ function buildSliceMeleeCombatHooks113c(
           }
         }
       })
+      // `D2Game.dll:0x6FCFE1A5..0x6FCFE1F7`: skip unit item/skill events when `RESULTFLAG_NO_EVENTS (0x20)` is set
+      // (prevents recursion from reactive skills like Frozen Armor `0x6FC62C70`), otherwise dispatch attacker event `5`
+      // (`UNITEVENT_DOINGMELEEDAMAGE`) and defender event `1` (`UNITEVENT_DAMAGEDINMELEE`) via `0x6FC57030`.
+      if ((mem.get(dmgPtr, D2DamageStrc.wResultFlags) & 0x20) !== 0) return
       dispatchAttackerMeleeHitItemEventsK3_113c(mem, pg, pAtt, pDef, dmgPtr)
-      SUNIT_DispatchItemEventCallbacks113c(mem, 0, pg, 1, pAtt, dmgPtr)
-      let pNode = 0
-      try {
-        pNode = mem.u32((pDef + 0x90) >>> 0) >>> 0
-      } catch {
-        pNode = 0
-      }
-      while (pNode >= 0x40000000) {
-        const pNext = mem.u32((pNode + 0x1c) >>> 0) >>> 0
-        const fnType = mem.u32((pNode + 0x04) >>> 0)
-        if (mem.u8(pNode) === 1 && (fnType === 1 || fnType === 2)) {
-          const cbVa = mem.u32((pNode + 0x14) >>> 0) >>> 0
-          const arg1 = mem.u32((pNode + 0x0c) >>> 0) >>> 0
-          const arg2 = mem.u32((pNode + 0x10) >>> 0) >>> 0
-          if (cbVa === 0x6fccdce0) {
-            ITEMEVENT_ChanceToCastSkill113c(mem, pDef, pAtt, dmgPtr, arg1, arg2)
-          } else if (cbVa === 0x6fcccda0) {
-            ITEMEVENT_ManaAfterKill113c(mem, pDef, pAtt, dmgPtr, arg1, arg2)
-          } else if (cbVa === 0x6fccd910) {
-            ITEMEVENT_AttackerTakesDamage113c(mem, pg, pDef, pAtt, dmgPtr, arg1, arg2)
+      if (pDef !== 0) {
+        let defHead = 0
+        try {
+          defHead = mem.u32((pDef + 0x90) >>> 0) >>> 0
+        } catch {
+          defHead = 0
+        }
+        let defHeadValid = false
+        if (defHead !== 0) {
+          if (defHead >= 0x40000000) {
+            defHeadValid = true
+          } else {
+            try {
+              defHeadValid = mem.u32(defHead) !== 0
+            } catch {
+              defHeadValid = false
+            }
           }
         }
-        pNode = pNext
+        if (defHeadValid) {
+          bindK2KernelGlobals113c(mem)
+          SUNIT_DispatchItemEventCallbacks113c(mem, pDef, pg, 1, pAtt, dmgPtr)
+        }
       }
     },
     onPlayerDodgeOrAvoid: (mem, pg, pDef, pAtt, wResultFlags) => {
@@ -2601,12 +2646,12 @@ function buildSliceMeleeCombatHooks113c(
     onPlayerBlock: (_mem, _pg, pDef) => {
       startPlayerBlockMode113c(world, pDef)
     },
-    onKillUnit: (mem, _pg, pDef, pAtt) => {
+    onKillUnit: (mem, _pg, pDef, pAtt, bUpdatePetKill = 1) => {
       const defType = mem.get(pDef, D2UnitStrc.dwUnitType)
       if (defType === UNIT_MONSTER) {
         const curMode = mem.get(pDef, D2UnitStrc.dwAnimMode)
         if (curMode !== 0 && curMode !== 12) {
-          killMonsterWithQuestAfterDeath113c(world, pDef, pAtt)
+          killMonsterWithQuestAfterDeath113c(world, pDef, pAtt, bUpdatePetKill)
         }
       } else if (defType === UNIT_PLAYER) {
         const curMode = mem.get(pDef, D2UnitStrc.dwAnimMode) | 0
@@ -3223,6 +3268,21 @@ export function SUNIT_ScheduleModeAnimEvents113c<T extends PureCharAnimClip113c 
   return undefined as never
 }
 
+function computeNonHydratedPlayerMoveVelocity113c(
+  m: Memory113c,
+  pPlayer: number,
+  isRun: boolean,
+): number {
+  const statVelPct = STATLIST_GetUnitStat113c(m, pPlayer, STAT_VELOCITYPERCENT, 0) | 0
+  const frwStat = STATLIST_GetUnitStat113c(m, pPlayer, STAT_FASTERMOVEVELOCITY, 0) | 0
+  let totalPct =
+    (statVelPct !== 0 ? statVelPct : 100) +
+    computeFrwDiminishingPure113c(frwStat) +
+    (isRun ? 50 : 0)
+  if (totalPct < 25) totalPct = 25
+  return Math.trunc(((6 << 8) * totalPct) / 100) | 0
+}
+
 /**
  * `@va D2Game:0x6FC987C0` (`PLAYER_StartModeAttackWithTarget`) + `D2Common.#11129` (`0x6FD80E80`) +
  * `D2Common.#10031` (`0x6FD82220`) + `D2Common.#10819` (`0x6FD83180`):
@@ -3242,7 +3302,10 @@ function startPlayerWalkOrRun113c(
   if (pPath === 0) return
   ensureSliceWorldPathMemory113c(world)
   const isTown = DUNGEON_CheckRoomIsTown113c(m, UNITS_GetRoom113c(m, pPlayer)) !== 0
-  const moveMode = isRun ? PLRMODE_RUN : isTown ? PLRMODE_TOWN_WALK : PLRMODE_WALK
+  // D2Game:0x6FC9865E..0x6FC98684: `PLRMODE_RUN (3)` with `STAT_STAMINA (10) == 0` falls back to walk (`6` town, `2` field).
+  const hasStamina = (STATLIST_GetUnitStat113c(m, pPlayer, STAT_STAMINA, 0) | 0) !== 0
+  const effRun = isRun && (hasStamina || hasHydratedAnimDataTable113c(m))
+  const moveMode = effRun ? PLRMODE_RUN : isTown ? PLRMODE_TOWN_WALK : PLRMODE_WALK
   const animHydrated = hasHydratedAnimDataTable113c(m)
 
   if (animHydrated) {
@@ -3263,14 +3326,10 @@ function startPlayerWalkOrRun113c(
   }
 
   const prevMode = m.get(pPlayer, D2UnitStrc.dwAnimMode)
-  const statVelPct = STATLIST_GetUnitStat113c(m, pPlayer, STAT_VELOCITYPERCENT, 0) | 0
-  const frwStat = STATLIST_GetUnitStat113c(m, pPlayer, STAT_FASTERMOVEVELOCITY, 0) | 0
-  let totalPct =
-    (statVelPct !== 0 ? statVelPct : 100) +
-    computeFrwDiminishingPure113c(frwStat) +
-    (isRun ? 50 : 0)
-  if (totalPct < 25) totalPct = 25
-  const vel = Math.trunc(((6 << 8) * totalPct) / 100) | 0
+  if (prevMode === PLRMODE_RUN && !effRun) {
+    STATLIST_ExpireStateListsOnModeChange113c(m, pPlayer, 0)
+  }
+  const vel = computeNonHydratedPlayerMoveVelocity113c(m, pPlayer, effRun)
   PATH_SetVelocity113c(m, pPath, vel)
   PATH_SetStepNum113c(m, pPath, 0)
   PATH_SetNewDistance113c(m, pPath, 73)
@@ -3396,7 +3455,12 @@ export function buildSliceC2SCallees113c(world: FallenSliceWorld113c): C2SPacket
     findServerUnit(_mem, _pg, dwUnitType, dwUnitId) {
       if (dwUnitType === UNIT_MONSTER) {
         const foundMon = world.monsterById.get(dwUnitId)
-        return foundMon !== undefined ? foundMon : 0
+        if (foundMon !== undefined) return foundMon
+        // In full-DRLG mode, fall back to `pGame`'s authoritative unit hash (`0x6FD003A0`) so
+        // monsters spawned mid-frame or pre-C2S are immediately targetable before the next sync.
+        return world.hasFullDrlg && world.pGame !== 0
+          ? SUNIT_GetServerUnit113c(world.m, world.pGame, UNIT_MONSTER, dwUnitId >>> 0) >>> 0
+          : 0
       }
       const foundAny = world.unitsByKey.get(unitKey(dwUnitType, dwUnitId))
       if (foundAny !== undefined) return foundAny
@@ -4239,13 +4303,13 @@ export function stepFallenSliceFrame113c(
   }
 
   const k2MeleeDotHooksBase: K2GapMeleeDotHooks113c = MISSILE_BuildK3Hooks113c(
-    (_mem, _pg, pDefender, pAttacker) => {
+    (_mem, _pg, pDefender, pAttacker, bUpdatePetKill = 1) => {
       const defType = m.get(pDefender, D2UnitStrc.dwUnitType)
       if (defType === UNIT_MONSTER) {
         const curMode = m.get(pDefender, D2UnitStrc.dwAnimMode)
         if (curMode !== 0 && curMode !== 12) {
           attachSliceWorldCallbacks113c(world)
-          killMonsterWithQuestAfterDeath113c(world, pDefender, pAttacker)
+          killMonsterWithQuestAfterDeath113c(world, pDefender, pAttacker, bUpdatePetKill)
         }
       } else if (defType === UNIT_PLAYER) {
         const curMode = m.get(pDefender, D2UnitStrc.dwAnimMode) | 0
@@ -4349,9 +4413,6 @@ export function stepFallenSliceFrame113c(
           PLAYER_StepAnimationModeTick113c(m, pGame, pUnit, arg14, arg18, (mem, pg, plr) => {
             const pPath = mem.get(plr, D2UnitStrc.pPath)
             if (pPath === 0) return 1
-            if (mode === PLRMODE_RUN) {
-              PLAYER_DrainRunStamina113c(mem, plr)
-            }
             if (
               pg !== 0 &&
               isSgptDataTablesLoaded113c(mem) &&
@@ -4359,6 +4420,25 @@ export function stepFallenSliceFrame113c(
             ) {
               SKILLS_SpawnBlazeTrailMissileOnStep_6FC639A0_113c(mem as SparseMemory113c, plr, pg)
               syncActRoomsAndUnitsIntoWorld113c(world)
+            }
+            // D2Game:0x6FC99BB8..0x6FC99BD5: in `PLRMODE_RUN (3)`, call `PLAYER_DrainRunStamina (0x6FC97BB0)`;
+            // if it returns `0` (stamina exhausted), immediately downgrade to `PLRMODE_WALK (2)` via
+            // `PLAYER_StartWalkOrRunMode (0x6FC98610)` before stepping the path at `0x6FC99BDA`.
+            const liveMode = mem.get(plr, D2UnitStrc.dwAnimMode) >>> 0
+            if (liveMode === PLRMODE_RUN && PLAYER_DrainRunStamina113c(mem, plr) === 0 && pg !== 0) {
+              if (hasHydratedAnimDataTable113c(mem)) {
+                PLAYER_StartWalkOrRunMode113c(mem, PLRMODE_WALK, plr, pg)
+              } else {
+                const inTown = DUNGEON_CheckRoomIsTown113c(mem, UNITS_GetRoom113c(mem, plr)) !== 0
+                STATLIST_ExpireStateListsOnModeChange113c(mem, plr, 0)
+                mem.set(plr, D2UnitStrc.dwAnimMode, inTown ? PLRMODE_TOWN_WALK : PLRMODE_WALK)
+                PATH_SetVelocity113c(mem, pPath, computeNonHydratedPlayerMoveVelocity113c(mem, plr, false))
+              }
+              const puWalk = world.pathUnitByPtr.get(plr)
+              if (puWalk !== undefined) {
+                puWalk.dwAnimMode = mem.get(plr, D2UnitStrc.dwAnimMode) >>> 0
+                puWalk.dwFlags = mem.get(plr, D2UnitStrc.dwFlags) >>> 0
+              }
             }
             if (pg !== 0 && isSgptDataTablesLoaded113c(mem)) {
               SUNIT_ValidatePathTargetUnit113c(mem, plr, pg)
@@ -4693,10 +4773,20 @@ export function stepFallenSliceFrame113c(
         if (syncAfterEvent5) {
           syncActRoomsAndUnitsIntoWorld113c(world)
         }
+      } else if (evType === 6) {
+        EVENT_HandleFreeHoverMsg_6FC99AA0_113c(m as SparseMemory113c, pGame, pUnit, arg14, arg18)
       } else if (evType === PLR_EVENT_IDLE) {
         PLAYER_Event11_PeriodicTick113c(m, pGame, pUnit)
       } else if (evType === 8) {
         SKILLS_Event08_AuraPulseTick113c(m, pGame, pUnit, arg14, arg18)
+      } else if (evType === 9) {
+        SKILLS_OnPeriodicItemAuraEvent9_6FCC37D0_113c(
+          m as SparseMemory113c,
+          pGame,
+          pUnit,
+          arg14,
+          arg18,
+        )
       } else if (evType === 12) {
         let hadChannelStateRemove6FC62290 = false
         const pEx = m.u32((pUnit + 0x5c) >>> 0) >>> 0
@@ -4731,6 +4821,10 @@ export function stepFallenSliceFrame113c(
           const pu = world.pathUnitByPtr.get(pUnit)
           if (pu !== undefined) pu.dwFlags = nextFlags
         }
+      } else if (evType === 13) {
+        // `D2Game:0x6FD1BB74[13]` (`0x6FC93570`): `UNIT_PLAYER` Event `0x0D` (`PLRTRADE_Event0D_StepTradeState`),
+        // driving player-trade post-modification cooldown states (`7 -> 8 -> 3`, `5 -> 6 -> 3`, `0x0E -> 0x0F -> 0x10`).
+        D2Game_6FC93570_113c(m as SparseMemory113c, pGame, pUnit, arg14, arg18)
       }
       return
     }
@@ -5596,45 +5690,52 @@ export function buildClientRoomSyncCallees113c(
         },
       })
     },
-    syncPlayerUnitToClient(mem, u, pg, pCl) {
-      UNIT_SyncStateAndStatsToClient113c(mem, pg, pCl, u, {
-        ...notifyCallees,
-        syncPlayerMode(m2, g2, cl2, u2) {
-          D2GAME_PLRMODES_DispatchModeSyncToClient113c(m2, u2, g2, cl2, {
-            dispatchPlayerModeHandler(m3, modeIdx, g3, u3, cl3) {
-              if (modeIdx === 2 || modeIdx === 3 || modeIdx === 6) {
-                SPLAYER_BroadcastUnitMovementToClient113c(m3, g3, u3, cl3, modeIdx)
-              } else if (modeIdx === 19) {
-                NET_SendUnitMovePacket0F113c(m3, g3, u3, cl3, 19)
-              } else if (
-                modeIdx === 4 ||
-                modeIdx === PLRMODE_BLOCK ||
-                (modeIdx === 13 && !isActivePlayerSpecial1Skill113c(m3, u3))
-              ) {
-                if (u3 === pPlr) {
+    syncPlayerUnitToClient(mem, u, pg, pCl, bPreSynced) {
+      UNIT_SyncStateAndStatsToClient113c(
+        mem,
+        pg,
+        pCl,
+        u,
+        {
+          ...notifyCallees,
+          syncPlayerMode(m2, g2, cl2, u2) {
+            D2GAME_PLRMODES_DispatchModeSyncToClient113c(m2, u2, g2, cl2, {
+              dispatchPlayerModeHandler(m3, modeIdx, g3, u3, cl3) {
+                if (modeIdx === 2 || modeIdx === 3 || modeIdx === 6) {
+                  SPLAYER_BroadcastUnitMovementToClient113c(m3, g3, u3, cl3, modeIdx)
+                } else if (modeIdx === 19) {
+                  NET_SendUnitMovePacket0F113c(m3, g3, u3, cl3, 19)
+                } else if (
+                  modeIdx === 4 ||
+                  modeIdx === PLRMODE_BLOCK ||
+                  (modeIdx === 13 && !isActivePlayerSpecial1Skill113c(m3, u3))
+                ) {
+                  // `D2Game:0x6FCEB950` (`0x6FD22CE0[4/9/17]`): sends 13B `S2C 0x0D` unconditionally to `cl3`
+                  // (both self and peer clients in adjacent rooms; unlike `0x6FCED190` which skips self).
                   emitPlayer0DPacket113c(m3, cl3, u3, modeIdx === 4 ? 0x06 : 0x12)
+                } else if (
+                  modeIdx === 7 ||
+                  modeIdx === 8 ||
+                  (modeIdx >= 10 && modeIdx <= 16) ||
+                  modeIdx === 18
+                ) {
+                  C2S_BroadcastPlayerSkillOrAttackAction113c(m3, g3, u3, cl3, 0)
                 }
-              } else if (
-                modeIdx === 7 ||
-                modeIdx === 8 ||
-                (modeIdx >= 10 && modeIdx <= 16) ||
-                modeIdx === 18
-              ) {
-                C2S_BroadcastPlayerSkillOrAttackAction113c(m3, g3, u3, cl3, 0)
-              }
-            },
-          })
+              },
+            })
+          },
+          sendUnitEventSound(m2, cl2, u2) {
+            MONSTER_BroadcastEventSoundToClients113c(m2, u2, cl2)
+          },
+          syncUnitFlag8000(m2, _g2, cl2, u2) {
+            SUNITDMG_ApplyArmorDurabilityAndGetHit113c(m2, 0, 0, u2, 0, cl2)
+          },
+          onStatModifiedNotify(m2, u2, statId, val, destPlr) {
+            D2GAME_PLRMODES_SendStatToClientOrParty113c(m2, u2, statId, destPlr, val)
+          },
         },
-        sendUnitEventSound(m2, cl2, u2) {
-          MONSTER_BroadcastEventSoundToClients113c(m2, u2, cl2)
-        },
-        syncUnitFlag8000(m2, _g2, cl2, u2) {
-          SUNITDMG_ApplyArmorDurabilityAndGetHit113c(m2, 0, 0, u2, 0, cl2)
-        },
-        onStatModifiedNotify(m2, u2, statId, val, destPlr) {
-          D2GAME_PLRMODES_SendStatToClientOrParty113c(m2, u2, statId, destPlr, val)
-        },
-      })
+        bPreSynced,
+      )
     },
     onClearUnitReassignFlags(mem, u, pg) {
       if (pendingPostReassignMoveUnit !== 0 && (u >>> 0) === pendingPostReassignMoveUnit) {
@@ -5679,6 +5780,9 @@ export function buildClientRoomSyncCallees113c(
           mem.setU32((pTargetRoom + 0x78) >>> 0, savedClientsCnt)
         }
       }
+    },
+    onMonsterSyncFlag8(mem, u, pCl) {
+      SUNIT_SendHoverMsgOrClearPacketToClient_6FC9ACB0_113c(mem as SparseMemory113c, u, pCl)
     },
     onMonsterSyncFlag8000(mem, u, pCl) {
       MONSTER_SendPacket0x0C_LifeSync113c(mem, u, pCl)
@@ -7423,6 +7527,94 @@ export function hydrateSnapshotKernelTables113c(
             SKILLS_SetRightSkill113c(m, pUnit, rightSkillId, 0xffffffff)
           }
         }
+        // Sanitize undumped D2StatListEx sublist chains (+0x3c pMyLastList, +0x40 pMyStats, and
+        // each node's +0x2c pPrevLink) on the snapshot-hydrated unit and all its inventory items.
+        // d2oracle snapshots dump +0x3c childstatlists but omit inactive +0x40 sublists (e.g.
+        // 0x2040 inactive Set-item bonus sublists), leaving stale native pointers. When a q=5 Set
+        // item's +0x40 pointer was non-zero and unloaded, rebuild its inactive 0x2040 partial-set
+        // bonus sublists (states 0xA5..0xA9) from SetItems.txt aprop1a..5b (+0x118), matching
+        // D2Common:0x6FD960B0 without disturbing the item's live RNG seed.
+        const sanitizeStatListExChains = (pListEx: number): boolean => {
+          if (pListEx === 0 || !isAddrLoaded((pListEx + 0x43) >>> 0)) return false
+          if ((m.u32((pListEx + 0x10) >>> 0) & 0x80000000) === 0) return false
+          let truncatedSetList = false
+          for (const headOff of [0x3c, 0x40]) {
+            let linkAddr = (pListEx + headOff) >>> 0
+            let cur = m.u32(linkAddr) >>> 0
+            const visited = new Set<number>()
+            while (cur !== 0) {
+              if (visited.has(cur) || !isAddrLoaded((cur + 0x3b) >>> 0)) {
+                m.setU32(linkAddr, 0)
+                if (headOff === 0x40) truncatedSetList = true
+                break
+              }
+              visited.add(cur)
+              linkAddr = (cur + 0x2c) >>> 0
+              cur = m.u32(linkAddr) >>> 0
+            }
+          }
+          return truncatedSetList
+        }
+        const SET_PARTIAL_STATES = [0xa5, 0xa6, 0xa7, 0xa8, 0xa9] as const
+        sanitizeStatListExChains(pStatListEx)
+        for (
+          let pSanNode = INVENTORY_GetFirstItem113c(m, pInventory);
+          pSanNode !== 0;
+          pSanNode = INVENTORY_GetNextItem113c(m, pSanNode)
+        ) {
+          const pSanItem = INVENTORY_UnitIsItem113c(m, pSanNode)
+          if (pSanItem !== 0 && isAddrLoaded((pSanItem + 0x5f) >>> 0)) {
+            const pItemEx = m.u32((pSanItem + 0x5c) >>> 0) >>> 0
+            const hadUndumpedSetList = sanitizeStatListExChains(pItemEx)
+            if (hadUndumpedSetList && isAddrLoaded((pSanItem + 0x27) >>> 0)) {
+              const pItemData = m.u32((pSanItem + 0x14) >>> 0) >>> 0
+              if (
+                pItemData !== 0 &&
+                isAddrLoaded((pItemData + 0x33) >>> 0) &&
+                m.u32(pItemData) === 5 &&
+                (ITEMS_GetItemFormat113c(m, pSanItem) & 0xffff) !== 0
+              ) {
+                const pSetItem = ITEMS_GetSetItemsTxtRecordFromItem113c(m, pSanItem) >>> 0
+                if (pSetItem !== 0 && m.u8((pSetItem + 0x87) >>> 0) !== 0) {
+                  const existingStates = new Set<number>()
+                  for (const headOff of [0x3c, 0x40]) {
+                    let c = m.u32((pItemEx + headOff) >>> 0) >>> 0
+                    let guard = 0
+                    while (c !== 0 && guard++ < 16) {
+                      existingStates.add(m.u32((c + 0x14) >>> 0) >>> 0)
+                      c = m.u32((c + 0x2c) >>> 0) >>> 0
+                    }
+                  }
+                  const savedSeedLo = m.u32((pSanItem + 0x20) >>> 0)
+                  const savedSeedHi = m.u32((pSanItem + 0x24) >>> 0)
+                  for (let i = 0; i < 10; i++) {
+                    const pProp = (pSetItem + 0x118 + i * 0x10) >>> 0
+                    if ((m.u32(pProp) | 0) < 0) continue
+                    const nStateId = SET_PARTIAL_STATES[i >> 1]!
+                    if (existingStates.has(nStateId)) continue
+                    ITEMMODS_ApplyItemProperty113c(
+                      m,
+                      pSanItem,
+                      0x2040,
+                      nStateId,
+                      pProp,
+                      4,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                    )
+                  }
+                  m.setU32((pSanItem + 0x20) >>> 0, savedSeedLo)
+                  m.setU32((pSanItem + 0x24) >>> 0, savedSeedHi)
+                }
+              }
+            }
+          }
+        }
+
         const savedSp = replayStackPtr113c
         replayStackPtr113c = (savedSp + 0x20) >>> 0
         const pPreSnap = savedSp

@@ -369,6 +369,7 @@ export {
   ITEM_FLAG_ETHEREAL,
   ITEM_FLAG_IDENTIFIED,
   ITEM_FLAG_INSOCKET,
+  ITEM_FLAG_PERSONALIZED,
   ITEM_FLAG_RUNEWORD,
   ITEM_FLAG_SIMPLE_EXTENDED,
   ITEM_FLAG_SOCKETED,
@@ -504,6 +505,7 @@ export {
   readD2sSave,
   readD2sSave113c,
   readItemListSection,
+  tryReadD2sSave113c,
   type D2sCharacterData,
   type D2sCharacterSave,
   type D2sDecodedCharacterSave,
@@ -512,7 +514,9 @@ export {
   type D2sMercData,
   type D2sMercenaryHeader,
   type D2sNewCharacterHeader113c,
+  type D2sReadErrorCode113c,
   type D2sSavedItem,
+  type TryReadD2sSaveResult113c,
 } from './d2s/d2s-reader.ts'
 export {
   createDefaultNpcIntroData,
