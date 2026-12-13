@@ -22,7 +22,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { D2gsKernelBridge113c } from '../../../src/server/index.ts'
+import { D2gsKernelBridge113c } from '../../../src/server-host/index.ts'
 import {
   D2CombatStrc_SIZE_113C,
   D2DamageStrc,
@@ -34,18 +34,18 @@ import {
   SUNITDMG_PrependCombatNode113c,
   UNIT_MONSTER,
   UNIT_PLAYER,
-} from '../../../src/d2kern-113c/index.ts'
-import { PATH_SetPrecisionPosAndRecacheRoom113c } from '../../../src/d2kern-113c/common/path.ts'
-import { SKILLS_GetHighestLevelSkillFromUnitAndIdFastcall113c } from '../../../src/d2kern-113c/common/skills.ts'
-import { SKILLS_SetUsedSkillMemPort113c } from '../../../src/d2kern-113c/common/k0-d2common-memports.ts'
-import { UNITS_CanUnitMeleeAttackTarget113c, UNITS_GetRoom113c } from '../../../src/d2kern-113c/common/unit.ts'
-import { SKILLS_SrvDo_DruidShapeShift_6FC65CE0_113c } from '../../../src/d2kern-113c/game/k2-w3b4-113c.ts'
-import { SKILLS_DispatchStateOnSrvDoFuncForSkill_6FCBE8E0_113c } from '../../../src/d2kern-113c/game/k2-w4b6-113c.ts'
+} from '../../../src/server/index.ts'
+import { PATH_SetPrecisionPosAndRecacheRoom113c } from '../../../src/server/common/path.ts'
+import { SKILLS_GetHighestLevelSkillFromUnitAndIdFastcall113c } from '../../../src/server/common/skills.ts'
+import { SKILLS_SetUsedSkillMemPort113c } from '../../../src/server/common/k0-d2common-memports.ts'
+import { UNITS_CanUnitMeleeAttackTarget113c, UNITS_GetRoom113c } from '../../../src/server/common/unit.ts'
+import { SKILLS_SrvDo_DruidShapeShift_6FC65CE0_113c } from '../../../src/server/game/k2-w3b4-113c.ts'
+import { SKILLS_DispatchStateOnSrvDoFuncForSkill_6FCBE8E0_113c } from '../../../src/server/game/k2-w4b6-113c.ts'
 import {
   SUNIT_AllocUnitData113c,
   UNIT_GetPosX113c,
   UNIT_GetPosY113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
 
 function createHydratedBridge(
   areaId = 2,

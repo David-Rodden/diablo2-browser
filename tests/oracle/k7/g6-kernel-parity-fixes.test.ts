@@ -41,28 +41,28 @@ import {
   STATES_CheckState113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   SUNITDMG_ApplyDamage113c,
   SUNITDMG_ApplyPoisonEffect113c,
   SUNITDMG_ApplySideEffectsAndKill113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
 import {
   PLAYER_Event3_RegenTick113c,
   ensureKernelRuntimeHooksRegistered113c,
-} from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
+} from '../../../src/server/game/replay-kernel-113c.ts'
 import {
   D2DamageStrc,
   D2DamageStrc_SIZE,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/mem/layout.generated.ts'
 import { getDefault113cItemDataTables } from '../../../src/netproto/index.ts'
 import {
   LocalKernelD2gsAdapter113c,
   PlayRecorder113c,
   exportPlayRecording113c,
-} from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { loadAndValidateAct1Catalog } from '../../../tools/oracle/act1-catalog-schema.ts'
 import {

@@ -61,7 +61,7 @@ import {
   type LocalAreaBootstrapResolver,
   type ServerEvent,
 } from '../../src/netproto/index.ts'
-import { createAreaBootstrapResolver } from '../../src/server/world/area-bootstrap.ts'
+import { createAreaBootstrapResolver } from '../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../lib/node-map-loader.ts'
 import {
   BotDriver,

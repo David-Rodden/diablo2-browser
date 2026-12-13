@@ -4,11 +4,11 @@
  *
  * Serves 100% authentic ground-truth oracle data and live kernel executions across 4 zones:
  *   1. `/api/k1-showcase/replay`       — Longitudinal replay (`a1-town-walk` F2..F750 & `a1c-bloodmoor-fallen` F2..F2000)
- *   2. `/api/k1-showcase/drlg`         — 20,400-vector DRLG digest catalog + live single-level `src/d2kern-113c` DRLG & `XOR=0` parity
+ *   2. `/api/k1-showcase/drlg`         — 20,400-vector DRLG digest catalog + live single-level `src/server` DRLG & `XOR=0` parity
  *   3. `/api/k1-showcase/path-world`   — `path-world-town-s12345.img.gz` pages + 35 Rogue Encampment rooms + Fog sin table
  *      `/api/k1-showcase/path-vectors` — 6,924 `PATHVEC` real-DLL vectors (JSON summary/filter + raw binary stream)
  *   4. `/api/k1-showcase/callgraph`    — `manifest-113c.json` (`1,479 / 1,479` D2Common + `3,331` D2Game)
- *      `/api/k1-showcase/fn-detail`    — Live `objdump -d -M intel` disassembly + AST-extracted `src/d2kern-113c` TS source + callers/callees
+ *      `/api/k1-showcase/fn-detail`    — Live `objdump -d -M intel` disassembly + AST-extracted `src/server` TS source + callers/callees
  */
 
 import { execFileSync } from 'node:child_process'
@@ -26,8 +26,8 @@ import { MpqArchive } from '../../src/common/mpq/archive.ts'
 import type { MpqSource } from '../../src/common/mpq/source.ts'
 import { LEVEL_NAMES_ZH } from '../../src/common/world/level-names-zh.ts'
 import { CANONICAL_LEVEL_LIGHTING } from '../../src/common/world/levels-meta.ts'
-import * as d2kern from '../../src/d2kern-113c/index.ts'
-import { DUNGEON_GetLevelIdFromRoom113c } from '../../src/d2kern-113c/common/dungeon.ts'
+import * as d2kern from '../../src/server/index.ts'
+import { DUNGEON_GetLevelIdFromRoom113c } from '../../src/server/common/dungeon.ts'
 import {
   D2ActStrc,
   D2ActiveRoomStrc,
@@ -35,8 +35,8 @@ import {
   D2PresetUnitStrc,
   D2RoomCollisionGridStrc,
   D2RoomExStrc,
-} from '../../src/d2kern-113c/mem/layout.generated.ts'
-import type { Memory113c, SparseMemory113c } from '../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../src/server/mem/layout.generated.ts'
+import type { Memory113c, SparseMemory113c } from '../../src/server/mem/sparse-memory.ts'
 import {
   bootFromSnapshot113c,
   diffFrame113c,

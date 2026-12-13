@@ -50,7 +50,7 @@ import {
   parsePlayRecordingBundle113c,
   playRecordingBase64ToBytes,
   type PlayRecordingBundle113c,
-} from '../../../src/server/index.ts'
+} from '../../../src/server-host/index.ts'
 import {
   PLAY_RECORDING_INPUT_FRAME_OFFSET,
   buildOracleScenarioJson,

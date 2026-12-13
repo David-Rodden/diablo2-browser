@@ -24,33 +24,33 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { PATH_GetPosX113c, PATH_GetPosY113c } from '../../../src/d2kern-113c/common/path.ts'
-import { UNITS_GetRoom113c } from '../../../src/d2kern-113c/common/unit.ts'
-import { ROOM_RefreshUnitsAndLoadSaved113c } from '../../../src/d2kern-113c/game/act-rooms-113c.ts'
+import { PATH_GetPosX113c, PATH_GetPosY113c } from '../../../src/server/common/path.ts'
+import { UNITS_GetRoom113c } from '../../../src/server/common/unit.ts'
+import { ROOM_RefreshUnitsAndLoadSaved113c } from '../../../src/server/game/act-rooms-113c.ts'
 import {
   AIGENERAL_GetPackLeaderUnit113c,
   AIGENERAL_InitBossGroup113c,
   AIGENERAL_LinkMinionToLeader113c,
-} from '../../../src/d2kern-113c/game/ai-fallen-113c.ts'
+} from '../../../src/server/game/ai-fallen-113c.ts'
 import {
   AI_GeneralFindTargetOrThrottle113c,
   promotePackLeaderOnDeath113c,
   type MonsterSliceWorldLike113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
 import {
   MONSTATS2_CheckModeBit113c,
   SUNIT_AllocUnitData113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { ROOM_DeactivateAnyUnitInRoom113c } from '../../../src/d2kern-113c/game/replay-final11-113c.ts'
-import { syncActRoomsAndUnitsIntoWorld113c } from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { ROOM_DeactivateAnyUnitInRoom113c } from '../../../src/server/game/replay-final11-113c.ts'
+import { syncActRoomsAndUnitsIntoWorld113c } from '../../../src/server/game/replay-kernel-113c.ts'
 import {
   D2ActiveRoomStrc,
   D2AiGeneralStrc,
   D2MonsterDataStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { LocalKernelD2gsAdapter113c } from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { LocalKernelD2gsAdapter113c } from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../../..')

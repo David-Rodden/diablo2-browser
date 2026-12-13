@@ -22,7 +22,7 @@ import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { UNITS_GetPlayerData113c } from '../../../src/d2kern-113c/common/composit.ts'
+import { UNITS_GetPlayerData113c } from '../../../src/server/common/composit.ts'
 import {
   STATES_CheckState113c,
   STATES_ToggleGfxStateFlag113c,
@@ -37,32 +37,32 @@ import {
   STATLIST_UnlinkSubList113c,
   hasStatListRemoveProcHook113c,
   registerStatListRemoveProcHook113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   MONSTER_Event12_ExpireTimedStats113c,
   MONSTER_ExpireDeathStateSubLists113c,
-} from '../../../src/d2kern-113c/game/k2-gap-melee-dot-113c.ts'
-import { PETS_AllocAndInitPlayerPetTable_6FCB7120_113c } from '../../../src/d2kern-113c/game/k2-w10b1-113c.ts'
-import { MONAI_InvokeUnitFindFilterIfUnmatched_6FCD06F0_113c } from '../../../src/d2kern-113c/game/k2-w2b5-113c.ts'
-import { dispatchK4QuestTimer113c } from '../../../src/d2kern-113c/game/k4-quest-replay-113c.ts'
+} from '../../../src/server/game/k2-gap-melee-dot-113c.ts'
+import { PETS_AllocAndInitPlayerPetTable_6FCB7120_113c } from '../../../src/server/game/k2-w10b1-113c.ts'
+import { MONAI_InvokeUnitFindFilterIfUnmatched_6FCD06F0_113c } from '../../../src/server/game/k2-w2b5-113c.ts'
+import { dispatchK4QuestTimer113c } from '../../../src/server/game/k4-quest-replay-113c.ts'
 import {
   dispatchKernelCustomStatListRemoveProc113c,
   ensureKernelRuntimeHooksRegistered113c,
-} from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
+} from '../../../src/server/game/replay-kernel-113c.ts'
 import {
   AITARGET_ScanUnitsByModeTable113c,
   dispatchAiTargetCallback,
-} from '../../../src/d2kern-113c/game/town-runtime-gap-113c.ts'
-import { D2GameStrc, D2StatListStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import type { Memory113c, SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/game/town-runtime-gap-113c.ts'
+import { D2GameStrc, D2StatListStrc } from '../../../src/server/mem/layout.generated.ts'
+import type { Memory113c, SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 import { parseD2CapJsonl } from '../../../src/netproto/index.ts'
 import {
   LocalKernelD2gsAdapter113c,
   parsePlayRecordingBundle113c,
   replayPlayRecording113c,
-} from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import {
   collectKernelUnitRows,

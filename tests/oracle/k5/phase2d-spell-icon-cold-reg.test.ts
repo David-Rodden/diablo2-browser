@@ -12,17 +12,17 @@ import { describe, expect, it } from 'vitest'
 import {
   INVENTORY_GetFirstItem113c,
   INVENTORY_GetNextItem113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
-import { ITEMS_GetBaseCode113c } from '../../../src/d2kern-113c/common/items.ts'
-import { STATLIST_GetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import { C2S_DispatchRawMem113c } from '../../../src/d2kern-113c/game/c2s-dispatch-113c.ts'
-import { ITEMS_DeserializeAndPlaceItemListFromJMStream_6FC74810_113c } from '../../../src/d2kern-113c/game/k2-w12b1-113c.ts'
-import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/common/inventory.ts'
+import { ITEMS_GetBaseCode113c } from '../../../src/server/common/items.ts'
+import { STATLIST_GetUnitStat113c } from '../../../src/server/common/statlist.ts'
+import { C2S_DispatchRawMem113c } from '../../../src/server/game/c2s-dispatch-113c.ts'
+import { ITEMS_DeserializeAndPlaceItemListFromJMStream_6FC74810_113c } from '../../../src/server/game/k2-w12b1-113c.ts'
+import { D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
 import type { ItemData } from '../../../src/netproto/domain/ids.ts'
 import { encodeC2sGameLogon } from '../../../src/netproto/index.ts'
-import { getServerItemDataTables } from '../../../src/server/index.ts'
-import { D2gsKernelBridge113c } from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
-import { writeItemListSection } from '../../../src/server/save/d2s-writer.ts'
+import { getServerItemDataTables } from '../../../src/server-host/index.ts'
+import { D2gsKernelBridge113c } from '../../../src/server-host/d2gs-kernel-bridge-113c.ts'
+import { writeItemListSection } from '../../../src/netproto/index.ts'
 
 const ITEM_TABLES = getServerItemDataTables()
 const SCRATCH_PKT_VA = 0x7e410000

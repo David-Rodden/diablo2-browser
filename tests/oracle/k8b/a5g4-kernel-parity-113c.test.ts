@@ -17,16 +17,16 @@ import {
   STATLIST_GetUnitBaseStat113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { PLAYERSAVE_ApplyLoadedStatFixups_6FD0CC90_113c } from '../../../src/d2kern-113c/game/k2-w6b6-113c.ts'
-import { QUESTS_Act5AncientsGrantExperienceReward_6FC7BF70_113c } from '../../../src/d2kern-113c/game/k2-w7b1-113c.ts'
-import { DATATBLS_GetStartExpForLevel113c } from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { PLAYERSAVE_ApplyLoadedStatFixups_6FD0CC90_113c } from '../../../src/server/game/k2-w6b6-113c.ts'
+import { QUESTS_Act5AncientsGrantExperienceReward_6FC7BF70_113c } from '../../../src/server/game/k2-w7b1-113c.ts'
+import { DATATBLS_GetStartExpForLevel113c } from '../../../src/server/tables/datatbls-113c.ts'
 import {
   getDefault113cItemDataTables,
   readD2sSave113c,
   verifyD2sChecksum,
 } from '../../../src/netproto/index.ts'
-import { D2gsKernelBridge113c } from '../../../src/server/index.ts'
+import { D2gsKernelBridge113c } from '../../../src/server-host/index.ts'
 import { validatePrereqSaveSpecFile } from '../../../tools/oracle/build-prereq-save.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))

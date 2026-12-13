@@ -12,7 +12,7 @@
  *
  * What the gate relies on, by kind:
  *
- *   By construction (not a gate rule): `src/d2kern-113c/va-trace-113c.ts` records hits in
+ *   By construction (not a gate rule): `src/server/va-trace-113c.ts` records hits in
  *   module-private typed arrays, uses zero uncaptured globals at run time, builds results through
  *   load-time-captured `Set` primitives, and verifies on `endVaTrace113c()` both result cardinality
  *   and own-descriptor identity and prototype chains (blocking stateful getters and `toJSON` /
@@ -29,7 +29,7 @@
  *     (`pinnedRunnerFiles`) of all 22 core K6 replay, exemption, showcase, CI-gate, and Vite/Vitest
  *     config/setup trust-chain files; additionally, every Vitest `setupFiles` entry and every pinned
  *     non-test K6 runner/driver importing `va-trace-113c.ts` is statically required to import
- *     `src/d2kern-113c/va-trace-113c.ts` as its very first non-`node:` static import so the recorder
+ *     `src/server/va-trace-113c.ts` as its very first non-`node:` static import so the recorder
  *     evaluates and captures builtin primitives before any setup or application module runs;
  *   - `va-trace-gate-allowlist.json`: individual existing statements that trip a general
  *     code-shape rule, each deduplicated and pinned to its exact `enclosingSymbol`, exact text, and
@@ -139,11 +139,11 @@ import { fileURLToPath } from 'node:url'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const DEFAULT_REPO_ROOT = path.resolve(__dirname, '..', '..', '..')
-const VA_TRACE_DEF_REL = 'src/d2kern-113c/va-trace-113c.ts'
-const KERN_PREFIX = 'src/d2kern-113c/'
+const VA_TRACE_DEF_REL = 'src/server/va-trace-113c.ts'
+const KERN_PREFIX = 'src/server/'
 
 /**
- * SHA-256 of `src/d2kern-113c/va-trace-113c.ts` (CRLF normalised to LF). Any edit to that file must be
+ * SHA-256 of `src/server/va-trace-113c.ts` (CRLF normalised to LF). Any edit to that file must be
  * reviewed and this digest updated in the same change; the gate fails closed otherwise.
  */
 const VA_TRACE_DEF_SHA256 = 'aa602a9dd4920f2d4b46dc0f113f8cbaa8b44c862e1d125a9fe60c595a68698d'
@@ -672,7 +672,7 @@ function loadManifestBindings(manifestPath) {
   for (const fn of manifest.functions || []) {
     if (!DONE_STATUSES.has(fn.status)) continue
     if (!fn.kernFile || !fn.tsSymbol) continue
-    if (fn.kernFile === 'src/d2kern-113c/va-trace-113c.ts') continue
+    if (fn.kernFile === 'src/server/va-trace-113c.ts') continue
 
     const kernFile = toPosix(fn.kernFile)
     const vaNum = Number.parseInt(fn.va, 16) >>> 0
@@ -1056,7 +1056,7 @@ function collectSimpleConstStrings(ts, sf) {
 }
 
 /**
- * `src/d2kern-113c/va-trace-113c.ts` is accepted only when its content matches the pinned digest.
+ * `src/server/va-trace-113c.ts` is accepted only when its content matches the pinned digest.
  * The export-shape messages below are diagnostics for a failed pin, not an independent rule set.
  */
 function auditVaTraceDefinitionFile(ts, sf, relFile, addViolation) {
@@ -1668,7 +1668,7 @@ function auditDynamicCode(ts, sf, relFile, role, constStrings, addViolationRaw, 
       return
     }
     if (isKernel) {
-      addViolationRaw(relFile, node, 'FORBIDDEN_IMPORT', '<top-level>', `Non-relative import '${spec}' is forbidden inside src/d2kern-113c/`)
+      addViolationRaw(relFile, node, 'FORBIDDEN_IMPORT', '<top-level>', `Non-relative import '${spec}' is forbidden inside src/server/`)
       if (BANNED_BUILTIN_MODULES.has(normalizeBuiltinSpecifier(spec))) {
         addViolationRaw(relFile, node, 'DYNAMIC_IMPORT', '<top-level>', `Loader/evaluator builtin module '${spec}' is forbidden in audited source files`)
       }
@@ -2667,7 +2667,7 @@ function runPass2OnFile(ts, sf, relFile, bindings, stats, addViolation, env) {
     for (const { node, spec } of relativeSpecifiers) {
       const target = path.posix.normalize(path.posix.join(path.posix.dirname(relFile), spec))
       if (!target.startsWith(KERN_PREFIX)) {
-        addViolation(relFile, node, 'FORBIDDEN_IMPORT', '<top-level>', `Import '${spec}' leaves src/d2kern-113c/`)
+        addViolation(relFile, node, 'FORBIDDEN_IMPORT', '<top-level>', `Import '${spec}' leaves src/server/`)
       }
     }
   }
@@ -2741,7 +2741,7 @@ function runPass2OnFile(ts, sf, relFile, bindings, stats, addViolation, env) {
 
         if (role === 'd2kern') {
           if (HIT_FN_NAMES.has(localName)) {
-            if (relFile === 'src/d2kern-113c/index.ts') {
+            if (relFile === 'src/server/index.ts') {
               addViolation(relFile, el, 'FORBIDDEN_IMPORT', '<top-level>', `Importing '${localName}' in index.ts is forbidden`)
               handledIdentNodes.add(el.name)
             } else if (!neededHelpers.has(localName) || importedHitHelpers.has(localName)) {
@@ -2752,7 +2752,7 @@ function runPass2OnFile(ts, sf, relFile, bindings, stats, addViolation, env) {
               permittedHitIdentNodes.add(el.name)
             }
           } else {
-            addViolation(relFile, el, 'FORBIDDEN_IMPORT', '<top-level>', `Forbidden va-trace import '${localName}' inside src/d2kern-113c/`)
+            addViolation(relFile, el, 'FORBIDDEN_IMPORT', '<top-level>', `Forbidden va-trace import '${localName}' inside src/server/`)
             handledIdentNodes.add(el.name)
           }
         } else if (isHarnessRole(role)) {
@@ -2763,14 +2763,14 @@ function runPass2OnFile(ts, sf, relFile, bindings, stats, addViolation, env) {
             handledIdentNodes.add(el.name)
           }
         } else {
-          addViolation(relFile, el, 'FORBIDDEN_IMPORT', '<top-level>', `Forbidden import '${localName}' from '${spec}' outside src/d2kern-113c/`)
+          addViolation(relFile, el, 'FORBIDDEN_IMPORT', '<top-level>', `Forbidden import '${localName}' from '${spec}' outside src/server/`)
           handledIdentNodes.add(el.name)
         }
       }
     }
   }
 
-  // 2. Inspect top-level manifest-bound symbol bodies in `src/d2kern-113c/` and build permittedCallNodes
+  // 2. Inspect top-level manifest-bound symbol bodies in `src/server/` and build permittedCallNodes
   if (role === 'd2kern' && symMap.size > 0) {
     const topBodies = new Map() // sym -> { node, body }
     for (const st of sf.statements) {
@@ -3067,7 +3067,7 @@ function runPass2OnFile(ts, sf, relFile, bindings, stats, addViolation, env) {
     // (c) ImportEqualsDeclaration (`import x = require(...)`)
     if (ts.isImportEqualsDeclaration(node)) {
       if (role === 'd2kern') {
-        addViolation(relFile, node, 'DYNAMIC_IMPORT', nextSym, `import-equals '${node.name.text} = require(...)' is forbidden in src/d2kern-113c/`)
+        addViolation(relFile, node, 'DYNAMIC_IMPORT', nextSym, `import-equals '${node.name.text} = require(...)' is forbidden in src/server/`)
       } else if (ts.isExternalModuleReference(node.moduleReference)) {
         const spec = tryEvalStaticString(ts, node.moduleReference.expression, constStrings)
         if (spec === null || VA_TRACE_SPEC_RE.test(spec)) {
@@ -3090,7 +3090,7 @@ function runPass2OnFile(ts, sf, relFile, bindings, stats, addViolation, env) {
       // Dynamic `import(...)`
       if (callee.kind === ts.SyntaxKind.ImportKeyword) {
         if (role === 'd2kern') {
-          addViolation(relFile, node, 'DYNAMIC_IMPORT', nextSym, 'Dynamic import() is forbidden in src/d2kern-113c/')
+          addViolation(relFile, node, 'DYNAMIC_IMPORT', nextSym, 'Dynamic import() is forbidden in src/server/')
         } else {
           const spec = node.arguments.length === 1 ? tryEvalStaticString(ts, node.arguments[0], constStrings) : null
           if (spec === null) {
@@ -3107,7 +3107,7 @@ function runPass2OnFile(ts, sf, relFile, bindings, stats, addViolation, env) {
 
       if (isRequireCall) {
         if (role === 'd2kern') {
-          addViolation(relFile, node, 'DYNAMIC_IMPORT', nextSym, 'require() is forbidden in src/d2kern-113c/')
+          addViolation(relFile, node, 'DYNAMIC_IMPORT', nextSym, 'require() is forbidden in src/server/')
         } else {
           const spec = node.arguments.length === 1 ? tryEvalStaticString(ts, node.arguments[0], constStrings) : null
           if (spec === null || VA_TRACE_SPEC_RE.test(spec)) {
@@ -3453,7 +3453,7 @@ function main() {
     dirtyPass1Files: 0,
   }
 
-  const kernDir = path.join(baseRoot, 'src', 'd2kern-113c')
+  const kernDir = path.join(baseRoot, 'src', 'server')
   const scope = opts.mode !== 'audit' ? 'full-tree' : opts.auditFiles.length > 0 ? 'audit-file' : 'audit-root'
   const followImports = scope !== 'audit-file'
 
@@ -3484,7 +3484,7 @@ function main() {
       addViolation(rel, null, 'VA_TRACE_TAMPER', '<top-level>', `Shadow module/directory for va-trace-113c: ${rel}`)
     }
     if (ent.isFile() && rel.startsWith(KERN_PREFIX) && isSourceFileName(ent.name) && !ent.name.endsWith('.ts')) {
-      addViolation(rel, null, 'FORBIDDEN_SOURCE_FILE', '<top-level>', `Only .ts sources may exist inside src/d2kern-113c/: ${rel}`)
+      addViolation(rel, null, 'FORBIDDEN_SOURCE_FILE', '<top-level>', `Only .ts sources may exist inside src/server/: ${rel}`)
     }
     if (ent.isFile() && VITEST_WORKSPACE_OR_PROJECTS_RE.test(ent.name)) {
       addViolation(rel, null, 'ALIAS_CONFIG', '<top-level>', `Vitest workspace/projects file is forbidden: ${rel}`)
@@ -3510,7 +3510,7 @@ function main() {
       const relFile = relPosix(baseRoot, absFile)
       seenKernRel.add(relFile)
       const runPass1 =
-        withPass1 && relFile.endsWith('.ts') && relFile !== VA_TRACE_DEF_REL && relFile !== 'src/d2kern-113c/index.ts'
+        withPass1 && relFile.endsWith('.ts') && relFile !== VA_TRACE_DEF_REL && relFile !== 'src/server/index.ts'
       enqueue(absFile, runPass1)
     }
     if (fs.existsSync(kernDir)) {

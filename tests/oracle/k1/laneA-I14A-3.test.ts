@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
 
 interface MemBlock {
   base: string
@@ -104,14 +104,14 @@ function createStrictMemory(
 
   return { m, rogueReads, rogueWrites, dumpHex }
 }
-import { UNITFINDS_FindAllMatchingUnitsInAdjacentRooms113c } from '../../../src/d2kern-113c/common/unit-finds.js'
-import { DRLGPRESET_UpdateRoomTileAnims113c } from '../../../src/d2kern-113c/common/drlg/room-tile.js'
+import { UNITFINDS_FindAllMatchingUnitsInAdjacentRooms113c } from '../../../src/server/common/unit-finds.js'
+import { DRLGPRESET_UpdateRoomTileAnims113c } from '../../../src/server/common/drlg/room-tile.js'
 import {
   DRLGOUTPLACE_LinkAct5OutdoorLevels113c,
   DRLGOUTPLACE_PlaceAct4Levels113c,
   DRLGOUTPLACE_PlaceAct5OutdoorLevels113c,
   DRLGOUTPLACE_PlaceActLevelsByList113c,
-} from '../../../src/d2kern-113c/common/drlg/out-place.js'
+} from '../../../src/server/common/drlg/out-place.js'
 
 const FIXTURE_PATH = resolve(import.meta.dirname, '../../fixtures/oracle/k1/i14a-3-vectors.ndjson')
 

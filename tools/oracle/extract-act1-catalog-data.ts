@@ -59,7 +59,7 @@ export interface Act1QuestWordDescriptor {
 
 /**
  * Authoritative Act 1 Normal `Woo!` quest word mapping verified from `D2Game.dll`
- * `.data` quest descriptor table `0x6FD2DBF0` (`src/d2kern-113c/game/quests-join-113c.ts`).
+ * `.data` quest descriptor table `0x6FD2DBF0` (`src/server/game/quests-join-113c.ts`).
  *
  * Note the well-known 1.13c word ordering quirk: Word 3 is A1Q5 (Tools of the Trade / Malus),
  * Word 4 is A1Q3 (The Search for Cain), and Word 5 is A1Q4 (The Forgotten Tower).

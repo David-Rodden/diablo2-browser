@@ -3,7 +3,7 @@
  * Differential Vector Suite (110 VAs across k2-w2b*..k2-w8b*).
  *
  * Replays every real-DLL vector emitted by tools/oracle/k6-w2/k6-w2-d2game-emitter.c
- * against the live TypeScript kernel implementations in src/d2kern-113c/game/k2-w2b*..k2-w8b*,
+ * against the live TypeScript kernel implementations in src/server/game/k2-w2b*..k2-w8b*,
  * verifying 100% bit-exact agreement on return values, Fog.#10024 assertion line numbers,
  * staged arena mutations (including S2C client packet buffers, PRNG seeds, statlists,
  * paths, quest records, and combat damage structs), heap allocations, and va-trace hits.
@@ -12,11 +12,11 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
 import {
@@ -24,7 +24,7 @@ import {
   ACT1Q4_GetTristramPortalTargetCoords_6FC80450_113c,
   ACT1Q4_IsCainSavedFlag93Set_6FC80390_113c,
   ACT1Q4_RecordUnitCoordsOnceAt9C_6FC80400_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b1-113c'
+} from '../../../src/server/game/k2-w2b1-113c'
 import {
   ACT1Q6_Callback11_RemovePlayerGuid_6FC80A30_113c,
   OBJECTS_AddUnitMaxAndCurrentLifeFixed8_6FC89670_113c,
@@ -32,7 +32,7 @@ import {
   OBJECTS_CanSpawnMonsterClassInRoom_6FC89940_113c,
   OBJECTS_GrantUnitSkillPoints_6FC89650_113c,
   SHRINES_ApplyManaExchangeEffect_6FC897A0_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b2-113c'
+} from '../../../src/server/game/k2-w2b2-113c'
 import {
   AI_FindClosestEvilMonsterCallback_6FC9B9F0_113c,
   NET_SendPacket10B_UnitByteStat_6FCAB9B0_113c,
@@ -42,7 +42,7 @@ import {
   OBJ_IsPlayerOrMonsterAlive_6FC89C60_113c,
   OBJ_RestoreUnitLifeAndManaToMax_6FC89C00_113c,
   PLRTRADE_PrependTradeItemNode_6FC8FFC0_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b3-113c'
+} from '../../../src/server/game/k2-w2b3-113c'
 import {
   MISSILE_InitGuidedPathAndFrames_6FCB0EA0_113c,
   PARTY_AllocNextPartyId_6FCBBD40_113c,
@@ -60,7 +60,7 @@ import {
   SUNITPROXY_FindNpcSlotByUnit_6FCAF820_113c,
   VECTOR_NormalizePerpendicularToMaxSq3_6FCBE450_113c,
   VECTOR_ScaleUpBelowSq4AndSq16_6FCBE490_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b4-113c'
+} from '../../../src/server/game/k2-w2b4-113c'
 import {
   ARENA_AllocGameArenaCtrl_6FCD2560_113c,
   ARENA_AllocPlayerArenaUnit_6FCD24D0_113c,
@@ -91,31 +91,31 @@ import {
   SKILLS_RollAndAddSkillPhysDamage_6FCBF1A0_113c,
   SKILLS_SetElemDurationInDamageData_6FCBE9B0_113c,
   SKILLS_TargetRingScanCallback_6FCBED70_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b5-113c'
+} from '../../../src/server/game/k2-w2b5-113c'
 import {
   AIBAAL_CountLivingMinionCallback_6FCD6CE0_113c,
   INVENTORY_IsCursorItemMatchingGuid_6FCDC990_113c,
   SKILLS_SrvSt_ClearUnitFlags0E_6FCD2FA0_113c,
   SKILLS_SrvSt_SetUnitFlags0E_6FCD2F80_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b6-113c'
+} from '../../../src/server/game/k2-w2b6-113c'
 import {
   MONREG_DecrementActActiveEvilMonsterCount_6FCEA490_113c,
   PACKET_Srv48_ClearPlayerIntro_6FCEB4E0_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b7-113c'
+} from '../../../src/server/game/k2-w2b7-113c'
 import {
   SUNITDMG_AddManaToUnitClamped_6FCFAE70_113c,
   SUNIT_GetValidatedPathTargetUnit_6FD00BD0_113c,
   SUNIT_SetPlayerClientPtr_6FD00040_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b8-113c'
-import { ACT1Q6_RemoveGuidFromSelectedList_6FC802A0_113c } from '../../../src/d2kern-113c/game/k2-w3b6-113c'
+} from '../../../src/server/game/k2-w2b8-113c'
+import { ACT1Q6_RemoveGuidFromSelectedList_6FC802A0_113c } from '../../../src/server/game/k2-w3b6-113c'
 import {
   MISSILE_SendSyncPacket73_6FC8F740_113c,
   SKILLS_CalcUnitSkillToHit_6FC89B00_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b7-113c'
+} from '../../../src/server/game/k2-w3b7-113c'
 import {
   AI_ScanCallbackNearestLowLifeUnit_6FC9B860_113c,
   PLAYER_CanLootCorpse_6FC97E70_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b8-113c'
+} from '../../../src/server/game/k2-w3b8-113c'
 import {
   MISSILES_BuildRandomizedSpiralPath_6FCB1040_113c,
   PARTY_CreateAndLinkSubParty_6FCBBF70_113c,
@@ -124,14 +124,14 @@ import {
   PETS_SendPacket7A_UnsummonPet_6FCB6810_113c,
   SKILLS_ApplyDelayedChargeAttackRatingBonus_6FCB1400_113c,
   SKILLS_EvalChargeScaledCalcByStage_6FCB1240_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b5-113c'
+} from '../../../src/server/game/k2-w4b5-113c'
 import {
   SKILLS_FindClosestUnitCallback_6FCBEDB0_113c,
   SKILLS_GetUnitBaseWalkVelocityShifted8_6FCBE730_113c,
   SKILLS_IsMonsterEligibleForSkillTarget_6FCC3C80_113c,
   SKILLS_RollAndAddSkillElemDamage_6FCBF210_113c,
   STATES_HasOtherActiveStateInSameGroup_6FCC3A20_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b6-113c'
+} from '../../../src/server/game/k2-w4b6-113c'
 import {
   AI_CalcApproxDistFromUnitToCoords_6FCD0980_113c,
   ITEMMODS_ApplyHealAfterDemonKill_6FCCCA70_113c,
@@ -139,32 +139,32 @@ import {
   ITEMMODS_ApplyKnockback_6FCCCE60_113c,
   MISSILE_ConfigureSkillRangeAndFrames_6FCD32E0_113c,
   MONSTATS_EvalPiecewiseFiveTierLinear_6FCCC940_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b7-113c'
+} from '../../../src/server/game/k2-w4b7-113c'
 import {
   NET_SendPacket57MonsterUniqueEnchants_6FD13410_113c,
   OBJECTS_RollScaledByte19C_6FD14260_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b10-113c'
+} from '../../../src/server/game/k2-w5b10-113c'
 import {
   SKILLS_CanSummonTargetUnitForSkill_6FCC3D60_113c,
   SUNITDMG_ProcHitMonsterFleeOrTaunt_6FCCF2E0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b3-113c'
-import { SKILLS_ValidateSkillAllocationEligibility_6FCEB610_113c } from '../../../src/d2kern-113c/game/k2-w5b5-113c'
+} from '../../../src/server/game/k2-w5b3-113c'
+import { SKILLS_ValidateSkillAllocationEligibility_6FCEB610_113c } from '../../../src/server/game/k2-w5b5-113c'
 import {
   ITEMS_IsUsableRangedMissileWeaponSkill_6FCF22C0_113c,
   SUNITDMG_CollectPartyExpMemberCallback_6FCFAED0_113c,
   SUNITDMG_RollSkillPhysAndElemDamage_6FCFCE00_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b7-113c'
-import { PLAYERSTATS_AllocateEnergyPoints_6FD0AE20_113c } from '../../../src/d2kern-113c/game/k2-w5b9-113c'
+} from '../../../src/server/game/k2-w5b7-113c'
+import { PLAYERSTATS_AllocateEnergyPoints_6FD0AE20_113c } from '../../../src/server/game/k2-w5b9-113c'
 import {
   SKILLS_CanConvertMonsterAndRollChance_6FCB88B0_113c,
   SKILLS_RollMonsterConversionChance_6FCB1610_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b2-113c'
-import { CUBE_CanPlayerPickupAllCubeItems_6FC91170_113c } from '../../../src/d2kern-113c/game/k2-w7b2-113c'
-import { C2S_Packet3A_AddStatPoint_6FCEC960_113c } from '../../../src/d2kern-113c/game/k2-w7b4-113c'
+} from '../../../src/server/game/k2-w6b2-113c'
+import { CUBE_CanPlayerPickupAllCubeItems_6FC91170_113c } from '../../../src/server/game/k2-w7b2-113c'
+import { C2S_Packet3A_AddStatPoint_6FCEC960_113c } from '../../../src/server/game/k2-w7b4-113c'
 import {
   ACT4Q1_OnPlayerChangeLevel_6FCDA330_113c,
   SKILLS_SrvDo_Unsummon_6FCC2EA0_113c,
-} from '../../../src/d2kern-113c/game/k2-w8b2-113c'
+} from '../../../src/server/game/k2-w8b2-113c'
 
 type KernelFn113c = (m: SparseMemory113c, ...args: number[]) => unknown
 

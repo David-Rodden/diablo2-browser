@@ -27,27 +27,27 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-import { hasLoadedU32_113c } from '../../../src/d2kern-113c/common/fog-linker-113c.ts'
+import { hasLoadedU32_113c } from '../../../src/server/common/fog-linker-113c.ts'
 import {
   D2COMMON_ITEM_GFX_CACHE_COUNT_VA_113C,
   INVENTORY_InitItemGfxCodeTable113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   STATES_ToggleState113c,
   STATLIST_CheckUnitStatListFlag100113c,
   STATLIST_GetStatListFromUnitAndFlag113c,
   STATLIST_GetTotalStatValueLayer0_113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNITDMG_ApplyDamage113c } from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
-import { PLAYERSAVE_SaveSinglePlayerCharFileToDisk_6FC73F10_113c } from '../../../src/d2kern-113c/game/k2-w8b1-113c.ts'
-import { D2DamageStrc, D2DamageStrc_SIZE } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNITDMG_ApplyDamage113c } from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { PLAYERSAVE_SaveSinglePlayerCharFileToDisk_6FC73F10_113c } from '../../../src/server/game/k2-w8b1-113c.ts'
+import { D2DamageStrc, D2DamageStrc_SIZE } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   ITEM_GFX_CACHE_COUNT_VA_113C,
   hydrateD2CommonItemStaticTables113c,
-} from '../../../src/d2kern-113c/tables/item-datatbls-113c.ts'
-import { hydrateD2GameMonsterTablesIntoMemory113c } from '../../../src/d2kern-113c/tables/monster-datatbls-113c.ts'
-import { D2gsKernelBridge113c } from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
+} from '../../../src/server/tables/item-datatbls-113c.ts'
+import { hydrateD2GameMonsterTablesIntoMemory113c } from '../../../src/server/tables/monster-datatbls-113c.ts'
+import { D2gsKernelBridge113c } from '../../../src/server-host/d2gs-kernel-bridge-113c.ts'
 import { BotDriver } from '../../../tools/oracle/bot/bot-driver.ts'
 import { CopyOnWritePageMemory113c } from '../../../tools/oracle/vectors/monspawn-vector.ts'
 import { getSharedBootstrapResolver } from '../play/play-recording-suite-helper.ts'

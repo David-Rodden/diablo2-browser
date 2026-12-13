@@ -13,7 +13,7 @@
  *    - `0x6FD511E0` (`mulDiv113c`), `0x6FCFDE90` (`SUNITDMG_CheckToHit113c`), `0x6FCA38B0` (`AiZombie113c`),
  *      `0x6FD11B10` (`AI_IdleWander113c`), `0x6FD122C0` (`AI_Stall113c` `arg14 = 0`),
  *      `0x6FC99B10` (`PLAYER_Event3_RegenTick113c`), and `0x6FC99A60` (`PLAYER_Event11_PeriodicTick113c`).
- * 2. Pure `src/d2kern-113c/` end-to-end Fallen encounter slice (`F785 -> F825`, 40 frames)
+ * 2. Pure `src/server/` end-to-end Fallen encounter slice (`F785 -> F825`, 40 frames)
  *    with ZERO `src/server/` imports and full struct field verification against `a1c-memdump-f820.ndjson.gz`.
  */
 import { readFileSync } from 'node:fs'
@@ -113,20 +113,20 @@ import {
   type FallenSliceWorld113c,
   type MemdumpSnapshot113c,
   type OrdEventTuple113c,
-} from '../../src/d2kern-113c/index.ts'
-import { ensureD2CommonPathGlobals113c } from '../../src/d2kern-113c/game/tables-bootstrap-113c.ts'
-import { hydrateFallenSliceFromMemdump113c as hydrateReplayFallenSlice113c } from '../../src/d2kern-113c/game/replay-kernel-113c.ts'
+} from '../../src/server/index.ts'
+import { ensureD2CommonPathGlobals113c } from '../../src/server/game/tables-bootstrap-113c.ts'
+import { hydrateFallenSliceFromMemdump113c as hydrateReplayFallenSlice113c } from '../../src/server/game/replay-kernel-113c.ts'
 import {
   MONSTER_SetDeathPathAndAnim113c,
   type MonsterSliceWorldLike113c,
-} from '../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
-import { UNITROOM_RefreshUnit113c } from '../../src/d2kern-113c/common/unit.ts'
+} from '../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { UNITROOM_RefreshUnit113c } from '../../src/server/common/unit.ts'
 import {
   DATATBLS_GetExpRatio113c,
   DATATBLS_GetItemsTxtRecordByCode113c,
   DATATBLS_GetMaxLevel113c,
   DATATBLS_GetStartExpForLevel113c,
-} from '../../src/d2kern-113c/tables/datatbls-113c.ts'
+} from '../../src/server/tables/datatbls-113c.ts'
 import { parseVectorHeader } from '../../tools/oracle/vectors/vector-format.ts'
 import { DynamicPath, COLLIDE_NONE, type PathCollisionGrid, type PathRoom } from '../../src/common/path/index.ts'
 
@@ -274,7 +274,7 @@ function attachUnitPathInWorld113c(
   if (pu.dwUnitType === UNIT_PLAYER) world.playerById.set(pu.dwUnitId, pUnit)
 }
 
-describe('src/d2kern-113c B2/B3 binary parity unit suite', () => {
+describe('src/server B2/B3 binary parity unit suite', () => {
   it('verifies MONSTER_GetModeEntry113c (0x6FC949A0 + SplGetModeChart +0x1A5) and MONSTER_IsContinuousMode113c (0x6FC94F20 + MonStats2+0x104)', () => {
     expect(CANONICAL_ITEM_STAT_COST_113C.length).toBe(359)
     const m = new SparseMemory113c()
@@ -828,7 +828,7 @@ describe('src/d2kern-113c B2/B3 binary parity unit suite', () => {
   })
 })
 
-describe('Pure src/d2kern-113c Fallen encounter slice (F785 -> F825, zero src/server/ imports)', () => {
+describe('Pure src/server Fallen encounter slice (F785 -> F825, zero src/server/ imports)', () => {
   it('matches real D2Game.dll ord tuples, golden unit states/seeds/stats/dmg, and key F801/F820/F821 unit/path/AI/event/death-ring struct fields across all 40 frames', () => {
     const f785Snap = readNdjsonGz<MemdumpSnapshot113c>(join(ROUTE2_DIR, 'a1c-memdump-f785.ndjson.gz'))[0]!
     const collRaw = new Uint8Array(gunzipSync(readFileSync(join(ROUTE2_DIR, 'a1c-coll-f785.bin.gz'))))

@@ -24,7 +24,7 @@ import {
   replayPlayRecording113c,
   type PlayRecordingBundle113c,
   type PlayRecordingReplayResult113c,
-} from '../../../src/server/index.ts'
+} from '../../../src/server-host/index.ts'
 import {
   C2S_UNIT_TYPE_MONSTER,
   C2S_UNIT_TYPE_OBJECT,

@@ -3,7 +3,7 @@
  *
  * Every wire layout and byte length is verified directly against `D2Net.dll:0x6FBFABD8`
  * (`D2NET_C2S_PACKET_SIZES_6FBFABD8_113C`) and the ported 1.13c handlers in
- * `src/d2kern-113c/game/c2s-packet-113c.ts` and `src/d2kern-113c/game/k2-w*.ts`.
+ * `src/server/game/c2s-packet-113c.ts` and `src/server/game/k2-w*.ts`.
  *
  * Zero side effects, zero RNG, zero wall-clock dependencies, zero kernel memory access.
  */

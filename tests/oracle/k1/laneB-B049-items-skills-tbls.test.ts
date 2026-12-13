@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts'
 import {
   ITEMS_CalculateAdditionalCostsForBonusStats113c,
   ITEMS_CanItemBePersonalizedOrRepaired113c,
@@ -18,11 +18,11 @@ import {
   ITEMS_GetItemTypeFromItem113c,
   ITEMS_GetMagicLevelFromItem113c,
   ITEMS_GetTotalMaxStack113c,
-} from '../../../src/d2kern-113c/common/items.ts'
-import { SKILLS_AddOrRemoveItemChargedSkill113c } from '../../../src/d2kern-113c/common/skills.ts'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { DRLG_ValidateAndRebaseLevelRooms113c } from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
+} from '../../../src/server/common/items.ts'
+import { SKILLS_AddOrRemoveItemChargedSkill113c } from '../../../src/server/common/skills.ts'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { DRLG_ValidateAndRebaseLevelRooms113c } from '../../../src/server/tables/datatbls-113c.ts'
 
 interface VectorRecord {
   va: string

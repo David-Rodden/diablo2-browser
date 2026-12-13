@@ -2,7 +2,7 @@
  * [K6-P14] Real-DLL D2Game.dll Parity Vector Suite (44 VAs).
  *
  * Replays every real-DLL vector emitted by tools/oracle/k6-p14/k6-p14-d2game-emitter.c
- * against the TypeScript v1.13c kernel in src/d2kern-113c/game/k2-real-s2c-combat-113c.ts,
+ * against the TypeScript v1.13c kernel in src/server/game/k2-real-s2c-combat-113c.ts,
  * verifying 100% bit-exact agreement on return values, Fog.#10024 assertion line numbers,
  * staged arena memory mutations, extra D2Game global ranges, heap allocations, and va-trace-113c hits.
  */
@@ -10,8 +10,8 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
 import {
   AIGENERAL_CopyAiCommandParams113c,
   AI_GeneralFindTargetOrThrottle113c,
@@ -57,11 +57,11 @@ import {
   SUNITDMG_TriggerAttackerBlindOrFlee113c,
   SUNITDMG_TriggerBlockEvents113c,
   SUNITDMG_TriggerGetHitStateAndMode113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c'
-import { installK4QuestReplay113c } from '../../../src/d2kern-113c/game/k4-quest-replay-113c'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+} from '../../../src/server/game/k2-real-s2c-combat-113c'
+import { installK4QuestReplay113c } from '../../../src/server/game/k4-quest-replay-113c'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
 type DispatchFn = (m: SparseMemory113c, a: readonly number[]) => unknown

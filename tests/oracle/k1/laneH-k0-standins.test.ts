@@ -93,25 +93,25 @@ import {
   dispatchC2SHandlerByVa113c,
   type FieldLayout113c,
   type Memory113c,
-} from '../../../src/d2kern-113c/index.ts';
+} from '../../../src/server/index.ts';
 import { C2S_PACKET_SIZES } from '../../../src/netproto/index.ts';
-import { D2COMMON_GDWBITMASKS_IAT_VA_113C } from '../../../src/d2kern-113c/common/inline-helpers.ts';
-import { SGPT_EXPERIENCE_TXT_PTR_VA_113C } from '../../../src/d2kern-113c/common/skills.ts';
-import { PLAYER_StartCastSkillOnUnitK3_113c } from '../../../src/d2kern-113c/game/k3-p52-sorc-handlers-113c.ts';
+import { D2COMMON_GDWBITMASKS_IAT_VA_113C } from '../../../src/server/common/inline-helpers.ts';
+import { SGPT_EXPERIENCE_TXT_PTR_VA_113C } from '../../../src/server/common/skills.ts';
+import { PLAYER_StartCastSkillOnUnitK3_113c } from '../../../src/server/game/k3-p52-sorc-handlers-113c.ts';
 import {
   installK4QuestReplay113c,
   tryApplyQuestAndNpcC2SPacketK4_113c,
-} from '../../../src/d2kern-113c/game/k4-quest-replay-113c.ts';
+} from '../../../src/server/game/k4-quest-replay-113c.ts';
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts';
+} from '../../../src/server/game/regpop-spawn-113c.ts';
 import {
   buildSliceC2SCallees113c,
   getOrHydrateSliceWorld113c,
-} from '../../../src/d2kern-113c/game/replay-kernel-113c.ts';
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts';
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts';
+} from '../../../src/server/game/replay-kernel-113c.ts';
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts';
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts';
 import {
   bootFromSnapshot113c,
   loadSnapshotFile113c,
@@ -123,19 +123,19 @@ describe('Lane H (K1R14-LaneH): OUTJUNG_STACK_BASE De-Aliasing & 1:1 K0 Stand-In
     it('assigns disjoint scratch stack bases across out-jung.ts, skills.ts, room-tile.ts, and preset.ts', () => {
       const rootDir = resolve(__dirname, '../../..');
       const outJungSrc = readFileSync(
-        resolve(rootDir, 'src/d2kern-113c/common/drlg/out-jung.ts'),
+        resolve(rootDir, 'src/server/common/drlg/out-jung.ts'),
         'utf8',
       );
       const skillsSrc = readFileSync(
-        resolve(rootDir, 'src/d2kern-113c/common/skills.ts'),
+        resolve(rootDir, 'src/server/common/skills.ts'),
         'utf8',
       );
       const roomTileSrc = readFileSync(
-        resolve(rootDir, 'src/d2kern-113c/common/drlg/room-tile.ts'),
+        resolve(rootDir, 'src/server/common/drlg/room-tile.ts'),
         'utf8',
       );
       const presetSrc = readFileSync(
-        resolve(rootDir, 'src/d2kern-113c/common/drlg/preset.ts'),
+        resolve(rootDir, 'src/server/common/drlg/preset.ts'),
         'utf8',
       );
 

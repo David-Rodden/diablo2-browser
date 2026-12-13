@@ -2,10 +2,10 @@
  * Diablo II v1.13c `D2Game.dll` Binary Disassembly Verification Suite (Wave 6: +158 VAs).
  *
  * Audits and verifies 158 `D2Game.dll` (`0x6FC20000`) closure functions across:
- * - `k2w1-laneK-0x6fc5` (`src/d2kern-113c/game/k2-laneK-0x6fc5-w1-113c.ts`, 39 functions)
- * - `k2w4-b1` (`src/d2kern-113c/game/k2-w4b1-113c.ts`, 39 functions)
- * - `k2w3-b4` (`src/d2kern-113c/game/k2-w3b4-113c.ts`, 39 functions)
- * - `k2w6-b1` (`src/d2kern-113c/game/k2-w6b1-113c.ts`, 41 functions)
+ * - `k2w1-laneK-0x6fc5` (`src/server/game/k2-laneK-0x6fc5-w1-113c.ts`, 39 functions)
+ * - `k2w4-b1` (`src/server/game/k2-w4b1-113c.ts`, 39 functions)
+ * - `k2w3-b4` (`src/server/game/k2-w3b4-113c.ts`, 39 functions)
+ * - `k2w6-b1` (`src/server/game/k2-w6b1-113c.ts`, 41 functions)
  *
  * Enforces:
  * 1. Exact PE32 `.text` machine-code leading/trailing opcode & size verification in `D2Game.dll`.
@@ -23,18 +23,18 @@ import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
   DATATABLES_OFF_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   D2COMMON_ITEMS_TXT_COUNT_VA_113C,
   D2COMMON_ITEMS_TXT_PTR_VA_113C,
   INVENTORY_AllocInventory113c,
   INVENTORY_SIGNATURE_113C,
   ITEMS_TXT_STRIDE_113C,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   ITEMS_GetItemQuality113c,
   ITEMS_GetOwnerGuid113c,
-} from '../../../src/d2kern-113c/common/items.ts'
+} from '../../../src/server/common/items.ts'
 import {
   MISSILE_AllocMissileData113c,
   MISSILE_GetRemainingFrames113c,
@@ -46,12 +46,12 @@ import {
   MISSILE_SetTargetX113c,
   MISSILE_SetTargetY113c,
   MISSILE_SetTotalFrames113c,
-} from '../../../src/d2kern-113c/common/missile.ts'
+} from '../../../src/server/common/missile.ts'
 import {
   PATH_SetTargetUnit113c,
   PATH_SetVelocity113c,
-} from '../../../src/d2kern-113c/common/path.ts'
-import { QUESTRECORD_AllocRecord113c } from '../../../src/d2kern-113c/common/quest-record.ts'
+} from '../../../src/server/common/path.ts'
+import { QUESTRECORD_AllocRecord113c } from '../../../src/server/common/quest-record.ts'
 import {
   GDW_BITMASKS_IAT_VA_113C,
   SGPT_DATATABLES_VA_113C,
@@ -59,7 +59,7 @@ import {
   SKILLS_GetParam1113c,
   SKILLS_GetParam2113c,
   SKILLS_SetParam1113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/skills.ts'
 import {
   STATES_CheckState113c,
   STATES_ToggleGfxStateFlag113c,
@@ -72,8 +72,8 @@ import {
   STATLIST_SetStat113c,
   STATLIST_SetState113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
 import {
   MISSILES_ConsumePierceStat_6FC58F40_113c,
   MISSILES_FilterFlagBit4Missile_6FC59510_113c,
@@ -114,7 +114,7 @@ import {
   SKILLS_RedemptionCorpseCallback_6FC59930_113c,
   SKILLS_SrvSt13_ResetSkillParams_6FC62230_113c,
   SKILLS_StatListExpireClearState_6FC62290_113c,
-} from '../../../src/d2kern-113c/game/k2-laneK-0x6fc5-w1-113c.ts'
+} from '../../../src/server/game/k2-laneK-0x6fc5-w1-113c.ts'
 import {
   AI_ThinkPackIdlePatrol_6FC373D0_113c,
   AI_ThinkPutridDefiler_6FC389E0_113c,
@@ -156,7 +156,7 @@ import {
   SKILLS_SetTargetAndDoNihlathakCorpseExplosion_6FC2C8D0_113c,
   SKILLS_SrvDo_PackLeaderMarkAndFireMissile_6FC2D170_113c,
   STORM_TSListDestroySehWrapper_6FC21F60_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b1-113c.ts'
+} from '../../../src/server/game/k2-w4b1-113c.ts'
 import {
   CLIENTS_AllocAndLinkClient_6FC6A9B0_113c,
   CLIENTS_BuildPlayerPortraitDescString_6FC6AE90_113c,
@@ -197,7 +197,7 @@ import {
   SKILLS_SrvSt_ValidateTargetInCalc1Range_6FC62360_113c,
   SKILLS_TransferGolemDamageToOwnerLife_6FC6E500_113c,
   SUNIT_InsertNearestPlayerIntoSortedList_6FC6A460_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b4-113c.ts'
+} from '../../../src/server/game/k2-w3b4-113c.ts'
 import {
   ACT1Q4_RandomizeCairnStonesOrder_6FC833C0_113c,
   ACT1Q5_StatusFilter_6FC85500_113c,
@@ -240,21 +240,21 @@ import {
   SKILLS_SrvSt_PrepareMultiTargetRangedVolley_6FC6C870_113c,
   SKILLS_SrvSt_ValidateTargetMonsterCorpse_6FC6ED60_113c,
   STORM_TSHashTableCheckChainAndGrow_6FC221D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b1-113c.ts'
+} from '../../../src/server/game/k2-w6b1-113c.ts'
 import {
   SUNITDMG_AllocCombat113c,
   SUNITDMG_GetAttackerDamageData113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   bindRoomCollisionGrid113c,
   ensureD2CommonPathGlobals113c,
-} from '../../../src/d2kern-113c/game/tables-bootstrap-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/tables-bootstrap-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2ActiveRoomStrc,
   D2ActiveRoomStrc_SIZE,
@@ -272,8 +272,8 @@ import {
   D2RoomExStrc_SIZE,
   D2StatListStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   SGPT_ITEMS_LINKER_PTR_VA,
   SGPT_ITEMS_TXT_COUNT_VA,
@@ -284,12 +284,12 @@ import {
   SGPT_OBJGROUP_TXT_PTR_VA,
   SGPT_QUALITYITEMS_TXT_COUNT_VA,
   SGPT_QUALITYITEMS_TXT_PTR_VA,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
 import {
   SG_MAGIC_AFFIX_DATATABLES_VA_113C,
   SG_RARE_AFFIX_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/tables/item-tbls-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/tables/item-tbls-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)

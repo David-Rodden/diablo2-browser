@@ -2,7 +2,7 @@
  * Real in-browser Diablo II v1.13c `#10342` (`PATH_Compute113c` `0x6FD86230`) engine
  * (`showcase/k1/path-browser-engine.ts`).
  *
- * Imports directly from `../../src/d2kern-113c/index.ts` and runs inside Chromium against
+ * Imports directly from `../../src/server/index.ts` and runs inside Chromium against
  * the hydrated `path-world-town-s12345.img.gz` memory image + `Fog.dll` trigonometric table!
  */
 
@@ -15,7 +15,7 @@ import {
   PATH_SetType113c,
   type FieldLayout113c,
   type Memory113c,
-} from '../../src/d2kern-113c/index.ts'
+} from '../../src/server/index.ts'
 import {
   decodeBase64Bytes,
   decodeBase64Uint16LE,

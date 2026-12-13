@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError, D2COMMON_GDWBITMASKS_IAT_VA_113C } from '../../../src/d2kern-113c/common/inline-helpers.ts'
+import { D2CommonAssertError, D2COMMON_GDWBITMASKS_IAT_VA_113C } from '../../../src/server/common/inline-helpers.ts'
 import {
   D2COMMON_ITEMS_TXT_COUNT_VA_113C,
   D2COMMON_ITEMS_TXT_PTR_VA_113C,
   INVENTORY_AllocInventory113c,
   ITEMS_TXT_STRIDE_113C,
-} from '../../../src/d2kern-113c/common/inventory.ts'
-import { PATH_SetTargetUnit113c } from '../../../src/d2kern-113c/common/path.ts'
+} from '../../../src/server/common/inventory.ts'
+import { PATH_SetTargetUnit113c } from '../../../src/server/common/path.ts'
 import {
   STATES_CheckState113c,
   STATES_ToggleGfxStateFlag113c,
@@ -17,9 +17,9 @@ import {
   STATLIST_MergeStatLists113c,
   STATLIST_SetStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import * as laneLExports from '../../../src/d2kern-113c/game/k2-laneL-0x6fc6-w1-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import * as laneLExports from '../../../src/server/game/k2-laneL-0x6fc6-w1-113c.ts'
 import {
   CLIENTS_FindClientByIdInGame_6FC69FE0_113c,
   CLIENTS_FreeSaveDataBuffer_6FC69630_113c,
@@ -66,11 +66,11 @@ import {
   SKILLS_SrvSt17_CheckSelectableCorpseOutsideTown_6FC6EEE0_113c,
   SKILLS_SrvSt19_CheckTargetOutsideTown_6FC6EE40_113c,
   SKILLS_SrvSt20_CanCreateIronGolemOnItem_6FC6EDD0_113c,
-} from '../../../src/d2kern-113c/game/k2-laneL-0x6fc6-w1-113c.ts'
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_CreateNodeWithGrowth113c, EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import { D2EventStrc, D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/k2-laneL-0x6fc6-w1-113c.ts'
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_CreateNodeWithGrowth113c, EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
+import { D2EventStrc, D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 interface LaneLTestWorld {
   m: SparseMemory113c

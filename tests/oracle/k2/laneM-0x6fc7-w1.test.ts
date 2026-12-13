@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items.ts'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts'
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items.ts'
 import {
   QUESTRECORD_AllocRecord113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
-import { STATLIST_SetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import * as laneMExports from '../../../src/d2kern-113c/game/k2-laneM-0x6fc7-w1-113c.ts'
+} from '../../../src/server/common/quest-record.ts'
+import { STATLIST_SetUnitStat113c } from '../../../src/server/common/statlist.ts'
+import * as laneMExports from '../../../src/server/game/k2-laneM-0x6fc7-w1-113c.ts'
 import {
   ACT5_InitObjectNoop_6FC76CE0_113c,
   ACT5Q0_StatusFilter_6FC76EA0_113c,
@@ -53,8 +53,8 @@ import {
   ACT5Q6_IsWorldstoneEntryAllowed_6FC76570_113c,
   ACT5Q6_SyncBaalQuestStateCallback_6FC77320_113c,
   SAVE_SerializeUnflaggedItemToBuffer_6FC73470_113c,
-} from '../../../src/d2kern-113c/game/k2-laneM-0x6fc7-w1-113c.ts'
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/k2-laneM-0x6fc7-w1-113c.ts'
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   D2ItemDataStrc,
   D2ItemDataStrc_SIZE,
@@ -63,8 +63,8 @@ import {
   D2ItemTypesTxt_SIZE,
   D2StatListExStrc_SIZE,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function createKernelMem(): SparseMemory113c {
   const m = new SparseMemory113c()

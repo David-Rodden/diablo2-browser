@@ -645,7 +645,7 @@ describe('Milestone M5 (#2035) Scope Gates (里程碑范围断言: K2–K6)', ()
     const k9Check = checkPlayCoverageDirectory({})
     expect(k9Check.errors).toEqual([])
     expect(k9Check.ok).toBe(true)
-    expect(k9CoverageFiles.length).toBe(230)
+    expect(k9CoverageFiles.length).toBe(242)
     let k9PerFileHitRows = 0
     for (const covPath of k9CoverageFiles) {
       const lines = gunzipSync(readFileSync(covPath))
@@ -665,8 +665,8 @@ describe('Milestone M5 (#2035) Scope Gates (里程碑范围断言: K2–K6)', ()
         }
       }
     }
-    expect(k9PerFileHitRows).toBe(304503)
-    expect(d2GameScenarioCovered.size).toBe(2759)
+    expect(k9PerFileHitRows).toBe(317661)
+    expect(d2GameScenarioCovered.size).toBe(2769)
     expect(d2CommonScenarioCovered.size).toBe(1370)
     // #2108 Tier 3 coverage floor: strictly >= 4,089 / 4,810 (>= 85.00%)
     expect(d2GameScenarioCovered.size + d2CommonScenarioCovered.size).toBeGreaterThanOrEqual(4089)
@@ -676,14 +676,14 @@ describe('Milestone M5 (#2035) Scope Gates (里程碑范围断言: K2–K6)', ()
     expect(registryDoc.schema).toBe('d2w-k6-scenario-unreached-v1')
     expect(registryDoc.manifestD2GameTotal).toBe(3331)
     expect(registryDoc.manifestD2CommonTotal).toBe(1479)
-    expect(registryDoc.d2GameScenarioExecuted).toBe(2759)
-    expect(registryDoc.d2GameUncoveredRegistered).toBe(572)
+    expect(registryDoc.d2GameScenarioExecuted).toBe(2769)
+    expect(registryDoc.d2GameUncoveredRegistered).toBe(562)
     expect(registryDoc.d2CommonScenarioExecuted).toBe(1370)
     expect(registryDoc.d2CommonUncoveredRegistered).toBe(109)
-    expect(registryDoc.totalUnreachedRegistered).toBe(681)
+    expect(registryDoc.totalUnreachedRegistered).toBe(671)
     expect(registryDoc.structuralCount).toBe(245)
-    expect(registryDoc.spReachableCount).toBe(436)
-    expect(registryDoc.entries.length).toBe(681)
+    expect(registryDoc.spReachableCount).toBe(426)
+    expect(registryDoc.entries.length).toBe(671)
 
     const todoRe =
       /\b(?:TODO|TBD|WIP|FIXME|XXX|not\s+yet|planned|later|deferred|unrecorded|future|no\s+time|out\s+of\s+time)\b|尚未|待补|暂未|暂不|后续|未录|没时间|以后再/i
@@ -731,7 +731,7 @@ describe('Milestone M5 (#2035) Scope Gates (里程碑范围断言: K2–K6)', ()
     )
     const d2CommonStale = [...d2CommonRegistered].filter((v) => d2CommonScenarioCovered.has(v))
 
-    expect(d2GameRegistered.size).toBe(572)
+    expect(d2GameRegistered.size).toBe(562)
     expect(d2CommonRegistered.size).toBe(109)
     expect(d2GameScenarioCovered.size + d2GameRegistered.size).toBe(3331)
     expect(d2CommonScenarioCovered.size + d2CommonRegistered.size).toBe(1479)

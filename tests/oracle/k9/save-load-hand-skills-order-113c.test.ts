@@ -22,20 +22,20 @@ import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { UNITS_GetPlayerData113c } from '../../../src/d2kern-113c/common/composit.ts'
-import { UNITS_GetRightSkill113c } from '../../../src/d2kern-113c/common/quest-record.ts'
+import { UNITS_GetPlayerData113c } from '../../../src/server/common/composit.ts'
+import { UNITS_GetRightSkill113c } from '../../../src/server/common/quest-record.ts'
 import {
   SKILLS_GetLeftSkillFromSkillList113c,
   SKILLS_GetSkillById113c,
   SKILLS_GetSkillIdFromSkill113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/skills.ts'
 import {
   STATES_CheckState113c,
   STATLIST_GetStatListFromUnitAndState113c,
   STATLIST_GetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { D2StatListStrc, D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import type { Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/statlist.ts'
+import { D2StatListStrc, D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
+import type { Memory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   bytesToHex,
   encodeC2sSelectSkill,
@@ -53,8 +53,8 @@ import {
   exportPlayRecording113c,
   parsePlayRecordingBundle113c,
   replayPlayRecording113c,
-} from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { isOracleToolchainAvailable113c } from '../../../tools/oracle/fn-daemon.ts'
 import {

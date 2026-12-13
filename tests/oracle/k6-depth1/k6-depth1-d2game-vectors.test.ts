@@ -2,7 +2,7 @@
  * [K6] Depth Batch 1 — Real-DLL D2Game.dll Vector Deepening Suite (32 VAs).
  *
  * Replays every real-DLL vector emitted by tools/oracle/k6-depth1/k6-depth1-d2game-emitter.c
- * against the TypeScript v1.13c kernel in src/d2kern-113c/game/*, verifying bit-exact
+ * against the TypeScript v1.13c kernel in src/server/game/*, verifying bit-exact
  * agreement on return values, zero Fog.#10024 assertions, staged arena memory mutations,
  * extra D2Game global ranges, heap allocations, and va-trace-113c hits.
  */
@@ -10,58 +10,58 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { SKILLS_ValidateSkillTargetAlignment113c } from '../../../src/d2kern-113c/game/a1c-post150-f786-f1040-113c'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
+import { SKILLS_ValidateSkillTargetAlignment113c } from '../../../src/server/game/a1c-post150-f786-f1040-113c'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
 import {
   DUNGEON_ExecuteRoomTileWarpTransition_6FD01C00_113c,
   OBJ_OperateFn_CowAndSpecialPortal_6FC8BB60_113c,
-} from '../../../src/d2kern-113c/game/k2-w11b1-113c'
+} from '../../../src/server/game/k2-w11b1-113c'
 import {
   PLRTRADE_MirrorItemToPartnerTradeGrid_6FC91B00_113c,
   SKILLS_SrvDo_MonsterConvert_6FC71340_113c,
-} from '../../../src/d2kern-113c/game/k2-w12b1-113c'
+} from '../../../src/server/game/k2-w12b1-113c'
 import {
   D2Game_6FC91E10_113c,
   D2Game_6FCE1030_113c,
-} from '../../../src/d2kern-113c/game/k2-w13b1-113c'
-import { ACT4Q2_InitQuestData_6FCDAD40_113c } from '../../../src/d2kern-113c/game/k2-w15b1-113c'
-import { OBJ_RestoreUnitLifeAndManaToMax_6FC89C00_113c } from '../../../src/d2kern-113c/game/k2-w2b3-113c'
+} from '../../../src/server/game/k2-w13b1-113c'
+import { ACT4Q2_InitQuestData_6FCDAD40_113c } from '../../../src/server/game/k2-w15b1-113c'
+import { OBJ_RestoreUnitLifeAndManaToMax_6FC89C00_113c } from '../../../src/server/game/k2-w2b3-113c'
 import {
   MONAI_ClearAiControlParam0_6FCC3980_113c,
   MONAI_InitAiControlDefaultParams_6FCC3990_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b5-113c'
+} from '../../../src/server/game/k2-w2b5-113c'
 import {
   AI_ThinkPatrolAndAttack_6FC36E30_113c,
   SKILLS_SrvDo139_ChanneledHoseTick_6FC2DE70_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b1-113c'
-import { AI_StepTurnAndCastSkill4_6FC3C1E0_113c } from '../../../src/d2kern-113c/game/k2-w3b2-113c'
-import { SKILLS_SrvDo_LightningStrikeBounce_6FC6CE10_113c } from '../../../src/d2kern-113c/game/k2-w3b4-113c'
-import { AI_AuraBuffAndLineOfSightSkillCaster_6FC9E640_113c } from '../../../src/d2kern-113c/game/k2-w3b8-113c'
-import { AI_ThinkPackIdlePatrol_6FC373D0_113c } from '../../../src/d2kern-113c/game/k2-w4b1-113c'
-import { ACT4Q2_ProcessHellforgeSmashRewardWave_6FCDB6A0_113c } from '../../../src/d2kern-113c/game/k2-w4b8-113c'
+} from '../../../src/server/game/k2-w3b1-113c'
+import { AI_StepTurnAndCastSkill4_6FC3C1E0_113c } from '../../../src/server/game/k2-w3b2-113c'
+import { SKILLS_SrvDo_LightningStrikeBounce_6FC6CE10_113c } from '../../../src/server/game/k2-w3b4-113c'
+import { AI_AuraBuffAndLineOfSightSkillCaster_6FC9E640_113c } from '../../../src/server/game/k2-w3b8-113c'
+import { AI_ThinkPackIdlePatrol_6FC373D0_113c } from '../../../src/server/game/k2-w4b1-113c'
+import { ACT4Q2_ProcessHellforgeSmashRewardWave_6FCDB6A0_113c } from '../../../src/server/game/k2-w4b8-113c'
 import {
   SKILLS_SpawnScatteredProjectilesAtTarget_6FCB3990_113c,
   SKILLS_SrvDo_ApplyClawsOfThunderOrElementalCombo_6FCB8BA0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b2-113c'
+} from '../../../src/server/game/k2-w5b2-113c'
 import {
   SKILLS_DoFeralRageOrHungerHit_6FCD3B20_113c,
   SKILLS_SrvDoInfernoChannelTick_6FCD6840_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b3-113c'
-import { MONREG_SelectRegionMonsterTypes_6FCEA760_113c } from '../../../src/d2kern-113c/game/k2-w5b6-113c'
-import { SUNIT_PlaceUnitAtRoomAndCoords_6FD00D00_113c } from '../../../src/d2kern-113c/game/k2-w5b7-113c'
-import { SKILLS_Event05_PeriodicAuraRandomMissileStrike_6FC65850_113c } from '../../../src/d2kern-113c/game/k2-w6b1-113c'
-import { ACT1Q3_SpawnCairnStonePortalLightning_6FC85E90_113c } from '../../../src/d2kern-113c/game/k2-w6b2-113c'
-import { ACT5Q2_RescueBarbarianSoldierGroup_6FC7B9B0_113c } from '../../../src/d2kern-113c/game/k2-w6b4-113c'
-import { ITEMEVENT_ReanimateCorpseAsReturned_6FCCE200_113c } from '../../../src/d2kern-113c/game/k2-w6b5-113c'
-import { ITEMS_AutoStackGroundScrollIntoInventoryTome_6FCF3A10_113c } from '../../../src/d2kern-113c/game/k2-w6b6-113c'
-import { OBJECTS_LinkHellPortalToDestinationLevel_6FC8B930_113c } from '../../../src/d2kern-113c/game/k2-w7b2-113c'
+} from '../../../src/server/game/k2-w5b3-113c'
+import { MONREG_SelectRegionMonsterTypes_6FCEA760_113c } from '../../../src/server/game/k2-w5b6-113c'
+import { SUNIT_PlaceUnitAtRoomAndCoords_6FD00D00_113c } from '../../../src/server/game/k2-w5b7-113c'
+import { SKILLS_Event05_PeriodicAuraRandomMissileStrike_6FC65850_113c } from '../../../src/server/game/k2-w6b1-113c'
+import { ACT1Q3_SpawnCairnStonePortalLightning_6FC85E90_113c } from '../../../src/server/game/k2-w6b2-113c'
+import { ACT5Q2_RescueBarbarianSoldierGroup_6FC7B9B0_113c } from '../../../src/server/game/k2-w6b4-113c'
+import { ITEMEVENT_ReanimateCorpseAsReturned_6FCCE200_113c } from '../../../src/server/game/k2-w6b5-113c'
+import { ITEMS_AutoStackGroundScrollIntoInventoryTome_6FCF3A10_113c } from '../../../src/server/game/k2-w6b6-113c'
+import { OBJECTS_LinkHellPortalToDestinationLevel_6FC8B930_113c } from '../../../src/server/game/k2-w7b2-113c'
 import {
   ITEMS_EquipStoredItemToBodyLoc_6FCF57F0_113c,
   PLRTRADE_RemoveTradeItemToCursorAndResetAccept_6FC91330_113c,
-} from '../../../src/d2kern-113c/game/k2-w7b4-113c'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+} from '../../../src/server/game/k2-w7b4-113c'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
 type DispatchFn = (m: SparseMemory113c, a: readonly number[]) => unknown

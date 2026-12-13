@@ -13,7 +13,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+import { D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
 import {
   K6_S4_REPLAY_SCENARIOS_113C,
   k6SuiteSnapshotPath113c,

@@ -31,7 +31,18 @@ import {
 import { ClientWorld } from '../../src/client/world/client-world.ts'
 import { durielDeathPhase113c } from '../../src/client/world/boss-death-cltdo-113c.ts'
 import { buildSceneDrawables as buildUnitDrawables } from '../../src/client/view/unit-drawables.ts'
-import { createWorld, damageMonster } from '../../src/server/ai/monster-ai.ts'
+import { MONSTATS_113C_ROWS } from '../../src/common/units/monstats-113c-data.ts'
+import {
+  STATES_CheckState113c,
+  STATES_CheckStateMask2OnUnit113c,
+} from '../../src/server/common/statlist.ts'
+import {
+  MONSTER_SetDeathPathAndAnim113c,
+  SUNITDMG_ApplyFreezeEffect113c,
+} from '../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { getOrHydrateSliceWorld113c } from '../../src/server/game/replay-kernel-113c.ts'
+import { D2UnitStrc } from '../../src/server/mem/layout.generated.ts'
+import { LocalKernelD2gsAdapter113c } from '../../src/server-host/local-kernel-d2gs-adapter-113c.ts'
 
 describe('Issue #872: Authentic 1.13c Monster Affix & Boss Death FX System', () => {
   describe('1. Asset Pipeline: Authentic MPQ Missiles, Overlays & Maggot (MA) Registration', () => {
@@ -441,34 +452,62 @@ describe('Issue #872: Authentic 1.13c Monster Affix & Boss Death FX System', () 
       const { unitDrawables } = buildUnitDrawables([shatteredUnit])
       expect(unitDrawables.some(d => d.id === 5050)).toBe(false)
 
-      // Server combat & Redemption check: frozen monster death sets corpseSuppressed = true
-      const serverWorld = createWorld(0, 0, 100, 50)
-      serverWorld.monsters.push({
-        index: 0,
-        stats: {
-          id: 'fallen1',
-          name: 'Fallen',
-          hp: 20,
-          damage: 2,
-          cooldownTicks: 20,
-          reach: 30,
-          aggroRadius: 200,
-          speed: 100,
-          xp: 10,
-        },
-        x: 10,
-        y: 10,
-        hp: 10,
-        cooldown: 0,
-        state: 'idle',
-        facing: 0,
-        hitFlash: 0,
-        corpseTicks: 0,
-        frozenTicks: 50,
+      // Server combat & Redemption check (`d2kern-113c`, D2Game:0x6FCFDAC0 + 0x6FC95350):
+      // Dying while frozen (`STATE_FREEZE = 1`) matches `STATES_CheckStateMask2OnUnit113c` (`0x6FD84020`)
+      // and clears `UNITFLAG_SELECTABLE` (`dwFlags & 0x02`) so the shattered corpse cannot be targeted
+      // by corpse skills such as Redemption or Corpse Explosion, while a non-frozen corpse remains selectable.
+      const fallenHcIdx = MONSTATS_113C_ROWS.find(r => r.id === 'fallen1')!.hcIdx
+      const adapter = new LocalKernelD2gsAdapter113c({
+        mapSeed: 0x872,
+        difficulty: 0,
+        areaId: 2,
+        classId: 1,
       })
-      damageMonster(serverWorld, 0, 25)
-      expect(serverWorld.monsters[0]!.state).toBe('dead')
-      expect(serverWorld.monsters[0]!.corpseSuppressed).toBe(true)
+      try {
+        const { m, pGame } = adapter.bridge
+        const pPlayer = adapter.handle.getPlayerPtr()
+        const sliceWorld = getOrHydrateSliceWorld113c(m, pGame)
+        const frozenMon = adapter.bridge.createKernelMonsterInRoom({
+          classId: fallenHcIdx,
+          x: 5044,
+          y: 5040,
+        })
+        const normalMon = adapter.bridge.createKernelMonsterInRoom({
+          classId: fallenHcIdx,
+          x: 5048,
+          y: 5040,
+        })
+        // Ensure both living monsters start with `UNITFLAG_SELECTABLE` (0x02) set
+        m.setU32((frozenMon.pMonster + 0xc4) >>> 0, (m.u32((frozenMon.pMonster + 0xc4) >>> 0) | 0x02) >>> 0)
+        m.setU32((normalMon.pMonster + 0xc4) >>> 0, (m.u32((normalMon.pMonster + 0xc4) >>> 0) | 0x02) >>> 0)
+
+        SUNITDMG_ApplyFreezeEffect113c(m, pGame, pPlayer, frozenMon.pMonster, 50)
+        expect(STATES_CheckState113c(m, frozenMon.pMonster, 1)).not.toBe(0)
+        expect(STATES_CheckStateMask2OnUnit113c(m, frozenMon.pMonster)).not.toBe(0)
+        expect(STATES_CheckStateMask2OnUnit113c(m, normalMon.pMonster)).toBe(0)
+
+        MONSTER_SetDeathPathAndAnim113c(
+          sliceWorld,
+          frozenMon.pMonster,
+          pPlayer,
+          m.u32((frozenMon.pMonster + 0xc4) >>> 0),
+          m.u32((frozenMon.pMonster + 0xc8) >>> 0),
+        )
+        MONSTER_SetDeathPathAndAnim113c(
+          sliceWorld,
+          normalMon.pMonster,
+          pPlayer,
+          m.u32((normalMon.pMonster + 0xc4) >>> 0),
+          m.u32((normalMon.pMonster + 0xc8) >>> 0),
+        )
+
+        expect(m.get(frozenMon.pMonster, D2UnitStrc.dwAnimMode)).toBe(0)
+        expect(m.u32((frozenMon.pMonster + 0xc4) >>> 0) & 0x02).toBe(0)
+        expect(m.get(normalMon.pMonster, D2UnitStrc.dwAnimMode)).toBe(0)
+        expect(m.u32((normalMon.pMonster + 0xc4) >>> 0) & 0x02).toBe(0x02)
+      } finally {
+        adapter.close()
+      }
     })
   })
 

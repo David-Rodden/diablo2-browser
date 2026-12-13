@@ -32,7 +32,7 @@ import {
   sanitizeD2sDownloadFilename,
   suggestUniqueD2sRename,
 } from '../../src/client/session/single-player-d2s.ts'
-import { LocalLobbyProvider } from '../../src/server/loopback-adapter.ts'
+import { LocalLobbyProvider } from '../../src/server-host/loopback-adapter.ts'
 
 function collectD2sFixtures(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {

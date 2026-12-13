@@ -28,8 +28,8 @@ import {
   SEED_GetLowSeed113c,
   SEED_GetSeeds113c,
   SEED_SetSeeds113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-grid.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/drlg/drlg-grid.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..');
 const FIXTURE_PATH = path.join(

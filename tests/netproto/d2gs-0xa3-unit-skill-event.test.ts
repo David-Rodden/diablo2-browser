@@ -6,9 +6,26 @@
  */
 
 import { describe, expect, it } from 'vitest'
+import { ClientWorld } from '../../src/client/world/client-world.ts'
+import {
+  SKILLS_GetSkillById113c,
+  SKILLS_SetSkillLevelOnUnit113c,
+} from '../../src/server/common/skills.ts'
+import {
+  STATLIST_GetUnitStat113c,
+  STATLIST_SetUnitStat113c,
+} from '../../src/server/common/statlist.ts'
+import { UNIT_FlushEventNotifyQueueToClient113c } from '../../src/server/game/boot-init-gap-a-113c.ts'
+import { NET_SendPacketA3_AuraTargetSkill_6FCABA90_113c } from '../../src/server/game/k2-w4b4-113c.ts'
+import { SKILLS_SpawnProjectileAtTargetUnitIfBothOutsideTown_6FC62510_113c } from '../../src/server/game/k2-w6b1-113c.ts'
+import { SKILLS_SrvDo046_EnchantOrRevivePetWithAuraState_6FC63FA0_113c } from '../../src/server/game/k2-w7b1-113c.ts'
 import { decodeD2gsS2cPacket } from '../../src/netproto/d2gs/registry.ts'
-import { encode0xA3AuraSkill, serverEventToS2cPackets } from '../../src/netproto/index.ts'
-import { GameEngine } from '../../src/server/engine/game-engine.ts'
+import {
+  encode0xA3AuraSkill,
+  getDefault113cItemDataTables,
+  serverEventToS2cPackets,
+} from '../../src/netproto/index.ts'
+import { D2gsKernelBridge113c } from '../../src/server-host/d2gs-kernel-bridge-113c.ts'
 
 /** Thunder Storm (57) level 20 by player 1 on monster 42. */
 const STRIKE = Uint8Array.from([
@@ -78,60 +95,113 @@ describe('S2C 0xA3 UnitSkillEvent', () => {
     })
   })
 
-  it('offline GameEngine emits S2C 0xA3 UnitSkillEvent on Thunder Storm strike in wilderness and suppresses strike in town (0x6fc62510)', () => {
-    const idleInput = {
-      movement: { x: 0, y: 0 },
-      attacking: false,
-      pickingUp: false,
-      talking: false,
-      digits: [],
-      saving: false,
-      loading: false,
+  it('d2kern-113c Thunder Storm (0x6FC62510 + 0x6FC9A190 + 0x6FCABA90) suppresses strike in town, emits exact 24-byte S2C 0xA3 in wilderness, and drives ClientWorld CltDo84', () => {
+    const runScenario = (areaId: number) => {
+      const bridge = new D2gsKernelBridge113c({
+        initSeed: 0x829,
+        difficulty: 0,
+        act: 0,
+        areaId,
+        spawnX: 5040,
+        spawnY: 5040,
+        initialPlayerStats: { 12: 30 },
+        initialSkillLevels: { 57: 20 },
+        tables: getDefault113cItemDataTables(),
+      })
+      const connected = bridge.connectD2gsAdapter({
+        logon: {
+          gameHash: 0x829,
+          gameToken: 1,
+          charClass: 1, // Sorceress
+          versionByte: 0x0d,
+          charName: 'StormSorc',
+        },
+        tables: bridge.tables,
+      })
+      const { m, pGame } = bridge
+      const pPlayer = connected.handle.getPlayerPtr()
+      const pClient = connected.handle.pClient
+      // Ensure player has skill 57 (Thunder Storm) at Lv.20 and active STATE_THUNDERSTORM (38)
+      if (SKILLS_GetSkillById113c(m, pPlayer, 57, -1) === 0) {
+        SKILLS_SetSkillLevelOnUnit113c(m, pPlayer, 57, 20, 1, 0, 0)
+      }
+      bridge.setUnitStateAndSync(pPlayer, 38, true)
+
+      const mon = bridge.createKernelMonsterInRoom({
+        classId: 0,
+        unitId: 42,
+        x: 5043,
+        y: 5040,
+      })
+      STATLIST_SetUnitStat113c(m, mon.pMonster, 7, 500 << 8, 0)
+      STATLIST_SetUnitStat113c(m, mon.pMonster, 6, 500 << 8, 0)
+      bridge.drainUncompressedS2CPackets(connected.handle.clientId)
+
+      // Exercise D2Game:0x6FC62510 town guard directly & Thunder Storm SrvDo046 (0x6FC63FA0)
+      const townGuardedMissile = SKILLS_SpawnProjectileAtTargetUnitIfBothOutsideTown_6FC62510_113c(
+        m,
+        pPlayer,
+        mon.pMonster,
+        pGame,
+        166, // thunderstorm1
+        57,
+        20,
+      )
+      SKILLS_SrvDo046_EnchantOrRevivePetWithAuraState_6FC63FA0_113c(m, pGame, pPlayer, 57, 20)
+
+      // Check queued 0xA3 unit event node (`0x6FC9A190`) and verify native bridge frame sync
+      // (`buildClientRoomSyncCallees113c` -> `0x6FCABA90`) or explicit event-notify flush emits 0xA3.
+      const queuedHead = m.u32((pPlayer + 0xec) >>> 0) >>> 0
+      const emittedA3: Uint8Array[] = []
+      if (queuedHead !== 0) {
+        UNIT_FlushEventNotifyQueueToClient113c(m, pClient, pPlayer, {
+          onNotifyOpcode(mem, opcode, pCl, _pUnit, pNode) {
+            if (opcode === 0xa3) {
+              NET_SendPacketA3_AuraTargetSkill_6FCABA90_113c(
+                mem,
+                mem.u8((pNode + 0x08) >>> 0),
+                mem.u16((pNode + 0x0a) >>> 0),
+                pCl,
+                mem.u16((pNode + 0x0c) >>> 0),
+                mem.u32((pNode + 0x10) >>> 0) & 0xff,
+                mem.u32((pNode + 0x14) >>> 0) >>> 0,
+                mem.u32((pNode + 0x18) >>> 0) & 0xff,
+                mem.u32((pNode + 0x1c) >>> 0) >>> 0,
+                mem.u32((pNode + 0x20) >>> 0) | 0,
+                mem.u32((pNode + 0x24) >>> 0) | 0,
+              )
+            }
+          },
+        })
+      }
+      // Step one frame so queued S2C bytes are drained via bridge buffers
+      bridge.stepFrame()
+      for (const rec of bridge.drainUncompressedS2CPackets(connected.handle.clientId)) {
+        if (rec.bytes[0] === 0xa3) emittedA3.push(new Uint8Array(rec.bytes))
+      }
+      const hpAfter = STATLIST_GetUnitStat113c(m, mon.pMonster, 6, 0) >> 8
+      const playerUnitId = connected.handle.getPlayerUnitId()
+      connected.handle.close()
+      return { townGuardedMissile, queuedHead, emittedA3, hpAfter, playerUnitId }
     }
 
-    const engine = new GameEngine('sor')
-    engine.world.monsters.push({
-      index: 42,
-      x: engine.world.player.x + 100,
-      y: engine.world.player.y,
-      hp: 500,
-      maxHp: 500,
-      state: 'idle',
-      cooldown: 0,
-      stats: {
-        id: 'fallen1',
-        name: 'Fallen',
-        maxHp: 500,
-        speed: 0,
-        damage: 1,
-        reach: 32,
-        aggroRadius: 0,
-        attackCooldownTicks: 25,
-        xp: 10,
-      },
-    } as any)
+    // In Act 1 Town (areaId=1, Rogue Encampment): 0x6FC62510 suppresses strike and emits zero S2C 0xA3
+    const town = runScenario(1)
+    expect(town.townGuardedMissile).toBe(0)
+    expect(town.queuedHead).toBe(0)
+    expect(town.emittedA3).toHaveLength(0)
+    expect(town.hpAfter).toBe(500)
 
-    engine.world.player.thunderstormTicks = 100
-    engine.world.player.thunderstormInterval = 41
-    engine.world.player.thunderstormNextStrike = 1
-    engine.world.player.thunderstormDamage = 75
-    engine.world.player.thunderstormSlvl = 20
-
-    // In town (0x6fc62510): no strike and no S2C 0xA3
-    engine.isTown = true
-    engine.tick(idleInput)
-    expect(engine.world.monsters[0]!.hp).toBe(500)
-    expect(engine.world.events.find((e) => e.kind === 'unitSkillEvent')).toBeUndefined()
-
-    // In wilderness: strikes monster 42 and emits 24-byte S2C 0xA3 packet
-    engine.isTown = false
-    engine.world.player.thunderstormNextStrike = 1
-    engine.tick(idleInput)
-    expect(engine.world.monsters[0]!.hp).toBe(425)
-    const skillEv = engine.world.events.find((e) => e.kind === 'unitSkillEvent')
-    expect(skillEv).toBeDefined()
-    expect(skillEv!.packet0xA3).toEqual(STRIKE)
-    expect(decodeD2gsS2cPacket(skillEv!.packet0xA3!)).toEqual({
+    // In Blood Moor wilderness (areaId=2): 0x6FC62510 spawns missile, 0x6FC9A190 queues 0xA3,
+    // and 0x6FCABA90 serializes the exact 24-byte STRIKE packet
+    const wild = runScenario(2)
+    expect(wild.playerUnitId).toBe(1)
+    expect(wild.townGuardedMissile).not.toBe(0)
+    expect(wild.queuedHead).not.toBe(0)
+    expect(wild.emittedA3.length).toBeGreaterThanOrEqual(1)
+    expect(wild.emittedA3[0]).toEqual(STRIKE)
+    const decoded = decodeD2gsS2cPacket(wild.emittedA3[0]!)
+    expect(decoded).toEqual({
       type: 'UnitSkillEvent',
       flag: 0,
       skill: 57,
@@ -141,5 +211,24 @@ describe('S2C 0xA3 UnitSkillEvent', () => {
       x: 0,
       y: 0,
     })
+
+    // ClientWorld consumes decoded S2C 0xA3 -> CltDo84 (0x6FB24350) spawns thunderstorm1 + lightning overlay
+    const clientWorld = new ClientWorld()
+    clientWorld.applyEvent({
+      type: 'UnitAssign',
+      isSelf: true,
+      unit: { unitType: 'player', id: 1, classId: 1, x: 5040, y: 5040, mode: 1, lifePct: 100 },
+    })
+    clientWorld.applyEvent({
+      type: 'UnitAssign',
+      unit: { unitType: 'monster', id: 42, classId: 0, x: 5043, y: 5040, mode: 1, lifePct: 100 },
+    })
+    clientWorld.applyEvent(decoded)
+    const tsMissiles = clientWorld
+      .getUnitsByType('missile')
+      .filter((ms) => ms.missileKey === 'thunderstorm1' && ms.sourceSkillId === 57)
+    expect(tsMissiles).toHaveLength(1)
+    expect(tsMissiles[0]!.skillLevel).toBe(20)
+    expect(clientWorld.getUnit('monster', 42)!.overlays.some((o) => o.token === 'lightning')).toBe(true)
   })
 })

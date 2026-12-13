@@ -4,17 +4,17 @@ import { describe, expect, it } from 'vitest'
 import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { INVENTORY_AllocInventory113c } from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inline-helpers.ts'
+import { INVENTORY_AllocInventory113c } from '../../../src/server/common/inventory.ts'
 import {
   ITEMS_AllocItemData113c,
   ITEMS_SetBodyLocation113c,
   ITEMS_SetOrClearCommandFlags113c,
-} from '../../../src/d2kern-113c/common/items.ts'
+} from '../../../src/server/common/items.ts'
 import {
   INVENTORY_GetItemFromBodyLocMemPort113c,
   STATLIST_GetStatListFromUnitAndStateMemPort113c,
-} from '../../../src/d2kern-113c/common/k0-d2common-memports.ts'
+} from '../../../src/server/common/k0-d2common-memports.ts'
 import {
   SKILLS_AddSkillToUnit113c,
   SKILLS_AllocSkillList113c,
@@ -24,7 +24,7 @@ import {
   SKILLS_SetSkillLevelOnUnit113c,
   SKILLS_SetSkillSlotIndex113c,
   SGPT_EXPERIENCE_TXT_PTR_VA_113C,
-} from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/skills.ts'
 import {
   STATES_CheckState113c,
   STATLIST_AllocList113c,
@@ -36,20 +36,20 @@ import {
   STATLIST_SetStat113c,
   STATLIST_SetState113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNIT_GetAlignment113c } from '../../../src/d2kern-113c/common/unit.ts'
+} from '../../../src/server/common/statlist.ts'
+import { UNIT_GetAlignment113c } from '../../../src/server/common/unit.ts'
 import {
   SKILLS_ConsumeSkillManaOrCharge113c,
   SKILLS_StartPlayerSkillAnimOrCast113c,
   SUNIT_DispatchItemEventCallbacks113c,
   SrvDoFunc_001_Attack113c,
-} from '../../../src/d2kern-113c/game/a1c-post150-f786-f1040-113c.ts'
+} from '../../../src/server/game/a1c-post150-f786-f1040-113c.ts'
 import {
   D2GAME_DISABLE_CLIENT_TIMEOUT_VA_113C,
   GAME_StepClientJoinStatesAndTimeouts113c,
   MONSTER_DispatchMinionComponentCallbacks113c,
   OBJECT_SyncStateAndEventsToClient113c,
-} from '../../../src/d2kern-113c/game/boot-init-gap-a-113c.ts'
+} from '../../../src/server/game/boot-init-gap-a-113c.ts'
 import {
   C2S_CheckCoordDeltaExceeded113c,
   C2S_ExecuteSkillOnLocation113c,
@@ -87,14 +87,14 @@ import {
   PLRMODE_NEUTRAL,
   PLRMODE_RUN,
   PLRMODE_WALK,
-} from '../../../src/d2kern-113c/game/c2s-packet-113c.ts'
+} from '../../../src/server/game/c2s-packet-113c.ts'
 import {
   ITEMEVENT_AttackerTakesDamage113c,
   ITEMEVENT_ChanceToCastSkill113c,
   ITEMEVENT_ManaAfterKill113c,
   UNITEVENT_RegisterTimerOrItemEventNode113c,
-} from '../../../src/d2kern-113c/game/k2-gap-itemdef-113c.ts'
-import { OBJECTS_CheckLevelObjectHook113c } from '../../../src/d2kern-113c/game/objects-populate-113c.ts'
+} from '../../../src/server/game/k2-gap-itemdef-113c.ts'
+import { OBJECTS_CheckLevelObjectHook113c } from '../../../src/server/game/objects-populate-113c.ts'
 import {
   AI_InitMonsterAiThinkFn113c,
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
@@ -107,9 +107,9 @@ import {
   SUNIT_DeactivateUnitStatesAndEvents113c,
   SUNIT_SetMonsterAlignmentState113c,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { ROOM_SpawnMonsterPreset113c } from '../../../src/d2kern-113c/game/room-presets-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { ROOM_SpawnMonsterPreset113c } from '../../../src/server/game/room-presets-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   AIGENERAL_FindAiCommandByType113c,
   AIGENERAL_GetOrAllocAiCommandByType113c,
@@ -133,7 +133,7 @@ import {
   D2MONSTERDATA_MAPAI_OFF_113C,
   D2MapAiActionOffsets,
   D2MapAiHeaderOffsets,
-} from '../../../src/d2kern-113c/game/town-npc-ai-113c.ts'
+} from '../../../src/server/game/town-npc-ai-113c.ts'
 import {
   D2ActiveRoomStrc,
   D2ActiveRoomStrc_SIZE,
@@ -154,8 +154,8 @@ import {
   D2SkillStrc,
   D2UnitStrc,
   D2UnitStrc_SIZE,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   SGPT_GEMS_TXT_COUNT_VA,
   SGPT_GEMS_TXT_PTR_VA,
@@ -163,8 +163,8 @@ import {
   SGPT_ITEMS_TXT_PTR_VA,
   SGPT_QUALITYITEMS_TXT_COUNT_VA,
   SGPT_QUALITYITEMS_TXT_PTR_VA,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 
 const G_MONLVL_TXT_VA = 0x6fdf0b54
 const G_MONLVL_COUNT_VA = 0x6fdf0b58
@@ -690,7 +690,7 @@ describe('[K2] Real 1:1 D2Game.dll C2S, Town NPC AI, Monster Spawn & ItemEvent V
   describe('2. Memory-Native Town NPC AI, Rogue Town AI & D2MapAIStrc (town-npc-ai-113c.ts)', () => {
     it('contains zero JS Map state in town-npc-ai-113c.ts and executes all 17 Town NPC AI VAs on SparseMemory113c', () => {
       const src = readFileSync(
-        resolve(__dirname, '../../../src/d2kern-113c/game/town-npc-ai-113c.ts'),
+        resolve(__dirname, '../../../src/server/game/town-npc-ai-113c.ts'),
         'utf8',
       )
       expect(src).not.toContain('new Map')

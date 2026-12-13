@@ -5,7 +5,7 @@ import { cpus } from 'node:os'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import * as d2kern from '../../../src/d2kern-113c/index.ts'
+import * as d2kern from '../../../src/server/index.ts'
 import {
   DRLG_DATATBLS_IMG_PATH,
   DRLG_DATATBLS_RAW_SHA256,
@@ -466,13 +466,13 @@ describe('[K1-5] DRLG Real-DLL D2TV Vector Suite & Closure Ratchet', () => {
       expect(collClosure.unportedFunctions).toBe(0)
       expect(collClosure.unportedBytes).toBe(0)
 
-      // Every ported / diff-verified function in the DRLG closure must resolve dynamically from src/d2kern-113c/index.ts
+      // Every ported / diff-verified function in the DRLG closure must resolve dynamically from src/server/index.ts
       const kernExports = d2kern as Record<string, unknown>
       for (const fn of collClosure.portedEntries) {
         expect(fn.tsSymbol, `Missing tsSymbol on ported manifest entry ${fn.va}`).toBeTruthy()
         expect(
           typeof kernExports[fn.tsSymbol!],
-          `Ported symbol ${fn.tsSymbol} (${fn.va}) is missing from src/d2kern-113c/index.ts`,
+          `Ported symbol ${fn.tsSymbol} (${fn.va}) is missing from src/server/index.ts`,
         ).toBe('function')
       }
 

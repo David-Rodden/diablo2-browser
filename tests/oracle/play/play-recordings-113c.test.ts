@@ -25,7 +25,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { parsePlayRecordingBundle113c } from '../../../src/server/index.ts'
+import { parsePlayRecordingBundle113c } from '../../../src/server-host/index.ts'
 import { PLAY_RECORDING_FIRST_LOCKSTEP_FRAME } from '../../../tools/oracle/import-play-recording.ts'
 import {
   auditPlayRecordingDirectory,

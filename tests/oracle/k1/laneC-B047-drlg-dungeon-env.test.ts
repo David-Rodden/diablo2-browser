@@ -2,31 +2,31 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { COLLISION_StampRoomTileGridToCollGrid113c } from '../../../src/d2kern-113c/common/collision.ts';
-import { DRLGLOGIC_BuildRoomCoordListRegions113c } from '../../../src/d2kern-113c/common/drlg/drlg-logic.ts';
+import { COLLISION_StampRoomTileGridToCollGrid113c } from '../../../src/server/common/collision.ts';
+import { DRLGLOGIC_BuildRoomCoordListRegions113c } from '../../../src/server/common/drlg/drlg-logic.ts';
 import {
   DRLGROOM_AllocRoomTileWindowNode113c,
   DRLGROOM_AppendAndSortAdjacentRoom113c,
   DRLGROOM_BuildRoomExNearList113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-room.ts';
-import { ENV_ResetDefaultEnvironment113c } from '../../../src/d2kern-113c/common/drlg/drlg.ts';
+} from '../../../src/server/common/drlg/drlg-room.ts';
+import { ENV_ResetDefaultEnvironment113c } from '../../../src/server/common/drlg/drlg.ts';
 import {
   DATATBLS_FindFloorWindowTileCacheEntry113c,
   DRLGROOMTILE_FreeRoomTileGridAndAnimList113c,
   DRLGROOMTILE_UpdateWindowTileCacheEntry113c,
-} from '../../../src/d2kern-113c/common/drlg/room-tile.ts';
+} from '../../../src/server/common/drlg/room-tile.ts';
 import {
   DUNGEON_AllocAndBuildRoomNeighborList113c,
   DUNGEON_FreeRoomAndDetachUnits113c,
   DUNGEON_ShouldDeactivateRoomEx113c,
   DUNGEON_SortRoomClientArray113c,
-} from '../../../src/d2kern-113c/common/dungeon.ts';
+} from '../../../src/server/common/dungeon.ts';
 import {
   ENV_AllocDrlgEnvironment113c,
   ENV_InitEclipseEnvironment113c,
   ENV_StepCycle113c,
-} from '../../../src/d2kern-113c/common/env.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/env.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;

@@ -20,17 +20,63 @@ import {
 import { OnlineSession } from '../../src/client/session/online-session.ts'
 import { SettingsStore } from '../../src/client/settings/settings-store.ts'
 import {
-   LocalLobbyProvider,
-  LocalLoopbackAdapter,
+  DATATBLS_CalculateMonsterStatsByLevel113c,
+  STATLIST_GetUnitStat113c,
+} from '../../src/server/common/statlist.ts'
+import {
+  GAME_GetEffectivePlayerCount113c,
+  MONSTER_GetPlayerCountExpBonusPct113c,
+  MONSTER_GetPlayerCountHpBonusPct113c,
+} from '../../src/server/game/regpop-spawn-113c.ts'
+import {
+  LocalKernelD2gsAdapter113c,
+  LocalLobbyProvider,
   registerDefaultLocalServerHooks,
-} from '../../src/server/loopback-adapter.ts'
-import type {
-  ClientCommand,
-  D2OnlineFlow,
-  GameCreateSpec,
-  GameServerAdapter,
-  ServerEvent,
+} from '../../src/server-host/loopback-adapter.ts'
+import {
+  readD2sSave113c,
+  verifyD2sChecksum,
+  type ClientCommand,
+  type D2OnlineFlow,
+  type GameCreateSpec,
+  type GameServerAdapter,
+  type ServerEvent,
 } from '../../src/netproto/index.ts'
+
+function readKernelMonsterStats(
+  adapter: LocalKernelD2gsAdapter113c,
+  pMonster: number,
+  classId: number,
+): {
+  readonly hp: number
+  readonly maxHp: number
+  readonly experience: number
+  readonly monsterPlayerCount: number
+  readonly baseMinHp: number
+  readonly baseMaxHp: number
+  readonly baseExp: number
+} {
+  const { m, pGame } = adapter.bridge
+  const hp = STATLIST_GetUnitStat113c(m, pMonster, 6, 0) >> 8
+  const maxHp = STATLIST_GetUnitStat113c(m, pMonster, 7, 0) >> 8
+  const mlvl = STATLIST_GetUnitStat113c(m, pMonster, 12, 0) | 0
+  const experience = STATLIST_GetUnitStat113c(m, pMonster, 13, 0) | 0
+  const monsterPlayerCount = STATLIST_GetUnitStat113c(m, pMonster, 100, 0) | 0
+  const bExpansion = m.u8((pGame + 0x6a) >>> 0) !== 0 || m.u32((pGame + 0x74) >>> 0) !== 0 ? 1 : 0
+  const nDiff = m.u8((pGame + 0x6d) >>> 0) | 0
+  const pCalcBlock = m.alloc(0x38) >>> 0
+  m.fill(pCalcBlock, 0x38, 0)
+  DATATBLS_CalculateMonsterStatsByLevel113c(m, classId, bExpansion, nDiff, mlvl, 7, pCalcBlock)
+  return {
+    hp,
+    maxHp,
+    experience,
+    monsterPlayerCount,
+    baseMinHp: m.u32(pCalcBlock) | 0,
+    baseMaxHp: m.u32((pCalcBlock + 0x04) >>> 0) | 0,
+    baseExp: m.u32((pCalcBlock + 0x10) >>> 0) | 0,
+  }
+}
 
 class MemoryStorage implements Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
   private readonly map = new Map<string, string>()
@@ -397,20 +443,21 @@ describe('next-game plugin (+1 seamless room switcher)', () => {
   })
 
   it('Issue #1703: +1 next-game inherits /players N and scales monster HP, XP, combat StatList, and drop monsterPlayerCount in the new room', async () => {
-    const lobby = registerDefaultLocalServerHooks({ seed: 0x1703, backend: 'legacy' })
+    const lobby = registerDefaultLocalServerHooks({ seed: 0x1703 })
     await lobby.createCharacter({ name: 'P8Runner', classId: 1 })
 
     const createdSpecs: GameCreateSpec[] = []
-    const adaptersByGame = new Map<string, LocalLoopbackAdapter>()
+    const adaptersByGame = new Map<string, LocalKernelD2gsAdapter113c>()
+    const bootstrapMonByGame = new Map<string, number>()
     const sentByGame = new Map<string, ClientCommand[]>()
+    const TEST_MON_CLASS_ID = 0 // skeleton1 (Normal, bNoMult=0)
 
     const createRoomAdapter = async (
       gameName: string,
       spec?: GameCreateSpec,
-    ): Promise<LocalLoopbackAdapter> => {
+    ): Promise<LocalKernelD2gsAdapter113c> => {
       const adapter = await lobby.enterGame({
         mode: 'create',
-        backend: 'legacy',
         charName: 'P8Runner',
         gameName,
         name: gameName,
@@ -418,14 +465,14 @@ describe('next-game plugin (+1 seamless room switcher)', () => {
         playersX: spec?.playersX,
         spec,
       })
-      // Spawn an initial preset monster in Blood Moor (areaId 2) during room initialization
-      // to verify monsters created at room bootstrap also inherit /players N.
-      adapter.getGameInstance().spawnMonster({
-        classId: 0, // fallen1
-        areaId: 2,
-        x: 5100,
-        y: 5100,
+      // Spawn an initial preset monster during room initialization to verify
+      // monsters created at room bootstrap also inherit /players N in d2kern-113c.
+      const { pMonster } = adapter.bridge.createKernelMonsterInRoom({
+        classId: TEST_MON_CLASS_ID,
+        x: 5045,
+        y: 5045,
       })
+      bootstrapMonByGame.set(gameName, pMonster)
       const recorded: ClientCommand[] = []
       const origSend = adapter.send.bind(adapter)
       adapter.send = (cmd: ClientCommand): void => {
@@ -535,30 +582,44 @@ describe('next-game plugin (+1 seamless room switcher)', () => {
     })
 
     const adapter1 = adaptersByGame.get('run-01')!
+    expect(adapter1).toBeInstanceOf(LocalKernelD2gsAdapter113c)
     adapter1.stepFrame()
     expect(adapter1.getPlayersX()).toBe(1)
+    expect(adapter1.bridge.getPlayersX()).toBe(1)
+    expect(GAME_GetEffectivePlayerCount113c(adapter1.bridge.m, adapter1.bridge.pGame)).toBe(1)
 
-    // Record 1-player baseline stats for fallen1 in run-01
-    const game1 = adapter1.getGameInstance()
-    const mon1 = [...(game1 as unknown as { monsters: Map<number, any> }).monsters.values()].find(
-      (m) => !m.isNpc,
-    )!
-    expect(mon1).toBeDefined()
-    const baseMaxHp = mon1.baseMaxHp
-    const baseXp = mon1.baseXp
-    expect(mon1.maxHp).toBe(baseMaxHp)
-    expect(mon1.experience).toBe(baseXp)
+    // Record 1-player baseline stats for bootstrap monster in run-01
+    const mon1 = readKernelMonsterStats(adapter1, bootstrapMonByGame.get('run-01')!, TEST_MON_CLASS_ID)
+    expect(mon1.baseMinHp).toBeGreaterThan(0)
+    expect(mon1.maxHp).toBeGreaterThanOrEqual(mon1.baseMinHp)
+    expect(mon1.maxHp).toBeLessThanOrEqual(mon1.baseMaxHp)
+    expect(mon1.hp).toBe(mon1.maxHp)
+    expect(mon1.experience).toBe(mon1.baseExp)
     expect(mon1.monsterPlayerCount).toBe(1)
 
-    // Set /players 8 in run-01
+    // Set /players 8 in run-01 -> scales newly spawned monsters per 1.13c D2Game:0x6FCCFDB0 (+350% HP/XP)
     expect(session.submitChatInput('/players 8', 1_000)).toBe(true)
     adapter1.stepFrame()
     expect(adapter1.getPlayersX()).toBe(8)
-    const expectedP8Hp = Math.max(1, Math.floor((baseMaxHp * 9) / 2))
-    const expectedP8Xp = Math.max(0, Math.floor((baseXp * 9) / 2))
-    expect(mon1.maxHp).toBe(expectedP8Hp)
-    expect(mon1.hp).toBe(expectedP8Hp)
-    expect(mon1.experience).toBe(expectedP8Xp)
+    expect(adapter1.bridge.getPlayersX()).toBe(8)
+    expect(GAME_GetEffectivePlayerCount113c(adapter1.bridge.m, adapter1.bridge.pGame)).toBe(8)
+    expect(MONSTER_GetPlayerCountHpBonusPct113c(adapter1.bridge.m, 8)).toBe(350)
+    expect(MONSTER_GetPlayerCountExpBonusPct113c(adapter1.bridge.m, 8)).toBe(350)
+
+    const p8InRun1 = adapter1.bridge.createKernelMonsterInRoom({
+      classId: TEST_MON_CLASS_ID,
+      x: 5048,
+      y: 5048,
+    })
+    const p8InRun1Stats = readKernelMonsterStats(adapter1, p8InRun1.pMonster, TEST_MON_CLASS_ID)
+    const expectedP8Exp = Math.floor((mon1.baseExp * 9) / 2)
+    expect(p8InRun1Stats.monsterPlayerCount).toBe(8)
+    expect(p8InRun1Stats.hp).toBe(p8InRun1Stats.maxHp)
+    expect(p8InRun1Stats.maxHp).toBeGreaterThanOrEqual(Math.floor((mon1.baseMinHp * 9) / 2))
+    expect(p8InRun1Stats.maxHp).toBeLessThanOrEqual(Math.floor((mon1.baseMaxHp * 9) / 2))
+    expect(p8InRun1Stats.experience).toBe(expectedP8Exp)
+    // Authentic 1.13c rule: already-spawned monster retains its spawn-time player count
+    expect(readKernelMonsterStats(adapter1, bootstrapMonByGame.get('run-01')!, TEST_MON_CLASS_ID).monsterPlayerCount).toBe(1)
 
     // Activate next-game (+1) plugin and step from run-01 -> run-02
     const plugin = createNextGamePlugin({ settleDelayMs: 0, retryDelayMs: 0 })
@@ -584,8 +645,13 @@ describe('next-game plugin (+1 seamless room switcher)', () => {
     expect(createdSpecs.at(-1)?.playersX).toBe(8)
 
     const adapter2 = adaptersByGame.get('run-02')!
-    // Even before stepping a frame, playersX is already 8 on the new room's GameInstance
+    expect(adapter2).toBeInstanceOf(LocalKernelD2gsAdapter113c)
+    // Single-player map seed is preserved on same-difficulty +1 room switch
+    expect(adapter2.mapSeed).toBe(adapter1.mapSeed)
+    // Even before stepping a frame, playersX is already 8 on the new room's kernel bridge
     expect(adapter2.getPlayersX()).toBe(8)
+    expect(adapter2.bridge.getPlayersX()).toBe(8)
+    expect(GAME_GetEffectivePlayerCount113c(adapter2.bridge.m, adapter2.bridge.pGame)).toBe(8)
     adapter2.stepFrame()
     expect(adapter2.getPlayersX()).toBe(8)
 
@@ -601,36 +667,32 @@ describe('next-game plugin (+1 seamless room switcher)', () => {
     ).toHaveLength(1)
 
     // Verify bootstrap monster spawned during run-02 room creation AND newly spawned monsters in run-02
-    // both have 8-player HP, XP, and monsterPlayerCount = 8 (for NoDrop calculation)
-    const game2 = adapter2.getGameInstance()
-    const bootstrapMon2 = [
-      ...(game2 as unknown as { monsters: Map<number, any> }).monsters.values(),
-    ].find((m) => !m.isNpc)!
-    expect(bootstrapMon2).toBeDefined()
-    expect(bootstrapMon2.baseMaxHp).toBeGreaterThan(0)
-    const expectedBootstrapP8Hp = Math.max(1, Math.floor((bootstrapMon2.baseMaxHp * 9) / 2))
-    const expectedBootstrapP8Xp = Math.max(0, Math.floor((bootstrapMon2.baseXp * 9) / 2))
-    expect(bootstrapMon2.maxHp).toBe(expectedBootstrapP8Hp)
-    expect(bootstrapMon2.hp).toBe(expectedBootstrapP8Hp)
-    expect(bootstrapMon2.experience).toBe(expectedBootstrapP8Xp)
+    // both have 8-player HP, XP, and STAT_MONSTER_PLAYERCOUNT (100) = 8 (for NoDrop calculation)
+    const bootstrapMon2 = readKernelMonsterStats(adapter2, bootstrapMonByGame.get('run-02')!, TEST_MON_CLASS_ID)
+    expect(bootstrapMon2.baseMinHp).toBeGreaterThan(0)
+    // Identical SP mapSeed produces the exact same initial monster HP roll -> exact 4.5x scaling
+    expect(bootstrapMon2.maxHp).toBe(Math.floor((mon1.maxHp * 9) / 2))
+    expect(bootstrapMon2.hp).toBe(bootstrapMon2.maxHp)
+    expect(bootstrapMon2.experience).toBe(Math.floor((bootstrapMon2.baseExp * 9) / 2))
     expect(bootstrapMon2.monsterPlayerCount).toBe(8)
 
-    const spawnedInRun2Id = game2.spawnMonster({
-      classId: 0,
-      areaId: 2,
-      x: 5120,
-      y: 5120,
+    const spawnedInRun2 = adapter2.bridge.createKernelMonsterInRoom({
+      classId: TEST_MON_CLASS_ID,
+      x: 5052,
+      y: 5052,
     })
-    const spawnedInRun2 = (game2 as unknown as { monsters: Map<number, any> }).monsters.get(
-      spawnedInRun2Id,
-    )!
-    expect(spawnedInRun2.baseMaxHp).toBeGreaterThan(0)
-    const expectedSpawnedP8Hp = Math.max(1, Math.floor((spawnedInRun2.baseMaxHp * 9) / 2))
-    const expectedSpawnedP8Xp = Math.max(0, Math.floor((spawnedInRun2.baseXp * 9) / 2))
-    expect(spawnedInRun2.maxHp).toBe(expectedSpawnedP8Hp)
-    expect(spawnedInRun2.hp).toBe(expectedSpawnedP8Hp)
-    expect(spawnedInRun2.experience).toBe(expectedSpawnedP8Xp)
-    expect(spawnedInRun2.monsterPlayerCount).toBe(8)
+    const spawnedInRun2Stats = readKernelMonsterStats(adapter2, spawnedInRun2.pMonster, TEST_MON_CLASS_ID)
+    expect(spawnedInRun2Stats.baseMinHp).toBeGreaterThan(0)
+    expect(spawnedInRun2Stats.hp).toBe(spawnedInRun2Stats.maxHp)
+    expect(spawnedInRun2Stats.maxHp).toBeGreaterThanOrEqual(Math.floor((spawnedInRun2Stats.baseMinHp * 9) / 2))
+    expect(spawnedInRun2Stats.maxHp).toBeLessThanOrEqual(Math.floor((spawnedInRun2Stats.baseMaxHp * 9) / 2))
+    expect(spawnedInRun2Stats.experience).toBe(Math.floor((spawnedInRun2Stats.baseExp * 9) / 2))
+    expect(spawnedInRun2Stats.monsterPlayerCount).toBe(8)
+
+    // Verify exported .d2s remains valid and keeps the SP map seed
+    const exportedD2s = adapter2.exportD2s()
+    expect(verifyD2sChecksum(exportedD2s)).toBe(true)
+    expect(readD2sSave113c(exportedD2s).mapSeed).toBe(adapter1.mapSeed)
 
     await host.destroy()
     session.destroy()
@@ -638,9 +700,10 @@ describe('next-game plugin (+1 seamless room switcher)', () => {
   })
 
   it('Issue #1703: Single Player standalone session supports +1 next-game and preserves /players N monster scaling', async () => {
-    const lobby = registerDefaultLocalServerHooks({ seed: 0x2703, backend: 'legacy' })
+    const lobby = registerDefaultLocalServerHooks({ seed: 0x2703 })
     await lobby.createCharacter({ name: 'SoloP8', classId: 1 })
     const characters = await lobby.listCharacters()
+    const TEST_MON_CLASS_ID = 0 // skeleton1
 
     const settingsStore = new SettingsStore({
       storage: new MemoryStorage(),
@@ -650,6 +713,7 @@ describe('next-game plugin (+1 seamless room switcher)', () => {
     const session = new OnlineSession({ settingsStore, leaseStorage: null })
 
     const adapter1 = await lobby.enterGame({ charName: 'SoloP8', difficulty: 0 })
+    expect(adapter1).toBeInstanceOf(LocalKernelD2gsAdapter113c)
     session.attachGameServer(adapter1, {
       localCharacter: {
         characters,
@@ -664,6 +728,7 @@ describe('next-game plugin (+1 seamless room switcher)', () => {
     expect(session.submitChatInput('/players 7', 100)).toBe(true)
     session.tick(40, 80)
     expect(adapter1.getPlayersX()).toBe(7)
+    expect(adapter1.bridge.getPlayersX()).toBe(7)
 
     const plugin = createNextGamePlugin({ settleDelayMs: 0, retryDelayMs: 0 })
     const host = new PluginHost({
@@ -687,17 +752,32 @@ describe('next-game plugin (+1 seamless room switcher)', () => {
     expect(session.phase).toBe('ingame')
     expect(session.getSnapshot().activeGameName).toBe('SoloP82')
 
-    const adapter2 = (session as unknown as { gameAdapter: LocalLoopbackAdapter }).gameAdapter
-    expect(adapter2).toBeInstanceOf(LocalLoopbackAdapter)
+    const adapter2 = (session as unknown as { gameAdapter: LocalKernelD2gsAdapter113c }).gameAdapter
+    expect(adapter2).toBeInstanceOf(LocalKernelD2gsAdapter113c)
+    expect(adapter2.mapSeed).toBe(adapter1.mapSeed)
     expect(adapter2.getPlayersX()).toBe(7)
+    expect(adapter2.bridge.getPlayersX()).toBe(7)
+    expect(GAME_GetEffectivePlayerCount113c(adapter2.bridge.m, adapter2.bridge.pGame)).toBe(7)
 
-    const game2 = adapter2.getGameInstance()
-    const monId = game2.spawnMonster({ classId: 0, areaId: 2, x: 5100, y: 5100 })
-    const mon = (game2 as unknown as { monsters: Map<number, any> }).monsters.get(monId)!
-    // 7 players -> (7 + 1) / 2 = 4x base HP and XP, monsterPlayerCount = 7
-    expect(mon.maxHp).toBe(Math.floor((mon.baseMaxHp * 8) / 2))
-    expect(mon.experience).toBe(Math.floor((mon.baseXp * 8) / 2))
+    const { pMonster } = adapter2.bridge.createKernelMonsterInRoom({
+      classId: TEST_MON_CLASS_ID,
+      x: 5045,
+      y: 5045,
+    })
+    const mon = readKernelMonsterStats(adapter2, pMonster, TEST_MON_CLASS_ID)
+    // 7 players -> +300% = (7 + 1) / 2 = 4x base HP and XP, STAT_MONSTER_PLAYERCOUNT (100) = 7
+    expect(MONSTER_GetPlayerCountHpBonusPct113c(adapter2.bridge.m, 7)).toBe(300)
+    expect(MONSTER_GetPlayerCountExpBonusPct113c(adapter2.bridge.m, 7)).toBe(300)
+    expect(mon.hp).toBe(mon.maxHp)
+    expect(mon.maxHp).toBeGreaterThanOrEqual(mon.baseMinHp * 4)
+    expect(mon.maxHp).toBeLessThanOrEqual(mon.baseMaxHp * 4)
+    expect(mon.maxHp % 4).toBe(0)
+    expect(mon.experience).toBe(mon.baseExp * 4)
     expect(mon.monsterPlayerCount).toBe(7)
+
+    const exportedD2s = adapter2.exportD2s()
+    expect(verifyD2sChecksum(exportedD2s)).toBe(true)
+    expect(readD2sSave113c(exportedD2s).mapSeed).toBe(adapter1.mapSeed)
 
     await host.destroy()
     session.destroy()

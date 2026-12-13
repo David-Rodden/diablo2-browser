@@ -4,9 +4,9 @@
  * kernel memory structures without driving the replay loop.
  */
 
-import { hydrateSnapshotKernelTables113c } from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
-import { D2GameStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+import { hydrateSnapshotKernelTables113c } from '../../../src/server/game/replay-kernel-113c.ts'
+import { D2GameStrc } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   REPO_ROOT_113C,
   ensureReplayHydrationAssetsLoaded113c,

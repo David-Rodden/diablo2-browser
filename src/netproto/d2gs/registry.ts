@@ -273,7 +273,7 @@ export const D2GS_S2C_REGISTRY: Readonly<Record<number, D2gsS2cRegistryEntry>> =
   0x19: { opcode: 0x19, name: 'GoldToInvByte', d2ClientHandlerVa: '0x6fb5edf0', decode: decode0x19GoldByte },
   0x1a: { opcode: 0x1a, name: 'AddExpByte', d2ClientHandlerVa: '0x6fb5edf0', decode: decode0x1AExpByte },
   0x1b: { opcode: 0x1b, name: 'AddExpWord', d2ClientHandlerVa: '0x6fb5edf0', decode: decode0x1BExpWord },
-  0x1c: { opcode: 0x1c, name: 'AddExpDword', d2ClientHandlerVa: '0x6fb5edf0', decode: decode0x1CExpDword },
+  0x1c: { opcode: 0x1c, name: 'SetExpDword', d2ClientHandlerVa: '0x6fb5edf0', decode: decode0x1CExpDword }, // D2Client.dll 0x6fb5ee80: absolute u32 write to stat 13
   0x1d: { opcode: 0x1d, name: 'BaseAttributeByte', d2ClientHandlerVa: '0x6fb5edf0', decode: decode0x1DAttrByte },
   0x1e: { opcode: 0x1e, name: 'BaseAttributeWord', d2ClientHandlerVa: '0x6fb5edf0', decode: decode0x1EAttrWord },
   0x1f: { opcode: 0x1f, name: 'BaseAttributeDword', d2ClientHandlerVa: '0x6fb5edf0', decode: decode0x1FAttrDword },
@@ -291,7 +291,7 @@ export const D2GS_S2C_REGISTRY: Readonly<Record<number, D2gsS2cRegistryEntry>> =
   0x2c: { opcode: 0x2c, name: 'PlaySound', d2ClientHandlerVa: '0x6fb5d740', decode: decode0x2CPlaySound },
   0x3e: { opcode: 0x3e, name: 'UpdateItemStats', d2ClientHandlerVa: '0x6fb5e300', decode: decode0x3EUpdateItemStats },
   0x3f: { opcode: 0x3f, name: 'UseStackableItem', d2ClientHandlerVa: '0x6fb5f910', decode: decode0x3FUseStackableItem },
-  0x40: { opcode: 0x40, name: 'QuestItemVerify', d2ClientHandlerVa: '0x6fb5d340', decode: decodeRare113cS2cPacket },
+  0x40: { opcode: 0x40, name: 'SetItemFlags', d2ClientHandlerVa: '0x6fb5d340', decode: decodeRare113cS2cPacket }, // D2Client.dll 0x6fb5d340 -> 0x6fb321b0 (D2Common.#10977)
   0x42: { opcode: 0x42, name: 'ClearCursor', d2ClientHandlerVa: '0x6fb5db70', decode: decode0x42ClearCursor },
   0x45: { opcode: 0x45, name: 'Unknown0x45', d2ClientHandlerVa: '0x6fb5c130', decode: decodeRare113cS2cPacket },
   0x47: { opcode: 0x47, name: 'Relator1', d2ClientHandlerVa: '0x6fb5e2b0', decode: decode0x47Relator1 },
@@ -316,10 +316,10 @@ export const D2GS_S2C_REGISTRY: Readonly<Record<number, D2gsS2cRegistryEntry>> =
   0x5f: { opcode: 0x5f, name: 'PlayerSlotSync', d2ClientHandlerVa: '0x6fb5c050', decode: decodeRare113cS2cPacket },
   0x60: { opcode: 0x60, name: 'TownPortalState', d2ClientHandlerVa: '0x6fb5d2f0', decode: decode0x60TownPortalState },
   0x61: { opcode: 0x61, name: 'CanGoToAct', d2ClientHandlerVa: '0x6fb5f940', decode: decode0x61CanGoToAct },
-  0x62: { opcode: 0x62, name: 'CanUseTownPortal', d2ClientHandlerVa: '0x6fb5dfd0', decode: decodeRare113cS2cPacket },
+  0x62: { opcode: 0x62, name: 'InteractionStop', d2ClientHandlerVa: '0x6fb5dfd0', decode: decodeRare113cS2cPacket }, // D2Client.dll 0x6fb5dfd0 -> 0x6faf9370 (jt 0x6faf9424)
   0x63: { opcode: 0x63, name: 'WaypointMenu', d2ClientHandlerVa: '0x6fb5f8b0', decode: decode0x63WaypointMenu },
   0x65: { opcode: 0x65, name: 'PlayerKillCount', d2ClientHandlerVa: '0x6fb5d890', decode: decode0x65PlayerKillCount },
-  0x66: { opcode: 0x66, name: 'PartyMemberUpdate', d2ClientHandlerVa: '0x6fb5c040', decode: decode0x66PartyMemberUpdate },
+  0x66: { opcode: 0x66, name: 'Ignore6', d2ClientHandlerVa: '0x6fb5c040', decode: decode0x66PartyMemberUpdate }, // D2Client.dll 0x6fb5c040: single ret (0xC3) no-op
   0x67: { opcode: 0x67, name: 'NPCMove', d2ClientHandlerVa: '0x6fb5f460', decode: decode0x67NpcMove },
   0x68: { opcode: 0x68, name: 'NPCMoveToTarget', d2ClientHandlerVa: '0x6fb5f3f0', decode: decode0x68NpcMoveToTarget },
   0x69: { opcode: 0x69, name: 'SetNPCMode', d2ClientHandlerVa: '0x6fb5f390', decode: decode0x69SetNpcMode },

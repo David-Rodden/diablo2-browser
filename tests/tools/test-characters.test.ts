@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { LocalLobbyProvider, readD2s, type LocalLoopbackAdapter } from '../../src/server/index.ts'
-import { QUEST_FLAG_REWARD_PENDING_113C, questWordIndex113c } from '../../src/server/engine/quests-113c.ts'
+import { SKILLS_GetSkillById113c, SKILLS_GetSkillLevel113c } from '../../src/server/common/skills.ts'
+import { STATLIST_GetUnitStat113c } from '../../src/server/common/statlist.ts'
+import { CLASS_SKILL_BASE_113C, LocalLobbyProvider, readD2s, type LocalKernelD2gsAdapter113c } from '../../src/server-host/index.ts'
 import { characterBuild, describeBuild } from '../../src/common/items/character-build.ts'
 import { CHARACTER_CLASS_NAMES } from '../../src/common/units/classes.ts'
-import { TEST_CHARACTERS, testCharacterSaves } from '../../tools/test-characters.ts'
+import {
+  QUEST_FLAG_REWARD_PENDING_113C,
+  TEST_CHARACTERS,
+  questWordIndex113c,
+  testCharacterSaves,
+} from '../../tools/test-characters.ts'
 
 const saves = testCharacterSaves()
 const itemCount = (name: string) => {
@@ -11,10 +17,10 @@ const itemCount = (name: string) => {
   return Object.keys(spec.equipped).length + spec.belt.length + spec.inventory.length + spec.stash.length
 }
 
-async function enter(name: string): Promise<LocalLoopbackAdapter> {
-  const lobby = new LocalLobbyProvider({ seed: 555, backend: 'legacy' })
+async function enter(name: string): Promise<LocalKernelD2gsAdapter113c> {
+  const lobby = new LocalLobbyProvider({ seed: 555 })
   await lobby.importCharacterD2s(saves.get(name)!)
-  return lobby.enterGame({ charName: name, difficulty: 0, backend: 'legacy' })
+  return lobby.enterGame({ charName: name, difficulty: 0 })
 }
 
 describe('test characters', () => {
@@ -36,13 +42,30 @@ describe('test characters', () => {
     ['TestWowMage', 'fire caster Sorceress'],
   ])('%s loads in Single Player as a %s with all its gear', async (name, build) => {
     const adapter = await enter(name)
-    const state = adapter.game.getPlayerState(adapter.playerUnitId)!
-    const spec = TEST_CHARACTERS[name]!
-    expect(state.items).toHaveLength(itemCount(name))
-    expect(state.items.filter((item) => item.location === 'equipped')).toHaveLength(Object.keys(spec.equipped).length)
-    expect(state.items.filter((item) => item.location === 'stash')).toHaveLength(spec.stash.length)
-    expect([state.gold, state.goldBank]).toEqual([spec.gold, spec.stashGold])
-    expect(describeBuild(characterBuild({ classIndex: CHARACTER_CLASS_NAMES.indexOf(spec.class as never), level: state.level, strength: spec.attributes.strength, dexterity: spec.attributes.dexterity, skillPoints: state.skills }))).toBe(build)
-    adapter.close()
+    try {
+      const spec = TEST_CHARACTERS[name]!
+      const classIndex = CHARACTER_CLASS_NAMES.indexOf(spec.class as never)
+      const m = adapter.bridge.m
+      const pPlayer = adapter.handle.getPlayerPtr()
+      const level = STATLIST_GetUnitStat113c(m, pPlayer, 12, 0)
+      const gold = STATLIST_GetUnitStat113c(m, pPlayer, 14, 0)
+      const goldBank = STATLIST_GetUnitStat113c(m, pPlayer, 15, 0)
+      const baseSkill = CLASS_SKILL_BASE_113C[classIndex]!
+      const skillPoints = new Map<number, number>()
+      for (let i = 0; i < 30; i++) {
+        const id = baseSkill + i
+        const pSkill = SKILLS_GetSkillById113c(m, pPlayer, id, -1)
+        const pts = pSkill !== 0 ? SKILLS_GetSkillLevel113c(m, pPlayer, pSkill, 0) : 0
+        if (pts > 0) skillPoints.set(id, pts)
+      }
+      const hydrated = readD2s(adapter.exportD2s())
+      expect(hydrated.items).toHaveLength(itemCount(name))
+      expect(hydrated.items.filter((item) => item.location === 1)).toHaveLength(Object.keys(spec.equipped).length)
+      expect(hydrated.items.filter((item) => item.location === 0 && item.storePage === 5)).toHaveLength(spec.stash.length)
+      expect([gold, goldBank]).toEqual([spec.gold, spec.stashGold])
+      expect(describeBuild(characterBuild({ classIndex, level, strength: spec.attributes.strength, dexterity: spec.attributes.dexterity, skillPoints }))).toBe(build)
+    } finally {
+      adapter.close()
+    }
   })
 })

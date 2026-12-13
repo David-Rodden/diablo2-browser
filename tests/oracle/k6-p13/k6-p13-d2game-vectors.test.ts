@@ -5,91 +5,91 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers'
 import {
   ACT3Q1_Callback03_LevelChanged113c,
   MONSTER_DestroyMonsterUnit113c,
-} from '../../../src/d2kern-113c/game/a1c-post150-f150-f276-113c'
+} from '../../../src/server/game/a1c-post150-f150-f276-113c'
 import {
   PARTY_CountLivingPartyMemberCallback113c,
   PARTY_ForEachPartyMemberInSameLevel113c,
   SKILLS_StartUsedSkill113c,
-} from '../../../src/d2kern-113c/game/a1c-post150-f786-f1040-113c'
-import { ROOM_ActivateRoomForClient113c } from '../../../src/d2kern-113c/game/act-rooms-113c'
-import { AI_CheckApproachTauntSound113c } from '../../../src/d2kern-113c/game/ai-fallen-113c'
+} from '../../../src/server/game/a1c-post150-f786-f1040-113c'
+import { ROOM_ActivateRoomForClient113c } from '../../../src/server/game/act-rooms-113c'
+import { AI_CheckApproachTauntSound113c } from '../../../src/server/game/ai-fallen-113c'
 import {
   D2GAME_MONSTER_ApplyMercStatsOnOwner113c,
   D2GAME_SUMMON_BroadcastPlayerPetsToClient113c,
-} from '../../../src/d2kern-113c/game/boot-init-gap-b-113c'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
+} from '../../../src/server/game/boot-init-gap-b-113c'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
 import {
   ITEMEVENT_AttackerTakesDamage113c,
   ITEMEVENT_ChanceToCastSkill113c,
   SKILLS_Event08_AuraPulseTick113c,
-} from '../../../src/d2kern-113c/game/k2-gap-itemdef-113c'
-import { ACT_WarpClientPlayerToActTown_6FCBDF40_113c } from '../../../src/d2kern-113c/game/k2-w11b1-113c'
-import { PLAYER_ChangeLevelOrActTransition_6FCBE170_113c } from '../../../src/d2kern-113c/game/k2-w12b1-113c'
+} from '../../../src/server/game/k2-gap-itemdef-113c'
+import { ACT_WarpClientPlayerToActTown_6FCBDF40_113c } from '../../../src/server/game/k2-w11b1-113c'
+import { PLAYER_ChangeLevelOrActTransition_6FCBE170_113c } from '../../../src/server/game/k2-w12b1-113c'
 import {
   D2Game_6FCC3610_113c,
   D2Game_6FCDE2A0_113c,
   D2Game_6FCDE640_113c,
   D2Game_6FCDEE30_113c,
   D2Game_6FCDF990_113c,
-} from '../../../src/d2kern-113c/game/k2-w13b1-113c'
+} from '../../../src/server/game/k2-w13b1-113c'
 import {
   NPCTRADE_EnsureVendorInventoryGenerated_6FCDF1C0_113c,
   NPCTRADE_PopulateVendorItemsFromTable_6FCDF2E0_113c,
   SKILLS_SrvDo_Valkyrie_6FCB5980_113c,
-} from '../../../src/d2kern-113c/game/k2-w14b1-113c'
+} from '../../../src/server/game/k2-w14b1-113c'
 import {
   PETS_ForEachPlayerPetUnit_6FCB6AF0_113c,
   SKILLS_SrvDo_SpawnChargedMissileAtTargetUnit_6FCB93A0_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b5-113c'
+} from '../../../src/server/game/k2-w4b5-113c'
 import {
   SKILLS_DispatchStateOnSrvDoFuncForSkill_6FCBE8E0_113c,
   SKILLS_ResetAttackerCombatAndStartWeaponOrMonsterAttack_6FCC2DE0_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b6-113c'
+} from '../../../src/server/game/k2-w4b6-113c'
 import {
   MONAI_EvaluateTargetCandidateCallback_6FCD1660_113c,
   MONAI_ForEachUnitInAdjacentRooms_6FCD0720_113c,
   MONAI_ForEachUnitInNonTownAdjacentRoomsWithPlayer_6FCD0CE0_113c,
   MONAI_PutridDefilerThink_6FCC7290_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b7-113c'
+} from '../../../src/server/game/k2-w4b7-113c'
 import {
   PETS_KillOrUnsummonPetByGuid_6FCB77E0_113c,
   SKILLS_SrvDo_SpawnLeapOrChargeProjectile_6FCB94C0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b2-113c'
-import { AURA_ForEachUnitInTargetRadius_6FCC0AD0_113c } from '../../../src/d2kern-113c/game/k2-w5b3-113c'
+} from '../../../src/server/game/k2-w5b2-113c'
+import { AURA_ForEachUnitInTargetRadius_6FCC0AD0_113c } from '../../../src/server/game/k2-w5b3-113c'
 import {
   AIBAAL_TrySpawnBaalClone_6FCD7D30_113c,
   SKILLS_SpawnNovaRingOfSpiralProjectiles_6FCB3D60_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b6-113c'
+} from '../../../src/server/game/k2-w5b6-113c'
 import {
   PETS_CleanupOrMarkDeadPetSlot_6FCB7420_113c,
   PETS_RemovePetFromSlotByGuid_6FCB7920_113c,
   SKILLS_SrvDo_SpawnChargeScaledScatteredProjectiles_6FCB4DC0_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b2-113c'
+} from '../../../src/server/game/k2-w6b2-113c'
 import {
   NPCS_CainIdentifyAllItems_6FCDDB10_113c,
   PORTAL_CreateLinkedDestinationPortal_6FCC22E0_113c,
   SKILLS_SrvDo_ExecuteMultiStrikeMelee_6FCB9D20_113c,
   SKILLS_SrvDo_SpawnChargedSpiralNova_6FCB4E60_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b5-113c'
-import { PETS_UnsummonPlayerPetByGuid_6FCB7B50_113c } from '../../../src/d2kern-113c/game/k2-w7b3-113c'
+} from '../../../src/server/game/k2-w6b5-113c'
+import { PETS_UnsummonPlayerPetByGuid_6FCB7B50_113c } from '../../../src/server/game/k2-w7b3-113c'
 import {
   PETS_UnsummonPetsBeyondDistanceSq_6FCB6C00_113c,
   PETS_UnsummonSameGroupPetTypes_6FCB7C20_113c,
-} from '../../../src/d2kern-113c/game/k2-w8b2-113c'
-import { AI_RunMonsterAI113c } from '../../../src/d2kern-113c/game/monster-events'
-import { MONSTER_EquipMonEquipItems113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c'
+} from '../../../src/server/game/k2-w8b2-113c'
+import { AI_RunMonsterAI113c } from '../../../src/server/game/monster-events'
+import { MONSTER_EquipMonEquipItems113c } from '../../../src/server/game/regpop-spawn-113c'
 import {
   AI_AcquireOrValidateCombatTarget113c,
   AI_FollowPackLeaderOrAttack113c,
   AI_TryOpenNearbyClosedDoor113c,
-} from '../../../src/d2kern-113c/game/town-runtime-gap-113c'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+} from '../../../src/server/game/town-runtime-gap-113c'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
 type DispatchFn = (m: CoWSparseMemory113c, a: readonly number[]) => unknown

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import {
   DATATBLS_GetDataTablesPtr113c,
   DATATBLS_GetSkillsTxtRecordInline113c,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   SKILLS_AddSkillToUnit113c,
   SKILLS_AllocSkillList113c,
@@ -19,12 +19,12 @@ import {
   SKILLS_GetSkillPhysMaxDamage113c,
   SKILLS_GetSkillPhysMinDamage113c,
   SKILLS_GetSkillToHitBonus113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/skills.ts'
 import {
   STATLIST_CreateEx113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { D2UnitStrc_SIZE } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/common/statlist.ts'
+import { D2UnitStrc_SIZE } from '../../../src/server/mem/layout.generated.ts'
 import {
   envFromHeader,
   type FnFileHeader,

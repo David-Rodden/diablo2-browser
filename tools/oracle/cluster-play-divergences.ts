@@ -51,8 +51,8 @@ import {
   parsePlayRecordingBundle113c,
   replayPlayRecording113c,
   type PlayRecordingBundle113c,
-} from '../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../src/server/world/area-bootstrap.ts'
+} from '../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../lib/node-map-loader.ts'
 import { ALL_BOT_RECORDING_GROUP_IDS } from './act-catalog-schema.ts'
 import {

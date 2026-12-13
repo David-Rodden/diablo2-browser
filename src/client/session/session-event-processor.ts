@@ -169,26 +169,15 @@ export function unitKnownByRawType(
 function syncPersistedPlayersXToLocalServer(
   host: Pick<SessionEventProcessorHost, 'gameAdapter'>,
   count: number,
-  isInitialAttach = false,
+  _isInitialAttach = false,
 ): void {
   getLocalLobbyProvider()?.setPersistedPlayersX?.(count)
   const adapter = host.gameAdapter as {
     getPlayersX?: () => number
     setPlayersX?: (n: number) => number
-    getGameInstance?: () => {
-      tickCount?: number
-      getPlayersX?: () => number
-      setPlayersX?: (n: number, opts?: { readonly syncMonsterPlayerCount?: boolean }) => number
-    }
   } | null
   if (!adapter) return
-  const game = typeof adapter.getGameInstance === 'function' ? adapter.getGameInstance() : null
-  if (game && typeof game.setPlayersX === 'function') {
-    const syncMonsterPlayerCount = isInitialAttach || (game.tickCount ?? 0) <= 1
-    if (syncMonsterPlayerCount || game.getPlayersX?.() !== count) {
-      game.setPlayersX(count, { syncMonsterPlayerCount })
-    }
-  } else if (typeof adapter.setPlayersX === 'function' && adapter.getPlayersX?.() !== count) {
+  if (typeof adapter.setPlayersX === 'function' && adapter.getPlayersX?.() !== count) {
     adapter.setPlayersX(count)
   }
 }

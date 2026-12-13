@@ -210,7 +210,7 @@ export interface LocalDrlgBundleData {
 
 /**
  * Everything the local game server needs to bring one area online (collision, rooms, presets, warps,
- * spawn), built by the server-side area bootstrap resolver (`src/server/world/area-bootstrap.ts`).
+ * spawn), built by the server-side area bootstrap resolver (`src/server-host/area-bootstrap.ts`).
  */
 export interface LocalAreaBootstrap {
   readonly areaId: number
@@ -332,8 +332,8 @@ export interface LocalAreaLevelRequest {
 /** Builds the DRLG geometry of a level; `null` when the level cannot be built (map assets not loaded). */
 export type LocalAreaLevelSource = (request: LocalAreaLevelRequest) => LocalAreaLevelGeometry | null
 
-/** Runtime backend mode for Single-Player / local game server sessions (`'legacy'` TS GameInstance vs `'d2kern-113c'` ByteStream + D2gsAdapter kernel bridge). */
-export type SinglePlayerBackendMode = 'legacy' | 'd2kern-113c'
+/** Runtime backend mode for Single-Player / local game server sessions (`'d2kern-113c'` ByteStream + D2gsAdapter kernel bridge). */
+export type SinglePlayerBackendMode = 'd2kern-113c'
 
 export interface LobbyEnterGameTarget {
   readonly mode?: 'local' | 'd2gs' | 'ts' | 'single' | 'create' | 'join' | undefined
@@ -398,7 +398,7 @@ export interface LobbyProvider {
   /** Session-scoped `/players N` (`1..8`) override persisted across consecutive games (`D2Game.dll` `0x6FD31C1C`). */
   getPersistedPlayersX?(): number | undefined
   setPersistedPlayersX?(value: number | undefined): void
-  /** Active Single-Player server backend (`'legacy'` vs `'d2kern-113c'`). */
+  /** Active Single-Player server backend (`'d2kern-113c'`). */
   getBackend?(): SinglePlayerBackendMode
   setBackend?(mode: SinglePlayerBackendMode): void
 }
@@ -453,7 +453,7 @@ export function getLocalServerFactory(): LocalServerFactory | null {
 
 export function createLocalServerSession(options?: LocalServerOptions): LocalServerSessionHandle {
   if (!registeredLocalServerFactory) {
-    throw new Error('No LocalServerFactory registered; import src/server/loopback-adapter.ts or call registerLocalServerFactory() first.')
+    throw new Error('No LocalServerFactory registered; import src/server-host/loopback-adapter.ts or call registerLocalServerFactory() first.')
   }
   return registeredLocalServerFactory(options)
 }

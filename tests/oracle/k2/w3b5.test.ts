@@ -3,9 +3,9 @@ import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
   DATATABLES_OFF_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items.ts'
-import { QUESTRECORD_SetQuestState113c } from '../../../src/d2kern-113c/common/quest-record.ts'
+} from '../../../src/server/common/inline-helpers.ts'
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items.ts'
+import { QUESTRECORD_SetQuestState113c } from '../../../src/server/common/quest-record.ts'
 import {
   ACT5Intro_ActiveFilter_6FC79680_113c,
   ACT5Intro_Callback00_NpcActivate_6FC796B0_113c,
@@ -52,11 +52,11 @@ import {
   PLAYERSAVE_WriteInventoryAndCursorItems_6FC737D0_113c,
   SKILLS_ConvertMonsterAndScheduleExpire_6FC709E0_113c,
   STATES_OnStateRemovedResetMonsterAi_6FC70130_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b5-113c.ts'
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import { D2ItemStatCostTxt_SIZE } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/k2-w3b5-113c.ts'
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
+import { D2ItemStatCostTxt_SIZE } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function setupPlayerAndQuest(questNo = 0x1f, recordId = 0x23) {
   const m = new SparseMemory113c()

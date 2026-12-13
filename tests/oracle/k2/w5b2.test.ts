@@ -3,12 +3,12 @@ import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
   DATATABLES_OFF_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { INVENTORY_AllocInventory113c } from '../../../src/d2kern-113c/common/inventory.ts'
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items.ts'
-import { PATH_SetTargetUnit113c } from '../../../src/d2kern-113c/common/path.ts'
-import { STATLIST_CreateEx113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/common/inline-helpers.ts'
+import { INVENTORY_AllocInventory113c } from '../../../src/server/common/inventory.ts'
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items.ts'
+import { PATH_SetTargetUnit113c } from '../../../src/server/common/path.ts'
+import { STATLIST_CreateEx113c } from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
 import {
   ACT1Q1_PropagateQuestStateToPartyCallback_6FC85200_113c,
   ACT1Q2_PropagateQuestStateToPartyCallback_6FC84FE0_113c,
@@ -55,9 +55,9 @@ import {
   SKILLS_SrvSt_ApplyChargedMissileSelfAura_6FCB20C0_113c,
   STATES_RemoveMorphStateAndClampVitals_6FCB8450_113c,
   SUNIT_SendHoverMsgOrClearPacketToClient_6FC9ACB0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b2-113c.ts'
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/k2-w5b2-113c.ts'
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2ActiveRoomStrc,
   D2AnimDataTableStrc,
@@ -68,9 +68,9 @@ import {
   D2LevelsTxt_SIZE,
   D2MonStats2Txt_SIZE,
   D2RoomExStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/d2kern-113c/tables/item-tbls-113c.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/server/tables/item-tbls-113c.ts'
 
 function createW5B2TestWorld() {
   const m = new SparseMemory113c()

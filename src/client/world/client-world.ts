@@ -11,6 +11,7 @@ import { isWorldstoneShakeLevel, WORLDSTONE_SHAKE_MISSILE } from './quest-fx-wor
 import { getMissileSizeFootprintOffsets113c } from '../../common/skills/missile-size-footprint-113c.ts'
 import { computeDiminishingReturns } from '../../common/data/calc-ast.ts'
 import {
+  MONSTATS_HCIDX_COUNT,
   unitTypeFromId,
   type ClientCommand,
   type ItemData,
@@ -367,7 +368,13 @@ export class ClientWorld {
   } | null = null
   private _lastQuestQolHint: { readonly text: string; readonly atMs: number } | null = null
   private readonly _npcTalkFlagsByAct = new Map<number, Uint16Array>()
-  private readonly _npcIntroPlayedKeys = new Set<string>()
+  /** Act-independent NPC classIds (`0..MONSTATS_HCIDX_COUNT-1`) marked played by S2C 0x91 (D2Client.dll 0x6faf5dd0) or local greeting. */
+  private readonly _npcIntroPlayedIds = new Set<number>()
+  /** Pending server-initiated cancelable-panel close from S2C 0x62 unitType 2/4/6 (D2Client.dll 0x6faf941a -> 0x6fb6e350). */
+  private _pendingCloseCancelablePanels = false
+  private _closeCancelablePanelsSeq = 0
+  /** Monotonic stamp incremented when equipped-item refresh runs (D2Client.dll 0x6fb32fe0). */
+  private _equipmentRecalcSeq = 0
   private readonly _npcInfoByUnitId = new Map<
     number,
     {
@@ -981,33 +988,93 @@ export class ClientWorld {
     return this._npcTalkFlagsByAct
   }
 
-  hasNpcIntroPlayed(act: number, npcIndexOrHcIdx: number): boolean {
-    const cleanAct = Math.max(0, Math.floor(act))
-    const cleanIdx = Math.max(0, Math.floor(npcIndexOrHcIdx))
-    if (this._npcIntroPlayedKeys.has(`${cleanAct}:${cleanIdx}`)) {
-      return true
+  /**
+   * Returns whether NPC `hcIdx` has its welcome-back / intro-played flag set.
+   * D2Client.dll `0x6faf5dd0` ignores `pkt[1]` (`nAct`), checks `u16 classId < 734` (`[sgptDataTables+0xA80]`),
+   * and marks matching entries in the act-independent NPC table (`0x6fba37a8`, byte `+0x12 = 1`).
+   * Raw words in `_npcTalkFlagsByAct` are `u16` classIds (unused slots = `0xFFFF`), never a bitmask.
+   */
+  hasNpcIntroPlayed(_act: number, npcIndexOrHcIdx: number): boolean {
+    const cleanIdx = Math.floor(npcIndexOrHcIdx)
+    if (!Number.isFinite(cleanIdx) || cleanIdx < 0 || cleanIdx >= MONSTATS_HCIDX_COUNT) {
+      return false
     }
-    const flags = this._npcTalkFlagsByAct.get(cleanAct)
-    if (!flags) return false
-    const wordIdx = Math.floor(cleanIdx / 16)
-    const bitIdx = cleanIdx % 16
-    if (wordIdx >= 0 && wordIdx < flags.length) {
-      return (flags[wordIdx]! & (1 << bitIdx)) !== 0
-    }
-    return false
+    return this._npcIntroPlayedIds.has(cleanIdx)
   }
 
-  markNpcIntroPlayed(act: number, npcIndexOrHcIdx: number): void {
-    const cleanAct = Math.max(0, Math.floor(act))
-    const cleanIdx = Math.max(0, Math.floor(npcIndexOrHcIdx))
-    this._npcIntroPlayedKeys.add(`${cleanAct}:${cleanIdx}`)
-    const flags = this._npcTalkFlagsByAct.get(cleanAct) ?? new Uint16Array(12)
-    const wordIdx = Math.floor(cleanIdx / 16)
-    const bitIdx = cleanIdx % 16
-    if (wordIdx >= 0 && wordIdx < flags.length) {
-      flags[wordIdx] = (flags[wordIdx]! | (1 << bitIdx)) & 0xffff
+  markNpcIntroPlayed(_act: number, npcIndexOrHcIdx: number): void {
+    const cleanIdx = Math.floor(npcIndexOrHcIdx)
+    if (!Number.isFinite(cleanIdx) || cleanIdx < 0 || cleanIdx >= MONSTATS_HCIDX_COUNT) {
+      return
     }
-    this._npcTalkFlagsByAct.set(cleanAct, flags)
+    this._npcIntroPlayedIds.add(cleanIdx)
+  }
+
+  /** Monotonic counter of S2C 0x62 (unitType 2/4/6) cancelable-panel close requests (D2Client.dll 0x6fb6e350). */
+  get closeCancelablePanelsSeq(): number {
+    return this._closeCancelablePanelsSeq
+  }
+
+  /** One-shot consumer read by HUD sync to close all cancelable UI panels silently after server S2C 0x62. */
+  consumePendingCloseCancelablePanels(): boolean {
+    if (!this._pendingCloseCancelablePanels) return false
+    this._pendingCloseCancelablePanels = false
+    return true
+  }
+
+  /**
+   * Clears all world-tracked cancelable interaction/UI panel states and queues a HUD close pass.
+   * Mirrors `D2Client.dll 0x6faf941a -> 0x6fb6e350(1, 0)` (table `0x6fb809d8`).
+   */
+  closeCancelablePanels(): void {
+    const cur = this._npcInteraction
+    if (cur.npcId !== null) this.npcMotion.setNpcInteractionLock(cur.npcId, false)
+    this._containers.clearShop()
+    this._containers.clearTrade()
+    this._npcInteraction = {
+      ...cur,
+      npcId: null,
+      infoNpcId: null,
+      unitType: undefined,
+      window: 'none',
+      activeWindow: 'none',
+      stashOpen: false,
+      cubeOpen: false,
+      npcInfoRaw: undefined,
+      npcTalkRaw: undefined,
+      messages: undefined,
+      allMessages: undefined,
+      hadWantsInteract: undefined,
+    }
+    this._awaitingArtisanConfirmNpcId = null
+    this._pendingQuestObjectInteract = null
+    this._waypointOpen = false
+    this._waypointUnitId = null
+    this._trade.active = false
+    this._trade.pendingModal = null
+    this._trade.selfAccepted = false
+    this._trade.partnerAccepted = false
+    this._trade.acceptDisabled = false
+    this._trade.partnerGold = 0
+    this._trade.selfGold = 0
+    this._pendingCloseCancelablePanels = true
+    this._closeCancelablePanelsSeq++
+  }
+
+  /** Monotonic counter of local equipped-item recalculations (`D2Client.dll 0x6fb32fe0`). */
+  get equipmentRecalcSeq(): number {
+    return this._equipmentRecalcSeq
+  }
+
+  /**
+   * Re-evaluates cached local-player derived state driven by equipped items
+   * (`D2Client.dll 0x6fb32fe0`: called by S2C 0x3E when `stat != 0x46`, S2C 0x7D, and S2C 0x1D..0x1F stats 0/2/12).
+   */
+  recalcSelfEquipment(): void {
+    this.invalidatePlayerLightCache()
+    this.syncPlayerSetBonusStates(this.selfId)
+    this.refreshSelfLocomotionAnimSpeed()
+    this._equipmentRecalcSeq++
   }
 
   /** Last S2C 0x2A NPCTransaction; display-only (gold/items come from stat and item packets). */
@@ -3026,6 +3093,12 @@ export class ClientWorld {
     this._awaitingArtisanConfirmNpcId = null
     this._pendingQuestObjectInteract = null
     this._lastQuestQolHint = null
+    // D2Client.dll 0x6faf6a30: reset NPC welcome-back / intro-played flags.
+    this._npcTalkFlagsByAct.clear()
+    this._npcIntroPlayedIds.clear()
+    this._pendingCloseCancelablePanels = false
+    this._closeCancelablePanelsSeq = 0
+    this._equipmentRecalcSeq = 0
     this._npcInfoByUnitId.clear()
     this._pendingWantsInteractUnitIds.clear()
     this._lastNpcTransaction = null

@@ -32,11 +32,11 @@ import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { PARTY_GetPlayerRelationState113c } from '../../../src/d2kern-113c/game/k2-sunit-spawn-w1-113c.ts'
-import { PLAYERLIST_SetHostileDelayTick_6FD10090_113c } from '../../../src/d2kern-113c/game/k2-w2b8-113c.ts'
-import { PLRTRADE_TryInitiatePlayerTrade_6FC90D90_113c } from '../../../src/d2kern-113c/game/k2-w4b3-113c.ts'
-import { PARTY_DispatchRelationAction_6FD10A70_113c } from '../../../src/d2kern-113c/game/k2-w5b9-113c.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { PARTY_GetPlayerRelationState113c } from '../../../src/server/game/k2-sunit-spawn-w1-113c.ts'
+import { PLAYERLIST_SetHostileDelayTick_6FD10090_113c } from '../../../src/server/game/k2-w2b8-113c.ts'
+import { PLRTRADE_TryInitiatePlayerTrade_6FC90D90_113c } from '../../../src/server/game/k2-w4b3-113c.ts'
+import { PARTY_DispatchRelationAction_6FD10A70_113c } from '../../../src/server/game/k2-w5b9-113c.ts'
 import { resolveC2sPacketSize } from '../../../src/netproto/d2gs/framing-c2s.ts'
 import { computeD2sChecksum, parseD2CapJsonl } from '../../../src/netproto/index.ts'
 import {
@@ -44,8 +44,8 @@ import {
   isMultiClientPlayBundle113c,
   parsePlayRecordingBundle113c,
   type PlayRecordingBundle113c,
-} from '../../../src/server/index.ts'
-import { replayPlayRecording113c } from '../../../src/server/net/play-recording-replay-113c.ts'
+} from '../../../src/server-host/index.ts'
+import { replayPlayRecording113c } from '../../../src/server-host/play-recording-replay-113c.ts'
 import {
   buildOracleScenarioJson,
   strictLockstepViolations,

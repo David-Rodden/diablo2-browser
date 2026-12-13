@@ -38,12 +38,12 @@ import { MpqArchive, memorySource } from '../../../src/common/mpq/index.ts'
 import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   D2COMMON_GRID0_INFO_VA_113C,
   INVENTORY_GetEquippedShield113c,
   INVENTORY_SIGNATURE_113C,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   ITEMMODS_UpdateSetItemBonusStates113c,
   MISSILE_ApplyDamageDataToStatList113c,
@@ -51,19 +51,19 @@ import {
   STATLIST_GetStatListFromUnitAndState113c,
   STATLIST_GetStatValue113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNITS_GetAnimStartFrame113c } from '../../../src/d2kern-113c/common/unit.ts'
-import { SKILLS_ExecuteSkillDoFunc113c } from '../../../src/d2kern-113c/game/a1c-post150-f786-f1040-113c.ts'
-import { UNIT_FlushEventNotifyQueueToClient113c } from '../../../src/d2kern-113c/game/boot-init-gap-a-113c.ts'
-import { ITEMS_DropMonsterTreasure_6FC32D60_113c } from '../../../src/d2kern-113c/game/k2-real-itemdrop-113c.ts'
-import { D2GAME_SRVDOFUNC_TABLE_VA_113C } from '../../../src/d2kern-113c/game/k2-w2b4-113c.ts'
-import { MISSILE_SrvDo_PeriodicSrvDoFunc_6FC60E10_113c } from '../../../src/d2kern-113c/game/k2-w3b4-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { UNITS_GetAnimStartFrame113c } from '../../../src/server/common/unit.ts'
+import { SKILLS_ExecuteSkillDoFunc113c } from '../../../src/server/game/a1c-post150-f786-f1040-113c.ts'
+import { UNIT_FlushEventNotifyQueueToClient113c } from '../../../src/server/game/boot-init-gap-a-113c.ts'
+import { ITEMS_DropMonsterTreasure_6FC32D60_113c } from '../../../src/server/game/k2-real-itemdrop-113c.ts'
+import { D2GAME_SRVDOFUNC_TABLE_VA_113C } from '../../../src/server/game/k2-w2b4-113c.ts'
+import { MISSILE_SrvDo_PeriodicSrvDoFunc_6FC60E10_113c } from '../../../src/server/game/k2-w3b4-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { ensureKernelRuntimeHooksRegistered113c } from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { ensureKernelRuntimeHooksRegistered113c } from '../../../src/server/game/replay-kernel-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2GameStrc_SIZE,
   D2MissileDataStrc,
@@ -71,14 +71,14 @@ import {
   D2StatListStrc,
   D2TreasureClassExStrc,
   D2TreasureClassExStrc_SIZE,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   G_TREASURECLASSEX_COUNT_VA_113C,
   G_TREASURECLASSEX_VA_113C,
-} from '../../../src/d2kern-113c/tables/monster-tbls-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
-import type { PlayRecordingBundle113c } from '../../../src/server/index.ts'
+} from '../../../src/server/tables/monster-tbls-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
+import type { PlayRecordingBundle113c } from '../../../src/server-host/index.ts'
 import {
   DEFAULT_K9_COVERAGE_DIR,
   MANIFEST_COMBINED_FUNCTION_COUNT,

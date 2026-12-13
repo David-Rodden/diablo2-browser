@@ -1,7 +1,7 @@
 /*
  * k6-p14-d2game-emitter.c — [K6-P14] Real-DLL D2Game.dll S2C Combat & Monster/AI Emitter (44 Target VAs)
  *
- * Emits all 44 net-new un-hit D2Game.dll VAs bound in src/d2kern-113c/game/k2-real-s2c-combat-113c.ts
+ * Emits all 44 net-new un-hit D2Game.dll VAs bound in src/server/game/k2-real-s2c-combat-113c.ts
  * (>= 3 cases and >= 2 distinct non-degenerate outcome signatures per VA).
  * Compiled across -O2, -O2 -fno-omit-frame-pointer, -O1 (-m32 -Wall -Wextra -Werror)
  * with naked thunk_invoke + 0 JMP hooks, running headless under Wine against real v1.13c DLLs.

@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.js'
-import { INVENTORY_GetEquippedWeaponHandClass113c } from '../../../src/d2kern-113c/common/inventory.js'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.js'
+import { INVENTORY_GetEquippedWeaponHandClass113c } from '../../../src/server/common/inventory.js'
 import {
   STATES_CheckStateMask2OnUnit113c,
   STATES_CheckStateMask4OnUnit113c,
@@ -22,9 +22,9 @@ import {
   STATLIST_ReactivateWeaponDamageStats113c,
   STATLIST_SetFullStatEntry113c,
   STATLIST_SetWeaponStatListActive113c,
-} from '../../../src/d2kern-113c/common/statlist.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
-import { DRLGOUTJUNG_BuildJunglePresets113c } from '../../../src/d2kern-113c/prng.js'
+} from '../../../src/server/common/statlist.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
+import { DRLGOUTJUNG_BuildJunglePresets113c } from '../../../src/server/prng.js'
 
 interface MemBlock {
   base: string

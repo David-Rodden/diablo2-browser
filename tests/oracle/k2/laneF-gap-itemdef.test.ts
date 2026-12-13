@@ -1,9 +1,9 @@
-import { registerTriggeredSkillSrvDoDispatcher113c } from '../../../src/d2kern-113c/game/triggered-skill-dispatch-113c.ts'
+import { registerTriggeredSkillSrvDoDispatcher113c } from '../../../src/server/game/triggered-skill-dispatch-113c.ts'
 import { describe, expect, it } from 'vitest'
 import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   SKILLS_AddSkillToUnit113c,
   SKILLS_AllocSkillList113c,
@@ -13,7 +13,7 @@ import {
   SKILLS_SetRightSkill113c,
   SKILLS_SetSkillLevelOnUnit113c,
   SGPT_EXPERIENCE_TXT_PTR_VA_113C,
-} from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/skills.ts'
 import {
   STATES_CheckState113c,
   STATLIST_AllocList113c,
@@ -26,7 +26,7 @@ import {
   STATLIST_SetStat113c,
   STATLIST_SetState113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   AURAS_ApplyRadialStatBuffCallback113c,
   AURA_CheckCircleIntersectsRoom113c,
@@ -61,17 +61,17 @@ import {
   SrvDoFunc_065_AuraRadialStatBuff113c,
   UNITEVENT_RegisterTimerOrItemEventNode113c,
   UNIT_QueueSkillCastNotify99_113c,
-} from '../../../src/d2kern-113c/game/k2-gap-itemdef-113c.ts'
+} from '../../../src/server/game/k2-gap-itemdef-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   EVENT_InitTimerQueue113c,
   EVENT_SetEventFull113c,
-} from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import { D2MonLvlTxt_SIZE } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/timer-wheel.ts'
+import { D2MonLvlTxt_SIZE } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   SGPT_GEMS_TXT_COUNT_VA,
   SGPT_GEMS_TXT_PTR_VA,
@@ -79,7 +79,7 @@ import {
   SGPT_ITEMS_TXT_PTR_VA,
   SGPT_QUALITYITEMS_TXT_COUNT_VA,
   SGPT_QUALITYITEMS_TXT_PTR_VA,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
 import { collectImportGraph, legacyReachable } from '../../../tools/oracle/kern-replay/import-graph.ts'
 import { REPO_ROOT_113C } from '../../../tools/oracle/kern-replay/replay-113c.ts'
 
@@ -324,7 +324,7 @@ function allocTestRoom(
 
 describe('Lane K2-F: p52-item-defense 32 Dynamic-Gap D2Game.dll VAs (8,978 B)', () => {
   it('maintains 100% d2kern-113c import-graph purity with zero legacy edges', () => {
-    const entry = 'src/d2kern-113c/game/k2-gap-itemdef-113c.ts'
+    const entry = 'src/server/game/k2-gap-itemdef-113c.ts'
     const graph = collectImportGraph(REPO_ROOT_113C, [entry])
     expect(legacyReachable(graph, [entry])).toEqual([])
   })

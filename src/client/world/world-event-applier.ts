@@ -4,6 +4,13 @@
 
 import {
   ClickButtonId,
+  ITEM_FLAG_COMPACT,
+  ITEM_FLAG_ETHEREAL,
+  ITEM_FLAG_IDENTIFIED,
+  ITEM_FLAG_INSOCKET,
+  ITEM_FLAG_PERSONALIZED,
+  ITEM_FLAG_RUNEWORD,
+  ITEM_FLAG_SOCKETED,
   MONSTATS_HCIDX_COUNT,
   unitTypeFromId,
   type CharClassId,
@@ -16,6 +23,7 @@ import {
   type UnitType,
   type UnitTypeId,
 } from '../../netproto/index.ts'
+import type { ClientInventoryManager } from './inventory.ts'
 import { resolveUnitMonSoundRow113c } from '../../common/audio/mon-sounds-113c.ts'
 import { getSoundIdByName113c } from '../../common/audio/sounds-113c.ts'
 import { CANONICAL_NPC_MSG_ID_TO_TBL_KEY } from '../../common/data/canonical-npc-dialog-table.ts'
@@ -134,12 +142,121 @@ import {
   type PartyMemberState,
 } from './world-skill-state-tables.ts'
 
-/** D2Common `IFLAG_BROKEN` (D2Items.h); toggled by S2C 0x7D (D2Client.dll 0x6fb34df0). */
+/** `D2Unit.dwFlags` (`+0xC4`) bit 1 set by S2C 0x62 unitType 1 (D2Client.dll 0x6faf93a6). */
+const UNITFLAG_SELECTABLE = 0x00000002
+/** `pItemData+0x18` bitmask flags not re-exported by `netproto/index.ts` (matching `D2Common.dll 0x6fd7c4c3`). */
+const ITEM_FLAG_EQUIPPED = 0x00000001
+/** `pItemData+0x18` flags cleared by S2C 0x3E when stat 0x46 (quantity) > 0 (D2Client.dll 0x6fb35a5b / 0x6fb35a7b). */
+const ITEM_FLAG_TARGETING = 0x00000004
 const ITEM_FLAG_BROKEN = 0x00000100
+/** S2C 0x7D flag that clears `ITEM_FLAG_BROKEN` (0x100) (D2Client.dll 0x6fb34ec0). */
+const ITEM_FLAG_REPAIRED = 0x00000200
+const ITEM_FLAG_NEWITEM = 0x00002000
+const ITEM_FLAG_NOEQUIP = 0x00004000
+const ITEM_FLAG_ISEAR = 0x00010000
+const ITEM_FLAG_STARTERITEM = 0x00020000
+/** `sgptDataTables+0xC6C` / `+0xC70` bit packing for stat 0xCC (`item_charged_skill`, D2Client.dll 0x6fb359ff..0x6fb35a15). */
+const ITEM_CHARGED_SKILL_PARAM_SHIFT = 6
+const ITEM_CHARGED_SKILL_PARAM_MASK = 0x3f
 const RED_TEXT = 1
 const ARTISAN_REFUSALS: Readonly<Record<number, string>> = { 154: "Charsi can't imbue that item.", 511: "Larzuk can't add sockets to that item.", 512: "Anya can't personalize that item." }
-/** D2Common `IFLAG_REPAIRED` (D2Items.h); S2C 0x7D with this flag clears IFLAG_BROKEN. */
-const ITEM_FLAG_REPAIRED = 0x00000200
+
+function findWorldItemById(containers: ClientInventoryManager, itemId: number): ItemData | undefined {
+  return (
+    containers.allById.get(itemId) ??
+    containers.inventory.get(itemId) ??
+    containers.equipment.get(itemId) ??
+    containers.cube.get(itemId) ??
+    containers.stash.get(itemId)
+  )
+}
+
+type MutableItemData = { -readonly [K in keyof ItemData]: ItemData[K] }
+
+/** Syncs all cached `ItemData` booleans from the single-source-of-truth `pItemData+0x18` bitmask (`D2Client.dll 0x6fb321b0`). */
+function syncItemDataBooleansFromRawFlags(item: ItemData, rawFlags: number): void {
+  const m = item as MutableItemData
+  const compact = (rawFlags & ITEM_FLAG_COMPACT) !== 0
+  m.equipped = (rawFlags & ITEM_FLAG_EQUIPPED) !== 0
+  m.inSocket = (rawFlags & ITEM_FLAG_INSOCKET) !== 0
+  m.identified = (rawFlags & ITEM_FLAG_IDENTIFIED) !== 0
+  m.broken = (rawFlags & ITEM_FLAG_BROKEN) !== 0
+  m.socketed = (rawFlags & ITEM_FLAG_SOCKETED) !== 0
+  m.newItem = (rawFlags & ITEM_FLAG_NEWITEM) !== 0
+  m.isEar = (rawFlags & ITEM_FLAG_ISEAR) !== 0
+  m.starterItem = (rawFlags & ITEM_FLAG_STARTERITEM) !== 0
+  m.compact = compact
+  m.simple = compact
+  m.ethereal = (rawFlags & ITEM_FLAG_ETHEREAL) !== 0
+  m.personalized = (rawFlags & ITEM_FLAG_PERSONALIZED) !== 0
+  m.runeword = (rawFlags & ITEM_FLAG_RUNEWORD) !== 0
+}
+
+/**
+ * Mirrors `D2Client.dll 0x6fb32210` for S2C 0x3E stat `0xCC` (204 `item_charged_skill`):
+ * - Searches the item's modifier stat lists (`stats`, `runewordStats`) for an existing non-zero stat 204
+ *   at exact layer `(skillId << 6) | (skillLevel & 0x3F)`.
+ * - Requires `1 <= (prevVal >> 8) <= 0xFF` (`0x6fb322ae..0x6fb322ba`), clamps `curCharges` to `[0, maxCharges]`
+ *   (`0x6fb322bc..0x6fb322ce`), and writes `(maxCharges << 8) | clamped`.
+ * - On miss, recurses through socketed children (`pItem+0x60`, `0x6fb32263..0x6fb322a3`).
+ * - Never inserts a synthetic `maxCharges = 0` entry when no matching stat exists.
+ */
+function updateItemChargedSkill113c(
+  containers: ClientInventoryManager,
+  item: ItemData,
+  targetLayer: number,
+  reqCharges: number,
+  visited = new Set<number>(),
+): number | null {
+  if (visited.has(item.id)) return null
+  visited.add(item.id)
+
+  const lists: readonly ('stats' | 'runewordStats')[] = ['stats', 'runewordStats']
+  for (const prop of lists) {
+    const src = item[prop]
+    if (!Array.isArray(src)) continue
+    const idx = src.findIndex(
+      (s) => s.statId === 204 && (((s.param ?? 0) & 0xffff) === targetLayer) && s.value !== 0,
+    )
+    if (idx < 0) continue
+    const maxCharges = (src[idx]!.value | 0) >> 8
+    if (maxCharges <= 0 || maxCharges > 0xff) return null
+    const clamped = reqCharges <= 0 ? 0 : reqCharges >= maxCharges ? maxCharges : reqCharges
+    const nextVal = ((maxCharges << 8) + (clamped & 0xff)) | 0
+    const nextList = [...src]
+    nextList[idx] = { statId: 204, value: nextVal, param: targetLayer }
+    ;(item as MutableItemData)[prop] = nextList
+    const canonical = containers.allById.get(item.id)
+    if (canonical && canonical !== item) {
+      ;(canonical as MutableItemData)[prop] = nextList
+    }
+    return clamped
+  }
+
+  const fromContainer = containers.sockets.get(item.id)
+  const fromEmbedded = (item as { socketedItems?: readonly ItemData[] }).socketedItems
+  const children: ItemData[] = []
+  if (fromContainer) children.push(...fromContainer)
+  if (Array.isArray(fromEmbedded)) {
+    for (const emb of fromEmbedded) {
+      if (!children.some((c) => c.id === emb.id)) children.push(emb)
+    }
+  }
+  for (const child of children) {
+    const updated = updateItemChargedSkill113c(containers, child, targetLayer, reqCharges, visited)
+    if (updated !== null) {
+      if (Array.isArray(fromEmbedded)) {
+        const twin = fromEmbedded.find((e) => e.id === child.id && e !== child)
+        if (twin) {
+          ;(twin as MutableItemData).stats = child.stats
+          ;(twin as MutableItemData).runewordStats = child.runewordStats
+        }
+      }
+      return updated
+    }
+  }
+  return null
+}
 
 function normalizeMonsterHpStatValue(v: number | undefined): number | undefined {
   if (typeof v !== 'number' || !Number.isFinite(v)) return undefined
@@ -1081,6 +1198,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
       stat: Number(ev.stat ?? ev.statId ?? 0),
       value: Number(ev.value ?? 0),
       param: Number(ev.param ?? 0),
+      ...(ev.flag !== undefined ? { flag: Number(ev.flag) } : {}),
     }
   } else if (ev.type === 'UnitState') {
     const uRef = ev.unit ?? {
@@ -2784,22 +2902,42 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           }
         }
       }
-      if (ev.opcode === 0x62 && ev.unit && ev.unit.rawUnitType === 1) {
-        // S2C 0x62 type 1 (D2Client.dll 0x6faf93a2..0x6faf9419): the server ends the NPC interaction.
-        const cur = this._npcInteraction
-        if (cur.npcId !== null) this.npcMotion.setNpcInteractionLock(cur.npcId, false)
-        this._containers.clearShop()
-        this._npcInteraction = {
-          ...cur,
-          npcId: null,
-          infoNpcId: null,
-          window: 'none',
-          activeWindow: 'none',
-          npcInfoRaw: undefined,
-          npcTalkRaw: undefined,
-          messages: undefined,
-          allMessages: undefined,
-          hadWantsInteract: undefined,
+      if (ev.opcode === 0x62 && ev.unit) {
+        // S2C 0x62 InteractionStop (D2Client.dll 0x6fb5dfd0 -> 0x6faf9370, jump table 0x6faf9424):
+        //   unitType 1       (0x6faf93a2): if unit found, `or dword ptr [unit+0xc4], 0x2` (UNITFLAG_SELECTABLE);
+        //                                  then clear NPC interaction/shop/menu state (0x6faf67c0, [0x6fbc9663]=0).
+        //   unitType 2, 4, 6 (0x6faf941a): call 0x6fb6e350(1, 0) to close all cancelable UI panels (0x6fb809d8).
+        //   unitType 0, 3, 5, >= 7 (0x6faf9423): no-op.
+        const rawType = ev.unit.rawUnitType
+        if (rawType === 1) {
+          // D2Unit.dwFlags (+0xC4) lives on NpcMotionUnit.dwFlags (ClientUnit.flags is pMonsterData->fTypeFlag
+          // where bit 0x02 marks SuperUnique, so never OR 0x02 into ClientUnit.flags).
+          const motionUnit = this.npcMotion.getUnit(ev.unit.id)
+          if (motionUnit) {
+            motionUnit.dwFlags = (motionUnit.dwFlags | UNITFLAG_SELECTABLE) >>> 0
+            this.npcMotion.setNpcInteractionLock(ev.unit.id, false)
+          }
+          const cur = this._npcInteraction
+          if (cur.npcId !== null && cur.npcId !== ev.unit.id) {
+            this.npcMotion.setNpcInteractionLock(cur.npcId, false)
+          }
+          this._containers.clearShop()
+          this._awaitingArtisanConfirmNpcId = null
+          this._npcInteraction = {
+            ...cur,
+            npcId: null,
+            infoNpcId: null,
+            unitType: undefined,
+            window: 'none',
+            activeWindow: 'none',
+            npcInfoRaw: undefined,
+            npcTalkRaw: undefined,
+            messages: undefined,
+            allMessages: undefined,
+            hadWantsInteract: undefined,
+          }
+        } else if (rawType === 2 || rawType === 4 || rawType === 6) {
+          this.closeCancelablePanels()
         }
       } else if (ev.opcode === 0x5f && ev.playerData2C !== undefined) {
         // S2C 0x5F (D2Client.dll 0x6fb5c050): D2Common #10073 -> pPlayerData+0x2C.
@@ -2921,7 +3059,10 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         clearZeroLifeDeathInTown(this)
         if (this.selfId !== 0) {
           const selfUnit = this._units.get(makeUnitKey('player', this.selfId))
-          selfUnit?.stats.set(ev.stat, this._self.stats.get(ev.stat), ev.param ?? 0)
+          // S2C 0x19 carries a synthetic `param: 1` delta tag in stats.ts; D2Client.dll 0x6fb5ee9d
+          // always passes layer/param 0 to D2Common.#10887 for 0x19..0x1F.
+          const statParam = ev.stat === 14 && ev.param === 1 ? 0 : (ev.param ?? 0)
+          selfUnit?.stats.set(ev.stat, this._self.stats.get(ev.stat, statParam), statParam)
           if (selfUnit && ev.stat === 6 && ev.value > 0 && (selfUnit.mode === 0 || selfUnit.mode === 17)) {
             selfUnit.mode = isTownLevel(this.areaId) ? 5 : 1
             this._self.mode = selfUnit.mode
@@ -2933,78 +3074,34 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
                 : 128
           }
         }
+        // D2Client.dll 0x6fb5eb10 switch table 0x6fb5eb8c: stats 0 (str), 2 (dex), 12 (lvl) call 0x6fb32fe0.
+        if (ev.stat === 0 || ev.stat === 2 || ev.stat === 12) {
+          this.recalcSelfEquipment()
+        }
         if (ev.stat === 10 || ev.stat === 11) {
           downgradeSelfRunOnStaminaExhausted(this)
         }
       } else if (ev.unit && (ev.unit.unitType === 4 || unitTypeFromId(ev.unit.unitType) === 'item')) {
         const itemId = ev.unit.id
-        const item =
-          this._containers.allById.get(itemId) ??
-          this._containers.inventory.get(itemId) ??
-          this._containers.equipment.get(itemId) ??
-          this._containers.cube.get(itemId) ??
-          this._containers.stash.get(itemId)
+        const item = findWorldItemById(this._containers, itemId)
         if (item) {
-          // Only S2C 0x3E UpdateItemStats reaches here (D2Client.dll 0x6fb5e300): `ev.value` is the
-          // stat value, never item flags. IFLAG_IDENTIFIED only changes via a full 0x9C/0x9D item
-          // re-send; inferring it from stat bits made unidentified items render as identified (#1006).
-          if (ev.stat >= 0 && ev.stat <= MAX_D2_STAT_ID) {
-            const mutableStats = [...item.stats]
-            const existingIdx = mutableStats.findIndex(
-              (s) => s.statId === ev.stat && (ev.param === undefined || s.param === ev.param),
-            )
-            const mutableRwStats = Array.isArray(item.runewordStats)
-              ? [...item.runewordStats]
-              : undefined
-            const existingRwIdx =
-              existingIdx < 0 && mutableRwStats !== undefined
-                ? mutableRwStats.findIndex(
-                    (s) => s.statId === ev.stat && (ev.param === undefined || s.param === ev.param),
-                  )
-                : -1
-            // D2Client.dll 0x6fb35990 -> 0x6fb32210: for stat 204 (item_charged_skill), 0x3E sends
-            // only the updated 8-bit current charges in `ev.value` (while the item bitstream stores
-            // `(maxCharges << 8) | curCharges`). Preserve the existing high-byte `maxCharges`.
-            if (existingRwIdx >= 0 && mutableRwStats !== undefined) {
-              const prevRwVal = mutableRwStats[existingRwIdx]!.value
-              const nextRwVal =
-                ev.stat === 204 ? ((prevRwVal & 0xff00) | (ev.value & 0xff)) : ev.value
-              mutableRwStats[existingRwIdx] = {
-                statId: ev.stat,
-                value: nextRwVal,
-                param: ev.param ?? mutableRwStats[existingRwIdx]!.param ?? 0,
-              }
-              ;(item as any).runewordStats = mutableRwStats
-            } else {
-              const nextValue =
-                ev.stat === 204 && existingIdx >= 0
-                  ? ((mutableStats[existingIdx]!.value & 0xff00) | (ev.value & 0xff))
-                  : ev.value
-              if (existingIdx >= 0) {
-                mutableStats[existingIdx] = { statId: ev.stat, value: nextValue, param: ev.param ?? 0 }
-              } else {
-                mutableStats.push({ statId: ev.stat, value: nextValue, param: ev.param ?? 0 })
-              }
-              ;(item as any).stats = mutableStats
-            }
-            if (ev.stat === 204) {
-              const rawParam =
-                ev.param ??
-                (existingIdx >= 0
-                  ? mutableStats[existingIdx]!.param
-                  : existingRwIdx >= 0 && mutableRwStats !== undefined
-                    ? mutableRwStats[existingRwIdx]!.param
-                    : 0) ??
-                0
-              const skillId = rawParam >= 64 ? rawParam >>> 6 : rawParam
-              const curCharges = ev.value & 0xff
+          // S2C 0x3E UpdateItemStats (D2Client.dll 0x6fb5e300 -> 0x6fb35990):
+          // `ev.value` is always a stat value, never item flags.
+          if (ev.stat === 204) {
+            // D2Client.dll 0x6fb359dd..0x6fb35a20 -> 0x6fb32210 (bypasses flag===1 gate and returns immediately):
+            // skillId = rawParam >>> 6 (+0xC6C), skillLevel = rawParam & 0x3F (+0xC70), charges = value & 0xFF.
+            const rawParam = (ev.param ?? 0) & 0xffff
+            const skillId = rawParam >>> ITEM_CHARGED_SKILL_PARAM_SHIFT
+            const skillLevel = rawParam & ITEM_CHARGED_SKILL_PARAM_MASK
+            const targetLayer = ((skillId << ITEM_CHARGED_SKILL_PARAM_SHIFT) + skillLevel) >>> 0
+            const reqCharges = ev.value & 0xff
+            const clamped = updateItemChargedSkill113c(this._containers, item, targetLayer, reqCharges)
+            if (clamped !== null) {
               if (skillId > 0) {
-                this._self.skillCharges.set(skillId, curCharges)
-                if (curCharges <= 0) {
-                  // Issue #289: depleting an item's charged copy must not take the player's own learned skill with
-                  // it. A hand on the native node (`0xFFFFFFFF` owner) of a learned skill is left untouched; a hand
-                  // on the depleted item node of a learned skill is re-selected to the native node by the HUD sync
-                  // (`SelectSkill` round-trip in `syncFromWorldImpl`). Only unlearned skills clear the hand.
+                this._self.skillCharges.set(skillId, clamped)
+                if (clamped <= 0) {
+                  // Depleting an item's charged copy leaves the player's own learned skill hand intact;
+                  // only unlearned charged skills clear the hand.
                   const nativeEntry = this._self.skillEntries.get(skillId)
                   const nativeLevel = nativeEntry
                     ? (nativeEntry.baseLevel ?? nativeEntry.level ?? 0) + (nativeEntry.bonus ?? 0)
@@ -3023,25 +3120,56 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
                   }
                 }
               }
-            } else if (ev.stat === 72) {
-              ;(item as any).curDurability = ev.value
-              ;(item as any).durability = ev.value
-            } else if (ev.stat === 73) {
-              ;(item as any).maxDurability = ev.value
-            } else if (ev.stat === 70) {
-              ;(item as any).quantity = ev.value
-              // D2Client.dll 0x6fb35990: replenished stackable quantity (> 0) clears IFLAG_BROKEN
-              if (ev.value > 0 && item.broken) {
-                ;(item as any).broken = false
-                ;(item as any).rawFlags = ((item.rawFlags ?? 0) & ~ITEM_FLAG_BROKEN) >>> 0
-                if (typeof item.flags === 'number') {
-                  ;(item as any).flags = (item.flags & ~ITEM_FLAG_BROKEN) >>> 0
-                }
+              this._containers.revision++
+              this._containers.hudRevision++
+            }
+          } else if (ev.stat >= 0 && ev.stat <= MAX_D2_STAT_ID) {
+            let mutated = false
+            // D2Client.dll 0x6fb35a23..0x6fb35a34: only when 1-bit flag === 1, call D2Common.#10887(pItem, stat, val, 0)
+            // with hardcoded layer 0 (never ev.param).
+            if (ev.flag === 1) {
+              const mutableStats = [...item.stats]
+              const existingIdx = mutableStats.findIndex(
+                (s) => s.statId === ev.stat && (s.param ?? 0) === 0,
+              )
+              if (existingIdx >= 0) {
+                mutableStats[existingIdx] = { statId: ev.stat, value: ev.value, param: 0 }
+              } else {
+                mutableStats.push({ statId: ev.stat, value: ev.value, param: 0 })
+              }
+              ;(item as any).stats = mutableStats
+              if (ev.stat === 72) {
+                ;(item as any).curDurability = ev.value
+                ;(item as any).durability = ev.value
+              } else if (ev.stat === 73) {
+                ;(item as any).maxDurability = ev.value
+              } else if (ev.stat === 70) {
+                ;(item as any).quantity = ev.value
+              }
+              mutated = true
+            }
+            // D2Client.dll 0x6fb35a3d..0x6fb35a96:
+            //   stat != 0x46 (70) -> call 0x6fb32fe0(pPlayer) (recalculate equipped items)
+            //   stat == 0x46 && (value | 0) > 0 -> clear 0x04 (TARGETING) and 0x4000 (NOEQUIP), NOT 0x100 (BROKEN).
+            if (ev.stat !== 70) {
+              this.recalcSelfEquipment()
+            } else if ((ev.value | 0) > 0) {
+              const clearMask = (ITEM_FLAG_TARGETING | ITEM_FLAG_NOEQUIP) >>> 0
+              const prevRaw = item.rawFlags ?? 0
+              if ((prevRaw & clearMask) !== 0) {
+                ;(item as any).rawFlags = (prevRaw & ~clearMask) >>> 0
+                mutated = true
+              }
+              if (typeof item.flags === 'number' && (item.flags & clearMask) !== 0) {
+                ;(item as any).flags = (item.flags & ~clearMask) >>> 0
+                mutated = true
               }
             }
+            if (mutated) {
+              this._containers.revision++
+              this._containers.hudRevision++
+            }
           }
-          this._containers.revision++
-          this._containers.hudRevision++
         }
       } else {
         const isMonsterTarget = unitTypeFromId(ev.unit.unitType) === 'monster'
@@ -3786,13 +3914,23 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
       //   flag == IFLAG_REPAIRED (0x200) -> ITEMS_SetItemFlag(pItem, 0x100, 0)
       //   any other flag                 -> ignored (never IFLAG_IDENTIFIED, #1006)
       if (ev.direct === true) {
-        // S2C 0x40 (D2Client.dll 0x6fb321b0): ITEMS_SetItemFlag(item, flag, enabled) with the raw flag word.
-        const dItem = this._containers.allById.get(ev.itemId)
+        // S2C 0x40 SetItemFlags (D2Client.dll 0x6fb5d340 -> 0x6fb321b0): D2Common.#10977(item, flag, enabled)
+        // updates pItemData+0x18 directly; sync every derived ItemData boolean from the updated rawFlags.
+        const dItem = findWorldItemById(this._containers, ev.itemId)
         if (!dItem) break
         const apply = (word: number): number => (ev.enabled !== 0 ? word | ev.flag : word & ~ev.flag) >>> 0
-        ;(dItem as any).rawFlags = apply(dItem.rawFlags ?? 0)
+        const baseRaw =
+          typeof dItem.rawFlags === 'number'
+            ? dItem.rawFlags
+            : typeof dItem.flags === 'number'
+              ? dItem.flags
+              : 0
+        const nextRaw = apply(baseRaw)
+        ;(dItem as any).rawFlags = nextRaw
         if (typeof dItem.flags === 'number') (dItem as any).flags = apply(dItem.flags)
-        if ((ev.flag & ITEM_FLAG_BROKEN) !== 0) (dItem as any).broken = ev.enabled !== 0
+        syncItemDataBooleansFromRawFlags(dItem, nextRaw)
+        this.invalidatePlayerLightCache()
+        this.syncPlayerSetBonusStates(this.selfId)
         this._containers.revision++
         this._containers.hudRevision++
         break
@@ -3801,18 +3939,16 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
       if (ev.flag === ITEM_FLAG_BROKEN) broken = ev.enabled !== 0
       else if (ev.flag === ITEM_FLAG_REPAIRED) broken = false
       else break
-      const item =
-        this._containers.allById.get(ev.itemId) ??
-        this._containers.inventory.get(ev.itemId) ??
-        this._containers.equipment.get(ev.itemId) ??
-        this._containers.cube.get(ev.itemId) ??
-        this._containers.stash.get(ev.itemId)
+      const item = findWorldItemById(this._containers, ev.itemId)
       if (!item) break
       const setBroken = (word: number): number =>
         (broken ? word | ITEM_FLAG_BROKEN : word & ~ITEM_FLAG_BROKEN) >>> 0
-      ;(item as any).rawFlags = setBroken(item.rawFlags ?? 0)
+      const nextRaw7d = setBroken(item.rawFlags ?? 0)
+      ;(item as any).rawFlags = nextRaw7d
       if (typeof item.flags === 'number') (item as any).flags = setBroken(item.flags)
-      ;(item as any).broken = broken
+      ;(item as any).broken = (nextRaw7d & ITEM_FLAG_BROKEN) !== 0
+      // D2Client.dll 0x6fb34eb6 / 0x6fb34eef: invokes 0x6fb32fe0 after updating broken state.
+      this.recalcSelfEquipment()
       this._containers.revision++
       this._containers.hudRevision++
       break
@@ -4093,14 +4229,15 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
       } else if (ev.kind === 'menu' || ev.kind === 'setTalk') {
         const actIdx = Number(ev.act ?? ev.result ?? this.act)
         if (Array.isArray(ev.npcFlags)) {
-          const arr = this._npcTalkFlagsByAct.get(actIdx) ?? new Uint16Array(12)
+          // D2Client.dll 0x6fb5c750 -> 0x6faf5dd0: ignores pkt[1] (nAct), scans 12 u16 NPC classIds
+          // at pkt+2, skips any word >= MonStats count (734, including 0xFFFF unused slots), and
+          // marks matching entries in the act-independent NPC table (0x6fba37a8, byte +0x12 = 1).
+          const arr = new Uint16Array(12).fill(0xffff)
           for (let i = 0; i < Math.min(arr.length, ev.npcFlags.length); i++) {
             const w = ev.npcFlags[i]! & 0xffff
             arr[i] = w
-            // D2Client.dll 0x6faf5dd0: each non-0xFFFF u16 word in S2C 0x91 is an NPC classId (hcIdx)
-            // whose intro has already been played in this act.
-            if (w >= 146 && w < 0xfff0) {
-              this._npcIntroPlayedKeys.add(`${actIdx}:${w}`)
+            if (w < MONSTATS_HCIDX_COUNT) {
+              this._npcIntroPlayedIds.add(w)
             }
           }
           this._npcTalkFlagsByAct.set(actIdx, arr)

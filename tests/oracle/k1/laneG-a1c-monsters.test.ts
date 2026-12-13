@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { DATATABLES_OFF_113C } from '../../../src/d2kern-113c/common/inline-helpers.ts'
+import { DATATABLES_OFF_113C } from '../../../src/server/common/inline-helpers.ts'
 import {
   AIGENERAL_BroadcastCmdToMinions113c,
   AIGENERAL_GetPackLeaderUnit113c,
@@ -27,12 +27,12 @@ import {
   MONSTER_HasAlwaysChaseFlag113c,
   SUNITDMG_FreeAttackerCombatList113c,
   SUNIT_SetUnitEventSound113c,
-} from '../../../src/d2kern-113c/game/ai-fallen-113c.ts'
+} from '../../../src/server/game/ai-fallen-113c.ts'
 import {
   GAME_AllocGameStrc113c,
   SUNIT_InsertServerUnit113c,
   SUNIT_RemoveServerUnit113c,
-} from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/game/game-strc.ts'
 import {
   MONREG_GenerateOutfitVariants113c,
   MONREG_GetOrCreateActOutfit113c,
@@ -55,22 +55,23 @@ import {
   SUNIT_InitUnitSeed113c,
   initD2GameGlobalsInMem113c,
   type RegpopSpawnHooks113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   EVENT_GetNextEventFrame113c,
   EVENT_InitTimerQueue113c,
-} from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/timer-wheel.ts'
 import {
   D2LevelsTxt_SIZE,
   D2MonsterDataStrc_SIZE,
   D2UnitStrc_SIZE,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { type Memory113c, SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { type Memory113c, SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   DATATABLES_LEVELS_COUNT_OFF_113C,
   DATATABLES_LEVELS_TXT_OFF_113C,
-} from '../../../src/d2kern-113c/tables/lvl-tbls-113c.ts'
+} from '../../../src/server/tables/lvl-tbls-113c.ts'
 import {
+  RETIRED_LEGACY_SERVER_PREFIXES_113C,
   collectImportGraph,
   legacyReachable,
 } from '../../../tools/oracle/kern-replay/import-graph.ts'
@@ -83,8 +84,8 @@ interface GoldenFrameEntry {
 }
 
 const LANE_G_MODULES = [
-  'src/d2kern-113c/game/regpop-spawn-113c.ts',
-  'src/d2kern-113c/game/ai-fallen-113c.ts',
+  'src/server/game/regpop-spawn-113c.ts',
+  'src/server/game/ai-fallen-113c.ts',
 ]
 
 function stepLcgOnce(m: SparseMemory113c, pSeed: number): void {
@@ -136,10 +137,12 @@ describe('K1 Lane G Blood Moor wilderness monster spawn & Fallen/Shaman AI ports
     const graph = collectImportGraph(REPO_ROOT_113C, LANE_G_MODULES)
     expect(legacyReachable(graph, LANE_G_MODULES)).toEqual([])
     for (const f of graph.files) {
-      expect(f.startsWith('src/server/')).toBe(false)
+      expect(f.startsWith('src/d2kern-113c/')).toBe(false)
+      expect(f.startsWith('src/server-host/')).toBe(false)
       expect(f.startsWith('src/common/')).toBe(false)
+      expect(RETIRED_LEGACY_SERVER_PREFIXES_113C.some((p) => f.startsWith(p))).toBe(false)
     }
-    expect(graph.files.has('src/d2kern-113c/game/fallen-ai-113c.ts')).toBe(false)
+    expect(graph.files.has('src/server/game/fallen-ai-113c.ts')).toBe(false)
   })
 
   it('reproduces exact a1c-bloodmoor-fallen golden gs & unit seed transitions across F150..F2000', () => {

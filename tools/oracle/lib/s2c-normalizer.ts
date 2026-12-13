@@ -5,7 +5,7 @@
  * - `tools/oracle/lib/trace-diff.ts` (`diffS2cFramePackets` / `diffTraces`)
  * - `tools/oracle/kern-replay/replay-113c.ts` (`diffFrame113c`)
  *
- * Purity invariant: this module MUST have zero imports from `src/server/` or `src/common/`
+ * Purity invariant: this module MUST have zero imports from `src/server-host/` or `src/common/`
  * (verified by `tests/oracle/k1/replay-purity.test.ts` and `tests/arch/boundaries.test.ts`).
  *
  * Every mask below is backed by a standalone `samples/d2/D2Game.dll` + `samples/d2/D2Client.dll`
@@ -16,9 +16,9 @@ const HEX_BYTE_RE = /^[0-9a-f]{2}$/
 
 /**
  * Lowercases an S2C packet hex string and zeroes only disassembly-proven uninitialized stack
- * padding bytes across the 8 proven v1.13c S2C opcodes (`0x21`, `0x22`, `0x2605`, `0x27`, `0x2A`,
- * `0x50`, `0x58`, `0x82`). Malformed lengths, non-hex count bytes, and unproven subtypes are
- * returned untouched (lowercased only) so defects are never masked.
+ * padding bytes across the 9 proven v1.13c S2C opcodes (`0x21`, `0x22`, `0x2605`/`0x2606`, `0x27`,
+ * `0x2A`, `0x50`, `0x58`, `0x62`, `0x82`). Malformed lengths, non-hex count bytes, and unproven
+ * subtypes are returned untouched (lowercased only) so defects are never masked.
  */
 export function normalizeS2cPacket113c(hex: string): string {
   const lower = hex.toLowerCase()
@@ -146,6 +146,16 @@ export function normalizeS2cPacket113c(hex: string): string {
     ) {
       return `${lower.slice(0, 12)}00`
     }
+  }
+
+  // 9. S2C 0x62 (`EndNpcInteract`, 7B = 14 hex chars): all 3 `D2Game.dll` emitters
+  //    (`0x6FC68414..0x6FC6848C`, `0x6FCAAD10..0x6FCAAD29` via `0x6FC58930`, and
+  //    `0x6FC58A6F..0x6FC58A88`) write only bytes `+0..+5` (`0x62`, `bUnitType`, `dwUnitId`) and
+  //    push length `7`, leaving byte `+6` as uninitialized stack residue (e.g. `0x22` on F418 of
+  //    `k9-t2-s2c-0x62-npc-close`); `D2Client:0x6FB5DFD0` (`0x6FB8E2F8`) reads only `+1` and `+2..+5`
+  //    (`kb/network/d2game-s2c-62-end-npc-interact-padding-113c.md`).
+  if (lower.length === 14 && lower.startsWith('62')) {
+    return `${lower.slice(0, 12)}00`
   }
 
   return lower

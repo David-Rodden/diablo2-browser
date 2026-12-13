@@ -20,14 +20,14 @@ import {
   STATES_ToggleGfxStateFlag113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_GetServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import { MONSTER_Event03_RegenAndPoisonTick113c } from '../../../src/d2kern-113c/game/k2-gap-melee-dot-113c.ts'
-import { SUNITDMG_ExecuteDeferredDeathDelayKill113c } from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
-import { PETS_GetFirstPetUnitByType_6FCB6A40_113c } from '../../../src/d2kern-113c/game/k2-w4b5-113c.ts'
-import { MONSTER_RefreshAiEvent113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import { SUNITDMG_ApplySideEffectsAndKill113c } from '../../../src/d2kern-113c/index.ts'
-import type { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_GetServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { MONSTER_Event03_RegenAndPoisonTick113c } from '../../../src/server/game/k2-gap-melee-dot-113c.ts'
+import { SUNITDMG_ExecuteDeferredDeathDelayKill113c } from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { PETS_GetFirstPetUnitByType_6FCB6A40_113c } from '../../../src/server/game/k2-w4b5-113c.ts'
+import { MONSTER_RefreshAiEvent113c } from '../../../src/server/game/timer-wheel.ts'
+import { SUNITDMG_ApplySideEffectsAndKill113c } from '../../../src/server/index.ts'
+import type { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   getDefault113cItemDataTables,
   readD2sSave113c,
@@ -37,8 +37,8 @@ import {
   LocalKernelD2gsAdapter113c,
   parsePlayRecordingBundle113c,
   replayPlayRecording113c,
-} from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import {
   BotDriver,

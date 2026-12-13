@@ -3,7 +3,7 @@ import { readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { evaluateItemgenVector113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c.ts'
+import { evaluateItemgenVector113c } from '../../../src/server/game/k2-d2tv-evaluators-113c.ts'
 import {
   ITEMGEN_RECORD_SIZE,
   parseItemGenVectors,
@@ -339,7 +339,7 @@ describe('[K2] Exit-Gate ITEMGEN D2TV binary vector suite (v1.13c unhooked 0x6FC
     expect(emitterNoComments).not.toMatch(/\b(?:WriteProcessMemory|FlushInstructionCache)\b/)
 
     const evalSrc = readFileSync(
-      resolve(REPO_ROOT, 'src/d2kern-113c/game/k2-d2tv-evaluators-113c.ts'),
+      resolve(REPO_ROOT, 'src/server/game/k2-d2tv-evaluators-113c.ts'),
       'utf8',
     )
     const itemgenSection = evalSrc.slice(evalSrc.indexOf('export function evaluateItemgenVector113c'))

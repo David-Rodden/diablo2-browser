@@ -12,13 +12,13 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { ITEMS_FindQuestItemByBaseCode_6FC2E660_113c } from '../../../src/d2kern-113c/game/k2-laneI-0x6fc3-w1-113c.ts'
+import { ITEMS_FindQuestItemByBaseCode_6FC2E660_113c } from '../../../src/server/game/k2-laneI-0x6fc3-w1-113c.ts'
 import { encodeC2sRequestQuestData, writeD2sChecksum } from '../../../src/netproto/index.ts'
 import {
   LocalKernelD2gsAdapter113c,
   PlayRecorder113c,
   exportPlayRecording113c,
-} from '../../../src/server/index.ts'
+} from '../../../src/server-host/index.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../../..')
 const SAVES_DIR = resolve(REPO_ROOT, 'tests/fixtures/oracle/saves')

@@ -45,8 +45,8 @@ import {
   PLAYERSTATS_SpendSingleStatPoint_6FD0AEE0_113c,
   PLAYER_LevelUp_6FD0B090_113c,
   QUESTS_OnUberTristramBossKilledDropTorchAndStandards_6FD0AA30_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b6-113c'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
+} from '../../../src/server/game/k2-w6b6-113c'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
 
 function createTestMemory(): SparseMemory113c {
   const m = new SparseMemory113c()

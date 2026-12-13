@@ -15,17 +15,17 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { SKILLS_GetUsedSkillMemPort113c } from '../../../src/d2kern-113c/common/k0-d2common-memports.ts'
+import { SKILLS_GetUsedSkillMemPort113c } from '../../../src/server/common/k0-d2common-memports.ts'
 import {
   PATH_RemoveUnitCollisionFootprint113c,
   PATH_SetTargetUnit113c,
-} from '../../../src/d2kern-113c/common/path.ts'
-import { SKILLS_GetSkillIdFromSkill113c } from '../../../src/d2kern-113c/common/skills.ts'
-import { MONAI_SiegeMinionThinkC_6FCC62D0_113c } from '../../../src/d2kern-113c/game/k2-w7b3-113c.ts'
-import { SKILLS_SrvDo_MonResurrectCorpse_6FCD5BD0_113c } from '../../../src/d2kern-113c/game/k2-w8b2-113c.ts'
-import { MONSTATS_GetRecordPtr113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { D2gsKernelBridge113c } from '../../../src/server/index.ts'
+} from '../../../src/server/common/path.ts'
+import { SKILLS_GetSkillIdFromSkill113c } from '../../../src/server/common/skills.ts'
+import { MONAI_SiegeMinionThinkC_6FCC62D0_113c } from '../../../src/server/game/k2-w7b3-113c.ts'
+import { SKILLS_SrvDo_MonResurrectCorpse_6FCD5BD0_113c } from '../../../src/server/game/k2-w8b2-113c.ts'
+import { MONSTATS_GetRecordPtr113c } from '../../../src/server/game/regpop-spawn-113c.ts'
+import { D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
+import { D2gsKernelBridge113c } from '../../../src/server-host/index.ts'
 
 const SKILL_RESURRECT2 = 327
 const SKILL_SKELETON_RAISE = 158

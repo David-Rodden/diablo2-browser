@@ -31,12 +31,12 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { COLLISION_CheckMaskWithPattern1_113c } from '../../../src/d2kern-113c/common/collision.ts'
+import { COLLISION_CheckMaskWithPattern1_113c } from '../../../src/server/common/collision.ts'
 import {
   DUNGEON_GetLevelIdFromRoom113c,
   DUNGEON_GetRoomCoordinates113c,
-} from '../../../src/d2kern-113c/common/dungeon.ts'
-import { PATH_GetPosX113c, PATH_GetPosY113c } from '../../../src/d2kern-113c/common/path.ts'
+} from '../../../src/server/common/dungeon.ts'
+import { PATH_GetPosX113c, PATH_GetPosY113c } from '../../../src/server/common/path.ts'
 import {
   STATES_ToggleState113c,
   STATLIST_AllocList113c,
@@ -45,24 +45,24 @@ import {
   STATLIST_SetStat113c,
   STATLIST_SetState113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNITS_GetRoom113c, UNITS_GetX113c, UNITS_GetY113c } from '../../../src/d2kern-113c/common/unit.ts'
-import { SUNIT_HASH_OFFSET_BY_TYPE_113C } from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/common/statlist.ts'
+import { UNITS_GetRoom113c, UNITS_GetX113c, UNITS_GetY113c } from '../../../src/server/common/unit.ts'
+import { SUNIT_HASH_OFFSET_BY_TYPE_113C } from '../../../src/server/game/game-strc.ts'
 import {
   MONSTER_StartMove113c,
   MONSTER_StepRun113c,
   MONSTER_StepWalk113c,
   SUNITDMG_ApplyDamage113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
 import {
   REGPOP_IsNearTownExitOrWaypoint113c,
   SUNIT_AllocUnitData113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   SUNITDMG_ExecuteMissileOrMeleeDmg113c,
   getOrHydrateSliceWorld113c,
   syncActRoomsAndUnitsIntoWorld113c,
-} from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
+} from '../../../src/server/game/replay-kernel-113c.ts'
 import {
   D2ActStrc,
   D2ActiveRoomStrc,
@@ -70,10 +70,10 @@ import {
   D2DamageStrc_SIZE,
   D2GameStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import type { Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { LocalKernelD2gsAdapter113c } from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import type { Memory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { LocalKernelD2gsAdapter113c } from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))

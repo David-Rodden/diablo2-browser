@@ -32,21 +32,21 @@ import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { mulDiv113c } from '../../../src/d2kern-113c/common/int-math.ts'
-import { ITEMS_CheckRequirements113c } from '../../../src/d2kern-113c/common/items.ts'
-import { PATH_GetVelocity113c } from '../../../src/d2kern-113c/common/path.ts'
+import { mulDiv113c } from '../../../src/server/common/int-math.ts'
+import { ITEMS_CheckRequirements113c } from '../../../src/server/common/items.ts'
+import { PATH_GetVelocity113c } from '../../../src/server/common/path.ts'
 import {
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
   STATES_CheckState113c,
   STATES_ToggleGfxStateFlag113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { registerFrameDmgObserver113c } from '../../../src/d2kern-113c/game/frame-observers-113c.ts'
-import { SUNIT_GetServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/common/statlist.ts'
+import { registerFrameDmgObserver113c } from '../../../src/server/game/frame-observers-113c.ts'
+import { SUNIT_GetServerUnit113c } from '../../../src/server/game/game-strc.ts'
 import {
   CURSES_ScaleImmuneMonsterResistPenalty113c,
   UNITEVENT_RegisterTimerOrItemEventNode113c,
-} from '../../../src/d2kern-113c/game/k2-gap-itemdef-113c.ts'
+} from '../../../src/server/game/k2-gap-itemdef-113c.ts'
 import {
   SUNITDMG_ApplyDamage113c,
   SUNITDMG_ApplyResistancesAndAbsorb113c,
@@ -55,15 +55,15 @@ import {
   getDefaultSUnitDmgHooks113c,
   setDefaultSUnitDmgHooks113c,
   type SUnitDmgHooks113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
-import { PETS_GetFirstPetUnitByType_6FCB6A40_113c } from '../../../src/d2kern-113c/game/k2-w4b5-113c.ts'
-import { ACT5Q5_CheckAndGrantAncientsRewardToPlayerAndParty_6FC7C100_113c } from '../../../src/d2kern-113c/game/k2-w9b1-113c.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { PETS_GetFirstPetUnitByType_6FCB6A40_113c } from '../../../src/server/game/k2-w4b5-113c.ts'
+import { ACT5Q5_CheckAndGrantAncientsRewardToPlayerAndParty_6FC7C100_113c } from '../../../src/server/game/k2-w9b1-113c.ts'
 import {
   D2DynamicPathStrc,
   D2GameStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import type { Memory113c, SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { DATATBLS_GetStartExpForLevel113c } from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import type { Memory113c, SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { DATATBLS_GetStartExpForLevel113c } from '../../../src/server/tables/datatbls-113c.ts'
 import {
   decode0x9C0x9DItemAction,
   getDefault113cItemDataTables,
@@ -77,8 +77,8 @@ import {
   parsePlayRecordingBundle113c,
   replayPlayRecording113c,
   type PlayRecordingBundle113c,
-} from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { readActiveUnits } from '../../../tools/oracle/bot/index.ts'
 import {

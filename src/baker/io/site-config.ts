@@ -15,7 +15,7 @@ import { resolve } from 'node:path'
 
 export interface SiteDeploymentConfig {
   readonly singlePlayerEnabled: boolean
-  readonly singlePlayerBackend?: 'legacy' | 'd2kern-113c' | undefined
+  readonly singlePlayerBackend?: 'd2kern-113c' | undefined
 }
 
 export interface SiteConfigMiddlewareOptions {
@@ -41,14 +41,24 @@ export function parseExplicitBooleanFlag(raw: unknown): boolean | undefined {
   return undefined
 }
 
-export function parseExplicitSinglePlayerBackend(
-  raw: unknown,
-): 'legacy' | 'd2kern-113c' | undefined {
-  if (typeof raw !== 'string') return undefined
+/**
+ * Parses an explicit Single-Player backend mode (`'d2kern-113c'`) from env or JSON.
+ * Returns `undefined` when omitted or empty; throws an explicit `Error` on retired `'legacy'`
+ * or any other unsupported backend value.
+ */
+export function parseExplicitSinglePlayerBackend(raw: unknown): 'd2kern-113c' | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'string') {
+    throw new Error(
+      `Unsupported singlePlayerBackend "${String(raw)}": legacy server has been retired; only "d2kern-113c" is supported`,
+    )
+  }
   const norm = raw.trim().toLowerCase()
+  if (norm === '') return undefined
   if (norm === 'd2kern-113c' || norm === 'd2kern') return 'd2kern-113c'
-  if (norm === 'legacy') return 'legacy'
-  return undefined
+  throw new Error(
+    `Unsupported singlePlayerBackend "${raw.trim()}": legacy server has been retired; only "d2kern-113c" is supported`,
+  )
 }
 
 /**
@@ -62,17 +72,19 @@ export function resolveServerSiteConfig(options: SiteConfigMiddlewareOptions): S
 
   const configFile = resolve(options.publicDir, 'site-config.json')
   let diskFlag: boolean | undefined
-  let diskBackend: 'legacy' | 'd2kern-113c' | undefined
+  let diskBackend: 'd2kern-113c' | undefined
+  let parsed: unknown
   if (existsSync(configFile)) {
     try {
-      const parsed = JSON.parse(readFileSync(configFile, 'utf8')) as Record<string, unknown>
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        diskFlag = parseExplicitBooleanFlag(parsed.singlePlayerEnabled)
-        diskBackend = parseExplicitSinglePlayerBackend(parsed.singlePlayerBackend)
-      }
+      parsed = JSON.parse(readFileSync(configFile, 'utf8')) as unknown
     } catch {
       // Malformed JSON fails closed to singlePlayerEnabled: false
     }
+  }
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const obj = parsed as Record<string, unknown>
+    diskFlag = parseExplicitBooleanFlag(obj.singlePlayerEnabled)
+    diskBackend = parseExplicitSinglePlayerBackend(obj.singlePlayerBackend)
   }
 
   const effectiveEnabled = envFlag !== undefined ? envFlag : diskFlag !== undefined ? diskFlag : false
@@ -103,11 +115,23 @@ export function createSiteConfigHttpMiddleware(options: SiteConfigMiddlewareOpti
       return
     }
 
-    const config = resolveServerSiteConfig(options)
-    const body = `${JSON.stringify(config)}\n`
-    res.statusCode = 200
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
+    let config: SiteDeploymentConfig
+    try {
+      config = resolveServerSiteConfig(options)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      res.statusCode = 500
+      if (req.method === 'HEAD') {
+        res.end()
+        return
+      }
+      res.end(`${JSON.stringify({ singlePlayerEnabled: false, error: message })}\n`)
+      return
+    }
+    const body = `${JSON.stringify(config)}\n`
+    res.statusCode = 200
     if (req.method === 'HEAD') {
       res.end()
       return

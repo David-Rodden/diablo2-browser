@@ -4,7 +4,7 @@
  * Emission Verification Suite.
  */
 import { describe, expect, it } from 'vitest'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   D2ActiveRoomStrc,
   D2ActiveRoomStrc_SIZE,
@@ -23,35 +23,35 @@ import {
   D2RoomExStrc_SIZE,
   D2StatListStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/mem/layout.generated.ts'
 import {
   STATES_CheckState113c,
   STATLIST_CreateEx113c,
   STATLIST_GetStatValue113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { STATLIST_GetStatListFromUnitAndStateMemPort113c } from '../../../src/d2kern-113c/common/k0-d2common-memports.ts'
-import { UNITS_Create113c, UNITS_GetRoom113c } from '../../../src/d2kern-113c/common/unit.ts'
-import { SKILLS_AllocSkillList113c } from '../../../src/d2kern-113c/common/skills.ts'
-import { PATH_AllocDynamicPath113c } from '../../../src/d2kern-113c/common/path.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import { EVENT_GetNextEventFrame113c, EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/common/statlist.ts'
+import { STATLIST_GetStatListFromUnitAndStateMemPort113c } from '../../../src/server/common/k0-d2common-memports.ts'
+import { UNITS_Create113c, UNITS_GetRoom113c } from '../../../src/server/common/unit.ts'
+import { SKILLS_AllocSkillList113c } from '../../../src/server/common/skills.ts'
+import { PATH_AllocDynamicPath113c } from '../../../src/server/common/path.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { EVENT_GetNextEventFrame113c, EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_K2E_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_K2E_113C,
   MONSTER_Event03_RegenAndPoisonTick113c,
   MONSTER_Event12_ExpireTimedStats113c,
-} from '../../../src/d2kern-113c/game/k2-gap-melee-dot-113c.ts'
+} from '../../../src/server/game/k2-gap-melee-dot-113c.ts'
 import {
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/tables/lvl-tbls-113c.ts'
-import { D2DynamicPathStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { DUNGEON_AddClientToRoom113c } from '../../../src/d2kern-113c/common/dungeon.ts'
-import { ensureD2CommonPathGlobals113c } from '../../../src/d2kern-113c/game/tables-bootstrap-113c.ts'
-import { getS2CPacketSize113c } from '../../../src/d2kern-113c/net/packet-sink.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { SGPT_DATATABLES_VA_113C } from '../../../src/server/tables/lvl-tbls-113c.ts'
+import { D2DynamicPathStrc } from '../../../src/server/mem/layout.generated.ts'
+import { DUNGEON_AddClientToRoom113c } from '../../../src/server/common/dungeon.ts'
+import { ensureD2CommonPathGlobals113c } from '../../../src/server/game/tables-bootstrap-113c.ts'
+import { getS2CPacketSize113c } from '../../../src/server/net/packet-sink.ts'
 import {
   AI_ApproachTarget113c,
   AI_DispatchTargetByAiFlag113c,
@@ -155,7 +155,7 @@ import {
   UNITS_GetDistanceToCoordinates113c,
   drainClientS2CPackets113c,
   drainFrameS2CPackets113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
 import {
   PLAYER_DrainRunStamina113c,
   PLAYER_Event11_PeriodicTick113c,
@@ -164,7 +164,7 @@ import {
   PLAYER_UpdateHpRegen113c,
   PLAYER_UpdateManaRegen113c,
   PLAYER_UpdateStaminaRegen113c,
-} from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
+} from '../../../src/server/game/replay-kernel-113c.ts'
 
 const D2COMMON_SGPT_DATATABLES_VA = 0x6fde9e1c
 const D2COMMON_GDW_BITMASKS_IAT_VA = 0x6fdd90b0

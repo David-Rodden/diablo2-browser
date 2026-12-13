@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/common/inline-helpers.ts';
+import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/server/common/inline-helpers.ts';
 import {
   ACT1Q2_SendAlert02IfQuest02Active_6FC82C00_113c,
   ACT1Q3_SendAlert03IfQuest03Active_6FC82AE0_113c,
@@ -46,8 +46,8 @@ import {
   SKILLS_ApplySecondaryAuraAndSpawnChargedMissile_6FC663A0_113c,
   SKILLS_SrvDo_ApplyRadiusAuraStatList_6FC6C2A0_113c,
   SKILLS_SrvDo_CorpseRing16SubMissiles_6FC70190_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b2-113c.ts';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/game/k2-w4b2-113c.ts';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 function setupTables(m: SparseMemory113c): number {
   const pTables = m.alloc(0x1000);

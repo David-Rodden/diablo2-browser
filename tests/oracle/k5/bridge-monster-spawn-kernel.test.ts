@@ -25,47 +25,47 @@ import {
   FOG_AllocLinker113c,
   hasLoadedByte113c,
   hasLoadedU32_113c,
-} from '../../../src/d2kern-113c/common/fog-linker-113c.ts'
+} from '../../../src/server/common/fog-linker-113c.ts'
 import {
   D2COMMON_SGPT_DATATABLES_VA_113C,
   DATATBLS_CheckMonStats2FlagInline113c,
   DATATBLS_GetMonStatsTxtRecordInline113c,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   STATLIST_AllocList113c,
   STATLIST_GetStatListFromUnitStateAndFlag113c,
   STATLIST_GetUnitStat113c,
   STATLIST_MergeStatLists113c,
   STATLIST_SetStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNITS_GetRoom113c } from '../../../src/d2kern-113c/common/unit.ts'
+} from '../../../src/server/common/statlist.ts'
+import { UNITS_GetRoom113c } from '../../../src/server/common/unit.ts'
 import {
   D2GAME_PACKET_SendMonsterAssign113c,
   type BootInitGapBCallees113c,
-} from '../../../src/d2kern-113c/game/boot-init-gap-b-113c.ts'
-import { PETS_FindPetTypeByGuid_6FCB6600_113c } from '../../../src/d2kern-113c/game/k2-w4b5-113c.ts'
+} from '../../../src/server/game/boot-init-gap-b-113c.ts'
+import { PETS_FindPetTypeByGuid_6FCB6600_113c } from '../../../src/server/game/k2-w4b5-113c.ts'
 import {
   MONSTER_Create113c,
   MONSTER_GetDifficultyAndPlayerBonus113c,
   ROOM_FindRoomContainingSubtile113c,
   SUNIT_AllocUnitData113c,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   ensureD2CommonPathGlobals113c,
   isMonsterCritterPure113c,
-} from '../../../src/d2kern-113c/game/tables-bootstrap-113c.ts'
-import { DATATBLS_GetTreasureClassExRecordFromIdAndLevel113c } from '../../../src/d2kern-113c/tables/monster-tbls-113c.ts'
-import { Heap113c } from '../../../src/d2kern-113c/mem/heap.ts'
+} from '../../../src/server/game/tables-bootstrap-113c.ts'
+import { DATATBLS_GetTreasureClassExRecordFromIdAndLevel113c } from '../../../src/server/tables/monster-tbls-113c.ts'
+import { Heap113c } from '../../../src/server/mem/heap.ts'
 import {
   D2ActiveRoomStrc,
   D2GameStrc_SIZE,
   D2MonsterDataStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
-import { D2gsKernelBridge113c } from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
+import { D2gsKernelBridge113c } from '../../../src/server-host/d2gs-kernel-bridge-113c.ts'
 import { k6S2SnapshotPath113c } from '../../../tools/oracle/k6-s2/k6-s2-replay.ts'
 import { compareS2CStreamsByteExact113c } from '../../../tools/oracle/kern-replay/bridge-driver.ts'
 import {
@@ -593,7 +593,7 @@ describe('[K5 / #2031] Phase 2B-1 Monster Creation, Stats & 0xAC Kernel Parity',
 
   it('static regression guards: zero monsterMetaByUnitId, zero divergent Fog linker fabricators, and zero .sort() in new kernel modules', () => {
     const bridgeSrc = readFileSync(
-      resolve(REPO_ROOT, 'src/server/net/d2gs-kernel-bridge-113c.ts'),
+      resolve(REPO_ROOT, 'src/server-host/d2gs-kernel-bridge-113c.ts'),
       'utf8',
     )
     expect(/\bmonsterMetaByUnitId\b/.test(bridgeSrc)).toBe(false)
@@ -601,21 +601,21 @@ describe('[K5 / #2031] Phase 2B-1 Monster Creation, Stats & 0xAC Kernel Parity',
     expect(/\btcName\?:/.test(bridgeSrc)).toBe(false)
 
     const fogLinkerSrc = readFileSync(
-      resolve(REPO_ROOT, 'src/d2kern-113c/common/fog-linker-113c.ts'),
+      resolve(REPO_ROOT, 'src/server/common/fog-linker-113c.ts'),
       'utf8',
     )
     const datatblsSrc = readFileSync(
-      resolve(REPO_ROOT, 'src/d2kern-113c/tables/monster-datatbls-113c.ts'),
+      resolve(REPO_ROOT, 'src/server/tables/monster-datatbls-113c.ts'),
       'utf8',
     )
     expect(/\.sort\s*\(|\.toSorted\s*\(/.test(fogLinkerSrc)).toBe(false)
     expect(/\.sort\s*\(|\.toSorted\s*\(/.test(datatblsSrc)).toBe(false)
 
     for (const relPath of [
-      'src/d2kern-113c/game/k2-d2tv-evaluators-113c.ts',
-      'src/d2kern-113c/game/k3-summon-curse-replay-113c.ts',
-      'src/d2kern-113c/game/k4-quest-replay-113c.ts',
-      'src/d2kern-113c/game/k2-w5b6-113c.ts',
+      'src/server/game/k2-d2tv-evaluators-113c.ts',
+      'src/server/game/k3-summon-curse-replay-113c.ts',
+      'src/server/game/k4-quest-replay-113c.ts',
+      'src/server/game/k2-w5b6-113c.ts',
     ]) {
       const src = readFileSync(resolve(REPO_ROOT, relPath), 'utf8')
       expect(

@@ -24,33 +24,33 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { SUNIT_GetServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import { MONSTER_StartMode113c } from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
-import { AI_TickEmergeQuadrantAttackAndSubmerge_6FCC5580_113c } from '../../../src/d2kern-113c/game/k2-w4b6-113c.ts'
+import { SUNIT_GetServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { MONSTER_StartMode113c } from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { AI_TickEmergeQuadrantAttackAndSubmerge_6FCC5580_113c } from '../../../src/server/game/k2-w4b6-113c.ts'
 import {
   MONSTER_GetModeEntry113c,
   MONSTER_MODE_TABLE_113C,
   SPL_GET_MODE_CHART_HCIDX_SET_113C,
-} from '../../../src/d2kern-113c/game/monster-events.ts'
+} from '../../../src/server/game/monster-events.ts'
 import {
   VA_MONSTER_END_DEATH_113C,
   VA_MONSTER_END_KNOCKBACK_113C,
   VA_MONSTER_END_MODE8_CAST_A_113C,
   VA_MONSTER_END_MODE8_CAST_B_113C,
   VA_MONSTER_END_TO_AI_113C,
-} from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
+} from '../../../src/server/game/replay-kernel-113c.ts'
 import {
   D2DynamicPathStrc,
   D2MonsterDataStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/mem/layout.generated.ts'
 import {
   LocalKernelD2gsAdapter113c,
   exportPlayRecording113c,
   parsePlayRecordingBundle113c,
   replayPlayRecording113c,
-} from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))

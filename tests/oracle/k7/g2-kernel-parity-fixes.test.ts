@@ -29,12 +29,12 @@ import {
   STATLIST_GetExpireFrame113c,
   STATLIST_GetStatListFromUnitAndState113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   SUNITDMG_ApplyColdOrFreezeState113c,
   SUNITDMG_ApplyResistancesAndAbsorb113c,
   SUNITDMG_GetEffectiveResistance113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
 import {
   D2AiGeneralStrc,
   D2DamageStrc,
@@ -42,15 +42,15 @@ import {
   D2GameStrc,
   D2MonsterDataStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { DATATBLS_GetHirelingTxtRecordFromIdAndLevel113c } from '../../../src/d2kern-113c/tables/monster-tbls-113c.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { DATATBLS_GetHirelingTxtRecordFromIdAndLevel113c } from '../../../src/server/tables/monster-tbls-113c.ts'
 import {
   HIRELING_SUBTYPE_LUT_SLOTS_113C,
   HIRELING_SUBTYPE_LUT_VA_113C,
   hydratePhase2dBinTablesIntoMemory113c,
-} from '../../../src/d2kern-113c/tables/phase2d-datatbls-113c.ts'
-import { LocalKernelD2gsAdapter113c } from '../../../src/server/index.ts'
+} from '../../../src/server/tables/phase2d-datatbls-113c.ts'
+import { LocalKernelD2gsAdapter113c } from '../../../src/server-host/index.ts'
 import { readActiveUnits } from '../../../tools/oracle/bot/index.ts'
 import { compareOracleWithRecording } from '../../../tools/oracle/import-play-recording.ts'
 
@@ -135,7 +135,7 @@ describe('[#2061] G2 kernel, oracle & bot parity regressions', () => {
 
     // Verify `k3-p52-sorc-handlers-113c.ts` dispatches `0x6FCFBD90` freeze/stun remove proc.
     const sorcSrc = readFileSync(
-      resolve(REPO_ROOT, 'src/d2kern-113c/game/k3-p52-sorc-handlers-113c.ts'),
+      resolve(REPO_ROOT, 'src/server/game/k3-p52-sorc-handlers-113c.ts'),
       'utf8',
     )
     expect(sorcSrc).toContain('0x6fcfbd90')

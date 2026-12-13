@@ -13,50 +13,50 @@ import { describe, expect, it } from 'vitest'
 import {
   D2COMMON_ITEMS_CODE_LINK_VA_113C,
   fogGetLinkIndex113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   ITEMS_GetBaseCode113c,
   ITEMS_GetItemQuality113c,
   ITEMS_GetMaxSockets113c,
-} from '../../../src/d2kern-113c/common/items.ts'
+} from '../../../src/server/common/items.ts'
 import {
   UNITS_GetLeftSkill113c,
   UNITS_GetRightSkill113c,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
+} from '../../../src/server/common/quest-record.ts'
 import {
   SKILLS_GetSkillById113c,
   SKILLS_GetSkillIdFromSkill113c,
   SKILLS_GetSkillLevel113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/skills.ts'
 import {
   STATLIST_GetStatListFromFlag113c,
   STATLIST_GetStatValue113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   UNIT_ITEM,
   UNIT_MISSILE,
   UNITS_GetRoom113c,
   UNITS_GetX113c,
   UNITS_GetY113c,
-} from '../../../src/d2kern-113c/common/unit.ts'
+} from '../../../src/server/common/unit.ts'
 import {
   SUNIT_GetServerUnit113c,
   SUNIT_HASH_OFFSET_BY_TYPE_113C,
-} from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/game/game-strc.ts'
 import {
   D2GAME_CreateItemEx_6FC31490_113c,
   buildGroundItemPacket9C_6FCAD3D0_113c,
-} from '../../../src/d2kern-113c/game/k2-real-itemdrop-113c.ts'
-import { SUNIT_AllocUnitData113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/k2-real-itemdrop-113c.ts'
+import { SUNIT_AllocUnitData113c } from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   D2ActiveRoomStrc,
   D2ActiveRoomStrc_SIZE,
   D2RoomExStrc_SIZE,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 import {
   decodeD2gsItemPacket,
   encodeC2sGameLogon,
@@ -70,7 +70,7 @@ import {
   type D2gsBridgeClientHandle113c,
   type D2gsKernelBridgeOptions113c,
   type UncompressedS2CPacketRecord113c,
-} from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
+} from '../../../src/server-host/d2gs-kernel-bridge-113c.ts'
 import {
   loadHydratedSnapshotMemory113c,
   loadSnapshotFile113c,
@@ -1402,7 +1402,7 @@ describe('[K5 / #2031] Phase 2C-2: Kernel Monster Drops, Ground UNIT_ITEM, pUnit
 
   it('preserves adoptedSnapshot invariance (pGame+0xA0 untouched) and confirms zero legacy monster-drop/groundItems shadow artifacts remain in bridge source', () => {
     const bridgeSrc = readFileSync(
-      resolve('src/server/net/d2gs-kernel-bridge-113c.ts'),
+      resolve('src/server-host/d2gs-kernel-bridge-113c.ts'),
       'utf8',
     )
     expect(bridgeSrc).not.toMatch(/\bgroundItems\b/)

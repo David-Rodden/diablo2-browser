@@ -32,29 +32,29 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { hasLoadedU32_113c } from '../../../src/d2kern-113c/common/fog-linker-113c.ts'
-import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { INVENTORY_GetItemFromBodyLocMemPort113c } from '../../../src/d2kern-113c/common/k0-d2common-memports.ts'
-import { D2COMMON_LOG_ENABLED_VA_113C } from '../../../src/d2kern-113c/common/logging.ts'
+import { hasLoadedU32_113c } from '../../../src/server/common/fog-linker-113c.ts'
+import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/server/common/inline-helpers.ts'
+import { INVENTORY_GetItemFromBodyLocMemPort113c } from '../../../src/server/common/k0-d2common-memports.ts'
+import { D2COMMON_LOG_ENABLED_VA_113C } from '../../../src/server/common/logging.ts'
 import {
   PLR_TO_MON_MODE_TABLE_VA_113C,
   SKILLS_AddSkillToUnit113c,
   SKILLS_AllocSkillList113c,
   SKILLS_EvalCalcByOffset113c,
   SKILLS_SetSkillLevelOnUnit113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/skills.ts'
 import {
   STATLIST_CreateEx113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNIT_ITEM, UNIT_MONSTER, UNIT_PLAYER, UNITS_Create113c } from '../../../src/d2kern-113c/common/unit.ts'
+} from '../../../src/server/common/statlist.ts'
+import { UNIT_ITEM, UNIT_MONSTER, UNIT_PLAYER, UNITS_Create113c } from '../../../src/server/common/unit.ts'
 import {
   SUNITDMG_GetPvpOrPetDamageMultiplier113c,
   SUNITDMG_GetWeaponBlockChance_6FCFA540_113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
-import { PLAYER_SyncClientLifeManaStaminaGoldAndCoords_6FCEC030_113c } from '../../../src/d2kern-113c/game/k2-w6b3-113c.ts'
-import { PLAYER_LevelUp_6FD0B090_113c } from '../../../src/d2kern-113c/game/k2-w6b6-113c.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { PLAYER_SyncClientLifeManaStaminaGoldAndCoords_6FCEC030_113c } from '../../../src/server/game/k2-w6b3-113c.ts'
+import { PLAYER_LevelUp_6FD0B090_113c } from '../../../src/server/game/k2-w6b6-113c.ts'
 import {
   D2GAME_MISSILE_SRVDMG_COUNT_VA_113C,
   D2GAME_MISSILE_SRVDMG_TABLE_VA_113C,
@@ -67,18 +67,18 @@ import {
   SKILLS_GetRecordPtrFast113c,
   hydrateD2GameSkillDispatchTables113c,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { ITEMS_CheckItemTypeId113c } from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { ITEMS_CheckItemTypeId113c } from '../../../src/server/game/replay-kernel-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 import {
   D2StatListExStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   D2COMMON_SGPT_DATATABLES_STATIC_VA_113C,
   hydrateD2GameMonsterTablesIntoMemory113c,
-} from '../../../src/d2kern-113c/tables/monster-datatbls-113c.ts'
+} from '../../../src/server/tables/monster-datatbls-113c.ts'
 import {
   MISSILES_TXT_COUNT_113C,
   MISSILE_CODE_SIZE_113C,
@@ -90,9 +90,9 @@ import {
   SKILLS_TXT_COUNT_113C,
   SKILL_CODE_SIZE_113C,
   hydrateD2GameSkillTablesIntoMemory113c,
-} from '../../../src/d2kern-113c/tables/skills-datatbls-113c.ts'
+} from '../../../src/server/tables/skills-datatbls-113c.ts'
 import { encodeC2sGameLogon } from '../../../src/netproto/index.ts'
-import { D2gsKernelBridge113c } from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
+import { D2gsKernelBridge113c } from '../../../src/server-host/d2gs-kernel-bridge-113c.ts'
 import {
   loadHydratedSnapshotMemory113c,
   loadSnapshotFile113c,

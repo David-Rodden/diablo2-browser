@@ -17,11 +17,11 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { ITEMMODS_UpdateSetItemBonusStates113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import { SKILLS_ExecuteSkillDoFunc113c } from '../../../src/d2kern-113c/game/a1c-post150-f786-f1040-113c.ts'
-import { UNIT_FlushEventNotifyQueueToClient113c } from '../../../src/d2kern-113c/game/boot-init-gap-a-113c.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/server/common/inline-helpers.ts'
+import { ITEMMODS_UpdateSetItemBonusStates113c } from '../../../src/server/common/statlist.ts'
+import { SKILLS_ExecuteSkillDoFunc113c } from '../../../src/server/game/a1c-post150-f786-f1040-113c.ts'
+import { UNIT_FlushEventNotifyQueueToClient113c } from '../../../src/server/game/boot-init-gap-a-113c.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   MANIFEST_COMBINED_FUNCTION_COUNT,
   assertMultiClientBundleComplete,
@@ -38,7 +38,7 @@ import {
   writePlayCoverageSaveFiles,
   type PlayRecordingSourceItem,
 } from '../../../tools/oracle/k6/collect-play-coverage.ts'
-import type { PlayRecordingBundle113c } from '../../../src/server/index.ts'
+import type { PlayRecordingBundle113c } from '../../../src/server-host/index.ts'
 import type { PlayRecordingManifestEntry } from '../../../tools/oracle/play-recording-manifest.ts'
 
 function makeEntry(overrides: Partial<PlayRecordingManifestEntry> = {}): PlayRecordingManifestEntry {

@@ -6,7 +6,7 @@
  * fail deterministically on `b67d6a9d` and pass verbatim once F1 and F2 are
  * fixed:
  *
- * - **F1a** (`src/server/net/d2gs-kernel-bridge-113c.ts:5300-5339`):
+ * - **F1a** (`src/server-host/d2gs-kernel-bridge-113c.ts:5300-5339`):
  *   After Hardcore `C2S 0x41` unlinks `pClient` from `pGame+0x88` and frees
  *   `pPlayer` (`dwUnitType=6, dwUnitId=0xFFFFFFFF`), `adapter.leave()`
  *   (Queue 0 `C2S 0x69`) lacks an `isClientLinkedInGame(entry.pClient)` guard,
@@ -14,27 +14,27 @@
  *   `D2CommonAssertError: Dungeon.cpp:1168`. Binary truth: `D2Game:0x6FC4DC8F..
  *   0x6FC4DCBA` returns no-op if `dwClientId` is absent from `pGame+0x88`
  *   (confirmed live under Wine on real 1.13c `D2Game.dll`).
- * - **F1b** (`src/server/net/d2gs-kernel-bridge-113c.ts:6495`):
+ * - **F1b** (`src/server-host/d2gs-kernel-bridge-113c.ts:6495`):
  *   `handleGameplayQueue1Packet` lacks an `isClientLinkedInGame(entry.pClient)`
  *   guard, dispatching trailing Queue 1 C2S packets (`0x41`, `0x15`, `0x5E`)
  *   against the freed `pPlayer` and throwing `PlrMod.cpp:507`,
  *   `Packet.cpp:2521`, and `Units.cpp:4022`. Binary truth: `D2Game:0x6FCEAE9E..
  *   0x6FCEAEC0` drops packets when `dwClientId` is absent from `pGame+0x88`
  *   (confirmed live under Wine on real 1.13c `D2Game.dll`).
- * - **F1c** (`src/server/net/d2gs-kernel-bridge-113c.ts:1467, 1508, 1759, 3139`):
+ * - **F1c** (`src/server-host/d2gs-kernel-bridge-113c.ts:1467, 1508, 1759, 3139`):
  *   Public bridge accessors (`getPlayerQuestDataBytes`,
  *   `getPlayerWaypointDataBytes`, `getPlayerMercExportState`) dereference the
  *   freed `pPlayer` and throw `Units.cpp:4022`, and unguarded
  *   `this.clients.values()` broadcast loops (`spawnGroundItem` at `:3139`)
  *   leak `S2C 0x9C` packets onto the already-disconnected client.
- * - **F2a** (`src/server/net/local-kernel-d2gs-adapter-113c.ts:704-726, 909-938`):
+ * - **F2a** (`src/server-host/local-kernel-d2gs-adapter-113c.ts:704-726, 909-938`):
  *   After Hardcore `C2S 0x41`, `exportD2s()` drops `pPlayer = 0` without
  *   preserving the pre-disconnect live state (and overwrites any prior
  *   `this.savedD2sBytes`), then fills `gf` attributes with Level-1 `CharStats`
  *   defaults (`level=1, experience=0, gold=0`) while keeping `header.level=20`.
  *   Binary truth: `D2Game:0x6FC4D114` passes `bSaveClient=1` to `0x6FC6B7F0`,
  *   which calls `0x6FC4C910` to save the live player BEFORE `SUNIT_FreeUnit`.
- * - **F2b** (`src/server/net/local-kernel-d2gs-adapter-113c.ts:704-726, 828-833, 940-961`):
+ * - **F2b** (`src/server-host/local-kernel-d2gs-adapter-113c.ts:704-726, 828-833, 940-961`):
  *   In 2-client Hardcore party loot, after Client 2 loots all 5 equipped items
  *   (`cap, lbl, lbt, lgl, sst`) from Client 1's corpse (leaving Client 1 with
  *   6 items and 0 corpse items), Client 1's post-`C2S 0x41` `exportD2s()`
@@ -47,7 +47,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beforeAll, describe, expect, it } from 'vitest'
 
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   getDefault113cItemDataTables,
   readD2sSave113c,
@@ -57,7 +57,7 @@ import {
 import {
   parsePlayRecordingBundle113c,
   replayPlayRecording113c,
-} from '../../../src/server/index.ts'
+} from '../../../src/server-host/index.ts'
 import { BotDriver } from '../../../tools/oracle/bot/index.ts'
 import { replayMultiClientPlayRecording113c } from '../../../tools/oracle/multi-client-replay.ts'
 import { getSharedBootstrapResolver } from '../play/play-recording-suite-helper.ts'

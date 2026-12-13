@@ -18,8 +18,8 @@ import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { UNITS_GetX113c, UNITS_GetY113c } from '../../../src/d2kern-113c/common/unit.ts'
-import { SUNIT_GetServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+import { UNITS_GetX113c, UNITS_GetY113c } from '../../../src/server/common/unit.ts'
+import { SUNIT_GetServerUnit113c } from '../../../src/server/game/game-strc.ts'
 import { hexToBytes } from '../../../src/netproto/index.ts'
 import {
   LocalKernelD2gsAdapter113c,
@@ -27,8 +27,8 @@ import {
   playRecordingBase64ToBytes,
   replayPlayRecording113c,
   type PlayRecordingBundle113c,
-} from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import {
   PLAY_RECORDING_FIRST_LOCKSTEP_FRAME,

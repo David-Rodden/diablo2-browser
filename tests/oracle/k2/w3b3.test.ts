@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   D2CommonAssertError,
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   MISSILE_SetLevel113c,
   MISSILE_SetRemainingFrames113c,
@@ -10,15 +10,15 @@ import {
   MISSILE_SetTargetX113c,
   MISSILE_SetTargetY113c,
   MISSILE_SetTotalFrames113c,
-} from '../../../src/d2kern-113c/common/missile.ts'
-import { QUESTRECORD_AllocRecord113c } from '../../../src/d2kern-113c/common/quest-record.ts'
-import { STATLIST_CreateEx113c, STATLIST_SetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import * as w3b3 from '../../../src/d2kern-113c/game/k2-w3b3-113c.ts'
+} from '../../../src/server/common/missile.ts'
+import { QUESTRECORD_AllocRecord113c } from '../../../src/server/common/quest-record.ts'
+import { STATLIST_CreateEx113c, STATLIST_SetUnitStat113c } from '../../../src/server/common/statlist.ts'
+import * as w3b3 from '../../../src/server/game/k2-w3b3-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2ActiveRoomStrc,
   D2ActiveRoomStrc_SIZE,
@@ -29,8 +29,8 @@ import {
   D2RoomExStrc,
   D2RoomExStrc_SIZE,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function createEnv() {
   const m = new SparseMemory113c()

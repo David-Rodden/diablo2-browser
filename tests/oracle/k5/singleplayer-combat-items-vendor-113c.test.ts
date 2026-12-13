@@ -4,10 +4,10 @@ import { getEmbeddedDropTables } from '../../../src/common/items/embedded-drop-t
 import {
   SKILLS_GetSkillById113c,
   SKILLS_GetSkillLevel113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
-import { STATLIST_GetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNITS_GetX113c, UNITS_GetY113c } from '../../../src/d2kern-113c/common/unit.ts'
-import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/common/skills.ts'
+import { STATLIST_GetUnitStat113c } from '../../../src/server/common/statlist.ts'
+import { UNITS_GetX113c, UNITS_GetY113c } from '../../../src/server/common/unit.ts'
+import { D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
 import {
   ClickButtonId,
   NpcActionId,
@@ -24,7 +24,7 @@ import {
   readD2sSave113c,
   writeD2sSave113c,
   type D2sItemInput,
-} from '../../../src/server/index.ts'
+} from '../../../src/server-host/index.ts'
 
 const FIXED_ONE_113C = 256
 

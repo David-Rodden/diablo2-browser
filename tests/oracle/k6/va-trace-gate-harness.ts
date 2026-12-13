@@ -14,7 +14,7 @@ import { REPO_ROOT_113C } from '../../../tools/oracle/kern-replay/replay-113c.ts
 
 export const INSTRUMENT_PY = join(REPO_ROOT_113C, 'tools/oracle/callgraph/instrument-va-trace.py')
 export const AUDITOR_MJS = join(REPO_ROOT_113C, 'tools/oracle/callgraph/audit-va-trace-ast.mjs')
-export const REAL_VA_TRACE_SRC = readFileSync(join(REPO_ROOT_113C, 'src/d2kern-113c/va-trace-113c.ts'), 'utf8')
+export const REAL_VA_TRACE_SRC = readFileSync(join(REPO_ROOT_113C, 'src/server/va-trace-113c.ts'), 'utf8')
 
 export interface AstAuditViolation {
   readonly file: string
@@ -49,7 +49,7 @@ export const SYNTHETIC_MANIFEST = {
       va: '0x6FD51000',
       name: 'COMMON_Dual',
       status: 'diff-verified',
-      kernFile: 'src/d2kern-113c/game/alpha.ts',
+      kernFile: 'src/server/game/alpha.ts',
       tsSymbol: 'dualBoundFn',
     },
     {
@@ -57,7 +57,7 @@ export const SYNTHETIC_MANIFEST = {
       va: '0x6FC41000',
       name: 'GAME_Dual',
       status: 'diff-verified',
-      kernFile: 'src/d2kern-113c/game/alpha.ts',
+      kernFile: 'src/server/game/alpha.ts',
       tsSymbol: 'dualBoundFn',
     },
     {
@@ -65,16 +65,16 @@ export const SYNTHETIC_MANIFEST = {
       va: '0x6FC42000',
       name: 'GAME_Single',
       status: 'diff-verified',
-      kernFile: 'src/d2kern-113c/game/beta.ts',
+      kernFile: 'src/server/game/beta.ts',
       tsSymbol: 'singleBoundFn',
     },
   ],
 }
 
-export const ALPHA_REL = 'src/d2kern-113c/game/alpha.ts'
-export const BETA_REL = 'src/d2kern-113c/game/beta.ts'
-export const INDEX_REL = 'src/d2kern-113c/index.ts'
-export const VA_TRACE_REL = 'src/d2kern-113c/va-trace-113c.ts'
+export const ALPHA_REL = 'src/server/game/alpha.ts'
+export const BETA_REL = 'src/server/game/beta.ts'
+export const INDEX_REL = 'src/server/index.ts'
+export const VA_TRACE_REL = 'src/server/va-trace-113c.ts'
 export const HARNESS_REL = 'tools/oracle/harness.ts'
 
 export const CLEAN_ALPHA_TS = `import { hitD2CommonVa113c, hitD2GameVa113c } from '../va-trace-113c.ts'
@@ -98,7 +98,7 @@ export const CLEAN_INDEX_TS = `export { dualBoundFn } from './game/alpha.ts'
 export { singleBoundFn } from './game/beta.ts'
 `
 
-export const CLEAN_HARNESS_TS = `import { beginVaTrace113c, endVaTrace113c, isVaTraceActive113c } from '../../src/d2kern-113c/va-trace-113c.ts'
+export const CLEAN_HARNESS_TS = `import { beginVaTrace113c, endVaTrace113c, isVaTraceActive113c } from '../../src/server/va-trace-113c.ts'
 
 export function runTrace(): Set<string> {
   beginVaTrace113c()

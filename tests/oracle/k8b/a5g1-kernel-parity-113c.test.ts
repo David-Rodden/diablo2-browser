@@ -17,30 +17,30 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { PATH_SetPrecisionPosAndRecacheRoom113c, PATH_SetTargetUnit113c } from '../../../src/d2kern-113c/common/path.ts'
-import { STATES_CheckState113c } from '../../../src/d2kern-113c/common/statlist.ts'
+import { PATH_SetPrecisionPosAndRecacheRoom113c, PATH_SetTargetUnit113c } from '../../../src/server/common/path.ts'
+import { STATES_CheckState113c } from '../../../src/server/common/statlist.ts'
 import {
   UNITROOM_AddUnitToRoom113c,
   UNITROOM_RemoveUnitFromRoom113c,
   UNITS_GetRoom113c,
-} from '../../../src/d2kern-113c/common/unit.ts'
-import { UNIT_SendFullUnitSyncToClient113c } from '../../../src/d2kern-113c/game/boot-init-gap-a-113c.ts'
-import { DUNGEON_TeleportUnitToRoomAndCoords_6FD019C0_113c } from '../../../src/d2kern-113c/game/k2-w10b1-113c.ts'
-import { SKILLS_SrvDo_ImpTeleportOrMountSiegeBeast_6FC2DBD0_113c } from '../../../src/d2kern-113c/game/k2-w12b1-113c.ts'
-import { PETS_WarpPetUnitToRoomAndCoord_6FCB71F0_113c } from '../../../src/d2kern-113c/game/k2-w4b5-113c.ts'
+} from '../../../src/server/common/unit.ts'
+import { UNIT_SendFullUnitSyncToClient113c } from '../../../src/server/game/boot-init-gap-a-113c.ts'
+import { DUNGEON_TeleportUnitToRoomAndCoords_6FD019C0_113c } from '../../../src/server/game/k2-w10b1-113c.ts'
+import { SKILLS_SrvDo_ImpTeleportOrMountSiegeBeast_6FC2DBD0_113c } from '../../../src/server/game/k2-w12b1-113c.ts'
+import { PETS_WarpPetUnitToRoomAndCoord_6FCB71F0_113c } from '../../../src/server/game/k2-w4b5-113c.ts'
 import {
   D2DamageStrc,
   D2DynamicPathStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { drainClientS2CPackets113c } from '../../../src/d2kern-113c/net/packet-sink.ts'
-import { SUNITDMG_ApplySideEffectsAndKill113c } from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { drainClientS2CPackets113c } from '../../../src/server/net/packet-sink.ts'
+import { SUNITDMG_ApplySideEffectsAndKill113c } from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
 import {
   SUNIT_AllocUnitData113c,
   UNIT_GetPosX113c,
   UNIT_GetPosY113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { D2gsKernelBridge113c } from '../../../src/server/index.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { D2gsKernelBridge113c } from '../../../src/server-host/index.ts'
 
 function createHydratedBridge(areaId = 111): {
   bridge: D2gsKernelBridge113c

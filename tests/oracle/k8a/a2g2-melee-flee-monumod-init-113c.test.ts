@@ -18,20 +18,20 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { PATH_SetTargetUnit113c } from '../../../src/d2kern-113c/common/path.ts'
+import { PATH_SetTargetUnit113c } from '../../../src/server/common/path.ts'
 import {
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNITS_GetRoom113c } from '../../../src/d2kern-113c/common/unit.ts'
-import { MONSTER_ExecuteMeleeSwing113c } from '../../../src/d2kern-113c/game/ai-fallen-113c.ts'
-import { MONUMOD_ApplyToMinionCallback113c } from '../../../src/d2kern-113c/game/k2-items-tc-w1-113c.ts'
-import { MONUMOD_AssignSpecificUModAndInit_6FC432B0_113c } from '../../../src/d2kern-113c/game/k2-w2b1-113c.ts'
-import { AI_RegeneratingMultiStateMonster_6FCA0450_113c } from '../../../src/d2kern-113c/game/k2-w3b8-113c.ts'
-import { MONUMOD_SpawnSuperUniqueMonsterPack_6FC451F0_113c } from '../../../src/d2kern-113c/game/k2-w12b1-113c.ts'
-import { MONSTATS_GetRecordPtr113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { LocalKernelD2gsAdapter113c } from '../../../src/server/index.ts'
+} from '../../../src/server/common/statlist.ts'
+import { UNITS_GetRoom113c } from '../../../src/server/common/unit.ts'
+import { MONSTER_ExecuteMeleeSwing113c } from '../../../src/server/game/ai-fallen-113c.ts'
+import { MONUMOD_ApplyToMinionCallback113c } from '../../../src/server/game/k2-items-tc-w1-113c.ts'
+import { MONUMOD_AssignSpecificUModAndInit_6FC432B0_113c } from '../../../src/server/game/k2-w2b1-113c.ts'
+import { AI_RegeneratingMultiStateMonster_6FCA0450_113c } from '../../../src/server/game/k2-w3b8-113c.ts'
+import { MONUMOD_SpawnSuperUniqueMonsterPack_6FC451F0_113c } from '../../../src/server/game/k2-w12b1-113c.ts'
+import { MONSTATS_GetRecordPtr113c } from '../../../src/server/game/regpop-spawn-113c.ts'
+import { D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
+import { LocalKernelD2gsAdapter113c } from '../../../src/server-host/index.ts'
 
 const CLASS_SANDLEAPER2 = 79
 const CLASS_BATDEMON1 = 136

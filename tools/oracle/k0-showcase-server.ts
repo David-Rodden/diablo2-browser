@@ -9,7 +9,7 @@
  *   - `/api/k0-showcase/layouts`  — All 18 frozen 1.13c structs from `docs/oracle/route2-layout.json`.
  *   - `/api/k0-showcase/vectors`  — Live decoded `prng-10k.d2tv` records + `eventwheel-113c.d2tv`
  *     header/summary + 11-slot `D2Game.dll -> D2Net.dll` IAT contract table.
- *   - `/api/k0-showcase/replay`   — Live `src/d2kern-113c` replay of `a1c-bloodmoor-fallen` focused
+ *   - `/api/k0-showcase/replay`   — Live `src/server` replay of `a1c-bloodmoor-fallen` focused
  *     on the K0 vertical slice `F786..F825` (with `F790`, `F801`, `F821` milestones).
  */
 
@@ -17,7 +17,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
-import { D2GAME_D2NET_IAT_113C } from '../../src/d2kern-113c/net/packet-sink.ts'
+import { D2GAME_D2NET_IAT_113C } from '../../src/server/net/packet-sink.ts'
 import {
   DEFAULT_REPO_ROOT,
   canonVa,

@@ -410,7 +410,7 @@ export function mountZone2Drlg(container: HTMLElement): DrlgZoneController {
 
   async function runSelectedLevel(): Promise<void> {
     await loadCatalog()
-    canvasMeta.textContent = `Executing src/d2kern-113c DRLG L${selectedLevelId} seed=${selectedSeed >>> 0} diff=${selectedDiff}...`
+    canvasMeta.textContent = `Executing src/server DRLG L${selectedLevelId} seed=${selectedSeed >>> 0} diff=${selectedDiff}...`
     const url = `/api/k1-showcase/drlg?levelId=${selectedLevelId}&diff=${selectedDiff}&seed=${selectedSeed >>> 0}`
     const resp = await fetch(url)
     if (!resp.ok) throw new Error(`DRLG run failed: HTTP ${resp.status}`)

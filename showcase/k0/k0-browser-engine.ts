@@ -1,7 +1,7 @@
 /**
- * Pure In-Browser [K0] `src/d2kern-113c` Sandbox Engine (`showcase/k0/k0-browser-engine.ts`).
+ * Pure In-Browser [K0] `src/server` Sandbox Engine (`showcase/k0/k0-browser-engine.ts`).
  *
- * Runs genuine `src/d2kern-113c` primitives directly in the browser with zero Node built-ins:
+ * Runs genuine `src/server` primitives directly in the browser with zero Node built-ins:
  *   1. `seedRoll` (`D2Game:0x6FC21180` / `D2Common:0x6FD510B0`) against real `prng-10k.d2tv` vectors
  *   2. `D2TimerStrc` 64-slot event timer wheel (`EVENT_InitTimerQueue113c`, `EVENT_SetEventFull113c`,
  *      `EVENT_SetPersistentEventFull113c`, `EVENT_UpdateTimers113c`) on `SparseMemory113c`
@@ -14,7 +14,7 @@ import {
   EVENT_SetEventFull113c,
   EVENT_SetPersistentEventFull113c,
   EVENT_UpdateTimers113c,
-} from '../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../src/server/game/timer-wheel.ts'
 import {
   D2EventStrc,
   D2GameStrc,
@@ -22,14 +22,14 @@ import {
   D2TimerStrc,
   D2UnitStrc,
   D2UnitStrc_SIZE,
-} from '../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../src/server/mem/sparse-memory.ts'
 import {
   fogCompressPacket113c,
   frameServerPacket113c,
   unframeServerPacket113c,
-} from '../../src/d2kern-113c/net/packet-sink.ts'
-import { seedInit, seedRoll } from '../../src/d2kern-113c/prng.ts'
+} from '../../src/server/net/packet-sink.ts'
+import { seedInit, seedRoll } from '../../src/server/prng.ts'
 
 export interface PrngVectorLike {
   readonly index: number

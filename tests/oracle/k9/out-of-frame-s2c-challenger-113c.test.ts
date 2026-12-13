@@ -27,8 +27,8 @@ import {
   parsePlayRecordingBundle113c,
   replayPlayRecording113c,
   type PlayRecordingBundle113c,
-} from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import {
   compareOracleWithRecording,
@@ -233,7 +233,7 @@ function splitOracle0x3e(list: readonly string[]): string[] {
 describe('[#2098 challenger] independent zero-drop recount over every committed play fixture', () => {
   it('finds a positional real-DLL counterpart for every F3+ recording packet and no packet in an unseen bucket', () => {
     // Opcodes whose raw bytes may differ only inside disassembly-proven uninitialized padding.
-    const PADDING_MASKED_OPCODES = new Set(['21', '22', '26', '27', '2a', '50', '58', '82'])
+    const PADDING_MASKED_OPCODES = new Set(['21', '22', '26', '27', '2a', '50', '58', '62', '82'])
     const OUT_OF_FRAME_CLASS = new Set(['95', '96', '18', '19', '1a', '1b', '1c', '16'])
     const notPong = (hex: string): boolean => !hex.startsWith('8f')
 

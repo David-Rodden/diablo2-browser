@@ -5,13 +5,13 @@ import {
   DRLGOUTROOM_LinkLevelsByLevelCoords113c,
   DRLGOUTROOM_LinkLevelsByLevelDef113c,
   DRLGOUTROOM_LinkLevelsByOffsetCoords113c,
-} from '../../../src/d2kern-113c/tables/anim-tbls-113c.ts'
+} from '../../../src/server/tables/anim-tbls-113c.ts'
 import {
   DRLGOUTWILD_GetBridgeCoords113c,
   DRLGOUTWILD_MarkCliffBorderVertices113c,
   DRLGOUTWILD_TestSpawnRiver113c,
   DUNGEON_GameTileToSubtileCoords113c,
-} from '../../../src/d2kern-113c/tables/field-tbls-113c.ts'
+} from '../../../src/server/tables/field-tbls-113c.ts'
 import {
   DATATBLS_GetHirelingTxtRecordFromActAndDifficulty113c,
   DATATBLS_GetHirelingTxtRecordFromClassId113c,
@@ -22,8 +22,8 @@ import {
   DATATBLS_GetSuperUniquesTxtRecord113c,
   DATATBLS_GetSuperUniquesTxtRecordCount113c,
   DATATBLS_GetTreasureClassExRecordFromIdAndLevel113c,
-} from '../../../src/d2kern-113c/tables/monster-tbls-113c.ts'
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/tables/monster-tbls-113c.ts'
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..')
 const FIXTURE_PATH = path.join(REPO_ROOT, 'tests', 'fixtures', 'oracle', 'k1', 'b009-vectors.json')

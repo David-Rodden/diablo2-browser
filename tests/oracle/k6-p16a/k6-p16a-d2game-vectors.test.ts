@@ -2,7 +2,7 @@
  * [K6-P16A] Real-DLL D2Game.dll Parity Vector Suite (13 Target VAs).
  *
  * Replays every real-DLL vector emitted by tools/oracle/k6-p16a/k6-p16a-d2game-emitter.c
- * against the TypeScript v1.13c kernel in src/d2kern-113c/game/*, verifying 100%
+ * against the TypeScript v1.13c kernel in src/server/game/*, verifying 100%
  * bit-exact agreement on return values, Fog.#10024 assertion line numbers, staged arena
  * memory mutations, extra D2Game global ranges, heap allocations, and va-trace-113c hits.
  */
@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers'
 import {
   ACT3Q2_Callback03_LevelChanged113c,
   ACT3Q3_Callback03_LevelChanged113c,
@@ -21,17 +21,17 @@ import {
   PARTY_SendPartyPetsToClient113c,
   PLRINTRO_CleanInvalidMonsterMinions113c,
   PLRINTRO_SendAllPlayerPetsToClient113c,
-} from '../../../src/d2kern-113c/game/a1c-post150-f150-f276-113c'
+} from '../../../src/server/game/a1c-post150-f150-f276-113c'
 import {
   ARENA_ProcessKillScoreUpdate113c,
   SKILLS_ConsumeProgressiveChargesOnHit113c,
   SKILLS_DoUsedSkillAction113c,
   SUNITDMG_ApplyOpenWoundsAndCrushingBlowSideEffects113c,
-} from '../../../src/d2kern-113c/game/a1c-post150-f786-f1040-113c'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+} from '../../../src/server/game/a1c-post150-f786-f1040-113c'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
 type DispatchFn = (m: SparseMemory113c, a: readonly number[]) => unknown

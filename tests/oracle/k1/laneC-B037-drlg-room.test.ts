@@ -15,8 +15,8 @@ import {
   DRLGWARP_GetWarpDstAdjustData113c,
   DRLG_GetAutomapCoordSlotPtr113c,
   SGPT_LVLTYPES_TXT_VA_6FDF141C,
-} from '../../../src/d2kern-113c/common/drlg/drlg-room.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/drlg/drlg-room.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;

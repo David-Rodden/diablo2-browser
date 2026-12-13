@@ -25,29 +25,29 @@ import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
   DATATABLES_OFF_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   STATLIST_CreateEx113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
 import {
   AI_IdleWander113c,
   SUNITDMG_FillDamageValues113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
 import {
   AI_RegeneratingMultiStateMonster_6FCA0450_113c,
   D2GAME_MON_ALIGN_TABLE_PTR_VA_113C,
-} from '../../../src/d2kern-113c/game/k2-w3b8-113c.ts'
+} from '../../../src/server/game/k2-w3b8-113c.ts'
 import {
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   EVENT_GetNextEventFrame113c,
   EVENT_InitTimerQueue113c,
   EVENT_SetEventFull113c,
-} from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/timer-wheel.ts'
 import {
   D2DamageStrc,
   D2DamageStrc_SIZE,
@@ -58,8 +58,8 @@ import {
   D2RoomCollisionGridStrc,
   D2RoomCollisionGridStrc_SIZE,
   D2SkillsTxt_SIZE,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function createKernelMemFixture() {
   const m = new SparseMemory113c()

@@ -8,12 +8,12 @@ import { OnlineSession } from '../../../src/client/session/online-session.ts'
 import {
   SKILLS_GetSkillById113c,
   SKILLS_GetSkillLevel113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/skills.ts'
 import {
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { GAME_GetEffectivePlayerCount113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { GAME_GetEffectivePlayerCount113c } from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   encodeC2sAddSkillPoint,
   encodeC2sChat,
@@ -28,7 +28,7 @@ import {
   readD2sSave113c,
   writeD2sSave113c,
   type D2sItemInput,
-} from '../../../src/server/index.ts'
+} from '../../../src/server-host/index.ts'
 
 describe('[K5] Single-Player .d2s Skills, Hotkeys, playersX & Items Round-Trip Parity', () => {
   it('hydrates all 7 character classes .d2s 30-byte skill sections into SparseMemory113c, streams S2C 0x94 BaseSkillLevels, and exports losslessly', () => {

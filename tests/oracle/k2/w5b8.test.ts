@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items.ts'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts'
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items.ts'
 import {
   QUESTRECORD_AllocRecord113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
-import { TEXT_AllocTextList113c } from '../../../src/d2kern-113c/common/text.ts'
-import * as w5b8Exports from '../../../src/d2kern-113c/game/k2-w5b8-113c.ts'
+} from '../../../src/server/common/quest-record.ts'
+import { TEXT_AllocTextList113c } from '../../../src/server/common/text.ts'
+import * as w5b8Exports from '../../../src/server/game/k2-w5b8-113c.ts'
 import {
   ACT3_AddKurastNpcIntroDialogNodes_6FD055F0_113c,
   ACT3_CainIntroActiveFilter_6FD055C0_113c,
@@ -53,9 +53,9 @@ import {
   ACT3Q7_SyncGameQuest20FromPlayer_6FD03050_113c,
   ACT3Q7_SyncMephistoQuestStateFromPlayer_6FD03120_113c,
   ACT3Q7_SyncPlayerMephistoBitsFromQuest14Callback_6FD03560_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b8-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/k2-w5b8-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 const ITEM_CODES = [
   0x20316671, // 0: 'qf1 '

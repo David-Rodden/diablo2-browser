@@ -20,21 +20,21 @@ import {
   INVENTORY_GetItemCount113c,
   INVENTORY_GetNextItem113c,
   INVENTORY_RemoveItemFromInventory113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   STATLIST_GetStatListFromUnitAndState113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNITS_GetRoom113c, UNITS_GetX113c, UNITS_GetY113c } from '../../../src/d2kern-113c/common/unit.ts'
-import { SUNIT_GetServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/common/statlist.ts'
+import { UNITS_GetRoom113c, UNITS_GetX113c, UNITS_GetY113c } from '../../../src/server/common/unit.ts'
+import { SUNIT_GetServerUnit113c } from '../../../src/server/game/game-strc.ts'
 import {
   PETS_FindPetArgByGuid_6FCB6570_113c,
   PETS_GetFirstPetUnitByType_6FCB6A40_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b5-113c.ts'
-import { PETS_OnPetOrMercKilled_6FCB8120_113c } from '../../../src/d2kern-113c/game/k2-w8b2-113c.ts'
-import { PETS_UnsummonPlayerPetByGuid_6FCB7B50_113c } from '../../../src/d2kern-113c/game/k2-w7b3-113c.ts'
-import { SUNIT_IsDeadOrDying113c, UNITS_ChangeAnimMode113c } from '../../../src/d2kern-113c/game/monster-events.ts'
+} from '../../../src/server/game/k2-w4b5-113c.ts'
+import { PETS_OnPetOrMercKilled_6FCB8120_113c } from '../../../src/server/game/k2-w8b2-113c.ts'
+import { PETS_UnsummonPlayerPetByGuid_6FCB7B50_113c } from '../../../src/server/game/k2-w7b3-113c.ts'
+import { SUNIT_IsDeadOrDying113c, UNITS_ChangeAnimMode113c } from '../../../src/server/game/monster-events.ts'
 import {
   PLAYERSAVE_CORPSE_ERR_113C,
   PLAYERSAVE_IRON_GOLEM_ERR_113C,
@@ -43,9 +43,9 @@ import {
   PLAYERSAVE_LoadHireling_6FD0D960_113c,
   PLAYERSAVE_LoadIronGolem_6FD0D880_113c,
   PLAYERSAVE_MERC_ITEMS_ERR_113C,
-} from '../../../src/d2kern-113c/game/playersave-load-113c.ts'
-import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { DATATBLS_GetHirelingTxtRecordFromIdAndLevel113c } from '../../../src/d2kern-113c/tables/monster-tbls-113c.ts'
+} from '../../../src/server/game/playersave-load-113c.ts'
+import { D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
+import { DATATBLS_GetHirelingTxtRecordFromIdAndLevel113c } from '../../../src/server/tables/monster-tbls-113c.ts'
 import {
   getDefault113cItemDataTables,
   readD2sSave113c,
@@ -59,8 +59,8 @@ import {
   PlayRecorder113c,
   exportPlayRecording113c,
   replayPlayRecording113c,
-} from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { isOracleToolchainAvailable113c } from '../../../tools/oracle/fn-daemon.ts'
 import {

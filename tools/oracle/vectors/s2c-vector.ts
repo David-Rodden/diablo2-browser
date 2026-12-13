@@ -2,7 +2,7 @@ import {
   evaluateS2CVector113c,
   type S2CVectorInput113c,
   type S2CVectorOutput113c,
-} from '../../../src/d2kern-113c/game/k4-s2c-d2tv-evaluators-113c.ts'
+} from '../../../src/server/game/k4-s2c-d2tv-evaluators-113c.ts'
 import {
   type CopyOnWritePageMemory113c,
   createK2DatatblsMemory113c,

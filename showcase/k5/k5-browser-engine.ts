@@ -2,19 +2,19 @@
  * Pure Browser [K5] Live Single-Player `D2gsKernelBridge113c` Loopback Sandbox & PNG Metadata
  * Stripper (`showcase/k5/k5-browser-engine.ts`).
  *
- * Runs genuine `D2gsKernelBridge113c` (`src/server/net/d2gs-kernel-bridge-113c.ts`) +
+ * Runs genuine `D2gsKernelBridge113c` (`src/server-host/d2gs-kernel-bridge-113c.ts`) +
  * `D2gsSession` + `D2gsAdapter` over compressed Fog.#10223 ByteStream directly in the browser,
  * plus pure-TS PNG ancillary chunk stripping (`eXIf`, `c2pa`, `caBX`, `tEXt`, `zTXt`, `iTXt`, `tIME`).
  */
 
-import { STATLIST_GetUnitStat113c } from '../../src/d2kern-113c/common/statlist.ts'
-import { UNITS_GetX113c, UNITS_GetY113c } from '../../src/d2kern-113c/common/unit.ts'
-import { D2UnitStrc } from '../../src/d2kern-113c/mem/layout.generated.ts'
+import { STATLIST_GetUnitStat113c } from '../../src/server/common/statlist.ts'
+import { UNITS_GetX113c, UNITS_GetY113c } from '../../src/server/common/unit.ts'
+import { D2UnitStrc } from '../../src/server/mem/layout.generated.ts'
 import type { ServerEvent } from '../../src/netproto/index.ts'
 import {
   D2GS_KERNEL_FRAME_MS_113C,
   D2gsKernelBridge113c,
-} from '../../src/server/net/d2gs-kernel-bridge-113c.ts'
+} from '../../src/server-host/d2gs-kernel-bridge-113c.ts'
 
 export interface LoopbackPacketEntry {
   readonly dir: 'S2C' | 'WIRE' | 'EV'

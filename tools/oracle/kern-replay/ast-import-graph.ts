@@ -155,12 +155,36 @@ export interface LegacyImportGateReport {
   readonly violations: readonly string[]
 }
 
-const DEFAULT_LEGACY_PREFIXES: readonly string[] = ['src/common/', 'src/server/']
-const DEFAULT_ALLOWED_ROOT_PREFIXES: readonly string[] = [
+/** Retired legacy `src/server/` subpaths (zero overlap with the pure 1.13c kernel now at `src/server/`). */
+export const RETIRED_LEGACY_SERVER_PREFIXES = [
+  'src/server/ai/',
+  'src/server/combat/',
+  'src/server/engine/',
+  'src/server/engine.ts',
+  'src/server/items/',
+  'src/server/loopback-adapter.ts',
+  'src/server/net/aoi.ts',
+  'src/server/net/party.ts',
+  'src/server/net/session.ts',
+  'src/server/net/trade-manager-113c.ts',
+  'src/server/room-host.ts',
+  'src/server/route2/',
+  'src/server/save/',
+  'src/server/scene/',
+  'src/server/skills/',
+  'src/server/world/',
+] as const
+
+const DEFAULT_LEGACY_PREFIXES: readonly string[] = [
+  'src/common/',
   'src/d2kern-113c/',
+  ...RETIRED_LEGACY_SERVER_PREFIXES,
+]
+const DEFAULT_ALLOWED_ROOT_PREFIXES: readonly string[] = [
+  'src/server/',
+  'src/server-host/',
   'src/netproto/',
   'src/common/',
-  'src/server/',
 ]
 const IMPORT_META_LOADER_PROPS = new Set(['glob', 'globEager', 'resolve'])
 const GLOBAL_OBJECT_NAMES = new Set(['globalThis', 'window', 'self', 'global'])
@@ -1710,7 +1734,13 @@ export function evaluateLegacyImportGate(
   const transitiveLegacyTypeOnly = [...graph.typeOnlyReachable].filter(isLegacy).sort()
 
   const nonItemsServerFiles = [...graph.allFiles]
-    .filter((f) => !exemptSet.has(f) && f.startsWith('src/server/') && !f.startsWith('src/server/items/'))
+    .filter(
+      (f) =>
+        !exemptSet.has(f) &&
+        (f.startsWith('src/d2kern-113c/') ||
+          (RETIRED_LEGACY_SERVER_PREFIXES.some((p) => f === p || f.startsWith(p)) &&
+            !f.startsWith('src/server/items/'))),
+    )
     .sort()
 
   const outsideAllowedRoots = [...graph.allFiles]

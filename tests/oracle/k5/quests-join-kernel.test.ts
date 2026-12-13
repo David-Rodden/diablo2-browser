@@ -15,14 +15,14 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts'
 import {
   D2GAME_QUEST_DESCRIPTOR_DATA_VA_113C,
   QUESTS_MarkQuestInactive_6FC54440_113c,
   QUESTS_OnClientJoinGame_6FC55090_113c,
-} from '../../../src/d2kern-113c/game/quests-join-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
-import { D2gsKernelBridge113c } from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
+} from '../../../src/server/game/quests-join-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
+import { D2gsKernelBridge113c } from '../../../src/server-host/d2gs-kernel-bridge-113c.ts'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(__dirname, '../../..')

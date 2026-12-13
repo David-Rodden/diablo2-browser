@@ -35,11 +35,11 @@ import { constants as zlibConstants, gunzipSync } from 'node:zlib'
 import { parseD2CapJsonl } from '../../src/netproto/index.ts'
 
 import { createMapServiceAreaLevelSource } from '../../src/client/map/map-service-area-source.ts'
-import { UNITS_GetX113c, UNITS_GetY113c } from '../../src/d2kern-113c/common/unit.ts'
+import { UNITS_GetX113c, UNITS_GetY113c } from '../../src/server/common/unit.ts'
 import {
   registerFrameDmgObserver113c,
   registerFrameDotObserver113c,
-} from '../../src/d2kern-113c/game/frame-observers-113c.ts'
+} from '../../src/server/game/frame-observers-113c.ts'
 import {
   parsePlayRecordingBundle113c,
   playRecordingBase64ToBytes,
@@ -47,8 +47,8 @@ import {
   sanitizePlayRecordingName113c,
   type LocalKernelD2gsAdapter113c,
   type PlayRecordingBundle113c,
-} from '../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../src/server/world/area-bootstrap.ts'
+} from '../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../lib/node-map-loader.ts'
 import {
   diffFullFrameSnapshot113c,

@@ -104,7 +104,7 @@ export function mountSharedReplayWidget(
 
       <div class="d2ks-panel">
         <div class="d2ks-panel__hdr">
-          <h3 class="d2ks-panel__title">逐通道 strict 校验汇总（原版 1.13c DLL 黄金轨迹 ↔ 纯 TS src/d2kern-113c）</h3>
+          <h3 class="d2ks-panel__title">逐通道 strict 校验汇总（原版 1.13c DLL 黄金轨迹 ↔ 纯 TS src/server）</h3>
           <span class="d2ks-muted d2ks-mono" id="${p}-window-label"></span>
         </div>
         <div class="d2ks-ch-strip" id="${p}-channel-totals"></div>

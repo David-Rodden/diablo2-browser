@@ -3,7 +3,7 @@
 # to produce or verify the [K6-P14] real-DLL D2Game.dll S2C Combat & Monster/AI Closure fixture:
 #   - tests/fixtures/oracle/k6-p14/k6-p14-d2game-vectors.ndjson.gz
 #
-# Covers all 44 net-new un-hit D2Game.dll VAs in src/d2kern-113c/game/k2-real-s2c-combat-113c.ts
+# Covers all 44 net-new un-hit D2Game.dll VAs in src/server/game/k2-real-s2c-combat-113c.ts
 # with >= 3 non-degenerate cases and >= 2 distinct outcome signatures per VA.
 #
 # Usage:

@@ -2,7 +2,7 @@
  * [K6-P12] Real-DLL D2Game.dll Parity Vector Suite (45 VAs).
  *
  * Replays every real-DLL vector emitted by tools/oracle/k6-p12/k6-p12-d2game-emitter.c
- * against the TypeScript v1.13c kernel in src/d2kern-113c/game/*, verifying 100%
+ * against the TypeScript v1.13c kernel in src/server/game/*, verifying 100%
  * bit-exact agreement on return values, Fog.#10024 assertion line numbers, staged arena
  * memory mutations, extra D2Game global ranges, heap allocations, and va-trace-113c hits.
  */
@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers'
 import {
   ACT1Q1_Callback03_LevelChanged113c,
   ACT1Q2_Callback03_LevelChanged113c,
@@ -27,8 +27,8 @@ import {
   MONSTER_PackPresetSaveData113c,
   SUNIT_ClearUnitInventoryItems113c,
   SUNIT_UnlinkFromRoomUpdateList113c,
-} from '../../../src/d2kern-113c/game/a1c-post150-f150-f276-113c'
-import { QUESTS_OnMonsterKill113c } from '../../../src/d2kern-113c/game/a1c-post150-f786-f1040-113c'
+} from '../../../src/server/game/a1c-post150-f150-f276-113c'
+import { QUESTS_OnMonsterKill113c } from '../../../src/server/game/a1c-post150-f786-f1040-113c'
 import {
   EVENT_ExecuteItemEvents113c,
   EVENT_ExecuteMissileEvents113c,
@@ -38,10 +38,10 @@ import {
   OBJECT_CheckRespawnOrPortalInRoom113c,
   OBJECT_SetAnimMode2Wrapper113c,
   QUEST_Act1TownPortalUpdateState113c,
-} from '../../../src/d2kern-113c/game/boot-init-gap-a-113c'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
-import { PLAYER_ConsumeStackableWeaponQuantity_6FC98DD0_113c } from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c'
-import { ACT2Q4_JerhynPalaceNpcAiOverride_6FCE8990_113c } from '../../../src/d2kern-113c/game/k2-w11b1-113c'
+} from '../../../src/server/game/boot-init-gap-a-113c'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
+import { PLAYER_ConsumeStackableWeaponQuantity_6FC98DD0_113c } from '../../../src/server/game/k2-real-s2c-combat-113c'
+import { ACT2Q4_JerhynPalaceNpcAiOverride_6FCE8990_113c } from '../../../src/server/game/k2-w11b1-113c'
 import {
   C2S_Packet49_WaypointInteract_6FCF0D30_113c,
   QUESTS_FindAndDeletePlayerQuestItemByCode_6FC566A0_113c,
@@ -51,23 +51,23 @@ import {
   SKILLS_SrvDo_SummonDruidSpirit_6FC66720_113c,
   SKILLS_SrvDo_SummonPetAtTarget_6FC66560_113c,
   SKILLS_SrvDo_SummonVineOrCreeper_6FC668A0_113c,
-} from '../../../src/d2kern-113c/game/k2-w14b1-113c'
-import { ITEMS_CreateGoldPileInRoomAtCoords_6FC320E0_113c } from '../../../src/d2kern-113c/game/k2-w3b1-113c'
-import { ITEMS_SaveItemToNodeAndFree_6FC403D0_113c } from '../../../src/d2kern-113c/game/k2-w3b2-113c'
-import { ACT1_IntroCainActivate_6FC824D0_113c } from '../../../src/d2kern-113c/game/k2-w3b6-113c'
-import { MONUMOD_SpectralHitMissileDamage_6FC43650_113c } from '../../../src/d2kern-113c/game/k2-w4b3-113c'
-import { HIRELING_LevelUpHirelingAndSyncSkills_6FC68BA0_113c } from '../../../src/d2kern-113c/game/k2-w5b6-113c'
-import { AI_ThinkAct2SewerTownNpc_6FC3B950_113c } from '../../../src/d2kern-113c/game/k2-w6b3-113c'
-import { ITEMS_EquipMercBodyLocFromPlayerCursor_6FCEFBC0_113c } from '../../../src/d2kern-113c/game/k2-w8b3-113c'
+} from '../../../src/server/game/k2-w14b1-113c'
+import { ITEMS_CreateGoldPileInRoomAtCoords_6FC320E0_113c } from '../../../src/server/game/k2-w3b1-113c'
+import { ITEMS_SaveItemToNodeAndFree_6FC403D0_113c } from '../../../src/server/game/k2-w3b2-113c'
+import { ACT1_IntroCainActivate_6FC824D0_113c } from '../../../src/server/game/k2-w3b6-113c'
+import { MONUMOD_SpectralHitMissileDamage_6FC43650_113c } from '../../../src/server/game/k2-w4b3-113c'
+import { HIRELING_LevelUpHirelingAndSyncSkills_6FC68BA0_113c } from '../../../src/server/game/k2-w5b6-113c'
+import { AI_ThinkAct2SewerTownNpc_6FC3B950_113c } from '../../../src/server/game/k2-w6b3-113c'
+import { ITEMS_EquipMercBodyLocFromPlayerCursor_6FCEFBC0_113c } from '../../../src/server/game/k2-w8b3-113c'
 import {
   PLAYER_Event11_PeriodicTick113c,
   PLAYER_Event3_RegenTick113c,
   PLAYER_UpdateHpRegen113c,
   SUNIT_ScheduleModeAnimEvents113c,
-} from '../../../src/d2kern-113c/game/replay-kernel-113c'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+} from '../../../src/server/game/replay-kernel-113c'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
 type DispatchFn = (m: SparseMemory113c, a: readonly number[]) => unknown

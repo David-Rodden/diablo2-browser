@@ -3,11 +3,11 @@ import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
   DATATABLES_OFF_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { INVENTORY_AllocInventory113c } from '../../../src/d2kern-113c/common/inventory.ts'
-import { STATLIST_CreateEx113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import { ACT2Q6_OperateHoradricOrificeObject_6FCE6240_113c } from '../../../src/d2kern-113c/game/k2-w5b5-113c.ts'
+} from '../../../src/server/common/inline-helpers.ts'
+import { INVENTORY_AllocInventory113c } from '../../../src/server/common/inventory.ts'
+import { STATLIST_CreateEx113c } from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { ACT2Q6_OperateHoradricOrificeObject_6FCE6240_113c } from '../../../src/server/game/k2-w5b5-113c.ts'
 import {
   ACT1Q4_OnCainModeOrInteract_6FC88150_113c,
   ACT1Q4_StepCainObjectAnimAndReschedule_6FC88F00_113c,
@@ -54,17 +54,17 @@ import {
   QUESTS_AllocBitBufferPair_6FC89360_113c,
   QUESTS_FreeBitBufferPair_6FC892D0_113c,
   SKILLS_CalcUnitSkillToHit_6FC89B00_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b7-113c.ts'
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/k2-w3b7-113c.ts'
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2ItemsTxt_SIZE,
   D2ItemStatCostTxt_SIZE,
   D2LevelsTxt_SIZE,
   D2MonStats2Txt_SIZE,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/d2kern-113c/tables/item-tbls-113c.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/server/tables/item-tbls-113c.ts'
 
 function createW3B7TestWorld() {
   const m = new SparseMemory113c()

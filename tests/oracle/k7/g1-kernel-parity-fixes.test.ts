@@ -20,26 +20,26 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { SKILLS_GetParam3113c, SKILLS_SetParam3113c } from '../../../src/d2kern-113c/common/skills.ts'
+import { SKILLS_GetParam3113c, SKILLS_SetParam3113c } from '../../../src/server/common/skills.ts'
 import {
   AIGENERAL_InitBossGroup113c,
   AIGENERAL_LinkMinionToLeader113c,
-} from '../../../src/d2kern-113c/game/ai-fallen-113c.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/game/ai-fallen-113c.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
 import {
   MONSTER_SetDeathPathAndAnim113c,
   MONSTER_StartDeath113c,
   promotePackLeaderOnDeath113c,
   type MonsterSliceWorldLike113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
-import { D2AiGeneralStrc, D2MonsterDataStrc, D2SkillStrc, D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { D2AiGeneralStrc, D2MonsterDataStrc, D2SkillStrc, D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2gsKernelBridge113c,
   LocalKernelD2gsAdapter113c,
-} from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { readPlayerInventoryItems } from '../../../tools/oracle/bot/kernel-observer.ts'
 import { compareOracleWithRecording } from '../../../tools/oracle/import-play-recording.ts'
@@ -75,7 +75,7 @@ describe('[#2060] G1 kernel & oracle parity regressions', () => {
     expect(SKILLS_GetParam3113c(m, pSkill)).toBe(0x42)
 
     const src = readFileSync(
-      resolve(REPO_ROOT, 'src/d2kern-113c/game/k2-w7b1-113c.ts'),
+      resolve(REPO_ROOT, 'src/server/game/k2-w7b1-113c.ts'),
       'utf8',
     )
     const idx62 = src.indexOf('export function SKILLS_SrvDo062_')

@@ -2,10 +2,10 @@
  * Diablo II v1.13c `D2Game.dll` Binary Disassembly Verification Suite (Wave 12: +141 VAs).
  *
  * Audits and verifies 141 eligible `D2Game.dll` (`0x6FC20000`) closure functions across 4 shards:
- * - `k2w3-b7` (`src/d2kern-113c/game/k2-w3b7-113c.ts`, 36 eligible; 3 `indirectUnknown` kept `ported`)
- * - `k2w7-b1` (`src/d2kern-113c/game/k2-w7b1-113c.ts`, 35 eligible; 2 `indirectUnknown` kept `ported`)
- * - `k2w4-b5` (`src/d2kern-113c/game/k2-w4b5-113c.ts`, 35 eligible; 3 `indirectUnknown` kept `ported`)
- * - `k2w5-b3` (`src/d2kern-113c/game/k2-w5b3-113c.ts`, 35 eligible; 3 `indirectUnknown` kept `ported`)
+ * - `k2w3-b7` (`src/server/game/k2-w3b7-113c.ts`, 36 eligible; 3 `indirectUnknown` kept `ported`)
+ * - `k2w7-b1` (`src/server/game/k2-w7b1-113c.ts`, 35 eligible; 2 `indirectUnknown` kept `ported`)
+ * - `k2w4-b5` (`src/server/game/k2-w4b5-113c.ts`, 35 eligible; 3 `indirectUnknown` kept `ported`)
+ * - `k2w5-b3` (`src/server/game/k2-w5b3-113c.ts`, 35 eligible; 3 `indirectUnknown` kept `ported`)
  *
  * Enforces:
  * 1. Exact PE32 `.text` machine-code leading/trailing opcodes, function sizes, manifest promotion,
@@ -25,15 +25,15 @@ import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
   DATATABLES_OFF_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   D2COMMON_ITEMS_TXT_COUNT_VA_113C,
   D2COMMON_ITEMS_TXT_PTR_VA_113C,
   INVENTORY_AllocInventory113c,
   ITEMS_TXT_STRIDE_113C,
-} from '../../../src/d2kern-113c/common/inventory.ts'
-import { PATH_SetTargetUnit113c } from '../../../src/d2kern-113c/common/path.ts'
-import { SGPT_EXPERIENCE_TXT_PTR_VA_113C } from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/inventory.ts'
+import { PATH_SetTargetUnit113c } from '../../../src/server/common/path.ts'
+import { SGPT_EXPERIENCE_TXT_PTR_VA_113C } from '../../../src/server/common/skills.ts'
 import {
   STATES_CheckState113c,
   STATES_ToggleGfxStateFlag113c,
@@ -44,8 +44,8 @@ import {
   STATLIST_SetStat113c,
   STATLIST_SetState113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
 import {
   ACT1Q4_OnCainModeOrInteract_6FC88150_113c,
   ACT1Q4_StepCainObjectAnimAndReschedule_6FC88F00_113c,
@@ -83,7 +83,7 @@ import {
   PLAYER_FreePlayerDataField5CList_6FC900C0_113c,
   QUESTS_FreeBitBufferPair_6FC892D0_113c,
   SKILLS_CalcUnitSkillToHit_6FC89B00_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b7-113c.ts'
+} from '../../../src/server/game/k2-w3b7-113c.ts'
 import {
   AI_Think_Overlord_6FC37CB0_113c,
   ITEMS_DuplicateItemWithSocketFillers_6FC307E0_113c,
@@ -120,7 +120,7 @@ import {
   SKILLS_SrvDo063_RangedMultiShotAtTrackedPetTargets_6FC6DCD0_113c,
   SKILLS_SrvDo070_NecromancerWeakenOrDecrepify_6FC71A90_113c,
   SKILLS_StartOrUpdateDelayedChannelSkillState_6FC643F0_113c,
-} from '../../../src/d2kern-113c/game/k2-w7b1-113c.ts'
+} from '../../../src/server/game/k2-w7b1-113c.ts'
 import {
   AURAS_ApplyPulseBuffAndDamageCallback_6FCBA7C0_113c,
   AURAS_ApplyUndeadPulseBuffAndDamageCallback_6FCBA630_113c,
@@ -157,7 +157,7 @@ import {
   SKILLS_SrvDo_SpawnChargedNovaOnTarget_6FCB5040_113c,
   SKILLS_TryRedeemCorpseHealLifeAndMana_6FCB8490_113c,
   STATES_RemoveFreezeOrShatterStateCallback_6FCB85D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b5-113c.ts'
+} from '../../../src/server/game/k2-w4b5-113c.ts'
 import {
   ACT4Q1_PropagateQuestFailureToSubParty_6FCDA180_113c,
   ACT4Q3_CompleteQuestIfPlayerInAct4_6FCDA010_113c,
@@ -194,14 +194,14 @@ import {
   SKILLS_SrvDoInfernoChannelTick_6FCD6840_113c,
   SUNITDMG_ProcHitMonsterFleeOrTaunt_6FCCF2E0_113c,
   SUNITDMG_ProcHitOpenWounds_6FCCD410_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b3-113c.ts'
-import { SUNITDMG_AllocCombat113c } from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
+} from '../../../src/server/game/k2-w5b3-113c.ts'
+import { SUNITDMG_AllocCombat113c } from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2DynamicPathStrc,
   D2InventoryStrc,
@@ -214,18 +214,18 @@ import {
   D2SkillListStrc,
   D2SkillStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   beginFrameS2CTrace113c,
   endFrameS2CTrace113c,
-} from '../../../src/d2kern-113c/net/packet-sink.ts'
+} from '../../../src/server/net/packet-sink.ts'
 import {
   SGPT_ITEMS_TXT_COUNT_VA,
   SGPT_ITEMS_TXT_PTR_VA,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
-import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/d2kern-113c/tables/item-tbls-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
+import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/server/tables/item-tbls-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)

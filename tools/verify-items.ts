@@ -29,7 +29,7 @@ import {
   mergeAutoTreasureClasses,
   AUTO_TC_SERIES,
   AUTO_TC_TOTAL_NODES,
-} from '../src/server/items/auto-tc.ts'
+} from '../src/common/items/auto-tc.ts'
 import { loadUniqueItems } from '../src/common/items/unique-items.ts'
 import { loadSetData } from '../src/common/items/set-items.ts'
 import { loadRunewords } from '../src/common/items/runeword.ts'

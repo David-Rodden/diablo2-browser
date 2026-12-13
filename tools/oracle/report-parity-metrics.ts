@@ -109,8 +109,25 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, '../..')
 
 export const DEFAULT_COVERAGE_DOC_PATH = join(REPO_ROOT, 'docs/oracle/coverage.md')
+export const DEFAULT_SCENARIO_UNREACHED_PATH = join(
+  REPO_ROOT,
+  'docs/oracle/k6-coverage/scenario-unreached.json',
+)
 export const K7_METRICS_START_MARKER = '<!-- K7-METRICS:START -->'
 export const K7_METRICS_END_MARKER = '<!-- K7-METRICS:END -->'
+
+/** Read live `spReachableCount` from `docs/oracle/k6-coverage/scenario-unreached.json`. */
+export function readScenarioUnreachedSpReachableCount(
+  filePath = DEFAULT_SCENARIO_UNREACHED_PATH,
+): number {
+  const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as {
+    readonly spReachableCount?: unknown
+  }
+  if (typeof parsed.spReachableCount !== 'number' || !Number.isFinite(parsed.spReachableCount)) {
+    throw new Error(`Malformed spReachableCount in ${filePath}`)
+  }
+  return parsed.spReachableCount
+}
 
 /** First DLL frame of the strict lockstep window (matches `PLAY_RECORDING_FIRST_LOCKSTEP_FRAME`). */
 export const PARITY_METRICS_FIRST_FRAME = 3
@@ -170,6 +187,192 @@ export const REACHABLE_EXPANSION_SUMMON_CLASS_IDS = [
 export const REACHABLE_EXPANSION_MONAI_IDS = [
   101, 102, 104, 105, 106, 107, 108, 109, 110, 111, 112,
 ] as const
+
+export interface DeprecatedMonsterGroup113c {
+  readonly key: string
+  readonly label: string
+  readonly ids: readonly number[]
+  readonly proof: string
+}
+
+/**
+ * Exhaustively verified deprecated / cut / client-only / structurally unreachable `MonStats.txt`
+ * non-NPC rows (`enabled = 1 && npc = 0`, 112 of 644 total):
+ * - Groups `D1..G` (93): 0 references in `Levels.txt` (`mon/nmon/umon/cmon/smon`),
+ *   `SuperUniques.txt`, `Skills.txt` (`summon`), `Hireling.txt`, item `reanimate`, all `2,077`
+ *   unique DS1 files, and `D2Game.dll` direct-constant spawn sites
+ *   (`kb/monsters/d2game-deprecated-unreachable-monsters-113c.md`).
+ * - Group `C_client_only_critters` (14, `#2124`): ambient critters (`AI = Idle`); `Levels.bin`
+ *   `cmon1..4` (`+0xCC..+0xD2`) is read exclusively by `D2Client:0x6FAC8370` (0 of 16 `D2Game.dll`
+ *   `#10014` callers access `+0xCC..+0xE3`), `D2Game:0x6FC66FC0` unconditionally rejects
+ *   `MonStats2 bit 0x0D` (`critter = 1`, blocking all 22 DS1 placements of `149:chicken`), and
+ *   `157/158/227/320` have 0 DS1 placements and 0 `D2Game.dll` spawn sites
+ *   (`kb/monsters/d2game-client-only-critters-113c.md`).
+ * - Group `H_unreachable_dynamic_transforms` (4, `#2122`, `467, 551, 553, 566`): 0 `Levels.txt` /
+ *   `SuperUniques.txt` / `Hireling.txt` / DS1 placements; `566:baaltentacle5` bounded out by
+ *   `D2Common.#10751` (`0x6FD6AA00`) arg6 `nDiff in {0,1,2}` (`max 565`, all 4 `D2Game` callers
+ *   verified); `467:suicideminion7` sole morph `0x6FC2D850` requires `459:minion7` (only `L129`,
+ *   `MonLvl1Ex = 40`, no Overseer/Nihlathak overlap; Revive/Confuse/Attract closed by
+ *   `0x6FC38079` `align == 2` skip, `0x6FC35C99 -> D2Common.#10666 0x6FDD4D30`, and Nihlathak
+ *   `boss = 1` `#11085`); `551:painworm1` (sole `Skills[300].summon` / `0x6FC42B34 push 0x227`) &
+ *   `553:painworm3` unreachable via `D2Common.#10581` (`0x6FD6A770`, difficulty-independent
+ *   `Levels.bin[+0x16] = MonLvl1Ex + 1`: 0/136 levels have `35`, Defiler levels `L123/124/128/130`
+ *   yield `552/554/555`; cross-level closed by `#11085`, `0x6FC2C15A`, and death state `0x68`
+ *   `corpse_nodraw` rejected by `#10444`)
+ *   (`kb/monsters/d2game-unreachable-dynamic-monsters-467-551-553-566-113c.md`).
+ * - Group `I_disabled_ds1_preset_flag1` (1, `#2123`, `574:worldstoneeffect`): sole placement
+ *   across all `2,077` DS1 files (`wstone01.ds1 (137,135)`) bakes `dwFlags = 1` ->
+ *   `D2Common:0x6FD5B9FF` ORs into `pPreset+0x1C` -> `0x6FD59F00` copies verbatim (0 clear sites)
+ *   -> `D2Game:0x6FD0147C`/`0x6FD0153C` unconditionally skip bit 0
+ *   (`kb/monsters/d2game-unreachable-presets-537-539-574-113c.md`).
+ *
+ * Listed separately and excluded from the headline effective Tier 2 percentage (`644 - 112 = 532`).
+ * All `#2122`, `#2123`, and `#2124` non-NPC monster classes are now closed (`532 / 532 = 100.00%`).
+ */
+export const DEPRECATED_NON_NPC_MONSTER_GROUPS_113C: readonly DeprecatedMonsterGroup113c[] = [
+  {
+    key: 'D1_unplaced_secondary',
+    label: 'D1. 未摆放次级实体（`#2109` 全量 2,077 DS1 = 0）',
+    ids: [321, 354, 358, 484, 485, 486, 487, 488, 489, 490, 491, 523, 535, 536],
+    proof: 'kb/monsters/d2game-secondary-entities-reachability-113c.md',
+  },
+  {
+    key: 'D2_unspawnable_expansion_summons',
+    label: 'D2. 不可生成资料片召唤行',
+    ids: [414, 429, 430, 431],
+    proof: 'kb/monsters/d2game-expansion-summons-414-429-431-113c.md',
+  },
+  {
+    key: 'E_cut_special_families',
+    label: 'E. 零引用废弃特殊怪物族（Gorgon/MaggotQueen2..5/QuillBear/Turret/Catapult4 等）',
+    ids: [
+      34, 35, 36, 37, 285, 286, 287, 288, 313, 314, 315, 316, 317, 332, 348, 349, 350, 355, 500,
+      519, 560, 572, 573,
+    ],
+    proof: 'kb/monsters/d2game-deprecated-unreachable-monsters-113c.md',
+  },
+  {
+    key: 'F_unpooled_classic_lod_variants',
+    label: 'F. 未入 `Levels.txt` 刷怪池的经典 / LoD 备用色板变体',
+    ids: [
+      33, 49, 67, 73, 76, 89, 116, 119, 121, 123, 130, 145, 168, 169, 209, 212, 213, 241, 274, 275,
+      278, 282, 375, 379, 380, 396, 400, 444, 445, 448, 460, 468, 474, 477, 504, 505, 550,
+    ],
+    proof: 'kb/monsters/d2game-deprecated-unreachable-monsters-113c.md',
+  },
+  {
+    key: 'G_unpooled_act5_guest_variants',
+    label: 'G. 未入 `Levels.txt` `nmon` 的 Act 5 客串怪备用变体',
+    ids: [577, 581, 582, 583, 584, 585, 591, 592, 593, 599, 601, 604, 627, 657, 663],
+    proof: 'kb/monsters/d2game-deprecated-unreachable-monsters-113c.md',
+  },
+  {
+    key: 'C_client_only_critters',
+    label: 'C. 客户端环境小动物 / 零引用小动物（`#2124`；`cmon` 仅 `D2Client` 读取，`bit0D` 服务端拒绝）',
+    ids: [149, 151, 157, 158, 159, 227, 268, 269, 283, 318, 319, 320, 339, 556],
+    proof: 'kb/monsters/d2game-client-only-critters-113c.md',
+  },
+  {
+    key: 'H_unreachable_dynamic_transforms',
+    label: 'H. 不可达动态派生变体（`#2122`；`nDiff` 上界 / `align==2` 禁鞭 / `MonLvl1Ex+1` 断档）',
+    ids: [467, 551, 553, 566],
+    proof: 'kb/monsters/d2game-unreachable-dynamic-monsters-467-551-553-566-113c.md',
+  },
+  {
+    key: 'I_disabled_ds1_preset_flag1',
+    label: 'I. DS1 `dwFlags=1` 永久禁用预设（`#2123`；`0x6FD5B9FF -> 0x6FD0153C` 跳过）',
+    ids: [574],
+    proof: 'kb/monsters/d2game-unreachable-presets-537-539-574-113c.md',
+  },
+] as const
+
+const TRACKED_OPEN_MONSTER_ISSUE_BUCKETS_113C = [
+  {
+    issue: '#2122',
+    label: '#2122 A 类',
+    ids: new Set<number>([180, 183, 465, 467, 551, 553, 564, 565, 566, 680, 681]),
+  },
+  {
+    issue: '#2123',
+    label: '#2123 B 类',
+    ids: new Set<number>([234, 392, 393, 574]),
+  },
+] as const
+
+function formatActiveMissingMonsterSummary(missingIds: readonly number[]): {
+  readonly consoleText: string
+  readonly tableCellNote: string
+  readonly auditTotalNote: string
+  readonly bulletHeader: string
+} {
+  if (missingIds.length === 0) {
+    return {
+      consoleText: '0 active uncovered (#2122/#2123/#2124 closed)',
+      tableCellNote: '活跃未覆盖 0（#2122/#2123/#2124 全部闭环）',
+      auditTotalNote: '活跃未覆盖 0（#2122/#2123/#2124 全部闭环）',
+      bulletHeader: '0 类，#2122/#2123/#2124 全部闭环',
+    }
+  }
+  const activeIssues: string[] = []
+  const breakdown: string[] = []
+  let accounted = 0
+  for (const bucket of TRACKED_OPEN_MONSTER_ISSUE_BUCKETS_113C) {
+    const count = missingIds.filter((id) => bucket.ids.has(id)).length
+    if (count > 0) {
+      activeIssues.push(bucket.issue)
+      breakdown.push(`${bucket.label} ${String(count)}`)
+      accounted += count
+    }
+  }
+  const other = missingIds.length - accounted
+  if (other > 0) {
+    breakdown.push(`其余 ${String(other)}`)
+  }
+  const issueRef = activeIssues.join('/')
+  return {
+    consoleText: `${String(missingIds.length)} active uncovered${issueRef ? `: ${issueRef}` : ''}`,
+    tableCellNote: `剩余 ${fmtInt(missingIds.length)}${issueRef ? ` 见 ${issueRef}` : ''}`,
+    auditTotalNote: `未覆盖 ${fmtInt(missingIds.length)}${breakdown.length > 0 ? `：${breakdown.join(' / ')}` : ''}`,
+    bulletHeader: `${String(missingIds.length)} 类${issueRef ? `，见 ${issueRef}` : ''}`,
+  }
+}
+
+export const DEPRECATED_NON_NPC_MONSTER_CLASS_IDS_113C: readonly number[] = [
+  ...new Set(DEPRECATED_NON_NPC_MONSTER_GROUPS_113C.flatMap((g) => g.ids)),
+].sort((a, b) => a - b)
+
+/**
+ * Unplaced / cut / parse-time-remapped `enabled = 1 && npc = 1` rows (`0` `D2Game.dll` spawn sites):
+ * - `185, 270, 272, 377, 378` (5): `0` placements across all `2,077` unique DS1 files (`270:rogue2`
+ *   & `272:rogue3` are the sole referencers of `MonAI 60:GoodNpcRanged` & `62:TownRogue`;
+ *   `kb/monsters/d2game-deprecated-unreachable-monsters-113c.md`).
+ * - `537, 538, 539` (3, `#2125`, `ancientstatue1..3`): sole placements in `MtnTop.ds1` (`id=24..26`,
+ *   `act0=4`) are unconditionally remapped to `UNIT_OBJECT 476..474` (`0x3F5 - edi`) by
+ *   `D2Common:0x6FD5B947..0x6FD5B96B` at DS1 parse time; sole referencers of `MonAI 132:AncientStatue`
+ *   (`kb/monsters/d2game-unreachable-presets-537-539-574-113c.md`).
+ */
+export const DEPRECATED_NPC_MONSTER_CLASS_IDS_113C = [
+  185, 270, 272, 377, 378, 537, 538, 539,
+] as const
+
+/**
+ * Expected deprecated / unreachable `MonAI.txt` rows (8 of 144 enabled-referenced rows) whose every
+ * referencing `MonStats.txt` row belongs to the excluded sets above. Effective `MonAI` denominator:
+ * `136` (non-NPC: `128`, since `32:Npc` is referenced only by covered town NPCs once `535/536` are
+ * excluded, and `132:AncientStatue` is referenced solely by excluded NPC rows `537..539`).
+ */
+export const DEPRECATED_MONAI_IDS_113C = [60, 62, 75, 82, 87, 88, 103, 132] as const
+
+const DEPRECATED_NON_NPC_MONSTER_ID_SET: ReadonlySet<number> = new Set(
+  DEPRECATED_NON_NPC_MONSTER_CLASS_IDS_113C,
+)
+const DEPRECATED_NPC_MONSTER_ID_SET: ReadonlySet<number> = new Set(
+  DEPRECATED_NPC_MONSTER_CLASS_IDS_113C,
+)
+const ALL_DEPRECATED_MONSTER_ID_SET: ReadonlySet<number> = new Set([
+  ...DEPRECATED_NON_NPC_MONSTER_CLASS_IDS_113C,
+  ...DEPRECATED_NPC_MONSTER_CLASS_IDS_113C,
+])
 
 interface SkillSelectabilitySummary {
   readonly classicSelectableCount: number
@@ -279,12 +482,88 @@ export const MULTIPLAYER_ONLY_S2C_OPCODES_113C: readonly number[] = [
   0x10, 0x5c, 0x78, 0x79, 0x8b, 0x8c, 0x90, 0x92,
 ] as const
 
+/**
+ * Disassembly-proven excluded functional C2S or F3+ S2C opcode group (`SPEC.md` §3.1.B).
+ * Raw denominators (`82` C2S, `122` S2C, `114` SP S2C) remain completely untouched; effective
+ * metrics are computed strictly by set intersection against `BASE \ EXCLUDED` (never >100%).
+ */
+export interface ExcludedOpcodeGroup113c {
+  readonly key: string
+  readonly category:
+    | 'constant_error_stub'
+    | 'strictly_unreachable'
+    | 'special_config'
+    | 'out_of_window'
+  readonly label: string
+  readonly opcodes: readonly number[]
+  readonly proof: string
+  readonly probeFixture?: string
+}
+
+/**
+ * Functional C2S opcodes in `FUNCTIONAL_C2S_OPCODES_113C` (`82`) excluded from the effective
+ * accepted (`rc === 0`) denominator (`82 - 1 = 81`; SP `80 - 1 = 79`), with fail-closed
+ * regression enforcement in `checkK7BaselineFloors`.
+ */
+export const EXCLUDED_C2S_OPCODE_GROUPS_113C: readonly ExcludedOpcodeGroup113c[] = [
+  {
+    key: 'c2s_constant_error_stub',
+    category: 'constant_error_stub',
+    label: '恒返回错误码桩处理器（`0x6FCED4F0` 恒返 `3`/非零，不可能 `rc===0`）',
+    opcodes: [0x22],
+    proof: 'kb/network/d2game-unreachable-and-oow-protocol-opcodes-113c.md',
+  },
+] as const
+
+export const EXCLUDED_C2S_OPCODES_113C: readonly number[] = [
+  ...new Set(EXCLUDED_C2S_OPCODE_GROUPS_113C.flatMap((g) => g.opcodes)),
+].sort((a, b) => a - b)
+
+/**
+ * Reachable S2C opcodes in `REACHABLE_S2C_OPCODES_113C` (`122`; SP `114`) excluded from the
+ * default-config F3+ lockstep effective denominator (`122 - 4 = 118`; SP `114 - 4 = 110`).
+ * Zero strictly-unreachable S2C opcodes remain: `S2C 0x6A` (`NPCAction`) is live-covered in
+ * `k9-t2-s2c-0x6a-block-target` via `D2Common.#11129` + Phase-1 missile block + Phase-2 Taunt.
+ * MP-only `S2C 0x10` and `0x5C` stay out of SP scope via `MULTIPLAYER_ONLY_S2C_OPCODES_113C`
+ * and remain open in the combined `118` effective denominator.
+ */
+export const EXCLUDED_S2C_F3_OPCODE_GROUPS_113C: readonly ExcludedOpcodeGroup113c[] = [
+  {
+    key: 's2c_special_config_probed',
+    category: 'special_config',
+    label: '非默认注册表开关（`PlayerPos=1`，已由真实 DLL 探针验证）',
+    opcodes: [0x16],
+    proof: 'kb/network/d2game-unreachable-and-oow-protocol-opcodes-113c.md',
+    probeFixture: 'tests/fixtures/oracle/play/probes/playerpos-town-walk.dll-trace.ndjson.gz',
+  },
+  {
+    key: 's2c_out_of_f3_window',
+    category: 'out_of_window',
+    label: '单人 F3+ 锁步窗外（`0xAF` D2Net 握手前、`0x7B` F2 加入突发、`0x06` 断连销毁）',
+    opcodes: [0x06, 0x7b, 0xaf],
+    proof: 'kb/network/d2game-unreachable-and-oow-protocol-opcodes-113c.md',
+  },
+] as const
+
+export const EXCLUDED_S2C_F3_OPCODES_113C: readonly number[] = [
+  ...new Set(EXCLUDED_S2C_F3_OPCODE_GROUPS_113C.flatMap((g) => g.opcodes)),
+].sort((a, b) => a - b)
+
 const FUNCTIONAL_C2S_OPCODE_SET = new Set<number>(FUNCTIONAL_C2S_OPCODES_113C)
 const MULTIPLAYER_ONLY_C2S_SET = new Set<number>(MULTIPLAYER_ONLY_C2S_OPCODES_113C)
 const SINGLE_PLAYER_C2S_OPCODES_113C = FUNCTIONAL_C2S_OPCODES_113C.filter(
   (op) => !MULTIPLAYER_ONLY_C2S_SET.has(op),
 )
 const SINGLE_PLAYER_C2S_SET = new Set<number>(SINGLE_PLAYER_C2S_OPCODES_113C)
+const EXCLUDED_C2S_OPCODE_SET = new Set<number>(EXCLUDED_C2S_OPCODES_113C)
+const EFFECTIVE_C2S_OPCODES_113C = FUNCTIONAL_C2S_OPCODES_113C.filter(
+  (op) => !EXCLUDED_C2S_OPCODE_SET.has(op),
+)
+const EFFECTIVE_C2S_OPCODE_SET = new Set<number>(EFFECTIVE_C2S_OPCODES_113C)
+const EFFECTIVE_SINGLE_PLAYER_C2S_OPCODES_113C = SINGLE_PLAYER_C2S_OPCODES_113C.filter(
+  (op) => !EXCLUDED_C2S_OPCODE_SET.has(op),
+)
+const EFFECTIVE_SINGLE_PLAYER_C2S_SET = new Set<number>(EFFECTIVE_SINGLE_PLAYER_C2S_OPCODES_113C)
 
 const REACHABLE_S2C_OPCODE_SET = new Set<number>(REACHABLE_S2C_OPCODES_113C)
 const MULTIPLAYER_ONLY_S2C_SET = new Set<number>(MULTIPLAYER_ONLY_S2C_OPCODES_113C)
@@ -292,6 +571,22 @@ const SINGLE_PLAYER_S2C_OPCODES_113C = REACHABLE_S2C_OPCODES_113C.filter(
   (op) => !MULTIPLAYER_ONLY_S2C_SET.has(op),
 )
 const SINGLE_PLAYER_S2C_SET = new Set<number>(SINGLE_PLAYER_S2C_OPCODES_113C)
+const EXCLUDED_S2C_F3_OPCODE_SET = new Set<number>(EXCLUDED_S2C_F3_OPCODES_113C)
+const S2C_STRICTLY_UNREACHABLE_OR_SPECIAL_SET = new Set<number>(
+  EXCLUDED_S2C_F3_OPCODE_GROUPS_113C.filter(
+    (g) => g.category === 'strictly_unreachable' || g.category === 'special_config',
+  ).flatMap((g) => g.opcodes),
+)
+const EFFECTIVE_S2C_F3_OPCODES_113C = REACHABLE_S2C_OPCODES_113C.filter(
+  (op) => !EXCLUDED_S2C_F3_OPCODE_SET.has(op),
+)
+const EFFECTIVE_S2C_F3_OPCODE_SET = new Set<number>(EFFECTIVE_S2C_F3_OPCODES_113C)
+const EFFECTIVE_SINGLE_PLAYER_S2C_F3_OPCODES_113C = SINGLE_PLAYER_S2C_OPCODES_113C.filter(
+  (op) => !EXCLUDED_S2C_F3_OPCODE_SET.has(op),
+)
+const EFFECTIVE_SINGLE_PLAYER_S2C_F3_SET = new Set<number>(
+  EFFECTIVE_SINGLE_PLAYER_S2C_F3_OPCODES_113C,
+)
 
 // ============================================================================
 // S2C Quest & Skill Packet Parsers (1.13c Wire Ground Truth)
@@ -2136,7 +2431,7 @@ export interface QuestMilestoneMaskSource {
   readonly note: string
 }
 
-const KERNEL_GAME_DIR = 'src/d2kern-113c/game'
+const KERNEL_GAME_DIR = 'src/server/game'
 const SPEC_QUEST_TABLE_REF = 'K8 specification §2.3'
 
 const NON_SPEC_MASK_SOURCES: Readonly<Record<string, QuestMilestoneMaskSource>> = {
@@ -3263,9 +3558,27 @@ export interface MonAiCoverageMetrics {
   readonly usedDenominator: number
   readonly totalMonAiRows: number
   readonly pct: number
+  readonly reachableCoveredCount: number
+  readonly reachableDenominator: number
+  readonly reachablePct: number
+  readonly reachableMissingIds: readonly number[]
+  readonly reachableMissingNames: readonly string[]
+  readonly deprecatedIds: readonly number[]
+  readonly deprecatedNames: readonly string[]
+  readonly deprecatedCount: number
+  readonly deprecatedObservedIds: readonly number[]
+  readonly unreferencedIds: readonly number[]
+  readonly unreferencedNames: readonly string[]
   readonly nonNpcCoveredCount: number
   readonly nonNpcUsedDenominator: number
   readonly nonNpcPct: number
+  readonly nonNpcReachableCoveredCount: number
+  readonly nonNpcReachableDenominator: number
+  readonly nonNpcReachablePct: number
+  readonly nonNpcReachableMissingIds: readonly number[]
+  readonly nonNpcReachableMissingNames: readonly string[]
+  readonly nonNpcDeprecatedIds: readonly number[]
+  readonly nonNpcNpcOnlyAfterExclusionIds: readonly number[]
   readonly expansionCoveredIds: readonly number[]
   readonly expansionCoveredNames: readonly string[]
   readonly expansionCoveredCount: number
@@ -3304,6 +3617,16 @@ export interface MonsterCoverageMetrics {
   readonly globalEnabledNonNpcCoveredCount: number
   readonly globalEnabledNonNpcDenominator: number
   readonly globalEnabledNonNpcPct: number
+  readonly globalReachableNonNpcCoveredIds: readonly number[]
+  readonly globalReachableNonNpcCoveredCount: number
+  readonly globalReachableNonNpcDenominator: number
+  readonly globalReachableNonNpcPct: number
+  readonly globalReachableNonNpcMissingIds: readonly number[]
+  readonly deprecatedNonNpcIds: readonly number[]
+  readonly deprecatedNonNpcCount: number
+  readonly deprecatedNonNpcObservedIds: readonly number[]
+  readonly deprecatedNpcIds: readonly number[]
+  readonly deprecatedNpcObservedIds: readonly number[]
   readonly globalEnabledTotalRows: number
   readonly globalNpcRowsExcluded: number
   readonly globalMonStatsTotalRows: number
@@ -3402,6 +3725,16 @@ export interface ProtocolCoverageMetrics {
   readonly c2sSinglePlayerCoveredCount: number
   readonly c2sSinglePlayerDenominator: number
   readonly c2sSinglePlayerPct: number
+  readonly c2sExcludedOpcodes: readonly number[]
+  readonly c2sExcludedObservedOpcodes: readonly number[]
+  readonly c2sEffectiveCoveredCount: number
+  readonly c2sEffectiveDenominator: number
+  readonly c2sEffectivePct: number
+  readonly c2sEffectiveMissingOpcodes: readonly number[]
+  readonly c2sSinglePlayerEffectiveCoveredCount: number
+  readonly c2sSinglePlayerEffectiveDenominator: number
+  readonly c2sSinglePlayerEffectivePct: number
+  readonly c2sSinglePlayerEffectiveMissingOpcodes: readonly number[]
   readonly c2sAllAcceptedOpcodes: readonly number[]
   readonly s2cReachableCoveredOpcodes: readonly number[]
   readonly s2cReachableCoveredCount: number
@@ -3411,6 +3744,17 @@ export interface ProtocolCoverageMetrics {
   readonly s2cSinglePlayerCoveredCount: number
   readonly s2cSinglePlayerDenominator: number
   readonly s2cSinglePlayerPct: number
+  readonly s2cExcludedF3Opcodes: readonly number[]
+  readonly s2cExcludedF3ObservedOpcodes: readonly number[]
+  readonly s2cStrictlyUnreachableObservedOpcodes: readonly number[]
+  readonly s2cEffectiveF3CoveredCount: number
+  readonly s2cEffectiveF3Denominator: number
+  readonly s2cEffectiveF3Pct: number
+  readonly s2cEffectiveF3MissingOpcodes: readonly number[]
+  readonly s2cSinglePlayerEffectiveF3CoveredCount: number
+  readonly s2cSinglePlayerEffectiveF3Denominator: number
+  readonly s2cSinglePlayerEffectiveF3Pct: number
+  readonly s2cSinglePlayerEffectiveF3MissingOpcodes: readonly number[]
   readonly s2cAllObservedOpcodes: readonly number[]
 }
 
@@ -4060,34 +4404,101 @@ function aggregateContentCoverage(
   const globalEnabledNonNpcCoveredIds = sortNumsAsc(
     [...nonNpcMonsters].filter((id) => extracted.globalEnabledNonNpcMonsterIdSet.has(id)),
   )
+  const deprecatedNonNpcIds = sortNumsAsc(
+    [...extracted.globalEnabledNonNpcMonsterIdSet].filter((id) =>
+      DEPRECATED_NON_NPC_MONSTER_ID_SET.has(id),
+    ),
+  )
+  const deprecatedNonNpcObservedIds = sortNumsAsc(
+    [...nonNpcMonsters].filter(
+      (id) =>
+        extracted.globalEnabledNonNpcMonsterIdSet.has(id) &&
+        DEPRECATED_NON_NPC_MONSTER_ID_SET.has(id),
+    ),
+  )
+  const deprecatedNpcIds = sortNumsAsc(
+    [...extracted.monsterByHcIdx.entries()]
+      .filter(([hcIdx, mon]) => mon.enabled && mon.npc && DEPRECATED_NPC_MONSTER_ID_SET.has(hcIdx))
+      .map(([hcIdx]) => hcIdx),
+  )
+  const deprecatedNpcObservedIds = sortNumsAsc(
+    [...allRawMonsters].filter((id) => DEPRECATED_NPC_MONSTER_ID_SET.has(id)),
+  )
+  const globalReachableNonNpcIdSet = new Set<number>(
+    [...extracted.globalEnabledNonNpcMonsterIdSet].filter(
+      (id) => !DEPRECATED_NON_NPC_MONSTER_ID_SET.has(id),
+    ),
+  )
+  const globalReachableNonNpcCoveredIds = sortNumsAsc(
+    [...nonNpcMonsters].filter((id) => globalReachableNonNpcIdSet.has(id)),
+  )
+  const globalReachableNonNpcMissingIds = sortNumsAsc(
+    [...globalReachableNonNpcIdSet].filter((id) => !nonNpcMonsters.has(id)),
+  )
 
-  // Resolve live `MonAI` coverage via `MonStats.txt` `AI` column -> `MonAI.txt` (`144` used AIs).
+  // Resolve live `MonAI` coverage via `MonStats.txt` `AI` column -> `MonAI.txt` (`144` used AIs;
+  // `137` effective after excluding deprecated/unreachable `MonStats` rows, `128` non-NPC effective).
   const usedMonAiIdSet = new Set<number>()
   const nonNpcUsedMonAiIdSet = new Set<number>()
-  for (const mon of extracted.monsterByHcIdx.values()) {
+  const reachableMonAiIdSet = new Set<number>()
+  const nonNpcReachableMonAiIdSet = new Set<number>()
+  for (const [hcIdx, mon] of extracted.monsterByHcIdx.entries()) {
     if (!mon.enabled || !mon.ai) continue
     const aiIdx = resolveMonAiIndexByName(mon.ai)
     if (aiIdx === undefined) continue
     usedMonAiIdSet.add(aiIdx)
-    if (!mon.npc) nonNpcUsedMonAiIdSet.add(aiIdx)
+    if (!ALL_DEPRECATED_MONSTER_ID_SET.has(hcIdx)) reachableMonAiIdSet.add(aiIdx)
+    if (!mon.npc) {
+      nonNpcUsedMonAiIdSet.add(aiIdx)
+      if (!DEPRECATED_NON_NPC_MONSTER_ID_SET.has(hcIdx)) nonNpcReachableMonAiIdSet.add(aiIdx)
+    }
   }
   const observedMonAiIdSet = new Set<number>()
   const observedNonNpcMonAiIdSet = new Set<number>()
+  const observedReachableMonAiIdSet = new Set<number>()
+  const observedNonNpcReachableMonAiIdSet = new Set<number>()
   for (const hcIdx of allRawMonsters) {
     const mon = extracted.monsterByHcIdx.get(hcIdx)
     if (mon === undefined || !mon.enabled || !mon.ai) continue
     const aiIdx = resolveMonAiIndexByName(mon.ai)
     if (aiIdx === undefined) continue
     if (usedMonAiIdSet.has(aiIdx)) observedMonAiIdSet.add(aiIdx)
+    if (reachableMonAiIdSet.has(aiIdx)) observedReachableMonAiIdSet.add(aiIdx)
     if (!mon.npc && nonNpcUsedMonAiIdSet.has(aiIdx)) observedNonNpcMonAiIdSet.add(aiIdx)
+    if (!mon.npc && nonNpcReachableMonAiIdSet.has(aiIdx)) {
+      observedNonNpcReachableMonAiIdSet.add(aiIdx)
+    }
   }
+  const aiName = (idx: number): string => MONAI_NAME_BY_INDEX.get(idx) ?? String(idx)
   const monAiCoveredIds = sortNumsAsc(observedMonAiIdSet)
-  const monAiCoveredNames = monAiCoveredIds.map((idx) => MONAI_NAME_BY_INDEX.get(idx) ?? String(idx))
+  const monAiCoveredNames = monAiCoveredIds.map(aiName)
+  const monAiReachableMissingIds = sortNumsAsc(
+    [...reachableMonAiIdSet].filter((idx) => !observedReachableMonAiIdSet.has(idx)),
+  )
+  const monAiDeprecatedIds = sortNumsAsc(
+    [...usedMonAiIdSet].filter((idx) => !reachableMonAiIdSet.has(idx)),
+  )
+  const monAiDeprecatedSet = new Set<number>(monAiDeprecatedIds)
+  const monAiDeprecatedObservedIds = monAiCoveredIds.filter((idx) => monAiDeprecatedSet.has(idx))
+  const monAiUnreferencedIds = sortNumsAsc(
+    MONAI_113C_ROWS.map((r) => r.index).filter((idx) => !usedMonAiIdSet.has(idx)),
+  )
+  const nonNpcReachableMissingIds = sortNumsAsc(
+    [...nonNpcReachableMonAiIdSet].filter((idx) => !observedNonNpcReachableMonAiIdSet.has(idx)),
+  )
+  const nonNpcDeprecatedIds = sortNumsAsc(
+    [...nonNpcUsedMonAiIdSet].filter(
+      (idx) => !nonNpcReachableMonAiIdSet.has(idx) && monAiDeprecatedSet.has(idx),
+    ),
+  )
+  const nonNpcNpcOnlyAfterExclusionIds = sortNumsAsc(
+    [...nonNpcUsedMonAiIdSet].filter(
+      (idx) => !nonNpcReachableMonAiIdSet.has(idx) && reachableMonAiIdSet.has(idx),
+    ),
+  )
   const reachableExpMonAiSet = new Set<number>(REACHABLE_EXPANSION_MONAI_IDS)
   const expansionMonAiCoveredIds = monAiCoveredIds.filter((idx) => reachableExpMonAiSet.has(idx))
-  const expansionMonAiCoveredNames = expansionMonAiCoveredIds.map(
-    (idx) => MONAI_NAME_BY_INDEX.get(idx) ?? String(idx),
-  )
+  const expansionMonAiCoveredNames = expansionMonAiCoveredIds.map(aiName)
   const reachableExpSummonSet = new Set<number>(REACHABLE_EXPANSION_SUMMON_CLASS_IDS)
   const expansionSummonClassesCoveredIds = sortNumsAsc(
     [...nonNpcMonsters].filter((id) => reachableExpSummonSet.has(id)),
@@ -4100,9 +4511,30 @@ function aggregateContentCoverage(
     usedDenominator: usedMonAiIdSet.size,
     totalMonAiRows: MONAI_113C_ROWS.length,
     pct: roundPct(monAiCoveredIds.length, usedMonAiIdSet.size),
+    reachableCoveredCount: observedReachableMonAiIdSet.size,
+    reachableDenominator: reachableMonAiIdSet.size,
+    reachablePct: roundPct(observedReachableMonAiIdSet.size, reachableMonAiIdSet.size),
+    reachableMissingIds: monAiReachableMissingIds,
+    reachableMissingNames: monAiReachableMissingIds.map(aiName),
+    deprecatedIds: monAiDeprecatedIds,
+    deprecatedNames: monAiDeprecatedIds.map(aiName),
+    deprecatedCount: monAiDeprecatedIds.length,
+    deprecatedObservedIds: monAiDeprecatedObservedIds,
+    unreferencedIds: monAiUnreferencedIds,
+    unreferencedNames: monAiUnreferencedIds.map(aiName),
     nonNpcCoveredCount: observedNonNpcMonAiIdSet.size,
     nonNpcUsedDenominator: nonNpcUsedMonAiIdSet.size,
     nonNpcPct: roundPct(observedNonNpcMonAiIdSet.size, nonNpcUsedMonAiIdSet.size),
+    nonNpcReachableCoveredCount: observedNonNpcReachableMonAiIdSet.size,
+    nonNpcReachableDenominator: nonNpcReachableMonAiIdSet.size,
+    nonNpcReachablePct: roundPct(
+      observedNonNpcReachableMonAiIdSet.size,
+      nonNpcReachableMonAiIdSet.size,
+    ),
+    nonNpcReachableMissingIds,
+    nonNpcReachableMissingNames: nonNpcReachableMissingIds.map(aiName),
+    nonNpcDeprecatedIds,
+    nonNpcNpcOnlyAfterExclusionIds,
     expansionCoveredIds: expansionMonAiCoveredIds,
     expansionCoveredNames: expansionMonAiCoveredNames,
     expansionCoveredCount: expansionMonAiCoveredIds.length,
@@ -4162,6 +4594,19 @@ function aggregateContentCoverage(
       globalEnabledNonNpcCoveredIds.length,
       extracted.globalMonStatsSummary.enabledNonNpcRows,
     ),
+    globalReachableNonNpcCoveredIds,
+    globalReachableNonNpcCoveredCount: globalReachableNonNpcCoveredIds.length,
+    globalReachableNonNpcDenominator: globalReachableNonNpcIdSet.size,
+    globalReachableNonNpcPct: roundPct(
+      globalReachableNonNpcCoveredIds.length,
+      globalReachableNonNpcIdSet.size,
+    ),
+    globalReachableNonNpcMissingIds,
+    deprecatedNonNpcIds,
+    deprecatedNonNpcCount: deprecatedNonNpcIds.length,
+    deprecatedNonNpcObservedIds,
+    deprecatedNpcIds,
+    deprecatedNpcObservedIds,
     globalEnabledTotalRows: extracted.globalMonStatsSummary.enabledRows,
     globalNpcRowsExcluded: extracted.globalMonStatsSummary.npcRows,
     globalMonStatsTotalRows: extracted.globalMonStatsSummary.totalRows,
@@ -4348,7 +4793,7 @@ function aggregateContentCoverage(
     },
   }
 
-  // Dimension 5: Protocol Opcodes (Functional C2S / 82 & Observable F3+ S2C across s2cPre ∪ s2c ∪ s2cPost / 122)
+  // Dimension 5: Protocol Opcodes (Functional C2S raw / 82, effective / 81; Observable F3+ S2C across s2cPre ∪ s2c ∪ s2cPost raw / 122, effective / 118, SP effective / 110)
   const c2sFunctionalCoveredOpcodes = sortNumsAsc(
     [...acceptedC2sOpcodes].filter((op) => FUNCTIONAL_C2S_OPCODE_SET.has(op)),
   )
@@ -4359,6 +4804,21 @@ function aggregateContentCoverage(
   const c2sSinglePlayerCoveredCount = c2sFunctionalCoveredOpcodes.filter((op) =>
     SINGLE_PLAYER_C2S_SET.has(op),
   ).length
+  const c2sExcludedObservedOpcodes = sortNumsAsc(
+    [...acceptedC2sOpcodes].filter((op) => EXCLUDED_C2S_OPCODE_SET.has(op)),
+  )
+  const c2sEffectiveCoveredOpcodes = c2sFunctionalCoveredOpcodes.filter((op) =>
+    EFFECTIVE_C2S_OPCODE_SET.has(op),
+  )
+  const c2sEffectiveMissingOpcodes = EFFECTIVE_C2S_OPCODES_113C.filter(
+    (op) => !c2sFunctionalCoveredSet.has(op),
+  )
+  const c2sSinglePlayerEffectiveCoveredCount = c2sFunctionalCoveredOpcodes.filter((op) =>
+    EFFECTIVE_SINGLE_PLAYER_C2S_SET.has(op),
+  ).length
+  const c2sSinglePlayerEffectiveMissingOpcodes = EFFECTIVE_SINGLE_PLAYER_C2S_OPCODES_113C.filter(
+    (op) => !c2sFunctionalCoveredSet.has(op),
+  )
 
   const s2cReachableCoveredOpcodes = sortNumsAsc(
     [...observedS2cOpcodes].filter((op) => REACHABLE_S2C_OPCODE_SET.has(op)),
@@ -4370,6 +4830,23 @@ function aggregateContentCoverage(
   const s2cSinglePlayerCoveredCount = s2cReachableCoveredOpcodes.filter((op) =>
     SINGLE_PLAYER_S2C_SET.has(op),
   ).length
+  const s2cExcludedF3ObservedOpcodes = sortNumsAsc(
+    [...observedS2cOpcodes].filter((op) => EXCLUDED_S2C_F3_OPCODE_SET.has(op)),
+  )
+  const s2cStrictlyUnreachableObservedOpcodes = sortNumsAsc(
+    [...observedS2cOpcodes].filter((op) => S2C_STRICTLY_UNREACHABLE_OR_SPECIAL_SET.has(op)),
+  )
+  const s2cEffectiveF3CoveredOpcodes = s2cReachableCoveredOpcodes.filter((op) =>
+    EFFECTIVE_S2C_F3_OPCODE_SET.has(op),
+  )
+  const s2cEffectiveF3MissingOpcodes = EFFECTIVE_S2C_F3_OPCODES_113C.filter(
+    (op) => !s2cReachableCoveredSet.has(op),
+  )
+  const s2cSinglePlayerEffectiveF3CoveredCount = s2cReachableCoveredOpcodes.filter((op) =>
+    EFFECTIVE_SINGLE_PLAYER_S2C_F3_SET.has(op),
+  ).length
+  const s2cSinglePlayerEffectiveF3MissingOpcodes =
+    EFFECTIVE_SINGLE_PLAYER_S2C_F3_OPCODES_113C.filter((op) => !s2cReachableCoveredSet.has(op))
 
   const protocol: ProtocolCoverageMetrics = {
     c2sFunctionalCoveredOpcodes,
@@ -4386,6 +4863,22 @@ function aggregateContentCoverage(
       c2sSinglePlayerCoveredCount,
       SINGLE_PLAYER_C2S_OPCODES_113C.length,
     ),
+    c2sExcludedOpcodes: [...EXCLUDED_C2S_OPCODES_113C],
+    c2sExcludedObservedOpcodes,
+    c2sEffectiveCoveredCount: c2sEffectiveCoveredOpcodes.length,
+    c2sEffectiveDenominator: EFFECTIVE_C2S_OPCODES_113C.length,
+    c2sEffectivePct: roundPct(
+      c2sEffectiveCoveredOpcodes.length,
+      EFFECTIVE_C2S_OPCODES_113C.length,
+    ),
+    c2sEffectiveMissingOpcodes,
+    c2sSinglePlayerEffectiveCoveredCount,
+    c2sSinglePlayerEffectiveDenominator: EFFECTIVE_SINGLE_PLAYER_C2S_OPCODES_113C.length,
+    c2sSinglePlayerEffectivePct: roundPct(
+      c2sSinglePlayerEffectiveCoveredCount,
+      EFFECTIVE_SINGLE_PLAYER_C2S_OPCODES_113C.length,
+    ),
+    c2sSinglePlayerEffectiveMissingOpcodes,
     c2sAllAcceptedOpcodes: sortNumsAsc(acceptedC2sOpcodes),
     s2cReachableCoveredOpcodes,
     s2cReachableCoveredCount: s2cReachableCoveredOpcodes.length,
@@ -4401,6 +4894,23 @@ function aggregateContentCoverage(
       s2cSinglePlayerCoveredCount,
       SINGLE_PLAYER_S2C_OPCODES_113C.length,
     ),
+    s2cExcludedF3Opcodes: [...EXCLUDED_S2C_F3_OPCODES_113C],
+    s2cExcludedF3ObservedOpcodes,
+    s2cStrictlyUnreachableObservedOpcodes,
+    s2cEffectiveF3CoveredCount: s2cEffectiveF3CoveredOpcodes.length,
+    s2cEffectiveF3Denominator: EFFECTIVE_S2C_F3_OPCODES_113C.length,
+    s2cEffectiveF3Pct: roundPct(
+      s2cEffectiveF3CoveredOpcodes.length,
+      EFFECTIVE_S2C_F3_OPCODES_113C.length,
+    ),
+    s2cEffectiveF3MissingOpcodes,
+    s2cSinglePlayerEffectiveF3CoveredCount,
+    s2cSinglePlayerEffectiveF3Denominator: EFFECTIVE_SINGLE_PLAYER_S2C_F3_OPCODES_113C.length,
+    s2cSinglePlayerEffectiveF3Pct: roundPct(
+      s2cSinglePlayerEffectiveF3CoveredCount,
+      EFFECTIVE_SINGLE_PLAYER_S2C_F3_OPCODES_113C.length,
+    ),
+    s2cSinglePlayerEffectiveF3MissingOpcodes,
     s2cAllObservedOpcodes: sortNumsAsc(observedS2cOpcodes),
   }
 
@@ -5000,8 +5510,11 @@ export function formatParityMetricsConsole(report: ParityMetricsReport): string 
   lines.push(
     `  Monsters (Normal Union / 244)    : combined ${fmtRatio(c.monsters.globalNormalLevelsTxtCoveredCount, c.monsters.globalNormalLevelsTxtDenominator, c.monsters.globalNormalLevelsTxtPct)} | preset/scripted bosses ${fmtRatio(c.monsters.globalPresetBossSlotsCoveredCount, c.monsters.globalPresetBossSlotsDenominator, c.monsters.globalPresetBossSlotsPct)}`,
   )
+  const missingMonText = formatActiveMissingMonsterSummary(
+    c.monsters.globalReachableNonNpcMissingIds,
+  )
   lines.push(
-    `  Monsters (Global Non-NPC)        : combined ${fmtRatio(c.monsters.globalEnabledNonNpcCoveredCount, c.monsters.globalEnabledNonNpcDenominator, c.monsters.globalEnabledNonNpcPct)} (excluded ${String(c.monsters.excludedNpcIdsObserved.length)} observed town NPC classes; ${String(c.monsters.globalNpcRowsExcluded)} NPC rows excluded from ${String(c.monsters.globalEnabledTotalRows)} enabled)`,
+    `  Monsters (Global Non-NPC)        : combined ${fmtRatio(c.monsters.globalReachableNonNpcCoveredCount, c.monsters.globalReachableNonNpcDenominator, c.monsters.globalReachableNonNpcPct)} (${String(c.monsters.deprecatedNonNpcCount)} deprecated/unreachable/client-only listed separately from ${String(c.monsters.globalEnabledNonNpcDenominator)} raw enabled non-NPC; ${missingMonText.consoleText}; ${String(c.monsters.excludedNpcIdsObserved.length)} observed town NPCs excluded)`,
   )
   lines.push(
     `  Monsters (Act 5 NM/Hell Guests)  : combined ${fmtRatio(c.act5Guests.requiredCoveredCount, c.act5Guests.requiredDenominator, c.act5Guests.requiredPct)} (nmon ${String(c.act5Guests.nmonCoveredCount)}/${String(c.act5Guests.nmonDenominator)} incl. L110 [575,580,605] ${String(c.act5Guests.l110UnlockedCoveredCount)}/${String(c.act5Guests.l110UnlockedDenominator)}; minions ${String(c.act5Guests.guestMinionCoveredCount)}/${String(c.act5Guests.guestMinionDenominator)}; lvls ${String(c.act5Guests.activeLevelCoveredCount)}/${String(c.act5Guests.activeLevelDenominator)}; NM=${String(c.act5Guests.nmRecordingCount)} Hell=${String(c.act5Guests.hellRecordingCount)})`,
@@ -5011,7 +5524,7 @@ export function formatParityMetricsConsole(report: ParityMetricsReport): string 
     `  Pandemonium / DClone (Hell)      : classes ${fmtRatio(pw.classCoveredCount, pw.classDenominator, pw.classPct)} | lvls L133..L136 ${fmtRatio(pw.levelCoveredCount, pw.levelDenominator, pw.levelPct)} | bosses killed ${String(pw.bossKilledCount)}/${String(pw.bossDenominator)} (seen ${String(pw.bossObservedCount)}/${String(pw.bossDenominator)}) | summons ${String(pw.summonClassCoveredCount)}/${String(pw.summonClassDenominator)} | MonAI[144..147] ${String(pw.monAiCoveredCount)}/${String(pw.monAiDenominator)}`,
   )
   lines.push(
-    `  MonAI    (MonStats.AI / 144)     : combined ${fmtRatio(c.monsters.monAi.coveredCount, c.monsters.monAi.usedDenominator, c.monsters.monAi.pct)} | non-NPC ${fmtRatio(c.monsters.monAi.nonNpcCoveredCount, c.monsters.monAi.nonNpcUsedDenominator, c.monsters.monAi.nonNpcPct)} | Expansion AI ${fmtRatio(c.monsters.monAi.expansionCoveredCount, c.monsters.monAi.expansionDenominator, c.monsters.monAi.expansionPct)} | Expansion summons ${fmtRatio(c.monsters.monAi.expansionSummonClassesCoveredCount, c.monsters.monAi.expansionSummonClassesDenominator, c.monsters.monAi.expansionSummonClassesPct)}`,
+    `  MonAI    (MonStats.AI / ${String(c.monsters.monAi.reachableDenominator)})     : combined ${fmtRatio(c.monsters.monAi.reachableCoveredCount, c.monsters.monAi.reachableDenominator, c.monsters.monAi.reachablePct)} | non-NPC ${fmtRatio(c.monsters.monAi.nonNpcReachableCoveredCount, c.monsters.monAi.nonNpcReachableDenominator, c.monsters.monAi.nonNpcReachablePct)} (${String(c.monsters.monAi.deprecatedCount)} deprecated excluded separately from ${String(c.monsters.monAi.usedDenominator)} raw used; missing: ${c.monsters.monAi.reachableMissingIds.map((id, i) => `${String(id)}:${c.monsters.monAi.reachableMissingNames[i] ?? ''}`).join(', ') || 'none'}) | Expansion AI ${fmtRatio(c.monsters.monAi.expansionCoveredCount, c.monsters.monAi.expansionDenominator, c.monsters.monAi.expansionPct)} | Expansion summons ${fmtRatio(c.monsters.monAi.expansionSummonClassesCoveredCount, c.monsters.monAi.expansionSummonClassesDenominator, c.monsters.monAi.expansionSummonClassesPct)}`,
   )
   lines.push(
     `  Skills   (Classic 5-Class / 150) : selected ${fmtRatio(c.skills.selectedClassicCount, c.skills.classicDenominator, c.skills.selectedClassicPct)} (${fmtRatio(c.skills.selectedClassicCount, c.skills.classicSelectableDenominator, c.skills.selectedClassicSelectablePct)} selectable) | cast ${fmtRatio(c.skills.castClassicCount, c.skills.classicDenominator, c.skills.castClassicPct)} (${fmtRatio(c.skills.castClassicCount, c.skills.classicCastableDenominator, c.skills.castClassicCastablePct)} active)`,
@@ -5023,10 +5536,10 @@ export function formatParityMetricsConsole(report: ParityMetricsReport): string 
     `  Quests   (Act 1 / Global 27)     : Act 1 ${fmtRatio(c.quests.verifiedFullQuestsCount, c.quests.act1QuestDenominator, c.quests.act1QuestPct)} | Global ${fmtRatio(c.quests.globalVerifiedFullQuestsCount, c.quests.globalQuestDenominator, c.quests.globalQuestPct)} | milestones ${fmtRatio(c.quests.totalWithCowVerifiedMilestonesCount, c.quests.totalWithCowMilestoneDenominator, c.quests.totalWithCowMilestonePct)} (incl. Cow ${String(c.quests.cowPortalVerifiedMilestonesCount)}/${String(c.quests.cowPortalMilestoneDenominator)})`,
   )
   lines.push(
-    `  Protocol (Functional C2S / 82)   : combined ${fmtRatio(c.protocol.c2sFunctionalCoveredCount, c.protocol.c2sFunctionalDenominator, c.protocol.c2sFunctionalPct)} (SP ${fmtRatio(c.protocol.c2sSinglePlayerCoveredCount, c.protocol.c2sSinglePlayerDenominator, c.protocol.c2sSinglePlayerPct)}) | manual ${fmtRatio(m.protocol.c2sFunctionalCoveredCount, m.protocol.c2sFunctionalDenominator, m.protocol.c2sFunctionalPct)} | bot ${fmtRatio(b.protocol.c2sFunctionalCoveredCount, b.protocol.c2sFunctionalDenominator, b.protocol.c2sFunctionalPct)}`,
+    `  Protocol (Functional C2S / ${String(c.protocol.c2sEffectiveDenominator)})   : effective ${fmtRatio(c.protocol.c2sEffectiveCoveredCount, c.protocol.c2sEffectiveDenominator, c.protocol.c2sEffectivePct)} (SP ${fmtRatio(c.protocol.c2sSinglePlayerEffectiveCoveredCount, c.protocol.c2sSinglePlayerEffectiveDenominator, c.protocol.c2sSinglePlayerEffectivePct)}; raw ${fmtRatio(c.protocol.c2sFunctionalCoveredCount, c.protocol.c2sFunctionalDenominator, c.protocol.c2sFunctionalPct)}, ${String(c.protocol.c2sExcludedOpcodes.length)} excl) | manual ${fmtRatio(m.protocol.c2sEffectiveCoveredCount, m.protocol.c2sEffectiveDenominator, m.protocol.c2sEffectivePct)} | bot ${fmtRatio(b.protocol.c2sEffectiveCoveredCount, b.protocol.c2sEffectiveDenominator, b.protocol.c2sEffectivePct)}`,
   )
   lines.push(
-    `  Protocol (Observable F3+ S2C/122): combined ${fmtRatio(c.protocol.s2cReachableCoveredCount, c.protocol.s2cReachableDenominator, c.protocol.s2cReachablePct)} (SP ${fmtRatio(c.protocol.s2cSinglePlayerCoveredCount, c.protocol.s2cSinglePlayerDenominator, c.protocol.s2cSinglePlayerPct)}) | manual ${fmtRatio(m.protocol.s2cReachableCoveredCount, m.protocol.s2cReachableDenominator, m.protocol.s2cReachablePct)} | bot ${fmtRatio(b.protocol.s2cReachableCoveredCount, b.protocol.s2cReachableDenominator, b.protocol.s2cReachablePct)}`,
+    `  Protocol (Observable F3+ S2C/${String(c.protocol.s2cEffectiveF3Denominator)}): effective ${fmtRatio(c.protocol.s2cEffectiveF3CoveredCount, c.protocol.s2cEffectiveF3Denominator, c.protocol.s2cEffectiveF3Pct)} (SP ${fmtRatio(c.protocol.s2cSinglePlayerEffectiveF3CoveredCount, c.protocol.s2cSinglePlayerEffectiveF3Denominator, c.protocol.s2cSinglePlayerEffectiveF3Pct)}; raw ${fmtRatio(c.protocol.s2cReachableCoveredCount, c.protocol.s2cReachableDenominator, c.protocol.s2cReachablePct)}, SP raw ${fmtRatio(c.protocol.s2cSinglePlayerCoveredCount, c.protocol.s2cSinglePlayerDenominator, c.protocol.s2cSinglePlayerPct)}, ${String(c.protocol.s2cExcludedF3Opcodes.length)} excl) | manual ${fmtRatio(m.protocol.s2cEffectiveF3CoveredCount, m.protocol.s2cEffectiveF3Denominator, m.protocol.s2cEffectiveF3Pct)} | bot ${fmtRatio(b.protocol.s2cEffectiveF3CoveredCount, b.protocol.s2cEffectiveF3Denominator, b.protocol.s2cEffectiveF3Pct)}`,
   )
   const dp = c.difficultyPlayers
   const dpSummary = dp.byDifficulty
@@ -5064,11 +5577,18 @@ export function formatParityMetricsConsole(report: ParityMetricsReport): string 
  * `K7_METRICS_END_MARKER` in `docs/oracle/coverage.md`. Contains zero wall-clock timestamps so
  * `--check` is strictly reproducible across runs.
  */
-export function renderCoverageMarkdownSection(report: ParityMetricsReport): string {
+export function renderCoverageMarkdownSection(
+  report: ParityMetricsReport,
+  options?: { readonly scenarioUnreachedPath?: string },
+): string {
   const { tier1, tier2, tier3 } = report
   const m = tier2.manual
   const b = tier2.bot
   const c = tier2.combined
+  const missingMonMd = formatActiveMissingMonsterSummary(
+    c.monsters.globalReachableNonNpcMissingIds,
+  )
+  const spReachableCount = readScenarioUnreachedSpReachableCount(options?.scenarioUnreachedPath)
   const lines: string[] = []
 
   lines.push(K7_METRICS_START_MARKER)
@@ -5160,7 +5680,7 @@ export function renderCoverageMarkdownSection(report: ParityMetricsReport): stri
     `| 怪物类 — 分幕预设/脚本 Boss 槽位 | 0 / 23 (0.00%) | ${fmtRatio(m.monsters.globalPresetBossSlotsCoveredCount, m.monsters.globalPresetBossSlotsDenominator, m.monsters.globalPresetBossSlotsPct)} | ${fmtRatio(b.monsters.globalPresetBossSlotsCoveredCount, b.monsters.globalPresetBossSlotsDenominator, b.monsters.globalPresetBossSlotsPct)} | **${fmtRatio(c.monsters.globalPresetBossSlotsCoveredCount, c.monsters.globalPresetBossSlotsDenominator, c.monsters.globalPresetBossSlotsPct)}** | 23（Act 1:5 / Act 2:4 / Act 3:4 / Act 4:3 / Act 5:7） |`,
   )
   lines.push(
-    `| 怪物类 — 全局启用非 NPC | 14 / 703（旧口径含 6 NPC） | ${fmtRatio(m.monsters.globalEnabledNonNpcCoveredCount, m.monsters.globalEnabledNonNpcDenominator, m.monsters.globalEnabledNonNpcPct)} | ${fmtRatio(b.monsters.globalEnabledNonNpcCoveredCount, b.monsters.globalEnabledNonNpcDenominator, b.monsters.globalEnabledNonNpcPct)} | **${fmtRatio(c.monsters.globalEnabledNonNpcCoveredCount, c.monsters.globalEnabledNonNpcDenominator, c.monsters.globalEnabledNonNpcPct)}** | 644（\`MonStats.txt\` 703 启用 − 59 NPC） |`,
+    `| 怪物类 — 全局有效非 NPC（不含废弃） | 14 / 703（旧口径含 6 NPC） | ${fmtRatio(m.monsters.globalReachableNonNpcCoveredCount, m.monsters.globalReachableNonNpcDenominator, m.monsters.globalReachableNonNpcPct)} | ${fmtRatio(b.monsters.globalReachableNonNpcCoveredCount, b.monsters.globalReachableNonNpcDenominator, b.monsters.globalReachableNonNpcPct)} | **${fmtRatio(c.monsters.globalReachableNonNpcCoveredCount, c.monsters.globalReachableNonNpcDenominator, c.monsters.globalReachableNonNpcPct)}** | ${fmtInt(c.monsters.globalReachableNonNpcDenominator)}（\`MonStats.txt\` ${fmtInt(c.monsters.globalEnabledNonNpcDenominator)} 启用非 NPC − ${fmtInt(c.monsters.deprecatedNonNpcCount)} 废弃/仅客户端/不可达；排除类见下表另列，不计入百分比；${missingMonMd.tableCellNote}） |`,
   )
   lines.push(
     `| 怪物类 — Act 5 NM/Hell Guest Monsters（\`K9-A5NMH\`） | — | ${fmtRatio(m.act5Guests.requiredCoveredCount, m.act5Guests.requiredDenominator, m.act5Guests.requiredPct)} | ${fmtRatio(b.act5Guests.requiredCoveredCount, b.act5Guests.requiredDenominator, b.act5Guests.requiredPct)} | **${fmtRatio(c.act5Guests.requiredCoveredCount, c.act5Guests.requiredDenominator, c.act5Guests.requiredPct)}** | 150（\`L110..L131\` \`nmon\` ${String(c.act5Guests.nmonCoveredCount)}/${String(c.act5Guests.nmonDenominator)} 含 \`L110 [575,580,605]\` ${String(c.act5Guests.l110UnlockedCoveredCount)}/${String(c.act5Guests.l110UnlockedDenominator)} & \`617:cr_lancer8\`、排除 \`540..542\` + 7 客座随从 ${String(c.act5Guests.guestMinionCoveredCount)}/${String(c.act5Guests.guestMinionDenominator)}；20 关 ${String(c.act5Guests.activeLevelCoveredCount)}/${String(c.act5Guests.activeLevelDenominator)}；仅计 \`d∈{1,2}\` 零分歧 F3+） |`,
@@ -5171,8 +5691,17 @@ export function renderCoverageMarkdownSection(report: ParityMetricsReport): stri
   lines.push(
     `| 地狱红门 & 地表暗黑（\`K9-UBERS\`，\`#2106\`） | — | ${fmtRatio(mpw.classCoveredCount, mpw.classDenominator, mpw.classPct)} | ${fmtRatio(bpw.classCoveredCount, bpw.classDenominator, bpw.classPct)} | **${fmtRatio(cpw.classCoveredCount, cpw.classDenominator, cpw.classPct)}** | 31 类（\`{333, 704..733}\` 含 \`723:cr_lancer8\`；关卡 \`L133..L136\` ${String(cpw.levelCoveredCount)}/${String(cpw.levelDenominator)}；7 Boss 实杀 ${String(cpw.bossKilledCount)}/${String(cpw.bossDenominator)}；11 召唤物 ${String(cpw.summonClassCoveredCount)}/${String(cpw.summonClassDenominator)}；\`MonAI[144..147]\` ${String(cpw.monAiCoveredCount)}/${String(cpw.monAiDenominator)}；仅计 \`d=2\` 零分歧 F3+） |`,
   )
+  const monAiMissingCount = c.monsters.monAi.reachableMissingIds.length
+  const monAiTableNote =
+    monAiMissingCount === 0
+      ? '活跃未覆盖 0；#2125 已清零'
+      : `剩余 ${fmtInt(monAiMissingCount)} 见 #2125`
+  const monAiBulletNote =
+    monAiMissingCount === 0
+      ? '活跃未覆盖 0；#2125 已清零'
+      : `剩余未覆盖：${c.monsters.monAi.reachableMissingIds.map((id, i) => `\`${String(id)}:${c.monsters.monAi.reachableMissingNames[i] ?? ''}\``).join('、')}，追踪见 #2125`
   lines.push(
-    `| 怪物 AI — \`MonAI.txt\`（\`MonStats.AI\`） | — | ${fmtRatio(m.monsters.monAi.coveredCount, m.monsters.monAi.usedDenominator, m.monsters.monAi.pct)} | ${fmtRatio(b.monsters.monAi.coveredCount, b.monsters.monAi.usedDenominator, b.monsters.monAi.pct)} | **${fmtRatio(c.monsters.monAi.coveredCount, c.monsters.monAi.usedDenominator, c.monsters.monAi.pct)}** | ${fmtInt(c.monsters.monAi.usedDenominator)}（启用怪物引用；非 NPC ${fmtRatio(c.monsters.monAi.nonNpcCoveredCount, c.monsters.monAi.nonNpcUsedDenominator, c.monsters.monAi.nonNpcPct)}；资料片召唤/陷阱 AI ${fmtRatio(c.monsters.monAi.expansionCoveredCount, c.monsters.monAi.expansionDenominator, c.monsters.monAi.expansionPct)}） |`,
+    `| 怪物 AI — \`MonAI.txt\`（\`MonStats.AI\`，不含废弃） | — | ${fmtRatio(m.monsters.monAi.reachableCoveredCount, m.monsters.monAi.reachableDenominator, m.monsters.monAi.reachablePct)} | ${fmtRatio(b.monsters.monAi.reachableCoveredCount, b.monsters.monAi.reachableDenominator, b.monsters.monAi.reachablePct)} | **${fmtRatio(c.monsters.monAi.reachableCoveredCount, c.monsters.monAi.reachableDenominator, c.monsters.monAi.reachablePct)}** | ${fmtInt(c.monsters.monAi.reachableDenominator)}（${fmtInt(c.monsters.monAi.usedDenominator)} 启用引用 − ${fmtInt(c.monsters.monAi.deprecatedCount)} 废弃/不可达，排除类另列不计入百分比；非 NPC ${fmtRatio(c.monsters.monAi.nonNpcReachableCoveredCount, c.monsters.monAi.nonNpcReachableDenominator, c.monsters.monAi.nonNpcReachablePct)}；资料片召唤/陷阱 AI ${fmtRatio(c.monsters.monAi.expansionCoveredCount, c.monsters.monAi.expansionDenominator, c.monsters.monAi.expansionPct)}；${monAiTableNote}） |`,
   )
   lines.push(
     `| 技能 — 经典 5 职业（\`0x3C\` 选用 / 实发施法） | 21 / 150 (14.00%) | ${fmtRatio(m.skills.selectedClassicCount, m.skills.classicDenominator, m.skills.selectedClassicPct)} / ${fmtRatio(m.skills.castClassicCount, m.skills.classicDenominator, m.skills.castClassicPct)} | ${fmtRatio(b.skills.selectedClassicCount, b.skills.classicDenominator, b.skills.selectedClassicPct)} / ${fmtRatio(b.skills.castClassicCount, b.skills.classicDenominator, b.skills.castClassicPct)} | **${fmtRatio(c.skills.selectedClassicCount, c.skills.classicDenominator, c.skills.selectedClassicPct)}** / **${fmtRatio(c.skills.castClassicCount, c.skills.classicDenominator, c.skills.castClassicPct)}** | 150（可选 ${fmtRatio(c.skills.selectedClassicCount, c.skills.classicSelectableDenominator, c.skills.selectedClassicSelectablePct)}；可施放主动 ${fmtRatio(c.skills.castClassicCount, c.skills.classicCastableDenominator, c.skills.castClassicCastablePct)}） |`,
@@ -5189,11 +5718,16 @@ export function renderCoverageMarkdownSection(report: ParityMetricsReport): stri
   lines.push(
     `| 任务 — 全局关键里程碑（含奶牛传送门） | 0 / 84 (0.00%) | ${fmtRatio(m.quests.totalWithCowVerifiedMilestonesCount, m.quests.totalWithCowMilestoneDenominator, m.quests.totalWithCowMilestonePct)} | ${fmtRatio(b.quests.totalWithCowVerifiedMilestonesCount, b.quests.totalWithCowMilestoneDenominator, b.quests.totalWithCowMilestonePct)} | **${fmtRatio(c.quests.totalWithCowVerifiedMilestonesCount, c.quests.totalWithCowMilestoneDenominator, c.quests.totalWithCowMilestonePct)}** | 84（第一幕 19 + 2–5 幕 63 + 奶牛 2） |`,
   )
+  const fmtHexOp = (op: number): string => `0x${op.toString(16).toUpperCase().padStart(2, '0')}`
+  const s2cEffMissList =
+    c.protocol.s2cEffectiveF3MissingOpcodes.length > 0
+      ? c.protocol.s2cEffectiveF3MissingOpcodes.map(fmtHexOp).join(', ')
+      : '无'
   lines.push(
-    `| 协议 — 功能 C2S 封包（\`rc = 0\`，F3+） | 6 / 82 (7.32%) | ${fmtRatio(m.protocol.c2sFunctionalCoveredCount, m.protocol.c2sFunctionalDenominator, m.protocol.c2sFunctionalPct)} | ${fmtRatio(b.protocol.c2sFunctionalCoveredCount, b.protocol.c2sFunctionalDenominator, b.protocol.c2sFunctionalPct)} | **${fmtRatio(c.protocol.c2sFunctionalCoveredCount, c.protocol.c2sFunctionalDenominator, c.protocol.c2sFunctionalPct)}** | 82（\`D2Game:0x6FD1A078\` 去掉空槽/拒收/空操作；单人 ${fmtRatio(c.protocol.c2sSinglePlayerCoveredCount, c.protocol.c2sSinglePlayerDenominator, c.protocol.c2sSinglePlayerPct)}） |`,
+    `| 协议 — 功能 C2S 封包（\`rc = 0\`，F3+，不含恒错桩） | 6 / 82 (7.32%) | ${fmtRatio(m.protocol.c2sEffectiveCoveredCount, m.protocol.c2sEffectiveDenominator, m.protocol.c2sEffectivePct)} | ${fmtRatio(b.protocol.c2sEffectiveCoveredCount, b.protocol.c2sEffectiveDenominator, b.protocol.c2sEffectivePct)} | **${fmtRatio(c.protocol.c2sEffectiveCoveredCount, c.protocol.c2sEffectiveDenominator, c.protocol.c2sEffectivePct)}** | ${fmtInt(c.protocol.c2sEffectiveDenominator)}（\`D2Game:0x6FD1A078\` 原始 ${fmtRatio(c.protocol.c2sFunctionalCoveredCount, c.protocol.c2sFunctionalDenominator, c.protocol.c2sFunctionalPct)} − ${String(c.protocol.c2sExcludedOpcodes.length)} 排除 \`0x22\`；单人有效 ${fmtRatio(c.protocol.c2sSinglePlayerEffectiveCoveredCount, c.protocol.c2sSinglePlayerEffectiveDenominator, c.protocol.c2sSinglePlayerEffectivePct)}，原始 ${fmtRatio(c.protocol.c2sSinglePlayerCoveredCount, c.protocol.c2sSinglePlayerDenominator, c.protocol.c2sSinglePlayerPct)}） |`,
   )
   lines.push(
-    `| 协议 — 可观测 F3+ S2C 封包（\`s2cPre ∪ s2c ∪ s2cPost\`） | — | ${fmtRatio(m.protocol.s2cReachableCoveredCount, m.protocol.s2cReachableDenominator, m.protocol.s2cReachablePct)} | ${fmtRatio(b.protocol.s2cReachableCoveredCount, b.protocol.s2cReachableDenominator, b.protocol.s2cReachablePct)} | **${fmtRatio(c.protocol.s2cReachableCoveredCount, c.protocol.s2cReachableDenominator, c.protocol.s2cReachablePct)}** | 122（\`kb/network/d2gs-s2c-reachable-opcodes-113c.md\`；单人 ${fmtRatio(c.protocol.s2cSinglePlayerCoveredCount, c.protocol.s2cSinglePlayerDenominator, c.protocol.s2cSinglePlayerPct)}） |`,
+    `| 协议 — 可观测 F3+ S2C 封包（\`s2cPre ∪ s2c ∪ s2cPost\`，单人有效） | — | ${fmtRatio(m.protocol.s2cSinglePlayerEffectiveF3CoveredCount, m.protocol.s2cSinglePlayerEffectiveF3Denominator, m.protocol.s2cSinglePlayerEffectiveF3Pct)} | ${fmtRatio(b.protocol.s2cSinglePlayerEffectiveF3CoveredCount, b.protocol.s2cSinglePlayerEffectiveF3Denominator, b.protocol.s2cSinglePlayerEffectiveF3Pct)} | **${fmtRatio(c.protocol.s2cSinglePlayerEffectiveF3CoveredCount, c.protocol.s2cSinglePlayerEffectiveF3Denominator, c.protocol.s2cSinglePlayerEffectiveF3Pct)}** | ${fmtInt(c.protocol.s2cSinglePlayerEffectiveF3Denominator)}（单人原始 ${fmtRatio(c.protocol.s2cSinglePlayerCoveredCount, c.protocol.s2cSinglePlayerDenominator, c.protocol.s2cSinglePlayerPct)} − ${String(c.protocol.s2cExcludedF3Opcodes.length)} 排除；**含多人有效 ${fmtRatio(c.protocol.s2cEffectiveF3CoveredCount, c.protocol.s2cEffectiveF3Denominator, c.protocol.s2cEffectiveF3Pct)}**，原始 ${fmtRatio(c.protocol.s2cReachableCoveredCount, c.protocol.s2cReachableDenominator, c.protocol.s2cReachablePct)}，\`kb/network/d2gs-s2c-reachable-opcodes-113c.md\`；未覆盖有效项：${s2cEffMissList}） |`,
   )
   lines.push('')
   lines.push('#### 分幕与全局普通难度覆盖汇总（Manual ∪ Bot，零分歧 F3+）')
@@ -5256,14 +5790,89 @@ export function renderCoverageMarkdownSection(report: ParityMetricsReport): stri
     `- **已验证技能分职业统计（选用 / 施法）**：ama ${String(c.skills.selectedByClass.ama ?? 0)}/${String(c.skills.castByClass.ama ?? 0)}、sor ${String(c.skills.selectedByClass.sor ?? 0)}/${String(c.skills.castByClass.sor ?? 0)}、nec ${String(c.skills.selectedByClass.nec ?? 0)}/${String(c.skills.castByClass.nec ?? 0)}、pal ${String(c.skills.selectedByClass.pal ?? 0)}/${String(c.skills.castByClass.pal ?? 0)}（含被动光环）、bar ${String(c.skills.selectedByClass.bar ?? 0)}/${String(c.skills.castByClass.bar ?? 0)}、dru ${String(c.skills.selectedByClass.dru ?? 0)}/${String(c.skills.castByClass.dru ?? 0)}、ass ${String(c.skills.selectedByClass.ass ?? 0)}/${String(c.skills.castByClass.ass ?? 0)}、generic ${String(c.skills.selectedByClass.generic ?? 0)}/${String(c.skills.castByClass.generic ?? 0)}（未归属施法封包：${String(c.skills.unattributedCastPackets)}）。`,
   )
   lines.push(
-    `- **资料片召唤/陷阱与 \`MonAI\` 覆盖**：已验证 \`MonAI\` ${fmtRatio(c.monsters.monAi.coveredCount, c.monsters.monAi.usedDenominator, c.monsters.monAi.pct)}（全表 ${String(c.monsters.monAi.totalMonAiRows)} 行，其中 ${String(c.monsters.monAi.usedDenominator)} 行被启用怪物引用）；资料片可达召唤/陷阱类 ${fmtRatio(c.monsters.monAi.expansionSummonClassesCoveredCount, c.monsters.monAi.expansionSummonClassesDenominator, c.monsters.monAi.expansionSummonClassesPct)}、资料片可达 \`MonAI\` ${fmtRatio(c.monsters.monAi.expansionCoveredCount, c.monsters.monAi.expansionDenominator, c.monsters.monAi.expansionPct)}（${c.monsters.monAi.expansionCoveredNames.length > 0 ? c.monsters.monAi.expansionCoveredNames.join(', ') : '无'}；\`414:invisopet\` / \`MonAI 103\` 及 \`429..431\` 为原版不可生成行，见 \`kb/monsters/d2game-expansion-summons-414-429-431-113c.md\`）。`,
+    `- **资料片召唤/陷阱与 \`MonAI\` 覆盖**：已验证有效 \`MonAI\` ${fmtRatio(c.monsters.monAi.reachableCoveredCount, c.monsters.monAi.reachableDenominator, c.monsters.monAi.reachablePct)}（非 NPC ${fmtRatio(c.monsters.monAi.nonNpcReachableCoveredCount, c.monsters.monAi.nonNpcReachableDenominator, c.monsters.monAi.nonNpcReachablePct)}；全表 ${String(c.monsters.monAi.totalMonAiRows)} 行 = ${String(c.monsters.monAi.reachableDenominator)} 有效 + ${String(c.monsters.monAi.deprecatedCount)} 废弃/不可达另列 + ${String(c.monsters.monAi.unreferencedIds.length)} 未被启用怪物引用；${monAiBulletNote}）；资料片可达召唤/陷阱类 ${fmtRatio(c.monsters.monAi.expansionSummonClassesCoveredCount, c.monsters.monAi.expansionSummonClassesDenominator, c.monsters.monAi.expansionSummonClassesPct)}、资料片可达 \`MonAI\` ${fmtRatio(c.monsters.monAi.expansionCoveredCount, c.monsters.monAi.expansionDenominator, c.monsters.monAi.expansionPct)}（${c.monsters.monAi.expansionCoveredNames.length > 0 ? c.monsters.monAi.expansionCoveredNames.join(', ') : '无'}）。`,
+  )
+  lines.push('')
+  lines.push('#### 已排除废弃 / 不可达类审计（另列，不计入总百分比）')
+  lines.push('')
+  lines.push(
+    '> 全部排除项均经 1.13c MPQ 全表、全量 `2,077` 份 DS1 解码（`LvlPrest` + `LvlSub`）与原生 DLL 反汇编逐行证实：`D1..G`（93 类）为 0 MPQ 引用 / 0 DS1 摆放 / 0 `D2Game.dll` 直接常量刷怪；`C`（14 类小动物，`#2124`）的 `Levels.bin cmon1..4` 仅由 `D2Client:0x6FAC8370` 读取（`D2Game.dll` 全部 16 处 `#10014` 零访问），且 `D2Game:0x6FC66FC0` 拒绝 `MonStats2 bit 0x0D`（拦下 `149:chicken` 全部 22 处 DS1 摆放）；`H`（4 类动态派生变体，`#2122`）均无 `Levels.txt` / DS1 摆放——`566:baaltentacle5` 受 `D2Common.#10751` arg6 `nDiff∈{0,1,2}` 封顶于 `565`，`467:suicideminion7` 唯一变形点 `0x6FC2D850` 需 `459:minion7`（仅 `L129` `MonLvl1Ex=40`）与鞭挞者共存且被 `0x6FC38079`（`align==2` 禁放 Skill #295）与 `D2Common.#10666` (`0x6FDD4D30`) 封堵跨阵营/复活，`551:painworm1`（仅由 `Skills[300].summon` / `0x6FC42B34 push 0x227` 作为基类传入 `D2Common.#10581`）与 `553:painworm3` 因 `#10581` 无视难度按 `Levels.bin[+0x16]=MonLvl1Ex+1` 查表（136 关中无 `35`，Defiler 关卡 `L123/124/128/130` 恒产 `552/554/555`，且 `#11085`、`0x6FC2C15A` 与死亡态 `0x68 corpse_nodraw` 封堵跨关）永不生成；`I`（1 类 `574:worldstoneeffect`，`#2123`）唯一 DS1 摆放 `wstone01.ds1 (137,135)` 写死 `dwFlags=1`，经 `D2Common:0x6FD5B9FF -> 0x6FD59F00` 透传且零清位，被 `D2Game:0x6FD0147C/0x6FD0153C` 恒跳过。每组均对应独立 `kb/monsters/` 证明文档（见下表）。门禁采用 fail-closed：若任意排除 ID 在真实 DLL trace 中出现，`--check` 立即失败。',
+  )
+  lines.push('')
+  lines.push('| 维度 / 分组 | 数量 | 实测观测 | ID 清单 | 证据文档 |')
+  lines.push('|---|---:|---:|---|---|')
+  for (const grp of DEPRECATED_NON_NPC_MONSTER_GROUPS_113C) {
+    const grpSet = new Set<number>(grp.ids)
+    const obs = c.monsters.deprecatedNonNpcObservedIds.filter((id) => grpSet.has(id)).length
+    lines.push(
+      `| 非 NPC 怪物 — ${grp.label} | ${String(grp.ids.length)} | ${String(obs)} | \`${grp.ids.join(', ')}\` | \`${grp.proof}\` |`,
+    )
+  }
+  lines.push(
+    `| **非 NPC 怪物排除合计** | **${String(c.monsters.deprecatedNonNpcCount)}** | **${String(c.monsters.deprecatedNonNpcObservedIds.length)}** | 原始 ${fmtInt(c.monsters.globalEnabledNonNpcDenominator)} 启用非 NPC − ${String(c.monsters.deprecatedNonNpcCount)} 排除 = **${fmtInt(c.monsters.globalReachableNonNpcDenominator)} 有效分母**（${missingMonMd.auditTotalNote}） | 见各分组 \`kb/monsters/\` 证明文档 |`,
+  )
+  lines.push(
+    `| 废弃 / 不可达 NPC 行（\`npc=1\`） | ${String(c.monsters.deprecatedNpcIds.length)} | ${String(c.monsters.deprecatedNpcObservedIds.length)} | \`${c.monsters.deprecatedNpcIds.join(', ')}\`（\`185, 270, 272, 377, 378\` 为 0 DS1，其中 \`270/272\` 对应 \`MonAI 60/62\`；\`537..539\` 仅 \`MtnTop.ds1\` 3 处摆放，被 \`D2Common:0x6FD5B947\` 解析期无条件重映射为 \`UNIT_OBJECT 476..474\`，对应 \`MonAI 132\`） | \`kb/monsters/d2game-deprecated-unreachable-monsters-113c.md\`, \`kb/monsters/d2game-unreachable-presets-537-539-574-113c.md\` |`,
+  )
+  const depAiList = c.monsters.monAi.deprecatedIds
+    .map((id, i) => `\`${String(id)}:${c.monsters.monAi.deprecatedNames[i] ?? ''}\``)
+    .join(', ')
+  const unrefAiList = c.monsters.monAi.unreferencedIds
+    .map((id, i) => `\`${String(id)}:${c.monsters.monAi.unreferencedNames[i] ?? ''}\``)
+    .join(', ')
+  const npcOnlyAfterExcl = c.monsters.monAi.nonNpcNpcOnlyAfterExclusionIds
+    .map((id) => `\`${String(id)}:${MONAI_NAME_BY_INDEX.get(id) ?? String(id)}\``)
+    .join(', ')
+  lines.push(
+    `| **废弃 / 不可达 \`MonAI\`（启用怪物全已排除）** | **${String(c.monsters.monAi.deprecatedCount)}** | **${String(c.monsters.monAi.deprecatedObservedIds.length)}** | ${depAiList}（非 NPC 另移出仅剩城镇 NPC 引用的 ${npcOnlyAfterExcl}，有效分母 ${String(c.monsters.monAi.reachableDenominator)} / 非 NPC ${String(c.monsters.monAi.nonNpcReachableDenominator)}；另 ${String(c.monsters.monAi.unreferencedIds.length)} 行未被启用怪物引用：${unrefAiList}） | \`kb/monsters/d2game-deprecated-unreachable-monsters-113c.md\`, \`kb/monsters/d2game-unreachable-presets-537-539-574-113c.md\` |`,
+  )
+  lines.push('')
+  lines.push(
+    `- **未覆盖有效非 NPC 怪物（${missingMonMd.bulletHeader}）**：${c.monsters.globalReachableNonNpcMissingIds.length > 0 ? c.monsters.globalReachableNonNpcMissingIds.map((id) => String(id)).join(', ') : '无'}；Tier 3 单人可达未覆盖函数（\`${fmtInt(spReachableCount)}\`）追踪见 #2126。`,
   )
   lines.push(
     `- **任务 S2C 封包观测计数（零分歧 F3+）**：\`0x28\`=${fmtInt(c.quests.s2cPacketCounts.pkt28QuestInfo)}、\`0x29\`=${fmtInt(c.quests.s2cPacketCounts.pkt29GameQuestLog)}、\`0x5D\`=${fmtInt(c.quests.s2cPacketCounts.pkt5DQuestStatus)}、\`0x50\`=${fmtInt(c.quests.s2cPacketCounts.pkt50QuestItemState)}、\`0x52\`=${fmtInt(c.quests.s2cPacketCounts.pkt52QuestHistory)}、\`0x61\`=${fmtInt(c.quests.s2cPacketCounts.pkt61CanGoToAct)}、\`0x89\`=${fmtInt(c.quests.s2cPacketCounts.pkt89SpecialQuestEvent)}、\`0x03\`=${fmtInt(c.quests.s2cPacketCounts.pkt03LoadAct)}。`,
   )
-  const fmtHexOp = (op: number): string => `0x${op.toString(16).toUpperCase().padStart(2, '0')}`
   lines.push(
-    `- **协议封包覆盖明细（零分歧 F3+）**：功能 C2S ${fmtRatio(c.protocol.c2sFunctionalCoveredCount, c.protocol.c2sFunctionalDenominator, c.protocol.c2sFunctionalPct)}（未覆盖 ${String(c.protocol.c2sFunctionalMissingOpcodes.length)}：${c.protocol.c2sFunctionalMissingOpcodes.length > 0 ? c.protocol.c2sFunctionalMissingOpcodes.map(fmtHexOp).join(', ') : '无'}）；可观测 F3+ S2C ${fmtRatio(c.protocol.s2cReachableCoveredCount, c.protocol.s2cReachableDenominator, c.protocol.s2cReachablePct)}（含 \`#2098\` \`s2cPre\`/\`s2cPost\` 帧外封包）。`,
+    `- **协议封包覆盖明细（零分歧 F3+）**：功能 C2S 有效 **${fmtRatio(c.protocol.c2sEffectiveCoveredCount, c.protocol.c2sEffectiveDenominator, c.protocol.c2sEffectivePct)}**（单人有效 ${fmtRatio(c.protocol.c2sSinglePlayerEffectiveCoveredCount, c.protocol.c2sSinglePlayerEffectiveDenominator, c.protocol.c2sSinglePlayerEffectivePct)}；原始 ${fmtRatio(c.protocol.c2sFunctionalCoveredCount, c.protocol.c2sFunctionalDenominator, c.protocol.c2sFunctionalPct)}，排除恒错桩 ${c.protocol.c2sExcludedOpcodes.map(fmtHexOp).join(', ')}，活跃未覆盖：${c.protocol.c2sEffectiveMissingOpcodes.length > 0 ? c.protocol.c2sEffectiveMissingOpcodes.map(fmtHexOp).join(', ') : '无'}）；可观测 F3+ S2C（含 \`#2098\` \`s2cPre\`/\`s2cPost\` 帧外封包，\`0x6A\` 已实测覆盖）单人有效 **${fmtRatio(c.protocol.s2cSinglePlayerEffectiveF3CoveredCount, c.protocol.s2cSinglePlayerEffectiveF3Denominator, c.protocol.s2cSinglePlayerEffectiveF3Pct)}**（原始 ${fmtRatio(c.protocol.s2cSinglePlayerCoveredCount, c.protocol.s2cSinglePlayerDenominator, c.protocol.s2cSinglePlayerPct)}，单人活跃未覆盖：${c.protocol.s2cSinglePlayerEffectiveF3MissingOpcodes.length > 0 ? c.protocol.s2cSinglePlayerEffectiveF3MissingOpcodes.map(fmtHexOp).join(', ') : '无'}）、含多人有效 **${fmtRatio(c.protocol.s2cEffectiveF3CoveredCount, c.protocol.s2cEffectiveF3Denominator, c.protocol.s2cEffectiveF3Pct)}**（原始 ${fmtRatio(c.protocol.s2cReachableCoveredCount, c.protocol.s2cReachableDenominator, c.protocol.s2cReachablePct)}，排除 ${c.protocol.s2cExcludedF3Opcodes.map(fmtHexOp).join(', ')}，剩余仅多人专属：${s2cEffMissList}）。`,
+  )
+  lines.push('')
+  lines.push('#### 已排除 / 分类协议操作码审计（另列，不计入有效百分比）')
+  lines.push('')
+  lines.push(
+    '> 原始分母（C2S `82` / SP `80`、S2C `122` / SP `114`）保持不变；有效分子严格按 `observed ∩ (BASE \\ EXCLUDED)` 计算（永不虚高 >100%）。`S2C 0x6A`（`NPCAction`）已通过 `D2Common.#11129` + Phase-1 弓箭格挡 + Phase-2 野蛮人嘲讽在 `k9-t2-s2c-0x6a-block-target` 零分歧实测命中，不属排除项。`MULTIPLAYER_ONLY_S2C_OPCODES_113C` 中未录制的 `0x10`、`0x5C` 保持在单人范围外并保留于含多人有效分母 `118` 内。门禁采用 fail-closed：若 `C2S 0x22`（`rc=0`）或 `S2C 0x16`（`strictly_unreachable`/`special_config`）在默认配置 F3+ 真实 DLL trace 中出现，`--check` 立即失败。',
+  )
+  lines.push('')
+  lines.push('| 方向 / 分组 | 类别 | 数量 | 默认 F3+ 实测 | 操作码 | 证据文档 / 探针 |')
+  lines.push('|---|---|---:|---:|---|---|')
+  for (const grp of EXCLUDED_C2S_OPCODE_GROUPS_113C) {
+    const grpSet = new Set<number>(grp.opcodes)
+    const obs = c.protocol.c2sExcludedObservedOpcodes.filter((op) => grpSet.has(op)).length
+    const proofCell = grp.probeFixture
+      ? `\`${grp.proof}\`（探针：\`${grp.probeFixture}\`）`
+      : `\`${grp.proof}\``
+    lines.push(
+      `| C2S — ${grp.label} | \`${grp.category}\` | ${String(grp.opcodes.length)} | ${String(obs)} | \`${grp.opcodes.map(fmtHexOp).join(', ')}\` | ${proofCell} |`,
+    )
+  }
+  for (const grp of EXCLUDED_S2C_F3_OPCODE_GROUPS_113C) {
+    const grpSet = new Set<number>(grp.opcodes)
+    const obs = c.protocol.s2cExcludedF3ObservedOpcodes.filter((op) => grpSet.has(op)).length
+    const proofCell = grp.probeFixture
+      ? `\`${grp.proof}\`（探针：\`${grp.probeFixture}\`）`
+      : `\`${grp.proof}\``
+    lines.push(
+      `| S2C — ${grp.label} | \`${grp.category}\` | ${String(grp.opcodes.length)} | ${String(obs)} | \`${grp.opcodes.map(fmtHexOp).join(', ')}\` | ${proofCell} |`,
+    )
+  }
+  const mpOnlyS2cMissing = MULTIPLAYER_ONLY_S2C_OPCODES_113C.filter(
+    (op) => !c.protocol.s2cReachableCoveredOpcodes.includes(op),
+  )
+  lines.push(
+    `| S2C — 多人专属未覆盖（不在单人分母 \`110\`，保留于含多人 \`118\`） | \`mp_only_open\` | ${String(mpOnlyS2cMissing.length)} | 0 | \`${mpOnlyS2cMissing.length > 0 ? mpOnlyS2cMissing.map(fmtHexOp).join(', ') : '无'}\` | \`kb/network/d2gs-s2c-reachable-opcodes-113c.md\`（\`MULTIPLAYER_ONLY_S2C_OPCODES_113C\`，共 ${String(MULTIPLAYER_ONLY_S2C_OPCODES_113C.length)} 项） |`,
+  )
+  lines.push(
+    `| **协议排除合计** | — | **${String(c.protocol.c2sExcludedOpcodes.length + c.protocol.s2cExcludedF3Opcodes.length)}** | **${String(c.protocol.c2sExcludedObservedOpcodes.length + c.protocol.s2cExcludedF3ObservedOpcodes.length)}** | C2S: ${fmtInt(c.protocol.c2sFunctionalDenominator)} − ${String(c.protocol.c2sExcludedOpcodes.length)} = **${fmtInt(c.protocol.c2sEffectiveDenominator)}**（SP **${fmtInt(c.protocol.c2sSinglePlayerEffectiveDenominator)}**）；S2C: ${fmtInt(c.protocol.s2cReachableDenominator)} − ${String(c.protocol.s2cExcludedF3Opcodes.length)} = **${fmtInt(c.protocol.s2cEffectiveF3Denominator)}**（SP **${fmtInt(c.protocol.s2cSinglePlayerEffectiveF3Denominator)}**） | fail-closed 观测：C2S=${String(c.protocol.c2sExcludedObservedOpcodes.length)}，S2C 不可达/特配=${String(c.protocol.s2cStrictlyUnreachableObservedOpcodes.length)} |`,
   )
   lines.push('')
   lines.push('#### 全五幕 27 条主线任务链 + 奶牛关传送门验证明细（84 里程碑）')
@@ -5477,6 +6086,37 @@ export function checkK7BaselineInvariants(
     c.skills.castClassicCount,
     K7_BASELINE_FLOORS.classicSkillsCast,
   )
+  if (c.monsters.deprecatedNonNpcObservedIds.length > 0) {
+    violations.push(
+      `Deprecated non-NPC monster(s) unexpectedly observed in real-DLL trace: [${c.monsters.deprecatedNonNpcObservedIds.join(', ')}] — remove from DEPRECATED_NON_NPC_MONSTER_GROUPS_113C`,
+    )
+  }
+  if (c.monsters.deprecatedNpcObservedIds.length > 0) {
+    violations.push(
+      `Deprecated NPC monster(s) unexpectedly observed in real-DLL trace: [${c.monsters.deprecatedNpcObservedIds.join(', ')}] — remove from DEPRECATED_NPC_MONSTER_CLASS_IDS_113C`,
+    )
+  }
+  if (c.monsters.monAi.deprecatedObservedIds.length > 0) {
+    violations.push(
+      `Deprecated MonAI(s) unexpectedly observed in real-DLL trace: [${c.monsters.monAi.deprecatedObservedIds.join(', ')}] — revisit deprecated monster exclusions`,
+    )
+  }
+  if (c.protocol.c2sExcludedObservedOpcodes.length > 0) {
+    const hexList = c.protocol.c2sExcludedObservedOpcodes
+      .map((op) => `0x${op.toString(16).toUpperCase().padStart(2, '0')}`)
+      .join(', ')
+    violations.push(
+      `Excluded functional C2S opcode(s) unexpectedly accepted (rc=0) in real-DLL trace: [${hexList}] — remove from EXCLUDED_C2S_OPCODE_GROUPS_113C`,
+    )
+  }
+  if (c.protocol.s2cStrictlyUnreachableObservedOpcodes.length > 0) {
+    const hexList = c.protocol.s2cStrictlyUnreachableObservedOpcodes
+      .map((op) => `0x${op.toString(16).toUpperCase().padStart(2, '0')}`)
+      .join(', ')
+    violations.push(
+      `Excluded strictly-unreachable/special-config S2C opcode(s) unexpectedly observed in real-DLL F3+ trace: [${hexList}] — remove from EXCLUDED_S2C_F3_OPCODE_GROUPS_113C`,
+    )
+  }
   return { applicable: true, violations }
 }
 

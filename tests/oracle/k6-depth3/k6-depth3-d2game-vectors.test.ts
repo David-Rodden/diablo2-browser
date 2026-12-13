@@ -3,7 +3,7 @@
  * 27 MonAI + 8 Items/Cube/Trade + 6 Skills).
  *
  * Replays every real-DLL vector emitted by tools/oracle/k6-depth3/k6-depth3-d2game-emitter.c
- * against the TypeScript v1.13c kernel in src/d2kern-113c/game/*, verifying bit-exact
+ * against the TypeScript v1.13c kernel in src/server/game/*, verifying bit-exact
  * agreement on return values, zero Fog.#10024 assertions, staged arena memory mutations,
  * extra D2Game global ranges, heap allocations, and va-trace-113c hits.
  */
@@ -11,22 +11,22 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { AI_Skeleton113c } from '../../../src/d2kern-113c/game/ai-fallen-113c'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
+import { AI_Skeleton113c } from '../../../src/server/game/ai-fallen-113c'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
 import {
   AI_Think_SandMaggot_6FCA9870_113c,
   ITEMS_DeserializeAndPlaceItemListFromJMStream_6FC74810_113c,
-} from '../../../src/d2kern-113c/game/k2-w12b1-113c'
+} from '../../../src/server/game/k2-w12b1-113c'
 import {
   ITEMS_AddStaffModSkillsByTier_6FC335E0_113c,
   ITEMS_ApplyLowQualityItemMods_6FC337F0_113c,
   ITEMS_RollAutoMagicAffixId_6FC348A0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b1-113c'
+} from '../../../src/server/game/k2-w3b1-113c'
 import {
   SKILLS_AbsorbDamageByManaShield_6FC61FB0_113c,
   SKILLS_IronMaidenThornsReflectDamage_6FC6F090_113c,
   SKILLS_SrvDo_ChargedStrikeBolts_6FC6D040_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b4-113c'
+} from '../../../src/server/game/k2-w3b4-113c'
 import {
   AI_CardinalBeamTurret_6FC9C910_113c,
   AI_ChargeRunOrTripleSkillMelee_6FC9FB30_113c,
@@ -34,27 +34,27 @@ import {
   AI_MeleeStrafeOrStepApproach_6FC9F370_113c,
   AI_PackBroadcastOrMeleeApproach_6FC9D910_113c,
   AI_SelfBuffOrSkillAndStrafe_6FC9DB70_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b8-113c'
+} from '../../../src/server/game/k2-w3b8-113c'
 import {
   ITEMS_RollAndApplyCraftedItemAffixes_6FC34BF0_113c,
   ITEMS_RollAndApplyTemperedOrRareItemAffixes_6FC34F20_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b1-113c'
-import { PLRTRADE_TryInitiatePlayerTrade_6FC90D90_113c } from '../../../src/d2kern-113c/game/k2-w4b3-113c'
+} from '../../../src/server/game/k2-w4b1-113c'
+import { PLRTRADE_TryInitiatePlayerTrade_6FC90D90_113c } from '../../../src/server/game/k2-w4b3-113c'
 import {
   AI_ThinkBurrowerSpawner_6FCA77B0_113c,
   AI_ThinkChargerRunOrAttack_6FCA2EC0_113c,
   AI_ThinkPackFollowerMelee_6FCA4800_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b4-113c'
-import { AI_TickSummonedFollowTeleportSkill292_6FCC5350_113c } from '../../../src/d2kern-113c/game/k2-w4b6-113c'
+} from '../../../src/server/game/k2-w4b4-113c'
+import { AI_TickSummonedFollowTeleportSkill292_6FCC5350_113c } from '../../../src/server/game/k2-w4b6-113c'
 import {
   AI_Thinker_MeleeRangedApproachStall_6FC38A90_113c,
   AI_Thinker_PutridDefiler_6FC38730_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b1-113c'
+} from '../../../src/server/game/k2-w5b1-113c'
 import {
   AI_ReverseCheckAndCastRandomPosSkill_6FCC4FD0_113c,
   SKILLS_DoChargeOrSmiteKnockbackStart_6FCD6380_113c,
   SKILLS_DoTeethOrMultipleShotFan_6FCD4DE0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b3-113c'
+} from '../../../src/server/game/k2-w5b3-113c'
 import {
   ITEMS_UseFlatOrBuffPotion_6FCCEA40_113c,
   MONAI_FetishShamanOrCasterThink_6FCA8D80_113c,
@@ -62,8 +62,8 @@ import {
   MONAI_SiegeRunnerThink_6FCC66E0_113c,
   MONAI_SuccubusThink_6FCA8A70_113c,
   SKILLS_SrvDo_MonsterLeapStep_6FCD60C0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b6-113c'
-import { AI_ThinkCurseCaster_6FC3AF80_113c } from '../../../src/d2kern-113c/game/k2-w6b1-113c'
+} from '../../../src/server/game/k2-w5b6-113c'
+import { AI_ThinkCurseCaster_6FC3AF80_113c } from '../../../src/server/game/k2-w6b1-113c'
 import {
   AI_ThinkBloodLord_6FCA8810_113c,
   AI_ThinkFetishShaman_6FCA7BB0_113c,
@@ -71,12 +71,12 @@ import {
   AI_ThinkMultiStrikeComboMelee_6FCA08A0_113c,
   AI_ThinkPackLeaderCommand1Melee_6FCA20D0_113c,
   AI_ThinkThreePhaseMeleeRetreat_6FCA00C0_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b3-113c'
-import { MONAI_RescuedBarbarianSoldierThink_6FCC7A10_113c } from '../../../src/d2kern-113c/game/k2-w7b3-113c'
-import { ensureK3SkillsSrvStRegistered113c } from '../../../src/d2kern-113c/game/k3-p52-sorc-handlers-113c'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+} from '../../../src/server/game/k2-w6b3-113c'
+import { MONAI_RescuedBarbarianSoldierThink_6FCC7A10_113c } from '../../../src/server/game/k2-w7b3-113c'
+import { ensureK3SkillsSrvStRegistered113c } from '../../../src/server/game/k3-p52-sorc-handlers-113c'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
 type DispatchFn = (m: SparseMemory113c, a: readonly number[]) => unknown

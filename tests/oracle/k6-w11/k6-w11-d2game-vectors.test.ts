@@ -3,7 +3,7 @@
  * Differential Vector Suite (150 net-new VAs, >= 450 real-DLL vectors).
  *
  * Replays every real-DLL vector emitted by tools/oracle/k6-w11/k6-w11-d2game-emitter.c
- * against the live TypeScript kernel implementations in src/d2kern-113c/game/*,
+ * against the live TypeScript kernel implementations in src/server/game/*,
  * verifying 100% bit-exact agreement on return values, Fog.#10024 assertion line numbers,
  * staged arena mutations, heap allocations, and va-trace-113c runtime hits.
  */
@@ -11,41 +11,41 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
-import { DUNGEON_CountNonPresetRoomsInLevel113c } from '../../../src/d2kern-113c/common/dungeon'
-import { REGPOP_RollAmbientSpawn113c, type ActRoomsCallees113c } from '../../../src/d2kern-113c/game/act-rooms-113c'
-import { SUBPARTY_PrependUnitToBucket8Or9_6FD0FDB0_113c } from '../../../src/d2kern-113c/game/k2-w5b9-113c'
+import { DUNGEON_CountNonPresetRoomsInLevel113c } from '../../../src/server/common/dungeon'
+import { REGPOP_RollAmbientSpawn113c, type ActRoomsCallees113c } from '../../../src/server/game/act-rooms-113c'
+import { SUBPARTY_PrependUnitToBucket8Or9_6FD0FDB0_113c } from '../../../src/server/game/k2-w5b9-113c'
 import {
   SKILLS_FindHostileUseableCorpseInRange_6FC2C1F0_113c,
   SKILLS_SrvDo128_MinionAttackCmd_6FC2C310_113c,
   STATES_OnRemoveImpregnatedSpawn_6FC2C000_113c,
-} from '../../../src/d2kern-113c/game/k2-laneH-0x6fc2-w1-113c'
+} from '../../../src/server/game/k2-laneH-0x6fc2-w1-113c'
 import {
   MONREG_IsMonsterDeadAtCoords_6FC3EE50_113c,
   MONUMOD_SpawnPainWormOnDeath_6FC42B10_113c,
-} from '../../../src/d2kern-113c/game/k2-laneI-0x6fc3-w1-113c'
+} from '../../../src/server/game/k2-laneI-0x6fc3-w1-113c'
 import {
   OBJECTS_InitFn57_InitSpecialChest_6FC4EF50_113c,
   PLRMODE_ExecuteMonsterMeleeSkillHit_6FC479C0_113c,
-} from '../../../src/d2kern-113c/game/k2-laneJ-0x6fc4-w1-113c'
+} from '../../../src/server/game/k2-laneJ-0x6fc4-w1-113c'
 import {
   MISSILES_SrvDo_OpenTownPortalObject_6FC5E670_113c,
   MISSILES_SrvDo_SpawnMissileParam0Monster_6FC5BD10_113c,
   MISSILES_SrvDo_SpawnSkillParam1Monster_6FC5BC80_113c,
   SKILLS_RedemptionCorpseCallback_6FC59930_113c,
-} from '../../../src/d2kern-113c/game/k2-laneK-0x6fc5-w1-113c'
+} from '../../../src/server/game/k2-laneK-0x6fc5-w1-113c'
 import {
   REGPOP_SpawnMonStatsGroupPackAtSubtile_6FC670F0_113c,
   SKILLS_SrvEvent02_ApplyCalcFreezeAndState_6FC62C70_113c,
-} from '../../../src/d2kern-113c/game/k2-laneL-0x6fc6-w1-113c'
-import { ACT5Q3_EnsureAnyaTownPortalSpawned_6FC77CB0_113c } from '../../../src/d2kern-113c/game/k2-laneM-0x6fc7-w1-113c'
-import { PARTY_AllocPartyControl_6FCBBE40_113c } from '../../../src/d2kern-113c/game/k2-w2b4-113c'
+} from '../../../src/server/game/k2-laneL-0x6fc6-w1-113c'
+import { ACT5Q3_EnsureAnyaTownPortalSpawned_6FC77CB0_113c } from '../../../src/server/game/k2-laneM-0x6fc7-w1-113c'
+import { PARTY_AllocPartyControl_6FCBBE40_113c } from '../../../src/server/game/k2-w2b4-113c'
 import {
   ITEMS_AddStaffModSkillsByTier_6FC335E0_113c,
   ITEMS_ApplyLowQualityItemMods_6FC337F0_113c,
@@ -58,7 +58,7 @@ import {
   SKILLS_MountImpOnSiegeBeast_6FC2D040_113c,
   SKILLS_SrvDo129_SpawnSummonFromParams_6FC2CDC0_113c,
   SKILLS_SrvDo133_LeaderLifeLeechHit_6FC2CF00_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b1-113c'
+} from '../../../src/server/game/k2-w3b1-113c'
 import {
   MONUMOD_ApplyChampionBaseStats_6FC418A0_113c,
   MONUMOD_ApplyCursedAmplifyDamage_6FC44030_113c,
@@ -69,7 +69,7 @@ import {
   MONUMOD_SpawnScarabChargedBolts_6FC46320_113c,
   SKILLS_CalcWhirlwindFrameInterval_6FC46E40_113c,
   SKILLS_SrvDo_FindItemCorpseDrop_6FC476D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b2-113c'
+} from '../../../src/server/game/k2-w3b2-113c'
 import {
   MISSILES_AuraCallback_SpawnSubMissileOnTarget_6FC5CC30_113c,
   MISSILES_AuraCallback_SpawnSubMissileStrictCount_6FC5CD00_113c,
@@ -78,7 +78,7 @@ import {
   MISSILES_SrvDmg35_SpawnSubMissilesAndCollide_6FC5F120_113c,
   MISSILES_SrvDo16_RedemptionManaHealOnFrame_6FC5FD30_113c,
   MISSILES_SrvDo17_RedemptionLifeHealOnFrame_6FC5FED0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b3-113c'
+} from '../../../src/server/game/k2-w3b3-113c'
 import {
   MISSILE_SrvDo_TrailInlineCoordSubMissile_6FC61520_113c,
   MISSILE_SrvDo_TrailOwnerSubMissile_6FC61110_113c,
@@ -90,20 +90,20 @@ import {
   SKILLS_SrvSt_MeleeWithElemConversion_6FC64D70_113c,
   SKILLS_SrvSt_MeleeWithSkillElemDamage_6FC6C3A0_113c,
   SUNIT_InsertNearestPlayerIntoSortedList_6FC6A460_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b4-113c'
+} from '../../../src/server/game/k2-w3b4-113c'
 import {
   ACT5Q1_CheckPlayerNearShenkRoomCallback_6FC786C0_113c,
   ACT5Q2_HasNearbySoldierPrisonDoorInMode12_6FC7A160_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b5-113c'
+} from '../../../src/server/game/k2-w3b5-113c'
 import {
   ACT1Q3_CompleteCharsiImbueInCatacombsCallback_6FC827A0_113c,
   ACT1Q3_OnCatacombsLevel4EnteredCallback_6FC80F70_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b6-113c'
+} from '../../../src/server/game/k2-w3b6-113c'
 import {
   ACT1Q4_OnCainModeOrInteract_6FC88150_113c,
   MONSTER_NotifyOwnerOrDistributeExpOnDeath_6FC960F0_113c,
   OBJ_SpawnMonsterFromObjectInRings_6FC8A050_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b7-113c'
+} from '../../../src/server/game/k2-w3b7-113c'
 import {
   ITEMS_InitAndApplySuperiorQualityMods_6FC301E0_113c,
   MONUMOD_EventScarabChargedBoltsWrapper_6FC468C0_113c,
@@ -111,7 +111,7 @@ import {
   SKILLS_EndChargeOrLeapMovement_6FC48170_113c,
   SKILLS_SetTargetAndDoNihlathakCorpseExplosion_6FC2C8D0_113c,
   SKILLS_SrvDo_PackLeaderMarkAndFireMissile_6FC2D170_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b1-113c'
+} from '../../../src/server/game/k2-w4b1-113c'
 import {
   ACT5Q6_CheckLevel84AndCompleteQuest28_6FC799E0_113c,
   CLIENTS_CollectAndRecordNearbyPlayerPositions_6FC6AD80_113c,
@@ -124,7 +124,7 @@ import {
   MISSILE_SrvDo_LinearWithTrailingCalc80SubMissile_6FC61B80_113c,
   SKILLS_ApplySecondaryAuraAndSpawnChargedMissile_6FC663A0_113c,
   SKILLS_SrvDo_CorpseRing16SubMissiles_6FC70190_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b2-113c'
+} from '../../../src/server/game/k2-w4b2-113c'
 import {
   ACT1Q6_SyncCompletionInCatacombs4_6FC830D0_113c,
   ITEMS_ApplyTypeSpecificCreatedItemMods_6FC30600_113c,
@@ -133,16 +133,16 @@ import {
   OBJ_CalcShrineStatBonusValue_6FC89EE0_113c,
   OBJ_DropChestLootFromObjectUnit_6FC8B6F0_113c,
   OBJ_SpawnRandomMonsterTrapFromObject_6FC8A4E0_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b3-113c'
+} from '../../../src/server/game/k2-w4b3-113c'
 import {
   ACT5Q3_TriggerFrozenAnyaSpawn_6FC7CC30_113c,
   ITEMS_FallbackToNormalQualityAndFinalize_6FC309B0_113c,
   NET_CheckPartyMemberStatSyncDelta_6FCAC910_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b4-113c'
+} from '../../../src/server/game/k2-w4b4-113c'
 import {
   PARTY_DistributeGoldPickupAndReturnRemainder_6FCBC270_113c,
   STATES_RemoveFreezeOrShatterStateCallback_6FCB85D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b5-113c'
+} from '../../../src/server/game/k2-w4b5-113c'
 import {
   CLIENTS_CollectAndFlushNearbyPlayerPositions_6FC4C060_113c,
   MISSILES_RedeemCorpseWithSkill124_6FC59910_113c,
@@ -154,14 +154,14 @@ import {
   SKILLS_SrvDo054_MeleeHitZeroBonus_6FC6C720_113c,
   SKILLS_SrvDo055_MeleeHitWithMonsterElemStatsAndEvents_6FC6CB00_113c,
   SKILLS_SrvSt31_CappedMultiHitMeleeStart_6FC6C600_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b1-113c'
+} from '../../../src/server/game/k2-w5b1-113c'
 import {
   ACT1Q4_CompleteCainRescueInTristramAndParty_6FC848B0_113c,
   ACT1Q5_CheckPlayerOrPartyHasHoradricMalus_6FC84B60_113c,
   ACT5Q3_CheckPlayerOrPartyHasMalahPotion_6FC7B030_113c,
   NPCS_FreePlayerGambleAndMercNodesForNpc_6FCAFAF0_113c,
   OBJ_ShrineMonster_PromoteNearestMonster_6FC8B8A0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b2-113c'
+} from '../../../src/server/game/k2-w5b2-113c'
 import {
   MISSILE_SrvDo_BlazeTrailAndFollowOwner_6FC61EB0_113c,
   MISSILE_SrvDo_PeriodicSubMissile1AndStep_6FC60420_113c,
@@ -170,11 +170,11 @@ import {
   SKILLS_SrvDo_ApplyAuraOrMorphMinion_6FC2D9C0_113c,
   SKILLS_SrvDo_ReleaseChargedMeleeHitWithSecondaryAura_6FC66A20_113c,
   SKILLS_SrvDo_SpawnChargedBoltFanByCalc1_6FC2D7B0_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b1-113c'
+} from '../../../src/server/game/k2-w6b1-113c'
 import {
   SKILLS_SrvDo_DualClawProgressiveChargeAttack_6FCB61A0_113c,
   SKILLS_SrvDo_SpawnChargedProjectileAtTarget_6FCB2230_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b2-113c'
+} from '../../../src/server/game/k2-w6b2-113c'
 import {
   ACT1Q1_TimerPromoteState5_6FC83B50_113c,
   ACT1Q2_TimerPromoteState3_6FC83A80_113c,
@@ -192,23 +192,23 @@ import {
   MONSTER_ApplyDeathExplosionSplashDamage_6FC44300_113c,
   OBJECTS_OperateFn_SpawnRandomLevelMonster_6FC5BC00_113c,
   QUESTS_SetGameQuestFlag20AndSyncPlayers_6FC55E90_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b4-113c'
+} from '../../../src/server/game/k2-w6b4-113c'
 import {
   MONSTER_OnDeathSpawnPoisonCloud_6FC46230_113c,
   PLAYER_CheckAndSendCharSaveToClient_6FC4BE20_113c,
   SKILLS_SrvDo004_SpawnMissileWithDeltaTargetXY_6FC2D290_113c,
   SKILLS_SrvDo006_SpawnSubClassIndexedMissile_6FC2D530_113c,
   SKILLS_SrvDo042_SpawnSrvMissileWithDeltaAndRange_6FC63610_113c,
-} from '../../../src/d2kern-113c/game/k2-w7b1-113c'
+} from '../../../src/server/game/k2-w7b1-113c'
 import {
   ACT1Q4_OnQuestActivatedUpdatePlayers_6FC83570_113c,
   ACT1Q5_OnPortalLightningTimerEvent_6FC88D20_113c,
   ACT5Q4_DestroyPlayerPortalIfInArreatSummit_6FC7CFF0_113c,
-} from '../../../src/d2kern-113c/game/k2-w7b2-113c'
+} from '../../../src/server/game/k2-w7b2-113c'
 import {
   PARTY_AddPlayerToSubParty_6FCBC4F0_113c,
   PARTY_RemoveSubPartyById_6FCBC7D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w7b3-113c'
+} from '../../../src/server/game/k2-w7b3-113c'
 import {
   ACT1Q4_OnScrollPickedUpOrDropped_6FC854A0_113c,
   ACT5Q4_TrySpawnNihlathakPortalOrRescheduleEvent7_6FC7E790_113c,
@@ -216,16 +216,16 @@ import {
   ACT5Q5_DestroyAllPlayerPortalsInArreatSummit_6FC7D080_113c,
   QUESTS_SpawnPortalFromMissileAtCoords_6FC5BDA0_113c,
   QUESTS_TriggerAct5PortalTransitionIfBelowLevel108_6FC56050_113c,
-} from '../../../src/d2kern-113c/game/k2-w8b1-113c'
+} from '../../../src/server/game/k2-w8b1-113c'
 import {
   MISSILE_SrvDo_RadamentDeathPortalAndSubMissiles_6FC60B20_113c,
   MISSILE_SrvHit_SpawnPortalOnGroundImpact_6FC5BE70_113c,
-} from '../../../src/d2kern-113c/game/k2-w9b1-113c'
+} from '../../../src/server/game/k2-w9b1-113c'
 import {
   MONSTER_AssignTeleportSkill_6FC441B0_113c,
   STATES_OnSkillStateRemovedRefreshAnim_6FC47190_113c,
-} from '../../../src/d2kern-113c/game/k2-w10b1-113c'
-import { CLIENTS_DrainAllPendingSaveChunks_6FC4D790_113c } from '../../../src/d2kern-113c/game/k2-w16b1-113c'
+} from '../../../src/server/game/k2-w10b1-113c'
+import { CLIENTS_DrainAllPendingSaveChunks_6FC4D790_113c } from '../../../src/server/game/k2-w16b1-113c'
 
 const UNEXPECTED_ACT_ROOMS_CALLEE = (): never => {
   throw new Error('Unexpected ActRoomsCallees113c call from REGPOP_RollAmbientSpawn113c')

@@ -16,16 +16,16 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { CLIENTS_UpdateCharacterProgression113c } from '../../../src/d2kern-113c/game/k2-sunit-spawn-w1-113c.ts'
-import { PLAYERSAVE_WriteSaveHeader335_6FD0C470_113c } from '../../../src/d2kern-113c/game/k2-w6b6-113c.ts'
+import { CLIENTS_UpdateCharacterProgression113c } from '../../../src/server/game/k2-sunit-spawn-w1-113c.ts'
+import { PLAYERSAVE_WriteSaveHeader335_6FD0C470_113c } from '../../../src/server/game/k2-w6b6-113c.ts'
 import {
   getDefault113cItemDataTables,
   readD2sSave113c,
   verifyD2sChecksum,
   type LocalAreaBootstrapResolver,
 } from '../../../src/netproto/index.ts'
-import { LocalKernelD2gsAdapter113c } from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+import { LocalKernelD2gsAdapter113c } from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { buildPrereqSaveBytes } from '../../../tools/oracle/build-prereq-save.ts'
 

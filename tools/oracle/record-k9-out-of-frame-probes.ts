@@ -36,8 +36,8 @@ import {
   parsePlayRecordingBundle113c,
   playRecordingBase64ToBytes,
   type PlayRecordingBundle113c,
-} from '../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../src/server/world/area-bootstrap.ts'
+} from '../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../lib/node-map-loader.ts'
 import { buildOracleScenarioJson, importPlayRecording } from './import-play-recording.ts'
 import { writeFileAtomic } from './play-recording-manifest.ts'

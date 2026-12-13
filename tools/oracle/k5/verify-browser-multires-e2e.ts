@@ -25,7 +25,22 @@ const PNG_SIGNATURE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 
 const ALLOWED_PNG_CHUNKS = new Set(['IHDR', 'PLTE', 'tRNS', 'IDAT', 'IEND'])
 
 export type K5ViewportId = '800x600' | '1068x600' | '1280x720'
-export type K5SinglePlayerBackend = 'legacy' | 'd2kern-113c'
+export type K5SinglePlayerBackend = 'd2kern-113c'
+
+function parseRequestedK5Backend(raw: unknown, source: string): K5SinglePlayerBackend | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'string') {
+    throw new Error(
+      `Unsupported ${source} "${String(raw)}": legacy server has been retired; only "d2kern-113c" is supported`,
+    )
+  }
+  const norm = raw.trim().toLowerCase()
+  if (norm === '') return undefined
+  if (norm === 'd2kern-113c') return 'd2kern-113c'
+  throw new Error(
+    `Unsupported ${source} "${raw.trim()}": legacy server has been retired; only "d2kern-113c" is supported`,
+  )
+}
 
 export interface StrippedPngInfo {
   readonly cleanPng: Uint8Array
@@ -373,14 +388,15 @@ export async function runK5BrowserMultiresE2e(
     process.env.D2_PLAY_URL ??
     'http://localhost:8080/play.html'
 
-  const envBackend = process.env.D2_SINGLE_PLAYER_BACKEND?.trim().toLowerCase()
-  const requestedBackend: K5SinglePlayerBackend | undefined =
-    options?.singlePlayerBackend ??
-    (envBackend === 'd2kern-113c'
-      ? 'd2kern-113c'
-      : envBackend === 'legacy'
-        ? 'legacy'
-        : undefined)
+  const optionBackend = parseRequestedK5Backend(
+    options?.singlePlayerBackend,
+    'singlePlayerBackend',
+  )
+  const envBackend = parseRequestedK5Backend(
+    process.env.D2_SINGLE_PLAYER_BACKEND,
+    'D2_SINGLE_PLAYER_BACKEND',
+  )
+  const requestedBackend: K5SinglePlayerBackend | undefined = optionBackend ?? envBackend
 
   const prevPublicDirEnv = process.env.D2_VITE_PUBLIC_DIR
   const prevBackendEnv = process.env.VITE_SINGLE_PLAYER_BACKEND
@@ -649,16 +665,18 @@ export async function runK5BrowserMultiresE2e(
 
       const snap = app.getLastRenderSnapshot();
       const missingArt = Array.isArray(window.__d2MissingArt) ? window.__d2MissingArt : [];
-      const rawBackend = typeof app.getSinglePlayerBackend === 'function' ? app.getSinglePlayerBackend() : 'legacy';
+      const rawBackend = typeof app.getSinglePlayerBackend === 'function' ? app.getSinglePlayerBackend() : null;
       const adapterKind = app.session?.gameAdapter?.kind ?? null;
-      const activeBackend =
-        adapterKind === 'd2kern-113c'
-          ? 'd2kern-113c'
-          : adapterKind === 'ts'
-            ? 'legacy'
-            : rawBackend === 'd2kern-113c'
-              ? 'd2kern-113c'
-              : 'legacy';
+      if (adapterKind !== 'd2kern-113c' || rawBackend !== 'd2kern-113c') {
+        throw new Error(
+          'Unsupported active Single-Player backend (adapterKind=' +
+            String(adapterKind) +
+            ', rawBackend=' +
+            String(rawBackend) +
+            '): only "d2kern-113c" is supported',
+        );
+      }
+      const activeBackend = 'd2kern-113c';
       const hasFullDrlg = Boolean(app.session?.gameAdapter?.bridge?.hasFullDrlg);
       const revealedRoomsCount = app.session.world.revealedRooms.size;
       const townNpcCount = [...app.session.world.units.values()].filter(
@@ -1624,10 +1642,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     } else if (a === '--target-url' && cliArgs[i + 1]) {
       cliTargetUrl = cliArgs[++i]
     } else if (a === '--backend' && cliArgs[i + 1]) {
-      const val = cliArgs[++i]!.toLowerCase()
-      if (val === 'd2kern-113c' || val === 'legacy') {
-        cliBackend = val
-      }
+      cliBackend = parseRequestedK5Backend(cliArgs[++i], '--backend')
     }
   }
   runK5BrowserMultiresE2e({
@@ -1647,7 +1662,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       if (res.pageExceptions.length > 0) failures.push(`pageExceptions=${res.pageExceptions.length}`)
       if (res.protocolErrors > 0) failures.push(`protocolErrors=${res.protocolErrors}`)
       if (res.listenerErrors > 0) failures.push(`listenerErrors=${res.listenerErrors}`)
-      if (res.singlePlayerBackend === 'd2kern-113c' && !res.hasFullDrlg) {
+      if (!res.hasFullDrlg) {
         failures.push('hasFullDrlg=false')
       }
       for (const r of res.resolutions) {

@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { LocalLobbyProvider, parsePlayRecordingBundle113c } from '../src/server/index.ts'
+import { LocalLobbyProvider, parsePlayRecordingBundle113c } from '../src/server-host/index.ts'
 import { findChromeBinary } from './find-chrome.ts'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -439,7 +439,7 @@ async function run(): Promise<void> {
       s2cBytesCompared: number
       firstMismatch: unknown
     }>(`(async () => {
-      const mod = await import('/src/server/net/play-recording-replay-113c.ts');
+      const mod = await import('/src/server-host/play-recording-replay-113c.ts');
       const adapter = window.__d2PlayApp.session.gameAdapter;
       const bundle = JSON.parse(await window.__d2RecExport.blob.text());
       const r = mod.replayPlayRecording113c(bundle, { resolveAreaBootstrap: adapter.areaBootstrapResolver });

@@ -20,23 +20,23 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { STATES_CheckState113c, STATES_ToggleGfxStateFlag113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNITS_SetOwner113c } from '../../../src/d2kern-113c/common/unit.ts'
+import { STATES_CheckState113c, STATES_ToggleGfxStateFlag113c } from '../../../src/server/common/statlist.ts'
+import { UNITS_SetOwner113c } from '../../../src/server/common/unit.ts'
 import {
   getDefaultSUnitDmgHooks113c,
   setDefaultSUnitDmgHooks113c,
   SUNITDMG_ApplySideEffectsAndKill113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
-import { ensureKernelRuntimeHooksRegistered113c } from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { ensureKernelRuntimeHooksRegistered113c } from '../../../src/server/game/replay-kernel-113c.ts'
 import {
   MONSTER_RefreshAiEvent113c,
   STATE_CORPSE_DELAY_113C,
   STATE_UNINTERRUPTABLE_113C,
-} from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import { D2DamageStrc, D2DamageStrc_SIZE, D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/game/timer-wheel.ts'
+import { D2DamageStrc, D2DamageStrc_SIZE, D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
 import { getDefault113cItemDataTables } from '../../../src/netproto/index.ts'
-import { LocalKernelD2gsAdapter113c } from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+import { LocalKernelD2gsAdapter113c } from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import {
   BotDriver,

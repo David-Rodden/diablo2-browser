@@ -28,7 +28,7 @@ import {
   PATH_SetType113c,
   type FieldLayout113c,
   type Memory113c,
-} from '../../../src/d2kern-113c/index.ts'
+} from '../../../src/server/index.ts'
 import {
   DRLG_DATATBLS_IMG_PATH,
   DRLG_DATATBLS_RAW_SHA256,

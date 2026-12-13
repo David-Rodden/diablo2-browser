@@ -3,7 +3,7 @@
  * (`tools/oracle/showcase-common.ts`).
  *
  * Strictly zero-mock: every metric, frame diff, disassembly block, and TypeScript snippet is
- * computed directly from repo files, live `src/d2kern-113c` executions, and local 1.13c DLLs.
+ * computed directly from repo files, live `src/server` executions, and local 1.13c DLLs.
  */
 
 import { execFileSync } from 'node:child_process'
@@ -15,16 +15,16 @@ import { join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
-import { beginVaTrace113c, endVaTrace113c } from '../../src/d2kern-113c/va-trace-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../src/server/va-trace-113c.ts'
 import * as ts from 'typescript'
-import { DUNGEON_GetLevelIdFromRoom113c } from '../../src/d2kern-113c/common/dungeon.ts'
+import { DUNGEON_GetLevelIdFromRoom113c } from '../../src/server/common/dungeon.ts'
 import {
   D2ActStrc,
   D2ActiveRoomStrc,
   D2GameStrc,
   D2RoomCollisionGridStrc,
-} from '../../src/d2kern-113c/mem/layout.generated.ts'
-import type { SparseMemory113c } from '../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../src/server/mem/layout.generated.ts'
+import type { SparseMemory113c } from '../../src/server/mem/sparse-memory.ts'
 import type { Coverage113c } from './kern-replay/gap-report.ts'
 import {
   UnportedFunction113c,

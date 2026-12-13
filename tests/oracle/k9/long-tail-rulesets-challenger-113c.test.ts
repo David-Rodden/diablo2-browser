@@ -47,26 +47,26 @@ import {
   INVENTORY_GetNextItem113c,
   INVENTORY_SetLeftItemGuid113c,
   INVENTORY_UnitIsItem113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
-import { ITEMS_SerializeItemToBuffer113c } from '../../../src/d2kern-113c/common/items.ts'
+} from '../../../src/server/common/inventory.ts'
+import { ITEMS_SerializeItemToBuffer113c } from '../../../src/server/common/items.ts'
 import {
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNITS_GetBlockChance113c } from '../../../src/d2kern-113c/common/unit.ts'
-import { D2GAME_PARTY_GetPartyIdForUnit113c } from '../../../src/d2kern-113c/game/boot-init-gap-b-113c.ts'
-import { SUNIT_GetServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import { SUNITDMG_RollPassiveWeaponBlockOrShieldBlock113c } from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
-import { PARTY_TestPlayerRelationFlags113c } from '../../../src/d2kern-113c/game/k2-sunit-spawn-w1-113c.ts'
-import { CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c } from '../../../src/d2kern-113c/game/k2-w14b1-113c.ts'
-import { PLAYER_CanLootCorpse_6FC97E70_113c } from '../../../src/d2kern-113c/game/k2-w3b8-113c.ts'
-import { PARTY_DispatchRelationAction_6FD10A70_113c } from '../../../src/d2kern-113c/game/k2-w5b9-113c.ts'
-import { C2S_HandlePacket5E_PartyRelationToggle_6FCEC8E0_113c } from '../../../src/d2kern-113c/game/k2-w6b5-113c.ts'
-import { PARTY_ToggleLootPermission_6FD10F40_113c } from '../../../src/d2kern-113c/game/k2-w7b4-113c.ts'
-import { PLAYER_LootPlayerCorpseUnit_6FC99910_113c } from '../../../src/d2kern-113c/game/k2-w9b1-113c.ts'
-import { SUNIT_FreeUnit113c } from '../../../src/d2kern-113c/game/replay-final11-113c.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { UNITS_GetBlockChance113c } from '../../../src/server/common/unit.ts'
+import { D2GAME_PARTY_GetPartyIdForUnit113c } from '../../../src/server/game/boot-init-gap-b-113c.ts'
+import { SUNIT_GetServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { SUNITDMG_RollPassiveWeaponBlockOrShieldBlock113c } from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { PARTY_TestPlayerRelationFlags113c } from '../../../src/server/game/k2-sunit-spawn-w1-113c.ts'
+import { CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c } from '../../../src/server/game/k2-w14b1-113c.ts'
+import { PLAYER_CanLootCorpse_6FC97E70_113c } from '../../../src/server/game/k2-w3b8-113c.ts'
+import { PARTY_DispatchRelationAction_6FD10A70_113c } from '../../../src/server/game/k2-w5b9-113c.ts'
+import { C2S_HandlePacket5E_PartyRelationToggle_6FCEC8E0_113c } from '../../../src/server/game/k2-w6b5-113c.ts'
+import { PARTY_ToggleLootPermission_6FD10F40_113c } from '../../../src/server/game/k2-w7b4-113c.ts'
+import { PLAYER_LootPlayerCorpseUnit_6FC99910_113c } from '../../../src/server/game/k2-w9b1-113c.ts'
+import { SUNIT_FreeUnit113c } from '../../../src/server/game/replay-final11-113c.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 import { BitWriter } from '../../../src/netproto/core/bit-writer.ts'
 import {
   decodeD2gsItemPacket,
@@ -84,7 +84,7 @@ import {
   parsePlayRecordingBundle113c,
   playRecordingBase64ToBytes,
   replayPlayRecording113c,
-} from '../../../src/server/index.ts'
+} from '../../../src/server-host/index.ts'
 import { BotDriver } from '../../../tools/oracle/bot/index.ts'
 import { replayMultiClientPlayRecording113c } from '../../../tools/oracle/multi-client-replay.ts'
 import { getSharedBootstrapResolver } from '../play/play-recording-suite-helper.ts'

@@ -16,9 +16,9 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { ENV_InitEclipseEnvironment113c } from '../../../src/d2kern-113c/common/env.ts'
-import { GAME_StepActEnvironmentCycles113c } from '../../../src/d2kern-113c/game/boot-init-gap-a-113c.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+import { ENV_InitEclipseEnvironment113c } from '../../../src/server/common/env.ts'
+import { GAME_StepActEnvironmentCycles113c } from '../../../src/server/game/boot-init-gap-a-113c.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function allocActWithEnv(m: SparseMemory113c, bEclipse: number): {
   readonly pAct: number

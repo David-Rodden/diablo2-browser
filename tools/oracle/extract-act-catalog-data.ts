@@ -6,7 +6,7 @@ import {
   mountNodeArchives,
 } from '../../src/baker/mpq-archive-source.ts'
 import { numberCell, parseTable, textCell } from '../../src/common/items/tables.ts'
-import { WAYPOINT_AREA_IDS_113C } from '../../src/server/net/d2gs-kernel-bridge-113c.ts'
+import { WAYPOINT_AREA_IDS_113C } from '../../src/server-host/d2gs-kernel-bridge-113c.ts'
 
 export type ActScope = 1 | 2 | 3 | 4 | 5 | 'cow'
 
@@ -203,7 +203,7 @@ export interface QuestWordDescriptor {
 
 /**
  * Authoritative 1.13c Normal `Woo!` quest word mapping verified from `D2Game.dll`
- * `.data` quest descriptor table `0x6FD2DBF0` (`src/d2kern-113c/game/quests-join-113c.ts`).
+ * `.data` quest descriptor table `0x6FD2DBF0` (`src/server/game/quests-join-113c.ts`).
  *
  * Covers all 27 main quests (Acts 1–5), all 4 Act transitions (`Word 7, 15, 23, 28`),
  * Akara respec (`Word 41`), and Cow Level portal (`Word 4` bits 10/11).

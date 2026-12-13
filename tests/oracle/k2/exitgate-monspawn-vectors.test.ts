@@ -3,8 +3,8 @@ import { readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { evaluateMonSpawnVector113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c.ts'
+import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/server/common/inline-helpers.ts'
+import { evaluateMonSpawnVector113c } from '../../../src/server/game/k2-d2tv-evaluators-113c.ts'
 import {
   createK2DatatblsMemory113c,
   MONSPAWN_RECORD_SIZE,
@@ -16,7 +16,7 @@ import { D2TV_MAGIC } from '../../../tools/oracle/vectors/vector-format.ts'
 const REPO_ROOT = resolve(import.meta.dirname, '../../..')
 const FIXTURE_GZ_PATH = resolve(REPO_ROOT, 'tests/fixtures/oracle/k2/monspawn-113c.d2tv.gz')
 const EMITTER_C_PATH = resolve(REPO_ROOT, 'tools/oracle/vectors/monspawn-emitter.c')
-const EVALUATORS_TS_PATH = resolve(REPO_ROOT, 'src/d2kern-113c/game/k2-d2tv-evaluators-113c.ts')
+const EVALUATORS_TS_PATH = resolve(REPO_ROOT, 'src/server/game/k2-d2tv-evaluators-113c.ts')
 const PINNED_RAW_SHA256 = 'f90396f8347f225cf38817c700293493b12105b2a5a216d8513c2026a233f5b3'
 const EMPTY_SHA256 = createHash('sha256').update(new Uint8Array(0)).digest('hex')
 

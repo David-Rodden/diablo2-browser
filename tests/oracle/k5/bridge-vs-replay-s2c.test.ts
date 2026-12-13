@@ -1,7 +1,7 @@
 /**
  * @file tests/oracle/k5/bridge-vs-replay-s2c.test.ts
  * `[K5 / #2031]` Dual-drive S2C raw byte-equality gate:
- * Drives BOTH `D2gsKernelBridge113c` (`src/server/net/d2gs-kernel-bridge-113c.ts`) and
+ * Drives BOTH `D2gsKernelBridge113c` (`src/server-host/d2gs-kernel-bridge-113c.ts`) and
  * `ReplayKernel113c` (`bootFromSnapshot113c` / `stepFrame113c`) independently from the exact same
  * 1.13c snapshot & C2S script and asserts whole-packet, in-order, raw byte-for-byte S2C equality
  * with zero filtering, masking, sorting, deduping, or truncation.
@@ -11,13 +11,13 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { afterAll, describe, expect, it } from 'vitest'
-import { STATLIST_GetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNIT_MONSTER } from '../../../src/d2kern-113c/common/unit.ts'
-import { SUNIT_GetServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+import { STATLIST_GetUnitStat113c } from '../../../src/server/common/statlist.ts'
+import { UNIT_MONSTER } from '../../../src/server/common/unit.ts'
+import { SUNIT_GetServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
 import { decodeD2gsItemPacket } from '../../../src/netproto/d2gs/items/item-bitstream.ts'
 import { getDefault113cItemDataTables } from '../../../src/netproto/d2gs/tables/item-tables-113c.ts'
-import { D2gsKernelBridge113c } from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
+import { D2gsKernelBridge113c } from '../../../src/server-host/d2gs-kernel-bridge-113c.ts'
 import {
   DualDriveDumpCollector113c,
   compareS2CStreamsByteExact113c,
@@ -248,7 +248,7 @@ export interface ExpectedBridgeReplayDivergence113c {
 
 /**
  * Shrink-only ledger of gameplay paths in `D2gsKernelBridge113c` not yet rewired to pure
- * `src/d2kern-113c/` handlers. Each phase removes its entries until Phase 2E empties this array.
+ * `src/server/` handlers. Each phase removes its entries until Phase 2E empties this array.
  * Retired in Phase 2B-1: `monster-spawn-stats` (8 -> 7).
  * Retired in Phase 2B-2b: `combat-skills-and-exp` (7 -> 6).
  * Retired in Phase 2C-2: `monster-drops` (6 -> 5; ground items also migrated to kernel `UNIT_ITEM`).

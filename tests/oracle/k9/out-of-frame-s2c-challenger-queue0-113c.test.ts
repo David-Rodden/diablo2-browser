@@ -31,8 +31,8 @@ import {
   parsePlayRecordingBundle113c,
   playRecordingBase64ToBytes,
   type PlayRecordingBundle113c,
-} from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import {
   PLAY_RECORDING_INPUT_FRAME_OFFSET,

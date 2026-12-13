@@ -132,7 +132,7 @@ function encode0x3EUpdateItemStats(
   stat: number,
   value: number,
   param = 0,
-  flag = 0,
+  flag = 1,
 ): Uint8Array {
   const bw = new BitWriter()
   const uItem = itemId >>> 0
@@ -1073,7 +1073,8 @@ export function encodeTypedServerEventToS2cPackets(
       const out: Uint8Array[] = []
       for (const [statId, value] of pairs) {
         if (uType === 4) {
-          out.push(encode0x3EUpdateItemStats(ev.unitId, statId, value))
+          const itemFlag = (ev as { readonly flag?: number }).flag ?? 1
+          out.push(encode0x3EUpdateItemStats(ev.unitId, statId, value, 0, itemFlag))
         } else if (uType === 1) {
           out.push(encodeMonsterAttrPacket(ev.unitId, statId, value))
         } else {
@@ -1321,7 +1322,7 @@ export function encodeTypedServerEventToS2cPackets(
               ev.stat,
               ev.value,
               ev.param ?? 0,
-              ev.flag ?? 0,
+              ev.flag ?? 1,
             ),
           ]
         }

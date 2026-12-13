@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { Heap113c } from '../../../src/d2kern-113c/mem/heap.ts';
-import { D2DynamicPathStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts';
+import { Heap113c } from '../../../src/server/mem/heap.ts';
+import { D2DynamicPathStrc } from '../../../src/server/mem/layout.generated.ts';
 import {
   UNITROOM_IsClientInUnitRoom113c,
   S2C_SendPacket0F_UnitWalkToTarget113c,
@@ -39,7 +39,7 @@ import {
   S2C_SendPacket9C_ItemActionWorld113c,
   UNITROOM_SendDroppedGroundItemToClient113c,
   UNITROOM_BroadcastGroundItemIfUpdated113c,
-} from '../../../src/d2kern-113c/game/a1c-post150-f786-f1040-113c.ts';
+} from '../../../src/server/game/a1c-post150-f786-f1040-113c.ts';
 
 describe('K1R14-LaneI2: D2Game.dll Post-F150 F786..F1040 (37 VAs)', () => {
   it('F786: UNITROOM_IsClientInUnitRoom113c & S2C_SendPacket0F_UnitWalkToTarget113c', () => {

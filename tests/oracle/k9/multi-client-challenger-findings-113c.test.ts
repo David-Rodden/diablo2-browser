@@ -13,13 +13,13 @@
  *   Same `eval "$(python3 ...)"` exit-status swallowing: top-level invalid
  *   `charName` / `playersX` proceeds into `hook/build.sh` (and prefix copy),
  *   and `clients[]` errors fall through to `SAVE: unbound variable`.
- * - BUG-2a (`src/server/net/d2gs-kernel-bridge-113c.ts:5039`):
+ * - BUG-2a (`src/server-host/d2gs-kernel-bridge-113c.ts:5039`):
  *   Completing `C2S 0x6C` with corrupt/short `.d2s` bytes calls
  *   `parseAssembledClientSave113c` without `try/catch`, throwing uncaught out
  *   of `stepFrame()` and leaking `pClient+0x17C/+0x180` instead of rejecting
  *   cleanly with a 5-byte Queue-0 `S2C 0xB4` (`D2Game:0x6FC76140` -> `0x09` /
  *   `0x6FC761D1` -> `0x0E`).
- * - BUG-2b (`src/server/net/d2gs-kernel-bridge-113c.ts:5059-5080`):
+ * - BUG-2b (`src/server-host/d2gs-kernel-bridge-113c.ts:5059-5080`):
  *   Error-`0x0E` rejection on `C2S 0x6B` never unlinks `pClient` from
  *   `pGame->pClientList (+0x88)`, global client-ID hash (`0x6FD307B8`), or
  *   global name hash (`0x6FD303B8`), and never decrements `pGame->nClients
@@ -46,7 +46,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { LocalKernelD2gsAdapter113c } from '../../../src/server/index.ts'
+import { LocalKernelD2gsAdapter113c } from '../../../src/server-host/index.ts'
 import { isOracleToolchainAvailable113c } from '../../../tools/oracle/fn-daemon.ts'
 import { encodeC2s0x68Logon, encodeC2s0x6cSaveChunks } from '../../../tools/oracle/multi-client-replay.ts'
 import { getSharedBootstrapResolver } from '../play/play-recording-suite-helper.ts'

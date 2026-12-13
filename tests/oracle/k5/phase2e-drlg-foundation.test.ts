@@ -23,25 +23,25 @@ import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import * as ts from 'typescript'
 import { describe, expect, it } from 'vitest'
-import { COLLISION_CheckMaskWithPattern1_113c } from '../../../src/d2kern-113c/common/collision.ts'
+import { COLLISION_CheckMaskWithPattern1_113c } from '../../../src/server/common/collision.ts'
 import {
   DRLGROOM_EnsureRoomAndGetRoom1_113c,
   DRLG_InitLevelRooms113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-room.ts'
-import { DRLG_AllocAndInitLevel113c } from '../../../src/d2kern-113c/common/drlg/drlg.ts'
+} from '../../../src/server/common/drlg/drlg-room.ts'
+import { DRLG_AllocAndInitLevel113c } from '../../../src/server/common/drlg/drlg.ts'
 import {
   getDrlgMemoryHooks113c,
   registerDrlgMemoryHooks113c,
   unregisterDrlgMemoryHooks113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-hooks.ts'
+} from '../../../src/server/common/drlg/drlg-hooks.ts'
 import {
   DUNGEON_AllocAct113c,
   DUNGEON_FindFreeSpawnPositionInLevel113c,
-} from '../../../src/d2kern-113c/common/dungeon.ts'
-import { hasLoadedU32_113c } from '../../../src/d2kern-113c/common/fog-linker-113c.ts'
-import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { D2NET_C2S_PACKET_SIZES_6FBFABD8_113C } from '../../../src/d2kern-113c/game/c2s-packet-113c.ts'
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/dungeon.ts'
+import { hasLoadedU32_113c } from '../../../src/server/common/fog-linker-113c.ts'
+import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/server/common/inline-helpers.ts'
+import { D2NET_C2S_PACKET_SIZES_6FBFABD8_113C } from '../../../src/server/game/c2s-packet-113c.ts'
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   LEVEL_DEFS_COUNT_113C,
   LEVEL_DEFS_PTR_VA_113C,
@@ -72,19 +72,19 @@ import {
   hydrateDrlgDataTablesIntoMemory113c,
   registerDrlgBundleHooks113c,
   type DrlgBundleData113c,
-} from '../../../src/d2kern-113c/tables/drlg-datatbls-113c.ts'
+} from '../../../src/server/tables/drlg-datatbls-113c.ts'
 import {
   CHAR_CLASS_CODES_113C,
   D2COMMON_SGPT_DATATABLES_STATIC_VA_113C,
   getCharClassNameFromBin113c,
   getCharStatsBaseFromBin113c,
   hydrateD2GameMonsterTablesIntoMemory113c,
-} from '../../../src/d2kern-113c/tables/monster-datatbls-113c.ts'
+} from '../../../src/server/tables/monster-datatbls-113c.ts'
 import {
   ensureFullObjectsTxtTable113c,
   isWaypointObjectClassId113c,
   isWaypointObjectClassIdInMem113c,
-} from '../../../src/d2kern-113c/tables/phase2d-datatbls-113c.ts'
+} from '../../../src/server/tables/phase2d-datatbls-113c.ts'
 import { C2S_PACKET_SIZES } from '../../../src/netproto/index.ts'
 import {
   loadHydratedSnapshotMemory113c,
@@ -489,21 +489,21 @@ describe('[K5 / #2031] Phase 2E-1: Browser-Isomorphic DRLG Foundation, SLICE Del
     expect(foundMem).toEqual(expectedWaypoints)
 
     // 3. Static absence of deleted SLICE_* stand-ins, ACT1_TOWN_DS1_PRESETS_113C, and plaintext TC table
-    const replayKernelSrc = readFileSync(resolve(REPO_ROOT, 'src/d2kern-113c/game/replay-kernel-113c.ts'), 'utf8')
-    const bridgeSrc = readFileSync(resolve(REPO_ROOT, 'src/server/net/d2gs-kernel-bridge-113c.ts'), 'utf8')
+    const replayKernelSrc = readFileSync(resolve(REPO_ROOT, 'src/server/game/replay-kernel-113c.ts'), 'utf8')
+    const bridgeSrc = readFileSync(resolve(REPO_ROOT, 'src/server-host/d2gs-kernel-bridge-113c.ts'), 'utf8')
     const adapterSrc = readFileSync(
-      resolve(REPO_ROOT, 'src/server/net/local-kernel-d2gs-adapter-113c.ts'),
+      resolve(REPO_ROOT, 'src/server-host/local-kernel-d2gs-adapter-113c.ts'),
       'utf8',
     )
     const tablesBootstrapSrc = readFileSync(
-      resolve(REPO_ROOT, 'src/d2kern-113c/game/tables-bootstrap-113c.ts'),
+      resolve(REPO_ROOT, 'src/server/game/tables-bootstrap-113c.ts'),
       'utf8',
     )
     const monsterTablesSrc = readFileSync(
-      resolve(REPO_ROOT, 'src/d2kern-113c/tables/monster-datatbls-113c.ts'),
+      resolve(REPO_ROOT, 'src/server/tables/monster-datatbls-113c.ts'),
       'utf8',
     )
-    const k2W5b5Src = readFileSync(resolve(REPO_ROOT, 'src/d2kern-113c/game/k2-w5b5-113c.ts'), 'utf8')
+    const k2W5b5Src = readFileSync(resolve(REPO_ROOT, 'src/server/game/k2-w5b5-113c.ts'), 'utf8')
     const sliceTownName = ['SLICE_', 'StreamTownRoomWindow', '113c'].join('')
     const sliceRoomsName = ['SLICE_', 'UpdateAllRooms', '113c'].join('')
     for (const [label, src] of [
@@ -523,8 +523,8 @@ describe('[K5 / #2031] Phase 2E-1: Browser-Isomorphic DRLG Foundation, SLICE Del
   })
 
   it('lazy DUNGEON_FindFreeSpawnPositionInLevel113c resolves all 5 Act towns & uninitialized outdoor/dungeon levels via WeakMap hooks with 0 globalThis leakage and 23/23 inner wrappers', () => {
-    // 1. AST sweep across ALL src/d2kern-113c/**/*.ts proving 0 Memory113c wrappers omit `inner:`
-    const kernRoot = resolve(REPO_ROOT, 'src/d2kern-113c')
+    // 1. AST sweep across ALL src/server/**/*.ts proving 0 Memory113c wrappers omit `inner:`
+    const kernRoot = resolve(REPO_ROOT, 'src/server')
     const tsFiles: string[] = []
     const walkTs = (dir: string): void => {
       for (const name of readdirSync(dir).sort()) {
@@ -561,7 +561,7 @@ describe('[K5 / #2031] Phase 2E-1: Browser-Isomorphic DRLG Foundation, SLICE Del
       visit(sf)
     }
     expect(wrapperCount).toBeGreaterThanOrEqual(23)
-    expect(missingInnerWrappers, 'Every Memory113c wrapper in src/d2kern-113c/ must expose inner').toEqual([])
+    expect(missingInnerWrappers, 'Every Memory113c wrapper in src/server/ must expose inner').toEqual([])
 
     // 2. Direct lazy DUNGEON_FindFreeSpawnPositionInLevel113c (NO manual pre-init or pre-activation)
     //    tested under BOTH undefined globalThis hooks AND throwing poison globalThis traps.

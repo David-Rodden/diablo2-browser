@@ -2,9 +2,9 @@
  * Diablo II v1.13c `D2Common.dll` Final 3 Functions -> 100.00% `diff-verified` (`1,479 / 1,479`).
  *
  * Binary-grounded differential & exhaustive branch verification for:
- * 1. `0x6FD5CD10` — `DRLGPRESET_InitLevelPresetRooms` (`DRLGPRESET_InitLevelPresetRooms113c` in `src/d2kern-113c/common/drlg/preset.ts`)
- * 2. `0x6FD62720` — `UNITFINDS_FindAllMatchingUnitsInAdjacentRooms` (`UNITFINDS_FindAllMatchingUnitsInAdjacentRooms113c` in `src/d2kern-113c/common/unit-finds.ts`)
- * 3. `0x6FD66E10` — `DRLGOUTPLACE_PlaceActLevelsByList` (`DRLGOUTPLACE_PlaceActLevelsByList113c` in `src/d2kern-113c/common/drlg/out-place.ts`)
+ * 1. `0x6FD5CD10` — `DRLGPRESET_InitLevelPresetRooms` (`DRLGPRESET_InitLevelPresetRooms113c` in `src/server/common/drlg/preset.ts`)
+ * 2. `0x6FD62720` — `UNITFINDS_FindAllMatchingUnitsInAdjacentRooms` (`UNITFINDS_FindAllMatchingUnitsInAdjacentRooms113c` in `src/server/common/unit-finds.ts`)
+ * 3. `0x6FD66E10` — `DRLGOUTPLACE_PlaceActLevelsByList` (`DRLGOUTPLACE_PlaceActLevelsByList113c` in `src/server/common/drlg/out-place.ts`)
  */
 import * as fs from 'node:fs'
 import * as os from 'node:os'
@@ -17,21 +17,21 @@ import {
   DRLGOUTPLACE_PlaceActLevelsByList113c,
   GDW_ACT4_STEP_FLAG_VA,
   SGPT_LEVELDEF_BIN_VA,
-} from '../../../src/d2kern-113c/common/drlg/out-place.ts'
+} from '../../../src/server/common/drlg/out-place.ts'
 import {
   DRLGPRESET_InitLevelPresetRooms113c,
   GP_CACHED_PRESET_FILE_LIST_HEAD_VA_6FDF147C,
-} from '../../../src/d2kern-113c/common/drlg/preset.ts'
-import { DRLGWARP_GetWarpDstAdjustData113c } from '../../../src/d2kern-113c/common/drlg/drlg-room.ts'
+} from '../../../src/server/common/drlg/preset.ts'
+import { DRLGWARP_GetWarpDstAdjustData113c } from '../../../src/server/common/drlg/drlg-room.ts'
 import {
   D2COMMON_SGPT_DATATABLES_VA_113C,
   D2CommonAssertError,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   UNITFINDS_FindAllMatchingUnitsInAdjacentRooms113c,
   UNITFINDS_FreeUnitFindData113c,
   UNITFINDS_InitUnitFindData113c,
-} from '../../../src/d2kern-113c/common/unit-finds.ts'
+} from '../../../src/server/common/unit-finds.ts'
 import {
   D2ActiveRoomStrc,
   D2DrlgLevelStrc,
@@ -39,9 +39,9 @@ import {
   D2RoomExStrc,
   D2UnitFindDataStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { type Memory113c, SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { type Memory113c, SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 import type { Manifest } from '../../../tools/oracle/callgraph/status.ts'
 
 const __filename = fileURLToPath(import.meta.url)

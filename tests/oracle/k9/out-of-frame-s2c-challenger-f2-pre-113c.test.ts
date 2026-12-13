@@ -14,7 +14,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { parsePlayRecordingBundle113c } from '../../../src/server/index.ts'
+import { parsePlayRecordingBundle113c } from '../../../src/server-host/index.ts'
 import { compareOracleWithRecording } from '../../../tools/oracle/import-play-recording.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))

@@ -278,7 +278,7 @@ describe('[K1] Interactive Visual Showcase Backend, Browser PATH Engine & Route 
     expect(detail.disassembly.instructionCount).toBeGreaterThan(15)
     expect(detail.disassembly.text).toContain('6fd86230:')
     expect(detail.disassembly.text).not.toContain('/usr/')
-    expect(detail.tsSource.kernFile).toBe('src/d2kern-113c/common/path.ts')
+    expect(detail.tsSource.kernFile).toBe('src/server/common/path.ts')
     expect(detail.tsSource.tsSymbol).toBe('PATH_Compute113c')
     expect(detail.tsSource.code).toContain('export function PATH_Compute113c')
     expect(detail.callees.length).toBeGreaterThan(0)

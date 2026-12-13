@@ -35,22 +35,22 @@ import {
   DRLGROOMTILE_AddLinkedWarpTileData113c,
   DRLGROOMTILE_FindPresetRoomTile113c,
   DRLGROOMTILE_UpdateTileData113c,
-} from '../../../src/d2kern-113c/common/drlg/room-tile.ts'
+} from '../../../src/server/common/drlg/room-tile.ts'
 import {
   STATES_CheckState113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   SUNITDMG_ApplyDamage113c,
   SUNITDMG_ApplyElementalAbsorb113c,
   SUNITDMG_ApplyResistancesAndAbsorb113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
-import { SKILLS_CreateDirectionalProjectileWithToHitAndAmmo_6FCC28F0_113c } from '../../../src/d2kern-113c/game/k2-w6b2-113c.ts'
-import { getOrHydrateSliceWorld113c } from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
-import { D2DamageStrc, D2DamageStrc_SIZE } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { LocalKernelD2gsAdapter113c } from '../../../src/server/index.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { SKILLS_CreateDirectionalProjectileWithToHitAndAmmo_6FCC28F0_113c } from '../../../src/server/game/k2-w6b2-113c.ts'
+import { getOrHydrateSliceWorld113c } from '../../../src/server/game/replay-kernel-113c.ts'
+import { D2DamageStrc, D2DamageStrc_SIZE } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { LocalKernelD2gsAdapter113c } from '../../../src/server-host/index.ts'
 import {
   ACT5_GUEST_GROUP_ID,
   DEFAULT_ACT5_GUEST_CATALOG_PATH,
@@ -371,7 +371,7 @@ describe('[#2105] Act 5 Nightmare & Hell Guest Monster Sweep (K9-A5NMH)', () => 
 
   it('RC4 regression (D2Game:0x6FC8FE97 / 0x6FCC1C03..0x6FCC1C3D): k3-p52-sorc-handlers has zero duplicate MONUMOD event-5 calls outside 0x6FC8F930', () => {
     // Structural invariant matching D2Game.dll (sole xref to 0x6FC41880 is 0x6FC8FE97 inside 0x6FC8F930).
-    const src = readFileSync('src/d2kern-113c/game/k3-p52-sorc-handlers-113c.ts', 'utf8')
+    const src = readFileSync('src/server/game/k3-p52-sorc-handlers-113c.ts', 'utf8')
     expect(src).not.toContain('MONUMOD_DispatchOnKillEvent5_113c')
 
     // Functional check: 0x6FCC28F0 spawns missile calling 0x6FC8F930 once (sanity check export intact).

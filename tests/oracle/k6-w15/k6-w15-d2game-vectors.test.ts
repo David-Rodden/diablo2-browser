@@ -2,7 +2,7 @@
  * [K6] Wave 15 — Real-DLL D2Game.dll Final Clean Lo-VA Sweeper (0x6FC20000..0x6FCBFFFF).
  *
  * Replays every real-DLL vector emitted by tools/oracle/k6-w15/k6-w15-d2game-emitter.c
- * against the TypeScript v1.13c kernel in src/d2kern-113c/game/*, verifying 100%
+ * against the TypeScript v1.13c kernel in src/server/game/*, verifying 100%
  * bit-exact agreement on return values, Fog.#10024 assertion line numbers, staged arena
  * memory mutations, extra D2Game global ranges, heap allocations, and va-trace-113c hits.
  */
@@ -10,9 +10,9 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers'
-import { AI_Skeleton113c } from '../../../src/d2kern-113c/game/ai-fallen-113c'
-import { GAME_InitSeed113c } from '../../../src/d2kern-113c/game/game-strc'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers'
+import { AI_Skeleton113c } from '../../../src/server/game/ai-fallen-113c'
+import { GAME_InitSeed113c } from '../../../src/server/game/game-strc'
 import {
   AITHINK_Fn146_UberMephistoNoop113c,
   MONSTER_EndModeS3Noop113c,
@@ -21,70 +21,70 @@ import {
   PLAYER_SkillModeNoopHandler_04_09_113c,
   PLRTRADE_TradeButtonNoopAction2_113c,
   PLRTRADE_TradeButtonNoopAction3_113c,
-} from '../../../src/d2kern-113c/game/k2-combat-core-w1-113c'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
+} from '../../../src/server/game/k2-combat-core-w1-113c'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
 import {
   GAME_SetGlobalSeed113c,
   OBJECTS_InitFn05_NoOp113c,
   OBJECTS_LevelHookAlwaysTrue113c,
-} from '../../../src/d2kern-113c/game/k2-items-tc-w1-113c'
-import { AI_CastNextPatrolPointSkill_6FC35F90_113c } from '../../../src/d2kern-113c/game/k2-laneI-0x6fc3-w1-113c'
+} from '../../../src/server/game/k2-items-tc-w1-113c'
+import { AI_CastNextPatrolPointSkill_6FC35F90_113c } from '../../../src/server/game/k2-laneI-0x6fc3-w1-113c'
 import {
   GAME_LeaveGameCriticalSection_6FC49BA0_113c,
   GAME_ReserveGlobalGameSlot_6FC4A220_113c,
-} from '../../../src/d2kern-113c/game/k2-laneJ-0x6fc4-w1-113c'
-import { MISSILES_SrvDo_ReturnOne_6FC58EC0_113c } from '../../../src/d2kern-113c/game/k2-laneK-0x6fc5-w1-113c'
-import { GAMETIME_GetElapsedMilliseconds_6FC72020_113c } from '../../../src/d2kern-113c/game/k2-laneL-0x6fc6-w1-113c'
+} from '../../../src/server/game/k2-laneJ-0x6fc4-w1-113c'
+import { MISSILES_SrvDo_ReturnOne_6FC58EC0_113c } from '../../../src/server/game/k2-laneK-0x6fc5-w1-113c'
+import { GAMETIME_GetElapsedMilliseconds_6FC72020_113c } from '../../../src/server/game/k2-laneL-0x6fc6-w1-113c'
 import {
   PLAYERSAVE_SaveAllClientCharactersInGame_6FC4C830_113c,
   PLAYERSAVE_SaveClientAndAllOtherPlayers_6FC4C910_113c,
-} from '../../../src/d2kern-113c/game/k2-w10b1-113c'
-import { SKILLS_ReleaseTrappedOrConvertedMonster_6FC70800_113c } from '../../../src/d2kern-113c/game/k2-w11b1-113c'
+} from '../../../src/server/game/k2-w10b1-113c'
+import { SKILLS_ReleaseTrappedOrConvertedMonster_6FC70800_113c } from '../../../src/server/game/k2-w11b1-113c'
 import {
   ITEMS_DeserializeAndPlaceItemListFromJMStream_6FC74810_113c,
   ITEMS_PlaceLoadedPlayerItemWithSync_6FC745D0_113c,
   ITEMS_PlaceLoadedPlayerOrMercItem_6FC74420_113c,
   PLRTRADE_AbortTradeAndRollbackBothPlayers_6FC919A0_113c,
-} from '../../../src/d2kern-113c/game/k2-w12b1-113c'
+} from '../../../src/server/game/k2-w12b1-113c'
 import {
   D2Game_6FC91E10_113c,
   D2Game_6FC93BA0_113c,
-} from '../../../src/d2kern-113c/game/k2-w13b1-113c'
+} from '../../../src/server/game/k2-w13b1-113c'
 import {
   CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c,
   PLRDEATH_DropPlayerEquippedItemsAndGoldToCorpseOrGround_6FC98FA0_113c,
   PLRTRADE_ExecutePlayerTradeSwap_6FC93D90_113c,
-} from '../../../src/d2kern-113c/game/k2-w14b1-113c'
+} from '../../../src/server/game/k2-w14b1-113c'
 import {
   ACT1_IntroStatusFilter_6FC80800_113c,
   ACT4_IntroCallback08Noop_6FC80180_113c,
   ACT4_IntroStatusFilter_6FC80170_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b1-113c'
-import { MONAI_NoOpStub_6FCBC990_113c } from '../../../src/d2kern-113c/game/k2-w2b4-113c'
+} from '../../../src/server/game/k2-w2b1-113c'
+import { MONAI_NoOpStub_6FCBC990_113c } from '../../../src/server/game/k2-w2b4-113c'
 import {
   AI_ThinkBaalThroneSpawner_6FC35E00_113c,
   AI_ThinkPainWormSpawner_6FC364A0_113c,
   AI_ThinkPatrolAndAttack_6FC36E30_113c,
   ITEMS_RollAutoMagicAffixId_6FC348A0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b1-113c'
+} from '../../../src/server/game/k2-w3b1-113c'
 import {
   AI_SpawnPackMinionOrStartMode_6FC3BCA0_113c,
   GAME_LookupAndLockGameByKey_6FC4AAE0_113c,
   MONUMOD_SpawnFireEnchantedBolts_6FC460D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b2-113c'
-import { CLIENTS_AllocAndLinkClient_6FC6A9B0_113c } from '../../../src/d2kern-113c/game/k2-w3b4-113c'
-import { GAMETIME_QueueTaskNodeToWorkerList_6FC72390_113c } from '../../../src/d2kern-113c/game/k2-w3b5-113c'
-import { ACT5Q3_SpawnFrozenAnyaMonsterObject_6FC7E940_113c } from '../../../src/d2kern-113c/game/k2-w3b6-113c'
+} from '../../../src/server/game/k2-w3b2-113c'
+import { CLIENTS_AllocAndLinkClient_6FC6A9B0_113c } from '../../../src/server/game/k2-w3b4-113c'
+import { GAMETIME_QueueTaskNodeToWorkerList_6FC72390_113c } from '../../../src/server/game/k2-w3b5-113c'
+import { ACT5Q3_SpawnFrozenAnyaMonsterObject_6FC7E940_113c } from '../../../src/server/game/k2-w3b6-113c'
 import {
   OBJ_OperateToggleDoorWithCooldown_6FC8DEC0_113c,
   OBJ_SpawnCompanionObjectsA2AndA0_6FC8BF00_113c,
   OBJ_SpawnItemByCodeNearUnit_6FC8AFA0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b7-113c'
+} from '../../../src/server/game/k2-w3b7-113c'
 import {
   AI_ChargeRunOrTripleSkillMelee_6FC9FB30_113c,
   AI_FoulCrowNestSpawner_6FC9D170_113c,
   AI_SelfBuffOrSkillAndStrafe_6FC9DB70_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b8-113c'
+} from '../../../src/server/game/k2-w3b8-113c'
 import {
   GAME_IsGameNameAvailable_6FC4ABD0_113c,
   ITEMS_RollAndApplyCraftedItemAffixes_6FC34BF0_113c,
@@ -93,8 +93,8 @@ import {
   ITEMS_RollWeightedDropClassIdByLevel_6FC2FFC0_113c,
   ITEMS_SpawnRandomArmorInRoomAtCoords_6FC31FB0_113c,
   ITEMS_SpawnRandomCompactWeaponInRoomAtCoords_6FC31E20_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b1-113c'
-import { CLIENTS_AppendSaveDataChunk_6FC6A190_113c } from '../../../src/d2kern-113c/game/k2-w4b2-113c'
+} from '../../../src/server/game/k2-w4b1-113c'
+import { CLIENTS_AppendSaveDataChunk_6FC6A190_113c } from '../../../src/server/game/k2-w4b2-113c'
 import {
   GAME_AssignUniqueGameName_6FC4BC90_113c,
   ITEMS_SpawnRandomRoomDropAtCoords_6FC32230_113c,
@@ -102,40 +102,40 @@ import {
   OBJ_OperateFn20_WeaponRack_6FC8B280_113c,
   PLRTRADE_TryInitiatePlayerTrade_6FC90D90_113c,
   STORM_TSListArrayResize_6FC22630_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b3-113c'
+} from '../../../src/server/game/k2-w4b3-113c'
 import {
   AI_ThinkBurrowerSpawner_6FCA77B0_113c,
   AI_ThinkChargerRunOrAttack_6FCA2EC0_113c,
   AI_ThinkPackFollowerMelee_6FCA4800_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b4-113c'
+} from '../../../src/server/game/k2-w4b4-113c'
 import {
   NPCS_CloneMercAndVendorStaticTables_6FCAF4E0_113c,
   PARTY_ForEachSubPartyPlayerUnit_6FCBC160_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b5-113c'
+} from '../../../src/server/game/k2-w4b5-113c'
 import {
   AI_Thinker_PutridDefiler_6FC38730_113c,
   STORM_TSHashTableGrowAndRehash_6FC222D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b1-113c'
+} from '../../../src/server/game/k2-w5b1-113c'
 import {
   NPCS_InitGameNpcControl_6FCAFBE0_113c,
   SKILLS_SpawnNovaRingOfGuidedProjectiles_6FCB4370_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b6-113c'
-import { AI_ThinkCurseCaster_6FC3AF80_113c } from '../../../src/d2kern-113c/game/k2-w6b1-113c'
-import { SKILLS_SrvDo_DragonClawDualStrike_6FCB3270_113c } from '../../../src/d2kern-113c/game/k2-w6b2-113c'
+} from '../../../src/server/game/k2-w5b6-113c'
+import { AI_ThinkCurseCaster_6FC3AF80_113c } from '../../../src/server/game/k2-w6b1-113c'
+import { SKILLS_SrvDo_DragonClawDualStrike_6FCB3270_113c } from '../../../src/server/game/k2-w6b2-113c'
 import {
   AI_ThinkFetishShaman_6FCA7BB0_113c,
   AI_ThinkImpregnatedMonster_6FC366D0_113c,
   AI_ThinkMultiStrikeComboMelee_6FCA08A0_113c,
   AI_ThinkThreePhaseMeleeRetreat_6FCA00C0_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b3-113c'
-import { ACT2Q2_SpawnCubeDropItemAndRemoveOld_6FC8B070_113c } from '../../../src/d2kern-113c/game/k2-w6b4-113c'
-import { MONSTER_OnDeathSpawnFireExplosion75_6FC465E0_113c } from '../../../src/d2kern-113c/game/k2-w7b1-113c'
-import { OBJECTS_OperateGemShrine_6FC8B430_113c } from '../../../src/d2kern-113c/game/k2-w7b2-113c'
-import { PLRTRADE_RemoveTradeItemToCursorAndResetAccept_6FC91330_113c } from '../../../src/d2kern-113c/game/k2-w7b4-113c'
-import { PLAYER_DestroyPlayerUnitResources_6FC587E0_113c } from '../../../src/d2kern-113c/game/k2-w9b1-113c'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+} from '../../../src/server/game/k2-w6b3-113c'
+import { ACT2Q2_SpawnCubeDropItemAndRemoveOld_6FC8B070_113c } from '../../../src/server/game/k2-w6b4-113c'
+import { MONSTER_OnDeathSpawnFireExplosion75_6FC465E0_113c } from '../../../src/server/game/k2-w7b1-113c'
+import { OBJECTS_OperateGemShrine_6FC8B430_113c } from '../../../src/server/game/k2-w7b2-113c'
+import { PLRTRADE_RemoveTradeItemToCursorAndResetAccept_6FC91330_113c } from '../../../src/server/game/k2-w7b4-113c'
+import { PLAYER_DestroyPlayerUnitResources_6FC587E0_113c } from '../../../src/server/game/k2-w9b1-113c'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
 type DispatchFn = (m: SparseMemory113c, a: readonly number[]) => unknown

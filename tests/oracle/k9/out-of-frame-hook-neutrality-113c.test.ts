@@ -37,7 +37,7 @@ const GOLDEN = join(
 const OUT_OF_FRAME_HEADER_KEY = 's2cOutOfFrame'
 const OUT_OF_FRAME_ROW_KEYS: readonly string[] = ['s2cPre', 's2cPost']
 /** Opcodes that carry disassembly-proven uninitialized padding (`tools/oracle/lib/s2c-normalizer.ts`). */
-const PADDED_OPCODES: readonly string[] = ['16', '21', '22', '26', '27', '2a', '50', '58', '82']
+const PADDED_OPCODES: readonly string[] = ['16', '21', '22', '26', '27', '2a', '50', '58', '62', '82']
 
 describe('[#2098 challenger] out-of-frame hooks are neutral for K1-K6 golden scenarios', () => {
   it('requires the rootless Wine + headless oracle toolchain (never silently skips)', () => {

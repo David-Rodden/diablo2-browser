@@ -21,7 +21,7 @@ import {
   writeD2sChecksum,
   type LocalAreaBootstrapResolver,
 } from '../../../src/netproto/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import {
   assertSaveMatchesSpecPostWriteback,

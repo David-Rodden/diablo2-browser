@@ -33,31 +33,31 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { DUNGEON_GetLevelIdFromRoom113c } from '../../../src/d2kern-113c/common/dungeon.ts'
+import { DUNGEON_GetLevelIdFromRoom113c } from '../../../src/server/common/dungeon.ts'
 import {
   STATES_CheckState113c,
   STATES_ToggleGfxStateFlag113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   UNITS_GetRoom113c,
   UNITS_GetX113c,
   UNITS_GetY113c,
-} from '../../../src/d2kern-113c/common/unit.ts'
-import { MONUMOD_SpawnSuperUniqueMonsterPack_6FC451F0_113c } from '../../../src/d2kern-113c/game/k2-w12b1-113c.ts'
-import { AI_RunMonsterAI113c } from '../../../src/d2kern-113c/game/monster-events.ts'
+} from '../../../src/server/common/unit.ts'
+import { MONUMOD_SpawnSuperUniqueMonsterPack_6FC451F0_113c } from '../../../src/server/game/k2-w12b1-113c.ts'
+import { AI_RunMonsterAI113c } from '../../../src/server/game/monster-events.ts'
 import {
   getDefault113cItemDataTables,
   readD2sSave113c,
   type ItemDataTables,
   type LocalAreaBootstrapResolver,
 } from '../../../src/netproto/index.ts'
-import { D2gsKernelBridge113c } from '../../../src/server/index.ts'
+import { D2gsKernelBridge113c } from '../../../src/server-host/index.ts'
 import {
   UBER_SKILLS_AND_STATES_113C,
   countUberPrimeEvilsAndMinions113c,
-} from '../../../src/server/net/pandemonium-world-event-113c.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/pandemonium-world-event-113c.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { computePandemoniumWorldEventCoverage } from '../../../tools/oracle/report-parity-metrics.ts'
 

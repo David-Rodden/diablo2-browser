@@ -2,7 +2,7 @@
  * [K6] Depth Batch 2 — Real-DLL D2Game.dll Vector Deepening Suite (19 VAs).
  *
  * Replays every real-DLL vector emitted by tools/oracle/k6-depth2/k6-depth2-d2game-emitter.c
- * against the TypeScript v1.13c kernel in src/d2kern-113c/game/*, verifying bit-exact
+ * against the TypeScript v1.13c kernel in src/server/game/*, verifying bit-exact
  * agreement on return values, zero Fog.#10024 assertions, staged arena memory mutations,
  * extra D2Game global ranges, heap allocations, and va-trace-113c hits.
  */
@@ -13,59 +13,59 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import {
   SKILLS_GetUsedSkillMemPort113c,
   SKILLS_SetUsedSkillMemPort113c,
-} from '../../../src/d2kern-113c/common/k0-d2common-memports'
+} from '../../../src/server/common/k0-d2common-memports'
 import {
   SKILLS_GetSkillById113c,
   SKILLS_GetSkillIdFromSkill113c,
-} from '../../../src/d2kern-113c/common/skills'
+} from '../../../src/server/common/skills'
 import {
   SKILLS_StartUsedSkill113c,
   registerSkillsSrvStDispatcher113c,
-} from '../../../src/d2kern-113c/game/a1c-post150-f786-f1040-113c'
-import { MONSTER_StartAttackOrCast113c } from '../../../src/d2kern-113c/game/ai-fallen-113c'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
+} from '../../../src/server/game/a1c-post150-f786-f1040-113c'
+import { MONSTER_StartAttackOrCast113c } from '../../../src/server/game/ai-fallen-113c'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
 import {
   MONSTER_StartMode113c,
   type MonsterSliceWorldLike113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c'
-import { SKILLS_SrvSt32_EnsureWeaponOrQuiverOrStartCast_6FC6C840_113c } from '../../../src/d2kern-113c/game/k2-w5b1-113c'
+} from '../../../src/server/game/k2-real-s2c-combat-113c'
+import { SKILLS_SrvSt32_EnsureWeaponOrQuiverOrStartCast_6FC6C840_113c } from '../../../src/server/game/k2-w5b1-113c'
 import {
   dispatchSkillSrvStK3_113c,
   ensureK3SkillsSrvStRegistered113c,
-} from '../../../src/d2kern-113c/game/k3-p52-sorc-handlers-113c'
-import { SKILLS_GetRecordPtrFast113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c'
-import { AI_Think_BurrowingScarabOrFrog_6FCA9C30_113c } from '../../../src/d2kern-113c/game/k2-w12b1-113c'
+} from '../../../src/server/game/k3-p52-sorc-handlers-113c'
+import { SKILLS_GetRecordPtrFast113c } from '../../../src/server/game/regpop-spawn-113c'
+import { AI_Think_BurrowingScarabOrFrog_6FCA9C30_113c } from '../../../src/server/game/k2-w12b1-113c'
 import {
   CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c,
   PLRTRADE_ExecutePlayerTradeSwap_6FC93D90_113c,
-} from '../../../src/d2kern-113c/game/k2-w14b1-113c'
-import { ACT1Q4_Callback02_OnCairnStoneActivate_6FC864F0_113c } from '../../../src/d2kern-113c/game/k2-w15b1-113c'
+} from '../../../src/server/game/k2-w14b1-113c'
+import { ACT1Q4_Callback02_OnCairnStoneActivate_6FC864F0_113c } from '../../../src/server/game/k2-w15b1-113c'
 import {
   OBJECTS_PopulateBarrelClustersInRoom_6FC50800_113c,
   OBJECTS_PopulateCrateClustersInRoom_6FC50150_113c,
   OBJECTS_PopulateRoomEdgeObjects_6FC4FA90_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b2-113c'
+} from '../../../src/server/game/k2-w3b2-113c'
 import {
   MONAI_GloamPackLightningDanceThink_6FCA0F20_113c,
   NPCS_InitGameNpcControl_6FCAFBE0_113c,
   SKILLS_SpawnNovaRingOfGuidedProjectiles_6FCB4370_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b6-113c'
+} from '../../../src/server/game/k2-w5b6-113c'
 import {
   AI_ThinkHomeLeashedCaster_6FC39E70_113c,
   AI_ThinkMinionCommandSkirmisher_6FC3B2F0_113c,
   AI_ThinkPutridDefiler_6FC3A550_113c,
   AI_ThinkRegenBoostRetreatMelee_6FCA2990_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b3-113c'
-import { ITEMS_AutoStackGroundItemIntoBeltOrInventory_6FCF3CB0_113c } from '../../../src/d2kern-113c/game/k2-w6b6-113c'
-import { MONAI_NihlathakThink_6FCC7580_113c } from '../../../src/d2kern-113c/game/k2-w7b3-113c'
-import { OBJ_OperateChestAndSparkyChest_6FC8F040_113c } from '../../../src/d2kern-113c/game/k2-w8b2-113c'
+} from '../../../src/server/game/k2-w6b3-113c'
+import { ITEMS_AutoStackGroundItemIntoBeltOrInventory_6FCF3CB0_113c } from '../../../src/server/game/k2-w6b6-113c'
+import { MONAI_NihlathakThink_6FCC7580_113c } from '../../../src/server/game/k2-w7b3-113c'
+import { OBJ_OperateChestAndSparkyChest_6FC8F040_113c } from '../../../src/server/game/k2-w8b2-113c'
 import {
   ACT2Q3_OperateTaintedSunAltar_6FCE76B0_113c,
   ITEMS_TransferCorpseItemsToPlayer_6FCF6760_113c,
-} from '../../../src/d2kern-113c/game/k2-w8b3-113c'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+} from '../../../src/server/game/k2-w8b3-113c'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
 type DispatchFn = (m: SparseMemory113c, a: readonly number[]) => unknown

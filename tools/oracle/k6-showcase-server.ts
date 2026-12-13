@@ -5,7 +5,7 @@
  *
  * Serves real-time audited & replayed data under `/api/k6-showcase/*`:
  *   - `/api/k6-showcase/overview`    — Separate scenario-only & supplemental emitter audit summary + 23-scenario catalog.
- *   - `/api/k6-showcase/replay`      — Live `src/d2kern-113c` replay for any of the 23 K6 scenarios
+ *   - `/api/k6-showcase/replay`      — Live `src/server` replay for any of the 23 K6 scenarios
  *     (`k6` 7 + `k6-s2` 8 + `k6-s3` 8).
  *   - `/api/k6-showcase/audit`       — Full deterministic TypeScript mirror of `audit-dll-coverage.py`
  *     across `manifest-113c.json`, all `.coverage.ndjson.gz` files, all 38 supplemental C emitter suites,

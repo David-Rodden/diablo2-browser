@@ -40,11 +40,11 @@ import {
   D2StatListStrc,
   D2UnitStrc,
   type FieldLayout113c,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/mem/layout.generated.ts'
 import {
   WAYPOINT_AREA_IDS_113C,
   type LocalKernelD2gsAdapter113c,
-} from '../../../src/server/index.ts'
+} from '../../../src/server-host/index.ts'
 
 /** Compile-time read-only subset of `Memory113c` — forbids all write/alloc methods. */
 export interface ReadOnlyMemory113c {
@@ -67,8 +67,8 @@ export interface ReadOnlyKernelView {
 
 /**
  * Explicit whitelist of every 1.13c struct, global VA, and byte offset read by `kernel-observer.ts`.
- * Verified against `src/d2kern-113c/mem/layout.generated.ts`, `src/d2kern-113c/common/`, and
- * `src/d2kern-113c/tables/`. Any new kernel read MUST be added and verified here first.
+ * Verified against `src/server/mem/layout.generated.ts`, `src/server/common/`, and
+ * `src/server/tables/`. Any new kernel read MUST be added and verified here first.
  */
 export const READ_ONLY_KERNEL_ACCESS_WHITELIST = {
   globals: {
@@ -869,7 +869,7 @@ export function readPlayerState(
 
 /**
  * Pure read of one 16-bit quest word (`0..47`) from `pPlayerData->pQuestData[difficulty]->pBuffer`
- * (`D2BitBufferStrc`, verified in `src/d2kern-113c/common/quest-record.ts:121`).
+ * (`D2BitBufferStrc`, verified in `src/server/common/quest-record.ts:121`).
  */
 export function readPlayerQuestWord(
   source: LocalKernelD2gsAdapter113c | ReadOnlyKernelView,
@@ -907,7 +907,7 @@ export function readAllPlayerQuestWords(
 
 /**
  * Pure read of whether `areaId`'s waypoint bit is set in `pPlayerData->pWaypointData[difficulty]`
- * (`pWpData + 2 + (wpIdx >> 3)`, verified in `src/d2kern-113c/common/waypoint.ts:171,184`).
+ * (`pWpData + 2 + (wpIdx >> 3)`, verified in `src/server/common/waypoint.ts:171,184`).
  */
 export function isPlayerWaypointUnlocked(
   source: LocalKernelD2gsAdapter113c | ReadOnlyKernelView,

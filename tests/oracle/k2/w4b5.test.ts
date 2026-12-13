@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { STATLIST_AllocList113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import * as w4b5Exports from '../../../src/d2kern-113c/game/k2-w4b5-113c.ts'
+import { STATLIST_AllocList113c } from '../../../src/server/common/statlist.ts'
+import * as w4b5Exports from '../../../src/server/game/k2-w4b5-113c.ts'
 import {
   AURAS_ApplyPulseBuffAndDamageCallback_6FCBA7C0_113c,
   AURAS_ApplyUndeadPulseBuffAndDamageCallback_6FCBA630_113c,
@@ -47,8 +47,8 @@ import {
   SKILLS_SrvDo_SpawnChargedNovaOnTarget_6FCB5040_113c,
   SKILLS_TryRedeemCorpseHealLifeAndMana_6FCB8490_113c,
   STATES_RemoveFreezeOrShatterStateCallback_6FCB85D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b5-113c.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/k2-w4b5-113c.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function allocClient(m: SparseMemory113c, pGame: number): number {
   const pClient = m.alloc(0x600) >>> 0

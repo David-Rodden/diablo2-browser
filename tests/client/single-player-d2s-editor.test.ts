@@ -54,7 +54,7 @@ import {
 import {
   LocalKernelD2gsAdapter113c,
   LocalLobbyProvider,
-} from '../../src/server/loopback-adapter.ts'
+} from '../../src/server-host/loopback-adapter.ts'
 
 function collectD2sFixtures(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {

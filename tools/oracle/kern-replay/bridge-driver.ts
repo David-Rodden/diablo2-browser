@@ -10,14 +10,14 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { PLAYER_CheckAndSendCharSaveToClient_6FC4BE20_113c } from '../../../src/d2kern-113c/game/k2-w7b1-113c.ts'
-import type { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+import { PLAYER_CheckAndSendCharSaveToClient_6FC4BE20_113c } from '../../../src/server/game/k2-w7b1-113c.ts'
+import type { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   drainClientS2CPackets113c,
   isFrameS2CTraceActive113c,
-} from '../../../src/d2kern-113c/net/packet-sink.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
-import { D2gsKernelBridge113c } from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
+} from '../../../src/server/net/packet-sink.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
+import { D2gsKernelBridge113c } from '../../../src/server-host/d2gs-kernel-bridge-113c.ts'
 import {
   REPO_ROOT_113C,
   bootFromSnapshot113c,

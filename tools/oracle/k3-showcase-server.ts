@@ -4,7 +4,7 @@
  *
  * Serves authentic K3 (`9 x p52-*`, `15,700` frames, `runtimeExecGap = 0`) data under `/api/k3-showcase/*`:
  *   - `/api/k3-showcase/overview`   — 9-scenario catalog, horizons, DLL coverage union (`780` D2Common + `652` D2Game), `skillcalc-113c.d2tv.gz` summary.
- *   - `/api/k3-showcase/replay`     — Live `src/d2kern-113c` replay of any of the 9 `p52-*` scenarios.
+ *   - `/api/k3-showcase/replay`     — Live `src/server` replay of any of the 9 `p52-*` scenarios.
  *   - `/api/k3-showcase/verify-all` — Live execution of all 9 `p52-*` scenarios proving `runtimeExecGap = 0` across the union.
  *   - `/api/k3-showcase/subsystems` — 15 closed K3 `D2Game.dll` VAs enriched with manifest + per-scenario firstFrame hit matrix.
  *   - `/api/k3-showcase/fn`         — Live x86 Intel disassembly + AST TS source + callers/callees.

@@ -38,7 +38,7 @@ import {
   type PlayRecordingReplayOptions113c,
   type PlayRecordingReplayResult113c,
   type PlayRecordingScenario113c,
-} from '../../src/server/index.ts'
+} from '../../src/server-host/index.ts'
 import type {
   OracleJoinOrderMismatch,
   OracleLockstepDivergence,

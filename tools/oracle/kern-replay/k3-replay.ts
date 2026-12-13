@@ -35,7 +35,7 @@ import {
   type FieldDivergence113c,
   type ReplayResult113c,
 } from './replay-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 import { mergeHorizons113c, type DivergenceArtifact113c, type Horizon113c } from './report.ts'
 
 export const K3_REPLAY_SCENARIOS_113C = [

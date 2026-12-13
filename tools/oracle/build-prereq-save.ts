@@ -53,9 +53,9 @@ import {
   exportPlayRecording113c,
   replayPlayRecording113c,
   type PlayRecordingBundle113c,
-} from '../../src/server/index.ts'
-import { WAYPOINT_AREA_IDS_113C } from '../../src/server/net/d2gs-kernel-bridge-113c.ts'
-import { createAreaBootstrapResolver } from '../../src/server/world/area-bootstrap.ts'
+} from '../../src/server-host/index.ts'
+import { WAYPOINT_AREA_IDS_113C } from '../../src/server-host/d2gs-kernel-bridge-113c.ts'
+import { createAreaBootstrapResolver } from '../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../lib/node-map-loader.ts'
 import { BotDriver } from './bot/bot-driver.ts'
 import {

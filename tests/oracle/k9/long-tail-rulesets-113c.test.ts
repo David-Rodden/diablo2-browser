@@ -61,15 +61,15 @@ import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-ser
 import {
   INVENTORY_AllocInventory113c,
   INVENTORY_SetLeftItemGuid113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
-import { UNITS_GetBlockChance113c } from '../../../src/d2kern-113c/common/unit.ts'
-import { D2GAME_PARTY_GetPartyIdForUnit113c } from '../../../src/d2kern-113c/game/boot-init-gap-b-113c.ts'
-import { SUNIT_GetServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import { SUNITDMG_RollPassiveWeaponBlockOrShieldBlock113c } from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
-import { PLAYER_CanLootCorpse_6FC97E70_113c } from '../../../src/d2kern-113c/game/k2-w3b8-113c.ts'
-import { PARTY_ToggleLootPermission_6FD10F40_113c } from '../../../src/d2kern-113c/game/k2-w7b4-113c.ts'
-import { PLAYER_LootPlayerCorpseUnit_6FC99910_113c } from '../../../src/d2kern-113c/game/k2-w9b1-113c.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/inventory.ts'
+import { UNITS_GetBlockChance113c } from '../../../src/server/common/unit.ts'
+import { D2GAME_PARTY_GetPartyIdForUnit113c } from '../../../src/server/game/boot-init-gap-b-113c.ts'
+import { SUNIT_GetServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { SUNITDMG_RollPassiveWeaponBlockOrShieldBlock113c } from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { PLAYER_CanLootCorpse_6FC97E70_113c } from '../../../src/server/game/k2-w3b8-113c.ts'
+import { PARTY_ToggleLootPermission_6FD10F40_113c } from '../../../src/server/game/k2-w7b4-113c.ts'
+import { PLAYER_LootPlayerCorpseUnit_6FC99910_113c } from '../../../src/server/game/k2-w9b1-113c.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   decodeItemBitstreamWithLength,
   encodeItemBitstream,
@@ -82,8 +82,8 @@ import {
   parsePlayRecordingBundle113c,
   playRecordingBase64ToBytes,
   replayPlayRecording113c,
-} from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import {
   BotDriver,

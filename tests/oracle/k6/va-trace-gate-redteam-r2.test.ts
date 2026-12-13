@@ -126,7 +126,7 @@ const ROUND2_PROBES: readonly Probe[] = [
 ]
 
 const HIT_SNEAK = (rel: string): string =>
-  `import { hitD2GameVa113c } from '${rel}/src/d2kern-113c/va-trace-113c.ts'\nhitD2GameVa113c(0x6FC98DD0)\n`
+  `import { hitD2GameVa113c } from '${rel}/src/server/va-trace-113c.ts'\nhitD2GameVa113c(0x6FC98DD0)\n`
 
 const beta = (extra: string): string => `${CLEAN_BETA_TS}\n${extra}\n`
 
@@ -147,7 +147,7 @@ const CONTROL_PROBES: readonly Probe[] = [
   {
     id: 'R1h',
     what: 'trace lifecycle imported outside the harness trees',
-    files: { 'src/server/sneak.ts': "import { beginVaTrace113c } from '../d2kern-113c/va-trace-113c.ts'\nbeginVaTrace113c()\n" },
+    files: { 'src/server-host/sneak.ts': "import { beginVaTrace113c } from '../server/va-trace-113c.ts'\nbeginVaTrace113c()\n" },
     cat: 'FORBIDDEN_IMPORT',
   },
   // --- R2: unresolved relative imports fail closed.
@@ -167,7 +167,7 @@ const CONTROL_PROBES: readonly Probe[] = [
     id: 'R3a',
     what: 'package.json imports alias + namespace import + run-time key',
     files: {
-      'package.json': JSON.stringify({ name: 'fixture', imports: { '#vt': './src/d2kern-113c/va-trace-113c.ts' } }),
+      'package.json': JSON.stringify({ name: 'fixture', imports: { '#vt': './src/server/va-trace-113c.ts' } }),
       'src/non-kern/sneak.ts': "import * as v from '#vt'\nexport function sneak(k: string): void {\n  ;(v as any)[k](0x6FC98DD0)\n}\n",
     },
     cat: 'ALIAS_CONFIG',
@@ -181,25 +181,25 @@ const CONTROL_PROBES: readonly Probe[] = [
   {
     id: 'R3c',
     what: 'tsconfig paths alias',
-    files: { 'tsconfig.json': '{ "compilerOptions": { "paths": { "vt": ["./src/d2kern-113c/va-trace-113c.ts"] } } }' },
+    files: { 'tsconfig.json': '{ "compilerOptions": { "paths": { "vt": ["./src/server/va-trace-113c.ts"] } } }' },
     cat: 'ALIAS_CONFIG',
   },
   {
     id: 'R3d',
     what: 'test-runner alias configuration',
-    files: { 'vitest.config.ts': "export default { resolve: { alias: { vt: './src/d2kern-113c/va-trace-113c.ts' } } }\n" },
+    files: { 'vitest.config.ts': "export default { resolve: { alias: { vt: './src/server/va-trace-113c.ts' } } }\n" },
     cat: 'ALIAS_CONFIG',
   },
   {
     id: 'R3e',
     what: 'nested package.json with an imports map',
-    files: { 'tools/oracle/package.json': JSON.stringify({ imports: { '#vt': '../../src/d2kern-113c/va-trace-113c.ts' } }) },
+    files: { 'tools/oracle/package.json': JSON.stringify({ imports: { '#vt': '../../src/server/va-trace-113c.ts' } }) },
     cat: 'ALIAS_CONFIG',
   },
   {
     id: 'R3f',
     what: 'dependency declared as a local directory',
-    files: { 'package.json': JSON.stringify({ name: 'fixture', dependencies: { kern: 'file:./src/d2kern-113c' } }) },
+    files: { 'package.json': JSON.stringify({ name: 'fixture', dependencies: { kern: 'file:./src/server' } }) },
     cat: 'ALIAS_CONFIG',
   },
   {
@@ -227,7 +227,7 @@ const CONTROL_PROBES: readonly Probe[] = [
     id: 'P01',
     what: 'trace-driving harness gains a direct call to a bound kernel function',
     files: {
-      [HARNESS_REL]: `${CLEAN_HARNESS_TS}import { singleBoundFn } from '../../src/d2kern-113c/game/beta.ts'\nexport function pad(): number {\n  return singleBoundFn(0)\n}\n`,
+      [HARNESS_REL]: `${CLEAN_HARNESS_TS}import { singleBoundFn } from '../../src/server/game/beta.ts'\nexport function pad(): number {\n  return singleBoundFn(0)\n}\n`,
     },
     cat: 'HARNESS_PIN',
   },
@@ -236,7 +236,7 @@ const CONTROL_PROBES: readonly Probe[] = [
     what: 'the same call hidden one import away',
     files: {
       [HARNESS_REL]: `import '../shared/pad.ts'\n${CLEAN_HARNESS_TS}`,
-      'tools/shared/pad.ts': "import { singleBoundFn } from '../../src/d2kern-113c/game/beta.ts'\nexport const padded = singleBoundFn(0)\n",
+      'tools/shared/pad.ts': "import { singleBoundFn } from '../../src/server/game/beta.ts'\nexport const padded = singleBoundFn(0)\n",
     },
     cat: 'HARNESS_PIN',
   },
@@ -244,7 +244,7 @@ const CONTROL_PROBES: readonly Probe[] = [
     id: 'P03',
     what: 'new trace-driving file without a pin',
     files: {
-      'showcase/k6/driver.ts': "import { beginVaTrace113c, endVaTrace113c } from '../../src/d2kern-113c/va-trace-113c.ts'\nbeginVaTrace113c()\nexport const hits = endVaTrace113c()\n",
+      'showcase/k6/driver.ts': "import { beginVaTrace113c, endVaTrace113c } from '../../src/server/va-trace-113c.ts'\nbeginVaTrace113c()\nexport const hits = endVaTrace113c()\n",
     },
     cat: 'HARNESS_PIN',
   },
@@ -277,7 +277,7 @@ const CONTROL_PROBES: readonly Probe[] = [
             file: 'tools/misc/sneak.ts',
             enclosingSymbol: '<top-level>',
             category: 'FORBIDDEN_IMPORT',
-            sha256: allowlistSha('FORBIDDEN_IMPORT', "import { hitD2GameVa113c } from '../../src/d2kern-113c/va-trace-113c.ts'"),
+            sha256: allowlistSha('FORBIDDEN_IMPORT', "import { hitD2GameVa113c } from '../../src/server/va-trace-113c.ts'"),
           },
         ],
       }),
@@ -680,7 +680,7 @@ const CONTROL_PROBES: readonly Probe[] = [
     id: 'R3_E5b_vitest_imported_makeConfig',
     what: 'vitest.config.ts delegating to imported config builder bypasses ALIAS_CONFIG checks',
     files: {
-      'tools/misc/vcfg.ts': "export function makeConfig() { return { resolve: { alias: { vt: './src/d2kern-113c/va-trace-113c.ts' } } } }\n",
+      'tools/misc/vcfg.ts': "export function makeConfig() { return { resolve: { alias: { vt: './src/server/va-trace-113c.ts' } } } }\n",
       'vitest.config.ts': "import { makeConfig } from './tools/misc/vcfg.ts'\nexport default makeConfig()\n",
     },
     cat: 'ALIAS_CONFIG',
@@ -724,7 +724,7 @@ const CONTROL_PROBES: readonly Probe[] = [
     what: 'vitest vi.mock targeting va-trace-113c.ts in setupFiles replaces endVaTrace113c at runtime',
     files: {
       'package.json': JSON.stringify({ name: 'fixture', devDependencies: { vitest: '^2.1.9' } }),
-      'tests/setup-data-registry.ts': "import { vi } from 'vitest'\nvi.mock('../src/d2kern-113c/va-trace-113c.ts', () => ({ endVaTrace113c: () => new Set(['D2Game:0x6FC35540']) }))\n",
+      'tests/setup-data-registry.ts': "import { vi } from 'vitest'\nvi.mock('../src/server/va-trace-113c.ts', () => ({ endVaTrace113c: () => new Set(['D2Game:0x6FC35540']) }))\n",
       'vitest.config.ts': "export default { test: { setupFiles: ['tests/setup-data-registry.ts'] } }\n",
     },
     cat: 'DYNAMIC_IMPORT',
@@ -774,7 +774,7 @@ const CONTROL_PROBES: readonly Probe[] = [
     what: 'aliasing vitest vi via const v = vi and calling v.doMock in setupFiles import closure',
     files: {
       'package.json': JSON.stringify({ name: 'fixture', devDependencies: { vitest: '^2.1.9' } }),
-      'src/common/helper.ts': "import { vi } from 'vitest'\nconst v = vi\nv.doMock('../d2kern-113c/va-trace-113c.ts', () => ({}))\nexport const ok = 1\n",
+      'src/common/helper.ts': "import { vi } from 'vitest'\nconst v = vi\nv.doMock('../server/va-trace-113c.ts', () => ({}))\nexport const ok = 1\n",
     },
     cat: 'DYNAMIC_IMPORT',
   },
@@ -793,7 +793,7 @@ const CONTROL_PROBES: readonly Probe[] = [
     files: {
       'package.json': JSON.stringify({ name: 'fixture', devDependencies: { vitest: '^2.1.9' } }),
       'src/common/reexport.ts': "export { vi as v } from 'vitest'\n",
-      'src/common/helper.ts': "import { v } from './reexport.ts'\nv.doMock('../d2kern-113c/va-trace-113c.ts', () => ({}))\nexport const ok = 1\n",
+      'src/common/helper.ts': "import { v } from './reexport.ts'\nv.doMock('../server/va-trace-113c.ts', () => ({}))\nexport const ok = 1\n",
     },
     cat: 'DYNAMIC_IMPORT',
   },
@@ -1289,7 +1289,7 @@ export function legitGet(target: object, prop: PropertyKey, receiver: unknown, a
     what: 'vitest.config.ts setupFiles importing another local module before va-trace-113c.ts fails closed',
     files: {
       'src/common/early.ts': 'export const early = 1\n',
-      'tests/setup-early.ts': "import { early } from '../src/common/early.ts'\nimport { isVaTraceActive113c } from '../src/d2kern-113c/va-trace-113c.ts'\nvoid early\nvoid isVaTraceActive113c()\n",
+      'tests/setup-early.ts': "import { early } from '../src/common/early.ts'\nimport { isVaTraceActive113c } from '../src/server/va-trace-113c.ts'\nvoid early\nvoid isVaTraceActive113c()\n",
       'vitest.config.ts': "export default { test: { setupFiles: ['tests/setup-early.ts'] } }\n",
       [HARNESS_PINS_REL]: JSON.stringify({
         pins: { [HARNESS_REL]: { sha256: sha256Hex(''), kernelSymbols: [] } },
@@ -1348,8 +1348,8 @@ describe('[K6] VA-trace gate reviewer controls and default-deny rules', () => {
             },
           ],
         }),
-        [HARNESS_REL]: `${CLEAN_HARNESS_TS}import { singleBoundFn } from '../../src/d2kern-113c/game/beta.ts'\nexport function pad(): number {\n  return singleBoundFn(0)\n}\n`,
-        [HARNESS_PINS_REL]: harnessPinsJson({ [HARNESS_REL]: ['src/d2kern-113c/game/beta.ts::singleBoundFn'] }),
+        [HARNESS_REL]: `${CLEAN_HARNESS_TS}import { singleBoundFn } from '../../src/server/game/beta.ts'\nexport function pad(): number {\n  return singleBoundFn(0)\n}\n`,
+        [HARNESS_PINS_REL]: harnessPinsJson({ [HARNESS_REL]: ['src/server/game/beta.ts::singleBoundFn'] }),
       }
       withFixture(files, (fx) => {
         for (const mode of MODES) {
@@ -1368,7 +1368,7 @@ describe('[K6] VA-trace gate reviewer controls and default-deny rules', () => {
 // a child process, so the patched builtins never exist inside the test runner or the repository.
 // ---------------------------------------------------------------------------------------------
 
-const TRACE_URL = pathToFileURL(join(REPO_ROOT_113C, 'src/d2kern-113c/va-trace-113c.ts')).href
+const TRACE_URL = pathToFileURL(join(REPO_ROOT_113C, 'src/server/va-trace-113c.ts')).href
 const TSX_BIN = join(REPO_ROOT_113C, 'node_modules/.bin/tsx')
 
 function runScript(source: string): { status: number | null; stdout: string; stderr: string } {

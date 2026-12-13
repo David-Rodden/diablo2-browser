@@ -486,6 +486,48 @@ export function applyQuestEventToPlayerQuestsImpl(
 }
 
 export function syncFromWorldImpl(model: any, hud: HudManager): void {
+  // S2C 0x62 InteractionStop unitType 2/4/6 (D2Client.dll 0x6faf941a -> 0x6fb6e350(1, 0)):
+  // close all cancelable HUD panels (table 0x6fb809d8, leaving automap 0x0A untouched).
+  // Detach server-backed panel markers first so HudManager.closeAllPanels() hides them
+  // silently without emitting duplicate C2S cancel commands for an ended interaction.
+  if (model.world.consumePendingCloseCancelablePanels?.()) {
+    model.escapeMenuOpen = false
+    model.activeWaypointUnitId = null
+    model.waypointPacketSent = false
+    model.pendingArtisanConfirmNpcId = null
+    model.prevTradeActive = false
+    model.prevTradeSessionActive = false
+    model.prevNpc = model.world.npcInteraction
+    model.playedAutoQuestStringIds?.clear?.()
+    const prevLeft = hud.leftPanel as string
+    hud.worldPanels.cancelCloseButton()
+    if (prevLeft === 'vendor') {
+      hud.worldPanels.clearVendorShop()
+      model.lastSyncedVendorKey = null
+    }
+    if (
+      prevLeft === 'vendor' ||
+      prevLeft === 'stash' ||
+      prevLeft === 'cube' ||
+      prevLeft === 'orifice' ||
+      prevLeft === 'waypoint' ||
+      prevLeft === 'trade' ||
+      prevLeft === 'imbue' ||
+      prevLeft === 'add_sockets' ||
+      prevLeft === 'personalize' ||
+      prevLeft === 'hire'
+    ) {
+      hud.leftPanel = 'none'
+    }
+    // D2Client.dll 0x6fb809d8[0x0d] === 1 (help overlay is cancelable; automap 0x0a stays untouched).
+    hud.helpOverlayOpen = false
+    hud.worldPanels.npcMenu = null
+    hud.worldPanels.closeNpcSpeech()
+    hud.worldPanels.npcSpeech = null
+    ;(hud.worldPanels as any).activeNpcId = null
+    hud.closeAllPanels()
+  }
+
   const self = model.world.self
   const stats = self.stats
 

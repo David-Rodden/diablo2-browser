@@ -20,23 +20,23 @@ import { gunzipSync } from 'node:zlib'
 import {
   beginVaTrace113c,
   endVaTrace113c,
-} from '../../../src/d2kern-113c/va-trace-113c.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { D2GameStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/va-trace-113c.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { D2GameStrc } from '../../../src/server/mem/layout.generated.ts'
 // Ensure items.ts is entered before statlist.ts so circular Vite SSR ESM init completes statlist.ts before items.ts populates top-level mod tables.
-import '../../../src/d2kern-113c/common/items.ts'
-import { C2S_DispatchFromMem113c } from '../../../src/d2kern-113c/game/c2s-dispatch-113c.ts'
+import '../../../src/server/common/items.ts'
+import { C2S_DispatchFromMem113c } from '../../../src/server/game/c2s-dispatch-113c.ts'
 import {
   configureReplayHydrationAssets113c,
   GAME_UpdateGameFrame113c,
   hydrateSnapshotKernelTables113c,
   type ReplayHydrationAssets113c,
-} from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
-import { installK4QuestReplay113c } from '../../../src/d2kern-113c/game/k4-quest-replay-113c.ts'
+} from '../../../src/server/game/replay-kernel-113c.ts'
+import { installK4QuestReplay113c } from '../../../src/server/game/k4-quest-replay-113c.ts'
 import {
   beginFrameS2CTrace113c,
   endFrameS2CTrace113c,
-} from '../../../src/d2kern-113c/net/packet-sink.ts'
+} from '../../../src/server/net/packet-sink.ts'
 import {
   diffFrame113c,
   sampleFrameFromMemory113c,
@@ -249,7 +249,7 @@ export function loadManifest113c(): Map<string, ManifestFn> {
  * `src/common` or `src/server` (both enforced by tests/oracle/k1/replay-purity.test.ts).
  *
  * - `D2Game:0x6FCEC550` routes through the real 103-entry `0x6FD1A078` table-driven dispatcher
- *   (`C2S_DispatchFromMem113c` in `src/d2kern-113c/game/c2s-dispatch-113c.ts`).
+ *   (`C2S_DispatchFromMem113c` in `src/server/game/c2s-dispatch-113c.ts`).
  * - `D2Game:0x6FC4E050` currently routes to the pure K0/K1 slice frame driver
  *   (`GAME_UpdateGameFrame113c` -> `stepFallenSliceFrame113c`) pending full `0x6FC4E050` cutover.
  */

@@ -1,7 +1,7 @@
 /**
  * Pure skill metadata, canonical 1.13c `skills.txt` / `skilldesc.txt` table columns,
  * passive/aura/left-click skill predicates, and display helpers shared between
- * `src/common/`, `src/server/`, and `src/client/`.
+ * `src/common/` and `src/client/` (pure 1.13c kernel in `src/server/` is self-contained).
  */
 
 import {

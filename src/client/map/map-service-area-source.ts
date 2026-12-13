@@ -1,8 +1,8 @@
 /**
  * Browser DRLG host for the Single Player game server's area bootstrap (issue #1325).
  *
- * The local `GameInstance` resolves areas on demand through `createAreaBootstrapResolver`
- * (`src/server/world/area-bootstrap.ts`); in the browser the DRLG level build lives in `MapService`, so
+ * The local server host resolves areas on demand through `createAreaBootstrapResolver`
+ * (`src/server-host/area-bootstrap.ts`); in the browser the DRLG level build lives in `MapService`, so
  * this adapter (handed to the local server through the netproto `LobbyEnterGameTarget.areaLevelSource`)
  * only converts a built `LevelView` into the server's `AreaLevelGeometry` (collision grid,
  * rooms, preset units, warps, start cell). All game semantics stay on the server side.

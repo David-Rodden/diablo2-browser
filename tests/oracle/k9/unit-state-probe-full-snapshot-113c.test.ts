@@ -9,26 +9,26 @@ import {
   STATLIST_GetStatListFromUnitAndState113c,
   STATLIST_InsertSubList113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   getFrameDmgObserver113c,
   getFrameDotObserver113c,
   registerFrameDmgObserver113c,
   type FrameDmgEvent113c,
-} from '../../../src/d2kern-113c/game/frame-observers-113c.ts'
-import { SUNITDMG_ApplyResistancesAndAbsorb113c } from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
+} from '../../../src/server/game/frame-observers-113c.ts'
+import { SUNITDMG_ApplyResistancesAndAbsorb113c } from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
 import {
   SUNITDMG_ExecuteMissileOrMeleeDmg113c,
   getOrHydrateSliceWorld113c,
-} from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
-import { D2DamageStrc, D2DamageStrc_SIZE } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/game/replay-kernel-113c.ts'
+import { D2DamageStrc, D2DamageStrc_SIZE } from '../../../src/server/mem/layout.generated.ts'
 import {
   LocalKernelD2gsAdapter113c,
   parsePlayRecordingBundle113c,
   replayPlayRecording113c,
   type PlayRecordingBundle113c,
-} from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { classifyUnitStateDivergence } from '../../../tools/oracle/cluster-play-divergences.ts'
 import { createUnitStateProbe, type OracleUnitStateDivergence } from '../../../tools/oracle/import-play-recording.ts'

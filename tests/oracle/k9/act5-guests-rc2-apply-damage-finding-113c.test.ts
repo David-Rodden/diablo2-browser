@@ -1,7 +1,7 @@
 /**
  * `#2105` (`[K9-11]`) Gate 2 Challenger Red Finding Test — two reproducible `D2Game.dll`
  * parity bugs directly in `#2105` RC2's `SUNITDMG_ApplyDamage113c` changes
- * (`src/d2kern-113c/game/k2-real-s2c-combat-113c.ts`):
+ * (`src/server/game/k2-real-s2c-combat-113c.ts`):
  *
  * - **F1 (`D2Game:0x6FCFE2D0..0x6FCFE33C`, line 4014)**:
  *   ```asm
@@ -31,7 +31,7 @@
  *   in `STATE_DEATH_DELAY` and resurrects a defender killed during a pre-damage `event=1/2/5/6`
  *   callback (`mode=12 MONMODE_DEAD, hp=0` -> `hp=dwAbsorbLife`).
  *
- * Expected fixes in `src/d2kern-113c/game/k2-real-s2c-combat-113c.ts`:
+ * Expected fixes in `src/server/game/k2-real-s2c-combat-113c.ts`:
  * - Line 4014: check `(m.get(dmg, D2DamageStrc.dwDmgTotal) | 0) !== 0` instead of `hitTotal !== 0`.
  * - Line 3947: guard with `SUNIT_IsDeadOrDying113c(m, def) === 0 && STATES_CheckState113c(m, def, 0x5c) === 0`
  *   (or call `SUNITDMG_AddLeechedLifeToUnit113c(m, def, 6, 7, absorbLifeInDmg, true)` like line 7442).
@@ -46,21 +46,21 @@ import {
   STATES_ToggleState113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   SUNITDMG_AddLeechedLifeToUnit113c,
   SUNITDMG_ApplyDamage113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
-import { SUNIT_IsDeadOrDying113c } from '../../../src/d2kern-113c/game/monster-events.ts'
-import { getOrHydrateSliceWorld113c } from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { SUNIT_IsDeadOrDying113c } from '../../../src/server/game/monster-events.ts'
+import { getOrHydrateSliceWorld113c } from '../../../src/server/game/replay-kernel-113c.ts'
 import {
   D2DamageStrc,
   D2DamageStrc_SIZE,
   D2EventStrc,
   D2GameStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { LocalKernelD2gsAdapter113c } from '../../../src/server/index.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { LocalKernelD2gsAdapter113c } from '../../../src/server-host/index.ts'
 
 function findUnitEvent3Frame(m: SparseMemory113c, pUnit: number): number | null {
   let ev = m.u32((pUnit + 0xdc) >>> 0) >>> 0

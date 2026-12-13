@@ -60,18 +60,21 @@ function build0x3EPacket(
 describe('Issue #1311: 1.13c item bitstream, poison compound stats, 0x3E UpdateItemStats, and socket cleanup', () => {
   const tables = getCanonicalItemDataTables()
 
-  it('0x3E UpdateItemStats preserves high-byte maxCharges on stat 204 (item_charged_skill) and clears broken on stat 70 > 0', () => {
+  it('0x3E UpdateItemStats preserves high-byte maxCharges on stat 204 (item_charged_skill) and clears 0x04|0x4000 (not 0x100 broken) on stat 70 > 0', () => {
     const world = new ClientWorld()
     const teleportParam = (54 << 6) | 2 // Level 2 Teleport (skill 54)
     const packedCharges = (25 << 8) | 20 // 20 / 25 charges
+    const ITEM_FLAG_TARGETING = 0x00000004
+    const ITEM_FLAG_NOEQUIP = 0x00004000
+    const initialFlags = ITEM_FLAG_IDENTIFIED | ITEM_FLAG_BROKEN | ITEM_FLAG_TARGETING | ITEM_FLAG_NOEQUIP
     const staff: ItemData = {
       id: 301,
       itemId: 301,
       opcode: 0x9c,
       action: 0x04,
       category: 0,
-      flags: ITEM_FLAG_IDENTIFIED | ITEM_FLAG_BROKEN,
-      rawFlags: ITEM_FLAG_IDENTIFIED | ITEM_FLAG_BROKEN,
+      flags: initialFlags,
+      rawFlags: initialFlags,
       version: 100,
       location: 0,
       container: 'inventory',
@@ -128,13 +131,16 @@ describe('Issue #1311: 1.13c item bitstream, poison compound stats, 0x3E UpdateI
     expect(stat204.value & 0xff).toBe(19)
     expect((stat204.value >>> 8) & 0xff).toBe(25)
 
-    // 2. Replenish stackable quantity (stat 70) to 40 -> clears broken flag
+    // 2. Replenish stackable quantity (stat 70) to 40 -> clears 0x04 (TARGETING) and 0x4000 (NOEQUIP),
+    // leaving 0x100 (BROKEN) intact (D2Client.dll 0x6fb35a4d..0x6fb35a96).
     const evQty = decode0x3EUpdateItemStats(build0x3EPacket(301, 1, 70, 40, 0))
     world.apply(evQty)
     const replenished = world.containers.inventory.get(301)!
     expect(replenished.quantity).toBe(40)
-    expect(replenished.broken).toBe(false)
-    expect((replenished.rawFlags & ITEM_FLAG_BROKEN) !== 0).toBe(false)
+    expect((replenished.rawFlags & ITEM_FLAG_TARGETING) !== 0).toBe(false)
+    expect((replenished.rawFlags & ITEM_FLAG_NOEQUIP) !== 0).toBe(false)
+    expect(replenished.broken).toBe(true)
+    expect((replenished.rawFlags & ITEM_FLAG_BROKEN) !== 0).toBe(true)
   })
 
   it('round-trips compound poison damage stats (57 -> 58, 59) without shifting subsequent stats', () => {

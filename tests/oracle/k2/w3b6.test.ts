@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items.ts';
-import { QUESTRECORD_SetQuestState113c } from '../../../src/d2kern-113c/common/quest-record.ts';
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items.ts';
+import { QUESTRECORD_SetQuestState113c } from '../../../src/server/common/quest-record.ts';
 import {
   QUESTS_GuidListAdd113c,
   QUESTS_GuidListContains113c,
-} from '../../../src/d2kern-113c/game/k2-items-tc-w1-113c.ts';
-import { QUESTS_GetPlayerNpcIntroFlag_6FC89590_113c } from '../../../src/d2kern-113c/game/k2-w2b2-113c.ts';
+} from '../../../src/server/game/k2-items-tc-w1-113c.ts';
+import { QUESTS_GetPlayerNpcIntroFlag_6FC89590_113c } from '../../../src/server/game/k2-w2b2-113c.ts';
 import {
   ACT1Q0_Callback00_WarrivIntroActivate_6FC82410_113c,
   ACT1Q1_Callback00_NpcActivate_6FC82220_113c,
@@ -52,9 +52,9 @@ import {
   QUESTS_CheckActiveOrChainRefresh_6FC806E0_113c,
   QUESTS_CheckFirstTimeActiveOrChainRefresh_6FC801B0_113c,
   QUESTS_CompleteQuestForGuidListPlayers_6FC83270_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b6-113c.ts';
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/game/k2-w3b6-113c.ts';
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 function seedBitMasks(m: SparseMemory113c): void {
   const bitMasks = m.alloc(32 * 4);

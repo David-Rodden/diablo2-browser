@@ -27,19 +27,19 @@ import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { PATH_SetTargetUnit113c } from '../../../src/d2kern-113c/common/path.ts'
+import { PATH_SetTargetUnit113c } from '../../../src/server/common/path.ts'
 import {
   STATES_CheckState113c,
   STATLIST_GetStatListFromUnitStateAndFlag113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { MONUMOD_OnHitApplyCursedAmplifyDamage_6FC44250_113c } from '../../../src/d2kern-113c/game/k2-w6b1-113c.ts'
-import { ensureKernelRuntimeHooksRegistered113c } from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
-import { D2StatListStrc, D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/common/statlist.ts'
+import { MONUMOD_OnHitApplyCursedAmplifyDamage_6FC44250_113c } from '../../../src/server/game/k2-w6b1-113c.ts'
+import { ensureKernelRuntimeHooksRegistered113c } from '../../../src/server/game/replay-kernel-113c.ts'
+import { D2StatListStrc, D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
 import { getDefault113cItemDataTables } from '../../../src/netproto/index.ts'
-import { LocalKernelD2gsAdapter113c } from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+import { LocalKernelD2gsAdapter113c } from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { loadAndValidateAct1Catalog } from '../../../tools/oracle/act1-catalog-schema.ts'
 import {

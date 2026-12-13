@@ -2712,7 +2712,13 @@ export async function startPlayApp(options?: {
     if (capturedLocalServerFactory) {
       registerLocalServerFactory(capturedLocalServerFactory)
     }
-    getLocalLobbyProvider()?.setBackend?.(siteConfig.singlePlayerBackend ?? 'd2kern-113c')
+    const configuredBackend = siteConfig.singlePlayerBackend ?? 'd2kern-113c'
+    if (configuredBackend !== 'd2kern-113c') {
+      throw new Error(
+        `Unsupported singlePlayerBackend "${String(configuredBackend)}": legacy server has been retired; only "d2kern-113c" is supported`,
+      )
+    }
+    getLocalLobbyProvider()?.setBackend?.(configuredBackend)
     frontendRenderer.setAsyncHandlers({
       ...baseAsyncHandlers,
       onSinglePlayer: handleSinglePlayerEntry,
@@ -3589,9 +3595,21 @@ export async function startPlayApp(options?: {
       renderFrame(performance.now())
     },
     renderFrame,
-    getSinglePlayerBackend: (): SinglePlayerBackendMode =>
-      getLocalLobbyProvider()?.getBackend?.() ?? 'd2kern-113c',
+    getSinglePlayerBackend: (): SinglePlayerBackendMode => {
+      const active = getLocalLobbyProvider()?.getBackend?.() ?? 'd2kern-113c'
+      if (active !== 'd2kern-113c') {
+        throw new Error(
+          `Unsupported singlePlayerBackend "${String(active)}": legacy server has been retired; only "d2kern-113c" is supported`,
+        )
+      }
+      return 'd2kern-113c'
+    },
     setSinglePlayerBackend: (mode: SinglePlayerBackendMode): void => {
+      if (mode !== 'd2kern-113c') {
+        throw new Error(
+          `Unsupported singlePlayerBackend "${String(mode)}": legacy server has been retired; only "d2kern-113c" is supported`,
+        )
+      }
       getLocalLobbyProvider()?.setBackend?.(mode)
     },
     setInstanceFocused,

@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import * as drlgRoomMod from '../../../src/d2kern-113c/common/drlg/drlg-room.ts'
-import * as monstersMod from '../../../src/d2kern-113c/common/monsters.ts'
-import * as outPlaceMod from '../../../src/d2kern-113c/common/drlg/out-place.ts'
-import * as outdoorsMod from '../../../src/d2kern-113c/common/drlg/outdoors.ts'
-import * as presetMod from '../../../src/d2kern-113c/common/drlg/preset.ts'
-import * as roomTileMod from '../../../src/d2kern-113c/common/drlg/room-tile.ts'
-import * as drlgMod from '../../../src/d2kern-113c/common/drlg/drlg.ts'
-import { DRLGGRID_AllocAndInitGridCells113c } from '../../../src/d2kern-113c/common/drlg/drlg-grid.ts'
+import * as drlgRoomMod from '../../../src/server/common/drlg/drlg-room.ts'
+import * as monstersMod from '../../../src/server/common/monsters.ts'
+import * as outPlaceMod from '../../../src/server/common/drlg/out-place.ts'
+import * as outdoorsMod from '../../../src/server/common/drlg/outdoors.ts'
+import * as presetMod from '../../../src/server/common/drlg/preset.ts'
+import * as roomTileMod from '../../../src/server/common/drlg/room-tile.ts'
+import * as drlgMod from '../../../src/server/common/drlg/drlg.ts'
+import { DRLGGRID_AllocAndInitGridCells113c } from '../../../src/server/common/drlg/drlg-grid.ts'
 import {
   DRLG_AllocAndInitLevel113c,
   DRLG_CountNonPresetRoomsInLevel113c,
@@ -16,12 +16,12 @@ import {
   DRLG_TryDeactivateLevelRooms113c,
   DRLG_UpdateInactiveLevels113c,
   DRLG_UpdateLevelActiveCount113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg.ts'
+} from '../../../src/server/common/drlg/drlg.ts'
 import {
   DRLG_AllocAndInitDrlg113c,
   DRLG_FindRoomExAtCoords113c,
   DRLG_InitLevelRooms113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-room.ts'
+} from '../../../src/server/common/drlg/drlg-room.ts'
 import {
   DUNGEON_AllocAct113c,
   DUNGEON_CountNonPresetRoomsInLevel113c,
@@ -29,11 +29,11 @@ import {
   DUNGEON_SyncActiveRoomStatusChange113c,
   DUNGEON_UpdateInactiveLevels113c,
   DUNGEON_UpdateRoomLevelChange113c,
-} from '../../../src/d2kern-113c/common/dungeon.ts'
+} from '../../../src/server/common/dungeon.ts'
 import {
   UNITS_GetBlockChance113c,
   UNITS_IsMonsterShieldEquipped113c,
-} from '../../../src/d2kern-113c/common/unit.ts'
+} from '../../../src/server/common/unit.ts'
 import {
   ADDR_ACT,
   ADDR_CHARSTATS_TXT,

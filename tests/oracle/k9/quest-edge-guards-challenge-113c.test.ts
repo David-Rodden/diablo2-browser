@@ -30,23 +30,23 @@ import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { UNITS_GetPlayerData113c } from '../../../src/d2kern-113c/common/composit.ts'
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items.ts'
+import { UNITS_GetPlayerData113c } from '../../../src/server/common/composit.ts'
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items.ts'
 import {
   QUESTRECORD_ClearQuestState113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
-import { STATLIST_GetUnitStat113c, STATLIST_SetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import { ACT5Q5_Callback02_OnAncientKilled_6FC7EED0_113c } from '../../../src/d2kern-113c/game/k2-w10b1-113c.ts'
-import { D2Game_6FC7E2A0_113c } from '../../../src/d2kern-113c/game/k2-w13b1-113c.ts'
-import { ACT5Q5_CheckAndGrantAncientsRewardToPlayerAndParty_6FC7C100_113c } from '../../../src/d2kern-113c/game/k2-w9b1-113c.ts'
+} from '../../../src/server/common/quest-record.ts'
+import { STATLIST_GetUnitStat113c, STATLIST_SetUnitStat113c } from '../../../src/server/common/statlist.ts'
+import { ACT5Q5_Callback02_OnAncientKilled_6FC7EED0_113c } from '../../../src/server/game/k2-w10b1-113c.ts'
+import { D2Game_6FC7E2A0_113c } from '../../../src/server/game/k2-w13b1-113c.ts'
+import { ACT5Q5_CheckAndGrantAncientsRewardToPlayerAndParty_6FC7C100_113c } from '../../../src/server/game/k2-w9b1-113c.ts'
 import {
   computeD2sChecksum,
   hexToBytes,
   type LocalAreaBootstrapResolver,
 } from '../../../src/netproto/index.ts'
-import { parsePlayRecordingBundle113c } from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+import { parsePlayRecordingBundle113c } from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import {
   BotDriver,

@@ -22,7 +22,7 @@
  */
 
 import { getDefault113cItemDataTables } from '../../../src/netproto/index.ts'
-import type { LocalKernelD2gsAdapter113c } from '../../../src/server/index.ts'
+import type { LocalKernelD2gsAdapter113c } from '../../../src/server-host/index.ts'
 import type {
   EngageMonstersOptions,
   EngageResult,

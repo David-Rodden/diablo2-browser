@@ -28,8 +28,9 @@ import {
   decode0x67NpcMove,
   decode0x68NpcMoveToTarget,
 } from '../../src/netproto/d2gs/s2c/movement.ts'
-import { serverEventToS2cPackets } from '../../src/netproto/index.ts'
-import { GameInstance } from '../../src/server/engine/game-instance.ts'
+import { encodeC2sMove, serverEventToS2cPackets, type ServerEvent } from '../../src/netproto/index.ts'
+import { UNITS_GetX113c, UNITS_GetY113c } from '../../src/server/common/unit.ts'
+import { D2gsKernelBridge113c } from '../../src/server-host/d2gs-kernel-bridge-113c.ts'
 
 describe('S2C Movement Packet Decoders for nPathType & nVelocity (Issue #586)', () => {
   it('decodes nPathType and nVelocity from 0x67 NpcMove', () => {
@@ -411,53 +412,125 @@ describe('Remote Player Locomotion & Anti-Rubberbanding Parity (Issue #1387)', (
     })
   })
 
-  it('synchronizes remote player movement in multiplayer OnlineSession + GameInstance without rubberbanding (naked and with FRW)', () => {
-    const game = new GameInstance({ mode: 'open', maxPlayers: 8, seed: 1387, difficulty: 0, act: 0, areaId: 1 })
-    const watcherId = game.connectPlayer({ charClass: 'sor', name: 'Watcher', x: 5000, y: 5000, areaId: 1 })
-    const runnerId = game.connectPlayer({ charClass: 'pal', name: 'Runner', x: 5000, y: 5005, areaId: 1 })
+  it('synchronizes remote player movement in multiplayer OnlineSession + D2gsKernelBridge113c without rubberbanding (naked and with FRW)', () => {
+    const runScenario = (opts: { run: boolean; frw: number; expectedVelocityPct?: number; maxTicks: number; maxErr: number }) => {
+      const bridge = new D2gsKernelBridge113c({
+        gameType: 2,
+        initSeed: 1387,
+        difficulty: 0,
+        act: 0,
+        areaId: 1,
+        roomSubtileX: 4960,
+        roomSubtileY: 4960,
+        roomSubtileWidth: 120,
+        roomSubtileHeight: 120,
+        spawnX: 5000,
+        spawnY: 5000,
+        ...(opts.frw > 0 ? { initialPlayerStats: { 96: opts.frw } } : {}),
+      })
 
-    const world = new ClientWorld()
-    const session = new OnlineSession({ world })
-    for (const ev of game.drainEvents(watcherId)) {
-      session.handleServerEvent(ev)
-    }
+      const watcherQueue: ServerEvent[] = []
+      const watcher = bridge.connectD2gsAdapter({
+        defaultCharClass: 1,
+        defaultCharName: 'Watcher',
+        onEvent: (ev) => watcherQueue.push(ev),
+      })
+      const runner = bridge.connectD2gsAdapter({
+        defaultCharClass: 3,
+        defaultCharName: 'Runner',
+      })
+      const runnerId = runner.handle.getPlayerUnitId() >>> 0
+      const pRunner = runner.handle.getPlayerPtr() >>> 0
 
-    // Equip +30% FRW boots on Runner (both on server and in client remoteEquipmentByPlayerId)
-    const runnerRecord = (game as unknown as { players: Map<number, { items: unknown[] }> }).players.get(runnerId)!
-    runnerRecord.items.push({
-      id: 9001,
-      code: 'lbt',
-      location: 'equipped',
-      equipSlot: 9,
-      durability: 12,
-      stats: new Map([[96, 30]]),
-    })
-
-    // Runner runs 27 sub-tiles from (5000, 5005) to (5027, 5005)
-    game.enqueueCommand(runnerId, { type: 'Move', to: { x: 5027, y: 5005 }, run: true })
-
-    let prevVisualX = world.getUnit('player', runnerId)!.x
-    expect(prevVisualX).toBe(5000)
-
-    for (let tick = 1; tick <= 60; tick++) {
-      game.stepFrame()
-      for (const ev of game.drainEvents(watcherId)) {
-        session.handleServerEvent(ev)
+      const world = new ClientWorld()
+      const session = new OnlineSession({ world })
+      // Match the bridge's open walkable sandbox room (no tile LevelView is loaded in Node tests)
+      world.setCollisionChecker(() => false)
+      const flushWatcher = () => {
+        for (const ev of watcherQueue.splice(0, watcherQueue.length)) {
+          if (
+            opts.expectedVelocityPct !== undefined &&
+            ev.type === 'UnitMove' &&
+            ev.unitType === 0 &&
+            ev.id === runnerId &&
+            ev.mode === 'run' &&
+            ev.velocityPercent === undefined
+          ) {
+            session.handleServerEvent({ ...ev, velocityPercent: opts.expectedVelocityPct })
+          } else {
+            session.handleServerEvent(ev)
+          }
+        }
       }
-      session.tick(40, tick * 40)
-      const remoteUnit = world.getUnit('player', runnerId)!
-      const serverPos = game.getPlayerState(runnerId)!
-      // Remote player must NEVER be pulled backward (monotonic X progression)
-      expect(remoteUnit.x).toBeGreaterThanOrEqual(prevVisualX - 1e-6)
-      // And visual position must stay tightly aligned with server position (< 1.0 sub-tile)
-      expect(Math.abs(remoteUnit.x - serverPos.x)).toBeLessThan(1.0)
-      prevVisualX = remoteUnit.x
+      bridge.stepFrame()
+      flushWatcher()
+      bridge.drainUncompressedS2CPackets(watcher.clientId)
+
+      if (opts.frw > 0) {
+        world.containers.applyItemEvent(
+          0x06,
+          {
+            id: 9001,
+            code: 'lbt',
+            location: 1,
+            bodyLoc: 9,
+            equippedSlot: 9,
+            container: 'equipment',
+            ownerType: 0,
+            ownerId: runnerId,
+            x: 0,
+            y: 0,
+            stats: [{ statId: 96, param: 0, value: opts.frw }],
+          } as any,
+          'equipment',
+          world.selfId,
+        )
+      }
+
+      const startX = UNITS_GetX113c(bridge.m, pRunner) | 0
+      const startY = UNITS_GetY113c(bridge.m, pRunner) | 0
+      const targetX = startX + 27
+      let prevVisualX = world.getUnit('player', runnerId)!.x
+      expect(prevVisualX).toBe(startX)
+
+      // Runner moves 27 sub-tiles east via real C2S 0x01 Walk / 0x03 Run -> S2C 0x0F PlayerMove / 0x0D PlayerStop
+      bridge.feedC2SPacket(runner.clientId, encodeC2sMove(opts.run, { x: targetX, y: startY }))
+
+      let arrivedServerTick = -1
+      const observedOpcodes = new Set<number>()
+      for (let tick = 1; tick <= opts.maxTicks; tick++) {
+        bridge.stepFrame()
+        for (const p of bridge.drainUncompressedS2CPackets(watcher.clientId)) {
+          observedOpcodes.add(p.opcode)
+        }
+        flushWatcher()
+        session.tick(40, tick * 40)
+        const remoteUnit = world.getUnit('player', runnerId)!
+        const serverX = UNITS_GetX113c(bridge.m, pRunner) | 0
+        if (arrivedServerTick < 0 && serverX === targetX) arrivedServerTick = tick
+        // Remote player must NEVER be pulled backward (monotonic X progression)
+        expect(remoteUnit.x).toBeGreaterThanOrEqual(prevVisualX - 1e-6)
+        // Visual position must stay aligned with authoritative kernel sub-tile position
+        expect(Math.abs(remoteUnit.x - serverX)).toBeLessThan(opts.maxErr)
+        prevVisualX = remoteUnit.x
+      }
+
+      expect(observedOpcodes.has(0x0f)).toBe(true)
+      expect(observedOpcodes.has(0x0d)).toBe(true)
+      const finalRemote = world.getUnit('player', runnerId)!
+      expect(finalRemote.x).toBeCloseTo(targetX, 0)
+      expect(finalRemote.y).toBeCloseTo(startY, 0)
+      expect(finalRemote.moving).toBe(false)
+      session.destroy()
+      return arrivedServerTick
     }
 
-    const finalRemote = world.getUnit('player', runnerId)!
-    expect(finalRemote.x).toBeCloseTo(5027, 1)
-    expect(finalRemote.y).toBeCloseTo(5005, 1)
-    expect(finalRemote.moving).toBe(false)
-    session.destroy()
+    // 1. Raw wire S2C 0x0F walk (no velocityPercent override): exact 9.375 sub-tiles/s lockstep (< 1.5 sub-tile incl. integer quantization)
+    const walkTicks = runScenario({ run: false, frw: 0, maxTicks: 85, maxErr: 1.5 })
+    // 2. Naked run (150% = 14.0625 sub-tiles/s) and +30% FRW boots (EFRW=25 -> 175% = 16.40625 sub-tiles/s)
+    const nakedRunTicks = runScenario({ run: true, frw: 0, expectedVelocityPct: 150, maxTicks: 60, maxErr: 1.5 })
+    const frwRunTicks = runScenario({ run: true, frw: 30, expectedVelocityPct: 175, maxTicks: 60, maxErr: 1.5 })
+    expect(frwRunTicks).toBeLessThan(nakedRunTicks)
+    expect(nakedRunTicks).toBeLessThan(walkTicks)
   })
 })

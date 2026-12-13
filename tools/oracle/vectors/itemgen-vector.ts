@@ -3,7 +3,7 @@ import {
   evaluateItemgenVector113c,
   type ItemGenVectorInput113c,
   type ItemGenVectorOutput113c,
-} from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c.ts'
+} from '../../../src/server/game/k2-d2tv-evaluators-113c.ts'
 import {
   type CopyOnWritePageMemory113c,
   createK2DatatblsMemory113c,

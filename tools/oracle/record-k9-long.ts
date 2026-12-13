@@ -48,9 +48,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createMapServiceAreaLevelSource } from '../../src/client/map/map-service-area-source.ts'
-import { STATES_CheckState113c } from '../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_GetServerUnit113c } from '../../src/d2kern-113c/game/game-strc.ts'
-import { D2ObjectsTxt_SIZE } from '../../src/d2kern-113c/mem/layout.generated.ts'
+import { STATES_CheckState113c } from '../../src/server/common/statlist.ts'
+import { SUNIT_GetServerUnit113c } from '../../src/server/game/game-strc.ts'
+import { D2ObjectsTxt_SIZE } from '../../src/server/mem/layout.generated.ts'
 import {
   bytesToHex,
   type CharClassId,
@@ -65,8 +65,8 @@ import {
   type PlayRecordedClientSpec113c,
   type PlayRecordedInput113c,
   type PlayRecordingBundle113c,
-} from '../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../src/server/world/area-bootstrap.ts'
+} from '../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../lib/node-map-loader.ts'
 import {
   BotDriver,

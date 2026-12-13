@@ -1,7 +1,7 @@
 /**
  * [K6] Wave 4 Multi-Class & Act 2-5 Headless 1.13c DLL Scenarios & INT3 Coverage Gate:
  * - Boots all 8 Wave 4 scenarios (`tests/fixtures/oracle/k6-s2/<name>.snap-f002.ndjson.gz`) through
- *   the pure `ReplayKernel113c` (`src/d2kern-113c/`) and replays against real 1.13c DLL goldens
+ *   the pure `ReplayKernel113c` (`src/server/`) and replays against real 1.13c DLL goldens
  *   (`<name>.oracle.ndjson.gz`).
  * - Enforces upward-only ratchet horizons (`tests/fixtures/oracle/k6-s2/horizons.json`),
  *   `otherThreadHits === 0`, manifest validity, exact per-scenario `D2Common`/`D2Game` INT3 hit
@@ -14,7 +14,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+import { D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
 import {
   K6_S2_REPLAY_SCENARIOS_113C,
   k6S2SnapshotPath113c,

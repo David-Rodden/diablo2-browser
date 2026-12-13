@@ -36,34 +36,34 @@ import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { PATH_GetVelocity113c } from '../../../src/d2kern-113c/common/path.ts'
+import { PATH_GetVelocity113c } from '../../../src/server/common/path.ts'
 import {
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
   STATES_CheckState113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_GetServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_GetServerUnit113c } from '../../../src/server/game/game-strc.ts'
 import {
   CURSES_ScaleImmuneMonsterResistPenalty113c,
   UNITEVENT_RegisterTimerOrItemEventNode113c,
-} from '../../../src/d2kern-113c/game/k2-gap-itemdef-113c.ts'
+} from '../../../src/server/game/k2-gap-itemdef-113c.ts'
 import {
   SUNITDMG_ApplyDamage113c,
   SUNITDMG_ApplyResistancesAndAbsorb113c,
   SUNITDMG_ApplySideEffectsAndKill113c,
   SUNITDMG_GetEffectiveResistance113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
-import { MONUMOD_ApplyResistanceBonus_6FC41BE0_113c } from '../../../src/d2kern-113c/game/k2-w3b2-113c.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { MONUMOD_ApplyResistanceBonus_6FC41BE0_113c } from '../../../src/server/game/k2-w3b2-113c.ts'
 import {
   buildSliceC2SCallees113c,
   type FallenSliceWorld113c,
-} from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
+} from '../../../src/server/game/replay-kernel-113c.ts'
 import {
   D2DamageStrc,
   D2DynamicPathStrc,
   D2GameStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/mem/layout.generated.ts'
 import {
   decode0x9C0x9DItemAction,
   decode0xACAssignNpc,
@@ -77,8 +77,8 @@ import {
   LocalKernelD2gsAdapter113c,
   parsePlayRecordingBundle113c,
   replayPlayRecording113c,
-} from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { BotDriver, readActiveUnits } from '../../../tools/oracle/bot/index.ts'
 import {

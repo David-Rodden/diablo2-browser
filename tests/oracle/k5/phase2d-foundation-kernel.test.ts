@@ -26,56 +26,56 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { hasLoadedU32_113c } from '../../../src/d2kern-113c/common/fog-linker-113c.ts'
+import { hasLoadedU32_113c } from '../../../src/server/common/fog-linker-113c.ts'
 import {
   INVENTORY_AppendItemGuidNode113c,
   INVENTORY_FreeAllNodes113c,
   INVENTORY_GetFirstItem113c,
   INVENTORY_GetFirstNode113c,
   INVENTORY_GetNextItem113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   ITEMS_CheckCommandFlags113c,
   ITEMS_GetBaseCode113c,
   ITEMS_GetMagicSuffix113c,
   ITEMS_SetItemFlag113c,
-} from '../../../src/d2kern-113c/common/items.ts'
-import { QUESTRECORD_SetQuestState113c } from '../../../src/d2kern-113c/common/quest-record.ts'
-import { SKILLS_GetSkillById113c, SKILLS_GetSkillLevel113c } from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/items.ts'
+import { QUESTRECORD_SetQuestState113c } from '../../../src/server/common/quest-record.ts'
+import { SKILLS_GetSkillById113c, SKILLS_GetSkillLevel113c } from '../../../src/server/common/skills.ts'
 import {
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   DATATBLS_GetObjectsTxtRecord113c,
   UNITS_SetUnitUpdateFlags113c,
-} from '../../../src/d2kern-113c/common/unit.ts'
-import { C2S_DispatchRawMem113c } from '../../../src/d2kern-113c/game/c2s-dispatch-113c.ts'
-import { D2GAME_ARENA_FindPlayerSlotByUnit113c } from '../../../src/d2kern-113c/game/boot-init-gap-b-113c.ts'
-import { ITEMS_DeserializeAndPlaceItemListFromJMStream_6FC74810_113c } from '../../../src/d2kern-113c/game/k2-w12b1-113c.ts'
-import { CLIENTS_DisconnectAndSaveClientById_6FC4DC70_113c } from '../../../src/d2kern-113c/game/k2-w16b1-113c.ts'
-import { PLAYERSAVE_WriteInventoryAndCursorItems_6FC737D0_113c } from '../../../src/d2kern-113c/game/k2-w3b5-113c.ts'
-import { ITEMS_BroadcastUnitInventoryCommandFlags_6FCBBB10_113c } from '../../../src/d2kern-113c/game/k2-w7b3-113c.ts'
-import { installK4QuestReplay113c } from '../../../src/d2kern-113c/game/k4-quest-replay-113c.ts'
+} from '../../../src/server/common/unit.ts'
+import { C2S_DispatchRawMem113c } from '../../../src/server/game/c2s-dispatch-113c.ts'
+import { D2GAME_ARENA_FindPlayerSlotByUnit113c } from '../../../src/server/game/boot-init-gap-b-113c.ts'
+import { ITEMS_DeserializeAndPlaceItemListFromJMStream_6FC74810_113c } from '../../../src/server/game/k2-w12b1-113c.ts'
+import { CLIENTS_DisconnectAndSaveClientById_6FC4DC70_113c } from '../../../src/server/game/k2-w16b1-113c.ts'
+import { PLAYERSAVE_WriteInventoryAndCursorItems_6FC737D0_113c } from '../../../src/server/game/k2-w3b5-113c.ts'
+import { ITEMS_BroadcastUnitInventoryCommandFlags_6FCBBB10_113c } from '../../../src/server/game/k2-w7b3-113c.ts'
+import { installK4QuestReplay113c } from '../../../src/server/game/k4-quest-replay-113c.ts'
 import {
   CLIENTS_UpdatePlayerRoom113c,
   collectPendingEndOfFrameFlag1Items113c,
   destroyUnitInventoryNodesIfAny113c,
-} from '../../../src/d2kern-113c/game/replay-final11-113c.ts'
+} from '../../../src/server/game/replay-final11-113c.ts'
 import {
   getK4ReplayKernelBridge113c,
   getOrHydrateSliceWorld113c,
   hasHydratedItemTables113c,
   stepFallenSliceFrame113c,
-} from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
-import { EVENT_SetEventFull113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/replay-kernel-113c.ts'
+import { EVENT_SetEventFull113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   ensureD2CommonPathGlobals113c,
   ensureObjectsTxtTable113c,
-} from '../../../src/d2kern-113c/game/tables-bootstrap-113c.ts'
-import { D2GameStrc, D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { seedInit, seedNext } from '../../../src/d2kern-113c/prng.ts'
+} from '../../../src/server/game/tables-bootstrap-113c.ts'
+import { D2GameStrc, D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { seedInit, seedNext } from '../../../src/server/prng.ts'
 import {
   CHARTEMPLATE_TXT_COUNT_113C,
   CHARTEMPLATE_TXT_COUNT_VA_113C,
@@ -130,7 +130,7 @@ import {
   SHRINES_TXT_STRIDE_113C,
   hydratePhase2dBinTablesIntoMemory113c,
   hydratePhase2dStaticTablesAndBss113c,
-} from '../../../src/d2kern-113c/tables/phase2d-datatbls-113c.ts'
+} from '../../../src/server/tables/phase2d-datatbls-113c.ts'
 import {
   decodeD2gsItemPacket,
   decodeItemBitstream,
@@ -138,10 +138,10 @@ import {
 } from '../../../src/netproto/d2gs/items/item-bitstream.ts'
 import type { ItemData } from '../../../src/netproto/domain/ids.ts'
 import { encodeC2sGameLogon, type CharClassId } from '../../../src/netproto/index.ts'
-import { getServerItemDataTables } from '../../../src/server/index.ts'
-import { D2gsKernelBridge113c } from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
-import { readItemListSection } from '../../../src/server/save/d2s-reader.ts'
-import { writeItemListSection } from '../../../src/server/save/d2s-writer.ts'
+import { getServerItemDataTables } from '../../../src/server-host/index.ts'
+import { D2gsKernelBridge113c } from '../../../src/server-host/d2gs-kernel-bridge-113c.ts'
+import { readItemListSection } from '../../../src/netproto/index.ts'
+import { writeItemListSection } from '../../../src/netproto/index.ts'
 import {
   loadHydratedSnapshotMemory113c,
   loadSnapshotFile113c,

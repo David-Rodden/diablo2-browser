@@ -36,7 +36,7 @@ export interface ShowcaseTestServer {
 }
 
 /**
- * Per-test budget for showcase tests whose request path executes live `src/d2kern-113c` lockstep
+ * Per-test budget for showcase tests whose request path executes live `src/server` lockstep
  * replays. Measured on an idle host these take 2.5–3.5 s per test and 2.2–2.6x that inside a full
  * parallel `npx vitest run`, which straddles Vitest's 5 s default.
  */

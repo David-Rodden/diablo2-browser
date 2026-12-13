@@ -30,8 +30,8 @@ import {
   writeD2sSave113c,
   type LocalAreaBootstrapResolver,
 } from '../../../src/netproto/index.ts'
-import { LocalKernelD2gsAdapter113c } from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+import { LocalKernelD2gsAdapter113c } from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { buildPrereqSaveBytes } from '../../../tools/oracle/build-prereq-save.ts'
 

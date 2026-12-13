@@ -9,22 +9,22 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { D2NET_C2S_PACKET_SIZES_6FBFABD8_113C } from '../../../src/d2kern-113c/game/c2s-packet-113c.ts'
+import { D2NET_C2S_PACKET_SIZES_6FBFABD8_113C } from '../../../src/server/game/c2s-packet-113c.ts'
 import {
   D2Game_6FCEF0E0_113c,
   D2Game_6FCF12E0_113c,
-} from '../../../src/d2kern-113c/game/k2-w13b1-113c.ts'
+} from '../../../src/server/game/k2-w13b1-113c.ts'
 import {
   C2S_Packet1D_SwapCursorWithBodyItem_6FCF1200_113c,
   C2S_Packet_PlaceCursorItemIntoContainer_6FCEF270_113c,
-} from '../../../src/d2kern-113c/game/k2-w14b1-113c.ts'
+} from '../../../src/server/game/k2-w14b1-113c.ts'
 import {
   C2S_HandlePacket1C_ShrineOrOrificeItemAction_6FCF0E90_113c,
   C2S_HandlePacket4F_TradeButton_6FCF1470_113c,
-} from '../../../src/d2kern-113c/game/k2-w16b1-113c.ts'
-import { PACKET_Srv48_ClearPlayerIntro_6FCEB4E0_113c } from '../../../src/d2kern-113c/game/k2-w2b7-113c.ts'
-import { C2S_Packet1A_EquipCursorItemToBodyLoc_6FCEEE60_113c } from '../../../src/d2kern-113c/game/k2-w8b3-113c.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/k2-w16b1-113c.ts'
+import { PACKET_Srv48_ClearPlayerIntro_6FCEB4E0_113c } from '../../../src/server/game/k2-w2b7-113c.ts'
+import { C2S_Packet1A_EquipCursorItemToBodyLoc_6FCEEE60_113c } from '../../../src/server/game/k2-w8b3-113c.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   PLAYER_MOVE_COLLIDE_MASK_113C,
   encodeC2sClearPlayerIntro,

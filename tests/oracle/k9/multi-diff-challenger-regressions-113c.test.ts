@@ -26,27 +26,27 @@ import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-ser
 import {
   INVENTORY_GetFirstItem113c,
   INVENTORY_GetNextItem113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   ITEMS_CheckRequirements113c,
   ITEMS_GetBodyLocation113c,
-} from '../../../src/d2kern-113c/common/items.ts'
+} from '../../../src/server/common/items.ts'
 import {
   SKILLS_GetSkillById113c,
   SKILLS_GetSkillLevel113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
-import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/common/skills.ts'
+import { D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
 import {
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNITS_GetRoom113c } from '../../../src/d2kern-113c/common/unit.ts'
-import { SUNIT_GetServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import { evaluateTcdropVector113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c.ts'
-import { ITEMS_ChooseTreasureClassAndDrop_6FC32380_113c } from '../../../src/d2kern-113c/game/k2-real-itemdrop-113c.ts'
-import { CLIENTS_UpdateCharacterProgression113c } from '../../../src/d2kern-113c/game/k2-sunit-spawn-w1-113c.ts'
-import { GAME_GetEffectivePlayerCount113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { DATATBLS_GetTreasureClassExRecordFromIdAndLevel113c } from '../../../src/d2kern-113c/tables/monster-tbls-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { UNITS_GetRoom113c } from '../../../src/server/common/unit.ts'
+import { SUNIT_GetServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { evaluateTcdropVector113c } from '../../../src/server/game/k2-d2tv-evaluators-113c.ts'
+import { ITEMS_ChooseTreasureClassAndDrop_6FC32380_113c } from '../../../src/server/game/k2-real-itemdrop-113c.ts'
+import { CLIENTS_UpdateCharacterProgression113c } from '../../../src/server/game/k2-sunit-spawn-w1-113c.ts'
+import { GAME_GetEffectivePlayerCount113c } from '../../../src/server/game/regpop-spawn-113c.ts'
+import { DATATBLS_GetTreasureClassExRecordFromIdAndLevel113c } from '../../../src/server/tables/monster-tbls-113c.ts'
 import {
   getDefault113cItemDataTables,
   readD2sSave113c,
@@ -59,9 +59,9 @@ import {
   LocalKernelD2gsAdapter113c,
   parsePlayRecordingBundle113c,
   replayPlayRecording113c,
-} from '../../../src/server/index.ts'
-import { WAYPOINT_AREA_IDS_113C } from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { WAYPOINT_AREA_IDS_113C } from '../../../src/server-host/d2gs-kernel-bridge-113c.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import {
   BotDriver,

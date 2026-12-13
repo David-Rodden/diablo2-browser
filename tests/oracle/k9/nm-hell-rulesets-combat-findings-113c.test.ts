@@ -2,7 +2,7 @@
  * `#2104` (`[K9-10]`) Gate 2 Challenger intentionally-red finding tests (Findings F1, F2, F3).
  *
  * Pins three reproducible defects exposed in the kernel combat/movement code modified by
- * commit `dcad7f4a` (`src/d2kern-113c/game/k2-real-s2c-combat-113c.ts` and `replay-kernel-113c.ts`)
+ * commit `dcad7f4a` (`src/server/game/k2-real-s2c-combat-113c.ts` and `replay-kernel-113c.ts`)
  * against authoritative `D2Game.dll` v1.13c disassembly:
  *
  * - **Finding F1 (HIGH — Fix 3, `D2Game:0x6FCFE1B1..0x6FCFE1F6`)**:
@@ -42,7 +42,7 @@ import { fileURLToPath } from 'node:url'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { PATH_GetVelocity113c } from '../../../src/d2kern-113c/common/path.ts'
+import { PATH_GetVelocity113c } from '../../../src/server/common/path.ts'
 import {
   STATLIST_AllocList113c,
   STATLIST_GetUnitStat113c,
@@ -52,24 +52,24 @@ import {
   STATLIST_SetUnitStat113c,
   STATES_CheckState113c,
   STATES_ToggleGfxStateFlag113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { registerFrameDmgObserver113c } from '../../../src/d2kern-113c/game/frame-observers-113c.ts'
-import { SUNIT_GetServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import { UNITEVENT_RegisterTimerOrItemEventNode113c } from '../../../src/d2kern-113c/game/k2-gap-itemdef-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { registerFrameDmgObserver113c } from '../../../src/server/game/frame-observers-113c.ts'
+import { SUNIT_GetServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { UNITEVENT_RegisterTimerOrItemEventNode113c } from '../../../src/server/game/k2-gap-itemdef-113c.ts'
 import {
   SUNITDMG_ApplyDamage113c,
   SUNITDMG_ApplyResistancesAndAbsorb113c,
   getDefaultSUnitDmgHooks113c,
   setDefaultSUnitDmgHooks113c,
   type SUnitDmgHooks113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
-import { PETS_GetFirstPetUnitByType_6FCB6A40_113c } from '../../../src/d2kern-113c/game/k2-w4b5-113c.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { PETS_GetFirstPetUnitByType_6FCB6A40_113c } from '../../../src/server/game/k2-w4b5-113c.ts'
 import {
   buildSliceC2SCallees113c,
   type FallenSliceWorld113c,
-} from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
-import { D2DynamicPathStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import type { Memory113c, SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/replay-kernel-113c.ts'
+import { D2DynamicPathStrc } from '../../../src/server/mem/layout.generated.ts'
+import type { Memory113c, SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   getDefault113cItemDataTables,
   type ItemDataTables,
@@ -79,8 +79,8 @@ import {
   parsePlayRecordingBundle113c,
   replayPlayRecording113c,
   type PlayRecordingBundle113c,
-} from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { readActiveUnits } from '../../../tools/oracle/bot/index.ts'
 

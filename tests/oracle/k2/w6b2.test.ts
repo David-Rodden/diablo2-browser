@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { STATLIST_AllocList113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import * as w6b2Exports from '../../../src/d2kern-113c/game/k2-w6b2-113c.ts'
+import { STATLIST_AllocList113c } from '../../../src/server/common/statlist.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
+import * as w6b2Exports from '../../../src/server/game/k2-w6b2-113c.ts'
 import {
   ACT1Q3_SpawnCairnStonePortalLightning_6FC85E90_113c,
   ACT2Intro_InitQuestData_6FCE5730_113c,
@@ -48,8 +48,8 @@ import {
   SKILLS_SrvDo_MonsterSmiteAndProgressiveCharge_6FCD6790_113c,
   SKILLS_SrvDo_SpawnChargeScaledScatteredProjectiles_6FCB4DC0_113c,
   SKILLS_SrvDo_SpawnChargedProjectileAtTarget_6FCB2230_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b2-113c.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/k2-w6b2-113c.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function allocGame(m: SparseMemory113c): number {
   const pGame = m.alloc(0x2000) >>> 0

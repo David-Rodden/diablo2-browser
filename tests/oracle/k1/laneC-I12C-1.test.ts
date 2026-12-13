@@ -2,30 +2,30 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts';
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts';
 import {
   DRLGMAZE_LinkTouchingMazeRooms113c,
   DRLGMAZE_PositionAdjacentRoomAndCheckSeparation113c,
-} from '../../../src/d2kern-113c/common/drlg/maze.ts';
-import { DRLGLOGIC_LinkAdjacentRoomsCoordLists113c } from '../../../src/d2kern-113c/common/drlg/drlg-logic.ts';
-import { DRLGROOM_FreeRoomEx113c } from '../../../src/d2kern-113c/common/drlg/drlg-room.ts';
-import { DRLGTILESUB_ApplySubThemesToRoom113c } from '../../../src/d2kern-113c/common/drlg/drlg-grid.ts';
+} from '../../../src/server/common/drlg/maze.ts';
+import { DRLGLOGIC_LinkAdjacentRoomsCoordLists113c } from '../../../src/server/common/drlg/drlg-logic.ts';
+import { DRLGROOM_FreeRoomEx113c } from '../../../src/server/common/drlg/drlg-room.ts';
+import { DRLGTILESUB_ApplySubThemesToRoom113c } from '../../../src/server/common/drlg/drlg-grid.ts';
 import {
   MONSTER_GetMissileIdForAnimMode113c,
   MONSTATS_MISSILE_OFFSET_BY_MODE_6FDE4F08,
-} from '../../../src/d2kern-113c/common/drlg/drlg-ver.ts';
+} from '../../../src/server/common/drlg/drlg-ver.ts';
 import {
   DRLGOUTDOORS_ComputeVertexLevelLinkVisBit113c,
   DRLGOUTDOORS_PlaceRandomOutdoorPresetRoom113c,
   OUTDOOR_BORDER_DIR_OFFSETS_6FDE34A4,
-} from '../../../src/d2kern-113c/common/drlg/outdoors.ts';
-import { DRLGPRESET_BuildFortressAndMapAIPaths113c } from '../../../src/d2kern-113c/common/drlg/preset.ts';
+} from '../../../src/server/common/drlg/outdoors.ts';
+import { DRLGPRESET_BuildFortressAndMapAIPaths113c } from '../../../src/server/common/drlg/preset.ts';
 import {
   DUNGEON_FindRoomExWithValidExitWarp113c,
   DUNGEON_GetRoomCoordListIndexAtSubtile113c,
   DUNGEON_IsSquareOutsideRoomInterior113c,
   DUNGEON_IsSquareTouchingRoomBounds113c,
-} from '../../../src/d2kern-113c/common/dungeon.ts';
+} from '../../../src/server/common/dungeon.ts';
 import {
   PATH_CopyPositionFromUnit113c,
   PATH_GetOrCheckLastCollisionMask113c,
@@ -35,8 +35,8 @@ import {
   PATH_RemoveUnitCollisionIfHasPath113c,
   PATH_SetCollisionMask113c,
   PATH_SnapToSubtileCenter113c,
-} from '../../../src/d2kern-113c/common/path.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/path.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;

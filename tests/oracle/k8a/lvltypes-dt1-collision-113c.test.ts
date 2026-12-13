@@ -16,10 +16,10 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { COLLISION_GetMaskAt113c } from '../../../src/d2kern-113c/common/collision.ts'
-import { UNITS_GetRoom113c } from '../../../src/d2kern-113c/common/unit.ts'
-import { SUNIT_GetServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+import { COLLISION_GetMaskAt113c } from '../../../src/server/common/collision.ts'
+import { UNITS_GetRoom113c } from '../../../src/server/common/unit.ts'
+import { SUNIT_GetServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   LEVEL_DEFS_COUNT_113C,
   LEVEL_DEFS_PTR_VA_113C,
@@ -48,10 +48,10 @@ import {
   PORTAL_LEVEL_IDS_PTR_VA_113C,
   getDecodedDrlgDataTables113c,
   hydrateDrlgDataTablesIntoMemory113c,
-} from '../../../src/d2kern-113c/tables/drlg-datatbls-113c.ts'
+} from '../../../src/server/tables/drlg-datatbls-113c.ts'
 import { getDefault113cItemDataTables } from '../../../src/netproto/index.ts'
-import { LocalKernelD2gsAdapter113c } from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+import { LocalKernelD2gsAdapter113c } from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { readActiveUnits } from '../../../tools/oracle/bot/kernel-observer.ts'
 import { CopyOnWritePageMemory113c } from '../../../tools/oracle/vectors/monspawn-vector.ts'

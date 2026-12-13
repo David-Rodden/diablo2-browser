@@ -7,8 +7,8 @@ import {
   evaluateMonSpawnVector113c,
   type MonSpawnVectorInput113c,
   type MonSpawnVectorOutput113c,
-} from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c.ts'
-import type { Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/k2-d2tv-evaluators-113c.ts'
+import type { Memory113c } from '../../../src/server/mem/sparse-memory.ts'
 import { parseVectorHeader, type VectorHeader } from './vector-format.ts'
 
 export const MONSPAWN_RECORD_SIZE = 96

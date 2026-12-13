@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.js'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.js'
 import {
   MISSILE_AllocMissileData113c,
   MISSILE_FreeMissileData113c,
-} from '../../../src/d2kern-113c/common/missile.js'
+} from '../../../src/server/common/missile.js'
 import {
   DATATBLS_GetObjectsTxtRecord113c,
   UNITS_AllocStaticPath113c,
@@ -31,14 +31,14 @@ import {
   UNITS_SetOwner113c,
   UNITS_SetPathRoomRefreshFlag113c,
   UNITS_SetSeqFrameFromLowByte113c,
-} from '../../../src/d2kern-113c/common/unit.js'
+} from '../../../src/server/common/unit.js'
 import {
   UNITS_SetTargetUnitForDynamicUnit113c,
   WAYPOINT_ActivateWaypoint113c,
   WAYPOINT_CopyAndValidateWaypointData113c,
   WAYPOINT_GetWaypointState113c,
-} from '../../../src/d2kern-113c/common/waypoint.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
+} from '../../../src/server/common/waypoint.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
 
 interface VectorRecord {
   va: string

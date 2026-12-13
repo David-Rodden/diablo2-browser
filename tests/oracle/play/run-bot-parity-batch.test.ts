@@ -16,8 +16,8 @@ import { beforeAll, describe, expect, it } from 'vitest'
 
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
 import { writeD2sChecksum, type LocalAreaBootstrapResolver } from '../../../src/netproto/index.ts'
-import { parsePlayRecordingBundle113c } from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+import { parsePlayRecordingBundle113c } from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import type { Act1CatalogCell, Act1CatalogDocument } from '../../../tools/oracle/act1-catalog-schema.ts'
 import type { ActCatalogCell, ActCatalogDocument } from '../../../tools/oracle/act-catalog-schema.ts'
@@ -186,7 +186,7 @@ describe('[#2057] CLI parser, pre-flight validation, Act 1 graph & helper utilit
     expect(extractBlockedFunctionVa(new Error('Generic error without VA'))).toBeUndefined()
 
     const longErr = new Error(
-      `Failed inside ${REPO_ROOT}/src/d2kern-113c/foo.ts\n  at /home/exampleuser/secret/${'x'.repeat(300)}`,
+      `Failed inside ${REPO_ROOT}/src/server/foo.ts\n  at /home/exampleuser/secret/${'x'.repeat(300)}`,
     )
     const scrubbed = sanitizeBlockedError(longErr)
     expect(scrubbed.length).toBeLessThanOrEqual(240)
@@ -361,7 +361,7 @@ describe('[#2057] Batch parity pipeline E2E (real headless Wine, 3 outcomes, fre
             bump(goalCallsByCell, cell.cellId)
             if (cell.cellId === blockedCell.cellId && shouldFailBlocked) {
               throw new Error(
-                `Unsupported Act 1 kernel VA 0x6fc8abcd invoked at ${REPO_ROOT}/src/d2kern-113c/test.ts`,
+                `Unsupported Act 1 kernel VA 0x6fc8abcd invoked at ${REPO_ROOT}/src/server/test.ts`,
               )
             }
             if (cell.cellId === zeroCell.cellId) {

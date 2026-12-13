@@ -74,7 +74,7 @@ import {
   UNITS_GetX113c,
   UNITS_GetY113c,
   UNITS_InitPath113c,
-} from '../../src/d2kern-113c/index.ts'
+} from '../../src/server/index.ts'
 import {
   KERN_10K_FIXTURE_PATH,
   KERN_10K_QSTATS,

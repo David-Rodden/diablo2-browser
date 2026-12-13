@@ -56,8 +56,8 @@ import {
   type PlayRecordedClientSpec113c,
   type PlayRecordedInput113c,
   type PlayRecordingBundle113c,
-} from '../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../src/server/world/area-bootstrap.ts'
+} from '../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../lib/node-map-loader.ts'
 import {
   C2S_INV_PAGE_TRADE,

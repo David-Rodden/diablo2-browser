@@ -13,14 +13,14 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as ts from 'typescript'
 import { describe, expect, it } from 'vitest'
-import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { STATLIST_GetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
+import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/server/common/inline-helpers.ts'
+import { STATLIST_GetUnitStat113c } from '../../../src/server/common/statlist.ts'
 import {
   D2MonsterDataStrc,
   D2MonStatsTxt_SIZE,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 import {
   encodeC2sGameLogon,
   type ItemData,
@@ -36,8 +36,8 @@ import {
   requireValidActIdx113c,
   requireValidCharClassId113c,
   requireValidDifficulty113c,
-} from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
-import { LocalKernelD2gsAdapter113c } from '../../../src/server/net/local-kernel-d2gs-adapter-113c.ts'
+} from '../../../src/server-host/d2gs-kernel-bridge-113c.ts'
+import { LocalKernelD2gsAdapter113c } from '../../../src/server-host/local-kernel-d2gs-adapter-113c.ts'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(__dirname, '../../..')
@@ -1016,11 +1016,11 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
 
     it('static regression guard: forbidden silent-fallback patterns and DEFAULT_* constants are absent from bridge & adapter', () => {
       const bridgeSrc = readFileSync(
-        resolve(REPO_ROOT, 'src/server/net/d2gs-kernel-bridge-113c.ts'),
+        resolve(REPO_ROOT, 'src/server-host/d2gs-kernel-bridge-113c.ts'),
         'utf8',
       )
       const adapterSrc = readFileSync(
-        resolve(REPO_ROOT, 'src/server/net/local-kernel-d2gs-adapter-113c.ts'),
+        resolve(REPO_ROOT, 'src/server-host/local-kernel-d2gs-adapter-113c.ts'),
         'utf8',
       )
       const combined = `${bridgeSrc}\n${adapterSrc}`
@@ -1041,7 +1041,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
 
       // AST CatchClause & Promise `.catch()` / `.then(_, onRejected)` guard across
       // local-kernel-d2gs-adapter-113c.ts, d2gs-kernel-bridge-113c.ts, AND
-      // src/d2kern-113c/game/replay-final11-113c.ts: detects bare `catch {}`,
+      // src/server/game/replay-final11-113c.ts: detects bare `catch {}`,
       // comment-separated `catch /*...*/ {}`, empty `catch (e) {}`, conditional-only /
       // non-terminating throws (`if (false) throw e; return 0`), any `return` or enclosing-loop
       // `break`/`continue` inside a catch block, and silent Promise rejection handlers alike.
@@ -1171,7 +1171,7 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
         'Silent/bare/empty catch forbidden across ENTIRE bridge',
       ).toEqual([])
       const replayFinal11Src = readFileSync(
-        resolve(REPO_ROOT, 'src/d2kern-113c/game/replay-final11-113c.ts'),
+        resolve(REPO_ROOT, 'src/server/game/replay-final11-113c.ts'),
         'utf8',
       )
       expect(

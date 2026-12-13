@@ -2,7 +2,7 @@ import {
   evaluateTcdropVector113c,
   type TcDropVectorInput113c,
   type TcDropVectorOutput113c,
-} from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c.ts'
+} from '../../../src/server/game/k2-d2tv-evaluators-113c.ts'
 import {
   type CopyOnWritePageMemory113c,
   createK2DatatblsMemory113c,

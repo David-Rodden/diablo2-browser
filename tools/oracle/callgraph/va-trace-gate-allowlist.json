@@ -338,7 +338,7 @@
       "why": "Pre-existing primitive coercion callback (.map/.filter/.every with Number/String/Boolean) on a non-literal array receiver; content-pinned to prevent custom-object builtin leaks."
     },
     {
-      "file": "src/d2kern-113c/common/items.ts",
+      "file": "src/server/common/items.ts",
       "enclosingSymbol": "buildUnitAnimCodeUpper113c",
       "category": "META_ACCESS",
       "sha256": "16aad7b9c45d440844c2ee365749d9b2d86dbb6b13e0616f91ba633807ed4293",
@@ -346,7 +346,7 @@
       "why": "Pass-through read inside the local memory view Proxy below."
     },
     {
-      "file": "src/d2kern-113c/common/items.ts",
+      "file": "src/server/common/items.ts",
       "enclosingSymbol": "buildUnitAnimCodeUpper113c",
       "category": "META_ACCESS",
       "sha256": "34d636353988d2d105d7b878a9e5e590b0615ea4573c93a0aa82fe53b9a1d447",
@@ -354,52 +354,12 @@
       "why": "Write-intercepting memory view used by one item routine; wraps local kernel memory only."
     },
     {
-      "file": "src/d2kern-113c/common/skills.ts",
+      "file": "src/server/common/skills.ts",
       "enclosingSymbol": "stateMaskWordsAt",
       "category": "META_ACCESS",
       "sha256": "b6952b29e3a4948652b8fc2c995ce8dc2a12766cc925210566ba04b3fbe5d243",
       "statement": "Object.defineProperty(view, i, { get: () => m.u32((pMaskWords + i * 4) >>> 0) })",
       "why": "Lazy indexed getter on a local array view of skill mask words."
-    },
-    {
-      "file": "src/server/engine/game-instance.ts",
-      "enclosingSymbol": "<top-level>",
-      "category": "META_ACCESS",
-      "sha256": "c5a9e2a46f6c79a2ed5c909165748360ba36fe70dad727e817f578562c22756b",
-      "statement": "Object.assign( GameInstance.prototype, areaAndSessionMethods, itemStatsAndDropsMethods, worldSpawningAndAoiMethods, frameAndCommandsMethods, playerCombatAndV...",
-      "why": "Attaches modular GameInstance method mixins onto GameInstance.prototype."
-    },
-    {
-      "file": "src/server/engine/game-instance.ts",
-      "enclosingSymbol": "<top-level>",
-      "category": "PROTOTYPE_TAMPER",
-      "sha256": "0113045c3153991f1405eea7698882afdb5f46585f93a252070c5587dc164032",
-      "statement": "Object.assign( GameInstance.prototype, areaAndSessionMethods, itemStatsAndDropsMethods, worldSpawningAndAoiMethods, frameAndCommandsMethods, playerCombatAndV...",
-      "why": "Attaches modular GameInstance method mixins onto GameInstance.prototype."
-    },
-    {
-      "file": "src/server/items/cube-engine-113c.ts",
-      "enclosingSymbol": "buildCreatedOutput113c",
-      "category": "PROTOTYPE_TAMPER",
-      "sha256": "a98d54d57bae3ad731b107963682e538658ba6279cc8a97150cd7c6c775f5a23",
-      "statement": "const parts = outSpec.split(',').map((s) => s.trim()).filter(Boolean)",
-      "why": "Pre-existing primitive coercion callback (.map/.filter/.every with Number/String/Boolean) on a non-literal array receiver; content-pinned to prevent custom-object builtin leaks."
-    },
-    {
-      "file": "src/server/items/cube-engine-113c.ts",
-      "enclosingSymbol": "buildUseitemOutput113c",
-      "category": "PROTOTYPE_TAMPER",
-      "sha256": "0bde2f5b66c19c79de1cc1dcca18f82cfadd30baa3d4a69dc001dddcc9f19599",
-      "statement": "const parts = outSpec.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)",
-      "why": "Pre-existing primitive coercion callback (.map/.filter/.every with Number/String/Boolean) on a non-literal array receiver; content-pinned to prevent custom-object builtin leaks."
-    },
-    {
-      "file": "src/server/items/cube-engine-113c.ts",
-      "enclosingSymbol": "parseInputDescriptor113c",
-      "category": "PROTOTYPE_TAMPER",
-      "sha256": "983066e1bd982e02456a6d713105bfc5250a8918ca302a2a8c23ac95c6695510",
-      "statement": "const parts = trimmed.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)",
-      "why": "Pre-existing primitive coercion callback (.map/.filter/.every with Number/String/Boolean) on a non-literal array receiver; content-pinned to prevent custom-object builtin leaks."
     },
     {
       "file": "tests/act5-quests-audit.test.ts",
@@ -408,14 +368,6 @@
       "sha256": "a1e43af7512c173df18c69f4e8ef13cfa9306941dbfbd724c4f693240890189e",
       "statement": "expect(obj!.cycleAnim).toEqual(txt!.cycleAnim.map(Boolean))",
       "why": "Pre-existing primitive coercion callback (.map/.filter/.every with Number/String/Boolean) on a non-literal array receiver; content-pinned to prevent custom-object builtin leaks."
-    },
-    {
-      "file": "tests/attack-skill.test.ts",
-      "enclosingSymbol": "<top-level>",
-      "category": "PROTOTYPE_TAMPER",
-      "sha256": "10eb56f0da82f7e9cfb8c98c38090ca942db4a157c833b6f4e9ca976e9ec4f57",
-      "statement": "const randomSpy = vi.spyOn(Math, 'random').mockReturnValue(0.05)",
-      "count": 2
     },
     {
       "file": "tests/audio/e2e/harness-113c.ts",
@@ -470,33 +422,6 @@
       "sha256": "ea7febe70fb0e1d28eda44672ddbeb1c8e5ce742d9393226ebf65640aaebcdaf",
       "statement": "const ignoredLines = gitignoreCheck.stdout.trim().split('\\n').filter(Boolean)",
       "why": "Pre-existing primitive coercion callback (.map/.filter/.every with Number/String/Boolean) on a non-literal array receiver; content-pinned to prevent custom-object builtin leaks."
-    },
-    {
-      "file": "tests/blizzard-stress.test.ts",
-      "enclosingSymbol": "<top-level>",
-      "category": "DYNAMIC_EVAL",
-      "sha256": "7c495b62f90af412ed7201d04b8eab069c6f7ef775480f9d14c5b2511944070e",
-      "statement": "const forceGc = vm.runInNewContext('gc') as () => void",
-      "allowedImporterPrefixes": [],
-      "why": "Memory stress test obtains the gc() hook; imports no kernel or trace code and cannot be imported."
-    },
-    {
-      "file": "tests/blizzard-stress.test.ts",
-      "enclosingSymbol": "<top-level>",
-      "category": "DYNAMIC_IMPORT",
-      "sha256": "07fbced3d01b009c8c48f3645348309be5b324aedcd7f836f7661d5eb7eea088",
-      "statement": "import v8 from 'node:v8'",
-      "allowedImporterPrefixes": [],
-      "why": "Memory stress test exposes GC via v8; imports no kernel or trace code and cannot be imported."
-    },
-    {
-      "file": "tests/blizzard-stress.test.ts",
-      "enclosingSymbol": "<top-level>",
-      "category": "DYNAMIC_IMPORT",
-      "sha256": "7a669304df3e8daff420123ed2e78e5186954269b51e53c1439d2dc2c4cc80fc",
-      "statement": "import vm from 'node:vm'",
-      "allowedImporterPrefixes": [],
-      "why": "Memory stress test obtains the gc() hook; imports no kernel or trace code and cannot be imported."
     },
     {
       "file": "tests/boot-progress.test.ts",
@@ -757,14 +682,6 @@
       "why": "Mock WebGL context Proxy for blend-mode regression unit test."
     },
     {
-      "file": "tests/issue-1620-hell-completion-titles.test.ts",
-      "enclosingSymbol": "<top-level>",
-      "category": "META_ACCESS",
-      "sha256": "f7ddd6ecc05dbccd117db97d8ef661415cdc18c7b70b1e7e9a07c7ba6105f9db",
-      "statement": "const fakeRenderer = Object.create(FrontendRenderer.prototype) as { state: typeof state images: Map<string, unknown> drawCharacterAvatar: () => void drawBitm...",
-      "why": "Instantiates a minimal FrontendRenderer test double without constructor side effects."
-    },
-    {
       "file": "tests/issue-hud-idle-throttle.test.ts",
       "enclosingSymbol": "<top-level>",
       "category": "PROTOTYPE_TAMPER",
@@ -786,33 +703,6 @@
       "category": "GLOBAL_ESCAPE",
       "sha256": "8e94d98d30da9cc790ef76d02597e13bd7a45de091184b7348524f27339e5f41",
       "statement": "(globalThis as { window?: unknown }).window = prevWin"
-    },
-    {
-      "file": "tests/meteor-stress.test.ts",
-      "enclosingSymbol": "<top-level>",
-      "category": "DYNAMIC_EVAL",
-      "sha256": "7c495b62f90af412ed7201d04b8eab069c6f7ef775480f9d14c5b2511944070e",
-      "statement": "const forceGc = vm.runInNewContext('gc') as () => void",
-      "allowedImporterPrefixes": [],
-      "why": "Memory stress test obtains the gc() hook; imports no kernel or trace code and cannot be imported."
-    },
-    {
-      "file": "tests/meteor-stress.test.ts",
-      "enclosingSymbol": "<top-level>",
-      "category": "DYNAMIC_IMPORT",
-      "sha256": "07fbced3d01b009c8c48f3645348309be5b324aedcd7f836f7661d5eb7eea088",
-      "statement": "import v8 from 'node:v8'",
-      "allowedImporterPrefixes": [],
-      "why": "Memory stress test exposes GC via v8; imports no kernel or trace code and cannot be imported."
-    },
-    {
-      "file": "tests/meteor-stress.test.ts",
-      "enclosingSymbol": "<top-level>",
-      "category": "DYNAMIC_IMPORT",
-      "sha256": "7a669304df3e8daff420123ed2e78e5186954269b51e53c1439d2dc2c4cc80fc",
-      "statement": "import vm from 'node:vm'",
-      "allowedImporterPrefixes": [],
-      "why": "Memory stress test obtains the gc() hook; imports no kernel or trace code and cannot be imported."
     },
     {
       "file": "tests/oracle/k1/laneA-B020-inline-helpers.test.ts",
@@ -1058,98 +948,6 @@
       "statement": "(globalThis as { window?: unknown }).window = prevWin"
     },
     {
-      "file": "tests/server/monster-melee-skills-tohit-1994.test.ts",
-      "enclosingSymbol": "<top-level>",
-      "category": "META_ACCESS",
-      "sha256": "2419f04bc22097179b26a20b61ceadcd44a97e2ecf42ccb9bb86f531feb2b3a4",
-      "statement": "const tryCast = Reflect.get(game, 'tryCastMonsterCombatOrSummonSkill113c') as ( m: TestMonsterInternal, t: { readonly x: number; readonly y: number }, d: num...",
-      "count": 4,
-      "why": "Server unit test invokes private GameInstance helper."
-    },
-    {
-      "file": "tests/server/monster-melee-skills-tohit-1994.test.ts",
-      "enclosingSymbol": "getMonsters",
-      "category": "META_ACCESS",
-      "sha256": "bf0783e7d8df4f0a809c942527a754d2476362b75142c56a816d9d415c333a4d",
-      "statement": "return Reflect.get(game, 'monsters') as unknown as Map<number, TestMonsterInternal>",
-      "why": "Server unit test inspects private GameInstance field."
-    },
-    {
-      "file": "tests/server/monster-melee-skills-tohit-1994.test.ts",
-      "enclosingSymbol": "getPlayers",
-      "category": "META_ACCESS",
-      "sha256": "2b49030fff33f3b3e4494cfbdd5b7729fec8c2d9bfa930b84a446938624a8f7a",
-      "statement": "return Reflect.get(game, 'players') as unknown as Map<number, TestPlayerInternal>",
-      "why": "Server unit test inspects private GameInstance field."
-    },
-    {
-      "file": "tests/server/monster-melee-skills-tohit-1994.test.ts",
-      "enclosingSymbol": "invokeSkillStrike",
-      "category": "META_ACCESS",
-      "sha256": "1ae2dd5b9c8338a15140e4d2c4a6df0fbbd6ef61d745a1a4b437fa6acdb87893",
-      "statement": "const fn = Reflect.get(game, 'executeMonsterMeleeSkillStrike113c') as ( m: TestMonsterInternal, t: { readonly kind: 'player'; readonly player: TestPlayerInte...",
-      "why": "Server unit test invokes private GameInstance helper."
-    },
-    {
-      "file": "tests/server/monumod-boss-gates-teleport-1993.test.ts",
-      "enclosingSymbol": "<top-level>",
-      "category": "META_ACCESS",
-      "sha256": "59be8f6e4ef4ef78aa930d7633214c235d50f732b1ba0954ccfe376afb105cb3",
-      "statement": "const mMonsters = Reflect.get(minionGame, 'monsters') as Map< number, { teleportCooldownUntilFrame: number } >",
-      "why": "Server unit test inspects private GameInstance field."
-    },
-    {
-      "file": "tests/server/monumod-boss-gates-teleport-1993.test.ts",
-      "enclosingSymbol": "<top-level>",
-      "category": "META_ACCESS",
-      "sha256": "a43f055766db00bdb15205be7e979218a287f051ba343a8157035a2543caf0d1",
-      "statement": "const spawnMissile = Reflect.get(game, 'spawnMonsterMissile') as ( m: unknown, tx: number, ty: number, dmg: number, missileClassId: number, skillId: number, ...",
-      "why": "Server unit test invokes private GameInstance helper."
-    },
-    {
-      "file": "tests/server/monumod-boss-gates-teleport-1993.test.ts",
-      "enclosingSymbol": "<top-level>",
-      "category": "META_ACCESS",
-      "sha256": "d45395f55e2263c13cdf0a364a39a30ae54b3cfff1b15a944d11c7039c5a3e93",
-      "statement": "const monsters = Reflect.get(game, 'monsters') as Map<number, unknown>",
-      "count": 2,
-      "why": "Server unit test inspects private GameInstance field."
-    },
-    {
-      "file": "tests/server/monumod-boss-gates-teleport-1993.test.ts",
-      "enclosingSymbol": "<top-level>",
-      "category": "META_ACCESS",
-      "sha256": "e4bd92fd2352a199443b27de1a4203ed00c162e447c4d4cb4afbb676592f9c4b",
-      "statement": "const players = Reflect.get(game, 'players') as Map< number, { hp: number; maxHp: number; hpFixed: number; maxHpFixed: number; dexterity: number } >",
-      "count": 2,
-      "why": "Server unit test inspects private GameInstance field."
-    },
-    {
-      "file": "tests/server/monumod-boss-gates-teleport-1993.test.ts",
-      "enclosingSymbol": "<top-level>",
-      "category": "META_ACCESS",
-      "sha256": "f40a7cfbfab7dab3b9c6d9a748110fc10367a2e9169733df0206acd568275c39",
-      "statement": "const players = Reflect.get(game, 'players') as Map< number, { hp: number; maxHp: number; hpFixed: number; maxHpFixed: number; dexterity: number; states: Set...",
-      "why": "Server unit test inspects private GameInstance field."
-    },
-    {
-      "file": "tests/server/monumod-boss-gates-teleport-1993.test.ts",
-      "enclosingSymbol": "<top-level>",
-      "category": "META_ACCESS",
-      "sha256": "fa8d81b303beca634c593f51a39a5545b3b0f10bc57bff6e7a7c6aec5ff52107",
-      "statement": "const monsters = Reflect.get(game, 'monsters') as Map< number, { auraSkillId?: number | undefined } >",
-      "why": "Server unit test inspects private GameInstance field."
-    },
-    {
-      "file": "tests/server/monumod-boss-gates-teleport-1993.test.ts",
-      "enclosingSymbol": "<top-level>",
-      "category": "META_ACCESS",
-      "sha256": "fb1eae248d85e949b1c9ca9a58cb8b473870ee556232cd8ea57657c46a2b1c47",
-      "statement": "const resolveAttack = Reflect.get(game, 'resolveMonsterAttackOnPlayer') as ( m: unknown, p: unknown, swing: { minDmg: number; maxDmg: number; skillMode: 'A1'...",
-      "count": 3,
-      "why": "Server unit test invokes private GameInstance helper."
-    },
-    {
       "file": "tests/synergy-stress.test.ts",
       "enclosingSymbol": "independentOracle",
       "category": "DYNAMIC_EVAL",
@@ -1227,22 +1025,6 @@
       "category": "PROTOTYPE_TAMPER",
       "sha256": "193f13144ae695a700c0148665082cb54faafff4da268acc4ee0e04ade3989e2",
       "statement": "return v.split(',').filter(Boolean).map((s) => { const n = Number(s) if (!Number.isInteger(n)) throw new Error(`not an integer: ${s}`) return n })",
-      "why": "Pre-existing primitive coercion callback (.map/.filter/.every with Number/String/Boolean) on a non-literal array receiver; content-pinned to prevent custom-object builtin leaks."
-    },
-    {
-      "file": "tools/oracle/fn-sweep.ts",
-      "enclosingSymbol": "main",
-      "category": "PROTOTYPE_TAMPER",
-      "sha256": "939fa0514c11c1c7b186c07ab5077f7e5af2616e27227456b13f2370d431d0de",
-      "statement": "const [skLo, skHi] = (arg('--skills') ?? '0-9999').split('-').map(Number) as [number, number]",
-      "why": "Pre-existing primitive coercion callback (.map/.filter/.every with Number/String/Boolean) on a non-literal array receiver; content-pinned to prevent custom-object builtin leaks."
-    },
-    {
-      "file": "tools/oracle/fn-sweep.ts",
-      "enclosingSymbol": "UnitTouch",
-      "category": "PROTOTYPE_TAMPER",
-      "sha256": "218bf8b2ff18b577d1de4b0e270f8988ea83b86cbc320cfbebc6c050d5fdaacd",
-      "statement": "const [sel, stat] = k.split(':').map(Number) as [number, number]",
       "why": "Pre-existing primitive coercion callback (.map/.filter/.every with Number/String/Boolean) on a non-literal array receiver; content-pinned to prevent custom-object builtin leaks."
     },
     {

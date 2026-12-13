@@ -54,19 +54,19 @@ import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { DUNGEON_GetLevelIdFromRoom113c } from '../../../src/d2kern-113c/common/dungeon.ts'
+import { DUNGEON_GetLevelIdFromRoom113c } from '../../../src/server/common/dungeon.ts'
 import {
   INVENTORY_GetFirstItem113c,
   INVENTORY_GetNextItem113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   ITEMS_GetBaseCode113c,
   ITEMS_GetInvPage113c,
   ITEMS_GetItemCell113c,
   ITEMS_GetItemQuality113c,
   ITEMS_SetInvPage113c,
-} from '../../../src/d2kern-113c/common/items.ts'
-import { STATLIST_GetStatListFromUnitAndStateMemPort113c } from '../../../src/d2kern-113c/common/k0-d2common-memports.ts'
+} from '../../../src/server/common/items.ts'
+import { STATLIST_GetStatListFromUnitAndStateMemPort113c } from '../../../src/server/common/k0-d2common-memports.ts'
 import {
   ITEMS_SetItemCell113c,
   STATES_CheckState113c,
@@ -74,24 +74,24 @@ import {
   STATLIST_GetExpireFrame113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   UNITS_GetRoom113c,
   UNITS_GetX113c,
   UNITS_GetY113c,
-} from '../../../src/d2kern-113c/common/unit.ts'
-import { SKILLS_ExecuteSkillDoFunc113c } from '../../../src/d2kern-113c/game/a1c-post150-f786-f1040-113c.ts'
-import { SKILLS_CastTriggeredSkillCore113c } from '../../../src/d2kern-113c/game/k2-gap-itemdef-113c.ts'
+} from '../../../src/server/common/unit.ts'
+import { SKILLS_ExecuteSkillDoFunc113c } from '../../../src/server/game/a1c-post150-f786-f1040-113c.ts'
+import { SKILLS_CastTriggeredSkillCore113c } from '../../../src/server/game/k2-gap-itemdef-113c.ts'
 import {
   SUNITDMG_ApplyDamage113c,
   SUNITDMG_ApplyStunEffect113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
-import { MONUMOD_SpawnSuperUniqueMonsterPack_6FC451F0_113c } from '../../../src/d2kern-113c/game/k2-w12b1-113c.ts'
-import { QUESTS_OnUberTristramBossKilledDropTorchAndStandards_6FD0AA30_113c } from '../../../src/d2kern-113c/game/k2-w6b6-113c.ts'
-import { AI_RunMonsterAI113c } from '../../../src/d2kern-113c/game/monster-events.ts'
-import { MONSTATS_GetRecordPtr113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { MONUMOD_SpawnSuperUniqueMonsterPack_6FC451F0_113c } from '../../../src/server/game/k2-w12b1-113c.ts'
+import { QUESTS_OnUberTristramBossKilledDropTorchAndStandards_6FD0AA30_113c } from '../../../src/server/game/k2-w6b6-113c.ts'
+import { AI_RunMonsterAI113c } from '../../../src/server/game/monster-events.ts'
+import { MONSTATS_GetRecordPtr113c } from '../../../src/server/game/regpop-spawn-113c.ts'
+import { D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 import { decode0x5AEventMessage } from '../../../src/netproto/d2gs/s2c/chat.ts'
 import {
   getDefault113cItemDataTables,
@@ -103,14 +103,14 @@ import {
 import {
   D2gsKernelBridge113c,
   parsePlayRecordingBundle113c,
-} from '../../../src/server/index.ts'
+} from '../../../src/server-host/index.ts'
 import {
   ALL_UBER_AND_DCLONE_CLASS_IDS_113C,
   PGAME_OFFSETS_PANDEMONIUM_113C,
   UBER_SKILLS_AND_STATES_113C,
   readPandemoniumPortalFlagsFromGameMem113c,
-} from '../../../src/server/net/pandemonium-world-event-113c.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/pandemonium-world-event-113c.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import {
   computePandemoniumWorldEventCoverage,

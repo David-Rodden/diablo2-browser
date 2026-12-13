@@ -1,8 +1,14 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+
+import {
+  DEFAULT_NODE_MPQ_DIR,
+  getSharedMountedArchives,
+} from '../../../src/baker/mpq-archive-source.ts'
+import { numberCell, parseTable, textCell } from '../../../src/common/items/tables.ts'
 
 import {
   DEFAULT_ACT1_CATALOG_PATH,
@@ -22,8 +28,16 @@ import {
 } from '../../../tools/oracle/play-recording-manifest.ts'
 import {
   DEFAULT_COVERAGE_DOC_PATH,
+  DEPRECATED_MONAI_IDS_113C,
+  DEPRECATED_NON_NPC_MONSTER_CLASS_IDS_113C,
+  DEPRECATED_NON_NPC_MONSTER_GROUPS_113C,
+  DEPRECATED_NPC_MONSTER_CLASS_IDS_113C,
   DLL_COVERAGE_FLOOR_EXECUTED,
   DLL_COVERAGE_FLOOR_PCT,
+  EXCLUDED_C2S_OPCODES_113C,
+  EXCLUDED_C2S_OPCODE_GROUPS_113C,
+  EXCLUDED_S2C_F3_OPCODES_113C,
+  EXCLUDED_S2C_F3_OPCODE_GROUPS_113C,
   FUNCTIONAL_C2S_OPCODES_113C,
   K7_METRICS_END_MARKER,
   K7_METRICS_START_MARKER,
@@ -36,6 +50,7 @@ import {
   applyK7MetricsSectionToMarkdown,
   assertDllCoverageFloor,
   checkCoverageDocSync,
+  checkK7BaselineInvariants,
   computeBotCatalogProgress,
   computeDifficultyPlayersCoverage,
   computeParityMetrics,
@@ -54,6 +69,7 @@ import {
   parseS2C5DQuestStatusHex,
   parseS2C61CanGoToActHex,
   parseS2C89SpecialQuestEventHex,
+  readScenarioUnreachedSpReachableCount,
   renderCoverageMarkdownSection,
   runReportParityMetricsCli,
   type DllFunctionCoverageTier,
@@ -1905,5 +1921,514 @@ describe('[#2067] Multi-Act Normal Metrics (27 Quests / 84 Milestones & Multi-Ca
     expect(md).toContain('| Nightmare (d=1) | 1 | 3 | 1 | 2 | `1` |')
     expect(md).toContain('| Hell (d=2) | 1 | 1 | 1 | 1 | `1` |')
     expect(md).toContain('`/players 1` (2)、`/players 4` (1)、`/players 8` (1)')
+  })
+
+  it('excludes proven deprecated/client-only/unreachable monsters (112), NPCs (8), and MonAIs (8) from effective denominators and lists them separately (#2122..#2125)', () => {
+    // 1. Groups are disjoint, sorted, backed by on-disk kb/ proofs, and strictly match enabled/npc flags.
+    const seen = new Set<number>()
+    const groupKeyById = new Map<number, string>()
+    const repoRoot = resolve(dirname(DEFAULT_COVERAGE_DOC_PATH), '../..')
+    for (const grp of DEPRECATED_NON_NPC_MONSTER_GROUPS_113C) {
+      expect(existsSync(join(repoRoot, grp.proof)), `missing proof ${grp.proof}`).toBe(true)
+      for (const id of grp.ids) {
+        expect(seen.has(id), `duplicate deprecated monster id ${id}`).toBe(false)
+        seen.add(id)
+        groupKeyById.set(id, grp.key)
+        expect(
+          extracted.globalEnabledNonNpcMonsterIdSet.has(id),
+          `deprecated id ${id} must be an enabled non-NPC MonStats row`,
+        ).toBe(true)
+      }
+    }
+    expect(DEPRECATED_NON_NPC_MONSTER_CLASS_IDS_113C).toHaveLength(112)
+    expect(seen.size).toBe(112)
+
+    const critterGroup = DEPRECATED_NON_NPC_MONSTER_GROUPS_113C.find(
+      (g) => g.key === 'C_client_only_critters',
+    )
+    expect(critterGroup?.ids).toEqual([
+      149, 151, 157, 158, 159, 227, 268, 269, 283, 318, 319, 320, 339, 556,
+    ])
+    expect(critterGroup?.proof).toBe('kb/monsters/d2game-client-only-critters-113c.md')
+
+    const dynTransformGroup = DEPRECATED_NON_NPC_MONSTER_GROUPS_113C.find(
+      (g) => g.key === 'H_unreachable_dynamic_transforms',
+    )
+    expect(dynTransformGroup?.ids).toEqual([467, 551, 553, 566])
+    expect(dynTransformGroup?.proof).toBe(
+      'kb/monsters/d2game-unreachable-dynamic-monsters-467-551-553-566-113c.md',
+    )
+
+    const presetFlag1Group = DEPRECATED_NON_NPC_MONSTER_GROUPS_113C.find(
+      (g) => g.key === 'I_disabled_ds1_preset_flag1',
+    )
+    expect(presetFlag1Group?.ids).toEqual([574])
+    expect(presetFlag1Group?.proof).toBe(
+      'kb/monsters/d2game-unreachable-presets-537-539-574-113c.md',
+    )
+
+    expect(DEPRECATED_NPC_MONSTER_CLASS_IDS_113C).toEqual([
+      185, 270, 272, 377, 378, 537, 538, 539,
+    ])
+    for (const npcId of DEPRECATED_NPC_MONSTER_CLASS_IDS_113C) {
+      expect(seen.has(npcId), `NPC id ${npcId} must be disjoint from non-NPC exclusions`).toBe(false)
+      const row = extracted.monsterByHcIdx.get(npcId)
+      expect(row?.enabled).toBe(true)
+      expect(row?.npc).toBe(true)
+    }
+
+    // 2. Scoped zero-MPQ-ref invariant per exclusion group key:
+    //    - D1..G & I_disabled_ds1_preset_flag1 (574): 0 refs in ALL Levels.txt cols
+    //      (mon/nmon/umon/cmon/smon), SuperUniques, Skills(summon), Hireling.
+    //    - C_client_only_critters: 0 refs in mon/nmon/umon/smon, SuperUniques, Skills(summon), Hireling;
+    //      may ONLY appear in client-only Levels.txt cmon1..4 (+0xCC..+0xD2, D2Client:0x6FAC8370).
+    //    - H_unreachable_dynamic_transforms (467, 551, 553, 566): 0 refs in Levels.txt (all cols),
+    //      SuperUniques, Hireling; ONLY 551:painworm1 may appear in Skills.txt summon (Skill #300
+    //      Impregnate, passed into D2Common.#10581 which advances by MonLvl1Ex+1 to 552/554/555).
+    //    - Excluded NPCs (incl. 537..539): 0 refs in Levels.txt (all cols), SuperUniques, Skills(summon), Hireling.
+    const archives = getSharedMountedArchives(DEFAULT_NODE_MPQ_DIR)
+    const levels = parseTable(archives.readText('data\\global\\excel\\Levels.txt'))
+    const superUniques = parseTable(archives.readText('data\\global\\excel\\SuperUniques.txt'))
+    const skills = parseTable(archives.readText('data\\global\\excel\\Skills.txt'))
+    const hireling = parseTable(archives.readText('data\\global\\excel\\Hireling.txt'))
+    const depIdByName = new Map<string, number>()
+    for (const id of [
+      ...DEPRECATED_NON_NPC_MONSTER_CLASS_IDS_113C,
+      ...DEPRECATED_NPC_MONSTER_CLASS_IDS_113C,
+    ]) {
+      const row = extracted.monsterByHcIdx.get(id)
+      if (row) depIdByName.set(row.id.toLowerCase(), id)
+    }
+    const allDepIds = new Set<number>([
+      ...DEPRECATED_NON_NPC_MONSTER_CLASS_IDS_113C,
+      ...DEPRECATED_NPC_MONSTER_CLASS_IDS_113C,
+    ])
+    const cmonCritterIdsSeen = new Set<number>()
+    for (const r of levels.rows) {
+      if (numberCell(r, 'Id', 0) <= 0) continue
+      for (const [prefix, max] of [
+        ['mon', 10],
+        ['nmon', 10],
+        ['umon', 10],
+        ['cmon', 4],
+        ['smon', 4],
+      ] as const) {
+        for (let i = 1; i <= max; i++) {
+          const name = textCell(r, `${prefix}${i}`).trim().toLowerCase()
+          const hitId = depIdByName.get(name)
+          if (hitId === undefined) continue
+          const grpKey = groupKeyById.get(hitId)
+          if (prefix === 'cmon' && grpKey === 'C_client_only_critters') {
+            cmonCritterIdsSeen.add(hitId)
+            continue
+          }
+          expect(
+            false,
+            `Levels.txt ${prefix}${i}=${name} (id=${hitId}, group=${String(grpKey ?? 'NPC')}) is active`,
+          ).toBe(true)
+        }
+      }
+    }
+    expect([...cmonCritterIdsSeen].sort((a, b) => a - b)).toEqual([
+      149, 151, 159, 268, 269, 283, 318, 319, 339, 556,
+    ])
+    for (const r of superUniques.rows) {
+      const cls = textCell(r, 'Class').trim().toLowerCase()
+      expect(depIdByName.has(cls), `SuperUniques.txt Class=${cls} is active`).toBe(false)
+    }
+    const skillSummonAllowedHits: string[] = []
+    for (const r of skills.rows) {
+      const sum = textCell(r, 'summon').trim().toLowerCase()
+      const hitId = depIdByName.get(sum)
+      if (hitId === undefined) continue
+      const skillName = textCell(r, 'skill').trim()
+      if (
+        hitId === 551 &&
+        groupKeyById.get(hitId) === 'H_unreachable_dynamic_transforms' &&
+        skillName === 'Impregnate'
+      ) {
+        skillSummonAllowedHits.push(`${skillName}:${sum}`)
+        continue
+      }
+      expect(
+        false,
+        `Skills.txt skill=${skillName} summon=${sum} (id=${hitId}, group=${String(groupKeyById.get(hitId) ?? 'NPC')}) is active`,
+      ).toBe(true)
+    }
+    expect(skillSummonAllowedHits).toEqual(['Impregnate:painworm1'])
+    for (const r of hireling.rows) {
+      const cls = numberCell(r, 'Class', -1)
+      expect(allDepIds.has(cls), `Hireling.txt Class=${cls} is active`).toBe(false)
+    }
+
+    // 3. Synthetic trace: active monster (5:zombie1) counts in effective 532/136/128;
+    //    unexpectedly observed deprecated monster (313:quillbear1 -> MonAI 75:QuillMother)
+    //    and deprecated NPC (270:rogue2 -> MonAI 60:GoodNpcRanged) are flagged in *ObservedIds
+    //    without inflating effective reachable counts.
+    const manualDir = makeTempDir('dep-excl-manual-')
+    const botDir = makeTempDir('dep-excl-bot-')
+    writeGzippedTrace(botDir, 'dep-check', [
+      {
+        frame: 3,
+        playerAreaId: 2,
+        monsterClassIds: [
+          5,   // zombie1 (reachable non-NPC -> MonAI Zombie)
+          148, // akara (reachable town NPC -> MonAI 32:Npc)
+          313, // quillbear1 (deprecated non-NPC -> MonAI 75:QuillMother)
+          270, // rogue2 (deprecated NPC -> MonAI 60:GoodNpcRanged)
+        ],
+      },
+    ])
+    writePlayRecordingManifestAtomic(manualDir, { recordings: [] })
+    writePlayRecordingManifestAtomic(botDir, {
+      recordings: [
+        {
+          name: 'dep-check',
+          frames: 4,
+          inputs: 0,
+          dllFramesCompared: 1,
+          dllMatchingFrames: 1,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          outcome: 'zero-divergence',
+          group: 'T2-DEP',
+          issue: 2122,
+        },
+      ],
+    })
+
+    const report = computeParityMetrics({
+      manualDir,
+      botDir,
+      extractedData: extracted,
+      catalog,
+      dllCoverageOverride: makePassingDllCoverage(),
+    })
+    const mon = report.tier2.combined.monsters
+    expect(mon.globalEnabledNonNpcDenominator).toBe(644)
+    expect(mon.deprecatedNonNpcCount).toBe(112)
+    expect(mon.globalReachableNonNpcDenominator).toBe(532)
+    expect(mon.globalReachableNonNpcCoveredIds).toEqual([5])
+    expect(mon.globalReachableNonNpcCoveredCount).toBe(1)
+    expect(mon.globalReachableNonNpcPct).toBe(0.19)
+    expect(mon.globalReachableNonNpcMissingIds).toHaveLength(531)
+    expect(mon.deprecatedNonNpcIds).toContain(149)
+    expect(mon.deprecatedNonNpcIds).toContain(159)
+    for (const hid of [467, 551, 553, 566]) {
+      expect(mon.deprecatedNonNpcIds).toContain(hid)
+      expect(mon.globalReachableNonNpcMissingIds).not.toContain(hid)
+    }
+    expect(mon.deprecatedNonNpcIds).toContain(574)
+    expect(mon.globalReachableNonNpcMissingIds).not.toContain(149)
+    expect(mon.globalReachableNonNpcMissingIds).not.toContain(159)
+    expect(mon.globalReachableNonNpcMissingIds).not.toContain(574)
+    expect(mon.deprecatedNonNpcObservedIds).toEqual([313])
+    expect(mon.deprecatedNpcObservedIds).toEqual([270])
+
+    // 4. Client-only critters (149, 159), unreachable dynamic transforms (467, 551, 553, 566),
+    //    DS1 dwFlags=1 preset (574:worldstoneeffect), and parse-time-remapped NPC statue
+    //    (537:ancientstatue1 -> MonAI 132:AncientStatue) all fail closed.
+    const extraBotDir = makeTempDir('dep-critter-preset-bot-')
+    writeGzippedTrace(extraBotDir, 'critter-preset-check', [
+      { frame: 3, playerAreaId: 1, monsterClassIds: [5, 149, 159, 467, 551, 553, 566, 574, 537] },
+    ])
+    writePlayRecordingManifestAtomic(extraBotDir, {
+      recordings: [
+        {
+          name: 'critter-preset-check',
+          frames: 4,
+          inputs: 0,
+          dllFramesCompared: 1,
+          dllMatchingFrames: 1,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          outcome: 'zero-divergence',
+          group: 'T2-DEP',
+          issue: 2123,
+        },
+      ],
+    })
+    const extraReport = computeParityMetrics({
+      manualDir,
+      botDir: extraBotDir,
+      extractedData: extracted,
+      catalog,
+      dllCoverageOverride: makePassingDllCoverage(),
+    })
+    expect(extraReport.tier2.combined.monsters.globalReachableNonNpcCoveredCount).toBe(1)
+    expect(extraReport.tier2.combined.monsters.deprecatedNonNpcObservedIds).toEqual([
+      149, 159, 467, 551, 553, 566, 574,
+    ])
+    expect(extraReport.tier2.combined.monsters.deprecatedNpcObservedIds).toEqual([537])
+    expect(extraReport.tier2.combined.monsters.monAi.deprecatedObservedIds).toEqual([132])
+    expect(extraReport.tier2.combined.monsters.monAi.reachableMissingIds).not.toContain(132)
+    // 5:zombie1 -> Zombie, 149/159/574 -> Idle, 467 -> SuicideMinion, 551/553 -> PainWorm,
+    // 566 -> BaalTentacle (all 5 shared with live monsters -> reachable=5), while
+    // 537:ancientstatue1 -> 132:AncientStatue is excluded from reachable (coveredCount=6, reachable=5).
+    expect(extraReport.tier2.combined.monsters.monAi.coveredCount).toBe(6)
+    expect(extraReport.tier2.combined.monsters.monAi.reachableCoveredCount).toBe(5)
+
+    const ai = mon.monAi
+    expect(ai.usedDenominator).toBe(144)
+    expect(ai.deprecatedIds).toEqual([...DEPRECATED_MONAI_IDS_113C])
+    expect(ai.deprecatedCount).toBe(8)
+    expect(ai.reachableDenominator).toBe(136)
+    expect(ai.reachableCoveredCount).toBe(2) // Zombie + Npc (excl. QuillMother & GoodNpcRanged)
+    expect(ai.deprecatedObservedIds).toEqual([60, 75])
+    expect(ai.nonNpcUsedDenominator).toBe(134)
+    expect(ai.nonNpcReachableDenominator).toBe(128)
+    expect(ai.nonNpcReachableCoveredCount).toBe(1) // Zombie only
+    expect(ai.nonNpcDeprecatedIds).toEqual([75, 82, 87, 88, 103])
+    expect(ai.nonNpcNpcOnlyAfterExclusionIds).toEqual([32])
+    expect(ai.unreferencedIds).toEqual([0, 46, 83, 143])
+
+    const liveSpReachable = readScenarioUnreachedSpReachableCount()
+    const md = renderCoverageMarkdownSection(report)
+    expect(md).toContain('怪物类 — 全局有效非 NPC（不含废弃）')
+    expect(md).toContain('1 / 532 (0.19%)')
+    expect(md).toContain('2 / 136 (1.47%)')
+    expect(md).toContain('已排除废弃 / 不可达类审计（另列，不计入总百分比）')
+    expect(md).toContain('C. 客户端环境小动物 / 零引用小动物')
+    expect(md).toContain('H. 不可达动态派生变体')
+    expect(md).toContain('I. DS1 `dwFlags=1` 永久禁用预设')
+    expect(md).toContain('kb/monsters/d2game-client-only-critters-113c.md')
+    expect(md).toContain('kb/monsters/d2game-unreachable-dynamic-monsters-467-551-553-566-113c.md')
+    expect(md).toContain('kb/monsters/d2game-unreachable-presets-537-539-574-113c.md')
+    expect(md).toContain('`D1..G`（93 类）')
+    expect(md).toContain('`537..539`')
+    expect(md).toContain('UNIT_OBJECT 476..474')
+    expect(md).not.toContain('废弃 NPC 行（`npc=1`，0 DS1）')
+    expect(md).toContain('#2122/#2123')
+    expect(md).not.toContain('见 #2122/#2123/#2124')
+    expect(md).not.toContain('#2124 C 类 14')
+    expect(md).toContain('#2125')
+    expect(md).toContain(`Tier 3 单人可达未覆盖函数（\`${liveSpReachable.toLocaleString('en-US')}\`）追踪见 #2126`)
+    expect(ai.reachableMissingIds).not.toContain(75)
+    expect(ai.reachableMissingIds).not.toContain(60)
+    expect(ai.reachableMissingIds).not.toContain(132)
+
+    // 5. Dynamic spReachableCount reading from scenario-unreached.json + zero-missing monster & MonAI prose.
+    const tmpUnreached = join(makeTempDir('sp-unreached-'), 'scenario-unreached.json')
+    writeFileSync(tmpUnreached, JSON.stringify({ spReachableCount: 412 }), 'utf8')
+    const zeroMissingReport = {
+      ...report,
+      tier2: {
+        ...report.tier2,
+        combined: {
+          ...report.tier2.combined,
+          monsters: {
+            ...mon,
+            globalReachableNonNpcMissingIds: [],
+            monAi: {
+              ...ai,
+              reachableCoveredCount: 136,
+              reachablePct: 100,
+              reachableMissingIds: [],
+              reachableMissingNames: [],
+            },
+          },
+        },
+      },
+    }
+    const zeroMd = renderCoverageMarkdownSection(zeroMissingReport, {
+      scenarioUnreachedPath: tmpUnreached,
+    })
+    expect(zeroMd).toContain('活跃未覆盖 0（#2122/#2123/#2124 全部闭环）')
+    expect(zeroMd).toContain('活跃未覆盖 0；#2125 已清零')
+    expect(zeroMd).not.toContain('剩余 0 见 #2125')
+    expect(zeroMd).not.toContain('剩余未覆盖：无，追踪见 #2125')
+    expect(zeroMd).toContain('Tier 3 单人可达未覆盖函数（`412`）追踪见 #2126')
+  })
+
+  it('excludes disassembly-proven protocol opcodes cleanly (C2S 0x22, S2C 0x16/0x06/0x7B/0xAF; 0x6A live-covered), caps effective pct at 100%, verifies proofs/probes, and fails closed in checkK7BaselineInvariants', () => {
+    // 1. Group disjointness, subset of raw 82/122 denominators, 0x6A NOT excluded, proofs & probes exist.
+    const c2sRawSet = new Set<number>(FUNCTIONAL_C2S_OPCODES_113C)
+    const s2cRawSet = new Set<number>(REACHABLE_S2C_OPCODES_113C)
+    const mpS2cSet = new Set<number>(MULTIPLAYER_ONLY_S2C_OPCODES_113C)
+    const seenC2s = new Set<number>()
+    for (const grp of EXCLUDED_C2S_OPCODE_GROUPS_113C) {
+      expect(existsSync(resolve(grp.proof)), `missing proof: ${grp.proof}`).toBe(true)
+      if (grp.probeFixture !== undefined) {
+        expect(existsSync(resolve(grp.probeFixture)), `missing probe: ${grp.probeFixture}`).toBe(
+          true,
+        )
+      }
+      for (const op of grp.opcodes) {
+        expect(c2sRawSet.has(op), `C2S 0x${op.toString(16)} must be in raw 82`).toBe(true)
+        expect(seenC2s.has(op), `duplicate excluded C2S 0x${op.toString(16)}`).toBe(false)
+        seenC2s.add(op)
+      }
+    }
+    expect(EXCLUDED_C2S_OPCODES_113C).toEqual([0x22])
+
+    const seenS2c = new Set<number>()
+    let saw0x16Probe = false
+    for (const grp of EXCLUDED_S2C_F3_OPCODE_GROUPS_113C) {
+      expect(existsSync(resolve(grp.proof)), `missing proof: ${grp.proof}`).toBe(true)
+      if (grp.probeFixture !== undefined) {
+        expect(existsSync(resolve(grp.probeFixture)), `missing probe: ${grp.probeFixture}`).toBe(
+          true,
+        )
+        if (grp.opcodes.includes(0x16)) saw0x16Probe = true
+      }
+      for (const op of grp.opcodes) {
+        expect(s2cRawSet.has(op), `S2C 0x${op.toString(16)} must be in raw 122`).toBe(true)
+        expect(mpS2cSet.has(op), `S2C 0x${op.toString(16)} must not overlap MP-only set`).toBe(false)
+        expect(seenS2c.has(op), `duplicate excluded S2C 0x${op.toString(16)}`).toBe(false)
+        seenS2c.add(op)
+      }
+    }
+    expect(saw0x16Probe).toBe(true)
+    expect(EXCLUDED_S2C_F3_OPCODES_113C).toEqual([0x06, 0x16, 0x7b, 0xaf])
+    // S2C 0x6A is live-covered in k9-t2-s2c-0x6a-block-target and MUST NOT be excluded.
+    expect(seenS2c.has(0x6a)).toBe(false)
+    // Raw denominators remain completely untouched.
+    expect(FUNCTIONAL_C2S_OPCODES_113C).toHaveLength(82)
+    expect(REACHABLE_S2C_OPCODES_113C).toHaveLength(122)
+    // Also verify every monster exclusion group proof file exists on disk.
+    for (const grp of DEPRECATED_NON_NPC_MONSTER_GROUPS_113C) {
+      expect(existsSync(resolve(grp.proof)), `missing monster proof: ${grp.proof}`).toBe(true)
+    }
+
+    // 2. Strict set-subtraction cap: even if a synthetic trace contains ALL 82 C2S (incl. 0x22)
+    //    and ALL 122 S2C (incl. 0x06, 0x16, 0x7B, 0xAF), effective ratios cap strictly at 100%,
+    //    and fail-closed checkK7BaselineInvariants flags both C2S 0x22 and S2C 0x16!
+    const toHex = (op: number): string => `${op.toString(16).padStart(2, '0')}00`
+    const makeProtoReport = (c2sOps: readonly number[], s2cOps: readonly number[]) => {
+      const manualDir = makeTempDir('proto-excl-m-')
+      const botDir = makeTempDir('proto-excl-b-')
+      writeGzippedTrace(botDir, 'proto-excl-check', [
+        {
+          frame: 3,
+          playerAreaId: 1,
+          inputs: c2sOps.map((op) => [0, toHex(op)] as const),
+          s2c: s2cOps.map(toHex),
+        },
+      ])
+      writePlayRecordingManifestAtomic(manualDir, { recordings: [] })
+      writePlayRecordingManifestAtomic(botDir, {
+        recordings: [
+          {
+            name: 'proto-excl-check',
+            frames: 4,
+            inputs: c2sOps.length,
+            dllFramesCompared: 1,
+            dllMatchingFrames: 1,
+            dllFirstDivergence: null,
+            dllFirstStateDivergence: null,
+            outcome: 'zero-divergence',
+            group: 'K9-LONG',
+            issue: 2101,
+          },
+        ],
+      })
+      return computeParityMetrics({
+        manualDir,
+        botDir,
+        extractedData: extracted,
+        catalog,
+        dllCoverageOverride: makePassingDllCoverage(),
+      })
+    }
+
+    const fullReport = makeProtoReport(FUNCTIONAL_C2S_OPCODES_113C, REACHABLE_S2C_OPCODES_113C)
+    const fp = fullReport.tier2.combined.protocol
+    expect(fp.c2sFunctionalCoveredCount).toBe(82)
+    expect(fp.c2sFunctionalDenominator).toBe(82)
+    expect(fp.c2sExcludedOpcodes).toEqual([0x22])
+    expect(fp.c2sExcludedObservedOpcodes).toEqual([0x22])
+    expect(fp.c2sEffectiveCoveredCount).toBe(81)
+    expect(fp.c2sEffectiveDenominator).toBe(81)
+    expect(fp.c2sEffectivePct).toBe(100)
+    expect(fp.c2sEffectiveMissingOpcodes).toEqual([])
+    expect(fp.c2sSinglePlayerEffectiveCoveredCount).toBe(79)
+    expect(fp.c2sSinglePlayerEffectiveDenominator).toBe(79)
+    expect(fp.c2sSinglePlayerEffectivePct).toBe(100)
+    expect(fp.c2sSinglePlayerEffectiveMissingOpcodes).toEqual([])
+
+    expect(fp.s2cReachableCoveredCount).toBe(122)
+    expect(fp.s2cReachableDenominator).toBe(122)
+    expect(fp.s2cSinglePlayerDenominator).toBe(114)
+    expect(fp.s2cExcludedF3Opcodes).toEqual([0x06, 0x16, 0x7b, 0xaf])
+    expect(fp.s2cExcludedF3ObservedOpcodes).toEqual([0x06, 0x16, 0x7b, 0xaf])
+    expect(fp.s2cStrictlyUnreachableObservedOpcodes).toEqual([0x16])
+    expect(fp.s2cEffectiveF3CoveredCount).toBe(118)
+    expect(fp.s2cEffectiveF3Denominator).toBe(118)
+    expect(fp.s2cEffectiveF3Pct).toBe(100)
+    expect(fp.s2cEffectiveF3MissingOpcodes).toEqual([])
+    expect(fp.s2cSinglePlayerEffectiveF3CoveredCount).toBe(110)
+    expect(fp.s2cSinglePlayerEffectiveF3Denominator).toBe(110)
+    expect(fp.s2cSinglePlayerEffectiveF3Pct).toBe(100)
+    expect(fp.s2cSinglePlayerEffectiveF3MissingOpcodes).toEqual([])
+
+    const fullViol = checkK7BaselineInvariants(fullReport, {
+      manualManifest: { recordings: [] },
+      botManifest: { recordings: [] },
+      botBaselineCellIds: [],
+    }).violations
+    expect(fullViol.some((v) => v.includes('Excluded functional C2S') && v.includes('0x22'))).toBe(
+      true,
+    )
+    expect(
+      fullViol.some(
+        (v) => v.includes('Excluded strictly-unreachable/special-config S2C') && v.includes('0x16'),
+      ),
+    ).toBe(true)
+
+    // 3. Clean SP-complete synthetic trace (81 C2S, 116 S2C missing only MP-only 0x10/0x5C + 4 excl):
+    //    no protocol fail-closed violations, exact effective & raw markdown rendering.
+    const cleanC2s = FUNCTIONAL_C2S_OPCODES_113C.filter((op) => op !== 0x22)
+    const cleanS2c = REACHABLE_S2C_OPCODES_113C.filter(
+      (op) => !seenS2c.has(op) && op !== 0x10 && op !== 0x5c,
+    )
+    const cleanReport = makeProtoReport(cleanC2s, cleanS2c)
+    const cp = cleanReport.tier2.combined.protocol
+    expect(cp.c2sExcludedObservedOpcodes).toEqual([])
+    expect(cp.s2cExcludedF3ObservedOpcodes).toEqual([])
+    expect(cp.s2cStrictlyUnreachableObservedOpcodes).toEqual([])
+    expect(cp.c2sEffectiveCoveredCount).toBe(81)
+    expect(cp.c2sEffectivePct).toBe(100)
+    expect(cp.c2sSinglePlayerEffectiveCoveredCount).toBe(79)
+    expect(cp.c2sSinglePlayerEffectivePct).toBe(100)
+    expect(cp.s2cEffectiveF3CoveredCount).toBe(116)
+    expect(cp.s2cEffectiveF3Denominator).toBe(118)
+    expect(cp.s2cEffectiveF3Pct).toBe(98.31)
+    expect(cp.s2cEffectiveF3MissingOpcodes).toEqual([0x10, 0x5c])
+    expect(cp.s2cSinglePlayerEffectiveF3CoveredCount).toBe(110)
+    expect(cp.s2cSinglePlayerEffectiveF3Denominator).toBe(110)
+    expect(cp.s2cSinglePlayerEffectiveF3Pct).toBe(100)
+    expect(cp.s2cSinglePlayerEffectiveF3MissingOpcodes).toEqual([])
+
+    const cleanViol = checkK7BaselineInvariants(cleanReport, {
+      manualManifest: { recordings: [] },
+      botManifest: { recordings: [] },
+      botBaselineCellIds: [],
+    }).violations
+    expect(cleanViol.some((v) => v.includes('Excluded functional C2S'))).toBe(false)
+    expect(cleanViol.some((v) => v.includes('Excluded strictly-unreachable/special-config'))).toBe(
+      false,
+    )
+
+    // 4. Out-of-window opcodes (0x06/0x7B/0xAF) alone never inflate effective and do not trigger
+    //    strictly-unreachable/special-config violation; C2S 0x22 & S2C 0x16 individually fail closed.
+    const oowReport = makeProtoReport([0x01], [0x06, 0x7b, 0xaf])
+    expect(oowReport.tier2.combined.protocol.s2cEffectiveF3CoveredCount).toBe(0)
+    expect(oowReport.tier2.combined.protocol.s2cExcludedF3ObservedOpcodes).toEqual([0x06, 0x7b, 0xaf])
+    expect(oowReport.tier2.combined.protocol.s2cStrictlyUnreachableObservedOpcodes).toEqual([])
+
+    // 5. Rendered markdown shows effective 81/81, 110/110, 116/118, preserves raw 81/82, 110/114,
+    //    116/122, and includes the dedicated excluded-protocol-opcodes audit table + 0x16 probe.
+    const md = renderCoverageMarkdownSection(cleanReport)
+    expect(md).toContain('81 / 81 (100.00%)')
+    expect(md).toContain('79 / 79 (100.00%)')
+    expect(md).toContain('81 / 82 (98.78%)')
+    expect(md).toContain('110 / 110 (100.00%)')
+    expect(md).toContain('110 / 114 (96.49%)')
+    expect(md).toContain('116 / 118 (98.31%)')
+    expect(md).toContain('116 / 122 (95.08%)')
+    expect(md).toContain('已排除 / 分类协议操作码审计')
+    expect(md).toContain('kb/network/d2game-unreachable-and-oow-protocol-opcodes-113c.md')
+    expect(md).toContain('tests/fixtures/oracle/play/probes/playerpos-town-walk.dll-trace.ndjson.gz')
+    expect(md).toContain('0x10, 0x5C')
   })
 })

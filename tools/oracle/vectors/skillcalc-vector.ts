@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
-import { DATATBLS_GetSkillsTxtRecordInline113c } from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { imul32 } from '../../../src/d2kern-113c/common/int-math.ts'
+import { DATATBLS_GetSkillsTxtRecordInline113c } from '../../../src/server/common/inline-helpers.ts'
+import { imul32 } from '../../../src/server/common/int-math.ts'
 import {
   SKILLS_AllocSkillList113c,
   SKILLS_EvaluateManaCost256ths113c,
@@ -20,7 +20,7 @@ import {
   SKILLS_GetSkillToHitBonus113c,
   SKILLS_GetUnitSkillBonusBySkillId113c,
   SKILLS_SetSkillLevelOnUnit113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/skills.ts'
 import {
   STATES_ToggleGfxStateFlag113c,
   STATLIST_AllocList113c,
@@ -28,10 +28,10 @@ import {
   STATLIST_MergeStatLists113c,
   STATLIST_SetStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c.ts'
-import { D2UnitStrc_SIZE } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { type Memory113c, SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/statlist.ts'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c.ts'
+import { D2UnitStrc_SIZE } from '../../../src/server/mem/layout.generated.ts'
+import { type Memory113c, SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   D2TV_KIND_SKILLCALC,
   parseVectorHeader,

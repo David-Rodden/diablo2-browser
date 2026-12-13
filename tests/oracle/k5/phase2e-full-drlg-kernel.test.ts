@@ -17,26 +17,26 @@ import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { COLLISION_CheckMaskWithPattern1_113c } from '../../../src/d2kern-113c/common/collision.ts'
+import { COLLISION_CheckMaskWithPattern1_113c } from '../../../src/server/common/collision.ts'
 import {
   DUNGEON_GetAdjacentRoomsListFromRoom113c,
   DUNGEON_GetLevelIdFromRoom113c,
-} from '../../../src/d2kern-113c/common/dungeon.ts'
-import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/dungeon.ts'
+import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/server/common/inline-helpers.ts'
 import {
   UNITS_GetRoom113c,
   UNITS_GetX113c,
   UNITS_GetY113c,
-} from '../../../src/d2kern-113c/common/unit.ts'
-import { SUNIT_GetServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import { OBJECTS_DispatchPresetObjectSpawner_6FC4E830_113c } from '../../../src/d2kern-113c/game/k2-w3b2-113c.ts'
-import { OBJECTS_SpawnChestClusterInRoom_6FC52DF0_113c } from '../../../src/d2kern-113c/game/k2-w4b1-113c.ts'
-import { hydrateD2GameQuestDescriptorData113c } from '../../../src/d2kern-113c/game/quests-join-113c.ts'
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { D2ActiveRoomStrc, D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import type { DrlgBundleData113c } from '../../../src/d2kern-113c/tables/drlg-datatbls-113c.ts'
-import { isWaypointObjectClassIdInMem113c } from '../../../src/d2kern-113c/tables/phase2d-datatbls-113c.ts'
+} from '../../../src/server/common/unit.ts'
+import { SUNIT_GetServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { OBJECTS_DispatchPresetObjectSpawner_6FC4E830_113c } from '../../../src/server/game/k2-w3b2-113c.ts'
+import { OBJECTS_SpawnChestClusterInRoom_6FC52DF0_113c } from '../../../src/server/game/k2-w4b1-113c.ts'
+import { hydrateD2GameQuestDescriptorData113c } from '../../../src/server/game/quests-join-113c.ts'
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts'
+import { D2ActiveRoomStrc, D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts'
+import type { DrlgBundleData113c } from '../../../src/server/tables/drlg-datatbls-113c.ts'
+import { isWaypointObjectClassIdInMem113c } from '../../../src/server/tables/phase2d-datatbls-113c.ts'
 import {
   createDefaultWaypointData,
   getDefault113cItemDataTables,
@@ -49,8 +49,8 @@ import {
   D2gsKernelBridge113c,
   LocalKernelD2gsAdapter113c,
   WAYPOINT_AREA_IDS_113C,
-} from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { replayD2CapText } from '../../../tools/netproto-replay.ts'
 import {

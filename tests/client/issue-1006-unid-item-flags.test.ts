@@ -88,7 +88,7 @@ function makeUnidRareBoots(id = ITEM_ID): ItemData {
 function encode0x3E(itemId: number, stat: number, value: number): Uint8Array {
   const w = new BitWriter()
   w.writeBit(0).writeBits(itemId, 8) // 8-bit id
-  w.writeBit(0) // flag
+  w.writeBit(1) // flag=1 required for D2Common.#10887 write (D2Client.dll 0x6fb35a23)
   w.writeBits(stat, 9)
   w.writeBit(0).writeBits(value, 8) // 8-bit value
   w.writeBit(0).writeBits(0, 8) // 8-bit param

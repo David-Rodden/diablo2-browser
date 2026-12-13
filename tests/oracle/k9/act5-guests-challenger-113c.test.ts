@@ -29,7 +29,7 @@
  *    truncation chain, and `UpdateTileData` 10-case `curType 8|9` border-coordinate matrix.
  * 7. RC4 (`D2Game:0x6FC41880` / `0x6FC8FE97`): single LCG step on Spectral Hit directional
  *    (`0x6FCC28F0`) and lob (`0x6FCC1880`) missiles, 0 steps on normal monster & player missiles,
- *    and sole call-site source invariant across `src/d2kern-113c/`.
+ *    and sole call-site source invariant across `src/server/`.
  * 8. In-memory tamper sensitivity on a committed `k9-a5nmh-*` recording (`t0` x+1, injected `s2c`,
  *    and dropped `s2cPost`).
  */
@@ -42,36 +42,36 @@ import { beforeAll, describe, expect, it } from 'vitest'
 
 import { mountNodeArchives } from '../../../src/baker/mpq-archive-source.ts'
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { MONSTER_CheckMonTypeFlag0x20_113c } from '../../../src/d2kern-113c/common/drlg/drlg-ver.ts'
+import { MONSTER_CheckMonTypeFlag0x20_113c } from '../../../src/server/common/drlg/drlg-ver.ts'
 import {
   DRLGROOMTILE_AddLinkedWarpTileData113c,
   DRLGROOMTILE_FindPresetRoomTile113c,
   DRLGROOMTILE_UpdateTileData113c,
-} from '../../../src/d2kern-113c/common/drlg/room-tile.ts'
+} from '../../../src/server/common/drlg/room-tile.ts'
 import {
   STATES_CheckState113c,
   STATES_ToggleState113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   SUNITDMG_ApplyDamage113c,
   SUNITDMG_ApplyResistancesAndAbsorb113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
 import {
   SKILLS_CreateDirectionalProjectileWithToHitAndAmmo_6FCC28F0_113c,
   SKILLS_CreateProjectileAtOffsetWithAmmoCheck_6FCC1880_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b2-113c.ts'
-import { getOrHydrateSliceWorld113c } from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
-import { D2DamageStrc, D2DamageStrc_SIZE } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { MONSTERS_IsDemonOrUndead113c } from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
+} from '../../../src/server/game/k2-w6b2-113c.ts'
+import { getOrHydrateSliceWorld113c } from '../../../src/server/game/replay-kernel-113c.ts'
+import { D2DamageStrc, D2DamageStrc_SIZE } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { MONSTERS_IsDemonOrUndead113c } from '../../../src/server/tables/datatbls-113c.ts'
 import {
   LocalKernelD2gsAdapter113c,
   parsePlayRecordingBundle113c,
   replayPlayRecording113c,
-} from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { validateActCatalog } from '../../../tools/oracle/act-catalog-schema.ts'
 import {
@@ -1092,7 +1092,7 @@ describe('[#2105] Gate 2 Challenger adversarial regressions (Act 5 NM/Hell guest
     }
   })
 
-  it('RC4 (D2Game:0x6FC41880 / 0x6FC8FE97): Spectral Hit directional & lob missiles step tSeed exactly once, normal/player step 0 times, and 0x6FC8F930 is the sole caller in src/d2kern-113c', () => {
+  it('RC4 (D2Game:0x6FC41880 / 0x6FC8FE97): Spectral Hit directional & lob missiles step tSeed exactly once, normal/player step 0 times, and 0x6FC8F930 is the sole caller in src/server', () => {
     const specMon = makeMon(0, 4506)
     const pMd = m.u32((specMon + 0x14) >>> 0) >>> 0
     m.setU8((pMd + 0x16) >>> 0, (m.u8((pMd + 0x16) >>> 0) | 0x08) & 0xff)
@@ -1182,7 +1182,7 @@ describe('[#2105] Gate 2 Challenger adversarial regressions (Act 5 NM/Hell guest
 
     // Structural parity with D2Game.dll (sole xref to 0x6FC41880 is 0x6FC8FE97).
     const callSites: string[] = []
-    for (const file of collectTsFiles(resolve(REPO_ROOT, 'src/d2kern-113c'))) {
+    for (const file of collectTsFiles(resolve(REPO_ROOT, 'src/server'))) {
       const text = readFileSync(file, 'utf8')
       if (!text.includes('MONUMOD_DispatchOnKillEvent5_113c(')) continue
       const lines = text.split('\n')
@@ -1194,7 +1194,7 @@ describe('[#2105] Gate 2 Challenger adversarial regressions (Act 5 NM/Hell guest
       }
     }
     expect(callSites).toHaveLength(1)
-    expect(callSites[0]!.startsWith('src/d2kern-113c/game/k2-gap-melee-dot-113c.ts:')).toBe(true)
+    expect(callSites[0]!.startsWith('src/server/game/k2-gap-melee-dot-113c.ts:')).toBe(true)
   })
 
   it('catches in-memory trace tampers (t0 coord shift, injected s2c, dropped s2cPost) on committed k9-a5nmh-hell-foothills-s2', async () => {

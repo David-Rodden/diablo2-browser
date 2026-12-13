@@ -105,8 +105,8 @@ def render_ported_row(manifest: dict) -> str:
     )
     if not ported:
         return (
-            "| — | — | `src/d2kern-113c/` (0 remaining) | "
-            "**ported** (`0` closure functions remaining in `src/d2kern-113c/`; `100.00%` function-level `diff-verified` in `manifest-113c.json`) |"
+            "| — | — | `src/server/` (0 remaining) | "
+            "**ported** (`0` closure functions remaining in `src/server/`; `100.00%` function-level `diff-verified` in `manifest-113c.json`) |"
         )
     vas = []
     cur_mod = None
@@ -122,7 +122,7 @@ def render_ported_row(manifest: dict) -> str:
         by_file.setdefault(f["kernFile"], []).append(f"`{f['tsSymbol']}`")
     ts_groups = [f"{', '.join(syms)} `{kf}`" for kf, syms in by_file.items()]
     status = (
-        f"**ported** ({_fmt(len(ported))} closure functions implemented in `src/d2kern-113c/`, not yet "
+        f"**ported** ({_fmt(len(ported))} closure functions implemented in `src/server/`, not yet "
         f"function-level diff-verified against the real DLL; per-function evidence in `manifest-113c.json`)"
     )
     cells = [", ".join(vas), ", ".join(names), ", ".join(ts_groups), status]
@@ -137,8 +137,8 @@ def rewrite_function_map(text: str, manifest: dict) -> str:
     if len(rows) != 1:
         raise ValueError(f"function-map.md: expected exactly 1 '| **ported** (' table row, found {len(rows)}")
     row = render_ported_row(manifest)
-    if "src/d2kern-113c/" not in row.split(" | ")[2]:
-        raise ValueError("ported row TS cell must reference src/d2kern-113c/ (legacy-ref parser skip rule)")
+    if "src/server/" not in row.split(" | ")[2]:
+        raise ValueError("ported row TS cell must reference src/server/ (legacy-ref parser skip rule)")
     spans = sorted(
         [(sums[0].start(), sums[0].end(), render_summary(manifest)), (rows[0].start(), rows[0].end(), row)],
         key=lambda t: t[0],
@@ -501,7 +501,7 @@ def check_private_standins_and_callees(
 
 
 def check_duplicate_manifest_tssymbols(repo_root: str, manifest: dict) -> list:
-    """Enforces single-definition rule for manifest-bound tsSymbols in src/d2kern-113c/** against monotonic allowlist."""
+    """Enforces single-definition rule for manifest-bound tsSymbols in src/server/** against monotonic allowlist."""
     allow_path = os.path.join(repo_root, DUP_TSSYMBOL_ALLOWLIST_REL)
     if not os.path.isfile(allow_path):
         return [f"missing {DUP_TSSYMBOL_ALLOWLIST_REL}"]
@@ -519,7 +519,7 @@ def check_duplicate_manifest_tssymbols(repo_root: str, manifest: dict) -> list:
 
     bound = {fn["tsSymbol"] for fn in manifest.get("functions", []) if fn.get("tsSymbol")}
     defs = {}
-    kern_dir = os.path.join(repo_root, "src", "d2kern-113c")
+    kern_dir = os.path.join(repo_root, "src", "server")
     for r, _, files in os.walk(kern_dir):
         for fn_name in sorted(files):
             if not fn_name.endswith(".ts"):
@@ -734,7 +734,7 @@ def self_test() -> int:
             "va": va,
             "status": status,
             "name": name,
-            "kernFile": "src/d2kern-113c/x.ts",
+            "kernFile": "src/server/x.ts",
             "tsSymbol": name + "113c",
             "callees": callees or [],
         }
@@ -791,11 +791,11 @@ def self_test() -> int:
         ]
     }
     syn_bindings = [
-        {"module": "D2Common", "va": "0x6FD50010", "name": "CallerFn", "status": "diff-verified", "kernFile": "src/d2kern-113c/x.ts"},
-        {"module": "D2Common", "va": "0x6FD50030", "name": "IndirectFn", "status": "diff-verified", "kernFile": "src/d2kern-113c/x.ts"},
+        {"module": "D2Common", "va": "0x6FD50010", "name": "CallerFn", "status": "diff-verified", "kernFile": "src/server/x.ts"},
+        {"module": "D2Common", "va": "0x6FD50030", "name": "IndirectFn", "status": "diff-verified", "kernFile": "src/server/x.ts"},
     ]
     syn_sources = {
-        "src/d2kern-113c/x.ts": (
+        "src/server/x.ts": (
             "/** Helper for 0x6FD50020 */\n"
             "function fakeHelper113c() { return 0; }\n"
             "export function CallerFn113c() { const p = 0x6fd50020; return p ? fakeHelper113c() : 0; }\n"
@@ -809,7 +809,7 @@ def self_test() -> int:
                                         "readyInternalComposite": 200}},
            "functions": [fn("D2Common", "0x6FD00020", "ported", "B|B"), fn("D2Common", "0x6FD00010", "diff-verified", "A_A")]}
     row = render_ported_row(man)
-    _check(row.startswith("| D2Common `0x6FD00020` | `B\\|B` | `B\\|B113c` `src/d2kern-113c/x.ts` | **ported** (`1` "), row)
+    _check(row.startswith("| D2Common `0x6FD00020` | `B\\|B` | `B\\|B113c` `src/server/x.ts` | **ported** (`1` "), row)
     doc = ("> x: **`89` `diff-verified` (`1.85%`) + `40` `ported` (`0.83%`) =\n> `129` implemented closure functions** "
            "(`4,681` `unported`, **`1,190` unblocked `ready`** = `667`\n> `readyPureLeaf` + `355` `readyHostImport` + "
            "`168` `readyInternalComposite`). tail\n\n| a | b | c | **ported** (`40` closure functions old) |\n")
@@ -826,7 +826,7 @@ def self_test() -> int:
         "functions": [fn("D2Common", "0x6FD00010", "diff-verified", "A_A")],
     }
     row_zero = render_ported_row(man_zero)
-    _check("src/d2kern-113c/" in row_zero.split(" | ")[2], row_zero)
+    _check("src/server/" in row_zero.split(" | ")[2], row_zero)
     _check("| **ported** (`0` closure functions" in row_zero, row_zero)
     new_zero = rewrite_function_map(new, man_zero)
     _check("**`4,810` `diff-verified` (`100.00%`) + `0` `ported` (`0.00%`)" in new_zero, new_zero)

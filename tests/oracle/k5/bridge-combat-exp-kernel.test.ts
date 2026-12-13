@@ -12,27 +12,27 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { OnlineSession } from '../../../src/client/session/online-session.ts'
 import { D2Rng } from '../../../src/common/rng/d2-rng.ts'
-import { hasLoadedU32_113c } from '../../../src/d2kern-113c/common/fog-linker-113c.ts'
-import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/common/inline-helpers.ts'
+import { hasLoadedU32_113c } from '../../../src/server/common/fog-linker-113c.ts'
+import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/server/common/inline-helpers.ts'
 import {
   STATES_CheckState113c,
   STATES_ToggleState113c,
   STATLIST_GetUnitBaseStat113c,
   STATLIST_GetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   UNITS_GetX113c,
   UNITS_GetY113c,
-} from '../../../src/d2kern-113c/common/unit.ts'
-import { GAME_StepClientJoinStatesAndTimeouts113c } from '../../../src/d2kern-113c/game/boot-init-gap-a-113c.ts'
-import { MONSTER_Event7_MonUModEvent2_113c } from '../../../src/d2kern-113c/game/k2-items-tc-w1-113c.ts'
-import { SUNITDMG_ApplyResistancesAndAbsorb113c } from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
-import { UNITS_ChangeAnimMode113c } from '../../../src/d2kern-113c/game/monster-events.ts'
-import { MONSTER_GetDifficultyAndPlayerBonus113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/common/unit.ts'
+import { GAME_StepClientJoinStatesAndTimeouts113c } from '../../../src/server/game/boot-init-gap-a-113c.ts'
+import { MONSTER_Event7_MonUModEvent2_113c } from '../../../src/server/game/k2-items-tc-w1-113c.ts'
+import { SUNITDMG_ApplyResistancesAndAbsorb113c } from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { UNITS_ChangeAnimMode113c } from '../../../src/server/game/monster-events.ts'
+import { MONSTER_GetDifficultyAndPlayerBonus113c } from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   stepFallenSliceFrame113c,
   type FallenSliceWorld113c,
-} from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
+} from '../../../src/server/game/replay-kernel-113c.ts'
 import {
   D2CorpseStrc,
   D2DamageStrc,
@@ -40,10 +40,10 @@ import {
   D2GameStrc,
   D2InventoryStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { hydrateD2GameMonsterTablesIntoMemory113c } from '../../../src/d2kern-113c/tables/monster-datatbls-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { hydrateD2GameMonsterTablesIntoMemory113c } from '../../../src/server/tables/monster-datatbls-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 import {
   encodeC2sGameLogon,
   type ItemData,
@@ -53,14 +53,14 @@ import {
   D2gsKernelBridge113c,
   type D2gsBridgeClientHandle113c,
   type UncompressedS2CPacketRecord113c,
-} from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
-import { LocalKernelD2gsAdapter113c } from '../../../src/server/net/local-kernel-d2gs-adapter-113c.ts'
+} from '../../../src/server-host/d2gs-kernel-bridge-113c.ts'
+import { LocalKernelD2gsAdapter113c } from '../../../src/server-host/local-kernel-d2gs-adapter-113c.ts'
 import {
   getServerItemDataTables,
   readD2sSave113c,
   writeD2sSave113c,
   type D2sItemInput,
-} from '../../../src/server/index.ts'
+} from '../../../src/server-host/index.ts'
 
 const STAT_STRENGTH = 0
 const STAT_STATPTS = 4

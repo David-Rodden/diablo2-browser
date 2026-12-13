@@ -125,7 +125,7 @@ const ZONES: readonly {
     navTitle: '15 个闭合 D2Game 子系统',
     navSub: '实机反汇编 ↔ TS 源码',
     headerTitle: 'Zone 2 · 15 Closed K3 D2Game.dll Subsystems (AI_Hireable / SummonPet / NecroPet / Shouts)',
-    headerSub: '点击任意 VA 实时拉取原版 1.13c PE32 Intel 反汇编与 src/d2kern-113c/game/ 同构 TypeScript 源码。',
+    headerSub: '点击任意 VA 实时拉取原版 1.13c PE32 Intel 反汇编与 src/server/game/ 同构 TypeScript 源码。',
   },
   {
     id: 'coverage',

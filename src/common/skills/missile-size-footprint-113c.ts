@@ -1,6 +1,6 @@
 /**
- * 1.13c D2Common missile `Size` footprint collision shared by the server and the client (moved from
- * src/server/engine/missile-engine.ts, Issue #1502). Coordinates are in `subtilePx` units per sub-tile.
+ * 1.13c D2Common missile `Size` footprint collision helper (originally extracted in Issue #1502;
+ * pure 1.13c server kernel lives in `src/server/`). Coordinates are in `subtilePx` units per sub-tile.
  */
 
 /**

@@ -10,8 +10,8 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { ITEMS_CheckIfImbueable113c } from '../../../src/d2kern-113c/common/items.ts'
-import { D2InventoryStrc, D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+import { ITEMS_CheckIfImbueable113c } from '../../../src/server/common/items.ts'
+import { D2InventoryStrc, D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
 import {
   ITEM_FLAG_ETHEREAL,
   ITEM_FLAG_PERSONALIZED,
@@ -22,8 +22,8 @@ import {
   writeD2sChecksum,
   writeD2sSave113c,
 } from '../../../src/netproto/index.ts'
-import { LocalKernelD2gsAdapter113c } from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+import { LocalKernelD2gsAdapter113c } from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import {
   assertSaveMatchesSpecPostWriteback,

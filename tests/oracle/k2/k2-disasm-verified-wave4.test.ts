@@ -2,10 +2,10 @@
  * Diablo II v1.13c `D2Game.dll` Binary Disassembly Verification Suite (Wave 4: +164 VAs).
  *
  * Audits and verifies 164 `D2Game.dll` (`0x6FC20000`) closure functions across:
- * - `k2w5-b2` (`src/d2kern-113c/game/k2-w5b2-113c.ts`, 41 functions)
- * - `k2w4-b2` (`src/d2kern-113c/game/k2-w4b2-113c.ts`, 41 functions)
- * - `k2w2-b8` (`src/d2kern-113c/game/k2-w2b8-113c.ts`, 41 functions)
- * - `k2w2-b4` (`src/d2kern-113c/game/k2-w2b4-113c.ts`, 41 functions)
+ * - `k2w5-b2` (`src/server/game/k2-w5b2-113c.ts`, 41 functions)
+ * - `k2w4-b2` (`src/server/game/k2-w4b2-113c.ts`, 41 functions)
+ * - `k2w2-b8` (`src/server/game/k2-w2b8-113c.ts`, 41 functions)
+ * - `k2w2-b4` (`src/server/game/k2-w2b4-113c.ts`, 41 functions)
  *
  * Enforces:
  * 1. Exact PE32 `.text` machine-code leading/trailing opcode & size verification in `D2Game.dll`.
@@ -27,22 +27,22 @@ import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
   DATATABLES_OFF_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   INVENTORY_AllocInventory113c,
   INVENTORY_LinkItemToInventoryList113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   DRLGWARP_TestRoomTileBit113c,
   ITEMS_SetBodyLocation113c,
   ITEMS_SetInvPage113c,
   ITEMS_SetItemQuality113c,
-} from '../../../src/d2kern-113c/common/items.ts'
-import { PATH_SetTargetUnit113c } from '../../../src/d2kern-113c/common/path.ts'
+} from '../../../src/server/common/items.ts'
+import { PATH_SetTargetUnit113c } from '../../../src/server/common/path.ts'
 import {
   QUESTRECORD_AllocRecord113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
+} from '../../../src/server/common/quest-record.ts'
 import {
   STATES_CheckState113c,
   STATES_ToggleGfxStateFlag113c,
@@ -51,9 +51,9 @@ import {
   STATLIST_SetStat113c,
   STATLIST_SetState113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import { QUESTS_GuidListAdd113c } from '../../../src/d2kern-113c/game/k2-items-tc-w1-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { QUESTS_GuidListAdd113c } from '../../../src/server/game/k2-items-tc-w1-113c.ts'
 import {
   CLIENT_RemoveClientFromAdjacentRooms_6FCBD550_113c,
   EVENT_DestroyTimerQueue_6FCAE4D0_113c,
@@ -96,7 +96,7 @@ import {
   SUNITPROXY_GetPlayerNodeItemInNpcSlot_6FCAFAA0_113c,
   VECTOR_NormalizePerpendicularToMaxSq3_6FCBE450_113c,
   VECTOR_ScaleUpBelowSq4AndSq16_6FCBE490_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b4-113c.ts'
+} from '../../../src/server/game/k2-w2b4-113c.ts'
 import {
   ACT3Q2_Callback14_RemovePlayerGuid_6FD03B30_113c,
   ACT3Q2_InitGidbinnAltarObject_6FD04120_113c,
@@ -141,7 +141,7 @@ import {
   SUNIT_GetValidatedPathTargetUnit_6FD00BD0_113c,
   SUNIT_SetPlayerClientPtr_6FD00040_113c,
   SUNITDMG_AddManaToUnitClamped_6FCFAE70_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b8-113c.ts'
+} from '../../../src/server/game/k2-w2b8-113c.ts'
 import {
   ACT1Q2_SendAlert02IfQuest02Active_6FC82C00_113c,
   ACT1Q3_SendAlert03IfQuest03Active_6FC82AE0_113c,
@@ -184,7 +184,7 @@ import {
   QUESTS_SpawnQuestMonsterWithRetryRings_6FC561E0_113c,
   SKILLS_ApplySecondaryAuraAndSpawnChargedMissile_6FC663A0_113c,
   SKILLS_SrvDo_CorpseRing16SubMissiles_6FC70190_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b2-113c.ts'
+} from '../../../src/server/game/k2-w4b2-113c.ts'
 import {
   ACT1Q1_PropagateQuestStateToPartyCallback_6FC85200_113c,
   ACT1Q2_PropagateQuestStateToPartyCallback_6FC84FE0_113c,
@@ -227,17 +227,17 @@ import {
   SKILLS_SrvDo_SpawnLeapOrChargeProjectile_6FCB94C0_113c,
   SKILLS_SrvSt_ApplyChargedMissileSelfAura_6FCB20C0_113c,
   SUNIT_SendHoverMsgOrClearPacketToClient_6FC9ACB0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b2-113c.ts'
+} from '../../../src/server/game/k2-w5b2-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   initD2GameGlobalsInMem113c,
   SUNIT_SetMonsterAlignmentState113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   EVENT_GetNextEventFrame113c,
   EVENT_InitTimerQueue113c,
   EVENT_SetEventFull113c,
-} from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/timer-wheel.ts'
 import {
   D2ActiveRoomStrc,
   D2ActiveRoomStrc_SIZE,
@@ -268,10 +268,10 @@ import {
   D2StatListExStrc_SIZE,
   D2StatListStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { type Memory113c, SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/d2kern-113c/tables/item-tbls-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { type Memory113c, SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/server/tables/item-tbls-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 import type { Manifest } from '../../../tools/oracle/callgraph/status.ts'
 
 const __filename = fileURLToPath(import.meta.url)

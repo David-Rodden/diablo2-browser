@@ -20,7 +20,7 @@
     {
       "va": "0x6FC22090",
       "name": "STORM_TSHashTableInsertOrCreateNode_6FC22090",
-      "kernFile": "src/d2kern-113c/game/k2-w7b1-113c.ts",
+      "kernFile": "src/server/game/k2-w7b1-113c.ts",
       "tsSymbol": "STORM_TSHashTableInsertOrCreateNode_6FC22090_113c",
       "bindingShard": "k2w7-b1.json",
       "indirectSites": [
@@ -35,7 +35,7 @@
     {
       "va": "0x6FC3BF60",
       "name": "AI_Think_CainAndAnyaPrisonPortal_6FC3BF60",
-      "kernFile": "src/d2kern-113c/game/k2-w7b1-113c.ts",
+      "kernFile": "src/server/game/k2-w7b1-113c.ts",
       "tsSymbol": "AI_Think_CainAndAnyaPrisonPortal_6FC3BF60_113c",
       "bindingShard": "k2w7-b1.json",
       "indirectSites": [
@@ -74,7 +74,7 @@
     {
       "va": "0x6FC41490",
       "name": "AIGENERAL_ForEachPackMember_6FC41490",
-      "kernFile": "src/d2kern-113c/game/k2-laneI-0x6fc3-w1-113c.ts",
+      "kernFile": "src/server/game/k2-laneI-0x6fc3-w1-113c.ts",
       "tsSymbol": "AIGENERAL_ForEachPackMember_6FC41490_113c",
       "bindingShard": "k2w1-laneI-0x6fc3.json",
       "indirectSites": [
@@ -89,7 +89,7 @@
     {
       "va": "0x6FC41840",
       "name": "MONUMOD_ApplyToMinionCallback",
-      "kernFile": "src/d2kern-113c/game/k2-items-tc-w1-113c.ts",
+      "kernFile": "src/server/game/k2-items-tc-w1-113c.ts",
       "tsSymbol": "MONUMOD_ApplyToMinionCallback113c",
       "bindingShard": "k2w1-laneA-items-tc.json",
       "indirectSites": [
@@ -128,7 +128,7 @@
     {
       "va": "0x6FC432B0",
       "name": "MONUMOD_AssignSpecificUModAndInit_6FC432B0",
-      "kernFile": "src/d2kern-113c/game/k2-w2b1-113c.ts",
+      "kernFile": "src/server/game/k2-w2b1-113c.ts",
       "tsSymbol": "MONUMOD_AssignSpecificUModAndInit_6FC432B0_113c",
       "bindingShard": "k2w2-b1.json",
       "indirectSites": [
@@ -167,7 +167,7 @@
     {
       "va": "0x6FC446D0",
       "name": "MONUMOD_SpawnSuperUniqueOrBoss_6FC446D0",
-      "kernFile": "src/d2kern-113c/game/k2-w3b2-113c.ts",
+      "kernFile": "src/server/game/k2-w3b2-113c.ts",
       "tsSymbol": "MONUMOD_SpawnSuperUniqueOrBoss_6FC446D0_113c",
       "bindingShard": "k2w3-b2.json",
       "indirectSites": [
@@ -220,7 +220,7 @@
     {
       "va": "0x6FC4E830",
       "name": "OBJECTS_DispatchPresetObjectSpawner_6FC4E830",
-      "kernFile": "src/d2kern-113c/game/k2-w3b2-113c.ts",
+      "kernFile": "src/server/game/k2-w3b2-113c.ts",
       "tsSymbol": "OBJECTS_DispatchPresetObjectSpawner_6FC4E830_113c",
       "bindingShard": "k2w3-b2.json",
       "indirectSites": [
@@ -244,7 +244,7 @@
     {
       "va": "0x6FC517F0",
       "name": "OBJECTS_SpawnWallAlignedObjectWithCallback_6FC517F0",
-      "kernFile": "src/d2kern-113c/game/k2-w3b2-113c.ts",
+      "kernFile": "src/server/game/k2-w3b2-113c.ts",
       "tsSymbol": "OBJECTS_SpawnWallAlignedObjectWithCallback_6FC517F0_113c",
       "bindingShard": "k2w3-b2.json",
       "indirectSites": [
@@ -259,7 +259,7 @@
     {
       "va": "0x6FC51B40",
       "name": "OBJECTS_SpawnRandomObjectWithCallback_6FC51B40",
-      "kernFile": "src/d2kern-113c/game/k2-w3b2-113c.ts",
+      "kernFile": "src/server/game/k2-w3b2-113c.ts",
       "tsSymbol": "OBJECTS_SpawnRandomObjectWithCallback_6FC51B40_113c",
       "bindingShard": "k2w3-b2.json",
       "indirectSites": [
@@ -274,7 +274,7 @@
     {
       "va": "0x6FC53B70",
       "name": "QUESTS_StepQuestTimers",
-      "kernFile": "src/d2kern-113c/game/town-runtime-gap-113c.ts",
+      "kernFile": "src/server/game/town-runtime-gap-113c.ts",
       "tsSymbol": "QUESTS_StepQuestTimers113c",
       "bindingShard": "k1r14-laneJ1-f4-f78.json",
       "indirectSites": [
@@ -313,7 +313,7 @@
     {
       "va": "0x6FC53CE0",
       "name": "QUESTS_TriggerCallback",
-      "kernFile": "src/d2kern-113c/game/a1c-post150-f150-f276-113c.ts",
+      "kernFile": "src/server/game/a1c-post150-f150-f276-113c.ts",
       "tsSymbol": "QUESTS_TriggerCallback113c",
       "bindingShard": "k1r14-laneI1-f150-f276.json",
       "indirectSites": [
@@ -539,7 +539,7 @@
     {
       "va": "0x6FC54760",
       "name": "QUESTS_RefreshInventoryQuestItems_6FC54760",
-      "kernFile": "src/d2kern-113c/game/k2-laneK-0x6fc5-w1-113c.ts",
+      "kernFile": "src/server/game/k2-laneK-0x6fc5-w1-113c.ts",
       "tsSymbol": "QUESTS_RefreshInventoryQuestItems_6FC54760_113c",
       "bindingShard": "k2w1-laneK-0x6fc5.json",
       "indirectSites": [
@@ -564,7 +564,7 @@
     {
       "va": "0x6FC548A0",
       "name": "QUESTS_AllocAndInitGameQuests_6FC548A0",
-      "kernFile": "src/d2kern-113c/game/k2-w3b3-113c.ts",
+      "kernFile": "src/server/game/k2-w3b3-113c.ts",
       "tsSymbol": "QUESTS_AllocAndInitGameQuests_6FC548A0_113c",
       "bindingShard": "k2w3-b3.json",
       "indirectSites": [
@@ -635,7 +635,7 @@
     {
       "va": "0x6FC54EA0",
       "name": "QUESTS_CheckNpcQuestInteractAlert",
-      "kernFile": "src/d2kern-113c/game/town-runtime-gap-113c.ts",
+      "kernFile": "src/server/game/town-runtime-gap-113c.ts",
       "tsSymbol": "QUESTS_CheckNpcQuestInteractAlert113c",
       "bindingShard": "k1r14-laneJ1-f4-f78.json",
       "indirectSites": [
@@ -693,7 +693,7 @@
     {
       "va": "0x6FC554F0",
       "name": "QUESTS_SendPlayerQuestAlert5D_6FC554F0",
-      "kernFile": "src/d2kern-113c/game/k2-w3b3-113c.ts",
+      "kernFile": "src/server/game/k2-w3b3-113c.ts",
       "tsSymbol": "QUESTS_SendPlayerQuestAlert5D_6FC554F0_113c",
       "bindingShard": "k2w3-b3.json",
       "indirectSites": [
@@ -734,7 +734,7 @@
     {
       "va": "0x6FC55640",
       "name": "QUESTS_SendQuestLogPackets50And52_6FC55640",
-      "kernFile": "src/d2kern-113c/game/k2-w3b3-113c.ts",
+      "kernFile": "src/server/game/k2-w3b3-113c.ts",
       "tsSymbol": "QUESTS_SendQuestLogPackets50And52_6FC55640_113c",
       "bindingShard": "k2w3-b3.json",
       "indirectSites": [
@@ -775,7 +775,7 @@
     {
       "va": "0x6FC5E3F0",
       "name": "MISSILE_DispatchFrameTick113c_6FC5E3F0",
-      "kernFile": "src/d2kern-113c/game/k2-gap-melee-dot-113c.ts",
+      "kernFile": "src/server/game/k2-gap-melee-dot-113c.ts",
       "tsSymbol": "MISSILE_DispatchFrameTick113c",
       "bindingShard": "k2w1-laneE-gap-melee-dot.json",
       "indirectSites": [
@@ -830,7 +830,7 @@
     {
       "va": "0x6FC5EDE0",
       "name": "MISSILE_ProcessTargetCollisionHit113c_6FC5EDE0",
-      "kernFile": "src/d2kern-113c/game/k2-gap-melee-dot-113c.ts",
+      "kernFile": "src/server/game/k2-gap-melee-dot-113c.ts",
       "tsSymbol": "MISSILE_ProcessTargetCollisionHit113c",
       "bindingShard": "k2w1-laneE-gap-melee-dot.json",
       "indirectSites": [
@@ -992,7 +992,7 @@
     {
       "va": "0x6FC68410",
       "name": "MONSTER_CloseAllNpcInteractionsAndNotify_6FC68410",
-      "kernFile": "src/d2kern-113c/game/k2-laneL-0x6fc6-w1-113c.ts",
+      "kernFile": "src/server/game/k2-laneL-0x6fc6-w1-113c.ts",
       "tsSymbol": "MONSTER_CloseAllNpcInteractionsAndNotify_6FC68410_113c",
       "bindingShard": "k2w1-laneL-0x6fc6.json",
       "indirectSites": [
@@ -1007,7 +1007,7 @@
     {
       "va": "0x6FC767A0",
       "name": "ACT5Q6_SeqFilter_6FC767A0",
-      "kernFile": "src/d2kern-113c/game/k2-w3b5-113c.ts",
+      "kernFile": "src/server/game/k2-w3b5-113c.ts",
       "tsSymbol": "ACT5Q6_SeqFilter_6FC767A0_113c",
       "bindingShard": "k2w3-b5.json",
       "indirectSites": [
@@ -1050,7 +1050,7 @@
     {
       "va": "0x6FC76B10",
       "name": "ACT5Q4_SeqFilter_6FC76B10",
-      "kernFile": "src/d2kern-113c/game/k2-w3b5-113c.ts",
+      "kernFile": "src/server/game/k2-w3b5-113c.ts",
       "tsSymbol": "ACT5Q4_SeqFilter_6FC76B10_113c",
       "bindingShard": "k2w3-b5.json",
       "indirectSites": [
@@ -1093,7 +1093,7 @@
     {
       "va": "0x6FC76BD0",
       "name": "ACT5Q5_SeqFilter_6FC76BD0",
-      "kernFile": "src/d2kern-113c/game/k2-w3b5-113c.ts",
+      "kernFile": "src/server/game/k2-w3b5-113c.ts",
       "tsSymbol": "ACT5Q5_SeqFilter_6FC76BD0_113c",
       "bindingShard": "k2w3-b5.json",
       "indirectSites": [
@@ -1136,7 +1136,7 @@
     {
       "va": "0x6FC76D10",
       "name": "ACT5Q1_SeqFilter_6FC76D10",
-      "kernFile": "src/d2kern-113c/game/k2-w3b5-113c.ts",
+      "kernFile": "src/server/game/k2-w3b5-113c.ts",
       "tsSymbol": "ACT5Q1_SeqFilter_6FC76D10_113c",
       "bindingShard": "k2w3-b5.json",
       "indirectSites": [
@@ -1179,7 +1179,7 @@
     {
       "va": "0x6FC801B0",
       "name": "QUESTS_CheckFirstTimeActiveOrChainRefresh_6FC801B0",
-      "kernFile": "src/d2kern-113c/game/k2-w3b6-113c.ts",
+      "kernFile": "src/server/game/k2-w3b6-113c.ts",
       "tsSymbol": "QUESTS_CheckFirstTimeActiveOrChainRefresh_6FC801B0_113c",
       "bindingShard": "k2w3-b6.json",
       "indirectSites": [
@@ -1222,7 +1222,7 @@
     {
       "va": "0x6FC806E0",
       "name": "QUESTS_CheckActiveOrChainRefresh_6FC806E0",
-      "kernFile": "src/d2kern-113c/game/k2-w3b6-113c.ts",
+      "kernFile": "src/server/game/k2-w3b6-113c.ts",
       "tsSymbol": "QUESTS_CheckActiveOrChainRefresh_6FC806E0_113c",
       "bindingShard": "k2w3-b6.json",
       "indirectSites": [
@@ -1265,7 +1265,7 @@
     {
       "va": "0x6FC846D0",
       "name": "ACT1Q4_ActivateOrChainQuest_6FC846D0",
-      "kernFile": "src/d2kern-113c/game/k2-w7b2-113c.ts",
+      "kernFile": "src/server/game/k2-w7b2-113c.ts",
       "tsSymbol": "ACT1Q4_ActivateOrChainQuest_6FC846D0_113c",
       "bindingShard": "k2w7-b2.json",
       "indirectSites": [
@@ -1308,7 +1308,7 @@
     {
       "va": "0x6FC84AA0",
       "name": "ACT1Q3_ActivateOrChainQuest_6FC84AA0",
-      "kernFile": "src/d2kern-113c/game/k2-w7b2-113c.ts",
+      "kernFile": "src/server/game/k2-w7b2-113c.ts",
       "tsSymbol": "ACT1Q3_ActivateOrChainQuest_6FC84AA0_113c",
       "bindingShard": "k2w7-b2.json",
       "indirectSites": [
@@ -1351,7 +1351,7 @@
     {
       "va": "0x6FC84E10",
       "name": "ACT1Q2_ActivateOrChainQuest_6FC84E10",
-      "kernFile": "src/d2kern-113c/game/k2-w7b2-113c.ts",
+      "kernFile": "src/server/game/k2-w7b2-113c.ts",
       "tsSymbol": "ACT1Q2_ActivateOrChainQuest_6FC84E10_113c",
       "bindingShard": "k2w7-b2.json",
       "indirectSites": [
@@ -1394,7 +1394,7 @@
     {
       "va": "0x6FC8F930",
       "name": "MISSILE_CreateServerProjectile113c_6FC8F930",
-      "kernFile": "src/d2kern-113c/game/k2-gap-melee-dot-113c.ts",
+      "kernFile": "src/server/game/k2-gap-melee-dot-113c.ts",
       "tsSymbol": "MISSILE_CreateServerProjectile113c",
       "bindingShard": "k2w1-laneE-gap-melee-dot.json",
       "indirectSites": [
@@ -1417,7 +1417,7 @@
     {
       "va": "0x6FC99A10",
       "name": "PLAYER_StepAnimationModeTick",
-      "kernFile": "src/d2kern-113c/game/town-runtime-gap-113c.ts",
+      "kernFile": "src/server/game/town-runtime-gap-113c.ts",
       "tsSymbol": "PLAYER_StepAnimationModeTick113c",
       "bindingShard": "k1r14-laneJ1-f4-f78.json",
       "indirectSites": [
@@ -1442,7 +1442,7 @@
     {
       "va": "0x6FCB1660",
       "name": "SKILLS_ApplyMonsterSkillBuffAndUMod_6FCB1660",
-      "kernFile": "src/d2kern-113c/game/k2-w4b5-113c.ts",
+      "kernFile": "src/server/game/k2-w4b5-113c.ts",
       "tsSymbol": "SKILLS_ApplyMonsterSkillBuffAndUMod_6FCB1660_113c",
       "bindingShard": "k2w4-b5.json",
       "indirectSites": [
@@ -1481,7 +1481,7 @@
     {
       "va": "0x6FCB6AF0",
       "name": "PETS_ForEachPlayerPetUnit_6FCB6AF0",
-      "kernFile": "src/d2kern-113c/game/k2-w4b5-113c.ts",
+      "kernFile": "src/server/game/k2-w4b5-113c.ts",
       "tsSymbol": "PETS_ForEachPlayerPetUnit_6FCB6AF0_113c",
       "bindingShard": "k2w4-b5.json",
       "indirectSites": [
@@ -1496,7 +1496,7 @@
     {
       "va": "0x6FCBC160",
       "name": "PARTY_ForEachSubPartyPlayerUnit_6FCBC160",
-      "kernFile": "src/d2kern-113c/game/k2-w4b5-113c.ts",
+      "kernFile": "src/server/game/k2-w4b5-113c.ts",
       "tsSymbol": "PARTY_ForEachSubPartyPlayerUnit_6FCBC160_113c",
       "bindingShard": "k2w4-b5.json",
       "indirectSites": [
@@ -1511,7 +1511,7 @@
     {
       "va": "0x6FCBE420",
       "name": "SKILLS_DispatchSrvDoFunc_6FCBE420",
-      "kernFile": "src/d2kern-113c/game/k2-w2b4-113c.ts",
+      "kernFile": "src/server/game/k2-w2b4-113c.ts",
       "tsSymbol": "SKILLS_DispatchSrvDoFunc_6FCBE420_113c",
       "bindingShard": "k2w2-b4.json",
       "indirectSites": [
@@ -1683,7 +1683,7 @@
     {
       "va": "0x6FCC06F0",
       "name": "SKILLS_ForEachUnitNearTargetCoords_6FCC06F0",
-      "kernFile": "src/d2kern-113c/game/k2-w5b3-113c.ts",
+      "kernFile": "src/server/game/k2-w5b3-113c.ts",
       "tsSymbol": "SKILLS_ForEachUnitNearTargetCoords_6FCC06F0_113c",
       "bindingShard": "k2w5-b3.json",
       "indirectSites": [
@@ -1698,7 +1698,7 @@
     {
       "va": "0x6FCC0AD0",
       "name": "AURA_ForEachUnitInTargetRadius_6FCC0AD0",
-      "kernFile": "src/d2kern-113c/game/k2-w5b3-113c.ts",
+      "kernFile": "src/server/game/k2-w5b3-113c.ts",
       "tsSymbol": "AURA_ForEachUnitInTargetRadius_6FCC0AD0_113c",
       "bindingShard": "k2w5-b3.json",
       "indirectSites": [
@@ -1713,7 +1713,7 @@
     {
       "va": "0x6FCC0C70",
       "name": "AURA_ForEachUnitInRadius",
-      "kernFile": "src/d2kern-113c/game/k2-gap-itemdef-113c.ts",
+      "kernFile": "src/server/game/k2-gap-itemdef-113c.ts",
       "tsSymbol": "AURA_ForEachUnitInRadius113c",
       "bindingShard": "k2w1-laneF-gap-itemdef.json",
       "indirectSites": [
@@ -1728,7 +1728,7 @@
     {
       "va": "0x6FCC4610",
       "name": "AITARGET_FindBestHostileTarget_6FCC4610",
-      "kernFile": "src/d2kern-113c/game/k2-w6b5-113c.ts",
+      "kernFile": "src/server/game/k2-w6b5-113c.ts",
       "tsSymbol": "AITARGET_FindBestHostileTarget_6FCC4610_113c",
       "bindingShard": "k2w6-b5.json",
       "indirectSites": [
@@ -1743,7 +1743,7 @@
     {
       "va": "0x6FCCD0F0",
       "name": "ITEMS_UseSpellIconOrScrollItem_6FCCD0F0",
-      "kernFile": "src/d2kern-113c/game/k2-w5b3-113c.ts",
+      "kernFile": "src/server/game/k2-w5b3-113c.ts",
       "tsSymbol": "ITEMS_UseSpellIconOrScrollItem_6FCCD0F0_113c",
       "bindingShard": "k2w5-b3.json",
       "indirectSites": [
@@ -1786,7 +1786,7 @@
     {
       "va": "0x6FCD06F0",
       "name": "MONAI_InvokeUnitFindFilterIfUnmatched_6FCD06F0",
-      "kernFile": "src/d2kern-113c/game/k2-w2b5-113c.ts",
+      "kernFile": "src/server/game/k2-w2b5-113c.ts",
       "tsSymbol": "MONAI_InvokeUnitFindFilterIfUnmatched_6FCD06F0_113c",
       "bindingShard": "k2w2-b5.json",
       "indirectSites": [
@@ -1801,7 +1801,7 @@
     {
       "va": "0x6FCD0720",
       "name": "MONAI_ForEachUnitInAdjacentRooms_6FCD0720",
-      "kernFile": "src/d2kern-113c/game/k2-w4b7-113c.ts",
+      "kernFile": "src/server/game/k2-w4b7-113c.ts",
       "tsSymbol": "MONAI_ForEachUnitInAdjacentRooms_6FCD0720_113c",
       "bindingShard": "k2w4-b7.json",
       "indirectSites": [
@@ -1816,7 +1816,7 @@
     {
       "va": "0x6FCD0CE0",
       "name": "MONAI_ForEachUnitInNonTownAdjacentRoomsWithPlayer_6FCD0CE0",
-      "kernFile": "src/d2kern-113c/game/k2-w4b7-113c.ts",
+      "kernFile": "src/server/game/k2-w4b7-113c.ts",
       "tsSymbol": "MONAI_ForEachUnitInNonTownAdjacentRoomsWithPlayer_6FCD0CE0_113c",
       "bindingShard": "k2w4-b7.json",
       "indirectSites": [
@@ -1831,7 +1831,7 @@
     {
       "va": "0x6FCD11A0",
       "name": "AITARGET_IterateRoomActiveClients",
-      "kernFile": "src/d2kern-113c/game/town-runtime-gap-113c.ts",
+      "kernFile": "src/server/game/town-runtime-gap-113c.ts",
       "tsSymbol": "AITARGET_IterateRoomActiveClients113c",
       "bindingShard": "k1r14-laneJ1-f4-f78.json",
       "indirectSites": [
@@ -1846,7 +1846,7 @@
     {
       "va": "0x6FCD7090",
       "name": "AITARGET_FindBestHostileTargetTether75_6FCD7090",
-      "kernFile": "src/d2kern-113c/game/k2-w6b5-113c.ts",
+      "kernFile": "src/server/game/k2-w6b5-113c.ts",
       "tsSymbol": "AITARGET_FindBestHostileTargetTether75_6FCD7090_113c",
       "bindingShard": "k2w6-b5.json",
       "indirectSites": [
@@ -1861,7 +1861,7 @@
     {
       "va": "0x6FCD8A70",
       "name": "ACT4Q1_EnsureStartedOrInvokeLinkedQuestCallback_6FCD8A70",
-      "kernFile": "src/d2kern-113c/game/k2-w4b8-113c.ts",
+      "kernFile": "src/server/game/k2-w4b8-113c.ts",
       "tsSymbol": "ACT4Q1_EnsureStartedOrInvokeLinkedQuestCallback_6FCD8A70_113c",
       "bindingShard": "k2w4-b8.json",
       "indirectSites": [
@@ -1904,7 +1904,7 @@
     {
       "va": "0x6FCDA270",
       "name": "ACT4Q1_SeqCallback_6FCDA270",
-      "kernFile": "src/d2kern-113c/game/k2-w7b3-113c.ts",
+      "kernFile": "src/server/game/k2-w7b3-113c.ts",
       "tsSymbol": "ACT4Q1_SeqCallback_6FCDA270_113c",
       "bindingShard": "k2w7-b3.json",
       "indirectSites": [
@@ -1947,7 +1947,7 @@
     {
       "va": "0x6FCE1FF0",
       "name": "ACT2Q4_ChainSeqFilter_6FCE1FF0",
-      "kernFile": "src/d2kern-113c/game/k2-w5b4-113c.ts",
+      "kernFile": "src/server/game/k2-w5b4-113c.ts",
       "tsSymbol": "ACT2Q4_ChainSeqFilter_6FCE1FF0_113c",
       "bindingShard": "k2w5-b4.json",
       "indirectSites": [
@@ -1990,7 +1990,7 @@
     {
       "va": "0x6FCE21E0",
       "name": "ACT2Q3_SeqFilter_6FCE21E0",
-      "kernFile": "src/d2kern-113c/game/k2-w5b4-113c.ts",
+      "kernFile": "src/server/game/k2-w5b4-113c.ts",
       "tsSymbol": "ACT2Q3_SeqFilter_6FCE21E0_113c",
       "bindingShard": "k2w5-b4.json",
       "indirectSites": [
@@ -2033,7 +2033,7 @@
     {
       "va": "0x6FCE24A0",
       "name": "ACT2Q1_SeqFilter_6FCE24A0",
-      "kernFile": "src/d2kern-113c/game/k2-w5b4-113c.ts",
+      "kernFile": "src/server/game/k2-w5b4-113c.ts",
       "tsSymbol": "ACT2Q1_SeqFilter_6FCE24A0_113c",
       "bindingShard": "k2w5-b4.json",
       "indirectSites": [
@@ -2076,7 +2076,7 @@
     {
       "va": "0x6FCE6390",
       "name": "ACT2Q3_SeqCallback_6FCE6390",
-      "kernFile": "src/d2kern-113c/game/k2-w7b3-113c.ts",
+      "kernFile": "src/server/game/k2-w7b3-113c.ts",
       "tsSymbol": "ACT2Q3_SeqCallback_6FCE6390_113c",
       "bindingShard": "k2w7-b3.json",
       "indirectSites": [
@@ -2119,7 +2119,7 @@
     {
       "va": "0x6FCE6B30",
       "name": "ACT2Q3_Callback01_NpcDeactivate_6FCE6B30",
-      "kernFile": "src/d2kern-113c/game/k2-w8b3-113c.ts",
+      "kernFile": "src/server/game/k2-w8b3-113c.ts",
       "tsSymbol": "ACT2Q3_Callback01_NpcDeactivate_6FCE6B30_113c",
       "bindingShard": "k2w8-b3.json",
       "indirectSites": [
@@ -2162,7 +2162,7 @@
     {
       "va": "0x6FCE6E90",
       "name": "ACT2Q1_Callback01_NpcDeactivate_6FCE6E90",
-      "kernFile": "src/d2kern-113c/game/k2-w8b3-113c.ts",
+      "kernFile": "src/server/game/k2-w8b3-113c.ts",
       "tsSymbol": "ACT2Q1_Callback01_NpcDeactivate_6FCE6E90_113c",
       "bindingShard": "k2w8-b3.json",
       "indirectSites": [
@@ -2239,7 +2239,7 @@
     {
       "va": "0x6FCEB8F0",
       "name": "D2GAME_PLRMODES_DispatchModeSyncToClient",
-      "kernFile": "src/d2kern-113c/game/boot-init-gap-b-113c.ts",
+      "kernFile": "src/server/game/boot-init-gap-b-113c.ts",
       "tsSymbol": "D2GAME_PLRMODES_DispatchModeSyncToClient113c",
       "bindingShard": "k1r14-laneJ3-f1-f2-b.json",
       "indirectSites": [
@@ -2265,7 +2265,7 @@
     {
       "va": "0x6FCFE380",
       "name": "SUNITDMG_ApplyRadialMissileSplashDamage_6FCFE380",
-      "kernFile": "src/d2kern-113c/game/k2-w5b7-113c.ts",
+      "kernFile": "src/server/game/k2-w5b7-113c.ts",
       "tsSymbol": "SUNITDMG_ApplyRadialMissileSplashDamage_6FCFE380_113c",
       "bindingShard": "k2w5-b7.json",
       "indirectSites": [
@@ -2280,7 +2280,7 @@
     {
       "va": "0x6FCFFC10",
       "name": "D2GAME_SUNIT_IterateAllLivingPlayers",
-      "kernFile": "src/d2kern-113c/game/boot-init-gap-b-113c.ts",
+      "kernFile": "src/server/game/boot-init-gap-b-113c.ts",
       "tsSymbol": "D2GAME_SUNIT_IterateAllLivingPlayers113c",
       "bindingShard": "k1r14-laneJ3-f1-f2-b.json",
       "indirectSites": [
@@ -2295,7 +2295,7 @@
     {
       "va": "0x6FCFFCC0",
       "name": "SUNIT_FindFirstLivingPlayerOrMonsterMatching_6FCFFCC0",
-      "kernFile": "src/d2kern-113c/game/k2-w5b7-113c.ts",
+      "kernFile": "src/server/game/k2-w5b7-113c.ts",
       "tsSymbol": "SUNIT_FindFirstLivingPlayerOrMonsterMatching_6FCFFCC0_113c",
       "bindingShard": "k2w5-b7.json",
       "indirectSites": [
@@ -2310,7 +2310,7 @@
     {
       "va": "0x6FD02A40",
       "name": "QUESTS_ChainStatusFilterNotState7_6FD02A40",
-      "kernFile": "src/d2kern-113c/game/k2-w5b7-113c.ts",
+      "kernFile": "src/server/game/k2-w5b7-113c.ts",
       "tsSymbol": "QUESTS_ChainStatusFilterNotState7_6FD02A40_113c",
       "bindingShard": "k2w5-b7.json",
       "indirectSites": [
@@ -2353,7 +2353,7 @@
     {
       "va": "0x6FD02B70",
       "name": "QUESTS_ChainStatusFilterOrQuest17_6FD02B70",
-      "kernFile": "src/d2kern-113c/game/k2-w5b7-113c.ts",
+      "kernFile": "src/server/game/k2-w5b7-113c.ts",
       "tsSymbol": "QUESTS_ChainStatusFilterOrQuest17_6FD02B70_113c",
       "bindingShard": "k2w5-b7.json",
       "indirectSites": [
@@ -2430,7 +2430,7 @@
     {
       "va": "0x6FD02D40",
       "name": "QUESTS_ChainStatusFilterPromoteState1A_6FD02D40",
-      "kernFile": "src/d2kern-113c/game/k2-w5b7-113c.ts",
+      "kernFile": "src/server/game/k2-w5b7-113c.ts",
       "tsSymbol": "QUESTS_ChainStatusFilterPromoteState1A_6FD02D40_113c",
       "bindingShard": "k2w5-b7.json",
       "indirectSites": [
@@ -2473,7 +2473,7 @@
     {
       "va": "0x6FD02E80",
       "name": "QUESTS_ChainStatusFilterPromoteState1B_6FD02E80",
-      "kernFile": "src/d2kern-113c/game/k2-w5b7-113c.ts",
+      "kernFile": "src/server/game/k2-w5b7-113c.ts",
       "tsSymbol": "QUESTS_ChainStatusFilterPromoteState1B_6FD02E80_113c",
       "bindingShard": "k2w5-b7.json",
       "indirectSites": [
@@ -2516,7 +2516,7 @@
     {
       "va": "0x6FD02F00",
       "name": "QUESTS_ChainStatusFilterNotState5_6FD02F00",
-      "kernFile": "src/d2kern-113c/game/k2-w5b7-113c.ts",
+      "kernFile": "src/server/game/k2-w5b7-113c.ts",
       "tsSymbol": "QUESTS_ChainStatusFilterNotState5_6FD02F00_113c",
       "bindingShard": "k2w5-b7.json",
       "indirectSites": [
@@ -2559,7 +2559,7 @@
     {
       "va": "0x6FD0B090",
       "name": "PLAYER_LevelUp",
-      "kernFile": "src/d2kern-113c/game/k2-w6b6-113c.ts",
+      "kernFile": "src/server/game/k2-w6b6-113c.ts",
       "tsSymbol": "PLAYER_LevelUp_6FD0B090_113c",
       "bindingShard": "k2w6-b6.json",
       "indirectSites": [
@@ -2574,7 +2574,7 @@
     {
       "va": "0x6FD10A70",
       "name": "PARTY_DispatchRelationAction_6FD10A70",
-      "kernFile": "src/d2kern-113c/game/k2-w5b9-113c.ts",
+      "kernFile": "src/server/game/k2-w5b9-113c.ts",
       "tsSymbol": "PARTY_DispatchRelationAction_6FD10A70_113c",
       "bindingShard": "k2w5-b9.json",
       "indirectSites": [

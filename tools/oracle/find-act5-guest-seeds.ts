@@ -27,18 +27,18 @@ import {
   D2GameStrc_SIZE,
   SEED_InitLowSeed113c,
   SEED_InitSeed113c,
-} from '../../src/d2kern-113c/index.ts'
-import { MONREG_InitGameMonsterRegionsFromGameSeed_6FCEACC0_113c } from '../../src/d2kern-113c/game/k2-w7b4-113c.ts'
+} from '../../src/server/index.ts'
+import { MONREG_InitGameMonsterRegionsFromGameSeed_6FCEACC0_113c } from '../../src/server/game/k2-w7b4-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../src/server/game/regpop-spawn-113c.ts'
 import {
   ensureD2CommonPathGlobals113c,
   ensureObjectsTxtTable113c,
-} from '../../src/d2kern-113c/game/tables-bootstrap-113c.ts'
-import { SparseMemory113c } from '../../src/d2kern-113c/mem/sparse-memory.ts'
-import { hydrateDrlgDataTablesIntoMemory113c } from '../../src/d2kern-113c/tables/drlg-datatbls-113c.ts'
+} from '../../src/server/game/tables-bootstrap-113c.ts'
+import { SparseMemory113c } from '../../src/server/mem/sparse-memory.ts'
+import { hydrateDrlgDataTablesIntoMemory113c } from '../../src/server/tables/drlg-datatbls-113c.ts'
 import {
   ACT5_GUEST_GROUP_ID,
   DEFAULT_ACT5_GUEST_CATALOG_PATH,

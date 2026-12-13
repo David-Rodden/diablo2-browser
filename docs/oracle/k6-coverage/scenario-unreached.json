@@ -2,13 +2,13 @@
   "schema": "d2w-k6-scenario-unreached-v1",
   "manifestD2GameTotal": 3331,
   "manifestD2CommonTotal": 1479,
-  "d2GameScenarioExecuted": 2759,
-  "d2GameUncoveredRegistered": 572,
+  "d2GameScenarioExecuted": 2769,
+  "d2GameUncoveredRegistered": 562,
   "d2CommonScenarioExecuted": 1370,
   "d2CommonUncoveredRegistered": 109,
-  "totalUnreachedRegistered": 681,
+  "totalUnreachedRegistered": 671,
   "structuralCount": 245,
-  "spReachableCount": 436,
+  "spReachableCount": 426,
   "entries": [
     {
       "module": "D2Game",
@@ -185,17 +185,6 @@
       "structural": true,
       "reason": "D2Game 0x6FC22740 (78B, 22 x86 insns): Internal D2Game routine that writes struct field(s) +0x4, +0x8; control flow (0 cond-branches, ret 8). Called directly in D2Game.dll .text by STORM_TSListPlacementNewCopy_6FC226F0 (0x6FC226F0 @0x6FC22717). Verified pre-Frame-1 game, client, quest, or region initialization path (0 covered runtime callers; runs during game creation before Frame 1 INT3 cover_arm).",
       "evidence": "D2Game.dll 0x6FC22740 (78B, 22 insns); callers: STORM_TSListPlacementNewCopy_6FC226F0 (0x6FC226F0 @0x6FC22717)"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FC2B510",
-      "name": "OBJRGN_ResolveMonsterShrineBaseClassId_6FC2B510",
-      "size": 289,
-      "subsystem": "DRLG/Room/SUnit",
-      "category": "sp_unreached_object_or_item_or_npc",
-      "structural": false,
-      "reason": "D2Game 0x6FC2B510 (289B, 96 x86 insns): Resolves and caches a level monster classId at [pObjRgn+0x1C] for object-trap/urn/chest monster spawns (filtering undead/archer/mage classes or falling back to 0xEA flyingscimitar). Called directly in D2Game.dll .text by OBJ_SpawnRandomMonsterTrapFromObject_6FC8A4E0 (0x6FC8A4E0 @0x6FC8A523), OBJ_OperateFn28_Urn_6FC8D7B0 (0x6FC8D7B0 @0x6FC8D875) (+2 more .text callers). SP-reachable object, item, or NPC gameplay path; unhit because committed SP golden scenarios do not trigger this specific object, item, or NPC interaction branch.",
-      "evidence": "D2Game.dll 0x6FC2B510 (289B, 96 insns); callers: OBJ_SpawnRandomMonsterTrapFromObject_6FC8A4E0 (0x6FC8A4E0 @0x6FC8A523), OBJ_OperateFn28_Urn_6FC8D7B0 (0x6FC8D7B0 @0x6FC8D875), OBJ_ScheduleObjectTrapEventOrSound_6FC8DD60 (0x6FC8DD60 @0x6FC8DDB7), OBJ_OperateEvilUrnOrChestWithMonsterRoll_6FC8EF40 (0x6FC8EF40 @0x6FC8EFF0); callees: DRLG_GetActNoFromLevelId (D2Common.#10459, 0x6FD7D2C0), UNITS_GetRoom (D2Common.#10331, 0x6FD7FE10), DUNGEON_GetLevelIdFromRoom (D2Common.#10826, 0x6FD8C000)"
     },
     {
       "module": "D2Game",
@@ -1450,17 +1439,6 @@
       "structural": false,
       "reason": "D2Game 0x6FC68300 (76B, 29 x86 insns): Internal D2Game routine that calls Fog.#10046; writes struct field(s) +0x8; reads struct field(s) +0x8, +0x1C; control flow (5 cond-branches, ret 4). Called directly in D2Game.dll .text by NPC_ClearPlayerInteractState_6FCDCB90 (0x6FCDCB90 @0x6FCDCBBE), SUNIT_CancelPlayerUnitInteraction_6FD00BF0 (0x6FD00BF0 @0x6FD00C54). SP-reachable monster AI or UMod handler; unhit because committed SP golden scenarios do not spawn or exercise this specific monster AI/modifier branch.",
       "evidence": "D2Game.dll 0x6FC68300 (76B, 29 insns); callers: NPC_ClearPlayerInteractState_6FCDCB90 (0x6FCDCB90 @0x6FCDCBBE), SUNIT_CancelPlayerUnitInteraction_6FD00BF0 (0x6FD00BF0 @0x6FD00C54); callees: Fog.#10046 (0x6FD18BB8); kb: kb/d2moo-113c-reference-index.md, kb/items/d2game-vendor-gamble-113c.md"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FC68410",
-      "name": "MONSTER_CloseAllNpcInteractionsAndNotify_6FC68410",
-      "size": 212,
-      "subsystem": "Combat/SUnitDmg",
-      "category": "sp_unreached_monster_ai_or_umod",
-      "structural": false,
-      "reason": "D2Game 0x6FC68410 (212B, 67 x86 insns): Internal D2Game routine that calls D2Common.#10920, 0x6FCAA3E0, Fog.#10046; writes struct field(s) +0x64, +0x68, +0x6C; reads struct field(s) +0x14, +0x30, +0x8, +0xC; control flow (indirect call, 9 cond-branches, ret 0xc). Called directly in D2Game.dll .text by ACT5Q3_ThawFrozenAnyaMonster_6FC7DD00 (0x6FC7DD00 @0x6FC7DD39), ACT5Q3_TryUseThawPotionOnFrozenAnya_6FC7DDF0 (0x6FC7DDF0 @0x6FC7DEB7) (+4 more .text callers). SP-reachable monster AI or UMod handler; unhit because committed SP golden scenarios do not spawn or exercise this specific monster AI/modifier branch.",
-      "evidence": "D2Game.dll 0x6FC68410 (212B, 67 insns); callers: ACT5Q3_ThawFrozenAnyaMonster_6FC7DD00 (0x6FC7DD00 @0x6FC7DD39), ACT5Q3_TryUseThawPotionOnFrozenAnya_6FC7DDF0 (0x6FC7DDF0 @0x6FC7DEB7), ACT5Q3_CleanupFrozenAnyaAndTownNpcState_6FC7EC30 (0x6FC7EC30 @0x6FC7ED35), ACT1Q4_OnCainModeOrInteract_6FC88150 (0x6FC88150 @0x6FC88213) (+2 more); callees: UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70), NET_QueuePacketToClientBuffer (0x6FCAA3E0), Fog.#10046 (0x6FD18BB8); kb: kb/monsters/d2client-npc-interaction-range-113c.md"
     },
     {
       "module": "D2Game",
@@ -3037,17 +3015,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FC8A050",
-      "name": "OBJ_SpawnMonsterFromObjectInRings_6FC8A050",
-      "size": 124,
-      "subsystem": "DRLG/Room/SUnit",
-      "category": "sp_unreached_object_or_item_or_npc",
-      "structural": false,
-      "reason": "D2Game 0x6FC8A050 (124B, 53 x86 insns): Internal D2Game routine that calls D2Common.#10331, D2Common.#10826, D2Common.#10459, 0x6FD0DF20; reads struct field(s) +0xA80, +0x4; control flow (7 cond-branches, ret 4). Called directly in D2Game.dll .text by OBJ_SpawnRandomMonsterTrapFromObject_6FC8A4E0 (0x6FC8A4E0 @0x6FC8A549), OBJ_OperateFn28_Urn_6FC8D7B0 (0x6FC8D7B0 @0x6FC8D87C) (+1 more .text callers). SP-reachable object, item, or NPC gameplay path; unhit because committed SP golden scenarios do not trigger this specific object, item, or NPC interaction branch.",
-      "evidence": "D2Game.dll 0x6FC8A050 (124B, 53 insns); callers: OBJ_SpawnRandomMonsterTrapFromObject_6FC8A4E0 (0x6FC8A4E0 @0x6FC8A549), OBJ_OperateFn28_Urn_6FC8D7B0 (0x6FC8D7B0 @0x6FC8D87C), OBJ_OperateEvilUrnOrChestWithMonsterRoll_6FC8EF40 (0x6FC8EF40 @0x6FC8EFF7); callees: DRLG_GetActNoFromLevelId (D2Common.#10459, 0x6FD7D2C0), UNITS_GetRoom (D2Common.#10331, 0x6FD7FE10), DUNGEON_GetLevelIdFromRoom (D2Common.#10826, 0x6FD8C000), MONSTER_SpawnSubClassMinionInRing_6FD0DF20 (0x6FD0DF20)"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FC8A1A0",
       "name": "OBJ_ClearObject151OwnerIfMatchingPlayer_6FC8A1A0",
       "size": 117,
@@ -3356,17 +3323,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FC8D7B0",
-      "name": "OBJ_OperateFn28_Urn_6FC8D7B0",
-      "size": 310,
-      "subsystem": "DRLG/Room/SUnit",
-      "category": "sp_unreached_object_or_item_or_npc",
-      "structural": false,
-      "reason": "D2Game 0x6FC8D7B0 (310B, 115 x86 insns): ObjectsOperateFn[5] (0x6FD27BB8; Objects.txt #7 Barrel): triggers player Kick skill (1), transitions barrel anim mode to 1, and clears targetable flag. Dispatched via D2Game_ObjectsOperateFn[5]@0x6FD27BB8 (dispatched by OBJ_ValidateAndDispatchOperateFn_6FC8A330 (0x6FC8A330)). SP-reachable object, item, or NPC gameplay path; unhit because committed SP golden scenarios do not trigger this specific object, item, or NPC interaction branch.",
-      "evidence": "D2Game.dll 0x6FC8D7B0 (310B, 115 insns); table[5]@0x6FD27BB8 (D2Game_ObjectsOperateFn, stride 4, entry 0x6FD27BCC, dispatched by OBJ_ValidateAndDispatchOperateFn_6FC8A330 (0x6FC8A330)); callees: UNITS_GetRoom (D2Common.#10331, 0x6FD7FE10), UNITS_SetTargetUnitForDynamicUnit (D2Common.#11129, 0x6FD80E80), UNITS_SetTargetUnitForDynamicUnitEx (D2Common.#10408, 0x6FD818C0), UNITS_ChangeAnimMode (D2Common.#11090, 0x6FD83920) (+9 more); kb: kb/items/d2game-cube-socket-stash-gold-113c.md, kb/objects/portal-warps-sewers-baal-chamber-113c.md"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FC8D8F0",
       "name": "OBJ_OperateBreakawayObject_6FC8D8F0",
       "size": 102,
@@ -3419,17 +3375,6 @@
       "structural": false,
       "reason": "D2Game 0x6FC8EDB0 (398B, 138 x86 insns): ObjectsOperateFn[68] (0x6FD27BB8; Objects.txt #466 evilurn): drops treasure via OBJ_DropChestTreasureByActLevelTier_6FC8B570 (0x6FC8B570), transitions to mode 1, rolls ObjectsTxt.dwParm0 (+0x194) to spawn a Champion/Unique boss pack from level RegPop table (0x6FC44950/0x6FC43CA0/0x6FC448A0), and triggers trap/sound via OBJ_ScheduleObjectTrapEventOrSound_6FC8DD60 (0x6FC8DD60). Dispatched via D2Game_ObjectsOperateFn[68]@0x6FD27BB8 (dispatched by OBJ_ValidateAndDispatchOperateFn_6FC8A330 (0x6FC8A330)). SP-reachable object, item, or NPC gameplay path; unhit because committed SP golden scenarios do not trigger this specific object, item, or NPC interaction branch.",
       "evidence": "D2Game.dll 0x6FC8EDB0 (398B, 138 insns); table[68]@0x6FD27BB8 (D2Game_ObjectsOperateFn, stride 4, entry 0x6FD27CC8, dispatched by OBJ_ValidateAndDispatchOperateFn_6FC8A330 (0x6FC8A330)); callees: UNITS_GetRoom (D2Common.#10331, 0x6FD7FE10), UNITS_SetTargetUnitForDynamicUnitEx (D2Common.#10408, 0x6FD818C0), UNITS_ChangeAnimMode (D2Common.#11090, 0x6FD83920), DUNGEON_GetLevelIdFromRoom (D2Common.#10826, 0x6FD8C000) (+8 more); kb: kb/items/d2game-cube-socket-stash-gold-113c.md, kb/objects/portal-warps-sewers-baal-chamber-113c.md"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FC8EF40",
-      "name": "OBJ_OperateEvilUrnOrChestWithMonsterRoll_6FC8EF40",
-      "size": 242,
-      "subsystem": "DRLG/Room/SUnit",
-      "category": "sp_unreached_object_or_item_or_npc",
-      "structural": false,
-      "reason": "D2Game 0x6FC8EF40 (242B, 85 x86 insns): Dispatch handler at D2Game_ObjectsOperateFn[1] (0x6FD27BB8; Objects.txt OperateFn server interaction dispatch table (OBJ_ValidateAndDispatchOperateFn_6FC8A330, slots 0..100)). Dispatched via D2Game_ObjectsOperateFn[1]@0x6FD27BB8 (dispatched by OBJ_ValidateAndDispatchOperateFn_6FC8A330 (0x6FC8A330)). SP-reachable object, item, or NPC gameplay path; unhit because committed SP golden scenarios do not trigger this specific object, item, or NPC interaction branch.",
-      "evidence": "D2Game.dll 0x6FC8EF40 (242B, 85 insns); table[1]@0x6FD27BB8 (D2Game_ObjectsOperateFn, stride 4, entry 0x6FD27BBC, dispatched by OBJ_ValidateAndDispatchOperateFn_6FC8A330 (0x6FC8A330)); callees: UNITS_GetRoom (D2Common.#10331, 0x6FD7FE10), UNITS_SetTargetUnitForDynamicUnitEx (D2Common.#10408, 0x6FD818C0), UNITS_ChangeAnimMode (D2Common.#11090, 0x6FD83920), DUNGEON_GetLevelIdFromRoom (D2Common.#10826, 0x6FD8C000) (+6 more); kb: kb/items/d2game-cube-socket-stash-gold-113c.md, kb/objects/portal-warps-sewers-baal-chamber-113c.md"
     },
     {
       "module": "D2Game",
@@ -3730,17 +3675,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FC9F370",
-      "name": "AI_MeleeStrafeOrStepApproach_6FC9F370",
-      "size": 548,
-      "subsystem": "MonAI",
-      "category": "sp_unreached_monster_ai_or_umod",
-      "structural": false,
-      "reason": "D2Game 0x6FC9F370 (548B, 192 x86 insns): Monster AI table handler for MonAI[47] FlyingScimitar (pfnAiThink) at gpMonsterAiFunctionTable (0x6FD2E788). Dispatched via D2Game_MonsterAiTable[47]+0x8 (pfnAiThink)@0x6FD2E788 (dispatched by AI_LookupDispatchTableRow (0x6FCBD0F0)). SP-reachable monster AI or UMod handler; unhit because committed SP golden scenarios do not spawn or exercise this specific monster AI/modifier branch.",
-      "evidence": "D2Game.dll 0x6FC9F370 (548B, 192 insns); table[47]+0x8 (pfnAiThink)@0x6FD2E788 (D2Game_MonsterAiTable, stride 16, entry 0x6FD2EA80, dispatched by AI_LookupDispatchTableRow (0x6FCBD0F0)); callees: SKILLS_SetUsedSkill (D2Common.#11103, 0x6FD803E0), MONSTATS2_GetRecordPtr (0x6FC21320), MONSTER_StartMode (0x6FC95E10), AI_StepRelativeToTargetUnit (0x6FD11D90) (+2 more); kb: kb/monsters/d2game-monai-dispatch-table-113c.md"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FC9F5A0",
       "name": "AI_ThreeStageSuicideMinion_6FC9F5A0",
       "size": 437,
@@ -3826,17 +3760,6 @@
       "structural": true,
       "reason": "D2Game 0x6FCABE10 (151B, 46 x86 insns): Emits S2C 0x19 (small gold byte delta) or 0x1D/0x1E/0x1F (STAT_GOLD = 14 update). Called directly in D2Game.dll .text by PLAYER_SyncClientLifeManaStaminaGoldAndCoords_6FCEC030 (0x6FCEC030 @0x6FCEC28C). Executes live during gameplay inside D2Game.#10024 (0x6FC4DF10 -> 0x6FC4D980 -> CLIENTS_FlushPositionsSaveAndPacketQueue 0x6FC4D500), outside d2oracle.c GAME_UpdateGameFrame (0x6FC4E050) INT3 cover_arm/cover_disarm window.",
       "evidence": "D2Game.dll 0x6FCABE10 (151B, 46 insns); callers: PLAYER_SyncClientLifeManaStaminaGoldAndCoords_6FCEC030 (0x6FCEC030 @0x6FCEC28C); callees: NET_QueuePacketToClientBuffer (0x6FCAA3E0); kb: kb/combat/d2game-experience-pipeline-113c.md"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FCAC160",
-      "name": "S2C_QueueMonsterMovePacket12_6FCAC160",
-      "size": 77,
-      "subsystem": "Party/Player/Client",
-      "category": "sp_unreached_object_or_item_or_npc",
-      "structural": false,
-      "reason": "D2Game 0x6FCAC160 (77B, 22 x86 insns): Internal D2Game S2C helper queuing a 12-byte monster movement packet (opcode in cl, push 0x0C -> NET_QueuePacketToClientBuffer 0x6FCAA3E0; sole caller D2GAME_MONSTER_SendMonsterMovementSync loads cl = 0x6A at 0x6FD135C0 @0x6FD13978 for S2C 0x6A MonsterMove; legacy symbol \"12\" denotes 12-byte length, not opcode 0x12). Called directly in D2Game.dll .text by D2GAME_MONSTER_SendMonsterMovementSync (0x6FD135C0 @0x6FD1397A). SP-reachable object, item, or NPC gameplay path; unhit because committed SP golden scenarios do not trigger this specific object, item, or NPC interaction branch.",
-      "evidence": "D2Game.dll 0x6FCAC160 (77B, 22 insns); callers: D2GAME_MONSTER_SendMonsterMovementSync (0x6FD135C0 @0x6FD1397A); callees: NET_QueuePacketToClientBuffer (0x6FCAA3E0)"
     },
     {
       "module": "D2Game",
@@ -4148,17 +4071,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FCC0E80",
-      "name": "SKILLS_AllocSkillMinDamCombatOnPathTarget_6FCC0E80",
-      "size": 179,
-      "subsystem": "Skills",
-      "category": "sp_unreached_skill_or_missile",
-      "structural": false,
-      "reason": "D2Game 0x6FCC0E80 (179B, 60 x86 insns): SkillSrvStFunc[2] (0x6FD27338, SKILLS_SrvSt02_Kick): server dispatch handler for Kick (#1). Dispatched via D2Game_SkillSrvStFunc[2]@0x6FD27338 (dispatched by SKILLS_ExecuteSkillStart113c (0x6FCBFD00)). SP-reachable skill or missile handler; unhit because committed SP golden scenarios do not cast or trigger this specific skill/missile branch.",
-      "evidence": "D2Game.dll 0x6FCC0E80 (179B, 60 insns); table[2]@0x6FD27338 (D2Game_SkillSrvStFunc, stride 4, entry 0x6FD27340, dispatched by SKILLS_ExecuteSkillStart113c (0x6FCBFD00)); callees: PATH_GetTargetUnit (D2Common.#10392, 0x6FD848F0), SUNITDMG_AllocCombat (0x6FCFDDE0), SUNIT_ValidatePathTargetUnit (0x6FD007A0); kb: kb/skills/d2-skills-missiles-dispatch-tables.md"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FCC1000",
       "name": "AURA_FindClosestUnitInRadius_6FCC1000",
       "size": 163,
@@ -4398,17 +4310,6 @@
       "structural": false,
       "reason": "D2Game 0x6FCCD7B0 (171B, 60 x86 insns): Dispatch handler at D2Game_ItemSkillEventFunc[11] (0x6FD277A8; Item/Skill EventFunc callback table (Items/Skills.txt eventfunc, slots 0..49)). Dispatched via D2Game_ItemSkillEventFunc[11]@0x6FD277A8 (dispatched by ITEMS_RegisterItemEventCallback (0x6FCBE290), SKILLS_ApplySummonStatsPassivesAndEquip_6FC6F970 (0x6FC6F970), SKILLS_ApplyCurseStateAndStatsCallback_6FC70250 (0x6FC70250) -> UNITEVENT_RegisterTimerOrItemEventNode (0x6FC57190) -> SUNIT_DispatchItemEventCallbacks (0x6FC57030)). Retail-unassigned dispatch table slot: D2Game_ItemSkillEventFunc[11] (0x6FD277A8, registered via SKILLS_ApplySummonStatsPassivesAndEquip_6FC6F970 0x6FC6F970 @0x6FC6FC08/@0x6FC6FEF5, SKILLS_ApplyCurseStateAndStatsCallback_6FC70250 0x6FC70250 @0x6FC7042A, or ITEMS_RegisterItemEventCallback 0x6FCBE290 @0x6FCBE299 -> UNITEVENT_RegisterTimerOrItemEventNode 0x6FC57190 -> SUNIT_DispatchItemEventCallbacks 0x6FC57030) is not assigned to any auraeventfunc1..3/auratgteventfunc/passiveeventfunc row in retail 1.13c Skills.txt or itemeventfunc1..2 row in ItemStatCost.txt and has no direct callers, exports, or .text imm32 refs in D2Game.dll, so it never fires in unmodified retail 1.13c single-player.",
       "evidence": "D2Game.dll 0x6FCCD7B0 (171B, 60 insns); table[11]@0x6FD277A8 (D2Game_ItemSkillEventFunc, stride 4, entry 0x6FD277D4, dispatched by ITEMS_RegisterItemEventCallback (0x6FCBE290), SKILLS_ApplySummonStatsPassivesAndEquip_6FC6F970 (0x6FC6F970), SKILLS_ApplyCurseStateAndStatsCallback_6FC70250 (0x6FC70250) -> UNITEVENT_RegisterTimerOrItemEventNode (0x6FC57190) -> SUNIT_DispatchItemEventCallbacks (0x6FC57030)); callees: STATLIST_GetUnitStatWithLayer (D2Common.#10910, 0x6FD89430), SUNITDMG_ApplySideEffectsAndKill (0x6FCFCF20), SUNITDMG_ApplyDamage (0x6FCFE0C0); kb: kb/d2moo-113c-reference-index.md"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FCCD860",
-      "name": "ITEMMODS_ApplyAttackerTakesLightningDamage_6FCCD860",
-      "size": 171,
-      "subsystem": "Items/Cube/Trade",
-      "category": "sp_unreached_object_or_item_or_npc",
-      "structural": false,
-      "reason": "D2Game 0x6FCCD860 (171B, 60 x86 insns): Dispatch handler at D2Game_ItemSkillEventFunc[10] (0x6FD277A8; Item/Skill EventFunc callback table (Items/Skills.txt eventfunc, slots 0..49)). Dispatched via D2Game_ItemSkillEventFunc[10]@0x6FD277A8 (dispatched by ITEMS_RegisterItemEventCallback (0x6FCBE290) -> UNITEVENT_RegisterTimerOrItemEventNode (0x6FC57190) -> SUNIT_DispatchItemEventCallbacks (0x6FC57030)). SP-reachable object, item, or NPC gameplay path; unhit because committed SP golden scenarios do not trigger this specific object, item, or NPC interaction branch.",
-      "evidence": "D2Game.dll 0x6FCCD860 (171B, 60 insns); table[10]@0x6FD277A8 (D2Game_ItemSkillEventFunc, stride 4, entry 0x6FD277D0, dispatched by ITEMS_RegisterItemEventCallback (0x6FCBE290) -> UNITEVENT_RegisterTimerOrItemEventNode (0x6FC57190) -> SUNIT_DispatchItemEventCallbacks (0x6FC57030)); callees: STATLIST_GetUnitStatWithLayer (D2Common.#10910, 0x6FD89430), SUNITDMG_ApplySideEffectsAndKill (0x6FCFCF20), SUNITDMG_ApplyDamage (0x6FCFE0C0); kb: kb/combat/d2game-item-defense-absorb-thorns-ctc-113c.md, kb/d2moo-113c-reference-index.md"
     },
     {
       "module": "D2Game",
@@ -6180,17 +6081,6 @@
       "structural": true,
       "reason": "D2Game 0x6FD0A080 (178B, 37 x86 insns): QuestInit descriptor initializer for Act 3 Quest 6 / a3q6 (The Guardian / Mephisto, questId 20): installs quest callbacks and initializes quest state. Dispatched via D2Game_QuestDescriptorInitTable[23]@0x6FD2DBF0 (dispatched by QUESTS_AllocAndInitGameQuests_6FC548A0 (0x6FC548A0)). Verified pre-Frame-1 game, client, quest, or region initialization path (0 covered runtime callers; runs during game creation before Frame 1 INT3 cover_arm).",
       "evidence": "D2Game.dll 0x6FD0A080 (178B, 37 insns); table[23]@0x6FD2DBF0 (D2Game_QuestDescriptorInitTable, stride 24, entry 0x6FD2DE18, dispatched by QUESTS_AllocAndInitGameQuests_6FC548A0 (0x6FC548A0)); callees: Fog.#10045 (0x6FD18BBC); kb: kb/d2moo-113c-reference-index.md, kb/quests/d2game-quests-client-join-113c.md"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FD0DF20",
-      "name": "MONSTER_SpawnSubClassMinionInRing_6FD0DF20",
-      "size": 64,
-      "subsystem": "Combat/SUnitDmg",
-      "category": "sp_unreached_monster_ai_or_umod",
-      "structural": false,
-      "reason": "D2Game 0x6FD0DF20 (64B, 25 x86 insns): Internal D2Game routine that calls D2Common.#10331, D2Common.#11025, D2Common.#10581, 0x6FD0DDB0; control flow (1 cond-branches, ret 0x14). Called directly in D2Game.dll .text by OBJ_SpawnMonsterFromObjectInRings_6FC8A050 (0x6FC8A050 @0x6FC8A09A). SP-reachable monster AI or UMod handler; unhit because committed SP golden scenarios do not spawn or exercise this specific monster AI/modifier branch.",
-      "evidence": "D2Game.dll 0x6FD0DF20 (64B, 25 insns); callers: OBJ_SpawnMonsterFromObjectInRings_6FC8A050 (0x6FC8A050 @0x6FC8A09A); callees: DRLG_ResolveMonsterSubClassIdForRoom (D2Common.#10581, 0x6FD6A770), UNITS_GetRoom (D2Common.#10331, 0x6FD7FE10), DUNGEON_GetLevelIdIfNotHidden (D2Common.#11025, 0x6FD8BFB0), MONSTER_SpawnPartyMinionInRing (0x6FD0DDB0)"
     },
     {
       "module": "D2Game",

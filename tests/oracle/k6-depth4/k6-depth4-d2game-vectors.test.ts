@@ -3,7 +3,7 @@
  * 7 Party/Player/Client + 7 DRLG/Room/SUnit + 6 Quests + 2 Missiles + 1 Combat/SUnitDmg).
  *
  * Replays every real-DLL vector emitted by tools/oracle/k6-depth4/k6-depth4-d2game-emitter.c
- * against the TypeScript v1.13c kernel in src/d2kern-113c/game/*, verifying bit-exact
+ * against the TypeScript v1.13c kernel in src/server/game/*, verifying bit-exact
  * agreement on return values, zero Fog.#10024 assertions, staged arena memory mutations,
  * extra D2Game global ranges, heap allocations, and va-trace-113c hits.
  */
@@ -11,42 +11,42 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
-import { D2Game_6FC93570_113c } from '../../../src/d2kern-113c/game/k2-w13b1-113c'
-import { ACT5Q3_Callback02_OnFrozenAnyaObjectActivate_6FC7CD50_113c } from '../../../src/d2kern-113c/game/k2-w15b1-113c'
-import { OBJRGN_AllocObjectControl_6FC2B9A0_113c } from '../../../src/d2kern-113c/game/k2-w3b1-113c'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
+import { D2Game_6FC93570_113c } from '../../../src/server/game/k2-w13b1-113c'
+import { ACT5Q3_Callback02_OnFrozenAnyaObjectActivate_6FC7CD50_113c } from '../../../src/server/game/k2-w15b1-113c'
+import { OBJRGN_AllocObjectControl_6FC2B9A0_113c } from '../../../src/server/game/k2-w3b1-113c'
 import {
   MONUMOD_EventReviveOrCorpseCheck_6FC43E20_113c,
   OBJECTS_PopulateGridObjectsInRect_6FC4FEC0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b2-113c'
-import { QUESTS_AllocAndInitGameQuests_6FC548A0_113c } from '../../../src/d2kern-113c/game/k2-w3b3-113c'
+} from '../../../src/server/game/k2-w3b2-113c'
+import { QUESTS_AllocAndInitGameQuests_6FC548A0_113c } from '../../../src/server/game/k2-w3b3-113c'
 import {
   CLIENTS_BuildPlayerPortraitDescString_6FC6AE90_113c,
   MISSILE_SrvDo_ScatterSubMissile_6FC60070_113c,
   REGPOP_SpawnMonsterFormation_6FC671E0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b4-113c'
+} from '../../../src/server/game/k2-w3b4-113c'
 import {
   OBJ_ShrineEffectExplodingPotionsAndMissiles_6FC8C580_113c,
   OBJ_ShrineEffectFireNovaAndHpDamage_6FC8C900_113c,
   OBJ_ShrineEffectPoisonPotionsAndClouds_6FC8C200_113c,
   OBJ_SpawnCompanionObjectsA2AndA0_6FC8BF00_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b7-113c'
-import { PARTY_DistributeGoldPickupAndReturnRemainder_6FCBC270_113c } from '../../../src/d2kern-113c/game/k2-w4b5-113c'
-import { MISSILES_SrvDo_StashGoldFountain_6FC608D0_113c } from '../../../src/d2kern-113c/game/k2-w5b1-113c'
-import { ACT3Q3_OnKhalimRelicPickedUp_6FD06190_113c } from '../../../src/d2kern-113c/game/k2-w5b8-113c'
-import { PLAYER_SyncClientLifeManaStaminaGoldAndCoords_6FCEC030_113c } from '../../../src/d2kern-113c/game/k2-w6b3-113c'
-import { ACT5Q2_Callback02_MonsterKilled_6FC7A310_113c } from '../../../src/d2kern-113c/game/k2-w6b4-113c'
+} from '../../../src/server/game/k2-w3b7-113c'
+import { PARTY_DistributeGoldPickupAndReturnRemainder_6FCBC270_113c } from '../../../src/server/game/k2-w4b5-113c'
+import { MISSILES_SrvDo_StashGoldFountain_6FC608D0_113c } from '../../../src/server/game/k2-w5b1-113c'
+import { ACT3Q3_OnKhalimRelicPickedUp_6FD06190_113c } from '../../../src/server/game/k2-w5b8-113c'
+import { PLAYER_SyncClientLifeManaStaminaGoldAndCoords_6FCEC030_113c } from '../../../src/server/game/k2-w6b3-113c'
+import { ACT5Q2_Callback02_MonsterKilled_6FC7A310_113c } from '../../../src/server/game/k2-w6b4-113c'
 import {
   GAME_CreateMultiClientGame_6FC4C570_113c,
   GAME_CreateSinglePlayerOrTcpIpGame_6FC4C2D0_113c,
   PLAYERSAVE_WriteAndCommitRealmCharSave_6FC74000_113c,
-} from '../../../src/d2kern-113c/game/k2-w8b1-113c'
-import { ACT1Q1_OnMonsterKilled_6FC85760_113c } from '../../../src/d2kern-113c/game/k2-w8b2-113c'
-import { ACT1Q4_OperateInifussTree_6FC85B40_113c } from '../../../src/d2kern-113c/game/k2-w9b1-113c'
-import { ensureK3SkillsSrvStRegistered113c } from '../../../src/d2kern-113c/game/k3-p52-sorc-handlers-113c'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+} from '../../../src/server/game/k2-w8b1-113c'
+import { ACT1Q1_OnMonsterKilled_6FC85760_113c } from '../../../src/server/game/k2-w8b2-113c'
+import { ACT1Q4_OperateInifussTree_6FC85B40_113c } from '../../../src/server/game/k2-w9b1-113c'
+import { ensureK3SkillsSrvStRegistered113c } from '../../../src/server/game/k3-p52-sorc-handlers-113c'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
 type DispatchFn = (m: SparseMemory113c, a: readonly number[]) => unknown

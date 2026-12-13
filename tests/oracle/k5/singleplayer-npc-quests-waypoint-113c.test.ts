@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { OnlineSession } from '../../../src/client/session/online-session.ts'
-import { QUESTRECORD_SetQuestState113c } from '../../../src/d2kern-113c/common/quest-record.ts'
-import { STATLIST_GetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNITS_GetX113c, UNITS_GetY113c } from '../../../src/d2kern-113c/common/unit.ts'
+import { QUESTRECORD_SetQuestState113c } from '../../../src/server/common/quest-record.ts'
+import { STATLIST_GetUnitStat113c } from '../../../src/server/common/statlist.ts'
+import { UNITS_GetX113c, UNITS_GetY113c } from '../../../src/server/common/unit.ts'
 import {
   WAYPOINT_ActivateWaypoint113c,
   WAYPOINT_GetWaypointState113c,
-} from '../../../src/d2kern-113c/common/waypoint.ts'
-import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import type { Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/waypoint.ts'
+import { D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
+import type { Memory113c } from '../../../src/server/mem/sparse-memory.ts'
 import type {
   LocalAreaBootstrap,
   LocalAreaBootstrapResolver,
@@ -23,7 +23,7 @@ import {
   createDefaultWaypointData,
   readD2sSave113c,
   writeD2sSave113c,
-} from '../../../src/server/index.ts'
+} from '../../../src/server-host/index.ts'
 
 const FIXED_ONE_113C = 256
 

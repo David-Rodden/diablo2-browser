@@ -13,19 +13,19 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts'
 import {
   QUESTRECORD_AllocRecord113c,
   QUESTRECORD_CopyBufferToRecord113c,
   QUESTRECORD_LOAD_NORMALIZED_WORD_COUNT_113C,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
+} from '../../../src/server/common/quest-record.ts'
 import {
   GW_WAYPOINT_TABLE_BASE_VA_113C,
   WAYPOINT_LoadWaypointData113c,
-} from '../../../src/d2kern-113c/common/waypoint.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/waypoint.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import { writeD2sChecksum } from '../../../src/netproto/index.ts'
-import { LocalKernelD2gsAdapter113c } from '../../../src/server/index.ts'
+import { LocalKernelD2gsAdapter113c } from '../../../src/server-host/index.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../../..')
 const SAVES_DIR = resolve(REPO_ROOT, 'tests/fixtures/oracle/saves')

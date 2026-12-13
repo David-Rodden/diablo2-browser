@@ -3,14 +3,14 @@ import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
   DATATABLES_OFF_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers'
-import { INVENTORY_AllocInventory113c, INVENTORY_SetCursorItem113c } from '../../../src/d2kern-113c/common/inventory'
+} from '../../../src/server/common/inline-helpers'
+import { INVENTORY_AllocInventory113c, INVENTORY_SetCursorItem113c } from '../../../src/server/common/inventory'
 import {
   STATLIST_CreateEx113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc'
+} from '../../../src/server/common/statlist'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc'
 import {
   AI_AlternatingMeleeOrApproach_6FC9F9A0_113c,
   AI_AuraBuffAndLineOfSightSkillCaster_6FC9E640_113c,
@@ -56,7 +56,7 @@ import {
   UNITMSG_QueuePacketA3AuraTargetFx_6FC9A190_113c,
   UNITMSG_QueuePacketA5StateSkill_6FC9A0F0_113c,
   UNIT_SendStatB2Packet11ToClient_6FC9A570_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b8-113c'
+} from '../../../src/server/game/k2-w3b8-113c'
 import {
   A5Q3_SpawnRedPortalObject13E_6FCE8CD0_113c,
   A5Q4_OpenTemplePortalObject_6FCE94E0_113c,
@@ -101,7 +101,7 @@ import {
   SKILLS_SrvDo_PulseElementalAura_6FCBAF50_113c,
   SKILLS_SrvDo_PulseUndeadAura_6FCBABC0_113c,
   SKILLS_TestPathReachableToCoords_6FCED790_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b6-113c'
+} from '../../../src/server/game/k2-w5b6-113c'
 import {
   ACT2Q0_PresetSpawnJerhynAndRelocate_6FCE9B70_113c,
   ACT2Q1_UnitIterate_GrantRadamentKillInRoom_6FCE6070_113c,
@@ -146,25 +146,25 @@ import {
   PACKET_SrvMercMoveToUnit_6FCED3D0_113c,
   PLAYER_SyncClientLifeManaStaminaGoldAndCoords_6FCEC030_113c,
   SUNIT_CancelPlayerUnitInteraction_6FD00BF0_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b3-113c'
+} from '../../../src/server/game/k2-w6b3-113c'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c'
+} from '../../../src/server/game/regpop-spawn-113c'
 import {
   EVENT_GetNextEventFrame113c,
   EVENT_InitTimerQueue113c,
   EVENT_SetEventFull113c,
-} from '../../../src/d2kern-113c/game/timer-wheel'
+} from '../../../src/server/game/timer-wheel'
 import {
   D2ItemStatCostTxt_SIZE,
   D2MonStats2Txt_SIZE,
   D2MonStatsTxt_SIZE,
   D2SkillsTxt_SIZE,
-} from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+} from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 
 function formatD2GameHit(va: number): string {
   return `D2Game:0x${(va >>> 0).toString(16).toUpperCase().padStart(8, '0')}`

@@ -29,16 +29,16 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { hasLoadedU32_113c } from '../../../src/d2kern-113c/common/fog-linker-113c.ts'
+import { hasLoadedU32_113c } from '../../../src/server/common/fog-linker-113c.ts'
 import {
   D2COMMON_SGPT_DATATABLES_VA_113C,
   DATATABLES_OFF_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   INVENTORY_GetFirstItem113c,
   INVENTORY_GetNextItem113c,
   ITEMS_SetItemFormat113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   ITEMS_AllocItemData113c,
   ITEMS_GetBaseCode113c,
@@ -56,7 +56,7 @@ import {
   ITEMS_SetMagicPrefix113c,
   ITEMS_SetMagicSuffix113c,
   ITEMS_SetOrClearCommandFlags113c,
-} from '../../../src/d2kern-113c/common/items.ts'
+} from '../../../src/server/common/items.ts'
 import {
   ITEMS_LoadStatsFromBitstream113c,
   ITEMS_ReadItemBitstream113c,
@@ -64,9 +64,9 @@ import {
   STATLIST_CreateEx113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNIT_ITEM, UNITS_AllocStaticPath113c, UNITS_Create113c, UNITS_GetRoom113c } from '../../../src/d2kern-113c/common/unit.ts'
-import { GAME_AllocGameStrc113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/common/statlist.ts'
+import { UNIT_ITEM, UNITS_AllocStaticPath113c, UNITS_Create113c, UNITS_GetRoom113c } from '../../../src/server/common/unit.ts'
+import { GAME_AllocGameStrc113c } from '../../../src/server/game/game-strc.ts'
 import {
   D2GAME_CreateItemEx_6FC31490_113c,
   MONSTER_DropDeathItems_6FC95900_113c,
@@ -74,31 +74,31 @@ import {
   isAffixTablesLoaded113c,
   isItemRatioTableLoaded113c,
   isSgptDataTablesLoaded113c,
-} from '../../../src/d2kern-113c/game/k2-real-itemdrop-113c.ts'
-import { ITEMS_DeserializeAndPlaceItemListFromJMStream_6FC74810_113c } from '../../../src/d2kern-113c/game/k2-w12b1-113c.ts'
-import { PLAYERSAVE_WriteInventoryAndCursorItems_6FC737D0_113c } from '../../../src/d2kern-113c/game/k2-w3b5-113c.ts'
-import { ITEMS_BroadcastUnitInventoryCommandFlags_6FCBBB10_113c } from '../../../src/d2kern-113c/game/k2-w7b3-113c.ts'
+} from '../../../src/server/game/k2-real-itemdrop-113c.ts'
+import { ITEMS_DeserializeAndPlaceItemListFromJMStream_6FC74810_113c } from '../../../src/server/game/k2-w12b1-113c.ts'
+import { PLAYERSAVE_WriteInventoryAndCursorItems_6FC737D0_113c } from '../../../src/server/game/k2-w3b5-113c.ts'
+import { ITEMS_BroadcastUnitInventoryCommandFlags_6FCBBB10_113c } from '../../../src/server/game/k2-w7b3-113c.ts'
 import {
   D2GAME_GDW_INV_BITMASKS_DATA_VA_113C,
   D2GAME_IAT_GDW_INV_BITMASKS_VA_113C,
   hydrateD2GameItemStaticTables113c,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { ITEMS_CheckItemTypeId113c } from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
-import { ROOM_SpawnMonsterPreset113c } from '../../../src/d2kern-113c/game/room-presets-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { ITEMS_CheckItemTypeId113c } from '../../../src/server/game/replay-kernel-113c.ts'
+import { ROOM_SpawnMonsterPreset113c } from '../../../src/server/game/room-presets-113c.ts'
 import {
   ensureD2CommonPathGlobals113c,
   hydrateD2CommonItemStaticTables113c,
   hydrateD2GameItemTablesIntoMemory113c,
-} from '../../../src/d2kern-113c/game/tables-bootstrap-113c.ts'
+} from '../../../src/server/game/tables-bootstrap-113c.ts'
 import {
   D2ActiveRoomStrc,
   D2DrlgLevelStrc,
   D2RoomExStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { drainClientS2CPackets113c } from '../../../src/d2kern-113c/net/packet-sink.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { drainClientS2CPackets113c } from '../../../src/server/net/packet-sink.ts'
 import {
   ARMTYPE_TXT_COUNT_113C,
   BELTS_TXT_COUNT_113C,
@@ -129,13 +129,13 @@ import {
   UNIQUEPREFIX_TXT_COUNT_113C,
   UNIQUESUFFIX_TXT_COUNT_113C,
   UNIQUETITLE_TXT_COUNT_113C,
-} from '../../../src/d2kern-113c/tables/item-datatbls-113c.ts'
-import { D2COMMON_SGPT_DATATABLES_STATIC_VA_113C } from '../../../src/d2kern-113c/tables/monster-datatbls-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/tables/item-datatbls-113c.ts'
+import { D2COMMON_SGPT_DATATABLES_STATIC_VA_113C } from '../../../src/server/tables/monster-datatbls-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 import { decodeD2gsItemPacket } from '../../../src/netproto/d2gs/items/item-bitstream.ts'
 import { encodeC2sGameLogon, type CharClassId } from '../../../src/netproto/index.ts'
-import { LocalLobbyProvider, getServerItemDataTables } from '../../../src/server/index.ts'
-import { D2gsKernelBridge113c } from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
+import { LocalLobbyProvider, getServerItemDataTables } from '../../../src/server-host/index.ts'
+import { D2gsKernelBridge113c } from '../../../src/server-host/d2gs-kernel-bridge-113c.ts'
 import {
   loadHydratedSnapshotMemory113c,
   loadSnapshotFile113c,

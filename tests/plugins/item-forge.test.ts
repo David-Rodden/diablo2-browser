@@ -44,8 +44,7 @@ import {
 import {
   LocalKernelD2gsAdapter113c,
   LocalLobbyProvider,
-  LocalLoopbackAdapter,
-} from '../../src/server/loopback-adapter.ts'
+} from '../../src/server-host/loopback-adapter.ts'
 
 class MemoryStorage implements Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
   private readonly map = new Map<string, string>()
@@ -357,7 +356,7 @@ describe('Single-Player Item Forge — Catalog, Engine & 1.13c Full-Spectrum Swe
   })
 })
 
-describe('Single-Player Item Forge — Authoritative Server Drops (d2kern-113c & Legacy) + Online Isolation', () => {
+describe('Single-Player Item Forge — Authoritative Server Drops (d2kern-113c) + Online Isolation', () => {
   it('spawns forged Unique, Runeword (with socketed runes), and Set items in d2kern-113c via OnlineSession, emits 0x9C/0x9D, prevents tile overlap, and persists pickup across .d2s reload', async () => {
     const lobby = new LocalLobbyProvider()
     await lobby.createCharacter({ name: 'ForgeHero', classId: 1 })
@@ -475,8 +474,8 @@ describe('Single-Player Item Forge — Authoritative Server Drops (d2kern-113c &
     await session.leaveGame()
   })
 
-  it('spawns forged items on legacy LocalLoopbackAdapter without overlap', () => {
-    const adapter = new LocalLoopbackAdapter({ mapSeed: 0x113c1234, difficulty: 0 })
+  it('spawns forged items directly on standalone LocalKernelD2gsAdapter113c without overlap', () => {
+    const adapter = new LocalKernelD2gsAdapter113c({ mapSeed: 0x113c1234, difficulty: 0 })
     const events: ServerEvent[] = []
     adapter.onEvent((ev) => events.push(ev))
 
@@ -485,6 +484,7 @@ describe('Single-Player Item Forge — Authoritative Server Drops (d2kern-113c &
     const second = adapter.spawnGroundItem(compiled.itemData)
     expect(first.code).toBe('uit')
     expect(first.runeword).toBe(true)
+    expect(first.totalSockets).toBe(4)
     expect(second.id).not.toBe(first.id)
     expect(`${first.x}:${first.y}`).not.toBe(`${second.x}:${second.y}`)
     expect(
@@ -492,9 +492,17 @@ describe('Single-Player Item Forge — Authoritative Server Drops (d2kern-113c &
         (e) =>
           e.type === 'ItemEvent' &&
           e.item?.id === first.id &&
-          (e.action === 0x02 || e.action === 'drop'),
+          e.action === 0x02,
       ),
     ).toBe(true)
+    const spiritRunes = events.filter(
+      (e): e is Extract<ServerEvent, { readonly type: 'ItemEvent' }> =>
+        e.type === 'ItemEvent' &&
+        e.item?.opcode === 0x9d &&
+        e.item?.ownerType === 4 &&
+        e.item?.ownerId === first.id,
+    )
+    expect(spiritRunes.map((e) => e.item?.code)).toEqual(['r07', 'r10', 'r09', 'r11'])
     adapter.close()
   })
 

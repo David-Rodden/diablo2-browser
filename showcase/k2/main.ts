@@ -35,7 +35,7 @@ const ZONES: readonly ZoneMeta[] = [
     indexLabel: 'ZONE 01',
     navTitle: '五场景锁步回放器',
     navSub: '逐帧 / 逐通道 分歧状态',
-    headerTitle: 'Zone 1 · K1/K2 Lockstep Replay (1.13c DLL golden trace vs TS src/d2kern-113c)',
+    headerTitle: 'Zone 1 · K1/K2 Lockstep Replay (1.13c DLL golden trace vs TS src/server)',
     headerSub:
       '服务端实时启动内核，从 F2 快照逐帧步进并与原版 DLL 黄金轨迹做 strict 比对；每帧每个通道独立判定。',
   },

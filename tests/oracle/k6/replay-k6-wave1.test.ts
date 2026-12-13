@@ -2,7 +2,7 @@
  * Milestone #37 ([K6] Wave 1) Longitudinal Golden Replay & Real-DLL INT3 Coverage Suite:
  * - Replays all 7 [K6] multi-subsystem headless 1.13c DLL scenarios from their F2 boot snapshots
  *   (`tests/fixtures/oracle/k6/<scenario>.snap-f002.ndjson.gz`) through the pure `ReplayKernel113c`
- *   (`src/d2kern-113c/`) against real 1.13c goldens (`<scenario>.oracle.ndjson.gz`).
+ *   (`src/server/`) against real 1.13c goldens (`<scenario>.oracle.ndjson.gz`).
  * - Locks full-horizon zero-divergence (`strictHorizon === lastGoldenFrame`, `0` divergence on
  *   units + `t4` items + `s2c` packets) across all 7/7 `[K6]` Wave 1 scenarios, with
  *   `runtimeExecGap === 0` across `D2Common` 609/609 and `D2Game` 487/487 on
@@ -13,9 +13,9 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 // Ensure items.ts initializes after statlist.ts exports settle under Vite SSR circular-import evaluation
-import '../../../src/d2kern-113c/common/items.ts'
+import '../../../src/server/common/items.ts'
 import { describe, expect, it } from 'vitest'
-import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+import { D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
 import {
   K6_REPLAY_SCENARIOS_113C,
   computeK6RuntimeExecSummary113c,

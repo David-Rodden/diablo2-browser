@@ -6,7 +6,7 @@
  *    dispatch path as touch `[+5]` (`AddStatPoint 0x3A` with `count` in byte 2); right-click does nothing.
  * 2. SkillTreePanel: Shift+Left-Click on an allocatable skill allocates `min(5, unspent, maxLvl-cur, charLvl-reqLvl-cur+1)`
  *    without exceeding `maxlvl` (20), character level requirement, or missing prerequisites; right-click does nothing.
- * 3. End-to-end `OnlineSession` + `LocalLoopbackAdapter`:
+ * 3. End-to-end `OnlineSession` + `LocalKernelD2gsAdapter113c` (`d2kern-113c`):
  *    - Stat Shift+Click sends a single `AddStatPoint (0x3A)` with `count` and updates authoritative server stats.
  *    - Touch `[+5]` uses the same `allocateStat(key, count)` path with zero regression.
  *    - Skill Shift+Click paces `AddSkillPoint (0x3B)` packets across frames (>200ms) so `C2sIdenticalPacketDedupe113c`
@@ -20,7 +20,20 @@ import {
   STAT_BATCH5_BUTTONS,
 } from '../../src/client/ui/character-sheet.ts'
 import { SkillTreePanel } from '../../src/client/ui/skill-tree-panel.ts'
-import { LocalLobbyProvider } from '../../src/server/loopback-adapter.ts'
+import {
+  applyD2sEditorDraft,
+  loadD2sEditorDraft,
+  setDraftLevelWithExp,
+} from '../../src/client/session/single-player-d2s-editor.ts'
+import {
+  SKILLS_GetSkillById113c,
+  SKILLS_GetSkillLevel113c,
+} from '../../src/server/common/skills.ts'
+import { STATLIST_GetUnitBaseStat113c } from '../../src/server/common/statlist.ts'
+import {
+  LocalKernelD2gsAdapter113c,
+  LocalLobbyProvider,
+} from '../../src/server-host/loopback-adapter.ts'
 import { encodeD2gsClientCommand } from '../../src/netproto/index.ts'
 
 describe('Issue #2025 — Shift+Click +5 Stat & Skill Allocation (no +all)', () => {
@@ -135,14 +148,23 @@ describe('Issue #2025 — Shift+Click +5 Stat & Skill Allocation (no +all)', () 
 
   describe('OnlineSession E2E (desktop Shift+Click, touch [+5], and paced 0x3B queue)', () => {
     async function createLocalSorceressSession() {
-      const lobby = new LocalLobbyProvider({ backend: 'legacy' })
+      const lobby = new LocalLobbyProvider()
       await lobby.createCharacter({ name: 'ShiftHero', classId: 1 }) // Sorceress
+      // Seed authoritative level 15 + 12 stat points + 10 skill points in the local .d2s save
+      const draft = loadD2sEditorDraft(lobby.getCharacterD2s('ShiftHero')!)
+      setDraftLevelWithExp(draft, 15, { recalculateVitals: true })
+      draft.statPts = 12
+      draft.skillPts = 10
+      const applied = applyD2sEditorDraft(draft)
+      expect(applied.ok).toBe(true)
+      await lobby.importCharacterD2s(applied.bytes)
+
       const session = new OnlineSession()
       const adapter = await lobby.enterGame({
         charName: 'ShiftHero',
         difficulty: 0,
-        backend: 'legacy',
       })
+      expect(adapter).toBeInstanceOf(LocalKernelD2gsAdapter113c)
       const characters = await lobby.listCharacters()
       session.attachGameServer(adapter, {
         localCharacter: {
@@ -152,17 +174,29 @@ describe('Issue #2025 — Shift+Click +5 Stat & Skill Allocation (no +all)', () 
         },
       })
       session.tick(40, 1000)
-
-      // Grant level + stat/skill points on the authoritative server
-      const gameHost = adapter.game as any
-      const player = Array.from(gameHost.players.values())[0] as any
-      player.level = 15
-      player.statPts = 12
-      player.newSkills = 10
-      gameHost.emitToPlayer(player.unitId, { type: 'UnitStatUpdate', unitType: 'player', unitId: player.unitId, statId: 12, value: 15 })
-      gameHost.emitToPlayer(player.unitId, { type: 'UnitStatUpdate', unitType: 'player', unitId: player.unitId, statId: 4, value: 12 })
-      gameHost.emitToPlayer(player.unitId, { type: 'UnitStatUpdate', unitType: 'player', unitId: player.unitId, statId: 5, value: 10 })
       session.tick(40, 1040)
+
+      const m = adapter.bridge.m
+      const pPlayer = adapter.handle.getPlayerPtr()
+      const player = {
+        get strength(): number {
+          return STATLIST_GetUnitBaseStat113c(m, pPlayer, 0, 0) | 0
+        },
+        get statPts(): number {
+          return STATLIST_GetUnitBaseStat113c(m, pPlayer, 4, 0) | 0
+        },
+        get newSkills(): number {
+          return STATLIST_GetUnitBaseStat113c(m, pPlayer, 5, 0) | 0
+        },
+        getSkillLevel(skillId: number): number {
+          const pSk = SKILLS_GetSkillById113c(m, pPlayer, skillId, -1) >>> 0
+          return pSk !== 0 ? (SKILLS_GetSkillLevel113c(m, pPlayer, pSk, 0) | 0) : 0
+        },
+      }
+
+      expect(STATLIST_GetUnitBaseStat113c(m, pPlayer, 12, 0) | 0).toBe(15)
+      expect(player.statPts).toBe(12)
+      expect(player.newSkills).toBe(10)
 
       return { session, player }
     }
@@ -241,7 +275,7 @@ describe('Issue #2025 — Shift+Click +5 Stat & Skill Allocation (no +all)', () 
         // Right-click on skill node must NOT allocate (+all is excluded)
         hud.handleClick(rx, ry, 2, { shiftKey: true })
         session.tick(40, 1080)
-        expect(player.skills.get(36) ?? 0).toBe(0)
+        expect(player.getSkillLevel(36)).toBe(0)
         expect(player.newSkills).toBe(10)
 
         // Shift+Left-Click on Fire Bolt -> queues 5 points (1 immediate + 4 paced at >=205ms intervals)
@@ -256,7 +290,7 @@ describe('Issue #2025 — Shift+Click +5 Stat & Skill Allocation (no +all)', () 
           session.tick(40, t)
         }
 
-        expect(player.skills.get(36)).toBe(5)
+        expect(player.getSkillLevel(36)).toBe(5)
         expect(player.newSkills).toBe(5)
         expect(hud.skillTree.getHardPoints(36)).toBe(5)
         expect(hud.skillTree.unspentSkillPoints).toBe(5)

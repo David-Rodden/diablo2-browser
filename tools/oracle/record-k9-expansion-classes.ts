@@ -35,7 +35,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createMapServiceAreaLevelSource } from '../../src/client/map/map-service-area-source.ts'
 import type { LocalAreaBootstrapResolver } from '../../src/netproto/index.ts'
-import { createAreaBootstrapResolver } from '../../src/server/world/area-bootstrap.ts'
+import { createAreaBootstrapResolver } from '../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../lib/node-map-loader.ts'
 import {
   BotDriver,

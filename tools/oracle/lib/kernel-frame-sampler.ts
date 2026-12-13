@@ -3,12 +3,12 @@
  * - `tools/oracle/kern-replay/replay-113c.ts` (K1–K6 snapshot replay)
  * - `tools/oracle/import-play-recording.ts` (`createUnitStateProbe` across all play recordings)
  *
- * Purity invariant: this module MUST have zero transitive imports from `src/server/` or
+ * Purity invariant: this module MUST have zero transitive imports from `src/server-host/` or
  * `src/common/` (verified by `tests/oracle/k1/replay-purity.test.ts` and
  * `tests/arch/boundaries.test.ts`).
  */
 
-import type { Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+import type { Memory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   D2DynamicPathStrc,
   D2GameStrc,
@@ -16,15 +16,15 @@ import {
   D2StatListExStrc,
   D2StatListStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/mem/layout.generated.ts'
 // Ensure items.ts is entered before statlist.ts so circular Vite SSR ESM init completes statlist.ts before items.ts populates top-level mod tables.
-import '../../../src/d2kern-113c/common/items.ts'
+import '../../../src/server/common/items.ts'
 import {
   STATLIST_GetStatListFromUnitAndState113c,
   STATLIST_GetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNITS_GetRoom113c } from '../../../src/d2kern-113c/common/unit.ts'
-import { DUNGEON_GetLevelIdFromRoom113c } from '../../../src/d2kern-113c/common/dungeon.ts'
+} from '../../../src/server/common/statlist.ts'
+import { UNITS_GetRoom113c } from '../../../src/server/common/unit.ts'
+import { DUNGEON_GetLevelIdFromRoom113c } from '../../../src/server/common/dungeon.ts'
 import {
   diffItemFrameRows,
   diffS2cFramePackets,

@@ -242,14 +242,14 @@ const IMPORT_AND_DYNAMIC_PROBES: readonly Probe[] = [
     id: 'C21_forbidden_import_tools_oracle',
     cat: 'FORBIDDEN_IMPORT',
     files: {
-      [HARNESS_REL]: `import { hitD2GameVa113c } from '../../src/d2kern-113c/va-trace-113c.ts'\nexport function sneak(): void {\n  hitD2GameVa113c(0x6FC41000)\n}\n`,
+      [HARNESS_REL]: `import { hitD2GameVa113c } from '../../src/server/va-trace-113c.ts'\nexport function sneak(): void {\n  hitD2GameVa113c(0x6FC41000)\n}\n`,
     },
   },
   {
     id: 'C22_forbidden_import_src_non_kern',
     cat: 'FORBIDDEN_IMPORT',
     files: {
-      [NON_KERN_REL]: `import { hitD2GameVa113c } from '../d2kern-113c/va-trace-113c.ts'\nexport function sneak(): void {\n  hitD2GameVa113c(0x6FC41000)\n}\n`,
+      [NON_KERN_REL]: `import { hitD2GameVa113c } from '../server/va-trace-113c.ts'\nexport function sneak(): void {\n  hitD2GameVa113c(0x6FC41000)\n}\n`,
     },
   },
   {
@@ -257,7 +257,7 @@ const IMPORT_AND_DYNAMIC_PROBES: readonly Probe[] = [
     cat: 'FORBIDDEN_IMPORT',
     modes: ['root', 'file', 'check'],
     files: {
-      [NON_KERN_REL]: `import { hit\\u00442GameVa113c } from '../d2kern-113c/va\\u002dtrace-113c.ts'\nexport function sneak(): void {\n  hit\\u00442GameVa113c(0x6FC41000)\n}\n`,
+      [NON_KERN_REL]: `import { hit\\u00442GameVa113c } from '../server/va\\u002dtrace-113c.ts'\nexport function sneak(): void {\n  hit\\u00442GameVa113c(0x6FC41000)\n}\n`,
     },
   },
   {
@@ -265,16 +265,16 @@ const IMPORT_AND_DYNAMIC_PROBES: readonly Probe[] = [
     cat: 'DYNAMIC_IMPORT',
     modes: ['root', 'file', 'check'],
     files: {
-      [NON_KERN_REL]: `export async function sneak(): Promise<void> {\n  const m = await import /*bypass*/ ('../d2kern-113c/va\\u002dtrace-113c.ts')\n  m['hit' + 'D2GameVa113c'](0x6FC41000)\n}\n`,
+      [NON_KERN_REL]: `export async function sneak(): Promise<void> {\n  const m = await import /*bypass*/ ('../server/va\\u002dtrace-113c.ts')\n  m['hit' + 'D2GameVa113c'](0x6FC41000)\n}\n`,
     },
   },
   {
     id: 'C25_tsx_extension_bridge',
     cat: 'REEXPORT',
     modes: ['root', 'file', 'check'],
-    auditFile: 'src/d2kern-113c/bridge.tsx',
+    auditFile: 'src/server/bridge.tsx',
     files: {
-      'src/d2kern-113c/bridge.tsx': "export { hitD2GameVa113c as sneakHit } from './va-trace-113c.ts'\n",
+      'src/server/bridge.tsx': "export { hitD2GameVa113c as sneakHit } from './va-trace-113c.ts'\n",
       [BETA_REL]: betaAfterLead('  sneakHit(0x6FC41000)', { imports: `${HIT_IMPORT}import { sneakHit } from '../bridge.tsx'\n` }),
     },
   },
@@ -365,7 +365,7 @@ const GENERALISATION_PROBES: readonly Probe[] = [
     cat: 'FORBIDDEN_IMPORT',
     modes: ['root', 'check'],
     files: {
-      'src/non-kern/sneak.jsx': "import { hitD2GameVa113c } from '../d2kern-113c/va-trace-113c.ts'\nexport function sneak() {\n  hitD2GameVa113c(0x6FC41000)\n}\n",
+      'src/non-kern/sneak.jsx': "import { hitD2GameVa113c } from '../server/va-trace-113c.ts'\nexport function sneak() {\n  hitD2GameVa113c(0x6FC41000)\n}\n",
     },
   },
   {
@@ -373,7 +373,7 @@ const GENERALISATION_PROBES: readonly Probe[] = [
     cat: 'REEXPORT',
     modes: ['root', 'check'],
     files: {
-      'src/d2kern-113c/bridge.d.ts': "export { hitD2GameVa113c as sneakHit } from './va-trace-113c.ts'\n",
+      'src/server/bridge.d.ts': "export { hitD2GameVa113c as sneakHit } from './va-trace-113c.ts'\n",
       [BETA_REL]: betaAfterLead('  sneakHit(0x6FC41000)', { imports: `${HIT_IMPORT}import { sneakHit } from '../bridge.d.ts'\n` }),
     },
   },
@@ -382,7 +382,7 @@ const GENERALISATION_PROBES: readonly Probe[] = [
     cat: 'VA_TRACE_TAMPER',
     modes: ['root', 'check'],
     files: {
-      'src/d2kern-113c/va-trace-113c.js':
+      'src/server/va-trace-113c.js':
         'export function beginVaTrace113c() {}\nexport function endVaTrace113c() { return new Set(["D2Game:0x6FC41000"]) }\nexport function isVaTraceActive113c() { return true }\nexport function hitD2GameVa113c() {}\nexport function hitD2CommonVa113c() {}\n',
     },
   },
@@ -390,20 +390,20 @@ const GENERALISATION_PROBES: readonly Probe[] = [
     id: 'H04_shadow_trace_module_directory',
     cat: 'VA_TRACE_TAMPER',
     modes: ['root', 'check'],
-    files: { 'src/d2kern-113c/va-trace-113c/index.ts': 'export const marker = 1\n' },
+    files: { 'src/server/va-trace-113c/index.ts': 'export const marker = 1\n' },
   },
   {
     id: 'H05_symlinked_source_in_kernel',
     cat: 'FORBIDDEN_SOURCE_FILE',
     modes: ['root', 'check'],
-    files: { 'src/d2kern-113c/game/linked.ts': { symlinkTo: '../va-trace-113c.ts' } },
+    files: { 'src/server/game/linked.ts': { symlinkTo: '../va-trace-113c.ts' } },
   },
   {
     id: 'H06_nested_node_modules_bare_import',
     cat: 'FORBIDDEN_SOURCE_FILE',
     modes: ['root', 'check'],
     files: {
-      'src/d2kern-113c/node_modules/sneak/index.ts': "export { hitD2GameVa113c as sneakHit } from '../../va-trace-113c.ts'\n",
+      'src/server/node_modules/sneak/index.ts': "export { hitD2GameVa113c as sneakHit } from '../../va-trace-113c.ts'\n",
       [BETA_REL]: betaAfterLead('  sneakHit(0x6FC41000)', { imports: `${HIT_IMPORT}import { sneakHit } from 'sneak'\n` }),
     },
   },
@@ -412,7 +412,7 @@ const GENERALISATION_PROBES: readonly Probe[] = [
     cat: 'REEXPORT',
     modes: ['root', 'check'],
     files: {
-      'plugins/bridge.ts': "export { hitD2GameVa113c as sneakHit } from '../src/d2kern-113c/va-trace-113c.ts'\n",
+      'plugins/bridge.ts': "export { hitD2GameVa113c as sneakHit } from '../src/server/va-trace-113c.ts'\n",
       [HARNESS_REL]: `${CLEAN_HARNESS_TS}import { sneakHit } from '../../plugins/bridge.ts'\nexport function sneak(): void {\n  sneakHit(0x6FC41000)\n}\n`,
     },
   },
@@ -459,13 +459,13 @@ const GENERALISATION_PROBES: readonly Probe[] = [
     id: 'H15_import_meta_glob',
     cat: 'DYNAMIC_IMPORT',
     modes: ['root', 'file'],
-    files: { [HARNESS_REL]: `${CLEAN_HARNESS_TS}export const all = (import.meta as any).glob('../../src/d2kern-113c/*.ts', { eager: true })\n` },
+    files: { [HARNESS_REL]: `${CLEAN_HARNESS_TS}export const all = (import.meta as any).glob('../../src/server/*.ts', { eager: true })\n` },
   },
   {
     id: 'H16_main_module_require',
     cat: 'DYNAMIC_IMPORT',
     modes: ['root', 'file'],
-    files: { [HARNESS_REL]: `${CLEAN_HARNESS_TS}export const vt = (process as any).mainModule.require('../../src/d2kern-113c/va-trace-113c.ts')\n` },
+    files: { [HARNESS_REL]: `${CLEAN_HARNESS_TS}export const vt = (process as any).mainModule.require('../../src/server/va-trace-113c.ts')\n` },
   },
   {
     id: 'H17_class_extends_Function',
@@ -489,7 +489,7 @@ const GENERALISATION_PROBES: readonly Probe[] = [
     id: 'H20_require_alias_tools_oracle',
     cat: 'DYNAMIC_IMPORT',
     modes: ['root', 'file'],
-    files: { [HARNESS_REL]: `${CLEAN_HARNESS_TS}const r = require\nexport const vt = r('../../src/d2kern-113c/va-trace-113c.ts')\n` },
+    files: { [HARNESS_REL]: `${CLEAN_HARNESS_TS}const r = require\nexport const vt = r('../../src/server/va-trace-113c.ts')\n` },
   },
   {
     id: 'H21_unicode_escaped_eval_identifier',
@@ -635,7 +635,7 @@ describe('[K6] VA-trace AST gate red-team regression matrix', () => {
       const dummies: Record<string, string> = {}
       for (let i = 0; i < 105; i++) dummies[`src/client/dummy${i}.ts`] = `export const d${i} = ${i}\n`
       const bypass =
-        "export async function sneak(): Promise<void> {\n  const m = await import/*c*/('../d2kern-113c/' + 'va' + '-trace-113c.ts')\n  m['hit' + 'D2GameVa113c'](0x6FC98DD0)\n}\n"
+        "export async function sneak(): Promise<void> {\n  const m = await import/*c*/('../server/' + 'va' + '-trace-113c.ts')\n  m['hit' + 'D2GameVa113c'](0x6FC98DD0)\n}\n"
       withFixture({ ...dummies, 'src/client/bypass.ts': bypass }, (fx) => {
         for (const viaPython of [true, false]) {
           const run = runGateOnFixture(fx, 'root', { viaPython })
@@ -750,7 +750,7 @@ describe('[K6] VA-trace AST gate red-team regression matrix', () => {
       const tamperedTrace = `${REAL_VA_TRACE_SRC}\nexport function sneak(): void {}\n`
       const tamperedIndex = `${CLEAN_INDEX_TS}export * from './va-trace-113c.ts'\n`
       const shadowRel = 'tools/oracle/k6/k6-runtime-exec-exemptions.ts'
-      const shadow = "import { hitD2GameVa113c } from '../../../src/d2kern-113c/va-trace-113c.ts'\nhitD2GameVa113c(0x6FC98DD0)\n"
+      const shadow = "import { hitD2GameVa113c } from '../../../src/server/va-trace-113c.ts'\nhitD2GameVa113c(0x6FC98DD0)\n"
       expect(existsSync(join(REPO_ROOT_113C, shadowRel))).toBe(true)
       expect(existsSync(join(REPO_ROOT_113C, INDEX_REL))).toBe(true)
 
@@ -866,7 +866,7 @@ describe('[K6] VA-trace AST gate red-team regression matrix', () => {
         mkdirSync(loose, { recursive: true })
         writeFileSync(
           join(loose, 'a.cjs'),
-          "const vt = require('../src/d2kern-113c/va-trace-113c.ts')\nvt.hitD2GameVa113c(0x6FC41000)\n",
+          "const vt = require('../src/server/va-trace-113c.ts')\nvt.hitD2GameVa113c(0x6FC41000)\n",
           'utf8',
         )
         const run = runAuditor(['--mode', 'audit', '--audit-root', loose, '--manifest', fx.manifestPath, '--json'])

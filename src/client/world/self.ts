@@ -151,8 +151,11 @@ export class MutableSelfPlayerState implements SelfPlayerState {
    */
   applyStat(stat: number, value: number, param = 0): void {
     if (stat === STAT_GOLD && param === 1) {
-      this.gold = Math.max(0, this.gold + value)
-      this.stats.set(STAT_GOLD, this.gold)
+      // D2Client.dll 0x6fb5ee38..0x6fb5ee4e -> 0x6fb5ee9d:
+      // Reads stat 14 (param=0), performs 32-bit modular add with u8 delta, writes stat 14 (param=0).
+      const baseGold = this.stats.has(STAT_GOLD, 0) ? this.stats.getBase(STAT_GOLD, 0) : this.gold
+      this.gold = (baseGold + value) >>> 0
+      this.stats.set(STAT_GOLD, this.gold, 0)
       return
     }
     this.stats.set(stat, value, param)

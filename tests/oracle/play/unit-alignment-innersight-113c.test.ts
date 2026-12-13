@@ -7,15 +7,15 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { STATES_CheckState113c, STATES_ToggleState113c } from '../../../src/d2kern-113c/common/statlist.ts'
+import { STATES_CheckState113c, STATES_ToggleState113c } from '../../../src/server/common/statlist.ts'
 import {
   UNITROOM_AddUnitToRoom113c,
   UNITROOM_RemoveUnitFromRoom113c,
   UNITS_GetRoom113c,
   UNIT_GetAlignment113c,
-} from '../../../src/d2kern-113c/common/unit.ts'
-import { SUNIT_SetMonsterAlignmentState113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { D2gsKernelBridge113c } from '../../../src/server/index.ts'
+} from '../../../src/server/common/unit.ts'
+import { SUNIT_SetMonsterAlignmentState113c } from '../../../src/server/game/regpop-spawn-113c.ts'
+import { D2gsKernelBridge113c } from '../../../src/server-host/index.ts'
 
 const STATE_INNERSIGHT = 17
 

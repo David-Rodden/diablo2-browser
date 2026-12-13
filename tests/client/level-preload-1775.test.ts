@@ -15,7 +15,19 @@ import {
   getCanonicalSuperUniques,
 } from '../../src/common/units/monsters-data.ts'
 import { MONSTATS_113C_ROWS } from '../../src/common/units/monstats-113c-data.ts'
-import { BAAL_THRONE_WAVES_113C } from '../../src/server/ai/monster-ai.ts'
+
+/**
+ * Canonical 1.13c Baal Throne of Destruction minion waves (`D2Game.dll` `0x6FD1B688`,
+ * matching `BAAL_THRONE_WAVE_SUPERUNIQUES_6FD1B688 = [0x3d, 0x3e, 0x3f, 0x40, 0x41]`
+ * in `src/server/game/k2-w5b6-113c.ts` and `SuperUniques.txt` indices `61..65`).
+ */
+const BAAL_THRONE_WAVES_113C = [
+  { wave: 1, superUniqueIndex: 61, superUniqueKey: 'Baal Subject 1', hcIndices: [62, 23] },
+  { wave: 2, superUniqueIndex: 62, superUniqueKey: 'Baal Subject 2', hcIndices: [105, 381] },
+  { wave: 3, superUniqueIndex: 63, superUniqueKey: 'Baal Subject 3', hcIndices: [557] },
+  { wave: 4, superUniqueIndex: 64, superUniqueKey: 'Baal Subject 4', hcIndices: [558] },
+  { wave: 5, superUniqueIndex: 65, superUniqueKey: 'Baal Subject 5', hcIndices: [571] },
+] as const
 import {
   EntityArtCache,
   type PackedEntityCatalogIndex,
@@ -76,9 +88,17 @@ describe('Issue #1775 — 136-Level Scripted Monster Preload, Priority Queue & L
         }
       }
 
-      // Verify all 5 Baal Throne waves (`BAAL_THRONE_WAVES_113C`, suIdx 61..65) are in Throne of Destruction (#131)
+      // Verify all 5 Baal Throne waves (`D2Game:0x6FD1B688`, suIdx 61..65) are in Throne of Destruction (#131)
       expect(BAAL_THRONE_WAVES_113C).toHaveLength(5)
       const throneClosure = expandMonsterPreloadClosure113c(getScriptedMonstersForLevel113c(131))
+      for (const w of BAAL_THRONE_WAVES_113C) {
+        const su = superUniques[w.superUniqueIndex]
+        expect(su?.id).toBe(w.superUniqueKey)
+        expect(SUPERUNIQUE_MONSTER_HCINDICES_113C[w.superUniqueIndex]).toEqual(
+          expect.arrayContaining([...w.hcIndices]),
+        )
+        expect(throneClosure).toEqual(expect.arrayContaining([...w.hcIndices]))
+      }
       // Baal on throne (543), Baal walking to stairs (559), Wave 1 Colenzo (62 + 23,642),
       // Wave 2 Achmel (105 + 381), Wave 3 Bartuc (557 + Hydra 351), Wave 4 Ventar (558), Wave 5 Lister (571)
       expect(throneClosure).toEqual(

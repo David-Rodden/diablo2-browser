@@ -257,6 +257,20 @@ describe('[#2096] Negative & malformed boundary checks', () => {
     }
   })
 
+  it('0x62 (EndNpcInteract, 7B): masks ONLY uninitialized byte +6; bytes +0..+5 stay sensitive and malformed lengths untouched', () => {
+    // Real-DLL trace example (`k9-t2-s2c-0x62-npc-close` F418, Jerhyn uid=2, residue=0x22)
+    assertExactByteMask('S2C 0x62 (monster)', '62010200000022', new Set([6]))
+    // `0x6FC58930` emitter unit types: object (0x02), item/cube (0x04), invalid fallback (0x06)
+    assertExactByteMask('S2C 0x62 (object)', '62020a000000ef', new Set([6]))
+    assertExactByteMask('S2C 0x62 (item)', '6204150000007c', new Set([6]))
+    assertExactByteMask('S2C 0x62 (fallback)', '620600000000aa', new Set([6]))
+    // Uppercase normalization + malformed lengths (6B, 8B, odd) untouched
+    expect(normalizeS2cPacket113c('620102000000AB')).toBe('62010200000000')
+    for (const bad of ['620102000000', '62010200000022aa', '6201020000002']) {
+      expect(normalizeS2cPacket113c(bad), bad).toBe(bad)
+    }
+  })
+
   it('0x50 leaves unknown subtypes untouched and 0x82 leaves no-NUL szName untouched', () => {
     const unknown50 = `5099001234${'ab'.repeat(10)}`
     expect(normalizeS2cPacket113c(unknown50)).toBe(unknown50)
@@ -342,6 +356,12 @@ describe('[#2096] Alignment across trace-diff.ts, replay-113c.ts, and import-pla
       dll: '58f6000000008d',
       ts: '58f60000000087',
       badSemantic: '58f70000000087',
+    },
+    {
+      name: '0x62',
+      dll: '62010200000022',
+      ts: '62010200000000',
+      badSemantic: '62010300000000',
     },
     {
       name: '0x82',

@@ -19,18 +19,18 @@ import {
   D2CommonAssertError,
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   ENVIRONMENT_GetTimeOfDayAndAngle113c,
   ITEMS_CalcByTimeStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   AI_CheckAnyMinionDeadCallback113c,
   OBJECTS_SubstituteObjectClassIdFromParm0_113c,
   PLAYER_CheckHostilePlayerCallback113c,
   QUESTS_RemovePlayerGuidIfQuestState1AndNot0_113c,
-} from '../../../src/d2kern-113c/game/k2-items-tc-w1-113c.ts'
-import { PLAYER_GetWaypointDataForDifficulty_6FC21720_113c } from '../../../src/d2kern-113c/game/k2-laneH-0x6fc2-w1-113c.ts'
+} from '../../../src/server/game/k2-items-tc-w1-113c.ts'
+import { PLAYER_GetWaypointDataForDifficulty_6FC21720_113c } from '../../../src/server/game/k2-laneH-0x6fc2-w1-113c.ts'
 import {
   AIGENERAL_DissolveMinionPackLeaderRefs_6FC41040_113c,
   AI_CountAdjacentUnitsCallback_6FC35590_113c,
@@ -41,13 +41,13 @@ import {
   ITEMS_IsItemInUnitInventoryOrCursor_6FC2E150_113c,
   MONREG_DeleteInactiveMonsterByClassId_6FC3EC40_113c,
   MONUMOD_SetShatterOnDeath_6FC41A70_113c,
-} from '../../../src/d2kern-113c/game/k2-laneI-0x6fc3-w1-113c.ts'
+} from '../../../src/server/game/k2-laneI-0x6fc3-w1-113c.ts'
 import {
   CLIENT_SelectFlag20ClientCallback_6FC4A700_113c,
   QUESTS_CheckNotIntro_6FC53970_113c,
   QUESTS_GetQuestSeedPtr_6FC53D90_113c,
   QUESTS_ResolveDefaultStatusByte_6FC53A30_113c,
-} from '../../../src/d2kern-113c/game/k2-laneJ-0x6fc4-w1-113c.ts'
+} from '../../../src/server/game/k2-laneJ-0x6fc4-w1-113c.ts'
 import {
   MISSILES_FilterFlagBit4Missile_6FC59510_113c,
   MISSILES_ResetDamageKeepETypeLen_6FC592E0_113c,
@@ -66,7 +66,7 @@ import {
   QUESTS_PackNpcIntroFlags_6FC54C70_113c,
   QUESTS_SetNpcIntroFlags_6FC54D00_113c,
   SKILLS_SrvSt13_ResetSkillParams_6FC62230_113c,
-} from '../../../src/d2kern-113c/game/k2-laneK-0x6fc5-w1-113c.ts'
+} from '../../../src/server/game/k2-laneK-0x6fc5-w1-113c.ts'
 import {
   CLIENTS_FindClientByIdInGame_6FC69FE0_113c,
   CLIENTS_FreeSaveDataBuffer_6FC69630_113c,
@@ -86,7 +86,7 @@ import {
   PLAYERSAVE_CountInventoryAndCursorItems_6FC73260_113c,
   SKILLS_SrvSt05_CheckValidSkillTarget_6FC6C1C0_113c,
   SKILLS_SrvSt19_CheckTargetOutsideTown_6FC6EE40_113c,
-} from '../../../src/d2kern-113c/game/k2-laneL-0x6fc6-w1-113c.ts'
+} from '../../../src/server/game/k2-laneL-0x6fc6-w1-113c.ts'
 import {
   ACT5Q0_StatusFilter_6FC76EA0_113c,
   ACT5Q1_ActivateQuestIfNotIntro_6FC76CF0_113c,
@@ -118,8 +118,8 @@ import {
   ACT5Q6_Callback11_RemovePlayerGuid_6FC775D0_113c,
   ACT5Q6_Callback14_PlayerJoined_6FC77540_113c,
   ACT5Q6_IsWorldstoneEntryAllowed_6FC76570_113c,
-} from '../../../src/d2kern-113c/game/k2-laneM-0x6fc7-w1-113c.ts'
-import { AIGENERAL_GetOwnerData_6FC40D50_113c } from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
+} from '../../../src/server/game/k2-laneM-0x6fc7-w1-113c.ts'
+import { AIGENERAL_GetOwnerData_6FC40D50_113c } from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
 import {
   CLIENTS_UpdateCharacterProgression113c,
   MONSTER_CheckPlayerInteractUnlocked113c,
@@ -128,7 +128,7 @@ import {
   REGPOP_CanSpawnPresetMinionPack113c,
   REGPOP_RemapDirectionalMonsterClassId113c,
   SKILLS_DeductFromStatPool113c,
-} from '../../../src/d2kern-113c/game/k2-sunit-spawn-w1-113c.ts'
+} from '../../../src/server/game/k2-sunit-spawn-w1-113c.ts'
 import {
   ACT5Q1_ApplyPlayerSkillState50IfQuest23State0D_6FC79550_113c,
   ACT5Q2_ApplyPlayerSkillState51IfQuest24State0D_6FC792F0_113c,
@@ -146,12 +146,12 @@ import {
   STORM_TSHashTableAllocUniqueKey_6FC22060_113c,
   STORM_TSListPlacementNewCopy_6FC226F0_113c,
   STORM_TSListPlacementNewDefault_6FC225A0_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b1-113c.ts'
-import { STORM_TSListDestroy_6FC21FE0_113c } from '../../../src/d2kern-113c/game/k2-w3b1-113c.ts'
+} from '../../../src/server/game/k2-w2b1-113c.ts'
+import { STORM_TSListDestroy_6FC21FE0_113c } from '../../../src/server/game/k2-w3b1-113c.ts'
 import {
   QUESTS_ApplyActNpcIntroFlags_6FC55C20_113c,
   QUESTS_CheckLevelTransitionBlocked_6FC54020_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b3-113c.ts'
+} from '../../../src/server/game/k2-w3b3-113c.ts'
 import {
   ACT5Q1_CompleteQuestRecord23AndVerifyQuest1F_6FC785C0_113c,
   ACT5Q1_SyncPlayerQuestStateWithQuest1F_6FC78890_113c,
@@ -163,16 +163,16 @@ import {
   ACT5Q6_ActiveFilter_6FC76EF0_113c,
   ACT5Q6_CompleteQuest28AndUpdateProgression_6FC78BE0_113c,
   PLAYERSAVE_ComputeHeaderChecksum_6FC73170_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b5-113c.ts'
-import { STORM_TSListDestroySehWrapper_6FC21F60_113c } from '../../../src/d2kern-113c/game/k2-w4b1-113c.ts'
-import { PLAYER_FreePlayerDataQuestAndList98_6FC576B0_113c } from '../../../src/d2kern-113c/game/k2-w4b2-113c.ts'
+} from '../../../src/server/game/k2-w3b5-113c.ts'
+import { STORM_TSListDestroySehWrapper_6FC21F60_113c } from '../../../src/server/game/k2-w4b1-113c.ts'
+import { PLAYER_FreePlayerDataQuestAndList98_6FC576B0_113c } from '../../../src/server/game/k2-w4b2-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   MONSTER_GetBossMinionField34_113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 import { REPO_ROOT_113C, loadManifest113c } from '../../../tools/oracle/kern-replay/replay-113c.ts'
 
 interface TablesHeaderRow {

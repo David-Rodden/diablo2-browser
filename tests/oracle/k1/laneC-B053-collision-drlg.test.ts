@@ -20,17 +20,17 @@ import {
   COLLISION_SetSubtileMask113c,
   COLLISION_SetSubtileMaskInRoom113c,
   COLLISION_TraceFieldCollision113c,
-} from '../../../src/d2kern-113c/common/collision.ts';
+} from '../../../src/server/common/collision.ts';
 import {
   DRLGTILESUB_ApplyNonPresetSubTheme113c,
   DRLGTILESUB_RollSubThemeMask113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-grid.ts';
+} from '../../../src/server/common/drlg/drlg-grid.ts';
 import {
   DRLGLOGIC_AssignCoordListIndicesAcrossGrid113c,
   DRLGLOGIC_LinkAdjacentRoomCoordListsAtSubtile113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-logic.ts';
-import { UNITS_GetMonStats2ComponentChoice113c } from '../../../src/d2kern-113c/common/drlg/out-jung.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/drlg/drlg-logic.ts';
+import { UNITS_GetMonStats2ComponentChoice113c } from '../../../src/server/common/drlg/out-jung.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;

@@ -328,7 +328,7 @@ describe('[K2] Interactive Visual Showcase Backend, Browser SUNITDMG Engine & Ro
       expect(root.va).toBe('0x6FC4E050')
       expect(root.exec).toBe(1)
       expect(root.tsSymbol).toBeTypeOf('string')
-      expect(root.kernFile).toMatch(/^src\/d2kern-113c\//)
+      expect(root.kernFile).toMatch(/^src\/server\//)
       expect(root.callees.length).toBeGreaterThan(0)
       const listed = cg.functions.find((f) => f.va === root.va)!
       expect(listed.name).toBe(root.name)
@@ -349,7 +349,7 @@ describe('[K2] Interactive Visual Showcase Backend, Browser SUNITDMG Engine & Ro
       expect(data.vectorPath).toBe(K2_COMBAT_VECTOR_REL_PATH)
       expect(data.dllVa).toBe('0x6FCFC0B0')
       expect(data.kernSymbol).toBe('SUNITDMG_ApplyResistancesAndAbsorb113c')
-      expect(data.kernFile).toMatch(/^src\/d2kern-113c\//)
+      expect(data.kernFile).toMatch(/^src\/server\//)
       expect(data.argNames.length).toBe(14)
 
       // Settlements are exactly the distinct inputs of the fixture; every sampled field is carried over.

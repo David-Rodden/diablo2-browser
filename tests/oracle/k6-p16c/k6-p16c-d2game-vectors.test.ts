@@ -9,44 +9,44 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
 import {
   PACKET_C2S2E_PlaySoundNoop113c,
   PACKET_C2S42_ClearCursorNoop113c,
   PACKET_C2S43_QuestInitNoop113c,
   PACKET_C2S66_WardenResponseNoop113c,
-} from '../../../src/d2kern-113c/game/k2-combat-core-w1-113c'
+} from '../../../src/server/game/k2-combat-core-w1-113c'
 import {
   ITEMS_UpdateScrollOrTomeSkillCharges113c,
   SKILLS_CallbackStaticField113c,
-} from '../../../src/d2kern-113c/game/k2-gap-itemdef-113c'
-import { AIGENERAL_FreeMinionList_6FC40B30_113c } from '../../../src/d2kern-113c/game/k2-laneI-0x6fc3-w1-113c'
-import { QUESTS_FreeUnitQuestChain_6FC53FF0_113c } from '../../../src/d2kern-113c/game/k2-laneJ-0x6fc4-w1-113c'
+} from '../../../src/server/game/k2-gap-itemdef-113c'
+import { AIGENERAL_FreeMinionList_6FC40B30_113c } from '../../../src/server/game/k2-laneI-0x6fc3-w1-113c'
+import { QUESTS_FreeUnitQuestChain_6FC53FF0_113c } from '../../../src/server/game/k2-laneJ-0x6fc4-w1-113c'
 import {
   ACT3Q0_ActiveFilter113c,
   SKILLS_SrvSt18_ReturnOne113c,
-} from '../../../src/d2kern-113c/game/k2-sunit-spawn-w1-113c'
-import { SKILLS_SummonMonsterFromSkillOrMissile_6FCB5D50_113c } from '../../../src/d2kern-113c/game/k2-w14b1-113c'
+} from '../../../src/server/game/k2-sunit-spawn-w1-113c'
+import { SKILLS_SummonMonsterFromSkillOrMissile_6FCB5D50_113c } from '../../../src/server/game/k2-w14b1-113c'
 import {
   MONAI_NoOpRet4_6FCC3880_113c,
   MONAI_NoOpRet4_6FCC3930_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b5-113c'
-import { ACT4_InitObjectNoop_6FCD8930_113c } from '../../../src/d2kern-113c/game/k2-w2b6-113c'
+} from '../../../src/server/game/k2-w2b5-113c'
+import { ACT4_InitObjectNoop_6FCD8930_113c } from '../../../src/server/game/k2-w2b6-113c'
 import {
   ACT2Q2_NoOp_6FCE2450_113c,
   ACT2Q3_NoOpA_6FCE2350_113c,
   ACT2Q8_ActiveFilter_6FCE25D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b7-113c'
-import { ACT_AllocGameActAndInitEclipse_6FCBD6F0_113c } from '../../../src/d2kern-113c/game/k2-w4b6-113c'
-import { SKILLS_SrvDo141_SpawnPartyMinionsAndDistributeExp_6FCD65E0_113c } from '../../../src/d2kern-113c/game/k2-w4b8-113c'
-import { MONSTER_GetModeEntryVa113c } from '../../../src/d2kern-113c/game/monster-events'
-import { OBJECTS_AllocInteractStrc113c } from '../../../src/d2kern-113c/game/objects-populate-113c'
-import { MONSTER_InitMonsterUnit113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c'
-import { PLAYER_FinishModeAndResetToNeutral113c } from '../../../src/d2kern-113c/game/town-runtime-gap-113c'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+} from '../../../src/server/game/k2-w2b7-113c'
+import { ACT_AllocGameActAndInitEclipse_6FCBD6F0_113c } from '../../../src/server/game/k2-w4b6-113c'
+import { SKILLS_SrvDo141_SpawnPartyMinionsAndDistributeExp_6FCD65E0_113c } from '../../../src/server/game/k2-w4b8-113c'
+import { MONSTER_GetModeEntryVa113c } from '../../../src/server/game/monster-events'
+import { OBJECTS_AllocInteractStrc113c } from '../../../src/server/game/objects-populate-113c'
+import { MONSTER_InitMonsterUnit113c } from '../../../src/server/game/regpop-spawn-113c'
+import { PLAYER_FinishModeAndResetToNeutral113c } from '../../../src/server/game/town-runtime-gap-113c'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
 type DispatchFn = (m: CoWSparseMemory113c, a: readonly number[]) => unknown

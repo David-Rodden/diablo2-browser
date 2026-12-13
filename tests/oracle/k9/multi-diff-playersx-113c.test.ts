@@ -28,17 +28,17 @@ import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-ser
 import {
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_GetServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import { evaluateTcdropVector113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c.ts'
-import { ITEMS_ChooseTreasureClassAndDrop_6FC32380_113c } from '../../../src/d2kern-113c/game/k2-real-itemdrop-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_GetServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { evaluateTcdropVector113c } from '../../../src/server/game/k2-d2tv-evaluators-113c.ts'
+import { ITEMS_ChooseTreasureClassAndDrop_6FC32380_113c } from '../../../src/server/game/k2-real-itemdrop-113c.ts'
 import {
   GAME_GetEffectivePlayerCount113c,
   MONSTER_GetDifficultyAndPlayerBonus113c,
   MONSTER_GetPlayerCountExpBonusPct113c,
   MONSTER_GetPlayerCountHpBonusPct113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { DATATBLS_GetTreasureClassExRecordFromIdAndLevel113c } from '../../../src/d2kern-113c/tables/monster-tbls-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { DATATBLS_GetTreasureClassExRecordFromIdAndLevel113c } from '../../../src/server/tables/monster-tbls-113c.ts'
 import {
   getDefault113cItemDataTables,
   readD2sSave113c,
@@ -51,8 +51,8 @@ import {
   exportPlayRecording113c,
   parsePlayRecordingBundle113c,
   type PlayRecordingBundle113c,
-} from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { BotDriver, distSq, readActiveUnits, readGeneratedLevelRooms } from '../../../tools/oracle/bot/index.ts'
 import {

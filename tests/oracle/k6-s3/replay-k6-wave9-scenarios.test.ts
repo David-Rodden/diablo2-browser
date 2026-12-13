@@ -2,7 +2,7 @@
  * [K6] Wave 9 Bosses, Quests, Full 30-Skill Druid/Assassin, Crafting/Runewords, Remaining C2S & MonAI
  * Headless 1.13c DLL Scenarios & INT3 Coverage Gate:
  * - Boots all 8 Wave 9 scenarios (`tests/fixtures/oracle/k6-s3/<name>.snap-f002.ndjson.gz`) through
- *   the pure `ReplayKernel113c` (`src/d2kern-113c/`) and replays against real 1.13c DLL goldens
+ *   the pure `ReplayKernel113c` (`src/server/`) and replays against real 1.13c DLL goldens
  *   (`<name>.oracle.ndjson.gz`).
  * - Enforces upward-only ratchet horizons (`tests/fixtures/oracle/k6-s3/horizons.json`),
  *   100% `rc === 0` across all 1,543 C2S packets, `otherThreadHits === 0`, manifest validity,
@@ -17,7 +17,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+import { D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
 import {
   K6_S3_REPLAY_SCENARIOS_113C,
   k6S3SnapshotPath113c,

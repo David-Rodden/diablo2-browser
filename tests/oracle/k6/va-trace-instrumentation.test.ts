@@ -83,7 +83,8 @@ describe('[K6] Hardened Full-AST VA-trace instrumentation gate & exemption freez
       expect(report.auditedFiles).toBe(countRepoSourceFiles())
       expect(report.auditedFilesByRole['va-trace-def']).toBe(1)
       expect(report.auditedFilesByRole['d2kern']).toBeGreaterThanOrEqual(154)
-      expect(report.auditedFilesByRole['harness']).toBeGreaterThanOrEqual(1500)
+      // Post-K10-07 (#2118) harness count is ~1137 after removing legacy src/server tests; exact total checked above.
+      expect(report.auditedFilesByRole['harness']).toBeGreaterThanOrEqual(1000)
     },
     180_000,
   )
@@ -111,7 +112,7 @@ describe('[K6] Hardened Full-AST VA-trace instrumentation gate & exemption freez
       {
         const { status, report } = runSyntheticAudit(
           {
-            'src/d2kern-113c/game/beta.ts': `import { hitD2GameVa113c } from '../va-trace-113c.ts'
+            'src/server/game/beta.ts': `import { hitD2GameVa113c } from '../va-trace-113c.ts'
 export function singleBoundFn(x: number): number {
   hitD2GameVa113c(0x6FC42000)
   hitD2GameVa113c(0x6FC41000)
@@ -130,7 +131,7 @@ export function singleBoundFn(x: number): number {
       {
         const { status, report } = runSyntheticAudit(
           {
-            'src/d2kern-113c/game/beta.ts': `import { hitD2GameVa113c } from '../va-trace-113c.ts'
+            'src/server/game/beta.ts': `import { hitD2GameVa113c } from '../va-trace-113c.ts'
 export function singleBoundFn(x: number): number {
   hitD2GameVa113c(0x6FC42000)
   return helperFn(x)
@@ -141,7 +142,7 @@ function helperFn(x: number): number {
 }
 `,
           },
-          { viaPython: true, auditFile: 'src/d2kern-113c/game/beta.ts' },
+          { viaPython: true, auditFile: 'src/server/game/beta.ts' },
         )
         expect(status).toBe(1)
         expect(report.ok).toBe(false)
@@ -151,7 +152,7 @@ function helperFn(x: number): number {
       // (3) NL — non-leading hit inside bound symbol
       {
         const { status, report } = runSyntheticAudit({
-          'src/d2kern-113c/game/beta.ts': `import { hitD2GameVa113c } from '../va-trace-113c.ts'
+          'src/server/game/beta.ts': `import { hitD2GameVa113c } from '../va-trace-113c.ts'
 export function singleBoundFn(x: number): number {
   const y = x + 1
   hitD2GameVa113c(0x6FC42000)
@@ -168,7 +169,7 @@ export function singleBoundFn(x: number): number {
       // (4) UNBOUND — unknown VA and wrong-module VA
       {
         const { status, report } = runSyntheticAudit({
-          'src/d2kern-113c/game/beta.ts': `import { hitD2GameVa113c } from '../va-trace-113c.ts'
+          'src/server/game/beta.ts': `import { hitD2GameVa113c } from '../va-trace-113c.ts'
 export function singleBoundFn(x: number): number {
   hitD2GameVa113c(0x6FC42000)
   hitD2GameVa113c(0x6FC99999)
@@ -185,7 +186,7 @@ export function singleBoundFn(x: number): number {
       // (5) DUPLICATE — repeated bound VA inside the same symbol
       {
         const { status, report } = runSyntheticAudit({
-          'src/d2kern-113c/game/beta.ts': `import { hitD2GameVa113c } from '../va-trace-113c.ts'
+          'src/server/game/beta.ts': `import { hitD2GameVa113c } from '../va-trace-113c.ts'
 export function singleBoundFn(x: number): number {
   hitD2GameVa113c(0x6FC42000)
   hitD2GameVa113c(0x6FC42000)
@@ -205,7 +206,7 @@ export function singleBoundFn(x: number): number {
     'rejects NESTED hits in branches, loops, closures, inner functions, class methods, and getters',
     () => {
       const { status, report } = runSyntheticAudit({
-        'src/d2kern-113c/game/beta.ts': `import { hitD2GameVa113c } from '../va-trace-113c.ts'
+        'src/server/game/beta.ts': `import { hitD2GameVa113c } from '../va-trace-113c.ts'
 export function singleBoundFn(x: number): number {
   hitD2GameVa113c(0x6FC42000)
   if (x > 0) {
@@ -248,7 +249,7 @@ export function singleBoundFn(x: number): number {
       // (7a) ALIASED_IMPORT (identifier)
       {
         const { status, report } = runSyntheticAudit({
-          'src/d2kern-113c/game/beta.ts': `import { hitD2GameVa113c as h } from '../va-trace-113c.ts'
+          'src/server/game/beta.ts': `import { hitD2GameVa113c as h } from '../va-trace-113c.ts'
 export function singleBoundFn(x: number): number {
   h(0x6FC42000)
   return x
@@ -263,7 +264,7 @@ export function singleBoundFn(x: number): number {
       // (7b) ALIASED_IMPORT (string-literal specifier)
       {
         const { status, report } = runSyntheticAudit({
-          'src/d2kern-113c/game/beta.ts': `import { 'hitD2GameVa113c' as h } from '../va-trace-113c.ts'
+          'src/server/game/beta.ts': `import { 'hitD2GameVa113c' as h } from '../va-trace-113c.ts'
 export function singleBoundFn(x: number): number {
   h(0x6FC42000)
   return x
@@ -278,7 +279,7 @@ export function singleBoundFn(x: number): number {
       // (8) NAMESPACE_IMPORT
       {
         const { status, report } = runSyntheticAudit({
-          'src/d2kern-113c/game/beta.ts': `import * as vt from '../va-trace-113c.ts'
+          'src/server/game/beta.ts': `import * as vt from '../va-trace-113c.ts'
 export function singleBoundFn(x: number): number {
   vt.hitD2GameVa113c(0x6FC42000)
   return x
@@ -293,7 +294,7 @@ export function singleBoundFn(x: number): number {
       // (9) REEXPORT (named + wildcard in index.ts)
       {
         const { status, report } = runSyntheticAudit({
-          'src/d2kern-113c/index.ts': `export { dualBoundFn } from './game/alpha.ts'
+          'src/server/index.ts': `export { dualBoundFn } from './game/alpha.ts'
 export { singleBoundFn } from './game/beta.ts'
 export { hitD2GameVa113c as h } from './va-trace-113c.ts'
 export * from './va-trace-113c.ts'
@@ -307,7 +308,7 @@ export * from './va-trace-113c.ts'
       // UNUSED_IMPORT & DUPLICATE_SYMBOL_DECL
       {
         const { status, report } = runSyntheticAudit({
-          'src/d2kern-113c/game/beta.ts': `import { hitD2CommonVa113c, hitD2GameVa113c } from '../va-trace-113c.ts'
+          'src/server/game/beta.ts': `import { hitD2CommonVa113c, hitD2GameVa113c } from '../va-trace-113c.ts'
 export function singleBoundFn(x: number): number {
   hitD2GameVa113c(0x6FC42000)
   return x
@@ -332,7 +333,7 @@ export function singleBoundFn(x: number): number {
       // (10) DYNAMIC_IMPORT & DYNAMIC_EVAL
       {
         const { status, report } = runSyntheticAudit({
-          'src/d2kern-113c/game/beta.ts': `import { createRequire } from 'node:module'
+          'src/server/game/beta.ts': `import { createRequire } from 'node:module'
 import { hitD2GameVa113c } from '../va-trace-113c.ts'
 import vtEq = require('../va-trace-113c.ts')
 export async function singleBoundFn(x: number): Promise<number> {
@@ -355,7 +356,7 @@ export async function singleBoundFn(x: number): Promise<number> {
       // (11) COMPUTED_ACCESS (string literal, template literal, string concat)
       {
         const { status, report } = runSyntheticAudit({
-          'src/d2kern-113c/game/beta.ts': `import * as vt from '../va-trace-113c.ts'
+          'src/server/game/beta.ts': `import * as vt from '../va-trace-113c.ts'
 export function singleBoundFn(x: number): number {
   vt['hitD2GameVa113c'](0x6FC42000)
   vt[\`hitD2GameVa113c\`](0x6FC42000)
@@ -372,7 +373,7 @@ export function singleBoundFn(x: number): number {
       // (12) DESTRUCTURING (standard & computed property)
       {
         const { status, report } = runSyntheticAudit({
-          'src/d2kern-113c/game/beta.ts': `import * as vt from '../va-trace-113c.ts'
+          'src/server/game/beta.ts': `import * as vt from '../va-trace-113c.ts'
 export function singleBoundFn(x: number): number {
   const { hitD2GameVa113c: h1 } = vt
   const { ['hitD2' + 'GameVa113c']: h2 } = vt
@@ -390,7 +391,7 @@ export function singleBoundFn(x: number): number {
       // (13) LOCAL_ALIAS
       {
         const { status, report } = runSyntheticAudit({
-          'src/d2kern-113c/game/beta.ts': `import { hitD2GameVa113c } from '../va-trace-113c.ts'
+          'src/server/game/beta.ts': `import { hitD2GameVa113c } from '../va-trace-113c.ts'
 export function singleBoundFn(x: number): number {
   hitD2GameVa113c(0x6FC42000)
   const f = hitD2GameVa113c
@@ -408,7 +409,7 @@ export function singleBoundFn(x: number): number {
       // (14) INDIRECT_CALL (.call, .apply, .bind, ?.(...), (fn)(...), tagged template, new)
       {
         const { status, report } = runSyntheticAudit({
-          'src/d2kern-113c/game/beta.ts': `import { hitD2GameVa113c } from '../va-trace-113c.ts'
+          'src/server/game/beta.ts': `import { hitD2GameVa113c } from '../va-trace-113c.ts'
 export function singleBoundFn(x: number): number {
   hitD2GameVa113c(0x6FC42000)
   hitD2GameVa113c.call(null, 0x6FC42000)
@@ -431,7 +432,7 @@ export function singleBoundFn(x: number): number {
       // (15) DYNAMIC_ARG (variable, binary expr, parenthesized literal, decimal literal)
       {
         const { status, report } = runSyntheticAudit({
-          'src/d2kern-113c/game/beta.ts': `import { hitD2GameVa113c } from '../va-trace-113c.ts'
+          'src/server/game/beta.ts': `import { hitD2GameVa113c } from '../va-trace-113c.ts'
 export function singleBoundFn(va: number): number {
   hitD2GameVa113c(0x6FC42000)
   hitD2GameVa113c(va)
@@ -457,14 +458,14 @@ export function singleBoundFn(va: number): number {
       {
         const { status, report } = runSyntheticAudit(
           {
-            'tools/oracle/kern-replay/replay-113c.ts': `import { beginVaTrace113c, endVaTrace113c, hitD2GameVa113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+            'tools/oracle/kern-replay/replay-113c.ts': `import { beginVaTrace113c, endVaTrace113c, hitD2GameVa113c } from '../../../src/server/va-trace-113c.ts'
 export function replay(): Set<string> {
   beginVaTrace113c()
   hitD2GameVa113c(0x6FC42000)
   return endVaTrace113c()
 }
 `,
-            'src/server/sneaky.ts': `import { hitD2GameVa113c } from '../d2kern-113c/va-trace-113c.ts'
+            'src/server-host/sneaky.ts': `import { hitD2GameVa113c } from '../server/va-trace-113c.ts'
 export function sneak(): void {
   hitD2GameVa113c(0x6FC42000)
 }
@@ -477,12 +478,12 @@ export function sneak(): void {
         expect(report.countsByCategory['FORBIDDEN_IMPORT']).toBeGreaterThanOrEqual(2)
       }
 
-      // (17) VA_TRACE_TAMPER in src/d2kern-113c/va-trace-113c.ts
+      // (17) VA_TRACE_TAMPER in src/server/va-trace-113c.ts
       {
         const tampered = REAL_VA_TRACE_SRC.replace('  resetHits()\n  active = true', '  resetHits()\n  active = true\n  d2GameSeen[0x42000] = 1')
         expect(tampered).not.toBe(REAL_VA_TRACE_SRC)
         const { status, report } = runSyntheticAudit({
-          'src/d2kern-113c/va-trace-113c.ts': tampered,
+          'src/server/va-trace-113c.ts': tampered,
         })
         expect(status).toBe(1)
         expect(report.ok).toBe(false)

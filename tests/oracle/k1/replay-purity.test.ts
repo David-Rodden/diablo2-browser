@@ -4,7 +4,11 @@
  * `src/common/` trees, and an unported kernel function throws instead of falling back.
  */
 import { describe, expect, it } from 'vitest'
-import { collectImportGraph, legacyReachable } from '../../../tools/oracle/kern-replay/import-graph.ts'
+import {
+  RETIRED_LEGACY_SERVER_PREFIXES_113C,
+  collectImportGraph,
+  legacyReachable,
+} from '../../../tools/oracle/kern-replay/import-graph.ts'
 import {
   KERNEL_REGISTRY_113C,
   REPO_ROOT_113C,
@@ -22,39 +26,41 @@ const REPLAY_ENTRIES = ['tools/oracle/kern-replay/replay-113c.ts', 'tools/oracle
 describe('K1 kernel replay purity', () => {
   const graph = collectImportGraph(REPO_ROOT_113C, REPLAY_ENTRIES)
 
-  it('replay path imports nothing from src/server or src/common', () => {
+  it('replay path imports nothing from src/common, src/server-host, src/d2kern-113c, or retired legacy src/server subpaths', () => {
     expect(legacyReachable(graph, REPLAY_ENTRIES)).toEqual([])
     for (const f of graph.files) {
-      expect(f.startsWith('src/server/')).toBe(false)
+      expect(f.startsWith('src/d2kern-113c/')).toBe(false)
+      expect(f.startsWith('src/server-host/')).toBe(false)
       expect(f.startsWith('src/common/')).toBe(false)
+      expect(RETIRED_LEGACY_SERVER_PREFIXES_113C.some((p) => f.startsWith(p))).toBe(false)
     }
   })
 
   it('replay path really runs on kernel modules (guard is not vacuous)', () => {
     for (const f of [
-      'src/d2kern-113c/mem/sparse-memory.ts',
-      'src/d2kern-113c/common/statlist.ts',
-      'src/d2kern-113c/common/unit.ts',
-      'src/d2kern-113c/common/dungeon.ts',
+      'src/server/mem/sparse-memory.ts',
+      'src/server/common/statlist.ts',
+      'src/server/common/unit.ts',
+      'src/server/common/dungeon.ts',
     ]) {
       expect(graph.files.has(f)).toBe(true)
     }
     // The K0 Fallen slice driver imports legacy src/common code and must stay off the replay path.
-    expect(graph.files.has('src/d2kern-113c/game/fallen-ai-113c.ts')).toBe(false)
+    expect(graph.files.has('src/server/game/fallen-ai-113c.ts')).toBe(false)
   })
 
-  it('K0 Fallen slice driver in src/d2kern-113c/game is now pure too', () => {
-    const entry = 'src/d2kern-113c/game/fallen-ai-113c.ts'
+  it('K0 Fallen slice driver in src/server/game is now pure too', () => {
+    const entry = 'src/server/game/fallen-ai-113c.ts'
     const slice = collectImportGraph(REPO_ROOT_113C, [entry])
     expect(legacyReachable(slice, [entry])).toEqual([])
   })
 
-  it('walker detects a legacy import (negative control: server town NPC driver)', () => {
-    const entry = 'src/server/ai/town-npc-ai-113c.ts'
+  it('walker detects a legacy import (negative control: server-host area bootstrap)', () => {
+    const entry = 'src/server-host/area-bootstrap.ts'
     const slice = collectImportGraph(REPO_ROOT_113C, [entry])
     const legacy = legacyReachable(slice, [entry])
     expect(legacy.length).toBeGreaterThan(0)
-    expect(legacy.some((chain) => chain.endsWith('src/common/path/index.ts'))).toBe(true)
+    expect(legacy.some((chain) => chain.endsWith('src/common/rng/d2-rng.ts'))).toBe(true)
   })
 
   it('every registry entry is a ported/diff-verified manifest function with a pure kernFile', () => {

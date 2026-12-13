@@ -21,8 +21,8 @@ import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 
 import { createMapServiceAreaLevelSource } from '../../src/client/map/map-service-area-source.ts'
-import { parsePlayRecordingBundle113c, replayPlayRecording113c } from '../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../src/server/world/area-bootstrap.ts'
+import { parsePlayRecordingBundle113c, replayPlayRecording113c } from '../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../lib/node-map-loader.ts'
 import {
   compareOracleWithRecording,

@@ -5,7 +5,7 @@
  * Serves authentic Act 1–5 quest & town NPC data under `/api/k4-showcase/*`:
  *   - `/api/k4-showcase/overview` — 5-Act quest catalog, horizons (`710` golden / `700` stepped frames),
  *     DS1/DT1 bundle & `s2c-113c.d2tv.gz` (`1,440` vectors) summaries.
- *   - `/api/k4-showcase/replay`   — Live `src/d2kern-113c` lockstep replay of `k4-act{1..5}-quest`
+ *   - `/api/k4-showcase/replay`   — Live `src/server` lockstep replay of `k4-act{1..5}-quest`
  *     with tracked quest reward stats (`stat 5`, `stats 39/41/43/45`).
  *   - `/api/k4-showcase/quests`   — Decoded C2S quest sequences (`0x03/0x13/0x2F/0x31/0x30/0x20`),
  *     `Woo!` quest bit specs, callback VAs, town NPC AI VAs, and Act 2–5 DS1 bundle stats.

@@ -1,4 +1,4 @@
-import { AIGENERAL_RemoveFromMinionList_6FC416A0_113c } from '../../../src/d2kern-113c/game/k2-w3b2-113c.ts'
+import { AIGENERAL_RemoveFromMinionList_6FC416A0_113c } from '../../../src/server/game/k2-w3b2-113c.ts'
 import { describe, expect, it } from 'vitest'
 import {
   AI_DispatchTargetByAiFlag113c,
@@ -121,7 +121,7 @@ import {
   SUNITDMG_TriggerBlockEvents113c,
   SUNITDMG_TriggerGetHitStateAndMode113c,
   SUNITDMG_TriggerPostCombatEvents113c,
-} from '../../../src/d2kern-113c/game/combat-a1c-113c.ts'
+} from '../../../src/server/game/combat-a1c-113c.ts'
 import {
   D2ActiveRoomStrc,
   D2ActiveRoomStrc_SIZE,
@@ -148,8 +148,8 @@ import {
   SparseMemory113c,
   UNIT_MONSTER,
   UNIT_PLAYER,
-} from '../../../src/d2kern-113c/index.ts'
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/index.ts'
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts'
 
 function createA1cCombatFixture() {
   const m = new SparseMemory113c()

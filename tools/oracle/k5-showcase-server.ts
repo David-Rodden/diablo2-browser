@@ -26,8 +26,8 @@ import {
   isD2sNewCharacterHeader113c,
   readD2sNewCharacterHeader113c,
   readD2sSave113c,
-} from '../../src/server/save/d2s-reader.ts'
-import { verifyD2sChecksum } from '../../src/server/save/save.ts'
+  verifyD2sChecksum,
+} from '../../src/netproto/index.ts'
 import {
   DEFAULT_REPO_ROOT,
   parseShowcaseRequest,

@@ -40,16 +40,16 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { COLLISION_CheckMaskWithPattern1_113c } from '../../../src/d2kern-113c/common/collision.ts'
+import { COLLISION_CheckMaskWithPattern1_113c } from '../../../src/server/common/collision.ts'
 import {
   DUNGEON_GetLevelIdFromRoom113c,
   DUNGEON_GetRoomCoordinates113c,
-} from '../../../src/d2kern-113c/common/dungeon.ts'
+} from '../../../src/server/common/dungeon.ts'
 import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
   DATATABLES_OFF_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   STATES_CheckState113c,
   STATES_ToggleState113c,
@@ -61,35 +61,35 @@ import {
   STATLIST_SetStatRemoveProc113c,
   STATLIST_SetState113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   UNITS_GetRoom113c,
   UNITS_GetX113c,
   UNITS_GetY113c,
-} from '../../../src/d2kern-113c/common/unit.ts'
-import { MONSTER_SaveInactiveMonsterNode113c } from '../../../src/d2kern-113c/game/a1c-post150-f150-f276-113c.ts'
+} from '../../../src/server/common/unit.ts'
+import { MONSTER_SaveInactiveMonsterNode113c } from '../../../src/server/game/a1c-post150-f150-f276-113c.ts'
 import {
   SUNIT_GetServerUnit113c,
   SUNIT_HASH_OFFSET_BY_TYPE_113C,
   SUNIT_InsertServerUnit113c,
-} from '../../../src/d2kern-113c/game/game-strc.ts'
-import { D2GAME_FP_REMOVE_TIMED_STATE_VA_113C } from '../../../src/d2kern-113c/game/k2-gap-melee-dot-113c.ts'
-import { AIGENERAL_ForEachPackMember_6FC41490_113c } from '../../../src/d2kern-113c/game/k2-laneI-0x6fc3-w1-113c.ts'
-import { MONSTER_EndDeath113c } from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
-import { D2GAME_MON_ALIGN_TABLE_PTR_VA_113C } from '../../../src/d2kern-113c/game/k2-w3b8-113c.ts'
+} from '../../../src/server/game/game-strc.ts'
+import { D2GAME_FP_REMOVE_TIMED_STATE_VA_113C } from '../../../src/server/game/k2-gap-melee-dot-113c.ts'
+import { AIGENERAL_ForEachPackMember_6FC41490_113c } from '../../../src/server/game/k2-laneI-0x6fc3-w1-113c.ts'
+import { MONSTER_EndDeath113c } from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { D2GAME_MON_ALIGN_TABLE_PTR_VA_113C } from '../../../src/server/game/k2-w3b8-113c.ts'
 import {
   ACT1Q4_SpawnSmithBossInBarracks_6FD08780_113c,
   OBJ_OperateFn_SparklyChestOrTrapSpawner_6FC8EDB0_113c,
-} from '../../../src/d2kern-113c/game/k2-w12b1-113c.ts'
+} from '../../../src/server/game/k2-w12b1-113c.ts'
 import {
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   MONSTATS_GetRecordPtr113c,
   REGPOP_IsNearTownExitOrWaypoint113c,
   SUNIT_AllocUnitData113c,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { PLAYER_UpdateManaRegen113c } from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { PLAYER_UpdateManaRegen113c } from '../../../src/server/game/replay-kernel-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2ActStrc,
   D2ActiveRoomStrc,
@@ -98,10 +98,10 @@ import {
   D2MonStatsTxt_SIZE,
   D2SkillsTxt_SIZE,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { LocalKernelD2gsAdapter113c } from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { LocalKernelD2gsAdapter113c } from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { compareOracleWithRecording } from '../../../tools/oracle/import-play-recording.ts'
 

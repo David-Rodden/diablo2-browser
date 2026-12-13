@@ -4,7 +4,7 @@
  * Mounts 4 zero-mock exhibition zones into `#k0-showcase-app`:
  *   - Zone 1: Phase 0 Go/No-Go 门禁、13,644 实机差分账本与 11 槽 D2Net IAT 契约
  *   - Zone 2: 18 个冻结 1.13c 二进制内存结构体布局浏览器 (`route2-layout.json`)
- *   - Zone 3: 浏览器实时 `src/d2kern-113c` 沙盒 (PRNG + 64 槽事件轮 + Fog.#10223 Huffman)
+ *   - Zone 3: 浏览器实时 `src/server` 沙盒 (PRNG + 64 槽事件轮 + Fog.#10223 Huffman)
  *   - Zone 4: `a1c-bloodmoor-fallen` 垂直切片锁步回放 (`F786..F825`, `F790/F801/F821`)
  */
 
@@ -139,7 +139,7 @@ const ZONES: readonly {
     idx: 'ZONE 03',
     navTitle: '浏览器内核基元沙盒',
     navSub: 'PRNG · 64槽事件轮 · Huffman',
-    headerTitle: 'Zone 3 · Live Browser src/d2kern-113c Sandbox (PRNG + D2TimerStrc + Fog.#10223)',
+    headerTitle: 'Zone 3 · Live Browser src/server Sandbox (PRNG + D2TimerStrc + Fog.#10223)',
     headerSub: '100% 浏览器端实跑纯内核模块：校验 prng-10k.d2tv、单步推进 64 槽事件轮与实时 Fog Huffman 压缩/解压缩往返。',
   },
   {
@@ -148,7 +148,7 @@ const ZONES: readonly {
     navTitle: '沉沦魔垂直切片回放',
     navSub: 'F786..F825 (F790/F801/F821)',
     headerTitle: 'Zone 4 · a1c-bloodmoor-fallen Vertical Slice Lockstep Replay (F786..F825)',
-    headerSub: '纯 src/d2kern-113c 零分歧复现 F790 LIFO 连续重入、F801 击杀死亡环 dwDeathRing[0]=12 与 F821 持久/定时事件先后序。',
+    headerSub: '纯 src/server 零分歧复现 F790 LIFO 连续重入、F801 击杀死亡环 dwDeathRing[0]=12 与 F821 持久/定时事件先后序。',
   },
 ]
 
@@ -187,7 +187,7 @@ function mountZone1Gates(container: HTMLElement): ShowcaseZoneController {
       <div class="d2ks-panel">
         <div class="d2ks-panel__hdr">
           <h3 class="d2ks-panel__title">11 槽 D2Game.dll → D2Net.dll PE IAT 二进制契约 (0x6FD18B48..0x6FD18B70)</h3>
-          <span class="d2ks-muted d2ks-mono">src/d2kern-113c/net/packet-sink.ts :: D2GAME_D2NET_IAT_113C</span>
+          <span class="d2ks-muted d2ks-mono">src/server/net/packet-sink.ts :: D2GAME_D2NET_IAT_113C</span>
         </div>
         <div class="d2ks-table-scroll">
           <table class="d2ks-table d2ks-table--compact">
@@ -448,7 +448,7 @@ function mountZone3Sandbox(container: HTMLElement): ShowcaseZoneController {
             <button type="button" class="d2ks-btn d2ks-btn--sm" data-prng-edge="0">测试 nMax=0</button>
             <button type="button" class="d2ks-btn d2ks-btn--sm" id="k0-prng-sweep">复验实机 D2TV 批次</button>
           </div>
-          <div class="d2ks-code-box" id="k0-prng-out">点击 Roll 或复验实时执行 src/d2kern-113c/prng.ts :: seedRoll()</div>
+          <div class="d2ks-code-box" id="k0-prng-out">点击 Roll 或复验实时执行 src/server/prng.ts :: seedRoll()</div>
         </div>
 
         <div class="d2ks-panel">
@@ -577,7 +577,7 @@ function mountZone3Sandbox(container: HTMLElement): ShowcaseZoneController {
     const res = sweepPrngVectorsInBrowser(prngVectors)
     prngBadge.textContent = `${res.matched} / ${res.tested} D2TV PASS`
     prngBadge.className = res.matched === res.tested ? 'd2ks-badge d2ks-badge--ok' : 'd2ks-badge d2ks-badge--err'
-    prngOut.textContent = `浏览器实跑 src/d2kern-113c/prng.ts :: seedRoll() 对照 prng-10k.d2tv:\n通过: ${res.matched} / ${res.tested} (0 分歧)${
+    prngOut.textContent = `浏览器实跑 src/server/prng.ts :: seedRoll() 对照 prng-10k.d2tv:\n通过: ${res.matched} / ${res.tested} (0 分歧)${
       res.firstMismatch ? `\n首个分歧: #${res.firstMismatch.index}` : '\n所有边界值 (nMax <= 0, 2^31, 0xFFFFFFFF) 与原版 1.13c DLL 完全逐位一致。'
     }`
   }

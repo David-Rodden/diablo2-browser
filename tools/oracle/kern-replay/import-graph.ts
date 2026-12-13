@@ -63,8 +63,33 @@ export function collectImportGraph(repoRoot: string, entries: readonly string[])
   return { files, edges, packages }
 }
 
-/** Legacy trees the kernel replay path must never reach. */
-export const LEGACY_PREFIXES_113C: readonly string[] = ['src/server/', 'src/common/']
+/** Retired legacy `src/server/` subpaths (pure 1.13c kernel lives in `src/server/{common,game,mem,net/packet-sink.ts,tables,index.ts,prng.ts,va-trace-113c.ts}`). */
+export const RETIRED_LEGACY_SERVER_PREFIXES_113C = [
+  'src/server/ai/',
+  'src/server/combat/',
+  'src/server/engine/',
+  'src/server/engine.ts',
+  'src/server/items/',
+  'src/server/loopback-adapter.ts',
+  'src/server/net/aoi.ts',
+  'src/server/net/party.ts',
+  'src/server/net/session.ts',
+  'src/server/net/trade-manager-113c.ts',
+  'src/server/room-host.ts',
+  'src/server/route2/',
+  'src/server/save/',
+  'src/server/scene/',
+  'src/server/skills/',
+  'src/server/world/',
+] as const
+
+/** Legacy and host trees the pure kernel replay path must never reach. */
+export const LEGACY_PREFIXES_113C: readonly string[] = [
+  'src/common/',
+  'src/d2kern-113c/',
+  'src/server-host/',
+  ...RETIRED_LEGACY_SERVER_PREFIXES_113C,
+]
 
 /** Files of `graph` under a legacy prefix, each with its shortest importer chain from an entry. */
 export function legacyReachable(

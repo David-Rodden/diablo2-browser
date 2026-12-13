@@ -2,7 +2,7 @@
  * [K6-P15] Real-DLL D2Game.dll Parity Vector Suite (28 VAs / 112 Vectors).
  *
  * Replays every real-DLL vector emitted by tools/oracle/k6-p15/k6-p15-d2game-emitter.c
- * against the TypeScript v1.13c kernel in src/d2kern-113c/game/*, verifying 100%
+ * against the TypeScript v1.13c kernel in src/server/game/*, verifying 100%
  * bit-exact agreement on return values, Fog.#10024 assertion line numbers, staged arena
  * memory mutations, extra D2Game global ranges, heap allocations, and va-trace-113c hits.
  */
@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers'
 import {
   ACT2Q1_Callback03_LevelChanged113c,
   ACT2Q3_Callback03_LevelChanged113c,
@@ -22,39 +22,39 @@ import {
   ACT3Q6_Callback03_LevelChanged113c,
   ACT3Q7_Callback03_LevelChanged113c,
   ACT3Q8_Callback03_LevelChanged113c,
-} from '../../../src/d2kern-113c/game/a1c-post150-f150-f276-113c'
+} from '../../../src/server/game/a1c-post150-f150-f276-113c'
 import {
   C2S_BroadcastPlayerSkillOrAttackAction113c,
   PLAYER_UpdateDualWieldWeaponStatLists113c,
-} from '../../../src/d2kern-113c/game/a1c-post150-f786-f1040-113c'
+} from '../../../src/server/game/a1c-post150-f786-f1040-113c'
 import {
   GAME_CheckAndDisconnectTimedOutClients113c,
   GAME_SyncNewClientWithExistingPlayers113c,
   MONREG_FlushAndFreePendingSpawnNodes113c,
   MONREG_RestoreRoomMonstersFromNode113c,
   UNIT_SendFullUnitSyncToClient113c,
-} from '../../../src/d2kern-113c/game/boot-init-gap-a-113c'
-import { PLAYER_StartModeOnUnit113c } from '../../../src/d2kern-113c/game/c2s-packet-113c'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
-import { SKILLS_ApplySummonStatsPassivesAndEquip_6FC6F970_113c } from '../../../src/d2kern-113c/game/k2-w10b1-113c'
-import { AI_MercMoveActionDispatch_6FC3D3C0_113c } from '../../../src/d2kern-113c/game/k2-w11b1-113c'
+} from '../../../src/server/game/boot-init-gap-a-113c'
+import { PLAYER_StartModeOnUnit113c } from '../../../src/server/game/c2s-packet-113c'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
+import { SKILLS_ApplySummonStatsPassivesAndEquip_6FC6F970_113c } from '../../../src/server/game/k2-w10b1-113c'
+import { AI_MercMoveActionDispatch_6FC3D3C0_113c } from '../../../src/server/game/k2-w11b1-113c'
 import {
   ACT2Q2_OnNpcSpeechComplete_6FCE7DC0_113c,
   PLAYER_CreateCorpseOnDeath_6FC99210_113c,
-} from '../../../src/d2kern-113c/game/k2-w15b1-113c'
+} from '../../../src/server/game/k2-w15b1-113c'
 import {
   PLAYER_HandleDeathCorpseAndSave_6FC99730_113c,
   PLAYER_ProcessPlayerDeathAndPenalties_6FC99E40_113c,
-} from '../../../src/d2kern-113c/game/k2-w16b1-113c'
-import { AI_SelectAndCastHirelingSkill_6FC3C4E0_113c } from '../../../src/d2kern-113c/game/k2-w3b2-113c'
-import { SKILLS_SrvSt32_EnsureWeaponOrQuiverOrStartCast_6FC6C840_113c } from '../../../src/d2kern-113c/game/k2-w5b1-113c'
+} from '../../../src/server/game/k2-w16b1-113c'
+import { AI_SelectAndCastHirelingSkill_6FC3C4E0_113c } from '../../../src/server/game/k2-w3b2-113c'
+import { SKILLS_SrvSt32_EnsureWeaponOrQuiverOrStartCast_6FC6C840_113c } from '../../../src/server/game/k2-w5b1-113c'
 import {
   applyPlayerPacket113c,
   stepFallenSliceFrame113c,
-} from '../../../src/d2kern-113c/game/replay-kernel-113c'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+} from '../../../src/server/game/replay-kernel-113c'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
 type DispatchFn = (m: SparseMemory113c, a: readonly number[]) => unknown

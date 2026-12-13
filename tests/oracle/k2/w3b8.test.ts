@@ -3,14 +3,14 @@ import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
   DATATABLES_OFF_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { INVENTORY_AllocInventory113c } from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inline-helpers.ts'
+import { INVENTORY_AllocInventory113c } from '../../../src/server/common/inventory.ts'
 import {
   STATLIST_CreateEx113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
 import {
   AI_AlternatingMeleeOrApproach_6FC9F9A0_113c,
   AI_AuraBuffAndLineOfSightSkillCaster_6FC9E640_113c,
@@ -58,23 +58,23 @@ import {
   UNITMSG_QueuePacketA3AuraTargetFx_6FC9A190_113c,
   UNITMSG_QueuePacketA5StateSkill_6FC9A0F0_113c,
   UNIT_SendStatB2Packet11ToClient_6FC9A570_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b8-113c.ts'
+} from '../../../src/server/game/k2-w3b8-113c.ts'
 import {
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   EVENT_GetNextEventFrame113c,
   EVENT_InitTimerQueue113c,
   EVENT_SetEventFull113c,
-} from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/timer-wheel.ts'
 import {
   D2ItemStatCostTxt_SIZE,
   D2MonStats2Txt_SIZE,
   D2MonStatsTxt_SIZE,
   D2SkillsTxt_SIZE,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function createW3B8World() {
   const m = new SparseMemory113c()

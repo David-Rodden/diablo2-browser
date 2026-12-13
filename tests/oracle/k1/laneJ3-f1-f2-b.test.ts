@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts';
 import {
   D2GAME_PACKET_SendStatByteWordDword113c,
   D2GAME_PACKET_SendUnitStop113c,
@@ -38,7 +38,7 @@ import {
   D2GAME_PARTY_SyncAllPlayerRelationsOnJoin113c,
   D2GAME_MONSTER_SendMonsterMovementSync113c,
   D2GAME_MONSTER_SyncMonsterUnitToClient113c,
-} from '../../../src/d2kern-113c/game/boot-init-gap-b-113c.ts';
+} from '../../../src/server/game/boot-init-gap-b-113c.ts';
 
 describe('K1R14-LaneJ3: D2Game.dll Boot/Init Coverage Gap Closure Part B (37 VAs)', () => {
   it('verifies packet builders 0x6FCABD00..0x6FCAE170', () => {

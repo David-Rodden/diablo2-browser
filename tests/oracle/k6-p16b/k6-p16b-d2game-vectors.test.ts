@@ -2,7 +2,7 @@
  * [K6-P16B] Real-DLL D2Game.dll Monster Spawn / AI / Pet Closure Parity Suite (15 VAs / 59 Vectors).
  *
  * Replays every real-DLL vector emitted by tools/oracle/k6-p16b/k6-p16b-d2game-emitter.c
- * against the TypeScript v1.13c kernel in src/d2kern-113c/game/*, verifying 100%
+ * against the TypeScript v1.13c kernel in src/server/game/*, verifying 100%
  * bit-exact agreement on return values, Fog.#10024 assertion line numbers, staged arena
  * memory mutations, extra D2Game global ranges, heap allocations, and va-trace-113c hits.
  */
@@ -10,36 +10,36 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers'
 import {
   ACT_FreeAllActRoomPortalLists113c,
   MONSTER_SpawnPresetOrEvilUrn113c,
-} from '../../../src/d2kern-113c/game/boot-init-gap-a-113c'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
+} from '../../../src/server/game/boot-init-gap-a-113c'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
 import {
   AI_FindNearestPlayerOrAlly113c,
   AI_FindTargetScanRoomCallback113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c'
+} from '../../../src/server/game/k2-real-s2c-combat-113c'
 import {
   MONUMOD_SpawnMinionOrUniqueMonster_6FC44950_113c,
   PETS_RegisterSummonPetAndClampCount_6FCB7F50_113c,
-} from '../../../src/d2kern-113c/game/k2-w11b1-113c'
+} from '../../../src/server/game/k2-w11b1-113c'
 import {
   AI_ThinkMercenaryMain_6FC3DD40_113c,
   MONSTER_SpawnUniqueBossWithChampionMinionPack_6FC679B0_113c,
   MONUMOD_SpawnPresetUniqueOrSuperUnique_6FC44E70_113c,
   MONUMOD_SpawnSuperUniqueMonsterPack_6FC451F0_113c,
   MONUMOD_SpawnUniqueOrChampionBossPack_6FC44C70_113c,
-} from '../../../src/d2kern-113c/game/k2-w12b1-113c'
-import { D2Game_6FCCB360_113c } from '../../../src/d2kern-113c/game/k2-w13b1-113c'
+} from '../../../src/server/game/k2-w12b1-113c'
+import { D2Game_6FCCB360_113c } from '../../../src/server/game/k2-w13b1-113c'
 import {
   MONUMOD_SpawnBossMinionPack_6FC445A0_113c,
   MONUMOD_SpawnSuperUniqueOrBoss_6FC446D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b2-113c'
-import { QUESTS_SpawnQuestMonsterWithRetryRings_6FC561E0_113c } from '../../../src/d2kern-113c/game/k2-w4b2-113c'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+} from '../../../src/server/game/k2-w3b2-113c'
+import { QUESTS_SpawnQuestMonsterWithRetryRings_6FC561E0_113c } from '../../../src/server/game/k2-w4b2-113c'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
 type DispatchFn = (m: SparseMemory113c, a: readonly number[]) => unknown

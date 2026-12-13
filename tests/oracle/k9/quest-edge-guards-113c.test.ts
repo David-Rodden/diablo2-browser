@@ -49,18 +49,18 @@ import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items.ts'
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items.ts'
 import {
   QUESTRECORD_ClearQuestState113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
-import { STATLIST_GetUnitStat113c, STATLIST_SetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNITS_GetPlayerData113c } from '../../../src/d2kern-113c/common/composit.ts'
-import { ACT5Q5_SyncRiteOfPassageQuestStateCallback_6FC77750_113c } from '../../../src/d2kern-113c/game/k2-laneM-0x6fc7-w1-113c.ts'
-import { QUESTS_CheckLevelTransitionBlocked_6FC54020_113c } from '../../../src/d2kern-113c/game/k2-w3b3-113c.ts'
-import { ACT1Q1_InitPlayerQuestStateAndResetFlag0A_6FC83BB0_113c } from '../../../src/d2kern-113c/game/k2-w7b2-113c.ts'
-import { ACT5Q5_CheckAndGrantAncientsRewardInAct5_6FC7C080_113c } from '../../../src/d2kern-113c/game/k2-w8b1-113c.ts'
-import { ACT5Q5_CheckAndGrantAncientsRewardToPlayerAndParty_6FC7C100_113c } from '../../../src/d2kern-113c/game/k2-w9b1-113c.ts'
+} from '../../../src/server/common/quest-record.ts'
+import { STATLIST_GetUnitStat113c, STATLIST_SetUnitStat113c } from '../../../src/server/common/statlist.ts'
+import { UNITS_GetPlayerData113c } from '../../../src/server/common/composit.ts'
+import { ACT5Q5_SyncRiteOfPassageQuestStateCallback_6FC77750_113c } from '../../../src/server/game/k2-laneM-0x6fc7-w1-113c.ts'
+import { QUESTS_CheckLevelTransitionBlocked_6FC54020_113c } from '../../../src/server/game/k2-w3b3-113c.ts'
+import { ACT1Q1_InitPlayerQuestStateAndResetFlag0A_6FC83BB0_113c } from '../../../src/server/game/k2-w7b2-113c.ts'
+import { ACT5Q5_CheckAndGrantAncientsRewardInAct5_6FC7C080_113c } from '../../../src/server/game/k2-w8b1-113c.ts'
+import { ACT5Q5_CheckAndGrantAncientsRewardToPlayerAndParty_6FC7C100_113c } from '../../../src/server/game/k2-w9b1-113c.ts'
 import {
   decode0x28QuestInfo,
   getDefault113cItemDataTables,
@@ -69,8 +69,8 @@ import {
   verifyD2sChecksum,
   type LocalAreaBootstrapResolver,
 } from '../../../src/netproto/index.ts'
-import { parsePlayRecordingBundle113c } from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+import { parsePlayRecordingBundle113c } from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { BotDriver } from '../../../tools/oracle/bot/index.ts'
 import {

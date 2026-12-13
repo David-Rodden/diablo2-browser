@@ -15,21 +15,21 @@
  *  7. Stash (`0x13 #267 -> 0x4F 0x14/0x13/0x12` deposit/withdraw + `0x19/0x1E` gold sync + close) +
  *     Drop Gold (`0x50` spawning ground `gld` + pickup `0x16`).
  *  8. `.d2s` export + reload roundtrip via one-way `getPlayerOwnedItems` kernel projection +
- *     static zero-`ownedItems` guard on `src/server/net/d2gs-kernel-bridge-113c.ts`.
+ *     static zero-`ownedItems` guard on `src/server-host/d2gs-kernel-bridge-113c.ts`.
  */
 
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { QUESTRECORD_SetQuestState113c } from '../../../src/d2kern-113c/common/quest-record.ts'
+import { QUESTRECORD_SetQuestState113c } from '../../../src/server/common/quest-record.ts'
 import {
   SKILLS_GetSkillById113c,
   SKILLS_GetSkillLevel113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
-import { STATLIST_GetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNITS_GetX113c, UNITS_GetY113c } from '../../../src/d2kern-113c/common/unit.ts'
-import { PLAYER_GetQuestRecordForDifficulty_6FC21020_113c } from '../../../src/d2kern-113c/game/k2-laneH-0x6fc2-w1-113c.ts'
-import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/common/skills.ts'
+import { STATLIST_GetUnitStat113c } from '../../../src/server/common/statlist.ts'
+import { UNITS_GetX113c, UNITS_GetY113c } from '../../../src/server/common/unit.ts'
+import { PLAYER_GetQuestRecordForDifficulty_6FC21020_113c } from '../../../src/server/game/k2-laneH-0x6fc2-w1-113c.ts'
+import { D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
 import {
   ClickButtonId,
   NpcActionId,
@@ -60,14 +60,14 @@ import {
 import {
   D2gsKernelBridge113c,
   type D2gsKernelBridgeOptions113c,
-} from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
-import { LocalKernelD2gsAdapter113c } from '../../../src/server/net/local-kernel-d2gs-adapter-113c.ts'
-import { readD2sSave113c, type D2sItemInput } from '../../../src/server/save/d2s-reader.ts'
+} from '../../../src/server-host/d2gs-kernel-bridge-113c.ts'
+import { LocalKernelD2gsAdapter113c } from '../../../src/server-host/local-kernel-d2gs-adapter-113c.ts'
+import { readD2sSave113c, type D2sItemInput } from '../../../src/netproto/index.ts'
 import {
   createDefaultQuestData,
   createDefaultWaypointData,
   writeD2sSave113c,
-} from '../../../src/server/save/d2s-writer.ts'
+} from '../../../src/netproto/index.ts'
 
 const REPO_ROOT = resolve(__dirname, '../../..')
 const ITEM_TABLES = getDefault113cItemDataTables()
@@ -629,9 +629,9 @@ describe('[K5 / #2031] Phase 2D-2 Atomic Single-Truth pPlayer->pInventory Cutove
     adapter1.leave()
     adapter2.leave()
 
-    // Static guard: ZERO `ownedItems` references in `src/server/net/d2gs-kernel-bridge-113c.ts`
+    // Static guard: ZERO `ownedItems` references in `src/server-host/d2gs-kernel-bridge-113c.ts`
     const bridgeSrc = readFileSync(
-      resolve(REPO_ROOT, 'src/server/net/d2gs-kernel-bridge-113c.ts'),
+      resolve(REPO_ROOT, 'src/server-host/d2gs-kernel-bridge-113c.ts'),
       'utf8',
     )
     expect(/\bownedItems\b/.test(bridgeSrc)).toBe(false)

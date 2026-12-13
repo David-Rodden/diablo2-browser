@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts';
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts';
 import {
   COLLISION_CheckMaskWithPattern1_113c,
   COLLISION_CheckMaskWithPattern2_113c,
@@ -10,21 +10,21 @@ import {
   COLLISION_ResetMaskWithPattern113c,
   COLLISION_ResetMaskWithPatternSimple113c,
   COLLISION_SetUnitCollisionMaskWithPattern113c,
-} from '../../../src/d2kern-113c/common/collision.ts';
+} from '../../../src/server/common/collision.ts';
 import {
   DRLGPRESET_InitPresetRoomEx113c,
   DRLGROOM_CopyPresetUnitsInTileBox113c,
   DRLGROOM_FlagIfAdjacentToTown113c,
   DRLGROOM_InsertOrthSorted113c,
   DRLGROOM_LinkRoomsBidirectional113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-room.ts';
-import { DRLGOUTDOORS_GetLevelLinkVisBit113c } from '../../../src/d2kern-113c/common/drlg/outdoors.ts';
-import { DRLGROOMTILE_InitFloorTileData113c } from '../../../src/d2kern-113c/common/drlg/room-tile.ts';
+} from '../../../src/server/common/drlg/drlg-room.ts';
+import { DRLGOUTDOORS_GetLevelLinkVisBit113c } from '../../../src/server/common/drlg/outdoors.ts';
+import { DRLGROOMTILE_InitFloorTileData113c } from '../../../src/server/common/drlg/room-tile.ts';
 import {
   PATH_ComputeDirectSinglePointPath113c,
   PATH_SetPrecisionPosAndRecacheRoom113c,
-} from '../../../src/d2kern-113c/common/path.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/path.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;

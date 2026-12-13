@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { STATES_CheckState113c, STATLIST_GetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNITS_GetX113c, UNITS_GetY113c } from '../../../src/d2kern-113c/common/unit.ts'
-import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+import { STATES_CheckState113c, STATLIST_GetUnitStat113c } from '../../../src/server/common/statlist.ts'
+import { UNITS_GetX113c, UNITS_GetY113c } from '../../../src/server/common/unit.ts'
+import { D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
 import {
   fogCompressPacket113c,
   frameServerPacket113c,
-} from '../../../src/d2kern-113c/net/packet-sink.ts'
+} from '../../../src/server/net/packet-sink.ts'
 import {
   D2gsAdapter,
   D2gsS2cFramer,
@@ -25,7 +25,7 @@ import {
 import {
   D2GS_KERNEL_FRAME_MS_113C,
   D2gsKernelBridge113c,
-} from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
+} from '../../../src/server-host/d2gs-kernel-bridge-113c.ts'
 
 describe('[K5] ByteStream <-> d2kern-113c D2gsKernelBridge113c', () => {
   it('completes full [0xAF, 0x01] -> 0x68 -> 0x01/0x02 -> 0x6B -> 0x03..0x04 room-entry handshake into D2gsAdapter', () => {

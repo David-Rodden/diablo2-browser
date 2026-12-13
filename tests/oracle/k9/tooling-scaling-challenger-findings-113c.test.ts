@@ -41,7 +41,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-import { playRecordingBytesToBase64 } from '../../../src/server/index.ts'
+import { playRecordingBytesToBase64 } from '../../../src/server-host/index.ts'
 import {
   D2S_CLASS_ID_OFFSET,
   extractRecordingD2sClassId,

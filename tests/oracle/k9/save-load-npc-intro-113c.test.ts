@@ -12,26 +12,26 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
-import { QUESTS_SetNpcIntroFlags_6FC54D00_113c } from '../../../src/d2kern-113c/game/k2-laneK-0x6fc5-w1-113c.ts'
+import { QUESTS_SetNpcIntroFlags_6FC54D00_113c } from '../../../src/server/game/k2-laneK-0x6fc5-w1-113c.ts'
 import {
   QUESTS_GetPlayerNpcIntroFlag_6FC89590_113c,
   QUESTS_SetPlayerNpcIntroFlag_6FC895F0_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b2-113c.ts'
-import { PLAYER_AllocPlayerDataQuestBitBuffers_6FC576F0_113c } from '../../../src/d2kern-113c/game/k2-w4b2-113c.ts'
-import { PLAYERSAVE_WritePlrIntroSection_6FD0B610_113c } from '../../../src/d2kern-113c/game/k2-w5b9-113c.ts'
+} from '../../../src/server/game/k2-w2b2-113c.ts'
+import { PLAYER_AllocPlayerDataQuestBitBuffers_6FC576F0_113c } from '../../../src/server/game/k2-w4b2-113c.ts'
+import { PLAYERSAVE_WritePlrIntroSection_6FD0B610_113c } from '../../../src/server/game/k2-w5b9-113c.ts'
 import {
   PLAYERSAVE_LoadPlrIntroSection_6FD0B440_113c,
   PLAYERSAVE_PLR_INTRO_ERR_113C,
   PLAYERSAVE_PLR_INTRO_MAGIC_113C,
   PLAYERSAVE_PLR_INTRO_SECTION_SIZE_113C,
-} from '../../../src/d2kern-113c/game/playersave-load-113c.ts'
+} from '../../../src/server/game/playersave-load-113c.ts'
 import {
   D2GameStrc_SIZE,
   D2PlayerDataStrc_SIZE,
   D2UnitStrc,
   D2UnitStrc_SIZE,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   createDefaultNpcIntroData,
   getDefault113cItemDataTables,
@@ -45,8 +45,8 @@ import {
   PlayRecorder113c,
   exportPlayRecording113c,
   replayPlayRecording113c,
-} from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { BotDriver } from '../../../tools/oracle/bot/bot-driver.ts'
 import { isOracleToolchainAvailable113c } from '../../../tools/oracle/fn-daemon.ts'

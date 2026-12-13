@@ -4,11 +4,11 @@ import {
   D2COMMON_SGPT_DATATABLES_VA_113C,
   D2CommonAssertError,
   DATATABLES_OFF_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   INVENTORY_AllocInventory113c,
   INVENTORY_LinkItemToInventoryList113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   DRLGWARP_TestRoomTileBit113c,
   ITEMS_CheckCommandFlags113c,
@@ -16,15 +16,15 @@ import {
   ITEMS_SetBodyLocation113c,
   ITEMS_SetInvPage113c,
   ITEMS_SetItemQuality113c,
-} from '../../../src/d2kern-113c/common/items.ts'
-import { QUESTRECORD_SetQuestState113c } from '../../../src/d2kern-113c/common/quest-record.ts'
+} from '../../../src/server/common/items.ts'
+import { QUESTRECORD_SetQuestState113c } from '../../../src/server/common/quest-record.ts'
 import {
   STATES_CheckState113c,
   STATES_ToggleGfxStateFlag113c,
   STATLIST_CreateEx113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   ACT3Q2_Callback14_RemovePlayerGuid_6FD03B30_113c,
   ACT3Q2_InitGidbinnAltarObject_6FD04120_113c,
@@ -73,26 +73,26 @@ import {
   SUNIT_SetLastKillerInfo_6FCFFAE0_113c,
   SUNIT_SetPlayerClientPtr_6FD00040_113c,
   SUNITDMG_AddManaToUnitClamped_6FCFAE70_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b8-113c.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/game/k2-w2b8-113c.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
 import {
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   EVENT_GetNextEventFrame113c,
   EVENT_InitTimerQueue113c,
   EVENT_SetEventFull113c,
-} from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/timer-wheel.ts'
 import {
   D2ItemsTxt,
   D2ItemsTxt_SIZE,
   D2ItemStatCostTxt_SIZE,
   D2LevelsTxt_SIZE,
   D2MonStats2Txt_SIZE,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { type Memory113c, SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/d2kern-113c/tables/item-tbls-113c.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { type Memory113c, SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/server/tables/item-tbls-113c.ts'
 
 interface W2B8TestWorld {
   m: SparseMemory113c

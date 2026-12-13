@@ -15,7 +15,7 @@ non-empty JSON array, strictly ascending by `va`, of objects with exactly these 
     "module": "D2Common",
     "va": "0x6FD8C000",
     "name": "DUNGEON_GetLevelIdFromRoom",
-    "kernFile": "src/d2kern-113c/common/dungeon.ts",
+    "kernFile": "src/server/common/dungeon.ts",
     "tsSymbol": "DUNGEON_GetLevelIdFromRoom113c",
     "status": "diff-verified",
     "diffEvidence": "tests/oracle/k1/c-B001-dungeon.test.ts (24 real-DLL vectors via fn-emitter)"
@@ -26,7 +26,7 @@ non-empty JSON array, strictly ascending by `va`, of objects with exactly these 
 - `va` is a string: `"0x"` + 8 hex digits. All values are non-empty strings; `diffEvidence` is optional
   for `ported` and mandatory for `diff-verified`.
 - Validation is identical to the K0 list (`build_verified_kern_registry`): genuine CFG function start,
-  inside the closure, `kernFile` under `src/d2kern-113c/` that contains both the exact VA text and
+  inside the closure, `kernFile` under `src/server/` that contains both the exact VA text and
   `tsSymbol`, globally unique `name`, no duplicate `(module, va)` across K0 and all JSON files.
 - **Extra JSON-only rule:** a `diff-verified` entry must cite at least one `tests/oracle/**/*.test.ts`
   file that itself contains the exact VA string (e.g. `0x6FD8C000`, case-insensitive). Citation-only

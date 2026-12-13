@@ -28,8 +28,8 @@ import {
   verifyD2sChecksum,
   type ItemData,
 } from '../../../src/netproto/index.ts'
-import { LocalKernelD2gsAdapter113c } from '../../../src/server/index.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+import { LocalKernelD2gsAdapter113c } from '../../../src/server-host/index.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { BotDriver } from '../../../tools/oracle/bot/bot-driver.ts'
 import { transmuteInCube } from '../../../tools/oracle/bot/primitives.ts'

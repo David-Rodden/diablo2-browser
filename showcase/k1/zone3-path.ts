@@ -2,7 +2,7 @@
  * Zone 3 — [K1-6] `#10342` `PATHTYPE 0..17` In-Browser Pathfinding Sandbox
  * (`showcase/k1/zone3-path.ts`).
  *
- * Executes 100% real `src/d2kern-113c/common/path.ts` (`PATH_Compute113c` `#10342`) directly
+ * Executes 100% real `src/server/common/path.ts` (`PATH_Compute113c` `#10342`) directly
  * in the browser against `path-world-town-s12345.img.gz` + all `6,924` `PATHVEC` oracle vectors!
  */
 
@@ -150,7 +150,7 @@ export function mountZone3Path(container: HTMLElement): PathZoneController {
 
       <div class="k1-canvas-card">
         <div class="k1-canvas-card__hdr">
-          <span id="k1-path-canvas-title">Rogue Encampment (s=12345) · In-Browser src/d2kern-113c/common/path.ts (#10342)</span>
+          <span id="k1-path-canvas-title">Rogue Encampment (s=12345) · In-Browser src/server/common/path.ts (#10342)</span>
           <span class="k1-mono k1-muted" id="k1-path-canvas-meta">Drag green S or gold T</span>
         </div>
         <canvas id="k1-path-canvas" class="k1-canvas" width="920" height="340"></canvas>

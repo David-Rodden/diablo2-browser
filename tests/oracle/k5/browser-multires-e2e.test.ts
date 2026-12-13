@@ -23,8 +23,8 @@ import {
   PLRMODE_RUN,
   PLRMODE_WALK,
   SparseMemory113c,
-} from '../../../src/d2kern-113c/index.ts'
-import { LocalLobbyProvider } from '../../../src/server/loopback-adapter.ts'
+} from '../../../src/server/index.ts'
+import { LocalLobbyProvider } from '../../../src/server-host/loopback-adapter.ts'
 import {
   runK5BrowserMultiresE2e,
   stripPngAncillaryChunks,

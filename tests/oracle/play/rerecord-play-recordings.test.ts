@@ -21,7 +21,7 @@ import {
   playRecordingBase64ToBytes,
   playRecordingBytesToBase64,
   type PlayRecordingBundle113c,
-} from '../../../src/server/index.ts'
+} from '../../../src/server-host/index.ts'
 import {
   ALL_BOT_RECORDING_GROUP_IDS,
   K9_RECORDING_GROUP_IDS,

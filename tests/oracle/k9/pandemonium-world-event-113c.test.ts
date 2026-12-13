@@ -25,54 +25,54 @@ import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
 import { formatEventPacket0x5A } from '../../../src/common/chat/chat-113c.ts'
-import { DUNGEON_GetLevelIdFromRoom113c } from '../../../src/d2kern-113c/common/dungeon.ts'
-import { DATATBLS_GetUniqueItemsTxtRecordInline113c } from '../../../src/d2kern-113c/common/inline-helpers.ts'
+import { DUNGEON_GetLevelIdFromRoom113c } from '../../../src/server/common/dungeon.ts'
+import { DATATBLS_GetUniqueItemsTxtRecordInline113c } from '../../../src/server/common/inline-helpers.ts'
 import {
   INVENTORY_GetFirstItem113c,
   INVENTORY_GetNextItem113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   ITEMS_GetBaseCode113c,
   ITEMS_GetItemCell113c,
   ITEMS_GetItemQuality113c,
   ITEMS_SetInvPage113c,
-} from '../../../src/d2kern-113c/common/items.ts'
-import { DATATBLS_GetItemsTxtRecordMemPort113c } from '../../../src/d2kern-113c/common/k0-d2common-memports.ts'
+} from '../../../src/server/common/items.ts'
+import { DATATBLS_GetItemsTxtRecordMemPort113c } from '../../../src/server/common/k0-d2common-memports.ts'
 import {
   SKILLS_GetSkillById113c,
   SKILLS_GetSkillIdFromSkill113c,
   SKILLS_GetSkillLevel113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/skills.ts'
 import {
   STATES_CheckState113c,
   STATES_ToggleGfxStateFlag113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   UNITS_GetRoom113c,
   UNITS_GetX113c,
   UNITS_GetY113c,
-} from '../../../src/d2kern-113c/common/unit.ts'
+} from '../../../src/server/common/unit.ts'
 import {
   PLRTRADE_TradeButtonNoopAction2_113c,
   PLRTRADE_TradeButtonNoopAction3_113c,
-} from '../../../src/d2kern-113c/game/k2-combat-core-w1-113c.ts'
-import { SKILLS_CastTriggeredSkillCore113c } from '../../../src/d2kern-113c/game/k2-gap-itemdef-113c.ts'
+} from '../../../src/server/game/k2-combat-core-w1-113c.ts'
+import { SKILLS_CastTriggeredSkillCore113c } from '../../../src/server/game/k2-gap-itemdef-113c.ts'
 import {
   SUNITDMG_ApplyDamage113c,
   SUNITDMG_ApplyStunEffect113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
-import { MONSTER_DropTreasureOnDeath_6FC95680_113c } from '../../../src/d2kern-113c/game/k2-real-itemdrop-113c.ts'
-import { OBJ_OperateFn_TownAndPermanentPortal_6FC8D0F0_113c } from '../../../src/d2kern-113c/game/k2-w11b1-113c.ts'
-import { MONUMOD_SpawnSuperUniqueMonsterPack_6FC451F0_113c } from '../../../src/d2kern-113c/game/k2-w12b1-113c.ts'
-import { SUNIT_EnsurePortalDestRoomPopulatedAndGetOwner_6FD01570_113c } from '../../../src/d2kern-113c/game/k2-w5b7-113c.ts'
-import { QUESTS_OnUberTristramBossKilledDropTorchAndStandards_6FD0AA30_113c } from '../../../src/d2kern-113c/game/k2-w6b6-113c.ts'
-import { MONSTER_OnDeathBossSpecialEffect_6FC45E60_113c } from '../../../src/d2kern-113c/game/k2-w7b1-113c.ts'
-import { PORTAL_SpawnLinkedPortalPair_6FCC24C0_113c } from '../../../src/d2kern-113c/game/k2-w7b3-113c.ts'
-import { SKILLS_SrvDo_BookOrScrollOfTownPortal_6FCCF450_113c } from '../../../src/d2kern-113c/game/k2-w8b2-113c.ts'
-import { MONSTER_Create113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { DATATBLS_GetLevelsTxtRecord113c } from '../../../src/d2kern-113c/tables/lvl-tbls-113c.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { MONSTER_DropTreasureOnDeath_6FC95680_113c } from '../../../src/server/game/k2-real-itemdrop-113c.ts'
+import { OBJ_OperateFn_TownAndPermanentPortal_6FC8D0F0_113c } from '../../../src/server/game/k2-w11b1-113c.ts'
+import { MONUMOD_SpawnSuperUniqueMonsterPack_6FC451F0_113c } from '../../../src/server/game/k2-w12b1-113c.ts'
+import { SUNIT_EnsurePortalDestRoomPopulatedAndGetOwner_6FD01570_113c } from '../../../src/server/game/k2-w5b7-113c.ts'
+import { QUESTS_OnUberTristramBossKilledDropTorchAndStandards_6FD0AA30_113c } from '../../../src/server/game/k2-w6b6-113c.ts'
+import { MONSTER_OnDeathBossSpecialEffect_6FC45E60_113c } from '../../../src/server/game/k2-w7b1-113c.ts'
+import { PORTAL_SpawnLinkedPortalPair_6FCC24C0_113c } from '../../../src/server/game/k2-w7b3-113c.ts'
+import { SKILLS_SrvDo_BookOrScrollOfTownPortal_6FCCF450_113c } from '../../../src/server/game/k2-w8b2-113c.ts'
+import { MONSTER_Create113c } from '../../../src/server/game/regpop-spawn-113c.ts'
+import { DATATBLS_GetLevelsTxtRecord113c } from '../../../src/server/tables/lvl-tbls-113c.ts'
 import { decode0x5AEventMessage } from '../../../src/netproto/d2gs/s2c/chat.ts'
 import {
   getDefault113cItemDataTables,
@@ -85,7 +85,7 @@ import {
   D2gsKernelBridge113c,
   LocalKernelD2gsAdapter113c,
   parsePlayRecordingBundle113c,
-} from '../../../src/server/index.ts'
+} from '../../../src/server-host/index.ts'
 import {
   ALL_UBER_AND_DCLONE_CLASS_IDS_113C,
   BattleNetEventsController113c,
@@ -117,8 +117,8 @@ import {
   selectUberBaalCurseSkillId113c,
   shouldDespawnUberMinions113c,
   type PandemoniumGameMemory113c,
-} from '../../../src/server/net/pandemonium-world-event-113c.ts'
-import { createAreaBootstrapResolver } from '../../../src/server/world/area-bootstrap.ts'
+} from '../../../src/server-host/pandemonium-world-event-113c.ts'
+import { createAreaBootstrapResolver } from '../../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../../../tools/lib/node-map-loader.ts'
 import { validatePrereqSaveItemSpec } from '../../../tools/oracle/build-prereq-save.ts'
 import { buildOracleScenarioJson } from '../../../tools/oracle/import-play-recording.ts'

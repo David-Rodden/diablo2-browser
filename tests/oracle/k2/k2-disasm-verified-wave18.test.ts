@@ -2,7 +2,7 @@
  * Diablo II v1.13c `D2Game.dll` Binary Disassembly Verification Suite (Wave 18: +57 VAs).
  *
  * Audits and verifies 57 eligible `D2Game.dll` (`0x6FC20000`) closure functions across 2 shards:
- * - `k2w4-b3` (`src/d2kern-113c/game/k2-w4b3-113c.ts`, all 20 eligible; 0 `indirectUnknown`)
+ * - `k2w4-b3` (`src/server/game/k2-w4b3-113c.ts`, all 20 eligible; 0 `indirectUnknown`)
  * - `k2-remed-r3` (37 of 38 eligible across 11 files; 3 `indirectUnknown` VAs `0x6FC92220`,
  *   `0x6FC96A50`, `0x6FC96B20` and excluded `0x6FC4CB80` in `k2-laneJ-0x6fc4-w1-113c.ts` stay `ported`)
  *
@@ -24,45 +24,45 @@ import {
   D2CommonAssertError,
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   PATH_TYPE_FLAGS_6FDE4180,
   PATH_TYPE_STEP_NUMS_6FDE4138,
-} from '../../../src/d2kern-113c/common/path.ts'
+} from '../../../src/server/common/path.ts'
 import {
   STATLIST_CreateEx113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import { MONSTER_UnburrowOrResurrectCollisionInit_6FCA9730_113c } from '../../../src/d2kern-113c/game/k2-w11b1-113c.ts'
-import { NPCS_HandleNpcMenuRequest_6FCE00C0_113c } from '../../../src/d2kern-113c/game/k2-w16b1-113c.ts'
-import { ITEMS_CreateGoldPileInRoomAtCoords_6FC320E0_113c } from '../../../src/d2kern-113c/game/k2-w3b1-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { MONSTER_UnburrowOrResurrectCollisionInit_6FCA9730_113c } from '../../../src/server/game/k2-w11b1-113c.ts'
+import { NPCS_HandleNpcMenuRequest_6FCE00C0_113c } from '../../../src/server/game/k2-w16b1-113c.ts'
+import { ITEMS_CreateGoldPileInRoomAtCoords_6FC320E0_113c } from '../../../src/server/game/k2-w3b1-113c.ts'
 import {
   OBJ_ShrineEffectExplodingPotionsAndMissiles_6FC8C580_113c,
   OBJ_ShrineEffectPoisonPotionsAndClouds_6FC8C200_113c,
   OBJ_SpawnItemByCodeNearUnit_6FC8AFA0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b7-113c.ts'
+} from '../../../src/server/game/k2-w3b7-113c.ts'
 import {
   AI_TentacleSkillCastA_6FC9C060_113c,
   AI_TentacleSkillCastB_6FC9C1D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b8-113c.ts'
+} from '../../../src/server/game/k2-w3b8-113c.ts'
 import {
   ITEMS_SpawnGoldPilesAtUnit_6FC32B90_113c,
   ITEMS_SpawnRandomArmorInRoomAtCoords_6FC31FB0_113c,
   ITEMS_SpawnRandomCompactWeaponInRoomAtCoords_6FC31E20_113c,
   ITEMS_SpawnRandomMiscItemInRoomAtCoords_6FC31CA0_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b1-113c.ts'
-import * as w4b3 from '../../../src/d2kern-113c/game/k2-w4b3-113c.ts'
-import { SKILLS_CreateDroppedItemByCodeAtUnit_6FCC1350_113c } from '../../../src/d2kern-113c/game/k2-w4b6-113c.ts'
-import { MISSILES_SrvDo_StashGoldFountain_6FC608D0_113c } from '../../../src/d2kern-113c/game/k2-w5b1-113c.ts'
-import { ACT2Q2_SpawnCubeDropItemAndRemoveOld_6FC8B070_113c } from '../../../src/d2kern-113c/game/k2-w6b4-113c.ts'
-import { MONAI_DarkWandererThink_6FCC6E60_113c } from '../../../src/d2kern-113c/game/k2-w8b2-113c.ts'
+} from '../../../src/server/game/k2-w4b1-113c.ts'
+import * as w4b3 from '../../../src/server/game/k2-w4b3-113c.ts'
+import { SKILLS_CreateDroppedItemByCodeAtUnit_6FCC1350_113c } from '../../../src/server/game/k2-w4b6-113c.ts'
+import { MISSILES_SrvDo_StashGoldFountain_6FC608D0_113c } from '../../../src/server/game/k2-w5b1-113c.ts'
+import { ACT2Q2_SpawnCubeDropItemAndRemoveOld_6FC8B070_113c } from '../../../src/server/game/k2-w6b4-113c.ts'
+import { MONAI_DarkWandererThink_6FCC6E60_113c } from '../../../src/server/game/k2-w8b2-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2ItemsTxt_SIZE,
   D2ItemTypesTxt_SIZE,
@@ -72,14 +72,14 @@ import {
   D2SkillListStrc,
   D2SkillStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   SGPT_ITEMS_LINKER_PTR_VA,
   SGPT_ITEMS_TXT_COUNT_VA,
   SGPT_ITEMS_TXT_PTR_VA,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)

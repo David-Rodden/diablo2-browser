@@ -11,7 +11,7 @@
  */
 
 import { parseVectorHeader, writeVectorHeader } from './vector-format.ts'
-import { seedRoll, type D2SeedStrc } from '../../../src/d2kern-113c/prng.ts'
+import { seedRoll, type D2SeedStrc } from '../../../src/server/prng.ts'
 
 export const PRNG_RECORD_SIZE = 24
 

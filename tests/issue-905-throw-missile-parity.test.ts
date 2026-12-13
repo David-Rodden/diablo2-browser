@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
-import { parseMissilesTxt } from '../src/server/skills/skills.ts'
+import { parseMissilesTxt } from '../src/common/skills/missiles-data.ts'
 import {
   resolveThrowMissileForItemCode,
 } from '../src/common/skills/weapon-combat-meta.ts'

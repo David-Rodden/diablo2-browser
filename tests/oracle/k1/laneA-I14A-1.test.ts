@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
 
 interface MemBlock {
   base: string
@@ -115,13 +115,13 @@ import {
   DRLGPRESET_ParseDS1File113c,
   DRLGPRESET_ProcessPresetMap113c,
   DRLGPRESET_SpawnPresetUnits113c,
-} from '../../../src/d2kern-113c/common/drlg/preset.js'
-import { DRLG_LoadActTownTileLibrary113c } from '../../../src/d2kern-113c/common/drlg/drlg.js'
+} from '../../../src/server/common/drlg/preset.js'
+import { DRLG_LoadActTownTileLibrary113c } from '../../../src/server/common/drlg/drlg.js'
 import {
   DRLGROOM_LoadDt1Files113c,
   DRLGWARP_GetWarpDstAdjustData113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-room.js'
-import { DRLGROOMTILE_BuildPresetRoomTiles113c } from '../../../src/d2kern-113c/common/drlg/room-tile.js'
+} from '../../../src/server/common/drlg/drlg-room.js'
+import { DRLGROOMTILE_BuildPresetRoomTiles113c } from '../../../src/server/common/drlg/room-tile.js'
 
 const FIXTURE_PATH = resolve(import.meta.dirname, '../../fixtures/oracle/k1/i14a-1-vectors.ndjson')
 
