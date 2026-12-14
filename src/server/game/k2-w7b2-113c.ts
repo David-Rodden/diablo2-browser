@@ -214,7 +214,7 @@ import {
 } from './k2-w6b6-113c'
 import { OBJECTS_ApplyTrapDamageToTarget_6FD142D0_113c } from './k2-w6b7-113c'
 import { ACT1Q1_SequenceFilter_6FC85410_113c } from './k2-w8b1-113c'
-import { SKILLS_SetUsedSkill113c, UNITS_ChangeAnimMode113c } from './monster-events'
+import { MONSTER_IsContinuousMode113c, SKILLS_SetUsedSkill113c, UNITS_ChangeAnimMode113c } from './monster-events'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
@@ -2294,6 +2294,8 @@ function aiApproachTarget6FD12540(
     m.setU32((sp + 0x14) >>> 0, 0);
     m.setU32((sp + 0x18) >>> 0, 0);
     m.setU32((sp + 0x1c) >>> 0, 0);
+    const bPathType = MONSTER_IsContinuousMode113c(m, pUnit >>> 0, mode) ? 0x65 : 0x64;
+    m.setU8((sp + 0x15) >>> 0, bPathType);
     if (pTarget !== 0) {
       m.setU32((sp + 0x08) >>> 0, pTarget >>> 0);
     } else {
@@ -2308,6 +2310,14 @@ function aiApproachTarget6FD12540(
       m.u32((sp + 0x08) >>> 0) >>> 0,
       m.u32((sp + 0x0c) >>> 0) | 0,
       m.u32((sp + 0x10) >>> 0) | 0,
+      m.u8((sp + 0x15) >>> 0),
+      1,
+      false,
+      {
+        bDeathFlags: m.u8((sp + 0x14) >>> 0),
+        nVelOverride: m.u32((sp + 0x18) >>> 0) | 0,
+        bNewDist: m.u8((sp + 0x1c) >>> 0),
+      },
     ) | 0;
     if (res !== 0) {
       return res;
@@ -2619,7 +2629,12 @@ export function AI_Thinker_Izual_6FC9EA10_113c(
     return;
   }
   const castHooks = {
-    onMonsterStartMode: (_mem: SparseMemory113c, g: number, pModeArgs: number): number =>
+    onMonsterStartMode: (
+      _mem: SparseMemory113c,
+      g: number,
+      pModeArgs: number,
+      bClearUsedSkill = 1,
+    ): number =>
       MONSTER_StartMode113c(
         m,
         g >>> 0,
@@ -2628,6 +2643,14 @@ export function AI_Thinker_Izual_6FC9EA10_113c(
         m.u32((pModeArgs + 8) >>> 0) >>> 0,
         m.u32((pModeArgs + 12) >>> 0) | 0,
         m.u32((pModeArgs + 16) >>> 0) | 0,
+        m.u8((pModeArgs + 0x15) >>> 0),
+        bClearUsedSkill | 0,
+        false,
+        {
+          bDeathFlags: m.u8((pModeArgs + 0x14) >>> 0),
+          nVelOverride: m.u32((pModeArgs + 0x18) >>> 0) | 0,
+          bNewDist: m.u8((pModeArgs + 0x1c) >>> 0),
+        },
       ) | 0,
   };
   if (bCombat === 0) {

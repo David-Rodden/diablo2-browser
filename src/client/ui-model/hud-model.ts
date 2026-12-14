@@ -48,6 +48,7 @@ import {
   cancelNpcSessionImpl,
   cancelOrificeUiFromServerImpl,
   castTownPortalImpl,
+  clearArtisanWaitStateImpl,
   clickButtonImpl,
   closeActiveNpcPanelImpl,
   closeCubeImpl,
@@ -209,6 +210,10 @@ export interface HudModelSnapshot {
   readonly cubeCount: number
   readonly cursorItemId: number | null
   readonly unlockedWaypoints: readonly number[]
+  /** Raw 32-bit `S2C 0x01 GameFlags` arena flags (`D2Client.dll [0x6fb9264c]`). */
+  readonly arenaFlags: number
+  /** Local player portal discovery bitmask (`S2C 0x5F`, `pPlayerData+0x2C`, `D2Common.#10073`/`#10187`). */
+  readonly portalFlags: number
   readonly panels: Readonly<Record<string, boolean>>
 }
 
@@ -329,6 +334,10 @@ export class HudModel implements HudCommandSink {
       this.applyQuestEventToPlayerQuests(ev)
       this.handleAutoPartyEvent(ev)
       if (this.suppressAutoSync) {
+        return
+      }
+      if (ev.type === 'OpenUi' && ev.uiId === 4) {
+        this.clearArtisanWaitState()
         return
       }
       if (
@@ -741,6 +750,8 @@ export class HudModel implements HudCommandSink {
       cubeCount: cubeItems.length,
       cursorItemId: cursorItem ? cursorItem.id : null,
       unlockedWaypoints: [...this.world.waypoints].sort((a, b) => a - b),
+      arenaFlags: this.world.arenaFlags,
+      portalFlags: this.world.portalFlags,
       panels: {
         inventory: rightPanel === 'inv' || rightPanel === 'inventory',
         inv: rightPanel === 'inv' || rightPanel === 'inventory',
@@ -1311,12 +1322,20 @@ export class HudModel implements HudCommandSink {
   }
 
   /**
-   * Handle `S2C 0x58` `uiAction = 1` (`D2Client.dll` `0x6fb50270`):
-   * close the Horadric Orifice UI locally without emitting a duplicate `C2S 0x44` cancel packet
-   * or slamming shut unrelated HUD panels.
+   * Handle `S2C 0x58` `uiAction = 1` (`D2Client.dll 0x6fb502cf -> 0x6fb4f9e0`):
+   * close any open item-accept panel (`orifice`, `imbue`, `add_sockets`, `personalize`) without
+   * emitting a duplicate `C2S 0x44` cancel packet, terminating NPC interaction, or closing unrelated panels.
    */
   cancelOrificeUiFromServer(): void {
     cancelOrificeUiFromServerImpl(this)
+  }
+
+  /**
+   * Handle `S2C 0x58` `uiAction = 4` (`D2Client.dll 0x6fb5027b..0x6fb5029d`):
+   * clear `pendingArtisanConfirmNpcId` (destroys wait widget `[0x6fbbb224]`).
+   */
+  clearArtisanWaitState(): void {
+    clearArtisanWaitStateImpl(this)
   }
 
   /**
@@ -1324,8 +1343,8 @@ export class HudModel implements HudCommandSink {
    * consume the staff from the orifice slot, close the orifice UI without emitting `0x44` cancel,
    * and play sound `5` (`cursor_staff_in_orifice`) on `extra != 0` or `3` (`cursor_cant_use`) on `0`.
    */
-  completeOrificeUi(extra = 0): void {
-    completeOrificeUiImpl(this, extra)
+  completeOrificeUi(extra = 0, playSound = true): void {
+    completeOrificeUiImpl(this, extra, playSound)
   }
 
   /**

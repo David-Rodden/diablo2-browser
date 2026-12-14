@@ -482,6 +482,7 @@ import {
 } from './k3-summon-curse-replay-113c.ts'
 import {
   MONSTER_ClearModeEvents113c,
+  MONSTER_IsContinuousMode113c,
   registerMonsterAiThinkVaHandler113c,
 } from './monster-events.ts'
 import {
@@ -1535,6 +1536,7 @@ export function MISSILE_BuildK3Hooks113c(
     },
     onMonsterStartMode(m, pGame, pDefender, mode, pTarget) {
       if (hasHydratedAnimDataTableK3_113c(m)) {
+        const bPathType = MONSTER_IsContinuousMode113c(m, pDefender >>> 0, mode) ? 0x65 : 0x64
         MONSTER_StartMode113c(
           m,
           pGame,
@@ -1543,6 +1545,8 @@ export function MISSILE_BuildK3Hooks113c(
           mode === 6 || mode === 13 ? (pTarget !== undefined ? pTarget : 0) : 0,
           0,
           0,
+          bPathType,
+          1,
         )
         return
       }

@@ -1390,7 +1390,8 @@ export function AI_LinkedOwnerTurretCycle_6FC9CB10_113c(
     }
   }
   if (pOwner === 0) {
-    SUNITDMG_DistributeExperience113c(m, pGame >>> 0, 0, pUnit >>> 0)
+    // D2Game:0x6FC9CB6E..0x6FC9CB76: push 1 (bUpdatePetKill); push 0; edx=pUnit; ecx=pGame; call 0x6FCFEEE0
+    SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pUnit >>> 0, 0, 1, true)
     return
   }
 
@@ -1403,7 +1404,8 @@ export function AI_LinkedOwnerTurretCycle_6FC9CB10_113c(
       if (pKiller === pOwner) {
         pKiller = 0
       }
-      SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pKiller, pUnit >>> 0)
+      // D2Game:0x6FC9CBDB..0x6FC9CBE5: push 1 (bUpdatePetKill); push pKiller; edx=pUnit; ecx=pGame; call 0x6FCFEEE0
+      SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pUnit >>> 0, pKiller >>> 0, 1, true)
       return
     }
   }
@@ -1721,7 +1723,8 @@ export function AI_OneShotSkillTrap_6FC9D310_113c(
     if (pKiller === (pUnit >>> 0)) {
       pKiller = 0
     }
-    SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pKiller, pUnit >>> 0)
+    // D2Game:0x6FC9D3D3..0x6FC9D3DD: push 1 (bUpdatePetKill); push pKiller; edx=pUnit; ecx=pGame; call 0x6FCFEEE0
+    SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pUnit >>> 0, pKiller >>> 0, 1, true)
   }
   const aip1 = (m.u16((pMonStatsTxt + diff * 2 + 0x56) >>> 0) << 16) >> 16
   AI_Stall113c(m, pGame >>> 0, pUnit >>> 0, aip1)
@@ -1773,6 +1776,8 @@ function aiApproachTarget6FD12540(
         pTarget >>> 0,
         nX | 0,
         nY | 0,
+        m.u8((sp + 0x15) >>> 0),
+        1,
       ) | 0
     if (res !== 0) {
       return res
@@ -2727,7 +2732,8 @@ export function AI_ThreeStageSuicideMinion_6FC9F5A0_113c(
   const pTarget = m.u32((pAiParam + 0x08) >>> 0) >>> 0
 
   if (nStage === 2) {
-    SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pTarget, pUnit >>> 0)
+    // D2Game:0x6FC9F5D1..0x6FC9F5D8: push 1 (bUpdatePetKill); push pTarget; edx=pUnit; ecx=pGame; call 0x6FCFEEE0
+    SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pUnit >>> 0, pTarget >>> 0, 1, true)
     return
   }
   if (nStage === 0) {

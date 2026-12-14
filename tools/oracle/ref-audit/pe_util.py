@@ -6,7 +6,7 @@ Pure Python 3 stdlib only. Used by the offline ref-audit toolchain.
 
 from __future__ import annotations
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 import json
 import os
@@ -51,6 +51,23 @@ _SOURCE_PREFIX_BARE_RE = re.compile(r"^source/[^/]+/")
 _LEADING_DOT_SLASH_RE = re.compile(r"^(?:\./)+")
 _MULTI_SLASH_RE = re.compile(r"/+")
 _ASSERT_WINDOW_DELTAS = (-1, -2, 1, -3, -4, 2)
+_DIRECT_CALL_IMM_RE = re.compile(r"^call\s+0x([0-9a-fA-F]+)$", re.IGNORECASE)
+_DIRECT_JMP_IMM_RE = re.compile(r"^jmp\s+0x([0-9a-fA-F]+)$", re.IGNORECASE)
+_DIRECT_JCC_IMM_RE = re.compile(r"^j(?!mp\b)[a-z]+\s+0x([0-9a-fA-F]+)$", re.IGNORECASE)
+_UNCOND_TERM_RE = re.compile(r"^(?:ret|retn|jmp|ud2)(?:\s|$)", re.IGNORECASE)
+_INT3_INSN_RE = re.compile(r"^int3$", re.IGNORECASE)
+_NOP_PAD_RE = re.compile(
+    r"^(?:nop(?:\s|$)|xchg\s+ax\s*,\s*ax|data16\s+nop|mov\s+edi\s*,\s*edi|"
+    r"lea\s+e[a-z]{2}\s*,\s*\[e[a-z]{2}(?:\+eiz\*1)?\+0x0\])$",
+    re.IGNORECASE,
+)
+_PROLOGUE_HINT_RE = re.compile(
+    r"^(?:push\s+(?:ebp|ebx|esi|edi|ecx|edx|-?0x[0-9a-fA-F]+|\d+)|"
+    r"sub\s+esp\s*,|mov\s+e[a-z]{2}\s*,\s*(?:dword\s+ptr\s+\[esp|e[a-z]{2}|fs:|0x|ds:)|"
+    r"xor\s+e[a-z]{2}\s*,\s*e[a-z]{2}|test\s+e[a-z]{2}\s*,\s*e[a-z]{2}|"
+    r"cmp\s+(?:dword|word|byte)|lea\s+e[a-z]{2}\s*,\s*\[)",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -166,6 +183,8 @@ class PeImage:
     path: Path
     data: bytes
     image_base: int
+    export_dir_rva: int
+    export_dir_size: int
     sections: list[PeSection]
 
     def __init__(self, path: Path | str) -> None:
@@ -195,6 +214,14 @@ class PeImage:
             )
 
         self.image_base = struct.unpack_from("<I", data, opt_off + 28)[0]
+        self.export_dir_rva = 0
+        self.export_dir_size = 0
+        if opt_size >= 104:
+            num_rva_and_sizes = struct.unpack_from("<I", data, opt_off + 92)[0]
+            if num_rva_and_sizes >= 1:
+                exp_rva, exp_sz = struct.unpack_from("<II", data, opt_off + 96)
+                self.export_dir_rva = exp_rva
+                self.export_dir_size = exp_sz
 
         sec_table_off = opt_off + opt_size
         if sec_table_off + num_sections * 40 > len(data):
@@ -317,6 +344,73 @@ class PeImage:
         if len(text) < min_len:
             return None
         return text
+
+    def read_exports(self) -> list[tuple[int, int, str]]:
+        """Return sorted-by-ordinal (ordinal, va, name) tuples from IMAGE_EXPORT_DIRECTORY.
+
+        Skips empty (RVA == 0) slots and forwarded exports (RVA inside the export
+        directory range). Unnamed ordinal-only exports carry name == ''. Returns []
+        when the PE image has no export directory.
+        """
+        exp_rva = self.export_dir_rva
+        exp_sz = self.export_dir_size
+        if exp_rva == 0 or exp_sz < 40:
+            return []
+        try:
+            hdr = self.read_bytes(self.image_base + exp_rva, 40)
+        except ValueError:
+            return []
+        (
+            _,
+            _,
+            _,
+            _,
+            ordinal_base,
+            num_funcs,
+            num_names,
+            addr_tbl_rva,
+            name_ptr_rva,
+            name_ord_rva,
+        ) = struct.unpack("<IIIIIIIIII", hdr)
+        if num_funcs == 0 or addr_tbl_rva == 0:
+            return []
+
+        name_by_idx: dict[int, str] = {}
+        if num_names > 0 and name_ptr_rva != 0 and name_ord_rva != 0:
+            try:
+                name_ptrs = self.read_bytes(self.image_base + name_ptr_rva, num_names * 4)
+                name_ords = self.read_bytes(self.image_base + name_ord_rva, num_names * 2)
+            except ValueError:
+                name_ptrs = b""
+                name_ords = b""
+            count_n = min(len(name_ptrs) // 4, len(name_ords) // 2)
+            for ni in range(count_n):
+                nrva = struct.unpack_from("<I", name_ptrs, ni * 4)[0]
+                oidx = struct.unpack_from("<H", name_ords, ni * 2)[0]
+                if oidx >= num_funcs or nrva == 0 or oidx in name_by_idx:
+                    continue
+                nm = self.read_cstring(self.image_base + nrva, max_len=512, min_len=1)
+                if nm is not None:
+                    name_by_idx[oidx] = nm
+
+        try:
+            func_rvas = self.read_bytes(self.image_base + addr_tbl_rva, num_funcs * 4)
+        except ValueError:
+            return []
+
+        exports: list[tuple[int, int, str]] = []
+        exp_end = exp_rva + exp_sz
+        for fi in range(num_funcs):
+            frva = struct.unpack_from("<I", func_rvas, fi * 4)[0]
+            if frva == 0:
+                continue
+            # Forwarded export strings reside strictly inside the export directory.
+            if exp_rva <= frva < exp_end:
+                continue
+            va = (self.image_base + frva) & 0xFFFFFFFF
+            exports.append((ordinal_base + fi, va, name_by_idx.get(fi, "")))
+        exports.sort(key=lambda item: item[0])
+        return exports
 
     def read_dispatch_table(
         self, base_va: int, stride: int, count: int, ptr_offsets: list[int]
@@ -571,4 +665,191 @@ def extract_x86_features(insns: list[tuple[int, str]], pe: PeImage) -> dict[str,
         "constants": sorted(constants),
         "callCount": call_count,
         "switchHintCount": switch_hint_count,
+    }
+
+
+def find_function_boundaries(
+    insns: list[tuple[int, str]],
+    pe: PeImage | None = None,
+    seed_starts: set[int] | None = None,
+) -> list[int]:
+    """Heuristically recover sorted function-start VAs for DLLs without a manifest.
+
+    Combines:
+    - validated seed_starts (PE exports, dispatch-table slots, S2C handlers),
+    - direct `call 0x...` target VAs that land on a decoded instruction, and
+    - first non-padding instructions after `int3` padding, or after an unconditional
+      terminator (`ret`/`jmp`/`ud2`) + NOP/LEA alignment padding (or 16-byte aligned
+      prologue hint) provided the landing VA is neither the immediate `jmp` target
+      nor an intra-function forward branch target (preventing splits on MSVC loop
+      alignment such as `jmp <next>; lea reg,[reg+0x0]` or fall-through NOP/LEA).
+    """
+    if not insns:
+        return []
+    addr_set = {addr for addr, _ in insns}
+    starts: set[int] = set()
+
+    if seed_starts:
+        for va in seed_starts:
+            if va in addr_set and (pe is None or pe.in_code_section(va)):
+                starts.add(va)
+
+    saw_int3 = True  # treat start of disassembly stream as a boundary
+    saw_term = False
+    saw_pad = False
+    term_jmp_target: int | None = None
+    max_fwd_jcc = 0
+
+    for addr, text in insns:
+        if not text:
+            continue
+        if _INT3_INSN_RE.match(text):
+            saw_int3 = True
+            saw_term = False
+            saw_pad = False
+            term_jmp_target = None
+            max_fwd_jcc = 0
+            continue
+        if _NOP_PAD_RE.match(text):
+            # Only treat NOP/LEA/mov-edi-edi padding as an inter-function gap when it
+            # follows an unconditional terminator (never on fall-through loop alignment!).
+            if saw_term or saw_pad:
+                saw_pad = True
+            continue
+
+        # An instruction strictly within the extent of an earlier forward conditional
+        # jump (in the same int3-delimited run) or spanned/targeted by the preceding
+        # short forward `jmp` (e.g. MSVC loop alignment `jmp <next>; lea reg,[reg+0x0]`
+        # or switch/if-else merge `jmp <end>`) is mid-function, never a new entry.
+        is_internal = (addr <= max_fwd_jcc) or (
+            term_jmp_target is not None and addr <= term_jmp_target <= addr + 0x100
+        )
+        if saw_int3:
+            if pe is None or pe.in_code_section(addr):
+                starts.add(addr)
+        elif (
+            saw_pad
+            or (saw_term and (addr & 0xF) == 0 and _PROLOGUE_HINT_RE.match(text))
+        ) and not is_internal:
+            if pe is None or pe.in_code_section(addr):
+                starts.add(addr)
+            max_fwd_jcc = 0
+
+        saw_int3 = False
+        saw_term = False
+        saw_pad = False
+        term_jmp_target = None
+
+        cm = _DIRECT_CALL_IMM_RE.match(text)
+        if cm is not None:
+            tgt = int(cm.group(1), 16)
+            if tgt in addr_set and (pe is None or pe.in_code_section(tgt)):
+                starts.add(tgt)
+            continue
+
+        jm = _DIRECT_JMP_IMM_RE.match(text)
+        if jm is not None:
+            tgt = int(jm.group(1), 16)
+            saw_term = True
+            term_jmp_target = tgt
+            continue
+
+        jccm = _DIRECT_JCC_IMM_RE.match(text)
+        if jccm is not None:
+            tgt = int(jccm.group(1), 16)
+            # Only track plausible intra-function forward conditional branches.
+            if addr < tgt <= addr + 0x4000 and tgt > max_fwd_jcc:
+                max_fwd_jcc = tgt
+            continue
+
+        if _UNCOND_TERM_RE.match(text):
+            saw_term = True
+
+    return sorted(starts)
+
+
+def find_string_and_assertion_hits(
+    insns: list[tuple[int, str]],
+    pe: PeImage,
+    func_starts: list[int] | None = None,
+) -> dict[str, object]:
+    """Single-pass index mapping normalized assertions & .rdata C-strings to function VAs.
+
+    Uses the exact same `IMM_LOAD_RE` / `norm_source_path` / `_ASSERT_WINDOW_DELTAS`
+    conventions as `extract_x86_features`. When `func_starts` is omitted, derives
+    approximate function entry points via `find_function_boundaries(insns, pe=pe)`.
+    """
+    if not insns:
+        return {
+            "funcStarts": [],
+            "assertions": {},
+            "strings": {},
+            "assertionSites": {},
+            "stringSites": {},
+            "sourceFiles": [],
+        }
+
+    starts = sorted(set(func_starts)) if func_starts is not None else find_function_boundaries(insns, pe=pe)
+
+    def _containing_fn(va: int) -> int:
+        if not starts:
+            return va
+        pos = bisect_right(starts, va) - 1
+        return starts[pos] if pos >= 0 else va
+
+    imm_loads: list[int | None] = []
+    for _, text in insns:
+        m = IMM_LOAD_RE.match(text)
+        imm_loads.append(int(m.group(1), 0) if m is not None else None)
+
+    str_cache: dict[int, str | None] = {}
+    assertions: dict[tuple[str, int], set[int]] = {}
+    assertion_sites: dict[tuple[str, int], set[int]] = {}
+    strings: dict[str, set[int]] = {}
+    string_sites: dict[str, set[int]] = {}
+    source_files: set[str] = set()
+    n_insns = len(insns)
+
+    for idx, (va, _) in enumerate(insns):
+        imm = imm_loads[idx]
+        if imm is None:
+            continue
+        if imm in str_cache:
+            raw_str = str_cache[imm]
+        else:
+            raw_str = pe.read_cstring(imm, min_len=4) if pe.in_data_section(imm) else None
+            str_cache[imm] = raw_str
+        if raw_str is None:
+            continue
+
+        fn_va = _containing_fn(va)
+        norm_basic = raw_str.replace("\\", "/").lower()
+        if is_source_path(norm_basic):
+            src_path = norm_source_path(raw_str)
+            source_files.add(src_path)
+            strings.setdefault(src_path, set()).add(fn_va)
+            string_sites.setdefault(src_path, set()).add(va)
+            for delta in _ASSERT_WINDOW_DELTAS:
+                nbr = idx + delta
+                if 0 <= nbr < n_insns:
+                    # Do not pair a line immediate across a function boundary.
+                    if _containing_fn(insns[nbr][0]) != fn_va:
+                        continue
+                    line_val = imm_loads[nbr]
+                    if line_val is not None and 1 <= line_val <= 50000:
+                        key = (src_path, line_val)
+                        assertions.setdefault(key, set()).add(fn_va)
+                        assertion_sites.setdefault(key, set()).add(va)
+                        break
+        else:
+            strings.setdefault(norm_basic, set()).add(fn_va)
+            string_sites.setdefault(norm_basic, set()).add(va)
+
+    return {
+        "funcStarts": starts,
+        "assertions": {k: sorted(v) for k, v in sorted(assertions.items())},
+        "strings": {k: sorted(v) for k, v in sorted(strings.items())},
+        "assertionSites": {k: sorted(v) for k, v in sorted(assertion_sites.items())},
+        "stringSites": {k: sorted(v) for k, v in sorted(string_sites.items())},
+        "sourceFiles": sorted(source_files),
     }

@@ -318,7 +318,8 @@ describe('[#2109] Gate 2 Challenger — Long-Tail Rulesets & Secondary-Entity Re
             expect(dec96.item.version, `4-arg 96 ver: ${tag}`).toBe(wFmt)
           } else {
             const pkt9d = encodeD2gsItemPacket(
-              { ...item, opcode: 0x9d, ownerType: 'player', ownerId: 1 },
+              // 0x04 is 0x9C-only; 0x06 is a valid 0x9D owned-item action (D2Client.dll 0x6fb5e870).
+              { ...item, opcode: 0x9d, action: 0x06, ownerType: 'player', ownerId: 1 },
               tables,
             )
             const dec9d = decodeD2gsItemPacket(pkt9d, tables)

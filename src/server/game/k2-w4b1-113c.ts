@@ -267,23 +267,19 @@ function invokeMonsterStartMode113c(
   pTarget: number,
   nSpeedByte: number,
 ): number {
-  const pPath = pUnit !== 0 ? m.u32((pUnit + 0x2c) >>> 0) >>> 0 : 0
-  if (pPath === 0) {
-    if (pUnit !== 0) {
-      m.setU32((pUnit + 0x10) >>> 0, nMode >>> 0)
-    }
-    return 1
-  }
-  return MONSTER_StartMode113c(
-    m,
-    pGame >>> 0,
-    pUnit >>> 0,
-    nMode | 0,
-    pTarget >>> 0,
-    0,
-    0,
-    nSpeedByte & 0xff,
-  ) | 0
+  return (
+    MONSTER_StartMode113c(
+      m,
+      pGame >>> 0,
+      pUnit >>> 0,
+      nMode | 0,
+      pTarget >>> 0,
+      0,
+      0,
+      nSpeedByte & 0xff,
+      1,
+    ) | 0
+  )
 }
 
 function invokeAiStall113c(
@@ -306,17 +302,20 @@ function invokeAiApproachTarget113c(
   nStepNum: number,
   nFlags: number,
 ): number {
-  return AI_ApproachTarget113c(
-    m,
-    pGame >>> 0,
-    pUnit >>> 0,
-    pTarget >>> 0,
-    nMode | 0,
-    targetX | 0,
-    targetY | 0,
-    nStepNum | 0,
-    nFlags | 0,
-  ) | 0
+  return (
+    AI_ApproachTarget113c(
+      m,
+      pGame >>> 0,
+      pUnit >>> 0,
+      pTarget >>> 0,
+      nMode | 0,
+      targetX | 0,
+      targetY | 0,
+      nStepNum | 0,
+      nFlags | 0,
+      { useModeChangeStrc: true },
+    ) | 0
+  )
 }
 
 /**

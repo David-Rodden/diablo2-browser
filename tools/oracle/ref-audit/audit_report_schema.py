@@ -48,6 +48,17 @@ SEVERITY_RANK = {"P0": 0, "P1": 1, "P2": 2, "info": 3}
 VALID_DLLS = frozenset(
     {"D2Game.dll", "D2Common.dll", "D2Client.dll", "D2Net.dll"}
 )
+PHASE2_VALID_DLLS = VALID_DLLS | frozenset(
+    {
+        "D2Win.dll",
+        "D2sound.dll",
+        "D2Sound.dll",
+        "D2CMP.dll",
+        "D2gfx.dll",
+        "D2Lang.dll",
+    }
+)
+PHASE2_DLL_CANON = {"D2Sound.dll": "D2sound.dll"}
 VALID_RUNTIME_VERIFICATIONS = frozenset(
     {
         "wine_trace_repro",
@@ -66,12 +77,22 @@ VALID_DISPOSITIONS = frozenset(
         "no_action",
     }
 )
+PHASE2_VALID_DISPOSITIONS = VALID_DISPOSITIONS | frozenset({"fixed_in_phase2"})
+FIXED_DISPOSITIONS = frozenset({"fixed_in_pilot", "fixed_in_phase2"})
 
 CANON_MODULE_CASE = {
     "d2game": "D2Game",
     "d2common": "D2Common",
     "d2client": "D2Client",
     "d2net": "D2Net",
+}
+PHASE2_CANON_MODULE_CASE = {
+    **CANON_MODULE_CASE,
+    "d2win": "D2Win",
+    "d2sound": "D2Sound",
+    "d2cmp": "D2CMP",
+    "d2gfx": "D2gfx",
+    "d2lang": "D2Lang",
 }
 
 METRIC_ORDER = (
@@ -87,6 +108,7 @@ SERVER_MOD_TARGET_RE = re.compile(
 )
 SERVER_BARE_TARGET_RE = re.compile(r"^0x([0-9A-Fa-f]{6,8})$")
 CLIENT_TARGET_RE = re.compile(r"^S2C:0x([0-9A-Fa-f]{1,2})$")
+CLIENT_PHASE2_TARGET_RE = re.compile(r"^([A-Za-z0-9_]+):0x([0-9A-Fa-f]{6,8})$")
 EVIDENCE_VA_RE = re.compile(r"^0x[0-9A-Fa-f]{6,8}$")
 SECONDARY_TAG_RE = re.compile(r"^[a-z0-9_]+$")
 
@@ -161,11 +183,12 @@ def parse_int_val(raw: Any) -> int:
     raise ValueError(f"cannot parse integer from {raw!r}")
 
 
-def norm_target(track: str, raw: Any) -> str:
-    """Normalize a finding target according to the track-specific contract."""
+def norm_target(track: str, raw: Any, *, mode: str = "pilot") -> str:
+    """Normalize a finding target according to the track- and mode-specific contract."""
     if not isinstance(raw, str):
         raise ValueError(f"invalid {track} target (not a string): {raw!r}")
     s = raw.strip()
+    mod_case = PHASE2_CANON_MODULE_CASE if mode == "phase2" else CANON_MODULE_CASE
     if track == "server":
         if ":" in s:
             m = SERVER_MOD_TARGET_RE.match(s)
@@ -175,7 +198,7 @@ def norm_target(track: str, raw: Any) -> str:
             val = int(hex_part, 16)
             if mod.lower() == "d2game":
                 return f"0x{val:08X}"
-            canon_mod = CANON_MODULE_CASE.get(mod.lower(), mod)
+            canon_mod = mod_case.get(mod.lower(), mod)
             return f"{canon_mod}:0x{val:08X}"
         m = SERVER_BARE_TARGET_RE.match(s)
         if not m:
@@ -183,10 +206,123 @@ def norm_target(track: str, raw: Any) -> str:
         return f"0x{int(m.group(1), 16):08X}"
     if track == "client":
         m = CLIENT_TARGET_RE.match(s)
-        if not m:
-            raise ValueError(f"invalid client target: {raw!r}")
-        return f"S2C:0x{int(m.group(1), 16):02X}"
+        if m:
+            return f"S2C:0x{int(m.group(1), 16):02X}"
+        if mode == "phase2":
+            m2 = CLIENT_PHASE2_TARGET_RE.match(s)
+            if m2:
+                mod_raw, hex_part = m2.group(1), m2.group(2)
+                mod_l = mod_raw.lower()
+                if mod_l not in PHASE2_CANON_MODULE_CASE:
+                    raise ValueError(
+                        f"invalid phase2 client target module {mod_raw!r} in {raw!r} "
+                        f"(expected one of {sorted(PHASE2_CANON_MODULE_CASE.values())})"
+                    )
+                return f"{PHASE2_CANON_MODULE_CASE[mod_l]}:0x{int(hex_part, 16):08X}"
+        raise ValueError(f"invalid client target: {raw!r}")
     raise ValueError(f"unknown track: {track!r}")
+
+
+def load_expected_targets(
+    path: Path,
+    track: str,
+    mode: str,
+    label: str,
+    errors: list[str],
+    stage_filter: int | None = None,
+) -> set[str]:
+    """Load & normalize frozen expected target IDs from a flat list or manifest dict.
+
+    Accepts:
+      - list of strings: ["D2Game:0x6FC49BA0", ...]
+      - list of objects: [{"target": "..."}] or [{"module": "...", "va": "0x..."}]
+      - dict with "targets" or "entries" list, or "stages" (list/dict of stage dicts)
+    Enforces non-empty and zero duplicate normalized targets.
+    """
+    raw = load_json_file(path, label, errors)
+    if raw is None:
+        return set()
+
+    items: list[Any] = []
+    if isinstance(raw, list):
+        items = raw
+    elif isinstance(raw, dict):
+        if isinstance(raw.get("targets"), list):
+            items = raw["targets"]
+        elif isinstance(raw.get("entries"), list):
+            items = raw["entries"]
+        elif isinstance(raw.get("stages"), (list, dict)):
+            if isinstance(raw["stages"], dict) and stage_filter is not None:
+                key_hit = raw["stages"].get(f"stage{stage_filter}") or raw["stages"].get(
+                    str(stage_filter)
+                )
+                stage_objs = [key_hit] if isinstance(key_hit, dict) else list(raw["stages"].values())
+            else:
+                stage_objs = (
+                    raw["stages"]
+                    if isinstance(raw["stages"], list)
+                    else list(raw["stages"].values())
+                )
+            for so in stage_objs:
+                if not isinstance(so, dict):
+                    continue
+                if stage_filter is not None and so.get("stage") is not None:
+                    try:
+                        if int(so["stage"]) != stage_filter:
+                            continue
+                    except (TypeError, ValueError):
+                        pass
+                if isinstance(so.get("targets"), list):
+                    items.extend(so["targets"])
+                elif isinstance(so.get("entries"), list):
+                    items.extend(so["entries"])
+        else:
+            errors.append(
+                f"{label}: expected JSON list or object with 'targets'/'entries'/'stages'"
+            )
+            return set()
+    else:
+        errors.append(f"{label}: expected JSON list or object")
+        return set()
+
+    expected: set[str] = set()
+    dups: list[str] = []
+    for i, entry in enumerate(items):
+        if isinstance(entry, str):
+            raw_t: Any = entry
+        elif isinstance(entry, dict):
+            if stage_filter is not None and entry.get("stage") is not None:
+                try:
+                    if int(entry["stage"]) != stage_filter:
+                        continue
+                except (TypeError, ValueError):
+                    pass
+            if "target" in entry:
+                raw_t = entry["target"]
+            elif "va" in entry:
+                mod = entry.get("module")
+                raw_t = f"{mod}:{entry['va']}" if mod else entry["va"]
+            else:
+                errors.append(f"{label}[{i}]: missing 'target' or 'va'")
+                continue
+        else:
+            errors.append(f"{label}[{i}]: entry must be string or object")
+            continue
+        try:
+            nt = norm_target(track, raw_t, mode=mode)
+        except ValueError as exc:
+            errors.append(f"{label}[{i}]: {exc}")
+            continue
+        if nt in expected:
+            dups.append(nt)
+        else:
+            expected.add(nt)
+
+    if dups:
+        errors.append(format_missing(f"{label}: duplicate normalized targets", sorted(set(dups))))
+    if not expected:
+        errors.append(f"{label}: contains 0 expected targets")
+    return expected
 
 
 def slugify(text: str) -> str:
@@ -350,7 +486,13 @@ def validate_finding(
     expected_track: str,
     seen_ids: dict[str, str],
     errors: list[str],
+    *,
+    mode: str = "pilot",
 ) -> dict[str, Any] | None:
+    allowed_dlls = PHASE2_VALID_DLLS if mode == "phase2" else VALID_DLLS
+    allowed_disps = (
+        PHASE2_VALID_DISPOSITIONS if mode == "phase2" else VALID_DISPOSITIONS
+    )
     loc = f"{expected_track}.findings[{idx}]"
     if not isinstance(item, dict):
         errors.append(f"{loc}: finding must be an object")
@@ -380,7 +522,7 @@ def validate_finding(
 
     ntarget: str | None = None
     try:
-        ntarget = norm_target(expected_track, item.get("target"))
+        ntarget = norm_target(expected_track, item.get("target"), mode=mode)
     except ValueError as exc:
         errors.append(f"{tag}: {exc}")
 
@@ -419,6 +561,7 @@ def validate_finding(
         errors.append(f"{tag}: 'summary' must be a non-empty string")
 
     evidence = item.get("dll113cEvidence")
+    norm_evidence: dict[str, Any] | None = None
     if verdict in PROOF_REQUIRED_VERDICTS:
         if not isinstance(evidence, dict):
             errors.append(
@@ -426,10 +569,14 @@ def validate_finding(
             )
         else:
             dll = evidence.get("dll")
-            if dll not in VALID_DLLS:
+            if dll not in allowed_dlls:
                 errors.append(
-                    f"{tag}: dll113cEvidence.dll={dll!r} must be one of {sorted(VALID_DLLS)}"
+                    f"{tag}: dll113cEvidence.dll={dll!r} must be one of {sorted(allowed_dlls)}"
                 )
+            else:
+                norm_evidence = dict(evidence)
+                if mode == "phase2" and isinstance(dll, str) and dll in PHASE2_DLL_CANON:
+                    norm_evidence["dll"] = PHASE2_DLL_CANON[dll]
             eva = evidence.get("va")
             if not isinstance(eva, str) or not EVIDENCE_VA_RE.match(eva.strip()):
                 errors.append(
@@ -448,10 +595,14 @@ def validate_finding(
             )
         else:
             dll = evidence.get("dll")
-            if dll not in VALID_DLLS:
+            if dll not in allowed_dlls:
                 errors.append(
-                    f"{tag}: dll113cEvidence.dll={dll!r} must be one of {sorted(VALID_DLLS)}"
+                    f"{tag}: dll113cEvidence.dll={dll!r} must be one of {sorted(allowed_dlls)}"
                 )
+            else:
+                norm_evidence = dict(evidence)
+                if mode == "phase2" and isinstance(dll, str) and dll in PHASE2_DLL_CANON:
+                    norm_evidence["dll"] = PHASE2_DLL_CANON[dll]
             eva = evidence.get("va")
             if not isinstance(eva, str) or not EVIDENCE_VA_RE.match(eva.strip()):
                 errors.append(
@@ -472,19 +623,26 @@ def validate_finding(
         errors.append(f"{tag}: 't3TriggerHint' must be a string or null")
 
     disp = item.get("disposition")
-    if disp not in VALID_DISPOSITIONS:
+    if disp not in allowed_disps:
         errors.append(f"{tag}: invalid 'disposition' {disp!r}")
 
     gitea_issue = item.get("giteaIssue")
-    if disp == "gitea_issue_created":
+    if disp in ("gitea_issue_created", "fixed_in_phase2"):
         if not is_pos_int(gitea_issue):
             errors.append(
-                f"{tag}: disposition 'gitea_issue_created' requires positive integer 'giteaIssue' (got {gitea_issue!r})"
+                f"{tag}: disposition {disp!r} requires positive integer 'giteaIssue' (got {gitea_issue!r})"
             )
     elif gitea_issue is not None and not is_pos_int(gitea_issue):
         errors.append(
             f"{tag}: 'giteaIssue' must be a positive integer or null (got {gitea_issue!r})"
         )
+
+    if disp == "fixed_in_phase2":
+        fc_raw = item.get("fixedCommit")
+        if not isinstance(fc_raw, str) or not fc_raw.strip():
+            errors.append(
+                f"{tag}: disposition 'fixed_in_phase2' requires non-empty string 'fixedCommit'"
+            )
 
     if verdict in CONFIRMED_VERDICTS:
         if severity not in CONFIRMED_SEVERITIES:
@@ -563,7 +721,7 @@ def validate_finding(
             if isinstance(d2w_files, list)
             else []
         ),
-        "evidence": evidence if isinstance(evidence, dict) else None,
+        "evidence": norm_evidence if norm_evidence is not None else (evidence if isinstance(evidence, dict) else None),
         "runtimeVerification": rtv if isinstance(rtv, str) else "",
         "t3TriggerHint": hint if isinstance(hint, str) else None,
         "disposition": disp if isinstance(disp, str) else "",
@@ -595,7 +753,7 @@ def format_missing(label: str, items: list[str], limit: int = 20) -> str:
     return f"{label} ({len(items)}): {head}{extra}"
 
 
-def infer_client_layer(files: list[str]) -> str:
+def infer_client_layer(files: list[str], *, mode: str = "pilot") -> str:
     for f in files:
         norm = f.replace("\\", "/").lower()
         if "src/netproto" in norm or norm.startswith("netproto/"):
@@ -604,7 +762,18 @@ def infer_client_layer(files: list[str]) -> str:
             return "session"
         if "src/client/world" in norm or "/world/" in norm:
             return "world"
-    return "s2c"
+        if mode == "phase2":
+            if "src/client/ui" in norm or "/hud" in norm:
+                return "ui"
+            if "skill" in norm or "missile" in norm:
+                return "skills"
+            if "audio" in norm or "sound" in norm:
+                return "sound"
+            if "render" in norm or "draw" in norm or "gfx" in norm or "palette" in norm:
+                return "render"
+            if "asset" in norm or "dc6" in norm or "dcc" in norm or "dt1" in norm or "ds1" in norm:
+                return "assets"
+    return "client" if mode == "phase2" else "s2c"
 
 
 def build_server_metadata(
@@ -612,6 +781,9 @@ def build_server_metadata(
     repo_root: Path,
     need_expected: bool,
     errors: list[str],
+    *,
+    mode: str = "pilot",
+    expected_server_override: set[str] | None = None,
 ) -> tuple[
     set[str],
     list[tuple[str, str, dict[str, Any]]],
@@ -626,6 +798,7 @@ def build_server_metadata(
     entry_by_target: dict[str, dict[str, Any]] = {}
     dual_slot_targets: set[str] = set()
     pilot_entries: list[dict[str, Any]] = []
+    has_override = expected_server_override is not None
 
     if match_data is not None:
         if not isinstance(match_data, dict) or not isinstance(
@@ -633,7 +806,7 @@ def build_server_metadata(
         ):
             errors.append("--match: must be an object containing list 'entries'")
             return (
-                core_targets,
+                set(expected_server_override) if has_override else core_targets,
                 callee_entries,
                 entry_by_target,
                 dual_slot_targets,
@@ -649,26 +822,37 @@ def build_server_metadata(
             try:
                 va_int = parse_int_val(raw_va)
                 bare = f"0x{va_int:08X}"
-                canon = norm_target("server", f"{mod}:{bare}")
+                canon = norm_target("server", f"{mod}:{bare}", mode=mode)
             except ValueError as exc:
                 errors.append(f"--match.entries[{i}]: invalid va {raw_va!r}: {exc}")
                 continue
             entry_by_target[canon] = e
             in_pilot = bool(e.get("inPilot"))
             is_callee = bool(e.get("isCalleeOfCanary"))
-            if in_pilot:
-                core_targets.add(canon)
-                pilot_entries.append(e)
-            if is_callee:
-                callee_entries.append((canon, bare, e))
+            if not has_override:
+                if in_pilot:
+                    core_targets.add(canon)
+                    pilot_entries.append(e)
+                if is_callee:
+                    callee_entries.append((canon, bare, e))
             flags = e.get("flags") or []
+            in_dual_scope = (
+                (canon in expected_server_override)
+                if has_override
+                else (in_pilot or is_callee)
+            )
             if (
-                (in_pilot or is_callee)
+                in_dual_scope
                 and isinstance(flags, list)
                 and "dual_slot_requires_check" in flags
             ):
                 dual_slot_targets.add(canon)
-        if not core_targets:
+        if has_override:
+            core_targets = set(expected_server_override)
+            pilot_entries = [
+                entry_by_target[t] for t in sorted(core_targets) if t in entry_by_target
+            ]
+        elif mode == "pilot" and not core_targets:
             errors.append("--match: contains 0 'inPilot' entries")
         return (
             core_targets,
@@ -677,6 +861,26 @@ def build_server_metadata(
             dual_slot_targets,
             pilot_entries,
             True,
+        )
+
+    if has_override:
+        return (
+            set(expected_server_override),
+            callee_entries,
+            entry_by_target,
+            dual_slot_targets,
+            pilot_entries,
+            False,
+        )
+
+    if mode == "phase2":
+        return (
+            core_targets,
+            callee_entries,
+            entry_by_target,
+            dual_slot_targets,
+            pilot_entries,
+            False,
         )
 
     if need_expected:
@@ -1060,6 +1264,10 @@ def build_gitea_drafts(
     excluded_vas: dict[str, list[str]],
     server_by_target: dict[str, list[dict[str, Any]]],
     errors: list[str],
+    *,
+    mode: str = "pilot",
+    stage_tag: str | None = None,
+    emit_comment_2126: bool = False,
 ) -> dict[str, Any]:
     """Assemble deterministic offline gitea-issue-drafts.json (v1.13c evidence only)."""
     p0p1_groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
@@ -1069,7 +1277,7 @@ def build_gitea_drafts(
     for f in all_findings:
         if f["verdict"] not in CONFIRMED_VERDICTS:
             continue
-        if f["disposition"] == "fixed_in_pilot":
+        if f["disposition"] in FIXED_DISPOSITIONS:
             continue
         track = f["track"]
         sev = f["severity"]
@@ -1080,7 +1288,7 @@ def build_gitea_drafts(
                 e = entry_by_target.get(f["dedupTarget"] or "") or {}
                 raw_gk = str(e.get("subsystem") or "general")
             else:
-                raw_gk = infer_client_layer(f["diablo2WebFiles"])
+                raw_gk = infer_client_layer(f["diablo2WebFiles"], mode=mode)
             sk = slugify(raw_gk)
             gkey = (track, sk)
             p0p1_groups[gkey].append(f)
@@ -1089,10 +1297,22 @@ def build_gitea_drafts(
         elif sev == "P2":
             p2_groups[track].append(f)
 
+    active_tracks = {t for (t, _) in p0p1_groups} | set(p2_groups)
+    tag_slug = slugify(stage_tag) if (stage_tag and stage_tag.strip()) else None
+
+    def _dedup_prefix(track: str) -> str:
+        if mode != "phase2":
+            return f"ref-audit:{track}"
+        if tag_slug:
+            if len(active_tracks) > 1:
+                return f"ref-audit:p2:{tag_slug}:{track}"
+            return f"ref-audit:p2:{tag_slug}"
+        return f"ref-audit:p2:{track}"
+
     drafts: list[dict[str, Any]] = []
 
     for (track, sk), grp in sorted(p0p1_groups.items()):
-        dedup_key = f"ref-audit:{track}:p0p1:{sk}"
+        dedup_key = f"{_dedup_prefix(track)}:p0p1:{sk}"
         sev = "P0" if any(f["severity"] == "P0" for f in grp) else "P1"
         targets = sorted(
             {f["dedupTarget"] for f in grp if f["dedupTarget"]}
@@ -1100,11 +1320,19 @@ def build_gitea_drafts(
         finding_ids = sorted(f["id"] for f in grp)
         label_text = p0p1_label[(track, sk)]
         if track == "client":
-            title = (
-                f"[Client][S2C][{sev}] v1.13c 静态审计缺口：{label_text}"
-                f"（{len(targets)} 个槽位）"
-            )
-            labels = ["parity", "1.13c", "client", "s2c"]
+            is_s2c_only = mode == "pilot" or all(t.startswith("S2C:") for t in targets)
+            if is_s2c_only:
+                title = (
+                    f"[Client][S2C][{sev}] v1.13c 静态审计缺口：{label_text}"
+                    f"（{len(targets)} 个槽位）"
+                )
+                labels = ["parity", "1.13c", "client", "s2c"]
+            else:
+                title = (
+                    f"[Client][{sev}] v1.13c 静态审计缺口：{label_text}"
+                    f"（{len(targets)} 个目标）"
+                )
+                labels = ["parity", "1.13c", "client"]
         else:
             title = (
                 f"[Server][{sev}] v1.13c 静态审计缺口：{label_text}"
@@ -1116,6 +1344,8 @@ def build_gitea_drafts(
             f"- **Track**: `{track}` | **Severity**: `{sev}` | "
             f"**Cluster**: `{sk}` | **Targets**: {len(targets)}"
         )
+        if mode == "phase2" and tag_slug:
+            meta += f" | **Stage**: `{tag_slug}`"
         body = _render_draft_body(meta, grp, dedup_key)
         drafts.append(
             {
@@ -1133,20 +1363,30 @@ def build_gitea_drafts(
         )
 
     for track, grp in sorted(p2_groups.items()):
-        dedup_key = f"ref-audit:{track}:p2-rollup"
+        dedup_key = f"{_dedup_prefix(track)}:p2-rollup"
         targets = sorted(
             {f["dedupTarget"] for f in grp if f["dedupTarget"]}
         )
         finding_ids = sorted(f["id"] for f in grp)
         if track == "client":
-            title = (
-                f"[Client][S2C][P2] v1.13c 静态审计 P2 缺口汇总"
-                f"（{len(targets)} 个槽位）"
-            )
-            labels = ["parity", "1.13c", "client", "s2c"]
+            is_s2c_only = mode == "pilot" or all(t.startswith("S2C:") for t in targets)
+            if is_s2c_only:
+                title = (
+                    f"[Client][S2C][P2] v1.13c 静态审计 P2 缺口汇总"
+                    f"（{len(targets)} 个槽位）"
+                )
+                labels = ["parity", "1.13c", "client", "s2c"]
+            else:
+                stage_lbl = f"[{tag_slug}]" if tag_slug else ""
+                title = (
+                    f"[Client]{stage_lbl}[P2] v1.13c 静态审计 P2 缺口汇总"
+                    f"（{len(targets)} 个目标）"
+                )
+                labels = ["parity", "1.13c", "client"]
         else:
+            stage_lbl = f"[{tag_slug}]" if (mode == "phase2" and tag_slug) else ""
             title = (
-                f"[Server][P2] v1.13c 静态审计 P2 缺口汇总"
+                f"[Server]{stage_lbl}[P2] v1.13c 静态审计 P2 缺口汇总"
                 f"（{len(targets)} 个目标）"
             )
             labels = ["parity", "1.13c", "server"]
@@ -1155,6 +1395,8 @@ def build_gitea_drafts(
             f"- **Track**: `{track}` | **Severity**: `P2` | "
             f"**Kind**: `p2_rollup` | **Targets**: {len(targets)}"
         )
+        if mode == "phase2" and tag_slug:
+            meta += f" | **Stage**: `{tag_slug}`"
         body = _render_draft_body(meta, grp, dedup_key)
         drafts.append(
             {
@@ -1180,7 +1422,8 @@ def build_gitea_drafts(
     )
 
     comment2126: dict[str, Any] | None = None
-    if has_server:
+    should_emit_2126 = has_server if mode == "pilot" else (has_server and emit_comment_2126)
+    if should_emit_2126:
         covered_vas: list[str] = []
         ordered_active = sorted(
             active_sp_targets,
@@ -1520,6 +1763,199 @@ def build_roi_report_md(
     return "\n".join(lines) + "\n"
 
 
+def build_phase2_report_md(
+    *,
+    stage_tag: str | None,
+    elapsed: str,
+    has_server: bool,
+    has_client: bool,
+    expected_server: set[str],
+    expected_client: set[str],
+    server_findings: list[dict[str, Any]],
+    client_findings: list[dict[str, Any]],
+    server_p2_candidates: list[Any],
+    client_p2_candidates: list[Any],
+    gitea_drafts: dict[str, Any],
+) -> tuple[str, dict[str, Any]]:
+    """Build Phase 2 stage reconciliation report & machine-readable summary dict."""
+    all_findings = [*server_findings, *client_findings]
+    by_verdict = dict(sorted(Counter(f["verdict"] for f in all_findings).items()))
+    by_severity = dict(sorted(Counter(f["severity"] for f in all_findings).items()))
+    by_disposition = dict(sorted(Counter(f["disposition"] for f in all_findings).items()))
+
+    confirmed = [f for f in all_findings if f["verdict"] in CONFIRMED_VERDICTS]
+    fixed_p2 = sorted(
+        [f for f in all_findings if f["disposition"] in FIXED_DISPOSITIONS],
+        key=lambda f: (
+            f["track"],
+            SEVERITY_RANK.get(f["severity"], 99),
+            f["dedupTarget"] or "",
+            f["id"],
+        ),
+    )
+    fixed_p2_p0 = sum(
+        1
+        for f in confirmed
+        if f["severity"] == "P0" and f["disposition"] in FIXED_DISPOSITIONS
+    )
+    open_new_p0 = sum(
+        1
+        for f in confirmed
+        if f["severity"] == "P0" and f["disposition"] not in FIXED_DISPOSITIONS
+    )
+
+    tracks_meta: dict[str, dict[str, int]] = {}
+    total_expected = 0
+    total_audited_unique = 0
+    for track, present, exp_set, flist in (
+        ("server", has_server, expected_server, server_findings),
+        ("client", has_client, expected_client, client_findings),
+    ):
+        if not present:
+            continue
+        uniq_t = {f["dedupTarget"] for f in flist if f["dedupTarget"]}
+        t_conf = [f for f in flist if f["verdict"] in CONFIRMED_VERDICTS]
+        t_open_p0 = sum(
+            1 for f in t_conf if f["severity"] == "P0" and f["disposition"] not in FIXED_DISPOSITIONS
+        )
+        t_fixed_p0 = sum(
+            1 for f in t_conf if f["severity"] == "P0" and f["disposition"] in FIXED_DISPOSITIONS
+        )
+        tracks_meta[track] = {
+            "expected": len(exp_set),
+            "audited_unique": len(uniq_t),
+            "findings": len(flist),
+            "confirmed_p0": sum(1 for f in t_conf if f["severity"] == "P0"),
+            "confirmed_p1": sum(1 for f in t_conf if f["severity"] == "P1"),
+            "confirmed_p2": sum(1 for f in t_conf if f["severity"] == "P2"),
+            "fixed_in_phase2_p0": t_fixed_p0,
+            "open_new_p0": t_open_p0,
+        }
+        total_expected += len(exp_set)
+        total_audited_unique += len(uniq_t)
+
+    summary_obj: dict[str, Any] = {
+        "audited_unique": total_audited_unique,
+        "by_disposition": by_disposition,
+        "by_severity": by_severity,
+        "by_verdict": by_verdict,
+        "drafts_count": len(gitea_drafts["drafts"]),
+        "fixed_in_phase2": len(fixed_p2),
+        "fixed_in_phase2_p0": fixed_p2_p0,
+        "mode": "phase2",
+        "open_new_p0": open_new_p0,
+        "stage_tag": stage_tag or None,
+        "total_expected": total_expected,
+        "tracks": tracks_meta,
+    }
+
+    title_tag = f" — `{stage_tag}`" if stage_tag else ""
+    p0_gate = "PASS (`open_new_p0 == 0`)" if open_new_p0 == 0 else f"ACTION REQUIRED (`open_new_p0 == {open_new_p0}`)"
+    lines = [
+        f"# Phase 2 Static Semantic Audit Reconciliation Report{title_tag}",
+        "",
+        f"- **Stage Tag**: `{stage_tag or 'all'}`",
+        f"- **Coverage**: **{total_audited_unique} / {total_expected}** unique targets ({(total_audited_unique / total_expected * 100.0):.2f}%)" if total_expected else f"- **Coverage**: **{total_audited_unique} / 0** unique targets",
+        f"- **New-P0 Gate**: {p0_gate} (fixed P0: {fixed_p2_p0})",
+        f"- **Elapsed Time**: {elapsed}",
+        "",
+        "## Track Reconciliation",
+        "",
+        "| Track | Expected | Audited Unique | Findings | Confirmed P0 | Confirmed P1 | Confirmed P2 | Fixed P0 | Open New P0 |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for track, tm in sorted(tracks_meta.items()):
+        lines.append(
+            f"| `{track}` | {tm['expected']} | {tm['audited_unique']} | {tm['findings']} | "
+            f"{tm['confirmed_p0']} | {tm['confirmed_p1']} | {tm['confirmed_p2']} | "
+            f"{tm['fixed_in_phase2_p0']} | {tm['open_new_p0']} |"
+        )
+    lines.append("")
+    lines.append("## Breakdown")
+    lines.append("")
+    lines.append(
+        "- **By verdict**: "
+        + (", ".join(f"`{k}`={v}" for k, v in by_verdict.items()) or "(none)")
+    )
+    lines.append(
+        "- **By severity**: "
+        + (
+            ", ".join(
+                f"`{k}`={by_severity[k]}"
+                for k in ("P0", "P1", "P2", "info")
+                if by_severity.get(k, 0) > 0
+            )
+            or "(none)"
+        )
+    )
+    lines.append(
+        "- **By disposition**: "
+        + (", ".join(f"`{k}`={v}" for k, v in by_disposition.items()) or "(none)")
+    )
+    lines.append("")
+
+    lines.append(f"## Fixed in Phase 2 ({len(fixed_p2)})")
+    lines.append("")
+    if fixed_p2:
+        lines.append(
+            "| ID | Track | Target | Severity | Issue | Commit | Verification | Summary |"
+        )
+        lines.append("|---|---|---|---|---|---|---|---|")
+        for f in fixed_p2:
+            issue_s = f"#{f['giteaIssue']}" if f["giteaIssue"] is not None else "—"
+            commit_s = f["fixedCommit"] or "—"
+            lines.append(
+                f"| `{md_cell(f['id'])}` | {f['track']} | "
+                f"`{md_cell(f['dedupTarget'] or '')}` | {f['severity']} | "
+                f"{issue_s} | `{md_cell(commit_s)}` | "
+                f"`{md_cell(f['runtimeVerification'])}` | {md_cell(f['summary'])} |"
+            )
+    else:
+        lines.append("- *(none)*")
+    lines.append("")
+
+    draft_list = gitea_drafts["drafts"]
+    lines.append(f"## Offline Gitea Issue Drafts ({len(draft_list)})")
+    lines.append("")
+    if draft_list:
+        for d in draft_list:
+            ex = f" (existing #{d['existingIssue']})" if d["existingIssue"] else ""
+            lines.append(
+                f"- `{d['dedupKey']}` [{d['severity']}, {d['kind']}]: "
+                f"{len(d['targets'])} target(s), {len(d['findingIds'])} finding(s){ex}"
+            )
+    else:
+        lines.append("- *(no open drafts)*")
+    lines.append("")
+
+    recorded_notes: list[str] = []
+    for label, cand_list in (
+        ("server", server_p2_candidates),
+        ("client", client_p2_candidates),
+    ):
+        for c in cand_list:
+            txt = _fmt_phase2_candidate(c)
+            if txt:
+                recorded_notes.append(f"[{label}] {txt}")
+    for f in all_findings:
+        if f["phase2Notes"]:
+            recorded_notes.append(
+                f"[{f['track']} `{f['dedupTarget']}`] {f['phase2Notes']}"
+            )
+    if recorded_notes:
+        lines.append("## Follow-Up Notes")
+        lines.append("")
+        for note in recorded_notes:
+            lines.append(f"- {note}")
+        lines.append("")
+
+    summary_json = json.dumps(
+        summary_obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    lines.append(f"<!-- phase2-summary: {summary_json} -->")
+    return ("\n".join(lines) + "\n", summary_obj)
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     default_repo_root = Path(__file__).resolve().parents[3]
     parser = argparse.ArgumentParser(
@@ -1579,11 +2015,44 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Validate findings and in-memory assembled outputs without writing files",
     )
+    parser.add_argument(
+        "--mode",
+        choices=("pilot", "phase2"),
+        default="pilot",
+        help="Validation mode: 'pilot' (default, strict 4-DLL/S2C contract) or 'phase2' (enables 5 Phase 2 extensions)",
+    )
+    parser.add_argument(
+        "--expected-server-targets",
+        default=None,
+        help="In --mode phase2: JSON list or manifest dict defining exact expected server targets",
+    )
+    parser.add_argument(
+        "--expected-client-targets",
+        default=None,
+        help="In --mode phase2: JSON list or manifest dict defining exact expected client targets",
+    )
+    parser.add_argument(
+        "--stage",
+        type=int,
+        default=None,
+        help="Optional stage number filter when --expected-*-targets points to a multi-stage manifest",
+    )
+    parser.add_argument(
+        "--stage-tag",
+        default=None,
+        help="In --mode phase2: dedupKey & report tag (e.g. 'srv-s1', 'cli-s2')",
+    )
+    parser.add_argument(
+        "--emit-comment-2126",
+        action="store_true",
+        help="In --mode phase2: explicitly re-enable Pilot #2126 comment draft (suppressed by default in phase2)",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    mode: str = args.mode
     errors: list[str] = []
 
     if not args.server_findings and not args.client_findings:
@@ -1592,6 +2061,13 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+
+    if mode == "pilot" and (
+        args.expected_server_targets or args.expected_client_targets
+    ):
+        errors.append(
+            "--expected-server-targets / --expected-client-targets require --mode phase2"
+        )
 
     repo_root = Path(args.repo_root)
     denylist = load_pii_denylist(args.pii_denylist_file, errors)
@@ -1631,7 +2107,7 @@ def main(argv: list[str] | None = None) -> int:
             server_raw, "server", "--server-findings", errors
         )
         for i, item in enumerate(raw_list):
-            vf = validate_finding(item, i, "server", seen_ids, errors)
+            vf = validate_finding(item, i, "server", seen_ids, errors, mode=mode)
             if vf is not None:
                 server_findings.append(vf)
         for loc, text in iter_strings(server_raw, "server_json"):
@@ -1646,7 +2122,7 @@ def main(argv: list[str] | None = None) -> int:
             client_raw, "client", "--client-findings", errors
         )
         for i, item in enumerate(raw_list):
-            vf = validate_finding(item, i, "client", seen_ids, errors)
+            vf = validate_finding(item, i, "client", seen_ids, errors, mode=mode)
             if vf is not None:
                 client_findings.append(vf)
         for loc, text in iter_strings(client_raw, "client_json"):
@@ -1654,6 +2130,37 @@ def main(argv: list[str] | None = None) -> int:
         for loc, text in iter_strings(client_p2, "client.phase2Candidates"):
             scan_patterns_text(
                 text, loc, CLEAN_ROOM_PATTERNS, "Clean-room", errors
+            )
+
+    # Optional Phase 2 frozen expected-target overrides
+    expected_server_override: set[str] | None = None
+    expected_client_override: set[str] | None = None
+    if mode == "phase2":
+        if args.expected_server_targets:
+            expected_server_override = load_expected_targets(
+                Path(args.expected_server_targets),
+                "server",
+                mode,
+                "--expected-server-targets",
+                errors,
+                stage_filter=args.stage,
+            )
+        elif has_server:
+            errors.append(
+                "--mode phase2 with --server-findings requires --expected-server-targets <json>"
+            )
+        if args.expected_client_targets:
+            expected_client_override = load_expected_targets(
+                Path(args.expected_client_targets),
+                "client",
+                mode,
+                "--expected-client-targets",
+                errors,
+                stage_filter=args.stage,
+            )
+        elif has_client and scmd_data is None:
+            errors.append(
+                "--mode phase2 with --client-findings requires --expected-client-targets <json> (or --scmd)"
             )
 
     # Server metadata & coverage
@@ -1664,7 +2171,14 @@ def main(argv: list[str] | None = None) -> int:
         dual_slot_targets,
         pilot_entries,
         has_match,
-    ) = build_server_metadata(match_data, repo_root, has_server, errors)
+    ) = build_server_metadata(
+        match_data,
+        repo_root,
+        has_server,
+        errors,
+        mode=mode,
+        expected_server_override=expected_server_override,
+    )
 
     bare_to_canons: dict[str, set[str]] = defaultdict(set)
     callee_canon_set: set[str] = set()
@@ -1736,7 +2250,9 @@ def main(argv: list[str] | None = None) -> int:
     # Client metadata & coverage
     scmd_entries: list[dict[str, Any]] | None = None
     expected_client: set[str] = set()
-    if scmd_data is not None:
+    if expected_client_override is not None:
+        expected_client = set(expected_client_override)
+    elif scmd_data is not None:
         if not isinstance(scmd_data, dict) or not isinstance(
             scmd_data.get("entries"), list
         ):
@@ -1763,39 +2279,31 @@ def main(argv: list[str] | None = None) -> int:
                 expected_client.add(f"S2C:0x{op:02X}")
             if not expected_client:
                 errors.append("--scmd: contains 0 entries")
-    elif has_client:
+    elif has_client and mode == "pilot":
         expected_client = {f"S2C:0x{op:02X}" for op in range(0xB5)}
 
     if has_client and client_raw is not None and expected_client:
         seen_client_targets = {
             f["normTarget"] for f in client_findings if f["normTarget"]
         }
+        client_lbl = "client" if mode == "phase2" else "client S2C"
         missing_client = sorted(expected_client - seen_client_targets)
         if missing_client:
             errors.append(
-                format_missing("Missing required client S2C targets", missing_client)
+                format_missing(f"Missing required {client_lbl} targets", missing_client)
             )
         unknown_client = sorted(seen_client_targets - expected_client)
         if unknown_client:
             errors.append(
-                format_missing("Unknown client S2C targets", unknown_client)
+                format_missing(f"Unknown {client_lbl} targets", unknown_client)
             )
 
-    # Derive active SP targets, ROI metrics, Gitea drafts & Markdown report
+    # Derive active SP targets, ROI/Phase2 metrics, Gitea drafts & Markdown report
     # ALWAYS assembled in memory — even under --check-only — so all output gates run.
     active_sp_targets, excluded_vas = derive_active_sp_targets(
         core_targets, entry_by_target, server_by_target
     )
     all_findings = [*server_findings, *client_findings]
-    roi_summary, roi_extra = compute_roi(
-        has_server=has_server,
-        has_match=has_match,
-        pilot_entries=pilot_entries,
-        scmd_entries=scmd_entries,
-        all_findings=all_findings,
-        active_sp_targets=active_sp_targets,
-        server_by_target=server_by_target,
-    )
     gitea_drafts = build_gitea_drafts(
         has_server=has_server,
         all_findings=all_findings,
@@ -1804,33 +2312,64 @@ def main(argv: list[str] | None = None) -> int:
         excluded_vas=excluded_vas,
         server_by_target=server_by_target,
         errors=errors,
+        mode=mode,
+        stage_tag=args.stage_tag,
+        emit_comment_2126=bool(args.emit_comment_2126),
     )
     elapsed_str = args.elapsed if isinstance(args.elapsed, str) and args.elapsed.strip() else "n/a"
-    report_md = build_roi_report_md(
-        roi_summary=roi_summary,
-        roi_extra=roi_extra,
-        elapsed=elapsed_str,
-        server_findings=server_findings,
-        client_findings=client_findings,
-        core_targets=core_targets,
-        callee_target_set=callee_canon_set,
-        active_sp_targets=active_sp_targets,
-        excluded_vas=excluded_vas,
-        has_match=has_match,
-        server_p2_candidates=server_p2,
-        client_p2_candidates=client_p2,
-        gitea_drafts=gitea_drafts,
-    )
+    phase2_summary: dict[str, Any] | None = None
+    roi_summary: dict[str, Any] | None = None
+    if mode == "phase2":
+        report_md, phase2_summary = build_phase2_report_md(
+            stage_tag=args.stage_tag,
+            elapsed=elapsed_str,
+            has_server=has_server,
+            has_client=has_client,
+            expected_server=core_targets,
+            expected_client=expected_client,
+            server_findings=server_findings,
+            client_findings=client_findings,
+            server_p2_candidates=server_p2,
+            client_p2_candidates=client_p2,
+            gitea_drafts=gitea_drafts,
+        )
+        report_label = "assembled:phase2-report.md"
+    else:
+        roi_summary, roi_extra = compute_roi(
+            has_server=has_server,
+            has_match=has_match,
+            pilot_entries=pilot_entries,
+            scmd_entries=scmd_entries,
+            all_findings=all_findings,
+            active_sp_targets=active_sp_targets,
+            server_by_target=server_by_target,
+        )
+        report_md = build_roi_report_md(
+            roi_summary=roi_summary,
+            roi_extra=roi_extra,
+            elapsed=elapsed_str,
+            server_findings=server_findings,
+            client_findings=client_findings,
+            core_targets=core_targets,
+            callee_target_set=callee_canon_set,
+            active_sp_targets=active_sp_targets,
+            excluded_vas=excluded_vas,
+            has_match=has_match,
+            server_p2_candidates=server_p2,
+            client_p2_candidates=client_p2,
+            gitea_drafts=gitea_drafts,
+        )
+        report_label = "assembled:pilot-roi-report.md"
     drafts_json_str = (
         json.dumps(gitea_drafts, indent=2, sort_keys=True, ensure_ascii=False)
         + "\n"
     )
 
     # Scan assembled report & Gitea drafts (including under --check-only).
-    scan_pii_text(report_md, "assembled:pilot-roi-report.md", denylist, errors)
+    scan_pii_text(report_md, report_label, denylist, errors)
     scan_patterns_text(
         report_md,
-        "assembled:pilot-roi-report.md",
+        report_label,
         CLEAN_ROOM_PATTERNS,
         "Clean-room",
         errors,
@@ -1879,11 +2418,20 @@ def main(argv: list[str] | None = None) -> int:
             out_i.parent.mkdir(parents=True, exist_ok=True)
             out_i.write_text(drafts_json_str, encoding="utf-8")
 
-    print(
-        f"OK: validated {len(server_findings)} server + {len(client_findings)} client findings; "
-        f"overallVerdict={roi_summary['overallVerdict']}; "
-        f"drafts={len(gitea_drafts['drafts'])}"
-    )
+    if mode == "phase2" and phase2_summary is not None:
+        print(
+            f"OK: validated {len(server_findings)} server + {len(client_findings)} client findings; "
+            f"mode=phase2; coverage={phase2_summary['audited_unique']}/{phase2_summary['total_expected']}; "
+            f"open_new_p0={phase2_summary['open_new_p0']}; "
+            f"drafts={len(gitea_drafts['drafts'])}"
+        )
+    else:
+        assert roi_summary is not None
+        print(
+            f"OK: validated {len(server_findings)} server + {len(client_findings)} client findings; "
+            f"overallVerdict={roi_summary['overallVerdict']}; "
+            f"drafts={len(gitea_drafts['drafts'])}"
+        )
     return 0
 
 

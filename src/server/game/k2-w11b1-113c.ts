@@ -1949,7 +1949,7 @@ export function SKILLS_ReleaseTrappedOrConvertedMonster_6FC70800_113c(
   w32(m, pMonsterUnit + 0xc4, (u32(m, pMonsterUnit + 0xc4) | 0x0402000e) >>> 0)
   MONSTER_ScheduleInitialAiEvent113c(m, pGame, pMonsterUnit)
   SKILLS_SetUsedSkillMemPort113c(m, pMonsterUnit, 0)
-  MONSTER_StartMode113c(m, pGame, pMonsterUnit, 1, 0, 0, 0)
+  MONSTER_StartMode113c(m, pGame, pMonsterUnit, 1, 0, 0, 0, 0x64, 1)
   SKILLS_UnlinkMonsterFromMinionList_6FCBF730_113c(m, pMonsterUnit)
   freeUnitEventNodesByType(m, pGame, pMonsterUnit, 8)
   if (UNITS_GetRightSkill113c(m, pMonsterUnit) !== 0) {

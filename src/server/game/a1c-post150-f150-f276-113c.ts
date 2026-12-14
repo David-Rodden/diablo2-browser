@@ -172,7 +172,10 @@ import {
   ACT3Q7_SendMephistoQuestAlertCallback_6FD05BE0_113c,
   ACT3Q7_SyncPlayerMephistoBitsFromQuest14Callback_6FD03560_113c,
 } from './k2-w5b8-113c.ts'
-import { NET_BroadcastSystemChatMessage_6FCEBE70_113c } from './k2-w6b3-113c.ts'
+import {
+  NET_BroadcastSystemChatMessage_6FCEBE70_113c,
+  SUNIT_CancelPlayerUnitInteraction_6FD00BF0_113c,
+} from './k2-w6b3-113c.ts'
 import { QUESTS_Act2RadamentSetStateAndDebugPrint_6FC55EB0_113c } from './k2-w7b1-113c.ts'
 import {
   ACT1Q4_BroadcastDebugQuestNotice_6FC835B0_113c,
@@ -3948,17 +3951,20 @@ export function SUNIT_DeactivateAndRemoveUnit113c(
   if (dwUnitType >= 6) {
     throw new D2CommonAssertError('SUnit.cpp', 0x3ae)
   }
+  // D2Game:0x6FD00CB4..0x6FD00CF8 jump table:
+  //   type 0 (player): 0x6FD00CC0 -> call 0x6FD00BF0 (cancel NPC/object interact -> 0x6FC68300 + 0x6FCAFAF0), falls through to 0x6FD00CC8
+  //   types 1..3 (monster/object/missile): 0x6FD00CC8 -> D2Common.#10505 (PATH_RemoveUnitCollisionIfHasPath)
   if ((dwUnitType >>> 0) <= 3) {
-    if (hooks?.onDeactivateUnitInteractions !== undefined) {
+    if (dwUnitType === 0) {
+      if (hooks?.onDeactivateUnitInteractions !== undefined) {
+        hooks.onDeactivateUnitInteractions(m, pUnit, pGame)
+      } else {
+        SUNIT_CancelPlayerUnitInteraction_6FD00BF0_113c(m, pUnit, pGame)
+      }
+    } else if (hooks?.onDeactivateUnitInteractions !== undefined) {
       hooks.onDeactivateUnitInteractions(m, pUnit, pGame)
-    } else if (m.u8((pUnit + 0x6c) >>> 0) !== 0) {
-      m.setU32((pUnit + 0x64) >>> 0, 0xffffffff)
-      m.setU32((pUnit + 0x68) >>> 0, 6)
-      m.setU8((pUnit + 0x6c) >>> 0, 0)
     }
-    if (dwUnitType >= 1) {
-      PATH_RemoveUnitCollisionIfHasPath113c(m, pUnit)
-    }
+    PATH_RemoveUnitCollisionIfHasPath113c(m, pUnit)
   }
   if (bKeepInRoom === 0) {
     UNITROOM_RemoveUnitFromRoom113c(m, pUnit)

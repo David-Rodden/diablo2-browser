@@ -9,81 +9,91 @@ import { ByteReader } from '../../core/byte-reader.ts'
 import { wireUnitTypeId } from '../../domain/ids.ts'
 import type { ServerEvent } from '../../domain/server-event.ts'
 import { requirePacketLength, unitLookupMiss } from './packet-length.ts'
+import { toSignedVelocity } from './stats.ts'
+import { MONSTER_CMD_TO_MODE, resolveMonsterCmdMode } from './units.ts'
 
-function resolveMoveMode(rawMoveType: number): 'walk' | 'run' | 'knockback' | 'stop' {
-  // In D2Client.dll 0x6fac9830 (player) & 0x6fb82e68 (monster):
-  // - 0x17 (0x0F/0x67 run) / 0x18 (0x10/0x68 run) / 0x02 = run
-  // - 0x13/0x14 (player KB), 0x0e/0x0f (monster KB), 0x20/0x09 = knockback
-  if (
-    rawMoveType === 0x20 ||
-    rawMoveType === 0x09 ||
-    rawMoveType === 0x0e ||
-    rawMoveType === 0x0f ||
-    rawMoveType === 0x13 ||
-    rawMoveType === 0x14
-  ) {
+/**
+ * Coarse locomotion bucket for a 1.13c unit message command byte (`D2Client.dll 0x6fac9830` player
+ * jump table `0x6fac9d18` and `0x6fb82e68` monster cmd table).
+ * Only `0x17` (run to location) / `0x18` (run to target) are `'run'`; only `0x14` is `'knockback'`
+ * (`0x13` is non-FHR damage, `0x09` is dead, `0x0e`/`0x0f` are monster S2, and `0x02`/`0x06`/`0x12`/`0x16`
+ * are not run commands). The raw wire `moveType` is always preserved alongside this bucket on `0x0F`.
+ */
+export function resolveMoveMode(rawMoveType: number): 'walk' | 'run' | 'knockback' | 'stop' {
+  if (rawMoveType === 0x14) {
     return 'knockback'
   }
-  if (
-    rawMoveType === 0x17 ||
-    rawMoveType === 0x18 ||
-    rawMoveType === 0x02 ||
-    (rawMoveType & 0x02) !== 0
-  ) {
+  if (rawMoveType === 0x17 || rawMoveType === 0x18) {
     return 'run'
+  }
+  if (rawMoveType === 0x07) {
+    return 'stop'
   }
   return 'walk'
 }
 
 /**
- * Map `0x0D PlayerStop` network command code (`pkt[6]`) to 1.13c `PlrMode` (`0..19`).
+ * Map a player network message command code (`pkt[6]`) to 1.13c `PlrMode` (`0..19`), or `undefined`
+ * when the command does not directly invoke `SetAnimMode` (0x6fada6c0).
  *
- * Verified against `D2Game.dll 0x6fd22ce0` (`stru_6FD30708`) and `D2Client.dll 0x6fac9830`
- * (jump table `0x6fac9d18` / index table `0x6fac9d58`):
- * - `0x00`: Walk to Target Unit (`d3 = 0x00` for `PLRMODE_WALK` / `PLRMODE_TOWNWALK`); on `0x0D`
- *   stop (`0x6fac9963 -> 0x6fac98fa`), transitions to Neutral (`5` TN in town, `1` NU outside).
- * - `0x01`: Walk to Location (`d2 = 0x01`), stops into Neutral (`5` / `1`).
- * - `0x07`: Neutral / TownNeutral (`5` / `1`, `0x6fac9c39`).
- * - `0x08`: `PLRMODE_DEATH` (`0`, DT, `0x6fac9b8d`) — the ONLY command code that enters mode `0`.
- * - `0x09`: `PLRMODE_DEAD` (`17`, DD, `0x6fac9c1b`) — the ONLY command code that enters mode `17`.
- * - `0x06`: `PLRMODE_GETHIT` (`4`, GH, `0x6fac99d1`).
- * - `0x12`: `PLRMODE_BLOCK` (`9`, BL, `0x6fac9b5c`).
- * - `0x13` / `0x14`: `PLRMODE_KNOCKBACK` (`19`, KB, `0x6fac9a0d` / `0x6fac9b0d`).
- * - `0x15`..`0x18`: Cast / Run stop fallbacks (`0x6fac98fa` -> Neutral `5` / `1`).
- * - `0x19`: `PLRMODE_SKILL1` (`13`, S1, `0x6fac9cc6`).
+ * Verified against `D2Client.dll 0x6fac9830` (jump table `0x6fac9d18` / index table `0x6fac9d58`;
+ * `0x6fac98ab..0x6fac98bc` sets `edi = inTown ? 5 : 1` (TN/NU) and `ebp = inTown ? 6 : 2` (TW/WL)):
+ * - `0x00`: Walk to target unit (`0x6fac9963` -> `0x6fada070` -> `SetAnimMode(ebp = 6/2)`; L3 falls back to `5/1` if target unit missing).
+ * - `0x01`: Walk to location (`0x6fac9939` -> `0x6fada040` -> `SetAnimMode(ebp = 6/2)`; L3 falls back to `5/1` if already at coord).
+ * - `0x02`: Interact/special (`0x6fac9caa` -> `0x6fadac10`; no direct mode override -> `undefined`).
+ * - `0x06`: `PLRMODE_GETHIT` (`4`, GH, `0x6fac99d1`, drift flag 1).
+ * - `0x07`: `PLRMODE_NEUTRAL` / `PLRMODE_TNEUTRAL` (`5`/`1`, `0x6fac9c39`).
+ * - `0x08`: `PLRMODE_DEATH` (`0`, DT, `0x6fac9b8d`, drift flag 0).
+ * - `0x09`: `PLRMODE_DEAD` (`17`, DD, `0x6fac9c1b`).
+ * - `0x12`: `PLRMODE_BLOCK` (`9`, BL, `0x6fac9b26`, drift flag 1).
+ * - `0x13`: Non-FHR damage notification (`0x6fac984f` skips cancel, `0x6fac9a0d..0x6fac9ad1` attaches
+ *   elemental hit overlay + sound + drift flag 1 without calling `0x6fada6c0` -> `undefined`).
+ * - `0x14`: `PLRMODE_KNOCKBACK` (`19`, KB, `0x6fac9ad4` — the ONLY command entering mode 19).
+ * - `0x15` / `0x16`: Skill-on-location / skill-on-target (`0x6fac990f` / `0x6fac98dc` -> `undefined`).
+ * - `0x17` / `0x18`: `PLRMODE_RUN` (`3`, RN, `0x6fac9973` / `0x6fac99a2`).
+ * - `0x19`: `PLRMODE_SKILL1` (`13`, S1, `0x6fac9cc6`, drift flag 0).
+ * - All other codes (`0x03..0x05`, `0x0a..0x11`, `> 0x19`): invalid/fatal (`0x6fac9cf8` -> `undefined`).
  */
-export function map0x0DCodeToPlrMode(rawCode: number, inTown = false): number {
-  const neutralMode = inTown ? 5 : 1
+export function map0x0DCodeToPlrMode(rawCode: number, inTown = false): number | undefined {
   switch (rawCode) {
     case 0x00:
     case 0x01:
-    case 0x02:
+      return inTown ? 6 : 2 // TW / WL (0x6fac9963 / 0x6fac9939 -> SetAnimMode(ebp))
     case 0x07:
-    case 0x15:
-    case 0x16:
-    case 0x17:
-    case 0x18:
-      return neutralMode
+      return inTown ? 5 : 1 // TN / NU (0x6fac9c39 -> SetAnimMode(edi))
+    case 0x06:
+      return 4 // GH (Get Hit)
     case 0x08:
       return 0 // DT (Death)
     case 0x09:
       return 17 // DD (Dead)
-    case 0x06:
-      return 4 // GH (Get Hit)
     case 0x12:
       return 9 // BL (Block)
     case 0x13:
+      return undefined // Non-FHR hit: 0x6fac9a0d never calls SetAnimMode (0x6fada6c0)
     case 0x14:
       return 19 // KB (Knockback)
+    case 0x17:
+    case 0x18:
+      return 3 // RN (Run)
     case 0x19:
       return 13 // S1 (Skill 1)
+    case 0x02:
+    case 0x15:
+    case 0x16:
     default:
-      return neutralMode
+      return undefined
   }
 }
 
-/** 0x0D PlayerStop (13B, D2Client.dll 0x6fb5f590, D2MOO PlrMsg.cpp:85-107 stru_6FD30708) */
+/**
+ * 0x0D PlayerStop (13B, D2Client.dll 0x6fb5f590):
+ * passes `cmd = u8@6` and `msg = {u16@7, u16@9, u8@11}` to `0x6fada750` (unit-type dispatch),
+ * then for `unitType === 0` writes `u8@12` to party roster HP (`0x6fb5f5c4..0x6fb5f5da`).
+ * Always preserves `rawCmd` and only applies player mode mapping when `unitType === 0`.
+ */
 export function decode0x0DPlayerStop(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x0D PlayerStop', 13)
   const r = new ByteReader(pkt)
   r.u8() // 0x0D
   const unitTypeRaw = r.u8()
@@ -95,20 +105,33 @@ export function decode0x0DPlayerStop(pkt: Uint8Array): ServerEvent {
   const y = r.u16LE()
   const hitClass = r.u8()
   const lifePct = r.u8()
-  const mode = map0x0DCodeToPlrMode(rawCode)
+  let mode: number | undefined
+  if (unitType === 0) {
+    mode = map0x0DCodeToPlrMode(rawCode)
+  } else if (unitType === 1 && rawCode < MONSTER_CMD_TO_MODE.length) {
+    const monMode = resolveMonsterCmdMode(rawCode)
+    if (monMode !== 16) mode = monMode
+  }
   return {
     type: 'UnitMode',
+    source: 0x0d,
     unitType,
     id,
-    mode,
+    rawCmd: rawCode,
+    ...(mode !== undefined ? { mode } : {}),
     at: { x, y },
     ...(hitClass > 0 ? { hitClass } : {}),
     lifePct,
   }
 }
 
-/** 0x0F PlayerMove (16B, D2Client.dll 0x6fb5f510) */
+/**
+ * 0x0F PlayerMove (16B, D2Client.dll 0x6fb5f510):
+ * builds `msg = {u16@7 (targetX), u16@9 (targetY), u8@11 (hitClass)}`, runs drift check
+ * `0x6fada1b0(unit, u16@12, u16@14, 0, 0, 0)`, then dispatches `0x6fada750(u8@6, unit, msg, 1)`.
+ */
 export function decode0x0FPlayerMove(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x0F PlayerMove', 16)
   const r = new ByteReader(pkt)
   r.u8() // 0x0F
   const unitTypeRaw = r.u8()
@@ -118,14 +141,17 @@ export function decode0x0FPlayerMove(pkt: Uint8Array): ServerEvent {
   const moveType = r.u8()
   const targetX = r.u16LE()
   const targetY = r.u16LE()
-  r.u8() // 0
+  const hitClass = r.u8() // D2Client.dll 0x6fb5f51b: msg[2] = u8@11 (nHitClass)
   const currentX = r.u16LE()
   const currentY = r.u16LE()
   return {
     type: 'UnitMove',
+    source: 0x0f,
     unitType,
     id,
     mode: resolveMoveMode(moveType),
+    moveType,
+    hitClass,
     from: { x: currentX, y: currentY },
     to: { x: targetX, y: targetY },
   }
@@ -157,8 +183,9 @@ export function decode0x10PlayerMoveToTarget(pkt: Uint8Array): ServerEvent {
   }
 }
 
-/** 0x15 ReassignPlayer (11B, D2Client.dll 0x6fb5f640) */
+/** 0x15 ReassignPlayer (11B, D2Client.dll 0x6fb5f640 -> 0x6fb57e20) */
 export function decode0x15ReassignPlayer(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x15 ReassignPlayer', 11)
   const r = new ByteReader(pkt)
   r.u8() // 0x15
   const unitTypeRaw = r.u8()
@@ -272,15 +299,19 @@ export function decode0x6DNpcStop(pkt: Uint8Array): ServerEvent {
   }
 }
 
-/** 0x96 WalkVerify (9B, D2Client.dll 0x6fb5d950 -> 0x6fb5c140) */
+/**
+ * 0x96 WalkVerify (9B, 71 bits: 8/15/16/16/8/8; D2Client.dll 0x6fb5d950 -> 0x6fb5c140).
+ * Velocity offsets use `cmp reg, 0x80; jle; sub reg, 0x100` (`0x6fb5d984..0x6fb5d9a1`), so `0x80` is `+128`.
+ */
 export function decode0x96WalkVerify(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x96 WalkVerify', 9)
   const br = new BitReader(pkt)
   br.readBits(8) // 0x96
   const stamina = br.readBits(15)
   const x = br.readBits(16)
   const y = br.readBits(16)
-  const vx = br.readSignedBits(8)
-  const vy = br.readSignedBits(8)
+  const vx = toSignedVelocity(br.readBits(8))
+  const vy = toSignedVelocity(br.readBits(8))
   return {
     type: 'WalkVerify',
     stamina,

@@ -1084,7 +1084,18 @@ function AI_ApproachTarget113c(
       m.setU32((sp + 0x0c) >>> 0, nX >>> 0)
       m.setU32((sp + 0x10) >>> 0, nY >>> 0)
     }
-    const res = MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, mode, pTarget >>> 0, nX | 0, nY | 0) | 0
+    const res =
+      MONSTER_StartMode113c(
+        m,
+        pGame >>> 0,
+        pUnit >>> 0,
+        mode,
+        pTarget >>> 0,
+        nX | 0,
+        nY | 0,
+        m.u8((sp + 0x15) >>> 0),
+        1,
+      ) | 0
     if (res !== 0) {
       return res
     }
@@ -1113,6 +1124,8 @@ function AI_ApproachTarget113c(
   }
 }
 
+// Delegates directly to canonical D2Game:0x6FCBD230 (STATE_uninterruptable check, nSpecAi >= 0x12
+// guard, altThinkFn preservation, single command flush, and pfnInit/pfnThink initialization).
 function initMonsterSpecialAiThink6FCBD230(
   m: D2KernMemory113c,
   pGame: number,
@@ -1120,25 +1133,7 @@ function initMonsterSpecialAiThink6FCBD230(
   pAiGeneral: number,
   nSpecAi: number,
 ): void {
-  if (STATES_CheckState113c(m, pMonster >>> 0, 0x36) !== 0) {
-    FOG_Assertion113c(m, 0x1a6, 0x6fd19ff9)
-  }
-  if (pGame === 0 || pMonster === 0 || pAiGeneral === 0 || (nSpecAi | 0) >= 0x12) {
-    return
-  }
-  if ((m.u32(pMonster >>> 0) | 0) !== 1) {
-    return
-  }
-  const pDataTablesPtr = m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C) >>> 0
-  const pDataTables = pDataTablesPtr !== 0 ? m.u32(pDataTablesPtr) >>> 0 : 0
-  const nMonStatsCount = pDataTables !== 0 ? m.u32((pDataTables + 0xa80) >>> 0) | 0 : 0
-  const monClassId = m.u32((pMonster + 0x04) >>> 0) | 0
-  const effSpecAi = nMonStatsCount > 0 && monClassId >= nMonStatsCount ? 1 : nSpecAi | 0
-  m.setU32((pAiGeneral + 0x14) >>> 0, 0)
-  m.setU32((pAiGeneral + 0x18) >>> 0, 0)
-  m.setU32((pAiGeneral + 0x1c) >>> 0, 0)
-  m.setU32(pAiGeneral >>> 0, effSpecAi >>> 0)
-  AI_InitMonsterAiThinkFn113c(m, pMonster >>> 0)
+  AI_InitMonsterAiThinkFn113c(m, pMonster >>> 0, pGame >>> 0, pAiGeneral >>> 0, nSpecAi | 0)
 }
 
 function findItemDropPosition6FC2E930(

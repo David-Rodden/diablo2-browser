@@ -8,7 +8,7 @@ import { wireUnitTypeId, type ItemDataTables } from '../../domain/ids.ts'
 import type { ServerEvent } from '../../domain/server-event.ts'
 import { decodeD2gsItemPacket } from '../items/item-bitstream.ts'
 import { resolveItemContainer } from '../items/item-types.ts'
-import { unitLookupMiss } from './packet-length.ts'
+import { requirePacketLength, unitLookupMiss } from './packet-length.ts'
 
 /** 0x9C ItemActionWorld & 0x9D ItemActionOwned */
 export function decode0x9C0x9DItemAction(pkt: Uint8Array, tables: ItemDataTables): ServerEvent {
@@ -28,21 +28,23 @@ export function decode0x9C0x9DItemAction(pkt: Uint8Array, tables: ItemDataTables
   }
 }
 
-/** 0x3F UseStackableItem (8B, D2Client.dll 0x6fb5f910) */
-export function decode0x3FUseStackableItem(pkt: Uint8Array): ServerEvent {
+/**
+ * 0x3F AssignCursorItem (8B, D2Client.dll 0x6fb5f910 -> 0x6fb36a40):
+ * `[0x3F, u8 icon, u32LE itemId, u16LE skillId]`.
+ */
+export function decode0x3FAssignCursorItem(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x3F AssignCursorItem', 8)
   const r = new ByteReader(pkt)
   r.u8() // 0x3F
-  const cursorAction = r.u8()
+  const icon = r.u8()
   const itemId = r.u32LE()
   const skillId = r.u16LE()
   return {
-    type: 'ActiveSkill',
-    unitId: cursorAction,
-    hand: 'right',
-    skill: skillId,
+    type: 'CursorItemAssign',
+    icon,
     itemId,
-    isUseStackableItem: true,
-  } as ServerEvent
+    skillId,
+  }
 }
 
 /** 0x42 ClearCursor (6B, D2Client.dll 0x6fb5db70 -> 0x6fb32f50) */

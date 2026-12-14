@@ -2,13 +2,13 @@
   "schema": "d2w-k6-scenario-unreached-v1",
   "manifestD2GameTotal": 3331,
   "manifestD2CommonTotal": 1479,
-  "d2GameScenarioExecuted": 2769,
-  "d2GameUncoveredRegistered": 562,
+  "d2GameScenarioExecuted": 2772,
+  "d2GameUncoveredRegistered": 559,
   "d2CommonScenarioExecuted": 1370,
   "d2CommonUncoveredRegistered": 109,
-  "totalUnreachedRegistered": 671,
+  "totalUnreachedRegistered": 668,
   "structuralCount": 245,
-  "spReachableCount": 426,
+  "spReachableCount": 423,
   "entries": [
     {
       "module": "D2Game",
@@ -471,17 +471,6 @@
       "structural": false,
       "reason": "D2Game 0x6FC381A0 (446B, 154 x86 insns): Dispatch handler at D2Game_HirelingAndPetAiTable[14] (0x6FD2E668; gpHirelingAndPetAiFunctionTable special/pet/hireling AI dispatch table (AI_LookupDispatchTableRow, stride 16 {dwAiFlag, pfnAiInit, pfnAiThink, pfnAiExtra}, rows 0..17)). Dispatched via D2Game_HirelingAndPetAiTable[14]+0x8 (pfnAiThink)@0x6FD2E668 (dispatched by AI_LookupDispatchTableRow (0x6FCBD0F0)). SP-reachable monster AI or UMod handler; unhit because committed SP golden scenarios do not spawn or exercise this specific monster AI/modifier branch.",
       "evidence": "D2Game.dll 0x6FC381A0 (446B, 154 insns); table[14]+0x8 (pfnAiThink)@0x6FD2E668 (D2Game_HirelingAndPetAiTable, stride 16, entry 0x6FD2E750, dispatched by AI_LookupDispatchTableRow (0x6FCBD0F0)); callees: SKILLS_SetUsedSkill (D2Common.#11103, 0x6FD803E0), MONSTATS2_GetRecordPtr (0x6FC21320), MONSTER_StartMode (0x6FC95E10), AI_Stall (0x6FD122C0) (+1 more); kb: kb/d2moo-113c-reference-index.md, kb/monsters/d2game-pet-hireable-ai-113c.md"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FC39740",
-      "name": "AI_ThinkTownRogueGuard_6FC39740",
-      "size": 318,
-      "subsystem": "MonAI",
-      "category": "sp_unreached_monster_ai_or_umod",
-      "structural": false,
-      "reason": "D2Game 0x6FC39740 (318B, 123 x86 insns): Monster AI table handler for MonAI[60] GoodNpcRanged (pfnAiThink) at gpMonsterAiFunctionTable (0x6FD2E788). Dispatched via D2Game_HirelingAndPetAiTable[5]+0x8 (pfnAiThink)@0x6FD2E668 (dispatched by AI_LookupDispatchTableRow (0x6FCBD0F0)); D2Game_MonsterAiTable[60]+0x8 (pfnAiThink)@0x6FD2E788 (dispatched by AI_LookupDispatchTableRow (0x6FCBD0F0)). SP-reachable monster AI or UMod handler; unhit because committed SP golden scenarios do not spawn or exercise this specific monster AI/modifier branch.",
-      "evidence": "D2Game.dll 0x6FC39740 (318B, 123 insns); table[5]+0x8 (pfnAiThink)@0x6FD2E668 (D2Game_HirelingAndPetAiTable, stride 16, entry 0x6FD2E6C0, dispatched by AI_LookupDispatchTableRow (0x6FCBD0F0)); table[60]+0x8 (pfnAiThink)@0x6FD2E788 (D2Game_MonsterAiTable, stride 16, entry 0x6FD2EB50, dispatched by AI_LookupDispatchTableRow (0x6FCBD0F0)); callees: UNITS_GetRoom (D2Common.#10331, 0x6FD7FE10), DUNGEON_CheckRoomIsTown (D2Common.#10057, 0x6FD8C390), SEED_RollLimitedRandomNumber (0x6FC21180), MONAI_FindTargetOrNearestBlockingObstacle_6FCD1BC0 (0x6FCD1BC0) (+5 more); kb: kb/d2moo-113c-reference-index.md, kb/monsters/d2game-monai-dispatch-table-113c.md, kb/monsters/d2game-pet-hireable-ai-113c.md"
     },
     {
       "module": "D2Game",
@@ -1395,28 +1384,6 @@
       "structural": false,
       "reason": "D2Game 0x6FC671E0 (616B, 188 x86 insns): Internal D2Game routine that calls 0x6FC66C30, D2Common.#10916, 0x6FD0EF10; writes struct field(s) +0x4; reads struct field(s) +0x4; control flow (12 cond-branches, ret 0x1c). Called directly in D2Game.dll .text by PALADIN_FindAndSpawnBlessedHammerOrAuraSubMissile_6FC67900 (0x6FC67900 @0x6FC67919). SP-reachable monster AI or UMod handler; unhit because committed SP golden scenarios do not spawn or exercise this specific monster AI/modifier branch.",
       "evidence": "D2Game.dll 0x6FC671E0 (616B, 188 insns); callers: PALADIN_FindAndSpawnBlessedHammerOrAuraSubMissile_6FC67900 (0x6FC67900 @0x6FC67919); callees: DUNGEON_GetRoomCoordListIndexAtSubtile (D2Common.#10916, 0x6FD8C6D0), REGPOP_GetSpawnBoxSubtiles (0x6FC66C30), MONSTER_Create (0x6FD0EF10)"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FC67660",
-      "name": "REGPOP_SpawnAmbientPack",
-      "size": 153,
-      "subsystem": "DRLG/Room/SUnit",
-      "category": "sp_unreached_monster_ai_or_umod",
-      "structural": false,
-      "reason": "D2Game 0x6FC67660 (153B, 61 x86 insns): Internal D2Game routine that calls 0x6FC21180, 0x6FC67450, 0x6FD0F650, 0x6FD0FDB0; control flow (5 cond-branches, ret 4). Called directly in D2Game.dll .text by REGPOP_RollAmbientSpawn (0x6FC67820 @0x6FC67871). SP-reachable monster AI or UMod handler; unhit because committed SP golden scenarios do not spawn or exercise this specific monster AI/modifier branch.",
-      "evidence": "D2Game.dll 0x6FC67660 (153B, 61 insns); callers: REGPOP_RollAmbientSpawn (0x6FC67820 @0x6FC67871); callees: SEED_RollLimitedRandomNumber (0x6FC21180), REGPOP_FindPackSpawnCoords (0x6FC67450), MONSTER_SpawnAtCoords (0x6FD0F650), SUBPARTY_PrependUnitToBucket8Or9_6FD0FDB0 (0x6FD0FDB0)"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FC67820",
-      "name": "REGPOP_RollAmbientSpawn",
-      "size": 89,
-      "subsystem": "DRLG/Room/SUnit",
-      "category": "sp_unreached_monster_ai_or_umod",
-      "structural": false,
-      "reason": "D2Game 0x6FC67820 (89B, 34 x86 insns): Internal D2Game routine that calls 0x6FC67660; writes struct field(s) +0x4; reads struct field(s) +0x4, +0xF0, +0x2C4; control flow (3 cond-branches, ret 8). Called directly in D2Game.dll .text by GAME_UpdateActRooms (0x6FC4CBE0 @0x6FC4CC8E), ROOM_TickSeedAndAmbientSpawn (0x6FC67950 @0x6FC679A6). SP-reachable monster AI or UMod handler; unhit because committed SP golden scenarios do not spawn or exercise this specific monster AI/modifier branch.",
-      "evidence": "D2Game.dll 0x6FC67820 (89B, 34 insns); callers: GAME_UpdateActRooms (0x6FC4CBE0 @0x6FC4CC8E), ROOM_TickSeedAndAmbientSpawn (0x6FC67950 @0x6FC679A6); callees: REGPOP_SpawnAmbientPack (0x6FC67660)"
     },
     {
       "module": "D2Game",

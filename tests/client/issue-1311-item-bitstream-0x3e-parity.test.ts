@@ -352,7 +352,7 @@ describe('Issue #1311: 1.13c item bitstream, poison compound stats, 0x3E UpdateI
       id: 601,
       itemId: 601,
       opcode: 0x9d,
-      action: 0x0a,
+      action: 0x13,
       ownerType: 4,
       ownerId: 600,
       location: 6,
@@ -370,7 +370,7 @@ describe('Issue #1311: 1.13c item bitstream, poison compound stats, 0x3E UpdateI
       invHeight: 1,
     }
     world.apply({ type: 'ItemEvent', action: 0x04, container: 'inventory', item: parentArmor })
-    world.apply({ type: 'ItemEvent', action: 0x0a, container: 'socket', item: childGem })
+    world.apply({ type: 'ItemEvent', action: 0x13, container: 'socket', item: childGem })
     expect(world.containers.sockets.get(600)).toHaveLength(1)
     expect(world.containers.allById.has(601)).toBe(true)
 

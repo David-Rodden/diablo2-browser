@@ -1812,7 +1812,7 @@ export function SKILLS_ResetAttackerCombatAndStartWeaponOrMonsterAttack_6FCC2DE0
     withW4B6Stack(0x20, (sp) => {
       MONSTER_InitModeChangeStrc113c(m, pUnit, sp, 4);
       m.setU32(sp + 0x08, pTarget);
-      MONSTER_StartMode113c(m, pGame, pUnit, 4, pTarget, 0, 0);
+      MONSTER_StartMode113c(m, pGame, pUnit, 4, pTarget, 0, 0, m.u8(sp + 0x15), 1);
     });
   }
   return 1;
@@ -1853,7 +1853,8 @@ export function SKILLS_FreeOrDistributeExpForLinkedMonster_6FCC2EE0_113c(
         return;
       }
       m.setU32(pNode + 0xc4, m.u32(pNode + 0xc4) | 0x04000000);
-      SUNITDMG_DistributeExperience113c(m, pGame, pUnit, pNode);
+      // D2Game:0x6FCC2F68..0x6FCC2F76: push 1 (bUpdatePetKill); push pUnit (attacker); edx=pNode (victim); ecx=pGame; call 0x6FCFEEE0
+      SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pNode >>> 0, pUnit >>> 0, 1, true);
       break;
     }
     pNode = m.u32(pNode + 0xe4);
@@ -1911,7 +1912,7 @@ export function SKILLS_ApplyStunStateAndNeutralModeToMonster_6FCC2F90_113c(
   }
   withW4B6Stack(0x20, (sp) => {
     MONSTER_InitModeChangeStrc113c(m, pUnit, sp, 1);
-    MONSTER_StartMode113c(m, pGame, pUnit, 1, 0, 0, 0);
+    MONSTER_StartMode113c(m, pGame, pUnit, 1, 0, 0, 0, m.u8(sp + 0x15), 1);
   });
   m.setU32(pUnit + 0xc4, m.u32(pUnit + 0xc4) & ~1);
 }
@@ -2304,7 +2305,7 @@ export function AI_SetStateDirAndStartWalkMode_6FCC41B0_113c(
     m.setU8(sp + 0x15, pUnit !== 0 ? 0x65 : 0x64);
     PATH_SetStepNum113c(m, m.u32(pUnit + 0x2c), 1);
     m.setU32(sp + 0x08, pTargetOrDest);
-    return MONSTER_StartMode113c(m, pGame, pUnit, 2, pTargetOrDest, 0, 0);
+    return MONSTER_StartMode113c(m, pGame, pUnit, 2, pTargetOrDest, 0, 0, m.u8(sp + 0x15), 1);
   });
 }
 
@@ -2441,7 +2442,7 @@ export function AI_UpdateSummonOwnerTownAndChargeCounter_6FCC4A10_113c(
       }
       m.setU32(sp + 0x04, pUnit);
       m.setU8(sp + 0x15, 0x64);
-      MONSTER_StartMode113c(m, pGame, pUnit, 0, 0, 0, 0);
+      MONSTER_StartMode113c(m, pGame, pUnit, 0, 0, 0, 0, 0x64, 1);
     });
     return 1;
   }
@@ -2504,7 +2505,7 @@ export function AI_AttackWestOffsetThenDie_6FCC4B90_113c(
       }
       m.setU32(sp + 0x04, pUnit);
       m.setU8(sp + 0x15, 0x64);
-      MONSTER_StartMode113c(m, pGame, pUnit, 0, 0, 0, 0);
+      MONSTER_StartMode113c(m, pGame, pUnit, 0, 0, 0, 0, 0x64, 1);
     });
     return;
   }
@@ -2543,7 +2544,7 @@ export function AI_AttackWestOffsetThenDie_6FCC4B90_113c(
     m.setU8(sp + 0x15, bAnimSpeed);
     m.setU32(sp + 0x0c, (nPosX - 10) | 0);
     m.setU32(sp + 0x10, nPosY);
-    MONSTER_StartMode113c(m, pGame, pUnit, 4, 0, (nPosX - 10) | 0, nPosY);
+    MONSTER_StartMode113c(m, pGame, pUnit, 4, 0, (nPosX - 10) | 0, nPosY, bAnimSpeed, 1);
   });
   m.setU32(pAiCmd + 0x18, 1);
 }
@@ -2560,12 +2561,14 @@ export function AI_TickSummonedTimedAttacker_6FCC4D10_113c(
 ): void {
   hitD2GameVa113c(0x6FCC4D10)
   if (pUnit === 0 || ((m.u32(pUnit + 0xc8) >>> 10) & 0x01) === 0) {
-    SUNITDMG_DistributeExperience113c(m, pGame, 0, pUnit);
+    // D2Game:0x6FCC4E27..0x6FCC4E2F: push 1 (bUpdatePetKill); push 0; edx=pUnit; ecx=pGame; call 0x6FCFEEE0
+    SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pUnit >>> 0, 0, 1, true);
     return;
   }
   const pOwner = SUNIT_GetServerUnit113c(m, pGame, m.u32(pUnit + 0x94), m.u32(pUnit + 0x98));
   if (pOwner === 0 || SUNIT_IsDeadOrDying113c(m, pOwner) !== 0) {
-    SUNITDMG_DistributeExperience113c(m, pGame, 0, pUnit);
+    // D2Game:0x6FCC4E27..0x6FCC4E2F: push 1 (bUpdatePetKill); push 0; edx=pUnit; ecx=pGame; call 0x6FCFEEE0
+    SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pUnit >>> 0, 0, 1, true);
     return;
   }
   const bHasTargetInRange = m.u32(pAiArgs + 0x18);
@@ -2584,7 +2587,8 @@ export function AI_TickSummonedTimedAttacker_6FCC4D10_113c(
   }
   const pCmdNow = m.u32(pAiArgs + 0x00);
   if ((m.u32(pGame + 0xa8) | 0) > (m.u32(pCmdNow + 0x1c) | 0)) {
-    SUNITDMG_DistributeExperience113c(m, pGame, 0, pUnit);
+    // D2Game:0x6FCC4DB7..0x6FCC4DBF: push 1 (bUpdatePetKill); push 0; edx=pUnit; ecx=pGame; call 0x6FCFEEE0
+    SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pUnit >>> 0, 0, 1, true);
     return;
   }
   if (bHasTargetInRange !== 0) {
@@ -2906,7 +2910,7 @@ export function AI_TickTimedSkillCasterOrExpire_6FCC57E0_113c(
       }
       m.setU32(sp + 0x04, pUnit);
       m.setU8(sp + 0x15, 0x64);
-      MONSTER_StartMode113c(m, pGame, pUnit, 0, 0, 0, 0);
+      MONSTER_StartMode113c(m, pGame, pUnit, 0, 0, 0, 0, 0x64, 1);
     });
     return;
   }
@@ -2958,7 +2962,7 @@ export function AI_TickAmbientMode8OrStall30_6FCC58D0_113c(
         }
       }
       m.setU8(sp + 0x15, bAnimSpeed);
-      MONSTER_StartMode113c(m, pGame, pUnit, 8, 0, 0, 0);
+      MONSTER_StartMode113c(m, pGame, pUnit, 8, 0, 0, 0, bAnimSpeed, 1);
     });
     return;
   }

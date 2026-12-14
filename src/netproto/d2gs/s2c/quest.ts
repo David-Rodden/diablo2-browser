@@ -12,17 +12,19 @@
 
 import { ByteReader } from '../../core/byte-reader.ts'
 import type { ServerEvent } from '../../domain/server-event.ts'
+import { requirePacketLength } from './packet-length.ts'
 
 /** 0x28 QuestInfo (103B, D2Client.dll 0x6fb5fa70 -> 0x6fafb8a0 / D2Game.dll QUESTS_SendLogUpdateEx 0x6fc95230) */
 export function decode0x28QuestInfo(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x28 QuestInfo', 103)
   const r = new ByteReader(pkt)
   r.u8() // 0x28
   const updateType = r.u8() // +0x01
   const unitId = r.u32LE() // +0x02..0x05
-  const timer = r.remaining >= 1 ? r.u8() : 0 // +0x06
+  const timer = r.u8() // +0x06 (nActionType forwarded to C2S 0x30 on unit lookup miss)
   // +0x07..0x66 (bytes 7..102): 48 x u16LE quest bitflags (96 bytes)
   const quests = new Uint16Array(48)
-  for (let i = 0; i < 48 && r.remaining >= 2; i++) {
+  for (let i = 0; i < 48; i++) {
     quests[i] = r.u16LE()
   }
   return {
@@ -56,9 +58,9 @@ export function decode0x29GameQuestLog(pkt: Uint8Array): ServerEvent {
   }
 }
 
-/** 0x50 QuestItemState (15B, D2Client.dll 0x6fb5d4b0) */
+/** 0x50 QuestItemState (15B, D2Client.dll 0x6fb5d4b0 -> 0x6fb12e60) */
 export function decode0x50QuestItemState(pkt: Uint8Array): ServerEvent {
-  if (pkt.length < 15) throw new RangeError(`0x50 QuestItemState: expected at least 15 bytes, got ${pkt.length}`)
+  requirePacketLength(pkt, '0x50 QuestItemState', 15)
   const quests = new Uint16Array(7)
   const r = new ByteReader(pkt)
   r.u8() // 0x50
@@ -93,7 +95,7 @@ export function decode0x52QuestHistory(pkt: Uint8Array): ServerEvent {
 
 /** 0x5D QuestStatus (6B, D2Client.dll 0x6fb5f8f0 -> 0x6face160) */
 export function decode0x5DQuestStatus(pkt: Uint8Array): ServerEvent {
-  if (pkt.length < 6) throw new RangeError(`0x5D QuestStatus: expected at least 6 bytes, got ${pkt.length}`)
+  requirePacketLength(pkt, '0x5D QuestStatus', 6)
   const r = new ByteReader(pkt)
   r.u8() // 0x5D
   const questId = r.u8()

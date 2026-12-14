@@ -140,6 +140,8 @@ import {
   MONSTER_SetDeathPathAndAnim113c,
   MONSTER_StartDeath113c,
   MONSTER_StartMode113c,
+  readMonsterModeChangeExtra113c,
+  type MonsterModeChangeExtra113c,
   PLAYER_AdvanceSkillModeFrame113c,
   PLAYER_ScheduleAttackActionFrameEvents113c,
   PLAYER_ScheduleSkillActionFrameEvents113c,
@@ -399,9 +401,16 @@ export function SEED_RollLimitedRandomNumber113c(
   pSeed: number,
   nMax: number,
 ): number {
-  if ((nMax | 0) <= 0 || pSeed === 0) return 0
-  const lo = stepSeedInMem113c(m, pSeed)
-  return (lo >>> 0) % (nMax >>> 0)
+  // Delegate to canonical D2Game:0x6FC21180 owner (`seedRoll` in prng.ts) with zero duplicate VA hit.
+  if ((nMax | 0) <= 0 || pSeed === 0) return seedRoll({ lo: 0, hi: 0 }, 0)
+  const s: D2SeedStrc = {
+    lo: m.u32(pSeed >>> 0) >>> 0,
+    hi: m.u32((pSeed + 4) >>> 0) >>> 0,
+  }
+  const v = seedRoll(s, nMax)
+  m.setU32(pSeed >>> 0, s.lo >>> 0)
+  m.setU32((pSeed + 4) >>> 0, s.hi >>> 0)
+  return v
 }
 
 /**
@@ -1401,6 +1410,8 @@ export {
   MONSTER_SetDeathPathAndAnim113c,
   MONSTER_StartDeath113c,
   MONSTER_StartMode113c,
+  readMonsterModeChangeExtra113c,
+  type MonsterModeChangeExtra113c,
   PLAYER_AdvanceSkillModeFrame113c,
   PLAYER_ScheduleAttackActionFrameEvents113c,
   PLAYER_ScheduleSkillActionFrameEvents113c,

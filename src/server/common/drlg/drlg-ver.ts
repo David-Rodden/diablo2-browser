@@ -398,7 +398,9 @@ export function DRLG_ResolveMonsterSubClassIdForRoom113c(
  * `__stdcall(pUnit, nArg) -> BOOL`, `ret 8`).
  *
  * Resolves `baseId` for monster unit `pUnit` (or `-1` if `pUnit == NULL` or `dwUnitType != 1`),
- * compares it against `(dwMonStatsRecs > 78 ? 78 : -1)`, and returns `1` iff equal and `nArg == 0`.
+ * compares it against `(dwMonStatsRecs > 0x4E ? 0x4E : -1)` (`0x4E` = `78` = `MonStats.txt`
+ * `sandleaper1`; legacy TS symbol name preserved for manifest stability), and returns `1` iff
+ * equal and `nArg == 0`.
  */
 export function MONSTER_IsSarcophagusBaseAndZeroArg113c(
   m: Memory113c,

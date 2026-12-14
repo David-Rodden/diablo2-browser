@@ -42,6 +42,19 @@ export interface StateSetEntry {
 
 export type ServerEvent =
   | { readonly type: 'GameLoading' }
+  | {
+      /** S2C 0x02 GameLogonSuccess (1B, D2Client.dll 0x6fb5c4f0): triggers C2S 0x6B & increments counters; never sets loading. */
+      readonly type: 'GameLogonSuccess'
+    }
+  | {
+      /**
+       * S2C 0xAF CompressionInfo (variable `pkt[1] === 0 ? 2 : pkt[1] + 1`, D2Net.dll 0x6fbf68db,
+       * D2Client.dll 0x6fb5d450 -> 0x6fb5d46a): sets `[0x6fbcc39c] = 1` (D2GS connected); never sets loading.
+       */
+      readonly type: 'CompressionInfo'
+      readonly compressionMode: number
+      readonly payload?: Uint8Array | undefined
+    }
   | { readonly type: 'UnloadAct' }
   | {
       readonly type: 'GameLogonAck'
@@ -94,7 +107,9 @@ export type ServerEvent =
         | undefined
       /** S2C 0x62 / 0x92 target unit (raw wire type). */
       readonly unit?: { readonly rawUnitType: number; readonly id: number } | undefined
-      /** S2C 0x5F dword @1 written to pPlayerData+0x2C (D2Common #10073). */
+      /** S2C 0x5F dword @1 written to pPlayerData+0x2C (D2Common #10073 `SetPlayerPortalFlags`). */
+      readonly portalFlags?: number | undefined
+      /** Backward-compatible alias of `portalFlags` (`pPlayerData+0x2C`). */
       readonly playerData2C?: number | undefined
       /** S2C 0x98 (D2Client.dll 0x6fafc3c0): value written to the monster's pMonsterData+0x40. */
       readonly evilHut?: { readonly monsterId: number; readonly value: number } | undefined
@@ -117,7 +132,11 @@ export type ServerEvent =
       readonly level: number
       readonly owner?: UnitRef | undefined
       readonly ownerType?: UnitType | undefined
+      /** Raw S2C 0x73 `@0x19` owner type byte passed verbatim to D2Common #10069 (may be `> 5` / no owner). */
+      readonly rawOwnerType?: number | undefined
       readonly ownerId?: number | undefined
+      /** S2C 0x73 `0x40000021` vs `0x40000001`: true iff both `targetX` and `targetY` were non-zero (`0x6fb5ef3a..0x6fb5ef4c`). */
+      readonly hasTarget?: boolean | undefined
       readonly unk?: number | undefined
       /**
        * S2C 0x73 `@0x17`: missile data `+0x10` frame countdown (D2Common #10737 / #10970); elapsed frames are
@@ -201,6 +220,8 @@ export type ServerEvent =
       readonly areaId?: number | undefined
       readonly name?: string | undefined
       readonly isSelf?: boolean | undefined
+      /** Originating S2C opcode when wire-decoded (e.g. `0xac` for AssignNPC). */
+      readonly source?: 0x09 | 0x0b | 0x51 | 0x59 | 0xac | undefined
     }
   | {
       readonly type: 'UnitRemove'
@@ -232,6 +253,10 @@ export type ServerEvent =
       readonly targetX?: number | undefined
       readonly targetY?: number | undefined
       readonly moveType?: number | undefined
+      /** S2C 0x0F `pkt[11]` (`msg[2]` = `nHitClass`, `D2Client.dll 0x6fb5f51b`). */
+      readonly hitClass?: number | undefined
+      /** Originating S2C opcode when wire-decoded (e.g. `0x0f`). */
+      readonly source?: 0x0f | 0x10 | 0x67 | 0x68 | 0x6d | undefined
       readonly areaId?: number | undefined
       readonly target?: UnitRef | undefined
       readonly velocityPercent?: number | undefined
@@ -283,6 +308,15 @@ export type ServerEvent =
       readonly at?: Pt | undefined
       readonly hitClass?: number | undefined
       readonly lifePct?: number | undefined
+      /**
+       * S2C 0x0C raw unmasked `pkt[8]` (`D2Client.dll 0x6fb5f61b -> 0x6fafe15b`): bit 7 (`0x80`) feeds
+       * `0x6facfca0` (`pMonsterData+0x17` bit 0); low 7 bits (`& 0x7f`) carry life (0 skips stat 6 without killing).
+       */
+      readonly rawLife?: number | undefined
+      /** S2C 0x0C / 0x0D wire `pkt[6]` (`nMessageType` passed to `D2Client.dll 0x6fada750`). */
+      readonly rawCmd?: number | undefined
+      /** Originating S2C opcode when wire-decoded (e.g. `0x0c`, `0x0d`). */
+      readonly source?: 0x0c | 0x0d | 0x0e | 0x69 | 0x6a | 0x6b | 0x6c | undefined
       /** Monster NPC packets 0x69 / 0x6A / 0x6B / 0x6C. */
       readonly npc?: NpcCommandArgs | undefined
       /**
@@ -316,6 +350,8 @@ export type ServerEvent =
     }
   | {
       readonly type: 'CorpseAssign'
+      /** Wire opcode distinguishing 0x74 PlayerCorpseAssign (`0x6fb5def0`) from 0x8E CorpseAssign (`0x6fb5d130`). */
+      readonly source?: 0x74 | 0x8e | undefined
       readonly assign: number
       readonly ownerId: number
       readonly corpseId: number
@@ -359,6 +395,7 @@ export type ServerEvent =
     }
   | {
       readonly type: 'StatSet'
+      readonly source?: 0x19 | 0x1d | 0x1e | 0x1f | 0x20 | 0x3e | undefined
       readonly stat: number
       readonly value: number
       readonly param?: number | undefined
@@ -408,7 +445,7 @@ export type ServerEvent =
       readonly state: number
     }
   | {
-      /** 0xA5 StateSkillEffect (8B, D2Client.dll 0x6fb5f7f0 -> 0x6fb227a0). */
+      /** 0xA5 StateSkillEffect / ForceStopSkill (8B, D2Client.dll 0x6fb5f7f0 -> 0x6fadb4c0 / 0x6fb76450 / 0x6fb77290 + #10945(0x12)). */
       readonly type: 'StateSkillEffect'
       readonly unit: UnitRef
       readonly skillId: number
@@ -494,16 +531,34 @@ export type ServerEvent =
       readonly value: number
     }
   | {
+      /**
+       * S2C 0x3F AssignCursorItem (8B, D2Client.dll 0x6fb5f910 -> 0x6fb36a40):
+       * - `skillId === 0xFFFF && icon === 0xFF`: cancel cursor targeting mode (clears `ITEM_FLAG_TARGETING` 0x4 + state 0x36).
+       * - `skillId === 0xFFFF && icon !== 0xFF`: activate cursor mode 6 with `icon` and set `ITEM_FLAG_TARGETING` 0x4.
+       * - `skillId !== 0xFFFF`: activate cursor mode 6 with `icon` without modifying `ITEM_FLAG_TARGETING`.
+       * Inventory auto-opens only for `icon` in `{0, 2}` (`0x6FBA9E94` / `0x6FBA9E98`).
+       */
+      readonly type: 'CursorItemAssign'
+      readonly icon: number
+      readonly itemId: number
+      readonly skillId: number
+    }
+  | {
       readonly type: 'SkillList'
+      readonly source?: 0x21 | 0x22 | 0x94 | undefined
       readonly unitId: number
       readonly unitType?: UnitType | undefined
       readonly flag?: number | undefined
       readonly skills: readonly SkillLevel[]
+      /** S2C 0x22 (`D2Client.dll 0x6fb5c800`) native skill quantity `[pSkill+0x30]`. */
+      readonly isSkillStatus?: boolean | undefined
+      readonly quantity?: number | undefined
       /** S2C 0x22 `@0xB != 0` (state 7 `playerbody`): D2Client 0x6fb5c800 ignores the packet (#1654). */
       readonly playerBodySkip?: boolean | undefined
     }
   | {
       readonly type: 'ActiveSkill'
+      readonly source?: 0x23 | 0x7b | undefined
       readonly unitId: number
       readonly hand: Hand
       readonly skill: number
@@ -601,6 +656,8 @@ export type ServerEvent =
       readonly charLevel?: number | undefined
       readonly isPlayer?: boolean | undefined
       readonly inParty?: boolean | undefined
+      /** S2C 0x75 PlayerPartyInfo u16 @0xB (`DWORD [roster+0x30]`, D2Client.dll 0x6fb5d870 -> 0x6fb4e380). */
+      readonly partyFlags?: number | undefined
       /** S2C 0x65 signed kill count (D2Client.dll 0x6fb5d890). */
       readonly killCount?: number | undefined
       /** S2C 0x5B u16 @0x20 (roster+0x44, D2Client.dll 0x6fb4d359). */
@@ -623,6 +680,8 @@ export type ServerEvent =
     }
   | {
       readonly type: 'Trade'
+      /** Originating S2C opcode (`0x77` ButtonActions, `0x78` TradePartnerInfo, `0x79` GoldInTrade). */
+      readonly source?: 0x77 | 0x78 | 0x79 | undefined
       readonly action: number
       readonly partnerId?: number | undefined
       readonly partnerName?: string | undefined
@@ -642,6 +701,8 @@ export type ServerEvent =
       readonly subType?: number | undefined
       readonly name1?: string | undefined
       readonly name2?: string | undefined
+      /** S2C 0x5A raw u16LE @0x18 (SuperUnique table index for event 0x06 subType 1, D2Client.dll 0x6fb2e4c1). */
+      readonly name2Word?: number | undefined
     }
   | {
       readonly type: 'PlaySound'
@@ -651,10 +712,14 @@ export type ServerEvent =
   | {
       readonly type: 'Merc'
       readonly kind: 'assign' | 'hireList' | 'stat' | 'exp'
+      /** Originating S2C opcode (e.g. 0x81 generic pet param assign vs 0x7A summon action). */
+      readonly source?: 0x4e | 0x4f | 0x7a | 0x81 | 0x9b | 0x9e | 0x9f | 0xa0 | 0xa1 | 0xa2 | undefined
       readonly ownerId?: number | undefined
       readonly mercId?: number | undefined
       readonly classId?: number | undefined
       readonly nameId?: number | undefined
+      /** S2C 0x81 full u32LE @0x10 copied to `pet+0x28` (D2Client.dll 0x6fb5eba0 -> 0x6fad1dc2). */
+      readonly nameDword?: number | undefined
       readonly seed?: number | undefined
       readonly stat?: number | undefined
       readonly value?: number | undefined
@@ -664,10 +729,13 @@ export type ServerEvent =
     }
   | {
       readonly type: 'Portal'
+      /** Originating S2C opcode (`0x60` TownPortalState, `0x82` PortalOwnership). */
+      readonly source?: 0x60 | 0x82 | undefined
       readonly portalId?: number | any
       readonly ownerName?: string | undefined
       readonly ownerId?: number | undefined
-      readonly areaId: number
+      /** Destination level ID (present on `0x60 TownPortalState`; absent on `0x82 PortalOwnership`). */
+      readonly areaId?: number | undefined
       readonly destAreaId?: number | undefined
       readonly x?: number | undefined
       readonly y?: number | undefined

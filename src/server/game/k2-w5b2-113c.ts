@@ -34,10 +34,7 @@ import {
 } from '../common/items'
 import {
   DATATBLS_GetItemsTxtRecordMemPort113c,
-  ITEMS_GetDexBonusMemPort113c,
-  ITEMS_GetStrBonusMemPort113c,
   SKILLS_GetUsedSkillMemPort113c,
-  SKILLS_GetWeaponMasteryBonusMemPort113c,
   SKILLS_SetUsedSkillMemPort113c,
   STATLIST_AddStatMemPort113c,
   STATLIST_GetStatListFromUnitAndStateMemPort113c,
@@ -154,6 +151,7 @@ import {
   SUNITDMG_ApplyDamage113c,
   SUNITDMG_ApplySideEffectsAndKill113c,
   SUNITDMG_CheckToHit113c,
+  SUNITDMG_ComputeWeaponBaseDamage113c,
   SUNITDMG_DistributeExperience113c,
   SUNITDMG_ExecuteEvents113c,
   SUNITDMG_FillDamageValues113c,
@@ -315,30 +313,7 @@ function sunitdmgRollMeleeToHitAndBlock_6FCFE5A0(
   return wFlags & 0xffff
 }
 
-function sunitdmgRollDamageRange_6FCFBED0(
-  m: D2KernMemory113c,
-  nFlatAdd256: number,
-  nMax256: number,
-  nMinPct: number,
-  pUnit: number,
-  nMin256: number,
-  nMaxPct: number,
-): number {
-  let maxVal = nMax256 | 0
-  if (maxVal <= 0) {
-    return (nFlatAdd256 | 0) < 0 ? 0 : nFlatAdd256 | 0
-  }
-  let minVal = nMin256 | 0
-  minVal = (minVal + (mulDiv113c(minVal, nMinPct | 0, 100) | 0)) | 0
-  maxVal = (maxVal + (mulDiv113c(maxVal, nMaxPct | 0, 100) | 0)) | 0
-  let total = ((nFlatAdd256 | 0) + minVal) | 0
-  if (maxVal > minVal) {
-    const roll = SEED_RollLimitedFast113c(m, ((pUnit >>> 0) + 0x20) >>> 0, (maxVal - minVal) | 0) | 0
-    total = (total + roll) | 0
-  }
-  return total < 0 ? 0 : total
-}
-
+// D2Game:0x6FCFC530 -> 0x6FCFBED0: delegate to canonical dllAbi owner (divide-first scaling + VA trace).
 function sunitdmgRollPhysicalDamage_6FCFC530(
   m: D2KernMemory113c,
   nBonusDmgPct: number,
@@ -350,82 +325,21 @@ function sunitdmgRollPhysicalDamage_6FCFC530(
   nFlatAdd256: number,
   bSrcDam: number,
 ): number {
-  const attacker = pAttacker >>> 0
-  let ediPct = nBonusDmgPct | 0
-  let ebpMin = nOverrideMin256 | 0
-  let ebxMax = nOverrideMax256 | 0
-  let pWeapon = pWeaponOverride >>> 0
-
-  if ((bUseUnitWeapon | 0) !== 0) {
-    if (pWeapon === 0) {
-      pWeapon = PLAYER_GetEquippedWeapon113c(m, attacker) >>> 0
-    }
-    if (pWeapon !== 0) {
-      const handClass =
-        INVENTORY_GetEquippedWeaponHandClass113c(m, attacker, m.u32((attacker + 0x60) >>> 0) >>> 0) | 0
-      if (handClass === 2) {
-        ebpMin = STATLIST_GetUnitStat113c(m, attacker, 0x17, 0) | 0
-        ebxMax = STATLIST_GetUnitStat113c(m, attacker, 0x18, 0) | 0
-      } else {
-        ebpMin = STATLIST_GetUnitStat113c(m, attacker, 0x15, 0) | 0
-        ebxMax = STATLIST_GetUnitStat113c(m, attacker, 0x16, 0) | 0
-      }
-    } else {
-      ebpMin = STATLIST_GetUnitStat113c(m, attacker, 0x15, 0) | 0
-      if (ebpMin <= 0) ebpMin = 1
-      ebxMax = STATLIST_GetUnitStat113c(m, attacker, 0x16, 0) | 0
-      if (ebxMax <= 1) ebxMax = 2
-    }
-    ebpMin = (ebpMin << 8) | 0
-    ebxMax = (ebxMax << 8) | 0
-  }
-
-  const normalDmgAdd = (STATLIST_GetUnitStatWithLayer113c(m, attacker, 0x6f, 0) << 8) | 0
-  ebpMin = (ebpMin + normalDmgAdd) | 0
-  ebxMax = (ebxMax + normalDmgAdd) | 0
-  if (ebpMin < 1) ebpMin = 0x100
-  if (ebxMax <= ebpMin) ebxMax = (ebpMin + 0x100) | 0
-
-  ediPct = (ediPct + (STATLIST_GetUnitStat113c(m, attacker, 0x19, 0) | 0)) | 0
-  const minDmgPct = STATLIST_GetUnitStat113c(m, attacker, 0x12, 0) | 0
-  const maxDmgPct = STATLIST_GetUnitStat113c(m, attacker, 0x11, 0) | 0
-
-  if (pWeapon !== 0) {
-    const strBonus = (ITEMS_GetStrBonusMemPort113c(m, pWeapon) << 16) >> 16
-    if (strBonus !== 0) {
-      const str = STATLIST_GetUnitStat113c(m, attacker, 0, 0) | 0
-      ediPct = (ediPct + sdiv32(imul32(str, strBonus), 100)) | 0
-    }
-    const dexBonus = (ITEMS_GetDexBonusMemPort113c(m, pWeapon) << 16) >> 16
-    if (dexBonus !== 0) {
-      const dex = STATLIST_GetUnitStat113c(m, attacker, 2, 0) | 0
-      ediPct = (ediPct + sdiv32(imul32(dex, dexBonus), 100)) | 0
-    }
-    ediPct = (ediPct + (SKILLS_GetWeaponMasteryBonusMemPort113c(m, attacker, pWeapon, 0, 1) | 0)) | 0
-  } else if ((bUseUnitWeapon | 0) !== 0) {
-    ediPct = (ediPct + (STATLIST_GetUnitStat113c(m, attacker, 0, 0) | 0)) | 0
-  }
-
-  if (ediPct <= -90) {
-    ediPct = -90
-  }
-
-  const rolled =
-    sunitdmgRollDamageRange_6FCFBED0(
+  return (
+    SUNITDMG_ComputeWeaponBaseDamage113c(
       m,
+      pAttacker >>> 0,
+      nBonusDmgPct | 0,
+      nOverrideMax256 | 0,
+      bUseUnitWeapon | 0,
+      pWeaponOverride >>> 0,
+      nOverrideMin256 | 0,
+      undefined,
       nFlatAdd256 | 0,
-      ebxMax,
-      (minDmgPct + ediPct) | 0,
-      attacker,
-      ebpMin,
-      (maxDmgPct + ediPct) | 0,
+      bSrcDam & 0xff,
+      true,
     ) | 0
-
-  const srcDam = bSrcDam & 0xff
-  if (srcDam === 0x80) {
-    return rolled
-  }
-  return Number((BigInt(rolled) * BigInt(srcDam)) / 128n) | 0
+  )
 }
 
 function sunitdmgKillUnit_6FCFEEE0(
@@ -3449,7 +3363,7 @@ export function PETS_KillOrUnsummonPetByGuid_6FCB77E0_113c(
     } else {
       SKILLS_SetUsedSkillMemPort113c(m, pPetUnit, 0)
       const pOwner = SUNIT_GetOwnerUnit113c(m, pPetUnit, game) >>> 0
-      MONSTER_StartMode113c(m, game, pPetUnit, 0, pOwner, 0, 0)
+      MONSTER_StartMode113c(m, game, pPetUnit, 0, pOwner, 0, 0, 0x64, 1)
     }
 
     const pUnsummonNode = allocW5B2Stack(m, 0x1c) >>> 0

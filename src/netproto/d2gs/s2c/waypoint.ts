@@ -9,6 +9,7 @@
 import { ByteReader } from '../../core/byte-reader.ts'
 import { ByteWriter } from '../../core/byte-writer.ts'
 import type { ServerEvent } from '../../domain/server-event.ts'
+import { requirePacketLength } from './packet-length.ts'
 
 /**
  * Encode S2C 0x63 WaypointMenu (21B), the exact inverse of `decode0x63WaypointMenu`:
@@ -59,8 +60,9 @@ export function decode0x63WaypointMenu(pkt: Uint8Array): ServerEvent {
   }
 }
 
-/** 0x60 TownPortalState (7B, D2Client.dll 0x6fb5d2f0) */
+/** 0x60 TownPortalState (7B, D2Client.dll 0x6fb5d2f0 -> 0x6fad47a0) */
 export function decode0x60TownPortalState(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x60 TownPortalState', 7)
   const r = new ByteReader(pkt)
   r.u8() // 0x60
   const flags = r.u8()
@@ -68,6 +70,7 @@ export function decode0x60TownPortalState(pkt: Uint8Array): ServerEvent {
   const localId = r.u32LE()
   return {
     type: 'Portal',
+    source: 0x60,
     portalId: localId,
     areaId,
     localId,
@@ -75,20 +78,27 @@ export function decode0x60TownPortalState(pkt: Uint8Array): ServerEvent {
   }
 }
 
-/** 0x82 PortalOwnership (29B, D2Client.dll 0x6fb5d160) */
+/**
+ * 0x82 PortalOwnership (29B, D2Client.dll 0x6fb5d160):
+ * copies `ownerName` (`16B@5`, `Storm.#501(..., 0x10)` max 15 chars + NUL) to `localId` (`u32@21`)
+ * and — when `remoteId` (`u32@25`) !== `0xFFFFFFFF` — to `remoteId` and owner roster (`+0x3C/+0x40`).
+ * Carries no `areaId` or `flags` on the wire (must not synthesize `areaId: 0`).
+ */
 export function decode0x82PortalOwnership(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x82 PortalOwnership', 29)
   const r = new ByteReader(pkt)
   r.u8() // 0x82
   const ownerId = r.u32LE()
-  const ownerName = r.fixedCString(16)
+  const ownerName = r.fixedCString(15)
+  r.u8() // 16th byte NUL-terminated by Storm.#501 (SStrCopy(..., 0x10))
   const localId = r.u32LE()
   const remoteId = r.u32LE()
   return {
     type: 'Portal',
+    source: 0x82,
     portalId: localId,
     ownerId,
     ownerName,
-    areaId: 0,
     localId,
     remoteId,
   }

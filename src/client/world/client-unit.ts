@@ -251,7 +251,34 @@ export class ClientUnit {
   paletteIndex?: number | undefined
   compVariants?: readonly number[] | undefined
   ownerType?: UnitTypeName | undefined
+  /** Raw wire owner unit type (`u8`, e.g. S2C 0x73 @0x19 passed verbatim to `D2Common.#10069`, even when > 5). */
+  rawOwnerType?: number | undefined
   ownerId?: number | undefined
+  /** S2C 0xAC flags-block 32-bit `nOwnerGUID` (`D2Client.dll 0x6fb5e5ea`). */
+  monsterOwnerId?: number | undefined
+  /** S2C 0xAC trailing 31-bit player owner (`D2Client.dll 0x6fb5e727` -> `D2Common.#10069`). */
+  playerOwnerId?: number | undefined
+  /** `pMonsterData+0x17` (`D2Client.dll 0x6facfca0`: bit 0 set/cleared from `0x0C` cmd `0x13` `rawLife & 0x80`). */
+  monsterData17?: number | undefined
+  /** Last server coordinates written by drift check `D2Client.dll 0x6fada1b0` (`unit+0x8c/+0x8e`). */
+  lastServerX?: number | undefined
+  lastServerY?: number | undefined
+  /** 0-based unit act (`unit+0x18`), refreshed on `S2C 0x15` (`D2Client.dll 0x6fb5f6a1`). */
+  act?: number | undefined
+  /** Path move-test collision mask (`pPath+0x50`, `D2Common.#11164`: e.g. `0x1c09` player, `0x3c01` monster). */
+  collisionMask?: number | undefined
+  /** Path collision pattern (`pPath+0x48`, `D2Common.#10671`: e.g. `5` set on local corpse by `S2C 0x74`, `0x6fac95a6`). */
+  collisionPattern?: number | undefined
+  /** Path footprint collision mask (`pPath+0x4c`, `D2Common.#11056`: e.g. `0x80` player, `0x100` monster). */
+  footprintCollisionMask?: number | undefined
+  /** Pet base friendly-draw flag (`gfx+0x34`, refreshed by `0x75 -> 0x6fad1cc0` for petType 4 and `0x8C -> 0x6fad1bf0` for skeletons 363/364). */
+  petBaseDrawFriendly?: number | undefined
+  /** Pet active friendly-draw flag (`gfx+0x38`, `1` = friendly, `0` = hostile). */
+  petDrawFriendly?: number | undefined
+  /** Resolved hostility flag for roster pets (`0x6fad1b10` / `0x6fad1b90`). */
+  petHostile?: boolean | undefined
+  /** Active used-skill flags (`pSkill+0x0c`, `D2Common.#10397/#10137`; bit 1 set by `0xA5` Charge/WW when bit 0 is set). */
+  usedSkillFlags?: number | undefined
   overheadText?: string | undefined
   /** 1.13c `0x6fb2b4f2` (`CMP EDX, 0x2710`): world clock ms when unit overhead speech expires (createdAt + 10000 ms). */
   overheadExpireMs?: number | undefined
@@ -262,8 +289,16 @@ export class ClientUnit {
   lastSkillId?: number | undefined
   overlays: ClientUnitOverlay[] = []
   wantsInteract?: boolean | undefined
+  /** Town portal destination area ID (`pObjectData+0x04`, `S2C 0x60`, `D2Client.dll 0x6fad4839`). */
+  portalAreaId?: number | undefined
+  /** Town portal flags (`pObjectData+0x05`, `S2C 0x60`, `D2Client.dll 0x6fad483c..0x6fad4860`: OR bits `0x01|0x02`). */
+  portalFlags?: number | undefined
+  /** Town portal owner name (`pObjectData+0x28`, `S2C 0x82`, `D2Client.dll 0x6fb5d196`/`0x6fb5d1f2`, max 15 chars). */
+  portalOwnerName?: string | undefined
   // Missile simulation fields (populated when unitType === 'missile')
   missileKey?: string | undefined
+  /** 1.13c missile creation flags (`D2Client.dll 0x6fb5ef2a..0x6fb5ef50`: `0x40000021` targeted vs `0x40000001` untargeted). */
+  missileCreateFlags?: number | undefined
   vx?: number | undefined
   vy?: number | undefined
   accel?: number | undefined
@@ -402,6 +437,19 @@ export class ClientUnit {
   objectAnim?: ObjectAnim113c | undefined
   readonly stats = new StatList()
   readonly states = new UnitStateSet()
+  /** Per-unit native skill base levels (`pUnit->pInfo->pFirstSkill`, `D2Client.dll 0x6fb5c910` -> `D2Common.#10302`). */
+  readonly skills = new Map<number, number>()
+  /** Class default skills seeded on player creation (`D2Client.dll 0x6fac91e0` -> `D2Common.#10506`). */
+  readonly defaultSkills = new Map<number, number>()
+  /** Per-unit native skill quantities (`[pSkill+0x30]`, `D2Client.dll 0x6fb5c800` -> `D2Common.#10252`, disjoint from item stat 204 charges). */
+  readonly skillQuantities = new Map<number, number>()
+  /** Assigned left/right skill & owner item GUID (`D2Client.dll 0x6fb5c780` -> `D2Common.#10546`/`#10978`, undefined = native `-1`). */
+  leftSkill?: number | undefined
+  leftSkillItemId?: number | undefined
+  rightSkill?: number | undefined
+  rightSkillItemId?: number | undefined
+  /** Monotonic per-unit count of `D2Client.dll 0x6fb32fe0` equipment refreshes (stats 0/2/12 via `0x6fb5eb10`). */
+  equipmentRecalcSeq = 0
 
   get objectMeta(): CanonicalObjectMeta | undefined {
     return this.unitType === 'object' ? CANONICAL_113C_OBJECTS[this.classId] : undefined
@@ -465,6 +513,8 @@ export class ClientUnit {
     this.compVariants = snapshot.compVariants
     this.ownerType = snapshot.ownerType !== undefined ? unitTypeFromId(snapshot.ownerType) : undefined
     this.ownerId = snapshot.ownerId
+    this.monsterOwnerId = snapshot.monsterOwnerId
+    this.playerOwnerId = snapshot.playerOwnerId
     if (snapshot.states) {
       this.states.replaceAll(snapshot.states)
     }
@@ -691,6 +741,12 @@ export class ClientUnit {
     if (snapshot.ownerId !== undefined) {
       this.ownerId = snapshot.ownerId
     }
+    if (snapshot.monsterOwnerId !== undefined) {
+      this.monsterOwnerId = snapshot.monsterOwnerId
+    }
+    if (snapshot.playerOwnerId !== undefined) {
+      this.playerOwnerId = snapshot.playerOwnerId
+    }
     if (snapshot.states !== undefined) {
       this.states.replaceAll(snapshot.states)
     }
@@ -835,6 +891,8 @@ export class ClientUnit {
       this.targetY = this.y
       this.setDirection(this.direction)
     } else {
+      // D2Client.dll 0x6fb56210: clearing dead state clears UNITFLAG_ISDEAD (0x10000).
+      this.flags = (this.flags & ~0x10000) >>> 0
       if (this.unitType === 'monster') {
         this._monsterDead = false
       }

@@ -8,6 +8,7 @@
  */
 
 export * from './d2gs-kernel-bridge-113c.ts'
+export * from './realm-join-113c.ts'
 export * from './local-kernel-d2gs-adapter-113c.ts'
 export * from './play-recorder-113c.ts'
 export * from './play-recording-replay-113c.ts'

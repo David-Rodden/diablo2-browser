@@ -200,10 +200,43 @@ function dispatchMonsterStartMode(
   const tx = m.u32((pModeArgs + 0x0c) >>> 0) | 0
   const ty = m.u32((pModeArgs + 0x10) >>> 0) | 0
   const pathTypeArg = m.u8((pModeArgs + 0x15) >>> 0)
-  if (world !== undefined) {
-    return MONSTER_StartMode113c(world, pUnit, mode, pTarget, tx, ty, pathTypeArg, bUpdateAnim | 0) ? 1 : 0
+  const extra = {
+    bDeathFlags: m.u8((pModeArgs + 0x14) >>> 0),
+    nVelOverride: m.u32((pModeArgs + 0x18) >>> 0) | 0,
+    bNewDist: m.u8((pModeArgs + 0x1c) >>> 0),
   }
-  return MONSTER_StartMode113c(m, pGame >>> 0, pUnit, mode, pTarget, tx, ty, pathTypeArg, bUpdateAnim | 0) | 0
+  if (world !== undefined) {
+    return MONSTER_StartMode113c(
+      world,
+      pUnit,
+      mode,
+      pTarget,
+      tx,
+      ty,
+      pathTypeArg,
+      bUpdateAnim | 0,
+      1,
+      false,
+      extra,
+    )
+      ? 1
+      : 0
+  }
+  return (
+    MONSTER_StartMode113c(
+      m,
+      pGame >>> 0,
+      pUnit,
+      mode,
+      pTarget,
+      tx,
+      ty,
+      pathTypeArg,
+      bUpdateAnim | 0,
+      false,
+      extra,
+    ) | 0
+  )
 }
 
 /**
@@ -492,8 +525,12 @@ export function MONSTER_StartAttackOrCast113c(
   if (MONSTER_IsContinuousMode113c(m, pUnit, nMode)) {
     const pPath = m.u32((pUnit + 0x2c) >>> 0)
     if (PATH_GetNumberOfPathPoints113c(m, pPath) === 0) {
+      const ppTables = m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C) >>> 0
+      const pTables = ppTables !== 0 ? (m.u32(ppTables) >>> 0) : 0
+      if (pTables === 0) {
+        return 0
+      }
       const baseId = MONSTER_GetBaseIdFromUnit113c(m, pUnit)
-      const pTables = m.u32(m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C))
       if (baseId < 0 || baseId >= (m.u32((pTables + 0xa80) >>> 0) | 0) || baseId !== 0x6e) {
         return 0
       }

@@ -42,7 +42,11 @@ function alignUp(value: number, alignment: number): number {
   return (value + alignment - 1) & ~(alignment - 1);
 }
 
-function buildPe32(imageBase: number, sections: readonly PeSectionSpec[]): Buffer {
+function buildPe32(
+  imageBase: number,
+  sections: readonly PeSectionSpec[],
+  opts?: { readonly exportDir?: { readonly rva: number; readonly size: number } },
+): Buffer {
   const sectionAlign = 0x1000;
   const fileAlign = 0x200;
   const peOffset = 0x80;
@@ -103,6 +107,10 @@ function buildPe32(imageBase: number, sections: readonly PeSectionSpec[]): Buffe
   buf.writeUInt32LE(sizeOfHeaders >>> 0, opt + 60);
   buf.writeUInt16LE(3, opt + 68); // Subsystem = CUI
   buf.writeUInt32LE(16, opt + 92); // NumberOfRvaAndSizes
+  if (opts?.exportDir) {
+    buf.writeUInt32LE(opts.exportDir.rva >>> 0, opt + 96);
+    buf.writeUInt32LE(opts.exportDir.size >>> 0, opt + 100);
+  }
 
   // Section headers + raw data
   for (let i = 0; i < placed.length; i++) {
@@ -1009,6 +1017,30 @@ describe('Group 2: build_ref_index.py', () => {
       functions: [],
     });
 
+    // --- D2Game/Skills/SkillsServer.cpp: ITEMSTATCOST_ITEMEVENTFUNC (itemEventCallbacksTable) ---
+    writeText(
+      join(refDir, 'Source/D2Game/Skills/SkillsServer.cpp'),
+      [
+        'namespace D2Game::SKILLS::SkillsServer {',
+        'static void* SKILLSRVSTFUNCS[1] = { nullptr }; D2_STATIC_GUARD(SKILLSRVSTFUNCS, "SKILLSRVSTFUNCS");',
+        'static void* SKILLSRVDOFUNCS[1] = { nullptr }; D2_STATIC_GUARD(SKILLSRVDOFUNCS, "SKILLSRVDOFUNCS");',
+        'void D2SetAuraEvent() {',
+        '  static void* ITEMSTATCOST_ITEMEVENTFUNC[2] = {',
+        '    nullptr,',
+        '    &D2Game::SKILLS::SkillsServer::OnSynthItemEvent,',
+        '  }; D2_STATIC_GUARD(ITEMSTATCOST_ITEMEVENTFUNC, "D2Game::SKILLS::SkillsServer::D2SetAuraEvent::ITEMSTATCOST_ITEMEVENTFUNC");',
+        '}',
+        '}',
+        '',
+      ].join('\n'),
+    );
+    writeJson(join(refDir, 'Source/D2Game/Skills/SkillsServer.cpp.map'), {
+      source: 'synthetic',
+      version: 2,
+      file: 'Source/D2Game/Skills/SkillsServer.cpp',
+      functions: [],
+    });
+
     // --- D2Client: SCmd.cpp (3-field table, SCmdConnectionState, no-cc GetSkillsCount, mid-file ns switch) ---
     scmdSrc = [
       'namespace D2Client::GAME::SCmd {',
@@ -1261,10 +1293,12 @@ describe('Group 2: build_ref_index.py', () => {
       { index: 2, fields: { '0': 'D2Game::Monster::MonsterMode::OnModeUpdate' } },
     ]);
 
-    const missile = indexJson.dispatchTables['missileSubHandlersTable']!;
-    expect(missile.pointerOffsets).toEqual([4]);
-    expect(missile.prefixMatchWithZeroTail).toBe(true);
-    expect(missile.rows).toEqual([
+    const scanMode = indexJson.dispatchTables['monAiScanModeTable']!;
+    expect(scanMode.pointerOffsets).toEqual([4]);
+    expect(scanMode.baseAddressOverride).toBeNull();
+    expect(scanMode.countOverride).toBeNull();
+    expect(scanMode.prefixMatchWithZeroTail).toBe(true);
+    expect(scanMode.rows).toEqual([
       { index: 0, fields: { '4': null } },
       { index: 1, fields: { '4': 'D2Game::Monster::AI::Alpha::CanSwitchAi' } },
     ]);
@@ -1272,15 +1306,26 @@ describe('Group 2: build_ref_index.py', () => {
     const umodTbl = indexJson.dispatchTables['monUModTable']!;
     expect(umodTbl.rows[1]?.fields['0']).toBe('D2Game::Monsters::Umod::SynthUmodInit');
 
-    const spellTbl = indexJson.dispatchTables['skillsPassiveAndAuraTable']!;
+    const spellTbl = indexJson.dispatchTables['itemPSpellTable']!;
     expect(spellTbl.count).toBe(2);
-    expect(spellTbl.baseAddressOverride).toBe('0x6FD27238');
-    expect(spellTbl.countOverride).toBe(31);
-    expect(spellTbl.prefixMatchWithZeroTail).toBe(true);
+    expect(spellTbl.baseAddressOverride).toBeNull();
+    expect(spellTbl.countOverride).toBeNull();
+    expect(spellTbl.prefixMatchWithZeroTail).toBe(false);
     expect(spellTbl.rows[1]?.fields).toEqual({
       '0': 'D2Game::SKILLS::SkillItem::InitSpell',
       '4': null,
     });
+
+    const itemEvtTbl = indexJson.dispatchTables['itemEventCallbacksTable']!;
+    expect(itemEvtTbl.count).toBe(2);
+    expect(itemEvtTbl.pointerOffsets).toEqual([0]);
+    expect(itemEvtTbl.baseAddressOverride).toBeNull();
+    expect(itemEvtTbl.countOverride).toBeNull();
+    expect(itemEvtTbl.prefixMatchWithZeroTail).toBe(false);
+    expect(itemEvtTbl.rows).toEqual([
+      { index: 0, fields: { '0': null } },
+      { index: 1, fields: { '0': 'D2Game::SKILLS::SkillsServer::OnSynthItemEvent' } },
+    ]);
   });
 
   it('parses 3-field SCmd table (-0x1, unitHandler), SCmdConnectionState 0xAF..0xB4, #-comment TSV, and sets tableConflict accurately', () => {
@@ -1389,6 +1434,8 @@ describe('Group 3: match_113c_to_ref.py', () => {
   const VA_S2_STRING = G_TEXT + 0x1c0;
   const VA_S5_NAME = G_TEXT + 0x200;
   const VA_S4S5_NAME = G_TEXT + 0x220;
+  const VA_SHIFTED_FN = G_TEXT + 0x240;
+  const VA_ITEM_EVENT = G_TEXT + 0x260;
 
   function hex8(va: number): string {
     return `0x${(va >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
@@ -1418,6 +1465,8 @@ describe('Group 3: match_113c_to_ref.py', () => {
       VA_PASSIVE_DONE,
       VA_MISSILE_SUB,
       VA_S5_NAME,
+      VA_SHIFTED_FN,
+      VA_ITEM_EVENT,
     ]) {
       writeCodeAt(text, G_TEXT, va, [0x90, 0xc3]);
     }
@@ -1459,7 +1508,7 @@ describe('Group 3: match_113c_to_ref.py', () => {
     const hireTblVa = G_RDATA + 0x0a00;
     setAiRow(0x0a00, 5, VA_DUAL_SLOT);
 
-    // skillsPassiveAndAuraTable @ G_RDATA + 0x0B00 (4 rows * 8B; JSON gives shifted +4B & count 2!)
+    // itemPSpellTable @ G_RDATA + 0x0B00 (4 rows * 8B; exact base/count, zero tail beyond ref's 3 rows)
     const spellTblVa = G_RDATA + 0x0b00;
     // row 0: (0, 0)
     // row 1: (VA_PASSIVE_INIT, VA_PASSIVE_DONE)
@@ -1467,14 +1516,30 @@ describe('Group 3: match_113c_to_ref.py', () => {
     rdata.writeUInt32LE(VA_PASSIVE_DONE >>> 0, 0x0b0c);
     // row 2: (0, 0), row 3: (0, 0) -> zero tail beyond ref's 3 rows!
 
-    // missileSubHandlersTable @ G_RDATA + 0x0B40 (3 rows * 8B; +0 is enum int, +4 is fn ptr)
-    const misTblVa = G_RDATA + 0x0b40;
-    rdata.writeUInt32LE(1, 0x0b40); // enum at +0 (must be ignored via pointerOffsets override [4])
+    // monAiScanModeTable @ G_RDATA + 0x0B40 (3 rows * 8B; +0 is enum int, +4 is fn ptr)
+    const scanModeTblVa = G_RDATA + 0x0b40;
+    rdata.writeUInt32LE(1, 0x0b40); // enum at +0 (not a fn ptr; pointerOffsets=[4])
     rdata.writeUInt32LE(0, 0x0b44);
     rdata.writeUInt32LE(2, 0x0b48);
     rdata.writeUInt32LE(VA_MISSILE_SUB >>> 0, 0x0b4c);
     rdata.writeUInt32LE(0, 0x0b50); // row 2 zero tail
     rdata.writeUInt32LE(0, 0x0b54);
+
+    // itemEventCallbacksTable @ G_RDATA + 0x0B60 (2 rows * 4B; exact length match, no overrides)
+    const itemEvtTblVa = G_RDATA + 0x0b60;
+    rdata.writeUInt32LE(0, 0x0b60);
+    rdata.writeUInt32LE(VA_ITEM_EVENT >>> 0, 0x0b64);
+
+    // syntheticShiftedTable @ G_RDATA + 0x0B80 (4 rows * 8B; JSON deliberately shifted +4B, count=2, enum col +0!)
+    // Callback placed at row 2 (>= json count 2) with prefixMatchWithZeroTail=false so ignoring countOverride also fails.
+    const shiftedTblVa = G_RDATA + 0x0b80;
+    rdata.writeUInt32LE(3, 0x0b80); // row 0: enum +0, null +4
+    rdata.writeUInt32LE(0, 0x0b84);
+    rdata.writeUInt32LE(1, 0x0b88); // row 1: enum +0, null +4
+    rdata.writeUInt32LE(0, 0x0b8c);
+    rdata.writeUInt32LE(2, 0x0b90); // row 2: enum +0, VA_SHIFTED_FN +4 (requires countOverride >= 3!)
+    rdata.writeUInt32LE(VA_SHIFTED_FN >>> 0, 0x0b94);
+    // row 3: (0, 0)
 
     // ONLY write D2Game.dll (intentionally NO D2Common.dll to test lazy loading!)
     writeBin(
@@ -1524,6 +1589,8 @@ describe('Group 3: match_113c_to_ref.py', () => {
         makeManifestFn(VA_S2_STRING, 'SUB_StringAnchor', 16),
         makeManifestFn(VA_S5_NAME, 'MONAI_CrystalVortexPulse_6FC21200', 16),
         makeManifestFn(VA_S4S5_NAME, 'MONAI_ObsidianCometBurst_6FC21220', 16),
+        makeManifestFn(VA_SHIFTED_FN, 'SYNTH_ShiftedOverrideCb', 32),
+        makeManifestFn(VA_ITEM_EVENT, 'ITEMEVENT_SynthCb', 32),
       ],
     });
 
@@ -1550,21 +1617,36 @@ describe('Group 3: match_113c_to_ref.py', () => {
           pointerOffsets: [4, 8, 12],
         },
         {
-          // Deliberately shifted +4B and truncated count=2; ref-index supplies overrides!
-          name: 'skillsPassiveAndAuraTable',
+          name: 'itemPSpellTable',
           module: 'D2Game',
-          baseAddress: hex8(spellTblVa + 4),
+          baseAddress: hex8(spellTblVa),
           stride: 8,
-          count: 2,
+          count: 4,
           pointerOffsets: [0, 4],
         },
         {
-          // Deliberately includes integer column +0; ref-index overrides pointerOffsets=[4]!
-          name: 'missileSubHandlersTable',
+          name: 'monAiScanModeTable',
           module: 'D2Game',
-          baseAddress: hex8(misTblVa),
+          baseAddress: hex8(scanModeTblVa),
           stride: 8,
           count: 3,
+          pointerOffsets: [4],
+        },
+        {
+          name: 'itemEventCallbacksTable',
+          module: 'D2Game',
+          baseAddress: hex8(itemEvtTblVa),
+          stride: 4,
+          count: 2,
+          pointerOffsets: [0],
+        },
+        {
+          // Deliberately shifted +4B, truncated count=2, and extra enum column +0; ref-index exercises generic overrides!
+          name: 'syntheticShiftedTable',
+          module: 'D2Game',
+          baseAddress: hex8(shiftedTblVa + 4),
+          stride: 8,
+          count: 2,
           pointerOffsets: [0, 4],
         },
       ],
@@ -1586,6 +1668,8 @@ describe('Group 3: match_113c_to_ref.py', () => {
       VA_S2_STRING,
       VA_S5_NAME,
       VA_S4S5_NAME,
+      VA_SHIFTED_FN,
+      VA_ITEM_EVENT,
     ];
     writeJson(join(srvRepo, 'docs/oracle/k6-coverage/scenario-unreached.json'), {
       schema: 'd2w-k6-scenario-unreached-v1',
@@ -1687,6 +1771,8 @@ describe('Group 3: match_113c_to_ref.py', () => {
         'D2Game:00500014': makeRefFn('00500014', 'D2Game::AI', 'ObsidianCometBurst', {
           constants: [0x7654321],
         }),
+        'D2Game:00500015': makeRefFn('00500015', 'D2Game::Synth', 'RefShiftedOverrideCb'),
+        'D2Game:00500016': makeRefFn('00500016', 'D2Game::Skills', 'RefItemEventCb'),
       },
       dispatchTables: {
         gpMonsterAiFunctionTable: {
@@ -1709,13 +1795,13 @@ describe('Group 3: match_113c_to_ref.py', () => {
           prefixMatchWithZeroTail: false,
           rows: hireRows,
         },
-        skillsPassiveAndAuraTable: {
+        itemPSpellTable: {
           guard: 'ITEMSPELLFUNCS',
           file: 'Source/D2Game/Skills/SkillItem.cpp',
           count: 3,
           pointerOffsets: [0, 4],
-          baseAddressOverride: hex8(spellTblVa),
-          countOverride: 4,
+          baseAddressOverride: null,
+          countOverride: null,
           prefixMatchWithZeroTail: true,
           rows: [
             { index: 0, fields: { '0': null, '4': null } },
@@ -1723,7 +1809,7 @@ describe('Group 3: match_113c_to_ref.py', () => {
             { index: 2, fields: { '0': null, '4': null } },
           ],
         },
-        missileSubHandlersTable: {
+        monAiScanModeTable: {
           guard: 'D2Game::Monster::AI::ForEach::MonsterAiForEachTable',
           file: 'Source/D2Game/Monster/Ai/AiUtil.cpp',
           count: 2,
@@ -1734,6 +1820,34 @@ describe('Group 3: match_113c_to_ref.py', () => {
           rows: [
             { index: 0, fields: { '4': null } },
             { index: 1, fields: { '4': 'D2Game::AI::RefMissileSub' } },
+          ],
+        },
+        itemEventCallbacksTable: {
+          guard: 'D2Game::SKILLS::SkillsServer::D2SetAuraEvent::ITEMSTATCOST_ITEMEVENTFUNC',
+          file: 'Source/D2Game/Skills/SkillsServer.cpp',
+          count: 2,
+          pointerOffsets: [0],
+          baseAddressOverride: null,
+          countOverride: null,
+          prefixMatchWithZeroTail: false,
+          rows: [
+            { index: 0, fields: { '0': null } },
+            { index: 1, fields: { '0': 'D2Game::Skills::RefItemEventCb' } },
+          ],
+        },
+        syntheticShiftedTable: {
+          guard: 'SYNTH_SHIFTED_TABLE',
+          file: 'Source/D2Game/Monster/Synth.cpp',
+          count: 4,
+          pointerOffsets: [4],
+          baseAddressOverride: hex8(shiftedTblVa),
+          countOverride: 4,
+          prefixMatchWithZeroTail: false,
+          rows: [
+            { index: 0, fields: { '4': null } },
+            { index: 1, fields: { '4': null } },
+            { index: 2, fields: { '4': 'D2Game::Synth::RefShiftedOverrideCb' } },
+            { index: 3, fields: { '4': null } },
           ],
         },
       },
@@ -1768,7 +1882,7 @@ describe('Group 3: match_113c_to_ref.py', () => {
     expect(srvMatch.schema).toBe('d2w-ref-match-v1');
     const byVa = new Map(srvMatch.entries.map((e) => [e.va, e]));
 
-    // S1 baseAddressOverride + countOverride + prefixMatchWithZeroTail
+    // S1 itemPSpellTable (exact base/count, no overrides) + prefixMatchWithZeroTail
     const pInit = byVa.get(hex8(VA_PASSIVE_INIT))!;
     expect(pInit).toMatchObject({ confidence: 'exact', score: 100, matchKey: 'D2Game:00500007' });
     expect(pInit.flags).toContain('known_113d_114d_area');
@@ -1776,9 +1890,17 @@ describe('Group 3: match_113c_to_ref.py', () => {
     const pDone = byVa.get(hex8(VA_PASSIVE_DONE))!;
     expect(pDone).toMatchObject({ confidence: 'exact', score: 100, matchKey: 'D2Game:00500008', refLines: null });
 
-    // S1 pointerOffsets override ([4] ignoring enum +0) + prefixMatchWithZeroTail
-    const misSub = byVa.get(hex8(VA_MISSILE_SUB))!;
-    expect(misSub).toMatchObject({ confidence: 'exact', score: 100, matchKey: 'D2Game:00500009' });
+    // S1 monAiScanModeTable (pointerOffsets=[4] ignoring enum +0) + prefixMatchWithZeroTail
+    const scanSub = byVa.get(hex8(VA_MISSILE_SUB))!;
+    expect(scanSub).toMatchObject({ confidence: 'exact', score: 100, matchKey: 'D2Game:00500009' });
+
+    // S1 itemEventCallbacksTable (exact count match, no overrides, prefixMatchWithZeroTail=false)
+    const itemEvt = byVa.get(hex8(VA_ITEM_EVENT))!;
+    expect(itemEvt).toMatchObject({ confidence: 'exact', score: 100, matchKey: 'D2Game:00500016' });
+
+    // S1 generic baseAddressOverride + countOverride + pointerOffsets override + zero-tail
+    const shifted = byVa.get(hex8(VA_SHIFTED_FN))!;
+    expect(shifted).toMatchObject({ confidence: 'exact', score: 100, matchKey: 'D2Game:00500015' });
 
     // S2 unique source assertion & non-source string
     const s2a = byVa.get(hex8(VA_S2_ASSERT))!;
@@ -1832,11 +1954,11 @@ describe('Group 3: match_113c_to_ref.py', () => {
   });
 
   it('fails closed with exit 2 on S1 null-mask mismatch > 5% and on non-zero excess tail', () => {
-    // (a) Null-mask mismatch > 5%: flip 1 of 6 slots (16.7%) in skillsPassiveAndAuraTable
+    // (a) Null-mask mismatch > 5%: flip 1 of 6 slots (16.7%) in itemPSpellTable
     const badMask = structuredClone(srvRefIndex) as {
-      dispatchTables: { skillsPassiveAndAuraTable: { count: number; rows: Array<{ index: number; fields: Record<string, string | null> }> } };
+      dispatchTables: { itemPSpellTable: { count: number; rows: Array<{ index: number; fields: Record<string, string | null> }> } };
     };
-    badMask.dispatchTables.skillsPassiveAndAuraTable.rows[0]!.fields['0'] = 'D2Game::Skills::RefPassiveAuraInit';
+    badMask.dispatchTables.itemPSpellTable.rows[0]!.fields['0'] = 'D2Game::Skills::RefPassiveAuraInit';
     const maskPath = join(srvDir, 'bad-mask.json');
     writeJson(maskPath, badMask);
     const rMask = runPython(MATCH_PY, [
@@ -1857,10 +1979,10 @@ describe('Group 3: match_113c_to_ref.py', () => {
 
     // (b) Non-zero excess tail: truncate ref rows to 1 so 1.13c row 1 (non-zero) falls in excess tail
     const badTail = structuredClone(srvRefIndex) as {
-      dispatchTables: { skillsPassiveAndAuraTable: { count: number; rows: Array<{ index: number; fields: Record<string, string | null> }> } };
+      dispatchTables: { itemPSpellTable: { count: number; rows: Array<{ index: number; fields: Record<string, string | null> }> } };
     };
-    badTail.dispatchTables.skillsPassiveAndAuraTable.count = 1;
-    badTail.dispatchTables.skillsPassiveAndAuraTable.rows = [{ index: 0, fields: { '0': null, '4': null } }];
+    badTail.dispatchTables.itemPSpellTable.count = 1;
+    badTail.dispatchTables.itemPSpellTable.rows = [{ index: 0, fields: { '0': null, '4': null } }];
     const tailPath = join(srvDir, 'bad-tail.json');
     writeJson(tailPath, badTail);
     const rTail = runPython(MATCH_PY, [
@@ -3709,5 +3831,1068 @@ describe('Group 5: audit_report_schema.py', () => {
       checkOnly: true,
     });
     expect(conflictCluster.res.status).toBe(1);
+  });
+});
+
+// ============================================================================
+// G6: Phase 2 dual-track extensions (read_exports, assertion index,
+//     clientDispatchTables, --s3-rounds, --match-client-anchors,
+//     --export-server-stage, --client-va, --export-client-stage, --mode phase2)
+// ============================================================================
+
+describe('G6: Phase 2 ref-audit toolchain extensions', () => {
+  function buildExportRdata(
+    rdataRva: number,
+    ordinalBase: number,
+    slots: ReadonlyArray<
+      | { readonly kind: 'empty' }
+      | { readonly kind: 'forward'; readonly target: string }
+      | { readonly kind: 'fn'; readonly rva: number; readonly name?: string }
+    >,
+  ): { readonly data: Buffer; readonly expRva: number; readonly expSize: number } {
+    const buf = Buffer.alloc(0x800, 0);
+    // Reserve [0x000..0x200) for IMAGE_EXPORT_DIRECTORY + tables + forward strings
+    const expOff = 0x000;
+    const expRva = rdataRva + expOff;
+    const addrOff = 0x040;
+    const namedEntries: Array<{ idx: number; name: string }> = [];
+    for (let i = 0; i < slots.length; i++) {
+      const s = slots[i]!;
+      if (s.kind === 'fn' && s.name) namedEntries.push({ idx: i, name: s.name });
+    }
+    const namePtrOff = addrOff + slots.length * 4;
+    const nameOrdOff = namePtrOff + namedEntries.length * 4;
+    let strOff = alignUp(nameOrdOff + namedEntries.length * 2, 4);
+
+    // Write AddressOfFunctions
+    for (let i = 0; i < slots.length; i++) {
+      const s = slots[i]!;
+      if (s.kind === 'empty') {
+        buf.writeUInt32LE(0, addrOff + i * 4);
+      } else if (s.kind === 'forward') {
+        const fwdRva = rdataRva + strOff;
+        const enc = Buffer.from(s.target, 'ascii');
+        enc.copy(buf, strOff);
+        buf[strOff + enc.length] = 0;
+        strOff += enc.length + 1;
+        buf.writeUInt32LE(fwdRva >>> 0, addrOff + i * 4);
+      } else {
+        buf.writeUInt32LE(s.rva >>> 0, addrOff + i * 4);
+      }
+    }
+
+    // Write AddressOfNames + AddressOfNameOrdinals
+    for (let ni = 0; ni < namedEntries.length; ni++) {
+      const ne = namedEntries[ni]!;
+      const nRva = rdataRva + strOff;
+      const enc = Buffer.from(ne.name, 'ascii');
+      enc.copy(buf, strOff);
+      buf[strOff + enc.length] = 0;
+      strOff += enc.length + 1;
+      buf.writeUInt32LE(nRva >>> 0, namePtrOff + ni * 4);
+      buf.writeUInt16LE(ne.idx, nameOrdOff + ni * 2);
+    }
+
+    const expSize = alignUp(Math.max(0x40, strOff), 16);
+    buf.writeUInt32LE(ordinalBase >>> 0, expOff + 16);
+    buf.writeUInt32LE(slots.length >>> 0, expOff + 20);
+    buf.writeUInt32LE(namedEntries.length >>> 0, expOff + 24);
+    buf.writeUInt32LE((rdataRva + addrOff) >>> 0, expOff + 28);
+    buf.writeUInt32LE((rdataRva + namePtrOff) >>> 0, expOff + 32);
+    buf.writeUInt32LE((rdataRva + nameOrdOff) >>> 0, expOff + 36);
+    return { data: buf, expRva, expSize };
+  }
+
+  it('PeImage.read_exports parses named/ordinal exports, skips empty/forwarded slots, and handles missing export dir; find_string_and_assertion_hits maps hits per function', () => {
+    const dir = join(rootTmp, 'g6-pe');
+    const BASE = 0x6f9b0000;
+    const TEXT = BASE + 0x1000;
+    const RDATA = BASE + 0x2000;
+
+    const text = Buffer.alloc(0x200, 0xcc);
+    const { data: rdata, expRva, expSize } = buildExportRdata(0x2000, 10000, [
+      { kind: 'fn', rva: 0x1000, name: 'PlayVoice' }, // ord 10000, named
+      { kind: 'empty' }, // ord 10001, skipped
+      { kind: 'forward', target: 'FOG.#10042' }, // ord 10002, forwarded, skipped
+      { kind: 'fn', rva: 0x1040 }, // ord 10003, ordinal-only
+    ]);
+    const srcVa = writeCStringAt(rdata, RDATA, RDATA + 0x400, '..\\Source\\D2Sound\\SndMix.cpp');
+    const msgVa = writeCStringAt(rdata, RDATA, RDATA + 0x440, 'UniqueAudioMixerInitFailure');
+
+    // fn0 @ TEXT+0x00: assertion (sndmix.cpp, 123) + calls fn1 @ TEXT+0x40
+    writeCodeAt(text, TEXT, TEXT + 0x00, [
+      ...x86PushImm32(123),
+      ...x86PushImm32(srcVa),
+      ...x86CallRel32(TEXT + 10, TEXT + 0x40),
+      0xc3,
+    ]);
+    // fn1 @ TEXT+0x40 (after int3 padding): unique string
+    writeCodeAt(text, TEXT, TEXT + 0x40, [...x86PushImm32(msgVa), 0xc3]);
+
+    // Also verify fall-through NOP/LEA padding AND `jmp <next>; lea ecx,[ecx+0x0]` loop alignment
+    // do NOT split a function or misattribute an assertion (only int3 / real terminator+pad does).
+    const loopSrcVa = writeCStringAt(rdata, RDATA, RDATA + 0x480, '..\\Source\\D2Sound\\SndLoop.cpp');
+    // fn2 @ TEXT+0x80:
+    //   0x80: xor eax,eax (2B: 33 c0)
+    //   0x82: nop (1B: 90)                           -- fall-through NOP (must NOT split!)
+    //   0x83: lea ecx,[ecx+0x0] (3B: 8d 49 00)       -- fall-through LEA pad (must NOT split!)
+    //   0x86: jmp TEXT+0x90 (2B: eb 08)              -- MSVC loop header jump over pad
+    //   0x88: lea esp,[esp+0x0] (4B: 8d 64 24 00)    -- aligned pad
+    //   0x8c: nop; nop; mov edi,edi (4B: 90 90 8b ff)-- aligned pad incl. mov edi,edi
+    //   0x90: push 456; push loopSrcVa; ret          -- MUST attribute to TEXT+0x80, not 0x86/0x8e/0x90!
+    writeCodeAt(text, TEXT, TEXT + 0x80, [
+      0x33, 0xc0,
+      0x90,
+      0x8d, 0x49, 0x00,
+      0xeb, 0x08,
+      0x8d, 0x64, 0x24, 0x00,
+      0x90, 0x90, 0x8b, 0xff,
+      ...x86PushImm32(456),
+      ...x86PushImm32(loopSrcVa),
+      0xc3,
+    ]);
+    // fn3 @ TEXT+0xA0 preceded by ret + nop padding (real inter-function gap, must split!)
+    // fn2 ends at 0x90 + 5 + 5 + 1 = 0x9B; put 5 NOPs at 0x9B..0x9F, fn3 at 0xA0
+    writeCodeAt(text, TEXT, TEXT + 0x9b, [0x90, 0x90, 0x90, 0x90, 0x90, 0x55, 0x5d, 0xc3]);
+
+    const withExp = join(dir, 'with-exp.dll');
+    const noExp = join(dir, 'no-exp.dll');
+    writeBin(
+      withExp,
+      buildPe32(
+        BASE,
+        [
+          { name: '.text', rva: 0x1000, data: text, characteristics: SCN_TEXT },
+          { name: '.rdata', rva: 0x2000, data: rdata, characteristics: SCN_RDATA },
+        ],
+        { exportDir: { rva: expRva, size: expSize } },
+      ),
+    );
+    writeBin(
+      noExp,
+      buildPe32(BASE, [{ name: '.text', rva: 0x1000, data: text, characteristics: SCN_TEXT }]),
+    );
+
+    const out = runHarness(
+      'g6-pe-exports',
+      [
+        'import json, sys',
+        `sys.path.insert(0, ${JSON.stringify(TOOLS_DIR)})`,
+        'import pe_util',
+        `pe1 = pe_util.PeImage(${JSON.stringify(withExp)})`,
+        `pe2 = pe_util.PeImage(${JSON.stringify(noExp)})`,
+        'exps1 = pe1.read_exports()',
+        'exps2 = pe2.read_exports()',
+        `insns = pe_util.disassemble_dll_once(${JSON.stringify(withExp)})`,
+        'hits = pe_util.find_string_and_assertion_hits(insns, pe1)',
+        'print(json.dumps({',
+        '  "exps1": exps1,',
+        '  "exps2": exps2,',
+        '  "assertions": {f"{k[0]}:{k[1]}": v for k, v in hits["assertions"].items()},',
+        '  "strings": hits["strings"],',
+        '  "sourceFiles": hits["sourceFiles"],',
+        '  "funcStarts": hits["funcStarts"],',
+        '}))',
+      ].join('\n'),
+    ) as {
+      exps1: Array<[number, number, string]>;
+      exps2: Array<[number, number, string]>;
+      assertions: Record<string, number[]>;
+      strings: Record<string, number[]>;
+      sourceFiles: string[];
+      funcStarts: number[];
+    };
+
+    expect(out.exps1).toEqual([
+      [10000, TEXT + 0x00, 'PlayVoice'],
+      [10003, TEXT + 0x40, ''],
+    ]);
+    expect(out.exps2).toEqual([]);
+    expect(out.sourceFiles).toEqual(['sndloop.cpp', 'sndmix.cpp']);
+    expect(out.assertions['sndmix.cpp:123']).toEqual([TEXT + 0x00]);
+    expect(out.assertions['sndloop.cpp:456']).toEqual([TEXT + 0x80]);
+    expect(out.strings['uniqueaudiomixerinitfailure']).toEqual([TEXT + 0x40]);
+    // Mid-function padding sites must NOT split fn2; post-ret NOP gap MUST split fn3.
+    expect(out.funcStarts).toContain(TEXT + 0x80);
+    expect(out.funcStarts).not.toContain(TEXT + 0x83);
+    expect(out.funcStarts).not.toContain(TEXT + 0x86);
+    expect(out.funcStarts).not.toContain(TEXT + 0x8e);
+    expect(out.funcStarts).not.toContain(TEXT + 0x90);
+    expect(out.funcStarts).toContain(TEXT + 0xa0);
+  });
+
+  it('build_ref_index extracts clientDispatchTables + fpFunctionByType + D2Common S1 hints; match_113c_to_ref emits phase2/client-anchors-113c.json and respects --s3-rounds', () => {
+    const dir = join(rootTmp, 'g6-anchors');
+    const refDir = join(dir, 'ref');
+    const dllDir = join(dir, 'dlls');
+    const repoDir = join(dir, 'repo');
+    const outDir = join(dir, 'out');
+
+    // Synthetic ref-dir with D2Client SKILLCLTSTFUNCS + D2Common PATHTYPEFUNC + D2Game fpFunctionByType
+    writeText(
+      join(refDir, 'Source/D2Client/Skills/Skills.cpp'),
+      [
+        'namespace D2Client::SKILLS::Skills {',
+        'void CltStFireBolt() {}',
+        'void sCastSkillClient() {',
+        '  static void* SKILLCLTSTFUNCS[2] = { nullptr, &D2Client::SKILLS::Skills::CltStFireBolt };',
+        '  D2_STATIC_GUARD(SKILLCLTSTFUNCS, "D2Client::SKILLS::Skills::sCastSkillClient::SKILLCLTSTFUNCS");',
+        '}',
+        '}',
+      ].join('\n'),
+    );
+    writeJson(join(refDir, 'Source/D2Client/Skills/Skills.cpp.map'), {
+      source: 'synthetic',
+      version: 2,
+      file: 'Source/D2Client/Skills/Skills.cpp',
+      functions: [
+        {
+          name: 'CltStFireBolt',
+          address: '00610010',
+          lines: [{ line: 2, address: '00610010' }],
+          namespace: 'D2Client::SKILLS::Skills',
+        },
+      ],
+    });
+    writeText(
+      join(refDir, 'Source/D2Common/Path/Path.cpp'),
+      [
+        'namespace D2Common::PATH::DynamicPath {',
+        'void FindAStar() {}',
+        'void CalcPath() {',
+        '  static void* PATHTYPEFUNC[2] = { nullptr, &D2Common::PATH::DynamicPath::FindAStar };',
+        '  D2_STATIC_GUARD(PATHTYPEFUNC, "D2Common::PATH::DynamicPath::CalcPath::PATHTYPEFUNC");',
+        '}',
+        '}',
+      ].join('\n'),
+    );
+    writeJson(join(refDir, 'Source/D2Common/Path/Path.cpp.map'), {
+      source: 'synthetic',
+      version: 2,
+      file: 'Source/D2Common/Path/Path.cpp',
+      functions: [
+        {
+          name: 'FindAStar',
+          address: '00710010',
+          lines: [{ line: 2, address: '00710010' }],
+          namespace: 'D2Common::PATH::DynamicPath',
+        },
+      ],
+    });
+    writeText(
+      join(refDir, 'Source/globals/D2Game.cpp'),
+      [
+        'namespace D2Game::GAME::Event::Dispatch {',
+        'D2TimerTypeMethodsStrc pTimerMethods = {',
+        '  /* .fpFunctionByType = */ { nullptr, &D2Game::ITEMS::Replenish }',
+        '}; D2_GLOBAL_GUARD(pTimerMethods, "D2Game::GAME::Event::Dispatch::pTimerMethods");',
+        '}',
+      ].join('\n'),
+    );
+
+    const builtIdxPath = join(dir, 'built-ref-index.json');
+    const bRes = runPython(BUILD_INDEX_PY, [
+      '--ref-dir',
+      refDir,
+      '--out',
+      builtIdxPath,
+      '--pin-file',
+      PIN_FILE,
+      '--modules',
+      'D2Game,D2Common,D2Client',
+      '--allow-unpinned',
+    ]);
+    expect(bRes.status, `build_ref_index failed:\n${bRes.stderr}`).toBe(0);
+    const builtIdx = JSON.parse(readFileSync(builtIdxPath, 'utf8')) as {
+      dispatchTables: Record<string, { module?: string; count: number; countOverride: number | null }>;
+      clientDispatchTables: Record<string, { module?: string; baseAddress113c: string; count113c: number; count: number }>;
+    };
+    expect(builtIdx.dispatchTables['pathMovementTypeTable']).toMatchObject({ module: 'D2Common', count: 2 });
+    expect(builtIdx.dispatchTables['unitTimerTypeHandlers']).toMatchObject({ module: 'D2Game', countOverride: 15 });
+    expect(builtIdx.clientDispatchTables['skillCltStFuncTable']).toMatchObject({
+      module: 'D2Client',
+      baseAddress113c: '0x6FB8E928',
+      count113c: 70,
+      count: 2,
+    });
+
+    // Build synthetic D2Client.dll + D2sound.dll (lowercase 's') + D2Lang.dll + kb/ doc
+    const CLI_BASE = 0x6fab0000;
+    const CLI_TEXT = CLI_BASE + 0x1000;
+    const CLI_RDATA = CLI_BASE + 0x2000;
+    const cliText = Buffer.alloc(0x200, 0xcc);
+    const cliRdata = Buffer.alloc(0x400, 0);
+    const cliAssertStr = writeCStringAt(cliRdata, CLI_RDATA, CLI_RDATA + 0x100, '..\\Source\\D2Client\\UI\\Hud.cpp');
+    // Handler @ CLI_TEXT+0x00 (dispatch slot [1]);
+    // Assert fn @ CLI_TEXT+0x20 with mid-function call site @ 0x22 + assertion @ 0x27 (kb/ cites 0x22!)
+    writeCodeAt(cliText, CLI_TEXT, CLI_TEXT + 0x00, [0x90, 0xc3]);
+    writeCodeAt(cliText, CLI_TEXT, CLI_TEXT + 0x20, [
+      0x33, 0xc0, // 0x20: xor eax, eax (real entry)
+      ...x86CallRel32(CLI_TEXT + 0x22, CLI_TEXT + 0x00), // 0x22: mid-function kb/ VA!
+      ...x86PushImm32(77), // 0x27
+      ...x86PushImm32(cliAssertStr), // 0x2c
+      0xc3, // 0x31
+    ]);
+    // Client dispatch table @ CLI_RDATA+0x00: [0]=0, [1]=CLI_TEXT+0x00
+    cliRdata.writeUInt32LE(0, 0x00);
+    cliRdata.writeUInt32LE(CLI_TEXT >>> 0, 0x04);
+    writeBin(
+      join(dllDir, 'D2Client.dll'),
+      buildPe32(CLI_BASE, [
+        { name: '.text', rva: 0x1000, data: cliText, characteristics: SCN_TEXT },
+        { name: '.rdata', rva: 0x2000, data: cliRdata, characteristics: SCN_RDATA },
+      ]),
+    );
+
+    const SND_BASE = 0x6f9b0000;
+    const SND_TEXT = SND_BASE + 0x1000;
+    const sndText = Buffer.alloc(0x100, 0xcc);
+    const sndExp = buildExportRdata(0x2000, 10000, [{ kind: 'fn', rva: 0x1010, name: 'SndSetVolume' }]);
+    const sndStr = writeCStringAt(sndExp.data, SND_BASE + 0x2000, SND_BASE + 0x2400, 'UniqueDirectSoundInitTag');
+    writeCodeAt(sndText, SND_TEXT, SND_TEXT + 0x10, [...x86PushImm32(sndStr), 0xc3]);
+    writeBin(
+      join(dllDir, 'D2sound.dll'),
+      buildPe32(
+        SND_BASE,
+        [
+          { name: '.text', rva: 0x1000, data: sndText, characteristics: SCN_TEXT },
+          { name: '.rdata', rva: 0x2000, data: sndExp.data, characteristics: SCN_RDATA },
+        ],
+        { exportDir: { rva: sndExp.expRva, size: sndExp.expSize } },
+      ),
+    );
+
+    // Include a mid-function kb/ call-site VA (0x6FAB1022) to prove kb/ VAs stay indexed without poisoning funcStarts!
+    writeText(join(repoDir, 'kb/ui/synth-hud.md'), '# HUD\nDispatches `0x6FAB1020`, calls at `0x6FAB1022`, and `0x6F9B1010`.\n');
+
+    const ancIdxPath = join(dir, 'anc-ref-index.json');
+    writeJson(ancIdxPath, {
+      schema: 'd2w-ref-index-v1',
+      pinnedCommit: 'unpinned',
+      modules: ['D2Client', 'D2Sound'],
+      filesWithoutMap: [],
+      functions: {
+        'D2Client:00610010': {
+          module: 'D2Client',
+          address: '00610010',
+          name: 'CltStFireBolt',
+          namespace: 'D2Client::SKILLS::Skills',
+          qualifiedName: 'D2Client::SKILLS::Skills::CltStFireBolt',
+          file: 'Source/D2Client/Skills/Skills.cpp',
+          startLine: 2,
+          endLine: 2,
+          strings: [],
+          sourceAssertions: [],
+        },
+        'D2Client:00610020': {
+          module: 'D2Client',
+          address: '00610020',
+          name: 'DrawSynthHud',
+          namespace: 'D2Client::UI::Hud',
+          qualifiedName: 'D2Client::UI::Hud::DrawSynthHud',
+          file: 'Source/D2Client/UI/Hud.cpp',
+          startLine: 10,
+          endLine: 20,
+          strings: ['ui/hud.cpp'],
+          sourceAssertions: [['ui/hud.cpp', 77]],
+        },
+        'D2Sound:00510010': {
+          module: 'D2Sound',
+          address: '00510010',
+          name: 'SndSetVolume',
+          namespace: 'D2Sound',
+          qualifiedName: 'D2Sound::SndSetVolume',
+          file: 'Source/D2Sound/Snd.cpp',
+          startLine: 5,
+          endLine: 12,
+          strings: ['uniquedirectsoundinittag'],
+          sourceAssertions: [],
+        },
+      },
+      dispatchTables: {},
+      clientDispatchTables: {
+        skillCltStFuncTable: {
+          module: 'D2Client',
+          baseAddress113c: '0x6FAB2000',
+          stride: 4,
+          count113c: 2,
+          pointerOffsets: [0],
+          prefixMatchWithZeroTail: false,
+          count: 2,
+          rows: [
+            { index: 0, fields: { '0': null } },
+            { index: 1, fields: { '0': 'D2Client::SKILLS::Skills::CltStFireBolt' } },
+          ],
+        },
+      },
+      scmdTable: [],
+      structSizes: {},
+    });
+
+    const mRes = runPython(MATCH_PY, [
+      '--index',
+      ancIdxPath,
+      '--d2-data',
+      dllDir,
+      '--repo-root',
+      repoDir,
+      '--out-dir',
+      outDir,
+      '--skip-server',
+      '--skip-client',
+      '--match-client-anchors',
+      '--s3-rounds',
+      '8',
+      '--no-disasm-cache',
+      '--pin-file',
+      PIN_FILE,
+    ]);
+    expect(mRes.status, `match --match-client-anchors failed:\n${mRes.stderr}`).toBe(0);
+    const anchorsPath = join(outDir, 'phase2/client-anchors-113c.json');
+    const ancDoc = JSON.parse(readFileSync(anchorsPath, 'utf8')) as {
+      schema: string;
+      summary: { totals: Record<string, number>; dispatchTables: Record<string, { mismatches: number; uniqueNonZeroVas: number }> };
+      modules: Record<string, { funcStarts: string[]; kbVas: Record<string, string[]> }>;
+      byTarget: Record<string, { matchSignal?: string; refQualifiedName?: string; exportOrdinal?: number; kbDocs?: string[] }>;
+    };
+    expect(ancDoc.schema).toBe('d2w-client-anchors-v1');
+    expect(ancDoc.summary.dispatchTables['skillCltStFuncTable']).toMatchObject({ mismatches: 0, uniqueNonZeroVas: 1 });
+    expect(ancDoc.summary.totals['assertionMatches']).toBe(1);
+    expect(ancDoc.summary.totals['stringMatches']).toBe(1);
+    expect(ancDoc.summary.totals['exportsTotal']).toBe(1);
+    expect(ancDoc.summary.totals['kbTextVas']).toBe(3);
+    // Mid-function kb/ VA 0x6FAB1022 MUST remain in kbVas & byTarget, MUST NOT enter funcStarts or steal assertion!
+    expect(ancDoc.modules['D2Client']!.kbVas['0x6FAB1022']).toEqual(['kb/ui/synth-hud.md']);
+    expect(ancDoc.byTarget['D2Client:0x6FAB1022']?.kbDocs).toEqual(['kb/ui/synth-hud.md']);
+    expect(ancDoc.modules['D2Client']!.funcStarts).not.toContain('0x6FAB1022');
+    expect(ancDoc.byTarget['D2Client:0x6FAB1000']).toMatchObject({
+      matchSignal: 'S1:skillCltStFuncTable[1]',
+      refQualifiedName: 'D2Client::SKILLS::Skills::CltStFireBolt',
+    });
+    expect(ancDoc.byTarget['D2Client:0x6FAB1020']).toMatchObject({
+      matchSignal: 'S2:assert',
+      refQualifiedName: 'D2Client::UI::Hud::DrawSynthHud',
+      kbDocs: ['kb/ui/synth-hud.md'],
+    });
+    expect(ancDoc.byTarget['D2Sound:0x6F9B1010']).toMatchObject({
+      exportOrdinal: 10000,
+      matchSignal: 'S2:str',
+      refQualifiedName: 'D2Sound::SndSetVolume',
+    });
+
+    // Verify --client-va D2Client:0x6FAB1020 is NOT truncated at mid-function kb/ VA 0x6FAB1022
+    const qNotTrunc = runPython(QUERY_PY, [
+      '--client-va',
+      'D2Client:0x6FAB1020',
+      '--client-anchors',
+      anchorsPath,
+      '--d2-data',
+      dllDir,
+      '--repo-root',
+      repoDir,
+      '--pin-file',
+      PIN_FILE,
+      '--no-disasm-cache',
+    ]);
+    expect(qNotTrunc.status, qNotTrunc.stderr).toBe(0);
+    expect(qNotTrunc.stdout).toContain('6fab1022:');
+    expect(qNotTrunc.stdout).toContain('6fab1031: ret');
+
+    // Verify --s3-rounds actually flows into server match summary (without --skip-server)
+    const s3Dir = join(dir, 's3-rounds');
+    const s3Repo = join(s3Dir, 'repo');
+    const s3Dlls = join(s3Dir, 'dlls');
+    const s3Out = join(s3Dir, 'out');
+    const s3Code = Buffer.alloc(0x40, 0xcc);
+    writeCodeAt(s3Code, 0x6fc21000, 0x6fc21000, [0x90, 0xc3]);
+    writeBin(join(s3Dlls, 'D2Game.dll'), buildPe32(0x6fc20000, [{ name: '.text', rva: 0x1000, data: s3Code, characteristics: SCN_TEXT }]));
+    writeJson(join(s3Repo, 'tools/oracle/callgraph/manifest-113c.json'), {
+      functions: [{ module: 'D2Game', va: '0x6FC21000', name: 'FN_S3', size: 2, callers: [], callees: [] }],
+    });
+    writeJson(join(s3Repo, 'tools/oracle/callgraph/dispatch-tables-113c.json'), { dispatchTables: [] });
+    writeJson(join(s3Repo, 'docs/oracle/k6-coverage/scenario-unreached.json'), { entries: [] });
+    const s3Res = runPython(MATCH_PY, [
+      '--index',
+      ancIdxPath,
+      '--d2-data',
+      s3Dlls,
+      '--repo-root',
+      s3Repo,
+      '--out-dir',
+      s3Out,
+      '--scope',
+      'all',
+      '--s3-rounds',
+      '8',
+      '--skip-client',
+      '--no-disasm-cache',
+      '--pin-file',
+      PIN_FILE,
+    ]);
+    expect(s3Res.status, s3Res.stderr).toBe(0);
+    const s3Match = JSON.parse(readFileSync(join(s3Out, 'match-113c-114d.json'), 'utf8')) as {
+      summary: { s3RoundsConfigured: number; s3RoundsExecuted: number };
+    };
+    expect(s3Match.summary.s3RoundsConfigured).toBe(8);
+    expect(s3Match.summary.s3RoundsExecuted).toBe(1); // stops early at fixpoint when promoted==0
+  });
+
+  it('query_ref supports --export-server-stage (frozen manifest incl. isUnreached=false + kernLine + .cache guard), --client-va (D2Sound/D2Win/D2CMP/D2Lang/D2gfx), and --export-client-stage', () => {
+    const dir = join(rootTmp, 'g6-query');
+    const repo = join(dir, 'repo');
+    const dllDir = join(dir, 'dlls');
+    const refDir = join(dir, 'ref');
+    mkdirSync(join(repo, '.cache'), { recursive: true });
+
+    // Create minimal PE32 for D2Game + all 5 secondary DLLs (note lowercase D2sound.dll!)
+    const dllSpecs: Array<[string, string, number]> = [
+      ['D2Game', 'D2Game.dll', 0x6fc20000],
+      ['D2Sound', 'D2sound.dll', 0x6f9b0000],
+      ['D2Win', 'D2Win.dll', 0x6f8e0000],
+      ['D2CMP', 'D2CMP.dll', 0x6fe10000],
+      ['D2Lang', 'D2Lang.dll', 0x6fc00000],
+      ['D2gfx', 'D2gfx.dll', 0x6fa80000],
+    ];
+    for (const [, fname, base] of dllSpecs) {
+      const code = Buffer.alloc(0x80, 0xcc);
+      // Include `jmp <next>; lea ecx,[ecx+0x0]` loop alignment in D2Sound to verify slice_handler doesn't truncate!
+      if (fname === 'D2sound.dll') {
+        writeCodeAt(code, base + 0x1000, base + 0x1000, [
+          0x33, 0xc0,       // +0x00: xor eax, eax
+          0xeb, 0x03,       // +0x02: jmp +0x07
+          0x8d, 0x49, 0x00, // +0x04: lea ecx, [ecx+0x0]
+          0x40,             // +0x07: inc eax (must NOT be truncated!)
+          0xc3,             // +0x08: ret
+        ]);
+      } else {
+        writeCodeAt(code, base + 0x1000, base + 0x1000, [0x33, 0xc0, 0xc3]); // xor eax, eax; ret
+      }
+      writeBin(join(dllDir, fname), buildPe32(base, [{ name: '.text', rva: 0x1000, data: code, characteristics: SCN_TEXT }]));
+    }
+
+    writeText(
+      join(repo, 'src/server/game/synth-stage.ts'),
+      '// header\n// line 2\nexport function SYNTH_NowReached_113c(): number { return 0; }\n',
+    );
+    writeText(join(refDir, 'Source/D2Sound/Snd.cpp'), 'void SndStub() {\n  return;\n}\n');
+
+    const matchPath = join(repo, '.cache/match-113c-114d.json');
+    writeJson(matchPath, {
+      schema: 'd2w-ref-match-v1',
+      scope: 'all',
+      summary: {},
+      entries: [
+        {
+          module: 'D2Game',
+          va: '0x6FC21000',
+          size: 3,
+          name113c: 'SYNTH_NowReached',
+          kernFile: 'src/server/game/synth-stage.ts',
+          tsSymbol: 'SYNTH_NowReached_113c',
+          isUnreached: false, // e.g. transitioned to T3-executed post-D1c!
+          structural: false,
+          subsystem: '',
+          confidence: 'exact',
+          score: 100,
+          signals: ['S1:test'],
+          matchKey: null,
+          refFile: null,
+          refLines: null,
+          refQualifiedName: null,
+          candidates: [],
+          flags: [],
+          callers: [],
+          callees: [],
+        },
+      ],
+    });
+
+    const stageManifest = join(dir, 'd2-server-manifest.json');
+    writeJson(stageManifest, {
+      schema: 'd2w-phase2-server-manifest-v1',
+      entries: [
+        {
+          target: 'D2Game:0x6FC21000',
+          stage: 1,
+          module: 'D2Game',
+          va: '0x6FC21000',
+          subsystem: 'Party/Player/Client',
+          structural: false,
+          isMultiplayerBlindspot: true,
+        },
+        {
+          target: 'D2Game:0x6FC29990',
+          stage: 2,
+          module: 'D2Game',
+          va: '0x6FC29990',
+          subsystem: 'Missiles',
+        },
+      ],
+    });
+
+    // (a) .cache/ write guard blocks export outside repo/.cache
+    const blockedSrv = runPython(QUERY_PY, [
+      '--match',
+      matchPath,
+      '--d2-data',
+      dllDir,
+      '--ref-dir',
+      refDir,
+      '--repo-root',
+      repo,
+      '--pin-file',
+      PIN_FILE,
+      '--export-server-stage',
+      join(dir, 'outside-srv'),
+      '--stage-manifest',
+      stageManifest,
+      '--stage',
+      '1',
+    ]);
+    expect(blockedSrv.status).toBe(2);
+
+    // (b) Export stage 1 inside repo/.cache works even with isUnreached=false & locates TS line 3
+    const srvOut = join(repo, '.cache/wp-s1');
+    const okSrv = runPython(QUERY_PY, [
+      '--match',
+      matchPath,
+      '--d2-data',
+      dllDir,
+      '--ref-dir',
+      refDir,
+      '--repo-root',
+      repo,
+      '--pin-file',
+      PIN_FILE,
+      '--no-disasm-cache',
+      '--export-server-stage',
+      srvOut,
+      '--stage-manifest',
+      stageManifest,
+      '--stage',
+      '1',
+      '--batch-size',
+      '10',
+    ]);
+    expect(okSrv.status, okSrv.stderr).toBe(0);
+    const srvIdx = JSON.parse(readFileSync(join(srvOut, '00-index.json'), 'utf8')) as {
+      totalTargets: number;
+      mp54Count: number;
+      entries: Array<{ target: string; kernLine: number | null; isUnreachedNow: boolean; batchFile: string }>;
+    };
+    expect(srvIdx.totalTargets).toBe(1);
+    expect(srvIdx.mp54Count).toBe(1);
+    expect(srvIdx.entries[0]).toMatchObject({
+      target: 'D2Game:0x6FC21000',
+      kernLine: 3,
+      isUnreachedNow: false,
+    });
+    expect(readFileSync(join(srvOut, srvIdx.entries[0]!.batchFile), 'utf8')).toContain('synth-stage.ts:3');
+
+    // (c) --client-va works across D2Sound (lowercase D2sound.dll), D2Win, D2CMP, D2Lang, D2gfx
+    const anchorsPath = join(repo, '.cache/client-anchors.json');
+    writeJson(anchorsPath, {
+      schema: 'd2w-client-anchors-v1',
+      modules: {},
+      byTarget: {
+        'D2Sound:0x6F9B1000': {
+          module: 'D2Sound',
+          dll: 'D2sound.dll',
+          va: '0x6F9B1000',
+          sources: ['export', 'kb'],
+          exportOrdinal: 10000,
+          refQualifiedName: 'D2Sound::SndStub',
+          refFile: 'Source/D2Sound/Snd.cpp',
+          refLines: [1, 3],
+          matchSignal: 'S2:str',
+          kbDocs: ['kb/audio/snd.md'],
+        },
+      },
+    });
+    for (const [mod, fname, base] of dllSpecs.slice(1)) {
+      const vaHex = `0x${(base + 0x1000).toString(16).toUpperCase()}`;
+      const cRes = runPython(QUERY_PY, [
+        '--client-va',
+        `${mod.toLowerCase()}:${vaHex}`,
+        '--client-anchors',
+        anchorsPath,
+        '--d2-data',
+        dllDir,
+        '--ref-dir',
+        refDir,
+        '--repo-root',
+        repo,
+        '--pin-file',
+        PIN_FILE,
+        '--no-disasm-cache',
+      ]);
+      expect(cRes.status, `--client-va ${mod}:${vaHex} failed:\n${cRes.stderr}`).toBe(0);
+      expect(cRes.stdout).toContain(`${mod}:${vaHex}`);
+      expect(cRes.stdout).toContain(`\`${fname}\``);
+      expect(cRes.stdout).toContain('xor');
+      if (mod === 'D2Sound') {
+        expect(cRes.stdout).toContain('6f9b1007: inc eax'); // past `jmp +0x07; lea ecx,[ecx+0x0]`
+        expect(cRes.stdout).toContain('D2Sound::SndStub');
+        expect(cRes.stdout).toContain('kb/audio/snd.md');
+        expect(cRes.stdout).toContain('1.14d secondary reference');
+      }
+    }
+
+    // (d) --export-client-stage enforces .cache/ guard & emits batched workpack + 00-index.json
+    const cliTargets = join(dir, 'cli-s4-targets.json');
+    writeJson(cliTargets, {
+      name: 'Client Stage 4 Synth',
+      targets: [
+        { target: 'D2Sound:0x6F9B1000', groupId: 'C4-audio', source: 'export', tsFiles: ['src/client/audio/sfx.ts'] },
+        { target: 'D2gfx:0x6FA81000', groupId: 'C4-gfx', source: 'export', tsFiles: ['src/client/render/gfx.ts'] },
+      ],
+    });
+    const blockedCli = runPython(QUERY_PY, [
+      '--export-client-stage',
+      join(dir, 'outside-cli'),
+      '--targets-file',
+      cliTargets,
+      '--d2-data',
+      dllDir,
+      '--ref-dir',
+      refDir,
+      '--repo-root',
+      repo,
+      '--pin-file',
+      PIN_FILE,
+    ]);
+    expect(blockedCli.status).toBe(2);
+
+    const cliOut = join(repo, '.cache/wp-cli-s4');
+    const okCli = runPython(QUERY_PY, [
+      '--export-client-stage',
+      cliOut,
+      '--targets-file',
+      cliTargets,
+      '--client-anchors',
+      anchorsPath,
+      '--d2-data',
+      dllDir,
+      '--ref-dir',
+      refDir,
+      '--repo-root',
+      repo,
+      '--pin-file',
+      PIN_FILE,
+      '--no-disasm-cache',
+    ]);
+    expect(okCli.status, okCli.stderr).toBe(0);
+    const cliIdx = JSON.parse(readFileSync(join(cliOut, '00-index.json'), 'utf8')) as {
+      totalTargets: number;
+      matchedTargets: number;
+      batches: Array<{ file: string }>;
+    };
+    expect(cliIdx.totalTargets).toBe(2);
+    expect(cliIdx.matchedTargets).toBe(1);
+    expect(cliIdx.batches.length).toBe(2);
+  });
+
+  it('audit_report_schema --mode phase2 enforces all 5 overrides while default --mode pilot keeps strict 4-DLL and disposition contracts', () => {
+    const dir = join(rootTmp, 'g6-schema');
+    const deny = join(dir, 'deny.txt');
+    writeText(deny, 'forbidden_fixture_tok\n');
+    const PROOF = '0x6F9B1000: 8b 41 04 mov eax, [ecx+0x4]; cmp eax, 0x32; jge 0x6F9B1020';
+
+    const mkF = (
+      id: string,
+      track: 'server' | 'client',
+      target: string,
+      ov: Record<string, unknown> = {},
+    ) => ({
+      id,
+      track,
+      target,
+      refAnchor: 'Synth::Anchor',
+      diablo2WebFiles: [track === 'server' ? 'src/server/game/a.ts' : 'src/client/audio/a.ts'],
+      verdict: 'equivalent',
+      secondaryTags: [],
+      severity: 'info',
+      summary: 'Clean v1.13c verified summary text',
+      dll113cEvidence: null,
+      runtimeVerification: 'static_only',
+      t3TriggerHint: null,
+      disposition: 'no_action',
+      giteaIssue: null,
+      ...ov,
+    });
+
+    // (1) Server phase2: manifest dict w/ --stage 1, D2Game: prefix normalized, inPilot=0 allowed,
+    //     fixed_in_phase2 excluded from drafts + in fixed table (with & without optional giteaIssue),
+    //     comment2126 suppressed by default, dual_slot_requires_check enforced on expected_server!
+    const srvManifest = join(dir, 'srv-manifest.json');
+    writeJson(srvManifest, {
+      entries: [
+        { target: 'D2Game:0x6FC49BA0', stage: 1 },
+        { target: 'D2Common:0x6FD803E0', stage: 1 },
+        { target: 'D2Game:0x6FC39740', stage: 1 },
+        { target: 'D2Game:0x6FC99999', stage: 2 },
+      ],
+    });
+    const zeroPilotMatch = join(dir, 'match-zero-pilot.json');
+    writeJson(zeroPilotMatch, {
+      entries: [
+        { module: 'D2Game', va: '0x6FC49BA0', inPilot: false, subsystem: 'Party/Player/Client', flags: [] },
+        { module: 'D2Common', va: '0x6FD803E0', inPilot: false, subsystem: 'D2Common', flags: [] },
+        { module: 'D2Game', va: '0x6FC39740', inPilot: false, subsystem: 'Party/Player/Client', flags: ['dual_slot_requires_check'] },
+      ],
+    });
+    const srvFindingsPath = join(dir, 'srv-findings.json');
+    writeJson(srvFindingsPath, {
+      schema: 'd2w-ref-audit-findings-v1',
+      track: 'server',
+      findings: [
+        mkF('S-1', 'server', '0x6FC49BA0', {
+          verdict: 'confirmed_113c_bug',
+          severity: 'P0',
+          disposition: 'fixed_in_phase2',
+          fixedCommit: '1234abcd',
+          giteaIssue: 2301,
+          dll113cEvidence: { dll: 'D2Game.dll', va: '0x6FC49BA0', objdumpProof: PROOF },
+          runtimeVerification: 'wine_trace_repro',
+        }),
+        mkF('S-2', 'server', 'd2common:0x6fd803e0', {
+          verdict: 'confirmed_113c_gap',
+          severity: 'P1',
+          disposition: 'fixed_in_phase2',
+          fixedCommit: '5678ef01',
+          giteaIssue: 2302,
+          dll113cEvidence: { dll: 'D2Common.dll', va: '0x6FD803E0', objdumpProof: PROOF },
+          runtimeVerification: 'unit_test',
+        }),
+        mkF('S-3', 'server', 'D2Game:0x6FC39740', {
+          verdict: 'confirmed_113c_gap',
+          severity: 'P2',
+          disposition: 'deferred_phase2',
+          secondaryTags: ['dual_slot_checked'],
+          dll113cEvidence: { dll: 'D2Game.dll', va: '0x6FC39740', objdumpProof: PROOF },
+        }),
+      ],
+    });
+    const srvRpt = join(dir, 'out/srv.md');
+    const srvDrf = join(dir, 'out/srv-drafts.json');
+    const rSrv = runPython(SCHEMA_PY, [
+      '--mode',
+      'phase2',
+      '--stage',
+      '1',
+      '--stage-tag',
+      'srv-s1',
+      '--server-findings',
+      srvFindingsPath,
+      '--expected-server-targets',
+      srvManifest,
+      '--match',
+      zeroPilotMatch,
+      '--pii-denylist-file',
+      deny,
+      '--out-report',
+      srvRpt,
+      '--out-issues',
+      srvDrf,
+    ]);
+    expect(rSrv.status, rSrv.stderr).toBe(0);
+    const srvDrafts = JSON.parse(readFileSync(srvDrf, 'utf8')) as {
+      comment2126: unknown;
+      drafts: Array<{ dedupKey: string; findingIds: string[] }>;
+    };
+    expect(srvDrafts.comment2126).toBeNull();
+    expect(srvDrafts.drafts).toHaveLength(1); // S-1 & S-2 fixed_in_phase2 excluded!
+    expect(srvDrafts.drafts[0]).toMatchObject({
+      dedupKey: 'ref-audit:p2:srv-s1:p2-rollup',
+      findingIds: ['S-3'],
+    });
+    const srvMd = readFileSync(srvRpt, 'utf8');
+    expect(srvMd).toContain('## Fixed in Phase 2 (2)');
+    expect(srvMd).toContain('1234abcd');
+    expect(srvMd).toContain('#2301');
+    const p2SumMatch = /<!-- phase2-summary: (\{[^\n]+\}) -->/.exec(srvMd);
+    expect(p2SumMatch).not.toBeNull();
+    expect(JSON.parse(p2SumMatch![1]!) as Record<string, unknown>).toMatchObject({
+      total_expected: 3,
+      audited_unique: 3,
+      fixed_in_phase2: 2,
+      fixed_in_phase2_p0: 1,
+      open_new_p0: 0,
+    });
+
+    // (1b) dual_slot_requires_check fails when dual_slot_checked omitted on expected_server non-pilot target
+    const srvNoDual = join(dir, 'srv-no-dual.json');
+    writeJson(srvNoDual, [
+      mkF('S-1', 'server', '0x6FC49BA0'),
+      mkF('S-2', 'server', 'D2Common:0x6FD803E0'),
+      mkF('S-3', 'server', '0x6FC39740'), // missing dual_slot_checked!
+    ]);
+    expect(
+      runPython(SCHEMA_PY, [
+        '--mode', 'phase2', '--stage', '1',
+        '--server-findings', srvNoDual, '--expected-server-targets', srvManifest,
+        '--match', zeroPilotMatch, '--check-only',
+      ]).status,
+    ).toBe(1);
+
+    // (1c) fixed_in_phase2 requires BOTH non-empty fixedCommit AND positive-int giteaIssue;
+    //      default --mode pilot rejects fixed_in_phase2.
+    const badFixed = join(dir, 'bad-fixed.json');
+    const oneExp = join(dir, 'one-exp.json');
+    writeJson(oneExp, ['D2Game:0x6FC49BA0']);
+    writeJson(badFixed, [
+      mkF('S-BF', 'server', '0x6FC49BA0', {
+        verdict: 'confirmed_113c_bug', severity: 'P0', disposition: 'fixed_in_phase2', giteaIssue: 2310,
+        dll113cEvidence: { dll: 'D2Game.dll', va: '0x6FC49BA0', objdumpProof: PROOF },
+      }),
+    ]);
+    const rBadCommit = runPython(SCHEMA_PY, ['--mode', 'phase2', '--server-findings', badFixed, '--expected-server-targets', oneExp, '--check-only']);
+    expect(rBadCommit.status).toBe(1);
+    expect(rBadCommit.stderr).toContain('fixedCommit');
+
+    const badFixedNullIssue = join(dir, 'bad-fixed-null-issue.json');
+    writeJson(badFixedNullIssue, [
+      mkF('S-BFN', 'server', '0x6FC49BA0', {
+        verdict: 'confirmed_113c_bug', severity: 'P0', disposition: 'fixed_in_phase2', fixedCommit: 'abc1234', giteaIssue: null,
+        dll113cEvidence: { dll: 'D2Game.dll', va: '0x6FC49BA0', objdumpProof: PROOF },
+      }),
+    ]);
+    const rNullIssue = runPython(SCHEMA_PY, ['--mode', 'phase2', '--server-findings', badFixedNullIssue, '--expected-server-targets', oneExp, '--check-only']);
+    expect(rNullIssue.status).toBe(1);
+    expect(rNullIssue.stderr).toContain('giteaIssue');
+
+    const badFixedZeroIssue = join(dir, 'bad-fixed-zero-issue.json');
+    writeJson(badFixedZeroIssue, [
+      mkF('S-BFZ', 'server', '0x6FC49BA0', {
+        verdict: 'confirmed_113c_bug', severity: 'P0', disposition: 'fixed_in_phase2', fixedCommit: 'abc1234', giteaIssue: 0,
+        dll113cEvidence: { dll: 'D2Game.dll', va: '0x6FC49BA0', objdumpProof: PROOF },
+      }),
+    ]);
+    const rZeroIssue = runPython(SCHEMA_PY, ['--mode', 'phase2', '--server-findings', badFixedZeroIssue, '--expected-server-targets', oneExp, '--check-only']);
+    expect(rZeroIssue.status).toBe(1);
+    expect(rZeroIssue.stderr).toContain('giteaIssue');
+
+    const badPilotDisp = join(dir, 'bad-pilot-disp.json');
+    const pilotMatch = join(dir, 'pilot-match.json');
+    writeJson(pilotMatch, { entries: [{ module: 'D2Game', va: '0x6FC49BA0', inPilot: true, flags: [] }] });
+    writeJson(badPilotDisp, [
+      mkF('S-BP', 'server', '0x6FC49BA0', {
+        verdict: 'confirmed_113c_bug', severity: 'P0', disposition: 'fixed_in_phase2', fixedCommit: 'abc1234', giteaIssue: 2311,
+        dll113cEvidence: { dll: 'D2Game.dll', va: '0x6FC49BA0', objdumpProof: PROOF },
+      }),
+    ]);
+    expect(runPython(SCHEMA_PY, ['--server-findings', badPilotDisp, '--match', pilotMatch, '--check-only']).status).toBe(1);
+
+    // (1d) --emit-comment-2126 re-enables comment2126 in phase2 mode
+    const srvDrf2 = join(dir, 'out/srv-drafts-2126.json');
+    const r2126 = runPython(SCHEMA_PY, [
+      '--mode', 'phase2', '--stage', '1', '--emit-comment-2126',
+      '--server-findings', srvFindingsPath, '--expected-server-targets', srvManifest,
+      '--match', zeroPilotMatch, '--out-issues', srvDrf2,
+    ]);
+    expect(r2126.status, r2126.stderr).toBe(0);
+    expect((JSON.parse(readFileSync(srvDrf2, 'utf8')) as { comment2126: unknown }).comment2126).not.toBeNull();
+
+    // (2) Client phase2: all 6 client DLL targets + S2C:0xXX, D2Sound.dll -> D2sound.dll canon, no --scmd needed
+    const cliExp = join(dir, 'cli-exp.json');
+    writeJson(cliExp, {
+      targets: [
+        { target: 'D2Win:0x6F8E1000' },
+        { target: 'D2Sound:0x6F9B1000' },
+        { target: 'D2CMP:0x6FE11000' },
+        { target: 'D2Lang:0x6FC01000' },
+        { target: 'D2gfx:0x6FA81000' },
+        { target: 'S2C:0x0C' },
+      ],
+    });
+    const cliFindings = join(dir, 'cli-findings.json');
+    writeJson(cliFindings, [
+      mkF('C-1', 'client', 'd2win:0x6f8e1000', {
+        verdict: 'confirmed_113c_bug', severity: 'P0', disposition: 'deferred_phase2',
+        diablo2WebFiles: ['src/client/ui/panel.ts'],
+        dll113cEvidence: { dll: 'D2Win.dll', va: '0x6F8E1000', objdumpProof: PROOF },
+      }),
+      mkF('C-2', 'client', 'd2sound:0x6f9b1000', {
+        verdict: 'confirmed_113c_gap', severity: 'P1', disposition: 'deferred_phase2',
+        diablo2WebFiles: ['src/client/audio/mixer.ts'],
+        dll113cEvidence: { dll: 'D2Sound.dll', va: '0x6F9B1000', objdumpProof: PROOF },
+      }),
+      mkF('C-3', 'client', 'D2CMP:0x6FE11000', {
+        dll113cEvidence: { dll: 'D2CMP.dll', va: '0x6FE11000', objdumpProof: PROOF },
+      }),
+      mkF('C-4', 'client', 'D2Lang:0x6FC01000', {
+        dll113cEvidence: { dll: 'D2Lang.dll', va: '0x6FC01000', objdumpProof: PROOF },
+      }),
+      mkF('C-5', 'client', 'D2gfx:0x6FA81000', {
+        dll113cEvidence: { dll: 'D2gfx.dll', va: '0x6FA81000', objdumpProof: PROOF },
+      }),
+      mkF('C-6', 'client', 'S2C:0x0c'),
+    ]);
+    const cliRpt = join(dir, 'out/cli.md');
+    const cliDrf = join(dir, 'out/cli-drafts.json');
+    const rCli = runPython(SCHEMA_PY, [
+      '--mode', 'phase2', '--stage-tag', 'cli-s2',
+      '--client-findings', cliFindings, '--expected-client-targets', cliExp,
+      '--pii-denylist-file', deny, '--out-report', cliRpt, '--out-issues', cliDrf,
+    ]);
+    expect(rCli.status, rCli.stderr).toBe(0);
+    const cliDrafts = JSON.parse(readFileSync(cliDrf, 'utf8')) as {
+      drafts: Array<{ dedupKey: string; body: string }>;
+    };
+    const sndDraft = cliDrafts.drafts.find((d) => d.dedupKey === 'ref-audit:p2:cli-s2:p0p1:sound');
+    expect(sndDraft).toBeDefined();
+    expect(sndDraft!.body).toContain('`D2sound.dll`');
+    expect(sndDraft!.body).not.toContain('D2Sound.dll');
+    const cliSum = JSON.parse(/<!-- phase2-summary: (\{[^\n]+\}) -->/.exec(readFileSync(cliRpt, 'utf8'))![1]!) as {
+      open_new_p0: number;
+      audited_unique: number;
+    };
+    expect(cliSum.open_new_p0).toBe(1);
+    expect(cliSum.audited_unique).toBe(6);
+
+    // (3) Fail-closed checks in phase2: missing target, PII, clean-room leak, short objdumpProof, and pilot STILL rejects D2Win.dll
+    const oneCliExp = join(dir, 'one-cli-exp.json');
+    writeJson(oneCliExp, ['D2Win:0x6F8E1000']);
+    const twoCliExp = join(dir, 'two-cli-exp.json');
+    writeJson(twoCliExp, ['D2Win:0x6F8E1000', 'D2Win:0x6F8E2000']);
+    const dupExp = join(dir, 'dup-exp.json');
+    writeJson(dupExp, ['D2Game:0x6FC49BA0', '0x6FC49BA0']); // cross-form dup!
+    const okOneSrv = join(dir, 'ok-one-srv.json');
+    writeJson(okOneSrv, [mkF('S-OK', 'server', '0x6FC49BA0')]);
+    const okOneCli = join(dir, 'ok-one-cli.json');
+    writeJson(okOneCli, [mkF('C-OK', 'client', 'D2Win:0x6F8E1000')]);
+    expect(runPython(SCHEMA_PY, ['--mode', 'phase2', '--client-findings', okOneCli, '--expected-client-targets', twoCliExp, '--check-only']).status).toBe(1);
+    const rDupExp = runPython(SCHEMA_PY, ['--mode', 'phase2', '--server-findings', okOneSrv, '--expected-server-targets', dupExp, '--check-only']);
+    expect(rDupExp.status).toBe(1);
+    expect(rDupExp.stderr.toLowerCase()).toContain('duplicate');
+
+    const piiCli = join(dir, 'pii-cli.json');
+    writeJson(piiCli, [mkF('C-PII', 'client', 'D2Win:0x6F8E1000', { summary: 'contains forbidden_fixture_tok here' })]);
+    expect(runPython(SCHEMA_PY, ['--mode', 'phase2', '--client-findings', piiCli, '--expected-client-targets', oneCliExp, '--pii-denylist-file', deny, '--check-only']).status).toBe(1);
+
+    const leakCli = join(dir, 'leak-cli.json');
+    writeJson(leakCli, [mkF('C-LEAK', 'client', 'D2Win:0x6F8E1000', { summary: 'uses D2_STATIC_GUARD(x) macro' })]);
+    expect(runPython(SCHEMA_PY, ['--mode', 'phase2', '--client-findings', leakCli, '--expected-client-targets', oneCliExp, '--check-only']).status).toBe(1);
+
+    const shortProof = join(dir, 'short-proof.json');
+    writeJson(shortProof, [
+      mkF('C-SP', 'client', 'D2Win:0x6F8E1000', {
+        verdict: 'confirmed_113c_bug', severity: 'P1', disposition: 'deferred_phase2',
+        dll113cEvidence: { dll: 'D2Win.dll', va: '0x6F8E1000', objdumpProof: 'too short' },
+      }),
+    ]);
+    expect(runPython(SCHEMA_PY, ['--mode', 'phase2', '--client-findings', shortProof, '--expected-client-targets', oneCliExp, '--check-only']).status).toBe(1);
+
+    // Default --mode pilot STILL rejects D2Win.dll
+    const pilotD2Win = join(dir, 'pilot-d2win.json');
+    const scmdOne = join(dir, 'scmd-one.json');
+    writeJson(scmdOne, { entries: [{ opcode: 0x0c, handlerKind: 'direct', refConflict: false, sizeConflict: false }] });
+    writeJson(pilotD2Win, [
+      mkF('C-PDW', 'client', 'S2C:0x0C', {
+        verdict: 'confirmed_113c_bug', severity: 'P1', disposition: 'deferred_phase2',
+        dll113cEvidence: { dll: 'D2Win.dll', va: '0x6F8E1000', objdumpProof: PROOF },
+      }),
+    ]);
+    expect(runPython(SCHEMA_PY, ['--client-findings', pilotD2Win, '--scmd', scmdOne, '--check-only']).status).toBe(1);
   });
 });

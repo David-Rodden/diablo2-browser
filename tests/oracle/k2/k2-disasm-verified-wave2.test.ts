@@ -1145,26 +1145,27 @@ describe('K2 Disassembly-Verified Wave 2 (129 D2Game.dll VAs across k2w3-b8, k2w
   })
 
   it('verifies 1.13c instruction-level disassembly fixes across all 6 bug classes', () => {
-    // 1. Bug Class 1: 0x6FC9E640 passes nTargetDist = 9 to 0x6FD11D90 (retreats when dist < 9)
+    // 1. Bug Class 1: 0x6FC9E640 passes nTargetDist = 9 to 0x6FD11D90 (retreats when actual dist < 9)
     {
       const w = createW3B8World()
       const { m, pGame } = w
       const caster = allocW3Monster(w, 40, 20, 100, 100)
-      const foe = allocW3Monster(w, 41, 21, 104, 100) // dist = 4 < 9 => retreats to X < 100!
+      const foe = allocW3Monster(w, 41, 21, 104, 100) // actual dist = 4 < 9 => 0x6FD11D90 retreats to X = 95!
+      // Clear pRoom so UNITS_HasCollisionBetweenUnits (0x6FC9E758) reports unobstructed LOS rather than
+      // hitting the blocked-LOS skill-cast path (0x6FC9E77D) which sets targetX = foe.x (104) via 0x6FC95EDB.
+      m.setU32(caster.pPath + 0x1c, 0)
       m.setU32(caster.pAiParam + 0x08, foe.pUnit)
-      m.setU32(caster.pAiParam + 0x14, 4)
+      m.setU32(caster.pAiParam + 0x14, 11) // D2Game:0x6FC9E855: nDist > 10 reaches 0x6FD11D90(..., nTargetDist=9)
       m.setU32(caster.pAiParam + 0x18, 0)
+      m.setU16(caster.pMonRecord + 0x5c, 0) // aip2 = 0 => rollMove >= aip2 (0x6FC9E851)
       m.setU16(caster.pMonRecord + 0x170, 0xffff)
       m.setU16(caster.pMonRecord + 0x172, 0xffff)
       m.setU16(caster.pMonRecord + 0x174, 0xffff)
       m.setU32(caster.pAiControl + 0x14, 1)
-      m.setU32(caster.pAiControl + 0x1c, 2) // phase 2 => rollMove branch
-      m.setU16(caster.pMonRecord + 0x62, 100) // aip3 = 100% => enters nDist <= 8 || nDist >= 10
-      m.setU32(caster.pUnit + 0x20, 1) // rollMove >= 0x4b or adjust seed so it hits StepRelative
-      // Find deterministic seed where rollSeedAt6FC21180(..., 100) >= 0x4b (75)
-      m.setU32(caster.pUnit + 0x20, 0x00000013)
-      m.setU32(caster.pUnit + 0x24, 0)
+      m.setU32(caster.pAiControl + 0x1c, 0) // D2Game:0x6FC9E834: cooldown <= 0 so rollMove branch executes
+      m.setU16(caster.pMonRecord + 0x62, 100)
       // Force rollMove >= 75: test seeds quickly
+      m.setU32(caster.pUnit + 0x24, 0)
       for (let s = 1; s < 50; s++) {
         const probe = Number((BigInt(s) * 0x6ac690c5n) & 0xffffffffn) >>> 0
         if (probe % 100 >= 0x4b) {
@@ -1175,6 +1176,7 @@ describe('K2 Disassembly-Verified Wave 2 (129 D2Game.dll VAs across k2w3-b8, k2w
       AI_AuraBuffAndLineOfSightSkillCaster_6FC9E640_113c(m, pGame, caster.pUnit, caster.pAiParam)
       // Target X sits at pPath + 0x10 (16-bit targetX in dynamic path)
       const targetX = m.u16(caster.pPath + 0x10)
+      expect(targetX).toBeGreaterThan(0)
       expect(targetX).toBeLessThan(100)
     }
 

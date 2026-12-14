@@ -39,20 +39,39 @@ Effective Tier 2 non-NPC monster denominator: **`644 − 93 = 551`** (current ve
 
 ---
 
-## 3. Excluded NPC Rows (`5`) & Derived Deprecated `MonAI.txt` Rows (`7` of `144`)
+## 3. Excluded NPC Rows (`4` here; `+3` in companion = `7`) & Derived Deprecated `MonAI.txt` Rows (`6` here; `+1` = `7` of `144`)
 
-Five `enabled=1, npc=1` rows also have `0` placements across all 2,077 DS1 files and `0` `D2Game.dll` spawn sites:
+Four `enabled=1, npc=1` rows have `0` placements across all 2,077 DS1 files and `0` `D2Game.dll` spawn sites:
 - `185:camel` (`MonPreset:A1[14]`, `AI=Idle`, 0 DS1)
-- `270:rogue2` (not in `MonPreset.txt`, `AI=GoodNpcRanged`, 0 DS1)
 - `272:rogue3` (`MonPreset:A1[22]`, `AI=TownRogue`, 0 DS1; `MonPlace 14:place_talkingrogue` returns `0`)
 - `377:act2guard4` (`MonPreset:A2[54]`, `AI=Idle`, 0 DS1)
 - `378:act2guard5` (`MonPreset:A2[55]`, `AI=Idle`, 0 DS1)
 
-Excluding the `93` deprecated non-NPC + `5` deprecated NPC rows automatically removes **`7` deprecated `MonAI.txt` entries** (every `enabled=1` referencing row is deprecated):
+*(See [`d2game-unreachable-presets-537-539-574-113c.md`](./d2game-unreachable-presets-537-539-574-113c.md) for the additional 3 excluded NPC rows `537..539:ancientstatue1..3` → `MonAI 132:AncientStatue`.)*
+
+### 3.1 Reclassified as REACHABLE (Removed from Exclusion List): `270:rogue2` / `MonAI 60:GoodNpcRanged` (`D2Game:0x6FC39740`)
+
+Although `270:rogue2` has `0` DS1 placements and `0` MPQ table references, it is **organically spawned by `D2Game.dll`'s Act 1 ambient wandering-monster table** (missed by direct-constant operand scans because `0x10E` lives in `.rdata` table `0x6FD2F408`):
+
+1. **`GAME_UpdateActRooms` (`D2Game:0x6FC4CBE0`, called from `0x6FC4E050 @ 0x6FC4E0D0`)** (and the single-room sibling `0x6FC4CB80 → 0x6FC67950`): when `pAct->bRoomListDirty (+0x54) != 0`, walks `pAct->pRoom1 (+0x10)` and, **before** presets/objects/monsters populate (`pRoom->dwFlags & 1 == 0`), steps `pRoom->sSeed (+0x6C)` via MWC (`lo * 0x6AC690C5 + hi`):
+   - **Gate 1 (`0x6FC4CC5B`)**: `(lo1 & 0x7FFF) == 0` (prob $2^{-15}$; for `hi = 0x29A`, equivalent to `seedLo & 0x7FFF == 0x322E`).
+   - **Gate 2 (`0x6FC4CC67`)**: `pRoom->nNumClients (+0x78) == 0`. On same-act waypoint travel (`C2S 0x49` → `0x6FCF0D30 → 0x6FC8E930 → 0x6FCBE170 → D2Common!#10816 [0x6FD8CDF0] → 0x6FD019C0`), the destination WP room is allocated with `nNumClients = 0` and enters `0x6FC4CBE0` (`0x6FC4E0D0`) strictly **before** `CLIENTS_SyncRooms` (`0x6FCBD5B0 @ 0x6FC4E0E9`, the sole path to `D2Common!#10879` `DUNGEON_AddClientToRoom` via `0x6FC6B1D0 → 0x6FCBDC10 @ 0x6FCBDC7D`).
+   - **Gate 3 (`0x6FC4CC7C`)**: `LevelsTxt[nLevelId].nMonWndr (+0x2E) != 0` — true for **36 Act 1 levels** `{2..7, 9..37, 39}` (the 3 excluded Act 1 `MonWndr=0` levels are `1:Rogue Encampment`, `8:Den of Evil`, and `38:Tristram`).
+2. **`REGPOP_RollAmbientSpawn` (`D2Game:0x6FC67820`)**: steps `pRoom->sSeed` → `(lo2, hi2)`:
+   - **Gate 4 (`0x6FC67851`)**: `(lo2 % 100) < 3` (unsigned `div 0x64`, signed `cmp edx, 3; jge`; combined probability $3 / 3{,}276{,}800 \approx 1 / 1{,}092{,}267$).
+   - **Gate 5 (`0x6FC67861`)**: `pGame->pMonReg[nLevelId]->nAmbientSpawned (+0x2C4) < 3`.
+3. **`REGPOP_SpawnAmbientPack` (`D2Game:0x6FC67660`)**:
+   - Reads `nAct = LevelsTxt+0x03`; indexes `byte[5][2]` at **`D2Game:0x6FD2F3FC`**: Act 0 = `{first=0, count=1}` (`00 01`), Acts 1–4 = `{0, 0}`.
+   - Calls `0x6FC21180(pRoom->sSeed, 1)` (steps seed, returns `0`), indexes `uint32[]` at **`D2Game:0x6FD2F408[0] = 0x0000010E = 270 (rogue2)`** (`MonStats+0x1E = 60:GoodNpcRanged`, `bAlign = 1`, `flags = 0x02058500`).
+   - Calls `0x6FC67450(pGame, pRoom, NULL, 270, &x, &y, bCheckSafeZone=0)` → `0x6FD0F650(270, mode=1, pGame, pRoom, x, y, -1, 0)` → **`0x6FD0FDB0(pUnit, 0)` with `ebx = 8`** (prepends onto `pGame+0x10F8[8]`, sets `[pUnit+0xD0] = 8`) → increments `[pMonReg+0x2C4]`.
+4. **Live Wine v1.13c Verification (`k9-t2-rogue2-monai60-l32`)**:
+   - Pure-C2S Normal `L32` Inner Cloister (`LvlPrest=256`, single fixed DS1 `file=0`, WP room `rel=(8,8,8x8)`, `a = 6` level rolls, `D2Common:0x6FDCC0E0` reseed `(dwInitSeed, 0x29A)` + `c = 64` fixed rolls), **`mapSeed = 2027539`** (`0x001EF013`) → `seedLo = 0x1701B22E`, `lo1 = 0x841C0000`, `hi1 = 0x09988C19`, `lo2 = 0x73248C19` (`% 100 = 1`).
+   - Real `D2Game.dll` v1.13c spawns `270:rogue2` (`uid=12`) at F71 `(20051, 5058)`, emits `S2C 0xAC` (`ac0c0000000e01534ec2138010114800`), executes 8 live `MonAI 60` ticks (6 stalls + 2 idle wanders at F103 & F141), passes `159/159` zero-divergence F3+ lockstep, and records real-DLL INT3 hits on **`0x6FC39740`**, **`0x6FC67820`**, **`0x6FC67660`**, and **`0x6FD0FDB0`**.
+
+Excluding the `93` deprecated non-NPC + `4` deprecated NPC rows here removes **`6` deprecated `MonAI.txt` entries** (plus `132:AncientStatue` from companion doc = **`7` total excluded**, effective `MonAI` denominator **`137 / 137 = 100.00%`**, non-NPC unchanged at **`128 / 128 = 100.00%`**):
 
 | `MonAI` Index | Name | Scope | `D2Game` `pfnAiThink` | Sole Referencing `MonStats` Rows (All Excluded) |
 |---:|---|---|---|---|
-| `60` | `GoodNpcRanged` | NPC-only | `0x6FC39740` | `270:rogue2` |
 | `62` | `TownRogue` | NPC-only | `0x6FCC8350` | `272:rogue3` |
 | `75` | `QuillMother` | Non-NPC | `0x6FC9D910` | `313..317:quillbear1..5` |
 | `82` | `InvisoSpawner` | Non-NPC | `0x6FC3BCA0` | `332:invisospawner` |

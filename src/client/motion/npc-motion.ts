@@ -73,6 +73,7 @@ import {
   PATH_RecacheRoomIfNeeded,
   PATH_ResetToPreviousType,
   PATH_SetDirection,
+  PATH_SetFootprintCollisionMask,
   PATH_SetNewDistance,
   PATH_SetStepNum,
   PATH_SetTargetUnit,
@@ -353,6 +354,9 @@ export class NpcMotionUnit implements PathUnit {
 
   /** Latest life byte / percentage (`0..128`) from server packets. */
   lifeByte = 128
+
+  /** `pMonsterData+0x17` flags (`D2Client.dll 0x6facfca0`: bit 0 set/cleared from `0x0C` cmd `0x13` `rawLife & 0x80`). */
+  monsterData17 = 0
 
   /** Target unit reference stored by `0x6FB56040` (`unit` target fields). */
   targetUnitType = 0
@@ -968,6 +972,8 @@ export class NpcMotion {
         D2Common_10231(unit.pDynamicPath, unit, room, sx, sy)
       }
     }
+    // D2Client.dll 0x6FB5F6CF..0x6FB5F6E7: live monster (#10648 == 0) -> #11056(pPath, 0x100).
+    PATH_SetFootprintCollisionMask(unit.pDynamicPath, 0x100)
     unit.lastServerX = sx
     unit.lastServerY = sy
     this.callbacks.onUnitUpdated?.(unit, unit.dwAnimMode)
@@ -1431,11 +1437,18 @@ export class NpcMotion {
         break
       }
 
-      // cmd 0x13 (KB overlay without path) — 0x6FAFE14D
+      // cmd 0x13 (non-FHR hit notification without mode change) — D2Client.dll 0x6FAFE14D..0x6FAFE1D3
       case 0x13: {
+        // 0x6FAFE15B..0x6FAFE167 -> 0x6FACFCA0: bit 7 (0x80) sets/clears pMonsterData+0x17 bit 0.
+        if ((s2 & 0x80) !== 0) {
+          unit.monsterData17 = (unit.monsterData17 | 0x01) & 0xff
+        } else {
+          unit.monsterData17 = (unit.monsterData17 & 0xfe) & 0xff
+        }
+        // 0x6FAFE16C..0x6FAFE195: low 7 bits; if > 1 increment by 1; if 0 skip SetUnitStat(6) without killing.
         let life = s2 & 0x7f
+        if (life > 1) life = (life + 1) | 0
         if (life > 0) {
-          if (life > 1) life = (life + 1) | 0
           unit.lifeByte = life
         }
         unit.hitClass = s6 & 0xff

@@ -143,7 +143,13 @@ function dispatchMonsterStartMode6FC95E10(
   const targetX = m.u32((pModeArgs + 0x0c) >>> 0) | 0
   const targetY = m.u32((pModeArgs + 0x10) >>> 0) | 0
   const pathTypeArg = m.u8((pModeArgs + 0x15) >>> 0)
-  return MONSTER_StartMode113c(m, pGame >>> 0, pUnit, mode, pTarget, targetX, targetY, pathTypeArg, bUpdateAnim | 0) | 0
+  return (
+    MONSTER_StartMode113c(m, pGame >>> 0, pUnit, mode, pTarget, targetX, targetY, pathTypeArg, bUpdateAnim | 0, false, {
+      bDeathFlags: m.u8((pModeArgs + 0x14) >>> 0),
+      nVelOverride: m.u32((pModeArgs + 0x18) >>> 0) | 0,
+      bNewDist: m.u8((pModeArgs + 0x1c) >>> 0),
+    }) | 0
+  )
 }
 
 /**

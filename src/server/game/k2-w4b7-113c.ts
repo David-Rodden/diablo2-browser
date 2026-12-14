@@ -375,7 +375,7 @@ export function MONAI_NestOrMeleeWanderThink_6FCC5B30_113c(
           }
         }
       }
-      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0, pathTypeArg)
+      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0, pathTypeArg, 1)
       return
     }
   }
@@ -532,10 +532,18 @@ export function MONAI_MeleeAndRangedSkillThink_6FCC6530_113c(
       return
     }
     SKILLS_SetUsedSkillMemPort113c(m, pUnit >>> 0, 0)
+    let pathTypeArg = 0x64
     if (pUnit !== 0) {
-      MONSTATS2_GetRecordPtr113c(m, m.u32((pUnit + 0x04) >>> 0) | 0)
+      const pMon2 = MONSTATS2_GetRecordPtr113c(m, m.u32((pUnit + 0x04) >>> 0) | 0) >>> 0
+      if (pMon2 !== 0) {
+        const pMasks = m.u32(D2GAME_IAT_GDW_BITMASKS_VA_113C) >>> 0
+        const mask4 = pMasks !== 0 ? m.u32((pMasks + 0x10) >>> 0) : 0x10
+        if ((m.u8((pMon2 + 0x104) >>> 0) & mask4) !== 0) {
+          pathTypeArg = 0x65
+        }
+      }
     }
-    MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0)
+    MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0, pathTypeArg, 1)
     return
   }
   const wSkill1 = sx16(m.u16((pMonStatsTxt + 0x170) >>> 0))
@@ -632,10 +640,18 @@ export function MONAI_PutridDefilerThink_6FCC7290_113c(
   const dist = m.u32((pAiParam + 0x14) >>> 0) | 0
   if (pTarget !== 0 && m.u32((pAiParam + 0x18) >>> 0) !== 0) {
     SKILLS_SetUsedSkillMemPort113c(m, pUnit >>> 0, 0)
+    let pathTypeArg = 0x64
     if (pUnit !== 0) {
-      MONSTATS2_GetRecordPtr113c(m, m.u32((pUnit + 0x04) >>> 0) | 0)
+      const pMon2 = MONSTATS2_GetRecordPtr113c(m, m.u32((pUnit + 0x04) >>> 0) | 0) >>> 0
+      if (pMon2 !== 0) {
+        const pMasks = m.u32(D2GAME_IAT_GDW_BITMASKS_VA_113C) >>> 0
+        const mask4 = pMasks !== 0 ? m.u32((pMasks + 0x10) >>> 0) : 0x10
+        if ((m.u8((pMon2 + 0x104) >>> 0) & mask4) !== 0) {
+          pathTypeArg = 0x65
+        }
+      }
     }
-    MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0)
+    MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 4, pTarget, 0, 0, pathTypeArg, 1)
     return
   }
   void MONAI_MatchImpregnatableMonsterWithin25Callback_6FCC4180_113c

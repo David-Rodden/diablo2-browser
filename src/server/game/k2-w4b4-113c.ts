@@ -2440,7 +2440,7 @@ export function AI_ThinkBurrowerSpawner_6FCA77B0_113c(
   }
 
   SKILLS_SetUsedSkillMemPort113c(m, ediMon, 0)
-  MONSTER_StartMode113c(m, esiGame, ediMon, 0, 0, 0, 0)
+  MONSTER_StartMode113c(m, esiGame, ediMon, 0, 0, 0, 0, 0x64, 1)
 }
 
 /**

@@ -3988,9 +3988,11 @@ const ITEMMODS_ASSERT_FILE_113C = '..\\Source\\D2Common\\ITEMS\\ItemMods.cpp'
 
 /**
  * `@va D2Common:0x6FD97020` (`ITEMMODS_GetOrCreateStatList`,
- * custom LTCG `ecx = pItem`, `eax = pUnit`, `[esp+4] = nStateId`, `[esp+8] = nFlags`, `ret 8` -> `D2StatListStrc*`).
+ * custom LTCG `ecx = pPrimary`, `eax = pFallback`, `[esp+4] = nStateId`, `[esp+8] = nFlags`, `ret 8` -> `D2StatListStrc*`).
  *
- * Selects `pTarget = pItem != 0 ? pItem : pUnit`. If `pTarget->pStatListEx (+0x5C)` is non-null and
+ * Selects `pTarget = pPrimary != 0 ? pPrimary : pFallback` (`6fd97028: mov edi, ecx; test edi, edi; mov ebx, eax; je 0x6fd97098`).
+ * In property applicator callbacks (`edx = pTargetUnitOrHostItem`, `[esp+4] = pSourceItem`), `ecx` receives `edx` (primary)
+ * and `eax` receives `[esp+4]` (fallback). If `pTarget->pStatListEx (+0x5C)` is non-null and
  * extended (`dwFlags < 0`), searches via `0x6FD87F80` (`findSubListByStateAndFlags113c`) when `nStateId != 0`
  * or `0x6FD87F40` (`STATLIST_GetStatListFromFlag113c`) when `nStateId == 0`, returning any existing match.
  * Otherwise allocates a new `0x3C`-byte `D2StatListStrc` via `D2Common.#11013` (`0x6FD88100`) with
@@ -4000,13 +4002,13 @@ const ITEMMODS_ASSERT_FILE_113C = '..\\Source\\D2Common\\ITEMS\\ItemMods.cpp'
  */
 export function ITEMMODS_GetOrCreateStatList113c(
   m: Memory113c,
-  pItem: number,
-  pUnit: number,
+  pPrimary: number,
+  pFallback: number,
   nStateId: number,
   nFlags: number,
 ): number {
   hitD2CommonVa113c(0x6FD97020)
-  const pTarget = (pItem >>> 0) !== 0 ? pItem >>> 0 : pUnit >>> 0
+  const pTarget = (pPrimary >>> 0) !== 0 ? pPrimary >>> 0 : pFallback >>> 0
   const pStatListEx = m.u32((pTarget + D2UnitStrc.pStatListEx.off) >>> 0)
   if (pStatListEx !== 0 && (m.u32((pStatListEx + D2StatListStrc.dwFlags.off) >>> 0) | 0) < 0) {
     const pExisting =
@@ -5779,7 +5781,8 @@ export function ITEMMODS_ApplyPropertyIndestructible113c(
   const sgpt = m.u32(D2COMMON_SGPT_DATATABLES_VA_113C)
   if ((m.u32((sgpt + 0xbd4) >>> 0) | 0) <= 0x98) return 0
   if (((m.u32((sgpt + 0xbcc) >>> 0) + 0xc060) >>> 0) === 0) return 0
-  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, u, pItem, nStateId, fStatListFlags)
+  // D2Common:0x6FD97325: ecx = edx (pItem, primary), eax = [esp+4] (pUnit, fallback)
+  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, pItem, u, nStateId, fStatListFlags)
   if (pStatList === 0) return 0
   addStatMem113c(m, pStatList, 0x98, 1, 0)
   return 1
@@ -5825,7 +5828,8 @@ export function ITEMMODS_ApplyPropertyPackedDuration113c(
   if (maxVal <= 0) maxVal = 0
   else if (maxVal >= 0x3ff) maxVal = 0x3ff
 
-  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, pUnit, pItem, nStateId, fStatListFlags)
+  // D2Common:0x6FD973F9: ecx = edx (pItem, primary), eax = [esp+4] (pUnit, fallback)
+  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, pItem, pUnit, nStateId, fStatListFlags)
   if (pStatList === 0) return 0
 
   const packed = ((((maxVal << 10) + minVal) * 4) + param) | 0
@@ -6027,7 +6031,8 @@ export function ITEMMODS_ApplyCastSkillPropStat113c(
   const roll = SEED_RollRandomNumberInline113c(m, ITEMS_GetItemSeed113c(m, item), (clamped - baseChance) | 0) | 0
   const rolledChance = (roll + baseChance + 1) | 0
 
-  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, item, pUnit >>> 0, nStateId, fStatListFlags) >>> 0
+  // D2Common:0x6FD9757C: ecx = edx (pUnit, primary), eax = [esp+4] (pItem, fallback)
+  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, pUnit >>> 0, item, nStateId, fStatListFlags) >>> 0
   if (pStatList !== 0) {
     const dt = m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0
     const shift = m.u32((dt + 0xc6c) >>> 0)
@@ -6074,7 +6079,8 @@ export function ITEMMODS_ApplyClassSkillsPropStat113c(
   let rolled = DRLGROOM_RollItemCoordinateAlt113c(m, nMax, nMin, item) | 0
   if (rolled === 0) return 0
 
-  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, item, pUnit >>> 0, nStateId, fStatListFlags) >>> 0
+  // D2Common:0x6FD977B5: ecx = edx (pUnit, primary), eax = [esp+4] (pItem, fallback)
+  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, pUnit >>> 0, item, nStateId, fStatListFlags) >>> 0
   if (pStatList === 0) return 0
 
   const idx = ((nStatId - 0x53) | 0) >>> 0
@@ -6121,7 +6127,8 @@ export function ITEMMODS_ApplyAmazonSkillsPropStat113c(
   let rolled = DRLGROOM_RollItemCoordinateAlt113c(m, nMax, nMin, item) | 0
   if (rolled === 0) return 0
 
-  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, item, pUnit >>> 0, nStateId, fStatListFlags) >>> 0
+  // D2Common:0x6FD9791E: ecx = edx (pUnit, primary), eax = [esp+4] (pItem, fallback)
+  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, pUnit >>> 0, item, nStateId, fStatListFlags) >>> 0
   if (pStatList === 0) return 0
 
   if ((bNegate | 0) !== 0) {
@@ -6168,7 +6175,8 @@ export function ITEMMODS_ApplyAddSingleSkillPropStat113c(
   if (nSkillId < 0 || nSkillId >= (m.u32((sgpt + DATATABLES_OFF_113C.nSkillsTxtRecordCount) >>> 0) | 0)) {
     return 0
   }
-  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, item, pUnit >>> 0, nStateId, fStatListFlags) >>> 0
+  // D2Common:0x6FD979CA: ecx = edx (pUnit, primary), eax = [esp+4] (pItem, fallback)
+  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, pUnit >>> 0, item, nStateId, fStatListFlags) >>> 0
   if (pStatList === 0) return 0
 
   if ((bNegate | 0) !== 0) {
@@ -6213,7 +6221,8 @@ export function ITEMMODS_ApplyAddDamageTripletPropStat113c(
   let vMax = sm.u32(pMax) | 0
   let vLen = sm.u32(pLen) | 0
 
-  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, item, pUnit >>> 0, nStateId, fStatListFlags) >>> 0
+  // D2Common:0x6FD97A68: ecx = edx (pUnit, primary), eax = [esp+4] (pItem, fallback)
+  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, pUnit >>> 0, item, nStateId, fStatListFlags) >>> 0
   if (pStatList === 0) {
     throw new D2CommonAssertError(ITEMMODS_ASSERT_FILE_113C, 0x4ad)
   }
@@ -6257,7 +6266,8 @@ export function ITEMMODS_ApplyPackedDamageRangePropStat113c(
   const nVal = m.u32((prop + 0x04) >>> 0) | 0
   const packedMin = (nMin + 0x100) | 0
   const packedMax = (nMax + 0x100) | 0
-  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, pItem >>> 0, pUnit >>> 0, nStateId, fStatListFlags) >>> 0
+  // D2Common:0x6FD97B70: ecx = edx (pUnit, primary), eax = [esp+4] (pItem, fallback)
+  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, pUnit >>> 0, pItem >>> 0, nStateId, fStatListFlags) >>> 0
   if (pStatList === 0) {
     throw new D2CommonAssertError(ITEMMODS_ASSERT_FILE_113C, 0x44a)
   }
@@ -6331,7 +6341,8 @@ export function ITEMMODS_ApplyCastSkillOnItemPropStat113c(
   const roll = SEED_RollRandomNumberInline113c(m, ITEMS_GetItemSeed113c(m, item), (clamped - baseChance) | 0) | 0
   const rolledChance = (roll + baseChance + 1) | 0
 
-  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, item, pUnit >>> 0, nStateId, fStatListFlags) >>> 0
+  // D2Common:0x6FD97D54: ecx = edx (pUnit, primary), eax = [esp+4] (pItem, fallback)
+  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, pUnit >>> 0, item, nStateId, fStatListFlags) >>> 0
   if (pStatList !== 0) {
     const dt = m.u32(D2COMMON_SGPT_DATATABLES_VA_113C) >>> 0
     const shift = m.u32((dt + 0xc6c) >>> 0)
@@ -6378,7 +6389,8 @@ export function ITEMMODS_ApplyBaseStatOverridePropStat113c(
   ITEMMODS_ShiftStatValueIfFixedPoint113c(sm, statId, pVal)
   val = sm.u32(pVal) | 0
 
-  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, item, pUnit >>> 0, nStateId, fStatListFlags) >>> 0
+  // D2Common:0x6FD97E91: ecx = edx (pUnit, primary), eax = [esp+4] (pItem, fallback)
+  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, pUnit >>> 0, item, nStateId, fStatListFlags) >>> 0
   if (pStatList === 0) {
     throw new D2CommonAssertError(ITEMMODS_ASSERT_FILE_113C, 0x2f0)
   }
@@ -6428,7 +6440,8 @@ export function ITEMMODS_ApplyDmgToUndeadPropStat113c(
   }
 
   if (rolled !== 0) {
-    const pStatList = ITEMMODS_GetOrCreateStatList113c(m, item, pUnit >>> 0, nStateId, fStatListFlags) >>> 0
+    // D2Common:0x6FD99769: ecx = edx (pUnit, primary), eax = [esp+4] (pItem, fallback)
+    const pStatList = ITEMMODS_GetOrCreateStatList113c(m, pUnit >>> 0, item, nStateId, fStatListFlags) >>> 0
     if (pStatList === 0) {
       throw new D2CommonAssertError(ITEMMODS_ASSERT_FILE_113C, 0x29d)
     }
@@ -6591,7 +6604,8 @@ export function ITEMMODS_ApplyStateSkillTripletMod113c(
     return 1
   }
 
-  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, item, unit, nStateId, fStatListFlags) >>> 0
+  // D2Common:0x6FD98DDD: ecx = edx (pUnit, primary), eax = [esp+4] (pItem, fallback)
+  const pStatList = ITEMMODS_GetOrCreateStatList113c(m, unit, item, nStateId, fStatListFlags) >>> 0
   if (pStatList === 0) {
     throw new D2CommonAssertError(ITEMMODS_ASSERT_FILE_113C, 0x485)
   }
@@ -6677,7 +6691,9 @@ function applyOrRemoveResistGroup113c(
       fogGetLinkIndex113c(m, m.u32(D2COMMON_ITEMS_CODE_LINK_VA_113C), m.get(pRec, D2ItemsTxt.dwCode))
     }
     if (rolled !== 0) {
-      const pStatList = ITEMMODS_GetOrCreateStatList113c(m, item, unit, nStateId, fStatListFlags) >>> 0
+      // D2Common:0x6FD99C7D/D38/DF3/EA8 (0x6FD99AF0) and 0x6FD9A0BD/178/233/2E8 (0x6FD99F30):
+      // ecx = edx (pUnit, primary), eax = [esp+4] (pItem, fallback)
+      const pStatList = ITEMMODS_GetOrCreateStatList113c(m, unit, item, nStateId, fStatListFlags) >>> 0
       if (pStatList === 0) {
         throw new D2CommonAssertError(ITEMMODS_ASSERT_FILE_113C, 0x29d)
       }

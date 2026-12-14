@@ -585,6 +585,22 @@ export class HudManager {
   pingMs = 0
   trade: any = null
   pendingIdentifyScrollId: number | null = null
+  /** Generic S2C 0x3F cursor target mode (`D2Client.dll [0x6fbcb854]`: 5 idle, 6 targeting). */
+  cursorTargetMode: 5 | 6 = 5
+  /** Generic S2C 0x3F cursor target icon (`D2Client.dll [0x6fbcb858]`). */
+  cursorTargetIcon = 0
+  /** Generic S2C 0x3F cursor target item GUID (`D2Client.dll [0x6fbcb834]`). */
+  cursorTargetItemId: number | null = null
+  /** S2C 0x3F cursor target skillId (`0xFFFF` = item target, otherwise spell icon). */
+  cursorTargetSkillId = 0xffff
+
+  /** Resets S2C 0x3F cursor target fields to idle (`D2Client.dll 0x6fb36d2e..0x6fb36d44`). */
+  clearCursorTargetState(): void {
+    this.cursorTargetMode = 5
+    this.cursorTargetIcon = 0
+    this.cursorTargetItemId = null
+    this.cursorTargetSkillId = 0xffff
+  }
 
   /** Optional 2D rendering context override (used by headless/unit tests). */
   ctx: CanvasRenderingContext2D | null = null
@@ -1433,7 +1449,7 @@ export class HudManager {
   }
 
   /** World state closed `kind` (already noted by `ClientWorld`): hide it without sending anything. */
-  hideLeftPanelFromWorld(kind: 'vendor' | 'stash' | 'cube' | 'orifice' | 'waypoint'): void {
+  hideLeftPanelFromWorld(kind: 'vendor' | 'stash' | 'cube' | 'orifice' | 'waypoint' | 'hire' | 'imbue' | 'add_sockets' | 'personalize'): void {
     if (this.leftPanel !== kind) return
     this.leftPanel = 'none'
     ;(this.worldPanels as any).activePanel = 'none'
@@ -1783,6 +1799,11 @@ export class HudManager {
     return ids
   }
 
+  /** Close UIs selected by an external `0x6fb8d538` conflict walk (e.g. `S2C 0x5D` `0x6face471`). */
+  applyUiPolicyClosesForExternal113c(close: readonly number[]): void {
+    this.applyUiPolicyCloses113c(close, true)
+  }
+
   /**
    * Policy 1 (`SetUIState(i, 1)`) for every UI the matrix closes. `closeLeft` is false when the caller
    * is about to replace the left-dock panel itself.
@@ -2017,10 +2038,12 @@ export class HudManager {
       this.worldPanels.escapeMenuOpen ||
       this.goldDialog !== null ||
       this.inventory.isIdentifyMode() ||
-      this.pendingIdentifyScrollId !== null
+      this.pendingIdentifyScrollId !== null ||
+      this.cursorTargetMode === 6
     const prevLeft = this.leftPanel
     this.goldDialog = null
     this.pendingIdentifyScrollId = null
+    this.clearCursorTargetState()
     this.dismissNpcMenu()
     this.leftPanel = 'none'
     if (prevLeft !== 'none') this.leaveLeftPanel(prevLeft)
@@ -2070,6 +2093,7 @@ export class HudManager {
     this.escapeMenuOpen = false
     if (this.inventory.cursorItem === null) {
       this.pendingIdentifyScrollId = null
+      this.clearCursorTargetState()
       this.inventory.cancelIdentifyMode()
       this.worldPanels.vendorTradeState = 'idle'
     }

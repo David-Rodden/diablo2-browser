@@ -1423,7 +1423,7 @@ export function PETS_CleanupOrMarkDeadPetSlot_6FCB7420_113c(
                   m.u32((pPetUnit + 0x98) >>> 0) >>> 0,
                 ) >>> 0
             }
-            MONSTER_StartMode113c(m, game, pPetUnit, 0, pOwnerOrKiller, 0, 0)
+            MONSTER_StartMode113c(m, game, pPetUnit, 0, pOwnerOrKiller, 0, 0, 0x64, 1)
           }
           let pClient = 0
           if (player !== 0 && (m.u32(player) | 0) === 0) {
@@ -2198,7 +2198,7 @@ export function MONAI_StationarySentryTrapThink_6FCC7DC0_113c(
   const pSkill1 = SKILLS_GetHighestLevelSkillFromUnitAndIdFastcall113c(m, unit, wSkill1) >>> 0
   if (pSkill1 === 0) {
     SKILLS_SetUsedSkillMemPort113c(m, unit, 0)
-    MONSTER_StartMode113c(m, game, unit, 0, 0, 0, 0)
+    MONSTER_StartMode113c(m, game, unit, 0, 0, 0, 0, 0x64, 1)
     return
   }
 

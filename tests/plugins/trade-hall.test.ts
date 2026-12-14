@@ -355,12 +355,18 @@ describe('Trade Hall standalone controller & minimal HUD integration', () => {
     controller.tick(40, 1120)
     expect(controller.hudManager.inventory.gridItems.length).toBe(1)
 
-    // 3. Open Player Trade (`S2C 0x78` / `0x77 0x06`) and quick-transfer (`Shift+Left-Click`) Shako from Inventory to Self Trade Grid (`buffer=2`)
+    // 3. Close Stash (`0x77 0x11`, since UI 0x19 Stash refuses UI 0x17 Trade with policy 3 in D2Client 0x6fb09f70),
+    //    then open Player Trade (`S2C 0x78` -> `0x77 0x00` -> `0x77 0x06`) and quick-transfer (`Shift+Left-Click`) Shako from Inventory to Self Trade Grid (`buffer=2`)
+    adapter.emitEvent({ type: 'Trade', source: 0x77, action: 0x11 })
+    controller.tick(40, 1140)
     adapter.emitEvent({
       type: 'Trade',
+      source: 0x78,
       action: 0x78,
       partnerName: 'PaladinTrader',
     })
+    adapter.emitEvent({ type: 'Trade', source: 0x77, action: 0x00 })
+    adapter.emitEvent({ type: 'Trade', source: 0x77, action: 0x06 })
     controller.tick(40, 1160)
     expect(controller.hudManager.leftPanel).toBe('trade')
     expect(controller.hudManager.rightPanel).toBe('inv')
@@ -489,12 +495,16 @@ describe('Trade Hall standalone controller & minimal HUD integration', () => {
       value: 90_000,
     })
 
-    // Open Trade (`0x77 0x05`)
+    // Open Trade (`0x78` -> `0x77 0x00` -> `0x77 0x06` -> `0x77 0x05`)
     adapter.emitEvent({
       type: 'Trade',
-      action: 0x05,
+      source: 0x78,
+      action: 0x78,
       partnerName: 'ScamTester',
     })
+    adapter.emitEvent({ type: 'Trade', source: 0x77, action: 0x00 })
+    adapter.emitEvent({ type: 'Trade', source: 0x77, action: 0x06 })
+    adapter.emitEvent({ type: 'Trade', source: 0x77, action: 0x05 })
 
     // Self offers 1 item (id=601)
     const selfItem = makeItemData({

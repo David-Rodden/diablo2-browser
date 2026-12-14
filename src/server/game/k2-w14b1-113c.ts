@@ -3975,6 +3975,14 @@ export function SKILLS_SummonMonsterFromSkillOrMissile_6FCB5D50_113c(
         m.u32((spModeChange + 0x08) >>> 0),
         m.u32((spModeChange + 0x0c) >>> 0) | 0,
         m.u32((spModeChange + 0x10) >>> 0) | 0,
+        m.u8((spModeChange + 0x15) >>> 0),
+        1,
+        false,
+        {
+          bDeathFlags: m.u8((spModeChange + 0x14) >>> 0),
+          nVelOverride: m.u32((spModeChange + 0x18) >>> 0) | 0,
+          bNewDist: m.u8((spModeChange + 0x1c) >>> 0),
+        },
       )
     } else {
       MONSTER_StartMode113c(m, pGame, spModeChange, 1, 0, 0, 0, 0, 1, true)

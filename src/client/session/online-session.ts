@@ -331,6 +331,7 @@ export class OnlineSession {
    * null act).
    */
   private clientActLoaded = false
+  private pendingPreAssignHandshake: Extract<ServerEvent, { type: 'UnitAssign' }> | null = null
   /** EnvEffect objects; one per session like 1.13c's process-wide refresh cache `[0x6fbd3420]`. */
   private readonly envEffects = new EnvEffectController()
   /**
@@ -1426,6 +1427,7 @@ export class OnlineSession {
     this.lastObjectLightBuildFrame = 0
     this.environmentValue = Environment.alloc()
     this.clientActLoaded = false
+    this.pendingPreAssignHandshake = null
     this.weather.onGameInit()
     this.audioRuntime.gameInit()
     this.questFx.resetForNewGame()
@@ -1558,6 +1560,8 @@ export class OnlineSession {
     const savedClass = this.world.self.charClass
     const savedDifficulty = this.world.difficulty
     this.world.reset()
+    this.clientActLoaded = false
+    this.pendingPreAssignHandshake = null
     this.world.self.name = savedName
     this.world.self.charClass = savedClass
     this.world.difficulty = savedDifficulty

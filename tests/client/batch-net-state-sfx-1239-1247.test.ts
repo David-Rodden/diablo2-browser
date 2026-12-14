@@ -65,7 +65,13 @@ describe('Batch NET-1 / NET-2 / STATE-1 / STATE-2 / SFX-8 / SFX-9 / SFX-10 (#123
       for (const op of rareOpcodes) {
         const pkt = new Uint8Array(14)
         pkt[0] = op
-        if (op !== 0x16) pkt[1] = 42
+        if (op === 0x16) {
+          // D2Client.dll 0x6fb5d9de: count === 0 is fatal (assert 0x855); supply valid 1-entry header (13B).
+          pkt[1] = 13
+          pkt[3] = 1
+        } else {
+          pkt[1] = 42
+        }
         const ev = decodeRare113cS2cPacket(pkt)
         expect(['ProtocolSync', 'ItemFlagUpdate', 'UnitsUpdate']).toContain(ev.type)
         world.apply(ev)

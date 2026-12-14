@@ -237,6 +237,7 @@ export {
   encodeC2sRunToggle,
   encodeC2sWarpTo,
 } from './d2gs/c2s/movement.ts'
+export { map0x0DCodeToPlrMode, resolveMoveMode } from './d2gs/s2c/movement.ts'
 
 export {
   NPC_BUY_FLAG_GAMBLE,
@@ -294,20 +295,38 @@ export { encodeC2sTrade } from './d2gs/c2s/trade.ts'
 export { encodeC2sRequestEntityUpdate, encodeC2sUpdatePlayerPos } from './d2gs/c2s/position.ts'
 export {
   decode0x58OpenUi,
+  decode0x5FPortalFlags,
   decode0x61CanGoToAct,
   decode0x73CreateMissile,
   decode0xA3AuraSkill,
   decode0xA4MonsterSpecial,
+  decode0xAFCompressionInfo,
   decodeRare113cS2cPacket,
   encode0xA3AuraSkill,
 } from './d2gs/s2c/misc.ts'
+export {
+  decode0x00GameLoading,
+  decode0x01GameFlags,
+  decode0x02GameLogonSuccess,
+  decode0x04LoadDone,
+  decode0x05UnloadDone,
+  decode0xB4TimeoutReason,
+} from './d2gs/s2c/load.ts'
+export {
+  D2CLIENT_ERROR_STRING_IDS_0x6FBA4790,
+  formatD2gsCantEnterError113c,
+  mapD2gs0xB4ReasonToErrorCode113c,
+  resolveD2ClientErrorCode113c,
+  resolveD2gs0xB4ErrorInfo113c,
+  type D2gs0xB4ErrorInfo,
+} from './d2gs/cant-enter-reason-113c.ts'
 export {
   decode0x11UnitOverlay,
   decode0xACAssignNpc,
   encode0x11UnitOverlay,
   encode0xACAssignNpc,
 } from './d2gs/s2c/units.ts'
-export { decode0x9C0x9DItemAction } from './d2gs/s2c/items.ts'
+export { decode0x3FAssignCursorItem, decode0x9C0x9DItemAction } from './d2gs/s2c/items.ts'
 export {
   decode0x63WaypointMenu,
   encode0x63WaypointMenu,
@@ -335,21 +354,47 @@ export {
   MONSTATS2_COMP_BIT_WIDTHS_BY_HCIDX,
   MONSTATS_HCIDX_COUNT,
   getMonsterAnimCompBitWidths,
+  lookupMonsterAnimCompBitWidths,
 } from './d2gs/s2c/monstats2-comp-bits.ts'
 export {
+  decode0x20AttrNotification,
   decode0x3EUpdateItemStats,
   encode0x18LifeManaRegen,
   encode0x1D_0x1E_0x1FStat,
   encode0x95LifeMana,
   encode0x95LifeManaPot,
+  toSignedVelocity,
+  toUnsignedVelocityByte,
 } from './d2gs/s2c/stats.ts'
 export {
   decode0x21UpdateSkill,
   decode0x22UpdateSkillStatus,
+  decode0x23AssignSkill,
   decode0x7BAssignSkillHotkey,
 } from './d2gs/s2c/skills.ts'
-export { decode0x28QuestInfo } from './d2gs/s2c/quest.ts'
-export { decode0x75PlayerPartyInfo } from './d2gs/s2c/party.ts'
+export {
+  decode0x28QuestInfo,
+  decode0x50QuestItemState,
+  decode0x5DQuestStatus,
+} from './d2gs/s2c/quest.ts'
+export {
+  decode0x77ButtonActions,
+  decode0x78TradePartnerInfo,
+  decode0x78TradeAccepted,
+  decode0x79GoldInTrade,
+  decode0x92RemoveUnitItems,
+  decode0x92RemoveObjectTrade,
+} from './d2gs/s2c/trade.ts'
+export {
+  decode0x60TownPortalState,
+  decode0x82PortalOwnership,
+} from './d2gs/s2c/waypoint.ts'
+export {
+  decode0x5BPlayerInGame,
+  decode0x5CPlayerLeftGame,
+  decode0x75PlayerPartyInfo,
+  decode0x90PartyMemberPos,
+} from './d2gs/s2c/party.ts'
 export { decode0x81AssignMerc } from './d2gs/s2c/merc.ts'
 export { encodeMcpGameList } from './mcp/packets.ts'
 export {
@@ -364,6 +409,8 @@ export {
   type ItemPacketHeaderMeta,
 } from './d2gs/items/item-bitstream.ts'
 export {
+  D2GS_0X9C_VALID_ACTIONS,
+  D2GS_0X9D_VALID_ACTIONS,
   ITEM_FLAG_COMPACT,
   ITEM_FLAG_DELETED,
   ITEM_FLAG_ETHEREAL,
@@ -373,6 +420,9 @@ export {
   ITEM_FLAG_RUNEWORD,
   ITEM_FLAG_SIMPLE_EXTENDED,
   ITEM_FLAG_SOCKETED,
+  ITEM_FLAG_TARGETING,
+  isValidItemActionForOpcode,
+  resolveItemContainer,
 } from './d2gs/items/item-types.ts'
 export {
   createLocalServerSession,

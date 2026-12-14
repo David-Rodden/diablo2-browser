@@ -301,9 +301,7 @@ export function resolveRemoteMoveSpeed(options: {
   const running =
     options.running ??
     (options.moveType !== undefined
-      ? options.moveType === 0x17 ||
-        options.moveType === 0x18 ||
-        (options.moveType & 0x02) !== 0
+      ? options.moveType === 0x17 || options.moveType === 0x18
       : false)
   if (options.speedSubTilesPerSec !== undefined && options.speedSubTilesPerSec > 0) {
     return { running, speedSubTilesPerSec: options.speedSubTilesPerSec }

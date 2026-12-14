@@ -153,9 +153,9 @@ function listCommittedPlayFixturesByMode(): {
 }
 
 describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', () => {
-  it('pins exact zero-drop F3+ lockstep, Frame-2 0x6FCEC030 join sync, and logon pong counts across all 238 committed single-client traces', () => {
+  it('pins exact zero-drop F3+ lockstep, Frame-2 0x6FCEC030 join sync, and logon pong counts across all 239 committed single-client traces', () => {
     const fixtures = listCommittedPlayFixturesByMode().singleClient
-    expect(fixtures.length).toBe(238)
+    expect(fixtures.length).toBe(239)
 
     const f3PreOpCounts = new Map<string, number>()
     const f3PostOpCounts = new Map<string, number>()
@@ -235,7 +235,7 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
       '8f': 1,
     })
     expect(totalF2PostPackets).toBe(1)
-    expect(totalF3OutOfFrame).toBe(32_367)
+    expect(totalF3OutOfFrame).toBe(32_369)
     expect(countMapToSortedRecord(f3PostOpCounts)).toEqual({
       '18': 821,
       '19': 5,
@@ -246,16 +246,16 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
       '1e': 9,
       '1f': 5,
       '95': 23_282,
-      '96': 4_721,
+      '96': 4_723,
     })
-    expect(totalJoinSyncPackets).toBe(545)
+    expect(totalJoinSyncPackets).toBe(547)
     expect(countMapToSortedRecord(f2SyncOpCounts)).toEqual({
       '19': 2,
       '1b': 2,
-      '1c': 232,
+      '1c': 233,
       '1e': 7,
       '1f': 64,
-      '95': 238,
+      '95': 239,
     })
   }, 90_000)
 
@@ -338,8 +338,8 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
   }, 60_000)
 
   it('pins the exact census of the 7 OPEN #2097-domain Frame-2 s2cPre divergence classes (Option B) so the gap cannot widen silently', () => {
-    // Option-B scope decision: `#2098` closes Item A (`0x6FC6BEF2 -> 0x6FCEC030`, 545
-    // packets strictly compared above across 238 committed single-client traces) and leaves the 7 `#2097`-domain
+    // Option-B scope decision: `#2098` closes Item A (`0x6FC6BEF2 -> 0x6FCEC030`, 547
+    // packets strictly compared above across 239 committed single-client traces) and leaves the 7 `#2097`-domain
     // Frame-2 `s2cPre` classes (Items B-H in `kb/network/d2game-out-of-frame-s2c-sendupdates-113c.md`
     // §9) documented as OPEN for a dedicated follow-up issue. This census pin guarantees no class
     // can silently grow.
@@ -357,8 +357,10 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
     // single-client `K9-LONG` protocol-opcode traces (`k9-t2-s2c-0x8f-0x91-ping-welcome` [Queue-0
     // `0x6D -> 0x8F` in F12 `s2cPre`], `k9-t2-s2c-0x62-npc-close`, `k9-t2-s2c-0x6a-block-target`,
     // `k9-t2-s2c-0x9a-skill-proc-loc` [pre-hired merc], `k9-t2-s2c-0xa2-merc-expword` [pre-hired
-    // merc]; `238` SP with 0 unclassified opcodes, plus 4 `#2107` `K9-MP` + 1 `#2109`
-    // `k9-long-hardcore-party-loot` = 5 multi-client -> 243 total).
+    // merc]; `238` SP), and `#2125`/`#2126` added 1 single-client `K9-LONG` ambient-spawn trace
+    // (`k9-t2-rogue2-monai60-l32` [`270:rogue2` / `MonAI 60`]; `239` SP with 0 unclassified
+    // opcodes, plus 4 `#2107` `K9-MP` + 1 `#2109` `k9-long-hardcore-party-loot` = 5 multi-client
+    // -> 244 total).
     const KNOWN_DLL_PRE_OPCODES = new Set([
       '03', '07', '0b', '15', '19', '1b', '1c', '1d', '1e', '1f', '21', '22', '23', '27', '28',
       '29', '53', '59', '5e', '5f', '6d', '76', '7e', '94', '95', '9c', '9d', '9e', '9f', 'a0',
@@ -371,7 +373,7 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
     ])
 
     const fixtures = listCommittedPlayFixturesByMode().singleClient
-    expect(fixtures.length).toBe(238)
+    expect(fixtures.length).toBe(239)
 
     const dllPreOps = new Map<string, number>()
     const tsPrefixOps = new Map<string, number>()
@@ -480,35 +482,35 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
       }
     }
 
-    // Exact totals across all 238 single-client fixtures:
-    expect(dllPreTotal).toBe(14_865)
-    expect(tsPrefixTotal).toBe(10_429)
+    // Exact totals across all 239 single-client fixtures:
+    expect(dllPreTotal).toBe(14_920)
+    expect(tsPrefixTotal).toBe(10_465)
 
-    // Item B (OPEN): dual `0x1D`/`0x1E`/`0x1F` stat syncs outside `0x6FCEC030` = 4,280 missing
-    expect(itemBStat1d).toBe(2_732)
-    expect(itemBStat1e).toBe(564)
-    expect(itemBStat1f).toBe(984)
-    expect(itemBStat1d + itemBStat1e + itemBStat1f).toBe(4_280)
+    // Item B (OPEN): dual `0x1D`/`0x1E`/`0x1F` stat syncs outside `0x6FCEC030` = 4,298 missing
+    expect(itemBStat1d).toBe(2_744)
+    expect(itemBStat1e).toBe(566)
+    expect(itemBStat1f).toBe(988)
+    expect(itemBStat1d + itemBStat1e + itemBStat1f).toBe(4_298)
     expect(tsPrefixOps.get('1d') ?? 0).toBe(0)
     expect(tsPrefixOps.get('1e') ?? 0).toBe(7) // solely the 7 `0x6FCEC030` gold word packets (Item A)
     expect(tsPrefixOps.get('1f') ?? 0).toBe(64) // solely the 64 `0x6FCEC030` gold dword packets (Item A)
     expect(tsPrefixOps.get('1b') ?? 0).toBe(2) // solely the 2 `0x6FCEC030` exp word packets (Item A)
 
-    // Item C (OPEN): `0x0B` and `0x94` ordering (payloads identical 238/238)
-    expect(itemC0bOrder).toBe(238)
-    expect(itemC94Order).toBe(238)
-    expect(itemCPayloadsEqual).toBe(238)
+    // Item C (OPEN): `0x0B` and `0x94` ordering (payloads identical 239/239)
+    expect(itemC0bOrder).toBe(239)
+    expect(itemC94Order).toBe(239)
+    expect(itemCPayloadsEqual).toBe(239)
 
-    // Item D (OPEN): pre-placement `0x59` (0,0) + missing player `0xAA` (238; +3 matched merc `0xAA`)
+    // Item D (OPEN): pre-placement `0x59` (0,0) + missing player `0xAA` (239; +3 matched merc `0xAA`)
     // & `0x76` + extra TS `0x75` + 3 premature pre-placement merc `0x81` (`k9-core-merc-a5-and-reload`,
     // `k9-t2-s2c-0x9a-skill-proc-loc`, `k9-t2-s2c-0xa2-merc-expword`)
-    expect(itemD59CoordDiff).toBe(238)
-    expect(dllPreOps.get('aa')).toBe(241)
+    expect(itemD59CoordDiff).toBe(239)
+    expect(dllPreOps.get('aa')).toBe(242)
     expect(tsPrefixOps.get('aa') ?? 0).toBe(3)
-    expect(dllPreOps.get('76')).toBe(238)
+    expect(dllPreOps.get('76')).toBe(239)
     expect(tsPrefixOps.get('76') ?? 0).toBe(0)
     expect(dllPreOps.get('75') ?? 0).toBe(0)
-    expect(tsPrefixOps.get('75')).toBe(238)
+    expect(tsPrefixOps.get('75')).toBe(239)
     expect(dllPreOps.get('81') ?? 0).toBe(0)
     expect(tsPrefixOps.get('81') ?? 0).toBe(3)
 
@@ -528,32 +530,32 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
     expect(tsPrefixOps.get('ac')).toBe(3)
 
     // Item E (OPEN): missing `0x5F`
-    expect(dllPreOps.get('5f')).toBe(238)
+    expect(dllPreOps.get('5f')).toBe(239)
     expect(tsPrefixOps.get('5f') ?? 0).toBe(0)
 
     // Item F (OPEN): missing early `0x23` (`0x6FD0CE7C`)
-    expect(itemFMissingEarly23).toBe(159)
-    expect(dllPreOps.get('23')).toBe(635)
-    expect(tsPrefixOps.get('23')).toBe(476)
+    expect(itemFMissingEarly23).toBe(160)
+    expect(dllPreOps.get('23')).toBe(638)
+    expect(tsPrefixOps.get('23')).toBe(478)
 
     // Item G (OPEN): missing leading spawn-room `0x07` (`0x6FC6B5B6`)
-    expect(itemGMissingSpawn07).toBe(238)
-    expect(dllPreOps.get('07')).toBe(2_143)
-    expect(tsPrefixOps.get('07')).toBe(1_905)
+    expect(itemGMissingSpawn07).toBe(239)
+    expect(dllPreOps.get('07')).toBe(2_153)
+    expect(tsPrefixOps.get('07')).toBe(1_914)
 
     // Item H (OPEN): missing `0x7E` (`0x6FC6B61F`)
-    expect(dllPreOps.get('7e')).toBe(238)
+    expect(dllPreOps.get('7e')).toBe(239)
     expect(tsPrefixOps.get('7e') ?? 0).toBe(0)
 
     // Reference Item I (`0x22` masked residue) & Item J (Step-9 logon packets)
-    expect(itemI22RawDiff).toBe(238)
-    expect(itemI22NormalizedEqual).toBe(238)
-    expect(tsPrefixOps.get('af')).toBe(238)
-    expect(tsPrefixOps.get('01')).toBe(238)
-    expect(tsPrefixOps.get('00')).toBe(238)
-    expect(tsPrefixOps.get('02')).toBe(238)
+    expect(itemI22RawDiff).toBe(239)
+    expect(itemI22NormalizedEqual).toBe(239)
+    expect(tsPrefixOps.get('af')).toBe(239)
+    expect(tsPrefixOps.get('01')).toBe(239)
+    expect(tsPrefixOps.get('00')).toBe(239)
+    expect(tsPrefixOps.get('02')).toBe(239)
 
-    // Complete packet-count conservation check: zero unexplained F2 s2cPre packets across all 238 traces
+    // Complete packet-count conservation check: zero unexplained F2 s2cPre packets across all 239 traces
     const accountedDiff =
       itemBStat1d +
       itemBStat1e +

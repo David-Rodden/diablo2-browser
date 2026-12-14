@@ -973,6 +973,15 @@ function safeReadU32K2(m: Memory113c, addr: number): number {
   }
 }
 
+function isMappedU32K2(m: Memory113c, addr: number): boolean {
+  try {
+    m.u32(addr >>> 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
 function getMonStatsRecordPtrSafeK2(m: Memory113c, classId: number): number {
   if (safeReadU32K2(m, D2GAME_IAT_SGPT_DATATABLES_VA_113C) !== 0) {
     return MONSTATS_GetRecordPtr113c(m, classId | 0)
@@ -1208,7 +1217,7 @@ export function AI_WarrivGreet113c(
       PATH_SetNewDistance113c(m, pPath, 10)
       PATH_SetType113c(m, pPath, 2)
     }
-    if (MONSTER_StartMode113c(m, pGame, pMonster, 2, nearestPlr, 0, 0) !== 0) {
+    if (MONSTER_StartMode113c(m, pGame, pMonster, 2, nearestPlr, 0, 0, 0x65, 1) !== 0) {
       return
     }
   }
@@ -3096,6 +3105,49 @@ export function SUNITDMG_TriggerAttackerBlindOrFlee113c(
  *   and if `pDmg != 0` sets `D2DamageStrc.wResultFlags |= 0x01` and chains `SUNITDMG_RollDodgeAvoidEvadeBlock113c` (`0x6FCFB030`).
  */
 /**
+ * Sums extended stat entries (`statId`: `0xB3` `attack_vs_montype` in `D2Game:0x6FCFDF62..0x6FCFDFAA`,
+ * `0xB4` `damage_vs_montype` in `D2Game:0x6FCFAD86..0x6FCFAE11`) on `pAttacker` whose layer bit is set
+ * in `pDefender`'s `MonStats.wMonType (+0x1C)` row via canonical `MONTYPE_TestNestedBit_6FC21620_113c`.
+ */
+function sumMonTypeExtendedStatBonusK2(
+  m: Memory113c,
+  pAttacker: number,
+  pDefender: number,
+  statId: 0xb3 | 0xb4,
+): number {
+  const att = pAttacker >>> 0
+  const def = pDefender >>> 0
+  if (att === 0 || def === 0 || (m.u32(def) >>> 0) !== UNIT_MONSTER) return 0
+  const pTablesPtr = safeReadU32K2(m, D2GAME_IAT_SGPT_DATATABLES_VA_113C)
+  if (
+    pTablesPtr === 0 ||
+    safeReadU32K2(m, pTablesPtr) === 0 ||
+    safeReadU32K2(m, D2GAME_IAT_GDW_BITMASKS_VA_113C) === 0
+  ) {
+    return 0
+  }
+  const defMonRow = getMonStatsRecordPtrSafeK2(m, m.get(def, D2UnitStrc.dwClassId) | 0)
+  if (defMonRow === 0) return 0
+  const monType = (m.u16((defMonRow + 0x1c) >>> 0) << 16) >> 16
+  if (monType <= 0) return 0
+  let total = 0
+  const savedSp = k2RealStackPtr
+  k2RealStackPtr = (savedSp + 0x400) >>> 0
+  try {
+    const n = STATLIST_GetExtendedUnitStatsById113c(m, att, statId, savedSp, 0x80) | 0
+    for (let i = 0; i < n; i++) {
+      const layer = m.u16((savedSp + i * 8) >>> 0)
+      if (MONTYPE_TestNestedBit_6FC21620_113c(m, layer, monType) !== 0) {
+        total = (total + (m.u32((savedSp + i * 8 + 4) >>> 0) | 0)) | 0
+      }
+    }
+  } finally {
+    k2RealStackPtr = savedSp
+  }
+  return total
+}
+
+/**
  * Computes exact 1.13c melee/physical hit chance (`[5, 95]`) inside `0x6FCFDE90` (`SUNITDMG_CheckToHit`).
  */
 export function SUNITDMG_ComputeHitChance113c(
@@ -3115,6 +3167,7 @@ export function SUNITDMG_ComputeHitChance113c(
 
   let ar = 0
   if (attType === UNIT_PLAYER) {
+    let monTypeArPct = 0
     if (isSgptDataTablesLoaded113c(m)) {
       const savedPenSp = k2RealStackPtr
       k2RealStackPtr = (savedPenSp + 0x10) >>> 0
@@ -3133,19 +3186,9 @@ export function SUNITDMG_ComputeHitChance113c(
       } finally {
         k2RealStackPtr = savedPenSp
       }
-      if (defType === UNIT_MONSTER) {
-        const defMonRow = getMonStatsRecordPtrSafeK2(m, m.get(pDefender, D2UnitStrc.dwClassId) | 0)
-        if (defMonRow !== 0 && ((m.u16((defMonRow + 0x1c) >>> 0) << 16) >> 16) > 0) {
-          const savedHitSp = k2RealStackPtr
-          k2RealStackPtr = (savedHitSp + 0x400) >>> 0
-          try {
-            STATLIST_GetExtendedUnitStatsById113c(m, pAttacker, 0xb3, savedHitSp, 0x80)
-          } finally {
-            k2RealStackPtr = savedHitSp
-          }
-        }
-      }
     }
+    // D2Game:0x6FCFDF62..0x6FCFDFAA: accumulate stat 0xB3 (attack_vs_montype) via 0x6FC21620
+    monTypeArPct = sumMonTypeExtendedStatBonusK2(m, pAttacker, pDefender, 0xb3)
     const dex = STATLIST_GetUnitStat113c(m, pAttacker, 2, 0) | 0
     const flatAr = STATLIST_GetUnitStat113c(m, pAttacker, 19, 0) | 0
     const classId = m.get(pAttacker, D2UnitStrc.dwClassId) >>> 0
@@ -3154,7 +3197,11 @@ export function SUNITDMG_ComputeHitChance113c(
     const pWeapon = getEquippedWeaponK2(m, pAttacker)
     const masteryArPct = getWeaponMasteryBonusK2(m, pAttacker, pWeapon, 0)
     const pctAr =
-      ((STATLIST_GetUnitStat113c(m, pAttacker, 119, 0) | 0) + (arBonusPct | 0) + masteryArPct) | 0
+      ((STATLIST_GetUnitStat113c(m, pAttacker, 119, 0) | 0) +
+        (arBonusPct | 0) +
+        masteryArPct +
+        monTypeArPct) |
+      0
     ar = pctAr !== 0 ? (baseAr + mulDiv113c(pctAr, baseAr, 100)) | 0 : baseAr
     const arPerLvl = STATLIST_GetUnitStat113c(m, pAttacker, 224, 0) | 0
     if (arPerLvl > 0 && aLvl > 0) ar = (ar + ((arPerLvl * aLvl) >> 3)) | 0
@@ -3768,7 +3815,7 @@ export function SUNITDMG_ApplyArmorDurabilityAndGetHit113c(
   const defType = m.u32(pDefender) >>> 0
   const hitClass = m.get(pDmg, D2DamageStrc.dwHitClass) & 0xff
   if (defType === UNIT_MONSTER) {
-    MONSTER_StartMode113c(m, pGame, pDefender, 3, pAttacker, 0, 0)
+    MONSTER_StartMode113c(m, pGame, pDefender, 3, pAttacker, 0, 0, 0x64, 1)
     let pClient = m.u32((pGame + 0x88) >>> 0) >>> 0
     while (pClient !== 0) {
       if (m.u32((pClient + 0x04) >>> 0) === 4) {
@@ -4537,6 +4584,7 @@ export function MONSTER_SetDeathPathAndAnim113c(
   arg3 = 0,
   arg4 = 0,
   forceZeroHitDir = false,
+  explicitDeathDir = 0,
 ): number {
   hitD2GameVa113c(0x6FC95350)
   if (isMonsterSliceWorldK2(arg0)) {
@@ -4572,7 +4620,7 @@ export function MONSTER_SetDeathPathAndAnim113c(
       const monX = m.get(pPath, D2DynamicPathStrc.wPosX)
       const monY = m.get(pPath, D2DynamicPathStrc.wPosY)
       const hitDir = forceZeroHitDir
-        ? 0
+        ? explicitDeathDir & 0xff
         : killerPos !== null
           ? PATH_ComputeDirection113c(m, monX, monY, killerPos.x, killerPos.y)
           : m.get(pPath, D2DynamicPathStrc.nDirection)
@@ -7334,6 +7382,8 @@ export function SUNITDMG_AddMonsterTypeDamageBonus113c(
     }
     bonus = (bonus + bluntBonus + (STATLIST_GetUnitStat113c(m, pAttacker, 122, 0) | 0)) | 0
   }
+  // D2Game:0x6FCFAD70..0x6FCFAE1B: accumulate stat 0xB4 (damage_vs_montype) via 0x6FC21620
+  bonus = (bonus + sumMonTypeExtendedStatBonusK2(m, pAttacker, pDefender, 0xb4)) | 0
   return bonus
 }
 
@@ -7779,7 +7829,7 @@ export function SUNITDMG_TriggerBlockEvents113c(
       effHooks.onMonsterStartMode(m, pGame, pDefender, 6, 0)
       return 1
     }
-    return MONSTER_StartMode113c(m, pGame, pDefender, 6, 0, 0, 0)
+    return MONSTER_StartMode113c(m, pGame, pDefender, 6, 0, 0, 0, 0x64, 1)
   }
   return 0
 }
@@ -8290,8 +8340,9 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
 
 /**
  * `@va D2Game:0x6FCFBED0` (`SUNITDMG_RollDamageValue`, `348B`):
- * Scales `(minDmg, maxDmg)` by `(str * strBonusWeight) / 100 + (dex * dexBonusWeight) / 100 + enhDmgPct`
- * and rolls `lo + rollSeedMemK2(pUnit->tSeed, hi - lo)`.
+ * Scales `(minDmg, maxDmg)` via divide-first `scaleDivRatioDll113c(..., 100)`,
+ * rolls `lo + SEED_RollLimitedFast113c(pUnit->tSeed, hi - lo)` (`0x6FC211D0`) on unclamped `hi > lo`,
+ * and clamps the final sum `>= 0`.
  */
 export function SUNITDMG_RollDamageValue113c(
   m: Memory113c,
@@ -8337,16 +8388,19 @@ export function SUNITDMG_RollDamageValue113c(
   if (totalPct < -90) totalPct = -90
   const loPct = (totalPct + (minEdBonus | 0)) | 0
   const hiPct = (totalPct + (maxEdBonus | 0)) | 0
-  if (loPct !== 0) lo = (lo + Math.trunc((lo * loPct) / 100)) | 0
-  if (hiPct !== 0) hi = (hi + Math.trunc((hi * hiPct) / 100)) | 0
-  if (lo < 0) lo = 0
-  if (hi < 0) hi = 0
-  const delta = hi > lo ? hi - lo : 0
-  let rolled = lo
-  if (delta > 0 && pUnit !== 0) {
-    rolled = (lo + (rollSeedMemK2(m, pUnit + D2UnitStrc.seedLo.off, delta) | 0)) | 0
+  // D2Game:0x6FCFBEE8..0x6FCFC028: divide-first scaling (val > 0x100000 or pct > 0x10000) and
+  // signed unclamped (hi > lo) RNG roll via 0x6FC211D0 BEFORE clamping the final sum >= 0.
+  if (hi > 0) {
+    lo = (lo + scaleDivRatioDll113c(lo, loPct, 100)) | 0
+    hi = (hi + scaleDivRatioDll113c(hi, hiPct, 100)) | 0
+    let rolled = lo
+    if (hi > lo && pUnit !== 0) {
+      rolled =
+        (rolled + (SEED_RollLimitedFast113c(m, (pUnit + D2UnitStrc.seedLo.off) >>> 0, (hi - lo) | 0) | 0)) | 0
+    }
+    return rolled < 0 ? 0 : rolled
   }
-  return rolled > 0 ? rolled : 0
+  return 0
 }
 
 /**
@@ -8481,10 +8535,21 @@ export function SUNITDMG_ComputeWeaponBaseDamage113c(
     const minEd = STATLIST_GetUnitStat113c(m, pAttacker, 18, 0) | 0
     const maxEd = STATLIST_GetUnitStat113c(m, pAttacker, 17, 0) | 0
     if (edBase <= -90) edBase = -90
-    let phys = SUNITDMG_RollDamageValue113c(m, pAttacker, min256, max256, 0, 0, edBase, minEd, maxEd)
+    let phys = SUNITDMG_RollDamageValue113c(
+      m,
+      pAttacker,
+      0,
+      min256,
+      max256,
+      (minEd + edBase) | 0,
+      (maxEd + edBase) | 0,
+      0,
+      0,
+      true,
+    )
     const srcDmg = skillPhysOverride.nSrcDamage !== undefined ? (skillPhysOverride.nSrcDamage & 0xff) : 0x80
     if (srcDmg !== 0x80) {
-      phys = Math.trunc((phys * srcDmg) / 0x80) | 0
+      phys = scaleDivRatioDll113c(phys, srcDmg, 128)
     }
     m.set(pDmg, D2DamageStrc.dwPhysDamage, phys >>> 0)
     return phys
@@ -9290,7 +9355,7 @@ export function SUNITDMG_TriggerGetHitStateAndMode113c(
         if (effHooks !== undefined && effHooks.onMonsterStartMode !== undefined) {
           effHooks.onMonsterStartMode(m, pGame, pDefender, 3, 0)
         } else {
-          MONSTER_StartMode113c(m, pGame, pDefender, 3, 0, 0, 0)
+          MONSTER_StartMode113c(m, pGame, pDefender, 3, 0, 0, 0, 0x64, 1)
         }
         MONSTER_DispatchMinionComponentCallbacks113c(m, pGame, pDefender, 4)
         return 1
@@ -9552,7 +9617,7 @@ export function SUNITDMG_ApplySideEffectsAndKill113c(
       ) {
         SUNITDMG_DistributeExperience113c(m, g, def, att, 1, true)
       } else {
-        SUNITDMG_DistributeExperience113c(m, g, att, def)
+        SUNITDMG_DistributeExperience113c(m, g, att, def, false)
         const pRealKiller = att !== 0 ? SUNITDMG_ResolveAttackerPlayer113c(m, g, att) : 0
         MONSTER_StartDeath113c(m, g, def, pRealKiller !== 0 ? pRealKiller : att)
         if (isSgptDataTablesLoaded113c(m)) {
@@ -9574,7 +9639,7 @@ export function SUNITDMG_ApplySideEffectsAndKill113c(
         if (effHooks !== undefined && effHooks.onMonsterStartMode !== undefined) {
           effHooks.onMonsterStartMode(m, g, def, 0x0d, att)
         } else {
-          MONSTER_StartMode113c(m, g, def, 0x0d, att, 0, 0)
+          MONSTER_StartMode113c(m, g, def, 0x0d, att, 0, 0, 0x65, 1)
         }
       }
       return 0
@@ -9601,7 +9666,7 @@ export function SUNITDMG_ApplySideEffectsAndKill113c(
         if (effHooks !== undefined && effHooks.onMonsterStartMode !== undefined) {
           effHooks.onMonsterStartMode(m, g, def, 6, 0)
         } else {
-          MONSTER_StartMode113c(m, g, def, 6, 0, 0, 0)
+          MONSTER_StartMode113c(m, g, def, 6, 0, 0, 0, 0x64, 1)
         }
       }
       return 0
@@ -9857,7 +9922,23 @@ export function SUNITDMG_DistributeExperience113c(
             : PATH_GetDirection113c(m, m.u32((def + 0x2c) >>> 0) >>> 0)
         m.setU32((pModeChange + 0x08) >>> 0, att)
         m.setU8((pModeChange + 0x14) >>> 0, dir & 0xff)
-        MONSTER_StartMode113c(m, game, pModeChange, 1, 0, 0, 0, 0, 1, true)
+        if (hasHydratedAnimDataTableK2(m)) {
+          MONSTER_StartMode113c(m, game, pModeChange, 1, 0, 0, 0, 0, 1, true)
+        } else {
+          MONSTER_StartMode113c(
+            m,
+            game,
+            def,
+            0,
+            att,
+            0,
+            0,
+            m.u8((pModeChange + 0x15) >>> 0),
+            1,
+            false,
+            readMonsterModeChangeExtra113c(m, pModeChange),
+          )
+        }
       } finally {
         k2RealStackPtr = savedSp
       }
@@ -10728,6 +10809,31 @@ function setMonsterAttackStatsForModeK2(
 }
 
 /**
+ * Optional trailing fields of the 0x20-byte `D2ModeChangeStrc` (`D2Game:0x6FC95070` / `0x6FC95E10`):
+ * - `+0x14` (`u8`): `bDeathFlags` / death direction byte passed to `0x6FC95350` (`0x6FC96297`, `0x6FC95475`)
+ * - `+0x18` (`s32`/`u32`): `nVelOverride` passed to `0x6FC94F90` (`0x6FC95EFF`)
+ * - `+0x1C` (`u8`): `bNewDist` passed to `0x6FC94F90` (`0x6FC95F08`)
+ */
+export interface MonsterModeChangeExtra113c {
+  readonly bDeathFlags?: number
+  readonly nVelOverride?: number
+  readonly bNewDist?: number
+}
+
+/** Reads `+0x14` (`bDeathFlags`), `+0x18` (`nVelOverride`), and `+0x1C` (`bNewDist`) from a `D2ModeChangeStrc`. */
+export function readMonsterModeChangeExtra113c(
+  m: Memory113c,
+  pModeChange: number,
+): MonsterModeChangeExtra113c {
+  const base = pModeChange >>> 0
+  return {
+    bDeathFlags: m.u8((base + 0x14) >>> 0),
+    nVelOverride: m.u32((base + 0x18) >>> 0) | 0,
+    bNewDist: m.u8((base + 0x1c) >>> 0),
+  }
+}
+
+/**
  * `@va D2Game:0x6FC94F90` (`MONSTER_StartMove`, `170B`):
  * Computes path (`PATH_Compute113c`), velocity (`PATH_SetVelocity113c`), `D2AiControlStrc` overrides,
  * and `D2GameStrc.dwMonSpawnCount` / `dwMonSpawnTotal` updates.
@@ -10742,7 +10848,8 @@ export function MONSTER_StartMove113c<T extends MonsterSliceWorldLike113c | Memo
   arg6: number | boolean = 0,
   arg7?: MonStatsRow113c,
   dllAbi = false,
-): T extends MonsterSliceWorldLike113c ? { ok: number; moveAnimSpeed: number; abortedMoving: boolean } : number {
+  modeChangeExtra?: MonsterModeChangeExtra113c,
+): T extends MonsterSliceWorldLike113c ? { ok: number; moveAnimSpeed: number } : number {
   hitD2GameVa113c(0x6FC94F90)
   if (dllAbi && !isMonsterSliceWorldK2(arg0)) {
     const m = arg0 as Memory113c
@@ -10822,19 +10929,24 @@ export function MONSTER_StartMove113c<T extends MonsterSliceWorldLike113c | Memo
     ) {
       ptOv = 0x64
     }
-    let velOverride = 0
-    let ovDist = 0
+    // D2Game:0x6FC94F98..0x6FC94FC5: seed from D2ModeChangeStrc (+0x15/+0x18/+0x1C),
+    // override only when pAiCtrl (+0x18/+0x1C/+0x20) is non-zero, then clear pAiCtrl overrides.
+    let velOverride = (modeChangeExtra?.nVelOverride ?? 0) | 0
+    let ovDist = (modeChangeExtra?.bNewDist ?? 0) & 0xff
     if (pAiCtrl !== 0) {
       const ctrlPtOv = m.get(pAiCtrl, D2AiControlStrc.dwPathTypeOverride) | 0
       if (ctrlPtOv !== 0) ptOv = ctrlPtOv
-      velOverride = m.get(pAiCtrl, D2AiControlStrc.dwVelocityOverride) | 0
-      ovDist = m.get(pAiCtrl, D2AiControlStrc.bNewDistOverride) & 0xff
+      const ctrlVelOv = m.get(pAiCtrl, D2AiControlStrc.dwVelocityOverride) | 0
+      if (ctrlVelOv !== 0) velOverride = ctrlVelOv
+      const ctrlDistOv = m.get(pAiCtrl, D2AiControlStrc.bNewDistOverride) & 0xff
+      if (ctrlDistOv !== 0) ovDist = ctrlDistOv
       m.set(pAiCtrl, D2AiControlStrc.dwPathTypeOverride, 0)
       m.set(pAiCtrl, D2AiControlStrc.dwVelocityOverride, 0)
       m.set(pAiCtrl, D2AiControlStrc.bNewDistOverride, 0)
     }
 
     const rawPathType = ptOv !== 0 ? ptOv : isMoving ? 0x65 : 0x64
+    let pathOk = 1
     if (rawPathType !== 0x64) {
       const pathType = rawPathType === 0x65 ? PATHTYPE_TOWARD_FINISH_K2 : rawPathType
       const newDist = ovDist !== 0 ? ovDist : 5
@@ -10845,6 +10957,10 @@ export function MONSTER_StartMove113c<T extends MonsterSliceWorldLike113c | Memo
         (statVelPct !== 0 ? statVelPct : 100) + computeFrwDiminishingPure113c(frwStat) + velOverride
       if (totalPct < 25) totalPct = 25
 
+      // D2Common:0x6FD833AE -> 0x6FD80D50 (0x6FD80D7B: movsx eax, word ptr [eax+0x32]; shl eax, 8):
+      // v1.13c D2Common.#10819 (UNITS_UpdateAnimRateAndVelocity @ 0x6FD83110) always scales
+      // MonStatsTxt.wVelocity (+0x32) for PATH_SetVelocity on both mode 2 (WL) and mode 15 (RN),
+      // while 0x6FD7FB10 selects wRunAnimSpeed (+0x38) vs wWalkAnimSpeed (+0x36) for wAnimSpeed below.
       const baseVel = syncRoomFlags ? row.velocity : mode === 15 ? row.run : row.velocity
       const scaledVel = syncRoomFlags
         ? resolveMonsterScaledVelocityK2(m, pMonster, mode, baseVel, totalPct)
@@ -10882,6 +10998,7 @@ export function MONSTER_StartMove113c<T extends MonsterSliceWorldLike113c | Memo
           moveStatus = PATHTYPE_WALL_FOLLOW_K2
         }
       }
+      pathOk = ok !== 0 ? 1 : 0
 
       if (ok !== 0 && isMoving && mode !== 0x0d && mode !== 0x0e) {
         PATH_SetVelocity113c(m, pPath, scaledVel > 0 ? scaledVel : 0)
@@ -10910,66 +11027,10 @@ export function MONSTER_StartMove113c<T extends MonsterSliceWorldLike113c | Memo
           )
         }
       }
-
-      if (isMoving && mode !== 0x0d && mode !== 0x0e && ok === 0) {
-        const animHydratedMoveFail = hasHydratedAnimDataTableK2(m)
-        if (animHydratedMoveFail) {
-          const hadFlag1List = STATLIST_GetStatListFromUnitAndFlag113c(m, pMonster, 1) !== 0
-          MONSTER_ApplyElementalDamageAndResistStats113c(m, pGame, pMonster, mode)
-          if (!hadFlag1List && !isHireableMonsterK2(m, pMonster)) {
-            setMonsterAttackStatsForModeK2(m, pGame, pMonster, mode, row)
-          }
-        } else if (!isHireableMonsterK2(m, pMonster)) {
-          setMonsterAttackStatsForModeK2(m, pGame, pMonster, mode, row)
-        }
-        MONSTER_DispatchMinionComponentCallbacks113c(m, pGame, pMonster, 0, 0)
-        SKILLS_SetUsedSkill113c(m, pMonster, 0)
-        if (mode !== 0 && mode !== 12 && SUNIT_IsDeadOrDying113c(m, pMonster) !== 0) {
-          return { ok: 1, moveAnimSpeed, abortedMoving: true } as never
-        }
-        MONSTER_ClearModeEvents113c(m, pGame, pMonster)
-        const failPrevMode = m.get(pMonster, D2UnitStrc.dwAnimMode)
-        if (syncRoomFlags && failPrevMode !== 1) {
-          UNITROOM_RefreshUnit113c(m, pMonster)
-        }
-        const flagBits =
-          syncRoomFlags && failPrevMode !== 1
-            ? (UNITFLAG_MODE_CHANGED_TICK_K2 | 0x01)
-            : UNITFLAG_MODE_CHANGED_TICK_K2
-        const failFlags = (m.get(pMonster, D2UnitStrc.dwFlags) | flagBits) >>> 0
-        m.set(pMonster, D2UnitStrc.dwFlags, failFlags)
-        m.set(pMonster, D2UnitStrc.dwAnimMode, 1)
-        expireHireableModeStateListsK2(m, pMonster, failPrevMode, 1)
-        if (pu !== undefined) {
-          pu.dwAnimMode = 1
-          pu.dwFlags = failFlags
-        }
-        const nuFrames = getMonsterModeBaseFrameCountPure113c(row.hcIdx, 1)
-        writeUnitAnimStateK2(m, pMonster, 0, 0, nuFrames << 8, 256, 0)
-        if (pAiCtrl !== 0) {
-          MONSTER_ApplyModeVelocityOverride113c(m, pAiCtrl, pMonster)
-        }
-        MONSTER_DispatchMinionComponentCallbacks113c(m, pGame, pMonster, 0, 1)
-        if (pGame !== 0) {
-          const frame = m.get(pGame, D2GameStrc.dwGameFrame) >>> 0
-          const nextThink = EVENT_GetNextEventFrame113c(m, pMonster, MON_EVENT_AI_THINK) | 0
-          if (nextThink <= (frame | 0)) {
-            if (STATES_CheckState113c(m, pMonster, 21) !== 0) {
-              EVENT_SetEventFull113c(m, pGame, pMonster, MON_EVENT_AI_THINK, (frame + 45) >>> 0, 0, 0, 0)
-            } else {
-              const bExp =
-                m.u8((pGame + 0x6a) >>> 0) !== 0 ||
-                m.u32((pGame + 0x74) >>> 0) !== 0 ||
-                m.get(pGame, D2GameStrc.bExpansion) !== 0
-              const diff: 0 | 1 | 2 = bExp ? getEffectiveDiffK2(m, pGame) : 0
-              const rawAidel = row.aidel[diff]
-              const aidel = rawAidel > 0 ? rawAidel : 15
-              EVENT_SetEventFull113c(m, pGame, pMonster, MON_EVENT_AI_THINK, (frame + aidel) >>> 0, 0, 0, 0)
-            }
-          }
-        }
-        return { ok: 0, moveAnimSpeed, abortedMoving: true } as never
-      }
+      // D2Game:0x6FC94F90 never aborts mode transition on 0 path points; control returns to
+      // 0x6FC95E10 so pfnStart (0x6FC94C60/0x6FC94C30/0x6FC95510 incl. Vulture baseId==0x6E
+      // retry at 0x6FC95550) decides startOk and routes 0 through unified Neutral(1) fallback
+      // + SUNIT_InitUnitAnimData113c.
     } else {
       if (pAiCtrl !== 0) {
         m.setU32((pAiCtrl + 0x10) >>> 0, 0)
@@ -10984,7 +11045,7 @@ export function MONSTER_StartMove113c<T extends MonsterSliceWorldLike113c | Memo
         )
       }
     }
-    return { ok: 1, moveAnimSpeed, abortedMoving: false } as never
+    return { ok: pathOk, moveAnimSpeed } as never
   }
 
   const m = arg0 as Memory113c
@@ -11025,8 +11086,8 @@ export function MONSTER_StartMove113c<T extends MonsterSliceWorldLike113c | Memo
     PATH_SetTargetPos113c(m, pPath, targetX & 0xffff, targetY & 0xffff)
   }
 
-  const vel = computeMonsterMoveVelocityK2(m, pMonster, mode)
-  PATH_SetVelocity113c(m, pPath, vel)
+  const baseVelNh = computeMonsterMoveVelocityK2(m, pMonster, mode)
+  PATH_SetVelocity113c(m, pPath, baseVelNh)
   const pRoom = m.get(pPath, D2DynamicPathStrc.pRoom)
   const pRoomEx = pRoom !== 0 ? safeReadU32K2(m, (pRoom + 0x10) >>> 0) : 0
   const hasRoomGrid =
@@ -11050,6 +11111,14 @@ export function MONSTER_StartMove113c<T extends MonsterSliceWorldLike113c | Memo
     MONSTER_SavePrevMode113c(m, pMonster, prevMoveMode)
   }
   UNITS_ChangeAnimMode113c(m, pMonster, mode)
+  // D2Game:0x6FC95F9C -> 0x6FC94CE0: apply nVelOverride after UNITS_ChangeAnimMode113c
+  // (which recomputes velocity via UNITS_UpdateAnimFrame113c / D2Common.#10819 when AnimData is hydrated).
+  const velOvNh = (modeChangeExtra?.nVelOverride ?? 0) | 0
+  if (velOvNh !== 0) {
+    const curVel = m.get(pPath, D2DynamicPathStrc.dwVelocity) | 0
+    const pct = Math.max(25, (100 + velOvNh) | 0)
+    PATH_SetVelocity113c(m, pPath, Math.max(0, Math.trunc((curVel * pct) / 100) | 0))
+  }
   MONSTER_ClearModeEvents113c(m, pGame, pMonster)
   MONSTER_RegisterContinuousModeEvent113c(m, pGame, pMonster)
 
@@ -11076,6 +11145,7 @@ export interface KernelMonsterAiBridge113c {
     targetY: number,
     pathTypeArg?: number,
     bClearUsedSkill?: number,
+    modeChangeExtra?: MonsterModeChangeExtra113c,
   ) => number
   readonly stall: (pUnit: number, nDelay: number) => void
   readonly idleWander: (pUnit: number, range: number) => number
@@ -11196,6 +11266,7 @@ function dispatchMonsterModeStartEntryK2(
 
 let pendingBridgePathTypeOverrideK2 = 0
 let pendingBridgeClearUsedSkillK2 = -1
+let pendingBridgeModeChangeExtraK2: MonsterModeChangeExtra113c | undefined
 let inSiegeMinionThinkC0x64K2 = false
 
 /**
@@ -11213,6 +11284,7 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
   arg7?: number,
   arg8 = 1,
   dllAbi = false,
+  modeChangeExtra?: MonsterModeChangeExtra113c,
 ): T extends MonsterSliceWorldLike113c ? boolean : number {
   hitD2GameVa113c(0x6FC95E10)
   if (!dllAbi && !isMonsterSliceWorldK2(arg0)) {
@@ -11221,23 +11293,28 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
       if (arg1 === 0 || arg2 === 0) return 0 as never
       const prevPtOv = pendingBridgePathTypeOverrideK2
       const prevClrSk = pendingBridgeClearUsedSkillK2
+      const prevExtra = pendingBridgeModeChangeExtraK2
       const ptArg = (arg7 ?? 0) | 0
       const clrArg = arg8 | 0
       pendingBridgePathTypeOverrideK2 = ptArg
       pendingBridgeClearUsedSkillK2 = clrArg
+      pendingBridgeModeChangeExtraK2 = modeChangeExtra
       try {
-        return bridge.startMode(arg2, arg3 | 0, arg4, arg5, arg6, ptArg, clrArg) as never
+        return bridge.startMode(arg2, arg3 | 0, arg4, arg5, arg6, ptArg, clrArg, modeChangeExtra) as never
       } finally {
         pendingBridgePathTypeOverrideK2 = prevPtOv
         pendingBridgeClearUsedSkillK2 = prevClrSk
+        pendingBridgeModeChangeExtraK2 = prevExtra
       }
     }
   }
   if (isMonsterSliceWorldK2(arg0)) {
     const bridgePtOv = pendingBridgePathTypeOverrideK2
     const bridgeClrSk = pendingBridgeClearUsedSkillK2
+    const bridgeExtra = pendingBridgeModeChangeExtraK2
     pendingBridgePathTypeOverrideK2 = 0
     pendingBridgeClearUsedSkillK2 = -1
+    pendingBridgeModeChangeExtraK2 = undefined
     const world = arg0
     const pMonster = arg1
     const mode = arg2
@@ -11246,6 +11323,10 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
     const targetY = arg5
     const pathTypeArg = arg6 !== 0 ? (arg6 | 0) : bridgePtOv
     const bClearUsedSkill = arg7 !== undefined ? (arg7 | 0) : bridgeClrSk >= 0 ? bridgeClrSk : 1
+    const effExtra = modeChangeExtra ?? bridgeExtra
+    const bDeathFlags = (effExtra?.bDeathFlags ?? 0) & 0xff
+    const nVelOverride = (effExtra?.nVelOverride ?? 0) | 0
+    const bNewDist = (effExtra?.bNewDist ?? 0) & 0xff
     const { m, pGame } = world
     // D2Game:0x6FC95E1A..0x6FC95E2A: require non-null monster unit (dwUnitType === 1)
     if (pMonster === 0 || (m.u32(pMonster >>> 0) | 0) !== 1) return false as never
@@ -11264,21 +11345,18 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
       pu.dwFlagEx = m.get(pu.pUnit, D2UnitStrc.dwFlags2)
     }
 
-    const entry = MONSTER_GetModeEntry113c(m, pMonster, mode)
-    if (entry === null) {
-      throw new RangeError(
-        `MONSTER_StartMode113c: missing mode entry for classId=${m.get(pMonster, D2UnitStrc.dwClassId)} mode=${mode}`,
-      )
-    }
-
     const animHydrated = hasHydratedAnimDataTableK2(m)
     const pMonData = m.get(pMonster, D2UnitStrc.pUnitData)
     const pAiCtrl = pMonData !== 0 ? m.get(pMonData, D2MonsterDataStrc.pAiControl) : 0
-    const row = getMonStatsRowStrictK2(m, pMonster)
+    const classId = m.get(pMonster, D2UnitStrc.dwClassId) >>> 0
+    const row = getMonStatsRowByClassId113c(classId)
     const isMoving = MONSTER_IsContinuousMode113c(m, pMonster, mode)
     let moveAnimSpeed = 256
+    let moveOk = 1
 
-    if (syncRoomFlags && SUNIT_IsDeadOrDying113c(m, pMonster) === 0) {
+    // D2Game:0x6FC95E92..0x6FC95EA2: add unit collision footprint whenever alive and pPath/pRoom mapped
+    const pCurRoom = safeReadU32K2(m, (pPath + 0x1c) >>> 0)
+    if (SUNIT_IsDeadOrDying113c(m, pMonster) === 0 && (syncRoomFlags || (pCurRoom !== 0 && isMappedU32K2(m, (pCurRoom + 0x20) >>> 0)))) {
       PATH_AddUnitCollisionFootprint113c(m, pMonster)
     }
 
@@ -11292,32 +11370,70 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
     if (mode !== 3) {
       const savedMovePtOv = pendingBridgePathTypeOverrideK2
       pendingBridgePathTypeOverrideK2 = pathTypeArg
-      let moveRes: { ok: number; moveAnimSpeed: number; abortedMoving: boolean }
       try {
-        moveRes = MONSTER_StartMove113c(world, pMonster, mode, pTarget, targetX, targetY, isMoving, row)
+        if (row !== undefined) {
+          const moveRes = MONSTER_StartMove113c(
+            world,
+            pMonster,
+            mode,
+            pTarget,
+            targetX,
+            targetY,
+            isMoving,
+            row,
+            false,
+            effExtra,
+          )
+          moveAnimSpeed = moveRes.moveAnimSpeed
+          moveOk = moveRes.ok
+        } else {
+          if (pTarget !== 0) {
+            PATH_SetTargetUnit113c(m, pPath, pTarget)
+          } else {
+            PATH_SetTargetPos113c(m, pPath, targetX, targetY)
+          }
+          PATH_SetStepDistance113c(m, pPath, 20)
+          if (pGame !== 0) {
+            MONSTER_StartMove113c(m, pGame, pMonster, pAiCtrl, effPathType, nVelOverride, bNewDist, undefined, true)
+          }
+        }
       } finally {
         pendingBridgePathTypeOverrideK2 = savedMovePtOv
-      }
-      moveAnimSpeed = moveRes.moveAnimSpeed
-      if (moveRes.abortedMoving) {
-        return (moveRes.ok !== 0) as never
       }
       if (animHydrated) {
         const hadFlag1List = STATLIST_GetStatListFromUnitAndFlag113c(m, pMonster, 1) !== 0
         MONSTER_ApplyElementalDamageAndResistStats113c(m, pGame, pMonster, mode)
-        if (!hadFlag1List && !isHireableMonsterK2(m, pMonster)) {
+        if (!hadFlag1List && row !== undefined && !isHireableMonsterK2(m, pMonster)) {
           setMonsterAttackStatsForModeK2(m, pGame, pMonster, mode, row)
         }
-      } else if (!isHireableMonsterK2(m, pMonster)) {
+      } else if (row !== undefined && !isHireableMonsterK2(m, pMonster)) {
         setMonsterAttackStatsForModeK2(m, pGame, pMonster, mode, row)
       }
       MONSTER_DispatchMinionComponentCallbacks113c(m, pGame, pMonster, 0, 0)
-      if (
-        !(animHydrated && (entry.pfnStart === 0x6fc954e0 || entry.pfnStart === 0x6fc95510)) &&
-        !(bClearUsedSkill !== 0 && (mode === 1 || mode === 6 || mode === 12 || mode === 13))
-      ) {
-        world.onMonsterStartSkillMode?.(m, pGame, pMonster)
+    }
+
+    // D2Game:0x6FC95F2F..0x6FC95F57: lookup mode entry; null entry or pfnStart==0 invokes 0x6FC950F0 and returns 0
+    const entry = MONSTER_GetModeEntry113c(m, pMonster, mode)
+    if (entry === null || entry.pfnStart === 0) {
+      MONSTER_NullModeEventFallback113c(m, pGame, pMonster, mode)
+      if (pu !== undefined) {
+        pu.dwAnimMode = m.get(pMonster, D2UnitStrc.dwAnimMode) >>> 0
+        pu.dwFlags = m.get(pMonster, D2UnitStrc.dwFlags) >>> 0
       }
+      return false as never
+    }
+
+    if (
+      mode !== 3 &&
+      !(animHydrated && (entry.pfnStart === 0x6fc954e0 || entry.pfnStart === 0x6fc95510)) &&
+      !(
+        isMoving &&
+        moveOk === 0 &&
+        (entry.pfnStart === 0x6fc94c60 || entry.pfnStart === 0x6fc94c30 || entry.pfnStart === 0x6fc95510)
+      ) &&
+      !(bClearUsedSkill !== 0 && (mode === 1 || mode === 6 || mode === 12 || mode === 13))
+    ) {
+      world.onMonsterStartSkillMode?.(m, pGame, pMonster)
     }
 
     // 0x6FC95F58..0x6FC95F96: dispatch canonical mode pfnStart(pGame, pModeChange)
@@ -11331,9 +11447,12 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
       m.setU32((pModeChange + 0x08) >>> 0, pTarget >>> 0)
       m.setU32((pModeChange + 0x0c) >>> 0, targetX >>> 0)
       m.setU32((pModeChange + 0x10) >>> 0, targetY >>> 0)
+      m.setU8((pModeChange + 0x14) >>> 0, bDeathFlags)
       m.setU8((pModeChange + 0x15) >>> 0, effPathType)
+      m.setU32((pModeChange + 0x18) >>> 0, nVelOverride >>> 0)
+      m.setU8((pModeChange + 0x1c) >>> 0, bNewDist)
       if (entry.pfnStart === 0x6fc96270) {
-        MONSTER_StartDeath113c(world, pMonster, pTarget, 0, false, false, true)
+        MONSTER_StartDeath113c(world, pMonster, pTarget, bDeathFlags, false, false, true)
         return true as never
       } else if (animHydrated) {
         startOk = dispatchMonsterModeStartEntryK2(
@@ -11381,6 +11500,23 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
           return true as never
         }
         MONSTER_StartNeutral113c(m, pGame, pMonster)
+        if (!animHydrated && pGame !== 0 && row !== undefined) {
+          const pMonStatsTxt = pMonData !== 0 ? (m.get(pMonData, D2MonsterDataStrc.pMonStatsTxt) >>> 0) : 0
+          if (pMonStatsTxt === 0) {
+            const frameFb = m.get(pGame, D2GameStrc.dwGameFrame) >>> 0
+            const nextThinkFb = EVENT_GetNextEventFrame113c(m, pMonster, MON_EVENT_AI_THINK) | 0
+            if (nextThinkFb <= (frameFb | 0)) {
+              const bExpFb =
+                m.u8((pGame + 0x6a) >>> 0) !== 0 ||
+                m.u32((pGame + 0x74) >>> 0) !== 0 ||
+                m.get(pGame, D2GameStrc.bExpansion) !== 0
+              const diffFb: 0 | 1 | 2 = bExpFb ? getEffectiveDiffK2(m, pGame) : 0
+              const rawAidelFb = row.aidel[diffFb]
+              const aidelFb = rawAidelFb > 0 ? rawAidelFb : 15
+              EVENT_SetEventFull113c(m, pGame, pMonster, MON_EVENT_AI_THINK, (frameFb + aidelFb) >>> 0, 0, 0, 0)
+            }
+          }
+        }
       }
     } finally {
       monModeScratchDepthK2 = (monModeScratchDepthK2 - 1) | 0
@@ -11398,7 +11534,8 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
       pu.dwFlags = updatedFlags
     }
 
-    const frames = getMonsterModeBaseFrameCountPure113c(row.hcIdx, actualMode)
+    const rowHcIdx = row !== undefined ? row.hcIdx : classId
+    const frames = getMonsterModeBaseFrameCountPure113c(rowHcIdx, actualMode)
     const actualIsMoving = MONSTER_IsContinuousMode113c(m, pMonster, actualMode)
     if (animHydrated) {
       SUNIT_InitUnitAnimData113c(m, pMonster)
@@ -11412,12 +11549,14 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
       } else if (actualIsMoving && world.onApplyHireableVelocityOverride !== undefined) {
         appliedVelOv = world.onApplyHireableVelocityOverride(m, pMonster, pAiCtrl)
       }
-      if (actualIsMoving && !appliedVelOv && actualMode !== 0x0d && actualMode !== 0x0e) {
+      if (actualIsMoving && !appliedVelOv && actualMode !== 0x0d && actualMode !== 0x0e && row !== undefined) {
         if (((m.u32((pMonster + 0xc8) >>> 0) >>> 3) & 1) === 0) {
           m.setU16((pMonster + 0x4c) >>> 0, moveAnimSpeed & 0xffff)
         }
         const pPathCur = m.get(pMonster, D2UnitStrc.pPath)
         if (pPathCur !== 0) {
+          // D2Common.#10819 (UNITS_UpdateAnimRateAndVelocity @ 0x6FD83110 -> 0x6FD80D50):
+          // base velocity is always MonStatsTxt.wVelocity (+0x32)
           const baseVel = row.velocity
           const statVelPct = STATLIST_GetUnitStat113c(m, pMonster, 67, 0) | 0
           const frwStat = STATLIST_GetUnitStat113c(m, pMonster, 96, 0) | 0
@@ -11451,6 +11590,10 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
     const actualEntry = MONSTER_GetModeEntry113c(m, pMonster, actualMode)
     if (actualEntry === null) {
       MONSTER_NullModeEventFallback113c(m, pGame, pMonster, mode)
+      if (pu !== undefined) {
+        pu.dwAnimMode = m.get(pMonster, D2UnitStrc.dwAnimMode) >>> 0
+        pu.dwFlags = m.get(pMonster, D2UnitStrc.dwFlags) >>> 0
+      }
       return false as never
     }
     if (actualEntry.scheduleEvents !== 0) {
@@ -11470,7 +11613,7 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
             m.u32((pGame + 0x74) >>> 0) !== 0 ||
             m.get(pGame, D2GameStrc.bExpansion) !== 0
           const diff: 0 | 1 | 2 = bExp ? getEffectiveDiffK2(m, pGame) : 0
-          const rawAidel = row.aidel[diff]
+          const rawAidel = row !== undefined ? row.aidel[diff] : 15
           const aidel = rawAidel > 0 ? rawAidel : 15
           EVENT_DeleteEventByArg14_113c(m, pGame, pMonster, MON_EVENT_AI_THINK, 0)
           EVENT_SetEventFull113c(
@@ -11490,7 +11633,7 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
         if (!syncRoomFlags) {
           const bExp = m.get(pGame, D2GameStrc.bExpansion)
           const diff: 0 | 1 | 2 = bExp !== 0 ? getEffectiveDiffK2(m, pGame) : 0
-          const rawAidel = row.aidel[diff]
+          const rawAidel = row !== undefined ? row.aidel[diff] : 15
           const aidel = rawAidel > 0 ? rawAidel : 15
           EVENT_DeleteEventByArg14_113c(m, pGame, pMonster, MON_EVENT_AI_THINK, 0)
           EVENT_SetEventFull113c(
@@ -11526,7 +11669,7 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
     const pPath = m.u32((pMonster + 0x2c) >>> 0) >>> 0
     const mMode = m.u32(pModeChange) | 0
     if (STATES_CheckState113c(m, pMonster, 0x36) !== 0) {
-      throw new D2CommonAssertError('AiUtil.cpp', 0x753)
+      throw new D2CommonAssertError('MonsterMode.cpp', 0x753)
     }
     if (SUNIT_IsDeadOrDying113c(m, pMonster) === 0) {
       PATH_AddUnitCollisionFootprint113c(m, pMonster)
@@ -11621,6 +11764,9 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
   const targetY = arg6
   const pathTypeArg = (arg7 ?? 0) | 0
   const bClearUsedSkill = arg8 | 0
+  const bDeathFlagsMem = (modeChangeExtra?.bDeathFlags ?? 0) & 0xff
+  const nVelOverrideMem = (modeChangeExtra?.nVelOverride ?? 0) | 0
+  const bNewDistMem = (modeChangeExtra?.bNewDist ?? 0) & 0xff
   if (pGame === 0 || pMonster === 0) return 0 as never
   if (
     hasHydratedAnimDataTableK2(m) &&
@@ -11631,7 +11777,7 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
   ) {
     // Real D2Game.dll@0x6FC95E10 (`MONSTER_StartMode`) on hydrated Memory113c.
     if (STATES_CheckState113c(m, pMonster, 0x36) !== 0) {
-      throw new D2CommonAssertError('AiUtil.cpp', 0x753)
+      throw new D2CommonAssertError('MonsterMode.cpp', 0x753)
     }
     const pPath = m.get(pMonster, D2UnitStrc.pPath) >>> 0
     if (SUNIT_IsDeadOrDying113c(m, pMonster) === 0) {
@@ -11655,15 +11801,15 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
       }
       const pMonData = m.get(pMonster, D2UnitStrc.pUnitData) >>> 0
       pAiCtrl = pMonData !== 0 ? (m.get(pMonData, D2MonsterDataStrc.pAiControl) >>> 0) : 0
-      // D2Game:0x6FC95EFF..0x6FC95F12: invoke 0x6FC94F90 even when pAiCtrl === 0
+      // D2Game:0x6FC95EFF..0x6FC95F12: invoke 0x6FC94F90 with +0x15/+0x18/+0x1C even when pAiCtrl === 0
       MONSTER_StartMove113c(
         m,
         pGame,
         pMonster,
         pAiCtrl,
         effPathType,
-        0,
-        0,
+        nVelOverrideMem,
+        bNewDistMem,
         undefined,
         true,
       )
@@ -11685,7 +11831,10 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
       m.setU32((pModeChange + 0x08) >>> 0, pTargetUnit >>> 0)
       m.setU32((pModeChange + 0x0c) >>> 0, targetX >>> 0)
       m.setU32((pModeChange + 0x10) >>> 0, targetY >>> 0)
+      m.setU8((pModeChange + 0x14) >>> 0, bDeathFlagsMem)
       m.setU8((pModeChange + 0x15) >>> 0, effPathType)
+      m.setU32((pModeChange + 0x18) >>> 0, nVelOverrideMem >>> 0)
+      m.setU8((pModeChange + 0x1c) >>> 0, bNewDistMem)
       startOk = dispatchMonsterModeStartEntryK2(m, pGame, pMonster, mMode, pModeChange, entry.pfnStart, false)
       if (startOk === 0) {
         SKILLS_SetUsedSkill113c(m, pMonster, 0)
@@ -11729,24 +11878,118 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
     }
     return startOk as never
   }
+
+  // Non-hydrated Memory113c fallback aligned with D2Game:0x6FC95E10 lifecycle (guarding unmapped mock tables).
+  // D2Game:0x6FC95E33..0x6FC95E61: assert not STATE_uninterruptable (0x36)
+  if (STATES_CheckState113c(m, pMonster, 0x36) !== 0) {
+    throw new D2CommonAssertError('MonsterMode.cpp', 0x753)
+  }
+  const pPathFb = m.get(pMonster, D2UnitStrc.pPath) >>> 0
+  const hasMappedPathFb = pPathFb !== 0 && isMappedU32K2(m, (pPathFb + 0x94) >>> 0)
+  // D2Game:0x6FC95E92..0x6FC95EA2: add collision footprint when alive and pPath + pRoom are mapped
+  if (hasMappedPathFb && SUNIT_IsDeadOrDying113c(m, pMonster) === 0) {
+    const pRoomColFb = safeReadU32K2(m, (pPathFb + 0x1c) >>> 0)
+    if (pRoomColFb !== 0 && isMappedU32K2(m, (pRoomColFb + 0x20) >>> 0)) {
+      PATH_AddUnitCollisionFootprint113c(m, pMonster)
+    }
+  }
+  // D2Game:0x6FC95EA4..0x6FC95EB4: save prevMode before mode!==3 setup
+  const prevMode = m.get(pMonster, D2UnitStrc.dwAnimMode) | 0
+  if (prevMode !== 1) {
+    MONSTER_SavePrevMode113c(m, pMonster, prevMode)
+  }
+  // D2Game:0x6FC95EB5..0x6FC95EE7: set target unit/pos + step distance 0x14 when mMode !== 3
+  if (mMode !== 3 && hasMappedPathFb) {
+    if (pTargetUnit !== 0 && isMappedU32K2(m, (pTargetUnit + 0x0c) >>> 0)) {
+      PATH_SetTargetUnit113c(m, pPathFb, pTargetUnit)
+    } else if (pTargetUnit === 0) {
+      PATH_SetTargetPos113c(m, pPathFb, targetX, targetY)
+    }
+    PATH_SetStepDistance113c(m, pPathFb, 0x14)
+  }
+  // D2Game:0x6FC950C6..0x6FC950D9 + 0x6FC95EFF: default bPathType to 0x65 (continuous) / 0x64 (non-continuous)
+  const effPathTypeFb =
+    (pathTypeArg !== 0 ? pathTypeArg : MONSTER_IsContinuousMode113c(m, pMonster, mMode) ? 0x65 : 0x64) & 0xff
+
   if (mMode === 2 || mMode === 15) {
-    return MONSTER_StartMove113c(m, pGame, pMonster, mMode, pTargetUnit, targetX, targetY) as never
+    let moveOkFb = 0
+    if (effPathTypeFb === 0x64) {
+      // D2Game:0x6FC94FC2..0x6FC94FCA + 0x6FC94C60/0x6FC94C30: bPathType=0x64 skips path compute;
+      // pfnStart succeeds only if existing path already has points.
+      moveOkFb = hasMappedPathFb && PATH_GetNumberOfPathPoints113c(m, pPathFb) !== 0 ? 1 : 0
+      if (moveOkFb !== 0) {
+        UNITS_ChangeAnimMode113c(m, pMonster, mMode)
+        MONSTER_ClearModeEvents113c(m, pGame, pMonster)
+        MONSTER_RegisterContinuousModeEvent113c(m, pGame, pMonster)
+      }
+    } else {
+      if (hasMappedPathFb) {
+        ensureD2CommonPathGlobals113c(m)
+        // D2Game:0x6FC94FD4..0x6FC94FDE: 0x65 -> PATHTYPE_TOWARD_FINISH (0x0D); preserve explicit non-0x65 type
+        const finalMovePathType = effPathTypeFb === 0x65 ? 0x0d : effPathTypeFb
+        PATH_SetType113c(m, pPathFb, finalMovePathType)
+        if (bNewDistMem !== 0) {
+          PATH_SetNewDistance113c(m, pPathFb, bNewDistMem)
+        }
+      }
+      moveOkFb =
+        MONSTER_StartMove113c(
+          m,
+          pGame,
+          pMonster,
+          mMode,
+          pTargetUnit,
+          targetX,
+          targetY,
+          undefined,
+          false,
+          modeChangeExtra,
+        ) | 0
+    }
+    const pathIdxMv = effPathTypeFb === 0x64 ? 0 : moveOkFb !== 0 ? 1 : 0
+    const statAddrMv = (pGame + 0x1d70 + (pathIdxMv << 2)) >>> 0
+    if (isMappedU32K2(m, statAddrMv)) {
+      m.setU32(statAddrMv, (m.u32(statAddrMv) + 1) >>> 0)
+      if (pathIdxMv !== 0 && isMappedU32K2(m, (pGame + 0x1db4) >>> 0)) {
+        m.setU32((pGame + 0x1db4) >>> 0, (m.u32((pGame + 0x1db4) >>> 0) + 1) >>> 0)
+      }
+    }
+    if (moveOkFb === 0) {
+      SKILLS_SetUsedSkill113c(m, pMonster, 0)
+      if (SUNIT_IsDeadOrDying113c(m, pMonster) === 0 && (m.u32(pMonster >>> 0) | 0) === 1) {
+        MONSTER_StartNeutral113c(m, pGame, pMonster)
+      }
+    }
+    m.setU32((pMonster + 0xc4) >>> 0, (m.u32((pMonster + 0xc4) >>> 0) | 0x80000) >>> 0)
+    if (bClearUsedSkill !== 0 && (m.get(pMonster, D2UnitStrc.dwAnimMode) | 0) === mMode) {
+      SKILLS_SetUsedSkill113c(m, pMonster, 0)
+    }
+    return moveOkFb as never
   }
   if (mMode === 0) {
+    const statAddrDt = (pGame + 0x1d70) >>> 0
+    if (isMappedU32K2(m, statAddrDt)) {
+      m.setU32(statAddrDt, (m.u32(statAddrDt) + 1) >>> 0)
+    }
     MONSTER_StartDeath113c(m, pGame, pMonster, pTargetUnit)
+    if (hasMappedPathFb && bDeathFlagsMem !== 0) {
+      PATH_ForceDirection113c(m, pPathFb, bDeathFlagsMem)
+    }
+    m.setU32((pMonster + 0xc4) >>> 0, (m.u32((pMonster + 0xc4) >>> 0) | 0x80000) >>> 0)
+    if (bClearUsedSkill !== 0 && (m.get(pMonster, D2UnitStrc.dwAnimMode) | 0) === 0) {
+      SKILLS_SetUsedSkill113c(m, pMonster, 0)
+    }
     return 1 as never
   }
-  if (mMode !== 3 && pathTypeArg !== 0) {
-    // Non-hydrated legacy fallback (hydrated real-DLL path at L11172-11299 runs full 0x6FC94F90).
+  if (mMode !== 3) {
     // Do NOT mutate pMonsterData->pAiControl (+0x2C) here: several legacy synthetic k2 unit tests
     // (e.g. wave10 Death Sentry, w13b1 0x6FCCA710) alias pAiTickParam[0] (1.13c pAiGeneral +0x28)
-    // to pAiControl (+0x2C), matching MONSTER_StartMove113c's non-hydrated fallback (L10511-10589).
-    const pPathFb = m.get(pMonster, D2UnitStrc.pPath) >>> 0
+    // to pAiControl (+0x2C), matching MONSTER_StartMove113c's non-hydrated fallback.
     let pathIdx = 0
-    if (pathTypeArg !== 0x64 && pPathFb !== 0) {
+    if (effPathTypeFb !== 0x64 && hasMappedPathFb) {
       ensureD2CommonPathGlobals113c(m)
-      const finalPathType = pathTypeArg === 0x65 ? 0x0d : pathTypeArg
-      PATH_SetNewDistance113c(m, pPathFb, 5)
+      const finalPathType = effPathTypeFb === 0x65 ? 0x0d : effPathTypeFb
+      PATH_SetNewDistance113c(m, pPathFb, bNewDistMem !== 0 ? bNewDistMem : 5)
       PATH_SetType113c(m, pPathFb, finalPathType)
       const pRoomFb = safeReadU32K2(m, (pPathFb + 0x1c) >>> 0)
       const pRoomExFb = pRoomFb !== 0 ? safeReadU32K2(m, (pRoomFb + 0x10) >>> 0) : 0
@@ -11756,24 +11999,31 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
         pathIdx = 1
       }
     }
-    if (pGame !== 0) {
-      const statAddr = (pGame + 0x1d70 + ((pathIdx & 0xff) << 2)) >>> 0
-      m.setU32(statAddr, (safeReadU32K2(m, statAddr) + 1) >>> 0)
-      if (pathIdx !== 0) {
-        m.setU32((pGame + 0x1db4) >>> 0, (safeReadU32K2(m, (pGame + 0x1db4) >>> 0) + 1) >>> 0)
+    const statAddr = (pGame + 0x1d70 + ((pathIdx & 0xff) << 2)) >>> 0
+    if (isMappedU32K2(m, statAddr)) {
+      m.setU32(statAddr, (m.u32(statAddr) + 1) >>> 0)
+      if (pathIdx !== 0 && isMappedU32K2(m, (pGame + 0x1db4) >>> 0)) {
+        m.setU32((pGame + 0x1db4) >>> 0, (m.u32((pGame + 0x1db4) >>> 0) + 1) >>> 0)
       }
     }
   }
 
-  const prevMode = m.get(pMonster, D2UnitStrc.dwAnimMode) | 0
-  if (prevMode !== 1) {
-    MONSTER_SavePrevMode113c(m, pMonster, prevMode)
+  const entryFb = MONSTER_GetModeEntry113c(m, pMonster, mMode)
+  if ((m.u32(pMonster >>> 0) | 0) === 1 && (entryFb === null || entryFb.pfnStart === 0)) {
+    MONSTER_NullModeEventFallback113c(m, pGame, pMonster, mMode)
+    return 0 as never
   }
   if (prevMode !== mMode) {
     STATLIST_ExpireStateListsOnModeChange113c(m, pMonster, 0)
   }
   UNITS_ChangeAnimMode113c(m, pMonster, mMode)
-  MONSTER_ClearModeEvents113c(m, pGame, pMonster)
+  if (mMode !== 3 && effPathTypeFb !== 0x64 && hasMappedPathFb && nVelOverrideMem !== 0) {
+    const curVelFb = m.get(pPathFb, D2DynamicPathStrc.dwVelocity) | 0
+    const pctFb = Math.max(25, (100 + nVelOverrideMem) | 0)
+    PATH_SetVelocity113c(m, pPathFb, Math.max(0, Math.trunc((curVelFb * pctFb) / 100) | 0))
+  }
+  // D2Game:0x6FC95F9B: set UNITFLAG_MONMODEISCHANGING (0x80000)
+  m.setU32((pMonster + 0xc4) >>> 0, (m.u32((pMonster + 0xc4) >>> 0) | 0x80000) >>> 0)
 
   const hcIdx = m.get(pMonster, D2UnitStrc.dwClassId) >>> 0
   let frames = getMonsterModeBaseFrameCountPure113c(hcIdx, mMode) | 0
@@ -11800,27 +12050,28 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
   m.set(pMonster, D2UnitStrc.dwFrameCountPrecise, (frames << 8) >>> 0)
   m.set(pMonster, D2UnitStrc.wAnimSpeed, effSpeed & 0xffff)
 
-  const curFrame = m.get(pGame, D2GameStrc.dwGameFrame) >>> 0
-  if (MONSTER_IsContinuousMode113c(m, pMonster, mMode)) {
-    MONSTER_RegisterContinuousModeEvent113c(m, pGame, pMonster)
-    if (mMode === 1) {
-      const coords = getUnitCoordsK2(m, pMonster)
-      const lifePct = STATLIST_GetUnitLifePercent113c(m, pMonster) & 0xff
-      let pClient = m.u32((pGame + 0x88) >>> 0) >>> 0
-      while (pClient !== 0) {
-        if (m.u32((pClient + 0x04) >>> 0) === 4) {
-          S2C_SendPacket6D_NpcStop113c(m, pClient, m.get(pMonster, D2UnitStrc.dwUnitId) >>> 0, coords.x, coords.y, lifePct)
-        }
-        pClient = m.u32((pClient + 0x4a8) >>> 0) >>> 0
-      }
-    }
-    return 1 as never
+  // D2Game:0x6FC95FC4..0x6FC95FD8: clear pUsedSkill when bClearUsedSkill != 0 && actualMode == targetMode
+  const actualModeFb = m.get(pMonster, D2UnitStrc.dwAnimMode) | 0
+  if (bClearUsedSkill !== 0 && actualModeFb === mMode) {
+    SKILLS_SetUsedSkill113c(m, pMonster, 0)
   }
+  // D2Game:0x6FC95FE1: clear existing mode events
+  MONSTER_ClearModeEvents113c(m, pGame, pMonster)
 
-  const entryFb = MONSTER_GetModeEntry113c(m, pMonster, mMode)
-  if (entryFb === null || entryFb.scheduleEvents !== 0) {
+  // D2Game:0x6FC95FE6..0x6FC9601A: check actualEntry.scheduleEvents before continuous-mode registration
+  const actualEntryFb = MONSTER_GetModeEntry113c(m, pMonster, actualModeFb)
+  if (actualEntryFb === null && (m.u32(pMonster >>> 0) | 0) === 1) {
+    MONSTER_NullModeEventFallback113c(m, pGame, pMonster, mMode)
+    return 0 as never
+  }
+  const curFrame = m.get(pGame, D2GameStrc.dwGameFrame) >>> 0
+  if (actualEntryFb === null || actualEntryFb.scheduleEvents !== 0) {
+    if (MONSTER_IsContinuousMode113c(m, pMonster, actualModeFb)) {
+      MONSTER_RegisterContinuousModeEvent113c(m, pGame, pMonster)
+      return 1 as never
+    }
     const totalTicks = Math.max(1, Math.ceil(((frames << 8) - 1) / effSpeed))
-    if (mMode === 4 || mMode === 5 || (mMode >= 7 && mMode <= 11)) {
+    if (actualModeFb === 4 || actualModeFb === 5 || (actualModeFb >= 7 && actualModeFb <= 11)) {
       const actFrame = Math.max(1, frames >> 1)
       const actTicks = Math.max(1, Math.min(totalTicks, Math.ceil((actFrame << 8) / effSpeed)))
       m.set(pMonster, D2UnitStrc.wActionFrame, 1)
@@ -11829,12 +12080,8 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
     EVENT_SetEventFull113c(m, pGame, pMonster, MON_EVENT_MODE_END, (curFrame + totalTicks) >>> 0, 0, 0, 0)
   }
 
-  if ((mMode === 4 || mMode === 5) && pTargetUnit !== 0) {
-    const pPath = m.get(pMonster, D2UnitStrc.pPath)
-    if (pPath !== 0) {
-      PATH_SetTargetUnit113c(m, pPath, pTargetUnit)
-    }
-    const atkCode = mMode === 5 ? 0x11 : 0x10
+  if ((actualModeFb === 4 || actualModeFb === 5) && pTargetUnit !== 0) {
+    const atkCode = actualModeFb === 5 ? 0x11 : 0x10
     let pClient = m.u32((pGame + 0x88) >>> 0) >>> 0
     while (pClient !== 0) {
       if (m.u32((pClient + 0x04) >>> 0) === 4) {
@@ -11844,10 +12091,12 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
     }
   }
   // 0x6FC9601B..0x6FC96034 (`MONSTER_StartMode` tail):
-  if ((m.get(pMonster, D2UnitStrc.dwAnimMode) | 0) === 3) {
+  if (actualModeFb === 3) {
     const pPathMode3 = m.get(pMonster, D2UnitStrc.pPath) >>> 0
-    PATH_SetType113c(m, pPathMode3, 0)
-    PATH_SetNewDistance113c(m, pPathMode3, 0)
+    if (pPathMode3 !== 0) {
+      PATH_SetType113c(m, pPathMode3, 0)
+      PATH_SetNewDistance113c(m, pPathMode3, 0)
+    }
   }
   return 1 as never
 }
@@ -12228,7 +12477,7 @@ export function MONSTER_StartDeath113c(
       }
     }
 
-    MONSTER_SetDeathPathAndAnim113c(world, pMonster, pKiller, nextFlags, nextFlags2, skipKillAward)
+    MONSTER_SetDeathPathAndAnim113c(world, pMonster, pKiller, nextFlags, nextFlags2, skipKillAward, arg3 & 0xff)
 
     const animHydrated = hasHydratedAnimDataTableK2(m)
     const dtFrames = getMonsterModeBaseFrameCountPure113c(row.hcIdx, 0)
@@ -12699,13 +12948,7 @@ export function MONSTER_EndToAiOrNeutral113c(
     const pPathEnd = pMonster !== 0 ? m.get(pMonster, D2UnitStrc.pPath) : 0
     const rawTargetEnd = pPathEnd !== 0 ? (PATH_GetTargetUnit113c(m, pPathEnd) >>> 0) : 0
     const nextTargetEnd = rawTargetEnd === (pMonster >>> 0) ? 0 : rawTargetEnd
-    const prevPtOvEnd = pendingBridgePathTypeOverrideK2
-    pendingBridgePathTypeOverrideK2 = 0x64
-    try {
-      MONSTER_StartMode113c(world, pMonster, 1, nextTargetEnd, 0, 0)
-    } finally {
-      pendingBridgePathTypeOverrideK2 = prevPtOvEnd
-    }
+    MONSTER_StartMode113c(world, pMonster, 1, nextTargetEnd, 0, 0, 0x64, 1)
     return
   }
 
@@ -12795,7 +13038,7 @@ export function MONSTER_EndToAiOrNeutral113c(
     return
   }
 
-  MONSTER_StartMode113c(m, pGame, pMonster, 1, 0, 0, 0)
+  MONSTER_StartMode113c(m, pGame, pMonster, 1, 0, 0, 0, 0x64, 1)
   if (STATES_CheckState113c(m, pMonster, 1) !== 0) return
 
   const curFrame = m.get(pGame, D2GameStrc.dwGameFrame) >>> 0
@@ -13265,11 +13508,11 @@ export function AI_Stall113c(
 }
 
 export interface AiApproachOpts113c {
-  /** Exact 0x6FD12540 D2ModeChangeStrc + MONSTER_StartMode(..., dllAbi=true) (no SKILLS_SetUsedSkill). */
+  /** Exact 0x6FD12540 D2ModeChangeStrc + MONSTER_StartMode(..., dllAbi=true). */
   readonly dllModeChangeAbi?: boolean | undefined
   /** Exact 0x6FD12540 D2ModeChangeStrc + non-dllAbi MONSTER_StartMode (or custom onMonsterStartMode). */
   readonly useModeChangeStrc?: boolean | undefined
-  /** Non-dllAbi MONSTER_StartMode without SKILLS_SetUsedSkill or approachPathType override. */
+  /** @deprecated No-op retained for type compatibility; D2Game:0x6FD12540 always runs 0x6FC95070 (clears pUsedSkill + sets +0x15). */
   readonly skipClearUsedSkill?: boolean | undefined
   /** Optional hook invoked with stack-allocated D2ModeChangeStrc. */
   readonly onMonsterStartMode?:
@@ -13323,61 +13566,34 @@ export function AI_IdleWander113c<T extends MonsterSliceWorldLike113c | Memory11
       return bridge.idleWander(pMonster, r) as never
     }
   }
-  if (opts !== undefined || hasHydratedAnimDataTableK2(m)) {
-    const u = pMonster >>> 0
-    if (u === 0) return 0 as never
-    const { x, y } = getUnitCoordsK2(m, u)
-    const pSeed = (u + 0x20) >>> 0
-    const bl = arg3 & 0xff
-    const axisRoll = stepUnitSeedObjK2(m, u)
-    let dx: number
-    let dy: number
-    if ((axisRoll.lo & 1) !== 0) {
-      dy = SEED_RollLimitedFast113c(m, pSeed, bl) | 0
-      dx = bl
-    } else {
-      dx = SEED_RollLimitedFast113c(m, pSeed, bl) | 0
-      dy = bl
-    }
-    if ((stepUnitSeedObjK2(m, u).lo & 1) !== 0) dx = (-dx) | 0
-    if ((stepUnitSeedObjK2(m, u).lo & 1) !== 0) dy = (-dy) | 0
-    return AI_ApproachTarget113c(m, pGame >>> 0, u, 0, 2, (x + dx) | 0, (y + dy) | 0, 1, 0, opts) as never
-  }
-  const r = (arg3 | 0) > 0 ? (arg3 | 0) : 8
-  if (SUNIT_IsDeadOrDying113c(m, pMonster) !== 0) return 0 as never
-  const coords = getUnitCoordsK2(m, pMonster)
-  const axisRoll = stepUnitSeedObjK2(m, pMonster)
+  // D2Game:0x6FD11B10..0x6FD11C27: unified canonical wander path (4 LCG draws -> 0x6FD12540(..., 2, x+dx, y+dy, 1, 0)).
+  // No synthetic PATH_SetType(6) or AI_Stall(15) fallback exists in v1.13c.
+  const u = pMonster >>> 0
+  if (u === 0) return 0 as never
+  const { x, y } = getUnitCoordsK2(m, u)
+  const pSeed = (u + 0x20) >>> 0
+  const bl = arg3 & 0xff
+  const axisRoll = stepUnitSeedObjK2(m, u)
   let dx: number
   let dy: number
   if ((axisRoll.lo & 1) !== 0) {
-    dy = rollUnitLimitedObjK2(m, pMonster, r)
-    dx = r
+    dy = SEED_RollLimitedFast113c(m, pSeed, bl) | 0
+    dx = bl
   } else {
-    dx = rollUnitLimitedObjK2(m, pMonster, r)
-    dy = r
+    dx = SEED_RollLimitedFast113c(m, pSeed, bl) | 0
+    dy = bl
   }
-  if ((stepUnitSeedObjK2(m, pMonster).lo & 1) !== 0) dx = -dx
-  if ((stepUnitSeedObjK2(m, pMonster).lo & 1) !== 0) dy = -dy
-  if (dx === 0 && dy === 0) {
-    AI_Stall113c(m, pGame, pMonster, 15)
-    return 0 as never
-  }
-  const pPath = m.get(pMonster, D2UnitStrc.pPath)
-  if (pPath !== 0) {
-    PATH_SetStepNum113c(m, pPath, 1)
-    PATH_SetType113c(m, pPath, 6)
-  }
-  if (MONSTER_StartMode113c(m, pGame, pMonster, 2, 0, (coords.x + dx) & 0xffff, (coords.y + dy) & 0xffff) === 0) {
-    AI_Stall113c(m, pGame, pMonster, 15)
-    return 0 as never
-  }
-  return 1 as never
+  if ((stepUnitSeedObjK2(m, u).lo & 1) !== 0) dx = (-dx) | 0
+  if ((stepUnitSeedObjK2(m, u).lo & 1) !== 0) dy = (-dy) | 0
+  return AI_ApproachTarget113c(m, pGame >>> 0, u, 0, 2, (x + dx) | 0, (y + dy) | 0, 1, 0, opts) as never
 }
 
 /**
  * `@va D2Game:0x6FD12540` (`AI_ApproachTarget`, `360B`):
  * Moves `pMonster` toward `pTarget` (or `(targetX, targetY)`) in `MONMODE_WALK (2)` or `MONMODE_RUN (15)`,
- * honoring `STATE_DECREPIFY (60)` downgrade and `flags` (`1` `0x40` AI flag, `2` wander/stall fallback, `4` clear think).
+ * honoring `STATE_DECREPIFY (60)` downgrade, initializing a `0x20B` `D2ModeChangeStrc` via `0x6FC95070`
+ * (`SKILLS_SetUsedSkill(pUnit, 0)` + `bPathType` `+0x15 = 0x64|0x65`), dispatching `0x6FC95E10(..., bClearUsedSkill=1)`,
+ * and handling failure `flags` (`1` `0x40` AI flag, `2` wander/stall fallback returning `1`, `4` clear think).
  */
 export function AI_ApproachTarget113c<T extends MonsterSliceWorldLike113c | Memory113c>(
   arg0: T,
@@ -13419,7 +13635,38 @@ export function AI_ApproachTarget113c<T extends MonsterSliceWorldLike113c | Memo
       PATH_SetStepNum113c(m, pPath, stepNum)
     }
 
-    const ok = MONSTER_StartMode113c(world, pMonster, actualMode, pTarget, targetX, targetY)
+    // D2Game:0x6FD125A5..0x6FD125D4: MONSTER_InitModeChangeStrc(0x6FC95070) -> MONSTER_StartMode(0x6FC95E10, 1)
+    let worldPathType = 0x64
+    let worldExtra: MonsterModeChangeExtra113c
+    const spW = (MON_MODE_CHANGE_SCRATCH_VA_K2 + monModeScratchDepthK2 * 0x40) >>> 0
+    monModeScratchDepthK2 = (monModeScratchDepthK2 + 1) | 0
+    try {
+      MONSTER_InitModeChangeStrc113c(m, pMonster >>> 0, spW, actualMode)
+      if ((pTarget >>> 0) !== 0) {
+        m.setU32((spW + 0x08) >>> 0, pTarget >>> 0)
+      } else {
+        m.setU32((spW + 0x0c) >>> 0, targetX >>> 0)
+        m.setU32((spW + 0x10) >>> 0, targetY >>> 0)
+      }
+      worldPathType = m.u8((spW + 0x15) >>> 0)
+      worldExtra = readMonsterModeChangeExtra113c(m, spW)
+    } finally {
+      monModeScratchDepthK2 = (monModeScratchDepthK2 - 1) | 0
+    }
+
+    const ok = MONSTER_StartMode113c(
+      world,
+      pMonster,
+      actualMode,
+      pTarget,
+      targetX,
+      targetY,
+      worldPathType,
+      1,
+      1,
+      false,
+      worldExtra,
+    )
     if (!ok) {
       if ((flags & 4) !== 0) {
         EVENT_DeleteEventByArg14_113c(m, pGame, pMonster, MON_EVENT_AI_THINK, 0)
@@ -13432,17 +13679,19 @@ export function AI_ApproachTarget113c<T extends MonsterSliceWorldLike113c | Memo
         }
       }
       if ((flags & 2) !== 0) {
-        const roll = stepUnitSeedObjK2(m, pMonster).lo % 100
+        const roll = (stepUnitSeedObjK2(m, pMonster).lo >>> 0) % 100
         if (roll < 70) {
           AI_IdleWander113c(world, pMonster, 4)
         } else {
           AI_Stall113c(world, pMonster, 10)
         }
+        return true as never
       }
     }
     return ok as never
   }
 
+  // D2Game:0x6FD12540..0x6FD126A5: unified canonical Memory113c path (all callers get 0x6FC95070 + +0x15 + bClearUsedSkill=1).
   const m = arg0 as Memory113c
   const pGame = arg1
   const pMonster = arg2
@@ -13452,131 +13701,54 @@ export function AI_ApproachTarget113c<T extends MonsterSliceWorldLike113c | Memo
   const targetY = arg6
   const stepNum = arg7
   const flags = arg8
-  if (opts !== undefined) {
-    if (pMonster === 0) return 0 as never
-    let actualMode = mode | 0
-    if (actualMode === 0x0f && (STATES_CheckState113c(m, pMonster >>> 0, 0x3c) | 0) !== 0) {
-      let pAiParam = 0
-      if ((m.u32(pMonster >>> 0) | 0) === 1) {
-        const pMonData = m.u32((pMonster + 0x14) >>> 0) >>> 0
-        if (pMonData !== 0) {
-          pAiParam = m.u32((pMonData + 0x2c) >>> 0) >>> 0
-        }
-      }
-      if (pAiParam !== 0) {
-        m.setU32((pAiParam + 0x18) >>> 0, 0)
-        m.setU32((pAiParam + 0x1c) >>> 0, 0)
-        m.setU8((pAiParam + 0x20) >>> 0, 0)
-      }
-      actualMode = 2
-    }
-    const pPath0 = m.u32((pMonster + 0x2c) >>> 0) >>> 0
-    if (pPath0 !== 0) {
-      PATH_SetStepNum113c(m, pPath0, stepNum | 0)
-    }
-    let res = 0
-    if (opts.dllModeChangeAbi || opts.useModeChangeStrc || opts.onMonsterStartMode !== undefined) {
-      const sp = (MON_MODE_CHANGE_SCRATCH_VA_K2 + monModeScratchDepthK2 * 0x40) >>> 0
-      monModeScratchDepthK2 = (monModeScratchDepthK2 + 1) | 0
-      try {
-        MONSTER_InitModeChangeStrc113c(m, pMonster >>> 0, sp, actualMode)
-        if ((pTarget >>> 0) !== 0) {
-          m.setU32((sp + 0x08) >>> 0, pTarget >>> 0)
-        } else {
-          m.setU32((sp + 0x0c) >>> 0, targetX >>> 0)
-          m.setU32((sp + 0x10) >>> 0, targetY >>> 0)
-        }
-        if (opts.onMonsterStartMode !== undefined) {
-          res = opts.onMonsterStartMode(m, pGame >>> 0, sp, 1) | 0
-        } else if (opts.dllModeChangeAbi) {
-          res = MONSTER_StartMode113c(m, pGame >>> 0, sp, 1, 0, 0, 0, 0, 1, true) | 0
-        } else {
-          res =
-            MONSTER_StartMode113c(
-              m,
-              pGame >>> 0,
-              pMonster >>> 0,
-              actualMode,
-              pTarget >>> 0,
-              targetX | 0,
-              targetY | 0,
-              m.u8((sp + 0x15) >>> 0),
-              1,
-            ) | 0
-        }
-      } finally {
-        monModeScratchDepthK2 = (monModeScratchDepthK2 - 1) | 0
-      }
-    } else {
-      res =
-        MONSTER_StartMode113c(
-          m,
-          pGame >>> 0,
-          pMonster >>> 0,
-          actualMode,
-          pTarget >>> 0,
-          targetX | 0,
-          targetY | 0,
-        ) | 0
-    }
-    if (res !== 0) {
-      return res as never
-    }
-    const flagsByte = flags & 0xff
-    if ((flagsByte & 4) !== 0) {
-      EVENT_DeleteEventByArg14_113c(m, pGame >>> 0, pMonster >>> 0, MON_EVENT_AI_THINK, 0)
-    }
-    if ((flagsByte & 1) !== 0 && (m.u32(pMonster >>> 0) | 0) === 1) {
+  if (pMonster === 0) return 0 as never
+  let actualMode = mode | 0
+  if (actualMode === 0x0f && (STATES_CheckState113c(m, pMonster >>> 0, 0x3c) | 0) !== 0) {
+    let pAiCtrl = 0
+    if ((m.u32(pMonster >>> 0) | 0) === 1) {
       const pMonData = m.u32((pMonster + 0x14) >>> 0) >>> 0
-      const pAiGen = pMonData !== 0 ? (m.u32((pMonData + 0x28) >>> 0) >>> 0) : 0
-      if (pAiGen !== 0) {
-        m.setU8((pAiGen + 0x08) >>> 0, (m.u8((pAiGen + 0x08) >>> 0) | 0x40) & 0xff)
+      if (pMonData !== 0) {
+        pAiCtrl = m.u32((pMonData + 0x2c) >>> 0) >>> 0
       }
     }
-    if ((flagsByte & 2) !== 0) {
-      const roll = (stepUnitSeedObjK2(m, pMonster >>> 0).lo >>> 0) % 100
-      if (roll < 0x46) {
-        AI_IdleWander113c(
-          m,
-          pGame >>> 0,
-          pMonster >>> 0,
-          4,
-          opts.useModeChangeStrc || opts.onMonsterStartMode !== undefined ? opts : undefined,
-        )
-        return 1 as never
-      }
-      AI_Stall113c(m, pGame >>> 0, pMonster >>> 0, 10)
-      return 1 as never
+    if (pAiCtrl !== 0) {
+      m.setU32((pAiCtrl + 0x18) >>> 0, 0)
+      m.setU32((pAiCtrl + 0x1c) >>> 0, 0)
+      m.setU8((pAiCtrl + 0x20) >>> 0, 0)
     }
-    return res as never
+    actualMode = 2
   }
-  if (KERNEL_MONSTER_AI_BRIDGE_BY_MEM_113C.has(m) || stepNum <= 1 || hasHydratedAnimDataTableK2(m)) {
-    let actualMode = mode | 0
-    if (actualMode === 0x0f && (STATES_CheckState113c(m, pMonster >>> 0, 0x3c) | 0) !== 0) {
-      let pAiParam = 0
-      if (pMonster !== 0 && (m.u32(pMonster >>> 0) | 0) === 1) {
-        const pMonData = m.u32((pMonster + 0x14) >>> 0) >>> 0
-        if (pMonData !== 0) {
-          pAiParam = m.u32((pMonData + 0x2c) >>> 0) >>> 0
-        }
-      }
-      if (pAiParam !== 0) {
-        m.setU32((pAiParam + 0x18) >>> 0, 0)
-        m.setU32((pAiParam + 0x1c) >>> 0, 0)
-        m.setU8((pAiParam + 0x20) >>> 0, 0)
-      }
-      actualMode = 2
+  const pPath0 = m.u32((pMonster + 0x2c) >>> 0) >>> 0
+  if (pPath0 !== 0) {
+    PATH_SetStepNum113c(m, pPath0, stepNum | 0)
+  }
+  let res = 0
+  let approachPathType = 0x64
+  let approachExtra: MonsterModeChangeExtra113c | undefined
+  const directSpDispatch = opts?.onMonsterStartMode !== undefined || opts?.dllModeChangeAbi === true
+  const sp = (MON_MODE_CHANGE_SCRATCH_VA_K2 + monModeScratchDepthK2 * 0x40) >>> 0
+  monModeScratchDepthK2 = (monModeScratchDepthK2 + 1) | 0
+  try {
+    MONSTER_InitModeChangeStrc113c(m, pMonster >>> 0, sp, actualMode)
+    if ((pTarget >>> 0) !== 0) {
+      m.setU32((sp + 0x08) >>> 0, pTarget >>> 0)
+    } else {
+      m.setU32((sp + 0x0c) >>> 0, targetX >>> 0)
+      m.setU32((sp + 0x10) >>> 0, targetY >>> 0)
     }
-    const pPath0 = pMonster !== 0 ? (m.u32((pMonster + 0x2c) >>> 0) >>> 0) : 0
-    if (pPath0 !== 0) {
-      PATH_SetStepNum113c(m, pPath0, stepNum | 0)
+    if (opts?.onMonsterStartMode !== undefined) {
+      res = opts.onMonsterStartMode(m, pGame >>> 0, sp, 1) | 0
+    } else if (opts?.dllModeChangeAbi === true) {
+      res = MONSTER_StartMode113c(m, pGame >>> 0, sp, 1, 0, 0, 0, 0, 1, true) | 0
+    } else {
+      approachPathType = m.u8((sp + 0x15) >>> 0)
+      approachExtra = readMonsterModeChangeExtra113c(m, sp)
     }
-    if (hasHydratedAnimDataTableK2(m) && pMonster !== 0) {
-      SKILLS_SetUsedSkill113c(m, pMonster >>> 0, 0)
-    }
-    const approachPathType =
-      pMonster !== 0 && MONSTER_IsContinuousMode113c(m, pMonster >>> 0, actualMode) ? 0x65 : 0x64
-    const res =
+  } finally {
+    monModeScratchDepthK2 = (monModeScratchDepthK2 - 1) | 0
+  }
+  if (!directSpDispatch) {
+    res =
       MONSTER_StartMode113c(
         m,
         pGame >>> 0,
@@ -13586,50 +13758,35 @@ export function AI_ApproachTarget113c<T extends MonsterSliceWorldLike113c | Memo
         targetX | 0,
         targetY | 0,
         approachPathType,
+        1,
+        false,
+        approachExtra,
       ) | 0
-    if (res !== 0) {
-      return res as never
-    }
-    const flagsByte = flags & 0xff
-    if ((flagsByte & 4) !== 0 && pMonster !== 0) {
-      EVENT_DeleteEventByArg14_113c(m, pGame >>> 0, pMonster >>> 0, MON_EVENT_AI_THINK, 0)
-    }
-    if ((flagsByte & 1) !== 0 && pMonster !== 0 && (m.u32(pMonster >>> 0) | 0) === 1) {
-      const pMonData = m.u32((pMonster + 0x14) >>> 0) >>> 0
-      const pAiGen = pMonData !== 0 ? (m.u32((pMonData + 0x28) >>> 0) >>> 0) : 0
-      if (pAiGen !== 0) {
-        m.setU8((pAiGen + 0x08) >>> 0, (m.u8((pAiGen + 0x08) >>> 0) | 0x40) & 0xff)
-      }
-    }
-    if ((flagsByte & 2) !== 0 && pMonster !== 0) {
-      const roll = stepUnitSeedObjK2(m, pMonster >>> 0).lo % 100
-      if (roll < 0x46) {
-        AI_IdleWander113c(m, pGame >>> 0, pMonster >>> 0, 4)
-        return 1 as never
-      }
-      AI_Stall113c(m, pGame >>> 0, pMonster >>> 0, 10)
-      return 1 as never
-    }
+  }
+  if (res !== 0) {
     return res as never
   }
-  if (pGame === 0 || pMonster === 0) return 0 as never
-  if (SUNIT_IsDeadOrDying113c(m, pMonster) !== 0) return 0 as never
-  const moveMode = mode === 15 ? 15 : 2
-  const pPath = m.get(pMonster, D2UnitStrc.pPath)
-  if (pPath !== 0) {
-    PATH_SetStepNum113c(m, pPath, stepNum > 0 ? stepNum : 12)
-    PATH_SetType113c(m, pPath, 2)
+  const flagsByte = flags & 0xff
+  if ((flagsByte & 4) !== 0) {
+    EVENT_DeleteEventByArg14_113c(m, pGame >>> 0, pMonster >>> 0, MON_EVENT_AI_THINK, 0)
   }
-  if (MONSTER_StartMode113c(m, pGame, pMonster, moveMode, pTarget, targetX, targetY) !== 0) {
-    return 1 as never
-  }
-  if (pPath !== 0) {
-    PATH_SetType113c(m, pPath, 15)
-    if (MONSTER_StartMode113c(m, pGame, pMonster, moveMode, pTarget, targetX, targetY) !== 0) {
-      return 1 as never
+  if ((flagsByte & 1) !== 0 && (m.u32(pMonster >>> 0) | 0) === 1) {
+    const pMonData = m.u32((pMonster + 0x14) >>> 0) >>> 0
+    const pAiGen = pMonData !== 0 ? (m.u32((pMonData + 0x28) >>> 0) >>> 0) : 0
+    if (pAiGen !== 0) {
+      m.setU8((pAiGen + 0x08) >>> 0, (m.u8((pAiGen + 0x08) >>> 0) | 0x40) & 0xff)
     }
   }
-  return 0 as never
+  if ((flagsByte & 2) !== 0) {
+    const roll = (stepUnitSeedObjK2(m, pMonster >>> 0).lo >>> 0) % 100
+    if (roll < 0x46) {
+      AI_IdleWander113c(m, pGame >>> 0, pMonster >>> 0, 4, opts)
+      return 1 as never
+    }
+    AI_Stall113c(m, pGame >>> 0, pMonster >>> 0, 10)
+    return 1 as never
+  }
+  return res as never
 }
 
 /**
@@ -13737,7 +13894,7 @@ export function AI_FleeFrom113c<T extends MonsterSliceWorldLike113c | Memory113c
     PATH_SetStepNum113c(m, pPath, d)
     PATH_SetType113c(m, pPath, 5)
   }
-  if (MONSTER_StartMode113c(m, pGame, pMonster, moveMode, 0, dstX, dstY) !== 0) {
+  if (MONSTER_StartMode113c(m, pGame, pMonster, moveMode, 0, dstX, dstY, 0x65, 1) !== 0) {
     return 1 as never
   }
   AI_Stall113c(m, pGame, pMonster, 10)
@@ -13794,7 +13951,8 @@ export function AiZombie113c(
     const diff = getEffectiveDiffK2(m, pGame)
     if (inMeleeRange) {
       const mode = stepUnitSeedObjK2(m, pMonster).lo % 100 < row.aip4[diff] ? 4 : 5
-      MONSTER_StartMode113c(world, pMonster, mode, pTarget, 0, 0)
+      const atkPt = MONSTER_IsContinuousMode113c(m, pMonster, mode) ? 0x65 : 0x64
+      MONSTER_StartMode113c(world, pMonster, mode, pTarget, 0, 0, atkPt, 1)
       return
     }
 
@@ -13934,7 +14092,8 @@ export function AiZombie113c(
       const atkMode = rollSeedMemK2(m, pMonster + D2UnitStrc.seedLo.off, 100) < 50 ? 4 : 5
       AI_StartAttackMode113c(m, atkMode, pMonster, pGame, pTarget)
       if ((m.get(pMonster, D2UnitStrc.dwAnimMode) | 0) !== atkMode) {
-        MONSTER_StartMode113c(m, pGame, pMonster, atkMode, pTarget, 0, 0)
+        const atkPt = MONSTER_IsContinuousMode113c(m, pMonster, atkMode) ? 0x65 : 0x64
+        MONSTER_StartMode113c(m, pGame, pMonster, atkMode, pTarget, 0, 0, atkPt, 1)
       }
       return
     }
@@ -14046,7 +14205,7 @@ export function AiFallen113c(
         if (stepUnitSeedObjK2(m, pMonster).lo % 100 < aip3) {
           const atkMode = stepUnitSeedObjK2(m, pMonster).lo % 100 < aip4 ? 4 : 5
           AI_StartAttackMode113c(m, atkMode, pMonster, pGame, pTarget, undefined, {
-            onMonsterStartMode: (mem, _g, sp) =>
+            onMonsterStartMode: (mem, _g, sp, bClear = 1) =>
               MONSTER_StartMode113c(
                 world,
                 mem.u32((sp + 0x04) >>> 0),
@@ -14054,6 +14213,11 @@ export function AiFallen113c(
                 mem.u32((sp + 0x08) >>> 0),
                 mem.u32((sp + 0x0c) >>> 0) | 0,
                 mem.u32((sp + 0x10) >>> 0) | 0,
+                mem.u8((sp + 0x15) >>> 0),
+                bClear | 0,
+                1,
+                false,
+                readMonsterModeChangeExtra113c(mem, sp),
               )
                 ? 1
                 : 0,
@@ -14110,7 +14274,7 @@ export function AiFallen113c(
         AIGENERAL_CopyAiCommandParams113c(m, pMonster, 1, 0, 0, 0, 0)
         // D2Game:0x6FCA33AD..0x6FCA33B4: mov eax, 9; call 0x6FD12220 (AI_StartAttackMode)
         AI_StartAttackMode113c(m, 9, pMonster, pGame, pTarget, undefined, {
-          onMonsterStartMode: (mem, _g, sp) =>
+          onMonsterStartMode: (mem, _g, sp, bClear = 1) =>
             MONSTER_StartMode113c(
               world,
               mem.u32((sp + 0x04) >>> 0),
@@ -14118,6 +14282,11 @@ export function AiFallen113c(
               mem.u32((sp + 0x08) >>> 0),
               mem.u32((sp + 0x0c) >>> 0) | 0,
               mem.u32((sp + 0x10) >>> 0) | 0,
+              mem.u8((sp + 0x15) >>> 0),
+              bClear | 0,
+              1,
+              false,
+              readMonsterModeChangeExtra113c(mem, sp),
             )
               ? 1
               : 0,
@@ -14132,7 +14301,7 @@ export function AiFallen113c(
         if (stepUnitSeedObjK2(m, pMonster).lo % 100 < 30) {
           // D2Game:0x6FCA340C..0x6FCA3413: mov eax, 9; call 0x6FD12220 (AI_StartAttackMode)
           AI_StartAttackMode113c(m, 9, pMonster, pGame, pTarget, undefined, {
-            onMonsterStartMode: (mem, _g, sp) =>
+            onMonsterStartMode: (mem, _g, sp, bClear = 1) =>
               MONSTER_StartMode113c(
                 world,
                 mem.u32((sp + 0x04) >>> 0),
@@ -14140,6 +14309,11 @@ export function AiFallen113c(
                 mem.u32((sp + 0x08) >>> 0),
                 mem.u32((sp + 0x0c) >>> 0) | 0,
                 mem.u32((sp + 0x10) >>> 0) | 0,
+                mem.u8((sp + 0x15) >>> 0),
+                bClear | 0,
+                1,
+                false,
+                readMonsterModeChangeExtra113c(mem, sp),
               )
                 ? 1
                 : 0,
@@ -14152,7 +14326,7 @@ export function AiFallen113c(
       m.set(pAiGen, D2AiGeneralStrc.bAfraid, 0)
       const atkMode = stepUnitSeedObjK2(m, pMonster).lo % 100 < aip4 ? 4 : 5
       AI_StartAttackMode113c(m, atkMode, pMonster, pGame, pTarget, undefined, {
-        onMonsterStartMode: (mem, _g, sp) =>
+        onMonsterStartMode: (mem, _g, sp, bClear = 1) =>
           MONSTER_StartMode113c(
             world,
             mem.u32((sp + 0x04) >>> 0),
@@ -14160,6 +14334,11 @@ export function AiFallen113c(
             mem.u32((sp + 0x08) >>> 0),
             mem.u32((sp + 0x0c) >>> 0) | 0,
             mem.u32((sp + 0x10) >>> 0) | 0,
+            mem.u8((sp + 0x15) >>> 0),
+            bClear | 0,
+            1,
+            false,
+            readMonsterModeChangeExtra113c(mem, sp),
           )
             ? 1
             : 0,
@@ -14404,7 +14583,8 @@ export function AiFallen113c(
     const roll = rollSeedMemK2(m, pMonster + D2UnitStrc.seedLo.off, 100)
     if (roll < 70) {
       const atkMode = rollSeedMemK2(m, pMonster + D2UnitStrc.seedLo.off, 100) < 60 ? 4 : 5
-      MONSTER_StartMode113c(m, pGame, pMonster, atkMode, pTarget, 0, 0)
+      const atkPt = MONSTER_IsContinuousMode113c(m, pMonster, atkMode) ? 0x65 : 0x64
+      MONSTER_StartMode113c(m, pGame, pMonster, atkMode, pTarget, 0, 0, atkPt, 1)
       return
     }
     if (roll < 80) {

@@ -543,7 +543,7 @@ export function ACT1Q4_OnCainModeOrInteract_6FC88150_113c(
   }
 
   SKILLS_SetUsedSkillMemPort113c(m, pUnit >>> 0, 0)
-  MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 0, 0, 0, 0)
+  MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 0, 0, 0, 0, 0x64, 1)
 
   const pQuestControl = m.u32((pGame + 0x10f4) >>> 0) >>> 0
   if (pQuestControl !== 0) {
@@ -3563,7 +3563,7 @@ export function MONSTER_StartGetHitOrScheduleAi_6FC965E0_113c(
 
   SKILLS_SetUsedSkillMemPort113c(m, pMonster >>> 0, 0)
   m.setU32((pMonster + 0xb0) >>> 0, 0xa0)
-  MONSTER_StartMode113c(m, pGame >>> 0, pMonster >>> 0, 3, 0, 0, 0)
+  MONSTER_StartMode113c(m, pGame >>> 0, pMonster >>> 0, 3, 0, 0, 0, 0x64, 1)
 }
 
 function startMonsterMode8WithTargetValidation113c(

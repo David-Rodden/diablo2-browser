@@ -24,6 +24,8 @@ import {
 
 export interface SelfPlayerState {
   unitId: number
+  /** S2C 0x5F portal discovery bitmask (`pPlayerData+0x2C`, `D2Client.dll 0x6fb5c050` -> `D2Common.#10073`/`#10187`). */
+  portalFlags?: number | undefined
   name: string
   /** `null` until the server assigns the class (MCP char list / `0x59` UnitAssign). */
   charClass: CharClassId | null
@@ -52,7 +54,10 @@ export interface SelfPlayerState {
    */
   readonly defaultSkills: ReadonlyMap<number, number>
   readonly states: ReadonlySet<number>
+  /** Item-charged skill counts from S2C 0x3E stat 204 (`item_charged_skill`, item-owned skill nodes). */
   readonly skillCharges?: ReadonlyMap<number, number> | undefined
+  /** Native skill quantities (`[pSkill+0x30]`, `owner=-1`: scroll/tome/throw) from S2C 0x22 (`D2Client.dll 0x6fb5c800`). */
+  readonly skillQuantities?: ReadonlyMap<number, number> | undefined
   leftSkill: number
   rightSkill: number
   leftSkillItemId?: number | undefined
@@ -78,8 +83,21 @@ export interface SelfPlayerState {
 
 export class MutableSelfPlayerState implements SelfPlayerState {
   unitId = 0
-  /** S2C 0x5F dword stored at pPlayerData+0x2C (D2Client.dll 0x6fb5c050 -> D2Common #10073). */
-  playerData2C = 0
+  /** S2C 0x5F portal discovery bitmask stored at `pPlayerData+0x2C` (`D2Client.dll 0x6fb5c050` -> `D2Common.#10073`). */
+  private _portalFlags = 0
+  get portalFlags(): number {
+    return this._portalFlags
+  }
+  set portalFlags(value: number) {
+    this._portalFlags = value >>> 0
+  }
+  /** Legacy alias for {@link portalFlags} (`pPlayerData+0x2C`). */
+  get playerData2C(): number {
+    return this._portalFlags
+  }
+  set playerData2C(value: number) {
+    this._portalFlags = value >>> 0
+  }
   name = ''
   charClass: CharClassId | null = null
   level = 0
@@ -125,6 +143,7 @@ export class MutableSelfPlayerState implements SelfPlayerState {
   readonly defaultSkills = new Map<number, number>()
   readonly states = new Set<number>()
   readonly skillCharges = new Map<number, number>()
+  readonly skillQuantities = new Map<number, number>()
   leftSkill = 0
   rightSkill = 0
   /** Owner item GUID of the selected left / right skill (C2S 0x3C), undefined / 0xffffffff = the player's own skill. */
@@ -260,6 +279,7 @@ export class MutableSelfPlayerState implements SelfPlayerState {
 
   reset(): void {
     this.unitId = 0
+    this._portalFlags = 0
     this.name = ''
     this.charClass = null
     this.level = 0
@@ -283,6 +303,7 @@ export class MutableSelfPlayerState implements SelfPlayerState {
     this.defaultSkills.clear()
     this.states.clear()
     this.skillCharges.clear()
+    this.skillQuantities.clear()
     this.leftSkill = 0
     this.rightSkill = 0
     this.leftSkillItemId = undefined

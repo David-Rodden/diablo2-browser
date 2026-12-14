@@ -75,22 +75,22 @@ export function decode0x53EnvironmentSync(pkt: Uint8Array): ServerEvent {
  * - [0]      = 0x73
  * - [1..4]   = u32LE unk (always 0 from D2Game)
  * - [5..6]   = u16LE missileClassId
- * - [7..10]  = u32LE x
- * - [11..14] = u32LE y
- * - [15..18] = u32LE targetX
- * - [19..22] = u32LE targetY
+ * - [7..10]  = i32LE x
+ * - [11..14] = i32LE y
+ * - [15..18] = i32LE targetX
+ * - [19..22] = i32LE targetY
  * - [23..24] = u16LE remaining frames: D2Game reads missile data `i16 +0x10` with D2Common #10737; D2Client
  *              pushes it zero-extended (`movzx ecx, word` at 0x6fb5ef83) to D2Common #10970 (0x6FDBA6D0), which
  *              clamps to `[-0x8000, 0x7FFF]` before storing it back to `+0x10`. `+0x10` is the frame countdown:
  *              D2Game sets `+0x0E` (range) and `+0x10` to the same value at creation (e.g. 0x6fc8fccf/0x6fc8fcd6),
  *              decrements `+0x10` each tick (0x6fc5f39e..0x6fc5f3a8, missile ends when it reaches 0), and
  *              D2Common 0x6FDBA240 returns the elapsed frames as `+0x0E - +0x10` (#1655, #1664).
- * - [25]     = u8 ownerType
+ * - [25]     = u8 ownerType (passed raw to D2Common #10069 at 0x6fb5ef5f..0x6fb5ef66; >5 never resolves to self)
  * - [26..29] = u32LE ownerId
  * - [30]     = u8 level (D2Common #11029, missile data `+0x0C`; passed unchanged into the create struct, 0 allowed)
  * - [31]     = u8 pierceIdx: when non-zero D2Client sets stat 0x148 (`pierce_idx`) on the missile (0x6fb5ef6b..0x6fb5ef7e)
  * The target is used only when targetX AND targetY are both non-zero (`test edx, edx; je` /
- * `test ebx, ebx; je` before flag 0x40000021 at 0x6fb5ef3a..0x6fb5ef4c); otherwise the missile has no target.
+ * `test ebx, ebx; je` before flag 0x40000021 at 0x6fb5ef3a..0x6fb5ef4c); otherwise flag 0x40000001 (no target).
  */
 export function decode0x73CreateMissile(pkt: Uint8Array): ServerEvent {
   requirePacketLength(pkt, '0x73 CreateMissile', 32)
@@ -98,14 +98,15 @@ export function decode0x73CreateMissile(pkt: Uint8Array): ServerEvent {
   r.u8() // 0x73
   const unk = r.u32LE()
   const missileClassId = r.u16LE()
-  const x = r.u32LE()
-  const y = r.u32LE()
-  const targetX = r.u32LE()
-  const targetY = r.u32LE()
+  const x = r.i32LE()
+  const y = r.i32LE()
+  const targetX = r.i32LE()
+  const targetY = r.i32LE()
   const remainingFrames = Math.min(r.u16LE(), 0x7fff)
-  // D2Client 0x6fb5ef5f..0x6fb5ef66 stores owner type @0x19 / id @0x1A on the missile unchecked; a type outside
-  // 0..5 never resolves to an owner unit, so the event carries no owner (#1656).
-  const ownerType = wireUnitTypeId(r.u8())
+  // D2Client 0x6fb5ef5f..0x6fb5ef66 stores raw ownerType @0x19 / ownerId @0x1A via D2Common #10069;
+  // preserve rawOwnerType and ownerId verbatim so Layer 3 never misattributes invalid ownerType (>5) to self.
+  const rawOwnerType = r.u8()
+  const ownerType = wireUnitTypeId(rawOwnerType)
   const ownerId = r.u32LE()
   const level = r.u8()
   const pierceIdx = r.u8()
@@ -115,8 +116,11 @@ export function decode0x73CreateMissile(pkt: Uint8Array): ServerEvent {
     missileClassId,
     at: { x, y },
     target: hasTarget ? { x: targetX, y: targetY } : { x, y },
+    hasTarget,
     level,
-    ...(ownerType !== undefined ? { owner: { unitType: ownerType, id: ownerId }, ownerType, ownerId } : {}),
+    rawOwnerType,
+    ownerId,
+    ...(ownerType !== undefined ? { owner: { unitType: ownerType, id: ownerId }, ownerType } : {}),
     unk,
     remainingFrames,
     pierceIdx,
@@ -192,8 +196,14 @@ export function decode0xA4MonsterSpecial(pkt: Uint8Array): ServerEvent {
   }
 }
 
-/** 0xA5 StateSkillEffect (8B, D2Client.dll 0x6fb5f7f0) */
+/**
+ * 0xA5 StateSkillEffect / ForceStopSkill (8B, D2Client.dll 0x6fb5f7f0):
+ * `[1]` u8 unitType, `[2..5]` u32 unitId, `[6..7]` u16 skillId (bounds-checked against Skills.txt count,
+ * then dispatched on `i16 [Skills+0x2e]` `srvdofunc`: `0x43` Charge `0x6fadb4c0`, `0x4c` Whirlwind
+ * `0x6fb76450`, `0x4d`/`0x4e` Leap/Leap Attack `0x6fb77290`, then clears `STATE_SKILL_MOVE` `0x12`).
+ */
 export function decode0xA5StateSkillEffect(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0xA5 StateSkillEffect', 8)
   const r = new ByteReader(pkt)
   r.u8() // 0xA5
   const unitTypeRaw = r.u8()
@@ -225,10 +235,13 @@ export function decodeRare113cS2cPacket(pkt: Uint8Array): ServerEvent {
     case 0x12: // UnloadAct (1B, D2Client.dll 0x6fb5c370 / 0x6fb5d6a0)
       return { type: 'UnloadAct' }
     case 0x16: {
-      // MultipleUnitAssign (variable, D2Net u16 size @1; D2Client.dll 0x6fb5d9d0): count @3 (`mov al,[ecx+3]`,
-      // 0 asserts), entries from @4 (`lea edi,[ecx+4]`), 9 bytes each {u8 type, u32 id, u16 x, u16 y}; every
-      // entry whose unit exists with the same type gets the 0x6fada1b0 position drift check.
+      // UnitPositionUpdate (variable, D2Net u16 size @1; D2Client.dll 0x6fb5d9d0): count @3 (`mov al,[ecx+3]`,
+      // 0 asserts at 0x6fb5d9de line 0x855), entries from @4 (`lea edi,[ecx+4]`), 9 bytes each
+      // {u8 type, u32 id, u16 x, u16 y}; every existing unit (any type 0..5) runs drift check 0x6fada1b0.
       const count = pkt[3] ?? 0
+      if (count === 0) {
+        throw new RangeError('0x16 UnitPositionUpdate: count 0 is fatal in D2Client 0x6fb5d9de')
+      }
       const r = new ByteReader(pkt.subarray(4))
       const entries: Array<{ unitType: ReturnType<typeof unitTypeToId>; id: number; x: number; y: number }> = []
       for (let i = 0; i < count && r.remaining >= 9; i++) {
@@ -301,9 +314,19 @@ export function decodeRare113cS2cPacket(pkt: Uint8Array): ServerEvent {
     // 0xA6 (variable, D2Client.dll 0x6fb5bf20): when pkt[1] == 0, D2Common #10005(u16 @4, pkt + 6) rebuilds a
     // D2Common item table (ItemTbls.cpp); the port has no client-side D2Common table to update.
     case 0x5f: {
-      // 0x5F (5B, D2Client.dll 0x6fb5c050): D2Common #10073 on the local player: pPlayerData+0x2C = dword @1.
-      const r = new ByteReader(pkt.subarray(1, 5))
-      return { type: 'ProtocolSync', opcode: op, byteLength: pkt.byteLength, playerData2C: r.u32LE() >>> 0 }
+      // 0x5F PortalFlags (5B, D2Client.dll 0x6fb5c050 -> D2Common.#10073 pPlayerData+0x2C).
+      // Dedicated decoder `decode0x5FPortalFlags` enforces exact 5B; `decodeRare113cS2cPacket` mirrors 0x40/0x62 subarray reads.
+      if (pkt.byteLength < 5) {
+        throw new RangeError(`0x5F PortalFlags: expected 5 bytes, got ${String(pkt.byteLength)}`)
+      }
+      const portalFlags = new ByteReader(pkt.subarray(1, 5)).u32LE()
+      return {
+        type: 'ProtocolSync',
+        opcode: op,
+        byteLength: pkt.byteLength,
+        portalFlags,
+        playerData2C: portalFlags,
+      }
     }
     case 0x97:
       // WeaponSwitch (1B, D2Client.dll 0x6fb5bf50). Header only (D2MOO D2Game `SCmd.cpp:2361-2369`);
@@ -311,8 +334,8 @@ export function decodeRare113cS2cPacket(pkt: Uint8Array): ServerEvent {
       // It carries no skill: the new set's skills arrive as separate 0x23 packets, and the moved
       // items as 0x9D action 0x17 with their new body locs (`InvMode.cpp:178-181`) (#765).
       return { type: 'WeaponSwitch' }
-    case 0xaf: // CompressionInfo (2B, D2Client.dll 0x6fb5d450)
-      return { type: 'GameLoading' }
+    case 0xaf:
+      return decode0xAFCompressionInfo(pkt)
     case 0x58: // OpenUiBox (7B, D2Client.dll 0x6fb5f980)
       return decode0x58OpenUi(pkt)
     // 0x7E (5B, D2Client.dll 0x6fb5d240): reloads an engine data file `DATA\\GLOBAL\\<name>` picked from the
@@ -381,6 +404,47 @@ export function decode0x58OpenUi(pkt: Uint8Array): ServerEvent {
     unitId,
     uiId,
     extra: pkt[6]!,
+  }
+}
+
+/**
+ * 0x5F PortalFlags (5B, D2Client.dll 0x6fb5c050 -> D2Common #10073):
+ * writes `u32LE @1` (`dwPortalFlags`) into `pPlayer->pPlayerData+0x2C` when local player is allocated.
+ */
+export function decode0x5FPortalFlags(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x5F PortalFlags', 5)
+  const r = new ByteReader(pkt)
+  r.u8() // 0x5F
+  const portalFlags = r.u32LE() >>> 0
+  return {
+    type: 'ProtocolSync',
+    opcode: 0x5f,
+    byteLength: 5,
+    portalFlags,
+    playerData2C: portalFlags,
+  }
+}
+
+/**
+ * 0xAF CompressionInfo (variable `pkt[1] === 0 ? 2 : pkt[1] + 1`, D2Net.dll 0x6fbf68db,
+ * D2Client.dll 0x6fb5d450 -> 0x6fb5d46a): sets `[0x6fbcc39c] = 1` (D2GS connected flag).
+ * Distinct from `0x00 GameLoading` and never mutates `loading`.
+ */
+export function decode0xAFCompressionInfo(pkt: Uint8Array): ServerEvent {
+  if (pkt.byteLength < 2) {
+    throw new RangeError(`0xAF CompressionInfo: expected at least 2 bytes, got ${String(pkt.byteLength)}`)
+  }
+  const compressionMode = pkt[1]!
+  const expectedLen = compressionMode === 0 ? 2 : compressionMode + 1
+  if (pkt.byteLength !== expectedLen) {
+    throw new RangeError(
+      `0xAF CompressionInfo: expected ${String(expectedLen)} bytes for mode 0x${compressionMode.toString(16)}, got ${String(pkt.byteLength)}`,
+    )
+  }
+  return {
+    type: 'CompressionInfo',
+    compressionMode,
+    ...(pkt.byteLength > 2 ? { payload: pkt.slice(2) } : {}),
   }
 }
 

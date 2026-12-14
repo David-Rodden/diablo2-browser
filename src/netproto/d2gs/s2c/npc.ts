@@ -9,6 +9,7 @@
 
 import { ByteReader } from '../../core/byte-reader.ts'
 import type { ServerEvent } from '../../domain/server-event.ts'
+import { requirePacketLength } from './packet-length.ts'
 
 export interface D2NpcMessageEntry {
   readonly menu: number
@@ -20,7 +21,7 @@ export interface D2NpcMessageEntry {
  * - `[0]` = `0x27`
  * - `[1]` = `unitType` (`1` = monster/NPC, `2` = object)
  * - `[2..5]` = `dwUnitId` (`u32LE`)
- * - `[6]` = `count` (`u8`, clamped to `0..8` by `D2Common.#10485`)
+ * - `[6]` = `count` (`u8`; wire carries 8 slots, and `D2Common.#10485` asserts `count < 8`, so `0..7` are valid in 1.13c; clamped to `0..8` at L1)
  * - `[7]` = struct alignment padding (never read; uninitialized stack in `D2Game.dll 0x6fc54b80`, `0x6fc68cd1`, `0x6fd118b0`)
  * - `[8..39]` = 8 × 4-byte `D2MessageStrc` wire slots (`off = 8 + i * 4`):
  *   - `pkt[off]` = `nMenu` (`u8`: `0` = auto-open speech, `1` = talk quest topic, `2` = talk intro/gossip, `3` = unused / overhead speech)
@@ -32,7 +33,7 @@ export interface D2NpcMessageEntry {
  * sits on the stack) and must never be added to `messages`.
  */
 export function decode0x27NpcInfo(pkt: Uint8Array): ServerEvent {
-  if (pkt.length < 40) throw new RangeError(`0x27 NPCInfo: expected at least 40 bytes, got ${pkt.length}`)
+  requirePacketLength(pkt, '0x27 NPCInfo', 40)
   const r = new ByteReader(pkt)
   r.u8() // 0x27
   const unitType = r.u8()
@@ -48,13 +49,21 @@ export function decode0x27NpcInfo(pkt: Uint8Array): ServerEvent {
     const msgId = pkt[off + 2]! | (pkt[off + 3]! << 8)
     const entry = { menu: menuIndex, stringId: msgId, msgId, menuIndex }
     allMessages.push(entry)
-    if (
-      i < count &&
-      msgId > 0 &&
-      (menuIndex <= 2 || (count === 1 && menuIndex === 3))
-    ) {
-      messages.push(entry)
+    if (unitType === 1) {
+      // D2Client.dll 0x6fb2dedb..0x6fb2deb9: monster overhead (count==1 && slot0.menu==3)
+      // or D2Common.#10485 message list for slots 0..count-1.
+      if (i < count && msgId > 0 && (menuIndex <= 2 || (count === 1 && menuIndex === 3))) {
+        messages.push(entry)
+      }
+    } else if (unitType === 2 && i === 0) {
+      // D2Client.dll 0x6fb2df47..0x6fb2df88: object packets unconditionally read slot[0]
+      // (menu==3 -> 0x6fb2c8f0 standalone banner, menu!=3 -> 0x6fb2d200 scroll dialog)
+      // regardless of `count` or `menu` value.
+      if (msgId > 0) {
+        messages.push(entry)
+      }
     }
+    // unitType !== 1 && unitType !== 2 (0x6fb2df92): frees & nulls gpNpcMessageList; no slots loaded.
   }
   return {
     type: 'Npc',

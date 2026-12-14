@@ -154,6 +154,7 @@ import {
   notifyPetOrMercKilledIfPlayerOwned113c,
   type SUnitDmgHooks113c,
 } from './k2-real-s2c-combat-113c.ts'
+import { MONTYPE_TestNestedBit_6FC21620_113c } from './k2-laneH-0x6fc2-w1-113c.ts'
 import { MISSILES_ConsumePierceStat_6FC58F40_113c } from './k2-laneK-0x6fc5-w1-113c.ts'
 import {
   AIGENERAL_GetPackLeaderUnit113c,
@@ -176,6 +177,7 @@ import { STATES_RemoveMorphStateAndClampVitals_6FCB8450_113c } from './k2-w5b2-1
 import { SUNIT_GetServerUnit113c } from './game-strc.ts'
 import {
   MONSTER_ClearModeEvents113c,
+  MONSTER_IsContinuousMode113c,
   SUNIT_IsDeadOrDying113c,
   UNITS_ChangeAnimMode113c,
 } from './monster-events.ts'
@@ -539,25 +541,6 @@ function queuePacketToClient0x6FCAA3E0(
     return
   }
   NET_QueuePacketPtrToClient113c(m, pClient >>> 0, pPacket >>> 0, nSize | 0)
-}
-
-/** Internal `0x6FC21620` (`eax = nMonType`, `ecx = nTargetType`): checks compiled `MonType.txt` bit matrix (`+0xC40`, `+0xC44`, `+0xC48`). */
-function checkMonTypeSubFlag0x6FC21620(
-  m: Memory113c,
-  nMonType: number,
-  nTargetType: number,
-): number {
-  const ecx = nTargetType | 0
-  const esi = nMonType | 0
-  if (ecx <= 0) return 0
-  const pTables = readSgptDataTables113c(m)
-  const count = m.u32((pTables + 0xc40) >>> 0) | 0
-  if (ecx >= count || esi <= 0 || esi >= count) return 0
-  const strideDwords = m.u32((pTables + 0xc48) >>> 0) | 0
-  const pMatrix = m.u32((pTables + 0xc44) >>> 0)
-  const idx = (Math.imul(strideDwords, esi) + (ecx >> 5)) | 0
-  const word = m.u32((pMatrix + idx * 4) >>> 0)
-  return (word & readGdwBitMaskU32_113c(m, ecx & 0x1f)) >>> 0
 }
 
 /** Internal `0x6FC58F40` (`esi = pMissile` -> `2` if pierce charge consumed, else `3`). */
@@ -938,6 +921,7 @@ function buildMeleeDotCombatHooks(hooks?: K2GapMeleeDotHooks113c): SUnitDmgHooks
         const md0 = isMon ? (mem.u32((def + 0x14) >>> 0) >>> 0) : 0
         const coord0 = md0 !== 0 ? (mem.u32((md0 + 0x50) >>> 0) >>> 0) : 0
         const rm0 = coord0 !== 0 ? (UNITS_GetRoom113c(mem, def) >>> 0) : 0
+        const bPathType = MONSTER_IsContinuousMode113c(mem, def >>> 0, mode) ? 0x65 : 0x64
         MONSTER_StartMode113c(
           mem,
           pg,
@@ -946,6 +930,8 @@ function buildMeleeDotCombatHooks(hooks?: K2GapMeleeDotHooks113c): SUnitDmgHooks
           mode === 13 ? (pTarget !== undefined ? pTarget : 0) : 0,
           0,
           0,
+          bPathType,
+          1,
         )
         if (coord0 !== 0 && rm0 !== 0 && (UNITS_GetRoom113c(mem, def) >>> 0) === rm0) {
           const md1 = mem.u32((def + 0x14) >>> 0) >>> 0
@@ -1604,7 +1590,8 @@ export function MISSILE_BuildDamageStrcFromStats113c(
                 const cnt = STATLIST_GetExtendedUnitStatsById113c(m, ebx, 0xb4, pExtScratch, 0x80) | 0
                 for (let i = 0; i < cnt; i++) {
                   const param = m.u16((pExtScratch + i * 8) >>> 0)
-                  if (checkMonTypeSubFlag0x6FC21620(m, monType, param) !== 0) {
+                  // D2Game:0x6FC5A6E0..0x6FC5A6E9: ecx=param (nBitMonType), eax=monType (nRowMonType), call 0x6FC21620
+                  if (MONTYPE_TestNestedBit_6FC21620_113c(m, param, monType) !== 0) {
                     pct = (pct + (m.u32((pExtScratch + i * 8 + 4) >>> 0) | 0)) | 0
                   }
                 }

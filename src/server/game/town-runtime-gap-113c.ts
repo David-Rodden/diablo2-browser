@@ -109,6 +109,7 @@ import { SUNIT_GetServerUnit113c } from './game-strc.ts';
 import {
   getRegisteredAiTargetModeCallback113c,
   MONSTER_ClearModeEvents113c,
+  MONSTER_IsContinuousMode113c,
   MONSTER_RegisterContinuousModeEvent113c,
   registerAiTargetModeCallback113c,
   registerMonsterAiPipeline113c,
@@ -344,7 +345,8 @@ function startUnitModeAtCoordsInternal(
     return 1;
   }
   if (unitType === 1) {
-    return MONSTER_StartMode113c(m, pGame, pUnit, nMode, 0, nX, nY, 0, pSkill !== 0 ? 0 : 1);
+    const bPathType = MONSTER_IsContinuousMode113c(m, pUnit >>> 0, nMode) ? 0x65 : 0x64;
+    return MONSTER_StartMode113c(m, pGame, pUnit, nMode, 0, nX, nY, bPathType, pSkill !== 0 ? 0 : 1);
   }
   if (unitType === 2 || unitType === 3 || unitType === 5) {
     UNITS_ChangeAnimMode113c(m, pUnit, nMode);

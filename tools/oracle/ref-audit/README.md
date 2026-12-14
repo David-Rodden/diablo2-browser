@@ -45,10 +45,10 @@ All generated intermediate indexes, mappings, workpacks, reports, and issue draf
 Pinned reference metadata (`schema: "d2w-ref-audit-pin-v1"`): `repoUrl`, `pinnedCommit`, `targetRevision`, `originalBinarySha1`, `ghidraDbVersion`, indexed `modules`, and expected `dllFilenames`.
 
 ### `pe_util.py` (internal library)
-Pure-stdlib PE32 parser (`struct`), VA-to-file-offset translation, `.rdata`/`.data` C-string reader, dispatch-table reader, single-byte `0xC3` (`ret`) detection, case-insensitive DLL resolver, source-assertion path normalizer, single-pass `/usr/bin/objdump -d -M intel` disassembler/slicer, and x86 feature extractor (reversed-push `[-4, +2]` assertion windows for `push imm32` and `mov reg, imm32`).
+Pure-stdlib PE32 parser (`struct`), PE32 export directory reader (`PeImage.read_exports()`), VA-to-file-offset translation, `.rdata`/`.data` C-string reader, dispatch-table reader, single-byte `0xC3` (`ret`) detection, case-insensitive DLL resolver, source-assertion path normalizer, single-pass `/usr/bin/objdump -d -M intel` disassembler/slicer, heuristic function-boundary recovery (`find_function_boundaries`), single-pass assertion/string index (`find_string_and_assertion_hits`), and x86 feature extractor (reversed-push `[-4, +2]` assertion windows for `push imm32` and `mov reg, imm32`).
 
 ### `build_ref_index.py` (L0 indexer)
-Parses `*.cpp.map` metadata, source function bounds (handling case-folded `definedIn`, intra-file namespace switches, and functions without calling-convention keywords), de-looped call graphs, bare-casted callback references (`referencedFunctions`), normalized source assertions, the 11 `D2Game` dispatch tables, the 181-slot `SCmd` S2C table (`0x00..0xAE` 3-field entries + `0xAF..0xB4` connection-state handlers), `docs/packet-ids.tsv`, and struct size assertions.
+Parses `*.cpp.map` metadata, source function bounds (handling case-folded `definedIn`, intra-file namespace switches, and functions without calling-convention keywords), de-looped call graphs, bare-casted callback references (`referencedFunctions`), normalized source assertions, 32 verified `D2Game`/`D2Common` S1 dispatch tables (`dispatchTables`), 6 verified `D2Client` S1 dispatch tables (`clientDispatchTables`), the 181-slot `SCmd` S2C table (`0x00..0xAE` 3-field entries + `0xAF..0xB4` connection-state handlers), `docs/packet-ids.tsv`, and struct size assertions.
 
 ```bash
 python3 tools/oracle/ref-audit/build_ref_index.py \
@@ -72,10 +72,12 @@ python3 tools/oracle/ref-audit/match_113c_to_ref.py \
   [--out-dir .cache/ref-audit] \
   [--pin-file tools/oracle/ref-audit/PINNED_REF.json] \
   [--scope {pilot,all}] \
+  [--s3-rounds 5] \
+  [--match-client-anchors] \
   [--skip-server] [--skip-client] \
   [--no-disasm-cache] [--client-layout <path>]
 ```
-- **Outputs**: `.cache/ref-audit/match-113c-114d.json` (`d2w-ref-match-v1`), `.cache/ref-audit/scmd-0x00-0xb4.json` (`d2w-scmd-map-v1`)
+- **Outputs**: `.cache/ref-audit/match-113c-114d.json` (`d2w-ref-match-v1`), `.cache/ref-audit/scmd-0x00-0xb4.json` (`d2w-scmd-map-v1`), and optionally `.cache/ref-audit/phase2/client-anchors-113c.json` (`d2w-client-anchors-v1` with PE exports, client S1 tables, assertion/string matches, and `kb/` `.text` VA index)
 - **Exit codes**: `0` = success, `2` = missing input or fail-closed dispatch-table validation error
 
 ### `query_ref.py` (on-demand query & isolated workpack exporter)
@@ -90,8 +92,8 @@ python3 tools/oracle/ref-audit/query_ref.py \
   [--d2-data "$D2_DATA_DIR"] \
   [--repo-root .] \
   [--pin-file tools/oracle/ref-audit/PINNED_REF.json] \
-  (--va 0x6FCC80C0 | --s2c 0x62 | --export-pilot-server .cache/ref-audit/workpacks/server | --export-pilot-client .cache/ref-audit/workpacks/client) \
-  [--include-callees] [--no-disasm-cache] [--allow-outside-cache]
+  (--va 0x6FCC80C0 | --s2c 0x62 | --client-va D2Client:0x6FADA750 | --export-pilot-server .cache/ref-audit/workpacks/server | --export-pilot-client .cache/ref-audit/workpacks/client | --export-server-stage .cache/ref-audit/phase2/workpacks/server-s1 --stage-manifest <json> [--stage 1] [--batch-size 15] | --export-client-stage .cache/ref-audit/phase2/workpacks/client-s1 --targets-file <json> [--client-anchors <json>]) \
+  [--include-callees] [--max-insns 200] [--no-disasm-cache] [--allow-outside-cache]
 ```
 - **Exit codes**: `0` = success, `2` = missing target or output path outside `.cache/`
 
@@ -107,11 +109,14 @@ python3 tools/oracle/ref-audit/audit_report_schema.py \
   [--repo-root .] \
   [--out-report .cache/ref-audit/reports/pilot-roi-report.md] \
   [--out-issues .cache/ref-audit/reports/gitea-issue-drafts.json] \
+  [--mode {pilot,phase2}] \
+  [--expected-server-targets <json>] [--expected-client-targets <json>] \
+  [--stage <1..4>] [--stage-tag srv-s1] [--emit-comment-2126] \
   [--pii-denylist-file /path/to/external-denylist.txt] \
   [--elapsed "1h 20m"] \
   [--check-only]
 ```
-- **Outputs**: `.cache/ref-audit/reports/pilot-roi-report.md`, `.cache/ref-audit/reports/gitea-issue-drafts.json` (`d2w-gitea-drafts-v1`)
+- **Outputs**: `.cache/ref-audit/reports/pilot-roi-report.md` (or Phase 2 stage reconciliation report with `<!-- phase2-summary: {...} -->` under `--mode phase2`), `.cache/ref-audit/reports/gitea-issue-drafts.json` (`d2w-gitea-drafts-v1`; Pilot `#2126` comment is suppressed by default in `phase2` mode)
 - **Exit codes**: `0` = all checks passed, `1` = validation failure
 
 ## Tests

@@ -9,6 +9,7 @@ import { ByteReader } from '../../core/byte-reader.ts'
 import type { TextEncoding } from '../../core/text-codec.ts'
 import { wireUnitTypeId } from '../../domain/ids.ts'
 import type { ServerEvent } from '../../domain/server-event.ts'
+import { requirePacketLength } from './packet-length.ts'
 
 /**
  * 0x26 ChatMessage (variable size, D2Client.dll 0x6fb5f9f0 -> 0x6fb2dee0):
@@ -59,13 +60,18 @@ export function decode0x26ChatMessage(pkt: Uint8Array, encoding: TextEncoding = 
  * no free text (`text: ''`) and the raw `color`.
  */
 export function decode0x5AEventMessage(pkt: Uint8Array, encoding: TextEncoding = 'gbk'): ServerEvent {
+  requirePacketLength(pkt, '0x5A EventMessages', 40)
   const r = new ByteReader(pkt)
   r.u8() // 0x5A
   const eventType = r.u8()
   const color = r.u8()
   const arg = r.u32LE()
   const subType = r.u8()
-  const name1 = r.fixedCString(16, encoding)
+  // D2Client.dll 0x6fb2e01f..0x6fb2e024 clamps pkt[0x17] = 0 when name1 has length >= 15.
+  const name1 = r.fixedCString(15, encoding)
+  r.u8() // byte @0x17 NUL terminator slot
+  // Preserve raw u16LE @0x18 before text decode (SuperUnique ID for event 0x06 subType 1, 0x6fb2e4c1).
+  const name2Word = (pkt[0x18]! | (pkt[0x19]! << 8)) >>> 0
   const name2 = r.fixedCString(16, encoding)
   return {
     type: 'Chat',
@@ -78,5 +84,6 @@ export function decode0x5AEventMessage(pkt: Uint8Array, encoding: TextEncoding =
     subType,
     name1,
     name2,
+    name2Word,
   }
 }

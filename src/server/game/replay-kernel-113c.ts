@@ -653,6 +653,7 @@ import {
   notifyPetOrMercKilledIfPlayerOwned113c,
   registerKernelMonsterAiBridge113c,
   setDefaultSUnitDmgHooks113c,
+  type MonsterModeChangeExtra113c,
   type MonsterSliceWorldLike113c,
   type SUnitDmgHooks113c,
 } from './k2-real-s2c-combat-113c.ts'
@@ -684,6 +685,8 @@ import {
   ITEMS_EvaluateMonsterDropTableEntry_6FC3E900_113c,
 } from './k2-w14b1-113c.ts'
 import {
+  MONMODE_StepPathAndAdvanceToMode11_6FC959B0_113c,
+  MONMODE_StepPathOrFinishToDeadMode12_6FC959F0_113c,
   NET_SendPacket10B_UnitByteStat_6FCAB9B0_113c,
   NET_SendPacket98_UnitWordValue_6FCAA6C0_113c,
   NET_SendPacketA5_StateSkill_6FCABA10_113c,
@@ -1092,6 +1095,8 @@ const PATHTYPE_WALL_FOLLOW_113C = 15
 
 export const VA_AI_FALLEN_113C = 0x6fca3130
 export const VA_AI_ZOMBIE_113C = 0x6fca38b0
+export const VA_MONSTER_STEP_DEATH_113C = 0x6fc959f0
+export const VA_MONSTER_STEP_SKILL3_113C = 0x6fc959b0
 export const VA_MONSTER_STEP_WALK_113C = 0x6fc97010
 export const VA_MONSTER_STEP_RUN_113C = 0x6fc96fe0
 export const VA_MONSTER_STEP_ATTACK_113C = 0x6fc95ce0
@@ -2004,6 +2009,7 @@ function startMonsterModeFromBridge113c(
   targetY: number,
   pathTypeArg?: number,
   bClearUsedSkill?: number,
+  modeChangeExtra?: MonsterModeChangeExtra113c,
 ): boolean {
   const ptArg = pathTypeArg !== undefined ? pathTypeArg | 0 : 0
   if ((mode | 0) === 14) {
@@ -2019,7 +2025,20 @@ function startMonsterModeFromBridge113c(
       return preserveMonsterSameRoomCoordNode113c(
         world.m,
         pUnit,
-        () => MONSTER_StartMode113c(world, pUnit, mode, pTargetUnit, targetX, targetY, ptArg, bClearUsedSkill),
+        () =>
+          MONSTER_StartMode113c(
+            world,
+            pUnit,
+            mode,
+            pTargetUnit,
+            targetX,
+            targetY,
+            ptArg,
+            bClearUsedSkill,
+            1,
+            false,
+            modeChangeExtra,
+          ),
         world.hasFullDrlg === true,
       )
     } finally {
@@ -2030,7 +2049,20 @@ function startMonsterModeFromBridge113c(
   return preserveMonsterSameRoomCoordNode113c(
     world.m,
     pUnit,
-    () => MONSTER_StartMode113c(world, pUnit, mode, pTargetUnit, targetX, targetY, ptArg, bClearUsedSkill),
+    () =>
+      MONSTER_StartMode113c(
+        world,
+        pUnit,
+        mode,
+        pTargetUnit,
+        targetX,
+        targetY,
+        ptArg,
+        bClearUsedSkill,
+        1,
+        false,
+        modeChangeExtra,
+      ),
     world.hasFullDrlg === true,
   )
 }
@@ -2686,7 +2718,17 @@ function buildSliceMeleeCombatHooks113c(
       preserveMonsterSameRoomCoordNode113c(
         world.m,
         pDef,
-        () => MONSTER_StartMode113c(world, pDef, mode, mode === 6 || mode === 13 ? pTarget : 0, 0, 0),
+        () =>
+          MONSTER_StartMode113c(
+            world,
+            pDef,
+            mode,
+            mode === 6 || mode === 13 ? pTarget : 0,
+            0,
+            0,
+            mode === 13 ? 0x65 : 0x64,
+            1,
+          ),
         world.hasFullDrlg === true,
       )
       if (pDef !== 0 && (world.m.get(pDef, D2UnitStrc.dwAnimMode) | 0) === (mode | 0)) {
@@ -4235,9 +4277,9 @@ export function stepFallenSliceFrame113c(
     }
     GAME_StepActEnvironmentCycles113c(m, pGame)
     GAME_UpdateTickRateMetrics113c(m, pGame, { getTickCountMs: () => dwTickMs })
-    GAME_UpdateActRooms113c(m, pGame, {
-      refreshRoomUnits: (mem, pg, pr) => ROOM_RefreshUnitsAndLoadSaved113c(mem, pr, pg),
-    } as ActRoomsCallees113c)
+    // D2Game:0x6FC4E0D0 -> 0x6FC4CBE0 -> 0x6FC67820 -> 0x6FC67660 -> 0x6FD0FDB0(8):
+    // wire full regpop/initAmbientMonster/objects/presets callees on raw-memory overload too.
+    GAME_UpdateActRooms113c(m, pGame, buildActRoomsCalleesForGame113c(pGame))
     EVENT_UpdateTimers113c(m, pGame, () => {})
     GAME_StepClientJoinStatesAndTimeouts113c(m, pGame, dwTickMs)
     GAME_ClearAllActRoomUpdateLists113c(m, pGame)
@@ -4936,6 +4978,48 @@ export function stepFallenSliceFrame113c(
               }
             } else if (entry.pfnStep === VA_MONSTER_STEP_KNOCKBACK_113C) {
               MONSTER_TickPathStepAndAnim_6FC96A10_113c(m, pGame, pMon, { world })
+            } else if (entry.pfnStep === VA_MONSTER_STEP_SKILL3_113C) {
+              // D2Game:0x6FD1A538[10].pfnStep -> 0x6FC959B0 (inject canonical 0x6FD01930 owner)
+              preserveMonsterSameRoomCoordNode113c(
+                m,
+                pMon,
+                () => {
+                  MONMODE_StepPathAndAdvanceToMode11_6FC959B0_113c(m, pGame, pMon, (mem, pg, pu) => {
+                    ensureSliceWorldPathMemory113c(world)
+                    return world.hasFullDrlg === true
+                      ? MONSTER_StepPath113c(mem, pu, pg, true)
+                      : MONSTER_StepPath113c(world, pu)
+                  })
+                },
+                world.hasFullDrlg === true,
+              )
+              const puS3 = world.pathUnitByPtr.get(pMon)
+              if (puS3 !== undefined) {
+                puS3.dwAnimMode = m.get(pMon, D2UnitStrc.dwAnimMode)
+                puS3.dwFlags = m.get(pMon, D2UnitStrc.dwFlags)
+                puS3.dwFlagEx = m.get(pMon, D2UnitStrc.dwFlags2)
+              }
+            } else if (entry.pfnStep === VA_MONSTER_STEP_DEATH_113C) {
+              // D2Game:0x6FD1A498[0].pfnStep -> 0x6FC959F0 (inject canonical 0x6FD01930 owner)
+              preserveMonsterSameRoomCoordNode113c(
+                m,
+                pMon,
+                () => {
+                  MONMODE_StepPathOrFinishToDeadMode12_6FC959F0_113c(m, pGame, pMon, (mem, pg, pu) => {
+                    ensureSliceWorldPathMemory113c(world)
+                    return world.hasFullDrlg === true
+                      ? MONSTER_StepPath113c(mem, pu, pg, true)
+                      : MONSTER_StepPath113c(world, pu)
+                  })
+                },
+                world.hasFullDrlg === true,
+              )
+              const puDt = world.pathUnitByPtr.get(pMon)
+              if (puDt !== undefined) {
+                puDt.dwAnimMode = m.get(pMon, D2UnitStrc.dwAnimMode)
+                puDt.dwFlags = m.get(pMon, D2UnitStrc.dwFlags)
+                puDt.dwFlagEx = m.get(pMon, D2UnitStrc.dwFlags2)
+              }
             } else if (entry.pfnStep === VA_MONSTER_CLEAR_STEP_113C) {
               MONSTER_ClearStepEvents113c(m, pGame, pMon)
             }
@@ -5986,7 +6070,7 @@ function startTownNpcWalkToPos113c(
     m.set(pAiCtrl, D2AiControlStrc.bNewDistOverride, 5)
   }
   PATH_SetStepNum113c(m, pPath, stepNum)
-  const ok = MONSTER_StartMode113c(world, pMonster, 2, 0, targetX, targetY)
+  const ok = MONSTER_StartMode113c(world, pMonster, 2, 0, targetX, targetY, 0x65, 1)
   if (!ok) return 0
   return m.get(pPath, D2DynamicPathStrc.dwPathPoints) | 0
 }
@@ -6199,7 +6283,8 @@ export function AI_TownNpc113c(world: FallenSliceWorld113c, pMonster: number): v
         m.set(pCmd7, D2AiCmdStrc.dwParam2, pos.x >>> 0)
         m.set(pCmd7, D2AiCmdStrc.dwParam3, pos.y >>> 0)
         m.set(pCmd7, D2AiCmdStrc.dwParam4, 0)
-        MONSTER_StartMode113c(world, pMonster, skillMode, 0, 0, 0)
+        const skillPt = MONSTER_IsContinuousMode113c(m, pMonster, skillMode) ? 0x65 : 0x64
+        MONSTER_StartMode113c(world, pMonster, skillMode, 0, 0, 0, skillPt, 1)
         return
       }
     }
@@ -6716,7 +6801,13 @@ export function ensureDrlgActTablesHydrated113c(m: Memory113c, pGame: number): b
   return true
 }
 
-export function buildActRoomsCallees113c(world: FallenSliceWorld113c): ActRoomsCallees113c {
+/**
+ * Builds canonical `ActRoomsCallees113c` for raw-memory `GAME_UpdateActRooms113c` (`0x6FC4CBE0`),
+ * including `regpop`, `objects`, `presets`, and `initAmbientMonster` (`0x6FC676DE..0x6FC676E6` →
+ * `SUBPARTY_PrependUnitToBucket8Or9_6FD0FDB0_113c(mem, pg, 8, pUnit, 0)`).
+ */
+export function buildActRoomsCalleesForGame113c(pGame: number): ActRoomsCallees113c {
+  const boundGame = pGame >>> 0
   const spawnHooks: RegpopSpawnHooks113c = {
     getLevelRoomCountInAct(mem, pAct, nLevelId) {
       return DUNGEON_CountNonPresetRoomsInLevel113c(mem, pAct, nLevelId)
@@ -6868,7 +6959,7 @@ export function buildActRoomsCallees113c(world: FallenSliceWorld113c): ActRoomsC
     initAmbientMonster(mem, pUnit) {
       // D2Game:0x6FC676DE..0x6FC676E6: push 0; push pUnit; mov ebx, 8; call 0x6FD0FDB0
       // Prepends ambient spawn (270:rogue2) onto pGame+0x10F8[8] without modifying pAiGen->nFunctionId.
-      const pg = (world.pGame >>> 0) || (pUnit !== 0 ? mem.u32((pUnit + 0x80) >>> 0) >>> 0 : 0)
+      const pg = boundGame || (pUnit !== 0 ? mem.u32((pUnit + 0x80) >>> 0) >>> 0 : 0)
       if (pg !== 0 && pUnit !== 0) {
         SUBPARTY_PrependUnitToBucket8Or9_6FD0FDB0_113c(mem, pg, 8, pUnit, 0)
       }
@@ -6876,6 +6967,10 @@ export function buildActRoomsCallees113c(world: FallenSliceWorld113c): ActRoomsC
     presets: presetsCallees,
     regpop: spawnHooks,
   }
+}
+
+export function buildActRoomsCallees113c(world: FallenSliceWorld113c): ActRoomsCallees113c {
+  return buildActRoomsCalleesForGame113c(world.pGame)
 }
 
 export function syncActRoomsAndUnitsIntoWorld113c(world: FallenSliceWorld113c): void {
@@ -7378,7 +7473,7 @@ export function hydrateSnapshotKernelTables113c(
   }
   SLICE_WORLD_BY_MEM.set(m, world)
   registerKernelMonsterAiBridge113c(m, {
-    startMode: (pUnit, mode, pTargetUnit, targetX, targetY, pathTypeArg, bClearUsedSkill) =>
+    startMode: (pUnit, mode, pTargetUnit, targetX, targetY, pathTypeArg, bClearUsedSkill, modeChangeExtra) =>
       startMonsterModeFromBridge113c(
         world,
         pUnit,
@@ -7388,6 +7483,7 @@ export function hydrateSnapshotKernelTables113c(
         targetY,
         pathTypeArg,
         bClearUsedSkill,
+        modeChangeExtra,
       )
         ? 1
         : 0,

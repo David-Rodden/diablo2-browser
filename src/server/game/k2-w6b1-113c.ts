@@ -186,7 +186,7 @@ import {
   ACT2Q0_SpawnJerhynAtPalaceEntrance_6FCE7C20_113c,
   NET_SendChatMessagePacket26Wrapper_6FCEB580_113c,
 } from './k2-w5b5-113c'
-import { SUNIT_IsDeadOrDying113c } from './monster-events'
+import { MONSTER_IsContinuousMode113c, SUNIT_IsDeadOrDying113c } from './monster-events'
 import { OBJECTS_InitObjectUnit113c } from './objects-populate-113c'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
@@ -316,8 +316,11 @@ function aiApproachTarget6FD12540(
   }
   const pPath = pUnit !== 0 ? m.u32((pUnit + 0x2c) >>> 0) >>> 0 : 0
   if (pPath !== 0) PATH_SetStepNum113c(m, pPath, nStepNum | 0)
+  // D2Game:0x6FD125A5 -> 0x6FC95070 clears pUsedSkill and computes bPathType (+0x15)
+  if (pUnit !== 0) SKILLS_SetUsedSkillMemPort113c(m, pUnit >>> 0, 0)
+  const bPathType = MONSTER_IsContinuousMode113c(m, pUnit >>> 0, mode) ? 0x65 : 0x64
   const res =
-    MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, mode, pTarget >>> 0, nX | 0, nY | 0) | 0
+    MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, mode, pTarget >>> 0, nX | 0, nY | 0, bPathType, 1) | 0
   if (res !== 0) return res
   const flagsByte = dwFlags & 0xff
   if ((flagsByte & 4) !== 0 && pUnit !== 0) {
@@ -1152,9 +1155,10 @@ export function SKILLS_SrvDo019_FuryMultiTargetHit_6FC47B90_113c(
 }
 
 /**
- * [10/45] Executes Assassin dual-claw progressive-charge melee hit (`0x6FC49600`): dispatches
- * combat events, updates weapon durability/state (`0x6FC99100`/`0x6FC98A90`), applies progressive
- * charge state (`0x6FC48E70`), and hits the current or next ring-scanned target (`0x6FC47A10`).
+ * [10/45] Executes Barbarian Frenzy (`SrvDo[9]`) dual-hand progressive-charge melee hit (`0x6FC49600`):
+ * dispatches combat events, runs dual-hand stackable weapon cleanup (`0x6FC99100`) and zero-durability
+ * weapon break check (`0x6FC98A90`), applies progressive charge state (`0x6FC48E70`), and hits the
+ * current or next ring-scanned target (`0x6FC47A10`).
  *
  * @va D2Game:0x6FC49600
  */
@@ -1180,8 +1184,8 @@ export function SKILLS_SrvDo_ProgressiveChargeDualHit_6FC49600_113c(
     SUNITDMG_ExecuteEvents113c(m, game, unit, pTarget)
     SUNITDMG_RemoveCombatNode113c(m, unit, pTarget)
     if (unit !== 0 && i32(m, unit) === 0) {
-      PLAYER_ScheduleSkillActionFrameEvents113c(m, game, unit, 0, 0)
-      PLAYER_StartModeCast113c(m, game, unit)
+      PLAYER_ScheduleSkillActionFrameEvents113c(m, game, unit)
+      PLAYER_StartModeCast113c(m, game, unit, 0, '1HS', true)
     }
     SKILLS_ApplyProgressiveChargeState_6FC48E70_113c(m, game, unit, skillId, lvl)
     return SKILLS_ExecuteTargetedMeleeSkillHit_6FC47A10_113c(m, skillId, unit, game, pTarget, lvl)
@@ -1190,8 +1194,8 @@ export function SKILLS_SrvDo_ProgressiveChargeDualHit_6FC49600_113c(
   m.setU32((unit + 0xc4) >>> 0, (m.u32((unit + 0xc4) >>> 0) | 0x40) >>> 0)
   SUNITDMG_ExecuteEvents113c(m, game, unit, pTarget)
   if (unit !== 0 && i32(m, unit) === 0) {
-    PLAYER_ScheduleSkillActionFrameEvents113c(m, game, unit, 0, 0)
-    PLAYER_StartModeCast113c(m, game, unit)
+    PLAYER_ScheduleSkillActionFrameEvents113c(m, game, unit)
+    PLAYER_StartModeCast113c(m, game, unit, 0, '1HS', true)
   }
   SKILLS_ApplyProgressiveChargeState_6FC48E70_113c(m, game, unit, skillId, lvl)
 
@@ -3153,8 +3157,8 @@ export function SKILLS_SrvSt_PrepareMultiTargetRangedVolley_6FC6C870_113c(
   if (pUsedSkill === 0) return 0
 
   if ((SKILLS_EnsurePlayerWeaponOrQuiverQuantity_6FCBEB80_113c(m, unit) | 0) === 0) {
-    PLAYER_ScheduleSkillActionFrameEvents113c(m, game, unit, 0, 0)
-    PLAYER_StartModeCast113c(m, game, unit, 0)
+    PLAYER_ScheduleSkillActionFrameEvents113c(m, game, unit)
+    PLAYER_StartModeCast113c(m, game, unit, 0, '1HS', true)
     return 0
   }
 

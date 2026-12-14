@@ -151,14 +151,14 @@
       "evidence": "0x6FCAEE2C mov eax, dword ptr [ebx*4 + 0x6fd1b110]; 0x6FCAEE49 call dword ptr [ebx*4 + 0x6fd1b110]"
     },
     {
-      "name": "missileSubHandlersTable",
-      "description": "Missile secondary creation/impact handler pairs",
+      "name": "monAiScanModeTable",
+      "description": "MonAI adjacent-room/unit target scan mode table (AITARGET_ScanUnitsByModeTable @ 0x6FCD17B0; indices 0..12 active, 13 zero tail)",
       "module": "D2Game",
       "baseAddress": "0x6FD1B588",
       "stride": 8,
       "count": 14,
-      "pointerOffsets": [0, 4],
-      "format": "{dwParamOrFn: uint32, pfnHandler: uint32}",
+      "pointerOffsets": [4],
+      "format": "{dwScanMode: uint32, pfnDefaultCallback: uint32}",
       "evidence": "0x6FCD17B6 mov esi, dword ptr [eax*8 + 0x6fd1b588]; 0x6FCD17BD mov eax, dword ptr [eax*8 + 0x6fd1b58c]"
     },
     {
@@ -206,15 +206,15 @@
       "evidence": "0x6FCEB900 mov edi, dword ptr [eax*4 + 0x6fd22ce0] (eax = idx * 3)"
     },
     {
-      "name": "skillsPassiveAndAuraTable",
-      "description": "Passive mastery & aura state handler pairs",
+      "name": "itemPSpellTable",
+      "description": "Item pSpell two-phase handler pairs (Misc.txt pSpell via ITEMS_UseSpell @ 0x6FCCD0F0; count @ 0x6FD27330 = 31, slots 1..11 active, 0 and 12..30 NULL)",
       "module": "D2Game",
-      "baseAddress": "0x6FD2723C",
+      "baseAddress": "0x6FD27238",
       "stride": 8,
-      "count": 30,
+      "count": 31,
       "pointerOffsets": [0, 4],
-      "format": "{pfnApply: uint32, pfnUpdate: uint32}",
-      "evidence": "0x6FCCD210 mov eax, dword ptr [ebx*8 + 0x6fd2723c]"
+      "format": "{pfnPreCheck: uint32, pfnExec: uint32}",
+      "evidence": "0x6FCCD181 mov ecx, dword ptr [ebx*8 + 0x6fd27238]; 0x6FCCD210 mov eax, dword ptr [ebx*8 + 0x6fd2723c] (bounds check @ 0x6FCCD175 against [0x6FD27330]=31)"
     },
     {
       "name": "skillsSrvStFuncTable",
@@ -239,15 +239,15 @@
       "evidence": "0x6FCB1D4B mov eax, dword ptr [ecx*4 + 0x6fd274a8]"
     },
     {
-      "name": "skillsSrvPrgFuncTable",
-      "description": "Skills.txt SrvPrgFunc progressive charge release callbacks (indices 0..31)",
+      "name": "itemEventCallbacksTable",
+      "description": "Item/Skill EventFunc callback table registered via UNITEVENT_RegisterTimerOrItemEventNode @ 0x6FC57190 (indices 0..49, 1..31 active, 0 and 32..49 reserved zero)",
       "module": "D2Game",
       "baseAddress": "0x6FD277A8",
       "stride": 4,
-      "count": 32,
+      "count": 50,
       "pointerOffsets": [0],
-      "format": "pfnSrvPrgFunc: uint32",
-      "evidence": "0x6FC6FC08 mov eax, dword ptr [eax*4 + 0x6fd277a8]"
+      "format": "pfnItemEventCallback: uint32",
+      "evidence": "0x6FC6FC08 mov eax, dword ptr [eax*4 + 0x6fd277a8]; 0x6FC6FEF5 mov eax, dword ptr [eax*4 + 0x6fd277a8]; 0x6FC7042A mov eax, dword ptr [eax*4 + 0x6fd277a8]; 0x6FCBE299 mov eax, dword ptr [eax*4 + 0x6fd277a8] (all 4 sites bounds-check cmp eax, 0x32)"
     },
     {
       "name": "playerSkillModeHandlersTable",

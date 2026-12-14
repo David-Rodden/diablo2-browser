@@ -406,9 +406,44 @@ export function MONSTER_IsContinuousMode113c(
   if (rule.alwaysTrue === 1) return true
   if (rule.alwaysFalse === 1) return false
   if (rule.checkMonStats2MoveBit === 1) {
-    const classId = m.get(pUnit, D2UnitStrc.dwClassId) >>> 0
-    if (classId >= 734) return false
-    const moveFlags = MONSTATS2_MOVE_FLAGS_BY_HCIDX_113C.get(classId)
+    const classId = m.get(pUnit, D2UnitStrc.dwClassId) | 0
+    if (classId < 0) return false
+    // D2Game:0x6FC94F56..0x6FC94F7A + 0x6FC21320: when sgptDataTables MonStats/MonStats2 are
+    // hydrated in memory, read live MonStats2[wMonStatsEx]+0x104+(mode>>3) & gdwBitMasks[mode&7].
+    const ppTbl = safeReadU32MonEvt113c(m, D2GAME_IAT_SGPT_DATATABLES_SLOT)
+    const pTables =
+      ppTbl !== 0 ? safeReadU32MonEvt113c(m, ppTbl) : safeReadU32MonEvt113c(m, 0x6fde9e1c)
+    if (pTables !== 0) {
+      const pMonStatsBase = safeReadU32MonEvt113c(m, (pTables + 0xa78) >>> 0)
+      const nMonStats = safeReadU32MonEvt113c(m, (pTables + 0xa80) >>> 0) | 0
+      const pMonStats2Base = safeReadU32MonEvt113c(m, (pTables + 0xa90) >>> 0)
+      const nMonStats2 = safeReadU32MonEvt113c(m, (pTables + 0xa98) >>> 0) | 0
+      if (pMonStatsBase !== 0 && nMonStats > 0 && pMonStats2Base !== 0 && nMonStats2 > 0) {
+        if (classId >= nMonStats) return false
+        const pMonStatsRec = (pMonStatsBase + Math.imul(classId, 0x1a8)) >>> 0
+        if (
+          hasLoadedByte113c(m, (pMonStatsRec + 0x18) >>> 0) &&
+          hasLoadedByte113c(m, (pMonStatsRec + 0x19) >>> 0)
+        ) {
+          const statsEx = (m.u16((pMonStatsRec + 0x18) >>> 0) << 16) >> 16
+          if (statsEx < 0 || statsEx >= nMonStats2) return false
+          const pMonStats2Rec = (pMonStats2Base + Math.imul(statsEx, 0x134)) >>> 0
+          const moveByteAddr = (pMonStats2Rec + 0x104 + ((mode | 0) >> 3)) >>> 0
+          if (hasLoadedByte113c(m, moveByteAddr)) {
+            const moveByte = m.u8(moveByteAddr)
+            const bitIdx = mode & 7
+            const pBitMasks = safeReadU32MonEvt113c(m, 0x6fd18be0)
+            const rawMask =
+              pBitMasks !== 0 ? safeReadU32MonEvt113c(m, (pBitMasks + (bitIdx << 2)) >>> 0) : 0
+            const mask = rawMask !== 0 ? rawMask : 1 << bitIdx
+            return (moveByte & mask) !== 0
+          }
+        }
+      }
+    }
+    // Unhydrated fallback (no MonStats/MonStats2 tables loaded in Memory113c).
+    if ((classId >>> 0) >= 734) return false
+    const moveFlags = MONSTATS2_MOVE_FLAGS_BY_HCIDX_113C.get(classId >>> 0)
     if (moveFlags === undefined) return false
     return (moveFlags & (1 << (mode & 31))) !== 0
   }
@@ -495,10 +530,7 @@ export function MONSTER_ClearStepEvents113c(m: Memory113c, pGame: number, pUnit:
  */
 export function SKILLS_SetUsedSkill113c(m: Memory113c, pUnit: number, pSkill: number): void {
   if (pUnit === 0) return
-  const pSkills = m.get(pUnit, D2UnitStrc.pSkills)
-  if (pSkills !== 0) {
-    m.setU32(pSkills + 0x10, pSkill >>> 0)
-  }
+  SKILLS_SetUsedSkillMemPort113c(m, pUnit, pSkill)
 }
 
 export const SKILLS_SetSkillMode113c = SKILLS_SetUsedSkill113c

@@ -190,7 +190,7 @@ import {
   MONSTER_AssignAuraEnchantedSkill_6FC44CD0_113c,
   MONSTER_AssignTeleportSkill_6FC441B0_113c,
 } from './k2-w10b1-113c.js'
-import { UNITS_ChangeAnimMode113c } from './monster-events.js'
+import { MONSTER_IsContinuousMode113c, UNITS_ChangeAnimMode113c } from './monster-events.js'
 import { OBJECTS_InitObjectUnit113c } from './objects-populate-113c.js'
 import { seedRoll } from '../prng.js'
 import {
@@ -540,7 +540,7 @@ export function AI_SpawnPackMinionOrStartMode_6FC3BCA0_113c(
   const nRemaining = m.u32((pAiControl + 0x18) >>> 0) | 0
   if (nRemaining <= 0) {
     SKILLS_SetUsedSkillMemPort113c(m, pUnit, 0)
-    MONSTER_StartMode113c(m, pGame, pUnit, 0, 0, 0, 0)
+    MONSTER_StartMode113c(m, pGame, pUnit, 0, 0, 0, 0, 0x64, 1)
     return
   }
 
@@ -1012,7 +1012,8 @@ export function AI_SelectAndCastHirelingSkill_6FC3C4E0_113c(
       if (pPath !== 0) {
         PATH_SetStepNum113c(m, pPath, 1)
       }
-      return MONSTER_StartMode113c(world, pMerc, 4, pTarget, 0, 0) ? 1 : 0
+      const mercAtkPt = MONSTER_IsContinuousMode113c(m, pMerc, 4) ? 0x65 : 0x64
+      return MONSTER_StartMode113c(world, pMerc, 4, pTarget, 0, 0, mercAtkPt, 1) ? 1 : 0
     }
 
     AI_Stall113c(world, pMerc, 10)
@@ -1151,11 +1152,12 @@ export function AI_SelectAndCastHirelingSkill_6FC3C4E0_113c(
         }
         nAtkMode = (nAtkRoll >= nA1ToHit ? 1 : 0) + 4
       }
-      MONSTER_StartMode113c(m, pGame, pUnit, nAtkMode, pTarget, 0, 0)
+      const atkPt = MONSTER_IsContinuousMode113c(m, pUnit, nAtkMode) ? 0x65 : 0x64
+      MONSTER_StartMode113c(m, pGame, pUnit, nAtkMode, pTarget, 0, 0, atkPt, 1)
       return 1
     }
     if (bAllowMove !== 0) {
-      MONSTER_StartMode113c(m, pGame, pUnit, 2, pTarget, 0, 0)
+      MONSTER_StartMode113c(m, pGame, pUnit, 2, pTarget, 0, 0, 0x65, 1)
       return 1
     }
   }

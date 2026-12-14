@@ -71,13 +71,26 @@ function withK2W2B3Stack113c<T>(m: Memory113c, size: number, fn: (pBuf: number) 
   }
 }
 
+/** Optional injected callback targeting canonical `D2Game:0x6FD01930` (`MONSTER_StepPath113c`). */
+export type MonsterStepPathCallback113c = (m: Memory113c, pGame: number, pUnit: number) => number
+
 /**
  * Pure-memory helper for `D2Game:0x6FD01930` (`MONSTER_StepPath`):
- * steps path for `pUnit` (`eax = pUnit`, `edi = pGame`) via `0x6FD007A0`,
- * `D2Common.#10220` (`PATH_Step113c(m, pUnit, 0x400)`), `D2Common.#10397`
- * (`UNITS_GetPathRoomRefreshFlag113c`), and `0x6FD01610` (`SUNIT_UpdateUnitPositionAndRoom113c`).
+ * delegates to `stepPath` (canonical owner `MONSTER_StepPath113c`) when supplied by callers
+ * to preserve single-owner VA tracing without introducing a cyclic import; otherwise steps path
+ * for `pUnit` (`eax = pUnit`, `edi = pGame`) via `0x6FD007A0`, `D2Common.#10220`
+ * (`PATH_Step113c(m, pUnit, 0x400)`), `D2Common.#10397` (`UNITS_GetPathRoomRefreshFlag113c`),
+ * and `0x6FD01610` (`SUNIT_UpdateUnitPositionAndRoom113c`).
  */
-function stepMonsterPathMem113c(m: Memory113c, pGame: number, pUnit: number): number {
+function stepMonsterPathMem113c(
+  m: Memory113c,
+  pGame: number,
+  pUnit: number,
+  stepPath?: MonsterStepPathCallback113c,
+): number {
+  if (stepPath !== undefined) {
+    return stepPath(m, pGame >>> 0, pUnit >>> 0) | 0
+  }
   if (pGame === 0) {
     throw new D2CommonAssertError('SUnit.cpp', 0x72f)
   }
@@ -483,9 +496,10 @@ export function MONMODE_StepPathAndAdvanceToMode11_6FC959B0_113c(
   m: Memory113c,
   pGame: number,
   pUnit: number,
+  stepPath?: MonsterStepPathCallback113c,
 ): number {
   hitD2GameVa113c(0x6FC959B0)
-  stepMonsterPathMem113c(m, pGame >>> 0, pUnit >>> 0)
+  stepMonsterPathMem113c(m, pGame >>> 0, pUnit >>> 0, stepPath)
   UNITS_AdvanceAnimFrame113c(m, pUnit >>> 0)
   if ((UNITS_HasAnimFinished113c(m, pUnit >>> 0) | 0) !== 0) {
     SUNITDMG_FreeAttackerCombatList113c(m, pUnit >>> 0, pGame >>> 0)
@@ -495,10 +509,12 @@ export function MONMODE_StepPathAndAdvanceToMode11_6FC959B0_113c(
 }
 
 /**
- * [13/45] Checks `D2Common.#10707` (`MONSTER_IsSarcophagusBaseAndZeroArg113c(m, pUnit, 0)`);
- * if non-zero, steps the monster path (`0x6FD01930`) and advances the animation frame (`D2Common.#10853`).
- * When not a sarcophagus or when the animation finishes (`D2Common.#10426`), frees the attacker
- * combat list (`0x6FCFA750`) and transitions to mode `12` (`0x0C`, `MONMODE_DEAD`). Returns `1`.
+ * [13/45] Checks `D2Common.#10707` (`MONSTER_IsSarcophagusBaseAndZeroArg113c(m, pUnit, 0)`,
+ * testing `baseId == 0x4E` = `78` = `MonStats.txt` `sandleaper1` and `arg == 0`; legacy helper
+ * symbol name preserved); if non-zero, steps the monster path (`0x6FD01930`) and advances the
+ * animation frame (`D2Common.#10853`). When not `sandleaper1` (`0x4E`) or when the animation
+ * finishes (`D2Common.#10426`), frees the attacker combat list (`0x6FCFA750`) and transitions
+ * to mode `12` (`0x0C`, `MONMODE_DEAD`). Returns `1`.
  *
  * Binary convention: `__fastcall(ecx = pGame, edx = pUnit)` (`ret`).
  *
@@ -509,11 +525,12 @@ export function MONMODE_StepPathOrFinishToDeadMode12_6FC959F0_113c(
   m: Memory113c,
   pGame: number,
   pUnit: number,
+  stepPath?: MonsterStepPathCallback113c,
 ): number {
   hitD2GameVa113c(0x6FC959F0)
   let bEnterDeadMode = true
   if ((MONSTER_IsSarcophagusBaseAndZeroArg113c(m, pUnit >>> 0, 0) | 0) !== 0) {
-    stepMonsterPathMem113c(m, pGame >>> 0, pUnit >>> 0)
+    stepMonsterPathMem113c(m, pGame >>> 0, pUnit >>> 0, stepPath)
     UNITS_AdvanceAnimFrame113c(m, pUnit >>> 0)
     if ((UNITS_HasAnimFinished113c(m, pUnit >>> 0) | 0) === 0) {
       bEnterDeadMode = false

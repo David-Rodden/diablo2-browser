@@ -796,23 +796,19 @@ function invokeMonsterStartMode113c(
   pTarget: number,
   nSpeedByte: number,
 ): number {
-  const pPath = pUnit !== 0 ? m.u32((pUnit + 0x2c) >>> 0) >>> 0 : 0
-  if (pPath === 0) {
-    if (pUnit !== 0) {
-      m.setU32((pUnit + 0x10) >>> 0, nMode >>> 0)
-    }
-    return 1
-  }
-  return MONSTER_StartMode113c(
-    m,
-    pGame >>> 0,
-    pUnit >>> 0,
-    nMode | 0,
-    pTarget >>> 0,
-    0,
-    0,
-    nSpeedByte & 0xff,
-  ) | 0
+  return (
+    MONSTER_StartMode113c(
+      m,
+      pGame >>> 0,
+      pUnit >>> 0,
+      nMode | 0,
+      pTarget >>> 0,
+      0,
+      0,
+      nSpeedByte & 0xff,
+      1,
+    ) | 0
+  )
 }
 
 function invokeAiStall113c(
@@ -835,17 +831,20 @@ function invokeAiApproachTarget113c(
   nStepNum: number,
   nFlags: number,
 ): number {
-  return AI_ApproachTarget113c(
-    m,
-    pGame >>> 0,
-    pUnit >>> 0,
-    pTarget >>> 0,
-    nMode | 0,
-    targetX | 0,
-    targetY | 0,
-    nStepNum | 0,
-    nFlags | 0,
-  ) | 0
+  return (
+    AI_ApproachTarget113c(
+      m,
+      pGame >>> 0,
+      pUnit >>> 0,
+      pTarget >>> 0,
+      nMode | 0,
+      targetX | 0,
+      targetY | 0,
+      nStepNum | 0,
+      nFlags | 0,
+      { useModeChangeStrc: true },
+    ) | 0
+  )
 }
 
 function monsterMorphClassId_6FCCFC50(
@@ -1024,7 +1023,8 @@ export function SKILLS_MorphMonsterAndApplyState142_6FC2D850_113c(
 
     const pModeArgs = (sp + 0x08) >>> 0
     MONSTER_InitModeChangeStrc113c(m, edi, pModeArgs, nResolvedMode)
-    invokeMonsterStartMode113c(m, ebpGame, edi, nResolvedMode, 0, 0)
+    // D2Game:0x6FC2D920: push 1; push pModeArgs; push pGame; call 0x6FC95E10
+    invokeMonsterStartMode113c(m, ebpGame, edi, nResolvedMode, 0, m.u8((pModeArgs + 0x15) >>> 0))
     STATES_ToggleGfxStateFlag113c(m, edi, 0x8e, 1)
 
     const src = pSourceUnit >>> 0

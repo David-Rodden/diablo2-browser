@@ -64,6 +64,7 @@ import {
   requireValidDifficulty113c,
   type D2gsBridgeClientHandle113c,
 } from './d2gs-kernel-bridge-113c.ts'
+import type { D2gsRealmHost113c } from './realm-join-113c.ts'
 
 const MAX_KERNEL_CATCHUP_FRAMES = 5
 const FIXED_ONE_113C = 256
@@ -145,6 +146,8 @@ export interface LocalKernelD2gsAdapterOptions113c {
   readonly level?: number | undefined
   readonly difficulty?: 0 | 1 | 2 | undefined
   readonly gameType?: 0 | 1 | 2 | 3 | undefined
+  /** Closed-realm host, forwarded to `D2gsKernelBridge113c` (`realmHost`); implies `gameType: 0`. */
+  readonly realmHost?: D2gsRealmHost113c | undefined
   readonly mapSeed?: number | undefined
   readonly seed?: number | undefined
   readonly areaId?: number | undefined
@@ -396,6 +399,7 @@ export class LocalKernelD2gsAdapter113c implements GameServerAdapter {
       objectSeed: ((this.mapSeed ^ 0x9e3779b9) >>> 0) || 1,
       difficulty: this.difficulty,
       ...(options.gameType !== undefined ? { gameType: options.gameType } : {}),
+      ...(options.realmHost !== undefined ? { realmHost: options.realmHost } : {}),
       expansion: isExpansion,
       hardcore: isHardcore,
       ladder: isLadder,

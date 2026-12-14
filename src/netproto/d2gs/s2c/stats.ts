@@ -13,12 +13,18 @@ import { BitWriter } from '../../core/bit-writer.ts'
 import { ByteReader } from '../../core/byte-reader.ts'
 import { ByteWriter } from '../../core/byte-writer.ts'
 import type { ServerEvent } from '../../domain/server-event.ts'
+import { requirePacketLength } from './packet-length.ts'
 
-function toSignedVelocity(rawByte: number): number {
-  return rawByte > 0x80 ? rawByte - 0x100 : rawByte
+/**
+ * Decode v1.13c 8-bit signed motion delta (`D2Client.dll 0x6fb5d984` 0x96, `0x6fb5ec24` 0x95,
+ * `0x6fb5ed04` 0x18): `cmp reg, 0x80; jle +6; sub reg, 0x100` (so `0x80` is `+128`, `0x81` is `-127`).
+ */
+export function toSignedVelocity(rawByte: number): number {
+  const b = rawByte & 0xff
+  return b > 0x80 ? b - 0x100 : b
 }
 
-function toUnsignedVelocityByte(v: number | undefined): number {
+export function toUnsignedVelocityByte(v: number | undefined): number {
   if (v === undefined || v === 0) return 0
   const clamped = Math.max(-127, Math.min(128, Math.trunc(v)))
   return clamped < 0 ? (clamped + 0x100) & 0xff : clamped & 0xff
@@ -261,6 +267,7 @@ export function decode0x1FAttrDword(pkt: Uint8Array): ServerEvent {
 
 /** 0x20 AttributeNotification (10B, D2Client.dll 0x6fb5ed80 — signed 32-bit except stat 13 experience) */
 export function decode0x20AttrNotification(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x20 AttributeNotification', 10)
   const r = new ByteReader(pkt)
   r.u8() // 0x20
   const unitId = r.u32LE()
@@ -268,6 +275,7 @@ export function decode0x20AttrNotification(pkt: Uint8Array): ServerEvent {
   const value = stat === 13 ? r.u32LE() : r.i32LE()
   return {
     type: 'StatSet',
+    source: 0x20,
     stat,
     value,
     unit: { unitType: 0, id: unitId },

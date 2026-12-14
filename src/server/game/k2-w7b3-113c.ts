@@ -2922,7 +2922,8 @@ export function AIBAAL_CloneThink_6FCD8460_113c(
 ): void {
   hitD2GameVa113c(0x6FCD8460)
   if (pUnit === 0) {
-    SUNITDMG_DistributeExperience113c(m, pGame, 0, pUnit)
+    // D2Game:0x6FCD85F8..0x6FCD85FF: push 1 (bUpdatePetKill); push 0; edx=pUnit; ecx=pGame; call 0x6FCFEEE0
+    SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pUnit >>> 0, 0, 1, true)
     return
   }
 
@@ -2939,7 +2940,8 @@ export function AIBAAL_CloneThink_6FCD8460_113c(
             m.u32((pAiGeneral + 0x2c) >>> 0),
           ) >>> 0
         if (pLinkedUnit !== 0 && SUNIT_IsDeadOrDying113c(m, pLinkedUnit) !== 0) {
-          SUNITDMG_DistributeExperience113c(m, pGame, 0, pUnit)
+          // D2Game:0x6FCD85F8..0x6FCD85FF: push 1 (bUpdatePetKill); push 0; edx=pUnit; ecx=pGame; call 0x6FCFEEE0
+          SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pUnit >>> 0, 0, 1, true)
           return
         }
       }
@@ -2947,14 +2949,16 @@ export function AIBAAL_CloneThink_6FCD8460_113c(
   }
 
   if (((m.u32((pUnit + 0xc8) >>> 0) >>> 10) & 1) === 0) {
-    SUNITDMG_DistributeExperience113c(m, pGame, 0, pUnit)
+    // D2Game:0x6FCD85F8..0x6FCD85FF: push 1 (bUpdatePetKill); push 0; edx=pUnit; ecx=pGame; call 0x6FCFEEE0
+    SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pUnit >>> 0, 0, 1, true)
     return
   }
 
   const pOwner =
     SUNIT_GetServerUnit113c(m, pGame, m.u32((pUnit + 0x94) >>> 0), m.u32((pUnit + 0x98) >>> 0)) >>> 0
   if (pOwner === 0 || SUNIT_IsDeadOrDying113c(m, pOwner) !== 0) {
-    SUNITDMG_DistributeExperience113c(m, pGame, 0, pUnit)
+    // D2Game:0x6FCD85F8..0x6FCD85FF: push 1 (bUpdatePetKill); push 0; edx=pUnit; ecx=pGame; call 0x6FCFEEE0
+    SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pUnit >>> 0, 0, 1, true)
     return
   }
 

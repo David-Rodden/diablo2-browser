@@ -4437,7 +4437,7 @@ const monsterSeqMode14Hooks113c = MISSILE_BuildK3Hooks113c(
         if (bUpdatePetKill !== 0) {
           notifyPetOrMercKilledIfPlayerOwned113c(m2, pg2, pDef)
         }
-        MONSTER_StartMode113c(m2, pg2, pDef, 0, pAtt, 0, 0)
+        MONSTER_StartMode113c(m2, pg2, pDef, 0, pAtt, 0, 0, 0x64, 1)
       }
     } else if (pDef !== 0 && isByteKnownInMem113c(m2, pDef) && m2.u32(pDef) === 0) {
       const installedTempArena = prepareArenaForPlayerDeath113c(m2, pg2, pDef)

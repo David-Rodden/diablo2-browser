@@ -1753,7 +1753,7 @@
           "category": "static_table",
           "tableBase": "0x6FD27238",
           "tableEnd": "0x6FD27330",
-          "tableName": "skillsPassiveAndAuraTable",
+          "tableName": "itemPSpellTable",
           "targetVas": [
             "0x6FCCCFD0"
           ],
@@ -1765,7 +1765,7 @@
           "category": "static_table",
           "tableBase": "0x6FD27238",
           "tableEnd": "0x6FD27330",
-          "tableName": "skillsPassiveAndAuraTable",
+          "tableName": "itemPSpellTable",
           "targetVas": [
             "0x6FCCCA20",
             "0x6FCCD9C0",

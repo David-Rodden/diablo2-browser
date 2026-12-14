@@ -30,8 +30,10 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 from pe_util import (  # noqa: E402
+    PeImage,
     collapse_dup_ns,
     disassemble_dll_once,
+    find_function_boundaries,
     resolve_dll_path,
     slice_function_insns,
 )
@@ -42,11 +44,15 @@ SECONDARY_REF_NOTICE = (
 )
 MAX_CALLER_CONTEXT_LINES = 200
 MAX_S2C_INSN_LINES = 150
+MAX_CLIENT_VA_INSN_LINES = 200
+DEFAULT_STAGE_BATCH_SIZE = 15
 
 _RET_INSN_RE = re.compile(r"^ret(?:\s|$)", re.IGNORECASE)
-_UNCOND_TERM_RE = re.compile(r"^(?:ret|jmp|ud2)(?:\s|$)", re.IGNORECASE)
-_PAD_INSN_RE = re.compile(
-    r"^(?:int3|nop|xchg\s+ax\s*,\s*ax|data16\s+nop|"
+_UNCOND_TERM_RE = re.compile(r"^(?:ret|retn|jmp|ud2)(?:\s|$)", re.IGNORECASE)
+_DIRECT_JMP_IMM_RE = re.compile(r"^jmp\s+0x([0-9a-fA-F]+)$", re.IGNORECASE)
+_DIRECT_JCC_IMM_RE = re.compile(r"^j(?!mp\b)[a-z]+\s+0x([0-9a-fA-F]+)$", re.IGNORECASE)
+_NOP_PAD_RE = re.compile(
+    r"^(?:nop(?:\s|$)|xchg\s+ax\s*,\s*ax|data16\s+nop|mov\s+edi\s*,\s*edi|"
     r"lea\s+(?:e[a-z]{2})\s*,\s*\[(?:e[a-z]{2})(?:\+eiz\*1)?\+0x0\])$",
     re.IGNORECASE,
 )
@@ -284,16 +290,21 @@ class LazyDisasm:
         self._cache: dict[str, tuple[str, list[tuple[int, str]], list[int]]] = {}
 
     def dll_name_for(self, module: str) -> str:
+        norm = module.strip()
+        if norm.lower().endswith(".dll"):
+            norm = norm[:-4]
         for k, v in self._dll_filenames.items():
-            if k.lower() == module.lower():
+            if k.lower() == norm.lower():
                 return v
-        return f"{module}.dll"
+        return f"{norm}.dll"
 
     def _ensure(self, module: str) -> tuple[str, list[tuple[int, str]], list[int]]:
-        key = module.lower()
+        key = module.strip().lower()
+        if key.endswith(".dll"):
+            key = key[:-4]
         if key in self._cache:
             return self._cache[key]
-        dll_name = self.dll_name_for(module)
+        dll_name = self.dll_name_for(key)
         if not self._d2_data_dir.is_dir():
             fail(f"missing --d2-data directory: {self._d2_data_dir}")
         try:
@@ -308,9 +319,32 @@ class LazyDisasm:
         except (OSError, RuntimeError) as exc:
             fail(f"disassembly failed for {dll_path}: {exc}")
         addrs = [a for a, _ in insns]
-        item = (dll_name, insns, addrs)
+        item = (dll_path.name, insns, addrs)
         self._cache[key] = item
         return item
+
+    def infer_func_starts(self, module: str) -> set[int]:
+        """Compute & cache heuristic function start VAs for unsized DLL slicing."""
+        if not hasattr(self, "_starts_cache"):
+            self._starts_cache: dict[str, set[int]] = {}
+        key = module.strip().lower()
+        if key.endswith(".dll"):
+            key = key[:-4]
+        if key in self._starts_cache:
+            return self._starts_cache[key]
+        dll_name, insns, _ = self._ensure(key)
+        pe: PeImage | None = None
+        seeds: set[int] = set()
+        try:
+            pe = PeImage(resolve_dll_path(self._d2_data_dir, dll_name))
+            for _, eva, _ in pe.read_exports():
+                if pe.in_code_section(eva):
+                    seeds.add(eva)
+        except (FileNotFoundError, OSError, ValueError):
+            pe = None
+        starts = set(find_function_boundaries(insns, pe=pe, seed_starts=seeds))
+        self._starts_cache[key] = starts
+        return starts
 
     def slice_fixed(
         self, module: str, va_int: int, size: int
@@ -336,6 +370,8 @@ class LazyDisasm:
         truncated = False
         n = len(insns)
         saw_term = False
+        term_jmp_target: int | None = None
+        max_fwd_jcc = 0
         i = idx
         while i < n:
             addr, text = insns[i]
@@ -344,15 +380,45 @@ class LazyDisasm:
                     break
                 if text.lower().startswith("int3"):
                     break
-                if saw_term and _PAD_INSN_RE.match(text):
-                    break
+                if saw_term and _NOP_PAD_RE.match(text):
+                    # Peek past NOP/LEA/mov-edi-edi alignment run; keep slicing if the
+                    # terminator jumped to/over the next instruction (MSVC loop header
+                    # `jmp <next>; lea reg,[reg+0x0]`) or an earlier forward jcc spans it.
+                    j = i + 1
+                    while j < n and _NOP_PAD_RE.match(insns[j][1]):
+                        j += 1
+                    next_non_pad = insns[j][0] if j < n else None
+                    is_internal_pad = next_non_pad is not None and (
+                        next_non_pad <= max_fwd_jcc
+                        or (
+                            term_jmp_target is not None
+                            and next_non_pad <= term_jmp_target <= next_non_pad + 0x100
+                        )
+                    )
+                    if not is_internal_pad:
+                        break
             if len(out) >= max_lines:
                 truncated = True
                 break
             out.append((addr, text))
             if len(out) == 1 and _RET_INSN_RE.match(text):
                 break
-            saw_term = bool(_UNCOND_TERM_RE.match(text))
+            if _NOP_PAD_RE.match(text):
+                # Preserve saw_term/term_jmp_target across continued internal pad run.
+                i += 1
+                continue
+            jm = _DIRECT_JMP_IMM_RE.match(text)
+            if jm is not None:
+                saw_term = True
+                term_jmp_target = int(jm.group(1), 16)
+            else:
+                jccm = _DIRECT_JCC_IMM_RE.match(text)
+                if jccm is not None:
+                    tgt = int(jccm.group(1), 16)
+                    if addr < tgt <= addr + 0x4000 and tgt > max_fwd_jcc:
+                        max_fwd_jcc = tgt
+                saw_term = bool(_UNCOND_TERM_RE.match(text))
+                term_jmp_target = None
             i += 1
         return (dll_name, out, truncated)
 
@@ -371,6 +437,122 @@ def format_insns_block(
 def load_pin_dll_filenames(pin_file: Path) -> dict[str, str]:
     data = load_json_required(pin_file, "PINNED_REF.json")
     return {str(k): str(v) for k, v in (data.get("dllFilenames") or {}).items()}
+
+
+def canon_module_name(raw_mod: str, dll_filenames: dict[str, str]) -> str:
+    """Resolve canonical module casing (e.g. 'd2sound' / 'D2sound.dll' -> 'D2Sound')."""
+    s = raw_mod.strip()
+    if s.lower().endswith(".dll"):
+        s = s[:-4]
+    sl = s.lower()
+    for k in dll_filenames:
+        if k.lower() == sl:
+            return k
+    return s
+
+
+def _slugify(text: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return s or "batch"
+
+
+class TsSymbolLocator:
+    """Lazily locates 1-based definition line numbers for TS symbols in kernFiles."""
+
+    def __init__(self, repo_root: Path) -> None:
+        self._repo_root = repo_root
+        self._file_lines: dict[str, list[str] | None] = {}
+
+    def find_line(self, rel_path: str | None, symbol: str | None) -> int | None:
+        if not rel_path or not symbol or rel_path == "—" or symbol == "—":
+            return None
+        lines = self._file_lines.get(rel_path)
+        if rel_path not in self._file_lines:
+            fp = self._repo_root / rel_path
+            if fp.is_file():
+                try:
+                    lines = fp.read_text(encoding="utf-8", errors="replace").splitlines()
+                except OSError:
+                    lines = None
+            else:
+                lines = None
+            self._file_lines[rel_path] = lines
+        if not lines:
+            return None
+        pat = re.compile(
+            rf"^\s*(?:export\s+)?(?:async\s+)?(?:function|const|let|var|class)\s+{re.escape(symbol)}\b"
+        )
+        for idx, line in enumerate(lines, 1):
+            if pat.search(line):
+                return idx
+        return None
+
+
+class LazyClientAnchors:
+    """Optional on-demand loader for phase2/client-anchors-113c.json."""
+
+    def __init__(self, path: Path | None, *, required: bool = False) -> None:
+        self._path = path
+        self._required = required
+        self._loaded = False
+        self._by_mod_va: dict[tuple[str, str], dict[str, Any]] = {}
+        self._starts_by_mod: dict[str, set[int]] = {}
+
+    def _ensure(self) -> None:
+        if self._loaded:
+            return
+        self._loaded = True
+        if self._path is None:
+            return
+        if not self._path.is_file():
+            if self._required:
+                fail(f"missing --client-anchors JSON: {self._path}")
+            return
+        data = load_json_required(self._path, "client-anchors JSON")
+        if not isinstance(data, dict):
+            return
+        raw_by = data.get("byTarget")
+        if isinstance(raw_by, dict):
+            for tk, rec in raw_by.items():
+                if not isinstance(rec, dict):
+                    continue
+                try:
+                    ml, vn = parse_va_spec(str(tk))
+                except ValueError:
+                    continue
+                if ml is not None:
+                    self._by_mod_va[(ml, vn)] = rec
+        raw_mods = data.get("modules")
+        if isinstance(raw_mods, dict):
+            for mod, mdoc in raw_mods.items():
+                if not isinstance(mdoc, dict):
+                    continue
+                st: set[int] = set()
+                for raw_va in mdoc.get("funcStarts") or []:
+                    try:
+                        st.add(parse_va_int(raw_va))
+                    except ValueError:
+                        pass
+                if st:
+                    self._starts_by_mod[mod.lower()] = st
+
+    def lookup(self, module: str, va_str: str) -> dict[str, Any] | None:
+        self._ensure()
+        ml = module.strip().lower()
+        if ml.endswith(".dll"):
+            ml = ml[:-4]
+        try:
+            vn = f"0x{parse_va_int(va_str):08X}"
+        except ValueError:
+            return None
+        return self._by_mod_va.get((ml, vn))
+
+    def func_starts(self, module: str) -> set[int] | None:
+        self._ensure()
+        ml = module.strip().lower()
+        if ml.endswith(".dll"):
+            ml = ml[:-4]
+        return self._starts_by_mod.get(ml)
 
 
 # ---------------------------------------------------------------------------
@@ -778,6 +960,579 @@ def export_pilot_server(
 
 
 # ---------------------------------------------------------------------------
+# Phase 2: Server Stage Workpack Exporter (--export-server-stage)
+# ---------------------------------------------------------------------------
+
+
+def _load_server_stage_entries(
+    manifest_path: Path, stage_filter: int | None
+) -> tuple[str, list[dict[str, Any]]]:
+    data = load_json_required(manifest_path, "stage manifest JSON")
+    raw_entries: list[Any]
+    stage_title = f"Stage {stage_filter}" if stage_filter is not None else "All Stages"
+    if isinstance(data, list):
+        raw_entries = data
+    elif isinstance(data, dict):
+        if isinstance(data.get("entries"), list):
+            raw_entries = data["entries"]
+        elif isinstance(data.get("targets"), list):
+            raw_entries = data["targets"]
+        else:
+            fail(f"stage manifest missing 'entries' or 'targets' list: {manifest_path}")
+        if stage_filter is not None and isinstance(data.get("stages"), dict):
+            smeta = data["stages"].get(f"stage{stage_filter}")
+            if isinstance(smeta, dict) and smeta.get("name"):
+                stage_title = f"Stage {stage_filter}: {smeta['name']}"
+    else:
+        fail(f"stage manifest must be JSON object or list: {manifest_path}")
+
+    selected: list[dict[str, Any]] = []
+    for idx, item in enumerate(raw_entries):
+        if isinstance(item, str):
+            if stage_filter is not None:
+                continue
+            selected.append({"target": item, "stage": 0, "subsystem": ""})
+            continue
+        if not isinstance(item, dict):
+            fail(f"stage manifest entry[{idx}] must be string or object")
+        st_val = item.get("stage")
+        if stage_filter is not None:
+            if st_val is None or int(st_val) != stage_filter:
+                continue
+        tgt = item.get("target")
+        if not tgt:
+            mod = item.get("module")
+            va = item.get("va")
+            if not va:
+                fail(f"stage manifest entry[{idx}] missing 'target'/'va'")
+            tgt = f"{mod}:{va}" if mod else str(va)
+        rec = dict(item)
+        rec["target"] = str(tgt)
+        selected.append(rec)
+
+    if not selected:
+        fail(
+            f"stage manifest {manifest_path} yielded 0 entries"
+            + (f" for --stage {stage_filter}" if stage_filter is not None else "")
+        )
+    return (stage_title, selected)
+
+
+def export_server_stage(
+    out_dir: Path,
+    manifest_path: Path,
+    stage_filter: int | None,
+    batch_size: int,
+    lookup: MatchLookup,
+    disasm: LazyDisasm,
+    ref_src: LazyRefSource,
+    ref_index: LazyRefIndex,
+    repo_root: Path,
+    include_callees: bool,
+) -> None:
+    """Export frozen Phase 2 Server Stage targets joined against --scope all match JSON."""
+    if batch_size < 1:
+        fail(f"--batch-size must be >= 1 (got {batch_size})")
+    stage_title, raw_items = _load_server_stage_entries(manifest_path, stage_filter)
+    ts_loc = TsSymbolLocator(repo_root)
+
+    resolved: list[tuple[dict[str, Any], dict[str, Any], int | None]] = []
+    missing: list[str] = []
+    seen_keys: set[tuple[str, str]] = set()
+    for mitem in raw_items:
+        entry = lookup.resolve(mitem["target"], strict=False)
+        if entry is None:
+            missing.append(mitem["target"])
+            continue
+        va_norm = f"0x{parse_va_int(entry['va']):08X}"
+        dk = (str(entry["module"]), va_norm)
+        if dk in seen_keys:
+            continue
+        seen_keys.add(dk)
+        kline = ts_loc.find_line(
+            entry.get("kernFile") or mitem.get("kernFile"),
+            entry.get("tsSymbol") or mitem.get("tsSymbol"),
+        )
+        resolved.append((mitem, entry, kline))
+
+    if missing:
+        head = ", ".join(missing[:10])
+        extra = f" (+{len(missing) - 10} more)" if len(missing) > 10 else ""
+        fail(
+            f"{len(missing)} frozen stage target(s) missing from --match "
+            f"(regenerate match-113c-114d.json with --scope all): {head}{extra}"
+        )
+
+    # Sort deterministically by (stage, subsystem, module, va).
+    resolved.sort(
+        key=lambda t: (
+            int(t[0].get("stage") or 0),
+            str(t[0].get("subsystem") or t[1].get("subsystem") or ""),
+            str(t[1]["module"]),
+            f"0x{parse_va_int(t[1]['va']):08X}",
+        )
+    )
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    batches_meta: list[dict[str, Any]] = []
+    entries_meta: list[dict[str, Any]] = []
+    by_conf: dict[str, int] = {}
+
+    # Chunk within (stage, subsystem) groups so every batch is subsystem-cohesive.
+    groups: list[tuple[str, list[tuple[dict[str, Any], dict[str, Any], int | None]]]] = []
+    for item in resolved:
+        sub = str(item[0].get("subsystem") or item[1].get("subsystem") or "general")
+        if not groups or groups[-1][0] != sub:
+            groups.append((sub, [item]))
+        else:
+            groups[-1][1].append(item)
+
+    batch_num = 0
+    for sub, grp in groups:
+        sub_slug = _slugify(sub)
+        for start in range(0, len(grp), batch_size):
+            batch_num += 1
+            chunk = grp[start : start + batch_size]
+            fname = f"batch-{batch_num:02d}-{sub_slug}.md"
+            total_bytes = sum(int(e.get("size") or 0) for _, e, _ in chunk)
+            parts = [
+                f"# {stage_title} — Batch {batch_num:02d}: `{sub}` ({len(chunk)} VAs, {total_bytes:,} B)",
+                "",
+                SECONDARY_REF_NOTICE,
+                "",
+            ]
+            batch_targets: list[str] = []
+            for mitem, entry, kline in chunk:
+                mod = str(entry["module"])
+                va_str = f"0x{parse_va_int(entry['va']):08X}"
+                tstr = f"{mod}:{va_str}"
+                batch_targets.append(tstr)
+                kfile = entry.get("kernFile") or mitem.get("kernFile") or ""
+                ts_sym = entry.get("tsSymbol") or mitem.get("tsSymbol") or ""
+                is_mp = bool(mitem.get("isMultiplayerBlindspot", False))
+                structural = bool(mitem.get("structural", entry.get("structural", False)))
+                conf = str(entry.get("confidence") or "unmatched")
+                by_conf[conf] = by_conf.get(conf, 0) + 1
+
+                # Overlay frozen subsystem/structural onto a shallow copy if match entry is bare
+                # (e.g. when a VA transitioned to T3-executed post-D1c).
+                dossier_entry = dict(entry)
+                if not dossier_entry.get("subsystem") and sub:
+                    dossier_entry["subsystem"] = sub
+                dossier_entry["structural"] = structural
+
+                kptr = f"`{kfile}:{kline}`" if kfile and kline else (f"`{kfile}`" if kfile else "—")
+                mp_badge = " | **MP-54 Blindspot**: `true`" if is_mp else ""
+                parts.append(
+                    f"<!-- target: {tstr} | batch: {fname} -->\n"
+                    f"**TS Pointer**: {kptr} (`{ts_sym or '—'}`){mp_badge}\n"
+                )
+                parts.append(
+                    render_va_dossier(
+                        dossier_entry,
+                        lookup,
+                        disasm,
+                        ref_src,
+                        ref_index,
+                        include_callees=include_callees,
+                        heading_level=2,
+                    )
+                )
+                parts.append("---")
+                parts.append("")
+                entries_meta.append(
+                    {
+                        "target": tstr,
+                        "stage": int(mitem.get("stage") or stage_filter or 0),
+                        "module": mod,
+                        "va": va_str,
+                        "size": int(entry.get("size") or 0),
+                        "subsystem": sub,
+                        "structural": structural,
+                        "isUnreachedNow": bool(entry.get("isUnreached", False)),
+                        "isMultiplayerBlindspot": is_mp,
+                        "kernFile": kfile or None,
+                        "kernLine": kline,
+                        "tsSymbol": ts_sym or None,
+                        "confidence": conf,
+                        "score": int(entry.get("score") or 0),
+                        "refQualifiedName": entry.get("refQualifiedName"),
+                        "refFile": entry.get("refFile"),
+                        "refLines": entry.get("refLines"),
+                        "flags": list(entry.get("flags") or []),
+                        "batchFile": fname,
+                    }
+                )
+            (out_dir / fname).write_text("\n".join(parts), encoding="utf-8")
+            batches_meta.append(
+                {
+                    "file": fname,
+                    "subsystem": sub,
+                    "count": len(chunk),
+                    "totalBytes": total_bytes,
+                    "targets": batch_targets,
+                }
+            )
+
+    # Write 00-index.md
+    total_bytes_all = sum(b["totalBytes"] for b in batches_meta)
+    eh_cnt = by_conf.get("exact", 0) + by_conf.get("high", 0)
+    mp_cnt = sum(1 for e in entries_meta if e["isMultiplayerBlindspot"])
+    idx_lines = [
+        f"# Server Phase 2 Workpack Index — {stage_title}",
+        "",
+        SECONDARY_REF_NOTICE,
+        "",
+        f"- **Targets**: {len(entries_meta)} ({total_bytes_all:,} B) across {len(batches_meta)} batch(es) (batchSize={batch_size})",
+        f"- **Confidence**: `{json.dumps(by_conf, sort_keys=True)}` (E+H: {eh_cnt}/{len(entries_meta)} = {(eh_cnt / len(entries_meta) * 100.0):.1f}%)",
+        f"- **MP-54 blindspots**: {mp_cnt}",
+        "",
+        "| # | Target | Size | Subsystem | Struct | MP54 | Conf (Score) | TS Pointer | Ref Match | Batch |",
+        "|---:|---|---:|---|---|---|---|---|---|---|",
+    ]
+    for i, em in enumerate(entries_meta, 1):
+        kptr = (
+            f"`{em['kernFile']}:{em['kernLine']}`"
+            if em["kernFile"] and em["kernLine"]
+            else (f"`{em['kernFile']}`" if em["kernFile"] else "—")
+        )
+        rq = f"`{em['refQualifiedName'].rsplit('::', 1)[-1]}`" if em["refQualifiedName"] else "—"
+        idx_lines.append(
+            f"| {i} | `{em['target']}` | {em['size']} | `{em['subsystem']}` | "
+            f"{'Y' if em['structural'] else 'N'} | {'MP' if em['isMultiplayerBlindspot'] else '—'} | "
+            f"`{em['confidence']}` ({em['score']}) | {kptr} | {rq} | [{em['batchFile']}]({em['batchFile']}) |"
+        )
+    idx_lines.append("")
+    (out_dir / "00-index.md").write_text("\n".join(idx_lines), encoding="utf-8")
+
+    # Write 00-index.json
+    index_doc = {
+        "schema": "d2w-server-stage-workpack-v1",
+        "stage": stage_filter,
+        "stageTitle": stage_title,
+        "totalTargets": len(entries_meta),
+        "totalBytes": total_bytes_all,
+        "batchSize": batch_size,
+        "byConfidence": dict(sorted(by_conf.items())),
+        "mp54Count": mp_cnt,
+        "batches": batches_meta,
+        "entries": entries_meta,
+    }
+    (out_dir / "00-index.json").write_text(
+        json.dumps(index_doc, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Phase 2: Client VA Dossier & Stage Exporter (--client-va, --export-client-stage)
+# ---------------------------------------------------------------------------
+
+
+def render_client_va_dossier(
+    module: str,
+    va_str: str,
+    disasm: LazyDisasm,
+    ref_src: LazyRefSource,
+    ref_index: LazyRefIndex,
+    anchors: LazyClientAnchors,
+    *,
+    meta: dict[str, Any] | None = None,
+    ref_symbol: str | None = None,
+    max_insns: int = MAX_CLIENT_VA_INSN_LINES,
+    heading_level: int = 2,
+) -> str:
+    h = "#" * heading_level
+    sub_h = "#" * (heading_level + 1)
+    va_int = parse_va_int(va_str)
+    va_norm = f"0x{va_int:08X}"
+    tkey = f"{module}:{va_norm}"
+    anc = anchors.lookup(module, va_norm) or {}
+    meta = meta or {}
+
+    exp_ord = anc.get("exportOrdinal")
+    exp_name = anc.get("exportName")
+    exp_str = (
+        f"`#{exp_ord}`" + (f" (`{exp_name}`)" if exp_name else " (ordinal-only)")
+        if exp_ord is not None
+        else "—"
+    )
+    slots = anc.get("dispatchSlots") or []
+    slots_str = (
+        ", ".join(f"`{s['table']}[{s['index']}]`" for s in slots) if slots else "—"
+    )
+    kb_docs = list(anc.get("kbDocs") or [])
+    for kd in meta.get("kbDocs") or []:
+        if kd not in kb_docs:
+            kb_docs.append(str(kd))
+    ts_files = [str(f) for f in (meta.get("tsFiles") or [])]
+    group_id = meta.get("groupId") or "—"
+    source_tag = meta.get("source") or (
+        ", ".join(anc.get("sources") or []) if anc.get("sources") else "manual"
+    )
+
+    rq = ref_symbol or meta.get("refQualifiedName") or anc.get("refQualifiedName")
+    rkey = meta.get("refKey") or anc.get("matchKey")
+    rsig = anc.get("matchSignal") or ("explicit" if (ref_symbol or meta.get("refQualifiedName")) else "—")
+    rf = meta.get("refFile") or anc.get("refFile")
+    rl = valid_ref_lines(meta.get("refLines")) or valid_ref_lines(anc.get("refLines"))
+    if rq and (not rf or rl is None):
+        rf2, rl2 = ref_index.lookup_symbol(str(rq), module=module)
+        rf = rf or rf2
+        rl = rl or rl2
+    elif rkey and (not rf or rl is None):
+        rf2, rl2 = ref_index.lookup_key(str(rkey))
+        rf = rf or rf2
+        rl = rl or rl2
+
+    fixed_size = meta.get("size")
+    if isinstance(fixed_size, int) and fixed_size > 0:
+        dll_name, insns = disasm.slice_fixed(module, va_int, fixed_size)
+        trunc = False
+    else:
+        known_starts = anchors.func_starts(module)
+        if known_starts is None:
+            known_starts = disasm.infer_func_starts(module)
+        dll_name, insns, trunc = disasm.slice_handler(
+            module, va_int, known_starts=known_starts, max_lines=max_insns
+        )
+
+    title_suffix = f" — `{exp_name}`" if exp_name else (f" — `#{exp_ord}`" if exp_ord is not None else "")
+    out = [
+        f"{h} {tkey}{title_suffix}",
+        "",
+        "| Field | Value |",
+        "|---|---|",
+        f"| **Module / DLL / VA** | `{module}` / `{dll_name}` / `{va_norm}` |",
+        f"| **Group / Source** | `{group_id}` / `{source_tag}` |",
+        f"| **PE Export** | {exp_str} |",
+        f"| **Dispatch Slots** | {slots_str} |",
+        f"| **tsFiles ({len(ts_files)})** | "
+        + (", ".join(f"`{p}`" for p in ts_files) if ts_files else "—")
+        + " |",
+        f"| **kbDocs ({len(kb_docs)})** | "
+        + (", ".join(f"`{p}`" for p in kb_docs) if kb_docs else "—")
+        + " |",
+        f"| **Ref Match (1.14d)** | "
+        + (f"`{rq}` ({f'`{rkey}`, ' if rkey else ''}signal: `{rsig}`)" if rq else "—")
+        + " |",
+        f"| **Ref Location** | {fmt_lines_tag(rf, rl)} |",
+        "",
+        f"{sub_h} 1.13c Disassembly (`{dll_name}` @ `{va_norm}`, {len(insns)} insns)",
+        "",
+        format_insns_block(insns, truncated=trunc, max_lines=max_insns),
+        "",
+    ]
+
+    if rq and rf and rl is not None:
+        out.extend(
+            [
+                f"{sub_h} Reference C++ — `{rq}` (`{rf}:{rl[0]}-{rl[1]}`)",
+                "",
+                SECONDARY_REF_NOTICE,
+                "",
+                ref_src.read_slice(rf, rl[0], rl[1]),
+                "",
+            ]
+        )
+    elif rq:
+        out.extend(
+            [
+                f"{sub_h} Reference C++ — `{rq}`",
+                "",
+                SECONDARY_REF_NOTICE,
+                "",
+                f"_(source line bounds unavailable; file: `{rf or 'unknown'}`)_",
+                "",
+            ]
+        )
+
+    return "\n".join(out).rstrip() + "\n"
+
+
+def _load_client_targets_file(
+    targets_path: Path, dll_filenames: dict[str, str]
+) -> tuple[str, list[dict[str, Any]]]:
+    data = load_json_required(targets_path, "client targets JSON")
+    title = targets_path.stem
+    if isinstance(data, list):
+        raw_list = data
+    elif isinstance(data, dict):
+        if isinstance(data.get("name"), str) and data["name"].strip():
+            title = data["name"].strip()
+        elif isinstance(data.get("stageName"), str) and data["stageName"].strip():
+            title = data["stageName"].strip()
+        if isinstance(data.get("targets"), list):
+            raw_list = data["targets"]
+        elif isinstance(data.get("entries"), list):
+            raw_list = data["entries"]
+        else:
+            fail(f"client targets JSON missing 'targets' or 'entries' list: {targets_path}")
+    else:
+        fail(f"client targets JSON must be list or object: {targets_path}")
+
+    items: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for idx, entry in enumerate(raw_list):
+        if isinstance(entry, str):
+            raw_t = entry
+            rec: dict[str, Any] = {}
+        elif isinstance(entry, dict):
+            raw_t = str(entry.get("target") or "")
+            if not raw_t and entry.get("module") and entry.get("va"):
+                raw_t = f"{entry['module']}:{entry['va']}"
+            rec = dict(entry)
+        else:
+            fail(f"client targets entry[{idx}] must be string or object")
+        try:
+            mod_l, va_norm = parse_va_spec(raw_t)
+        except ValueError as exc:
+            fail(f"client targets entry[{idx}]: {exc}")
+        if mod_l is None:
+            fail(f"client targets entry[{idx}] requires DLL:0xVA module prefix: {raw_t!r}")
+        canon_mod = canon_module_name(mod_l, dll_filenames)
+        dk = (canon_mod, va_norm)
+        if dk in seen:
+            continue
+        seen.add(dk)
+        rec["module"] = canon_mod
+        rec["va"] = va_norm
+        rec["target"] = f"{canon_mod}:{va_norm}"
+        items.append(rec)
+
+    if not items:
+        fail(f"client targets JSON yielded 0 entries: {targets_path}")
+    return (title, items)
+
+
+def export_client_stage(
+    out_dir: Path,
+    targets_path: Path,
+    batch_size: int,
+    max_insns: int,
+    dll_filenames: dict[str, str],
+    disasm: LazyDisasm,
+    ref_src: LazyRefSource,
+    ref_index: LazyRefIndex,
+    anchors: LazyClientAnchors,
+) -> None:
+    """Export frozen Phase 2 Client Stage targets into batched Markdown workpacks."""
+    if batch_size < 1:
+        fail(f"--batch-size must be >= 1 (got {batch_size})")
+    title, items = _load_client_targets_file(targets_path, dll_filenames)
+    items.sort(key=lambda r: (str(r.get("groupId") or ""), r["module"], r["va"]))
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    groups: list[tuple[str, list[dict[str, Any]]]] = []
+    for it in items:
+        gid = str(it.get("groupId") or it["module"])
+        if not groups or groups[-1][0] != gid:
+            groups.append((gid, [it]))
+        else:
+            groups[-1][1].append(it)
+
+    batches_meta: list[dict[str, Any]] = []
+    entries_meta: list[dict[str, Any]] = []
+    batch_num = 0
+    for gid, grp in groups:
+        gslug = _slugify(gid)
+        for start in range(0, len(grp), batch_size):
+            batch_num += 1
+            chunk = grp[start : start + batch_size]
+            fname = f"batch-{batch_num:02d}-{gslug}.md"
+            parts = [
+                f"# Client Phase 2 Workpack — {title} — Batch {batch_num:02d}: `{gid}` ({len(chunk)} targets)",
+                "",
+                SECONDARY_REF_NOTICE,
+                "",
+            ]
+            for it in chunk:
+                parts.append(
+                    render_client_va_dossier(
+                        it["module"],
+                        it["va"],
+                        disasm,
+                        ref_src,
+                        ref_index,
+                        anchors,
+                        meta=it,
+                        max_insns=max_insns,
+                        heading_level=2,
+                    )
+                )
+                parts.append("---")
+                parts.append("")
+                anc = anchors.lookup(it["module"], it["va"]) or {}
+                entries_meta.append(
+                    {
+                        "target": it["target"],
+                        "module": it["module"],
+                        "dll": disasm.dll_name_for(it["module"]),
+                        "va": it["va"],
+                        "groupId": it.get("groupId"),
+                        "source": it.get("source"),
+                        "tsFiles": list(it.get("tsFiles") or []),
+                        "refQualifiedName": it.get("refQualifiedName")
+                        or anc.get("refQualifiedName"),
+                        "exportOrdinal": anc.get("exportOrdinal"),
+                        "exportName": anc.get("exportName"),
+                        "kbDocsCount": len(anc.get("kbDocs") or []),
+                        "batchFile": fname,
+                    }
+                )
+            (out_dir / fname).write_text("\n".join(parts), encoding="utf-8")
+            batches_meta.append(
+                {
+                    "file": fname,
+                    "groupId": gid,
+                    "count": len(chunk),
+                    "targets": [it["target"] for it in chunk],
+                }
+            )
+
+    matched_cnt = sum(1 for e in entries_meta if e["refQualifiedName"])
+    idx_lines = [
+        f"# Client Phase 2 Workpack Index — {title}",
+        "",
+        SECONDARY_REF_NOTICE,
+        "",
+        f"- **Targets**: {len(entries_meta)} across {len(batches_meta)} batch(es) (batchSize={batch_size})",
+        f"- **With Ref Match**: {matched_cnt}/{len(entries_meta)}",
+        "",
+        "| # | Target | DLL | Group | Export | Ref Match | tsFiles | kbDocs | Batch |",
+        "|---:|---|---|---|---|---|---:|---:|---|",
+    ]
+    for i, em in enumerate(entries_meta, 1):
+        exp = (
+            f"`#{em['exportOrdinal']}`" + (f" `{em['exportName']}`" if em["exportName"] else "")
+            if em["exportOrdinal"] is not None
+            else "—"
+        )
+        rq = f"`{em['refQualifiedName'].rsplit('::', 1)[-1]}`" if em["refQualifiedName"] else "—"
+        idx_lines.append(
+            f"| {i} | `{em['target']}` | `{em['dll']}` | `{em['groupId'] or '—'}` | "
+            f"{exp} | {rq} | {len(em['tsFiles'])} | {em['kbDocsCount']} | "
+            f"[{em['batchFile']}]({em['batchFile']}) |"
+        )
+    idx_lines.append("")
+    (out_dir / "00-index.md").write_text("\n".join(idx_lines), encoding="utf-8")
+
+    index_doc = {
+        "schema": "d2w-client-stage-workpack-v1",
+        "title": title,
+        "totalTargets": len(entries_meta),
+        "matchedTargets": matched_cnt,
+        "batchSize": batch_size,
+        "batches": batches_meta,
+        "entries": entries_meta,
+    }
+    (out_dir / "00-index.json").write_text(
+        json.dumps(index_doc, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+
+
+# ---------------------------------------------------------------------------
 # Client (--s2c, --export-pilot-client)
 # ---------------------------------------------------------------------------
 
@@ -1126,6 +1881,68 @@ def build_arg_parser() -> argparse.ArgumentParser:
         metavar="DIR",
         help="Write batched client S2C Markdown workpacks under DIR (guarded under .cache/)",
     )
+    mode.add_argument(
+        "--export-server-stage",
+        type=Path,
+        metavar="DIR",
+        help="Write batched Phase 2 server stage Markdown workpacks + 00-index.json from --stage-manifest (guarded under .cache/)",
+    )
+    mode.add_argument(
+        "--client-va",
+        type=str,
+        metavar="DLL:0xVA",
+        help="Print Markdown dossier for a client/secondary DLL VA (e.g. D2Client:0x6FADA750, D2Sound:0x6F9B1000, D2Win:0x...)",
+    )
+    mode.add_argument(
+        "--export-client-stage",
+        type=Path,
+        metavar="DIR",
+        help="Write batched Phase 2 client stage Markdown workpacks + 00-index.json from --targets-file (guarded under .cache/)",
+    )
+
+    p.add_argument(
+        "--stage-manifest",
+        type=Path,
+        default=None,
+        help="With --export-server-stage: frozen d2-server-618-manifest.json path",
+    )
+    p.add_argument(
+        "--stage",
+        type=int,
+        choices=(1, 2, 3, 4),
+        default=None,
+        help="With --export-server-stage: optional stage filter (1|2|3|4)",
+    )
+    p.add_argument(
+        "--batch-size",
+        type=int,
+        default=DEFAULT_STAGE_BATCH_SIZE,
+        help=f"With --export-{{server,client}}-stage: targets per Markdown batch file (default: {DEFAULT_STAGE_BATCH_SIZE})",
+    )
+    p.add_argument(
+        "--targets-file",
+        type=Path,
+        default=None,
+        help="With --export-client-stage: frozen expected-targets JSON file",
+    )
+    p.add_argument(
+        "--client-anchors",
+        type=Path,
+        default=None,
+        help="With --client-va / --export-client-stage: optional phase2/client-anchors-113c.json",
+    )
+    p.add_argument(
+        "--ref-symbol",
+        type=str,
+        default=None,
+        help="With --client-va: optional ref qualifiedName/key to pair alongside 1.13c disassembly",
+    )
+    p.add_argument(
+        "--max-insns",
+        type=int,
+        default=MAX_CLIENT_VA_INSN_LINES,
+        help=f"With --client-va / --export-client-stage: max instructions per unsized handler slice (default: {MAX_CLIENT_VA_INSN_LINES})",
+    )
 
     p.add_argument(
         "--include-callees",
@@ -1149,20 +1966,28 @@ def main(argv: list[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
 
     # Enforce .cache/ write guard FIRST before loading inputs or creating dirs
-    if args.export_pilot_server is not None:
-        check_cache_write_guard(
-            args.export_pilot_server, args.repo_root, args.allow_outside_cache
-        )
-    if args.export_pilot_client is not None:
-        check_cache_write_guard(
-            args.export_pilot_client, args.repo_root, args.allow_outside_cache
-        )
+    for export_dir in (
+        args.export_pilot_server,
+        args.export_pilot_client,
+        args.export_server_stage,
+        args.export_client_stage,
+    ):
+        if export_dir is not None:
+            check_cache_write_guard(
+                export_dir, args.repo_root, args.allow_outside_cache
+            )
 
     dll_filenames = load_pin_dll_filenames(args.pin_file)
     ref_src = LazyRefSource(args.ref_dir)
     ref_index = LazyRefIndex(args.index)
 
-    if args.va is not None or args.export_pilot_server is not None:
+    if (
+        args.va is not None
+        or args.export_pilot_server is not None
+        or args.export_server_stage is not None
+    ):
+        if args.export_server_stage is not None and args.stage_manifest is None:
+            fail("--export-server-stage requires --stage-manifest <json>")
         match_data = load_json_required(args.match, "match JSON")
         entries = match_data.get("entries")
         if not isinstance(entries, list):
@@ -1187,8 +2012,7 @@ def main(argv: list[str] | None = None) -> int:
                 include_callees=args.include_callees,
             )
             sys.stdout.write(md)
-        else:
-            assert args.export_pilot_server is not None
+        elif args.export_pilot_server is not None:
             export_pilot_server(
                 args.export_pilot_server,
                 lookup,
@@ -1196,6 +2020,75 @@ def main(argv: list[str] | None = None) -> int:
                 ref_src,
                 ref_index,
                 include_callees=args.include_callees,
+            )
+        else:
+            assert args.export_server_stage is not None
+            assert args.stage_manifest is not None
+            export_server_stage(
+                args.export_server_stage,
+                args.stage_manifest,
+                args.stage,
+                args.batch_size,
+                lookup,
+                disasm,
+                ref_src,
+                ref_index,
+                args.repo_root,
+                include_callees=args.include_callees,
+            )
+        return 0
+
+    if args.client_va is not None or args.export_client_stage is not None:
+        if args.export_client_stage is not None and args.targets_file is None:
+            fail("--export-client-stage requires --targets-file <json>")
+        default_anchors = (
+            args.repo_root / ".cache" / "ref-audit" / "phase2" / "client-anchors-113c.json"
+        )
+        anchors = LazyClientAnchors(
+            args.client_anchors if args.client_anchors is not None else default_anchors,
+            required=args.client_anchors is not None,
+        )
+        disasm = LazyDisasm(
+            d2_data_dir=args.d2_data,
+            dll_filenames=dll_filenames,
+            artifact_path=args.index,
+            repo_root=args.repo_root,
+            no_disasm_cache=args.no_disasm_cache,
+        )
+        if args.client_va is not None:
+            try:
+                mod_l, va_norm = parse_va_spec(args.client_va)
+            except ValueError as exc:
+                fail(str(exc))
+            if mod_l is None:
+                fail(
+                    f"--client-va requires explicit DLL:0xVA module prefix (got {args.client_va!r})"
+                )
+            canon_mod = canon_module_name(mod_l, dll_filenames)
+            md = render_client_va_dossier(
+                canon_mod,
+                va_norm,
+                disasm,
+                ref_src,
+                ref_index,
+                anchors,
+                ref_symbol=args.ref_symbol,
+                max_insns=max(1, int(args.max_insns)),
+            )
+            sys.stdout.write(md)
+        else:
+            assert args.export_client_stage is not None
+            assert args.targets_file is not None
+            export_client_stage(
+                args.export_client_stage,
+                args.targets_file,
+                args.batch_size,
+                max(1, int(args.max_insns)),
+                dll_filenames,
+                disasm,
+                ref_src,
+                ref_index,
+                anchors,
             )
         return 0
 

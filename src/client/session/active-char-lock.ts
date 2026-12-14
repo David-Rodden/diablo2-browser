@@ -15,6 +15,7 @@
  *    localized prompt indicating that the character is already logged in.
  */
 
+import { resolveD2gs0xB4ErrorInfo113c } from '../../netproto/index.ts'
 import { getGameLang } from '../i18n/lang.ts'
 
 export interface ActiveCharLeaseStorage {
@@ -568,12 +569,20 @@ export function formatLobbyGameEnterError(
     lower.includes('已在其他页面登录') ||
     lower.includes('already logged in') ||
     lower.includes('already in a game') ||
-    lower.includes('reason=0x6') ||
-    lower.includes('reason=0x06') ||
+    /\breason=0x0*6\b/i.test(lower) ||
     lower.includes('state=logonsent') ||
     lower.includes('charlocked')
   ) {
     return formatDuplicateCharacterLoginMessage(charName, lang)
+  }
+  // S2C 0xB4 CantEnter / TimeoutReason (D2Client.dll 0x6fb5cbf0 -> 0x6fba4790): map non-0x06 reasons to authentic 1.13c text.
+  const b4Match = /\breason=0x([0-9a-f]+)\b/i.exec(stripped)
+  if (b4Match && b4Match[1]) {
+    const parsedReason = Number.parseInt(b4Match[1], 16)
+    if (Number.isFinite(parsedReason)) {
+      const info = resolveD2gs0xB4ErrorInfo113c(parsedReason, { expansion: true })
+      return isEn ? info.messageEn : info.messageZh
+    }
   }
   if (/difficulty\s+"?nightmare"?\s+is not unlocked/i.test(stripped)) {
     return formatMcpJoinGameStatusError(0x73, lang)

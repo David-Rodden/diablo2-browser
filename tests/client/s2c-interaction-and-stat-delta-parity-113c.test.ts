@@ -216,7 +216,9 @@ describe('1.13c S2C parity: InteractionStop (0x62) & SetNPCTalk (0x91)', () => {
       })
       world.noteOutgoingCommand({ type: 'NpcInit', target: { unitType: 1, id: 50 } })
       world.apply({ type: 'Trade', action: 0x10 }) // stash open
-      world.apply({ type: 'Trade', action: 0x06, partnerId: 77 }) // active trade
+      world.apply({ type: 'Trade', source: 0x78, action: 0x78, partnerId: 77, partnerName: 'Peer' })
+      world.apply({ type: 'Trade', source: 0x77, action: 0x00 }) // open trade wait panel (state 1)
+      world.apply({ type: 'Trade', source: 0x77, action: 0x06 }) // active trade (state 3)
       world.apply({ type: 'OpenUi', uiId: 0, unitId: 200 }) // orifice
       ;(world as any)._waypointOpen = true
       ;(world as any)._waypointUnitId = 300

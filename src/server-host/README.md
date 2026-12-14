@@ -1,6 +1,6 @@
 # `src/server-host/`
 
-Pure 1.13c kernel host and transport boundary (8 TypeScript files). This module adapts the
+Pure 1.13c kernel host and transport boundary (9 TypeScript files). This module adapts the
 hermetically sealed deterministic 1.13c simulation kernel (`src/server/**`) to the protocol-neutral
 `src/netproto/index.ts` contracts (`GameServerAdapter`, `LobbyProvider`, `LocalServerSessionHandle`)
 with zero dependencies on retired legacy server subpaths.
@@ -11,6 +11,7 @@ with zero dependencies on retired legacy server subpaths.
 | --- | --- | --- |
 | `d2gs-kernel-bridge-113c.ts` | Authoritative D2GS C2S/S2C ByteStream bridge around `src/server/` | `server`, `netproto` only (0 legacy) |
 | `local-kernel-d2gs-adapter-113c.ts` | In-memory `GameServerAdapter` over `D2gsKernelBridge113c` + `D2gsAdapter` | `server`, `netproto`, `./d2gs-kernel-bridge-113c.ts` (0 legacy) |
+| `realm-join-113c.ts` | Closed-realm (`bGameType = 0`) join rules used by the bridge's `realmHost` mode: host callback types, character status validation (`0x6FD0BAF0`), join error wire-code table (`0x6FD19F68`) | none |
 | `play-recorder-113c.ts` | Passive frame-by-frame Single-Player session recorder (`.d2cap` / Oracle) | `server`, `netproto` |
 | `play-recording-replay-113c.ts` | Deterministic replay driver over `LocalKernelD2gsAdapter113c` | `netproto`, `./local-kernel-d2gs-adapter-113c.ts`, `./play-recorder-113c.ts` |
 | `pandemonium-world-event-113c.ts` | Barrel re-export of opt-in Pandemonium & World Event ruleset from `src/server/` | `server` |

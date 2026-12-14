@@ -211,6 +211,12 @@ import {
   type UberPrimeEvilClassId113c,
   type WorldEventInitOptions113c,
 } from '../server/game/pandemonium-world-event-113c.ts'
+import {
+  translateJoinErrorToWire_6FD0DD59_113c,
+  validateCharacterStatusForGame_6FD0BAF0_113c,
+  type D2gsRealmCharacterDelivery113c,
+  type D2gsRealmHost113c,
+} from './realm-join-113c.ts'
 import { NET_SendPacket07_RoomTileCoords_6FCABF50_113c } from '../server/game/k2-w2b3-113c.ts'
 import { ARENA_AllocPlayerArenaUnit_6FCD24D0_113c } from '../server/game/k2-w2b5-113c.ts'
 import { OBJRGN_AllocObjectControl_6FC2B9A0_113c } from '../server/game/k2-w3b1-113c.ts'
@@ -718,6 +724,14 @@ export interface D2gsKernelBridgeOptions113c {
    * Multi-client Open TCP/IP parity sessions use `2` (`C2S 0x67`/`0x68` -> `0x6C` -> `0x6B`).
    */
   readonly gameType?: 0 | 1 | 2 | 3 | undefined
+  /**
+   * Closed-realm host (`bGameType = 0` with a callback table registered at `[0x6FD31C3C]`).
+   * Clients attached with `deferJoinTick` then log on the realm way: `C2S 0x68` is answered through
+   * `findPlayerToken`, the character save is supplied by the host (`deliverRealmCharacter`, the
+   * counterpart of `D2Game.#10035`) instead of `C2S 0x6C`, and `C2S 0x6B` validates the character
+   * status against the game (`0x6FD0BAF0`). Implies `gameType: 0`.
+   */
+  readonly realmHost?: D2gsRealmHost113c | undefined
   /** Expansion flag (`pGame + 0x70`, default `true`). */
   readonly expansion?: boolean
   /** Hardcore arena flag (`0x0800` on `pArena + 0x08`, default `false`). */
@@ -1023,6 +1037,14 @@ interface InternalClientEntry113c {
   /** Set by `markClientLogonComplete`: Queue 0 packets are from then on dispatched per tick. */
   logonComplete: boolean
   closed: boolean
+  /** Realm: `FindPlayerToken` accepted this client's `C2S 0x68` (`pClient + 0x1D` / `+0x60` set). */
+  realmTokenAccepted: boolean
+  realmAccountName: string
+  realmPlayerData: number
+  /** Realm: `GetDatabaseCharacter` raised, the host has not delivered the save yet. */
+  realmAwaitingCharacter: boolean
+  realmEnterNotified: boolean
+  realmLeaveNotified: boolean
 }
 
 const INITIAL_SYNC_STAT_IDS_113C: readonly number[] = [
@@ -1155,6 +1177,7 @@ export class D2gsKernelBridge113c {
   private readonly resolveAreaBootstrap: LocalAreaBootstrapResolver | undefined
   private readonly onAreaChange: ((areaId: number, act: 0 | 1 | 2 | 3 | 4) => void) | undefined
   private readonly onPlayersXChange: ((playersX: number) => void) | undefined
+  private readonly realmHost: D2gsRealmHost113c | undefined
   private readonly initialLeftSkill: number
   private readonly initialRightSkill: number
   private readonly initialWeaponSet: 0 | 1
@@ -1242,6 +1265,10 @@ export class D2gsKernelBridge113c {
     this.resolveAreaBootstrap = options.resolveAreaBootstrap
     this.onAreaChange = options.onAreaChange
     this.onPlayersXChange = options.onPlayersXChange
+    this.realmHost = options.realmHost
+    if (options.realmHost !== undefined && options.gameType !== undefined && options.gameType !== 0) {
+      throw new RangeError('1.13c bridge options: realmHost requires gameType 0 (closed realm)')
+    }
     this.initialLeftSkill =
       options.initialLeftSkill !== undefined
         ? requireValidSkillId113c(options.initialLeftSkill, 'initialLeftSkill')
@@ -1368,7 +1395,8 @@ export class D2gsKernelBridge113c {
     this.difficultyValue = requireValidDifficulty113c(
       options.difficulty !== undefined ? options.difficulty : 0,
     )
-    this.gameTypeValue = options.gameType !== undefined ? options.gameType : 3
+    this.gameTypeValue =
+      options.gameType !== undefined ? options.gameType : options.realmHost !== undefined ? 0 : 3
     this.initSeedValue = options.initSeed !== undefined ? options.initSeed >>> 0 : 0x12345678
     const resolvedAreaId = options.areaId !== undefined ? options.areaId : 1
     const areaActIdx = areaIdToActIdx113c(resolvedAreaId)
@@ -1473,6 +1501,10 @@ export class D2gsKernelBridge113c {
     registerBeforeClientFreeSaveHook113c(this.m, this.pGame, (_pGame, _pClient, dwClientId) => {
       this.notifyBeforeClientFree(dwClientId)
     })
+
+    if (this.realmHost !== undefined) {
+      this.installRealmCallbackTable()
+    }
 
     const gameInitSeed = this.m.u32((this.pGame + 0x7c) >>> 0) >>> 0
     this.battleNetEvents = new BattleNetEventsController113c({
@@ -3349,7 +3381,8 @@ export class D2gsKernelBridge113c {
     const next = Math.max(1, Math.min(8, playersX | 0))
     if (this.pGame !== 0) {
       const gameType = this.m.u8((this.pGame + 0x6a) >>> 0)
-      if (gameType < 1 || gameType > 3) {
+      // A closed-realm game keeps `bGameType = 0` (`D2Game.#10044` never writes `pGame + 0x6A`).
+      if ((gameType < 1 || gameType > 3) && this.realmHost === undefined) {
         this.m.setU8((this.pGame + 0x6a) >>> 0, 3)
       }
       this.m.setU32((this.pGame + 0x1d20) >>> 0, next >>> 0)
@@ -4194,6 +4227,187 @@ export class D2gsKernelBridge113c {
   }
 
   /**
+   * Realm host answer to `getDatabaseCharacter` - the counterpart of `D2Game.#10035` (`0x6FC4D3B0`).
+   * Fills the client's save buffer through `CLIENTS_AppendSaveDataChunk` (`0x6FC6A190`, the same
+   * buffer a `C2S 0x6C` upload fills), checks the echoed player data against `pClient + 0x60`,
+   * stores the player info at `pClient + 0x190` and sends `S2C 0x02`.
+   *
+   * Returns the save size when the client was accepted, `0` when it was dropped or is unknown.
+   * A save that cannot be parsed is still acknowledged with `S2C 0x02`; it is rejected when the
+   * client sends `C2S 0x6B`, where the engine loads it.
+   */
+  deliverRealmCharacter(clientId: number, delivery: D2gsRealmCharacterDelivery113c): number {
+    const entry = this.clients.get(clientId >>> 0)
+    if (
+      this.realmHost === undefined ||
+      entry === undefined ||
+      entry.closed ||
+      entry.pClient === 0 ||
+      !entry.realmAwaitingCharacter
+    ) {
+      return 0
+    }
+    entry.realmAwaitingCharacter = false
+    const save = delivery.save
+    if (save === null || save.byteLength === 0) {
+      // `0x6FC4D3F6` (rejected by the host) / `0x6FC4D413` (zero total size): drop the client.
+      this.dropRealmClient(entry)
+      return 0
+    }
+    if (save.byteLength > 0xffff) {
+      throw new RangeError(`deliverRealmCharacter: save of ${save.byteLength} bytes exceeds 16 bits`)
+    }
+    const m = this.m
+    const totalSize = save.byteLength
+    entry.loadedSave = null
+    entry.saveRejectError = 0
+    if (totalSize < 0x2fd) {
+      // Too short for the fixed `.d2s` header the checksum routine reads (`0x6FC73170`).
+      entry.saveRejectError = 0x09
+    } else {
+      const maxChunk = 0x400
+      let completed = 0
+      for (let off = 0; off < totalSize; off += maxChunk) {
+        const chunkLen = Math.min(maxChunk, totalSize - off)
+        for (let i = 0; i < chunkLen; i++) {
+          m.setU8((this.pRecvScratch + i) >>> 0, save[off + i]!)
+        }
+        completed =
+          CLIENTS_AppendSaveDataChunk_6FC6A190_113c(
+            m,
+            entry.clientId,
+            this.pRecvScratch,
+            chunkLen,
+            totalSize,
+            1,
+          ) | 0
+      }
+      if (completed === 0) {
+        entry.saveRejectError = 0x0e
+      } else {
+        const parseRes = this.parseAssembledClientSave113c(save)
+        if (!parseRes.ok) {
+          entry.saveRejectError = parseRes.errorCode
+        } else {
+          entry.loadedSave = parseRes.save
+          const seededFlags16 =
+            (((parseRes.save.statusFlags & 0xfe) & 0xff) |
+              ((parseRes.save.progression & 0x1f) << 8)) &
+            0xffff
+          m.setU16((entry.pClient + 0x0a) >>> 0, seededFlags16)
+          m.setU8((entry.pClient + 0x1ac) >>> 0, parseRes.save.actIdx & 0xff)
+        }
+      }
+    }
+    if ((delivery.playerData >>> 0) !== entry.realmPlayerData) {
+      // `0x6FC4D44B`: the host did not echo the FindPlayerToken value (hack list, line `0x451`).
+      this.dropRealmClient(entry)
+      return 0
+    }
+    m.setU32((entry.pClient + 0x190) >>> 0, delivery.playerInfo.lo >>> 0)
+    m.setU32((entry.pClient + 0x194) >>> 0, delivery.playerInfo.hi >>> 0)
+    this.queueBytesToClientBuffer(m, entry.pClient, new Uint8Array([0x02]))
+    m.setU32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0, 2)
+    this.flushAllClientQueuesToSink()
+    this.drainSinkToConsumers()
+    return totalSize
+  }
+
+  /** `D2Game:0x6FC4D2F0`: remove the client from the game (LeaveGame fires) and disconnect it. */
+  private dropRealmClient(entry: InternalClientEntry113c): void {
+    if (
+      this.m.u32((entry.pClient + 0x17c) >>> 0) !== 0 ||
+      this.m.u32((entry.pClient + 0x180) >>> 0) !== 0
+    ) {
+      CLIENTS_FreeSaveDataBuffer_6FC69630_113c(this.m, entry.pClient)
+      this.m.setU32(
+        (entry.pClient + 0x3d4) >>> 0,
+        (this.m.u32((entry.pClient + 0x3d4) >>> 0) & ~0x08) >>> 0,
+      )
+    }
+    entry.saveUploadTotalSize = 0
+    entry.loadedSave = null
+    this.flushClientQueueToSink(entry)
+    this.m.setU32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0, 5)
+    this.unlinkClientFromGame(entry)
+    entry.closed = true
+    for (let i = 0; i < entry.unsubs.length; i++) {
+      entry.unsubs[i]!()
+    }
+    entry.unsubs.length = 0
+    this.packetSink.dispatchIat(D2GAME_NET_IAT_VA_113C.disconnectClient_10000, this.m, [
+      entry.clientId,
+    ])
+    this.drainSinkToConsumers()
+  }
+
+  /** Realm `LeaveGame` (slot `+0x04`): raised once per client that passed FindPlayerToken. */
+  private notifyRealmLeave(entry: InternalClientEntry113c): void {
+    const host = this.realmHost
+    if (host === undefined || !entry.realmTokenAccepted || entry.realmLeaveNotified) return
+    entry.realmLeaveNotified = true
+    if (host.leaveGame === undefined || entry.pClient === 0) return
+    const m = this.m
+    const pPlr = entry.pPlayer >>> 0
+    const hasUnit = pPlr !== 0 && hasLoadedU32_113c(m, pPlr) && (m.u32(pPlr) >>> 0) === UNIT_PLAYER
+    host.leaveGame({
+      gameId: this.wGameId & 0xffff,
+      clientId: entry.clientId,
+      charName: entry.charName,
+      accountName: entry.realmAccountName,
+      // `0x6FC6BCB5`: without a player unit class, level, experience and status are all `0`.
+      charClass: hasUnit ? m.u32((pPlr + 0x04) >>> 0) >>> 0 : 0,
+      level: hasUnit ? STATLIST_GetUnitBaseStat113c(m, pPlr, STAT_LEVEL, 0) | 0 : 0,
+      experience: hasUnit ? STATLIST_GetUnitBaseStat113c(m, pPlr, STAT_EXPERIENCE, 0) >>> 0 : 0,
+      status: hasUnit ? m.u16((entry.pClient + 0x0a) >>> 0) & 0xffff : 0,
+      playerData: m.u32((entry.pClient + 0x60) >>> 0) >>> 0,
+      locked: m.u32((entry.pClient + 0x178) >>> 0) !== 0,
+      playerInfo: {
+        lo: m.u32((entry.pClient + 0x190) >>> 0) >>> 0,
+        hi: m.u32((entry.pClient + 0x194) >>> 0) >>> 0,
+      },
+    })
+  }
+
+  /** Realm `EnterGame` (slot `+0x14`, `0x6FC4DB95`): the join tick moved the client to state 4. */
+  private notifyRealmEnteredClients(): void {
+    const host = this.realmHost
+    if (host === undefined) return
+    for (const entry of this.clients.values()) {
+      if (!entry.realmTokenAccepted || entry.realmEnterNotified) continue
+      if (entry.pClient === 0 || !this.hasLivePlayerUnit(entry)) continue
+      if (this.m.u32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) !== 4) continue
+      entry.realmEnterNotified = true
+      if (host.enterGame === undefined) continue
+      host.enterGame({
+        gameId: this.wGameId & 0xffff,
+        charName: entry.charName,
+        charClass: this.m.u32((entry.pPlayer + 0x04) >>> 0) >>> 0,
+        level: STATLIST_GetUnitStat113c(this.m, entry.pPlayer, STAT_LEVEL, 0) | 0,
+        status: this.m.u16((entry.pClient + 0x0a) >>> 0) & 0xffff,
+      })
+    }
+  }
+
+  /**
+   * Registers a host callback table in kernel memory (`D2Game.#10048`): `[0x6FD31C3C]` points to
+   * the table and `[0x6FD31C40]` is set. The slots hold non-callable markers; kernel code only
+   * tests them for `NULL` and raises the callbacks through its hook parameters.
+   */
+  private installRealmCallbackTable(): void {
+    const pTable = this.m.alloc(0x58) >>> 0
+    for (let off = 0; off < 0x58; off += 4) {
+      this.m.setU32((pTable + off) >>> 0, 0)
+    }
+    const slots = [0x00, 0x04, 0x08, 0x0c, 0x14, 0x18, 0x20, 0x28, 0x2c, 0x34, 0x38, 0x3c, 0x54]
+    for (let i = 0; i < slots.length; i++) {
+      this.m.setU32((pTable + slots[i]!) >>> 0, (0x7ea10000 + slots[i]!) >>> 0)
+    }
+    this.m.setU32(0x6fd31c3c, pTable)
+    this.m.setU32(0x6fd31c40, 1)
+  }
+
+  /**
    * Ends a client's logon exchange: from now on its Queue 0 packets are dispatched by the next
    * `stepFrame()` (or `pumpInboundQueues()` while paused) instead of on arrival. Called by
    * `LocalKernelD2gsAdapter113c` once its `D2gsSession` handshake has finished.
@@ -4249,6 +4463,9 @@ export class D2gsKernelBridge113c {
       }
 
       GAME_UpdateGameFrame113c(this.m, this.pGame)
+      if (this.realmHost !== undefined) {
+        this.notifyRealmEnteredClients()
+      }
       if (this.battleNetEvents.enabled && !this.uberMinionsDespawned && !this.adoptedSnapshot) {
         this.checkAndDespawnUberTristramMinions()
       }
@@ -4785,6 +5002,12 @@ export class D2gsKernelBridge113c {
         loadedSave: null,
         saveUploadTotalSize: 0,
         saveRejectError: 0,
+        realmTokenAccepted: false,
+        realmAccountName: '',
+        realmPlayerData: 0,
+        realmAwaitingCharacter: false,
+        realmEnterNotified: false,
+        realmLeaveNotified: false,
         deferJoinTick: false,
         logonComplete: false,
         closed: false,
@@ -4838,6 +5061,12 @@ export class D2gsKernelBridge113c {
       loadedSave: null,
       saveUploadTotalSize: 0,
       saveRejectError: 0,
+      realmTokenAccepted: false,
+      realmAccountName: '',
+      realmPlayerData: 0,
+      realmAwaitingCharacter: false,
+      realmEnterNotified: false,
+      realmLeaveNotified: false,
       deferJoinTick: cfg.deferJoinTick === true,
       logonComplete: cfg.logonComplete === true,
       closed: false,
@@ -5176,6 +5405,7 @@ export class D2gsKernelBridge113c {
     // `pGame->pClientList (+0x88)` (next `+0x4A8`), decrement `pGame->nClients (+0x8C)`,
     // remove from global ID (`0x6FD307B8`) and name (`0x6FD303B8`) hashes, and drop from
     // `sliceClientById`.
+    this.notifyRealmLeave(entry)
     let pPrev = 0
     let pCur = hasLoadedU32_113c(this.m, (this.pGame + 0x88) >>> 0)
       ? this.m.u32((this.pGame + 0x88) >>> 0) >>> 0
@@ -5239,6 +5469,37 @@ export class D2gsKernelBridge113c {
         // `0x68 GameLogon` (37B, `0x6FCEAFC2` -> `0x6FC4A740` -> `0x6FC4AC60`)
         if (pktLen < 37) return
         const rawClass = this.m.u8((pPacket + 7) >>> 0)
+        const realmHost = entry.deferJoinTick ? this.realmHost : undefined
+        let realmToken: ReturnType<D2gsRealmHost113c['findPlayerToken']> = null
+        if (realmHost !== undefined) {
+          // Realm: `0x6FCEAFC2` skips the open-mode gate `0x6FCEAD60` and `0x6FC4A740` ends with the
+          // host's FindPlayerToken (`0x6FC4A820`). Every failed check returns without a reply.
+          // (The name character-set check `0x6FC4A110` is not replicated here.)
+          if (this.m.u32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) !== 0) return
+          let nameTerminated = false
+          for (let i = 0; i < 16 && !nameTerminated; i++) {
+            nameTerminated = this.m.u8((pPacket + 21 + i) >>> 0) === 0
+          }
+          if (!nameTerminated) return
+          if (this.m.u8((pPacket + 0x14) >>> 0) >= 0x0d) return
+          const logonGameId = this.m.u16((pPacket + 5) >>> 0) & 0xffff
+          if (logonGameId !== (this.wGameId & 0xffff)) return
+          if (rawClass >= 7) return
+          const logonName = readFixedAscii16(this.m, (pPacket + 21) >>> 0)
+          if (logonName === '') return
+          const logonNameKey = logonName.toLowerCase()
+          for (const other of this.clients.values()) {
+            if (other === entry || other.closed || other.pClient === 0) continue
+            if (!this.isClientLinkedInGame(other.pClient)) continue
+            if (other.charName.toLowerCase() === logonNameKey) return
+          }
+          realmToken = realmHost.findPlayerToken(
+            logonName,
+            this.m.u32((pPacket + 1) >>> 0) >>> 0,
+            logonGameId,
+          )
+          if (realmToken === null) return
+        }
         const charClass = requireValidCharClassId113c(rawClass)
         const charName = readFixedAscii16(this.m, (pPacket + 21) >>> 0) || entry.charName
         if (charName !== entry.charName) {
@@ -5272,6 +5533,21 @@ export class D2gsKernelBridge113c {
 
         // `0x6FC4AC60`: emits 8B `0x01 GameFlags` + 1B `0x00 GameLoading` and sets `dwClientState = 1`
         CLIENTS_SendHandshakeAndSetInitState1_6FC4AC60_113c(this.m, entry.pClient, this.pGame)
+
+        if (realmHost !== undefined && realmToken !== null) {
+          // `0x6FC4BB10` realm branch: no `S2C 0x02` yet. FindPlayerToken's outputs are stored on
+          // the client (`+0x1D` account, `+0x60` player data), GetDatabaseCharacter is raised
+          // (`0x6FC4BC54`) and `[pClient + 0x178] = 1` marks the character as requested.
+          entry.realmTokenAccepted = true
+          entry.realmAccountName = realmToken.accountName.slice(0, 15)
+          entry.realmPlayerData = realmToken.playerData >>> 0
+          entry.realmAwaitingCharacter = true
+          writeFixedAscii16(this.m, (entry.pClient + 0x1d) >>> 0, entry.realmAccountName)
+          this.m.setU32((entry.pClient + 0x60) >>> 0, entry.realmPlayerData)
+          this.m.setU32((entry.pClient + 0x178) >>> 0, 1)
+          realmHost.getDatabaseCharacter(clientId, charName, entry.realmAccountName)
+          break
+        }
 
         if (!((this.gameTypeValue === 1 || this.gameTypeValue === 2) && entry.deferJoinTick)) {
           // Single-player / immediate join: transition `dwClientState` `1 -> 2` and emit 1B `0x02`
@@ -5418,14 +5694,44 @@ export class D2gsKernelBridge113c {
             clientId,
           ])
         }
+        const realmEnter = this.realmHost !== undefined && entry.deferJoinTick
+        if (realmEnter && !entry.realmTokenAccepted) return
         const requiresUploadedSave =
-          (this.gameTypeValue === 1 || this.gameTypeValue === 2) && entry.deferJoinTick
+          (this.gameTypeValue === 1 || this.gameTypeValue === 2 || realmEnter) && entry.deferJoinTick
         if (requiresUploadedSave) {
           const uploadedSize = this.m.u32((entry.pClient + 0x180) >>> 0) >>> 0
           if (entry.loadedSave === null || uploadedSize === 0) {
             // `D2Game:0x6FC761D1` (`0x0E` missing/incomplete `C2S 0x6C`) / `0x6FC76140` (`0x09`/`0x0C`
             // corrupt `.d2s`) instead of silently cloning Client 1 or leaking `pGame->nClients (+0x8C)`.
             rejectEnterGame(entry.saveRejectError !== 0 ? entry.saveRejectError : 0x0e)
+            return
+          }
+        }
+        if (realmEnter && this.realmHost !== undefined && entry.loadedSave !== null) {
+          // `0x6FD0BAF0` (from the loader's header check `0x6FD0D250`): character status against
+          // the game, including the realm-only ladder rule; the internal code is translated to its
+          // wire value (`0x6FD0DD59`, table `0x6FD19F68`) before `S2C 0xB4`.
+          const pArena = this.m.u32((this.pGame + 0x1d28) >>> 0) >>> 0
+          const statusError = validateCharacterStatusForGame_6FD0BAF0_113c({
+            statusWord:
+              ((entry.loadedSave.statusFlags & 0xff) | ((entry.loadedSave.progression & 0x1f) << 8)) &
+              0xffff,
+            gameExpansion: this.m.u32((this.pGame + 0x70) >>> 0) !== 0,
+            gameLadder: this.m.u32((this.pGame + 0x74) >>> 0) !== 0,
+            gameHardcore: pArena !== 0 && (this.m.u32((pArena + 0x08) >>> 0) & 0x800) !== 0,
+            difficulty: this.m.u8((this.pGame + 0x6d) >>> 0),
+            realm: true,
+            playerInfo: {
+              lo: this.m.u32((entry.pClient + 0x190) >>> 0) >>> 0,
+              hi: this.m.u32((entry.pClient + 0x194) >>> 0) >>> 0,
+            },
+            ladderSeasonStart:
+              this.realmHost.getLadderSeasonStart !== undefined
+                ? this.realmHost.getLadderSeasonStart()
+                : { lo: 0, hi: 0 },
+          })
+          if (statusError !== 0) {
+            rejectEnterGame(translateJoinErrorToWire_6FD0DD59_113c(statusError))
             return
           }
         }
@@ -5470,6 +5776,7 @@ export class D2gsKernelBridge113c {
         if (this.hasLivePlayerUnit(entry)) {
           this.notifyBeforeClientFree(entry.clientId)
         }
+        this.notifyRealmLeave(entry)
         this.flushClientQueueToSink(entry)
         this.m.setU8(this.pSendScratch, 0x06)
         this.packetSink.dispatchIat(D2GAME_NET_IAT_VA_113C.sendPacket_10002, this.m, [

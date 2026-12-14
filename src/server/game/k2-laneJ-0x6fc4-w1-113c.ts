@@ -590,7 +590,8 @@ export function MONUMOD_GetHitForceDeathAndScheduleEvent7_6FC43390_113c(
   const mode = m.u32((unit + 0x10) >>> 0) | 0
   if (mode === 3) {
     SKILLS_SetUsedSkillMemPort113c(m, unit, 0)
-    MONSTER_StartMode113c(m, game, unit, 0)
+    // D2Game:0x6FC433C3/0x6FC433DF: bPathType=0x64, bClearUsedSkill=1
+    MONSTER_StartMode113c(m, game, unit, 0, 0, 0, 0, 0x64, 1)
     const targetFrame = (m.u32((game + 0xa8) >>> 0) + 4) >>> 0
     EVENT_SetEventFull113c(m, game, unit, 7, targetFrame, 0, 0, 0)
     return

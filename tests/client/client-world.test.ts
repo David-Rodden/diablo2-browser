@@ -635,11 +635,23 @@ describe('ClientWorld authoritative state mirror', () => {
     expect(world.party.has(2)).toBe(false)
 
     // 8. Trade session state & trade grids (1.13c D2Client.dll 0x6fb0a520 / 0x6fb5bfd0)
-    world.apply({ type: 'Trade', action: 0x01 }) // target trade invitation dialog
+    // Step 4 left merc helm 810 on the cursor; per 0x6fb0a108 (#11017), 0x77 0x01 auto-rejects while holding a cursor item.
+    world.apply({ type: 'Trade', source: 0x78, action: 0x78, partnerId: 2, partnerName: 'BarbPeer' }) // cache partner info only
+    expect(world.trade.partnerName).toBe('BarbPeer')
+    expect(world.trade.active).toBe(false)
+
+    world.apply({ type: 'Trade', source: 0x77, action: 0x01 })
+    expect(world.trade.pendingModal).toBeNull()
+    expect(world.drainPendingTradeReplies()).toEqual([{ buttonId: 0x02, amount: 0 }])
+    world.containers.clearCursor()
+
+    world.apply({ type: 'Trade', source: 0x77, action: 0x01 }) // target trade invitation dialog
     expect(world.trade.pendingModal).toBe('request')
     expect(world.trade.active).toBe(false)
 
-    world.apply({ type: 'Trade', action: 0x78, partnerId: 2, partnerName: 'BarbPeer' }) // open trade session
+    // Target accepts locally (0x4F 0x03 -> state 3), server opens trade with 0x77 0x06
+    world.noteOutgoingCommand({ type: 'ClickButton', buttonId: 0x03, amount: 0 })
+    world.apply({ type: 'Trade', source: 0x77, action: 0x06 }) // open trade session
     expect(world.trade.active).toBe(true)
     expect(world.trade.pendingModal).toBeNull()
     expect(world.trade.partnerName).toBe('BarbPeer')
@@ -669,22 +681,22 @@ describe('ClientWorld authoritative state mirror', () => {
     expect(world.containers.tradeGrid.some(i => i.id === 820)).toBe(true)
     expect(world.containers.partnerTradeGrid.some(i => i.id === 821)).toBe(true)
 
-    world.apply({ type: 'Trade', action: 0x05 }) // PartnerAccepted (0x6fb0a3b9)
+    world.apply({ type: 'Trade', source: 0x77, action: 0x05 }) // PartnerAccepted (0x6fb0a2e7)
     expect(world.trade.partnerAccepted).toBe(true)
 
-    world.apply({ type: 'Trade', action: 0x7901, gold: 5000 })
-    world.apply({ type: 'Trade', action: 0x7900, gold: 8000 })
+    world.apply({ type: 'Trade', source: 0x79, action: 0x7901, gold: 5000 })
+    world.apply({ type: 'Trade', source: 0x79, action: 0x7900, gold: 8000 })
     expect(world.trade.selfGold).toBe(5000)
     expect(world.trade.partnerGold).toBe(8000)
 
-    world.apply({ type: 'Trade', action: 0x0e }) // DisableAcceptButton (0x6fb0a4ff)
+    world.apply({ type: 'Trade', source: 0x77, action: 0x0e }) // DisableAcceptButton (0x6fb0a4ff: red-lock only)
     expect(world.trade.acceptDisabled).toBe(true)
-    expect(world.trade.partnerAccepted).toBe(false)
+    expect(world.trade.partnerAccepted).toBe(true)
 
-    world.apply({ type: 'Trade', action: 0x0f }) // EnableAcceptButton (0x6fb0a50e)
+    world.apply({ type: 'Trade', source: 0x77, action: 0x0f }) // EnableAcceptButton (0x6fb0a50e)
     expect(world.trade.acceptDisabled).toBe(false)
 
-    world.apply({ type: 'Trade', action: 0x02 }) // cancel trade
+    world.apply({ type: 'Trade', source: 0x77, action: 0x02 }) // cancel trade
     expect(world.trade.active).toBe(false)
     expect(world.containers.tradeGrid).toHaveLength(0)
     expect(world.containers.partnerTradeGrid).toHaveLength(0)
@@ -1739,7 +1751,22 @@ describe('ClientWorld authoritative state mirror', () => {
       expect(world.merc?.stats.get(12)).toBe(24)
       expect(world.merc?.exp).toBe(50000)
 
-      // Even if 0x15 UnitReassign arrives before 0xAC UnitAssign, ensureUnit resolves classId=271 and copies merc stats
+      // D2Client.dll 0x6fb5f664: 0x15 UnitReassign drops unknown units (returns when lookup is NULL);
+      // it never fabricates a phantom unit before 0xAC AssignNPC arrives.
+      world.apply({
+        type: 'UnitReassign',
+        unitType: 1,
+        id: 950,
+        at: { x: 5200, y: 5200 },
+      })
+      expect(world.getUnit('monster', 950)).toBeUndefined()
+
+      // Once 0xAC AssignNPC creates the merc in the new act, pending merc stats (12/13) are copied
+      // and a subsequent 0x15 UnitReassign moves it cleanly to (5200, 5200).
+      world.apply({
+        type: 'UnitAssign',
+        unit: { unitType: 1, id: 950, classId: 271, x: 5100, y: 5100, lifePct: 128, mode: 1 },
+      })
       world.apply({
         type: 'UnitReassign',
         unitType: 1,
@@ -1748,6 +1775,8 @@ describe('ClientWorld authoritative state mirror', () => {
       })
       const reassignedMerc = world.getUnit('monster', 950)
       expect(reassignedMerc?.classId).toBe(271)
+      expect(reassignedMerc?.x).toBe(5200)
+      expect(reassignedMerc?.y).toBe(5200)
       expect(reassignedMerc?.stats.get(12)).toBe(24)
       expect(reassignedMerc?.stats.get(13)).toBe(50000)
       expect(world.npcMotion.getUnit(950)?.dwClassId).toBe(271)

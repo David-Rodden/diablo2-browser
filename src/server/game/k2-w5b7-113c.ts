@@ -1957,12 +1957,21 @@ export function SUNITDMG_RollSkillPhysAndElemDamage_6FCFCE00_113c(
   }
   const nMinDmg = SKILLS_GetSkillPhysMinDamage113c(m, pAttacker, nSkillId, nSkillLevel, 0) | 0
   const nMaxDmg = SKILLS_GetSkillPhysMaxDamage113c(m, pAttacker, nSkillId, nSkillLevel, 0) | 0
+  // D2Game:0x6FCFCE3F..0x6FCFCE51: exact 0x6FCFC530 dllAbi call (edPct=0, max=nMaxDmg, bUseWeapon=0, wpn=0, min=nMinDmg, base=0, srcDam=0x80)
   const dwPhys =
-    SUNITDMG_ComputeWeaponBaseDamage113c(m, pAttacker, 0, pDmg, 0, 0, 0, {
-      min256: nMinDmg,
-      max256: nMaxDmg,
-      nSrcDamage: 0x80,
-    }) >>> 0
+    SUNITDMG_ComputeWeaponBaseDamage113c(
+      m,
+      pAttacker,
+      0,
+      nMaxDmg,
+      0,
+      0,
+      nMinDmg,
+      undefined,
+      0,
+      0x80,
+      true,
+    ) >>> 0
   m.setU32((pDmg + 0x08) >>> 0, dwPhys)
   SKILLS_RollAndAddSkillElemDamage_6FCBF210_113c(m, nSkillId, pAttacker, pDmg, nSkillLevel)
 }

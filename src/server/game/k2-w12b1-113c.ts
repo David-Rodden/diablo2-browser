@@ -3499,7 +3499,8 @@ export function AI_Think_Raven_6FCCA1D0_113c(
       w32(m, pAiControl + 0x14, nInitHits >>> 0)
     }
   } else if (nHitsLeft === 0) {
-    SUNITDMG_DistributeExperience113c(m, pGame, pUnit, pUnit, true)
+    // D2Game:0x6FCCA2AB..0x6FCCA2B2: push 1 (bUpdatePetKill); push pUnit; edx=pUnit; ecx=pGame; call 0x6FCFEEE0
+    SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pUnit >>> 0, pUnit >>> 0, 1, true)
     return
   }
 

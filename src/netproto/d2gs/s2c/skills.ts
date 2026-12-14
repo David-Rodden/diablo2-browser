@@ -26,17 +26,19 @@ import { resolveMonsterCmdMode } from './units.ts'
  * stack padding and are never read (#1654).
  */
 export function decode0x21UpdateSkill(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x21 UpdateSkill', 12)
   const r = new ByteReader(pkt)
   r.u8() // 0x21
   const unitTypeRaw = r.u8()
   const unitType = wireUnitTypeId(unitTypeRaw)
-  if (unitType === undefined) return unitLookupMiss(pkt) // #1656: D2Client unit lookup fails // unitType
-  const flag = r.u8() // flag @2
+  if (unitType === undefined) return unitLookupMiss(pkt) // #1656: D2Client unit lookup fails
+  const flag = r.u8() // @2: bRemove passed to D2Common.#10302 (0x6fda2bc0)
   const unitId = r.u32LE()
   const skill = r.u16LE()
   const baseLevel = r.u8()
   return {
     type: 'SkillList',
+    source: 0x21,
     unitId,
     unitType,
     flag,
@@ -66,6 +68,7 @@ export function decode0x22UpdateSkillStatus(pkt: Uint8Array): ServerEvent {
   const playerBodySkip = r.u8() !== 0
   return {
     type: 'SkillList',
+    source: 0x22,
     unitId,
     unitType,
     skills: playerBodySkip ? [] : [{ skillId: skill, level: quantity, quantity } as any],
@@ -75,11 +78,12 @@ export function decode0x22UpdateSkillStatus(pkt: Uint8Array): ServerEvent {
   } as ServerEvent
 }
 
-/** 0x23 AssignSkill (13B, D2Client.dll 0x6fb5c780) */
+/** 0x23 AssignSkill (13B, D2Client.dll 0x6fb5c780: player hash table lookup only, @1 ignored) */
 export function decode0x23AssignSkill(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x23 AssignSkill', 13)
   const r = new ByteReader(pkt)
   r.u8() // 0x23
-  r.u8() // unitType (0)
+  r.u8() // @1 ignored; D2Client looks up [0x6fbba608] (player table) directly
   const unitId = r.u32LE()
   const handByte = r.u8()
   const skill = r.u16LE()
@@ -87,6 +91,7 @@ export function decode0x23AssignSkill(pkt: Uint8Array): ServerEvent {
   const hand: Hand = handByte === 0 ? 'right' : 'left'
   return {
     type: 'ActiveSkill',
+    source: 0x23,
     unitId,
     hand,
     skill,
@@ -215,6 +220,7 @@ export function decode0x94BaseSkillLevels(pkt: Uint8Array): ServerEvent {
   }
   return {
     type: 'SkillList',
+    source: 0x94,
     unitId,
     skills,
   }

@@ -457,8 +457,52 @@ export class QuestLogState {
   tombOffset = 0
   /** `0x6fbd23ec`: Rescue on Mount Arreat remaining soldiers (`S2C 0x5D` `q=0x20` / `S2C 0x50` type 1). */
   barbs = 0
-  /** `0x6fbd1594`: A1Q3 Cairn Stone activation order (`S2C 0x50` type 4 -> `0x6fb2cf50`). */
+  /** `0x6fbc3950..0x6fbc395b` (12B): full 6 u16 words copied by `S2C 0x50` type 4 (`0x6fb2acc0`). */
+  cairnStoneWords: [number, number, number, number, number, number] | null = null
+  /** First 5 stone indices derived from `cairnStoneWords` (`S2C 0x50` type 4 -> `0x6fb2acc0`). */
   cairnStoneOrder: [number, number, number, number, number] | null = null
+  /** `0x6fbc3b14`: Cairn scroll display state zeroed by `S2C 0x50` type 4 (`0x6fb2ace3`). */
+  cairnScrollState = 0
+  /** `BYTE [0x6fbd339f]`: set to `true` by `S2C 0x50` type 36 (`0x6fb12e7f`, consumed by `0x6face070` to spawn class `0x95`). */
+  baalThroneMonsterPending = false
+  /** `DWORD [0x6fbd33a5]`: `u16@3` written by `S2C 0x50` type 36 (`0x6fb12e86`). */
+  baalThroneMonsterArg = 0
+  /** `BYTE [0x6fbcc29c]`: set to `true` by `S2C 0x50` type 2 (`0x6faf5ea1`) when `PopupHireling` pref is 0. */
+  popupHirelingTip = false
+  /** `DWORD [0x6fbaae0c]` (UI `0x23`): opened by `S2C 0x50` type 2 via `SetUIState(0x23, 0, 0)` on expansion while alive (`0x6faf5e78 -> 0x6fb727db..e6`). */
+  mercIconOpen = false
+  /** `cx` (`u16@3`) passed to `0x6faf5e50` on `S2C 0x50` type 2 (hired merc name ID). */
+  lastHiredMercNameId: number | null = null
+  /** `DWORD [0x6fbcc284]`: cleared to `0` by `S2C 0x50` type 2 (`0x6faf5e6e`). */
+  hireListPendingFlag = 0
+  /** `DWORD [0x6fbc9731]`: set to `1` by `S2C 0x50` type 3 (`0x6faf6623`) when `0x6faf6150()` returns an active NPC. */
+  npcQuestSpecialFlag = 0
+  /** `WORD [0x6fbc9735]`: set to `3` by `S2C 0x50` type 3 (`0x6faf6631`) when `0x6faf6150()` returns an active NPC. */
+  npcQuestSpecialType = 0
+  /** `DWORD [0x6fbcc3a4]`: set to `true` by `S2C 0x50` type 23 (`0x6fb12ec7`) and `S2C 0x5D` `flags&1, q=23` (`0x6face1ac`). */
+  diabloQuestEventFlag = false
+  /** `DWORD [0x6fbcc404]`: set to `true` by `S2C 0x50` type 23 (`0x6fb12ec2`). */
+  gameExitFlag404 = false
+  /** `DWORD [0x6fba8c9c]`: cleared to `0` by `S2C 0x50` type 23 (`0x6fb12eb8`). */
+  gameLoopActiveFlag = 1
+  /** `BYTE [0x6fbcc400]`: deferred Tainted Sun eclipse set by `S2C 0x5D` `flags&1, q=10` (`0x6faf385f`) when `gpAct == NULL`. */
+  pendingEclipse = false
+  /** `BYTE [0x6fbbf2f4]`: expansion Diablo kill completion flag (`S2C 0x5D` `flags&2, q=23`, `0x6face24e`). */
+  expansionDiabloCompleted = false
+  /** `BYTE [0x6fbbf2f0]`: classic Diablo endgame completion flag (`S2C 0x5D` `flags&2, q=23`, `0x6face263`). */
+  classicEndgameCompleted = false
+  /** `DWORD [0x6fbcc388]`: classic endgame flag set by `0x6faf2bd0` (`0x6faf2be6`). */
+  classicEndgameTitleFlag = false
+  /** `WORD [pGameInfo+0x1EB]`: title progression bits updated by `0x6faf2bd0` (`(prev & 0xe0ff) | ((diff + 1) << 10)`). */
+  classicEndgameTitleBits = 0
+  /** `DWORD [0x6fbcc3ac]`: Baal quest completion flag (`S2C 0x5D` `flags&2, q=36`, `0x6face2cd`). */
+  baalQuestCompletedFlag = false
+  /** `DWORD [0x6fbcc2e8]`: endgame countdown deadline (`Fog.#10055() + max(1, s16)`) set once by `0x6fb021a0` (`S2C 0x5D` `flags&0x20, q=23, extra=5`). */
+  endgameCountdownDeadlineSec = 0
+  /** Duration in seconds recorded when `endgameCountdownDeadlineSec` was armed by `0x6fb021a0`. */
+  endgameCountdownSec = 0
+  /** Monster classes requested for preloading via `0x6fb1a0c0` (e.g. `0xD3` Duriel on `S2C 0x5D` `flags&1, q=13`). */
+  readonly preloadedMonsterClasses = new Set<number>()
   /** UI `0x0F` (`0x6fbaad98`): whether the Quest Log panel is currently open. */
   questPanelOpen = false
   /** `0x6fbd3395`: active 0-based act tab (`0..4`). */
@@ -473,10 +517,9 @@ export class QuestLogState {
   }
 
   /**
-   * Handle `S2C 0x5D` (`0x6face160`).
-   *
-   * Note: `flags & 1`, `flags & 2`, `flags === 0x10`, `q === 0x21` (`flags & 0x20` unit iterator), and `q === 0x17` (`0x6fb021a0`)
-   * visual/unit/sound side-effects are not modelled and return early as in the binary.
+   * Handle `S2C 0x5D` (`D2Client.dll 0x6fb5f8f0 -> 0x6face160`), including all 5 client event branches
+   * and the `alertState === 0` UI conflict table walk (`0x6face42e..0x6face483`, jump table `0x6face5d4`).
+   * Returns structured side effects for `ClientWorld` / `OnlineSession` to execute.
    */
   apply5D(
     questId: number,
@@ -486,73 +529,204 @@ export class QuestLogState {
     context: {
       readonly denQuestWord: number
       readonly playerDeadOrDying: boolean
+      readonly expansion?: boolean | undefined
+      readonly difficulty?: number | undefined
+      readonly hasLoadedAct?: boolean | undefined
+      readonly nowSec?: number | undefined
+      /** Currently open 1.13c UI IDs (`0x6fbaad80`). */
+      readonly openUiIds?: Iterable<number> | undefined
+      /** Optional policy resolver `desc[openUi][0x11]` (`+0x44`); defaults to verified `0x6fb8d538[i]+0x44`. */
+      readonly uiConflictPolicy?: ((openUiId: number) => number) | undefined
     },
-  ): void {
+  ): Quest5DSideEffects {
     const q = questId & 0xff
     const flags = alertFlags & 0xff
     const state = filterStatus & 0xff
     const s16 = (extraSigned << 16) >> 16
+    const soundIds: number[] = []
+    const uiCloseIds: number[] = []
+    let chatTblId: number | undefined
+    let clearMonsterSelectableClassId: number | undefined
+    let preloadMonsterClassId: number | undefined
+    let triggerEclipse = false
+    let startEndgameCountdownSec: number | undefined
+    let uiCancelNpc = false
+    let abortedByUiConflict = false
 
-    // 1. flags & 1 -> client effect callback (gap), return.
+    const result = (): Quest5DSideEffects => ({
+      soundIds,
+      uiCloseIds,
+      uiCancelNpc,
+      abortedByUiConflict,
+      triggerEclipse,
+      ...(chatTblId !== undefined ? { chatTblId } : {}),
+      ...(clearMonsterSelectableClassId !== undefined ? { clearMonsterSelectableClassId } : {}),
+      ...(preloadMonsterClassId !== undefined ? { preloadMonsterClassId } : {}),
+      ...(startEndgameCountdownSec !== undefined ? { startEndgameCountdownSec } : {}),
+    })
+
+    // 1. flags & 0x01 -> jump table 0x6face554 (idx table 0x6face574 for q - 3 in 0..30), return.
     if ((flags & 0x01) !== 0) {
-      return
+      switch (q) {
+        case 3: // 0x6face1ba: "The Horadric Malus has been returned to the Monastery."
+          chatTblId = 0x0e7c
+          break
+        case 4: // 0x6face1d2: 0x6fb553a0(0x6facc920) clear UNITFLAG_SELECTABLE (0x2) on monster class 0x92
+          clearMonsterSelectableClassId = 0x92
+          break
+        case 10: // 0x6face1fa -> 0x6faf3830: D2Common.#10358(gpAct, pRoom, 5, 0, 1) or [0x6fbcc400]=1
+          if (context.hasLoadedAct) {
+            triggerEclipse = true
+          } else {
+            this.pendingEclipse = true
+          }
+          break
+        case 13: // 0x6face198: 0x6fb1a0c0(0xD3, 1) preload Duriel
+          this.preloadedMonsterClasses.add(0xd3)
+          preloadMonsterClassId = 0xd3
+          break
+        case 15: // 0x6face1e2: "The minions of Diablo have taken back Lam Esen's Tome."
+          chatTblId = 0x0e7e
+          break
+        case 23: // 0x6face1aa: [0x6fbcc3a4] = 1
+          this.diabloQuestEventFlag = true
+          break
+        case 33: // 0x6face205: 0x6fb38a70(0xED)
+          soundIds.push(0xed)
+          break
+        default:
+          break
+      }
+      return result()
     }
-    // 2. flags & 2 -> client effect callback (gap), return.
+
+    // 2. flags & 0x02 -> jump table 0x6face594 (idx table 0x6face5b0 for q - 4 in 0..32), return.
     if ((flags & 0x02) !== 0) {
-      return
+      switch (q) {
+        case 4: // 0x6face26b
+          soundIds.push(0xf1)
+          break
+        case 8:
+        case 15:
+        case 18:
+        case 22:
+        case 35: // 0x6face2b3
+          soundIds.push(0x07)
+          break
+        case 23: // 0x6face243: expansion vs classic endgame completion
+          if (context.expansion !== false) {
+            this.expansionDiabloCompleted = true
+          } else {
+            // 0x6faf2bd0: [0x6fbcc388]=1, [pGameInfo+0x1EB] = (cur & 0xe0ff) | ((diff + 1) << 10); then [0x6fbbf2f0]=1
+            const diff = (context.difficulty ?? 0) & 0xff
+            this.classicEndgameTitleFlag = true
+            this.classicEndgameTitleBits =
+              ((this.classicEndgameTitleBits & 0xe0ff) | (((diff + 1) << 10) & 0xffff)) & 0xffff
+            this.classicEndgameCompleted = true
+          }
+          break
+        case 32: // 0x6face283
+          soundIds.push(0xd9)
+          break
+        case 33: // 0x6face29b
+          soundIds.push(0xf3)
+          break
+        case 36: // 0x6face2cb: [0x6fbcc3ac] = 1
+          this.baalQuestCompletedFlag = true
+          break
+        default:
+          break
+      }
+      return result()
     }
-    // 3. flags == 0x10 -> quest sound triggers (gap), return.
+
+    // 3. flags === 0x10 -> quest sound triggers (0x6face2db..0x6face32e), return.
     if (flags === 0x10) {
-      return
+      if (q === 10) {
+        soundIds.push(0x998, 0x9aa)
+      } else if (q === 33) {
+        soundIds.push(s16)
+      }
+      return result()
     }
-    // 4. flags & 0x20 -> counter updates
+
+    // 4. flags & 0x20 -> counter / unit-flag / Diablo countdown updates (0x6face32f..0x6face42b).
     if ((flags & 0x20) !== 0) {
       if (q === 0x20) {
         this.barbs = s16
         // Fall through to common path.
       } else if (q === 0x21) {
-        // Unit flag clear for class 0x20f (gap), return.
-        return
+        // 0x6face38c: 0x6fb553a0(0x6facc900) clear UNITFLAG_SELECTABLE (0x2) on monster class 0x20F
+        clearMonsterSelectableClassId = 0x20f
+        return result()
       } else {
-        // Den of Evil counter branch (`0x6face25b..0x6face2bf`)
+        // Den of Evil counter branch (0x6face39c..0x6face42b)
         if ((context.denQuestWord & 0x0001) !== 0 || (context.denQuestWord & 0x0002) !== 0) {
-          return
+          return result()
         }
         this.den = s16
         const row1 = questLogRowIndex(1)
         if (s16 > 5 || s16 < 0) {
           this.den = 666
           if (row1 >= 0) this.statusBytes[row1] = state
-          return
+          return result()
         }
         if (s16 !== 5) {
           if (row1 >= 0) this.statusBytes[row1] = state
-          return
+          return result()
         }
         if (q === 0x17) {
-          return
+          // 0x6face407..0x6face42b -> 0x6fb021a0(max(1, s16)): arm endgame countdown timer once while [0x6fbcc2e8]==0.
+          const dur = s16 < 1 ? 1 : s16
+          startEndgameCountdownSec = dur
+          if (this.endgameCountdownDeadlineSec === 0) {
+            const baseSec = Math.max(1, Math.floor(context.nowSec ?? 1))
+            this.endgameCountdownSec = dur
+            this.endgameCountdownDeadlineSec = baseSec + dur
+          }
+          return result()
         }
         // When s16 === 5 and q !== 0x17, fall through to common path (pops the Quest Alert button).
       }
     }
 
-    // 5. Common path (`0x6face2d6`)
+    // 5. Common path (0x6face344)
     if (this.alertState !== 0) {
-      if (!this.questPanelOpen) return
+      if (!this.questPanelOpen) return result()
       const row = questLogRowIndex(q)
-      if (row < 0) return
+      if (row < 0) return result()
       this.statusBytes[row] = state
       const desc = QUEST_LOG_DESCRIPTORS[row]!
       if (desc.act === this.actTab) {
         this.pushSelectRequest(desc.act, desc.local)
       }
-      return
+      return result()
     }
 
-    // 6. Common path when alertState === 0 (`0x6face337`)
-    // UI type loop (`+0x44`): type 2 (UI 0x0F quest panel) or type 3 (UI 0x11 quest alert) aborts.
-    if (this.questPanelOpen || this.alertVisible) {
-      return
+    // 6. Common path when alertState === 0 (0x6face42e..0x6face4fc):
+    // Walk open UI descriptors 0..37, dispatching desc[i]+0x44 (column 0x11) via jump table 0x6face5d4:
+    //   0 = coexist, 1 = close UI i, 2/3/>4 = abort without showing alert, 4 = cancel NPC interaction.
+    const openSet = new Set<number>()
+    if (context.openUiIds) {
+      for (const id of context.openUiIds) openSet.add(id)
+    }
+    if (this.questPanelOpen) openSet.add(0x0f)
+    if (this.alertVisible) openSet.add(0x11)
+    const resolveConflict = context.uiConflictPolicy ?? defaultQuestAlertUiConflict0x6FB8D538
+    const sortedOpen = [...openSet].sort((a, b) => a - b)
+    for (const uiId of sortedOpen) {
+      const policy = resolveConflict(uiId)
+      if (policy === 0) {
+        continue
+      } else if (policy === 1) {
+        uiCloseIds.push(uiId)
+      } else if (policy === 4) {
+        uiCancelNpc = true
+      } else {
+        // policy 2, 3, or >4 -> jump to 0x6face4fc (abort before setting alertVisible / alertState)
+        abortedByUiConflict = true
+        return result()
+      }
     }
     if (!context.playerDeadOrDying) {
       this.alertVisible = true
@@ -565,6 +739,7 @@ export class QuestLogState {
       }
     }
     this.alertState = 1
+    return result()
   }
 
   /**
@@ -582,28 +757,77 @@ export class QuestLogState {
   }
 
   /**
-   * Handle `S2C 0x50` (`0x6facc740` / `0x6fb56ca0`):
-   * - when `words[0] === 1`, update `den`, `tombOffset`, and `barbs`.
-   * - when `words[0] === 4`, update `cairnStoneOrder` (`0x6fb2cf50`).
-   * - when `words[0] === 36`, update `barbs`.
+   * Handle `S2C 0x50` (`D2Client.dll 0x6fb5d4b0 -> 0x6fb12e60`, jump table `0x6fb12ed0` / index table `0x6fb12eec`):
+   * - `type === 1` (`0x6facc740`): update `den` (`0x6fbd23e4`), `tombOffset` (`0x6fbd23e8`), `barbs` (`0x6fbd23ec`).
+   * - `type === 2` (`0x6faf5e50`): clear `[0x6fbcc284]=0`, call `SetUIState(0x23, 0, 0)` (`edx=0` = OPEN expansion merc portrait icon `[0x6fbaae0c]`, skipped when `!expansion` per `0x6fb727db..e6` or dead per `0x6fb72883`), and set `popupHirelingTip` (`[0x6fbcc29c]=1`).
+   * - `type === 3` (`0x6faf65f0`; `type === 6` shares fn & no-ops on `wType != 3`): when `0x6faf6150() != 0`, set `[0x6fbc9731]=1` & `[0x6fbc9735]=3`.
+   * - `type === 4` (`0x6fb2acc0`; `type === 13` shares fn & no-ops on `wType != 4`): copy all 12B (6 u16 words) to `0x6fbc3950` and zero `[0x6fbc3b14]`; does NOT auto-open barkscroll.
+   * - `type === 23` (`0x6fb12eae`): call `0x6fac4660` (C2S `0x69` LeaveGame), clear `[0x6fba8c9c]=0`, set `[0x6fbcc404]=1` & `[0x6fbcc3a4]=1`.
+   * - `type === 36` (`0x6fb12e7b`): set `BYTE [0x6fbd339f]=1` and `DWORD [0x6fbd33a5]=u16@3` (client monster class `0x95` spawn in `0x6face070`); never touches `barbs`.
    */
-  apply50(words: ArrayLike<number>): void {
+  apply50(
+    words: ArrayLike<number>,
+    context?: {
+      readonly hasInteractingNpc?: boolean | undefined
+      readonly popupHirelingDisabled?: boolean | undefined
+      readonly expansion?: boolean | undefined
+      readonly playerDeadOrDying?: boolean | undefined
+    },
+  ): Quest50SideEffects {
     const type = (words[0] ?? 0) & 0xffff
     if (type === 1) {
       this.den = (words[1] ?? 0) & 0xffff
       this.tombOffset = (words[2] ?? 0) & 0xffff
       this.barbs = (words[3] ?? 0) & 0xffff
-    } else if (type === 4) {
-      this.cairnStoneOrder = [
-        (words[1] ?? 0) & 0xffff,
-        (words[2] ?? 0) & 0xffff,
-        (words[3] ?? 0) & 0xffff,
-        (words[4] ?? 0) & 0xffff,
-        (words[5] ?? 0) & 0xffff,
-      ]
-    } else if (type === 36) {
-      this.barbs = (words[1] ?? 0) & 0xffff
+      return { openMercIconUi: false, sendLeaveGame0x69: false }
     }
+    if (type === 2) {
+      this.lastHiredMercNameId = (words[1] ?? 0) & 0xffff
+      this.hireListPendingFlag = 0
+      // D2Client.dll 0x6faf5e65..0x6faf5e78 -> SetUIState(ecx=0x23, edx=0, 0):
+      // edx===0 is OPEN; 0x6fb727db..0x6fb727e6 skips UI 0x23 on Classic (!expansion),
+      // and 0x6fb72883..0x6fb72893 skips setting [0x6fbaae0c]=1 while the local player is dead/dying.
+      const openMercIconUi = context?.expansion !== false && !context?.playerDeadOrDying
+      if (openMercIconUi) {
+        this.mercIconOpen = true
+      }
+      if (!context?.popupHirelingDisabled) {
+        this.popupHirelingTip = true
+      }
+      return { openMercIconUi, sendLeaveGame0x69: false }
+    }
+    if (type === 3) {
+      if (context?.hasInteractingNpc) {
+        this.npcQuestSpecialFlag = 1
+        this.npcQuestSpecialType = 3
+      }
+      return { openMercIconUi: false, sendLeaveGame0x69: false }
+    }
+    if (type === 4) {
+      const w1 = (words[1] ?? 0) & 0xffff
+      const w2 = (words[2] ?? 0) & 0xffff
+      const w3 = (words[3] ?? 0) & 0xffff
+      const w4 = (words[4] ?? 0) & 0xffff
+      const w5 = (words[5] ?? 0) & 0xffff
+      const w6 = (words[6] ?? 0) & 0xffff
+      this.cairnStoneWords = [w1, w2, w3, w4, w5, w6]
+      this.cairnStoneOrder = [w1, w2, w3, w4, w5]
+      this.cairnScrollState = 0
+      return { openMercIconUi: false, sendLeaveGame0x69: false }
+    }
+    if (type === 23) {
+      this.gameLoopActiveFlag = 0
+      this.gameExitFlag404 = true
+      this.diabloQuestEventFlag = true
+      return { openMercIconUi: false, sendLeaveGame0x69: true }
+    }
+    if (type === 36) {
+      this.baalThroneMonsterPending = true
+      this.baalThroneMonsterArg = (words[1] ?? 0) & 0xffff
+      return { openMercIconUi: false, sendLeaveGame0x69: false }
+    }
+    // Includes type === 6 (0x6faf65f0 checks wType == 3) and type === 13 (0x6fb2acc0 checks wType == 4).
+    return { openMercIconUi: false, sendLeaveGame0x69: false }
   }
 
   /**
@@ -722,9 +946,66 @@ export class QuestLogState {
     this.den = 0
     this.tombOffset = 0
     this.barbs = 0
+    this.cairnStoneWords = null
+    this.cairnStoneOrder = null
+    this.cairnScrollState = 0
+    this.baalThroneMonsterPending = false
+    this.baalThroneMonsterArg = 0
+    this.popupHirelingTip = false
+    this.mercIconOpen = false
+    this.lastHiredMercNameId = null
+    this.hireListPendingFlag = 0
+    this.npcQuestSpecialFlag = 0
+    this.npcQuestSpecialType = 0
+    this.diabloQuestEventFlag = false
+    this.gameExitFlag404 = false
+    this.gameLoopActiveFlag = 1
+    this.pendingEclipse = false
+    this.expansionDiabloCompleted = false
+    this.classicEndgameCompleted = false
+    this.classicEndgameTitleFlag = false
+    this.classicEndgameTitleBits = 0
+    this.baalQuestCompletedFlag = false
+    this.endgameCountdownDeadlineSec = 0
+    this.endgameCountdownSec = 0
+    this.preloadedMonsterClasses.clear()
     this.questPanelOpen = false
     this.actTab = 0
     this.selectRequest = null
     this.selectSeq = 0
   }
+}
+
+/** Side effects produced by `S2C 0x50 QuestItemState` (`D2Client.dll 0x6fb12e60`). */
+export interface Quest50SideEffects {
+  /** `type === 2` (`0x6faf5e78 -> SetUIState(0x23, 0, 0)`): open expansion merc portrait icon UI `0x23`. */
+  readonly openMercIconUi: boolean
+  /** `type === 23` (`0x6fb12eae -> 0x6fac4660`): emit 1-byte `C2S 0x69` (`LeaveGame`). */
+  readonly sendLeaveGame0x69: boolean
+}
+
+/** Side effects produced by `S2C 0x5D QuestStatus` (`D2Client.dll 0x6face160`). */
+export interface Quest5DSideEffects {
+  readonly soundIds: readonly number[]
+  readonly chatTblId?: number | undefined
+  readonly clearMonsterSelectableClassId?: number | undefined
+  readonly preloadMonsterClassId?: number | undefined
+  readonly triggerEclipse: boolean
+  readonly startEndgameCountdownSec?: number | undefined
+  /** Open UI IDs with `desc[ui]+0x44 === 1` to close (`0x6face471`). */
+  readonly uiCloseIds: readonly number[]
+  /** True when an open UI had `desc[ui]+0x44 === 4` (`0x6face45b -> 0x6faf7b20`). */
+  readonly uiCancelNpc: boolean
+  /** True when an open UI had `desc[ui]+0x44` in `{2, 3}` or `>4` (`0x6face4fc` abort). */
+  readonly abortedByUiConflict: boolean
+}
+
+/**
+ * Default column `0x11` (`+0x44`) from `D2Client.dll 0x6fb8d538[0..37]`:
+ * `0x0F` (questLog) = 2, `0x11` (questAlert) = 3, `0x21` (help) = 2; all other static rows = 0.
+ */
+function defaultQuestAlertUiConflict0x6FB8D538(openUiId: number): number {
+  if (openUiId === 0x0f || openUiId === 0x21) return 2
+  if (openUiId === 0x11) return 3
+  return 0
 }

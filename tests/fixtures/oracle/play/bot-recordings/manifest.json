@@ -2921,6 +2921,19 @@
       "frozenAt": "k9-issue-2122"
     },
     {
+      "name": "k9-t2-rogue2-monai60-l32",
+      "issue": 2125,
+      "frames": 161,
+      "inputs": 15,
+      "dllFramesCompared": 159,
+      "dllMatchingFrames": 159,
+      "dllFirstDivergence": null,
+      "dllFirstStateDivergence": null,
+      "outcome": "zero-divergence",
+      "cellId": "k9-t2-rogue2-monai60-l32",
+      "group": "K9-LONG"
+    },
+    {
       "name": "k9-t2-s2c-0x62-npc-close",
       "issue": 2109,
       "frames": 437,

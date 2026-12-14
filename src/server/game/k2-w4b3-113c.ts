@@ -1010,12 +1010,13 @@ export function MONUMOD_PropagatePackDeathToBoss_6FC43BF0_113c(
     const pModeChange = allocStackFrame113c(0x20, m)
     try {
       MONSTER_InitModeChangeStrc113c(m, ediBoss, pModeChange, 0)
+      const bPathType = m.u8((pModeChange + 0x15) >>> 0)
       if (hooks !== undefined && hooks.world !== undefined) {
-        MONSTER_StartMode113c(hooks.world, ediBoss, 0, 0, 0, 0)
+        MONSTER_StartMode113c(hooks.world, ediBoss, 0, 0, 0, 0, bPathType, 1)
       } else if (hooks !== undefined && hooks.onMonsterStartMode_6FC95E10 !== undefined) {
         hooks.onMonsterStartMode_6FC95E10(m, ebp, pModeChange, 1)
       } else {
-        MONSTER_StartModeReal113c(m, ebp, ediBoss, 0, 0, 0, 0)
+        MONSTER_StartModeReal113c(m, ebp, ediBoss, 0, 0, 0, 0, bPathType, 1)
       }
     } finally {
       freeStackFrame113c(0x20)

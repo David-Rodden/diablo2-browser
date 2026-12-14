@@ -202,7 +202,7 @@ export function ACT5Q5_ResetAncientMonsterToStatue_6FC7E000_113c(
       m.setU32(sp, 0x0c);
       m.setU32((sp + 0x04) >>> 0, pMonster >>> 0);
       m.setU8((sp + 0x15) >>> 0, 0x64);
-      MONSTER_StartMode113c(m, pGame, pMonster, 0x0c, 0, 0, 0);
+      MONSTER_StartMode113c(m, pGame, pMonster, 0x0c, 0, 0, 0, 0x64, 1);
     } finally {
       k2W3B6StackPtr = sp;
     }

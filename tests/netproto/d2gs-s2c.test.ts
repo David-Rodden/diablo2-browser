@@ -85,10 +85,13 @@ describe('D2GS S->C 1.13c packet decoders (M1)', () => {
     expect(decodeD2gsS2cPacket(w81.toUint8Array())).toEqual({
       type: 'Merc',
       kind: 'assign',
+      source: 0x81,
+      petType: 0,
       ownerId: 1,
       mercId: 99,
       classId: 271,
       nameId: 14,
+      nameDword: 0x5678000e,
       seed: 0xdeadbeef,
       value: 0xdeadbeef,
     })
@@ -105,12 +108,13 @@ describe('D2GS S->C 1.13c packet decoders (M1)', () => {
     })
   })
 
-  it('decodes 0x77 ButtonActions, 0x78 TradeAccepted (with partnerName), 0x79 GoldInTrade, and 0x92 ClearDisplay', () => {
+  it('decodes 0x77 ButtonActions, 0x78 TradePartnerInfo (with partnerName), 0x79 GoldInTrade, and 0x92 ClearDisplay', () => {
     const w77 = new ByteWriter(2)
     w77.u8(0x77)
     w77.u8(0x01)
     expect(decodeD2gsS2cPacket(w77.toUint8Array())).toEqual({
       type: 'Trade',
+      source: 0x77,
       action: 0x01,
     })
 
@@ -120,6 +124,7 @@ describe('D2GS S->C 1.13c packet decoders (M1)', () => {
     w78.u32LE(7)
     expect(decodeD2gsS2cPacket(w78.toUint8Array())).toEqual({
       type: 'Trade',
+      source: 0x78,
       action: 0x78,
       partnerId: 7,
       partnerName: 'TradeBuddy',
@@ -131,6 +136,7 @@ describe('D2GS S->C 1.13c packet decoders (M1)', () => {
     w79.u32LE(12500)
     expect(decodeD2gsS2cPacket(w79.toUint8Array())).toEqual({
       type: 'Trade',
+      source: 0x79,
       action: 0x7901,
       gold: 12500,
     })
@@ -231,7 +237,8 @@ describe('D2GS S->C 1.13c packet decoders (M1)', () => {
       expect(bossEv.unit.isSuperUnique).toBe(true)
       expect(bossEv.unit.superUniqueId).toBe(0)
       expect(bossEv.unit.bossMods).toEqual([8, 9])
-      expect(bossEv.unit.nameSeed).toBe(0x1234)
+      // D2Client.dll 0x6fb5e5ca..0x6fb5e5cf: reads 16 bits, truncates to low 8 bits (`movzx si, al`)
+      expect(bossEv.unit.nameSeed).toBe(0x34)
       expect(bossEv.unit.ownerId).toBe(0xdeadbeef)
       expect(bossEv.unit.compVariants).toHaveLength(16)
     }

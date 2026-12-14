@@ -104,7 +104,7 @@ import {
   isItemRatioTableLoaded113c,
   isSgptDataTablesLoaded113c,
 } from './k2-real-itemdrop-113c.ts'
-import { SUNIT_IsDeadOrDying113c } from './monster-events.ts'
+import { MONSTER_IsContinuousMode113c, SKILLS_SetUsedSkill113c, SUNIT_IsDeadOrDying113c } from './monster-events.ts'
 import {
   AI_InitMonsterAiThinkFn113c,
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
@@ -263,7 +263,7 @@ function executeMonsterModeTransition(
       return hooks.onMonsterStartMode(m, pGame, pModeArgs, 1) | 0
     }
     if (world !== undefined) {
-      return MONSTER_StartModeWorld113c(world, pMonster, mode, pTarget, 0, 0) ? 1 : 0
+      return MONSTER_StartModeWorld113c(world, pMonster, mode, pTarget, 0, 0, byte15 & 0xff, 1) ? 1 : 0
     }
     return MONSTER_StartMode113c(m, pGame, pMonster, mode, pTarget, 0, 0, byte15 & 0xff, 1) | 0
   } finally {
@@ -317,7 +317,10 @@ function executeAiApproachTarget(
   if (pPath !== 0) {
     PATH_SetStepNum113c(m, pPath, stepNum)
   }
-  const ok = MONSTER_StartMode113c(m, pGame, pMonster, actualMode, pTarget, targetX, targetY) | 0
+  // D2Game:0x6FD125A5 -> 0x6FC95070 clears pUsedSkill and computes bPathType (+0x15)
+  SKILLS_SetUsedSkill113c(m, pMonster >>> 0, 0)
+  const bPathType = MONSTER_IsContinuousMode113c(m, pMonster >>> 0, actualMode) ? 0x65 : 0x64
+  const ok = MONSTER_StartMode113c(m, pGame, pMonster, actualMode, pTarget, targetX, targetY, bPathType, 1) | 0
   if (ok === 0) {
     if ((flags & 4) !== 0) {
       EVENT_DeleteEventByArg14_113c(m, pGame, pMonster, 2, 0)

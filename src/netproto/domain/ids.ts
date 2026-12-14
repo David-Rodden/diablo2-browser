@@ -279,6 +279,10 @@ export interface UnitSnapshot {
   readonly compVariants?: readonly number[] | undefined
   readonly ownerType?: UnitType | undefined
   readonly ownerId?: number | undefined
+  /** S2C 0xAC flags-block 32-bit `nOwnerGUID` (`D2Client.dll 0x6fb5e5ea`), independent of trailing `#10069` player owner. */
+  readonly monsterOwnerId?: number | undefined
+  /** S2C 0xAC trailing 31-bit player owner GUID (`D2Client.dll 0x6fb5e727..0x6fb5e730` -> `D2Common.#10069`). */
+  readonly playerOwnerId?: number | undefined
   readonly states?: readonly number[] | undefined
   readonly hidden?: boolean | undefined
   /** S2C 0xAC trailing Send-Other stat list (D2Client.dll 0x6fb5e73c..0x6fb5e85a). */

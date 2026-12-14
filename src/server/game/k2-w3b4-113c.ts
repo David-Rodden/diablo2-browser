@@ -2533,8 +2533,9 @@ export function SKILLS_AuraCallback_ApplyAuraStatListFromCtx_6FC6C220_113c(
 }
 
 /**
- * `SrvSt` handler that rolls melee ToHit (`0x6FCFE5A0`), rolls skill elemental damage (`+0x20`),
- * evaluates `dwCalc1` (`+0x0c`) and elemental conversion (`+0x65`/`+0x68`), and allocates combat (`0x6FCFDDE0`).
+ * `SrvSt` handler that rolls melee ToHit (`0x6FCFE5A0`), rolls skill lightning damage (`+0x1c`,
+ * `D2DamageStrc.dwLtngDamage`), evaluates `dwCalc1` (`+0x0c`) and elemental conversion
+ * (`+0x65`/`+0x68`), and allocates combat (`0x6FCFDDE0`).
  *
  * @va D2Game:0x6FC6C3A0
  */
@@ -2569,7 +2570,8 @@ export function SKILLS_SrvSt_MeleeWithSkillElemDamage_6FC6C3A0_113c(
       const minElem = SKILLS_GetSkillElemMinDamage113c(m, pUnit, nSkillId, nSkillLevel, 1) | 0
       const maxElem = SKILLS_GetSkillElemMaxDamage113c(m, pUnit, nSkillId, nSkillLevel, 1) | 0
       const roll = SEED_RollLimitedFast113c(m, (pUnit + 0x20) >>> 0, (maxElem - minElem) | 0) | 0
-      m.setU32((pDmg + 0x20) >>> 0, ((minElem + roll) | 0) >>> 0)
+      // 0x6FC6C473: push edi (esp = B - 4, pDmg = esp + 0x20); mov [esp+0x3c], eax => pDmg + 0x1c (dwLtngDamage)
+      m.setU32((pDmg + 0x1c) >>> 0, ((minElem + roll) | 0) >>> 0)
       const enhDmg = SKILLS_EvalCalcByOffset113c(
         m,
         pUnit,

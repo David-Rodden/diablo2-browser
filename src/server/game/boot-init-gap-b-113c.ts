@@ -872,7 +872,9 @@ export function D2GAME_ARENA_FindPlayerSlotByUnit113c(
 ): D2Ptr {
   hitD2GameVa113c(0x6FCAF5C0)
   const pArena = mem.u32(pGame + 0x1d24) >>> 0
+  if (pArena === 0) return 0
   const pTable = mem.u32(pArena + 4) >>> 0
+  if (pTable === 0) return 0
   mem.setU32(pOutIndex, 0)
   for (let idx = 0; idx < 0x40; idx += 1) {
     mem.setU32(pOutIndex, idx)

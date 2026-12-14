@@ -1206,6 +1206,8 @@ export function spawnMissileByKeyImpl(
     ownerId: opts?.ownerId,
   })
   unit.missileKey = cleanKey
+  unit.rawOwnerType = opts?.rawOwnerType
+  unit.missileCreateFlags = opts?.missileCreateFlags
   unit.targetX = targetX
   unit.targetY = targetY
   unit.vx = vx
@@ -1304,17 +1306,23 @@ export function spawnMissileByKeyImpl(
     unit.pierce = opts.pierce
   } else if (canPierce) {
     const ownerUnit =
-      opts?.ownerId !== undefined
-        ? this.getUnit(opts.ownerType ?? 'player', opts.ownerId)
-        : opts?.ownerType === 'player' || !opts?.ownerType
-          ? this.getUnit('player', this.selfId || 1)
-          : undefined
+      opts?.ownerId !== undefined && opts?.ownerType !== undefined
+        ? this.getUnit(opts.ownerType, opts.ownerId)
+        : opts?.rawOwnerType !== undefined
+          ? undefined
+          : opts?.ownerId !== undefined
+            ? this.getUnit('player', opts.ownerId)
+            : opts?.ownerType === 'player' || !opts?.ownerType
+              ? this.getUnit('player', this.selfId || 1)
+              : undefined
     const isSelfOwner =
       ownerUnit?.unitType === 'player' && (ownerUnit.id === this.selfId || this.selfId === 0)
+    // Note: stat 328 (0x148) on monsters is initialized to (x + y) & 0xFFFF by S2C 0xAC (D2Client.dll 0x6fb5e705),
+    // not a pierce-chance percentage; never read it as pierce chance for monster owners.
     const statPierce =
       (ownerUnit?.stats.get(166) ?? 0) +
       (ownerUnit?.stats.get(156) ?? 0) +
-      (ownerUnit?.stats.get(328) ?? 0) +
+      (ownerUnit?.unitType === 'player' ? (ownerUnit.stats.get(328) ?? 0) : 0) +
       (isSelfOwner
         ? (this._self.stats.get(166) ?? 0) +
           (this._self.stats.get(156) ?? 0) +

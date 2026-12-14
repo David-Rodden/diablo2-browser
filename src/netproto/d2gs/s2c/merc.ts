@@ -84,20 +84,23 @@ export function decode0x81AssignMerc(pkt: Uint8Array): ServerEvent {
   requirePacketLength(pkt, '0x81 AssignMerc', 20)
   const r = new ByteReader(pkt)
   r.u8() // 0x81
-  r.u8() // kind
+  const petType = r.u8() // @0x1: pet kind (7 = hireling; all kinds register in g_pPetList)
   const classId = r.u16LE()
   const ownerId = r.u32LE()
   const mercId = r.u32LE()
-  const seed = r.u32LE() // @0xC
-  const nameDword = r.u32LE() // @0x10
+  const seed = r.u32LE() // @0xC -> pet+0x24
+  const nameDword = r.u32LE() // @0x10 -> pet+0x28
   const nameId = nameDword & 0xffff
   return {
     type: 'Merc',
     kind: 'assign',
+    source: 0x81,
+    petType,
     ownerId,
     mercId,
     classId,
     nameId,
+    nameDword,
     seed,
     value: seed,
   }

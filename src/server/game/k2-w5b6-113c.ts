@@ -230,7 +230,11 @@ import {
   AI_CalcApproxDistFromUnitToCoords_6FCD0980_113c,
   MONSTER_MorphMonsterClassId_6FCCFC50_113c,
 } from './k2-w4b7-113c'
-import { SUNIT_IsDeadOrDying113c, UNITS_ChangeAnimMode113c } from './monster-events'
+import {
+  MONSTER_IsContinuousMode113c,
+  SUNIT_IsDeadOrDying113c,
+  UNITS_ChangeAnimMode113c,
+} from './monster-events'
 import { OBJECTS_InitObjectUnit113c } from './objects-populate-113c'
 import {
   AI_InitMonsterAiThinkFn113c,
@@ -429,7 +433,10 @@ function aiApproachTarget6FD12540(
   }
   const pPath = pUnit !== 0 ? m.u32((pUnit + 0x2c) >>> 0) : 0
   if (pPath !== 0) PATH_SetStepNum113c(m, pPath, nStepNum | 0)
-  const res = MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, mode, pTarget >>> 0, nX | 0, nY | 0) | 0
+  // D2Game:0x6FD125A5 -> 0x6FC95070 clears pUsedSkill and computes bPathType (+0x15)
+  if (pUnit !== 0) SKILLS_SetUsedSkillMemPort113c(m, pUnit >>> 0, 0)
+  const bPathType = MONSTER_IsContinuousMode113c(m, pUnit >>> 0, mode) ? 0x65 : 0x64
+  const res = MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, mode, pTarget >>> 0, nX | 0, nY | 0, bPathType, 1) | 0
   if (res !== 0) return res
   const flagsByte = dwFlags & 0xff
   if ((flagsByte & 4) !== 0 && pUnit !== 0) {

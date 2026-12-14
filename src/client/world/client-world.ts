@@ -19,6 +19,7 @@ import {
   type ServerEvent,
   type UnitRef,
   type UnitType,
+  type UnitTypeName,
 } from '../../netproto/index.ts'
 import { type CharsiImbueOptions } from '../../common/items/item-bridge.ts'
 import { computeSetBonusStats, resolveSetItemIdByCodeOrName } from '../ui-model/set-bonuses.ts'
@@ -90,7 +91,11 @@ import { resolveMonsterPaletteIndex113c } from '../../common/units/monster-color
 import { resolveStateLightColor113c } from '../view/unit-drawables.ts'
 import { ClientInventoryManager, type ClientItemContainers } from './inventory.ts'
 import { MutableSelfPlayerState, type SelfPlayerState } from './self.ts'
-import { QuestLogState } from './quest-log-state.ts'
+import {
+  QuestLogState,
+  type Quest50SideEffects,
+  type Quest5DSideEffects,
+} from './quest-log-state.ts'
 import { SKILLS_BY_ID } from '../../common/data/skills-catalog.ts'
 import {
   SEED_InitLowSeed,
@@ -104,9 +109,11 @@ import { getTblLang } from '../i18n/lang.ts'
 import { type WorldSoundRequest } from '../audio/d2gs-play-sound-113c.ts'
 
 import {
+  ACT_UNLOAD_TIMEOUT_MS_113C,
   DEAD_MERC_NAME_ID_NONE,
   UnitMap,
   getMonsterOneShotDefaultFrames,
+  getPortalLevelBit113c,
   isMonsterOneShotMode,
   type ChatLogEntry,
   type ClientWorldInternal,
@@ -114,12 +121,16 @@ import {
   type MercenaryState,
   type NpcInteractionState,
   type NpcTransactionRecord,
+  type ObjectSpeechDialogState,
   type PartyMemberState,
   type PortalState,
   type RosterPetState,
+  type SaveChunkReassemblyState,
   type ScreenShakeState,
   type SpawnMissileOptions,
+  type StandaloneObjectBannerState,
   type TradeSessionState,
+  type WorldEnvironmentState,
 } from './world-skill-state-tables.ts'
 import {
   clearScreenShakeImpl,
@@ -231,6 +242,8 @@ export class ClientWorld {
   hardcore = false
   expansion = true
   ladder = false
+  /** Raw 32-bit `S2C 0x01 GameFlags` arena flags (`D2Client.dll [0x6fb9264c]`, bit `0x800` = hardcore). */
+  arenaFlags = 0
   private _areaId = 0
   loading = true
   selfId = 0
@@ -314,10 +327,55 @@ export class ClientWorld {
   private readonly _questLog = new QuestLogState()
   private _hasPlayerQuests = false
   private readonly _party = new Map<number, PartyMemberState>()
+  /** Detached roster list (`D2Client.dll [0x6fbcbc18]`): holds corpse-first players before `S2C 0x5B` recycles them. */
+  private readonly _detachedParty = new Map<number, PartyMemberState>()
+  /** Directed player relation table (`roster+0x34`, `D2Client.dll 0x6fb5d7b0 -> 0x6faffe20/0x6faffd10`): `srcId -> (dstId -> u16 flags)`. */
+  private readonly _playerRelations = new Map<number, Map<number, number>>()
   private readonly _corpses = new Map<number, number>()
+  /** Controlled client unit pointer (`D2Client.dll [0x6fbcbbfc]`, set by `S2C 0x0B` at `0x6fb5d734`). */
+  private _controlledUnit: { readonly unitType: UnitTypeName; readonly id: number } | null = null
+  /** Low byte of controlled unit classId (`D2Client.dll [0x6fbc991c]`, set by `S2C 0x0B` at `0x6fb5d720`). */
+  private _controlledUnitClassId = 0
+  /** Monotonic stamp incremented on roster sort/refresh (`D2Client.dll 0x6fb4da70`, triggered by `0x5B`/`0x5C`/`0x75`/`0x7F`). */
+  private _rosterSortSeq = 0
+  /** Monotonic stamp incremented on pet hostility visual refresh (`0x6fad1cc0` via `0x75`, `0x6fad1bf0` via `0x8C`). */
+  private _petHostilityRefreshSeq = 0
+  /** True once `0x03 LoadAct` has loaded a client act (`[0x6fbcc3b8] != NULL`). */
+  private _hasLoadedAct = false
+  /** Monotonic stamp incremented when `S2C 0x01 GameFlags` invokes `InitUI` (`D2Client.dll 0x6fb5fa90 -> 0x6fb73540`). */
+  private _gameFlagsInitUiSeq = 0
+  /** Count of received `S2C 0x02 GameLogonSuccess` packets (`D2Client.dll [0x6fbcc4e0]`/`[0x6fbcc4e8]`). */
+  private _gameLogonSuccessCount = 0
+  /** D2GS connection flag (`D2Client.dll [0x6fbcc39c]`), set to `true` by `S2C 0xAF CompressionInfo` (`0x6fb5d46a`). */
+  private _serverConnected = false
+  /** Last `S2C 0xAF` compression mode byte (`pkt[1]`), or `null` before `0xAF`. */
+  private _compressionMode: number | null = null
+  /** Act-unloading flag (`D2Client.dll [0x6fbcc3a8]`), set by `S2C 0x05 UnloadDone`, cleared by `S2C 0x04 LoadDone`. */
+  private _unloading = false
+  /** World-clock timestamp recorded by `S2C 0x05 UnloadDone` (`D2Client.dll [0x6fbc9884]`), compared against `0x2BF20` ms. */
+  private _unloadStartedAtMs: number | null = null
+  /** Monotonic stamp incremented on `S2C 0x04 LoadDone` (`D2Client.dll 0x6fb5dfe0 -> 0x6fb1d1c0`). */
+  private _loadDoneSeq = 0
+  /** Raw `S2C 0xB4` disconnect/reject reason code (`u32@1`), or `null` if none recorded. */
+  private _lastLogoutReason: number | null = null
+  /** Mapped `D2Client.dll [0x6fbc9938]` internal error code from `S2C 0xB4` (`0x6fb5cbf0`), or `null`. */
+  private _lastLogoutErrorCode: number | null = null
+  /** Last environment state initialized via `D2Common.#10358` (`S2C 0x53` or `S2C 0x5A` event `0x12` eclipse `(5,0,true)`). */
+  private _environmentState: WorldEnvironmentState | null = null
+  private _environmentOverrideSeq = 0
+  /** `S2C 0xB3 SaveChunk` reassembly state (`D2Client.dll 0x6fb5cd70`: `[0x6fbcbbcc]` / `[0x6fbcbbd0]`). */
+  private _saveChunkBuf: Uint8Array | null = null
+  private _saveChunkOffset = 0
+  private _saveChunkTotalSize = 0
+  private _lastCompletedSave: Uint8Array | null = null
+  private _lastCompletedSaveValidD2s = false
+  private _completedSaveSeq = 0
   private readonly _trade: TradeSessionState = {
     active: false,
     lastAction: 0,
+    tradeState: 0,
+    panelOpen: false,
+    lastCloseResult: null,
     pendingModal: null,
     partnerGold: 0,
     selfGold: 0,
@@ -325,6 +383,48 @@ export class ClientWorld {
     partnerAccepted: false,
     acceptDisabled: false,
   }
+  /** Active `gpNpcMessageList` (`D2Client.dll [0x6fbc3b10]`, freed & nulled by `S2C 0x27` when `unitType` not in `{1, 2}`). */
+  private _npcMessageList: readonly { readonly menu: number; readonly stringId: number }[] | null = null
+  /** Last `S2C 0x27` `unitType===2 && slot[0].menu===3` standalone banner (`D2Client.dll [0x6fbc3a60]`). */
+  private _standaloneObjectBanner: StandaloneObjectBannerState | null = null
+  private _standaloneObjectBannerSeq = 0
+  /** Last `S2C 0x27` `unitType===2 && slot[0].menu!==3` object speech scroll (`D2Client.dll [0x6fbc3ac6]/[0x6fbc3af4]`). */
+  private _objectSpeechDialog: ObjectSpeechDialogState | null = null
+  private _objectSpeechDialogSeq = 0
+  /** Target monster ID whose `wantsInteract` was cleared by `S2C 0x28` (`0x6faf6770`) right before `NpcInit`. */
+  private _pre0x28WantsInteractUnitId: number | null = null
+  /** Item-accept UI state (`D2Client.dll [0x6fbbb214]`: `0` closed, `1` open, `2` wait widget destroyed by `0x58` action 4). */
+  private _itemAcceptState = 0
+  /** Item-accept UI target unit ID (`D2Client.dll [0x6fbbb21c]`, set by `0x58` action 0). */
+  private _itemAcceptTargetUnitId = 0
+  /**
+   * Inventory screen mode (`D2Client.dll [0x6fbcbc34]`):
+   * `0x00` none, `0x06` shop, `0x07` gamble, `0x0A` trade wait/request (`0x6fb41070(0)`),
+   * `0x0B` active trade (`0x6fb41070(1)`), `0x0C` stash, `0x0D` stash gold, `0x0E` cube, `0x13` item-accept/orifice.
+   * `S2C 0x77 0x11` (`0x6fb48320`) closes stash only when this equals `0x0C` or `0x0D`.
+   */
+  private _inventoryMode = 0
+  /** Ephemeral busy signal fed by L2 before applying `S2C 0x77 0x01` (chat/esc/gold dialog/HUD cursor open). */
+  private _tradeIncomingBlocked = false
+  /** Ephemeral open UI context fed by L2 before applying `S2C 0x77 0x00/0x01` (`0x6fb09f59..c1` / `0x6fb0a181..e1`). */
+  private _pendingTradeOpenUiIds: readonly number[] | null = null
+  private _pendingTradeUiConflictPolicy: ((openUiId: number) => number) | null = null
+  private _pendingTradeSpeechOpen = false
+  private _pendingTradeUiEffects: {
+    readonly uiCloseIds: readonly number[]
+    readonly uiCancelNpc: boolean
+  } | null = null
+  /** Queued `C2S 0x4F ClickButton` protocol replies emitted by `S2C 0x77` (`0x01` reject, `0x02`/err cancel, `0x06` gold sync). */
+  private readonly _pendingTradeReplies: Array<{
+    readonly buttonId: number
+    readonly amount: number
+    readonly preserveTradeState7?: boolean | undefined
+  }> = []
+  /** Ephemeral open UI context fed by L2 before applying `S2C 0x5D` (`0x6face42e..0x6face483`). */
+  private _pendingQuestOpenUiIds: readonly number[] | null = null
+  private _pendingQuestUiConflictPolicy: ((openUiId: number) => number) | null = null
+  private _pendingQuest50Effects: Quest50SideEffects | null = null
+  private _pendingQuest5DEffects: Quest5DSideEffects | null = null
   private _merc: MercenaryState | null = null
   private readonly _mercHireList: MercHireEntry[] = []
   private readonly _pendingMercStats = new Map<number, Map<number, number>>()
@@ -375,6 +475,37 @@ export class ClientWorld {
   private _closeCancelablePanelsSeq = 0
   /** Monotonic stamp incremented when equipped-item refresh runs (D2Client.dll 0x6fb32fe0). */
   private _equipmentRecalcSeq = 0
+  /** Monotonic stamp incremented on remote-player `0x6fb32fe0` refresh (S2C 0x20 stats 0/2). */
+  private _remoteEquipmentRecalcSeq = 0
+  /** Monotonic stamp incremented when local player level-up item/skill refresh runs (`D2Client.dll 0x6fb5c970`). */
+  private _levelItemSkillRefreshSeq = 0
+  /** Waiting-for-skill-update flag (`D2Client.dll [0x6fbcbfb8]`, cleared to 0 by S2C 0x21 at `0x6fb5c955`). */
+  private _waitingForSkillUpdate = false
+  /**
+   * Persistent cursor targeting state (`D2Client.dll 0x6fb36a40`):
+   * `[0x6fbcb834]` (itemId), `[0x6fbcb858]` (icon), `[0x6fbcb854]` (mode: 5 idle / 6 target), `[0x6fbcb864]` (state: 1 idle / 6 target).
+   */
+  private _cursorTargetState: {
+    readonly itemId: number
+    readonly icon: number
+    readonly skillId: number
+    readonly mode: 5 | 6
+    readonly state: 1 | 6
+  } = { itemId: 0, icon: 0, skillId: 0xffff, mode: 5, state: 1 }
+  /** Warp-fade end timestamp in ms (`[0x6fbcc554] = GetTickCount() + 0x1f4`, `D2Client.dll 0x6fb57f1f -> 0x6fac0ea0`). */
+  private _warpFadeUntilMs = 0
+  /** Most recent local-player position check via `D2Client.dll 0x6fada1b0` (triggers C2S 0x5F at L2 when drifted). */
+  private _lastSelfDriftCheck: {
+    readonly serverX: number
+    readonly serverY: number
+    readonly clientX: number
+    readonly clientY: number
+    readonly targetX: number
+    readonly targetY: number
+    readonly threshold: number
+    readonly flag: 0 | 1 | 2
+    readonly drifted: boolean
+  } | null = null
   private readonly _npcInfoByUnitId = new Map<
     number,
     {
@@ -404,10 +535,13 @@ export class ClientWorld {
   private readonly _pendingGambleIdentifyItemIds: number[] = []
   /** Outstanding gamble `0x32 NpcBuy` requests awaiting their purchased item (#1006). */
   private _pendingGambleBuyCount = 0
-  private _pendingUseStackableCursor: {
-    readonly cursorAction: number
+  private _pendingCursorItemAssign: {
+    readonly cancelled: boolean
+    readonly icon: number
     readonly itemId: number
     readonly skillId: number
+    readonly autoOpenInventory: boolean
+    readonly itemFound: boolean
   } | null = null
   private _clockMs: number | null = null
   private _clockExplicit = false
@@ -419,14 +553,37 @@ export class ClientWorld {
     return this._pendingGambleIdentifyItemIds.splice(0, this._pendingGambleIdentifyItemIds.length)
   }
 
-  consumePendingUseStackableItem(): {
-    readonly cursorAction: number
+  /** Consumes the most recent S2C 0x3F AssignCursorItem UI notification (`D2Client.dll 0x6fb36a40`). */
+  consumePendingCursorItemAssign(): {
+    readonly cancelled: boolean
+    readonly icon: number
     readonly itemId: number
     readonly skillId: number
+    readonly autoOpenInventory: boolean
+    readonly itemFound: boolean
   } | null {
-    const cur = this._pendingUseStackableCursor
-    this._pendingUseStackableCursor = null
+    const cur = this._pendingCursorItemAssign
+    this._pendingCursorItemAssign = null
     return cur
+  }
+
+  /** Persistent S2C 0x3F cursor targeting state (`[0x6fbcb834/54/58/64]`). */
+  get cursorTargetState(): {
+    readonly itemId: number
+    readonly icon: number
+    readonly skillId: number
+    readonly mode: 5 | 6
+    readonly state: 1 | 6
+  } {
+    return this._cursorTargetState
+  }
+
+  /** Waiting-for-skill-update flag (`D2Client.dll [0x6fbcbfb8]`, cleared by S2C 0x21 on valid unit). */
+  get waitingForSkillUpdate(): boolean {
+    return this._waitingForSkillUpdate
+  }
+  set waitingForSkillUpdate(value: boolean) {
+    this._waitingForSkillUpdate = value
   }
 
   private readonly _soundRequests: WorldSoundRequest[] = []
@@ -726,6 +883,13 @@ export class ClientWorld {
     unit.x = npcUnit.preciseX
     unit.y = npcUnit.preciseY
     unit.hitClass = npcUnit.hitClass
+    unit.monsterData17 = npcUnit.monsterData17
+    unit.lastServerX = npcUnit.lastServerX
+    unit.lastServerY = npcUnit.lastServerY
+    if (npcUnit.pDynamicPath) {
+      unit.footprintCollisionMask = npcUnit.pDynamicPath.nFootprintCollisionMask
+      unit.collisionMask = npcUnit.pDynamicPath.nMoveTestCollisionMask
+    }
     const npcDead =
       (npcUnit.dwFlags & 0x10000) !== 0 ||
       npcUnit.dwAnimMode === MONMODE_DEATH ||
@@ -1051,12 +1215,16 @@ export class ClientWorld {
     this._waypointOpen = false
     this._waypointUnitId = null
     this._trade.active = false
+    this._trade.panelOpen = false
+    this._trade.tradeState = 0
     this._trade.pendingModal = null
     this._trade.selfAccepted = false
     this._trade.partnerAccepted = false
     this._trade.acceptDisabled = false
     this._trade.partnerGold = 0
     this._trade.selfGold = 0
+    this._itemAcceptState = 0
+    this._inventoryMode = 0
     this._pendingCloseCancelablePanels = true
     this._closeCancelablePanelsSeq++
   }
@@ -1064,6 +1232,200 @@ export class ClientWorld {
   /** Monotonic counter of local equipped-item recalculations (`D2Client.dll 0x6fb32fe0`). */
   get equipmentRecalcSeq(): number {
     return this._equipmentRecalcSeq
+  }
+
+  /** Monotonic counter of remote-player equipped-item recalculations (`D2Client.dll 0x6fb5eb4e -> 0x6fb32fe0`). */
+  get remoteEquipmentRecalcSeq(): number {
+    return this._remoteEquipmentRecalcSeq
+  }
+
+  /** Monotonic counter of local level-up item/skill refreshes (`D2Client.dll 0x6fb5eb6c -> 0x6fb5c970`). */
+  get levelItemSkillRefreshSeq(): number {
+    return this._levelItemSkillRefreshSeq
+  }
+
+  /** Directed player relation table (`roster+0x34`, `S2C 0x8C`, `D2Client.dll 0x6fb5d7b0`). */
+  get playerRelations(): ReadonlyMap<number, ReadonlyMap<number, number>> {
+    return this._playerRelations
+  }
+
+  /** Returns the directed 16-bit relation bitmask `srcId -> dstId` (`0x01`=loot, `0x04`=squelch, `0x08`=hostile; `0x6faffd90`). */
+  getPlayerRelationFlags(srcId: number, dstId: number): number {
+    if (srcId === dstId || srcId === 0xffffffff) return 0
+    const canonicalSrc = this._party.has(srcId) ? srcId : this._corpses.get(srcId)
+    if (canonicalSrc === undefined) return 0
+    return this._playerRelations.get(canonicalSrc)?.get(dstId) ?? 0
+  }
+
+  /** Tests whether any bit in `mask` is set in directed relation `srcId -> dstId` (`D2Client.dll 0x6faffd90`). */
+  testPlayerRelationBit(srcId: number, dstId: number, mask: number): boolean {
+    return (this.getPlayerRelationFlags(srcId, dstId) & mask) !== 0
+  }
+
+  /** Currently controlled unit set by `S2C 0x0B GameHandshake` (`D2Client.dll [0x6fbcbbfc]`). */
+  get controlledUnit(): { readonly unitType: UnitTypeName; readonly id: number } | null {
+    return this._controlledUnit
+  }
+
+  /** Low byte of controlled unit's `classId` (`D2Client.dll [0x6fbc991c]`, written by `S2C 0x0B`). */
+  get controlledUnitClassId(): number {
+    return this._controlledUnitClassId
+  }
+
+  /** Monotonic stamp bumped on `0x6fb4da70` roster sort (`S2C 0x75`). */
+  get rosterSortSeq(): number {
+    return this._rosterSortSeq
+  }
+
+  /** Monotonic stamp bumped on `0x6fad1cc0` (`0x75`, petType 4) / `0x6fad1bf0` (`0x8C`, skeletons 363/364) refresh. */
+  get petHostilityRefreshSeq(): number {
+    return this._petHostilityRefreshSeq
+  }
+
+  /** Most recent client act environment parameters (`D2Common.#10358`, incl. `0x5A` event `0x12` eclipse `(5,0,true)`). */
+  get environmentState(): WorldEnvironmentState | null {
+    return this._environmentState
+  }
+
+  /** Monotonic counter of `D2Common.#10358` environment updates on this world. */
+  get environmentOverrideSeq(): number {
+    return this._environmentOverrideSeq
+  }
+
+  /** Last fully reassembled `S2C 0xB3` save payload (copied out before freeing the active chunk buffer). */
+  get lastCompletedSave(): Uint8Array | null {
+    return this._lastCompletedSave
+  }
+
+  /** Current `S2C 0xB3 SaveChunk` reassembly status (`D2Client.dll 0x6fb5cd70`). */
+  get saveChunkState(): SaveChunkReassemblyState {
+    return {
+      inProgress: this._saveChunkBuf !== null,
+      offset: this._saveChunkOffset,
+      totalSize: this._saveChunkTotalSize,
+      completedSeq: this._completedSaveSeq,
+      lastCompletedSize: this._lastCompletedSave?.byteLength ?? 0,
+      lastCompletedValidD2s: this._lastCompletedSaveValidD2s,
+    }
+  }
+
+  /** Active `gpNpcMessageList` (`D2Client.dll [0x6fbc3b10]`); `null` when freed by `S2C 0x27` with `unitType` outside `{1, 2}`. */
+  get npcMessageList(): readonly { readonly menu: number; readonly stringId: number }[] | null {
+    return this._npcMessageList
+  }
+
+  /** Latest `S2C 0x27` `unitType===2 && slot[0].menu===3` standalone banner (`D2Client.dll 0x6fb2c8f0`, `[0x6fbc3a60]`). */
+  get standaloneObjectBanner(): StandaloneObjectBannerState | null {
+    return this._standaloneObjectBanner
+  }
+
+  /** Latest `S2C 0x27` `unitType===2 && slot[0].menu!==3` object speech scroll (`D2Client.dll 0x6fb2d200`, `[0x6fbc3ac6]/[0x6fbc3af4]`). */
+  get objectSpeechDialog(): ObjectSpeechDialogState | null {
+    return this._objectSpeechDialog
+  }
+
+  /** Item-accept UI state (`D2Client.dll [0x6fbbb214]`: `0` closed, `1` open, `2` wait widget cleared by `S2C 0x58` action 4). */
+  get itemAcceptState(): number {
+    return this._itemAcceptState
+  }
+
+  /** Item-accept target unit ID (`D2Client.dll [0x6fbbb21c]`, set by `S2C 0x58` action 0). */
+  get itemAcceptTargetUnitId(): number {
+    return this._itemAcceptTargetUnitId
+  }
+
+  /** Inventory mode (`D2Client.dll [0x6fbcbc34]`: `0x0C`/`0x0D` stash, `0x0E` cube, `0x0A` trade, `0x13` item-accept). */
+  get inventoryMode(): number {
+    return this._inventoryMode
+  }
+
+  /** Set inventory mode (`[0x6fbcbc34]`, e.g. `0x0D` while stash gold transfer dialog is open). */
+  setInventoryMode(mode: number): void {
+    this._inventoryMode = mode & 0xff
+  }
+
+  /** Restore trade state machine value (`[0x6fbcc2cc]`, e.g. keeping state `7` after `0x6fb09650` cancel send). */
+  setTradeState(state: number): void {
+    this._trade.tradeState = state
+  }
+
+  /** Set whether incoming `S2C 0x77 0x01` trade request must auto-reject (`C2S 0x4F subcmd=2`) due to chat/menu/dialog/cursor. */
+  setTradeIncomingBlocked(blocked: boolean): void {
+    this._tradeIncomingBlocked = blocked
+  }
+
+  /** Provide currently open 1.13c UI IDs & NPC speech flag (`[0x6fbc3a68]`) for `S2C 0x77 0x00/0x01` UI `0x17` conflict walk. */
+  setPendingTradeOpenUiIds(
+    openUiIds: readonly number[] | null,
+    policy?: ((openUiId: number) => number) | null,
+    speechOpen = false,
+  ): void {
+    this._pendingTradeOpenUiIds = openUiIds
+    this._pendingTradeUiConflictPolicy = policy ?? null
+    this._pendingTradeSpeechOpen = speechOpen
+  }
+
+  /** Consume UI close/NPC-cancel side effects collected by `S2C 0x77 0x00/0x01` UI `0x17` conflict walk. */
+  consumePendingTradeUiEffects(): {
+    readonly uiCloseIds: readonly number[]
+    readonly uiCancelNpc: boolean
+  } | null {
+    const fx = this._pendingTradeUiEffects
+    this._pendingTradeUiEffects = null
+    return fx
+  }
+
+  /** Drain queued `C2S 0x4F ClickButton` replies emitted by `S2C 0x77` (`0x01`/`0x02`/`0x06`/error-cancel). */
+  drainPendingTradeReplies(): Array<{
+    readonly buttonId: number
+    readonly amount: number
+    readonly preserveTradeState7?: boolean | undefined
+  }> {
+    if (this._pendingTradeReplies.length === 0) return []
+    return this._pendingTradeReplies.splice(0, this._pendingTradeReplies.length)
+  }
+
+  /** Provide currently open 1.13c UI IDs for the `S2C 0x5D` `alertState===0` conflict walk (`0x6face42e`). */
+  setPendingQuestOpenUiIds(
+    openUiIds: readonly number[] | null,
+    policy?: ((openUiId: number) => number) | null,
+  ): void {
+    this._pendingQuestOpenUiIds = openUiIds
+    this._pendingQuestUiConflictPolicy = policy ?? null
+  }
+
+  /** Consume side effects from the latest `S2C 0x50` event (`openMercIconUi`, `sendLeaveGame0x69`). */
+  consumePendingQuest50Effects(): Quest50SideEffects | null {
+    const fx = this._pendingQuest50Effects
+    this._pendingQuest50Effects = null
+    return fx
+  }
+
+  /** Consume side effects from the latest `S2C 0x5D` event (`triggerEclipse`, `uiCloseIds`, `uiCancelNpc`, etc.). */
+  consumePendingQuest5DEffects(): Quest5DSideEffects | null {
+    const fx = this._pendingQuest5DEffects
+    this._pendingQuest5DEffects = null
+    return fx
+  }
+
+  /** Local-player warp-fade end time in ms (`[0x6fbcc554]`, `D2Client.dll 0x6fac0ea0`: `now + 500`). */
+  get warpFadeUntilMs(): number {
+    return this._warpFadeUntilMs
+  }
+
+  /** Last local-player position check executed via `D2Client.dll 0x6fada1b0`. */
+  get lastSelfDriftCheck(): {
+    readonly serverX: number
+    readonly serverY: number
+    readonly clientX: number
+    readonly clientY: number
+    readonly targetX: number
+    readonly targetY: number
+    readonly threshold: number
+    readonly flag: 0 | 1 | 2
+    readonly drifted: boolean
+  } | null {
+    return this._lastSelfDriftCheck
   }
 
   /**
@@ -2305,8 +2667,18 @@ export class ClientWorld {
   }
 
   /**
-   * D2Client.dll 0x6FB5CA40 / 0x6FAD1D60: checks whether a monster unit ID belongs to the local
-   * player's living mercenary (`dwPetType == 7` in `g_pRosterPetList`, or active `this._merc`).
+   * D2Client.dll 0x6FB5CA4C..0x6FB5CA9B (S2C 0x0A) & 0x6FB5E687..0x6FB5E6BC (S2C 0xAC):
+   * walks `g_pRosterPetList` (`0x6FBCC4D4`) for `dwPetType == 7 && dwOwnerId == selfId` and compares
+   * `dwUnitId` WITHOUT checking `isDead` / `UNITFLAG_DEAD` (only S2C 0x7A action=0 removes the entry).
+   */
+  isOwnRosterMercUnitId(unitId: number): boolean {
+    if (unitId === 0 || this.selfId === 0) return false
+    const pet = this._pets.get(unitId)
+    return pet !== undefined && pet.petType === 7 && pet.ownerId === this.selfId
+  }
+
+  /**
+   * Checks whether a monster unit ID belongs to the local player's living mercenary.
    */
   private isOwnMercUnitId(unitId: number): boolean {
     if (unitId === 0) return false
@@ -2632,8 +3004,80 @@ export class ClientWorld {
     return this._party
   }
 
+  get detachedParty(): ReadonlyMap<number, PartyMemberState> {
+    return this._detachedParty
+  }
+
   get corpses(): ReadonlyMap<number, number> {
     return this._corpses
+  }
+
+  /** Test any bitmask against the raw 32-bit `S2C 0x01` arena flags (`D2Client.dll [0x6fb9264c]`). */
+  isArenaFlagSet(mask: number): boolean {
+    return ((this.arenaFlags & mask) >>> 0) !== 0
+  }
+
+  get gameFlagsInitUiSeq(): number {
+    return this._gameFlagsInitUiSeq
+  }
+
+  get gameLogonSuccessCount(): number {
+    return this._gameLogonSuccessCount
+  }
+
+  get serverConnected(): boolean {
+    return this._serverConnected
+  }
+
+  get compressionMode(): number | null {
+    return this._compressionMode
+  }
+
+  get unloading(): boolean {
+    return this._unloading
+  }
+
+  get unloadStartedAtMs(): number | null {
+    return this._unloadStartedAtMs
+  }
+
+  /**
+   * True when an act unload initiated by `S2C 0x05 UnloadDone` has been pending strictly longer than
+   * `ACT_UNLOAD_TIMEOUT_MS_113C` (`0x2BF20` = 180,000 ms, `D2Client.dll 0x6faf361d..0x6faf3633`: `cmp eax, 0x2bf20; jbe`).
+   */
+  isActUnloadTimedOut(nowMs?: number): boolean {
+    if (
+      !this._unloading ||
+      this._unloadStartedAtMs === null ||
+      !Number.isFinite(this._unloadStartedAtMs)
+    ) {
+      return false
+    }
+    const tNow = (this as unknown as ClientWorldInternal).resolveEventNowMs(nowMs)
+    return tNow - this._unloadStartedAtMs > ACT_UNLOAD_TIMEOUT_MS_113C
+  }
+
+  get loadDoneSeq(): number {
+    return this._loadDoneSeq
+  }
+
+  get lastLogoutReason(): number | null {
+    return this._lastLogoutReason
+  }
+
+  get lastLogoutErrorCode(): number | null {
+    return this._lastLogoutErrorCode
+  }
+
+  /** Local player portal discovery bitmask (`pPlayerData+0x2C`, `S2C 0x5F` / `D2Common.#10073` & `#10187`). */
+  get portalFlags(): number {
+    return this._self.portalFlags
+  }
+
+  /** Whether `levelId`'s `D2Common.#10805` portal bit is set in `pPlayerData+0x2C`. */
+  hasPortalFlagForLevel(levelId: number): boolean {
+    const bit = getPortalLevelBit113c(levelId)
+    return bit !== 0 && (this._self.portalFlags & bit) !== 0
   }
 
   get trade(): Readonly<TradeSessionState> {
@@ -3038,6 +3482,7 @@ export class ClientWorld {
     this.hardcore = false
     this.expansion = true
     this.ladder = false
+    this.arenaFlags = 0
     this.areaId = 0
     this.loading = true
     this.selfId = 0
@@ -3078,9 +3523,36 @@ export class ClientWorld {
     this._questLog.reset()
     this._hasPlayerQuests = false
     this._party.clear()
+    this._detachedParty.clear()
+    this._playerRelations.clear()
     this._corpses.clear()
+    this._controlledUnit = null
+    this._controlledUnitClassId = 0
+    this._rosterSortSeq = 0
+    this._petHostilityRefreshSeq = 0
+    this._hasLoadedAct = false
+    this._gameFlagsInitUiSeq = 0
+    this._gameLogonSuccessCount = 0
+    this._serverConnected = false
+    this._compressionMode = null
+    this._unloading = false
+    this._unloadStartedAtMs = null
+    this._loadDoneSeq = 0
+    this._lastLogoutReason = null
+    this._lastLogoutErrorCode = null
+    this._environmentState = null
+    this._environmentOverrideSeq = 0
+    this._saveChunkBuf = null
+    this._saveChunkOffset = 0
+    this._saveChunkTotalSize = 0
+    this._lastCompletedSave = null
+    this._lastCompletedSaveValidD2s = false
+    this._completedSaveSeq = 0
     this._trade.active = false
     this._trade.lastAction = 0
+    this._trade.tradeState = 0
+    this._trade.panelOpen = false
+    this._trade.lastCloseResult = null
     this._trade.pendingModal = null
     this._trade.partnerId = undefined
     this._trade.partnerName = undefined
@@ -3089,9 +3561,29 @@ export class ClientWorld {
     this._trade.selfAccepted = false
     this._trade.partnerAccepted = false
     this._trade.acceptDisabled = false
+    this._npcMessageList = null
+    this._standaloneObjectBanner = null
+    this._standaloneObjectBannerSeq = 0
+    this._objectSpeechDialog = null
+    this._objectSpeechDialogSeq = 0
+    this._pre0x28WantsInteractUnitId = null
+    this._itemAcceptState = 0
+    this._itemAcceptTargetUnitId = 0
+    this._inventoryMode = 0
+    this._tradeIncomingBlocked = false
+    this._pendingTradeOpenUiIds = null
+    this._pendingTradeUiConflictPolicy = null
+    this._pendingTradeSpeechOpen = false
+    this._pendingTradeUiEffects = null
+    this._pendingTradeReplies.length = 0
+    this._pendingQuestOpenUiIds = null
+    this._pendingQuestUiConflictPolicy = null
+    this._pendingQuest50Effects = null
+    this._pendingQuest5DEffects = null
     this._npcInteraction = { npcId: null, window: 'none', activeWindow: 'none', stashOpen: false, cubeOpen: false }
     this._awaitingArtisanConfirmNpcId = null
     this._pendingQuestObjectInteract = null
+    this._pendingMeleeAttack = null
     this._lastQuestQolHint = null
     // D2Client.dll 0x6faf6a30: reset NPC welcome-back / intro-played flags.
     this._npcTalkFlagsByAct.clear()
@@ -3099,6 +3591,13 @@ export class ClientWorld {
     this._pendingCloseCancelablePanels = false
     this._closeCancelablePanelsSeq = 0
     this._equipmentRecalcSeq = 0
+    this._remoteEquipmentRecalcSeq = 0
+    this._levelItemSkillRefreshSeq = 0
+    this._waitingForSkillUpdate = false
+    this._cursorTargetState = { itemId: 0, icon: 0, skillId: 0xffff, mode: 5, state: 1 }
+    this._pendingCursorItemAssign = null
+    this._warpFadeUntilMs = 0
+    this._lastSelfDriftCheck = null
     this._npcInfoByUnitId.clear()
     this._pendingWantsInteractUnitIds.clear()
     this._lastNpcTransaction = null

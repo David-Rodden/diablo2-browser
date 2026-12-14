@@ -368,7 +368,7 @@ export function MONUMOD_Event07_KillOrUnsummonUnit_6FC43440_113c(
   }
 
   SKILLS_SetUsedSkillMemPort113c(m, unit, 0)
-  MONSTER_StartMode113c(m, game, unit, 0, 0, 0, 0)
+  MONSTER_StartMode113c(m, game, unit, 0, 0, 0, 0, 0x64, 1)
   if ((m.u32(unit) | 0) === 0) {
     m.setU32((unit + 0x10) >>> 0, 0)
   }

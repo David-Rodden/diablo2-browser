@@ -1330,7 +1330,23 @@ export function ITEMEVENT_ReanimateCorpseAsReturned_6FCCE200_113c(
       m.setU32((pModeArgs + 0x08) >>> 0, 0)
       m.setU32((pModeArgs + 0x0c) >>> 0, cx)
       m.setU32((pModeArgs + 0x10) >>> 0, cy)
-      MONSTER_StartModeMem113c(m, game, pSpawned, 0x0e, 0, cx, cy, 0, 0)
+      MONSTER_StartModeMem113c(
+        m,
+        game,
+        pSpawned,
+        0x0e,
+        0,
+        cx,
+        cy,
+        m.u8((pModeArgs + 0x15) >>> 0),
+        0,
+        false,
+        {
+          bDeathFlags: m.u8((pModeArgs + 0x14) >>> 0),
+          nVelOverride: m.u32((pModeArgs + 0x18) >>> 0) | 0,
+          bNewDist: m.u8((pModeArgs + 0x1c) >>> 0),
+        },
+      )
     } finally {
       freeScratch(0x20)
     }
@@ -1943,7 +1959,7 @@ export function ACT4Q3_KillAllChaosSanctuaryMonsters_6FCDB3B0_113c(
           const mode = (m.u32((pUnit + 0x10) >>> 0) | 0)
           if (mode !== 0 && mode !== 0x0c && (UNIT_GetAlignment113c(m, pUnit) | 0) === 0) {
             SKILLS_SetUsedSkillMemPort113c(m, pUnit, 0)
-            MONSTER_StartModeMem113c(m, game, pUnit, 0, 0, 0, 0)
+            MONSTER_StartModeMem113c(m, game, pUnit, 0, 0, 0, 0, 0x64, 1)
           }
         }
         pUnit = pNext

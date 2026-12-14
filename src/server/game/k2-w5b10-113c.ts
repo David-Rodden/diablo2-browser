@@ -128,10 +128,43 @@ function dispatchMonsterStartMode6FC95E10(
   const targetX = m.u32((pModeArgs + 0x0c) >>> 0) | 0
   const targetY = m.u32((pModeArgs + 0x10) >>> 0) | 0
   const pathTypeArg = m.u8((pModeArgs + 0x15) >>> 0)
-  if (hooks !== undefined && hooks.world !== undefined) {
-    return MONSTER_StartMode113c(hooks.world, pUnit, mode, pTarget, targetX, targetY, pathTypeArg, bUpdateAnim | 0) ? 1 : 0
+  const extra = {
+    bDeathFlags: m.u8((pModeArgs + 0x14) >>> 0),
+    nVelOverride: m.u32((pModeArgs + 0x18) >>> 0) | 0,
+    bNewDist: m.u8((pModeArgs + 0x1c) >>> 0),
   }
-  return MONSTER_StartModeMem113c(m, pGame >>> 0, pUnit, mode, pTarget, targetX, targetY, pathTypeArg, bUpdateAnim | 0) | 0
+  if (hooks !== undefined && hooks.world !== undefined) {
+    return MONSTER_StartMode113c(
+      hooks.world,
+      pUnit,
+      mode,
+      pTarget,
+      targetX,
+      targetY,
+      pathTypeArg,
+      bUpdateAnim | 0,
+      1,
+      false,
+      extra,
+    )
+      ? 1
+      : 0
+  }
+  return (
+    MONSTER_StartModeMem113c(
+      m,
+      pGame >>> 0,
+      pUnit,
+      mode,
+      pTarget,
+      targetX,
+      targetY,
+      pathTypeArg,
+      bUpdateAnim | 0,
+      false,
+      extra,
+    ) | 0
+  )
 }
 
 function aiIdleWander6FD11B10(

@@ -387,7 +387,7 @@ function aiApproachTarget6FD12540(
       nY | 0,
       nStepNum | 0,
       dwFlags | 0,
-      { skipClearUsedSkill: true },
+      { useModeChangeStrc: true },
     ) | 0
   )
 }
@@ -408,7 +408,7 @@ function aiFleeFrom6FD12D80(
       pFrom >>> 0,
       nDistByte | 0,
       bClearThinkOnFail | 0,
-      { skipClearUsedSkill: true },
+      { useModeChangeStrc: true },
     ) | 0
   )
 }
@@ -816,7 +816,7 @@ export function AI_Think_Overlord_6FC37CB0_113c(
           const pPath = m.u32((unit + 0x2c) >>> 0) >>> 0
           if (pPath !== 0) PATH_SetType113c(m, pPath, 0x0d)
         }
-        MONSTER_StartMode113c(m, game, unit, mode, pTarget, 0, 0)
+        MONSTER_StartMode113c(m, game, unit, mode, pTarget, 0, 0, bPathMode, 1)
       } finally {
         k2W7B1StackPtr = savedModeSp
       }
@@ -3309,11 +3309,10 @@ export function SKILLS_SrvDo060_PaladinSmite_6FC6CC50_113c(
   if (SUNIT_AreUnitsHostileOrUnaligned113c(m, pUnit, pTarget, pGame) === 0) return 0;
 
   const savedSp = k2W7B1StackPtr;
-  const pDmg = (savedSp - 0xe0) >>> 0;
-  const pTmpDmg = (pDmg + 0x70) >>> 0;
+  const pDmg = (savedSp - 0x70) >>> 0;
   k2W7B1StackPtr = pDmg;
   try {
-    for (let i = 0; i < 0xe0; i += 4) {
+    for (let i = 0; i < 0x70; i += 4) {
       m.setU32((pDmg + i) >>> 0, 0);
     }
     const toHitBonus = SKILLS_GetSkillToHitBonus113c(m, pUnit, nSkillId, nSkillLevel) | 0;
@@ -3331,16 +3330,9 @@ export function SKILLS_SrvDo060_PaladinSmite_6FC6CC50_113c(
           nSkillLevel,
         ) | 0;
       const srcDam = m.u8((pSkillTxt + 0x1a5) >>> 0);
-      m.setU32((pTmpDmg + 0x0c) >>> 0, dmgBonus >>> 0);
-      const physRaw = SUNITDMG_ComputeWeaponBaseDamage113c(m, pUnit, 0, pTmpDmg, 90, 0) | 0;
-      let physDmg = physRaw;
-      if (srcDam !== 0x80) {
-        if (physRaw > 0x100000) {
-          physDmg = imul32(sdiv32(physRaw, 0x80), srcDam);
-        } else {
-          physDmg = sdiv32(imul32(srcDam, physRaw), 0x80);
-        }
-      }
+      // D2Game:0x6FC6CD20..0x6FC6CD38: eax=dmgBonus, edx=pUnit, ecx=0, push srcDam,0,0,0,1; call 0x6FCFC530
+      const physDmg =
+        SUNITDMG_ComputeWeaponBaseDamage113c(m, pUnit, dmgBonus, 0, 1, 0, 0, undefined, 0, srcDam, true) | 0;
       m.setU32((pDmg + 0x08) >>> 0, physDmg >>> 0);
 
       const elemType = m.u8((pSkillTxt + 0x1dc) >>> 0);

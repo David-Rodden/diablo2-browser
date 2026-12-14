@@ -3475,9 +3475,14 @@ export function MONSTER_InitPlacedMonsterPathAndMode113c(
   try {
     const eAnimMode = m.u32((pUnit + 0x10) >>> 0) | 0
     MONSTER_InitModeChangeStrc113c(m, pUnit, sp, eAnimMode)
-    m.setU32((sp + 0x14) >>> 0, x >>> 0)
-    m.setU32((sp + 0x18) >>> 0, y >>> 0)
-    MONSTER_StartMode113c(m, pGame, pUnit, eAnimMode, 0, x | 0, y | 0)
+    // D2Game:0x6FCCFB00/0x6FCCFB0A: write nX at +0x0C and nY at +0x10 (preserving +0x15 bPathType)
+    m.setU32((sp + 0x0c) >>> 0, x >>> 0)
+    m.setU32((sp + 0x10) >>> 0, y >>> 0)
+    MONSTER_StartMode113c(m, pGame, pUnit, eAnimMode, 0, x | 0, y | 0, m.u8((sp + 0x15) >>> 0), 1, false, {
+      bDeathFlags: m.u8((sp + 0x14) >>> 0),
+      nVelOverride: m.u32((sp + 0x18) >>> 0) | 0,
+      bNewDist: m.u8((sp + 0x1c) >>> 0),
+    })
   } finally {
     regpopStackPtr = sp
   }

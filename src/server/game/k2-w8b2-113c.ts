@@ -2306,6 +2306,12 @@ export function SKILLS_SrvDo_MonResurrectCorpse_6FCD5BD0_113c(
       m.u32((pModeStrc + 0x10) >>> 0) | 0,
       m.u8((pModeStrc + 0x15) >>> 0),
       nClearUsedSkill,
+      false,
+      {
+        bDeathFlags: m.u8((pModeStrc + 0x14) >>> 0),
+        nVelOverride: m.u32((pModeStrc + 0x18) >>> 0) | 0,
+        bNewDist: m.u8((pModeStrc + 0x1c) >>> 0),
+      },
     );
     if (
       nClearUsedSkill !== 0 &&

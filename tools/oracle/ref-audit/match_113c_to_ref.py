@@ -36,6 +36,8 @@ from pe_util import (  # noqa: E402
     collapse_dup_ns,
     disassemble_dll_once,
     extract_x86_features,
+    find_function_boundaries,
+    find_string_and_assertion_hits,
     is_source_path,
     resolve_dll_path,
     slice_function_insns,
@@ -45,7 +47,7 @@ CANARY_MODULE = "D2Game"
 CANARY_VA = 0x6FCC80C0
 PILOT_SUBSYSTEMS = frozenset({"MonAI", "Combat/SUnitDmg"})
 
-DEFAULT_DEPRECATED_MONAI_IDS_113C = frozenset({60, 62, 75, 82, 87, 88, 103, 132})
+DEFAULT_DEPRECATED_MONAI_IDS_113C = frozenset({62, 75, 82, 87, 88, 103, 132})
 UNREFERENCED_MONAI_IDS_113C = frozenset({0, 46, 83, 143})
 
 DEFAULT_CLIENT_LAYOUT: dict[str, int | None] = {
@@ -61,6 +63,9 @@ DEFAULT_CLIENT_LAYOUT: dict[str, int | None] = {
 
 MAX_S3_ROUNDS = 5
 S1_MAX_MISMATCH_RATE = 0.05
+CLIENT_ANCHOR_MODULES = ("D2Client", "D2Win", "D2Sound", "D2CMP", "D2gfx", "D2Lang")
+_KB_VA_RE = re.compile(r"\b0x([0-9A-Fa-f]{8})\b")
+_MSVC_MANGLED_RE = re.compile(r"^\?([A-Za-z_][A-Za-z0-9_]*)@")
 CONFIDENCE_TIERS = ("exact", "high", "medium", "ambiguous", "unmatched")
 HANDLER_KINDS = ("direct", "unit", "noop", "null", "system")
 
@@ -360,6 +365,7 @@ def run_server_match(
     scope: str,
     no_disasm_cache: bool,
     dll_filenames: dict[str, str],
+    s3_rounds: int = MAX_S3_ROUNDS,
 ) -> dict[str, Any]:
     manifest_path = repo_root / "tools" / "oracle" / "callgraph" / "manifest-113c.json"
     dt_path = repo_root / "tools" / "oracle" / "callgraph" / "dispatch-tables-113c.json"
@@ -506,6 +512,14 @@ def run_server_match(
         ref_tbl = ref_dispatch_tables[tbl_name]
         jtbl = json_tables[tbl_name]
         tbl_mod = str(jtbl.get("module") or "D2Game")
+        ref_tbl_mod = ref_tbl.get("module")
+        if ref_tbl_mod is not None and str(ref_tbl_mod).lower() != tbl_mod.lower():
+            fail(
+                f"S1 table {tbl_name}: module mismatch json={tbl_mod!r} vs ref={ref_tbl_mod!r}"
+            )
+        # Keep module loading strictly lazy: skip tables whose DLL is absent from manifest.
+        if tbl_mod not in mod_113 and tbl_mod not in pe_cache:
+            continue
 
         try:
             base_raw = (
@@ -1159,9 +1173,12 @@ def run_server_match(
         )
 
     # ------------------------------------------------------------------
-    # S3: Full-graph bidirectional propagation (up to 5 rounds to fixpoint)
+    # S3: Full-graph bidirectional propagation (up to s3_rounds to fixpoint)
     # ------------------------------------------------------------------
-    for _round in range(MAX_S3_ROUNDS):
+    max_rounds = max(0, int(s3_rounds))
+    s3_rounds_executed = 0
+    for _round in range(max_rounds):
+        s3_rounds_executed += 1
         proposals: dict[str, list[tuple[int, int, str, list[str]]]] = defaultdict(list)
         for mod in manifest_modules:
             (
@@ -1554,6 +1571,8 @@ def run_server_match(
             "byConfidence": by_conf,
             "pilotByConfidence": pilot_by_conf,
             "s1Tables": s1_tables_summary,
+            "s3RoundsConfigured": max_rounds,
+            "s3RoundsExecuted": s3_rounds_executed,
         },
         "entries": entries,
     }
@@ -2489,6 +2508,625 @@ def run_client_match(
     }
 
 
+# ---------------------------------------------------------------------------
+# Phase 2: Client Multi-DLL Anchor Indexer (--match-client-anchors)
+# ---------------------------------------------------------------------------
+
+
+def _scan_kb_text_vas(
+    repo_root: Path, loaded_pes: dict[str, tuple[Path, str, PeImage]]
+) -> dict[str, dict[int, list[str]]]:
+    """Scan <repo_root>/kb/**/*.md once for 0xXXXXXXXX literals in client DLL .text."""
+    kb_dir = repo_root / "kb"
+    hits: dict[str, dict[int, set[str]]] = {m: defaultdict(set) for m in loaded_pes}
+    if not kb_dir.is_dir():
+        return {m: {} for m in loaded_pes}
+
+    # Precompute executable section VA intervals per module for fast range checks.
+    code_ranges: list[tuple[int, int, str]] = []
+    for mod, (_, _, pe) in sorted(loaded_pes.items()):
+        for sec in pe.sections:
+            if sec.characteristics & 0x20000000:  # IMAGE_SCN_MEM_EXECUTE
+                lo = pe.image_base + sec.virtual_address
+                hi = lo + sec.virtual_span
+                code_ranges.append((lo, hi, mod))
+
+    for md_path in sorted(kb_dir.rglob("*.md")):
+        if not md_path.is_file():
+            continue
+        try:
+            text = md_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        rel = md_path.relative_to(repo_root).as_posix()
+        seen_vas: set[int] = set()
+        for m in _KB_VA_RE.finditer(text):
+            va = int(m.group(1), 16)
+            if va in seen_vas:
+                continue
+            seen_vas.add(va)
+            for lo, hi, mod in code_ranges:
+                if lo <= va < hi:
+                    hits[mod][va].add(rel)
+                    break
+
+    return {
+        mod: {va: sorted(docs) for va, docs in sorted(vmap.items())}
+        for mod, vmap in hits.items()
+    }
+
+
+def _export_base_name(raw_name: str) -> str:
+    """Extract normalized lookup token from a plain or MSVC-decorated PE export name."""
+    s = raw_name.strip()
+    if not s:
+        return ""
+    mm = _MSVC_MANGLED_RE.match(s)
+    if mm:
+        return mm.group(1).lower()
+    # Strip leading stdcall '_' and trailing '@N'
+    if s.startswith("_") and "@" in s:
+        s = s[1:].split("@", 1)[0]
+    return s.lower()
+
+
+def run_client_anchors(
+    ref_index: dict[str, Any],
+    d2_data_dir: Path,
+    repo_root: Path,
+    out_dir: Path,
+    no_disasm_cache: bool,
+    dll_filenames: dict[str, str],
+) -> dict[str, Any]:
+    """Build deterministic phase2/client-anchors-113c.json across all 6 client DLLs."""
+    loaded_pes: dict[str, tuple[Path, str, PeImage]] = {}
+    missing_dlls: list[str] = []
+    for mod in CLIENT_ANCHOR_MODULES:
+        dll_name = dll_filenames.get(mod, f"{mod}.dll")
+        try:
+            dll_path = resolve_dll_path(d2_data_dir, dll_name)
+        except FileNotFoundError:
+            missing_dlls.append(f"{mod}:{dll_name}")
+            continue
+        try:
+            pe = PeImage(dll_path)
+        except (OSError, ValueError) as exc:
+            fail(f"client-anchors: failed to parse PE {dll_path}: {exc}")
+        loaded_pes[mod] = (dll_path, dll_path.name, pe)
+
+    if not loaded_pes:
+        fail(
+            f"client-anchors: none of {list(CLIENT_ANCHOR_MODULES)} found in {d2_data_dir}"
+        )
+
+    ref_funcs: dict[str, dict[str, Any]] = ref_index.get("functions") or {}
+    qname_by_mod, qname_global = build_ref_qname_index(ref_funcs)
+
+    # Index ref assertions, unique strings, and short names per module (case-insensitive).
+    ref_assert_inv: dict[str, dict[tuple[str, int], list[str]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    ref_str_inv: dict[str, dict[str, list[str]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    ref_name_inv: dict[str, dict[str, list[str]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for rkey in sorted(ref_funcs.keys()):
+        rfn = ref_funcs[rkey]
+        rmod_l = str(rfn.get("module") or "").lower()
+        for pair in rfn.get("sourceAssertions") or []:
+            if isinstance(pair, (list, tuple)) and len(pair) == 2:
+                try:
+                    ap = (str(pair[0]).lower(), int(pair[1]))
+                except (TypeError, ValueError):
+                    continue
+                ref_assert_inv[rmod_l][ap].append(rkey)
+        for s in rfn.get("strings") or []:
+            if isinstance(s, str):
+                sl = s.lower()
+                if len(sl) >= 6 and not is_source_path(sl):
+                    ref_str_inv[rmod_l][sl].append(rkey)
+        rname = str(rfn.get("name") or "").strip().lower()
+        if rname and len(rname) >= 3:
+            ref_name_inv[rmod_l][rname].append(rkey)
+
+    # 1. Scan kb/**/*.md for documented .text VAs in loaded client DLLs.
+    kb_vas_by_mod = _scan_kb_text_vas(repo_root, loaded_pes)
+
+    # 2. Validate & pair client S1 dispatch tables (fail-closed <= 5% null-mask + 0 non-zero tail).
+    client_dt_raw: dict[str, dict[str, Any]] = (
+        ref_index.get("clientDispatchTables") or {}
+    )
+    dispatch_tables_out: dict[str, dict[str, Any]] = {}
+    dispatch_summary: dict[str, dict[str, int]] = {}
+    dt_seeds_by_mod: dict[str, set[int]] = defaultdict(set)
+    # (mod, va_int) -> list of {table, index, offset, refQualifiedName, refKey, refFile, refLines}
+    dt_slots_by_va: dict[tuple[str, int], list[dict[str, Any]]] = defaultdict(list)
+
+    for tbl_name in sorted(client_dt_raw.keys()):
+        rtbl = client_dt_raw[tbl_name]
+        tbl_mod = str(rtbl.get("module") or "D2Client")
+        if tbl_mod not in loaded_pes:
+            continue
+        _, _, pe = loaded_pes[tbl_mod]
+        try:
+            base_raw = (
+                rtbl["baseAddressOverride"]
+                if rtbl.get("baseAddressOverride") is not None
+                else rtbl["baseAddress113c"]
+            )
+            base_va = parse_va(base_raw)
+            count_113c = int(
+                rtbl["countOverride"]
+                if rtbl.get("countOverride") is not None
+                else rtbl["count113c"]
+            )
+            stride = int(rtbl.get("stride") or 4)
+            ptr_offsets = [int(o) for o in (rtbl.get("pointerOffsets") or [0])]
+        except (KeyError, TypeError, ValueError) as exc:
+            fail(f"client S1 table {tbl_name}: invalid metadata: {exc}")
+
+        if not ptr_offsets:
+            fail(f"client S1 table {tbl_name}: empty pointerOffsets")
+        prefix_ok = bool(rtbl.get("prefixMatchWithZeroTail", False))
+
+        try:
+            rows_113 = pe.read_dispatch_table(base_va, stride, count_113c, ptr_offsets)
+        except ValueError as exc:
+            fail(f"client S1 table {tbl_name}: PE read error at {fmt_va(base_va)}: {exc}")
+
+        ref_rows: list[dict[str, Any]] = list(rtbl.get("rows") or [])
+        count_ref = len(ref_rows)
+        overlap = min(count_113c, count_ref)
+
+        tail_non_zero = 0
+        if count_113c != count_ref:
+            if count_113c > count_ref:
+                for i in range(overlap, count_113c):
+                    for off in ptr_offsets:
+                        if rows_113[i][off] != 0:
+                            tail_non_zero += 1
+            else:
+                for i in range(overlap, count_ref):
+                    for off in ptr_offsets:
+                        if _get_ref_row_field(ref_rows[i], off) is not None:
+                            tail_non_zero += 1
+            if not prefix_ok:
+                fail(
+                    f"client S1 table {tbl_name}: length mismatch 113c={count_113c} "
+                    f"vs ref={count_ref} (prefixMatchWithZeroTail is false)"
+                )
+            if tail_non_zero > 0:
+                fail(
+                    f"client S1 table {tbl_name}: {tail_non_zero} non-zero excess tail "
+                    f"slot(s) (113c={count_113c}, ref={count_ref})"
+                )
+
+        total_slots = overlap * len(ptr_offsets)
+        mismatches = 0
+        for i in range(overlap):
+            for off in ptr_offsets:
+                if bool(rows_113[i][off]) != (_get_ref_row_field(ref_rows[i], off) is not None):
+                    mismatches += 1
+        if total_slots == 0 or (mismatches / total_slots) > S1_MAX_MISMATCH_RATE:
+            rate = (mismatches / total_slots * 100.0) if total_slots else 100.0
+            fail(
+                f"client S1 table {tbl_name}: null-mask mismatch {mismatches}/{total_slots} "
+                f"({rate:.2f}% > {S1_MAX_MISMATCH_RATE * 100:.2f}%)"
+            )
+
+        slots_out: list[dict[str, Any]] = []
+        unique_nz: set[int] = set()
+        resolved_ref_cnt = 0
+        for i in range(overlap):
+            for off in ptr_offsets:
+                va_113 = rows_113[i][off]
+                sym_ref = _get_ref_row_field(ref_rows[i], off)
+                if not va_113 and not sym_ref:
+                    continue
+                rkey = (
+                    resolve_ref_qname(
+                        sym_ref,
+                        tbl_mod,
+                        qname_by_mod,
+                        qname_global,
+                        ref_funcs,
+                        require_unique=False,
+                    )
+                    if sym_ref
+                    else None
+                )
+                if (
+                    rkey is not None
+                    and str(ref_funcs[rkey].get("module") or "").lower()
+                    != tbl_mod.lower()
+                ):
+                    rkey = None
+                rfn = ref_funcs.get(rkey) if rkey is not None else None
+                if rkey is not None:
+                    resolved_ref_cnt += 1
+                srec = {
+                    "index": i,
+                    "offset": off,
+                    "va": fmt_va(va_113) if va_113 else None,
+                    "refQualifiedName": (rfn.get("qualifiedName") if rfn else sym_ref),
+                    "refKey": rkey,
+                    "refFile": rfn.get("file") if rfn else None,
+                    "refLines": fmt_ref_lines(rfn) if rfn else None,
+                }
+                slots_out.append(srec)
+                if va_113:
+                    unique_nz.add(va_113)
+                    if pe.in_code_section(va_113):
+                        dt_seeds_by_mod[tbl_mod].add(va_113)
+                    dt_slots_by_va[(tbl_mod, va_113)].append(
+                        {"table": tbl_name, **srec}
+                    )
+
+        dispatch_tables_out[tbl_name] = {
+            "module": tbl_mod,
+            "baseAddress": fmt_va(base_va),
+            "stride": stride,
+            "count113c": count_113c,
+            "countRef": count_ref,
+            "overlap": overlap,
+            "nonZeroCount": sum(1 for s in slots_out if s["va"] is not None),
+            "uniqueNonZeroVas": len(unique_nz),
+            "resolvedRefCount": resolved_ref_cnt,
+            "mismatches": mismatches,
+            "tailNonZero": tail_non_zero,
+            "slots": slots_out,
+        }
+        dispatch_summary[tbl_name] = {
+            "count113c": count_113c,
+            "countRef": count_ref,
+            "overlap": overlap,
+            "uniqueNonZeroVas": len(unique_nz),
+            "resolvedRefCount": resolved_ref_cnt,
+            "mismatches": mismatches,
+            "tailNonZero": tail_non_zero,
+        }
+
+    # 3. Per-DLL PE exports + single-pass assertion/string matching + unified byTarget map.
+    modules_out: dict[str, dict[str, Any]] = {}
+    summary_by_mod: dict[str, dict[str, int]] = {}
+    by_target: dict[str, dict[str, Any]] = {}
+
+    def _ensure_target(mod: str, dll_name: str, va_int: int, source: str) -> dict[str, Any]:
+        va_s = fmt_va(va_int)
+        tkey = f"{mod}:{va_s}"
+        rec = by_target.get(tkey)
+        if rec is None:
+            rec = {
+                "module": mod,
+                "dll": dll_name,
+                "va": va_s,
+                "sources": [],
+            }
+            by_target[tkey] = rec
+        if source not in rec["sources"]:
+            rec["sources"].append(source)
+        return rec
+
+    def _set_primary_match(
+        rec: dict[str, Any],
+        rkey: str | None,
+        qname: str | None,
+        rfile: str | None,
+        rlines: list[int] | None,
+        signal: str,
+    ) -> None:
+        if rec.get("matchSignal"):
+            return
+        if not qname and not rkey:
+            return
+        rec["matchKey"] = rkey
+        rec["refQualifiedName"] = qname
+        rec["refFile"] = rfile
+        rec["refLines"] = rlines
+        rec["matchSignal"] = signal
+
+    totals = {
+        "exportsTotal": 0,
+        "exportsNamed": 0,
+        "assertionMatches": 0,
+        "stringMatches": 0,
+        "namedExportMatches": 0,
+        "kbTextVas": 0,
+        "dispatchTablesMatched": len(dispatch_tables_out),
+        "dispatchUniqueHandlers": 0,
+    }
+    all_dt_handlers: set[tuple[str, int]] = set()
+
+    for mod in CLIENT_ANCHOR_MODULES:
+        if mod not in loaded_pes:
+            continue
+        dll_path, dll_name, pe = loaded_pes[mod]
+        mod_l = mod.lower()
+
+        # Exports
+        raw_exports = pe.read_exports()
+        exports_out: list[dict[str, Any]] = []
+        # Seed only true function entrypoints (dispatch slots, S2C handlers, PE exports).
+        # Do NOT seed kb/ VAs — kb/ docs frequently cite mid-function call sites.
+        seeds: set[int] = set(dt_seeds_by_mod.get(mod, ()))
+
+        # For D2Client, also seed S2C handler VAs if default table is mapped.
+        if mod == "D2Client":
+            scmd_va = DEFAULT_CLIENT_LAYOUT["d2clientTableVa"]
+            scmd_cnt = DEFAULT_CLIENT_LAYOUT["d2clientCount"]
+            if isinstance(scmd_va, int) and isinstance(scmd_cnt, int):
+                try:
+                    for hva, _, uhva in pe.read_scmd_table(scmd_va, scmd_cnt):
+                        if hva and pe.in_code_section(hva):
+                            seeds.add(hva)
+                        if uhva and pe.in_code_section(uhva):
+                            seeds.add(uhva)
+                except ValueError:
+                    pass
+
+        raw_named_exp_cands: list[tuple[int, int, str, str]] = []
+        ref_exp_claims: dict[str, set[int]] = defaultdict(set)
+        va_exp_claims: dict[int, set[str]] = defaultdict(set)
+        exp_named_cnt = 0
+        for ordinal, eva, ename in raw_exports:
+            in_code = pe.in_code_section(eva)
+            if in_code:
+                seeds.add(eva)
+            if ename:
+                exp_named_cnt += 1
+            exports_out.append(
+                {
+                    "ordinal": ordinal,
+                    "va": fmt_va(eva),
+                    "name": ename,
+                    "inCode": in_code,
+                }
+            )
+            trec = _ensure_target(mod, dll_name, eva, "export")
+            trec["exportOrdinal"] = ordinal
+            if ename:
+                trec["exportName"] = ename
+                bname = _export_base_name(ename)
+                cands = ref_name_inv.get(mod_l, {}).get(bname, []) if bname else []
+                if len(cands) == 1:
+                    rk = cands[0]
+                    raw_named_exp_cands.append((ordinal, eva, ename, rk))
+                    ref_exp_claims[rk].add(eva)
+                    va_exp_claims[eva].add(rk)
+
+        # Keep strictly unambiguous 1:1 (export VA <-> refKey) named-export matches.
+        named_export_matches: list[dict[str, Any]] = []
+        seen_exp_vas: set[int] = set()
+        for ordinal, eva, ename, rk in raw_named_exp_cands:
+            if (
+                len(ref_exp_claims[rk]) != 1
+                or len(va_exp_claims[eva]) != 1
+                or eva in seen_exp_vas
+            ):
+                continue
+            seen_exp_vas.add(eva)
+            rfn = ref_funcs[rk]
+            named_export_matches.append(
+                {
+                    "ordinal": ordinal,
+                    "exportName": ename,
+                    "va": fmt_va(eva),
+                    "refKey": rk,
+                    "refQualifiedName": rfn.get("qualifiedName"),
+                    "refFile": rfn.get("file"),
+                    "refLines": fmt_ref_lines(rfn),
+                }
+            )
+
+        # Attach S1 dispatch slots FIRST (highest priority primary match).
+        for (smod, sva), sslots in sorted(dt_slots_by_va.items()):
+            if smod != mod:
+                continue
+            all_dt_handlers.add((smod, sva))
+            trec = _ensure_target(mod, dll_name, sva, "dispatch_table")
+            trec["dispatchSlots"] = [
+                {
+                    "table": s["table"],
+                    "index": s["index"],
+                    "offset": s["offset"],
+                    "refQualifiedName": s["refQualifiedName"],
+                }
+                for s in sslots
+            ]
+            for s in sslots:
+                if s["refQualifiedName"] or s["refKey"]:
+                    _set_primary_match(
+                        trec,
+                        s["refKey"],
+                        s["refQualifiedName"],
+                        s["refFile"],
+                        s["refLines"],
+                        f"S1:{s['table']}[{s['index']}]",
+                    )
+                    break
+
+        # Single-pass disassembly + assertion/string index.
+        cache_p = None if no_disasm_cache else (out_dir / "disasm" / f"{dll_name}.asm")
+        try:
+            insns = disassemble_dll_once(dll_path, cache_path=cache_p)
+        except (OSError, RuntimeError) as exc:
+            fail(f"client-anchors: objdump failed for {dll_path}: {exc}")
+        func_starts = find_function_boundaries(insns, pe=pe, seed_starts=seeds)
+        hit_idx = find_string_and_assertion_hits(insns, pe=pe, func_starts=func_starts)
+        dll_asserts: dict[tuple[str, int], list[int]] = hit_idx["assertions"]  # type: ignore[assignment]
+        dll_strings: dict[str, list[int]] = hit_idx["strings"]  # type: ignore[assignment]
+        source_files: list[str] = hit_idx["sourceFiles"]  # type: ignore[assignment]
+
+        # Unique 1:1 (normSourcePath, line) assertion matches within the same module.
+        a_pairs: dict[int, dict[str, list[list[Any]]]] = defaultdict(
+            lambda: defaultdict(list)
+        )
+        r_a_inv = ref_assert_inv.get(mod_l, {})
+        for ap, d_vas in dll_asserts.items():
+            if len(d_vas) != 1:
+                continue
+            r_keys = r_a_inv.get(ap)
+            if r_keys and len(r_keys) == 1:
+                a_pairs[d_vas[0]][r_keys[0]].append([ap[0], ap[1]])
+
+        # Drop conflicting 1:N / N:1 assertion claims.
+        ref_a_claims: dict[str, set[int]] = defaultdict(set)
+        for dva, rmap in a_pairs.items():
+            if len(rmap) == 1:
+                ref_a_claims[next(iter(rmap.keys()))].add(dva)
+        assertion_matches: list[dict[str, Any]] = []
+        matched_vas: set[int] = set()
+        matched_refs: set[str] = set()
+        for dva in sorted(a_pairs.keys()):
+            rmap = a_pairs[dva]
+            if len(rmap) != 1:
+                continue
+            rk, apairs = next(iter(rmap.items()))
+            if len(ref_a_claims[rk]) != 1:
+                continue
+            rfn = ref_funcs[rk]
+            matched_vas.add(dva)
+            matched_refs.add(rk)
+            assertion_matches.append(
+                {
+                    "va": fmt_va(dva),
+                    "refKey": rk,
+                    "refQualifiedName": rfn.get("qualifiedName"),
+                    "refFile": rfn.get("file"),
+                    "refLines": fmt_ref_lines(rfn),
+                    "assertions": sorted(apairs),
+                }
+            )
+            trec = _ensure_target(mod, dll_name, dva, "assertion")
+            trec["matchedAssertions"] = sorted(apairs)
+            _set_primary_match(
+                trec,
+                rk,
+                rfn.get("qualifiedName"),
+                rfn.get("file"),
+                fmt_ref_lines(rfn),
+                "S2:assert",
+            )
+
+        # Unique 1:1 non-source string matches (len >= 6) within the same module.
+        s_pairs: dict[int, dict[str, list[str]]] = defaultdict(
+            lambda: defaultdict(list)
+        )
+        r_s_inv = ref_str_inv.get(mod_l, {})
+        for s_val, d_vas in dll_strings.items():
+            if len(s_val) < 6 or is_source_path(s_val) or len(d_vas) != 1:
+                continue
+            r_keys = r_s_inv.get(s_val)
+            if r_keys and len(r_keys) == 1:
+                dva = d_vas[0]
+                rk = r_keys[0]
+                if dva in matched_vas or rk in matched_refs:
+                    continue
+                s_pairs[dva][rk].append(s_val)
+
+        ref_s_claims: dict[str, set[int]] = defaultdict(set)
+        for dva, rmap in s_pairs.items():
+            if len(rmap) == 1:
+                ref_s_claims[next(iter(rmap.keys()))].add(dva)
+        string_matches: list[dict[str, Any]] = []
+        for dva in sorted(s_pairs.keys()):
+            rmap = s_pairs[dva]
+            if len(rmap) != 1:
+                continue
+            rk, strs = next(iter(rmap.items()))
+            if len(ref_s_claims[rk]) != 1:
+                continue
+            rfn = ref_funcs[rk]
+            string_matches.append(
+                {
+                    "va": fmt_va(dva),
+                    "refKey": rk,
+                    "refQualifiedName": rfn.get("qualifiedName"),
+                    "refFile": rfn.get("file"),
+                    "refLines": fmt_ref_lines(rfn),
+                    "strings": sorted(strs)[:10],
+                }
+            )
+            trec = _ensure_target(mod, dll_name, dva, "string")
+            trec["matchedStrings"] = sorted(strs)[:5]
+            _set_primary_match(
+                trec,
+                rk,
+                rfn.get("qualifiedName"),
+                rfn.get("file"),
+                fmt_ref_lines(rfn),
+                "S2:str",
+            )
+
+        # Apply named-export primary matches if not already matched by S1/S2.
+        for nem in named_export_matches:
+            trec = _ensure_target(mod, dll_name, parse_va(nem["va"]), "export")
+            _set_primary_match(
+                trec,
+                nem["refKey"],
+                nem["refQualifiedName"],
+                nem["refFile"],
+                nem["refLines"],
+                "export:name",
+            )
+
+        # Attach kb/ documented .text VAs.
+        kb_map_raw = kb_vas_by_mod.get(mod, {})
+        kb_map_out = {fmt_va(va): docs for va, docs in kb_map_raw.items()}
+        for va, docs in kb_map_raw.items():
+            trec = _ensure_target(mod, dll_name, va, "kb")
+            trec["kbDocs"] = docs
+
+        modules_out[mod] = {
+            "dll": dll_name,
+            "imageBase": fmt_va(pe.image_base),
+            "exports": exports_out,
+            "funcStarts": [fmt_va(v) for v in func_starts],
+            "sourceFiles": source_files,
+            "assertionMatches": assertion_matches,
+            "stringMatches": string_matches,
+            "namedExportMatches": named_export_matches,
+            "kbVas": kb_map_out,
+        }
+        summary_by_mod[mod] = {
+            "exportsTotal": len(exports_out),
+            "exportsNamed": exp_named_cnt,
+            "funcBoundaries": len(func_starts),
+            "sourceFiles": len(source_files),
+            "dllAssertionsTotal": len(dll_asserts),
+            "assertionMatches": len(assertion_matches),
+            "stringMatches": len(string_matches),
+            "namedExportMatches": len(named_export_matches),
+            "kbTextVas": len(kb_map_out),
+        }
+        totals["exportsTotal"] += len(exports_out)
+        totals["exportsNamed"] += exp_named_cnt
+        totals["assertionMatches"] += len(assertion_matches)
+        totals["stringMatches"] += len(string_matches)
+        totals["namedExportMatches"] += len(named_export_matches)
+        totals["kbTextVas"] += len(kb_map_out)
+
+    totals["dispatchUniqueHandlers"] = len(all_dt_handlers)
+    totals["byTargetTotal"] = len(by_target)
+    for rec in by_target.values():
+        rec["sources"].sort()
+
+    return {
+        "schema": "d2w-client-anchors-v1",
+        "summary": {
+            "totals": totals,
+            "byModule": summary_by_mod,
+            "dispatchTables": dispatch_summary,
+            "missingDlls": missing_dlls,
+        },
+        "dispatchTables": dispatch_tables_out,
+        "modules": modules_out,
+        "byTarget": dict(sorted(by_target.items())),
+    }
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     default_d2_data = os.environ.get("D2_DATA_DIR") or os.path.expanduser("~/d2-data")
     default_repo_root = _SCRIPT_DIR.parents[2]
@@ -2524,6 +3162,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
         choices=("pilot", "all"),
         default="pilot",
         help="Server output scope (always propagates S1-S3 on full manifest graph)",
+    )
+    p.add_argument(
+        "--s3-rounds",
+        type=int,
+        default=MAX_S3_ROUNDS,
+        help=f"Maximum S3 bidirectional propagation rounds (default: {MAX_S3_ROUNDS}; use 8 for Phase 2)",
+    )
+    p.add_argument(
+        "--match-client-anchors",
+        action="store_true",
+        help="Emit <out_dir>/phase2/client-anchors-113c.json (PE exports, assertion/string matches, client S1 dispatch tables, kb/ VAs)",
     )
     p.add_argument(
         "--skip-server",
@@ -2570,6 +3219,9 @@ def main(argv: list[str] | None = None) -> int:
     if not args.repo_root.is_dir():
         fail(f"missing --repo-root directory: {args.repo_root}")
 
+    if args.s3_rounds < 0:
+        fail(f"--s3-rounds must be >= 0 (got {args.s3_rounds})")
+
     if not args.skip_server:
         server_out = run_server_match(
             ref_index=ref_index,
@@ -2579,6 +3231,7 @@ def main(argv: list[str] | None = None) -> int:
             scope=args.scope,
             no_disasm_cache=args.no_disasm_cache,
             dll_filenames=dll_filenames,
+            s3_rounds=args.s3_rounds,
         )
         write_json_deterministic(args.out_dir / "match-113c-114d.json", server_out)
 
@@ -2591,6 +3244,19 @@ def main(argv: list[str] | None = None) -> int:
             dll_filenames=dll_filenames,
         )
         write_json_deterministic(args.out_dir / "scmd-0x00-0xb4.json", client_out)
+
+    if args.match_client_anchors:
+        anchors_out = run_client_anchors(
+            ref_index=ref_index,
+            d2_data_dir=args.d2_data,
+            repo_root=args.repo_root,
+            out_dir=args.out_dir,
+            no_disasm_cache=args.no_disasm_cache,
+            dll_filenames=dll_filenames,
+        )
+        write_json_deterministic(
+            args.out_dir / "phase2" / "client-anchors-113c.json", anchors_out
+        )
 
     return 0
 

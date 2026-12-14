@@ -1968,7 +1968,7 @@ describe('[#2067] Multi-Act Normal Metrics (27 Quests / 84 Milestones & Multi-Ca
     )
 
     expect(DEPRECATED_NPC_MONSTER_CLASS_IDS_113C).toEqual([
-      185, 270, 272, 377, 378, 537, 538, 539,
+      185, 272, 377, 378, 537, 538, 539,
     ])
     for (const npcId of DEPRECATED_NPC_MONSTER_CLASS_IDS_113C) {
       expect(seen.has(npcId), `NPC id ${npcId} must be disjoint from non-NPC exclusions`).toBe(false)
@@ -2061,9 +2061,10 @@ describe('[#2067] Multi-Act Normal Metrics (27 Quests / 84 Milestones & Multi-Ca
       expect(allDepIds.has(cls), `Hireling.txt Class=${cls} is active`).toBe(false)
     }
 
-    // 3. Synthetic trace: active monster (5:zombie1) counts in effective 532/136/128;
+    // 3. Synthetic trace: active monster (5:zombie1), town NPC (148:akara -> 32:Npc), and
+    //    ambient NPC (270:rogue2 -> MonAI 60:GoodNpcRanged) count in effective 532/137/128;
     //    unexpectedly observed deprecated monster (313:quillbear1 -> MonAI 75:QuillMother)
-    //    and deprecated NPC (270:rogue2 -> MonAI 60:GoodNpcRanged) are flagged in *ObservedIds
+    //    and deprecated NPC (272:rogue3 -> MonAI 62:TownRogue) are flagged in *ObservedIds
     //    without inflating effective reachable counts.
     const manualDir = makeTempDir('dep-excl-manual-')
     const botDir = makeTempDir('dep-excl-bot-')
@@ -2074,8 +2075,9 @@ describe('[#2067] Multi-Act Normal Metrics (27 Quests / 84 Milestones & Multi-Ca
         monsterClassIds: [
           5,   // zombie1 (reachable non-NPC -> MonAI Zombie)
           148, // akara (reachable town NPC -> MonAI 32:Npc)
+          270, // rogue2 (reachable Act 1 ambient NPC -> MonAI 60:GoodNpcRanged)
           313, // quillbear1 (deprecated non-NPC -> MonAI 75:QuillMother)
-          270, // rogue2 (deprecated NPC -> MonAI 60:GoodNpcRanged)
+          272, // rogue3 (deprecated NPC -> MonAI 62:TownRogue)
         ],
       },
     ])
@@ -2123,7 +2125,7 @@ describe('[#2067] Multi-Act Normal Metrics (27 Quests / 84 Milestones & Multi-Ca
     expect(mon.globalReachableNonNpcMissingIds).not.toContain(159)
     expect(mon.globalReachableNonNpcMissingIds).not.toContain(574)
     expect(mon.deprecatedNonNpcObservedIds).toEqual([313])
-    expect(mon.deprecatedNpcObservedIds).toEqual([270])
+    expect(mon.deprecatedNpcObservedIds).toEqual([272])
 
     // 4. Client-only critters (149, 159), unreachable dynamic transforms (467, 551, 553, 566),
     //    DS1 dwFlags=1 preset (574:worldstoneeffect), and parse-time-remapped NPC statue
@@ -2171,10 +2173,10 @@ describe('[#2067] Multi-Act Normal Metrics (27 Quests / 84 Milestones & Multi-Ca
     const ai = mon.monAi
     expect(ai.usedDenominator).toBe(144)
     expect(ai.deprecatedIds).toEqual([...DEPRECATED_MONAI_IDS_113C])
-    expect(ai.deprecatedCount).toBe(8)
-    expect(ai.reachableDenominator).toBe(136)
-    expect(ai.reachableCoveredCount).toBe(2) // Zombie + Npc (excl. QuillMother & GoodNpcRanged)
-    expect(ai.deprecatedObservedIds).toEqual([60, 75])
+    expect(ai.deprecatedCount).toBe(7)
+    expect(ai.reachableDenominator).toBe(137)
+    expect(ai.reachableCoveredCount).toBe(3) // Zombie + Npc + GoodNpcRanged (excl. QuillMother & TownRogue)
+    expect(ai.deprecatedObservedIds).toEqual([62, 75])
     expect(ai.nonNpcUsedDenominator).toBe(134)
     expect(ai.nonNpcReachableDenominator).toBe(128)
     expect(ai.nonNpcReachableCoveredCount).toBe(1) // Zombie only
@@ -2186,7 +2188,7 @@ describe('[#2067] Multi-Act Normal Metrics (27 Quests / 84 Milestones & Multi-Ca
     const md = renderCoverageMarkdownSection(report)
     expect(md).toContain('怪物类 — 全局有效非 NPC（不含废弃）')
     expect(md).toContain('1 / 532 (0.19%)')
-    expect(md).toContain('2 / 136 (1.47%)')
+    expect(md).toContain('3 / 137 (2.19%)')
     expect(md).toContain('已排除废弃 / 不可达类审计（另列，不计入总百分比）')
     expect(md).toContain('C. 客户端环境小动物 / 零引用小动物')
     expect(md).toContain('H. 不可达动态派生变体')
@@ -2204,6 +2206,7 @@ describe('[#2067] Multi-Act Normal Metrics (27 Quests / 84 Milestones & Multi-Ca
     expect(md).toContain('#2125')
     expect(md).toContain(`Tier 3 单人可达未覆盖函数（\`${liveSpReachable.toLocaleString('en-US')}\`）追踪见 #2126`)
     expect(ai.reachableMissingIds).not.toContain(75)
+    expect(ai.reachableMissingIds).not.toContain(62)
     expect(ai.reachableMissingIds).not.toContain(60)
     expect(ai.reachableMissingIds).not.toContain(132)
 
@@ -2221,7 +2224,7 @@ describe('[#2067] Multi-Act Normal Metrics (27 Quests / 84 Milestones & Multi-Ca
             globalReachableNonNpcMissingIds: [],
             monAi: {
               ...ai,
-              reachableCoveredCount: 136,
+              reachableCoveredCount: 137,
               reachablePct: 100,
               reachableMissingIds: [],
               reachableMissingNames: [],

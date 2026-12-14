@@ -64,17 +64,13 @@ import {
   AI_CalcApproxUnitDistSubtiles113c,
   AI_CastSkillMode14_113c,
   AI_CastSkillWithMode113c,
-  AI_LookupDispatchTableRow113c,
   AI_StartAttackMode113c,
   MONSTER_HasAlwaysChaseFlag113c,
   MONSTER_InitModeChangeStrc113c,
   SKILLS_CanMonsterCastAtTarget113c,
   type AiFallenHooks113c,
 } from './ai-fallen-113c'
-import {
-  AIGENERAL_FlushAllAiCommands113c,
-  CLIENTS_ForEachInGameClient113c,
-} from './boot-init-gap-a-113c'
+import { CLIENTS_ForEachInGameClient113c } from './boot-init-gap-a-113c'
 import { D2GAME_PARTY_GetPartyIdForUnit113c } from './boot-init-gap-b-113c'
 import {
   C2S_CheckCoordDeltaExceeded113c,
@@ -83,6 +79,7 @@ import {
 import {
   AI_Stall113c as AI_StallMem113c,
   MONSTER_StartMode113c as MONSTER_StartModeMem113c,
+  readMonsterModeChangeExtra113c,
   SUNITDMG_GetPlayerClientClassId113c,
 } from './combat-a1c-113c'
 import { SUNIT_GetServerUnit113c } from './game-strc'
@@ -382,6 +379,8 @@ function freeUnitType2TimerEvents113c(m: D2KernMemory113c, pGame: number, pUnit:
   }
 }
 
+// Delegates directly to canonical D2Game:0x6FCBD230 (enforces nSpecAi >= 0x12 at 0x6FCBD279,
+// altThinkFn transition at 0x6FCBD2B8, and single AIGENERAL_FlushAllAiCommands113c at 0x6FCBD2EC).
 function transitionMonsterSpecialAiState6FCBD230(
   m: D2KernMemory113c,
   pGame: number,
@@ -389,39 +388,7 @@ function transitionMonsterSpecialAiState6FCBD230(
   pAiGeneral: number,
   nSpecAi: number,
 ): void {
-  if (STATES_CheckState113c(m, pMonster >>> 0, 0x36) !== 0) {
-    throw new D2CommonAssertError('MonsterAI.cpp', 0x1a6)
-  }
-  if ((pGame >>> 0) === 0 || (pMonster >>> 0) === 0 || (pAiGeneral >>> 0) === 0) return
-  if ((m.u32(pMonster >>> 0) | 0) !== 1) return
-
-  const pDataTables = getDataTablesPtr113c(m)
-  const nMonStatsCount = pDataTables !== 0 ? m.u32((pDataTables + 0xa80) >>> 0) | 0 : 0
-  const monClassId = m.u32(((pMonster >>> 0) + 0x04) >>> 0) | 0
-  let effSpecAi = nSpecAi | 0
-  if (nMonStatsCount > 0 && monClassId >= nMonStatsCount) {
-    effSpecAi = 1
-  }
-
-  const curThinkFn = m.u32(((pAiGeneral >>> 0) + 0x04) >>> 0) >>> 0
-  if (curThinkFn !== 0) {
-    const pCurRow = AI_LookupDispatchTableRow113c(m, pMonster >>> 0, m.u32(pAiGeneral >>> 0) | 0) >>> 0
-    if (pCurRow !== 0 && curThinkFn === (m.u32((pCurRow + 0x08) >>> 0) >>> 0)) {
-      const altThinkFn = m.u32((pCurRow + 0x0c) >>> 0) >>> 0
-      if (altThinkFn !== 0) {
-        m.setU32(pAiGeneral >>> 0, effSpecAi >>> 0)
-        m.setU32(((pAiGeneral >>> 0) + 0x04) >>> 0, altThinkFn)
-        return
-      }
-    }
-  }
-
-  m.setU32(((pAiGeneral >>> 0) + 0x14) >>> 0, 0)
-  m.setU32(((pAiGeneral >>> 0) + 0x18) >>> 0, 0)
-  m.setU32(((pAiGeneral >>> 0) + 0x1c) >>> 0, 0)
-  AIGENERAL_FlushAllAiCommands113c(m, pGame >>> 0, pMonster >>> 0)
-  m.setU32(pAiGeneral >>> 0, effSpecAi >>> 0)
-  AI_InitMonsterAiThinkFn113c(m, pMonster >>> 0, pGame >>> 0, pAiGeneral >>> 0, effSpecAi)
+  AI_InitMonsterAiThinkFn113c(m, pMonster >>> 0, pGame >>> 0, pAiGeneral >>> 0, nSpecAi | 0)
 }
 
 function dispatchMonsterStartMode6FC95E10(
@@ -440,10 +407,39 @@ function dispatchMonsterStartMode6FC95E10(
   const targetX = m.u32((pModeArgs + 0x0c) >>> 0) | 0
   const targetY = m.u32((pModeArgs + 0x10) >>> 0) | 0
   const pathTypeArg = m.u8((pModeArgs + 0x15) >>> 0)
+  const extra = readMonsterModeChangeExtra113c(m, pModeArgs >>> 0)
   if (hooks !== undefined && hooks.world !== undefined) {
-    return MONSTER_StartMode113c(hooks.world, pUnit, mode, pTarget, targetX, targetY, pathTypeArg, bUpdateAnim | 0) ? 1 : 0
+    return MONSTER_StartMode113c(
+      hooks.world,
+      pUnit,
+      mode,
+      pTarget,
+      targetX,
+      targetY,
+      pathTypeArg,
+      bUpdateAnim | 0,
+      1,
+      false,
+      extra,
+    )
+      ? 1
+      : 0
   }
-  return MONSTER_StartModeMem113c(m, pGame >>> 0, pUnit, mode, pTarget, targetX, targetY, pathTypeArg, bUpdateAnim | 0) | 0
+  return (
+    MONSTER_StartModeMem113c(
+      m,
+      pGame >>> 0,
+      pUnit,
+      mode,
+      pTarget,
+      targetX,
+      targetY,
+      pathTypeArg,
+      bUpdateAnim | 0,
+      false,
+      extra,
+    ) | 0
+  )
 }
 
 function aiStall6FD122C0(
@@ -469,12 +465,6 @@ function aiIdleWander6FD11B10(
 ): number {
   if (hooks !== undefined && hooks.world !== undefined) {
     return AI_IdleWander113c(hooks.world, pUnit >>> 0, range | 0) ? 1 : 0
-  }
-  if (
-    (hooks === undefined || hooks.onMonsterStartMode === undefined) &&
-    m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C) === 0x6fde9e1c
-  ) {
-    return AI_IdleWander113c(m, pGame >>> 0, pUnit >>> 0, range | 0) | 0
   }
   return (
     AI_IdleWander113c(m, pGame >>> 0, pUnit >>> 0, range | 0, {
@@ -4828,7 +4818,8 @@ export function AI_ThinkBloodLord_6FCA8810_113c(
 }
 
 /**
- * [28/45] Special AI state 3 thinker (`0x6FCBCC00`): reverts to base AI (`0x6FCBD230`) when attacking
+ * [28/45] Special AI `special[2]` thinker (`0x6FD2E668[2]+8` @ `0x6FD2E690`, `0x6FCBCC00`; legacy `State3`
+ * symbol name preserved): reverts to base AI (`0x6FCBD230`, `nSpecAi = 0`) when attacking
  * an obstacle (`subType == 3 | 0x13`) or close (`nDist < 4`), otherwise wanders around target or idles.
  *
  * @dll D2Game.dll

@@ -343,25 +343,29 @@ export const DEPRECATED_NON_NPC_MONSTER_CLASS_IDS_113C: readonly number[] = [
 
 /**
  * Unplaced / cut / parse-time-remapped `enabled = 1 && npc = 1` rows (`0` `D2Game.dll` spawn sites):
- * - `185, 270, 272, 377, 378` (5): `0` placements across all `2,077` unique DS1 files (`270:rogue2`
- *   & `272:rogue3` are the sole referencers of `MonAI 60:GoodNpcRanged` & `62:TownRogue`;
- *   `kb/monsters/d2game-deprecated-unreachable-monsters-113c.md`).
+ * - `185, 272, 377, 378` (4): `0` placements across all `2,077` unique DS1 files (`272:rogue3` is
+ *   the sole referencer of `MonAI 62:TownRogue`; `kb/monsters/d2game-deprecated-unreachable-monsters-113c.md`).
+ *   Note: `270:rogue2` (`MonAI 60:GoodNpcRanged`, `D2Game:0x6FC39740`) was reclassified as reachable
+ *   via the Act 1 ambient wilderness spawn chain (`0x6FC4CBE0 -> 0x6FC67820 -> 0x6FC67660 ->
+ *   0x6FD2F3FC[0]={0,1} / 0x6FD2F408[0]=0x10E -> 0x6FD0FDB0(8)`) and is live-covered by
+ *   `k9-t2-rogue2-monai60-l32` (`mapSeed=2027539`).
  * - `537, 538, 539` (3, `#2125`, `ancientstatue1..3`): sole placements in `MtnTop.ds1` (`id=24..26`,
  *   `act0=4`) are unconditionally remapped to `UNIT_OBJECT 476..474` (`0x3F5 - edi`) by
  *   `D2Common:0x6FD5B947..0x6FD5B96B` at DS1 parse time; sole referencers of `MonAI 132:AncientStatue`
  *   (`kb/monsters/d2game-unreachable-presets-537-539-574-113c.md`).
  */
 export const DEPRECATED_NPC_MONSTER_CLASS_IDS_113C = [
-  185, 270, 272, 377, 378, 537, 538, 539,
+  185, 272, 377, 378, 537, 538, 539,
 ] as const
 
 /**
- * Expected deprecated / unreachable `MonAI.txt` rows (8 of 144 enabled-referenced rows) whose every
+ * Expected deprecated / unreachable `MonAI.txt` rows (7 of 144 enabled-referenced rows) whose every
  * referencing `MonStats.txt` row belongs to the excluded sets above. Effective `MonAI` denominator:
- * `136` (non-NPC: `128`, since `32:Npc` is referenced only by covered town NPCs once `535/536` are
- * excluded, and `132:AncientStatue` is referenced solely by excluded NPC rows `537..539`).
+ * `137` (non-NPC: `128`, since `32:Npc` is referenced only by covered town NPCs once `535/536` are
+ * excluded, `60:GoodNpcRanged` is referenced solely by live-covered ambient NPC `270:rogue2`, and
+ * `132:AncientStatue` is referenced solely by excluded NPC rows `537..539`).
  */
-export const DEPRECATED_MONAI_IDS_113C = [60, 62, 75, 82, 87, 88, 103, 132] as const
+export const DEPRECATED_MONAI_IDS_113C = [62, 75, 82, 87, 88, 103, 132] as const
 
 const DEPRECATED_NON_NPC_MONSTER_ID_SET: ReadonlySet<number> = new Set(
   DEPRECATED_NON_NPC_MONSTER_CLASS_IDS_113C,
@@ -5812,7 +5816,7 @@ export function renderCoverageMarkdownSection(
     `| **非 NPC 怪物排除合计** | **${String(c.monsters.deprecatedNonNpcCount)}** | **${String(c.monsters.deprecatedNonNpcObservedIds.length)}** | 原始 ${fmtInt(c.monsters.globalEnabledNonNpcDenominator)} 启用非 NPC − ${String(c.monsters.deprecatedNonNpcCount)} 排除 = **${fmtInt(c.monsters.globalReachableNonNpcDenominator)} 有效分母**（${missingMonMd.auditTotalNote}） | 见各分组 \`kb/monsters/\` 证明文档 |`,
   )
   lines.push(
-    `| 废弃 / 不可达 NPC 行（\`npc=1\`） | ${String(c.monsters.deprecatedNpcIds.length)} | ${String(c.monsters.deprecatedNpcObservedIds.length)} | \`${c.monsters.deprecatedNpcIds.join(', ')}\`（\`185, 270, 272, 377, 378\` 为 0 DS1，其中 \`270/272\` 对应 \`MonAI 60/62\`；\`537..539\` 仅 \`MtnTop.ds1\` 3 处摆放，被 \`D2Common:0x6FD5B947\` 解析期无条件重映射为 \`UNIT_OBJECT 476..474\`，对应 \`MonAI 132\`） | \`kb/monsters/d2game-deprecated-unreachable-monsters-113c.md\`, \`kb/monsters/d2game-unreachable-presets-537-539-574-113c.md\` |`,
+    `| 废弃 / 不可达 NPC 行（\`npc=1\`） | ${String(c.monsters.deprecatedNpcIds.length)} | ${String(c.monsters.deprecatedNpcObservedIds.length)} | \`${c.monsters.deprecatedNpcIds.join(', ')}\`（\`185, 272, 377, 378\` 为 0 DS1，其中 \`272\` 对应 \`MonAI 62\`；\`270:rogue2\` / \`MonAI 60\` 已证由 Act 1 环境刷怪链 \`0x6FC4CBE0→0x6FC67820→0x6FC67660\` 可达并由 \`k9-t2-rogue2-monai60-l32\` 实测覆盖；\`537..539\` 仅 \`MtnTop.ds1\` 3 处摆放，被 \`D2Common:0x6FD5B947\` 解析期无条件重映射为 \`UNIT_OBJECT 476..474\`，对应 \`MonAI 132\`） | \`kb/monsters/d2game-deprecated-unreachable-monsters-113c.md\`, \`kb/monsters/d2game-unreachable-presets-537-539-574-113c.md\` |`,
   )
   const depAiList = c.monsters.monAi.deprecatedIds
     .map((id, i) => `\`${String(id)}:${c.monsters.monAi.deprecatedNames[i] ?? ''}\``)

@@ -16,6 +16,7 @@ import {
   ITEM_FLAG_SIMPLE_EXTENDED,
   ITEM_FLAG_SOCKETED,
   ITEM_FLAG_STARTERITEM,
+  isValidItemActionForOpcode,
   resolveItemContainer,
 } from './item-types.ts'
 
@@ -94,6 +95,12 @@ export function decodeD2gsItemPacket(
   }
 
   const action = pkt[1]!
+  if (!isValidItemActionForOpcode(opcode, action)) {
+    throw new ProtocolError(
+      `D2GS 0x${opcode.toString(16)} invalid item action 0x${action.toString(16).padStart(2, '0')} (not in v1.13c dispatch table)`,
+      opcode,
+    )
+  }
   const packetSize = pkt[2]!
   if (packetSize !== pkt.length) {
     throw new ProtocolError(

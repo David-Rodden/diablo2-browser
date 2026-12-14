@@ -687,12 +687,16 @@ export class CommandMapper {
           (s.charges !== undefined ? s.charges > 0 : (s.level ?? 0) > 0),
       )
       if (match) return true
-      if (self?.skillEntries?.has(skillId) || self?.skillCharges?.has(skillId)) {
+      if (
+        self?.skillEntries?.has(skillId) ||
+        self?.skillCharges?.has(skillId) ||
+        self?.skillQuantities?.has(skillId)
+      ) {
         return false
       }
     }
-    if (self?.skillCharges?.has(skillId)) {
-      const ch = self.skillCharges.get(skillId) ?? 0
+    if (self?.skillCharges?.has(skillId) || self?.skillQuantities?.has(skillId)) {
+      const ch = Math.max(self.skillCharges?.get(skillId) ?? 0, self.skillQuantities?.get(skillId) ?? 0)
       if (ch > 0) return true
       const entry = self?.skillEntries?.get(skillId)
       const eff = entry ? (entry.baseLevel ?? entry.level ?? 0) + (entry.bonus ?? 0) : 0
@@ -701,7 +705,7 @@ export class CommandMapper {
     if (self?.skillEntries?.has(skillId)) {
       const entry = self.skillEntries.get(skillId)!
       const eff = (entry.baseLevel ?? entry.level ?? 0) + (entry.bonus ?? 0)
-      const charges = self.skillCharges?.get(skillId) ?? 0
+      const charges = Math.max(self.skillCharges?.get(skillId) ?? 0, self.skillQuantities?.get(skillId) ?? 0)
       if (eff <= 0 && charges <= 0 && (itemId === undefined || itemId === 0xffffffff)) {
         return false
       }
@@ -746,6 +750,7 @@ export class CommandMapper {
             { readonly level?: number; readonly baseLevel?: number; readonly bonus?: number }
           >
           readonly skillCharges?: ReadonlyMap<number, number>
+          readonly skillQuantities?: ReadonlyMap<number, number>
           readonly castState?: { readonly skillId?: number } | undefined
         }
       | undefined
@@ -788,7 +793,11 @@ export class CommandMapper {
       ? (nativeEntry.baseLevel ?? nativeEntry.level ?? 0) + (nativeEntry.bonus ?? 0)
       : 0
     if (nativeLevel <= 0) {
-      if (self?.skillCharges?.has(skillId) || hotkeys?.getSkillCharges?.(skillId) !== undefined) {
+      if (
+        self?.skillCharges?.has(skillId) ||
+        self?.skillQuantities?.has(skillId) ||
+        hotkeys?.getSkillCharges?.(skillId) !== undefined
+      ) {
         return true
       }
     } else if (hotkeys?.getSkillCharges?.(skillId, 0xffffffff) !== undefined) {
@@ -1081,6 +1090,31 @@ export class CommandMapper {
         this.pendingNpcInteractId = null
         this.rateLimiter.clearPendingMove()
       }
+    }
+  }
+
+  /**
+   * Clears all deferred unit interactions and queued client-side action fields, matching
+   * `D2Client.dll 0x6fafb8ee..0x6fafb922` (zeroing `pPlayerData+0x150..+0x15C` on S2C 0x28 miss).
+   */
+  clearAllPendingInteractions(): void {
+    const hadAny =
+      this.pendingNpcInteractId !== null ||
+      this.pendingObjectInteractId !== null ||
+      this.pendingItemPickupId !== null ||
+      this.pendingWarpInteractId !== null ||
+      this.lastMeleeChaseTargetPos !== null ||
+      this.pendingQuickCastRestoreSkillId !== null
+    this.pendingNpcInteractId = null
+    this.pendingObjectInteractId = null
+    this.pendingItemPickupId = null
+    this.pendingWarpInteractId = null
+    this.lastMeleeChaseTargetPos = null
+    this.pendingQuickCastRestoreSkillId = null
+    this.lockedTargetUnit = null
+    this.selectionLocked = false
+    if (hadAny) {
+      this.rateLimiter.clearPendingMove()
     }
   }
 

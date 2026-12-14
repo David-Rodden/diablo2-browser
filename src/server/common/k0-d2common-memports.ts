@@ -555,7 +555,7 @@ export function SKILLS_GetUsedSkillMemPort113c(m: Memory113c, pUnit: number): nu
 }
 
 /**
- * `@va D2Common:0x6FD803E0` (`D2Common.#10322` `SKILLS_SetUsedSkill`,
+ * `@va D2Common:0x6FD803E0` (`D2Common.#11103` `SKILLS_SetUsedSkill`,
  * `stdcall (pUnit, pSkill) -> void`, `ret 8`).
  *
  * Disassembly (`0x6FD803E0..0x6FD80416`):

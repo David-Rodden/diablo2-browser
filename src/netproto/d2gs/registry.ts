@@ -87,7 +87,7 @@ import { validateC2sPacket } from './framing-c2s.ts'
 import { getDefault113cItemDataTables } from './tables/item-tables-113c.ts'
 import { decode0x26ChatMessage, decode0x5AEventMessage } from './s2c/chat.ts'
 import {
-  decode0x3FUseStackableItem,
+  decode0x3FAssignCursorItem,
   decode0x42ClearCursor,
   decode0x47Relator1,
   decode0x48Relator2,
@@ -125,12 +125,14 @@ import {
 import {
   decode0x2CPlaySound,
   decode0x53EnvironmentSync,
+  decode0x5FPortalFlags,
   decode0x73CreateMissile,
   decode0x8FPong,
   decode0xA3AuraSkill,
   decode0xA4MonsterSpecial,
   decode0xA5StateSkillEffect,
   decode0xAEWarden,
+  decode0xAFCompressionInfo,
   decode0x58OpenUi,
   decode0x61CanGoToAct,
   decodeRare113cS2cPacket,
@@ -208,9 +210,9 @@ import {
 } from './s2c/stats.ts'
 import {
   decode0x77ButtonActions,
-  decode0x78TradeAccepted,
+  decode0x78TradePartnerInfo,
   decode0x79GoldInTrade,
-  decode0x92RemoveObjectTrade,
+  decode0x92RemoveUnitItems,
 } from './s2c/trade.ts'
 import {
   decode0x09AssignWarp,
@@ -256,7 +258,7 @@ export const D2GS_S2C_REGISTRY: Readonly<Record<number, D2gsS2cRegistryEntry>> =
   0x07: { opcode: 0x07, name: 'RoomReveal', d2ClientHandlerVa: '0x6fb5c440', decode: decode0x07RoomReveal },
   0x08: { opcode: 0x08, name: 'RoomHide', d2ClientHandlerVa: '0x6fb5c3d0', decode: decode0x08RoomHide },
   0x09: { opcode: 0x09, name: 'AssignWarp', d2ClientHandlerVa: '0x6fb5df70', decode: decode0x09AssignWarp },
-  0x0a: { opcode: 0x0a, name: 'RemoveGroundUnit', d2ClientHandlerVa: '0x6fb5ca40', decode: decode0x0ARemoveUnit },
+  0x0a: { opcode: 0x0a, name: 'RemoveUnit', d2ClientHandlerVa: '0x6fb5ca40', decode: decode0x0ARemoveUnit }, // removes unit types 0..5 (skips own roster merc)
   0x0b: { opcode: 0x0b, name: 'GameHandshake', d2ClientHandlerVa: '0x6fb5d6e0', decode: decode0x0BGameHandshake },
   0x0c: { opcode: 0x0c, name: 'NPCGetHit', d2ClientHandlerVa: '0x6fb5f5f0', decode: decode0x0CNpcGetHit },
   0x0d: { opcode: 0x0d, name: 'PlayerStop', d2ClientHandlerVa: '0x6fb5f590', decode: decode0x0DPlayerStop },
@@ -268,7 +270,7 @@ export const D2GS_S2C_REGISTRY: Readonly<Record<number, D2gsS2cRegistryEntry>> =
   0x13: { opcode: 0x13, name: 'UnitStateReset13', d2ClientHandlerVa: '0x6fb5c360', decode: decodeRare113cS2cPacket },
   0x14: { opcode: 0x14, name: 'UnitStateReset14', d2ClientHandlerVa: '0x6fb5c350', decode: decodeRare113cS2cPacket },
   0x15: { opcode: 0x15, name: 'ReassignPlayer', d2ClientHandlerVa: '0x6fb5f640', decode: decode0x15ReassignPlayer },
-  0x16: { opcode: 0x16, name: 'MultipleUnitAssign', d2ClientHandlerVa: '0x6fb5d9d0', decode: decodeRare113cS2cPacket },
+  0x16: { opcode: 0x16, name: 'UnitPositionUpdate', d2ClientHandlerVa: '0x6fb5d9d0', decode: decodeRare113cS2cPacket }, // batch drift check 0x6fada1b0 for existing units 0..5
   0x18: { opcode: 0x18, name: 'HPMPUpdate', d2ClientHandlerVa: '0x6fb5eca0', decode: decode0x18LifeManaRegen },
   0x19: { opcode: 0x19, name: 'GoldToInvByte', d2ClientHandlerVa: '0x6fb5edf0', decode: decode0x19GoldByte },
   0x1a: { opcode: 0x1a, name: 'AddExpByte', d2ClientHandlerVa: '0x6fb5edf0', decode: decode0x1AExpByte },
@@ -290,7 +292,7 @@ export const D2GS_S2C_REGISTRY: Readonly<Record<number, D2gsS2cRegistryEntry>> =
   0x2a: { opcode: 0x2a, name: 'NPCTransaction', d2ClientHandlerVa: '0x6fb5f9b0', decode: decode0x2ANpcTransaction },
   0x2c: { opcode: 0x2c, name: 'PlaySound', d2ClientHandlerVa: '0x6fb5d740', decode: decode0x2CPlaySound },
   0x3e: { opcode: 0x3e, name: 'UpdateItemStats', d2ClientHandlerVa: '0x6fb5e300', decode: decode0x3EUpdateItemStats },
-  0x3f: { opcode: 0x3f, name: 'UseStackableItem', d2ClientHandlerVa: '0x6fb5f910', decode: decode0x3FUseStackableItem },
+  0x3f: { opcode: 0x3f, name: 'AssignCursorItem', d2ClientHandlerVa: '0x6fb5f910', decode: decode0x3FAssignCursorItem },
   0x40: { opcode: 0x40, name: 'SetItemFlags', d2ClientHandlerVa: '0x6fb5d340', decode: decodeRare113cS2cPacket }, // D2Client.dll 0x6fb5d340 -> 0x6fb321b0 (D2Common.#10977)
   0x42: { opcode: 0x42, name: 'ClearCursor', d2ClientHandlerVa: '0x6fb5db70', decode: decode0x42ClearCursor },
   0x45: { opcode: 0x45, name: 'Unknown0x45', d2ClientHandlerVa: '0x6fb5c130', decode: decodeRare113cS2cPacket },
@@ -309,11 +311,11 @@ export const D2GS_S2C_REGISTRY: Readonly<Record<number, D2gsS2cRegistryEntry>> =
   0x58: { opcode: 0x58, name: 'OpenUiBox', d2ClientHandlerVa: '0x6fb5f980', decode: decode0x58OpenUi },
   0x59: { opcode: 0x59, name: 'AssignPlayer', d2ClientHandlerVa: '0x6fb5df20', decode: decode0x59AssignPlayer },
   0x5a: { opcode: 0x5a, name: 'EventMessages', d2ClientHandlerVa: '0x6fb5d6b0', decode: (pkt, ctx) => decode0x5AEventMessage(pkt, ctx.encoding) },
-  0x5b: { opcode: 0x5b, name: 'PlayerInGame', d2ClientHandlerVa: '0x6fb5d8f0', decode: decode0x5BPlayerInGame },
+  0x5b: { opcode: 0x5b, name: 'PlayerInGame', d2ClientHandlerVa: '0x6fb5d8f0', decode: (pkt, ctx) => decode0x5BPlayerInGame(pkt, ctx.encoding) },
   0x5c: { opcode: 0x5c, name: 'PlayerLeftGame', d2ClientHandlerVa: '0x6fb5d8e0', decode: decode0x5CPlayerLeftGame },
   0x5d: { opcode: 0x5d, name: 'QuestStatus', d2ClientHandlerVa: '0x6fb5f8f0', decode: decode0x5DQuestStatus },
   0x5e: { opcode: 0x5e, name: 'GameQuestAvailability', d2ClientHandlerVa: '0x6fb5c090', decode: decode0x5EGameQuestAvailability },
-  0x5f: { opcode: 0x5f, name: 'PlayerSlotSync', d2ClientHandlerVa: '0x6fb5c050', decode: decodeRare113cS2cPacket },
+  0x5f: { opcode: 0x5f, name: 'PortalFlags', d2ClientHandlerVa: '0x6fb5c050', decode: decode0x5FPortalFlags }, // D2Common #10073 SetPlayerPortalFlags (pPlayerData+0x2C)
   0x60: { opcode: 0x60, name: 'TownPortalState', d2ClientHandlerVa: '0x6fb5d2f0', decode: decode0x60TownPortalState },
   0x61: { opcode: 0x61, name: 'CanGoToAct', d2ClientHandlerVa: '0x6fb5f940', decode: decode0x61CanGoToAct },
   0x62: { opcode: 0x62, name: 'InteractionStop', d2ClientHandlerVa: '0x6fb5dfd0', decode: decodeRare113cS2cPacket }, // D2Client.dll 0x6fb5dfd0 -> 0x6faf9370 (jt 0x6faf9424)
@@ -337,7 +339,7 @@ export const D2GS_S2C_REGISTRY: Readonly<Record<number, D2gsS2cRegistryEntry>> =
   0x75: { opcode: 0x75, name: 'PlayerPartyInfo', d2ClientHandlerVa: '0x6fb5d870', decode: decode0x75PlayerPartyInfo },
   0x76: { opcode: 0x76, name: 'HoverTextClear', d2ClientHandlerVa: '0x6fb5d370', decode: decode0x76HoverTextClear },
   0x77: { opcode: 0x77, name: 'ButtonActions', d2ClientHandlerVa: '0x6fb5f930', decode: decode0x77ButtonActions },
-  0x78: { opcode: 0x78, name: 'TradeAccepted', d2ClientHandlerVa: '0x6fb5bfd0', decode: decode0x78TradeAccepted },
+  0x78: { opcode: 0x78, name: 'TradePartnerInfo', d2ClientHandlerVa: '0x6fb5bfd0', decode: decode0x78TradePartnerInfo }, // caches partner name (15B+NUL) & GUID only; does not open trade UI
   0x79: { opcode: 0x79, name: 'GoldInTrade', d2ClientHandlerVa: '0x6fb5bfb0', decode: decode0x79GoldInTrade },
   0x7a: { opcode: 0x7a, name: 'SummonAction', d2ClientHandlerVa: '0x6fb5c720', decode: decode0x7ASummonAction },
   0x7b: { opcode: 0x7b, name: 'AssignSkillHotkey', d2ClientHandlerVa: '0x6fb5c6d0', decode: decode0x7BAssignSkillHotkey },
@@ -356,7 +358,7 @@ export const D2GS_S2C_REGISTRY: Readonly<Record<number, D2gsS2cRegistryEntry>> =
   0x8f: { opcode: 0x8f, name: 'Pong', d2ClientHandlerVa: '0x6fb5bf40', decode: (pkt, ctx) => decode0x8FPong(pkt, ctx.rttMs) },
   0x90: { opcode: 0x90, name: 'PartyMemberMapPos', d2ClientHandlerVa: '0x6fb5d220', decode: decode0x90PartyMemberPos },
   0x91: { opcode: 0x91, name: 'SetNPCTalk', d2ClientHandlerVa: '0x6fb5c750', decode: decode0x91NpcMenu },
-  0x92: { opcode: 0x92, name: 'RemoveObjectTrade', d2ClientHandlerVa: '0x6fb5e230', decode: decode0x92RemoveObjectTrade },
+  0x92: { opcode: 0x92, name: 'RemoveUnitItems', d2ClientHandlerVa: '0x6fb5e230', decode: decode0x92RemoveUnitItems }, // strips node-3 equipped items & node-1 active charms (#11057)
   0x93: { opcode: 0x93, name: 'Unknown0x93', d2ClientHandlerVa: '0x6fb5d3d0', decode: decodeRare113cS2cPacket },
   0x94: { opcode: 0x94, name: 'BaseSkillLevels', d2ClientHandlerVa: '0x6fb5c880', decode: decode0x94BaseSkillLevels },
   0x95: { opcode: 0x95, name: 'HPMPPotUpdate', d2ClientHandlerVa: '0x6fb5ebe0', decode: decode0x95LifeMana },
@@ -384,7 +386,7 @@ export const D2GS_S2C_REGISTRY: Readonly<Record<number, D2gsS2cRegistryEntry>> =
   0xab: { opcode: 0xab, name: 'NPCHeal', d2ClientHandlerVa: '0x6fb5d0b0', decode: decode0xABNpcHeal },
   0xac: { opcode: 0xac, name: 'AssignNPC', d2ClientHandlerVa: '0x6fb5e420', decode: (pkt, ctx) => decode0xACAssignNpc(pkt, ctx.tables) },
   0xae: { opcode: 0xae, name: 'WardenRequest', d2ClientHandlerVa: '0x6fb5d630', decode: decode0xAEWarden },
-  0xaf: { opcode: 0xaf, name: 'CompressionInfo', d2ClientHandlerVa: '0x6fb5d450', decode: decodeRare113cS2cPacket },
+  0xaf: { opcode: 0xaf, name: 'CompressionInfo', d2ClientHandlerVa: '0x6fb5d450', decode: decode0xAFCompressionInfo }, // system jump table 0x6fb5d490[0] -> 0x6fb5d46a
   0xb0: { opcode: 0xb0, name: 'ConnectionTerminated', d2ClientHandlerVa: '0x6fb5d450', decode: decode0xB0ConnectionTerminated },
   0xb2: { opcode: 0xb2, name: 'GameInfoB2', d2ClientHandlerVa: '0x6fb5d450', decode: decodeRare113cS2cPacket },
   0xb3: { opcode: 0xb3, name: 'SaveChunk', d2ClientHandlerVa: '0x6fb5cd70', decode: decode0xB3SaveChunk },

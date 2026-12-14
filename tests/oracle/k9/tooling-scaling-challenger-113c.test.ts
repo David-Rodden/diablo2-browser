@@ -1629,9 +1629,9 @@ describe('[#2110 Challenger] rerecord-play-recordings adversarial matrix & 217-b
     ).toBe(false)
   })
 
-  it('parses and classifies all 229 committed bot bundles with exact group/difficulty/class partitions and valid 0xAA55AA55 magic', () => {
+  it('parses and classifies all 230 committed bot bundles with exact group/difficulty/class partitions and valid 0xAA55AA55 magic', () => {
     const manifest = readPlayRecordingManifest(BOT_DIR)
-    expect(manifest.recordings).toHaveLength(229)
+    expect(manifest.recordings).toHaveLength(230)
     const allowed = new Set<string>(ALL_BOT_RECORDING_GROUP_IDS)
     const byGroup = new Map<string, number>()
     const byDiff = new Map<number, number>()
@@ -1663,15 +1663,15 @@ describe('[#2110 Challenger] rerecord-play-recordings adversarial matrix & 217-b
     }
 
     expect(byGroup.size).toBe(33)
-    expect([...byGroup.values()].reduce((a, b) => a + b, 0)).toBe(229)
+    expect([...byGroup.values()].reduce((a, b) => a + b, 0)).toBe(230)
     expect(Object.fromEntries([...byDiff.entries()].sort((a, b) => a[0] - b[0]))).toEqual({
-      0: 169,
+      0: 170,
       1: 27,
       2: 33,
     })
-    // All 7 LoD classes (0..6) represented and sum to 229.
+    // All 7 LoD classes (0..6) represented and sum to 230.
     expect(byClass.size).toBe(7)
-    expect([...byClass.values()].reduce((a, b) => a + b, 0)).toBe(229)
+    expect([...byClass.values()].reduce((a, b) => a + b, 0)).toBe(230)
     for (let c = 0; c <= 6; c++) {
       expect(byClass.get(c) ?? 0, `class ${c}`).toBeGreaterThan(0)
     }

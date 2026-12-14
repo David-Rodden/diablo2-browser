@@ -353,7 +353,19 @@ export function SKILLS_DoChargeStart_6FCB9620_113c(
         const sp = allocW5B3Stack(m, 0x20) >>> 0
         MONSTER_InitModeChangeStrc113c(m, pUnit >>> 0, sp, nMode)
         m.setU32((sp + 0x08) >>> 0, pTarget)
-        return MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, nMode, pTarget, 0, 0) ? 1 : 0
+        return MONSTER_StartMode113c(
+          m,
+          pGame >>> 0,
+          pUnit >>> 0,
+          nMode,
+          pTarget,
+          0,
+          0,
+          m.u8((sp + 0x15) >>> 0),
+          1,
+        )
+          ? 1
+          : 0
       }
       if (STATES_CheckState113c(m, pTarget, 0x36) === 0) {
         SKILLS_SetParam1113c(m, pSkill, m.u32(pTarget))
@@ -1328,7 +1340,7 @@ export function AI_ReverseCheckAndCastRandomPosSkill_6FCC4FD0_113c(
       ) !== 0
     ) {
       SKILLS_SetUsedSkillMemPort113c(m, pUnit >>> 0, 0)
-      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 0, pTarget, 0, 0)
+      MONSTER_StartMode113c(m, pGame >>> 0, pUnit >>> 0, 0, pTarget, 0, 0, 0x64, 1)
       return
     }
   }

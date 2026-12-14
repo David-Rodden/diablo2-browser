@@ -1393,6 +1393,11 @@ describe('K2 Disassembly Verification Wave 10 (+108 D2Game.dll v1.13c VAs)', () 
       MONAI_StationaryMeleeWithin25ThinkA_6FCC8270_113c(m, pGame, mon, pAiParam)
       MONAI_StationaryMeleeWithin25ThinkB_6FCC8350_113c(m, pGame, mon, pAiParam)
       expect(ITEMS_UseAntidoteOrThawingCurePotion_6FCCF370_113c(m, pGame, plr, itm, 0, 80, 80, 0)).toBe(0)
+      // Restore mon's path target after the AI think calls above ran MONSTER_StartMode113c
+      // (D2Game:0x6FC95ECB..0x6FC95EDB updates pPath->pTargetUnit via PATH_SetTargetUnit/Pos).
+      m.setU32((monPath + 0x58) >>> 0, plr)
+      m.setU32((monPath + 0x5c) >>> 0, 0)
+      m.setU32((monPath + 0x60) >>> 0, 5001)
       expect(SKILLS_SrvDo_MonsterOrFeralRageMeleeHit_6FCD41B0_113c(m, pGame, mon, 1, 1)).toBe(1)
       expect(SKILLS_SrvDo_MonsterSmiteAndProgressiveCharge_6FCD6790_113c(m, pGame, mon, 1, 1)).toBe(0)
       expect(ACT4Q3_PropagateQuestCompletionToPartyCallback_6FCDA490_113c(m, pGame, plr, 0)).toBe(0)

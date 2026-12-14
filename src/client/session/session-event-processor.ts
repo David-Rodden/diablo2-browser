@@ -9,6 +9,7 @@
 import {
   ClickButtonId,
   getLocalLobbyProvider,
+  resolveD2gs0xB4ErrorInfo113c,
   unitTypeFromId,
   unitTypeToId,
   type ClientCommand,
@@ -42,6 +43,7 @@ import type { MapService } from '../map/map-service.ts'
 import type { RemoteEntityInterpolator } from '../motion/interpolate.ts'
 import type { LocalMovementPredictor, ServerPositionSource } from '../motion/predictor.ts'
 import type { HudManager } from '../ui/hud-manager.ts'
+import { UI_113C, uiPolicy113c } from '../ui/ui-policy-113c.ts'
 import type { HudModel } from '../ui-model/hud-model.ts'
 import {
   localReassignWeatherArg113c,
@@ -78,6 +80,12 @@ export interface SessionEventProcessorHost {
   phaseValue: OnlineSessionPhase
   environmentValue: Environment
   clientActLoaded: boolean
+  /**
+   * Pending pre-assign `S2C 0x0B` received while `world.loading === true` before the matching `0x59`
+   * (bridges local `D2gsKernelBridge113c` emitting `0x0B` ahead of `0x59` while keeping `ClientWorld.apply(0x0B)`
+   * strictly loyal to `D2Client.dll 0x6fb5d6e0`).
+   */
+  pendingPreAssignHandshake?: Extract<ServerEvent, { type: 'UnitAssign' }> | null | undefined
   readonly envEffects: EnvEffectController
   readonly questFx: QuestFxLight
   readonly knownAreaIds: Set<number>
@@ -347,6 +355,37 @@ export function applyPersistedPlayersToCurrentGame(
   return true
 }
 
+/**
+ * Emit a protocol-level C2S reply packet through `D2Client 0x6fac43e0` identical-packet dedupe,
+ * `outboundCommandsLog`, and `gameAdapter.send` WITHOUT invoking `world.noteOutgoingCommand` or
+ * mutating predictor state. Used where `world.apply(ev)` has already established the authoritative
+ * v1.13c post-state (e.g. `S2C 0x77` `0x6fb09650` error-cancel preserving `panelOpen`/gold/items/state 7,
+ * `0x77 0x06` gold echo, and `S2C 0x28` miss `C2S 0x30(u32(pkt[6]), id)` preserving unrelated NPC sessions).
+ */
+function sendWireCommandWithoutWorldNote(
+  host: SessionEventProcessorHost,
+  cmd: ClientCommand,
+  nowMs?: number,
+): boolean {
+  if (!host.c2sDedupe.admitCommand(cmd, nowMs ?? performance.now())) {
+    return false
+  }
+  host.outboundCommandsLog.push(cmd)
+  if (host.outboundCommandsLog.length > 512) {
+    host.outboundCommandsLog.shift()
+  }
+  if (host.gameAdapter && host.gameAdapter.state !== 'closed') {
+    try {
+      host.gameAdapter.send(cmd)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      host.handleUnexpectedDisconnect(`Failed to send command ${cmd.type}: ${msg}`, 'error', true)
+      return false
+    }
+  }
+  return true
+}
+
 export function forwardSessionCommandToAdapter(
   host: SessionEventProcessorHost,
   cmd: ClientCommand,
@@ -447,14 +486,16 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
   let ev: ServerEvent = rawEv
   if (evAny.type === 'PortalOwner' || evAny.type === 'PortalInfo') {
     const portalId = Number(evAny.portalId ?? evAny.localId ?? evAny.unitId ?? 0)
+    const rawArea = evAny.areaId ?? evAny.levelId
     ev = {
       type: 'Portal',
+      ...(evAny.source === 0x60 || evAny.source === 0x82 ? { source: evAny.source } : {}),
       portalId,
       ownerId: evAny.ownerId,
       ownerName: evAny.ownerName,
       localId: portalId,
       remoteId: evAny.remoteId,
-      areaId: Number(evAny.areaId ?? evAny.levelId ?? 0),
+      ...(rawArea !== undefined ? { areaId: Number(rawArea) } : {}),
       flags: evAny.flags,
     }
   } else if (evAny.type === 'MercAssign') {
@@ -570,9 +611,34 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       }
     }
   }
-  // Before `apply`: ClientWorld clears the cast and revives a dead local player on 0x15.
+  // Before `apply`: capture pre-reassign existence & alive status (D2Client 0x6fb5f664 / 0x6fb57e80)
+  // and weather arg (0x6fb58012).
+  const preReassignUnit =
+    ev.type === 'UnitReassign' ? host.world.getUnit(ev.unitType, ev.id) : undefined
+  const preReassignDead =
+    preReassignUnit !== undefined &&
+    (preReassignUnit.dead ||
+      (preReassignUnit.unitType === 'player' &&
+        (preReassignUnit.mode === 0 ||
+          preReassignUnit.mode === 17 ||
+          (host.world.selfId !== 0 &&
+            preReassignUnit.id === host.world.selfId &&
+            (host.world.isSelfDead || host.world.self.isDead)))) ||
+      (preReassignUnit.unitType === 'monster' &&
+        (preReassignUnit.mode === 0 || preReassignUnit.mode === 12)))
   const reassignWeatherArg =
     ev.type === 'UnitReassign' ? host.resolveReassignWeatherArg(ev) : null
+  // Before `apply`: snapshot non-monster positions for S2C 0x16 UnitPositionUpdate drift-snap detection.
+  let preSync0x16Pos: Map<string, { readonly x: number; readonly y: number }> | null = null
+  if (ev.type === 'ProtocolSync' && ev.opcode === 0x16 && ev.entries) {
+    preSync0x16Pos = new Map()
+    for (const entry of ev.entries) {
+      const tid = unitTypeToId(entry.unitType)
+      if (tid === 1) continue
+      const u = host.world.getUnit(entry.unitType, entry.id)
+      if (u) preSync0x16Pos.set(`${tid}:${entry.id}`, { x: u.x, y: u.y })
+    }
+  }
   // Before `apply`: D2Client 0xA8 / 0xAA drop the packet when the unit is unknown, but ClientWorld
   // creates a placeholder unit for it.
   const stateSetUnitKnown =
@@ -613,10 +679,94 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       }
     }
   }
+  const wasLoadingBeforeApply = host.world.loading
+  const preApplyNpcId = host.world.npcInteraction.npcId
+  const preApplyPendingEclipse = host.world.questLog.pendingEclipse
   host.hudModel.suppressAutoSync = true
   try {
     if (!skipDuplicatePlayersChatApply) {
-      host.world.apply(ev)
+      if (
+        ev.type === 'Trade' &&
+        (ev.source === 0x77 || ev.source === undefined) &&
+        (ev.action === 0x00 || ev.action === 0x01)
+      ) {
+        if (ev.action === 0x01) {
+          // D2Client.dll 0x6fb0a108..0x6fb0a134: auto-reject incoming trade request when holding a cursor
+          // item (#11017), pause/esc/popup dialog ([0x6fbcbc08]), or chat input ([0x6fbaad94]) is open.
+          const blocked = Boolean(
+            host.hudManager.chatInputOpen ||
+              host.hudManager.escapeMenuOpen ||
+              host.hudManager.goldDialog !== null ||
+              host.hudManager.inventory?.cursorItem,
+          )
+          host.world.setTradeIncomingBlocked(blocked)
+        }
+        // D2Client.dll 0x6fb09f59..0x6fb09fc1 (0x00) / 0x6fb0a181..0x6fb0a1e1 (0x01):
+        // check [0x6fbc3a68] (active NPC speech) and walk open UIs against desc[i]+0x5C (UI 0x17 trade).
+        const openUis = host.hudManager.getOpenUiIds113c()
+        if (host.hudManager.chatInputOpen && !openUis.includes(UI_113C.chat)) {
+          openUis.push(UI_113C.chat)
+        }
+        const speechOpen = Boolean(host.hudManager.worldPanels?.npcSpeech)
+        host.world.setPendingTradeOpenUiIds(
+          openUis,
+          (id) => {
+            if (id === 0 || id === 19 || id === 35) return 0
+            return uiPolicy113c(id, UI_113C.trade)
+          },
+          speechOpen,
+        )
+      }
+      if (ev.type === 'QuestState' && (ev.kind === 'status' || ev.source === 0x5d)) {
+        const openUis = host.hudManager.getOpenUiIds113c()
+        if (host.hudManager.chatInputOpen && !openUis.includes(UI_113C.chat)) {
+          openUis.push(UI_113C.chat)
+        }
+        host.world.setPendingQuestOpenUiIds(openUis, (id) => {
+          if (id === 0 || id === 19 || id === 35) return 0
+          return uiPolicy113c(id, UI_113C.questAlert)
+        })
+      }
+      try {
+        host.world.apply(ev)
+      } finally {
+        host.world.setTradeIncomingBlocked(false)
+        host.world.setPendingTradeOpenUiIds(null)
+        host.world.setPendingQuestOpenUiIds(null)
+      }
+      if (ev.type === 'UnitAssign') {
+        if (ev.source === 0x0b) {
+          const matched = host.world.getUnit(ev.unit.unitType, ev.unit.id)
+          if (matched) {
+            host.pendingPreAssignHandshake = null
+          } else if (
+            wasLoadingBeforeApply &&
+            host.world.selfId === 0 &&
+            unitTypeToId(ev.unit.unitType) === 0
+          ) {
+            host.pendingPreAssignHandshake = ev
+          }
+        } else if (
+          host.pendingPreAssignHandshake &&
+          host.world.selfId === 0 &&
+          unitTypeToId(ev.unit.unitType) ===
+            unitTypeToId(host.pendingPreAssignHandshake.unit.unitType) &&
+          ev.unit.id === host.pendingPreAssignHandshake.unit.id
+        ) {
+          const pending = host.pendingPreAssignHandshake
+          host.pendingPreAssignHandshake = null
+          host.world.apply(pending)
+        }
+      } else if (
+        ev.type === 'LoadComplete' ||
+        ev.type === 'UnloadComplete' ||
+        ev.type === 'GameLogout'
+      ) {
+        host.pendingPreAssignHandshake = null
+        if (ev.type === 'UnloadComplete') {
+          host.clientActLoaded = false
+        }
+      }
     }
   } finally {
     host.hudModel.suppressAutoSync = false
@@ -625,7 +775,7 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
   const isGameInitEvent =
     ev.type === 'LoadAct' ||
     ev.type === 'LoadComplete' ||
-    (ev.type === 'UnitAssign' && Boolean(ev.isSelf))
+    (ev.type === 'UnitAssign' && Boolean(ev.isSelf) && (ev.source !== 0x0b || host.world.selfId !== 0))
   if (host.phaseValue === 'entering-game' && isGameInitEvent) {
     host.setPhase('ingame')
   }
@@ -707,6 +857,16 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       // ticks 0); S2C 0x53 then syncs it with the server's act.
       host.environmentValue = Environment.alloc()
       host.clientActLoaded = true
+      if (preApplyPendingEclipse && (ev.act & 0xff) === 1) {
+        // D2Client.dll 0x6faf3fd6..0x6faf401f: apply deferred Tainted Sun eclipse ([0x6fbcc400])
+        // on Act II (bl === 1) LoadAct only via D2Common.#10358(gpAct, pRoom, 5, 0, 1).
+        host.environmentValue.initialize(ev.areaId, 5, 0, true)
+        host.envEffects.refresh(
+          host.world.getUnitsByType('object'),
+          host.environmentValue.period,
+          performance.now(),
+        )
+      }
       // LoadWeather 0x6fb31750 runs from the render callback while the act load is pending.
       host.weather.onLoadAct(ev.areaId)
       host.lastSyncedAreaId = ev.areaId
@@ -787,8 +947,12 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
         host.hudModel.openArtisanWindow('orifice', ev.unitId)
       } else if (ev.uiId === 1) {
         host.hudModel.cancelOrificeUiFromServer()
+      } else if (ev.uiId === 4) {
+        // D2Client.dll 0x6fb5027b..0x6fb5029d: clear artisan wait state ([0x6fbbb224]=0, state=2).
+        host.hudModel.clearArtisanWaitState()
       } else if (ev.uiId === 5) {
-        host.hudModel.completeOrificeUi(ev.extra ?? 0)
+        // world.apply(ev) already queued { soundId: extra !== 0 ? 5 : 3 }; pass playSound=false to avoid duplicate playback.
+        host.hudModel.completeOrificeUi(ev.extra ?? 0, false)
       } else if (ev.uiId === 6) {
         if (preOpenUiArtisanNpcId !== null || ev.unitType === undefined || ev.unitType === 0 || ev.unitId === 0) {
           host.hudModel.completeArtisanUi(6, preOpenUiArtisanNpcId || ev.unitId)
@@ -813,6 +977,24 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       if (ev.kind !== 'event' && ev.eventType === 7) {
         host.hudManager.worldPanels.openRecipeScroll(ev.text)
         host.hudManager.setLeftPanel('recipescroll')
+      } else if (ev.kind === 'event' && ev.eventType === 0x12 && host.clientActLoaded) {
+        // D2Client.dll 0x6fb2e601..0x6fb2e620 ("Diablo Walks the Earth"):
+        // D2Common.#10358(gpAct, pRoom, 5, 0, 1) triggers eclipse lighting + env refresh.
+        const envLevelId =
+          host.syncActiveAreaFromPlayerPosition({ emitHudSync: false })?.areaId ??
+          host.world.areaId ??
+          0
+        host.environmentValue.initialize(envLevelId, 5, 0, true)
+        host.envEffects.refresh(
+          host.world.getUnitsByType('object'),
+          host.environmentValue.period,
+          performance.now(),
+        )
+        if (!host.hudManager?.tradeHallMode) {
+          host.audioRuntime.setTimeOfDay(
+            periodOfDayToSoundEnvironTod113c(host.environmentValue.cycleIndex),
+          )
+        }
       }
       break
     }
@@ -919,9 +1101,26 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
     case 'UnitAssign': {
       const u = ev.unit
       const uTypeId = unitTypeToId(u.unitType)
+      if (ev.source === 0x0b) {
+        // D2Client.dll 0x6fb5d6e0: ignore missing unit; on hit sync predictor/camera and clear direction to 0.
+        const controlled = host.world.getUnit(u.unitType, u.id)
+        if (!controlled) {
+          break
+        }
+        host.interpolator.removeEntity(uTypeId, u.id)
+        if (uTypeId === 0) {
+          host.syncAudioSkillPacks()
+        }
+        if (controlled.x !== 0 || controlled.y !== 0) {
+          host.predictor.setPosition(controlled.x, controlled.y)
+          host.camera.snapTo(controlled.x, controlled.y)
+        }
+        host.predictor.setDirection(0)
+        break
+      }
       const isLocalPlayer =
         Boolean(ev.isSelf) ||
-        (uTypeId === 0 && (host.world.selfId === u.id || host.world.selfId === 0))
+        (uTypeId === 0 && host.world.selfId !== 0 && host.world.selfId === u.id)
 
       if (uTypeId === 0) {
         host.syncAudioSkillPacks()
@@ -980,27 +1179,27 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
     }
 
     case 'UnitReassign': {
+      // D2Client.dll 0x6FB5F664: unknown unit -> return without touching predictor/camera/interpolator.
+      if (!preReassignUnit) break
       const evTypeId = unitTypeToId(ev.unitType)
       const isLocalPlayer =
-        evTypeId === 0 && (ev.id === host.world.selfId || host.world.selfId === 0)
+        evTypeId === 0 && host.world.selfId !== 0 && ev.id === host.world.selfId
       if (isLocalPlayer) {
-        // 1.13c D2Client 0x6FB5F640 → 0x6FB57E20: `0x15` repositions the player directly, with
-        // no tolerance check whatever its flag byte, and drops the path.
-        host.predictor.setPosition(ev.at.x, ev.at.y)
-        host.camera.snapTo(ev.at.x, ev.at.y)
-        // Sync active area immediately on UnitReassign (before emitAreaSnapshotToPlayer's
-        // UnitAssign packets arrive) so same-act warp/waypoint transitions prune stale units
-        // from the old area now rather than pruning the new area's snapshot on the next render frame.
-        if (host.lastSyncedAreaId > 0) {
-          host.syncActiveAreaFromPlayerPosition({ emitHudSync: false })
+        if (!preReassignDead) {
+          // 1.13c D2Client 0x6FB5F640 → 0x6FB57E20: `0x15` repositions the living player directly,
+          // with no tolerance check whatever its flag byte, and drops the path.
+          host.predictor.setPosition(ev.at.x, ev.at.y)
+          host.camera.snapTo(ev.at.x, ev.at.y)
+          if (host.lastSyncedAreaId > 0) {
+            host.syncActiveAreaFromPlayerPosition({ emitHudSync: false })
+          }
+          // 0x6fb58012: the weather 0x6fb31720 after the move (see `resolveReassignWeatherArg`).
+          if (reassignWeatherArg !== null) host.weather.onLocalReassign(reassignWeatherArg)
         }
         // 0x6FB5F6EC `cmp esi,[0x6fbcbbfc]` (local player) → `[0x6FBC981C] = max(old, now + 3000)`
-        // (0x6FB5F70B..0x6FB5F720). The `D2Common #10716` gate in between is a 1.13c stub
-        // returning 0 (0x6FD8C380).
+        // (0x6FB5F70B..0x6FB5F720).
         host.logicClock.suppressCatchUp(performance.now() + LOCAL_REASSIGN_NO_CATCH_UP_MS)
-        // 0x6fb58012: the weather 0x6fb31720 after the move (see `resolveReassignWeatherArg`).
-        if (reassignWeatherArg !== null) host.weather.onLocalReassign(reassignWeatherArg)
-      } else if (evTypeId === 0) {
+      } else if (evTypeId === 0 && !preReassignDead) {
         host.interpolator.spawnOrSnap({
           unitType: evTypeId,
           unitId: ev.id,
@@ -1011,11 +1210,90 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       break
     }
 
+    case 'ProtocolSync': {
+      // S2C 0x16 UnitPositionUpdate (D2Client.dll 0x6fb5d9d0 -> 0x6fada1b0):
+      // sync local player predictor (flag=0 drift check -> C2S 0x5F) and remote unit interpolator.
+      if (ev.opcode === 0x16 && ev.entries) {
+        for (const entry of ev.entries) {
+          if (entry.x === 0 || entry.y === 0) continue
+          const evTypeId = unitTypeToId(entry.unitType)
+          if (evTypeId === 1) continue // Monsters already ran npcMotion.runDriftCheck0x6FADA1B0
+          const unit = host.world.getUnit(entry.unitType, entry.id)
+          if (!unit || unit.dead || (evTypeId === 0 && (unit.mode === 0 || unit.mode === 17))) {
+            continue
+          }
+          if (evTypeId === 0 && host.world.selfId !== 0 && entry.id === host.world.selfId) {
+            host.verifyLocalPlayerPosition(entry.x, entry.y, { kind: 'unit-update' })
+          } else {
+            const prev = preSync0x16Pos?.get(`${evTypeId}:${entry.id}`)
+            const worldSnapped =
+              prev !== undefined &&
+              (prev.x !== unit.x || prev.y !== unit.y) &&
+              unit.x === entry.x &&
+              unit.y === entry.y
+            const interp = host.interpolator.getEntityState(evTypeId, entry.id)
+            const interpDrifted =
+              interp !== null &&
+              (Math.abs(entry.x - Math.trunc(interp.x)) > 15 ||
+                Math.abs(entry.y - Math.trunc(interp.y)) > 15)
+            if (worldSnapped || interpDrifted) {
+              host.interpolator.spawnOrSnap({
+                unitType: evTypeId,
+                unitId: entry.id,
+                x: entry.x,
+                y: entry.y,
+              })
+            }
+          }
+        }
+      }
+      break
+    }
+
+    case 'WalkVerify': {
+      // S2C 0x96 WalkVerify (D2Client.dll 0x6fb5d950 -> 0x6fb5c140):
+      // writes STAT_STAMINA (in ClientWorld), verifies local player position via 0x6fada1b0
+      // with flag=0 and target = ((u16)(x + vx), (u16)(y + vy)), and updates staminaExhausted.
+      const selfUnit =
+        host.world.selfId !== 0 ? host.world.getUnit('player', host.world.selfId) : undefined
+      if (!selfUnit) break
+      const isMovementSkillActive =
+        Boolean(
+          selfUnit.castState &&
+            (selfUnit.castState.skillId === 107 ||
+              selfUnit.castState.skillId === 132 ||
+              selfUnit.castState.skillId === 143 ||
+              selfUnit.castState.skillId === 151),
+        ) ||
+        selfUnit.states.has(18) ||
+        host.world.self.states.has(18)
+      const isDeadSelf = selfUnit.dead || selfUnit.mode === 0 || selfUnit.mode === 17
+      if (!isMovementSkillActive && !isDeadSelf && ev.x !== 0 && ev.y !== 0) {
+        const prevSnap = host.predictor.getSnapshot()
+        if (prevSnap.logicalX === 0 && prevSnap.logicalY === 0) {
+          host.predictor.setPosition(ev.x, ev.y)
+          host.camera.snapTo(ev.x, ev.y)
+        } else {
+          host.verifyLocalPlayerPosition(ev.x, ev.y, {
+            kind: 'life-mana',
+            vx: ev.vx,
+            vy: ev.vy,
+          })
+        }
+      }
+      const self = host.world.self
+      if (self.maxStamina > 0 || self.stats.has(10) || self.stats.has(11)) {
+        host.predictor.setStaminaExhausted(self.stamina <= 0)
+      }
+      break
+    }
+
     case 'StatSet': {
       if (
         !ev.unit ||
         (unitTypeToId(ev.unit.unitType) === 0 &&
-          (ev.unit.id === host.world.selfId || host.world.selfId === 0))
+          host.world.selfId !== 0 &&
+          ev.unit.id === host.world.selfId)
       ) {
         const self = host.world.self
         if (
@@ -1081,6 +1359,39 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       }
       const evUnitId = Number(evAny.id ?? evAny.unitId ?? (evTypeId === 0 ? 1 : 0))
       const unit = host.world.getUnit(evTypeId as UnitType, evUnitId)
+      if (ev.source === 0x0f && !unit) {
+        break
+      }
+      if (
+        ev.source === 0x0f &&
+        evTypeId === 0 &&
+        ev.moveType !== undefined &&
+        ev.moveType !== 0x00 &&
+        ev.moveType !== 0x01 &&
+        ev.moveType !== 0x17 &&
+        ev.moveType !== 0x18
+      ) {
+        // Non-locomotion 0x0F command (e.g. 0x13 non-FHR hit): run flag=0 drift check on `from`
+        // for local player without overwriting player mode or stopping movement on 0x13.
+        if (
+          host.world.selfId !== 0 &&
+          evUnitId === host.world.selfId &&
+          ev.from &&
+          ev.from.x !== 0 &&
+          ev.from.y !== 0 &&
+          !unit?.dead
+        ) {
+          host.verifyLocalPlayerPosition(ev.from.x, ev.from.y, { kind: 'unit-update' })
+        }
+        if (ev.moveType === 0x08 || ev.moveType === 0x09) {
+          if (host.world.selfId !== 0 && evUnitId === host.world.selfId) {
+            host.predictor.stop()
+          } else {
+            host.interpolator.freezeEntityAt({ unitType: evTypeId, unitId: evUnitId })
+          }
+        }
+        break
+      }
       if (unit?.dead) {
         break
       }
@@ -1152,6 +1463,9 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
         }
       }
       if (isLocalPlayer) {
+        if (ev.source === 0x0f && ev.from && ev.from.x !== 0 && ev.from.y !== 0) {
+          host.verifyLocalPlayerPosition(ev.from.x, ev.from.y, { kind: 'unit-update' })
+        }
         if (ev.mode === 'stop') {
           host.verifyLocalPlayerPosition(toX, toY, { kind: 'player-stop' })
         }
@@ -1280,22 +1594,66 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
         break
       }
       const uId = ev.id
-      const isLocalPlayer = uType === 0 && (uId === host.world.selfId || host.world.selfId === 0)
+      const unit = host.world.getUnit(ev.unitType, uId)
+      if ((ev.source === 0x0c || ev.source === 0x0d) && !unit) {
+        break
+      }
+      const isNoFhrHit = ev.rawCmd === 0x13 && ev.mode === undefined
+      const isLocalPlayer =
+        uType === 0 &&
+        (ev.source === 0x0c || ev.source === 0x0d
+          ? host.world.selfId !== 0 && uId === host.world.selfId
+          : uId === host.world.selfId || host.world.selfId === 0)
       if (isLocalPlayer) {
         if (ev.mode === 0 || ev.mode === 17) {
           host.predictor.stop()
         }
+        if (ev.source === 0x0d && ev.at && ev.at.x !== 0 && ev.at.y !== 0) {
+          if (ev.rawCmd === 0x06 || ev.rawCmd === 0x12 || ev.rawCmd === 0x13) {
+            host.verifyLocalPlayerPosition(ev.at.x, ev.at.y, { kind: 'player-stop' })
+          } else if (ev.rawCmd === 0x08 || ev.rawCmd === 0x19) {
+            host.verifyLocalPlayerPosition(ev.at.x, ev.at.y, { kind: 'unit-update' })
+          }
+        }
+      } else if (isNoFhrHit) {
+        // D2Client.dll 0x6fac9a0d..0x6fac9ac2: non-FHR hit does NOT stop remote player movement;
+        // only snap interpolator if drift exceeded flag-1 threshold (10).
+        if (ev.at && ev.at.x !== 0 && ev.at.y !== 0) {
+          const interp = host.interpolator.getEntityState(uType, uId)
+          if (
+            interp !== null &&
+            (Math.abs(ev.at.x - Math.trunc(interp.x)) > 10 ||
+              Math.abs(ev.at.y - Math.trunc(interp.y)) > 10)
+          ) {
+            host.interpolator.spawnOrSnap({ unitType: uType, unitId: uId, x: ev.at.x, y: ev.at.y })
+          }
+        }
       } else {
-        const unit = host.world.getUnit(ev.unitType, uId)
         const isDeadMode =
           Boolean(unit?.dead) ||
           (uType === 0 && (ev.mode === 0 || ev.mode === 17)) ||
           (uType !== 0 && ev.lifePct !== undefined && ev.lifePct <= 0)
         if (isDeadMode) {
-          const usePacketAt = ev.at !== undefined && (ev.at.x !== 0 || ev.at.y !== 0)
+          // D2Client.dll 0x6fac9c1b (0x0D cmd 0x09 DD) never touches position; cmd 0x08 (DT, 0x6fac9b8d)
+          // already ran the flag-0 drift check (0x6fada1b0) into unit.x/y at L3.
+          const useUnitPosFrom0x0D = ev.source === 0x0d && (ev.rawCmd === 0x09 || ev.rawCmd === 0x08)
+          const usePacketAt =
+            !useUnitPosFrom0x0D && ev.at !== undefined && (ev.at.x !== 0 || ev.at.y !== 0)
           const hasMotionState = host.interpolator.getEntityState(uType, uId) !== null
-          const deathX = usePacketAt ? ev.at!.x : hasMotionState ? undefined : unit?.x
-          const deathY = usePacketAt ? ev.at!.y : hasMotionState ? undefined : unit?.y
+          const deathX = useUnitPosFrom0x0D
+            ? unit?.x
+            : usePacketAt
+              ? ev.at!.x
+              : hasMotionState
+                ? undefined
+                : unit?.x
+          const deathY = useUnitPosFrom0x0D
+            ? unit?.y
+            : usePacketAt
+              ? ev.at!.y
+              : hasMotionState
+                ? undefined
+                : unit?.y
           const frozen = host.interpolator.freezeEntityAt({
             unitType: uType,
             unitId: uId,
@@ -1311,11 +1669,23 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
           }
         } else {
           host.interpolator.unfreezeEntity(uType, uId)
-          const stopX = ev.at && (ev.at.x !== 0 || ev.at.y !== 0) ? ev.at.x : unit?.x
-          const stopY = ev.at && (ev.at.x !== 0 || ev.at.y !== 0) ? ev.at.y : unit?.y
+          // For 0x0D cmd 0x07 (NU/TN, 0x6fada460), let stopEntity smoothly finish the final sub-tile
+          // to ev.at; for drift-checked cmds (0x06/0x12 flag=1, 0x19 flag=0), sync to L3's gated unit.x/y.
+          const isDriftGated0x0D = ev.source === 0x0d && ev.rawCmd !== 0x07
+          const stopX = isDriftGated0x0D
+            ? unit?.x
+            : ev.at && (ev.at.x !== 0 || ev.at.y !== 0)
+              ? ev.at.x
+              : unit?.x
+          const stopY = isDriftGated0x0D
+            ? unit?.y
+            : ev.at && (ev.at.x !== 0 || ev.at.y !== 0)
+              ? ev.at.y
+              : unit?.y
           const isMovingMode =
             ev.mode === 2 || ev.mode === 3 || ev.mode === 6 || ev.mode === 19
-          if (stopX !== undefined && stopY !== undefined && !isMovingMode) {
+          const skipNonMode0x0D = ev.source === 0x0d && ev.mode === undefined
+          if (stopX !== undefined && stopY !== undefined && !isMovingMode && !skipNonMode0x0D) {
             const isNeutralStop = ev.mode === 1 || ev.mode === 5
             const stopped = host.interpolator.stopEntity({
               unitType: uType,
@@ -1347,7 +1717,13 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
     }
 
     case 'UnitRemove': {
-      host.interpolator.removeEntity(unitTypeToId(ev.unitType), ev.id)
+      // D2Client.dll 0x6FB5CA40: if own roster merc was protected from removal, keep interpolator state intact.
+      const unitStillPresent = host.world.getUnit(ev.unitType, ev.id) !== undefined
+      if (!unitStillPresent) {
+        host.interpolator.removeEntity(unitTypeToId(ev.unitType), ev.id)
+      } else {
+        preRemoveNpcCancelId = null
+      }
       if (preRemoveNpcCancelId !== null) {
         host.hudModel.cancelNpcSession(preRemoveNpcCancelId)
         if (host.hudManager.leftPanel === 'vendor') {
@@ -1364,19 +1740,87 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       break
     }
 
+    case 'Trade': {
+      // D2Client.dll 0x6fb09f9a..0x6fb09fb4 / 0x6fb0a1ba..0x6fb0a1d4: apply UI 0x17 conflict closes/NPC cancel.
+      const tradeUiFx = host.world.consumePendingTradeUiEffects()
+      if (tradeUiFx) {
+        if (tradeUiFx.uiCloseIds.length > 0) {
+          host.hudManager.applyUiPolicyClosesForExternal113c(tradeUiFx.uiCloseIds)
+        }
+        if (tradeUiFx.uiCancelNpc) {
+          const cancelNpcId = host.world.npcInteraction.npcId ?? preApplyNpcId
+          if (cancelNpcId !== null) {
+            host.hudModel.cancelNpcSession(cancelNpcId)
+          }
+        }
+      }
+      // D2Client.dll 0x6fb09ed0 protocol replies (wire-only; world.apply already set exact v1.13c state,
+      // so 0x6fb09650 error-cancel preserves panelOpen, gold, trade items, _inventoryMode, and tradeState=7):
+      // - 0x01 busy / invalid-state error-cancel / 0x02 non-zero state -> C2S 0x4F subcmd=2 (TradeCancel)
+      // - 0x06 while trade UI open (0x6fb0a3e4) -> C2S 0x4F subcmd=8 (TradeGold, selfGold)
+      const replies = host.world.drainPendingTradeReplies()
+      for (const reply of replies) {
+        sendWireCommandWithoutWorldNote(host, {
+          type: 'ClickButton',
+          buttonId: reply.buttonId,
+          button: reply.buttonId,
+          amount: reply.amount,
+          complement: reply.amount,
+        })
+      }
+      break
+    }
+
     case 'QuestState': {
       if (ev.kind === 'item' || ev.source === 0x50) {
         const arr = ev.quests ?? ev.flags ?? []
         const itemQuestKind = (arr[0] ?? 0) & 0xffff
+        const fx50 = host.world.consumePendingQuest50Effects()
         if (
           itemQuestKind === 1 &&
           typeof host.automapView.setStaffTombLevelOverride === 'function' &&
           (((host.world.quests[12] ?? 0) & 0x2001) !== 0 || (host.world.questTombOffset & 0xffff) > 0)
         ) {
           host.automapView.setStaffTombLevelOverride(66 + (host.world.questTombOffset & 0xffff))
-        } else if (itemQuestKind === 4 && host.world.questLog.cairnStoneOrder) {
-          host.hudManager.worldPanels.openBarkscroll(true, host.world.questLog.cairnStoneOrder)
-          host.hudManager.setLeftPanel('barkscroll')
+        }
+        // D2Client.dll 0x6fb2acc0 (type 4): only copies 12B to 0x6fbc3950 and zeroes [0x6fbc3b14];
+        // does NOT auto-open barkscroll (opened when reading the scroll item).
+        // D2Client.dll 0x6faf5e65..0x6faf5e78 (type 2): SetUIState(0x23, 0, 0) OPENS expansion merc
+        // portrait icon UI 0x23 (`world.questLog.mercIconOpen`, skipped on Classic / dead); does NOT close NPC hire panel.
+        if (fx50?.sendLeaveGame0x69) {
+          // D2Client.dll 0x6fb12eae -> 0x6fac4660: send raw 1-byte C2S 0x69 LeaveGame via D2Net.#10024
+          // without synchronously firing NpcCancel or wiping world/questLog flags; flags
+          // [0x6fba8c9c]=0, [0x6fbcc404]=1, [0x6fbcc3a4]=1 are already recorded on world.questLog.
+          sendWireCommandWithoutWorldNote(host, { type: 'LeaveGame' })
+        }
+      } else if (ev.kind === 'status' || ev.source === 0x5d) {
+        const fx5d = host.world.consumePendingQuest5DEffects()
+        if (fx5d?.triggerEclipse && host.clientActLoaded) {
+          // D2Client.dll 0x6face1fa -> 0x6faf3830 -> D2Common.#10358(gpAct, pRoom, 5, 0, 1) (Tainted Sun eclipse).
+          const envLevelId =
+            host.syncActiveAreaFromPlayerPosition({ emitHudSync: false })?.areaId ??
+            host.world.areaId ??
+            0
+          host.environmentValue.initialize(envLevelId, 5, 0, true)
+          host.envEffects.refresh(
+            host.world.getUnitsByType('object'),
+            host.environmentValue.period,
+            performance.now(),
+          )
+          if (!host.hudManager?.tradeHallMode) {
+            host.audioRuntime.setTimeOfDay(
+              periodOfDayToSoundEnvironTod113c(host.environmentValue.cycleIndex),
+            )
+          }
+        }
+        if (fx5d && fx5d.uiCloseIds.length > 0) {
+          host.hudManager.applyUiPolicyClosesForExternal113c(fx5d.uiCloseIds)
+        }
+        if (fx5d?.uiCancelNpc) {
+          const cancelNpcId = host.world.npcInteraction.npcId ?? preApplyNpcId
+          if (cancelNpcId !== null) {
+            host.hudModel.cancelNpcSession(cancelNpcId)
+          }
         }
       }
       if (ev.kind === 'availability' || ev.source === 0x5e) {
@@ -1417,51 +1861,50 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
             host.world.armWorldstoneShake()
           },
         })
-      } else if (
-        ev.source === 0x28 &&
-        ev.updateType !== undefined &&
-        ev.updateType >= 0 &&
-        ev.updateType <= 5 &&
-        ev.unitId !== undefined &&
-        ev.unitId > 0
-      ) {
-        // D2Client.dll 0x6fafb8a0 (0x6fafb91f..0x6fafb9b7): S2C 0x28 UpdateQuestInfo with
-        // 0 <= updateType <= 5 looks up the unit (updateType, unitId) in the client unit table:
-        // - If found (0x6fafb955..0x6fafb9b7) and still within D2Game's 10-subtile interaction tether
-        //   (0x6fceccf0 -> 0x6fceb690, ebx = 0x0A): starts NPC dialog and sends C2S 0x2F NpcInit(updateType, unitId).
-        // - If not found or the player already moved outside the 10-subtile tether during RTT (#1979):
-        //   clears NPC interaction and sends C2S 0x30 NpcCancel(updateType, unitId).
-        const uType = (
-          ev.updateType === 0 &&
-          !host.world.getUnit(0, ev.unitId) &&
-          host.world.getUnit(1, ev.unitId)
-            ? 1
-            : ev.updateType
-        ) as 0 | 1 | 2 | 3 | 4 | 5
-        const target = { unitType: uType, id: ev.unitId }
-        const foundUnit = host.world.getUnit(uType, ev.unitId)
-        const predSnap = host.predictor.getSnapshot()
-        const selfX = predSnap.x !== 0 || predSnap.y !== 0 ? predSnap.x : host.world.self.x
-        const selfY = predSnap.x !== 0 || predSnap.y !== 0 ? predSnap.y : host.world.self.y
-        const inRange =
-          foundUnit !== undefined &&
-          (uType !== 1 || isWithinNpcInteractTether113c(selfX, selfY, foundUnit.x, foundUnit.y))
-        if (foundUnit && inRange) {
-          if (uType === 1) {
-            host.commandMapper.clearPendingNpcInteract(ev.unitId)
+      } else if (ev.source === 0x28 && ev.updateType !== undefined && ev.updateType !== 6) {
+        // D2Client.dll 0x6fafb8a0: raw unit table lookup `(updateType, unitId)` with NO 0->1 fallback:
+        // - If found (0..5) and within D2Game's 10-subtile tether (0x6fceb690, #1979): send C2S 0x2F(updateType, unitId).
+        // - If NOT found (including unitId===0 and updateType>6!) (0x6fafb8ee..0x6fafb94b):
+        //   clear all pending interactions/queued actions (pPlayerData+0x150..+0x15C) and send
+        //   C2S 0x30(u32(pkt[6] = ev.timer), unitId).
+        const rawType = ev.updateType
+        const unitId = (ev.unitId ?? 0) >>> 0
+        const foundUnit =
+          rawType >= 0 && rawType <= 5
+            ? host.world.getUnit(rawType as UnitTypeId, unitId)
+            : undefined
+        if (foundUnit) {
+          const predSnap = host.predictor.getSnapshot()
+          const selfX = predSnap.x !== 0 || predSnap.y !== 0 ? predSnap.x : host.world.self.x
+          const selfY = predSnap.x !== 0 || predSnap.y !== 0 ? predSnap.y : host.world.self.y
+          const inRange =
+            rawType !== 1 || isWithinNpcInteractTether113c(selfX, selfY, foundUnit.x, foundUnit.y)
+          if (inRange) {
+            if (rawType === 1) {
+              host.commandMapper.clearPendingNpcInteract(unitId)
+            }
+            host.forwardCommandToAdapter({
+              type: 'NpcInit',
+              target: { unitType: rawType as UnitTypeId, id: unitId },
+            })
+          } else {
+            host.commandMapper.clearAllPendingInteractions()
+            const cancelType = ev.timer !== undefined ? ev.timer & 0xff : rawType
+            host.forwardCommandToAdapter({
+              type: 'NpcCancel',
+              target: { unitType: cancelType as UnitTypeId, id: unitId },
+              npcId: unitId,
+            })
           }
-          host.forwardCommandToAdapter({
-            type: 'NpcInit',
-            target,
-          })
         } else {
-          if (uType === 1) {
-            host.commandMapper.clearPendingNpcInteract(ev.unitId)
-          }
-          host.forwardCommandToAdapter({
+          host.commandMapper.clearAllPendingInteractions()
+          const actionType = (ev.timer ?? 0) & 0xff
+          // Wire-only C2S 0x30(u32(pkt[6]), unitId) so an unrelated active NPC session / _itemAcceptState
+          // is not torn down; world.apply(ev) already executed 0x6faf6a60(unitId) cleanup.
+          sendWireCommandWithoutWorldNote(host, {
             type: 'NpcCancel',
-            target,
-            npcId: ev.unitId,
+            target: { unitType: actionType as UnitTypeId, id: unitId },
+            npcId: unitId,
           })
         }
       }
@@ -1482,9 +1925,34 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       break
     }
 
+    case 'LoadComplete': {
+      // S2C 0x04 LoadDone (D2Client.dll 0x6fb5dfe0): zero pPlayerData+0x150..+0x15C pending interaction/queued skill fields.
+      host.commandMapper.clearAllPendingInteractions()
+      break
+    }
+
+    case 'UnloadComplete': {
+      // S2C 0x05 UnloadDone (D2Client.dll 0x6fb5cb70 -> 0x6fb30220 WeatherFree): unload current act weather and clear pending interactions.
+      host.weather.onUnloadDone()
+      host.commandMapper.clearAllPendingInteractions()
+      break
+    }
+
     case 'GameLogout': {
       if (host.phaseValue === 'ingame' || host.phaseValue === 'entering-game') {
-        host.handleUnexpectedDisconnect('Game session ended (GameLogout)')
+        if (ev.reason !== undefined) {
+          // S2C 0xB4 TimeoutReason (D2Client.dll 0x6fb5cbf0 -> 0x6faf3550 -> 0x6fba4790): preserve & localize reason.
+          const info = resolveD2gs0xB4ErrorInfo113c(ev.reason, {
+            expansion: host.world.expansion,
+          })
+          const reasonHex = `0x${(ev.reason >>> 0).toString(16).padStart(2, '0')}`
+          const localized = getTblLang() === 'ENG' ? info.messageEn : info.messageZh
+          host.handleUnexpectedDisconnect(
+            `${localized} (reason=${reasonHex}, errorCode=${info.errorCode})`,
+          )
+        } else {
+          host.handleUnexpectedDisconnect('Game session ended (GameLogout)')
+        }
       }
       break
     }

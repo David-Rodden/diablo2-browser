@@ -906,8 +906,8 @@ export function SKILLS_StartPlayerSkillAnimOrCast113c(
     COMPOSIT_IsUnitUsingBowOrCrossbow113c(m, pUnit) !== 0 &&
     SKILLS_EnsurePlayerWeaponOrQuiverQuantity_6FCBEB80_113c(m as SparseMemory113c, pUnit) === 0
   ) {
-    PLAYER_ScheduleSkillActionFrameEvents113c(m, pGame, pUnit, 0, 1);
-    PLAYER_StartModeCast113c(m, pGame, pUnit);
+    PLAYER_ScheduleSkillActionFrameEvents113c(m, pGame, pUnit);
+    PLAYER_StartModeCast113c(m, pGame, pUnit, 0, '1HS', true);
     return 0;
   }
   return 1;

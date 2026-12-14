@@ -22,6 +22,8 @@ import type { ServerEvent } from '../domain/server-event.ts'
 import { resolveFramedS2cPacketSize } from './framing-s2c.ts'
 import { encodeD2gsItemPacket } from './items/item-bitstream.ts'
 import {
+  D2GS_0X9C_VALID_ACTIONS,
+  D2GS_0X9D_VALID_ACTIONS,
   ITEM_FLAG_COMPACT,
   ITEM_FLAG_DELETED,
   ITEM_FLAG_EQUIPPED,
@@ -47,6 +49,7 @@ import {
   encode0x18LifeManaRegen,
   encode0x1D_0x1E_0x1FStat,
   encode0x95LifeMana,
+  toUnsignedVelocityByte,
 } from './s2c/stats.ts'
 import { encode0x63WaypointMenu } from './s2c/waypoint.ts'
 import { getDefault113cItemDataTables } from './tables/item-tables-113c.ts'
@@ -86,12 +89,17 @@ function mapPlrModeTo0x0DCode(mode: number | undefined): number {
       return 0x08 // DT (Death)
     case 17:
       return 0x09 // DD (Dead)
+    case 2:
+    case 6:
+      return 0x01 // WL / TW (Walk to location; D2Client.dll 0x6fac9939)
+    case 3:
+      return 0x17 // RN (Run to location; D2Client.dll 0x6fac9973)
     case 4:
       return 0x06 // GH (Get Hit)
     case 9:
       return 0x12 // BL (Block)
     case 19:
-      return 0x13 // KB (Knockback)
+      return 0x14 // KB (Knockback; D2Client.dll 0x6fac9ad4; 0x13 is non-FHR hit)
     case 13:
       return 0x19 // S1 (Skill 1)
     default:
@@ -103,11 +111,6 @@ function toWireUnitType(raw: UnitType | number | undefined, fallback = 0): numbe
   if (raw === undefined) return fallback & 0xff
   if (typeof raw === 'number') return raw & 0xff
   return unitTypeToId(raw)
-}
-
-function toUnsignedVelocityByte(v: number | undefined): number {
-  if (v === undefined || v === 0) return 0
-  return v & 0xff
 }
 
 function writeStateStats(bw: BitWriter, stats: readonly ItemStat[] | undefined, tables: ItemDataTables, complete = true): void {
@@ -284,7 +287,13 @@ function encodeUnitAssignEvent(
         nameSeed: typeof uObj.nameSeed === 'number' ? uObj.nameSeed : undefined,
         compVariants: Array.isArray(uObj.compVariants) ? uObj.compVariants : undefined,
         ownerId: hasMonsterOwner ? Number(uObj.ownerId) : undefined,
-        playerOwnerId: hasPlayerOwner ? Number(uObj.ownerId) : undefined,
+        monsterOwnerId: typeof uObj.monsterOwnerId === 'number' ? Number(uObj.monsterOwnerId) : undefined,
+        playerOwnerId:
+          typeof uObj.playerOwnerId === 'number'
+            ? Number(uObj.playerOwnerId)
+            : hasPlayerOwner
+              ? Number(uObj.ownerId)
+              : undefined,
       }),
     ]
   }
@@ -382,7 +391,8 @@ function encodeItemEvent(
           location = 1
           markDeleted = true
         } else {
-          opcode = 0x9c
+          // Action 0x05 RemoveFromContainer is only dispatched by S2C 0x9D (D2Client.dll 0x6fb5e8c7).
+          opcode = 0x9d
           actionNum = 0x05
           location = 0
           markDeleted = true
@@ -440,36 +450,33 @@ function encodeItemEvent(
           actionNum = 0x0e
           location = 2
         } else if (container === 'socket') {
+          // S2C 0x9D action 0x13 (D2Client.dll 0x6fb5e932 -> 0x6fb33880); 0x0A is 0x9C-only reload.
           opcode = 0x9d
-          actionNum = 0x0a
+          actionNum = 0x13
           location = 6
         } else if (container === 'shop') {
           opcode = 0x9c
           actionNum = 0x0b
           location = 0
         } else {
-          opcode = 0x9c
-          actionNum =
-            ev.action === 'update' || ev.action === 'identify' || ev.action === 'repair'
-              ? 0x15
-              : 0x04
+          // Action 0x15 is only dispatched by S2C 0x9D (D2Client.dll 0x6fb5e950); 0x04 is 0x9C (0x6fb5e113).
+          if (ev.action === 'update' || ev.action === 'identify' || ev.action === 'repair') {
+            opcode = 0x9d
+            actionNum = 0x15
+          } else {
+            opcode = 0x9c
+            actionNum = 0x04
+          }
           location = 0
         }
         break
     }
   } else {
-    if (container === 'merc' || container === 'equipment' || container === 'socket') {
-      if (
-        actionNum === 0x06 ||
-        actionNum === 0x07 ||
-        actionNum === 0x08 ||
-        actionNum === 0x09 ||
-        actionNum === 0x0a ||
-        actionNum === 0x13 ||
-        actionNum === 0x17
-      ) {
-        opcode = 0x9d
-      }
+    // Route numeric action strictly to its v1.13c D2Client.dll opcode allowlist (0x6fb5e1c0 / 0x6fb5e9a0).
+    if (D2GS_0X9D_VALID_ACTIONS.has(actionNum)) {
+      opcode = 0x9d
+    } else if (D2GS_0X9C_VALID_ACTIONS.has(actionNum)) {
+      opcode = 0x9c
     }
     if (rawItem.location === undefined) {
       if (container === 'ground') location = 3
@@ -485,10 +492,10 @@ function encodeItemEvent(
     rawItem.ownerType ?? (container === 'merc' ? 1 : container === 'socket' ? 4 : 0)
   if (container === 'merc') {
     ownerType = 1
-    opcode = 0x9d
+    if (!D2GS_0X9C_VALID_ACTIONS.has(actionNum)) opcode = 0x9d
   } else if (container === 'socket') {
     ownerType = 4
-    opcode = 0x9d
+    if (!D2GS_0X9C_VALID_ACTIONS.has(actionNum)) opcode = 0x9d
   }
   const ownerId = Number(ev.ownerId ?? rawItem.ownerId ?? 0) >>> 0
 
@@ -691,6 +698,23 @@ export function encodeTypedServerEventToS2cPackets(
     case 'GameLoading':
       return [new Uint8Array([0x00])]
 
+    case 'GameLogonSuccess':
+      // S2C 0x02 GameLogonSuccess (1B, D2Client.dll 0x6fb5c4f0)
+      return [new Uint8Array([0x02])]
+
+    case 'CompressionInfo': {
+      // S2C 0xAF CompressionInfo (D2Net.dll 0x6fbf68db: mode===0 -> 2B, else mode+1 B)
+      const mode = ev.compressionMode & 0xff
+      const totalLen = mode === 0 ? 2 : mode + 1
+      const out = new Uint8Array(totalLen)
+      out[0] = 0xaf
+      out[1] = mode
+      if (ev.payload && totalLen > 2) {
+        out.set(ev.payload.subarray(0, totalLen - 2), 2)
+      }
+      return [out]
+    }
+
     case 'UnloadAct': {
       // S2C 0x12 UnloadAct is 26 bytes in D2Net.dll (0x6fbfa900) and D2Client.dll (0x6fb5c370).
       const out = new Uint8Array(26)
@@ -743,7 +767,7 @@ export function encodeTypedServerEventToS2cPackets(
       if (op === 0x5f) {
         const w = new ByteWriter(5)
         w.u8(0x5f)
-        w.u32LE((ev.playerData2C ?? 0) >>> 0)
+        w.u32LE((ev.portalFlags ?? ev.playerData2C ?? 0) >>> 0)
         return [w.toUint8Array()]
       }
       if (op === 0x62 && ev.unit) {
@@ -796,25 +820,27 @@ export function encodeTypedServerEventToS2cPackets(
 
     case 'CreateMissile': {
       const w = new ByteWriter(32)
-      const x = (ev.at?.x ?? ev.x ?? 0) >>> 0
-      const y = (ev.at?.y ?? ev.y ?? 0) >>> 0
-      const tx = (ev.target?.x ?? ev.targetX ?? 0) >>> 0
-      const ty = (ev.target?.y ?? ev.targetY ?? 0) >>> 0
+      const x = (ev.at?.x ?? ev.x ?? 0) | 0
+      const y = (ev.at?.y ?? ev.y ?? 0) | 0
+      const tx = ev.hasTarget === false ? 0 : (ev.target?.x ?? ev.targetX ?? 0) | 0
+      const ty = ev.hasTarget === false ? 0 : (ev.target?.y ?? ev.targetY ?? 0) | 0
       const ownerType =
-        ev.owner !== undefined
-          ? toWireUnitType(ev.owner.unitType, 6)
-          : ev.ownerType !== undefined
-            ? toWireUnitType(ev.ownerType, 6)
-            : 6
+        ev.rawOwnerType !== undefined
+          ? ev.rawOwnerType & 0xff
+          : ev.owner !== undefined
+            ? toWireUnitType(ev.owner.unitType, 6)
+            : ev.ownerType !== undefined
+              ? toWireUnitType(ev.ownerType, 6)
+              : 6
       const ownerId = (ev.owner?.id ?? ev.ownerId ?? 0xffffffff) >>> 0
       const remainingFrames = Math.max(0, Math.min(0x7fff, ev.remainingFrames ?? 25))
       w.u8(0x73)
       w.u32LE((ev.unk ?? 0) >>> 0)
       w.u16LE(ev.missileClassId & 0xffff)
-      w.u32LE(x)
-      w.u32LE(y)
-      w.u32LE(tx)
-      w.u32LE(ty)
+      w.i32LE(x)
+      w.i32LE(y)
+      w.i32LE(tx)
+      w.i32LE(ty)
       w.u16LE(remainingFrames)
       w.u8(ownerType & 0xff)
       w.u32LE(ownerId)
@@ -1027,7 +1053,7 @@ export function encodeTypedServerEventToS2cPackets(
         return [w.toUint8Array()]
       }
       const defaultMoveType =
-        ev.mode === 'walk' ? 0x01 : ev.mode === 'knockback' ? 0x13 : 0x17
+        ev.mode === 'walk' ? 0x01 : ev.mode === 'knockback' ? 0x14 : 0x17
       const w = new ByteWriter(16)
       w.u8(0x0f)
       w.u8(uType & 0xff)
@@ -1035,7 +1061,7 @@ export function encodeTypedServerEventToS2cPackets(
       w.u8((ev.moveType ?? defaultMoveType) & 0xff)
       w.u16LE(tx)
       w.u16LE(ty)
-      w.u8(0)
+      w.u8((ev.hitClass ?? 0) & 0xff)
       w.u16LE(cx)
       w.u16LE(cy)
       return [w.toUint8Array()]
@@ -1192,17 +1218,17 @@ export function encodeTypedServerEventToS2cPackets(
         w.u32LE((ev.mode ?? 0) >>> 0)
         return [w.toUint8Array()]
       }
-      if (ev.mode === undefined && ev.hitClass !== undefined) {
+      if (ev.source === 0x0c || (ev.source !== 0x0d && ev.mode === undefined && ev.hitClass !== undefined)) {
         const w = new ByteWriter(9)
         w.u8(0x0c)
         w.u8(uType & 0xff)
         w.u32LE(uId)
-        w.u8(19)
-        w.u8(ev.hitClass & 0xff)
-        w.u8((ev.lifePct ?? 128) & 0x7f)
+        w.u8((ev.rawCmd ?? 0x13) & 0xff)
+        w.u8((ev.hitClass ?? 0) & 0xff)
+        w.u8((ev.rawLife ?? ((ev.lifePct ?? 128) & 0x7f)) & 0xff)
         return [w.toUint8Array()]
       }
-      if (uType === 1) {
+      if (uType === 1 && ev.source !== 0x0d) {
         const rawCmd = MONSTER_MODE_TO_CMD[ev.mode ?? 1] ?? 0x07
         const paramByte =
           rawCmd === 0x08 || rawCmd === 0x09
@@ -1230,7 +1256,7 @@ export function encodeTypedServerEventToS2cPackets(
       w.u8(0x0d)
       w.u8(uType & 0xff)
       w.u32LE(uId)
-      w.u8(mapPlrModeTo0x0DCode(ev.mode))
+      w.u8((ev.rawCmd ?? mapPlrModeTo0x0DCode(ev.mode)) & 0xff)
       w.u16LE((ev.at?.x ?? 0) & 0xffff)
       w.u16LE((ev.at?.y ?? 0) & 0xffff)
       w.u8((ev.hitClass ?? 0) & 0xff)
@@ -1257,7 +1283,7 @@ export function encodeTypedServerEventToS2cPackets(
 
     case 'CorpseAssign': {
       const w = new ByteWriter(10)
-      w.u8(0x74)
+      w.u8(ev.source === 0x8e ? 0x8e : 0x74)
       w.u8(ev.assign & 0xff)
       w.u32LE(ev.ownerId >>> 0)
       w.u32LE(ev.corpseId >>> 0)
@@ -1548,12 +1574,21 @@ export function encodeTypedServerEventToS2cPackets(
       return [w.toUint8Array()]
     }
 
+    case 'CursorItemAssign': {
+      const w = new ByteWriter(8)
+      w.u8(0x3f)
+      w.u8(ev.icon & 0xff)
+      w.u32LE(ev.itemId >>> 0)
+      w.u16LE(ev.skillId & 0xffff)
+      return [w.toUint8Array()]
+    }
+
     case 'SkillList': {
       const extra = ev as {
         readonly isSkillStatus?: boolean
         readonly quantity?: number
       }
-      if (extra.isSkillStatus || ev.playerBodySkip !== undefined) {
+      if (ev.source === 0x22 || extra.isSkillStatus || ev.playerBodySkip !== undefined) {
         const first = ev.skills[0]
         const w = new ByteWriter(12)
         w.u8(0x22)
@@ -1566,12 +1601,12 @@ export function encodeTypedServerEventToS2cPackets(
         w.u8(ev.playerBodySkip ? 1 : 0)
         return [w.toUint8Array()]
       }
-      if (ev.flag !== undefined && ev.skills.length === 1) {
+      if ((ev.source === 0x21 || ev.flag !== undefined) && ev.skills.length === 1) {
         const first = ev.skills[0]!
         const w = new ByteWriter(12)
         w.u8(0x21)
         w.u8(toWireUnitType(ev.unitType, 0))
-        w.u8(ev.flag & 0xff)
+        w.u8((ev.flag ?? 0) & 0xff)
         w.u32LE(ev.unitId >>> 0)
         w.u16LE((first.skillId ?? first.skill ?? 0) & 0xffff)
         w.u8((first.baseLevel ?? first.level) & 0xff)
@@ -1600,17 +1635,8 @@ export function encodeTypedServerEventToS2cPackets(
 
     case 'ActiveSkill': {
       const extra = ev as {
-        readonly isUseStackableItem?: boolean
         readonly isHotkey?: boolean
         readonly slot?: number
-      }
-      if (extra.isUseStackableItem) {
-        const w = new ByteWriter(8)
-        w.u8(0x3f)
-        w.u8(ev.unitId & 0xff)
-        w.u32LE((ev.itemId ?? 0xffffffff) >>> 0)
-        w.u16LE(ev.skill & 0xffff)
-        return [w.toUint8Array()]
       }
       if (extra.isHotkey) {
         const slot = (extra.slot ?? ev.unitId) & 0xff
@@ -1844,15 +1870,22 @@ export function encodeTypedServerEventToS2cPackets(
         return [w.toUint8Array()]
       }
       if (source === 0x75 || (ev.kind === 'roster' && ev.action === undefined)) {
-        const relWord = (ev.relation ?? 0) & 0xffff
-        const inPartyWord = ev.inParty !== undefined ? (ev.inParty ? 1 : 0) : (((ev.relation ?? 0) >>> 16) & 0xffff)
+        // D2Client.dll 0x6fb5d870 never reads @0x9..0xA and stores full u16 @0xB into [roster+0x30].
+        const partyFlagsWord =
+          ev.partyFlags !== undefined
+            ? ev.partyFlags & 0xffff
+            : ev.relation !== undefined
+              ? (ev.relation > 0xffff ? (ev.relation >>> 16) : ev.relation) & 0xffff
+              : ev.inParty
+                ? 1
+                : 0
         return [
           encode0x75PlayerPartyInfo({
             unitId: uId,
             partyId: (ev.partyId ?? 0xffff) & 0xffff,
             charLevel: (ev.charLevel ?? 1) & 0xffff,
-            relationship: relWord,
-            inYourParty: inPartyWord,
+            relationship: 0,
+            inYourParty: partyFlagsWord,
           }),
         ]
       }
@@ -1882,14 +1915,21 @@ export function encodeTypedServerEventToS2cPackets(
     }
 
     case 'Trade': {
-      if (ev.action === 0x78 || ev.partnerName !== undefined || ev.partnerId !== undefined) {
+      if (ev.source === 0x77) {
+        return [new Uint8Array([0x77, ev.action & 0xff])]
+      }
+      if (
+        ev.source === 0x78 ||
+        (ev.source === undefined &&
+          (ev.action === 0x78 || ev.partnerName !== undefined || ev.partnerId !== undefined))
+      ) {
         const w = new ByteWriter(21)
         w.u8(0x78)
-        w.fixedString(ev.partnerName ?? '', 16)
+        w.fixedString((ev.partnerName ?? '').slice(0, 15), 16)
         w.u32LE((ev.partnerId ?? 0) >>> 0)
         return [w.toUint8Array()]
       }
-      if ((ev.action & 0xff00) === 0x7900 || ev.gold !== undefined) {
+      if (ev.source === 0x79 || (ev.action & 0xff00) === 0x7900 || ev.gold !== undefined) {
         const w = new ByteWriter(6)
         w.u8(0x79)
         w.u8(ev.action & 0xff)
@@ -1913,6 +1953,9 @@ export function encodeTypedServerEventToS2cPackets(
         const n2 = codec.encode(ev.name2 ?? '')
         out.set(n1.subarray(0, 15), 8)
         out.set(n2.subarray(0, 15), 24)
+        if (ev.name2Word !== undefined && ((ev.eventType === 0x06 && ev.subType === 1) || !ev.name2)) {
+          dv.setUint16(24, ev.name2Word & 0xffff, true)
+        }
         return [out]
       }
       const chatType =
@@ -1979,12 +2022,12 @@ export function encodeTypedServerEventToS2cPackets(
         }
         const w = new ByteWriter(20)
         w.u8(0x81)
-        w.u8(7)
+        w.u8((ev.petType ?? 7) & 0xff)
         w.u16LE((ev.classId ?? 0) & 0xffff)
         w.u32LE((ev.ownerId ?? 0) >>> 0)
         w.u32LE((ev.mercId ?? 0) >>> 0)
         w.u32LE((ev.seed ?? ev.value ?? 0) >>> 0)
-        w.u32LE((ev.nameId ?? 0) & 0xffff)
+        w.u32LE((ev.nameDword ?? ((ev.nameId ?? 0) & 0xffff)) >>> 0)
         return [w.toUint8Array()]
       }
       if (ev.kind === 'exp') {
@@ -2017,20 +2060,38 @@ export function encodeTypedServerEventToS2cPackets(
     }
 
     case 'Portal': {
-      const out: Uint8Array[] = []
       const localId = (ev.localId ?? ev.portalId ?? 0) >>> 0
+      if (ev.source === 0x60) {
+        const destArea = (ev.destAreaId ?? ev.areaId ?? 0) & 0xff
+        const w = new ByteWriter(7)
+        w.u8(0x60)
+        w.u8((ev.flags ?? 0) & 0xff)
+        w.u8(destArea)
+        w.u32LE(localId)
+        return [w.toUint8Array()]
+      }
+      if (ev.source === 0x82) {
+        const w = new ByteWriter(29)
+        w.u8(0x82)
+        w.u32LE((ev.ownerId ?? 0) >>> 0)
+        w.fixedString((ev.ownerName ?? '').slice(0, 15), 16)
+        w.u32LE(localId)
+        w.u32LE((ev.remoteId ?? 0xffffffff) >>> 0)
+        return [w.toUint8Array()]
+      }
+      const out: Uint8Array[] = []
       const hasOwnership =
         ev.ownerId !== undefined || ev.ownerName !== undefined || ev.remoteId !== undefined
       if (hasOwnership) {
         const w = new ByteWriter(29)
         w.u8(0x82)
         w.u32LE((ev.ownerId ?? 0) >>> 0)
-        w.fixedString(ev.ownerName ?? '', 16)
+        w.fixedString((ev.ownerName ?? '').slice(0, 15), 16)
         w.u32LE(localId)
         w.u32LE((ev.remoteId ?? localId) >>> 0)
         out.push(w.toUint8Array())
       }
-      if (ev.flags !== undefined || !hasOwnership) {
+      if (ev.flags !== undefined || ev.areaId !== undefined || !hasOwnership) {
         const destArea = (ev.destAreaId ?? ev.areaId ?? 0) & 0xff
         const w = new ByteWriter(7)
         w.u8(0x60)
@@ -2067,7 +2128,8 @@ export function encodeTypedServerEventToS2cPackets(
       const dv = new DataView(out.buffer)
       out[0] = 0xb3
       out[1] = chunk.byteLength & 0xff
-      out[2] = ev.isFirst ? 0 : 1
+      // D2Client.dll 0x6fb5cd7c: non-zero = first chunk (reset & allocate), 0 = continuation (append).
+      out[2] = ev.isFirst ? 1 : 0
       dv.setUint32(3, ev.totalSize >>> 0, true)
       out.set(chunk, 7)
       return [out]

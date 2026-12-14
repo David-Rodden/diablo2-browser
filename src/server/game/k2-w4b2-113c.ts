@@ -2152,7 +2152,7 @@ export function ACT5Q3_CleanupFrozenAnyaAndTownNpcState_6FC7EC30_113c(
         MONSTER_CloseAllNpcInteractionsAndNotify_6FC68410_113c(m, pGame, pMon94, 0);
       }
       SKILLS_SetUsedSkillMemPort113c(m, pMon94, 0);
-      MONSTER_StartMode113c(m, m.u32((pQuest + 0x04) >>> 0), pMon94, 0x0c, 0, 0, 0);
+      MONSTER_StartMode113c(m, m.u32((pQuest + 0x04) >>> 0), pMon94, 0x0c, 0, 0, 0, 0x64, 1);
       const pMonRoom = UNITS_GetRoom113c(m, pMon94);
       DUNGEON_AddRoomPortalNode113c(
         m,

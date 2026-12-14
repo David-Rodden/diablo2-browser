@@ -193,6 +193,7 @@ function monsterStartModeFromArgs113c(
   mem: Memory113c,
   pGame: number,
   pModeArgs: number,
+  bClearUsedSkill = 1,
 ): number {
   const mode = mem.u32(pModeArgs >>> 0) | 0;
   const pUnit = mem.u32((pModeArgs + 0x04) >>> 0) >>> 0;
@@ -200,7 +201,13 @@ function monsterStartModeFromArgs113c(
   const tx = mem.u32((pModeArgs + 0x0c) >>> 0) | 0;
   const ty = mem.u32((pModeArgs + 0x10) >>> 0) | 0;
   const pathTypeArg = mem.u8((pModeArgs + 0x15) >>> 0);
-  return MONSTER_StartMode113c(mem, pGame >>> 0, pUnit, mode, pTarget, tx, ty, pathTypeArg) | 0;
+  return (
+    MONSTER_StartMode113c(mem, pGame >>> 0, pUnit, mode, pTarget, tx, ty, pathTypeArg, bClearUsedSkill | 0, false, {
+      bDeathFlags: mem.u8((pModeArgs + 0x14) >>> 0),
+      nVelOverride: mem.u32((pModeArgs + 0x18) >>> 0) | 0,
+      bNewDist: mem.u8((pModeArgs + 0x1c) >>> 0),
+    }) | 0
+  );
 }
 
 function setMonsterAiParamState113c(m: Memory113c, pUnit: number, nState: number): void {
@@ -477,7 +484,7 @@ export function AI_StepRelativeToTargetUnit113c(
     if (onMonsterStartMode !== undefined) {
       return onMonsterStartMode(mem, pGame >>> 0, sp, 1) | 0;
     }
-    return MONSTER_StartMode113c(mem, pGame >>> 0, pUnit >>> 0, nMode, 0, destX, destY) | 0;
+    return monsterStartModeFromArgs113c(mem, pGame >>> 0, sp, 1);
   } finally {
     townNpcAiStackPtr = sp;
   }
@@ -937,7 +944,7 @@ export function AI_TickNodes4_5_7_113c(
       return 1;
     }
     AI_StartAttackMode113c(mem, mode7, pUnit >>> 0, pGame >>> 0, pUnit >>> 0, undefined, {
-      onMonsterStartMode: (m, g, sp) => monsterStartModeFromArgs113c(m, g, sp),
+      onMonsterStartMode: (m, g, sp, bClr = 1) => monsterStartModeFromArgs113c(m, g, sp, bClr),
     });
     mem.set(pCmd7, D2AiCmdStrc.dwParam1, 0);
     return 1;
@@ -1247,7 +1254,7 @@ export function AI_TownNpcMem113c(
     if (classId === 0xfe) {
       if (ACT3Q4_CheckOrmusNpcWaitFlag113c(mem, pGame >>> 0) !== 0) {
         AI_StartModeAtCoordsKeepSteps_6FD121E0_113c(mem, pUnit >>> 0, 8, pGame >>> 0, 0, 0, {
-          onMonsterStartMode: (m, g, args) => monsterStartModeFromArgs113c(m, g, args),
+          onMonsterStartMode: (m, g, args, bClr = 1) => monsterStartModeFromArgs113c(m, g, args, bClr),
         });
         ACT3Q4_ClearOrmusNpcWaitFlag113c(mem, pGame >>> 0);
         return;
@@ -1295,7 +1302,7 @@ export function AI_TownNpcMem113c(
           return;
         }
         AI_StartModeAtCoordsKeepSteps_6FD121E0_113c(mem, pUnit >>> 0, 8, pGame >>> 0, 0, 0, {
-          onMonsterStartMode: (m, g, args) => monsterStartModeFromArgs113c(m, g, args),
+          onMonsterStartMode: (m, g, args, bClr = 1) => monsterStartModeFromArgs113c(m, g, args, bClr),
         });
         ACT3Q2_ActivateGidbinnAltarObject_6FD05F60_113c(mem, pGame >>> 0);
         return;

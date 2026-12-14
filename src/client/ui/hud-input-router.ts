@@ -1859,6 +1859,7 @@ export function handleHudMouseDown(
       e.preventDefault()
       e.stopPropagation()
       hud.pendingIdentifyScrollId = null
+      hud.clearCursorTargetState()
       hud.inventory.cancelIdentifyMode()
       hud.syncPublishedState()
       return
@@ -2848,6 +2849,7 @@ export function forwardInventoryPanelClick(
     if (hud.pendingIdentifyScrollId !== null) {
       const scrollId = hud.pendingIdentifyScrollId
       hud.pendingIdentifyScrollId = null
+      hud.clearCursorTargetState()
       hud.inventory.cancelIdentifyMode()
       if (!isRightClick && equipped && isUiItemUnidentified(equipped)) {
         const targetId = serverItemIdOf(equipped)
@@ -2937,6 +2939,7 @@ export function forwardGridClick(
   if (hud.pendingIdentifyScrollId !== null) {
     const scrollId = hud.pendingIdentifyScrollId
     hud.pendingIdentifyScrollId = null
+    hud.clearCursorTargetState()
     hud.inventory.cancelIdentifyMode()
     if (!isRightClick && hitItem && isUiItemUnidentified(hitItem)) {
       const targetId = serverItemIdOf(hitItem)

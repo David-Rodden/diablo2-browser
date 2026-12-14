@@ -37,7 +37,9 @@ from pe_util import (  # noqa: E402
 
 SCHEMA_VERSION = "d2w-ref-index-v1"
 
-# Authoritative metadata for the 11 D2Game dispatch tables.
+# Authoritative metadata for the 32 verified D2Game/D2Common S1 dispatch tables.
+# Note: `name` matches the key in tools/oracle/callgraph/dispatch-tables-113c.json
+# (legacy historical names outside #2140 are preserved untouched in that JSON).
 REF_DISPATCH_TABLE_HINTS: list[dict[str, Any]] = [
     {
         "name": "gpMonsterAiFunctionTable",
@@ -112,7 +114,7 @@ REF_DISPATCH_TABLE_HINTS: list[dict[str, Any]] = [
         "prefixMatchWithZeroTail": False,
     },
     {
-        "name": "missileSubHandlersTable",
+        "name": "monAiScanModeTable",
         "module": "D2Game",
         "file": "Source/D2Game/Monster/Ai/AiUtil.cpp",
         "guard": "D2Game::Monster::AI::ForEach::MonsterAiForEachTable",
@@ -148,7 +150,7 @@ REF_DISPATCH_TABLE_HINTS: list[dict[str, Any]] = [
         "prefixMatchWithZeroTail": True,
     },
     {
-        "name": "skillsSrvPrgFuncTable",
+        "name": "itemEventCallbacksTable",
         "module": "D2Game",
         "file": "Source/D2Game/Skills/SkillsServer.cpp",
         "guard": "D2Game::SKILLS::SkillsServer::D2SetAuraEvent::ITEMSTATCOST_ITEMEVENTFUNC",
@@ -157,19 +159,367 @@ REF_DISPATCH_TABLE_HINTS: list[dict[str, Any]] = [
         "pointerOffsets": [0],
         "baseAddressOverride": None,
         "countOverride": None,
-        "prefixMatchWithZeroTail": True,
+        "prefixMatchWithZeroTail": False,
     },
     {
-        "name": "skillsPassiveAndAuraTable",
+        "name": "itemPSpellTable",
         "module": "D2Game",
         "file": "Source/D2Game/Skills/SkillItem.cpp",
         "guard": "ITEMSPELLFUNCS",
         "nestedStructField": None,
         "fieldPositions": {0: 0, 4: 1},
         "pointerOffsets": [0, 4],
-        "baseAddressOverride": "0x6FD27238",
-        "countOverride": 31,
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    # --- Phase 2 S1 Expansion (18 SPEC §4.1 tables + 3 bonus verified 0-mismatch tables) ---
+    {
+        "name": "c2sPacketTable",
+        "module": "D2Game",
+        "file": "Source/D2Game/Player/PlayerMsg.cpp",
+        "guard": "NET_D2GS_SERVER_INCOMING",
+        "nestedStructField": None,
+        "fieldPositions": {0: 0},
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "c2sHandshakePacketTable",
+        "module": "D2Game",
+        "file": "Source/D2Game/Player/PlayerScreen.cpp",
+        "guard": "D2Game::PLAYER::PlayerScreen::PartyScreenDispatchAction::gaPartyScreenActionTable",
+        "nestedStructField": None,
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "playerModeChangeTable",
+        "module": "D2Game",
+        "file": "Source/globals/D2Game.cpp",
+        "guard": "D2Game::PLAYER::PlayerModes::gaPlayerModeMoveFuncs",
+        "nestedStructField": None,
+        "fieldPositions": {0: 0, 4: 1},
+        "pointerOffsets": [0, 4],
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "shrinesEffectDispatchTable",
+        "module": "D2Game",
+        "file": "Source/globals/D2Game.cpp",
+        "guard": "D2Game::Objects::ObjectsMode::OBJECTSHRINEFUNCTION",
+        "nestedStructField": None,
+        "fieldPositions": {0: 0},
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "unitTimerTypeHandlers",
+        "module": "D2Game",
+        "file": "Source/globals/D2Game.cpp",
+        "guard": "D2Game::GAME::Event::Dispatch::pTimerMethods",
+        "nestedStructField": "fpFunctionByType",
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": 15,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "playerEventFunctionsTable",
+        "module": "D2Game",
+        "file": "Source/globals/D2Game.cpp",
+        "guard": "D2Game::GAME::Event::Dispatch::Player::pTimerMethods",
+        "nestedStructField": "fpFunctionExByType",
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "questTimerDispatchTable",
+        "module": "D2Game",
+        "file": "Source/globals/D2Game.cpp",
+        "guard": "D2Game::GAME::Event::Dispatch::Object::pTimerMethods",
+        "nestedStructField": "fpFunctionByType",
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": 15,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "itemActionPacketSubTable",
+        "module": "D2Game",
+        "file": "Source/D2Game/Player/PlayerMsg.cpp",
+        "guard": "gaPlayerModeNetMsgTable",
+        "nestedStructField": None,
+        "fieldPositions": {0: 0},
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "playerSkillModeHandlersTable",
+        "module": "D2Game",
+        "file": "Source/D2Game/Player/PlayerModes.cpp",
+        "guard": "D2Game::PLAYER::PlayerModes::PlrModesProcessPlayerMode::gaPlayerModeCallbacks",
+        "nestedStructField": None,
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": 20,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "questActInitTable",
+        "module": "D2Game",
+        "file": "Source/D2Game/Objects/ObjectsMode.cpp",
+        "guard": "gapObjectOperateCallbacks",
+        "nestedStructField": None,
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "questsCallbacksTable",
+        "module": "D2Game",
+        "file": "Source/D2Game/Objects/ObjectsMode.cpp",
+        "guard": "OBJECTSOPERATEFN",
+        "nestedStructField": None,
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "questSequenceTable",
+        "module": "D2Game",
+        "file": "Source/D2Game/Objects/ObjectsMode.cpp",
+        "guard": "D2Game::Objects::ObjectsMode::sObjmodeDispatchOperateFunc::gaObjectsModeFuncTable",
+        "nestedStructField": None,
+        "fieldPositions": {0: 0},
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "objectsInitFnTable",
+        "module": "D2Game",
+        "file": "Source/D2Game/Missiles/MissilesMode.cpp",
+        "guard": "D2Game::MISSILES::MissilesMode::sMissileSrvDo::MISSILESSRVDOFUNCS",
+        "nestedStructField": None,
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "objectsOperateFnTable",
+        "module": "D2Game",
+        "file": "Source/D2Game/Missiles/MissilesMode.cpp",
+        "guard": "MISSILESSRVHITFUNCS",
+        "nestedStructField": None,
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "shrinesOperateFnTable",
+        "module": "D2Game",
+        "file": "Source/D2Game/Missiles/MissilesMode.cpp",
+        "guard": "MISSILESSRVDMGFUNCS",
+        "nestedStructField": None,
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "npcDescriptorInitTable",
+        "module": "D2Game",
+        "file": "Source/D2Game/Quests/QUESTS.cpp",
+        "guard": "D2Game::Quests::QUESTS::aQuestInitDataExtended",
+        "nestedStructField": None,
+        "fieldPositions": {0: 0},
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "missilesSrvDoFuncTable",
+        "module": "D2Game",
+        "file": "Source/D2Game/Objects/Objects.cpp",
+        "guard": "D2Game::Objects::InitObject::OBJECTSINITFN",
+        "nestedStructField": None,
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "missilesSrvDmgHitFuncTable",
+        "module": "D2Game",
+        "file": "Source/D2Game/Objects/Objects.cpp",
+        "guard": "OBJECTSPOPULATEFN",
+        "nestedStructField": None,
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": 10,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "pathMovementTypeTable",
+        "module": "D2Common",
+        "file": "Source/D2Common/Path/Path.cpp",
+        "guard": "D2Common::PATH::DynamicPath::CalcPath::PATHTYPEFUNC",
+        "nestedStructField": None,
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "itemsPropertyAssignTable",
+        "module": "D2Common",
+        "file": "Source/D2Common/Items/ItemMods.cpp",
+        "guard": "D2Common::ITEMS::ItemMods::sApplyPropertyToUnitStats::gaPropertyFuncTable",
+        "nestedStructField": None,
+        "fieldPositions": {0: 0},
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "itemsModFuncTable",
+        "module": "D2Common",
+        "file": "Source/D2Common/Items/ItemMods.cpp",
+        "guard": "D2Common::ITEMS::ItemMods::ApplyPropertyToUnitStatsExpansion::PROPERTIESFUNCTIONS",
+        "nestedStructField": None,
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+]
+
+# Verified v1.13c D2Client.dll dispatch tables (4 Stage-3 skill/missile tables +
+# 2 backing tables for StatesDispatchSetFunc @ 0x6FB22530 / RemFunc @ 0x6FB220B0).
+REF_CLIENT_DISPATCH_TABLE_HINTS: list[dict[str, Any]] = [
+    {
+        "name": "skillCltStFuncTable",
+        "module": "D2Client",
+        "file": "Source/D2Client/Skills/Skills.cpp",
+        "guard": "D2Client::SKILLS::Skills::sCastSkillClient::SKILLCLTSTFUNCS",
+        "nestedStructField": None,
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddress113c": "0x6FB8E928",
+        "stride": 4,
+        "count113c": 70,
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "skillCltDoFuncTable",
+        "module": "D2Client",
+        "file": "Source/D2Client/Skills/Skills.cpp",
+        "guard": "SKILLCLTDOFUNCS",
+        "nestedStructField": None,
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddress113c": "0x6FB8EA48",
+        "stride": 4,
+        "count113c": 130,
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "missileCltDoFuncTable",
+        "module": "D2Client",
+        "file": "Source/D2Client/Unit/Missile.cpp",
+        "guard": "D2Client::UNIT::Missile::ClientFrameUpdate::MISSILESCLTDOFUNCS",
+        "nestedStructField": None,
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddress113c": "0x6FB8D8A0",
+        "stride": 4,
+        "count113c": 91,
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "missileCltHitFuncTable",
+        "module": "D2Client",
+        "file": "Source/D2Client/Unit/Missile.cpp",
+        "guard": "D2Client::UNIT::Missile::ClientHitExplode::MISSILESCLTHITFUNCS",
+        "nestedStructField": None,
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddress113c": "0x6FB8DA10",
+        "stride": 4,
+        "count113c": 81,
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
+    },
+    {
+        "name": "statesSetFuncTable",
+        "module": "D2Client",
+        "file": "Source/D2Client/Unit/PlrSkills.cpp",
+        "guard": "D2Client::UNIT::PlrSkills::StatesDispatchSetFunc::STATESSETFUNC",
+        "nestedStructField": None,
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddress113c": "0x6FB92678",
+        "stride": 4,
+        "count113c": 31,
+        "baseAddressOverride": None,
+        "countOverride": None,
         "prefixMatchWithZeroTail": True,
+    },
+    {
+        "name": "statesRemFuncTable",
+        "module": "D2Client",
+        "file": "Source/D2Client/Unit/PlrSkills.cpp",
+        "guard": "D2Client::UNIT::PlrSkills::StatesDispatchRemFunc::STATESREMFUNC",
+        "nestedStructField": None,
+        "fieldPositions": None,
+        "pointerOffsets": [0],
+        "baseAddress113c": "0x6FB926F8",
+        "stride": 4,
+        "count113c": 30,
+        "baseAddressOverride": None,
+        "countOverride": None,
+        "prefixMatchWithZeroTail": False,
     },
 ]
 
@@ -1623,6 +1973,7 @@ def _parse_dispatch_table(
         rows.append({"index": row_idx, "fields": fields})
 
     return {
+        "module": hint["module"],
         "guard": hint["guard"],
         "file": rel_file,
         "count": len(rows),
@@ -2228,64 +2579,78 @@ def build_index(
 
     # Pass 3: Dispatch tables (grouped by file for partial-guard handling under --allow-unpinned).
     module_set = set(modules)
-    dispatch_tables: dict[str, dict[str, Any]] = {}
-    hints_by_file: dict[str, list[dict[str, Any]]] = {}
-    for hint in REF_DISPATCH_TABLE_HINTS:
-        if hint["module"] in module_set:
-            hints_by_file.setdefault(hint["file"], []).append(hint)
 
-    for rel_file, file_hints in hints_by_file.items():
-        fp = ref_dir / rel_file
-        if not fp.is_file():
-            if allow_unpinned:
-                print(
-                    f"WARNING: dispatch table file missing (skipped under --allow-unpinned): {rel_file}",
-                    file=sys.stderr,
-                )
-                continue
-            print(f"ERROR: required dispatch table file missing: {fp}", file=sys.stderr)
-            sys.exit(2)
+    def _collect_dispatch_tables(
+        hints: list[dict[str, Any]], include_client_layout: bool = False
+    ) -> dict[str, dict[str, Any]]:
+        out_tables: dict[str, dict[str, Any]] = {}
+        hints_by_file: dict[str, list[dict[str, Any]]] = {}
+        for hint in hints:
+            if hint["module"] in module_set:
+                hints_by_file.setdefault(hint["file"], []).append(hint)
 
-        parsed = get_parsed(fp)
-        matched_in_file = 0
-        missing_guards: list[str] = []
-        for hint in file_hints:
-            try:
-                block = _find_guarded_block(parsed, hint["guard"], hint["nestedStructField"])
-            except ValueError as exc:
-                print(f"ERROR: {exc}", file=sys.stderr)
+        for rel_file, file_hints in hints_by_file.items():
+            fp = ref_dir / rel_file
+            if not fp.is_file():
+                if allow_unpinned:
+                    print(
+                        f"WARNING: dispatch table file missing (skipped under --allow-unpinned): {rel_file}",
+                        file=sys.stderr,
+                    )
+                    continue
+                print(f"ERROR: required dispatch table file missing: {fp}", file=sys.stderr)
                 sys.exit(2)
-            if block is None:
-                missing_guards.append(hint["guard"])
-                continue
-            try:
-                dispatch_tables[hint["name"]] = _parse_dispatch_table(
-                    parsed, hint, block, resolver
-                )
-            except ValueError as exc:
-                print(f"ERROR: failed parsing dispatch table '{hint['name']}': {exc}", file=sys.stderr)
-                sys.exit(2)
-            matched_in_file += 1
 
-        if missing_guards:
-            if not allow_unpinned:
-                print(
-                    f"ERROR: missing required guard(s) in {rel_file}: {', '.join(missing_guards)}",
-                    file=sys.stderr,
-                )
-                sys.exit(2)
-            if matched_in_file == 0:
-                print(
-                    f"ERROR: 0 expected guards matched in existing file {rel_file}: "
-                    f"{', '.join(missing_guards)}",
-                    file=sys.stderr,
-                )
-                sys.exit(2)
-            for mg in missing_guards:
-                print(
-                    f"WARNING: absent sibling guard '{mg}' in {rel_file} (skipped under --allow-unpinned)",
-                    file=sys.stderr,
-                )
+            parsed = get_parsed(fp)
+            matched_in_file = 0
+            missing_guards: list[str] = []
+            for hint in file_hints:
+                try:
+                    block = _find_guarded_block(parsed, hint["guard"], hint["nestedStructField"])
+                except ValueError as exc:
+                    print(f"ERROR: {exc}", file=sys.stderr)
+                    sys.exit(2)
+                if block is None:
+                    missing_guards.append(hint["guard"])
+                    continue
+                try:
+                    tbl_doc = _parse_dispatch_table(parsed, hint, block, resolver)
+                except ValueError as exc:
+                    print(f"ERROR: failed parsing dispatch table '{hint['name']}': {exc}", file=sys.stderr)
+                    sys.exit(2)
+                if include_client_layout:
+                    tbl_doc["module"] = hint["module"]
+                    tbl_doc["baseAddress113c"] = hint["baseAddress113c"]
+                    tbl_doc["stride"] = int(hint["stride"])
+                    tbl_doc["count113c"] = int(hint["count113c"])
+                out_tables[hint["name"]] = tbl_doc
+                matched_in_file += 1
+
+            if missing_guards:
+                if not allow_unpinned:
+                    print(
+                        f"ERROR: missing required guard(s) in {rel_file}: {', '.join(missing_guards)}",
+                        file=sys.stderr,
+                    )
+                    sys.exit(2)
+                if matched_in_file == 0:
+                    print(
+                        f"ERROR: 0 expected guards matched in existing file {rel_file}: "
+                        f"{', '.join(missing_guards)}",
+                        file=sys.stderr,
+                    )
+                    sys.exit(2)
+                for mg in missing_guards:
+                    print(
+                        f"WARNING: absent sibling guard '{mg}' in {rel_file} (skipped under --allow-unpinned)",
+                        file=sys.stderr,
+                    )
+        return out_tables
+
+    dispatch_tables = _collect_dispatch_tables(REF_DISPATCH_TABLE_HINTS)
+    client_dispatch_tables = _collect_dispatch_tables(
+        REF_CLIENT_DISPATCH_TABLE_HINTS, include_client_layout=True
+    )
 
     # Pass 4: Client SCmd table (when D2Client is included).
     scmd_table: list[dict[str, Any]] = []
@@ -2332,6 +2697,7 @@ def build_index(
         "filesWithoutMap": files_without_map,
         "functions": functions,
         "dispatchTables": dispatch_tables,
+        "clientDispatchTables": client_dispatch_tables,
         "scmdTable": scmd_table,
         "structSizes": struct_sizes,
     }
