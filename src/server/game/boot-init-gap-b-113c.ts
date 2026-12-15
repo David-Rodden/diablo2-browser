@@ -249,6 +249,7 @@ export interface BootInitGapBCallees113c {
     nExtra1: number,
     nExtra2: number,
     nExtra3: number,
+    isExMode13?: boolean,
   ) => void
   onClearUnitReassignFlags?: (mem: Memory113c, pUnit: D2Ptr, pGame: D2Ptr) => void
   onMonsterPostSync?: (mem: Memory113c, pUnit: D2Ptr, pClient: D2Ptr) => void
@@ -2773,6 +2774,7 @@ export function D2GAME_MONSTER_SendMonsterMovementSync113c(
         bExtra1,
         bExtra2,
         bExtra3,
+        true,
       )
     }
     return

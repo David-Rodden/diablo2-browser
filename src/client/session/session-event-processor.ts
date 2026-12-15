@@ -25,13 +25,13 @@ import {
   resolveChatTblIndex,
 } from '../../common/chat/chat-113c.ts'
 import { Environment } from '../../common/world/environment.ts'
-import { getObjectsTxtRecord113c } from '../../common/world/objects-txt-113c.ts'
+import { OBJECTS_TXT_113C } from '../../common/world/objects-txt-113c.ts'
 import type { AudioRuntime113c } from '../audio/audio-runtime-113c.ts'
 import { periodOfDayToSoundEnvironTod113c } from '../audio/sound-environ-113c.ts'
 import { unitSoundPosition113c } from '../audio/sound-records-113c.ts'
 import type { AutomapView } from '../automap/automap-view.ts'
 import { getTblLang } from '../i18n/lang.ts'
-import { isWithinNpcInteractTether113c } from '../input/click-rules-113c.ts'
+import { isSkillsTxtRow113c, isWithinNpcInteractTether113c } from '../input/click-rules-113c.ts'
 import type { CameraLike, CommandMapper } from '../input/command-mapper.ts'
 import {
   LOAD_ACT_NO_CATCH_UP_MS,
@@ -639,8 +639,7 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       if (u) preSync0x16Pos.set(`${tid}:${entry.id}`, { x: u.x, y: u.y })
     }
   }
-  // Before `apply`: D2Client 0xA8 / 0xAA drop the packet when the unit is unknown, but ClientWorld
-  // creates a placeholder unit for it.
+  // Before `apply`: D2Client 0xA7 / 0xA8 / 0xAA drop when the unit is unknown (0x6FB5DED1 / 0x6FB5DD94 / 0x6FB5DBB4).
   const stateSetUnitKnown =
     ev.type === 'StateSet' && host.world.getUnit(ev.unit.unitType, ev.unit.id) !== undefined
   const preOpenUiArtisanNpcId =
@@ -682,6 +681,17 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
   const wasLoadingBeforeApply = host.world.loading
   const preApplyNpcId = host.world.npcInteraction.npcId
   const preApplyPendingEclipse = host.world.questLog.pendingEclipse
+  const preLifeManaSelfUnit =
+    ev.type === 'LifeMana' && host.world.selfId !== 0
+      ? host.world.getUnit('player', host.world.selfId)
+      : undefined
+  const preLifeManaDead = Boolean(
+    preLifeManaSelfUnit &&
+      (preLifeManaSelfUnit.dead ||
+        (preLifeManaSelfUnit.flags & 0x10000) !== 0 ||
+        preLifeManaSelfUnit.mode === 0 ||
+        preLifeManaSelfUnit.mode === 17),
+  )
   host.hudModel.suppressAutoSync = true
   try {
     if (!skipDuplicatePlayersChatApply) {
@@ -880,11 +890,13 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
     }
 
     case 'CanGoToAct': {
-      // D2Client.dll 0x6fb5f940 -> 0x6fb399a0(pkt[1]): S2C 0x61 plays cinematic `pkt[1]` from the 8-entry
-      // table at 0x6fb91314 (see game-completion-113c.ts). An index >= 8 is a FatalAssert (0x6fb399b3).
-      if (ev.act >= CINEMATIC_COUNT_113C) {
+      // S2C 0x61 PlayCutscene (D2Client.dll 0x6fb5f940 -> 0x6fb399a0(pkt[1])): plays cinematic `pkt[1]`
+      // from the 8-entry table at 0x6fb91314 (see game-completion-113c.ts); never unlocks act travel.
+      // An index >= 8 is a FatalAssert (0x6fb399b3).
+      const cutsceneId = ev.cutsceneId ?? ev.act
+      if (cutsceneId >= CINEMATIC_COUNT_113C) {
         host.handleUnexpectedDisconnect(
-          `S2C 0x61 cinematic index ${ev.act} >= ${CINEMATIC_COUNT_113C}: D2Client 0x6fb399b3 asserts`,
+          `S2C 0x61 cinematic index ${cutsceneId} >= ${CINEMATIC_COUNT_113C}: D2Client 0x6fb399b3 asserts`,
         )
         break
       }
@@ -894,7 +906,7 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       // D2Game.dll PLAYER_IsBusy (0x6fc57680) returns 1, permanently freezing
       // all movement, interact, and skill packets from this player!
       host.sendCommand({ type: 'CancelController' })
-      if (ev.act === CINEMATIC_GAME_COMPLETE_113C) {
+      if (cutsceneId === CINEMATIC_GAME_COMPLETE_113C) {
         // D2X_OUT: 0x6fb39e4d sets the "game completed" flag and 0x6faf2850 sends C2S 0x69 LeaveGame.
         host.completeGame()
         break
@@ -934,6 +946,14 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
         host.environmentValue.period,
         performance.now(),
       )
+      // D2Client.dll 0x6fb5ea03..0x6fb5ea31: look up local player via 0x6fb54e20 and invoke
+      // 0x6fb32fe0 (RecalcEquippedItems) to refresh time-of-day item stats and light radius cache.
+      const localPlayerForEnv =
+        host.world.selfId !== 0 ? host.world.getUnit('player', host.world.selfId) : undefined
+      if (localPlayerForEnv !== undefined) {
+        localPlayerForEnv.equipmentRecalcSeq++
+        host.world.recalcSelfEquipment()
+      }
       if (!host.hudManager?.tradeHallMode) {
         host.audioRuntime.setTimeOfDay(
           periodOfDayToSoundEnvironTod113c(host.environmentValue.cycleIndex),
@@ -972,7 +992,11 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
     }
 
     case 'Chat': {
-      // D2Client.dll 0x6fb50500 -> case 7: D2Client_OpenRecipeScrollUI (0x6fb29440)
+      // D2Client.dll 0x6fb2f780 -> 0x6fb2fb63: unrecognized S2C 0x26 chatType values (outside {1,2,4,5,6,7}) return immediately.
+      if (ev.kind === 'ignored') {
+        break
+      }
+      // D2Client.dll 0x6fb2fb61 -> case 7: open recipe scroll UI (0x6fb47a70)
       // Only S2C 0x26 chatType === 7 opens the recipe scroll; S2C 0x5A eventType === 7 is a party relation message.
       if (ev.kind !== 'event' && ev.eventType === 7) {
         host.hudManager.worldPanels.openRecipeScroll(ev.text)
@@ -1154,7 +1178,8 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
         // which applies the EnvEffect day/night switch 0x6fad5280 with the client act's period.
         const objectUnit = host.world.getUnit(u.unitType, u.id)
         if (objectUnit === undefined) {
-          throw new Error(`UnitAssign: object ${String(u.id)} is missing from ClientWorld after apply`)
+          // D2Client.dll 0x6FB575C0 returns NULL when 0x51 classId/mode is out of bounds; skip 0x6FAD5490 init.
+          break
         }
         if (ENV_EFFECT_OBJECTS.has(objectUnit.classId) && !host.clientActLoaded) {
           // 0x6fad5294: the switch reads the period of `gpAct` (#11044 has no null check).
@@ -1171,8 +1196,20 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
           )
         ) {
           // 0x6fad564e: without an EnvEffect switch, the init light is `Lit[mode]` of the packet mode.
-          const objectRecord = getObjectsTxtRecord113c(objectUnit.classId)
-          setObjectLight(objectUnit, objectRecord, objectLitForMode(objectRecord, objectUnit.mode))
+          const objectRecord =
+            Number.isInteger(objectUnit.classId) &&
+            objectUnit.classId >= 0 &&
+            objectUnit.classId < OBJECTS_TXT_113C.length
+              ? OBJECTS_TXT_113C[objectUnit.classId]
+              : undefined
+          if (
+            objectRecord &&
+            Number.isInteger(objectUnit.mode) &&
+            objectUnit.mode >= 0 &&
+            objectUnit.mode < objectRecord.lit.length
+          ) {
+            setObjectLight(objectUnit, objectRecord, objectLitForMode(objectRecord, objectUnit.mode))
+          }
         }
       }
       break
@@ -1308,19 +1345,21 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
     }
 
     case 'LifeMana': {
-      const selfUnit = host.world.getUnit('player', host.world.selfId || 1)
-      const isMovementSkillActive =
+      const selfUnit =
+        host.world.selfId !== 0 ? host.world.getUnit('player', host.world.selfId) : undefined
+      const isDeadSelf =
+        preLifeManaDead ||
         Boolean(
-          selfUnit?.castState &&
-            (selfUnit.castState.skillId === 107 ||
-              selfUnit.castState.skillId === 132 ||
-              selfUnit.castState.skillId === 143 ||
-              selfUnit.castState.skillId === 151),
-        ) ||
-        selfUnit?.states.has(18) === true ||
-        host.world.self.states.has(18)
-
-      if (!isMovementSkillActive && ev.at && (ev.at.x !== 0 || ev.at.y !== 0)) {
+          selfUnit &&
+            (selfUnit.dead ||
+              (selfUnit.flags & 0x10000) !== 0 ||
+              selfUnit.mode === 0 ||
+              selfUnit.mode === 17),
+        )
+      // D2Client.dll 0x6fb5ec73 (0x95) / 0x6fb5ed53 (0x18) -> 0x6fada1b0:
+      // skip only when x == 0 || y == 0 or UNITFLAG_DEAD (never skip during movement skills;
+      // 0x6fada1b0 never teleports local player — it only validates drift and sends C2S 0x5F).
+      if (!isDeadSelf && ev.at && ev.at.x !== 0 && ev.at.y !== 0) {
         const prevSnap = host.predictor.getSnapshot()
         if (prevSnap.logicalX === 0 && prevSnap.logicalY === 0) {
           host.predictor.setPosition(ev.at.x, ev.at.y)
@@ -1359,11 +1398,19 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       }
       const evUnitId = Number(evAny.id ?? evAny.unitId ?? (evTypeId === 0 ? 1 : 0))
       const unit = host.world.getUnit(evTypeId as UnitType, evUnitId)
-      if (ev.source === 0x0f && !unit) {
+      const isWirePlayerMove = ev.source === 0x0f || ev.source === 0x10
+      if (isWirePlayerMove && (!unit || evTypeId !== 0)) {
         break
       }
       if (
-        ev.source === 0x0f &&
+        isWirePlayerMove &&
+        (host.world.deferUnitPackets113c || evAny.deferToUnitQueue113c === true)
+      ) {
+        // Deferred onto the per-unit FIFO queue (unit+0xd8) in ClientWorld; wait until tick drain.
+        break
+      }
+      if (
+        isWirePlayerMove &&
         evTypeId === 0 &&
         ev.moveType !== undefined &&
         ev.moveType !== 0x00 &&
@@ -1371,7 +1418,7 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
         ev.moveType !== 0x17 &&
         ev.moveType !== 0x18
       ) {
-        // Non-locomotion 0x0F command (e.g. 0x13 non-FHR hit): run flag=0 drift check on `from`
+        // Non-locomotion 0x0F / 0x10 command (e.g. 0x13 non-FHR hit): run flag=0 drift check on `from`
         // for local player without overwriting player mode or stopping movement on 0x13.
         if (
           host.world.selfId !== 0 &&
@@ -1379,7 +1426,11 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
           ev.from &&
           ev.from.x !== 0 &&
           ev.from.y !== 0 &&
-          !unit?.dead
+          !unit?.dead &&
+          unit !== undefined &&
+          (unit.flags & 0x10000) === 0 &&
+          unit.mode !== 0 &&
+          unit.mode !== 17
         ) {
           host.verifyLocalPlayerPosition(ev.from.x, ev.from.y, { kind: 'unit-update' })
         }
@@ -1392,17 +1443,60 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
         }
         break
       }
-      if (unit?.dead) {
+      if (
+        unit?.dead ||
+        (isWirePlayerMove &&
+          unit !== undefined &&
+          ((unit.flags & 0x10000) !== 0 || unit.mode === 0 || unit.mode === 17))
+      ) {
         break
       }
+      const is0x10TargetCmd =
+        ev.source === 0x10 &&
+        evTypeId === 0 &&
+        (ev.moveType === 0x00 || ev.moveType === 0x18)
+      const is0x10TargetMissing =
+        is0x10TargetCmd &&
+        (ev.target === undefined ||
+          (host.world.getUnit(ev.target.unitType, ev.target.id) === undefined &&
+            !(
+              unitTypeFromId(ev.target.unitType) === 'player' &&
+              host.world.selfId !== 0 &&
+              ev.target.id === host.world.selfId
+            )))
+      if (is0x10TargetMissing && unit && unit.moveMode === 'stop' && !unit.moving) {
+        // D2Client.dll 0x6fac9963 / 0x6fac99a2 -> 0x6fada070 failed target lookup -> 0x6fac98fa (NU/TN):
+        // preserve the L3 neutral fallback instead of overwriting mode back to WL/TW/RN or starting movement.
+        const isLocal = host.world.selfId !== 0 && evUnitId === host.world.selfId
+        const prevMode = unit.mode
+        const inTown = host.isSubTileInTown(unit.x, unit.y)
+        unit.mode = inTown ? 5 : 1
+        if (isLocal) {
+          if (
+            ev.from &&
+            ev.from.x !== 0 &&
+            ev.from.y !== 0 &&
+            (unit.flags & 0x10000) === 0 &&
+            prevMode !== 0 &&
+            prevMode !== 17
+          ) {
+            host.verifyLocalPlayerPosition(ev.from.x, ev.from.y, { kind: 'unit-update' })
+          }
+        } else {
+          host.interpolator.freezeEntityAt({ unitType: evTypeId, unitId: evUnitId, x: unit.x, y: unit.y })
+        }
+        break
+      }
+      const is0x10LocCmd =
+        ev.source === 0x10 && (ev.moveType === 0x01 || ev.moveType === 0x17)
       const rawToX = Number(evAny.to?.x ?? evAny.targetX ?? evAny.x ?? 0)
       const rawToY = Number(evAny.to?.y ?? evAny.targetY ?? evAny.y ?? 0)
       let toX =
-        unit?.targetX !== undefined && (rawToX === 0 || evAny.target !== undefined)
+        unit?.targetX !== undefined && (rawToX === 0 || evAny.target !== undefined || is0x10LocCmd)
           ? unit.targetX
           : rawToX
       let toY =
-        unit?.targetY !== undefined && (rawToY === 0 || evAny.target !== undefined)
+        unit?.targetY !== undefined && (rawToY === 0 || evAny.target !== undefined || is0x10LocCmd)
           ? unit.targetY
           : rawToY
       const explicitFromX = evAny.from?.x ?? evAny.currentX ?? evAny.x
@@ -1422,6 +1516,7 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
             : undefined
 
       if (
+        !is0x10LocCmd &&
         ev.target &&
         ((rawToX === 0 && rawToY === 0) ||
           (ev.from !== undefined && rawToX === ev.from.x && rawToY === ev.from.y))
@@ -1438,6 +1533,7 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       }
       const isLocalPlayer =
         evTypeId === 0 && (evUnitId === host.world.selfId || host.world.selfId === 0)
+      const preOverwriteMode = unit?.mode
       if (unit && unit.unitType === 'player') {
         const posForTownX = ev.mode === 'stop' ? toX : Number(fromX ?? unit.x ?? toX)
         const posForTownY = ev.mode === 'stop' ? toY : Number(fromY ?? unit.y ?? toY)
@@ -1463,7 +1559,15 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
         }
       }
       if (isLocalPlayer) {
-        if (ev.source === 0x0f && ev.from && ev.from.x !== 0 && ev.from.y !== 0) {
+        if (
+          isWirePlayerMove &&
+          ev.from &&
+          ev.from.x !== 0 &&
+          ev.from.y !== 0 &&
+          ((unit?.flags ?? 0) & 0x10000) === 0 &&
+          preOverwriteMode !== 0 &&
+          preOverwriteMode !== 17
+        ) {
           host.verifyLocalPlayerPosition(ev.from.x, ev.from.y, { kind: 'unit-update' })
         }
         if (ev.mode === 'stop') {
@@ -1549,42 +1653,18 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       // Triggered skills (S2C 0x99 / 0x9A, D2Client.dll 0x6fb79030) issue no unit command: movement and
       // facing of the caster continue untouched.
       if (raw.triggered === true) break
-      const actorType: UnitType =
-        raw.caster?.unitType ??
-        raw.actor?.unitType ??
-        raw.unit?.unitType ??
-        (raw.kind === 'monsterAttack' ? 1 : (raw.unitType ?? raw.attackerType ?? 0))
-      const actorTypeId = unitTypeToId(actorType)
-      const actorId = Number(
-        raw.caster?.id ??
-          raw.actor?.id ??
-          raw.unit?.id ??
-          raw.monsterId ??
-          raw.unitId ??
-          raw.attackerId ??
-          (host.world.selfId || 1),
-      )
-      const unit = host.world.getUnit(actorType, actorId)
-      if (unit && !unit.dead) {
-        const isLocalPlayer =
-          actorTypeId === 0 && (actorId === host.world.selfId || host.world.selfId === 0)
-        if (isLocalPlayer) {
-          host.predictor.stop()
-          host.predictor.setTargetDirection(unit.targetDirection, false)
-        } else if (actorTypeId === 0) {
-          host.interpolator.setEntityTargetDirection(
-            actorTypeId,
-            actorId,
-            unit.targetDirection,
-            false,
-          )
-        }
+      if (host.world.deferUnitPackets113c || raw.deferToUnitQueue113c === true) {
+        // S2C 0x4C / 0x4D (unit+0xd8 FIFO queue, D2Client 0x6fb5c630): defer predictor.stop() and
+        // setTargetDirection() until the unit's queued packet drains in world.tick() (via
+        // ClientWorld.onQueuedUnitPacketDrained -> applySkillCastSessionSideEffects).
+        break
       }
+      applySkillCastSessionSideEffects(host, ev)
       break
     }
 
     case 'UnitMode': {
-      if (ev.eventCode !== undefined) {
+      if (ev.eventCode !== undefined || ev.source === 0x0e) {
         // S2C 0x0E is queued on unit+0xd8 until the unit's 25 Hz tick (0x6fb5c630 / 0x6fb5bc20).
         break
       }
@@ -2305,4 +2385,51 @@ export function resolveTargetUnitWorldPos(
     return { x: targetUnit.x, y: targetUnit.y }
   }
   return null
+}
+
+/**
+ * Applies L2 movement/facing side effects for a non-triggered S2C `0x4C`/`0x4D` `SkillCast` event
+ * (stopping local prediction and forwarding `unit.targetDirection` after L3 `applySkillCastToUnit`).
+ * Called synchronously when `deferUnitPackets113c` is false, or from `ClientWorld.onQueuedUnitPacketDrained`
+ * at the end of the unit's 25 Hz tick when deferred onto `unit.queuedPackets` (`unit+0xd8`, `0x6fb5c630`).
+ */
+export function applySkillCastSessionSideEffects(
+  host: SessionEventProcessorHost,
+  ev: Extract<ServerEvent, { readonly type: 'SkillCast' }>,
+): void {
+  const raw = ev as any
+  if (raw.triggered === true) return
+  const actorType: UnitType =
+    raw.caster?.unitType ??
+    raw.actor?.unitType ??
+    raw.unit?.unitType ??
+    (raw.kind === 'monsterAttack' ? 1 : (raw.unitType ?? raw.attackerType ?? 0))
+  const actorTypeId = unitTypeToId(actorType)
+  if (actorTypeId === 3) return // 0x73 missile cast carries no actor locomotion change
+  const skillId = Number(raw.skillId ?? raw.skill ?? raw.attackType ?? 0)
+  if (!isSkillsTxtRow113c(skillId)) return
+  const actorId = Number(
+    raw.caster?.id ??
+      raw.actor?.id ??
+      raw.unit?.id ??
+      raw.monsterId ??
+      raw.unitId ??
+      raw.attackerId ??
+      (host.world.selfId || 1),
+  )
+  const unit = host.world.getUnit(actorType, actorId)
+  if (!unit || unit.dead) return
+  const isLocalPlayer =
+    actorTypeId === 0 && (actorId === host.world.selfId || host.world.selfId === 0)
+  if (isLocalPlayer) {
+    host.predictor.stop()
+    host.predictor.setTargetDirection(unit.targetDirection, false)
+  } else if (actorTypeId === 0) {
+    host.interpolator.setEntityTargetDirection(
+      actorTypeId,
+      actorId,
+      unit.targetDirection,
+      false,
+    )
+  }
 }

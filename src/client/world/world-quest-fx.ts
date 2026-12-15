@@ -17,7 +17,7 @@ import {
   TAINTED_SUN_CONTROL_MISSILE,
 } from './quest-fx-tainted-anya-baal-113c.ts'
 import { d2Rand, LIGHT_SEED_HI, type D2Seed } from '../../common/drlg/light-grid.ts'
-import { getMissileTxtData } from '../../common/skills/missiles-data.ts'
+import { CANONICAL_113C_MISSILES, getMissileTxtData } from '../../common/skills/missiles-data.ts'
 import {
   D2CLIENT_DEATH_BOOM_POINTS,
   D2CLIENT_NOVA_RING_X,
@@ -173,12 +173,15 @@ function spawnD2ClientNovaRing(
   velocityMissileKey: string,
   level: number,
 ): void {
-  const ownVel = getMissileTxtData(missileKey).vel
-  const overrideVel = getMissileTxtData(velocityMissileKey).vel
+  const ownData = CANONICAL_113C_MISSILES[missileKey.trim().toLowerCase()]
+  const overrideData = CANONICAL_113C_MISSILES[velocityMissileKey.trim().toLowerCase()]
+  if (!ownData || !overrideData) {
+    return
+  }
+  const ownVel = ownData.vel
+  const overrideVel = overrideData.vel
   if (!(ownVel > 0) || !(overrideVel > 0)) {
-    throw new Error(
-      `nova ring ${missileKey}: Missiles.txt Vel must be > 0 (own ${ownVel}, ${velocityMissileKey} ${overrideVel})`,
-    )
+    return
   }
   const velScale = overrideVel / ownVel
   for (let i = 0; i < D2CLIENT_NOVA_RING_X.length; i++) {

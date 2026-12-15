@@ -271,6 +271,17 @@ export function replayD2CapText(
         } else {
           try {
             validateC2sPacket(raw)
+            // D2Client.dll 0x6FB340A6 ([0x6FBC9721]): C2S 0x38 action 1 (trade) / 2 (gamble) opens the
+            // local shop UI so subsequent S2C 0x9C 0x0B/0x0C packets update `world.containers.shop`,
+            // and C2S 0x30 closes it (0x6FAF7C04) without clearing already-replayed items.
+            if (op === 0x38 && raw.length >= 5) {
+              const npcAction = (raw[1]! | (raw[2]! << 8) | (raw[3]! << 16) | (raw[4]! << 24)) >>> 0
+              if (npcAction === 1 || npcAction === 2) {
+                world.setReplayShopOpen(true)
+              }
+            } else if (op === 0x30) {
+              world.setReplayShopOpen(false)
+            }
           } catch (err) {
             protocolErrors++
             const msg = `Record #${i}: ${err instanceof Error ? err.message : String(err)}`

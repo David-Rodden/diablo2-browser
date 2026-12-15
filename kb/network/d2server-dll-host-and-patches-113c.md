@@ -224,3 +224,36 @@ grep -E 'PATCH|PTR|SECTION' <printed probe.log>
 
 Each `PATCH` line gives module, section, preferred-base VA, length, old bytes and new bytes; each
 `PTR` line is a writable-section dword that now points into `d2server.dll`.
+
+---
+
+## Host-Library Packet Rate Limiter (not part of the game engine)
+
+The host library keeps a per-client packet counter of its own, in its base code section
+(`0x680069B3..0x68006A04`), independent of `D2Game.dll`:
+
+```text
+now = GetTickCount()
+if now - [client+0x14] > 1000:  [client+0x18] = 0; [client+0x14] = now     ; one-second window
+[client+0x18] += 1
+limit = [[0x68010EF0] + 0x34]                                              ; host configuration
+if limit != 0 and [client+0x18] >= limit:
+    send "You have been kicked for flooding server"; log "client kicked for flooding server"
+```
+
+The same routine also carries two silence limits (`0x7530` = 30 s when `[cfg+0x3C]` is set, and
+`0xAFC8` = 45 s when `[0x680131D4]` is set) and a "kicked for cheating" path
+(`[client+0x10] >= 1000`). The value of the limit in a default configuration was not read out.
+
+**[dyn]** A test client that pinged (`C2S 0x6D`) every 200-350 ms was removed about 5.4 s after
+entering (SaveDatabaseCharacter, then LeaveGame, without any `C2S 0x69`); the same client pinging
+every 5 s, as the stock client does, stayed for its full 13 s and left normally. The engine's own
+idle sweep (`D2Game:0x6FC4D670`) cannot explain the removal: its conditions were not met, and the
+only writer of `pClient+0x504` is the queue-0 handler of `C2S 0x70` (`0x6FCEB141`).
+
+Consequences:
+
+- This is host policy, not 1.13c game behaviour. A new host is free to choose its own limits.
+- `C2S 0x6D` is **13 bytes** (`D2Net.dll` size table `0x6FBFABD8`). A 9-byte ping makes the server
+  swallow the first four bytes of whatever follows; an earlier version of the probe client did
+  exactly that, which is what looked like "pings break later packets".

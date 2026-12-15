@@ -63,7 +63,8 @@ describe('Batch NET-1 / NET-2 / STATE-1 / STATE-2 / SFX-8 / SFX-9 / SFX-10 (#123
         0x93, 0xa6,
       ]
       for (const op of rareOpcodes) {
-        const pkt = new Uint8Array(14)
+        // 0x93 PlayerSkillBonus has exact fixed D2Net.dll wire size 8 (D2Client.dll 0x6fb5d3d0).
+        const pkt = new Uint8Array(op === 0x93 ? 8 : 14)
         pkt[0] = op
         if (op === 0x16) {
           // D2Client.dll 0x6fb5d9de: count === 0 is fatal (assert 0x855); supply valid 1-entry header (13B).

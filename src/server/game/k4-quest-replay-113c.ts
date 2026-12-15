@@ -97,6 +97,7 @@ import {
   QUESTS_AttachQuestToUnit_6FC53F80_113c,
   QUESTS_GetQuestData_6FC53F30_113c,
 } from './k2-laneJ-0x6fc4-w1-113c.ts'
+import { QUESTS_RefreshInventoryQuestItems_6FC54760_113c } from './k2-laneK-0x6fc5-w1-113c.ts'
 import {
   MONUMOD_MarkBossAndIncrementUniqueCount113c,
   MONUMOD_RollBossOrMinionNameSeed113c,
@@ -106,11 +107,15 @@ import {
   ACT5Q1_ActiveFilter_6FC76D80_113c,
   ACT5Q1_StatusFilter_6FC76E00_113c,
   ACT5Q2_ActiveFilter_6FC76C40_113c,
+  ACT5Q2_Callback11_RemovePlayerGuid_6FC782A0_113c,
   ACT5Q2_Callback14_PlayerJoined_6FC781A0_113c,
   ACT5Q4_ActiveFilter_6FC76840_113c,
+  ACT5Q4_Callback11_RemovePlayerGuid_6FC77A20_113c,
   ACT5Q4_StatusFilter_6FC768C0_113c,
+  ACT5Q5_Callback11_RemovePlayerGuid_6FC76FC0_113c,
   ACT5Q5_Callback12_NpcScrollSetState_6FC77270_113c,
   ACT5Q6_ActiveFilter_6FC76810_113c,
+  ACT5Q6_Callback11_RemovePlayerGuid_6FC775D0_113c,
   ACT5Q6_Callback14_PlayerJoined_6FC77540_113c,
 } from './k2-laneM-0x6fc7-w1-113c.ts'
 import {
@@ -121,6 +126,7 @@ import {
   ACT3Q2_DarkWandererStatusFilter113c,
   ACT3Q5_BlackenedTempleActiveFilter113c,
   ACT3Q6_MephistoActiveFilter113c,
+  ACT3Q7_Callback11_Noop113c,
   ACT3Q7_Callback14_PlayerJoined113c,
 } from './k2-sunit-spawn-w1-113c.ts'
 import {
@@ -176,8 +182,17 @@ import {
   ACT1_IntroStatusFilter_6FC80800_113c,
   ACT4_EndgameStatusFilter_6FC80810_113c,
   ACT4_IntroStatusFilter_6FC80170_113c,
+  ACT5Q3_Callback11_RemovePlayerGuidAndCheckIce_6FC78040_113c,
+  ACT5Q4_Callback11_RemovePlayerFromQuestGuidList_6FC787A0_113c,
 } from './k2-w2b1-113c.ts'
-import { ACT1Q0_Callback12_WarrivIntroSetState0_6FC82490_113c } from './k2-w2b2-113c.ts'
+import {
+  ACT1Q0_Callback12_WarrivIntroSetState0_6FC82490_113c,
+  ACT1Q4_Callback11_RemovePlayerGuid_6FC81880_113c,
+  ACT1Q5_Callback11_RemovePlayerGuid_6FC81BE0_113c,
+  ACT1Q6_Callback11_RemovePlayerGuid_6FC80A30_113c,
+  QUESTS_Callback11_RemovePlayerFromQuestAndExGuidLists_6FC82170_113c,
+  QUESTS_Callback11_RemovePlayerFromQuestGuidList_6FC81F30_113c,
+} from './k2-w2b2-113c.ts'
 import {
   AI_ClearState12InitThinkFnAndStall1_6FC9C8C0_113c,
   NET_SendPacket15B_TransactionResult_6FCAAC90_113c,
@@ -196,20 +211,35 @@ import {
   ACT4Prologue_Callback11_ScrollMessage_6FCD97A0_113c,
   ACT4Prologue_StatusFilter_6FCD8B80_113c,
   ACT4Q0_StatusFilter_6FCD87D0_113c,
+  ACT4Q1_Callback10_RemovePlayerGuid_6FCD94D0_113c,
   ACT4Q2_ActiveFilter_6FCD8810_113c,
+  ACT4Q2_Callback04_ItemPickedUp_6FCD87F0_113c,
+  ACT4Q2_Callback10_RemovePlayerGuid_6FCD8E60_113c,
 } from './k2-w2b6-113c.ts'
 import {
   ACT2Q0_ActiveFilter_6FCE2590_113c,
+  ACT2Q0_Callback10_RemovePlayerGuidFromDataEx_6FCE4550_113c,
   ACT2Q0_StatusFilter_6FCE25C0_113c,
+  ACT2Q1_Callback10_RemovePlayerGuid_6FCE44D0_113c,
+  ACT2Q2_Callback10_RemovePlayerGuid_6FCE3EB0_113c,
+  ACT2Q3_Callback10_RemovePlayerAndDataExGuid_6FCE3970_113c,
+  ACT2Q4_Callback10_RemovePlayerGuid_6FCE3620_113c,
+  ACT2Q5_Callback10_RemovePlayerGuid_6FCE2F00_113c,
   ACT2Q5_Callback13_UpdateStartedState_6FCE2DC0_113c,
+  ACT2Q6_Callback10_RemovePlayerGuid_6FCE2AF0_113c,
   ACT2Q7_ActiveFilter_6FCE2750_113c,
   ACT2Q7_Callback_SetQuest31State0_6FCE2720_113c,
   ACT2Q8_ActiveFilter_6FCE25D0_113c,
   ACT2Q8_StatusFilter_6FCE25E0_113c,
 } from './k2-w2b7-113c.ts'
 import {
+  ACT3Q2_Callback14_RemovePlayerGuid_6FD03B30_113c,
+  ACT3Q2_OnGidbinnItemRemoved_6FD02D00_113c,
+  ACT3Q4_Callback14_RemovePlayerGuid_6FD05220_113c,
   ACT3Q4_CheckAlkorQuestAlert_6FD053F0_113c,
   ACT3Q4_OnAlkorInteractPlayVoice_6FD051C0_113c,
+  ACT3Q5_Callback14_RemovePlayerGuid_6FD03390_113c,
+  ACT3Q6_Callback14_RemovePlayerGuid_6FD03960_113c,
 } from './k2-w2b8-113c.ts'
 import {
   ITEMS_SaveItemToNodeAndFree_6FC403D0_113c,
@@ -247,6 +277,7 @@ import {
   ACT1Q2_Callback00_NpcActivate_6FC81F50_113c,
   ACT1Q2_Callback13_RefreshQuestState_6FC81E30_113c,
   ACT1Q3_Callback00_NpcActivate_6FC81030_113c,
+  ACT1Q3_Callback11_RemovePlayerGuid_6FC811B0_113c,
   ACT1Q3_Callback13_RefreshQuestState_6FC80E00_113c,
   ACT1Q4_Callback13_RefreshQuestState_6FC81540_113c,
   ACT1Q5_Callback00_NpcActivate_6FC81C60_113c,
@@ -390,6 +421,7 @@ import {
   ACT2Q0_InitQuestData_6FCE5690_113c,
   ACT2Q2_ActiveFilter_6FCE5440_113c,
   ACT2Q2_Callback00_NpcActivateCainHoradricDialog_6FCE5310_113c,
+  ACT2Q2_Callback_UnitDropOrDestroyHoradricItem_6FCE23C0_113c,
   ACT2Q7_InitQuestData_6FCE5790_113c,
   ACT2Q8_InitQuestData_6FCE4880_113c,
 } from './k2-w6b2-113c.ts'
@@ -405,6 +437,7 @@ import {
   ACT1Q4_Callback00_NpcActivateAkaraOrCain_6FC835D0_113c,
   ACT1Q4_TimerRefreshCainMonsterState_6FC88250_113c,
   ACT1Q5_Callback00_NpcActivateCharsi_6FC83870_113c,
+  ACT1Q5_DecrementCounterAndCheckState3_6FC836C0_113c,
   ACT1Q5_TimerPromoteState0D_6FC83210_113c,
   ACT1Q6_Callback00_NpcActivateCain_6FC83190_113c,
   ACT5Q1_Callback00_NpcActivateLarzuk_6FC7A720_113c,
@@ -431,9 +464,11 @@ import {
 import {
   ACT3Q0_InitHratliIntroQuestTable_6FD06660_113c,
   ACT3Q0_OnWandererSeenSpawnFleshBeasts_6FD057D0_113c,
+  ACT3Q1_OnGoldenBirdItemDropped_6FD06B20_113c,
   ACT3Q1_OnNpcActivatedSendGoldenBirdAlert_6FD06BD0_113c,
   ACT3Q2_InitPlayerGidbinnQuestState_6FD06000_113c,
   ACT3Q2_OnNpcActivatedSendGidbinnAlert_6FD06CF0_113c,
+  ACT3Q4_OnLamEsensTomeDropped_6FD06FE0_113c,
   ACT3Q7_SendMephistoQuestState4Timer_6FD068B0_113c,
   ACT3_InitKurastNpcIntroQuestTable_6FD06700_113c,
 } from './k2-w6b6-113c.ts'
@@ -452,6 +487,7 @@ import {
 } from './k2-w7b4-113c.ts'
 import {
   ACT1Q1_NpcIntroAndRewardAkaraDenOfEvil_6FC85260_113c,
+  ACT1Q4_OnScrollPickedUpOrDropped_6FC854A0_113c,
   ACT1Q5_NpcIntroAndRewardCharsiImbue_6FC84430_113c,
   ACT1Q6_NpcIntroAndRewardWarrivAndTownsfolk_6FC83F90_113c,
   ACT5Q1_NpcIntroAndRewardLarzuk_6FC7B4F0_113c,
@@ -950,6 +986,109 @@ export function dispatchK4QuestCallback113c(
       return true
     case 0x6fd06cf0:
       ACT3Q2_OnNpcActivatedSendGidbinnAlert_6FD06CF0_113c(sm, pQuest, pArg)
+      return true
+
+    // cbIdx 0x09: PlayerLeftWithQuestItem (+0xC4, all 7 D2Game.dll handlers)
+    case 0x6fc836c0:
+      ACT1Q5_DecrementCounterAndCheckState3_6FC836C0_113c(sm, pQuest)
+      return true
+    case 0x6fc854a0:
+      ACT1Q4_OnScrollPickedUpOrDropped_6FC854A0_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fcd87f0:
+      ACT4Q2_Callback04_ItemPickedUp_6FCD87F0_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fce23c0:
+      ACT2Q2_Callback_UnitDropOrDestroyHoradricItem_6FCE23C0_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fd02d00:
+      ACT3Q2_OnGidbinnItemRemoved_6FD02D00_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fd06b20:
+      ACT3Q1_OnGoldenBirdItemDropped_6FD06B20_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fd06fe0:
+      ACT3Q4_OnLamEsensTomeDropped_6FD06FE0_113c(sm, pQuest, pArg)
+      return true
+
+    // cbIdx 0x0A: PlayerLeftGame (+0xC8, all 26 D2Game.dll handlers across Acts 1-5)
+    case 0x6fc76fc0:
+      ACT5Q5_Callback11_RemovePlayerGuid_6FC76FC0_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fc775d0:
+      ACT5Q6_Callback11_RemovePlayerGuid_6FC775D0_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fc77a20:
+      ACT5Q4_Callback11_RemovePlayerGuid_6FC77A20_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fc78040:
+      ACT5Q3_Callback11_RemovePlayerGuidAndCheckIce_6FC78040_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fc782a0:
+      ACT5Q2_Callback11_RemovePlayerGuid_6FC782A0_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fc787a0:
+      ACT5Q4_Callback11_RemovePlayerFromQuestGuidList_6FC787A0_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fc80a30:
+      ACT1Q6_Callback11_RemovePlayerGuid_6FC80A30_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fc811b0:
+      ACT1Q3_Callback11_RemovePlayerGuid_6FC811B0_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fc81880:
+      ACT1Q4_Callback11_RemovePlayerGuid_6FC81880_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fc81be0:
+      ACT1Q5_Callback11_RemovePlayerGuid_6FC81BE0_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fc81f30:
+      QUESTS_Callback11_RemovePlayerFromQuestGuidList_6FC81F30_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fc82170:
+      QUESTS_Callback11_RemovePlayerFromQuestAndExGuidLists_6FC82170_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fcd8e60:
+      ACT4Q2_Callback10_RemovePlayerGuid_6FCD8E60_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fcd94d0:
+      ACT4Q1_Callback10_RemovePlayerGuid_6FCD94D0_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fce2af0:
+      ACT2Q6_Callback10_RemovePlayerGuid_6FCE2AF0_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fce2f00:
+      ACT2Q5_Callback10_RemovePlayerGuid_6FCE2F00_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fce3620:
+      ACT2Q4_Callback10_RemovePlayerGuid_6FCE3620_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fce3970:
+      ACT2Q3_Callback10_RemovePlayerAndDataExGuid_6FCE3970_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fce3eb0:
+      ACT2Q2_Callback10_RemovePlayerGuid_6FCE3EB0_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fce44d0:
+      ACT2Q1_Callback10_RemovePlayerGuid_6FCE44D0_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fce4550:
+      ACT2Q0_Callback10_RemovePlayerGuidFromDataEx_6FCE4550_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fd02ef0:
+      ACT3Q7_Callback11_Noop113c(sm, pQuest, pArg)
+      return true
+    case 0x6fd03390:
+      ACT3Q5_Callback14_RemovePlayerGuid_6FD03390_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fd03960:
+      ACT3Q6_Callback14_RemovePlayerGuid_6FD03960_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fd03b30:
+      ACT3Q2_Callback14_RemovePlayerGuid_6FD03B30_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fd05220:
+      ACT3Q4_Callback14_RemovePlayerGuid_6FD05220_113c(sm, pQuest, pArg)
       return true
 
     // cbIdx 0x0B: ScrollMessage (+0xCC)
@@ -3067,22 +3206,34 @@ export function dispatchK4QuestTimer113c(
   return rc
 }
 
-export function installK4QuestReplay113c(): void {
-  if (k4Installed) return
-  k4Installed = true
-  registerK4MonsterAltThinkHandlers113c()
-  registerPreSliceFrameSetupHook113c(onK4PreSliceFrameSetup113c)
-  registerPostActRoomsUpdateHook113c(onK4PostActRoomsUpdate113c)
-  registerPostSliceFrameCleanupHook113c(onK4PostSliceFrameCleanup113c)
-  registerDefaultSpellIconHandler113c(dispatchSpellIconHandler113c)
-  registerK4QuestCallbackDispatcher113c(dispatchK4QuestCallback113c)
-  registerK4QuestNpcAlertDispatcher113c(dispatchK4QuestNpcAlert113c)
-  registerK4QuestStatusFilterDispatcher113c(dispatchK4QuestStatusFilter113c)
-  registerK4QuestTimerDispatcher113c(dispatchK4QuestTimer113c)
-  registerK4ReplayKernelBridge113c({
-    hydrateQuestAndNpcState: hydrateK4QuestAndNpcState113c,
-    tryRunTownNpcThink: tryRunTownNpcThinkK4_113c,
-    tryApplyQuestAndNpcC2SPacket: tryApplyQuestAndNpcC2SPacketK4_113c,
-    executeQueuedPlayerEntityInteract: executeQueuedPlayerEntityInteractK4_113c,
-  })
+export function installK4QuestReplay113c(): {
+  readonly refreshInventoryQuestItemsOnLeave: (
+    m: Memory113c,
+    pPlayer: number,
+    pGame: number,
+  ) => void
+} {
+  if (!k4Installed) {
+    k4Installed = true
+    registerK4MonsterAltThinkHandlers113c()
+    registerPreSliceFrameSetupHook113c(onK4PreSliceFrameSetup113c)
+    registerPostActRoomsUpdateHook113c(onK4PostActRoomsUpdate113c)
+    registerPostSliceFrameCleanupHook113c(onK4PostSliceFrameCleanup113c)
+    registerDefaultSpellIconHandler113c(dispatchSpellIconHandler113c)
+    registerK4QuestCallbackDispatcher113c(dispatchK4QuestCallback113c)
+    registerK4QuestNpcAlertDispatcher113c(dispatchK4QuestNpcAlert113c)
+    registerK4QuestStatusFilterDispatcher113c(dispatchK4QuestStatusFilter113c)
+    registerK4QuestTimerDispatcher113c(dispatchK4QuestTimer113c)
+    registerK4ReplayKernelBridge113c({
+      hydrateQuestAndNpcState: hydrateK4QuestAndNpcState113c,
+      tryRunTownNpcThink: tryRunTownNpcThinkK4_113c,
+      tryApplyQuestAndNpcC2SPacket: tryApplyQuestAndNpcC2SPacketK4_113c,
+      executeQueuedPlayerEntityInteract: executeQueuedPlayerEntityInteractK4_113c,
+    })
+  }
+  return {
+    refreshInventoryQuestItemsOnLeave: (m, pPlayer, pGame) => {
+      QUESTS_RefreshInventoryQuestItems_6FC54760_113c(m, pPlayer, pGame)
+    },
+  }
 }

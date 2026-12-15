@@ -3519,27 +3519,45 @@ export function SKILLS_ApplyProgressiveChargeState_6FC48E70_113c(
 }
 
 /**
- * [33/45] Looks up a game entry by `wGameKey` (`uint16`) in the global game hash table
+ * [33/45] Looks up a game entry by full 32-bit `wGameKey` (`DWORD`) in the global game hash table
  * at `m.u32(0x6FD31C24)` via `STORM_TSHashTableLookup_6FC22130_113c`, asserts non-null
- * lock at `pGame + 0x18` (`0x112E`), and increments the lock count.
+ * lock at `pGame + 0x18` (`0x112E`), and enters the game critical section (`Fog.#10050`, line `0x1141`).
  *
  * @va D2Game:0x6FC4AAE0
  */
 export function GAME_LookupAndLockGameByKey_6FC4AAE0_113c(
   m: D2KernMemory113c,
   wGameKey: number,
+  hooks?: {
+    readonly onEnterCriticalSection?: (m: D2KernMemory113c, pCs: number, line: number) => void
+    readonly onLeaveCriticalSection?: (m: D2KernMemory113c, pCs: number) => void
+  },
 ): number {
   hitD2GameVa113c(0x6FC4AAE0)
   const pTable = m.u32(0x6fd31c24) >>> 0
   if (pTable === 0) return 0
-  const pGame = STORM_TSHashTableLookup_6FC22130_113c(m, pTable, wGameKey & 0xffff) >>> 0
+  const pTableCs = (pTable + 0x50) >>> 0
+  if (hooks !== undefined && hooks.onEnterCriticalSection !== undefined) {
+    hooks.onEnterCriticalSection(m, pTableCs, 0)
+  }
+  const pGame = STORM_TSHashTableLookup_6FC22130_113c(m, pTable, wGameKey >>> 0) >>> 0
   if (pGame !== 0) {
     const pLock = m.u32((pGame + 0x18) >>> 0) >>> 0
     if (pLock === 0) {
       throw new D2CommonAssertError('Game.cpp', 0x112e)
     }
     m.setU32(pLock, ((m.u32(pLock) | 0) + 1) >>> 0)
+    if (hooks !== undefined && hooks.onEnterCriticalSection !== undefined) {
+      hooks.onEnterCriticalSection(m, pLock, 0x1141)
+    }
+    const pTableAfter = m.u32(0x6fd31c24) >>> 0
+    if (hooks !== undefined && hooks.onLeaveCriticalSection !== undefined && pTableAfter !== 0) {
+      hooks.onLeaveCriticalSection(m, (pTableAfter + 0x50) >>> 0)
+    }
     return pGame
+  }
+  if (hooks !== undefined && hooks.onLeaveCriticalSection !== undefined) {
+    hooks.onLeaveCriticalSection(m, pTableCs)
   }
   return 0
 }

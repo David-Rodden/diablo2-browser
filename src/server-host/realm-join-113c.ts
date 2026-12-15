@@ -48,11 +48,77 @@ export interface D2gsRealmLeaveGameInfo113c {
   readonly playerInfo: RealmFileTime113c
 }
 
+/** Arguments of the realm host's `SaveDatabaseCharacter` callback (slot `+0x0C`, site `0x6FC742EE`). */
+export interface D2gsRealmSaveCharInfo113c {
+  /** Per-client game data dword (`pClient + 0x68` / `pTimestamp`). */
+  readonly gameData: number
+  readonly charName: string
+  readonly accountName: string
+  /** Wire save payload including the leading 2-byte little-endian total-length prefix (`size + 2`). */
+  readonly prefixedBytes: Uint8Array
+  /** Stripped `.d2s` image (`prefixedBytes.slice(2)`). */
+  readonly d2sBytes: Uint8Array
+  /** Opaque host value stored at `pClient + 0x60` (`dwPlayerData`). */
+  readonly playerData: number
+}
+
+/** Arguments of the realm host's `SaveUnchanged` callback (slot `+0x38`, site `0x6FC74258`). */
+export interface D2gsRealmSaveUnchangedInfo113c {
+  /** Per-client game data dword (`pClient + 0x68` / `pTimestamp`). */
+  readonly gameData: number
+  readonly charName: string
+  readonly accountName: string
+}
+
+/** Arguments of the realm host's `CloseGame` callback (slot `+0x00`, site `0x6FC4CEB2`). */
+export interface D2gsRealmCloseGameInfo113c {
+  readonly gameId: number
+  /** `'D2XP'` (`0x44325850`) for expansion games, `'D2DV'` (`0x44324456`) for classic games. */
+  readonly gameTag: 0x44325850 | 0x44324456
+  /** Total players entered (`pGame + 0x90`). */
+  readonly totalEnter: number
+  /** Game lifetime in whole seconds (`trunc(dwGameFrame / 25)`). */
+  readonly lifeSeconds: number
+}
+
+/** Arguments of the realm host's `UnlockDatabaseCharacter` callback (slot `+0x20`, site `0x6FC4BBC8`). */
+export interface D2gsRealmUnlockCharInfo113c {
+  /** Game data dword from `pGame + 0x20` (`setGameData()` return value). */
+  readonly gameData: number
+  readonly charName: string
+  readonly accountName: string
+}
+
+/** Arguments of the realm host's `UpdateCharacterLadder` callback (slot `+0x28`, sites `0x6FC4C8F8` / `0x6FC4CA07`). */
+export interface D2gsRealmLadderUpdateInfo113c {
+  readonly charName: string
+  readonly charClass: number
+  readonly level: number
+  readonly experience: number
+  /** Character status word (`pClient + 0x0A`). */
+  readonly status: number
+  /** `pClient + 0x190`: player-info `FILETIME` supplied with the save. */
+  readonly playerInfo: RealmFileTime113c
+}
+
+/** Arguments of the realm host's `UpdateGameInformation` level-up callback (slot `+0x2C`, site `0x6FD0B260+`). */
+export interface D2gsRealmLevelUpInfo113c {
+  readonly gameId: number
+  readonly charName: string
+  readonly charClass: number
+  readonly level: number
+}
+
 /**
  * Realm host callbacks. The names follow the callback table of `D2Game.dll` (`[0x6FD31C3C]`).
- * All of them are invoked synchronously from `feedC2SPacket` / `stepFrame`.
+ * All of them are invoked synchronously from `feedC2SPacket` / `stepFrame` / host bridge methods.
  */
 export interface D2gsRealmHost113c {
+  /**
+   * Slot `+0x34`. Called during realm game creation (`#10044`); the returned dword is stored at
+   * `pGame + 0x20` (`dwGameData`). Defaults to `0`.
+   */
+  setGameData?(): number
   /**
    * Slot `+0x18`. Called for `C2S 0x68` after the packet's own checks passed. Returning `null`
    * leaves the logon unanswered (the engine returns without sending anything).
@@ -64,6 +130,28 @@ export interface D2gsRealmHost113c {
    */
   getDatabaseCharacter(clientId: number, charName: string, accountName: string): void
   /**
+   * Slot `+0x0C`. Called when a character's serialized `.d2s` changed compared to the cached copy
+   * on `pClient + 0x17C` / `+0x18C`.
+   */
+  saveDatabaseCharacter?(info: D2gsRealmSaveCharInfo113c): void
+  /**
+   * Slot `+0x38`. Called instead of `saveDatabaseCharacter` when the regenerated `.d2s` matches
+   * the cached copy byte-for-byte (ignoring volatile header fields `+0x0C/+0x30/+0x34/+0xAB`).
+   */
+  saveUnchanged?(info: D2gsRealmSaveUnchangedInfo113c): void
+  /**
+   * Slot `+0x20`. Called when client allocation fails after `findPlayerToken` succeeded (`0x6FC4BBC8`).
+   */
+  unlockDatabaseCharacter?(info: D2gsRealmUnlockCharInfo113c): void
+  /**
+   * Slot `+0x28`. Called during save-all passes in ladder games (`pGame + 0x74 != 0`).
+   */
+  updateCharacterLadder?(info: D2gsRealmLadderUpdateInfo113c): void
+  /**
+   * Slot `+0x2C`. Called when a player levels up (`PLAYER_LevelUp_6FD0B090`).
+   */
+  updateGameInformation?(info: D2gsRealmLevelUpInfo113c): void
+  /**
    * Slot `+0x54`: ladder season start. A character flagged ladder (`0x40`) counts as a ladder
    * character only when its player-info `FILETIME` is strictly later than this value
    * (`0x6FD0BB23..0x6FD0BB55`). Defaults to `{ lo: 0, hi: 0 }`.
@@ -73,6 +161,8 @@ export interface D2gsRealmHost113c {
   enterGame?(info: D2gsRealmEnterGameInfo113c): void
   /** Slot `+0x04`. */
   leaveGame?(info: D2gsRealmLeaveGameInfo113c): void
+  /** Slot `+0x00`. Called when the game closes (`0x6FC4CEB2`). */
+  closeGame?(info: D2gsRealmCloseGameInfo113c): void
 }
 
 /** Character delivered by the realm host (`D2Game.#10035`, `0x6FC4D3B0`). */
@@ -176,4 +266,85 @@ export function validateCharacterStatusForGame_6FD0BAF0_113c(
     if (!ok) return 0x0d
   }
   return 0
+}
+
+/**
+ * `D2Game:0x6FC4A110` (jump table `0x6FC4A15C`, class table `0x6FC4A16C..0x6FC4A1E6`):
+ * validates a closed-realm character name before `FindPlayerToken`.
+ *
+ * Exact binary rules (default `maxLen = 16`, i.e. 1..15 ASCII characters plus NUL terminator):
+ * - length `1..(maxLen - 1)` ASCII bytes (must hit NUL strictly before index `maxLen`);
+ * - allowed letters: `A-Z` (`0x41..0x5A`), `a-z` (`0x61..0x7A`);
+ * - allowed separators: `'` (`0x27`), `-` (`0x2D`), `_` (`0x5F`) — at most ONE in the entire name,
+ *   never as the first character and never as the last character;
+ * - digits (`0-9`), spaces, high bytes (`>= 0x80`), NUL bytes, and all other punctuation are rejected.
+ */
+export function validateRealmCharName_6FC4A110_113c(name: string, maxLen = 16): boolean {
+  if (!Number.isInteger(maxLen) || maxLen <= 1) return false
+  const len = name.length
+  if (len === 0 || len >= maxLen) return false
+  let sepSeen = false
+  for (let i = 0; i < len; i++) {
+    const ch = name.charCodeAt(i)
+    if ((ch >= 0x41 && ch <= 0x5a) || (ch >= 0x61 && ch <= 0x7a)) {
+      continue
+    }
+    if (ch === 0x27 || ch === 0x2d || ch === 0x5f) {
+      if (sepSeen || i === 0 || i === len - 1) return false
+      sepSeen = true
+      continue
+    }
+    return false
+  }
+  return true
+}
+
+/** Empty-game linger limit in milliseconds (`D2Game.#10024` `0x6FC4DFB6`: `0x493E0` = 5 min). */
+export const REALM_EMPTY_GAME_LINGER_MS = 300_000
+/** Exclusive lower frame bound for instant empty-game close (`D2Game.#10024` `0x6FC4DFC3`: `0x5DC` = 60 s). */
+export const REALM_EMPTY_GAME_INSTANT_CLOSE_MIN_FRAME = 1500
+/** Exclusive upper frame bound for instant empty-game close (`D2Game.#10024` `0x6FC4DFCA`: `0x1D4C` = 5 min). */
+export const REALM_EMPTY_GAME_INSTANT_CLOSE_MAX_FRAME = 7500
+
+/**
+ * `D2Game.#10024` (`0x6FC4DF92..0x6FC4DFE1`) empty-game lifetime rule:
+ * - While `nClients !== 0`, resets `emptySinceMs` to `0` and keeps the game open.
+ * - While `nClients === 0`, stamps `emptySinceMs = nowMs` if currently `0`, then closes when
+ *   `(nowMs - emptySinceMs) > 300_000` (unsigned) OR `1500 < dwGameFrame < 7500` (signed).
+ */
+export function shouldCloseEmptyRealmGame_10024_113c(
+  nClients: number,
+  dwGameFrame: number,
+  emptySinceMs: number,
+  nowMs: number,
+): { readonly close: boolean; readonly nextEmptySinceMs: number } {
+  if ((nClients | 0) !== 0) {
+    return { close: false, nextEmptySinceMs: 0 }
+  }
+  const nextEmptySinceMs = emptySinceMs === 0 ? nowMs : emptySinceMs
+  let elapsedMs: number
+  if (nowMs >= nextEmptySinceMs) {
+    elapsedMs = nowMs - nextEmptySinceMs
+  } else if (
+    nowMs >= 0 &&
+    nowMs <= 0xffffffff &&
+    nextEmptySinceMs >= 0 &&
+    nextEmptySinceMs <= 0xffffffff
+  ) {
+    // 32-bit `GetTickCount()` wraparound (`sub eax, edx; cmp eax, 0x493e0; ja`).
+    elapsedMs = ((nowMs >>> 0) - (nextEmptySinceMs >>> 0)) >>> 0
+  } else {
+    elapsedMs = 0
+  }
+  if (elapsedMs > REALM_EMPTY_GAME_LINGER_MS) {
+    return { close: true, nextEmptySinceMs }
+  }
+  const frame = dwGameFrame | 0
+  if (
+    frame > REALM_EMPTY_GAME_INSTANT_CLOSE_MIN_FRAME &&
+    frame < REALM_EMPTY_GAME_INSTANT_CLOSE_MAX_FRAME
+  ) {
+    return { close: true, nextEmptySinceMs }
+  }
+  return { close: false, nextEmptySinceMs }
 }

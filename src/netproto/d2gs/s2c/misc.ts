@@ -27,6 +27,42 @@ export function decode0x2CPlaySound(pkt: Uint8Array): ServerEvent {
   }
 }
 
+/**
+ * 0x93 PlayerSkillBonus (8B, D2Client.dll 0x6fb5d3d0 -> 0x6fb50c40; D2Game.dll 0x6fcab540).
+ * Wire: `[0x93, u32LE playerId@1, u8 delta@5, u8 elemType@6, u8 skillPageMode@7]`.
+ * Sign fix at `0x6fb5d3da`: `cmp esi, 0x80; jle; sub esi, 0x100` (so `0x80` = `+128`, `0x81..0xFF` = `-127..-1`).
+ */
+export function decode0x93PlayerSkillBonus(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x93 PlayerSkillBonus', 8)
+  const r = new ByteReader(pkt)
+  r.u8() // 0x93
+  const playerId = r.u32LE()
+  const b5 = r.u8()
+  const skillGroup = r.u8()
+  const mode = r.u8()
+  return {
+    type: 'ProtocolSync',
+    opcode: 0x93,
+    byteLength: pkt.byteLength,
+    playerSkillUpdate: { playerId, value: b5 > 0x80 ? b5 - 0x100 : b5, skillGroup, mode },
+  }
+}
+
+/**
+ * 0x97 WeaponSwitch (1B, D2Client.dll 0x6fb5bf50; D2Game.dll 0x6fc3fb60).
+ * Header-only packet that toggles the local weapon-set tab (`[0x6fbcbc94] ^= 1`) when
+ * `Fog.#10227` (client expansion) and `[0x6fbc9854]` (game-flags expansion) are both non-zero.
+ */
+export function decode0x97WeaponSwitch(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x97 WeaponSwitch', 1)
+  if (pkt[0] !== 0x97) {
+    throw new RangeError(
+      `0x97 WeaponSwitch: expected opcode 0x97, got 0x${(pkt[0] ?? 0).toString(16).padStart(2, '0')}`,
+    )
+  }
+  return { type: 'WeaponSwitch' }
+}
+
 /** 0x8F Pong (33B, D2Client.dll 0x6fb5bf40) */
 export function decode0x8FPong(pkt: Uint8Array, rttMs = 0): ServerEvent {
   const r = new ByteReader(pkt)
@@ -56,6 +92,7 @@ export function decode0xAEWarden(pkt: Uint8Array): ServerEvent {
  * (#11045 `UpdateCycleIndex`) changes cycle or drifts by more than 16 degrees.
  */
 export function decode0x53EnvironmentSync(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x53 EnvironmentSync', 10)
   const r = new ByteReader(pkt)
   r.u8() // 0x53
   const cycleIndex = r.u32LE()
@@ -221,7 +258,7 @@ export function decode0xA5StateSkillEffect(pkt: Uint8Array): ServerEvent {
 /**
  * Fallback decoder for remaining rare 1.13c S->C opcodes in D2Net.dll size table
  * (e.g. 0x12..0x14, 0x16, 0x40, 0x45, 0x54, 0x57, 0x58, 0x5F, 0x61, 0x62,
- * 0x6E..0x72, 0x7E, 0x8A, 0x93, 0x97, 0x98, 0xA6, 0xAF) so that every
+ * 0x6E..0x72, 0x7E, 0x93, 0x97, 0x98, 0xA6, 0xAF) so that every
  * valid 1.13c S->C packet produces a typed domain event (never Opaque or phantom StatSet).
  * Opcodes whose D2Net S->C size is 0 (e.g. 0x17 and 0x80, which only D2Client's own table lists) are never
  * framed by D2NET_10033, so they are rejected instead of decoded with a guessed layout (#1663).
@@ -259,40 +296,10 @@ export function decodeRare113cS2cPacket(pkt: Uint8Array): ServerEvent {
         entries,
       }
     }
-    case 0x57: {
-      // MonsterEnchant (14B, D2Client.dll 0x6fb5d560): u32 id @1; `cmp byte [ecx+5], 1` (monster only);
-      // nameSeed u16 @6 -> pMonsterData+0x14; bossMods[0..2] = bytes @8, @9, @10 -> pMonsterData+0x1C..0x1E;
-      // u16 @12 non-zero sets the champion flag (0x04), the unique flag (0x08) is always set; then 0x6fad0f20.
-      // (The 1.13c D2Game sender 0x6fcaab50 has no callers.)
-      const r = new ByteReader(pkt.subarray(1, 14))
-      const monsterId = r.u32LE()
-      const unitType = r.u8()
-      const nameSeed = r.u16LE()
-      const bossMods = [r.u8(), r.u8(), r.u8()]
-      r.u8() // @11 unused
-      const championFlag = r.u16LE()
-      return {
-        type: 'ProtocolSync',
-        opcode: op,
-        byteLength: pkt.byteLength,
-        monsterEnchant: { monsterId, unitType, nameSeed, bossMods, champion: championFlag !== 0 },
-      }
-    }
-    case 0x93: {
-      // 0x93 (8B, D2Client.dll 0x6fb5d3d0): player id @1 (player table, type checked), i8 @5 (`cmp esi, 0x80`
-      // sign fix), u8 @6, u8 @7 -> 0x6fb50c40 (walks the player's skill list; Skills.cpp).
-      const r = new ByteReader(pkt.subarray(1, 8))
-      const playerId = r.u32LE()
-      const b5 = r.u8()
-      const skillGroup = r.u8()
-      const mode = r.u8()
-      return {
-        type: 'ProtocolSync',
-        opcode: op,
-        byteLength: pkt.byteLength,
-        playerSkillUpdate: { playerId, value: b5 > 0x80 ? b5 - 0x100 : b5, skillGroup, mode },
-      }
-    }
+    case 0x57:
+      return decode0x57MonsterEnchant(pkt)
+    case 0x93:
+      return decode0x93PlayerSkillBonus(pkt)
     case 0x40: {
       // 0x40 (13B, D2Client.dll 0x6fb5d340 -> 0x6fb321b0): item id @1 (item table, type 4 asserted),
       // ITEMS_SetItemFlag(item, dword @5, dword @9).
@@ -311,8 +318,8 @@ export function decodeRare113cS2cPacket(pkt: Uint8Array): ServerEvent {
       const id = r.u32LE()
       return { type: 'ProtocolSync', opcode: op, byteLength: pkt.byteLength, unit: { rawUnitType, id } }
     }
-    // 0xA6 (variable, D2Client.dll 0x6fb5bf20): when pkt[1] == 0, D2Common #10005(u16 @4, pkt + 6) rebuilds a
-    // D2Common item table (ItemTbls.cpp); the port has no client-side D2Common table to update.
+    case 0xa6:
+      return decode0xA6UpdateRunewordTable(pkt)
     case 0x5f: {
       // 0x5F PortalFlags (5B, D2Client.dll 0x6fb5c050 -> D2Common.#10073 pPlayerData+0x2C).
       // Dedicated decoder `decode0x5FPortalFlags` enforces exact 5B; `decodeRare113cS2cPacket` mirrors 0x40/0x62 subarray reads.
@@ -329,11 +336,7 @@ export function decodeRare113cS2cPacket(pkt: Uint8Array): ServerEvent {
       }
     }
     case 0x97:
-      // WeaponSwitch (1B, D2Client.dll 0x6fb5bf50). Header only (D2MOO D2Game `SCmd.cpp:2361-2369`);
-      // the server sends it right after toggling the client's switch flag (`ItemMode.cpp:3223-3224`).
-      // It carries no skill: the new set's skills arrive as separate 0x23 packets, and the moved
-      // items as 0x9D action 0x17 with their new body locs (`InvMode.cpp:178-181`) (#765).
-      return { type: 'WeaponSwitch' }
+      return decode0x97WeaponSwitch(pkt)
     case 0xaf:
       return decode0xAFCompressionInfo(pkt)
     case 0x58: // OpenUiBox (7B, D2Client.dll 0x6fb5f980)
@@ -346,18 +349,8 @@ export function decodeRare113cS2cPacket(pkt: Uint8Array): ServerEvent {
         opcode: op,
         byteLength: pkt.byteLength,
       }
-    case 0x61: // CanGoToAct (2B, D2Client.dll 0x6fb5f940)
-      return decode0x61CanGoToAct(pkt)
-    case 0x8a: { // NPCWantsInteract (6B, D2Client.dll 0x6fb5db30)
-      const npcId = pkt.byteLength >= 6 ? new ByteReader(pkt.subarray(2, 6)).u32LE() : 0
-      return {
-        type: 'Npc',
-        kind: 'wantsInteract',
-        unitType: pkt[1] ?? 1,
-        npcId,
-        unitId: npcId,
-      }
-    }
+    case 0x61: // PlayCutscene (2B, D2Client.dll 0x6fb5f940 -> 0x6fb399a0)
+      return decode0x61PlayCutscene(pkt)
     case 0x98: {
       // 0x98 (7B, D2Client.dll 0x6fb5d4f0 -> 0x6fafc3c0): u32 monster id @1, u16 value @5 (0xFFFF -> -1),
       // stored at pMonsterData+0x40; no mode change. D2Game.dll 0x6fcaa6c0 sends it only for MonStats 528
@@ -448,10 +441,163 @@ export function decode0xAFCompressionInfo(pkt: Uint8Array): ServerEvent {
   }
 }
 
-/** 0x61 CanGoToAct (2B, D2Client.dll 0x6fb5f940): u8 0x61 | u8 act */
-export function decode0x61CanGoToAct(pkt: Uint8Array): ServerEvent {
+/**
+ * 0x57 MonsterEnchant (14B, D2Client.dll 0x6fb5d560 -> 0x6fad0f20):
+ * - `[1..4]`  u32LE monsterId
+ * - `[5]`     u8 unitType (`cmp byte [ecx+5], 1` — monster only)
+ * - `[6..7]`  u16LE nameSeed -> `pMonsterData+0x14`
+ * - `[8..10]` u8[3] mods -> `pMonsterData+0x1C..0x1E` (`mov [eax],dl; mov [eax+1],dh; mov [eax+2],[esp+0xc]`)
+ * - `[11]`    u8 unused (preserved when non-zero for lossless roundtrip)
+ * - `[12..13]` u16LE championFlag (`!= 0` sets `fTypeFlag |= 0x04`; `0x08` is always set; then calls `0x6fad0f20`)
+ */
+export function decode0x57MonsterEnchant(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x57 MonsterEnchant', 14)
+  const r = new ByteReader(pkt)
+  r.u8() // 0x57
+  const monsterId = r.u32LE()
+  const unitType = r.u8()
+  const nameSeed = r.u16LE()
+  const bossMods = [r.u8(), r.u8(), r.u8()]
+  const unusedByte11 = r.u8()
+  const championFlag = r.u16LE()
+  return {
+    type: 'ProtocolSync',
+    opcode: 0x57,
+    byteLength: 14,
+    monsterEnchant: {
+      monsterId,
+      unitType,
+      nameSeed,
+      bossMods,
+      champion: championFlag !== 0,
+      ...(unusedByte11 !== 0 ? { unusedByte11 } : {}),
+      ...(championFlag !== 0 && championFlag !== 1 ? { rawChampion: championFlag } : {}),
+    },
+  }
+}
+
+/**
+ * 0x61 PlayCutscene (2B, D2Client.dll 0x6fb5f940 -> 0x6fb399a0):
+ * `u8 0x61 | u8 cutsceneId` (index `0..7` into cinematic table `0x6fb91314`; never grants act-travel permission).
+ */
+export function decode0x61PlayCutscene(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x61 PlayCutscene', 2)
+  const cutsceneId = pkt[1]!
   return {
     type: 'CanGoToAct',
-    act: pkt[1] ?? 0,
+    act: cutsceneId,
+    cutsceneId,
+  }
+}
+
+/** Backward-compatible alias for `decode0x61PlayCutscene`. */
+export const decode0x61CanGoToAct = decode0x61PlayCutscene
+
+/** Byte size of one compiled v1.13c `Runes.txt` runtime record (`D2Common.#10005` `0x6fdc108a`: `0x48` dwords). */
+export const RUNES_BIN_RECORD_SIZE_113C = 0x120
+
+export interface RunewordTableProperty113c {
+  readonly code: number
+  readonly param: number
+  readonly min: number
+  readonly max: number
+}
+
+/**
+ * Parsed v1.13c `0x120`-byte compiled `Runes.txt` record layout verified against `D2Common.dll`
+ * (`0x6fdc1c29..0x6fdc24f0`, stored via `D2Common.#10005` `0x6fdc0ff0`):
+ * - `0x00..0x3F`: `name` (`char[64]`, NUL-terminated)
+ * - `0x40..0x7F`: `runeName` (`char[64]`, NUL-terminated)
+ * - `0x80`: `complete` (`u8`)
+ * - `0x81`: `server` (`u8`)
+ * - `0x82..0x83`: `stringId` (`u16LE`)
+ * - `0x86..0x91`: `iTypes` (`u16LE[6]`)
+ * - `0x92..0x97`: `eTypes` (`u16LE[3]`)
+ * - `0x98..0xAF`: `runes` (`i32LE[6]`)
+ * - `0xB0..0x11F`: `properties` (`7 × { i32 code, i32 param, i32 min, i32 max }`)
+ */
+export interface RunewordTableRecord113c {
+  readonly raw: Uint8Array
+  readonly name: string
+  readonly runeName: string
+  readonly complete: number
+  readonly server: number
+  readonly stringId: number
+  readonly iTypes: readonly number[]
+  readonly eTypes: readonly number[]
+  readonly runes: readonly number[]
+  readonly properties: readonly RunewordTableProperty113c[]
+}
+
+function readAsciiFixedCString(buf: Uint8Array, offset: number, maxLen: number): string {
+  let end = offset
+  const limit = Math.min(buf.byteLength, offset + maxLen)
+  while (end < limit && buf[end] !== 0) end++
+  let out = ''
+  for (let i = offset; i < end; i++) out += String.fromCharCode(buf[i]!)
+  return out
+}
+
+/** Parses a `0x120`-byte v1.13c `Runes.txt` binary record (takes a defensive copy). */
+export function parseRunesBinRecord113c(src: Uint8Array): RunewordTableRecord113c {
+  const raw = new Uint8Array(RUNES_BIN_RECORD_SIZE_113C)
+  raw.set(src.subarray(0, RUNES_BIN_RECORD_SIZE_113C))
+  const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength)
+  const iTypes: number[] = []
+  for (let i = 0; i < 6; i++) iTypes.push(dv.getUint16(0x86 + i * 2, true))
+  const eTypes: number[] = []
+  for (let i = 0; i < 3; i++) eTypes.push(dv.getUint16(0x92 + i * 2, true))
+  const runes: number[] = []
+  for (let i = 0; i < 6; i++) runes.push(dv.getInt32(0x98 + i * 4, true))
+  const properties: RunewordTableProperty113c[] = []
+  for (let i = 0; i < 7; i++) {
+    const off = 0xb0 + i * 16
+    properties.push({
+      code: dv.getInt32(off, true),
+      param: dv.getInt32(off + 4, true),
+      min: dv.getInt32(off + 8, true),
+      max: dv.getInt32(off + 12, true),
+    })
+  }
+  return {
+    raw,
+    name: readAsciiFixedCString(raw, 0x00, 0x40),
+    runeName: readAsciiFixedCString(raw, 0x40, 0x40),
+    complete: raw[0x80]!,
+    server: raw[0x81]!,
+    stringId: dv.getUint16(0x82, true),
+    iTypes,
+    eTypes,
+    runes,
+    properties,
+  }
+}
+
+/**
+ * 0xA6 UpdateRunewordTable (variable `u16LE @2`, `D2Net.dll 0x6fbf685a`, `D2Client.dll 0x6fb5bf20` ->
+ * `D2Common.#10005 0x6fdc0ff0`).
+ * Wire: `[0xA6, u8 subType@1, u16LE packetLen@2, u16LE recordIndex@4, u8[0x120] recordBytes@6...]`.
+ * Short payloads (`< 6B` or `< 6 + 0x120`) decode safely without throwing on live ingest; L3 applies
+ * records strictly when `subType === 0 && recordBytes.byteLength >= 0x120`.
+ */
+export function decode0xA6UpdateRunewordTable(pkt: Uint8Array): ServerEvent {
+  const subType = pkt.byteLength >= 2 ? pkt[1]! : 0
+  const packetLen = pkt.byteLength >= 4 ? (pkt[2]! | (pkt[3]! << 8)) : pkt.byteLength
+  const hasHeader = pkt.byteLength >= 6
+  const recordIndex = hasHeader ? (pkt[4]! | (pkt[5]! << 8)) : 0
+  // D2Net 0x6fbf685a frames to `u16@2` on the wire; preserve full `pkt.slice(6)` so unframed buffers
+  // with `packetLen < pkt.byteLength` also roundtrip without clipping trailing bytes (0x6fb5bf20 reads pkt+6).
+  const recordBytes = hasHeader ? pkt.slice(6) : new Uint8Array(0)
+  return {
+    type: 'ProtocolSync',
+    opcode: 0xa6,
+    byteLength: pkt.byteLength,
+    runewordUpdate: {
+      subType,
+      packetLen,
+      recordIndex,
+      recordBytes,
+      ...(hasHeader ? {} : { shortRaw: pkt.slice() }),
+    },
   }
 }

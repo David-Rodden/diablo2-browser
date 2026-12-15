@@ -810,13 +810,24 @@ describe('Top-Left HUD Portraits & 1.13c RosterPets Parity (Hireables.cpp)', () 
     expect((hud as any).merc.maxHp).toBe(200)
     expect((hud as any).merc.hp).toBe(50)
 
-    // Subsequent 0x3E Npc heal (lifePct=128) invalidates stale stat 6=50 and restores full 200/200 HP
+    // S2C 0xAB skips hirelings with dwFlags bit 0x200 (set by 0x81 -> 0x6FAFEF6D, guarded at 0x6FB5D0DB).
     world.apply({
       type: 'Npc',
       kind: 'heal',
       unitId: 95,
       result: 128,
     })
+    model.syncFromWorld()
+    expect((hud as any).merc.hp).toBe(50)
+
+    // Subsequent 0x6D NPCStop lifePct=128 invalidates stale stat 6=50 and restores full 200/200 HP.
+    world.apply({
+      type: 'UnitMove',
+      unit: { unitType: 'monster', id: 95 },
+      to: { x: 5000, y: 5000 },
+      lifePct: 128,
+      npc: { opcode: 0x6d, cmd: 0x01, unitId: 95, s: [5000, 5000, 128], b: [], d: [] },
+    } as any)
     model.syncFromWorld()
     expect((hud as any).merc.hp).toBe(200)
   })

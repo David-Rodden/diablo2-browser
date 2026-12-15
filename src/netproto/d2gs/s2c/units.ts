@@ -9,6 +9,7 @@ import { BitReader } from '../../core/bit-reader.ts'
 import { BitWriter } from '../../core/bit-writer.ts'
 import { ByteReader } from '../../core/byte-reader.ts'
 import { ByteWriter } from '../../core/byte-writer.ts'
+import { resolveTextCodec, type TextEncoding } from '../../core/text-codec.ts'
 import { wireUnitTypeId, type ItemDataTables, type ItemStat } from '../../domain/ids.ts'
 import type { ServerEvent } from '../../domain/server-event.ts'
 import { lookupMonsterAnimCompBitWidths } from './monstats2-comp-bits.ts'
@@ -96,6 +97,7 @@ export function decode0x0CNpcGetHit(pkt: Uint8Array): ServerEvent {
  * The flag is the door path argument of DoorSetMode 0x6fad5040 for doors.
  */
 export function decode0x0ESetObjectState(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x0E SetObjectState', 12)
   const r = new ByteReader(pkt)
   r.u8() // 0x0E
   const unitTypeRaw = r.u8()
@@ -107,6 +109,7 @@ export function decode0x0ESetObjectState(pkt: Uint8Array): ServerEvent {
   const mode = r.u32LE()
   return {
     type: 'UnitMode',
+    source: 0x0e,
     unitType,
     id,
     mode,
@@ -126,9 +129,7 @@ export function decode0x0ESetObjectState(pkt: Uint8Array): ServerEvent {
  * which makes the client's lookup fail).
  */
 export function decode0x11UnitOverlay(pkt: Uint8Array): ServerEvent {
-  if (pkt.byteLength !== 8) {
-    throw new Error(`0x11 UnitOverlay: expected 8 bytes, got ${String(pkt.byteLength)}`)
-  }
+  requirePacketLength(pkt, '0x11 UnitOverlay', 8)
   const r = new ByteReader(pkt)
   r.u8() // 0x11
   const rawUnitType = r.u8()
@@ -163,8 +164,9 @@ export function encode0x11UnitOverlay(params: {
   return w.toUint8Array()
 }
 
-/** 0x51 AssignObject (14B, D2Client.dll 0x6fb5df40) */
+/** 0x51 AssignObject (14B, D2Client.dll 0x6fb5df40 -> 0x6fb575c0 -> 0x6fb57400) */
 export function decode0x51AssignObject(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x51 AssignObject', 14)
   const r = new ByteReader(pkt)
   r.u8() // 0x51
   const unitTypeRaw = r.u8()
@@ -175,9 +177,10 @@ export function decode0x51AssignObject(pkt: Uint8Array): ServerEvent {
   const x = r.u16LE()
   const y = r.u16LE()
   const mode = r.u8()
-  const flags = r.u8()
+  const interactType = r.u8()
   return {
     type: 'UnitAssign',
+    source: 0x51,
     classId,
     unit: {
       unitType,
@@ -186,7 +189,8 @@ export function decode0x51AssignObject(pkt: Uint8Array): ServerEvent {
       x,
       y,
       mode,
-      flags,
+      flags: interactType,
+      interactType,
     },
   }
 }
@@ -235,34 +239,50 @@ export function resolveMonsterCmdMode(rawCmd: number): number {
 }
 
 /**
- * In 1.13c (`D2Game.dll 0x6fd13620` & `D2Client.dll 0x6fafdc70`):
- * - `pkt[10]` (`0x69`/`0x6B`) / `pkt[11]` (`0x6A`) carries `lifePct & 0x7f` ONLY when `rawCmd === 0x06` (`MONMODE_GETHIT`, `0x6fd13829` / `0x6fafe16c`).
- * - When `rawCmd === 0x08` (`MONMODE_DEATH`) or `0x09` (`MONMODE_DEAD`), `D2Client.dll` (`0x6fafe298`) sets HP to `0`.
- * - For all other commands (e.g. `0x0C` `MONMODE_SEQUENCE` when Charsi hammers the anvil), the byte is `0` on the wire and must NOT overwrite `unit.lifePct` with `0`.
+ * Resolve monster life byte from `s[2]` (`pkt[10]` on `0x69`/`0x6B`, `pkt[11]` on `0x6A`/`0x6C`)
+ * per `D2Client.dll 0x6fafdc70`:
+ * - `0x08` (`MONMODE_DEATH`, `0x6fafe298`) / `0x09` (`MONMODE_DEAD`, `0x6fafe79c`): `0`.
+ * - `0x06` (`MONMODE_GETHIT`, `0x6fafe0b1..0x6fafe0bf`): `v = paramByte & 0x7f`; if `0` skip (`undefined`),
+ *   if `v > 1` increment (`v + 1`, so `0x7f -> 128`).
+ * - `0x07` (`MONMODE_NEUTRAL`, `0x6fafe8f2..0x6fafe902`): unmasked `paramByte` when non-zero (capped at `128`).
+ * - All other commands (`0x00..0x05`, `0x0A..0x1D`): `s[2]` is NOT a life byte (e.g. knockback step / skill param)
+ *   and MUST return `undefined` so merc/pet `lifePct` is never corrupted.
  */
-function resolveMonsterCmdLifePct(rawCmd: number, paramByte: number): number | undefined {
+export function resolveMonsterCmdLifePct(rawCmd: number, paramByte: number): number | undefined {
   if (rawCmd === 0x08 || rawCmd === 0x09) {
     return 0
   }
   if (rawCmd === 0x06) {
-    if (paramByte === 0) return undefined
-    const masked = paramByte & 0x7f
-    return masked > 0 ? masked : undefined
+    let masked = paramByte & 0x7f
+    if (masked === 0) return undefined
+    if (masked > 1) masked = (masked + 1) | 0
+    return masked
   }
-  return paramByte > 0 && paramByte <= 0x80 ? paramByte : undefined
+  if (rawCmd === 0x07) {
+    const raw = paramByte & 0xff
+    return raw > 0 ? Math.min(128, raw) : undefined
+  }
+  return undefined
 }
 
-/** 0x59 AssignPlayer (26B, D2Client.dll 0x6fb5df20 -> 0x6fac9275) */
-export function decode0x59AssignPlayer(pkt: Uint8Array): ServerEvent {
+/**
+ * 0x59 AssignPlayer (26B, D2Client.dll 0x6fb5df20 -> 0x6fb57630 -> 0x6fac91e0):
+ * - Decodes fixed 16-byte character name with active `encoding` (`ctx.encoding`).
+ * - Sets initial anim mode to `5` (`PLRMODE_TOWN_NEUTRAL`, `0x6fac9275: push 0x5; call D2Common.#11090`).
+ */
+export function decode0x59AssignPlayer(pkt: Uint8Array, encoding?: TextEncoding): ServerEvent {
+  requirePacketLength(pkt, '0x59 AssignPlayer', 26)
+  const codec = resolveTextCodec(encoding)
   const r = new ByteReader(pkt)
   r.u8() // 0x59
   const id = r.u32LE()
   const classId = r.u8()
-  const name = r.fixedCString(16)
+  const name = r.fixedCString(16, codec)
   const x = r.u16LE()
   const y = r.u16LE()
   return {
     type: 'UnitAssign',
+    source: 0x59,
     classId,
     unit: {
       unitType: 0,
@@ -271,7 +291,7 @@ export function decode0x59AssignPlayer(pkt: Uint8Array): ServerEvent {
       name,
       x,
       y,
-      mode: 1,
+      mode: 5,
     },
   }
 }
@@ -514,6 +534,11 @@ export function decode0xACAssignNpc(pkt: Uint8Array, tables?: ItemDataTables): S
                 nameSeed = bitReader.readBits(16) & 0xff
               } else {
                 flagsComplete = false
+                if ((flags & 0x08) !== 0 && nameSeed === undefined) {
+                  // D2Client.dll 0x6fb5e4eb (`xor esi, esi`) + 0x6fb5e5ca (short-read returns 0):
+                  // never leave unique flag 0x08 paired with an undefined nameSeed on truncated 0xAC.
+                  nameSeed = 0
+                }
               }
               // Owner bit exists only inside the flags block (0x6fb5e5da / 0x6fb5e5ea).
               if (flagsComplete && bitReader.remainingBits >= 1) {

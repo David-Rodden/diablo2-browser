@@ -16,12 +16,14 @@ import {
   type ClientCommand,
   type ItemData,
   type ItemStat,
+  type RunewordTableRecord113c,
   type ServerEvent,
   type UnitRef,
   type UnitType,
   type UnitTypeName,
 } from '../../netproto/index.ts'
 import { type CharsiImbueOptions } from '../../common/items/item-bridge.ts'
+import { isItemInactive113c } from '../../common/items/item-types.ts'
 import { computeSetBonusStats, resolveSetItemIdByCodeOrName } from '../ui-model/set-bonuses.ts'
 import { shouldFreezeMonsterSequenceAtEnd113c } from '../../common/units/monai-113c.ts'
 import {
@@ -240,6 +242,9 @@ export class ClientWorld {
   objectSeed = 0
   difficulty: 0 | 1 | 2 = 0
   hardcore = false
+  /** Client-install expansion capability (`Fog.#10227`, checked alongside `expansion` by `S2C 0x97` @ `0x6fb5bf74`). */
+  clientExpansion = true
+  /** Game-flags expansion mode (`D2Client.dll [0x6fbc9854]`, written by `S2C 0x01 GameFlags` @ `0x6fb5faa0`). */
   expansion = true
   ladder = false
   /** Raw 32-bit `S2C 0x01 GameFlags` arena flags (`D2Client.dll [0x6fb9264c]`, bit `0x800` = hardcore). */
@@ -427,6 +432,13 @@ export class ClientWorld {
   private _pendingQuest5DEffects: Quest5DSideEffects | null = null
   private _merc: MercenaryState | null = null
   private readonly _mercHireList: MercHireEntry[] = []
+  /** Sparse runtime `Runes.txt` records installed via S2C `0xA6` (`D2Client 0x6fb5bf20 -> D2Common.#10005 0x6fdc0ff0`). */
+  private readonly _dynamicRunewordRecords = new Map<number, RunewordTableRecord113c>()
+  /** Logical runtime `Runes.txt` table count (`gnRunes` `[0x6fdefbd4]`, expands to `maxIndex + 1`). */
+  private _dynamicRunewordCount = 0
+  private readonly _queuedUnitPacketDrainListeners = new Set<
+    (unit: ClientUnit, ev: QueuedUnitPacket113c) => void
+  >()
   private readonly _pendingMercStats = new Map<number, Map<number, number>>()
   /**
    * 1.13c `D2Client.dll` dead-hireling record, written only by S2C 0x9B (`0x6fafa350`):
@@ -516,6 +528,32 @@ export class ClientWorld {
   >()
   private readonly _pendingWantsInteractUnitIds = new Set<number>()
   private _lastNpcTransaction: NpcTransactionRecord | null = null
+  /**
+   * Pending NPC shop sell removal state (`D2Client.dll [0x6fbc978e]` awaitingRemoval, `[0x6fbc9781]` result,
+   * `[0x6fbc9786]` itemId), armed by `S2C 0x2A` (`0x6fafb688`) and completed by `S2C 0x42` (`0x6fb32fb6 -> 0x6faf7ab0`).
+   */
+  private _npcShopPendingTx: {
+    readonly awaitingRemoval: boolean
+    readonly result: number
+    readonly itemId: number
+  } = { awaitingRemoval: false, result: 0, itemId: 0 }
+  /** Shop cooldown deadline in ms (`D2Client.dll [0x6fbc974f]`, written by `0x6faf7ab0`). */
+  private _npcShopCooldownUntilMs = 0
+  /** Timestamp of last normal outgoing NPC shop request (`D2Client.dll [0x6fbd2309]`, written at `0x6faf7039`). */
+  private _npcShopLastSendMs = 0
+  /** Timestamp of last aborted/desynced NPC shop transaction (`D2Client.dll [0x6fbd2301]`, `0x6faf71cc`/`0x6faf8558`). */
+  private _npcShopLastAbortMs = 0
+  /** Aborted/desynced NPC shop transaction counter (`D2Client.dll [0x6fbd2305]`, `0x6faf71d2`/`0x6faf855e`, clamped to 10 in `0x6faf7ad8`). */
+  private _npcShopAbortCount = 0
+  /** Monotonic count of `D2Client.dll 0x6faf7ab0` NPC shop timer/cooldown refreshes. */
+  private _npcShopRefreshSeq = 0
+  /** True during offline capture replay after observing C2S `0x38` trade/gamble without mutating `npcInteraction.npcId`. */
+  private _s2cReplayShopOpen = false
+
+  /** Marks whether an offline capture stream observed C2S `0x38` (trade/gamble shop open, `[0x6fbc9721]`). */
+  setReplayShopOpen(open: boolean): void {
+    this._s2cReplayShopOpen = open
+  }
 
   getNpcMessages(npcId: number): readonly { readonly menu: number; readonly stringId: number }[] | undefined {
     return this._npcInfoByUnitId.get(npcId)?.messages ?? (this._npcInteraction.npcId === npcId ? this._npcInteraction.messages : undefined)
@@ -1444,6 +1482,40 @@ export class ClientWorld {
     return this._lastNpcTransaction
   }
 
+  /** Pending NPC shop sell removal tracker (`D2Client.dll [0x6fbc978e]/[0x6fbc9781]/[0x6fbc9786]`). */
+  get npcShopPendingTx(): { readonly awaitingRemoval: boolean; readonly result: number; readonly itemId: number } {
+    return this._npcShopPendingTx
+  }
+
+  /** NPC shop refresh cooldown deadline in ms (`D2Client.dll [0x6fbc974f]`, `0x6faf7ab0`). */
+  get npcShopCooldownUntilMs(): number {
+    return this._npcShopCooldownUntilMs
+  }
+
+  /** Timestamp of last normal outgoing NPC shop request (`D2Client.dll [0x6fbd2309]`, `0x6faf7039`). */
+  get npcShopLastSendMs(): number {
+    return this._npcShopLastSendMs
+  }
+
+  /** Aborted/desynced NPC shop transaction counter (`D2Client.dll [0x6fbd2305]`, `0x6faf71d2`/`0x6faf855e`). */
+  get npcShopAbortCount(): number {
+    return this._npcShopAbortCount
+  }
+
+  /**
+   * Records an aborted or desynced NPC shop transaction (`D2Client.dll 0x6faf71b6..0x6faf71d6` missing item,
+   * or `0x6faf8542..0x6faf8562` unexpected cursor item), stamping `[0x6fbd2301]` and incrementing `[0x6fbd2305]`.
+   */
+  noteNpcShopTxAbort(nowMs?: number): void {
+    this._npcShopLastAbortMs = this.resolveEventNowMs(nowMs)
+    this._npcShopAbortCount++
+  }
+
+  /** Monotonic count of `D2Client.dll 0x6faf7ab0` shop cooldown refreshes triggered on sold-item removal. */
+  get npcShopRefreshSeq(): number {
+    return this._npcShopRefreshSeq
+  }
+
   get isDead(): boolean {
     return this._isSelfDead || this._self.isDead
   }
@@ -1454,6 +1526,21 @@ export class ClientWorld {
 
   get mercHireList(): readonly MercHireEntry[] {
     return this._mercHireList
+  }
+
+  /** Sparse dynamic `Runes.txt` records populated by S2C `0xA6` (`subType === 0`). */
+  get dynamicRunewordRecords(): ReadonlyMap<number, RunewordTableRecord113c> {
+    return this._dynamicRunewordRecords
+  }
+
+  /** Logical dynamic `Runes.txt` table size (`gnRunes` = `maxIndex + 1`, `D2Common.#10005`). */
+  get dynamicRunewordCount(): number {
+    return this._dynamicRunewordCount
+  }
+
+  /** Returns the `0x120`-byte parsed record written by S2C `0xA6` at `index`, or `undefined`. */
+  getDynamicRunewordRecord(index: number): RunewordTableRecord113c | undefined {
+    return this._dynamicRunewordRecords.get(index)
   }
 
   private resolveEventNowMs(nowMs?: number): number {
@@ -1683,26 +1770,40 @@ export class ClientWorld {
     const stats = unit?.stats
     let armorSpeedPenaltyPercent = 0
     for (const item of this.resolvePlayerActiveEquipment(selfUnitId, true) ?? []) {
-      if (!item.broken && !item.inSocket) {
+      if (!isItemInactive113c(item) && !item.inSocket) {
         armorSpeedPenaltyPercent += resolveArmorSpeed113c(item.code)
       }
     }
-    const stat67 = unit?.velocityPercent ?? stats?.get(STAT_VELOCITYPERCENT) ?? 0
+    const baseStat67 = stats?.getBase(STAT_VELOCITYPERCENT) ?? 0
+    const totalStat67 = stats?.get(STAT_VELOCITYPERCENT) ?? 0
+    const stat67Delta =
+      unit?.velocityPercent !== undefined
+        ? unit.velocityPercent
+        : baseStat67 === 100
+          ? totalStat67 - 100
+          : totalStat67
     const slowRaw = stats?.get(150) ?? 0
     return {
       fasterRunWalkPercent: stats?.get(STAT_FASTERMOVEVELOCITY) ?? 0,
-      skillVelocityPercent: Math.max(0, Math.trunc(stat67)),
+      skillVelocityPercent: Math.max(0, Math.trunc(stat67Delta)),
       armorSpeedPenaltyPercent,
-      slowPercent: Math.max(0, -Math.trunc(slowRaw)),
+      slowPercent: Math.max(0, -Math.trunc(slowRaw)) + Math.max(0, -Math.trunc(stat67Delta)),
       staminaExhausted: this._self.stamina <= 0,
     }
   }
 
   private resolvePlayerActiveEquipment(unitId: number, isSelf: boolean): Iterable<ItemData> | undefined {
+    const owner = unitId !== 0 ? this.getUnit('player', unitId) : undefined
+    const deactivated = owner?.deactivatedItemIds
+    const isActiveItem = (item: ItemData): boolean => {
+      if (isItemInactive113c(item)) return false
+      if (deactivated && deactivated.has(item.id)) return false
+      return true
+    }
     if (isSelf) {
       return Array.from(this._containers.equipment.values()).filter(item => {
         const slot = item.bodyLoc ?? item.equippedSlot ?? (item as { equipSlot?: number }).equipSlot ?? 0
-        return slot !== 11 && slot !== 12
+        return slot !== 11 && slot !== 12 && isActiveItem(item)
       })
     }
     if (unitId === 0) return undefined
@@ -1710,7 +1811,7 @@ export class ClientWorld {
     if (!remote) return undefined
     const items: ItemData[] = []
     for (const [slot, item] of remote.entries()) {
-      if (slot !== 11 && slot !== 12) {
+      if (slot !== 11 && slot !== 12 && isActiveItem(item)) {
         items.push(item)
       }
     }
@@ -2317,14 +2418,31 @@ export class ClientWorld {
     targetY: number,
     skillLevel = 1,
     isSecondHand = false,
+    triggerParam?: number,
   ): void {
-    // 1.13c client Do 0x6FB52DD8..0x6FB52DF4: an item cast with Skills.txt ItemCltEffect > 1 runs
-    // SkillCltDoFunc[ItemCltEffect] instead of cltdofunc.
-    const itemCltEffect =
-      (caster.castState as { itemOrigin?: boolean } | undefined)?.itemOrigin === true
-        ? (getSkillClientRow113c(skillId)?.itemCltEffect ?? 0)
-        : 0
-    if (itemCltEffect > 1) {
+    // 1.13c client Do 0x6FB52C90: `param` (`[esp+0x34]`) from item casts or S2C 0x99/0x9A selects:
+    // - 0x6FB52D02..0x6FB52DB8: when `cltmissile > 0` and `param != 0` and target coords are non-zero,
+    //   spawns at `(targetX, targetY)` heading outward to `(2*targetX - caster.x, 2*targetY - caster.y)`.
+    // - 0x6FB52DD8..0x6FB52DF4: when `param != 0` and `ItemCltEffect > 1`, runs `SkillCltDoFunc[ItemCltEffect]`
+    //   instead of `cltdofunc`. When `0x99`/`0x9A` supplies an explicit wire `triggerParam` (including `0`),
+    //   never consult `caster.castState?.itemOrigin` (which belongs to an unrelated ongoing cast).
+    const row = getSkillClientRow113c(skillId)
+    const hasExplicitNonZeroParam = triggerParam !== undefined && triggerParam !== 0
+    const isItemEffectParam =
+      triggerParam !== undefined
+        ? triggerParam !== 0
+        : (caster.castState as { itemOrigin?: boolean } | undefined)?.itemOrigin === true
+    const itemCltEffect = isItemEffectParam ? (row?.itemCltEffect ?? 0) : 0
+    if (hasExplicitNonZeroParam && row && row.cltMissile !== '' && row.cltDoFunc === 0 && targetX !== 0 && targetY !== 0) {
+      const dx = targetX - caster.x
+      const dy = targetY - caster.y
+      this.spawnMissileByKey(row.cltMissile, targetX, targetY, targetX + dx, targetY + dy, {
+        ownerType: caster.unitType,
+        ownerId: caster.id,
+        sourceSkillId: skillId,
+        skillLevel,
+      })
+    } else if (itemCltEffect > 1) {
       runItemCltEffect113c(this as unknown as ClientWorldInternal, caster, skillId, itemCltEffect, skillLevel, () =>
         spawnMissilesForSkillImpl.call(
           this as unknown as ClientWorldInternal,
@@ -2435,13 +2553,46 @@ export class ClientWorld {
     }
   }
 
+  /**
+   * Registers a callback fired immediately after each deferred packet drains from a unit's
+   * `unit.queuedPackets` (`unit+0xd8`) FIFO queue during the 25 Hz tick (`0x6fadb290 -> 0x6fb5bc20`).
+   */
+  onQueuedUnitPacketDrained(cb: (unit: ClientUnit, ev: QueuedUnitPacket113c) => void): () => void {
+    this._queuedUnitPacketDrainListeners.add(cb)
+    return () => {
+      this._queuedUnitPacketDrainListeners.delete(cb)
+    }
+  }
+
   get self(): SelfPlayerState {
     return this._self
   }
 
   readonly skillHotkeys = new Map<number, { hand: 'left' | 'right'; skill: number; itemId?: number }>()
 
+  /**
+   * Direct server skill hotkey write for S2C 0x7B (`D2Client.dll 0x6fb5c6d0`):
+   * writes `[slot]` straight into the 16-slot hotkey table (`0x6fbc9d30/dd0/e20`, bounds `0..15` per
+   * `D2Client.dll 0x6faedba0..0x6faedcac` and `D2Game.dll 0x6fc6be83`) WITHOUT cross-slot
+   * deduplication so multi-slot bindings from a character save survive join sync.
+   * Interactive UI rebinding (`0x6faed280`) continues to use `assignSkillHotkey()`.
+   */
+  applyServerSkillHotkey0x6FB5C6D0(
+    slot: number,
+    hand: 'left' | 'right',
+    skill: number,
+    itemId?: number,
+  ): void {
+    if (!Number.isInteger(slot) || slot < 0 || slot >= 16) return
+    if (skill === 0xffff || skill === 0x7fff || skill < 0) {
+      this.skillHotkeys.delete(slot)
+      return
+    }
+    this.skillHotkeys.set(slot, itemId !== undefined ? { hand, skill, itemId } : { hand, skill })
+  }
+
   assignSkillHotkey(slot: number, hand: 'left' | 'right', skill: number, itemId?: number): void {
+    if (!Number.isInteger(slot) || slot < 0 || slot >= 16) return
     if (skill === 0xffff || skill === 0x7fff || skill < 0) {
       this.skillHotkeys.delete(slot)
       return
@@ -3480,6 +3631,7 @@ export class ClientWorld {
     this.objectSeed = 0
     this.difficulty = 0
     this.hardcore = false
+    this.clientExpansion = true
     this.expansion = true
     this.ladder = false
     this.arenaFlags = 0
@@ -3495,6 +3647,8 @@ export class ClientWorld {
     this._deadMercNameId = DEAD_MERC_NAME_ID_NONE
     this._deadMercReviveCost = 0
     this._mercHireList.length = 0
+    this._dynamicRunewordRecords.clear()
+    this._dynamicRunewordCount = 0
     this._pendingMercStats.clear()
     this._pets.clear()
     this._units.clear()
@@ -3601,6 +3755,13 @@ export class ClientWorld {
     this._npcInfoByUnitId.clear()
     this._pendingWantsInteractUnitIds.clear()
     this._lastNpcTransaction = null
+    this._npcShopPendingTx = { awaitingRemoval: false, result: 0, itemId: 0 }
+    this._npcShopCooldownUntilMs = 0
+    this._npcShopLastSendMs = 0
+    this._npcShopLastAbortMs = 0
+    this._npcShopAbortCount = 0
+    this._npcShopRefreshSeq = 0
+    this._s2cReplayShopOpen = false
     this._chatLog.length = 0
     this._activeChatStream.length = 0
     this._nextChatEntryId = 1

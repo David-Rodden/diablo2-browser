@@ -32,6 +32,7 @@ import {
   CANONICAL_113C_OBJECTS,
   getObjectHitBox113c,
   type CanonicalObjectMeta,
+  type CanonicalShrineMeta,
 } from '../../common/world/objects-meta.ts'
 import { resolveLvlWarpBounds } from '../../common/world/level-warps-meta.ts'
 import {
@@ -100,8 +101,30 @@ export interface ClientUnitOverlayChainStep {
   readonly onExpire?: readonly ClientUnitOverlayChainStep[] | undefined
 }
 
+/** Observable record of the most recent S2C `0x99`/`0x9A` triggered skill (`D2Client.dll 0x6fb79030`). */
+export interface TriggeredSkillRecord113c {
+  readonly skillId: number
+  /** Wire skill level (`0..255`, preserving `0` verbatim). */
+  readonly level: number
+  /** Wire trailing `u16LE param` (`0x99 @14`, `0x9A @15`), passed into `ClientDo` (`0x6fb52c90`). */
+  readonly param: number
+  readonly targetUnit?: UnitRef | undefined
+  readonly targetX: number
+  readonly targetY: number
+  /** Whether `ItemCltCheckStart` (`Skills.txt +0x08 & 0x04`, bit 34: #74/#83) triggered `ClientStart` (`0x6fb51cf0`). */
+  readonly startRan: boolean
+  /** Return value of `ClientStart` when `startRan` is true (always `true` when skipped). */
+  readonly startSucceeded: boolean
+  /** `Skills.txt ItemCastSound` (`+0x122`) emitted on caster (`0` if none/skipped). */
+  readonly itemCastSound: number
+  /** `Skills.txt ItemCastOverlay` (`+0x124`) attached to caster (`''` if none/skipped). */
+  readonly itemCastOverlay: string
+}
+
 export interface UnitCastState {
   readonly skillId: number
+  /** Verbatim wire skill level (`0..255`, `0` preserved per `0x6fb5f198`/`0x6fb5f208`). */
+  readonly skillLevel?: number | undefined
   targetX: number
   targetY: number
   readonly mode: number
@@ -229,6 +252,10 @@ export class ClientUnit {
   warpId?: number | undefined
   objectState?: number | undefined
   interactType?: number | undefined
+  /** Bound 1.13c shrine code (`pObjectData+0x04`, `D2Client.dll 0x6fb57602..0x6fb57622`). */
+  shrineType?: number | undefined
+  /** Bound 1.13c `Shrines.txt` record (`D2Common.#10403` / `#10128` at `0x6fb57616..0x6fb5761d`). */
+  shrineRecord?: CanonicalShrineMeta | undefined
   isChampion?: boolean | undefined
   isUnique?: boolean | undefined
   isSuperUnique?: boolean | undefined
@@ -236,6 +263,18 @@ export class ClientUnit {
   superUniqueId?: number | undefined
   bossMods?: readonly number[] | undefined
   monUMods?: readonly (number | string)[] | undefined
+  /** Raw 9-byte `pMonsterData+0x1C..+0x24` MonUMod slot array walked by `D2Client.dll 0x6fad0f20`. */
+  monUModSlots?: number[] | undefined
+  /** `pMonsterData+0x18` cleared by MonUMod 11 callback (`D2Client.dll 0x6facfc80`). */
+  monsterData18?: number | undefined
+  /** `pMonsterData+0x3C` read by `S2C 0x8A` for `act5pow` (534, `D2Client.dll 0x6faf79ac`: `!== -1` -> sound `0x11FB`, else `0x11FF`). */
+  monsterData3C?: number | undefined
+  /** Client-side monster skills granted by MonUMod callbacks (e.g. uMod 26 `0x6facfc40` -> skill `0xB8` MonTeleport lvl 1 mode 4). */
+  monsterSkills?: Map<number, { level: number; mode: number }> | undefined
+  /** Boss light attached by MonUMod 3 callback (`D2Client.dll 0x6fad0510`, radius 7, RGB). */
+  monsterLight?: { readonly radius: number; readonly r: number; readonly g: number; readonly b: number } | undefined
+  /** Monotonic counter incremented each time `D2Client.dll 0x6fad0f20` executes modifier callbacks on this monster. */
+  modifierEffectsSeq = 0
   aip1?: number | undefined
   corpseSuppressed?: boolean | undefined
   /** D2Client unit+0xc8 flag 0x40000: the unit is not drawn (e.g. Nihlathak after special quest event 17). */
@@ -439,6 +478,8 @@ export class ClientUnit {
   readonly states = new UnitStateSet()
   /** Per-unit native skill base levels (`pUnit->pInfo->pFirstSkill`, `D2Client.dll 0x6fb5c910` -> `D2Common.#10302`). */
   readonly skills = new Map<number, number>()
+  /** Per-unit native skill level bonus (`[pSkill+0x2c]`, adjusted by `S2C 0x93` `0x6fb50c40` -> `D2Common.#10886`, clamped >= 0). */
+  readonly skillBonuses = new Map<number, number>()
   /** Class default skills seeded on player creation (`D2Client.dll 0x6fac91e0` -> `D2Common.#10506`). */
   readonly defaultSkills = new Map<number, number>()
   /** Per-unit native skill quantities (`[pSkill+0x30]`, `D2Client.dll 0x6fb5c800` -> `D2Common.#10252`, disjoint from item stat 204 charges). */
@@ -448,8 +489,20 @@ export class ClientUnit {
   leftSkillItemId?: number | undefined
   rightSkill?: number | undefined
   rightSkillItemId?: number | undefined
-  /** Monotonic per-unit count of `D2Client.dll 0x6fb32fe0` equipment refreshes (stats 0/2/12 via `0x6fb5eb10`). */
+  /** Monotonic per-unit count of `D2Client.dll 0x6fb32fe0` equipment refreshes (stats 0/2/12, `0x47`/`0x48`, `0x7D`, `0x92`). */
   equipmentRecalcSeq = 0
+  /** Monotonic per-unit count of `D2Client.dll 0x6fb19a90`/`0x6fb1a220` visual component unload/reload refreshes (`0x7D`, `0x6fb32fe0`). */
+  componentRefreshSeq = 0
+  /** Item IDs whose owner statlist/set bonus was deactivated via `D2Common.#11127`/`#10600` (`S2C 0x7D` flag `0x100` adds, `0x200` removes). */
+  readonly deactivatedItemIds = new Set<number>()
+  /** Monotonic per-unit count of `D2Common.#10600` owner item-statlist sync calls (`S2C 0x7D`). */
+  itemStatSyncSeq = 0
+  /** Monotonic per-unit count of `D2Common.#10819` animation/velocity refreshes (`S2C 0x7C` for unit types `0..3`, skipped for `4..5`). */
+  animRefreshSeq = 0
+  /** Monotonic per-unit count of `D2Common.#10418` passive-skill refreshes (`S2C 0x93` `0x6fb50d95`). */
+  passiveSkillRefreshSeq = 0
+  /** Most recent S2C `0x99`/`0x9A` triggered skill executed via `D2Client.dll 0x6fb79030`. */
+  lastTriggeredSkill?: TriggeredSkillRecord113c | undefined
 
   get objectMeta(): CanonicalObjectMeta | undefined {
     return this.unitType === 'object' ? CANONICAL_113C_OBJECTS[this.classId] : undefined
@@ -492,10 +545,11 @@ export class ClientUnit {
     this.warpId = snapshot.warpId ?? (this.unitType === 'tile' ? this.classId : undefined)
     this.objectState = snapshot.objectState
     this.interactType = snapshot.interactType
-    this.isChampion = snapshot.isChampion ?? ((this.flags & 0x04) !== 0 ? true : undefined)
-    this.isUnique = snapshot.isUnique ?? ((this.flags & 0x08) !== 0 ? true : undefined)
-    this.isSuperUnique = snapshot.isSuperUnique ?? ((this.flags & 0x02) !== 0 ? true : undefined)
-    this.isMinion = snapshot.isMinion ?? ((this.flags & 0x10) !== 0 ? true : undefined)
+    const isMonster = this.unitType === 'monster'
+    this.isChampion = snapshot.isChampion ?? (isMonster && (this.flags & 0x04) !== 0 ? true : undefined)
+    this.isUnique = snapshot.isUnique ?? (isMonster && (this.flags & 0x08) !== 0 ? true : undefined)
+    this.isSuperUnique = snapshot.isSuperUnique ?? (isMonster && (this.flags & 0x02) !== 0 ? true : undefined)
+    this.isMinion = snapshot.isMinion ?? (isMonster && (this.flags & 0x10) !== 0 ? true : undefined)
     this.superUniqueId = snapshot.superUniqueId
     this.bossMods = snapshot.bossMods
     if (snapshot.monUMods !== undefined) {
@@ -663,24 +717,26 @@ export class ClientUnit {
     }
     if (snapshot.flags !== undefined) {
       this.flags = snapshot.flags
-      this.isChampion = (snapshot.flags & 0x04) !== 0
-      this.isUnique = (snapshot.flags & 0x08) !== 0
-      this.isSuperUnique = (snapshot.flags & 0x02) !== 0
-      this.isMinion = (snapshot.flags & 0x10) !== 0
-      if (!this.isSuperUnique && snapshot.superUniqueId === undefined) {
-        this.superUniqueId = undefined
-      }
-      if (
-        !this.isChampion &&
-        !this.isUnique &&
-        !this.isSuperUnique &&
-        snapshot.bossMods === undefined &&
-        snapshot.monUMods === undefined
-      ) {
-        this.bossMods = undefined
-        this.monUMods = undefined
-        if (snapshot.nameSeed === undefined) {
-          this.nameSeed = undefined
+      if (this.unitType === 'monster') {
+        this.isChampion = (snapshot.flags & 0x04) !== 0
+        this.isUnique = (snapshot.flags & 0x08) !== 0
+        this.isSuperUnique = (snapshot.flags & 0x02) !== 0
+        this.isMinion = (snapshot.flags & 0x10) !== 0
+        if (!this.isSuperUnique && snapshot.superUniqueId === undefined) {
+          this.superUniqueId = undefined
+        }
+        if (
+          !this.isChampion &&
+          !this.isUnique &&
+          !this.isSuperUnique &&
+          snapshot.bossMods === undefined &&
+          snapshot.monUMods === undefined
+        ) {
+          this.bossMods = undefined
+          this.monUMods = undefined
+          if (snapshot.nameSeed === undefined) {
+            this.nameSeed = undefined
+          }
         }
       }
     }

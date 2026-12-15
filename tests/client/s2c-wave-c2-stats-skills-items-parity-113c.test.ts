@@ -697,6 +697,7 @@ describe('S2C Wave C2 L3 client parity (#2131, #2128)', () => {
     it('reloads an inventory item with id === merc bodyLoc without polluting merc container', () => {
       const w = new ClientWorld()
       assignPlayer(w, 1, { isSelf: true })
+      w.apply({ type: 'Merc', kind: 'assign', ownerId: 1, mercId: 50, classId: 271, nameId: 0 })
       w.apply({
         type: 'ItemEvent',
         action: 0x06,
@@ -725,13 +726,14 @@ describe('S2C Wave C2 L3 client parity (#2131, #2128)', () => {
       const w = new ClientWorld()
       assignPlayer(w, 1, { isSelf: true })
 
-      // Equip slot 4 (801) and slot 5 (802) + hold cursor item (803)
+      // Equip slot 4 (801, 1hs -> #10332 enum 2) and slot 5 (802, 1hs -> #10332 enum 2) + hold cursor item (803)
       w.apply({
         type: 'ItemEvent',
         action: 0x06,
         container: 'equipment',
         item: makeItem({
           id: 801,
+          code: 'ssd',
           opcode: 0x9d,
           action: 0x06,
           ownerType: 0,
@@ -748,6 +750,7 @@ describe('S2C Wave C2 L3 client parity (#2131, #2128)', () => {
         container: 'equipment',
         item: makeItem({
           id: 802,
+          code: 'hax',
           opcode: 0x9d,
           action: 0x06,
           ownerType: 0,
@@ -824,12 +827,13 @@ describe('S2C Wave C2 L3 client parity (#2131, #2128)', () => {
       const w = new ClientWorld()
       assignPlayer(w, 1, { isSelf: true })
       assignPlayer(w, 2, { isSelf: false })
+      w.apply({ type: 'Merc', kind: 'assign', ownerId: 1, mercId: 50, classId: 271, nameId: 0 })
 
       w.apply({
         type: 'ItemEvent',
         action: 0x06,
         container: 'equipment',
-        item: makeItem({ id: 810, opcode: 0x9d, action: 0x06, ownerType: 0, ownerId: 2, location: 1, bodyLoc: 4 }),
+        item: makeItem({ id: 810, code: 'ssd', opcode: 0x9d, action: 0x06, ownerType: 0, ownerId: 2, location: 1, bodyLoc: 4 }),
       })
       w.apply({
         type: 'ItemEvent',
@@ -859,7 +863,7 @@ describe('S2C Wave C2 L3 client parity (#2131, #2128)', () => {
         type: 'ItemEvent',
         action: 0x06,
         container: 'equipment',
-        item: makeItem({ id: 812, opcode: 0x9d, action: 0x06, ownerType: 0, ownerId: 1, location: 1, bodyLoc: 4 }),
+        item: makeItem({ id: 812, code: 'ssd', opcode: 0x9d, action: 0x06, ownerType: 0, ownerId: 1, location: 1, bodyLoc: 4 }),
       })
       w.apply({
         type: 'ItemEvent',
@@ -915,6 +919,7 @@ describe('S2C Wave C2 L3 client parity (#2131, #2128)', () => {
     it('supports 0x9D action 0x14/0x17 on player & merc and action 0x13 socketing', () => {
       const w = new ClientWorld()
       assignPlayer(w, 1, { isSelf: true })
+      w.apply({ type: 'Merc', kind: 'assign', ownerId: 1, mercId: 50, classId: 271, nameId: 0 })
 
       w.apply({
         type: 'ItemEvent',

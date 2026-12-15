@@ -467,11 +467,6 @@ export function getUnitCoordsInMem113c(m: Memory113c, pUnit: number): { x: numbe
 
 function getEffectiveDiff113c(m: Memory113c, pGame: number): 0 | 1 | 2 {
   if (pGame === 0) return 0
-  const isExp =
-    m.u8(pGame + 0x6a) !== 0 ||
-    m.u32(pGame + 0x74) !== 0 ||
-    m.get(pGame, D2GameStrc.bExpansion) !== 0
-  if (!isExp) return 0
   const raw = m.get(pGame, D2GameStrc.nDifficulty) & 0xff
   return raw >= 2 ? 2 : raw === 1 ? 1 : 0
 }

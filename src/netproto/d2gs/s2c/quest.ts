@@ -41,12 +41,13 @@ export function decode0x28QuestInfo(pkt: Uint8Array): ServerEvent {
 
 export const decode0x28UpdateQuestInfo = decode0x28QuestInfo
 
-/** 0x29 GameQuestLog (97B, D2Client.dll 0x6fb5c330) */
+/** 0x29 GameQuestLog (97B, D2Client.dll 0x6fb5c330 -> D2Common.#10795(gameQuests, pkt+1, 0x60, bNormalize=0)) */
 export function decode0x29GameQuestLog(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x29 GameQuestLog', 97)
   const r = new ByteReader(pkt)
   r.u8() // 0x29
   const quests = new Uint16Array(48)
-  for (let i = 0; i < 48 && r.remaining >= 2; i++) {
+  for (let i = 0; i < 48; i++) {
     quests[i] = r.u16LE()
   }
   return {

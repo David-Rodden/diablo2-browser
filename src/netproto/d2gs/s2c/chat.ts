@@ -12,8 +12,11 @@ import type { ServerEvent } from '../../domain/server-event.ts'
 import { requirePacketLength } from './packet-length.ts'
 
 /**
- * 0x26 ChatMessage (variable size, D2Client.dll 0x6fb5f9f0 -> 0x6fb2dee0):
+ * 0x26 ChatMessage (variable size, D2Client.dll 0x6fb5f9f0 -> 0x6fb2f780):
  * u8 0x26 | u8 chatType | u8 locale | u8 unitType | u32 unitId | u8 color | u8 subType | string nick\0 | string msg\0
+ *
+ * `0x6fb2f780` handles only `chatType` in `{1, 2, 4, 5, 6, 7}`; all other values return immediately at
+ * `0x6fb2fb63` without displaying anything (`kind: 'ignored'`). Unit lookup at `0x6fb2f816` accepts `unitId === 0`.
  */
 export function decode0x26ChatMessage(pkt: Uint8Array, encoding: TextEncoding = 'gbk'): ServerEvent {
   const r = new ByteReader(pkt)
@@ -30,16 +33,19 @@ export function decode0x26ChatMessage(pkt: Uint8Array, encoding: TextEncoding = 
   const from = r.cStringBounded(0x10, encoding)
   const text = r.cStringBounded(0x100, encoding)
 
-  let kind: 'say' | 'whisper' | 'overhead' | 'system' = 'say'
-  if (chatType === 0x05) kind = 'overhead'
+  let kind: 'say' | 'whisper' | 'overhead' | 'system' | 'ignored'
+  if (chatType === 0x01 || chatType === 0x07) kind = 'say'
   else if (chatType === 0x02 || chatType === 0x06) kind = 'whisper'
   else if (chatType === 0x04) kind = 'system'
+  else if (chatType === 0x05) kind = 'overhead'
+  else kind = 'ignored'
 
   return {
     type: 'Chat',
     kind,
     from: from.length > 0 ? from : undefined,
-    unit: unitId !== 0 && unitType !== undefined ? { unitType, id: unitId } : undefined,
+    unit: unitType !== undefined ? { unitType, id: unitId } : undefined,
+    ...(unitType === undefined ? { rawUnitType, rawUnitId: unitId } : {}),
     text,
     color,
     locale,

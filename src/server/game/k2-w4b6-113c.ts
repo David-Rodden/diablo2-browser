@@ -1029,7 +1029,15 @@ export function SKILLS_ForEachUnitInSearchRadius_6FCBEEB0_113c(
     UNITFINDS_FindAllMatchingUnitsInAdjacentRooms113c(m, pUnitFindData)
 
     const pfn = m.u32((pSearchSpec + 0x20) >>> 0) >>> 0
-    if (pfn === 0 || m.u32(0x6fd18d14) === 1) {
+    let bBadCodePtr = pfn < 0x6fc21000 || pfn >= 0x6fd18000
+    if (!bBadCodePtr) {
+      try {
+        bBadCodePtr = (m.u32(0x6fd18d14) >>> 0) === 1
+      } catch {
+        bBadCodePtr = false
+      }
+    }
+    if (bBadCodePtr) {
       throw new D2CommonAssertError('Client.cpp', 0x10db)
     }
     let nFound = m.u32((pUnitFindData + 0x18) >>> 0) | 0

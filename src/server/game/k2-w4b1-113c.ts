@@ -2781,9 +2781,14 @@ export function SKILLS_EndChargeOrLeapMovement_6FC48170_113c(
 }
 
 function strncasecmpAscii16InMem113c(m: D2KernMemory113c, pStrA: number, pStrB: number): number {
+  const a = pStrA >>> 0
+  const b = pStrB >>> 0
+  if (a === 0 || b === 0) {
+    return (a - b) | 0
+  }
   for (let i = 0; i < 16; i = (i + 1) | 0) {
-    let ca = m.u8((pStrA + i) >>> 0)
-    let cb = m.u8((pStrB + i) >>> 0)
+    let ca = m.u8((a + i) >>> 0)
+    let cb = m.u8((b + i) >>> 0)
     if (ca >= 0x41 && ca <= 0x5a) ca = (ca + 0x20) | 0
     if (cb >= 0x41 && cb <= 0x5a) cb = (cb + 0x20) | 0
     if (ca !== cb) return (ca - cb) | 0
@@ -2801,12 +2806,16 @@ function strncasecmpAscii16InMem113c(m: D2KernMemory113c, pStrA: number, pStrB: 
 export function GAME_IsGameNameAvailable_6FC4ABD0_113c(
   m: D2KernMemory113c,
   szGameName: number,
+  hooks?: {
+    readonly onEnterCriticalSection?: (m: D2KernMemory113c, pCs: number, line: number) => void
+    readonly onLeaveCriticalSection?: (m: D2KernMemory113c, pCs: number) => void
+  },
 ): number {
   hitD2GameVa113c(0x6FC4ABD0)
   for (let pSlot = 0x6fd30c08; pSlot < 0x6fd31c08; pSlot = (pSlot + 4) >>> 0) {
     const dwKey = m.u32(pSlot) >>> 0
     if (dwKey === 0 || dwKey === 0xffffffff) continue
-    const pGame = GAME_LookupAndLockGameByKey_6FC4AAE0_113c(m, dwKey) >>> 0
+    const pGame = GAME_LookupAndLockGameByKey_6FC4AAE0_113c(m, dwKey, hooks) >>> 0
     if (pGame === 0) continue
 
     const cmp = strncasecmpAscii16InMem113c(m, szGameName >>> 0, (pGame + 0x2a) >>> 0)
@@ -2815,10 +2824,28 @@ export function GAME_IsGameNameAvailable_6FC4ABD0_113c(
       if (pLock === 0) {
         throw new D2CommonAssertError('GAME_IsGameNameAvailable_6FC4ABD0_113c: null game lock', 0x100f)
       }
+      if (hasLoadedU32_113c(m, pLock)) {
+        const lockDepth = m.u32(pLock) >>> 0
+        if (lockDepth > 0) {
+          m.setU32(pLock, (lockDepth - 1) >>> 0)
+        }
+      }
+      if (hooks !== undefined && hooks.onLeaveCriticalSection !== undefined) {
+        hooks.onLeaveCriticalSection(m, pLock)
+      }
       return 0
     }
     if (pLock === 0) {
       throw new D2CommonAssertError('GAME_IsGameNameAvailable_6FC4ABD0_113c: null game lock', 0x100f)
+    }
+    if (hasLoadedU32_113c(m, pLock)) {
+      const lockDepth = m.u32(pLock) >>> 0
+      if (lockDepth > 0) {
+        m.setU32(pLock, (lockDepth - 1) >>> 0)
+      }
+    }
+    if (hooks !== undefined && hooks.onLeaveCriticalSection !== undefined) {
+      hooks.onLeaveCriticalSection(m, pLock)
     }
   }
   return 1

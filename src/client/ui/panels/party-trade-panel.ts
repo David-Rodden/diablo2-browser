@@ -687,7 +687,7 @@ export function isMemberInLocalPartyImpl(this: WorldPanelsHud, member: any): boo
   if (state === 1 && member.relationship === 'in_party') return true
   if (
     typeof this.localPartyId === 'number' &&
-    this.localPartyId > 0 &&
+    this.localPartyId >= 0 &&
     this.localPartyId !== 0xffff &&
     member.partyId === this.localPartyId
   ) {
@@ -696,12 +696,13 @@ export function isMemberInLocalPartyImpl(this: WorldPanelsHud, member: any): boo
   return false
 }
 /**
- * Determine whether a roster entry is in any active party (`partyId !== 0xffff && partyId > 0`).
+ * Determine whether a roster entry is in any active party (`partyId !== 0xffff`; `0` is a valid party ID,
+ * `D2Client.dll 0x6fb4e5ae`).
  */
 export function isMemberInAnyPartyImpl(this: WorldPanelsHud, member: any): boolean {
   if (this.isMemberInLocalParty(member)) return true
   const pid = Number(member?.partyId ?? 0xffff)
-  return Number.isFinite(pid) && pid > 0 && pid !== 0xffff
+  return Number.isFinite(pid) && pid >= 0 && pid !== 0xffff
 }
 /**
  * Determine whether the local player is currently in an active party (`D2Client.dll` `0x6fb255d0`).
@@ -709,7 +710,7 @@ export function isMemberInAnyPartyImpl(this: WorldPanelsHud, member: any): boole
 export function isLocalPlayerInPartyImpl(this: WorldPanelsHud): boolean {
   if (
     typeof this.localPartyId === 'number' &&
-    this.localPartyId > 0 &&
+    this.localPartyId >= 0 &&
     this.localPartyId !== 0xffff
   ) {
     return true

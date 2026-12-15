@@ -16,13 +16,15 @@
  */
 
 import {
-  BncsCreateAccountError, D2gsS2cFramer, InMemoryPacketTap, createD2OnlineFlow, createWsBridgeResolver,
-  getLocalLobbyProvider,
+  BncsCreateAccountError, D2gsS2cFramer, InMemoryPacketTap, createD2OnlineFlow,
+  createRealmOnlineFlow, createWsBridgeResolver, getLocalLobbyProvider,
+  normalizeExplicitRealmApiBaseUrl, resolveRealmApiBaseUrl,
   type CharCreateSpec, type CharSummary, type ChatEvent, type ClientCommand, type CloseReason, type D2CapRecord,
   type D2OnlineConfig, type D2OnlineFlow, type D2OnlineSessionKind, type D2OnlineSessionLost,
   type D2OnlineSessionLostCause, type D2OnlineState, type EndpointResolver, type GameCreateSpec,
   type GameInfoDetail, type GameListEntry, type GameServerAdapter, type ItemData, type ItemDataTables,
-  type RealmSummary, type ServerEvent, type UnitType,
+  type RealmFetchFn, type RealmOnlineFlowConfig, type RealmSummary, type RealmWebSocketCtor,
+  type ServerEvent, type UnitType,
 } from '../../netproto/index.ts'
 import {
   formatBncsChatEvent113c,
@@ -38,6 +40,7 @@ import type { LevelView } from '../map/level-view.ts'
 import type { MapService } from '../map/map-service.ts'
 import { RemoteEntityInterpolator } from '../motion/interpolate.ts'
 import { LocalMovementPredictor, type ServerPositionSource } from '../motion/predictor.ts'
+import { DEFAULT_ONLINE_TRANSPORT, type OnlineTransportMode } from '../settings/client-settings.ts'
 import { getGlobalSettingsStore, type SettingsStore } from '../settings/settings-store.ts'
 import { HudModel } from '../ui-model/hud-model.ts'
 import { vendorPrice113c, vendorRepairAll113c } from '../ui-model/vendor-price.ts'
@@ -80,7 +83,7 @@ import {
   type SessionLevelNavigationHost,
 } from './session-level-navigation.ts'
 import {
-  applyPersistedPlayersToCurrentGame, dispatchSessionCommand, drainWorldSoundRequests,
+  applyPersistedPlayersToCurrentGame, applySkillCastSessionSideEffects, dispatchSessionCommand, drainWorldSoundRequests,
   forwardSessionCommandToAdapter, handleServerEvent, navigateSessionChatInputHistory,
   resolveReassignWeatherArg, resolveTargetUnitWorldPos, submitSessionChatInput,
   syncAudioSkillPacks, unitKnownByRawType,
@@ -136,6 +139,8 @@ export interface OnlineSessionLoginParams {
   readonly host?: string | undefined
   readonly bncsPort?: number | undefined
   readonly wsBridgeBaseUrl?: string | undefined
+  readonly onlineTransport?: OnlineTransportMode | undefined
+  readonly realmApiBaseUrl?: string | undefined
   readonly username: string
   readonly password: string
   readonly realmIndex?: number | undefined
@@ -168,6 +173,16 @@ export interface OnlineSessionOptions {
   readonly settingsStore?: SettingsStore | undefined
   readonly resolver?: EndpointResolver | undefined
   readonly flowFactory?: ((config: D2OnlineConfig) => D2OnlineFlow) | undefined
+  /** Online transport mode: defaults to `'realm-api'` unless legacy `resolver`/`wsBridgeBaseUrl` is supplied. */
+  readonly onlineTransport?: OnlineTransportMode | undefined
+  /** Explicit HTTP(S) base URL for `'realm-api'` transport (overrides resolving from `serverHost`). */
+  readonly realmApiBaseUrl?: string | undefined
+  /** Injectable `fetch` implementation for `'realm-api'` transport (primarily for hermetic tests). */
+  readonly realmFetchFn?: RealmFetchFn | undefined
+  /** Injectable `WebSocket` constructor for `'realm-api'` transport (primarily for hermetic tests). */
+  readonly realmWebSocketCtor?: RealmWebSocketCtor | undefined
+  /** Optional override factory for `'realm-api'` flow creation. */
+  readonly realmFlowFactory?: ((config: RealmOnlineFlowConfig) => D2OnlineFlow) | undefined
   readonly itemTables?: ItemDataTables | undefined
   readonly defaultHost?: string | undefined
   readonly defaultBncsPort?: number | undefined
@@ -313,9 +328,15 @@ export class OnlineSession {
 
   private resolver: EndpointResolver
   private readonly hasCustomResolver: boolean
+  private readonly hasCustomFlowFactory: boolean
   private readonly customWsBridgeBaseUrl: string | undefined
+  private readonly explicitOnlineTransport: OnlineTransportMode | undefined
+  private readonly customRealmApiBaseUrl: string | undefined
+  private readonly realmFetchFn: RealmFetchFn | undefined
+  private readonly realmWebSocketCtor: RealmWebSocketCtor | undefined
   private resolverWsBase: string
   private readonly flowFactory: (config: D2OnlineConfig) => D2OnlineFlow
+  private readonly realmFlowFactory: (config: RealmOnlineFlowConfig) => D2OnlineFlow
   private readonly itemTables: ItemDataTables
   private readonly defaultHost: string
   private readonly defaultBncsPort: number
@@ -405,6 +426,7 @@ export class OnlineSession {
   private activeLeaseGame: string | null = null
   private leaseHeartbeatTimer: ReturnType<typeof setInterval> | null = null
   private unsubPageUnload: (() => void) | null = null
+  private unsubQueuedUnitPacketDrain: (() => void) | null = null
 
   constructor(options: OnlineSessionOptions = {}) {
     this.settingsStore = options.settingsStore ?? getGlobalSettingsStore()
@@ -414,6 +436,11 @@ export class OnlineSession {
     this.world = options.world ?? new ClientWorld()
     this.world.skipSelfTurnStep = true
     this.world.skipRemoteUnitStep = true
+    this.unsubQueuedUnitPacketDrain = this.world.onQueuedUnitPacketDrained((_unit, drainedEv) => {
+      if (drainedEv.type === 'SkillCast' && drainedEv.triggered !== true) {
+        applySkillCastSessionSideEffects(this.asEventHost(), drainedEv)
+      }
+    })
     this.camera = options.camera ?? new ViewportCamera(initialViewport)
     this.hudManager = options.hudManager ?? new HudManager()
     // Level entry title quest overrides (D2Client 0x6fb8be88) read `g_QuestAvail` (S2C 0x5E).
@@ -635,11 +662,25 @@ export class OnlineSession {
     this.defaultHost = options.defaultHost ?? currentSettings.serverHost
     this.defaultBncsPort = options.defaultBncsPort ?? 6112
     this.hasCustomResolver = options.resolver !== undefined
+    this.hasCustomFlowFactory = options.flowFactory !== undefined
     this.customWsBridgeBaseUrl = options.wsBridgeBaseUrl
+    this.explicitOnlineTransport = options.onlineTransport
+    if (options.realmApiBaseUrl !== undefined) {
+      const normalized = normalizeExplicitRealmApiBaseUrl(options.realmApiBaseUrl)
+      if (normalized === null) {
+        throw new Error('OnlineSession: invalid realmApiBaseUrl (expected http:// or https:// without credentials)')
+      }
+      this.customRealmApiBaseUrl = normalized
+    } else {
+      this.customRealmApiBaseUrl = undefined
+    }
+    this.realmFetchFn = options.realmFetchFn
+    this.realmWebSocketCtor = options.realmWebSocketCtor
     const wsBase = options.wsBridgeBaseUrl ?? this.resolveWsBridgeBaseUrl(currentSettings.serverHost)
     this.resolverWsBase = wsBase
     this.resolver = options.resolver ?? createWsBridgeResolver(this.parseWsBridgeUrl(wsBase))
     this.flowFactory = options.flowFactory ?? createD2OnlineFlow
+    this.realmFlowFactory = options.realmFlowFactory ?? createRealmOnlineFlow
     this.leaseStorage =
       options.leaseStorage !== undefined ? options.leaseStorage : getDefaultBrowserLeaseStorage()
     this.tabId =
@@ -959,27 +1000,51 @@ export class OnlineSession {
     this.loginHostValue = (params.host ?? this.defaultHost).trim() || this.defaultHost
     this.setPhase('connecting')
 
-    let resolver: EndpointResolver
-    if (params.wsBridgeBaseUrl) {
-      resolver = createWsBridgeResolver(this.parseWsBridgeUrl(params.wsBridgeBaseUrl))
-    } else if (!this.hasCustomResolver && !this.customWsBridgeBaseUrl) {
-      const targetWsBase = this.resolveWsBridgeBaseUrl(this.loginHostValue)
-      if (targetWsBase !== this.resolverWsBase) {
-        this.resolverWsBase = targetWsBase
-        this.resolver = createWsBridgeResolver(this.parseWsBridgeUrl(targetWsBase))
+    let flow: D2OnlineFlow
+    const transport = this.resolveOnlineTransport(params)
+    if (this.hasCustomFlowFactory || transport === 'legacy-bncs') {
+      let resolver: EndpointResolver
+      if (params.wsBridgeBaseUrl) {
+        resolver = createWsBridgeResolver(this.parseWsBridgeUrl(params.wsBridgeBaseUrl))
+      } else if (!this.hasCustomResolver && !this.customWsBridgeBaseUrl) {
+        const targetWsBase = this.resolveWsBridgeBaseUrl(this.loginHostValue)
+        if (targetWsBase !== this.resolverWsBase) {
+          this.resolverWsBase = targetWsBase
+          this.resolver = createWsBridgeResolver(this.parseWsBridgeUrl(targetWsBase))
+        }
+        resolver = this.resolver
+      } else {
+        resolver = this.resolver
       }
-      resolver = this.resolver
-    } else {
-      resolver = this.resolver
-    }
 
-    const flow = this.flowFactory({
-      resolver,
-      bnetHost: this.loginHostValue,
-      bnetPort: params.bncsPort ?? this.defaultBncsPort,
-      itemTables: this.itemTables,
-      tap: this.packetTap,
-    })
+      flow = this.flowFactory({
+        resolver,
+        bnetHost: this.loginHostValue,
+        bnetPort: params.bncsPort ?? this.defaultBncsPort,
+        itemTables: this.itemTables,
+        tap: this.packetTap,
+      })
+    } else {
+      let baseUrl: string
+      if (params.realmApiBaseUrl !== undefined) {
+        const normalized = normalizeExplicitRealmApiBaseUrl(params.realmApiBaseUrl)
+        if (normalized === null) {
+          throw new Error('OnlineSession.login: invalid realmApiBaseUrl (expected http:// or https:// without credentials)')
+        }
+        baseUrl = normalized
+      } else {
+        baseUrl = this.customRealmApiBaseUrl ?? this.resolveRealmApiUrl(this.loginHostValue)
+      }
+      flow = this.realmFlowFactory({
+        baseUrl,
+        itemTables: this.itemTables,
+        tap: this.packetTap,
+        ...(this.realmFetchFn !== undefined ? { fetchFn: this.realmFetchFn } : {}),
+        ...(this.realmWebSocketCtor !== undefined
+          ? { WebSocketCtor: this.realmWebSocketCtor }
+          : {}),
+      })
+    }
 
     this.bindFlowListeners(flow)
     this.flow = flow
@@ -1976,6 +2041,24 @@ export class OnlineSession {
 
   // ─── Internal Error & Lifecycle Helpers ──────────────────────
 
+  resolveOnlineTransport(
+    params?: Pick<OnlineSessionLoginParams, 'onlineTransport' | 'realmApiBaseUrl' | 'wsBridgeBaseUrl'>,
+  ): OnlineTransportMode {
+    if (params?.onlineTransport !== undefined) return params.onlineTransport
+    if (params?.realmApiBaseUrl !== undefined) return 'realm-api'
+    if (params?.wsBridgeBaseUrl !== undefined) return 'legacy-bncs'
+    if (this.explicitOnlineTransport !== undefined) return this.explicitOnlineTransport
+    if (this.customRealmApiBaseUrl !== undefined) return 'realm-api'
+    if (this.hasCustomResolver || this.customWsBridgeBaseUrl !== undefined) return 'legacy-bncs'
+    return this.settingsStore.get().onlineTransport ?? DEFAULT_ONLINE_TRANSPORT
+  }
+
+  resolveRealmApiUrl(serverHost?: string): string {
+    const pageProtocol =
+      typeof window !== 'undefined' && window.location ? window.location.protocol : undefined
+    return resolveRealmApiBaseUrl(serverHost ?? this.defaultHost, pageProtocol)
+  }
+
   resolveWsBridgeBaseUrl(serverHost?: string): string {
     const rawHost = (serverHost || 'www.laiseek.xyz').trim()
     const explicitSchemeMatch = /^(wss?|https?):\/\//i.exec(rawHost)
@@ -2180,6 +2263,8 @@ export class OnlineSession {
     this.releaseActiveCharLease()
     this.unsubPageUnload?.()
     this.unsubPageUnload = null
+    this.unsubQueuedUnitPacketDrain?.()
+    this.unsubQueuedUnitPacketDrain = null
     this.audioRuntime.gameExit()
     this.detachGameServerListeners()
     void this.closeFlowQuietly()

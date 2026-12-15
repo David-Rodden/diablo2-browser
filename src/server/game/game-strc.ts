@@ -28,6 +28,7 @@ import {
   type D2SeedStrc,
 } from '../prng.ts'
 import { SEED_GenerateLoopSeed113c } from '../common/drlg/drlg-grid.ts'
+import { hasLoadedU32_113c } from '../common/fog-linker-113c.ts'
 import { EVENT_InitTimerQueue113c } from './timer-wheel.ts'
 import { hitD2GameVa113c } from '../va-trace-113c.ts'
 
@@ -55,15 +56,31 @@ export interface CreateGameOptions113c {
 /** `D2Game.dll` global `gdwForcedGameSeed` (`-1` = dynamic QPC seed). */
 const D2GAME_FORCED_SEED_VA_113C = 0x6fd2e354
 
+const explicitForcedSeedMemSet113c = new WeakSet<Memory113c>()
+
+/**
+ * Records that `GAME_SetGlobalSeed113c` (`D2Game:0x6FC4A210`) explicitly set `0x6FD2E354` on `m`
+ * (so `-seed 0` is distinguished from an unseeded zero-filled `SparseMemory113c`).
+ */
+export function markExplicitForcedGameSeed113c(m: Memory113c, dwSeed: number): void {
+  if ((dwSeed >>> 0) === 0xffffffff) {
+    explicitForcedSeedMemSet113c.delete(m)
+  } else {
+    explicitForcedSeedMemSet113c.add(m)
+  }
+}
+
 /**
  * `@va D2Game:0x6FC4A900` (`GAME_InitSeed`, `edi = pGame`, `150B`):
- * - When `gdwForcedGameSeed` (`0x6FD2E354`) is `0xFFFFFFFF` (`-1`): clears `pGame->dwSeedOverride (+0x84) = 0`,
- *   initializes `pGame + 0xD0` via `SEED_InitSeed` (`#10936`), mixes QPC low word via `SEED_GenerateLoopSeed` (`#10995`)
- *   and `SEED_InitLowSeed` (`#10614`), advances the LCG once, and stores `SEED_GenerateLoopSeed(newLo)` into `pGame->dwInitSeed (+0x7C)`.
- * - When `gdwForcedGameSeed` is set (`!= 0 && != 0xFFFFFFFF`): sets `pGame->dwSeedOverride (+0x84) = 1`,
- *   `pGame->dwInitSeed (+0x7C) = forced`, calls `SEED_InitSeed` + `SEED_InitLowSeed(pSeed, forced)`.
- * - In deterministic sparse-memory tests where `0x6FD2E354 == 0`: applies the explicit `(initSeed, seedHi)` via
- *   `SEED_InitSeed` + `SEED_InitLowSeed` so K1/K2/K3/K4 golden replays remain bit-exact.
+ * - When `gdwForcedGameSeed` (`0x6FD2E354`) is `0xFFFFFFFF` (`-1`, PE `.data` default): clears
+ *   `pGame->dwSeedOverride (+0x84) = 0`, initializes `pGame + 0xD0` via `SEED_InitSeed` (`#10936`),
+ *   mixes QPC low word via `SEED_GenerateLoopSeed` (`#10995`) and `SEED_InitLowSeed` (`#10614`),
+ *   advances the LCG once, and stores `SEED_GenerateLoopSeed(newLo)` into `pGame->dwInitSeed (+0x7C)`.
+ * - When `gdwForcedGameSeed` is explicitly set to any value `!= 0xFFFFFFFF` (including `0` via
+ *   `GAME_SetGlobalSeed113c(m, 0)`): sets `pGame->dwSeedOverride (+0x84) = 1`, `pGame->dwInitSeed (+0x7C) = forced`,
+ *   calls `SEED_InitSeed` + `SEED_InitLowSeed(pSeed, forced)` (`seedHi = 0x29A`).
+ * - When an explicit `initSeed` argument is supplied on an unforced zero-filled test memory: applies
+ *   `(initSeed, seedHi)` via `SEED_InitSeed` + `SEED_InitLowSeed` so K1/K2/K3/K4 golden replays stay bit-exact.
  */
 function tryReadForcedSeed113c(m: Memory113c): number {
   try {
@@ -76,16 +93,18 @@ function tryReadForcedSeed113c(m: Memory113c): number {
 export function GAME_InitSeed113c(
   m: Memory113c,
   pGame: number,
-  initSeed = 1,
+  initSeed?: number,
   seedHi = 0x29a,
 ): void {
   hitD2GameVa113c(0x6FC4A900)
   const pSeed = (pGame + D2GameStrc.seedLo.off) >>> 0
+  const hasExplicitSet = explicitForcedSeedMemSet113c.has(m)
+  const isWrittenInMem = hasLoadedU32_113c(m, D2GAME_FORCED_SEED_VA_113C)
   const forced = tryReadForcedSeed113c(m)
-  if (forced === 0xffffffff) {
+  if (forced === 0xffffffff || (!hasExplicitSet && !isWrittenInMem && initSeed === undefined)) {
     m.set(pGame, D2GameStrc.dwSeedOverride, 0)
     SEED_InitSeed113c(m, pSeed)
-    const mixed0 = SEED_GenerateLoopSeed113c(m, initSeed >>> 0) >>> 0
+    const mixed0 = SEED_GenerateLoopSeed113c(m, (initSeed !== undefined ? initSeed : 1) >>> 0) >>> 0
     SEED_InitLowSeed113c(m, pSeed, mixed0)
     const s: D2SeedStrc = {
       lo: m.get(pGame, D2GameStrc.seedLo) >>> 0,
@@ -98,14 +117,14 @@ export function GAME_InitSeed113c(
     m.set(pGame, D2GameStrc.dwInitSeed, initLoop)
     return
   }
-  if (forced !== 0) {
+  if (forced !== 0 || hasExplicitSet || (isWrittenInMem && initSeed === undefined)) {
     m.set(pGame, D2GameStrc.dwSeedOverride, 1)
     m.set(pGame, D2GameStrc.dwInitSeed, forced)
     SEED_InitSeed113c(m, pSeed)
     SEED_InitLowSeed113c(m, pSeed, forced)
     return
   }
-  const lo = initSeed >>> 0
+  const lo = (initSeed !== undefined ? initSeed : 1) >>> 0
   m.set(pGame, D2GameStrc.dwSeedOverride, 1)
   m.set(pGame, D2GameStrc.dwInitSeed, lo)
   SEED_InitSeed113c(m, pSeed)

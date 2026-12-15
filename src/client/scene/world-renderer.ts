@@ -3129,7 +3129,12 @@ export function drawSceneUnitDrawable(
             shrineTypeCode,
             unit.flags,
           )
-          if (shrineOverlays) {
+          // Skip fallback draw when 0x51 shrine init (0x6FAD46F0 -> 0x6FAD5950) already attached
+          // the icon overlay onto unit.overlays (rendered in the depth-interleaved overlay pass).
+          const hasAttachedShrineIcon =
+            shrineOverlays !== undefined &&
+            unit.overlays.some((o) => o.token.toLowerCase() === shrineOverlays.icon.toLowerCase())
+          if (shrineOverlays && !hasAttachedShrineIcon) {
             for (const shrineOverlayToken of [shrineOverlays.icon, shrineOverlays.shimmer]) {
               const lowerToken = shrineOverlayToken.toLowerCase()
               const celFile =

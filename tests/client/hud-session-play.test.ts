@@ -302,7 +302,8 @@ describe('Milestone M5 — HudModel, CommandMapper, and OnlineSession', () => {
       expect(snap.rightSkillId).toBe(54)
       expect(snap.beltCount).toBe(1)
       expect(snap.inventoryCount).toBe(1)
-      expect(snap.unlockedWaypoints).toEqual([1, 3, 4, 5, 6, 40])
+      // D2Common.#10979 (0x6fdb7dcb): bit 0 (Rogue Encampment) is always OR'd into S2C 0x63 waypoints.
+      expect(snap.unlockedWaypoints).toEqual([0, 1, 3, 4, 5, 6, 40])
 
       // Verify HudManager mirror
       expect(hudManager.hp).toBe(380)

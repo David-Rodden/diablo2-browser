@@ -4,6 +4,7 @@ import {
   computeSetBonusStats,
 } from './set-bonuses.ts'
 import { resolveOnlineItemReqLevel } from '../../common/items/item-bridge.ts'
+import { isItemInactive113c } from '../../common/items/item-types.ts'
 import { computeDiminishingReturns } from '../../common/data/calc-ast.ts'
 import {
   calculateBlessedAimStats,
@@ -957,6 +958,7 @@ function buildEquipmentItem(
     local.addAll(computeItemSetBonusStats(item, activeEquipped))
   }
   for (const child of children) {
+    if (isItemInactive113c(child)) continue
     if (isGemsTxtItem(child.code) && child.code !== 'jew' && (!child.stats || child.stats.length === 0)) {
       local.addAll(gemSocketStats(child.code, row))
     } else {
@@ -1015,6 +1017,7 @@ export function activeEquipment(
   containers: ClientItemContainers,
   unit: 'player' | 'merc',
   wearerLevel: number,
+  deactivatedItemIds?: ReadonlySet<number> | undefined,
 ): ActiveEquipmentItem[] {
   const bySlot = unit === 'player' ? containers.equipmentBySlot : containers.mercBySlot
   const fallbackMap = unit === 'player' ? containers.equipment : containers.merc
@@ -1030,7 +1033,7 @@ export function activeEquipment(
         }
       }
     }
-    if (!item || item.broken) continue
+    if (!item || isItemInactive113c(item) || deactivatedItemIds?.has(item.id)) continue
     resolvedByLoc.set(loc, item)
   }
   const activeEquipped = [...resolvedByLoc.values()]
@@ -1052,11 +1055,18 @@ export function activeCharms(
   containers: ClientItemContainers,
   wearerLevel = 0,
   charClass?: CharacterClassCode | string | null,
+  deactivatedItemIds?: ReadonlySet<number> | undefined,
 ): ItemData[] {
   const out: ItemData[] = []
   const seenUniqueCharmIds = new Set<number>()
   for (const item of containers.inventory.values()) {
-    if ((item.container !== undefined && item.container !== 'inventory') || item.broken) continue
+    if (
+      (item.container !== undefined && item.container !== 'inventory') ||
+      isItemInactive113c(item) ||
+      deactivatedItemIds?.has(item.id)
+    ) {
+      continue
+    }
     if (item.identified === false || (item as any).flags?.identified === false) continue
     if (!itemCodeIsA(item.code, 'char')) continue
     if (wearerLevel > 0) {
@@ -1101,6 +1111,8 @@ export interface StatEngineUnitInput {
   /** Player only: hard points per skill (0x94 / 0x21 base level). */
   readonly hardSkillLevels: ReadonlyMap<number, number> | null
   readonly containers: ClientItemContainers
+  /** Optional item IDs whose StatLists are detached on the unit (`D2Common.#11127`). */
+  readonly deactivatedItemIds?: ReadonlySet<number> | undefined
 }
 
 export interface SkillLevelResult {
@@ -1218,8 +1230,8 @@ export function aggregateUnit(input: StatEngineUnitInput): UnitAggregate {
   const classCode = isPlayer ? classCodeFromId(requireClassId(input.classId)) : null
   const charStats = classCode ? getCharStatsRow(classCode) : null
 
-  const equipment = activeEquipment(input.containers, input.kind, level)
-  const charms = isPlayer ? activeCharms(input.containers, level, classCode) : []
+  const equipment = activeEquipment(input.containers, input.kind, level, input.deactivatedItemIds)
+  const charms = isPlayer ? activeCharms(input.containers, level, classCode, input.deactivatedItemIds) : []
   const sources: StatSource[] = []
   for (const e of equipment) sources.push({ kind: 'item', id: e.item.id, detail: e.bodyLoc, stats: itemFlatList(e) })
   for (const c of charms) sources.push({ kind: 'charm', id: c.id, detail: -1, stats: charmFlatList(c, level) })

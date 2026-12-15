@@ -157,6 +157,7 @@ import {
   parseMcpGameErrorStatus,
 } from './session/online-session.ts'
 import type { GameCompletion113c } from './session/game-completion-113c.ts'
+import { parseSafeRealmUrlQueryParam } from './settings/client-settings.ts'
 import { getGlobalSettingsStore, type SettingsStore } from './settings/settings-store.ts'
 import { resolveEffectiveGraphics, type EffectiveGraphics } from './settings/graphics-quality.ts'
 import {
@@ -442,8 +443,11 @@ export async function startPlayApp(options?: {
   decorateLoadingScreen(bootProgress)
 
   const settingsStore = getGlobalSettingsStore()
+  let explicitUrlTransport: 'realm-api' | 'legacy-bncs' | undefined
+  let explicitRealmApiBaseUrl: string | undefined
   if (typeof window !== 'undefined' && window.location?.search) {
-    const qLang = new URLSearchParams(window.location.search).get('lang')?.trim().toLowerCase()
+    const urlParams = new URLSearchParams(window.location.search)
+    const qLang = urlParams.get('lang')?.trim().toLowerCase()
     const explicitUrlLang: GameLang | null =
       qLang === 'en' || qLang === 'eng' || qLang === 'english'
         ? 'en'
@@ -453,6 +457,14 @@ export async function startPlayApp(options?: {
     if (explicitUrlLang !== null && settingsStore.get().lang !== explicitUrlLang) {
       settingsStore.set({ lang: explicitUrlLang })
     }
+    const qTransport = urlParams.get('transport')?.trim().toLowerCase()
+    if (qTransport === 'realm-api' || qTransport === 'legacy-bncs') {
+      explicitUrlTransport = qTransport
+    }
+    explicitRealmApiBaseUrl = parseSafeRealmUrlQueryParam(
+      urlParams.get('realmUrl'),
+      window.location,
+    )
   }
   const initialSettings = settingsStore.get()
   setLang(initialSettings.lang)
@@ -839,6 +851,8 @@ export async function startPlayApp(options?: {
     hudManager,
     mapService,
     defaultHost: initialSettings.serverHost,
+    ...(explicitUrlTransport !== undefined ? { onlineTransport: explicitUrlTransport } : {}),
+    ...(explicitRealmApiBaseUrl !== undefined ? { realmApiBaseUrl: explicitRealmApiBaseUrl } : {}),
     onToggleChatInput: toggleInGameChatInput,
     onEscapeMenu: () => {
       session.hudModel.togglePanel('escapeMenu')

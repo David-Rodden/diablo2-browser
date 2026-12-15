@@ -79,6 +79,7 @@ import {
   DATATBLS_GetStartExpForLevel113c,
 } from '../tables/datatbls-113c.ts'
 import {
+  dispatchQuestCallbackByVa113c,
   QUESTS_TriggerCallback113c,
   type Post150LaneI1Hooks113c,
 } from './a1c-post150-f150-f276-113c.ts'
@@ -414,6 +415,8 @@ export function QUESTS_RefreshInventoryQuestItems_6FC54760_113c(
               }
               if (hooks !== undefined && hooks.onQuestCallback !== undefined) {
                 hooks.onQuestCallback(m, pfnCb9, pQuest, pArg)
+              } else {
+                dispatchQuestCallbackByVa113c(m, pfnCb9, pQuest, pArg, hooks)
               }
             }
           }

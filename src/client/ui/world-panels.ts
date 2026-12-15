@@ -1476,7 +1476,7 @@ export class WorldPanelsHud {
   }
 
   /**
-   * Determine whether a roster entry is in any active party (`partyId !== 0xffff && partyId > 0`).
+   * Determine whether a roster entry is in any active party (`partyId !== 0xffff`; `0` is valid per `D2Client.dll 0x6fb4e5ae`).
    */
   isMemberInAnyParty(...args: Parameters<typeof isMemberInAnyPartyImpl>): ReturnType<typeof isMemberInAnyPartyImpl> {
     return (isMemberInAnyPartyImpl as any).apply(this, args)

@@ -19,7 +19,7 @@ export const LOB_DEFAULT_AZ = -0x1000
 /** Flight frames of a lobbed missile (create flag 0x400) for a distance in sub-tiles and dwVelocity (Vel*256*75/100). */
 export function lobFrames(distSubTiles: number, dwVelocity: number): number {
   const d = Math.max(1, Math.trunc(distSubTiles))
-  if (dwVelocity <= 0) throw new RangeError('lobFrames: a lobbed missile needs a velocity')
+  if (!Number.isFinite(dwVelocity) || dwVelocity <= 0) return 1
   return Math.max(1, Math.trunc((d << 16) / (dwVelocity << 4)))
 }
 

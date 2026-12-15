@@ -71,7 +71,8 @@ export function computeEquippedItemsSignature(equippedItems: readonly ItemData[]
   let sig = ''
   for (let i = 0; i < equippedItems.length; i++) {
     const eq = equippedItems[i]!
-    sig += `${eq.id}:${eq.code}:${eq.quality ?? ''}:${(eq as { setItemId?: number }).setItemId ?? ''}:${eq.bodyLoc || eq.equippedSlot || 0}:${eq.identified !== false ? 1 : 0}:${eq.broken ? 1 : 0}|`
+    const noEquip = ((typeof eq.rawFlags === 'number' ? eq.rawFlags : 0) & 0x4000) !== 0 ? 1 : 0
+    sig += `${eq.id}:${eq.code}:${eq.quality ?? ''}:${(eq as { setItemId?: number }).setItemId ?? ''}:${eq.bodyLoc || eq.equippedSlot || 0}:${eq.identified !== false ? 1 : 0}:${eq.broken ? 1 : 0}:${noEquip}|`
   }
   return sig
 }
@@ -107,6 +108,7 @@ export function computeItemUiCacheKey(
       : String(item.flags ?? ''),
     item.ethereal ?? '',
     item.broken ?? '',
+    (typeof item.rawFlags === 'number' ? item.rawFlags : 0) & 0x4100,
     item.socketed ?? '',
     anyItem.sockets ?? item.totalSockets ?? '',
     item.usedSockets ?? '',

@@ -94,6 +94,7 @@ import {
   PLAYER_StartModeCast113c,
 } from './k2-real-s2c-combat-113c.ts';
 import { QUESTS_GuidListContains113c } from './k2-items-tc-w1-113c.ts';
+import { S2C_QueueUnitTargetMovePacket16_6FCAC230_113c } from './k2-w2b4-113c.ts';
 import { PLAYER_HandleDeathCorpseAndSave_6FC99730_113c } from './k2-w16b1-113c.ts';
 import { OBJ_TryOperateObjectIfInRange_6FC8A720_113c } from './k2-w4b3-113c.ts';
 import { PLAYER_CanInterruptCurrentSkillOrEvent113c } from './k2-combat-core-w1-113c.ts';
@@ -364,15 +365,28 @@ function startUnitModeAtCoordsInternal(
   return 0;
 }
 
+// Full 20-entry `D2Game:0x6FD22CE0` (`12B` stride: `[fn, col1 (+4), col2 (+8)]`) player mode post-sync table.
 const MODE_DISPATCH_POST_TABLE: ReadonlyArray<readonly [number, number]> = [
-  [8, 8],
-  [7, 7],
-  [1, 0],
-  [23, 24],
-  [6, 6],
-  [7, 7],
-  [1, 0],
-  [21, 22],
+  [0x08, 0x08], // mode 0
+  [0x07, 0x07], // mode 1
+  [0x01, 0x00], // mode 2
+  [0x17, 0x18], // mode 3
+  [0x06, 0x06], // mode 4
+  [0x07, 0x07], // mode 5
+  [0x01, 0x00], // mode 6
+  [0x15, 0x16], // mode 7
+  [0x15, 0x16], // mode 8
+  [0x12, 0x12], // mode 9
+  [0x15, 0x16], // mode 10
+  [0x15, 0x16], // mode 11
+  [0x15, 0x16], // mode 12
+  [0x15, 0x16], // mode 13
+  [0x15, 0x16], // mode 14
+  [0x15, 0x16], // mode 15
+  [0x15, 0x16], // mode 16
+  [0x09, 0x09], // mode 17
+  [0x15, 0x16], // mode 18
+  [0x14, 0x14], // mode 19
 ];
 
 // @va D2Game:0x6FCBCB30
@@ -1959,6 +1973,14 @@ export function SPLAYER_BroadcastUnitMovementToClient113c(
   if (pUnit === pClientPlayer) {
     return 0;
   }
+  // `D2Game:0x6FCEE1CE`: validate path target via `0x6FD007A0` (clears stale/equipped/belted item targets).
+  if (pGame !== 0 && pUnit !== 0 && m.u32((pUnit + 0x2c) >>> 0) !== 0) {
+    SUNIT_ValidatePathTargetUnit113c(m, pUnit, pGame);
+  }
+  const modeRow =
+    MODE_DISPATCH_POST_TABLE[
+      nModeIdx >= 0 && nModeIdx < MODE_DISPATCH_POST_TABLE.length ? nModeIdx : 0
+    ]!;
   const pTarget = PATH_GetTargetUnit113c(m, m.u32(pUnit + 0x2c));
   if (pTarget !== pUnit && pTarget !== 0) {
     const pTargetRoom = UNITS_GetRoom113c(m, pTarget);
@@ -1972,19 +1994,18 @@ export function SPLAYER_BroadcastUnitMovementToClient113c(
           const unitGuid = m.u32(pUnit + 0xc);
           const curY = UNIT_GetPosY113c(m, pUnit);
           const curX = UNIT_GetPosX113c(m, pUnit);
-          const row = MODE_DISPATCH_POST_TABLE[nModeIdx & 7]!;
-          withTownRuntimeGapStack(0x10, (pkt) => {
-            zeroMem(m, pkt, 0x10);
-            m.setU8(pkt, 0x10);
-            m.setU8(pkt + 1, 0);
-            m.setU32(pkt + 2, unitGuid);
-            m.setU8(pkt + 6, row[1]);
-            m.setU8(pkt + 7, targetType & 0xff);
-            m.setU32(pkt + 8, targetGuid);
-            m.setU16(pkt + 0x0c, curX & 0xffff);
-            m.setU16(pkt + 0x0e, curY & 0xffff);
-            appendClientNetPacketNode(m, pClient, pkt, 0x10);
-          });
+          S2C_QueueUnitTargetMovePacket16_6FCAC230_113c(
+            m,
+            0x10,
+            0,
+            unitGuid,
+            pClient,
+            modeRow[1],
+            targetType & 0xff,
+            targetGuid,
+            curX & 0xffff,
+            curY & 0xffff,
+          );
           return 1;
         }
       }
@@ -1995,13 +2016,12 @@ export function SPLAYER_BroadcastUnitMovementToClient113c(
   const curX = UNIT_GetPosX113c(m, pUnit);
   const lastY = pPath !== 0 ? PATH_GetLastPointY113c(m, pPath) : 0;
   const lastX = pPath !== 0 ? PATH_GetLastPointX113c(m, pPath) : 0;
-  const row = MODE_DISPATCH_POST_TABLE[nModeIdx & 7]!;
   withTownRuntimeGapStack(0x10, (pkt) => {
     zeroMem(m, pkt, 0x10);
     m.setU8(pkt, 0x0f);
     m.setU8(pkt + 1, 0);
     m.setU32(pkt + 2, m.u32(pUnit + 0xc));
-    m.setU8(pkt + 6, row[0]);
+    m.setU8(pkt + 6, modeRow[0]);
     m.setU16(pkt + 7, lastX & 0xffff);
     m.setU16(pkt + 9, lastY & 0xffff);
     m.setU8(pkt + 0x0b, 0);

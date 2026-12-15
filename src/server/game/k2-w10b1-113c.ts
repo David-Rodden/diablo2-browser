@@ -256,6 +256,7 @@ import {
   ACT1Q5_CheckCharsiImbueNpcAlert113c,
   SUNIT_UpdateUnitPositionAndRoom113c,
 } from './town-runtime-gap-113c'
+import { getRealmKernelCallbacks113c } from './realm-callbacks-113c.ts'
 import { hitD2GameVa113c } from '../va-trace-113c'
 
 function i32(m: SparseMemory113c, addr: number): number {
@@ -605,8 +606,10 @@ export function PLAYERSAVE_SaveAllClientCharactersInGame_6FC4C830_113c(
         const pAcctName = (edi + 0x190) >>> 0
         const dwExp = STATLIST_GetUnitBaseStat113c(m, esi, 0xd, 0)
         const dwLevel = STATLIST_GetUnitBaseStat113c(m, esi, 0xc, 0)
-        if (onCallback28 !== undefined) {
-          onCallback28(m, ebp, dwClassId, dwLevel, dwExp, 0, wFlag0A, pAcctName)
+        const ladderCb =
+          onCallback28 ?? getRealmKernelCallbacks113c(m, game)?.onUpdateLadder28
+        if (ladderCb !== undefined) {
+          ladderCb(m, ebp, dwClassId, dwLevel, dwExp, 0, wFlag0A, pAcctName)
         }
       }
     }
@@ -696,8 +699,10 @@ export function PLAYERSAVE_SaveClientAndAllOtherPlayers_6FC4C910_113c(
         const pAcctName = (edi + 0x190) >>> 0
         const dwExp = STATLIST_GetUnitBaseStat113c(m, esi, 0xd, 0)
         const dwLevel = STATLIST_GetUnitBaseStat113c(m, esi, 0xc, 0)
-        if (onCallback28 !== undefined) {
-          onCallback28(
+        const ladderCb =
+          onCallback28 ?? getRealmKernelCallbacks113c(m, game)?.onUpdateLadder28
+        if (ladderCb !== undefined) {
+          ladderCb(
             m,
             (edi + 0xd) >>> 0,
             dwClassId,

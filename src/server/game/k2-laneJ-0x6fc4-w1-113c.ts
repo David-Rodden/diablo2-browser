@@ -23,6 +23,7 @@ import {
   DUNGEON_SetRoomFlag2_113c,
 } from '../common/dungeon.ts'
 import { imul32 } from '../common/int-math.ts'
+import { hasLoadedU32_113c } from '../common/fog-linker-113c.ts'
 import { D2CommonAssertError } from '../common/inline-helpers.ts'
 import { DRLGWARP_TestRoomTileBit113c } from '../common/items.ts'
 import {
@@ -958,6 +959,12 @@ export function GAME_LeaveGameCriticalSection_6FC49BA0_113c(
   if (pLock === 0) {
     throw new D2CommonAssertError('Game.cpp', 4111)
   }
+  if (hasLoadedU32_113c(m, pLock)) {
+    const lockDepth = m.u32(pLock) >>> 0
+    if (lockDepth > 0) {
+      m.setU32(pLock, (lockDepth - 1) >>> 0)
+    }
+  }
   if (hooks !== undefined && hooks.onLeaveCriticalSection !== undefined) {
     hooks.onLeaveCriticalSection(m, pLock)
   }
@@ -979,6 +986,12 @@ export function GAME_ReserveGlobalGameSlot_6FC4A220_113c(
     hooks.onEnterCriticalSection(m, D2GAME_GLOBAL_GAME_CS_VA_113C, 0x19b)
   }
   let esi = m.u32(D2GAME_NEXT_GAME_SLOT_VA_113C) >>> 0
+  // `D2Game.dll` PE `.data` statically initializes `0x6FD2E350` to `1` (`1..0x400`); guard
+  // zero-filled sparse memories so slot `0` is never reserved and a full table always terminates.
+  if ((esi & 0xffff) === 0) {
+    esi = 1
+    m.setU16(D2GAME_NEXT_GAME_SLOT_VA_113C, 1)
+  }
   let ax = ((esi & 0xffff) + 1) & 0xffff
   const startCx = esi & 0xffff
   m.setU16(D2GAME_NEXT_GAME_SLOT_VA_113C, ax)

@@ -693,6 +693,10 @@ export class HudModel implements HudCommandSink {
       snapMaxMana = this.hudManager.maxMana
       snapMaxStamina = this.hudManager.maxStamina
     } else if (self.charClass !== null) {
+      const selfDeactivated =
+        this.world.selfId !== 0
+          ? this.world.getUnit('player', this.world.selfId)?.deactivatedItemIds
+          : undefined
       const agg = aggregateUnit({
         kind: 'player',
         stats: self.stats,
@@ -701,6 +705,7 @@ export class HudModel implements HudCommandSink {
         classId: self.charClass,
         hardSkillLevels: self.skills,
         containers: this.world.containers,
+        deactivatedItemIds: selfDeactivated,
       })
       const baseHp = agg.base(7)
       snapMaxHp =

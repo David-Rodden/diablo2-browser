@@ -457,7 +457,7 @@ export function QUESTS_TriggerCallback113c(
     if (pfnCallback !== 0) {
       if (checkActiveByte !== 0 || m.u8((pQuest + 0x0a) >>> 0) === 1) {
         if (actNo === 0xff || actNo === m.u8((pQuest + 0x08) >>> 0)) {
-          dispatchQuestCallbackByVa(m, pfnCallback, pQuest, pArg, hooks)
+          dispatchQuestCallbackByVa113c(m, pfnCallback, pQuest, pArg, hooks)
         }
       }
     }
@@ -465,7 +465,7 @@ export function QUESTS_TriggerCallback113c(
   }
 }
 
-function dispatchQuestCallbackByVa(
+export function dispatchQuestCallbackByVa113c(
   m: Memory113c,
   pfnCallback: number,
   pQuest: number,

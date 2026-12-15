@@ -157,8 +157,13 @@ export function decode0x0FPlayerMove(pkt: Uint8Array): ServerEvent {
   }
 }
 
-/** 0x10 PlayerMoveToTarget (16B, D2Client.dll 0x6fb5f4c0) */
+/**
+ * 0x10 PlayerMoveToTarget (16B, D2Client.dll 0x6fb5f4c0):
+ * builds `msg = {u8@7 (targetType), u32@8 (targetId)}`, runs drift check `0x6fada1b0(unit, u16@12, u16@14, 0, 0, 0)`,
+ * then dispatches `0x6fada750(u8@6, unit, &msg, 1)`. Preserves raw `moveType`, `rawTargetType`, and `rawTargetId`.
+ */
 export function decode0x10PlayerMoveToTarget(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x10 PlayerMoveToTarget', 16)
   const r = new ByteReader(pkt)
   r.u8() // 0x10
   const unitTypeRaw = r.u8()
@@ -167,16 +172,21 @@ export function decode0x10PlayerMoveToTarget(pkt: Uint8Array): ServerEvent {
   const id = r.u32LE()
   const moveType = r.u8()
   // D2Client 0x6fb5f4c0 copies the target type @7 / id @8 into the unit command (0x6fada750) unchecked; a type
-  // outside 0..5 can never resolve to a unit, so the move carries no target unit (#1656).
-  const targetType = wireUnitTypeId(r.u8())
+  // outside 0..5 can never resolve to a unit, so `target` is omitted while raw fields stay available (#1656).
+  const rawTargetType = r.u8()
+  const targetType = wireUnitTypeId(rawTargetType)
   const targetId = r.u32LE()
   const currentX = r.u16LE()
   const currentY = r.u16LE()
   return {
     type: 'UnitMove',
+    source: 0x10,
     unitType,
     id,
     mode: resolveMoveMode(moveType),
+    moveType,
+    rawTargetType,
+    rawTargetId: targetId,
     from: { x: currentX, y: currentY },
     to: { x: currentX, y: currentY },
     ...(targetType !== undefined ? { target: { unitType: targetType, id: targetId } } : {}),

@@ -14,7 +14,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && tsx src/baker/io/asset-manifest.ts && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc -p tsconfig.common.json --noEmit && tsc -p tsconfig.netproto.json --noEmit && tsc -p tsconfig.server-host.json --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.client.json --noEmit && tsc -p tsconfig.sw.json --noEmit && tsc -p tsconfig.baker.json --noEmit && tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.common.json --noEmit && tsc -p tsconfig.netproto.json --noEmit && tsc -p tsconfig.server-host.json --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.client.json --noEmit && tsc -p tsconfig.sw.json --noEmit && tsc -p tsconfig.baker.json --noEmit && tsc -p tsconfig.realm-server.json --noEmit && tsc -p tsconfig.json --noEmit",
     "extract:d2net": "tsx src/baker/extract/extract-d2net-tables.ts",
     "extract:d2net-tables": "tsx src/baker/extract/extract-d2net-tables.ts",
     "extract:levels-meta": "tsx src/baker/extract/gen-levels-meta.ts",
@@ -84,8 +84,12 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"
   },
+  "dependencies": {
+    "ws": "^8.18.3"
+  },
   "devDependencies": {
     "@types/node": "^22.20.2",
+    "@types/ws": "^8.18.1",
     "@vitest/coverage-v8": "^2.1.9",
     "tsx": "^4.23.13",
     "typescript": "^5.6.3",

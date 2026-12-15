@@ -1,4 +1,5 @@
 import { detectInitialLang, type GameLang } from '../i18n/lang.ts'
+import { isLocalRealmHost } from '../../netproto/index.ts'
 import { Sgd2FreeResPresentation } from '../../common/ui/pd2-sgd2freeres.ts'
 import {
   DEFAULT_GRAPHICS_QUALITY,
@@ -77,6 +78,7 @@ export type HudLayoutMode = 'auto' | 'classic' | 'compact-d2r'
 export type MobileJoystickMode = 'floating' | 'fixed'
 export type SkillWheelBankMode = 'toggle' | 'hold'
 export type MultiboxAudioFocusPolicy = 'focus-only' | 'all'
+export type OnlineTransportMode = 'realm-api' | 'legacy-bncs'
 
 export interface HudEnhancementsConfig {
   readonly showBasePlusBonusStats: boolean
@@ -105,6 +107,8 @@ export interface ClientSettings
     GroundItemEnhancementsConfig {
   readonly version: 1
   readonly serverHost: string // default: 'www.laiseek.xyz'
+  /** Online multiplayer transport: `'realm-api'` (default) or `'legacy-bncs'` (PvPGN BNCS/MCP). */
+  readonly onlineTransport?: OnlineTransportMode | undefined
   readonly lang: 'zh' | 'en' // default: detected from URL/browser or 'zh'
   readonly lightingPreset: ClientLightingPreset
   readonly lightQuality: LightQualitySetting // default: 2
@@ -204,7 +208,12 @@ export const VALID_MOBILE_JOYSTICK_MODES: readonly MobileJoystickMode[] = [
   'floating',
   'fixed',
 ] as const
+export const VALID_ONLINE_TRANSPORT_MODES: readonly OnlineTransportMode[] = [
+  'realm-api',
+  'legacy-bncs',
+] as const
 
+export const DEFAULT_ONLINE_TRANSPORT: OnlineTransportMode = 'realm-api'
 export const DEFAULT_LIGHT_QUALITY: LightQualitySetting = 2
 export const DEFAULT_GAMMA_113C: number = GAMMA_DEFAULT_113C
 export const DEFAULT_CONTRAST_113C: number = CONTRAST_DEFAULT_113C
@@ -221,6 +230,7 @@ export function createDefaultClientSettings(defaultLang?: GameLang): ClientSetti
   return {
     version: 1,
     serverHost: DEFAULT_SERVER_HOST,
+    onlineTransport: DEFAULT_ONLINE_TRANSPORT,
     lang: defaultLang ?? detectInitialLang(),
     lightingPreset: 'auto',
     lightQuality: DEFAULT_LIGHT_QUALITY,
@@ -263,6 +273,7 @@ export function createDefaultClientSettings(defaultLang?: GameLang): ClientSetti
 export const DEFAULT_CLIENT_SETTINGS: ClientSettings = {
   version: 1,
   serverHost: DEFAULT_SERVER_HOST,
+  onlineTransport: DEFAULT_ONLINE_TRANSPORT,
   lang: 'zh',
   lightingPreset: 'auto',
   lightQuality: DEFAULT_LIGHT_QUALITY,
@@ -492,6 +503,63 @@ export function validateServerHost(
   }
 }
 
+export function normalizeOnlineTransport(
+  value: unknown,
+  fallback: OnlineTransportMode = DEFAULT_ONLINE_TRANSPORT,
+): OnlineTransportMode {
+  if (typeof value !== 'string') return fallback
+  const clean = value.trim().toLowerCase()
+  if (clean === 'realm-api' || clean === 'legacy-bncs') {
+    return clean
+  }
+  return fallback
+}
+
+export interface PageLocationLike {
+  readonly protocol: string
+  readonly host: string
+  readonly origin: string
+}
+
+/**
+ * Strictly validate an optional `?realmUrl=` query override to prevent open-origin credential
+ * redirection and `http:` TLS downgrade:
+ * - Only `http:` and `https:` schemes with non-null origin and no embedded `username`/`password`.
+ * - `http:` is permitted ONLY when both the target host is loopback AND the page itself is `http:`.
+ * - Target origin must match `pageLocation.origin`, OR both target and page must be loopback hosts.
+ */
+export function parseSafeRealmUrlQueryParam(
+  rawUrl: string | null | undefined,
+  pageLocation: PageLocationLike,
+): string | undefined {
+  if (typeof rawUrl !== 'string') return undefined
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return undefined
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return undefined
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined
+  if (parsed.username !== '' || parsed.password !== '') return undefined
+  if (!parsed.origin || parsed.origin === 'null' || !parsed.host) return undefined
+
+  const targetIsLoopback = isLocalRealmHost(parsed.host)
+  const pageIsLoopback = isLocalRealmHost(pageLocation.host)
+  const pageProtocol = pageLocation.protocol.trim().toLowerCase()
+
+  if (parsed.protocol === 'http:' && (!targetIsLoopback || pageProtocol !== 'http:')) {
+    return undefined
+  }
+  const isSameOrigin = parsed.origin === pageLocation.origin
+  if (!isSameOrigin && !(targetIsLoopback && pageIsLoopback)) {
+    return undefined
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/, '')
+  return `${parsed.origin}${cleanPath}`
+}
+
 export function normalizeClientLightingPreset(value: unknown): ClientLightingPreset {
   if (typeof value !== 'string') return 'auto'
   const clean = value.trim().toLowerCase()
@@ -602,6 +670,11 @@ export function sanitizeClientSettings(
       serverHost = check.normalizedHost
     }
   }
+
+  const onlineTransport = normalizeOnlineTransport(
+    rec.onlineTransport,
+    defaults.onlineTransport ?? DEFAULT_ONLINE_TRANSPORT,
+  )
 
   let lang: GameLang = defaults.lang
   if (rec.lang === 'en' || rec.lang === 'zh') {
@@ -751,6 +824,7 @@ export function sanitizeClientSettings(
   return {
     version: 1,
     serverHost,
+    onlineTransport,
     lang,
     lightingPreset,
     lightQuality,

@@ -6,6 +6,7 @@ import {
   unitTypeFromId,
   type ItemData,
   type Pt,
+  type RunewordTableRecord113c,
   type UnitRef,
   type UnitType,
   type UnitTypeName,
@@ -64,6 +65,8 @@ export interface PartyMemberState {
   portalLocalId?: number | undefined
   /** Remote portal object GUID (`roster+0x40`, `S2C 0x82`, `D2Client.dll 0x6fb5d212`). */
   portalRemoteId?: number | undefined
+  /** Linked player corpse GUIDs (`roster+0x38`, dedup+prepend on `S2C 0x8E` assign `0x6fb4d760`, unlink on unassign `0x6fb4d700`). */
+  corpseIds?: number[] | undefined
 }
 
 export interface TradeSessionState {
@@ -919,10 +922,16 @@ export function getMissileCollideType113c(missileKey?: string): number {
   return 3
 }
 
+/** Fixed 10-slot merc hire list cap (`D2Client.dll 0x6faf5a56..0x6faf5a70`: `(0x6FBC9725 - 0x6FBC9685) / 0x10`). */
+export const MERC_HIRE_LIST_MAX_SLOTS_113C = 10
+
 export type ClientWorldInternal = Record<string, any> & {
   _units: UnitMap
   _monsters: Map<number, ClientUnit>
   _pendingMercStats: Map<number, Map<number, number>>
+  _dynamicRunewordRecords: Map<number, RunewordTableRecord113c>
+  _dynamicRunewordCount: number
+  _queuedUnitPacketDrainListeners: Set<(unit: ClientUnit, ev: QueuedUnitPacket113c) => void>
   /** Dead-hireling name id from S2C 0x9B (`word [0x6fba23e8]`), `DEAD_MERC_NAME_ID_NONE` when none. */
   _deadMercNameId: number
   /** Dead-hireling revive cost from S2C 0x9B (`dword [0x6fbcc334]`). */

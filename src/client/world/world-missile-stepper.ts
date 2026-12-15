@@ -34,7 +34,7 @@ import { getMonsterSizeXByHcIdx } from '../../common/units/monster-mapping.ts'
 import { MONSTATS_113C_ROWS, getMonsterKindByClassId } from '../../common/units/monsters-data.ts'
 import { hasMonStats2Flag, MONSTATS2_FLAGINDEX } from '../../common/units/monstats2-flags.ts'
 import { isTownNpcHcIdx } from '../../common/units/npc-table.ts'
-import { getObjectsTxtRecord113c, type ObjectsTxtRecord113c } from '../../common/world/objects-txt-113c.ts'
+import { OBJECTS_TXT_113C, getObjectsTxtRecord113c, type ObjectsTxtRecord113c } from '../../common/world/objects-txt-113c.ts'
 import { CANONICAL_113C_OBJECTS } from '../../common/world/objects-meta.ts'
 import { isTownLevel } from '../../common/world/scene-population.ts'
 import { createOverlayFromTxtRow113c } from './bone-armor-overlays-113c.ts'
@@ -190,7 +190,7 @@ import {
   worldstoneShakeTick,
 } from './quest-fx-worldstone-113c.ts'
 import { cltDo8Decide, cltDo8SubInit, pathEnteredNewSubtile } from './missile-cltdo8-trail-113c.ts'
-import { cltHit16Radius113c } from './chain-lightning-clthit16-113c.ts'
+import { tryCltHit16Radius113c } from './chain-lightning-clthit16-113c.ts'
 import {
   HF_CONTROL_BURST_FRAME,
   HF_CONTROL_MISSILE,
@@ -1478,8 +1478,14 @@ export function triggerMissileImpactImpl(
   // count - 1 and ignoring the unit it starts on. The hit segment itself ends (CollideKill).
   if (!isWallHit && hitUnit && missileCltColsByName113c(missile.missileKey ?? '')?.pCltHitFunc === 16) {
     const cnt = missile.cltCountdown ?? 0
-    if (cnt > 1) {
-      const radius = cltHit16Radius113c(missileCltColsByName113c(missile.missileKey ?? '')?.cHitPar[0] ?? 0, missile.sourceSkillId)
+    const radius =
+      cnt > 1
+        ? tryCltHit16Radius113c(
+            missileCltColsByName113c(missile.missileKey ?? '')?.cHitPar[0] ?? 0,
+            missile.sourceSkillId,
+          )
+        : 0
+    if (radius > 0) {
       const ownerIsMonster = missile.ownerType === 'monster'
       let next: ClientUnit | undefined
       let bestDist = Infinity
@@ -2109,11 +2115,20 @@ export function stepMissileUnitImpl(this: ClientWorldInternal, unit: ClientUnit)
       unit.loopAnim === false ? Math.min(totalFrames - 1, rawFrame) : rawFrame % totalFrames
   }
 
-  if (unit.missileKey === 'cursecenter' || unit.missileKey === 'mindblast center') {
+  if (
+    unit.missileKey === 'cursecenter' ||
+    unit.missileKey === 'mindblast center' ||
+    missileCltColsByName113c(unit.missileKey ?? '')?.pCltDoFunc === 17
+  ) {
     // 1.13c MISSMODE_CltDo17_CurseCenter (0x6fb6bb40): scatter waves on elapsed % 3 === 0 while elapsed < CltParam1
     // (CltParam1 = 7 for cursecenter -> 0/3/6; CltParam1 = 10 for mindblast center -> 0/3/6/9).
+    // Missing sub-missile (after CltSubMissile1 fallback) or radius <= 0 removes client-side (0x6fb61720).
     if (!(prevAgeTicks === 0 && (unit as any).curseCenterWave0Spawned)) {
-      tickCurseCenter113c(this.spawnMissileByKey.bind(this), unit, prevAgeTicks)
+      const ccResult = tickCurseCenter113c(this.spawnMissileByKey.bind(this), unit, prevAgeTicks)
+      if (ccResult.removeMissile) {
+        this._units.delete(unit.key)
+        return
+      }
     }
   }
 
@@ -2341,16 +2356,17 @@ export function stepMissileUnitImpl(this: ClientWorldInternal, unit: ClientUnit)
     }
   } else if (unit.missileKey === 'horadricstaff') {
     // 1.13c MISSMODE_CltDo31 (0x6fb64b80); rem = #10737 before the CltDoFunc 1 tail decrements it.
-    const staffSeed = unit.missileSeed
-    if (staffSeed === undefined) throw new Error('horadricstaff: missing unit seed (unit+0x20)')
+    // D2Client initializes unit+0x20 on missile creation; fall back to mSeed when spawned via S2C 0x73.
+    const staffSeed = unit.missileSeed ?? mSeed
+    unit.missileSeed = staffSeed
     const tick = horadricStaffTick(remBeforeStep, Math.floor(unit.x), Math.floor(unit.y), staffSeed)
     if (tick.shake) this.startScreenShake(HORADRIC_SHAKE_SUSTAIN_MS, HORADRIC_SHAKE_AMPLITUDE, 0, 0)
     for (const spawn of tick.spawns) this.spawnHoradricStaffChild(spawn, unit)
   } else if (unit.missileKey === 'orbmist') {
     // 1.13c MISSMODE_CltDo25 (0x6fb683d0) runs before the CltDoFunc 1 tail moves the mist: elapsed = #10985 and the
-    // position is the one of this tick's start.
-    const mistSeed = unit.missileSeed
-    if (mistSeed === undefined) throw new Error('orbmist: missing unit seed (unit+0x20)')
+    // position is the one of this tick's start. Fall back to mSeed when spawned via S2C 0x73 (matches towermist).
+    const mistSeed = unit.missileSeed ?? mSeed
+    unit.missileSeed = mistSeed
     const spawn = orbMistTick(prevAgeTicks, Math.floor(prevX), Math.floor(prevY), mistSeed)
     if (spawn !== null) {
       const row = ORB_MIST_MISSILE_ROWS.trail
@@ -2759,7 +2775,9 @@ export function stepMissileUnitImpl(this: ClientWorldInternal, unit: ClientUnit)
       const plan = nehlithakControlPlan(prevAgeTicks)
       for (let i = 0; i < plan.pieces; i++) {
         const shot = nehlithakSwooshShot(unit.seed, cx, cy)
-        const piece = this.spawnMissileByKey(missileKeyByIdStrict113c(shot.missile), shot.sx, shot.sy, shot.tx, shot.ty, {
+        const shotKey = missileKeyByIdStrict113c(shot.missile)
+        if (shotKey === undefined) continue
+        const piece = this.spawnMissileByKey(shotKey, shot.sx, shot.sy, shot.tx, shot.ty, {
           classId: shot.missile,
           ownerType: unit.ownerType,
           ownerId: unit.ownerId,
@@ -2770,26 +2788,32 @@ export function stepMissileUnitImpl(this: ClientWorldInternal, unit: ClientUnit)
       }
       if (plan.bolt) {
         const bolt = nehlithakBoltShot(unit.seed)
-        const b = this.spawnMissileByKey(
-          missileKeyByIdStrict113c(NEHLITHAK_BOLT_MISSILE),
-          unit.x,
-          unit.y,
-          unit.x + bolt.ox,
-          unit.y + bolt.oy,
-          { classId: NEHLITHAK_BOLT_MISSILE, ownerType: unit.ownerType, ownerId: unit.ownerId },
-        )
-        b.altitude = bolt.altitude
-        b.cltCountdown = bolt.ox
-        b.cltCountdownY = bolt.oy
+        const boltKey = missileKeyByIdStrict113c(NEHLITHAK_BOLT_MISSILE)
+        if (boltKey !== undefined) {
+          const b = this.spawnMissileByKey(
+            boltKey,
+            unit.x,
+            unit.y,
+            unit.x + bolt.ox,
+            unit.y + bolt.oy,
+            { classId: NEHLITHAK_BOLT_MISSILE, ownerType: unit.ownerType, ownerId: unit.ownerId },
+          )
+          b.altitude = bolt.altitude
+          b.cltCountdown = bolt.ox
+          b.cltCountdownY = bolt.oy
+        }
       }
       if (plan.hole) {
-        const hole = this.spawnMissileByKey(missileKeyByIdStrict113c(NEHLITHAK_HOLE_MISSILE), cx + 2, cy + 2, cx + 2, cy + 2, {
-          classId: NEHLITHAK_HOLE_MISSILE,
-          ownerType: unit.ownerType,
-          ownerId: unit.ownerId,
-        })
-        hole.vx = 0
-        hole.vy = 0
+        const holeKey = missileKeyByIdStrict113c(NEHLITHAK_HOLE_MISSILE)
+        if (holeKey !== undefined) {
+          const hole = this.spawnMissileByKey(holeKey, cx + 2, cy + 2, cx + 2, cy + 2, {
+            classId: NEHLITHAK_HOLE_MISSILE,
+            ownerType: unit.ownerType,
+            ownerId: unit.ownerId,
+          })
+          hole.vx = 0
+          hole.vy = 0
+        }
       }
     }
   } else if (
@@ -4643,9 +4667,17 @@ export function stepDiscreteSimulationTickImpl(this: ClientWorldInternal, _tickD
     // 1a. Objects: the 25 Hz animation step 0x6fad5660 (run by the per-object update 0x6fad5b40 before ClientFn),
     // which owns the client auto transition 1 → 2 and its `SetObjectLight(Lit[2])` (object-light.ts).
     if (unit.unitType === 'object') {
+      if (!Number.isInteger(unit.classId) || unit.classId < 0 || unit.classId >= OBJECTS_TXT_113C.length) {
+        continue
+      }
       objectNowMs ??= this.resolveEventNowMs(nowMs)
       const objectRecord = getObjectsTxtRecord113c(unit.classId)
-      if (tickObjectAnim(unit, objectRecord, objectNowMs)) {
+      if (
+        Number.isInteger(unit.mode) &&
+        unit.mode >= 0 &&
+        unit.mode < objectRecord.lit.length &&
+        tickObjectAnim(unit, objectRecord, objectNowMs)
+      ) {
         this.updateObjectCollisionFootprint(unit)
       }
       // 0x6fad5b60: the per-object update then runs the object mode sound handler 0x6fad37e0 (#991 / #998).
@@ -5442,6 +5474,11 @@ export function stepDiscreteSimulationTickImpl(this: ClientWorldInternal, _tickD
           } else {
             this.apply(pkt, objectNowMs)
           }
+          if (this._queuedUnitPacketDrainListeners.size > 0) {
+            for (const listener of this._queuedUnitPacketDrainListeners) {
+              listener(unit, pkt)
+            }
+          }
         }
       } finally {
         this._drainingQueuedUnitPacket = prevDraining
@@ -5526,7 +5563,9 @@ function runObjectClientFnStep(
         unit.modeDurationMs = undefined
         unit.animStepSpeed256 = undefined
         unit.animEffRate = undefined
-        resetObjectAnim(unit, record)
+        if (Number.isInteger(unit.mode) && unit.mode >= 0 && unit.mode < record.lit.length) {
+          resetObjectAnim(unit, record)
+        }
         break
       case 'addOverlay': {
         const token = CLIENTFN_OVERLAY_TOKENS[effect.overlay]!
@@ -5566,9 +5605,7 @@ function runObjectClientFnStep(
   return true
 }
 
-/** MISSILE_CLASS_ID_TO_KEY lookup that fails loudly for an id that is not a Missiles.txt row. */
-function missileKeyByIdStrict113c(id: number): string {
-  const key = MISSILE_CLASS_ID_TO_KEY[id]
-  if (key === undefined) throw new RangeError(`no Missiles.txt row with Id ${String(id)}`)
-  return key
+/** Safe MISSILE_CLASS_ID_TO_KEY lookup returning undefined for out-of-range ids (matches 0x6fb630f6). */
+function missileKeyByIdStrict113c(id: number): string | undefined {
+  return Number.isInteger(id) && id >= 0 ? MISSILE_CLASS_ID_TO_KEY[id] : undefined
 }

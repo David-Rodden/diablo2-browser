@@ -1,4 +1,10 @@
 import { UNITS_GetPlayerData113c } from '../common/composit';
+import {
+  d2netCloseConnection113c,
+  d2netGetClientGameTag113c,
+  d2netGetLastError113c,
+  d2netSendPacket113c,
+} from '../net/packet-sink';
 import { DRLG_GetActNoFromLevelId113c } from '../common/drlg/drlg';
 import { DUNGEON_GetLevelIdFromRoom113c, DUNGEON_ToggleHasPortalFlag113c } from '../common/dungeon';
 import { INVENTORY_GetCursorItem113c } from '../common/inventory';
@@ -390,6 +396,34 @@ function SStrNCpy113c(m: SparseMemory113c, dst: number, src: number, maxLen: num
 
 const W16B1_SCRATCH_BASE = 0x7ef50000;
 
+export interface W16B1D2NetHooks113c {
+  readonly d2netSendPacket?: (
+    nQueue: number,
+    dwClientId: number,
+    pBuf: number,
+    nLen: number,
+  ) => number;
+  readonly d2netGetLastError?: () => number;
+  readonly d2netCloseConnection?: (dwClientId: number) => void;
+}
+
+function toW15B1DisconnectHooks(
+  d2netSendPacket?: (nQueue: number, dwClientId: number, pBuf: number, nLen: number) => number,
+  d2netCloseConnection?: (dwClientId: number) => void,
+): {
+  d2netSendPacket?: (nQueue: number, dwClientId: number, pPacket: number, nLen: number) => void;
+  d2netCloseConnection?: (dwClientId: number) => void;
+} | undefined {
+  if (d2netSendPacket === undefined && d2netCloseConnection === undefined) return undefined;
+  const out: {
+    d2netSendPacket?: (nQueue: number, dwClientId: number, pPacket: number, nLen: number) => void;
+    d2netCloseConnection?: (dwClientId: number) => void;
+  } = {};
+  if (d2netSendPacket !== undefined) out.d2netSendPacket = d2netSendPacket;
+  if (d2netCloseConnection !== undefined) out.d2netCloseConnection = d2netCloseConnection;
+  return out;
+}
+
 /**
  * @dll D2Game.dll
  * @va 0x6FC4D140
@@ -400,6 +434,7 @@ export function CLIENTS_SendNextSaveChunkPacketB3_6FC4D140_113c(
   pClient: number,
   pGame: number,
   d2netSendPacket?: (nZero: number, dwClientId: number, pBuf: number, nLen: number) => number,
+  d2netCloseConnection?: (dwClientId: number) => void,
 ): void {
   hitD2GameVa113c(0x6FC4D140);
   if (pClient === 0) {
@@ -433,9 +468,7 @@ export function CLIENTS_SendNextSaveChunkPacketB3_6FC4D140_113c(
   }
   const dwClientId = m.u32(pClient >>> 0) >>> 0;
   const nSendRes =
-    d2netSendPacket !== undefined
-      ? d2netSendPacket(0, dwClientId, pBuf, (nChunk + 7) | 0) | 0
-      : (nChunk + 7) | 0;
+    d2netSendPacket113c(m, 0, dwClientId, pBuf, (nChunk + 7) | 0, d2netSendPacket) | 0;
   if (nSendRes !== 0) {
     const nNewOffset = (nOffset + nChunk) >>> 0;
     m.setU32((pClient + 0x188) >>> 0, nNewOffset);
@@ -449,7 +482,13 @@ export function CLIENTS_SendNextSaveChunkPacketB3_6FC4D140_113c(
   FOG_FreeClientMemory113c(m, pBuf, 0x6fd1cd98, 0x8d8, pMemPool);
   if ((m.u32((pClient + 0x1c4) >>> 0) | 0) >= 3) {
     CLIENTS_FreeSaveDataBuffer_6FC69630_113c(m, pClient);
-    CLIENT_NotifyAndDisconnectClient_6FC4D090_113c(m, pClient, pGame, 0);
+    CLIENT_NotifyAndDisconnectClient_6FC4D090_113c(
+      m,
+      pClient,
+      pGame,
+      0,
+      toW15B1DisconnectHooks(d2netSendPacket, d2netCloseConnection),
+    );
   }
 }
 
@@ -463,6 +502,7 @@ export function CLIENTS_FlushPositionsSaveAndPacketQueue_6FC4D500_113c(
   pClient: number,
   pGame: number,
   bFlushPositions: number,
+  d2netHooks?: W16B1D2NetHooks113c,
 ): void {
   hitD2GameVa113c(0x6FC4D500);
   if (pGame === 0) {
@@ -481,7 +521,13 @@ export function CLIENTS_FlushPositionsSaveAndPacketQueue_6FC4D500_113c(
   }
   const bGameType = m.u8((pGame + 0x6a) >>> 0);
   if (bGameType === 1 || bGameType === 2) {
-    CLIENTS_SendNextSaveChunkPacketB3_6FC4D140_113c(m, pClient, pGame);
+    CLIENTS_SendNextSaveChunkPacketB3_6FC4D140_113c(
+      m,
+      pClient,
+      pGame,
+      d2netHooks?.d2netSendPacket,
+      d2netHooks?.d2netCloseConnection,
+    );
   }
   let nSentCount = 0;
   let bStop = 0;
@@ -496,14 +542,25 @@ export function CLIENTS_FlushPositionsSaveAndPacketQueue_6FC4D500_113c(
     m.setU32((pClient + 0x1b8) >>> 0, pNext);
     const nPktSize = m.u32(pHead >>> 0);
     if (nPktSize === 0) break;
-    const bSendOk = m.u8((pClient + 0x3d5) >>> 0) !== 0xff;
-    if (bSendOk) {
+    // `0x6FC4D5B8..0x6FC4D5C9`: `D2Net.#10002(1, pClient->dwClientId, pHead + 4, nPktSize)` > 0.
+    const dwClientId = m.u32(pClient >>> 0) >>> 0;
+    const nSentBytes =
+      d2netSendPacket113c(
+        m,
+        1,
+        dwClientId,
+        (pHead + 4) >>> 0,
+        nPktSize | 0,
+        d2netHooks?.d2netSendPacket,
+      ) >>> 0;
+    if (nSentBytes > 0) {
       m.setU32(pHead >>> 0, 0);
       m.setU32((pHead + 0x204) >>> 0, m.u32((pClient + 0x1c0) >>> 0));
       nSentCount += 1;
       m.setU32((pClient + 0x1c0) >>> 0, pHead);
       m.setU32((pClient + 0x1c4) >>> 0, 0);
     } else {
+      d2netGetLastError113c(m, d2netHooks?.d2netGetLastError);
       m.setU32((pClient + 0x1c4) >>> 0, (m.u32((pClient + 0x1c4) >>> 0) + 1) >>> 0);
       m.setU32((pHead + 0x204) >>> 0, 0);
       bStop = 1;
@@ -515,7 +572,13 @@ export function CLIENTS_FlushPositionsSaveAndPacketQueue_6FC4D500_113c(
       const nRetries = m.u32((pClient + 0x1c4) >>> 0) | 0;
       m.setU32((pClient + 0x1b8) >>> 0, pHead);
       if (nRetries >= 3) {
-        CLIENT_NotifyAndDisconnectClient_6FC4D090_113c(m, pClient, pGame, 0);
+        CLIENT_NotifyAndDisconnectClient_6FC4D090_113c(
+          m,
+          pClient,
+          pGame,
+          0,
+          toW15B1DisconnectHooks(d2netHooks?.d2netSendPacket, d2netHooks?.d2netCloseConnection),
+        );
         return;
       }
     }
@@ -534,6 +597,7 @@ export function CLIENTS_DrainAllPendingSaveChunks_6FC4D790_113c(
   m: SparseMemory113c,
   pGame: number,
   pClient: number,
+  d2netHooks?: W16B1D2NetHooks113c,
 ): void {
   hitD2GameVa113c(0x6FC4D790);
   const bGameType = m.u8((pGame + 0x6a) >>> 0);
@@ -542,13 +606,27 @@ export function CLIENTS_DrainAllPendingSaveChunks_6FC4D790_113c(
     FOG_Assert113c('pClient', '0x6fd19ff9', 0xb8a);
     return;
   }
+  const initCooldown = m.u32((pClient + 0x184) >>> 0) >>> 0;
+  const initTotal = m.u32((pClient + 0x180) >>> 0) >>> 0;
+  // Each 255-byte chunk can undergo up to 2 transient failures (6 ticks each: 1 send + 5 cooldown)
+  // before succeeding on try 3 (3 * 6 = 18 iterations/chunk) without hitting retry exhaustion (>= 3).
+  const maxIter = Math.max(
+    4096,
+    initCooldown + Math.ceil(Math.max(1, initTotal) / 255) * 18 + 64,
+  );
   let guard = 0;
   while (
     (m.u8((pClient + 0x3d4) >>> 0) & 0x10) !== 0 &&
     m.u32((pClient + 0x17c) >>> 0) !== 0 &&
-    guard < 1024
+    guard < maxIter
   ) {
-    CLIENTS_SendNextSaveChunkPacketB3_6FC4D140_113c(m, pClient, pGame);
+    CLIENTS_SendNextSaveChunkPacketB3_6FC4D140_113c(
+      m,
+      pClient,
+      pGame,
+      d2netHooks?.d2netSendPacket,
+      d2netHooks?.d2netCloseConnection,
+    );
     guard += 1;
   }
 }
@@ -563,12 +641,15 @@ export function CLIENTS_DisconnectAndSaveClientById_6FC4DC70_113c(
   dwClientId: number,
   _uUnused = 0,
   getClientGameKey?: (dwClientId: number) => number,
+  d2netHooks?: W16B1D2NetHooks113c,
 ): void {
   hitD2GameVa113c(0x6FC4DC70);
-  // Matches `D2Net.#10015` returning null (`wGameKey = 0`) when no client-to-game-key hook is bound.
-  const wGameKey =
-    getClientGameKey !== undefined ? getClientGameKey(dwClientId >>> 0) & 0xffff : 0;
-  const pGame = GAME_LookupAndLockGameByKey_6FC4AAE0_113c(m, wGameKey);
+  // `0x6FC4DC7A`: `D2Net.#10015(dwClientId)` returns full 32-bit `dwHashKey` (no 16-bit truncation).
+  const dwGameKey =
+    (getClientGameKey !== undefined
+      ? getClientGameKey(dwClientId >>> 0)
+      : d2netGetClientGameTag113c(m, dwClientId >>> 0)) >>> 0;
+  const pGame = GAME_LookupAndLockGameByKey_6FC4AAE0_113c(m, dwGameKey);
   if (pGame === 0) return;
   let pWalk = m.u32((pGame + 0x88) >>> 0);
   let bFound = false;
@@ -597,11 +678,13 @@ export function CLIENTS_DisconnectAndSaveClientById_6FC4DC70_113c(
   while (pClient !== 0) {
     m.setU8(pktScratch, 0x05);
     NET_QueuePacketToClientBuffer113c(m, pClient, 1, pktScratch, 1);
-    CLIENTS_DrainAllPendingSaveChunks_6FC4D790_113c(m, pGame, pClient);
+    CLIENTS_DrainAllPendingSaveChunks_6FC4D790_113c(m, pGame, pClient, d2netHooks);
     m.setU8(pktScratch, 0x06);
     NET_QueuePacketToClientBuffer113c(m, pClient, 1, pktScratch, 1);
+    // `0x6FC4DD22..0x6FC4DD31`: emit 1-byte `[0xB0]` via `D2Net.#10002(0, curClientId, &[0xB0], 1)`.
     m.setU8(pktScratch, 0xb0);
-    CLIENTS_FlushPositionsSaveAndPacketQueue_6FC4D500_113c(m, pClient, pGame, 0);
+    d2netSendPacket113c(m, 0, curClientId, pktScratch, 1, d2netHooks?.d2netSendPacket);
+    CLIENTS_FlushPositionsSaveAndPacketQueue_6FC4D500_113c(m, pClient, pGame, 0, d2netHooks);
     const pkt5A = (pktScratch + 0x10) >>> 0;
     for (let i = 0; i < 0x28; i += 4) m.setU32((pkt5A + i) >>> 0, 0);
     m.setU8(pkt5A, 0x5a);
@@ -630,6 +713,8 @@ export function CLIENTS_DisconnectAndSaveClientById_6FC4DC70_113c(
     return;
   }
   GAME_LeaveGameCriticalSection_6FC49BA0_113c(m, pGame);
+  // `0x6FC4DE1A..0x6FC4DE1B`: `D2Net.#10000(curClientId)` tears down the network connection.
+  d2netCloseConnection113c(m, curClientId, d2netHooks?.d2netCloseConnection);
 }
 
 /**
@@ -640,6 +725,7 @@ export function CLIENTS_DisconnectAndSaveClientById_6FC4DC70_113c(
 export function CLIENTS_SaveAndDrainAllSinglePlayerClients_6FC4DE30_113c(
   m: SparseMemory113c,
   pGame: number,
+  d2netHooks?: W16B1D2NetHooks113c,
 ): void {
   hitD2GameVa113c(0x6FC4DE30);
   const bGameType = m.u8((pGame + 0x6a) >>> 0);
@@ -663,7 +749,7 @@ export function CLIENTS_SaveAndDrainAllSinglePlayerClients_6FC4DE30_113c(
     }
     if (pPlayer !== 0) {
       PLAYERSAVE_SavePlayerCharacter_6FC74320_113c(m, pGame, pPlayer, (pClient + 0x0d) >>> 0, 0);
-      CLIENTS_DrainAllPendingSaveChunks_6FC4D790_113c(m, pGame, pClient);
+      CLIENTS_DrainAllPendingSaveChunks_6FC4D790_113c(m, pGame, pClient, d2netHooks);
     }
     pClient = pNext;
   }
@@ -679,6 +765,7 @@ export function CLIENTS_DisconnectFlag20OrFallbackClient_6FC4E160_113c(
   pGame: number,
   pDefaultClient = 0,
   getClientGameKey?: (dwClientId: number) => number,
+  d2netHooks?: W16B1D2NetHooks113c,
 ): void {
   hitD2GameVa113c(0x6FC4E160);
   const outSlot1 = (W16B1_SCRATCH_BASE + 0x60) >>> 0;
@@ -693,6 +780,7 @@ export function CLIENTS_DisconnectFlag20OrFallbackClient_6FC4E160_113c(
       m.u32(pFlag20Client >>> 0),
       0,
       getClientGameKey,
+      d2netHooks,
     );
     return;
   }
@@ -709,6 +797,7 @@ export function CLIENTS_DisconnectFlag20OrFallbackClient_6FC4E160_113c(
         m.u32(pFirstClient >>> 0),
         0,
         getClientGameKey,
+        d2netHooks,
       );
     }
     return;
@@ -718,6 +807,7 @@ export function CLIENTS_DisconnectFlag20OrFallbackClient_6FC4E160_113c(
     m.u32(pDefaultClient >>> 0),
     0,
     getClientGameKey,
+    d2netHooks,
   );
 }
 
@@ -1161,7 +1251,7 @@ export function OBJ_HandleShrineOrOrificeItemAction_6FC8E680_113c(
       : OBJ_RollAndDispatchObjectEffectTable_6FC89E50_113c(
           m,
           pItemsTxt !== 0 ? m.u8((pItemsTxt + 0x122) >>> 0) : 0,
-          pObject,
+          pPlayer,
           pGame,
         ) & 0xff;
   m.setU8((pktScratch + 6) >>> 0, bResult);
@@ -1171,7 +1261,7 @@ export function OBJ_HandleShrineOrOrificeItemAction_6FC8E680_113c(
     const pObjTxt = DATATBLS_GetObjectsTxtRecord113c(m, m.u32((pObject + 0x04) >>> 0));
     if (m.u32((pObject + 0x04) >>> 0) === 0x98) {
       UNITS_ChangeAnimMode113c(m, pObject, 2);
-      ACT2Q2_OnHoradricStaffOrificeActivate_6FCE9CB0_113c(m, pGame, pPlayer);
+      ACT2Q2_OnHoradricStaffOrificeActivate_6FCE9CB0_113c(m, pGame, pPlayer, undefined, pObject);
       return 1;
     }
     const nFrames = pObjTxt !== 0 ? m.u32((pObjTxt + 0xdc) >>> 0) >>> 8 : 0;

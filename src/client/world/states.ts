@@ -22,6 +22,11 @@ export class UnitStateSet {
     }
   }
 
+  /** Clears only the attached state stat list while keeping `stateId` active (`D2Common.#10343` at `0x6fb237f5`). */
+  removeStateStats(stateId: number): void {
+    this.stateStatLists.delete(stateId)
+  }
+
   remove(stateId: number): void {
     this.active.delete(stateId)
     this.stateStatLists.delete(stateId)

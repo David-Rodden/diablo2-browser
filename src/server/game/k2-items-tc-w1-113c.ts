@@ -39,6 +39,7 @@ import {
   MONSTATS_CheckFlagBit113c,
 } from './regpop-spawn-113c.ts'
 import { MONUMOD_DispatchInitByVa113c } from './monumod-init-dispatch-113c.ts'
+import { markExplicitForcedGameSeed113c } from './game-strc.ts'
 import { hitD2GameVa113c } from '../va-trace-113c.ts'
 
 /** `D2Game.dll` `.rdata` `0x6FD1CEE8`: Shadow Master init `(nSkillSlot, dwParam)` 2-entry table (`{2, 0}, {4, 0}`). */
@@ -843,6 +844,7 @@ export function CLIENTS_CaptureFirstInGameClientCallback113c(
 export function GAME_SetGlobalSeed113c(m: Memory113c, dwSeed: number): void {
   hitD2GameVa113c(0x6FC4A210)
   m.setU32(D2GAME_GLOBAL_SEED_OVERRIDE_VA_113C, dwSeed >>> 0)
+  markExplicitForcedGameSeed113c(m, dwSeed >>> 0)
 }
 
 /**

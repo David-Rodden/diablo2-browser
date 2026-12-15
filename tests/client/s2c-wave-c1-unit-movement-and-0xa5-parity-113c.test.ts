@@ -97,9 +97,16 @@ describe('S2C Wave C1 L2/L3 client parity (v1.13c D2Client.dll)', () => {
       expect(world.getUnit('monster', 100)).toBeDefined()
       expect(session.interpolator.getEntityState(1, 100)).not.toBeNull()
 
-      // Once S2C 0x7A(action=0) unlinks the merc from _pets (even while world.merc stays for HUD/revive UI),
-      // subsequent 0x0A MUST remove the monster unit and its interpolator state (D2Client.dll 0x6fb5ca4c..9b).
+      // Per D2Client.dll 0x6fad185f..0x6fad1883, S2C 0x7A(action=0) on local player's own hireling
+      // keeps the g_pPetList node marked isDead=true (so 0x0A continues to preserve it).
       session.handleS2cPacket(new Uint8Array([0x7a, 0, 0, ...u16(0), ...u32(0), ...u32(100)]))
+      expect(world.pets.get(100)?.isDead).toBe(true)
+      session.handleS2cPacket(new Uint8Array([0x0a, 1, ...u32(100)]))
+      expect(world.getUnit('monster', 100)).toBeDefined()
+
+      // Once unlinked from _pets (e.g., S2C 0x9B dead hireling record, while world.merc stays for HUD/revive UI),
+      // subsequent 0x0A MUST remove the monster unit and its interpolator state (D2Client.dll 0x6fb5ca4c..9b).
+      session.handleServerEvent({ type: 'Merc', kind: 'stat', nameId: 1, value: 500 })
       expect(world.pets.has(100)).toBe(false)
       expect(world.merc?.mercId).toBe(100) // retained for HUD/revive UI
       session.handleS2cPacket(new Uint8Array([0x0a, 1, ...u32(100)]))
@@ -672,12 +679,13 @@ describe('S2C Wave C1 L2/L3 client parity (v1.13c D2Client.dll)', () => {
         const w2 = makeWorldWithSelf(2, 5000, 5000)
         const mercId = 400 + idx
         w2.apply({ type: 'Merc', kind: 'assign', ownerId: 1, mercId, classId: hcIdx, nameId: 1 })
+        w2.apply(decodeD2gsS2cPacket(encode0xACAssignNpc({ id: mercId, classId: hcIdx, x: 5010, y: 5020, lifePct: 80, mode: 1 })))
+        // 0x9E..0xA2 (D2Client.dll 0x6fb5ea40) require the monster unit to exist in table[1]
         w2.apply({ type: 'Merc', kind: 'stat', mercId, stat: 6, value: 1234 << 8 })
         w2.apply({ type: 'Merc', kind: 'stat', mercId, stat: 7, value: 1500 << 8 })
-        w2.apply(decodeD2gsS2cPacket(encode0xACAssignNpc({ id: mercId, classId: hcIdx, x: 5010, y: 5020, lifePct: 80, mode: 1 })))
         const own = w2.getUnit('monster', mercId)!
         own.clientNoDraw = true
-        // Re-assign while alive or dead: stat 6/7 preserved (not overwritten by 80<<8 / 0x8000) & clientNoDraw cleared on mode=1
+        // Re-assign while alive or dead: stat 6/7 preserved (not overwritten by 50<<8 / 0x8000) & clientNoDraw cleared on mode=1
         if (w2.merc) (w2.merc as { isDead: boolean }).isDead = true
         w2.apply(decodeD2gsS2cPacket(encode0xACAssignNpc({ id: mercId, classId: hcIdx, x: 5011, y: 5022, lifePct: 50, mode: 1 })))
         expect(own.stats.get(6)).toBe(1234 << 8)
@@ -687,13 +695,17 @@ describe('S2C Wave C1 L2/L3 client parity (v1.13c D2Client.dll)', () => {
         expect(own.clientNoDraw).toBe(false)
       }
 
-      // After S2C 0x7A(action=0) unlinks own hireling from _pets (even while world.merc stays for HUD),
+      // 0x7A(action=0) keeps local player's own hireling in _pets marked isDead=true (0x6fad185f..0x6fad1883).
+      // Once unlinked from _pets (e.g., S2C 0x9B while world.merc stays for HUD),
       // 0xAC no longer skips stat 6/7 (D2Client.dll 0x6fb5e687..0x6fb5e6bc walks 0x6fbcc4d4 only).
       const w3 = makeWorldWithSelf(2, 5000, 5000)
       w3.apply({ type: 'Merc', kind: 'assign', ownerId: 1, mercId: 450, classId: 271, nameId: 1 })
+      w3.apply(decodeD2gsS2cPacket(encode0xACAssignNpc({ id: 450, classId: 271, x: 5000, y: 5000, lifePct: 80, mode: 1 })))
       w3.apply({ type: 'Merc', kind: 'stat', mercId: 450, stat: 6, value: 900 << 8 })
       w3.apply({ type: 'Merc', kind: 'stat', mercId: 450, stat: 7, value: 1000 << 8 })
       w3.apply(decodeD2gsS2cPacket(new Uint8Array([0x7a, 0, 0, ...u16(0), ...u32(0), ...u32(450)])))
+      expect(w3.pets.get(450)?.isDead).toBe(true)
+      w3.apply({ type: 'Merc', kind: 'stat', nameId: 1, value: 500 })
       expect(w3.pets.has(450)).toBe(false)
       expect(w3.merc?.mercId).toBe(450)
       w3.apply(decodeD2gsS2cPacket(encode0xACAssignNpc({ id: 450, classId: 271, x: 5000, y: 5000, lifePct: 40, mode: 1 })))

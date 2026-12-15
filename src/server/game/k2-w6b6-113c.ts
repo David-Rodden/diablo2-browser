@@ -254,6 +254,7 @@ import {
 } from './k2-real-itemdrop-113c'
 import { SUNIT_FreeUnit113c } from './replay-final11-113c'
 import { EVENT_SetEventFull113c } from './timer-wheel'
+import { getRealmKernelCallbacks113c } from './realm-callbacks-113c.ts'
 import { hitD2GameVa113c } from '../va-trace-113c'
 
 export type { D2KernMemory113c }
@@ -2816,8 +2817,10 @@ export function PLAYER_LevelUp_6FD0B090_113c(
     if (pfnCallback !== 0) {
       const pPlayerName = UNITS_GetPlayerName113c(m, pPlayerUnit) >>> 0
       const wGameId = m.u16((pGame + 0x28) >>> 0)
-      if (onLevelUpCallback !== undefined) {
-        onLevelUpCallback(m, pfnCallback, wGameId, pPlayerName, nClass, nNewLevel)
+      const lvlCb =
+        onLevelUpCallback ?? getRealmKernelCallbacks113c(m, pGame)?.onLevelUp2C
+      if (lvlCb !== undefined) {
+        lvlCb(m, pfnCallback, wGameId, pPlayerName, nClass, nNewLevel)
       }
     }
   }

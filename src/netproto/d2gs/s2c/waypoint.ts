@@ -21,11 +21,17 @@ import { requirePacketLength } from './packet-length.ts'
 export function encode0x63WaypointMenu(ev: {
   readonly unitId: number
   readonly open: readonly number[]
+  readonly header?: number | undefined
+  readonly rawMaskBytes?: Uint8Array | undefined
 }): Uint8Array {
   const w = new ByteWriter(21)
   w.u8(0x63)
   w.u32LE(ev.unitId >>> 0)
-  w.u16LE(0x0102)
+  w.u16LE((ev.header ?? 0x0102) & 0xffff)
+  if (ev.rawMaskBytes && ev.rawMaskBytes.byteLength >= 14) {
+    w.bytes(ev.rawMaskBytes.subarray(0, 14))
+    return w.toUint8Array()
+  }
   const mask = new Uint8Array(14)
   for (const wp of ev.open) {
     if (!Number.isInteger(wp) || wp < 0 || wp > 38) {
@@ -37,26 +43,45 @@ export function encode0x63WaypointMenu(ev: {
   return w.toUint8Array()
 }
 
-/** 0x63 WaypointMenu (21B, D2Client.dll 0x6fb5f8b0) */
+/**
+ * 0x63 WaypointMenu (21B, D2Client.dll 0x6fb5f8b0 -> 0x6fb5aa20 -> D2Common.#10979 0x6fdb7d60):
+ * - `[1..4]`  u32LE waypoint object unitId
+ * - `[5..6]`  u16LE header (`0x0102` keeps 14B mask; `0x0000` / `0x0101` zeroes all 16B; any other value
+ *             triggers assert 0x113 in native -> flagged `headerValid: false` and dropped safely in L3)
+ * - `[7..20]` 14B waypoint bitmask (bits 0..38); on every valid header `D2Common.#10979` at `0x6fdb7dcb`
+ *             unconditionally executes `word[1] |= 0x0001` (Rogue Encampment waypoint 0 always unlocked).
+ */
 export function decode0x63WaypointMenu(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x63 WaypointMenu', 21)
   const r = new ByteReader(pkt)
   r.u8() // 0x63
   const unitId = r.u32LE()
-  r.u16LE() // unk
-  // 14 bytes of waypoint bitmask (bits 0..38 correspond to the 39 waypoints across Acts 1..5)
-  const maskBytes = r.bytes(14)
+  const header = r.u16LE()
+  const rawMaskBytes = r.bytes(14).slice()
+  const isKeep = header === 0x0102
+  const isReset = header === 0x0000 || header === 0x0101
+  const headerValid = isKeep || isReset
   const open: number[] = []
-  for (let i = 0; i < 39; i++) {
-    const byteIdx = i >>> 3
-    const bitIdx = i & 7
-    if (((maskBytes[byteIdx] ?? 0) & (1 << bitIdx)) !== 0) {
-      open.push(i)
+  if (headerValid) {
+    const effectiveMask = isKeep ? rawMaskBytes.slice() : new Uint8Array(14)
+    // D2Common.#10979 (0x6fdb7dcb..0x6fdb7dd9, data @ 0x6fde9c58: wordIdx=1, mask=0x0001):
+    // always unlock Rogue Encampment (waypoint bit 0).
+    effectiveMask[0] = (effectiveMask[0] ?? 0) | 0x01
+    for (let i = 0; i < 39; i++) {
+      const byteIdx = i >>> 3
+      const bitIdx = i & 7
+      if (((effectiveMask[byteIdx] ?? 0) & (1 << bitIdx)) !== 0) {
+        open.push(i)
+      }
     }
   }
   return {
     type: 'WaypointMenu',
     unitId,
     open,
+    header,
+    headerValid,
+    rawMaskBytes,
   }
 }
 

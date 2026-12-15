@@ -16,6 +16,7 @@ import {
   DUNGEON_ToggleHasPortalFlag113c,
 } from '../common/dungeon';
 import { D2CommonAssertError } from '../common/inline-helpers';
+import { d2netCloseConnection113c, d2netSendPacket113c } from '../net/packet-sink';
 import {
   INVENTORY_AllocCorpse113c,
   INVENTORY_AppendItemGuidNode113c,
@@ -497,12 +498,12 @@ export function CLIENT_NotifyAndDisconnectClient_6FC4D090_113c(
 
   const pPacketB0 = D2GAME_SCRATCH_W15B1_113C + 0x30;
   m.setU8(pPacketB0, 0xb0);
-  if (hooks && hooks.d2netSendPacket) {
+  if (hooks !== undefined && hooks.d2netSendPacket !== undefined) {
     hooks.d2netSendPacket(0, dwClientId, pPacketB0, 1);
+  } else {
+    d2netSendPacket113c(m, 0, dwClientId, pPacketB0, 1);
   }
-  if (hooks && hooks.d2netCloseConnection) {
-    hooks.d2netCloseConnection(dwClientId);
-  }
+  d2netCloseConnection113c(m, dwClientId, hooks?.d2netCloseConnection);
 }
 
 /**

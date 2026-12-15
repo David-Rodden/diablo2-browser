@@ -21,6 +21,7 @@ import {
   resolveNpcIntroTblKey113c,
 } from '../../common/audio/npc-speech-113c.ts'
 import { SKILLS_BY_ID } from '../../common/data/skills-catalog.ts'
+import { isItemInactive113c } from '../../common/items/item-types.ts'
 import {
   extractItemChargedSkills113c,
   type DecodedChargedSkillEntry,
@@ -313,8 +314,7 @@ export function isFastPathMonsterEventImpl(
     type === 'GameLogonSuccess' ||
     type === 'CompressionInfo' ||
     type === 'GameFlags' ||
-    type === 'GameLogonAck' ||
-    type === 'UseSpecialItem'
+    type === 'GameLogonAck'
   ) {
     return true
   }
@@ -323,6 +323,12 @@ export function isFastPathMonsterEventImpl(
   const id = Number(
     ev.id ?? ev.unitId ?? ev.npcId ?? ev.npcUnitId ?? ev.unit?.id ?? 0,
   )
+  // S2C 0x7C clears state 0x36 on self._states/_stats when targeting the local player, so only skip non-self units.
+  if (type === 'UseSpecialItem') {
+    const isSelfTarget =
+      (uType === 0 || uType === 'player') && model.world.selfId !== 0 && id === model.world.selfId
+    return !isSelfTarget
+  }
   if (activeNpcId !== null && id > 0 && id === activeNpcId) {
     return false
   }
@@ -759,6 +765,10 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
       if (b > 0) hardSkillLevels.set(id, b)
       else hardSkillLevels.delete(id)
     }
+    const selfDeactivated =
+      typeof model.world.getUnit === 'function' && model.world.selfId !== 0
+        ? model.world.getUnit('player', model.world.selfId)?.deactivatedItemIds
+        : undefined
     const playerAgg = aggregateUnit({
       kind: 'player',
       stats: self.stats,
@@ -767,6 +777,7 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
       classId: self.charClass!,
       hardSkillLevels,
       containers: model.world.containers,
+      deactivatedItemIds: selfDeactivated,
     })
 
     const tot = (id: number) => playerAgg.total(id)
@@ -1805,6 +1816,10 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
   hud.hotkeys.weaponEquipState = weaponState
   hud.hotkeys.setActiveStates?.(self.states)
   hud.hotkeys.clearWeaponUsability?.()
+  const selfDeactivatedSkills =
+    typeof model.world.getUnit === 'function' && model.world.selfId !== 0
+      ? model.world.getUnit('player', model.world.selfId)?.deactivatedItemIds
+      : undefined
   const preaggSkillBonuses =
     classCode &&
     (self.skillEntries.size > 0 ||
@@ -1817,6 +1832,7 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
           self.weaponSet === 1 ? 1 : 0,
           self.level,
           classCode,
+          selfDeactivatedSkills,
         )
       : null
 
@@ -1840,14 +1856,14 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     }
   }
   for (const item of model.world.containers.equipment.values()) {
-    if (item.identified === false || item.broken === true) continue
+    if (item.identified === false || isItemInactive113c(item) || selfDeactivatedSkills?.has(item.id)) continue
     const bodyLoc = item.bodyLoc || item.equippedSlot || 0
     if (bodyLoc === 11 || bodyLoc === 12) continue
     collectChargedFromItem(item)
     const socketChildren = model.world.containers.sockets?.get(item.id)
     if (socketChildren) {
       for (const child of socketChildren) {
-        if (child.identified === false || child.broken === true) continue
+        if (child.identified === false || isItemInactive113c(child)) continue
         collectChargedFromItem(child)
       }
     }
@@ -2149,7 +2165,8 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     hud.hotkeys.bindings.clear()
     for (const [slot, binding] of model.world.skillHotkeys.entries()) {
       const fKey = slot < 8 ? `F${slot + 1}` : `SKILL${slot + 1}`
-      hud.hotkeys.bindHotkey(fKey, binding.hand, binding.skill, binding.itemId)
+      // Pass deduplicate=false so multi-slot S2C 0x7B (0x6fb5c6d0) bindings survive HUD sync.
+      hud.hotkeys.bindHotkey(fKey, binding.hand, binding.skill, binding.itemId, false)
     }
   }
   if (availableIds && hud.hotkeys.bindings.size > 0) {
@@ -2511,6 +2528,7 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
       classId: null as any,
       hardSkillLevels: null as any,
       containers: model.world.containers,
+      deactivatedItemIds: mUnit?.deactivatedItemIds,
     })
 
     const mercLifePct = Number(mercRaw?.lifePct ?? 0)
@@ -2809,10 +2827,10 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
   }
   ;(hud.worldPanels as any).hasUnidentifiedItems = model.cachedHasUnidentifiedItems
 
-  // 5d. Party state
+  // 5d. Party state (1.13c D2Client.dll 0x6fb4e5ae: ONLY 0xFFFF is no-party; partyId === 0 is valid!)
   const selfRoster = model.world.selfId !== 0 ? model.world.party.get(model.world.selfId) : undefined
   let selfPartyId =
-    selfRoster?.partyId !== undefined && selfRoster.partyId !== 0xffff && selfRoster.partyId > 0
+    selfRoster?.partyId !== undefined && selfRoster.partyId !== 0xffff && selfRoster.partyId >= 0
       ? selfRoster.partyId
       : 0xffff
   if (selfPartyId === 0xffff) {
@@ -2825,7 +2843,7 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
           (m as any).relationship === 'in_party') &&
         m.partyId !== undefined &&
         m.partyId !== 0xffff &&
-        m.partyId > 0
+        m.partyId >= 0
       ) {
         selfPartyId = m.partyId
         break

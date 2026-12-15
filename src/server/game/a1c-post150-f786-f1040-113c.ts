@@ -449,8 +449,8 @@ export function S2C_SendPacket0F_UnitWalkToTarget113c(
         wCurY = PATH_GetPosY113c(m, pPath) & 0xffff;
       }
     } else if (pPath !== 0) {
-      wCurX = m.u16(pPath + 0x04);
-      wCurY = m.u16(pPath + 0x06);
+      wCurX = m.u32((pPath + 0x0c) >>> 0) & 0xffff;
+      wCurY = m.u32((pPath + 0x10) >>> 0) & 0xffff;
     }
     const rawPathType = pPath !== 0 ? PATH_GetType113c(m, pPath) : 0;
     if (rawPathType === 5 || rawPathType === 6) {

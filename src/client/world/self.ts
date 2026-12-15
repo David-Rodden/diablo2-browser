@@ -181,10 +181,10 @@ export class MutableSelfPlayerState implements SelfPlayerState {
     switch (stat) {
       case STAT_HITPOINTS:
         this.life = poolStatValue(value)
-        // D2Client.dll 0x6fb5ee00 -> 0x6fb5eb10 (0x6fb5eb2a: `test eax, eax; je ...; cmp [esi+0x10], 0x11`):
-        // A positive raw 8.8 STAT_HITPOINTS value (including sub-integer 1..255 from poison clamping at 1/256 HP)
-        // revives a dead player, and STAT_HITPOINTS / STAT_MAXHP updates NEVER mark a living player dead.
-        if (value > 0) {
+        // D2Client.dll 0x6fb5edf0 -> 0x6fb5eb10 (0x6fb5eb2a..0x6fb5eb36: `test eax, eax; je ret; cmp [esi+0x10], 0x11; jne ret`):
+        // Only a non-zero raw 8.8 STAT_HITPOINTS value while in PLRMODE_DEAD (17, never mode 0 PLRMODE_DEATH)
+        // clears death; STAT_HITPOINTS / STAT_MAXHP updates NEVER mark a living player dead.
+        if (value !== 0 && this.mode === 17) {
           this.isDead = false
         }
         break
@@ -233,15 +233,15 @@ export class MutableSelfPlayerState implements SelfPlayerState {
     lifeRegen?: number,
     manaRegen?: number,
   ): void {
+    // Capture pre-revive dead state (D2Client.dll 0x6fb5ec6d/0x6fb5ed4d runs 0x6fada1b0 drift check
+    // BEFORE 0x6fb5ec78/0x6fb5ed58 clears dead on life > 0).
+    const wasDeadBefore = this.isDead
     if (life >= 0) {
       this.life = life
-      const rawHp = this.stats.get(STAT_HITPOINTS)
-      if (life > 0 || rawHp <= 0 || rawHp >= (1 << POOL_STAT_VAL_SHIFT)) {
-        this.stats.set(STAT_HITPOINTS, life << POOL_STAT_VAL_SHIFT)
-      }
-      // D2Client.dll 0x6fb5ebe0 (0x95, 0x6fb5ec78) & 0x6fb5eca0 (0x18, 0x6fb5ed58):
-      // `test edi, edi; je ...; cmp [esi+0x10], 0x11`: life > 0 revives from PLRMODE_DEAD (17),
-      // whereas life == 0 (e.g. poisoned to 1..255 raw 8.8 HP where rawHp >> 8 == 0) NEVER sets death.
+      // D2Client.dll 0x6fb5ec05 (0x95) & 0x6fb5ecc5 (0x18): unconditionally writes STAT_HITPOINTS = life << 8
+      // via D2Common.#10887. `life == 0` STILL never sets `isDead = true` (`0x6fb5ec78` / `0x6fb5ed58`:
+      // `test edi, edi; je ret` only revives from PLRMODE_DEAD 17 when life > 0).
+      this.stats.set(STAT_HITPOINTS, life << POOL_STAT_VAL_SHIFT)
       if (life > 0) {
         this.isDead = false
       }
@@ -260,7 +260,9 @@ export class MutableSelfPlayerState implements SelfPlayerState {
     if (typeof manaRegen === 'number') {
       this.stats.set(STAT_MANARECOVERY, manaRegen)
     }
-    if (x !== 0 || y !== 0) {
+    // D2Client.dll 0x6fada1b7..0x6fada1d8: skip when x == 0 || y == 0 or dead, and never
+    // overwrite an already-initialized position / targetX/Y with raw heartbeat coordinates.
+    if (x !== 0 && y !== 0 && !wasDeadBefore && this.x === 0 && this.y === 0) {
       this.x = x
       this.y = y
       this.targetX = x

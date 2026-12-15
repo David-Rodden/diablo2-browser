@@ -318,6 +318,7 @@ import {
   SUNIT_FreeUnit113c,
 } from './replay-final11-113c'
 import { EVENT_FreeNode113c, EVENT_SetEventFull113c } from './timer-wheel'
+import { getRealmKernelCallbacks113c } from './realm-callbacks-113c.ts'
 import { hitD2GameVa113c } from '../va-trace-113c'
 
 function QUESTRECORD_GetQuestState113c(...args: Parameters<typeof DRLGWARP_TestRoomTileBit113c>): ReturnType<typeof DRLGWARP_TestRoomTileBit113c> {
@@ -1410,8 +1411,10 @@ export function CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c(
         }
         const pCbTable2 = m.u32(0x6fd31c3c) >>> 0
         const pfnLeave2 = pCbTable2 !== 0 ? (m.u32((pCbTable2 + 0x04) >>> 0) >>> 0) : 0
-        if (pfnLeave2 !== 0 && onServerLeaveGameCallback !== undefined) {
-          onServerLeaveGameCallback(
+        const leaveCb =
+          onServerLeaveGameCallback ?? getRealmKernelCallbacks113c(m, pGame)?.onLeaveGame04
+        if (pfnLeave2 !== 0 && leaveCb !== undefined) {
+          leaveCb(
             m,
             pfnLeave2,
             (pRemoved + 0x68) >>> 0,
@@ -1440,8 +1443,10 @@ export function CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c(
         }
         const pCbTable2 = m.u32(0x6fd31c3c) >>> 0
         const pfnLeave2 = pCbTable2 !== 0 ? (m.u32((pCbTable2 + 0x04) >>> 0) >>> 0) : 0
-        if (pfnLeave2 !== 0 && onServerLeaveGameCallback !== undefined) {
-          onServerLeaveGameCallback(
+        const leaveCb =
+          onServerLeaveGameCallback ?? getRealmKernelCallbacks113c(m, pGame)?.onLeaveGame04
+        if (pfnLeave2 !== 0 && leaveCb !== undefined) {
+          leaveCb(
             m,
             pfnLeave2,
             (pRemoved + 0x68) >>> 0,

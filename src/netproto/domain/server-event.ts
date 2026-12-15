@@ -79,6 +79,8 @@ export type ServerEvent =
       readonly type: 'ProtocolSync'
       readonly opcode: number
       readonly byteLength: number
+      /** Raw wire bytes preserved for lossless roundtrip of no-op opcodes (e.g. S2C 0x66 Ignore6). */
+      readonly raw?: Uint8Array | undefined
       readonly entries?:
         | readonly {
             readonly unitType: UnitType
@@ -94,9 +96,13 @@ export type ServerEvent =
             readonly nameSeed: number
             readonly bossMods: readonly number[]
             readonly champion: boolean
+            /** Unread byte @11 preserved when non-zero for lossless roundtrip (`D2Client 0x6fb5d560`). */
+            readonly unusedByte11?: number | undefined
+            /** Raw u16LE @12 preserved when outside `{0, 1}` for lossless roundtrip (`D2Client 0x6fb5d57c`). */
+            readonly rawChampion?: number | undefined
           }
         | undefined
-      /** S2C 0x93 (D2Client.dll 0x6fb5d3d0 -> 0x6fb50c40): player id, i8 @5, u8 @6, u8 @7 (skill-list update). */
+      /** S2C 0x93 PlayerSkillBonus (8B, D2Client.dll 0x6fb5d3d0 -> 0x6fb50c40): u32 playerId@1, signed delta@5 (b>0x80?b-0x100:b), u8 elemType@6 (0=all), u8 skillPageMode@7 (0..2=>page 1..3, 4=all). */
       readonly playerSkillUpdate?:
         | {
             readonly playerId: number
@@ -113,6 +119,21 @@ export type ServerEvent =
       readonly playerData2C?: number | undefined
       /** S2C 0x98 (D2Client.dll 0x6fafc3c0): value written to the monster's pMonsterData+0x40. */
       readonly evilHut?: { readonly monsterId: number; readonly value: number } | undefined
+      /**
+       * S2C 0xA6 UpdateRunewordTable (varlen u16@2, D2Client.dll 0x6fb5bf20 -> D2Common.#10005 0x6fdc0ff0):
+       * `[0xA6, u8 subType@1, u16LE packetLen@2, u16LE recordIndex@4, u8[0x120] recordBytes@6...]`.
+       * When `subType === 0`, copies 0x120-byte `Runes.txt` record into runtime table slot `recordIndex`.
+       */
+      readonly runewordUpdate?:
+        | {
+            readonly subType: number
+            readonly packetLen: number
+            readonly recordIndex: number
+            readonly recordBytes: Uint8Array
+            /** Preserved raw frame when `pkt.byteLength < 6` for lossless roundtrip without throwing. */
+            readonly shortRaw?: Uint8Array | undefined
+          }
+        | undefined
     }
   | {
       readonly type: 'MonsterSpecial'
@@ -180,8 +201,11 @@ export type ServerEvent =
   | { readonly type: 'UnloadComplete' }
   | { readonly type: 'GameLogout'; readonly reason?: number | undefined }
   | {
+      /** S2C 0x61 PlayCutscene (2B, D2Client.dll 0x6fb5f940 -> 0x6fb399a0): plays cinematic 0..7, never grants act travel. */
       readonly type: 'CanGoToAct'
       readonly act: number
+      /** Canonical alias of `pkt[1]` cinematic table index (`0x6fb91314[0..7]`). */
+      readonly cutsceneId?: number | undefined
     }
   | {
       readonly type: 'OpenUi'
@@ -255,8 +279,12 @@ export type ServerEvent =
       readonly moveType?: number | undefined
       /** S2C 0x0F `pkt[11]` (`msg[2]` = `nHitClass`, `D2Client.dll 0x6fb5f51b`). */
       readonly hitClass?: number | undefined
-      /** Originating S2C opcode when wire-decoded (e.g. `0x0f`). */
+      /** Originating S2C opcode when wire-decoded (e.g. `0x0f`, `0x10`, `0x67`, `0x68`, `0x6d`). */
       readonly source?: 0x0f | 0x10 | 0x67 | 0x68 | 0x6d | undefined
+      /** S2C 0x10 raw wire `pkt[7]` (`msg[0]`) passed verbatim into `D2Client.dll 0x6fada750`. */
+      readonly rawTargetType?: number | undefined
+      /** S2C 0x10 raw wire `u32@8` (`msg[1]`) passed verbatim into `D2Client.dll 0x6fada750`. */
+      readonly rawTargetId?: number | undefined
       readonly areaId?: number | undefined
       readonly target?: UnitRef | undefined
       readonly velocityPercent?: number | undefined
@@ -370,6 +398,17 @@ export type ServerEvent =
        * (0x6fb79030) without a unit command, so the caster never enters a cast mode.
        */
       readonly triggered?: boolean | undefined
+      /**
+       * Trailing `u16LE` word: `@14..15` on `0x99`/`0x4C`, `@15..16` on `0x9A`/`0x4D`.
+       * Passed verbatim by `0x99`/`0x9A` into `D2Client.dll 0x6fb79030 -> 0x6fb52c90` (`ClientDo` item-effect/target-origin flag);
+       * preserved when non-zero on `0x4C`/`0x4D` for lossless wire roundtrip.
+       */
+      readonly param?: number | undefined
+      /**
+       * Unread upper 16 bits (`u16LE @8..9`) of the 32-bit skill slot on S2C `0x9A` (`0x6fb5f0cd` reads
+       * `movzx ecx, word [edi+6]`), preserved when non-zero for lossless wire roundtrip.
+       */
+      readonly rawSkillHighWord?: number | undefined
     }
   | {
       /**
@@ -471,12 +510,10 @@ export type ServerEvent =
     }
   | {
       /**
-       * 0x97 WeaponSwitch (1B, header only; D2MOO D2Game `GAME/SCmd.cpp:2361-2369`
-       * `D2GAME_PACKETS_SendPacket0x97_6FC3FB60`). The swap handler (`ITEMS/ItemMode.cpp` `sub_6FC46840`
-       * 3173-3224) physically moves the items 4<->11 / 5<->12, toggles the client's switch flag and sends
-       * 0x97; each moved item then arrives as a 0x9D action 0x17 `ItemEvent` carrying its NEW body loc
-       * (`INVENTORY/InvMode.cpp:178-181`). Also sent once at join when the saved tab is II
-       * (`PLAYER/PlrSave2.cpp:1549-1551`). It flips only the I/II tab (#765).
+       * 0x97 WeaponSwitch (1B, header only; D2Client.dll 0x6fb5bf50, D2Game.dll 0x6fc3fb60).
+       * Flips only the local weapon tab (`[0x6fbcbc94] ^= 1`) when both client expansion
+       * (`Fog.#10227`) and game-flags expansion (`[0x6fbc9854]`) are non-zero.
+       * Moved items arrive separately as 0x9D action 0x17 and skills as 0x23 (#765).
        */
       readonly type: 'WeaponSwitch'
     }
@@ -489,10 +526,9 @@ export type ServerEvent =
   | {
       /**
        * 0x7C UseSpecialItem (6B, D2Client.dll 0x6fb5d2a0 -> 0x6fb31aa0):
-       * Sent by D2Game.dll (0x6fcac3b0) after using a Tome (`tbk`/`ibk`) or item spell.
-       * Looks up existing unit `(unitType, id)` via `D2CLIENT_FindClientSideUnit` (0x6fb54e20)
-       * and expires temporary StatList 0x36 (`STATLIST_GetStatListFromUnitAndFlag(pUnit, 0x36)`).
-       * Never modifies `eMode` and never spawns a ground/world unit.
+       * Looks up any existing client unit `(unitType 0..5, id)` via `0x6fb54e20`; if temporary
+       * state `0x36` (54, uninterruptable) StatList exists (`D2Common.#10871`), clears and frees it
+       * (`#10945`/`#11111`/`#11108`) and refreshes anim/velocity (`#10819`, skipping unit types >= 4).
        */
       readonly type: 'UseSpecialItem'
       readonly unitType: UnitType
@@ -500,11 +536,11 @@ export type ServerEvent =
     }
   | {
       /**
-       * 0x7D SetItemState (18B, D2Client.dll 0x6fb5e1f0 -> 0x6fb34df0; D2Game.dll 0x6FC3EFC0).
+       * 0x7D SetItemState (18B, D2Client.dll 0x6fb5e1f0 -> 0x6fb34df0; D2Game.dll 0x6fc3efc0).
        * Wire: `[0x7D, u8 ownerType, u32 ownerId, u32 itemId, u32 flag, u32 enabled]`.
-       * Sent only from InvMode.cpp with `flag = IFLAG_BROKEN (0x100)` or `IFLAG_REPAIRED (0x200)`.
-       * The client handler only ever toggles IFLAG_BROKEN: 0x100 -> SetItemFlag(0x100, enabled),
-       * 0x200 -> SetItemFlag(0x100, 0); any other flag is ignored. It never touches IFLAG_IDENTIFIED.
+       * Looks up item in table[4] and owner `(ownerType, ownerId)` via `0x6fb54e20` (returning on miss).
+       * Only handles `0x100` (IFLAG_BROKEN = enabled, detach component/stats) and `0x200` (clear
+       * IFLAG_BROKEN, restore component/stats), then recalculates owner equipment (`0x6fb32fe0`).
        */
       readonly type: 'ItemFlagUpdate'
       readonly ownerType: number
@@ -513,21 +549,34 @@ export type ServerEvent =
       readonly flag: number
       readonly enabled: number
       /**
-       * 0x40 (D2Client.dll 0x6fb5d340 -> 0x6fb321b0): ITEMS_SetItemFlag(item, flag, enabled) with the raw flag,
-       * unlike 0x7D which only maps IFLAG_BROKEN / IFLAG_REPAIRED.
+       * 0x40 (D2Client.dll 0x6fb5d340 -> 0x6fb321b0): D2Common.#10977(item, flag, enabled) with raw flag,
+       * unlike 0x7D which only maps IFLAG_BROKEN (0x100) / IFLAG_REPAIRED (0x200).
        */
       readonly direct?: boolean | undefined
     }
   | {
       /**
-       * 0x47 Relator1 / 0x48 Relator2 (11B, D2Client.dll 0x6fb5e2b0 / 0x6fb5e260):
-       * Looks up the unit `(pkt[1], u32 @3)` via 0x6fb54e20 and only refreshes it (0x6fb32fe0).
-       * Carries no item stat or flag update.
+       * 0x47 RefreshUnitItems1 / 0x48 RefreshUnitItems2 (11B, D2Client.dll 0x6fb5e2b0 / 0x6fb5e260;
+       * D2Game.dll 0x6fcaaec0 / 0x6fcaae60).
+       * Wire: `[op, u8 unitType@1, u8 subParam@2, u32LE unitId@3, u32LE value@7]`.
+       * Client reads `(u8@1, u32@3)` for `0x6fb54e20` and calls `0x6fb32fe0` (equipped-item recalc).
+       * Bytes `@2` and `@7..10` are unread by the client and retained for lossless wire roundtrip.
        */
       readonly type: 'ItemRelate'
       readonly opcode: 0x47 | 0x48
+      /** Validated wire unit type (`0..5`) from `@1`, or `undefined` when outside `0..5`. */
+      readonly unitType?: UnitType | undefined
+      /** Raw wire unit type byte at `@1` (`shr edx, 8; movzx edx, dl`). */
+      readonly rawUnitType?: number | undefined
+      /** Raw unread byte at `@2` (`D2Game 0x6fcaae7f` arg for `0x48`, `0` for `0x47`). */
+      readonly subParam?: number | undefined
+      /** Host unit ID (`u32LE@3`, player or hireling passed to `0x6fb54e20`). */
+      readonly unitId?: number | undefined
+      /** Legacy `u16LE@1` view (`rawUnitType | (subParam << 8)`). */
       readonly param: number
+      /** Legacy alias of `unitId` (`u32LE@3`). */
       readonly itemId: number
+      /** Unread trailing `u32LE@7` preserved for lossless encoder roundtrip. */
       readonly value: number
     }
   | {
@@ -565,6 +614,8 @@ export type ServerEvent =
       readonly itemId?: number | undefined
       readonly slot?: number | undefined
       readonly isHotkey?: boolean | undefined
+      /** Raw S2C 0x7B u16LE @2 preserved when non-canonical (bits 12..14 or unbound !== 0xFFFF) for lossless roundtrip. */
+      readonly rawSkillWord?: number | undefined
     }
   | {
       readonly type: 'Npc'
@@ -607,6 +658,12 @@ export type ServerEvent =
       readonly type: 'WaypointMenu'
       readonly unitId: number
       readonly open: readonly number[]
+      /** Raw u16LE header at pkt[5..6] (`D2Common.#10979`: 0x0102 keeps mask, 0x0000/0x0101 resets mask; else invalid). */
+      readonly header?: number | undefined
+      /** True iff `header` is one of `{0x0102, 0x0000, 0x0101}` accepted by `D2Common.#10979` (`0x6fdb7d81`). */
+      readonly headerValid?: boolean | undefined
+      /** Raw 14-byte waypoint mask at pkt[7..20] preserved for lossless encoder roundtrip. */
+      readonly rawMaskBytes?: Uint8Array | undefined
     }
   | {
       readonly type: 'QuestState'
@@ -689,10 +746,14 @@ export type ServerEvent =
     }
   | {
       readonly type: 'Chat'
-      readonly kind: 'say' | 'whisper' | 'overhead' | 'system' | 'event'
+      readonly kind: 'say' | 'whisper' | 'overhead' | 'system' | 'event' | 'ignored'
       readonly from?: string | undefined
       readonly speaker?: string | undefined
       readonly unit?: UnitRef | undefined
+      /** Raw S2C 0x26 wire unitType @3 preserved when outside 0..5 for lossless roundtrip. */
+      readonly rawUnitType?: number | undefined
+      /** Raw S2C 0x26 wire unitId @4 preserved when `rawUnitType` is outside 0..5 for lossless roundtrip. */
+      readonly rawUnitId?: number | undefined
       readonly text: string
       readonly color?: number | undefined
       readonly locale?: number | undefined

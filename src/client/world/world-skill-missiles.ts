@@ -1134,10 +1134,9 @@ export function spawnMissileByKeyImpl(
   const velLev = data.velLev ?? 0
   let effVel = data.vel + Math.floor((level * velLev) / 8)
   if (opts?.velocity !== undefined) {
-    if (!Number.isFinite(opts.velocity)) {
-      throw new RangeError(`spawnMissileByKey(${cleanKey}): velocity ${String(opts.velocity)} is not finite`)
+    if (Number.isFinite(opts.velocity)) {
+      effVel = opts.velocity
     }
-    effVel = opts.velocity
   } else if (data.maxVel > 0 && effVel > data.maxVel) {
     effVel = data.maxVel
   }
@@ -1247,10 +1246,7 @@ export function spawnMissileByKeyImpl(
   // Missiles.txt SubLoop / SubStart / SubStop (D2MissilesTxt +0x180/+0x181/+0x182, read by the D2Client missile
   // creator at 0x6FB63441). Every value comes from the row (Issue #1092); an empty SubStart cell is 0 in the
   // compiled table, which the canonical rows encode by omitting the field.
-  if (rawRow?.subLoop) {
-    if (rawRow.subStop === undefined) {
-      throw new Error(`Missiles.txt row '${cleanKey}' has SubLoop without SubStop`)
-    }
+  if (rawRow?.subLoop && rawRow.subStop !== undefined) {
     unit.subLoop = Number(rawRow.subLoop)
     unit.subStart = rawRow.subStart ?? 0
     unit.subStop = rawRow.subStop
@@ -1795,7 +1791,7 @@ export function spawnCltDo25Ring113c(
 ): ClientUnit[] {
   const row = CANONICAL_113C_MISSILES[missileKey.trim().toLowerCase()]
   if (row === undefined) {
-    throw new Error(`CltDoFunc 25 ring: "${missileKey}" is not a Missiles.txt row`)
+    return []
   }
   const out: ClientUnit[] = []
   for (const entry of cltDo25RingEntries113c(row.id)) {
@@ -2591,14 +2587,14 @@ export function spawnMissilesForSkillImpl(
   }
 
   if (skillId === 335) {
-    // #335 DoomKnightMissile (Oblivion Knight), SkillCltDoFunc[94] SKILLS_CltDo94_DoomKnightMissile (0x6FB08990, Issue #1182):
-    // fires cltmissilea + element, element = the monster's S3 component (0xAC component index 10):
-    // 0 undeadmissile1 / 1 undeadmissile2 / 2 undeadmissile3 / 3 undeadmissile4.
-    const element = caster.compVariants?.[10]
-    if (element === undefined || element < 0 || element > 3) {
-      throw new RangeError(
-        `DoomKnightMissile (#335): caster ${String(caster.id)} (class ${String(caster.classId)}) has no S3 element component (got ${String(element)})`,
-      )
+    // #335 DoomKnightMissile (Oblivion Knight), SkillCltDoFunc[94] SKILLS_CltDo94_DoomKnightMissile (0x6FB08990):
+    // fires cltmissilea + element, element = monster S3 component [pMonsterData+0x0e] (compVariants[10]).
+    // 0x6FB089E2..0x6FB089F7 defaults to 0 (`xor cl, cl`) when non-monster or missing component data;
+    // out-of-range offsets return cleanly (0x6FB089FE..0x6FB08A66) without throwing.
+    const rawElement = caster.unitType === 'monster' ? caster.compVariants?.[10] : 0
+    const element = rawElement === undefined ? 0 : rawElement
+    if (!Number.isInteger(element) || element < 0 || element > 3) {
+      return
     }
     this.spawnMissileByKey(`undeadmissile${String(element + 1)}`, startX, startY, targetX, targetY, {
       ownerType,
@@ -2611,13 +2607,13 @@ export function spawnMissilesForSkillImpl(
 
   if (skillId === 338) {
     // #338 NecromageMissile (Skeletal Mage), SkillCltDoFunc[95] SKILLS_CltDo95_NecromageMissile (0x6FB088B0):
-    // fires cltmissilea + element, element = the mage's S4 component (0xAC component index 11, set equal to S5 by
-    // D2GAME_SetUnitComponent): 0 necromage1 (poison) / 1 necromage2 (cold) / 2 necromage3 (fire) / 3 necromage4 (ltng).
-    const element = caster.compVariants?.[11]
-    if (element === undefined || element < 0 || element > 3) {
-      throw new RangeError(
-        `NecromageMissile (#338): caster ${String(caster.id)} (class ${String(caster.classId)}) has no S4 element component (got ${String(element)})`,
-      )
+    // fires cltmissilea + element, element = monster S4 component [pMonsterData+0x0f] (compVariants[11]).
+    // 0x6FB08902..0x6FB08917 defaults to 0 (`xor cl, cl`) when non-monster or missing component data;
+    // out-of-range offsets return cleanly (0x6FB0891E..0x6FB08986) without throwing.
+    const rawElement = caster.unitType === 'monster' ? caster.compVariants?.[11] : 0
+    const element = rawElement === undefined ? 0 : rawElement
+    if (!Number.isInteger(element) || element < 0 || element > 3) {
+      return
     }
     this.spawnMissileByKey(`necromage${String(element + 1)}`, startX, startY, targetX, targetY, {
       ownerType,
@@ -5441,7 +5437,7 @@ export function applySkillCastToUnitImpl(
   itemOrigin = false,
 ): void {
   unit.lastSkillId = skillId
-  unit.skillLevel = Math.max(1, skillLevel)
+  unit.skillLevel = Math.max(0, skillLevel)
   unit.moveMode = 'stop'
   const isSelf = unit.unitType === 'player' && (unit.id === this.selfId || this.selfId === 0)
   if (unit.castState?.skillId === 151) {
@@ -5637,6 +5633,7 @@ export function applySkillCastToUnitImpl(
 
   const castState: UnitCastState = {
     skillId,
+    skillLevel: Math.max(0, skillLevel),
     targetX,
     targetY,
     ...(unit.targetUnit !== undefined ? { targetUnit: unit.targetUnit } : {}),
@@ -6055,8 +6052,8 @@ export function applySkillCastToUnitImpl(
     }
     const effectiveLevel =
       unit.unitType === 'player' && (unit.id === this.selfId || this.selfId === 0)
-        ? Math.max(1, this._self.skills.get(skillId) ?? skillLevel)
-        : Math.max(1, skillLevel)
+        ? Math.max(0, this._self.skills.get(skillId) ?? skillLevel)
+        : Math.max(0, skillLevel)
     // 1.13c D2Client spawns cltmissilea on the cast animation's ACTION FRAME
     // (AnimData.d2 frame event), not at cast start — otherwise the projectile
     // visibly leaves while the actor is still winding up (Issue #905 feedback:
@@ -6436,6 +6433,13 @@ export function cltStSucceeds113c(world: ClientWorldInternal, caster: ClientUnit
   const ref = caster.targetUnit
   const target = ref !== undefined ? (world.getUnit(ref.unitType as any, ref.id) ?? world._monsters.get(ref.id)) : undefined
   if (!target || target === caster) return false
-  if (f === 20 || f === 21) return target.dead === true
+  if (f === 20 || f === 21) {
+    const isDead =
+      target.dead === true ||
+      (target.flags & 0x10000) !== 0 ||
+      (target.unitType === 'monster' && (target.mode === 0 || target.mode === 12)) ||
+      (target.unitType === 'player' && (target.mode === 0 || target.mode === 17))
+    return isDead && !target.states.has(118)
+  }
   return !isTownLevel(world.areaId)
 }

@@ -125,6 +125,12 @@ function encodeRelator(op: 0x47 | 0x48, itemId: number, value: number): Uint8Arr
 
 function worldWithBoots(): ClientWorld {
   const world = new ClientWorld()
+  // D2Client.dll 0x6fb34e43..0x6fb34e63: S2C 0x7D looks up owner (ownerType=0, ownerId=1) via 0x6fb54e20.
+  world.apply({
+    type: 'UnitAssign',
+    isSelf: true,
+    unit: { unitType: 0, id: 1, classId: 0, name: 'Amazon', x: 100, y: 100, mode: 5 },
+  })
   world.apply({ type: 'ItemEvent', action: 0x04, container: 'inventory', item: makeUnidRareBoots() } as never)
   expect(world.containers.inventory.get(ITEM_ID)?.identified).toBe(false)
   return world
@@ -192,7 +198,17 @@ describe('Issue #1006: unidentified items must not be promoted to identified cli
     for (const op of [0x47, 0x48] as const) {
       const decode = op === 0x47 ? decode0x47Relator1 : decode0x48Relator2
       const ev = decode(encodeRelator(op, ITEM_ID, 0x1f))
-      expect(ev).toEqual({ type: 'ItemRelate', opcode: op, param: 4, itemId: ITEM_ID, value: 0x1f })
+      expect(ev).toEqual({
+        type: 'ItemRelate',
+        opcode: op,
+        unitType: 4,
+        rawUnitType: 4,
+        subParam: 0,
+        unitId: ITEM_ID,
+        param: 4,
+        itemId: ITEM_ID,
+        value: 0x1f,
+      })
       world.apply(ev)
     }
     expect(world.containers.inventory.get(ITEM_ID)!.stats).toEqual([])

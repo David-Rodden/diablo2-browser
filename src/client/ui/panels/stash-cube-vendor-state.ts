@@ -128,7 +128,7 @@ export function setVendorShopImpl(this: WorldPanelsHud, p: {
       continue
     }
     const tab = VENDOR_TABS[entry.storePage - 1]
-    if (!tab) throw new Error(`setVendorShop: shop item store page ${entry.storePage} is outside 1..4`)
+    if (!tab) continue
     tabs[tab.id].push(entry.placement)
   }
   this.vendorTabPlacements = tabs

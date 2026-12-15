@@ -33,6 +33,7 @@ export interface SettingsStoreOptions {
 
 const COMPARE_KEYS: readonly SettingsKey[] = [
   'serverHost',
+  'onlineTransport',
   'lang',
   'lightingPreset',
   'lightQuality',

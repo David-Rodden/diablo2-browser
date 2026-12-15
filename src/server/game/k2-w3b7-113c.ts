@@ -453,6 +453,26 @@ const D2GAME_SHRINE_EFFECT_COUNT_VA_113C = 0x6fd27e4c
 const D2GAME_SHRINE_EFFECT_TABLE_VA_113C = 0x6fd27d50
 const D2GAME_OBJECT_OPERATE_TABLE_VA_113C = 0x6fd27bb8
 const D2GAME_IAT_IS_BAD_CODE_PTR_VA_113C = 0x6fd18d14
+const D2GAME_CODE_START_VA_113C = 0x6fc21000
+const D2GAME_CODE_END_VA_113C = 0x6fd18000
+
+/**
+ * Models `KERNEL32.dll!IsBadCodePtr` (`call DWORD PTR ds:0x6FD18D14`):
+ * rejects pointers outside `D2Game.dll` `.text` (`0x6FC21000..0x6FD17FFF`) and honors
+ * an explicit test fault-injection sentinel `[0x6FD18D14] === 1`, while allowing real
+ * PE/Wine IAT thunk addresses stored in `0x6FD18D14`.
+ */
+function isBadD2GameCodePtr113c(m: D2KernMemory113c, pfn: number): boolean {
+  const va = pfn >>> 0
+  if (va < D2GAME_CODE_START_VA_113C || va >= D2GAME_CODE_END_VA_113C) {
+    return true
+  }
+  try {
+    return (m.u32(D2GAME_IAT_IS_BAD_CODE_PTR_VA_113C) >>> 0) === 1
+  } catch {
+    return false
+  }
+}
 
 let k2W3B7StackPtr = 0x7e780000
 
@@ -848,24 +868,24 @@ export function OBJ_HealLifeCurePoisonFreezeAndPurgeStates_6FC89DE0_113c(
 }
 
 /**
- * [8/45] Rolls a 0..99 random number on `pObject->tSeed` (`+0x20`) against entry `nIndex` in the
- * 12-byte object shrine/trap effect table at `0x6FD27D50` (count at `0x6FD27E4C`), asserts
- * `!IsBadCodePtr(entry.pfnHandler)` (line `0x10F5`), and dispatches `entry.pfnHandler(pGame, pObject, entry.dwArg)`.
+ * [8/45] Rolls a 0..99 random number on `pPlayer->tSeed` (`+0x20`) against entry `nIndex` in the
+ * 12-byte object shrine/stat-reward effect table at `0x6FD27D50` (count at `0x6FD27E4C`), asserts
+ * `!IsBadCodePtr(entry.pfnHandler)` (line `0x10F5`), and dispatches `entry.pfnHandler(pGame, pPlayer, entry.dwArg)`.
  *
- * Binary convention: `cl = nIndex`, `edi = pObject`, `[esp+4] = pGame` (`ret 4`).
+ * Binary convention: `cl = nIndex`, `edi = pPlayer`, `[esp+4] = pGame` (`ret 4`).
  *
  * @va D2Game:0x6FC89E50
  */
 export function OBJ_RollAndDispatchObjectEffectTable_6FC89E50_113c(
   m: D2KernMemory113c,
   nIndex: number,
-  pObject: number,
+  pPlayer: number,
   pGame: number,
   onDispatchEffect?: (
     m: D2KernMemory113c,
     pfnHandlerVa: number,
     pGame: number,
-    pObject: number,
+    pPlayer: number,
     dwArg: number,
   ) => number,
 ): number {
@@ -876,7 +896,7 @@ export function OBJ_RollAndDispatchObjectEffectTable_6FC89E50_113c(
     return 0
   }
 
-  const newSeedLo = stepSeed64InPlace113c(m, (pObject + 0x20) >>> 0) >>> 0
+  const newSeedLo = stepSeed64InPlace113c(m, (pPlayer + 0x20) >>> 0) >>> 0
   const nRoll = (newSeedLo % 100) >>> 0
   const pEntry = (D2GAME_SHRINE_EFFECT_TABLE_VA_113C + imul32(idx, 12)) >>> 0
   const dwChance = m.u32((pEntry + 0x04) >>> 0) >>> 0
@@ -885,41 +905,41 @@ export function OBJ_RollAndDispatchObjectEffectTable_6FC89E50_113c(
   }
 
   const pfnHandler = m.u32(pEntry) >>> 0
-  const bBadCodePtr = pfnHandler === 0 || m.u32(D2GAME_IAT_IS_BAD_CODE_PTR_VA_113C) !== 0
+  const bBadCodePtr = isBadD2GameCodePtr113c(m, pfnHandler)
   if (bBadCodePtr) {
     throw new D2CommonAssertError('Objects.cpp', 0x10f5)
   }
 
   const dwArg = m.u32((pEntry + 0x08) >>> 0) >>> 0
   if (onDispatchEffect !== undefined) {
-    return onDispatchEffect(m, pfnHandler, pGame >>> 0, pObject >>> 0, dwArg) | 0
+    return onDispatchEffect(m, pfnHandler, pGame >>> 0, pPlayer >>> 0, dwArg) | 0
   }
   switch (pfnHandler) {
     case 0x6fc89730:
       return OBJECTS_AddUnitMaxAndCurrentManaFixed8_6FC89730_113c(
         m,
         pGame >>> 0,
-        pObject >>> 0,
+        pPlayer >>> 0,
         dwArg | 0,
       ) | 0
     case 0x6fc89710:
-      return OBJECTS_GrantUnitEnergy_6FC89710_113c(m, pGame >>> 0, pObject >>> 0, dwArg | 0) | 0
+      return OBJECTS_GrantUnitEnergy_6FC89710_113c(m, pGame >>> 0, pPlayer >>> 0, dwArg | 0) | 0
     case 0x6fc896f0:
-      return OBJECTS_GrantUnitDexterity_6FC896F0_113c(m, pGame >>> 0, pObject >>> 0, dwArg | 0) | 0
+      return OBJECTS_GrantUnitDexterity_6FC896F0_113c(m, pGame >>> 0, pPlayer >>> 0, dwArg | 0) | 0
     case 0x6fc896d0:
-      return OBJECTS_GrantUnitVitality_6FC896D0_113c(m, pGame >>> 0, pObject >>> 0, dwArg | 0) | 0
+      return OBJECTS_GrantUnitVitality_6FC896D0_113c(m, pGame >>> 0, pPlayer >>> 0, dwArg | 0) | 0
     case 0x6fc896b0:
-      return OBJECTS_GrantUnitStrength_6FC896B0_113c(m, pGame >>> 0, pObject >>> 0, dwArg | 0) | 0
+      return OBJECTS_GrantUnitStrength_6FC896B0_113c(m, pGame >>> 0, pPlayer >>> 0, dwArg | 0) | 0
     case 0x6fc89670:
       return OBJECTS_AddUnitMaxAndCurrentLifeFixed8_6FC89670_113c(
         m,
         pGame >>> 0,
-        pObject >>> 0,
+        pPlayer >>> 0,
         dwArg | 0,
       ) | 0
     case 0x6fc89650:
       return (
-        OBJECTS_GrantUnitSkillPoints_6FC89650_113c(m, pGame >>> 0, pObject >>> 0, dwArg | 0) | 0
+        OBJECTS_GrantUnitSkillPoints_6FC89650_113c(m, pGame >>> 0, pPlayer >>> 0, dwArg | 0) | 0
       )
     default:
       return 0
@@ -2470,8 +2490,9 @@ export function OBJ_OperateShrine_6FC8DA00_113c(
   }
   if (pfnEffect !== 0) {
     const bBadCodePtr =
-      (onIsBadCodePtr !== undefined && onIsBadCodePtr(pfnEffect)) ||
-      m.u32(D2GAME_IAT_IS_BAD_CODE_PTR_VA_113C) !== 0
+      onIsBadCodePtr !== undefined
+        ? onIsBadCodePtr(pfnEffect)
+        : isBadD2GameCodePtr113c(m, pfnEffect)
     if (bBadCodePtr) {
       throw new D2CommonAssertError('Objects.cpp', 0xa5d)
     }

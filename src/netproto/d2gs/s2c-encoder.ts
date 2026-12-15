@@ -187,13 +187,23 @@ function encode0x3EUpdateItemStats(
   return out
 }
 
-function encodePlayerStatPacket(stat: number, value: number, param?: number): Uint8Array {
-  return encode0x1D_0x1E_0x1FStat(stat, value, param)
+function encodePlayerStatPacket(
+  stat: number,
+  value: number,
+  param?: number,
+  source?: 0x19 | 0x1d | 0x1e | 0x1f | undefined,
+): Uint8Array {
+  return encode0x1D_0x1E_0x1FStat(stat, value, param, source)
 }
 
-function encodeMonsterAttrPacket(mercId: number, stat: number, value: number): Uint8Array {
+function encodeMonsterAttrPacket(
+  mercId: number,
+  stat: number,
+  value: number,
+  source?: 0x9e | 0x9f | 0xa0,
+): Uint8Array {
   const intVal = Math.trunc(value)
-  if (intVal >= 0 && intVal <= 0xff) {
+  if (source === 0x9e || (source === undefined && intVal >= 0 && intVal <= 0xff)) {
     const w = new ByteWriter(7)
     w.u8(0x9e)
     w.u8(stat & 0xff)
@@ -201,7 +211,7 @@ function encodeMonsterAttrPacket(mercId: number, stat: number, value: number): U
     w.u8(intVal & 0xff)
     return w.toUint8Array()
   }
-  if (intVal >= 0 && intVal <= 0xffff) {
+  if (source === 0x9f || (source === undefined && intVal >= 0 && intVal <= 0xffff)) {
     const w = new ByteWriter(8)
     w.u8(0x9f)
     w.u8(stat & 0xff)
@@ -215,6 +225,36 @@ function encodeMonsterAttrPacket(mercId: number, stat: number, value: number): U
   w.u32LE(mercId >>> 0)
   w.u32LE(intVal >>> 0)
   return w.toUint8Array()
+}
+
+function encode0x51AssignObject(
+  uType: number,
+  uId: number,
+  classId: number,
+  x: number,
+  y: number,
+  mode: number,
+  interactType: number,
+): Uint8Array {
+  const w = new ByteWriter(14)
+  w.u8(0x51)
+  w.u8(uType & 0xff)
+  w.u32LE(uId >>> 0)
+  w.u16LE(classId & 0xffff)
+  w.u16LE(x & 0xffff)
+  w.u16LE(y & 0xffff)
+  w.u8(mode & 0xff)
+  w.u8(interactType & 0xff)
+  return w.toUint8Array()
+}
+
+/**
+ * `D2Game.dll 0x6fd1382e..0x6fd13839`: monster hit (`cmd 0x06` GH / `cmd 0x13` non-FHR) low-7-bit
+ * life encoding (`0 -> 0`, `1 -> 1`, `2..128 -> 1..127 (0x7f)`), leaving bit 7 clear (flag `0x100`).
+ */
+function encodeMonsterHitLifeByte113c(lifePct: number): number {
+  const v = Math.max(0, Math.min(128, Math.trunc(lifePct)))
+  return (v > 1 ? v - 1 : v) & 0x7f
 }
 
 function encodeUnitAssignEvent(
@@ -246,6 +286,21 @@ function encodeUnitAssignEvent(
 
   const x = (ev.unit?.x ?? ev.x ?? 0) & 0xffff
   const y = (ev.unit?.y ?? ev.y ?? 0) & 0xffff
+
+  // Preserve explicit wire S2C 0x51 (14B, D2Client.dll 0x6fb5df40) even when uType is 0, 1, or 5.
+  if (ev.source === 0x51) {
+    return [
+      encode0x51AssignObject(
+        uType,
+        uId,
+        classId,
+        x,
+        y,
+        ev.unit?.mode ?? 0,
+        ev.unit?.interactType ?? ev.unit?.flags ?? 0,
+      ),
+    ]
+  }
 
   if (uType === 0) {
     const w = new ByteWriter(26)
@@ -309,16 +364,17 @@ function encodeUnitAssignEvent(
     return [w.toUint8Array()]
   }
 
-  const w = new ByteWriter(14)
-  w.u8(0x51)
-  w.u8(uType & 0xff)
-  w.u32LE(uId)
-  w.u16LE(classId & 0xffff)
-  w.u16LE(x)
-  w.u16LE(y)
-  w.u8((ev.unit?.mode ?? 0) & 0xff)
-  w.u8((ev.unit?.flags ?? 0) & 0xff)
-  return [w.toUint8Array()]
+  return [
+    encode0x51AssignObject(
+      uType,
+      uId,
+      classId,
+      x,
+      y,
+      ev.unit?.mode ?? 0,
+      ev.unit?.interactType ?? ev.unit?.flags ?? 0,
+    ),
+  ]
 }
 
 function encodeItemEvent(
@@ -750,6 +806,9 @@ export function encodeTypedServerEventToS2cPackets(
         }
         return [w.toUint8Array()]
       }
+      if (ev.raw !== undefined) {
+        return [ev.raw.slice()]
+      }
       if (op === 0x57 && ev.monsterEnchant) {
         const m = ev.monsterEnchant
         const w = new ByteWriter(14)
@@ -760,8 +819,8 @@ export function encodeTypedServerEventToS2cPackets(
         w.u8((m.bossMods[0] ?? 0) & 0xff)
         w.u8((m.bossMods[1] ?? 0) & 0xff)
         w.u8((m.bossMods[2] ?? 0) & 0xff)
-        w.u8(0)
-        w.u16LE(m.champion ? 1 : 0)
+        w.u8((m.unusedByte11 ?? 0) & 0xff)
+        w.u16LE((m.rawChampion !== undefined ? m.rawChampion : m.champion ? 1 : 0) & 0xffff)
         return [w.toUint8Array()]
       }
       if (op === 0x5f) {
@@ -800,6 +859,21 @@ export function encodeTypedServerEventToS2cPackets(
         w.u8(0x98)
         w.u32LE(ev.evilHut.monsterId >>> 0)
         w.u16LE(ev.evilHut.value < 0 ? 0xffff : (ev.evilHut.value & 0xffff))
+        return [w.toUint8Array()]
+      }
+      if (op === 0xa6 && ev.runewordUpdate) {
+        const u = ev.runewordUpdate
+        if (u.shortRaw !== undefined) {
+          return [u.shortRaw.slice()]
+        }
+        const totalLen = 6 + u.recordBytes.byteLength
+        const wireLen = (u.packetLen !== undefined ? u.packetLen : totalLen) & 0xffff
+        const w = new ByteWriter(totalLen)
+        w.u8(0xa6)
+        w.u8(u.subType & 0xff)
+        w.u16LE(wireLen)
+        w.u16LE(u.recordIndex & 0xffff)
+        w.bytes(u.recordBytes)
         return [w.toUint8Array()]
       }
       const fixedLen = op < S2C_PACKET_SIZES.length ? S2C_PACKET_SIZES[op]! : 0
@@ -902,7 +976,7 @@ export function encodeTypedServerEventToS2cPackets(
     }
 
     case 'CanGoToAct':
-      return [new Uint8Array([0x61, ev.act & 0xff])]
+      return [new Uint8Array([0x61, (ev.cutsceneId ?? ev.act) & 0xff])]
 
     case 'OpenUi': {
       // D2Client.dll 0x6fb50250 accepts uiId in {0, 1, 4, 5, 6, 7}; 2, 3, and >7 are fatal.
@@ -953,23 +1027,53 @@ export function encodeTypedServerEventToS2cPackets(
       const cx = (ev.from?.x ?? ev.currentX ?? ev.x ?? tx) & 0xffff
       const cy = (ev.from?.y ?? ev.currentY ?? ev.y ?? ty) & 0xffff
 
+      // Preserve explicit wire S2C 0x10 (16B, D2Client.dll 0x6fb5f4c0) losslessly across all unit types & cmds (incl. 0x07).
+      if (ev.source === 0x10) {
+        const defaultMoveType =
+          ev.mode === 'walk'
+            ? 0x00
+            : ev.mode === 'knockback'
+              ? 0x14
+              : ev.mode === 'stop'
+                ? 0x07
+                : 0x18
+        const w = new ByteWriter(16)
+        w.u8(0x10)
+        w.u8(uType & 0xff)
+        w.u32LE(uId)
+        w.u8((ev.moveType ?? defaultMoveType) & 0xff)
+        w.u8(
+          ev.rawTargetType !== undefined
+            ? ev.rawTargetType & 0xff
+            : toWireUnitType(ev.target?.unitType, 0),
+        )
+        w.u32LE((ev.rawTargetId ?? ev.target?.id ?? 0) >>> 0)
+        w.u16LE(cx)
+        w.u16LE(cy)
+        return [w.toUint8Array()]
+      }
+
       // Monster / NPC movement MUST emit 0x67 / 0x68 / 0x6D (NEVER 0x0F PlayerMove, #1778).
+      // Gate synthetic mode/target fallbacks on ev.npc === undefined so 0x67/0x68 with cmd=0x07
+      // ('stop') are never downgraded to 10B 0x6D (which also triggers stat 0x148++).
       if (uType === 1) {
-        if (ev.npc?.opcode === 0x6d || ev.mode === 'stop') {
+        if (ev.npc?.opcode === 0x6d || (ev.npc === undefined && ev.mode === 'stop')) {
+          const stopX = (ev.npc ? ev.npc.s[0] : tx) & 0xffff
+          const stopY = (ev.npc ? ev.npc.s[1] : ty) & 0xffff
           const life = ev.npc ? (ev.npc.s[2] & 0xff) : 128
           const w = new ByteWriter(10)
           w.u8(0x6d)
           w.u32LE(uId)
-          w.u16LE(tx)
-          w.u16LE(ty)
+          w.u16LE(stopX)
+          w.u16LE(stopY)
           w.u8(life)
           return [w.toUint8Array()]
         }
-        if (ev.npc?.opcode === 0x68 || ev.target !== undefined) {
+        if (ev.npc?.opcode === 0x68 || (ev.npc === undefined && ev.target !== undefined)) {
           const cmd =
             ev.npc?.cmd ??
             ev.moveType ??
-            (ev.mode === 'run' ? 0x18 : ev.mode === 'knockback' ? 0x0e : 0x00)
+            (ev.mode === 'run' ? 0x18 : ev.mode === 'knockback' ? 0x14 : 0x00)
           const driftX = (ev.npc?.driftCheckAt?.x ?? cx) & 0xffff
           const driftY = (ev.npc?.driftCheckAt?.y ?? cy) & 0xffff
           const targetType =
@@ -1005,7 +1109,7 @@ export function encodeTypedServerEventToS2cPackets(
         const cmd =
           ev.npc?.cmd ??
           ev.moveType ??
-          (ev.mode === 'run' ? 0x17 : ev.mode === 'knockback' ? 0x0e : 0x01)
+          (ev.mode === 'run' ? 0x17 : ev.mode === 'knockback' ? 0x14 : 0x01)
         const b0A = ev.npc ? (ev.npc.s[2] & 0xff) : 0
         const pathType = (ev.pathType ?? (ev.npc ? ev.npc.s[3] : 0)) & 0xff
         const velPct = ev.velocityPercent ?? (ev.npc ? ev.npc.s[4] : 0)
@@ -1046,8 +1150,8 @@ export function encodeTypedServerEventToS2cPackets(
         w.u8(uType & 0xff)
         w.u32LE(uId)
         w.u8((ev.moveType ?? defaultMoveType) & 0xff)
-        w.u8(toWireUnitType(ev.target.unitType, 0))
-        w.u32LE(ev.target.id >>> 0)
+        w.u8(ev.rawTargetType !== undefined ? ev.rawTargetType & 0xff : toWireUnitType(ev.target.unitType, 0))
+        w.u32LE((ev.rawTargetId ?? ev.target.id) >>> 0)
         w.u16LE(cx)
         w.u16LE(cy)
         return [w.toUint8Array()]
@@ -1208,10 +1312,14 @@ export function encodeTypedServerEventToS2cPackets(
           }
         }
       }
-      if (uType === 2) {
+      if (
+        ev.source === 0x0e ||
+        ev.eventCode !== undefined ||
+        (uType === 2 && ev.source !== 0x0c && ev.source !== 0x0d)
+      ) {
         const w = new ByteWriter(12)
         w.u8(0x0e)
-        w.u8(2)
+        w.u8(uType & 0xff)
         w.u32LE(uId)
         w.u8((ev.eventCode ?? 3) & 0xff)
         w.u8((ev.eventFlag ?? 0) & 0xff)
@@ -1225,23 +1333,21 @@ export function encodeTypedServerEventToS2cPackets(
         w.u32LE(uId)
         w.u8((ev.rawCmd ?? 0x13) & 0xff)
         w.u8((ev.hitClass ?? 0) & 0xff)
-        w.u8((ev.rawLife ?? ((ev.lifePct ?? 128) & 0x7f)) & 0xff)
+        w.u8((ev.rawLife ?? encodeMonsterHitLifeByte113c(ev.lifePct ?? 128)) & 0xff)
         return [w.toUint8Array()]
       }
       if (uType === 1 && ev.source !== 0x0d) {
         const rawCmd = MONSTER_MODE_TO_CMD[ev.mode ?? 1] ?? 0x07
         const paramByte =
-          rawCmd === 0x08 || rawCmd === 0x09
-            ? 0
-            : rawCmd === 0x06
+          rawCmd === 0x06
+            ? ev.lifePct !== undefined
+              ? encodeMonsterHitLifeByte113c(ev.lifePct)
+              : 0
+            : rawCmd === 0x07
               ? ev.lifePct !== undefined
-                ? ev.lifePct >= 128
-                  ? 0x80
-                  : (ev.lifePct & 0x7f)
+                ? Math.max(0, Math.min(128, Math.trunc(ev.lifePct))) & 0xff
                 : 0
-              : ev.lifePct !== undefined
-                ? Math.max(0, Math.min(128, ev.lifePct)) & 0xff
-                : 0
+              : 0
         const w = new ByteWriter(12)
         w.u8(0x69)
         w.u32LE(uId)
@@ -1293,29 +1399,33 @@ export function encodeTypedServerEventToS2cPackets(
     case 'SkillCast': {
       const casterType = toWireUnitType(ev.caster.unitType, 0)
       const casterId = ev.caster.id >>> 0
-      const skill = (ev.skill ?? ev.skillId ?? 0) & 0xffff
+      const rawSkill = (ev.skill ?? ev.skillId ?? 0) >>> 0
       const level = ev.level & 0xff
+      const param = (ev.param ?? 0) & 0xffff
       if ('unitType' in ev.target) {
         const w = new ByteWriter(16)
         w.u8(ev.triggered ? 0x99 : 0x4c)
         w.u8(casterType)
         w.u32LE(casterId)
-        w.u16LE(skill)
+        w.u16LE(rawSkill & 0xffff)
         w.u8(level)
         w.u8(toWireUnitType(ev.target.unitType, 1))
         w.u32LE(ev.target.id >>> 0)
-        w.u16LE(0)
+        w.u16LE(param)
         return [w.toUint8Array()]
       }
       const w = new ByteWriter(17)
       w.u8(ev.triggered ? 0x9a : 0x4d)
       w.u8(casterType)
       w.u32LE(casterId)
-      w.u32LE(skill)
+      const skillDword = ev.triggered
+        ? ((((ev.rawSkillHighWord ?? 0) & 0xffff) << 16) | (rawSkill & 0xffff)) >>> 0
+        : rawSkill
+      w.u32LE(skillDword)
       w.u8(level)
       w.u16LE(ev.target.x & 0xffff)
       w.u16LE(ev.target.y & 0xffff)
-      w.u16LE(0)
+      w.u16LE(param)
       return [w.toUint8Array()]
     }
 
@@ -1364,7 +1474,11 @@ export function encodeTypedServerEventToS2cPackets(
           return [encodeMonsterAttrPacket(ev.unit.id, ev.stat, ev.value)]
         }
       }
-      return [encodePlayerStatPacket(ev.stat, ev.value, ev.param)]
+      const localSource =
+        ev.source === 0x19 || ev.source === 0x1d || ev.source === 0x1e || ev.source === 0x1f
+          ? ev.source
+          : undefined
+      return [encodePlayerStatPacket(ev.stat, ev.value, ev.param, localSource)]
     }
 
     case 'WalkVerify': {
@@ -1470,6 +1584,7 @@ export function encodeTypedServerEventToS2cPackets(
         const entries =
           ev.states ?? [{ state: ev.state, stats: ev.stats, complete: ev.complete ?? true }]
         const bw = new BitWriter()
+        let aborted = false
         for (const entry of entries) {
           bw.writeBits(entry.state & 0xff, 8)
           const hasStats = Boolean(entry.stats && entry.stats.length > 0) || !entry.complete
@@ -1478,10 +1593,15 @@ export function encodeTypedServerEventToS2cPackets(
           } else {
             bw.writeBit(1)
             writeStateStats(bw, entry.stats, tables, entry.complete)
-            if (!entry.complete) break
+            if (!entry.complete) {
+              aborted = true
+              break
+            }
           }
         }
-        bw.writeBits(0xff, 8)
+        if (!aborted) {
+          bw.writeBits(0xff, 8)
+        }
         const tail = bw.toUint8Array()
         const totalLen = 7 + tail.byteLength
         const w = new ByteWriter(totalLen)
@@ -1568,8 +1688,18 @@ export function encodeTypedServerEventToS2cPackets(
     case 'ItemRelate': {
       const w = new ByteWriter(11)
       w.u8(ev.opcode)
-      w.u16LE(ev.param & 0xffff)
-      w.u32LE(ev.itemId >>> 0)
+      const rawType =
+        ev.rawUnitType !== undefined
+          ? ev.rawUnitType & 0xff
+          : ev.unitType !== undefined
+            ? toWireUnitType(ev.unitType, 0) & 0xff
+            : ev.param & 0xff
+      const subParam =
+        ev.subParam !== undefined ? ev.subParam & 0xff : (ev.param >>> 8) & 0xff
+      const unitId = (ev.unitId ?? ev.itemId) >>> 0
+      w.u8(rawType)
+      w.u8(subParam)
+      w.u32LE(unitId)
       w.u32LE(ev.value >>> 0)
       return [w.toUint8Array()]
     }
@@ -1637,14 +1767,18 @@ export function encodeTypedServerEventToS2cPackets(
       const extra = ev as {
         readonly isHotkey?: boolean
         readonly slot?: number
+        readonly rawSkillWord?: number
       }
       if (extra.isHotkey) {
         const slot = (extra.slot ?? ev.unitId) & 0xff
         const isUnbound =
           ev.skill < 0 || ev.skill === 0xffff || (ev.skill & 0x7fff) === 0x7fff
-        const word = isUnbound
-          ? 0xffff
-          : (ev.skill & 0x0fff) | (ev.hand === 'left' ? 0x8000 : 0)
+        const word =
+          extra.rawSkillWord !== undefined
+            ? extra.rawSkillWord & 0xffff
+            : isUnbound
+              ? 0xffff
+              : (ev.skill & 0x0fff) | (ev.hand === 'left' ? 0x8000 : 0)
         const w = new ByteWriter(8)
         w.u8(0x7b)
         w.u8(slot)
@@ -1676,7 +1810,7 @@ export function encodeTypedServerEventToS2cPackets(
       if (kind === 'heal') {
         const w = new ByteWriter(7)
         w.u8(0xab)
-        w.u8((ev.unitType ?? 1) & 0xff)
+        w.u8(toWireUnitType(ev.unitType, 1))
         w.u32LE(targetId)
         w.u8(((ev as { readonly result?: number }).result ?? 128) & 0xff)
         return [w.toUint8Array()]
@@ -1742,6 +1876,8 @@ export function encodeTypedServerEventToS2cPackets(
         encode0x63WaypointMenu({
           unitId: ev.unitId >>> 0,
           open: ev.open,
+          header: ev.header,
+          rawMaskBytes: ev.rawMaskBytes,
         }),
       ]
 
@@ -1862,12 +1998,17 @@ export function encodeTypedServerEventToS2cPackets(
         w.i16LE(ev.killCount ?? 0)
         return [w.toUint8Array()]
       }
-      if (source === 0x66 || (ev.kind === 'memberState' && ev.areaId === undefined)) {
-        const w = new ByteWriter(7)
-        w.u8(0x66)
-        w.u32LE(uId)
-        w.u16LE((ev.lifePct ?? 100) & 0xffff)
-        return [w.toUint8Array()]
+      // S2C 0x66 (D2Client.dll 0x6fb5c040 = bare ret) is a dead no-op; memberState updates without
+      // an explicit areaId must encode on S2C 0x7F PartyMemberState (10B, D2Client 0x6fb5d820).
+      if (source === 0x66) {
+        return [
+          encode0x7FPartyMemberPulse({
+            isPlayer: ev.isPlayer === false || ev.relation === 0 ? 0 : 1,
+            lifePercent: (ev.lifePct ?? 100) & 0xffff,
+            unitId: uId,
+            areaId: (ev.areaId ?? 0) & 0xffff,
+          }),
+        ]
       }
       if (source === 0x75 || (ev.kind === 'roster' && ev.action === undefined)) {
         // D2Client.dll 0x6fb5d870 never reads @0x9..0xA and stores full u16 @0xB into [roster+0x30].
@@ -1901,10 +2042,10 @@ export function encodeTypedServerEventToS2cPackets(
       if (source === 0x7f || ev.kind === 'memberState') {
         return [
           encode0x7FPartyMemberPulse({
-            isPlayer: ev.isPlayer === false ? 0 : 1,
+            isPlayer: ev.isPlayer === false || ev.relation === 0 ? 0 : 1,
             lifePercent: (ev.lifePct ?? 100) & 0xffff,
             unitId: uId,
-            areaId: (ev.areaId ?? 1) & 0xffff,
+            areaId: (ev.areaId ?? 0) & 0xffff,
           }),
         ]
       }
@@ -1967,8 +2108,11 @@ export function encodeTypedServerEventToS2cPackets(
             : ev.kind === 'system'
               ? 0x04
               : 0x01)
-      const uType = ev.unit ? toWireUnitType(ev.unit.unitType, 0) : 0
-      const uId = (ev.unit?.id ?? 0) >>> 0
+      const uType =
+        ev.unit !== undefined
+          ? toWireUnitType(ev.unit.unitType, 0)
+          : (ev.rawUnitType ?? 0) & 0xff
+      const uId = (ev.unit?.id ?? ev.rawUnitId ?? 0) >>> 0
       const fromBytes = codec.encode(ev.from ?? ev.speaker ?? '').subarray(0, 15)
       const textBytes = codec.encode(ev.text ?? '').subarray(0, 255)
       const out = new Uint8Array(10 + fromBytes.byteLength + 1 + textBytes.byteLength + 1)
@@ -2000,7 +2144,7 @@ export function encodeTypedServerEventToS2cPackets(
 
     case 'Merc': {
       if (ev.kind === 'hireList') {
-        if (ev.nameId === undefined && ev.value === undefined) {
+        if (ev.nameId === undefined && ev.value === undefined && ev.seed === undefined) {
           return [new Uint8Array([0x4f])]
         }
         const w = new ByteWriter(7)
@@ -2032,7 +2176,7 @@ export function encodeTypedServerEventToS2cPackets(
       }
       if (ev.kind === 'exp') {
         const val = (ev.value ?? 0) >>> 0
-        if (val <= 0xff) {
+        if (ev.source === 0xa1 || (ev.source !== 0xa2 && val <= 0xff)) {
           const w = new ByteWriter(7)
           w.u8(0xa1)
           w.u8((ev.stat ?? 13) & 0xff)
@@ -2044,7 +2188,7 @@ export function encodeTypedServerEventToS2cPackets(
         w.u8(0xa2)
         w.u8((ev.stat ?? 13) & 0xff)
         w.u32LE((ev.mercId ?? 0) >>> 0)
-        w.u16LE(Math.min(0xffff, val) & 0xffff)
+        w.u16LE((ev.source === 0xa2 ? val : Math.min(0xffff, val)) & 0xffff)
         return [w.toUint8Array()]
       }
       // kind === 'stat'
@@ -2056,7 +2200,9 @@ export function encodeTypedServerEventToS2cPackets(
         w.u16LE(0)
         return [w.toUint8Array()]
       }
-      return [encodeMonsterAttrPacket(ev.mercId ?? 0, ev.stat ?? 6, ev.value ?? 0)]
+      const attrSrc =
+        ev.source === 0x9e || ev.source === 0x9f || ev.source === 0xa0 ? ev.source : undefined
+      return [encodeMonsterAttrPacket(ev.mercId ?? 0, ev.stat ?? 6, ev.value ?? 0, attrSrc)]
     }
 
     case 'Portal': {

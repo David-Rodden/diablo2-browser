@@ -4,7 +4,7 @@
  * - 0x5B PlayerInGame (variable u16@1, 0x6fb5d8f0)
  * - 0x5C PlayerLeftGame (5B, 0x6fb5d8e0)
  * - 0x65 PlayerKillCount (7B, 0x6fb5d890)
- * - 0x66 PartyMemberUpdate (7B, 0x6fb5c040)
+ * - 0x66 Ignore6 (7B, 0x6fb5c040 = bare ret no-op)
  * - 0x74 PlayerCorpseAssign (10B, 0x6fb5def0)
  * - 0x75 PlayerPartyInfo (13B, 0x6fb5d870)
  * - 0x7F PartyMemberState (10B, 0x6fb5d820)
@@ -135,20 +135,22 @@ export function decode0x65PlayerKillCount(pkt: Uint8Array): ServerEvent {
   }
 }
 
-/** 0x66 PartyMemberUpdate (7B, D2Client.dll 0x6fb5c040) */
-export function decode0x66PartyMemberUpdate(pkt: Uint8Array): ServerEvent {
-  const r = new ByteReader(pkt)
-  r.u8() // 0x66
-  const unitId = r.u32LE()
-  const lifePct = r.u16LE()
+/**
+ * 0x66 Ignore6 (7B, D2Client.dll 0x6fb5c040 = `0xC3 ret`, D2Net size = 7):
+ * pure zero-side-effect no-op; preserves raw 7-byte payload for lossless roundtrip without fabricating fields.
+ */
+export function decode0x66Ignore6(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x66 Ignore6', 7)
   return {
-    type: 'Party',
-    kind: 'memberState',
-    source: 0x66,
-    unitId,
-    lifePct,
+    type: 'ProtocolSync',
+    opcode: 0x66,
+    byteLength: 7,
+    raw: pkt.slice(),
   }
 }
+
+/** Backward-compatible alias for `decode0x66Ignore6`. */
+export const decode0x66PartyMemberUpdate = decode0x66Ignore6
 
 /** 0x74 PlayerCorpseAssign (10B, D2Client.dll 0x6fb5def0 -> 0x6fac94e0) */
 export function decode0x74PlayerCorpseAssign(pkt: Uint8Array): ServerEvent {
@@ -307,6 +309,7 @@ export function encode0x8CPlayerRelation(
 
 /** 0x8D AssignPlayerToParty (7B, D2Client.dll 0x6fb5d780) */
 export function decode0x8DAssignPlayerToParty(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x8D AssignPlayerToParty', 7)
   const r = new ByteReader(pkt)
   r.u8() // 0x8D
   const unitId = r.u32LE()

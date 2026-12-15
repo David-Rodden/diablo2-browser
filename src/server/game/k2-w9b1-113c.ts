@@ -597,6 +597,7 @@ export function PLAYERSAVE_SavePlayerCharacter_6FC74320_113c(
   pPlayerUnit: number,
   szAccountName: number,
   bSaveMerc: number,
+  hooks?: Parameters<typeof PLAYERSAVE_WriteAndCommitRealmCharSave_6FC74000_113c>[9],
 ): number {
   hitD2GameVa113c(0x6FC74320)
   if (pPlayerUnit === 0) return 0
@@ -650,6 +651,7 @@ export function PLAYERSAVE_SavePlayerCharacter_6FC74320_113c(
         dwSaveToken,
         bSaveMerc,
         dwClientSaveTimestamp,
+        hooks,
       )
     }
     PLAYERSAVE_SaveSinglePlayerCharFileToDisk_6FC73F10_113c(

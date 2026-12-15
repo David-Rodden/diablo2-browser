@@ -75,6 +75,7 @@ import {
   PATH_SetVelocity113c,
 } from '../common/path.ts'
 import { OBJECTS_OperateGoldChestOrPile_6FC4F580_113c } from './k2-w4b1-113c.ts'
+import { SUBPARTY_CreatePlayerBucketHead_6FD0FED0_113c } from './k2-w5b9-113c.ts'
 import { UNITS_InitStaticPathCoords113c } from '../common/quest-record.ts'
 import {
   SKILLS_AllocSkillList113c,
@@ -4305,7 +4306,9 @@ export function MONSTER_InitStats113c(
       m.u8((pGame + 0x6a) >>> 0) !== 0 || m.u32((pGame + 0x74) >>> 0) !== 0 ? 1 : 0
 
     let mlvl = sx16(m.u16((pMonStats + nDiff * 2 + 0xaa) >>> 0))
-    if (dwExpansion !== 0 && nDiff > 0 && pRoom !== 0) {
+    // D2Game:0x6FCCFEE4..0x6FCCFF0B does NOT guard pRoom !== 0; NULL room resolves to
+    // levelId 0 -> DATATBLS_GetLevelMonsterLevel(0, nDiff, dwExpansion) -> 1.
+    if (dwExpansion !== 0 && nDiff > 0) {
       const pMasks = m.u32(D2GAME_IAT_GDW_BITMASKS_VA_113C) >>> 0
       const mask2 = pMasks !== 0 ? m.u32((pMasks + 0x08) >>> 0) : 0x04
       const mask6 = pMasks !== 0 ? m.u32((pMasks + 0x18) >>> 0) : 0x40
@@ -4814,6 +4817,10 @@ export function SUNIT_AllocUnitData113c(
         (pUnit + 0xa8) >>> 0,
         SKILLS_AllocSkillList113c(m, m.u32((pGame + 0x1c) >>> 0)) >>> 0,
       )
+      // `D2Game:0x6FD01EED..0x6FD01F05`: allocate `pGame + 0x10F8` bucket head for living players (`nMode != 0x11`).
+      if ((nMode | 0) !== 0x11) {
+        SUBPARTY_CreatePlayerBucketHead_6FD0FED0_113c(m, pGame, pUnit, 0)
+      }
       break
     case 1:
       m.setU32((pUnit + 0x10) >>> 0, nMode >>> 0)

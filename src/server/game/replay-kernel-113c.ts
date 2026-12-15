@@ -757,6 +757,7 @@ import {
 import {
   NET_SendPacket21_UpdateUnitSkill_6FCAD5F0_113c,
   NET_SendPacketMonsterMoveCoord_6FCAD860_113c,
+  NET_SendPacketMonsterTargetUnit_6FCAD990_113c,
   SKILLS_RestoreConvertedMonsterAlignmentAndStats_6FCB14F0_113c,
   SKILLS_RestoreMindBlastConvertedMonster_6FCB8950_113c,
   STATES_RemoveFreezeOrShatterStateCallback_6FCB85D0_113c,
@@ -5888,7 +5889,53 @@ export function buildClientRoomSyncCallees113c(
     onMonsterSyncBossMods(mem, u, pCl) {
       NET_SendPacket57MonsterUniqueEnchants_6FD13410_113c(mem as SparseMemory113c, u, pCl)
     },
-    onMonsterMovementPacket(mem, pCl, op, dwUnitId, nAction, nPosOrTypeX, nPosOrGuidY, a7, a8, a9) {
+    onMonsterMovementPacket(
+      mem,
+      pCl,
+      op,
+      dwUnitId,
+      nAction,
+      nPosOrTypeX,
+      nPosOrGuidY,
+      a7,
+      a8,
+      a9,
+      isExMode13,
+    ) {
+      // `D2Game:0x6FD138CC..0x6FD1392B`: animMode 13 (`MONMODE_KNOCKBACK`) dispatches `0x68` to
+      // `0x6FCAD990` and `0x67` to `0x6FCAD860` directly (distinct from `0x6FCADC30`/`0x6FCADB20`).
+      if (isExMode13 === true) {
+        if (op === 0x68) {
+          NET_SendPacketMonsterTargetUnit_6FCAD990_113c(
+            mem,
+            pCl,
+            0x68,
+            dwUnitId,
+            nAction,
+            nPosOrTypeX,
+            nPosOrGuidY,
+            a7,
+            a8,
+            a9,
+          )
+          return
+        }
+        if (op === 0x67) {
+          NET_SendPacketMonsterMoveCoord_6FCAD860_113c(
+            mem,
+            pCl,
+            0x67,
+            dwUnitId,
+            nAction,
+            nPosOrTypeX,
+            nPosOrGuidY,
+            a7,
+            a8,
+            a9,
+          )
+          return
+        }
+      }
       const foundMon = world.monsterById.get(dwUnitId >>> 0)
       const pMon = foundMon !== undefined ? foundMon : 0
       const pMonData = pMon !== 0 ? mem.get(pMon, D2UnitStrc.pUnitData) : 0
@@ -5900,21 +5947,6 @@ export function buildClientRoomSyncCallees113c(
       if (op === 0x67) {
         const outStep = a7 & 0xff
         const maxDistOvr = a8 !== 0 || a9 !== 0 ? (a8 & 0xff) : -1
-        if ((a8 !== 0 || a9 !== 0) && extraVel === 0) {
-          NET_SendPacketMonsterMoveCoord_6FCAD860_113c(
-            mem,
-            pCl,
-            0x67,
-            dwUnitId,
-            nAction,
-            nPosOrTypeX,
-            nPosOrGuidY,
-            outStep,
-            a8,
-            a9,
-          )
-          return
-        }
         D2NET_SendUnitPosSync0x15ToClient113c(
           mem,
           dwUnitId,
@@ -8060,6 +8092,7 @@ export function hydrateSnapshotKernelTables113c(
         m.setU8((pScratchGame + 0x6a) >>> 0, m.u8((pGame + 0x6a) >>> 0))
         m.setU8((pScratchGame + 0x6d) >>> 0, m.u8((pGame + 0x6d) >>> 0))
         m.setU32((pScratchGame + 0x70) >>> 0, m.u32((pGame + 0x70) >>> 0))
+        m.setU32((pScratchGame + 0x74) >>> 0, m.u32((pGame + 0x74) >>> 0))
         m.setU16((pScratchGame + 0x78) >>> 0, m.u16((pGame + 0x78) >>> 0))
         m.setU32((pScratchGame + 0xd0) >>> 0, 1)
         m.setU32((pScratchGame + 0xd4) >>> 0, 0x29a)

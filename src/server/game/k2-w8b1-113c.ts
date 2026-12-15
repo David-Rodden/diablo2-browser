@@ -50,6 +50,7 @@ import {
   WAYPOINT_GetWaypointState113c,
 } from '../common/waypoint'
 import type { Memory113c, SparseMemory113c } from '../mem/sparse-memory'
+import { d2netSetClientGameTag113c } from '../net/packet-sink'
 import { QUESTS_GuidListRemove113c } from './a1c-post150-f150-f276-113c'
 import { NET_QueuePacketToClientBuffer113c } from './boot-init-gap-a-113c'
 import {
@@ -180,6 +181,7 @@ import {
   UNIT_GetPosX113c,
 } from './regpop-spawn-113c'
 import { EVENT_InitTimerQueue113c, EVENT_SetEventFull113c } from './timer-wheel'
+import { getRealmKernelCallbacks113c } from './realm-callbacks-113c.ts'
 import { hitD2GameVa113c } from '../va-trace-113c'
 
 export type D2KernMemory113c = SparseMemory113c
@@ -484,6 +486,10 @@ export function GAME_CreateSinglePlayerOrTcpIpGame_6FC4C2D0_113c(
   _arg9 = 0,
   _arg10 = 0,
   onInitGameData34?: (m: SparseMemory113c, nZero: number) => number,
+  hooks?: {
+    readonly onSetClientGameTag?: (dwClientId: number, dwHashKey: number) => void
+    readonly getEpochSeconds?: () => number
+  },
 ): void {
   hitD2GameVa113c(0x6FC4C2D0)
   void GAME_AllocGameStrc113c
@@ -544,10 +550,8 @@ export function GAME_CreateSinglePlayerOrTcpIpGame_6FC4C2D0_113c(
   if (pCallbackTbl !== 0) {
     const pfnInitGameData = m.u32((pCallbackTbl + 0x34) >>> 0) >>> 0
     if (pfnInitGameData !== 0) {
-      const dwInitResult =
-        onInitGameData34 !== undefined
-          ? onInitGameData34(m, 0) >>> 0
-          : pfnInitGameData
+      const cb = onInitGameData34 ?? getRealmKernelCallbacks113c(m, pGame)?.onInitGameData34
+      const dwInitResult = cb !== undefined ? cb(m, 0) >>> 0 : 0
       m.setU32((pGame + 0x20) >>> 0, dwInitResult)
     }
   }
@@ -562,6 +566,11 @@ export function GAME_CreateSinglePlayerOrTcpIpGame_6FC4C2D0_113c(
     0,
     bLocaleId & 0xff,
   ) >>> 0
+  // `0x6FC4C470..0x6FC4C478`: `D2Net.#10021(dwClientId, dwHashKey)` binds client -> 32-bit game key.
+  d2netSetClientGameTag113c(m, dwClientId >>> 0, dwHashKey >>> 0)
+  if (hooks !== undefined && hooks.onSetClientGameTag !== undefined) {
+    hooks.onSetClientGameTag(dwClientId >>> 0, dwHashKey >>> 0)
+  }
   if (m.u8((pGame + 0x6a) >>> 0) === 1) {
     CLIENTS_SetClientFlag20_6FC69580_113c(m, pClient)
   }
@@ -582,10 +591,16 @@ export function GAME_CreateSinglePlayerOrTcpIpGame_6FC4C2D0_113c(
   }
   m.setU8((pClient + 0x1ac) >>> 0, bInitVer)
   // Fog.#10055 (0x6fc2a2f2 thunk) returns elapsed epoch seconds; clamped to >= 2.
-  m.setU32((pGame + 0x1dc4) >>> 0, 2)
+  const rawEpochSecs =
+    hooks !== undefined && hooks.getEpochSeconds !== undefined ? hooks.getEpochSeconds() : 2
+  const dwEpochSecs =
+    Number.isFinite(rawEpochSecs) && rawEpochSecs > 1 ? rawEpochSecs >>> 0 : 2
+  m.setU32((pGame + 0x1dc4) >>> 0, dwEpochSecs > 1 ? dwEpochSecs : 2)
   const pTaskNode = m.alloc(0x14)
   GAMETIME_QueueTaskNodeToWorkerList_6FC72390_113c(m, pTaskNode, 0, dwHashKey)
-  if (pCallbackTbl !== 0 && m.u32((pCallbackTbl + 0x08) >>> 0) !== 0) {
+  // `0x6FC4C526`: re-read `[0x6FD31C3C]` before checking `[pCbTbl + 0x08] != 0` (assert 1323).
+  const pCallbackTblAfter = m.u32(0x6fd31c3c) >>> 0
+  if (pCallbackTblAfter !== 0 && m.u32((pCallbackTblAfter + 0x08) >>> 0) !== 0) {
     throw new D2CommonAssertError('0x6fd19ff9', 1323)
   }
   const sp = allocScratch(8)
@@ -616,6 +631,9 @@ export function GAME_CreateMultiClientGame_6FC4C570_113c(
   bUnk6E: number,
   pwOutGameSlot: number,
   onInitGameData34?: (m: SparseMemory113c, nZero: number) => number,
+  hooks?: {
+    readonly getEpochSeconds?: () => number
+  },
 ): number {
   hitD2GameVa113c(0x6FC4C570)
   void GAME_AllocGameStrc113c
@@ -679,10 +697,8 @@ export function GAME_CreateMultiClientGame_6FC4C570_113c(
   if (pCallbackTbl !== 0) {
     const pfnInitGameData = m.u32((pCallbackTbl + 0x34) >>> 0) >>> 0
     if (pfnInitGameData !== 0) {
-      const dwInitResult =
-        onInitGameData34 !== undefined
-          ? onInitGameData34(m, 0) >>> 0
-          : pfnInitGameData
+      const cb = onInitGameData34 ?? getRealmKernelCallbacks113c(m, pGame)?.onInitGameData34
+      const dwInitResult = cb !== undefined ? cb(m, 0) >>> 0 : 0
       m.setU32((pGame + 0x20) >>> 0, dwInitResult)
     }
   }
@@ -693,7 +709,11 @@ export function GAME_CreateMultiClientGame_6FC4C570_113c(
   QUESTS_AllocAndInitGameQuests_6FC548A0_113c(m, pGame)
   GAME_CommitGlobalGameSlot_6FC4A2D0_113c(m, dwHashKey, wSlot)
   // Fog.#10055 (0x6fc2a2f2 thunk) returns elapsed epoch seconds; clamped to >= 2.
-  m.setU32((pGame + 0x1dc4) >>> 0, 2)
+  const rawEpochSecs =
+    hooks !== undefined && hooks.getEpochSeconds !== undefined ? hooks.getEpochSeconds() : 2
+  const dwEpochSecs =
+    Number.isFinite(rawEpochSecs) && rawEpochSecs > 1 ? rawEpochSecs >>> 0 : 2
+  m.setU32((pGame + 0x1dc4) >>> 0, dwEpochSecs > 1 ? dwEpochSecs : 2)
   const pTaskNode = m.alloc(0x14)
   GAMETIME_QueueTaskNodeToWorkerList_6FC72390_113c(m, pTaskNode, 0, dwHashKey)
   m.setU32((pGame + 0x1dbc) >>> 0, m.u32(0x6fd18d10) >>> 0)
@@ -1346,8 +1366,10 @@ export function PLAYERSAVE_WriteAndCommitRealmCharSave_6FC74000_113c(
           m.setU32(0x6fd31f84, (m.u32(0x6fd31f84) + 1) >>> 0)
           const pCbTblUnchanged = m.u32(0x6fd31c3c) >>> 0
           if (pCbTblUnchanged !== 0 && m.u32((pCbTblUnchanged + 0x38) >>> 0) !== 0) {
-            if (hooks !== undefined && hooks.onSaveUnchanged38 !== undefined) {
-              hooks.onSaveUnchanged38(m, pTimestamp, szAccountName >>> 0, szCharName >>> 0)
+            const onSaveUnchanged38 =
+              hooks?.onSaveUnchanged38 ?? getRealmKernelCallbacks113c(m, game)?.onSaveUnchanged38
+            if (onSaveUnchanged38 !== undefined) {
+              onSaveUnchanged38(m, pTimestamp, szAccountName >>> 0, szCharName >>> 0)
             }
           }
           m.setU32((pClient + 0x68) >>> 0, m.u32(pTimestamp) >>> 0)
@@ -1365,8 +1387,10 @@ export function PLAYERSAVE_WriteAndCommitRealmCharSave_6FC74000_113c(
         if (pfnSavePlayerData === 0xffffffff) {
           throw new D2CommonAssertError('0x6fd19ff9', 2769)
         }
-        if (hooks !== undefined && hooks.onSavePlayerData0C !== undefined) {
-          hooks.onSavePlayerData0C(
+        const onSavePlayerData0C =
+          hooks?.onSavePlayerData0C ?? getRealmKernelCallbacks113c(m, game)?.onSavePlayerData0C
+        if (onSavePlayerData0C !== undefined) {
+          onSavePlayerData0C(
             m,
             pTimestamp,
             szAccountName >>> 0,

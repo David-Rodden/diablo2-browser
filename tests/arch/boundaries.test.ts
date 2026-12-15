@@ -10,6 +10,8 @@ const ROOT_DIR = resolve(__dirname, '../..')
 const SRC_DIR = resolve(ROOT_DIR, 'src')
 const PLUGINS_DIR = resolve(ROOT_DIR, 'plugins')
 const TOOLS_DIR = resolve(ROOT_DIR, 'tools')
+const REALM_SERVER_DIR = resolve(ROOT_DIR, 'realm-server')
+const ALLOWED_REALM_SERVER_PACKAGES = new Set<string>(['ws'])
 
 const CANONICAL_MODULES = ['baker', 'client', 'common', 'netproto', 'server', 'server-host'] as const
 const LEGACY_HTML_FILES = ['acts.html', 'acts-zh.html', 'acts-en.html', 'bnet.html', 'stats.html'] as const
@@ -160,7 +162,7 @@ function checkNoDynamicImportBypasses(files: readonly string[]): string[] {
   return dynamicViolations
 }
 
-describe('Architectural Boundaries & 5-Module + Plugin Isolation (Rules 1–12 — Zero Whitelist Exceptions)', () => {
+describe('Architectural Boundaries & 5-Module + Plugin + Realm-Server Isolation (Rules 1–13 — Zero Whitelist Exceptions)', () => {
   it('Rule 1: src/ contains ONLY the 6 canonical module directories (baker, client, common, netproto, server, server-host)', () => {
     const entries = readdirSync(SRC_DIR).sort()
     expect(entries).toEqual([...CANONICAL_MODULES].sort())
@@ -566,6 +568,147 @@ describe('Architectural Boundaries & 5-Module + Plugin Isolation (Rules 1–12 �
       findKernPurityViolations113c(relative(ROOT_DIR, f).replace(/\\/g, '/'), readFileSync(f, 'utf8')),
     )
     expect(violations).toEqual([])
+  })
+
+  it('Rule 13: realm-server/** (AST-audited) may ONLY import node:*, approved external packages (ws), src/server-host/index.ts, src/netproto/index.ts, or relative .ts paths within realm-server/**; strictly erasable TS; src/** and plugins/** never import realm-server/**; zero tests or dynamic import bypasses', () => {
+    expect(existsSync(REALM_SERVER_DIR), 'realm-server/ directory must exist').toBe(true)
+    const realmSourceExts = ['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs'] as const
+    const allRealmFiles = collectAllFiles(REALM_SERVER_DIR)
+    const realmCodeFiles = allRealmFiles.filter((f) => realmSourceExts.some((ext) => f.endsWith(ext)))
+    expect(realmCodeFiles.length).toBeGreaterThan(0)
+
+    const paramPropKinds = new Set<ts.SyntaxKind>([
+      ts.SyntaxKind.PublicKeyword,
+      ts.SyntaxKind.PrivateKeyword,
+      ts.SyntaxKind.ProtectedKeyword,
+      ts.SyntaxKind.ReadonlyKeyword,
+    ])
+
+    const inspectAstImports = (
+      file: string,
+      checkErasable: boolean,
+    ): { readonly specifiers: string[]; readonly extraViolations: string[] } => {
+      const relFile = relative(ROOT_DIR, file).replace(/\\/g, '/')
+      const text = readFileSync(file, 'utf8')
+      const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
+      const specifiers: string[] = []
+      const extraViolations: string[] = []
+      const visit = (node: ts.Node) => {
+        if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+          specifiers.push(node.moduleSpecifier.text)
+        } else if (
+          ts.isExportDeclaration(node) &&
+          node.moduleSpecifier !== undefined &&
+          ts.isStringLiteral(node.moduleSpecifier)
+        ) {
+          specifiers.push(node.moduleSpecifier.text)
+        } else if (
+          ts.isCallExpression(node) &&
+          node.expression.kind === ts.SyntaxKind.ImportKeyword
+        ) {
+          // Handles both 1-arg `import(spec)` and 2-arg `import(spec, { with: ... })`
+          const firstArg = node.arguments[0]
+          if (firstArg !== undefined && ts.isStringLiteral(firstArg)) {
+            specifiers.push(firstArg.text)
+          } else {
+            extraViolations.push(
+              `${relFile}: non-literal dynamic import(${firstArg?.getText(sf) ?? ''})`,
+            )
+          }
+        } else if (
+          ts.isImportTypeNode(node) &&
+          ts.isLiteralTypeNode(node.argument) &&
+          ts.isStringLiteral(node.argument.literal)
+        ) {
+          specifiers.push(node.argument.literal.text)
+        } else if (ts.isImportEqualsDeclaration(node)) {
+          if (
+            ts.isExternalModuleReference(node.moduleReference) &&
+            ts.isStringLiteral(node.moduleReference.expression)
+          ) {
+            specifiers.push(node.moduleReference.expression.text)
+          }
+          if (checkErasable) {
+            extraViolations.push(`${relFile}: non-erasable import= declaration`)
+          }
+        }
+        if (checkErasable) {
+          if (ts.isEnumDeclaration(node)) {
+            extraViolations.push(`${relFile}: non-erasable enum '${node.name.text}'`)
+          } else if (ts.isModuleDeclaration(node)) {
+            extraViolations.push(`${relFile}: non-erasable namespace/module '${node.name.getText(sf)}'`)
+          } else if (ts.isExportAssignment(node) && node.isExportEquals) {
+            extraViolations.push(`${relFile}: non-erasable export= assignment`)
+          } else if (
+            ts.isParameter(node) &&
+            node.modifiers !== undefined &&
+            node.modifiers.some((mod) => paramPropKinds.has(mod.kind))
+          ) {
+            extraViolations.push(
+              `${relFile}: non-erasable constructor parameter property '${node.name.getText(sf)}'`,
+            )
+          }
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(sf)
+      return { specifiers, extraViolations }
+    }
+
+    const violations: string[] = []
+    for (const file of realmCodeFiles) {
+      const relFile = relative(ROOT_DIR, file).replace(/\\/g, '/')
+      const { specifiers, extraViolations } = inspectAstImports(file, true)
+      violations.push(...extraViolations)
+      for (const spec of specifiers) {
+        if (spec.startsWith('node:') || ALLOWED_REALM_SERVER_PACKAGES.has(spec)) {
+          continue
+        }
+        if (!spec.startsWith('.')) {
+          violations.push(`${relFile}: unapproved external import '${spec}'`)
+          continue
+        }
+        if (!spec.endsWith('.ts')) {
+          violations.push(`${relFile}: relative import '${spec}' must include explicit '.ts' extension`)
+          continue
+        }
+        const targetAbs = resolve(dirname(file), spec)
+        const targetRel = relative(ROOT_DIR, targetAbs).replace(/\\/g, '/')
+        const isWithinRealmServer = targetRel.startsWith('realm-server/')
+        const isServerHostBarrel = targetRel === 'src/server-host/index.ts'
+        const isNetprotoBarrel = targetRel === 'src/netproto/index.ts'
+        if (!isWithinRealmServer && !isServerHostBarrel && !isNetprotoBarrel) {
+          violations.push(
+            `${relFile}: forbidden import '${spec}' -> '${targetRel}' (allowed: realm-server/**/*.ts, src/server-host/index.ts, src/netproto/index.ts, node:*, ws)`,
+          )
+        }
+      }
+    }
+
+    // Strict one-way dependency: src/** and plugins/** must NEVER import realm-server/** (AST scan).
+    for (const file of [...collectTsFiles(SRC_DIR), ...collectTsFiles(PLUGINS_DIR)]) {
+      const relFile = relative(ROOT_DIR, file).replace(/\\/g, '/')
+      const { specifiers } = inspectAstImports(file, false)
+      for (const spec of specifiers) {
+        if (spec.includes('realm-server')) {
+          violations.push(`${relFile}: forbidden import specifier referencing realm-server '${spec}'`)
+          continue
+        }
+        if (!spec.startsWith('.')) continue
+        const targetRel = relative(ROOT_DIR, resolve(dirname(file), spec)).replace(/\\/g, '/')
+        if (targetRel === 'realm-server' || targetRel.startsWith('realm-server/')) {
+          violations.push(`${relFile}: forbidden import into realm-server ('${spec}' -> '${targetRel}')`)
+        }
+      }
+    }
+
+    expect(violations).toEqual([])
+
+    const testFilesInRealm = allRealmFiles
+      .map((f) => relative(ROOT_DIR, f).replace(/\\/g, '/'))
+      .filter((f) => f.endsWith('.test.ts') || f.endsWith('.spec.ts') || f.includes('__tests__'))
+    expect(testFilesInRealm).toEqual([])
+    expect(checkNoDynamicImportBypasses(realmCodeFiles)).toEqual([])
   })
 })
 

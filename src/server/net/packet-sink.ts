@@ -590,6 +590,7 @@ export class D2NetPacketSink113c implements PacketSink {
   registerClient(nClientId: number, address: string, gameTag = 0, refCount = 1): void {
     const id = nClientId >>> 0
     this.disconnectedClients.delete(id)
+    clearFallbackClientTagForSink113c(this, id)
     this.clients.set(id, {
       clientId: id,
       address,
@@ -597,6 +598,10 @@ export class D2NetPacketSink113c implements PacketSink {
       closing: false,
       refCount: Math.max(1, refCount | 0),
     })
+  }
+
+  isClientDisconnected(nClientId: number): boolean {
+    return this.disconnectedClients.has(nClientId >>> 0)
   }
 
   /** Alias preserved for caller compatibility; registers or updates client address. */
@@ -622,6 +627,7 @@ export class D2NetPacketSink113c implements PacketSink {
     if (rec.refCount === 0 && rec.closing) {
       this.clients.delete(id)
       this.disconnectedClients.add(id)
+      clearFallbackClientTagForSink113c(this, id)
     }
     return rec.refCount
   }
@@ -729,6 +735,7 @@ export class D2NetPacketSink113c implements PacketSink {
    */
   disconnectClient(nClientId: number): number {
     const id = nClientId >>> 0
+    clearFallbackClientTagForSink113c(this, id)
     const rec = this.clients.get(id)
     if (!rec) {
       return 0
@@ -1040,6 +1047,172 @@ export function dispatchD2NetIat113c(
   }
   const args = fourth as readonly number[] | undefined
   return first.dispatchIat(second as number, third as Memory113c, args !== undefined ? args : [])
+}
+
+const d2netSinkByMem113c = new WeakMap<Memory113c, D2NetPacketSink113c>()
+const d2netMemsBySink113c = new WeakMap<D2NetPacketSink113c, Set<WeakRef<Memory113c>>>()
+const d2netFallbackClientGameTagsByMem113c = new WeakMap<Memory113c, Map<number, number>>()
+
+function clearFallbackClientTagForSink113c(sink: D2NetPacketSink113c, clientId: number): void {
+  const refs = d2netMemsBySink113c.get(sink)
+  if (refs === undefined) return
+  const cid = clientId >>> 0
+  for (const ref of refs) {
+    const mem = ref.deref()
+    if (mem === undefined) {
+      refs.delete(ref)
+      continue
+    }
+    d2netFallbackClientGameTagsByMem113c.get(mem)?.delete(cid)
+  }
+}
+
+/**
+ * Registers (or clears with `null`) the active `D2NetPacketSink113c` associated with a `Memory113c`
+ * instance so `D2Game.dll` kernel functions (`0x6FC4C2D0`, `0x6FC4D090`, `0x6FC4D140`, `0x6FC4D500`,
+ * `0x6FC4D790`, `0x6FC4DC70`) dispatch `D2Net.#10000/#10002/#10003/#10015/#10021` cleanly.
+ */
+export function registerD2NetSink113c(
+  m: Memory113c,
+  sink: D2NetPacketSink113c | null,
+): void {
+  const prev = d2netSinkByMem113c.get(m)
+  if (prev !== undefined && prev !== sink) {
+    const prevRefs = d2netMemsBySink113c.get(prev)
+    if (prevRefs !== undefined) {
+      for (const ref of prevRefs) {
+        const mem = ref.deref()
+        if (mem === undefined || mem === m) {
+          prevRefs.delete(ref)
+        }
+      }
+    }
+  }
+  if (sink === null) {
+    d2netSinkByMem113c.delete(m)
+  } else {
+    d2netSinkByMem113c.set(m, sink)
+    let refs = d2netMemsBySink113c.get(sink)
+    if (refs === undefined) {
+      refs = new Set<WeakRef<Memory113c>>()
+      d2netMemsBySink113c.set(sink, refs)
+    }
+    let alreadyLinked = false
+    for (const ref of refs) {
+      const mem = ref.deref()
+      if (mem === undefined) {
+        refs.delete(ref)
+      } else if (mem === m) {
+        alreadyLinked = true
+      }
+    }
+    if (!alreadyLinked) {
+      refs.add(new WeakRef(m))
+    }
+    const fb = d2netFallbackClientGameTagsByMem113c.get(m)
+    if (fb !== undefined) {
+      for (const cid of fb.keys()) {
+        if (cid === 0 || sink.hasClient(cid) || sink.isClientDisconnected(cid)) {
+          fb.delete(cid)
+        }
+      }
+    }
+  }
+}
+
+export function getD2NetSink113c(m: Memory113c): D2NetPacketSink113c | undefined {
+  return d2netSinkByMem113c.get(m)
+}
+
+/** `D2Net.#10021` (`0x6FBF6020`): binds `dwClientId -> dwGameTag` (full 32-bit hash key). */
+export function d2netSetClientGameTag113c(
+  m: Memory113c,
+  dwClientId: number,
+  dwGameTag: number,
+): void {
+  const cid = dwClientId >>> 0
+  const tag = dwGameTag >>> 0
+  const sink = d2netSinkByMem113c.get(m)
+  if (sink !== undefined) {
+    sink.setClientGameTag(cid, tag)
+    if (cid === 0 || sink.hasClient(cid)) {
+      const fb = d2netFallbackClientGameTagsByMem113c.get(m)
+      if (fb !== undefined) fb.delete(cid)
+      return
+    }
+  }
+  let map = d2netFallbackClientGameTagsByMem113c.get(m)
+  if (map === undefined) {
+    map = new Map<number, number>()
+    d2netFallbackClientGameTagsByMem113c.set(m, map)
+  }
+  map.set(cid, tag)
+}
+
+/** `D2Net.#10015` (`0x6FBF6000`): retrieves full 32-bit `dwGameTag` for `dwClientId` (0 if unbound). */
+export function d2netGetClientGameTag113c(m: Memory113c, dwClientId: number): number {
+  const cid = dwClientId >>> 0
+  const sink = d2netSinkByMem113c.get(m)
+  if (sink !== undefined) {
+    if (cid === 0 || sink.hasClient(cid)) {
+      return sink.getClientGameTag(cid) >>> 0
+    }
+    if (sink.isClientDisconnected(cid)) {
+      d2netFallbackClientGameTagsByMem113c.get(m)?.delete(cid)
+      return 0
+    }
+  }
+  return (d2netFallbackClientGameTagsByMem113c.get(m)?.get(cid) ?? 0) >>> 0
+}
+
+/** `D2Net.#10002` (`0x6FBF63E0`): sends a raw frame via explicit hook, registered sink, or local loopback. */
+export function d2netSendPacket113c(
+  m: Memory113c,
+  nQueue: number,
+  dwClientId: number,
+  pBuf: number,
+  nLen: number,
+  hook?: (nQueue: number, dwClientId: number, pBuf: number, nLen: number) => number,
+): number {
+  const q = nQueue | 0
+  const cid = dwClientId >>> 0
+  const ptr = pBuf >>> 0
+  const len = nLen | 0
+  if (hook !== undefined) {
+    return hook(q, cid, ptr, len) | 0
+  }
+  const sink = d2netSinkByMem113c.get(m)
+  if (sink !== undefined) {
+    return sink.sendPacketFromMemory(m, q, cid, ptr, len) | 0
+  }
+  return len
+}
+
+/** `D2Net.#10003` (`0x6FBF6A10`): queries last socket error via explicit hook or registered sink. */
+export function d2netGetLastError113c(m: Memory113c, hook?: () => number): number {
+  if (hook !== undefined) {
+    return hook() | 0
+  }
+  const sink = d2netSinkByMem113c.get(m)
+  return sink !== undefined ? sink.getLastError() | 0 : 0
+}
+
+/** `D2Net.#10000` (`0x6FBF6090`): disconnects `dwClientId` via explicit hook or registered sink. */
+export function d2netCloseConnection113c(
+  m: Memory113c,
+  dwClientId: number,
+  hook?: (dwClientId: number) => void,
+): void {
+  const cid = dwClientId >>> 0
+  d2netFallbackClientGameTagsByMem113c.get(m)?.delete(cid)
+  if (hook !== undefined) {
+    hook(cid)
+    return
+  }
+  const sink = d2netSinkByMem113c.get(m)
+  if (sink !== undefined) {
+    sink.disconnectClient(cid)
+  }
 }
 
 const HEX_NIBBLES_113C = '0123456789abcdef'

@@ -15,7 +15,7 @@
  *    localized prompt indicating that the character is already logged in.
  */
 
-import { resolveD2gs0xB4ErrorInfo113c } from '../../netproto/index.ts'
+import { RealmApiError, resolveD2gs0xB4ErrorInfo113c } from '../../netproto/index.ts'
 import { getGameLang } from '../i18n/lang.ts'
 
 export interface ActiveCharLeaseStorage {
@@ -335,6 +335,34 @@ export function formatBnetLoginError(
   lang: 'zh' | 'en' = getGameLang(),
 ): string {
   const isEn = lang === 'en'
+  if (err instanceof RealmApiError) {
+    switch (err.code) {
+      case 'ACCOUNT_NOT_FOUND':
+        return isEn
+          ? "That account does not exist. If you have not been on Battle.net for 90 days with this account, please select 'Create New Account' to choose a new name and password."
+          : '這個帳戶並不存在，如果你離開Battle.Net已經有90天以上的時間，也沒有使用這個帳戶登錄，請選擇「創造新帳戶」，並另選一個新的名稱和密碼。'
+      case 'INVALID_CREDENTIALS':
+      case 'INVALID_PASSWORD':
+        return isEn
+          ? 'The password you have entered is incorrect. Please try again.'
+          : '你所輸入的密碼並不正確，請重試一次。'
+      case 'ACCOUNT_BANNED':
+        return isEn
+          ? 'You are banned from battle.net. Reconnect later.'
+          : '你被battle.net排除，請稍後再試。'
+      case 'RATE_LIMITED':
+        return isEn
+          ? 'Too many attempts. Please try again in a few minutes.'
+          : '嘗試次數過多，請稍候數分鐘後再重試。'
+      case 'REALM_NOT_FOUND':
+      case 'REALM_UNAVAILABLE':
+        return isEn
+          ? 'No Realms are available right now, please try again later.'
+          : '目前沒有可以選擇的國度，請等一下再重試。'
+      default:
+        break
+    }
+  }
   const raw = err instanceof Error ? err.message : String(err)
   const stripped = raw.replace(/^\[ProtocolError[^\]]*\]\s*/i, '').trim()
 
@@ -415,6 +443,28 @@ export function formatCharacterCreateError(
   lang: 'zh' | 'en' = getGameLang(),
 ): string {
   const isEn = lang === 'en'
+  if (err instanceof RealmApiError) {
+    if (err.code === 'CHARACTER_ALREADY_EXISTS') {
+      return isEn
+        ? 'That character name is already taken. Try another.'
+        : '這個人物的名稱已經有人使用了，請輸入另一個名字。'
+    }
+    if (err.code === 'INVALID_CHARACTER_NAME') {
+      return isEn
+        ? 'Your user name contained one or more illegal characters.'
+        : '你的使用者名稱包括了一個或一個以上的非法字元。'
+    }
+    if (err.code === 'CHARACTER_LIMIT_REACHED') {
+      return isEn
+        ? 'You have reached the maximum number of characters allowed on this account.'
+        : '此帳戶的人物數量已達上限。'
+    }
+    if (err.code === 'RATE_LIMITED') {
+      return isEn
+        ? 'Too many attempts. Please try again in a few minutes.'
+        : '嘗試次數過多，請稍候數分鐘後再重試。'
+    }
+  }
   const raw = err instanceof Error ? err.message : String(err)
   const stripped = raw.replace(/^\[ProtocolError[^\]]*\]\s*/i, '').trim()
 
@@ -455,6 +505,26 @@ export function formatCharacterActionError(
   lang: 'zh' | 'en' = getGameLang(),
 ): string {
   const isEn = lang === 'en'
+  if (err instanceof RealmApiError) {
+    switch (err.code) {
+      case 'CHARACTER_NOT_FOUND':
+        return isEn ? 'Player Not Found' : '找不到玩者'
+      case 'CHARACTER_ALREADY_EXPANSION':
+        return isEn
+          ? 'That character is already an Expansion character.'
+          : '該人物已經是資料片人物。'
+      case 'CHARACTER_LOCKED':
+      case 'CHAR_LOCKED':
+      case 'CHAR_ONLINE':
+        return formatDuplicateCharacterLoginMessage(undefined, lang)
+      case 'RATE_LIMITED':
+        return isEn
+          ? 'Too many attempts. Please try again in a few minutes.'
+          : '嘗試次數過多，請稍候數分鐘後再重試。'
+      default:
+        break
+    }
+  }
   const raw = err instanceof Error ? err.message : String(err)
   const stripped = raw.replace(/^\[ProtocolError[^\]]*\]\s*/i, '').trim()
 
@@ -554,6 +624,48 @@ export function formatLobbyGameEnterError(
   const isEn = lang === 'en'
   if (err instanceof DuplicateCharacterLoginError) {
     return formatDuplicateCharacterLoginMessage(err.charName || charName, lang)
+  }
+  if (err instanceof RealmApiError) {
+    switch (err.code) {
+      case 'CHARACTER_LOCKED':
+      case 'CHAR_LOCKED':
+      case 'CHAR_ONLINE':
+        return formatDuplicateCharacterLoginMessage(charName, lang)
+      case 'INVALID_GAME_NAME':
+        return formatMcpCreateGameStatusError(0x1e, lang)
+      case 'GAME_ALREADY_EXISTS':
+        return formatMcpCreateGameStatusError(0x1f, lang)
+      case 'SERVER_DOWN':
+      case 'SERVER_FULL':
+        return formatMcpCreateGameStatusError(0x20, lang)
+      case 'CHARACTER_DEAD':
+        return formatMcpCreateGameStatusError(0x6e, lang)
+      case 'GAME_WRONG_PASSWORD':
+        return formatMcpJoinGameStatusError(0x29, lang)
+      case 'GAME_NOT_FOUND':
+        return formatMcpJoinGameStatusError(0x2a, lang)
+      case 'GAME_FULL':
+        return formatMcpJoinGameStatusError(0x2b, lang)
+      case 'GAME_LEVEL_RESTRICTION':
+        return formatMcpJoinGameStatusError(0x2c, lang)
+      case 'GAME_HARDCORE_MISMATCH':
+        return formatMcpJoinGameStatusError(0x71, lang)
+      case 'GAME_DIFFICULTY_LOCKED':
+        return formatMcpJoinGameStatusError(/hell/i.test(err.message) ? 0x74 : 0x73, lang)
+      case 'GAME_EXPANSION_MISMATCH':
+        return formatMcpJoinGameStatusError(
+          /expansion character cannot join/i.test(err.message) ? 0x79 : 0x78,
+          lang,
+        )
+      case 'GAME_LADDER_MISMATCH':
+        return formatMcpJoinGameStatusError(0x7d, lang)
+      case 'RATE_LIMITED':
+        return isEn
+          ? 'Too many attempts. Please try again in a few minutes.'
+          : '嘗試次數過多，請稍候數分鐘後再重試。'
+      default:
+        break
+    }
   }
   const mcpStatus = parseMcpGameErrorStatus(err)
   if (mcpStatus) {

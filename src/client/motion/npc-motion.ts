@@ -327,6 +327,8 @@ export class NpcMotionUnit implements PathUnit {
   stat102 = 0
   /** `STAT_ITEM_FASTERCASTRATE` (stat 105). */
   stat105 = 0
+  /** `STAT_PIERCE_IDX` (stat `0x148` = 328): seeded to `(x + y) & 0xffff` on `0xAC`, incremented on `0x6D` (`0x6FB5F309..0x6FB5F320`). */
+  stat148 = 0
 
   /** `unit+0x44`: animation frame in 8-bit fixed-point (`frame << 8`). */
   wFrame = 0
@@ -915,6 +917,7 @@ export class NpcMotion {
     if (params.lifePct !== undefined) unit.lifeByte = params.lifePct | 0
     unit.lastServerX = sx
     unit.lastServerY = sy
+    unit.stat148 = (sx + sy) & 0xffff
 
     const path = PATH_AllocDynamicPath(room, sx, sy, unit, 1)
     if (params.direction !== undefined) {
@@ -1195,6 +1198,12 @@ export class NpcMotion {
       this.runDriftCheck0x6FADA1B0(unit, npc.driftCheckAt.x, npc.driftCheckAt.y)
     }
 
+    // D2Client.dll 0x6fb5f309..0x6fb5f320 (S2C 0x6D NPCStop):
+    // increment stat 0x148 (328, pierce_idx) before calling 0x6fada750(cmd=7).
+    if (npc.opcode === 0x6d) {
+      unit.stat148 = (unit.stat148 + 1) | 0
+    }
+
     this.executeCmd0x6FAFDC70(unit, npc.cmd, npc.s)
     const restarted = unit.lastAnimRestarted
     unit.lastAnimRestarted = false
@@ -1352,8 +1361,13 @@ export class NpcMotion {
         break
       }
 
-      // cmd 6 (GH / get-hit) — 0x6FAFE095: ignores s0/s1; reads s2 (life) and s6 (hitClass)
+      // cmd 6 (GH / get-hit) — 0x6FAFE095: ignores s0/s1; reads s2 (bit 7 -> monsterData17 bit 0 via 0x6FACFCA0, low 7 -> life) and s6 (hitClass)
       case 0x06: {
+        if ((s2 & 0x80) !== 0) {
+          unit.monsterData17 = (unit.monsterData17 | 0x01) & 0xff
+        } else {
+          unit.monsterData17 = (unit.monsterData17 & 0xfe) & 0xff
+        }
         let life = s2 & 0x7f
         if (life > 0) {
           if (life > 1) life = (life + 1) | 0
@@ -1438,29 +1452,30 @@ export class NpcMotion {
       }
 
       // cmd 0x13 (non-FHR hit notification without mode change) — D2Client.dll 0x6FAFE14D..0x6FAFE1D3
+      // Reads rawLife from s[1] ([ebx+0x4]) and hitClass from s[0] ([ebx]).
       case 0x13: {
-        // 0x6FAFE15B..0x6FAFE167 -> 0x6FACFCA0: bit 7 (0x80) sets/clears pMonsterData+0x17 bit 0.
-        if ((s2 & 0x80) !== 0) {
+        // 0x6FAFE15B..0x6FAFE167 -> 0x6FACFCA0: bit 7 (0x80) of s[1] sets/clears pMonsterData+0x17 bit 0.
+        if ((s1 & 0x80) !== 0) {
           unit.monsterData17 = (unit.monsterData17 | 0x01) & 0xff
         } else {
           unit.monsterData17 = (unit.monsterData17 & 0xfe) & 0xff
         }
-        // 0x6FAFE16C..0x6FAFE195: low 7 bits; if > 1 increment by 1; if 0 skip SetUnitStat(6) without killing.
-        let life = s2 & 0x7f
+        // 0x6FAFE16C..0x6FAFE195: low 7 bits of s[1]; if > 1 increment by 1; if 0 skip SetUnitStat(6) without killing.
+        let life = s1 & 0x7f
         if (life > 1) life = (life + 1) | 0
         if (life > 0) {
           unit.lifeByte = life
         }
-        unit.hitClass = s6 & 0xff
+        // 0x6FAFE195..0x6FAFE1A0: hitClass = [ebx] (s[0]).
+        unit.hitClass = s0 & 0xff
         break
       }
 
-      // cmd 0x14 (KB / knockback path) — 0x6FAFE1D8
+      // cmd 0x14 (KB / knockback path) — 0x6FAFE1D8..0x6FAFE1F6: unmasked s[5] (0x80 = 128) -> SetUnitStat(6, s[5] << 8)
       case 0x14: {
-        let life = s5 & 0x7f
+        const life = s5 & 0xff
         if (life > 0) {
-          if (life > 1) life = (life + 1) | 0
-          unit.lifeByte = life
+          unit.lifeByte = Math.min(128, life)
         }
         unit.hitClass = s6 & 0xff
         D2COMMON_10212_PATH_SetMoveFlags(unit, 0)

@@ -10774,8 +10774,9 @@ function setMonsterAttackStatsForModeK2(
   const classId = m.get(pMonster, D2UnitStrc.dwClassId) | 0
   const nDiff = getEffectiveDiffK2(m, pGame)
   const dwExpansion = m.u32((pGame + 0x70) >>> 0)
+  // D2Game:0x6FC972B7..0x6FC972DC: MonLvl ladder flag is strictly (bGameType != 0 || bLadder != 0).
   const bExpansion =
-    m.u8((pGame + 0x6a) >>> 0) !== 0 || m.u32((pGame + 0x74) >>> 0) !== 0 || dwExpansion !== 0
+    m.u8((pGame + 0x6a) >>> 0) !== 0 || m.u32((pGame + 0x74) >>> 0) !== 0
       ? 1
       : 0
   const mlvl = STATLIST_GetUnitStat113c(m, pMonster, 12, 0) | 0
@@ -11506,10 +11507,10 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
             const frameFb = m.get(pGame, D2GameStrc.dwGameFrame) >>> 0
             const nextThinkFb = EVENT_GetNextEventFrame113c(m, pMonster, MON_EVENT_AI_THINK) | 0
             if (nextThinkFb <= (frameFb | 0)) {
+              // D2Game:0x6FC94ED3..0x6FC94EEB: aidel uses diff index only when (bGameType != 0 || bLadder != 0).
               const bExpFb =
                 m.u8((pGame + 0x6a) >>> 0) !== 0 ||
-                m.u32((pGame + 0x74) >>> 0) !== 0 ||
-                m.get(pGame, D2GameStrc.bExpansion) !== 0
+                m.u32((pGame + 0x74) >>> 0) !== 0
               const diffFb: 0 | 1 | 2 = bExpFb ? getEffectiveDiffK2(m, pGame) : 0
               const rawAidelFb = row.aidel[diffFb]
               const aidelFb = rawAidelFb > 0 ? rawAidelFb : 15
@@ -11608,10 +11609,10 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
           MON_EVENT_MODE_END,
         )
         if (!syncRoomFlags) {
+          // D2Game:0x6FC94ED3..0x6FC94EEB: aidel uses diff index only when (bGameType != 0 || bLadder != 0).
           const bExp =
             m.u8((pGame + 0x6a) >>> 0) !== 0 ||
-            m.u32((pGame + 0x74) >>> 0) !== 0 ||
-            m.get(pGame, D2GameStrc.bExpansion) !== 0
+            m.u32((pGame + 0x74) >>> 0) !== 0
           const diff: 0 | 1 | 2 = bExp ? getEffectiveDiffK2(m, pGame) : 0
           const rawAidel = row !== undefined ? row.aidel[diff] : 15
           const aidel = rawAidel > 0 ? rawAidel : 15
@@ -11631,7 +11632,8 @@ export function MONSTER_StartMode113c<T extends MonsterSliceWorldLike113c | Memo
         const frame = m.get(pGame, D2GameStrc.dwGameFrame) >>> 0
         EVENT_SetEventFull113c(m, pGame, pMonster, MON_EVENT_MODE_END, (frame + frames) >>> 0, 0, 0, 0)
         if (!syncRoomFlags) {
-          const bExp = m.get(pGame, D2GameStrc.bExpansion)
+          const bExp =
+            m.u8((pGame + 0x6a) >>> 0) !== 0 || m.u32((pGame + 0x74) >>> 0) !== 0 ? 1 : 0
           const diff: 0 | 1 | 2 = bExp !== 0 ? getEffectiveDiffK2(m, pGame) : 0
           const rawAidel = row !== undefined ? row.aidel[diff] : 15
           const aidel = rawAidel > 0 ? rawAidel : 15
@@ -12147,8 +12149,7 @@ function rollMonsterDeathDropSeedOnlyK2(
   const seed = UNITS_GetSeed113c(m, pMonster)
   const monPlayerCount = STATLIST_GetUnitStat113c(m, pMonster, 100, 0) | 0
   const isExpansion =
-    pGame !== 0 &&
-    (m.u16((pGame + 0x6a) >>> 0) === 3 || m.get(pGame, D2GameStrc.bExpansion) !== 0)
+    pGame !== 0 && m.get(pGame, D2GameStrc.bExpansion) !== 0
 
   rollTreasureClassSeedOnly113c(tcName, seed, {
     gamePlayers,
@@ -13053,12 +13054,16 @@ export function MONSTER_EndToAiOrNeutral113c(
 
   const hcIdx = m.get(pMonster, D2UnitStrc.dwClassId) >>> 0
   const monRow = getMonStatsRowByClassId113c(hcIdx)
-  const diff = getEffectiveDiffK2(m, pGame)
+  // D2Game:0x6FC94ED3..0x6FC94EF4 (MONSTER_StartNeutral): closed-realm non-ladder
+  // (bGameType === 0 && bLadder === 0) reads aidel[0], and aidel <= 0 defaults to 15.
+  const bLadderOrNonRealm =
+    m.u8((pGame + 0x6a) >>> 0) !== 0 || m.u32((pGame + 0x74) >>> 0) !== 0
+  const diff = bLadderOrNonRealm ? getEffectiveDiffK2(m, pGame) : 0
   let delay = 15
   if (monRow) {
     delay = monRow.aidel[diff]!
   }
-  if (delay < 1) delay = 1
+  if (delay <= 0) delay = 15
   EVENT_SetEventFull113c(m, pGame, pMonster, MON_EVENT_AI_THINK, (curFrame + (delay >>> 0)) >>> 0, 0, 0, 0)
 }
 
@@ -14785,13 +14790,14 @@ export function S2C_SendPacket09_AssignWarp113c(
   return NET_QueuePacketToClient113c(m, pClient, pkt)
 }
 
-/** `@va D2Game:0x6FCAA760` (`0x0A` `RemoveUnit`, `6B`): `[0x0A, u8 unitType, u32 unitId]`. */
+/** Helper mirroring `D2Game:0x6FC9A540` (`0x0A` `RemoveUnit`, `6B`): `[0x0A, u8 unitType, u32 unitId]` (suppresses `UNIT_MISSILE == 3`). */
 export function S2C_SendPacket0A_RemoveUnit113c(
   m: Memory113c,
   pClient: number,
   unitType: number,
   unitId: number,
 ): number {
+  if ((unitType & 0xff) === 3) return 0
   const pkt = new Uint8Array(6)
   pkt[0] = 0x0a
   pkt[1] = unitType & 0xff

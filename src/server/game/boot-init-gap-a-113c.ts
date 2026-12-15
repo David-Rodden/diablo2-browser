@@ -137,6 +137,8 @@ import {
 import {
   NET_SendPacket21_UpdateUnitSkill_6FCAD5F0_113c,
   NET_SendPacket82_PortalOwnerInfo_6FCAD040_113c,
+  NET_SendPacketMonsterMoveCoord_6FCAD860_113c,
+  NET_SendPacketMonsterTargetUnit_6FCAD990_113c,
   PETS_FindPetTypeByGuid_6FCB6600_113c,
 } from './k2-w4b5-113c.ts'
 import { NET_SendPacket59_AssignPlayerAndPartyRoster_6FCAD710_113c } from './k2-w5b2-113c.ts'
@@ -317,6 +319,7 @@ import {
   EVENT_FreeNode113c,
   EVENT_SetEventFull113c,
 } from './timer-wheel.ts'
+import { getRealmKernelCallbacks113c } from './realm-callbacks-113c.ts'
 import { NET_QueuePacketPtrToClient113c } from '../net/packet-sink.ts'
 import { hitD2GameVa113c } from '../va-trace-113c.ts'
 
@@ -2193,8 +2196,10 @@ export function GAME_StepClientJoinStatesAndTimeouts113c(
                   const dwLevel = STATLIST_GetUnitStat113c(m, pEnterUnit, 0x0c, 0) | 0
                   const wGameId = m.u16((pGame + 0x28) >>> 0) & 0xffff
                   const szCharName = (pClient + 0x0d) >>> 0
-                  if (callees !== undefined && callees.onEnterGame !== undefined) {
-                    callees.onEnterGame(m, wGameId, szCharName, dwClassId, dwLevel, wFlag0A)
+                  const enterCb =
+                    callees?.onEnterGame ?? getRealmKernelCallbacks113c(m, pGame)?.onEnterGame14
+                  if (enterCb !== undefined) {
+                    enterCb(m, wGameId, szCharName, dwClassId, dwLevel, wFlag0A)
                   }
                 }
               }
@@ -2774,10 +2779,12 @@ export function MONSTER_ApplyElementalDamageAndResistStats113c(
     const rawDiff = m.u8((pGameResolved + 0x6d) >>> 0) | 0
     const nDifficulty = rawDiff <= 0 ? 0 : rawDiff >= 2 ? 2 : 1
     const dwExpansion = m.u32((pGameResolved + 0x70) >>> 0) >>> 0
+    // 0x6FC972B7..0x6FC972DC: bIsLadderOrNonRealm = (bGameType != 0 || bLadder != 0).
+    // Stock 1.13c NEVER ORs dwExpansion (+0x70) here — Expansion Non-Ladder realm games
+    // (bGameType=0, bLadder=0, bExpansion=1) intentionally read base non-ladder MonLvl columns.
     const bIsExpansion =
       m.u8((pGameResolved + 0x6a) >>> 0) !== 0 ||
-      m.u32((pGameResolved + 0x74) >>> 0) !== 0 ||
-      dwExpansion !== 0
+      m.u32((pGameResolved + 0x74) >>> 0) !== 0
         ? 1
         : 0
 
@@ -3472,7 +3479,56 @@ function buildFullMonsterMovementSyncCallees113c(
         pTargetUnit,
       )
     },
-    onMonsterMovementPacket(mem, pCl, op, dwUnitId, nAction, nPosOrTypeX, nPosOrGuidY, a7, a8, a9) {
+    onMonsterMovementPacket(
+      mem,
+      pCl,
+      op,
+      dwUnitId,
+      nAction,
+      nPosOrTypeX,
+      nPosOrGuidY,
+      a7,
+      a8,
+      a9,
+      isExMode13,
+    ) {
+      // `D2Game:0x6FD138CC..0x6FD1392B`: animMode 13 (`MONMODE_KNOCKBACK`) dispatches `0x68` to
+      // `0x6FCAD990` and `0x67` to `0x6FCAD860` directly (distinct from `0x6FCADC30`/`0x6FCADB20`).
+      if (isExMode13 === true) {
+        if (pCl !== 0 && mem.u32((pCl + 0x1a8) >>> 0) === 0 && pGame !== 0) {
+          mem.setU32((pCl + 0x1a8) >>> 0, pGame >>> 0)
+        }
+        if (op === 0x68) {
+          NET_SendPacketMonsterTargetUnit_6FCAD990_113c(
+            mem,
+            pCl,
+            0x68,
+            dwUnitId,
+            nAction,
+            nPosOrTypeX,
+            nPosOrGuidY,
+            a7,
+            a8,
+            a9,
+          )
+          return
+        }
+        if (op === 0x67) {
+          NET_SendPacketMonsterMoveCoord_6FCAD860_113c(
+            mem,
+            pCl,
+            0x67,
+            dwUnitId,
+            nAction,
+            nPosOrTypeX,
+            nPosOrGuidY,
+            a7,
+            a8,
+            a9,
+          )
+          return
+        }
+      }
       const pMon =
         pGame !== 0 ? (SUNIT_GetServerUnit113c(mem, pGame >>> 0, 1, dwUnitId >>> 0) >>> 0) : 0
       const pMonData = pMon !== 0 ? (mem.u32((pMon + 0x14) >>> 0) >>> 0) : 0
