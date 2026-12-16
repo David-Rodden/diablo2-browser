@@ -1,6 +1,6 @@
 /**
- * Tests for `OnlineSession` + `ClientSettings` default `'realm-api'` transport switch,
- * explicit `'legacy-bncs'` compatibility toggle, legacy `resolver`/`wsBridgeBaseUrl` fallback,
+ * Tests for `OnlineSession` + `ClientSettings` default `'legacy-bncs'` transport,
+ * explicit `'realm-api'` opt-in, legacy `resolver`/`wsBridgeBaseUrl` fallback,
  * and end-to-end register -> login -> realm -> char -> game -> chat -> error modal flow.
  */
 
@@ -13,8 +13,9 @@ import {
   parseClientSettingsJson,
   parseSafeRealmUrlQueryParam,
   sanitizeClientSettings,
+  SETTINGS_STORAGE_KEY,
 } from '../../src/client/settings/client-settings.ts'
-import { createSettingsStore, type SettingsKey } from '../../src/client/settings/settings-store.ts'
+import { createSettingsStore, type SettingsKey, type StorageLike } from '../../src/client/settings/settings-store.ts'
 import {
   OnlineSession,
   createMemoryLeaseStorage,
@@ -313,6 +314,18 @@ describe('ClientSettings onlineTransport default & normalization', () => {
       parseClientSettingsJson(JSON.stringify({ version: 1, onlineTransport: 'realm-api' }))
         .onlineTransport,
     ).toBe('legacy-bncs')
+
+    const map = new Map<string, string>([
+      [SETTINGS_STORAGE_KEY, JSON.stringify({ version: 1, serverHost: 'www.laiseek.xyz', onlineTransport: 'realm-api' })],
+    ])
+    const storage: StorageLike = {
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => { map.set(k, v) },
+      removeItem: (k) => { map.delete(k) },
+    }
+    const healedStore = createSettingsStore({ storage })
+    expect(healedStore.get().onlineTransport).toBe('legacy-bncs')
+    expect(JSON.parse(map.get(SETTINGS_STORAGE_KEY)!).onlineTransport).toBe('legacy-bncs')
   })
 
   it('notifies SettingsStore subscribers when onlineTransport changes (I7)', () => {

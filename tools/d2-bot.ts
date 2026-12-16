@@ -6,7 +6,7 @@
  *   register | login | chars | create-char | games | create-game | join | idle | record | walk | audit-levels
  *
  * Options:
- *   --via=realm|mixed|wss|tcp  (default: realm — modern Realm API HTTP/JSON + /ws/chat + /ws/game)
+ *   --via=realm|mixed|wss|tcp  (default: mixed — TCP <bnetHost>:6112 for bnet, WSS for realm/game; defaults to realm when --url is passed)
  *   --url=<https://...>        (Realm API base URL for --via=realm; defaults to D2_REALM_URL or derived from --host)
  *   --host=<bnetHost>          (default: D2_BNET_HOST or www.laiseek.xyz)
  *   --ws-host=<bridgeHost>     (default: www.laiseek.xyz)
@@ -171,10 +171,17 @@ function sleep(ms: number): Promise<void> {
   return new Promise(r => setTimeout(r, ms))
 }
 
-type BotViaMode = 'realm' | 'mixed' | 'wss' | 'tcp'
+export type BotViaMode = 'realm' | 'mixed' | 'wss' | 'tcp'
 
-function parseBotViaMode(raw: string | boolean | undefined): BotViaMode {
-  if (raw === undefined) return 'realm'
+/**
+ * Resolves the `d2-bot` transport mode from `--via`, restoring the original `'mixed'` PvPGN
+ * default unless `--via` or an explicit `--url` Realm API target is provided.
+ */
+export function parseBotViaMode(
+  raw: string | boolean | undefined,
+  hasExplicitUrl = false,
+): BotViaMode {
+  if (raw === undefined) return hasExplicitUrl ? 'realm' : 'mixed'
   if (typeof raw !== 'string' || raw.trim().length === 0) {
     throw new Error('Missing value for --via. Expected one of: realm, mixed, wss, tcp.')
   }
@@ -1316,8 +1323,8 @@ async function runAuditLevelsSubcommand(options: {
 
 async function main(): Promise<void> {
   const { cmd, flags } = parseArgs(process.argv.slice(2))
-  const via = parseBotViaMode(flags.via)
   const explicitUrl = typeof flags.url === 'string' && flags.url.trim() ? flags.url.trim() : undefined
+  const via = parseBotViaMode(flags.via, explicitUrl !== undefined)
   const explicitHost =
     typeof flags.host === 'string' && flags.host.trim() ? flags.host.trim() : undefined
   const bnetHost = explicitHost ?? process.env.D2_BNET_HOST ?? 'www.laiseek.xyz'

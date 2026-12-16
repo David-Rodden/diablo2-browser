@@ -31,6 +31,7 @@ import {
   type ServerEvent,
 } from '../../src/netproto/index.ts'
 import { startRealmServer, type RealmServerHandle } from '../../realm-server/index.ts'
+import { parseBotViaMode } from '../../tools/d2-bot.ts'
 import { loadMapServiceFromDir } from '../../tools/lib/node-map-loader.ts'
 import {
   FAST_SCRYPT_PARAMS,
@@ -1119,4 +1120,16 @@ describe('Phase 7: Full-DRLG E2E Bot Gameplay & .d2s Persistence Roundtrip', () 
       }
     }
   }, 55_000)
+})
+
+describe('d2-bot CLI transport default', () => {
+  it('defaults d2-bot --via to mixed unless --via or --url is explicitly specified', () => {
+    expect(parseBotViaMode(undefined)).toBe('mixed')
+    expect(parseBotViaMode(undefined, false)).toBe('mixed')
+    expect(parseBotViaMode(undefined, true)).toBe('realm')
+    expect(parseBotViaMode('realm')).toBe('realm')
+    expect(parseBotViaMode('wss')).toBe('wss')
+    expect(parseBotViaMode('tcp')).toBe('tcp')
+    expect(parseBotViaMode('mixed', true)).toBe('mixed')
+  })
 })
