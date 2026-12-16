@@ -1172,20 +1172,59 @@ export function DRLGPRESET_FreePresetRoomGrids113c(
   m.setU32((pPresetRoom + 0xdc) >>> 0, 0);
 }
 
+export interface SeedLoopClockSample113c {
+  readonly unixTimeSec: number;
+  readonly tickCountMs: number;
+}
+
+export type SeedLoopClockProvider113c = (m: Memory113c) => SeedLoopClockSample113c;
+
+/**
+ * Live wall-clock + monotonic-tick provider matching `D2Common:0x6FD86760` (`_time64(0)` + `GetTickCount()`).
+ * Opt-in for unforced live games so deterministic Wine/K1 replays remain pinned to IAT slots by default.
+ */
+export const LIVE_SEED_LOOP_CLOCK_PROVIDER_113C: SeedLoopClockProvider113c = () => ({
+  unixTimeSec: Math.floor(Date.now() / 1000) >>> 0,
+  tickCountMs:
+    (typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? Math.floor(performance.now())
+      : Date.now()) >>> 0,
+});
+
+let seedLoopClockProvider113c: SeedLoopClockProvider113c | null = null;
+
+/**
+ * Registers (or clears when `null`) an optional clock/tick source for `SEED_GenerateLoopSeed113c` (`0x6FD86760`).
+ */
+export function registerSeedLoopClockProvider113c(
+  provider: SeedLoopClockProvider113c | null,
+): void {
+  seedLoopClockProvider113c = provider;
+}
+
 /**
  * `@va D2Common:0x6FD86760` (`D2Common.#10995` `SEED_GenerateLoopSeed113c`,
  * fastcall `ecx = nSalt`, plain `ret`).
  *
- * Combines `_time(0)` (`m.u32(0x6FDD91D4)`), `nSalt`, and `GetTickCount()` (`m.u32(0x6FDD91FC)`),
+ * Combines `_time(0)` (live clock provider if registered, otherwise `m.u32(0x6FDD91D4)`),
+ * `nSalt`, and `GetTickCount()` (live clock provider if registered, otherwise `m.u32(0x6FDD91FC)`),
  * steps `eax = eax * 0x19660D + 0x3C6EF35F` 3 times, and returns `eax & 0x7FFFFFFF`.
  */
 export function SEED_GenerateLoopSeed113c(
   m: Memory113c,
   nSalt: number,
+  clock?: SeedLoopClockSample113c,
 ): number {
   hitD2CommonVa113c(0x6FD86760);
-  const t = m.u32(KERNEL32_TIME_IAT_VA_6FDD91D4);
-  const ticks = m.u32(KERNEL32_GET_TICK_COUNT_IAT_VA_6FDD91FC);
+  const sample =
+    clock !== undefined
+      ? clock
+      : seedLoopClockProvider113c !== null
+        ? seedLoopClockProvider113c(m)
+        : null;
+  const t = sample !== null ? sample.unixTimeSec >>> 0 : m.u32(KERNEL32_TIME_IAT_VA_6FDD91D4);
+  const ticks =
+    sample !== null ? sample.tickCountMs >>> 0 : m.u32(KERNEL32_GET_TICK_COUNT_IAT_VA_6FDD91FC);
   let eax = (((t + (nSalt | 0)) | 0) + ticks) | 0;
   eax = (imul32(eax, 0x19660d) + 0x3c6ef35f) | 0;
   eax = (imul32(eax, 0x19660d) + 0x3c6ef35f) | 0;

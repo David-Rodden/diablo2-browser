@@ -109,14 +109,26 @@ import {
   UNITS_GetField7C_113c,
   UNITS_GetPlayerData113c,
 } from '../common/composit'
-import { NET_SendPacket26_ChatMessage_6FCAB470_113c } from './k2-w4b4-113c'
+import {
+  NET_SendPacket26_ChatMessage_6FCAB470_113c,
+  OBJ_ScheduleObjectTrapEventOrSound_6FC8DD60_113c,
+} from './k2-w4b4-113c'
 import {
   INVENTORY_FreeAllItems_6FCAF470_113c,
   NET_SendPacket75_PartyUnitRosterUpdate_6FCAD120_113c,
+  PARTY_ForEachSubPartyPlayerUnit_6FCBC160_113c,
+  PETS_ForEachPlayerPetUnit_6FCB6AF0_113c,
   PETS_WarpPetUnitToRoomAndCoord_6FCB71F0_113c,
   SKILLS_AddProgressiveChargeStage_6FCB5370_113c,
+  SKILLS_EvalChargeScaledCalcByStage_6FCB1240_113c,
 } from './k2-w4b5-113c'
-import { SKILLS_GetUnitTargetOrFirstPathCoords_6FCBFA30_113c } from './k2-w4b6-113c'
+import {
+  SKILLS_GetUnitTargetOrFirstPathCoords_6FCBFA30_113c,
+  SKILLS_RollAndAddSkillElemDamage_6FCBF210_113c,
+  SKILLS_RollAvoidAndApplySkillDamage_6FCC10B0_113c,
+} from './k2-w4b6-113c'
+import { getScopedRadialCombatHooks113c } from './k2-w5b3-113c'
+import type { SUnitDmgHooks113c } from './k2-real-s2c-combat-113c'
 import type { Memory113c } from '../mem/sparse-memory'
 import { SEED_InitLowSeed113c } from '../prng'
 import {
@@ -194,7 +206,6 @@ import {
 import {
   ACT1Q5_CheckPlayerHasHoradricMalusCallback_6FC81B20_113c,
   ACT1Q5_CompleteCharsiImbuePartyCallback_6FC80EC0_113c,
-  OBJECTS_CanSpawnMonsterClassInRoom_6FC89940_113c,
 } from './k2-w2b2-113c'
 import {
   NET_SendPacket7A_SummonChange_6FCAB290_113c,
@@ -202,7 +213,6 @@ import {
   NET_ShouldSyncTrackedStatDelta_6FCAA330_113c,
 } from './k2-w2b3-113c'
 import {
-  PARTY_FindSubPartyById_6FCBBD00_113c,
   SKILLS_RefreshPassiveSkillsAndIconsOnUnit_6FCBE370_113c,
   SKILLS_SrvSt22_ValidateNonTownPlayerOrMonsterTarget_6FCB2060_113c,
 } from './k2-w2b4-113c'
@@ -350,38 +360,6 @@ function sunitdmgKillUnit_6FCFEEE0(
   SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pDefender >>> 0, 0, 0, true)
 }
 
-function partyIteratePartyMembers_6FCBC160(
-  m: D2KernMemory113c,
-  pGame: number,
-  wPartyId: number,
-  pArg: number,
-  pfnCallback: (m: D2KernMemory113c, pGame: number, pPlayer: number, pArg: number) => void,
-): void {
-  const game = pGame >>> 0
-  const partyId = wPartyId & 0xffff
-  const pSubParty = PARTY_FindSubPartyById_6FCBBD00_113c(m, game, partyId) >>> 0
-  if (pSubParty === 0 || partyId === 0xffff) {
-    return
-  }
-  let pMember = m.u32((pSubParty + 0x04) >>> 0) >>> 0
-  while (pMember !== 0) {
-    const dwUnitId = m.u32(pMember) >>> 0
-    if (game === 0) {
-      throw new D2CommonAssertError('pGame', 0x2d3)
-    }
-    const bucketIdx = dwUnitId & 0x7f
-    let pPlayer = m.u32((game + 0x1120 + bucketIdx * 4) >>> 0) >>> 0
-    while (pPlayer !== 0) {
-      if ((m.u32((pPlayer + 0x0c) >>> 0) >>> 0) === dwUnitId) {
-        pfnCallback(m, game, pPlayer, pArg >>> 0)
-        break
-      }
-      pPlayer = m.u32((pPlayer + 0xe4) >>> 0) >>> 0
-    }
-    pMember = m.u32((pMember + 0x04) >>> 0) >>> 0
-  }
-}
-
 /**
  * @va D2Game:0x6FC7AB00
  */
@@ -402,12 +380,12 @@ export function ACT5Q6_PropagateQuestStateToPartyCallback_6FC7AB00_113c(
     if (edi !== 0 && m.u32(ebx) === 0) {
       const wPartyId = D2GAME_PARTY_GetPartyIdForUnit113c(m, ebx, edi) & 0xffff
       if (wPartyId !== 0xffff) {
-        partyIteratePartyMembers_6FCBC160(
+        PARTY_ForEachSubPartyPlayerUnit_6FCBC160_113c(
           m,
           esi,
           wPartyId,
-          0,
           ACT5Q6_RewardPlayerInAct5PartyCallback_6FC78C90_113c,
+          0,
         )
       }
     }
@@ -435,12 +413,12 @@ export function ACT5Q4_PropagateQuestStateToPartyCallback_6FC7AF50_113c(
     if (edi !== 0 && m.u32(ebx) === 0) {
       const wPartyId = D2GAME_PARTY_GetPartyIdForUnit113c(m, ebx, edi) & 0xffff
       if (wPartyId !== 0xffff) {
-        partyIteratePartyMembers_6FCBC160(
+        PARTY_ForEachSubPartyPlayerUnit_6FCBC160_113c(
           m,
           esi,
           wPartyId,
-          0,
           ACT5Q4_CompleteNihlathakPartyCallback_6FC77830_113c,
+          0,
         )
       }
     }
@@ -477,12 +455,12 @@ export function ACT5Q3_CheckPlayerOrPartyHasMalahPotion_6FC7B030_113c(
   }
   m.setU8((ebp + 0xe2) >>> 0, 0)
   const pGame2 = m.u32((edi + 0x04) >>> 0) >>> 0
-  partyIteratePartyMembers_6FCBC160(
+  PARTY_ForEachSubPartyPlayerUnit_6FCBC160_113c(
     m,
     pGame2,
     wPartyId,
-    0,
     ACT5Q3_MarkQuest3PotionFlagIfPlayerHasIceItem_6FC77D80_113c,
+    0,
   )
   return m.u8((ebp + 0xe2) >>> 0) !== 0 ? 1 : 0
 }
@@ -507,12 +485,12 @@ export function ACT5Q3_PropagateQuestStateToPartyCallback_6FC7B120_113c(
     if (edi !== 0 && m.u32(ebx) === 0) {
       const wPartyId = D2GAME_PARTY_GetPartyIdForUnit113c(m, ebx, edi) & 0xffff
       if (wPartyId !== 0xffff) {
-        partyIteratePartyMembers_6FCBC160(
+        PARTY_ForEachSubPartyPlayerUnit_6FCBC160_113c(
           m,
           esi,
           wPartyId,
-          0,
           ACT5Q3_CompleteAnyaRescuePartyCallback_6FC780A0_113c,
+          0,
         )
       }
     }
@@ -540,12 +518,12 @@ export function ACT5Q2_PropagateQuestStateToPartyCallback_6FC7B180_113c(
     if (edi !== 0 && m.u32(ebx) === 0) {
       const wPartyId = D2GAME_PARTY_GetPartyIdForUnit113c(m, ebx, edi) & 0xffff
       if (wPartyId !== 0xffff) {
-        partyIteratePartyMembers_6FCBC160(
+        PARTY_ForEachSubPartyPlayerUnit_6FCBC160_113c(
           m,
           esi,
           wPartyId,
-          0,
           ACT5Q2_CompleteSoldierRescuePartyCallback_6FC782E0_113c,
+          0,
         )
       }
     }
@@ -573,12 +551,12 @@ export function ACT5Q1_PropagateQuestStateToPartyCallback_6FC7B490_113c(
     if (edi !== 0 && m.u32(ebx) === 0) {
       const wPartyId = D2GAME_PARTY_GetPartyIdForUnit113c(m, ebx, edi) & 0xffff
       if (wPartyId !== 0xffff) {
-        partyIteratePartyMembers_6FCBC160(
+        PARTY_ForEachSubPartyPlayerUnit_6FCBC160_113c(
           m,
           esi,
           wPartyId,
-          0,
           ACT5Q1_RewardPlayerInAct5PartyCallback_6FC78640_113c,
+          0,
         )
       }
     }
@@ -606,12 +584,12 @@ export function ACT1Q6_PropagateQuestStateToPartyCallback_6FC83D70_113c(
     if (edi !== 0 && m.u32(ebx) === 0) {
       const wPartyId = D2GAME_PARTY_GetPartyIdForUnit113c(m, ebx, edi) & 0xffff
       if (wPartyId !== 0xffff) {
-        partyIteratePartyMembers_6FCBC160(
+        PARTY_ForEachSubPartyPlayerUnit_6FCBC160_113c(
           m,
           esi,
           wPartyId,
-          0,
           ACT1Q6_SyncCompletionForPlayerOutsideAct1_6FC83000_113c,
+          0,
         )
       }
     }
@@ -639,12 +617,12 @@ export function ACT1Q5_PropagateQuestStateToPartyCallback_6FC84150_113c(
     if (edi !== 0 && m.u32(ebx) === 0) {
       const wPartyId = D2GAME_PARTY_GetPartyIdForUnit113c(m, ebx, edi) & 0xffff
       if (wPartyId !== 0xffff) {
-        partyIteratePartyMembers_6FCBC160(
+        PARTY_ForEachSubPartyPlayerUnit_6FCBC160_113c(
           m,
           esi,
           wPartyId,
-          0,
           ACT1Q5_CompleteCharsiImbuePartyCallback_6FC80EC0_113c,
+          0,
         )
       }
     }
@@ -691,12 +669,12 @@ export function ACT1Q4_CompleteCainRescueInTristramAndParty_6FC848B0_113c(
     }
   }
   if (wPartyId !== 0xffff) {
-    partyIteratePartyMembers_6FCBC160(
+    PARTY_ForEachSubPartyPlayerUnit_6FCBC160_113c(
       m,
       esi,
       wPartyId,
-      0,
       ACT1Q4_CompleteCainRescuePartyCallback_6FC829B0_113c,
+      0,
     )
   }
   return 0
@@ -731,12 +709,12 @@ export function ACT1Q5_CheckPlayerOrPartyHasHoradricMalus_6FC84B60_113c(
   }
   m.setU8((ebp + 0xa0) >>> 0, 0)
   const pGame2 = m.u32((pArg + 0x04) >>> 0) >>> 0
-  partyIteratePartyMembers_6FCBC160(
+  PARTY_ForEachSubPartyPlayerUnit_6FCBC160_113c(
     m,
     pGame2,
     wPartyId,
-    0,
     ACT1Q5_CheckPlayerHasHoradricMalusCallback_6FC81B20_113c,
+    0,
   )
   return m.u8((ebp + 0xa0) >>> 0) !== 0 ? 1 : 0
 }
@@ -748,58 +726,6 @@ function allocW5B2Stack(m: D2KernMemory113c, bytes: number): number {
   k2W5B2StackPtr = (sp + aligned) >>> 0
   m.fill(sp, aligned, 0)
   return sp
-}
-
-function readSgptDataTables113c(m: D2KernMemory113c): number {
-  const ptrAddr = m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C) >>> 0
-  if (ptrAddr === 0) return 0
-  return m.u32(ptrAddr) >>> 0
-}
-
-function summonIteratePlayerPets_6FCB6AF0(
-  m: D2KernMemory113c,
-  pGame: number,
-  pPlayer: number,
-  pArg: number,
-  pfnCallback: (m: D2KernMemory113c, pPetUnit: number, pArg: number) => number,
-): void {
-  const edi = pGame >>> 0
-  const ebp = pPlayer >>> 0
-  const pPlayerData = UNITS_GetPlayerData113c(m, ebp) >>> 0
-  if (pPlayerData === 0) {
-    return
-  }
-  const pPetList = m.u32((pPlayerData + 0x44) >>> 0) >>> 0
-  if (pPetList === 0) {
-    return
-  }
-  const pDataTables = readSgptDataTables113c(m)
-  const nPetTypesCount = pDataTables !== 0 ? m.u32((pDataTables + 0xbf0) >>> 0) | 0 : 0
-  for (let edx = 1, ecx = 0x0c; edx < nPetTypesCount; edx = (edx + 1) | 0, ecx = (ecx + 0x0c) | 0) {
-    if (ecx < 0) continue
-    const pArray = m.u32(pPetList) >>> 0
-    const pSlot = (pArray + ecx) >>> 0
-    if (pSlot === 0) continue
-    let esi = m.u32(pSlot) >>> 0
-    while (esi !== 0) {
-      if ((m.u8(esi) & 1) === 0) {
-        const dwPetGuid = m.u32((esi + 0x04) >>> 0) >>> 0
-        if (edi === 0) {
-          throw new D2CommonAssertError('pGame', 0x2d3)
-        }
-        const bucketIdx = dwPetGuid & 0x7f
-        let pMon = m.u32((edi + 0x1320 + bucketIdx * 4) >>> 0) >>> 0
-        while (pMon !== 0) {
-          if ((m.u32((pMon + 0x0c) >>> 0) >>> 0) === dwPetGuid) {
-            pfnCallback(m, pMon, pArg >>> 0)
-            break
-          }
-          pMon = m.u32((pMon + 0xe4) >>> 0) >>> 0
-        }
-      }
-      esi = m.u32((esi + 0x14) >>> 0) >>> 0
-    }
-  }
 }
 
 /**
@@ -822,12 +748,12 @@ export function ACT1Q2_PropagateQuestStateToPartyCallback_6FC84FE0_113c(
     if (edi !== 0 && m.u32(ebx) === 0) {
       const wPartyId = D2GAME_PARTY_GetPartyIdForUnit113c(m, ebx, edi) & 0xffff
       if (wPartyId !== 0xffff) {
-        partyIteratePartyMembers_6FCBC160(
+        PARTY_ForEachSubPartyPlayerUnit_6FCBC160_113c(
           m,
           esi,
           wPartyId,
-          0,
           ACT1Q2_CompleteBloodRavenPartyCallback_6FC81EC0_113c,
+          0,
         )
       }
     }
@@ -855,12 +781,12 @@ export function ACT1Q1_PropagateQuestStateToPartyCallback_6FC85200_113c(
     if (edi !== 0 && m.u32(ebx) === 0) {
       const wPartyId = D2GAME_PARTY_GetPartyIdForUnit113c(m, ebx, edi) & 0xffff
       if (wPartyId !== 0xffff) {
-        partyIteratePartyMembers_6FCBC160(
+        PARTY_ForEachSubPartyPlayerUnit_6FCBC160_113c(
           m,
           esi,
           wPartyId,
-          0,
           ACT1Q1_CompleteDenOfEvilPartyCallback_6FC821B0_113c,
+          0,
         )
       }
     }
@@ -959,12 +885,12 @@ export function ACT1Q4_OperateCainGibbetCageObject_6FC88FC0_113c(
     }
   }
   if (wPartyId !== 0xffff) {
-    partyIteratePartyMembers_6FCBC160(
+    PARTY_ForEachSubPartyPlayerUnit_6FCBC160_113c(
       m,
       m.u32(esi) >>> 0,
       wPartyId,
-      0,
       ACT1Q4_CompleteCainRescuePartyCallback_6FC829B0_113c,
+      0,
     )
   }
   return 0
@@ -1039,12 +965,14 @@ export function OBJ_UseWellHealPlayerAndPets_6FC8A560_113c(
   k2W5B2StackPtr = (k2W5B2StackPtr + 4) >>> 0
   try {
     m.setU32(pbHealed, bHealed >>> 0)
-    summonIteratePlayerPets_6FCB6AF0(
+    PETS_ForEachPlayerPetUnit_6FCB6AF0_113c(
       m,
       pGame >>> 0,
       esi,
+      (mem, _pGame, _pOwner, pPetUnit, pArg) => {
+        OBJ_HealLifeCurePoisonFreezeAndPurgeStates_6FC89DE0_113c(mem, pPetUnit, pArg)
+      },
       pbHealed,
-      OBJ_HealLifeCurePoisonFreezeAndPurgeStates_6FC89DE0_113c,
     )
     return m.u32(pbHealed) | 0
   } finally {
@@ -1095,45 +1023,6 @@ export function OBJ_ShrineMonster_PromoteNearestMonster_6FC8B8A0_113c(
   if (pFound !== 0) {
     MONUMOD_PromoteToRandomBossOrChampion_6FC44B70_113c(m, pFound, m.u32(esi) >>> 0)
   }
-}
-
-const DEFAULT_OBJ_TRAP_HANDLERS_6FD27B8C: readonly number[] = [
-  0, 0x6fc8a4e0, 0x6fc8a750, 0x6fc8a780, 0x6fc8a840, 0x6fc8a870, 0x6fc8a960, 0x6fc8aa00,
-  0x6fc8aa80, 0x6fc8ab20,
-]
-
-function objScheduleObjectTrapEventOrSound_6FC8DD60(
-  m: D2KernMemory113c,
-  pOperateArgs: number,
-  bTrapIndex: number,
-): void {
-  const edi = pOperateArgs >>> 0
-  const esiIdx = bTrapIndex & 0xff
-  const rawMax = m.u32(0x6fd27bb4) | 0
-  const maxIdx = rawMax !== 0 ? rawMax : 10
-  if (esiIdx >= maxIdx) return
-  const inMemHandler = m.u32((0x6fd27b8c + (esiIdx << 2)) >>> 0) >>> 0
-  const handlerVa =
-    inMemHandler !== 0
-      ? inMemHandler
-      : rawMax === 0 && esiIdx < DEFAULT_OBJ_TRAP_HANDLERS_6FD27B8C.length
-        ? DEFAULT_OBJ_TRAP_HANDLERS_6FD27B8C[esiIdx]!
-        : 0
-  if (handlerVa === 0) return
-  if (handlerVa === 0xffffffff) {
-    throw new D2CommonAssertError('Objects.cpp', 0x56c)
-  }
-  if (handlerVa === 0x6fc8a4e0) {
-    const nClassId = OBJRGN_ResolveMonsterShrineBaseClassId_6FC2B510_113c(m, edi) | 0
-    const pRoom = UNITS_GetRoom113c(m, m.u32((edi + 0x04) >>> 0) >>> 0) >>> 0
-    if (OBJECTS_CanSpawnMonsterClassInRoom_6FC89940_113c(m, pRoom, nClassId) === 0) {
-      return
-    }
-  }
-  const pGame = m.u32(edi) >>> 0
-  const frame = (m.u32((pGame + 0xa8) >>> 0) + 0x23) >>> 0
-  EVENT_SetEventFull113c(m, pGame, m.u32((edi + 0x04) >>> 0) >>> 0, 4, frame, 0, 0, 0)
-  SUNIT_SetUnitEventSound113c(m, m.u32((edi + 0x04) >>> 0) >>> 0, 0x0d, 0)
 }
 
 function copyNullTerminated113c(
@@ -1227,7 +1116,7 @@ export function OBJ_OperateTrappedChestOrUrn_6FC8EB40_113c(
   }
   const pObj3 = m.u32((edi + 0x04) >>> 0) >>> 0
   const pObjData = m.u32((pObj3 + 0x14) >>> 0) >>> 0
-  objScheduleObjectTrapEventOrSound_6FC8DD60(m, edi, m.u8((pObjData + 0x04) >>> 0) & 0x7f)
+  OBJ_ScheduleObjectTrapEventOrSound_6FC8DD60_113c(m, edi, m.u8((pObjData + 0x04) >>> 0) & 0x7f)
   const pPlayer = m.u32((edi + 0x08) >>> 0) >>> 0
   const dwPlayerGuid = pPlayer !== 0 ? m.u32((pPlayer + 0x0c) >>> 0) >>> 0 : 0xffffffff
   const pField7C = UNITS_GetField7C_113c(m, m.u32((edi + 0x04) >>> 0) >>> 0) >>> 0
@@ -1268,7 +1157,7 @@ export function OBJ_OperateChestAndDropTreasure_6FC8EC20_113c(
   }
   const pObj3 = m.u32((edi + 0x04) >>> 0) >>> 0
   const pObjData = m.u32((pObj3 + 0x14) >>> 0) >>> 0
-  objScheduleObjectTrapEventOrSound_6FC8DD60(m, edi, m.u8((pObjData + 0x04) >>> 0) & 0x7f)
+  OBJ_ScheduleObjectTrapEventOrSound_6FC8DD60_113c(m, edi, m.u8((pObjData + 0x04) >>> 0) & 0x7f)
   return 1
 }
 
@@ -1313,7 +1202,7 @@ export function OBJ_OperateUrnRoll21PercentTreasure_6FC8ECD0_113c(
   }
   const pObj3 = m.u32((edi + 0x04) >>> 0) >>> 0
   const pObjData = m.u32((pObj3 + 0x14) >>> 0) >>> 0
-  objScheduleObjectTrapEventOrSound_6FC8DD60(m, edi, m.u8((pObjData + 0x04) >>> 0) & 0x7f)
+  OBJ_ScheduleObjectTrapEventOrSound_6FC8DD60_113c(m, edi, m.u8((pObjData + 0x04) >>> 0) & 0x7f)
   return 1
 }
 
@@ -1362,7 +1251,7 @@ export function OBJ_OperateEvilUrnOrChestWithMonsterRoll_6FC8EF40_113c(
   }
   const pObj3 = m.u32((esi + 0x04) >>> 0) >>> 0
   const pObjData = m.u32((pObj3 + 0x14) >>> 0) >>> 0
-  objScheduleObjectTrapEventOrSound_6FC8DD60(m, esi, m.u8((pObjData + 0x04) >>> 0) & 0x7f)
+  OBJ_ScheduleObjectTrapEventOrSound_6FC8DD60_113c(m, esi, m.u8((pObjData + 0x04) >>> 0) & 0x7f)
   return 1
 }
 
@@ -1901,45 +1790,6 @@ function statesClearSameGroupStatesOnUnit_6FCBEA30(
   return bRemovedAny
 }
 
-function skillsRollAndAddSkillElemDamage_6FCBF210(
-  m: D2KernMemory113c,
-  nSkillId: number,
-  pAttacker: number,
-  pDmg: number,
-  nSkillLevel: number,
-): number {
-  const skillId = nSkillId | 0
-  if (skillId < 0) return 0
-  const pDataTablesPtr = m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C) >>> 0
-  const pDataTables = pDataTablesPtr !== 0 ? m.u32(pDataTablesPtr) >>> 0 : 0
-  if (pDataTables === 0) return 0
-  const nSkillsCount = m.u32((pDataTables + 0xba0) >>> 0) | 0
-  if (skillId >= nSkillsCount) return 0
-  const pSkillsBase = m.u32((pDataTables + 0xb98) >>> 0) >>> 0
-  const pSkillsTxt = (pSkillsBase + imul32(skillId, 0x23c)) >>> 0
-  if (pSkillsTxt === 0) return 0
-
-  const lvl = nSkillLevel | 0
-  const nLength = SKILLS_GetSkillPeriodicDelayOrLength113c(m, pAttacker >>> 0, skillId, lvl, 1) | 0
-  const nMinElem = SKILLS_GetSkillElemMinDamage113c(m, pAttacker >>> 0, skillId, lvl, 1) | 0
-  const nMaxElem = SKILLS_GetSkillElemMaxDamage113c(m, pAttacker >>> 0, skillId, lvl, 1) | 0
-  const nRange = (nMaxElem - nMinElem) | 0
-  const nRoll = SEED_RollLimitedFast113c(m, (pAttacker + 0x20) >>> 0, nRange) | 0
-  const nDamage256 = (nRoll + nMinElem) | 0
-  const eElemType = m.u8((pSkillsTxt + 0x1dc) >>> 0)
-  SUNITDMG_AddElementalDamageToStruct113c(
-    m,
-    pDmg >>> 0,
-    eElemType,
-    pAttacker >>> 0,
-    nDamage256,
-    nLength,
-    0,
-    0,
-  )
-  return nDamage256
-}
-
 /**
  * [26/45] Frees all gamble inventories (`+0x08`), the main vendor inventory (`+0x04`),
  * and any unsold quest/unique item nodes (`+0x14`, removing cursor/inventory references
@@ -2038,7 +1888,7 @@ export function SKILLS_ApplyProgressiveElemChargeAndConversion_6FCB18D0_113c(
   const nCharges = STATLIST_GetStatValue113c(m, statList, wAuraStat1, 0) | 0
   if (nCharges <= 0) return
 
-  skillsRollAndAddSkillElemDamage_6FCBF210(m, nSkillId, attacker, dmg, nSkillLevel)
+  SKILLS_RollAndAddSkillElemDamage_6FCBF210_113c(m, nSkillId, attacker, dmg, nSkillLevel)
   if (m.u8((pSkillsTxt + 0x1dc) >>> 0) === 4 && nCharges === 3) {
     const nParam5 = SKILLS_GetParam5Fast_6FC21C50_113c(m, nSkillId) | 0
     if (nParam5 !== 0) {
@@ -2114,7 +1964,7 @@ export function SKILLS_ApplyProgressiveElemChargeWithFreeze_6FCB1A30_113c(
   const nCharges = STATLIST_GetStatValue113c(m, statList, wAuraStat1, 0) | 0
   if (nCharges <= 0) return
 
-  skillsRollAndAddSkillElemDamage_6FCBF210(m, nSkillId, attacker, dmg, nSkillLevel)
+  SKILLS_RollAndAddSkillElemDamage_6FCBF210_113c(m, nSkillId, attacker, dmg, nSkillLevel)
   if (m.u8((pSkillsTxt + 0x1dc) >>> 0) === 4 && nCharges >= 2 && nCharges <= 3) {
     const nParam2 = SKILLS_GetParam2Fast_6FC21BC0_113c(m, nSkillId) | 0
     if (nParam2 !== 0) {
@@ -2252,8 +2102,8 @@ export function SKILLS_SrvDo_ApplyDirectDamageAndKnockbackRoll_6FCB2770_113c(
       m.setU32((pDmg + i * 4) >>> 0, 0)
     }
     SKILLS_RollAndAddSkillPhysDamage_6FCBF1A0_113c(m, attacker, skillId, pDmg, skillLevel)
-    skillsRollAndAddSkillElemDamage_6FCBF210(m, skillId, attacker, pDmg, skillLevel)
-    SUNITDMG_ApplyDamage113c(m, game, attacker, pTarget, pDmg)
+    SKILLS_RollAndAddSkillElemDamage_6FCBF210_113c(m, skillId, attacker, pDmg, skillLevel)
+    SUNITDMG_ApplyDamage113c(m, game, attacker, pTarget, pDmg, 1, undefined, 1)
     m.setU8((pDmg + 0x04) >>> 0, (m.u8((pDmg + 0x04) >>> 0) | 0x01) & 0xff)
 
     const nLvlA = STATLIST_GetUnitStat113c(m, pTarget, 0x0c, 0) | 0
@@ -2295,158 +2145,12 @@ export function SKILLS_SrvDo_ApplyDirectDamageAndKnockbackRoll_6FCB2770_113c(
   }
 }
 
-function skillsRollAvoidAndApplySkillDamage_6FCC10B0(
-  m: D2KernMemory113c,
-  pAttacker: number,
-  pDmg: number,
-  pGame: number,
-  pDefender: number,
-): void {
-  let pOwner = pAttacker >>> 0
-  const dmg = pDmg >>> 0
-  const game = pGame >>> 0
-  const defender = pDefender >>> 0
-  if (pOwner === 0 || defender === 0) {
-    return
-  }
-  if (m.u32(pOwner) === 3) {
-    const pResolved = SUNIT_GetOwnerUnit113c(m, pOwner, game) >>> 0
-    if (pResolved !== 0) {
-      pOwner = pResolved
-    }
-  }
-  if (m.u16((dmg + 0x04) >>> 0) === 0) {
-    return
-  }
-  const nAvoidFlags = SUNITDMG_RollDodgeAvoidEvadeBlock113c(m, pOwner, defender, dmg) | 0
-  if ((nAvoidFlags & 0x02) !== 0) {
-    m.setU8((dmg + 0x05) >>> 0, (m.u8((dmg + 0x05) >>> 0) | 0x01) & 0xff)
-  }
-  if ((nAvoidFlags & 0x04) !== 0) {
-    m.setU8((dmg + 0x04) >>> 0, (m.u8((dmg + 0x04) >>> 0) | 0x80) & 0xff)
-  }
-  if ((nAvoidFlags & 0x10) !== 0) {
-    m.setU8((dmg + 0x05) >>> 0, (m.u8((dmg + 0x05) >>> 0) | 0x80) & 0xff)
-  }
-  if ((nAvoidFlags & 0x01) !== 0) {
-    m.setU8((dmg + 0x04) >>> 0, (m.u8((dmg + 0x04) >>> 0) | 0x10) & 0xff)
-  }
-  if (nAvoidFlags !== 0) {
-    m.setU8((dmg + 0x04) >>> 0, (m.u8((dmg + 0x04) >>> 0) & 0xfe) & 0xff)
-  }
-  if ((m.u8((dmg + 0x04) >>> 0) & 0x01) !== 0) {
-    if ((STATES_CheckState113c(m, defender, 0x36) | 0) === 0) {
-      m.setU8((dmg + 0x04) >>> 0, (m.u8((dmg + 0x04) >>> 0) | 0x04) & 0xff)
-    }
-  }
-  MONSTER_ApplyCritDamage113c(m, pOwner, dmg, defender)
-  if ((m.u8((dmg + 0x04) >>> 0) & 0x01) !== 0) {
-    SUNITDMG_ApplyDamage113c(m, game, pOwner, defender, dmg, 1, undefined, 1)
-  }
-  SUNITDMG_ApplySideEffectsAndKill113c(m, game, pOwner, defender, dmg)
-}
-
-function skillsEvalChargeScaledCalcByStage_6FCB1240(
-  m: D2KernMemory113c,
-  pUnit: number,
-  nSkillId: number,
-  nLevel: number,
-): number {
-  const skillId = nSkillId | 0
-  if (skillId < 0) return 0
-  const pDataTablesPtr = m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C) >>> 0
-  const pDataTables = pDataTablesPtr !== 0 ? m.u32(pDataTablesPtr) >>> 0 : 0
-  if (pDataTables === 0) return 0
-  if (skillId >= (m.u32((pDataTables + 0xba0) >>> 0) | 0)) return 0
-  const pSkillsTxtBase = m.u32((pDataTables + 0xb98) >>> 0) >>> 0
-  const pSkillsTxt = (pSkillsTxtBase + imul32(skillId, 0x23c)) >>> 0
-  if (pSkillsTxt === 0) return 0
-
-  if ((m.u8((pSkillsTxt + 0x04) >>> 0) & 0x04) !== 0) {
-    const nAuraState = (m.u16((pSkillsTxt + 0x80) >>> 0) << 16) >> 16
-    if (nAuraState >= 0 && nAuraState < (m.u32((pDataTables + 0xc4) >>> 0) | 0)) {
-      const nPassiveStat = (m.u16((pSkillsTxt + 0x54) >>> 0) << 16) >> 16
-      if (nPassiveStat >= 0 && nPassiveStat < (m.u32((pDataTables + 0xbd4) >>> 0) | 0)) {
-        const pStatList =
-          STATLIST_GetStatListFromUnitAndStateMemPort113c(m, pUnit >>> 0, nAuraState) >>> 0
-        if (pStatList === 0) {
-          return (
-            SKILLS_EvalCalcByOffset113c(
-              m,
-              pUnit >>> 0,
-              m.u32((pSkillsTxt + 0x38) >>> 0) >>> 0,
-              skillId,
-              nLevel | 0,
-            ) | 0
-          )
-        }
-        let nStage = STATLIST_GetStatValue113c(m, pStatList, nPassiveStat, 0) | 0
-        if (nStage <= 1) {
-          nStage = 1
-        } else if (nStage >= 3) {
-          nStage = 3
-        }
-        const dwStageCalc = m.u32((pSkillsTxt + nStage * 4 + 0x34) >>> 0) >>> 0
-        return SKILLS_EvalCalcByOffset113c(m, pUnit >>> 0, dwStageCalc, skillId, nLevel | 0) | 0
-      }
-    }
-  }
-  return (
-    SKILLS_EvalCalcByOffset113c(
-      m,
-      pUnit >>> 0,
-      m.u32((pSkillsTxt + 0x38) >>> 0) >>> 0,
-      skillId,
-      nLevel | 0,
-    ) | 0
-  )
-}
-
 function skillsApplyRadialDamageCallback_6FCB3040(
   m: D2KernMemory113c,
   pAuraCtx: number,
   pTargetUnit: number,
 ): number {
   return SKILLS_ApplyRadialDamageCallback_6FCB3040_113c(m, pAuraCtx, pTargetUnit) | 0
-}
-
-function skillsGetUnitTargetOrFirstPathCoords_6FCBFA30(
-  m: D2KernMemory113c,
-  pUnit: number,
-  pGame: number,
-  pOutX: number,
-  pOutY: number,
-): number {
-  SUNIT_ValidatePathTargetUnit113c(m, pUnit >>> 0, pGame >>> 0)
-  const pPath = m.u32((pUnit + 0x2c) >>> 0) >>> 0
-  const pTarget = PATH_GetTargetUnit113c(m, pPath) >>> 0
-  let outY: number
-  if (pTarget !== (pUnit >>> 0) && pTarget !== 0) {
-    const uTypeX = m.u32(pTarget) | 0
-    const pTargetPathX = m.u32((pTarget + 0x2c) >>> 0) >>> 0
-    let outX: number
-    if (uTypeX === 2 || (uTypeX > 3 && uTypeX <= 5)) {
-      outX = m.u32((pTargetPathX + 0x0c) >>> 0) | 0
-    } else {
-      outX = pTargetPathX !== 0 ? PATH_GetPosX113c(m, pTargetPathX) | 0 : 0
-    }
-    m.setU32(pOutX >>> 0, outX >>> 0)
-
-    const uTypeY = m.u32(pTarget) | 0
-    const pTargetPathY = m.u32((pTarget + 0x2c) >>> 0) >>> 0
-    if (uTypeY === 2 || (uTypeY > 3 && uTypeY <= 5)) {
-      outY = m.u32((pTargetPathY + 0x10) >>> 0) | 0
-    } else {
-      outY = pTargetPathY !== 0 ? PATH_GetPosY113c(m, pTargetPathY) | 0 : 0
-    }
-  } else {
-    const pUnitPath = m.u32((pUnit + 0x2c) >>> 0) >>> 0
-    const firstX = PATH_GetFirstPointX113c(m, pUnitPath) | 0
-    m.setU32(pOutX >>> 0, firstX >>> 0)
-    outY = PATH_GetFirstPointY113c(m, pUnitPath) | 0
-  }
-  m.setU32(pOutY >>> 0, outY >>> 0)
-  return m.u32(pOutX >>> 0) !== 0 && m.u32(pOutY >>> 0) !== 0 ? 1 : 0
 }
 
 /**
@@ -2520,7 +2224,7 @@ export function SKILLS_RollHitAndAllocProgressiveChargeCombat_6FCB2A60_113c(
         if (nConvPct > 0) {
           m.setU8((pDmg + 0x65) >>> 0, bEType)
         }
-        skillsRollAndAddSkillElemDamage_6FCBF210(m, skillId, attacker, pDmg, skillLevel)
+        SKILLS_RollAndAddSkillElemDamage_6FCBF210_113c(m, skillId, attacker, pDmg, skillLevel)
       }
 
       SUNITDMG_FillDamageValues113c(
@@ -2551,8 +2255,11 @@ export function SKILLS_RadialAvoidAndApplyDamageCallback_6FCB2CC0_113c(
   m: D2KernMemory113c,
   pAuraCtx: number,
   pDefender: number,
+  combatHooks?: SUnitDmgHooks113c,
 ): number {
   hitD2GameVa113c(0x6FCB2CC0)
+  const effCombatHooks =
+    combatHooks !== undefined ? combatHooks : getScopedRadialCombatHooks113c()
   const _savedSp_k2W5B2StackPtr = k2W5B2StackPtr
   try {
     const ctx = pAuraCtx >>> 0
@@ -2563,7 +2270,14 @@ export function SKILLS_RadialAvoidAndApplyDamageCallback_6FCB2CC0_113c(
     }
     const pGame = m.u32(ctx) >>> 0
     const pAttacker = m.u32((ctx + 0x04) >>> 0) >>> 0
-    skillsRollAvoidAndApplySkillDamage_6FCC10B0(m, pAttacker, pDmg, pGame, pDefender >>> 0)
+    SKILLS_RollAvoidAndApplySkillDamage_6FCC10B0_113c(
+      m,
+      pAttacker,
+      pDmg,
+      pGame,
+      pDefender >>> 0,
+      effCombatHooks,
+    )
     return 1
   } finally {
     k2W5B2StackPtr = _savedSp_k2W5B2StackPtr
@@ -2600,7 +2314,7 @@ export function SKILLS_SrvDo_ApplyChargeScaledRadialDamage_6FCB34A0_113c(
     const pSkillsTxt = (pSkillsBase + imul32(skillId, 0x23c)) >>> 0
     if (pSkillsTxt === 0) return 0
 
-    let nRadius = skillsEvalChargeScaledCalcByStage_6FCB1240(m, attacker, skillId, skillLevel) | 0
+    let nRadius = SKILLS_EvalChargeScaledCalcByStage_6FCB1240_113c(m, attacker, skillId, skillLevel) | 0
     if (nRadius === 0) {
       nRadius =
         SKILLS_EvalCalcByOffset113c(
@@ -2618,7 +2332,7 @@ export function SKILLS_SrvDo_ApplyChargeScaledRadialDamage_6FCB34A0_113c(
     }
     m.setU32(pDmg, 0x02)
     SKILLS_RollAndAddSkillPhysDamage_6FCBF1A0_113c(m, attacker, skillId, pDmg, skillLevel)
-    skillsRollAndAddSkillElemDamage_6FCBF210(m, skillId, attacker, pDmg, skillLevel)
+    SKILLS_RollAndAddSkillElemDamage_6FCBF210_113c(m, skillId, attacker, pDmg, skillLevel)
     const dwHitClass = m.u32((pSkillsTxt + 0x134) >>> 0) >>> 0
     if (dwHitClass !== 0) {
       m.setU32((pDmg + 0x60) >>> 0, dwHitClass)
@@ -2684,7 +2398,7 @@ export function SKILLS_SpawnScatteredProjectilesAtTarget_6FCB3990_113c(
     const pCoords = allocW5B2Stack(m, 8) >>> 0
     const pOutX = pCoords
     const pOutY = (pCoords + 4) >>> 0
-    if (skillsGetUnitTargetOrFirstPathCoords_6FCBFA30(m, caster, game, pOutX, pOutY) === 0) {
+    if (SKILLS_GetUnitTargetOrFirstPathCoords_6FCBFA30_113c(m, caster, game, pOutX, pOutY) === 0) {
       return 0
     }
     const targetX = m.u32(pOutX) | 0
@@ -2790,13 +2504,13 @@ export function SKILLS_SrvDo_SpawnChargeScaledClusterMissiles_6FCB3BC0_113c(
     if (pSkillsTxt === 0) return 0
 
     const pCoords = allocW5B2Stack(m, 8) >>> 0
-    if (skillsGetUnitTargetOrFirstPathCoords_6FCBFA30(m, caster, game, pCoords, (pCoords + 4) >>> 0) === 0) {
+    if (SKILLS_GetUnitTargetOrFirstPathCoords_6FCBFA30_113c(m, caster, game, pCoords, (pCoords + 4) >>> 0) === 0) {
       return 0
     }
     const nMissileId = SKILLS_ResolveChargedSrvMissileId113c(m, skillId, caster) | 0
     if (nMissileId <= 0) return 0
 
-    const nCount = skillsEvalChargeScaledCalcByStage_6FCB1240(m, caster, skillId, skillLevel) | 0
+    const nCount = SKILLS_EvalChargeScaledCalcByStage_6FCB1240_113c(m, caster, skillId, skillLevel) | 0
     if (nCount === 0) return 0
 
     const pMissPkt = allocW5B2Stack(m, 0x5c) >>> 0
@@ -3096,7 +2810,7 @@ export function SKILLS_SrvDo_SpawnChargeScaledAreaRainMissiles_6FCB4970_113c(
     const nMissileId = SKILLS_ResolveChargedSrvMissileId113c(m, skillId, caster) | 0
     if (nMissileId <= 0) return 0
 
-    let nRadius = skillsEvalChargeScaledCalcByStage_6FCB1240(m, caster, skillId, skillLevel) | 0
+    let nRadius = SKILLS_EvalChargeScaledCalcByStage_6FCB1240_113c(m, caster, skillId, skillLevel) | 0
     if (nRadius === 0) {
       nRadius =
         SKILLS_EvalCalcByOffset113c(
@@ -3130,7 +2844,7 @@ export function SKILLS_SrvDo_SpawnChargeScaledAreaRainMissiles_6FCB4970_113c(
       for (let i = 0; i < nArea; i += 1) {
         const dx = (nRadius - (SEED_RollLimitedFast113c(m, pLocalSeed, nDiam) | 0)) | 0
         const dy = (nRadius - (SEED_RollLimitedFast113c(m, pLocalSeed, nDiam) | 0)) | 0
-        if ((imul32(dx, dx) + imul32(dy, dy)) <= nArea) {
+        if (((imul32(dx, dx) + imul32(dy, dy)) | 0) <= nArea) {
           const tx = (targetX + dx) | 0
           const ty = (targetY + dy) | 0
           m.setU32((pMissPkt + 0x14) >>> 0, tx >>> 0)
@@ -3214,7 +2928,7 @@ export function SKILLS_SrvDo_AllocProgressiveChargeAttack_6FCB5690_113c(
       )
     }
 
-    SUNITDMG_ExecuteEvents113c(m, game, attacker, pTarget, 1, pDmg)
+    SUNITDMG_ExecuteEvents113c(m, game, attacker, pTarget, 1, 0)
     return 1
   } finally {
     k2W5B2StackPtr = _savedSp_k2W5B2StackPtr
@@ -3607,7 +3321,7 @@ export function SKILLS_SrvDo_AllocMeleeElemConvertCombat_6FCB8E90_113c(
         }
       }
 
-      skillsRollAndAddSkillElemDamage_6FCBF210(m, skillId, attacker, pDmg, skillLevel)
+      SKILLS_RollAndAddSkillElemDamage_6FCBF210_113c(m, skillId, attacker, pDmg, skillLevel)
       m.setU32(pDmg, 1)
       m.setU16(
         (pDmg + 0x04) >>> 0,
@@ -3741,7 +3455,7 @@ export function SKILLS_SrvDo_SmiteShieldBashAttack_6FCB9000_113c(
         }
       }
 
-      skillsRollAndAddSkillElemDamage_6FCBF210(m, skillId, attacker, pDmg, skillLevel)
+      SKILLS_RollAndAddSkillElemDamage_6FCBF210_113c(m, skillId, attacker, pDmg, skillLevel)
       m.setU32((pDmg + 0x44) >>> 0, nCalc2 >>> 0)
       m.setU32(pDmg, 2)
       wResultFlags =
@@ -3771,7 +3485,7 @@ export function SKILLS_SrvDo_SmiteShieldBashAttack_6FCB9000_113c(
 
     m.setU32((pDmg + 0x60) >>> 0, 0x65)
     SUNITDMG_AllocCombat113c(m, game, attacker, pTarget, pDmg, 0x80)
-    SUNITDMG_ExecuteEvents113c(m, game, attacker, pTarget, 1, pDmg)
+    SUNITDMG_ExecuteEvents113c(m, game, attacker, pTarget, 1, 0)
     return 1
   } finally {
     k2W5B2StackPtr = _savedSp_k2W5B2StackPtr

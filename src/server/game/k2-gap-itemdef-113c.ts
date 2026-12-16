@@ -177,6 +177,11 @@ import {
   SKILLS_SrvDo_PulseUndeadAura_6FCBABC0_113c,
 } from './k2-w5b6-113c.ts'
 import {
+  SKILLS_ResolveTriggeredAttackerTarget_6FD11420_113c,
+  SKILLS_ResolveTriggeredCorpseTarget_6FD11490_113c,
+  SKILLS_RollRandomUnblockedTargetPos_6FD112C0_113c,
+} from './k2-w5b9-113c.ts'
+import {
   SKILLS_Event05_PeriodicAuraRandomMissileStrike_6FC65850_113c,
   SKILLS_SrvDo_ApplyAuraOrMorphMinion_6FC2D9C0_113c,
   SKILLS_SrvDo_ToggleOrApplyTimedSkillState_6FC66210_113c,
@@ -813,154 +818,6 @@ function assignUnitHandSkillSlot(
     const pGame = D2GAME_SUNIT_GetGameFromUnit113c(m, pUnit)
     SKILLS_ActivateAuraSkillOnUnit113c(m, pUnit, pGame, skillId)
   }
-}
-
-/** Picks up to 10 random walkable offsets in `[-20..+19]` around `pUnit` and sets path target pos. */
-function pickRandomTriggeredSkillPosition(m: Memory113c, pUnit: number): number {
-  if (pUnit === 0) return 0
-  const pRoom = UNITS_GetRoom113c(m, pUnit)
-  if (pRoom === 0) return 0
-  const baseX = UNIT_GetPosX113c(m, pUnit) | 0
-  const baseY = UNIT_GetPosY113c(m, pUnit) | 0
-  const pSeed = (pUnit + 0x20) >>> 0
-  const collPattern = PATH_GetUnitCollisionPattern113c(m, pUnit)
-  const pPath = m.u32((pUnit + 0x2c) >>> 0) >>> 0
-  const collMask = PATH_GetFootprintCollisionMask113c(m, pPath)
-
-  for (let attempt = 0; attempt < 10; attempt++) {
-    const lo0 = m.u32(pSeed) >>> 0
-    const hi0 = m.u32((pSeed + 4) >>> 0) >>> 0
-    const prod1 = BigInt(lo0) * 0x6ac690c5n + BigInt(hi0)
-    const lo1 = Number(prod1 & 0xffffffffn) >>> 0
-    const hi1 = Number((prod1 >> 32n) & 0xffffffffn) >>> 0
-    m.setU32(pSeed, lo1)
-    const dx = ((lo1 % 40) | 0) - 20
-    const candX = (baseX + dx) | 0
-
-    const prod2 = BigInt(lo1) * 0x6ac690c5n + BigInt(hi1)
-    const lo2 = Number(prod2 & 0xffffffffn) >>> 0
-    const hi2 = Number((prod2 >> 32n) & 0xffffffffn) >>> 0
-    m.setU32((pSeed + 4) >>> 0, hi2)
-    m.setU32(pSeed, lo2)
-    const dy = ((lo2 % 40) | 0) - 20
-    const candY = (baseY + dy) | 0
-
-    const blocked =
-      COLLISION_GetMaskWithPattern2_113c(m, pRoom, candX, candY, collPattern, collMask) & 0xffff
-    if (blocked === 0) {
-      PATH_SetTargetPos113c(m, pPath, candX, candY)
-      return 1
-    }
-  }
-  return 0
-}
-
-/** Resolves current path target or falls back to `SUNIT_GetLastAttacker` for triggered skill mode 4. */
-function resolveTriggeredSkillTargetOrAttacker(
-  m: Memory113c,
-  pGame: number,
-  pCaster: number,
-  pOutTargetType: number,
-  pOutTargetId: number,
-): number {
-  SUNIT_ValidatePathTargetUnit113c(m, pCaster, pGame)
-  const pPath = m.u32((pCaster + 0x2c) >>> 0) >>> 0
-  const pCurTarget = PATH_GetTargetUnit113c(m, pPath)
-  if (pCurTarget !== 0 && pCurTarget !== pCaster) {
-    return 1
-  }
-  const pAttacker = SUNIT_GetLastAttacker113c(m, pGame, pCaster)
-  UNITS_SetTargetUnitForDynamicUnit113c(m, pCaster, pAttacker)
-  if (pOutTargetType !== 0) {
-    if (pAttacker === 0) {
-      m.setU32(pOutTargetType >>> 0, 6)
-      if (pOutTargetId !== 0) {
-        m.setU32(pOutTargetId >>> 0, 0xffffffff)
-      }
-    } else {
-      m.setU32(pOutTargetType >>> 0, m.u32(pAttacker >>> 0))
-      if (pOutTargetId !== 0) {
-        m.setU32(pOutTargetId >>> 0, m.u32((pAttacker + 0x0c) >>> 0))
-      }
-    }
-  }
-  return 1
-}
-
-/** Finds a selectable corpse within radius 10 around current path target for triggered skill mode 3. */
-function resolveTriggeredSkillCorpseTarget(
-  m: Memory113c,
-  pGame: number,
-  pCaster: number,
-  nSkillId: number,
-  nSkillLevel: number,
-  pOutTargetType: number,
-  pOutTargetId: number,
-): number {
-  void nSkillId
-  SUNIT_ValidatePathTargetUnit113c(m, pCaster, pGame)
-  const pPath = m.u32((pCaster + 0x2c) >>> 0) >>> 0
-  let pAnchor = PATH_GetTargetUnit113c(m, pPath)
-  if (pAnchor === pCaster) pAnchor = 0
-  if (pCaster === 0 || (nSkillLevel | 0) <= 0 || pAnchor === 0 || pGame === 0) {
-    return 0
-  }
-
-  const anchorX = UNIT_GetPosX113c(m, pAnchor) | 0
-  const anchorY = UNIT_GetPosY113c(m, pAnchor) | 0
-  const pRoom = UNITS_GetRoom113c(m, pAnchor)
-  if (pRoom === 0) return 0
-
-  const sp = itemdefGapStackPtr
-  itemdefGapStackPtr = (sp + 0x70) >>> 0
-  const pFindData = sp
-  const pFindArg = (sp + 0x38) >>> 0
-  let pCorpse = 0
-  try {
-    m.fill(pFindData, 0x70, 0)
-    m.setU32(pFindArg, 0x1002)
-    m.setU32((pFindArg + 0x0c) >>> 0, anchorX >>> 0)
-    m.setU32((pFindArg + 0x10) >>> 0, anchorY >>> 0)
-    m.setU32((pFindArg + 0x14) >>> 0, 10)
-
-    const pMemPool = m.u32((pGame + 0x1c) >>> 0) >>> 0
-    UNITFINDS_InitUnitFindData113c(
-      m,
-      pMemPool,
-      pFindData,
-      pRoom,
-      anchorX,
-      anchorY,
-      10,
-      CORPSE_FIND_FILTER_VA_113C,
-      pFindArg,
-    )
-    UNITFINDS_FindAllMatchingUnitsInAdjacentRooms113c(m, pFindData, (mem, pCand, pData) => {
-      if (SKILLS_IsSelectableCorpse11157_113c(mem, pCand) === 0) return 0
-      const pSearch = mem.u32((pData + 0x10) >>> 0) >>> 0
-      return UNITFINDS_MatchUnitCandidate113c(mem, pCand, pSearch)
-    })
-    const nFound = m.u32((pFindData + 0x08) >>> 0) | 0
-    if (nFound !== 0) {
-      const pArr = m.u32((pFindData + 0x04) >>> 0) >>> 0
-      if (pArr !== 0) {
-        pCorpse = m.u32(pArr) >>> 0
-      }
-    }
-    UNITFINDS_FreeUnitFindData113c(m, pFindData)
-  } finally {
-    itemdefGapStackPtr = sp
-  }
-
-  if (pCorpse === 0) return 0
-  UNITS_SetTargetUnitForDynamicUnit113c(m, pCaster, pCorpse)
-  if (pOutTargetType !== 0) {
-    m.setU32(pOutTargetType >>> 0, m.u32(pCorpse >>> 0))
-    if (pOutTargetId !== 0) {
-      m.setU32(pOutTargetId >>> 0, m.u32((pCorpse + 0x0c) >>> 0))
-    }
-  }
-  return 1
 }
 
 /** Appends a `0x9A` ground-coordinate skill notification node onto `pUnit + 0xEC/+0xF0`. */
@@ -2306,7 +2163,7 @@ export function AURA_ForEachUnitInRadius113c(
   }
 }
 
-function dispatchAuraPulseSrvDoFunc113c(
+export function dispatchAuraPulseSrvDoFunc113c(
   m: Memory113c,
   pGame: number,
   pUnit: number,
@@ -2351,8 +2208,13 @@ function dispatchAuraPulseSrvDoFunc113c(
         return SKILLS_EventFunc05_MoltenBoulderOrPerFrameAura_6FC65AF0_113c(sm, pGame, pUnit, sid, effLvl) | 0
       case 146:
         return SKILLS_Event05_PeriodicAuraRandomMissileStrike_6FC65850_113c(sm, pGame, pUnit, sid, effLvl) | 0
-      default:
+      default: {
+        const doDispatcher = getTriggeredSkillSrvDoDispatcher113c()
+        if (doDispatcher !== null) {
+          return doDispatcher(m, pGame, pUnit, wDoFuncIdx, sid, effLvl) | 0
+        }
         return 0
+      }
     }
   })
 }
@@ -3127,7 +2989,7 @@ export function SKILLS_CastTriggeredSkillCore113c(
       }
       break
     case 2:
-      if (pickRandomTriggeredSkillPosition(m, pCasterUnit) === 0) {
+      if (SKILLS_RollRandomUnblockedTargetPos_6FD112C0_113c(m, pCasterUnit) === 0) {
         targetOk = false
       } else {
         const pCurPath = m.u32((pCasterUnit + 0x2c) >>> 0) >>> 0
@@ -3141,13 +3003,13 @@ export function SKILLS_CastTriggeredSkillCore113c(
       break
     case 3:
       if (
-        resolveTriggeredSkillCorpseTarget(
+        SKILLS_ResolveTriggeredCorpseTarget_6FD11490_113c(
           m,
           pGame,
           pCasterUnit,
+          pOutTargetType,
           skillId,
           nSkillLevel,
-          pOutTargetType,
           pOutTargetId,
         ) === 0
       ) {
@@ -3156,7 +3018,7 @@ export function SKILLS_CastTriggeredSkillCore113c(
       break
     case 4:
       if (
-        resolveTriggeredSkillTargetOrAttacker(
+        SKILLS_ResolveTriggeredAttackerTarget_6FD11420_113c(
           m,
           pGame,
           pCasterUnit,

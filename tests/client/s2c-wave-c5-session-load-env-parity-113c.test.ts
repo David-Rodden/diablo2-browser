@@ -646,15 +646,16 @@ describe('Wave C5 — PortalFlags 0x5F, CreateMissile 0x73, RemoveUnitItems 0x92
       world.apply({ type: 'ItemEvent', action: item.action, item, container: item.container })
     }
 
-    // 1. Self player 0x92 -> strips equipped sword + active charm ONLY; keeps broken/unid/high-req charms, potion, trade
+    // 1. Self player 0x92 -> strips equipment, active charms, AND all remaining inventory/belt/stash/cube/cursor
+    //    nodes via D2Common.#11162 (0x6FB34DAA), while leaving tradeSelf untouched and bumping equipmentRecalcSeq +1.
     const selfSeqBefore = world.getUnit('player', 1)?.equipmentRecalcSeq ?? 0
     world.apply(decode0x92RemoveUnitItems(wire0x92(0, 1)))
     expect(world.containers.equipment.has(101)).toBe(false)
     expect(world.containers.inventory.has(102)).toBe(false)
-    expect(world.containers.inventory.has(103)).toBe(true)
-    expect(world.containers.inventory.has(104)).toBe(true)
-    expect(world.containers.inventory.has(105)).toBe(true)
-    expect(world.containers.inventory.has(106)).toBe(true)
+    expect(world.containers.inventory.has(103)).toBe(false)
+    expect(world.containers.inventory.has(104)).toBe(false)
+    expect(world.containers.inventory.has(105)).toBe(false)
+    expect(world.containers.inventory.has(106)).toBe(false)
     expect(world.containers.tradeSelf.has(107)).toBe(true)
     expect(world.getUnit('player', 1)?.equipmentRecalcSeq).toBe(selfSeqBefore + 1)
 
@@ -678,7 +679,7 @@ describe('Wave C5 — PortalFlags 0x5F, CreateMissile 0x73, RemoveUnitItems 0x92
     world.apply(decode0x92RemoveUnitItems(wire0x92(9, 600)))
     expect(world.getUnit('object', 600)?.equipmentRecalcSeq).toBe(1)
 
-    // 5. D2Common.#11057 checks level req unconditionally even when playerLevel === 0 (before StatSet(12))
+    // 5. D2Client.dll 0x6FB34DAA -> D2Common.#11162 wipes all remaining inventory nodes (both req10 and req0 charms)
     const lvl0World = new ClientWorld()
     lvl0World.apply({
       type: 'UnitAssign',
@@ -690,7 +691,7 @@ describe('Wave C5 — PortalFlags 0x5F, CreateMissile 0x73, RemoveUnitItems 0x92
     lvl0World.apply({ type: 'ItemEvent', action: 0x04, item: req10Charm, container: 'inventory' })
     lvl0World.apply({ type: 'ItemEvent', action: 0x04, item: req0Charm, container: 'inventory' })
     lvl0World.apply(decode0x92RemoveUnitItems(wire0x92(0, 1)))
-    expect(lvl0World.containers.inventory.has(401)).toBe(true)
+    expect(lvl0World.containers.inventory.has(401)).toBe(false)
     expect(lvl0World.containers.inventory.has(402)).toBe(false)
   })
 

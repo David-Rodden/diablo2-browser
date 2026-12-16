@@ -701,6 +701,27 @@ export function ensureD2CommonPathGlobals113c(m: Memory113c): void {
     }
   }
 
+  // Exact D2Common.dll v1.13c .rdata dwords read by PATH_SetType113c(pPath, 0x65)
+  // (called by D2Game:0x6FCD60C0 SrvDo[89] on landing).
+  let hasLeapStepWord = false
+  try {
+    hasLeapStepWord = m.u32(0x6fde42cc) !== 0
+  } catch {
+    hasLeapStepWord = false
+  }
+  if (!hasLeapStepWord) {
+    m.setU32(0x6fde42cc, 0x6372756f)
+  }
+  let hasLeapFlagWord = false
+  try {
+    hasLeapFlagWord = m.u32(0x6fde4314) !== 0
+  } catch {
+    hasLeapFlagWord = false
+  }
+  if (!hasLeapFlagWord) {
+    m.setU32(0x6fde4314, 0x6fdb77f0)
+  }
+
   let hasFogSin = false
   try {
     hasFogSin = m.u32(FOG_TRIG_LUT_VA_6FF7F470 + 4) !== 0

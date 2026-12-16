@@ -58,6 +58,7 @@ import {
   UNITS_GetRoom113c,
 } from '../common/unit.ts'
 import { UNITFINDS_MatchUnitCandidate113c } from '../common/unit-finds.ts'
+import { getTriggeredSkillSrvDoDispatcher113c } from './triggered-skill-dispatch-113c.ts'
 import type { Memory113c } from '../mem/sparse-memory.ts'
 import { SEED_InitLowSeed113c } from '../prng.ts'
 import { MONSTERS_IsDead113c } from '../tables/datatbls-113c.ts'
@@ -1258,12 +1259,37 @@ export function SKILLS_DispatchSrvDoFunc_6FCBE420_113c(
   if (idx < 0 || idx >= 0xbf) {
     return idx
   }
-  const pfn = m.u32((D2GAME_SRVDOFUNC_TABLE_VA_113C + (idx << 2)) >>> 0) >>> 0
+  let pfn = 0
+  try {
+    pfn = m.u32((D2GAME_SRVDOFUNC_TABLE_VA_113C + (idx << 2)) >>> 0) >>> 0
+  } catch {
+    pfn = 0
+  }
+  const game = pGame >>> 0
+  const unit = pUnit >>> 0
   if (pfn === 0) {
+    let tableHydrated = false
+    try {
+      tableHydrated = m.u32((D2GAME_SRVDOFUNC_TABLE_VA_113C + 4) >>> 0) !== 0
+    } catch {
+      tableHydrated = false
+    }
+    if (!tableHydrated && idx >= 1 && idx <= 152 && game !== 0 && unit !== 0) {
+      const fallbackDispatcher = getTriggeredSkillSrvDoDispatcher113c()
+      if (fallbackDispatcher !== null) {
+        return fallbackDispatcher(m, game, unit, idx, nSkillId | 0, nSkillLevel | 0) | 0
+      }
+    }
     return 0
   }
   if (hooks !== undefined && hooks.onSrvDoFunc !== undefined) {
-    return hooks.onSrvDoFunc(m, pfn, pGame >>> 0, pUnit >>> 0, nSkillId | 0, nSkillLevel | 0) | 0
+    return hooks.onSrvDoFunc(m, pfn, game, unit, nSkillId | 0, nSkillLevel | 0) | 0
+  }
+  if (game !== 0 && unit !== 0) {
+    const fallbackDispatcher = getTriggeredSkillSrvDoDispatcher113c()
+    if (fallbackDispatcher !== null) {
+      return fallbackDispatcher(m, game, unit, idx, nSkillId | 0, nSkillLevel | 0) | 0
+    }
   }
   return pfn | 0
 }

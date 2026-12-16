@@ -1497,6 +1497,7 @@ export function OBJ_OperateBookOrSpecialContainer_6FC8A7A0_113c(
     m.setU8(pPkt, 0x58)
     m.setU32((pPkt + 0x01) >>> 0, dwObjGuid2)
     m.setU8((pPkt + 0x05) >>> 0, 0)
+    m.setU8((pPkt + 0x06) >>> 0, 0)
     NET_SendPacketBuffer7B_6FCAAB20_113c(m, pPkt, pClient)
   } finally {
     freeStackFrame113c(pPkt)
@@ -2749,7 +2750,7 @@ export function OBJ_EventPeriodicOrTimeOfDaySync_6FC8E4E0_113c(
   }
 
   const pAct0 = m.u32((pGame + 0xbc) >>> 0) >>> 0
-  const envRes = ENVIRONMENT_GetTimeOfDayAndAngle113c(m, pAct0) as unknown
+  const envRes = ENVIRONMENT_GetTimeOfDayAndAngle113c(m, pAct0, 0) as unknown
   const envObj = envRes as { period?: number; timeOfDay?: number } | null | undefined
   const nPeriod =
     typeof envRes === 'number'

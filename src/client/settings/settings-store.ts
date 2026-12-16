@@ -71,6 +71,8 @@ const COMPARE_KEYS: readonly SettingsKey[] = [
   'multiboxEnabled',
   'multiboxAudioFocusPolicy',
   'multiboxAlertSoundEnabled',
+  'alwaysRun',
+  'popupHirelingDisabled',
 ] as const
 
 function resolveDefaultStorage(): StorageLike | null {

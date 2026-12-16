@@ -69,6 +69,7 @@ export interface AudioRuntime113cOptions {
   readonly areaSpeechContext?: (() => AreaEntrySpeechContext113c) | undefined
   readonly soundMode?: (() => 0 | 1 | 2) | (0 | 1 | 2) | undefined
   readonly threeDSound?: (() => boolean) | boolean | undefined
+  readonly onCjkSubtitle?: ((code: number, speechSoundId?: number) => void) | undefined
 }
 
 export interface AudioRuntimePlayOptions113c extends PlaySoundOptions {
@@ -85,6 +86,11 @@ export interface WorldSoundRequest113c {
   readonly soundId?: number | undefined
   readonly speechSoundId?: number | undefined
   readonly stingerSoundId?: number | undefined
+  readonly stingerDelayTicks?: number | undefined
+  readonly stingerDurationTicks?: number | undefined
+  readonly muteBgmDurationTicks?: number | undefined
+  readonly resumeBlock?: boolean | undefined
+  readonly cjkSubtitleCode?: number | undefined
   readonly eventCode?: number | undefined
   readonly skillId?: number | undefined
   readonly missileId?: number | string | undefined
@@ -104,6 +110,7 @@ export interface WorldSoundRequest113c {
   readonly delayTicks?: number | undefined
   readonly a2?: number | undefined
   readonly a3?: number | undefined
+  readonly forceStop?: boolean | undefined
 }
 
 function clampMasterVolume100(volume01: number): number {
@@ -180,8 +187,10 @@ export class AudioRuntime113c {
     readonly priority: number
   }[] = []
   private inFlightAsyncCount = 0
+  private readonly onCjkSubtitleCb: ((code: number, speechSoundId?: number) => void) | undefined
 
   constructor(options: AudioRuntime113cOptions = {}) {
+    this.onCjkSubtitleCb = options.onCjkSubtitle
     const rng = options.rng ?? new D2Rng(0x6fb0e8e1, 0x00000113)
     this.settings = options.settings ?? {
       masterVolume: () => 0.8,
@@ -470,6 +479,7 @@ export class AudioRuntime113c {
     this.decodedPendingQueue.length = 0
     this.inFlightHandles.clear()
     this.inFlightAsyncCount = 0
+    this.lastCjkSubtitle = null
     this.musicStreamer.stop()
     this.speechStreamer.stop()
     this.skillSounds.stopAll()
@@ -486,6 +496,7 @@ export class AudioRuntime113c {
     this.decodedPendingQueue.length = 0
     this.inFlightHandles.clear()
     this.inFlightAsyncCount = 0
+    this.lastCjkSubtitle = null
     this.musicStreamer.stop()
     this.speechStreamer.stop()
     this.skillSounds.stopAll()
@@ -741,8 +752,33 @@ export class AudioRuntime113c {
     return this.musicStreamer.playActIntroMusic(act)
   }
 
-  playQuestStinger(soundId: number, onEnded?: () => void): boolean {
-    return this.musicStreamer.playQuestStinger(soundId, onEnded)
+  private lastCjkSubtitle: { readonly code: number; readonly speechSoundId?: number | undefined } | null = null
+
+  get lastCjkSubtitleEvent(): { readonly code: number; readonly speechSoundId?: number | undefined } | null {
+    return this.lastCjkSubtitle
+  }
+
+  recordCjkSubtitle(code: number, speechSoundId?: number): void {
+    this.lastCjkSubtitle = { code, ...(speechSoundId !== undefined ? { speechSoundId } : {}) }
+    this.onCjkSubtitleCb?.(code, speechSoundId)
+  }
+
+  playQuestStinger(
+    soundId: number,
+    onEndedOrOpts?:
+      | (() => void)
+      | {
+          readonly delayTicks?: number | undefined
+          readonly durationTicks?: number | undefined
+          readonly resumeBlock?: boolean | undefined
+          readonly onEnded?: (() => void) | undefined
+        },
+  ): boolean {
+    return this.musicStreamer.playQuestStinger(soundId, onEndedOrOpts)
+  }
+
+  muteBgmForTicks(durationTicks: number, resumeBlock = true): void {
+    this.musicStreamer.muteBgmForTicks(durationTicks, resumeBlock)
   }
 
   stopMusic(): void {
@@ -888,6 +924,14 @@ export class AudioRuntime113c {
   }
 
   /**
+   * 0x6fad3120 (`DetachAllUnitSounds`) -> 0x6fb38c20(handle, unit, bForceStop):
+   * detaches `unit` from all active sound records; when `forceStop` is true, also stops one-shots.
+   */
+  detachUnitSounds(unit: SoundUnitRef113c, forceStop = false): number {
+    return this.records.detachUnitSounds(unit, forceStop)
+  }
+
+  /**
    * 0x6fad3070 → 0x6fb38c20(handle, unit, 0): detaches `unit` from all active looping sound records
    * and fades/stops any record left without attached units.
    */
@@ -916,6 +960,12 @@ export class AudioRuntime113c {
     for (const req of requests) {
       if (req.kind === 'speech-stop' || req.kind === 'npc-cancel') {
         this.stopSpeech()
+        continue
+      }
+      if (req.kind === 'unit-sounds-detach') {
+        if (req.unit) {
+          this.detachUnitSounds(req.unit, Boolean(req.forceStop))
+        }
         continue
       }
       if (req.kind === 'unit-loop-stop') {
@@ -978,6 +1028,9 @@ export class AudioRuntime113c {
         if (h > 0) handles.push(h)
         continue
       }
+      if (req.muteBgmDurationTicks !== undefined && req.muteBgmDurationTicks > 0) {
+        this.muteBgmForTicks(req.muteBgmDurationTicks, req.resumeBlock !== false)
+      }
       const stingerId =
         req.stingerSoundId !== undefined &&
         req.stingerSoundId >= MUSIC_QUEST_STINGER_RANGE_113C[0] &&
@@ -988,9 +1041,22 @@ export class AudioRuntime113c {
               req.soundId <= MUSIC_QUEST_STINGER_RANGE_113C[1]
             ? req.soundId
             : undefined
+      const stingerScheduleOpts =
+        req.stingerDelayTicks !== undefined ||
+        req.stingerDurationTicks !== undefined ||
+        req.resumeBlock !== undefined
+          ? {
+              ...(req.stingerDelayTicks !== undefined ? { delayTicks: req.stingerDelayTicks } : {}),
+              ...(req.stingerDurationTicks !== undefined ? { durationTicks: req.stingerDurationTicks } : {}),
+              ...(req.resumeBlock !== undefined ? { resumeBlock: req.resumeBlock } : {}),
+            }
+          : undefined
       if (req.speechSoundId !== undefined && req.speechSoundId > 0) {
         if (stingerId !== undefined) {
-          this.playQuestStinger(stingerId)
+          this.playQuestStinger(stingerId, stingerScheduleOpts)
+        }
+        if (req.cjkSubtitleCode !== undefined) {
+          this.recordCjkSubtitle(req.cjkSubtitleCode, req.speechSoundId)
         }
         const resolvedSpeechUnit: SoundUnitRef113c | undefined =
           req.unit ??
@@ -1026,7 +1092,7 @@ export class AudioRuntime113c {
         continue
       }
       if (stingerId !== undefined) {
-        this.playQuestStinger(stingerId)
+        this.playQuestStinger(stingerId, stingerScheduleOpts)
         continue
       }
       if (req.kind === 'skill-cast' && (req.soundId === undefined || req.soundId <= 0)) {

@@ -955,8 +955,8 @@ export function DRLGOUTDOORS_PlaceClosestOutdoorPresetToRect113c(
   const ry = m.u32((rect + 0x04) >>> 0) | 0;
   const rw = m.u32((rect + 0x08) >>> 0) | 0;
   const rh = m.u32((rect + 0x0c) >>> 0) | 0;
-  const centerX = (rx + (rw >> 1)) | 0;
-  const centerY = (ry + (rh >> 1)) | 0;
+  const centerX = (rx + sdiv32(rw, 2)) | 0;
+  const centerY = (ry + sdiv32(rh, 2)) | 0;
   const lx = m.u32((level + 0x1c) >>> 0) | 0;
   const ly = m.u32((level + 0x20) >>> 0) | 0;
 
@@ -965,6 +965,7 @@ export function DRLGOUTDOORS_PlaceClosestOutdoorPresetToRect113c(
   let bestY = -1;
 
   for (let iy = 0; iy <= innerH; iy++) {
+    if (innerW < 0) continue;
     const gy = (smod32((iy + startY) | 0, innerH) + 1) | 0;
     for (let ix = 0; ix <= innerW; ix++) {
       const gx = (smod32((ix + startX) | 0, innerW) + 1) | 0;
@@ -973,7 +974,7 @@ export function DRLGOUTDOORS_PlaceClosestOutdoorPresetToRect113c(
         if (dx < 0) dx = -dx | 0;
         let dy = ((gy * 8 - centerY + ly + 4) | 0);
         if (dy < 0) dy = -dy | 0;
-        const d = (dx > dy ? (dy + dx * 2) : (dx + dy * 2)) >> 1;
+        const d = sdiv32((dx > dy ? (dy + dx * 2) : (dx + dy * 2)) | 0, 2);
         if (bestDist < d) {
           bestDist = d;
           bestX = gx;

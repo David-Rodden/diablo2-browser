@@ -23,6 +23,7 @@ import {
 } from '../../tables/missile-tbls-113c.ts';
 import { DRLG_IsTownLevel113c, DUNGEON_AllocActiveRoom113c } from '../dungeon.ts';
 import { ENVIRONMENT_Alloc113c } from '../env.ts';
+import { hasLoadedByte113c } from '../fog-linker-113c.ts';
 import { D2CommonAssertError } from '../inline-helpers.ts';
 import { imul32, sdiv32 } from '../int-math.ts';
 import { SG_LEVEL_DEF_BIN_PTR_VA_6FDF0B38 } from './drlg.ts';
@@ -466,6 +467,18 @@ export function ITEMMODS_ShiftStatValueIfFixedPoint113c(
 export const MAP_AI_PATH_SWITCH_TABLE_VA_6FD5B260 = 0x6fd5b260;
 
 /**
+ * Exact 40-byte `.text` switch index table from `D2Common.dll` v1.13c (`0x6FD5B260..0x6FD5B287`),
+ * zero at `seq in {0, 4, 8, 16, 29, 39}` (`y += 3`), one elsewhere.
+ */
+export const MAP_AI_PATH_SWITCH_TABLE_6FD5B260 = Uint8Array.from([
+  0, 1, 1, 1, 0, 1, 1, 1,
+  0, 1, 1, 1, 1, 1, 1, 1,
+  0, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 0, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 0,
+]);
+
+/**
  * `D2Common.dll` `.bss` `sgptDataTables.pLevelsTxt` (`D2LevelsTxt*`).
  *
  * `@va D2Common:0x6FDF0B38`
@@ -599,7 +612,10 @@ export function DRLGPRESET_SpawnMapAIPathPresets113c(
     if (style === 4) {
       const seq = (cell >>> 8) & 0xff;
       if (seq <= 0x27) {
-        const tag = m.u8((MAP_AI_PATH_SWITCH_TABLE_VA_6FD5B260 + seq) >>> 0);
+        const tagAddr = (MAP_AI_PATH_SWITCH_TABLE_VA_6FD5B260 + seq) >>> 0;
+        const tag = hasLoadedByte113c(m, tagAddr)
+          ? m.u8(tagAddr)
+          : MAP_AI_PATH_SWITCH_TABLE_6FD5B260[seq]!;
         if (tag === 0) {
           y = (y + 3) | 0;
         }

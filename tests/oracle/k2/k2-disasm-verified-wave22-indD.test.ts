@@ -356,12 +356,15 @@ function makeGameHashTable(m: SparseMemory113c): number {
   const pBuckets = m.alloc(8 * 0x0c) >>> 0
   m.setU32((pVtable + 0x04) >>> 0, 0x77001111)
   m.setU32(pHash, pVtable)
+  m.setU32((pHash + 0x04) >>> 0, 0x0c)
   m.setU32((pHash + 0x08) >>> 0, pSentinel)
   m.setU32((pHash + 0x1c) >>> 0, pBuckets)
   m.setU32((pHash + 0x24) >>> 0, 7)
   for (let i = 0; i < 8; i++) {
     const b = (pBuckets + i * 0x0c) >>> 0
-    m.setU32((b + 0x04) >>> 0, m.alloc(0x20))
+    m.setU32(b, 4)
+    m.setU32((b + 0x04) >>> 0, (b + 0x04) >>> 0)
+    m.setU32((b + 0x08) >>> 0, (~((b + 0x04) >>> 0)) >>> 0)
   }
   return pHash
 }

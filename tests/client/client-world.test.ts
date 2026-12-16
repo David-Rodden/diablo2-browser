@@ -1470,7 +1470,7 @@ describe('ClientWorld authoritative state mirror', () => {
       // Remote player equips a helm (slot 1) with stat 89 (item_lightradius = 3)
       world.applyServerEvent({
         type: 'ItemEvent',
-        action: 0x07, // Equip
+        action: 0x06, // Equip (0x07 IndirectSwapBodyItem only accepts hand slots 4/5/11/12 per 0x6FB361A0)
         item: makeItem({
           id: 1001,
           code: 'hlm',
@@ -1508,7 +1508,7 @@ describe('ClientWorld authoritative state mirror', () => {
       // Remote player equips armor (slot 3) containing a socketed jewel with +2 light radius
       world.applyServerEvent({
         type: 'ItemEvent',
-        action: 0x07,
+        action: 0x06,
         item: makeItem({
           id: 1003,
           code: 'aar',
@@ -1541,7 +1541,7 @@ describe('ClientWorld authoritative state mirror', () => {
       // Inactive swap weapon (slot 11) with +10 light radius should NOT be counted
       world.applyServerEvent({
         type: 'ItemEvent',
-        action: 0x07,
+        action: 0x06,
         item: makeItem({
           id: 1005,
           code: 'wnd',
@@ -1583,6 +1583,7 @@ describe('ClientWorld authoritative state mirror', () => {
           equippedSlot: 4,
           ownerType: 0,
           ownerId: 42,
+          rawFlags: 0x00200011,
           stats: [
             { statId: 89, param: 0, value: 1 },
             { statId: 90, param: 0, value: 0xff8000 },
@@ -1604,6 +1605,7 @@ describe('ClientWorld authoritative state mirror', () => {
           equippedSlot: 4,
           ownerType: 0,
           ownerId: 42,
+          rawFlags: 0x00200011,
           stats: [{ statId: 89, param: 0, value: 10 }],
         }),
       })
@@ -1622,6 +1624,7 @@ describe('ClientWorld authoritative state mirror', () => {
           equippedSlot: 4,
           ownerType: 0,
           ownerId: 42,
+          rawFlags: 0x00200011,
           stats: [
             { statId: 89, param: 0, value: 1 },
             { statId: 90, param: 0, value: 0xff8000 },

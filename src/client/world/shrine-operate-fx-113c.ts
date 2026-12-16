@@ -21,6 +21,8 @@
  * plays the shrine sound (0x6fad4a70), which this port emits from the mode change instead (object-sound-113c.ts).
  */
 
+import { SHRINE_SOUNDS_113C } from '../../common/audio/object-sounds-113c.ts'
+
 /** Player stat 12 `level`. */
 export const SHRINE_PLAYER_LEVEL_STAT = 12
 export const SHRINE_ENIRHS = 16
@@ -93,6 +95,15 @@ export function resolveShrineOperateFx113c(
     default:
       return { missiles: [], reverseName: false }
   }
+}
+
+/**
+ * 1.13c `D2Client.dll 0x6FAD4A70` (`PlayShrineOperateSound`):
+ * Returns `SHRINE_SOUNDS_113C[code]` (`[0x6FB82F60 + code*20 + 0x10]`) when `0 <= code < 23`, else `0`.
+ */
+export function resolveShrineOperateSoundId113c(shrineCode: number): number {
+  if (!Number.isInteger(shrineCode) || shrineCode < 0 || shrineCode >= SHRINE_TABLE_ROWS) return 0
+  return SHRINE_SOUNDS_113C[shrineCode] ?? 0
 }
 
 /**

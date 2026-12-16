@@ -12,6 +12,7 @@ import {
   DUNGEON_GetAdjacentRoomsListFromRoom113c,
   DUNGEON_GetLevelIdFromRoom113c,
 } from '../common/dungeon'
+import { hasLoadedByte113c } from '../common/fog-linker-113c'
 import { D2CommonAssertError } from '../common/inline-helpers'
 import { imul32, sdiv32 } from '../common/int-math'
 import { DRLGWARP_TestRoomTileBit113c } from '../common/items'
@@ -5601,8 +5602,10 @@ export function NET_BroadcastSystemChatMessage_6FCEBE70_113c(
     for (let i = 0x0b; i < 0x1a; i++) {
       m.setU8((sp + i) >>> 0, 0);
     }
-    for (let i = 0; i < 0x40; i++) {
-      m.setU32((sp + 0x1a + i * 4) >>> 0, pMessageBytes !== 0 ? m.u32((pMessageBytes + i * 4) >>> 0) >>> 0 : 0);
+    for (let i = 0; i < 0x100; i++) {
+      const srcAddr = (pMessageBytes + i) >>> 0;
+      const b = pMessageBytes !== 0 && hasLoadedByte113c(m, srcAddr) ? m.u8(srcAddr) : 0;
+      m.setU8((sp + 0x1a + i) >>> 0, b);
     }
     CLIENTS_ForEachInGameClient113c(m, pGame >>> 0, 0x6fceb580, sp, (mem, pClient, pCtx) => {
       NET_SendChatMessagePacket26Wrapper_6FCEB580_113c(mem, pClient >>> 0, pCtx >>> 0);

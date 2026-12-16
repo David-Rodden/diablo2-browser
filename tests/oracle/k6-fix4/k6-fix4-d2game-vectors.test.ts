@@ -52,7 +52,10 @@ import {
 } from '../../../src/server/game/k2-w4b4-113c'
 import { SKILLS_AllocAndFindUnitsInRadius_6FCBE570_113c } from '../../../src/server/game/k2-w4b6-113c'
 import { AI_ThinkSpecialAiState3_6FCBCC00_113c } from '../../../src/server/game/k2-w6b3-113c'
-import { STORM_TSHashTableInsertOrCreateNode_6FC22090_113c } from '../../../src/server/game/k2-w7b1-113c'
+import {
+  registerStormHashTableInternalNew113c,
+  STORM_TSHashTableInsertOrCreateNode_6FC22090_113c,
+} from '../../../src/server/game/k2-w7b1-113c'
 import {
   GAME_CreateMultiClientGame_6FC4C570_113c,
   GAME_CreateSinglePlayerOrTcpIpGame_6FC4C2D0_113c,
@@ -483,6 +486,24 @@ describe('[K6] Fix 4 real-DLL D2Game.dll 100.00% Grand Slam Closer (Final 34 VAs
     mem.fill(STAGE_CS_GAME, 0x20, 0)
     mem.fill(0x28000000, 0x10, 0)
     mem.setU32(0x28000004, 1)
+    // Mirror tools/oracle/k6-fix4/k6-fix4-d2game-emitter.c game_hash_alloc_node at HASH_VTABLE_ADDR+0x04
+    registerStormHashTableInternalNew113c(mem, (m, _pTable, pBucketHead, nExtra) => {
+      const allocBytes = (0x1df4 + (nExtra >>> 0)) >>> 0
+      const pNode = m.alloc(allocBytes) >>> 0
+      m.fill(pNode, allocBytes, 0)
+      const headAddr = (pBucketHead + 0x04) >>> 0
+      const prevPtr = m.u32(headAddr) >>> 0
+      const linkOff = m.u32(pBucketHead) | 0
+      const prevNextField =
+        prevPtr === headAddr
+          ? ((pBucketHead + 0x08) >>> 0)
+          : ((prevPtr + linkOff + 0x04) >>> 0)
+      m.setU32((pNode + 0x04) >>> 0, prevPtr)
+      m.setU32((pNode + 0x08) >>> 0, m.u32(prevNextField) >>> 0)
+      m.setU32(prevNextField, pNode)
+      m.setU32(headAddr, pNode)
+      return pNode
+    })
     // Initialize known-zero D2Game global regions referenced by Group 6
     mem.fill(0x6fd18d10, 4, 0)
     mem.fill(0x6fd2d8bc, 4, 0)

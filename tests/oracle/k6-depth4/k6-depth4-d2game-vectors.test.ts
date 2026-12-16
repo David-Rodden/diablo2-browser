@@ -36,6 +36,7 @@ import { MISSILES_SrvDo_StashGoldFountain_6FC608D0_113c } from '../../../src/ser
 import { ACT3Q3_OnKhalimRelicPickedUp_6FD06190_113c } from '../../../src/server/game/k2-w5b8-113c'
 import { PLAYER_SyncClientLifeManaStaminaGoldAndCoords_6FCEC030_113c } from '../../../src/server/game/k2-w6b3-113c'
 import { ACT5Q2_Callback02_MonsterKilled_6FC7A310_113c } from '../../../src/server/game/k2-w6b4-113c'
+import { registerStormHashTableInternalNew113c } from '../../../src/server/game/k2-w7b1-113c'
 import {
   GAME_CreateMultiClientGame_6FC4C570_113c,
   GAME_CreateSinglePlayerOrTcpIpGame_6FC4C2D0_113c,
@@ -475,6 +476,24 @@ describe('[K6] Depth Batch 4 real-DLL D2Game.dll vector deepening suite (23 VAs)
     mem.fill(STAGE_CS_GAME, 0x20, 0)
     mem.fill(0x28000000, 0x10, 0)
     mem.setU32(0x28000004, 1)
+    // Mirror tools/oracle/k6-depth4/k6-depth4-d2game-emitter.c game_hash_alloc_node at HASH_VTABLE_ADDR+0x04
+    registerStormHashTableInternalNew113c(mem, (m, _pTable, pBucketHead, nExtra) => {
+      const allocBytes = (0x1df4 + (nExtra >>> 0)) >>> 0
+      const pNode = m.alloc(allocBytes) >>> 0
+      m.fill(pNode, allocBytes, 0)
+      const headAddr = (pBucketHead + 0x04) >>> 0
+      const prevPtr = m.u32(headAddr) >>> 0
+      const linkOff = m.u32(pBucketHead) | 0
+      const prevNextField =
+        prevPtr === headAddr
+          ? ((pBucketHead + 0x08) >>> 0)
+          : ((prevPtr + linkOff + 0x04) >>> 0)
+      m.setU32((pNode + 0x04) >>> 0, prevPtr)
+      m.setU32((pNode + 0x08) >>> 0, m.u32(prevNextField) >>> 0)
+      m.setU32(prevNextField, pNode)
+      m.setU32(headAddr, pNode)
+      return pNode
+    })
     mem.fill(0x6fd18d10, 4, 0)
     mem.fill(0x6fd2d8bc, 4, 0)
     mem.fill(0x6fd2e350, 8, 0)

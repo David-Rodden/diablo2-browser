@@ -646,7 +646,7 @@ export class PlayAssists {
   }
 
   private isOnScreenHostile(unit: ClientUnit): boolean {
-    if (unit.hidden || unit.clientNoDraw || !this.host.isHostile(unit)) return false
+    if (unit.hidden || unit.clientNoDraw || unit.dead || unit.lifePct <= 0 || !this.host.isHostile(unit)) return false
     const { camera } = this.host
     const screen = camera.subtileToScreen(unit.x, unit.y)
     const { width, height } = camera.viewportProfile

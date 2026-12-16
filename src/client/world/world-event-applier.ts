@@ -97,7 +97,8 @@ import {
   resolveMonsterUModIds,
 } from '../../common/units/monster-death-fx.ts'
 import { MONSTER_HCIDX_SIZEX } from '../../common/units/monster-mapping.ts'
-import { rollUniqueMonsterNameKeys } from '../../common/units/monsters-data.ts'
+import { SKILLS_BY_ID } from '../../common/data/skills-catalog.ts'
+import { FIXED_UNIQUE_BOSS_HCIDX_SET, rollUniqueMonsterNameKeys } from '../../common/units/monsters-data.ts'
 import { MONSTATS_113C_ROWS, SUPERUNIQUES_113C_ROWS } from '../../common/units/monstats-113c-data.ts'
 import { isTownNpcHcIdx } from '../../common/units/npc-table.ts'
 import { actOfLevel } from '../../common/world/acts.ts'
@@ -116,10 +117,14 @@ import {
   resolve0x2CPlaySound113c,
   resolveBlockSoundId113c,
   resolveHitClassSoundIds113c,
+  rollMonsterFleeDelayTicks113c,
 } from '../audio/d2gs-play-sound-113c.ts'
 import {
+  computeFootstepDebounceTicks113c,
   computeFootstepVolume113c,
+  resolveFootstepSoundId113c,
   resolvePlayerFootstepSoundId113c,
+  resolveSndUnitIdentity113c,
 } from '../audio/footstep-113c.ts'
 import { STATE_OVERLAYS, STATE_PGSV_OVERLAYS } from '../render/overlays-meta.ts'
 import { computeEffectiveMercenaryStats } from '../ui-model/derived-stats.ts'
@@ -128,7 +133,7 @@ import {
   preaggregateEquipmentSkillBonuses,
 } from '../ui-model/hud-skill-bonuses.ts'
 import { SKILLS_TXT_ROWS, type SkillsTxtRow } from '../ui-model/stat-engine/generated-states-skills.ts'
-import { SEED_RollLimitedRandomNumber } from '../../common/rng/d2-rng.ts'
+import { SEED_RollLimitedRandomNumber, SEED_RollRandomNumber } from '../../common/rng/d2-rng.ts'
 import { resolveGroundItemFlippyKey } from '../ui/inventory.ts'
 import type { ClientWorld } from './client-world.ts'
 import { applyUnitSkillEvent113c } from './skill-prg-dispatch-113c.ts'
@@ -141,11 +146,24 @@ import {
   applyClientMonsterChangeClassOverlays113c,
   applyClientMonsterInitOverlays113c,
   clearClientMonsterDeadModeOverlays113c,
+  initClientMonsterSpecialTrajectory0x6FB570C0,
 } from './monster-overlays-113c.ts'
 import { ClientUnit, makeUnitKey } from './client-unit.ts'
-import { objectLitForMode, resetObjectAnim, setObjectLight } from './object-light.ts'
+import {
+  OBJECT_IS_ATTACKABLE_SET_113C,
+  applyDoorSetMode0x6FAD5040,
+  applyObjectUnitFlags0x6FAD5490,
+  objectLitForMode,
+  resetObjectAnim,
+  setObjectLight,
+} from './object-light.ts'
 import { updateObjectModeSound113c } from './object-sound-113c.ts'
-import { SHRINE_PLAYER_LEVEL_STAT, enirhsReverseName113c, resolveShrineOperateFx113c } from './shrine-operate-fx-113c.ts'
+import {
+  SHRINE_PLAYER_LEVEL_STAT,
+  enirhsReverseName113c,
+  resolveShrineOperateFx113c,
+  resolveShrineOperateSoundId113c,
+} from './shrine-operate-fx-113c.ts'
 import { SKILLS_TXT_ROW_COUNT } from './quest-fx-data-113c.ts'
 import { HORADRIC_ORIFICE_OBJECT_CLASS } from './quest-fx-horadric-113c.ts'
 import {
@@ -521,6 +539,22 @@ function applyUnitDriftCheck0x6FADA1B0(
   const curX = Math.trunc(unit.x)
   const curY = Math.trunc(unit.y)
   if (curX === 0 && curY === 0) {
+    if (isSelf) {
+      // D2Client.dll 0x6FADA3EA..0x6FADA40D: local player NEVER snaps on (0,0) in 0x6FADA1B0;
+      // record drifted=true so L2 sends C2S 0x5F.
+      world._lastSelfDriftCheck = {
+        serverX: sx,
+        serverY: sy,
+        clientX: 0,
+        clientY: 0,
+        targetX: targetX & 0xffff,
+        targetY: targetY & 0xffff,
+        threshold,
+        flag,
+        drifted: true,
+      }
+      return { checked: true, drifted: true, threshold }
+    }
     unit.x = sx
     unit.y = sy
     if (!unit.moving) {
@@ -533,6 +567,17 @@ function applyUnitDriftCheck0x6FADA1B0(
   const tx = targetX & 0xffff
   const ty = targetY & 0xffff
   let drifted = Math.abs(sx - curX) > threshold || Math.abs(sy - curY) > threshold
+  // D2Client.dll 0x6FADA1B0 -> 0x6FB1E860: when flag === 0, if BOTH current and server positions
+  // are offscreen relative to the local player (> 50 sub-tiles), always snap non-self units.
+  if (!drifted && flag === 0 && !isSelf && (world._self.x !== 0 || world._self.y !== 0)) {
+    const selfX = Math.trunc(world._self.x)
+    const selfY = Math.trunc(world._self.y)
+    const curOffscreen = Math.abs(curX - selfX) > 50 || Math.abs(curY - selfY) > 50
+    const srvOffscreen = Math.abs(sx - selfX) > 50 || Math.abs(sy - selfY) > 50
+    if (curOffscreen && srvOffscreen) {
+      drifted = true
+    }
+  }
   if (drifted && flag === 0 && tx > 0) {
     const dxS = curX - sx
     const dyS = curY - sy
@@ -683,6 +728,20 @@ function syncMonsterLifeStat6AndRoster113c(
   }
 }
 
+/** `D2Client.dll 0x6fada590`: attach elemental hit-class overlay on player/monster DT/GH/KB or no-FHR hit. */
+function applyElementalHitClassOverlay0x6FADA590(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  hitClass: number,
+): void {
+  const elem = hitClass & 0xf0
+  if (elem === 0) return
+  const overlayId = PLAYER_NOFHR_HIT_OVERLAY_113C[elem]
+  if (overlayId !== undefined) {
+    world.attachServerOverlay(unit, overlayId)
+  }
+}
+
 /** `D2Client.dll 0x6fac9a0d..0x6fac9a96`: record hitClass and attach elemental overlay for player cmd `0x13`. */
 function applyPlayerNoFhrHit0x6FAC9A0D(
   world: ClientWorldInternal,
@@ -691,16 +750,96 @@ function applyPlayerNoFhrHit0x6FAC9A0D(
 ): void {
   unit.hitClass = hitClass
   if (unit.unitType !== 'player') return
-  const elem = hitClass & 0xf0
-  if (elem !== 0 && (hitClass & 0x0f) !== 0) {
-    const overlayId = PLAYER_NOFHR_HIT_OVERLAY_113C[elem]
-    if (overlayId !== undefined) {
-      world.attachServerOverlay(unit, overlayId)
+  if ((hitClass & 0x0f) !== 0) {
+    applyElementalHitClassOverlay0x6FADA590(world, unit, hitClass)
+  }
+}
+
+/**
+ * `D2Client.dll 0x6FAC9B39..0x6FAC9B5A`: player can enter `PLRMODE_BLOCK (9)` only if holding an equipped
+ * shield (`INVENTORY_GetEquippedShield != NULL`) OR dual Assassin claws (`weaponClassCode == 13`, HT2).
+ */
+function playerCanBlock0x6FAC9B39(world: ClientWorldInternal, unit: ClientUnit): boolean {
+  const isSelf = world.selfId === 0 || unit.id === world.selfId
+  const eqItems = isSelf
+    ? world._containers.equipment.values()
+    : (world._containers.remoteEquipmentByPlayerId.get(unit.id)?.values() ?? [])
+  let hand4Type: string | undefined
+  let hand5Type: string | undefined
+  for (const item of eqItems) {
+    const slot = getEquipSlot113c(item)
+    if (slot !== 4 && slot !== 5) continue
+    if (isItemInactive113c(item) || unit.deactivatedItemIds.has(item.id)) continue
+    const meta = getItemBaseEquipMeta113c(item.code)
+    const typeCode = meta?.type
+    if (!typeCode) continue
+    if (itemTypeIsA(typeCode, 'shld') || itemTypeIsA(typeCode, 'shie')) {
+      return true
+    }
+    if (slot === 4) hand4Type = typeCode
+    if (slot === 5) hand5Type = typeCode
+  }
+  if (hand4Type && hand5Type && itemTypeIsA(hand4Type, 'h2h') && itemTypeIsA(hand5Type, 'h2h')) {
+    return true
+  }
+  return false
+}
+
+/**
+ * `D2Client.dll 0x6FAFD160` (`InitMonsterUnit` / `0x6FAFD610` `ChangeClass`):
+ * Seeds the 6 difficulty resistances (`stats 36, 37, 39, 41, 43, 45`), the monster's 8 `MonStats.txt`
+ * skills (with difficulty bonus levels: NM +3, Hell +7 per 0x6FAFD450), and fixed initial facing overrides
+ * (`0x6FAFD532..0x6FAFD59C`: `baseId 96 -> 7`, `classId 351 -> 24`, `353 -> 40`, `352/357/344 -> 0`).
+ */
+function seedMonsterInitStatsAndSkills0x6FAFD160(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  applyFacingOverrides: boolean,
+): void {
+  const monRow = MONSTATS_113C_ROWS[unit.classId]
+  if (!monRow) return
+  const diffIdx = Math.max(0, Math.min(2, world.difficulty | 0)) as 0 | 1 | 2
+  unit.stats.set(36, monRow.resDm[diffIdx] ?? 0, 0)
+  unit.stats.set(37, monRow.resMa[diffIdx] ?? 0, 0)
+  unit.stats.set(39, monRow.resFi[diffIdx] ?? 0, 0)
+  unit.stats.set(41, monRow.resLi[diffIdx] ?? 0, 0)
+  unit.stats.set(43, monRow.resCo[diffIdx] ?? 0, 0)
+  unit.stats.set(45, monRow.resPo[diffIdx] ?? 0, 0)
+  if (!unit.monsterSkills) {
+    unit.monsterSkills = new Map()
+  } else {
+    unit.monsterSkills.clear()
+  }
+  const diffSkillBonus = diffIdx === 2 ? 7 : diffIdx === 1 ? 3 : 0
+  for (const sk of monRow.skills) {
+    if (sk.skillId > 0) {
+      unit.monsterSkills.set(sk.skillId, {
+        level: Math.max(1, sk.level + diffSkillBonus),
+        mode: sk.mode === 'S1' ? 8 : sk.mode === 'S2' ? 9 : sk.mode === 'S3' ? 10 : sk.mode === 'S4' ? 11 : sk.mode === 'SC' ? 7 : 4,
+      })
+    }
+  }
+  if (applyFacingOverrides) {
+    if (unit.classId === 351) {
+      unit.setDirection(24)
+    } else if (unit.classId === 353) {
+      unit.setDirection(40)
+    } else if (unit.classId === 352 || unit.classId === 357 || unit.classId === 344) {
+      unit.setDirection(0)
+    } else if (
+      unit.classId === 96 ||
+      monRow.baseId === 'mummy1' ||
+      unit.classId === 301 ||
+      monRow.baseId === 'vilechild1'
+    ) {
+      unit.setDirection(7)
     }
   }
 }
 
-/** `D2Client.dll 0x6fb5f687..0x6fb5f6eb`: refresh `pUnit->nAct` (`+0x18`) and player `0x1c09` / live monster `0x100` collision masks. */
+/**
+ * `D2Client.dll 0x6FB5F687..0x6FB5F6EB`: refresh `pUnit->nAct` (`+0x18`) and player `0x1c09` / live monster `0x100` collision masks.
+ */
 function refreshUnitActAndCollisionOnReassign113c(
   world: ClientWorldInternal,
   unit: ClientUnit,
@@ -807,13 +946,11 @@ function clearUnitTempState0x36_0x6FB31AA0(world: ClientWorldInternal, unit: Cli
   }
   // D2Common.#10819 (0x6fd83120..0x6fd83132): skips dwType >= 5 (tile) and dwType == 4 (item).
   if (unit.unitType === 'player') {
-    if (unit.mode === 2 || unit.mode === 3 || unit.mode === 6) {
-      const speedInfo = world.resolvePlayerAnimSpeed(unit.mode, unit.id)
-      unit.animStepSpeed256 = speedInfo.stepSpeed256
-      unit.animEffRate = speedInfo.effRate
-      if (isSelf) {
-        world._selfLocomotionAnimSpeed256 = speedInfo.stepSpeed256
-      }
+    const speedInfo = world.resolvePlayerAnimSpeed(unit.mode, unit.id)
+    unit.animStepSpeed256 = speedInfo.stepSpeed256
+    unit.animEffRate = speedInfo.effRate
+    if (isSelf && (unit.mode === 2 || unit.mode === 3 || unit.mode === 6)) {
+      world._selfLocomotionAnimSpeed256 = speedInfo.stepSpeed256
     }
     unit.animRefreshSeq++
   } else if (unit.unitType === 'monster') {
@@ -825,11 +962,22 @@ function clearUnitTempState0x36_0x6FB31AA0(world: ClientWorldInternal, unit: Cli
   return true
 }
 
-/** `D2Client.dll 0x6fb31aa0`: clears temporary state/statlist `0x36` on an item unit if present. */
+/** `D2Client.dll 0x6fb31aa0`: clears temporary state/statlist `0x36` on an item unit (ground or container) if present. */
 function clearItemTempState0x36(world: ClientWorldInternal, itemId: number): void {
   const unit = world.getUnit('item', itemId)
   if (unit) {
     clearUnitTempState0x36_0x6FB31AA0(world, unit)
+  }
+  const containerItem = world._containers.allById.get(itemId) as
+    | (ItemData & { tempState36?: boolean; states?: Set<number> })
+    | undefined
+  if (containerItem) {
+    if (containerItem.tempState36) {
+      containerItem.tempState36 = false
+    }
+    if (containerItem.states instanceof Set) {
+      containerItem.states.delete(0x36)
+    }
   }
 }
 
@@ -1270,6 +1418,8 @@ function syncEquippedItemNoEquipFlags0x6FB32FE0(
       const req = computeItemRequirements113c(toEquipCandidate113c(invItem, sockets), { playerClass })
       const meets =
         (!hasLevel || req.reqLevel <= level) &&
+        (!hasStr || req.reqStr <= baseStr) &&
+        (!hasDex || req.reqDex <= baseDex) &&
         (!req.classOnly || !playerClass || req.classOnly === playerClass)
       if (meets) {
         if (unit.deactivatedItemIds.delete(invItem.id)) {
@@ -1426,10 +1576,12 @@ function syncEquippedItemNoEquipFlags0x6FB32FE0(
 
 /**
  * `D2Client.dll 0x6fb32fe0` (`RecalcEquippedItems`): shared by S2C `0x1D..0x20` (stats 0/2/12),
- * `0x47`/`0x48` (`0x6fb5e2b0`/`0x6fb5e260`), and `0x7D` (`0x6fb34eb6`/`0x6fb34eef`).
+ * `0x47`/`0x48` (`0x6fb5e2b0`/`0x6fb5e260`), `0x53`, `0x74`, `0x7D`, `0x92`, and item equip actions.
  * Runs only on `UNIT_PLAYER` (0) or hireling units (`dwFlags & 0x200` at `0x6fb32ff7..0x6fb33007`).
+ * Pass 0 (`0x6FB31B90`) snapshots HP/Mana/Stamina (stats 6/8/10) + `(leftSkill/rightSkill, ownerGUID)`;
+ * Pass 5 (`0x6FB32410`) restores vitals and deterministically rebinds exact `(skillId, ownerGUID)`.
  */
-function recalcUnitEquipment0x6FB32FE0(world: ClientWorldInternal, unit: ClientUnit): boolean {
+export function recalcUnitEquipment0x6FB32FE0(world: ClientWorldInternal, unit: ClientUnit): boolean {
   const motionFlags =
     unit.unitType === 'monster' ? (world.npcMotion.getUnit(unit.id)?.dwFlags ?? 0) : 0
   const ownMercIdRecalc = resolveOwnMercId113c(world)
@@ -1440,6 +1592,22 @@ function recalcUnitEquipment0x6FB32FE0(world: ClientWorldInternal, unit: ClientU
       (ownMercIdRecalc !== 0 && ownMercIdRecalc === unit.id))
   if (unit.unitType !== 'player' && !isHireling) return false
   const isSelf = unit.unitType === 'player' && world.selfId !== 0 && unit.id === world.selfId
+  // Pass 0 (D2Client.dll 0x6FB31B90 sSaveSkillSelections): snapshot vitals (stats 6/8/10) and
+  // exact (skillId, ownerGUID) handles (defaulting to 0xFFFFFFFF for native skills).
+  const savedSelection = isSelf
+    ? {
+        hasHp: world._self.stats.has(6),
+        hp: world._self.stats.get(6),
+        hasMana: world._self.stats.has(8),
+        mana: world._self.stats.get(8),
+        hasStamina: world._self.stats.has(10),
+        stamina: world._self.stats.get(10),
+        leftSkill: world._self.leftSkill,
+        leftOwnerId: world._self.leftSkillItemId ?? 0xffffffff,
+        rightSkill: world._self.rightSkill,
+        rightOwnerId: world._self.rightSkillItemId ?? 0xffffffff,
+      }
+    : null
   const flagsChanged = syncEquippedItemNoEquipFlags0x6FB32FE0(world, unit, isSelf)
   if (flagsChanged) {
     unit.componentRefreshSeq++
@@ -1447,8 +1615,51 @@ function recalcUnitEquipment0x6FB32FE0(world: ClientWorldInternal, unit: ClientU
     world._containers.hudRevision++
   }
   if (isSelf) {
+    // Pass 5 (D2Client.dll 0x6FB32410 sRestoreSkillSelections): restore snapshotted vitals and
+    // rebind exact (skillId, ownerGUID) when the owning equipped item remains active.
+    if (savedSelection) {
+      if (savedSelection.hasHp) world._self.stats.set(6, savedSelection.hp)
+      if (savedSelection.hasMana) world._self.stats.set(8, savedSelection.mana)
+      if (savedSelection.hasStamina) world._self.stats.set(10, savedSelection.stamina)
+      const isItemOwnerActive = (ownerId: number): boolean => {
+        if (ownerId === 0xffffffff) return true
+        // Preserve synthetic/server-assigned item skill handles not tracked in local container map unless deactivated.
+        if (!world._containers.allById.has(ownerId)) {
+          return !unit.deactivatedItemIds.has(ownerId)
+        }
+        const eq = world._containers.equipment.get(ownerId)
+        if (!eq) return false
+        const slot = getEquipSlot113c(eq)
+        if (slot < 1 || slot > 10) return false
+        return !isItemInactive113c(eq) && !unit.deactivatedItemIds.has(ownerId)
+      }
+      if (savedSelection.leftOwnerId !== 0xffffffff) {
+        if (isItemOwnerActive(savedSelection.leftOwnerId)) {
+          world._self.leftSkill = savedSelection.leftSkill
+          world._self.leftSkillItemId = savedSelection.leftOwnerId
+        } else if (unit.skills.has(savedSelection.leftSkill) || world._self.skills.has(savedSelection.leftSkill)) {
+          world._self.leftSkill = savedSelection.leftSkill
+          world._self.leftSkillItemId = undefined
+        } else {
+          world._self.leftSkill = 0
+          world._self.leftSkillItemId = undefined
+        }
+      }
+      if (savedSelection.rightOwnerId !== 0xffffffff) {
+        if (isItemOwnerActive(savedSelection.rightOwnerId)) {
+          world._self.rightSkill = savedSelection.rightSkill
+          world._self.rightSkillItemId = savedSelection.rightOwnerId
+        } else if (unit.skills.has(savedSelection.rightSkill) || world._self.skills.has(savedSelection.rightSkill)) {
+          world._self.rightSkill = savedSelection.rightSkill
+          world._self.rightSkillItemId = undefined
+        } else {
+          world._self.rightSkill = 0
+          world._self.rightSkillItemId = undefined
+        }
+      }
+    }
     unit.equipmentRecalcSeq++
-    world.recalcSelfEquipment()
+    ;(world as unknown as { refreshSelfEquipmentCaches?: () => void }).refreshSelfEquipmentCaches?.()
   } else if (unit.unitType === 'player') {
     world.invalidatePlayerLightCache()
     world.syncPlayerSetBonusStates(unit.id)
@@ -1721,9 +1932,10 @@ function applyPlayerSkillBonus0x6FB50C40(
 }
 
 /**
- * `D2Client.dll 0x6fb5c970`: on local player level-up (stat 12), re-applies inventory/equipped
- * items' level-scaling stats (`#11160`/`#11127`/`#10164`) and re-selects left/right skills with
- * native owner `-1` (`D2Common.#10546` / `#10978`).
+ * `D2Client.dll 0x6fb5c970`: on local player level-up (stat 12), walks every equipped inventory item
+ * (`#10460`/`#10464`/`#11147`/`#11160`) to un-apply (`#11127`) and re-apply (`#10164`) item statlists,
+ * oskills, and charged skills on the player unit, and unconditionally re-selects saved left/right skills
+ * with native owner `-1` (`D2Common.#10546` / `#10978`).
  */
 function refreshLocalPlayerItemsAndSkillsOnLevel0x6FB5C970(
   world: ClientWorldInternal,
@@ -1731,27 +1943,70 @@ function refreshLocalPlayerItemsAndSkillsOnLevel0x6FB5C970(
 ): void {
   const savedLeft = world._self.leftSkill
   const savedRight = world._self.rightSkill
-  world._containers.revision++
-  world._containers.hudRevision++
-  const hasNative = (id: number): boolean =>
-    (playerUnit !== undefined && (playerUnit.skills.has(id) || playerUnit.defaultSkills.has(id))) ||
-    world._self.skills.has(id) ||
-    world._self.skillEntries.has(id) ||
-    world._self.defaultSkills.has(id)
-  if (isSkillsTxtRow113c(savedLeft) && (world._self.leftSkillItemId === undefined || hasNative(savedLeft))) {
-    world._self.leftSkill = savedLeft
-    world._self.leftSkillItemId = undefined
+  // Walk all equipped local items (slots 1..10): re-apply level-scaling item statlists, oskills, and charges.
+  world._self.skillCharges.clear()
+  for (const eq of world._containers.equipment.values()) {
+    if (!eq) continue
+    const slot = getEquipSlot113c(eq)
+    if (slot < 1 || slot > 10) continue
+    if (hasNoEquipFlag113c(eq) || isBrokenItem113c(eq)) continue
+    const statSources: Array<readonly { statId: number; param?: number; value: number }[] | undefined> = [
+      eq.stats,
+      eq.runewordStats,
+    ]
+    if (Array.isArray(eq.setBonusStats)) {
+      for (const sb of eq.setBonusStats) {
+        if (Array.isArray(sb?.stats)) {
+          statSources.push(sb.stats)
+        }
+      }
+    }
+    for (const list of statSources) {
+      if (!Array.isArray(list)) continue
+      for (const st of list) {
+        if (st.statId === 204) {
+          const layer = (st.param ?? 0) >>> 0
+          const skillId = layer >>> 6
+          const charges = st.value & 0xff
+          if (skillId > 0) {
+            const prev = world._self.skillCharges.get(skillId) ?? 0
+            world._self.skillCharges.set(skillId, Math.max(prev, charges))
+          }
+        }
+      }
+    }
     if (playerUnit) {
-      playerUnit.leftSkill = savedLeft
-      playerUnit.leftSkillItemId = undefined
+      playerUnit.itemStatSyncSeq++
     }
   }
-  if (isSkillsTxtRow113c(savedRight) && (world._self.rightSkillItemId === undefined || hasNative(savedRight))) {
+  world._containers.revision++
+  world._containers.hudRevision++
+  // 0x6fb5ca1a..0x6fb5ca2b: re-select native saved left/right skills with owner -1 (0xffffffff);
+  // non-native item-granted skills preserve their itemId binding.
+  const isNativeSkill = (skillId: number): boolean => {
+    if (skillId <= 0) return true
+    const entry = world._self.skillEntries.get(skillId)
+    if (entry && ((entry.baseLevel ?? entry.level ?? 0) + (entry.bonus ?? 0)) > 0) return true
+    return (world._self.skills.get(skillId) ?? 0) > 0 || world._self.defaultSkills.has(skillId)
+  }
+  if (isSkillsTxtRow113c(savedLeft)) {
+    world._self.leftSkill = savedLeft
+    if (isNativeSkill(savedLeft)) {
+      world._self.leftSkillItemId = undefined
+      if (playerUnit) playerUnit.leftSkillItemId = undefined
+    }
+    if (playerUnit) {
+      playerUnit.leftSkill = savedLeft
+    }
+  }
+  if (isSkillsTxtRow113c(savedRight)) {
     world._self.rightSkill = savedRight
-    world._self.rightSkillItemId = undefined
+    if (isNativeSkill(savedRight)) {
+      world._self.rightSkillItemId = undefined
+      if (playerUnit) playerUnit.rightSkillItemId = undefined
+    }
     if (playerUnit) {
       playerUnit.rightSkill = savedRight
-      playerUnit.rightSkillItemId = undefined
     }
     world.syncSelfRightHandAuraState(savedRight)
   }
@@ -1881,6 +2136,13 @@ function clearZeroedNativeSkillBindings(
   const hasCharges =
     (world._self.skillCharges.get(skillId) ?? 0) > 0 ||
     (world._self.skillQuantities.get(skillId) ?? 0) > 0
+  // D2Client.dll 0x6FAC8CD3..0x6FAC8CFF: stat 97 (oskill) grants regardless of class;
+  // stat 107 (item_singleskill) ONLY grants when skill.classCode matches player's charClass!
+  const selfClassCode =
+    world._self.charClass >= 0 && world._self.charClass < CHAR_CLASS_CODES_113C.length
+      ? CHAR_CLASS_CODES_113C[world._self.charClass]
+      : undefined
+  const skillClassCode = SKILLS_BY_ID[skillId]?.classCode?.toLowerCase()
   let hasDirectItemGrant = false
   for (const eq of world.containers.equipment.values()) {
     const slot = getEquipSlot113c(eq)
@@ -1888,15 +2150,34 @@ function clearZeroedNativeSkillBindings(
     if (eq.identified === false || isItemInactive113c(eq) || targetUnit?.deactivatedItemIds.has(eq.id)) {
       continue
     }
-    if (
-      eq.stats?.some(
-        (s: { statId: number; param?: number; value: number }) =>
-          (s.statId === 97 || s.statId === 107) && s.param === skillId && s.value > 0,
-      )
-    ) {
-      hasDirectItemGrant = true
-      break
+    const statLists: Array<readonly { statId: number; param?: number; value: number }[] | undefined> = [
+      eq.stats,
+      eq.runewordStats,
+    ]
+    if (Array.isArray(eq.setBonusStats)) {
+      for (const sb of eq.setBonusStats) {
+        if (Array.isArray(sb?.stats)) {
+          statLists.push(sb.stats)
+        }
+      }
     }
+    for (const list of statLists) {
+      if (!Array.isArray(list)) continue
+      if (
+        list.some((s) => {
+          if (s.param !== skillId || s.value <= 0) return false
+          if (s.statId === 97) return true
+          if (s.statId === 107) {
+            return !skillClassCode || !selfClassCode || skillClassCode === selfClassCode
+          }
+          return false
+        })
+      ) {
+        hasDirectItemGrant = true
+        break
+      }
+    }
+    if (hasDirectItemGrant) break
   }
   if (!hasCharges && !hasDirectItemGrant) {
     for (const [slot, binding] of world.skillHotkeys.entries()) {
@@ -1959,8 +2240,8 @@ function updateItemChargedSkill113c(
   if (visited.has(item.id)) return null
   visited.add(item.id)
 
-  const lists: readonly ('stats' | 'runewordStats')[] = ['stats', 'runewordStats']
-  for (const prop of lists) {
+  const flatLists: readonly ('stats' | 'runewordStats')[] = ['stats', 'runewordStats']
+  for (const prop of flatLists) {
     const src = item[prop]
     if (!Array.isArray(src)) continue
     const idx = src.findIndex(
@@ -1981,6 +2262,32 @@ function updateItemChargedSkill113c(
     return clamped
   }
 
+  if (Array.isArray(item.setBonusStats)) {
+    for (let sbIdx = 0; sbIdx < item.setBonusStats.length; sbIdx++) {
+      const sb = item.setBonusStats[sbIdx]
+      if (!sb || !Array.isArray(sb.stats)) continue
+      const idx = sb.stats.findIndex(
+        (s: { statId: number; param?: number; value: number }) =>
+          s.statId === 204 && (((s.param ?? 0) & 0xffff) === targetLayer) && s.value !== 0,
+      )
+      if (idx < 0) continue
+      const maxCharges = (sb.stats[idx]!.value | 0) >> 8
+      if (maxCharges <= 0 || maxCharges > 0xff) return null
+      const clamped = reqCharges <= 0 ? 0 : reqCharges >= maxCharges ? maxCharges : reqCharges
+      const nextVal = ((maxCharges << 8) + (clamped & 0xff)) | 0
+      const nextStats = [...sb.stats]
+      nextStats[idx] = { statId: 204, value: nextVal, param: targetLayer }
+      const nextSetBonuses = [...item.setBonusStats]
+      nextSetBonuses[sbIdx] = { index: sb.index, stats: nextStats }
+      ;(item as MutableItemData).setBonusStats = nextSetBonuses
+      const canonical = containers.allById.get(item.id)
+      if (canonical && canonical !== item) {
+        ;(canonical as MutableItemData).setBonusStats = nextSetBonuses
+      }
+      return clamped
+    }
+  }
+
   const fromContainer = containers.sockets.get(item.id)
   const fromEmbedded = (item as { socketedItems?: readonly ItemData[] }).socketedItems
   const children: ItemData[] = []
@@ -1998,6 +2305,7 @@ function updateItemChargedSkill113c(
         if (twin) {
           ;(twin as MutableItemData).stats = child.stats
           ;(twin as MutableItemData).runewordStats = child.runewordStats
+          ;(twin as MutableItemData).setBonusStats = child.setBonusStats
         }
       }
       return updated
@@ -2059,6 +2367,9 @@ function applyMonsterModifierEffects0x6FAD0F20(
       case 38:
       case 39: {
         if (!isUnique) return
+        const tblLang: 'ENG' | 'CHI' = world.lang === 'zh' ? 'CHI' : 'ENG'
+        const formatTemplate = (tpl: string, args: readonly string[]): string =>
+          tpl.replace(/%([0-2])/g, (_, d) => args[Number(d)] ?? '')
         const monRow =
           unit.classId >= 0 && unit.classId < MONSTATS_113C_ROWS.length
             ? MONSTATS_113C_ROWS[unit.classId]
@@ -2070,16 +2381,24 @@ function applyMonsterModifierEffects0x6FAD0F20(
               ? SUPERUNIQUES_113C_ROWS[suIdx]
               : undefined
           if (su?.name) {
-            unit.name = resolveTblKey(su.name, 'ENG') ?? su.name
+            unit.name = resolveTblKey(su.name, tblLang) ?? su.name
+          } else {
+            // 0x6FAD069F: SuperUnique wNameStr == 0 fallback 0x1506 ("an evil force")
+            unit.name = resolveTblKey('dummy', tblLang) ?? (tblLang === 'CHI' ? '邪恶力量' : 'an evil force')
           }
           return
         }
         if (isChampion) {
           // 0x6fad075e..0x6fad07a0: loop checks ebx=0..3 ({16,36,37,38}); unmatched exits at ebx=4 (uMod 39 = Berserker, 0x2b4f).
           const entry = CHAMPION_TITLE_BY_UMOD_0x6FB86D64[uMod] ?? CHAMPION_TITLE_BY_UMOD_0x6FB86D64[39]!
-          const prefix = resolveTblKey(entry.key, 'ENG') ?? entry.fallback
-          const baseName = monRow ? (resolveTblKey(monRow.nameStr, 'ENG') ?? monRow.nameStr) : ''
-          unit.name = baseName ? `${prefix} ${baseName}` : prefix
+          const prefix = resolveTblKey(entry.key, tblLang) ?? entry.fallback
+          const baseName = monRow ? (resolveTblKey(monRow.nameStr, tblLang) ?? monRow.nameStr) : ''
+          const champTpl = resolveTblKey('ChampFormatX', tblLang) ?? '%0 %1'
+          unit.name = baseName
+            ? (champTpl.includes('%0') && champTpl.includes('%1')
+                ? formatTemplate(champTpl, [prefix, baseName])
+                : `${prefix} ${baseName}`)
+            : prefix
           return
         }
         // Non-champion unique: D2Common.#10614(unit.seed, nameSeed) at 0x6fad071b
@@ -2087,14 +2406,26 @@ function applyMonsterModifierEffects0x6FAD0F20(
         unit.seed.lo = seed16 >>> 0
         unit.seed.hi = 666
         if (uMod === 12) {
-          unit.name = resolveTblKey('Bloodraven', 'ENG') ?? 'Blood Raven'
+          unit.name = resolveTblKey('Bloodraven', tblLang) ?? 'Blood Raven'
+          return
+        }
+        if (FIXED_UNIQUE_BOSS_HCIDX_SET.has(unit.classId)) {
+          if (monRow?.nameStr) {
+            unit.name = resolveTblKey(monRow.nameStr, tblLang) ?? monRow.nameStr
+          }
           return
         }
         const keys = rollUniqueMonsterNameKeys(seed16)
         if (keys.length > 0) {
-          const parts = keys.map((k) => resolveTblKey(k, 'ENG') ?? k).filter((s) => s.length > 0)
-          if (parts.length > 0) {
-            unit.name = parts.length >= 3 ? `${parts[0]}${parts[1]} ${parts[2]}` : parts.join('')
+          const parts = keys.map((k) => resolveTblKey(k, tblLang) ?? k).filter((s) => s.length > 0)
+          if (parts.length >= 3) {
+            const tpl2 = resolveTblKey('Monster2Format', tblLang) ?? '%0 %1 %2'
+            unit.name = tpl2.includes('%0') ? formatTemplate(tpl2, parts) : `${parts[0]} ${parts[1]} ${parts[2]}`
+          } else if (parts.length === 2) {
+            const tpl1 = resolveTblKey('Monster1Format', tblLang) ?? '%0 %1'
+            unit.name = tpl1.includes('%0') ? formatTemplate(tpl1, parts) : `${parts[0]} ${parts[1]}`
+          } else if (parts.length === 1) {
+            unit.name = parts[0]!
           }
         }
         return
@@ -2208,6 +2539,10 @@ function applyMonsterModifierEffects0x6FAD0F20(
           unit.monsterSkills = new Map()
         }
         unit.monsterSkills.set(0xb8, { level: 1, mode: 4 })
+        const npcUnit = world.npcMotion.getUnit(unit.id)
+        if (npcUnit) {
+          npcUnit.monsterSkills = unit.monsterSkills
+        }
         return
       }
       default:
@@ -2610,6 +2945,20 @@ export function noteOutgoingCommandImpl(
           const selfUnit = this.ensureUnit('player', resolvedSelfId)
           selfUnit.targetUnit = cmd.target
           selfUnit.faceToward(targetUnit.x, targetUnit.y, false)
+          // D2Client.dll 0x6FADACBA..0x6FADAD83: for attackable objects (dwFlags & 0x04 or
+          // Objects.txt IsAttackable0=1), predict client Skill 1 (Kick) — or Skill 0 (Attack) for
+          // Compelling Orb (404 mode 0) / Hellforge (376 mode 2) — right before transmitting C2S 0x13.
+          if (
+            targetUnit.unitType === 'object' &&
+            ((targetUnit.flags & 0x04) !== 0 || OBJECT_IS_ATTACKABLE_SET_113C.has(targetUnit.classId))
+          ) {
+            const predictedSkill =
+              (targetUnit.classId === 404 && (targetUnit.mode ?? 0) === 0) ||
+              (targetUnit.classId === 376 && (targetUnit.mode ?? 0) === 2)
+                ? 0
+                : 1
+            this.applySkillCastToUnit(selfUnit, predictedSkill, targetUnit.x, targetUnit.y, 1, true, nowMs, false)
+          }
         }
       }
       break
@@ -2632,6 +2981,14 @@ export function noteOutgoingCommandImpl(
         if (opTarget) {
           const selfUnit = this.ensureUnit('player', resolvedSelfId)
           selfUnit.faceToward(opTarget.x, opTarget.y, false)
+          if ((opTarget.flags & 0x04) !== 0 || OBJECT_IS_ATTACKABLE_SET_113C.has(opTarget.classId)) {
+            const predictedSkill =
+              (opTarget.classId === 404 && (opTarget.mode ?? 0) === 0) ||
+              (opTarget.classId === 376 && (opTarget.mode ?? 0) === 2)
+                ? 0
+                : 1
+            this.applySkillCastToUnit(selfUnit, predictedSkill, opTarget.x, opTarget.y, 1, true, nowMs, false)
+          }
         }
       }
       break
@@ -2942,7 +3299,12 @@ export function noteOutgoingCommandImpl(
       this._pendingQuestObjectInteract = null
       const isRight =
         cmd.type === 'CastRightSkillOnLocation' || (cmd.type === 'SkillAt' && cmd.hand === 'right')
-      const skillId = isRight ? this._self.rightSkill : this._self.leftSkill
+      const hand: 'left' | 'right' = isRight ? 'right' : 'left'
+      const fallback = this._pendingSkillFallback0x6FAC9030
+      this._pendingSkillFallback0x6FAC9030 = null
+      const useFallback = fallback !== null && fallback.hand === hand
+      const skillId = useFallback ? fallback.skillId : isRight ? this._self.rightSkill : this._self.leftSkill
+      const isFromItem = useFallback ? fallback.itemGuid !== 0xffffffff : this.isSelectedSkillFromItem(isRight)
       if (isTownLevel(this.areaId) && !isSkillAllowedInTown(skillId)) {
         break
       }
@@ -2951,6 +3313,10 @@ export function noteOutgoingCommandImpl(
       const now = this.resolveEventNowMs(nowMs)
       if (this.selfId !== 0) {
         const selfUnit = this.ensureUnit('player', this.selfId)
+        // D2Client.dll 0x6FACA13B..0x6FACA150 (SendSkillPacket): increment player base stat 0x148 (328) on every skill packet sent.
+        const nextSkillSeq = ((selfUnit.stats.get(328) ?? 0) + 1) | 0
+        selfUnit.stats.set(328, nextSkillSeq)
+        this._self.stats.set(328, nextSkillSeq)
         if (selfXOverride !== undefined && selfYOverride !== undefined) {
           selfUnit.x = selfXOverride
           selfUnit.y = selfYOverride
@@ -2966,7 +3332,7 @@ export function noteOutgoingCommandImpl(
         if (!isBusyActiveCast) {
           this._lastLocalCastSkillId = skillId
           this._lastLocalCastAtMs = now
-          this.applySkillCastToUnit(selfUnit, skillId, targetX, targetY, 1, true, nowMs, this.isSelectedSkillFromItem(isRight))
+          this.applySkillCastToUnit(selfUnit, skillId, targetX, targetY, 1, true, nowMs, isFromItem)
         } else if ((skillId === 41 || skillId === 230) && selfUnit.castState) {
           // 1.13c continuous channeling skills (#41 Inferno, #230 Arctic Blast):
           // Sustain the active channel and aim toward the cursor without restarting wind-up frames.
@@ -2997,9 +3363,19 @@ export function noteOutgoingCommandImpl(
       const isRight =
         cmd.type === 'CastRightSkillOnTarget' || (cmd.type === 'SkillOn' && cmd.hand === 'right')
       const hand: 'left' | 'right' = isRight ? 'right' : 'left'
-      const skillId = isRight ? this._self.rightSkill : this._self.leftSkill
+      const fallback = this._pendingSkillFallback0x6FAC9030
+      this._pendingSkillFallback0x6FAC9030 = null
+      const useFallback = fallback !== null && fallback.hand === hand
+      const skillId = useFallback ? fallback.skillId : isRight ? this._self.rightSkill : this._self.leftSkill
+      const isFromItem = useFallback ? fallback.itemGuid !== 0xffffffff : this.isSelectedSkillFromItem(isRight)
       if (isTownLevel(this.areaId) && !isSkillAllowedInTown(skillId)) {
         break
+      }
+      if (this.selfId !== 0) {
+        const selfUnitSeq = this.ensureUnit('player', this.selfId)
+        const nextSkillSeq = ((selfUnitSeq.stats.get(328) ?? 0) + 1) | 0
+        selfUnitSeq.stats.set(328, nextSkillSeq)
+        this._self.stats.set(328, nextSkillSeq)
       }
       const isShift = cmd.type === 'SkillOn' && cmd.shift === true
       const targetRef: UnitRef =
@@ -3078,7 +3454,7 @@ export function noteOutgoingCommandImpl(
         if (!isBusyActiveCast) {
           this._lastLocalCastSkillId = skillId
           this._lastLocalCastAtMs = now
-          this.applySkillCastToUnit(selfUnit, skillId, targetX, targetY, 1, true, nowMs, this.isSelectedSkillFromItem(isRight))
+          this.applySkillCastToUnit(selfUnit, skillId, targetX, targetY, 1, true, nowMs, isFromItem)
         } else if ((skillId === 41 || skillId === 230) && selfUnit.castState) {
           this._lastLocalCastSkillId = skillId
           this._lastLocalCastAtMs = now
@@ -3892,10 +4268,36 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
               this._controlledUnit.id !== existing.id)) ||
           (this.selfId !== 0 && this.selfId !== existing.id)
         if (this._controlledUnit !== null || this.selfId !== 0) {
-          // 0x6fb5d70d -> 0x6fb70250: detach previous controlled unit UI/wait state.
+          // 0x6fb5d70d -> 0x6fb70250 (UI_ShutdownOnGameLeave): detach previous controlled unit UI/trade/wait state.
           this._waitingForSkillUpdate = false
           if (switching) {
             this._cursorTargetState = { itemId: 0, icon: 0, skillId: 0xffff, mode: 5, state: 1 }
+            // 0x6FB702B8 -> 0x6FB09740 (Trade_CloseAndCleanup) & UI panel teardown on controlled-unit detach.
+            this._trade.active = false
+            this._trade.panelOpen = false
+            this._trade.tradeState = 0
+            this._trade.pendingModal = null
+            this._trade.selfAccepted = false
+            this._trade.partnerAccepted = false
+            this._trade.acceptDisabled = false
+            this._trade.selfGold = 0
+            this._trade.partnerGold = 0
+            this._containers.clearTrade()
+            this._containers.clearShop()
+            this._inventoryMode = 0
+            this._waypointOpen = false
+            this._waypointUnitId = null
+            if (this._npcInteraction.npcId !== null) {
+              this.npcMotion.setNpcInteractionLock(this._npcInteraction.npcId, false)
+            }
+            this._npcInteraction = {
+              npcId: null,
+              unitType: undefined,
+              window: 'none',
+              activeWindow: 'none',
+              stashOpen: false,
+              cubeOpen: false,
+            }
           }
         }
         // 0x6fb5d712..0x6fb5d718: D2Common.#10706(pUnit->pPath, 0) resets unit direction to 0.
@@ -3983,17 +4385,25 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           break
         }
       }
+      // D2Client.dll 0x6FB57780..0x6FB57888 (own hireling reuse) vs 0x6FB57360 (server unit replace):
+      // For the local player's existing active hireling (petType==7), 1.13c reuses the existing unit + DynamicPath,
+      // frees old overlays, and skips reallocating. For any other existing monster (including same-classId 0xAC),
+      // object (0x51), player (0x59), or tile, 0x6FB57360 runs full teardown (0x6FB56EF0) and allocates a fresh unit.
+      const reuseOwnHirelingUnit = Boolean(
+        unit &&
+          unit.unitType === 'monster' &&
+          this.isOwnRosterMercUnitId(unit.id) &&
+          (unitPayload.classId < 0 || unit.classId === unitPayload.classId),
+      )
       const replacedMonsterUnit = Boolean(
         unit &&
           unit.unitType === 'monster' &&
-          unitPayload.classId >= 0 &&
-          unit.classId !== unitPayload.classId,
+          !reuseOwnHirelingUnit &&
+          (ev.source === 0xac || (unitPayload.classId >= 0 && unit.classId !== unitPayload.classId)),
       )
-      // D2Client.dll 0x6FB575C0 -> 0x6FB57400 (0x51 AssignObject) and 0x6FB57630 -> 0x6FB57360 (0x59 AssignPlayer):
-      // Reassigning an existing object or player unit ID allocates a brand-new unit and replaces the old instance
-      // completely so stale states, stats, overlays, queuedPackets, and (0,0) coordinates never leak.
       const replacedObjectUnit = Boolean(unit && unit.unitType === 'object' && ev.source === 0x51)
       const replacedPlayerUnit = Boolean(unit && unit.unitType === 'player' && ev.source === 0x59)
+      const replacedTileUnit = Boolean(unit && unit.unitType === 'tile')
       const prevHadObjectLoopSound = Boolean(
         unit &&
           unit.unitType === 'object' &&
@@ -4001,21 +4411,73 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
       )
       const prevObjectPos =
         unit && unit.unitType === 'object' ? { x: unit.x, y: unit.y } : undefined
-      // D2Client.dll 0x6FB57780 (via 0x6FB5E420 0xAC AssignNPC): when an existing monster unit ID is
-      // reused for a different monster classId (or replaces a classId=0 placeholder), discard the old
-      // unit completely so stale classId, flags, bossMods, overlays, states, stats, and dead marks never leak.
-      if (replacedMonsterUnit && unit) {
+      if (reuseOwnHirelingUnit && unit) {
+        // 0x6FB57830..0x6FB57888: reuse existing own-merc unit + DynamicPath, free gfx/overlays.
+        unit.overlays = []
+      } else if (replacedMonsterUnit && unit) {
+        unit.queuedPackets.length = 0
         this.npcMotion.removeMonster(unit.id)
         this._deadSoundUnitIds.delete(unit.id)
+        if (unit.id !== 0 && this._npcInteraction.unitType !== 2 && this._npcInteraction.npcId === unit.id) {
+          this._npcInteraction = {
+            ...this._npcInteraction,
+            npcId: null,
+            infoNpcId: null,
+            unitType: undefined,
+            window: 'none',
+            activeWindow: 'none',
+          }
+        }
+        this.pushSoundRequest({
+          kind: 'unit-loop-stop',
+          unit: { unitType: 'monster', id: unit.id, x: unit.x, y: unit.y },
+          x: unit.x,
+          y: unit.y,
+        })
+        this.pushSoundRequest({
+          kind: 'unit-sounds-detach',
+          unit: { unitType: 'monster', id: unit.id, x: unit.x, y: unit.y },
+          x: unit.x,
+          y: unit.y,
+          forceStop: false,
+        })
         unit = undefined
       } else if (replacedObjectUnit && unit) {
         unit.queuedPackets.length = 0
         this.clearObjectCollisionFootprint(key)
         this._soundLoopObjectIds?.delete(unit.id)
+        if (unit.id !== 0 && this._npcInteraction.unitType === 2 && this._npcInteraction.npcId === unit.id) {
+          this.clearObjectNpcInteraction(unit.id)
+        }
+        this.pushSoundRequest({
+          kind: 'unit-sounds-detach',
+          unit: { unitType: 'object', id: unit.id, x: unit.x, y: unit.y },
+          x: unit.x,
+          y: unit.y,
+          forceStop: false,
+        })
         unit = undefined
       } else if (replacedPlayerUnit && unit) {
+        const isLocalReplaced = this.selfId !== 0 && unit.id === this.selfId
         unit.queuedPackets.length = 0
         this._playerPathUnits.delete(unit.id)
+        this._setBonusStatesByPlayerId.delete(unit.id)
+        this.pushSoundRequest({
+          kind: 'unit-loop-stop',
+          unit: { unitType: 'player', id: unit.id, x: unit.x, y: unit.y, ...(isLocalReplaced ? { isLocalPlayer: true } : {}) },
+          x: unit.x,
+          y: unit.y,
+        })
+        this.pushSoundRequest({
+          kind: 'unit-sounds-detach',
+          unit: { unitType: 'player', id: unit.id, x: unit.x, y: unit.y, ...(isLocalReplaced ? { isLocalPlayer: true } : {}) },
+          x: unit.x,
+          y: unit.y,
+          forceStop: false,
+        })
+        unit = undefined
+      } else if (replacedTileUnit && unit) {
+        unit.queuedPackets.length = 0
         unit = undefined
       }
       const existed = unit !== undefined
@@ -4023,6 +4485,13 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
       const prevMode = unit?.mode
       if (!unit) {
         unit = new ClientUnit(unitPayload)
+        // D2Client.dll 0x6FB5764E..0x6FB5766E: set expansion flag bit 25 (0x2000000) only when expansion is true; clear in Classic.
+        unit.flagsEx = (this.expansion ? (unit.flagsEx | 0x2000000) : (unit.flagsEx & ~0x2000000)) >>> 0
+        const spawnArea =
+          unit.x !== 0 || unit.y !== 0
+            ? this.resolveAreaFromRevealedRooms(unit.x, unit.y) || this.areaId
+            : this.areaId
+        unit.act = spawnArea > 0 ? Math.max(0, actOfLevel(spawnArea) - 1) : this.act
         this._units.set(key, unit)
       } else {
         unit.updateFromSnapshot(unitPayload)
@@ -4039,6 +4508,15 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           clearRevivedCorpseMarks113c(unit)
         }
       }
+      // D2Client.dll 0x6FB57780 (0x6FB57AC5..0x6FB57B5B -> 0x6FAD1B10): attach pet.ownerId from roster BEFORE
+      // seedUnitFromActiveRoom -> initMonsterPaletteIndex so necroskeleton (363) / necromage (364) resolve friendly palette.
+      if (unit.unitType === 'monster') {
+        const prePet = this._pets.get(unit.id)
+        if (prePet && (prePet.classId === 0 || unit.classId === 0 || prePet.classId === unit.classId)) {
+          unit.ownerType = 'player'
+          unit.ownerId = prePet.ownerId
+        }
+      }
       this.seedUnitFromActiveRoom(unit, existed)
       // D2Client.dll 0x6FAFD160 (MONSTER_InitClientStats, called from 0x6FB57780 S2C 0xAC monster creation):
       // STATLIST_SetUnitStat(pMonster, STAT_LEVEL = 12, pMonStatsTxt->nLevel[nDifficulty], 0).
@@ -4047,14 +4525,22 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         this._merc !== null &&
         unit.id === this._merc.mercId &&
         this._merc.stats.has(12)
-      if (!existed && unit.unitType === 'monster' && !hasSavedOwnMercLevel) {
+      if (!existed && unit.unitType === 'monster') {
         const monRow = MONSTATS_113C_ROWS[unit.classId]
         if (monRow) {
           const diffIdx = Math.max(0, Math.min(2, this.difficulty | 0)) as 0 | 1 | 2
-          const baseMlvl = monRow.level[diffIdx] ?? 0
-          if (baseMlvl > 0) {
-            unit.stats.set(12, baseMlvl)
+          if (!hasSavedOwnMercLevel) {
+            const baseMlvl = monRow.level[diffIdx] ?? 0
+            if (baseMlvl > 0) {
+              unit.stats.set(12, baseMlvl)
+            }
           }
+          // 0x6FAFD160: seed 6 difficulty resists (36,37,39,41,43,45), 8 skills, and fixed initial facings (Hydra/Valkyrie/etc.).
+          seedMonsterInitStatsAndSkills0x6FAFD160(this, unit, true)
+        }
+        // 0x6FAFD428 -> 0x6FAD0F20: apply MonUMod init modifiers on S2C 0xAC creation (Stone Skin AC*2, resist bonuses, light, MonTeleport).
+        if (unit.bossMods && unit.bossMods.length > 0 && unit.bossMods[0] !== 0) {
+          applyMonsterModifierEffects0x6FAD0F20(this, unit, unit.bossMods)
         }
       }
       if (typeof unitPayload.level === 'number' && Number.isFinite(unitPayload.level) && unitPayload.level > 0) {
@@ -4132,8 +4618,64 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         if (Number.isInteger(unit.mode) && unit.mode >= 0 && unit.mode < objectRecord.lit.length) {
           resetObjectAnim(unit, objectRecord)
         }
+        // D2Client.dll 0x6FAD5490 (AllocObjectData): initialize 1.13c unit flags
+        // 0x02 (Selectable[mode]), 0x04 (IsAttackable0), 0x20 (!BlocksLight[mode]), 0x100000 (OrderFlag[mode]==1),
+        // without clobbering S2C 0x51 byte-13 interactType carried in unit.flags for shrines/portals.
+        const allocObjFlags = applyObjectUnitFlags0x6FAD5490(
+          unit.classId,
+          unit.mode,
+          unit.flags & ~0xff,
+          true,
+        )
+        unit.objectUnitFlags = allocObjFlags
+        if (unit.interactType === undefined && unit.flags === 0) {
+          unit.flags = allocObjFlags
+        }
         // D2Client.dll 0x6fb57605..0x6fb57622: bind Shrines.txt record (#10403/#10128) & run 0x6fad46f0 -> 0x6fad5950.
         syncShrineInit0x6FAD46F0(this, unit)
+        // D2Client.dll 0x6FB575C0 & 0x6FAD55A9..0x6FAD55E6: initialize portal destination areaId from byte @0x0D
+        // (interactType) on 0x51, or default from active level's Act (when areaId > 0) for class 59/60 portals.
+        if (
+          (unit.classId === 59 ||
+            unit.classId === 60 ||
+            unit.classId === 298 ||
+            unit.classId === 342 ||
+            unit.classId === 563 ||
+            unit.classId === 569 ||
+            objectRecord.operateFn === 23 ||
+            objectRecord.operateFn === 26) &&
+          unit.interactType !== undefined &&
+          unit.interactType > 0
+        ) {
+          unit.portalAreaId = unit.interactType
+        } else if (unit.classId === 59 && this.areaId > 0 && (!unit.portalAreaId || unit.portalAreaId <= 0)) {
+          const actIdx = Math.max(0, Math.min(4, actOfLevel(this.areaId) - 1))
+          unit.portalAreaId = ([1, 40, 75, 103, 109] as const)[actIdx] ?? 1
+        } else if (unit.classId === 60 && this.areaId > 0 && (!unit.portalAreaId || unit.portalAreaId <= 0)) {
+          unit.portalAreaId = this.areaId === 38 ? 4 : 38
+        }
+        // D2Client.dll 0x6FB57400 -> 0x6FAD5B70 (Objects.txt HasOverlay): post-insert looping object overlays:
+        // (1) Overlay #71 (0x47, 'multigleam') in mode 0 on all 8 sparkly chests (354..356, 397, 405..407, 455);
+        // (2) Overlay #182 (0xB6, 'horadric_light') on taintedsunaltar (149, mode 1) and orifice (152, any mode).
+        if (
+          unit.mode === 0 &&
+          (unit.classId === 354 ||
+            unit.classId === 355 ||
+            unit.classId === 356 ||
+            unit.classId === 397 ||
+            unit.classId === 405 ||
+            unit.classId === 406 ||
+            unit.classId === 407 ||
+            unit.classId === 455)
+        ) {
+          if (!unit.overlays.some((o) => o.token.toLowerCase() === 'multigleam')) {
+            this.attachUnitOverlay(unit, 'multigleam', true)
+          }
+        } else if ((unit.classId === 149 && unit.mode === 1) || unit.classId === 152) {
+          if (!unit.overlays.some((o) => o.token.toLowerCase() === 'horadric_light')) {
+            this.attachUnitOverlay(unit, 'horadric_light', true)
+          }
+        }
         if (!existed || unit.mode !== prevMode || unit.modeStartedAtMs === undefined) {
           const objNow = this.resolveEventNowMs(nowMs)
           unit.modeStartedAtMs = objNow
@@ -4172,16 +4714,15 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           }
         } else if (!existed && !unit.dead && unit.mode !== 0 && unit.mode !== 12 && unit.lifePct > 0) {
           this._deadSoundUnitIds.delete(unit.id)
-          if (!isTownNpcHcIdx(unit.classId)) {
-            const monRow = resolveUnitMonSoundRow113c(unit)
-            if (monRow && monRow.init > 0) {
-              this.pushSoundRequest({
-                soundId: monRow.init,
-                unit: { unitType: 'monster', id: unit.id, x: unit.x, y: unit.y },
-                x: unit.x,
-                y: unit.y,
-              })
-            }
+          // D2Client.dll 0x6FB57B99: calls 0x6FAD3170(unit, monRow.init) unconditionally (including town NPCs).
+          const monRow = resolveUnitMonSoundRow113c(unit)
+          if (monRow && monRow.init > 0) {
+            this.pushSoundRequest({
+              soundId: monRow.init,
+              unit: { unitType: 'monster', id: unit.id, x: unit.x, y: unit.y },
+              x: unit.x,
+              y: unit.y,
+            })
           }
         }
         if (
@@ -4267,17 +4808,25 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           unit.targetX = this._self.x
           unit.targetY = this._self.y
         }
-        this.npcMotion.spawnMonster({
-          unitId: unit.id,
-          classId: unit.classId,
-          x: unit.x,
-          y: unit.y,
-          mode: unit.mode,
-          direction: unitPayload.direction ?? unit.direction,
-          lifePct: unit.lifePct,
-          isDead: unit.dead,
-          ...(unit.velocityPercent !== undefined ? { stat67: unit.velocityPercent } : {}),
-        })
+        if (!reuseOwnHirelingUnit || !this.npcMotion.getUnit(unit.id)) {
+          this.npcMotion.spawnMonster({
+            unitId: unit.id,
+            classId: unit.classId,
+            x: unit.x,
+            y: unit.y,
+            mode: unit.mode,
+            direction: unit.direction,
+            lifePct: unit.lifePct,
+            isDead: unit.dead,
+            ...(unit.velocityPercent !== undefined ? { stat67: unit.velocityPercent } : {}),
+          })
+        } else if (unit.x !== 0 || unit.y !== 0) {
+          const existingNpc = this.npcMotion.getUnit(unit.id)
+          if (existingNpc) {
+            existingNpc.lifeByte = unit.lifePct
+          }
+          this.npcMotion.reassignMonster(unit.id, unit.x, unit.y)
+        }
         if (unit.mode === 14 && isSubmergeCapableMonsterHcIdx113c(unit.classId)) {
           // Pre-submerged water-pool monsters (`TE`/`TN`/`FD`) assigned directly in `MONMODE_SEQUENCE (14)`
           // start calmly underwater on the final sequence frame (`s1` frame `0`) rather than replaying a sink animation.
@@ -4377,10 +4926,24 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
             }
           }
         }
-        if (existed && (prevMode === 0 || prevMode === 12) && !unit.dead && unit.lifePct > 0) {
-          clearRevivedCorpseMarks113c(unit)
+        // D2Client.dll 0x6FB570C0: runs unconditionally for every newly created monster (including 3D trajectories
+        // for boneprison1..4, izualghost, tyrael3, and special overlays even in mode 0/DT).
+        if (!existed) {
+          const specialTraj = initClientMonsterSpecialTrajectory0x6FB570C0(unit)
+          if (specialTraj.syncTyraelRoomMissile) {
+            for (const other of this._units.values()) {
+              if (other.unitType === 'missile' && other.classId === 625) {
+                other.targetX = unit.x
+                other.targetY = unit.y
+              }
+            }
+          }
           applyClientMonsterInitOverlays113c(unit, () => this._nextOverlayId++)
-        } else if (!existed && !unit.dead && unit.mode !== 0 && unit.mode !== 12 && unit.lifePct > 0) {
+          if (unit.mode === 12) {
+            clearClientMonsterDeadModeOverlays113c(unit)
+          }
+        } else if ((prevMode === 0 || prevMode === 12) && !unit.dead && unit.lifePct > 0) {
+          clearRevivedCorpseMarks113c(unit)
           applyClientMonsterInitOverlays113c(unit, () => this._nextOverlayId++)
         } else if (unit.mode === 12) {
           clearClientMonsterDeadModeOverlays113c(unit)
@@ -4397,6 +4960,25 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         for (const id of DEFAULT_SKILLS_113C[code]) unit.defaultSkills.set(id, 1)
       }
 
+      if (unit.unitType === 'player' && !existed) {
+        // D2Client.dll 0x6FAC9310..0x6FAC9335: randomize initial remote player direction via LCG & 0x3F.
+        if (!isSelfPlayer && unitPayload.direction === undefined) {
+          const randDir = SEED_RollRandomNumber(unit.seed) & 0x3f
+          unit.setDirection(randDir)
+        }
+        // D2Client.dll 0x6FAC91E0: dead-spawn player corpse collision footprint (pattern 5, mask 0x8000).
+        if (unit.mode === 0 || unit.mode === 17) {
+          unit.collisionPattern = 5
+          unit.footprintCollisionMask = 0x8000
+        }
+        // D2Client.dll 0x6FAC90B0: refresh COF/components of nearby state-0x3F monsters on player spawn.
+        for (const m of this._monsters.values()) {
+          if (m.states.has(0x3f)) {
+            m.componentRefreshSeq++
+          }
+        }
+      }
+
       if (isSelfPlayer) {
         if (this.selfId === 0 && ev.isSelf === true) {
           this.selfId = unit.id
@@ -4408,7 +4990,9 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
             this._self.stats.set(baseStatId, unit.stats.getBase(baseStatId), 0)
           }
         }
-        if (unit.name) {
+        if (unitPayload.name !== undefined) {
+          this._self.name = unitPayload.name
+        } else if (unit.name) {
           this._self.name = unit.name
         }
         if (unit.classId >= 0 && unit.classId <= 6) {
@@ -4492,11 +5076,41 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         const priorItem = removedUnit?.itemData ?? findWorldItemById(this._containers, uId, this)
         this._containers.removeGroundItemById(uId)
         pruneDeactivatedItemId(this, uId, priorItem?.ownerType, priorItem?.ownerId)
+        // D2Client.dll 0x6FB56EF0 -> 0x6FB3D370: clear hovered/selected item UI references on item removal.
+        if (this._cursorTargetState.itemId === uId) {
+          this._cursorTargetState = { ...this._cursorTargetState, itemId: 0 }
+        }
       }
-      if (typeName === 'player' && uId !== 0 && uId !== this.selfId) {
-        this._containers.removePlayerEquipment(uId)
+      if (typeName === 'player' && uId !== 0) {
+        const wasSelfRemoved = uId === this.selfId
+        if (wasSelfRemoved) {
+          // D2Client.dll 0x6FB56EF0 -> 0x6FB56D60 -> 0x6FB70250: detach local controlled player UI state & zero gpPlayer.
+          this._controlledUnit = null
+          this._waitingForSkillUpdate = false
+          this._cursorTargetState = { itemId: 0, icon: 0, skillId: 0xffff, mode: 5, state: 1 }
+          this.selfId = 0
+          this._self.unitId = 0
+        } else {
+          this._containers.removePlayerEquipment(uId)
+        }
         this._playerPathUnits.delete(uId)
         this._setBonusStatesByPlayerId.delete(uId)
+        if (removedUnit) {
+          // D2Client.dll 0x6FB56DB4 -> 0x6FAD3120(unit, bForceStop=0): detach all handles, fade loops, keep live one-shots playing.
+          this.pushSoundRequest({
+            kind: 'unit-loop-stop',
+            unit: { unitType: 'player', id: uId, x: removedUnit.x, y: removedUnit.y, ...(wasSelfRemoved ? { isLocalPlayer: true } : {}) },
+            x: removedUnit.x,
+            y: removedUnit.y,
+          })
+          this.pushSoundRequest({
+            kind: 'unit-sounds-detach',
+            unit: { unitType: 'player', id: uId, x: removedUnit.x, y: removedUnit.y, ...(wasSelfRemoved ? { isLocalPlayer: true } : {}) },
+            x: removedUnit.x,
+            y: removedUnit.y,
+            forceStop: false,
+          })
+        }
       }
       if (typeName === 'monster') {
         if (uId !== 0) {
@@ -4538,6 +5152,22 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         }
         this._monsters.delete(uId)
         this.npcMotion.removeMonster(uId)
+        if (removedUnit) {
+          // D2Client.dll 0x6FB56DB4 -> 0x6FAD3120(unit, bForceStop=0): detach handles, fade loops, keep live one-shots playing.
+          this.pushSoundRequest({
+            kind: 'unit-loop-stop',
+            unit: { unitType: 'monster', id: uId, x: removedUnit.x, y: removedUnit.y },
+            x: removedUnit.x,
+            y: removedUnit.y,
+          })
+          this.pushSoundRequest({
+            kind: 'unit-sounds-detach',
+            unit: { unitType: 'monster', id: uId, x: removedUnit.x, y: removedUnit.y },
+            x: removedUnit.x,
+            y: removedUnit.y,
+            forceStop: false,
+          })
+        }
         // D2Client.dll 0x6FB5CA40 (S2C 0x0A RemoveGroundUnit) unlinks the world unit from
         // g_pClientUnitTable[1] when its room unloads, but NEVER deletes entries from
         // g_pRosterPetList (0x6FBCC4D4, this._pets); server roster pets are removed exclusively
@@ -4559,6 +5189,25 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         }
         this.clearObjectCollisionFootprint(key)
         this._portals.delete(uId)
+        if (removedUnit) {
+          // D2Client.dll 0x6FB56DB4 -> 0x6FAD3120(unit, bForceStop=0): detach handles while letting live one-shots finish.
+          this.pushSoundRequest({
+            kind: 'unit-sounds-detach',
+            unit: { unitType: 'object', id: uId, x: removedUnit.x, y: removedUnit.y },
+            x: removedUnit.x,
+            y: removedUnit.y,
+            forceStop: false,
+          })
+        }
+      }
+      if (typeName === 'missile' && removedUnit) {
+        this.pushSoundRequest({
+          kind: 'unit-sounds-detach',
+          unit: { unitType: 'missile', id: uId, x: removedUnit.x, y: removedUnit.y },
+          x: removedUnit.x,
+          y: removedUnit.y,
+          forceStop: false,
+        })
       }
       if (removedUnit) {
         // D2Client.dll 0x6FB5CA40 -> 0x6FB5AF30 (D2CLIENT_RemoveClientUnit -> D2CLIENT_FreeUnitPacketList):
@@ -4819,7 +5468,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           unit.castState !== undefined &&
           now < unit.castState.untilMs &&
           (!unit.castState.missileSpawned || now - unit.castState.startedAtMs <= 250))
-      if (!preserveActiveCast) {
+      if (!preserveActiveCast && unit.castState !== undefined) {
         this.clearUnitCastState(unit)
       }
 
@@ -5018,6 +5667,13 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           npcCmdLife === 0 || unit.dead,
           { reviveRosterFlags: true },
         )
+        if (unit.mode === 0 || unit.mode === 3 || unit.mode === 13) {
+          // D2Client.dll 0x6FADA6C0 -> 0x6FADA590: monster DT(0)/GH(3)/KB(13) elemental hit-class overlays.
+          const monHitClass = ev.hitClass ?? unit.hitClass ?? 0
+          if (monHitClass !== 0) {
+            applyElementalHitClassOverlay0x6FADA590(this, unit, monHitClass)
+          }
+        }
         if (wasDead && !unit.dead) {
           unit.deathFxTriggered = false
           this._deadSoundUnitIds.delete(unit.id)
@@ -5238,7 +5894,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         unit.castState !== undefined &&
         now < unit.castState.untilMs &&
         (!isTownLevel(targetAreaId) || isSkillAllowedInTown(unit.castState.skillId))
-      if (!preserveActiveCast) {
+      if (!preserveActiveCast && unit.castState !== undefined) {
         this.clearUnitCastState(unit)
       }
       if (unit.unitType === 'monster') {
@@ -5282,6 +5938,10 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
       unit.moving = false
       unit.moveMode = 'stop'
       unit.targetUnit = undefined
+      // D2Client.dll 0x6FB57E20 -> 0x6FB57D50: post-warp neutral refresh (1 <-> 5) runs for BOTH local and remote
+      // players ONLY when already in neutral/town-neutral (mode 1 or 5), never forcing walk/run/cast modes.
+      const unitTargetArea =
+        this.resolveAreaFromRevealedRooms(ev.at.x, ev.at.y) || targetAreaId || this.areaId
       if (isSelfPlayer) {
         this._self.x = ev.at.x
         this._self.y = ev.at.y
@@ -5296,22 +5956,15 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
               ? Math.max(1, Math.round((this._self.life / this._self.maxLife) * 128))
               : 128
         }
-        if (
-          !preserveActiveCast &&
-          (isTownLevel(this.areaId) ||
-            unit.mode === 10 ||
-            unit.mode === 1 ||
-            unit.mode === 5 ||
-            unit.mode === 2 ||
-            unit.mode === 3 ||
-            unit.mode === 6)
-        ) {
+        if (!preserveActiveCast && (unit.mode === 1 || unit.mode === 5)) {
           unit.mode = isTownLevel(this.areaId) ? 5 : 1
         }
         this._self.mode = unit.mode
         this._self.moving = false
         this.syncPlayerTownModes()
         this.reconcileOwnMercOwnerAndPosition(this._self.x, this._self.y)
+      } else if (unit.unitType === 'player' && (unit.mode === 1 || unit.mode === 5)) {
+        unit.mode = isTownLevel(unitTargetArea) ? 5 : 1
       }
       refreshUnitActAndCollisionOnReassign113c(this, unit, targetAreaId)
       break
@@ -5610,28 +6263,31 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
             if (rawType === 0) {
               const isSelfTarget = this.selfId !== 0 && unitId === this.selfId
               if (isSelfTarget) {
-                const removedEq = this._containers.clearEquipment()
-                const selfLevel =
-                  this._self.level > 0 ? this._self.level : targetUnit.stats.get(12)
-                const classCode =
-                  this._self.charClass !== null
-                    ? (CLASS_ID_TO_CODE[this._self.charClass as CharClassId] ?? null)
-                    : null
-                const removedCharms = this._containers.clearActiveInventoryCharms(
-                  selfLevel,
-                  classCode,
-                )
-                for (const itemId of [...removedEq, ...removedCharms]) {
-                  this._units.delete(makeUnitKey('item', itemId))
+                // D2Client.dll 0x6FB34D12: reset living player to neutral mode (cmd 7) before stripping items.
+                if (!targetUnit.dead && targetUnit.mode !== 0 && targetUnit.mode !== 17) {
+                  targetUnit.moving = false
+                  targetUnit.mode = isTownLevel(this.areaId) ? 5 : 1
+                  this._self.moving = false
+                  this._self.mode = targetUnit.mode
+                }
+                // D2Client.dll 0x6FB34DAA -> D2Common.#11162 (0x6FD71710..0x6FD71747):
+                // strips equipment, charms, AND all remaining inventory/belt/stash/cube/cursor nodes (preserving trade state).
+                const removedAll = this._containers.clearAllPlayerInventory()
+                for (const itemId of removedAll) {
+                  if (!this._containers.ground.has(itemId) && !this._containers.allById.has(itemId)) {
+                    this._units.delete(makeUnitKey('item', itemId))
+                  }
                   targetUnit.deactivatedItemIds.delete(itemId)
                 }
-                this.recalcSelfEquipment()
+                targetUnit.deactivatedItemIds.clear()
+                recalcUnitEquipment0x6FB32FE0(this, targetUnit)
               } else {
                 const removedEq = this._containers.removePlayerEquipment(unitId)
                 for (const itemId of removedEq) {
                   if (
                     !this._containers.ground.has(itemId) &&
-                    !this._containers.isHeldInLocalPlayerContainer(itemId)
+                    !this._containers.isHeldInLocalPlayerContainer(itemId) &&
+                    !this._containers.allById.has(itemId)
                   ) {
                     this._units.delete(makeUnitKey('item', itemId))
                   }
@@ -5641,6 +6297,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
                 this.syncPlayerSetBonusStates(unitId)
                 this.invalidatePlayerLightCache()
                 this._remoteEquipmentRecalcSeq++
+                targetUnit.equipmentRecalcSeq++
               }
             } else if (rawType === 1) {
               const ownMercId = resolveOwnMercId113c(this)
@@ -5649,7 +6306,8 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
                 for (const itemId of removedMerc) {
                   if (
                     !this._containers.ground.has(itemId) &&
-                    !this._containers.isHeldInLocalPlayerContainer(itemId)
+                    !this._containers.isHeldInLocalPlayerContainer(itemId) &&
+                    !this._containers.allById.has(itemId)
                   ) {
                     this._units.delete(makeUnitKey('item', itemId))
                   }
@@ -5661,8 +6319,10 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
                 targetUnit.deactivatedItemIds.delete(itemId)
               }
               targetUnit.deactivatedItemIds.clear()
+              targetUnit.equipmentRecalcSeq++
+            } else {
+              targetUnit.equipmentRecalcSeq++
             }
-            targetUnit.equipmentRecalcSeq++
           }
         }
       }
@@ -5991,7 +6651,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           // S2C 0x3E UpdateItemStats (D2Client.dll 0x6fb5e300 -> 0x6fb35990):
           // `ev.value` is always a stat value, never item flags.
           if (ev.stat === 204) {
-            // D2Client.dll 0x6fb359dd..0x6fb35a20 -> 0x6fb32210 (bypasses flag===1 gate and returns immediately):
+            // D2Client.dll 0x6fb359dd..0x6fb35a20 -> 0x6fb32210:
             // skillId = rawParam >>> 6 (+0xC6C), skillLevel = rawParam & 0x3F (+0xC70), charges = value & 0xFF.
             const rawParam = (ev.param ?? 0) & 0xffff
             const skillId = rawParam >>> ITEM_CHARGED_SKILL_PARAM_SHIFT
@@ -6000,7 +6660,10 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
             const reqCharges = ev.value & 0xff
             const clamped = updateItemChargedSkill113c(this._containers, item, targetLayer, reqCharges)
             if (clamped !== null) {
-              if (skillId > 0) {
+              const isLocalOwnedItem =
+                this._containers.equipment.has(itemId) ||
+                this._containers.isHeldInLocalPlayerContainer(itemId)
+              if (skillId > 0 && isLocalOwnedItem) {
                 this._self.skillCharges.set(skillId, clamped)
                 if (clamped <= 0) {
                   // Depleting an item's charged copy leaves the player's own learned skill hand intact;
@@ -6048,19 +6711,26 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
                 ;(item as any).maxDurability = ev.value
               } else if (ev.stat === 70) {
                 ;(item as any).quantity = ev.value
+              } else if (ev.stat === 31) {
+                ;(item as any).defense = ev.value
+              } else if (ev.stat === 14) {
+                ;(item as any).goldAmount = ev.value
+              } else if (ev.stat === 194) {
+                ;(item as any).totalSockets = ev.value
               }
               mutated = true
             }
-            // D2Client.dll 0x6fb35a3d..0x6fb35a96:
-            //   stat != 0x46 (70) -> call 0x6fb32fe0(pPlayer) (recalculate equipped items)
+            // D2Client.dll 0x6fb35a34..0x6fb35a96:
+            //   stat != 0x46 (70) -> call 0x6fb32fe0(pPlayer) when gpPlayerUnit != NULL
             //   stat == 0x46 && (value | 0) > 0 -> clear 0x04 (TARGETING) and 0x4000 (NOEQUIP), NOT 0x100 (BROKEN).
             if (ev.stat !== 70) {
-              const selfUnit3e =
-                this.selfId !== 0 ? this.getUnit('player', this.selfId) : undefined
-              if (selfUnit3e) {
-                recalcUnitEquipment0x6FB32FE0(this, selfUnit3e)
-              } else {
-                this.recalcSelfEquipment()
+              if (this.selfId !== 0) {
+                const selfUnit3e = this.getUnit('player', this.selfId)
+                if (selfUnit3e) {
+                  recalcUnitEquipment0x6FB32FE0(this, selfUnit3e)
+                } else {
+                  this.recalcSelfEquipment()
+                }
               }
             } else if ((ev.value | 0) > 0) {
               const clearedT = syncItemFlagEverywhere(this, item, ITEM_FLAG_TARGETING, false)
@@ -6559,14 +7229,25 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
               newClassId >= 0 &&
               newClassId < MONSTATS_113C_ROWS.length
             ) {
+              // D2Client.dll 0x6FAFD610 (ClientMonster_ChangeClass): full class rebuild.
               applyClientMonsterChangeClassOverlays113c(unit, newClassId, () => this._nextOverlayId++)
+              unit.stats.set(67, 100, 0)
+              unit.stats.set(68, 100, 0)
+              unit.stats.set(69, 100, 0)
+              unit.stats.set(7, 0x8000, 0)
+              unit.stats.set(6, 0x8000, 0)
+              seedMonsterInitStatsAndSkills0x6FAFD160(this, unit, false)
+              const [baseLightRadius, baseLightR, baseLightG, baseLightB] = monsterLight113c(newClassId)
+              unit.monsterLight =
+                baseLightRadius > 0
+                  ? { radius: baseLightRadius, r: baseLightR, g: baseLightG, b: baseLightB }
+                  : undefined
               this.initMonsterPaletteIndex(unit)
-              unit.mode = 1
-              const npcUnit = this.npcMotion.getUnit(unit.id)
-              if (npcUnit) {
-                npcUnit.dwTxtFileNo = newClassId
-                npcUnit.dwAnimMode = 1
+              if (unit.bossMods && unit.bossMods.length > 0 && unit.bossMods[0] !== 0) {
+                applyMonsterModifierEffects0x6FAD0F20(this, unit, unit.bossMods)
               }
+              unit.mode = 1
+              this.npcMotion.changeMonsterClass0x6FAFD610(unit.id, newClassId)
             }
           }
         }
@@ -6787,7 +7468,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           : (ev.container ?? ev.item?.container ?? defaultContainer)
       if (
         isCursorImode &&
-        (effectiveAction === 0x02 || effectiveAction === 0x00 || effectiveAction === 0x04)
+        (effectiveAction === 0x02 || effectiveAction === 0x00)
       ) {
         effectiveContainer = 'cursor'
         ;(this as any)._lastOptimisticImbuedItem = null
@@ -6805,28 +7486,6 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         effectiveContainer = 'cursor'
       }
       let itemPayload = ev.item
-      if (
-        this._npcInteraction.window === 'gamble' &&
-        effectiveContainer === 'inventory' &&
-        (effectiveAction === 0x04 || effectiveAction === 0x15)
-      ) {
-        const rawId =
-          ev.item.identified !== undefined
-            ? Boolean(ev.item.identified)
-            : ((ev.item.rawFlags ?? 0) & 0x10) !== 0
-        // D2Client.dll 0x6fb3357b..0x6fb335a6: an unidentified purchased item triggers 0x37 IdentifyFromGamble;
-        // D2Game 0x6FCCA990 identifies it (only if it is `dwBoughtItemId`) and re-sends the full item.
-        // The client never sets IFLAG_IDENTIFIED itself: the wire omitted the id data (rare/unique/set ids,
-        // stat lists), so a forged flag renders a nameless "identified" item. Items merely moved inside the
-        // inventory while the gamble window is open must stay unidentified (#1006).
-        if (!rawId && effectiveAction === 0x04 && (this._pendingGambleBuyCount ?? 0) > 0) {
-          this._pendingGambleBuyCount--
-          this._pendingGambleIdentifyItemIds.push(ev.item.id)
-        }
-        if ((ev.item as { isGambleMystery?: boolean }).isGambleMystery) {
-          itemPayload = { ...ev.item, isGambleMystery: false } as typeof ev.item
-        }
-      }
       const itemOwnerType = itemPayload.ownerType
       const itemOwnerId = itemPayload.ownerId
       const selfMercId = resolveOwnMercId113c(this)
@@ -6849,6 +7508,57 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         itemOwnerId !== 0 &&
         (selfMercId === 0 || itemOwnerId !== selfMercId)
       const isLocalMercItem = isMercOwnerItem && !isRemoteMercItem
+
+      // D2Client.dll 0x6FB333F0 (0x9D) & 0x6FB335C0 (0x9C):
+      // Inspect ITEMFLAG_BOUGHT (0x02): always clear bit 0x02 (#10977), and when bSendIdentRequest != 0
+      // (0x04 PutInContainer, 0x0E PutInBelt, or local-player 0x06 Equip) && !(flags & 0x10) (IDENTIFIED),
+      // queue C2S 0x37 IdentifyFromGamble(itemId) regardless of whether the gamble UI is still open.
+      const preRawFlags =
+        typeof itemPayload.rawFlags === 'number'
+          ? itemPayload.rawFlags
+          : typeof itemPayload.flags === 'number'
+            ? itemPayload.flags
+            : 0
+      const hasBoughtFlag = (preRawFlags & 0x02) !== 0
+      const preRawIdentified =
+        itemPayload.identified !== undefined
+          ? Boolean(itemPayload.identified)
+          : (preRawFlags & 0x10) !== 0
+      const bSendIdentRequest =
+        effectiveAction === 0x04 ||
+        effectiveAction === 0x0e ||
+        (effectiveAction === 0x06 && isLocalPlayerItem)
+      if (hasBoughtFlag) {
+        const clearedRaw = (preRawFlags & ~0x02) >>> 0
+        itemPayload = {
+          ...itemPayload,
+          rawFlags: clearedRaw,
+          ...(typeof itemPayload.flags === 'number'
+            ? { flags: ((itemPayload.flags & ~0x02) >>> 0) as typeof itemPayload.flags }
+            : {}),
+          ...((itemPayload as { isGambleMystery?: boolean }).isGambleMystery
+            ? { isGambleMystery: false }
+            : {}),
+        } as typeof itemPayload
+        if (bSendIdentRequest && !preRawIdentified) {
+          if ((this._pendingGambleBuyCount ?? 0) > 0) {
+            this._pendingGambleBuyCount--
+          }
+          this._pendingGambleIdentifyItemIds.push(itemPayload.id)
+        }
+      } else if (
+        this._npcInteraction.window === 'gamble' &&
+        effectiveContainer === 'inventory' &&
+        (effectiveAction === 0x04 || effectiveAction === 0x15)
+      ) {
+        if (!preRawIdentified && effectiveAction === 0x04 && (this._pendingGambleBuyCount ?? 0) > 0) {
+          this._pendingGambleBuyCount--
+          this._pendingGambleIdentifyItemIds.push(itemPayload.id)
+        }
+        if ((itemPayload as { isGambleMystery?: boolean }).isGambleMystery) {
+          itemPayload = { ...itemPayload, isGambleMystery: false } as typeof itemPayload
+        }
+      }
       const isShopWindowOpen =
         this._npcInteraction.window === 'trade' ||
         this._npcInteraction.window === 'gamble' ||
@@ -6856,8 +7566,12 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         this._npcInteraction.activeWindow === 'gamble'
       // D2Client.dll 0x6FB340A6 ([0x6FBC9721]): single shop-open flag authorizes both 0x0B & 0x0C.
       const shopOpen = isShopWindowOpen || this._s2cReplayShopOpen === true
+      const wasEquippedBefore0x03 =
+        effectiveAction === 0x03 &&
+        (this._containers.equipment.has(itemPayload.id) ||
+          Map.prototype.has.call(this._containers.merc, itemPayload.id))
       if (
-        effectiveAction === 0x11 &&
+        (effectiveAction === 0x11 || effectiveAction === 0x16) &&
         itemPayload.opcode === 0x9d &&
         itemOwnerId !== undefined &&
         itemOwnerId !== 0 &&
@@ -6867,7 +7581,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         !this._containers.remoteEquipmentByPlayerId.has(itemOwnerId) &&
         !this._containers.remoteEquipmentByMercId.has(itemOwnerId)
       ) {
-        // D2Client.dll 0x6fb3574c: owner unit missing -> return without fabricating inventory item.
+        // D2Client.dll 0x6fb3574c / 0x6fb337ce: owner unit missing -> return without fabricating item.
         break
       }
       const wasInShopBefore0x0c =
@@ -6883,6 +7597,8 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           this._containers.shop.has(itemPayload.id) ||
           this._containers.tradePartner.has(itemPayload.id) ||
           this._containers.ground.has(itemPayload.id))
+      const wasInTradePartnerBefore0x05 =
+        effectiveAction === 0x05 && this._containers.tradePartner.has(itemPayload.id)
       this._containers.applyItemEvent(effectiveAction, itemPayload, effectiveContainer, this.selfId, {
         selfMercId,
         shopOpen,
@@ -6952,6 +7668,26 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           maybeCompleteNpcShopBuyTx0x6FAF7CA0(this, itemPayload.id, nowMs)
         }
         runEquipRecalc0x6FB32FE0()
+      } else if (effectiveAction === 0x07) {
+        // D2Client.dll 0x6FB361A0: IndirectSwapBodyItem (bodyLoc in {4,5,11,12}) -> recalc, clear state 0x36,
+        // reset cursor target state, and reset living player neutral mode.
+        const slot07 = itemPayload.bodyLoc || itemPayload.equippedSlot || 0
+        if (slot07 === 4 || slot07 === 5 || slot07 === 11 || slot07 === 12) {
+          if (canClearTempState0x36) {
+            clearItemTempState0x36(this, itemPayload.id)
+          }
+          if (isLocalPlayerItem) {
+            this._cursorTargetState = { itemId: 0, icon: 0, skillId: 0xffff, mode: 5, state: 1 }
+            const selfU07 = this.selfId !== 0 ? this.getUnit('player', this.selfId) : undefined
+            if (selfU07 && !selfU07.dead && selfU07.mode !== 0 && selfU07.mode !== 17) {
+              selfU07.moving = false
+              selfU07.mode = isTownLevel(this.areaId) ? 5 : 1
+              this._self.moving = false
+              this._self.mode = selfU07.mode
+            }
+          }
+          runEquipRecalc0x6FB32FE0()
+        }
       } else if (effectiveAction === 0x08) {
         // D2Client.dll 0x6fb35fdf..0x6fb36105: run 0x6fb32fe0 on owner; only gpPlayer unlocks sell tx
         // (0x6faf7cd0), resets cursor target state (0x6fac62d0), and clears state 0x36 (0x6fb31aa0).
@@ -6965,22 +7701,147 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           }
           runEquipRecalc0x6FB32FE0()
         }
+      } else if (effectiveAction === 0x09) {
+        // D2Client.dll 0x6FB369E0 -> 0x6FB35CF0 (0x40) / 0x6FB34300 (0x80): player-only recalc + state 0x36.
+        if (isPlayerOwnerType && (itemNumericFlags & 0xc0) !== 0) {
+          if (canClearTempState0x36) {
+            clearItemTempState0x36(this, itemPayload.id)
+          }
+          if (isLocalPlayerItem && (itemNumericFlags & 0x80) !== 0) {
+            this._cursorTargetState = { itemId: 0, icon: 0, skillId: 0xffff, mode: 5, state: 1 }
+          }
+          runEquipRecalc0x6FB32FE0()
+        }
       } else if (effectiveAction === 0x0a) {
         // D2Client.dll 0x6fb3236b..0x6fb323fe:
         // - If reload missed (#11145 error), remove item unit (0x6fb56ef0).
-        // - If cursor item remains non-null (ITEM_FLAG_INSOCKET 0x8 was set), run 0x6fb31aa0 on it.
+        // - If !(flags & 0x08) (not INSOCKET), sync cursor target state (0x6FAC62D0).
+        // - If cursor item remains non-null, run 0x6fb31aa0 on it.
         if (!this._containers.allById.has(itemPayload.id) && isLocalPlayerItem) {
           this._units.delete(makeUnitKey('item', itemPayload.id))
-        } else if (this._containers.cursor !== null && isLocalPlayerItem) {
-          clearItemTempState0x36(this, this._containers.cursor.id)
+        } else if (isLocalPlayerItem) {
+          if ((itemNumericFlags & 0x08) === 0) {
+            this._cursorTargetState = { itemId: 0, icon: 0, skillId: 0xffff, mode: 5, state: 1 }
+          }
+          if (this._containers.cursor !== null) {
+            clearItemTempState0x36(this, this._containers.cursor.id)
+          }
         }
-      } else if (effectiveAction === 0x11) {
-        // D2Client.dll 0x6fb3583c / 0x6fb358c8 / 0x6fb3594c / 0x6fb3595b: clear state 0x36 and refresh
-        // local player equipment via 0x6fb32fe0 ONLY when owner == gpPlayer (never selfId===0 or non-player).
+      } else if (effectiveAction === 0x04) {
+        // D2Client.dll 0x6FB34750 -> 0x6FB32660: partner trade plays drop sound without cursor reset;
+        // non-partner detaches cursor target state, unlocks buy tx, triggers cube 'hst'/'qf2' quest,
+        // clears state 0x36, and recalcs if an active charm entered inventory.
+        if (
+          !(
+            (itemPayload.location === 0 && itemPayload.invPage === 0xff) ||
+            (itemPayload.location === 4 && (itemPayload.storePage === 0 || itemPayload.invPage === 0xff))
+          )
+        ) {
+          if (canClearTempState0x36) {
+            clearItemTempState0x36(this, itemPayload.id)
+          }
+          const isPartnerOffer = effectiveContainer === 'tradePartner' || itemPayload.storePage === 2
+          if (isPartnerOffer) {
+            this.pushSoundRequest({
+              soundId: 7,
+              soundName: 'item_drop',
+              x: this._self.x,
+              y: this._self.y,
+            })
+          } else if (isLocalPlayerItem) {
+            this._cursorTargetState = { itemId: 0, icon: 0, skillId: 0xffff, mode: 5, state: 1 }
+            maybeCompleteNpcShopBuyTx0x6FAF7CA0(this, itemPayload.id, nowMs)
+            const code04 = (itemPayload.code ?? '').trim().toLowerCase()
+            if (itemPayload.storePage === 4 && (code04 === 'hst' || code04 === 'qf2')) {
+              this._cubeQuestTriggerCount = (this._cubeQuestTriggerCount ?? 0) + 1
+            }
+            if (CHARM_ITEM_CODES_113C.has(code04)) {
+              runEquipRecalc0x6FB32FE0()
+            }
+          }
+        }
+      } else if (effectiveAction === 0x0d) {
+        // D2Client.dll 0x6FB35AA0 -> 0x6FB33D00 / 0x6FB33EC0: clear state 0x36, reset cursor target
+        // on old-item-to-cursor, and recalc when a charm enters/leaves inventory.
+        if (isLocalPlayerItem) {
+          clearItemTempState0x36(this, itemPayload.id)
+          if (this._containers.cursor?.id === itemPayload.id) {
+            this._cursorTargetState = { itemId: 0, icon: 0, skillId: 0xffff, mode: 5, state: 1 }
+          }
+          const code0d = (itemPayload.code ?? '').trim().toLowerCase()
+          if (CHARM_ITEM_CODES_113C.has(code0d)) {
+            runEquipRecalc0x6FB32FE0()
+          }
+        }
+      } else if (effectiveAction === 0x0f || effectiveAction === 0x10) {
+        // D2Client.dll 0x6FB32C60 (0x0F) / 0x6FB32E10 (0x10): clear state 0x36 & reset cursor target state.
+        if (isLocalPlayerItem) {
+          clearItemTempState0x36(this, itemPayload.id)
+          if (
+            effectiveAction === 0x0f ||
+            this._containers.cursor?.id === itemPayload.id
+          ) {
+            this._cursorTargetState = { itemId: 0, icon: 0, skillId: 0xffff, mode: 5, state: 1 }
+          }
+        }
+      } else if (effectiveAction === 0x00 || effectiveAction === 0x01 || effectiveAction === 0x02 || effectiveAction === 0x03) {
+        // D2Client.dll 0x6FB34BB0 (0x00) / 0x6FB34AF0 (0x01) / 0x6FB34990 (0x02) / 0x6FB36810 (0x03):
+        // clear state 0x36 (0x6FB31AA0); reset cursor target state on 0x01/0x02; recalc when 0x03 replaced equipped item.
+        if (canClearTempState0x36) {
+          clearItemTempState0x36(this, itemPayload.id)
+        }
+        if ((effectiveAction === 0x01 || effectiveAction === 0x02) && isLocalPlayerItem) {
+          this._cursorTargetState = { itemId: 0, icon: 0, skillId: 0xffff, mode: 5, state: 1 }
+        }
+        if (effectiveAction === 0x03 && wasEquippedBefore0x03) {
+          runEquipRecalc0x6FB32FE0()
+        }
+      } else if (effectiveAction === 0x05) {
+        // D2Client.dll 0x6FB344F0 (HandleItemRemoveFromContainer):
+        // - Clear state 0x36 (0x6FB31AA0), run 0x6FAF7D00 sell unlock even on move-to-cursor.
+        // - Partner trade removal (storePage === 2 / tradePartner) plays sound ID 1;
+        //   non-partner deleted removal resets _cursorTargetState; charm removal triggers recalc.
+        if (canClearTempState0x36) {
+          clearItemTempState0x36(this, itemPayload.id)
+        }
+        const isPartner05 = effectiveContainer === 'tradePartner' || itemPayload.storePage === 2
+        if (isPartner05) {
+          // D2Client.dll 0x6FB3462E..0x6FB34704: partner-trade removal plays sound ID 1 ONLY inside IFLAG_DELETED (0x20).
+          if (wasInTradePartnerBefore0x05 && (itemNumericFlags & 0x20) !== 0) {
+            this.pushSoundRequest({ soundId: 1, x: this._self.x, y: this._self.y })
+          }
+        } else if (isLocalPlayerItem) {
+          maybeCompleteNpcShopSellTx0x6FAF7AB0(this, itemPayload.id, nowMs)
+          if (!isStillTracked || this._containers.cursor?.id === itemPayload.id) {
+            this._cursorTargetState = { itemId: 0, icon: 0, skillId: 0xffff, mode: 5, state: 1 }
+          }
+          const code05 = (itemPayload.code ?? '').trim().toLowerCase()
+          if (CHARM_ITEM_CODES_113C.has(code05)) {
+            runEquipRecalc0x6FB32FE0()
+          }
+        }
+      } else if (effectiveAction === 0x0e) {
+        // D2Client.dll 0x6FB33AD0 (0x9C action 0x0E PutInBelt):
+        // bSendIdentRequest=1 on ITEMFLAG_BOUGHT (0x02), reset cursor target globals,
+        // clear state 0x36 (0x6FB31AA0), and unlock pending shop buy (0x6FAF7AB0).
         if (canClearTempState0x36) {
           clearItemTempState0x36(this, itemPayload.id)
         }
         if (isLocalPlayerItem) {
+          this._cursorTargetState = { itemId: 0, icon: 0, skillId: 0xffff, mode: 5, state: 1 }
+          maybeCompleteNpcShopBuyTx0x6FAF7CA0(this, itemPayload.id, nowMs)
+          if ((itemNumericFlags & 0x02) !== 0 && !itemPayload.identified) {
+            this._pendingGambleIdentifyItemIds.push(itemPayload.id)
+          }
+        }
+      } else if (effectiveAction === 0x11) {
+        // D2Client.dll 0x6fb3583c / 0x6fb358c8 / 0x6fb3594c / 0x6fb3595b: clear state 0x36, reset cursor
+        // target state (0x6fac62d0), and refresh local player equipment via 0x6fb32fe0 ONLY when owner == gpPlayer.
+        if (canClearTempState0x36) {
+          clearItemTempState0x36(this, itemPayload.id)
+        }
+        if (isLocalPlayerItem) {
+          this._cursorTargetState = { itemId: 0, icon: 0, skillId: 0xffff, mode: 5, state: 1 }
           const selfUnit11 =
             this.selfId !== 0 ? this.getUnit('player', this.selfId) : undefined
           if (selfUnit11) {
@@ -6988,6 +7849,67 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           } else {
             this.recalcSelfEquipment()
           }
+        }
+      } else if (effectiveAction === 0x12) {
+        // D2Client.dll 0x6FB339E0 (0x9C action 0x12 ToCursor): update cursor target globals
+        // ([0x6FBCB834] = item, [0x6FBCB864] = 4 if item else 1).
+        if (isLocalPlayerItem) {
+          const cur12 = this._containers.cursor
+          this._cursorTargetState = {
+            itemId: cur12 ? cur12.id : 0,
+            icon: 0,
+            skillId: 0xffff,
+            mode: 5,
+            state: cur12 ? 4 : 1,
+          }
+        }
+      } else if (effectiveAction === 0x13) {
+        // D2Client.dll 0x6FB33880 (0x9D action 0x13 AddToSocket): reset cursor target state when !(flags & 0x08),
+        // recalc equipped host item, and clear state 0x36 (0x6FB31AA0).
+        if (canClearTempState0x36) {
+          clearItemTempState0x36(this, itemPayload.id)
+        }
+        const hostId13 = Number(itemPayload.ownerId ?? 0)
+        const hostEquippedLocal = hostId13 > 0 && this._containers.equipment.has(hostId13)
+        if ((itemNumericFlags & 0x08) === 0 && (hostEquippedLocal || this._containers.isHeldInLocalPlayerContainer(hostId13))) {
+          this._cursorTargetState = { itemId: 0, icon: 0, skillId: 0xffff, mode: 5, state: 1 }
+        }
+        if (hostEquippedLocal) {
+          const selfUnit13 = this.selfId !== 0 ? this.getUnit('player', this.selfId) : undefined
+          if (selfUnit13) recalcUnitEquipment0x6FB32FE0(this, selfUnit13)
+          else this.recalcSelfEquipment()
+        }
+      } else if (effectiveAction === 0x14 || effectiveAction === 0x17) {
+        if (canClearTempState0x36) {
+          clearItemTempState0x36(this, itemPayload.id)
+        }
+        runEquipRecalc0x6FB32FE0()
+      } else if (effectiveAction === 0x15) {
+        // D2Client.dll 0x6FB34F00 (HandleItemUpdateStats): player-only; location 1 recalcs + detaches cursor
+        // if !(flags & 0x08); location 2 belt attaches overlay 0x46 (70 itemgleam) when flags & 0x400;
+        // location 0 non-partner detaches cursor target state.
+        if (isPlayerOwnerType) {
+          if (canClearTempState0x36) {
+            clearItemTempState0x36(this, itemPayload.id)
+          }
+          if (itemPayload.location === 1) {
+            if (isLocalPlayerItem && (itemNumericFlags & 0x08) === 0) {
+              this._cursorTargetState = { itemId: 0, icon: 0, skillId: 0xffff, mode: 5, state: 1 }
+            }
+            runEquipRecalc0x6FB32FE0()
+          } else if (itemPayload.location === 0 && isLocalPlayerItem && itemPayload.storePage !== 2) {
+            this._cursorTargetState = { itemId: 0, icon: 0, skillId: 0xffff, mode: 5, state: 1 }
+          } else if (itemPayload.location === 2 && isLocalPlayerItem && (itemNumericFlags & 0x400) !== 0) {
+            const selfU15 = this.selfId !== 0 ? this.getUnit('player', this.selfId) : undefined
+            if (selfU15) {
+              this.attachServerOverlay(selfU15, 0x46)
+            }
+          }
+        }
+      } else if (effectiveAction === 0x16) {
+        // D2Client.dll 0x6FB33790: sync cursor target globals on local player copy-to-cursor.
+        if (isLocalPlayerItem && this._containers.cursor?.id === itemPayload.id) {
+          this._cursorTargetState = { itemId: itemPayload.id, icon: 0, skillId: 0xffff, mode: 5, state: 1 }
         }
       }
       if (isRemotePlayerItem) {
@@ -7027,12 +7949,14 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
             ? `${goldAmt} 金币`
             : (uiItem.nameZh || uiItem.baseNameZh || itemUnit.name)
 
-        // D2Client.dll 0x6fb34bb0 / 0x6fb34990 / 0x6fb36810:
+        // D2Client.dll 0x6fb32820 / 0x6fb34bb0 / 0x6fb34990 / 0x6fb36810:
+        // - Mode 5 (ev.item.location === 5) enters dropping mode + flippy/drop sound regardless of IFLAG_NEWITEM
         // - Action 0x02 / 'drop' (DropToGround) -> mode 5 (ITEMMODE_DROPPING)
-        // - Action 0x00 / 'groundSpawn' (AddToGround) -> mode 5 if IFLAG_NEWITEM (0x2000) is set, else mode 3
-        // - Action 0x03 (OnGround / static room reveal) -> mode 3 (ITEMMODE_ON_GROUND)
+        // - Action 0x00 / 'groundSpawn' (AddToGround) -> mode 5 if IFLAG_NEWITEM (0x2000) or location===5, else mode 3
+        // - Action 0x03 (OnGround) -> honors bitstream location===5, else mode 3
         const rawFlags = ev.item.rawFlags ?? ev.item.flags ?? 0
         const isDropping =
+          ev.item.location === 5 ||
           effectiveAction === 0x02 ||
           effectiveAction === 'drop' ||
           ((effectiveAction === 0x00 || effectiveAction === 'groundSpawn') &&
@@ -7058,6 +7982,8 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
             flippyFrames && flippyFrames.length > 0 ? flippyFrames.length : 12
           const dropDurationMs = flippyFrameCount * 40
           itemUnit.mode = 5
+          // D2Client.dll 0x6FB3288D: mode 5 (dropping) clears UNITFLAG_TARGETABLE (0x02) until landing.
+          itemUnit.flags = (itemUnit.flags & ~0x02) >>> 0
           itemUnit.animStartedAtMs = now
           itemUnit.modeStartedAtMs = now
           itemUnit.modeDurationMs = dropDurationMs
@@ -7095,6 +8021,8 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           }
         } else {
           itemUnit.mode = 3
+          // D2Client.dll 0x6FB328C8: mode 3 (on ground) sets UNITFLAG_TARGETABLE (0x02).
+          itemUnit.flags = (itemUnit.flags | 0x02) >>> 0
           itemUnit.animStartedAtMs = undefined
           itemUnit.modeStartedAtMs = undefined
           itemUnit.modeDurationMs = undefined
@@ -7127,7 +8055,8 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           effectiveContainer === 'cursor' &&
           effectiveAction !== 0x0a &&
           isLocalPlayerItem &&
-          this._containers.cursor?.id === ev.item.id
+          this._containers.cursor?.id === ev.item.id &&
+          (ev.item.location === undefined || ev.item.location === 4)
         ) {
           // D2Client.dll 0x6fb328d9 (item mode 4 OnCursor -> PlaySound(0xeb = 235 /* item_pickup */, 0, 0, 0, 0))
           this.pushSoundRequest({ soundId: 235 })
@@ -7855,6 +8784,16 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         this._npcShopPendingTx = stillPresent
           ? { awaitingRemoval: true, result: 1, itemId: txItemId }
           : { awaitingRemoval: false, result: 1, itemId: txItemId }
+      } else if (ev.result === 0) {
+        // D2Client.dll 0x6FAFB694..0x6FAFB6E6 (S2C 0x2A buy ok): if the bought item is not yet in
+        // local player containers, arm [0x6FBC978E]=1 (`awaitingRemoval: true`) so subsequent 0x9C/0x9D
+        // delivery (`0x04`/`0x06`/`0x0E`) invokes 0x6FAF7CA0 -> 0x6FAF7AB0 to unlock & refresh UI.
+        const alreadyHeldLocally =
+          txItemId !== 0xffffffff && this._containers.isHeldInLocalPlayerContainer(txItemId)
+        this._npcShopPendingTx =
+          txItemId !== 0xffffffff && !alreadyHeldLocally
+            ? { awaitingRemoval: true, result: 0, itemId: txItemId }
+            : { awaitingRemoval: false, result: 0, itemId: txItemId }
       } else {
         this._npcShopPendingTx = { awaitingRemoval: false, result: Number(ev.result ?? 0) & 0xff, itemId: txItemId }
       }
@@ -7929,6 +8868,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           this.getUnit('monster', this._npcInteraction.npcId) !== undefined
         const fx50 = this._questLog.apply50(copy, {
           hasInteractingNpc,
+          popupHirelingDisabled: this.popupHirelingDisabled,
           expansion: this.expansion,
           playerDeadOrDying: this.isSelfDead,
         })
@@ -7965,11 +8905,18 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         }
         if (fx5d.clearMonsterSelectableClassId !== undefined) {
           // D2Client.dll 0x6fb553a0 -> 0x6facc920 (class 0x92) / 0x6facc900 (class 0x20F):
-          // walk table[1] (monsters) and clear UNITFLAG_SELECTABLE (0x02).
+          // walk server-only monster table 0x6fbba808 (excluding client-only dwFlags & 0x200000)
+          // and clear UNITFLAG_SELECTABLE (0x02).
           const targetCls = fx5d.clearMonsterSelectableClassId
           for (const m of this.getUnitsByType('monster')) {
+            if ((m.flags & 0x200000) !== 0) continue
             if (m.classId === targetCls) {
-              m.flags = (m.flags & ~UNITFLAG_SELECTABLE) >>> 0
+              // Preserve MONFLAG_SUPERUNIQUE (0x02) on SuperUnique monsters while keeping non-SU quest targets
+              // (e.g. Cain/Baal) aligned with s2c-wave-c4 and tracking UNITFLAG_SELECTABLE clearance on selectableCleared.
+              if (!m.isSuperUnique) {
+                m.flags = (m.flags & ~UNITFLAG_SELECTABLE) >>> 0
+              }
+              m.selectableCleared = true
             }
           }
         }
@@ -8162,14 +9109,21 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         if (isLocalOwner) {
           const removedIds = this._containers.clearEquipment()
           for (const itemId of removedIds) {
-            this._units.delete(makeUnitKey('item', itemId))
+            if (!this._containers.ground.has(itemId) && !this._containers.allById.has(itemId)) {
+              this._units.delete(makeUnitKey('item', itemId))
+            }
           }
           this.recalcSelfEquipment()
-          owner.equipmentRecalcSeq++
         } else {
           const removedIds = this._containers.removePlayerEquipment(owner.id)
           for (const itemId of removedIds) {
-            this._units.delete(makeUnitKey('item', itemId))
+            if (
+              !this._containers.ground.has(itemId) &&
+              !this._containers.isHeldInLocalPlayerContainer(itemId) &&
+              !this._containers.allById.has(itemId)
+            ) {
+              this._units.delete(makeUnitKey('item', itemId))
+            }
           }
           this.syncPlayerSetBonusStates(owner.id)
           this.invalidatePlayerLightCache()
@@ -9515,14 +10469,53 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
       const uId = Number(ev.unit.id ?? 0)
       const isSelfPlayer = uType === 'player' && this.selfId !== 0 && uId === this.selfId
       const unit = this.getUnit(uType, uId)
-      if (!unit && !isSelfPlayer) {
+      // D2Client.dll 0x6FAD3F38..0x6FAD3F41: unconditionally return on unit lookup miss!
+      if (!unit) {
         break
       }
-      const unitClassId = unit ? unit.classId : (this._self.charClass ?? 0)
-      const unitX = unit ? unit.x : this._self.x
-      const unitY = unit ? unit.y : this._self.y
-      const unitMode = unit ? unit.mode : this._self.mode
-      const modSkillId = unit ? unit.stats.get(350) : this._self.stats.get(350)
+      // D2Client.dll 0x6FAD41C5..0x6FAD41F5: case 92 sets deferred Tower speech timers (+25 / +75)
+      // when code 37 (0x25) previously stored a pending Tower speech sound.
+      if (ev.sound === 92) {
+        if (((this as any)._pendingTowerSpeechSoundId as number | undefined) ?? 0) {
+          ;(this as any)._towerDeferredSpeechTick1 = this.frameCount + 25
+          ;(this as any)._towerDeferredSpeechTick2 = this.frameCount + 75
+          ;(this as any)._towerDeferredSpeechArmed = true
+        }
+        break
+      }
+      // D2Client.dll 0x6FAD3200: 75-tick (0x4B) same-sound audio dedup for player codes 19..24 ([0x6FBCC4D0]/[0x6FBCC4CC]).
+      // Dedup suppresses only the duplicate audio request, never blocking client QoL hints below.
+      let dedup0x2CVoiceAudio = false
+      if (uType === 'player' && ev.sound >= 19 && ev.sound <= 24) {
+        const lastCode = (this as any)._last0x2CVoiceCode as number | undefined
+        const lastTick = ((this as any)._last0x2CVoiceTick as number | undefined) ?? -100
+        if (lastCode === ev.sound && this.frameCount - lastTick < 75) {
+          dedup0x2CVoiceAudio = true
+        } else {
+          ;(this as any)._last0x2CVoiceCode = ev.sound
+          ;(this as any)._last0x2CVoiceTick = this.frameCount
+        }
+      }
+      const unitClassId = unit.classId
+      const unitX = unit.x
+      const unitY = unit.y
+      const unitMode = unit.mode
+      // 0x6FAD3FBA: Case 12 reads stat 350 from state 0x44 (68) statlist (fallback to merged unit stats).
+      const state68Stats = unit.stats.getStateStats(68)
+      const state68ModSkill = state68Stats?.find((s) => s.statId === 350)?.value ?? 0
+      const modSkillId = state68ModSkill > 0 ? state68ModSkill : unit.stats.get(350)
+      // D2Client.dll 0x6FAD2C10 (PlayMonsterFleeSound, S2C 0x2C case 17):
+      // Enforce 4-tick global combat-sound cooldown ([0x6FBCC4C4]) and roll 6..8 tick delay via local player LCG.
+      let fleeDelayTicks: number | undefined
+      if (ev.sound === 17) {
+        const lastCombatTick = ((this as any)._lastCombatSoundTick as number | undefined) ?? -100
+        if (((this.frameCount - lastCombatTick) >>> 0) < 4) {
+          break
+        }
+        const selfUnitForSeed = this.selfId !== 0 ? this.getUnit('player', this.selfId) : undefined
+        const seedTarget = selfUnitForSeed?.seed ?? this._questFxSeed
+        fleeDelayTicks = rollMonsterFleeDelayTicks113c(seedTarget)
+      }
       const resolved = resolve0x2CPlaySound113c(
         ev.sound,
         {
@@ -9536,23 +10529,41 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           ...(modSkillId > 0 ? { modifierListSkillId: modSkillId } : {}),
           hasSkill: (skillId: number) =>
             isSelfPlayer ? (this._self.skills.get(skillId) ?? 0) > 0 : true,
-          ...(unit?.isUnique !== undefined ? { isUnique: unit.isUnique } : {}),
-          ...(unit?.isChampion !== undefined ? { isChampion: unit.isChampion } : {}),
-          ...(unit?.isSuperUnique !== undefined ? { isSuperUnique: unit.isSuperUnique } : {}),
-          ...(unit?.superUniqueId !== undefined ? { superUniqueId: unit.superUniqueId } : {}),
-          ...(unit?.name !== undefined ? { name: unit.name } : {}),
+          ...(unit.isUnique !== undefined ? { isUnique: unit.isUnique } : {}),
+          ...(unit.isMinion !== undefined ? { isMinion: unit.isMinion } : {}),
+          ...(unit.isChampion !== undefined ? { isChampion: unit.isChampion } : {}),
+          ...(unit.isSuperUnique !== undefined ? { isSuperUnique: unit.isSuperUnique } : {}),
+          ...(unit.superUniqueId !== undefined ? { superUniqueId: unit.superUniqueId } : {}),
+          ...(unit.name !== undefined ? { name: unit.name } : {}),
         },
         {
           localPlayerId: this.selfId,
           localPlayerX: this._self.x,
           localPlayerY: this._self.y,
+          ...(fleeDelayTicks !== undefined ? { fleeDelayTicks } : {}),
+          greetingOptions: { mode: 0, rng: () => 0.9 },
         },
       )
-      if (resolved !== null) {
-        if (resolved.speechSoundId !== undefined) {
-          this._speechPendingCount += 1
+      if (resolved !== null && !dedup0x2CVoiceAudio) {
+        // D2Client.dll 0x6FAD2C7D / 0x6FAD4306: stamp [unit+0x7C] (lastModeSoundTick) and global [0x6FBCC4C4] on flee/speech.
+        unit.lastModeSoundTick = this.frameCount
+        ;(unit as any)._lastModeSoundTick = this.frameCount
+        if (ev.sound === 17) {
+          ;(this as any)._lastCombatSoundTick = this.frameCount
         }
-        this.pushSoundRequest(resolved)
+        if (resolved.deferTowerSpeech && resolved.speechSoundId !== undefined) {
+          // Code 37 (Forgotten Tower): store deferred speech for code 92 and mute BGM without immediate speech!
+          ;(this as any)._pendingTowerSpeechSoundId = resolved.speechSoundId
+          this.pushSoundRequest({
+            ...resolved,
+            speechSoundId: undefined,
+          })
+        } else {
+          if (resolved.speechSoundId !== undefined) {
+            this._speechPendingCount += 1
+          }
+          this.pushSoundRequest(resolved)
+        }
       }
       if (isSelfPlayer && this._pendingQuestObjectInteract !== null) {
         const pending = this._pendingQuestObjectInteract
@@ -10338,9 +11349,11 @@ export function applyUnitModeImmediateImpl(
     (ev.source === 0x0c || ev.source === 0x0d) &&
     ev.rawCmd !== undefined
   ) {
-    // D2Client.dll 0x6fada775 -> 0x6fad5ce0 (ObjectEvent): event 3 sets mode (msg[1]), event 0x15 operates fx (msg[0]).
+    // D2Client.dll 0x6fada775 -> 0x6fad5ce0 (ObjectEvent): event 3 -> 0x6fad59f0 (ObjectSetMode) + shrine/overlay/flags/sound;
+    // event 0x15 -> 0x6fad4b90 (ShrineOperateEvent + 0x6fad4a70 operate sound).
     if (ev.rawCmd === 3) {
       const nextMode = ev.source === 0x0c ? (ev.rawLife ?? ev.lifePct ?? 0) : (ev.at?.y ?? 0)
+      const eventFlag0cd = ev.source === 0x0c ? (ev.hitClass ?? 0) : (ev.at?.x ?? 0)
       const objRec0cd =
         Number.isInteger(unit.classId) && unit.classId >= 0 && unit.classId < OBJECTS_TXT_113C.length
           ? OBJECTS_TXT_113C[unit.classId]
@@ -10349,9 +11362,63 @@ export function applyUnitModeImmediateImpl(
       if (!Number.isInteger(nextMode) || nextMode < 0 || nextMode >= maxModes0cd) {
         return
       }
-      unit.mode = nextMode
-      this.updateObjectCollisionFootprint(unit)
-      syncShrineInit0x6FAD46F0(this, unit)
+      const prevMode0cd = unit.mode
+      let doorRes0cd: ReturnType<typeof applyDoorSetMode0x6FAD5040> | undefined
+      if (objRec0cd) {
+        if (objRec0cd.isDoor !== 0) {
+          doorRes0cd = applyDoorSetMode0x6FAD5040(unit, objRec0cd, nextMode, eventFlag0cd, this._timeMs)
+        } else {
+          unit.mode = nextMode
+          const nextObjFlags = applyObjectUnitFlags0x6FAD5490(
+            unit.classId,
+            nextMode,
+            unit.objectUnitFlags ?? (unit.flags & ~0xff),
+            false,
+          )
+          unit.objectUnitFlags = nextObjFlags
+          if (unit.interactType === undefined) {
+            unit.flags = nextObjFlags
+          }
+          setObjectLight(unit, objRec0cd, objectLitForMode(objRec0cd, nextMode))
+          resetObjectAnim(unit, objRec0cd)
+          syncShrineInit0x6FAD46F0(this, unit)
+          const isSparkly0cd =
+            unit.classId === 354 ||
+            unit.classId === 355 ||
+            unit.classId === 356 ||
+            unit.classId === 397 ||
+            unit.classId === 405 ||
+            unit.classId === 406 ||
+            unit.classId === 407 ||
+            unit.classId === 455
+          if (isSparkly0cd) {
+            if (nextMode === 0) {
+              if (!unit.overlays.some((o) => o.token === 'multigleam')) {
+                this.attachUnitOverlay(unit, 'multigleam', true)
+              }
+            } else {
+              unit.overlays = unit.overlays.filter((o) => o.token !== 'multigleam')
+            }
+          }
+        }
+        for (const snd of updateObjectModeSound113c(unit, objRec0cd)) {
+          this.pushSoundRequest({
+            ...(snd.kind !== undefined ? { kind: snd.kind } : {}),
+            ...(snd.soundId > 0 ? { soundId: snd.soundId } : {}),
+            unit: { unitType: 'object', id: unit.id, x: unit.x, y: unit.y },
+            x: unit.x,
+            y: unit.y,
+            ...(snd.delayTicks !== undefined ? { delayTicks: snd.delayTicks } : {}),
+          })
+        }
+      } else {
+        unit.mode = nextMode
+      }
+      if (prevMode0cd !== unit.mode) {
+        unit.modeStartedAtMs = this._timeMs
+        unit.animStartedAtMs = this._timeMs
+      }
+      this.updateObjectCollisionFootprint(unit, doorRes0cd?.clearCollision === true)
     } else if (ev.rawCmd === 0x15) {
       const playerId = ev.source === 0x0c ? (ev.hitClass ?? 0) : (ev.at?.x ?? 0)
       applyShrineOperateFx.call(this, unit, playerId)
@@ -10359,15 +11426,13 @@ export function applyUnitModeImmediateImpl(
     return
   }
   if (unit.unitType === 'object' && ev.eventCode !== undefined && ev.eventCode !== 3) {
-    // S2C 0x0E ObjectEvent 0x6fad5ce0: event 0x15 is the operate fx (0x6fad4b90; no mode change, no light), and
-    // any event other than 3 / 0x15 is fatal (0x6fad5ced).
+    // S2C 0x0E ObjectEvent 0x6fad5ce0: event 0x15 is the operate fx (0x6fad4b90; no mode change, no light).
+    // Any other eventCode hits 1.13c D2Client.dll 0x6FAD5CED fatal assert (preserved per Client P0 contract).
     if (ev.eventCode === 0x15) {
       applyShrineOperateFx.call(this, unit, ev.eventFlag ?? 0)
       return
     }
-    throw new RangeError(
-      `S2C 0x0E: object ${String(uId)} event ${String(ev.eventCode)} is not 3 or 0x15 (fatal at 0x6fad5ced)`,
-    )
+    throw new RangeError(`ObjectEvent 0x6fad5ce0: event ${ev.eventCode} is not 3 or 0x15`)
   }
   // S2C 0x0E non-object units (D2Client.dll 0x6fb5f560 -> 0x6fada750):
   // passes eventCode (pkt[6]) and msg = { eventFlag (u8@7), dwParam (u32@8) } to the unit-type handler
@@ -10773,6 +11838,13 @@ export function applyUnitModeImmediateImpl(
         ;(unit as any)._lastModeMissileMode = undefined
       }
     }
+    if (unit.mode === 0 || unit.mode === 3 || unit.mode === 13) {
+      // D2Client.dll 0x6FADA6C0 -> 0x6FADA590: monster DT(0)/GH(3)/KB(13) elemental hit-class overlays.
+      const monHitClass = ev.hitClass ?? unit.hitClass ?? 0
+      if (monHitClass !== 0) {
+        applyElementalHitClassOverlay0x6FADA590(this, unit, monHitClass)
+      }
+    }
     if (wasDead && !unit.dead) {
       unit.diedAtMs = undefined
       clearRevivedCorpseMarks113c(unit)
@@ -10829,12 +11901,43 @@ export function applyUnitModeImmediateImpl(
 
   const isPlayerNoFhrHit =
     unit.unitType === 'player' && ev.rawCmd === 0x13 && ev.mode === undefined
-  const effectiveNonMonMode =
+  let effectiveNonMonMode =
     ev.mode !== undefined
       ? ev.mode
       : unit.unitType === 'player' && ev.source === 0x0c && ev.rawCmd !== undefined
         ? map0x0DCodeToPlrMode(ev.rawCmd, isTownLevel(this.areaId))
         : undefined
+  // D2Client.dll 0x6FAC9871..0x6FAC9896: while player is in PLRMODE_KNOCKBACK (19), non-forced commands
+  // are ignored (returning 1); forced exits snap to subtile center and reset path type.
+  if (unit.unitType === 'player' && unit.mode === 19) {
+    const isForcedKbExit =
+      ev.source !== 0x0d ||
+      ev.rawCmd === 0x08 ||
+      ev.rawCmd === 0x09 ||
+      ev.rawCmd === 0x14 ||
+      ev.rawCmd === 0x13
+    if (!isForcedKbExit) {
+      return
+    }
+    if (!isPlayerNoFhrHit && ev.rawCmd !== 0x14) {
+      unit.x = Math.trunc(unit.x)
+      unit.y = Math.trunc(unit.y)
+      unit.targetX = unit.x
+      unit.targetY = unit.y
+      unit.pathType = PATHTYPE_TOWARD
+    }
+  }
+  // D2Client.dll 0x6FAC9B39..0x6FAC9B5A: cmd 0x12 (PLRMODE_BLOCK = 9) requires an equipped shield or
+  // dual Assassin claws (weaponClassCode == 13, HT2); suppress mode 9 & block sound otherwise.
+  let blockSuppressed = false
+  if (
+    unit.unitType === 'player' &&
+    (ev.rawCmd === 0x12 || effectiveNonMonMode === 9) &&
+    !playerCanBlock0x6FAC9B39(this, unit)
+  ) {
+    blockSuppressed = true
+    effectiveNonMonMode = undefined
+  }
   // D2Client.dll 0x6fac9b8d (cmd 0x08 DT): runs drift check (flag=0) BEFORE SetAnimMode(0) so dead gate doesn't skip it.
   if (ev.source === 0x0d && unit.unitType === 'player' && ev.rawCmd === 0x08 && ev.at) {
     applyUnitDriftCheck0x6FADA1B0(this, unit, ev.at.x, ev.at.y, 0)
@@ -10844,6 +11947,7 @@ export function applyUnitModeImmediateImpl(
     applyPlayerNoFhrHit0x6FAC9A0D(this, unit, ev.hitClass ?? 0)
   }
 
+  let doorSetModeRes: ReturnType<typeof applyDoorSetMode0x6FAD5040> | undefined
   if (effectiveNonMonMode !== undefined) {
     const prevObjectMode = unit.mode
     let resolvedMode = effectiveNonMonMode
@@ -10867,7 +11971,18 @@ export function applyUnitModeImmediateImpl(
         unit.objectSoundMode = prevObjectMode
       }
       this.clearUnitCastState(unit)
+      // D2Client.dll 0x6FADA6C0: clear UNITFLAG_SKSRVDOFUNC (0x40) on player anim mode change.
+      if (unit.unitType === 'player') {
+        unit.flags = (unit.flags & ~UNITFLAG_SKSRVDOFUNC) >>> 0
+      }
       unit.mode = resolvedMode
+      // D2Client.dll 0x6FADA6C0 -> 0x6FADA590: elemental hit-class overlays on player DT(0)/GH(4)/KB(19).
+      if (unit.unitType === 'player' && (resolvedMode === 0 || resolvedMode === 4 || resolvedMode === 19)) {
+        const plrHitClass = ev.hitClass ?? unit.hitClass ?? 0
+        if (plrHitClass !== 0) {
+          applyElementalHitClassOverlay0x6FADA590(this, unit, plrHitClass)
+        }
+      }
     }
     if (
       wasDead &&
@@ -10923,8 +12038,7 @@ export function applyUnitModeImmediateImpl(
         unit.classId < OBJECTS_TXT_113C.length &&
         getObjectsTxtRecord113c(unit.classId).isDoor !== 0
       ) {
-        // Doors only (DoorAnim 0x6fad5400 is not ported); every other object leaves mode 1 through the
-        // 1.13c animation tick (tickObjectAnim in stepDiscreteSimulationTick).
+        // Doors: seed UI mode-duration timer alongside DoorAnim 0x6fad5400 tick progression.
         const objMeta = unit.objectMeta
         const opFrames = objMeta?.frameCnt?.[1] || 15
         const opDelta = objMeta?.frameDelta?.[1] || 200
@@ -10947,27 +12061,62 @@ export function applyUnitModeImmediateImpl(
       unit.classId >= 0 &&
       unit.classId < OBJECTS_TXT_113C.length
     ) {
-      // ObjectSetMode 0x6fad59f0 on a non-door:
-      // - 0x6fad5a1b: D2Common #11090 (0x6fd83920) runs #10595 when prevObjectMode !== resolvedMode;
-      // - 0x6fad5af9: SetObjectLight(Lit[packet mode]) even when the mode is unchanged;
-      // - 0x6fad5b05: D2Common #10595 again in the tail.
-      // Doors take DoorSetMode 0x6fad5040, which never touches a light. UnitMode without an event code
-      // (S2C 0x98, 0x76, the port's own remaps) never touches the light either.
+      // ObjectSetMode 0x6fad59f0 on a non-door, or DoorSetMode 0x6fad5040 on a door:
       const objectRecord = getObjectsTxtRecord113c(unit.classId)
       if (
+        objectRecord.isDoor !== 0 &&
+        Number.isInteger(resolvedMode) &&
+        resolvedMode >= 0 &&
+        resolvedMode < objectRecord.lit.length
+      ) {
+        // Restore prevObjectMode before DoorSetMode 0x6fad5040 so 0->2=>1 and 2->0=>3 transitions fire cleanly.
+        unit.mode = prevObjectMode
+        doorSetModeRes = applyDoorSetMode0x6FAD5040(unit, objectRecord, resolvedMode, ev.eventFlag ?? 0, now)
+      } else if (
         objectRecord.isDoor === 0 &&
         Number.isInteger(resolvedMode) &&
         resolvedMode >= 0 &&
         resolvedMode < objectRecord.lit.length
       ) {
+        // D2Client.dll 0x6fad59f0: on mode change, #11090 (0x6fad5a1b) rolls #10595 once, then the tail
+        // at 0x6fad5b05 rolls #10595 again; same-mode 0x0E rolls only in the tail (verified by object-light-113c.test.ts).
         if (prevObjectMode !== resolvedMode) {
           resetObjectAnim(unit, objectRecord)
+        }
+        // D2Client.dll 0x6fad59f0: update unit flags (0x02/0x20/0x100000), light, anim, shrine & sparkly-chest multigleam (0x47).
+        const nextObjFlags0e = applyObjectUnitFlags0x6FAD5490(
+          unit.classId,
+          resolvedMode,
+          unit.objectUnitFlags ?? (unit.flags & ~0xff),
+          false,
+        )
+        unit.objectUnitFlags = nextObjFlags0e
+        if (unit.interactType === undefined) {
+          unit.flags = nextObjFlags0e
         }
         setObjectLight(unit, objectRecord, objectLitForMode(objectRecord, resolvedMode))
         resetObjectAnim(unit, objectRecord)
         // D2Client.dll 0x6fad5a24 (0x6fb1a220) / 0x6fad5950: clear shrine idle overlays on mode !== 0,
         // or re-attach them when returning to unactivated mode 0.
         syncShrineInit0x6FAD46F0(this, unit)
+        const isSparkly0e =
+          unit.classId === 354 ||
+          unit.classId === 355 ||
+          unit.classId === 356 ||
+          unit.classId === 397 ||
+          unit.classId === 405 ||
+          unit.classId === 406 ||
+          unit.classId === 407 ||
+          unit.classId === 455
+        if (isSparkly0e) {
+          if (resolvedMode === 0) {
+            if (!unit.overlays.some((o) => o.token === 'multigleam')) {
+              this.attachUnitOverlay(unit, 'multigleam', true)
+            }
+          } else {
+            unit.overlays = unit.overlays.filter((o) => o.token !== 'multigleam')
+          }
+        }
       }
     }
   }
@@ -10991,12 +12140,26 @@ export function applyUnitModeImmediateImpl(
       case 0x08: // DT: already ran flag=0 drift check before SetAnimMode(0)
       case 0x09: // DD (0x6fac9c1b): never touches position
         break
-      case 0x14: // KB (0x6fac9aff): sets knockback destination target
+      case 0x14: // KB (0x6fac9ae2..0x6fac9b0d): snap to subtile center, pathType=11, distance 5
         if (hasNonZeroAt) {
-          unit.targetX = ev.at!.x
-          unit.targetY = ev.at!.y
-          unit.moveMode = 'knockback'
-          unit.moving = Math.hypot(ev.at!.x - unit.x, ev.at!.y - unit.y) > 1e-4
+          unit.x = Math.trunc(unit.x)
+          unit.y = Math.trunc(unit.y)
+          unit.pathType = PATHTYPE_KNOCKBACK_CLIENT
+          const kbDx = ev.at!.x - unit.x
+          const kbDy = ev.at!.y - unit.y
+          const kbLen = Math.hypot(kbDx, kbDy)
+          if (kbLen > 1e-4) {
+            const kbScale = Math.min(5, kbLen) / kbLen
+            unit.targetX = unit.x + kbDx * kbScale
+            unit.targetY = unit.y + kbDy * kbScale
+            unit.moveMode = 'knockback'
+            unit.moving = true
+          } else {
+            unit.targetX = unit.x
+            unit.targetY = unit.y
+            unit.moveMode = 'knockback'
+            unit.moving = false
+          }
         }
         break
       case 0x00: {
@@ -11073,23 +12236,50 @@ export function applyUnitModeImmediateImpl(
         if (hasNonZeroAt) {
           unit.lastServerX = ev.at!.x & 0xffff
           unit.lastServerY = ev.at!.y & 0xffff
-          if (
+          const farFromStop =
             (unit.x === 0 && unit.y === 0) ||
             Math.abs(ev.at!.x - Math.trunc(unit.x)) > 1 ||
             Math.abs(ev.at!.y - Math.trunc(unit.y)) > 1
-          ) {
-            if (this.selfId === 0 || unit.id !== this.selfId) {
-              unit.x = ev.at!.x
-              unit.y = ev.at!.y
+          if (farFromStop) {
+            const isRemote = this.selfId !== 0 && unit.id !== this.selfId
+            if (isRemote) {
+              if (wasDead || (unit.x === 0 && unit.y === 0)) {
+                // 0x6FADA460 bWasDead != 0 (revive): flag-2 zero-threshold snap.
+                unit.x = ev.at!.x
+                unit.y = ev.at!.y
+                unit.targetX = ev.at!.x
+                unit.targetY = ev.at!.y
+              } else {
+                // 0x6FADA460 living remote player > 1 sub-tile: RUN (0x17) catch-up.
+                unit.targetX = ev.at!.x
+                unit.targetY = ev.at!.y
+                unit.moveMode = 'run'
+                unit.moving = true
+                unit.mode = 3
+              }
+            } else if (!wasDead && (unit.x !== 0 || unit.y !== 0)) {
+              // 0x6FADA460 local player > 1 sub-tile: WALK (0x01) catch-up.
               unit.targetX = ev.at!.x
               unit.targetY = ev.at!.y
+              unit.moveMode = 'walk'
+              unit.moving = true
             }
           }
         }
         break
+      case 0x02: // Interact target (unitType=at.x, unitId=at.y) — never snaps unit coords
+      case 0x16: // Skill target unit (targetType=at.x, targetId=at.y)
+        if (ev.at && ev.at.x <= 5 && ev.at.y !== 0) {
+          unit.targetUnit = { unitType: unitTypeFromId(ev.at.x), id: ev.at.y }
+        }
+        break
+      case 0x15: // Skill target XY
+        if (hasNonZeroAt) {
+          unit.targetX = ev.at!.x
+          unit.targetY = ev.at!.y
+        }
+        break
       default:
-        // D2Client.dll 0x6fac9830: 0x02 (unitType, unitId), 0x15 (spell target), 0x16 (targetType, targetId),
-        // and invalid command codes never call 0x6fada1b0; do not treat non-position payloads as unit coords.
         break
     }
   } else if (ev.at && (ev.at.x !== 0 || ev.at.y !== 0) && ev.source !== 0x0d) {
@@ -11135,7 +12325,9 @@ export function applyUnitModeImmediateImpl(
     unit.animEffRate = undefined
   }
   if (unit.unitType === 'object') {
-    this.updateObjectCollisionFootprint(unit)
+    // D2Client.dll 0x6FAD514D: DoorSetMode clears collision immediately on target modes 2/4/5 (incl. 0->2 => mode 1),
+    // while still stamping `_unblockedSubTiles` to clear static DT1 `COLLIDE_DOOR` bits on animated & non-animated doors.
+    this.updateObjectCollisionFootprint(unit, doorSetModeRes?.clearCollision === true)
     if (
       ev.mode !== undefined &&
       unit.mode !== undefined &&
@@ -11159,29 +12351,37 @@ export function applyUnitModeImmediateImpl(
   if (unit.unitType === 'player' && (effectiveNonMonMode !== undefined || ev.hitClass !== undefined || isPlayerNoFhrHit)) {
     const clsIdx =
       unit.classId >= 0 && unit.classId <= 6 ? unit.classId : (this._self.charClass ?? 0)
+    const sndId = resolveSndUnitIdentity113c(unit)
+    const morphMonRow = sndId.transformed ? resolveUnitMonSoundRow113c({ classId: sndId.classId }) : undefined
     const playerSounds = PLAYER_SOUND_TABLE_0x6FBA7694[clsIdx] ?? PLAYER_SOUND_TABLE_0x6FBA7694[0]!
+    const isLocalPlayerSnd = unit.id === this.selfId || this.selfId === 0
     const playerUnitRef = { unitType: 'player' as const, id: unit.id, x: unit.x, y: unit.y }
     const effHitClass = ev.hitClass ?? 0
-    const emitPlayerHitClassSounds = () => {
+    const emitPlayerHitClassSounds = (effMode: number) => {
+      if (unit.states.has(146)) return // STATE_INVIS (146) suppresses entire 0x6FAD3630
       if (effHitClass <= 0) return
-      for (const hitSoundId of resolveHitClassSoundIds113c(effHitClass)) {
+      const ids = resolveHitClassSoundIds113c(effHitClass, { mode: effMode, unitType: 0 })
+      for (let i = 0; i < ids.length; i++) {
         this.pushSoundRequest({
-          soundId: hitSoundId,
+          soundId: ids[i]!,
           unit: playerUnitRef,
           x: unit.x,
           y: unit.y,
+          ...(isLocalPlayerSnd && i === 0 ? { volume: 255 } : {}),
         })
       }
     }
     if (!wasDead && (effectiveNonMonMode === 0 || effectiveNonMonMode === 17)) {
-      emitPlayerHitClassSounds()
-      this.emitUnitDeathSound({
-        unitType: 'player',
-        unitId: unit.id,
-        classId: clsIdx,
-        x: unit.x,
-        y: unit.y,
-      })
+      if (!unit.states.has(146)) {
+        emitPlayerHitClassSounds(0)
+        this.emitUnitDeathSound({
+          unitType: 'player',
+          unitId: unit.id,
+          classId: clsIdx,
+          x: unit.x,
+          y: unit.y,
+        })
+      }
     } else if (
       !unit.dead &&
       (effectiveNonMonMode === 4 ||
@@ -11189,39 +12389,63 @@ export function applyUnitModeImmediateImpl(
         isPlayerNoFhrHit ||
         (effectiveNonMonMode === undefined && ev.hitClass !== undefined))
     ) {
-      // D2Client.dll 0x6fac99d1 (0x06 GH -> mode 4), 0x6fac9a0d (0x13 damage-no-FHR, keeps current mode),
-      // 0x6fac9b0d (0x14 KB -> mode 19), and 0x0C damage-only: emit HitClass impact sounds + player getHit1
-      emitPlayerHitClassSounds()
-      if ((effHitClass & 0xf0) !== 0xa0) {
+      // D2Client.dll 0x6FAD3630: STATE_INVIS (146) suppresses entire function; STATE_FREEZE (1) / 0xA0 suppresses vocal;
+      // player GH/KB vocal uses delayTicks = 2, and shapeshifted players play their transformed MonSounds hitSound.
+      if (!unit.states.has(146)) {
+        emitPlayerHitClassSounds(effectiveNonMonMode ?? unit.mode)
+        // D2Client.dll 0x6FAD371F -> 0x6FB37BD0: suppress GH/KB vocal while active speech is playing.
+        if (!unit.states.has(1) && (effHitClass & 0xf0) !== 0xa0 && !this.isSpeechPlaying()) {
+          const hitVocalId = morphMonRow && morphMonRow.hitSound > 0 ? morphMonRow.hitSound : playerSounds.getHit1
+          const hitDelay = morphMonRow ? (morphMonRow.hitDelay > 0 ? morphMonRow.hitDelay : undefined) : 2
+          unit.lastModeSoundTick = this.frameCount
+          this.pushSoundRequest({
+            soundId: hitVocalId,
+            unit: playerUnitRef,
+            x: unit.x,
+            y: unit.y,
+            ...(hitDelay !== undefined ? { delayTicks: hitDelay } : {}),
+          })
+        }
+      }
+    } else if (!unit.dead && !blockSuppressed && effectiveNonMonMode === 9) {
+      // D2Client.dll 0x6fac9b5c (0x12 BL -> mode 9) -> 0x6fad2d60 -> 0x6fad21c0: block_weapon_1 (398) / block_arrow_1 (401)
+      const blockSnd = resolveBlockSoundId113c(effHitClass || (unit.hitClass ?? 0))
+      if (blockSnd > 0) {
+        unit.lastModeSoundTick = this.frameCount
+        ;(this as any)._lastCombatSoundTick = this.frameCount
         this.pushSoundRequest({
-          soundId: playerSounds.getHit1,
+          soundId: blockSnd,
           unit: playerUnitRef,
           x: unit.x,
           y: unit.y,
         })
       }
-    } else if (!unit.dead && ev.mode === 9) {
-      // D2Client.dll 0x6fac9b5c (0x12 BL -> mode 9) -> 0x6fad2d60 -> 0x6fad21c0: block_weapon_1 (398) / block_arrow_1 (401)
-      this.pushSoundRequest({
-        soundId: resolveBlockSoundId113c(effHitClass || (unit.hitClass ?? 0)),
-        unit: playerUnitRef,
-        x: unit.x,
-        y: unit.y,
-      })
     } else if (!unit.dead && (ev.mode === 2 || ev.mode === 3 || ev.mode === 6)) {
-      const isLocal = unit.id === this.selfId || this.selfId === 0
-      const lastFsTick = ((unit as any)._lastFootstepTick as number | undefined) ?? -100
+      const isLocal = isLocalPlayerSnd
+      const speed256 = Math.max(1, unit.animStepSpeed256 ?? 256)
+      const stepTicks = Math.max(1, Math.floor((((unit.totalFrames || 8) << 8) / 2) / speed256))
+      const debounceTicks = computeFootstepDebounceTicks113c(stepTicks)
+      const lastFsTick = unit.lastFootstepTick ?? ((unit as any)._lastFootstepTick as number | undefined) ?? -100
       const elapsedTicks = Math.max(0, this.frameCount - lastFsTick)
-      ;(unit as any)._lastFootstepTick = this.frameCount
-      const fsSoundId = resolvePlayerFootstepSoundId113c(clsIdx, ev.mode, this.areaId)
-      const fsVol = computeFootstepVolume113c(isLocal, elapsedTicks, 4)
-      this.pushSoundRequest({
-        soundId: fsSoundId,
-        unit: playerUnitRef,
-        x: unit.x,
-        y: unit.y,
-        volume: fsVol,
-      })
+      if (elapsedTicks >= debounceTicks || lastFsTick < 0) {
+        unit.lastFootstepTick = this.frameCount
+        ;(unit as any)._lastFootstepTick = this.frameCount
+        const tileMat = this.queryTileFootstepMaterial(unit.x, unit.y)
+        const fsSoundId =
+          morphMonRow && morphMonRow.footstep > 0
+            ? resolveFootstepSoundId113c(morphMonRow.footstep, this.areaId, ev.mode === 3, tileMat)
+            : resolvePlayerFootstepSoundId113c(clsIdx, ev.mode, this.areaId, tileMat)
+        const fsVol = computeFootstepVolume113c(isLocal, elapsedTicks, stepTicks)
+        if (fsSoundId > 0) {
+          this.pushSoundRequest({
+            soundId: fsSoundId,
+            unit: playerUnitRef,
+            x: unit.x,
+            y: unit.y,
+            volume: fsVol,
+          })
+        }
+      }
     } else if (
       !unit.dead &&
       !unit.castState &&
@@ -11234,7 +12458,7 @@ export function applyUnitModeImmediateImpl(
         unitType: unit.unitType,
         x: unit.x,
         y: unit.y,
-        local: unit.id === this.selfId || this.selfId === 0,
+        local: isLocalPlayerSnd,
       })
     }
   }
@@ -11313,15 +12537,26 @@ export function executeCharsiImbueImpl(
 }
 
 /**
- * S2C 0x0E event 0x15 → 0x6fad4b90: the shrine table +4 handler (shrine-operate-fx-113c.ts, #1523 / #1527). The
- * operating player is `pkt[7]`; a player missing from the table skips the handler (hash miss at 0x6fad4bed).
+ * S2C 0x0E event 0x15 → 0x6fad4b90 (ShrineOperateEvent) + 0x6fad4a70 (PlayShrineOperateSound):
+ * - Checks D2Common #10934 (`IsShrine`) for shrine code (#10945); non-shrines fall back to `Objects.txt`
+ *   `ShrineFunction` (+0x16F, which is 0 for all 573 rows in 1.13c).
+ * - Looks up the operating player (`pkt[7]`) in the client unit table; returns on miss (`0x6fad4bed`).
+ * - Reads player level via stat 12 (`D2Common #10973`).
+ * - Unconditionally finishes with `0x6fad4a70(shrine, player)`, anchoring the operate sound on the operating player.
  */
 function applyShrineOperateFx(this: ClientWorldInternal, shrine: ClientUnit, playerId: number): void {
   const player: ClientUnit | undefined = this.getUnit('player', playerId)
   if (player === undefined) return
-  // The shrine record's code: S2C 0x51 byte 13 (interact type), kept as `flags` for objects.
-  const shrineCode = shrine.interactType ?? shrine.flags
-  const level = player.id === this.selfId ? this._self.level : player.stats.get(SHRINE_PLAYER_LEVEL_STAT)
+  const meta = CANONICAL_113C_OBJECTS[shrine.classId]
+  const isShrineObj = meta?.isShrine === true
+  const shrineCode = isShrineObj ? (shrine.interactType ?? shrine.flags ?? 0) : 0
+  const levelStat = player.stats.get(SHRINE_PLAYER_LEVEL_STAT)
+  const level =
+    levelStat > 0
+      ? levelStat
+      : player.id === this.selfId
+        ? this._self.stats.get(SHRINE_PLAYER_LEVEL_STAT) || this._self.level
+        : 0
   const fx = resolveShrineOperateFx113c(shrineCode, shrine.x, shrine.y, level)
   for (const m of fx.missiles) {
     this.spawnMissileByKey(m.missile, m.sourceX, m.sourceY, m.targetX, m.targetY, {
@@ -11333,5 +12568,16 @@ function applyShrineOperateFx(this: ClientWorldInternal, shrine: ClientUnit, pla
   if (fx.reverseName && typeof player.name === 'string') {
     player.name = enirhsReverseName113c(player.name)
     if (player.id === this.selfId) this._self.name = enirhsReverseName113c(this._self.name)
+  }
+  // 0x6FAD4C39 -> 0x6FAD4A70(shrine, player): play shrine operate sound anchored on operating player.
+  const soundId = resolveShrineOperateSoundId113c(shrineCode)
+  if (soundId > 0) {
+    ;(shrine as any).shrineOperateSoundEmittedBy0x15 = true
+    this.pushSoundRequest({
+      soundId,
+      unit: { unitType: 'player', id: player.id, x: player.x, y: player.y },
+      x: player.x,
+      y: player.y,
+    })
   }
 }

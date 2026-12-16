@@ -67,8 +67,16 @@ function getBodySlot(item: ItemData): number {
   return item.bodyLoc || item.equippedSlot || (item as { equipSlot?: number }).equipSlot || 0
 }
 
+/**
+ * D2Client.dll 0x6FB361A0 jump table 0x6FB36518 for bodyLoc 4..12:
+ *   4 -> 5, 5 -> 4, 6..10 -> early return (0), 11 -> 5, 12 -> 4.
+ */
 function getOppositeHandSlot(slot: number): number {
-  return slot === 4 ? 5 : slot === 5 ? 4 : slot === 11 ? 12 : slot === 12 ? 11 : 0
+  return slot === 4 || slot === 11 ? 5 : slot === 5 || slot === 12 ? 4 : 0
+}
+
+function isValidIndirectSwapSlot(slot: number): boolean {
+  return slot === 4 || slot === 5 || slot === 11 || slot === 12
 }
 
 function getSwapCounterpartSlot(slot: number): number {
@@ -99,6 +107,8 @@ export interface ClientItemContainers {
   /** Tracked active weapon slot 4/5 word (`D2Client.dll [0x6fbcbf58]` / `[0x6fbcbf5c]`, zeroed by S2C 0x9D action 0x11). */
   readonly activeWeaponSlot4?: number
   readonly activeWeaponSlot5?: number
+  /** `D2Client.dll [x + 0x6FBCC484]` (`0x6FB33C9A`): 4-byte belt quick-slot refresh flags set on `0x9C 0x0E` for `x < 4`. */
+  readonly beltQuickSlotFlags?: Uint8Array
   /**
    * Bumped by every mutating entry point (applyItemEvent / remove* / clear*).
    * #941: consumers cache derived views (e.g. self equipment appearance) keyed on
@@ -113,6 +123,7 @@ export interface ClientItemContainers {
   readonly hudRevision?: number
   clearCursor(): ItemData | null
   clearEquipment?(): number[]
+  clearAllPlayerInventory?(): number[]
   clearActiveInventoryCharms?(playerLevel?: number, charClassCode?: CharacterClassCode | null): number[]
   clearGround(): void
   clearMerc(): number[]
@@ -204,6 +215,8 @@ export class ClientInventoryManager implements ClientItemContainers {
   /** Item IDs most recently equipped on a remote player while also held locally (routes subsequent `0x9D 0x13` to `remotePlayerSockets`). */
   private readonly remotePlayerShadowedIds = new Set<number>()
   private _selfMercId = 0
+  /** `D2Client.dll [x + 0x6FBCC484]` (`0x6FB33C9A`): 4-byte belt quick-slot refresh flags set on `0x9C 0x0E` for `x < 4`. */
+  readonly beltQuickSlotFlags = new Uint8Array(4)
 
   get selfMercId(): number {
     return this._selfMercId
@@ -242,7 +255,13 @@ export class ClientInventoryManager implements ClientItemContainers {
         this.mercBySlot.set(slot, eq)
       }
       this.merc.set(eq.id, eq)
-      this.allById.set(eq.id, eq)
+      if (
+        !this.ground.has(eq.id) &&
+        !this.tradePartner.has(eq.id) &&
+        !this.shop.has(eq.id)
+      ) {
+        this.allById.set(eq.id, eq)
+      }
       if (pendingKids && pendingKids.length > 0 && !this.sockets.has(eq.id)) {
         const normalizedKids = pendingKids.map((child) => {
           const storedChild: ItemData = {
@@ -253,7 +272,12 @@ export class ClientInventoryManager implements ClientItemContainers {
             container: 'socket',
             inSocket: true,
           }
-          if (!this.isHeldInPlayerNonMercContainer(storedChild.id)) {
+          if (
+            !this.isHeldInPlayerNonMercContainer(storedChild.id) &&
+            !this.ground.has(storedChild.id) &&
+            !this.tradePartner.has(storedChild.id) &&
+            !this.shop.has(storedChild.id)
+          ) {
             this.allById.set(storedChild.id, storedChild)
           }
           return storedChild
@@ -323,16 +347,21 @@ export class ClientInventoryManager implements ClientItemContainers {
     this.sockets.delete(parentId)
     const deleted: number[] = []
     for (const child of socketChildren) {
-      if (
-        !this.isHeldInNonGroundContainer(child.id) &&
-        !this.ground.has(child.id) &&
-        !this.remoteEquipmentByItemId.has(child.id)
-      ) {
-        this.allById.delete(child.id)
+      if (!this.refreshOrDeleteAllById(child.id, false)) {
         deleted.push(child.id)
       }
     }
     return deleted
+  }
+
+  private isHeldByOtherRemotePlayer(itemId: number, excludePlayerId: number | undefined): boolean {
+    for (const [otherPid, slots] of this.remoteEquipmentByPlayerId.entries()) {
+      if (otherPid === excludePlayerId) continue
+      for (const eq of slots.values()) {
+        if (eq.id === itemId) return true
+      }
+    }
+    return false
   }
 
   private hasMercItemId(itemId: number): boolean {
@@ -403,15 +432,50 @@ export class ClientInventoryManager implements ClientItemContainers {
     )
   }
 
-  private deleteIfUnheld(itemId: number): void {
-    if (
-      !this.isHeldInNonGroundContainer(itemId) &&
-      !this.ground.has(itemId) &&
-      !this.remoteEquipmentByItemId.has(itemId)
-    ) {
-      this.allById.delete(itemId)
+  private findSurvivingItemById(itemId: number): ItemData | undefined {
+    if (this.cursor?.id === itemId) return this.cursor
+    const direct =
+      this.equipment.get(itemId) ??
+      this.inventory.get(itemId) ??
+      this.belt.get(itemId) ??
+      this.stash.get(itemId) ??
+      this.cube.get(itemId) ??
+      this.tradeSelf.get(itemId) ??
+      (Map.prototype.get.call(this.merc, itemId) as ItemData | undefined) ??
+      this.ground.get(itemId) ??
+      this.tradePartner.get(itemId) ??
+      this.shop.get(itemId)
+    if (direct) return direct
+    for (const [parentId, children] of this.sockets.entries()) {
+      if (!this.isDirectlyInPlayerNonMercContainer(parentId) && !this.hasMercItemId(parentId)) {
+        continue
+      }
+      for (const child of children) {
+        if (child.id === itemId) return child
+      }
+    }
+    const remoteLoc = this.remoteEquipmentByItemId.get(itemId)
+    if (remoteLoc) {
+      return this.remoteEquipmentByPlayerId.get(remoteLoc.playerId)?.get(remoteLoc.slot)
+    }
+    return undefined
+  }
+
+  private refreshOrDeleteAllById(itemId: number, deleteSocketKids = true): boolean {
+    const surviving = this.findSurvivingItemById(itemId)
+    if (surviving) {
+      this.allById.set(itemId, surviving)
+      return true
+    }
+    this.allById.delete(itemId)
+    if (deleteSocketKids) {
       this.deleteSocketChildren(itemId)
     }
+    return false
+  }
+
+  private deleteIfUnheld(itemId: number): void {
+    this.refreshOrDeleteAllById(itemId, true)
   }
 
   private removeLocalEquipmentItem(itemId: number, reqSlot = 0): ItemData | undefined {
@@ -516,16 +580,9 @@ export class ClientInventoryManager implements ClientItemContainers {
       }
     }
     this.releaseRemotePlayerItemIndex(itemId, ownerId, deleteSocketKids)
-    if (
-      !this.isHeldInNonGroundContainer(itemId) &&
-      !this.ground.has(itemId) &&
-      !this.remoteEquipmentByItemId.has(itemId)
-    ) {
-      prev ??= this.allById.get(itemId)
-      this.allById.delete(itemId)
-      if (deleteSocketKids) {
-        this.deleteSocketChildren(itemId)
-      }
+    const existingAll = this.allById.get(itemId)
+    if (!this.refreshOrDeleteAllById(itemId, deleteSocketKids)) {
+      prev ??= existingAll
     }
     return prev
   }
@@ -578,12 +635,7 @@ export class ClientInventoryManager implements ClientItemContainers {
       }
     }
     this.merc.delete(itemId)
-    if (!this.isHeldInNonGroundContainer(itemId) && !this.ground.has(itemId)) {
-      this.allById.delete(itemId)
-      if (deleteSocketKids) {
-        this.deleteSocketChildren(itemId)
-      }
-    }
+    this.refreshOrDeleteAllById(itemId, deleteSocketKids)
     return prev
   }
 
@@ -651,12 +703,16 @@ export class ClientInventoryManager implements ClientItemContainers {
     this.remoteEquipmentByMercId.delete(mercId)
     const removed: number[] = []
     for (const eq of entries) {
-      removed.push(eq.id)
       const socketChildren = this.remoteMercSockets.get(eq.id)
       this.releaseRemoteMercItemIndex(eq.id, mercId, true)
-      if (socketChildren && !this.remoteEquipmentByMercItemId.has(eq.id)) {
-        for (const child of socketChildren) {
-          removed.push(child.id)
+      if (!this.remoteEquipmentByMercItemId.has(eq.id)) {
+        removed.push(eq.id)
+        if (socketChildren) {
+          for (const child of socketChildren) {
+            if (!this.remoteEquipmentByMercItemId.has(child.id)) {
+              removed.push(child.id)
+            }
+          }
         }
       }
     }
@@ -685,7 +741,12 @@ export class ClientInventoryManager implements ClientItemContainers {
       const ownedByOtherLocal =
         this.isHeldInLocalPlayerContainer(storedChild.id) &&
         !(existingById?.container === 'socket' && existingById.ownerId === host.id)
-      if (!ownedByOtherLocal) {
+      if (
+        !ownedByOtherLocal &&
+        !this.ground.has(storedChild.id) &&
+        !this.tradePartner.has(storedChild.id) &&
+        !this.shop.has(storedChild.id)
+      ) {
         this.allById.set(storedChild.id, storedChild)
       }
       return storedChild
@@ -812,29 +873,35 @@ export class ClientInventoryManager implements ClientItemContainers {
     if (!playerSlots) return []
     const entries = [...playerSlots.values()]
     this.remoteEquipmentByPlayerId.delete(playerId)
-    for (const eq of entries) {
-      if (this.remoteEquipmentByItemId.get(eq.id)?.playerId === playerId) {
-        this.remoteEquipmentByItemId.delete(eq.id)
-      }
-      if (!this.remoteEquipmentByItemId.has(eq.id)) {
-        this.remotePlayerShadowedIds.delete(eq.id)
-      }
-    }
     const removed: number[] = []
     for (const eq of entries) {
-      removed.push(eq.id)
       const isolatedKids = this.remotePlayerSockets.get(eq.id)
+      this.releaseRemotePlayerItemIndex(eq.id, playerId, true)
+      const survivingLoc = this.remoteEquipmentByItemId.get(eq.id)
+      if (survivingLoc) {
+        if (!this.isHeldInNonGroundContainer(eq.id) && !this.ground.has(eq.id)) {
+          const survivingItem = this.remoteEquipmentByPlayerId
+            .get(survivingLoc.playerId)
+            ?.get(survivingLoc.slot)
+          if (survivingItem) {
+            this.allById.set(eq.id, survivingItem)
+          }
+        }
+        continue
+      }
       if (isolatedKids) {
         for (const child of isolatedKids) {
-          removed.push(child.id)
+          if (
+            !this.isHeldInNonGroundContainer(child.id) &&
+            !this.ground.has(child.id) &&
+            !this.remoteEquipmentByItemId.has(child.id)
+          ) {
+            removed.push(child.id)
+          }
         }
-        this.remotePlayerSockets.delete(eq.id)
       }
-      if (
-        !this.isHeldInNonGroundContainer(eq.id) &&
-        !this.ground.has(eq.id) &&
-        !this.remoteEquipmentByItemId.has(eq.id)
-      ) {
+      if (!this.isHeldInNonGroundContainer(eq.id) && !this.ground.has(eq.id)) {
+        removed.push(eq.id)
         this.allById.delete(eq.id)
         for (const childId of this.deleteSocketChildren(eq.id)) {
           removed.push(childId)
@@ -924,7 +991,11 @@ export class ClientInventoryManager implements ClientItemContainers {
         this.removeShopItemById(item.id)
         return
       }
-      if (this.isHeldInLocalPlayerContainer(item.id)) {
+      if (
+        this.isHeldInLocalPlayerContainer(item.id) ||
+        this.ground.has(item.id) ||
+        this.tradePartner.has(item.id)
+      ) {
         return
       }
       const rawIdentified0b =
@@ -998,7 +1069,7 @@ export class ClientInventoryManager implements ClientItemContainers {
                 equippedSlot: item.equippedSlot || existingRemote.equippedSlot,
               }
               playerSlots.set(pSlot, updatedRemote)
-              if (!this.isHeldInLocalPlayerContainer(item.id)) {
+              if (!this.isHeldInNonGroundContainer(item.id) && !this.ground.has(item.id)) {
                 this.allById.set(item.id, updatedRemote)
               }
               break
@@ -1024,7 +1095,12 @@ export class ClientInventoryManager implements ClientItemContainers {
             for (const [mSlot, mItem] of this.mercBySlot.entries()) {
               if (mItem.id === item.id) this.mercBySlot.set(mSlot, updatedMerc)
             }
-            if (!this.isHeldInPlayerNonMercContainer(item.id)) {
+            if (
+              !this.isHeldInPlayerNonMercContainer(item.id) &&
+              !this.ground.has(item.id) &&
+              !this.tradePartner.has(item.id) &&
+              !this.shop.has(item.id)
+            ) {
               this.allById.set(item.id, updatedMerc)
             }
             this.revision++
@@ -1079,14 +1155,23 @@ export class ClientInventoryManager implements ClientItemContainers {
         hasExplicitRawFlags || hasExplicitNumFlags
           ? (nextRawFlags & 0x08) !== 0
           : (item.inSocket ?? existing.inSocket) === true || (nextRawFlags & 0x08) !== 0
+      // D2Client.dll 0x6FB32320 -> D2Common.#11145: reload replaces item data in-place without
+      // leaking stale optional affix/stat fields from `existing`; only structural container placement
+      // falls back to `existing` when omitted on the incoming payload.
       const reloaded: ItemData = {
-        ...existing,
         ...item,
         container: existing.container,
         ownerType: item.ownerType ?? existing.ownerType,
         ownerId: item.ownerId ?? existing.ownerId,
         bodyLoc: item.bodyLoc || existing.bodyLoc,
         equippedSlot: item.equippedSlot || existing.equippedSlot,
+        gridX: item.gridX ?? existing.gridX,
+        gridY: item.gridY ?? existing.gridY,
+        storePage: item.storePage ?? existing.storePage,
+        worldX: item.worldX ?? existing.worldX,
+        worldY: item.worldY ?? existing.worldY,
+        x: item.x ?? existing.x,
+        y: item.y ?? existing.y,
         identified: nextIdentified,
         inSocket: hasInSocketBit,
         rawFlags: nextRawFlags,
@@ -1123,7 +1208,7 @@ export class ClientInventoryManager implements ClientItemContainers {
       if (this.tradePartner.has(id)) this.tradePartner.set(id, reloaded)
       if (this.ground.has(id)) this.ground.set(id, reloaded)
       const remoteLoc = this.remoteEquipmentByItemId.get(id)
-      if (remoteLoc && !this.isHeldInLocalPlayerContainer(id)) {
+      if (remoteLoc && !this.isHeldInNonGroundContainer(id) && !this.ground.has(id)) {
         this.remoteEquipmentByPlayerId.get(remoteLoc.playerId)?.set(remoteLoc.slot, reloaded)
       }
       for (const [parentId, children] of this.sockets.entries()) {
@@ -1140,11 +1225,9 @@ export class ClientInventoryManager implements ClientItemContainers {
         this.syncEmbeddedSocketChildren(reloaded)
       }
       if (!hasInSocketBit && isLocalPlayerOwner && this.cursor !== null) {
-        if (this.cursor.id !== id) {
-          this.clearCursor()
-        } else {
-          this.cursor = null
-        }
+        // D2Client.dll 0x6FB323C9..0x6FB323DD: INVENTORY_SetCursorItem(pInv, NULL) (#10466)
+        // detaches cursor WITHOUT calling FreeClientUnit on the held cursor item or its socket children.
+        this.cursor = null
       }
       this.revision++
       this.hudRevision++
@@ -1176,7 +1259,11 @@ export class ClientInventoryManager implements ClientItemContainers {
         return
       }
       const prevEq = this.equipment.get(item.id) ?? (reqSlot > 0 ? this.equipmentBySlot.get(reqSlot) : undefined)
-      const unequipSlot = reqSlot || (prevEq ? getBodySlot(prevEq) : 0)
+      // D2Client.dll 0x6FB3577C (`#10412` NULL -> return): never fabricate an inventory item on an empty bodyLoc slot.
+      if (!prevEq) {
+        return
+      }
+      const unequipSlot = reqSlot || getBodySlot(prevEq)
       if (unequipSlot === 4) {
         this.activeWeaponSlot4 = 0
       } else if (unequipSlot === 5) {
@@ -1216,11 +1303,9 @@ export class ClientInventoryManager implements ClientItemContainers {
       this.allById.set(storedInv.id, storedInv)
       this.syncEmbeddedSocketChildren(storedInv)
       if (this.cursor !== null) {
-        if (this.cursor.id !== storedInv.id) {
-          this.clearCursor()
-        } else {
-          this.cursor = null
-        }
+        // D2Client.dll 0x6FB3593B: INVENTORY_SetCursorItem(pInv, 0) (#10466) detaches cursor WITHOUT
+        // calling FreeClientUnit on an unrelated held cursor item or its socket children.
+        this.cursor = null
       }
       return
     }
@@ -1234,7 +1319,7 @@ export class ClientInventoryManager implements ClientItemContainers {
         return
       }
       if (container === 'tradePartner' || (this.tradePartner.has(item.id) && !this.isHeldInLocalPlayerContainer(item.id))) {
-        if (this.tradePartner.delete(item.id)) {
+        if (isDeleted && this.tradePartner.delete(item.id)) {
           this.deleteIfUnheld(item.id)
         }
         return
@@ -1246,21 +1331,18 @@ export class ClientInventoryManager implements ClientItemContainers {
       if (!isLocalPlayerOwner) {
         return
       }
-      if (isDeleted || container !== 'cursor' || this.cursor?.id === item.id || this.tradePartner.has(item.id)) {
+      if (isDeleted) {
         const removed = this.removeContainerGridOrCursorItem(item.id)
         if (removed !== undefined) {
           this.deleteIfUnheld(item.id)
         }
         return
       }
-      // Pickup from container grid to local player cursor (IFLAG_DELETED clear, container === 'cursor').
+      // Pickup from container grid to local player cursor (IFLAG_DELETED clear, D2Client.dll 0x6FB34582 #10646):
+      // Strictly requires item membership in owner's container; never deletes ground/shop or fabricates cursor item.
       const removedFromGrid = this.removeContainerGridOrCursorItem(item.id)
-      if (removedFromGrid === undefined && (this.equipment.has(item.id) || this.hasMercItemId(item.id))) {
-        return
-      }
       if (removedFromGrid === undefined) {
-        this.ground.delete(item.id)
-        this.shop.delete(item.id)
+        return
       }
       this.remoteMercShadowedIds.delete(item.id)
       this.remotePlayerShadowedIds.delete(item.id)
@@ -1274,19 +1356,456 @@ export class ClientInventoryManager implements ClientItemContainers {
       return
     }
 
-    // 0x08 Unequip (D2Client.dll 0x6fb35ed0), 0x09 SwapBodyItem IFLAG_SWITCHOUT (0x6fb369e0 -> 0x6fb34300),
-    // and 0x16 OwnedToCursor (0x6fb33790):
-    // At 0x6fb35fee / 0x6fb34437 / 0x6fb34497, D2Client strictly checks `cmp owner, gpPlayerUnit`.
+    // 0x9C action 0x0D HandleItemSwapInContainer (D2Client.dll 0x6FB35AA0 -> 0x6FB33D00 / 0x6FB33EC0):
+    // Looks up existing item (returning if absent) and dispatches strictly on existing item mode:
+    // - in container grid (mode 0) -> 0x6FB33D00: remove from container, recreate if flags&0x01, move to cursor.
+    // - on cursor (mode 4) -> 0x6FB33EC0: reject storePage === 0 (0xFF), place into container WITHOUT clearing cursor.
+    if (action === 0x0d) {
+      if (!isLocalPlayerOwner) {
+        return
+      }
+      const existing0d = this.allById.get(item.id)
+      if (!existing0d) {
+        return
+      }
+      const existingInContainer =
+        this.inventory.has(item.id) ||
+        this.stash.has(item.id) ||
+        this.cube.has(item.id) ||
+        this.tradeSelf.has(item.id) ||
+        this.tradePartner.has(item.id)
+      if (existingInContainer) {
+        this.removeContainerGridOrCursorItem(item.id)
+        if ((numericFlags & 0x01) !== 0) {
+          this.deleteSocketChildren(item.id)
+        }
+        this.remoteMercShadowedIds.delete(item.id)
+        this.remotePlayerShadowedIds.delete(item.id)
+        const cursor0d: ItemData = {
+          ...item,
+          container: 'cursor',
+          location: 4,
+          bodyLoc: 0,
+          equippedSlot: 0,
+        }
+        this.cursor = cursor0d
+        this.allById.set(item.id, cursor0d)
+        this.syncEmbeddedSocketChildren(cursor0d)
+        return
+      }
+      if (this.cursor?.id === item.id) {
+        if (item.invPage === 0xff) {
+          return
+        }
+        const targetPage =
+          item.storePage === 2
+            ? 'tradePartner'
+            : item.storePage === 3
+              ? 'tradeSelf'
+              : item.storePage === 4
+                ? 'cube'
+                : item.storePage === 5
+                  ? 'stash'
+                  : container === 'stash' || container === 'cube' || container === 'tradeSelf' || container === 'tradePartner'
+                    ? container
+                    : 'inventory'
+        const stored0d: ItemData = {
+          ...item,
+          container: targetPage,
+          location: 0,
+        }
+        if (targetPage === 'inventory') this.inventory.set(stored0d.id, stored0d)
+        else if (targetPage === 'stash') this.stash.set(stored0d.id, stored0d)
+        else if (targetPage === 'cube') this.cube.set(stored0d.id, stored0d)
+        else if (targetPage === 'tradeSelf') this.tradeSelf.set(stored0d.id, stored0d)
+        else if (targetPage === 'tradePartner') this.tradePartner.set(stored0d.id, stored0d)
+        this.allById.set(stored0d.id, stored0d)
+        this.syncEmbeddedSocketChildren(stored0d)
+        return
+      }
+      return
+    }
+
+    // 0x9C action 0x10 HandleItemSwapInBelt (D2Client.dll 0x6FB32E10 -> 0x6FB32A00 / 0x6FB32B20):
+    // Looks up existing item (returning if absent) and dispatches strictly on existing item mode:
+    // - in belt (mode 2) -> 0x6FB32A00: remove from belt, move to cursor.
+    // - on cursor (mode 4) -> 0x6FB32B20: place into belt slot WITHOUT clearing cursor or deleting occupant.
+    if (action === 0x10) {
+      if (!isLocalPlayerOwner) {
+        return
+      }
+      const existing10 = this.allById.get(item.id)
+      if (!existing10) {
+        return
+      }
+      if (this.belt.has(item.id)) {
+        this.removeBeltItem(item.id)
+        this.remoteMercShadowedIds.delete(item.id)
+        this.remotePlayerShadowedIds.delete(item.id)
+        const cursor10: ItemData = {
+          ...item,
+          container: 'cursor',
+          location: 4,
+          bodyLoc: 0,
+          equippedSlot: 0,
+        }
+        this.cursor = cursor10
+        this.allById.set(item.id, cursor10)
+        this.syncEmbeddedSocketChildren(cursor10)
+        return
+      }
+      if (this.cursor?.id === item.id) {
+        const bSlot = item.gridX ?? item.x ?? 0
+        const stored10: ItemData = {
+          ...item,
+          container: 'belt',
+          location: 2,
+        }
+        this.belt.set(stored10.id, stored10)
+        this.beltBySlot.set(bSlot, stored10)
+        this.allById.set(stored10.id, stored10)
+        this.syncEmbeddedSocketChildren(stored10)
+        return
+      }
+      return
+    }
+
+    // 0x9D action 0x15 HandleItemUpdateStats (D2Client.dll 0x6FB34F00):
+    // Player-only (0x6FB34F73: owner->type != 0 returns). Dispatches by bitstream location:
+    // 0 (container, self only, storePage!=0), 1 (equipped, self/remote, slot must be occupied),
+    // 2 (belt, self only), 4 (cursor, self only); locations 3/5/6 are no-ops.
+    if (action === 0x15) {
+      if (!isPlayerOwnerType) {
+        return
+      }
+      const loc = item.location
+      if (loc === 3 || loc === 5 || loc === 6) {
+        return
+      }
+      if (loc === 1) {
+        const slot = getBodySlot(item)
+        if (slot <= 0) return
+        if (isRemoteOrUnassignedPlayer) {
+          const pid = item.ownerId
+          const playerSlots = pid ? this.remoteEquipmentByPlayerId.get(pid) : undefined
+          const prevInSlot = playerSlots?.get(slot)
+          if (!prevInSlot) return
+          const prevId = prevInSlot.id
+          if (prevId !== item.id) {
+            playerSlots!.delete(slot)
+            this.releaseRemotePlayerItemIndex(prevId, pid, true)
+            this.deleteIfUnheld(prevId)
+          } else if (!this.isHeldByOtherRemotePlayer(item.id, pid)) {
+            this.remotePlayerSockets.delete(item.id)
+            if (
+              !this.isHeldInNonGroundContainer(item.id) &&
+              !this.ground.has(item.id) &&
+              !this.remotePlayerShadowedIds.has(item.id)
+            ) {
+              this.deleteSocketChildren(item.id)
+            }
+          }
+          const stored15Remote: ItemData = { ...item, container: 'equipment', location: 1 }
+          playerSlots!.set(slot, stored15Remote)
+          this.remoteEquipmentByItemId.set(stored15Remote.id, { playerId: pid!, slot })
+          if (this.isHeldInLocalPlayerContainer(stored15Remote.id)) {
+            this.remotePlayerShadowedIds.add(stored15Remote.id)
+          } else {
+            this.remotePlayerShadowedIds.delete(stored15Remote.id)
+          }
+          if (!this.isHeldInNonGroundContainer(stored15Remote.id) && !this.ground.has(stored15Remote.id)) {
+            this.allById.set(stored15Remote.id, stored15Remote)
+          }
+          return
+        }
+        const prevInSlot = this.equipmentBySlot.get(slot)
+        if (!prevInSlot) return
+        const prevId = prevInSlot.id
+        if (prevId !== item.id) {
+          this.equipment.delete(prevId)
+          this.equipmentBySlot.delete(slot)
+          this.deleteSocketChildren(prevId)
+          this.deleteIfUnheld(prevId)
+        } else {
+          this.deleteSocketChildren(item.id)
+        }
+        const stored15Eq: ItemData = { ...item, container: 'equipment', location: 1 }
+        this.equipment.set(stored15Eq.id, stored15Eq)
+        this.equipmentBySlot.set(slot, stored15Eq)
+        this.allById.set(stored15Eq.id, stored15Eq)
+        this.syncEmbeddedSocketChildren(stored15Eq)
+        if (slot === 4) this.activeWeaponSlot4 = resolveWeaponClassEnum10332(stored15Eq.code)
+        else if (slot === 5) this.activeWeaponSlot5 = resolveWeaponClassEnum10332(stored15Eq.code)
+        if ((numericFlags & 0x08) === 0 && this.cursor !== null) {
+          this.cursor = null
+        }
+        return
+      }
+      if (!isLocalPlayerOwner) {
+        return
+      }
+      if (loc === 0) {
+        if (item.invPage === 0xff) return
+        this.removeItemById(item.id)
+        this.deleteSocketChildren(item.id)
+        const targetCont =
+          item.storePage === 2
+            ? 'tradePartner'
+            : item.storePage === 3
+              ? 'tradeSelf'
+              : item.storePage === 4
+                ? 'cube'
+                : item.storePage === 5
+                  ? 'stash'
+                  : container === 'stash' || container === 'cube' || container === 'tradeSelf' || container === 'tradePartner'
+                    ? container
+                    : 'inventory'
+        const stored15Cont: ItemData = { ...item, container: targetCont, location: 0 }
+        if (targetCont === 'inventory') this.inventory.set(stored15Cont.id, stored15Cont)
+        else if (targetCont === 'stash') this.stash.set(stored15Cont.id, stored15Cont)
+        else if (targetCont === 'cube') this.cube.set(stored15Cont.id, stored15Cont)
+        else if (targetCont === 'tradeSelf') this.tradeSelf.set(stored15Cont.id, stored15Cont)
+        else if (targetCont === 'tradePartner') this.tradePartner.set(stored15Cont.id, stored15Cont)
+        this.allById.set(stored15Cont.id, stored15Cont)
+        this.syncEmbeddedSocketChildren(stored15Cont)
+        if (targetCont !== 'tradePartner' && this.cursor !== null) {
+          this.cursor = null
+        }
+        return
+      }
+      if (loc === 2) {
+        const bSlot = item.gridX ?? item.x ?? 0
+        this.removeItemById(item.id)
+        this.deleteSocketChildren(item.id)
+        const stored15Belt: ItemData = { ...item, container: 'belt', location: 2 }
+        this.belt.set(stored15Belt.id, stored15Belt)
+        this.beltBySlot.set(bSlot, stored15Belt)
+        this.allById.set(stored15Belt.id, stored15Belt)
+        this.syncEmbeddedSocketChildren(stored15Belt)
+        return
+      }
+      if (loc === 4) {
+        this.removeItemById(item.id)
+        this.deleteSocketChildren(item.id)
+        const stored15Cur: ItemData = { ...item, container: 'cursor', location: 4 }
+        this.cursor = stored15Cur
+        this.allById.set(stored15Cur.id, stored15Cur)
+        this.syncEmbeddedSocketChildren(stored15Cur)
+        return
+      }
+      return
+    }
+
+    // 0x9D action 0x16 HandleItemCopyToCursor (D2Client.dll 0x6FB33790):
+    // Frees existing item + socket children, forces STAT_QUANTITY (0x46 = 70) = 1 (0x6FB3381F..26),
+    // never checks IFLAG_DELETED (0x20), and places on local player cursor only.
+    if (action === 0x16) {
+      if (!isLocalPlayerOwner) {
+        return
+      }
+      const reqSlot16 = getBodySlot(item)
+      const prevEq16 = this.equipment.get(item.id)
+      const unequipSlot16 = reqSlot16 || (prevEq16 ? getBodySlot(prevEq16) : 0)
+      if (unequipSlot16 === 4) {
+        this.activeWeaponSlot4 = 0
+      } else if (unequipSlot16 === 5) {
+        this.activeWeaponSlot5 = 0
+      }
+      this.removeItemById(item.id)
+      this.deleteSocketChildren(item.id)
+      this.remoteMercShadowedIds.delete(item.id)
+      this.remotePlayerShadowedIds.delete(item.id)
+      const baseStats16 = Array.isArray(item.stats) ? item.stats : []
+      const hasQtyStat = baseStats16.some((s) => s.statId === 70)
+      const clampedStats16 = hasQtyStat
+        ? baseStats16.map((s) => (s.statId === 70 ? { ...s, value: 1 } : s))
+        : [...baseStats16, { statId: 70, param: 0, value: 1 }]
+      const cursorItem16: ItemData = {
+        ...item,
+        quantity: 1,
+        stats: clampedStats16,
+        container: 'cursor',
+        location: 4,
+        bodyLoc: 0,
+        equippedSlot: 0,
+      }
+      this.cursor = cursorItem16
+      this.allById.set(item.id, cursorItem16)
+      this.syncEmbeddedSocketChildren(cursorItem16)
+      return
+    }
+
+    // 0x9D action 0x09 HandleItemSwapBodyItem (D2Client.dll 0x6FB369E0):
+    // Dispatches STRICTLY on IFLAG_SWITCHIN (0x40 -> 0x6FB35CF0) vs IFLAG_SWITCHOUT (0x80 -> 0x6FB34300);
+    // when NEITHER flag is set, complete no-op (0x6FB36A2A). Non-player/non-local-merc owners are ignored;
+    // local merc switchout removes only from merc slots without touching local cursor.
+    if (action === 0x09) {
+      const isSwitchIn = (numericFlags & 0x40) !== 0
+      const isSwitchOut = !isSwitchIn && (numericFlags & 0x80) !== 0
+      if (!isSwitchIn && !isSwitchOut) {
+        return
+      }
+      const reqSlot09 = getBodySlot(item)
+      if (isLocalMercOwner) {
+        if (isSwitchOut) {
+          this.removeLocalMercItem(item.id, reqSlot09)
+          return
+        }
+        if (reqSlot09 > 0) {
+          if (this.isHeldInPlayerNonMercContainer(item.id)) {
+            return
+          }
+          const prevInSlot = this.mercBySlot.get(reqSlot09)
+          if (prevInSlot && prevInSlot.id !== item.id) {
+            this.merc.delete(prevInSlot.id)
+            this.mercBySlot.delete(reqSlot09)
+            this.deleteIfUnheld(prevInSlot.id)
+          }
+          for (const [oldSlot, oldEq] of [...this.mercBySlot.entries()]) {
+            if (oldSlot !== reqSlot09 && oldEq.id === item.id) {
+              this.mercBySlot.delete(oldSlot)
+            }
+          }
+          const stored09Merc: ItemData = {
+            ...item,
+            container: 'merc',
+            location: 1,
+            bodyLoc: reqSlot09,
+            equippedSlot: reqSlot09,
+          }
+          this.merc.set(stored09Merc.id, stored09Merc)
+          this.mercBySlot.set(reqSlot09, stored09Merc)
+          if (
+            !this.isHeldInPlayerNonMercContainer(stored09Merc.id) &&
+            !this.ground.has(stored09Merc.id) &&
+            !this.tradePartner.has(stored09Merc.id) &&
+            !this.shop.has(stored09Merc.id)
+          ) {
+            this.allById.set(stored09Merc.id, stored09Merc)
+          }
+        }
+        return
+      }
+      if (!isPlayerOwnerType) {
+        return
+      }
+      if (isSwitchOut) {
+        if (isRemoteOrUnassignedPlayer) {
+          const pid = item.ownerId
+          const playerSlots = pid ? this.remoteEquipmentByPlayerId.get(pid) : undefined
+          const targetEq = reqSlot09 > 0 ? playerSlots?.get(reqSlot09) : undefined
+          const targetId = targetEq ? targetEq.id : item.id
+          this.removeRemotePlayerItem(targetId, pid, reqSlot09)
+          return
+        }
+        // Preserve equipment-scoping invariant: never steal or drop an item held in stash/inventory/etc.
+        if (this.isHeldOutsideLocalEquipAndCursor(item.id) && !this.equipment.has(item.id)) {
+          return
+        }
+        // D2Client.dll 0x6FB3436B: look up equipped item by bodyLoc (#11139) first.
+        const slotItem = reqSlot09 > 0 ? this.equipmentBySlot.get(reqSlot09) : this.equipment.get(item.id)
+        const targetId = slotItem ? slotItem.id : item.id
+        const removedEq = this.removeLocalEquipmentItem(targetId, reqSlot09)
+        const isHeldElsewhere = this.isHeldOutsideLocalEquipAndCursor(targetId)
+        const unequipSlot = (removedEq ? getBodySlot(removedEq) : 0) || reqSlot09
+        if (removedEq !== undefined || (reqSlot09 > 0 && !isHeldElsewhere)) {
+          if (unequipSlot === 4) {
+            this.activeWeaponSlot4 = 0
+          } else if (unequipSlot === 5) {
+            this.activeWeaponSlot5 = 0
+          }
+        }
+        if (removedEq === undefined && isHeldElsewhere) {
+          return
+        }
+        if ((numericFlags & 0x01) !== 0) {
+          this.deleteSocketChildren(targetId)
+        }
+        this.remoteMercShadowedIds.delete(targetId)
+        this.remotePlayerShadowedIds.delete(targetId)
+        const cursorItem09: ItemData = {
+          ...(removedEq ?? item),
+          ...item,
+          id: targetId,
+          container: 'cursor',
+          location: 4,
+          bodyLoc: 0,
+          equippedSlot: 0,
+        }
+        this.cursor = cursorItem09
+        this.allById.set(targetId, cursorItem09)
+        this.syncEmbeddedSocketChildren(cursorItem09)
+        return
+      }
+      // isSwitchIn (0x40 -> 0x6FB35CF0): equip into bodyLoc WITHOUT clearing cursor or moving occupant to cursor.
+      if (reqSlot09 <= 0) {
+        return
+      }
+      if (isRemoteOrUnassignedPlayer) {
+        const pid = item.ownerId
+        if (!pid) return
+        let playerSlots = this.remoteEquipmentByPlayerId.get(pid)
+        if (!playerSlots) {
+          playerSlots = new Map<number, ItemData>()
+          this.remoteEquipmentByPlayerId.set(pid, playerSlots)
+        }
+        const prevInSlot = playerSlots.get(reqSlot09)
+        if (prevInSlot && prevInSlot.id !== item.id) {
+          playerSlots.delete(reqSlot09)
+          this.releaseRemotePlayerItemIndex(prevInSlot.id, pid, true)
+          this.deleteIfUnheld(prevInSlot.id)
+        }
+        for (const [oldSlot, oldEq] of [...playerSlots.entries()]) {
+          if (oldSlot !== reqSlot09 && oldEq.id === item.id) {
+            playerSlots.delete(oldSlot)
+          }
+        }
+        const stored09Remote: ItemData = { ...item, container: 'equipment', location: 1 }
+        playerSlots.set(reqSlot09, stored09Remote)
+        this.remoteEquipmentByItemId.set(stored09Remote.id, { playerId: pid, slot: reqSlot09 })
+        if (this.isHeldInLocalPlayerContainer(stored09Remote.id)) {
+          this.remotePlayerShadowedIds.add(stored09Remote.id)
+        } else {
+          this.remotePlayerShadowedIds.delete(stored09Remote.id)
+        }
+        if (!this.isHeldInNonGroundContainer(stored09Remote.id) && !this.ground.has(stored09Remote.id)) {
+          this.allById.set(stored09Remote.id, stored09Remote)
+        }
+        return
+      }
+      const prevCur09 = this.cursor
+      if (prevCur09?.id !== item.id) {
+        this.removeLocalEquipmentItem(item.id, reqSlot09)
+      }
+      const prevInSlot09 = this.equipmentBySlot.get(reqSlot09)
+      if (prevInSlot09 && prevInSlot09.id !== item.id) {
+        this.equipment.delete(prevInSlot09.id)
+        this.equipmentBySlot.delete(reqSlot09)
+        this.deleteIfUnheld(prevInSlot09.id)
+      }
+      const stored09: ItemData = {
+        ...item,
+        container: 'equipment',
+        location: 1,
+        bodyLoc: reqSlot09,
+        equippedSlot: reqSlot09,
+      }
+      this.equipment.set(stored09.id, stored09)
+      this.equipmentBySlot.set(reqSlot09, stored09)
+      this.allById.set(stored09.id, stored09)
+      this.syncEmbeddedSocketChildren(stored09)
+      if (reqSlot09 === 4) this.activeWeaponSlot4 = resolveWeaponClassEnum10332(stored09.code)
+      else if (reqSlot09 === 5) this.activeWeaponSlot5 = resolveWeaponClassEnum10332(stored09.code)
+      return
+    }
+
+    // 0x08 Unequip (D2Client.dll 0x6fb35ed0):
+    // At 0x6fb35fee, D2Client strictly checks `cmp owner, gpPlayerUnit`.
     // For ANY non-local owner (remote players, remote mercs, AND local mercs), removes/frees ONLY from
     // that owner's equipment and NEVER touches the local player's cursor!
     // Only for gpPlayerUnit does it clear activeWeaponSlot4/5 (0x6fb3601c..0x6fb3602a), delete on
     // IFLAG_DELETED (0x20), else move to cursor and clear ITEMFLAG_NOEQUIP (0x4000, 0x6fb360ea..0x6fb36105).
-    const isSwapBodySwitchOut =
-      action === 0x09 &&
-      (((numericFlags & 0x80) !== 0 && (numericFlags & 0x40) === 0) ||
-        container === 'cursor' ||
-        item.location === 4)
-    if (action === 0x08 || isSwapBodySwitchOut || action === 0x16) {
+    if (action === 0x08) {
       const reqSlot = getBodySlot(item)
       if (isRemoteOrUnassignedPlayer) {
         this.removeRemotePlayerItem(item.id, item.ownerId, reqSlot)
@@ -1303,102 +1822,54 @@ export class ClientInventoryManager implements ClientItemContainers {
       if (!isLocalPlayerOwner) {
         return
       }
-      // 0x08 Unequip (0x6FB35F4B) & 0x09 SwitchOut (0x6FB34365) look up exclusively via
-      // D2Common.#11139(pInv, bBodyLoc): strictly equipment-scoped so non-equipped items in
-      // stash/inventory/cube/belt/merc/shop/ground/sockets are NEVER deleted or stolen onto cursor.
-      if (action === 0x08 || isSwapBodySwitchOut) {
-        const removedEq = this.removeLocalEquipmentItem(item.id, reqSlot)
-        const isHeldElsewhere = this.isHeldOutsideLocalEquipAndCursor(item.id)
-        const unequipSlot = (removedEq ? getBodySlot(removedEq) : 0) || reqSlot
-        if (removedEq !== undefined || (reqSlot > 0 && !isHeldElsewhere)) {
-          if (unequipSlot === 4) {
-            this.activeWeaponSlot4 = 0
-          } else if (unequipSlot === 5) {
-            this.activeWeaponSlot5 = 0
-          }
+      const removedEq = this.removeLocalEquipmentItem(item.id, reqSlot)
+      const isHeldElsewhere = this.isHeldOutsideLocalEquipAndCursor(item.id)
+      const unequipSlot = (removedEq ? getBodySlot(removedEq) : 0) || reqSlot
+      if (removedEq !== undefined || (reqSlot > 0 && !isHeldElsewhere)) {
+        if (unequipSlot === 4) {
+          this.activeWeaponSlot4 = 0
+        } else if (unequipSlot === 5) {
+          this.activeWeaponSlot5 = 0
         }
-        if (isDeleted) {
-          if (removedEq !== undefined) {
-            this.deleteIfUnheld(item.id)
-          }
-          return
-        }
-        if (removedEq === undefined && isHeldElsewhere) {
-          return
-        }
-        this.remoteMercShadowedIds.delete(item.id)
-        this.remotePlayerShadowedIds.delete(item.id)
-        const cursorItem: ItemData = {
-          ...item,
-          ...(action === 0x08 ? clearNoEquipFlag113c(item) : {}),
-          container: 'cursor',
-          location: 4,
-          bodyLoc: 0,
-          equippedSlot: 0,
-        }
-        this.cursor = cursorItem
-        this.allById.set(item.id, cursorItem)
-        this.syncEmbeddedSocketChildren(cursorItem)
-        return
-      }
-      // 0x16 OwnedToCursor (D2Client.dll 0x6FB33790): frees/recreates by itemId onto gpPlayer cursor.
-      const prevEq16 = this.equipment.get(item.id)
-      const unequipSlot16 = reqSlot || (prevEq16 ? getBodySlot(prevEq16) : 0)
-      if (unequipSlot16 === 4) {
-        this.activeWeaponSlot4 = 0
-      } else if (unequipSlot16 === 5) {
-        this.activeWeaponSlot5 = 0
       }
       if (isDeleted) {
-        const remoteLoc = this.remoteEquipmentByItemId.get(item.id)
-        if (
-          remoteLoc &&
-          item.ownerId !== undefined &&
-          item.ownerId !== 0 &&
-          remoteLoc.playerId !== item.ownerId
-        ) {
-          this.removeLocalEquipmentItem(item.id, reqSlot)
-          if (this.cursor?.id === item.id) {
-            this.cursor = null
-          }
-          return
+        if (removedEq !== undefined) {
+          this.deleteIfUnheld(item.id)
         }
-        this.removeItemById(item.id)
-        this.deleteSocketChildren(item.id)
         return
       }
-      this.removeItemById(item.id)
+      if (removedEq === undefined && isHeldElsewhere) {
+        return
+      }
       this.remoteMercShadowedIds.delete(item.id)
       this.remotePlayerShadowedIds.delete(item.id)
-      const cursorItem16: ItemData = {
+      const cursorItem: ItemData = {
         ...item,
+        ...clearNoEquipFlag113c(item),
         container: 'cursor',
         location: 4,
         bodyLoc: 0,
         equippedSlot: 0,
       }
-      this.cursor = cursorItem16
-      this.allById.set(item.id, cursorItem16)
-      this.syncEmbeddedSocketChildren(cursorItem16)
+      this.cursor = cursorItem
+      this.allById.set(item.id, cursorItem)
+      this.syncEmbeddedSocketChildren(cursorItem)
       return
     }
 
     // 0x0F RemoveFromBelt (D2Client.dll 0x6fb32c60):
-    // Strictly targets gpPlayer's belt inventory (0x6fb32c81 / 0x6fb32d07 #10646); never removes items
-    // residing solely in other containers (equipment/inventory/stash/cube/merc/shop/ground).
+    // Strictly targets gpPlayer's belt inventory (0x6fb32c81 / 0x6fb32d07 #10646); branches
+    // strictly on IFLAG_DELETED (0x20 at 0x6FB32D8B): if set, frees unit; if clear, moves to cursor.
     if (action === 0x0f) {
       if (!isLocalPlayerOwner) {
         return
       }
-      if (isDeleted || (container !== 'cursor' && item.location !== 4)) {
-        const removedBelt = this.removeBeltItem(item.id)
-        if (removedBelt !== undefined) {
-          this.deleteIfUnheld(item.id)
-        }
+      const removedBelt = this.removeBeltItem(item.id)
+      if (removedBelt === undefined) {
         return
       }
-      const removedBelt = this.removeBeltItem(item.id)
-      if (removedBelt === undefined && (this.isHeldInNonGroundContainer(item.id) || this.ground.has(item.id))) {
+      if (isDeleted) {
+        this.deleteIfUnheld(item.id)
         return
       }
       this.remoteMercShadowedIds.delete(item.id)
@@ -1406,6 +1877,7 @@ export class ClientInventoryManager implements ClientItemContainers {
       const cursorBeltItem: ItemData = {
         ...item,
         container: 'cursor',
+        location: 4,
       }
       this.cursor = cursorBeltItem
       this.allById.set(item.id, cursorBeltItem)
@@ -1413,18 +1885,23 @@ export class ClientInventoryManager implements ClientItemContainers {
       return
     }
 
-    // Remaining cursor-placement actions (0x01 GroundToCursor, 0x02 cursor, 0x12 ToCursor, 0x00/0x04 cursor):
+    // Remaining cursor-placement actions (0x01 GroundToCursor, 0x12 ToCursor):
     // STRICTLY gated on `isLocalPlayerOwner` so non-local players and mercenaries can never hijack local cursor.
-    if (
-      action === 0x01 ||
-      (action === 0x02 && (container === 'cursor' || item.location === 4)) ||
-      action === 0x12 ||
-      ((action === 0x00 || action === 0x04) && (container === 'cursor' || item.location === 4))
-    ) {
+    // Note: 0x00 AddToGround (0x6FB34BB0), 0x02 DroppedToGround (0x6FB34990), and 0x04 PutInContainer (0x6FB34750)
+    // NEVER call SetCursorItem even if malformed wire location === 4.
+    // 0x6FB34B17 (`0x01` PickedFromGround): strictly verifies bitstream mode == 4 when provided.
+    if (action === 0x01 && item.location !== undefined && item.location !== 4) {
+      return
+    }
+    if (action === 0x01 || action === 0x12) {
       if (!isLocalPlayerOwner) {
         return
       }
       this.removeItemById(item.id)
+      // D2Client.dll 0x6FB33A48 (0x12 ToCursor -> 0x6FB56EF0 -> 0x6FB32550): recursively free old socket children.
+      if (action === 0x12) {
+        this.deleteSocketChildren(item.id)
+      }
       this.remoteMercShadowedIds.delete(item.id)
       this.remotePlayerShadowedIds.delete(item.id)
       const cursorItem: ItemData = {
@@ -1435,6 +1912,31 @@ export class ClientInventoryManager implements ClientItemContainers {
       this.allById.set(item.id, cursorItem)
       this.syncEmbeddedSocketChildren(cursorItem)
       return
+    }
+
+    // 0x9D action 0x17 HandleItemWeaponSwitch (D2Client.dll 0x6FB369B0 -> 0x6FB35B30):
+    // - 0x6FB35B5E (`cmpl $0x0, (%edi)`): strictly player (`ownerType === 0`) ONLY — never mercenaries (`ownerType === 1`).
+    // - 0x6FB35B9B (`ITEMS_CheckItemFlag(item, 0x01)`): requires `ITEM_FLAG_EQUIPPED (0x01)`.
+    if (action === 0x17) {
+      if (!isPlayerOwnerType || (numericFlags & 0x01) === 0) {
+        return
+      }
+    }
+    // 0x9D action 0x14 HandleItemMoveToBodyLoc (D2Client.dll 0x6FB354E0):
+    // For gpPlayer (0x6FB3555C..0x6FB35599), requires existing item in local player's container (#10646);
+    // returns early if absent.
+    if (action === 0x14 && isLocalPlayerOwner) {
+      const existsInLocalInv =
+        this.inventory.has(item.id) ||
+        this.cursor?.id === item.id ||
+        this.stash.has(item.id) ||
+        this.cube.has(item.id) ||
+        this.tradeSelf.has(item.id) ||
+        this.belt.has(item.id) ||
+        this.equipment.has(item.id)
+      if (!existsInLocalInv) {
+        return
+      }
     }
 
     const isBodyEquipAction =
@@ -1463,6 +1965,25 @@ export class ClientInventoryManager implements ClientItemContainers {
         effectiveContainer = 'tradePartner'
       } else {
         effectiveContainer = 'tradeSelf'
+      }
+    }
+
+    // 0x9C action 0x04 HandleItemPutInContainer (D2Client.dll 0x6FB34750):
+    // Rejects bInvPage == 0xFF (wire location === 0 && storePage === 0, or malformed location === 4 && storePage === 0)
+    // at 0x6FB348F8 before mutating any container or allById.
+    if (
+      action === 0x04 &&
+      ((item.location === 0 && item.invPage === 0xff) ||
+        (item.location === 4 && (item.storePage === 0 || item.invPage === 0xff)))
+    ) {
+      return
+    }
+    // 0x9D action 0x07 HandleItemIndirectSwapBodyItem (D2Client.dll 0x6FB361A0, jump table 0x6FB36518):
+    // Early-returns when bodyLoc is outside {4, 5, 11, 12} (entries 2..6 for 6..10 jump to 0x6FB364F1).
+    if (action === 0x07 && effectiveContainer !== 'socket') {
+      const slot07 = getBodySlot(item)
+      if (!isValidIndirectSwapSlot(slot07)) {
+        return
       }
     }
 
@@ -1510,19 +2031,8 @@ export class ClientInventoryManager implements ClientItemContainers {
           }
           const prevInSlot = mercSlots.get(slot)
           if (prevInSlot && prevInSlot.id !== storedRemote.id) {
-            const counterpartSlot = action === 0x17 ? getSwapCounterpartSlot(slot) : 0
-            if (counterpartSlot > 0 && !mercSlots.has(counterpartSlot)) {
-              const displaced: ItemData = {
-                ...prevInSlot,
-                bodyLoc: counterpartSlot,
-                equippedSlot: counterpartSlot,
-              }
-              mercSlots.set(counterpartSlot, displaced)
-              this.remoteEquipmentByMercItemId.set(displaced.id, { mercId, slot: counterpartSlot })
-            } else {
-              mercSlots.delete(slot)
-              this.releaseRemoteMercItemIndex(prevInSlot.id, mercId, true)
-            }
+            mercSlots.delete(slot)
+            this.releaseRemoteMercItemIndex(prevInSlot.id, mercId, true)
           }
           mercSlots.set(slot, storedRemote)
           this.remoteEquipmentByMercItemId.set(storedRemote.id, { mercId, slot })
@@ -1607,7 +2117,11 @@ export class ClientInventoryManager implements ClientItemContainers {
         return
       }
       if (isRemotePlayerParent && (!isLocalParent || this.remotePlayerShadowedIds.has(parentId))) {
-        if (isLocalParent || this.isHeldInLocalPlayerContainer(storedChild.id)) {
+        if (
+          isLocalParent ||
+          this.isHeldInNonGroundContainer(storedChild.id) ||
+          this.ground.has(storedChild.id)
+        ) {
           const prev = this.remotePlayerSockets.get(parentId) ?? []
           this.remotePlayerSockets.set(parentId, [...prev.filter((x) => x.id !== storedChild.id), storedChild])
         } else {
@@ -1618,15 +2132,34 @@ export class ClientInventoryManager implements ClientItemContainers {
         }
         return
       }
-      if (!isLocalParent && this.isHeldInLocalPlayerContainer(storedChild.id)) {
+      if (
+        !isLocalParent &&
+        (this.isHeldInNonGroundContainer(storedChild.id) ||
+          this.ground.has(storedChild.id) ||
+          this.remoteEquipmentByItemId.has(storedChild.id))
+      ) {
+        return
+      }
+      // D2Client.dll 0x6FB338B5 (0x9D action 0x13 AddToSocket): require host item exists (never insert under key 0).
+      if (action === 0x13 && (parentId <= 0 || (!isLocalParent && !this.allById.has(parentId)))) {
         return
       }
     }
 
-    // Protect live local player items (including socketed children) from colliding tradePartner / shop IDs.
+    // Protect live local player / ground / shop / tradePartner items from colliding tradePartner / shop IDs.
     if (
-      (effectiveContainer === 'tradePartner' || effectiveContainer === 'shop') &&
-      this.isHeldInLocalPlayerContainer(item.id)
+      effectiveContainer === 'tradePartner' &&
+      (this.isHeldInLocalPlayerContainer(item.id) ||
+        this.ground.has(item.id) ||
+        this.shop.has(item.id))
+    ) {
+      return
+    }
+    if (
+      effectiveContainer === 'shop' &&
+      (this.isHeldInLocalPlayerContainer(item.id) ||
+        this.ground.has(item.id) ||
+        this.tradePartner.has(item.id))
     ) {
       return
     }
@@ -1656,6 +2189,13 @@ export class ClientInventoryManager implements ClientItemContainers {
     } else {
       // Remove previous placement of this item ID before placing into target container
       prevItem = this.removeItemById(item.id)
+      if (
+        (action === 0x04 && (numericFlags & 0x01) !== 0) ||
+        (action === 0x02 && (numericFlags & 0x01) !== 0) ||
+        action === 0x03
+      ) {
+        this.deleteSocketChildren(item.id)
+      }
     }
 
     const rawIdentified =
@@ -1666,24 +2206,16 @@ export class ClientInventoryManager implements ClientItemContainers {
           : typeof item.flags === 'number'
             ? (item.flags & 0x10) !== 0
             : effectiveContainer === 'equipment' || effectiveContainer === 'merc'
-    const wasGambleShopItem =
-      effectiveContainer !== 'shop' &&
-      Boolean(
-        prevItem?.container === 'shop' ||
-          (prevItem as any)?.isGambleMystery === true ||
-          (item as any).isGambleMystery === true ||
-          (item as any).flags?.gamble === true,
-      )
-    const isIdentified = wasGambleShopItem ? true : rawIdentified
+    // D2Client.dll 0x6FB333F0 / 0x6FB335C0 / 0x6FB34750: NEVER forge IFLAG_IDENTIFIED (0x10) locally
+    // for items leaving a shop or gamble mystery; identification arrives from the server after C2S 0x37.
+    const isIdentified = rawIdentified
     const stored: ItemData = {
       ...item,
       container: effectiveContainer,
       identified: isIdentified,
       ...(effectiveContainer === 'shop' && !isIdentified
         ? { isGambleMystery: true }
-        : wasGambleShopItem || isIdentified
-          ? { isGambleMystery: false }
-          : {}),
+        : { isGambleMystery: false }),
       ...(isIdentified
         ? {
             flags: typeof item.flags === 'number' ? ((item.flags | 0x10) >>> 0) : (item.flags as any),
@@ -1730,7 +2262,7 @@ export class ClientInventoryManager implements ClientItemContainers {
                 playerId: stored.ownerId,
                 slot: counterpartSlot,
               })
-              if (!this.isHeldInLocalPlayerContainer(displaced.id) && !this.ground.has(displaced.id)) {
+              if (!this.isHeldInNonGroundContainer(displaced.id) && !this.ground.has(displaced.id)) {
                 this.allById.set(displaced.id, displaced)
               }
             } else {
@@ -1745,9 +2277,9 @@ export class ClientInventoryManager implements ClientItemContainers {
             this.remotePlayerShadowedIds.add(stored.id)
           } else {
             this.remotePlayerShadowedIds.delete(stored.id)
-            if (!this.ground.has(stored.id)) {
-              this.allById.set(stored.id, stored)
-            }
+          }
+          if (!this.isHeldInNonGroundContainer(stored.id) && !this.ground.has(stored.id)) {
+            this.allById.set(stored.id, stored)
           }
         } else {
           this.releaseRemotePlayerItemIndex(stored.id, stored.ownerId, true)
@@ -1758,7 +2290,15 @@ export class ClientInventoryManager implements ClientItemContainers {
       return
     }
 
-    if (!(isLocalMercOwner && this.isHeldInPlayerNonMercContainer(stored.id))) {
+    if (
+      !(
+        isLocalMercOwner &&
+        (this.isHeldInPlayerNonMercContainer(stored.id) ||
+          this.ground.has(stored.id) ||
+          this.tradePartner.has(stored.id) ||
+          this.shop.has(stored.id))
+      )
+    ) {
       this.allById.set(stored.id, stored)
     }
     if (
@@ -1836,17 +2376,6 @@ export class ClientInventoryManager implements ClientItemContainers {
               } else if (counterpartSlot === 5) {
                 this.activeWeaponSlot5 = resolveWeaponClassEnum10332(displaced.code)
               }
-            } else if (action === 0x09 && !this.cursor) {
-              this.equipment.delete(prevInSlot.id)
-              const cursorPrevItem: ItemData = {
-                ...prevInSlot,
-                container: 'cursor',
-                location: 4,
-                bodyLoc: 0,
-                equippedSlot: 0,
-              }
-              this.cursor = cursorPrevItem
-              this.allById.set(prevInSlot.id, cursorPrevItem)
             } else {
               this.equipment.delete(prevInSlot.id)
               this.deleteIfUnheld(prevInSlot.id)
@@ -1855,16 +2384,19 @@ export class ClientInventoryManager implements ClientItemContainers {
           this.equipmentBySlot.set(slot, stored)
           // D2Client.dll 0x6FB31B70 -> D2Common.#10332 (0x6FD72470): store weapon-class enum for slots 4/5,
           // and zero slot 4/5 when a weapon vacates it (e.g. 0x17 switching into empty slot 11/12, 0x6FB351A7/B4).
-          const prevEqSlot = prevItem?.container === 'equipment' ? getBodySlot(prevItem) : 0
-          if (prevEqSlot === 4 && slot !== 4 && !this.equipmentBySlot.has(4)) {
-            this.activeWeaponSlot4 = 0
-          } else if (prevEqSlot === 5 && slot !== 5 && !this.equipmentBySlot.has(5)) {
-            this.activeWeaponSlot5 = 0
-          }
-          if (slot === 4) {
-            this.activeWeaponSlot4 = resolveWeaponClassEnum10332(stored.code)
-          } else if (slot === 5) {
-            this.activeWeaponSlot5 = resolveWeaponClassEnum10332(stored.code)
+          // Note: 0x9D action 0x14 (0x6FB354E0 MoveToBodyLoc) NEVER calls 0x6FB31B70 (`[0x6FBCBF58/5C]`).
+          if (action !== 0x14) {
+            const prevEqSlot = prevItem?.container === 'equipment' ? getBodySlot(prevItem) : 0
+            if (prevEqSlot === 4 && slot !== 4 && !this.equipmentBySlot.has(4)) {
+              this.activeWeaponSlot4 = 0
+            } else if (prevEqSlot === 5 && slot !== 5 && !this.equipmentBySlot.has(5)) {
+              this.activeWeaponSlot5 = 0
+            }
+            if (slot === 4) {
+              this.activeWeaponSlot4 = resolveWeaponClassEnum10332(stored.code)
+            } else if (slot === 5) {
+              this.activeWeaponSlot5 = resolveWeaponClassEnum10332(stored.code)
+            }
           }
         }
         this.equipment.set(stored.id, stored)
@@ -1885,6 +2417,16 @@ export class ClientInventoryManager implements ClientItemContainers {
         }
         this.belt.set(stored.id, stored)
         this.beltBySlot.set(bSlot, stored)
+        // D2Client.dll 0x6FB33C33 / 0x6FB33C9A (0x9C action 0x0E PutInBelt):
+        // unconditionally detach cursor (#10466(pInv, 0)) and stamp quick-slot byte [x+0x6FBCC484]=1 for x < 4.
+        if (action === 0x0e && isLocalPlayerOwner) {
+          if (this.cursor !== null) {
+            this.cursor = null
+          }
+          if (bSlot >= 0 && bSlot < 4) {
+            this.beltQuickSlotFlags[bSlot] = 1
+          }
+        }
         break
       }
       case 'merc': {
@@ -1926,7 +2468,28 @@ export class ClientInventoryManager implements ClientItemContainers {
       case 'socket': {
         const parentId = stored.ownerId ?? 0
         const prev = this.sockets.get(parentId) ?? []
-        this.sockets.set(parentId, [...prev.filter(x => x.id !== stored.id), stored])
+        const nextKids = [...prev.filter(x => x.id !== stored.id), stored]
+        this.sockets.set(parentId, nextKids)
+        // D2Client.dll 0x6FB33967..0x6FB339AF (0x9D action 0x13 AddToSocket):
+        // update host usedSockets/socketedChildCount and clear local cursor when !(flags & 0x08).
+        const hostItem = parentId > 0 ? this.allById.get(parentId) : undefined
+        if (hostItem) {
+          const nextCount = Math.max(hostItem.usedSockets ?? 0, nextKids.length)
+          ;(hostItem as { usedSockets?: number; socketedChildCount?: number }).usedSockets = nextCount
+          ;(hostItem as { usedSockets?: number; socketedChildCount?: number }).socketedChildCount = Math.max(
+            hostItem.socketedChildCount ?? 0,
+            nextKids.length,
+          )
+        }
+        if (
+          action === 0x13 &&
+          !item.inSocket &&
+          (numericFlags & 0x08) === 0 &&
+          (this.isDirectlyInPlayerNonMercContainer(parentId) || this.hasMercItemId(parentId)) &&
+          this.cursor !== null
+        ) {
+          this.cursor = null
+        }
         this.hudRevision++
         break
       }
@@ -1936,6 +2499,18 @@ export class ClientInventoryManager implements ClientItemContainers {
     }
     if (effectiveContainer !== 'socket') {
       this.syncEmbeddedSocketChildren(stored)
+    }
+    // D2Client.dll 0x6FB32660 (called by 0x6FB34750 0x9C action 0x04):
+    // For gpPlayerUnit, when bInvPage != 1 (not partner trade offer), detaches cursor (#10466(pInv, 0))
+    // without freeing a different held item; partner trade (storePage === 2) preserves cursor.
+    if (
+      action === 0x04 &&
+      isLocalPlayerOwner &&
+      effectiveContainer !== 'tradePartner' &&
+      effectiveContainer !== 'socket' &&
+      this.cursor !== null
+    ) {
+      this.cursor = null
     }
   }
 
@@ -1965,6 +2540,64 @@ export class ClientInventoryManager implements ClientItemContainers {
   }
 
   /**
+   * Strips and frees ALL local player inventory items (`D2Client.dll 0x6FB34DAA` -> `D2Common.#11162`
+   * `0x6FD71710..0x6FD71747`): zeroes cursor (`[pInv+0x20]=0`) and removes every remaining node across
+   * equipment (incl. swap slots 11/12), inventory, belt, stash, cube, and cursor (preserving trade state).
+   */
+  clearAllPlayerInventory(): number[] {
+    const idsToDelete = new Set<number>()
+    for (const id of this.equipment.keys()) idsToDelete.add(id)
+    for (const it of this.equipmentBySlot.values()) idsToDelete.add(it.id)
+    for (const id of this.inventory.keys()) idsToDelete.add(id)
+    for (const id of this.belt.keys()) idsToDelete.add(id)
+    for (const it of this.beltBySlot.values()) idsToDelete.add(it.id)
+    for (const id of this.stash.keys()) idsToDelete.add(id)
+    for (const id of this.cube.keys()) idsToDelete.add(id)
+    if (this.cursor) idsToDelete.add(this.cursor.id)
+
+    this.activeWeaponSlot4 = 0
+    this.activeWeaponSlot5 = 0
+    if (idsToDelete.size === 0) {
+      return []
+    }
+    this.revision++
+    this.hudRevision++
+    this.equipment.clear()
+    this.equipmentBySlot.clear()
+    this.inventory.clear()
+    this.belt.clear()
+    this.beltBySlot.clear()
+    this.stash.clear()
+    this.cube.clear()
+    this.cursor = null
+
+    const removed: number[] = []
+    for (const id of idsToDelete) {
+      const surviving = this.findSurvivingItemById(id)
+      if (surviving) {
+        this.allById.set(id, surviving)
+        if (
+          this.remotePlayerShadowedIds.has(id) &&
+          !this.isHeldInNonGroundContainer(id) &&
+          !this.ground.has(id)
+        ) {
+          this.remotePlayerShadowedIds.delete(id)
+          for (const childId of this.deleteSocketChildren(id)) {
+            removed.push(childId)
+          }
+        }
+      } else {
+        removed.push(id)
+        this.allById.delete(id)
+        for (const childId of this.deleteSocketChildren(id)) {
+          removed.push(childId)
+        }
+      }
+    }
+    return removed
+  }
+
+  /**
    * Strips and frees all local player equipped (node-3) items (`equipment` and `equipmentBySlot`)
    * plus their socket children, preserving inventory/belt/stash/cube/cursor/merc containers
    * (`S2C 0x74 PlayerCorpseAssign`, `D2Client.dll 0x6fac9603..0x6fac96cd`).
@@ -1988,12 +2621,21 @@ export class ClientInventoryManager implements ClientItemContainers {
     this.equipmentBySlot.clear()
     const removed: number[] = []
     for (const id of idsToDelete) {
-      removed.push(id)
-      if (
-        !this.isHeldInNonGroundContainer(id) &&
-        !this.ground.has(id) &&
-        !this.remoteEquipmentByItemId.has(id)
-      ) {
+      const surviving = this.findSurvivingItemById(id)
+      if (surviving) {
+        this.allById.set(id, surviving)
+        if (
+          this.remotePlayerShadowedIds.has(id) &&
+          !this.isHeldInNonGroundContainer(id) &&
+          !this.ground.has(id)
+        ) {
+          this.remotePlayerShadowedIds.delete(id)
+          for (const childId of this.deleteSocketChildren(id)) {
+            removed.push(childId)
+          }
+        }
+      } else {
+        removed.push(id)
         this.allById.delete(id)
         for (const childId of this.deleteSocketChildren(id)) {
           removed.push(childId)
@@ -2068,12 +2710,21 @@ export class ClientInventoryManager implements ClientItemContainers {
     this.mercBySlot.clear()
     const removed: number[] = []
     for (const id of idsToDelete) {
-      removed.push(id)
-      if (
-        !this.isHeldInNonGroundContainer(id) &&
-        !this.ground.has(id) &&
-        !this.remoteEquipmentByItemId.has(id)
-      ) {
+      const surviving = this.findSurvivingItemById(id)
+      if (surviving) {
+        this.allById.set(id, surviving)
+        if (
+          this.remotePlayerShadowedIds.has(id) &&
+          !this.isHeldInNonGroundContainer(id) &&
+          !this.ground.has(id)
+        ) {
+          this.remotePlayerShadowedIds.delete(id)
+          for (const childId of this.deleteSocketChildren(id)) {
+            removed.push(childId)
+          }
+        }
+      } else {
+        removed.push(id)
         this.allById.delete(id)
         for (const childId of this.deleteSocketChildren(id)) {
           removed.push(childId)
@@ -2129,5 +2780,6 @@ export class ClientInventoryManager implements ClientItemContainers {
     this.allById.clear()
     this.activeWeaponSlot4 = 0
     this.activeWeaponSlot5 = 0
+    this.beltQuickSlotFlags.fill(0)
   }
 }

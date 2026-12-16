@@ -1023,7 +1023,7 @@ export function MONREG_RestoreRoomMonstersFromNode113c(
   if (pGame === 0 || pRoom === 0) return
 
   const sp = bootInitGapStackPtr
-  bootInitGapStackPtr = (sp + 0x30) >>> 0
+  bootInitGapStackPtr = (sp + 0x40) >>> 0
   try {
     DUNGEON_GetRoomCoordinates113c(m, pRoom, sp)
     const roomX = m.u32(sp) | 0
@@ -1059,7 +1059,7 @@ export function MONREG_RestoreRoomMonstersFromNode113c(
       if (nAnimMode !== 0x0c && bChaosSealsCleared !== 0 && nClassId !== 0xf3) {
         const pSaveBlockSkip = m.u32((pMon + 0x24) >>> 0) >>> 0
         if (pSaveBlockSkip !== 0) {
-          DRLGPRESET_FreeSaveHeaderBlock113c(m, pMemPool, (pMon + 0x24) >>> 0)
+          DRLGPRESET_FreeSaveHeaderBlock113c(m, pMemPool, pSaveBlockSkip)
         }
         fogFreeMemPool113c(m, pMon)
         pMon = pNext
@@ -1159,6 +1159,63 @@ export function MONREG_RestoreRoomMonstersFromNode113c(
                 wSpawnFlags,
                 hooks,
               )
+            }
+            if (pSpawned === 0) {
+              const pOutX = (sp + 0x20) >>> 0
+              const pOutY = (sp + 0x24) >>> 0
+              m.setU32(pOutX, 0)
+              m.setU32(pOutY, 0)
+              if (
+                REGPOP_FindPackSpawnCoords113c(
+                  m,
+                  pRoom,
+                  pGame,
+                  0,
+                  nClassId,
+                  pOutX,
+                  pOutY,
+                  0,
+                  hooks,
+                ) !== 0
+              ) {
+                pSpawned = MONSTER_SpawnAtCoords_6FD0F450_113c(
+                  m,
+                  dwSavedGuid,
+                  nClassId,
+                  nAnimMode,
+                  pGame,
+                  pRoom,
+                  m.u32(pOutX) | 0,
+                  m.u32(pOutY) | 0,
+                  -1,
+                  wSpawnFlags,
+                  hooks,
+                )
+              }
+            }
+            if (pSpawned === 0) {
+              const pCoord = (sp + 0x28) >>> 0
+              const ppOutRoom = (sp + 0x30) >>> 0
+              m.setU32(pCoord, posX >>> 0)
+              m.setU32((pCoord + 0x04) >>> 0, posY >>> 0)
+              m.setU32(ppOutRoom, 0)
+              COLLISION_FindFreeCoordsNear113c(m, pRoom, pCoord, 1, 0x3c01, ppOutRoom)
+              const pFallbackRoom = m.u32(ppOutRoom) >>> 0
+              if (pFallbackRoom !== 0) {
+                pSpawned = MONSTER_SpawnAtCoords_6FD0F450_113c(
+                  m,
+                  dwSavedGuid,
+                  nClassId,
+                  nAnimMode,
+                  pGame,
+                  pFallbackRoom,
+                  m.u32(pCoord) | 0,
+                  m.u32((pCoord + 0x04) >>> 0) | 0,
+                  -1,
+                  wSpawnFlags,
+                  hooks,
+                )
+              }
             }
           }
           let nAlignment = 0
@@ -1284,7 +1341,7 @@ export function MONREG_RestoreRoomMonstersFromNode113c(
 
       const pSaveDesc = m.u32((pMon + 0x24) >>> 0) >>> 0
       if (pSaveDesc !== 0) {
-        DRLGPRESET_FreeSaveHeaderBlock113c(m, pMemPool, (pMon + 0x24) >>> 0)
+        DRLGPRESET_FreeSaveHeaderBlock113c(m, pMemPool, pSaveDesc)
       }
       fogFreeMemPool113c(m, pMon)
       pMon = pNext

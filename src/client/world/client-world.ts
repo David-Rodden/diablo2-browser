@@ -65,7 +65,9 @@ import {
   type CharacterAnimSpeedParams,
 } from '../../common/units/char-anim-speed.ts'
 import { getMonsterSizeXByHcIdx } from '../../common/units/monster-mapping.ts'
+import { MONSTATS_113C_ROWS } from '../../common/units/monstats-113c-data.ts'
 import { isTownNpcHcIdx } from '../../common/units/npc-table.ts'
+import { decodeDt1TileFootstepMaterial0x6FAD1E80 } from '../audio/footstep-113c.ts'
 import {
   MONMODE_DEAD,
   MONMODE_DEATH,
@@ -82,7 +84,9 @@ import {
 } from '../../common/path/index.ts'
 import { NpcMotion, type NpcMotionUnit } from '../motion/npc-motion.ts'
 import { isTownLevel } from '../../common/world/scene-population.ts'
+import { getLevelLighting } from '../../common/world/levels-meta.ts'
 import { CANONICAL_113C_OBJECTS, getNpcPlaceholderHcIdx } from '../../common/world/objects-meta.ts'
+import { OBJECTS_TXT_113C, getObjectsTxtRecord113c } from '../../common/world/objects-txt-113c.ts'
 import {
   ClientUnit,
   makeUnitKey,
@@ -146,6 +150,7 @@ import {
   spawnTaintedSunShowAtAltarImpl,
   spawnAnyaRescueShowAtAnyaImpl,
   spawnHoradricStaffChildImpl,
+  dispatchMonUniqueEvent113c,
   startScreenShakeImpl,
   triggerMonsterDeathFxImpl,
   triggerMonsterGetHitFxImpl,
@@ -199,6 +204,7 @@ import {
   applyWorldEventImpl,
   executeCharsiImbueImpl,
   noteOutgoingCommandImpl,
+  recalcUnitEquipment0x6FB32FE0,
 } from './world-event-applier.ts'
 import { clearClientMonsterDeadModeOverlays113c } from './monster-overlays-113c.ts'
 
@@ -713,8 +719,22 @@ export class ClientWorld {
     emitMonsterModeSoundImpl.call(this as unknown as ClientWorldInternal, unit, rawMode, skillId)
   }
 
+  /** 1.13c D2Client `0x6FB6F935` ("PopupHireling" user preference): suppresses merc hire tip when true. */
+  popupHirelingDisabled = false
+
   /** MonStats ids queued by S2C 0xA4 (D2Client.dll 0x6fb5d760 -> 0x6fb1a0c0) for asset preloading. */
   readonly _monsterPreloadRequests: number[] = []
+
+  /**
+   * Transient skill message rewrite from 1.13c D2Client `0x6FAC9030` (`sCheckSkillMessage`):
+   * when `AttackNoMana=1` falls back to Attack (0), clears `itemGuid` (`0xFFFFFFFF`, native skill)
+   * on the outgoing skill command prediction.
+   */
+  _pendingSkillFallback0x6FAC9030: { readonly hand: 'left' | 'right'; readonly skillId: number; readonly itemGuid: number } | null = null
+
+  setPendingSkillFallback0x6FAC9030(hand: 'left' | 'right', skillId: number, itemGuid: number): void {
+    this._pendingSkillFallback0x6FAC9030 = { hand, skillId, itemGuid }
+  }
 
   /** Returns and clears the MonStats ids the server asked the client to preload (S2C 0xA4). */
   drainMonsterPreloadRequests(): number[] {
@@ -751,6 +771,15 @@ export class ClientWorld {
   private _worldstoneShakeArmed = false
   /** 0x6fbd3478: the worldstone shake of the current level visit was created. */
   private _worldstoneShakeSpawned = false
+  /** `D2Client.dll 0x6FACBE90`: previous local player area / town flag `[0x6FBCB7FC]`, LOS draw flag `[0x6FBCBF74]` (`#10685`), and NPC welcome-back monster classIds (`0x6FAFA3D0`). */
+  private _lastRoomChangeAreaId = 0
+  private _wasPlayerInTown = false
+  private _roomLosDrawFlag = false
+  readonly _npcWelcomeBackFlags = new Set<number>()
+  /** `D2Client.dll 0x6FBCC4C4`: last global combat/flee sound tick (`0x6FAD2C10` 4-tick cooldown). */
+  _lastCombatSoundTick = -100
+  /** `D2Client.dll 0x6FADB1EC..0x6FADB299`: pending C2S `0x4B` RequestEntityUpdate queue driven by `dwFlags & 0x800000` + `dwFlagsEx & 0x20`. */
+  readonly _pendingEntityUpdateRequests: Array<{ readonly unitType: number; readonly id: number }> = []
   private _screenShake: ScreenShakeState = {
     active: false,
     startMs: 0,
@@ -837,6 +866,86 @@ export class ClientWorld {
       },
       onUnitUpdated: (npcUnit, prevMode, animRestarted) =>
         this.syncClientUnitFromNpcMotion(npcUnit, prevMode, animRestarted),
+      getLocalPlayerPos: () =>
+        this._self.x !== 0 || this._self.y !== 0 ? { x: this._self.x, y: this._self.y } : null,
+      onMonUniqueEvent: (npcUnit, evIdx) => {
+        const u = this._monsters.get(npcUnit.dwUnitId)
+        if (u) {
+          dispatchMonUniqueEvent113c(this as unknown as ClientWorldInternal, u, evIdx)
+        }
+      },
+      onMonsterAttachOverlay: (npcUnit, overlayId) => {
+        const u = this._monsters.get(npcUnit.dwUnitId)
+        if (u) {
+          this.attachServerOverlay(u, overlayId)
+        }
+      },
+      onEvilHutDeathObject: (npcUnit) => {
+        const u = this._monsters.get(npcUnit.dwUnitId)
+        if (!u) return
+        const clientObjId = 940000 + ((this._nextOverlayId++ & 0x7fff))
+        this.apply({
+          type: 'UnitAssign',
+          unit: {
+            unitType: 'object',
+            id: clientObjId,
+            classId: 478,
+            x: u.x,
+            y: u.y,
+            mode: 2,
+            flags: 0x200000,
+          },
+        })
+      },
+      onCatapultMode4End: (npcUnit) => {
+        const u = this._monsters.get(npcUnit.dwUnitId)
+        if (u) {
+          u.targetUnit = undefined
+        }
+      },
+      onSplEndDeathSplit: (npcUnit) => {
+        // D2Client.dll 0x6FAFE3CF -> 0x6FAFD610: MonStats.bin SplEndDeath === 1 -> wMinion1
+        // (fetishshaman1..5 278..282 -> fetish1..5 141..145; fetishshaman6..8 662..664 -> fetish6..8 656..658).
+        const u = this._monsters.get(npcUnit.dwUnitId)
+        if (!u) return
+        const SPL_END_DEATH_MINION1_113C: Readonly<Record<number, number>> = {
+          278: 141,
+          279: 142,
+          280: 143,
+          281: 144,
+          282: 145,
+          662: 656,
+          663: 657,
+          664: 658,
+        }
+        const splitTarget = SPL_END_DEATH_MINION1_113C[u.classId]
+        if (splitTarget !== undefined) {
+          this.npcMotion.changeMonsterClass0x6FAFD610(u.id, splitTarget)
+          u.classId = splitTarget
+          const monRow = MONSTATS_113C_ROWS[splitTarget]
+          if (monRow) {
+            const diffIdx = Math.max(0, Math.min(2, this.difficulty | 0)) as 0 | 1 | 2
+            u.stats.set(36, monRow.resDm[diffIdx] ?? 0, 0)
+            u.stats.set(37, monRow.resMa[diffIdx] ?? 0, 0)
+            u.stats.set(39, monRow.resFi[diffIdx] ?? 0, 0)
+            u.stats.set(41, monRow.resLi[diffIdx] ?? 0, 0)
+            u.stats.set(43, monRow.resCo[diffIdx] ?? 0, 0)
+            u.stats.set(45, monRow.resPo[diffIdx] ?? 0, 0)
+          }
+          this.initMonsterPaletteIndex(u)
+        }
+      },
+      onSpiderLayStep: (npcUnit) => {
+        // D2Client.dll 0x6FADA700 -> 0x6FB078F0: STATE_SPIDERLAY (22) spawns client spider web trail on new sub-tile.
+        const u = this._monsters.get(npcUnit.dwUnitId)
+        if (!u || u.dead) return
+        this.spawnMissileByKey('spidergoolay', u.x, u.y, u.x, u.y, {
+          ownerType: 'monster',
+          ownerId: u.id,
+          sourceSkillId: 173,
+          skillLevel: 1,
+        })
+      },
     })
   }
 
@@ -866,25 +975,22 @@ export class ClientWorld {
       return this.npcMotion.getUnit(unitId) ?? null
     }
     if (unitType === 0) {
+      // D2Client.dll 0x6FADA070 / 0x6FB56040: look up in server unit table 0x6fbba608;
+      // return null immediately if absent (never synthesize a missing player from _self.x/y).
       const playerUnit = this.getUnit('player', unitId)
-      const isSelf = unitId === this.selfId || (this.selfId === 0 && unitId === 1)
-      let px = playerUnit ? playerUnit.x : 0
-      let py = playerUnit ? playerUnit.y : 0
-      if (px === 0 && py === 0 && isSelf && (this._self.x !== 0 || this._self.y !== 0)) {
-        px = this._self.x
-        py = this._self.y
-      }
-      if (!playerUnit && px === 0 && py === 0) {
+      if (!playerUnit) {
         return null
       }
+      const px = playerUnit.x
+      const py = playerUnit.y
       let pathUnit = this._playerPathUnits.get(unitId)
       if (!pathUnit || !pathUnit.pDynamicPath) {
         const created: PathUnit = {
           dwUnitType: UNIT_PLAYER,
-          dwClassId: playerUnit?.classId ?? 0,
+          dwClassId: playerUnit.classId,
           dwUnitId: unitId,
-          dwAnimMode: playerUnit?.mode ?? 1,
-          dwFlags: playerUnit?.dead ? 0x10000 : 0,
+          dwAnimMode: playerUnit.mode,
+          dwFlags: playerUnit.dead ? 0x10000 : 0,
           dwFlagEx: 0,
           pDynamicPath: null,
           pStaticPath: null,
@@ -895,8 +1001,8 @@ export class ClientWorld {
         this._playerPathUnits.set(unitId, created)
         pathUnit = created
       }
-      pathUnit.dwAnimMode = playerUnit?.mode ?? 1
-      pathUnit.dwFlags = playerUnit?.dead ? 0x10000 : 0
+      pathUnit.dwAnimMode = playerUnit.mode
+      pathUnit.dwFlags = playerUnit.dead ? 0x10000 : 0
       if (pathUnit.pDynamicPath) {
         const room = this.npcMotion.findOrCreateRoomAt(Math.floor(px), Math.floor(py), null)
         pathUnit.pDynamicPath.pRoom = room
@@ -905,6 +1011,50 @@ export class ClientWorld {
         PATH_UpdateClientCoords(pathUnit.pDynamicPath)
       }
       return pathUnit
+    }
+    // D2Client.dll 0x6FADA070 / 0x6FB56040: resolve server object (2), item (4), and tile (5) units!
+    if (unitType === 2 || unitType === 4 || unitType === 5) {
+      const targetUnit = this.getUnit(unitType, unitId)
+      if (!targetUnit) return null
+      const tx = Math.floor(targetUnit.x)
+      const ty = Math.floor(targetUnit.y)
+      const room = this.npcMotion.findOrCreateRoomAt(tx, ty, null)
+      let objTxt: PathUnit['objectTxt'] = null
+      if (unitType === 2) {
+        const meta = CANONICAL_113C_OBJECTS[targetUnit.classId]
+        const rec =
+          Number.isInteger(targetUnit.classId) &&
+          targetUnit.classId >= 0 &&
+          targetUnit.classId < OBJECTS_TXT_113C.length
+            ? getObjectsTxtRecord113c(targetUnit.classId)
+            : undefined
+        const mask = meta?.hasCollisionMask ?? 0
+        objTxt = {
+          sizeX: meta?.sizeX ?? 0,
+          sizeY: meta?.sizeY ?? 0,
+          isDoor: (rec?.isDoor ?? 0) !== 0 || Boolean(meta?.isDoor),
+          orientation: 0,
+          blocksVis: false,
+          blockMissile: false,
+          subClass: targetUnit.classId === 59 || targetUnit.classId === 60 ? 4 : 0,
+          hasCollision: [0, 1, 2, 3, 4, 5, 6, 7].map((m) => ((mask >>> m) & 1) !== 0),
+        }
+      }
+      return {
+        dwUnitType: unitType as PathUnit['dwUnitType'],
+        dwClassId: targetUnit.classId,
+        dwUnitId: unitId,
+        dwAnimMode: targetUnit.mode,
+        dwFlags: targetUnit.flags,
+        dwFlagEx: targetUnit.flagsEx,
+        pDynamicPath: null,
+        pStaticPath: {
+          room,
+          x: tx,
+          y: ty,
+        },
+        objectTxt: objTxt,
+      }
     }
     return null
   }
@@ -921,7 +1071,12 @@ export class ClientWorld {
     unit.x = npcUnit.preciseX
     unit.y = npcUnit.preciseY
     unit.hitClass = npcUnit.hitClass
-    unit.monsterData17 = npcUnit.monsterData17
+    if (npcUnit.monsterData17Updated) {
+      unit.monsterData17 = npcUnit.monsterData17
+    }
+    if (unit.monsterSkills && npcUnit.monsterSkills !== unit.monsterSkills) {
+      npcUnit.monsterSkills = unit.monsterSkills
+    }
     unit.lastServerX = npcUnit.lastServerX
     unit.lastServerY = npcUnit.lastServerY
     if (npcUnit.pDynamicPath) {
@@ -1466,15 +1621,25 @@ export class ClientWorld {
     return this._lastSelfDriftCheck
   }
 
-  /**
-   * Re-evaluates cached local-player derived state driven by equipped items
-   * (`D2Client.dll 0x6fb32fe0`: called by S2C 0x3E when `stat != 0x46`, S2C 0x7D, and S2C 0x1D..0x1F stats 0/2/12).
-   */
-  recalcSelfEquipment(): void {
+  /** Internal cache refresh called by `recalcUnitEquipment0x6FB32FE0` (avoids recursion). */
+  refreshSelfEquipmentCaches(): void {
     this.invalidatePlayerLightCache()
     this.syncPlayerSetBonusStates(this.selfId)
     this.refreshSelfLocomotionAnimSpeed()
     this._equipmentRecalcSeq++
+  }
+
+  /**
+   * Re-evaluates local-player equipped items (`D2Client.dll 0x6fb32fe0` with `0x6fb31b90`/`0x6fb32410`
+   * vital & skill save/restore + 100-iteration `ITEM_FLAG_NOEQUIP` fixed-point pass).
+   */
+  recalcSelfEquipment(): void {
+    const selfUnit = this.selfId !== 0 ? this.getUnit('player', this.selfId) : undefined
+    if (selfUnit) {
+      recalcUnitEquipment0x6FB32FE0(this as unknown as ClientWorldInternal, selfUnit)
+      return
+    }
+    this.refreshSelfEquipmentCaches()
   }
 
   /** Last S2C 0x2A NPCTransaction; display-only (gold/items come from stat and item packets). */
@@ -1988,6 +2153,44 @@ export class ClientWorld {
     this._nearRoomObjectFinder = finder
   }
 
+  private _tileMaterialGetter: ((subX: number, subY: number) => number) | null = null
+  private _isSpeechPlayingGetter: (() => boolean) | null = null
+
+  /**
+   * Registers the DT1 floor-tile `materialFlags` getter (`D2Client.dll 0x6FAD26A0`) so footstep
+   * audio resolves snow (`0x400`) / wood (`0x80`) / etc. from the active `LevelView`.
+   */
+  setTileMaterialGetter(getter: ((subX: number, subY: number) => number) | null): void {
+    this._tileMaterialGetter = getter
+  }
+
+  /**
+   * Queries the decoded DT1 footstep material (`1..6`, or `undefined` to fall back to `SoundEnviron.material1`)
+   * at world sub-tile `(subX, subY)` (`D2Client.dll 0x6FAD26A0` -> `0x6FAD1E80`).
+   */
+  queryTileFootstepMaterial(subX: number, subY: number): number | undefined {
+    const getter = this._tileMaterialGetter
+    if (!getter) return undefined
+    const flags = getter(Math.trunc(subX), Math.trunc(subY))
+    if (flags > 0) {
+      const mat = decodeDt1TileFootstepMaterial0x6FAD1E80(flags)
+      if (mat > 0) return mat
+    }
+    return undefined
+  }
+
+  /**
+   * Registers the active-speech query (`D2Client.dll 0x6FB37BD0`) used by `0x6FAD371F` to suppress
+   * GH/KB hit vocals while speech is playing.
+   */
+  setIsSpeechPlayingGetter(getter: (() => boolean) | null): void {
+    this._isSpeechPlayingGetter = getter
+  }
+
+  isSpeechPlaying(): boolean {
+    return this._isSpeechPlayingGetter ? Boolean(this._isSpeechPlayingGetter()) : false
+  }
+
   /**
    * Registers an optional world sub-tile collision callback (`true` = blocked wall/obstacle).
    */
@@ -2049,7 +2252,7 @@ export class ClientWorld {
    *   (`classId === 341 || 342` in `mode === 2`) record `_unblockedSubTiles` to clear static
    *   `COLLIDE_DOOR` bits (`UNITS_FreeCollisionPath` `0x6FD818C0`).
    */
-  private updateObjectCollisionFootprint(unit: ClientUnit): void {
+  private updateObjectCollisionFootprint(unit: ClientUnit, forceClearDoorCollision = false): void {
     if (unit.unitType !== 'object') return
     const unitKey = unit.key
     this.clearObjectCollisionFootprint(unitKey)
@@ -2083,7 +2286,10 @@ export class ClientWorld {
     // 1.13c `Objects.txt` `HasCollision0..7`: collision is per anim-mode.
     const hcMask = meta?.hasCollisionMask ?? 0
     const modeBit = unit.mode >= 0 && unit.mode <= 7 ? unit.mode : 0
-    const hasCollision = ((hcMask >>> modeBit) & 1) !== 0
+    const hasCollision =
+      forceClearDoorCollision && meta?.isDoor === true
+        ? false
+        : ((hcMask >>> modeBit) & 1) !== 0
     const left = Math.floor(unit.x) - (sizeX >>> 1)
     const bottom = Math.floor(unit.y) - (sizeY >>> 1)
     if (!hasCollision) {
@@ -2213,7 +2419,7 @@ export class ClientWorld {
     targetY: number,
     opts?: SpawnMissileOptions,
   ): ClientUnit {
-    return spawnMissileByKeyImpl.call(
+    const missile = spawnMissileByKeyImpl.call(
       this as unknown as ClientWorldInternal,
       missileKey,
       startX,
@@ -2222,6 +2428,14 @@ export class ClientWorld {
       targetY,
       opts,
     )
+    if (opts?.isMultishotCopy !== true && opts?.ownerType === 'monster' && opts.ownerId !== undefined) {
+      const ownerMon = this._monsters.get(opts.ownerId)
+      if (ownerMon) {
+        // D2Client.dll 0x6FAD12F0 evIdx = 4 (e.g. umod 29 multishot fan 0x6FAD0180).
+        dispatchMonUniqueEvent113c(this as unknown as ClientWorldInternal, ownerMon, 4, missile)
+      }
+    }
+    return missile
   }
 
   /** One martial-arts release tier (`SkillCltDoFunc` slot of Skills.txt `cltprgfunc[tier - 1]`). */
@@ -2321,6 +2535,68 @@ export class ClientWorld {
   /** Special quest event 19 (0x6fb02410). */
   armWorldstoneShake(): void {
     this._worldstoneShakeArmed = true
+  }
+
+  get portalLevelFlags(): number {
+    return this._self.portalFlags
+  }
+
+  get roomLosDrawFlag(): boolean {
+    return this._roomLosDrawFlag
+  }
+
+  drainEntityUpdateRequests(): Array<{ readonly unitType: number; readonly id: number }> {
+    return this._pendingEntityUpdateRequests.splice(0)
+  }
+
+  /**
+   * `D2Client.dll 0x6FACBE90` (`PlayerOnRoomChanged`):
+   * - ORs exact 16-level `D2Common.#10805` portal bit into `this._self.portalFlags` (`pPlayerData+0x2C`).
+   * - Detects `wasTown && !nowTown` (`[0x6FBCB7FC]` 1 -> 0) and runs `0x6FAFA3D0` cleanup
+   *   (closes active NPC interaction, clears NPC motion lock, marks town NPC welcome-back classIds).
+   * - Caches per-room LOS-draw flag (`D2Common.#10685`, `[0x6FBCBF74]`).
+   */
+  onPlayerRoomChanged0x6FACBE90(levelId: number, roomLosDraw?: boolean): void {
+    if (!Number.isInteger(levelId) || levelId <= 0) return
+    if (levelId === this._lastRoomChangeAreaId) return
+    const prevWasTown = this._wasPlayerInTown
+    const nowIsTown = isTownLevel(levelId)
+    this._lastRoomChangeAreaId = levelId
+    this._wasPlayerInTown = nowIsTown
+    // D2Client.dll 0x6FACBE90 -> D2Common.#10805 -> #10187: OR exact 16-level portal bit into pPlayerData+0x2C.
+    const pBit = getPortalLevelBit113c(levelId)
+    if (pBit !== 0) {
+      this._self.portalFlags = (this._self.portalFlags | pBit) >>> 0
+    }
+    // D2Common.#10685 (0x6FD8BDA0): indoor/maze rooms (dwPresetType==1) or LOSDraw-flagged preset rooms -> true; outdoor -> false.
+    this._roomLosDrawFlag = roomLosDraw !== undefined ? roomLosDraw : (getLevelLighting(levelId)?.isInside === true)
+    // 0x6FACBEDB..0x6FACBEFD -> 0x6FAFA3D0: town -> non-town transition clears lingering NPC interact & sets welcome-back classIds.
+    if (prevWasTown && !nowIsTown) {
+      if (this._npcInteraction.npcId !== null) {
+        const activeNpcId = this._npcInteraction.npcId
+        this.npcMotion.setNpcInteractionLock(activeNpcId, false)
+        this._s2cReplayShopOpen = false
+        this._containers.clearShop()
+        this._npcInteraction = {
+          ...this._npcInteraction,
+          npcId: null,
+          infoNpcId: null,
+          unitType: undefined,
+          window: 'none',
+          activeWindow: 'none',
+          npcInfoRaw: undefined,
+          npcTalkRaw: undefined,
+          messages: undefined,
+          allMessages: undefined,
+          hadWantsInteract: undefined,
+        }
+      }
+      for (const m of this._monsters.values()) {
+        if (m.isNpc || isTownNpcHcIdx(m.classId)) {
+          this._npcWelcomeBackFlags.add(m.classId)
+        }
+      }
+    }
   }
 
   /**
@@ -2476,19 +2752,26 @@ export class ClientWorld {
     }
   }
 
-  /** The caster's current target unit (`0x6FB55F70`): the explicit target (corpses included), else the skill target search. */
+  /**
+   * The caster's current target unit (`D2Client.dll 0x6FB55F70` -> `0x6FADA0B0` + `D2Common.#10392`):
+   * validates `(unitType, id)` strictly in the unit table, clears stale `caster.targetUnit` on miss,
+   * and returns `undefined` when absent/removed (never falling back across unit types or to proximity bystanders).
+   */
   private resolveSkillDoTargetUnit(
     caster: ClientUnit,
-    skillId: number,
-    targetX: number,
-    targetY: number,
+    _skillId: number,
+    _targetX: number,
+    _targetY: number,
   ): ClientUnit | undefined {
     const ref = caster.targetUnit
-    if (ref !== undefined) {
-      const explicit = this.getUnit(ref.unitType as UnitType, ref.id) ?? this._monsters.get(ref.id)
-      if (explicit && explicit !== caster && explicit.unitType !== 'missile') return explicit
+    if (ref === undefined) return undefined
+    const explicit = this.getUnit(ref.unitType as UnitType, ref.id)
+    if (!explicit) {
+      caster.targetUnit = undefined
+      return undefined
     }
-    return resolveSkillTargetUnit113c(this as unknown as ClientWorldInternal, caster, skillId, targetX, targetY)
+    if (explicit === caster || explicit.unitType === 'missile') return undefined
+    return explicit
   }
 
   private applySkillCastToUnit(
@@ -2770,8 +3053,8 @@ export class ClientWorld {
    *   `SEED_InitLowSeed(&unit->pSeed, nextLo)`.
    */
   private seedUnitFromActiveRoom(unit: ClientUnit, existed: boolean): void {
-    // 0x51 (object / tile) always replaces any existing unit with the same (type, id) (0x6fb57360);
-    // 0x59 (player) and 0xAC (monster) only allocate and seed a unit when it was not already present.
+    // 0x6FB57360 replaces existing server units (object/tile/player/non-merc monster) with a fresh instance
+    // (existed = false), while own-merc reuse keeps the existing unit and skips re-seeding.
     if (existed && unit.unitType !== 'object' && unit.unitType !== 'tile') {
       return
     }
@@ -2797,20 +3080,27 @@ export class ClientWorld {
 
   /**
    * 0x6fb57a5a..0x6fb57b5b (still inside the monster create 0x6fb57780, after the room seed): the unit's palette
-   * index (gfx+0x38). A unique re-seeds the unit seed through 0x6fb039e0 (#1516 / #1517).
+   * index (gfx+0x38) and base palette (gfx+0x34). Queries directed hostility (`0x6fad1b10 -> 0x6faffd90` bit 0x08).
    */
   initMonsterPaletteIndex(unit: ClientUnit): void {
-    unit.paletteIndex = resolveMonsterPaletteIndex113c({
+    const ownerId = unit.ownerId ?? 0
+    const isHostileOwner =
+      ownerId > 0 &&
+      this.selfId > 0 &&
+      ownerId !== this.selfId &&
+      ((this.getPlayerRelationFlags(this.selfId, ownerId) & 0x08) !== 0 ||
+        (this.getPlayerRelationFlags(ownerId, this.selfId) & 0x08) !== 0)
+    const idx = resolveMonsterPaletteIndex113c({
       classId: unit.classId,
       flags: unit.flags ?? 0,
       nameSeed: unit.nameSeed,
       superUniqueId: unit.superUniqueId,
       difficulty: this.difficulty,
       seed: unit.seed,
-      // 0x6fad1b10 → 0x6faffd90(local, owner, 8): roster flag 8 (hostile). PvP hostility is disabled in this port
-      // (issue #909 R3), so any owner is friendly.
-      hasFriendlyOwner: unit.ownerId !== undefined && unit.ownerId !== 0,
+      hasFriendlyOwner: ownerId > 0 && !isHostileOwner,
     })
+    unit.basePaletteIndex = idx
+    unit.paletteIndex = idx
   }
 
   private isSelfUnit(u: ClientUnit): boolean {
@@ -3739,9 +4029,16 @@ export class ClientWorld {
     this._pendingQuestObjectInteract = null
     this._pendingMeleeAttack = null
     this._lastQuestQolHint = null
-    // D2Client.dll 0x6faf6a30: reset NPC welcome-back / intro-played flags.
+    // D2Client.dll 0x6faf6a30: reset NPC welcome-back / intro-played flags and per-game room/sound/request state.
     this._npcTalkFlagsByAct.clear()
     this._npcIntroPlayedIds.clear()
+    this._lastRoomChangeAreaId = 0
+    this._wasPlayerInTown = false
+    this._roomLosDrawFlag = false
+    this._npcWelcomeBackFlags.clear()
+    this._pendingEntityUpdateRequests.length = 0
+    this._pendingSkillFallback0x6FAC9030 = null
+    this._lastCombatSoundTick = -100
     this._pendingCloseCancelablePanels = false
     this._closeCancelablePanelsSeq = 0
     this._equipmentRecalcSeq = 0

@@ -4439,7 +4439,7 @@ export function stepFallenSliceFrame113c(
     return 1
   }
 
-  const fired = EVENT_UpdateTimers113c(m, pGame, (_mem, _g, pUnit, evType, arg14, arg18, _fn, pNode) => {
+  const fired = EVENT_UpdateTimers113c(m, pGame, (_mem, _g, pUnit, evType, arg14, arg18, pfnHandler, pNode) => {
     if (pUnit === 0) return
     const uType = m.get(pUnit, D2UnitStrc.dwUnitType)
     const uId = m.get(pUnit, D2UnitStrc.dwUnitId)
@@ -5028,6 +5028,7 @@ export function stepFallenSliceFrame113c(
           onModeEnd(_m, _pg, pMon, entry) {
             if (entry.pfnEnd === VA_MONSTER_END_DEATH_113C) {
               MONSTER_EndDeath113c(world, pMon)
+              syncActRoomsAndUnitsIntoWorld113c(world)
             } else if (entry.pfnEnd === VA_MONSTER_END_KNOCKBACK_113C) {
               preserveMonsterSameRoomCoordNode113c(
                 m,
@@ -5172,7 +5173,7 @@ export function stepFallenSliceFrame113c(
         MISSILE_DestroyDataAndEvents113c(m, pUnit, pGame)
       }
     } else if (uType === UNIT_ITEM) {
-      dispatchItemTimerEventK3_113c(m, pGame, pUnit, evType)
+      dispatchItemTimerEventK3_113c(m, pGame, pUnit, evType, pfnHandler, arg14, arg18)
     }
     },
     [
@@ -6885,10 +6886,24 @@ export function buildActRoomsCalleesForGame113c(pGame: number): ActRoomsCallees1
         return OBJECTS_SpawnShrineFromGroupEntry_6FC527D0_113c(mem, pg, pr, nObjectId, 0, nProb)
       }
       if (nFnVa === 0x6fc50800) {
-        return OBJECTS_PopulateBarrelClustersInRoom_6FC50800_113c(mem, pg, pr, nDensity)
+        return OBJECTS_PopulateBarrelClustersInRoom_6FC50800_113c(
+          mem,
+          pg,
+          pr,
+          nDensity,
+          nObjectId,
+          nProb,
+        )
       }
       if (nFnVa === 0x6fc50150) {
-        return OBJECTS_PopulateCrateClustersInRoom_6FC50150_113c(mem, pg, pr, nDensity)
+        return OBJECTS_PopulateCrateClustersInRoom_6FC50150_113c(
+          mem,
+          pg,
+          pr,
+          nDensity,
+          nObjectId,
+          nProb,
+        )
       }
       if (nFnVa === 0x6fc53260) {
         return OBJECTS_SpawnDensityWithSecondaryTorch113c(mem, pg, pr, nDensity, nObjectId, nProb)

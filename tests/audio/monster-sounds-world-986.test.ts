@@ -27,7 +27,9 @@ describe('Issue #986: 1.13c MonStats/MonSounds monster SFX in ClientWorld & Audi
     expect(resolveMonsterSoundProfileId113c({ classId: 19 })).toBe('fallen')
     expect(resolveMonsterSoundProfileId113c({ classId: 5 })).toBe('zombie')
     expect(resolveMonsterSoundProfileId113c({ classId: 5, isUnique: true })).toBe('zombieunique')
-    expect(resolveMonsterSoundProfileId113c({ classId: 5, isChampion: true })).toBe('zombieunique')
+    // D2Client.dll 0x6FAD2AE6 / 0x6FAFC0D0: UMonSound is selected ONLY for Unique (0x08) or Minion (0x10), NOT Champion (0x04).
+    expect(resolveMonsterSoundProfileId113c({ classId: 5, isChampion: true })).toBe('zombie')
+    expect(resolveMonsterSoundProfileId113c({ classId: 5, isMinion: true })).toBe('zombieunique')
     expect(
       resolveMonsterSoundProfileId113c({
         classId: 45,
@@ -223,7 +225,8 @@ describe('Issue #986: 1.13c MonStats/MonSounds monster SFX in ClientWorld & Audi
     expect(world.drainWorldSoundRequests()).toHaveLength(0)
 
     const frozenUnit = world.getUnit('monster', 801)!
-    frozenUnit.states.add(43)
+    // 1.13c D2Client.dll 0x6FAD36D0: STATE_FREEZE (1) suppresses monster death vocal
+    frozenUnit.states.add(1)
     world.apply({
       type: 'UnitMode',
       unitType: 1,
@@ -299,7 +302,7 @@ describe('Issue #986: 1.13c MonStats/MonSounds monster SFX in ClientWorld & Audi
     })
     world.drainWorldSoundRequests()
 
-    // 1. Entering WL (mode=2) schedules all FsCnt=3 footsteps across the walk cycle
+    // 1. Entering WL (mode=2) emits the entry footstep; subsequent steps are driven by 25Hz tickUnitFootsteps25Hz113cImpl
     world.apply({
       type: 'UnitMode',
       unitType: 1,
@@ -308,10 +311,8 @@ describe('Issue #986: 1.13c MonStats/MonSounds monster SFX in ClientWorld & Audi
       at: { x: 5100, y: 5100 },
     })
     const modeWalkReqs = world.drainWorldSoundRequests().filter((r) => r.soundId === 2720)
-    expect(modeWalkReqs).toHaveLength(3)
+    expect(modeWalkReqs).toHaveLength(1)
     expect(modeWalkReqs[0]?.delayTicks).toBeUndefined()
-    expect(modeWalkReqs[1]?.delayTicks).toBeGreaterThan(0)
-    expect(modeWalkReqs[2]?.delayTicks).toBeGreaterThan(modeWalkReqs[1]!.delayTicks!)
 
     // Reset to NU (mode=1) and start a sustained UnitMove across the room (5100, 5100) -> (5112, 5112)
     world.apply({
@@ -331,13 +332,13 @@ describe('Issue #986: 1.13c MonStats/MonSounds monster SFX in ClientWorld & Audi
       to: { x: 5112, y: 5112 },
     })
 
-    // First tick drains the queued 0x67 cmd=0x01 and enters WL (3 footsteps); subsequent ticks wrap the walk animation and re-emit footsteps
+    // First tick drains the queued 0x67 cmd=0x01 and enters WL; subsequent 25Hz ticks re-emit cyclic footsteps without double-emission
     let totalSustainedWalkFootsteps = 0
     for (let i = 0; i < 30; i++) {
       world.tick(40)
       totalSustainedWalkFootsteps += world.drainWorldSoundRequests().filter((r) => r.soundId === 2720).length
     }
-    expect(totalSustainedWalkFootsteps).toBeGreaterThanOrEqual(6)
+    expect(totalSustainedWalkFootsteps).toBeGreaterThanOrEqual(3)
   })
 
   it('Issues #1321 & #1322: resolves 1.13c HitClass (D2Client.dll 0x6fad27e0) and Block (0x6fad21c0) sounds, decodes 0x0D hitClass, and emits player get-hit & block sounds', () => {
@@ -396,7 +397,13 @@ describe('Issue #986: 1.13c MonStats/MonSounds monster SFX in ClientWorld & Audi
     const plr0cReqs = world.drainWorldSoundRequests().map((r) => r.soundId)
     expect(plr0cReqs).toEqual([329, 2902])
 
-    // Player block (mode=9, hitClass=0x0A arrow)
+    // Player block (mode=9, hitClass=0x0A arrow) requires equipped shield or dual claws (D2Client.dll 0x6FAC9830)
+    world.containers.applyItemEvent(
+      0x06,
+      { id: 5001, itemId: 5001, code: 'buc ', rawCode: 'buc ', location: 1, bodyLoc: 5, equippedSlot: 5, container: 'equipment' } as any,
+      'equipment',
+      1,
+    )
     world.apply({
       type: 'UnitMode',
       unitType: 0,

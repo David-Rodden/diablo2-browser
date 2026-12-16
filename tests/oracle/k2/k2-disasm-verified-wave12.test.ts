@@ -643,11 +643,13 @@ function createWave12World() {
     m.setU16((0x6fde9c58 + wp * 4 + 2) >>> 0, (1 << (wp & 15)) & 0xffff)
   }
 
-  // Game struct with initialized timer queue, MonReg table (+0xf0), and non-zero RNG seed
+  // Game struct with initialized timer queue, MonReg table (+0xf0), Act 0 (+0xbc), and non-zero RNG seed
   const pGame = m.alloc(0x1f00) >>> 0
   m.setU32((pGame + 0x50) >>> 0, 0x12345678)
   m.setU32((pGame + 0x54) >>> 0, 0x29a)
   m.setU32((pGame + 0xa8) >>> 0, 100)
+  const pAct0 = m.alloc(0x60) >>> 0
+  m.setU32((pGame + 0xbc) >>> 0, pAct0)
   const pMonReg = m.alloc(0x400) >>> 0
   for (let lvl = 0; lvl < 140; lvl++) {
     m.setU32((pGame + 0xf0 + lvl * 4) >>> 0, pMonReg)

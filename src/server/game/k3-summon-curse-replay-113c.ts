@@ -72,7 +72,12 @@ import {
   SKILLS_SrvDo_Valkyrie_6FCB5980_113c,
 } from './k2-w14b1-113c.ts'
 import { SKILLS_SrvDo_SummonPetWithAiInit_6FCB6310_113c } from './k2-w15b1-113c.ts'
+import { ITEMMODE_UnitTimerNoop113c } from './k2-combat-core-w1-113c.ts'
 import { ITEMS_ClearAllDupeAndCommandFlags_6FCBB340_113c } from './k2-w2b4-113c.ts'
+import {
+  ITEMS_ExpireTimedStatSubListsEvent_6FCF1780_113c,
+  SUNIT_ClearPlayerTimeoutEvent_6FD00410_113c,
+} from './k2-w2b8-113c.ts'
 import { PLAYER_SendInventoryItemsSyncPackets_6FC57C90_113c } from './k2-w5b1-113c.ts'
 import { NET_SendPacket7F_PartyMemberLifeAndLevel_6FCAE2A0_113c } from './k2-w6b2-113c.ts'
 import { SKILLS_SrvDo067_NecromancerCurseRadius_6FC705D0_113c } from './k2-w7b1-113c.ts'
@@ -807,22 +812,43 @@ export function scanFriendlyPetTargetsForEvilMonsterK3_113c(
 }
 
 /**
- * Dispatches `UNIT_ITEM` (`uType === 4`) timer events (`0x6FCFA480` self-repair / replenish quantity).
+ * Dispatches `UNIT_ITEM` (`uType === 4`) timer events matching `D2Game:0x6FCAEDD0`
+ * (`pfnHandler != 0` custom callback, otherwise `0x6FD1B110[3]=0x6FCFA480`, `[4]=0x6FCF1790`, `[12]=0x6FCF1780`).
  */
 export function dispatchItemTimerEventK3_113c(
   m: Memory113c,
   pGame: number,
   pItem: number,
   evType: number,
+  pfnHandler = 0,
+  arg14 = 0,
+  arg18 = 0,
 ): void {
   if (pItem === 0 || m.get(pItem, D2UnitStrc.dwUnitType) !== UNIT_ITEM) return
-  if (evType === 0 || evType === 3) {
-    bindK2KernelGlobals113c(m)
-    ITEMS_ProcessItemDurabilityAndStackReplenish_6FCFA480_113c(
-      m as SparseMemory113c,
-      pGame,
-      pItem,
-    )
+  const fn = pfnHandler >>> 0
+  if (fn !== 0) {
+    if (fn === 0x6fd00410) {
+      SUNIT_ClearPlayerTimeoutEvent_6FD00410_113c(m, pGame, pItem, evType, arg14, arg18)
+    }
+    return
+  }
+  switch (evType | 0) {
+    case 3:
+      bindK2KernelGlobals113c(m)
+      ITEMS_ProcessItemDurabilityAndStackReplenish_6FCFA480_113c(
+        m as SparseMemory113c,
+        pGame,
+        pItem,
+      )
+      break
+    case 4:
+      ITEMMODE_UnitTimerNoop113c(m, pGame, pItem)
+      break
+    case 12:
+      ITEMS_ExpireTimedStatSubListsEvent_6FCF1780_113c(m, pGame, pItem)
+      break
+    default:
+      break
   }
 }
 

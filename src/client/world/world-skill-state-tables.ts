@@ -613,6 +613,11 @@ export interface SpawnMissileOptions {
    * Replaces `Vel + VelLev*lvl/8` and is not clamped by MaxVel (D2Common 0x6FDCC4C2 has no clamp).
    */
   readonly velocity?: number | undefined
+  /**
+   * Internal re-entry guard for `D2Client.dll 0x6FAD0180` (`MonUMod 29` multishot):
+   * prevents flanking multishot copies from recursively re-dispatching `evIdx = 4`.
+   */
+  readonly isMultishotCopy?: boolean | undefined
   /** Missile param flag 0x4000: no CreateLight for this missile (0x6FB6365B). */
   readonly noLight?: boolean | undefined
   /**

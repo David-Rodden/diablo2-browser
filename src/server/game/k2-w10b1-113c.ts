@@ -908,7 +908,7 @@ export function SKILLS_SrvDo_Telekinesis_6FC631C0_113c(
       if (bKnockback !== 0) {
         m.setU8((pDmg + 0x4) >>> 0, (m.u8((pDmg + 0x4) >>> 0) | 0x9) & 0xff)
       }
-      SUNITDMG_ApplyDamage113c(m, edi, esi, ebp, pDmg)
+      SUNITDMG_ApplyDamage113c(m, edi, esi, ebp, pDmg, 1, undefined, 1)
       SUNITDMG_ApplySideEffectsAndKill113c(m, edi, esi, ebp, pDmg)
     })
     return 1

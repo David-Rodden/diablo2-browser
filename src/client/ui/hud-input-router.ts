@@ -47,7 +47,11 @@ import { SkillTreePanel } from './skill-tree-panel.ts'
 import { isModalDomOverlayOpen } from './dom-overlay.ts'
 import { isExtendedViewport } from '../view/viewport-profile.ts'
 import { getSoundIdByName113c } from '../../common/audio/sounds-113c.ts'
-import { resolveItemDropSoundId113c } from '../audio/item-drop-sound-113c.ts'
+import {
+  resolveItemDropSoundId113c,
+  resolveItemUseSoundId113c,
+  type ItemDropSoundSource113c,
+} from '../audio/item-drop-sound-113c.ts'
 import {
   toControlBarLocal,
   toLeftDockLocal,
@@ -116,7 +120,7 @@ export function playHudCantCarrySound(hud: HudManager): void {
 /** D2Client.dll 0x6fb31e40: play item dropsound when placing/equipping an item in a container/slot. */
 export function playHudItemDropUiSound(hud: HudManager, item: UiInventoryItem | null | undefined): void {
   if (!item || !hud.onPlayUiSound) return
-  const id = resolveItemDropSoundId113c(item as { code?: string; dropSound?: string })
+  const id = resolveItemDropSoundId113c(item as unknown as ItemDropSoundSource113c)
   if (id > 0) hud.onPlayUiSound(id)
 }
 
@@ -126,20 +130,7 @@ export function playHudItemUseUiSound(
   itemOrCode: UiInventoryItem | string | null | undefined,
 ): void {
   if (!itemOrCode || !hud.onPlayUiSound) return
-  const code = (typeof itemOrCode === 'string' ? itemOrCode : (itemOrCode.code ?? '')).trim().toLowerCase()
-  if (!code) return
-  let soundName: string | undefined
-  try {
-    const tables = getEmbeddedDropTables() as any
-    const base =
-      typeof tables.getBase === 'function'
-        ? tables.getBase(code)
-        : (tables.weapons?.get(code) ?? tables.armor?.get(code) ?? tables.misc?.get(code))
-    soundName = base?.usesound
-  } catch {
-    // ignore
-  }
-  const id = getSoundIdByName113c(soundName ?? '') ?? 0
+  const id = resolveItemUseSoundId113c(itemOrCode as unknown as ItemDropSoundSource113c | string)
   if (id > 0) hud.onPlayUiSound(id)
 }
 

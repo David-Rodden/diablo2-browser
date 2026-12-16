@@ -913,27 +913,44 @@ export interface ActiveEquipmentItem {
   readonly baseStats: readonly ItemStat[]
   /** Item FullStats after item-local ops (op 13/4/5/1): value(stat, param). */
   value(statId: number, param?: number): number
+  /**
+   * True when this item is the secondary off-hand weapon of a dual-wielding player
+   * (`D2Client.dll 0x6FB320FB..0x6FB32141`: `bActive = 0`, excluding `damageRelated` stats from unit aggregation).
+   */
+  readonly isSecondaryDualWieldWeapon?: boolean
   /** All (stat, param) keys present on the item (base ∪ local ∪ item-local op targets), non-zero FullStats values. */
   readonly fullStats: readonly ItemStat[]
   /** Ops on this item the client cannot evaluate (op 6/7 by-time). */
   readonly diagnostics: readonly OpEngineDiagnostic[]
 }
 
-/** Weapon base damage stats from Weapons.txt (ITEMMODS_ApplyEthereality: ethereal ×3/2, int). */
+/**
+ * Weapon base damage stats from Weapons.txt:
+ * - Low Quality (`quality === 1`, `D2Common.dll 0x6FD7AF12..0x6FD7AFBE`): `trunc(v * 3 / 4)` clamped to >= 1 (min) or >= 2 (max)
+ * - Ethereal (`ITEMMODS_ApplyEthereality`): `trunc(3 * v / 2)`
+ */
 function weaponBaseStats(item: ItemData, row: BaseItemRow): ItemStat[] {
   const out: ItemStat[] = []
-  const pairs: readonly (readonly [string, number])[] = [
-    ['mindam', 21],
-    ['maxdam', 22],
-    ['2handmindam', 23],
-    ['2handmaxdam', 24],
-    ['minmisdam', 159],
-    ['maxmisdam', 160],
+  const isLowQuality = item.quality === 1 || (item.quality as unknown) === 'low'
+  const pairs: readonly (readonly [string, number, number])[] = [
+    ['mindam', 21, 1],
+    ['maxdam', 22, 2],
+    ['2handmindam', 23, 1],
+    ['2handmaxdam', 24, 2],
+    ['minmisdam', 159, 1],
+    ['maxmisdam', 160, 2],
   ]
-  for (const [column, statId] of pairs) {
-    const v = row.intOrBlank(column)
-    if (v === null) continue
-    out.push({ statId, param: 0, value: item.ethereal ? Math.trunc((3 * v) / 2) : v })
+  for (const [column, statId, lowFloor] of pairs) {
+    const rawVal = row.intOrBlank(column)
+    if (rawVal === null) continue
+    let v = rawVal
+    if (isLowQuality && v > 0) {
+      v = Math.max(lowFloor, Math.trunc((v * 3) / 4))
+    }
+    if (item.ethereal) {
+      v = Math.trunc((3 * v) / 2)
+    }
+    out.push({ statId, param: 0, value: v })
   }
   return out
 }
@@ -972,8 +989,8 @@ function buildEquipmentItem(
   if (table === 'weapons') {
     base.addAll(weaponBaseStats(item, row))
   } else if (table === 'armor') {
-    if (item.defense === undefined) throw new StatEngineDataError(`armor item ${item.code} (#${item.id}) has no wire defense`)
-    base.add(31, 0, item.defense)
+    // D2Client.dll 0x6FB31FF0: simpleExtended (0x02000000) or wire-less armor uses base defense 0 without throwing.
+    base.add(31, 0, item.defense ?? 0)
   }
   const engine = new StatOpEngine({
     owner: 'item',
@@ -1042,6 +1059,20 @@ export function activeEquipment(
     const item = resolvedByLoc.get(loc)
     if (!item) continue
     out.push(buildEquipmentItem(item, loc, containers, wearerLevelLookup(wearerLevel), activeEquipped))
+  }
+  // D2Client.dll 0x6FB320FB..0x6FB32141 (sApplySocketableAndEquipStats):
+  // When a player dual-wields two weapons (both slot 4 and slot 5 are weapons, ItemType 0x2D),
+  // the off-hand weapon (slot 5) is merged with bActive = 0 so weapon-local damageRelated stats are not double-counted.
+  if (unit === 'player') {
+    const hasPrimaryWeapon = out.some((e) => e.bodyLoc === 4 && e.baseTable === 'weapons')
+    if (hasPrimaryWeapon) {
+      for (let i = 0; i < out.length; i++) {
+        const entry = out[i]!
+        if (entry.bodyLoc === 5 && entry.baseTable === 'weapons') {
+          out[i] = { ...entry, isSecondaryDualWieldWeapon: true }
+        }
+      }
+    }
   }
   return out
 }
@@ -1159,7 +1190,19 @@ function stateSources(stats: StatList): StatSource[] {
 
 function itemFlatList(entry: ActiveEquipmentItem): FlatStatList {
   const flat = new FlatStatList()
-  flat.addAll(entry.fullStats)
+  if (entry.isSecondaryDualWieldWeapon) {
+    for (const s of entry.fullStats) {
+      if (getIscRow(s.statId).damageRelated) continue
+      flat.add(s.statId, s.param, s.value)
+    }
+  } else {
+    flat.addAll(entry.fullStats)
+    // D2Common.dll 0x6FD7B8CC..0x6FD7B913: poison damage items carry runtime STAT_POISON_COUNT (326).
+    const pCount = entry.item.poisonCount ?? (entry.fullStats.some((s) => s.statId === 57) ? 1 : 0)
+    if (pCount > 0 && !entry.fullStats.some((s) => s.statId === 326)) {
+      flat.add(326, 0, pCount)
+    }
+  }
   return flat
 }
 
@@ -1167,6 +1210,10 @@ function charmFlatList(charm: ItemData, wearerLevel: number): FlatStatList {
   const local = new FlatStatList()
   // Wire list as received (unidentified charms carry no magic list on the wire, Items.cpp:7216).
   local.addAll(charm.stats)
+  const pCount = charm.poisonCount ?? (charm.stats.some((s) => s.statId === 57) ? 1 : 0)
+  if (pCount > 0 && !charm.stats.some((s) => s.statId === 326)) {
+    local.add(326, 0, pCount)
+  }
   // Charms are item lists too: run their item-local ops (none of the charm stats target item-local
   // stats in 1.13c, but the engine stays data-driven).
   const engine = new StatOpEngine({

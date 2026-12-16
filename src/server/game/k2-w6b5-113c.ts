@@ -1182,19 +1182,21 @@ export function ITEMS_SpellCastFireballAtCoords_6FCCDEE0_113c(
   nX: number,
   nY: number,
   _nParam = 0,
-): void {
+): number {
   hitD2GameVa113c(0x6FCCDEE0)
   const item = pItem >>> 0
   const nItemId = item !== 0 ? (m.u32((item + 0x04) >>> 0) | 0) : -1
-  if ((DATATBLS_GetItemsTxtRecordMemPort113c(m, nItemId) >>> 0) === 0) return
-  SKILLS_CastTriggeredCoordSkillAndQueue9A_6FD11730_113c(
-    m,
-    pPlayer >>> 0,
-    nY & 0xffff,
-    0x2f,
-    1,
-    nX & 0xffff,
-    0,
+  if ((DATATBLS_GetItemsTxtRecordMemPort113c(m, nItemId) >>> 0) === 0) return 0
+  return (
+    SKILLS_CastTriggeredCoordSkillAndQueue9A_6FD11730_113c(
+      m,
+      pPlayer >>> 0,
+      nY & 0xffff,
+      0x2f,
+      1,
+      nX & 0xffff,
+      0,
+    ) | 0
   )
 }
 
@@ -1214,22 +1216,21 @@ export function ITEMS_SpellCastFireballAtTargetOrPath_6FCCDF20_113c(
   _nX = 0,
   _nY = 0,
   _nParam = 0,
-): void {
+): number {
   hitD2GameVa113c(0x6FCCDF20)
   const item = pItem >>> 0
   const player = pPlayer >>> 0
   const nItemId = item !== 0 ? (m.u32((item + 0x04) >>> 0) | 0) : -1
-  if ((DATATBLS_GetItemsTxtRecordMemPort113c(m, nItemId) >>> 0) === 0) return
+  if ((DATATBLS_GetItemsTxtRecordMemPort113c(m, nItemId) >>> 0) === 0) return 0
   SUNIT_ValidatePathTargetUnit113c(m, player, pGame >>> 0)
   const pPath = m.u32((player + 0x2c) >>> 0) >>> 0
   const pTarget = PATH_GetTargetUnit113c(m, pPath) >>> 0
   if (pTarget !== player && pTarget !== 0) {
-    SKILLS_TriggerSkillOnTarget113c(m, pTarget, player, 0x2f, 1, 0)
-    return
+    return SKILLS_TriggerSkillOnTarget113c(m, pTarget, player, 0x2f, 1, 0) | 0
   }
   const y = PATH_GetFirstPointY113c(m, pPath) | 0
   const x = PATH_GetFirstPointX113c(m, pPath) | 0
-  SKILLS_CastTriggeredCoordSkillAndQueue9A_6FD11730_113c(m, player, y, 0x2f, 1, x, 0)
+  return SKILLS_CastTriggeredCoordSkillAndQueue9A_6FD11730_113c(m, player, y, 0x2f, 1, x, 0) | 0
 }
 
 function sx16(v: number): number {

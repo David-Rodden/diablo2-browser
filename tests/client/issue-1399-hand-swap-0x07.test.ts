@@ -175,6 +175,7 @@ describe('Issue #1399: 2H Staff & Shield Hand-Slot Mutual Exclusion on 0x9D acti
     })
 
     world.containers.applyItemEvent(0x06, staffItem, 'equipment', 1)
+    world.containers.applyItemEvent(0x04, { ...shieldOnCursor, container: 'inventory', location: 0, storePage: 1 }, 'inventory', 1)
     world.containers.applyItemEvent(0x05, shieldOnCursor, 'cursor', 1)
     expect(world.containers.equipmentBySlot.get(4)?.id).toBe(100)
     expect(world.containers.cursor?.id).toBe(200)
@@ -240,6 +241,7 @@ describe('Issue #1399: 2H Staff & Shield Hand-Slot Mutual Exclusion on 0x9D acti
     })
 
     containers.applyItemEvent(0x06, shieldEquipped, 'equipment', 1)
+    containers.applyItemEvent(0x04, { ...staffOnCursor, container: 'inventory', location: 0, storePage: 1 }, 'inventory', 1)
     containers.applyItemEvent(0x05, staffOnCursor, 'cursor', 1)
 
     // Receive 0x9D action=0x07 for 2H Staff into slot 4
@@ -289,10 +291,11 @@ describe('Issue #1399: 2H Staff & Shield Hand-Slot Mutual Exclusion on 0x9D acti
       x: 0,
       y: 0,
     })
-    containers.applyItemEvent(0x06, bowSlot11, 'equipment', 1)
+    // D2Client.dll 0x6FB36518 jump table maps 4->5, 5->4, 11->5, 12->4 (NOT 11<->12)
+    containers.applyItemEvent(0x06, { ...bowSlot11, bodyLoc: 4, equippedSlot: 4 }, 'equipment', 1)
     containers.applyItemEvent(0x07, shieldSlot12, 'equipment', 1)
 
-    expect(containers.equipmentBySlot.get(11)).toBeUndefined()
+    expect(containers.equipmentBySlot.get(4)).toBeUndefined()
     expect(containers.equipmentBySlot.get(12)?.id).toBe(302)
     expect(containers.cursor?.id).toBe(301)
 
@@ -339,6 +342,7 @@ describe('Issue #1399: 2H Staff & Shield Hand-Slot Mutual Exclusion on 0x9D acti
       rawFlags: 0x10,
     })
     containers.applyItemEvent(0x06, staffInSlot4, 'equipment', 1)
+    containers.applyItemEvent(0x04, { ...wandOnCursor, container: 'inventory', location: 0, storePage: 1 }, 'inventory', 1)
     containers.applyItemEvent(0x05, wandOnCursor, 'cursor', 1)
 
     // Packet 1 from sSwapItemBody (0x6fc93aa0): 0x09 with IFLAG_SWITCHOUT (0x80) on removed item (even if container='equipment' / location=1)

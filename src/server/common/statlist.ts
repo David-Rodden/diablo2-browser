@@ -733,27 +733,29 @@ export function STATLIST_CreateEx113c(
 export function ENVIRONMENT_GetTimeOfDayAndAngle113c(
   m: Memory113c,
   pAct: number,
-  pOutAngle = 0,
+  pOutAngle?: number,
 ): { readonly timeOfDay: number; readonly angle: number } {
   hitD2CommonVa113c(0x6FD87470)
   if (pAct === 0) {
-    if (pOutAngle !== 0) {
-      throw new D2CommonAssertError('Environment.cpp', 0x547)
-    }
-    return { timeOfDay: 0, angle: 0 }
+    throw new D2CommonAssertError('Environment.cpp', 0x547)
   }
   const pEnv = m.get(pAct, D2ActStrc.pEnvironment)
   if (pEnv === 0) {
-    if (pOutAngle !== 0) {
+    if (pOutAngle !== undefined && pOutAngle !== 0) {
       m.setU32(pOutAngle >>> 0, 0)
     }
     return { timeOfDay: 0, angle: 0 }
   }
-  const period = m.get(pEnv, D2EnvironmentStrc.dwCyclePeriod) | 0
-  const ticks = m.get(pEnv, D2EnvironmentStrc.dwTicks) | 0
-  const angle = period !== 0 ? Math.trunc(ticks / period) | 0 : 0
+  let angle = 0
   if (pOutAngle !== 0) {
-    m.setU32(pOutAngle >>> 0, angle >>> 0)
+    const period = m.get(pEnv, D2EnvironmentStrc.dwCyclePeriod) | 0
+    if (period !== 0) {
+      const ticks = m.get(pEnv, D2EnvironmentStrc.dwTicks) | 0
+      angle = Math.trunc(ticks / period) | 0
+    }
+    if (pOutAngle !== undefined) {
+      m.setU32(pOutAngle >>> 0, angle >>> 0)
+    }
   }
   const timeOfDay = m.get(pEnv, D2EnvironmentStrc.nTimeOfDay) | 0
   return { timeOfDay, angle }
@@ -5371,10 +5373,11 @@ export function ITEMS_ApplySkillBonusStat113c(
   if (val === 0) {
     return 0
   }
-  const u = ((nStatId - 6) | 0) >>> 0
-  if (u <= 0xd3 && FIXED_POINT_STAT_SWITCH_6FD95668[u] === 0) {
-    val = (val << 8) | 0
-  }
+  const smShift = withBitStreamScratch113c(m)
+  const pShiftVal = (BITSTREAM_STACK_BASE + 0x18) >>> 0
+  smShift.setU32(pShiftVal, val >>> 0)
+  ITEMMODS_ShiftStatValueIfFixedPoint113c(smShift, nStatId, pShiftVal)
+  val = smShift.u32(pShiftVal) | 0
   const pStatList = ITEMMODS_GetOrCreateStatList113c(m, pItem, esi, nStateId, fStatListFlags)
   if (pStatList === 0) {
     throw new D2CommonAssertError(ITEMMODS_ASSERT_FILE_113C, 0x2c5)
@@ -5424,10 +5427,11 @@ export function ITEMS_ApplyElemMasteryOrPierceStat113c(
   if (ebx === 0) {
     return 0
   }
-  const u = ((nStatId - 6) | 0) >>> 0
-  if (u <= 0xd3 && FIXED_POINT_STAT_SWITCH_6FD95668[u] === 0) {
-    ebx = (ebx << 8) | 0
-  }
+  const smShift = withBitStreamScratch113c(m)
+  const pShiftVal = (BITSTREAM_STACK_BASE + 0x18) >>> 0
+  smShift.setU32(pShiftVal, ebx >>> 0)
+  ITEMMODS_ShiftStatValueIfFixedPoint113c(smShift, nStatId, pShiftVal)
+  ebx = smShift.u32(pShiftVal) | 0
   const pStatList = ITEMMODS_GetOrCreateStatList113c(m, pItem, esi, nStateId, fStatListFlags)
   if (pStatList === 0) {
     throw new D2CommonAssertError(ITEMMODS_ASSERT_FILE_113C, 0x29d)
@@ -7761,7 +7765,7 @@ export function ITEMS_ReadItemBitstream113c(
             const rem3 = smTmp.u32((pTmp + 4) >>> 0) | 0
             let skIdx = smTmp.u32((pTmp + 8) >>> 0) | 0
             if (skIdx > 7) skIdx = 7
-            if (pList !== 0) STATLIST_SetStat113c(m, pList, 0xbc, skIdx, (div3 + rem3 * 8) | 0)
+            if (pList !== 0) STATLIST_SetStat113c(m, pList, 0xbc, skIdx, (rem3 + div3 * 8) | 0)
           } else {
             ITEMS_DecodeAndSetSaveStat113c(m, nSaveSlot, ver, pIsc, bs, pList, statId)
           }

@@ -808,10 +808,10 @@ describe('K2 Disassembly Verification Wave 8 (148 promoted D2Game VAs across w3b
     STATLIST_SetUnitStat113c(m, pMissile, 0x38, 200, 0)
 
     const pFilterCtx = m.alloc(0x20)
-    m.setU32(pFilterCtx + 0x00, pMissile)
-    m.setU32(pFilterCtx + 0x04, pGame)
-    m.setU32(pFilterCtx + 0x08, m1)
-    m.setU32(pFilterCtx + 0x0c, pPlayer)
+    m.setU32(pFilterCtx + 0x00, pGame)
+    m.setU32(pFilterCtx + 0x04, pMissile)
+    m.setU32(pFilterCtx + 0x08, pPlayer)
+    m.setU32(pFilterCtx + 0x0c, m1)
 
     const pAuraCtx = m.alloc(0x20)
     const pUserCtx = m.alloc(0x20)

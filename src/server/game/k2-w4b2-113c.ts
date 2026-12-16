@@ -968,7 +968,7 @@ export function MISSILE_SrvDo_LinearWithTrailingCalc80SubMissile_6FC61B80_113c(
             )
           }
           const nLevel = MISSILE_GetLevel113c(m, pMissile)
-          const nRangeOverride = MISSILE_ResolveSkillIdByCodeOrRef113c(
+          const nVelFlag = MISSILE_ResolveSkillIdByCodeOrRef113c(
             m,
             pMissile,
             pOwner,
@@ -980,10 +980,10 @@ export function MISSILE_SrvDo_LinearWithTrailingCalc80SubMissile_6FC61B80_113c(
           MISSILES_SpawnTrailingSubMissileIfMoved_6FC5D320_113c(
             m,
             pMissile,
-            nRangeOverride,
+            0,
             pGame,
             nSubMissile,
-            0,
+            nVelFlag,
           )
         }
       }

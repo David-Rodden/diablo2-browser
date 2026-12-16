@@ -34,7 +34,7 @@ import {
   type CanonicalObjectMeta,
   type CanonicalShrineMeta,
 } from '../../common/world/objects-meta.ts'
-import { resolveLvlWarpBounds } from '../../common/world/level-warps-meta.ts'
+import { resolveLvlWarpBoundsStrict113c } from '../../common/world/level-warps-meta.ts'
 import {
   unitTypeFromId,
   type ItemData,
@@ -64,6 +64,8 @@ export interface ClientUnitOverlay {
   readonly totalFrames: number
   readonly animRate: number
   readonly loop: boolean
+  /** 1.13c overlay `type = 5` static hold on frame 0 (e.g., `ice_cage` #227 at `0x6FAFD9B9`). */
+  readonly staticHold?: boolean | undefined
   /** Overlay.txt `Trans` draw level (mapped to a drawable blend by `overlayTransToBlendMode`). */
   readonly blendMode: number
   readonly xOffset?: number | undefined
@@ -98,6 +100,8 @@ export interface ClientUnitOverlayChainStep {
   /** Overlay.txt row index. */
   readonly overlayIndex: number
   readonly loop: boolean
+  /** 1.13c overlay `type = 5` static hold on frame 0 (e.g., `ice_cage` #227 at `0x6FAFD9B9`). */
+  readonly staticHold?: boolean | undefined
   readonly onExpire?: readonly ClientUnitOverlayChainStep[] | undefined
 }
 
@@ -279,6 +283,8 @@ export class ClientUnit {
   corpseSuppressed?: boolean | undefined
   /** D2Client unit+0xc8 flag 0x40000: the unit is not drawn (e.g. Nihlathak after special quest event 17). */
   clientNoDraw?: boolean | undefined
+  /** Set when quest callback 0x6fb553a0 -> 0x6facc920 / 0x6facc900 clears UNITFLAG_SELECTABLE (0x02) on server monster. */
+  selectableCleared?: boolean | undefined
   deathFxTriggered?: boolean | undefined
   diedAtMs?: number | undefined
   tempSummonExpireTick?: number | undefined
@@ -334,6 +340,8 @@ export class ClientUnit {
   portalFlags?: number | undefined
   /** Town portal owner name (`pObjectData+0x28`, `S2C 0x82`, `D2Client.dll 0x6fb5d196`/`0x6fb5d1f2`, max 15 chars). */
   portalOwnerName?: string | undefined
+  /** 1.13c Objects.txt runtime unit flags (`0x6FAD5490`: Selectable 0x02, IsAttackable 0x04, !BlocksLight 0x20, OrderFlag 0x100000), kept separate from S2C 0x51 shrine/portal `interactType` in `unit.flags`. */
+  objectUnitFlags?: number | undefined
   // Missile simulation fields (populated when unitType === 'missile')
   missileKey?: string | undefined
   /** 1.13c missile creation flags (`D2Client.dll 0x6fb5ef2a..0x6fb5ef50`: `0x40000021` targeted vs `0x40000001` untargeted). */
@@ -445,6 +453,31 @@ export class ClientUnit {
   animEffRate?: number | undefined
   lastSoundTick?: number | undefined
   initSoundPlayed?: boolean | undefined
+  /** MonsterData+0x16 rank flags (0x02 superunique, 0x04 champion, 0x08 unique, 0x10 minion), separate from dwFlags. */
+  monsterDataFlags = 0
+  /** D2UnitStrc.dwFlagsEx (e.g. bit 25 = 0x2000000 expansion flag, bit 7 = 0x80 selectable/visible). */
+  flagsEx = 0x80
+  /** D2Client.dll 0x6FB57B32 gfx+0x34 base palette index (distinct from current gfx+0x38 paletteIndex). */
+  basePaletteIndex?: number | undefined
+  /** D2Client.dll 0x6FB570C0 / 0x6FB77B00 3D trajectory state (boneprison1..4, izualghost, tyrael3). */
+  trajectory3d?: {
+    x: number
+    y: number
+    z: number
+    vx: number
+    vy: number
+    vz: number
+    tx: number
+    ty: number
+    tz: number
+    flags: number
+  } | undefined
+  /** D2Client.dll 0x6FAD3803..0x6FAD3844 `[unit+0x80]`: Cain's Gibbet (classId 26) help sound stamp. */
+  cainGibbetSoundPlayed?: boolean | undefined
+  /** D2Client.dll 0x6FAD3D04: last tick a footstep sound fired for 2/3*stepTicks debounce. */
+  lastFootstepTick?: number | undefined
+  /** D2Client.dll 0x6FAD2D81 `[unit+0x7C]`: last tick a mode/block sound played on this unit. */
+  lastModeSoundTick?: number | undefined
   /** Objects: unit `+0x70`/`+0x74` of D2Client 0x6fad37e0 — last mode the object sound handler saw. */
   objectSoundMode?: number | undefined
   /** Objects: unit `+0x78` active looping mode-bound sound ID (0x6fad37e0 / 0x6fad3070, #998). */
@@ -532,10 +565,17 @@ export class ClientUnit {
           ? 12
           : 1
         : this.unitType === 'player'
-          ? 1
-          : 0
+          ? 5
+          : this.unitType === 'item'
+            ? 3
+            : 0
     this.mode = snapshot.mode ?? defaultMode
-    if (this.unitType === 'monster' && (this.mode === 0 || this.mode === 12 || this.lifePct <= 0)) {
+    // D2Client.dll 0x6FB55440 (UNIT_IsDead): dead state is determined ONLY by UNITFLAG_ISDEAD (0x10000)
+    // or death/dead anim modes (monster 0/12, player 0/17) — never by lifePct <= 0 in living modes.
+    if (
+      this.unitType === 'monster' &&
+      (this.mode === 0 || this.mode === 12 || ((snapshot.flags ?? 0) & 0x10000) !== 0)
+    ) {
       this._monsterDead = true
     }
     const initialDir = snapshot.direction ?? 0
@@ -546,10 +586,13 @@ export class ClientUnit {
     this.objectState = snapshot.objectState
     this.interactType = snapshot.interactType
     const isMonster = this.unitType === 'monster'
-    this.isChampion = snapshot.isChampion ?? (isMonster && (this.flags & 0x04) !== 0 ? true : undefined)
-    this.isUnique = snapshot.isUnique ?? (isMonster && (this.flags & 0x08) !== 0 ? true : undefined)
-    this.isSuperUnique = snapshot.isSuperUnique ?? (isMonster && (this.flags & 0x02) !== 0 ? true : undefined)
-    this.isMinion = snapshot.isMinion ?? (isMonster && (this.flags & 0x10) !== 0 ? true : undefined)
+    const monRankFlags =
+      isMonster && (this.flags & 0x200) === 0 && (this.flags & 0x10000) === 0 ? this.flags : 0
+    this.monsterDataFlags = monRankFlags
+    this.isChampion = snapshot.isChampion ?? (isMonster && (monRankFlags & 0x04) !== 0 ? true : undefined)
+    this.isUnique = snapshot.isUnique ?? (isMonster && (monRankFlags & 0x08) !== 0 ? true : undefined)
+    this.isSuperUnique = snapshot.isSuperUnique ?? (isMonster && (monRankFlags & 0x02) !== 0 ? true : undefined)
+    this.isMinion = snapshot.isMinion ?? (isMonster && (monRankFlags & 0x10) !== 0 ? true : undefined)
     this.superUniqueId = snapshot.superUniqueId
     this.bossMods = snapshot.bossMods
     if (snapshot.monUMods !== undefined) {
@@ -692,7 +735,7 @@ export class ClientUnit {
         }
       }
     }
-    if (snapshot.name !== undefined && snapshot.name.length > 0) {
+    if (snapshot.name !== undefined && (this.unitType === 'player' || snapshot.name.length > 0)) {
       this.name = snapshot.name
     }
     if (snapshot.x !== 0 || snapshot.y !== 0) {
@@ -718,10 +761,18 @@ export class ClientUnit {
     if (snapshot.flags !== undefined) {
       this.flags = snapshot.flags
       if (this.unitType === 'monster') {
-        this.isChampion = (snapshot.flags & 0x04) !== 0
-        this.isUnique = (snapshot.flags & 0x08) !== 0
-        this.isSuperUnique = (snapshot.flags & 0x02) !== 0
-        this.isMinion = (snapshot.flags & 0x10) !== 0
+        // Keep D2UnitStrc.dwFlags (0x200 hireling, 0x10000 dead, etc.) separate from MonsterData+0x16 rank flags.
+        const monRankFlags =
+          (snapshot.flags & 0x200) === 0 && (snapshot.flags & 0x10000) === 0 ? snapshot.flags : 0
+        this.monsterDataFlags = monRankFlags
+        if (snapshot.isChampion !== undefined) this.isChampion = snapshot.isChampion
+        else if (monRankFlags !== 0) this.isChampion = (monRankFlags & 0x04) !== 0
+        if (snapshot.isUnique !== undefined) this.isUnique = snapshot.isUnique
+        else if (monRankFlags !== 0) this.isUnique = (monRankFlags & 0x08) !== 0
+        if (snapshot.isSuperUnique !== undefined) this.isSuperUnique = snapshot.isSuperUnique
+        else if (monRankFlags !== 0) this.isSuperUnique = (monRankFlags & 0x02) !== 0
+        if (snapshot.isMinion !== undefined) this.isMinion = snapshot.isMinion
+        else if (monRankFlags !== 0) this.isMinion = (monRankFlags & 0x10) !== 0
         if (!this.isSuperUnique && snapshot.superUniqueId === undefined) {
           this.superUniqueId = undefined
         }
@@ -868,8 +919,18 @@ export class ClientUnit {
             height: noGfxBox.height,
           }
         }
-        // 1.13c D2Client 0x6fb56b00 -> 0x6fb1a550: COF header bounding box ±16 px.
-        const explicitToken = (this as { token?: string }).token
+        // 1.13c D2Client 0x6fb56b00 -> D2Common.#10350 GetStateTransformGfx -> 0x6fb1a550:
+        const explicitToken =
+          (this as { token?: string }).token ??
+          (this.states.has(139)
+            ? '40'
+            : this.states.has(140)
+              ? 'tg'
+              : this.states.has(176)
+                ? 'va'
+                : this.states.has(177)
+                  ? 'fk'
+                  : undefined)
         const wclass =
           (this as { weaponClass?: string }).weaponClass ??
           (this as { wclass?: string }).wclass
@@ -897,11 +958,12 @@ export class ClientUnit {
       }
       case 'tile': {
         // 1.13c D2Client 0x6fb56bbb -> 0x6fb557e0 (D2Common.#10864):
-        // UNIT_TILE (5) hit-testing uses LvlWarp.txt SelectX/SelectY/SelectDX/SelectDY.
+        // UNIT_TILE (5) hit-testing uses LvlWarp.txt SelectX/SelectY/SelectDX/SelectDY strictly;
+        // missing LvlWarp records or non-positive SelectDX/SelectDY are unclickable (width=0, height=0).
         const warpId = this.warpId ?? this.classId
         if (typeof warpId === 'number' && warpId >= 0) {
-          const bounds = resolveLvlWarpBounds(warpId)
-          if (bounds.selectDX > 0 && bounds.selectDY > 0) {
+          const bounds = resolveLvlWarpBoundsStrict113c(warpId)
+          if (bounds !== null) {
             return {
               left: bounds.selectX,
               top: bounds.selectY,
@@ -910,7 +972,7 @@ export class ClientUnit {
             }
           }
         }
-        return { left: -32, top: -32, width: 64, height: 48 }
+        return { left: 0, top: 0, width: 0, height: 0 }
       }
       case 'item':
         return { left: -16, top: -16, width: 32, height: 24 }
@@ -920,12 +982,16 @@ export class ClientUnit {
   }
 
   get dead(): boolean {
+    // D2Client.dll 0x6FB55440 (UNIT_IsDead): returns true iff (dwFlags & 0x10000) != 0 for ANY
+    // unit type, OR (type == 0 && (mode == 0 || mode == 17)), OR (type == 1 && (mode == 0 || mode == 12)).
+    // Never checks lifePct <= 0 on living modes.
+    if ((this.flags & 0x10000) !== 0) {
+      return true
+    }
     if (this.unitType === 'monster') {
-      return this._monsterDead || this.lifePct <= 0 || this.mode === 0 || this.mode === 12
+      return this._monsterDead || this.mode === 0 || this.mode === 12
     }
     if (this.unitType === 'player') {
-      // D2Client.dll 0x6fb55440 (UNIT_IsDead): UNIT_PLAYER (0) is dead only in PLRMODE_DEATH (0) or PLRMODE_DEAD (17)
-      // (or UNITFLAG_DEAD 0x10000, set exclusively by 0x0D codes 0x08/0x09 in 0x6fac9830), never from lifePct <= 0.
       return this.mode === 0 || this.mode === 17
     }
     return false
@@ -933,6 +999,7 @@ export class ClientUnit {
 
   set dead(v: boolean) {
     if (v) {
+      this.flags = (this.flags | 0x10000) >>> 0
       if (this.unitType === 'monster') {
         this._monsterDead = true
       }
@@ -968,6 +1035,7 @@ export class ClientUnit {
    * `STATE_REVIVE = 96` or `SKILLS_SrvDo097_Resurrect` / self-resurrect on a corpse).
    */
   reviveMonster(lifePct = 128, mode = 1): void {
+    this.flags = (this.flags & ~0x10000) >>> 0
     this._monsterDead = false
     this.lifePct = Math.max(1, Math.min(128, Math.round(lifePct)))
     this.mode = mode === 0 || mode === 12 ? 1 : mode

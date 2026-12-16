@@ -3670,7 +3670,7 @@ export function OBJECTS_PopulateEvilUrnMonstersInRoom_6FC4F690_113c(
   try {
     const pPos = sp
     const pRoomCoords = (sp + 0x10) >>> 0
-    const pSpawnArgs = (sp + 0x28) >>> 0
+    const pSpawnArgs = (sp + 0x30) >>> 0
     m.fill(sp, 0x70, 0)
 
     DUNGEON_GetRoomCoordinates113c(m, pRoom, pRoomCoords)
@@ -3937,11 +3937,11 @@ export function OBJECTS_PopulateCrateClustersInRoom_6FC50150_113c(
   }
 
   const sp = w3b2ScratchSp
-  w3b2ScratchSp = (sp + 0x28) >>> 0
+  w3b2ScratchSp = (sp + 0x30) >>> 0
   try {
     const pPos = sp
     const pRoomCoords = (sp + 0x10) >>> 0
-    m.fill(sp, 0x28, 0)
+    m.fill(sp, 0x30, 0)
 
     DUNGEON_GetRoomCoordinates113c(m, pRoom, pRoomCoords)
     const subX = m.u32(pRoomCoords) | 0
@@ -3963,9 +3963,8 @@ export function OBJECTS_PopulateCrateClustersInRoom_6FC50150_113c(
     while (nRemaining > 0 && nAttempts > 0) {
       let chosenId = nObjId | 0
       if (chosenId !== 0x2e) {
-        let nTableMax = m.u32(0x6fd2e224) | 0
-        if (nTableMax <= 0) nTableMax = 5
-        const idx = rollLimitedSeed64InMem113c(m, pObjSeed, nTableMax)
+        const nTableMax = m.u32(0x6fd2e224) | 0
+        const idx = nTableMax > 0 ? rollLimitedSeed64InMem113c(m, pObjSeed, nTableMax) : 0
         chosenId = readCrateObjTable113c(m, idx)
       }
 
@@ -3976,9 +3975,8 @@ export function OBJECTS_PopulateCrateClustersInRoom_6FC50150_113c(
 
       if (OBJECTS_CheckSpawnSpotClearMargin2_6FC4E5D0_113c(m, pRoomCoords, pPos, pRoom, nSizeX, nSizeY) === 1) {
         if (chosenId !== 0x2e) {
-          let nTableMax = m.u32(0x6fd2e224) | 0
-          if (nTableMax <= 0) nTableMax = 5
-          const idx = rollLimitedSeed64InMem113c(m, pObjSeed, nTableMax)
+          const nTableMax = m.u32(0x6fd2e224) | 0
+          const idx = nTableMax > 0 ? rollLimitedSeed64InMem113c(m, pObjSeed, nTableMax) : 0
           chosenId = readCrateObjTable113c(m, idx)
         }
         if (pRoom === 0) {
@@ -4070,11 +4068,11 @@ export function OBJECTS_PopulateBarrelClustersInRoom_6FC50800_113c(
   }
 
   const sp = w3b2ScratchSp
-  w3b2ScratchSp = (sp + 0x28) >>> 0
+  w3b2ScratchSp = (sp + 0x30) >>> 0
   try {
     const pPos = sp
     const pRoomCoords = (sp + 0x10) >>> 0
-    m.fill(sp, 0x28, 0)
+    m.fill(sp, 0x30, 0)
 
     DUNGEON_GetRoomCoordinates113c(m, pRoom, pRoomCoords)
     const subX = m.u32(pRoomCoords) | 0

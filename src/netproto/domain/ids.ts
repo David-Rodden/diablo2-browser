@@ -201,6 +201,10 @@ export interface ItemData {
   readonly goldAmount?: number | undefined
   readonly invWidth: number
   readonly invHeight: number
+  /** D2Common.dll 0x6FD7C158 decoded `bInvPage` for location 0 (`storePage === 0` -> `0xFF`, else `storePage - 1`). */
+  readonly invPage?: number | undefined
+  /** D2Common.dll 0x6FD7B8CC runtime `STAT_POISON_COUNT (326)` derived from stat 57 entries (not wire-serialized). */
+  readonly poisonCount?: number | undefined
   readonly stats: readonly ItemStat[]
   readonly setBonusStats: readonly SetBonusStatList[]
   readonly runewordStats: readonly ItemStat[]

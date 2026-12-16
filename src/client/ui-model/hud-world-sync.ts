@@ -3825,6 +3825,21 @@ export function syncNpcInteractionImpl(model: any, hud: HudManager): void {
       if (buySound > 0) model.uiSound?.(buySound)
     }
   }
+  // d2. D2Client.dll 0x6FAF7AB0 -> 0x6FAF7920: on shop tx completion (`world.npcShopRefreshSeq`),
+  // clear vendor hover/tooltip state and restore active shop trade UI state.
+  const shopRefreshSeq = model.world.npcShopRefreshSeq ?? 0
+  if (shopRefreshSeq !== model.handledNpcShopRefreshSeq) {
+    model.handledNpcShopRefreshSeq = shopRefreshSeq
+    if (hud.inventory) {
+      hud.inventory.hoveredItem = null
+      if ('hoveredSource' in hud.inventory) {
+        ;(hud.inventory as { hoveredSource?: unknown }).hoveredSource = null
+      }
+    }
+    if ((wp as any).hoveredVendorItem !== undefined) {
+      ;(wp as any).hoveredVendorItem = null
+    }
+  }
 }
 
 export function decoratePlayerItemPricesImpl(

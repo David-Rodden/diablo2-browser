@@ -54,7 +54,10 @@ import {
   AI_Stall113c,
   SUNITDMG_ExecuteEvents113c,
 } from './combat-a1c-113c.ts'
-import { SUNITDMG_RollMeleeToHitAndBlock_6FCFE5A0_113c } from './k2-real-s2c-combat-113c.ts'
+import {
+  SUNITDMG_RollMeleeToHitAndBlock_6FCFE5A0_113c,
+  type SUnitDmgHooks113c,
+} from './k2-real-s2c-combat-113c.ts'
 import { getRegisteredAiTargetModeCallback113c } from './monster-events.ts'
 import { UNITS_GetDistanceToCoordinates113c } from './replay-kernel-113c.ts'
 import {
@@ -589,6 +592,7 @@ export function SKILLS_ExecuteMeleeEventsOnPathTarget_6FCC20C0_113c(
   m: Memory113c,
   pGame: number,
   pUnit: number,
+  hooks?: SUnitDmgHooks113c,
 ): number {
   hitD2GameVa113c(0x6FCC20C0)
   if (pUnit !== 0) {
@@ -600,7 +604,7 @@ export function SKILLS_ExecuteMeleeEventsOnPathTarget_6FCC20C0_113c(
   if (pTarget === (pUnit >>> 0) || pTarget === 0) {
     return 0
   }
-  SUNITDMG_ExecuteEvents113c(m, pGame >>> 0, pUnit >>> 0, pTarget, 1, 0)
+  SUNITDMG_ExecuteEvents113c(m, pGame >>> 0, pUnit >>> 0, pTarget, 1, 0, hooks)
   return 1
 }
 

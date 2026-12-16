@@ -235,6 +235,12 @@ export interface RenderableUnitInput {
    * SetObjectLight's Free + CreateLight, which re-creates the type-2 record at the head of the light list.
    */
   readonly objectLightAllocation?: object | undefined
+  /** Monsters: dynamic unit light allocated by MonUMod 3 (0x6fad0510) / ChangeClass (0x6fafd610). */
+  readonly monsterLight?: { readonly radius: number; readonly r: number; readonly g: number; readonly b: number } | undefined
+  /** Monsters: max light radius from equipped component items (D2Common #11077, used by 0x6fac8bc0). */
+  readonly componentLightRadius?: number | undefined
+  /** Unit 64-bit RNG seed (used by MonUMod 3 fallback when monsterLight was not pre-allocated). */
+  readonly seed?: { readonly lo: number; readonly hi: number } | undefined
   /** Monsters: MonUMod ids of the 0xAC packet (up to 9, zero-terminated and trimmed); drives the umod-3 light. */
   readonly bossMods?: readonly number[] | undefined
   /** Monsters: S2C 0xAC component bytes (HD..S8), selecting per-unit MonStats2 variants such as Skeletal Mage hands. */
@@ -1077,17 +1083,70 @@ const UMOD_LIGHT_RADIUS = 7
  *   max of that and #11077 (component items' light, not modelled: UNVERIFIED gap).
  * The unit seed is the port's stand-in `{ unitId, 666 }` (SPEC §11 Q8, UNVERIFIED).
  */
+function readOptionalStatFromUnitInput(
+  stats: RenderableUnitInput['stats'],
+  statId: number,
+): number | undefined {
+  if (!stats) return undefined
+  const reader = stats as StatListReaderLike
+  if (typeof reader.has === 'function' && typeof reader.get === 'function') {
+    return reader.has(statId) ? reader.get(statId) : undefined
+  }
+  if (stats instanceof Map) {
+    return stats.has(statId) ? stats.get(statId) : undefined
+  }
+  const rec = stats as Record<number, number | undefined>
+  return Object.prototype.hasOwnProperty.call(rec, statId) ? rec[statId] : undefined
+}
+
 function monsterLightEmitter(unit: RenderableUnitInput): LightEmitterInput | null {
-  const [baseRadius, red, green, blue] = monsterLight113c(unit.classId)
   const { x8, y8 } = unitLightPos8(unit)
   const owner = { unitType: 1, unitId: unit.id, slot: 'unit', lightType: 0 as const, x8, y8 }
+  const stat89 = unit.playerLightRadiusBonus ?? readOptionalStatFromUnitInput(unit.stats, 89)
+  const stat90 = unit.playerLightColor ?? readOptionalStatFromUnitInput(unit.stats, 90)
+  const applyStatOverrides = (radius: number, r: number, g: number, b: number): LightEmitterInput | null => {
+    const effRadius = Math.max(0, radius + (stat89 ?? 0))
+    if (effRadius <= 0) return null
+    let red = r
+    let green = g
+    let blue = b
+    if (stat90 !== undefined) {
+      const c = stat90 >>> 0
+      if (c === 0) {
+        red = 255
+        green = 255
+        blue = 255
+      } else {
+        red = (c >>> 16) & 0xff
+        green = (c >>> 8) & 0xff
+        blue = c & 0xff
+      }
+    }
+    return {
+      ...owner,
+      radius: effRadius,
+      red,
+      green,
+      blue,
+      ...(stat89 !== undefined ? { playerLightRadiusBonus: 0 } : {}),
+      ...(stat90 !== undefined ? { playerLightColor: stat90 } : {}),
+    }
+  }
+  if (unit.monsterLight !== undefined) {
+    const base = Math.max(unit.monsterLight.radius, unit.componentLightRadius ?? 0)
+    return applyStatOverrides(base, unit.monsterLight.r, unit.monsterLight.g, unit.monsterLight.b)
+  }
+  const [monStats2Radius, red, green, blue] = monsterLight113c(unit.classId)
+  const baseRadius = Math.max(monStats2Radius, unit.componentLightRadius ?? 0)
   const flags = unit.flags ?? 0
   const mods = unit.bossMods
   const unique = (flags & MONFLAG_UNIQUE) !== 0 || unit.isUnique === true
   if (mods !== undefined && mods.length > 0 && mods[0] !== 0 && unique) {
     const runs = 1 + mods.slice(0, UMOD_SLOTS).filter((m) => m === UMOD_LIGHT).length
     if ((flags & MONFLAG_CHAMPION) !== 0 || unit.isChampion === true) {
-      const seed = { lo: unit.id >>> 0, hi: LIGHT_SEED_HI }
+      const seed = unit.seed
+        ? { lo: unit.seed.lo >>> 0, hi: unit.seed.hi >>> 0 }
+        : { lo: unit.id >>> 0, hi: LIGHT_SEED_HI }
       let r = 0
       let g = 0
       let b = 0
@@ -1096,12 +1155,12 @@ function monsterLightEmitter(unit: RenderableUnitInput): LightEmitterInput | nul
         g = d2Rand(seed, 256)
         r = d2Rand(seed, 256)
       }
-      return { ...owner, radius: UMOD_LIGHT_RADIUS, red: r, green: g, blue: b }
+      return applyStatOverrides(Math.max(UMOD_LIGHT_RADIUS, unit.componentLightRadius ?? 0), r, g, b)
     }
-    return { ...owner, radius: UMOD_LIGHT_RADIUS, red, green, blue }
+    return applyStatOverrides(Math.max(UMOD_LIGHT_RADIUS, unit.componentLightRadius ?? 0), red, green, blue)
   }
-  if (baseRadius <= 0) return null
-  return { ...owner, radius: baseRadius, red, green, blue }
+  if (baseRadius <= 0 && (stat89 ?? 0) <= 0) return null
+  return applyStatOverrides(baseRadius, red, green, blue)
 }
 
 /**

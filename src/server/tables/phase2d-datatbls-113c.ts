@@ -60,6 +60,8 @@ export const CHARTEMPLATE_TXT_COUNT_113C = 30
 export const CHARTEMPLATE_TXT_STRIDE_113C = 0x0f0
 export const CHARTEMPLATE_TXT_PTR_VA_113C = 0x6fdf13f8
 export const CHARTEMPLATE_TXT_COUNT_VA_113C = 0x6fdf13fc
+export const CHARTEMPLATE_LEVEL_START_LUT_VA_113C = 0x6fdefa60
+export const CHARTEMPLATE_LEVEL_START_LUT_SLOTS_113C = 64
 
 export const D2GAME_ITEM_SPELL_TABLE_VA_113C = 0x6fd27238
 export const D2GAME_ITEM_SPELL_TABLE_SIZE_113C = 252
@@ -818,7 +820,8 @@ export function hydratePhase2dBinTablesIntoMemory113c(m: Memory113c): void {
     m.setU32(OBJGROUP_TXT_COUNT_VA_113C, OBJGROUP_TXT_COUNT_113C)
   }
 
-  // 7. `CharTemplate.bin` (`0x6FDF13F8` ptr, `0x6FDF13FC` cnt = 30, stride 0x0F0)
+  // 7. `CharTemplate.bin` (`0x6FDF13F8` ptr, `0x6FDF13FC` cnt = 30, stride 0x0F0) +
+  //    `gCharTemplateLevelStart[64]` LUT at `0x6FDEFA60..0x6FDEFB5F` (`D2Common:0x6FDCFEE0`).
   if (
     readU32IfLoaded113c(m, CHARTEMPLATE_TXT_PTR_VA_113C) === 0 ||
     readU32IfLoaded113c(m, CHARTEMPLATE_TXT_COUNT_VA_113C) < CHARTEMPLATE_TXT_COUNT_113C
@@ -826,6 +829,19 @@ export function hydratePhase2dBinTablesIntoMemory113c(m: Memory113c): void {
     const pCharTemplate = allocAndLoadBytes113c(m, t.charTemplate)
     m.setU32(CHARTEMPLATE_TXT_PTR_VA_113C, pCharTemplate)
     m.setU32(CHARTEMPLATE_TXT_COUNT_VA_113C, CHARTEMPLATE_TXT_COUNT_113C)
+    for (let i = 0; i < CHARTEMPLATE_LEVEL_START_LUT_SLOTS_113C; i++) {
+      m.setU32((CHARTEMPLATE_LEVEL_START_LUT_VA_113C + i * 4) >>> 0, 0)
+    }
+    let prevLevel = 0
+    for (let i = 0; i < CHARTEMPLATE_TXT_COUNT_113C; i++) {
+      const lvl = m.u8(
+        (pCharTemplate + Math.imul(i, CHARTEMPLATE_TXT_STRIDE_113C) + 0x1f) >>> 0,
+      )
+      if (lvl > prevLevel && lvl < CHARTEMPLATE_LEVEL_START_LUT_SLOTS_113C) {
+        m.setU32((CHARTEMPLATE_LEVEL_START_LUT_VA_113C + (lvl << 2)) >>> 0, i >>> 0)
+        prevLevel = lvl
+      }
+    }
   }
 }
 
@@ -837,6 +853,8 @@ const PHASE2D_SINGLE_BSS_VAS_113C: readonly number[] = [
   0x6fd31c24,
   0x6fd31c38,
   0x6fd31f98,
+  0x6fdf1470,
+  0x6fdf1474,
   0x6fdf1478,
 ]
 

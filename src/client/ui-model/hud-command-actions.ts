@@ -1949,8 +1949,21 @@ export function cancelNpcSessionImpl(model: any, npcId?: number): void {
   }
 }
 
+function isNpcShopTxBlocked0x6FAF7AB0(model: any): boolean {
+  const pending = model.world?.npcShopPendingTx
+  if (pending?.awaitingRemoval) return true
+  const cooldownUntil = model.world?.npcShopCooldownUntilMs ?? 0
+  if (cooldownUntil > 0) {
+    const now = typeof model.now === 'function' ? model.now() : Date.now()
+    if (now < cooldownUntil) return true
+  }
+  return false
+}
+
 export function vendorBuyImpl(model: any, itemId: number, shiftFill: boolean): boolean {
   const store = model.requireOpenStore('vendorBuy')
+  // D2Client.dll 0x6FAF7AB0: enforce pending-tx lock ([0x6FBC978E]) and cooldown deadline ([0x6FBC974F]).
+  if (isNpcShopTxBlocked0x6FAF7AB0(model)) return false
   const item = model.world.containers.shop.get(itemId)
   if (!item) throw new Error(`HudModel.vendorBuy: shop item #${itemId} not in the store`)
   const cost = model.requireVendorPrice()(item, store.gamble ? 2 : 0, store.ctx)
@@ -1972,6 +1985,8 @@ export function vendorBuyImpl(model: any, itemId: number, shiftFill: boolean): b
 
 export function vendorSellImpl(model: any, itemId: number): boolean {
   const store = model.requireOpenStore('vendorSell')
+  // D2Client.dll 0x6FAF7AB0: enforce pending-tx lock ([0x6FBC978E]) and cooldown deadline ([0x6FBC974F]).
+  if (isNpcShopTxBlocked0x6FAF7AB0(model)) return false
   const item = model.requirePlayerItem(itemId, 'vendorSell')
   const code = (item.code ?? '').trim().toLowerCase()
   if (item.isEar || QUEST_ITEM_CODES.has(code)) return false

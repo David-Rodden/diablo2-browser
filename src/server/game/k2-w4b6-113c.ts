@@ -647,7 +647,10 @@ export function SKILLS_FindFirstCorpseInRadius10_6FCBE810_113c(
 
     const pGame = D2GAME_SUNIT_GetGameFromUnit113c(m, pCasterUnit >>> 0) >>> 0
     const pRoom = UNITS_GetRoom113c(m, pCenterUnit >>> 0) >>> 0
-    const pMemPool = m.u32((pGame + 0x1c) >>> 0) >>> 0
+    if (pRoom === 0) {
+      return 0
+    }
+    const pMemPool = pGame !== 0 ? m.u32((pGame + 0x1c) >>> 0) >>> 0 : 0
     UNITFINDS_InitUnitFindData113c(
       m,
       pMemPool,
@@ -1837,37 +1840,41 @@ export function SKILLS_FreeOrDistributeExpForLinkedMonster_6FCC2EE0_113c(
   hooks?: K2W4B6Hooks113c,
 ): void {
   hitD2GameVa113c(0x6FCC2EE0)
-  if (pUnit === 0) {
+  const unit = pUnit >>> 0;
+  const game = pGame >>> 0;
+  if (unit === 0) {
     if (hooks !== undefined && hooks.assertFault !== undefined) {
       hooks.assertFault(0xfa8);
+      return;
     }
-    return;
+    throw new D2CommonAssertError('Skills.cpp', 0xfa8);
   }
-  const pMonsterData = m.u32(pUnit + 0x14);
-  const dwTargetGuid = m.u32(pMonsterData + 0x40);
-  if (pGame === 0) {
+  const pMonsterData = m.u32((unit + 0x14) >>> 0) >>> 0;
+  const dwTargetGuid = m.u32((pMonsterData + 0x40) >>> 0) >>> 0;
+  if (game === 0) {
     if (hooks !== undefined && hooks.assertFault !== undefined) {
       hooks.assertFault(0x2d3);
+      return;
     }
-    return;
+    throw new D2CommonAssertError('Skills.cpp', 0x2d3);
   }
-  let pNode = m.u32(pGame + 0x1320 + ((dwTargetGuid & 0x7f) << 2));
+  let pNode = m.u32((game + 0x1320 + ((dwTargetGuid & 0x7f) << 2)) >>> 0) >>> 0;
   while (pNode !== 0) {
-    if (m.u32(pNode + 0x0c) === dwTargetGuid) {
-      const bSummonFlag = (m.u32(pNode + 0xc8) >>> 8) & 0x01;
+    if ((m.u32((pNode + 0x0c) >>> 0) >>> 0) === dwTargetGuid) {
+      const bSummonFlag = (m.u32((pNode + 0xc8) >>> 0) >>> 8) & 0x01;
       if (bSummonFlag !== 0) {
-        SUNIT_FreeUnit113c(m, pGame, pNode);
-        m.setU32(m.u32(pUnit + 0x14) + 0x40, -1);
+        SUNIT_FreeUnit113c(m, game, pNode);
+        m.setU32((m.u32((unit + 0x14) >>> 0) + 0x40) >>> 0, 0xffffffff);
         return;
       }
-      m.setU32(pNode + 0xc4, m.u32(pNode + 0xc4) | 0x04000000);
+      m.setU32((pNode + 0xc4) >>> 0, (m.u32((pNode + 0xc4) >>> 0) | 0x04000000) >>> 0);
       // D2Game:0x6FCC2F68..0x6FCC2F76: push 1 (bUpdatePetKill); push pUnit (attacker); edx=pNode (victim); ecx=pGame; call 0x6FCFEEE0
-      SUNITDMG_DistributeExperience113c(m, pGame >>> 0, pNode >>> 0, pUnit >>> 0, 1, true);
+      SUNITDMG_DistributeExperience113c(m, game, pNode, unit, 1, true);
       break;
     }
-    pNode = m.u32(pNode + 0xe4);
+    pNode = m.u32((pNode + 0xe4) >>> 0) >>> 0;
   }
-  m.setU32(m.u32(pUnit + 0x14) + 0x40, -1);
+  m.setU32((m.u32((unit + 0x14) >>> 0) + 0x40) >>> 0, 0xffffffff);
 }
 
 /**

@@ -118,6 +118,7 @@ import {
   ITEMMODS_GetOrCreateStatList113c,
   ITEMS_AddOrSetStatOnStatList113c,
   ITEMS_ApplySkillBonusStat113c,
+  ITEMS_CalcByTimeStat113c,
   STATLIST_AddStat113c,
   STATLIST_CopyUnitFullStatsToBuffer113c,
   STATLIST_FindStatIndex113c,
@@ -2349,6 +2350,9 @@ function fogEvalItemPostFixExpression113c(
   const push = (v: number): void => {
     if (sp < 64) stack[sp++] = v | 0
   }
+  const sm = withItemsStackScratch113c(m)
+  const pItemCtx = (ITEMS_STACK_SCRATCH_BASE + 0x2c) >>> 0
+  sm.setU32(pItemCtx, pItem >>> 0)
   const base = pBuf >>> 0
   let cur = base
   while (((cur - base) | 0) < size) {
@@ -2388,9 +2392,9 @@ function fogEvalItemPostFixExpression113c(
         } else if (fnVa === 0x6fd73d50) {
           res = ITEMS_MaxIntFastcall113c(m, a1, a2) | 0
         } else if (fnVa === 0x6fd767c0) {
-          res = pItem !== 0 ? (SEED_RollLimitedRandomNumberInline113c(m, (pItem + 0x20) >>> 0, a1, a2) | 0) : 0
+          res = ITEMS_RollRandomInRangeCallback113c(sm, a1, a2, 0, pItem !== 0 ? pItemCtx : 0) | 0
         } else if (fnVa === 0x6fd77120) {
-          res = evalItemStatDirect113c(m, a1, a2, pItem) | 0
+          res = ITEMS_EvalItemStatCallback113c(sm, a1, a2, 0, pItemCtx) | 0
         }
         push(res)
         break
@@ -2398,19 +2402,19 @@ function fogEvalItemPostFixExpression113c(
       case 4: {
         if (((cur - base) | 0) >= size) return 0
         cur = (cur + 1) >>> 0
-        push(0)
+        push(ITEMS_ReturnZero113c(m))
         break
       }
       case 5: {
         if (((cur - base) | 0) >= size) return 0
         cur = (cur + 2) >>> 0
-        push(0)
+        push(ITEMS_ReturnZero113c(m))
         break
       }
       case 6: {
         if (((cur - base) | 0) >= size) return 0
         cur = (cur + 4) >>> 0
-        push(0)
+        push(ITEMS_ReturnZero113c(m))
         break
       }
       case 7: {
@@ -2539,12 +2543,12 @@ function evalItemStatDirect113c(m: Memory113c, nStatId: number, nMode: number, p
   }
   const mode = nMode | 0
   if (mode === 1) {
-    return statListGetUnitBaseStatMem113c(m, unitPtr, statId, 0) >>> 0
+    return STATLIST_GetUnitBaseStat113c(m, unitPtr, statId, 0) >>> 0
   }
   if (mode === 2) {
-    return ITEMS_B043_GetTotalStatFromUnitFast113c(m, unitPtr, statId, 0) >>> 0
+    return STATLIST_GetUnitStatWithLayer113c(m, unitPtr, statId, 0) >>> 0
   }
-  return statListGetUnitStatMem113c(m, unitPtr, statId, 0) >>> 0
+  return STATLIST_GetUnitStat113c(m, unitPtr, statId, 0) >>> 0
 }
 
 // ============================================================================
@@ -3264,8 +3268,13 @@ export function ITEMS_CalculateAdditionalCostsForBonusStats113c(
           break
         }
         case 3: {
-          const minVal = (((diff >> 2) & 0x3ff) - 0x100) | 0
-          const maxVal = (((diff >> 12) & 0x3ff) - 0x100) | 0
+          const smByTime = withItemsStackScratch113c(m)
+          const pPeriod = (ITEMS_STACK_SCRATCH_BASE + 0x30) >>> 0
+          const pMin = (ITEMS_STACK_SCRATCH_BASE + 0x34) >>> 0
+          const pMax = (ITEMS_STACK_SCRATCH_BASE + 0x38) >>> 0
+          ITEMS_CalcByTimeStat113c(diff, 0, 0, smByTime, pPeriod, pMin, pMax)
+          const minVal = smByTime.u32(pMin) | 0
+          const maxVal = smByTime.u32(pMax) | 0
           const avg = Math.trunc(((minVal + maxVal) | 0) / 2) | 0
           const c0 = m.u32(pCost0 >>> 0) | 0
           const c1 = m.u32(pCost1 >>> 0) | 0

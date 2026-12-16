@@ -247,6 +247,8 @@ export class HudModel implements HudCommandSink {
   private waypointPacketSent = true
   /** `lastNpcTransaction.seq` already reacted to (each S2C 0x2A is shown once). */
   private handledNpcTransactionSeq: number
+  /** `world.npcShopRefreshSeq` already reacted to (`0x6FAF7920` trade UI state restore / hover clear). */
+  private handledNpcShopRefreshSeq = 0
   /**
    * D2Client.dll `[0x6fbc9753]`: dropsound of the store item of the last buy request (0x6faf70a1); the
    * S2C 0x2A result-0 reply plays it and resets it to 0 (0x6fafb694..0x6fafb6ae).

@@ -626,6 +626,9 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
             (host.world.isSelfDead || host.world.self.isDead)))) ||
       (preReassignUnit.unitType === 'monster' &&
         (preReassignUnit.mode === 0 || preReassignUnit.mode === 12)))
+  const preUnitModeUnit =
+    ev.type === 'UnitMode' ? host.world.getUnit(ev.unitType, Number(ev.id ?? (ev as any).unitId ?? 0)) : undefined
+  const preUnitModeDead = Boolean(preUnitModeUnit?.dead)
   const reassignWeatherArg =
     ev.type === 'UnitReassign' ? host.resolveReassignWeatherArg(ev) : null
   // Before `apply`: snapshot non-monster positions for S2C 0x16 UnitPositionUpdate drift-snap detection.
@@ -951,7 +954,6 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       const localPlayerForEnv =
         host.world.selfId !== 0 ? host.world.getUnit('player', host.world.selfId) : undefined
       if (localPlayerForEnv !== undefined) {
-        localPlayerForEnv.equipmentRecalcSeq++
         host.world.recalcSelfEquipment()
       }
       if (!host.hudManager?.tradeHallMode) {
@@ -1222,6 +1224,8 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       const isLocalPlayer =
         evTypeId === 0 && host.world.selfId !== 0 && ev.id === host.world.selfId
       if (isLocalPlayer) {
+        // D2Client.dll 0x6FB57E40..0x6FB57E78: clear selectionLocked [0x6FBCC2F8] BEFORE dead guard!
+        host.commandMapper.clearSelectionLock()
         if (!preReassignDead) {
           // 1.13c D2Client 0x6FB5F640 → 0x6FB57E20: `0x15` repositions the living player directly,
           // with no tolerance check whatever its flag byte, and drops the path.
@@ -1274,12 +1278,17 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
               (Math.abs(entry.x - Math.trunc(interp.x)) > 15 ||
                 Math.abs(entry.y - Math.trunc(interp.y)) > 15)
             if (worldSnapped || interpDrifted) {
-              host.interpolator.spawnOrSnap({
-                unitType: evTypeId,
-                unitId: entry.id,
-                x: entry.x,
-                y: entry.y,
-              })
+              if (evTypeId === 0) {
+                // D2Client.dll 0x6FADA1B0 -> 0x6FAC8E20: preserve active walk/run path on remote player drift snap.
+                host.interpolator.snapPositionPreservingPath(evTypeId, entry.id, entry.x, entry.y)
+              } else {
+                host.interpolator.spawnOrSnap({
+                  unitType: evTypeId,
+                  unitId: entry.id,
+                  x: entry.x,
+                  y: entry.y,
+                })
+              }
             }
           }
         }
@@ -1693,11 +1702,20 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
             host.verifyLocalPlayerPosition(ev.at.x, ev.at.y, { kind: 'player-stop' })
           } else if (ev.rawCmd === 0x08 || ev.rawCmd === 0x19) {
             host.verifyLocalPlayerPosition(ev.at.x, ev.at.y, { kind: 'unit-update' })
+          } else if (ev.rawCmd === 0x07 && !unit?.dead && !preUnitModeDead) {
+            // D2Client.dll 0x6FADA460: local player StopUnitAtCoords > 1 sub-tile -> WALK (0x01) catch-up.
+            const pred = host.predictor.getSnapshot()
+            if (
+              Math.abs(Math.trunc(ev.at.x) - Math.trunc(pred.logicalX)) > 1 ||
+              Math.abs(Math.trunc(ev.at.y) - Math.trunc(pred.logicalY)) > 1
+            ) {
+              host.predictor.setPath([{ x: ev.at.x, y: ev.at.y }], false)
+            }
           }
         }
       } else if (isNoFhrHit) {
         // D2Client.dll 0x6fac9a0d..0x6fac9ac2: non-FHR hit does NOT stop remote player movement;
-        // only snap interpolator if drift exceeded flag-1 threshold (10).
+        // only snap interpolator if drift exceeded flag-1 threshold (10), preserving active waypoints (0x6FAC8E20).
         if (ev.at && ev.at.x !== 0 && ev.at.y !== 0) {
           const interp = host.interpolator.getEntityState(uType, uId)
           if (
@@ -1705,7 +1723,7 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
             (Math.abs(ev.at.x - Math.trunc(interp.x)) > 10 ||
               Math.abs(ev.at.y - Math.trunc(interp.y)) > 10)
           ) {
-            host.interpolator.spawnOrSnap({ unitType: uType, unitId: uId, x: ev.at.x, y: ev.at.y })
+            host.interpolator.snapPositionPreservingPath(uType, uId, ev.at.x, ev.at.y)
           }
         }
       } else {
@@ -1767,12 +1785,13 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
           const skipNonMode0x0D = ev.source === 0x0d && ev.mode === undefined
           if (stopX !== undefined && stopY !== undefined && !isMovingMode && !skipNonMode0x0D) {
             const isNeutralStop = ev.mode === 1 || ev.mode === 5
+            const isReviveSnap = isNeutralStop && preUnitModeDead
             const stopped = host.interpolator.stopEntity({
               unitType: uType,
               unitId: uId,
               x: stopX,
               y: stopY,
-              ...(isNeutralStop ? {} : { hardSnapThreshold: 0 }),
+              ...(isNeutralStop && !isReviveSnap ? {} : { hardSnapThreshold: 0 }),
             })
             if (unit) {
               unit.x = stopped.x
@@ -1781,9 +1800,9 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
               unit.targetY = stopped.targetY
               unit.moving = stopped.moving
               if (stopped.moving && uType === 0 && isNeutralStop) {
-                const unitInTown = host.isSubTileInTown(stopped.x, stopped.y)
-                unit.mode = stopped.running ? 3 : unitInTown ? 6 : 2
-                unit.moveMode = stopped.running ? 'run' : 'walk'
+                // D2Client.dll 0x6FADA460: living remote player > 1 sub-tile dispatches RUN (0x17).
+                unit.mode = 3
+                unit.moveMode = 'run'
               } else {
                 unit.moveMode = 'stop'
               }
@@ -2233,6 +2252,19 @@ export function drainWorldSoundRequests(
       runtime?.stopSpeech()
       continue
     }
+    if (req.kind === 'unit-sounds-detach') {
+      if (req.unit !== undefined) {
+        runtime?.detachUnitSounds(
+          {
+            unitType: req.unit.unitType,
+            id: req.unit.id,
+            ...(req.unit.isLocalPlayer !== undefined ? { isLocalPlayer: req.unit.isLocalPlayer } : {}),
+          },
+          Boolean(req.forceStop),
+        )
+      }
+      continue
+    }
     if (req.kind === 'unit-loop-stop') {
       if (req.unit !== undefined) {
         runtime?.stopUnitLoopSound({
@@ -2274,12 +2306,25 @@ export function drainWorldSoundRequests(
       runtime?.skillSounds.onSkillCastStop(req)
       continue
     }
+    if (req.muteBgmDurationTicks !== undefined && req.muteBgmDurationTicks > 0) {
+      runtime?.muteBgmForTicks(req.muteBgmDurationTicks, req.resumeBlock !== false)
+    }
+    const stingerScheduleOpts =
+      req.stingerDelayTicks !== undefined ||
+      req.stingerDurationTicks !== undefined ||
+      req.resumeBlock !== undefined
+        ? {
+            ...(req.stingerDelayTicks !== undefined ? { delayTicks: req.stingerDelayTicks } : {}),
+            ...(req.stingerDurationTicks !== undefined ? { durationTicks: req.stingerDurationTicks } : {}),
+            ...(req.resumeBlock !== undefined ? { resumeBlock: req.resumeBlock } : {}),
+          }
+        : undefined
     if (
       req.stingerSoundId !== undefined &&
       req.stingerSoundId >= 4685 &&
       req.stingerSoundId <= 4698
     ) {
-      runtime?.playQuestStinger(req.stingerSoundId)
+      runtime?.playQuestStinger(req.stingerSoundId, stingerScheduleOpts)
     }
     if (req.speechSoundId !== undefined && req.speechSoundId > 0) {
       if (
@@ -2290,14 +2335,42 @@ export function drainWorldSoundRequests(
       ) {
         continue
       }
-      runtime?.playSpeech(req.speechSoundId)
+      if (req.cjkSubtitleCode !== undefined) {
+        runtime?.recordCjkSubtitle(req.cjkSubtitleCode, req.speechSoundId)
+      }
+      // 0x6FAD3200 / 0x6FAD3F20: preserve delayTicks, unit attachment, and a2 flag when calling playSpeech!
+      const spUnit = req.unit
+      const spLocal =
+        req.local ??
+        spUnit?.isLocalPlayer ??
+        (spUnit !== undefined &&
+          unitTypeToId(spUnit.unitType) === 0 &&
+          (spUnit.id === host.world.selfId || host.world.selfId === 0))
+      runtime?.playSpeech(req.speechSoundId, {
+        ...(spUnit !== undefined
+          ? {
+              unit: {
+                unitType: spUnit.unitType,
+                id: spUnit.id,
+                x: req.x ?? spUnit.x ?? 0,
+                y: req.y ?? spUnit.y ?? 0,
+                ...(spLocal ? { isLocalPlayer: true } : {}),
+              },
+            }
+          : {}),
+        ...(req.x !== undefined ? { x: req.x } : {}),
+        ...(req.y !== undefined ? { y: req.y } : {}),
+        ...(spLocal !== undefined ? { local: spLocal, isLocalPlayer: spLocal } : {}),
+        ...(req.delayTicks !== undefined ? { delayTicks: req.delayTicks } : {}),
+        ...(req.a2 !== undefined ? { a2: req.a2 } : {}),
+      })
       continue
     }
     const soundId = req.soundId
     if (soundId === undefined || soundId <= 0) continue
     if (soundId >= 4685 && soundId <= 4698) {
       if (req.stingerSoundId === undefined) {
-        runtime?.playQuestStinger(soundId)
+        runtime?.playQuestStinger(soundId, stingerScheduleOpts)
       }
       continue
     }

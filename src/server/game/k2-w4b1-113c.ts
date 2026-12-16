@@ -1545,7 +1545,7 @@ export function ITEMS_RollAndApplyCraftedItemAffixes_6FC34BF0_113c(
     if (!rollSuffix) {
       let tries = 0
       let assigned = false
-      while (tries <= 0xfa) {
+      while (tries <= 0xfb) {
         const forcedIdx = m.u32((drop + prefixCount * 4 + 0x68) >>> 0) | 0
         const wFormat = ITEMS_GetItemFormat113c(m, item) & 0xffff
         const cand =
@@ -1582,7 +1582,7 @@ export function ITEMS_RollAndApplyCraftedItemAffixes_6FC34BF0_113c(
     } else {
       let tries = 0
       let assigned = false
-      while (tries <= 0xfa) {
+      while (tries <= 0xfb) {
         const forcedIdx = m.u32((drop + suffixCount * 4 + 0x74) >>> 0) | 0
         const wFormat = ITEMS_GetItemFormat113c(m, item) & 0xffff
         const cand =
@@ -1683,7 +1683,7 @@ export function ITEMS_RollAndApplyTemperedOrRareItemAffixes_6FC34F20_113c(
     if (!rollSuffix) {
       let tries = 0
       let assigned = false
-      while (tries <= 0xfa) {
+      while (tries <= 0xfb) {
         const wFormat = ITEMS_GetItemFormat113c(m, item) & 0xffff
         const cand =
           (wFormat >= 1
@@ -1723,7 +1723,7 @@ export function ITEMS_RollAndApplyTemperedOrRareItemAffixes_6FC34F20_113c(
     } else {
       let tries = 0
       let assigned = false
-      while (tries <= 0xfa) {
+      while (tries <= 0xfb) {
         const wFormat = ITEMS_GetItemFormat113c(m, item) & 0xffff
         const cand =
           (wFormat >= 1

@@ -107,7 +107,10 @@ export interface ClientSettings
     GroundItemEnhancementsConfig {
   readonly version: 1
   readonly serverHost: string // default: 'www.laiseek.xyz'
-  /** Online multiplayer transport: `'realm-api'` (default) or `'legacy-bncs'` (PvPGN BNCS/MCP). */
+  /**
+   * Online multiplayer transport: `'legacy-bncs'` (default; PvPGN BNCS/MCP via `/d2net`) or
+   * `'realm-api'` (requires the modern realm API server to be deployed).
+   */
   readonly onlineTransport?: OnlineTransportMode | undefined
   readonly lang: 'zh' | 'en' // default: detected from URL/browser or 'zh'
   readonly lightingPreset: ClientLightingPreset
@@ -145,6 +148,10 @@ export interface ClientSettings
   readonly multiboxAudioFocusPolicy?: MultiboxAudioFocusPolicy | undefined
   /** Whether background survival alert sounds are enabled when non-focused instances take damage (#1363). */
   readonly multiboxAlertSoundEnabled?: boolean | undefined
+  /** 1.13c D2Client `0x6FB6F964` / `0x6FB7035A` ("Always Run" persisted across game sessions). */
+  readonly alwaysRun?: boolean | undefined
+  /** 1.13c D2Client `0x6FB6F935` ("PopupHireling" persisted pref; true suppresses merc tip `[0x6FBCC29C]`). */
+  readonly popupHirelingDisabled?: boolean | undefined
 }
 
 export const VALID_LIGHTING_PRESETS: readonly ClientLightingPreset[] = [
@@ -213,7 +220,9 @@ export const VALID_ONLINE_TRANSPORT_MODES: readonly OnlineTransportMode[] = [
   'legacy-bncs',
 ] as const
 
-export const DEFAULT_ONLINE_TRANSPORT: OnlineTransportMode = 'realm-api'
+// Production runs the PvPGN BNCS/MCP servers behind `/d2net/*`; the modern realm API
+// (`/api/v1/*`, `/ws/*`) is not deployed yet, so the live client must default to legacy-bncs.
+export const DEFAULT_ONLINE_TRANSPORT: OnlineTransportMode = 'legacy-bncs'
 export const DEFAULT_LIGHT_QUALITY: LightQualitySetting = 2
 export const DEFAULT_GAMMA_113C: number = GAMMA_DEFAULT_113C
 export const DEFAULT_CONTRAST_113C: number = CONTRAST_DEFAULT_113C
@@ -267,6 +276,8 @@ export function createDefaultClientSettings(defaultLang?: GameLang): ClientSetti
     multiboxEnabled: DEFAULT_MULTIBOX_ENABLED,
     multiboxAudioFocusPolicy: DEFAULT_MULTIBOX_AUDIO_FOCUS_POLICY,
     multiboxAlertSoundEnabled: DEFAULT_MULTIBOX_ALERT_SOUND_ENABLED,
+    alwaysRun: true,
+    popupHirelingDisabled: false,
   }
 }
 
@@ -308,6 +319,8 @@ export const DEFAULT_CLIENT_SETTINGS: ClientSettings = {
   multiboxEnabled: DEFAULT_MULTIBOX_ENABLED,
   multiboxAudioFocusPolicy: DEFAULT_MULTIBOX_AUDIO_FOCUS_POLICY,
   multiboxAlertSoundEnabled: DEFAULT_MULTIBOX_ALERT_SOUND_ENABLED,
+  alwaysRun: true,
+  popupHirelingDisabled: false,
 }
 
 export type ServerHostValidationErrorReason =
@@ -820,6 +833,12 @@ export function sanitizeClientSettings(
     typeof rec.multiboxAlertSoundEnabled === 'boolean'
       ? rec.multiboxAlertSoundEnabled
       : DEFAULT_MULTIBOX_ALERT_SOUND_ENABLED
+  const alwaysRun: boolean =
+    typeof rec.alwaysRun === 'boolean' ? rec.alwaysRun : (defaults.alwaysRun ?? true)
+  const popupHirelingDisabled: boolean =
+    typeof rec.popupHirelingDisabled === 'boolean'
+      ? rec.popupHirelingDisabled
+      : (defaults.popupHirelingDisabled ?? false)
 
   return {
     version: 1,
@@ -863,6 +882,8 @@ export function sanitizeClientSettings(
     multiboxEnabled,
     multiboxAudioFocusPolicy,
     multiboxAlertSoundEnabled,
+    alwaysRun,
+    popupHirelingDisabled,
     ...(skillWheelBankMode !== undefined ? { skillWheelBankMode } : {}),
     ...(mobileAutoPickupGoldAndPotions !== undefined ? { mobileAutoPickupGoldAndPotions } : {}),
     ...(mobileHapticsEnabled !== undefined ? { mobileHapticsEnabled } : {}),
@@ -880,7 +901,20 @@ export function parseClientSettingsJson(
     return createDefaultClientSettings(options?.defaultLang)
   }
   try {
-    const parsed: unknown = JSON.parse(jsonStr)
+    let parsed: unknown = JSON.parse(jsonStr)
+    // 2026-12-16 hotfix: the previous default persisted `onlineTransport: 'realm-api'` into
+    // every visitor's localStorage before the realm API server existed, which broke Battle.net
+    // login (GET/POST /api/v1/* -> 404). While the deployment default is legacy-bncs, migrate
+    // that auto-written value back to the default; an explicitly requested transport still wins.
+    if (
+      DEFAULT_ONLINE_TRANSPORT !== 'realm-api' &&
+      parsed !== null &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      (parsed as Record<string, unknown>).onlineTransport === 'realm-api'
+    ) {
+      parsed = { ...(parsed as Record<string, unknown>), onlineTransport: undefined }
+    }
     return sanitizeClientSettings(parsed, options)
   } catch {
     return createDefaultClientSettings(options?.defaultLang)

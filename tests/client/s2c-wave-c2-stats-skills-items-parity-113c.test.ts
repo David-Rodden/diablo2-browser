@@ -670,7 +670,8 @@ describe('S2C Wave C2 L3 client parity (#2131, #2128)', () => {
       expect(w.containers.stash.get(701)?.inSocket).toBe(false)
       expect(w.containers.sockets.has(0)).toBe(false)
       expect(w.containers.cursor).toBeNull()
-      expect(w.containers.allById.has(702)).toBe(false)
+      // D2Client.dll 0x6FB323C9..0x6FB323DD: #10466(pInv, NULL) detaches cursor without calling FreeClientUnit.
+      expect(w.containers.allById.has(702)).toBe(true)
 
       // Reload of an existing item with container='cursor' does NOT emit item_pickup sound 235
       w.drainWorldSoundRequests()
@@ -916,11 +917,17 @@ describe('S2C Wave C2 L3 client parity (#2131, #2128)', () => {
       expect(w.equipmentRecalcSeq).toBe(recalcBefore)
     })
 
-    it('supports 0x9D action 0x14/0x17 on player & merc and action 0x13 socketing', () => {
+    it('supports 0x9D action 0x14/0x17 on player (rejecting merc 0x17 per 0x6FB35B5E) and action 0x13 socketing', () => {
       const w = new ClientWorld()
       assignPlayer(w, 1, { isSelf: true })
       w.apply({ type: 'Merc', kind: 'assign', ownerId: 1, mercId: 50, classId: 271, nameId: 0 })
 
+      // 0x6FB3558A: local player 0x14 requires existing item in inventory first
+      w.apply({
+        type: 'ItemEvent',
+        action: 0x04,
+        item: makeItemWithoutContainer({ id: 820, opcode: 0x9c, action: 0x04, location: 0, storePage: 1 }),
+      })
       w.apply({
         type: 'ItemEvent',
         action: 0x14,
@@ -928,12 +935,19 @@ describe('S2C Wave C2 L3 client parity (#2131, #2128)', () => {
       })
       expect(w.containers.equipmentBySlot.get(3)?.id).toBe(820)
 
+      // 0x6FB35B5E / 0x6FB35B9B: 0x17 is strictly player-only (ownerType === 0) with ITEM_FLAG_EQUIPPED (0x01)
       w.apply({
         type: 'ItemEvent',
         action: 0x17,
-        item: makeItemWithoutContainer({ id: 821, opcode: 0x9d, action: 0x17, ownerType: 1, ownerId: 50, location: 1, bodyLoc: 4 }),
+        item: makeItemWithoutContainer({ id: 821, opcode: 0x9d, action: 0x17, ownerType: 1, ownerId: 50, location: 1, bodyLoc: 4, rawFlags: 0x11 }),
       })
-      expect(w.containers.mercBySlot.get(4)?.id).toBe(821)
+      expect(w.containers.mercBySlot.get(4)).toBeUndefined()
+      w.apply({
+        type: 'ItemEvent',
+        action: 0x17,
+        item: makeItemWithoutContainer({ id: 821, opcode: 0x9d, action: 0x17, ownerType: 0, ownerId: 1, location: 1, bodyLoc: 4, rawFlags: 0x11 }),
+      })
+      expect(w.containers.equipmentBySlot.get(4)?.id).toBe(821)
 
       w.apply({
         type: 'ItemEvent',

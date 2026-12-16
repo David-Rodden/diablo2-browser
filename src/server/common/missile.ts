@@ -776,7 +776,7 @@ export function MISSILE_RollLimitedFromUnitSeed113c(
   hitD2CommonVa113c(0x6FDBB140)
   const u = pUnit >>> 0
   if (u === 0) return 0
-  return SEED_RollLimitedRandomNumberInline113c(m, (u + 0x20) >>> 0, nMin, nMax) >>> 0
+  return SEED_RollLimitedRandomNumberInline113c(m, (u + 0x20) >>> 0, nMin, nMax) | 0
 }
 
 // ============================================================================

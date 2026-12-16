@@ -789,9 +789,15 @@ export function hydrateDrlgDataTablesIntoMemory113c(m: Memory113c): void {
     writeBytes113c(m, 0x6fde5350, t.outPlaceRdata)
   }
 
-  // 12. DRLG `.bss` list heads (`0x6FDF146C`, `0x6FDF147C`) — guard strictly `!hasLoadedU32_113c` ONLY
+  // 12. DRLG `.bss` list heads & debug log flags (`0x6FDF146C`, `0x6FDF1470`, `0x6FDF1474`, `0x6FDF147C`) — guard strictly `!hasLoadedU32_113c` ONLY
   if (!hasLoadedU32_113c(m, 0x6fdf146c)) {
     m.setU32(0x6fdf146c, 0)
+  }
+  if (!hasLoadedU32_113c(m, 0x6fdf1470)) {
+    m.setU32(0x6fdf1470, 0)
+  }
+  if (!hasLoadedU32_113c(m, 0x6fdf1474)) {
+    m.setU32(0x6fdf1474, 0)
   }
   if (!hasLoadedU32_113c(m, 0x6fdf147c)) {
     m.setU32(0x6fdf147c, 0)

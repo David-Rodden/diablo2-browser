@@ -72,7 +72,7 @@ import { seedNext, type D2SeedStrc } from '../prng.ts'
 import { hitD2CommonVa113c } from '../va-trace-113c.ts'
 
 const PATH_STACK_SCRATCH_BASE = 0x7ff00000
-const PATH_STACK_SCRATCH_SIZE = 0x80000
+const PATH_STACK_SCRATCH_SIZE = 0x48000
 const _pathStackBuf = new ArrayBuffer(PATH_STACK_SCRATCH_SIZE)
 const _pathStackU8 = new Uint8Array(_pathStackBuf)
 const _pathStackDV = new DataView(_pathStackBuf)
@@ -84,11 +84,11 @@ const PATH_STACK_F18_BASE = PATH_STACK_SCRATCH_BASE + 0x00400
 const PATH_STACK_F01_BASE = PATH_STACK_SCRATCH_BASE + 0x00800
 const PATH_STACK_F08_BASE = PATH_STACK_SCRATCH_BASE + 0x01000
 const PATH_STACK_F07_BASE = PATH_STACK_SCRATCH_BASE + 0x05000
-const PATH_STACK_I12C_F22_BASE = PATH_STACK_SCRATCH_BASE + 0x10000
-const PATH_STACK_I12C_F23_BASE = PATH_STACK_SCRATCH_BASE + 0x11000
-const PATH_STACK_I12C_F24_BASE = PATH_STACK_SCRATCH_BASE + 0x12000
-const PATH_STACK_I12C_F25_BASE = PATH_STACK_SCRATCH_BASE + 0x13000
-const PATH_STACK_I12C_F26_BASE = PATH_STACK_SCRATCH_BASE + 0x14000
+const PATH_STACK_I12C_F22_BASE = PATH_STACK_SCRATCH_BASE + 0x42000
+const PATH_STACK_I12C_F23_BASE = PATH_STACK_SCRATCH_BASE + 0x43000
+const PATH_STACK_I12C_F24_BASE = PATH_STACK_SCRATCH_BASE + 0x44000
+const PATH_STACK_I12C_F25_BASE = PATH_STACK_SCRATCH_BASE + 0x45000
+const PATH_STACK_I12C_F26_BASE = PATH_STACK_SCRATCH_BASE + 0x46000
 
 /** `.rdata` 25×3 step-direction candidate table `int32[25][3]` at `0x6FDDC320..0x6FDDC44B`. */
 export const PATH_CANDIDATE_DIRS_25X3_6FDDC320 = Int32Array.from([
@@ -154,6 +154,12 @@ function withPathStackScratch113c(m: Memory113c): Memory113c {
       }
       if (u >= 0x6fde4180 && u < 0x6fde41c8 && (u & 3) === 0) {
         return PATH_TYPE_FLAGS_6FDE4180[(u - 0x6fde4180) >>> 2]! >>> 0
+      }
+      if (u === 0x6fde42cc) {
+        return 0x6372756f
+      }
+      if (u === 0x6fde4314) {
+        return 0x6fdb77f0
       }
       if (u >= 0x6fde5098 && u < 0x6fde5198 && (u & 3) === 0) {
         return PATH_WF_TURN_TABLES_6FDE5098[(u - 0x6fde5098) >>> 2]! >>> 0
@@ -1695,7 +1701,18 @@ export function PATH_SetType113c(
     throw new D2CommonAssertError('..\\Source\\D2Common\\PATH\\Path.cpp', 2145)
   }
 
-  const flagMask = m.u32((PATH_TYPE_FLAGS_VA_6FDE4180 + type * 4) >>> 0)
+  const flagVa = (PATH_TYPE_FLAGS_VA_6FDE4180 + type * 4) >>> 0
+  let flagMask = 0
+  if (flagVa === 0x6fde4314) {
+    try {
+      flagMask = m.u32(flagVa) >>> 0
+    } catch {
+      flagMask = 0
+    }
+    if (flagMask === 0) flagMask = 0x6fdb77f0
+  } else {
+    flagMask = m.u32(flagVa)
+  }
   if ((flagMask & 0x2000) !== 0 && (m.u32((path + 0x34) >>> 0) & 0x4000) === 0) {
     m.setU32((path + 0x40) >>> 0, m.u32((path + 0x3c) >>> 0))
   }
@@ -1709,7 +1726,18 @@ export function PATH_SetType113c(
   const newFlags = ((m.u32((path + 0x34) >>> 0) & 0xfff800ff) | flagMask) >>> 0
   m.setU32((path + 0x34) >>> 0, newFlags)
   m.setU32((path + 0x3c) >>> 0, type >>> 0)
-  const stepNum = m.u32((PATH_TYPE_STEP_NUMS_VA_6FDE4138 + type * 4) >>> 0)
+  const stepVa = (PATH_TYPE_STEP_NUMS_VA_6FDE4138 + type * 4) >>> 0
+  let stepNum = 0
+  if (stepVa === 0x6fde42cc) {
+    try {
+      stepNum = m.u32(stepVa) >>> 0
+    } catch {
+      stepNum = 0
+    }
+    if (stepNum === 0) stepNum = 0x6372756f
+  } else {
+    stepNum = m.u32(stepVa)
+  }
   m.setU32((path + 0x98) >>> 0, stepNum)
 
   const prevType = m.u32((path + 0x40) >>> 0) | 0
@@ -3839,8 +3867,8 @@ export function PATH_IdaStar_ComputeInRoomBounds113c(
   const sm = withPathStackScratch113c(m)
   const ctx = PATH_STACK_F07_BASE
 
-  const w = m.u32((rect + 8) >>> 0) | 0
-  const h = m.u32((rect + 0xc) >>> 0) | 0
+  const w = sm.u32((rect + 8) >>> 0) | 0
+  const h = sm.u32((rect + 0xc) >>> 0) | 0
   if (imul32(w, h) > 0xc350) {
     throw new D2CommonAssertError('..\\Source\\D2Common\\PATH\\PathIdaStar.cpp', 0x171)
   }
@@ -3848,10 +3876,10 @@ export function PATH_IdaStar_ComputeInRoomBounds113c(
   const clearCount = imul32((w + 6) | 0, (h + 6) | 0)
   sm.fill((ctx + 0x6290) >>> 0, (clearCount * 4) >>> 0, 0)
 
-  const rx16 = m.u16(rect)
-  const ry16 = m.u16((rect + 4) >>> 0)
-  const rw16 = m.u16((rect + 8) >>> 0)
-  const rh16 = m.u16((rect + 0xc) >>> 0)
+  const rx16 = sm.u16(rect)
+  const ry16 = sm.u16((rect + 4) >>> 0)
+  const rw16 = sm.u16((rect + 8) >>> 0)
+  const rh16 = sm.u16((rect + 0xc) >>> 0)
   sm.setU16((ctx + 0x6278) >>> 0, rx16)
   sm.setU16((ctx + 0x627a) >>> 0, ry16)
   sm.setU16((ctx + 0x6280) >>> 0, rw16)
@@ -3862,18 +3890,18 @@ export function PATH_IdaStar_ComputeInRoomBounds113c(
   sm.setU32((ctx + 0x6288) >>> 0, (3 - rx16) >>> 0)
   sm.setU32((ctx + 0x628c) >>> 0, (3 - ry16) >>> 0)
 
-  const pathType = m.u32((info + 0x20) >>> 0) | 0
+  const pathType = sm.u32((info + 0x20) >>> 0) | 0
   if (pathType === 16) {
     sm.setU32((ctx + 0x36fd0) >>> 0, 1)
-    const pDyn = m.u32((info + 0x30) >>> 0)
-    const pUnit = m.u32((pDyn + 0x30) >>> 0)
+    const pDyn = sm.u32((info + 0x30) >>> 0)
+    const pUnit = sm.u32((pDyn + 0x30) >>> 0)
     sm.setU32((ctx + 0x36fd4) >>> 0, (pUnit + 0x20) >>> 0)
   } else {
     sm.setU32((ctx + 0x36fd0) >>> 0, 0)
   }
 
-  const dwStart = m.u32(info)
-  const dwTarget = m.u32((info + 0x04) >>> 0)
+  const dwStart = sm.u32(info)
+  const dwTarget = sm.u32((info + 0x04) >>> 0)
   const adx = Math.abs(((dwStart & 0xffff) - (dwTarget & 0xffff)) | 0)
   const ady = Math.abs(((dwStart >>> 16) - (dwTarget >>> 16)) | 0)
   const h0 = (adx < ady ? adx + ady * 2 : ady + adx * 2) & 0xffff
@@ -3887,12 +3915,12 @@ export function PATH_IdaStar_ComputeInRoomBounds113c(
 
   let maxCutoff = ebx
   if (pathType === 0) {
-    const initF = m.u8((info + 0x1c) >>> 0)
+    const initF = sm.u8((info + 0x1c) >>> 0)
     maxCutoff = ((ebx <= initF ? initF : ebx) << 16) >> 16
   } else if (pathType === 16) {
     const half = (Math.trunc(ebx / 2) + h0) & 0xffff
     ebx = (half << 16) >> 16
-    const initF = m.u8((info + 0x1c) >>> 0)
+    const initF = sm.u8((info + 0x1c) >>> 0)
     maxCutoff = ((ebx <= initF ? initF : ebx) << 16) >> 16
   }
 

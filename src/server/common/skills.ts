@@ -40,6 +40,8 @@ import {
   COLLISION_RayTrace113c,
 } from './collision.ts'
 import { DRLG_IsTownLevel113c, DUNGEON_GetRoomAtPosition113c } from './dungeon.ts'
+import { DRLGROOMTILE_MaxInt113c, DRLGROOMTILE_MinInt113c } from './drlg/room-tile.ts'
+import { MISSILE_RollLimitedFromUnitSeed113c } from './missile.ts'
 import {
   D2CommonAssertError,
   DATATBLS_CalcSkillLinearParam12Inline113c,
@@ -3012,7 +3014,7 @@ function evalSkillCalcRpnMem113c(
               push(evalSkillCalcFieldMem113c(m, pOwner, a2, a1, effLvl))
             }
           } else if (fnIdx === 4) {
-            push(MISSILE_EvaluateMissCalcFormula113c(m, 0, pOwner, a2, a1, nLevel))
+            push(SKILLS_EvalMissileParamCallback113c(sm, a1, a2, 0, ctxAddr) | 0)
           } else {
             push(SKILLS_EvalUnitStatFormulaHelper113c(sm, a1, a2, 0, ctxAddr) | 0)
           }
@@ -3406,15 +3408,16 @@ function fogEvalMissilePostFix113c(
   const push = (v: number): void => {
     if (sp < 64) stack[sp++] = v | 0
   }
-  const randSeed: [number, number] = [rawMissileIdArg >>> 0, rawLevelArg >>> 0]
   const base = pBuf >>> 0
   const sm = withSkillsStackScratch113c(m)
-  const ctxAddr = (SKILLS_STACK_BASE + 0x200 + _missileCalcRpnDepth113c * 16) >>> 0
+  const ctxAddr = (SKILLS_STACK_BASE + 0x200 + _missileCalcRpnDepth113c * 0x28) >>> 0
   _missileCalcRpnDepth113c = (_missileCalcRpnDepth113c + 1) | 0
   sm.setU32(ctxAddr, pMissile >>> 0)
   sm.setU32((ctxAddr + 4) >>> 0, pOwner >>> 0)
   sm.setU32((ctxAddr + 8) >>> 0, nMissileId >>> 0)
   sm.setU32((ctxAddr + 0x0c) >>> 0, nLevel >>> 0)
+  sm.setU32((ctxAddr + 0x20) >>> 0, rawMissileIdArg >>> 0)
+  sm.setU32((ctxAddr + 0x24) >>> 0, rawLevelArg >>> 0)
   try {
     let cur = base
     while (((cur - base) | 0) < size) {
@@ -3432,11 +3435,11 @@ function fogEvalMissilePostFix113c(
           const a2 = pop()
           const a1 = pop()
           if (fnIdx === 0) {
-            push(a1 < a2 ? a1 : a2)
+            push(DRLGROOMTILE_MinInt113c(a1, a2) | 0)
           } else if (fnIdx === 1) {
-            push(a1 > a2 ? a1 : a2)
+            push(DRLGROOMTILE_MaxInt113c(a1, a2) | 0)
           } else if (fnIdx === 2) {
-            push(rollLimitedSeedPair113c(randSeed, a1, a2))
+            push(MISSILE_RollLimitedFromUnitSeed113c(sm, a1, a2, 0, ctxAddr) | 0)
           } else {
             push(MISSILE_EvalCalcOwnerSkillFieldByCtx113c(sm, a1, a2, 0, ctxAddr) | 0)
           }

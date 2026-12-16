@@ -529,6 +529,12 @@ describe('Wave C7 — S2C 0x42 ClearCursor (D2Client.dll 0x6FB5DB70 -> 0x6FB32F5
       equippedSlot: 0,
       equipped: false,
     })
+    world.apply({
+      type: 'ItemEvent',
+      action: 0x04,
+      container: 'inventory',
+      item: { ...item, action: 0x04, container: 'inventory', location: 0, storePage: 1 },
+    })
     world.apply({ type: 'ItemEvent', action: 0x05, container: 'cursor', item })
     world.apply({ type: 'UnitAssign', unit: { unitType: 4, id: itemId, classId: 522, x: 0, y: 0, mode: 4 } })
   }
@@ -650,7 +656,12 @@ describe('Wave C7 — S2C 0x42 ClearCursor (D2Client.dll 0x6FB5DB70 -> 0x6FB32F5
     expect(world.npcShopPendingTx).toEqual({ awaitingRemoval: true, result: 1, itemId: 704 })
 
     world.apply(
-      { type: 'ItemEvent', action: 0x05, container: 'inventory', item: { ...invItem, action: 0x05 } },
+      {
+        type: 'ItemEvent',
+        action: 0x05,
+        container: 'inventory',
+        item: { ...invItem, action: 0x05, rawFlags: (invItem.rawFlags ?? 0x10) | 0x20 },
+      },
       13600,
     )
     expect(world.containers.allById.has(704)).toBe(false)
@@ -1026,7 +1037,7 @@ describe('Wave C7 — S2C 0x7D SetItemState (D2Client.dll 0x6FB5E1F0 -> 0x6FB34D
     expect(p1.deactivatedItemIds.has(412)).toBe(false)
 
     // 0x42 ClearCursor prunes deactivatedItemIds
-    world.apply({ type: 'ItemEvent', action: 0x0d, container: 'cursor', item: makeItem({ id: 441, code: 'rin', container: 'cursor', bodyLoc: 0, equippedSlot: 0, equipped: false }) })
+    world.apply({ type: 'ItemEvent', action: 0x12, container: 'cursor', item: makeItem({ id: 441, code: 'rin', container: 'cursor', bodyLoc: 0, equippedSlot: 0, equipped: false }) })
     p1.deactivatedItemIds.add(441)
     applyWire(world, pkt0x42(0, 1))
     expect(p1.deactivatedItemIds.has(441)).toBe(false)

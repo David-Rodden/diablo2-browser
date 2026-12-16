@@ -1969,7 +1969,8 @@ export function ACT5Q5_NpcIntroAndScrolls_6FC7F200_113c(
 }
 
 function writeDebugQuestStateStr(m: SparseMemory113c, pBuf: number, nState: number): void {
-  const s = `queststate = ${nState | 0}`
+  m.fill(pBuf, 0x100, 0)
+  const s = `changing state to ${nState | 0}\n`
   for (let i = 0; i < s.length; i++) {
     m.setU8((pBuf + i) >>> 0, s.charCodeAt(i) & 0xff)
   }
@@ -2001,17 +2002,20 @@ export function ACT1Q6_NpcIntroAndRewardWarrivAndTownsfolk_6FC83F90_113c(
   if (wNpcId === 0x109) {
     if (wMsgIdx === 0xa6) {
       m.setU8((quest + 0x0c) >>> 0, 2)
-      const szBuf = allocScratch(0x80)
-      writeDebugQuestStateStr(m, szBuf, 2)
-      if (m.u32(0x6fd31c20) !== 0) {
-        NET_BroadcastSystemChatMessage_6FCEBE70_113c(
-          m,
-          szBuf,
-          m.u32((quest + 0x04) >>> 0) >>> 0,
-          4,
-        )
+      const szBuf = allocScratch(0x100)
+      try {
+        writeDebugQuestStateStr(m, szBuf, 2)
+        if (m.u32(0x6fd31c20) !== 0) {
+          NET_BroadcastSystemChatMessage_6FCEBE70_113c(
+            m,
+            szBuf,
+            m.u32((quest + 0x04) >>> 0) >>> 0,
+            4,
+          )
+        }
+      } finally {
+        freeScratch(0x100)
       }
-      freeScratch(0x80)
       m.setU8((pQuestDataEx + 0x195) >>> 0, 1)
       SUNIT_FindFirstLivingPlayerOrMonsterMatching_6FCFFCC0_113c(
         m,
@@ -2177,17 +2181,20 @@ export function ACT1Q5_NpcIntroAndRewardCharsiImbue_6FC84430_113c(
   ) {
     m.setU8((pQuestDataEx + 0x11a) >>> 0, 0)
     m.setU8((quest + 0x0c) >>> 0, 5)
-    const szBuf = allocScratch(0x80)
-    writeDebugQuestStateStr(m, szBuf, 5)
-    if (m.u32(0x6fd31c20) !== 0) {
-      NET_BroadcastSystemChatMessage_6FCEBE70_113c(
-        m,
-        szBuf,
-        m.u32((quest + 0x04) >>> 0) >>> 0,
-        4,
-      )
+    const szBuf = allocScratch(0x100)
+    try {
+      writeDebugQuestStateStr(m, szBuf, 5)
+      if (m.u32(0x6fd31c20) !== 0) {
+        NET_BroadcastSystemChatMessage_6FCEBE70_113c(
+          m,
+          szBuf,
+          m.u32((quest + 0x04) >>> 0) >>> 0,
+          4,
+        )
+      }
+    } finally {
+      freeScratch(0x100)
     }
-    freeScratch(0x80)
     invokeQuestFilterCallbackF0(m, quest, 0x14d)
   }
 
@@ -2246,17 +2253,20 @@ export function ACT1Q1_NpcIntroAndRewardAkaraDenOfEvil_6FC85260_113c(
   if (wMsgIdx === 0x40) {
     m.setU8((pQuestDataEx + 0x86) >>> 0, 1)
     m.setU8((quest + 0x0c) >>> 0, 2)
-    const szBuf = allocScratch(0x80)
-    writeDebugQuestStateStr(m, szBuf, 2)
-    if (m.u32(0x6fd31c20) !== 0) {
-      NET_BroadcastSystemChatMessage_6FCEBE70_113c(
-        m,
-        szBuf,
-        m.u32((quest + 0x04) >>> 0) >>> 0,
-        4,
-      )
+    const szBuf = allocScratch(0x100)
+    try {
+      writeDebugQuestStateStr(m, szBuf, 2)
+      if (m.u32(0x6fd31c20) !== 0) {
+        NET_BroadcastSystemChatMessage_6FCEBE70_113c(
+          m,
+          szBuf,
+          m.u32((quest + 0x04) >>> 0) >>> 0,
+          4,
+        )
+      }
+    } finally {
+      freeScratch(0x100)
     }
-    freeScratch(0x80)
     SUNIT_FindFirstLivingPlayerOrMonsterMatching_6FCFFCC0_113c(
       m,
       m.u32((quest + 0x04) >>> 0) >>> 0,
@@ -2350,17 +2360,20 @@ export function ACT1Q2_OnBurialGroundsEntered_6FC85440_113c(
     return
   }
   m.setU8((quest + 0x0c) >>> 0, 3)
-  const szBuf = allocScratch(0x80)
-  writeDebugQuestStateStr(m, szBuf, 3)
-  if (m.u32(0x6fd31c20) !== 0) {
-    NET_BroadcastSystemChatMessage_6FCEBE70_113c(
-      m,
-      szBuf,
-      m.u32((quest + 0x04) >>> 0) >>> 0,
-      4,
-    )
+  const szBuf = allocScratch(0x100)
+  try {
+    writeDebugQuestStateStr(m, szBuf, 3)
+    if (m.u32(0x6fd31c20) !== 0) {
+      NET_BroadcastSystemChatMessage_6FCEBE70_113c(
+        m,
+        szBuf,
+        m.u32((quest + 0x04) >>> 0) >>> 0,
+        4,
+      )
+    }
+  } finally {
+    freeScratch(0x100)
   }
-  freeScratch(0x80)
   ACT1Q4_PromoteQuestState3AndUpdatePlayers_6FC84940_113c(m, quest)
 }
 

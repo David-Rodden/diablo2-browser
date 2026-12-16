@@ -414,6 +414,38 @@ function aiFleeFrom6FD12D80(
 }
 
 /**
+ * Host vtable callback signature for Storm `TSHashTable::vftable[1]` (`InternalNew`)
+ * invoked by `D2Game.dll@0x6FC220CA`.
+ */
+export type StormHashTableInternalNewFn113c = (
+  m: D2KernMemory113c,
+  pTable: number,
+  pBucketHead: number,
+  nExtra: number,
+  flags: number,
+) => number
+
+const stormHashTableInternalNewByMem = new WeakMap<
+  D2KernMemory113c,
+  StormHashTableInternalNewFn113c
+>()
+
+/**
+ * Registers (or clears with `null`) a per-memory host `TSHashTable::vftable[1]` (`InternalNew`)
+ * implementation for callers that supply a custom external host vtable to `D2Game.dll`.
+ */
+export function registerStormHashTableInternalNew113c(
+  m: D2KernMemory113c,
+  fn: StormHashTableInternalNewFn113c | null,
+): void {
+  if (fn === null) {
+    stormHashTableInternalNewByMem.delete(m)
+  } else {
+    stormHashTableInternalNewByMem.set(m, fn)
+  }
+}
+
+/**
  * [1/40] `STORM_TSHashTableInsertOrCreateNode_6FC22090_113c`
  * @dll D2Game.dll
  * @va 0x6FC22090
@@ -425,13 +457,7 @@ export function STORM_TSHashTableInsertOrCreateNode_6FC22090_113c(
   dwKey: number,
   nExtraBytes: number,
   dwFlags: number,
-  onInternalNew?: (
-    m: D2KernMemory113c,
-    pTable: number,
-    pBucketHead: number,
-    nExtra: number,
-    flags: number,
-  ) => number,
+  onInternalNew?: StormHashTableInternalNewFn113c,
 ): number {
   hitD2GameVa113c(0x6FC22090)
   const tbl = pHashTable >>> 0
@@ -449,22 +475,25 @@ export function STORM_TSHashTableInsertOrCreateNode_6FC22090_113c(
     const pVtable = m.u32(tbl) >>> 0
     const pfnInternalNew = pVtable !== 0 ? m.u32((pVtable + 0x04) >>> 0) >>> 0 : 0
     if (pfnInternalNew !== 0) {
-      // Matches Storm TSHashTable<D2GameStrc>::InternalNew (0x6FAB2400 / d2host-113c.c):
-      // allocates `0x1DF4 + extraBytes`, zeroes it, and links `node + 0x04` into `pBucketHead`.
-      const allocBytes = (0x1df4 + (nExtraBytes >>> 0)) >>> 0
-      pNode = m.alloc(allocBytes) >>> 0
-      m.fill(pNode, allocBytes, 0)
-      const headAddr = (pBucketHead + 0x04) >>> 0
-      const prevPtr = m.u32(headAddr) >>> 0
-      const linkOff = i32(m, pBucketHead)
-      const prevNextField =
-        prevPtr === headAddr
-          ? ((pBucketHead + 0x08) >>> 0)
-          : ((prevPtr + linkOff + 4) >>> 0)
-      m.setU32((pNode + 0x04) >>> 0, prevPtr)
-      m.setU32((pNode + 0x08) >>> 0, m.u32(prevNextField) >>> 0)
-      m.setU32(prevNextField, pNode)
-      m.setU32(headAddr, pNode)
+      const hostInternalNew = stormHashTableInternalNewByMem.get(m)
+      if (hostInternalNew !== undefined) {
+        pNode = hostInternalNew(m, tbl, pBucketHead, nExtraBytes >>> 0, dwFlags >>> 0) >>> 0
+      } else {
+        // Matches Storm TSHashTable<D2GameStrc>::InternalNew (D2Client.dll@0x6FAB2400):
+        // allocates `0x1DF4 + extraBytes`, zeroes it, and links `pNode + linkOff` into `pBucketHead`.
+        const allocBytes = (0x1df4 + (nExtraBytes >>> 0)) >>> 0
+        pNode = m.alloc(allocBytes) >>> 0
+        m.fill(pNode, allocBytes, 0)
+        const headAddr = (pBucketHead + 0x04) >>> 0
+        const prevPtr = m.u32(headAddr) >>> 0
+        const linkOff = i32(m, pBucketHead)
+        const pNodeLink = (pNode + linkOff) >>> 0
+        const prevNextField = (prevPtr + 0x04) >>> 0
+        m.setU32(pNodeLink, prevPtr)
+        m.setU32((pNodeLink + 0x04) >>> 0, m.u32(prevNextField) >>> 0)
+        m.setU32(prevNextField, pNode)
+        m.setU32(headAddr, pNodeLink)
+      }
     }
   }
   const pLink =

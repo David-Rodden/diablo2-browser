@@ -229,6 +229,7 @@ import {
   ACT2Q6_Callback10_RemovePlayerGuid_6FCE2AF0_113c,
   ACT2Q7_ActiveFilter_6FCE2750_113c,
   ACT2Q7_Callback_SetQuest31State0_6FCE2720_113c,
+  ACT2Q7_ClearNpcIdleTimerOnInteract_6FCE27C0_113c,
   ACT2Q8_ActiveFilter_6FCE25D0_113c,
   ACT2Q8_StatusFilter_6FCE25E0_113c,
 } from './k2-w2b7-113c.ts'
@@ -468,7 +469,10 @@ import {
   ACT3Q1_OnNpcActivatedSendGoldenBirdAlert_6FD06BD0_113c,
   ACT3Q2_InitPlayerGidbinnQuestState_6FD06000_113c,
   ACT3Q2_OnNpcActivatedSendGidbinnAlert_6FD06CF0_113c,
+  ACT3Q3_OnCainActivatedSendKhalimsWillAlert_6FD06D90_113c,
   ACT3Q4_OnLamEsensTomeDropped_6FD06FE0_113c,
+  ACT3Q5_OnOrmusActivatedSendTravincalAlert_6FD069E0_113c,
+  ACT3Q7_OnOrmusActivatedSendMephistoAlert_6FD06910_113c,
   ACT3Q7_SendMephistoQuestState4Timer_6FD068B0_113c,
   ACT3_InitKurastNpcIntroQuestTable_6FD06700_113c,
 } from './k2-w6b6-113c.ts'
@@ -969,6 +973,9 @@ export function dispatchK4QuestCallback113c(
     case 0x6fcdb1b0:
       ACT4Q3_OnTyraelTalkOpenHarrogathPortal_6FCDB1B0_113c(sm, pQuest, pArg)
       return true
+    case 0x6fce27c0:
+      ACT2Q7_ClearNpcIdleTimerOnInteract_6FCE27C0_113c(sm, pQuest, pArg)
+      return true
     case 0x6fce5a60:
       ACT2Q6_OnTyraelOrJerhynTalkCallback_6FCE5A60_113c(sm, pQuest, pArg)
       return true
@@ -981,11 +988,20 @@ export function dispatchK4QuestCallback113c(
     case 0x6fd051c0:
       ACT3Q4_OnAlkorInteractPlayVoice_6FD051C0_113c(sm, pQuest, pArg)
       return true
+    case 0x6fd06910:
+      ACT3Q7_OnOrmusActivatedSendMephistoAlert_6FD06910_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fd069e0:
+      ACT3Q5_OnOrmusActivatedSendTravincalAlert_6FD069E0_113c(sm, pQuest, pArg)
+      return true
     case 0x6fd06bd0:
       ACT3Q1_OnNpcActivatedSendGoldenBirdAlert_6FD06BD0_113c(sm, pQuest, pArg)
       return true
     case 0x6fd06cf0:
       ACT3Q2_OnNpcActivatedSendGidbinnAlert_6FD06CF0_113c(sm, pQuest, pArg)
+      return true
+    case 0x6fd06d90:
+      ACT3Q3_OnCainActivatedSendKhalimsWillAlert_6FD06D90_113c(sm, pQuest, pArg)
       return true
 
     // cbIdx 0x09: PlayerLeftWithQuestItem (+0xC4, all 7 D2Game.dll handlers)

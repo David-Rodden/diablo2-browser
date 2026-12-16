@@ -130,6 +130,8 @@ function createW3B7TestWorld() {
   m.setU32(pGame + 0xa8, 100)
   m.setU16(pGame + 0x78, 101)
   m.setU32(pGame + 0x70, 1)
+  const pAct0 = m.alloc(0x60) >>> 0
+  m.setU32((pGame + 0xbc) >>> 0, pAct0)
   EVENT_InitTimerQueue113c(m, pGame)
 
   return { m, pGame, pDataTables, pSkillsTxt, pObjectsTxt }

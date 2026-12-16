@@ -3319,7 +3319,7 @@ export function SKILLS_IronMaidenThornsReflectDamage_6FC6F090_113c(
     m.setU16((pReflectedDmg + 0x04) >>> 0, (m.u16((pReflectedDmg + 0x04) >>> 0) | wResFlags) & 0xffff)
     m.setU32(pReflectedDmg, (m.u32(pReflectedDmg) | m.u32((pSkillsTxt + 0x130) >>> 0)) >>> 0)
     m.setU32((pReflectedDmg + 0x60) >>> 0, m.u32((pSkillsTxt + 0x134) >>> 0))
-    SUNITDMG_ApplyDamage113c(m, pGame, pTarget, pUnit, pReflectedDmg, 1)
+    SUNITDMG_ApplyDamage113c(m, pGame, pTarget, pUnit, pReflectedDmg, 1, undefined, 1)
     SUNITDMG_ApplySideEffectsAndKill113c(m, pGame, pTarget, pUnit, pReflectedDmg)
 
     if (i32(m, pTarget >>> 0) === 1 && i32(m, (pTarget + 0x04) >>> 0) === 0x122) {

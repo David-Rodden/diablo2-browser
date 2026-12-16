@@ -120,7 +120,6 @@ import {
   hasStatListRemoveProcHook113c,
 } from '../common/statlist.ts'
 import {
-  UNIT_GetAlignment113c,
   UNITROOM_RefreshUnit113c,
   UNITS_GetAnimStartFrame113c,
   UNITS_GetBlockChance113c,
@@ -155,7 +154,10 @@ import {
   type SUnitDmgHooks113c,
 } from './k2-real-s2c-combat-113c.ts'
 import { MONTYPE_TestNestedBit_6FC21620_113c } from './k2-laneH-0x6fc2-w1-113c.ts'
-import { MISSILES_ConsumePierceStat_6FC58F40_113c } from './k2-laneK-0x6fc5-w1-113c.ts'
+import {
+  MISSILES_ConsumePierceStat_6FC58F40_113c,
+  MISSILES_FilterFlagBit4Missile_6FC59510_113c,
+} from './k2-laneK-0x6fc5-w1-113c.ts'
 import {
   AIGENERAL_GetPackLeaderUnit113c,
   MONSTER_ApplyCritDamage113c,
@@ -171,9 +173,14 @@ import {
   SKILLS_OnCurseExpireResetAlignmentB_6FC6EBE0_113c,
 } from './k2-laneL-0x6fc6-w1-113c.ts'
 import { SUNIT_GetOwnerUnit113c } from './k2-sunit-spawn-w1-113c.ts'
+import {
+  MISSILES_TargetFilter_MonstersOnly_6FC5ADD0_113c,
+  MISSILES_TargetFilter_PlayersAndAlignedMonsters_6FC5AD70_113c,
+} from './k2-w3b3-113c.ts'
 import { STATES_OnStateRemovedResetMonsterAi_6FC70130_113c } from './k2-w3b5-113c.ts'
 import { STATES_RemoveFreezeOrShatterStateCallback_6FCB85D0_113c } from './k2-w4b5-113c.ts'
 import { STATES_RemoveMorphStateAndClampVitals_6FCB8450_113c } from './k2-w5b2-113c.ts'
+import { PETS_ClampPlayerPetTypeMaxAndUnsummonExcess_6FCB6EA0_113c } from './k2-w8b2-113c.ts'
 import { SUNIT_GetServerUnit113c } from './game-strc.ts'
 import {
   MONSTER_ClearModeEvents113c,
@@ -548,47 +555,6 @@ function consumeMissilePierce0x6FC58F40(m: Memory113c, pMissile: number): number
   return MISSILES_ConsumePierceStat_6FC58F40_113c(m, pMissile) | 0
 }
 
-/** Internal `0x6FC5AD70`: collide filter for `nCollideType == 1` (players + alignment-2 monsters). */
-function collideFilterMode1_0x6FC5AD70(m: Memory113c, pUnit: number, pCtx: number): number {
-  const ctx = pCtx >>> 0
-  const u = pUnit >>> 0
-  if (ctx === 0) return 0
-  const pMisTxt = m.u32((ctx + 0x0c) >>> 0)
-  if (pMisTxt === 0) return 0
-  const uType = u !== 0 ? m.u32(u) | 0 : 6
-  if (uType !== 0) {
-    if (uType !== 1) return 0
-    if (UNIT_GetAlignment113c(m, u) !== 2) return 0
-  }
-  const pMissile = m.u32((ctx + 0x04) >>> 0)
-  const pGame = m.u32(ctx)
-  const pOwner = m.u32((ctx + 0x08) >>> 0)
-  return MISSILE_CanCollideWithUnit113c(m, u, pOwner, pMisTxt, pGame, pMissile) !== 0 ? 1 : 0
-}
-
-/** Internal `0x6FC5ADD0`: collide filter for `nCollideType == 2` or `5` (monsters `uType == 1`). */
-function collideFilterMode2_0x6FC5ADD0(m: Memory113c, pUnit: number, pCtx: number): number {
-  const ctx = pCtx >>> 0
-  const u = pUnit >>> 0
-  if (ctx === 0 || u === 0) return 0
-  const pMisTxt = m.u32((ctx + 0x0c) >>> 0)
-  if (pMisTxt === 0 || (m.u32(u) | 0) !== 1) return 0
-  const pMissile = m.u32((ctx + 0x04) >>> 0)
-  const pGame = m.u32(ctx)
-  const pOwner = m.u32((ctx + 0x08) >>> 0)
-  return MISSILE_CanCollideWithUnit113c(m, u, pOwner, pMisTxt, pGame, pMissile) !== 0 ? 1 : 0
-}
-
-/** Internal `0x6FC59510`: collide filter for `nCollideType == 7` (missiles with `dwMissileFlags` bit 4). */
-function collideFilterMode7_0x6FC59510(m: Memory113c, pUnit: number, _pCtx: number): number {
-  const u = pUnit >>> 0
-  if (u === 0 || (m.u32(u) | 0) !== 3) return 0
-  const pMisTxt = MISSILES_GetTxtRecordFast113c(m, m.u32((u + 4) >>> 0) | 0)
-  if (pMisTxt === 0) return 0
-  const dl = m.u8((pMisTxt + 4) >>> 0)
-  return (readGdwBitMaskU8_113c(m, 0x10) & dl) !== 0 ? 1 : 0
-}
-
 /** Internal `0x6FD01930` (`edi = pGame`, `eax = pUnit` -> `1` if stepped, `2` if blocked/stopped). */
 function stepMissilePath0x6FD01930(
   m: Memory113c,
@@ -687,7 +653,7 @@ function getPetTypeTxtRecord0x6FC21B60(m: Memory113c, nPetType: number): number 
   return (pBase + Math.imul(id, 0xe0)) >>> 0
 }
 
-/** Internal `0x6FCB6EA0`: updates player pet type cap (`pPetTable[nPetType].nMax` at `+0x08`) and trims excess pets if hooked. */
+/** Internal `0x6FCB6EA0`: updates player pet type cap (`pPetTable[nPetType].nMax` at `+0x08`) and trims excess pets. */
 function setPlayerPetTypeCap0x6FCB6EA0(
   m: Memory113c,
   pGame: number,
@@ -696,6 +662,16 @@ function setPlayerPetTypeCap0x6FCB6EA0(
   nCap: number,
   hooks?: K2GapMeleeDotHooks113c,
 ): void {
+  if (hooks === undefined || hooks.despawnExcessPet === undefined) {
+    PETS_ClampPlayerPetTypeMaxAndUnsummonExcess_6FCB6EA0_113c(
+      m as SparseMemory113c,
+      nPetType | 0,
+      pPlayer >>> 0,
+      pGame >>> 0,
+      nCap | 0,
+    )
+    return
+  }
   const pPlayerData = UNITS_GetPlayerData113c(m, pPlayer)
   if (pPlayerData === 0) {
     throw new D2CommonAssertError('Pets.cpp', 0x200)
@@ -713,9 +689,7 @@ function setPlayerPetTypeCap0x6FCB6EA0(
   const curCount = m.u32((pEntry + 0x04) >>> 0) | 0
   m.setU32((pEntry + 0x08) >>> 0, cap >>> 0)
   if (curCount > cap && curCount > 0 && petType !== 7) {
-    if (hooks !== undefined && hooks.despawnExcessPet !== undefined) {
-      hooks.despawnExcessPet(m, pGame, pPlayer, petType, cap)
-    }
+    hooks.despawnExcessPet(m, pGame, pPlayer, petType, cap)
   }
 }
 
@@ -2198,10 +2172,10 @@ export function MISSILE_SrvDo01_LinearProjectile113c(
       modeEntry.pfn === 0x6fc5ad30
         ? MISSILE_CollideFilterPlayerOrMonster113c
         : modeEntry.pfn === 0x6fc5add0
-          ? collideFilterMode2_0x6FC5ADD0
+          ? MISSILES_TargetFilter_MonstersOnly_6FC5ADD0_113c
           : modeEntry.pfn === 0x6fc5ad70
-            ? collideFilterMode1_0x6FC5AD70
-            : collideFilterMode7_0x6FC59510
+            ? MISSILES_TargetFilter_PlayersAndAlignedMonsters_6FC5AD70_113c
+            : MISSILES_FilterFlagBit4Missile_6FC59510_113c
 
     for (let i = 0; i < nSteps; i++) {
       const stepX = m.u16((pStepsArr + i * 4) >>> 0)

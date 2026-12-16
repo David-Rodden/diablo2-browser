@@ -163,6 +163,7 @@ import {
 } from './boot-init-gap-a-113c.ts'
 import {
   STATES_CreateOrUpdateAuraStatList113c,
+  dispatchAuraPulseSrvDoFunc113c,
 } from './k2-gap-itemdef-113c.ts'
 import {
   COLLISION_ResetMaskWithPattern113c,
@@ -1314,7 +1315,7 @@ export function ITEMMODS_ApplyAttackerTakesDamage_6FCCD6C0_113c(
     m.setU32((sp + 0x24) >>> 0, (thornsVal << 8) >>> 0);
     m.setU32((sp + 0x30) >>> 0, dur >>> 0);
     m.setU32((sp + 0x60) >>> 0, 0x3d);
-    SUNITDMG_ApplyDamage113c(m, pGame, pUnit, pAttacker, sp);
+    SUNITDMG_ApplyDamage113c(m, pGame, pUnit, pAttacker, sp, 1, undefined, 1);
     SUNITDMG_ApplySideEffectsAndKill113c(m, pGame, pUnit, pAttacker, sp);
     return 1;
   } finally {
@@ -1444,7 +1445,18 @@ export function SKILLS_RestartAuraEvent9AndTriggerOnSkillChange_6FCCDB30_113c(
   const pMasks2 = m.u32(D2GAME_IAT_GDW_BITMASKS_VA_113C >>> 0) >>> 0;
   const mask7 = pMasks2 !== 0 ? m.u8((pMasks2 + 0x1c) >>> 0) : 0x80;
   if ((m.u8((pSkillsTxt + 0x05) >>> 0) & mask7) !== 0) {
-    SKILLS_ExecuteSkillDoFunc113c(m, pUnit, pGame, nSkillId, nSkillLevel, 1, 1, 0);
+    SKILLS_ExecuteSkillDoFunc113c(
+      m,
+      pUnit,
+      pGame,
+      nSkillId,
+      nSkillLevel,
+      1,
+      1,
+      0,
+      (wDoFuncIdx, sid, effLvl) =>
+        dispatchAuraPulseSrvDoFunc113c(m, pGame, pUnit, wDoFuncIdx, sid, effLvl),
+    );
   }
 }
 

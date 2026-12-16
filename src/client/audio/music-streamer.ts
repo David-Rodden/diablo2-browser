@@ -181,8 +181,19 @@ export class MusicStreamer {
   private pendingResumeDeck: MusicDeckSlot | null = null
   private savedBgmState: {
     readonly soundId: number
+    readonly resumeBlock: boolean
   } | null = null
   private stingerOnEnded: (() => void) | null = null
+  private pendingQuestStinger: {
+    readonly soundId: number
+    readonly fireAtTick: number
+    readonly durationTicks: number
+    readonly endTick: number | null
+    readonly resumeBlock: boolean
+    readonly onEnded?: (() => void) | undefined
+  } | null = null
+  private questStingerEndTick: number | null = null
+  private bgmMuteUntilTick: number | null = null
   /** 28-entry per-song resume block marker table (`[0x6fbc75b8 + (song - 4657) * 4]`, #1755). */
   private readonly resumeBlockFrames = new Int32Array(28)
   private currentTick = 0
@@ -257,6 +268,36 @@ export class MusicStreamer {
 
   getActiveSongId(): number {
     return this.activeTrackId
+  }
+
+  get bgmMutedUntilTick(): number | null {
+    return this.bgmMuteUntilTick
+  }
+
+  get scheduledQuestStinger(): {
+    readonly soundId: number
+    readonly fireAtTick: number
+    readonly durationTicks: number
+    readonly resumeBlock: boolean
+  } | null {
+    if (this.pendingQuestStinger === null) return null
+    return {
+      soundId: this.pendingQuestStinger.soundId,
+      fireAtTick: this.pendingQuestStinger.fireAtTick,
+      durationTicks: this.pendingQuestStinger.durationTicks,
+      resumeBlock: this.pendingQuestStinger.resumeBlock,
+    }
+  }
+
+  get activeQuestStingerEndTick(): number | null {
+    return this.questStingerEndTick
+  }
+
+  private resumeSavedBgm(): void {
+    const saved = this.savedBgmState
+    this.savedBgmState = null
+    if (saved === null) return
+    this.playTrack(saved.soundId, saved.resumeBlock ? undefined : { blockIndex: 0 })
   }
 
   getDecks(): readonly [MusicAudioElementLike, MusicAudioElementLike] {
@@ -467,16 +508,15 @@ export class MusicStreamer {
     }
     slot.element.pause()
     if (this.isQuestStingerId(slot.trackId)) {
+      if (slot !== this.activeDeck) return
       const cb = this.stingerOnEnded
       this.stingerOnEnded = null
       if (cb !== null) {
         cb()
       }
-      if (slot !== this.activeDeck) return
+      this.questStingerEndTick = null
       if (this.savedBgmState !== null) {
-        const saved = this.savedBgmState
-        this.savedBgmState = null
-        this.playTrack(saved.soundId)
+        this.resumeSavedBgm()
       }
       return
     }
@@ -676,6 +716,9 @@ export class MusicStreamer {
     this.pendingRoomOpts = undefined
     this.savedBgmState = null
     this.stingerOnEnded = null
+    this.pendingQuestStinger = null
+    this.questStingerEndTick = null
+    this.bgmMuteUntilTick = null
     return this.playTrack(MUSIC_OPTIONS_SOUND_ID_113C)
   }
 
@@ -689,6 +732,9 @@ export class MusicStreamer {
     this.pendingRoomOpts = undefined
     this.savedBgmState = null
     this.stingerOnEnded = null
+    this.pendingQuestStinger = null
+    this.questStingerEndTick = null
+    this.bgmMuteUntilTick = null
     return this.playTrack(MUSIC_TITLE_SOUND_ID_113C)
   }
 
@@ -698,6 +744,9 @@ export class MusicStreamer {
     this.pendingRoomOpts = undefined
     this.savedBgmState = null
     this.stingerOnEnded = null
+    this.pendingQuestStinger = null
+    this.questStingerEndTick = null
+    this.bgmMuteUntilTick = null
     const targetId = act === 4 || act === 5 ? MUSIC_ACT5_INTRO_SOUND_ID_113C : MUSIC_OPTIONS_SOUND_ID_113C
     return this.playTrack(targetId)
   }
@@ -730,8 +779,22 @@ export class MusicStreamer {
     this.ticksSinceResumeScan = 0
 
     if (song === 0 || !musicEnabled) {
+      this.savedBgmState = null
       this.fadeOutBgm(opts?.immediate === true)
       return false
+    }
+
+    // D2Client.dll 0x6FAF581D..0x6FAF5829: while a timed BGM mute (code 37) or scheduled quest stinger window
+    // is active (`nowTick < [0x6FBCC370]`), keep BGM muted and defer resumption until the window expires.
+    if (
+      (this.bgmMuteUntilTick !== null && this.currentTick < this.bgmMuteUntilTick) ||
+      this.pendingQuestStinger !== null
+    ) {
+      this.savedBgmState = {
+        soundId: song,
+        resumeBlock: this.savedBgmState?.resumeBlock ?? false,
+      }
+      return true
     }
 
     this.savedBgmState = null
@@ -765,7 +828,17 @@ export class MusicStreamer {
     return this.onEnterArea(levelId, blockIndex !== undefined ? { blockIndex } : undefined)
   }
 
-  playQuestStinger(soundId: number, onEnded?: () => void): boolean {
+  playQuestStinger(
+    soundId: number,
+    onEndedOrOpts?:
+      | (() => void)
+      | {
+          readonly delayTicks?: number | undefined
+          readonly durationTicks?: number | undefined
+          readonly resumeBlock?: boolean | undefined
+          readonly onEnded?: (() => void) | undefined
+        },
+  ): boolean {
     if (
       typeof soundId !== 'number' ||
       !Number.isInteger(soundId) ||
@@ -776,25 +849,115 @@ export class MusicStreamer {
     const track = getMusicTrack113c(soundId)
     if (track === undefined) return false
 
+    const opts = typeof onEndedOrOpts === 'function' ? { onEnded: onEndedOrOpts } : (onEndedOrOpts ?? {})
+    const delayTicks =
+      typeof opts.delayTicks === 'number' && Number.isFinite(opts.delayTicks) && opts.delayTicks > 0
+        ? Math.trunc(opts.delayTicks)
+        : 0
+    const durationTicks =
+      typeof opts.durationTicks === 'number' && Number.isFinite(opts.durationTicks) && opts.durationTicks > 0
+        ? Math.trunc(opts.durationTicks)
+        : 0
+    const resumeBlock = opts.resumeBlock !== false
+
     if (
       this.activeDeck !== null &&
       this.isInGameBgmId(this.activeTrackId)
     ) {
       // 0x6faf5570 (#1755): save the interrupted BGM's next Block 1..3 marker in [0x6fbc75b8]
-      this.updateResumeMarkerForDeck(this.activeDeck)
+      if (resumeBlock) {
+        this.updateResumeMarkerForDeck(this.activeDeck)
+      }
       this.savedBgmState = {
         soundId: this.activeTrackId,
+        resumeBlock,
+      }
+      this.ticksSinceResumeScan = 0
+    } else if (this.savedBgmState !== null && !resumeBlock) {
+      this.savedBgmState = { soundId: this.savedBgmState.soundId, resumeBlock: false }
+    }
+
+    const endTick = durationTicks > 0 ? this.currentTick + durationTicks : null
+    this.stingerOnEnded = opts.onEnded ?? null
+
+    if (delayTicks > 0) {
+      // D2Client.dll 0x6FAF55F2..0x6FAF564A: fade out BGM immediately at t0, schedule stinger at
+      // t0 + delayTicks, and schedule BGM resume at t0 + durationTicks (NOT fireAtTick + durationTicks).
+      this.pendingQuestStinger = {
+        soundId,
+        fireAtTick: this.currentTick + delayTicks,
+        durationTicks,
+        endTick,
+        resumeBlock,
+        ...(opts.onEnded !== undefined ? { onEnded: opts.onEnded } : {}),
+      }
+      this.questStingerEndTick = endTick
+      this.fadeOutBgm(false)
+      return true
+    }
+
+    this.pendingQuestStinger = null
+    this.questStingerEndTick = endTick
+    return this.playTrack(soundId, {
+      loop: false,
+      ...(opts.onEnded !== undefined ? { onEnded: opts.onEnded } : {}),
+    })
+  }
+
+  /**
+   * `D2Client.dll 0x6FAD3309 -> 0x6FAF5570(0, 0, durationTicks, speechId, 0, 0)` with `ebx=resumeBlock`:
+   * Mutes active in-game BGM for `durationTicks` (e.g. `0x2C` code 37 = `0x5DC` = 1500 ticks) and resumes BGM afterward.
+   */
+  muteBgmForTicks(durationTicks: number, resumeBlock = false): void {
+    const ticks = Number.isFinite(durationTicks) ? Math.trunc(durationTicks) : 0
+    if (ticks <= 0) return
+    if (this.activeDeck !== null && this.isInGameBgmId(this.activeTrackId)) {
+      if (resumeBlock) {
+        this.updateResumeMarkerForDeck(this.activeDeck)
+      }
+      this.savedBgmState = {
+        soundId: this.activeTrackId,
+        resumeBlock,
       }
       this.ticksSinceResumeScan = 0
     }
-    return this.playTrack(soundId, {
-      loop: false,
-      ...(onEnded !== undefined ? { onEnded } : {}),
-    })
+    this.bgmMuteUntilTick = this.currentTick + ticks
+    this.fadeOutBgm(false)
   }
 
   private stepOneTick(): void {
     this.currentTick += 1
+
+    if (this.pendingQuestStinger !== null && this.currentTick >= this.pendingQuestStinger.fireAtTick) {
+      const pending = this.pendingQuestStinger
+      this.pendingQuestStinger = null
+      this.questStingerEndTick = pending.endTick
+      this.stingerOnEnded = pending.onEnded ?? null
+      this.playTrack(pending.soundId, {
+        loop: false,
+        ...(pending.onEnded !== undefined ? { onEnded: pending.onEnded } : {}),
+      })
+    }
+
+    if (this.questStingerEndTick !== null && this.currentTick >= this.questStingerEndTick) {
+      this.questStingerEndTick = null
+      this.pendingQuestStinger = null
+      if (this.isQuestStingerId(this.activeTrackId)) {
+        const cb = this.stingerOnEnded
+        this.stingerOnEnded = null
+        if (cb !== null) cb()
+      }
+      if (this.savedBgmState !== null) {
+        this.resumeSavedBgm()
+      }
+    }
+
+    if (this.bgmMuteUntilTick !== null && this.currentTick >= this.bgmMuteUntilTick) {
+      this.bgmMuteUntilTick = null
+      if (this.activeTrackId === 0 && this.savedBgmState !== null) {
+        this.resumeSavedBgm()
+      }
+    }
 
     if (this.pendingRoomSongId !== null) {
       const musicEnabled = this.isMusicEnabled()
@@ -810,7 +973,16 @@ export class MusicStreamer {
         this.inGameSongId = nextSong
         this.ticksSinceResumeScan = 0
         if (nextSong === 0 || !musicEnabled) {
+          this.savedBgmState = null
           this.fadeOutBgm(false)
+        } else if (
+          (this.bgmMuteUntilTick !== null && this.currentTick < this.bgmMuteUntilTick) ||
+          this.pendingQuestStinger !== null
+        ) {
+          this.savedBgmState = {
+            soundId: nextSong,
+            resumeBlock: this.savedBgmState?.resumeBlock ?? false,
+          }
         } else {
           this.savedBgmState = null
           this.stingerOnEnded = null
@@ -940,6 +1112,9 @@ export class MusicStreamer {
     this.ticksSinceResumeScan = 0
     this.savedBgmState = null
     this.stingerOnEnded = null
+    this.pendingQuestStinger = null
+    this.questStingerEndTick = null
+    this.bgmMuteUntilTick = null
     this.pendingResumeDeck = null
     this.activeTrackId = 0
     this.activeDeck = null

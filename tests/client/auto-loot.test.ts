@@ -95,6 +95,7 @@ describe('auto loot pickup in play', () => {
 
   it('holds off on items while something is on the cursor', () => {
     const s = setup()
+    s.world.containers.applyItemEvent(0x04, { id: 950, itemId: 950, code: 'r10', quality: 2, invWidth: 1, invHeight: 1, container: 'inventory', location: 0, storePage: 1 } as never, 'inventory', 1)
     s.world.containers.applyItemEvent(0x05, { id: 950, itemId: 950, code: 'r10', quality: 2, invWidth: 1, invHeight: 1, container: 'cursor', location: 4 } as never, 'cursor', 1)
     s.drop(78, 'r08', 2)
     s.mapper.assists.pickUpNearbyLoot(1000)

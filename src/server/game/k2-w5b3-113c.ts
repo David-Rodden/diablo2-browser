@@ -151,6 +151,7 @@ import {
   AURA_ForEachUnitInRadius113c,
   DATATBLS_GetItemStatCostRecordFast113c,
   STATES_CreateOrUpdateAuraStatList113c,
+  dispatchAuraPulseSrvDoFunc113c,
 } from './k2-gap-itemdef-113c'
 import {
   dispatchUnlinkedCurseRemoveProc113c,
@@ -1080,6 +1081,10 @@ export function withScopedRadialCombatHooks113c<T>(
   }
 }
 
+export function getScopedRadialCombatHooks113c(): SUnitDmgHooks113c | undefined {
+  return scopedRadialCombatHooks113c
+}
+
 /**
  * Radial aura callback (`ecx = pAuraCtx`, `edx = pTargetUnit`) that copies the `0x70`-byte `D2DamageStrc`
  * at `pAuraCtx+0x0C` onto the stack and applies it via `SKILLS_RollAvoidAndApplySkillDamage_6FCC10B0_113c`.
@@ -1234,6 +1239,8 @@ export function SKILLS_OnPeriodicItemAuraEvent9_6FCC37D0_113c(
                 1,
                 1,
                 0,
+                (wDoFuncIdx, sid, effLvl) =>
+                  dispatchAuraPulseSrvDoFunc113c(m, pGame >>> 0, pUnit >>> 0, wDoFuncIdx, sid, effLvl),
               )
               SKILLS_SchedulePeriodicSkillEvent_6FCC3120_113c(
                 m,
@@ -2131,6 +2138,16 @@ export function SKILLS_DoFindPotionOrGrimWardRadiusCurse_6FCD39F0_113c(
   pUnit: number,
   nSkillId: number,
   nSkillLevel: number,
+  hooks?: K2W4B6Hooks113c & {
+    readonly freePoolMemory?: (
+      m: Memory113c,
+      pMemPool: number,
+      pMem: number,
+      pFileVa: number,
+      nLine: number,
+      dwZero: number,
+    ) => void
+  },
 ): number {
   hitD2GameVa113c(0x6FCD39F0)
   const _savedSp_k2W5B3StackPtr = k2W5B3StackPtr
@@ -2166,6 +2183,7 @@ export function SKILLS_DoFindPotionOrGrimWardRadiusCurse_6FCD39F0_113c(
       pUnit >>> 0,
       dwSize,
       x,
+      hooks,
     ) >>> 0
 
     const count = pUnitFindData !== 0 ? readI32(m, (pUnitFindData + 0x18) >>> 0) : 0
@@ -2196,6 +2214,15 @@ export function SKILLS_DoFindPotionOrGrimWardRadiusCurse_6FCD39F0_113c(
 
     if (pUnitFindData !== 0) {
       UNITFINDS_FreeUnitFindData113c(m, pUnitFindData)
+      const pMemPool = m.u32((pGame + 0x1c) >>> 0) >>> 0
+      if (hooks !== undefined && hooks.freePoolMemory !== undefined) {
+        hooks.freePoolMemory(m, pMemPool, pUnitFindData, 0x6fd1b980, 0x465, 0)
+      } else {
+        const candidate = m as Memory113c & { free?: (ptr: number) => void }
+        if (typeof candidate.free === 'function') {
+          candidate.free(pUnitFindData)
+        }
+      }
     }
     return 1
   } finally {

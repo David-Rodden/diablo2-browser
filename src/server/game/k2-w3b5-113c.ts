@@ -2898,7 +2898,7 @@ export function ACT5Q3_Callback00_NpcActivate_6FC7DA70_113c(
       return
     }
     SKILLS_SetUsedSkillMemPort113c(m, pTarget, 0)
-    invokeMonsterStartModeW3B5_113c(m, m.u32(arg) >>> 0, pTarget, 0x0c, 0, 0, 0, hooks)
+    invokeMonsterStartModeW3B5_113c(m, m.u32(arg) >>> 0, pTarget, 0x0c, 0, 0, 0, hooks, 0x64, 1)
     return
   }
 
@@ -3082,7 +3082,7 @@ export function ACT5Q3_TryUseThawPotionOnFrozenAnya_6FC7DDF0_113c(
   }
 
   SKILLS_SetUsedSkillMemPort113c(m, target, 0)
-  invokeMonsterStartModeW3B5_113c(m, game, target, 0x0c, 0, 0, 0, hooks)
+  invokeMonsterStartModeW3B5_113c(m, game, target, 0x0c, 0, 0, 0, hooks, 0x64, 1)
   const pQuest21 = findQuestNodeInChain113c(m, game, 0x21)
   if (pQuest21 !== 0) {
     const pQuestDataEx = m.u32((pQuest21 + 0x18) >>> 0) >>> 0

@@ -36,7 +36,7 @@ import { requireTbl } from '../i18n/lang.ts'
 import { HudManager } from '../ui/hud-manager.ts'
 import { AutomapView } from '../automap/automap-view.ts'
 import { CommandMapper, ViewportCamera, type CameraLike } from '../input/command-mapper.ts'
-import type { LevelView } from '../map/level-view.ts'
+import { lookupLevelViewFloorMaterialFlags113c, type LevelView } from '../map/level-view.ts'
 import type { MapService } from '../map/map-service.ts'
 import { RemoteEntityInterpolator } from '../motion/interpolate.ts'
 import { LocalMovementPredictor, type ServerPositionSource } from '../motion/predictor.ts'
@@ -173,7 +173,7 @@ export interface OnlineSessionOptions {
   readonly settingsStore?: SettingsStore | undefined
   readonly resolver?: EndpointResolver | undefined
   readonly flowFactory?: ((config: D2OnlineConfig) => D2OnlineFlow) | undefined
-  /** Online transport mode: defaults to `'realm-api'` unless legacy `resolver`/`wsBridgeBaseUrl` is supplied. */
+  /** Online transport mode: defaults to `'legacy-bncs'`; `resolver`/`wsBridgeBaseUrl` also select legacy-bncs. */
   readonly onlineTransport?: OnlineTransportMode | undefined
   /** Explicit HTTP(S) base URL for `'realm-api'` transport (overrides resolving from `serverHost`). */
   readonly realmApiBaseUrl?: string | undefined
@@ -436,6 +436,27 @@ export class OnlineSession {
     this.world = options.world ?? new ClientWorld()
     this.world.skipSelfTurnStep = true
     this.world.skipRemoteUnitStep = true
+    this.world.setTileMaterialGetter((subX, subY) => {
+      const roomArea =
+        (typeof this.world.resolveAreaFromRevealedRooms === 'function'
+          ? this.world.resolveAreaFromRevealedRooms(subX, subY)
+          : 0) || this.world.areaId
+      let roomView: LevelView | null = null
+      if (roomArea > 0 && typeof this.mapService?.peekLevelView === 'function') {
+        try {
+          roomView = this.mapService.peekLevelView(roomArea, 'all') ?? null
+        } catch {
+          roomView = null
+        }
+      }
+      if (roomView) {
+        const flags = lookupLevelViewFloorMaterialFlags113c(roomView, subX, subY)
+        if (flags !== 0) return flags
+      }
+      const lv = this.levelView ?? this.cachedCollisionView ?? null
+      return lv && lv !== roomView ? lookupLevelViewFloorMaterialFlags113c(lv, subX, subY) : 0
+    })
+    this.world.setIsSpeechPlayingGetter(() => this.audioRuntime?.isSpeechPlaying() ?? false)
     this.unsubQueuedUnitPacketDrain = this.world.onQueuedUnitPacketDrained((_unit, drainedEv) => {
       if (drainedEv.type === 'SkillCast' && drainedEv.triggered !== true) {
         applySkillCastSessionSideEffects(this.asEventHost(), drainedEv)
@@ -443,6 +464,14 @@ export class OnlineSession {
     })
     this.camera = options.camera ?? new ViewportCamera(initialViewport)
     this.hudManager = options.hudManager ?? new HudManager()
+    // 1.13c D2Client 0x6FB6F850 (UI_InitOnGameJoin): apply persisted "Always Run" & "PopupHireling" prefs.
+    if (typeof currentSettings.alwaysRun === 'boolean') {
+      this.hudManager.isRunning = currentSettings.alwaysRun
+      this.world.self.runMode = currentSettings.alwaysRun
+    }
+    if (typeof currentSettings.popupHirelingDisabled === 'boolean') {
+      this.world.popupHirelingDisabled = currentSettings.popupHirelingDisabled
+    }
     // Level entry title quest overrides (D2Client 0x6fb8be88) read `g_QuestAvail` (S2C 0x5E).
     this.hudManager.levelEntryQuestSource = this.questFx
     // 0x6fb6f0d0 reads the player's room level and skips frames without a room (#10331). After an act-changing
@@ -559,6 +588,8 @@ export class OnlineSession {
         unitId: selfId,
         x: selfUnit?.x ?? this.world.self.x,
         y: selfUnit?.y ?? this.world.self.y,
+        mode: selfUnit?.mode ?? this.world.self.mode,
+        playerLastSoundTick: selfUnit?.lastModeSoundTick ?? 0,
         questAvailability: this.world.gameQuestAvailability,
         hasQuestAvailability: this.world.hasGameQuestAvailability,
         playerWords: this.world.quests,
@@ -1575,6 +1606,12 @@ export class OnlineSession {
     this.detachGameServerListeners()
     this.hudModel.closeAllPanels()
     this.hudManager.closeAllPanels()
+    // 1.13c D2Client 0x6FB70250 -> 0x6FB7035A (UI_ShutdownOnGameLeave): persist "Always Run" pref across sessions.
+    try {
+      this.settingsStore.set({ alwaysRun: Boolean(this.hudManager.isRunning) })
+    } catch {
+      // Ignore storage persistence errors on leave
+    }
     try {
       if (flow && flow.state === 'ingame') {
         try {
@@ -1630,6 +1667,15 @@ export class OnlineSession {
     this.world.self.name = savedName
     this.world.self.charClass = savedClass
     this.world.difficulty = savedDifficulty
+    // 1.13c D2Client 0x6FB6F850: re-apply persisted user prefs after world.reset() so multi-game reuse stays synced.
+    const persistedPrefs = this.settingsStore.get()
+    if (typeof persistedPrefs.alwaysRun === 'boolean') {
+      this.hudManager.isRunning = persistedPrefs.alwaysRun
+      this.world.self.runMode = persistedPrefs.alwaysRun
+    }
+    if (typeof persistedPrefs.popupHirelingDisabled === 'boolean') {
+      this.world.popupHirelingDisabled = persistedPrefs.popupHirelingDisabled
+    }
     this.predictor.setPosition(0, 0)
     this.interpolator.clear()
     this.knownAreaIds.clear()
@@ -1742,6 +1788,12 @@ export class OnlineSession {
     this.pendingFlowClose = this.closeFlowQuietly()
     this.hudModel.closeAllPanels()
     this.hudManager.closeAllPanels()
+    // 1.13c D2Client 0x6FB70250 -> 0x6FB7035A (UI_ShutdownOnGameLeave): persist "Always Run" pref across sessions.
+    try {
+      this.settingsStore.set({ alwaysRun: Boolean(this.hudManager.isRunning) })
+    } catch {
+      // Ignore storage persistence errors on leave
+    }
     this.clearActiveGameWorldState()
 
     this.disconnectReasonValue = event.reason
@@ -1996,6 +2048,19 @@ export class OnlineSession {
       adapter.tick(dtMs)
     }
     tickSessionFrame(this.asRenderHost(), dtMs, nowMs)
+    const entityUpdateReqs = this.world.drainEntityUpdateRequests()
+    if (
+      entityUpdateReqs.length > 0 &&
+      this.phaseValue === 'ingame' &&
+      this.gameAdapter !== null
+    ) {
+      for (const req of entityUpdateReqs) {
+        this.dispatchCommand(
+          { type: 'RequestEntityUpdate', unitType: req.unitType, unitId: req.id },
+          nowMs,
+        )
+      }
+    }
   }
 
   private enforceActiveInteractionRange113c(): void { enforceActiveInteractionRange113c(this.asNavHost()) }

@@ -592,8 +592,9 @@ export class LocalMovementPredictor {
       throw new RangeError(`vx/vy must be integers, got ${String(source.vx)}/${String(source.vy)}`)
     }
 
-    const clientX = Math.round(this.logicalX)
-    const clientY = Math.round(this.logicalY)
+    // D2Client.dll 0x6FADA1B0 reads integer sub-tile coords via PATH_GetXPosition/PATH_GetYPosition (truncation).
+    const clientX = Math.trunc(this.logicalX)
+    const clientY = Math.trunc(this.logicalY)
     if (check.x === 0 || check.y === 0) {
       return { action: 'none', reason: 'no-position', clientX, clientY, threshold: 0 }
     }

@@ -6,7 +6,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { resolveLvlWarpBounds } from '../../src/common/world/level-warps-meta.ts'
+import { resolveLvlWarpBounds, resolveLvlWarpBoundsStrict113c } from '../../src/common/world/level-warps-meta.ts'
 import { getMonsterKindByClassId } from '../../src/common/units/monsters-data.ts'
 import { isTownNpcHcIdx } from '../../src/common/units/npc-table.ts'
 import { WallFadeTracker113c, type PopBoxInput } from '../../src/client/scene/wall-fade-113c.ts'
@@ -238,7 +238,7 @@ describe('Issue #1330: 1.13c DrawGrid upper-wall vs unit depth order & initial P
 describe('Issue #1331: LvlWarp.txt SelectX/SelectY/SelectDX/SelectDY hitbox across all 83 warps', () => {
   it('uses LvlWarp.txt SelectX/SelectY/SelectDX/SelectDY for every warp with non-zero SelectDX/SelectDY', () => {
     for (let warpId = 0; warpId < 83; warpId++) {
-      const bounds = resolveLvlWarpBounds(warpId)
+      const strictBounds = resolveLvlWarpBoundsStrict113c(warpId)
       const unit = new ClientUnit({
         id: 1000 + warpId,
         unitType: 'tile',
@@ -248,15 +248,15 @@ describe('Issue #1331: LvlWarp.txt SelectX/SelectY/SelectDX/SelectDY hitbox acro
         y: 43,
       })
       const hb = unit.getHitBox()
-      if (bounds.selectDX > 0 && bounds.selectDY > 0) {
+      if (strictBounds !== null) {
         expect(hb).toEqual({
-          left: bounds.selectX,
-          top: bounds.selectY,
-          width: bounds.selectDX,
-          height: bounds.selectDY,
+          left: strictBounds.selectX,
+          top: strictBounds.selectY,
+          width: strictBounds.selectDX,
+          height: strictBounds.selectDY,
         })
       } else {
-        expect(hb).toEqual({ left: -32, top: -32, width: 64, height: 48 })
+        expect(hb).toEqual({ left: 0, top: 0, width: 0, height: 0 })
       }
     }
   })

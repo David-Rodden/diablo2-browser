@@ -10,6 +10,7 @@ import {
   DEFAULT_ONLINE_TRANSPORT,
   createDefaultClientSettings,
   normalizeOnlineTransport,
+  parseClientSettingsJson,
   parseSafeRealmUrlQueryParam,
   sanitizeClientSettings,
 } from '../../src/client/settings/client-settings.ts'
@@ -293,29 +294,34 @@ function createFakeRealmTransport() {
 }
 
 describe('ClientSettings onlineTransport default & normalization', () => {
-  it('defaults to realm-api and normalizes valid/invalid inputs', () => {
-    expect(DEFAULT_ONLINE_TRANSPORT).toBe('realm-api')
-    expect(DEFAULT_CLIENT_SETTINGS.onlineTransport).toBe('realm-api')
-    expect(createDefaultClientSettings().onlineTransport).toBe('realm-api')
+  it('defaults to legacy-bncs and normalizes valid/invalid inputs', () => {
+    expect(DEFAULT_ONLINE_TRANSPORT).toBe('legacy-bncs')
+    expect(DEFAULT_CLIENT_SETTINGS.onlineTransport).toBe('legacy-bncs')
+    expect(createDefaultClientSettings().onlineTransport).toBe('legacy-bncs')
     expect(normalizeOnlineTransport('legacy-bncs')).toBe('legacy-bncs')
     expect(normalizeOnlineTransport('  REALM-API ')).toBe('realm-api')
-    expect(normalizeOnlineTransport('unknown')).toBe('realm-api')
-    expect(normalizeOnlineTransport(null)).toBe('realm-api')
+    expect(normalizeOnlineTransport('unknown')).toBe('legacy-bncs')
+    expect(normalizeOnlineTransport(null)).toBe('legacy-bncs')
 
-    expect(sanitizeClientSettings({}).onlineTransport).toBe('realm-api')
+    expect(sanitizeClientSettings({}).onlineTransport).toBe('legacy-bncs')
     expect(sanitizeClientSettings({ onlineTransport: 'legacy-bncs' }).onlineTransport).toBe(
       'legacy-bncs',
     )
-    expect(sanitizeClientSettings({ onlineTransport: 'bogus' }).onlineTransport).toBe('realm-api')
+    expect(sanitizeClientSettings({ onlineTransport: 'bogus' }).onlineTransport).toBe('legacy-bncs')
+    // Auto-persisted realm-api from the broken 2026-12-16 default migrates back to legacy-bncs.
+    expect(
+      parseClientSettingsJson(JSON.stringify({ version: 1, onlineTransport: 'realm-api' }))
+        .onlineTransport,
+    ).toBe('legacy-bncs')
   })
 
   it('notifies SettingsStore subscribers when onlineTransport changes (I7)', () => {
     const store = createSettingsStore({ storage: null })
     const observed: (readonly SettingsKey[])[] = []
     store.subscribe((_next, _prev, changedKeys) => observed.push(changedKeys))
-    store.set({ onlineTransport: 'legacy-bncs' })
+    store.set({ onlineTransport: 'realm-api' })
     expect(observed).toEqual([['onlineTransport']])
-    store.set({ onlineTransport: 'legacy-bncs' })
+    store.set({ onlineTransport: 'realm-api' })
     expect(observed.length).toBe(1)
   })
 
@@ -383,9 +389,9 @@ describe('ClientSettings onlineTransport default & normalization', () => {
 })
 
 describe('OnlineSession transport selection & realm-api flow', () => {
-  it('defaults to realm-api and falls back to legacy-bncs when explicitly requested or given legacy options', () => {
+  it('defaults to legacy-bncs and allows realm-api when explicitly requested or given realm options', () => {
     const defaultSession = new OnlineSession({ settingsStore: createSettingsStore() })
-    expect(defaultSession.resolveOnlineTransport()).toBe('realm-api')
+    expect(defaultSession.resolveOnlineTransport()).toBe('legacy-bncs')
     expect(defaultSession.resolveRealmApiUrl('www.laiseek.xyz')).toBe('https://www.laiseek.xyz')
     expect(defaultSession.resolveRealmApiUrl('localhost:8787')).toBe('http://localhost:8787')
     expect(defaultSession.resolveRealmApiUrl('https://localhost:8443/')).toBe('https://localhost:8443')

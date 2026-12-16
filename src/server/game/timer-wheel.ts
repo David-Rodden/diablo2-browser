@@ -29,10 +29,15 @@ import {
   EVENT_UPDATE_PARTITION_ORDER_113C,
   type EventWheelHooks113c,
 } from '../mem/event-wheel-113c.ts'
+import { hasLoadedU32_113c } from '../common/fog-linker-113c.ts'
 import { D2CommonAssertError } from '../common/inline-helpers.ts'
 import { STATES_CheckState113c, STATES_ToggleGfxStateFlag113c } from '../common/statlist.ts'
 import { UNITROOM_RefreshUnit113c } from '../common/unit.ts'
 import { SUNIT_GetServerUnit113c } from './game-strc.ts'
+import {
+  EVENT_DestroyTimerQueue_6FCAE4D0_113c,
+  type K2W2B4Hooks113c,
+} from './k2-w2b4-113c.ts'
 import { hitD2GameVa113c } from '../va-trace-113c.ts'
 
 export { EVENT_PARTITION_BY_UNIT_TYPE_113C, EVENT_UPDATE_PARTITION_ORDER_113C, type EventWheelHooks113c }
@@ -104,13 +109,22 @@ export function EVENT_AllocChunk113c(m: Memory113c, pGame: number): number {
   return chunk
 }
 
-/** `@va D2Game:0x6FCAE630`: allocate `D2TimerStrc` (`0xA20`) and initial `0x7088` node pool chunk. */
-export function EVENT_InitTimerQueue113c(m: Memory113c, pGame: number): number {
+/** `@va D2Game:0x6FCAE630`: destroy any pre-existing queue (`0x6FCAE4D0`), allocate `D2TimerStrc` (`0xA20`), initial `0x7088` chunk, then commit `pGame->pTimer`. */
+export function EVENT_InitTimerQueue113c(
+  m: Memory113c,
+  pGame: number,
+  destroyHooks?: K2W2B4Hooks113c,
+): number {
   hitD2GameVa113c(0x6FCAE630)
+  const pTimerField = (pGame + D2GameStrc.pTimer.off) >>> 0
+  if (hasLoadedU32_113c(m, pTimerField) && (m.u32(pTimerField) >>> 0) !== 0) {
+    EVENT_DestroyTimerQueue_6FCAE4D0_113c(m, pGame, destroyHooks)
+  }
   const pTimer = m.alloc(D2TimerStrc_SIZE)
-  m.set(pGame, D2GameStrc.pTimer, pTimer)
+  m.fill(pTimer, D2TimerStrc_SIZE, 0)
   const chunk = EVENT_AllocChunk113c(m, pGame)
   m.set(pTimer, D2TimerStrc.pPool, chunk)
+  m.set(pGame, D2GameStrc.pTimer, pTimer)
   return pTimer
 }
 

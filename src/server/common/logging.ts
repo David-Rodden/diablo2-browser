@@ -9,6 +9,7 @@
  *     formats `szFormat` + `vaList` via `vsprintf`, appends `"\n"`, and writes to the host CRT `FILE*` (`fwrite` + `fflush`).
  */
 import type { Memory113c } from '../mem/sparse-memory.ts'
+import { hasLoadedU32_113c } from './fog-linker-113c.ts'
 import {
   D2COMMON_SGPT_DATATABLES_VA_113C,
   SEED_RollLimitedRandomNumberInline113c,
@@ -40,25 +41,113 @@ export function LOGGING_WriteFormattedEntry113c(
   vaList: number,
 ): void {
   hitD2CommonVa113c(0x6FD62AF0)
+  if (!hasLoadedU32_113c(m, D2COMMON_LOG_ENABLED_VA_113C)) return
   const bLogEnabled = m.u32(D2COMMON_LOG_ENABLED_VA_113C)
   if (bLogEnabled === 0) return
 
-  let pFile = szFile >>> 0
-  for (let i = 0; i < 50; i++) {
-    if (m.u8((pFile + i) >>> 0) === 0) break
+  const pFile = szFile >>> 0
+  if (pFile !== 0) {
+    for (let i = 0; i < 50; i++) {
+      if (m.u8((pFile + i) >>> 0) === 0) break
+    }
   }
 
   let pFmt = szFormat >>> 0
+  if (pFmt === 0) return
   let pVa = vaList >>> 0
   while (true) {
     const ch = m.u8(pFmt)
     pFmt = (pFmt + 1) >>> 0
     if (ch === 0) break
-    if (ch === 0x25) {
-      const spec = m.u8(pFmt)
-      if (spec === 0) break
+    if (ch !== 0x25) continue
+
+    let c = m.u8(pFmt)
+    if (c === 0) break
+    if (c === 0x25) {
       pFmt = (pFmt + 1) >>> 0
-      if (spec !== 0x25 && pVa !== 0) {
+      continue
+    }
+
+    // Flags: '-', '+', ' ', '#', '0'
+    while (c === 0x2d || c === 0x2b || c === 0x20 || c === 0x23 || c === 0x30) {
+      pFmt = (pFmt + 1) >>> 0
+      c = m.u8(pFmt)
+    }
+    // Width: '*' or digits
+    if (c === 0x2a) {
+      pFmt = (pFmt + 1) >>> 0
+      c = m.u8(pFmt)
+      if (pVa !== 0) {
+        m.u32(pVa)
+        pVa = (pVa + 4) >>> 0
+      }
+    } else {
+      while (c >= 0x30 && c <= 0x39) {
+        pFmt = (pFmt + 1) >>> 0
+        c = m.u8(pFmt)
+      }
+    }
+    // Precision: '.' followed by '*' or digits
+    if (c === 0x2e) {
+      pFmt = (pFmt + 1) >>> 0
+      c = m.u8(pFmt)
+      if (c === 0x2a) {
+        pFmt = (pFmt + 1) >>> 0
+        c = m.u8(pFmt)
+        if (pVa !== 0) {
+          m.u32(pVa)
+          pVa = (pVa + 4) >>> 0
+        }
+      } else {
+        while (c >= 0x30 && c <= 0x39) {
+          pFmt = (pFmt + 1) >>> 0
+          c = m.u8(pFmt)
+        }
+      }
+    }
+    // Length modifiers: h, l, L, I64, I32
+    let is64BitInt = false
+    if (c === 0x68 || c === 0x6c || c === 0x4c) {
+      pFmt = (pFmt + 1) >>> 0
+      c = m.u8(pFmt)
+      if (c === 0x68 || c === 0x6c) {
+        if (c === 0x6c) is64BitInt = true
+        pFmt = (pFmt + 1) >>> 0
+        c = m.u8(pFmt)
+      }
+    } else if (c === 0x49) {
+      const n1 = m.u8((pFmt + 1) >>> 0)
+      const n2 = m.u8((pFmt + 2) >>> 0)
+      if ((n1 === 0x36 && n2 === 0x34) || (n1 === 0x33 && n2 === 0x32)) {
+        if (n1 === 0x36 && n2 === 0x34) is64BitInt = true
+        pFmt = (pFmt + 3) >>> 0
+        c = m.u8(pFmt)
+      }
+    }
+    if (c === 0) break
+    pFmt = (pFmt + 1) >>> 0
+
+    if (pVa !== 0) {
+      if (c === 0x73) {
+        const sPtr = m.u32(pVa) >>> 0
+        pVa = (pVa + 4) >>> 0
+        if (sPtr !== 0) {
+          for (let j = 0; j < 512; j++) {
+            if (m.u8((sPtr + j) >>> 0) === 0) break
+          }
+        }
+      } else if (
+        is64BitInt ||
+        c === 0x66 ||
+        c === 0x65 ||
+        c === 0x45 ||
+        c === 0x67 ||
+        c === 0x47
+      ) {
+        m.u32(pVa)
+        m.u32((pVa + 4) >>> 0)
+        pVa = (pVa + 8) >>> 0
+      } else {
         m.u32(pVa)
         pVa = (pVa + 4) >>> 0
       }
@@ -86,6 +175,7 @@ export function LOGGING_WriteLockedEntry113c(
   pVaList = 0,
 ): void {
   hitD2CommonVa113c(0x6FD62C00)
+  if (!hasLoadedU32_113c(m, D2COMMON_LOG_LOCK_VA_113C)) return
   if (m.u32(D2COMMON_LOG_LOCK_VA_113C) === 0) return
   m.u32(D2COMMON_LOG_LOCK_VA_113C)
   LOGGING_WriteFormattedEntry113c(m, a0, a1, a2, a3, szFile, nLine, szFormat, pVaList)

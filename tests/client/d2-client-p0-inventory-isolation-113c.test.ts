@@ -11,7 +11,15 @@
 import { describe, expect, it } from 'vitest'
 import { ClientWorld } from '../../src/client/world/client-world.ts'
 import { ClientInventoryManager, resolveWeaponClassEnum10332 } from '../../src/client/world/inventory.ts'
-import { decodeD2gsS2cPacket, ITEM_FLAG_IDENTIFIED, type ItemData } from '../../src/netproto/index.ts'
+import {
+  decodeD2gsItemPacket,
+  decodeD2gsS2cPacket,
+  ITEM_FLAG_IDENTIFIED,
+  ProtocolError,
+  resolveItemContainer,
+  type ItemData,
+} from '../../src/netproto/index.ts'
+import { getDefault113cItemDataTables } from '../../src/netproto/d2gs/tables/item-tables-113c.ts'
 import { replayD2CapText } from '../../tools/netproto-replay.ts'
 
 function fromHex(s: string): Uint8Array {
@@ -802,7 +810,7 @@ describe('#2168 (0x6FB34080): 0x9C 0x0B/0x0C shop scoping & cross-container dele
     expect(w.containers.cursor).toBeNull()
     expect(w.containers.allById.has(51)).toBe(false)
     expect(w.containers.activeWeaponSlot4).toBe(1)
-    w.apply({ type: 'ItemEvent', action: 0x17, container: 'equipment', item: makeItem({ id: 52, action: 0x17, code: 'sbw', ownerType: 0, ownerId: 1, bodyLoc: 11 }) })
+    w.apply({ type: 'ItemEvent', action: 0x17, container: 'equipment', item: makeItem({ id: 52, action: 0x17, code: 'sbw', ownerType: 0, ownerId: 1, bodyLoc: 11, rawFlags: ITEM_FLAG_IDENTIFIED | 0x01 }) })
     expect(w.containers.activeWeaponSlot4).toBe(0)
   })
 
@@ -910,7 +918,7 @@ describe('#2168 (0x6FB34080): 0x9C 0x0B/0x0C shop scoping & cross-container dele
     const invSwap = new ClientInventoryManager()
     invSwap.applyItemEvent(0x06, makeItem({ id: 501, code: 'sbw', ownerType: 0, ownerId: 1, bodyLoc: 11 }), 'equipment', 1)
     expect(invSwap.activeWeaponSlot4).toBe(0)
-    invSwap.applyItemEvent(0x17, makeItem({ id: 502, action: 0x17, code: 'ssd', ownerType: 0, ownerId: 1, bodyLoc: 11 }), 'equipment', 1)
+    invSwap.applyItemEvent(0x17, makeItem({ id: 502, action: 0x17, code: 'ssd', ownerType: 0, ownerId: 1, bodyLoc: 11, rawFlags: ITEM_FLAG_IDENTIFIED | 0x01 }), 'equipment', 1)
     expect(invSwap.equipmentBySlot.get(4)?.id).toBe(501)
     expect(invSwap.activeWeaponSlot4).toBe(1)
 
@@ -940,5 +948,474 @@ describe('#2168 (0x6FB34080): 0x9C 0x0B/0x0C shop scoping & cross-container dele
     w.apply(decodeD2gsS2cPacket(fromHex('7d02c8000000ec0300000001000001000000')) as any)
     w.apply(decodeD2gsS2cPacket(fromHex('7d0132000000ec0300000001000001000000')) as any)
     expect((w.containers.equipment.get(1004)!.rawFlags ?? 0) & 0x100).toBe(0)
+  })
+
+  it('R3-M1: removePlayerEquipment preserves surviving remote player in 3-party collision across both equip orders (A then B and B then A) and guards S2C 0x74 / 0x92 unit teardown', () => {
+    for (const order of ['AB', 'BA'] as const) {
+      const w = makeWorldWithPlayer(50)
+      w.apply({ type: 'UnitAssign', unit: { unitType: 0, id: 3, classId: 1, x: 5003, y: 5003, mode: 1, name: 'RemoteB' } })
+
+      // Equip synthetic colliding GUID 4100 on remote player A (2) and remote player B (3) in both orders
+      const equipA = () =>
+        w.apply({
+          type: 'ItemEvent',
+          action: 0x06,
+          container: 'equipment',
+          item: makeItem({ id: 4100, code: 'hax', ownerType: 0, ownerId: 2, bodyLoc: 4 }),
+        })
+      const equipB = () =>
+        w.apply({
+          type: 'ItemEvent',
+          action: 0x06,
+          container: 'equipment',
+          item: makeItem({ id: 4100, code: 'ssd', ownerType: 0, ownerId: 3, bodyLoc: 4 }),
+        })
+      if (order === 'AB') {
+        equipA()
+        equipB()
+      } else {
+        equipB()
+        equipA()
+      }
+
+      // Attach an isolated socket child 4101 directly into remotePlayerSockets (plus standard socket child 4102)
+      const mgr = w.containers as ClientInventoryManager
+      ;(mgr as any).remotePlayerSockets.set(4100, [
+        makeItem({ id: 4101, action: 0x13, code: 'r01', ownerType: 4, ownerId: 4100, location: 6, container: 'socket', inSocket: true }),
+      ])
+      w.apply({
+        type: 'ItemEvent',
+        action: 0x13,
+        container: 'socket',
+        item: makeItem({ id: 4102, action: 0x13, code: 'r02', ownerType: 4, ownerId: 4100, location: 6, container: 'socket', inSocket: true }),
+      })
+      ;(w as any).ensureUnit('item', 4100)
+
+      // Removing remote player A (2) must NOT report 4100/4101/4102 as removed, must preserve B's item & sockets,
+      // and must ensure allById.get(4100) points to B's surviving ItemData ('ssd') regardless of equip order.
+      const removedA = mgr.removePlayerEquipment(2)
+      expect(removedA).not.toContain(4100)
+      expect(removedA).not.toContain(4101)
+      expect(removedA).not.toContain(4102)
+      expect(mgr.remoteEquipmentByPlayerId.get(3)?.get(4)?.code).toBe('ssd')
+      expect((mgr as any).remoteEquipmentByItemId.get(4100)?.playerId).toBe(3)
+      expect((mgr as any).remotePlayerSockets.get(4100)?.map((c: ItemData) => c.id)).toEqual([4101])
+      expect(mgr.sockets.get(4100)?.map((c) => c.id)).toEqual([4102])
+      expect(mgr.allById.get(4100)?.code).toBe('ssd')
+      expect(w.getUnit('item', 4100)).toBeDefined()
+
+      // Removing remote player B (3) now cleans up all secondary maps and returns 4100 + children
+      const removedB = mgr.removePlayerEquipment(3)
+      expect(removedB).toContain(4100)
+      expect(removedB).toContain(4101)
+      expect(removedB).toContain(4102)
+      expect(mgr.remoteEquipmentByPlayerId.has(3)).toBe(false)
+      expect((mgr as any).remoteEquipmentByItemId.has(4100)).toBe(false)
+      expect((mgr as any).remotePlayerSockets.has(4100)).toBe(false)
+      expect(mgr.sockets.has(4100)).toBe(false)
+      expect(mgr.allById.has(4100)).toBe(false)
+
+      // End-to-end S2C 0x74 PlayerCorpseAssign & S2C 0x92 RemoveUnitItems through ClientWorld
+      // with colliding remote A (2) & B (3) in the same equip order:
+      const w2 = makeWorldWithPlayer(50)
+      w2.apply({ type: 'UnitAssign', unit: { unitType: 0, id: 3, classId: 1, x: 5003, y: 5003, mode: 1, name: 'RemoteB' } })
+      const equipA2 = () =>
+        w2.apply({ type: 'ItemEvent', action: 0x06, container: 'equipment', item: makeItem({ id: 4200, code: 'hax', ownerType: 0, ownerId: 2, bodyLoc: 4 }) })
+      const equipB2 = () =>
+        w2.apply({ type: 'ItemEvent', action: 0x06, container: 'equipment', item: makeItem({ id: 4200, code: 'ssd', ownerType: 0, ownerId: 3, bodyLoc: 4 }) })
+      if (order === 'AB') { equipA2(); equipB2() } else { equipB2(); equipA2() }
+      ;(w2 as any).ensureUnit('item', 4200)
+
+      // S2C 0x74 corpse assign for remote player 2 (ownerId=2, corpseId=999, assign=1)
+      w2.apply(decodeD2gsS2cPacket(fromHex('740102000000e7030000')) as any)
+      expect(w2.containers.remoteEquipmentByPlayerId.get(3)?.get(4)?.code).toBe('ssd')
+      expect(w2.containers.allById.get(4200)?.code).toBe('ssd')
+      expect(w2.getUnit('item', 4200)).toBeDefined()
+
+      // S2C 0x92 RemoveUnitItems for remote player 3 removes the final surviving holder cleanly
+      w2.apply(decodeD2gsS2cPacket(fromHex('920003000000')) as any)
+      expect(w2.containers.allById.has(4200)).toBe(false)
+      expect(w2.getUnit('item', 4200)).toBeUndefined()
+    }
+  })
+
+  it('C-R3-M2: protects ground, tradePartner, and shop allById entries against remote player equip (0x06/0x17) and 0x0A reload (remote player & local merc)', () => {
+    const w = makeWorldWithPlayer(50)
+    w.setReplayShopOpen(true)
+
+    // Seed colliding IDs in ground (5101), tradePartner (5102), and shop (5103)
+    w.apply({
+      type: 'ItemEvent',
+      action: 0x00,
+      container: 'ground',
+      item: makeItem({ id: 5101, opcode: 0x9c, action: 0x00, code: 'tsc', ownerType: undefined, ownerId: undefined, location: 3, container: 'ground', worldX: 5001, worldY: 5001 }),
+    })
+    w.apply({
+      type: 'ItemEvent',
+      action: 0x04,
+      container: 'tradePartner',
+      item: makeItem({ id: 5102, opcode: 0x9c, action: 0x04, code: 'rin', ownerType: undefined, ownerId: undefined, location: 0, storePage: 2, container: 'tradePartner' }),
+    })
+    w.apply({
+      type: 'ItemEvent',
+      action: 0x0b,
+      container: 'shop',
+      item: makeItem({ id: 5103, opcode: 0x9c, action: 0x0b, code: 'hp1', ownerType: undefined, ownerId: undefined, storePage: 1, container: 'shop' }),
+    })
+
+    // Synthetically equip 5101, 5102, 5103 on remote player 2 (0x9D 0x06) + test 0x17 displacement
+    w.apply({ type: 'ItemEvent', action: 0x06, container: 'equipment', item: makeItem({ id: 5101, code: 'hax', ownerType: 0, ownerId: 2, bodyLoc: 4 }) })
+    w.apply({ type: 'ItemEvent', action: 0x06, container: 'equipment', item: makeItem({ id: 5102, code: 'hlm', ownerType: 0, ownerId: 2, bodyLoc: 1 }) })
+    w.apply({ type: 'ItemEvent', action: 0x06, container: 'equipment', item: makeItem({ id: 5103, code: 'qui', ownerType: 0, ownerId: 2, bodyLoc: 3 }) })
+    expect(w.containers.allById.get(5101)?.code).toBe('tsc')
+    expect(w.containers.allById.get(5102)?.code).toBe('rin')
+    expect(w.containers.allById.get(5103)?.code).toBe('hp1')
+
+    // Displace 5101 via 0x17 on remote player 2 (slot 4 -> 11) must also preserve ground allById
+    w.apply({ type: 'ItemEvent', action: 0x17, container: 'equipment', item: makeItem({ id: 5199, action: 0x17, code: 'ssd', ownerType: 0, ownerId: 2, bodyLoc: 4, rawFlags: ITEM_FLAG_IDENTIFIED | 0x01 }) })
+    expect(w.containers.allById.get(5101)?.code).toBe('tsc')
+
+    // Remote player 0x9D 0x0A reload updates remoteEquipmentByPlayerId while keeping ground/tradePartner/shop & allById intact
+    w.apply({ type: 'ItemEvent', action: 0x0a, container: 'equipment', item: makeItem({ id: 5101, action: 0x0a, code: 'bsd', ownerType: 0, ownerId: 2, bodyLoc: 11 }) })
+    w.apply({ type: 'ItemEvent', action: 0x0a, container: 'equipment', item: makeItem({ id: 5102, action: 0x0a, code: 'crn', ownerType: 0, ownerId: 2, bodyLoc: 1 }) })
+    w.apply({ type: 'ItemEvent', action: 0x0a, container: 'equipment', item: makeItem({ id: 5103, action: 0x0a, code: 'plt', ownerType: 0, ownerId: 2, bodyLoc: 3 }) })
+    expect(w.containers.remoteEquipmentByPlayerId.get(2)?.get(11)?.code).toBe('bsd')
+    expect(w.containers.remoteEquipmentByPlayerId.get(2)?.get(1)?.code).toBe('crn')
+    expect(w.containers.remoteEquipmentByPlayerId.get(2)?.get(3)?.code).toBe('plt')
+    expect(w.containers.ground.get(5101)?.code).toBe('tsc')
+    expect(w.containers.tradePartner.get(5102)?.code).toBe('rin')
+    expect(w.containers.shop.get(5103)?.code).toBe('hp1')
+    expect(w.containers.allById.get(5101)?.code).toBe('tsc')
+    expect(w.containers.allById.get(5102)?.code).toBe('rin')
+    expect(w.containers.allById.get(5103)?.code).toBe('hp1')
+
+    // Local merc 0x9D 0x0A reload cannot clobber ground/tradePartner/shop in allById while legitimate merc reload works
+    w.apply({ type: 'ItemEvent', action: 0x06, container: 'merc', item: makeItem({ id: 5150, code: 'spr', ownerType: 1, ownerId: 50, bodyLoc: 4, container: 'merc' }) })
+    w.apply({ type: 'ItemEvent', action: 0x0a, container: 'merc', item: makeItem({ id: 5150, action: 0x0a, code: 'hal', ownerType: 1, ownerId: 50, bodyLoc: 4, container: 'merc' }) })
+    expect(w.containers.mercBySlot.get(4)?.code).toBe('hal')
+    expect(w.containers.allById.get(5150)?.code).toBe('hal')
+    // Inject colliding merc entry sharing ground ID 5101 directly to verify local merc 0x0A guard
+    ;(w.containers as ClientInventoryManager).merc.set(5101, makeItem({ id: 5101, code: 'spr', ownerType: 1, ownerId: 50, bodyLoc: 1, container: 'merc' }))
+    w.apply({ type: 'ItemEvent', action: 0x0a, container: 'merc', item: makeItem({ id: 5101, action: 0x0a, code: 'tri', ownerType: 1, ownerId: 50, bodyLoc: 1, container: 'merc' }) })
+    expect(w.containers.allById.get(5101)?.code).toBe('tsc')
+  })
+
+  it('0x9C 0x0B shop guard: blocks open-shop AddToShop & embedded socket children from colliding with ground or tradePartner items while allowing legitimate shop inserts/updates', () => {
+    const w = makeWorldWithPlayer(50)
+    w.setReplayShopOpen(true)
+
+    // Place G1 (6101) & G2 (6102) in ground, T (6103) in tradePartner
+    w.apply({
+      type: 'ItemEvent',
+      action: 0x00,
+      container: 'ground',
+      item: makeItem({ id: 6101, opcode: 0x9c, action: 0x00, code: 'gld', ownerType: undefined, ownerId: undefined, location: 3, container: 'ground', worldX: 5001, worldY: 5001 }),
+    })
+    w.apply({
+      type: 'ItemEvent',
+      action: 0x00,
+      container: 'ground',
+      item: makeItem({ id: 6102, opcode: 0x9c, action: 0x00, code: 'isc', ownerType: undefined, ownerId: undefined, location: 3, container: 'ground', worldX: 5002, worldY: 5002 }),
+    })
+    w.apply({
+      type: 'ItemEvent',
+      action: 0x04,
+      container: 'tradePartner',
+      item: makeItem({ id: 6103, opcode: 0x9c, action: 0x04, code: 'amu', ownerType: undefined, ownerId: undefined, location: 0, storePage: 2, container: 'tradePartner' }),
+    })
+
+    // Open-shop 0x9C 0x0B colliding with ground G1 and tradePartner T must be rejected
+    w.apply({ type: 'ItemEvent', action: 0x0b, container: 'shop', item: makeItem({ id: 6101, opcode: 0x9c, action: 0x0b, code: 'hp1', ownerType: undefined, ownerId: undefined, storePage: 1, container: 'shop' }) })
+    w.apply({ type: 'ItemEvent', action: 0x0b, container: 'shop', item: makeItem({ id: 6103, opcode: 0x9c, action: 0x0b, code: 'mp1', ownerType: undefined, ownerId: undefined, storePage: 1, container: 'shop' }) })
+    expect(w.containers.shop.has(6101)).toBe(false)
+    expect(w.containers.shop.has(6103)).toBe(false)
+    expect(w.containers.allById.get(6101)?.code).toBe('gld')
+    expect(w.containers.allById.get(6103)?.code).toBe('amu')
+
+    // Legitimate shop item S (6110) with embedded socket child colliding with ground G2 (6102) & tradePartner T (6103)
+    w.apply({
+      type: 'ItemEvent',
+      action: 0x0b,
+      container: 'shop',
+      item: makeItem({
+        id: 6110,
+        opcode: 0x9c,
+        action: 0x0b,
+        code: 'hlm',
+        ownerType: undefined,
+        ownerId: undefined,
+        storePage: 1,
+        container: 'shop',
+        socketedItems: [makeItem({ id: 6102, code: 'r01' }), makeItem({ id: 6103, code: 'r02' })],
+      } as any),
+    })
+    expect(w.containers.shop.get(6110)?.code).toBe('hlm')
+    expect(w.containers.allById.get(6110)?.code).toBe('hlm')
+    expect(w.containers.allById.get(6102)?.code).toBe('isc')
+    expect(w.containers.allById.get(6103)?.code).toBe('amu')
+
+    // Updating existing legitimate shop item S (6110) succeeds
+    w.apply({
+      type: 'ItemEvent',
+      action: 0x0b,
+      container: 'shop',
+      item: makeItem({ id: 6110, opcode: 0x9c, action: 0x0b, code: 'crn', ownerType: undefined, ownerId: undefined, storePage: 1, container: 'shop' }),
+    })
+    expect(w.containers.shop.get(6110)?.code).toBe('crn')
+    expect(w.containers.allById.get(6110)?.code).toBe('crn')
+  })
+
+  it('Gate 2 Ch-B1 / A-M2: remote 0x9D 0x15 loc=1 on colliding GUID preserves local sockets, updates remotePlayerShadowedIds & refreshes 3-party allById', () => {
+    const inv = new ClientInventoryManager()
+    // Local player (1) equips X=7401 ('ssd') + sockets 7402 ('gcv')
+    inv.applyItemEvent(0x06, makeItem({ id: 7401, code: 'ssd', ownerType: 0, ownerId: 1, bodyLoc: 4 }), 'equipment', 1)
+    inv.applyItemEvent(0x13, makeItem({ id: 7402, action: 0x13, code: 'gcv', ownerType: 4, ownerId: 7401, location: 6, container: 'socket', inSocket: true }), 'socket', 1)
+    expect(inv.sockets.get(7401)?.length).toBe(1)
+    expect(inv.allById.get(7402)?.code).toBe('gcv')
+
+    // Remote player PA=10 equips colliding X=7401 ('hax') then sends 0x9D 0x15 (loc=1, same id)
+    inv.applyItemEvent(0x06, makeItem({ id: 7401, code: 'hax', ownerType: 0, ownerId: 10, bodyLoc: 4 }), 'equipment', 1)
+    inv.applyItemEvent(0x15, makeItem({ id: 7401, action: 0x15, code: 'hax', ownerType: 0, ownerId: 10, location: 1, bodyLoc: 4 }), 'equipment', 1)
+    expect(inv.sockets.get(7401)?.length).toBe(1)
+    expect(inv.allById.get(7402)?.code).toBe('gcv')
+    expect((inv as any).remotePlayerShadowedIds.has(7401)).toBe(true)
+
+    // 3-party collision: PA=10 and PB=20 both equip 7450, then PA updates slot 4 to 7451 via 0x15 -> allById[7450] refreshes to PB
+    inv.applyItemEvent(0x06, makeItem({ id: 7450, code: 'ssd', ownerType: 0, ownerId: 20, bodyLoc: 4 }), 'equipment', 1)
+    inv.applyItemEvent(0x06, makeItem({ id: 7450, code: 'hax', ownerType: 0, ownerId: 10, bodyLoc: 4 }), 'equipment', 1)
+    inv.applyItemEvent(0x15, makeItem({ id: 7451, action: 0x15, code: 'bsd', ownerType: 0, ownerId: 10, location: 1, bodyLoc: 4 }), 'equipment', 1)
+    expect(inv.allById.get(7450)?.code).toBe('ssd')
+    expect(inv.allById.get(7450)?.ownerId).toBe(20)
+  })
+
+  it('Gate 2 Ch-B2: decodeD2gsItemPacket rejects 0x9D ownerType >= 6 with ProtocolError (no unguarded RangeError)', () => {
+    const pkt = new Uint8Array(22)
+    pkt[0] = 0x9d
+    pkt[1] = 0x06
+    pkt[2] = 22
+    pkt[3] = 0
+    pkt[4] = 1
+    pkt[8] = 60 // out of 0..5
+    expect(() => decodeD2gsItemPacket(pkt, getDefault113cItemDataTables())).toThrow(ProtocolError)
+    // Direct resolveItemContainer also never throws RangeError on out-of-range ownerType
+    expect(resolveItemContainer(0x9d, 0x06, 60 as any, 1, 0)).toBe('equipment')
+  })
+
+  it('Gate 2 Ch-I1: local merc 0x9D 0x06/0x07/0x17 and setSelfMercId promotion never overwrite colliding ground/tradePartner/shop allById', () => {
+    const inv = new ClientInventoryManager()
+    inv.setSelfMercId(400)
+    // Seed ground (8101), tradePartner (8102), shop (8103)
+    inv.applyItemEvent(0x00, makeItem({ id: 8101, opcode: 0x9c, action: 0x00, code: 'rin', ownerType: undefined, ownerId: undefined, location: 3, container: 'ground' }), 'ground', 1)
+    inv.applyItemEvent(0x04, makeItem({ id: 8102, opcode: 0x9c, action: 0x04, code: 'amu', ownerType: undefined, ownerId: undefined, location: 0, storePage: 2, container: 'tradePartner' }), 'tradePartner', 1)
+    inv.applyItemEvent(0x0b, makeItem({ id: 8103, opcode: 0x9c, action: 0x0b, code: 'cap', ownerType: undefined, ownerId: undefined, location: 0, storePage: 1, container: 'shop' }), 'shop', 1, { shopOpen: true })
+
+    inv.applyItemEvent(0x06, makeItem({ id: 8101, action: 0x06, code: 'sbw', ownerType: 1, ownerId: 400, bodyLoc: 4, container: 'merc' }), 'merc', 1)
+    inv.applyItemEvent(0x07, makeItem({ id: 8102, action: 0x07, code: 'spr', ownerType: 1, ownerId: 400, bodyLoc: 4, container: 'merc' }), 'merc', 1)
+    inv.applyItemEvent(0x17, makeItem({ id: 8103, action: 0x17, code: 'hlm', ownerType: 1, ownerId: 400, bodyLoc: 1, container: 'merc' }), 'merc', 1)
+    expect(inv.allById.get(8101)?.code).toBe('rin')
+    expect(inv.allById.get(8102)?.code).toBe('amu')
+    expect(inv.allById.get(8103)?.code).toBe('cap')
+
+    // setSelfMercId promotion against colliding ground/tradePartner/shop
+    const inv2 = new ClientInventoryManager()
+    inv2.applyItemEvent(0x00, makeItem({ id: 8301, opcode: 0x9c, action: 0x00, code: 'rin', ownerType: undefined, ownerId: undefined, location: 3, container: 'ground' }), 'ground', 1)
+    inv2.applyItemEvent(0x0b, makeItem({ id: 8302, opcode: 0x9c, action: 0x0b, code: 'cap', ownerType: undefined, ownerId: undefined, location: 0, storePage: 1, container: 'shop' }), 'shop', 1, { shopOpen: true })
+    inv2.applyItemEvent(0x06, makeItem({ id: 8301, action: 0x06, code: 'sbw', ownerType: 1, ownerId: 401, bodyLoc: 4, container: 'merc' }), 'merc', 1)
+    inv2.applyItemEvent(0x13, makeItem({ id: 8302, action: 0x13, code: 'r01', ownerType: 4, ownerId: 8301, location: 6, container: 'socket', inSocket: true }), 'socket', 1)
+    inv2.setSelfMercId(401)
+    expect(inv2.allById.get(8301)?.code).toBe('rin')
+    expect(inv2.allById.get(8302)?.code).toBe('cap')
+  })
+
+  it('Gate 2 Ch-I2: R3-M1 symmetry across local 0x74, own-merc 0x92, reverse-order removeRemotePlayerItem & isolated socket child held by PC', () => {
+    // (1) S2C 0x74 local owner preserves colliding remote player PB item & _units entry
+    const w1 = makeWorldWithPlayer(400)
+    w1.apply({
+      type: 'UnitAssign',
+      unit: { unitType: 0, id: 901, classId: 1, name: 'Self', x: 5000, y: 5000, mode: 17 },
+    })
+    w1.apply({ type: 'ItemEvent', action: 0x06, container: 'equipment', item: makeItem({ id: 7101, code: 'ssd', ownerType: 0, ownerId: 1, bodyLoc: 4 }) })
+    w1.apply({ type: 'ItemEvent', action: 0x06, container: 'equipment', item: makeItem({ id: 7101, code: 'hax', ownerType: 0, ownerId: 2, bodyLoc: 4 }) })
+    ;(w1 as any).ensureUnit('item', 7101)
+    w1.apply({ type: 'CorpseAssign', source: 0x74, assign: 1, ownerId: 1, corpseId: 901 } as any)
+    expect(w1.getUnit('item', 7101)).toBeDefined()
+    expect(w1.containers.allById.get(7101)?.code).toBe('hax')
+    expect(w1.containers.allById.get(7101)?.ownerId).toBe(2)
+
+    // (2) S2C 0x92 own merc preserves colliding remote player PB item & _units entry
+    const w2 = makeWorldWithPlayer(400)
+    w2.apply({ type: 'ItemEvent', action: 0x06, container: 'merc', item: makeItem({ id: 7201, code: 'sbw', ownerType: 1, ownerId: 400, bodyLoc: 4, container: 'merc' }) })
+    w2.apply({ type: 'ItemEvent', action: 0x06, container: 'equipment', item: makeItem({ id: 7201, code: 'hax', ownerType: 0, ownerId: 2, bodyLoc: 4 }) })
+    ;(w2 as any).ensureUnit('item', 7201)
+    w2.apply({ type: 'ProtocolSync', opcode: 0x92, unit: { rawUnitType: 1, id: 400 } } as any)
+    expect(w2.getUnit('item', 7201)).toBeDefined()
+    expect(w2.containers.allById.get(7201)?.code).toBe('hax')
+    expect(w2.containers.allById.get(7201)?.ownerId).toBe(2)
+
+    // (3) removeRemotePlayerItem reverse equip order (PB first, PA second, PA unequips via 0x08) refreshes allById to PB
+    const inv = new ClientInventoryManager()
+    inv.applyItemEvent(0x06, makeItem({ id: 6001, code: 'ssd', ownerType: 0, ownerId: 20, bodyLoc: 4 }), 'equipment', 1)
+    inv.applyItemEvent(0x06, makeItem({ id: 6001, code: 'hax', ownerType: 0, ownerId: 10, bodyLoc: 4 }), 'equipment', 1)
+    inv.applyItemEvent(0x08, makeItem({ id: 6001, action: 0x08, code: 'hax', ownerType: 0, ownerId: 10, bodyLoc: 4 }), 'equipment', 1)
+    expect(inv.allById.get(6001)?.code).toBe('ssd')
+    expect(inv.allById.get(6001)?.ownerId).toBe(20)
+
+    // (4) removePlayerEquipment isolated socket child 7302 also held by remote PC=30 must not appear in removed
+    const inv2 = new ClientInventoryManager()
+    inv2.applyItemEvent(0x06, makeItem({ id: 7301, code: 'ssd', ownerType: 0, ownerId: 1, bodyLoc: 4 }), 'equipment', 1)
+    inv2.applyItemEvent(0x06, makeItem({ id: 7301, code: 'hax', ownerType: 0, ownerId: 20, bodyLoc: 4 }), 'equipment', 1)
+    inv2.applyItemEvent(0x13, makeItem({ id: 7302, action: 0x13, code: 'r01', ownerType: 4, ownerId: 7301, location: 6, container: 'socket', inSocket: true }), 'socket', 1)
+    inv2.applyItemEvent(0x06, makeItem({ id: 7302, code: 'rin', ownerType: 0, ownerId: 30, bodyLoc: 6 }), 'equipment', 1)
+    const removed20 = inv2.removePlayerEquipment(20)
+    expect(removed20).not.toContain(7302)
+    expect(inv2.allById.get(7302)?.ownerId).toBe(30)
+  })
+
+  it('Gate 2 Ch-I3 / A-I4 / A-I3 / Ch-M1: remote 0x13 socket child, 0x09 SwitchIn eviction, 0x04 loc=4 & shop embedded socket guard', () => {
+    const inv = new ClientInventoryManager()
+    inv.setSelfMercId(400)
+
+    // Ch-I3(1): remote player 0x13 socket child colliding with ground/tradePartner/shop does not clobber allById
+    inv.applyItemEvent(0x00, makeItem({ id: 8202, opcode: 0x9c, action: 0x00, code: 'rin', ownerType: undefined, ownerId: undefined, location: 3, container: 'ground' }), 'ground', 1)
+    inv.applyItemEvent(0x06, makeItem({ id: 8201, code: 'ssd', ownerType: 0, ownerId: 20, bodyLoc: 4 }), 'equipment', 1)
+    inv.applyItemEvent(0x13, makeItem({ id: 8202, action: 0x13, code: 'r01', ownerType: 4, ownerId: 8201, location: 6, container: 'socket', inSocket: true }), 'socket', 1)
+    expect(inv.allById.get(8202)?.code).toBe('rin')
+
+    // Ch-I3(2) & A-I4: 0x9D 0x09 IFLAG_SWITCHIN (0x40) evicts distinct prevInSlot across remote player, local merc & local player
+    inv.applyItemEvent(0x06, makeItem({ id: 7501, code: 'ssd', ownerType: 0, ownerId: 10, bodyLoc: 4 }), 'equipment', 1)
+    inv.applyItemEvent(0x09, makeItem({ id: 7502, action: 0x09, code: 'hax', ownerType: 0, ownerId: 10, bodyLoc: 4, rawFlags: 0x40 }), 'equipment', 1)
+    expect(inv.allById.has(7501)).toBe(false)
+    expect((inv as any).remoteEquipmentByItemId.has(7501)).toBe(false)
+    expect(inv.remoteEquipmentByPlayerId.get(10)?.get(4)?.id).toBe(7502)
+
+    // Local merc 0x09 SwitchIn evicts prior slot occupant & blocks colliding local player non-merc item
+    inv.applyItemEvent(0x04, makeItem({ id: 7520, opcode: 0x9c, action: 0x04, code: 'rin', ownerType: undefined, ownerId: undefined, location: 0, storePage: 1, container: 'inventory' }), 'inventory', 1)
+    inv.applyItemEvent(0x06, makeItem({ id: 7510, code: 'sbw', ownerType: 1, ownerId: 400, bodyLoc: 4, container: 'merc' }), 'merc', 1)
+    inv.applyItemEvent(0x09, makeItem({ id: 7520, action: 0x09, code: 'spr', ownerType: 1, ownerId: 400, bodyLoc: 4, rawFlags: 0x40, container: 'merc' }), 'merc', 1)
+    expect(inv.mercBySlot.get(4)?.id).toBe(7510) // colliding player item rejected!
+    inv.applyItemEvent(0x09, makeItem({ id: 7511, action: 0x09, code: 'spr', ownerType: 1, ownerId: 400, bodyLoc: 4, rawFlags: 0x40, container: 'merc' }), 'merc', 1)
+    expect(inv.merc.has(7510)).toBe(false)
+    expect(inv.allById.has(7510)).toBe(false)
+    expect(inv.mercBySlot.get(4)?.id).toBe(7511)
+
+    // Local player 0x09 SwitchIn evicts prior slot occupant without clearing cursor
+    inv.applyItemEvent(0x12, makeItem({ id: 7599, opcode: 0x9c, action: 0x12, code: 'amu', ownerType: undefined, ownerId: undefined, location: 4, container: 'cursor' }), 'cursor', 1)
+    inv.applyItemEvent(0x06, makeItem({ id: 7530, code: 'ssd', ownerType: 0, ownerId: 1, bodyLoc: 4 }), 'equipment', 1)
+    inv.applyItemEvent(0x12, makeItem({ id: 7599, opcode: 0x9c, action: 0x12, code: 'amu', ownerType: undefined, ownerId: undefined, location: 4, container: 'cursor' }), 'cursor', 1)
+    inv.applyItemEvent(0x09, makeItem({ id: 7531, action: 0x09, code: 'hax', ownerType: 0, ownerId: 1, bodyLoc: 4, rawFlags: 0x40 }), 'equipment', 1)
+    expect(inv.equipment.has(7530)).toBe(false)
+    expect(inv.allById.has(7530)).toBe(false)
+    expect(inv.equipmentBySlot.get(4)?.id).toBe(7531)
+    expect(inv.cursor?.id).toBe(7599)
+
+    // A-I3: 0x9C action 0x04 with location=4 & storePage=0 must not orphan item in allById, and storePage=1 routes to inventory
+    expect(resolveItemContainer(0x9c, 0x04, undefined, 4, 1)).toBe('inventory')
+    inv.applyItemEvent(0x04, makeItem({ id: 7601, opcode: 0x9c, action: 0x04, code: 'hp1', ownerType: undefined, ownerId: undefined, location: 4, storePage: 0, container: 'cursor' }), 'cursor', 1)
+    expect(inv.allById.has(7601)).toBe(false)
+    expect(inv.cursor?.id).toBe(7599)
+
+    // Ch-M1: syncEmbeddedSocketChildren must not clobber colliding live shop item in allById
+    inv.applyItemEvent(0x0b, makeItem({ id: 9007, opcode: 0x9c, action: 0x0b, code: 'hlm', ownerType: undefined, ownerId: undefined, location: 0, storePage: 1, container: 'shop' }), 'shop', 1, { shopOpen: true })
+    inv.applyItemEvent(0x0b, makeItem({
+      id: 9008,
+      opcode: 0x9c,
+      action: 0x0b,
+      code: 'crn',
+      ownerType: undefined,
+      ownerId: undefined,
+      location: 0,
+      storePage: 1,
+      container: 'shop',
+      socketedItems: [makeItem({ id: 9007, code: 'r03' })],
+    } as any), 'shop', 1, { shopOpen: true })
+    expect(inv.allById.get(9007)?.code).toBe('hlm')
+  })
+
+  it('Gate 2 r3 Ch-R2-I2 / Ch-R2-I3 / A-R2-M1 / Ch-R2-M1..M3: multi-party collision hardening', () => {
+    // Ch-R2-I2(1): unknown-parent 0x9D 0x13 must NOT destroy colliding ground/tradePartner/shop/remotePlayer items
+    const inv = new ClientInventoryManager()
+    inv.setSelfMercId(400)
+    inv.applyItemEvent(0x00, makeItem({ id: 9101, opcode: 0x9c, action: 0x00, code: 'rin', ownerType: undefined, ownerId: undefined, location: 3, container: 'ground' }), 'ground', 1)
+    inv.applyItemEvent(0x04, makeItem({ id: 9102, opcode: 0x9c, action: 0x04, code: 'amu', ownerType: undefined, ownerId: undefined, location: 0, storePage: 2, container: 'tradePartner' }), 'tradePartner', 1)
+    inv.applyItemEvent(0x0b, makeItem({ id: 9103, opcode: 0x9c, action: 0x0b, code: 'cap', ownerType: undefined, ownerId: undefined, location: 0, storePage: 1, container: 'shop' }), 'shop', 1, { shopOpen: true })
+    inv.applyItemEvent(0x06, makeItem({ id: 9104, code: 'hax', ownerType: 0, ownerId: 20, bodyLoc: 4 }), 'equipment', 1)
+    for (const cid of [9101, 9102, 9103, 9104]) {
+      inv.applyItemEvent(0x13, makeItem({ id: cid, action: 0x13, code: 'r01', ownerType: 4, ownerId: 99999, location: 6, container: 'socket', inSocket: true }), 'socket', 1)
+    }
+    expect(inv.ground.get(9101)?.code).toBe('rin')
+    expect(inv.allById.get(9101)?.code).toBe('rin')
+    expect(inv.tradePartner.get(9102)?.code).toBe('amu')
+    expect(inv.allById.get(9102)?.code).toBe('amu')
+    expect(inv.shop.get(9103)?.code).toBe('cap')
+    expect(inv.allById.get(9103)?.code).toBe('cap')
+    expect(inv.remoteEquipmentByPlayerId.get(20)?.get(4)?.code).toBe('hax')
+    expect(inv.allById.get(9104)?.code).toBe('hax')
+
+    // Ch-R2-I2(2): 0x9C 0x04 (storePage: 2 tradePartner) must NOT collide with ground or shop
+    inv.applyItemEvent(0x04, makeItem({ id: 9101, opcode: 0x9c, action: 0x04, code: 'amu', ownerType: undefined, ownerId: undefined, location: 0, storePage: 2, container: 'tradePartner' }), 'tradePartner', 1)
+    inv.applyItemEvent(0x04, makeItem({ id: 9103, opcode: 0x9c, action: 0x04, code: 'amu', ownerType: undefined, ownerId: undefined, location: 0, storePage: 2, container: 'tradePartner' }), 'tradePartner', 1)
+    expect(inv.tradePartner.has(9101)).toBe(false)
+    expect(inv.tradePartner.has(9103)).toBe(false)
+    expect(inv.allById.get(9101)?.code).toBe('rin')
+    expect(inv.allById.get(9103)?.code).toBe('cap')
+
+    // Ch-R2-I3(1): 0x9C 0x0A reload of ground/tradePartner/shop colliding with remote player must NOT overwrite remote equipment
+    inv.applyItemEvent(0x06, makeItem({ id: 9101, code: 'ssd', ownerType: 0, ownerId: 21, bodyLoc: 4 }), 'equipment', 1)
+    inv.applyItemEvent(0x06, makeItem({ id: 9102, code: 'ssd', ownerType: 0, ownerId: 22, bodyLoc: 4 }), 'equipment', 1)
+    inv.applyItemEvent(0x06, makeItem({ id: 9103, code: 'ssd', ownerType: 0, ownerId: 23, bodyLoc: 4 }), 'equipment', 1)
+    inv.applyItemEvent(0x0a, makeItem({ id: 9101, opcode: 0x9c, action: 0x0a, code: 'rin', ownerType: undefined, ownerId: undefined, location: 3, container: 'ground' }), 'ground', 1)
+    inv.applyItemEvent(0x0a, makeItem({ id: 9102, opcode: 0x9c, action: 0x0a, code: 'amu', ownerType: undefined, ownerId: undefined, location: 0, storePage: 2, container: 'tradePartner' }), 'tradePartner', 1)
+    inv.applyItemEvent(0x0a, makeItem({ id: 9103, opcode: 0x9c, action: 0x0a, code: 'cap', ownerType: undefined, ownerId: undefined, location: 0, storePage: 1, container: 'shop' }), 'shop', 1)
+    expect(inv.remoteEquipmentByPlayerId.get(21)?.get(4)?.code).toBe('ssd')
+    expect(inv.remoteEquipmentByPlayerId.get(22)?.get(4)?.code).toBe('ssd')
+    expect(inv.remoteEquipmentByPlayerId.get(23)?.get(4)?.code).toBe('ssd')
+
+    // Ch-R2-I3(2): 3-party remote 0x9D 0x15 loc=1 on PA=10 preserves surviving remote PB=20's sockets & allById child
+    const inv3 = new ClientInventoryManager()
+    inv3.applyItemEvent(0x06, makeItem({ id: 7411, code: 'ssd', ownerType: 0, ownerId: 20, bodyLoc: 4 }), 'equipment', 1)
+    inv3.applyItemEvent(0x13, makeItem({ id: 7412, action: 0x13, code: 'gcv', ownerType: 4, ownerId: 7411, location: 6, container: 'socket', inSocket: true }), 'socket', 1)
+    inv3.applyItemEvent(0x06, makeItem({ id: 7411, code: 'hax', ownerType: 0, ownerId: 10, bodyLoc: 4 }), 'equipment', 1)
+    inv3.applyItemEvent(0x15, makeItem({ id: 7411, action: 0x15, code: 'hax', ownerType: 0, ownerId: 10, location: 1, bodyLoc: 4 }), 'equipment', 1)
+    expect(inv3.sockets.get(7411)?.length).toBe(1)
+    expect(inv3.allById.get(7412)?.code).toBe('gcv')
+
+    // A-R2-M1: deleteSocketChildren refreshes allById to surviving remote player when colliding gem was socketed into local item first
+    const invM1 = new ClientInventoryManager()
+    invM1.applyItemEvent(0x06, makeItem({ id: 9201, code: 'ssd', ownerType: 0, ownerId: 1, bodyLoc: 4 }), 'equipment', 1)
+    invM1.applyItemEvent(0x13, makeItem({ id: 9202, action: 0x13, code: 'gcv', ownerType: 4, ownerId: 9201, location: 6, container: 'socket', inSocket: true }), 'socket', 1)
+    invM1.applyItemEvent(0x06, makeItem({ id: 9202, code: 'hax', ownerType: 0, ownerId: 30, bodyLoc: 4 }), 'equipment', 1)
+    invM1.clearEquipment()
+    expect(invM1.allById.get(9202)?.code).toBe('hax')
+    expect(invM1.allById.get(9202)?.ownerId).toBe(30)
+
+    // Ch-R2-M1: 0x9D 0x09 SwitchIn moving same item ID to new slot removes old slot (no duplicate slots)
+    inv.applyItemEvent(0x06, makeItem({ id: 9301, code: 'ssd', ownerType: 0, ownerId: 25, bodyLoc: 4 }), 'equipment', 1)
+    inv.applyItemEvent(0x09, makeItem({ id: 9301, action: 0x09, code: 'ssd', ownerType: 0, ownerId: 25, bodyLoc: 11, rawFlags: 0x40 }), 'equipment', 1)
+    expect(inv.remoteEquipmentByPlayerId.get(25)?.has(4)).toBe(false)
+    expect(inv.remoteEquipmentByPlayerId.get(25)?.get(11)?.id).toBe(9301)
+    inv.applyItemEvent(0x06, makeItem({ id: 9302, code: 'hlm', ownerType: 1, ownerId: 400, bodyLoc: 1, container: 'merc' }), 'merc', 1)
+    inv.applyItemEvent(0x09, makeItem({ id: 9302, action: 0x09, code: 'hlm', ownerType: 1, ownerId: 400, bodyLoc: 4, rawFlags: 0x40, container: 'merc' }), 'merc', 1)
+    expect(inv.mercBySlot.has(1)).toBe(false)
+    expect(inv.mercBySlot.get(4)?.id).toBe(9302)
+
+    // Ch-R2-M2: removeMercEquipment 3-party return-list symmetry
+    const invMerc = new ClientInventoryManager()
+    invMerc.applyItemEvent(0x06, makeItem({ id: 9401, code: 'sbw', ownerType: 1, ownerId: 501, bodyLoc: 4, container: 'merc' }), 'merc', 1)
+    invMerc.applyItemEvent(0x06, makeItem({ id: 9401, code: 'spr', ownerType: 1, ownerId: 502, bodyLoc: 4, container: 'merc' }), 'merc', 1)
+    expect(invMerc.removeMercEquipment(501)).not.toContain(9401)
+    expect(invMerc.removeMercEquipment(502)).toContain(9401)
+
+    // Ch-R2-M3: clearEquipment frees dead local socket children when parent GUID collides with shadowed remote player
+    const invShadow = new ClientInventoryManager()
+    invShadow.applyItemEvent(0x06, makeItem({ id: 9601, code: 'ssd', ownerType: 0, ownerId: 1, bodyLoc: 4 }), 'equipment', 1)
+    invShadow.applyItemEvent(0x13, makeItem({ id: 9602, action: 0x13, code: 'gcv', ownerType: 4, ownerId: 9601, location: 6, container: 'socket', inSocket: true }), 'socket', 1)
+    invShadow.applyItemEvent(0x06, makeItem({ id: 9601, code: 'hax', ownerType: 0, ownerId: 20, bodyLoc: 4 }), 'equipment', 1)
+    invShadow.applyItemEvent(0x13, makeItem({ id: 9603, action: 0x13, code: 'r01', ownerType: 4, ownerId: 9601, location: 6, container: 'socket', inSocket: true }), 'socket', 1)
+    const cleared = invShadow.clearEquipment()
+    expect(cleared).toContain(9602)
+    expect(invShadow.sockets.has(9601)).toBe(false)
+    expect(invShadow.allById.has(9602)).toBe(false)
+    expect(invShadow.allById.get(9601)?.code).toBe('hax')
+    expect((invShadow as any).remotePlayerSockets.get(9601)?.[0]?.id).toBe(9603)
   })
 })

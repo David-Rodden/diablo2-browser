@@ -278,10 +278,24 @@ const DEFAULT_ACT_ROOMS_CALLEES_113C: ActRoomsCallees113c = {
         )
       }
       if (nFnVa === 0x6fc50800) {
-        return OBJECTS_PopulateBarrelClustersInRoom_6FC50800_113c(mem, pGame, pRoom, nDensity)
+        return OBJECTS_PopulateBarrelClustersInRoom_6FC50800_113c(
+          mem,
+          pGame,
+          pRoom,
+          nDensity,
+          nObjectId,
+          nProb,
+        )
       }
       if (nFnVa === 0x6fc50150) {
-        return OBJECTS_PopulateCrateClustersInRoom_6FC50150_113c(mem, pGame, pRoom, nDensity)
+        return OBJECTS_PopulateCrateClustersInRoom_6FC50150_113c(
+          mem,
+          pGame,
+          pRoom,
+          nDensity,
+          nObjectId,
+          nProb,
+        )
       }
       if (nFnVa === 0x6fc53260) {
         return OBJECTS_SpawnDensityWithSecondaryTorch113c(

@@ -1465,6 +1465,7 @@ export function PETS_ClampPlayerPetTypeMaxAndUnsummonExcess_6FCB6EA0_113c(
   const pDataTables = m.u32(pDataTablesPtr >>> 0);
   if (nPetType >= (m.u32((pDataTables + 0xbf0) >>> 0) | 0)) return;
   const pPetTypeArray = m.u32(pPlayerPets >>> 0);
+  if (pPetTypeArray === 0) return;
   const pPetTypeEntry = (pPetTypeArray + nPetType * 12) >>> 0;
   if (pPetTypeEntry === 0) return;
   const nCurCount = (m.u32((pPetTypeEntry + 0x04) >>> 0) | 0);
@@ -1595,6 +1596,7 @@ export function PETS_UnsummonPetAndCheckNodeStillExists_6FCB8070_113c(
   const pDataTables = m.u32(m.u32(0x6fd1829c) >>> 0);
   if (nPetType >= (m.u32((pDataTables + 0xbf0) >>> 0) | 0)) return 0;
   const pPetTypeArray = m.u32(pPlayerPets >>> 0);
+  if (pPetTypeArray === 0) return 0;
   const pPetTypeEntry = (pPetTypeArray + nPetType * 12) >>> 0;
   if (pPetTypeEntry === 0) return 0;
   let pNode = m.u32(pPetTypeEntry >>> 0);
@@ -1643,6 +1645,7 @@ export function PETS_OnPetOrMercKilled_6FCB8120_113c(
   const pDataTables = m.u32(m.u32(0x6fd1829c) >>> 0);
   if (nPetType >= (m.u32((pDataTables + 0xbf0) >>> 0) | 0)) return;
   const pPetTypeArray = m.u32(pPlayerPets >>> 0);
+  if (pPetTypeArray === 0) return;
   const pPetTypeEntry = (pPetTypeArray + nPetType * 12) >>> 0;
   if (pPetTypeEntry === 0) return;
   let pNode = m.u32(pPetTypeEntry >>> 0);

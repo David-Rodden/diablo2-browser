@@ -2934,12 +2934,14 @@ export function UNITS_GetAnimOrSeqEventAtFrame113c(
   ) {
     const pEntry = ANIMSEQ_GetUnitSeqLookupEntry113c(m, eax)
     const pSeqRec = pEntry !== 0 ? m.u32(pEntry) : 0
-    if (pSeqRec === 0) return 0
-    const rec = (pSeqRec + imul32(ecx, 6)) >>> 0
-    m.u8((rec + 2) >>> 0)
-    m.u8((rec + 3) >>> 0)
-    m.u8((rec + 4) >>> 0)
-    return m.u8((rec + 5) >>> 0)
+    const sm = withUnitStackScratch113c(m)
+    const pModeOut = (UNIT_STACK_SCRATCH_BASE + 0x18) >>> 0
+    const pFrameOut = (UNIT_STACK_SCRATCH_BASE + 0x1c) >>> 0
+    const pDirOut = (UNIT_STACK_SCRATCH_BASE + 0x20) >>> 0
+    const pEventOut = (UNIT_STACK_SCRATCH_BASE + 0x24) >>> 0
+    const fp8 = (ecx << 8) >>> 0
+    ANIMSEQ_EvaluateSequenceFrame113c(sm, pSeqRec, fp8, fp8, pModeOut, pFrameOut, pDirOut, pEventOut)
+    return sm.u32(pEventOut) | 0
   }
   const pFrameData = m.u32((eax + 0x50) >>> 0)
   return m.u8((pFrameData + ecx + 0x10) >>> 0)

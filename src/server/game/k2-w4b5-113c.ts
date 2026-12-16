@@ -1770,13 +1770,19 @@ export function PETS_ForEachPlayerPetUnit_6FCB6AF0_113c(
   const pPlayerPets = m.u32((pPlayerData + 0x44) >>> 0) >>> 0
   if (pPlayerPets === 0) return
 
-  const pDataTablesPtr = m.u32(0x6fd1829c) >>> 0
-  const pDataTables = pDataTablesPtr !== 0 ? m.u32(pDataTablesPtr) >>> 0 : 0
-  if (pDataTables === 0) return
-  const nPetTypes = i32(m, (pDataTables + 0xbf0) >>> 0)
+  const readPetTypesCount = (): number => {
+    const ptr = m.u32(0x6fd1829c) >>> 0
+    const tbl = ptr !== 0 ? m.u32(ptr) >>> 0 : 0
+    return tbl !== 0 ? i32(m, (tbl + 0xbf0) >>> 0) : 0
+  }
+  let nPetTypes = readPetTypesCount()
   if (nPetTypes <= 1) return
 
-  for (let nType = 1, nOff = 0x0c; nType < nPetTypes; nType = (nType + 1) | 0, nOff = (nOff + 0x0c) | 0) {
+  for (
+    let nType = 1, nOff = 0x0c;
+    nType < nPetTypes;
+    nType = (nType + 1) | 0, nOff = (nOff + 0x0c) | 0, nPetTypes = readPetTypesCount()
+  ) {
     if (nOff >= 0) {
       const pListBase = m.u32(pPlayerPets) >>> 0
       const pSlot = (pListBase + nOff) >>> 0

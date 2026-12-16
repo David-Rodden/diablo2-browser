@@ -1764,7 +1764,7 @@ export function SKILLS_ExecuteRadiusMeleeHitAndClearStun_6FC47820_113c(
       const rawSrcDam = m.u8((ebxSkillsTxt + 0x1a5) >>> 0)
       const srcDam = rawSrcDam !== 0 ? rawSrcDam : 0x80
       SUNITDMG_AllocCombat113c(m, game, esi, pTarget, pDmg, srcDam)
-      SUNITDMG_ExecuteEvents113c(m, game, esi, pTarget, 1, pDmg)
+      SUNITDMG_ExecuteEvents113c(m, game, esi, pTarget, 1, 0)
 
       const wOverlay = sx16(m.u16((ebxSkillsTxt + 0x4e) >>> 0))
       if (wOverlay > 0 && wOverlay <= i32(m, (pDataTables + 0xbc0) >>> 0)) {
@@ -1861,7 +1861,7 @@ export function SKILLS_ExecuteTargetedMeleeSkillHit_6FC47A10_113c(
     const rawSrcDam = m.u8((esiSkillsTxt + 0x1a5) >>> 0)
     const srcDam = rawSrcDam !== 0 ? rawSrcDam : 0x80
     SUNITDMG_AllocCombat113c(m, game, ebp, target, pDmg, srcDam)
-    SUNITDMG_ExecuteEvents113c(m, game, ebp, target, 1, pDmg)
+    SUNITDMG_ExecuteEvents113c(m, game, ebp, target, 1, 0)
 
     const pUsedSkill = SKILLS_GetUsedSkillMemPort113c(m, ebp) >>> 0
     if (pUsedSkill !== 0) {
@@ -3073,7 +3073,7 @@ export function SKILLS_ApplyDirectSkillElemDamageAndIcon_6FC62B40_113c(
     m.setU32((pDmg + 0x60) >>> 0, (m.u32((pDmg + 0x60) >>> 0) | 0x0d) >>> 0)
     m.setU8((pDmg + 0x64) >>> 0, 1)
     m.setU16((pDmg + 0x04) >>> 0, 0x4021)
-    SUNITDMG_ApplyDamage113c(m, game, ebxAttacker, ebpDefender, pDmg)
+    SUNITDMG_ApplyDamage113c(m, game, ebxAttacker, ebpDefender, pDmg, 1, undefined, 1)
     SUNITDMG_ApplySideEffectsAndKill113c(m, game, ebxAttacker, ebpDefender, pDmg)
 
     const wOverlay = sx16(m.u16((esiSkillsTxt + 0x110) >>> 0))
@@ -3359,7 +3359,7 @@ export function SKILLS_SrvDo036_MeleeHitWithPhysScaleAndLeech_6FC65000_113c(
       m.setU32((pDmg + 0x3c) >>> 0, ((i32(m, (pDmg + 0x3c) >>> 0) + manaLeechAdd) | 0) >>> 0)
 
       SUNITDMG_AllocCombat113c(m, esiGame, ebpUnit, pTarget, pDmg, 0x80)
-      SUNITDMG_ExecuteEvents113c(m, esiGame, ebpUnit, pTarget, 1, pDmg)
+      SUNITDMG_ExecuteEvents113c(m, esiGame, ebpUnit, pTarget, 1, 0)
     }
     return 1
   } finally {
@@ -3431,7 +3431,7 @@ export function SKILLS_ApplySkillDamageWithElemDuration_6FC651B0_113c(
 
     SKILLS_SetElemDurationInDamageData_6FCBE9B0_113c(m, esiSkillId, dur, pDmg)
     SUNITDMG_AllocCombat113c(m, game, ebxAttacker, def, pDmg, 0x80)
-    SUNITDMG_ExecuteEvents113c(m, game, ebxAttacker, def, 1, pDmg)
+    SUNITDMG_ExecuteEvents113c(m, game, ebxAttacker, def, 1, 0)
   } finally {
     k2W5B1StackPtr = sp
   }
@@ -3765,7 +3765,7 @@ export function SKILLS_SrvDo055_MeleeHitWithMonsterElemStatsAndEvents_6FC6CB00_1
     const bSrcDam = m.u8((ebxSkillsTxt + 0x1a5) >>> 0)
     const srcDam = bSrcDam !== 0 ? bSrcDam : 0x80
     SUNITDMG_AllocCombat113c(m, game, esi, pTarget, pDmg, srcDam)
-    SUNITDMG_ExecuteEvents113c(m, game, esi, pTarget, 1, pDmg)
+    SUNITDMG_ExecuteEvents113c(m, game, esi, pTarget, 1, 0)
     return 1
   } finally {
     k2W5B1StackPtr = sp

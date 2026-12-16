@@ -9,7 +9,6 @@ import type {
   ItemStatCostField,
   UnitType,
 } from '../../domain/ids.ts'
-import { unitTypeToId } from '../../domain/ids.ts'
 
 export type {
   ItemActionId,
@@ -90,7 +89,7 @@ export function resolveItemContainer(
     action === 0x01 ||
     action === 0x12 ||
     action === 0x16 ||
-    (location === 4 && action !== 0x03)
+    (location === 4 && action !== 0x03 && action !== 0x04)
   ) {
     return 'cursor'
   }
@@ -107,7 +106,7 @@ export function resolveItemContainer(
     return 'belt'
   }
   // Equipped on Merc (0x9D with ownerType === 1 Monster/Merc)
-  if (opcode === 0x9d && ownerType !== undefined && unitTypeToId(ownerType) === 1) {
+  if (opcode === 0x9d && (ownerType === 1 || ownerType === 'monster')) {
     return 'merc'
   }
   // Equipped on Player (0x06..0x09, 0x14 AutoEquip/ToBody 0x6fb354e0, 0x17 WeaponSwitch 0x6fb369b0, or location 1)

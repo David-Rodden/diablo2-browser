@@ -60,6 +60,14 @@ describe('Issue #991 — 1.13c UI / object / missile sound parity', () => {
 
     it('ClientWorld plays 235 exactly once when the server moves the item to the cursor', () => {
       const world = new ClientWorld()
+      // Seed item 77 in inventory first (D2Client.dll 0x6FB34582 #10646 requires container membership before 0x05 pickup).
+      world.apply({
+        type: 'ItemAction',
+        action: 0x04,
+        container: 'inventory',
+        item: { id: 77, code: 'hax', location: 0, storePage: 1 },
+      } as never)
+      world.drainWorldSoundRequests()
       world.apply({
         type: 'ItemAction',
         action: 0x05,
@@ -319,10 +327,17 @@ describe('Issue #991 — 1.13c UI / object / missile sound parity', () => {
       expect(runtime.records.isUnitSoundPlaying({ unitType: 'object', id: 702 }, 2578)).toBe(true)
       expect(runtime.records.record(handles[0]!)?.units).toHaveLength(2)
 
-      // Removing torch 701 via S2C 0x0A UnitRemove detaches 701, but 702 keeps the Compound record alive (0x6fb38cb6).
+      // Removing torch 701 via S2C 0x0A UnitRemove detaches 701 (bForceStop=0 per 0x6FB56DB4), keeping 702's Compound record alive (0x6fb38cb6).
       world.apply({ type: 'UnitRemove', unitType: 'object', id: 701 })
       const stopFirstReqs = world.drainWorldSoundRequests()
       expect(stopFirstReqs).toEqual([
+        {
+          kind: 'unit-sounds-detach',
+          unit: { unitType: 'object', id: 701, x: 102, y: 100 },
+          x: 102,
+          y: 100,
+          forceStop: false,
+        },
         { kind: 'unit-loop-stop', unit: { unitType: 'object', id: 701 } },
       ])
       runtime.drainWorldRequests(stopFirstReqs)

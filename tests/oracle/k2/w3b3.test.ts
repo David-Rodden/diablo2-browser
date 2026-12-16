@@ -228,10 +228,10 @@ describe('K2 Wave 3 Batch 3 (w3b3: 45 functions across 0x6FC533D0..0x6FC5FED0)',
     expect(w3b3.MISSILES_SrvDmg09_ApplySkillAuraState_6FC5ABD0_113c(m, pGame, pMissile, pPlayer)).toBe(1)
 
     const pFilterCtx = m.alloc(0x20)
-    m.setU32(pFilterCtx + 0x00, pMissile)
-    m.setU32(pFilterCtx + 0x04, pGame)
-    m.setU32(pFilterCtx + 0x08, m1)
-    m.setU32(pFilterCtx + 0x0c, pPlayer)
+    m.setU32(pFilterCtx + 0x00, pGame)
+    m.setU32(pFilterCtx + 0x04, pMissile)
+    m.setU32(pFilterCtx + 0x08, pPlayer)
+    m.setU32(pFilterCtx + 0x0c, m1)
     expect(w3b3.MISSILES_TargetFilter_PlayersAndAlignedMonsters_6FC5AD70_113c(m, 0, pFilterCtx)).toBe(0)
     expect(w3b3.MISSILES_TargetFilter_MonstersOnly_6FC5ADD0_113c(m, pPlayer, pFilterCtx)).toBe(0)
 

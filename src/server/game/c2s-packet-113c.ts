@@ -17,6 +17,7 @@ import {
 } from '../common/dungeon.ts';
 import { D2CommonAssertError } from '../common/inline-helpers.ts';
 import { ITEMS_GetItemTypeFromItem113c } from '../common/items.ts';
+import { LOGGING_WriteLockedEntry113c } from '../common/logging.ts';
 import {
   INVENTORY_GetItemFromBodyLocMemPort113c,
   ITEMS_CheckItemTypeIdMemPort113c,
@@ -610,7 +611,11 @@ export function PLAYER_StartModeOnUnit113c(
   if (resolvedTarget === 0 && dwTargetType !== undefined && dwTargetId !== undefined) {
     resolvedTarget = SUNIT_GetServerUnit113c(mem, pGame, dwTargetType >>> 0, dwTargetId >>> 0) >>> 0;
   }
-  if (pPlayer === 0 || resolvedTarget === 0) return 0;
+  if (resolvedTarget === 0) {
+    LOGGING_WriteLockedEntry113c(mem, 1, 2, 4, 4, 0x6fd1bbc8, 0x839, 0x6fd1bbb0, 0);
+    return 0;
+  }
+  if (pPlayer === 0) return 0;
 
   let pSkill = 0;
   let callees: C2SPacketCallees113c | undefined = calleesArg;

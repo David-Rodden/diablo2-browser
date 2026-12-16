@@ -2087,6 +2087,7 @@ export function SKILLS_RollRandomUnblockedTargetPos_6FD112C0_113c(
   pUnit: number,
 ): number {
   hitD2GameVa113c(0x6FD112C0)
+  if ((pUnit >>> 0) === 0) return 0
   const pRoom = UNITS_GetRoom113c(m, pUnit >>> 0) >>> 0
   if (pRoom === 0) return 0
 
@@ -2165,8 +2166,10 @@ export function SKILLS_ResolveTriggeredAttackerTarget_6FD11420_113c(
   if (pOutTargetType !== 0) {
     const dwType = pAttacker === 0 ? 6 : m.u32(pAttacker)
     m.setU32(pOutTargetType >>> 0, dwType >>> 0)
-    const dwGuid = pAttacker === 0 ? 0xffffffff : m.u32((pAttacker + 0x0c) >>> 0)
-    m.setU32(pOutTargetGuid >>> 0, dwGuid >>> 0)
+    if (pOutTargetGuid !== 0) {
+      const dwGuid = pAttacker === 0 ? 0xffffffff : m.u32((pAttacker + 0x0c) >>> 0)
+      m.setU32(pOutTargetGuid >>> 0, dwGuid >>> 0)
+    }
   }
   return 1
 }
@@ -2197,7 +2200,9 @@ export function SKILLS_ResolveTriggeredCorpseTarget_6FD11490_113c(
   UNITS_SetTargetUnitForDynamicUnit113c(m, pCasterUnit >>> 0, pCorpse)
   if (pOutTargetType !== 0) {
     m.setU32(pOutTargetType >>> 0, m.u32(pCorpse))
-    m.setU32(pOutTargetGuid >>> 0, m.u32((pCorpse + 0x0c) >>> 0))
+    if (pOutTargetGuid !== 0) {
+      m.setU32(pOutTargetGuid >>> 0, m.u32((pCorpse + 0x0c) >>> 0))
+    }
   }
   return 1
 }

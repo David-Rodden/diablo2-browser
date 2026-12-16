@@ -206,12 +206,16 @@ export function verifyLocalPlayerPosition(
   // skips a unit without a room when the server position has none either
   // (0x6FAB1400 / 0x6FABC2E0), so there is nothing to verify against.
   if (inTown === null) return
+  const selfUnit =
+    host.world.selfId !== 0 ? host.world.getUnit('player', host.world.selfId) : undefined
+  const plrMode = selfUnit?.mode
   const verdict = host.predictor.verifyServerPosition({
     x,
     y,
     source,
     rttMs: host.pingMs,
     inTown,
+    ...(plrMode !== undefined ? { plrMode } : {}),
   })
   if (verdict.action === 'request-resync') {
     host.forwardCommandToAdapter({

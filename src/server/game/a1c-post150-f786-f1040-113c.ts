@@ -1954,7 +1954,7 @@ export function SUNITDMG_ApplyOpenWoundsAndCrushingBlowSideEffects113c(
     m.setU32((sp + 0x08) >>> 0, reflectedPhys >>> 0);
     m.setU16((sp + 0x04) >>> 0, 0x4021);
     m.setU32((sp + 0x60) >>> 0, 0x8d);
-    SUNITDMG_ApplyDamage113c(m, game, def, att, sp, 1);
+    SUNITDMG_ApplyDamage113c(m, game, def, att, sp, 1, undefined, 1);
     SUNITDMG_ApplySideEffectsAndKill113c(m, game, def, att, sp);
   } finally {
     a1cPost150AttackStackPtr = sp;
@@ -2117,33 +2117,19 @@ export function SKILLS_ExecuteSkillDoFunc113c(
   if (pSkillsTxt === 0) {
     return 0;
   }
-  if ((m.u8(pSkillsTxt + 0x05) & 0x01) === 0) {
-    if (DUNGEON_CheckRoomIsTownMemPort113c(m, pRoom) !== 0) {
-      return 0;
-    }
-  }
-  const pUsedSkill = SKILLS_GetUsedSkillMemPort113c(m, pUnit);
-  let effLevel = nSkillLevel;
-  let bNoMana = bConsumeMana === 0 ? 1 : 0;
-  if (bCheckItem !== 0 && bUseAltFunc === 0 && pUsedSkill !== 0) {
-    const scratchBase = 0x004ff040;
-    if (
-      SKILLS_GetItemSkillInfo113c(
-        m,
-        pUsedSkill,
-        scratchBase,
-        scratchBase + 4,
-        scratchBase + 8,
-        scratchBase + 12,
-      ) !== 0
-    ) {
-      if ((m.u32(scratchBase + 12) | 0) <= 0) {
+  const uType = m.u32(pUnit >>> 0) | 0;
+  const pUsedSkill = (uType === 0 || uType === 1) ? (SKILLS_GetUsedSkillMemPort113c(m, pUnit) >>> 0) : 0;
+  // D2Game:0x6FCC1A1A..0x6FCC1A4E: in-town gate runs only when pUsedSkill != 0 and (dwFlags (+0x0C) & 1) == 0.
+  if (pUsedSkill !== 0 && (m.u32((pUsedSkill + 0x0c) >>> 0) & 0x01) === 0) {
+    if ((m.u8(pSkillsTxt + 0x05) & 0x01) === 0) {
+      if (DUNGEON_CheckRoomIsTownMemPort113c(m, pRoom) !== 0) {
         return 0;
       }
-      effLevel = (m.u32(scratchBase + 8) | 0);
-      bNoMana = 1;
     }
   }
+  // D2Game:0x6FCC1A7E..0x6FCC1AC5: bCheckItem != 0 skips skill-ownership verification only (no charged-skill level override).
+  const effLevel = nSkillLevel;
+  const bNoMana = bConsumeMana === 0 ? 1 : 0;
   if (
     bNoMana === 0 &&
     (m.u8(pSkillsTxt + 0x08) & 0x20) !== 0 &&
@@ -2423,8 +2409,7 @@ export function SrvDoFunc_001_Attack113c(
     SKILLS_ApplyProgressiveChargesToDamage113c(m, pAttacker, spDmg);
     SUNITDMG_AllocCombat113c(m, pGame, pAttacker, pDefender, spDmg, 0x80);
     if (STATES_CheckStateMaskByIndexOnUnit113c(m, pAttacker, 0x26) !== 0) {
-      SKILLS_ExecuteMeleeEventsOnPathTarget_6FCC20C0_113c(m, pGame, pAttacker);
-      return 1;
+      return SKILLS_ExecuteMeleeEventsOnPathTarget_6FCC20C0_113c(m, pGame, pAttacker, hooks);
     }
     const pDmgFound = SUNITDMG_FindCombatDamageData113c(m, pAttacker, pDefender) >>> 0;
     if (pDmgFound !== 0) {

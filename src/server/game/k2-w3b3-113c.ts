@@ -1911,8 +1911,8 @@ export function MISSILES_TargetFilter_PlayersAndAlignedMonsters_6FC5AD70_113c(
   hitD2GameVa113c(0x6FC5AD70)
   const ctx = pFilterCtx >>> 0
   if (ctx === 0) return 0
-  const pOwner = m.u32((ctx + 0x0c) >>> 0) >>> 0
-  if (pOwner === 0) return 0
+  const pMissilesTxt = m.u32((ctx + 0x0c) >>> 0) >>> 0
+  if (pMissilesTxt === 0) return 0
 
   const target = pTargetUnit >>> 0
   const uType = target !== 0 ? readI32(m, target) : 6
@@ -1921,9 +1921,9 @@ export function MISSILES_TargetFilter_PlayersAndAlignedMonsters_6FC5AD70_113c(
     if ((UNIT_GetAlignment113c(m, target) | 0) !== 2) return 0
   }
 
-  const pGame = m.u32((ctx + 0x04) >>> 0) >>> 0
-  const pMissile = m.u32(ctx) >>> 0
-  const pMissilesTxt = m.u32((ctx + 0x08) >>> 0) >>> 0
+  const pGame = m.u32(ctx) >>> 0
+  const pMissile = m.u32((ctx + 0x04) >>> 0) >>> 0
+  const pOwner = m.u32((ctx + 0x08) >>> 0) >>> 0
   const canHit = MISSILE_CanCollideWithUnit113c(m, target, pOwner, pMissilesTxt, pGame, pMissile)
   return canHit !== 0 ? 1 : 0
 }
@@ -1942,14 +1942,14 @@ export function MISSILES_TargetFilter_MonstersOnly_6FC5ADD0_113c(
   hitD2GameVa113c(0x6FC5ADD0)
   const ctx = pFilterCtx >>> 0
   if (ctx === 0) return 0
-  const pOwner = m.u32((ctx + 0x0c) >>> 0) >>> 0
-  if (pOwner === 0) return 0
+  const pMissilesTxt = m.u32((ctx + 0x0c) >>> 0) >>> 0
+  if (pMissilesTxt === 0) return 0
   const target = pTargetUnit >>> 0
   if (target === 0 || readI32(m, target) !== 1) return 0
 
-  const pGame = m.u32((ctx + 0x04) >>> 0) >>> 0
-  const pMissile = m.u32(ctx) >>> 0
-  const pMissilesTxt = m.u32((ctx + 0x08) >>> 0) >>> 0
+  const pGame = m.u32(ctx) >>> 0
+  const pMissile = m.u32((ctx + 0x04) >>> 0) >>> 0
+  const pOwner = m.u32((ctx + 0x08) >>> 0) >>> 0
   const canHit = MISSILE_CanCollideWithUnit113c(m, target, pOwner, pMissilesTxt, pGame, pMissile)
   return canHit !== 0 ? 1 : 0
 }
@@ -3035,6 +3035,7 @@ export function MISSILES_SrvDmg29_ApplySkillStateAndAuraStatsCalc1_6FC5E8A0_113c
     // 1.13c native 0x6FC5E9BF stores newly allocated statlist in [esp+0x24] without updating ebp (pStatList).
     const pNewStatList = STATLIST_AllocList113c(m, 2, uOwnerType, uOwnerId, 0, expireFrame) >>> 0
     if (pNewStatList === 0) return 1
+    m.setU32(pNewStatList, m.u32((game + 0x1c) >>> 0) >>> 0)
     STATLIST_SetState113c(m, pNewStatList, nState)
     STATLIST_SetStatRemoveProc113c(m, pNewStatList, 0x6fcbf7a0)
     STATLIST_MergeStatLists113c(m, target, pNewStatList, 1)
@@ -3099,6 +3100,7 @@ export function MISSILES_SrvDmg30_ApplySkillStateAndAuraStatsCalc4_6FC5EC10_113c
     // 1.13c native 0x6FC5ED28 stores newly allocated statlist in [esp+0x24] without updating [esp+0x14] (pStatList).
     const pNewStatList = STATLIST_AllocList113c(m, 2, uOwnerType, uOwnerId, 0, initExpire) >>> 0
     if (pNewStatList === 0) return 1
+    m.setU32(pNewStatList, m.u32((game + 0x1c) >>> 0) >>> 0)
     STATLIST_SetState113c(m, pNewStatList, nState)
     STATLIST_SetStatRemoveProc113c(m, pNewStatList, 0x6fcbf7a0)
     STATLIST_MergeStatLists113c(m, target, pNewStatList, 1)

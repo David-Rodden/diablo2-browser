@@ -10,6 +10,14 @@ import {
 } from '../mem/layout.generated.ts';
 import type { Memory113c } from '../mem/sparse-memory.ts';
 import { DRLG_GetActNoFromLevelId113c } from './drlg/drlg.ts';
+import {
+  DRLGGRID_OpAnd113c,
+  DRLGGRID_OpAndNegated113c,
+  DRLGGRID_OpOr113c,
+  DRLGGRID_OpOverwrite113c,
+  DRLGGRID_OpOverwriteIfZero113c,
+  DRLGGRID_OpXor113c,
+} from './drlg/drlg-grid.ts';
 import { D2CommonAssertError } from './inline-helpers.ts';
 import { imul32, sdiv32 } from './int-math.ts';
 import { hitD2CommonVa113c } from '../va-trace-113c.ts';
@@ -75,24 +83,22 @@ function applyCellOp(
   const val = uFlags >>> 0;
   switch (eOp | 0) {
     case 0:
-      m.setU32(addr, (m.u32(addr) | val) >>> 0);
+      DRLGGRID_OpOr113c(m, addr, val);
       break;
     case 1:
-      m.setU32(addr, (m.u32(addr) & val) >>> 0);
+      DRLGGRID_OpAnd113c(m, addr, val);
       break;
     case 2:
-      m.setU32(addr, (m.u32(addr) ^ val) >>> 0);
+      DRLGGRID_OpXor113c(m, addr, val);
       break;
     case 3:
-      m.setU32(addr, val);
+      DRLGGRID_OpOverwrite113c(m, addr, val);
       break;
     case 4:
-      if (m.u32(addr) === 0) {
-        m.setU32(addr, val);
-      }
+      DRLGGRID_OpOverwriteIfZero113c(m, addr, val);
       break;
     case 5:
-      m.setU32(addr, (m.u32(addr) & ~val) >>> 0);
+      DRLGGRID_OpAndNegated113c(m, addr, val);
       break;
     default:
       throw new Error(`DRLGGRID applyCellOp: invalid eFlagOp=${eOp}`);

@@ -7,7 +7,6 @@
  * handlers (`0x6FCCCFD0..0x6FCCF450`) bound without depending on `k4-quest-replay-113c.ts`.
  */
 
-import { DATATBLS_GetItemsTxtRecordMemPort113c } from '../common/k0-d2common-memports.ts'
 import type { Memory113c, SparseMemory113c } from '../mem/sparse-memory.ts'
 import { MONAI_TransferItemCellStatFromItemToUnit_6FCCCA20_113c } from './k2-w2b5-113c.ts'
 import { ITEMS_SendUseScrollOrTomePacket3F_6FCCCFD0_113c } from './k2-w4b7-113c.ts'
@@ -134,10 +133,8 @@ export function dispatchSpellIconHandler113c(
         nY,
         nSpellParam,
       )
-    case 0x6fccdf20: {
-      const nItemId = pItem !== 0 ? (m.u32((pItem + 0x04) >>> 0) | 0) : -1
-      const hasTxt = (DATATBLS_GetItemsTxtRecordMemPort113c(m, nItemId) >>> 0) !== 0
-      ITEMS_SpellCastFireballAtTargetOrPath_6FCCDF20_113c(
+    case 0x6fccdf20:
+      return ITEMS_SpellCastFireballAtTargetOrPath_6FCCDF20_113c(
         sm,
         pGame,
         pOwnerUnit,
@@ -147,12 +144,8 @@ export function dispatchSpellIconHandler113c(
         nY,
         nSpellParam,
       )
-      return hasTxt ? 1 : 0
-    }
-    case 0x6fccdee0: {
-      const nItemId = pItem !== 0 ? (m.u32((pItem + 0x04) >>> 0) | 0) : -1
-      const hasTxt = (DATATBLS_GetItemsTxtRecordMemPort113c(m, nItemId) >>> 0) !== 0
-      ITEMS_SpellCastFireballAtCoords_6FCCDEE0_113c(
+    case 0x6fccdee0:
+      return ITEMS_SpellCastFireballAtCoords_6FCCDEE0_113c(
         sm,
         pGame,
         pOwnerUnit,
@@ -162,8 +155,6 @@ export function dispatchSpellIconHandler113c(
         nY,
         nSpellParam,
       )
-      return hasTxt ? 1 : 0
-    }
     default:
       return 0
   }

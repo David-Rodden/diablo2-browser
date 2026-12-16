@@ -20,16 +20,120 @@ import { resolveLevelSoundEnviron113c } from './sound-environ-113c.ts'
  * - `2` (Indoor Stone)  -> `+4`
  * - `3` (Outdoor Stone) -> `+8`
  * - `4` (Sand)          -> `+12` (`0x0c`)
- * - `5` (Wood)          -> `+20` (`0x14`)
- * - `6` (Snow)          -> `+16` (`0x10`)
+ * - `5` (Snow)          -> `+16` (`0x10`, `0x6FAD305C -> 0x6FAD303A`)
+ * - `6` (Wood)          -> `+20` (`0x14`, `0x6FAD3060 -> 0x6FAD3035`)
  */
 export const FOOTSTEP_MATERIAL_OFFSET_113C: Readonly<Record<number, number>> = {
   1: 0,
   2: 4,
   3: 8,
   4: 12,
-  5: 20,
-  6: 16,
+  5: 16,
+  6: 20,
+}
+
+/**
+ * D2Client.dll `0x6FAD1E80` (called from `0x6FAD26A0` `GetFootstepMaterial`):
+ * Decodes DT1 floor tile `materialFlags` into footstep material `1..6` (0 = fallback to `SoundEnviron.material1`):
+ * - `0x20` -> `1` (dirt)
+ * - `0x08` -> `2` (indoor stone)
+ * - `0x10` -> `3` (outdoor stone)
+ * - `0x40` -> `4` (sand)
+ * - `0x80` -> `6` (wood)
+ * - `0x400` -> `5` (snow)
+ */
+export function decodeDt1TileFootstepMaterial0x6FAD1E80(materialFlags: number): number {
+  const f = materialFlags >>> 0
+  if ((f & 0x400) !== 0) return 5
+  if ((f & 0x80) !== 0) return 6
+  if ((f & 0x40) !== 0) return 4
+  if ((f & 0x10) !== 0) return 3
+  if ((f & 0x08) !== 0) return 2
+  if ((f & 0x20) !== 0) return 1
+  return 0
+}
+
+export interface SoundUnitIdentity113c {
+  readonly unitType: 'player' | 'monster' | 'object' | 'missile' | 'item' | 'tile'
+  readonly classId: number
+  readonly mode: number
+  readonly transformed: boolean
+}
+
+function remapPlayerModeToMonsterSoundMode113c(plrMode: number): number {
+  switch (plrMode) {
+    case 0:
+      return 0 // DT
+    case 1:
+    case 5:
+      return 1 // NU
+    case 2:
+    case 6:
+      return 2 // WL
+    case 3:
+      return 15 // RN
+    case 4:
+      return 3 // GH
+    case 7:
+      return 4 // A1
+    case 8:
+      return 5 // A2
+    case 9:
+      return 6 // BL
+    case 10:
+      return 7 // SC
+    case 17:
+      return 12 // DD
+    case 18:
+      return 14 // SQ
+    case 19:
+      return 13 // KB
+    default:
+      return plrMode
+  }
+}
+
+/**
+ * `D2Client.dll 0x6FAD23D0` (`sGetSndUnitMode`), `0x6FAD2430` (`sGetSndUnitType`), `0x6FAD2490` (`sGetSndUnitClassId`):
+ * Applies `D2Common.#10175` + `#10350` (`GetStateTransformGfx`) so shapeshifted players remap `(unitType, classId, mode)`
+ * to their transformed monster form (`139 -> 430 wolf`, `140 -> 431 bear`, `176 -> 131 vampire1`, `177 -> 212 bonefetish1`).
+ */
+export function resolveSndUnitIdentity113c(unit: {
+  readonly unitType: 'player' | 'monster' | 'object' | 'missile' | 'item' | 'tile'
+  readonly classId: number
+  readonly mode: number
+  readonly states?: { has(stateId: number): boolean } | undefined
+}): SoundUnitIdentity113c {
+  if (unit.unitType === 'player' && unit.states) {
+    let morphHcIdx: number | undefined
+    if (unit.states.has(139)) morphHcIdx = 430 // wolf ('40')
+    else if (unit.states.has(140)) morphHcIdx = 431 // bear ('TG')
+    else if (unit.states.has(176)) morphHcIdx = 131 // vampire1 ('VA', Trang-Oul)
+    else if (unit.states.has(177)) morphHcIdx = 212 // bonefetish1 ('FK', Delirium)
+    if (morphHcIdx !== undefined) {
+      return {
+        unitType: 'monster',
+        classId: morphHcIdx,
+        mode: remapPlayerModeToMonsterSoundMode113c(unit.mode),
+        transformed: true,
+      }
+    }
+  }
+  return {
+    unitType: unit.unitType,
+    classId: unit.classId,
+    mode: unit.mode,
+    transformed: false,
+  }
+}
+
+/**
+ * `D2Client.dll 0x6FAD3CF9..0x6FAD3D14` (`mul 0xAAAAAAAB; shr edx, 1` -> `floor(2 * stepTicks / 3)`):
+ * Minimum debounce ticks between consecutive footsteps (skipped when `fsCnt <= 1`, or when `stepTicks` is non-finite/<= 0).
+ */
+export function computeFootstepDebounceTicks113c(stepTicks: number, fsCnt = 2): number {
+  if (!Number.isFinite(stepTicks) || stepTicks <= 0 || fsCnt <= 1) return 0
+  return Math.floor((Math.trunc(stepTicks) * 2) / 3)
 }
 
 /** D2Client.dll 0x6FAD3045: running footstep variant offset (`+0x18` = `+24`). */
@@ -85,14 +189,14 @@ export function resolvePlayerFootstepSoundId113c(
 
 /**
  * D2Client.dll 0x6FAD3C1D..0x6FAD3C74: monster modes that run the footstep scheduler:
- * - `2` (`MONMODE_WALK`) and `15` (`MONMODE_RUN`) for all monsters
- * - `1` (`MONMODE_NEUTRAL`) for `classId === 15` (`foulcrow1`)
- * - `8` (`MONMODE_SKILL1`) for `classId === 110` (`vulture1`)
+ * - `classId === 110` (`vulture1`, `0x6FAD3C61..0x6FAD3C6B`): ONLY `mode === 8` (`MONMODE_SKILL1`), excludes `2`/`15`!
+ * - `classId === 15` (`foulcrow1`): `mode === 1` (`MONMODE_NEUTRAL`) in addition to `2`/`15`
+ * - All other monsters: `2` (`MONMODE_WALK`) and `15` (`MONMODE_RUN`)
  */
 export function isMonsterFootstepMode113c(classId: number, mode: number): boolean {
+  if (classId === 110) return mode === 8
   if (mode === 2 || mode === 15) return true
   if (classId === 15 && mode === 1) return true
-  if (classId === 110 && mode === 8) return true
   return false
 }
 

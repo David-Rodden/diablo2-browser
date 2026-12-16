@@ -3237,7 +3237,7 @@ export function SKILLS_RegisterSummonedMonsterPet_6FCC3090_113c(
   }
   if ((u8(m, pSummonArg) & 0x02) !== 0) {
     const pOwner = u32(m, pSummonArg + 0x04)
-    SKILLS_FreeOrDistributeExpForLinkedMonster_6FCC2EE0_113c(m, pGame, pOwner)
+    SKILLS_FreeOrDistributeExpForLinkedMonster_6FCC2EE0_113c(m, pOwner, pGame)
     const dwPetGuid = pPetUnit !== 0 ? u32(m, pPetUnit + 0x0c) : 0xffffffff
     if (pOwner === 0) {
       throw new D2CommonAssertError('..\\Source\\D2Game\\Skills\\Skills.cpp', 0xa33)

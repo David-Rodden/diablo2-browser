@@ -2550,9 +2550,9 @@ export function ACT5Q3_OnMalahOrAnyaScrollCallback_6FC7F5E0_113c(
           if (m.u8((pExt + 0xe3) >>> 0) === 0) {
             MONREG_DeleteInactiveMonsterByClassId_6FC3EC40_113c(
               m,
+              m.u32((pQuestData + 0x04) >>> 0),
               4,
               0x20f,
-              m.u32((pQuestData + 0x04) >>> 0),
             )
           }
           m.setU8((pExt + 0xad) >>> 0, 1)
