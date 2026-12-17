@@ -72,7 +72,7 @@ export function renderSummary({ overview, files, upstreamFiles }: SummaryInput):
 export const isGenerated = (body: string | null | undefined): boolean => !body?.replace(/<!--[\s\S]*?-->/g, '').trim() || body.includes(SUMMARY_FOOTER)
 
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
-const gitPrefix = (...args: string[]) => spawnSync('git', args, { encoding: 'utf8', maxBuffer: 2 * DIFF_BUDGET }).stdout ?? ''
+const gitPrefix = (...args: string[]) => spawnSync('git', args, { encoding: 'utf8', maxBuffer: 2 * DIFF_BUDGET }).stdout
 
 function modelOverview(prompt: string, model: string | undefined): string | null {
   if (!model) return null
