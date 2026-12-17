@@ -346,13 +346,14 @@ describe('Diablo II 1.13c Gems & Runes Authentic Display Parity', () => {
         `防具: ${GEM_INFO.gsv!.armorZh}`,
         `头盔: ${GEM_INFO.gsv!.helmsZh}`,
         `盾牌: ${GEM_INFO.gsv!.shieldsZh}`,
-        '需要等级: 12',
+        // D2Client.dll 0x6FB3DE40: TBL[#0x0D8D] ('ItemStats1p' = '須要等級：') + ' ' + reqLevel
+        '須要等級： 12',
       ])
       expect(unmetZh.at(-1)?.color).toBe('red')
 
       const metZh = renderLines(uiGem, 'zh', 22)
-      expect(metZh.filter(r => r.text.includes('需要等级'))).toHaveLength(1)
-      expect(metZh.at(-1)).toEqual({ text: '需要等级: 12', color: 'white' })
+      expect(metZh.filter(r => r.text.includes('須要等級'))).toHaveLength(1)
+      expect(metZh.at(-1)).toEqual({ text: '須要等級： 12', color: 'white' })
     })
   })
 })

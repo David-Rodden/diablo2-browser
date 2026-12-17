@@ -37,6 +37,17 @@ export interface SkillTooltipInput {
   readonly difficulty?: number
   /** Optional `x (hard+bonus)` level display (plugin option, not 1.13c). */
   readonly levelText?: string
+  /**
+   * `D2Client.dll` `0x6FB2899C`: whether the node can currently receive a skill point
+   * (`btnState != -1`). When `false`, `0x6FAE3550` (`DrawSkillTooltipLocked`) is used even
+   * when `effectiveLevel > 0` (maxed, clvl-gated, or missing-prereq item skill).
+   */
+  readonly canAllocate?: boolean | undefined
+  /**
+   * `D2Client.dll` `0x6FADC8C0`: whether the player has at least 1 hard point invested in
+   * ANY class skill. `StrSkill119` (`0x1114`) is emitted only when `false` and `effectiveLevel <= 0`.
+   */
+  readonly hasAnyHardSkillPoints?: boolean | undefined
 }
 
 interface Segment {
@@ -76,19 +87,39 @@ export function buildSkillTooltipLines(input: SkillTooltipInput): FormattedToolt
   const grantedByItem = baseLevel === 0 && effectiveLevel > 0
   const lvl = effectiveLevel
   const levelLabel = input.levelText ?? String(lvl)
+  // D2Client.dll 0x6FB2899C: chooses 0x6FAE3550 (`DrawSkillTooltipLocked`) whenever the node
+  // cannot currently receive a point (btnState == -1: lvl <= 0, maxed baseLevel >= maxLevel,
+  // clvl-gated lvl > 0, or missing prereqs on a +skill-item node).
+  const isLocked =
+    input.canAllocate !== undefined
+      ? !input.canAllocate
+      : lvl <= 0 || baseLevel >= input.maxLevel
+  const hasAnyHard =
+    input.hasAnyHardSkillPoints !== undefined
+      ? input.hasAnyHardSkillPoints
+      : Object.values(state.hardPoints ?? {}).some((v) => typeof v === 'number' && v > 0)
 
   // dsc3 (synergies / footnotes); evaluated at lvl + 1 in 0x6FAE3550 (edi = lvl + 1) and 0x6FAE3B50.
   if (pushLines(evaluateSkillDescLines(state, skill, Math.max(1, lvl + 1), 'dsc3', difficulty))) nl()
 
-  if (lvl <= 0) {
-    // 0x6FAE3550
-    if (pushLines(evaluateSkillDescLines(state, skill, 1, 'desc', difficulty))) {
-      buf.push({ text: tbl('StrSkill17') })
-      nl()
-      nl()
+  if (isLocked) {
+    // 0x6FAE3550 (`DrawSkillTooltipLocked`)
+    if (lvl <= 0) {
+      if (pushLines(evaluateSkillDescLines(state, skill, 1, 'desc', difficulty))) {
+        buf.push({ text: tbl('StrSkill17') })
+        nl()
+        nl()
+      }
+    } else {
+      // Locked with lvl > 0 (maxed, clvl-gated, or missing-prereq item skill): Current Skill Level only, NO Next Level.
+      if (pushLines(evaluateSkillDescLines(state, skill, lvl, 'desc', difficulty))) {
+        buf.push({ text: `${tbl('StrSkill2')}${levelLabel}${grantedByItem ? tbl('StrSkill117') : ''}` })
+        nl()
+        nl()
+      }
     }
   } else {
-    // 0x6FAE3B50: Next Level block only while the base level is below the max level.
+    // 0x6FAE3B50 (`DrawSkillTooltipUnlocked`)
     if (baseLevel < input.maxLevel) {
       if (pushLines(evaluateSkillDescLines(state, skill, lvl + 1, 'desc', difficulty))) {
         buf.push({ text: tbl('StrSkill1') })
@@ -96,22 +127,27 @@ export function buildSkillTooltipLines(input: SkillTooltipInput): FormattedToolt
         nl()
       }
     }
-    if (pushLines(evaluateSkillDescLines(state, skill, lvl, 'desc', difficulty))) {
-      buf.push({ text: `${tbl('StrSkill2')}${levelLabel}${grantedByItem ? tbl('StrSkill117') : ''}` })
-      nl()
-      nl()
+    if (lvl > 0) {
+      if (pushLines(evaluateSkillDescLines(state, skill, lvl, 'desc', difficulty))) {
+        buf.push({ text: `${tbl('StrSkill2')}${levelLabel}${grantedByItem ? tbl('StrSkill117') : ''}` })
+        nl()
+        nl()
+      }
     }
   }
-  // 0x6FAE3550 (lvl <= 0) passes 1 at 0x6FAE37D4; 0x6FAE3B50 (lvl > 0) passes [esp+0x18] = lvl + 1 at 0x6FAE3EA0.
-  if (pushLines(evaluateSkillDescLines(state, skill, lvl > 0 ? lvl + 1 : 1, 'dsc2', difficulty))) nl()
+  // 0x6FAE37D4 (`DrawSkillTooltipLocked`): evaluates dsc2 at `lvl > 0 ? lvl : 1`.
+  // 0x6FAE3EA0 (`DrawSkillTooltipUnlocked`): evaluates dsc2 at `lvl + 1`.
+  const dsc2Level = isLocked ? Math.max(1, lvl) : lvl + 1
+  if (pushLines(evaluateSkillDescLines(state, skill, dsc2Level, 'dsc2', difficulty))) nl()
 
-  if (lvl <= 0) {
-    // 0x6FAE38BE: required level = reqlevel + current level, omitted when 0.
+  if (isLocked) {
+    // 0x6FAE3876..0x6FAE38C5: StrSkill116 ("Maximum Level Reached") when baseLevel >= maxLevel;
+    // otherwise Required Level = reqLevel + effectiveLevel (ebx at 0x6FAE36C0), omitted when 0.
     if (baseLevel >= input.maxLevel) {
       buf.push({ text: tbl('StrSkill116') })
       nl()
-    } else if (input.reqLevel + baseLevel !== 0) {
-      buf.push({ text: `${tbl('skilldesc3')}${input.reqLevel + baseLevel}` })
+    } else if (input.reqLevel + lvl > 0) {
+      buf.push({ text: `${tbl('skilldesc3')}${input.reqLevel + lvl}` })
       nl()
     }
   }
@@ -123,7 +159,8 @@ export function buildSkillTooltipLines(input: SkillTooltipInput): FormattedToolt
     nl()
     buf.push({ text: tbl('StrSkill118') })
   }
-  if (effectiveLevel <= 0) {
+  // 0x6FAE3AB2 -> 0x6FADC8C0: emit StrSkill119 (`0x1114`) only when the character has 0 hard points in ANY class skill.
+  if (effectiveLevel <= 0 && !hasAnyHard) {
     nl()
     nl()
     buf.push({ text: tbl('StrSkill119') })

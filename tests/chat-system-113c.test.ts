@@ -8,7 +8,8 @@ import {
   MESSAGE_LOG_MAX_ENTRIES,
   OVERHEAD_BUBBLE_BASELINE_OFFSET_Y,
   OVERHEAD_BUBBLE_MAX_WIDTH,
-  OVERHEAD_BUBBLE_TTL_MS,
+  overheadSpeechDurationFrames113c,
+  overheadSpeechTtlMs113c,
   computeChatOverlayLayout113c,
   computeOverheadBubbleLayout113c,
   formatBncsChatEvent113c,
@@ -235,7 +236,10 @@ describe('Diablo II 1.13c In-Game Chat System (Issue #910)', () => {
 
   describe('R2. Unit Overhead Speech Bubble (!text Overhead Speech, 0x6fb2b470 / 0x6fb2dc00 / 0x6fb2af20)', () => {
     it('sets unit.overheadText with 10s TTL on S2C 0x26 (chatType=0x05) without polluting chat overlay or message log', () => {
-      expect(OVERHEAD_BUBBLE_TTL_MS).toBe(10_000)
+      // D2Common.dll #10454 (0x6FD682A1..0x6FD682D5): lifetime = min(len, 0xFE) * 8 + 0x7D draw frames,
+      // not a flat 10 s ("Follow me!" is 10 bytes -> 205 frames; 40 ms nominal frame -> 8200 ms).
+      expect(overheadSpeechDurationFrames113c(10)).toBe(205)
+      expect(overheadSpeechTtlMs113c(10)).toBe(8_200)
       const world = new ClientWorld()
       world.apply({
         type: 'UnitAssign',
@@ -266,7 +270,7 @@ describe('Diablo II 1.13c In-Game Chat System (Issue #910)', () => {
 
       const selfUnit = world.getUnit('player', 1)
       expect(selfUnit?.overheadText).toBe('Follow me!')
-      expect(selfUnit?.overheadExpireMs).toBe(12_000)
+      expect(selfUnit?.overheadExpireMs).toBe(10_200)
       // Must NOT push to top-left chat stream or message log
       expect(world.activeChatOverlayEntries).toHaveLength(0)
       expect(world.messageLogEntries).toHaveLength(0)
@@ -304,11 +308,12 @@ describe('Diablo II 1.13c In-Game Chat System (Issue #910)', () => {
       expect(layout).not.toBeNull()
       expect(layout!.rect.w).toBe(15 * 8 + 20)
       expect(layout!.rect.h).toBe(1 * 15 + 6)
-      expect(layout!.rect.y).toBe(300 - 50 - 15 - 6)
+      // D2Client.dll 0x6FB2CABC..0x6FB2CACB: y = unitY - 50 - n*15 - 3 = unitY - 53 - n*15.
+      expect(layout!.rect.y).toBe(300 - 50 - 15 - 3)
 
       // Two bubbles at identical screen position should not overlap after resolveOverheadBubbleOverlap113c
-      const r1 = resolveOverheadBubbleOverlap113c(layout!.rect, [])
-      const r2 = resolveOverheadBubbleOverlap113c(layout!.rect, [r1])
+      const r1 = resolveOverheadBubbleOverlap113c(layout!.rect, [])!
+      const r2 = resolveOverheadBubbleOverlap113c(layout!.rect, [r1])!
       expect(r2.y + r2.h).toBeLessThanOrEqual(r1.y)
     })
 
@@ -360,8 +365,9 @@ describe('Diablo II 1.13c In-Game Chat System (Issue #910)', () => {
       expect(fillTextCalls).toHaveLength(1)
       const box = fillRectCalls[0]!
       const drawnText = fillTextCalls[0]!
+      // D2Client.dll 0x6FB2B28B..0x6FB2B2DD: bg rect is (x, y+4)..(x+w, y+h-1), baseline y + 18 (= box.y - 4 + 18).
       expect(drawnText.text).toBe('你覺得技能變強了。')
-      expect(drawnText.y).toBe(box.y + OVERHEAD_BUBBLE_BASELINE_OFFSET_Y)
+      expect(drawnText.y).toBe(box.y - 4 + OVERHEAD_BUBBLE_BASELINE_OFFSET_Y)
       // 13px font16 glyph [drawnText.y - 13, drawnText.y] must sit strictly inside [box.y, box.y + box.h]
       expect(drawnText.y - 13).toBeGreaterThanOrEqual(box.y)
       expect(drawnText.y).toBeLessThanOrEqual(box.y + box.h)
@@ -371,12 +377,14 @@ describe('Diablo II 1.13c In-Game Chat System (Issue #910)', () => {
 
   describe('R3. 1.13c In-Game Chat Input Bar & Command Parser', () => {
     it('parses !overhead, %whisper, /w, /whisper, /msg, /r, /reply, /clear, /fps, and /players N', () => {
-      expect(CHAT_INPUT_MAX_CHARS).toBe(120)
+      expect(CHAT_INPUT_MAX_CHARS).toBe(255)
       expect(parseInGameChatInput('!Selling Shako')).toEqual({
         kind: 'overhead',
         text: 'Selling Shako',
       })
-      expect(parseInGameChatInput('%DeckardCain Stay awhile')).toEqual({
+      // D2Client.dll prefix table 0x6FB9285C: the whisper shorthand prefix string (0x6FB84E38) is "@".
+      expect(parseInGameChatInput('%DeckardCain Stay awhile').kind).toBe('say')
+      expect(parseInGameChatInput('@DeckardCain Stay awhile')).toEqual({
         kind: 'whisper',
         target: 'DeckardCain',
         text: 'Stay awhile',
@@ -385,16 +393,22 @@ describe('Diablo II 1.13c In-Game Chat System (Issue #910)', () => {
         kind: 'whisper',
         target: 'Akara',
         text: 'Need potions',
+        // D2Client.dll 0x6FB20652: the command literal is kept for the "%s %s %s" Battle.net forward.
+        command: '/w',
       })
       expect(parseInGameChatInput('/whisper Charsi Imbue ready')).toEqual({
         kind: 'whisper',
         target: 'Charsi',
         text: 'Imbue ready',
+        // D2Client.dll 0x6FB20652: the command literal is kept for the "%s %s %s" Battle.net forward.
+        command: '/whisper',
       })
       expect(parseInGameChatInput('/msg Tyrael Open portal')).toEqual({
         kind: 'whisper',
         target: 'Tyrael',
         text: 'Open portal',
+        // D2Client.dll 0x6FB20652: the command literal is kept for the "%s %s %s" Battle.net forward.
+        command: '/msg',
       })
       expect(parseInGameChatInput('/r On my way!', 'Tyrael')).toEqual({
         kind: 'whisper',
@@ -411,7 +425,7 @@ describe('Diablo II 1.13c In-Game Chat System (Issue #910)', () => {
         errorKey: 'noReplyTarget',
       })
       expect(parseInGameChatInput('/clear')).toEqual({ kind: 'local_clear' })
-      expect(parseInGameChatInput('/fps')).toEqual({ kind: 'local_fps' })
+      expect(parseInGameChatInput('/fps')).toEqual({ kind: 'local_fps', mode: 'compact' })
       expect(parseInGameChatInput('/players 8')).toEqual({
         kind: 'local_players',
         count: 8,
@@ -444,7 +458,24 @@ describe('Diablo II 1.13c In-Game Chat System (Issue #910)', () => {
         text: 'Tp up',
       })
 
-      // 2. /w target msg dispatches whisper and sets lastWhisperTarget
+      // 2. /w target msg dispatches whisper and sets lastWhisperTarget.
+      // D2Client.dll 0x6FB2060A..0x6FB20684: the in-game C2S 0x15 whisper is sent only when the name is
+      // in the game roster (roster+0x66, case-insensitive compare at 0x6FB2062B); otherwise the line is
+      // forwarded to Battle.net as "<command> <name> <message>" (0x6FB20641..0x6FB20671).
+      session.submitChatInput('/w Stranger hello there', 1_500)
+      expect(session.getSentBncsChatCommands().at(-1)).toBe('/w Stranger hello there')
+      expect(session.getSentCommands().at(-1)).toEqual({ type: 'OverheadChat', text: 'Tp up' })
+      session.handleServerEvent({
+        type: 'Party',
+        kind: 'roster',
+        unitId: 2,
+        charName: 'Paladin',
+        charClass: 3,
+        charLevel: 30,
+        areaId: 1,
+      } as any)
+      session.submitChatInput('/w paladin Baal run next', 2_000)
+      expect(session.getSentCommands().at(-1)).toEqual({ type: 'Chat', text: 'Baal run next', whisperTo: 'paladin' })
       session.submitChatInput('/w Paladin Baal run next', 2_000)
       expect(session.world.lastWhisperTarget).toBe('Paladin')
       expect(session.getSentCommands().at(-1)).toEqual({
@@ -466,8 +497,20 @@ describe('Diablo II 1.13c In-Game Chat System (Issue #910)', () => {
       session.submitChatInput('/fps', 4_000)
       expect(hudManager.showFps).toBe(true)
 
-      // 5. /players 8 adds system message
+      // 5. /players 8 sends a single C2S 0x15 chat packet (`D2Client.dll 0x6FB20A94..0x6FB20B75`);
+      // the server echoes S2C 0x26 `players set to 8` back instead of double-emitting locally.
       session.submitChatInput('/players 8', 5_000)
+      expect(session.world.activeChatOverlayEntries.some((m) => m.text === 'players set to 8')).toBe(
+        false,
+      )
+      expect(session.getSentCommands()).toContainEqual({ type: 'Chat', text: 'players set to 8' })
+      session.handleServerEvent({
+        type: 'Chat',
+        kind: 'system',
+        eventType: 0x04,
+        text: 'players set to 8',
+        color: 0,
+      } as any)
       expect(session.world.activeChatOverlayEntries.some((m) => m.text === 'players set to 8')).toBe(
         true,
       )
@@ -677,13 +720,16 @@ describe('Diablo II 1.13c In-Game Chat System (Issue #910)', () => {
         { chatType: 0x06, charName: 'Barb', text: 'Sure', color: 2 },
         'ENG',
       )
-      expect(whisperToEn.text).toBe('\xffc0You whispered to \xffc1Barb\xffc0: Sure')
+      // D2Client.dll 0x6FB2F8DD..0x6FB2F8F4: the formatted TBL 0x0E4A line goes through 0x6FB6E760, which
+      // removes every colour escape, and is then shown in colour 2 whatever pkt[8] holds.
+      expect(whisperToEn.text).toBe('You whispered to Barb: Sure')
+      expect(whisperToEn.color).toBe(2)
 
       const whisperToZh = formatChatPacket0x26(
         { chatType: 0x06, charName: 'Barb', text: 'Sure', color: 2 },
         'CHI',
       )
-      expect(whisperToZh.text).toBe('\xffc0你的耳語對像是\xffc1Barb\xffc0：Sure')
+      expect(whisperToZh.text).toBe('你的耳語對像是Barb：Sure')
     })
 
     it('formats S2C 0x5A event messages (0x00..0x12) using authentic .tbl strings in ENG and CHI', () => {

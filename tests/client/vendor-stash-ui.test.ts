@@ -186,7 +186,9 @@ describe('NPC menu -> server store', () => {
     const axeRaw = [...s.world.containers.equipment.values()].find((i) => i.code === 'hax')!
     const axe = s.hud.inventory.equipped.weapon1
     expect(axe?.id).toBe(String(axeRaw.id))
-    expect(axe?.repairCost).toBe(0)
+    // D2Client.dll 0x6FAF63A9..0x6FAF63B0: an item for which 0x6FAF5B40 returns 0 (nothing to
+    // repair) gets no repair price at all, not a price of 0.
+    expect(axe?.repairCost).toBeUndefined()
 
     // Closing the panel sends 0x30 and frees the store locally (no RemoveFromShop arrives).
     s.hud.closeAllPanels()
@@ -343,10 +345,11 @@ describe('NPC store tbl strings', () => {
       const k = npcTransactionMessageKey(result)
       if (k !== null) keys.add(k)
     }
+    // D2Client.dll 0x6FAFB59C[7]->0x6FAFB492 & 0x6FAFB86C[7]->0x6FAFB75E:
+    // S2C 0x2A result 14 maps to TBL 0x0D21 ('TransactionResults9'), never 'TransactionResults14'.
     expect([...keys].sort()).toEqual([
       'TransactionResults10',
       'TransactionResults11',
-      'TransactionResults14',
       'TransactionResults4',
       'TransactionResults5',
       'TransactionResults6',
@@ -483,9 +486,11 @@ describe('M3B: NPC dialogue, travel, mercenary, party, trade, and quest reward p
       'hire',
       'cancel',
     ])
+    // D2Client.dll 0x6FAFA070..0x6FAFA077: Resurrect needs the game expansion flag [0x6FBC9854].
     const kashyaDeadMerc = buildNpcMenuOptions(kashya, {
       hasDeadMercenary: true,
       deadMercenaryReviveCost: 1500,
+      expansion: true,
     })
     expect(kashyaDeadMerc.map((o) => o.id)).toEqual(['talk', 'hire', 'resurrect', 'cancel'])
     expect(kashyaDeadMerc.find((o) => o.id === 'resurrect')?.labelEn).toContain('1500')
@@ -547,17 +552,21 @@ describe('M3B: NPC dialogue, travel, mercenary, party, trade, and quest reward p
     wp.onConfirmQuestReward = (itemId) => confirmedRewards.push(itemId)
 
     // 1. Talk + language toggle ('zh' <-> 'en')
+    // D2Client.dll 0x6FAFA2F0: clicking 'talk' opens the Talk submenu ONLY without eagerly opening speech;
+    // selecting 'talk_intro' opens scrolling speech.
     const warriv = getTownNpcDescriptorByHcIdx(155)!
     wp.setLanguage('zh')
     wp.openNpcMenu(101, warriv)
     expect(wp.clickNpcMenuOption('talk')).toBe(true)
+    expect(wp.npcSpeech).toBeNull()
     expect(questMessages).toEqual([{ npcUnitId: 101, messageIndex: 0 }])
+    expect(wp.clickNpcMenuOption('talk_intro')).toBe(true)
     const zhLines = wp.npcSpeech?.lines
     expect(zhLines?.length).toBeGreaterThan(0)
 
     wp.setLanguage('en')
     expect(wp.language).toBe('en')
-    // `lines` carries the leading blank auto-scroll lead-in; the body must match the greetings
+    // `lines` carries the leading blank auto-scroll lead-in; the body must match Warriv's exact ENG intro dialogue.
     expect(wp.npcSpeech?.lines.slice(NPC_SPEECH_LEADING_BLANK_LINES)).toEqual(warriv.greetingLines)
 
     wp.setLanguage('zh')
@@ -589,8 +598,10 @@ describe('M3B: NPC dialogue, travel, mercenary, party, trade, and quest reward p
     wp.questRewardItem = { id: '77', code: 'cap', name: 'Cap', kind: 'armor', allowedSlots: ['head'] } as any
     expect(wp.confirmQuestReward('imbue', 77)).toBe(true)
     expect(confirmedRewards).toEqual([77])
-    expect(wp.questRewardItem).toBeNull()
-    expect(wp.activePanel).toBe('none')
+    // D2Client.dll 0x6FB4F830 (0x6FB4F8CF..0x6FB4F92C): the confirm only stores state 3 and sends the
+    // packet; the slot item and the window stay until S2C 0x58 action 4 / 6 / 7.
+    expect(wp.questRewardItem).not.toBeNull()
+    expect(wp.activePanel).toBe('imbue')
   })
 
   it('renderActiveLeftPanel and render draw merc, hire, party, trade, and quest reward panels without throwing', () => {
@@ -1180,7 +1191,8 @@ describe('NPC quest chain & overhead npcalert indicator (1.13c parity)', () => {
     ).toBe(wrapped.join('\n'))
     expect(wp.npcSpeech?.text).not.toMatch(/^\n/)
     expect(wp.npcSpeech?.maxScrollY).toBe(
-      Math.max(0, (wrapped.length + NPC_SPEECH_LEADING_BLANK_LINES) * 16 - (NPC_SPEECH_BOX_H - 60)),
+      // D2Client.dll 0x6FB2BCDF..0x6FB2BCEA (v1.13c): a speech line is 0x4800 >> 10 = 18 px, not 16.
+      Math.max(0, (wrapped.length + NPC_SPEECH_LEADING_BLANK_LINES) * 18 - (NPC_SPEECH_BOX_H - 60)),
     )
 
     let clipRect: { x: number; y: number; w: number; h: number } | null = null
@@ -1308,6 +1320,8 @@ describe('NPC quest chain & overhead npcalert indicator (1.13c parity)', () => {
       hasMerc: false,
       hasDeadMercenary: true,
       deadMercenaryReviveCost: 500,
+      // D2Client.dll 0x6FAFA070..0x6FAFA077: Resurrect needs the game expansion flag [0x6FBC9854].
+      expansion: true,
     }).map((o) => o.id)
     expect(kashyaOptsAfterQ2).toContain('hire')
     expect(kashyaOptsAfterQ2).toContain('resurrect')
@@ -1400,7 +1414,8 @@ describe('NPC quest chain & overhead npcalert indicator (1.13c parity)', () => {
       hasUnidentifiedItems: true,
     }).find((o) => o.id === 'identify')!
     expect(cainOptPaid.strIdx).toBe(3384)
-    expect(cainOptPaid.labelEn).toContain('100')
+    // D2Client.dll 0x6FAF8EC2 (`imul edi,edi,0x64`): the fee shown is 100 * unidentified item count (2 here).
+    expect(cainOptPaid.labelEn).toContain('200')
 
     const qCainRescued = new Uint16Array(41)
     qCainRescued[4] = 0x0001
@@ -1467,7 +1482,9 @@ describe('NPC quest chain & overhead npcalert indicator (1.13c parity)', () => {
       onClose: () => {},
       onWaypointTeleport: () => {},
     })
+    // D2Client.dll 0x6FACEE3C..0x6FACEE59: quest replay button latches on mouse-down and fires on mouse-up.
     expect(action).toBe(true)
+    hud.worldPanels.releaseCloseButton(310, 455, 310, 455)
     expect(hud.worldPanels.npcSpeech).not.toBeNull()
     expect(hud.worldPanels.npcSpeech?.text.length).toBeGreaterThan(10)
   })
@@ -1504,6 +1521,9 @@ describe('NPC quest chain & overhead npcalert indicator (1.13c parity)', () => {
         broken: false,
         version: 100,
         flags: 0x10,
+        // every decoded 0x9C item carries both lists (empty for a plain cap)
+        stats: [],
+        runewordStats: [],
       } as any,
     })
     sVendor.model.syncFromWorld()

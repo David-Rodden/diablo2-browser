@@ -5,7 +5,8 @@
  */
 
 import { CLTDO25_RING_X_113C, CLTDO25_RING_Y_113C } from '../skills/cltdo25-ring-113c.ts'
-import { MONSTATS2_FLAGINDEX, hasMonStats2Flag } from './monstats2-flags.ts'
+import { MONSTATS_113C_ROWS } from './monstats-113c-data.ts'
+import { MISSILE_CLASS_ID_TO_KEY } from '../skills/missiles-data.ts'
 
 /**
  * 2:1 isometric ground projection aspect ratio (`ORTHO_SUB_TILE_HEIGHT / ORTHO_SUB_TILE_WIDTH = 8 / 16 = 0.5`).
@@ -864,17 +865,50 @@ export function getInnateMonsterDeathOverlays(
   return []
 }
 
+/** `Missiles.txt` ids spawned by the shatter-on-death spawner (`D2Client.dll` `0x6FAFBEC0`). */
+export const SHATTER_ICEBREAK_BASE_MISSILE_ID_113C = 0x10f
+export const SHATTER_ICEBREAK_SMOKE_MISSILE_ID_113C = 0x113
+export const SHATTER_UBERMINION_MISSILE_IDS_113C: readonly [number, number] = [0x1ab, 0x1aa]
+
 /**
- * Resolves the 1.13c freeze-shatter missile keys (`icebreaksmall` #272 vs `icebreaklarge` #274 + `icebreaksmoke` #275)
- * based on `MonStats2.txt` `LARGE` flag (`MONSTATS2_FLAGINDEX.LARGE`).
+ * `D2Client.dll` `0x6FAFBEC0` (monster shatter-on-death missile spawner, `dwFlags = 0x2020`):
+ * - `0x6FAFBEDD..0x6FAFBF38`: state `0xB8` (#184 uberminion) set AND state `1` (freeze) clear ->
+ *   missiles `0x1AB` (427) then `0x1AA` (426), and return (no ice).
+ * - `0x6FAFBF42..0x6FAFBF92`: otherwise missile `0x10F + MonStats2 byte +0x0B` (`Height`), then `0x113` (275).
+ *
+ * Returns `Missiles.txt` ids in spawn order, or an empty list when `classId` has no MonStats row
+ * (`0x6FAB1260` returns NULL only for out-of-range ids; the caller only passes live monsters).
  */
-export function getFreezeShatterMissiles(
+export function getShatterDeathMissileIds113c(
   classId: number,
-  sizeX?: number,
-): readonly [string, 'icebreaksmoke'] {
-  const isLarge =
-    hasMonStats2Flag(classId, MONSTATS2_FLAGINDEX.LARGE) || (sizeX !== undefined && sizeX >= 2)
-  return [isLarge ? 'icebreaklarge' : 'icebreaksmall', 'icebreaksmoke']
+  states?: ReadonlySet<number> | Iterable<number> | undefined,
+): readonly number[] {
+  let hasUberMinion = false
+  let hasFreeze = false
+  if (states) {
+    for (const st of states) {
+      if (st === 184) hasUberMinion = true
+      else if (st === 1) hasFreeze = true
+    }
+  }
+  if (hasUberMinion && !hasFreeze) return SHATTER_UBERMINION_MISSILE_IDS_113C
+  const row = Number.isInteger(classId) && classId >= 0 ? MONSTATS_113C_ROWS[classId] : undefined
+  if (!row) return []
+  return [SHATTER_ICEBREAK_BASE_MISSILE_ID_113C + (row.height & 0xff), SHATTER_ICEBREAK_SMOKE_MISSILE_ID_113C]
+}
+
+/**
+ * Freeze-shatter missile keys for `classId` (`0x6FAFBF42..0x6FAFBF92`): `0x10F + MonStats2.Height`
+ * (1 -> `icebreaksmall` #272, 2 -> `icebreakmedium` #273, 3 -> `icebreaklarge` #274, 4 -> `icebreaksmoke` #275)
+ * followed by `icebreaksmoke` (#275).
+ */
+export function getFreezeShatterMissiles(classId: number): readonly string[] {
+  const keys: string[] = []
+  for (const id of getShatterDeathMissileIds113c(classId)) {
+    const key = MISSILE_CLASS_ID_TO_KEY[id]
+    if (key !== undefined) keys.push(key)
+  }
+  return keys
 }
 
 /**

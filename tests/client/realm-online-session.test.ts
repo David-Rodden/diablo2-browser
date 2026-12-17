@@ -33,6 +33,7 @@ import {
   decodeRealmGameFrame,
   encodeD2gsCompressedPackets,
   encodeRealmBase64,
+  encodeRealmGameControlS2c,
   encodeRealmGameFrame,
   encodeRealmGameHelloS2c,
   uuidStringToBytes,
@@ -515,6 +516,36 @@ describe('OnlineSession transport selection & realm-api flow', () => {
       await Promise.resolve()
       await Promise.resolve()
       expect(chatLog.some((e) => e.text.includes('server live'))).toBe(true)
+
+      // 5b. RealmGameFrameType.CONTROL (0x05) freezes & resumes client world animation clock seamlessly
+      const gameWs = mock.wsList.find((w) => w.url.endsWith('/ws/game'))!
+      expect(gameWs).toBeDefined()
+      const sidBytes = uuidStringToBytes('11111111-2222-4333-8444-555555555555')
+      expect(session.worldPaused).toBe(false)
+      session.tick(40, 1_000)
+      const frameBeforePause = session.world.frameCount
+      expect(session.getWorldRenderTimeMs(1_000)).toBe(1_000)
+
+      gameWs.onmessage?.({
+        data: encodeRealmGameControlS2c(sidBytes, { paused: true, sandbox: false }),
+      })
+      expect(session.worldPaused).toBe(true)
+      const frozenAt = session.getWorldRenderTimeMs(1_040)
+      session.tick(40, 1_500)
+      session.tick(40, 2_000)
+      expect(session.world.frameCount).toBe(frameBeforePause)
+      expect(session.getWorldRenderTimeMs(2_000)).toBe(frozenAt)
+
+      // Resume -> continues smoothly from frozenAt with zero phase jump
+      gameWs.onmessage?.({
+        data: encodeRealmGameControlS2c(sidBytes, { paused: false, sandbox: false }),
+      })
+      expect(session.worldPaused).toBe(false)
+      const afterResume = session.getWorldRenderTimeMs(2_040)
+      expect(afterResume).toBeGreaterThanOrEqual(frozenAt)
+      expect(afterResume - frozenAt).toBeLessThan(100)
+      session.tick(40, 2_080)
+      expect(session.world.frameCount).toBeGreaterThan(frameBeforePause)
 
       // 6. Leave game -> lobby
       await session.leaveGame()

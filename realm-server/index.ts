@@ -69,6 +69,7 @@ export {
   type SaveCoordinatorOptions,
   type SaveExecutionResult,
 } from './save-coordinator.ts'
+export { LIVE_SEED_LOOP_CLOCK_PROVIDER_113C } from './seed-loop-clock.ts'
 export {
   RealmWorkerHost,
   TickLatencyTracker,

@@ -706,9 +706,11 @@ describe('Wave C9 L2/L3 parity — Final 16 P2-E S2C opcodes (#2138, 65/65)', ()
       expect(world.party.get(2)?.partyId).toBe(0xffff)
       expect(world.party.get(2)?.partyState).toBe(2)
 
-      // WorldPanelsHud partyId=0 sweep: only 0xFFFF is no-party
+      // WorldPanelsHud partyId=0 sweep: only 0xFFFF is no-party, and 0x6FB255D0 requires partyCount > 1
       const wp = new WorldPanelsHud()
       wp.localPartyId = 0
+      expect(wp.isLocalPlayerInParty()).toBe(false)
+      wp.partyMembers = [{ unitId: 2, partyId: 0, partyState: 0 } as any]
       expect(wp.isLocalPlayerInParty()).toBe(true)
       expect(wp.isMemberInLocalParty({ unitId: 2, partyId: 0, partyState: 0 })).toBe(true)
       expect(wp.isMemberInAnyParty({ unitId: 3, partyId: 0, partyState: 0 })).toBe(true)

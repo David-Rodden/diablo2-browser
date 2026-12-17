@@ -224,6 +224,10 @@ describe('Issue #912: useitem.cpp Imbue / Add Sockets / Personalize / Orifice UI
   })
 
   it('places / swaps / returns items and confirms only via the absolute-coordinate buttons', () => {
+    // D2Client.dll 0x6FB5034C..0x6FB5035F drops a left click that comes less than 0x190 ms after the
+    // last accepted one (or after the window opened, 0x6FB4FF8E), so the clock advances 500 ms per read.
+    let fakeNowMs = 1_000_000
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => (fakeNowMs += 500))
     const wp = new WorldPanelsHud()
     wp.activePanel = 'orifice'
     const staff = makeItem({ id: '7', code: 'hst', name: 'Horadric Staff', invWidth: 1, invHeight: 4, invFile: 'invhst' })
@@ -246,14 +250,17 @@ describe('Issue #912: useitem.cpp Imbue / Add Sockets / Personalize / Orifice UI
     wp.handleActiveLeftPanelClick('orifice', 167, 160, false, false, cbs)
     expect(wp.questRewardItem).toBe(staff)
     expect(inventory.cursorItem).toBeNull()
+    // D2Client.dll 0x6FB4F7B0 latches the pressed cell on mouse-down; the confirm 0x6FB4F830 runs on
+    // the release and leaves the item and the window in place (state 3 waits for S2C 0x58).
     wp.handleActiveLeftPanelClick('orifice', 138, 240, false, false, cbs)
+    expect(confirmed).toBeNull()
+    expect(wp.releaseCloseButton(138, 240, 138, 240)).toBe(true)
     expect(confirmed).toBe(7)
-    expect(wp.activePanel).toBe('none')
+    expect(wp.activePanel).toBe('orifice')
+    expect(wp.questRewardItem).toBe(staff)
 
     // Close returns the placed item to the cursor — 1.13c semantics (issue #927):
     // mouse-down latches the depressed cell, the close fires on mouse-up back on it.
-    wp.activePanel = 'orifice'
-    wp.questRewardItem = staff
     expect(wp.handleActiveLeftPanelClick('orifice', 193, 240, false, false, cbs)).toBe(true)
     expect(closed).toBe(false)
     expect(wp.hasPendingCloseRelease()).toBe(true)
@@ -261,5 +268,6 @@ describe('Issue #912: useitem.cpp Imbue / Add Sockets / Personalize / Orifice UI
     expect(closed).toBe(true)
     expect(inventory.cursorItem).toBe(staff)
     expect(wp.questRewardItem).toBeNull()
+    nowSpy.mockRestore()
   })
 })

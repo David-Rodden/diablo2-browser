@@ -22,9 +22,11 @@ import {
   connectRealmGameWsStream,
   createRealmOnlineFlow,
   decodeRealmBase64,
+  decodeRealmGameControlPayload,
   decodeRealmGameFrame,
   encodeD2gsCompressedPackets,
   encodeRealmBase64,
+  encodeRealmGameControlS2c,
   encodeRealmGameFrame,
   encodeRealmGameHelloS2c,
   encodeRealmPathSegment,
@@ -193,13 +195,29 @@ describe('realm-api binary framing & helpers', () => {
     expect(maxDecoded.payload[0]).toBe(0x11)
     expect(maxDecoded.payload[maxDecoded.payload.byteLength - 1]).toBe(0x99)
 
-    // Control frames HELLO, ACK, CLOSE
-    for (const ft of [RealmGameFrameType.HELLO, RealmGameFrameType.ACK, RealmGameFrameType.CLOSE]) {
+    // Control frames HELLO, ACK, CLOSE, CONTROL
+    for (const ft of [
+      RealmGameFrameType.HELLO,
+      RealmGameFrameType.ACK,
+      RealmGameFrameType.CLOSE,
+      RealmGameFrameType.CONTROL,
+    ]) {
       const f = decodeRealmGameFrame(encodeRealmGameFrame({ frameType: ft, sessionId: sid }))
       expect(f.frameType).toBe(ft)
       expect(f.seq).toBe(0)
       expect(f.payload.byteLength).toBe(0)
     }
+
+    // CONTROL (0x05) payload round-trip for pause/sandbox client freeze sync
+    const ctrlFrame = decodeRealmGameFrame(
+      encodeRealmGameControlS2c(sid, { paused: true, sandbox: false }),
+    )
+    expect(ctrlFrame.frameType).toBe(RealmGameFrameType.CONTROL)
+    expect(decodeRealmGameControlPayload(ctrlFrame.payload)).toEqual({
+      paused: true,
+      sandbox: false,
+    })
+    expect(decodeRealmGameControlPayload(new Uint8Array())).toBeNull()
   })
 
   it('rejects malformed, truncated, oversized, bad magic/version/frameType frames', () => {
@@ -228,7 +246,7 @@ describe('realm-api binary framing & helpers', () => {
     expect(() => decodeRealmGameFrame(badVer)).toThrow(ProtocolError)
 
     // Unknown frameType
-    for (const badType of [0x00, 0x05, 0xff]) {
+    for (const badType of [0x00, 0x06, 0xff]) {
       const buf = valid.slice()
       buf[2] = badType
       expect(() => decodeRealmGameFrame(buf)).toThrow(ProtocolError)

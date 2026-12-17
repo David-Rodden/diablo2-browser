@@ -5183,6 +5183,32 @@ export function MONSTER_PostSpawnQuestAndSpecialInit113c(
 }
 
 /**
+ * Optional opt-in per-memory monster spawn class override hook (default unregistered: zero drift).
+ * Return `null` to keep `nClassId`, `-1` to suppress spawning, or `>= 0` to rewrite `nClassId`
+ * before `MonStats` / `MonStats2` lookup in `MONSTER_Create113c`.
+ */
+export type MonsterSpawnClassOverride113c = (
+  m: Memory113c,
+  pGame: number,
+  pRoom: number,
+  nClassId: number,
+  wFlags: number,
+) => number | null
+
+const monsterSpawnClassOverrides113c = new WeakMap<Memory113c, MonsterSpawnClassOverride113c>()
+
+export function registerMonsterSpawnClassOverride113c(
+  m: Memory113c,
+  override: MonsterSpawnClassOverride113c | null,
+): void {
+  if (override === null) {
+    monsterSpawnClassOverrides113c.delete(m)
+  } else {
+    monsterSpawnClassOverrides113c.set(m, override)
+  }
+}
+
+/**
  * Core `D2Game.dll` monster factory (`0x6FD0EF10`): searches concentric square perimeters (`r = 0` or `3, 6, ... 3 * nMaxRadius`)
  * seeded from `pRoom->tSeed` (`+0x6C`) for a collision-free subtile, returns `1` immediately when `wFlags & 1` (probe-only),
  * or allocates and initializes the `D2UnitStrc` via `SUNIT_AllocUnitData113c`, increments `MONREG` count, sets alignment,
@@ -5196,7 +5222,19 @@ export function MONSTER_Create113c(
   hooks?: RegpopSpawnHooks113c,
 ): number {
   hitD2GameVa113c(0x6FD0EF10)
-  const nClassId = m.u32((pSpawnArgs + 0x0c) >>> 0) | 0
+  let nClassId = m.u32((pSpawnArgs + 0x0c) >>> 0) | 0
+  const spawnOverride = monsterSpawnClassOverrides113c.get(m)
+  if (spawnOverride !== undefined) {
+    const pGameArg = m.u32(pSpawnArgs >>> 0) >>> 0
+    const pRoomArg = m.u32((pSpawnArgs + 0x04) >>> 0) >>> 0
+    const wFlagsArg = m.u16((pSpawnArgs + 0x24) >>> 0)
+    const replaced = spawnOverride(m, pGameArg, pRoomArg, nClassId, wFlagsArg)
+    if (replaced !== null) {
+      if (replaced < 0) return 0
+      nClassId = replaced | 0
+      m.setU32((pSpawnArgs + 0x0c) >>> 0, nClassId >>> 0)
+    }
+  }
   if (nClassId < 0) return 0
   if (!hasLoadedU32_113c(m, D2GAME_IAT_SGPT_DATATABLES_VA_113C)) return 0
   const ppTables = m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C) >>> 0

@@ -283,6 +283,7 @@ describe('Issue #1771: Mephisto white mist (Overlay #122 MephistoOverlay.DC6) & 
         y: 200,
         mode: 1,
         lifePct: 128,
+        bossMods: [22],
       },
     })
 
@@ -360,6 +361,7 @@ describe('Issue #1771: Mephisto white mist (Overlay #122 MephistoOverlay.DC6) & 
         y: 5004,
         mode: 1,
         lifePct: 128,
+        bossMods: [22],
       },
     })
 

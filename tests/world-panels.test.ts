@@ -489,6 +489,7 @@ describe('Diablo II 1.13c Horadric Cube Transmute & Close Button Parity', () => 
 
 describe('Issue #833: Diablo II 1.13c Vendor Stash Gold Readout (D2Client.dll 0x6fb3cfb0 mode 2)', () => {
   it('renders left-aligned Stash label and right-aligned stashGold inside buysell.dc6 bottom-left recess (relX 17..200, relY 359..375)', () => {
+    // D2Client.dll 0x6FB3CFB0 mode 2 (`0x6FB3D094`): draws Font16 at y = oy + 374 (434).
     expect(VENDOR_GOLD_BOX_RECESS).toEqual({
       x: 97,
       y: 419,
@@ -498,10 +499,10 @@ describe('Issue #833: Diablo II 1.13c Vendor Stash Gold Readout (D2Client.dll 0x
       h: 17,
       labelRelX: 21,
       amountRightRelX: 198,
-      textRelY: 371,
+      textRelY: 374,
       labelX: 101,
       amountRightX: 278,
-      textY: 431,
+      textY: 434,
     })
 
     const hud = new WorldPanelsHud()
@@ -543,17 +544,18 @@ describe('Issue #833: Diablo II 1.13c Vendor Stash Gold Readout (D2Client.dll 0x
 
     const chiLabel = textCalls.find(c => c.text === '儲藏箱')
     const zeroAmount = textCalls.find(c => c.text === '0')
+    // D2Client.dll 0x6FB3CFB0 mode 2 (`0x6FB3D094`): draws in FONT_16 at y = oy + 374 (434).
     expect(chiLabel).toEqual({
       text: '儲藏箱',
       x: VENDOR_GOLD_BOX_RECESS.labelX,
       y: VENDOR_GOLD_BOX_RECESS.textY,
-      opts: { font: 'font8', color: 'white', align: 'left' },
+      opts: { font: 'font16', color: 'white', align: 'left' },
     })
     expect(zeroAmount).toEqual({
       text: '0',
       x: VENDOR_GOLD_BOX_RECESS.amountRightX,
       y: VENDOR_GOLD_BOX_RECESS.textY,
-      opts: { font: 'font8', color: 'white', align: 'right' },
+      opts: { font: 'font16', color: 'white', align: 'right' },
     })
 
     // 2. ENG gamble mode with 2,500,000 stash gold
@@ -569,13 +571,13 @@ describe('Issue #833: Diablo II 1.13c Vendor Stash Gold Readout (D2Client.dll 0x
       text: 'Stash',
       x: VENDOR_GOLD_BOX_RECESS.labelX,
       y: VENDOR_GOLD_BOX_RECESS.textY,
-      opts: { font: 'font8', color: 'white', align: 'left' },
+      opts: { font: 'font16', color: 'white', align: 'left' },
     })
     expect(maxAmount).toEqual({
       text: '2500000',
       x: VENDOR_GOLD_BOX_RECESS.amountRightX,
       y: VENDOR_GOLD_BOX_RECESS.textY,
-      opts: { font: 'font8', color: 'white', align: 'right' },
+      opts: { font: 'font16', color: 'white', align: 'right' },
     })
 
     // Verify horizontal and vertical containment inside buysell.dc6 recess [ox+17..ox+200, oy+359..oy+375] without overlap
@@ -590,7 +592,8 @@ describe('Issue #833: Diablo II 1.13c Vendor Stash Gold Readout (D2Client.dll 0x
     expect(engLabel!.x + labelWidth).toBeLessThan(maxAmount!.x - amountWidth)
     expect(maxAmount!.x).toBeLessThan(recessRight)
     expect(engLabel!.y - 9).toBeGreaterThanOrEqual(recessTop)
-    expect(engLabel!.y + 2).toBeLessThanOrEqual(recessBottom)
+    // D2Client.dll 0x6FB3CFB0 mode 2 (`0x6FB3D094`): Font16 baseline at oy + 374 = 434 <= recessBottom (435).
+    expect(engLabel!.y).toBeLessThanOrEqual(recessBottom)
 
     // 3. Temporary status toast overrides recess cleanly while active, and restores Stash Gold once expired
     textCalls.length = 0

@@ -281,24 +281,26 @@ describe('R3 Authentic 1.13c Isometric Sprite Automap & Minimap UI', () => {
   })
 
   describe('Dual Viewports & Panel Shifts (computeAutomapViewport)', () => {
-    it('Issue #1319, #1371: computes 279x225 clipped Corner Minimap viewport below room HUD and keeps it fixed at top-right when right panel is open', () => {
+    it('computes 1.13c corner minimap viewport trunc(W/3)xtrunc(H/3) at (trunc(2*W/3), 78) and keeps it fixed when right panel is open', () => {
+      // D2Client.dll 0x6FB0FA40..0x6FB0FAF8: top-right (AutoMapPos=0) -> x=trunc(2*W/3)=533, y=0x4E=78,
+      // w=trunc(W/3)=266, h=trunc(H/3)=200, center=(666, 178).
       const vpRightClosed = computeAutomapViewport(800, 600, true, false, false, 0, 0)
       expect(vpRightClosed.bMinimap).toBe(true)
       expect(vpRightClosed.divisor).toBe(20)
-      expect(vpRightClosed.x).toBe(519) // 800 - 281
-      expect(vpRightClosed.y).toBe(120)
-      expect(vpRightClosed.width).toBe(279)
-      expect(vpRightClosed.height).toBe(225)
-      expect(vpRightClosed.centerX).toBe(658) // 800 - 142
-      expect(vpRightClosed.centerY).toBe(232) // 120 + 112
+      expect(vpRightClosed.x).toBe(533)
+      expect(vpRightClosed.y).toBe(78)
+      expect(vpRightClosed.width).toBe(266)
+      expect(vpRightClosed.height).toBe(200)
+      expect(vpRightClosed.centerX).toBe(666)
+      expect(vpRightClosed.centerY).toBe(178)
 
       const vpRightOpen = computeAutomapViewport(800, 600, true, false, true, 0, 0)
-      expect(vpRightOpen.x).toBe(519)
-      expect(vpRightOpen.y).toBe(120)
-      expect(vpRightOpen.width).toBe(279)
-      expect(vpRightOpen.height).toBe(225)
-      expect(vpRightOpen.centerX).toBe(658)
-      expect(vpRightOpen.centerY).toBe(232)
+      expect(vpRightOpen.x).toBe(533)
+      expect(vpRightOpen.y).toBe(78)
+      expect(vpRightOpen.width).toBe(266)
+      expect(vpRightOpen.height).toBe(200)
+      expect(vpRightOpen.centerX).toBe(666)
+      expect(vpRightOpen.centerY).toBe(178)
     })
 
     it('Issue #1320: cycles through 3 display modes (top-right -> center -> off -> top-right) and applies center semi-transparency in center mode', () => {
@@ -897,7 +899,8 @@ describe('R3 Authentic 1.13c Isometric Sprite Automap & Minimap UI', () => {
       expect(warpText!.align).toBe('center')
       expect(stashText).toBeDefined()
       expect(stashText!.font).toBe('font6')
-      expect(stashText!.color).toBe('gold')
+      // D2Client.dll 0x6FB11B24 (`push 0`): Stash (0x10B) automap label is drawn in white.
+      expect(stashText!.color).toBe('white')
     })
   })
 })

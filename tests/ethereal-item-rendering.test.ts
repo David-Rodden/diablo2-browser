@@ -403,6 +403,9 @@ describe('Diablo II v1.13c Ethereal Item UI Translucency (`GFX_DrawItem` @ `0x6F
         { storePage: 1, placement: { item: normalBelt, col: 2, row: 0 } },
       ],
     })
+    // D2Client.dll 0x6FB411A0 / 0x6FB412D8: Charsi (hcIdx=154) opens on 'weapons1' locked for 500ms;
+    // select the 'armor' tab where this test stocked storePage 1 armor items.
+    wp.activeVendorTab = 'armor'
     {
       const { ctx, draws } = createRecordingCanvasContext()
       wp.drawLeftDockPanel(ctx, 'vendor', dockAssets, createMockFont())

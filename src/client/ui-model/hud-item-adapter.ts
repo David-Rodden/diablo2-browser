@@ -668,6 +668,7 @@ export function clientUnitToMonsterTargetInfo(
     ...(kind?.isUndead ? { isUndead: true } : {}),
     ...(kind?.isDemon ? { isDemon: true } : {}),
     ...(isBoss ? { isBoss: true } : {}),
+    ...(unit.mode === 12 ? { isCorpse: true, hp: 0 } : {}),
     modifiers,
     affixes,
     ...(resistances !== undefined ? { resistances } : {}),

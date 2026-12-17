@@ -42,7 +42,14 @@ export const RealmGameFrameType = {
   DATA: 0x02,
   ACK: 0x03,
   CLOSE: 0x04,
+  CONTROL: 0x05,
 } as const
+
+/** Out-of-band server-to-client room control signal carried in `RealmGameFrameType.CONTROL` (`0x05`). */
+export interface RealmGameControlPayload {
+  readonly paused?: boolean | undefined
+  readonly sandbox?: boolean | undefined
+}
 
 export type RealmGameFrameTypeCode =
   (typeof RealmGameFrameType)[keyof typeof RealmGameFrameType]
@@ -81,7 +88,8 @@ function isValidFrameType(value: unknown): value is RealmGameFrameTypeCode {
     value === RealmGameFrameType.HELLO ||
     value === RealmGameFrameType.DATA ||
     value === RealmGameFrameType.ACK ||
-    value === RealmGameFrameType.CLOSE
+    value === RealmGameFrameType.CLOSE ||
+    value === RealmGameFrameType.CONTROL
   )
 }
 
@@ -329,6 +337,42 @@ export function encodeRealmGameHelloS2c(
   })
 }
 
+const MAX_CONTROL_PAYLOAD_BYTES = 512
+
+export function encodeRealmGameControlS2c(
+  sessionId: Uint8Array,
+  control: RealmGameControlPayload,
+): Uint8Array {
+  const clean: { paused?: boolean; sandbox?: boolean } = {}
+  if (typeof control.paused === 'boolean') clean.paused = control.paused
+  if (typeof control.sandbox === 'boolean') clean.sandbox = control.sandbox
+  return encodeRealmGameFrame({
+    frameType: RealmGameFrameType.CONTROL,
+    flags: 0,
+    seq: 0,
+    ackSeq: 0,
+    sessionId,
+    payload: encodeText(JSON.stringify(clean), 'utf-8'),
+  })
+}
+
+export function decodeRealmGameControlPayload(
+  payload: Uint8Array,
+): RealmGameControlPayload | null {
+  if (payload.byteLength === 0 || payload.byteLength > MAX_CONTROL_PAYLOAD_BYTES) return null
+  try {
+    const parsed = JSON.parse(decodeText(payload, 'utf-8')) as Record<string, unknown> | null
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    const out: { paused?: boolean; sandbox?: boolean } = {}
+    if (typeof parsed.paused === 'boolean') out.paused = parsed.paused
+    if (typeof parsed.sandbox === 'boolean') out.sandbox = parsed.sandbox
+    if (out.paused === undefined && out.sandbox === undefined) return null
+    return out
+  } catch {
+    return null
+  }
+}
+
 function decodeCloseReasonPayload(payload: Uint8Array): string | undefined {
   if (payload.byteLength === 0) return undefined
   const text = decodeText(payload, 'utf-8').trim()
@@ -376,6 +420,8 @@ export class RealmGameWsStream implements ByteStream {
   private readonly maxOutboundBufferBytes: number | undefined
   private readonly dataEmitter = new TypedEmitter<Uint8Array>()
   private readonly closeEmitter = new TypedEmitter<CloseReason>()
+  private readonly controlEmitter = new TypedEmitter<RealmGameControlPayload>()
+  private lastControlValue: RealmGameControlPayload | null = null
   private readonly pendingQueue: Uint8Array[] = []
   private pendingBytes = 0
   private drainingPending = false
@@ -475,6 +521,10 @@ export class RealmGameWsStream implements ByteStream {
 
   get isClosed(): boolean {
     return this.closed
+  }
+
+  get lastControl(): RealmGameControlPayload | null {
+    return this.lastControlValue
   }
 
   write(bytes: Uint8Array): void {
@@ -590,6 +640,11 @@ export class RealmGameWsStream implements ByteStream {
     return this.closeEmitter.on(cb)
   }
 
+  onControl(cb: (ev: RealmGameControlPayload) => void): () => void {
+    if (this.closed) return () => {}
+    return this.controlEmitter.on(cb)
+  }
+
   private handleMessage(data: unknown): void {
     if (this.closed) return
     const raw = toUint8Array(data)
@@ -646,6 +701,17 @@ export class RealmGameWsStream implements ByteStream {
     if (frame.frameType === RealmGameFrameType.ACK) {
       if (frame.ackSeq !== 0 && isMonotonicRealmGameSeq(this.peerAckSeqValue, frame.ackSeq)) {
         this.peerAckSeqValue = frame.ackSeq
+      }
+      return
+    }
+    if (frame.frameType === RealmGameFrameType.CONTROL) {
+      const ctrl = decodeRealmGameControlPayload(frame.payload)
+      if (ctrl !== null) {
+        this.lastControlValue = {
+          ...(this.lastControlValue ?? {}),
+          ...ctrl,
+        }
+        this.controlEmitter.emit(this.lastControlValue)
       }
       return
     }

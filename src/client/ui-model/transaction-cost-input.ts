@@ -10,6 +10,7 @@ import {
   computeRepairAllCost113c,
   computeTransactionCost113c,
   getCanonicalTransactionCostTables,
+  itemNeedsRepair113c,
   type ItemQuality113c,
   type TransactionCostContext,
   type TransactionCostInput,
@@ -210,6 +211,12 @@ export function itemToTransactionCostInput(
   export function priceItem113c(world: ClientWorld, item: ItemData, type: 0 | 1 | 2 | 3, npcClass: number): number {
     const socketed = world.containers.sockets.get(item.id) ?? []
     return computeTransactionCost113c(itemToTransactionCostInput(item, socketed, type), transactionCostContextFromWorld(world, npcClass), type)
+  }
+
+  /** `D2Client.dll 0x6FAF5B40` for a server-mirrored item (see {@link itemNeedsRepair113c}). */
+  export function itemNeedsRepairFromWorld113c(world: ClientWorld, item: ItemData): boolean {
+    const socketed = world.containers.sockets.get(item.id) ?? []
+    return itemNeedsRepair113c(itemToTransactionCostInput(item, socketed, 3), getCanonicalTransactionCostTables())
   }
 
   /** #10071 repair-all cost over the player's equipped items (slots by body location). */

@@ -36,6 +36,7 @@
 
 import { resolveCharacterClass, type CharacterClassCode } from '../../common/units/classes.ts'
 import { computeDiminishingReturns } from '../../common/data/calc-ast.ts'
+import { getItemTypeCodeById113c } from '../../common/items/item-types.ts'
 
 // ─── ItemStatCost.txt row ids (1.13c, repo RAW_ITEM_STAT_COST; D2MOO STAT_* enum) ─────────────────
 
@@ -173,8 +174,8 @@ export type StatReader = (statId: number, param?: number) => number
 /** States.txt colour columns that drive the AR / damage colour (PROJECT.md rule 16). */
 export type CombatStateColorFlag = 'attblue' | 'damblue' | 'attred' | 'damred'
 
-/** AR / damage colours (rule 16: no green in 1.13c). */
-export type CombatColor = 'white' | 'blue' | 'red'
+/** AR / damage colours (`D2Client.dll` `0x6FADE190` / `0x6FAE0E30`: state flags + elemental/poison damage colors). */
+export type CombatColor = 'white' | 'blue' | 'red' | 'yellow' | 'green'
 
 /** Skills.txt `range` codes (SkillsTbls.cpp:717-721 linker order none=0, h2h=1, rng=2, both=3, loc=4). */
 export type SkillRangeCode = 'none' | 'h2h' | 'rng' | 'both' | 'loc'
@@ -223,6 +224,12 @@ export interface CombatArmItem {
   readonly localRaw: StatReader
 }
 
+/** A layered `(layer, value)` entry for stats such as `348` (`passive_weaponblock`, `D2Common.#10702`). */
+export interface LayeredStatEntry113c {
+  readonly layer: number
+  readonly value: number
+}
+
 /** A stat list of the unit other than the two arm items (rule 15 sources). */
 export interface CombatStatList {
   /**
@@ -233,6 +240,8 @@ export interface CombatStatList {
   readonly kind: 'item' | 'state' | 'other'
   /** Pre-op stat values of the list. */
   readonly get: StatReader
+  /** Optional layered stat entries of the list (e.g. stat 348 `passive_weaponblock` by `ItemTypes` ID). */
+  readonly entries?: ((statId: number) => readonly LayeredStatEntry113c[]) | undefined
 }
 
 /** A weapon-mastery passive stat entry (D2 stat layer = ItemTypes code of the skill's `passiveitype`). */
@@ -908,16 +917,57 @@ export interface CombatBlockInput {
   readonly shieldBlock?: number | undefined
   readonly toBlock?: number | undefined
   readonly passiveWeaponBlock?: number | undefined
+  /** Layered stat `348` (`passive_weaponblock`) `(layer=itemTypeId, value)` entries (`D2Client.dll 0x6FB6C430`). */
+  readonly passiveWeaponBlockEntries?: readonly LayeredStatEntry113c[] | undefined
+  /** Optional `ItemTypes.txt` numeric ID -> type code resolver (defaults to 1.13c {@link getItemTypeCodeById113c}). */
+  readonly resolveItemTypeCode?: ((typeId: number) => string | undefined) | undefined
   readonly weaponBlockSlvl?: number | undefined
   readonly isWalking?: boolean | undefined
   readonly isRunning?: boolean | undefined
   readonly isMoving?: boolean | undefined
+  /** Classic (`false`) vs Expansion (`true`, default) shield block formula (`D2Common.#10212`). */
+  readonly isExpansion?: boolean | undefined
 }
 
 /**
- * 1.13c Chance to Block (`UNITS_GetBlockRate` / `SUNITDMG_ApplyDodge` + `SUNITDMG_GetWeaponBlock`):
- * - When dual-wielding claws (`h2h` / `h2h2` x2) without a shield, returns `passive_weaponblock`
- *   (stat `348`, `#263 Weapon Block`; not scaled by Dexterity, and `0%` while walking or running).
+ * 1.13c `D2Client.dll` `0x6FB6C430` (Assassin dual-claw Weapon Block):
+ * Copies up to 32 `(layer = itemTypeId, value)` entries of stat `0x15c` (`348` = `passive_weaponblock`) via
+ * `D2Common.#10702` and iterates them with `result = 0`:
+ * - `layer <= 0`: unconditionally overwrites `result = value` (`0x6FB6C49B -> 0x6FB6C4C7`).
+ * - `layer > 0`: checks `ITEMS_CheckItemTypeId(bodyLoc 5, layer) || ITEMS_CheckItemTypeId(bodyLoc 4, layer)`
+ *   (`0x6FB6C4A7`/`0x6FB6C4BA`); if matched and `value > result`, assigns `result = value` (MAX, never sum).
+ * Never adds `STAT_TOBLOCK` (stat 20).
+ */
+export function resolveWeaponBlock0x6FB6C430(
+  entries: readonly LayeredStatEntry113c[],
+  rightArm: CombatArmItem | null,
+  leftArm: CombatArmItem | null,
+  resolveItemTypeCode: (typeId: number) => string | undefined = getItemTypeCodeById113c,
+): number {
+  const limit = Math.min(entries.length, 32)
+  let result = 0
+  for (let i = 0; i < limit; i++) {
+    const { layer, value } = entries[i]!
+    if (layer <= 0) {
+      result = value
+    } else {
+      const typeCode = resolveItemTypeCode(layer)
+      if (!typeCode) continue
+      const leftMatch = Boolean(leftArm && leftArm.canBeEquipped !== false && leftArm.isType(typeCode))
+      const rightMatch = Boolean(rightArm && rightArm.canBeEquipped !== false && rightArm.isType(typeCode))
+      if ((leftMatch || rightMatch) && value > result) {
+        result = value
+      }
+    }
+  }
+  return result
+}
+
+/**
+ * 1.13c Chance to Block (`UNITS_GetBlockRate` / `D2Client.dll 0x6FB6C430` Weapon Block):
+ * - When dual-wielding claws (`h2h` / `h2h2` x2) without a shield, evaluates layered stat `348` (`passive_weaponblock`)
+ *   via {@link resolveWeaponBlock0x6FB6C430} (MAX across matching item-type layers, overwrite on `layer <= 0`,
+ *   never scaled by Dexterity, never adds stat `20` `toBlock`, and `0%` while walking or running).
  * - When equipping a shield, returns `clamp(floor((shieldBlock + toblock) * (dex - 15) / (2 * clvl)), 0, 75)`
  *   (reduced to 1/3 while running).
  */
@@ -939,26 +989,46 @@ export function chanceToBlock(
   const hasShield = input.hasShield ?? (isShieldArm(right) || isShieldArm(left) || (input.shieldBlock ?? 0) > 0)
   const dualClaw = input.isDualClaw ?? (!hasShield && isClawArm(right) && isClawArm(left))
 
-  let listWeaponBlock = 0
   let listToBlock = 0
+  const wbEntries: LayeredStatEntry113c[] = []
+  if (input.passiveWeaponBlock !== undefined && input.passiveWeaponBlock !== 0) {
+    wbEntries.push({ layer: 0, value: input.passiveWeaponBlock })
+  }
+  if (input.passiveWeaponBlockEntries) {
+    for (const entry of input.passiveWeaponBlockEntries) {
+      wbEntries.push(entry)
+    }
+  }
   if (input.lists) {
     for (const l of input.lists) {
-      listWeaponBlock += l.get(S.PASSIVE_WEAPONBLOCK)
+      if (typeof l.entries === 'function') {
+        for (const entry of l.entries(S.PASSIVE_WEAPONBLOCK)) {
+          wbEntries.push(entry)
+        }
+      } else {
+        const val = l.get(S.PASSIVE_WEAPONBLOCK)
+        if (val !== 0) {
+          wbEntries.push({ layer: 0, value: val })
+        }
+      }
       listToBlock += l.get(S.TOBLOCK)
     }
   }
 
   if (dualClaw && !hasShield) {
     if (isWalking || isRunning || isMoving) return 0
-    let wb = (input.passiveWeaponBlock ?? 0) + listWeaponBlock
+    let wb =
+      wbEntries.length > 0
+        ? resolveWeaponBlock0x6FB6C430(wbEntries, right, left, input.resolveItemTypeCode)
+        : 0
     if (wb <= 0 && (input.weaponBlockSlvl ?? 0) > 0) {
       const slvl = input.weaponBlockSlvl!
-      // Weapon Block #263 passivecalc1 = dm12 (Param1=20, Param2=65) → D2Common 0x6FD9DC30 (issue #1678).
+      // Weapon Block #263 passivecalc1 = dm12 (Param1=20, Param2=65) -> D2Common 0x6FD9DC30 (issue #1678).
       wb = computeDiminishingReturns(20, 65, slvl)
     }
     if (wb <= 0) return 0
-    const totalWb = wb + (input.toBlock ?? 0) + listToBlock
-    return Math.min(75, Math.max(0, totalWb))
+    // D2Client.dll 0x6FB6C430: Weapon Block reads ONLY layered stat 348 (`passive_weaponblock`), NEVER STAT_TOBLOCK (20).
+    return Math.min(75, Math.max(0, wb))
   }
 
   if (!hasShield) return 0
@@ -968,9 +1038,15 @@ export function chanceToBlock(
     input.blockFactor ?? (input.charClass ? resolveCharacterClass(input.charClass).blockFactor : 0)
   const totalBlock = shieldBaseBlock + classBlockFactor + (input.toBlock ?? 0) + listToBlock
   if (totalBlock <= 0) return 0
-  const dex = input.dexterity ?? 15
-  const clvl = Math.max(1, input.clvl ?? 1)
-  const raw = Math.min(75, Math.max(0, idiv(totalBlock * Math.max(0, dex - 15), 2 * clvl)))
+  let raw: number
+  if (input.isExpansion === false) {
+    // Classic (`bExpansion == 0`, D2Common.#10212): shield block is NOT scaled by (dex - 15) / (2 * clvl)
+    raw = Math.min(75, Math.max(0, totalBlock))
+  } else {
+    const dex = input.dexterity ?? 15
+    const clvl = Math.max(1, input.clvl ?? 1)
+    raw = Math.min(75, Math.max(0, idiv(totalBlock * Math.max(0, dex - 15), 2 * clvl)))
+  }
   return isRunning ? idiv(raw, 3) : raw
 }
 
@@ -1164,7 +1240,13 @@ const NO_DAMAGE: CombatDamageComponents = {
   lightMin: 0, lightMax: 0, magicMin: 0, magicMax: 0, poisonMin: 0, poisonMax: 0,
 }
 
-function damageFor(input: CombatInput, skill: CombatSkillInput, selected: Side | null, unit: StatReader): CombatDamageComponents {
+function damageFor(
+  input: CombatInput,
+  skill: CombatSkillInput,
+  selected: Side | null,
+  unit: StatReader,
+  options?: { readonly suppressSkillElem?: boolean | undefined },
+): CombatDamageComponents {
   if (skill.level <= 0) return NO_DAMAGE
   if (!isWeaponSkill(skill)) {
     if (skill.spellDamage === null) return NO_DAMAGE
@@ -1199,8 +1281,10 @@ function damageFor(input: CombatInput, skill: CombatSkillInput, selected: Side |
   }
   if (skill.id === 97) {
     // #97 Smite (SkillDesc.txt descdam = 10, D2Client.dll 0x6FAE05D0):
-    // shield Armor.txt mindam..maxdam + active Holy Shield (state 101) flat bonus, scaled by
-    // max(-90, ddamCalc1 + strEd + dexEd + stat(25)) + stat(18)/stat(17), with no weapon/elemental adds.
+    // `esi = max(-90, ddamCalc1 + strEd + dexEd + stat(25))` (0x6FAE074B),
+    // `min = baseMin + trunc((baseMin * esi + stat(18)) / 100)` (0x6FAE0766..0x6FAE0797),
+    // `max = baseMax + trunc((baseMax * esi + stat(17)) / 100)` (0x6FAE0769..0x6FAE079B),
+    // followed by 0x6FADF0A0 (`if (min >= max) max = min + 1`).
     const sh = input.shield
     if (!sh) return NO_DAMAGE
     const minBase = sh.minDam + (input.holyShieldFlatBonus?.min ?? 0)
@@ -1209,21 +1293,78 @@ function damageFor(input: CombatInput, skill: CombatSkillInput, selected: Side |
     const strEd = sh.strBonus !== 0 ? idiv(sh.strBonus * input.strength, 100) : 0
     const dexEd = sh.dexBonus !== 0 ? idiv(sh.dexBonus * input.dexterity, 100) : 0
     const baseEd = Math.max(-90, skill.damagePercent + strEd + dexEd + unit(S.DAMAGEPERCENT))
-    const unitMinPct = unit(S.ITEM_MINDAMAGE_PERCENT) || unit(S.ITEM_MAXDAMAGE_PERCENT)
-    const min256 = (minBase << 8) + calculatePercentage(minBase << 8, baseEd + unitMinPct, 100)
-    const max256 = (maxBase << 8) + calculatePercentage(maxBase << 8, baseEd + unit(S.ITEM_MAXDAMAGE_PERCENT), 100)
+    const physMin = Math.max(0, minBase + idiv(minBase * baseEd + unit(S.ITEM_MINDAMAGE_PERCENT), 100))
+    let physMax = Math.max(0, maxBase + idiv(maxBase * baseEd + unit(S.ITEM_MAXDAMAGE_PERCENT), 100))
+    if (physMin >= physMax) physMax = physMin + 1
     return {
       ...NO_DAMAGE,
       kind: 'weapon',
-      physMin: Math.max(0, min256) >> 8,
-      physMax: Math.max(0, max256) >> 8,
+      physMin,
+      physMax,
+    }
+  }
+  if (skill.id === 20) {
+    // #20 Lightning Bolt (`descdam = 21`, D2Client.dll `0x6FAE08C0`):
+    // (1) Returns NO_DAMAGE when no throwable weapon is equipped (0x6FAE08F0/0x6FAE0904);
+    // (2) Uses raw thrown weapon min/max (no stat 111 ITEM_NORMALDAMAGE), Str/Dex/stat(25) ED clamped
+    //     at -90 with independent stat 18 (min) and stat 17 (max) (0x6FAE0994..0x6FAE09BC), then
+    //     multiplies Throwing Mastery (state 0x4E via D2Common.#10804) AFTER base ED (0x6FAE09F0..0x6FAE0A38);
+    // (3) Adds ONLY raw lightning gear damage (stat 50/51, no mastery, 0x6FADD71A..0x6FADD734);
+    // (4) Scales by `srcDam / 128` (`96/128`), adds `skillElemMin/Max`, and enforces `min >= max => max = min + 1` (0x6FAE0AC3).
+    const item = selected === null ? null : arm(input, selected)
+    if (!isWeaponItem(item) || !item.weapon.throwable) {
+      return NO_DAMAGE
+    }
+    let lo = unit(S.ITEM_THROW_MINDAMAGE)
+    let hi = unit(S.ITEM_THROW_MAXDAMAGE)
+    let basePct = skill.damagePercent + unit(S.DAMAGEPERCENT)
+    if (item.weapon.strBonus !== 0) basePct += idiv(item.weapon.strBonus * input.strength, 100)
+    if (item.weapon.dexBonus !== 0) basePct += idiv(item.weapon.dexBonus * input.dexterity, 100)
+    const masteryPct = weaponMasteryBonus(input, item, skill, 'damage')
+    basePct = Math.max(basePct, -90)
+    lo = Math.max(0, lo + calculatePercentage(lo, basePct + unit(S.ITEM_MINDAMAGE_PERCENT), 100))
+    hi = Math.max(0, hi + calculatePercentage(hi, basePct + unit(S.ITEM_MAXDAMAGE_PERCENT), 100))
+    if (masteryPct !== 0) {
+      lo = Math.max(0, lo + calculatePercentage(lo, masteryPct, 100))
+      hi = Math.max(0, hi + calculatePercentage(hi, masteryPct, 100))
+    }
+    // 0x6FADD71A..0x6FADD734: raw lightning gear adds (stat 50/51) with NO passive lightning mastery.
+    lo += Math.max(0, unit(S.LIGHTMINDAM))
+    hi += Math.max(0, unit(S.LIGHTMAXDAM))
+    if (srcDam !== 128) {
+      lo = calculatePercentage(lo, srcDam, 128)
+      hi = calculatePercentage(hi, srcDam, 128)
+    }
+    const sElemMin = options?.suppressSkillElem ? 0 : Math.max(0, Math.trunc(skill.skillElemMin ?? 0))
+    const sElemMax = options?.suppressSkillElem ? 0 : Math.max(0, Math.trunc(skill.skillElemMax ?? 0))
+    const lightMin = Math.max(0, lo + sElemMin)
+    let lightMax = Math.max(0, hi + sElemMax)
+    if (lightMin >= lightMax) lightMax = lightMin + 1
+    return {
+      ...NO_DAMAGE,
+      kind: 'weapon',
+      lightMin,
+      lightMax,
     }
   }
   if (skill.kick) {
     // Kicks: the physical part is precomputed (SkillAss.cpp:1192-1240, srcdam 128).
     phys = kickRange256(input, skill, unit)
-  } else if (skill.id === 266) {
-    // #266 Blade Fury (descdam = 24): weapon damage is scaled by srcDam/128, then skill flat physical added at 100%
+  } else if (skill.id === 242) {
+    // #242 Hunger (`descdam = 14`, D2Client.dll `0x6FAE2E20`):
+    // 0x6FAE1220 returns 1x integer weapon physical min/max; 0x6FAE2E20 then applies
+    // `phys + trunc(phys * (-75) / 100)` in 1x units and `0x6FADF0A0` enforces `min >= max => max = min + 1`,
+    // while gear elemental damage added below remains unreduced.
+    const range = physicalRange256(input, skill, selected, unit)
+    const lo1x = Math.max(range.min, 0) >> 8
+    const hi1x = Math.max(range.max, 0) >> 8
+    const lo = Math.max(0, lo1x + idiv(lo1x * -75, 100))
+    let hi = Math.max(0, hi1x + idiv(hi1x * -75, 100))
+    if (lo >= hi) hi = lo + 1
+    phys = { min: lo << 8, max: hi << 8 }
+  } else {
+    // D2Client.dll `0x6FAE4C00` (`descdam[7]`) & `0x6FAE0B40` (`DrawDualWieldSkillDmg`):
+    // Scales weapon physical damage by `srcDam / 128` FIRST, and ONLY THEN adds `skillPhys256`.
     const range = physicalRange256(input, skill, selected, unit)
     let lo = Math.max(range.min, 0)
     let hi = Math.max(range.max, 0)
@@ -1233,16 +1374,6 @@ function damageFor(input: CombatInput, skill: CombatSkillInput, selected: Side |
     }
     lo = Math.max(lo + skillPhys256.min, 0)
     hi = Math.max(hi + skillPhys256.max, 0)
-    phys = { min: lo, max: hi }
-  } else {
-    const range = physicalRange256(input, skill, selected, unit)
-    // nDamage (the skill's own physical damage) is added to the roll, floored at 0, then srcdam.
-    let lo = Math.max(range.min + skillPhys256.min, 0)
-    let hi = Math.max(range.max + skillPhys256.max, 0)
-    if (srcDam !== 128) {
-      lo = calculatePercentage(lo, srcDam, 128)
-      hi = calculatePercentage(hi, srcDam, 128)
-    }
     phys = { min: lo, max: hi }
   }
   const convPct = Math.max(0, Math.min(100, skill.magicConversionPct ?? 0))
@@ -1293,8 +1424,8 @@ function damageFor(input: CombatInput, skill: CombatSkillInput, selected: Side |
   const cold = elementRange(unit, S.COLDMINDAM, S.COLDMAXDAM, S.PASSIVE_COLD_MASTERY, elemSrcDam)
   const magic = elementRange(unit, S.MAGICMINDAM, S.MAGICMAXDAM, S.PASSIVE_MAG_MASTERY, elemSrcDam)
   const poison = poisonRange(unit, elemSrcDam)
-  const skillElemMin = Math.max(0, Math.trunc(skill.skillElemMin ?? 0))
-  const skillElemMax = Math.max(0, Math.trunc(skill.skillElemMax ?? 0))
+  const skillElemMin = options?.suppressSkillElem ? 0 : Math.max(0, Math.trunc(skill.skillElemMin ?? 0))
+  const skillElemMax = options?.suppressSkillElem ? 0 : Math.max(0, Math.trunc(skill.skillElemMax ?? 0))
   const elemChannel = resolveSkillElemChannel(skill.skillElemType)
   return {
     kind: 'weapon',
@@ -1707,8 +1838,63 @@ function buildFormulaBreakdown(
   }
 }
 
+/** `D2Client.dll` `0x6FADE190` jump table `0x6FADE254`: `Skills.txt` `EType` 1 fire -> 1, 2 ltng -> 9, 3 mag / 4 cold -> 3, 5 pois -> 2. */
+function skillElemTypeColor113c(type: string | undefined): CombatColor | null {
+  switch ((type ?? '').toLowerCase()) {
+    case 'fire':
+      return 'red'
+    case 'ltng':
+    case 'light':
+    case 'lightning':
+      return 'yellow'
+    case 'mag':
+    case 'magic':
+    case 'cold':
+      return 'blue'
+    case 'pois':
+    case 'poison':
+      return 'green'
+    default:
+      return null
+  }
+}
+
+function resolveDamageColor113c(
+  input: CombatInput,
+  skill: CombatSkillInput,
+  damage: CombatDamageComponents,
+  skillElemAdded: boolean,
+  unit?: StatReader,
+): CombatColor {
+  if (damage.kind !== 'weapon') return flagColor(input, 'damred', 'damblue')
+  // #20 Lightning Bolt (`0x6FAE08C0`): the only colour write is `0x6FADE190` at `0x6FAE0AA2`
+  // (EType ltng -> 9); neither the poison nor the damblue/damred helpers run on this path.
+  if (skill.id === 20) return 'yellow'
+  // `0x6FAE0B40` (`0x6FAE0BA6`): with `bAddSkillElem`, `0x6FADE190` seeds the colour from the skill EType.
+  let color: CombatColor = skillElemAdded ? (skillElemTypeColor113c(skill.skillElemType) ?? 'white') : 'white'
+  // `0x6FAE0E34..0x6FAE0FDD` iterates table `0x6FB869B4`: [1 fire (48/49), 9 ltng (50/51),
+  // 3 cold (54/55), 3 magic (52/53)] whenever either gear stat is non-zero (distinct from skill-only
+  // elemental damage on single-wield `0x6FAE4C00`), BEFORE poison / damblue / damred.
+  if (unit && skill.id !== 1 && skill.id !== 97) {
+    if (unit(S.FIREMINDAM) !== 0 || unit(S.FIREMAXDAM) !== 0) color = 'red'
+    if (unit(S.LIGHTMINDAM) !== 0 || unit(S.LIGHTMAXDAM) !== 0) color = 'yellow'
+    if (unit(S.COLDMINDAM) !== 0 || unit(S.COLDMAXDAM) !== 0) color = 'blue'
+    if (unit(S.MAGICMINDAM) !== 0 || unit(S.MAGICMAXDAM) !== 0) color = 'blue'
+  }
+  // `0x6FAE0E30`: gear poison (stats 57/58, `0x6FAE0FE3..0x6FAE1180`) -> 2 green, then the damblue
+  // state check (`0x6FAE11F1`) -> 3 blue, then the damred state check (`0x6FAE1202`) -> 1 red.
+  if (damage.poisonMax > 0) color = 'green'
+  if (input.hasStateColorFlag('damblue')) color = 'blue'
+  if (input.hasStateColorFlag('damred')) color = 'red'
+  return color
+}
+
 function handStats(input: CombatInput, skill: CombatSkillInput): CombatHandStats {
   const dualArms = isWeaponSkill(skill) && !skill.kick ? resolveDualWieldArms(input, skill) : null
+  // D2Client.dll 0x6FAE53A0 (`descdam[20]`: #259 Fists of Fire, #269 Claws of Thunder, #274 Blades of Ice):
+  // passes `bAddSkillElem = 0` (`push 0x0` at 0x6FAE5420) to 0x6FAE0B40 when dual-wielding.
+  const suppressDualSkillElem =
+    Boolean(dualArms) && (skill.id === 259 || skill.id === 269 || skill.id === 274)
   const selected = dualArms
     ? dualArms[0]
     : isWeaponSkill(skill) && skill.kick
@@ -1717,12 +1903,13 @@ function handStats(input: CombatInput, skill: CombatSkillInput): CombatHandStats
   const merged = mergedArms(input, skill, skill.kick ? null : selected)
   const unit = makeUnitView(input, merged, true)
   const unitWithoutStates = makeUnitView(input, merged, false)
-  const damage = damageFor(input, skill, selected, unit)
+  const damage = damageFor(input, skill, selected, unit, { suppressSkillElem: suppressDualSkillElem })
   const primaryText = composeDamageText(damage)
   const primaryAr = attackRatingFor(input, skill, selected, unit, input.dexterity)
   const primaryBaseAr = attackRatingFor(input, skill, selected, unitWithoutStates, input.dexterityWithoutStates)
   const arColor = flagColor(input, 'attred', 'attblue')
-  const dmgColor = flagColor(input, 'damred', 'damblue')
+  const dualSkillElemAdded = Boolean(dualArms) && !suppressDualSkillElem
+  const dmgColor = resolveDamageColor113c(input, skill, damage, dualSkillElemAdded, unit)
   let formulaBreakdown = buildFormulaBreakdown(input, skill, selected, unit, unitWithoutStates, damage)
 
   if (dualArms && damage.kind !== 'none') {
@@ -1730,9 +1917,10 @@ function handStats(input: CombatInput, skill: CombatSkillInput): CombatHandStats
     const secMerged = mergedArms(input, skill, secSide)
     const secUnit = makeUnitView(input, secMerged, true)
     const secUnitWithoutStates = makeUnitView(input, secMerged, false)
-    const secDamage = damageFor(input, skill, secSide, secUnit)
+    const secDamage = damageFor(input, skill, secSide, secUnit, { suppressSkillElem: suppressDualSkillElem })
     const secText = composeDamageText(secDamage)
     const secAr = attackRatingFor(input, skill, secSide, secUnit, input.dexterity)
+    const secColor = resolveDamageColor113c(input, skill, secDamage, dualSkillElemAdded, secUnit)
     const secBreakdown = buildFormulaBreakdown(input, skill, secSide, secUnit, secUnitWithoutStates, secDamage)
     formulaBreakdown = {
       ...formulaBreakdown,
@@ -1749,7 +1937,7 @@ function handStats(input: CombatInput, skill: CombatSkillInput): CombatHandStats
       damageTopText: primaryText,
       damageBottomText: secText,
       damageTopColor: dmgColor,
-      damageBottomColor: dmgColor,
+      damageBottomColor: secColor,
       secondaryDamage: secDamage,
       secondaryDamageText: secText,
       secondaryAttackRating: secAr,

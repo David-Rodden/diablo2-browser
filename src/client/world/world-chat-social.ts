@@ -5,7 +5,6 @@
 import {
   CHAT_LINE_TTL_MS,
   MESSAGE_LOG_MAX_ENTRIES,
-  OVERHEAD_SPEECH_TTL_MS,
 } from '../../common/chat/chat-113c.ts'
 import type { ChatLogEntry, ClientWorldInternal } from './world-skill-state-tables.ts'
 
@@ -38,19 +37,27 @@ export function expireChatAndOverheadImpl(this: ClientWorldInternal, nowMs?: num
   for (const unit of this._units.values()) {
     if (unit.overheadText !== undefined && unit.overheadExpireMs !== undefined) {
       const prevElapsed = (unit as { _overheadElapsedMs?: number | undefined })._overheadElapsedMs ?? 0
-      const expiredByElapsed = prevElapsed >= OVERHEAD_SPEECH_TTL_MS
+      const ttlMs = (unit as { _overheadTtlMs?: number | undefined })._overheadTtlMs
+      const expiredByElapsed = ttlMs !== undefined && prevElapsed >= ttlMs
       const expiredByClock = effNow !== null && effNow >= unit.overheadExpireMs
       if (expiredByElapsed || expiredByClock) {
         unit.overheadText = undefined
         unit.overheadExpireMs = undefined
         unit.overheadColor = undefined
         ;(unit as { _overheadElapsedMs?: number | undefined })._overheadElapsedMs = undefined
+        ;(unit as { _overheadTtlMs?: number | undefined })._overheadTtlMs = undefined
       }
     }
   }
 }
 
-export function addLocalSystemMessageImpl(this: ClientWorldInternal, text: string, color = 4, nowMs?: number): ChatLogEntry {
+export function addLocalSystemMessageImpl(
+  this: ClientWorldInternal,
+  text: string,
+  color = 4,
+  nowMs?: number,
+  silent = false,
+): ChatLogEntry {
   const tNow = this.resolveEventNowMs(nowMs)
   const entry: ChatLogEntry = {
     id: this._nextChatEntryId++,
@@ -71,6 +78,19 @@ export function addLocalSystemMessageImpl(this: ClientWorldInternal, text: strin
   this._activeChatStream.push({ ...entry })
   while (this._activeChatStream.length > MESSAGE_LOG_MAX_ENTRIES) {
     this._activeChatStream.shift()
+  }
+  // D2Client.dll 0x6FB2D9EA..0x6FB2DA1A: play sound ID 6 (cursor_switch) when adding a screen message, deduped per frame.
+  if (!silent) {
+    const worldAny = this as unknown as {
+      _lastChatNotifyFrame?: number
+      frameCount?: number
+      pushSoundRequest?: (req: { kind: string; soundId: number }) => void
+    }
+    const curFrame = worldAny.frameCount ?? 0
+    if (worldAny._lastChatNotifyFrame !== curFrame) {
+      worldAny._lastChatNotifyFrame = curFrame
+      worldAny.pushSoundRequest?.({ kind: 'sound', soundId: 6 })
+    }
   }
   return entry
 }

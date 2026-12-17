@@ -35,13 +35,20 @@ describe('Ground item & lobby performance regressions', () => {
       isHovered: idx === 5,
     }))
     const boxes = layoutGroundItemLabels(inputs, 800, 600)
-    expect(boxes).toHaveLength(12)
+    // D2Client.dll 0x6FB09225..0x6FB09254: each label gets at most 12 passes of resolver 0x6FB08DE0
+    // (passes 0..6 move up by `o.top - bottom - 3`, passes 7..11 move right by `o.right - left + 1`);
+    // a label still overlapping after pass 11 is dropped. Labels 1..8 stack upward (label 8 needs the
+    // 7 vertical passes), labels 9..11 then step right along the top row, and label 12 runs out of
+    // passes at the right screen edge, so 11 of these 12 stacked labels are placed.
+    expect(boxes).toHaveLength(11)
+    expect(boxes.map(b => b.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
     for (let i = 0; i < boxes.length; i += 1) {
       for (let j = i + 1; j < boxes.length; j += 1) {
         const a = boxes[i]!
         const b = boxes[j]!
-        const xOverlap = a.x < b.x + b.width + 2 && a.x + a.width + 2 > b.x
-        const yOverlap = a.y < b.y + b.height + 2 && a.y + a.height + 2 > b.y
+        // 0x6FB08E90..0x6FB08EC0 inclusive overlap test (horizontal neighbours sit 1px apart, 0x6FB08F33)
+        const xOverlap = a.x <= b.x + b.width && a.x + a.width >= b.x
+        const yOverlap = a.y <= b.y + b.height && a.y + a.height >= b.y
         expect(xOverlap && yOverlap).toBe(false)
       }
     }

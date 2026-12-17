@@ -146,15 +146,19 @@ describe('AutomapView act-mode merge offsets (issue #845)', () => {
     const automap = new AutomapView({ initialMode: 'level' })
     automap.setContext(0x113c, 0, 1, viewA)
 
+    // D2Client.dll 0x6FB11490 (0x6FB116EA..0x6FB11714 & 0x6FB11A25): player corpses are emitted only
+    // when mode === 17 and the corpse owner matches the local player; another player's corpse or an
+    // unowned corpse without a local player is excluded.
     const snap = automap.buildSnapshot([
-      { kind: 'player', id: 1, classId: 1, x: 10, y: 10, mode: 1, lifePct: 100, name: 'AllySorceress' },
-      { kind: 'player', id: 2, classId: 1, x: 12, y: 10, mode: 17, isCorpse: true, lifePct: 0, name: 'DeadPlayer' },
+      { kind: 'player', id: 1, classId: 1, x: 10, y: 10, mode: 1, lifePct: 100, isLocalPlayer: true, name: 'AllySorceress' },
+      { kind: 'player', id: 2, classId: 1, x: 12, y: 10, mode: 17, isCorpse: true, corpseOwnerId: 1, lifePct: 0, name: 'DeadPlayer' },
+      { kind: 'player', id: 9, classId: 1, x: 13, y: 10, mode: 17, isCorpse: true, corpseOwnerId: 99, lifePct: 0, name: 'OtherDeadPlayer' },
       { kind: 'monster', id: 3, classId: 0, x: 14, y: 10, mode: 12, isCorpse: true, lifePct: 0, name: 'DeadSkeleton' },
       { kind: 'monster', id: 4, classId: 0, x: 16, y: 10, mode: 1, lifePct: 100, name: 'HostileSkeleton' },
       { kind: 'monster', id: 5, classId: 338, x: 18, y: 10, mode: 1, lifePct: 100, ownerType: 'player', name: 'Mercenary' },
       { kind: 'monster', id: 6, classId: 357, x: 20, y: 10, mode: 1, lifePct: 100, ownerType: 'player', name: 'Valkyrie' },
       { kind: 'monster', id: 7, classId: 148, x: 22, y: 10, mode: 1, lifePct: 100, isNpc: true, name: 'Akara' },
-    ])
+    ] as never)
 
     expect(snap.entityDots).toEqual([
       expect.objectContaining({ name: 'AllySorceress', kind: 'ally' }),

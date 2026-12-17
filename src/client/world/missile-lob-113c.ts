@@ -23,12 +23,21 @@ export function lobFrames(distSubTiles: number, dwVelocity: number): number {
   return Math.max(1, Math.trunc((d << 16) / (dwVelocity << 4)))
 }
 
-/** `0x6fb77c80`: the z part of the lob trajectory. */
-export function lobTraj3d(frames: number, height = LOB_DEFAULT_HEIGHT): Traj3dZ {
+/** `0x6fb77c80`: ballistic lob trajectory (`flags |= 0x2`, `ballisticFrames = max(1, frames)`, `az = az || -0x1000`). */
+export function lobTraj3d(frames: number, height = LOB_DEFAULT_HEIGHT, az = LOB_DEFAULT_AZ): Traj3dZ {
   const n = Math.max(1, frames)
   const z = height << 11
-  const az = LOB_DEFAULT_AZ
-  const half = Math.trunc((n * n * az) / 2)
+  const effAz = az !== 0 ? az : LOB_DEFAULT_AZ
+  const half = Math.trunc((n * n * effAz) / 2)
   const vz = Math.trunc((-z - half) / n)
-  return { z, vz, az, targetZ: 0, rising: false, stopped: false }
+  return {
+    z,
+    vz,
+    az: effAz,
+    targetZ: 0,
+    rising: false,
+    stopped: false,
+    ballisticCountdown: true,
+    ballisticFrames: n,
+  }
 }

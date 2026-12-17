@@ -1,6 +1,6 @@
 import type { WorldPanelsHud } from '../world-panels.ts'
 import { drawUpgradeMarks, upgradeSuffix } from '../item-badges.ts'
-import { D2FontRenderer, type D2ColorCode } from '../font.ts'
+import { D2FontRenderer, type D2ColorCode, type D2FontName } from '../font.ts'
 import { getEffectiveItemReqClass, isUiItemUnidentified, type UiInventoryItem } from '../inventory.ts'
 import type { WeaponDamageInfo } from '../../../common/items/inventory-model.ts'
 import type { CharacterClassCode } from '../../../common/units/classes.ts'
@@ -247,6 +247,8 @@ export interface MonsterTargetHudInfo {
     readonly cold?: number | undefined
     readonly poison?: number | undefined
   } | undefined
+  /** `D2Client.dll 0x6FB70986`: `true` when hovering a dead monster corpse (`mode === 12`) outside town. */
+  readonly isCorpse?: boolean | undefined
   /** Legacy compatibility fields */
   readonly affixes?: readonly string[] | undefined
   readonly subType?: string | undefined
@@ -315,6 +317,15 @@ export const CHAMPION_SUBTYPE_TBL_KEYS: Readonly<Record<string, string>> = {
  * per `D2Client.dll` `sub_6FACFDD0` (`0x6FACFDD0`), `sub_6FB70850` (`0x6FB70850`),
  * and `sub_6FAD0620` (`0x6FAD0620`).
  */
+/**
+ * `D2Client.dll 0x6FB70AC2..0x6FB70B16`: 13 monster class IDs whose lifebar title always draws in gold
+ * (Act/quest bosses + Uber bosses: 211 Duriel, 229 Radament, 242 Mephisto, 243 Diablo, 333 diabloclone,
+ * 544 Baal, 570 Baal clone, 704..709 Uber bosses).
+ */
+export const GOLD_BOSS_HCIDX_113C: ReadonlySet<number> = new Set([
+  211, 229, 242, 243, 333, 544, 570, 704, 705, 706, 707, 708, 709,
+])
+
 export function resolveMonsterTitleAndColor(
   target: MonsterTargetHudInfo,
   locale: 'en' | 'zh' = 'en',
@@ -330,11 +341,26 @@ export function resolveMonsterTitleAndColor(
       monsterDisplayName(rawKey, locale === 'en' ? 'ENG' : 'CHI') ??
       target.name)
 
+  // D2Client.dll 0x6FB70986..0x6FB70ABE: corpse hover (`mode === 12`, non-town) appends `string#2315`
+  // (`0x90B`, parenthesized when non-English) and uses color index 1 (red).
+  if (target.isCorpse) {
+    const corpseWord = lookupMonsterTblString('string#2315', locale) ?? lookupMonsterTblString('Corpse', locale) ?? 'Corpse'
+    const suffix = locale === 'en' ? corpseWord : `(${corpseWord})`
+    const displayName = `${baseName} ${suffix}`.trim()
+    return {
+      displayName,
+      paddedTitle: `  ${displayName}  `,
+      titleColor: 'red',
+    }
+  }
+
+  // D2Client.dll 0x6FB70ABE..0x6FB70B1D: non-unique/non-superunique gold coloring checks only the
+  // 13 hardcoded hcIdx values (NOT MonStats.boss=1, so normal Putrid Defilers 546..550 and
+  // baalcrabstairs 559 stay white when hcIdx is known).
   const isGoldRank =
     target.rank === 'unique' ||
     target.rank === 'superunique' ||
-    target.rank === 'boss' ||
-    Boolean(target.isBoss)
+    (target.hcIdx !== undefined ? GOLD_BOSS_HCIDX_113C.has(target.hcIdx) : target.rank === 'boss')
 
   if (isGoldRank) {
     if (
@@ -442,6 +468,7 @@ export function computeMonsterLifebarLayout(
   textWidth: number,
   hp: number,
   maxHp: number,
+  isCorpse = false,
 ): MonsterLifebarLayout {
   const y = 32
   const barHeight = 17
@@ -449,7 +476,7 @@ export function computeMonsterLifebarLayout(
   const bottom = y + 4
   const barWidth = Math.max(128, Math.ceil(textWidth))
 
-  if (hp <= 0 || (leftPanelOpen && rightPanelOpen)) {
+  if ((!isCorpse && hp <= 0) || (leftPanelOpen && rightPanelOpen)) {
     const centerX = Math.floor(canvasWidth / 2)
     const left = Math.floor(centerX - barWidth / 2)
     return {
@@ -478,8 +505,7 @@ export function computeMonsterLifebarLayout(
   const right = left + barWidth
 
   const safeMaxHp = maxHp > 0 ? maxHp : 1
-  const rawRatio = Math.floor((hp * 128) / safeMaxHp)
-  const fillRatio128 = Math.max(2, Math.min(128, rawRatio))
+  const fillRatio128 = isCorpse || hp <= 0 ? 0 : Math.max(2, Math.min(128, Math.floor((hp * 128) / safeMaxHp)))
   const fillWidth = Math.floor((barWidth * fillRatio128) / 128)
 
   return {
@@ -601,10 +627,16 @@ export function buildMonsterHoverSubtext(
   locale: 'en' | 'zh' = 'en',
   showResists = false,
 ): MonsterHoverSubtextResult {
-  const raceText = target.isUndead
-    ? (lookupMonsterTblString('UndeadDescriptX', locale) ?? 'Undead')
-    : target.isDemon
-      ? (lookupMonsterTblString('DemonID', locale) ?? 'Demon')
+  // D2Client.dll 0x6FB70B64..0x6FB70C65: corpse hover clears subtext buffer [0x6FBCC780] = 0 and skips immunities.
+  if (target.isCorpse) {
+    return { line1: '', line1Colored: '', line1Y: 55, line2: '', line2Colored: '', line2Y: 55 }
+  }
+
+  // D2Client.dll 0x6FB70B8D..0x6FB70BA7: Demon (D2Common.#10255 -> 0x275E) is checked BEFORE Undead (#10239 -> 0x275D).
+  const raceText = target.isDemon
+    ? (lookupMonsterTblString('DemonID', locale) ?? 'Demon')
+    : target.isUndead
+      ? (lookupMonsterTblString('UndeadDescriptX', locale) ?? 'Undead')
       : ''
 
   const rawDesc = (target.descKey ?? target.descStr ?? '').trim()
@@ -614,12 +646,16 @@ export function buildMonsterHoverSubtext(
 
   let abilityPlain = ''
   let abilityColorPrefix = ''
+  let line1 = ''
 
-  // D2Client.dll 0x6FACFDD0:
-  // - Prepend MonStats DescStr FIRST (0x6FACFE90..0x6FACFED5).
-  // - Suppress modifiers for Uber bosses hcIdx 704..709 (0x2C0..0x2C5, 0x6FACFEDE..0x6FACFEEA).
-  // - Walk at most 9 mod slots on ANY non-minion monster with displayed mod slots, joining with
-  //   a single space [0x6FBD23D0] and stopping once font-6 pixel width would exceed 480px (0x1E0).
+  // D2Client.dll 0x6FB701E0 -> 0x6FACFDD0:
+  // - Called for MONFLAG_UNIQUE (0x08: unique/superunique/champion) and MONFLAG_MINION (0x10).
+  // - Parameter `eax`/`si` is `raceStrId` (0x275E Demon / 0x275D Undead), NOT `MonStats.DescStr`.
+  // - Minion (`0x6FACFE1A..0x6FACFE72`): `<race>` + `0xF9B` (" ", string.tbl #3995) + `0xC95` ("Minion").
+  // - Unique/SuperUnique/Champion (`0x6FACFE80..0x6FACFFAB`): writes `raceStrId` first, suppresses
+  //   modifiers for Uber bosses hcIdx 704..709 (`0x2C0..0x2C5`), walks at most 9 mod slots, joins
+  //   with single space `[0x6FBD23D0]` (`0x6FAD065C`), stops once font-6 width exceeds 480px (`0x1E0`).
+  // - Normal/non-unique boss (`0x6FB70BBC..0x6FB70C58`): `<race>` + `0xF9B` (" ") + `DescStr` (skipping `0x1506` dummy).
   const isUberBoss = target.hcIdx !== undefined && target.hcIdx >= 704 && target.hcIdx <= 709
   const estimateFont6Px = (text: string): number => {
     let px = 0
@@ -629,10 +665,14 @@ export function buildMonsterHoverSubtext(
     return px
   }
 
+  const isUniqueOrChampion =
+    target.rank === 'unique' || target.rank === 'superunique' || target.rank === 'champion'
+
   if (target.rank === 'minion') {
     abilityPlain = lookupMonsterTblString('minion', locale) ?? 'Minion'
     abilityColorPrefix = ''
-  } else {
+    line1 = raceText !== '' ? `${raceText} ${abilityPlain}` : abilityPlain
+  } else if (isUniqueOrChampion) {
     const rawMods =
       !isUberBoss
         ? ((target.modifiers && target.modifiers.length > 0 ? target.modifiers : (target.affixes ?? [])).slice(0, 9))
@@ -651,8 +691,8 @@ export function buildMonsterHoverSubtext(
       return true
     }
 
-    if (descText) {
-      tryAppendPart(descText)
+    if (raceText) {
+      tryAppendPart(raceText)
     }
     for (const mod of rawMods) {
       const normalizedMod = String(mod).trim().toLowerCase()
@@ -674,36 +714,29 @@ export function buildMonsterHoverSubtext(
         if (!tryAppendPart(label)) break
       }
     }
-
-    if (lineParts.length > 0) {
-      abilityPlain = lineParts.join(' ')
-    } else if (target.rank !== 'unique' && target.rank !== 'superunique') {
-      const rawSubType = (target.subType ?? '').trim()
-      const cleanSubType =
-        rawSubType.toLowerCase() === 'dummy'
-          ? ''
-          : rawSubType.includes(' · ')
-            ? (locale === 'en' ? rawSubType.split(' · ')[0]! : rawSubType.split(' · ').slice(-1)[0]!)
-            : rawSubType
-      abilityPlain = cleanSubType
+    line1 = lineParts.join(' ')
+    abilityColorPrefix = target.rank === 'champion' ? 'ÿc3' : 'ÿc4'
+  } else {
+    const rawSubType = (target.subType ?? '').trim()
+    const cleanSubType =
+      rawSubType.toLowerCase() === 'dummy'
+        ? ''
+        : rawSubType.includes(' · ')
+          ? (locale === 'en' ? rawSubType.split(' · ')[0]! : rawSubType.split(' · ').slice(-1)[0]!)
+          : rawSubType
+    abilityPlain = descText || cleanSubType
+    if (raceText !== '' && abilityPlain !== '') {
+      line1 = `${raceText} ${abilityPlain}`
+    } else if (raceText !== '') {
+      line1 = raceText
+    } else if (abilityPlain !== '') {
+      line1 = abilityPlain
     }
-
-    if (target.rank === 'unique' || target.rank === 'superunique' || target.rank === 'boss' || target.isBoss) {
+    if (target.hcIdx !== undefined ? GOLD_BOSS_HCIDX_113C.has(target.hcIdx) : target.rank === 'boss') {
       abilityColorPrefix = 'ÿc4'
-    } else if (target.rank === 'champion') {
-      abilityColorPrefix = 'ÿc3'
     } else {
       abilityColorPrefix = ''
     }
-  }
-
-  let line1 = ''
-  if (raceText !== '' && abilityPlain !== '') {
-    line1 = `${raceText}  ${abilityPlain}`
-  } else if (raceText !== '') {
-    line1 = raceText
-  } else if (abilityPlain !== '') {
-    line1 = abilityPlain
   }
   const line1Colored =
     line1 !== '' && abilityColorPrefix !== '' ? `${abilityColorPrefix}${line1}` : line1
@@ -981,7 +1014,7 @@ export function drawMonsterTargetBarImpl(
     readonly locale?: 'en' | 'zh'
   },
 ): void {
-  if (!monster || monster.hp <= 0) return
+  if (!monster || (!monster.isCorpse && monster.hp <= 0)) return
   const leftPanelOpen = options?.leftPanelOpen ?? false
   const rightPanelOpen = options?.rightPanelOpen ?? false
   const canvasWidth = options?.canvasWidth ?? 800
@@ -996,17 +1029,23 @@ export function drawMonsterTargetBarImpl(
     textWidth,
     monster.hp,
     monster.maxHp,
+    Boolean(monster.isCorpse),
   )
   if (!layout.visible) return
 
-  // 1. Lifebar Plaque Background (`D2Win.dll` `Ordinal_10070` dark semi-transparent box)
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.72)'
-  ctx.fillRect(layout.left, layout.top, layout.barWidth, layout.barHeight)
-
-  // 2. Red Health Fill (`paletteIdx = 132` crimson fill, `(barWidth * fillRatio128) >> 7`)
-  if (layout.fillWidth > 0) {
-    ctx.fillStyle = 'rgba(156, 20, 20, 0.88)'
-    ctx.fillRect(layout.left, layout.top, layout.fillWidth, layout.barHeight)
+  // 1. Non-overlapping Health Fill (`D2Win.dll` `0x6F8F34A3..0x6F8F3508` `DrawPopupText`):
+  //    Left `[left, left + fillWidth]` uses `nearest(0x50, 0, 0)` = Act 1 palette idx 5 `RGB(92, 0, 0)`
+  //    at `drawMode = 1` (50% alpha); remainder `[left + fillWidth, left + barWidth]` uses palette 0
+  //    black at `drawMode = 2` (75% alpha).
+  const clampedFillW = Math.max(0, Math.min(layout.barWidth, layout.fillWidth))
+  if (clampedFillW > 0) {
+    ctx.fillStyle = 'rgba(92, 0, 0, 0.5)'
+    ctx.fillRect(layout.left, layout.top, clampedFillW, layout.barHeight)
+  }
+  const remW = layout.barWidth - clampedFillW
+  if (remW > 0) {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.75)'
+    ctx.fillRect(layout.left + clampedFillW, layout.top, remW, layout.barHeight)
   }
 
   // 3. Centered `font16` Title (`"  " + Name + "  "` at `y = 32`)
@@ -1026,14 +1065,15 @@ export function drawMonsterTargetBarImpl(
 
   if (subtext.line1 !== '') {
     let line1ToDraw = subtext.line1Colored
-    if (font.measureText(subtext.line1, 'font6') > maxLine1Width && line1ToDraw.includes('  ')) {
-      const plainTokens = subtext.line1.split('  ')
-      const coloredTokens = subtext.line1Colored.split('  ')
+    const line1Sep = line1ToDraw.includes('  ') ? '  ' : ' '
+    if (font.measureText(subtext.line1, 'font6') > maxLine1Width && line1ToDraw.includes(line1Sep)) {
+      const plainTokens = subtext.line1.split(line1Sep)
+      const coloredTokens = subtext.line1Colored.split(line1Sep)
       let count = plainTokens.length
-      while (count > 1 && font.measureText(plainTokens.slice(0, count).join('  '), 'font6') > maxLine1Width) {
+      while (count > 1 && font.measureText(plainTokens.slice(0, count).join(line1Sep), 'font6') > maxLine1Width) {
         count -= 1
       }
-      line1ToDraw = coloredTokens.slice(0, count).join('  ')
+      line1ToDraw = coloredTokens.slice(0, count).join(line1Sep)
     }
     font.drawText(ctx, line1ToDraw, layout.centerX, subtext.line1Y, {
       font: 'font6',
@@ -1324,7 +1364,10 @@ export function drawItemTooltipImpl(
     lines.push({ text: `${requireTbl('cost', this.lang)}${item.buyCost}`, color: 'white', font: 'font16' })
   } else if (vendorOpen && this.activeVendorDescriptor) {
     if (this.repairCursorMode && this.activeVendorDescriptor.canRepair) {
-      if (item.repairCost !== undefined && item.repairCost > 0) {
+      // D2Client.dll 0x6FAF6365..0x6FAF6395: unidentified item -> TBL 0x0FB6 through 0x6FB6F5F0(1) (red).
+      if (item.repairUnidentified) {
+        lines.push({ text: requireTbl('string#4022', this.lang), color: 'red', font: 'font16' })
+      } else if (item.repairCost !== undefined) {
         lines.push({ text: `${requireTbl('Repair', this.lang)}${item.repairCost}`, color: 'white', font: 'font16' })
       }
     } else if (item.sellCost !== undefined) {
@@ -1537,15 +1580,17 @@ export function drawItemTooltipImpl(
       font: 'font16',
     })
   }
-  // Ground Truth (D2Client.dll 0x6fb43d89..0x6fb43da3):
-  // ITEMS_CheckItemFlag(pItem, IFLAG_IDENTIFIED (0x10), 4054, __FILE__) gates "Required Level: %d" (0x6fb3de40);
+  // Ground Truth (D2Client.dll 0x6fb43d89..0x6fb43da3 & 0x6fb3de40..0x6fb3ded2):
+  // ITEMS_CheckItemFlag(pItem, IFLAG_IDENTIFIED (0x10), 4054, __FILE__) gates Required Level (`0x6fb3de40`),
+  // which builds TBL[#0x0D8D] ('ItemStats1p') + TBL[#0x0F9B] (' ') + sprintf('%i', reqLevel);
   // when unidentified, je 0x6fb43dd4 skips required level formatting completely.
+  const reqLevelPrefix = requireTbl('ItemStats1p', this.lang)
   const displayReqLevel = unid ? undefined : item.reqLevel
   // For socketables (gems/runes), Required Level is placed at the bottom after the 4 slot bonus lines per 1.13c.
-  // D2Client.dll (0x6fb42c7b / 0x6fb43db2) suppresses "Required Level: %d" when nRequiredLevel <= 1.
+  // D2Client.dll (0x6fb42c7b / 0x6fb43db2) suppresses Required Level when nRequiredLevel <= 1.
   if (!socketableInfo && displayReqLevel !== undefined && displayReqLevel > 1) {
     lines.push({
-      text: (isEn ? 'Required Level: ' : '需要等级: ') + displayReqLevel,
+      text: `${reqLevelPrefix} ${displayReqLevel}`,
       color: playerCtx.level < displayReqLevel ? 'red' : 'white',
       font: 'font16',
     })
@@ -1641,7 +1686,9 @@ export function drawItemTooltipImpl(
       for (const st of activeStats) {
         if (
           socketableInfo &&
-          (st.text.startsWith('Required Level:') || st.text.startsWith('需要等级:'))
+          (st.text.startsWith('Required Level:') ||
+            st.text.startsWith('需要等级:') ||
+            st.text.startsWith(reqLevelPrefix))
         ) {
           continue
         }
@@ -1661,7 +1708,7 @@ export function drawItemTooltipImpl(
             : undefined
       if (socketableReqLevel !== undefined) {
         lines.push({
-          text: (isEn ? 'Required Level: ' : '需要等级: ') + socketableReqLevel,
+          text: `${reqLevelPrefix} ${socketableReqLevel}`,
           color: playerCtx.level < socketableReqLevel ? 'red' : 'white',
           font: 'font16',
         })
@@ -1738,31 +1785,57 @@ export function drawItemTooltipImpl(
     }
   }
 
-  // Viewport Dimensions & Dynamic Vertical Flip / Clamping (`showitems.cpp` `0x6fb47fd8`)
-  const lineH = 16, padX = 8, padY = 8
-  const maxW = Math.max(...lines.map(l => font.measureText(l.text, l.font)))
-  const boxW = maxW + padX * 2
-  const boxH = lines.length * lineH + padY * 2
+  // D2Win.dll `#10110` (`0x6F8F33A0` `DrawPopupText`):
+  // - `boxW = GetTextWidth + 8`, `boxH = GetBlockHeight` (`16*n` ENG / `14*n` CHI for Font16).
+  // - Auto-shrinks font while `boxH > viewportHeight - 10`: `font16` -> `font8` -> `font6`.
+  // - Clamps `bx in [0, viewportWidth - boxW]` and `yBottom in [boxH - 5, viewportHeight - 5]`.
+  const fontLineHeight113c = (f: D2FontName): number => {
+    if (f === 'font16') return isEn ? 16 : 14
+    if (f === 'font8') return 14
+    return 10
+  }
+  let popupFont: D2FontName = 'font16'
+  let lineH = fontLineHeight113c(popupFont)
+  let boxH = lines.length * lineH
+  if (boxH > viewportHeight - 10) {
+    popupFont = 'font8'
+    lineH = fontLineHeight113c(popupFont)
+    boxH = lines.length * lineH
+    if (boxH > viewportHeight - 10) {
+      popupFont = 'font6'
+      lineH = fontLineHeight113c(popupFont)
+      boxH = lines.length * lineH
+    }
+  }
+  const effectiveLines =
+    popupFont === 'font16'
+      ? lines
+      : lines.map((l) => ({ ...l, font: popupFont }))
+  const maxW = Math.max(...effectiveLines.map(l => font.measureText(l.text, l.font)))
+  const boxW = maxW + 8
 
   const rawBy = hover.y < 280 ? hover.y + 24 : hover.y - boxH - 8
-  const bx = Math.max(8, Math.min(viewportWidth - boxW - 8, Math.round(hover.x - boxW / 2)))
-  const maxTop = Math.max(8, viewportHeight - boxH - 8)
-  const topMargin = (hover.y < 280 || maxTop < 44) ? 8 : 44
-  const by = Math.max(topMargin, Math.min(viewportHeight - boxH - 8, rawBy))
+  const bx = Math.max(0, Math.min(Math.max(0, viewportWidth - boxW), Math.round(hover.x - boxW / 2)))
+  const minYBottom = boxH - 5
+  const maxYBottom = Math.max(minYBottom, viewportHeight - 5)
+  const rawYBottom = rawBy + boxH
+  const clampedYBottom = Math.max(minYBottom, Math.min(maxYBottom, rawYBottom))
+  const by = Math.max(0, clampedYBottom - boxH)
   this.lastTooltipRect = { bx, by, boxW, boxH }
 
   // Rendering: Translucent black background (`STONE_BOX_BG_FILL`) with NO border stroke
   ctx.fillStyle = STONE_BOX_BG_FILL
   ctx.fillRect(bx, by, boxW, boxH)
 
-  lines.forEach((l, idx) => {
-    font.drawText(ctx, l.text, bx + Math.round(boxW / 2), by + padY + 12 + idx * lineH, {
+  const baselineOffset = Math.max(8, Math.round(lineH * 0.75))
+  effectiveLines.forEach((l, idx) => {
+    font.drawText(ctx, l.text, bx + Math.round(boxW / 2), by + baselineOffset + idx * lineH, {
       font: l.font,
       color: l.color,
       align: 'center',
     })
   })
-  drawUpgradeMarks(ctx, font, lines[0]!.text, upgrade, bx + Math.round(boxW / 2), by + padY + 12)
+  drawUpgradeMarks(ctx, font, effectiveLines[0]!.text, upgrade, bx + Math.round(boxW / 2), by + baselineOffset)
 }
 /**
  * Draw the authentic Diablo II v1.13c In-Game Escape Menu (`D2Client.dll` `gmenu.cpp` `0x6fb15230..0x6fb15555`

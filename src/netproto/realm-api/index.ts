@@ -67,7 +67,9 @@ export {
   RealmGameFrameType,
   RealmGameWsStream,
   connectRealmGameWsStream,
+  decodeRealmGameControlPayload,
   decodeRealmGameFrame,
+  encodeRealmGameControlS2c,
   encodeRealmGameFrame,
   encodeRealmGameHelloC2s,
   encodeRealmGameHelloS2c,
@@ -78,6 +80,7 @@ export {
   uuidStringToBytes,
   type ConnectRealmGameWsStreamOptions,
   type EncodeRealmGameFrameInput,
+  type RealmGameControlPayload,
   type RealmGameFrame,
   type RealmGameFrameTypeCode,
 } from './game-frame.ts'

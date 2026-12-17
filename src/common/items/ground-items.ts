@@ -1722,46 +1722,115 @@ export interface GroundItemLabelBox {
   readonly isHovered?: boolean | undefined
 }
 
+export interface GroundItemLabelLayoutOptions {
+  readonly leftPanelOpen?: boolean | undefined
+  readonly rightPanelOpen?: boolean | undefined
+  readonly maxLabels?: number | undefined
+}
+
+/**
+ * `D2Client.dll` `0x6FB08DE0` (ground-label overlap resolver), one pass. Mutates `r` in place.
+ * Returns `true` when `r` overlaps no placed label, `false` after moving it (the caller retries).
+ *
+ * - `0x6FB08DF8..0x6FB08E03`: `left < minX` -> `right += minX - left`, `left = 6`.
+ * - `0x6FB08E0D..0x6FB08E21`: `top < 6` -> `bottom += 6 - top`, `top = 6`.
+ * - `0x6FB08E27..0x6FB08E3C`: `right >= maxX` -> shift left by `right - maxX + 1`.
+ * - `0x6FB08E3E..0x6FB08E50`: `bottom >= screenH - 48` -> shift up by `bottom - (screenH - 48)`.
+ * - `0x6FB08E90..0x6FB08EC0`: overlap test `left <= o.right && right >= o.left && top <= o.bottom && bottom >= o.top`.
+ * - pass <= 6 (`0x6FB08F4B..0x6FB08FA1`): vertical; `(bottom - top) / 2 != 0 && top <= screenH - 48` ->
+ *   shift by `o.top - bottom - 3`, else by `o.bottom - top + 5`.
+ * - pass > 6 (`0x6FB08EE5..0x6FB08F40`): horizontal; `(right - left) / 2 != 0 && left >= maxX` (`0x6FB08EF5`) ->
+ *   shift by `o.left - right - 1`, else by `o.right - left + 1`.
+ */
+export function resolveGroundLabelOverlapPass113c(
+  r: { left: number; top: number; right: number; bottom: number },
+  placed: readonly { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }[],
+  pass: number,
+  minX: number,
+  maxX: number,
+  screenH: number,
+): boolean {
+  const maxBottom = screenH - 48
+  if (r.left < minX) {
+    r.right += minX - r.left
+    r.left = 6
+  }
+  if (r.top < 6) {
+    r.bottom += 6 - r.top
+    r.top = 6
+  }
+  if (r.right >= maxX) {
+    const d = r.right - maxX + 1
+    r.right -= d
+    r.left -= d
+  }
+  if (r.bottom >= maxBottom) {
+    const d = r.bottom - maxBottom
+    r.bottom -= d
+    r.top -= d
+  }
+  for (const o of placed) {
+    if (!(r.left <= o.right && r.right >= o.left && r.top <= o.bottom && r.bottom >= o.top)) continue
+    if (pass > 6) {
+      const d =
+        Math.trunc((r.right - r.left) / 2) !== 0 && r.left >= maxX ? o.left - r.right - 1 : o.right - r.left + 1
+      r.left += d
+      r.right += d
+    } else {
+      const d =
+        Math.trunc((r.bottom - r.top) / 2) !== 0 && r.top <= maxBottom ? o.top - r.bottom - 3 : o.bottom - r.top + 5
+      r.top += d
+      r.bottom += d
+    }
+    return false
+  }
+  return true
+}
+
 export function layoutGroundItemLabels(
   labels: readonly GroundItemLabelInput[],
   viewportW = 800,
   viewportH = 600,
+  options?: GroundItemLabelLayoutOptions,
 ): readonly GroundItemLabelBox[] {
+  const leftOpen = Boolean(options?.leftPanelOpen)
+  const rightOpen = Boolean(options?.rightPanelOpen)
+  // D2Client.dll 0x6FB0916A..0x6FB0919C ([0x6FBCC414]): 1 (right panel) -> maxX = W/2 - 32;
+  // 2 (left panel) -> minX = W/2. With both open the hover/label pass is not reached.
+  if (leftOpen && rightOpen) return []
+  const minX = leftOpen ? Math.trunc(viewportW / 2) : 0
+  const maxX = rightOpen ? Math.trunc(viewportW / 2) - 0x20 : viewportW
+  // D2Client.dll 0x6FB09087 (`cmp ebp, 0x20`): hard 32-label cap
+  const maxLabels = Math.max(0, Math.min(32, options?.maxLabels ?? 32))
+
   const placed: GroundItemLabelBox[] = []
-  const xOverlaps: GroundItemLabelBox[] = []
+  const placedRects: { left: number; top: number; right: number; bottom: number }[] = []
+
   for (const item of labels) {
+    if (placed.length >= maxLabels) break
     const txt = item.text ?? item.label ?? ''
     const w = item.width ?? Math.max(40, txt.length * 7 + 12)
     const h = item.height ?? 18
-    const x = Math.max(0, Math.min(Math.max(0, viewportW - w), Math.round(item.screenX - w / 2)))
-    let y = Math.max(0, Math.min(Math.max(0, viewportH - h), Math.round(item.screenY - h)))
-    xOverlaps.length = 0
-    const xRight = x + w
-    for (let i = 0; i < placed.length; i += 1) {
-      const b = placed[i]!
-      if (x < b.x + b.width && xRight > b.x) {
-        xOverlaps.push(b)
+    // 0x6FB091A0..0x6FB091C8: anchor must lie in [minX, maxX] x [-8, screenH - 16]
+    if (item.screenX < minX || item.screenX > maxX) continue
+    if (item.screenY < -8 || item.screenY > viewportH - 16) continue
+    const left = Math.round(item.screenX - w / 2)
+    const top = Math.round(item.screenY - h)
+    const r = { left, top, right: left + w, bottom: top + h }
+    // 0x6FB09225..0x6FB09252: up to 12 resolver passes; unresolved labels are dropped (0x6FB09254)
+    let resolved = false
+    for (let pass = 0; pass < 12; pass += 1) {
+      if (resolveGroundLabelOverlapPass113c(r, placedRects, pass, minX, maxX, viewportH)) {
+        resolved = true
+        break
       }
     }
-    let safety = 0
-    while (safety < 100) {
-      let collided = false
-      const yBottom = y + h
-      for (let i = 0; i < xOverlaps.length; i += 1) {
-        const b = xOverlaps[i]!
-        if (y < b.y + b.height && yBottom > b.y) {
-          collided = true
-          break
-        }
-      }
-      if (!collided) break
-      if (y - (h + 2) >= 0) {
-        y -= h + 2
-      } else {
-        y += h + 2
-      }
-      safety++
-    }
+    // 0x6FB0925C..0x6FB09276: dropped when right > maxX, left < minX, or unresolved
+    if (!resolved || r.right > maxX || r.left < minX) continue
+    const x = r.left
+    const y = r.top
+    placedRects.push(r)
+
     placed.push({
       id: item.id,
       text: txt,
@@ -1769,8 +1838,8 @@ export function layoutGroundItemLabels(
       color: item.color ?? '#ffffff',
       x,
       y,
-      width: w,
-      height: h,
+      width: r.right - r.left,
+      height: r.bottom - r.top,
       ...(item.isHovered !== undefined ? { isHovered: item.isHovered } : {}),
     })
   }

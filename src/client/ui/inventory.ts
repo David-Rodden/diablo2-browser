@@ -449,12 +449,13 @@ export function resolveWeaponSwapTabClick(logicalX: number, logicalY: number): 0
 export const INV_CLOSE_BTN_BOUNDS = { x: 400 + 18, y: 60 + 385, w: 32, h: 32 } as const
 
 /**
- * D2Client.dll `0x6fb3cfb0` (`0x6fb3d118` & `0x6fb3d2a2`) + `Panel\invchar6.dc6` frames 4..7:
+ * D2Client.dll `0x6fb3cfb0` (`0x6fb3d0df..0x6fb3d132` & `0x6fb3d2a2..0x6fb3d2df`) + `Panel\invchar6.dc6` frames 4..7:
  * - Left gold coin button socket (`Panel\goldcoinbtn.dc6`, 2 frames of 20x18, row 0 transparent):
- *   drawn at `x = ox + 84 = 484`, `y = oy + 391 = 451` (`w = 20, h = 18`), filling the 20x16 dark socket (`relX = 84..103, relY = 392..407`).
+ *   drawn at `x = ox + 84 = 484`, `y = oy + 391 = 451` (`w = 20, h = 18`), frame 1 and `y + 1` when `[0x6fbcbe7c] != 0`.
  * - Vertical divider bar: `relX = 104..106` (3px wide).
  * - Right gold amount text recess: `relX = 107..196` (`w = 90`), `relY = 392..407` (`h = 16`),
- *   horizontally centered at `textX = ox + 152 = 552` and vertically centered at alphabetic baseline `textY = oy + 403 = 463`.
+ *   left-aligned in Font16 (`D2Win#10184(1)`) at `textX = W - ox - 0xD4 = ox + 108 = 508`,
+ *   baseline `textY = oy + 408 = 468`.
  */
 export const INV_GOLD_BTN_BOUNDS = {
   x: 400 + 84,
@@ -475,9 +476,104 @@ export const INV_GOLD_BOX_RECESS = {
   relY: 392,
   w: 90,
   h: 16,
-  textX: 400 + 152,
-  textY: 60 + 403,
+  textX: 400 + 108,
+  textY: 60 + 408,
 } as const
+
+/**
+ * Shared panel gold box renderer matching `D2Client.dll 0x6FB3CFB0`:
+ * - Mode 0 (Stash, `0x6FB3D137..0x6FB3D2DF`): draws `Panel\goldcoinbtn.dc6` at `(ox + 0x4B, oy + 22 LoD / oy + 218 Classic)`
+ *   with pressed frame 1 & `y + 1` when `pressed`, and renders plain `%d` `STAT_GOLDBANK` left-aligned in `font16`
+ *   at `(ox + 0xA5, oy + 40 LoD / oy + 236 Classic)`.
+ * - Mode 1 (Inventory, `0x6FB3D0DF..0x6FB3D132`): draws `Panel\goldcoinbtn.dc6` at `(ox + 84, oy + 391)`
+ *   with pressed frame 1 & `y + 1` when `pressed`, and renders plain `%d` `STAT_GOLD` left-aligned in `font16`
+ *   at `(ox + 108, oy + 408)`.
+ * - Mode 2 (Vendor / Gamble, `0x6FB3D00E..0x6FB3D0DA`, `0x6FB3D25D..0x6FB3D2A0`): renders `#0xCF3` (`'stash'`)
+ *   left-aligned at `(ox + 0x15, oy + 374)` and plain `%d` right-aligned at `(ox + 0xC6, oy + 374)` in `font16`.
+ * - Mode 3 (Stash-label-only, `0x6FB3D04F..0x6FB3D05A`, `0x6FB3D280..0x6FB3D2A0`): renders `#0xCF3` only at `(ox + 0x15, oy + 374)` in `font16`.
+ */
+export function drawPanelGoldBox113c(
+  ctx: CanvasRenderingContext2D,
+  font: D2FontRenderer,
+  mode: 0 | 1 | 2 | 3,
+  options: {
+    readonly ox: number
+    readonly oy: number
+    readonly gold: number
+    readonly goldCoinBtnImg?: HTMLImageElement | null | undefined
+    readonly pressed?: boolean | undefined
+    readonly expansion?: boolean | undefined
+    readonly lang?: 'ENG' | 'CHI' | undefined
+  },
+): void {
+  const amount = String(Math.floor(Math.max(0, options.gold)))
+  const pressed = Boolean(options.pressed)
+  const frame = pressed ? 1 : 0
+  if (mode === 0) {
+    const isLod = options.expansion !== false
+    const textX = options.ox + 0xa5
+    const textY = options.oy + (isLod ? 40 : 236)
+    const btnX = options.ox + 0x4b
+    const btnY = options.oy + (isLod ? 22 : 218) + (pressed ? 1 : 0)
+    font.drawText(ctx, amount, textX, textY, {
+      font: 'font16',
+      color: 'white',
+      align: 'left',
+    })
+    if (options.goldCoinBtnImg) {
+      ctx.drawImage(
+        options.goldCoinBtnImg,
+        frame * INV_GOLD_BTN_BOUNDS.w,
+        0,
+        INV_GOLD_BTN_BOUNDS.w,
+        INV_GOLD_BTN_BOUNDS.h,
+        btnX,
+        btnY,
+        INV_GOLD_BTN_BOUNDS.w,
+        INV_GOLD_BTN_BOUNDS.h,
+      )
+    }
+    return
+  }
+  if (mode === 1) {
+    const textX = options.ox + 108
+    const textY = options.oy + 408
+    const btnX = options.ox + INV_GOLD_BTN_BOUNDS.relX
+    const btnY = options.oy + INV_GOLD_BTN_BOUNDS.relY + (pressed ? 1 : 0)
+    font.drawText(ctx, amount, textX, textY, {
+      font: 'font16',
+      color: 'white',
+      align: 'left',
+    })
+    if (options.goldCoinBtnImg) {
+      ctx.drawImage(
+        options.goldCoinBtnImg,
+        frame * INV_GOLD_BTN_BOUNDS.w,
+        0,
+        INV_GOLD_BTN_BOUNDS.w,
+        INV_GOLD_BTN_BOUNDS.h,
+        btnX,
+        btnY,
+        INV_GOLD_BTN_BOUNDS.w,
+        INV_GOLD_BTN_BOUNDS.h,
+      )
+    }
+    return
+  }
+  const textY = options.oy + 374
+  if (mode === 2) {
+    font.drawText(ctx, amount, options.ox + 0xc6, textY, {
+      font: 'font16',
+      color: 'white',
+      align: 'right',
+    })
+  }
+  font.drawText(ctx, requireTbl('stash', options.lang ?? 'CHI'), options.ox + 0x15, textY, {
+    font: 'font16',
+    color: 'white',
+    align: 'left',
+  })
+}
 
 /**
  * Resolves the authentic DC6 sprite rectangle from the items atlas for a given item.
@@ -760,8 +856,10 @@ export function computeCursorItemGridPlacement(
 
   const w = Math.max(1, Math.trunc(cursorItem.invWidth || 1))
   const h = Math.max(1, Math.trunc(cursorItem.invHeight || 1))
-  const pxW = w * 28
-  const pxH = h * 28
+  // D2Client.dll 0x6FB44647 -> 0x6FB1E930: query actual DC6 sprite pixel dimensions when available.
+  const spriteRect = resolveItemSpriteRect(cursorItem as ResolvableItem, BAKED_UI_MANIFEST.itemRects)
+  const pxW = spriteRect && spriteRect.w > 0 ? spriteRect.w : w * 28
+  const pxH = spriteRect && spriteRect.h > 0 ? spriteRect.h : h * 28
 
   let col =
     (w & 1) === 0
@@ -1091,15 +1189,53 @@ export function isUiItemUnidentified(item: UiInventoryItem): boolean {
 }
 
 /**
- * Ground Truth (D2Client.dll 1.13c @ 0x6fb3c600..0x6fb3c710 & 0x6fbbb330..0x6fbbb334):
- * Palette tint indices used by `INVENTORY_DrawGridItems` (`0x6fb458a0..0x6fb45b58`):
- * - Index 0 (`RGB(128, 0, 0)`): Red backdrop — unusable, unmet requirements, unidentified, or gamble mystery item
- * - Index 1 (`RGB(0, 128, 0)`): Green backdrop — hovered cell only when holding an item on cursor (`pCursorItem != NULL` at `0x6fb45a04`)
- * - Index 2 (`RGB(0, 0, 128)`): Blue backdrop — usable / equippable item
+ * Ground Truth (D2Client.dll 1.13c @ 0x6fb3c600..0x6fb3c712, table `0x6fbbb330..0x6fbbb334`):
+ * 5-entry tint palette passed to `D2gfx#10014` (`0x6fabd0ba`) with `eDrawMode = 0` (`DRAWMODE_TRANS25` = `0.25` alpha):
+ * - Index 0 (`RGB(128, 0, 0)`, `0x6fb3c6b0`): red — requirements not met and the other red clauses of
+ *   `0x6fb45ab8..0x6fb45b47`; blocked cursor footprint (`0x6fb3e58c`).
+ * - Index 1 (`RGB(0, 128, 0)`, `0x6fb3c6be`): green — the hovered item while the cursor is empty
+ *   (`0x6fb459f7..0x6fb45a35`); free cursor footprint (`0x6fb3e520`).
+ * - Index 2 (`RGB(0, 0, 128)`, `0x6fb3c6d1`): blue — usable identified item (`0x6fb45b25`).
+ * - Index 3 (`RGB(128, 128, 0)`, `0x6fb3c6e4`): yellow — the single item a held item would swap with
+ *   (`0x6fb3e5c4`).
+ * - Index 4 (`RGB(128, 64, 64)`, `0x6fb3c6fa`): unidentified item that meets requirements (`0x6fb45b10`).
  */
-export const GRID_ITEM_BG_RED = 'rgba(72, 18, 18, 0.50)'
-export const GRID_ITEM_BG_GREEN = 'rgba(46, 68, 36, 0.55)'
-export const GRID_ITEM_BG_BLUE = 'rgba(20, 32, 54, 0.45)'
+export const GRID_ITEM_BG_RED = 'rgba(128, 0, 0, 0.25)'
+export const GRID_ITEM_BG_GREEN = 'rgba(0, 128, 0, 0.25)'
+export const GRID_ITEM_BG_BLUE = 'rgba(0, 0, 128, 0.25)'
+export const GRID_ITEM_BG_YELLOW = 'rgba(128, 128, 0, 0.25)'
+export const GRID_ITEM_BG_UNIDENTIFIED = 'rgba(128, 64, 64, 0.25)'
+
+/**
+ * `D2Client.dll 0x6FB3C600..0x6FB3C6A3`: fills per-cell inventory backdrop tint rectangles
+ * clipped strictly to `[0, screenW) x [0, screenH)` (`0x6FBA9E14`, `0x6FBA9E18`) using palette
+ * `[0x6FBBB330 + tintIndex]` at `DRAWMODE_TRANS25` (`0.25` alpha).
+ */
+export function drawGridItemBackdropCells113c(
+  ctx: CanvasRenderingContext2D,
+  origin: { readonly x: number; readonly y: number; readonly cellPx: number },
+  col: number,
+  row: number,
+  w: number,
+  h: number,
+  tintIndex: 0 | 1 | 2 | 3 | 4,
+  screenW?: number,
+  screenH?: number,
+): void {
+  const boundW = screenW ?? (ctx.canvas?.width && ctx.canvas.width > 0 ? ctx.canvas.width : Number.POSITIVE_INFINITY)
+  const boundH = screenH ?? (ctx.canvas?.height && ctx.canvas.height > 0 ? ctx.canvas.height : Number.POSITIVE_INFINITY)
+  ctx.fillStyle = gridItemTintCss113c(tintIndex)
+  const cellPx = origin.cellPx
+  for (let r = row; r < row + h; r++) {
+    const cy = origin.y + r * cellPx
+    if (cy < 0 || cy >= boundH) continue
+    for (let c = col; c < col + w; c++) {
+      const cx = origin.x + c * cellPx
+      if (cx < 0 || cx >= boundW) continue
+      ctx.fillRect(cx, cy, cellPx, cellPx)
+    }
+  }
+}
 
 export interface PlayerItemRequirementContext {
   readonly level: number
@@ -1377,6 +1513,18 @@ export function canPlayerUseUiItem(
   if (vendorMode === 'gamble' || isUiItemUnidentified(item)) {
     return false
   }
+  return meetsUiItemRequirements113c(item, player)
+}
+
+/**
+ * The `D2Common #10244` part of {@link canPlayerUseUiItem}: durability, tome quantity, class, level,
+ * strength, dexterity. It does not look at the identified flag; the grid draw tests that flag
+ * separately at `D2Client.dll 0x6fb45afa..0x6fb45b10`.
+ */
+export function meetsUiItemRequirements113c(
+  item: UiInventoryItem,
+  player: PlayerItemRequirementContext,
+): boolean {
   if (item.durability !== undefined && item.durability.max > 0 && item.durability.current <= 0) {
     return false
   }
@@ -1401,28 +1549,249 @@ export function canPlayerUseUiItem(
 }
 
 /**
- * Ground Truth (D2Client.dll 1.13c @ 0x6fb459f7..0x6fb45b58 `INVENTORY_DrawGridItems`):
- * Resolves the exact cell background fill style for an item in a grid:
- * - At `0x6fb45a04..0x6fb45a0c`: Hovering turns the backdrop GREEN (`index 1`) ONLY when `hasCursorItem` is true (`ds:0x6fbcbc28 != 0`).
- *   Hovering with an empty cursor jumps to `0x6fb45ab8` and preserves the item's RED (`index 0`) or BLUE (`index 2`) requirement color.
- * - In Gamble mode (`vendorMode === 'gamble'`), all items are unidentified mystery items -> RED (`index 0`).
- * - In Trade mode, items that fail `canPlayerUseUiItem` -> RED (`index 0`), usable items -> BLUE (`index 2`).
+ * Ground Truth (D2Client.dll 1.13c @ 0x6fb459f7..0x6fb45b58, grid item pass of `0x6fb458a0`):
+ * tint index for one grid item.
+ *
+ * - `0x6fb459f7..0x6fb45a35`: the item equal to the hovered item `[0x6fbcbc38]` while `[0x6fbcbc28]`
+ *   (mouse inside the grid) is set gets index 1 (green). The hover routine `0x6fb445d0` only stores a
+ *   hovered item on its empty-cursor path (`0x6fb44618` -> `0x6fb4473a..0x6fb447df`); with an item on
+ *   the cursor it clears `[0x6fbcbc38]` (`0x6fb44729`), so a held item never turns a grid item green.
+ *   The index-0 alternative at `0x6fb45a12` needs cursor mode `[0x6fbcb864] == 8`, which only
+ *   `0x6fac6030` can store, and nothing in the DLL references `0x6fac6030`.
+ * - `0x6fb45ab8..0x6fb45acd`: `D2Common #10244` fails -> index 0 (red).
+ * - `0x6fb45afa..0x6fb45b10`: item flag `0x10` (identified) clear -> index 4.
+ * - `0x6fb45b25`: otherwise index 2 (blue).
+ *
+ * `vendorMode === 'gamble'` keeps the earlier behaviour (red) and was not re-derived here.
  */
+/**
+ * Ground Truth (`D2Client.dll 0x6FB3C370..0x6FB3C3DB`, called from `0x6FB45B2F` for quest items):
+ * returns `true` when the quest reward consumable must be tinted red (index 0):
+ * - `'ass'` (`0x20737361`, Book of Skill): red when quest 9 bit 5 is clear.
+ * - `'xyz'` (`0x207A7978`, Potion of Life): red when quest 20 (0x14) bit 5 is clear.
+ * - `'tr2'` (`0x20327274`, Scroll of Resistance): red when quest 37 (0x25) bit 8 is clear OR bit 7 is set.
+ */
+export function isQuestItemTintedRed113c(
+  code: string | undefined,
+  questFlags: ArrayLike<number> | undefined,
+): boolean {
+  if (!code || !questFlags) return false
+  const c = code.trim()
+  if (c === 'ass') return ((questFlags[9] ?? 0) & (1 << 5)) === 0
+  if (c === 'xyz') return ((questFlags[20] ?? 0) & (1 << 5)) === 0
+  if (c === 'tr2') {
+    const q37 = questFlags[37] ?? 0
+    return (q37 & (1 << 8)) === 0 || (q37 & (1 << 7)) !== 0
+  }
+  return false
+}
+
+export interface GridItemTintOptions113c {
+  readonly isHovered?: boolean | undefined
+  readonly hasCursorItem?: boolean | undefined
+  readonly vendorMode?: 'trade' | 'gamble' | undefined
+  /**
+   * `D2Client.dll 0x6FB31CB0` -> `D2Common.#10195` (`0x6FD884F0`): item has state 2.
+   * Note: client `ItemData`/`UiInventoryItem` does not currently carry a per-item state set, so
+   * live panel renderers omit this field unless a caller holds explicit per-item state.
+   */
+  readonly itemState2?: boolean | undefined
+  /** `D2Client.dll 0x6FB31CB0`: player has `STATE_UNINTERRUPTABLE` (54 / `0x36`). */
+  readonly uninterruptableState?: boolean | undefined
+  /** Player quest record for `D2Client.dll 0x6FB3C370` (`ass` / `xyz` / `tr2`). */
+  readonly questFlags?: ArrayLike<number> | undefined
+}
+
+export function resolveGridItemTintIndex113c(
+  item: UiInventoryItem,
+  player: PlayerItemRequirementContext,
+  options?: GridItemTintOptions113c,
+): 0 | 1 | 2 | 4 {
+  if (options?.isHovered && !options?.hasCursorItem) {
+    return 1
+  }
+  if (options?.vendorMode === 'gamble') {
+    return 0
+  }
+  if (!meetsUiItemRequirements113c(item, player)) {
+    return 0
+  }
+  const itemRec = item as { rawFlags?: unknown; flags?: unknown }
+  const rawFlags =
+    typeof itemRec.rawFlags === 'number'
+      ? itemRec.rawFlags
+      : typeof itemRec.flags === 'number'
+        ? itemRec.flags
+        : typeof item.rawItem?.rawFlags === 'number'
+          ? item.rawItem.rawFlags
+          : 0
+  const decodedFlags = item.rawItem?.flags as { broken?: boolean } | undefined
+  const flags = rawFlags | (decodedFlags?.broken === true ? 0x100 : 0)
+  // 0x6FB45AD9: item flag 0x04 -> tint 0 (red).
+  if ((flags & 0x04) !== 0) {
+    return 0
+  }
+  // 0x6FB45AE7 -> 0x6FB31CB0: item state 2 or player STATE_UNINTERRUPTABLE (54) -> tint 0 (red).
+  if (options?.itemState2 || options?.uninterruptableState) {
+    return 0
+  }
+  // 0x6FB45AF1 -> D2Common.#11006 (`0x6FD73EF0`): (flags & 0x4100) !== 0 (broken | 0x4000) -> tint 0 (red).
+  if ((flags & 0x4100) !== 0) {
+    return 0
+  }
+  // 0x6FB45AFA..0x6FB45B10: item flag 0x10 (identified) clear -> tint 4.
+  if (isUiItemUnidentified(item)) {
+    return 4
+  }
+  // 0x6FB45B14..0x6FB45B38: quest consumable gated by 0x6FB3C370 -> tint 0 (red).
+  if (isQuestItemTintedRed113c(item.code, options?.questFlags)) {
+    return 0
+  }
+  return 2
+}
+
+const GRID_ITEM_TINT_CSS_113C: Readonly<Record<0 | 1 | 2 | 3 | 4, string>> = {
+  0: GRID_ITEM_BG_RED,
+  1: GRID_ITEM_BG_GREEN,
+  2: GRID_ITEM_BG_BLUE,
+  3: GRID_ITEM_BG_YELLOW,
+  4: GRID_ITEM_BG_UNIDENTIFIED,
+}
+
+export function gridItemTintCss113c(index: 0 | 1 | 2 | 3 | 4): string {
+  return GRID_ITEM_TINT_CSS_113C[index]
+}
+
 export function resolveGridItemBackgroundFill(
   item: UiInventoryItem,
   player: PlayerItemRequirementContext,
-  options?: {
-    readonly isHovered?: boolean | undefined
-    readonly hasCursorItem?: boolean | undefined
-    readonly vendorMode?: 'trade' | 'gamble' | undefined
-  },
+  options?: GridItemTintOptions113c,
 ): string {
-  if (options?.isHovered && options?.hasCursorItem) {
-    return GRID_ITEM_BG_GREEN
+  return gridItemTintCss113c(resolveGridItemTintIndex113c(item, player, options))
+}
+
+export interface CursorFootprintPreview113c {
+  readonly tint: 1 | 0 | 3
+  readonly col: number
+  readonly row: number
+  readonly w: number
+  readonly h: number
+}
+
+/**
+ * Ground Truth (D2Client.dll 1.13c @ 0x6fb3e440, called after the item pass at 0x6fb45c26 while an
+ * item is on the cursor): placement preview for the held item at grid cell `[0x6fb90eb8]`,
+ * `[0x6fb90ebc]` (the cell computed by `0x6fb445d0`, i.e. {@link computeCursorItemGridPlacement}).
+ *
+ * - `0x6fb3e513..0x6fb3e537`: `D2Common #11148` accepts the cell -> index 1 over the held item's
+ *   `w x h` footprint.
+ * - `0x6fb3e554..0x6fb3e5e5`: `D2Common #10967` reports one item to swap with -> index 3 over that
+ *   item's own cells.
+ * - `0x6fb3e57a..0x6fb3e595`: otherwise index 0 over the held item's footprint.
+ *
+ * - `0x6fb3e56e`: `'box '` (Horadric Cube) stays index 3 even when `swapRejected` is set.
+ * - `0x6fb446e4` / `0x6fb4470c`: when the footprint extends past the right/bottom edge, `lastValidPlacement`
+ *   retains the previous valid cell.
+ */
+export type GridContainerKind113c = 'inv' | 'stash' | 'cube' | 'trade'
+
+/**
+ * `D2Common.#10967` (`0x6fd6f040`, called from `D2Client.dll 0x6FB3E520` with `bDisallowBox = 1`)
+ * and the cube-nesting rule (`stash-cube-vendor-state.ts`): returns true when the held item cannot
+ * be placed or swapped into `container` (e.g. putting the Horadric Cube `'box'` inside itself).
+ */
+export function isGridCursorSwapRejected113c(
+  container: GridContainerKind113c | undefined,
+  cursorItem: Pick<UiInventoryItem, 'code'> | null | undefined,
+): boolean {
+  const code = cursorItem?.code?.trim()
+  return container === 'cube' && (code === 'box' || code === 'cube')
+}
+
+export function resolveCursorFootprintPreview113c(
+  placement: CursorItemGridPlacement,
+  cursorItem: Pick<UiInventoryItem, 'invWidth' | 'invHeight'>,
+  lastValidPlacement?: CursorItemGridPlacement | null,
+  options?: {
+    readonly swapRejected?: boolean | undefined
+    readonly placementRejected?: boolean | undefined
+  },
+): CursorFootprintPreview113c | null {
+  // D2Client.dll 0x6FB446E4 / 0x6FB4470C: when the held item extends past the right/bottom edge,
+  // 0x6FB445D0 leaves [0x6FB90EB8]/[0x6FB90EBC] unchanged so the previous valid cell remains drawn.
+  const active = placement.inBounds ? placement : (lastValidPlacement?.inBounds ? lastValidPlacement : null)
+  if (!active) return null
+  const w = Math.max(1, Math.trunc(cursorItem.invWidth || 1))
+  const h = Math.max(1, Math.trunc(cursorItem.invHeight || 1))
+  if (options?.placementRejected) {
+    return { tint: 0, col: active.col, row: active.row, w, h }
   }
-  return canPlayerUseUiItem(item, player, options?.vendorMode ?? 'trade')
-    ? GRID_ITEM_BG_BLUE
-    : GRID_ITEM_BG_RED
+  if (active.overlaps.length === 0) {
+    return { tint: 1, col: active.col, row: active.row, w, h }
+  }
+  if (active.overlaps.length === 1) {
+    const o = active.overlaps[0]!
+    const isCube = o.item.code?.trim() === 'box'
+    // D2Client.dll 0x6FB3E56E: even when D2Common.#10967 rejects a swap, 'box ' (0x20786F62, Horadric Cube)
+    // still takes the yellow (tint 3) branch over the cube's cells.
+    if (!options?.swapRejected || isCube) {
+      return { tint: 3, col: o.col, row: o.row, w: o.item.invWidth, h: o.item.invHeight }
+    }
+    return { tint: 0, col: active.col, row: active.row, w, h }
+  }
+  return { tint: 0, col: active.col, row: active.row, w, h }
+}
+
+/**
+ * Draws {@link resolveCursorFootprintPreview113c} when the mouse is inside the grid rectangle.
+ * `0x6fb3c600` fills each cell at `left + col * cellW`, `top + row * cellH`, one cell in size
+ * (`0x6fb3c630..0x6fb3c678`).
+ */
+export function drawCursorFootprintPreview113c(
+  ctx: CanvasRenderingContext2D,
+  mouse: { readonly x: number; readonly y: number } | null,
+  origin: {
+    readonly x: number
+    readonly y: number
+    readonly cols: number
+    readonly rows: number
+    readonly cellPx: number
+  },
+  cursorItem: Pick<UiInventoryItem, 'invWidth' | 'invHeight' | 'code'> | null,
+  placedItems: readonly GridPlacement[],
+  lastValidPlacement?: CursorItemGridPlacement | null,
+  options?: {
+    readonly container?: GridContainerKind113c | undefined
+    readonly swapRejected?: boolean | undefined
+    readonly placementRejected?: boolean | undefined
+    readonly onValidPlacement?: ((placement: CursorItemGridPlacement | null) => void) | undefined
+  },
+): CursorFootprintPreview113c | null {
+  if (!mouse || !cursorItem) {
+    options?.onValidPlacement?.(null)
+    return null
+  }
+  if (
+    mouse.x < origin.x ||
+    mouse.x >= origin.x + origin.cols * origin.cellPx ||
+    mouse.y < origin.y ||
+    mouse.y >= origin.y + origin.rows * origin.cellPx
+  ) {
+    options?.onValidPlacement?.(null)
+    return null
+  }
+  const placement = computeCursorItemGridPlacement(mouse.x, mouse.y, origin, cursorItem, placedItems)
+  if (placement.inBounds) {
+    options?.onValidPlacement?.(placement)
+  }
+  const cubeNestedRejected = isGridCursorSwapRejected113c(options?.container, cursorItem)
+  const preview = resolveCursorFootprintPreview113c(placement, cursorItem, lastValidPlacement, {
+    swapRejected: options?.swapRejected ?? cubeNestedRejected,
+    placementRejected: options?.placementRejected ?? cubeNestedRejected,
+  })
+  if (!preview) return null
+  drawGridItemBackdropCells113c(ctx, origin, preview.col, preview.row, preview.w, preview.h, preview.tint)
+  return preview
 }
 
 /**
@@ -2567,12 +2936,26 @@ export class InventoryPanel {
   /** 16-slot belt mirror populated from server belt state. */
   belt: (UiInventoryItem | null)[] = new Array(16).fill(null)
   private _cursorItem: UiInventoryItem | null = null
+  /** Last pointer position seen by `handleMouseMove` (`D2Client.dll [0x6fbcb828]` / `[0x6fbcb824]`). */
+  lastMouse: { x: number; y: number } | null = null
+  /** Last in-bounds cursor placement for `0x6FB446E4` / `0x6FB4470C` stale-cell retention. */
+  lastValidFootprintPlacement: CursorItemGridPlacement | null = null
+  /** `D2Client.dll 0x6FB3D2A2`: inventory gold coin button depressed (`[0x6FBCBE7C] != 0`) while held down. */
+  pressedGoldButton = false
+  /** `D2Client.dll 0x6FB31CB0`: player has `STATE_UNINTERRUPTABLE` (54 / `0x36`). */
+  uninterruptableState = false
+  /** Player quest record words for `D2Client.dll 0x6FB3C370` (`ass` / `xyz` / `tr2`). */
+  questFlags: ArrayLike<number> | undefined = undefined
   /** Item currently held on the mouse cursor (`cursorItem`). */
   get cursorItem(): UiInventoryItem | null {
     return this._cursorItem
   }
   set cursorItem(val: UiInventoryItem | Item | null) {
-    this._cursorItem = val as UiInventoryItem | null
+    const next = val as UiInventoryItem | null
+    if (this._cursorItem !== next) {
+      this.lastValidFootprintPlacement = null
+    }
+    this._cursorItem = next
   }
   /** Active Identify targeting mode source (`ibk` or `isc`) initiated via Right-Click. */
   identifyCursorSource: IdentifyCursorSource | null = null
@@ -3137,6 +3520,7 @@ export class InventoryPanel {
   }
 
   handleMouseMove(logicalX: number, logicalY: number): void {
+    this.lastMouse = { x: logicalX, y: logicalY }
     this.hoveredItem = null
     this.hoveredButton = null
     if (!this.visible) return
@@ -3172,25 +3556,43 @@ export class InventoryPanel {
       }
     }
 
-    // Check 10x4 grid
+    // Check 10x4 grid (`D2Client.dll 0x6FB445D0`: split cleanly on cursorItem != null vs empty cursor)
     if (
       logicalX >= INV_GRID_ORIGIN.x &&
       logicalX < INV_GRID_ORIGIN.x + INV_GRID_ORIGIN.cols * INV_GRID_ORIGIN.cellPx &&
       logicalY >= INV_GRID_ORIGIN.y &&
       logicalY < INV_GRID_ORIGIN.y + INV_GRID_ORIGIN.rows * INV_GRID_ORIGIN.cellPx
     ) {
-      const col = Math.floor((logicalX - INV_GRID_ORIGIN.x) / INV_GRID_ORIGIN.cellPx)
-      const row = Math.floor((logicalY - INV_GRID_ORIGIN.y) / INV_GRID_ORIGIN.cellPx)
-      const hit = this.gridItems.find(
-        p => col >= p.col && col < p.col + p.item.invWidth && row >= p.row && row < p.row + p.item.invHeight,
-      )
-      if (hit) {
-        this.hoveredItem = {
-          item: hit.item,
-          x: INV_GRID_ORIGIN.x + (hit.col + hit.item.invWidth / 2) * INV_GRID_ORIGIN.cellPx,
-          y: INV_GRID_ORIGIN.y + hit.row * INV_GRID_ORIGIN.cellPx,
+      if (this.cursorItem) {
+        // 0x6FB44614..0x6FB4472E: held item computes cursor-centered footprint and clears hovered item pointers.
+        const placement = computeCursorItemGridPlacement(
+          logicalX,
+          logicalY,
+          INV_GRID_ORIGIN,
+          this.cursorItem,
+          this.gridItems,
+        )
+        if (placement.inBounds) {
+          this.lastValidFootprintPlacement = placement
+        }
+        this.hoveredItem = null
+      } else {
+        this.lastValidFootprintPlacement = null
+        const col = Math.floor((logicalX - INV_GRID_ORIGIN.x) / INV_GRID_ORIGIN.cellPx)
+        const row = Math.floor((logicalY - INV_GRID_ORIGIN.y) / INV_GRID_ORIGIN.cellPx)
+        const hit = this.gridItems.find(
+          p => col >= p.col && col < p.col + p.item.invWidth && row >= p.row && row < p.row + p.item.invHeight,
+        )
+        if (hit) {
+          this.hoveredItem = {
+            item: hit.item,
+            x: INV_GRID_ORIGIN.x + (hit.col + hit.item.invWidth / 2) * INV_GRID_ORIGIN.cellPx,
+            y: INV_GRID_ORIGIN.y + hit.row * INV_GRID_ORIGIN.cellPx,
+          }
         }
       }
+    } else {
+      this.lastValidFootprintPlacement = null
     }
   }
 
@@ -3201,6 +3603,7 @@ export class InventoryPanel {
    * fire a stale close.
    */
   handleMouseUp(logicalX: number, logicalY: number): boolean {
+    this.pressedGoldButton = false
     const triggered = this.closeButton.release(logicalX, logicalY) && this.visible
     if (triggered) this.visible = false
     return triggered
@@ -3368,7 +3771,10 @@ export class InventoryPanel {
       logicalY >= INV_PANEL_ORIGIN.y + INV_GOLD_BTN_HIT.relY0 &&
       logicalY <= INV_PANEL_ORIGIN.y + INV_GOLD_BTN_HIT.relY1
     ) {
-      if (this.gold > 0) callbacks?.onGoldButton?.()
+      if (button === 0) {
+        this.pressedGoldButton = true
+        if (this.gold > 0) callbacks?.onGoldButton?.()
+      }
       return true
     }
 
@@ -3452,7 +3858,7 @@ export class InventoryPanel {
       this.drawItemSprite(ctx, eq, rect.x, rect.y, rect.w, rect.h, assets, isHovered, effectiveRects)
     }
 
-    // 5. Draw 10x4 Bag Grid Items (D2Client.dll 0x6fb459f7: blue for usable, red for unusable/unidentified, green when hovered with cursor item)
+    // 5. Draw 10x4 Bag Grid Items (D2Client.dll 0x6fb459f7..0x6fb45b58, 0x6fb3c600 cell filler)
     for (const placed of this.gridItems) {
       const gx = INV_GRID_ORIGIN.x + placed.col * INV_GRID_ORIGIN.cellPx
       const gy = INV_GRID_ORIGIN.y + placed.row * INV_GRID_ORIGIN.cellPx
@@ -3460,32 +3866,45 @@ export class InventoryPanel {
       const gh = placed.item.invHeight * INV_GRID_ORIGIN.cellPx
       const isHovered = this.hoveredItem?.item === placed.item
 
-      ctx.fillStyle = resolveGridItemBackgroundFill(placed.item, this.playerContext, {
+      const tintIdx = resolveGridItemTintIndex113c(placed.item, this.playerContext, {
         isHovered,
         hasCursorItem: this.cursorItem !== null,
+        uninterruptableState: this.uninterruptableState,
+        questFlags: this.questFlags,
       })
-      ctx.fillRect(gx + 1, gy + 1, gw - 2, gh - 2)
+      drawGridItemBackdropCells113c(
+        ctx,
+        INV_GRID_ORIGIN,
+        placed.col,
+        placed.row,
+        placed.item.invWidth,
+        placed.item.invHeight,
+        tintIdx,
+      )
       this.drawItemSprite(ctx, placed.item, gx, gy, gw, gh, assets, isHovered, effectiveRects)
     }
+    // D2Client.dll 0x6fb45b9f..0x6fb45c26: held-item placement preview, after the item pass.
+    drawCursorFootprintPreview113c(
+      ctx,
+      this.lastMouse,
+      INV_GRID_ORIGIN,
+      this.cursorItem,
+      this.gridItems,
+      this.lastValidFootprintPlacement,
+      {
+        container: 'inv',
+        onValidPlacement: (p) => { this.lastValidFootprintPlacement = p },
+      },
+    )
 
-    // 6. Gold Coin Button (`Panel\goldcoinbtn.dc6` frame 0 at x=484, y=451, 20x18) & Gold Amount Readout
-    if (assets.goldCoinBtnImg) {
-      ctx.drawImage(
-        assets.goldCoinBtnImg,
-        0,
-        0,
-        INV_GOLD_BTN_BOUNDS.w,
-        INV_GOLD_BTN_BOUNDS.h,
-        INV_GOLD_BTN_BOUNDS.x,
-        INV_GOLD_BTN_BOUNDS.y,
-        INV_GOLD_BTN_BOUNDS.w,
-        INV_GOLD_BTN_BOUNDS.h,
-      )
-    }
-    font.drawText(ctx, String(Math.floor(this.gold)), INV_GOLD_BOX_RECESS.textX, INV_GOLD_BOX_RECESS.textY, {
-      font: 'font8',
-      color: 'white',
-      align: 'center',
+    // 6. Gold Coin Button & Gold Amount Readout (`D2Client.dll 0x6FB3CFB0(1)`: Font16 left-aligned at ox+108, oy+408; pressed frame 1 & y+1)
+    drawPanelGoldBox113c(ctx, font, 1, {
+      ox: INV_PANEL_ORIGIN.x,
+      oy: INV_PANEL_ORIGIN.y,
+      gold: this.gold,
+      goldCoinBtnImg: assets.goldCoinBtnImg,
+      pressed: this.pressedGoldButton,
+      lang: this.lang,
     })
 
     // 7. Close Button (`buysellbtn.dc6` frame 10 raised / 11 pressed while held down)

@@ -12,6 +12,7 @@
  */
 
 import { CursorController } from '../ui/cursor.ts'
+import { isPrintableChar113c } from '../../common/chat/chat-113c.ts'
 import { syncCrispBackingStore } from '../view/crisp-scale.ts'
 import type { FontAtlasMeta } from '../ui/font.ts'
 import { SharedAssetPool } from '../multibox/shared-asset-pool.ts'
@@ -49,6 +50,10 @@ import {
   hoverCampfireClass,
   isChiFrontendActive,
   isDifficultyUnlocked,
+  openSinglePlayerDifficultyDialog,
+  closeSinglePlayerDifficultyDialog,
+  chooseSinglePlayerDifficulty,
+  SINGLE_PLAYER_DIFFICULTY_DIALOG_113C,
   isValidAccountChar,
   isValidCharacterName,
   openTermsOfUse,
@@ -328,6 +333,7 @@ export const STATIC_UI_IMAGES = [
   'bg-waiting-room.png',
   'popup-340x224.png',
   'popup-okcancel.png',
+  'difficulty-levels.png',
   'terms-of-use-bg.png',
   'scrollbar.png',
   'btn-popup-small.png',
@@ -1342,7 +1348,75 @@ export class FrontendRenderer {
       ]
     }
 
+    if (this.isSinglePlayerDifficultyDialogOpen()) {
+      return this.getSinglePlayerDifficultyButtons()
+    }
+
     return this.getStageButtons()
+  }
+
+  private isSinglePlayerDifficultyDialogOpen(): boolean {
+    return this.state.singlePlayerDifficultyDialogOpen === true && this.state.stage === 'char_select'
+  }
+
+  /**
+   * "SELECT DIFFICULTY" dialog buttons (`D2Launch.dll` `0x6fa62ea0..0x6fa62f00`): NORMAL / NIGHTMARE / HELL on
+   * `WideButtonBlank`; HELL stays disabled until the character has unlocked it (`0x6fa4a849..0x6fa4a862`).
+   */
+  private getSinglePlayerDifficultyButtons(): UiButtonDef[] {
+    const selected = this.state.roster[this.state.selectedSlotIndex]
+    return SINGLE_PLAYER_DIFFICULTY_DIALOG_113C.buttons.map((b) => ({
+      id: `sp_difficulty_${b.difficulty}`,
+      x: b.x,
+      y: b.y,
+      w: b.w,
+      h: b.h,
+      sprite: 'btn-wide.png',
+      label: this.requireStr(b.tblId, b.difficulty),
+      disabled: !isDifficultyUnlocked(selected, b.difficulty),
+      onClick: () => {
+        this.chooseSinglePlayerDifficulty(b.difficulty)
+      },
+    }))
+  }
+
+  /**
+   * `char_select` `OK` / double-click / Enter (`D2Launch.dll` `0x6fa4dec0`): in Single Player a character that
+   * has unlocked Nightmare first gets the "SELECT DIFFICULTY" dialog; everything else enters directly.
+   */
+  private confirmCharSelect(): void {
+    if (openSinglePlayerDifficultyDialog(this.state)) return
+    this.enterWithSelectedCharacter()
+  }
+
+  private chooseSinglePlayerDifficulty(difficulty: GameDifficulty): void {
+    if (!chooseSinglePlayerDifficulty(this.state, difficulty)) return
+    this.enterWithSelectedCharacter()
+  }
+
+  private enterWithSelectedCharacter(): void {
+    if (this.asyncHandlers?.onSelectCharacter) {
+      void this.asyncHandlers.onSelectCharacter(this.state)
+    } else if (confirmCharacterSelect(this.state) && this.state.playMode === 'single') {
+      this.onEnterDoorLoading?.(this.state)
+    }
+  }
+
+  private renderSinglePlayerDifficultyDialog(): void {
+    const layout = SINGLE_PLAYER_DIFFICULTY_DIALOG_113C
+    const frameImg = this.images.get('difficulty-levels.png')
+    if (frameImg) {
+      this.ctx.drawImage(frameImg, layout.frame.x, layout.frame.y)
+    }
+    this.drawBitmapText(
+      this.requireStr(layout.title.tblId, 'selectDifficultyTitle'),
+      layout.title.x + Math.floor(layout.title.w / 2),
+      layout.title.y + Math.floor(layout.title.h / 2),
+      { font: 'font24', color: layout.title.color, align: 'center', vAlign: 'middle' },
+    )
+    for (const btn of this.getSinglePlayerDifficultyButtons()) {
+      this.drawButton(btn)
+    }
   }
 
   private getStageButtons(): UiButtonDef[] {
@@ -1776,11 +1850,7 @@ export class FrontendRenderer {
             label: this.requireStr(5102, 'ok'),
             disabled: !hasChars,
             onClick: () => {
-              if (this.asyncHandlers?.onSelectCharacter) {
-                void this.asyncHandlers.onSelectCharacter(this.state)
-              } else if (confirmCharacterSelect(this.state) && this.state.stage === 'door_loading') {
-                this.onEnterDoorLoading?.(this.state)
-              }
+              this.confirmCharSelect()
             },
           },
         ]
@@ -2234,6 +2304,10 @@ export class FrontendRenderer {
       case 'end_game':
         this.renderEndGame()
         break
+    }
+
+    if (this.isSinglePlayerDifficultyDialogOpen()) {
+      this.renderSinglePlayerDifficultyDialog()
     }
 
     if (this.state.popupModal !== null) {
@@ -2957,7 +3031,11 @@ export class FrontendRenderer {
       )
     }
 
-    for (const btn of this.getActiveButtons()) {
+    // The difficulty dialog is layered on top of the still-visible character screen controls.
+    const stageButtons = this.isSinglePlayerDifficultyDialogOpen()
+      ? this.getStageButtons()
+      : this.getActiveButtons()
+    for (const btn of stageButtons) {
       this.drawButton(btn)
     }
   }
@@ -3477,7 +3555,7 @@ export class FrontendRenderer {
       }
     }
 
-    if (this.state.popupModal !== null) {
+    if (this.state.popupModal !== null || this.isSinglePlayerDifficultyDialogOpen()) {
       this.blurImeSink()
       return
     }
@@ -3606,11 +3684,7 @@ export class FrontendRenderer {
           this.onPlaySound?.(4)
           if (this.lastClickSlotIndex === rosterIdx && nowMs - this.lastClickSlotTime < 450) {
             this.state.selectedSlotIndex = rosterIdx
-            if (this.asyncHandlers?.onSelectCharacter) {
-              void this.asyncHandlers.onSelectCharacter(this.state)
-            } else if (confirmCharacterSelect(this.state) && this.state.playMode === 'single') {
-              this.onEnterDoorLoading?.(this.state)
-            }
+            this.confirmCharSelect()
           } else {
             this.state.selectedSlotIndex = rosterIdx
             this.lastClickSlotIndex = rosterIdx
@@ -3796,7 +3870,7 @@ export class FrontendRenderer {
 
   handleWheel(deltaY: number, x?: number, y?: number): void {
     this.inputVersion += 1
-    if (this.state.popupModal !== null) return
+    if (this.state.popupModal !== null || this.isSinglePlayerDifficultyDialogOpen()) return
     if (this.state.stage === 'bnet_terms_of_use') {
       const deltaLines = deltaY > 0 ? 3 : deltaY < 0 ? -3 : 0
       if (deltaLines !== 0) {
@@ -3848,6 +3922,27 @@ export class FrontendRenderer {
         e.preventDefault()
         this.onPlaySound?.(4)
         dismissPopupModal(this.state)
+      }
+      return
+    }
+
+    if (this.isSinglePlayerDifficultyDialogOpen()) {
+      // Dialog hotkeys (`D2Launch.dll` `.data` `0x6fa62ea0..0x6fa62f90`): VK 'R' / 'N' / 'H', VK_ESCAPE closes.
+      e.preventDefault()
+      if (e.repeat) return
+      if (e.key === 'Escape') {
+        this.onPlaySound?.(4)
+        closeSinglePlayerDifficultyDialog(this.state)
+        return
+      }
+      const key = e.key.toLowerCase()
+      const selected = this.state.roster[this.state.selectedSlotIndex]
+      for (const b of SINGLE_PLAYER_DIFFICULTY_DIALOG_113C.buttons) {
+        if (b.hotkey === key && isDifficultyUnlocked(selected, b.difficulty)) {
+          this.onPlaySound?.(4)
+          this.chooseSinglePlayerDifficulty(b.difficulty)
+          return
+        }
       }
       return
     }
@@ -4012,11 +4107,7 @@ export class FrontendRenderer {
         }
       } else if (this.state.stage === 'char_select') {
         this.onPlaySound?.(4)
-        if (this.asyncHandlers?.onSelectCharacter) {
-          void this.asyncHandlers.onSelectCharacter(this.state)
-        } else if (confirmCharacterSelect(this.state) && this.state.playMode === 'single') {
-          this.onEnterDoorLoading?.(this.state)
-        }
+        this.confirmCharSelect()
       } else if (this.state.stage === 'bnet_lobby') {
         if (this.state.activeInput === 'chatInput') {
           this.onPlaySound?.(4)
@@ -4121,7 +4212,7 @@ export class FrontendRenderer {
         field === 'bnet_password' ||
         field === 'bnet_verify_password'
       ) {
-        if (cur.length < 15) {
+        if (isPrintableChar113c(ch) && cur.length < 15) {
           this.setFieldValue(field, cur + ch)
         }
       } else if (field === 'maxPlayers') {
@@ -4139,11 +4230,11 @@ export class FrontendRenderer {
           }
         }
       } else if (field === 'gameDescription') {
-        if (cur.length < 31) {
+        if (isPrintableChar113c(ch) && cur.length < 31) {
           this.setFieldValue(field, cur + ch)
         }
       } else if (field === 'chatInput') {
-        if (cur.length < 38) {
+        if (isPrintableChar113c(ch) && cur.length < 38) {
           this.setFieldValue(field, cur + ch)
         }
       }

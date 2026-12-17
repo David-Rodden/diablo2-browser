@@ -20,11 +20,22 @@ export interface GameServerStats {
   readonly protocolErrors?: number | undefined
 }
 
+export interface GameRoomControlSignal {
+  readonly paused?: boolean | undefined
+  readonly sandbox?: boolean | undefined
+}
+
 export interface GameServerAdapter {
   readonly state: 'loading' | 'ingame' | 'inGame' | 'closed'
   send(cmd: ClientCommand): void
   onEvent(cb: (ev: ServerEvent) => void): () => void
   onClose(cb: (reason: CloseReason) => void): () => void
+  /**
+   * Optional out-of-band server room control notifications (e.g. Realm `/ws/game` `CONTROL` frame
+   * carrying authoritative `{ paused, sandbox }` state for client animation freeze sync).
+   */
+  readonly onControl?: ((cb: (ev: GameRoomControlSignal) => void) => () => void) | undefined
+  readonly lastControl?: GameRoomControlSignal | null | undefined
   leave(): void
   readonly close?: ((reason?: CloseReason) => void) | undefined
   /**

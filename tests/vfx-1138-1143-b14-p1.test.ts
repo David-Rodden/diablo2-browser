@@ -64,16 +64,17 @@ describe('B14-p1 Barbarian & Druid 1.13c Spell VFX Parity (#1138-#1143)', () => 
       expect(castMissiles.map((m) => m.missileKey)).toEqual(['grimwardsmallstart'])
       expect(castMissiles[0]!.maxTicks).toBe(5)
 
-      // Step 5 ticks: grimwardsmallstart expires and chains via pCltHitFunc=29 to grimwardsmall (Range=200)
+      // Step 5 ticks: grimwardsmallstart expires and chains via pCltHitFunc=29 (0x6FB66120) to grimwardsmall
+      // with Skills.txt #150 calc1 = 1000 frames (40s) and preserved direction.
       for (let i = 0; i < 5; i++) {
         ;(wSmall as any).stepDiscreteSimulationTick(40)
       }
       const loopMissiles = Array.from(wSmall.units.values()).filter((u) => u.unitType === 'missile')
       expect(loopMissiles.map((m) => m.missileKey)).toEqual(['grimwardsmall'])
-      expect(loopMissiles[0]!.maxTicks).toBe(200)
+      expect(loopMissiles[0]!.maxTicks).toBe(1000)
 
-      // Step 200 ticks: grimwardsmall expires and chains via pCltHitFunc=29 to grimwardsmallstop (Range=9)
-      for (let i = 0; i < 200; i++) {
+      // Step 1000 ticks: grimwardsmall expires and chains via pCltHitFunc=29 to grimwardsmallstop (Range=9)
+      for (let i = 0; i < 1000; i++) {
         ;(wSmall as any).stepDiscreteSimulationTick(40)
       }
       const stopMissiles = Array.from(wSmall.units.values()).filter((u) => u.unitType === 'missile')
@@ -159,34 +160,27 @@ describe('B14-p1 Barbarian & Druid 1.13c Spell VFX Parity (#1138-#1143)', () => 
         expect(m.maxTicks).toBe(40)
       }
 
-      // Tick 1 (prevAgeTicks = 0, 0 % 4 === 0): each maker spawns firestorm (Range=15), firesmall (Range=90+25*1=115), firemedium (Range=90+25*1=115)
-      ;(world as any).stepDiscreteSimulationTick(40)
-      const afterTick1 = Array.from(world.units.values()).filter((u) => u.unitType === 'missile')
-      const fsPatches = afterTick1.filter((u) => u.missileKey === 'firestorm')
-      const fSmalls = afterTick1.filter((u) => u.missileKey === 'firesmall')
-      const fMediums = afterTick1.filter((u) => u.missileKey === 'firemedium')
-      expect(fsPatches).toHaveLength(3)
-      expect(fSmalls).toHaveLength(3)
-      expect(fMediums).toHaveLength(3)
-      expect(fsPatches[0]!.maxTicks).toBe(15)
-      expect(fSmalls[0]!.maxTicks).toBe(115)
-      expect(fMediums[0]!.maxTicks).toBe(115)
-
-      // Ticks 2, 3, 4 (prevAgeTicks = 1, 2, 3): no new sub-missiles spawned
-      ;(world as any).stepDiscreteSimulationTick(40)
-      ;(world as any).stepDiscreteSimulationTick(40)
-      ;(world as any).stepDiscreteSimulationTick(40)
-      const afterTick4 = Array.from(world.units.values()).filter((u) => u.unitType === 'missile')
-      expect(afterTick4.filter((u) => u.missileKey === 'firestorm')).toHaveLength(3)
-      expect(afterTick4.filter((u) => u.missileKey === 'firesmall')).toHaveLength(3)
-      expect(afterTick4.filter((u) => u.missileKey === 'firemedium')).toHaveLength(3)
-
-      // Tick 5 (prevAgeTicks = 4, 4 % 4 === 0): second batch spawned (total 6 each)
-      ;(world as any).stepDiscreteSimulationTick(40)
-      const afterTick5 = Array.from(world.units.values()).filter((u) => u.unitType === 'missile')
-      expect(afterTick5.filter((u) => u.missileKey === 'firestorm')).toHaveLength(6)
-      expect(afterTick5.filter((u) => u.missileKey === 'firesmall')).toHaveLength(6)
-      expect(afterTick5.filter((u) => u.missileKey === 'firemedium')).toHaveLength(6)
+      // 1.13c CltDo[6] (0x6FB692B0): gates on new sub-tile (#10203), picks ONE of CltSubMissile1..3 via RAND(3),
+      // forces maxTicks = sub1.Range (15 for firestorm), and suppresses light (noLight=true) unless RAND(CltParam1=4)===0.
+      const seenKeys = new Set<string>()
+      let sawSubTickCount = 0
+      for (let t = 0; t < 12; t++) {
+        ;(world as any).stepDiscreteSimulationTick(40)
+        const cur = Array.from(world.units.values()).filter(
+          (u) =>
+            u.unitType === 'missile' &&
+            (u.missileKey === 'firestorm' ||
+              u.missileKey === 'firesmall' ||
+              u.missileKey === 'firemedium'),
+        )
+        for (const p of cur) {
+          seenKeys.add(p.missileKey!)
+          expect(p.maxTicks).toBe(15)
+        }
+        sawSubTickCount = Math.max(sawSubTickCount, cur.length)
+      }
+      expect(sawSubTickCount).toBeGreaterThanOrEqual(6)
+      expect(seenKeys.size).toBeGreaterThanOrEqual(2)
     })
   })
 
@@ -210,23 +204,40 @@ describe('B14-p1 Barbarian & Druid 1.13c Spell VFX Parity (#1138-#1143)', () => 
       expect(boulder.maxTicks).toBe(100)
       expect(boulder.explosionMissile ?? '').toBe('')
 
-      // Step 1 tick of moltenboulder (prevAgeTicks = 0): spawns firewall (90), firesmall (115), firemedium (115)
-      ;(world as any).stepDiscreteSimulationTick(40)
-      const trailMissiles = Array.from(world.units.values()).filter((u) => u.unitType === 'missile')
-      expect(trailMissiles.some((m) => m.missileKey === 'firewall' && m.maxTicks === 90)).toBe(true)
-      expect(trailMissiles.some((m) => m.missileKey === 'firesmall' && m.maxTicks === 115)).toBe(true)
-      expect(trailMissiles.some((m) => m.missileKey === 'firemedium' && m.maxTicks === 115)).toBe(true)
+      // 1.13c CltDo[47] (0x6FB6B470 -> CltDo[6] 0x6FB692B0): on each new sub-tile, picks ONE of
+      // firewall/firesmall/firemedium with Range forced to sub1.Range (90) and 3/4 noLight.
+      for (let i = 0; i < 20; i++) {
+        ;(world as any).stepDiscreteSimulationTick(40)
+      }
+      const trailMissiles = Array.from(world.units.values()).filter(
+        (u) =>
+          u.unitType === 'missile' &&
+          (u.missileKey === 'firewall' ||
+            u.missileKey === 'firesmall' ||
+            u.missileKey === 'firemedium'),
+      )
+      expect(trailMissiles.length).toBeGreaterThanOrEqual(2)
+      for (const m of trailMissiles) {
+        expect(m.maxTicks).toBe(90)
+      }
 
-      // Step remaining 99 ticks until moltenboulder expires: pCltHitFunc=52 spawns moltenboulderexplode (13), moltenboulder-flyingrocks (16), moltenboulderfirepath (37)
-      for (let i = 0; i < 99; i++) {
+      // Step remaining 80 ticks until moltenboulder expires: pCltHitFunc=52 (0x6FB6A8F0 -> 0x6FB65B70) spawns
+      // moltenboulderexplode (13), lobbed moltenboulder-flyingrocks (flags=0x524, vel=15, dist>3), and 18x moltenboulderfirepath (37).
+      for (let i = 0; i < 80; i++) {
         ;(world as any).stepDiscreteSimulationTick(40)
       }
       const postImpact = Array.from(world.units.values()).filter((u) => u.unitType === 'missile')
       expect(postImpact.some((m) => m.missileKey === 'moltenboulderexplode' && m.maxTicks === 13)).toBe(true)
+      const flyingRocks = postImpact.filter((m) => m.missileKey === 'moltenboulder-flyingrocks')
+      expect(flyingRocks.length).toBeGreaterThan(0)
+      expect(flyingRocks.length).toBeLessThanOrEqual(10)
+      for (const r of flyingRocks) {
+        expect(r.traj3d).toBeDefined()
+        expect(r.dwVelocity).toBe(Math.trunc(((15 << 8) * 75) / 100))
+      }
       expect(
-        postImpact.filter((m) => m.missileKey === 'moltenboulder-flyingrocks' && m.maxTicks === 16),
-      ).toHaveLength(10)
-      expect(postImpact.some((m) => m.missileKey === 'moltenboulderfirepath' && m.maxTicks === 37)).toBe(true)
+        postImpact.filter((m) => m.missileKey === 'moltenboulderfirepath' && m.maxTicks === 37),
+      ).toHaveLength(18)
       expect(postImpact.some((m) => m.missileKey === 'fireexplosion')).toBe(false)
       expect(postImpact.some((m) => m.missileKey === 'moltenboulderemerge')).toBe(false)
     })

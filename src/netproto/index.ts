@@ -23,7 +23,11 @@ export type {
   D2OnlineState,
 } from './flow/config.ts'
 export type { D2OnlineFlow } from './flow/online-flow.ts'
-export type { GameServerAdapter, GameServerStats } from './domain/game-server-adapter.ts'
+export type {
+  GameRoomControlSignal,
+  GameServerAdapter,
+  GameServerStats,
+} from './domain/game-server-adapter.ts'
 export type { NpcCommandPayload113c, ServerEvent, StateSetEntry } from './domain/server-event.ts'
 export type { ClientCommand, PauseGameCommand } from './domain/client-command.ts'
 export type {
@@ -622,8 +626,10 @@ export {
   connectRealmGameWsStream,
   createRealmOnlineFlow,
   decodeRealmBase64,
+  decodeRealmGameControlPayload,
   decodeRealmGameFrame,
   encodeRealmBase64,
+  encodeRealmGameControlS2c,
   encodeRealmGameFrame,
   encodeRealmGameHelloC2s,
   encodeRealmGameHelloS2c,
@@ -659,6 +665,7 @@ export {
   type RealmFetchFn,
   type RealmFetchRequestInit,
   type RealmFetchResponseLike,
+  type RealmGameControlPayload,
   type RealmGameFrame,
   type RealmGameFrameTypeCode,
   type RealmGameHelloC2s,

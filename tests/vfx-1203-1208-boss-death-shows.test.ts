@@ -197,16 +197,16 @@ describe('Issue #1206: Summoner death has no orbmist show', () => {
 })
 
 describe('Issue #1207: boss death controllers live for their Missiles.txt Range', () => {
-  const cases: [number, string, string, number[]?][] = [
-    [156, 'andariel', 'andycontrol0'],
-    [211, 'duriel', 'durieldeathcontrol'],
-    [229, 'radament', 'radamentdeath'],
-    [242, 'mephisto', 'mephistodeathcontrol'],
-    [256, 'izual', 'izual control'],
+  const cases: [number, string, string, number[]][] = [
+    [156, 'andariel', 'andycontrol0', [22]],
+    [211, 'duriel', 'durieldeathcontrol', [22]],
+    [229, 'radament', 'radamentdeath', [22]],
+    [242, 'mephisto', 'mephistodeathcontrol', [22]],
+    [256, 'izual', 'izual control', [22]],
     [267, 'bloodraven', 'brdeathcontrol', [22]],
     [479, 'shenk', 'overseercontrol', [22]],
-    [540, 'ancientbarb1', 'ancient death center'],
-    [544, 'baalcrab', 'baalfx control'],
+    [540, 'ancientbarb1', 'ancient death center', [22]],
+    [544, 'baalcrab', 'baalfx control', [22]],
   ]
   for (const [classId, name, key, mods] of cases) {
     it(`${name} (${classId}) -> ${key} maxTicks = Range`, () => {

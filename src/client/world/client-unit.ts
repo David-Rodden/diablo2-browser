@@ -349,6 +349,14 @@ export class ClientUnit {
   vx?: number | undefined
   vy?: number | undefined
   accel?: number | undefined
+  /** 1.13c D2Common path+0x7c fixed-point velocity (`(Vel<<8)*75/100`), updated by additive Accel (`0x6FD5CEB0`). */
+  dwVelocity?: number | undefined
+  /** 1.13c D2Common path+0x84 fixed-point max velocity (`MaxVel << 8`, set by `#10378` at `0x6FB63569`). */
+  dwMaxVelocity?: number | undefined
+  /** 1.13c D2Common path+0x88 signed acceleration (`Missiles.txt Accel`, set by `#11022` at `0x6FB63556`). */
+  dwAccel?: number | undefined
+  /** 1.13c D2Common path+0x8c 5-tick acceleration counter (`0..4`, `0x6FD5CEC6..0x6FD5CF04`). */
+  dwAccelCounter?: number | undefined
   ageTicks?: number | undefined
   maxTicks?: number | undefined
   frame?: number | undefined
@@ -379,6 +387,10 @@ export class ClientUnit {
   pierceCount?: number | undefined
   hitUnitIds?: Set<number> | undefined
   piercedTargets?: Set<number> | undefined
+  /** 1.13c `D2Common #10227/#10900`: single last-collided unit key, only active when `Missiles.txt LastCollide == 1`. */
+  lastCollideUnitKey?: string | undefined
+  /** Set when `0x6FB630F0` rejected creation (e.g. `|dx| >= 100 || |dy| >= 100`); unit is not registered in `_units`. */
+  aborted?: boolean | undefined
   altitude?: number | undefined
   verticalDescentPerTick?: number | undefined
   /**

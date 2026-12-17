@@ -1218,6 +1218,7 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
         tables,
         encoding,
         clock,
+        controlSource: gameStream,
       })
       d2gsSession = session
 

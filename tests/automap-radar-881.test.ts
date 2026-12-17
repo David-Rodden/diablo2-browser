@@ -342,11 +342,13 @@ describe('Automap Reveal Plugin — Monster & Shrine Radar (Issue #881)', () => 
     )
     expect(ownMerc?.kind).toBe('mercenary')
 
+    // D2Client.dll 0x6FB11640..0x6FB11653: foreign player pet requires explicit party membership (fail closed).
     const partyMerc = classifyAutomapMonsterMarker(
       { ...baseMonster, classId: 338, ownerType: 'player', ownerId: 2 },
       true,
       true,
       1,
+      new Set([1, 2]),
     )
     expect(partyMerc?.kind).toBe('partyPet')
 
@@ -356,7 +358,8 @@ describe('Automap Reveal Plugin — Monster & Shrine Radar (Issue #881)', () => 
       true,
       1,
     )
-    expect(valkyrie?.kind).toBe('summon')
+    // D2Client.dll 0x6FB1168F..0x6FB116CA: Valkyrie (357) has no special classId branch; uses ownPet color.
+    expect(valkyrie?.kind).toBe('ownPet')
     expect(valkyrie?.classId).toBe(357)
   })
 

@@ -86,14 +86,20 @@ export const NPC_MENU_HIT_BOTTOM_OFFSET = 4
 export const STONE_BOX_BG_FILL = 'rgba(0, 0, 0, 0.85)'
 export const NPC_SPEECH_BOX_W = 325
 export const NPC_SPEECH_BOX_H = 240
+/** `D2Client.dll 0x6FB2D200`: standalone scrolling speech (object scroll mode 0 / quest replay mode 1) = 325x112 (`0x145 x 0x70`). */
+export const STANDALONE_SPEECH_BOX_H = 112
+export const STANDALONE_SPEECH_TOP_Y = 12
+export const STANDALONE_SPEECH_QUEST_OFFSET_Y = 261
 export const NPC_SPEECH_MIN_X = 20
 export const NPC_SPEECH_MIN_Y = 40
 export const NPC_SPEECH_BOTTOM_PAD_Y = 80
 /**
- * Leading blank lines inserted above NPC speech text. The speech box auto-scrolls at
- * 16 px/s (one 16px line per second, the D2Client `0x6fb2bb86` pace) from the very first
- * rendered frame; without headroom the first text line starts flush against the top clip
- * edge and is pushed past it (invisible) within a second of the speech opening.
+ * Leading blank lines inserted above NPC speech text. The speech box auto-scrolls from the first
+ * rendered frame at the per-speech rate of TBL line 0 (D2Client `0x6FB2BFB0` / `0x6FB2BB9A..0x6FB2BBE8`);
+ * without headroom the first text line starts flush against the top clip edge and is pushed past it.
+ *
+ * This count is a layout choice of this port, not a value from the binary: v1.13c instead starts the
+ * text below a 0x70 px window (`0x6FB2BC8D`, `0x70 - (offset >> 10)`) and lets it scroll in.
  */
 export const NPC_SPEECH_LEADING_BLANK_LINES = 3
 
@@ -128,6 +134,18 @@ export const ACT_TAB_LAYOUT = {
   topYOffset: 8,
   bottomYOffset: 39,
   count: 5,
+} as const
+
+/**
+ * Classic (`!expansion`) Quest Log Act Tab geometry (`data/global/ui/MENU/questtabs.dc6`,
+ * `D2Client.dll 0x6FACD99F`): 8 frames (`4 × {active, inactive}`), each `78 × 30`, stride `0x4D` (77 px).
+ */
+export const CLASSIC_QUEST_TAB_LAYOUT = {
+  frameWidth: 78,
+  height: 30,
+  count: 4,
+  topYOffset: 8,
+  offsets: [0x05, 0x52, 0x9f, 0xec],
 } as const
 
 /**
@@ -196,8 +214,31 @@ export function computeNpcMenuAnchor(npcScreenX: number, npcScreenY: number): { 
 
 export const STASH_PANEL_ORIGIN = { x: 80, y: 60, width: 320, height: 432, w: 320, h: 432 } as const
 export const STASH_GRID_ORIGIN = { x: 80 + 74, y: 60 + 82, cols: 6, rows: 8, cellPx: 29 } as const
-/** Panel-relative click rect of the stash gold coin button (inclusive, D2Client stash panel). */
-export const STASH_GOLD_BTN_HIT = { relX0: 73, relX1: 150, relY0: 24, relY1: 41 } as const
+/**
+ * Classic (non-expansion) 6x4 stash grid from `Inventory.txt` row `Bank Page 1-2` (800x600:
+ * `gridLeft=154, gridTop=203, gridX=6, gridY=4, cell=29x29`), selected by `D2Client.dll 0x6FB458FF..0x6FB4590F`
+ * (`[0x6FBC9854] == 0` -> `0x6FBBB398`).
+ */
+export const CLASSIC_STASH_GRID_ORIGIN = { x: 154, y: 203, cols: 6, rows: 4, cellPx: 29 } as const
+
+/** Returns the 1.13c stash grid rect (`Big Bank` 6x8 in Expansion, `Bank` 6x4 in Classic). */
+export function getStashGridOrigin113c(
+  expansion: boolean,
+): typeof STASH_GRID_ORIGIN | typeof CLASSIC_STASH_GRID_ORIGIN {
+  return expansion ? STASH_GRID_ORIGIN : CLASSIC_STASH_GRID_ORIGIN
+}
+/**
+ * Panel-relative click/hover rect of the stash gold coin button (`D2Client.dll 0x6FB3D1B6..0x6FB3D229`):
+ * - LoD (`[0x6FBC9854] != 0`): `relX in [73, 93]`, `relY in [24, 42]`, tooltip `#0x101C` at `(ox + 53, oy + 22)`.
+ * - Classic (`[0x6FBC9854] == 0`): `relX in [73, 93]`, `relY in [220, 238]`, tooltip `#0x101C` at `(ox + 53, oy + 218)`.
+ */
+export const STASH_GOLD_BTN_HIT = { relX0: 73, relX1: 93, relY0: 24, relY1: 42 } as const
+export const CLASSIC_STASH_GOLD_BTN_HIT = { relX0: 73, relX1: 93, relY0: 220, relY1: 238 } as const
+export function getStashGoldBtnHit113c(
+  expansion: boolean,
+): typeof STASH_GOLD_BTN_HIT | typeof CLASSIC_STASH_GOLD_BTN_HIT {
+  return expansion ? STASH_GOLD_BTN_HIT : CLASSIC_STASH_GOLD_BTN_HIT
+}
 export const STASH_DEPOSIT_ALL_BTN = { relX0: 95, relX1: 220, relY0: 388, relY1: 410 } as const
 
 /**
@@ -310,9 +351,9 @@ export const VENDOR_GRID_ORIGIN = { x: 80 + 16, y: 60 + 63, cols: 10, rows: 10, 
  * (`0x6fb3d00e..0x6fb3d0da` & `0x6fb3d25d..0x6fb3d2a0`, Issue #833):
  * - Recess pixel bounds: `relX = 17..200` (`w = 184`), `relY = 359..375` (`h = 17`)
  * - Left label (`strIdx = 0xcf3 = 3315`, tbl key `'stash'`, `"Stash"` / `"儲藏箱"`):
- *   left-aligned at `relX = 21` (`ox + 0x15 = 101`), alphabetic baseline `oy + 371` (`431`), color `'white'`
+ *   left-aligned at `relX = 21` (`ox + 0x15 = 101`), Font16 baseline `oy + 374` (`434`), color `'white'`
  * - Right stash gold amount (`STAT_GOLDBANK` = stat 15):
- *   right-aligned to `relX = 198` (`ox + 0xc6 = 278`), alphabetic baseline `oy + 371` (`431`), color `'white'`
+ *   right-aligned to `relX = 198` (`ox + 0xc6 = 278`), Font16 baseline `oy + 374` (`434`), color `'white'`
  */
 export const VENDOR_GOLD_BOX_RECESS = {
   x: 80 + 17,
@@ -323,10 +364,10 @@ export const VENDOR_GOLD_BOX_RECESS = {
   h: 17,
   labelRelX: 21,
   amountRightRelX: 198,
-  textRelY: 371,
+  textRelY: 374,
   labelX: 80 + 21,
   amountRightX: 80 + 198,
-  textY: 60 + 371,
+  textY: 60 + 374,
 } as const
 
 /**
@@ -433,18 +474,62 @@ export const VENDOR_BUTTON_SPECS: Readonly<Record<VendorButtonKind, VendorButton
   },
 }
 
-/** D2Client.dll `0x6fb3f430` jump tables (`0x6fb3f5d4`, `0x6fb3f5e0`, `0x6fb3f618`) */
+/** D2Client.dll `0x6fb3f430` jump tables (`0x6fb3f5d4`, `0x6fb3f5e0`, `0x6fb3f618`, `0x6fb3f571 cmp eax, 0x201`) */
 export const BLACKSMITH_CLASS_IDS: ReadonlySet<number> = new Set([154, 178, 253, 257, 511])
-export const TRADER_CLASS_IDS: ReadonlySet<number> = new Set([147, 148, 177, 199, 202, 252, 254, 255, 405, 512, 513, 514])
+export const TRADER_CLASS_IDS: ReadonlySet<number> = new Set([147, 148, 177, 199, 202, 252, 254, 255, 405, 512, 513])
 
+/**
+ * `D2Client.dll 0x6FB3F430..0x6FB3F5A4`:
+ * - Gamble mode (`[0x6FBC97A8] != 0`): `['buy', 'sell', 'blank', 'close']`.
+ * - Trade mode: 5 blacksmiths -> `['buy', 'sell', 'repair', 'repairAll']`;
+ *   11 traders (`<= 0x201`, excluding Nihlathak 514) -> `['buy', 'sell', 'blank', 'close']`;
+ *   any other NPC classId sets button count `[0x6FB911C8] = 0` (`[]`) cleanly without throwing.
+ */
 export function resolveVendorButtonLayout(
   hcIdx: number,
   mode: 'trade' | 'gamble',
-): readonly [VendorButtonKind, VendorButtonKind, VendorButtonKind, VendorButtonKind] {
+): readonly VendorButtonKind[] {
   if (mode === 'gamble') return ['buy', 'sell', 'blank', 'close']
   if (BLACKSMITH_CLASS_IDS.has(hcIdx)) return ['buy', 'sell', 'repair', 'repairAll']
   if (TRADER_CLASS_IDS.has(hcIdx)) return ['buy', 'sell', 'blank', 'close']
-  throw new Error(`D2Client 0x6fb3f430 assigns no trade buttons to MonStats class ${hcIdx}`)
+  return []
+}
+
+/**
+ * `D2Client.dll 0x6FB411A0` (`0x6FB4122E..0x6FB412D1`, jump table `0x6FB412D8` / index table `0x6FB412E8`):
+ * resolves the NPC-specific preferred opening vendor tab and whether the 500 ms lock timer
+ * (`[0x6FBCBC4C] = GetTickCount() + 0x1F4`) is armed:
+ * - Tab 0 (`armor`, lock): Gheed (147), Anya (512)
+ * - Tab 1 (`weapons1`, lock): Charsi (154), Larzuk (511)
+ * - Tab 3 (`misc`, lock): Akara (148), Drognan (177), Fara (178), Lysander (202), Asheara (252),
+ *   Hratli (253), Ormus (255), Halbu (257), Jamella (405), Malah (513)
+ * - Other NPCs (Elzix 199, Alkor 254, etc.): Tab 0 (`armor`), no lock (`lock500ms = false`).
+ */
+export function resolveVendorDefaultTab113c(hcIdx: number): {
+  readonly tab: VendorTabId
+  readonly lock500ms: boolean
+} {
+  switch (hcIdx) {
+    case 147: // Gheed
+    case 512: // Anya
+      return { tab: 'armor', lock500ms: true }
+    case 154: // Charsi
+    case 511: // Larzuk
+      return { tab: 'weapons1', lock500ms: true }
+    case 148: // Akara
+    case 177: // Drognan
+    case 178: // Fara
+    case 202: // Lysander
+    case 252: // Asheara
+    case 253: // Hratli
+    case 255: // Ormus
+    case 257: // Halbu
+    case 405: // Jamella
+    case 513: // Malah
+      return { tab: 'misc', lock500ms: true }
+    default:
+      return { tab: 'armor', lock500ms: false }
+  }
 }
 
 /** D2Client.dll tab table at `0x6fb91178` (stride 18) & `buyselltabs.dc6` (`0x6fb45e5e–0x6fb45f5d`) */

@@ -20,12 +20,13 @@ import { prepareDynamicItemsAtlas } from '../../common/items/item-palette-dyer.t
 import { type TownNpcServiceDescriptor, getLocalizedNpcName } from '../../common/units/npc-table.ts'
 import type { VendorTabId } from '../../common/items/vendor-generator.ts'
 import { DRLG_GetActNoFromLevelId } from '../../common/drlg/drlg-drlg.ts'
+import { isQuestActTabUnlocked113c, clampQuestActTab113c } from '../world/quest-log-state.ts'
 import { type WorldPanelType, VENDOR_STATUS_DURATION_MS, ACT_TAB_LAYOUT, computeNpcMenuAnchor, type VendorButtonKind, type VendorTradeState, VENDOR_BUTTON_SPECS, resolveVendorButtonLayout, isEligibleArtisanItem } from './panels/panel-layout-constants.ts'
 import { type QuestEntry, type QuestTblLookup, type WaypointEntry, questFlagWordIndex, ACT_QUESTS, ACT_WAYPOINTS, getActWaypoints, applyServerQuestFlagsImpl, applyServerQuestStateImpl, lookupQuestStringImpl, resolveCanonicalQuestStateTextImpl, resolveRawQuestStatePrefixImpl, getQuestSpeechKeyImpl, getQuestDisplayTextImpl, isWaypointUnlockedImpl, setUnlockedWaypointsImpl } from './panels/quest-waypoint-data.ts'
-import { type NpcMenuActionId, type NpcMenuOption, type NpcMenuContext, buildNpcTalkSubmenuOptions, buildNpcMenuOptions, type NpcMenuState, type NpcSpeechState, setLanguageImpl, openNpcSpeechImpl, openStandaloneSpeechImpl, closeNpcSpeechImpl, handleNpcSpeechWheelImpl, handleNpcSpeechKeyDownImpl, openNpcMenuImpl, openNpcMenuByNameImpl, clickNpcMenuOptionImpl, getNpcMenuLayoutImpl, isPointInNpcMenuImpl, handleNpcMenuMoveImpl, handleNpcMenuClickImpl, drawNpcMenuImpl } from './panels/npc-dialog-menu.ts'
-import { hitTestCubeButtonImpl, selectVendorTabImpl, hitTestVendorButtonSlotImpl, getVendorButtonFrameImpl, setVendorShopImpl, clearVendorShopImpl, getStashOverlapsImpl, canPlaceInStashImpl, autoPlaceInStashImpl, clickStashCellImpl, quickTransferToStashImpl, quickTransferFromStashImpl, getCubeOverlapsImpl, canPlaceInCubeImpl, canFitInCubeImpl, autoPlaceInCubeImpl, clickCubeCellImpl, transmuteCubeImpl, quickTransferToCubeImpl, quickTransferFromCubeImpl } from './panels/stash-cube-vendor-state.ts'
+import { type NpcMenuActionId, type NpcMenuOption, type NpcMenuContext, initNpcGossipRotation113c, resolveNpcMenuHeaderText113c, buildNpcTalkSubmenuOptions, buildNpcMenuOptions, type NpcMenuState, type NpcSpeechState, setLanguageImpl, openNpcSpeechImpl, openStandaloneSpeechImpl, closeNpcSpeechImpl, handleNpcSpeechWheelImpl, handleNpcSpeechKeyDownImpl, openNpcMenuImpl, openNpcMenuByNameImpl, clickNpcMenuOptionImpl, getNpcMenuLayoutImpl, isPointInNpcMenuImpl, handleNpcMenuMoveImpl, handleNpcMenuClickImpl, drawNpcMenuImpl } from './panels/npc-dialog-menu.ts'
+import { hitTestCubeButtonImpl, selectVendorTabImpl, pollVendorTabLockExpiryImpl, hitTestVendorButtonSlotImpl, getVendorButtonFrameImpl, setVendorShopImpl, clearVendorShopImpl, getStashOverlapsImpl, canPlaceInStashImpl, autoPlaceInStashImpl, clickStashCellImpl, quickTransferToStashImpl, quickTransferFromStashImpl, getCubeOverlapsImpl, canPlaceInCubeImpl, canFitInCubeImpl, autoPlaceInCubeImpl, clickCubeCellImpl, transmuteCubeImpl, quickTransferToCubeImpl, quickTransferFromCubeImpl } from './panels/stash-cube-vendor-state.ts'
 import { handleMouseMoveImpl, handleLeftDockClickImpl, drawLeftDockPanelImpl, drawActTabsImpl, drawWrappedTextImpl, drawUseItemPanelImpl, renderActiveLeftPanelImpl } from './panels/left-dock-renderer.ts'
-import { isPointInHireMercDialogImpl, handleHireMercMoveImpl, handleHireWheelImpl, handleHireMercClickImpl, assertHireDialogFontImpl, drawHireMercDialogImpl, drawHireScrollbarImpl, drawHireConfirmDialogImpl, drawMercenaryPanelImpl } from './panels/hireling-panel.ts'
+import { type NpcConfirmDialogType113c, type NpcConfirmDialogState113c, type NpcTransactionErrorModalState113c, isPointInHireMercDialogImpl, handleHireMercMoveImpl, handleHireWheelImpl, handleHireMercClickImpl, assertHireDialogFontImpl, drawHireMercDialogImpl, drawHireScrollbarImpl, drawHireConfirmDialogImpl, drawNpcConfirmDialogImpl, handleNpcConfirmMoveImpl, handleNpcConfirmClickImpl, drawNpcTransactionErrorModalImpl, handleNpcTransactionErrorMoveImpl, handleNpcTransactionErrorClickImpl, drawMercenaryPanelImpl } from './panels/hireling-panel.ts'
 import { type HoveredPartyControl, resolvePartyActionCode, getPendingTradeModalLayoutImpl, handlePendingTradeModalClickImpl, handleActiveLeftPanelClickImpl, isMemberInLocalPartyImpl, isMemberInAnyPartyImpl, isLocalPlayerInPartyImpl, getOrderedPartyRosterImpl, hitTestPartyControlImpl, resolvePartyHoverTooltipLinesImpl, handlePartyPanelClickImpl, drawPartyPanelImpl, drawPendingTradeModalImpl, drawTradePanelImpl } from './panels/party-trade-panel.ts'
 import { type EscapeMenuRowIndex, type MonsterTargetHudInfo, drawMonsterTargetBarImpl, drawItemTooltipImpl, drawEscapeMenuImpl } from './panels/escape-monster-tooltip.ts'
 import {
@@ -91,8 +92,17 @@ export class WorldPanelsHud {
   hireSelectedIndex = -1
   hireHoveredIndex: number | null = null
   replaceMercConfirmOpen = false
+  replaceMercConfirmAnchor: { x: number; y: number } | null = null
   pendingHireCandidate: any = null
   hireConfirmHoveredOption: 0 | 1 | null = null
+  /** `D2Client.dll 0x6FAF7500` (`[0x6FBC9757]`): cursor-anchored transaction confirm modal (types 1..5). */
+  npcConfirmDialog: NpcConfirmDialogState113c | null = null
+  /** `D2Client.dll 0x6FAFB420`/`0x6FAFB5D0` (`[0x6FBC975B]`): S2C 0x2A red failure popup with Continue (`0x0D4B`). */
+  npcTransactionErrorModal: NpcTransactionErrorModalState113c | null = null
+  /** `D2Client.dll 0x6FB0AC00` (`[0x6FBCC29C]`): hireling tutorial tip flagged on S2C 0x2A result === 5. */
+  hirelingTipPending = false
+  /** Tracks which game seed initialized `_npcGossipCursor` (`0x6FAF6E00` `[0x6FBC9662]`). */
+  private _npcGossipSeedKey: string | null = null
   playerGold = 0
   hasDeadMercenary = false
   deadMercenaryReviveCost = 0
@@ -112,7 +122,10 @@ export class WorldPanelsHud {
   localPlayerLevel = 1
   localPartyId = 0xffff
   hoveredPartyControl: HoveredPartyControl | null = null
-  pressedPartyButton: { kind: 'leave' | 'partyBtn'; rowIndex?: number } | null = null
+  pressedPartyButton: {
+    kind: 'leave' | 'partyBtn' | 'hostile' | 'loot' | 'mute' | 'ignore'
+    rowIndex?: number
+  } | null = null
   trade: any = null
   questRewardItem: UiInventoryItem | null = null
   activeNpcId: number | null = null
@@ -132,6 +145,21 @@ export class WorldPanelsHud {
   onClearMessages: (() => void) | null = null
   onClickButton: ((buttonId: number, complement?: number) => void) | null = null
   onConfirmQuestReward: ((itemId: number, npcId?: number) => void) | null = null
+  /**
+   * Item-accept window is in state 3 (`[0x6FBBB214] == 3`): the confirm was sent and the wait popup
+   * `[0x6FBBB224]` (TBL `0x0D19`) is up (`D2Client.dll 0x6FB4F872..0x6FB4F8D4`). Cleared by S2C `0x58`.
+   */
+  itemAcceptWaiting = false
+  /** Local player is in a town level (party-screen hostile mask, `D2Client.dll 0x6FB262CE..0x6FB262E4`). */
+  isInTown = false
+  /** Level of the local roster entry (`roster+0x20`), undefined without one (`0x6FB2633C..0x6FB2634C`). */
+  partySelfLevel: number | undefined = undefined
+  /**
+   * `[0x6FBBB228]`: tick of the last accepted left click in the item-accept window, also stamped when
+   * the window opens. `0x6FB50320` drops a click that comes less than `0x190` ms after it
+   * (`0x6FB5034C..0x6FB50357`) and restamps on every click it accepts (`0x6FB5035D..0x6FB5035F`).
+   */
+  itemAcceptClickStampMs = Number.NEGATIVE_INFINITY
   onMercEquipSlotClick: ((slot: number) => void) | null = null
   onHireMercClick: ((npcId: number, mercId: number) => void) | null = null
   onPartyActionClick: ((action: number, targetPlayerId: number) => void) | null = null
@@ -155,10 +183,81 @@ export class WorldPanelsHud {
   }
 
   _npcMenu: NpcMenuState | null = null
-  _hireOriginNpc: { descriptor: TownNpcServiceDescriptor; x: number; y: number; npcId: number } | null = null
+  _hireOriginNpc: { descriptor: TownNpcServiceDescriptor; x: number; y: number; npcId: number; context?: NpcMenuContext | undefined } | null = null
   _npcSpeech: NpcSpeechState | null = null
   _speechOpenedDuringAction = false
   _npcGossipCursor = new Map<number, number>()
+
+  /** `D2Client.dll 0x6FAF6E00`: initialize per-game randomized gossip rotation once per game seed. */
+  ensureNpcGossipRotationForGame(seedLo: number, seedHi = 0): void {
+    const key = `${seedLo >>> 0}:${seedHi >>> 0}`
+    if (this._npcGossipSeedKey === key) return
+    this._npcGossipSeedKey = key
+    initNpcGossipRotation113c(this._npcGossipCursor, seedLo, seedHi)
+  }
+
+  /** Reset per-game gossip rotation flag (`[0x6FBC9662] = 0`) on game reset. */
+  resetNpcGossipRotation(): void {
+    this._npcGossipSeedKey = null
+    this._npcGossipCursor.clear()
+  }
+
+  /** `D2Client.dll 0x6FAF7500`: open cursor-anchored transaction confirmation modal (types 1..5). */
+  openNpcConfirmDialog(opts: {
+    readonly type: NpcConfirmDialogType113c
+    readonly itemName?: string | undefined
+    readonly cost?: number | undefined
+    readonly anchorX?: number | undefined
+    readonly anchorY?: number | undefined
+    readonly onConfirm?: (() => void) | undefined
+    readonly onCancel?: (() => void) | undefined
+  }): void {
+    this.npcConfirmDialog = {
+      type: opts.type,
+      itemName: opts.itemName,
+      cost: opts.cost,
+      anchorX: opts.anchorX,
+      anchorY: opts.anchorY,
+      hoveredOption: null,
+      onConfirm: opts.onConfirm,
+      onCancel: opts.onCancel,
+    }
+  }
+
+  /** `D2Client.dll 0x6FAF8523..0x6FAF8567`: dismiss any open transaction confirm dialog. */
+  dismissNpcConfirmDialogs(): void {
+    if (this.replaceMercConfirmOpen) {
+      this.replaceMercConfirmOpen = false
+      this.replaceMercConfirmAnchor = null
+      this.pendingHireCandidate = null
+      this.hireConfirmHoveredOption = null
+    }
+    if (this.npcConfirmDialog) {
+      const dlg = this.npcConfirmDialog
+      this.npcConfirmDialog = null
+      dlg.onCancel?.()
+    }
+  }
+
+  /** `D2Client.dll 0x6FAFB420`/`0x6FAFB5D0`: open red S2C 0x2A error popup with Continue (`0x0D4B`). */
+  openNpcTransactionErrorModal(
+    text: string,
+    opts?: {
+      readonly anchorX?: number | undefined
+      readonly anchorY?: number | undefined
+      readonly fromShop?: boolean | undefined
+      readonly onDismiss?: (() => void) | undefined
+    },
+  ): void {
+    this.npcTransactionErrorModal = {
+      text,
+      anchorX: opts?.anchorX,
+      anchorY: opts?.anchorY,
+      fromShop: Boolean(opts?.fromShop),
+      hoveredContinue: false,
+      onDismiss: opts?.onDismiss,
+    }
+  }
 
   get activePanel(): WorldPanelType {
     return this._activePanel
@@ -216,8 +315,26 @@ export class WorldPanelsHud {
   onDefaultWaypointTeleport: ((act: number, slug: string, levelId: number) => void) | null = null
   onReplayQuestSpeech: ((speechKey: string) => void) | null = null
   onQuestActTabSelected: ((act0: number) => number) | null = null
+  /** D2Client.dll 0x6FACEE28: quest icon selection committed (act index 0..4, slot). */
+  onQuestSlotSelected: ((act0: number, slot: number) => void) | null = null
+  /** D2Client.dll 0x6FACCA00: flush `displayState === 0` quests on act-tab switch (`C2S 0x58`). */
+  onFlushQuestAnimations: ((act0: number) => void) | null = null
+  /** D2Client.dll 0x6FACF281..0x6FACF2A3: completion animation hit frame 25; set bit 12 and send `C2S 0x58`. */
+  onQuestAnimationAck: ((fidx: number) => void) | null = null
+  /** Optional 1.13c UI sound callback (Sounds.txt row index) for draw-time cues such as quest completion chime (`0x0E`). */
+  onPlayUiSound: ((soundId: number) => void) | null = null
   hoveredQuestButton: 'speech' | 'close' | null = null
   pressedQuestButton: 'speech' | 'close' | null = null
+  /** D2Client.dll 0x6FBD23F5: mouse-down latched quest icon slot (`0..5`), distinct from `selectedQuestIdx` (`0x6FBD23F9`). */
+  pressedQuestSlot: number | null = null
+  /** D2Client.dll 0x6FBD23F3: swallows Quest Log panel clicks while replayed speech is active. */
+  questSpeaking = false
+  /** D2Client.dll 0x6FBD3365: per-slot (`0..5`) completion animation frame counter (`0..25`). */
+  readonly questAnimFrames = new Int32Array(6)
+  /** D2Client.dll 0x6FBD337D: per-slot (`0..5`) last frame-advance timestamp (ms). */
+  readonly questAnimLastTickMs = new Float64Array(6)
+  /** D2Client.dll 0x6FACCE00 `[esi+0x266]`: per-quest display state (`0` animating, `1` done, `2` locked, `3` active). */
+  readonly questDisplayStates = new Map<string, 0 | 1 | 2 | 3>()
 
   /**
    * Pending 1.13c close-button release. Mouse-down over any panel close `X` only
@@ -256,16 +373,27 @@ export class WorldPanelsHud {
     return true
   }
 
+  /** `D2Client.dll 0x6FB3D2B3`: stash gold coin button depressed (`[0x6FBCBE80] != 0`) while held down. */
+  pressedStashGoldButton = false
+  /** `D2Client.dll 0x6FB412D1` / `0x6FB3F723` (`[0x6FBCBC4C]`): 500 ms vendor default-tab lock deadline (ms). */
+  vendorDefaultTabLockUntilMs = 0
+  /** `D2Client.dll 0x6FB49498` (`[0x6FBCBC54]`): deferred vendor tab refresh flag while locked. */
+  vendorTabRefreshPending = false
+
   /**
    * Mouse-up: pops the close-button latch. Returns `true` (and runs the captured close
    * action) only when the release lands back inside the latched button; an outside
    * release cancels it (button pops back up, nothing fires).
    */
-  releaseCloseButton(dockX: number, dockY: number, viewportX: number, viewportY: number): boolean {
+  releaseCloseButton(dockX: number, dockY: number, viewportX = dockX, viewportY = dockY): boolean {
     const latch = this.pendingCloseRelease
     this.pendingCloseRelease = null
     this.pressedCloseKind = null
     this.pressedUseItemButton = null
+    this.pressedQuestButton = null
+    this.pressedQuestSlot = null
+    this.pressedPartyButton = null
+    this.pressedStashGoldButton = false
     if (!latch) return false
     const x = latch.space === 'dock' ? dockX : viewportX
     const y = latch.space === 'dock' ? dockY : viewportY
@@ -282,8 +410,44 @@ export class WorldPanelsHud {
     this.pendingCloseRelease = null
     this.pressedCloseKind = null
     this.pressedUseItemButton = null
+    this.pressedQuestButton = null
+    this.pressedQuestSlot = null
+    this.pressedPartyButton = null
     this.pendingWaypointRelease = null
     this.pressedWaypointIdx = null
+  }
+
+  /** `D2Client.dll 0x6FACCD89..0x6FACCDCB`: reset all 6 Quest Log completion animation slots. */
+  resetQuestAnimTimers(): void {
+    this.questAnimFrames.fill(0)
+    this.questAnimLastTickMs.fill(0)
+  }
+
+  /**
+   * `D2Client.dll 0x6FACF0BC..0x6FACF153`: whether Quest Log act tab `act1Based` (`1..5`) is drawn.
+   * Act I and the currently selected tab are always drawn; Acts II..V independently test bit 0 of
+   * quest records `7`, `15`, `23`, and `26 && gameExpansion`.
+   */
+  isQuestActTabVisible113c(act1Based: number): boolean {
+    if (act1Based < 1 || act1Based > 5) return false
+    if (act1Based === 5 && !this.gameExpansion) return false
+    if (act1Based === this.selectedActTab || act1Based === 1) return true
+    return isQuestActTabUnlocked113c(act1Based - 1, this.serverQuestFlags, this.gameExpansion)
+  }
+
+  /** `D2Client.dll 0x6FACCCD0..0x6FACCD84`: clamp a 1-based Quest Log act tab (`1..5`) down to an unlocked act. */
+  clampQuestActTab113c(act1Based: number): number {
+    return clampQuestActTab113c(act1Based - 1, this.serverQuestFlags, this.gameExpansion) + 1
+  }
+
+  /** `D2Client.dll 0x6FACCE00` `[esi+0x266]`: display state (`0` animating, `1` done, `2` locked, `3` active). */
+  getQuestDisplayState(quest: QuestEntry): 0 | 1 | 2 | 3 {
+    const explicit = this.questDisplayStates.get(quest.id)
+    if (explicit !== undefined) return explicit
+    const st = this.getQuestStatus(quest)
+    if (st === 'completed') return 1
+    if (st === 'active') return 3
+    return 2
   }
 
   /**
@@ -525,6 +689,11 @@ export class WorldPanelsHud {
     return (selectVendorTabImpl as any).apply(this, args)
   }
 
+  /** `D2Client.dll 0x6FB49480..0x6FB494BA`: clear expired 500 ms vendor default-tab lock and flush deferred refresh. */
+  pollVendorTabLockExpiry(...args: Parameters<typeof pollVendorTabLockExpiryImpl>): ReturnType<typeof pollVendorTabLockExpiryImpl> {
+    return (pollVendorTabLockExpiryImpl as any).apply(this, args)
+  }
+
   /**
    * D2Client.dll `0x6fb4c27a` (mousedown) & `0x6fb3f260` (hover):
    * Open intervals `relX ∈ (tableX, tableX + 45)`, `relY ∈ (371, 415)`, enabled slots only.
@@ -533,9 +702,9 @@ export class WorldPanelsHud {
     return (hitTestVendorButtonSlotImpl as any).apply(this, args)
   }
 
-  getActiveVendorButtonLayout(): readonly [VendorButtonKind, VendorButtonKind, VendorButtonKind, VendorButtonKind] {
+  getActiveVendorButtonLayout(): readonly VendorButtonKind[] {
     if (!this.activeVendorDescriptor) {
-      throw new Error('Cannot resolve vendor button layout without active vendor descriptor')
+      return []
     }
     return resolveVendorButtonLayout(this.activeVendorDescriptor.hcIdx, this.vendorMode)
   }
@@ -609,6 +778,8 @@ export class WorldPanelsHud {
   cairnStoneOrder: readonly [number, number, number, number, number] | null = null
   barkscrollAnimFrame = 0
   barkscrollLastTickMs: number | null = null
+  /** Bitmask of the 5 runes that have already emitted sound `0x0A6F` (2671 `shrine_portal`, `0x6FB2CDC7`). */
+  barkscrollSoundPlayedMask = 0
 
   /**
    * D2Client.dll `0x6fb2cf10` (`BARKSCROLL_OpenUndeciphered`) & `0x6fb2cf50` (`BARKSCROLL_OpenDeciphered`):
@@ -629,16 +800,20 @@ export class WorldPanelsHud {
     }
     this.barkscrollAnimFrame = 0
     this.barkscrollLastTickMs = null
+    this.barkscrollSoundPlayedMask = 0
     this._activePanel = 'barkscroll'
   }
 
   recipeScrollText: string | null = null
+  /** `D2Client.dll 0x6FB47A85` (`[0x6FBCBEF4]`): wire color (`pkt[8]`) saved when S2C 0x26 type 7 opens UI 0x25. */
+  recipeScrollColor = 0
 
   /**
-   * D2Client.dll `0x6fb3e8e0` (`UI_OpenRecipeScroll`) & `0x6fb3e770` (`UI_DrawRecipeScroll`):
-   * Opens the Horadric Scroll (`tr1`) recipe panel (`recipescroll.dc6`, `320x432`) displaying `a2q2scroll` (3396).
+   * D2Client.dll `0x6FB47A70` (`OpenRecipeScroll`, UI `0x25` `[0x6FBAAE14]`):
+   * Updates stored scroll text & wire color (`[0x6FBCBEF4]`) without mutating `_activePanel`,
+   * returning `true` iff Expansion (`[0x6FBC9854] != 0`) is active and no scrolling speech (`[0x6FBC3A68]`) is open.
    */
-  openRecipeScroll(text?: string): void {
+  prepareRecipeScrollText(text?: string, color?: number): boolean {
     const raw =
       text && text.trim().length > 0
         ? text.trim()
@@ -646,7 +821,23 @@ export class WorldPanelsHud {
           this.resolveCanonicalQuestStateText('A2Q2EarlyReturnScrollCain', this.lang)
     const resolved = raw.replace(/^\d+\r?\n/, '').trim()
     this.recipeScrollText = resolved.length > 0 ? resolved : null
+    if (color !== undefined && Number.isFinite(color)) {
+      this.recipeScrollColor = color & 0xff
+    }
+    return Boolean(this.gameExpansion) && this._npcSpeech === null
+  }
+
+  /**
+   * D2Client.dll `0x6FB47A70` (`OpenRecipeScroll`, UI `0x25` `[0x6FBAAE14]`, drawn by `0x6FB3E770`):
+   * Saves text & wire color (`[0x6FBCBEF4]`), gates opening on Expansion (`[0x6FBC9854] != 0`, `0x6FB47A9B`)
+   * AND no active scrolling speech (`[0x6FBC3A68] == 0`, `0x6FB47AD3`). Returns `true` if opened.
+   */
+  openRecipeScroll(text?: string, color?: number): boolean {
+    if (!this.prepareRecipeScrollText(text, color)) {
+      return false
+    }
     this._activePanel = 'recipescroll'
+    return true
   }
 
   closeNpcSpeech(...args: Parameters<typeof closeNpcSpeechImpl>): ReturnType<typeof closeNpcSpeechImpl> {
@@ -695,20 +886,13 @@ export class WorldPanelsHud {
     }
 
     const npcId = this._npcMenu?.npcUnitId ?? this._npcMenu?.npcId ?? this.activeNpcId ?? this.vendorNpcId ?? 0
+    // D2Client.dll 0x6FB4F830: state 3 ignores a second confirm (0x6FB4F83E), and the confirm itself
+    // neither clears the slot nor closes the window; S2C 0x58 does that.
+    if (this.itemAcceptWaiting) return false
     if (this.onConfirmQuestReward) {
       this.onConfirmQuestReward(resolvedId, npcId)
     } else {
       this.onNpcEntityAction?.(0, npcId, resolvedId)
-    }
-    this.questRewardItem = null
-    this.hoveredQuestRewardItem = null
-    if (
-      this._activePanel === 'imbue' ||
-      this._activePanel === 'add_sockets' ||
-      this._activePanel === 'personalize' ||
-      this._activePanel === 'orifice'
-    ) {
-      this._activePanel = 'none'
     }
     return true
   }
@@ -794,6 +978,7 @@ export class WorldPanelsHud {
   cachedWaypointIconsImg: HTMLImageElement | null = null
   cachedItemsAtlasImg: HTMLImageElement | null = null
   cachedQuestTabsImg: HTMLImageElement | null = null
+  cachedQuestTabsClassicImg: HTMLImageElement | null = null
   cachedQuestSocketsImg: HTMLImageElement | null = null
   cachedQuestLastImg: HTMLImageElement | null = null
   cachedWaypointTabsImg: HTMLImageElement | null = null
@@ -804,6 +989,7 @@ export class WorldPanelsHud {
 
   setQuestStatus(questId: string, status: 'completed' | 'active' | 'locked'): void {
     this.questStatuses.set(questId, status)
+    this.questDisplayStates.set(questId, status === 'completed' ? 1 : status === 'active' ? 3 : 2)
   }
 
   /**
@@ -814,6 +1000,12 @@ export class WorldPanelsHud {
 
   hasServerQuestState = false
   serverQuestFlags: number[] = []
+  /** `D2Client.dll 0x6FB31CB0`: player has `STATE_UNINTERRUPTABLE` (54 / `0x36`). */
+  uninterruptableState = false
+  /** Last in-bounds cursor footprint placement per container grid (`0x6FB446E4` / `0x6FB4470C`). */
+  lastValidStashFootprint: unknown = null
+  lastValidCubeFootprint: unknown = null
+  lastValidTradeFootprint: unknown = null
   serverGameQuestFlags: number[] = []
   serverQuestStatusBytes: number[] = []
   denMonstersRemaining = 0
@@ -1002,6 +1194,16 @@ export class WorldPanelsHud {
     return img
   }
 
+  /** Optional Classic 4-act `questtabs.dc6` strip (`D2Client.dll 0x6FACD99F`, 8 × 78×30). */
+  getClassicQuestTabsImage(): HTMLImageElement | null {
+    if (this.cachedQuestTabsClassicImg) return this.cachedQuestTabsClassicImg
+    const url = BAKED_UI_MANIFEST.images.questTabsClassic
+    if (!url) return null
+    const img = this.createOrLoadUiImage(url, 'questTabsClassic')
+    this.cachedQuestTabsClassicImg = img
+    return img
+  }
+
   getQuestSocketsImage(): HTMLImageElement {
     if (this.cachedQuestSocketsImg) return this.cachedQuestSocketsImg
     const img = this.createOrLoadUiImage(BAKED_UI_MANIFEST.images.questSockets, 'questSockets')
@@ -1178,6 +1380,12 @@ export class WorldPanelsHud {
   cubeItems: GridPlacement[] = []
   hoveredCubeItem: { item: UiInventoryItem; x: number; y: number } | null = null
   hoveredMercItem: { item: UiInventoryItem; x: number; y: number } | null = null
+  /** Mercenary body location under the mouse (`D2Client.dll 0x6FB3E91B..0x6FB3E943`), occupied or not. */
+  hoveredMercBodyLoc: 1 | 3 | 4 | 5 | null = null
+  /** Last pointer position seen by `handleMouseMove` (`D2Client.dll [0x6fbcb828]` / `[0x6fbcb824]`). */
+  lastMouse: { x: number; y: number } | null = null
+  /** Game expansion flag (`D2Client.dll [0x6FBC9854]`), mirrored from the world model. */
+  gameExpansion = true
   hoveredTradeItem: { item: UiInventoryItem; x: number; y: number } | null = null
   hoveredTradeButton: 'partnerAccept' | 'selfAccept' | 'cancel' | 'gold' | null = null
   pressedTradeButton: 'selfAccept' | 'cancel' | 'gold' | null = null
@@ -1405,6 +1613,30 @@ export class WorldPanelsHud {
 
   drawHireConfirmDialog(...args: Parameters<typeof drawHireConfirmDialogImpl>): ReturnType<typeof drawHireConfirmDialogImpl> {
     return (drawHireConfirmDialogImpl as any).apply(this, args)
+  }
+
+  drawNpcConfirmDialog(...args: Parameters<typeof drawNpcConfirmDialogImpl>): ReturnType<typeof drawNpcConfirmDialogImpl> {
+    return (drawNpcConfirmDialogImpl as any).apply(this, args)
+  }
+
+  handleNpcConfirmMove(...args: Parameters<typeof handleNpcConfirmMoveImpl>): ReturnType<typeof handleNpcConfirmMoveImpl> {
+    return (handleNpcConfirmMoveImpl as any).apply(this, args)
+  }
+
+  handleNpcConfirmClick(...args: Parameters<typeof handleNpcConfirmClickImpl>): ReturnType<typeof handleNpcConfirmClickImpl> {
+    return (handleNpcConfirmClickImpl as any).apply(this, args)
+  }
+
+  drawNpcTransactionErrorModal(...args: Parameters<typeof drawNpcTransactionErrorModalImpl>): ReturnType<typeof drawNpcTransactionErrorModalImpl> {
+    return (drawNpcTransactionErrorModalImpl as any).apply(this, args)
+  }
+
+  handleNpcTransactionErrorMove(...args: Parameters<typeof handleNpcTransactionErrorMoveImpl>): ReturnType<typeof handleNpcTransactionErrorMoveImpl> {
+    return (handleNpcTransactionErrorMoveImpl as any).apply(this, args)
+  }
+
+  handleNpcTransactionErrorClick(...args: Parameters<typeof handleNpcTransactionErrorClickImpl>): ReturnType<typeof handleNpcTransactionErrorClickImpl> {
+    return (handleNpcTransactionErrorClickImpl as any).apply(this, args)
   }
 
   drawActTabs(...args: Parameters<typeof drawActTabsImpl>): ReturnType<typeof drawActTabsImpl> {

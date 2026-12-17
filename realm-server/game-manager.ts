@@ -24,12 +24,14 @@ import { randomBytes } from 'node:crypto'
 import {
   REALM_GAME_PROTOCOL_VERSION_113C,
   type CharClassId,
+  type RealmGameControlPayload,
   type RealmGameHelloC2s,
   type RealmJoinGameTicket,
 } from '../src/netproto/index.ts'
 import {
   MAX_PLAYERS_PER_GAME,
   RealmDomainError,
+  RoomControlError,
   canonicalRealmKey,
   encodeBytesBase64Url,
   encodeSafeStorageKey,
@@ -44,6 +46,9 @@ import {
   type RealmGameJoinToken,
   type RealmGameRecord,
   type RealmStorage,
+  type RoomControlCommand,
+  type RoomControlExecuteResult,
+  type RoomControlSnapshot,
   type SessionService,
 } from '../src/server-host/index.ts'
 import type { RealmLogger } from './logger.ts'
@@ -53,6 +58,7 @@ import type { WorkerRealmCallbackPayload, WorkerStatsSnapshot } from './worker-p
 
 export interface GameClientWsSink {
   sendS2c(bytes: Uint8Array): void
+  sendControl?(payload: RealmGameControlPayload): void
   close(code: number, reason: string, sendCloseFrame?: boolean): void
 }
 
@@ -97,11 +103,15 @@ export interface AdminRoomSummary {
   readonly hasFullDrlg: boolean
   readonly tickAvgMs: number
   readonly tickP99Ms: number
+  readonly sandbox: boolean
+  readonly paused: boolean
+  readonly activeModifierCount: number
   readonly createdAt: number
 }
 
 export interface AdminRoomDetail extends AdminRoomSummary {
   readonly frame: number
+  readonly controls: RoomControlSnapshot
   readonly players: readonly AdminRoomPlayerView[]
 }
 
@@ -290,6 +300,10 @@ export class GameManager {
 
   private scheduler: WorkerScheduler | null = null
   private readonly runtimeByGameId = new Map<number, GameRuntimeMeta>()
+  /** Authoritative main-thread defense-in-depth latch for sandboxed rooms (blocks saves & ladder). */
+  private readonly sandboxGameIds = new Set<number>()
+  /** Authoritative main-thread mirror of paused rooms for out-of-band `/ws/game` CONTROL frame sync. */
+  private readonly pausedGameIds = new Set<number>()
   private readonly pendingTickets = new Map<string, PendingJoinEntry>()
   private readonly inFlightJoinsByChar = new Map<string, Set<InFlightJoinEntry>>()
   private readonly acceptedJoinsByChar = new Map<string, AcceptedPendingAttachEntry>()
@@ -929,6 +943,12 @@ export class GameManager {
           }
           return
         }
+        if (this.pausedGameIds.has(entry.gameId) || this.sandboxGameIds.has(entry.gameId)) {
+          entry.sink.sendControl?.({
+            paused: this.pausedGameIds.has(entry.gameId),
+            sandbox: this.sandboxGameIds.has(entry.gameId),
+          })
+        }
 
         // Start C2S 0x68/0x6B logon timeout strictly AFTER worker attach completes (C1).
         if (!entry.entered && this.clientsByKey.get(key) === entry) {
@@ -1050,6 +1070,14 @@ export class GameManager {
         break
       }
       case 'save_char': {
+        if (this.sandboxGameIds.has(payload.gameId)) {
+          this.logger.info('game-manager', 'Suppressed save_char callback for sandboxed game', {
+            gameId: payload.gameId,
+            charName: payload.charName,
+            reason: payload.reason,
+          })
+          break
+        }
         // Synchronously registers in-flight save before any subsequent `leave_game` runs.
         void this.saveCoordinator.enqueueSave({
           gameId: payload.gameId,
@@ -1149,6 +1177,13 @@ export class GameManager {
         break
       }
       case 'update_ladder': {
+        if (this.sandboxGameIds.has(payload.gameId)) {
+          this.logger.info('game-manager', 'Suppressed update_ladder callback for sandboxed game', {
+            gameId: payload.gameId,
+            charName: payload.info.charName,
+          })
+          break
+        }
         void this.ladder.updateFromKernel(payload.info).catch((err: unknown) => {
           this.logger.error('game-manager', 'Failed to update ladder from kernel callback', {
             gameId: payload.gameId,
@@ -1212,6 +1247,8 @@ export class GameManager {
   ): void {
     const meta = this.runtimeByGameId.get(gameId)
     this.runtimeByGameId.delete(gameId)
+    this.sandboxGameIds.delete(gameId)
+    this.pausedGameIds.delete(gameId)
     this.saveCoordinator.removeGame(gameId)
     this.games.removeGame(gameId)
 
@@ -1374,6 +1411,8 @@ export class GameManager {
       // 3. Remove affected games from directory and runtime tracking.
       for (const gid of affectedGameSet) {
         this.runtimeByGameId.delete(gid)
+        this.sandboxGameIds.delete(gid)
+        this.pausedGameIds.delete(gid)
         this.saveCoordinator.removeGame(gid)
         this.games.removeGame(gid)
       }
@@ -1513,6 +1552,7 @@ export class GameManager {
     let periodicSaveGames = 0
     if (!this.shuttingDown && this.scheduler !== null) {
       const due = this.saveCoordinator.getGamesDueForPeriodicSave(nowMs, (gid) => {
+        if (this.sandboxGameIds.has(gid)) return false
         const g = this.games.getGameById(gid)
         return g !== null && g.players.length > 0
       })
@@ -1676,6 +1716,7 @@ export class GameManager {
       const meta = this.runtimeByGameId.get(rec.gameId)
       const workerId = meta?.workerId ?? rec.workerId ?? 0
       const wStats = statsByWorker.get(workerId)
+      const gStats = wStats?.games.find((g) => g.gameId === rec.gameId)
       let pendingCount = 0
       for (const p of this.pendingTickets.values()) {
         if (p.gameId === rec.gameId && !p.consumedOrCancelled) pendingCount++
@@ -1698,6 +1739,9 @@ export class GameManager {
         hasFullDrlg: meta?.hasFullDrlg ?? false,
         tickAvgMs: wStats?.histogram.avgMs ?? 0,
         tickP99Ms: wStats?.histogram.p99Ms ?? 0,
+        sandbox: this.sandboxGameIds.has(rec.gameId) || gStats?.sandbox === true,
+        paused: this.pausedGameIds.has(rec.gameId) || gStats?.paused === true,
+        activeModifierCount: gStats?.activeModifierCount ?? 0,
         createdAt: rec.createdAt,
       }
     })
@@ -1742,6 +1786,21 @@ export class GameManager {
       if (p.gameId === gameId && !p.consumedOrCancelled) pendingCount++
     }
 
+    const fallbackControls: RoomControlSnapshot = {
+      sandbox: this.sandboxGameIds.has(gameId) || gStats?.sandbox === true,
+      sandboxEnabledAtMs: null,
+      paused: gStats?.paused === true,
+      active: {},
+      supportedControlIds: [],
+    }
+    const controls =
+      this.scheduler !== null
+        ? await this.scheduler.getRoomControls(gameId).catch(() => fallbackControls)
+        : fallbackControls
+    if (controls.sandbox) {
+      this.sandboxGameIds.add(gameId)
+    }
+
     return {
       gameId: rec.gameId,
       name: rec.name,
@@ -1760,8 +1819,12 @@ export class GameManager {
       hasFullDrlg: meta?.hasFullDrlg ?? gStats?.hasFullDrlg ?? false,
       tickAvgMs: wStats?.histogram.avgMs ?? 0,
       tickP99Ms: wStats?.histogram.p99Ms ?? 0,
+      sandbox: controls.sandbox,
+      paused: controls.paused,
+      activeModifierCount: Object.keys(controls.active).length,
       createdAt: rec.createdAt,
       frame: gStats?.frame ?? 0,
+      controls,
       players,
     }
   }
@@ -2128,6 +2191,76 @@ export class GameManager {
       `Failed to acquire admin maintenance hold for "${canonicalName}"`,
       409,
     )
+  }
+
+  /** Returns the authoritative room-control snapshot from the hosting worker shard. */
+  async getRoomControls(gameId: number): Promise<RoomControlSnapshot> {
+    if (!this.runtimeByGameId.has(gameId) || this.scheduler === null) {
+      throw new RealmDomainError('GAME_NOT_FOUND', `Room ${gameId} not found`, 404)
+    }
+    const snap = await this.scheduler.getRoomControls(gameId)
+    if (snap.sandbox) {
+      this.sandboxGameIds.add(gameId)
+    }
+    return snap
+  }
+
+  /**
+   * Executes a modular room-control command (`set_sandbox` | `execute` | `cancel` | `reset_all`).
+   * Pre-latches `sandboxGameIds` BEFORE dispatching any sandbox-enabling RPC to eliminate any
+   * race window where an in-flight `save_char` or `update_ladder` could slip through to disk.
+   */
+  async executeRoomControl(
+    gameId: number,
+    command: RoomControlCommand,
+  ): Promise<RoomControlExecuteResult> {
+    if (!this.runtimeByGameId.has(gameId) || this.scheduler === null) {
+      throw new RealmDomainError('GAME_NOT_FOUND', `Room ${gameId} not found`, 404)
+    }
+    const wasAlreadySandbox = this.sandboxGameIds.has(gameId)
+    const mayEnableSandbox =
+      (command.action === 'set_sandbox' && command.enabled) ||
+      (command.action === 'execute' && command.enableSandbox === true)
+    if (mayEnableSandbox) {
+      this.sandboxGameIds.add(gameId)
+    }
+    try {
+      const res = await this.scheduler.executeRoomControl(gameId, command)
+      if (res.snapshot.sandbox) {
+        this.sandboxGameIds.add(gameId)
+      }
+      this.handleWorkerRoomControlState(gameId, res.snapshot.paused, res.snapshot.sandbox)
+      return res
+    } catch (err) {
+      if (!wasAlreadySandbox && mayEnableSandbox && err instanceof RoomControlError) {
+        this.sandboxGameIds.delete(gameId)
+      }
+      throw err
+    }
+  }
+
+  /**
+   * Synchronizes authoritative room-control pause/sandbox state from the worker and pushes
+   * an out-of-band `/ws/game` `CONTROL (0x05)` frame to every connected client in `gameId`
+   * so clients freeze/resume world animations instantaneously on pause/resume.
+   */
+  handleWorkerRoomControlState(gameId: number, paused: boolean, sandbox: boolean): void {
+    const prevPaused = this.pausedGameIds.has(gameId)
+    const prevSandbox = this.sandboxGameIds.has(gameId)
+    if (paused) {
+      this.pausedGameIds.add(gameId)
+    } else {
+      this.pausedGameIds.delete(gameId)
+    }
+    if (sandbox) {
+      this.sandboxGameIds.add(gameId)
+    }
+    if (prevPaused === paused && prevSandbox === sandbox) return
+    const payload: RealmGameControlPayload = { paused, sandbox }
+    for (const client of this.clientsByKey.values()) {
+      if (client.gameId !== gameId || client.socketClosed) continue
+      client.sink.sendControl?.(payload)
+    }
   }
 
   /** Broadcasts an in-game `S2C 0x26` system chat message to one room or all rooms. */

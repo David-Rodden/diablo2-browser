@@ -189,9 +189,70 @@ export type QuestLogPageText =
   | { readonly kind: 'appendCount'; readonly key: string; readonly count: number }
   | { readonly kind: 'printfCount'; readonly key: string; readonly count: number }
 
+/** `QUESTSTATE_BoxGrayed` (bit 12 = `0x1000`): tested at `0x6FACD573`, set via `D2Common.#10003` at `0x6FACCA2A` / `0x6FACF298`. */
+export const QUEST_STATE_BOX_GRAYED_BIT = 0x0c
+export const QUEST_STATE_BOX_GRAYED_MASK = 1 << QUEST_STATE_BOX_GRAYED_BIT
+
+/** `D2Client.dll 0x6FACF0D0..0x6FACF153`: per-tab Act unlock quest record indices (`D2Common.#10174(playerQuests, fidx, 0)`). */
+export const QUEST_ACT_TAB_UNLOCK_FIDX_113C = [null, 7, 15, 23, 26] as const
+
+/** `D2Client.dll 0x6FACF0D0..0x6FACF153`: whether Quest Log act tab `act0` (`0..4`) is unlocked (excluding current-tab bypass). */
+export function isQuestActTabUnlocked113c(
+  act0: number,
+  playerWords: ArrayLike<number>,
+  expansion: boolean,
+): boolean {
+  if (act0 === 0) return true
+  if (act0 < 0 || act0 > 4) return false
+  if (act0 === 4 && !expansion) return false
+  const fidx = QUEST_ACT_TAB_UNLOCK_FIDX_113C[act0]!
+  return (((playerWords[fidx] ?? 0) & 0x0001) !== 0)
+}
+
+/** `D2Client.dll 0x6FACCCD0..0x6FACCD84`: clamp requested Quest Log act tab `act0` down to the highest unlocked act. */
+export function clampQuestActTab113c(
+  act0: number,
+  playerWords: ArrayLike<number>,
+  expansion: boolean,
+): number {
+  let act = act0 >= 5 ? 0 : Math.max(0, Math.trunc(act0))
+  if (act === 4 && !expansion) act = 3
+  while (act > 0 && !isQuestActTabUnlocked113c(act, playerWords, expansion)) {
+    act -= 1
+  }
+  return act
+}
+
+/**
+ * `D2Client.dll 0x6FACCA60..0x6FACCACA`: Quest Log act-tab hit test on panel-relative `(relX, relY)`.
+ * `relY ∈ [0, 0x1B]` (`0..27`), `relX ∈ [0, 0x13F]` (`0..319`), stride `0x40` (64) expansion or
+ * `0x50` (80) classic with inclusive upper bound (`relX <= i * stride + stride`). Returns `0..4` or `-1`.
+ */
+export function hitTestQuestActTab113c(relX: number, relY: number, expansion: boolean): number {
+  if (relY < 0 || relY > 0x1b || relX < 0 || relX > 0x13f) return -1
+  const stride = expansion ? 0x40 : 0x50
+  const count = expansion ? 5 : 4
+  for (let i = 0; i < count; i++) {
+    const start = i * stride
+    if (relX >= start && relX <= start + stride) return i
+  }
+  return -1
+}
+
 export interface QuestLogPage {
   readonly text: QuestLogPageText
   readonly speechKey: string | null
+  /**
+   * `D2Client.dll 0x6FACCE00` `[esi+0x266]`:
+   * - `0`: completed, `QUESTSTATE_BoxGrayed` (bit 12) clear -> play 25-frame completion animation (`0x6FACF26E`).
+   * - `1`: completed, bit 12 set -> static frame 24 (`0x6FACF371`).
+   * - `3`: active (`0x6FACF46C`).
+   */
+  readonly displayState?: 0 | 1 | 3
+  /** `D2Client.dll 0x6FACCE00` `[esi+0x265]` / `0x6FBD24C0` resolved sub-state byte. */
+  readonly subState?: number
+  /** Whether `0x6FACCE00` sets `animFlag` (`+0x263`) when `subState` differs from `0x6FBD24C0[row]`. */
+  readonly tracksAnimFlag?: boolean
 }
 
 function normalizeSpeechKey(key: string | undefined): string | null {
@@ -229,9 +290,13 @@ export function buildQuestLogPage(params: {
   const C = (pw & 0x0002) !== 0 // bit 1: reward pending (QUESTSTATEFLAG_REWARDPENDING)
   const B = (pw & 0x2000) !== 0 // bit 13: completed in current game (QUESTSTATEFLAG_COMPLETEDNOW)
 
-  const slotPage = (k: number): QuestLogPage => ({
+  const completedDisplayState = (): 0 | 1 => ((pw & QUEST_STATE_BOX_GRAYED_MASK) !== 0 ? 1 : 0)
+  const slotPage = (k: number, tracksAnimFlag = false): QuestLogPage => ({
     text: { kind: 'tbl', key: table[k]?.text ?? 'qstsnull' },
     speechKey: normalizeSpeechKey(table[k + 1]?.speech),
+    displayState: 3,
+    subState: k,
+    tracksAnimFlag,
   })
 
   // 1. Row 35 (A5Q1 Siege on Harrogath, `0x6faccef7`): if C, force s=4 when s==0 and jump to NORMAL_S.
@@ -273,6 +338,9 @@ export function buildQuestLogPage(params: {
         return {
           text: { kind: 'tbl', key: 'qstsComplete' },
           speechKey: normalizeSpeechKey(table[0]?.text),
+          displayState: completedDisplayState(),
+          subState: 0x0d,
+          tracksAnimFlag: false,
         }
       }
       if (B && !A) {
@@ -281,6 +349,9 @@ export function buildQuestLogPage(params: {
         return {
           text: { kind: 'tbl', key: 'qstsprevious' },
           speechKey: normalizeSpeechKey(table[0]?.text),
+          displayState: completedDisplayState(),
+          subState: 0x0b,
+          tracksAnimFlag: false,
         }
       }
     }
@@ -295,7 +366,7 @@ export function buildQuestLogPage(params: {
       } else if (row === 25) {
         skipPath18c = false
       } else {
-        return slotPage(desc.rp + 1)
+        return slotPage(desc.rp + 1, true)
       }
     }
 
@@ -321,15 +392,15 @@ export function buildQuestLogPage(params: {
         if (row === 21) {
           const pw21 = (playerWords[21] ?? 0) & 0xffff
           if ((pw21 & 0x0001) === 0 && (pw21 & 0x0010) !== 0) {
-            return { text: { kind: 'tbl', key: 'qstsa3q53' }, speechKey: null }
+            return { text: { kind: 'tbl', key: 'qstsa3q53' }, speechKey: null, displayState: 3, subState: 0, tracksAnimFlag: false }
           }
         }
         if (B || C) return null
-        return { text: { kind: 'tbl', key: thankYouKey }, speechKey: null }
+        return { text: { kind: 'tbl', key: thankYouKey }, speechKey: null, displayState: 3, subState: 0, tracksAnimFlag: false }
       }
       if ((gw & 0x8000) === 0) return null
       if (B || C) return null
-      return { text: { kind: 'tbl', key: thankYouKey }, speechKey: null }
+      return { text: { kind: 'tbl', key: thankYouKey }, speechKey: null, displayState: 3, subState: 0, tracksAnimFlag: false }
     }
   }
 
@@ -340,6 +411,7 @@ export function buildQuestLogPage(params: {
   const titleKey = table[0]?.speech
   const speechKey = normalizeSpeechKey(table[s + 1]?.speech)
 
+  const normalDisplayState: 0 | 1 | 3 = s === 0x0d ? completedDisplayState() : 3
   // Den of Evil (`titleKey === 'qstsa1q1'`, `0x6facd29e..0x6facd406`)
   if (titleKey === 'qstsa1q1') {
     const slotText = table[s]?.text ?? 'qstsnull'
@@ -348,16 +420,25 @@ export function buildQuestLogPage(params: {
         return {
           text: { kind: 'appendCount', key: s === 4 ? slotText : '', count: den },
           speechKey,
+          displayState: normalDisplayState,
+          subState: s,
+          tracksAnimFlag: true,
         }
       }
       return {
         text: { kind: 'tbl', key: 'qstsa1q140' },
         speechKey,
+        displayState: normalDisplayState,
+        subState: s,
+        tracksAnimFlag: true,
       }
     }
     return {
       text: { kind: 'tbl', key: slotText },
       speechKey,
+      displayState: normalDisplayState,
+      subState: s,
+      tracksAnimFlag: true,
     }
   }
 
@@ -370,6 +451,9 @@ export function buildQuestLogPage(params: {
         key: multiplayer ? 'qstsThankYouComeAgainMulti' : 'qstsThankYouComeAgain',
       },
       speechKey,
+      displayState: normalDisplayState,
+      subState: s,
+      tracksAnimFlag: true,
     }
   }
 
@@ -382,17 +466,26 @@ export function buildQuestLogPage(params: {
       return {
         text: { kind: 'tbl', key: 'qstsThankYouComeAgain' },
         speechKey,
+        displayState: normalDisplayState,
+        subState: s,
+        tracksAnimFlag: true,
       }
     }
     return {
       text: { kind: 'printfCount', key: 'qstsa5q22', count: barbs },
       speechKey,
+      displayState: normalDisplayState,
+      subState: s,
+      tracksAnimFlag: true,
     }
   }
 
   return {
     text: { kind: 'tbl', key },
     speechKey,
+    displayState: normalDisplayState,
+    subState: s,
+    tracksAnimFlag: true,
   }
 }
 
@@ -451,6 +544,17 @@ export class QuestLogState {
   alertPressed = false
   /** `0x6fbd23f4` (`5 × i32`, initialized to `-1`): per-act highlighted local quest index (`0..5`). */
   readonly highlights = new Int32Array([-1, -1, -1, -1, -1])
+  /**
+   * `D2Client.dll [0x6FBD23FD + act * 4]` (v1.13c): the quest slot last committed by a click in each
+   * act tab. All five are initialised to -1 (`0x6FACCCB1..0x6FACCCC5`) and written on the icon
+   * mouse-up commit (`0x6FACEE28..0x6FACEE2E`).
+   */
+  readonly rememberedSelection = new Int32Array([-1, -1, -1, -1, -1])
+  /**
+   * Expansion game on an expansion client: the capability call at `0x6FACDAAC` and the game flag
+   * `[0x6FBC9854]` (`0x6FACDAB5`), mirrored by the world on S2C 0x01.
+   */
+  expansion = true
   /** `0x6fbd23e4`: Den of Evil remaining monster counter (`S2C 0x5D` `flags & 0x20` / `S2C 0x50` type 1). */
   den = 0
   /** `0x6fbd23e8`: Tal Rasha tomb offset (`S2C 0x50` type 1). */
@@ -503,6 +607,14 @@ export class QuestLogState {
   endgameCountdownSec = 0
   /** Monster classes requested for preloading via `0x6fb1a0c0` (e.g. `0xD3` Duriel on `S2C 0x5D` `flags&1, q=13`). */
   readonly preloadedMonsterClasses = new Set<number>()
+  /** `0x6FBD24C0`: last-seen sub-state byte per quest descriptor row (`0..40`). */
+  readonly lastSeenSubStates = new Uint8Array(QUEST_LOG_ROW_COUNT)
+  /** `0x6FBD3365`: per-slot (`0..5`) completion animation frame index (`0..25`). */
+  readonly animFrames = new Int32Array(6)
+  /** `0x6FBD337D`: per-slot (`0..5`) last frame-advance timestamp (`GetTickCount`). */
+  readonly animLastTickMs = new Float64Array(6)
+  /** `0x6FBD23F3`: whether replayed quest speech is currently active (swallows panel clicks). */
+  speaking = false
   /** UI `0x0F` (`0x6fbaad98`): whether the Quest Log panel is currently open. */
   questPanelOpen = false
   /** `0x6fbd3395`: active 0-based act tab (`0..4`). */
@@ -831,24 +943,143 @@ export class QuestLogState {
   }
 
   /**
-   * `D2Client.dll` `0x6facda90`: select a quest for `act` (`0..4`).
-   * If `highlights[act] !== -1`, selects that local index and (when `reset` is true) resets all 5 highlights to `-1`.
-   * Otherwise runs the binary's fallback scan over the per-quest icon-animation flags (`0x6fbd24c0` /
-   * descriptor `+0x263`) — an animating icon marks a started, unfinished quest — and selects the first
-   * one of the act; the port supplies this as `fallbackScan` (world-panel quest statuses), keeping the
-   * `-1` result when the scan is absent or finds nothing.
+   * `D2Client.dll` `0x6FACDA90` (v1.13c): select a quest for `act` (`0..4`).
+   *
+   * - `0x6FACDAAC..0x6FACDAC7`: in a non-expansion game `act == 4` returns at once with selection -1
+   *   and without touching the highlights.
+   * - `0x6FACDB3E..0x6FACDB85`: `highlights[act] != -1` selects it.
+   * - otherwise (`0x6FACDC59..0x6FACDC7F`) the slot remembered for the act (`rememberedSelection`)
+   *   wins, then the first quest of the act whose display state is 3 (started, unfinished), supplied
+   *   by `fallbackScan` because the display states live in the world panels.
+   * - `0x6FACDB4E..0x6FACDB78` / `0x6FACDC84..0x6FACDCA7`: with `reset`, all five highlights are set
+   *   to -1 on both paths, whether or not `highlights[act]` was set.
+   *
+   * Not modelled: the scan's first priority, a quest whose icon-animation flag (`+0x263`) is set or
+   * whose display state is 0 (`0x6FACDBFC..0x6FACDC13`); neither value exists in this port yet.
    */
-  selectForActTab(act: number, reset: boolean, fallbackScan?: () => number): number {
+  selectForActTab(
+    act: number,
+    reset: boolean,
+    fallbackScan?: () => number,
+    priorityScan?: () => number,
+  ): number {
+    if (!this.expansion && act === 4) return -1
+    let selected = -1
     if (act >= 0 && act < this.highlights.length) {
       const h = this.highlights[act]!
       if (h !== -1) {
-        if (reset) {
-          this.highlights.fill(-1)
+        selected = h
+      } else {
+        // `0x6FACDBFC..0x6FACDC13`: first quest with animFlag (+0x263) != 0 or displayState == 0 wins
+        // over both `rememberedSelection[act]` and the first active (displayState == 3) quest.
+        const priority = priorityScan ? priorityScan() : -1
+        if (priority >= 0) {
+          selected = priority
+        } else {
+          selected = this.resolveTabDefaultSelection(act, fallbackScan ? fallbackScan() : -1)
         }
-        return h
+      }
+    } else if (fallbackScan) {
+      selected = fallbackScan()
+    }
+    if (reset) {
+      this.highlights.fill(-1)
+    }
+    return selected
+  }
+
+  /**
+   * `D2Client.dll 0x6FACDB88..0x6FACDC13`: scan the act's quests using `buildQuestLogPage`,
+   * updating `lastSeenSubStates` (`0x6FBD24C0`) and returning the first slot (`0..5`) whose
+   * `animFlag` (`+0x263`) is non-zero or `displayState === 0`, or `-1` if none.
+   */
+  findPriorityQuestSlot(
+    act0: number,
+    playerWords: ArrayLike<number>,
+    gameWords?: ArrayLike<number>,
+    multiplayer = true,
+  ): number {
+    for (let row = 0; row < QUEST_LOG_DESCRIPTORS.length; row++) {
+      const desc = QUEST_LOG_DESCRIPTORS[row]!
+      if (!desc.hasTable || desc.act !== act0) continue
+      const page = buildQuestLogPage({
+        row,
+        playerWords,
+        gameWords,
+        status: this.statusBytes[row] ?? 0,
+        den: this.den,
+        barbs: this.barbs,
+        multiplayer,
+      })
+      if (!page) continue
+      let animFlag = false
+      if (page.tracksAnimFlag && page.subState !== undefined) {
+        if ((page.subState & 0xff) !== this.lastSeenSubStates[row]!) {
+          animFlag = true
+        }
+        this.lastSeenSubStates[row] = page.subState & 0xff
+      } else if (page.subState !== undefined) {
+        this.lastSeenSubStates[row] = page.subState & 0xff
+      }
+      if (animFlag || page.displayState === 0) {
+        return desc.local
       }
     }
-    return fallbackScan ? fallbackScan() : -1
+    return -1
+  }
+
+  /** `D2Client.dll 0x6FACCD89..0x6FACCDCB` / `0x6FACDCF8..0x6FACDD3A`: zero the 6 animation slots. */
+  resetActAnimState(): void {
+    this.animFrames.fill(0)
+    this.animLastTickMs.fill(0)
+  }
+
+  /**
+   * `D2Client.dll 0x6FACCA00` (guarded by `act0 < 5` per `0x6FACD8F0`): scan all displayed quests
+   * in `act0` with `displayState === 0` (completed, `QUESTSTATE_BoxGrayed` bit 12 clear), set
+   * bit 12 in `playerWords[fidx]` (`D2Common.#10003`), and return the `fidx` (`0x6FBA8194`) words
+   * to send in 3-byte `C2S 0x58` (`QuestMessageSound`).
+   */
+  flushCompletingQuests(
+    act0: number,
+    playerWords: number[] | Uint16Array,
+    gameWords?: ArrayLike<number>,
+    multiplayer = true,
+  ): number[] {
+    if (act0 < 0 || act0 >= 5) return []
+    const acked: number[] = []
+    for (let row = 0; row < QUEST_LOG_DESCRIPTORS.length; row++) {
+      const desc = QUEST_LOG_DESCRIPTORS[row]!
+      if (!desc.hasTable || desc.act !== act0) continue
+      const page = buildQuestLogPage({
+        row,
+        playerWords,
+        gameWords,
+        status: this.statusBytes[row] ?? 0,
+        den: this.den,
+        barbs: this.barbs,
+        multiplayer,
+      })
+      if (page?.displayState === 0) {
+        playerWords[row] = ((playerWords[row] ?? 0) | QUEST_STATE_BOX_GRAYED_MASK) & 0xffff
+        acked.push(row)
+      }
+    }
+    return acked
+  }
+
+  /** `0x6FACDC6C..0x6FACDC7F`: remembered slot of the act first, else the first display-state-3 quest. */
+  resolveTabDefaultSelection(act: number, firstActive: number): number {
+    const remembered =
+      act >= 0 && act < this.rememberedSelection.length ? this.rememberedSelection[act]! : -1
+    return remembered !== -1 ? remembered : firstActive
+  }
+
+  /** `0x6FACEE28..0x6FACEE35`: a quest icon click commits the slot and remembers it for the act. */
+  rememberSelection(act: number, local: number): void {
+    if (act >= 0 && act < this.rememberedSelection.length) {
+      this.rememberedSelection[act] = local
+    }
   }
 
   /**
@@ -859,7 +1090,7 @@ export class QuestLogState {
    * `fallbackScan` implements the binary's omitted icon-animation-flag scan (`0x6facda90`) so a fresh
    * open with no pending highlight selects the first started, unfinished quest of the act.
    */
-  openQuestLog(act0: number, fallbackScan?: () => number): number {
+  openQuestLog(act0: number, fallbackScan?: () => number, priorityScan?: () => number): number {
     if (this.alertState === 1) {
       this.alertVisible = false
       this.alertPressed = false
@@ -868,7 +1099,8 @@ export class QuestLogState {
     this.alertState = 2
     this.questPanelOpen = true
     this.actTab = act0
-    return this.selectForActTab(act0, false, fallbackScan)
+    this.resetActAnimState()
+    return this.selectForActTab(act0, false, fallbackScan, priorityScan)
   }
 
   /**
@@ -876,6 +1108,7 @@ export class QuestLogState {
    */
   closeQuestLog(): void {
     this.questPanelOpen = false
+    this.speaking = false
     if (this.alertState === 2) {
       this.alertState = 0
       this.alertPressed = false
@@ -884,12 +1117,12 @@ export class QuestLogState {
 
   /**
    * Click an Act tab inside the open Quest Log panel (`0x6facddf0`).
-   * `fallbackScan` mirrors the binary's `0x6facda90` icon-animation-flag scan: switching to a tab
-   * with no pending highlight selects the tab's first started, unfinished quest.
+   * `fallbackScan` / `priorityScan` mirror `0x6facda90`'s scan.
    */
-  selectActTab(act0: number, fallbackScan?: () => number): number {
+  selectActTab(act0: number, fallbackScan?: () => number, priorityScan?: () => number): number {
     this.actTab = act0
-    return this.selectForActTab(act0, true, fallbackScan)
+    this.resetActAnimState()
+    return this.selectForActTab(act0, true, fallbackScan, priorityScan)
   }
 
   /**
@@ -943,6 +1176,8 @@ export class QuestLogState {
     this.alertVisible = false
     this.alertPressed = false
     this.highlights.fill(-1)
+    this.rememberedSelection.fill(-1)
+    this.expansion = true
     this.den = 0
     this.tombOffset = 0
     this.barbs = 0
@@ -969,6 +1204,10 @@ export class QuestLogState {
     this.endgameCountdownDeadlineSec = 0
     this.endgameCountdownSec = 0
     this.preloadedMonsterClasses.clear()
+    this.lastSeenSubStates.fill(0)
+    this.animFrames.fill(0)
+    this.animLastTickMs.fill(0)
+    this.speaking = false
     this.questPanelOpen = false
     this.actTab = 0
     this.selectRequest = null

@@ -20,12 +20,12 @@
  */
 
 import type { PotionShortageKind } from './potion-shortage-badge.ts'
-import { D2FontRenderer } from './font.ts'
-import { matchesKeyBinding } from '../settings/key-bindings.ts'
+import { D2FontRenderer, type D2ColorCode } from './font.ts'
+import { formatKeyBindingCode, matchesKeyBinding } from '../settings/key-bindings.ts'
 import type { GroundItemLabelBox } from '../../common/items/ground-items.ts'
 import { GlobesHud } from './globes.ts'
 import { BeltHud } from './belt.ts'
-import { decideUiOpen113c, UI_113C } from './ui-policy-113c.ts'
+import { decideUiOpen113c, UI_113C, type UiOpenPreCheckContext } from './ui-policy-113c.ts'
 import { SkillHotkeysHud } from './hotkeys.ts'
 import { ControlBarHud, type MiniPanelAction } from './control-bar.ts'
 import { TouchControlsHud } from './touch-controls.ts'
@@ -149,6 +149,7 @@ import {
 import {
   ensureCanvas2DContext,
   hasVisibleTopLeftPortraits,
+  getMercPortraitFrameX113c,
   hudRepaintUnchanged,
   renderChatInputBox,
   renderChatOverlay,
@@ -211,8 +212,8 @@ export type LeftPanelType =
   | 'personalize'
 
 /**
- * Web left-dock panels -> D2Client.dll UI ids (see ui-policy-113c.ts). Panels without a verified UI id
- * (`hire`, `barkscroll`, `recipescroll`) do not take part in the policy matrix.
+ * Web left-dock panels -> D2Client.dll UI ids (see ui-policy-113c.ts).
+ * `recipescroll` participates as UI `0x25` (`D2Client.dll 0x6FB47A70` column `+0x94`).
  */
 const LEFT_PANEL_UI_113C: Partial<Record<Exclude<LeftPanelType, 'none'>, number>> = {
   char: UI_113C.character,
@@ -225,6 +226,7 @@ const LEFT_PANEL_UI_113C: Partial<Record<Exclude<LeftPanelType, 'none'>, number>
   party: UI_113C.party,
   msg: UI_113C.messageLog,
   merc: UI_113C.hireling,
+  recipescroll: UI_113C.recipeScroll,
   imbue: UI_113C.anvil,
   add_sockets: UI_113C.anvil,
   personalize: UI_113C.anvil,
@@ -456,10 +458,13 @@ export class HudManager {
   /** Sync D2Client.dll 0x6FB13880 (left panel) & 0x6FB137B0 (right panel) state into ControlBarHud. */
   syncControlBarPanels(): void {
     this.controlBar.leftPanelOpen = this._leftPanel !== 'none' && this._leftPanel !== 'hire'
+    // D2Client.dll 0x6FB137B0: includes UI 0x03 (skill speedbar, 0x6FB137F8) and expanded multi-row belt (0x6FB13807..0x6FB1382D).
     this.controlBar.rightPanelOpen =
       this._rightPanel !== 'none' ||
       this._leftPanel === 'msg' ||
-      COMPOSITE_INVENTORY_LEFT_PANELS.has(this._leftPanel)
+      COMPOSITE_INVENTORY_LEFT_PANELS.has(this._leftPanel) ||
+      this.hotkeys.openPopup !== null ||
+      (this.belt.isExpanded && this.belt.maxRows > 1)
   }
   isRunning = true
   itemInfo: ItemInfoConfig | null = null
@@ -512,6 +517,20 @@ export class HudManager {
 
   /** Server-authoritative death / mercenary / party / trade state synced by `HudModel`. */
   isDead = false
+  /** Local player unit mode (`[player+0x10]`; `17` = `PLRMODE_DEAD`, `0` = `PLRMODE_DEATH`, `0x6FB71B0D`). */
+  selfMode: number | undefined = undefined
+  /** `D2Client.dll 0x6FB6EFA4`: `[gameInfo+0x1EB] & 4` (Hardcore character). */
+  isHardcore = false
+  /** `D2Client.dll 0x6FBCC390`: `0` Normal, `1` Nightmare, `2` Hell. */
+  difficulty = 0
+  /** `D2Client.dll 0x6FB6EFCD`: `STAT_GOLDLOST` (`0xAF = 175`). */
+  goldLost = 0
+  /** `D2Client.dll 0x6FAD8FCC` / `0x6FB28CBA`: `STATE_UNINTERRUPTABLE` (`0x36 = 54`). */
+  uninterruptableState = false
+  /** `D2Client.dll 0x6FBC97F8`: 25 Hz global frame counter for `SmoothVitalStat` (`0x6FAD6B20`). */
+  simFrame: number | undefined = undefined
+  /** `D2Client.dll 0x6FAD9110`: configured bottom-row belt hotkey labels. */
+  beltHotkeyLabels: readonly [string, string, string, string] = ['1', '2', '3', '4']
   /**
    * When `true` (Standalone Trade Hall `/trade.html`), `HudManager`:
    * - loads only the 16 Trade Hall panel/item/cursor images + fonts (`loadAssets(baseUrl, { tradeHallOnly: true })`)
@@ -545,6 +564,13 @@ export class HudManager {
     readonly color?: number | undefined
     readonly createdAtMs?: number | undefined
   }[] = []
+  /**
+   * D2Client.dll `0x6FB2C8F0` standalone object banner (`[0x6FBC3A60]`), mirrored from the world by
+   * the HUD sync. `seq` identifies one S2C 0x27 raise; the expiry is latched when a new `seq` is seen.
+   */
+  standaloneObjectBanner: { readonly seq: number; readonly text: string } | null = null
+  standaloneObjectBannerShownSeq = 0
+  standaloneObjectBannerExpireAtMs = 0
   overheadSpeechBubbles: readonly {
     readonly unitType?: string | undefined
     readonly unitId?: number | undefined
@@ -556,12 +582,43 @@ export class HudManager {
     readonly expireAtMs?: number | undefined
   }[] = []
   showFps = false
-  showPartyPortraits = true
+  /** `D2Client.dll 0x6FB20819` (`/fps` compact) vs `0x6FB2091F` (`/framerate` full). */
+  fpsMode: 'compact' | 'full' | undefined = undefined
+  /** Optional hook invoked by bare `soundchaosdebug` (`D2Client.dll 0x6FB20ADB -> 0x6FB38D00`). */
+  onSoundChaosDebug: (() => void) | null = null
+  /** Mirrors `D2Client.dll [0x6FBCBF40]` (`soundchaosdebug` toggle). */
+  soundChaosDebug = false
+  /** Mirrors whether the automap overlay (`UI_113C.automap = 0x0A`) is currently visible. */
+  automapOpen = false
+  /** `D2Client.dll 0x6FBCC240`: `0` = top-right minimap (default), non-zero = top-left minimap. */
+  autoMapPos: 0 | 1 = 0
+  /**
+   * `D2Client.dll [0x6FBCC284]` (`gPortraitDisplayMode`, `0x6FB0C3D0`):
+   * - `0`: all portraits shown (party + merc + summons)
+   * - `1`: multiplayer only — party portraits hidden, merc/summons shown (`0x6FB0C488`)
+   * - `2`: all portraits hidden (`0x6FB0C403` / `0x6FB0C42A`)
+   */
+  portraitDisplayMode113c: 0 | 1 | 2 = 0
+  /** `D2Client.dll [0x6FBAAE0C]` (`UI[0x23]` portrait strip expansion state). */
+  portraitUiOpen113c = false
+  /** `D2Client.dll [0x6FBCC394] != 0`: multiplayer game flag (enables 3-state `Z` portrait cycle). */
+  isMultiplayerGame113c = false
+  get showPartyPortraits(): boolean {
+    return this.portraitDisplayMode113c !== 2
+  }
+  set showPartyPortraits(val: boolean) {
+    this.portraitDisplayMode113c = val ? 0 : 2
+    this.portraitUiOpen113c = val && this.worldPanels.gameExpansion !== false
+  }
   helpOverlayOpen = false
   /** D2Client.dll `0x6fb20140` (`CHAT_DrawChatInputBox`): true while in-game chat input box is open. */
   chatInputOpen = false
+  /** D2Client.dll `[0x6FBCC3A4]` (`gbDisconnecting`): true while leaving game / disconnecting session (`0x6FB20267`). */
+  disconnecting = false
   /** Host hook toggling the real DOM chat input (soft keyboard on touch); set by `main.ts`. */
   onToggleChatInput: (() => void) | null = null
+  /** Host hook hiding/clearing/blurring the real DOM chat input on policy close without submitting. */
+  onCloseChatInput: (() => void) | null = null
   /** Touch context `[A]` / ground-label interaction hook; set by `CommandMapper` (#1967). */
   onTouchLootInteract:
     | ((target: { readonly id: number; readonly kind: 'item' | 'npc' | 'object' | 'warp' }) => void)
@@ -622,7 +679,17 @@ export class HudManager {
   /** Optional target monster on top plaque. */
   targetMonster: MonsterTargetHudInfo | null = null
   /** Optional world-space overhead label for a hovered interactable NPC (`D2Client.dll` `0x6fb70920`). */
-  hoveredNpcLabel: { readonly text: string; readonly screenX: number; readonly screenY: number } | null = null
+  hoveredNpcLabel: {
+    readonly text: string
+    readonly screenX: number
+    readonly screenY: number
+    /** Optional `D2Win.#10070` / `0x6FB70450` / `0x6FB707C0` overhead text color (`0` white, `1` red). */
+    readonly color?: D2ColorCode
+    /** Optional `0..128` HP ratio bar (`D2Client.dll 0x6FB70450` / `0x6FB707C0` / `0x6FB70390`). */
+    readonly hpRatio128?: number
+    /** Source unit category (`D2Client.dll 0x6FB70C82`/`0x6FB7102C`/`0x6FB707C3`) for `npcSpeech`/`npcMenu` gating. */
+    readonly category?: 'npc' | 'object' | 'player' | 'merc' | 'decoy' | 'warp'
+  } | null = null
 
   private images = new Map<string, HTMLImageElement>()
   private itemRects: Record<string, { x: number; y: number; w: number; h: number }> = {}
@@ -869,6 +936,7 @@ export class HudManager {
     this.hotkeys.lang = tbl
     this.controlBar.lang = tbl
     this.globes.lang = tbl
+    this.syncBeltHotkeyLabels()
     const isRealMercName = (s: unknown): s is string =>
       typeof s === 'string' && s.length > 0 && !s.startsWith('Mercenary #') && !s.startsWith('Merc #')
     const syncMercObjLang = (m: any) => {
@@ -979,6 +1047,7 @@ export class HudManager {
     // #913: belt rows (`Belts.txt numboxes / 4`) always follow the item in the belt body location.
     this.belt.bindEquippedBeltSource(() => this.inventory.equipped.belt ?? null)
     this.controlBar.smoother = this.globes.smoother
+    this.syncBeltHotkeyLabels()
     this.cursorCanvas = cursorCanvas ?? null
     this.hudCanvas =
       hudCanvas ??
@@ -1009,6 +1078,9 @@ export class HudManager {
     }
     this.onEscapeMenuAction = callbacks?.onEscapeMenuAction
     this.onPlayUiSound = callbacks?.onPlayUiSound
+    this.worldPanels.onPlayUiSound = (soundId) => {
+      this.onPlayUiSound?.(soundId)
+    }
     this.setLang(getGameLang())
     this.worldPanels.activePlayerInventory = this.inventory
     this.worldPanels.onDefaultClose = () => {
@@ -1170,17 +1242,76 @@ export class HudManager {
     return is640
   }
 
-  togglePartyPortraits(): boolean {
-    this.showPartyPortraits = !this.showPartyPortraits
+  /**
+   * `D2Client.dll 0x6FB0C3D0..0x6FB0C5A1`: cycles `[0x6FBCC284]` (`portraitDisplayMode113c`):
+   * - Multiplayer (`[0x6FBCC394] != 0`): `0` (all) -> `1` (merc/summons only) -> `2` (all hidden) -> `0`
+   * - Single-player (`[0x6FBCC394] == 0`): `0` (all) -> `2` (all hidden) -> `0`
+   * Synchronizes `UI[0x23]` (`[0x6FBAAE0C]`, `portraitUiOpen113c`) through expansion/policy gates.
+   */
+  togglePartyPortraits(isMultiplayer?: boolean): boolean {
+    const mp = isMultiplayer ?? this.isMultiplayerGame113c
+    const cur = this.portraitDisplayMode113c
+    if (cur === 0) {
+      if (mp) {
+        this.portraitDisplayMode113c = 1
+        if (this.worldPanels.gameExpansion !== false) {
+          const decision = decideUiOpen113c(
+            this.getOpenUiIds113c(),
+            UI_113C.portraitStrip,
+            this.getUiOpenContext113c(),
+          )
+          this.applyUiPolicyCloses113c(decision.close, true)
+          if (decision.cancelNpc) this.dismissNpcMenu()
+          if (decision.allowed) this.portraitUiOpen113c = true
+        }
+      } else {
+        this.portraitDisplayMode113c = 2
+        this.portraitUiOpen113c = false
+      }
+    } else if (cur === 1) {
+      if (mp) {
+        this.portraitDisplayMode113c = 2
+        this.portraitUiOpen113c = false
+      } else {
+        this.portraitDisplayMode113c = 0
+        if (this.worldPanels.gameExpansion !== false) {
+          this.portraitUiOpen113c = true
+        }
+      }
+    } else {
+      this.portraitDisplayMode113c = 0
+      if (this.worldPanels.gameExpansion !== false) {
+        const decision = decideUiOpen113c(
+          this.getOpenUiIds113c(),
+          UI_113C.portraitStrip,
+          this.getUiOpenContext113c(),
+        )
+        this.applyUiPolicyCloses113c(decision.close, true)
+        if (decision.cancelNpc) this.dismissNpcMenu()
+        if (decision.allowed) this.portraitUiOpen113c = true
+      }
+    }
     this.syncPublishedState()
     return this.showPartyPortraits
   }
 
   toggleHelpOverlay(): boolean {
     if (this.isSelfDeadUiLocked113c()) return this.helpOverlayOpen
-    this.helpOverlayOpen = !this.helpOverlayOpen
+    if (this.helpOverlayOpen) {
+      this.helpOverlayOpen = false
+      this.syncPublishedState()
+      return false
+    }
+    const decision = decideUiOpen113c(this.getOpenUiIds113c(), UI_113C.help, this.getUiOpenContext113c())
+    this.applyUiPolicyCloses113c(decision.close, true)
+    if (decision.cancelNpc) this.dismissNpcMenu()
+    if (!decision.allowed) {
+      this.syncPublishedState()
+      return false
+    }
+    this.helpOverlayOpen = true
     this.syncPublishedState()
-    return this.helpOverlayOpen
+    return true
   }
 
   handleMouseMove(logicalX: number, logicalY: number): void {
@@ -1326,6 +1457,9 @@ export class HudManager {
       waypointTabs: `${baseUrl}/waypoint-tabs.png`,
       waypointIcons: `${baseUrl}/waypoint-icons.png`,
       questTabs: `${baseUrl}/quest-tabs.png`,
+      ...(BAKED_UI_MANIFEST.images.questTabsClassic
+        ? { questTabsClassic: `${baseUrl}/quest-tabs-classic.png` }
+        : {}),
       questSockets: `${baseUrl}/questsockets.png`,
       questLast: `${baseUrl}/questlast.png`,
       genericSkills: `${baseUrl}/generic-skills.png`,
@@ -1438,14 +1572,57 @@ export class HudManager {
     this.syncPublishedState()
   }
 
-  /** Server opened the Horadric Cube (S2C 0x77 action 0x15): show the cube panel with the inventory. */
-  showCubePanel(): void {
-    this.releaseReplacedServerPanel113c('cube')
+  /**
+   * Server opened the Horadric Cube (S2C 0x77 action 0x15, `D2Client.dll` `0x6FB48070`):
+   * Enforces the three 1.13c guards before setting UI 0x1A open:
+   * (1) Active NPC speech (`0x6FBC3A68`) blocks opening;
+   * (2) Policy column `+0x68` (UI 0x1A) refuses when blocking panels (npcMenu/vendor/anvil/trade/stash/cube) are open
+   *     and closes compatible panels without forcibly canceling blocking server panels;
+   * (3) Refuses when the local player is dead (`0x6FB55440`).
+   */
+  showCubePanel(): boolean {
+    if (this.worldPanels.npcSpeech) return false
+    if (this.isDead) return false
+    const decision = decideUiOpen113c(this.getOpenUiIds113c(), UI_113C.cube, this.getUiOpenContext113c())
+    // 0x6FB71A80 in-order walk: closes/cancels preceding a refusal are still applied.
+    this.applyUiPolicyCloses113c(decision.close, true)
+    if (decision.cancelNpc) this.dismissNpcMenu()
+    if (!decision.allowed) {
+      this.syncPublishedState()
+      return false
+    }
     this.leftPanel = 'cube'
     ;(this.worldPanels as any).activePanel = 'cube'
     this.charSheet.visible = false
     if (this.rightPanel !== 'inv') this.setRightPanelRaw('inv')
     this.syncPublishedState()
+    return true
+  }
+
+  /**
+   * D2Client.dll `0x6FB47A70` (`OpenRecipeScroll`, UI `0x25` `[0x6FBAAE14]`):
+   * Atomically validates Expansion (`[0x6FBC9854] != 0`), `!npcSpeech` (`[0x6FBC3A68] == 0`), alive state,
+   * and UI policy column `0x25` (`0x6FB8D538`) BEFORE mutating `leftPanel` or `worldPanels.activePanel`.
+   */
+  openRecipeScroll113c(text?: string, color?: number): boolean {
+    if (!this.worldPanels.prepareRecipeScrollText(text, color)) return false
+    if (this.isSelfDeadUiLocked113c()) return false
+    const decision = decideUiOpen113c(
+      this.getOpenUiIds113c(),
+      UI_113C.recipeScroll,
+      this.getUiOpenContext113c(),
+    )
+    this.applyUiPolicyCloses113c(decision.close, true)
+    if (decision.cancelNpc) this.dismissNpcMenu()
+    if (!decision.allowed) {
+      this.syncPublishedState()
+      return false
+    }
+    this.leftPanel = 'recipescroll'
+    ;(this.worldPanels as any).activePanel = 'recipescroll'
+    this.charSheet.visible = false
+    this.syncPublishedState()
+    return true
   }
 
   /** World state closed `kind` (already noted by `ClientWorld`): hide it without sending anything. */
@@ -1614,6 +1791,10 @@ export class HudManager {
       this.worldPanels.releaseMomentaryVendorButton()
       this.leaveLeftPanel(prev)
     } else {
+      // D2Client.dll 0x6FAEAEE0: hireling screen UI[0x24] requires bExpansion ([0x6FBC9854] != 0).
+      if (kind === 'merc' && this.worldPanels.gameExpansion === false) {
+        return
+      }
       if (kind === 'vendor' && !this.worldPanels.activeVendorDescriptor) {
         throw new Error('Cannot open vendor panel without an active vendor session')
       }
@@ -1621,7 +1802,7 @@ export class HudManager {
       // which open UIs close first. Left-dock UIs being replaced are handled by the replacement below.
       const newUi = LEFT_PANEL_UI_113C[kind]
       if (newUi !== undefined) {
-        const decision = decideUiOpen113c(this.getOpenUiIds113c(), newUi)
+        const decision = decideUiOpen113c(this.getOpenUiIds113c(), newUi, this.getUiOpenContext113c())
         this.applyUiPolicyCloses113c(decision.close, false)
         if (decision.cancelNpc) this.dismissNpcMenu()
         if (!decision.allowed) {
@@ -1704,7 +1885,7 @@ export class HudManager {
       this.skillTree.visible = false
     } else {
       const newUi = kind === 'inv' ? UI_113C.inventory : UI_113C.skillTree
-      const decision = decideUiOpen113c(this.getOpenUiIds113c(), newUi)
+      const decision = decideUiOpen113c(this.getOpenUiIds113c(), newUi, this.getUiOpenContext113c())
       this.applyUiPolicyCloses113c(decision.close, true)
       if (decision.cancelNpc) this.dismissNpcMenu()
       if (!decision.allowed) {
@@ -1717,15 +1898,18 @@ export class HudManager {
   }
 
   /**
-   * Show Belt (command 22, UI 0x1F) through `SetUIState(0x1F, 2)`: opening applies the UI policy
-   * (the belt row/column closes the skill speed bar, skill tree, chat, NPC menu, game menu, shop).
+   * Show Belt (command 22, UI 0x1F) through `SetUIState(0x1F, 2)`:
+   * `D2Client.dll 0x6FAEB300..0x6FAEB32A` verifies an `ITYPE_BELT` (`0x13`) item is equipped in
+   * `bodyLoc=8` (`D2Common.#11139` + `D2Common.#10744`) BEFORE evaluating UI policy column `0x1F`
+   * or toggling `UI[0x1F]`.
    */
   toggleBeltPopup113c(): void {
+    if (!this.belt.hasEquippedBelt()) return
     if (this.isSelfDeadUiLocked113c()) return
     if (this.belt.lockedOpen) {
       this.belt.lockedOpen = false
     } else {
-      const decision = decideUiOpen113c(this.getOpenUiIds113c(), UI_113C.belt)
+      const decision = decideUiOpen113c(this.getOpenUiIds113c(), UI_113C.belt, this.getUiOpenContext113c())
       this.applyUiPolicyCloses113c(decision.close, true)
       if (decision.cancelNpc) this.dismissNpcMenu()
       if (decision.allowed) this.belt.lockedOpen = true
@@ -1739,7 +1923,11 @@ export class HudManager {
     if (this.hotkeys.openPopup) {
       this.hotkeys.openPopup = null
     } else {
-      const decision = decideUiOpen113c(this.getOpenUiIds113c(), UI_113C.skillSpeedBar)
+      const decision = decideUiOpen113c(
+        this.getOpenUiIds113c(),
+        UI_113C.skillSpeedBar,
+        this.getUiOpenContext113c(),
+      )
       this.applyUiPolicyCloses113c(decision.close, true)
       if (decision.cancelNpc) this.dismissNpcMenu()
       if (decision.allowed) this.hotkeys.openPopup = side
@@ -1781,6 +1969,70 @@ export class HudManager {
     return Boolean(this.isDead || (this.worldPanels as any).isDead)
   }
 
+  /** Build live `D2Client.dll 0x6FB71AC6..0x6FB71B8B` pre-matrix UI open gate context. */
+  getUiOpenContext113c(nowMs: number = performance.now()): UiOpenPreCheckContext {
+    return {
+      popupActive: Boolean(
+        this.goldDialog ||
+          this.trade?.pendingModal === 'wait' ||
+          this.trade?.pendingModal === 'request' ||
+          (this.worldPanels as any).itemAcceptWaiting,
+      ),
+      blockedUntilMs: this.uiReopenGuardUntilMs,
+      nowMs,
+      playerMode: this.selfMode,
+      isHardcore: this.isHardcore,
+      speechActive: Boolean(this.worldPanels.npcSpeech),
+    }
+  }
+
+  /** D2Client.dll `0x6FB73540` (`InitUI`): reset life/mana/stamina vital smoothers on game join/reset. */
+  resetVitalSmoothers(): void {
+    this.globes.smoother.reset()
+    if (this.controlBar.smoother !== this.globes.smoother) {
+      this.controlBar.smoother.reset()
+    }
+  }
+
+  /** D2Client.dll `0x6FAD9110` (`0x6FBCA2E4`): sync bottom-row belt hotkey labels from active keybindings. */
+  syncBeltHotkeyLabels(): void {
+    const kb = this.getActiveKeyBindings()
+    const locale: 'en' | 'zh' = this._lang === 'ENG' ? 'en' : 'zh'
+    const labelFor = (
+      action: 'useBeltSlot1' | 'useBeltSlot2' | 'useBeltSlot3' | 'useBeltSlot4',
+      fallback: string,
+    ): string => {
+      const slot = kb[action]
+      if (!slot) return fallback
+      const code = slot.primary ?? slot.secondary ?? null
+      if (!code) return ''
+      const formatted = formatKeyBindingCode(code, locale)
+      return formatted &&
+        formatted !== '—' &&
+        formatted !== '-' &&
+        formatted !== 'None' &&
+        formatted !== '無' &&
+        formatted !== 'Unbound' &&
+        formatted !== '未绑定'
+        ? formatted
+        : ''
+    }
+    const next: readonly [string, string, string, string] = [
+      labelFor('useBeltSlot1', '1'),
+      labelFor('useBeltSlot2', '2'),
+      labelFor('useBeltSlot3', '3'),
+      labelFor('useBeltSlot4', '4'),
+    ]
+    if (
+      next[0] !== this.beltHotkeyLabels[0] ||
+      next[1] !== this.beltHotkeyLabels[1] ||
+      next[2] !== this.beltHotkeyLabels[2] ||
+      next[3] !== this.beltHotkeyLabels[3]
+    ) {
+      this.beltHotkeyLabels = next
+    }
+  }
+
   /** D2Client.dll UI ids (`0x6FBAAD80` flags) of everything currently open in the web HUD. */
   getOpenUiIds113c(): number[] {
     const ids: number[] = []
@@ -1792,11 +2044,38 @@ export class HudManager {
     if (this.rightPanel === 'inv' && !COMPOSITE_INVENTORY_LEFT_PANELS.has(left)) ids.push(UI_113C.inventory)
     if (this.rightPanel === 'skill') ids.push(UI_113C.skillTree)
     if (this.hotkeys.openPopup) ids.push(UI_113C.skillSpeedBar)
+    if (this.chatInputOpen) ids.push(UI_113C.chat)
+    if (this.automapOpen) ids.push(UI_113C.automap)
+    if (this.showGroundLabels) ids.push(UI_113C.showItems)
+    if (this.questAlert?.alertVisible) ids.push(UI_113C.questAlert)
     if (this.belt.lockedOpen) ids.push(UI_113C.belt)
     if (this.helpOverlayOpen) ids.push(UI_113C.help)
-    if (this.worldPanels.npcMenu || this.worldPanels.npcSpeech) ids.push(UI_113C.npcMenu)
+    if (this.worldPanels.npcMenu) ids.push(UI_113C.npcMenu)
     if (this.worldPanels.escapeMenuOpen) ids.push(UI_113C.gameMenu)
     return ids
+  }
+
+  /**
+   * `D2Client.dll 0x6FB71AC6..0x6FB71B8B`: check pre-matrix and conflict-matrix rules for opening
+   * `UI_113C.chat` (`0x05`), applying policy-1 closes before returning whether chat may open.
+   * Restores `uiReopenGuardUntilMs` when opening is allowed so closing a conflicting panel does
+   * not block the immediately following host toggle call.
+   */
+  requestOpenChatInput113c(nowMs: number = performance.now()): boolean {
+    const prevGuard = this.uiReopenGuardUntilMs
+    const decision = decideUiOpen113c(
+      this.getOpenUiIds113c(),
+      UI_113C.chat,
+      this.getUiOpenContext113c(nowMs),
+    )
+    this.applyUiPolicyCloses113c(decision.close, true)
+    if (decision.cancelNpc) this.dismissNpcMenu()
+    if (!decision.allowed) {
+      this.syncPublishedState()
+      return false
+    }
+    this.uiReopenGuardUntilMs = prevGuard
+    return true
   }
 
   /** Close UIs selected by an external `0x6fb8d538` conflict walk (e.g. `S2C 0x5D` `0x6face471`). */
@@ -1816,6 +2095,19 @@ export class HudManager {
         this.skillTree.visible = false
       } else if (id === UI_113C.skillSpeedBar) {
         this.hotkeys.openPopup = null
+      } else if (id === UI_113C.chat) {
+        const wasOpen = this.chatInputOpen
+        this.chatInputOpen = false
+        this.chatInputText = ''
+        if (wasOpen) {
+          this.onCloseChatInput?.()
+        }
+      } else if (id === UI_113C.automap) {
+        this.automapOpen = false
+      } else if (id === UI_113C.showItems) {
+        this.showGroundLabels = false
+      } else if (id === UI_113C.questAlert) {
+        if (this.questAlert) this.questAlert = { ...this.questAlert, alertVisible: false }
       } else if (id === UI_113C.belt) {
         this.belt.lockedOpen = false
       } else if (id === UI_113C.help) {
@@ -1879,8 +2171,12 @@ export class HudManager {
         this.setViewportProfile(patch.viewport)
       }
       callbacks.onUpdateSettings?.(patch)
+      if (patch.keyBindings !== undefined) {
+        this.syncBeltHotkeyLabels()
+      }
       this.syncPublishedState()
     }
+    this.syncBeltHotkeyLabels()
     this.worldPanels.onToggleEscapeMenuFullscreen = () => {
       callbacks.onToggleFullscreen?.()
       this.syncPublishedState()
@@ -1903,7 +2199,35 @@ export class HudManager {
       this.syncPublishedState()
       return stillOpen
     }
-    this.closeAllPanels()
+    if ((this.worldPanels as any).itemAcceptWaiting) {
+      return false
+    }
+    // D2Client.dll 0x6FB16200..0x6FB1622B (mini-panel Menu button / direct Escape Menu toggle):
+    // clears `[0x6FBAAD50]` before calling `0x6FB15760` so closing a dock panel (e.g. Party
+    // `0x6FAEC0EA`) never blocks direct `toggleEscapeMenu()` / `togglePanel('escapeMenu')`, while
+    // still enforcing `npcSpeech` (`0x6FB15A12`), dead resurrect (`0x6FB159B9`), and the
+    // `0x6FB8D538` conflict matrix (`0x6FB15A30`). Keyboard Escape (`0x6FAEC880 -> 0x6FB1599C`)
+    // checks `isChatOrMenuOpenBlocked113c(nowMs)` in `CommandMapper` before calling here.
+    const openCtx = this.getUiOpenContext113c()
+    const decision = decideUiOpen113c(
+      this.getOpenUiIds113c(),
+      UI_113C.gameMenu,
+      { ...openCtx, blockedUntilMs: undefined },
+    )
+    if (decision.triggerResurrect) {
+      ;(this as any).triggerResurrect?.()
+      if (decision.leaveGame) this.onEscapeMenuAction?.('saveAndExit')
+      return false
+    }
+    this.applyUiPolicyCloses113c(decision.close, true)
+    if (decision.cancelNpc) this.dismissNpcMenu()
+    if (!decision.allowed) {
+      this.syncPublishedState()
+      return false
+    }
+    this.goldDialog = null
+    this.pendingIdentifyScrollId = null
+    this.clearCursorTargetState()
     this.worldPanels.escapeMenuOpen = true
     this.worldPanels.escapeMenuSelectedIndex = 2
     enterEscapeMenuScreen(this.worldPanels, 'main', 0)
@@ -2028,6 +2352,11 @@ export class HudManager {
   }
 
   closeAllPanels(): boolean {
+    // D2Client.dll 0x6FB4FD70..0x6FB4FD82 (`UI_CloseItemAccept`): state 3 (`Waiting for confirmation...`)
+    // blocks closing the item-accept panel or emitting `C2S 0x30 NpcCancel` until `S2C 0x58` resolves it.
+    if ((this.worldPanels as any).itemAcceptWaiting) {
+      return false
+    }
     const anyOpen =
       this.leftPanel !== 'none' ||
       this.rightPanel !== 'none' ||
@@ -2037,11 +2366,16 @@ export class HudManager {
       this.worldPanels.npcSpeech !== null ||
       this.worldPanels.escapeMenuOpen ||
       this.goldDialog !== null ||
+      this.worldPanels.npcConfirmDialog !== null ||
+      this.worldPanels.npcTransactionErrorModal !== null ||
+      this.worldPanels.replaceMercConfirmOpen ||
       this.inventory.isIdentifyMode() ||
       this.pendingIdentifyScrollId !== null ||
       this.cursorTargetMode === 6
     const prevLeft = this.leftPanel
     this.goldDialog = null
+    this.worldPanels.dismissNpcConfirmDialogs()
+    this.worldPanels.npcTransactionErrorModal = null
     this.pendingIdentifyScrollId = null
     this.clearCursorTargetState()
     this.dismissNpcMenu()
@@ -2171,12 +2505,14 @@ export class HudManager {
 
   /**
    * Whether `(logicalX, logicalY)` hits the top-left 48x48 Mercenary portrait
-   * (`Hireables.cpp` `0x6fb0b880`: slot 0 at `[16..64, 16..64]` when no left panel is open).
+   * (`D2Client.dll` `0x6FB0C991` / `0x6FB0C9A7`: drawn after the party portraits, 48x48 frame at `y = 16..64`).
    */
   isPointInMercPortrait(logicalX: number, logicalY: number): boolean {
     if (this.leftPanel !== 'none') return false
+    if (this.portraitDisplayMode113c === 2) return false
     if (!this.merc || this.merc.isDead) return false
-    return logicalX >= 16 && logicalX <= 64 && logicalY >= 16 && logicalY <= 64
+    const frameX = getMercPortraitFrameX113c(this)
+    return logicalX >= frameX && logicalX <= frameX + 48 && logicalY >= 13 && logicalY <= 61
   }
 
   /**
@@ -2254,8 +2590,15 @@ export class HudManager {
     handleHudMouseDown(this, eOrX, logicalY, _viewportW, _viewportH)
   }
 
-  private handleVendorInventoryClick(x: number, y: number, isRightClick: boolean, isCtrlClick = false): boolean {
-    return handleVendorInventoryClick(this, x, y, isRightClick, isCtrlClick)
+  private handleVendorInventoryClick(
+    x: number,
+    y: number,
+    isRightClick: boolean,
+    isCtrlClick = false,
+    viewportX: number = this.mouseX,
+    viewportY: number = this.mouseY,
+  ): boolean {
+    return handleVendorInventoryClick(this, x, y, isRightClick, isCtrlClick, viewportX, viewportY)
   }
 
   private forwardInventoryPanelClick(
@@ -2337,6 +2680,7 @@ export class HudManager {
       unspentStatPoints: this.charSheet.attrs.statPoints,
       unspentSkillPoints: this.skillTree.unspentSkillPoints,
       isStaminaBlue: this.isStaminaBlue,
+      ...(this.simFrame !== undefined ? { frame: this.simFrame } : {}),
     }
   }
 

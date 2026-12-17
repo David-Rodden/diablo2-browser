@@ -8,6 +8,7 @@
  * Zero imports from `src/netproto/{bncs,mcp,d2gs,crypto}/**` — consumes only `src/netproto/index.ts`.
  */
 
+import { isTownLevel } from '../../common/world/scene-population.ts'
 import {
   CANONICAL_NPC_MSG_ID_TO_TBL_KEY,
   isNpcIntroMessageId,
@@ -65,7 +66,13 @@ import { resolveOverheadBubbleText113c } from '../../common/chat/chat-113c.ts'
 import type { ItemData } from '../../netproto/index.ts'
 import { lookupTbl, requireTbl } from '../i18n/lang.ts'
 import { BELT_COLS, BELT_ROWS, itemToBeltPotion } from '../ui/belt.ts'
-import { getCharSheetSkillBlockName } from '../ui/character-sheet.ts'
+import {
+  computeMonsterHoverCombatStats113c,
+  DEFAULT_LAST_MONSTER_CLASS_ID_113C,
+  getCharSheetSkillBlockName,
+  shouldTrackDefenseMonster113c,
+  shouldTrackHoveredMonster113c,
+} from '../ui/character-sheet.ts'
 import type { D2ColorCode } from '../ui/font.ts'
 import {
   createCanonicalGenericSkillEntry,
@@ -74,6 +81,10 @@ import {
   isPassiveSkill,
   type GrantedSkillEntry,
 } from '../ui/hotkeys.ts'
+import {
+  CAIN_NPC_CLASS_IDS_113C,
+  NON_MENU_NPC_CLASS_IDS_113C,
+} from '../world/client-world.ts'
 import type { HudManager } from '../ui/hud-manager.ts'
 import type { EquipSlotId, GridPlacement, UiInventoryItem } from '../ui/inventory.ts'
 import { computeNpcMenuAnchor } from '../ui/world-panels.ts'
@@ -88,7 +99,10 @@ import { D2StatId } from '../world/stat-list.ts'
 import {
   computeActiveWeaponStatGainInfo,
   computeCombatStats,
+  resolveWeaponBlock0x6FB6C430,
   type CombatSpellDamageBreakdown,
+  type CombatStatList,
+  type LayeredStatEntry113c,
 } from './combat-stats.ts'
 import { computeEffectiveMercenaryStats } from './derived-stats.ts'
 import { NPC_SELL_SOUND_ID, npcTransactionMessageKey } from './hud-command-actions.ts'
@@ -108,10 +122,12 @@ import {
 import {
   aggregateUnit,
   getIscRow,
+  getItemTypeCodeById,
   itemCodeIsA,
   stateColorFlags,
 } from './stat-engine.ts'
 import type { VendorPriceContext, VendorPriceFn } from './vendor-price.ts'
+import { itemNeedsRepairFromWorld113c } from './transaction-cost-input.ts'
 
 export const NPC_STATE_CLOSED: NpcInteractionState = {
   npcId: null,
@@ -819,12 +835,18 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     // 0x6fad7a90 (DrawManaGlobe -> D2Common #10186 GetMaxManaFromUnit), and stamina bar
     // (D2Common #10578 GetMaxStaminaFromUnit): bottom globes and runtime vitals read the same
     // StatOpEngine unit-aggregated maximums as the Character Sheet (never unequipped base stats).
+    const isDeadSelf = Boolean(model.world.isSelfDead || self.mode === 17 || self.mode === 0)
+    // D2Client.dll 0x6FB6D75C: alive life [0, 1] -> 1 clamp exempts ONLY mode === 17 (PLRMODE_DEAD),
+    // NOT mode === 0 (PLRMODE_DEATH animation).
+    const isDeadMode17 = self.mode === 17 || Boolean(model.world.isSelfDead && self.mode !== 0)
     hud.maxHp = hpBase
-    hud.hp = Math.max(0, Math.min(hpBase, self.life))
+    const rawCurHp = Math.max(0, Math.min(hpBase, Math.floor(self.life)))
+    hud.hp = !isDeadMode17 && rawCurHp <= 1 && hpBase > 0 ? 1 : rawCurHp
+    attrs.isDead = isDeadSelf
     hud.maxMana = manaBase
-    hud.mana = Math.max(0, Math.min(manaBase, self.mana))
+    hud.mana = Math.max(0, Math.min(manaBase, Math.floor(self.mana)))
     hud.maxStamina = stamBase
-    hud.stamina = Math.max(0, Math.min(stamBase, self.stamina))
+    hud.stamina = Math.max(0, Math.min(stamBase, Math.floor(self.stamina)))
 
     const finalBaseDef = tot(31) + Math.floor(attrs.dex / 4)
 
@@ -836,7 +858,11 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
       injectedSkinArmorPct = 25 + 15 * (lvl - 1) + dLvl * 15
     }
 
-    const hasShield = playerAgg.equipment.some((x) => x.bodyLoc === 5)
+    // D2Client.dll 0x6FB6D994..0x6FB6D9CD: GetEquippedShield checks either hand (bodyLoc 4 or 5),
+    // applies blue for armblue or (shield + Holy Shield state 101), then overrides with red for armred.
+    const hasShield = playerAgg.equipment.some(
+      (x) => (x.bodyLoc === 4 || x.bodyLoc === 5) && x.baseTable === 'armor',
+    )
     if (!hasShield && self.states.has(101) && self.charClass === 3) injectedSkinArmorPct = 0
     const totalPct = injectedSkinArmorPct + tot(171)
     const overridePct = tot(182)
@@ -847,11 +873,59 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     }
     if (isActivelyRunning) finalDef = 0
     attrs.defense = Math.max(0, finalDef)
+    // D2Client.dll 0x6FB6C520: STAT_ARMORCLASS_VS_HTH (33 / 0x21) added to defense hover hit calculation,
+    // and [0x6FBA2188]/[0x6FBA218C] (both init to 0x13 fallen1) supply hover monster AR/defense/name/level.
+    attrs.defenseVsHth = tot(33)
+    const trackedHoverId =
+      typeof model.lastHoveredMonsterClassId === 'number'
+        ? model.lastHoveredMonsterClassId
+        : DEFAULT_LAST_MONSTER_CLASS_ID_113C
+    const trackedDefId =
+      typeof model.lastDefenseMonsterClassId === 'number'
+        ? model.lastDefenseMonsterClassId
+        : DEFAULT_LAST_MONSTER_CLASS_ID_113C
+    const monStatsOpts = {
+      expansion: model.world.expansion !== false,
+      ladder: Boolean(model.world.ladder),
+      gameType: model.world.gameType,
+    }
+    const hoverMonStats = computeMonsterHoverCombatStats113c(trackedHoverId, model.world.difficulty, monStatsOpts)
+    const defMonStats = computeMonsterHoverCombatStats113c(trackedDefId, model.world.difficulty, monStatsOpts)
+    const sheetLang = hud.lang === 'ENG' ? 'ENG' : 'CHI'
+    attrs.difficulty = model.world.difficulty
+    attrs.expansion = model.world.expansion !== false
+    attrs.ladder = Boolean(model.world.ladder)
+    attrs.gameType = model.world.gameType
+    attrs.lastMonsterClassId = trackedHoverId
+    attrs.lastDefenseMonsterClassId = trackedDefId
+    if (hoverMonStats) {
+      attrs.lastMonsterName = lookupTbl(hoverMonStats.nameKey, sheetLang) ?? ''
+      attrs.lastMonsterLevel = hoverMonStats.level
+      attrs.lastMonsterDefense = hoverMonStats.defense
+    }
+    if (defMonStats) {
+      attrs.lastDefenseMonsterName = lookupTbl(defMonStats.nameKey, sheetLang) ?? ''
+      attrs.lastDefenseMonsterLevel = defMonStats.level
+      attrs.lastMonsterAttackRating = defMonStats.attackRating
+    }
 
-    attrs.defenseColor = selfColorFlags.has('armblue') ? 'blue' : selfColorFlags.has('armred') ? 'red' : 'white'
+    const isDefBlue = selfColorFlags.has('armblue') || (hasShield && self.states.has(101))
+    attrs.defenseColor = selfColorFlags.has('armred') ? 'red' : isDefBlue ? 'blue' : 'white'
     attrs.baseDefense = wost(31) + Math.floor((attrs.baseDex ?? 0) / 4)
 
-    const diffPenalty = model.world.difficulty === 2 ? -100 : model.world.difficulty === 1 ? -40 : 0
+    // D2Client.dll 0x6FB6D8F5..0x6FB6D919: Classic (`!isExpansion`) applies -20 (NM) / -50 (Hell);
+    // Expansion applies -40 (NM) / -100 (Hell).
+    const isExpansion = model.world.expansion !== false
+    const diffPenalty =
+      model.world.difficulty === 2
+        ? isExpansion
+          ? -100
+          : -50
+        : model.world.difficulty === 1
+          ? isExpansion
+            ? -40
+            : -20
+          : 0
     attrs.maxFireRes = Math.min(95, 75 + tot(40))
     attrs.maxLightRes = Math.min(95, 75 + tot(42))
     attrs.maxColdRes = Math.min(95, 75 + tot(44))
@@ -1111,9 +1185,11 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
           // #239 Fire Claws: +50 + 15*(lvl-1)% AR
           toHitPercent = 50 + 15 * (lvl - 1)
         } else if (skillId === 242) {
-          // #242 Hunger: +50 + 10*(lvl-1)% AR, -75% ED (Skills.txt par1=-75)
+          // #242 Hunger (`descdam = 14`, D2Client.dll 0x6FAE2E20): +50 + 10*(lvl-1)% AR.
+          // The -75% physical multiplier (Skills.txt par1 = -75) is applied multiplicatively AFTER
+          // total ED inside combat-stats.ts, NOT as additive off-weapon ED.
           toHitPercent = 50 + 10 * (lvl - 1)
-          damagePercent = -75
+          damagePercent = 0
         } else if (skillId === 248) {
           // #248 Fury: +50 + 7*(lvl-1)% AR, +100 + 17*(lvl-1)% ED
           toHitPercent = 50 + 7 * (lvl - 1)
@@ -1487,11 +1563,20 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
         }
       : null
 
-    const combatLists = playerAgg.sources
+    const combatLists: CombatStatList[] = playerAgg.sources
       .filter((s) => !(s.kind === 'item' && (s.detail === 4 || s.detail === 5)))
       .map((s) => {
-        const cKind = s.kind === 'charm' ? 'item' : s.kind === 'passive' ? 'other' : s.kind
-        return { kind: cKind, get: (st: number) => s.stats.get(st) }
+        const cKind: CombatStatList['kind'] =
+          s.kind === 'charm' ? 'item' : s.kind === 'passive' ? 'other' : s.kind
+        return {
+          kind: cKind,
+          get: (st: number) => s.stats.get(st),
+          entries: (st: number) =>
+            s.stats
+              .entries()
+              .filter((e) => e.statId === st)
+              .map((e) => ({ layer: e.param ?? 0, value: e.value })),
+        }
       })
     if (self.states.has(31) && !combatLists.some((l) => l.kind === 'state' && l.get(101) > 0 && l.get(58) > 0)) {
       const venomLvl = Math.max(1, resolveEffectiveSkillLvl(278) || 1)
@@ -1516,7 +1601,11 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
       ? {
           minDam: Number(smiteShieldEq.row.text('mindam')) || 0,
           maxDam: Number(smiteShieldEq.row.text('maxdam')) || 0,
-          strBonus: Number(smiteShieldEq.row.text('StrBonus')) || 100,
+          // Blank StrBonus in Armor.txt (e.g. Necromancer heads) is 0, NEVER 100 (`0x6FAE05D0`).
+          strBonus:
+            smiteShieldEq.row.text('StrBonus').trim() !== ''
+              ? Number(smiteShieldEq.row.text('StrBonus')) || 0
+              : 0,
           dexBonus: Number(smiteShieldEq.row.text('DexBonus')) || 0,
         }
       : null
@@ -1603,7 +1692,7 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     attrs.rightAttackRating = cStats?.right?.attackRating ?? 0
     attrs.baseRightAttackRating = cStats?.right?.baseAttackRating ?? 0
 
-    // 1.13c Block Chance (`D2Common.dll #10918` `UNITS_GetBlockRate` @ `0x6FD87BE0` & `0x6FB6C430` Weapon Block `#263`)
+    // 1.13c Block Chance (`D2Common.dll #10212` `UNITS_GetBlockRate` @ `0x6FD87BE0` & `0x6FB6C430` Weapon Block `#263`)
     const shieldEq = playerAgg.equipment.find(
       (x) => (x.bodyLoc === 4 || x.bodyLoc === 5) && x.baseTable === 'armor',
     )
@@ -1618,10 +1707,13 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
       const totalShieldBlock = armorBlock + classBlockFactor + tot(20) + holyShieldBlock
       const clvl = Math.max(1, playerAgg.level || 1)
       attrs.shieldBaseBlock = totalShieldBlock
-      attrs.blockChance = Math.min(
-        75,
-        Math.max(0, Math.floor((totalShieldBlock * Math.max(0, attrs.dex - 15)) / (clvl * 2))),
-      )
+      attrs.blockChance =
+        model.world.expansion === false
+          ? Math.min(75, Math.max(0, totalShieldBlock))
+          : Math.min(
+              75,
+              Math.max(0, Math.floor((totalShieldBlock * Math.max(0, attrs.dex - 15)) / (clvl * 2))),
+            )
     } else {
       attrs.shieldBaseBlock = 0
       const rWep = cInput.rightArm
@@ -1629,9 +1721,41 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
       const isDualClaw =
         Boolean(rWep && (rWep.isType('h2h') || rWep.isType('h2h2'))) &&
         Boolean(lWep && (lWep.isType('h2h') || lWep.isType('h2h2')))
-      const wbLvl = isDualClaw && (hardSkillLevels.get(263) ?? 0) > 0 ? resolveEffectiveSkillLvl(263) : 0
-      if (wbLvl > 0) {
-        const wbPct = Math.min(75, computeDiminishingReturns(20, 65, wbLvl))
+      // D2Client.dll 0x6FB6C430: copies up to 32 layered `(layer = itemTypeId, value)` entries of stat 348
+      // (`passive_weaponblock`) via `D2Common.#10702`, checking `ITEMS_CheckItemTypeId` against bodyLoc 4 & 5
+      // and taking MAX across matching layers (overwriting on `layer <= 0`, never adding stat 20 `toBlock`).
+      const wbEntries: LayeredStatEntry113c[] = []
+      if (isDualClaw) {
+        for (const e of self.stats.entries()) {
+          if (e.statId === 348 && e.value !== 0) {
+            wbEntries.push({ layer: e.param ?? 0, value: e.value })
+          }
+        }
+        for (const src of playerAgg.sources) {
+          for (const e of src.stats.entries()) {
+            if (e.statId === 348 && e.value !== 0) {
+              wbEntries.push({ layer: e.param ?? 0, value: e.value })
+            }
+          }
+        }
+      }
+      const wbStat = isDualClaw
+        ? resolveWeaponBlock0x6FB6C430(wbEntries, rWep, lWep, getItemTypeCodeById)
+        : 0
+      // 1.13c D2Client.dll 0x6FB6C430 / D2Common SKILLS_RefreshSkill: generic +All/+Class/+Tab/Battle Command
+      // never grant an unlearned skill; only fall back to effective skill level when no stat 348 entries were
+      // present and skill #263 is actually possessed (hard points > 0, +Weapon Block staffmod stat 107, or oskill stat 97).
+      const hasWbSkill =
+        getHardLvl(263) > 0 || playerAgg.total(107, 263) > 0 || playerAgg.total(97, 263) > 0
+      const wbLvl =
+        isDualClaw && wbEntries.length === 0 && hasWbSkill ? resolveEffectiveSkillLvl(263) : 0
+      const wbPct =
+        wbStat > 0
+          ? Math.min(75, wbStat)
+          : wbLvl > 0
+            ? Math.min(75, computeDiminishingReturns(20, 65, wbLvl))
+            : 0
+      if (wbPct > 0) {
         attrs.weaponBlockChance = wbPct
         attrs.blockChance = wbPct
       } else {
@@ -1808,7 +1932,12 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
   }
   const scrollCounts: Map<number, number> = model.cachedScrollCounts
 
-  hud.skillTree.unspentSkillPoints = stats.get(D2StatId.NewSkills)
+  const prevUnspent = hud.skillTree.unspentSkillPoints
+  const nextUnspent = stats.get(D2StatId.NewSkills)
+  hud.skillTree.unspentSkillPoints = nextUnspent
+  if (nextUnspent !== prevUnspent && model.world?.waitingForSkillUpdate) {
+    model.world.waitingForSkillUpdate = false
+  }
   hud.skillTree.characterLevel = self.level
   hud.skillTree.hardPoints.clear()
   hud.skillTree.bonusLevels.clear()
@@ -2107,18 +2236,45 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
       const atkEntry = createCanonicalGenericSkillEntry(0)
       if (atkEntry) hud.hotkeys.addOrUpdateSkill(atkEntry)
     }
-    if (hasEquippedThrowing && !hud.hotkeys.availableSkills.some((s) => s.skillId === 2)) {
-      const throwEntry = createCanonicalGenericSkillEntry(2)
-      if (throwEntry) hud.hotkeys.addOrUpdateSkill(throwEntry)
+    if (hasEquippedThrowing) {
+      // D2Client.dll 0x6FAEE6AC..0x6FAEE757: read STAT_QUANTITY (70 / 0x46) from equipped throwing weapon
+      const equippedItems113c = Array.from(
+        (model.world.containers.equipment as ReadonlyMap<number, ItemData>).values(),
+      )
+      const rhThrowItem = equippedItems113c.find(
+        (it: ItemData) => (it.bodyLoc === 4 || it.equippedSlot === 4) && it.code,
+      )
+      const lhThrowItem = equippedItems113c.find(
+        (it: ItemData) => (it.bodyLoc === 5 || it.equippedSlot === 5) && it.code,
+      )
+      const getItemQty = (it: ItemData | undefined): number | undefined => {
+        if (!it) return undefined
+        const qStat = it.stats?.find((s) => s.statId === 70)?.value
+        const q = qStat ?? it.quantity
+        return typeof q === 'number' && q >= 0 ? q : undefined
+      }
+      const primaryThrowQty = getItemQty(rhThrowItem) ?? getItemQty(lhThrowItem)
+      const throwEntry = createCanonicalGenericSkillEntry(2, primaryThrowQty)
+      if (throwEntry) {
+        hud.hotkeys.addOrUpdateSkill(throwEntry)
+        if (primaryThrowQty !== undefined) hud.hotkeys.setSkillCharges(2, primaryThrowQty)
+      }
     }
     if (
       self.charClass === 4 &&
       Boolean(weaponState.leftHandCode) &&
-      canUseSkillWithWeapon(4, weaponState) &&
-      !hud.hotkeys.availableSkills.some((s) => s.skillId === 4)
+      canUseSkillWithWeapon(4, weaponState)
     ) {
-      const lhtEntry = createCanonicalGenericSkillEntry(4)
-      if (lhtEntry) hud.hotkeys.addOrUpdateSkill(lhtEntry)
+      const lhThrowItem = Array.from(
+        (model.world.containers.equipment as ReadonlyMap<number, ItemData>).values(),
+      ).find((it: ItemData) => (it.bodyLoc === 5 || it.equippedSlot === 5) && it.code)
+      const lhQtyStat = lhThrowItem?.stats?.find((s) => s.statId === 70)?.value
+      const lhQty = lhQtyStat ?? lhThrowItem?.quantity
+      const lhtEntry = createCanonicalGenericSkillEntry(4, typeof lhQty === 'number' && lhQty >= 0 ? lhQty : undefined)
+      if (lhtEntry) {
+        hud.hotkeys.addOrUpdateSkill(lhtEntry)
+        if (typeof lhQty === 'number' && lhQty >= 0) hud.hotkeys.setSkillCharges(4, lhQty)
+      }
     }
     for (const [scrollSkillId, qty] of scrollCounts.entries()) {
       const scrollEntry = createCanonicalGenericSkillEntry(scrollSkillId, qty)
@@ -2142,11 +2298,19 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
   const availableIds = hasTrackedSkills
     ? new Set<number>(hud.hotkeys.availableSkills.map((s) => s.skillId))
     : null
+  // Only prune hotkey slots when an explicitly tracked learned skill was zeroed out (e.g. Akara respec),
+  // NEVER when an off-swap oskill or temporarily depleted charged-item skill is absent (`0x6FAED5B0`).
+  const isRespeccedLearnedSkill = (skillId: number): boolean =>
+    mergedSkillEntries.has(skillId) &&
+    !activeChargedBySkill.has(skillId) &&
+    !prevEquipmentChargedSkills.has(skillId) &&
+    !depletedChargedSkillIds.has(skillId)
   if (availableIds && model.world.skillHotkeys.size > 0) {
     for (const [slot, binding] of model.world.skillHotkeys.entries()) {
       if (
         binding.skill > 0 &&
-        isTrackedSkillForAvailability(binding.skill) &&
+        (binding.itemId === undefined || (binding.itemId >>> 0) === 0xffffffff) &&
+        isRespeccedLearnedSkill(binding.skill) &&
         !availableIds.has(binding.skill)
       ) {
         model.world.skillHotkeys.delete(slot)
@@ -2173,7 +2337,8 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     for (const [fKey, binding] of Array.from(hud.hotkeys.bindings.entries())) {
       if (
         binding.skillId > 0 &&
-        isTrackedSkillForAvailability(binding.skillId) &&
+        (binding.itemId === undefined || (binding.itemId >>> 0) === 0xffffffff) &&
+        isRespeccedLearnedSkill(binding.skillId) &&
         !availableIds.has(binding.skillId)
       ) {
         hud.hotkeys.bindings.delete(fKey)
@@ -2210,6 +2375,8 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
       self.rightSkillItemId = undefined
     }
   }
+  // D2Client.dll 0x6FAD8C0E..0x6FAD8C1A: D2Common.#10057(GetRoom(pUnit)) (`IsTownLevel`)
+  hud.hotkeys.inTown = isTownLevel(model.world.areaId)
   hud.hotkeys.leftSkillId = self.leftSkill
   hud.hotkeys.rightSkillId = self.rightSkill
   hud.hotkeys.leftSkillItemId = self.leftSkillItemId
@@ -2228,16 +2395,36 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
   // D2Client.dll 0x6FADFD30: SkillDesc `str alt`, upper-cased (0x6FB6E800).
   attrs.leftSkillName = getCharSheetSkillBlockName(self.leftSkill, tblLang)
   attrs.rightSkillName = getCharSheetSkillBlockName(self.rightSkill, tblLang)
-  // Throw (2) / Left Hand Throw (4) / Left Hand Swing (5) / Smite (97): their descdam/descatt handlers draw nothing
-  // when the required item (throwing weapon / left-hand weapon / shield) is not equipped.
-  const blockEmpty = (skillId: number): boolean =>
-    (skillId === 2 || skillId === 4 || skillId === 5 || skillId === 97) && !canUseSkillWithWeapon(skillId, weaponState)
-  attrs.leftSkillBlockEmpty = blockEmpty(self.leftSkill)
-  attrs.rightSkillBlockEmpty = blockEmpty(self.rightSkill)
-  if (!attrs.leftSkillDmg || attrs.leftSkillDmg === '--') {
+  // D2Client.dll 0x6FADFD30 -> D2Common.#10787 (`CanUseSkill`) switch table `0x6FAE0258`:
+  // suppresses BOTH descdam and descatt for ALL weapon-mismatched, shape-restricted,
+  // 0-charge, passive, or level-0 skills (allowing only return codes {0, 1, 6, 8}).
+  const isSkillBlockEmpty113c = (skillId: number, itemId?: number): boolean => {
+    if (isPassiveSkill(skillId)) return true
+    if (!canUseSkillWithWeapon(skillId, weaponState, self.states)) return true
+    const hasOwner = itemId !== undefined && (itemId >>> 0) !== 0xffffffff
+    if (hasOwner) {
+      const charged = Array.from(activeChargedBySkill.values()).find(
+        (c) => c.skillId === skillId && (c.itemId >>> 0) === (itemId >>> 0),
+      )
+      if (!charged || charged.charges <= 0) return true
+      return false
+    }
+    if (skillId > 5 && skillId !== 217 && skillId !== 218 && skillId !== 219 && skillId !== 220) {
+      const hardLvl = hud.skillTree.hardPoints.get(skillId) ?? 0
+      const bonusLvl = hud.skillTree.bonusLevels.get(skillId) ?? 0
+      const effLvl = Math.max(hardLvl + bonusLvl, mergedSkillEntries.get(skillId)?.level ?? 0)
+      const hasCharges =
+        (self.skillQuantities?.get(skillId) ?? self.skillCharges?.get(skillId) ?? scrollCounts.get(skillId) ?? 0) > 0
+      if (effLvl <= 0 && !hasCharges) return true
+    }
+    return false
+  }
+  attrs.leftSkillBlockEmpty = isSkillBlockEmpty113c(self.leftSkill, self.leftSkillItemId)
+  attrs.rightSkillBlockEmpty = isSkillBlockEmpty113c(self.rightSkill, self.rightSkillItemId)
+  if (!attrs.leftSkillBlockEmpty && (!attrs.leftSkillDmg || attrs.leftSkillDmg === '--')) {
     attrs.leftSkillDmg = model.computeSkillDamageString(self.leftSkill, hud)
   }
-  if (!attrs.rightSkillDmg || attrs.rightSkillDmg === '--') {
+  if (!attrs.rightSkillBlockEmpty && (!attrs.rightSkillDmg || attrs.rightSkillDmg === '--')) {
     attrs.rightSkillDmg = model.computeSkillDamageString(self.rightSkill, hud)
   }
   model.lastCombatSyncedHudRef = hud
@@ -2292,15 +2479,19 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
         hud.inventory.cancelIdentifyMode()
       }
     } else {
+      // D2Client.dll 0x6FB36A40 (`0x6FB36AB4..0x6FB36B36`, `0x6FB36DA3..0x6FB36F82`):
+      // block auto-open while scrolling NPC speech is active (`[0x6FBC3A68] != 0`), and evaluate
+      // UI policy column `0x01` (Inventory) without forcibly dismissing `npcMenu` (`UI[0x08]` has
+      // policy 2 = REFUSE in column `0x01`, NOT policy 4 = cancel NPC).
       if (
         pendingCursor.autoOpenInventory &&
         hud.rightPanel !== 'inv' &&
         !model.world.isSelfDead &&
+        !hud.worldPanels?.npcSpeech &&
         !hud.worldPanels?.escapeMenuOpen &&
         !hud.escapeMenuOpen &&
         !hud.helpOverlayOpen
       ) {
-        hud.dismissNpcMenu?.()
         hud.toggleRightPanel('inv')
       }
       if (pendingCursor.itemFound) {
@@ -2397,11 +2588,67 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     model.lastSyncedCursorItemRef = hud.inventory.cursorItem
   }
 
-  // 5b. Death state
-  ;(hud as any).isDead = model.world.isDead
+  // 5b. Death state & 0x6FB6EE60 / 0x6FAD8DC0 / 0x6FB28C50 flags
+  hud.isDead = model.world.isDead
+  hud.selfMode = model.world.self?.mode
   ;(hud.worldPanels as any).isDead = model.world.isDead
+  hud.isHardcore = Boolean((model.world as any).hardcore ?? (hud.worldPanels as any).gameHardcore)
+  hud.difficulty = Number((model.world as any).difficulty ?? 0) || 0
+  hud.goldLost = Number((model.world.self as any)?.stats?.get?.(175) ?? 0) || 0
+  const selfUninterruptable = Boolean((model.world.self as any)?.states?.has?.(54))
+  hud.uninterruptableState = selfUninterruptable
+  hud.skillTree.uninterruptableState = selfUninterruptable
+  hud.skillTree.pendingAllocationLock = Boolean(model.world.waitingForSkillUpdate)
+  hud.inventory.uninterruptableState = selfUninterruptable
+  hud.worldPanels.uninterruptableState = selfUninterruptable
+  hud.inventory.questFlags = model.world.quests
+  const prevSimFrame = hud.simFrame
+  hud.simFrame = model.world.frameCount
+  if (
+    prevSimFrame !== undefined &&
+    model.world.frameCount <= 1 &&
+    prevSimFrame > model.world.frameCount
+  ) {
+    hud.resetVitalSmoothers?.()
+    model.resetTrackedMonsters?.()
+  }
+  if (model.automap) {
+    hud.automapOpen = model.automap.getMode() !== 'off'
+  }
+  hud.syncBeltHotkeyLabels?.()
   if (model.world.isDead) {
     model.world.questLog.notePlayerDead()
+    // D2Client.dll 0x6FB4FB10..0x6FB4FB27: auto-close UseItem panel via local UseItem_Close (0x6FB4F9E0)
+    // whenever pPlayer is dead (`mode == 0x11`).
+    const lp = hud.leftPanel as string
+    const wpa = (hud.worldPanels as any).activePanel as string
+    const hasOpenUseItem =
+      lp === 'orifice' ||
+      lp === 'imbue' ||
+      lp === 'add_sockets' ||
+      lp === 'personalize' ||
+      wpa === 'orifice' ||
+      wpa === 'imbue' ||
+      wpa === 'add_sockets' ||
+      wpa === 'personalize' ||
+      model.world.itemAcceptState > 0
+    if (hasOpenUseItem) {
+      model.world.noteItemAcceptWindowClosed?.()
+      model.pendingArtisanConfirmNpcId = null
+      ;(hud.worldPanels as any).itemAcceptWaiting = false
+      ;(hud.worldPanels as any).questRewardItem = null
+      ;(hud.worldPanels as any).hoveredQuestRewardItem = null
+      if (lp === 'orifice' || lp === 'imbue' || lp === 'add_sockets' || lp === 'personalize') {
+        hud.leftPanel = 'none'
+      }
+      if (wpa === 'orifice' || wpa === 'imbue' || wpa === 'add_sockets' || wpa === 'personalize') {
+        ;(hud.worldPanels as any).activePanel = 'none'
+      }
+      if (hud.rightPanel === 'inv') {
+        hud.rightPanel = 'none'
+        if (hud.inventory) hud.inventory.visible = false
+      }
+    }
   }
 
   // 5c. Mercenary state & equipment (slots 1=head/helm, 3=torso/armor, 4=rightHand/weapon1, 5=leftHand/weapon2)
@@ -2829,27 +3076,10 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
 
   // 5d. Party state (1.13c D2Client.dll 0x6fb4e5ae: ONLY 0xFFFF is no-party; partyId === 0 is valid!)
   const selfRoster = model.world.selfId !== 0 ? model.world.party.get(model.world.selfId) : undefined
-  let selfPartyId =
+  const selfPartyId =
     selfRoster?.partyId !== undefined && selfRoster.partyId !== 0xffff && selfRoster.partyId >= 0
       ? selfRoster.partyId
       : 0xffff
-  if (selfPartyId === 0xffff) {
-    for (const m of model.world.party.values()) {
-      const pid = m.unitId ?? (m as any).playerId ?? 0
-      if (pid === 0 || (model.world.selfId !== 0 && pid === model.world.selfId)) continue
-      if (
-        (m.partyState === 1 ||
-          (m as any).partyState === 'in_party' ||
-          (m as any).relationship === 'in_party') &&
-        m.partyId !== undefined &&
-        m.partyId !== 0xffff &&
-        m.partyId >= 0
-      ) {
-        selfPartyId = m.partyId
-        break
-      }
-    }
-  }
   ;(hud.worldPanels as any).localPlayerId = model.world.selfId || 1
   ;(hud.worldPanels as any).localPlayerName =
     selfRoster?.charName || model.world.self.name || hud.charSheet?.attrs?.name || 'Hero'
@@ -2858,6 +3088,9 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
   ;(hud.worldPanels as any).localPlayerLevel =
     selfRoster?.charLevel ?? Math.max(1, model.world.self.level || 1)
   ;(hud.worldPanels as any).localPartyId = selfPartyId
+  ;(hud.worldPanels as any).isHardcore = Boolean(model.world.hardcore)
+  hud.worldPanels.isInTown = isTownLevel(model.world.areaId)
+  hud.worldPanels.partySelfLevel = model.world.party.get(model.world.selfId)?.charLevel
 
   const prevPartyUiById = new Map<number, any>()
   for (const prevEntry of ((hud.worldPanels as any).partyMembers ?? []) as any[]) {
@@ -2901,17 +3134,14 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
         prevUi?.charLevel ??
         prevUi?.level ??
         1
-      const defaultPartyId = selfPartyId !== 0xffff ? selfPartyId : 1
+      // D2Client.dll 0x6FB26850 / 0x6FB4E120: preserve explicit `partyId === 0xffff` (including after
+      // local hostile leave where `partyState === 1, partyId === 0xffff`) instead of rewriting to 1.
       const resolvedPartyId =
-        m.partyId !== undefined && m.partyId !== 0xffff
+        m.partyId !== undefined
           ? m.partyId
-          : m.partyState === 1 || m.partyState === 'in_party' || m.relationship === 'in_party'
-            ? defaultPartyId
-            : m.partyId !== undefined
-              ? m.partyId
-              : m.partyState === 0 || m.partyState === 'none' || m.relationship === 'none'
-                ? 0xffff
-                : defaultPartyId
+          : (m.partyState === 'in_party' || m.relationship === 'in_party') && selfPartyId !== 0xffff
+            ? selfPartyId
+            : 0xffff
       let normalizedState: string
       if (typeof m.partyState === 'string' && m.partyState.length > 0) {
         normalizedState = m.partyState === 'hostile' ? 'none' : m.partyState
@@ -2923,16 +3153,16 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
         normalizedState = 'invited'
       } else if (m.partyState === 1) {
         normalizedState =
-          selfPartyId !== 0xffff && resolvedPartyId !== 0xffff && resolvedPartyId !== selfPartyId
-            ? 'none'
-            : 'in_party'
+          selfPartyId !== 0xffff && resolvedPartyId === selfPartyId
+            ? 'in_party'
+            : 'none'
       } else if (m.partyState === 0) {
         normalizedState =
           selfPartyId !== 0xffff && resolvedPartyId === selfPartyId ? 'in_party' : 'none'
       } else {
+        // D2Client.dll 0x6FB0BA90: another player in a DIFFERENT party is NOT 'in_party' when selfPartyId == 0xFFFF
         normalizedState =
-          resolvedPartyId !== 0xffff &&
-          (selfPartyId === 0xffff || resolvedPartyId === selfPartyId)
+          selfPartyId !== 0xffff && resolvedPartyId !== 0xffff && resolvedPartyId === selfPartyId
             ? 'in_party'
             : 'none'
       }
@@ -2955,9 +3185,16 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
           resolvedAreaId = prevUi?.areaId ?? prevUi?.levelId ?? 0
         }
       }
-      const lootFlag = Boolean(m.lootPermit ?? m.lootAllowed ?? prevUi?.lootAllowed ?? prevUi?.lootPermit)
-      const mutedFlag = Boolean(m.muted ?? m.squelched ?? prevUi?.muted ?? prevUi?.squelched)
-      const ignoredFlag = Boolean(m.ignored ?? prevUi?.ignored)
+      // D2Client.dll 0x6FAFFD90: directed relation flags self -> member (`roster+0x34`)
+      const relMask: number =
+        model.world.selfId !== 0 ? model.world.getPlayerRelationFlags(model.world.selfId, pid) : 0
+      const incomingRelMask: number =
+        model.world.selfId !== 0 ? model.world.getPlayerRelationFlags(pid, model.world.selfId) : 0
+      // Drive directly from roster fields / directed relation mask (no sticky-true prevUi fallback,
+      // and do not fold `m.ignored` into `squelchedFlag` per D2Client.dll 0x6FB4DD80 / 0x6FB4DDD0).
+      const lootFlag = Boolean(m.lootPermit ?? m.lootAllowed ?? (relMask & 0x01) !== 0)
+      const mutedFlag = Boolean(m.muted ?? (relMask & 0x02) !== 0)
+      const squelchedFlag = Boolean(m.squelched ?? (relMask & 0x04) !== 0)
       return {
         unitId: pid,
         playerId: pid,
@@ -2970,13 +3207,17 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
         partyId: resolvedPartyId,
         relationship: resolvedRelationship,
         partyState: resolvedPartyState,
-        // Issue #909 R3: PvP / Hostility disabled globally
-        hostile: false,
+        // Relation bit 8 of the local player towards this member (D2Client.dll 0x6FB4E56D..0x6FB4E573).
+        hostile: (relMask & 0x08) !== 0,
+        // Incoming relation bit 8 (member -> local player), used for row red color (D2Client.dll 0x6FB268B8..0x6FB268FA).
+        incomingHostile: (incomingRelMask & 0x08) !== 0,
+        // Incoming relation bit 1 (member -> local player), used for HC name-hover loot line (D2Client.dll 0x6FB26518).
+        incomingLootPermit: (incomingRelMask & 0x01) !== 0,
         lootPermit: lootFlag,
         lootAllowed: lootFlag,
         muted: mutedFlag,
-        squelched: mutedFlag,
-        ignored: ignoredFlag,
+        squelched: squelchedFlag,
+        ignored: squelchedFlag,
         lifePct: m.lifePct ?? 100,
         areaId: resolvedAreaId,
         levelId: resolvedAreaId,
@@ -2992,6 +3233,12 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
   hud.chatOverlayMessages = model.world.activeChatOverlayEntries
   hud.messageLogEntries = model.world.messageLogEntries
   hud.worldPanels.messageLogEntries = model.world.messageLogEntries
+  // D2Client.dll [0x6FBC9854] (S2C 0x01 GameFlags): read by merc filter 0x6FB3C766,
+  // hireling screen 0x6FAEAEE0, and SelectSkill10..16 (0x6FAEAB70..0x6FAEA9F0).
+  hud.worldPanels.gameExpansion = model.world.expansion
+  hud.hotkeys.gameExpansion = model.world.expansion !== false
+  hud.isMultiplayerGame113c =
+    model.world.gameType !== undefined ? model.world.gameType !== 0 : partyList.length > 1
   const predSnapForBubbles = model.predictor?.getSnapshot()
   const selfUnitForBubbles =
     model.world.selfId !== 0 ? model.world.getUnit('player', model.world.selfId) : undefined
@@ -3014,6 +3261,9 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     panelDockWidth(bubbleProfile),
   )
   const bubbleLang = hud.lang === 'ENG' ? 'ENG' : 'CHI'
+  // Keep ClientWorld.lang aligned with HUD language for CJK voice subtitles (D2Client.dll 0x6FB2C270).
+  model.world.lang = bubbleLang
+  const bothPanelsOpen = hud.leftPanel !== 'none' && hud.rightPanel !== 'none'
   const overheadBubbles: Array<{
     readonly unitType: string
     readonly unitId: number
@@ -3023,34 +3273,46 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     readonly text: string
     readonly color?: number | undefined
   }> = []
-  for (const unit of model.world.units.values()) {
-    if (unit.overheadText && unit.overheadText.length > 0 && !unit.dead) {
-      const resolvedText = resolveOverheadBubbleText113c(
-        unit.overheadText,
-        unit.unitType,
-        bubbleLang,
-      )
-      if (!resolvedText) continue
-      const screenPos = subTileToScreen(
-        unit.x,
-        unit.y,
-        camSubXForBubbles,
-        camSubYForBubbles,
-        bubbleProfile,
-        bubblePanelShiftX,
-      )
-      overheadBubbles.push({
-        unitType: unit.unitType,
-        unitId: unit.id,
-        unitKey: `${unit.unitType}:${unit.id}`,
-        screenX: screenPos.x,
-        screenY: screenPos.y,
-        text: resolvedText,
-        ...(unit.overheadColor !== undefined ? { color: unit.overheadColor } : {}),
-      })
+  // D2Client.dll 0x6FB2DB0F..0x6FB2DB10 & 0x6FB2DC6F..0x6FB2DC70: skip overhead bubbles when both panels are open (side == 3).
+  if (!bothPanelsOpen) {
+    for (const unit of model.world.units.values()) {
+      if (unit.overheadText && unit.overheadText.length > 0 && !unit.dead) {
+        const resolvedText = resolveOverheadBubbleText113c(
+          unit.overheadText,
+          unit.unitType,
+          bubbleLang,
+        )
+        if (!resolvedText) continue
+        const screenPos = subTileToScreen(
+          unit.x,
+          unit.y,
+          camSubXForBubbles,
+          camSubYForBubbles,
+          bubbleProfile,
+          bubblePanelShiftX,
+        )
+        // D2Client.dll 0x6FB2DC4C (-30 = -0x1E for players) & 0x6FB2DAEC (-10 = -0x0A for monsters/objects).
+        const yOffset = unit.unitType === 'player' ? -30 : -10
+        overheadBubbles.push({
+          unitType: unit.unitType,
+          unitId: unit.id,
+          unitKey: `${unit.unitType}:${unit.id}`,
+          screenX: screenPos.x,
+          screenY: screenPos.y + yOffset,
+          text: resolvedText,
+          ...(unit.overheadColor !== undefined ? { color: unit.overheadColor } : {}),
+        })
+      }
     }
   }
   hud.overheadSpeechBubbles = overheadBubbles
+  {
+    // D2Client.dll 0x6FB2C8F0: S2C 0x27 object menu==3 banner ([0x6FBC3A60]).
+    const banner = model.world.standaloneObjectBanner
+    hud.standaloneObjectBanner = banner
+      ? { seq: banner.seq, text: hud.lang === 'ENG' ? banner.textEn : banner.textZh }
+      : null
+  }
 
   // 5e. Player-to-player Trade state
   if (containersDirty) {
@@ -3070,6 +3332,10 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     model.lastSyncedArtisanOpen = isArtisanPanelOpen
     model.lastSyncedQuestRewardId = questRewardId
     model.lastSyncedStoreOpen = storeOpen
+  }
+  // D2Client.dll 0x6FB09830: poll 30-second (`0x7530` ms) trade-cancel timeout while tradeState === 7.
+  if (model.world.pollTradeCancelTimeout113c?.(Date.now())) {
+    model.emitCommand?.({ type: 'LeaveGame' })
   }
   const selfTradeItems = model.cachedSelfTradeItems
   const partnerTradeItems = model.cachedPartnerTradeItems
@@ -3108,12 +3374,28 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     hud.leftPanel = 'none'
     ;(hud.worldPanels as any).activePanel = 'none'
     if (model.prevTradeSessionActive) {
-      // D2Client.dll 0x6fb09740: Closing an active trade session closes both PANEL_TRADE and PANEL_INVENTORY
-      hud.rightPanel = 'none'
-      hud.inventory.visible = false
+      // D2Client.dll 0x6FB09740 (0x6FB097AC..0x6FB097C3): when a trade completes (`bCompleted = 1`,
+      // S2C 0x77 0x0D) while local player is alive (`mode != 0x11`), call SetUIState(0x01, 2, 0) to
+      // open Inventory so received items are immediately visible; cancelled trades close Inventory.
+      const selfUnitForTrade =
+        model.world.selfId !== 0 ? model.world.getUnit('player', model.world.selfId) : undefined
+      const playerAliveForTrade = !model.world.isSelfDead && selfUnitForTrade?.mode !== 17
+      if (model.world.trade.lastCloseResult === 1 && playerAliveForTrade) {
+        hud.rightPanel = 'inv'
+        hud.inventory.visible = true
+      } else {
+        hud.rightPanel = 'none'
+        hud.inventory.visible = false
+      }
       if (hud.goldDialog?.mode === 2) {
         hud.goldDialog = null
       }
+    }
+    // D2Client.dll 0x6FB097C8..0x6FB097DB: close Chat Input UI 0x05 when open on trade close.
+    if (hud.chatInputOpen) {
+      hud.chatInputOpen = false
+      hud.chatInputText = ''
+      hud.onCloseChatInput?.()
     }
   }
   model.prevTradeActive = tradeUiOpen
@@ -3123,6 +3405,9 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
   if (model.world.areaId > 0) {
     hud.worldPanels.setCurrentLevel(model.world.areaId)
     if (model.prevAct !== model.world.act) {
+      if (model.prevAct === -1) {
+        hud.resetVitalSmoothers?.()
+      }
       hud.worldPanels.selectedActTab = model.resolveActTabForArea(model.world.areaId, model.world.act)
       model.prevAct = model.world.act
     }
@@ -3195,7 +3480,20 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     model.lastSyncedQuestStateHash = questStateHash
   }
   if (fallbackSelectAct !== null && hud.worldPanels.selectedActTab - 1 === fallbackSelectAct) {
-    hud.worldPanels.selectedQuestIdx = model.firstActiveQuestIndex(fallbackSelectAct)
+    // D2Client.dll 0x6FACDBFC..0x6FACDC7F: animFlag/displayState==0 wins first, then remembered slot, then first active quest.
+    const priority = model.world.questLog.findPriorityQuestSlot(
+      fallbackSelectAct,
+      model.world.quests,
+      model.world.gameQuests,
+      model.world.gameType !== 0,
+    )
+    hud.worldPanels.selectedQuestIdx =
+      priority >= 0
+        ? priority
+        : model.world.questLog.resolveTabDefaultSelection(
+            fallbackSelectAct,
+            model.firstActiveQuestIndex(fallbackSelectAct),
+          )
   }
   if (
     model.world.questLog.cairnStoneOrder !== null &&
@@ -3383,7 +3681,38 @@ export function resolveNpcScreenPositionImpl(
   return subTileToScreen(npcUnit.x, npcUnit.y, camSubX, camSubY, profile, panelShiftX)
 }
 
+/**
+ * `D2Client.dll 0x6FAF5FF0` + `0x6FBA42F4` (count `[0x6FBA4304] = 2`):
+ * 2-entry chained auto-play NPC speech follow-up table:
+ * - `123` (`0x7B`, `A1Q4QuestSuccessfulCain`) -> `126` (`0x7E`, `A1Q4TragedyOfTristramCain`)
+ * - `125` (`0x7D`, `A1Q4RescuedByRoguesCain`) -> `126` (`0x7E`, `A1Q4TragedyOfTristramCain`)
+ */
+export const CHAINED_AUTO_NPC_SPEECH_113C: Readonly<Record<number, number>> = {
+  123: 126,
+  125: 126,
+}
+
+export function resolveChainedNpcSpeechId113c(prevStringId: number): number | null {
+  return CHAINED_AUTO_NPC_SPEECH_113C[prevStringId] ?? null
+}
+
+/**
+ * `D2Client.dll 0x6FB2D389..0x6FB2D3B1`: exact 5 standalone object scroll stringIds that set
+ * `[0x6FBC3AF0] = 1` so closing sends 9-byte `C2S 0x31 [0x31, 0xFFFFFFFF, stringId]` (`0x6FB2CF6B`).
+ */
+export const STANDALONE_SPEECH_CLOSE_ACK_IDS_113C: ReadonlySet<number> = new Set([
+  0x7f, // 127 A1Q5InitQuestTome (Moldy Tome)
+  0x18c, // 396 A2Q4SuccessfulNarrator (Horazon's Journal)
+  0x4e22, // 20002 AncientsAct5IntroGossip1
+  0x4ea3, // 20131 A5Q3FoundAnyaAnya
+  0x4ec9, // 20169 A5Q6InitAncients
+])
+
 export function syncNpcInteractionImpl(model: any, hud: HudManager): void {
+  // D2Client.dll 0x6FAF6E00: initialize per-game randomized gossip rotation once per game seed.
+  if (model.world.mapSeed !== 0) {
+    hud.worldPanels.ensureNpcGossipRotationForGame?.(model.world.mapSeed, model.world.selfId ?? 0)
+  }
   const pendingGambleIds = model.world.consumePendingGambleIdentifyItems()
   for (const gambleItemId of pendingGambleIds) {
     model.emitCommand({ type: 'NpcIdentifyGamble', itemId: gambleItemId >>> 0 })
@@ -3400,6 +3729,9 @@ export function syncNpcInteractionImpl(model: any, hud: HudManager): void {
   const npcMessages =
     (npc.npcId !== null ? model.world.getNpcMessages(npc.npcId) : undefined) ?? npc.messages
 
+  // Wait popup of the item-accept window follows [0x6FBBB214] == 3 (D2Client.dll 0x6FB4F8D4; cleared by
+  // S2C 0x58 actions 1 / 4 / 5 / 6 / 7 through 0x6FB5027B and 0x6FB4F9E0).
+  ;(wp as any).itemAcceptWaiting = model.world.itemAcceptState === 3
   const activeWin = npc.activeWindow ?? npc.window
   const isHireOpen = ((hud.leftPanel as string) === 'hire' || (wp as any).activePanel === 'hire') && activeWin === 'hire'
   const isArtisanOpenOrPending =
@@ -3415,6 +3747,7 @@ export function syncNpcInteractionImpl(model: any, hud: HudManager): void {
   }
 
   // a. NpcInit noted without a window: open the NPC menu for service NPCs (npc-table descriptors).
+  let speechRefused = false
   if (
     npc.npcId !== null &&
     activeWin === 'none' &&
@@ -3424,7 +3757,8 @@ export function syncNpcInteractionImpl(model: any, hud: HudManager): void {
   ) {
     const desc = model.tryNpcDescriptor(npc.npcId)
     const npcScreen = model.resolveNpcScreenPosition(npc.npcId, hud)
-    if (desc && npcScreen) {
+    // D2Client.dll 0x6FAF5C50 (IsNonMenuNpc): never open a stone menu for the 13 non-menu NPCs.
+    if (desc && npcScreen && !NON_MENU_NPC_CLASS_IDS_113C.has(desc.hcIdx)) {
       const anchor = computeNpcMenuAnchor(npcScreen.x, npcScreen.y)
       // D2Client.dll 0x6fafa603..0x6fafa6a2: NPC Resurrect is gated only by the 0x9B dead-hireling record.
       const hasDeadMercenary = model.world.hasDeadMercenary
@@ -3444,6 +3778,9 @@ export function syncNpcInteractionImpl(model: any, hud: HudManager): void {
       const playerLevel = Math.max(1, model.world.self.level ?? (model.world.self as any).stats?.get?.(12) ?? 1)
       const hasUnid = model.hasUnidentifiedItems()
       const introPlayed = model.world.hasNpcIntroPlayed(model.world.act, desc.hcIdx)
+      const hasWelcomeBackPending = Boolean(model.world._npcWelcomeBackFlags?.has?.(desc.hcIdx))
+      const hasWelcomeBackThisGame =
+        hasWelcomeBackPending || Boolean(model.world._npcWelcomeBackConsumedIds?.has?.(desc.hcIdx))
       const hasAutoNpcMsg =
         npcMessages?.some(
           (m: any) =>
@@ -3458,8 +3795,12 @@ export function syncNpcInteractionImpl(model: any, hud: HudManager): void {
                 resolveQuestTitleKeyForMsgId(m.stringId) !== undefined)) &&
             !model.playedAutoQuestStringIds.has(m.stringId),
         ) === true
+      // D2Client.dll 0x6FAF5DD0 / 0x6FAFA805: when S2C 0x91 flagged welcome-back (+0x12) without a
+      // menu===0 auto-speech, do NOT suppress the mode=2 ("Welcome back!") return greeting.
       const willAutoPopSpeech =
-        hasAutoNpcMsg || !introPlayed || Boolean((model.world as any).npcInitWantsInteract)
+        hasAutoNpcMsg ||
+        (!introPlayed && !hasWelcomeBackThisGame) ||
+        Boolean((model.world as any).npcInitWantsInteract)
       const menuCtx = {
         unidentifiedItemCount,
         hasUnidentifiedItems: hasUnid,
@@ -3476,11 +3817,12 @@ export function syncNpcInteractionImpl(model: any, hud: HudManager): void {
         introPlayed,
         canGoToAct: (act: number) => model.world.canGoToAct(act),
         expansion: model.world.expansion,
+        difficulty: model.world.difficulty,
         respecAvailable:
           (model.world as any).respecAvailable ??
           (((model.world.quests[1] ?? 0) & 1) !== 0 &&
             ((model.world.quests[41] ?? 0) & 1) === 0 &&
-            ((model.world.quests[41] ?? 0) === 0 || ((model.world.quests[41] ?? 0) & 2) !== 0)),
+            (((model.world.quests[41] ?? 0) & 2) !== 0 || model.world.difficulty === 2)),
       }
       if (wp.npcMenu && wp.npcMenu.npcId === npc.npcId && npc.npcId === prev.npcId) {
         wp.npcMenu.x = anchor.x
@@ -3502,7 +3844,40 @@ export function syncNpcInteractionImpl(model: any, hud: HudManager): void {
             }
           }
         }
+      } else if (wp.npcSpeech != null && !wp.npcMenu) {
+        // D2Client.dll 0x6FAFA6DE -> 0x6FAFA7B2: refuse opening a new NPC menu while speech is active.
+        // Emit 9-byte C2S 0x30 (NpcCancel) once (and clear pending npcInteraction via noteOutgoingCommand),
+        // and never fall through to openNpcMenu on subsequent syncs while speech remains active.
+        speechRefused = true
+        if (npc.npcId !== prev.npcId) {
+          const cancelCmd = {
+            type: 'NpcCancel' as const,
+            target: { unitType: 1 as const, id: npc.npcId >>> 0 },
+            npcId: npc.npcId >>> 0,
+          }
+          model.world.noteOutgoingCommand?.(cancelCmd)
+          model.emitCommand(cancelCmd)
+        }
       } else {
+        // D2Client.dll 0x6FAFA805..0x6FAFA872: consume welcome-back flag (+0x12, set by S2C 0x91 at
+        // 0x6FAF5E10), promoting greeting mode edi = 2; then consume greeting-pending (+0x15, starts 1)
+        // and emit 3-byte C2S 0x4D (PlayNpcMessage) whenever edi == 2 and +0x15 was 1.
+        const hasWelcomeBack = Boolean(model.world._npcWelcomeBackFlags?.has?.(desc.hcIdx))
+        if (hasWelcomeBack) {
+          model.world._npcWelcomeBackFlags.delete(desc.hcIdx)
+          model.world._npcWelcomeBackConsumedIds?.add?.(desc.hcIdx)
+          ;(menuCtx as { returnGreeting?: boolean }).returnGreeting = true
+        }
+        const greetingPending = !model.world._npcGreetingConsumedIds?.has?.(desc.hcIdx)
+        if (greetingPending) {
+          model.world._npcGreetingConsumedIds?.add?.(desc.hcIdx)
+          if (hasWelcomeBack) {
+            model.emitCommand({
+              type: 'PlayNpcMessage',
+              classId: desc.hcIdx & 0xffff,
+            })
+          }
+        }
         ;(wp as any).openNpcMenu(desc, anchor.x, anchor.y, npc.npcId, menuCtx)
       }
     }
@@ -3527,7 +3902,29 @@ export function syncNpcInteractionImpl(model: any, hud: HudManager): void {
     m.stringId > 0 &&
     isNpcIntroMessageId(m.stringId) &&
     (desc === undefined || doesNpcOwnIntroStringId113c(desc.hcIdx, m.stringId, model.world.act))
-  const playNextAutoNpcSpeech = (npcUnitId: number, desc: TownNpcServiceDescriptor): void => {
+  const playNextAutoNpcSpeech = (
+    npcUnitId: number,
+    desc: TownNpcServiceDescriptor,
+    prevStringId?: number,
+  ): void => {
+    const chainClose = (finishedStringId: number): void => {
+      if (model.world.npcInteraction.npcId === npcUnitId) {
+        playNextAutoNpcSpeech(npcUnitId, desc, finishedStringId)
+      }
+    }
+    // D2Client.dll 0x6FAF5FF0 -> 0x6FBA42F4: check 2-entry chained follow-up table
+    // (`123 -> 126`, `125 -> 126`) BEFORE scanning S2C 0x27 menu===0 entries.
+    if (prevStringId !== undefined) {
+      const chainedId = resolveChainedNpcSpeechId113c(prevStringId)
+      if (chainedId !== null && !model.playedAutoQuestStringIds.has(chainedId)) {
+        ;(wp as any).activeNpcId = npcUnitId
+        model.playedAutoQuestStringIds.add(chainedId)
+        model.questMessage(npcUnitId, chainedId)
+        model.requestQuestData()
+        wp.openNpcSpeech(desc, undefined, 'quest', chainedId, () => chainClose(chainedId))
+        return
+      }
+    }
     const currentMsgs = model.world.getNpcMessages(npcUnitId) ?? model.world.npcInteraction.messages
     const introPlayed = model.world.hasNpcIntroPlayed(model.world.act, desc.hcIdx)
     const nextMsg =
@@ -3539,11 +3936,6 @@ export function syncNpcInteractionImpl(model: any, hud: HudManager): void {
     const nextQuestMsg = currentMsgs?.find(
       (m: any) => isAutoQuestMessage(m, desc) && !model.playedAutoQuestStringIds.has(m.stringId),
     )
-    const chainClose = (): void => {
-      if (model.world.npcInteraction.npcId === npcUnitId) {
-        playNextAutoNpcSpeech(npcUnitId, desc)
-      }
-    }
     if (nextMsg) {
       ;(wp as any).activeNpcId = npcUnitId
       const stringId = nextMsg.stringId
@@ -3555,7 +3947,7 @@ export function syncNpcInteractionImpl(model: any, hud: HudManager): void {
         questStringId: stringId,
         lang: wp.lang,
       })
-      wp.openNpcSpeech(desc, introText, 'intro', stringId, chainClose)
+      wp.openNpcSpeech(desc, introText, 'intro', stringId, () => chainClose(stringId))
       return
     }
     if (nextQuestMsg) {
@@ -3564,15 +3956,16 @@ export function syncNpcInteractionImpl(model: any, hud: HudManager): void {
       model.playedAutoQuestStringIds.add(stringId)
       model.questMessage(npcUnitId, stringId)
       model.requestQuestData()
-      wp.openNpcSpeech(desc, undefined, 'quest', stringId, chainClose)
+      wp.openNpcSpeech(desc, undefined, 'quest', stringId, () => chainClose(stringId))
     }
   }
   if (
+    !speechRefused &&
     npc.npcId !== null &&
     activeWin === 'none' &&
     !isHireOpen &&
     !isArtisanOpenOrPending &&
-    (wp.npcSpeech === null || !wp.npcMenu?.talking)
+    wp.npcSpeech === null
   ) {
     const desc = model.tryNpcDescriptor(npc.npcId)
     const introPlayed = desc
@@ -3584,12 +3977,27 @@ export function syncNpcInteractionImpl(model: any, hud: HudManager): void {
           ((isAutoIntroMessage(m, desc) && !introPlayed) || isAutoQuestMessage(m, desc)) &&
           !model.playedAutoQuestStringIds.has(m.stringId),
       ) === true
+    const npcUnitForNonMenu = (npc.unitType ?? 1) === 1 ? model.world.getUnit('monster', npc.npcId) : undefined
+    const isNonMenuNpc = Boolean(
+      npcUnitForNonMenu && NON_MENU_NPC_CLASS_IDS_113C.has(npcUnitForNonMenu.classId),
+    )
     if (desc && hasPendingAutoNpcMessage) {
       playNextAutoNpcSpeech(npc.npcId, desc)
+    } else if (isNonMenuNpc) {
+      // D2Client.dll 0x6FAFBBC7 -> 0x6FAF5C50 (IsNonMenuNpc) -> 0x6FAFBBEC (0x6FAF7B20):
+      // Auto-cancel non-menu NPCs (13 exact IDs in 0x6FAF5C50) via C2S 0x30 when no menu 0/1 speech exists.
+      const hasMenu01Speech =
+        npcMessages?.some((m: any) => m && (m.menu === 0 || m.menu === 1) && m.stringId > 0) === true
+      if (!hasMenu01Speech) {
+        model.cancelNpcSession(npc.npcId)
+      }
     } else if (
       desc &&
       !hasPendingAutoNpcMessage &&
-      (model.world.consumeNpcInitWantsInteract() || !introPlayed)
+      (model.world.consumeNpcInitWantsInteract() ||
+        (!introPlayed &&
+          !model.world._npcWelcomeBackFlags?.has?.(desc.hcIdx) &&
+          !model.world._npcWelcomeBackConsumedIds?.has?.(desc.hcIdx)))
     ) {
       const playerClass = model.world.self.charClass ?? model.world.self.classId ?? undefined
       const classIntroStrId = resolveNpcIntroStringId113c(desc.hcIdx, model.world.act, playerClass)
@@ -3634,12 +4042,13 @@ export function syncNpcInteractionImpl(model: any, hud: HudManager): void {
       if (text) {
         wp.openStandaloneSpeech('', text, {
           stringId,
+          mode: 0,
           onClose: () => {
             model.world.clearObjectNpcInteraction(objId)
             model.playedAutoQuestStringIds.delete(stringId)
-            if (stringId > 0) {
-              // D2Client.dll 0x6fb212c0 (ScrollSpeech_Close) & 0x6faf4f20 (Send0x31_QuestMessage):
-              // Closing an object scroll speech sends C2S 0x31 QuestMessage(0xffffffff, stringId).
+            // D2Client.dll 0x6FB2D389..0x6FB2D3B1 -> 0x6FB2CF6B:
+            // Only the 5 whitelisted object scroll stringIds emit C2S 0x31(0xffffffff, stringId) on close.
+            if (STANDALONE_SPEECH_CLOSE_ACK_IDS_113C.has(stringId)) {
               model.questMessage(0xffffffff, stringId)
             }
           },
@@ -3803,18 +4212,28 @@ export function syncNpcInteractionImpl(model: any, hud: HudManager): void {
   else if (!npc.stashOpen && prev.stashOpen) hud.hideLeftPanelFromWorld('stash')
 
   // c2. Horadric Cube: opened by S2C 0x77 action 0x15 (UPDATEUI_OPENCUBE), closed when 0x4F 0x17 is sent.
-  if (npc.cubeOpen && !prev.cubeOpen) hud.showCubePanel()
-  else if (!npc.cubeOpen && prev.cubeOpen) hud.hideLeftPanelFromWorld('cube')
+  // D2Client.dll 0x6FB48070..0x6FB48130: if showCubePanel() is rejected (speech, policy, or dead),
+  // clear cubeOpen so world state does not claim the cube UI is open.
+  if (npc.cubeOpen && !prev.cubeOpen) {
+    if (!hud.showCubePanel()) {
+      ;(model.world.npcInteraction as { cubeOpen: boolean }).cubeOpen = false
+    }
+  } else if (!npc.cubeOpen && prev.cubeOpen) {
+    hud.hideLeftPanelFromWorld('cube')
+  }
 
-  // d. S2C 0x2A NPCTransaction: react once per reply.
+  // d. S2C 0x2A NPCTransaction: react once per reply (`D2Client.dll 0x6FAFB420` non-shop & `0x6FAFB5D0` shop).
   const txn = model.world.lastNpcTransaction
   if (txn && txn.seq !== model.handledNpcTransactionSeq) {
     model.handledNpcTransactionSeq = txn.seq
+    const fromShop = activeWin === 'trade' || activeWin === 'gamble' || hud.leftPanel === 'vendor'
     const msgKey = npcTransactionMessageKey(txn.result)
     if (msgKey !== null) {
       const text = requireTbl(msgKey, hud.lang)
       model.lastNpcTransactionMessage = { tblKey: msgKey, text }
-      wp.showVendorStatus(text, 'white')
+      // D2Client.dll 0x6FAFB514/0x6FAFB819: red (color=1) modal popup with TBL 0x0D4B ('Continue') button.
+      wp.openNpcTransactionErrorModal(text, { fromShop })
+      wp.showVendorStatus(text, 'red')
     } else if (txn.result === 1) {
       model.uiSound?.(NPC_SELL_SOUND_ID)
     } else if (txn.result === 0) {
@@ -3823,6 +4242,33 @@ export function syncNpcInteractionImpl(model: any, hud: HudManager): void {
       const buySound = model.pendingVendorBuySoundId
       model.pendingVendorBuySoundId = 0
       if (buySound > 0) model.uiSound?.(buySound)
+    } else {
+      // D2Client.dll 0x6FAFB43D/0x6FAFB5FB -> 0x6FB0AC00..0x6FB0AC45:
+      // result === 5 (hire) unconditionally resets gPortraitDisplayMode ([0x6FBCC284] = 0), calls
+      // SetUIState(0x23, 0, 0) (`portraitUiOpen113c = true`, no bExpansion check — never clobber via
+      // showPartyPortraits setter in Classic), and flags gShowHirelingTip ([0x6FBCC29C] = 1).
+      if (txn.result === 5) {
+        wp.hirelingTipPending = true
+        hud.portraitDisplayMode113c = 0
+        hud.portraitUiOpen113c = true
+      }
+      // D2Client.dll 0x6FAFB54A..0x6FAFB597 (non-shop eNpcUiState == 0x0A, result in {3, 5, 6}):
+      // If active NPC is any of the 5 Deckard Cain IDs (244, 245, 246, 265, 520), hide Identify Items
+      // and reopen the NPC menu via 0x6FAF8B20 (without replaying greeting).
+      if (!fromShop && (txn.result === 3 || txn.result === 5 || txn.result === 6) && npc.npcId !== null) {
+        const desc = model.tryNpcDescriptor(npc.npcId)
+        if (desc) {
+          const isCain = CAIN_NPC_CLASS_IDS_113C.has(desc.hcIdx)
+          const npcScreen = model.resolveNpcScreenPosition(npc.npcId, hud)
+          const anchor = npcScreen ? computeNpcMenuAnchor(npcScreen.x, npcScreen.y) : { x: 400, y: 220 }
+          const prevCtx = (wp.npcMenu as any)?.context ?? (wp._hireOriginNpc as any)?.context ?? {}
+          ;(wp as any).openNpcMenu(desc, anchor.x, anchor.y, npc.npcId, {
+            ...prevCtx,
+            suppressGreeting: true,
+            ...(isCain ? { hasUnidentifiedItems: false, unidentifiedItemCount: 0 } : {}),
+          })
+        }
+      }
     }
   }
   // d2. D2Client.dll 0x6FAF7AB0 -> 0x6FAF7920: on shop tx completion (`world.npcShopRefreshSeq`),
@@ -3851,20 +4297,17 @@ export function decoratePlayerItemPricesImpl(
 ): void {
   const decorate = (ui: UiInventoryItem, raw: ItemData): UiInventoryItem => {
     const sellCost = price(raw, 1, ctx)
-    const canRepairItem =
-      canRepair &&
-      raw.maxDurability !== undefined &&
-      raw.maxDurability > 0 &&
-      !raw.ethereal &&
-      ((raw.rawFlags ?? 0) & 0x400000) === 0 &&
-      (typeof raw.flags !== 'number' || (raw.flags & 0x400000) === 0)
-    const curDur = raw.curDurability ?? raw.durability ?? 0
-    const repCost = canRepairItem && curDur < raw.maxDurability ? price(raw, 3, ctx) : 0
+    // D2Client.dll 0x6FAF635C..0x6FAF63EA (repair cursor mode at a repairing NPC): an unidentified
+    // item gets TBL 0x0FB6 in red instead of a price (0x6FAF6365..0x6FAF6395); otherwise the repair
+    // price (type 3, label 0x0D02) is shown only when 0x6FAF5B40 says the item needs repair.
+    const repairUnidentified = canRepair && raw.identified === false
+    const needsRepair = canRepair && !repairUnidentified && itemNeedsRepairFromWorld113c(ctx.world, raw)
     return {
       ...ui,
       sellCost,
       sellPrice: sellCost,
-      ...(canRepairItem ? { repairCost: repCost } : {}),
+      ...(needsRepair ? { repairCost: price(raw, 3, ctx) } : {}),
+      ...(repairUnidentified ? { repairUnidentified: true } : {}),
     }
   }
   hud.inventory.gridItems = hud.inventory.gridItems.map((pl) => {
@@ -3906,17 +4349,56 @@ export function syncHoveredMonsterTargetImpl(model: any): void {
     return
   }
   const unit = model.world.getUnit('monster', model.hoveredMonsterId)
+  // D2Client.dll 0x6FB70986..0x6FB70ABD: dead monster corpses (mode === 12) show a red hover bar outside town.
+  const isCorpse = Boolean(unit && unit.mode === 12 && !isTownLevel(model.world.areaId))
   if (
     !unit ||
     unit.isNpc ||
     isTownNpcHcIdx(unit.classId) ||
-    unit.lifePct <= 0 ||
-    unit.mode === 0 ||
-    unit.mode === 12
+    ((unit.flags ?? 0) & 0x200000) !== 0 ||
+    (!isCorpse && (unit.lifePct <= 0 || unit.mode === 0 || unit.mode === 12))
   ) {
     hud.targetMonster = null
     hud.worldPanels.hoveredMonster = null
     return
+  }
+  // D2Client.dll 0x6FB01A2A..0x6FB01A75: update [0x6FBA2188] (last hovered) and [0x6FBA218C] (last defense),
+  // and immediately refresh characterSheet.attrs so Defense/AR tooltips do not read stale monster stats.
+  if (!isCorpse && shouldTrackHoveredMonster113c(unit.classId)) {
+    const hoverChanged = model.lastHoveredMonsterClassId !== unit.classId
+    model.lastHoveredMonsterClassId = unit.classId
+    const trackDef = shouldTrackDefenseMonster113c(unit.classId)
+    const defChanged = trackDef && model.lastDefenseMonsterClassId !== unit.classId
+    if (trackDef) {
+      model.lastDefenseMonsterClassId = unit.classId
+    }
+    const sheetAttrs = (hud.charSheet ?? (hud as { characterSheet?: HudManager['charSheet'] }).characterSheet)?.attrs
+    if ((hoverChanged || defChanged) && sheetAttrs) {
+      const sheetLang = hud.lang === 'ENG' ? 'ENG' : 'CHI'
+      const monOpts = {
+        expansion: model.world.expansion !== false,
+        ladder: Boolean(model.world.ladder),
+        gameType: model.world.gameType,
+      }
+      if (hoverChanged) {
+        const hs = computeMonsterHoverCombatStats113c(unit.classId, model.world.difficulty, monOpts)
+        sheetAttrs.lastMonsterClassId = unit.classId
+        if (hs) {
+          sheetAttrs.lastMonsterName = lookupTbl(hs.nameKey, sheetLang) ?? ''
+          sheetAttrs.lastMonsterLevel = hs.level
+          sheetAttrs.lastMonsterDefense = hs.defense
+        }
+      }
+      if (defChanged) {
+        const ds = computeMonsterHoverCombatStats113c(unit.classId, model.world.difficulty, monOpts)
+        sheetAttrs.lastDefenseMonsterClassId = unit.classId
+        if (ds) {
+          sheetAttrs.lastDefenseMonsterName = lookupTbl(ds.nameKey, sheetLang) ?? ''
+          sheetAttrs.lastDefenseMonsterLevel = ds.level
+          sheetAttrs.lastMonsterAttackRating = ds.attackRating
+        }
+      }
+    }
   }
   let customMinionName: { readonly zh: string; readonly en: string } | undefined
   const skinService = getGlobalCharacterSkinService()

@@ -222,17 +222,19 @@ describe('WorldPanelsHud — Mercenary Hire Stone Dialog (0x6faf9440 & 0x6faf750
     expect(mockFont.fontTexts.filter((t) => t === 'Yes')).toHaveLength(1)
     expect(mockFont.fontTexts.filter((t) => t === 'No')).toHaveLength(1)
 
-    // Click "No" (cx + 150 = 400, cy + 128 = 318)
-    wp.handleHireMercClick(400, 318, { onHireMerc })
+    // D2Client.dll 0x6FAF752E..0x6FAF7553: confirm box is cursor-anchored around click (200, 160)
+    // -> rect (cx=50, cy=80, w=300, h=160); Yes band cy+90..115 (170..195), No band cy+116..140 (196..220).
+    // Click "No" (cx + 150 = 200, cy + 128 = 208)
+    wp.handleHireMercClick(200, 208, { onHireMerc })
     expect(wp.replaceMercConfirmOpen).toBe(false)
     expect(wp.activePanel).toBe('hire')
     expect(onHireMerc).not.toHaveBeenCalled()
 
-    // Open again and click "Yes" (cx + 150 = 400, cy + 104 = 294)
+    // Open again and click "Yes" (cx + 150 = 200, cy + 104 = 184)
     wp.handleHireMercClick(200, 160, { onHireMerc })
     expect(wp.replaceMercConfirmOpen).toBe(true)
 
-    wp.handleHireMercClick(400, 294, { onHireMerc })
+    wp.handleHireMercClick(200, 184, { onHireMerc })
     expect(wp.replaceMercConfirmOpen).toBe(false)
     expect(onHireMerc).toHaveBeenCalledWith(150, 3411)
     expect(wp.activePanel).toBe('none')
@@ -286,19 +288,28 @@ describe('WorldPanelsHud — Mercenary Hire Stone Dialog (0x6faf9440 & 0x6faf750
     hud.handleClick(630, 422, 0)
     expect(hud.worldPanels.hireScrollOffset).toBe(1)
 
-    // 2. When replaceMercConfirmOpen is true, clicking inside the 490x350 Hire dialog outside the 300x160 confirm box
-    // at (180, 250) and (630, 330) must be intercepted by Hire dialog and NOT close rightPanel ('inv') at (630, 330)
+    // 2. When replaceMercConfirmOpen is true (D2Client.dll 0x6FAF7500 type 5), clicking outside the confirm
+    // box at (180, 250) or (630, 330) MUST be intercepted by the confirm modal (0x6FAF754C -> 0x6FAF61D0),
+    // dismissing the confirm modal back to the Hire dialog WITHOUT penetrating to world/candidate rows or
+    // closing rightPanel ('inv').
     hud.worldPanels.replaceMercConfirmOpen = true
     hud.worldPanels.pendingHireCandidate = hud.worldPanels.mercHireList[0]
     expect(hud.isPointInterceptedByHud(180, 250)).toBe(true)
     expect(hud.isPointInterceptedByHud(630, 330)).toBe(true)
 
     hud.handleClick(180, 250, 0)
-    expect(hud.worldPanels.replaceMercConfirmOpen).toBe(true)
+    expect(hud.worldPanels.replaceMercConfirmOpen).toBe(false)
+    expect(hud.worldPanels.pendingHireCandidate).toBeNull()
+    expect(hiredCalls).toEqual([])
+    expect(hud.leftPanel).toBe('hire')
     expect(hud.rightPanel).toBe('inv')
 
+    // Re-open confirm modal and click right-side outside point (630, 330) — still consumed without closing rightPanel
+    hud.worldPanels.replaceMercConfirmOpen = true
+    hud.worldPanels.pendingHireCandidate = hud.worldPanels.mercHireList[0]
     hud.handleClick(630, 330, 0)
-    expect(hud.worldPanels.replaceMercConfirmOpen).toBe(true)
+    expect(hud.worldPanels.replaceMercConfirmOpen).toBe(false)
+    expect(hiredCalls).toEqual([])
     expect(hud.rightPanel).toBe('inv')
 
     // 3. Dismiss confirm, then click right half of candidate row 0 at x = 520, y = 165 (x > 400)

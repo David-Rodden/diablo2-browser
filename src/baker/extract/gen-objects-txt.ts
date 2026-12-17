@@ -38,7 +38,7 @@ const I32_MIN = -0x80000000
 const I32_MAX = 0x7fffffff
 
 const PER_MODE_COLUMNS = ['Lit', 'FrameCnt', 'FrameDelta', 'CycleAnim', 'Start'] as const
-const SCALAR_COLUMNS = ['Name', 'Id', 'Red', 'Green', 'Blue', 'Sync', 'IsDoor', 'Lockable', 'EnvEffect', 'ClientFn', 'OperateFn', 'Parm0'] as const
+const SCALAR_COLUMNS = ['Name', 'Id', 'Red', 'Green', 'Blue', 'Sync', 'IsDoor', 'Lockable', 'EnvEffect', 'ClientFn', 'OperateFn', 'Parm0', 'SubClass', 'NameOffset'] as const
 
 /** One compiled record, as the generated module stores it. */
 export interface ObjectsTxtRow {
@@ -62,6 +62,8 @@ export interface ObjectsTxtRow {
   readonly clientFn: number
   readonly operateFn: number
   readonly parm0: number
+  readonly subClass: number
+  readonly nameOffset: number
 }
 
 function requiredColumns(): string[] {
@@ -145,6 +147,8 @@ export function readObjectsTxtRows(table: D2Table): ObjectsTxtRow[] {
       clientFn: intCell(table, row, 'ClientFn', where, U8_MAX),
       operateFn: intCell(table, row, 'OperateFn', where, U8_MAX),
       parm0: signedIntCell(table, row, 'Parm0', where, I32_MIN, I32_MAX),
+      subClass: intCell(table, row, 'SubClass', where, U8_MAX),
+      nameOffset: signedIntCell(table, row, 'NameOffset', where, I32_MIN, I32_MAX),
     })
   }
   if (rows.length !== RECORD_COUNT) throw new Error(`objects.txt: ${String(rows.length)} records, 1.13c has ${String(RECORD_COUNT)}`)
@@ -201,6 +205,10 @@ export function renderObjectsTxt(rows: readonly ObjectsTxtRow[]): string {
     '  readonly operateFn: number',
     '  /** Parm0 (record +0x178, i32): dwParm[0], read by D2Game Shrine InitFn 1 at 0x6fc4ef90 (#1437) */',
     '  readonly parm0: number',
+    '  /** SubClass (record +0x167, u8): bitmask read by D2Client DrawUnitUnderMouse 0x6fb71055 (0x04 portal, 0x40 waypoint, 0x80 hide label) */',
+    '  readonly subClass: number',
+    '  /** NameOffset (record +0x168, i32): vertical hover-label offset returned by D2Common #11059 (0x6fd7eab0) */',
+    '  readonly nameOffset: number',
     '}',
     '',
     '/**',
@@ -222,6 +230,8 @@ export function renderObjectsTxt(rows: readonly ObjectsTxtRow[]): string {
     '  clientFn: number,',
     '  operateFn: number,',
     '  parm0: number,',
+    '  subClass: number,',
+    '  nameOffset: number,',
     '): ObjectsTxtRecord113c {',
     '  return Object.freeze({',
     '    name,',
@@ -239,6 +249,8 @@ export function renderObjectsTxt(rows: readonly ObjectsTxtRow[]): string {
     '    clientFn,',
     '    operateFn,',
     '    parm0,',
+    '    subClass,',
+    '    nameOffset,',
     '  })',
     '}',
     '',
@@ -250,7 +262,7 @@ export function renderObjectsTxt(rows: readonly ObjectsTxtRow[]): string {
     lines.push(
       `  rec(${quote(row.name)}, ${list(row.lit)}, [${String(row.red)}, ${String(row.green)}, ${String(row.blue)}], ` +
         `${list(row.frameCnt)}, ${list(row.frameDelta)}, ${list(row.cycleAnim)}, ${list(row.start)}, ` +
-        `${String(row.sync)}, ${String(row.isDoor)}, ${String(row.envEffect)}, ${String(row.clientFn)}, ${String(row.operateFn)}, ${String(row.parm0)}), // ${comment}`,
+        `${String(row.sync)}, ${String(row.isDoor)}, ${String(row.envEffect)}, ${String(row.clientFn)}, ${String(row.operateFn)}, ${String(row.parm0)}, ${String(row.subClass)}, ${String(row.nameOffset)}), // ${comment}`,
     )
   }
   lines.push(

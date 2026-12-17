@@ -362,6 +362,9 @@ describe('Issue #904: Horadric Cube & Staff of Kings 1.13c Parity', () => {
       })
       world.apply({ type: 'ItemEvent', action: filler.action, item: filler, container: 'cube' })
     }
+    // D2Client.dll 0x6FB32660 (called by 0x9C action 0x04): PutInContainer unconditionally detaches
+    // gpPlayer's cursor (#10466(pInv, 0)) when bInvPage != 1; pick msf back up onto the cursor.
+    world.apply({ type: 'ItemEvent', action: msfItem.action, item: msfItem, container: 'cursor' })
     expect(hud.worldPanels.canFitInCube(hud.inventory.cursorItem!)).toBe(false)
     hud.handleHudMouseDown(makeHudMouseEvent(invBoxClickX, invBoxClickY, 0))
     expect(emitted).toHaveLength(0)
@@ -397,9 +400,10 @@ describe('Issue #904: Horadric Cube & Staff of Kings 1.13c Parity', () => {
     expect(rect).not.toBeNull()
   })
 
-  it('restores cursor items sent via 0x9C action 0x12 (ITEMACTION_TOCURSOR) or location 4 on login/rejoin', () => {
+  it('restores cursor items sent via 0x9C action 0x12 (ITEMACTION_TOCURSOR) and does not route action 0x04 to cursor', () => {
     expect(resolveItemContainer(0x9c, 0x12, undefined, 4, 0)).toBe('cursor')
-    expect(resolveItemContainer(0x9c, 0x04, undefined, 4, 0)).toBe('cursor')
+    // D2Client.dll 0x6FB34750: 0x9C action 0x04 (PutInContainer) never calls SetCursorItem even on location=4.
+    expect(resolveItemContainer(0x9c, 0x04, undefined, 4, 0)).toBe('inventory')
 
     const world = new ClientWorld()
     const hud = new HudManager()

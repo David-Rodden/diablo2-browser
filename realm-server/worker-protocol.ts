@@ -16,6 +16,7 @@ import type {
   D2gsRealmUnlockCharInfo113c,
   RealmFileTime113c,
   RealmSaveReason,
+  RoomControlCommand,
 } from '../src/server-host/index.ts'
 
 export const TICK_HISTOGRAM_LABELS = [
@@ -59,6 +60,9 @@ export interface WorkerGameRuntimeInfo {
   readonly frame: number
   readonly playerCount: number
   readonly hasFullDrlg: boolean
+  readonly sandbox: boolean
+  readonly paused: boolean
+  readonly activeModifierCount: number
   readonly players: readonly WorkerPlayerRuntimeInfo[]
 }
 
@@ -177,6 +181,17 @@ export type MainToWorkerMessage =
       readonly gameId: number
     }
   | {
+      readonly type: 'room_control_get'
+      readonly reqId: number
+      readonly gameId: number
+    }
+  | {
+      readonly type: 'room_control_exec'
+      readonly reqId: number
+      readonly gameId: number
+      readonly command: RoomControlCommand
+    }
+  | {
       readonly type: 'stats_req'
       readonly reqId: number
     }
@@ -291,6 +306,12 @@ export type WorkerToMainMessage =
       readonly type: 'realm_cb'
       readonly workerId: number
       readonly payload: WorkerRealmCallbackPayload
+    }
+  | {
+      readonly type: 'room_control_state'
+      readonly gameId: number
+      readonly paused: boolean
+      readonly sandbox: boolean
     }
   | {
       readonly type: 'game_closed'

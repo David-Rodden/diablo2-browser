@@ -124,13 +124,90 @@ export function unwrapStormWin1252GbkString(text: string): string {
 
 // ─── 1.13c Binary Ground-Truth Constants (`D2Client.dll` `UI\Msg.cpp`) ───────
 
+/**
+ * `D2Win.dll` `#10159` (`0x6F8F1880` `IsPrintableChar`):
+ * Explicitly rejects `0xFF` (`'ÿ'`, inline color escape sentinel) and checks the 8-DWORD
+ * printable bitmask at `0x6F8FC5C0`:
+ *   - Permits Latin-1 `0x20..0x7E`, `0x91..0x92`, `0xA0..0xFE`.
+ *   - Rejects C0 `0x00..0x1F`, DEL/C1 `0x7F..0x90`, `0x93..0x9F`, and `0xFF`.
+ *   - Retains Unicode `>= 0x100` (CJK / IME characters).
+ */
+const D2WIN_PRINTABLE_MASK_113C = [
+  0x00000000,
+  0xffffffff,
+  0xffffffff,
+  0x7fffffff,
+  0x00060000,
+  0xffffffff,
+  0xffffffff,
+  0xffffffff,
+] as const
+
+export function isPrintableChar113c(chOrCode: string | number): boolean {
+  const code = typeof chOrCode === 'number' ? chOrCode : chOrCode.length > 0 ? chOrCode.charCodeAt(0) : -1
+  if (code < 0) return false
+  if (code >= 0x100) return true
+  if (code === 0xff) return false
+  const word = D2WIN_PRINTABLE_MASK_113C[code >>> 5] ?? 0
+  return ((word >>> (code & 31)) & 1) === 1
+}
+
+/**
+ * Strips any character rejected by `D2Win.dll` `#10159` (`0x6F8F1880` `IsPrintableChar`),
+ * preventing `0xFF` (`ÿc<N>`) color-escape spoofing and C0/C1 control-char injection
+ * across in-game chat and frontend editboxes.
+ */
+export function sanitizePrintableText113c(text: string): string {
+  if (!text) return ''
+  let out = ''
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!
+    const code = ch.charCodeAt(0)
+    if (isPrintableChar113c(code)) {
+      out += ch
+    }
+  }
+  return out
+}
+
 /** `0x6fb2b7b1` (`CMP EDX, 0x2710`): Top-left chat stream line lifetime = 10,000 ms. */
 export const CHAT_LINE_TTL_MS = 10_000
 export const CHAT_OVERLAY_TTL_MS = CHAT_LINE_TTL_MS
 
-/** `0x6fb2b4f2` (`CMP EDX, 0x2710`): Unit overhead speech bubble lifetime = 10,000 ms. */
-export const OVERHEAD_SPEECH_TTL_MS = 10_000
-export const OVERHEAD_BUBBLE_TTL_MS = OVERHEAD_SPEECH_TTL_MS
+/**
+ * Lifetime of a unit overhead message in draw frames, `D2Common.dll #10454` (`0x6FD68280`):
+ * `strlen == 0` creates nothing (`0x6FD68299`); a length of `0xFF` or more is cut to `0xFE`
+ * (`0x6FD682A1..0x6FD682AF`); the struct stores `len * 8 + 0x7D` (`0x6FD682CE..0x6FD682D5`) and
+ * `duration + startFrame` (`0x6FD682D7..0x6FD682DD`).
+ */
+export function overheadSpeechDurationFrames113c(byteLength: number): number {
+  const len = byteLength >= 0xff ? 0xfe : byteLength
+  return len * 8 + 0x7d
+}
+
+/**
+ * The start frame is `[0x6FBC3ACE]`, which `D2Client.dll 0x6FB2EA90` increments once per call
+ * (`0x6FB2EA92..0x6FB2EA9C`); its only caller is the UI draw pass (`0x6FB73D8C`). The message is freed
+ * once that counter passes the stored end (`0x6FB2CA53..0x6FB2CA5E`). The unit is therefore drawn
+ * frames. The 40 ms below is the nominal 25 frames per second of the game loop; the DLL itself holds no
+ * millisecond value for this.
+ */
+export const OVERHEAD_SPEECH_FRAME_MS = 40
+
+export function overheadSpeechTtlMs113c(byteLength: number): number {
+  return overheadSpeechDurationFrames113c(byteLength) * OVERHEAD_SPEECH_FRAME_MS
+}
+
+/**
+ * Byte length of an overhead chat line as `#10454` sees it (a narrow string). ASCII is exact. For other
+ * characters this counts one byte up to U+00FF and two above, i.e. the Windows-1252 / double-byte form
+ * the chat wire text is decoded from; that mapping is this client's, not something read from the DLL.
+ */
+export function overheadSpeechByteLength113c(text: string): number {
+  let n = 0
+  for (let i = 0; i < text.length; i++) n += text.charCodeAt(i) < 0x100 ? 1 : 2
+  return n
+}
 
 /** `0x6fb2da7c` (`CMP EDI, 0x12`): Maximum active wrapped lines in top-left overlay = 18. */
 export const CHAT_OVERLAY_MAX_ACTIVE_LINES = 18
@@ -183,15 +260,20 @@ export const OVERHEAD_BUBBLE_ANCHOR_OFFSET_Y = 50
 /** `0x6fb2af34` (`CMP EDX, 0x10`): Max tracked overhead bubble rects for overlap avoidance = 16. */
 export const OVERHEAD_BUBBLE_MAX_TRACKED_RECTS = 16
 
-/**
- * `0x6fb2b240` (`MSG_DrawOverheadBubbleAt`): First line alphabetic baseline Y offset inside
- * the `lineCount * 15 + 6` bubble rectangle (`top + 16`, so 13px `font16` glyphs span
- * `[top + 3, top + 16]` with 3px top padding and 5px bottom padding).
- */
-export const OVERHEAD_BUBBLE_BASELINE_OFFSET_Y = 16
+/** `0x6fb2b249` (`CMP EBX, 0x0A`): Maximum wrapped lines rendered inside an overhead speech bubble = 10. */
+export const OVERHEAD_BUBBLE_MAX_LINES = 10
 
-/** 1.13c in-game chat editbox character limit. */
-export const CHAT_INPUT_MAX_CHARS = 120
+/** `0x6fb2dd59..0x6fb2dd60`: Maximum character length for unit overhead speech = 199 (`0xC7`). */
+export const OVERHEAD_BUBBLE_MAX_CHARS_113C = 199
+
+/**
+ * `0x6fb2b240` (`MSG_DrawOverheadBubbleAt`, `0x6FB2B2CD: lea edx, [eax+ecx*1+0x12]`):
+ * First line Y offset inside the overhead speech bubble = `18` (`0x12`).
+ */
+export const OVERHEAD_BUBBLE_BASELINE_OFFSET_Y = 18
+
+/** 1.13c in-game chat editbox / buffer limit (`D2Client.dll 0x6FB20684..0x6FB20696`: 0xFF = 255). */
+export const CHAT_INPUT_MAX_CHARS = 255
 
 /** 1.13c numeric color index (0..12) to `D2ColorCode` name mapping. */
 export const D2_COLOR_INDEX_TO_NAME: Readonly<Record<number, string>> = {
@@ -216,12 +298,12 @@ export const D2_COLOR_INDEX_TO_NAME: Readonly<Record<number, string>> = {
  * Resolves a 1.13c global string table index (`D2Lang_10003` convention):
  * - `0 .. 9999`     -> `string#<index>` (`d2data.mpq`)
  * - `10000 .. 19999` -> `patchstring#<index - 10000>` (`Patch_D2.mpq`)
- * - `>= 20000`      -> `expstring#<index - 20000>` (`d2exp.mpq`)
+ * - `>= 20000`      -> `expansionstring#<index - 20000>` (`d2exp.mpq`)
  */
 export function resolveChatTblIndex(globalIdx: number, lang: 'ENG' | 'CHI' = 'CHI'): string {
   let key: string
   if (globalIdx >= 20_000) {
-    key = `expstring#${globalIdx - 20_000}`
+    key = `expansionstring#${globalIdx - 20_000}`
   } else if (globalIdx >= 10_000) {
     key = `patchstring#${globalIdx - 10_000}`
   } else {
@@ -240,6 +322,23 @@ export function resolveChatTblIndex(globalIdx: number, lang: 'ENG' | 'CHI' = 'CH
  *   `sprintf("%i", bInteractType + 3683)` = `"3683".."3705"`) store decimal `.tbl` string indices in `pHoverText`
  *   and resolve them via `atoi` + `D2Lang_GetStringByIndex(nStrId)` (`0 < nStrId < 0xFFFF`).
  */
+/**
+ * `D2Client.dll 0x6FB2DCF0..0x6FB2DD18`: exact 4-range whitelist for player overhead
+ * `'ÿÿ<strId>'` (`0xFF 0xFF`) `.tbl` lookup (`D2Lang.#10003`):
+ * - `[0x42D .. 0x50F]` (`1069 .. 1295`)
+ * - `[0x5587 .. 0x5615]` (`21895 .. 22037`)
+ * - `0x2AA4` (`10916`)
+ * - `0x5586` (`21894`)
+ */
+export function isPlayerOverheadWhitelistedStrId113c(strId: number): boolean {
+  return (
+    (strId >= 0x42d && strId <= 0x50f) ||
+    (strId >= 0x5587 && strId <= 0x5615) ||
+    strId === 0x2aa4 ||
+    strId === 0x5586
+  )
+}
+
 export function resolveOverheadBubbleText113c(
   rawText: string,
   unitType?: string | number | undefined,
@@ -249,7 +348,10 @@ export function resolveOverheadBubbleText113c(
   const trimmed = rawText.trim()
   if (!trimmed) return ''
 
-  // 0x6fb2dc00: player voice-wheel / help emote ("ÿÿ<decimal>")
+  const cap199 = (s: string): string =>
+    s.length > OVERHEAD_BUBBLE_MAX_CHARS_113C ? s.slice(0, OVERHEAD_BUBBLE_MAX_CHARS_113C) : s
+
+  // 0x6fb2dc00: player voice-wheel / CJK voice subtitle ("ÿÿ<decimal>"), strictly 4-range whitelisted.
   if (
     trimmed.length > 2 &&
     (trimmed.charCodeAt(0) === 0xff || trimmed.charCodeAt(0) === 0xfffd) &&
@@ -258,9 +360,9 @@ export function resolveOverheadBubbleText113c(
     const idStr = trimmed.slice(2).trim()
     if (/^\d+$/.test(idStr)) {
       const strId = Number.parseInt(idStr, 10)
-      if (strId > 0 && strId < 0xffff) {
+      if (isPlayerOverheadWhitelistedStrId113c(strId)) {
         const resolved = resolveChatTblIndex(strId, lang)
-        if (resolved) return resolved
+        return resolved ? cap199(resolved) : ''
       }
     }
   }
@@ -273,11 +375,11 @@ export function resolveOverheadBubbleText113c(
     const strId = Number.parseInt(trimmed, 10)
     if (strId > 0 && strId < 0xffff) {
       const resolved = resolveChatTblIndex(strId, lang)
-      if (resolved) return resolved
+      if (resolved) return cap199(resolved)
     }
   }
 
-  return trimmed
+  return cap199(trimmed)
 }
 
 /**
@@ -302,6 +404,12 @@ export interface Packet0x26FormatInput {
   readonly accountName?: string | undefined
   readonly message?: string | undefined
   readonly text?: string | undefined
+  /**
+   * Wire `pkt[3]` (unit type) of the S2C `0x26` packet. Needed for chat type 1, whose layout depends on
+   * it (`D2Client.dll 0x6FB2F9ED..0x6FB2FB28`). Leave undefined only for lines that never came from a
+   * `0x26` packet; those keep the plain `<name><0x0FD0><msg>` form.
+   */
+  readonly unitType?: number | undefined
 }
 
 export interface FormattedChat0x26 {
@@ -333,9 +441,25 @@ export function formatChatPacket0x26(
   switch (chatType) {
     case 0x01: {
       const colon = resolveChatTblIndex(0x0fd0, lang) || (lang === 'CHI' ? '：' : ': ')
+      let text: string
+      if (input.unitType === undefined) {
+        text = senderName ? `${senderName}${colon}${message}` : message
+      } else if (input.unitType === 0 || input.unitType === 1) {
+        // 0x6FB2F9ED..0x6FB2F9FA -> 0x6FB2FB1D: pkt[3] 0 or 1 shows the message alone.
+        text = message
+      } else {
+        // 0x6FB2FA00..0x6FB2FACF: with 0 < strlen(name) < 0x10 the line is the name in colour 4
+        // followed by TBL 0x0FD0 + message in colour 0 (0x6FB6F5F0 puts TBL 0x0F9A + digit in front of a
+        // non-empty string); otherwise the message alone (0x6FB2FAE1..0x6FB2FB0B).
+        const nameLen = overheadSpeechByteLength113c(senderName)
+        text =
+          nameLen > 0 && nameLen < 0x10
+            ? `${colorize113c(senderName, 4)}${colorize113c(`${colon}${message}`, 0)}`
+            : message
+      }
       return {
         kind: 'say',
-        text: senderName ? `${senderName}${colon}${message}` : message,
+        text,
         color,
         sender: senderName,
         rawMessage: message,
@@ -348,7 +472,8 @@ export function formatChatPacket0x26(
       return {
         kind: 'whisper',
         text: displaySender ? `${displaySender}${whisperInfix}${message}` : message,
-        color,
+        // 0x6FB2F991 / 0x6FB2F9C9: push 2; pkt[8] is not read for chat type 2.
+        color: 2,
         sender: senderName,
         rawMessage: message,
       }
@@ -368,8 +493,10 @@ export function formatChatPacket0x26(
         (lang === 'CHI' ? 'ÿc0你的耳語對像是ÿc1%sÿc0：%s' : 'ÿc0You whispered to ÿc1%sÿc0: %s')
       return {
         kind: 'whisper',
-        text: formatTblPrintf(tmpl, senderName, message),
-        color,
+        // 0x6FB2F8DD..0x6FB2F8F4: the whole formatted line goes through 0x6FB6E760 (drops every
+        // TBL 0x0F9A prefix plus the one character after it) and is shown in colour 2.
+        text: stripColorEscapes113c(formatTblPrintf(tmpl, senderName, message)),
+        color: 2,
         sender: senderName,
         rawMessage: message,
       }
@@ -664,7 +791,17 @@ export type ParsedChatInput =
   | { readonly kind: 'noop' }
   | { readonly kind: 'say'; readonly text: string }
   | { readonly kind: 'overhead'; readonly text: string }
-  | { readonly kind: 'whisper'; readonly target: string; readonly text: string }
+  | {
+      readonly kind: 'whisper'
+      readonly target: string
+      readonly text: string
+      /**
+       * Set when the line came from `/msg`, `/m`, `/whisper` or `/w` (`D2Client.dll 0x6FB20500`): the
+       * lower-case command literal the binary puts into `"%s %s %s"` (`0x6FB20652`) when the name is not
+       * in the game roster.
+       */
+      readonly command?: string | undefined
+    }
   | {
       readonly kind: 'bncs_command'
       readonly command: string
@@ -673,7 +810,8 @@ export type ParsedChatInput =
   | { readonly kind: 'local_clear' }
   | { readonly kind: 'local_nopickup' }
   | { readonly kind: 'local_usage'; readonly text: string }
-  | { readonly kind: 'local_fps' }
+  | { readonly kind: 'local_fps'; readonly mode: 'compact' | 'full' }
+  | { readonly kind: 'local_soundchaosdebug' }
   | {
       readonly kind: 'local_players'
       readonly count: number | null
@@ -688,35 +826,63 @@ export type ParsedChatInput =
 /**
  * Parses raw text entered in the 1.13c in-game chat bar (`Enter` key) per
  * `D2Client.dll` `0x6fb207f0` & `0x6fb1ec30` (`UI\chat.cpp`) and `D2Multi.dll` `0x6f9db090`:
- * - `!text` -> `{ kind: 'overhead', text }` (`C2S 0x14` OverheadChat; `!` alone clears overhead speech)
- * - `%<target> <msg>`, `/w <target> <msg>`, `/whisper <target> <msg>`, `/msg <target> <msg>`, `/m <target> <msg>`
- *   -> `{ kind: 'whisper', target, text }` (`C2S 0x15` type `0x02`)
- * - `/r <msg>`, `/reply <msg>` -> whispers `lastWhisperTarget`
- * - `/clear` -> `{ kind: 'local_clear' }`
- * - `/fps`, `/framerate` -> `{ kind: 'local_fps' }`
- * - `/players<anything>` -> `{ kind: 'local_players', count: clamp(atoi(rest), 1, 8) }`
- * - `/ann <msg>`, `/announce <msg>`, and other `/` Battle.net slash commands (`0x6fb2084d` `w_flag = 3`
- *   -> `0x6fb20c27` `pBnetCallbacks->vtable[+0x14]` -> `Bnclient.dll` `0x6ff2c400` `SID_CHATCOMMAND 0x0E`)
- *   -> `{ kind: 'bncs_command', command }`
- * - Anything else -> `{ kind: 'say', text }` (`C2S 0x15` type `0x01`)
+ * - Local commands (`/fps` -> compact `[0x6FBCC2C8]`, `/framerate` -> full `0x6FB0A5E0`,
+ *   `/players` gated to `gameType ∈ {0, 1, 6, 8}` @ `0x6FB20A4D..0x6FB20AA7`,
+ *   `/nopickup`, bare `soundchaosdebug` @ `0x6FB20ADB`, plus client `/clear`) run before prefix dispatch.
+ * - Prefix table `0x6FB9285C` (stride 14): `'/'` (type 3, skipped when `gameType === 0`),
+ *   `'!'` (type 0, allowed in SP), `'@'` (type 2, skipped when `gameType === 0`).
+ * - When `gameType` is omitted (`undefined`), both local `/players` and `@`/`/` prefixes remain enabled
+ *   for standalone parser callers without a live game-type header.
  */
 export function parseInGameChatInput(
   rawInput: string,
   lastWhisperTarget?: string | null,
+  gameType?: number,
 ): ParsedChatInput {
-  const trimmed = rawInput.trim()
+  const trimmed = sanitizePrintableText113c(rawInput).trim()
   if (!trimmed) {
     return { kind: 'noop' }
   }
 
-  // 1. Overhead speech bubble (`!text`, `0x6fb2dc00`)
+  // 0. Local commands (`D2Client.dll 0x6FB207F0`, checked BEFORE prefix table 0x6FB9285C).
+  if (/^soundchaosdebug$/i.test(trimmed)) {
+    return { kind: 'local_soundchaosdebug' }
+  }
+  if (/^\/clear$/i.test(trimmed)) {
+    return { kind: 'local_clear' }
+  }
+  if (/^\/fps$/i.test(trimmed)) {
+    // D2Client.dll 0x6FB20819..0x6FB20866: compact FPS mode ([0x6FBCC2C8]).
+    return { kind: 'local_fps', mode: 'compact' }
+  }
+  if (/^\/framerate$/i.test(trimmed)) {
+    // D2Client.dll 0x6FB2091F..0x6FB2093A -> 0x6FB0A5E0: full framerate/memory/skip mode.
+    return { kind: 'local_fps', mode: 'full' }
+  }
+  if (/^\/nopickup$/i.test(trimmed)) {
+    // /nopickup (`0x6fb20aaa`): toggles the local no-pickup flag 0x6FBCC2F0, nothing is sent.
+    return { kind: 'local_nopickup' }
+  }
+  if (/^\/players/i.test(trimmed)) {
+    // D2Client.dll 0x6FB20A4D..0x6FB20AA7: `/players` is allowed only for gameType ∈ {0, 1, 6, 8}
+    // (Single Player / Open / TCP-IP). On Battle.net (3) it falls through to normal chat/slash dispatch.
+    const playersAllowed =
+      gameType === undefined || gameType === 0 || gameType === 1 || gameType === 6 || gameType === 8
+    if (playersAllowed) {
+      return { kind: 'local_players', count: clampPlayersCount113c(atoiC(trimmed.slice(8))), valid: true }
+    }
+  }
+
+  // 1. Overhead speech bubble (`!text`, `0x6fb2dc00`, allowSP = 1 in 0x6FB9285C).
   if (trimmed.startsWith('!')) {
     const overheadText = trimmed.slice(1).trim().slice(0, CHAT_INPUT_MAX_CHARS)
     return { kind: 'overhead', text: overheadText }
   }
 
-  // 2. Whisper shorthand `%target message`
-  if (trimmed.startsWith('%')) {
+  // 2. Whisper shorthand `@target message`. Prefix table 0x6FB9285C (stride 14, read by 0x6FB1EC30)
+  //    holds exactly "/" (type 3, allowSP=0), "!" (type 0, allowSP=1) and "@" (type 2, allowSP=0).
+  //    0x6FB1EC8B..0x6FB1EC99: skip "@" and "/" when [0x6FBCC394] (gameType) == 0 (Single Player).
+  if (trimmed.startsWith('@') && gameType !== 0) {
     const rest = trimmed.slice(1).trim()
     const spaceIdx = rest.search(/\s/)
     if (spaceIdx <= 0) {
@@ -730,28 +896,8 @@ export function parseInGameChatInput(
     return { kind: 'whisper', target, text: msg }
   }
 
-  // 3. Slash commands (`0x6fb2084d`: `w_flag = 3`)
-  if (trimmed.startsWith('/')) {
-    // /clear -> clear active top-left chat stream
-    if (/^\/clear$/i.test(trimmed)) {
-      return { kind: 'local_clear' }
-    }
-
-    // /fps or /framerate (`0x6fb20b70`) -> toggle FPS display
-    if (/^\/(?:fps|framerate)$/i.test(trimmed)) {
-      return { kind: 'local_fps' }
-    }
-
-    // /players (`0x6fb20a4b`): `strncmp(s, "/players", 8)` then `atoi(s + 8)` clamped to 1..8
-    // (`<= 1 -> 1`, `>= 8 -> 8`); the input is rewritten to "players set to %d" and sent as a normal chat line.
-    if (/^\/players/i.test(trimmed)) {
-      return { kind: 'local_players', count: clampPlayersCount113c(atoiC(trimmed.slice(8))), valid: true }
-    }
-
-    // /nopickup (`0x6fb20aaa`): toggles the local no-pickup flag 0x6FBCC2F0, nothing is sent.
-    if (/^\/nopickup$/i.test(trimmed)) {
-      return { kind: 'local_nopickup' }
-    }
+  // 3. Slash commands (`0x6fb2084d`: `w_flag = 3`, allowSP = 0 at 0x6FB1EC8B..0x6FB1EC99).
+  if (trimmed.startsWith('/') && gameType !== 0) {
 
     // /r <msg> or /reply <msg>
     const replyMatch = trimmed.match(/^\/(?:r|reply)(?:\s+([\s\S]*))?$/i)
@@ -770,12 +916,13 @@ export function parseInGameChatInput(
     const whisperCmdMatch = trimmed.match(/^(\/(?:whisper|msg|w|m))(?:\s+(\S+)(?:\s+([\s\S]*))?)?$/i)
     if (whisperCmdMatch) {
       const target = (whisperCmdMatch[2] ?? '').trim()
-      const msg = (whisperCmdMatch[3] ?? '').trim().slice(0, CHAT_INPUT_MAX_CHARS)
+      // 0x6FB20684..0x6FB20696: the message is copied with strncpy(.., 0xFF) into the C2S 0x15 body.
+      const msg = (whisperCmdMatch[3] ?? '').trim().slice(0, 0xff)
       if (!target || !msg) {
         // 0x6fb2059e: sprintf("<BattleNet>: Correct usage is: %s (name) (message)", command literal)
         return { kind: 'local_usage', text: whisperUsageText113c(whisperCmdMatch[1]!.toLowerCase()) }
       }
-      return { kind: 'whisper', target, text: msg }
+      return { kind: 'whisper', target, text: msg, command: whisperCmdMatch[1]!.toLowerCase() }
     }
 
     // /help, /? (0x6fb20700): forwarded only without arguments; any argument prints the local usage line
@@ -1022,6 +1169,77 @@ export function formatBncsChatEvent113c(
     default:
       return null
   }
+}
+
+/**
+ * `D2Client.dll 0x6FB1EB70`: the character part of a Battle.net user string. A string that starts
+ * with `*`, or has no `*`, is taken whole; otherwise the part before the first `*`.
+ */
+export function bncsUserCharacterName113c(user: string): string {
+  if (user.startsWith('*')) return user
+  const i = user.indexOf('*')
+  return i < 0 ? user : user.slice(0, i)
+}
+
+/**
+ * `D2Client.dll 0x6FB1EBB0`: the part after the first `*` when that part is not empty, else the
+ * whole string.
+ */
+export function bncsUserAccountPart113c(s: string): string {
+  const i = s.indexOf('*')
+  return i >= 0 && i + 1 < s.length ? s.slice(i + 1) : s
+}
+
+/**
+ * Byte table `0x6FB1FFE4` (index = event id - 1, 23 entries) selecting one of the three handlers of
+ * jump table `0x6FB1FFD8`: 0 = `0x6FB1FFC8` (nothing shown), 1 = `0x6FB1FDBD` (whisper line),
+ * 2 = `0x6FB1FEFF` (`<BattleNet>: ` line). Ids outside 1..23 go to handler 2 (`ja` at `0x6FB1FDA9`).
+ */
+export const IN_GAME_BNCS_CHAT_EVENT_HANDLER_113C: readonly (0 | 1 | 2)[] = [
+  0, 0, 0, 1, 0, 1, 0, 2, 0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0,
+]
+
+/** Literal at `0x6FB84D9C`. */
+export const IN_GAME_BNCS_CHAT_PREFIX_113C = '<BattleNet>: '
+
+export interface InGameBncsChatLine113c {
+  readonly text: string
+  /** Colour passed to `0x6FB2D850`: 2 for the whisper line (`0x6FB1FEE8`), 3 for the other (`0x6FB1FFB4`). */
+  readonly color: 2 | 3
+}
+
+/**
+ * In-game display of a Battle.net `SID_CHATEVENT` (`D2Client.dll 0x6FB1FCE0`).
+ *
+ * - Handler 1 (`0x6FB1FDBD..0x6FB1FEFA`, ids 4, 6, 10): sender = character name, followed by
+ *   ` (*account)` (format `0x6FB84DAC`) unless the name is empty or the user string starts with `*`
+ *   (then format `0x6FB84DB8`, the name alone). The line is TBL `0x14D5` for id 10, else TBL `0x14D4`,
+ *   formatted with (sender, text) and cut to `0x153` characters; colour 2.
+ * - Handler 2 (`0x6FB1FEFF..0x6FB1FFC3`): `<BattleNet>: ` followed by the text; when the two together
+ *   reach `0x154` characters the text is cut so the line is `0x153` characters; colour 3.
+ * - Handler 0: `null`.
+ */
+export function formatInGameBncsChatEvent113c(
+  eventId: number,
+  username: string,
+  text: string,
+  lang: 'ENG' | 'CHI' = 'CHI',
+): InGameBncsChatLine113c | null {
+  const idx = (eventId - 1) >>> 0
+  const handler = idx > 0x16 ? 2 : IN_GAME_BNCS_CHAT_EVENT_HANDLER_113C[idx]!
+  if (handler === 0) return null
+  if (handler === 1) {
+    const name = bncsUserCharacterName113c(username)
+    const sender =
+      name === '' || name.startsWith('*') ? name : `${name} (*${bncsUserAccountPart113c(username)})`
+    const tblId = eventId === 0x0a ? 0x14d5 : 0x14d4
+    const template = resolveChatTblIndex(tblId, lang)
+    if (!template) return null
+    return { text: formatTblPrintf(template, sender, text).slice(0, 0x153), color: 2 }
+  }
+  const prefix = IN_GAME_BNCS_CHAT_PREFIX_113C
+  const body = prefix.length + text.length >= 0x154 ? text.slice(0, 0x153 - prefix.length) : text
+  return { text: prefix + body, color: 3 }
 }
 
 // ─── 1.13c Word-Wrapping & Inline Color State (`0x6fb2d850` / `0x6fb2ca40`) ──
@@ -1293,16 +1511,20 @@ export interface ChatOverlayLayout113c {
  */
 export function computeChatOverlayLayout113c(input: ChatOverlayLayoutInput): ChatOverlayLayout113c {
   const { screenWidth, hasTopLeftPortraits, leftPanelOpen, rightPanelOpen } = input
-  const anyPanelOpen = leftPanelOpen || rightPanelOpen
-  const startX = leftPanelOpen
-    ? Math.floor(screenWidth / 2) + CHAT_OVERLAY_START_X
-    : CHAT_OVERLAY_START_X
+  // D2Client.dll 0x6FB2B777..0x6FB2B7A6:
+  // side == 1 (right only): x = 15, wrap = 300px
+  // side == 2 (left only):  x = sw/2 + 15, wrap = 300px
+  // side == 0 or 3 (neither OR both): x = 15, wrap = sw - 70
+  const side = (leftPanelOpen ? 2 : 0) | (rightPanelOpen ? 1 : 0)
+  const startX =
+    side === 2 ? Math.floor(screenWidth / 2) + CHAT_OVERLAY_START_X : CHAT_OVERLAY_START_X
   const startY = hasTopLeftPortraits
     ? CHAT_OVERLAY_START_Y_WITH_PORTRAITS
     : CHAT_OVERLAY_START_Y_NO_PORTRAITS
-  const maxWrapWidthPx = anyPanelOpen
-    ? CHAT_OVERLAY_PANEL_OPEN_WRAP_WIDTH_PX
-    : Math.max(120, screenWidth - CHAT_OVERLAY_WRAP_MARGIN_PX)
+  const maxWrapWidthPx =
+    side === 1 || side === 2
+      ? CHAT_OVERLAY_PANEL_OPEN_WRAP_WIDTH_PX
+      : Math.max(120, screenWidth - CHAT_OVERLAY_WRAP_MARGIN_PX)
 
   return {
     startX,
@@ -1353,17 +1575,19 @@ export function computeOverheadBubbleLayout113c(
   baseColor = 0,
 ): OverheadBubbleLayout {
   const trimmed = text.trim()
+  // D2Client.dll 0x6FB2B249: overhead bubble clamps line count at 10 (0x0A).
   const lines = trimmed
-    ? wrapChatText113c(trimmed, measureFn, OVERHEAD_BUBBLE_MAX_WRAP_WIDTH_PX, baseColor, 8)
+    ? wrapChatText113c(trimmed, measureFn, OVERHEAD_BUBBLE_MAX_WRAP_WIDTH_PX, baseColor, OVERHEAD_BUBBLE_MAX_LINES)
     : []
   const lineWidths = lines.map((line) => line.width)
   const maxLineWidth = lineWidths.length > 0 ? Math.max(1, ...lineWidths) : 0
   const width = Math.max(24, maxLineWidth + OVERHEAD_BUBBLE_PADDING_X)
   const height = lines.length * OVERHEAD_BUBBLE_LINE_HEIGHT_PX + OVERHEAD_BUBBLE_PADDING_Y
 
+  // D2Client.dll 0x6FB2CABC..0x6FB2CACB: y = unitY - 50 - n*15 - 3 = unitY - 53 - n*15.
   const left = Math.round(unitScreenX - width / 2)
-  const bottom = Math.round(unitScreenY - OVERHEAD_BUBBLE_ANCHOR_OFFSET_Y)
-  const top = bottom - height
+  const top = Math.round(unitScreenY - OVERHEAD_BUBBLE_ANCHOR_OFFSET_Y - lines.length * OVERHEAD_BUBBLE_LINE_HEIGHT_PX - 3)
+  const bottom = top + height
   const right = left + width
   const rect: OverheadSpeechRect113c = {
     x: left,
@@ -1388,6 +1612,75 @@ export function computeOverheadBubbleLayout113c(
     lines,
     lineWidths,
   }
+}
+
+/**
+ * D2Client.dll `0x6FB2C8F0` (v1.13c): standalone object banner raised by S2C 0x27 with
+ * `unitType == 2` and `slot[0].menu == 3` (call at `0x6FB2DF54`).
+ *
+ * - text = D2Lang `#10003`(stringId) (`0x6FB2C926`), wrapped by D2Win `#10059` at `0xB4` = 180 px
+ *   (`0x6FB2C951`) in font 13 (`0x6FB2C92B`);
+ * - size from `0x6FB2BF60`: `w = widest line + 0x14`, `h = lines * 0xF + 6`;
+ * - expiry `GetTickCount() + (wcslen(text) + 0x19) * 0xC8` ms (`0x6FB2C988..0x6FB2C99F`);
+ * - position `x = 0x140 - (w >> 1)`, `y = 0x64 - (h >> 2)` (`0x6FB2C9B2..0x6FB2C9D9`). Both are
+ *   literals; they are not scaled by the screen size.
+ * - the drawer `0x6FB2B240` shows at most 10 lines (`0x6FB2B249..0x6FB2B24F`).
+ */
+export const STANDALONE_BANNER_MAX_LINES_113C = 10
+
+export function standaloneBannerLifetimeMs113c(text: string): number {
+  return (text.length + 0x19) * 0xc8
+}
+
+export interface StandaloneBannerLayout113c {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+  readonly lines: readonly WrappedChatLine113c[]
+}
+
+export function computeStandaloneBannerLayout113c(
+  text: string,
+  measureFn: (s: string) => number,
+): StandaloneBannerLayout113c | null {
+  if (!text) return null
+  const lines = wrapChatText113c(
+    text,
+    measureFn,
+    OVERHEAD_BUBBLE_MAX_WRAP_WIDTH_PX,
+    0,
+    STANDALONE_BANNER_MAX_LINES_113C,
+  )
+  if (lines.length === 0) return null
+  let widest = 0
+  for (const line of lines) if (line.width > widest) widest = line.width
+  const width = (widest + 0x14) & 0xffff
+  const height = (lines.length * 0xf + 6) & 0xffff
+  return { x: 0x140 - (width >> 1), y: 0x64 - (height >> 2), width, height, lines }
+}
+
+/**
+ * D2Client.dll `0x6FB2BAD0` (banner draw gate, called from `0x6FB2ED04`): with `[0x6FBCC414]`
+ * (side panels: 1 right, 2 left, 3 both)
+ * - 3: not drawn (`0x6FB2BAF0..0x6FB2BAF8`);
+ * - 2: drawn only when `x >= screenW / 2 + 10` (`0x6FB2BAF9..0x6FB2BB0A`);
+ * - 1: drawn only when `x <= screenW / 2 - 10` (`0x6FB2BB12..0x6FB2BB23`);
+ * and `0x6FB2B26B..0x6FB2B283`: not drawn when `y < 0` or `y + h >= screenH`.
+ */
+export function isStandaloneBannerDrawn113c(
+  layout: Pick<StandaloneBannerLayout113c, 'x' | 'y' | 'height'>,
+  panelMode: number,
+  screenWidth: number,
+  screenHeight: number,
+): boolean {
+  const half = Math.trunc(screenWidth / 2)
+  if (panelMode === 3) return false
+  if (panelMode === 2 && layout.x < half + 10) return false
+  if (panelMode === 1 && layout.x > half - 10) return false
+  if (layout.y < 0) return false
+  if (layout.height + layout.y >= screenHeight) return false
+  return true
 }
 
 function normalizeOverheadRect(
@@ -1454,20 +1747,68 @@ export function resolveOverheadBubbleOverlap113c(
     right?: number
     bottom?: number
   }>,
-): OverheadSpeechRect113c {
+): OverheadSpeechRect113c | null {
   const cur = normalizeOverheadRect(candidate)
   const tracked = placedRects.slice(0, OVERHEAD_BUBBLE_MAX_TRACKED_RECTS).map(normalizeOverheadRect)
   let guard = 0
+  let placed = false
   while (guard < OVERHEAD_BUBBLE_MAX_TRACKED_RECTS) {
     const colliding = tracked.find((other) => rectsOverlap(cur, other))
-    if (!colliding) break
+    if (!colliding) {
+      placed = true
+      break
+    }
     cur.bottom = colliding.top - 2
     cur.top = cur.bottom - cur.height
     cur.y = cur.top
     guard++
   }
+  // D2Client.dll 0x6FB2CB02..0x6FB2CB2C: if 0x6FB2AF20 returns 0 (no non-overlapping slot found),
+  // free the bubble and return WITHOUT drawing.
+  if (!placed) {
+    return null
+  }
   if (placedRects.length < OVERHEAD_BUBBLE_MAX_TRACKED_RECTS) {
     placedRects.push({ ...cur })
   }
   return cur
+}
+
+/**
+ * `D2Client.dll 0x6FB2060A..0x6FB2063F`: `/msg`-family whispers walk the game roster (`[0x6FBCBC14]`,
+ * next at `+0x80`) and compare the typed name with `roster+0x66` through a case-insensitive compare
+ * (`0x6FB2062B`). A hit sends the in-game C2S `0x15` type 2 (`0x6FB20684`); a miss forwards
+ * `"<command> <name> <message>"` to Battle.net (`0x6FB20641..0x6FB20671`).
+ */
+export function isWhisperTargetInGameRoster113c(target: string, rosterNames: Iterable<string>): boolean {
+  const wanted = target.toLowerCase()
+  for (const name of rosterNames) {
+    if (name.toLowerCase() === wanted) return true
+  }
+  return false
+}
+
+/**
+ * `D2Client.dll 0x6FB6F5F0`: an empty string is returned unchanged (`0x6FB6F5F6..0x6FB6F602`); otherwise
+ * the result is TBL `0x0F9A` (the `\xffc` escape) + `'0' + colour` (`0x6FB6F65E`) + the string.
+ */
+export function colorize113c(text: string, color: number): string {
+  if (text.length === 0) return text
+  return `\xffc${String.fromCharCode(0x30 + color)}${text}`
+}
+
+/**
+ * `D2Client.dll 0x6FB6E760`: removes every occurrence of TBL `0x0F9A` together with the single
+ * character that follows it (`0x6FB6E7C0..0x6FB6E7DA`); an escape at the very end is left in place
+ * (`0x6FB6E7C0..0x6FB6E7C5`).
+ */
+export function stripColorEscapes113c(text: string): string {
+  let out = text
+  let idx = out.indexOf('\xffc')
+  while (idx !== -1) {
+    if (idx + 2 >= out.length) break
+    out = out.slice(0, idx) + out.slice(idx + 3)
+    idx = out.indexOf('\xffc')
+  }
+  return out
 }

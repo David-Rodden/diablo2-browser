@@ -109,9 +109,9 @@ describe('issue #289: charged skill vs learned skill are separate hotkey entries
 
     hudManager.hotkeys.triggerFunctionKey('F1')
     expect(selected.at(-1)).toEqual({ side: 'right', skillId: SPIRIT_OF_BARBS, itemId: undefined })
-    // The slot bound to the ring copy falls back to the learned skill instead of going dead.
-    hudManager.hotkeys.triggerFunctionKey('F2')
-    expect(selected.at(-1)).toEqual({ side: 'right', skillId: SPIRIT_OF_BARBS, itemId: undefined })
+    // D2Client.dll 0x6FAED5B0: the slot bound to the depleted ring copy returns null without deleting or silently rebinding F2.
+    expect(hudManager.hotkeys.triggerFunctionKey('F2')).toBeNull()
+    expect(hudManager.hotkeys.bindings.get('F2')).toEqual({ side: 'right', skillId: SPIRIT_OF_BARBS, itemId: RING_ID })
   })
 
   it('a hand holding the depleted ring copy is re-selected to the learned skill', async () => {

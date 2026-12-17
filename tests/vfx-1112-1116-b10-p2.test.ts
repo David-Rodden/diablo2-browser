@@ -175,9 +175,11 @@ describe('B10-p2 Spell VFX Parity (#1112, #1113, #1114, #1115, #1116)', () => {
       }
     })
 
-    it('passes through non-undead monsters, explodes with teethexplode on undead monsters, heals friendly units with healing overlay, and spawns nothing on wall hit', () => {
-      for (const boltKey of ['holybolt', 'fistoftheheavensbolt'] as const) {
-        // 1) Non-undead in front (x=101), undead behind (x=103.5)
+    it('passes through non-undead monsters, explodes with teethexplode on undead monsters, heals friendly units with healing overlay, and respects ClientCol/ExplosionMissile per 1.13c', () => {
+      // 1) holybolt (#55): Missiles.txt ClientCol=1, CollideFriend=1, ExplosionMissile='', pCltHitFunc=9 (0x6FB66990).
+      {
+        const boltKey = 'holybolt'
+        // Non-undead in front (x=101), undead behind (x=103.5)
         const w = new ClientWorld()
         w.apply({ type: 'PlayerAssign', unitId: 1, charClass: 3, name: 'Pal', x: 100, y: 100 })
         w.apply({
@@ -194,11 +196,11 @@ describe('B10-p2 Spell VFX Parity (#1112, #1113, #1114, #1115, #1116)', () => {
         const hb = (w as any).spawnMissileByKey(boltKey, 100, 100, 110, 100, {
           ownerType: 'player',
           ownerId: 1,
-          sourceSkillId: boltKey === 'holybolt' ? 101 : 121,
+          sourceSkillId: 101,
           skillLevel: 5,
         })
 
-        // First step crosses non-undead monster 301 at x=101 without detonating
+        // First step crosses non-undead monster 301 at x=101 without detonating (CltHit[9] returns 0)
         ;(w as any).stepMissileUnit(hb)
         expect(w.units.has(hb.key)).toBe(true)
         expect(
@@ -218,10 +220,7 @@ describe('B10-p2 Spell VFX Parity (#1112, #1113, #1114, #1115, #1116)', () => {
         expect(teethExp.length).toBe(1)
         expect(teethExp[0]!.classId).toBe(204)
 
-        // 2) Friendly player/ally hit attaches 'healing' overlay and removes the bolt without teethexplode.
-        // Issue #1976: since 2d670a63 (#1511) unit collision waits for Missiles.txt `Activate` frames
-        // (fistoftheheavensbolt #234 Activate=2, holybolt #55 Activate=0), so the ally stands a few sub-tiles
-        // down-range and the bolt is stepped until it collides.
+        // Friendly player/ally hit attaches 'healing' overlay and removes holybolt without teethexplode.
         const wFriend = new ClientWorld()
         wFriend.apply({ type: 'PlayerAssign', unitId: 1, charClass: 3, name: 'Pal', x: 100, y: 100 })
         wFriend.apply({ type: 'PlayerAssign', unitId: 2, charClass: 0, name: 'Ally', x: 103, y: 100 })
@@ -229,7 +228,7 @@ describe('B10-p2 Spell VFX Parity (#1112, #1113, #1114, #1115, #1116)', () => {
         const hbFriend = (wFriend as any).spawnMissileByKey(boltKey, 100, 100, 110, 100, {
           ownerType: 'player',
           ownerId: 1,
-          sourceSkillId: boltKey === 'holybolt' ? 101 : 121,
+          sourceSkillId: 101,
           skillLevel: 5,
         })
         for (let t = 0; t < 10 && wFriend.units.has(hbFriend.key); t++) {
@@ -243,13 +242,13 @@ describe('B10-p2 Spell VFX Parity (#1112, #1113, #1114, #1115, #1116)', () => {
           ),
         ).toBe(false)
 
-        // 3) Wall hit spawns no teethexplode and attaches no overlay
+        // Wall hit on holybolt (ExplosionMissile='') spawns no teethexplode and attaches no overlay
         const wWall = new ClientWorld()
         wWall.apply({ type: 'PlayerAssign', unitId: 1, charClass: 3, name: 'Pal', x: 100, y: 100 })
         const wallBolt = (wWall as any).spawnMissileByKey(boltKey, 100, 100, 105, 100, {
           ownerType: 'player',
           ownerId: 1,
-          sourceSkillId: boltKey === 'holybolt' ? 101 : 121,
+          sourceSkillId: 101,
           skillLevel: 5,
         })
         ;(wWall as any).triggerMissileImpact(wallBolt, 105, 100, true)
@@ -258,6 +257,45 @@ describe('B10-p2 Spell VFX Parity (#1112, #1113, #1114, #1115, #1116)', () => {
             (u) => u.unitType === 'missile' && u.missileKey === 'teethexplode',
           ),
         ).toBe(false)
+      }
+
+      // 2) fistoftheheavensbolt (#234): Missiles.txt ClientCol=0 (D2Client.dll 0x6FB6199C skips client unit
+      // collision), pCltHitFunc=9 (0x6FB66990 returns 0 on non-undead, 1 on undead/wall), ExplosionMissile='teethexplode'.
+      {
+        const w = new ClientWorld()
+        w.apply({ type: 'PlayerAssign', unitId: 1, charClass: 3, name: 'Pal', x: 100, y: 100 })
+        w.apply({
+          type: 'UnitAssign',
+          unit: { unitType: 1, id: 301, classId: 15, x: 101, y: 100, lifePct: 128, mode: 1 },
+        })
+        const nonUndead = w.getUnit('monster', 301)!
+        ;(nonUndead as any).isUndead = false
+        w.apply({
+          type: 'UnitAssign',
+          unit: { unitType: 1, id: 302, classId: 0, x: 103.5, y: 100, lifePct: 128, mode: 1 },
+        })
+        const undead = w.getUnit('monster', 302)!
+        ;(undead as any).isUndead = true
+
+        const fohBolt = (w as any).spawnMissileByKey('fistoftheheavensbolt', 100, 100, 110, 100, {
+          ownerType: 'player',
+          ownerId: 1,
+          sourceSkillId: 121,
+          skillLevel: 5,
+        })
+        // ClientCol=0 -> client step passes through monsters without client-predicted deletion (0x6FB6199C)
+        for (let t = 0; t < 15; t++) {
+          ;(w as any).stepMissileUnit(fohBolt)
+        }
+        expect(w.units.has(fohBolt.key)).toBe(true)
+        // Direct CltHit[9] dispatch: non-undead returns false (no explosion); undead/wall returns true with teethexplode (#204)
+        expect((w as any).triggerMissileImpact(fohBolt, 101, 100, false, nonUndead)).toBe(false)
+        expect((w as any).triggerMissileImpact(fohBolt, 103.5, 100, false, undead)).toBe(true)
+        expect(
+          Array.from(w.units.values()).some(
+            (u) => u.unitType === 'missile' && u.missileKey === 'teethexplode' && u.classId === 204,
+          ),
+        ).toBe(true)
       }
     })
   })
@@ -271,21 +309,31 @@ describe('B10-p2 Spell VFX Parity (#1112, #1113, #1114, #1115, #1116)', () => {
       expect(CANONICAL_113C_MISSILES['recycler delay']?.progOverlay).toBe('steallife')
       expect(CANONICAL_113C_MISSILES['vine recycler delay']?.progOverlay).toBe('stealmana')
 
-      // firehead hitting target attaches 'vampiresteal' overlay
+      // 1.13c CltHit[32] (0x6FB6C0B0, firehead #277): attaches hardcoded overlay 0x97 (151 = 'steallife')
+      // to hitUnit (`0x6FB6C154..0x6FB6C15A`), and ProgOverlay ('vampiresteal' #168) to owner (`0x6FB6C170..0x6FB6C189`).
       const wFirehead = new ClientWorld()
       wFirehead.apply({ type: 'PlayerAssign', unitId: 1, charClass: 1, name: 'Sor', x: 100, y: 100 })
+      wFirehead.apply({
+        type: 'UnitAssign',
+        unit: { unitType: 1, id: 99, classId: 131, x: 105, y: 100, mode: 1, lifePct: 128 },
+      })
       const player = wFirehead.getUnit('player', 1)!
+      const vampOwner = wFirehead.getUnit('monster', 99)!
       const fh = (wFirehead as any).spawnMissileByKey('firehead', 105, 100, 100, 100, {
         ownerType: 'monster',
         ownerId: 99,
       })
       ;(wFirehead as any).triggerMissileImpact(fh, 100, 100, false, player)
-      expect(player.overlays.some((o) => o.token === 'vampiresteal')).toBe(true)
+      expect(player.overlays.some((o) => o.token === 'steallife')).toBe(true)
+      expect(player.overlays.some((o) => o.token === 'vampiresteal')).toBe(false)
+      expect(vampOwner.overlays.some((o) => o.token === 'vampiresteal')).toBe(true)
 
-      // CltDo51: recycler delay (#498) & vine recycler delay (#540)
-      for (const [key, expectedOverlay] of [
-        ['recycler delay', 'steallife'],
-        ['vine recycler delay', 'stealmana'],
+      // CltDo51 (0x6FB673E0): recycler delay (#498: P1=10, P2=23, P3=3, P4=1, ProgSound=2458) &
+      // vine recycler delay (#540: P1=20, P2=45, P3=0, P4=0). Spawns 1+P3 `recycler vine` at elapsed==P1,
+      // hides owner (`clientNoDraw = true`) + spawns `recycler explosion` at elapsed==P2; never attaches ProgOverlay.
+      for (const [key, p1, p2, expectedVines] of [
+        ['recycler delay', 10, 23, 4],
+        ['vine recycler delay', 20, 45, 1],
       ] as const) {
         const w = new ClientWorld()
         w.apply({ type: 'PlayerAssign', unitId: 1, charClass: 5, name: 'Dru', x: 100, y: 100 })
@@ -294,24 +342,26 @@ describe('B10-p2 Spell VFX Parity (#1112, #1113, #1114, #1115, #1116)', () => {
           ownerType: 'player',
           ownerId: 1,
         })
-        for (let t = 0; t < 10; t++) {
+        const row = CANONICAL_113C_MISSILES[key]!
+        expect(row.cltParam1).toBe(p1)
+        expect(delayMissile.maxTicks).toBe(47)
+        for (let t = 0; t <= p1; t++) {
           ;(w as any).stepMissileUnit(delayMissile)
         }
-        const spawnedKeys = Array.from(w.units.values())
+        const vinesAtP1 = Array.from(w.units.values()).filter(
+          (u) => u.unitType === 'missile' && u.missileKey === 'recycler vine',
+        )
+        expect(vinesAtP1).toHaveLength(expectedVines)
+        expect(owner.clientNoDraw).not.toBe(true)
+        while (delayMissile.ageTicks <= p2 && w.units.has(delayMissile.key)) {
+          ;(w as any).stepMissileUnit(delayMissile)
+        }
+        const spawnedAtP2 = Array.from(w.units.values())
           .filter((u) => u.unitType === 'missile')
           .map((u) => u.missileKey)
-        expect(spawnedKeys).toContain('recycler explosion')
-        expect(spawnedKeys).toContain('recycler vine')
-        // Issue #1976: the owner overlay fires when remaining frames == CltParam1. 1.13c Missiles.txt has
-        // CltParam1=10 (#498) / 20 (#540) with Range=47 (synced in 2d670a63); the old 40 was not a table value.
-        const row = CANONICAL_113C_MISSILES[key]!
-        expect(row.cltParam1).toBe(key === 'recycler delay' ? 10 : 20)
-        const range = delayMissile.maxTicks as number
-        expect(range).toBe(47)
-        while (delayMissile.ageTicks < range - row.cltParam1! + 1 && w.units.has(delayMissile.key)) {
-          ;(w as any).stepMissileUnit(delayMissile)
-        }
-        expect(owner.overlays.some((o) => o.token === expectedOverlay)).toBe(true)
+        expect(spawnedAtP2).toContain('recycler explosion')
+        expect(owner.clientNoDraw).toBe(true)
+        expect(owner.overlays).toHaveLength(0)
       }
     })
   })

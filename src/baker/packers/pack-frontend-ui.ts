@@ -650,6 +650,19 @@ async function main(): Promise<void> {
   ], false)
   savePng('popup-okcancel.png', 264, 176, popupOkCancelPixels, skyPl2.rgb, false)
 
+  // Single Player "SELECT DIFFICULTY" dialog frame (`D2Launch.dll` `0x6fa5e5dc` -> `0x6fa65c58`, drawn by the
+  // image control `0x6fa62f60` at (237, 400) 326x200): two 200px-tall cells, 256 + 70 wide.
+  const difficultyLevelsDc6 = await decodeUiDc6('data\\global\\ui\\CharSelect\\DifficultyLevels.dc6')
+  const dlf = difficultyLevelsDc6.groups[0]!.frames
+  if (dlf.length !== 2 || dlf[0]!.width + dlf[1]!.width !== 326 || dlf[0]!.height !== 200 || dlf[1]!.height !== 200) {
+    throw new Error('DifficultyLevels.dc6 is not the expected 2-cell 326x200 (256 + 70) dialog frame')
+  }
+  const difficultyLevelsPixels = stitchFrames(326, 200, [
+    { frame: dlf[0]!, x: 0, y: 0 },
+    { frame: dlf[1]!, x: dlf[0]!.width, y: 0 },
+  ])
+  savePng('difficulty-levels.png', 326, 200, difficultyLevelsPixels, skyPl2.rgb, true)
+
   const textboxDc6 = await decodeUiDc6('data\\global\\ui\\FrontEnd\\textbox2.dc6')
   const tbFrame = textboxDc6.groups[0]!.frames[0]!
   savePng('textbox.png', tbFrame.width, tbFrame.height, tbFrame.indices, skyPl2.rgb, true)
@@ -931,9 +944,10 @@ async function main(): Promise<void> {
   // 9. Canonical English Strings from string.tbl / expansionstring.tbl / patchstring.tbl
   // ============================================================================
   console.log('Extracting canonical English TBL strings...')
-  const strBase = decodeTbl(await archives.read('data\\local\\lng\\eng\\string.tbl'))
-  const strExp = decodeTbl(await archives.read('data\\local\\lng\\eng\\expansionstring.tbl'))
-  const strPatch = decodeTbl(await archives.read('data\\local\\lng\\eng\\patchstring.tbl'))
+  // D2Lang.dll 0x6FC0A130: TBL strings decode as UTF-8.
+  const strBase = decodeTbl(await archives.read('data\\local\\lng\\eng\\string.tbl'), 'utf-8')
+  const strExp = decodeTbl(await archives.read('data\\local\\lng\\eng\\expansionstring.tbl'), 'utf-8')
+  const strPatch = decodeTbl(await archives.read('data\\local\\lng\\eng\\patchstring.tbl'), 'utf-8')
 
   const lookupByKey = (key: string): string | undefined => {
     for (const table of [strPatch, strExp, strBase]) {

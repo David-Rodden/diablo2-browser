@@ -336,7 +336,12 @@ describe('HUD Display Enhancements Plugin (`hud-enhancements`)', () => {
       font: 'font6',
       color: 'white',
     })
-    expect(formatSkillSocketLabel(0, 3, true)).toBeNull()
+    // D2Client.dll 0x6FB28820: 0-hard-point staffmod grants display whenever total != 0.
+    expect(formatSkillSocketLabel(0, 3, true)).toEqual({
+      text: '0+3',
+      font: 'font6',
+      color: 'blue',
+    })
 
     const panel = new SkillTreePanel('sor')
     panel.visible = true

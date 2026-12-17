@@ -321,7 +321,7 @@ describe('Top-Left HUD Portraits & 1.13c RosterPets Parity (Hireables.cpp)', () 
     expect(mockCtx.drawnTexts.some((t) => t.text.includes('SelfAmazon'))).toBe(false)
   })
 
-  it('P8: Issue #799 — mercenary and party names render above portrait box (nameY < portraitY) with zero vertical overlap', () => {
+  it('P8: Issue #799 / D2Client.dll 0x6FB0C7F0 — party portrait is drawn first with its label at nY = 0x48, mercenary follows with its name above the frame', () => {
     const world = new ClientWorld()
     world.selfId = 1
     const mockCtx = createMockContext()
@@ -336,6 +336,16 @@ describe('Top-Left HUD Portraits & 1.13c RosterPets Parity (Hireables.cpp)', () 
       mercId: 99,
       classId: 338, // Act 2 Desert Mercenary
       nameId: 14,
+    })
+    // 0x6FB0BAB1..0x6FB0BAEC: the strip is only drawn when the local player's own roster entry has partyId != 0xFFFF
+    world.apply({
+      type: 'Party',
+      kind: 'roster',
+      unitId: 1,
+      charClass: 0,
+      charName: 'SelfAmazon',
+      partyId: 1,
+      lifePct: 100,
     })
     world.apply({
       type: 'Party',
@@ -359,47 +369,51 @@ describe('Top-Left HUD Portraits & 1.13c RosterPets Parity (Hireables.cpp)', () 
     const mercNamePasses = mockCtx.drawnTexts.filter((t) => t.text === mercLabel)
     expect(mercNamePasses.length).toBeGreaterThan(0)
 
-    // Portrait frame rect for mercenary at slotX = 16 (w = 48, h = 48)
-    const mercPortraitRect = mockCtx.drawnRects.find((r) => r.x === 16 && r.w === 48 && r.h === 48)
+    // 0x6FB0C991 then 0x6FB0C9A7: party portrait first (frame x = 14), mercenary frame at 14 + 0x38 = 70.
+    // D2Client.dll 0x6FB0B5A0 (`y = 0x0E..0x13` = 14..19) & 0x6FB0BC21 (cel bottom `0x3C` = 60, h = 41 -> 19..60):
+    // 48x48 frame encloses y = 13..61 with the 46x5 life bar ABOVE the portrait cel.
+    const mercPortraitRect = mockCtx.drawnRects.find((r) => r.x === 70 && r.w === 48 && r.h === 48)
     expect(mercPortraitRect).toBeDefined()
     const portraitY = mercPortraitRect!.y
-    expect(portraitY).toBe(16)
+    expect(portraitY).toBe(13)
 
-    // Foreground pass of mercenary name is centered at x = 40 (16 + 24), baseline nameY = 10 (drop shadows at y = 9..11)
+    // Foreground pass of mercenary name is centered at x = 94 (70 + 24), baseline nameY = 9 (drop shadows at y = 8..10)
     const fgMercPass = mercNamePasses[mercNamePasses.length - 1]!
-    expect(fgMercPass.x).toBe(40)
+    expect(fgMercPass.x).toBe(94)
     const nameY = fgMercPass.y
-    expect(nameY).toBe(10)
+    expect(nameY).toBe(9)
     expect(nameY).toBeLessThan(portraitY)
 
-    // font6 glyph bounding box around baseline nameY: [nameY - 8, maxPassY + 2] = [2, 13]
+    // font6 glyph bounding box around baseline nameY: [nameY - 8, maxPassY + 2] = [1, 12]
     const nameTop = nameY - 8
     const nameBottom = Math.max(...mercNamePasses.map((t) => t.y)) + 2
     const portraitBottom = portraitY + mercPortraitRect!.h
     // Strictly zero vertical overlap between name bounding box and portrait rect
     expect(nameBottom).toBeLessThan(portraitY)
     expect(nameTop).toBeGreaterThanOrEqual(0)
-    expect(portraitBottom).toBe(64)
+    expect(portraitBottom).toBe(61)
 
-    // HP bar sits inside the bottom slot of the 48x48 portrait frame at (17, 58, 46, 5)
-    const mercHpBarRect = mockCtx.drawnRects.find((r) => r.x === 17 && r.y === 58 && r.w === 46 && r.h === 5)
+    // D2Client.dll 0x6FB0B5A0: 46x5 HP bar sits ABOVE the portrait cel at (71, 14, fillW, 5) + remaining track
+    const mercHpBarRect = mockCtx.drawnRects.find((r) => r.x === 71 && r.y === 14 && r.h === 5)
     expect(mercHpBarRect).toBeDefined()
-    expect(mercHpBarRect!.y + mercHpBarRect!.h).toBeLessThanOrEqual(portraitBottom - 1)
+    expect(mercHpBarRect!.y).toBeGreaterThanOrEqual(portraitY + 1)
     expect(mockCtx.drawnRects.some((r) => r.y === 66)).toBe(false)
 
-    // Allied party member name also sits at nameY = 10 above its portrait at portraitY = 16 (slotX = 16 + 56 = 72)
+    // Allied party member: frame at x = 14 (cel at nX = 0x0F), label at nY = 0x48 = 72 below the frame (0x6FB0C80B, 0x6FB0BBEC)
     const partyNamePasses = mockCtx.drawnTexts.filter((t) => t.text === 'PaladinAlly')
     expect(partyNamePasses.length).toBeGreaterThan(0)
-    expect(partyNamePasses[0]!.x).toBe(96)
-    expect(partyNamePasses[partyNamePasses.length - 1]!.y).toBe(10)
-    const partyPortraitRect = mockCtx.drawnRects.find((r) => r.x === 72 && r.w === 48 && r.h === 48)
+    // 0x6FB0AC70: label centred on nX + 0x16 = 15 + 22
+    expect(partyNamePasses[0]!.x).toBe(37)
+    expect(partyNamePasses[partyNamePasses.length - 1]!.y).toBe(72)
+    expect(partyNamePasses[partyNamePasses.length - 1]!.x).toBe(37)
+    const partyPortraitRect = mockCtx.drawnRects.find((r) => r.x === 14 && r.w === 48 && r.h === 48)
     expect(partyPortraitRect).toBeDefined()
-    expect(partyPortraitRect!.y).toBe(16)
-    const partyHpBarRect = mockCtx.drawnRects.find((r) => r.x === 73 && r.y === 58 && r.w === 46 && r.h === 5)
+    expect(partyPortraitRect!.y).toBe(13)
+    const partyHpBarRect = mockCtx.drawnRects.find((r) => r.x === 15 && r.y === 14 && r.h === 5)
     expect(partyHpBarRect).toBeDefined()
 
     // Issue #949: When the mercenary dies, its top-left portrait and name disappear immediately
-    // and the allied party member shifts left from slotX = 72 to slotX = 16
+    // and the allied party member (drawn first) stays at frame x = 14
     mockCtx.drawnTexts.length = 0
     mockCtx.drawnRects.length = 0
     hud.merc = { hp: 0, maxHp: 120, name: 'Alhizeer', isDead: true }
@@ -408,64 +422,66 @@ describe('Top-Left HUD Portraits & 1.13c RosterPets Parity (Hireables.cpp)', () 
     expect(deadMercPasses).toHaveLength(0)
     const shiftedPartyPasses = mockCtx.drawnTexts.filter((t) => t.text === 'PaladinAlly')
     expect(shiftedPartyPasses.length).toBeGreaterThan(0)
-    expect(shiftedPartyPasses[0]!.x).toBe(40)
+    expect(shiftedPartyPasses[0]!.x).toBe(37)
   })
 
-  it('P9: Issue #831 — mercenary, summon, and party HP bars render inside the 48x48 portrait frame bottom slot (slotX+1, 58, 46, 5) with zero floating bars below frame', () => {
+  it('P9: D2Client.dll 0x6FB0B5A0 — mercenary, summon, and party HP bars render ABOVE the portrait cel at (slotX+1, 14, 46, 5) with truncating width and zero floating bars below frame', () => {
     const mockCtx = createMockContext()
     const hud = new HudManager()
     hud.ctx = mockCtx
 
-    // Mercenary at 50% HP (slotX = 16 -> frame [16, 16, 48, 48], HP bar inside at [17, 58, 46, 5], fillW = 23)
+    // D2Client.dll 0x6FB0B5A0: y = 0x0E..0x13 (14..19), fillW = trunc(min(pct, 100) * 46 / 100), track = remaining width.
+    // Mercenary at 50% HP (slotX = 70 -> frame [70, 13, 48, 48], fill [71, 14, 23, 5] + track [94, 14, 23, 5])
     hud.merc = { hp: 60, maxHp: 120, name: 'Annor', classId: 271, isDead: false }
-    // Summon 0: Clay Golem (drawHp = true, 25% HP -> slotX = 72, frame [72, 16, 48, 48], HP bar at [73, 58, 46, 5], fillW = 12)
-    // Summon 1: Raven (drawHp = false -> slotX = 128, compact frame [128, 16, 48, 43], no HP bar)
+    // Summon 0: Clay Golem (drawHp = true, 25% HP -> slotX = 126, fillW = trunc(25*46/100) = 11, trackW = 35)
+    // Summon 1: Raven (drawHp = false -> slotX = 182, compact frame [182, 18, 48, 43], no HP bar)
     hud.summonPortraits = [
       { iconKey: 'earthgolumicon', label: 'Clay Golem', drawHp: true, lifePct: 25, iconType: 3, count: 1 },
       { iconKey: 'raven', label: 'Raven', drawHp: false, lifePct: 100, iconType: 2, count: 2 },
     ]
-    // Allied party member at 75% HP (slotX = 184 -> frame [184, 16, 48, 48], HP bar at [185, 58, 46, 5], fillW = 35)
+    // Allied party member at 75% HP (slotX = 14, drawn first per 0x6FB0C991 -> fillW = trunc(75*46/100) = 34, trackW = 12)
     hud.partyMembers = [
       { unitId: 2, name: 'SorcAlly', charClass: 1, partyId: 1, partyState: 1, lifePct: 75, hostile: false },
     ]
 
+    // 0x6FB0BAEC: party portraits require the local partyId != 0xFFFF and equal to the member's
+    ;(hud.worldPanels as any).localPartyId = 1
     hud.render()
 
-    // 1. Mercenary frame & interior HP bar
-    const mercFrame = mockCtx.drawnRects.find((r) => r.x === 16 && r.y === 16 && r.w === 48 && r.h === 48)
+    // 1. Mercenary frame & top HP bar (y=14..19, above cel y=19..60)
+    const mercFrame = mockCtx.drawnRects.find((r) => r.x === 70 && r.y === 13 && r.w === 48 && r.h === 48)
     expect(mercFrame).toBeDefined()
-    const mercHpTrack = mockCtx.drawnRects.find((r) => r.x === 17 && r.y === 58 && r.w === 46 && r.h === 5)
-    const mercHpFill = mockCtx.drawnRects.find((r) => r.x === 17 && r.y === 58 && r.w === 23 && r.h === 5)
-    expect(mercHpTrack).toBeDefined()
+    const mercHpFill = mockCtx.drawnRects.find((r) => r.x === 71 && r.y === 14 && r.w === 23 && r.h === 5)
+    const mercHpTrack = mockCtx.drawnRects.find((r) => r.x === 94 && r.y === 14 && r.w === 23 && r.h === 5)
     expect(mercHpFill).toBeDefined()
-    // Strictly enclosed inside frame borders [16+1..16+47] x [16+1..16+47]
-    expect(mercHpTrack!.x).toBeGreaterThanOrEqual(mercFrame!.x + 1)
+    expect(mercHpTrack).toBeDefined()
+    expect(mercHpFill!.x).toBeGreaterThanOrEqual(mercFrame!.x + 1)
     expect(mercHpTrack!.x + mercHpTrack!.w).toBeLessThanOrEqual(mercFrame!.x + mercFrame!.w - 1)
-    expect(mercHpTrack!.y + mercHpTrack!.h).toBeLessThanOrEqual(mercFrame!.y + mercFrame!.h - 1)
+    expect(mercHpFill!.y).toBeGreaterThanOrEqual(mercFrame!.y + 1)
 
-    // 2. Summon with drawHp=true (Clay Golem at slotX = 72)
-    const golemFrame = mockCtx.drawnRects.find((r) => r.x === 72 && r.y === 16 && r.w === 48 && r.h === 48)
+    // 2. Summon with drawHp=true (Clay Golem at slotX = 126)
+    const golemFrame = mockCtx.drawnRects.find((r) => r.x === 126 && r.y === 13 && r.w === 48 && r.h === 48)
     expect(golemFrame).toBeDefined()
-    const golemHpTrack = mockCtx.drawnRects.find((r) => r.x === 73 && r.y === 58 && r.w === 46 && r.h === 5)
-    const golemHpFill = mockCtx.drawnRects.find((r) => r.x === 73 && r.y === 58 && r.w === 12 && r.h === 5)
-    expect(golemHpTrack).toBeDefined()
+    const golemHpFill = mockCtx.drawnRects.find((r) => r.x === 127 && r.y === 14 && r.w === 11 && r.h === 5)
+    const golemHpTrack = mockCtx.drawnRects.find((r) => r.x === 138 && r.y === 14 && r.w === 35 && r.h === 5)
     expect(golemHpFill).toBeDefined()
+    expect(golemHpTrack).toBeDefined()
 
-    // 3. Summon with drawHp=false (Raven at slotX = 128): compact 48x43 frame, zero HP bar at y=58
-    const ravenFrame = mockCtx.drawnRects.find((r) => r.x === 128 && r.y === 16 && r.w === 48 && r.h === 43)
+    // 3. Summon with drawHp=false (Raven at slotX = 182): compact 48x43 frame, zero HP bar at y=14
+    const ravenFrame = mockCtx.drawnRects.find((r) => r.x === 182 && r.y === 18 && r.w === 48 && r.h === 43)
     expect(ravenFrame).toBeDefined()
-    expect(mockCtx.drawnRects.some((r) => r.x === 129 && r.y === 58)).toBe(false)
+    expect(mockCtx.drawnRects.some((r) => r.x === 183 && r.y === 14)).toBe(false)
 
-    // 4. Allied party member (slotX = 184)
-    const partyFrame = mockCtx.drawnRects.find((r) => r.x === 184 && r.y === 16 && r.w === 48 && r.h === 48)
+    // 4. Allied party member (slotX = 14, drawn first per 0x6FB0C991)
+    const partyFrame = mockCtx.drawnRects.find((r) => r.x === 14 && r.y === 13 && r.w === 48 && r.h === 48)
     expect(partyFrame).toBeDefined()
-    const partyHpTrack = mockCtx.drawnRects.find((r) => r.x === 185 && r.y === 58 && r.w === 46 && r.h === 5)
-    const partyHpFill = mockCtx.drawnRects.find((r) => r.x === 185 && r.y === 58 && r.w === 35 && r.h === 5)
-    expect(partyHpTrack).toBeDefined()
+    const partyHpFill = mockCtx.drawnRects.find((r) => r.x === 15 && r.y === 14 && r.w === 34 && r.h === 5)
+    const partyHpTrack = mockCtx.drawnRects.find((r) => r.x === 49 && r.y === 14 && r.w === 12 && r.h === 5)
     expect(partyHpFill).toBeDefined()
+    expect(partyHpTrack).toBeDefined()
 
-    // 5. Zero floating HP bar rects below y = 64 in the top-left HUD region
-    const floatingBarsBelowFrame = mockCtx.drawnRects.filter((r) => r.y >= 64 && r.y < 100)
+    // 5. Zero floating HP bar rects below y = 61 in the top-left HUD region
+    const floatingBarsBelowFrame = mockCtx.drawnRects.filter((r) => r.y >= 61 && r.y < 100)
     expect(floatingBarsBelowFrame).toHaveLength(0)
   })
 
@@ -513,7 +529,7 @@ describe('Top-Left HUD Portraits & 1.13c RosterPets Parity (Hireables.cpp)', () 
     mockCtx.drawnRects.length = 0
     hud.render()
     // Zero top-left portrait boxes or mercenary name drawn while dead
-    expect(mockCtx.drawnRects.some((r) => r.x === 16 && r.y === 16 && r.w === 48 && r.h === 48)).toBe(false)
+    expect(mockCtx.drawnRects.some((r) => r.x === 14 && r.y === 13 && r.w === 48 && r.h === 48)).toBe(false)
     expect(mockCtx.drawnTexts.some((t) => t.text === 'Emilio' || t.text === '艾米羅')).toBe(false)
 
     // 3. Resurrect mercenary in town (0x81 AssignMerc with non-zero mercId)
@@ -532,7 +548,7 @@ describe('Top-Left HUD Portraits & 1.13c RosterPets Parity (Hireables.cpp)', () 
     mockCtx.drawnTexts.length = 0
     mockCtx.drawnRects.length = 0
     hud.render()
-    expect(mockCtx.drawnRects.some((r) => r.x === 16 && r.y === 16 && r.w === 48 && r.h === 48)).toBe(true)
+    expect(mockCtx.drawnRects.some((r) => r.x === 14 && r.y === 13 && r.w === 48 && r.h === 48)).toBe(true)
   })
 
   it('P11: Issue #1012 — Skeleton and Golem top-left HUD portraits persist across Teleport (0x0A UnitRemove, RoomHide, LoadAct, and 0x15 UnitReassign)', () => {

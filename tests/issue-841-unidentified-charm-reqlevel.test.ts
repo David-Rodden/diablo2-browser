@@ -129,7 +129,7 @@ describe('Issue #841: Unidentified Charms & Items Suppress Required Level Toolti
     wp.lang = 'CHI'
     fontCalls.length = 0
     wp.drawItemTooltip(ctx, { item: uiLargeCharm, x: 400, y: 300 }, font, false)
-    expect(fontCalls.some(c => c.text.includes('需要等级'))).toBe(false)
+    expect(fontCalls.some(c => c.text.includes('須要等級'))).toBe(false)
 
     // Identify the Small Charm and verify Required Level now appears per 1.13c
     identifyUiItem(uiCharm)
@@ -142,7 +142,8 @@ describe('Issue #841: Unidentified Charms & Items Suppress Required Level Toolti
     wp.drawItemTooltip(ctx, { item: uiCharm, x: 400, y: 300 }, font, false)
     const idTextsZh = fontCalls.map(c => c.text)
     expect(idTextsZh).not.toContain('未辨识')
-    expect(idTextsZh).toContain(`需要等级: ${uiCharm.reqLevel}`)
+    // D2Client.dll 0x6FB3DE40: TBL[#0x0D8D] ('ItemStats1p' = '須要等級：') + ' ' + reqLevel
+    expect(idTextsZh).toContain(`須要等級： ${uiCharm.reqLevel}`)
 
     wp.lang = 'ENG'
     fontCalls.length = 0
@@ -182,7 +183,7 @@ describe('Issue #841: Unidentified Charms & Items Suppress Required Level Toolti
     wp.lang = 'CHI'
     wp.drawItemTooltip(ctx, { item: unidOnlineCharm, x: 400, y: 300 }, font, false)
     expect(fontCalls.map(c => c.text)).toContain('未辨识')
-    expect(fontCalls.some(c => c.text.includes('需要等级'))).toBe(false)
+    expect(fontCalls.some(c => c.text.includes('須要等級'))).toBe(false)
 
     const idOnlineCharm = onlineItemDataToUiInventoryItem(
       {
@@ -203,7 +204,7 @@ describe('Issue #841: Unidentified Charms & Items Suppress Required Level Toolti
 
     fontCalls.length = 0
     wp.drawItemTooltip(ctx, { item: idOnlineCharm, x: 400, y: 300 }, font, false)
-    expect(fontCalls.map(c => c.text)).toContain(`需要等级: ${vitaSmallCharmSuffix.levelreq}`)
+    expect(fontCalls.map(c => c.text)).toContain(`須要等級： ${vitaSmallCharmSuffix.levelreq}`)
   })
 
   it('3. Unidentified Unique/Rare equipment suppresses Required Level line per D2Client.dll 0x6fb43d89 and reveals it upon identification', () => {
@@ -229,7 +230,7 @@ describe('Issue #841: Unidentified Charms & Items Suppress Required Level Toolti
     wp.drawItemTooltip(ctx, { item: uiShako, x: 400, y: 300 }, font, false)
     const unidTexts = fontCalls.map(c => c.text)
     // D2Client.dll 0x6fb43d89 skips Required Level when IFLAG_IDENTIFIED is unset
-    expect(unidTexts.some(t => t.includes('需要等级'))).toBe(false)
+    expect(unidTexts.some(t => t.includes('須要等級'))).toBe(false)
     expect(unidTexts).toContain('未辨识')
     expect(unidTexts).toContain('无法使用')
 
@@ -239,6 +240,6 @@ describe('Issue #841: Unidentified Charms & Items Suppress Required Level Toolti
     fontCalls.length = 0
     wp.drawItemTooltip(ctx, { item: uiShako, x: 400, y: 300 }, font, false)
     const idTexts = fontCalls.map(c => c.text)
-    expect(idTexts).toContain('需要等级: 62')
+    expect(idTexts).toContain('須要等級： 62')
   })
 })

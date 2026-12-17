@@ -123,8 +123,17 @@ describe('Act 2 Quests Audit Fixes (1.13c Ground Truth)', () => {
 
       // Confirm placing Horadric Staff (itemId=99) into Orifice (objectId=42)
       hudModel.confirmQuestReward(99, 42)
-      // Simulate leaveLeftPanel calling closeActiveNpcPanel right after confirm
-      hudModel.closeActiveNpcPanel()
+      // D2Client.dll 0x6FB4F830: the confirm stores state 3 (0x6FB4F8CF..0x6FB4F8D4) and sends the 17-byte
+      // C2S 0x44 with state 3 (0x6FB4F8DC..0x6FB4F917). It does not close the window, so the earlier
+      // "leaveLeftPanel right after confirm" step no longer exists; a second confirm is ignored
+      // (0x6FB4F83E only lets state 2 through) and S2C 0x58 action 5 closes without a cancel packet.
+      expect(world.itemAcceptState).toBe(3)
+      expect(world.npcInteraction.window).toBe('orifice')
+      hudModel.confirmQuestReward(99, 42)
+      world.apply({ type: 'OpenUi', unitType: 2, unitId: 42, uiId: 5, extra: 1 })
+      hudModel.completeOrificeUi(1, false)
+      expect(world.itemAcceptState).toBe(0)
+      expect(world.npcInteraction.window).toBe('none')
 
       expect(emitted).toEqual([
         {
@@ -340,6 +349,10 @@ describe('Act 2 Quests Audit Fixes (1.13c Ground Truth)', () => {
     })
 
     it('clears cursor-held Horadric Staff (hst) from both ClientWorld.containers.cursor and HudManager.inventory.cursorItem on confirm & S2C 0x58(uiId=5)', () => {
+      // D2Client.dll 0x6FB5034C..0x6FB5035F drops a left click that comes less than 0x190 ms after the
+      // last accepted one (or after the window opened, 0x6FB4FF8E), so the clock advances 500 ms per read.
+      let fakeNowMs = 1_000_000
+      const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => (fakeNowMs += 500))
       const world = new ClientWorld()
       const hud = new HudManager()
       const commands: ClientCommand[] = []
@@ -412,6 +425,9 @@ describe('Act 2 Quests Audit Fixes (1.13c Ground Truth)', () => {
         preventDefault: () => {},
         stopPropagation: () => {},
       } as any)
+      // 0x6FB4F7B0 only latches the pressed cell on mouse-down; the confirm runs on the release.
+      expect(commands.some((c) => c.type === 'StaffInOrifice')).toBe(false)
+      hud.handleHudMouseUp(138, 240, 0)
       expect(commands).toContainEqual({
         type: 'StaffInOrifice',
         orificeObjectId: 42,
@@ -419,13 +435,17 @@ describe('Act 2 Quests Audit Fixes (1.13c Ground Truth)', () => {
         state: 3,
         playerUnitId: 7,
       })
-      expect(hud.leftPanel).toBe('none')
-      expect(hud.rightPanel).toBe('none')
-      expect(hud.inventory.visible).toBe(false)
-      expect(hud.inventory.cursorItem).toBeNull()
-      expect(world.containers.cursor).toBeNull()
+      // D2Client.dll 0x6FB4F830 only sends the packet and enters state 3; the staff stays where it is
+      // and both halves of the window stay open until S2C 0x58 action 5, whose handler clears the
+      // cursor item (D2Common #10466 at 0x6FB5029E..0x6FB502AB) and closes through 0x6FB4F9E0.
+      expect(world.itemAcceptState).toBe(3)
+      expect((hud.worldPanels as any).itemAcceptWaiting).toBe(true)
+      expect(hud.leftPanel).toBe('orifice')
+      expect(hud.rightPanel).toBe('inv')
+      expect((hud.worldPanels as any).questRewardItem?.code).toBe('hst')
+      expect(world.containers.cursor?.id).toBe(99)
 
-      // Even if S2C 0x58(uiId=5, extra=1) arrives afterwards, cursor remains empty
+      // S2C 0x58(uiId=5, extra=1) consumes the staff and closes the window
       world.apply({
         type: 'OpenUi',
         unitType: 2,
@@ -439,6 +459,7 @@ describe('Act 2 Quests Audit Fixes (1.13c Ground Truth)', () => {
       expect(hud.inventory.cursorItem).toBeNull()
       expect(hud.leftPanel).toBe('none')
       expect(hud.rightPanel).toBe('none')
+      nowSpy.mockRestore()
     })
 
     it('S2C 0x58(uiId=1) server cancel ack closes only the orifice UI without emitting duplicate C2S 0x44(state=2) or closing unrelated panels', () => {
@@ -629,9 +650,23 @@ describe('Act 2 Quests Audit Fixes (1.13c Ground Truth)', () => {
         },
       ])
 
-      // Close button follows 1.13c semantics (issue #927): mouse-down latches the
-      // depressed X, the close fires on mouse-up landing back on the button.
+      // D2Client.dll 0x6FB3E770 & 0x6FB47910..0x6FB4799B (UI 0x25 RecipeScroll):
+      // No close button exists; left-click anywhere in left half above HUD bar (0 <= x <= screenW/2, 0 <= y <= screenH - 49)
+      // dismisses immediately on WM_LBUTTONDOWN, while right-half clicks do not dismiss.
       let closed = false
+      const rightHalfHit = worldPanels.handleLeftDockClick(
+        'recipescroll',
+        600,
+        440,
+        {
+          onClose: () => {
+            closed = true
+          },
+        },
+      )
+      expect(rightHalfHit).toBe(false)
+      expect(closed).toBe(false)
+
       const hit = worldPanels.handleLeftDockClick(
         'recipescroll',
         240,
@@ -643,15 +678,13 @@ describe('Act 2 Quests Audit Fixes (1.13c Ground Truth)', () => {
         },
       )
       expect(hit).toBe(true)
-      expect(closed).toBe(false)
-      expect(worldPanels.hasPendingCloseRelease()).toBe(true)
-      worldPanels.releaseCloseButton(240, 440, 240, 440)
       expect(closed).toBe(true)
+      expect(worldPanels.hasPendingCloseRelease()).toBe(false)
     })
   })
 
   describe("A2Q5 Horazon's Journal (Object 357) S2C 0x27 -> C2S 0x31 QuestMessage", () => {
-    it('dispatches QuestMessage(0xffffffff, 398) when closing object scroll with stringId 398 (AD2Q4a)', () => {
+    it('dispatches QuestMessage(0xffffffff, 396) when closing whitelisted object scroll 0x18C (D2Client.dll 0x6FB2D389..0x6FB2D3B1)', () => {
       const world = new ClientWorld()
       const emitted: ClientCommand[] = []
 
@@ -686,14 +719,14 @@ describe('Act 2 Quests Audit Fixes (1.13c Ground Truth)', () => {
         },
       })
 
-      // Server sends S2C 0x27 NpcInfo for object 777 with stringId 398 ("AD2Q4a")
+      // Server sends S2C 0x27 NpcInfo for object 777 with whitelisted stringId 396 (0x18C A2Q4SuccessfulNarrator)
       world.apply({
         type: 'NpcInfo',
         kind: 'info',
         unitType: 2,
         npcId: 777,
         count: 1,
-        messages: [{ stringId: 398, menu: 0 }],
+        messages: [{ stringId: 396, menu: 0 }],
       } as any)
 
       hudModel.hudManager = mockHudManager
@@ -701,12 +734,12 @@ describe('Act 2 Quests Audit Fixes (1.13c Ground Truth)', () => {
       expect(worldPanels.npcSpeech).not.toBeNull()
       expect(worldPanels.npcSpeech?.onClose).toBeTypeOf('function')
 
-      // Closing the Horazon's Journal scroll must send 0x31 QuestMessage(0xffffffff, 398)
+      // Closing the Horazon's Journal scroll must send 0x31 QuestMessage(0xffffffff, 396)
       worldPanels.npcSpeech?.onClose?.()
       expect(emitted).toContainEqual({
         type: 'QuestMessage',
         npcId: 0xffffffff,
-        messageId: 398,
+        messageId: 396,
       })
     })
   })

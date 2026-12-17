@@ -24,6 +24,8 @@ function makeEquippedItem(
     equippedSlot: bodyLoc,
     equipped: true,
     identified: true,
+    flags: 0x11,
+    rawFlags: 0x11,
     quality: 2,
     stats,
   } as unknown as ItemData

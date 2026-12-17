@@ -26,6 +26,8 @@ describe('Diablo II v1.13c Spell VFX Parity — B10-p1 (#1106..#1111)', () => {
       expect(MISSILE_METAS.fireexplosion2?.celFile).toBe('FireArrowExplode2')
 
       const world = new ClientWorld()
+      // 1.13c 0x6FB66D8F..0x6FB66D98 aborts disk scatter when pOwner is NULL.
+      world.apply({ type: 'PlayerAssign', unitId: 1, charClass: 1, name: 'Sor', x: 100, y: 100 })
       const fb = (world as any).spawnMissileByKey('fireball', 100, 100, 110, 100, {
         ownerType: 'player',
         ownerId: 1,
@@ -51,9 +53,10 @@ describe('Diablo II v1.13c Spell VFX Parity — B10-p1 (#1106..#1111)', () => {
         expect(Number.isInteger(dx)).toBe(true)
         expect(Number.isInteger(dy)).toBe(true)
         expect(dx * dx + dy * dy).toBeLessThanOrEqual(9)
-        expect(m.maxTicks).toBe(12)
+        // 1.13c 0x6FB66D40 (flags=0x201) -> 0x6FB6347D: RandStart=5 sets startFrameOffset in [0..4] and decrements Range by startFrameOffset.
         expect(m.frame).toBeGreaterThanOrEqual(0)
         expect(m.frame).toBeLessThan(5)
+        expect(m.maxTicks).toBe(12 - m.frame)
         expect(m.vx).toBe(0)
         expect(m.vy).toBe(0)
       }
@@ -70,6 +73,8 @@ describe('Diablo II v1.13c Spell VFX Parity — B10-p1 (#1106..#1111)', () => {
       expect(eaRow.explosionMissile).toBe('explodingarrowexp')
 
       const world = new ClientWorld()
+      // 1.13c 0x6FB66D8F..0x6FB66D98 aborts disk scatter when pOwner is NULL.
+      world.apply({ type: 'PlayerAssign', unitId: 1, charClass: 0, name: 'Ama', x: 100, y: 100 })
       const ea = (world as any).spawnMissileByKey('explodingarrow', 100, 100, 110, 100, {
         ownerType: 'player',
         ownerId: 1,
@@ -89,7 +94,7 @@ describe('Diablo II v1.13c Spell VFX Parity — B10-p1 (#1106..#1111)', () => {
         const dx = m.x - 105
         const dy = m.y - 100
         expect(dx * dx + dy * dy).toBeLessThanOrEqual(9)
-        expect(m.maxTicks).toBe(12)
+        expect(m.maxTicks).toBe(12 - m.frame)
       }
     })
   })
@@ -118,11 +123,13 @@ describe('Diablo II v1.13c Spell VFX Parity — B10-p1 (#1106..#1111)', () => {
       const spawned = Array.from<any>((world as any)._units.values()).filter(
         (u: any) => u.unitType === 'missile' && u.key !== ia.key,
       )
-      expect(spawned.filter((u: any) => u.missileKey === 'explodingarrowexp')).toHaveLength(1)
+      // 1.13c CltHit[12] (0x6FB6B070 -> 0x6FB69740): spawns 0 explodingarrowexp/fireexplosion/immolationfire,
+      // and 29 radius-3 patches with duration jitter 100 + RAND(25) - 12 in [88..112].
+      expect(spawned.filter((u: any) => u.missileKey === 'explodingarrowexp')).toHaveLength(0)
       expect(spawned.filter((u: any) => u.missileKey === 'fireexplosion')).toHaveLength(0)
       expect(spawned.filter((u: any) => u.missileKey === 'immolationfire')).toHaveLength(0)
 
-      const patches = spawned.filter((u: any) => u.missileKey !== 'explodingarrowexp')
+      const patches = spawned
       expect(patches).toHaveLength(29)
       const allowedKeys = new Set(['firewall', 'firesmall', 'firemedium'])
       const seenKeys = new Set<string>()
@@ -132,7 +139,8 @@ describe('Diablo II v1.13c Spell VFX Parity — B10-p1 (#1106..#1111)', () => {
         const dx = m.x - 105
         const dy = m.y - 100
         expect(dx * dx + dy * dy).toBeLessThanOrEqual(9)
-        expect(m.maxTicks).toBe(100)
+        expect(m.maxTicks).toBeGreaterThanOrEqual(88)
+        expect(m.maxTicks).toBeLessThanOrEqual(112)
         expect(m.vx).toBe(0)
         expect(m.vy).toBe(0)
       }
@@ -192,7 +200,8 @@ describe('Diablo II v1.13c Spell VFX Parity — B10-p1 (#1106..#1111)', () => {
         expect(actualAngle).toBeCloseTo(expectedAngle, 5)
       }
 
-      // 2) Verify CltDoFunc 20 on frozenorbnova: straight while rem >= 6, turns +45 deg at rem=4 and rem=2
+      // 2) Verify CltDoFunc 20 (0x6FB629B0) on frozenorbnova: checks ELAPSED frames (#10985),
+      // turning at launch on elapsed = 0, 2, 4 (< CltParam1=6, % CltParam2=2 === 0) via integer (tx-ty)/2, (tx+ty)/2.
       const worldNova = new ClientWorld()
       const nova = (worldNova as any).spawnMissileByKey('frozenorbnova', 100, 100, 110, 100, {
         ownerType: 'player',
@@ -200,30 +209,31 @@ describe('Diablo II v1.13c Spell VFX Parity — B10-p1 (#1106..#1111)', () => {
         sourceSkillId: 64,
         skillLevel: 1,
       })
+      nova.cltCountdown = 100
+      nova.cltCountdownY = 0
       expect(nova.maxTicks).toBe(25)
-      const angle0 = Math.atan2(nova.vy, nova.vx)
-      expect(angle0).toBeCloseTo(0, 5)
-
-      // Step 20 ticks (prevAgeTicks 0..19, remBeforeStep 25..6): direction stays 0
-      for (let t = 0; t < 20; t++) {
-        ;(worldNova as any).stepMissileUnit(nova)
-        expect(Math.atan2(nova.vy, nova.vx)).toBeCloseTo(0, 5)
-      }
-      // Tick 20 (prevAgeTicks = 20, remBeforeStep = 5, odd): still 0
-      ;(worldNova as any).stepMissileUnit(nova)
       expect(Math.atan2(nova.vy, nova.vx)).toBeCloseTo(0, 5)
 
-      // Tick 21 (prevAgeTicks = 21, remBeforeStep = 4 < 6 and even): rotates +45 deg (PI/4)
+      // Tick 0 (elapsed=0): (100,0) -> (50,50) => +45 deg
       ;(worldNova as any).stepMissileUnit(nova)
       expect(Math.atan2(nova.vy, nova.vx)).toBeCloseTo(Math.PI / 4, 5)
-
-      // Tick 22 (prevAgeTicks = 22, remBeforeStep = 3, odd): stays +45 deg
+      // Tick 1 (elapsed=1, odd): stays +45 deg
       ;(worldNova as any).stepMissileUnit(nova)
       expect(Math.atan2(nova.vy, nova.vx)).toBeCloseTo(Math.PI / 4, 5)
-
-      // Tick 23 (prevAgeTicks = 23, remBeforeStep = 2 < 6 and even): rotates another +45 deg -> +90 deg (PI/2)
+      // Tick 2 (elapsed=2): (50,50) -> (0,50) => +90 deg
       ;(worldNova as any).stepMissileUnit(nova)
       expect(Math.atan2(nova.vy, nova.vx)).toBeCloseTo(Math.PI / 2, 5)
+      // Tick 3 (elapsed=3, odd): stays +90 deg
+      ;(worldNova as any).stepMissileUnit(nova)
+      expect(Math.atan2(nova.vy, nova.vx)).toBeCloseTo(Math.PI / 2, 5)
+      // Tick 4 (elapsed=4): (0,50) -> (-25,25) => +135 deg
+      ;(worldNova as any).stepMissileUnit(nova)
+      expect(Math.atan2(nova.vy, nova.vx)).toBeCloseTo((3 * Math.PI) / 4, 5)
+      // Remaining ticks (elapsed >= 6): angle stays locked at +135 deg
+      for (let t = 5; t < 20; t++) {
+        ;(worldNova as any).stepMissileUnit(nova)
+        expect(Math.atan2(nova.vy, nova.vx)).toBeCloseTo((3 * Math.PI) / 4, 5)
+      }
     })
   })
 
@@ -266,9 +276,10 @@ describe('Diablo II v1.13c Spell VFX Parity — B10-p1 (#1106..#1111)', () => {
       expect(slowSpeed).toBeGreaterThan(0)
       expect(fastSpeed / slowSpeed).toBeCloseTo(2, 5)
 
+      // 1.13c 0x6FB66BC0 (flags=0x1f SubLoop, cHitPar3=3) -> 0x6FB63441 extends Range: 60 + (19 - 10) * 3 = 87 ticks.
       for (const c of slowClouds) {
         expect(Math.hypot(c.vx, c.vy)).toBeCloseTo(slowSpeed, 6)
-        expect(c.maxTicks).toBe(60)
+        expect(c.maxTicks).toBe(87)
         expect(c.subLoop).toBe(1)
         expect(c.subStart).toBe(10)
         expect(c.subStop).toBe(19)
@@ -276,7 +287,7 @@ describe('Diablo II v1.13c Spell VFX Parity — B10-p1 (#1106..#1111)', () => {
       }
       for (const c of fastClouds) {
         expect(Math.hypot(c.vx, c.vy)).toBeCloseTo(fastSpeed, 6)
-        expect(c.maxTicks).toBe(60)
+        expect(c.maxTicks).toBe(87)
         expect(c.subLoop).toBe(1)
         expect(c.subStart).toBe(10)
         expect(c.subStop).toBe(19)

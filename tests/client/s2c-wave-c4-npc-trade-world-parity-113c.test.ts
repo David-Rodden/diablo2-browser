@@ -411,6 +411,10 @@ describe('Wave C4 — #2129 S2C 0x58 OpenUiBox (D2Client 0x6FB50250)', () => {
 
     // action=1 closes imbue, add_sockets, personalize, AND orifice without clearing npcId/infoNpcId
     for (const kind of ['imbue', 'add_sockets', 'personalize', 'orifice'] as const) {
+      // D2Client.dll 0x6FB50028: active scrolling NPC speech blocks opening UI 0x0E; and for
+      // `orifice`, 0x6FAFBD4D preserves an open NPC menu so policy row 8 col 14 rejects opening.
+      ;(session.hudManager.worldPanels as { npcSpeech: unknown; npcMenu: unknown }).npcSpeech = null
+      ;(session.hudManager.worldPanels as { npcSpeech: unknown; npcMenu: unknown }).npcMenu = null
       session.hudModel.openArtisanWindow(kind, 154)
       expect(session.hudManager.leftPanel).toBe(kind)
       session.handleServerEvent(decode0x58OpenUi(wire0x58(154, 1, 0)))
@@ -1063,9 +1067,11 @@ describe('Wave C4 — Gate 2 v1.13c parity regressions (B1–B6, I1–I3, M2–M
     expect(world.inventoryMode).toBe(0x0b)
     expect(world.drainWorldSoundRequests().map((s) => s.soundId)).toEqual([])
 
-    // Local accept -> state 4 (selfAccepted=true); M3: TradeGold ignored while state in {4,5,6}
+    // D2Client.dll 0x6FB09600 (0x6FB0961B): local Accept sets tradeState = 7 (selfAccepted=true).
     world.noteOutgoingCommand({ type: 'ClickButton', buttonId: ClickButtonId.TradeOk, amount: 0 })
-    expect(world.trade.tradeState).toBe(4)
+    expect(world.trade.tradeState).toBe(7)
+    // M3: TradeGold ignored while state in {4,5,6}; test 0x77 0x05 from state 4 (0x6FB0A361 -> 6)
+    ;(world.trade as { tradeState: number }).tradeState = 4
     world.noteOutgoingCommand({ type: 'ClickButton', buttonId: ClickButtonId.TradeGold, amount: 999 })
     expect(world.trade.selfGold).toBe(0)
     expect(world.trade.tradeState).toBe(4)

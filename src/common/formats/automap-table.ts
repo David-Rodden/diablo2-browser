@@ -670,48 +670,29 @@ export function resolveObjectAutomapCellId(params: {
     throw new Error(`resolveObjectAutomapCellId: invalid autoMapCol ${String(autoMapCol)}`)
   }
 
-  if (objectClassId === 267) return 319
-  if (objectClassId === 26) return 267
-  if (objectClassId === 59) return 306
-  if (objectClassId === 60) {
-    if (levelId === 4) {
-      return mode === 0 ? -1 : 300
-    }
-    return 306
+  if (autoMapCol <= 0) return -1
+
+  // D2Client.dll 0x6FB11D91..0x6FB11DFB: only three objects gate Objects.txt dwAutomap (+0x1BC):
+  // - 0x10B (267, Stash): Act III/IV only (act index 2 or 3, i.e. levels 75..108).
+  // - 0x16E (366, Sewer Stairs): mode === 2 only.
+  // - 0x192 (402, Arcane Sanctuary Waypoint): level 0x4A (74) only.
+  if (objectClassId === 267) {
+    if (levelId === undefined) return -1
+    const act0 = levelId >= 109 ? 4 : levelId >= 103 ? 3 : levelId >= 75 ? 2 : levelId >= 40 ? 1 : 0
+    return act0 === 2 || act0 === 3 ? autoMapCol : -1
   }
-  if (objectClassId === 152) return 300
-  if (objectClassId === 268) return 309
-  if (objectClassId === 371) return 301
-  if (objectClassId === 376) return 376
-  if (objectClassId >= 405 && objectClassId <= 407) return 319
-  if (objectClassId === 460) return 1468
-  if (objectClassId === 580 && levelId === 79) return 318
   if (objectClassId === 366) {
-    if (mode === undefined || mode === 2) {
-      return autoMapCol > 0 ? autoMapCol : 308
-    }
-    return -1
+    return mode === 2 ? autoMapCol : -1
   }
   if (objectClassId === 402) {
-    if (levelId === 74) {
-      return autoMapCol > 0 ? autoMapCol : 307
-    }
-    return -1
+    return levelId === 74 ? autoMapCol : -1
   }
-  return autoMapCol > 0 ? autoMapCol : -1
+  return autoMapCol
 }
 
-const CAIN_MONSTER_CLASS_IDS = new Set<number>([146, 254, 265, 266, 473, 532, 540])
-
 /**
- * Resolves the automap cell ID for a monster/NPC per D2Client.dll 0x6fb11dfd & 0x6fb10ef0
- * and BH.dll 0x101a94e0 (Maphack::RevealRoomPresetUnits):
- * - Dead monsters (isAlive === false) -> -1
- * - Deckard Cain monster IDs {146, 254, 265, 266, 473, 532, 540} -> 267
- * - Izual (256) -> 300 (BH.dll 0x101a9517)
- * - Willowisp Totem / Gargoyle Trap (745) -> 745 (BH.dll 0x101a9529)
- * - MonStats2.txt noMap === true -> -1
- * - Otherwise -> automapCel > 0 ? automapCel : -1
+ * Resolves the automap cell ID for a monster/NPC per `D2Client.dll 0x6FB11DFD..0x6FB11E4F`:
+ * strictly reads `MonStats2.automapCel` (`+0x118`) with no hardcoded Cain/Izual overrides.
  */
 export function resolveMonsterAutomapCellId(params: {
   monsterClassId: number
@@ -731,9 +712,6 @@ export function resolveMonsterAutomapCellId(params: {
   }
 
   if (!isAlive) return -1
-  if (CAIN_MONSTER_CLASS_IDS.has(monsterClassId)) return 267
-  if (monsterClassId === 256) return 300
-  if (monsterClassId === 745) return 745
   if (noMap) return -1
   return automapCel > 0 ? automapCel : -1
 }

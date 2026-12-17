@@ -123,8 +123,10 @@ describe('B7-p2: De-aliasing & 1.13c Row Alignment (#1093..#1098)', () => {
         if (!(worldIa as any)._units.has(ia.key)) break
         ;(worldIa as any).stepMissileUnit(ia)
       }
+      // 1.13c CltHitFunc 12 (0x6FB6B070 -> 0x6FB69740): immolationarrow has empty ExplosionMissile & Skills.txt #27 cltmissileb,
+      // so it spawns 0 explodingarrowexp / 0 immolationfire, only radius-3 firewall/firesmall/firemedium ground patches.
       const iaSpawns = Array.from((worldIa as any)._units.values()).map((u: any) => u.missileKey)
-      expect(iaSpawns).toContain('explodingarrowexp')
+      expect(iaSpawns).not.toContain('explodingarrowexp')
       expect(iaSpawns).not.toContain('immolationfire')
       expect(
         iaSpawns.some(

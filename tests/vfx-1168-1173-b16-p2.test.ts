@@ -86,11 +86,20 @@ describe('B16-p2 Monster Skill VFX Parity (#1168–#1173)', () => {
           expect(mk.pierce).toBe(true)
         }
 
-        ;(world as any).stepDiscreteSimulationTick()
-        const afterTick1 = getActiveMissiles(world)
-        expect(afterTick1.filter((m) => m.missileKey === 'vampirefirewall').length).toBeGreaterThanOrEqual(3)
-        expect(afterTick1.filter((m) => m.missileKey === 'firesmall').length).toBeGreaterThanOrEqual(2)
-        expect(afterTick1.filter((m) => m.missileKey === 'firemedium').length).toBeGreaterThanOrEqual(2)
+        // 1.13c CltDo[6] (0x6FB692B0): drops 1 random pick of vampirefirewall/firesmall/firemedium per new sub-tile (Range=90).
+        for (let t = 0; t < 10; t++) {
+          ;(world as any).stepDiscreteSimulationTick()
+        }
+        const afterSteps = getActiveMissiles(world).filter(
+          (m) =>
+            m.missileKey === 'vampirefirewall' ||
+            m.missileKey === 'firesmall' ||
+            m.missileKey === 'firemedium',
+        )
+        expect(afterSteps.length).toBeGreaterThanOrEqual(8)
+        for (const p of afterSteps) {
+          expect(p.maxTicks).toBe(90)
+        }
       }
     })
 
@@ -110,11 +119,20 @@ describe('B16-p2 Monster Skill VFX Parity (#1168–#1173)', () => {
         expect(mk.maxTicks).toBe(7)
       }
 
-      ;(world as any).stepDiscreteSimulationTick()
-      const afterTick1 = getActiveMissiles(world)
-      expect(afterTick1.filter((m) => m.missileKey === 'countessfirewall').length).toBeGreaterThanOrEqual(3)
-      expect(afterTick1.filter((m) => m.missileKey === 'firesmall').length).toBeGreaterThanOrEqual(2)
-      expect(afterTick1.filter((m) => m.missileKey === 'firemedium').length).toBeGreaterThanOrEqual(2)
+      // 1.13c CltDo[6] (0x6FB692B0): drops 1 random pick of countessfirewall/firesmall/firemedium per new sub-tile (Range=sub1.Range=1000).
+      for (let t = 0; t < 7; t++) {
+        ;(world as any).stepDiscreteSimulationTick()
+      }
+      const afterSteps = getActiveMissiles(world).filter(
+        (m) =>
+          m.missileKey === 'countessfirewall' ||
+          m.missileKey === 'firesmall' ||
+          m.missileKey === 'firemedium',
+      )
+      expect(afterSteps.length).toBeGreaterThanOrEqual(6)
+      for (const p of afterSteps.slice(1)) {
+        expect(p.maxTicks).toBe(1000)
+      }
     })
   })
 
@@ -127,15 +145,18 @@ describe('B16-p2 Monster Skill VFX Parity (#1168–#1173)', () => {
 
       const initial = getActiveMissiles(world)
       const center = initial.find((m) => m.missileKey === 'vampiremeteorcenter')
-      const core = initial.find((m) => m.missileKey === 'vampiremeteor')
-      const tail = initial.find((m) => m.missileKey === 'meteortail')
       expect(center).toBeDefined()
+      expect(center!.maxTicks).toBe(60)
+      // 1.13c CltDo[9] (0x6FB68F00): spawns CltSubMissile1 ('vampiremeteor') then CltSubMissile2 ('meteortail') on tick 1 (elapsed === 0).
+      ;(world as any).stepDiscreteSimulationTick()
+      const afterTick1 = getActiveMissiles(world)
+      const core = afterTick1.find((m) => m.missileKey === 'vampiremeteor')
+      const tail = afterTick1.find((m) => m.missileKey === 'meteortail')
       expect(core).toBeDefined()
       expect(tail).toBeDefined()
-      expect(center!.maxTicks).toBe(60)
       expect(core!.altitude).toBe(25 * 59)
 
-      for (let t = 0; t < 60; t++) {
+      for (let t = 1; t < 60; t++) {
         ;(world as any).stepDiscreteSimulationTick()
       }
 
@@ -145,7 +166,8 @@ describe('B16-p2 Monster Skill VFX Parity (#1168–#1173)', () => {
       const light = postImpact.find((m) => m.missileKey === 'whitelightmissile')
       expect(light).toBeDefined()
       expect(light!.missileLightRadius).toBe(12)
-      expect(light!.maxTicks).toBe(10 + 4 * 10)
+      // 1.13c CltHit[18] (0x6FB66540): Skills.txt #171 Param3 + (slvl - 1) * Param4 = 30 + (4 - 1) * 15 = 75.
+      expect(light!.maxTicks).toBe(30 + (4 - 1) * 15)
       expect(postImpact.filter((m) => m.missileKey === 'firemedium')).toHaveLength(3)
       expect(postImpact.filter((m) => m.missileKey === 'firesmall')).toHaveLength(15)
     })
@@ -163,9 +185,11 @@ describe('B16-p2 Monster Skill VFX Parity (#1168–#1173)', () => {
       expect(center).toBeDefined()
       expect(center!.maxTicks).toBe(25 + 15 * (3 - 1)) // 55
 
+      // 1.13c CltDo[10] (0x6FB6BD40 -> 0x6FB68DF0 -> 0x6FB62E00): picks random variant in [monbliz1..monbliz4] (#107..#110)
+      // with 24-frame vertical descent (120 / 5 = 24), exploding into monblizexplode1..3 via CltHit[19].
       const seenShards = new Set<string>()
       const seenExplodes = new Set<string>()
-      for (let t = 0; t < 20; t++) {
+      for (let t = 0; t < 40; t++) {
         for (const m of getActiveMissiles(world)) {
           if (m.missileKey?.startsWith('monbliz') && m.missileKey !== 'monblizcenter') {
             if (m.missileKey.startsWith('monblizexplode')) {
@@ -182,11 +206,11 @@ describe('B16-p2 Monster Skill VFX Parity (#1168–#1173)', () => {
 
       expect(seenShards.size).toBeGreaterThan(0)
       for (const s of seenShards) {
-        expect(['monbliz1', 'monbliz4']).toContain(s)
+        expect(['monbliz1', 'monbliz2', 'monbliz3', 'monbliz4']).toContain(s)
       }
       expect(seenExplodes.size).toBeGreaterThan(0)
       for (const e of seenExplodes) {
-        expect(['monblizexplode1', 'monblizexplode3']).toContain(e)
+        expect(['monblizexplode1', 'monblizexplode2', 'monblizexplode3']).toContain(e)
       }
     })
   })
@@ -233,6 +257,9 @@ describe('B16-p2 Monster Skill VFX Parity (#1168–#1173)', () => {
         ;(world as any).stepDiscreteSimulationTick()
       }
 
+      // 1.13c CltHit[36] (0x6FB6ABF0 -> 0x6FB69740): 0x6FB6AC93 reads Param1 (+0x38 = 0 for #336 hellmeteordown,
+      // NOT cHitPar1 = 5), so at most 1 center fire tile (0,0) spawns at 75% chance with duration 25 + RAND(25) - 12 in [13..37].
+      // Verify both the live landing bound (<= 1 tile) AND positive spawn across deterministic seeds (never dead 0).
       const postLanding = getActiveMissiles(world)
       const groundFire = postLanding.filter(
         (m) =>
@@ -240,7 +267,31 @@ describe('B16-p2 Monster Skill VFX Parity (#1168–#1173)', () => {
           m.missileKey === 'firesmall' ||
           m.missileKey === 'firemedium',
       )
-      expect(groundFire.length).toBeGreaterThan(10)
+      expect(groundFire.length).toBeLessThanOrEqual(1)
+      let totalSpawned = groundFire.length
+      for (let seedLo = 1; seedLo <= 10; seedLo++) {
+        const wTrial = new ClientWorld()
+        const cTrial = createMonsterCaster(wTrial, 362, 760 + seedLo, 100, 100)
+        const hm = (wTrial as any).spawnMissileByKey('hellmeteordown', 114, 108, 114, 108, {
+          ownerType: 'monster',
+          ownerId: cTrial.id,
+        })
+        hm.seed = { lo: seedLo * 12345, hi: 666 }
+        ;(wTrial as any).triggerMissileImpact(hm, 114, 108, false)
+        const fires = getActiveMissiles(wTrial).filter(
+          (m) =>
+            m.missileKey === 'firewall' ||
+            m.missileKey === 'firesmall' ||
+            m.missileKey === 'firemedium',
+        )
+        expect(fires.length).toBeLessThanOrEqual(1)
+        for (const gf of fires) {
+          expect(gf.maxTicks).toBeGreaterThanOrEqual(13)
+          expect(gf.maxTicks).toBeLessThanOrEqual(37)
+          totalSpawned += 1
+        }
+      }
+      expect(totalSpawned).toBeGreaterThanOrEqual(4)
     })
   })
 

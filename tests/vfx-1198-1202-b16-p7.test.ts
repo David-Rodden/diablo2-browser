@@ -134,8 +134,9 @@ describe('Issue #1199 (B16-38): Catapult skills #287/#288/#303/#304/#305 (CltSt4
     const bolts = world
       .getUnitsByType('missile')
       .filter((m) => m.missileKey === 'catapultchargedballbolt')
-    // slvl = 2 => cHitPar1 (4) + (2 - 1) * cHitPar2 (2) = 6 bolts
-    expect(bolts).toHaveLength(6)
+    // 1.13c CltHit[46] (0x6FB6AAC0 -> 0x6FB525C0): slvl = 2 => count = 4 + (2 - 1) * 2 = 6;
+    // 0x6FB525C0's `je` loop exit (0x6FB52613) emits 14 bolts for count=6.
+    expect(bolts).toHaveLength(14)
     for (const b of bolts) {
       expect(b.pathWaypoints?.length).toBeGreaterThan(0)
     }
@@ -148,18 +149,21 @@ describe('Issue #1199 (B16-38): Catapult skills #287/#288/#303/#304/#305 (CltSt4
     castSkill(world, cat, 288, 110, 105, 1)
     expect(spawned).toEqual(['catapult spike ball'])
 
-    // Step 25 ticks for ball landing
+    // Step 25 ticks for ball landing: 1.13c CltHit[47] (0x6FB6BFA0 -> 0x6FB527B0) uses Skills.txt #288 calc4 = 20
+    // attempts in radius=5 skipping squared distance dx*dx+dy*dy < 4 (D2Common.#10769), then spawns fireexplode (#103).
     for (let i = 0; i < 25; i++) world.tick(40)
     expect(spawned).toContain('fireexplode')
-    expect(spawned.filter((k) => k === 'catapult spike in air')).toHaveLength(8)
+    const spikeCount = spawned.filter((k) => k === 'catapult spike in air').length
+    expect(spikeCount).toBeGreaterThan(0)
+    expect(spikeCount).toBeLessThanOrEqual(20)
 
-    // Step 50 ticks for catapult spike in air (Range=50) landing -> catapult spike on ground (#413)
+    // Step 50 ticks for lobbed catapult spike in air landing -> catapult spike on ground (#413)
     for (let i = 0; i < 50; i++) world.tick(40)
-    expect(spawned.filter((k) => k === 'catapult spike on ground')).toHaveLength(8)
+    expect(spawned.filter((k) => k === 'catapult spike on ground')).toHaveLength(spikeCount)
 
     // Step 180 ticks for catapult spike on ground (Range=180) expiry -> catapult spike explosion (#414)
     for (let i = 0; i < 180; i++) world.tick(40)
-    expect(spawned.filter((k) => k === 'catapult spike explosion')).toHaveLength(8)
+    expect(spawned.filter((k) => k === 'catapult spike explosion')).toHaveLength(spikeCount)
   })
 
   it('#303 CatapultBlizzard lobs catapult cold ball (#416) -> freezingarrowexp1 (#88) + 8x freezingarrowexp2 (#89) + 8x catapult cold explosion (#417)', () => {
@@ -197,14 +201,17 @@ describe('Issue #1199 (B16-38): Catapult skills #287/#288/#303/#304/#305 (CltSt4
     castSkill(world, cat, 305, 114, 106, 2)
     expect(spawned).toEqual(['catapult meteor ball'])
 
+    // 1.13c CltHit[50] (0x6FB6AA70 -> 0x6FB65B70): 10 lobbed rock attempts (dist > 3) + 18 fire tiles with Range + slvl * LevRange.
     for (let i = 0; i < 25; i++) world.tick(40)
-    expect(spawned.filter((k) => k === 'moltenboulder-flyingrocks')).toHaveLength(10)
+    const rockSpawns = spawned.filter((k) => k === 'moltenboulder-flyingrocks')
+    expect(rockSpawns.length).toBeGreaterThan(0)
+    expect(rockSpawns.length).toBeLessThanOrEqual(10)
     const fires = world
       .getUnitsByType('missile')
       .filter((m) => m.missileKey === 'catapult meteor fire')
     expect(fires).toHaveLength(18)
-    // slvl = 2 => Range 90 + (2 - 1) * 25 = 115
-    expect(fires[0]!.maxTicks).toBe(115)
+    // 0x6FB63417: slvl = 2 => Range 90 + 2 * 25 = 140
+    expect(fires[0]!.maxTicks).toBe(140)
   })
 })
 
@@ -239,16 +246,19 @@ describe('Issue #1200 (B16-39): Vine skills #294 Vine Attack / #307 CorpseCycler
       expect(corpse.states.has(104)).toBe(true)
       expect(spawned).toEqual(['vine beast attack', 'recycler delay'])
 
-      // Step 10 ticks: tick 0 spawns recycler explosion (#501) + recycler vine (#499, Range=60).
-      for (let i = 0; i < 10; i++) world.tick(40)
-      expect(spawned).toContain('recycler explosion')
-      expect(spawned).toContain('recycler vine')
+      // 1.13c CltDo[51] (0x6FB673E0): elapsed==10 spawns 1+CltParam3=4 `recycler vine` (#499, Range=60);
+      // elapsed==23 hides owner corpse (`clientNoDraw=true`), spawns `recycler explosion` (#501), and plays ProgSound 2458.
+      for (let i = 0; i < 11; i++) world.tick(40)
+      expect(spawned.filter((k) => k === 'recycler vine')).toHaveLength(4)
+      expect(spawned).not.toContain('recycler explosion')
 
-      // Step 52 more ticks (total 62): tick 37 (47 - 37 = 10 = Missiles.txt #498 CltParam1, synced in 2d670a63;
-      // the former 40 was not a table value, Issue #1976) attaches ProgOverlay='steallife' to the owner, and
-      // tick 61 recycler vine expires -> spawns recycler fade (#500) via pCltHitFunc=56.
-      for (let i = 0; i < 52; i++) world.tick(40)
-      expect(attachSpy).toHaveBeenCalledWith(vine, 'steallife', false)
+      for (let i = 0; i < 13; i++) world.tick(40)
+      expect(spawned).toContain('recycler explosion')
+      expect(corpse.clientNoDraw).toBe(true)
+      expect(attachSpy).not.toHaveBeenCalledWith(vine, 'steallife', false)
+
+      // Step 60 more ticks: recycler vine expires -> spawns recycler fade (#500) via pCltHitFunc=56.
+      for (let i = 0; i < 60; i++) world.tick(40)
       expect(spawned).toContain('recycler fade')
     }
   })
@@ -269,22 +279,30 @@ describe('Issue #1201 (B16-40): #161 MagottUp (CltSt32) & #284 Baal Taunt (CltSt
     expect(spawnedA1).toEqual(['dirt pile'])
   })
 
-  it('#284 Baal Taunt spawns baal taunt control (#546) -> baal taunt poison control (#655) -> 16x baal taunt poison (#549) -> poisonpuff (#42) AND baal taunt lightning control (#654) -> baal taunt lightning (#547) -> lightninghit (#99); D2Client never spawns baal taunt lightning trail (#548, #1497)', () => {
-    const { world, spawned } = makeWorld()
-    const baal = assignMonster(world, 2840, 544, 100, 100)
-
-    castSkill(world, baal, 284, 110, 110, 1)
-    expect(spawned).toEqual(['baal taunt control'])
-
-    for (let i = 0; i < 65; i++) world.tick(40)
-    expect(spawned).toContain('baal taunt poison control')
-    expect(spawned.filter((k) => k === 'baal taunt poison')).toHaveLength(16)
-    expect(spawned).toContain('poisonpuff')
-    expect(spawned).toContain('baal taunt lightning control')
-    expect(spawned).toContain('baal taunt lightning')
+  it('#284 Baal Taunt spawns baal taunt control (#546) -> deterministic lightning (even x, mod 3 after 25f) or poison (odd x, mod 45 after 25f) per 0x6FB670A0; never spawns baal taunt lightning trail (#548, #1497)', () => {
+    // 1.13c D2Client.dll 0x6FB670A0 (CltDo[56]): waits elapsed >= CltParam1 (25), calls SEED_InitLowSeed(seed, floor(x)),
+    // rolls idx = RAND(2): even x -> idx=0 (`baal taunt lightning control`, mod 3); odd x -> idx=1 (`baal taunt poison control`, mod 45).
+    const { world: worldLight, spawned: spawnedLight } = makeWorld()
+    const baalLight = assignMonster(worldLight, 2840, 544, 100, 100)
+    castSkill(worldLight, baalLight, 284, 110, 110, 1)
+    expect(spawnedLight).toEqual(['baal taunt control'])
+    for (let i = 0; i < 65; i++) worldLight.tick(40)
+    expect(spawnedLight).toContain('baal taunt lightning control')
+    expect(spawnedLight).toContain('baal taunt lightning')
+    expect(spawnedLight).not.toContain('baal taunt poison control')
     // MissCltDoFunc[8] 0x6fb691c0 only creates CltSubMissile1; #548 is referenced by no D2Client code or txt column.
-    expect(spawned).not.toContain('baal taunt lightning trail')
-    expect(spawned).toContain('lightninghit')
+    expect(spawnedLight).not.toContain('baal taunt lightning trail')
+    expect(spawnedLight).toContain('lightninghit')
+
+    const { world: worldPois, spawned: spawnedPois } = makeWorld()
+    const baalPois = assignMonster(worldPois, 2841, 544, 101, 100)
+    castSkill(worldPois, baalPois, 284, 111, 110, 1)
+    expect(spawnedPois).toEqual(['baal taunt control'])
+    for (let i = 0; i < 65; i++) worldPois.tick(40)
+    expect(spawnedPois).toContain('baal taunt poison control')
+    expect(spawnedPois.filter((k) => k === 'baal taunt poison')).toHaveLength(16)
+    expect(spawnedPois).toContain('poisonpuff')
+    expect(spawnedPois).not.toContain('baal taunt lightning control')
   })
 })
 

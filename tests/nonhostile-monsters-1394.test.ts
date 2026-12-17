@@ -88,8 +88,30 @@ describe('Issue #1394: 1.13c non-hostile and non-attackable monster classificati
     expect(mapper.isTownOrInteractiveNpc(partyMerc, world)).toBe(false)
     expect(mapper.isFriendlySummonOrPet(fallen, world)).toBe(false)
 
-    // Enchant (#52) can target allied combat units (act5barb1, partyMerc) but not non-attackable darkwanderer (368)
-    expect(mapper.isValidSkillTargetUnit(act5Barb, 52, world)).toBe(true)
+    // D2Client 0x6FB55B90 (TargetAlly) -> 0x6FAD16A0 strictly checks g_pRosterPetList (S2C 0x7A)
+    // and same-party ownership (0x6FB4D6C0, partyId != 0xFFFF): register local player, party ally,
+    // and partyMerc in the roster, while leaving unowned world NPC act5barb1 (522) outside S2C 0x7A.
+    world.apply({
+      type: 'UnitAssign',
+      source: 0x59,
+      isSelf: true,
+      unit: { unitType: 'player', id: 10, classId: 1, name: 'Sorc', x: 50, y: 50, mode: 1 },
+    })
+    world.apply({ type: 'Party', source: 0x5b, unitId: 10, charClass: 1, charName: 'Sorc', partyId: 7 } as any)
+    world.apply({ type: 'Party', source: 0x5b, unitId: 20, charClass: 2, charName: 'Ally', partyId: 7 } as any)
+    world.apply({
+      type: 'Merc',
+      kind: 'assign',
+      isSummonAction: true,
+      summonAction: 1,
+      petType: 7,
+      classId: 338,
+      mercId: 203,
+      ownerId: 20,
+    } as any)
+
+    // Enchant (#52) targets same-party roster pet (partyMerc), rejects unowned act5barb1 (522) and darkwanderer (368)
+    expect(mapper.isValidSkillTargetUnit(act5Barb, 52, world)).toBe(false)
     expect(mapper.isValidSkillTargetUnit(partyMerc, 52, world)).toBe(true)
     expect(mapper.isValidSkillTargetUnit(darkWanderer, 52, world)).toBe(false)
     expect(mapper.isValidSkillTargetUnit(darkWanderer, 0, world)).toBe(false)

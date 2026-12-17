@@ -60,6 +60,34 @@ export {
   type BeltPotion,
 }
 
+export interface BeltDrawOptions {
+  /** `D2Client.dll 0x6FAD8E4C..0x6FAD8E54`: `UI_ESCMENU` (0x09) forces popup belt collapsed. */
+  readonly escapeMenuOpen?: boolean
+  /** `D2Client.dll 0x6FAD8FCC`: `STATE_UNINTERRUPTABLE` (0x36 = 54) tints belt items red (unusable). */
+  readonly uninterruptableState?: boolean
+  /** `D2Client.dll 0x6FAD77E0`: cursor-held item for belt slot placement preview (green/yellow/red). */
+  readonly cursorItem?: { readonly code?: string; readonly type?: string; readonly beltable?: boolean } | null
+  /** `D2Client.dll 0x6FAD9110..0x6FAD9188`: configured bottom-row belt hotkey labels (defaults `['1','2','3','4']`). */
+  readonly hotkeyLabels?: readonly [string, string, string, string] | readonly string[]
+}
+
+/** `D2Client.dll 0x6FAD902C..0x6FAD9083` (`D2Win.#10190`): draw mode 0 (`D2Gdi.dll 0x6F8762F5`, 25% src alpha) tint fills. */
+export const BELT_TINT_RED_113C = 'rgba(128, 0, 0, 0.25)'
+export const BELT_TINT_GREEN_113C = 'rgba(0, 128, 0, 0.25)'
+export const BELT_TINT_YELLOW_113C = 'rgba(128, 128, 0, 0.25)'
+
+export function resolveBeltCursorPreviewTint113c(
+  cursorItem: { readonly code?: string; readonly type?: string; readonly beltable?: boolean },
+  existing: BeltPotion | null | undefined,
+): 'green' | 'yellow' | 'red' {
+  const beltable =
+    cursorItem.beltable !== undefined
+      ? Boolean(cursorItem.beltable)
+      : isAutoBeltablePotion(cursorItem)
+  if (!beltable) return 'red'
+  return existing ? 'yellow' : 'green'
+}
+
 export class BeltHud extends BeltModel {
   draw(
     ctx: CanvasRenderingContext2D,
@@ -69,8 +97,11 @@ export class BeltHud extends BeltModel {
       itemRects: Record<string, { x: number; y: number; w: number; h: number }>
     },
     font: D2FontRenderer,
+    options?: BeltDrawOptions,
   ): void {
-    const visibleRows = this.isExpanded ? this.maxRows : 1
+    // D2Client.dll 0x6FAD8E4C..0x6FAD8E54: collapse popup belt while UI_ESCMENU (0x09) is open.
+    const expanded = this.isExpanded && !options?.escapeMenuOpen
+    const visibleRows = expanded ? this.maxRows : 1
     const baseX = this.is640 ? BELT_BASE_X_640 : BELT_BASE_X
     const baseY = this.is640 ? BELT_BASE_Y_640 : BELT_BASE_Y
 
@@ -86,6 +117,8 @@ export class BeltHud extends BeltModel {
       }
     }
 
+    const hotkeyLabels = options?.hotkeyLabels ?? ['1', '2', '3', '4']
+
     // Draw each cell & potion sprite
     for (let row = 0; row < visibleRows; row++) {
       for (let col = 0; col < BELT_COLS; col++) {
@@ -95,12 +128,27 @@ export class BeltHud extends BeltModel {
         const pot = this.grid[row]![col]
         const isHovered = this.hoveredSlot?.row === row && this.hoveredSlot?.col === col
 
-        if (isHovered) {
-          ctx.fillStyle = 'rgba(200, 161, 90, 0.24)'
-          ctx.fillRect(sx, sy, BELT_CELL_SIZE, BELT_CELL_SIZE)
-        }
-
         if (pot) {
+          const potFlags = (pot as { flags?: number }).flags ?? 0
+          const isCursorFlag = (potFlags & 0x04) !== 0
+          const isUseableFlag = (pot as { useable?: boolean }).useable !== false
+          const hasState2 = Boolean((pot as { unusable?: boolean }).unusable)
+          const usable =
+            !isCursorFlag &&
+            isUseableFlag &&
+            !hasState2 &&
+            !options?.uninterruptableState
+
+          if (!usable) {
+            // D2Client.dll 0x6FAD902C..0x6FAD90B0: 29x29 translucent red (0x80, 0, 0) tint when unusable.
+            ctx.fillStyle = BELT_TINT_RED_113C
+            ctx.fillRect(sx, sy, BELT_CELL_SIZE, BELT_CELL_SIZE)
+          } else if (isHovered && !options?.cursorItem) {
+            // D2Client.dll 0x6FAD8FD8..0x6FAD901D: hovered usable slot filled green (0, 0x80, 0).
+            ctx.fillStyle = BELT_TINT_GREEN_113C
+            ctx.fillRect(sx, sy, BELT_CELL_SIZE, BELT_CELL_SIZE)
+          }
+
           const rect = assets.itemRects[pot.invFile]
           if (assets.itemsAtlasImg && rect) {
             const dx = sx + Math.floor((BELT_CELL_SIZE - rect.w) / 2)
@@ -109,15 +157,41 @@ export class BeltHud extends BeltModel {
           } else {
             reportMissingArt('ui-belt', pot.invFile || 'potion', 'Missing potion sprite art')
           }
-        }
 
-        // Draw hotkey badge `1`..`4` on bottom row (row 0)
-        if (row === 0) {
-          font.drawText(ctx, String(col + 1), sx + 3, sy + 27, {
-            font: 'font8',
-            color: 'gold',
-          })
+          // D2Client.dll 0x6FAD90DF..0x6FAD91F3: bottom-row hotkey label ONLY on occupied usable slots,
+          // using configured keybinding, truncated to <= 0x1C (28 px) in Font16 (1) gold (4) at (x + 2, yBottom - 2).
+          if (row === 0 && isUseableFlag) {
+            let label = hotkeyLabels[col] ?? ''
+            if (label && typeof font.measureText === 'function') {
+              while (label.length > 0 && font.measureText(label, 'font16') > 0x1c) {
+                label = label.slice(0, -1)
+              }
+            }
+            if (label) {
+              font.drawText(ctx, label, sx + 2, sy + BELT_CELL_SIZE - 2, {
+                font: 'font16',
+                color: 'gold',
+              })
+            }
+          }
         }
+      }
+    }
+
+    // D2Client.dll 0x6FAD9229 -> 0x6FAD77E0: cursor-held item placement preview over hovered belt slot.
+    if (options?.cursorItem && this.hoveredSlot) {
+      const { row, col } = this.hoveredSlot
+      if (row >= 0 && row < visibleRows && col >= 0 && col < BELT_COLS) {
+        const box = getBeltSlotBox(col, row, this.is640)
+        const existing = this.grid[row]![col]
+        const preview = resolveBeltCursorPreviewTint113c(options.cursorItem, existing)
+        ctx.fillStyle =
+          preview === 'green'
+            ? BELT_TINT_GREEN_113C
+            : preview === 'yellow'
+              ? BELT_TINT_YELLOW_113C
+              : BELT_TINT_RED_113C
+        ctx.fillRect(box.x, box.y, BELT_CELL_SIZE, BELT_CELL_SIZE)
       }
     }
   }

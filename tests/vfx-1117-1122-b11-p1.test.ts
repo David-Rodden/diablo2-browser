@@ -232,6 +232,8 @@ describe('Diablo II v1.13c Spell VFX Parity — B11-p1 Amazon (#1117..#1122)', (
         sourceSkillId: 25,
         skillLevel: 1,
       })
+      // 1.13c CltDo[3] (0x6FB6BE60) checks D2Common.#10203 BEFORE CltDo[1] step: tick 0 crosses sub-tile, tick 1 drops trail.
+      ;(worldPlague as any).stepMissileUnit(pJav)
       ;(worldPlague as any).stepMissileUnit(pJav)
       const plagueTrails = getActiveMissiles(worldPlague).filter((m) => m.key !== pJav.key)
       expect(plagueTrails.length).toBeGreaterThan(0)
@@ -248,6 +250,7 @@ describe('Diablo II v1.13c Spell VFX Parity — B11-p1 Amazon (#1117..#1122)', (
         sourceSkillId: 15,
         skillLevel: 1,
       })
+      ;(worldPoison as any).stepMissileUnit(poisJav)
       ;(worldPoison as any).stepMissileUnit(poisJav)
       const poisonTrails = getActiveMissiles(worldPoison).filter((m) => m.key !== poisJav.key)
       expect(poisonTrails.length).toBeGreaterThan(0)

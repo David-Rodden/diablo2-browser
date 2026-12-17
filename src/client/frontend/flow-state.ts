@@ -300,6 +300,11 @@ export interface BnetFlowState {
    * scenario / `.d2cap` export. Not part of the 1.13c UI; defaults to off.
    */
   recordSinglePlayer?: boolean | undefined
+  /**
+   * Single Player `char_select` "SELECT DIFFICULTY" dialog (`D2Launch.dll` `0x6fa4a700`), opened by the
+   * `OK` handler `0x6fa4dec0` when the selected character has unlocked Nightmare.
+   */
+  singlePlayerDifficultyDialogOpen?: boolean | undefined
   difficulty: GameDifficulty
   createGameError: string | null
   gameList?: LobbyGameEntry[] | undefined
@@ -768,6 +773,10 @@ export const CANONICAL_D2LAUNCH_TBL_BY_ID: Readonly<Record<number, string>> = {
   5334: 'Gem Activated',
   5335: 'Gem Deactivated',
   5336: 'Perfect Gem Activated',
+  10016: 'HELL',
+  10017: 'NIGHTMARE',
+  10018: 'NORMAL',
+  10019: 'SELECT DIFFICULTY',
   10834: 'Verify Password',
   11127: 'PLEASE WRITE DOWN YOUR PASSWORD.',
   11132: 'Expires Today',
@@ -834,6 +843,10 @@ export const CANONICAL_D2LAUNCH_CHI_TBL_BY_ID: Readonly<Record<number, string>> 
   5334: '寶石啟用',
   5335: '寶石停用',
   5336: '完美的寶石啟用',
+  10016: '地獄',
+  10017: '惡夢',
+  10018: '普通',
+  10019: '選擇困難度',
   10834: '核對密碼',
   11127: '請寫下你的密碼。',
   11132: '今日失效',
@@ -1260,6 +1273,7 @@ export function createInitialFlowState(initialRoster: RosterCharacter[] = []): B
     charDifferenceEnabled: false,
     charDifference: '99',
     recordSinglePlayer: false,
+    singlePlayerDifficultyDialogOpen: false,
     difficulty: 'normal',
     createGameError: null,
     realmGames: [],
@@ -2280,6 +2294,88 @@ export function confirmCharacterSelect(state: BnetFlowState): boolean {
   }
   state.activeInput = 'gameName'
   resetHeroAvatarAnims(state)
+  return true
+}
+
+/**
+ * Single Player "SELECT DIFFICULTY" dialog layout (`D2Launch.dll` `.data` `0x6fa62ea0..0x6fa62f90`,
+ * created by `0x6fa4a700`). D2Win control records store the bottom `y`; `y` below is the top edge.
+ * - Frame `ui\CharSelect\DifficultyLevels.dc6` (256 + 70 x 200) at `(237, 400 - 200)`.
+ * - Title `.tbl` 10019, Font24, centered in the `(264, 260 - 35, 272, 35)` text box, line colour 7.
+ * - `WideButtonBlank` 272x35 buttons: `.tbl` 10018 NORMAL (`VK 'R'`), 10017 NIGHTMARE (`VK 'N'`),
+ *   10016 HELL (`VK 'H'`); an off-screen `VK_ESCAPE` button (`0x6fa53a00`) closes the dialog.
+ */
+export const SINGLE_PLAYER_DIFFICULTY_DIALOG_113C = {
+  frame: { x: 237, y: 200, w: 326, h: 200 },
+  title: { x: 264, y: 225, w: 272, h: 35, tblId: 10019, color: 7 },
+  buttons: [
+    { difficulty: 'normal', x: 264, y: 262, w: 272, h: 35, tblId: 10018, hotkey: 'r' },
+    { difficulty: 'nightmare', x: 264, y: 305, w: 272, h: 35, tblId: 10017, hotkey: 'n' },
+    { difficulty: 'hell', x: 264, y: 348, w: 272, h: 35, tblId: 10016, hotkey: 'h' },
+  ],
+} as const satisfies {
+  readonly frame: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }
+  readonly title: {
+    readonly x: number
+    readonly y: number
+    readonly w: number
+    readonly h: number
+    readonly tblId: number
+    readonly color: number
+  }
+  readonly buttons: readonly {
+    readonly difficulty: GameDifficulty
+    readonly x: number
+    readonly y: number
+    readonly w: number
+    readonly h: number
+    readonly tblId: number
+    readonly hotkey: string
+  }[]
+}
+
+/**
+ * Single Player `char_select` `OK` / double-click gate (`D2Launch.dll` `0x6fa4dec0`):
+ * the handler first resets the game difficulty to Normal (`mov byte [cfg+0x20c], 0` at `0x6fa4def0`), then
+ * (`0x6fa4e0bf..0x6fa4e0e3`) opens the "SELECT DIFFICULTY" dialog when the character's progression is
+ * `>= 5` (Expansion) / `>= 4` (Classic), i.e. Nightmare is unlocked. Otherwise the game starts in Normal.
+ *
+ * Returns `true` when the dialog was opened (the caller must NOT start the game yet).
+ */
+export function openSinglePlayerDifficultyDialog(state: BnetFlowState): boolean {
+  if (state.stage !== 'char_select' || state.playMode !== 'single') return false
+  const selected = state.roster[state.selectedSlotIndex]
+  if (!selected) return false
+  state.difficulty = 'normal'
+  if (!isDifficultyUnlocked(selected, 'nightmare')) {
+    state.singlePlayerDifficultyDialogOpen = false
+    return false
+  }
+  state.singlePlayerDifficultyDialogOpen = true
+  state.activeInput = null
+  return true
+}
+
+/** `VK_ESCAPE` handler of the dialog (`D2Launch.dll` `0x6fa53a00`): destroys the dialog controls only. */
+export function closeSinglePlayerDifficultyDialog(state: BnetFlowState): void {
+  state.singlePlayerDifficultyDialogOpen = false
+}
+
+/**
+ * Dialog button handlers (`D2Launch.dll` `0x6fa4e240` / `0x6fa4e230` / `0x6fa4e220` -> `0x6fa4de20(0 | 1 | 2)`):
+ * store the chosen difficulty (`[cfg+0x20c]`) and continue into the game. NORMAL and NIGHTMARE are always
+ * enabled while the dialog is open; HELL is enabled only for progression `>= 10` (Expansion) / `>= 8`
+ * (Classic) (`0x6fa4a849..0x6fa4a862`).
+ *
+ * Returns `true` when the difficulty was accepted (the caller then starts the game).
+ */
+export function chooseSinglePlayerDifficulty(state: BnetFlowState, difficulty: GameDifficulty): boolean {
+  if (state.singlePlayerDifficultyDialogOpen !== true) return false
+  if (state.stage !== 'char_select' || state.playMode !== 'single') return false
+  const selected = state.roster[state.selectedSlotIndex]
+  if (!selected || !isDifficultyUnlocked(selected, difficulty)) return false
+  state.difficulty = difficulty
+  state.singlePlayerDifficultyDialogOpen = false
   return true
 }
 

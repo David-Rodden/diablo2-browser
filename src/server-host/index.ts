@@ -15,7 +15,16 @@ export * from './local-kernel-d2gs-adapter-113c.ts'
 export * from './play-recorder-113c.ts'
 export * from './play-recording-replay-113c.ts'
 export * from './pandemonium-world-event-113c.ts'
+export * from './room-controls/index.ts'
 export * from './loopback-adapter.ts'
+
+// Deterministic seed-loop clock registration hook (`D2Common:0x6FD86760`); live wall-clock
+// providers must be constructed in outer host entrypoints rather than deterministic layers.
+export {
+  registerSeedLoopClockProvider113c,
+  type SeedLoopClockProvider113c,
+  type SeedLoopClockSample113c,
+} from '../server/common/drlg/drlg-grid.ts'
 
 // Explicit named re-exports from ./area-bootstrap.ts (`TOWN_AREA_IDS_113C` is already exported
 // with the identical set by ./d2gs-kernel-bridge-113c.ts).

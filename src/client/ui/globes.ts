@@ -67,7 +67,8 @@ export class VitalStatSmoother113c {
       slotIdx = 2
       allowDecreaseSmooth = true
     } else {
-      return Math.max(0, Math.min(max, cur))
+      // D2Client.dll 0x6FAD6B4E: unsupported statId returns 0 (`xor eax, eax; ret`).
+      return 0
     }
 
     const slot = this.slots[slotIdx]
@@ -279,16 +280,21 @@ export class GlobesHud {
   ): void {
     const lifeBounds = this.lifeGlobeBounds
     const manaBounds = this.manaGlobeBounds
-    const displayHp =
+    // D2Client.dll 0x6FAD6B20: smooth on 256x (<< 8) fixed-point vitals when frame is supplied.
+    const hpFixed = Math.round(state.hp * 256)
+    const maxHpFixed = Math.round(state.maxHp * 256)
+    const manaFixed = Math.round(state.mana * 256)
+    const maxManaFixed = Math.round(state.maxMana * 256)
+    const displayHpFixed =
       state.frame !== undefined
-        ? this.smoother.sample(6, state.hp, state.maxHp, state.frame)
-        : state.hp
-    const displayMana =
+        ? this.smoother.sample(6, hpFixed, maxHpFixed, state.frame)
+        : hpFixed
+    const displayManaFixed =
       state.frame !== undefined
-        ? this.smoother.sample(8, state.mana, state.maxMana, state.frame)
-        : state.mana
-    const lifeClip = GlobesHud.computeClipRect(lifeBounds, displayHp, state.maxHp, 2)
-    const manaClip = GlobesHud.computeClipRect(manaBounds, displayMana, state.maxMana, 0)
+        ? this.smoother.sample(8, manaFixed, maxManaFixed, state.frame)
+        : manaFixed
+    const lifeClip = GlobesHud.computeClipRect(lifeBounds, displayHpFixed, maxHpFixed, 2)
+    const manaClip = GlobesHud.computeClipRect(manaBounds, displayManaFixed, maxManaFixed, 0)
     const currentClipH = lifeClip.clipH
     const currentManaClipH = manaClip.clipH
 
