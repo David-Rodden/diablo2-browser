@@ -20,6 +20,13 @@ describe('pr summary', () => {
     expect(body.endsWith(SUMMARY_FOOTER)).toBe(true)
   })
 
+  it('lists only the first upstream files touched when a merge touches thousands', () => {
+    const many = Array.from({ length: 3000 }, (_, i) => `src/file-${i}.ts`)
+    const body = renderSummary({ overview: 'Big merge.', files: parseNumstat(many.map((p) => `1\t0\t${p}`).join('\n')), upstreamFiles: new Set(many) })
+    expect(body).toContain('and 2950 more')
+    expect(body.length).toBeLessThan(10_000)
+  })
+
   it('only rewrites empty or previously generated bodies', () => {
     expect([isGenerated(''), isGenerated(null), isGenerated('<!-- template -->\n'), isGenerated(`old\n${SUMMARY_FOOTER}`), isGenerated('Written by hand.')]).toEqual([true, true, true, true, false])
   })

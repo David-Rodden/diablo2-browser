@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 
 export const SUMMARY_FOOTER = '<sub>Horadric Insight · refreshes on every push</sub>'
 const DIFF_BUDGET = 80_000
+const TOUCHED_LIMIT = 50
 const MAX_TOKENS = 600
 const SYSTEM_PROMPT = [
   'You summarize pull requests for a Diablo II browser client.',
@@ -63,7 +64,7 @@ export function renderSummary({ overview, files, upstreamFiles }: SummaryInput):
     '| --- | ---: | ---: | ---: |',
     ...groupByArea(files).map((a) => `| \`${a.area}\` | ${a.files} | ${a.added} | ${a.removed} |`),
     '',
-    touched.length > 0 ? `**Upstream files touched:** ${touched.map((p) => `\`${p}\``).join(', ')}` : '**Upstream files touched:** none',
+    touched.length > 0 ? `**Upstream files touched:** ${touched.slice(0, TOUCHED_LIMIT).map((p) => `\`${p}\``).join(', ')}${touched.length > TOUCHED_LIMIT ? `, and ${touched.length - TOUCHED_LIMIT} more` : ''}` : '**Upstream files touched:** none',
     '',
     SUMMARY_FOOTER,
   ].join('\n')
@@ -72,6 +73,7 @@ export function renderSummary({ overview, files, upstreamFiles }: SummaryInput):
 export const isGenerated = (body: string | null | undefined): boolean => !body?.replace(/<!--[\s\S]*?-->/g, '').trim() || body.includes(SUMMARY_FOOTER)
 
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+const gitPrefix = (...args: string[]) => spawnSync('git', args, { encoding: 'utf8', maxBuffer: 2 * DIFF_BUDGET }).stdout
 
 function modelOverview(prompt: string, model: string | undefined): string | null {
   if (!model) return null
@@ -99,7 +101,7 @@ function main(base: string, head: string, title: string): void {
   const commits = git('log', '--reverse', '--format=%s (%h)', range).split('\n').filter(Boolean)
   const files = parseNumstat(git('diff', '--numstat', range))
   const upstreamFiles = new Set(git('ls-tree', '-r', '--name-only', 'origin/upstream').split('\n'))
-  const diff = git('diff', '--stat', range) + '\n' + git('diff', '--unified=2', range, '--', '.', ':!*.gen.ts', ':!package-lock.json')
+  const diff = git('diff', '--stat', range) + '\n' + gitPrefix('diff', '--unified=2', range, '--', '.', ':!*.gen.ts', ':!package-lock.json')
   const prompt = [`Title: ${title}`, '', 'Commits:', ...commits, '', 'Diff:', diff.slice(0, DIFF_BUDGET)].join('\n')
   const followUps = commits.length > 1 ? `, plus ${commits.length - 1} follow-up commit${commits.length > 2 ? 's' : ''}` : ''
   const subject = title.length > 0 ? title : (commits[0] ?? 'No commits').replace(/ \([0-9a-f]+\)$/, '')
