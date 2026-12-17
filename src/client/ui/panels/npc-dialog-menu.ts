@@ -1,10 +1,10 @@
 import type { WorldPanelsHud } from '../world-panels.ts'
 import { D2FontRenderer, type D2FontName } from '../font.ts'
 import { lookupTbl, requireTbl, type TblLang } from '../../i18n/lang.ts'
-import { type TownNpcServiceDescriptor, getTownNpcDescriptorByName, getLocalizedNpcName, getLocalizedNpcGreetings, getLocalizedNpcGossip, resolveNpcDialogueTblText } from '../../../common/units/npc-table.ts'
+import { type TownNpcServiceDescriptor, TOWN_NPC_DESCRIPTORS, NPC_CANONICAL_GOSSIP_KEYS, getTownNpcDescriptorByName, getLocalizedNpcName, getLocalizedNpcGreetings, getLocalizedNpcGossip, resolveNpcDialogueTblText, parseNpcSpeechScrollRate113c, npcSpeechScrollPixels113c, NPC_SPEECH_LINE_HEIGHT_113C } from '../../../common/units/npc-table.ts'
 import { CANONICAL_NPC_MSG_ID_TO_TBL_KEY, isNpcIntroMessageId, resolveQuestTitleKeyForMsgId } from '../../../common/data/canonical-npc-dialog-table.ts'
 import { CANONICAL_QUEST_TBL_STRINGS, CANONICAL_QUESTS_BY_ACT } from '../../../common/data/canonical-quest-data.ts'
-import { NPC_MENU_HEADER_STEP_Y, NPC_MENU_OPTION_STEP_Y, NPC_MENU_PAD_W, NPC_MENU_PAD_H, NPC_MENU_VIEWPORT_MIN_X, NPC_MENU_VIEWPORT_MIN_Y, NPC_MENU_VIEWPORT_BOTTOM_BAR_H, NPC_MENU_HIT_PAD_X, NPC_MENU_HIT_TOP_OFFSET, NPC_MENU_HIT_BOTTOM_OFFSET, STONE_BOX_BG_FILL, NPC_SPEECH_BOX_W, NPC_SPEECH_BOX_H, NPC_SPEECH_MIN_X, NPC_SPEECH_MIN_Y, NPC_SPEECH_BOTTOM_PAD_Y, NPC_SPEECH_LEADING_BLANK_LINES, withNpcSpeechLeadLines, computeNpcMenuAnchor } from './panel-layout-constants.ts'
+import { NPC_MENU_HEADER_STEP_Y, NPC_MENU_OPTION_STEP_Y, NPC_MENU_PAD_W, NPC_MENU_PAD_H, NPC_MENU_VIEWPORT_MIN_X, NPC_MENU_VIEWPORT_MIN_Y, NPC_MENU_VIEWPORT_BOTTOM_BAR_H, NPC_MENU_HIT_PAD_X, NPC_MENU_HIT_TOP_OFFSET, NPC_MENU_HIT_BOTTOM_OFFSET, STONE_BOX_BG_FILL, NPC_SPEECH_BOX_W, NPC_SPEECH_BOX_H, STANDALONE_SPEECH_BOX_H, STANDALONE_SPEECH_TOP_Y, STANDALONE_SPEECH_QUEST_OFFSET_Y, NPC_SPEECH_MIN_X, NPC_SPEECH_MIN_Y, NPC_SPEECH_BOTTOM_PAD_Y, NPC_SPEECH_LEADING_BLANK_LINES, withNpcSpeechLeadLines, computeNpcMenuAnchor } from './panel-layout-constants.ts'
 import {
   doesNpcOwnGossipStringId113c,
   doesNpcOwnIntroStringId113c,
@@ -61,6 +61,9 @@ export interface NpcTalkQuestTopic {
   readonly textEn?: string | undefined
 }
 
+/** `D2Client.dll 0x6FAFA603..0x6FAFA68E`: Kashya, Greiz, Asheara, Tyrael (Act 4), Qual-Kehk. */
+export const RESURRECT_NPC_CLASS_IDS_113C: ReadonlySet<number> = new Set([0x96, 0xc6, 0xfc, 0x16f, 0x203])
+
 export interface NpcMenuContext {
   readonly hasUnidentifiedItems?: boolean | undefined
   readonly unidentifiedItemCount?: number | undefined
@@ -81,10 +84,64 @@ export interface NpcMenuContext {
   readonly canGoToAct?: ((act: number) => boolean) | ReadonlySet<number> | ArrayLike<number | boolean> | undefined
   /** Expansion game (S2C 0x01 GameFlags; D2Client `0x6fbc9854`). Gates Tyrael's Travel to Harrogath. */
   readonly expansion?: boolean | undefined
+  /** Game difficulty (`0 = Normal, 1 = Nightmare, 2 = Hell`; D2Client `[0x6FBCC390]`). Gates Akara Respec fallback (`0x6FAF8F48`). */
+  readonly difficulty?: 0 | 1 | 2 | undefined
   readonly respecAvailable?: boolean | undefined
   readonly npcScreenX?: number | undefined
   readonly npcScreenY?: number | undefined
   readonly onCancel?: (() => void) | undefined
+}
+
+/**
+ * `D2Client.dll 0x6FAF6E00 -> 0x6FAF6910`:
+ * Initializes per-game randomized gossip starting indices across all town NPCs using
+ * Diablo II's 64-bit LCG (`seed = lo * 0x6AC690C5 + hi`, returning `lo % gossipCount`).
+ * Called once per game when entering a game/mapSeed and reset on game exit (`[0x6FBC9662] = 0`).
+ */
+export function initNpcGossipRotation113c(
+  cursorMap: Map<number, number>,
+  seedLo: number,
+  seedHi = 0,
+): void {
+  cursorMap.clear()
+  let lo = BigInt(seedLo >>> 0)
+  let hi = BigInt(seedHi >>> 0)
+  if (lo === 0n && hi === 0n) {
+    lo = 1n
+  }
+  const MULT = 0x6ac690c5n
+  const MASK32 = 0xffffffffn
+  for (const desc of TOWN_NPC_DESCRIPTORS) {
+    const pool = NPC_CANONICAL_GOSSIP_KEYS[desc.npcTxtKey.toLowerCase()]
+    const count = pool?.length ?? 0
+    if (count <= 1) {
+      cursorMap.set(desc.hcIdx, 0)
+      continue
+    }
+    const prod = lo * MULT + hi
+    lo = prod & MASK32
+    hi = (prod >> 32n) & MASK32
+    cursorMap.set(desc.hcIdx, Number(lo % BigInt(count)))
+  }
+}
+
+/**
+ * `D2Client.dll 0x6FAF8C67 / 0x6FAF9C80 / 0x6FAFA270 / 0x6FAFA2F0`:
+ * Resolves the stone menu header line:
+ * - Talk submenu (`0x6FAFA270` / `0x6FAFA2F0`): TBL `0x0D35` (`TalkMenu` = `"talk"` / `"交談"`)
+ * - Respec confirm submenu (`0x6FAF9C80` <- `0x6FAFA2A0`): TBL `0x2BA0` (`ResetStatSkillPoints`)
+ * - Primary menu (`0x6FAF8C67`): localized NPC name
+ */
+export function resolveNpcMenuHeaderText113c(menu: NpcMenuState, lang: TblLang): string {
+  if (menu.submenu === 'talk') {
+    return requireTbl('TalkMenu', lang)
+  }
+  if (menu.submenu === 'respec') {
+    return requireTbl('ResetStatSkillPoints', lang)
+  }
+  return menu.descriptor
+    ? getLocalizedNpcName(menu.descriptor, lang)
+    : getLocalizedNpcName(menu.npcName, lang)
 }
 
 /**
@@ -210,12 +267,12 @@ export function buildNpcMenuOptions(
     if (descriptor.canHire) {
       let allowHire = true
       if (descriptor.hcIdx === 150 && context?.questFlags && context.questFlags.length > 0) {
-        // D2Client.dll 0x6faf8e83: Kashya Hire/Resurrect requires A1Q2 completed/reward-pending ((q[2] & 3) !== 0),
-        // playerLevel >= 8, or player already has a live/dead mercenary (`D2Client_GetMercUnitFromPlayer`).
+        // D2Client.dll 0x6FAFA635..0x6FAFA648 -> 0x6FAFA210 + quest table 0x6FBA2330[2] (150, q2, bit 0, want 1):
+        // Kashya Hire (0x0D45) is enabled strictly by A1Q2 bit 0 (completed) or playerLevel >= 8
+        // (bit 1 reward-pending does NOT unlock Hire, and live/dead merc state is not checked).
         allowHire =
-          ((context.questFlags[2] ?? 0) & 3) !== 0 ||
-          (context.playerLevel !== undefined && context.playerLevel >= 8) ||
-          Boolean(context.hasMerc || context.hasDeadMercenary)
+          ((context.questFlags[2] ?? 0) & 1) !== 0 ||
+          (context.playerLevel !== undefined && context.playerLevel >= 8)
       } else if (descriptor.hcIdx === 515 && context?.questFlags && context.questFlags.length > 0) {
         allowHire = ((context.questFlags[36] ?? 0) & 1) !== 0
       }
@@ -230,25 +287,14 @@ export function buildNpcMenuOptions(
       }
     }
 
-    // Resurrect:
-    let allowResurrect = true
-    if (descriptor.hcIdx === 150 && context?.questFlags && context.questFlags.length > 0) {
-      allowResurrect =
-        ((context.questFlags[2] ?? 0) & 3) !== 0 ||
-        (context.playerLevel !== undefined && context.playerLevel >= 8) ||
-        Boolean(context.hasMerc || context.hasDeadMercenary)
-    } else if (descriptor.hcIdx === 515 && context?.questFlags && context.questFlags.length > 0) {
-      allowResurrect = ((context.questFlags[36] ?? 0) & 1) !== 0
-    }
+    // Resurrect (D2Client.dll 0x6FAFA603..0x6FAFA6A2 -> 0x6FAFA060): for MonStats ids 0x96, 0xC6,
+    // 0xFC, 0x16F and 0x203 the entry is requested with the single flag `[0x6FBA23E8] != 0xFFFF`
+    // (a dead mercenary is on record), and 0x6FAFA070 adds it only in an expansion game
+    // (`[0x6FBC9854] != 0`). No quest state, level or other NPC id takes part.
     if (
-      allowResurrect &&
-      (descriptor.canHire ||
-        descriptor.npcTxtKey === 'tyrael1' ||
-        descriptor.npcTxtKey === 'qual-kehk' ||
-        descriptor.hcIdx === 367 ||
-        descriptor.hcIdx === 515 ||
-        descriptor.hcIdx === 516) &&
-      context?.hasDeadMercenary
+      RESURRECT_NPC_CLASS_IDS_113C.has(descriptor.hcIdx) &&
+      context?.hasDeadMercenary &&
+      context.expansion === true
     ) {
       const cost = context.deadMercenaryReviveCost ?? 0
       const name = context.deadMercenaryName
@@ -269,49 +315,36 @@ export function buildNpcMenuOptions(
     pushHireAndResurrect()
   }
 
+  // D2Client.dll 0x6FBA3BA0 (static rows 41 Anya(512) and 42 Nihlathak(514)) + 0x6FBA2330:
+  // Trade and Gamble are unconditional static menu entries on town Anya (512) and Nihlathak (514)
+  // (neither row appears in the 9-entry quest-gate table 0x6FBA2330).
   if (descriptor.canTrade) {
-    let allowTrade = true
-    if (descriptor.hcIdx === 512 && context?.questFlags && context.questFlags.length > 0) {
-      // D2Client.dll 0x6fba3ba0 row 41 + D2Game.dll InitFn 66 (0x6fc7eb30, #2019):
-      // Town Anya (512) offers Trade & Gamble as soon as she is rescued (`REWARD_PENDING | COMPLETED` = `0x0003`).
-      allowTrade = ((context.questFlags[37] ?? 0) & 3) !== 0
-    }
-    if (allowTrade) {
-      if (descriptor.canRepair) {
-        opts.push({
-          id: context?.legacyTradeId ? 'trade' : 'trade_repair',
-          strIdx: 3334,
-          label: requireTbl('NPCMenuTradeRepair', 'CHI'),
-          labelZh: requireTbl('NPCMenuTradeRepair', 'CHI'),
-          labelEn: requireTbl('NPCMenuTradeRepair', 'ENG'),
-        })
-      } else {
-        opts.push({
-          id: 'trade',
-          strIdx: 3396,
-          label: requireTbl('NPCMenuTrade', 'CHI'),
-          labelZh: requireTbl('NPCMenuTrade', 'CHI'),
-          labelEn: requireTbl('NPCMenuTrade', 'ENG'),
-        })
-      }
+    if (descriptor.canRepair) {
+      opts.push({
+        id: context?.legacyTradeId ? 'trade' : 'trade_repair',
+        strIdx: 3334,
+        label: requireTbl('NPCMenuTradeRepair', 'CHI'),
+        labelZh: requireTbl('NPCMenuTradeRepair', 'CHI'),
+        labelEn: requireTbl('NPCMenuTradeRepair', 'ENG'),
+      })
+    } else {
+      opts.push({
+        id: 'trade',
+        strIdx: 3396,
+        label: requireTbl('NPCMenuTrade', 'CHI'),
+        labelZh: requireTbl('NPCMenuTrade', 'CHI'),
+        labelEn: requireTbl('NPCMenuTrade', 'ENG'),
+      })
     }
   }
   if (descriptor.canGamble) {
-    let allowGamble = true
-    if (descriptor.hcIdx === 512 && context?.questFlags && context.questFlags.length > 0) {
-      allowGamble = ((context.questFlags[37] ?? 0) & 3) !== 0
-    } else if (descriptor.hcIdx === 514 && context?.questFlags && context.questFlags.length > 0) {
-      allowGamble = ((context.questFlags[37] ?? 0) & 3) === 0
-    }
-    if (allowGamble) {
-      opts.push({
-        id: 'gamble',
-        strIdx: 3398,
-        label: requireTbl('gamble', 'CHI'),
-        labelZh: requireTbl('gamble', 'CHI'),
-        labelEn: requireTbl('gamble', 'ENG'),
-      })
-    }
+    opts.push({
+      id: 'gamble',
+      strIdx: 3398,
+      label: requireTbl('gamble', 'CHI'),
+      labelZh: requireTbl('gamble', 'CHI'),
+      labelEn: requireTbl('gamble', 'ENG'),
+    })
   }
 
   // Identify Items (D2Client.dll 0x6FB1EC00 + 0x6faf8e3a):
@@ -329,7 +362,9 @@ export function buildNpcMenuOptions(
         Boolean(context?.questFlags && context.questFlags.length > 0) &&
         ((context!.questFlags![4] ?? 0) & 3) === 0
       if (chargeFee) {
-        const cost = 100
+        // D2Client.dll 0x6FAF8E72..0x6FAF8EC5: fee = 100 * unidentified item count (`imul edi,edi,0x64`).
+        // Callers that pass only the boolean keep the single-item figure.
+        const cost = 100 * (context?.unidentifiedItemCount ?? 1)
         const prefixZh = lookupTbl('NPCIdentify2', 'CHI') ?? '辨視物品：'
         const prefixEn = lookupTbl('NPCIdentify2', 'ENG') ?? 'Identify Items: '
         const labelZh = `${prefixZh}${cost}`
@@ -489,25 +524,27 @@ export function buildNpcMenuOptions(
     }
   }
 
-  // Respec: Akara (tbl #11423)
+  // Respec: Akara (TBL 0x2BA0 = 11168, D2Client.dll 0x6FAFA3A0 + 0x6FAF8F18..0x6FAF8F64)
   if (descriptor.npcTxtKey === 'akara' || descriptor.hcIdx === 148) {
     let allowRespec = true
     if (context?.respecAvailable !== undefined) {
       allowRespec = context.respecAvailable
     } else if (context?.questFlags && context.questFlags.length > 0) {
       const q = context.questFlags
-      // D2Client.dll quest gate table 0x6fba2330: Akara = quest 1, bit 0, wantSet 1 (0x6fafa3a0).
-      // D2Client.dll 0x6faf8f18..0x6faf8f67: Quest 41 (0x29) bit 0 (0x0001) hides the option once
-      // respec is consumed; when Quest 41 is populated, bit 1 (0x0002) must be set.
+      // D2Client.dll 0x6FBA2330[4]: Akara = quest 1, bit 0, wantSet 1 (0x6FAFA3A0).
+      // D2Client.dll 0x6FAF8F18..0x6FAF8F64:
+      // - Hide if quest 41 (0x29) bit 0 is set (`q41 & 1 !== 0`).
+      // - Show if quest 41 bit 1 is set (`q41 & 2 !== 0`), OR if difficulty == 2 (Hell) && `(q41 & 2) === 0`.
       const q1 = q[1] ?? 0
       const q41 = q[41] ?? 0
-      allowRespec = (q1 & 1) !== 0 && (q41 & 1) === 0 && (q41 === 0 || (q41 & 2) !== 0)
+      const difficulty = context.difficulty ?? 0
+      allowRespec = (q1 & 1) !== 0 && (q41 & 1) === 0 && (((q41 & 2) !== 0) || difficulty === 2)
     }
     if (allowRespec) {
       const tblKey = 'ResetStatSkillPoints'
       opts.push({
         id: 'respec',
-        strIdx: 11423,
+        strIdx: 0x2ba0,
         label: requireTbl(tblKey, 'CHI'),
         labelZh: requireTbl(tblKey, 'CHI'),
         labelEn: requireTbl(tblKey, 'ENG'),
@@ -777,7 +814,66 @@ export interface NpcSpeechState {
   maxScrollY?: number | undefined
   lastScrollTimeMs?: number | undefined
   autoScroll?: boolean | undefined
+  /** D2Client.dll 0x6FB2C11A / 0x6FB2C138: per-speech scroll rate word parsed from TBL line 0. */
+  scrollRate?: number | undefined
+  /** `D2Client.dll 0x6FB2D200`: standalone scroll mode (`0` = object scroll at y=12; `1` = quest-log replay at left-dock `(ox, oy+261)`). */
+  standaloneMode?: 0 | 1 | undefined
   onClose?: (() => void) | undefined
+}
+
+/**
+ * `D2Client.dll 0x6FB2D200`: resolves scrolling speech box rect `(bx, by, boxW, boxH)`.
+ * - Standalone speech (`!npcMenu && speech`): `325 x 112` (`0x145 x 0x70`) anchored at
+ *   mode 0: `x = Math.trunc((vw - 325) / 2), y = 12 (0x0C)`;
+ *   mode 1 (quest-log replay): `x = dockOx, y = dockOy + 261 (0x105)`.
+ * - NPC talking dialog (`npcMenu?.talking`): `325 x 240` anchored to NPC menu position.
+ */
+export function computeNpcSpeechBoxRect113c(
+  npcMenu: NpcMenuState | null,
+  speech: NpcSpeechState | null,
+  viewportWidth: number,
+  viewportHeight: number,
+): { x: number; y: number; w: number; h: number; isStandalone: boolean } {
+  const isStandalone = !npcMenu && speech !== null
+  if (isStandalone) {
+    const boxW = NPC_SPEECH_BOX_W
+    const boxH = STANDALONE_SPEECH_BOX_H
+    if (speech.standaloneMode === 1) {
+      const dockOx = viewportWidth <= 640 ? 0 : Math.floor((viewportWidth - 800) / 2) + 80
+      const dockOy = viewportHeight <= 480 ? 0 : Math.floor((viewportHeight - 600) / 2) + 60
+      return { x: dockOx, y: dockOy + STANDALONE_SPEECH_QUEST_OFFSET_Y, w: boxW, h: boxH, isStandalone: true }
+    }
+    return {
+      x: Math.trunc((viewportWidth - boxW) / 2),
+      y: STANDALONE_SPEECH_TOP_Y,
+      w: boxW,
+      h: boxH,
+      isStandalone: true,
+    }
+  }
+  const anchorX = npcMenu?.x ?? Math.round(viewportWidth / 2)
+  const anchorY = npcMenu?.y ?? Math.round(viewportHeight / 2) - 80
+  const boxW = NPC_SPEECH_BOX_W
+  const boxH = NPC_SPEECH_BOX_H
+  const bx = Math.max(
+    NPC_SPEECH_MIN_X,
+    Math.min(viewportWidth - boxW - NPC_SPEECH_MIN_X, Math.round(anchorX - boxW / 2)),
+  )
+  const by = Math.max(
+    NPC_SPEECH_MIN_Y,
+    Math.min(viewportHeight - NPC_SPEECH_BOTTOM_PAD_Y - boxH, Math.round(anchorY - boxH / 2)),
+  )
+  return { x: bx, y: by, w: boxW, h: boxH, isStandalone: false }
+}
+/**
+ * Scroll rate of a speech from its unstripped TBL string (D2Client.dll 0x6FB2BFB0). A speech with no
+ * TBL string has no rate line; the binary has no such speech, and 0 (no automatic scroll) is used.
+ */
+function speechScrollRateFromRaw113c(rawTblText: string | undefined): number {
+  return rawTblText === undefined ? 0 : parseNpcSpeechScrollRate113c(rawTblText)
+}
+function speechMaxScrollY(lineCount: number): number {
+  return Math.max(0, lineCount * NPC_SPEECH_LINE_HEIGHT_113C - (NPC_SPEECH_BOX_H - 60))
 }
 export function setLanguageImpl(this: WorldPanelsHud, lang: 'en' | 'zh' | 'ENG' | 'CHI'): void {
   if (lang === 'en' || lang === 'ENG') {
@@ -808,6 +904,23 @@ export function setLanguageImpl(this: WorldPanelsHud, lang: 'en' | 'zh' | 'ENG' 
       : this._npcSpeech.topic === 'gossip'
         ? getLocalizedNpcGossip(desc, this.lang, this._npcSpeech.gossipIndex ?? 0)
         : getLocalizedNpcGreetings(desc, this.lang)
+    const rawTbl =
+      this._npcSpeech.topic === 'quest' && this._npcSpeech.stringId && this._npcSpeech.stringId > 0
+        ? resolveNpcDialogueTblText(desc, {
+            topic: 'quest',
+            questStringId: this._npcSpeech.stringId,
+            lang: this.lang,
+            raw: true,
+          })
+        : msgIdTblKey
+          ? resolveNpcDialogueTblText(msgIdTblKey, { lang: this.lang, raw: true })
+          : resolveNpcDialogueTblText(desc, {
+              topic: this._npcSpeech.topic === 'gossip' ? 'gossip' : 'intro',
+              gossipIndex: this._npcSpeech.gossipIndex ?? 0,
+              lang: this.lang,
+              raw: true,
+            })
+    this._npcSpeech.scrollRate = speechScrollRateFromRaw113c(rawTbl)
     const title = getLocalizedNpcName(desc, this.lang)
     this._npcSpeech.title = title
     this._npcSpeech.npcName = title
@@ -897,6 +1010,29 @@ export function openNpcSpeechImpl(
         : effectiveTopic === 'gossip' && gossipTblKey
           ? resolveNpcDialogueTblText(gossipTblKey, { lang: this.lang })
           : undefined)
+  const rawTblForRate =
+    effectiveTopic === 'quest' && validCallerStringId !== undefined && validCallerStringId > 0
+      ? resolveNpcDialogueTblText(descriptor, {
+          topic: 'quest',
+          questStringId: validCallerStringId,
+          lang: this.lang,
+          raw: true,
+        })
+      : effectiveTopic === 'intro' && introTblKey
+        ? resolveNpcDialogueTblText(introTblKey, { lang: this.lang, raw: true })
+        : effectiveTopic === 'gossip' && gossipTblKey
+          ? resolveNpcDialogueTblText(gossipTblKey, { lang: this.lang, raw: true })
+          : sanitizedTextOverride !== undefined
+            ? undefined
+            : resolveNpcDialogueTblText(descriptor, {
+                topic: effectiveTopic === 'gossip' ? 'gossip' : 'intro',
+                gossipIndex: gossipIndex ?? 0,
+                lang: this.lang,
+                raw: true,
+              })
+  // A caller-supplied override is already-stripped body text, not a TBL string: its first line is
+  // not a rate line, so it is never parsed as one.
+  const scrollRate = speechScrollRateFromRaw113c(rawTblForRate)
   const bodyLines = resolvedOverride
     ? resolvedOverride.split('\n')
     : effectiveTopic === 'gossip'
@@ -912,7 +1048,7 @@ export function openNpcSpeechImpl(
     this._npcMenu?.npcId ??
     (this as any).activeNpcId ??
     0
-  const maxScrollY = Math.max(0, lines.length * 16 - (NPC_SPEECH_BOX_H - 60))
+  const maxScrollY = speechMaxScrollY(lines.length)
   this._npcSpeech = {
     npcId,
     descriptor,
@@ -927,6 +1063,7 @@ export function openNpcSpeechImpl(
     maxScrollY,
     lastScrollTimeMs: undefined,
     autoScroll: true,
+    scrollRate,
     onClose,
   }
   if (this._npcMenu) {
@@ -949,12 +1086,22 @@ export function openStandaloneSpeechImpl(
   this: WorldPanelsHud,
   title: string,
   bodyText: string,
-  options?: { stringId?: number; tblKey?: string; onClose?: () => void },
+  options?: { stringId?: number; tblKey?: string; mode?: 0 | 1; onClose?: () => void },
 ): void {
   this._speechOpenedDuringAction = true
   const cleanText = bodyText.replace(/^\d+\r?\n/, '').trim()
   const lines = cleanText.split(/\r?\n/)
-  const maxScrollY = Math.max(0, lines.length * 16 - (NPC_SPEECH_BOX_H - 60))
+  const maxScrollY = Math.max(0, lines.length * NPC_SPEECH_LINE_HEIGHT_113C - (STANDALONE_SPEECH_BOX_H - 24))
+  const standaloneTblKey =
+    options?.tblKey ??
+    (options?.stringId !== undefined && options.stringId > 0
+      ? CANONICAL_NPC_MSG_ID_TO_TBL_KEY[options.stringId]
+      : undefined)
+  const scrollRate = speechScrollRateFromRaw113c(
+    (standaloneTblKey
+      ? resolveNpcDialogueTblText(standaloneTblKey, { lang: this.lang, raw: true })
+      : undefined) ?? bodyText,
+  )
   this._npcSpeech = {
     npcId: 0,
     title,
@@ -967,6 +1114,8 @@ export function openStandaloneSpeechImpl(
     maxScrollY,
     lastScrollTimeMs: undefined,
     autoScroll: true,
+    scrollRate,
+    standaloneMode: options?.mode ?? 0,
     onClose: options?.onClose,
   }
   if (this._npcMenu) {
@@ -1019,7 +1168,7 @@ export function handleNpcSpeechWheelImpl(this: WorldPanelsHud, deltaY: number): 
   const current = this._npcSpeech.scrollY ?? 0
   const maxScroll =
     this._npcSpeech.maxScrollY ||
-    Math.max(0, (this._npcSpeech.lines.length ?? 0) * 16 - (NPC_SPEECH_BOX_H - 62))
+    Math.max(0, (this._npcSpeech.lines.length ?? 0) * NPC_SPEECH_LINE_HEIGHT_113C - (NPC_SPEECH_BOX_H - 62))
   this._npcSpeech.scrollY = Math.max(0, Math.min(maxScroll, current + dir * scrollStep))
   return true
 }
@@ -1030,7 +1179,7 @@ export function handleNpcSpeechKeyDownImpl(this: WorldPanelsHud, key: string): b
     const current = this._npcSpeech.scrollY ?? 0
     const maxScroll =
       this._npcSpeech.maxScrollY ||
-      Math.max(0, (this._npcSpeech.lines.length ?? 0) * 16 - (NPC_SPEECH_BOX_H - 62))
+      Math.max(0, (this._npcSpeech.lines.length ?? 0) * NPC_SPEECH_LINE_HEIGHT_113C - (NPC_SPEECH_BOX_H - 62))
     this._npcSpeech.scrollY = Math.max(0, Math.min(maxScroll, current + 24))
     return true
   }
@@ -1123,6 +1272,7 @@ export function openNpcMenuImpl(
       context?.hasUnidentifiedItems ??
       (context?.unidentifiedItemCount !== undefined ? context.unidentifiedItemCount > 0 : undefined),
     unidentifiedItemCount: context?.unidentifiedItemCount,
+    hasMerc: context?.hasMerc,
     hasDeadMercenary: context?.hasDeadMercenary ?? this.hasDeadMercenary ?? (this.merc ? !this.merc.alive : false),
     deadMercenaryReviveCost:
       context?.deadMercenaryReviveCost ?? this.deadMercenaryReviveCost ?? this.merc?.reviveCost ?? 0,
@@ -1138,7 +1288,9 @@ export function openNpcMenuImpl(
     questMessages: context?.questMessages,
     introPlayed: context?.introPlayed,
     canGoToAct: context?.canGoToAct ?? (this as any).canGoToAct,
-    expansion: context?.expansion,
+    expansion: context?.expansion ?? this.gameExpansion,
+    difficulty: context?.difficulty,
+    respecAvailable: context?.respecAvailable,
   }
   const primaryOptions = this.buildNpcMenuOptions(descriptor, effectiveContext)
   const resolvedUnitId = npcId ?? 0
@@ -1155,6 +1307,13 @@ export function openNpcMenuImpl(
     : 0
   const finalX = isSameOpenMenu && !hasExplicitCoords && !resolvedPos ? existing!.x : Math.round(screenX)
   const finalY = isSameOpenMenu && !hasExplicitCoords && !resolvedPos ? existing!.y : Math.round(screenY)
+
+  if (!isSameNpcSession) {
+    // D2Client.dll 0x6FAFAB1B / 0x6FAF6830: opening a fresh NPC interaction clears any stale
+    // transaction error (`[0x6FBC975B]`) or confirmation (`[0x6FBC9757]`) modal from a prior NPC.
+    this.npcTransactionErrorModal = null
+    this.dismissNpcConfirmDialogs()
+  }
 
   // D2Client.dll 0x6fb53829 -> 0x6fb53370: first selectable line (option index 0) is selected on open,
   // while in-place re-sync of an already-open NPC menu preserves the player's hovered option index (#665).
@@ -1291,6 +1450,9 @@ export function clickNpcMenuOptionImpl(this: WorldPanelsHud, optionId: string, c
       (context.hasUnidentifiedItems !== undefined ||
         context.unidentifiedItemCount !== undefined ||
         context.hasDeadMercenary !== undefined ||
+        context.hasMerc !== undefined ||
+        context.expansion !== undefined ||
+        context.respecAvailable !== undefined ||
         context.includeQuestRewards !== undefined ||
         context.questFlags !== undefined ||
         context.questMessages !== undefined),
@@ -1313,7 +1475,10 @@ export function clickNpcMenuOptionImpl(this: WorldPanelsHud, optionId: string, c
   if (!opt) return false
 
   if (opt.id === 'talk') {
+    // D2Client.dll 0x6FAFA2F0 -> 0x6FAF9D80(0x0D35): clicking 'talk' closes the main menu and opens
+    // ONLY the Talk topic submenu without eagerly allocating scrolling speech ([0x6FBC3A68] stays NULL).
     const talkCtx: NpcMenuContext = {
+      ...menu.context,
       ...context,
       questMessages: context?.questMessages ?? menu.questMessages,
     }
@@ -1324,36 +1489,6 @@ export function clickNpcMenuOptionImpl(this: WorldPanelsHud, optionId: string, c
     menu.options = talkOptions
     menu.hoveredOptionIdx = 0
     menu.talking = false
-
-    const firstQuestMsg = talkCtx.questMessages?.find(
-      (m) => m.stringId > 0 && m.menu !== 3 && !isNpcIntroMessageId(m.stringId),
-    )
-    const questSpeechText = firstQuestMsg
-      ? resolveNpcDialogueTblText(desc, {
-          topic: 'quest',
-          questStringId: firstQuestMsg.stringId,
-          lang: this.lang,
-        })
-      : undefined
-    const lines = questSpeechText ? questSpeechText.split('\n') : getLocalizedNpcGreetings(desc, this.lang)
-    const title = getLocalizedNpcName(desc, this.lang)
-    this._npcSpeech = {
-      npcId: npcUnitId,
-      descriptor: desc,
-      title,
-      npcName: title,
-      text: lines.join('\n'),
-      lines: withNpcSpeechLeadLines(lines),
-      topic: firstQuestMsg ? 'quest' : 'intro',
-      ...(firstQuestMsg ? { stringId: firstQuestMsg.stringId } : {}),
-      scrollY: 0,
-      maxScrollY: Math.max(
-        0,
-        (lines.length + NPC_SPEECH_LEADING_BLANK_LINES) * 16 - (NPC_SPEECH_BOX_H - 60),
-      ),
-      lastScrollTimeMs: undefined,
-      autoScroll: true,
-    }
 
     const hadOnNpcMenuAction = Boolean(this.onNpcMenuAction)
     this.onNpcMenuAction?.('talk', npcUnitId, desc)
@@ -1380,6 +1515,7 @@ export function clickNpcMenuOptionImpl(this: WorldPanelsHud, optionId: string, c
       x: menu.x,
       y: menu.y,
       npcId: npcUnitId,
+      context: menu.context,
     }
     this._npcMenu = null
     this._activePanel = 'hire'
@@ -1420,8 +1556,10 @@ export function clickNpcMenuOptionImpl(this: WorldPanelsHud, optionId: string, c
   }
 
   if (opt.id === 'imbue' || opt.id === 'add_sockets' || opt.id === 'personalize') {
-    this._npcMenu = null
-    this._activePanel = opt.id
+    if (!hadOnNpcMenuAction) {
+      this._npcMenu = null
+      this._activePanel = opt.id
+    }
     return true
   }
 
@@ -1432,26 +1570,28 @@ export function clickNpcMenuOptionImpl(this: WorldPanelsHud, optionId: string, c
   }
 
   if (opt.id === 'respec') {
+    // D2Client.dll 0x6FAFA2A0 -> 0x6FAF9C80(0x2BA0): header line is 0x2BA0 (ResetStatSkillPoints) in gold;
+    // option 0 is 0x0D49 ('ok', callback 0x6FAF90D0), option 1 is 0x0D48 ('cancel', callback 0x6FAF9200).
     this._npcMenu = {
       ...menu,
       submenu: 'respec',
       options: [
         {
           id: 'confirm_respec',
-          strIdx: 11168,
-          label: requireTbl('ResetStatSkillPoints', this.lang),
-          labelZh: requireTbl('ResetStatSkillPoints', 'CHI'),
-          labelEn: requireTbl('ResetStatSkillPoints', 'ENG'),
+          strIdx: 0x0d49,
+          label: requireTbl('ok', this.lang),
+          labelZh: requireTbl('ok', 'CHI'),
+          labelEn: requireTbl('ok', 'ENG'),
         },
         {
           id: 'cancel',
-          strIdx: 4142,
+          strIdx: 0x0d48,
           label: requireTbl('lowercasecancel', this.lang),
           labelZh: requireTbl('lowercasecancel', 'CHI'),
           labelEn: requireTbl('lowercasecancel', 'ENG'),
         },
       ],
-      hoveredOptionIdx: -1,
+      hoveredOptionIdx: 0,
     }
     return true
   }
@@ -1485,9 +1625,7 @@ export function getNpcMenuLayoutImpl(
     { id: 'talk', strIdx: 3381, label: '交談', labelZh: '交談', labelEn: 'talk' },
     { id: 'cancel', strIdx: 4142, label: '取消', labelZh: '取消', labelEn: 'cancel' },
   ]
-  const headerName = this.npcMenu.descriptor
-    ? getLocalizedNpcName(this.npcMenu.descriptor, this.lang)
-    : getLocalizedNpcName(this.npcMenu.npcName, this.lang)
+  const headerName = resolveNpcMenuHeaderText113c(this.npcMenu, this.lang)
   const resolvedFont = font === undefined ? this.defaultFont : font
   return computeNpcDialogLayout(
     headerName,
@@ -1510,19 +1648,13 @@ export function isPointInNpcMenuImpl(
 ): boolean {
   if (!this.npcMenu && !this._npcSpeech) return false
   if (this.npcMenu?.talking || (!this.npcMenu && this._npcSpeech !== null)) {
-    const anchorX = this.npcMenu?.x ?? Math.round(viewportWidth / 2)
-    const anchorY = this.npcMenu?.y ?? Math.round(viewportHeight / 2) - 80
-    const boxW = NPC_SPEECH_BOX_W
-    const boxH = NPC_SPEECH_BOX_H
-    const bx = Math.max(
-      NPC_SPEECH_MIN_X,
-      Math.min(viewportWidth - boxW - NPC_SPEECH_MIN_X, Math.round(anchorX - boxW / 2)),
+    const rect = computeNpcSpeechBoxRect113c(this.npcMenu, this._npcSpeech, viewportWidth, viewportHeight)
+    return (
+      logicalX >= rect.x &&
+      logicalX <= rect.x + rect.w &&
+      logicalY >= rect.y &&
+      logicalY <= rect.y + rect.h
     )
-    const by = Math.max(
-      NPC_SPEECH_MIN_Y,
-      Math.min(viewportHeight - NPC_SPEECH_BOTTOM_PAD_Y - boxH, Math.round(anchorY - boxH / 2)),
-    )
-    return logicalX >= bx && logicalX <= bx + boxW && logicalY >= by && logicalY <= by + boxH
   }
   if (!this.npcMenu) return false
   const layout = this.getNpcMenuLayout(font, viewportWidth, viewportHeight)
@@ -1577,9 +1709,7 @@ export function handleNpcMenuClickImpl(
     { id: 'talk', strIdx: 3381, label: '交談', labelZh: '交談', labelEn: 'talk' },
     { id: 'cancel', strIdx: 4142, label: '取消', labelZh: '取消', labelEn: 'cancel' },
   ]
-  const headerName = this.npcMenu.descriptor
-    ? getLocalizedNpcName(this.npcMenu.descriptor, this.lang)
-    : getLocalizedNpcName(this.npcMenu.npcName, this.lang)
+  const headerName = resolveNpcMenuHeaderText113c(this.npcMenu, this.lang)
   const resolvedFont = font === undefined ? this.defaultFont : font
   const layout = computeNpcDialogLayout(
     headerName,
@@ -1662,18 +1792,11 @@ export function drawNpcMenuImpl(
         ? getLocalizedNpcName(this.npcMenu.descriptor, this.lang)
         : getLocalizedNpcName(this.npcMenu.npcName, this.lang)
       : (this._npcSpeech?.title ?? '')
-    const anchorX = this.npcMenu?.x ?? Math.round(viewportWidth / 2)
-    const anchorY = this.npcMenu?.y ?? Math.round(viewportHeight / 2) - 80
-    const boxW = NPC_SPEECH_BOX_W
-    const boxH = NPC_SPEECH_BOX_H
-    const bx = Math.max(
-      NPC_SPEECH_MIN_X,
-      Math.min(viewportWidth - boxW - NPC_SPEECH_MIN_X, Math.round(anchorX - boxW / 2)),
-    )
-    const by = Math.max(
-      NPC_SPEECH_MIN_Y,
-      Math.min(viewportHeight - NPC_SPEECH_BOTTOM_PAD_Y - boxH, Math.round(anchorY - boxH / 2)),
-    )
+    const speechRect = computeNpcSpeechBoxRect113c(this.npcMenu, this._npcSpeech, viewportWidth, viewportHeight)
+    const boxW = speechRect.w
+    const boxH = speechRect.h
+    const bx = speechRect.x
+    const by = speechRect.y
 
     drawStoneBoxFrame(ctx, bx, by, boxW, boxH, boxPiecesImg)
 
@@ -1693,10 +1816,12 @@ export function drawNpcMenuImpl(
     const bodyText = dialogLines.join('\n')
     // D2Client.dll 0x6fb2bcbd: left/right text margin is 0x10 (16px) inside 0x145 (325px) box.
     const textW = boxW - 32
-    const textH = boxH - 64
+    const hasHeader = Boolean(talkHeaderName)
+    const textH = hasHeader ? boxH - 64 : boxH - 20
     const textX = bx + 16
-    const textY = by + 44
-    const lineH = 16
+    const textY = hasHeader ? by + 44 : by + 10
+    // D2Client.dll 0x6FB2BCDF..0x6FB2BCEA: one speech line is 0x4800 >> 10 = 18 px.
+    const lineH = NPC_SPEECH_LINE_HEIGHT_113C
     // D2FontRenderer.drawText treats y as the alphabetic baseline (glyph ascent = 12px, descent = 2px).
     // Offset baseline by 13px from lineTop so Line 0 renders at [textY + 1, textY + 15] inside clip rect.
     const baselineOffset = 13
@@ -1713,17 +1838,18 @@ export function drawNpcMenuImpl(
         this._npcSpeech.autoScroll = true
       }
 
-      // D2Client.dll 0x6fb2bb86: initialize tick timestamp on the first rendered frame (dt = 0).
+      // D2Client.dll 0x6FB2BB86..0x6FB2BB93: the first drawn frame only latches the start tick.
+      // Later frames recompute the offset from the start tick (0x6FB2BB9A..0x6FB2BBE8); it is not
+      // accumulated per frame. `lastScrollTimeMs` holds that start tick (+0x1E).
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
       if (this._npcSpeech.lastScrollTimeMs === undefined) {
         this._npcSpeech.lastScrollTimeMs = now
-      } else {
-        const dt = Math.max(0, (now - this._npcSpeech.lastScrollTimeMs) / 1000)
-        this._npcSpeech.lastScrollTimeMs = now
-
-        if (this._npcSpeech.autoScroll && this._npcSpeech.scrollY < maxScrollY) {
-          this._npcSpeech.scrollY = Math.min(maxScrollY, this._npcSpeech.scrollY + dt * 16)
-        }
+      } else if (this._npcSpeech.autoScroll) {
+        const px = npcSpeechScrollPixels113c(
+          now - this._npcSpeech.lastScrollTimeMs,
+          this._npcSpeech.scrollRate ?? 0,
+        )
+        this._npcSpeech.scrollY = Math.min(maxScrollY, px)
       }
     }
 
@@ -1749,9 +1875,7 @@ export function drawNpcMenuImpl(
   }
   if (!this.npcMenu) return
 
-  const headerName = this.npcMenu.descriptor
-    ? getLocalizedNpcName(this.npcMenu.descriptor, this.lang)
-    : getLocalizedNpcName(this.npcMenu.npcName, this.lang)
+  const headerName = resolveNpcMenuHeaderText113c(this.npcMenu, this.lang)
   const opts = this.npcMenu.options ?? [
     { id: 'talk', strIdx: 3381, label: '交談', labelZh: '交談', labelEn: 'talk' },
     { id: 'cancel', strIdx: 4142, label: '取消', labelZh: '取消', labelEn: 'cancel' },

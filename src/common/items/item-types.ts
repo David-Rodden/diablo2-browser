@@ -479,3 +479,31 @@ export function isItemInactive113c(
   return (raw & ITEM_INACTIVE_FLAGS_MASK_113C) !== 0
 }
 
+/**
+ * Compiled 1.13c `ItemTypes.txt` numeric ID -> 4-char type code table (103 entries; the D2 `.txt` compiler
+ * omits the `"Expansion"` separator row, so `jewl = 58`, `h2h = 67`, `h2h2 = 88`, matching `D2Common.dll`
+ * `ITEMS_CheckItemTypeId` and `D2Client.dll 0x6FB6C430` layered stat `348` lookup).
+ */
+export const ITEM_TYPE_ID_TO_CODE_113C: readonly string[] = [
+  /*   0 */ '', '', 'shie', 'tors', 'gold', 'bowq', 'xboq', 'play', 'herb', 'poti',
+  /*  10 */ 'ring', 'elix', 'amul', 'char', '', 'boot', 'glov', '', 'book', 'belt',
+  /*  20 */ 'gem', 'torc', 'scro', '', 'scep', 'wand', 'staf', 'bow', 'axe', 'club',
+  /*  30 */ 'swor', 'hamm', 'knif', 'spea', 'pole', 'xbow', 'mace', 'helm', 'tpot', 'ques',
+  /*  40 */ 'body', 'key', 'tkni', 'taxe', 'jave', 'weap', 'mele', 'miss', 'thro', 'comb',
+  /*  50 */ 'armo', 'shld', 'misc', 'sock', 'seco', 'rod', 'misl', 'blun', 'jewl', 'clas',
+  /*  60 */ 'amaz', 'barb', 'necr', 'pala', 'sorc', 'assn', 'drui', 'h2h', 'orb', 'head',
+  /*  70 */ 'ashd', 'phlm', 'pelt', 'cloa', 'rune', 'circ', 'hpot', 'mpot', 'rpot', 'spot',
+  /*  80 */ 'apot', 'wpot', 'scha', 'mcha', 'lcha', 'abow', 'aspe', 'ajav', 'h2h2', 'mboq',
+  /*  90 */ 'mxbq', 'gem0', 'gem1', 'gem2', 'gem3', 'gem4', 'gema', 'gemd', 'geme', 'gemr',
+  /* 100 */ 'gems', 'gemt', 'gemz',
+]
+
+/** Resolves a compiled 1.13c `ItemTypes.txt` numeric ID to its type code (returns `undefined` if unknown/blank). */
+export function getItemTypeCodeById113c(typeId: number): string | undefined {
+  if (!Number.isInteger(typeId) || typeId < 0 || typeId >= ITEM_TYPE_ID_TO_CODE_113C.length) {
+    return undefined
+  }
+  const code = ITEM_TYPE_ID_TO_CODE_113C[typeId]
+  return code ? code : undefined
+}
+

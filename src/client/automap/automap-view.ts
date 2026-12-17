@@ -47,7 +47,7 @@ export function formatAutomapExitLabel(
 export interface MinimapEntityDot {
   readonly worldX: number
   readonly worldY: number
-  readonly kind: 'ally' | 'monster' | 'corpse' | 'npc'
+  readonly kind: 'ally' | 'hostile' | 'monster' | 'corpse' | 'npc'
   readonly name?: string | undefined
 }
 
@@ -936,14 +936,33 @@ export class AutomapView {
         continue
       }
       if (u.kind === 'player') {
+        const uAny = u as { isPartyMember?: boolean; isHostile?: boolean; isLocalPlayer?: boolean; corpseOwnerId?: number; id?: number; ownerId?: number }
         const isDeadPlayer =
           Boolean(u.isCorpse) ||
           u.mode === 17 ||
           u.mode === 0
+        if (isDeadPlayer) {
+          // D2Client.dll 0x6FB116EA..0x6FB11714 & 0x6FB11A25: only emit corpse when mode==17 and owner matches.
+          const owner = uAny.corpseOwnerId ?? uAny.ownerId
+          let localId: number | undefined
+          for (const x of units) {
+            const xAny = x as { isLocalPlayer?: boolean; id?: number }
+            if (xAny.isLocalPlayer) {
+              localId = xAny.id
+              break
+            }
+          }
+          if (u.mode !== 17 || owner === undefined || localId === undefined || owner !== localId) {
+            continue
+          }
+          entityDots.push({ worldX, worldY, kind: 'corpse', name: u.name })
+          continue
+        }
+        const isHostile = Boolean(uAny.isHostile) || (uAny.isPartyMember === false && !uAny.isLocalPlayer)
         entityDots.push({
           worldX,
           worldY,
-          kind: isDeadPlayer ? 'corpse' : 'ally',
+          kind: isHostile ? 'hostile' : 'ally',
           name: u.name,
         })
       } else if (u.kind === 'monster') {

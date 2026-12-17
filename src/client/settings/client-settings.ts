@@ -30,6 +30,7 @@ export {
   createDefaultKeyBindings,
   DEFAULT_KEY_BINDINGS,
   formatKeyBindingCode,
+  loadKeyBindingsFromDefaultKeyBinary113c,
   matchesKeyBinding,
   normalizeKeyEventToBindingCode,
   sanitizeKeyBindings,

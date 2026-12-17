@@ -310,37 +310,36 @@ describe('Diablo II v1.13c Automap Table & Cell Lookup (R1)', () => {
       }),
     ).toBe(-1)
 
-    // 4. Object overrides (0x6fb11d00, 0x6fb10c40 & BH.dll 0x101a94e0)
-    expect(resolveObjectAutomapCellId({ objectClassId: 267, autoMapCol: 0 })).toBe(319)
-    expect(resolveObjectAutomapCellId({ objectClassId: 26, autoMapCol: 0 })).toBe(267)
-    expect(resolveObjectAutomapCellId({ objectClassId: 59, autoMapCol: 0 })).toBe(306)
+    // 4. Object overrides (D2Client.dll 0x6FB11D00..0x6FB11DF0: strictly AutoMap > 0 + 3 binary gates; no maphack overrides)
+    expect(resolveObjectAutomapCellId({ objectClassId: 267, autoMapCol: 0 })).toBe(-1)
+    expect(resolveObjectAutomapCellId({ objectClassId: 267, autoMapCol: 319, levelId: 1 })).toBe(-1) // Act 1 (act0=0) suppressed
+    expect(resolveObjectAutomapCellId({ objectClassId: 267, autoMapCol: 319, levelId: 40 })).toBe(-1) // Act 2 (act0=1) suppressed
+    expect(resolveObjectAutomapCellId({ objectClassId: 267, autoMapCol: 319, levelId: 75 })).toBe(319) // Act 3 (act0=2) allowed
+    expect(resolveObjectAutomapCellId({ objectClassId: 267, autoMapCol: 319, levelId: 103 })).toBe(319) // Act 4 (act0=3) allowed
+    expect(resolveObjectAutomapCellId({ objectClassId: 267, autoMapCol: 319, levelId: 109 })).toBe(-1) // Act 5 (act0=4) suppressed
+    expect(resolveObjectAutomapCellId({ objectClassId: 26, autoMapCol: 0 })).toBe(-1)
+    expect(resolveObjectAutomapCellId({ objectClassId: 59, autoMapCol: 0 })).toBe(-1)
     expect(resolveObjectAutomapCellId({ objectClassId: 60, autoMapCol: 0, levelId: 4, mode: 0 })).toBe(-1)
-    expect(resolveObjectAutomapCellId({ objectClassId: 60, autoMapCol: 0, levelId: 4, mode: 2 })).toBe(300)
-    expect(resolveObjectAutomapCellId({ objectClassId: 60, autoMapCol: 0, levelId: 39, mode: 2 })).toBe(306)
-    expect(resolveObjectAutomapCellId({ objectClassId: 152, autoMapCol: 0, levelId: 66 })).toBe(300)
-    expect(resolveObjectAutomapCellId({ objectClassId: 268, autoMapCol: 0 })).toBe(309)
-    expect(resolveObjectAutomapCellId({ objectClassId: 371, autoMapCol: 0 })).toBe(301)
-    expect(resolveObjectAutomapCellId({ objectClassId: 376, autoMapCol: 0, levelId: 107 })).toBe(376)
-    expect(resolveObjectAutomapCellId({ objectClassId: 405, autoMapCol: 0 })).toBe(319)
-    expect(resolveObjectAutomapCellId({ objectClassId: 406, autoMapCol: 0 })).toBe(319)
-    expect(resolveObjectAutomapCellId({ objectClassId: 407, autoMapCol: 0 })).toBe(319)
-    expect(resolveObjectAutomapCellId({ objectClassId: 460, autoMapCol: 0, levelId: 114 })).toBe(1468)
-    expect(resolveObjectAutomapCellId({ objectClassId: 580, autoMapCol: 0, levelId: 79 })).toBe(318)
-    expect(resolveObjectAutomapCellId({ objectClassId: 580, autoMapCol: 0, levelId: 80 })).toBe(-1)
+    expect(resolveObjectAutomapCellId({ objectClassId: 60, autoMapCol: 0, levelId: 4, mode: 2 })).toBe(-1)
+    expect(resolveObjectAutomapCellId({ objectClassId: 152, autoMapCol: 0, levelId: 66 })).toBe(-1)
+    expect(resolveObjectAutomapCellId({ objectClassId: 376, autoMapCol: 0, levelId: 107 })).toBe(-1)
+    expect(resolveObjectAutomapCellId({ objectClassId: 460, autoMapCol: 0, levelId: 114 })).toBe(-1)
+    expect(resolveObjectAutomapCellId({ objectClassId: 580, autoMapCol: 0, levelId: 79 })).toBe(-1)
     expect(resolveObjectAutomapCellId({ objectClassId: 366, autoMapCol: 308, mode: 2 })).toBe(308)
+    expect(resolveObjectAutomapCellId({ objectClassId: 366, autoMapCol: 308, mode: 0 })).toBe(-1)
     expect(resolveObjectAutomapCellId({ objectClassId: 402, autoMapCol: 307, levelId: 74 })).toBe(307)
-    expect(resolveObjectAutomapCellId({ objectClassId: 402, autoMapCol: 0, levelId: 74 })).toBe(307)
+    expect(resolveObjectAutomapCellId({ objectClassId: 402, autoMapCol: 0, levelId: 74 })).toBe(-1)
     expect(resolveObjectAutomapCellId({ objectClassId: 402, autoMapCol: 307, levelId: 46 })).toBe(-1)
     expect(resolveObjectAutomapCellId({ objectClassId: 402, autoMapCol: 307, levelId: 75 })).toBe(-1)
     expect(resolveObjectAutomapCellId({ objectClassId: 119, autoMapCol: 0 })).toBe(-1)
     expect(resolveObjectAutomapCellId({ objectClassId: 1, autoMapCol: 0 })).toBe(-1)
 
-    // 5. Monster overrides (0x6fb11dfd, 0x6fb10ef0 & BH.dll 0x101a94e0)
+    // 5. Monster overrides (D2Client.dll 0x6FB11DFD: automapCel > 0 when alive & !noMap; no hardcoded Cain/Izual overrides)
     for (const cainId of [146, 254, 265, 266, 473, 532, 540]) {
-      expect(resolveMonsterAutomapCellId({ monsterClassId: cainId, automapCel: 0, noMap: true })).toBe(267)
+      expect(resolveMonsterAutomapCellId({ monsterClassId: cainId, automapCel: 0, noMap: true })).toBe(-1)
     }
-    expect(resolveMonsterAutomapCellId({ monsterClassId: 256, automapCel: 0, noMap: true })).toBe(300)
-    expect(resolveMonsterAutomapCellId({ monsterClassId: 745, automapCel: 0, noMap: true })).toBe(745)
+    expect(resolveMonsterAutomapCellId({ monsterClassId: 256, automapCel: 0, noMap: true })).toBe(-1)
+    expect(resolveMonsterAutomapCellId({ monsterClassId: 745, automapCel: 0, noMap: true })).toBe(-1)
     expect(resolveMonsterAutomapCellId({ monsterClassId: 256, automapCel: 0, isAlive: false })).toBe(-1)
     expect(resolveMonsterAutomapCellId({ monsterClassId: 146, automapCel: 267, isAlive: false })).toBe(-1)
     expect(resolveMonsterAutomapCellId({ monsterClassId: 150, automapCel: 280, noMap: false })).toBe(280)

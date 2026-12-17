@@ -5,7 +5,12 @@
  * with Primary & Secondary key slots, conflict resolution, and localStorage persistence.
  */
 
-import { D2_CMD, defaultBindingCodesForCommand } from './default-key-113c.ts';
+import {
+  D2_CMD,
+  defaultBindingCodesForCommand,
+  parseDefaultKeyFile113c,
+  vkToBindingCode,
+} from './default-key-113c.ts';
 
 export type ControlActionId =
   | 'characterScreen'
@@ -160,7 +165,10 @@ export const SAY_MESSAGE_PHRASE_113C: Readonly<Partial<Record<ControlActionId, n
 
 export const CONTROL_ACTION_IDS: readonly ControlActionId[] = CONTROL_ACTION_DEFINITIONS.map((d) => d.id);
 
-export function createDefaultKeyBindings(): KeyBindingsConfig {
+export function createDefaultKeyBindings(rawDefaultKeyBytes?: Uint8Array | null): KeyBindingsConfig {
+  if (rawDefaultKeyBytes !== undefined) {
+    return loadKeyBindingsFromDefaultKeyBinary113c(rawDefaultKeyBytes);
+  }
   const result = {} as KeyBindingsConfig;
   for (const def of CONTROL_ACTION_DEFINITIONS) {
     result[def.id] = {
@@ -212,6 +220,20 @@ export function sanitizeKeyBindings(raw: unknown): KeyBindingsConfig {
         continue;
       }
       defaults[def.id] = { primary, secondary };
+    }
+  }
+  // D2Client.dll 0x6FAEA730 (0x6FAEA800..0x6FAEA830 `LoadCharKeyBindings`):
+  // exhaustive pairwise duplicate-VK scan across all 114 non-empty slots; if any two distinct
+  // slots share the same binding code, reject the corrupted binding set and reset to defaults.
+  const seen = new Set<string>();
+  for (const def of CONTROL_ACTION_DEFINITIONS) {
+    const slot = defaults[def.id];
+    for (const code of [slot.primary, slot.secondary]) {
+      if (code === null) continue;
+      if (seen.has(code)) {
+        return createDefaultKeyBindings();
+      }
+      seen.add(code);
     }
   }
   return defaults;
@@ -294,6 +316,12 @@ export function formatKeyBindingCode(code: string | null, locale: 'en' | 'zh' = 
       return 'R-Ctrl';
     case 'Control':
       return 'Ctrl';
+    case 'MouseMiddle':
+      return locale === 'zh' ? '滑鼠中鍵' : 'Middle Mouse';
+    case 'MouseBack':
+      return locale === 'zh' ? '滑鼠鍵 4' : 'Mouse 4';
+    case 'MouseForward':
+      return locale === 'zh' ? '滑鼠鍵 5' : 'Mouse 5';
     case 'WheelUp':
       return locale === 'zh' ? '滾輪向上' : 'Mouse Wheel Up';
     case 'WheelDown':
@@ -444,4 +472,24 @@ export function clearKeyBindingSlot(
   const next = cloneKeyBindings(bindings);
   next[actionId][slotType] = null;
   return next;
+}
+
+/**
+ * Loads `KeyBindingsConfig` directly from a 1.13c `default.key` binary buffer via
+ * `parseDefaultKeyFile113c` (`D2Client.dll 0x6FAE9910`, falling back to `0x6FBA4A98`)
+ * and validates/sanitizes all 57 commands (`D2Client.dll 0x6FAEA730`).
+ */
+export function loadKeyBindingsFromDefaultKeyBinary113c(
+  rawBytes?: Uint8Array | null,
+): KeyBindingsConfig {
+  const table = parseDefaultKeyFile113c(rawBytes);
+  const loaded: Record<string, KeyBindingSlot> = {};
+  for (const d of CONTROL_ACTION_DEFINITIONS) {
+    const pair = table[d.cmdId];
+    loaded[d.id] = {
+      primary: pair ? vkToBindingCode(pair[0]) : d.defaultPrimary,
+      secondary: pair ? vkToBindingCode(pair[1]) : d.defaultSecondary,
+    };
+  }
+  return sanitizeKeyBindings(loaded);
 }

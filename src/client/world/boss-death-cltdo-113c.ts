@@ -29,6 +29,63 @@
 import { d2Rand, type D2Seed } from '../../common/drlg/light-grid.ts'
 import type { Traj3dZ } from './quest-fx-horadric-113c.ts'
 import { SEED_RollLimitedRandomNumber, type D2SeedStrc } from '../../common/rng/d2-rng.ts'
+import { MONSTATS_113C_ROWS } from '../../common/units/monstats-113c-data.ts'
+
+/**
+ * 1.13c `D2Common.dll #10065` (`0x6FD6A330..0x6FD6A38C`, populated by `0x6FDA38E0`):
+ * 4-entry direction table at `D2Common:0x6FDE4E78` indexed by `D2MonStatsTxt+0x4B` (`nChainPos`,
+ * the 0-based index of the monster along its `BaseId -> NextInClass` chain in `MonStats.txt`).
+ */
+const MONSTER_CHAIN_DIR_TABLE_0x6FDE4E78: readonly (readonly [number, number])[] = [
+  [0, 1],
+  [1, 0],
+  [1, 0],
+  [-1, 0],
+]
+
+let _monChainPosMap: ReadonlyMap<number, number> | undefined
+
+function getMonChainPosMap113c(): ReadonlyMap<number, number> {
+  if (_monChainPosMap !== undefined) return _monChainPosMap
+  const hcById = new Map<string, number>()
+  for (const r of MONSTATS_113C_ROWS) {
+    hcById.set(r.id, r.hcIdx)
+  }
+  const baseByHc = new Map<number, number>()
+  const nextByHc = new Map<number, number>()
+  for (const r of MONSTATS_113C_ROWS) {
+    baseByHc.set(r.hcIdx, hcById.get(r.baseId) ?? r.hcIdx)
+    nextByHc.set(r.hcIdx, r.nextInClass ? (hcById.get(r.nextInClass) ?? -1) : -1)
+  }
+  const out = new Map<number, number>()
+  for (const r of MONSTATS_113C_ROWS) {
+    let cur = baseByHc.get(r.hcIdx) ?? r.hcIdx
+    let pos = 0
+    const seen = new Set<number>()
+    while (cur >= 0 && !seen.has(cur) && pos < 256) {
+      seen.add(cur)
+      if (cur === r.hcIdx) {
+        out.set(r.hcIdx, pos)
+        break
+      }
+      const nxt = nextByHc.get(cur) ?? -1
+      if (nxt === cur) break
+      cur = nxt
+      pos += 1
+    }
+  }
+  _monChainPosMap = out
+  return out
+}
+
+/**
+ * 1.13c `D2Common.dll #10065` (`0x6FD6A330`): resolves the catapult / overseer trajectory direction vector
+ * from `MonStats.txt` `BaseId -> NextInClass` chain position (`nChainPos` 0..3 -> `0x6FDE4E78`).
+ */
+export function getMonsterChainDirection0x6FD6A330(classId: number): readonly [number, number] {
+  const pos = getMonChainPosMap113c().get(classId) ?? 0
+  return MONSTER_CHAIN_DIR_TABLE_0x6FDE4E78[pos >= 0 && pos < 4 ? pos : 0]!
+}
 
 /** 0x6fb02320: SetTargetX(brdeathcontrol, 0x32). */
 export const BR_DEATH_CONTROL_INITIAL_COUNTDOWN = 50
@@ -75,9 +132,33 @@ export function overseerControlBallStart(seed: D2Seed, ownerX: number, ownerY: n
   return { x, y }
 }
 
-/** 0x6fb641a5 / 0x6fb641ce: z = 0xc8000 (400 px), vz = 0xffff8000 (-16 px per frame); the record's target z is 0. */
-export function catapultBallTraj3d(): Traj3dZ {
-  return { z: 0xc8000, vz: -0x8000, az: 0, targetZ: 0, rising: false, stopped: false }
+/**
+ * 0x6fb64143..0x6fb641ce: diagonal 3D trajectory for overseercontrol catapult balls (`0x6fb63fc0`).
+ * Projects owner facing vector `(vx, vy)` via `D2Common.#10265` (`isoX = (a - b) * 16`, `isoY = (a + b) * 8`):
+ * starts at `(-25*vx, -25*vy, z = 400 px)` and advances by `(vx, vy, vz = -16 px)` per frame toward `(0, 0, 0)`.
+ */
+export function catapultBallTraj3d(vx = 0, vy = 0): Traj3dZ {
+  if (vx === 0 && vy === 0) {
+    return { z: 0xc8000, vz: -0x8000, az: 0, targetZ: 0, rising: false, stopped: false }
+  }
+  const posIsoX = (-25 * vx - -25 * vy) * 16
+  const posIsoY = (-25 * vx + -25 * vy) * 8
+  const velIsoX = (vx - vy) * 16
+  const velIsoY = (vx + vy) * 8
+  return {
+    x: posIsoX << 11,
+    y: posIsoY << 11,
+    z: 0xc8000,
+    vx: velIsoX << 11,
+    vy: velIsoY << 11,
+    vz: -0x8000,
+    az: 0,
+    targetX: 0,
+    targetY: 0,
+    targetZ: 0,
+    rising: false,
+    stopped: false,
+  }
 }
 
 /** 0x6fb6876a..0x6fb687e9: the brdeathlightningbolt target offset for CltParam1 = P. */
@@ -250,10 +331,11 @@ export const NIHLATHAK_MONSTER_CLASS = 0x20e
 /** Missiles.txt 606 `nehlithakcontrol` and 603 `nihlithak1` created by event 17 (0x6fb02b33 / 0x6fb02b45). */
 export const NEHLITHAK_CONTROL_MISSILE = 0x25e
 export const NIHLITHAK1_MISSILE = 0x25b
-/** Missiles.txt 607 `nehlithakswoosh`; 608..611 `nehlithakdebris1..4`; 617 `nehlithakhole`; 285 `brdeathlightningbolt`. */
+/** Missiles.txt 607 `nehlithakswoosh`; 608..611 `nehlithakdebris1..4`; 617 `nehlithakhole`; 618 `nehlithakholelight`; 285 `brdeathlightningbolt`. */
 export const NEHLITHAK_SWOOSH_MISSILE = 0x25f
 export const NEHLITHAK_DEBRIS1_MISSILE = 0x260
 export const NEHLITHAK_HOLE_MISSILE = 0x269
+export const NEHLITHAK_HOLE_LIGHT_MISSILE = 0x26a
 export const NEHLITHAK_BOLT_MISSILE = 0x11d
 
 /** 0x6fb63d60 step tables (stack, k = RAND() & 3): dx = {1, 0, -1, 0}, dy = {0, 1, 0, -1}. */
@@ -346,4 +428,50 @@ export function durielDeathPhase113c(rem: number): { readonly threshold: number;
     }
   }
   return DURIEL_DEATH_PHASES_113C[4]!
+}
+
+/**
+ * 1.13c `D2Client.dll` `0x6FB83688..0x6FB836D0` 6-row phase table for `MissCltDoFunc[32]` (`radamentdeath`, `0x6FB62340`):
+ * `{ threshold, interval, boltCount }` (`int32[3]`). Selects the first row with `rem > threshold` across rows 0..4,
+ * falling back to row 5 `{ 0, 100, 0 }`. When `rem % interval === 0`, spawns `radamenthandofgod` (#348) at controller
+ * origin with `TargetX = boltCount` and `TargetY = rem` (`0x6FB62452..0x6FB62468`).
+ */
+export const RADAMENT_DEATH_PHASES_113C = Object.freeze([
+  { threshold: 300, interval: 25, boltCount: 1 },
+  { threshold: 250, interval: 10, boltCount: 3 },
+  { threshold: 100, interval: 8, boltCount: 4 },
+  { threshold: 75, interval: 6, boltCount: 4 },
+  { threshold: 30, interval: 4, boltCount: 3 },
+  { threshold: 0, interval: 100, boltCount: 0 },
+] as const)
+
+export function radamentDeathPhase113c(rem: number): {
+  readonly threshold: number
+  readonly interval: number
+  readonly boltCount: number
+} {
+  for (let i = 0; i < 5; i++) {
+    if (rem > RADAMENT_DEATH_PHASES_113C[i]!.threshold) {
+      return RADAMENT_DEATH_PHASES_113C[i]!
+    }
+  }
+  return RADAMENT_DEATH_PHASES_113C[5]!
+}
+
+/**
+ * 1.13c `D2Client.dll` `0x6FB60000` (`andycontrol0` fire column intensity ramp, called by `0x6FB6C210`):
+ * Given `elapsed` (`#10985`) and `range` (`350`), returns the fire-column intensity level (`1..12`):
+ * - `elapsed < 30`: `1`
+ * - `elapsed < 85`: `trunc((elapsed - 15) / 4)`
+ * - `elapsed < range - 50` (`300`): `12`
+ * - `elapsed < range` (`350`): `12 - trunc((elapsed - (range - 50)) / 4)`
+ * - else: `1`
+ */
+export function andyFireColRamp113c(elapsed: number, range = 350): number {
+  if (elapsed < 30) return 1
+  if (elapsed < 85) return Math.trunc((elapsed - 15) / 4)
+  const decayStart = range - 50
+  if (elapsed < decayStart) return 12
+  if (elapsed < range) return Math.max(0, 12 - Math.trunc((elapsed - decayStart) / 4))
+  return 1
 }

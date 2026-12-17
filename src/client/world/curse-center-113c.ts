@@ -47,6 +47,7 @@ export function tickCurseCenter113c(
   spawnMissileByKey: SpawnMissileFn,
   unit: ClientUnit,
   elapsed: number,
+  hasRoomAt?: (x: number, y: number) => boolean,
 ): CurseCenterTickResult113c {
   const row = missileCltColsByName113c(unit.missileKey ?? '')
   if (row === undefined) {
@@ -77,19 +78,31 @@ export function tickCurseCenter113c(
   if (!isCurseCenterWaveTick113c(elapsed, cltParam1)) {
     return { removeMissile: false }
   }
-  // The client missile's own seed drives the scatter RAND (unit +0x20). Its initial value is not modelled; derive a
-  // deterministic per-missile seed once so the three waves continue one RAND stream like the original.
-  if (unit.missileSeed === undefined) {
-    unit.missileSeed = { lo: (Math.imul(unit.id + 1, 0x6ac690c5) ^ (unit.startedAtTick ?? 0)) >>> 0, hi: 666 }
-  }
-  const points = computeCurseScatterPoints113c(unit.x, unit.y, radius, unit.missileSeed)
-  for (const p of points) {
-    spawnMissileByKey(subKey, p.x, p.y, p.x, p.y, {
-      ownerType: unit.ownerType,
-      ownerId: unit.ownerId,
-      sourceSkillId: unit.sourceSkillId,
-      skillLevel: unit.skillLevel,
-    })
+  // 0x6fb66d40 uses unit.seed; keep deterministic fallback if missileSeed was pre-seeded by tests.
+  const scatterSeed = unit.missileSeed ?? unit.seed
+  const subCols = missileCltColsByName113c(subKey)
+  const subRandStart = subCols?.randStart ?? 0
+  const cx = Math.floor(unit.x)
+  const cy = Math.floor(unit.y)
+  const { chance, step } = curseScatterParams113c(radius)
+  const r2 = radius * radius
+  for (let dy = -radius; dy <= radius; dy += step) {
+    for (let dx = -radius; dx <= radius; dx += step) {
+      if (dx * dx + dy * dy > r2) continue
+      if (chance > 0 && d2Rand(scatterSeed, chance) !== 0) continue
+      const sx = cx + dx
+      const sy = cy + dy
+      const rs = subRandStart > 0 ? d2Rand(scatterSeed, subRandStart) : undefined
+      if (hasRoomAt && !hasRoomAt(sx, sy)) continue
+      spawnMissileByKey(subKey, sx, sy, sx, sy, {
+        ...(subCols !== undefined ? { classId: subCols.id } : {}),
+        ownerType: unit.ownerType,
+        ownerId: unit.ownerId,
+        sourceSkillId: unit.sourceSkillId,
+        skillLevel: unit.skillLevel,
+        ...(rs !== undefined ? { startFrameOffset: rs } : {}),
+      })
+    }
   }
   return { removeMissile: false }
 }

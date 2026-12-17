@@ -491,44 +491,15 @@ describe('Milestone M5 (Issue #150): Camp Town Stash Entities Across 5 Acts & 6x
         mockFont,
       )
 
-      const titleCall = drawTextCalls.find(c => c.text.includes('你的私人儲藏箱')) // tbl 'bank'
-      const goldCall = drawTextCalls.find(c => c.text.includes('儲藏起來的金錢：')) // tbl 'strGoldInStash'
-
-      expect(titleCall).toBeDefined()
+      // D2Client.dll 0x6FB3CFB0(0) (`0x6FB3D137..0x6FB3D2DF`): renders plain '%d' STAT_GOLDBANK
+      // left-aligned in Font16 at (ox + 0xA5, oy + 40 LoD), without fabricated title or prefix text.
+      const goldCall = drawTextCalls.find(c => c.text === '2500000')
       expect(goldCall).toBeDefined()
-
-      // 1. Top title must be centered in the right compartment (relX = 97..247 -> center ox + 172 = 252)
-      // and vertically centered in relY = 24..38 (alphabetic baseline oy + 35 = 95)
-      expect(titleCall!.x).toBe(STASH_HEADER_TOP_RECESS.textX)
-      expect(titleCall!.y).toBe(STASH_HEADER_TOP_RECESS.textY)
-      expect(titleCall!.opts?.font).toBe('font8')
-      expect(titleCall!.opts?.color).toBe('gold')
-      expect(titleCall!.opts?.align).toBe('center')
-
-      // Verify title glyph vertical span [y - 9, y + 1] stays strictly inside top recess [oy + 24, oy + 38]
-      const topRecessTop = STASH_HEADER_TOP_RECESS.y
-      const topRecessBottom = STASH_HEADER_TOP_RECESS.y + STASH_HEADER_TOP_RECESS.h - 1
-      expect(titleCall!.y - 9).toBeGreaterThanOrEqual(topRecessTop)
-      expect(titleCall!.y + 1).toBeLessThanOrEqual(topRecessBottom)
-
-      // Verify title horizontal span (~130px in font8) stays strictly inside [ox + 97, ox + 247] (never crossing relX = 94..96 divider)
-      const approxTitleWidth = 130
-      expect(titleCall!.x - approxTitleWidth / 2).toBeGreaterThan(STASH_HEADER_TOP_RECESS.x)
-      expect(titleCall!.x + approxTitleWidth / 2).toBeLessThan(STASH_HEADER_TOP_RECESS.x + STASH_HEADER_TOP_RECESS.w)
-
-      // 2. Bottom gold text must be centered in the bottom recess (relX = 75..246 -> center ox + 160 = 240)
-      // and vertically centered in relY = 49..65 (alphabetic baseline oy + 61 = 121)
-      expect(goldCall!.x).toBe(STASH_HEADER_BOTTOM_RECESS.textX)
-      expect(goldCall!.y).toBe(STASH_HEADER_BOTTOM_RECESS.textY)
-      expect(goldCall!.opts?.font).toBe('font8')
+      expect(goldCall!.x).toBe(80 + 0xa5)
+      expect(goldCall!.y).toBe(60 + 40)
+      expect(goldCall!.opts?.font).toBe('font16')
       expect(goldCall!.opts?.color).toBe('white')
-      expect(goldCall!.opts?.align).toBe('center')
-
-      // Verify gold glyph vertical span [y - 9, y + 1] stays strictly inside bottom recess [oy + 49, oy + 65]
-      const bottomRecessTop = STASH_HEADER_BOTTOM_RECESS.y
-      const bottomRecessBottom = STASH_HEADER_BOTTOM_RECESS.y + STASH_HEADER_BOTTOM_RECESS.h - 1
-      expect(goldCall!.y - 9).toBeGreaterThanOrEqual(bottomRecessTop)
-      expect(goldCall!.y + 1).toBeLessThanOrEqual(bottomRecessBottom)
+      expect(goldCall!.opts?.align).toBe('left')
     })
   })
 })

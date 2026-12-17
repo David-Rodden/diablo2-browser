@@ -275,11 +275,20 @@ describe('Issue #991 — 1.13c UI / object / missile sound parity', () => {
     it('andyfirewallmaker drops andyfirewall (#309), never the Sorceress firewall / firemedium', () => {
       const world = new ClientWorld()
       world.apply({ type: 'LoadAct', act: 0, mapSeed: 123, areaId: 37 })
+      // 1.13c D2Client.dll MissCltDoFunc[27] (0x6FB68130 -> 0x6FB68172): owner-gated via SUNIT_GetOwner.
+      world.apply({
+        type: 'UnitAssign',
+        unit: { unitType: 'monster', id: 901, classId: 156, x: 100, y: 100, mode: 1, lifePct: 128 },
+      } as any)
       const w = world as unknown as {
         spawnMissileByKey: (k: string, x: number, y: number, tx: number, ty: number, o?: object) => { missileKey?: string }
         _units: Map<string, { unitType: string; missileKey?: string }>
       }
-      w.spawnMissileByKey('andyfirewallmaker', 100, 100, 112, 100, { maxTicks: 20 })
+      w.spawnMissileByKey('andyfirewallmaker', 100, 100, 112, 100, {
+        ownerType: 'monster',
+        ownerId: 901,
+        maxTicks: 20,
+      })
       for (let i = 0; i < 12; i += 1) world.tick(40)
       const keys = [...w._units.values()].filter(u => u.unitType === 'missile').map(u => u.missileKey)
       expect(keys).toContain('andyfirewall')
@@ -290,11 +299,20 @@ describe('Issue #991 — 1.13c UI / object / missile sound parity', () => {
     it('#999: mephistofirewallmaker (#300) drops mephistofirewall (#301, Range 25), never firewall / firemedium', () => {
       const world = new ClientWorld()
       world.apply({ type: 'LoadAct', act: 0, mapSeed: 123, areaId: 37 })
+      // 1.13c D2Client.dll MissCltDoFunc[27] (0x6FB68130 -> 0x6FB68172): owner-gated via SUNIT_GetOwner.
+      world.apply({
+        type: 'UnitAssign',
+        unit: { unitType: 'monster', id: 902, classId: 242, x: 100, y: 100, mode: 1, lifePct: 128 },
+      } as any)
       const w = world as unknown as {
         spawnMissileByKey: (k: string, x: number, y: number, tx: number, ty: number, o?: object) => { missileKey?: string }
         _units: Map<string, { unitType: string; missileKey?: string; maxTicks?: number }>
       }
-      w.spawnMissileByKey('mephistofirewallmaker', 100, 100, 112, 100, { maxTicks: 24 })
+      w.spawnMissileByKey('mephistofirewallmaker', 100, 100, 112, 100, {
+        ownerType: 'monster',
+        ownerId: 902,
+        maxTicks: 24,
+      })
       for (let i = 0; i < 12; i += 1) world.tick(40)
       const missiles = [...w._units.values()].filter(u => u.unitType === 'missile')
       const keys = missiles.map(u => u.missileKey)

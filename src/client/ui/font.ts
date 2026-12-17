@@ -258,16 +258,16 @@ export function parseColoredText(input: string, defaultColor: D2ColorCode = 'whi
  * used as fallback before `meta.lineHeight` is loaded.
  */
 export const FONT_TBL_NHEIGHT_113C: Record<D2FontName, number> = {
-  font6: 9,
-  font8: 8,
-  fontexocet10: 9,
-  fontformal10: 12,
-  fontformal11: 14,
-  fontformal12: 14,
-  fontingamechat: 14,
-  font16: 13,
-  font30: 24,
-  font42: 31,
+  font6: 7,
+  font8: 14,
+  fontexocet10: 10,
+  fontformal10: 15,
+  fontformal11: 16,
+  fontformal12: 20,
+  fontingamechat: 15,
+  font16: 10,
+  font30: 19,
+  font42: 27,
 }
 
 export const FONT_PX_SIZE: Record<D2FontName, number> = {

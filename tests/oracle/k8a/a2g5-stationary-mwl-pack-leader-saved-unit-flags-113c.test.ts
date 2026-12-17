@@ -41,6 +41,7 @@ import {
   MONSTATS2_CheckModeBit113c,
   SUNIT_AllocUnitData113c,
 } from '../../../src/server/game/regpop-spawn-113c.ts'
+import { SUBPARTY_ClearUnitBucketList_6FD0FD40_113c } from '../../../src/server/game/k2-w5b9-113c.ts'
 import { ROOM_DeactivateAnyUnitInRoom113c } from '../../../src/server/game/replay-final11-113c.ts'
 import { syncActRoomsAndUnitsIntoWorld113c } from '../../../src/server/game/replay-kernel-113c.ts'
 import {
@@ -78,7 +79,7 @@ function createHydratedAct2World(areaId: number, x: number, y: number): {
 
 describe('[#2073] A2G5 real-1.13c-DLL kernel parity fixes', () => {
   it('0x6FD13220 / 0x6FC21560 prevents stationary mWL=0 classes (e.g. 228:sarcophagus) from idle-wandering', () => {
-    const { adapter } = createHydratedAct2World(69, 22700, 9620)
+    const { adapter, pPlayer } = createHydratedAct2World(69, 22700, 9620)
     const bridge = adapter.bridge
     const m = bridge.m
     const pGame = bridge.pGame
@@ -130,6 +131,9 @@ describe('[#2073] A2G5 real-1.13c-DLL kernel parity fixes', () => {
     }
     syncActRoomsAndUnitsIntoWorld113c(world as never)
     world.playerById.clear()
+    // Also clear the player's `pGame + 0x10F8` sub-party bucket allocated by `0x6FD0FED0`
+    // so `AI_FindNearestPlayerOrAlly113c` does not find the hydrated player via kernel buckets.
+    SUBPARTY_ClearUnitBucketList_6FD0FD40_113c(m, pGame, pPlayer)
 
     // 228:sarcophagus (`mWL=0`, despite `modeFrames[2] > 0`) MUST stall in mode 1 across all seeds.
     for (let step = 0; step < 32; step++) {

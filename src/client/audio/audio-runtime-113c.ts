@@ -37,6 +37,7 @@ import {
   type WeatherAudioStateInput113c,
 } from './sound-environ-113c.ts'
 import {
+  LOCAL_SPEECH_SOUND_RANGE_113C,
   SoundRecords113c,
   type PlaySoundOptions,
   type SoundSampleFacts113c,
@@ -172,6 +173,9 @@ export class AudioRuntime113c {
   readonly monsterSounds: MonsterSoundController113c
   readonly areaSpeech: AreaEntrySpeechController113c
   private readonly voices: WebAudioSoundVoices
+  /** `D2Client.dll [0x6FBCBF40]` (`soundchaosdebug` toggle, `0x6FB38D00`). */
+  private soundChaosDebug = false
+  private soundChaosRng = 0x12345678
   private readonly settings: AudioRuntimeSettingsSource113c
 
   private ctx: AudioContext | null = null
@@ -473,7 +477,25 @@ export class AudioRuntime113c {
     }
   }
 
+  /**
+   * `D2Client.dll 0x6FB38D00..0x6FB38D1B` -> `0x6FB386F0`: toggle `soundchaosdebug`; when toggled
+   * off, stops only active speech records in `0xB76..0x1230` plus the active speech stream.
+   */
+  toggleSoundChaosDebug(): boolean {
+    this.soundChaosDebug = !this.soundChaosDebug
+    if (!this.soundChaosDebug) {
+      this.records.stopSpeechRecords113c()
+      this.stopSpeech()
+    }
+    return this.soundChaosDebug
+  }
+
+  isSoundChaosDebugEnabled(): boolean {
+    return this.soundChaosDebug
+  }
+
   gameInit(): void {
+    this.soundChaosDebug = false
     this.sessionEpoch += 1
     this.lastGameTick = null
     this.decodedPendingQueue.length = 0
@@ -491,6 +513,7 @@ export class AudioRuntime113c {
   }
 
   gameExit(): void {
+    this.soundChaosDebug = false
     this.sessionEpoch += 1
     this.lastGameTick = null
     this.decodedPendingQueue.length = 0
@@ -553,6 +576,14 @@ export class AudioRuntime113c {
       }
     }
     this.soundEnviron.tick(gameTick)
+    // D2Client.dll 0x6FB38D90..0x6FB38DC4: when enabled, fire every 3rd tick in 0xB76..0x1230 (0x6BB entries).
+    if (this.soundChaosDebug && gameTick % 3 === 0) {
+      const [lo, hi] = LOCAL_SPEECH_SOUND_RANGE_113C
+      const span = hi - lo + 1
+      this.soundChaosRng = (Math.imul(this.soundChaosRng, 1664525) + 1013904223) >>> 0
+      const randomSoundId = lo + (this.soundChaosRng % span)
+      this.playBySoundId(randomSoundId)
+    }
     this.records.update()
     this.records.endTick()
     this.speechStreamer.tick(1)

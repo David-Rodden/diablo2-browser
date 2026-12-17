@@ -1358,6 +1358,56 @@ export function stripTblAudioIndex(text: string): string {
   return text.replace(/^\s*\d+\r?\n/, '');
 }
 
+/**
+ * D2Client.dll `0x6FB2BFB0` (speech text splitter), v1.13c. Line 0 of a speech string is not text:
+ * it is the scroll rate of that speech.
+ *
+ * - `0x6FB2C020..0x6FB2C09E`: line 0 = up to 100 UTF-16 units before the first `\n`.
+ * - `0x6FB2C0E0..0x6FB2C0F2`: if any unit of line 0 is `>= 0x80` the rate is the constant 8
+ *   (`0x6FB2C138`, `mov word [rate], 8`).
+ * - otherwise line 0 is narrowed (`0x6FB2C101`) and passed to CRT `atoi` (`0x6FB2C10F`); the low
+ *   16 bits are stored (`0x6FB2C11A`, `mov word [rate], ax`). A non-numeric ASCII line therefore
+ *   yields 0 and the speech never scrolls.
+ */
+export const NPC_SPEECH_NON_ASCII_SCROLL_RATE_113C = 8;
+const NPC_SPEECH_RATE_LINE_MAX_CHARS_113C = 100;
+
+export function parseNpcSpeechScrollRate113c(rawTblText: string): number {
+  const nl = rawTblText.indexOf('\n');
+  const end = nl < 0 ? rawTblText.length : nl;
+  const line0 = rawTblText.slice(0, Math.min(end, NPC_SPEECH_RATE_LINE_MAX_CHARS_113C));
+  for (let i = 0; i < line0.length; i++) {
+    if (line0.charCodeAt(i) >= 0x80) return NPC_SPEECH_NON_ASCII_SCROLL_RATE_113C;
+  }
+  // CRT atoi: optional leading white space, optional sign, decimal digits; anything else stops.
+  const m = /^[ \t\n\v\f\r]*([+-]?[0-9]+)/.exec(line0);
+  if (!m) return 0;
+  return Number.parseInt(m[1]!, 10) & 0xffff;
+}
+
+/**
+ * D2Client.dll `0x6FB2BCDF..0x6FB2BCEA` / `0x6FB2BDE5`: every speech line occupies `0x4800` in the
+ * scroller's 10-bit fixed point, i.e. 18 px.
+ */
+export const NPC_SPEECH_LINE_HEIGHT_113C = 0x4800 >> 10;
+
+/**
+ * D2Client.dll `0x6FB2BB7E..0x6FB2BBE8` (speech scroller step), v1.13c.
+ *
+ * `offset = ((timeGetTime() - startTick) >> 2) * rate` (`0x6FB2BB9A` sub, `0x6FB2BB9C` shr 2,
+ * `0x6FB2BBE4` imul by the rate word); the offset is 10-bit fixed point (`shr 10` at `0x6FB2BC8A`).
+ *
+ * The binary additionally adds an interpolated millisecond term (`+0x22` / `+0x26` / `+0x2A`,
+ * `0x6FB2BBA1..0x6FB2BBDD`) only on frames where `timeGetTime()` returned the same value as on the
+ * previous frame. It is zero whenever the clock advanced between two frames, which is always the case
+ * for the sub-millisecond clock used here, so it is not reproduced.
+ */
+export function npcSpeechScrollPixels113c(elapsedMs: number, scrollRate: number): number {
+  if (!(elapsedMs > 0) || scrollRate <= 0) return 0;
+  const quarterTicks = Math.floor(elapsedMs / 4);
+  return Math.floor((quarterTicks * scrollRate) / 1024);
+}
+
 export const NPC_CANONICAL_INTRO_KEYS: Readonly<Record<string, string>> = {
   akara: 'AkaraIntroGossip1',
   gheed: 'GheedIntroGossip1',
@@ -2277,5 +2327,27 @@ export function npcDisplayName(
 ): string {
   return getLocalizedNpcName(nameOrDesc, lang ?? 'CHI');
 }
+
+/**
+ * `D2Client.dll 0x6FB70CA0..0x6FB70CA4` (`MonStats2.bin +0x0D` `pixHeight`, unsigned byte):
+ * subtracted from the `worldY + 8` baseline (`0x6FB70E16`) when placing a town NPC overhead label.
+ * Only NPCs (`MonStats.txt npc == 1`) with `pixHeight !== 80` are stored; all other NPCs use `80`
+ * (yielding `worldY + 8 - 80 = worldY - 72`).
+ */
+const NPC_PIX_HEIGHT_NON_DEFAULT_113C: Readonly<Record<number, number>> = {
+  152: 96, 185: 96, 195: 96, 196: 96, 197: 96, 200: 96, 203: 96, 204: 96, 205: 96,
+  270: 96, 272: 96, 294: 96, 296: 96, 331: 96, 377: 96, 378: 96, 537: 96, 538: 96, 539: 96,
+  408: 128, // malachai (Hadriel)
+  251: 144, // tyrael1
+  367: 144, // tyrael2
+  406: 144, // izualghost
+  521: 144, // tyrael3
+};
+
+/** Returns `MonStats2.bin +0x0D` (`pixHeight`) for an NPC `hcIdx` (defaults to `80`). */
+export function getNpcPixHeight113c(hcIdx: number): number {
+  return NPC_PIX_HEIGHT_NON_DEFAULT_113C[hcIdx] ?? 80;
+}
+
 
 

@@ -43,7 +43,9 @@ export const UI_113C = {
   cube: 0x1a,
   belt: 0x1f,
   help: 0x21,
+  portraitStrip: 0x23,
   hireling: 0x24,
+  recipeScroll: 0x25,
 } as const
 
 export type UiId113c = (typeof UI_113C)[keyof typeof UI_113C]
@@ -96,6 +98,14 @@ export const UI_POLICY_REFUSE = 2
 export const UI_POLICY_REFUSE_ASSERT = 3
 export const UI_POLICY_CANCEL_NPC = 4
 
+/**
+ * `D2Client.dll 0x6FB71B6B..0x6FB71B8B`: while scrolling NPC speech text is active
+ * (`[0x6FBC3A68] != 0`), `0x6FB71A80` only permits opening UIs in `{0x06, 0x07, 0x0A, 0x11, 0x13}`.
+ */
+export const SCROLLING_TEXT_ALLOWED_UIS_113C: ReadonlySet<number> = new Set([
+  0x06, 0x07, 0x0a, 0x11, 0x13,
+])
+
 /** `desc[openUi][newUi]` from `0x6FB8D538`. */
 export function uiPolicy113c(openUi: number, newUi: number): number {
   const row = RAW_ROWS[openUi]
@@ -113,17 +123,77 @@ export interface UiOpenDecision {
   readonly close: readonly number[]
   /** Whether the NPC interaction must be cancelled (policy 4). */
   readonly cancelNpc: boolean
+  /** `D2Client.dll 0x6FB71B0D..0x6FB71B1A`: Escape while dead (`mode === 17`) sends `C2S 0x41` Resurrect. */
+  readonly triggerResurrect?: boolean
+  /** `D2Client.dll 0x6FB71B24..0x6FB71B2D`: Hardcore Escape while dead also sends `C2S 0x69` LeaveGame (`0x6FAC4660`). */
+  readonly leaveGame?: boolean
+}
+
+/** Optional pre-matrix gate inputs checked by `D2Client.dll 0x6FB71AC6..0x6FB71B8B` before the policy loop. */
+export interface UiOpenPreCheckContext {
+  /** `[0x6FBCBC08] != 0`: modal popup active (blocks chat `0x05` unless messageLog `0x18` is open). */
+  readonly popupActive?: boolean | undefined
+  /** `[0x6FBAAD50]`: `GetTickCount()` deadline blocking `0x05` (chat) and `0x09` (gameMenu). */
+  readonly blockedUntilMs?: number | undefined
+  /** Current monotonic timestamp (`GetTickCount()`). */
+  readonly nowMs?: number | undefined
+  /** Local player unit mode (`[player+0x10]`; `17` / `0x11` = `PLRMODE_DEAD`). */
+  readonly playerMode?: number | undefined
+  /** Hardcore game flag (`[0x6FBCB980+0x1EB] & 0x04`). */
+  readonly isHardcore?: boolean | undefined
+  /** `[0x6FBC3A68] != 0`: scrolling NPC speech text active. */
+  readonly speechActive?: boolean | undefined
 }
 
 /**
- * Replays `0x6FB71A80` for opening `newUi` while `openUis` are open. Mirrors the in-order walk:
+ * Replays `0x6FB71A80` for opening `newUi` while `openUis` are open. When `context` is provided,
+ * also checks the pre-matrix gates (`0x6FB71AC6..0x6FB71B8B`). Mirrors the in-order walk:
  * a refusal (2/3) aborts immediately, after any earlier closes/cancels have already been applied.
  */
-export function decideUiOpen113c(openUis: Iterable<number>, newUi: number): UiOpenDecision {
+export function decideUiOpen113c(
+  openUis: Iterable<number>,
+  newUi: number,
+  context?: UiOpenPreCheckContext,
+): UiOpenDecision {
+  const openSet = new Set(openUis)
+  if (context) {
+    if (newUi === UI_113C.chat || newUi === UI_113C.gameMenu) {
+      // 0x6FB71AD4..0x6FB71AE9: popup blocks chat unless messageLog (0x18) is open.
+      if (context.popupActive && newUi === UI_113C.chat && !openSet.has(UI_113C.messageLog)) {
+        return { allowed: false, close: [], cancelNpc: false }
+      }
+      // 0x6FB71AEB..0x6FB71AF7: GetTickCount() < [0x6FBAAD50] blocks chat and gameMenu.
+      if (
+        context.blockedUntilMs !== undefined &&
+        context.nowMs !== undefined &&
+        context.blockedUntilMs > context.nowMs
+      ) {
+        return { allowed: false, close: [], cancelNpc: false }
+      }
+      // 0x6FB71AF9..0x6FB71B66: Escape while player mode is strictly 0x11 (dead) sends C2S 0x41
+      // and, if Hardcore, calls 0x6FAC4660 (C2S 0x69 LeaveGame) instead of opening the game menu.
+      if (newUi === UI_113C.gameMenu && context.playerMode === 17) {
+        return {
+          allowed: false,
+          close: [],
+          cancelNpc: false,
+          triggerResurrect: true,
+          ...(context.isHardcore ? { leaveGame: true } : {}),
+        }
+      }
+    }
+    // 0x6FB71B6B..0x6FB71B8B: scrolling text restricts opening to {0x06, 0x07, 0x0A, 0x11, 0x13}.
+    if (context.speechActive && !SCROLLING_TEXT_ALLOWED_UIS_113C.has(newUi)) {
+      return { allowed: false, close: [], cancelNpc: false }
+    }
+  }
   const close: number[] = []
   let cancelNpc = false
-  const sorted = [...new Set(openUis)].filter((u) => u !== newUi).sort((a, b) => a - b)
+  const sorted = [...openSet].filter((u) => u !== newUi).sort((a, b) => a - b)
   for (const open of sorted) {
+    // Rows 0, 19 and 35 (0x23) live in .bss at runtime (not static policy rows); skip safely
+    // when listed among openUis while still evaluating column 0x23 against all static rows.
+    if (RAW_ROWS[open] === null) continue
     const p = uiPolicy113c(open, newUi)
     if (p === UI_POLICY_REFUSE || p === UI_POLICY_REFUSE_ASSERT) {
       return { allowed: false, close, cancelNpc }

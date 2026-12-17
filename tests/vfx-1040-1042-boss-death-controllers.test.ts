@@ -138,7 +138,9 @@ describe('Issue #1040: overseercontrol only lobs real catapult rows', () => {
     expect(() => {
       for (let i = 0; i < 500; i++) world.tick(40)
     }).not.toThrow()
-    const balls = spawned.filter(s => s.key !== 'overseercontrol')
+    // 1.13c D2Client.dll 0x6FB63FC0 + Missiles.txt #416/#422 AlwaysExplode=1:
+    // overseercontrol lobs only catapult cold/meteor balls, which then explode on landing into their CltHit[48]/CltHit[50] sub-missiles.
+    const balls = spawned.filter(s => s.key.startsWith('catapult ') && s.key.endsWith(' ball'))
     expect(balls.length).toBeGreaterThan(10)
     for (const b of balls) expect(OVERSEER_CONTROL_BALLS_113C).toContain(b.key)
     expect(new Set(balls.map(b => b.key)).size).toBe(2)

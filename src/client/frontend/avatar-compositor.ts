@@ -18,7 +18,6 @@ import {
   type PlayerClassToken,
 } from '../../common/units/char-appearance.ts'
 import { decodePaletteBin } from '../../common/formats/pl2.ts'
-import { getEmbeddedDropTables } from '../../common/items/embedded-drop-tables.ts'
 import { getGlobalCharacterSkinService } from '../render/character-skin-cache.ts'
 import type { ParsedMcpAvatarStatstring } from './statstring-avatar.ts'
 
@@ -121,55 +120,31 @@ export function buildAvatarSpecFromStatstring(
   desc: ParsedMcpAvatarStatstring,
 ): SorceressAppearanceSpec {
   const colorByComponent = new Map<string, string>()
+  const colorTransformByComponent = new Map<string, number>()
   for (const equipped of desc.equippedLayers) {
-    if (equipped.colorCode) colorByComponent.set(equipped.component, equipped.colorCode)
-  }
-  // Per-component palette table: the statstring carries one dye byte per
-  // component (the torso dye rides on TR alone). The dye's transform table
-  // number comes from the BASE item (Armor.txt / Weapons.txt Transform @+0x141) —
-  // the statstring component token IS the base's alternategfx, so resolve it the
-  // same way `resolveCharacterAppearance` does in-game. Dyes with Transform 0
-  // stay undyed, exactly like the in-game paperdoll (Lacquered Plate gth = 8,
-  // Death Mask msk = 1, Swirling Crystal ob4 = 5; measured from 1.13c Armor.txt/Weapons.txt).
-  let transformByGfx: Map<string, number> | null = null
-  const resolveTransform = (token: string): number => {
-    if (transformByGfx === null) {
-      transformByGfx = new Map<string, number>()
-      const tables = getEmbeddedDropTables()
-      for (const base of tables.armor.all) {
-        const gfx = base.alternategfx?.toLowerCase()
-        const tf = base.transform ?? 0
-        if (gfx && tf > 0 && !transformByGfx.has(gfx)) transformByGfx.set(gfx, tf)
-      }
-      for (const base of tables.weapons.all) {
-        const gfx = base.alternateGfx?.toLowerCase() ?? base.code.toLowerCase()
-        const tf = base.transform ?? 0
-        if (gfx && tf > 0 && !transformByGfx.has(gfx)) transformByGfx.set(gfx, tf)
+    if (equipped.colorCode) {
+      colorByComponent.set(equipped.component, equipped.colorCode)
+      if (typeof equipped.colorTransform === 'number') {
+        colorTransformByComponent.set(equipped.component, equipped.colorTransform)
       }
     }
-    return transformByGfx.get(token) ?? 0
   }
-  // The BNCS statstring encodes the TORSO (and limb/shoulder) components as the
-  // armor CLASS gfx tokens ('lit'/'med'/'hvy'), not the specific base's
-  // alternategfx (vanilla char select also renders the generic class torso).
-  // Class tokens ('lit'/'med'/'hvy') are not in Armor.txt and use remap table 5
-  // (greybrown.dat); specific tokens (helm 'msk' -> 1, armor 'gth' -> 8, weapon 'ob4' -> 5)
-  // resolve their real Transform (+0x141) from the base tables.
-  const TORSO_CLASS_TOKEN_TRANSFORM: ReadonlyMap<string, number> = new Map([
-    ['lit', 5],
-    ['med', 5],
-    ['hvy', 5],
-  ])
+  // D2Win.dll 0x6F8EE7EC -> 0x6F8EB810 (`GetItemPalettePtr`):
+  //   transform = (decodedColor >> 5): 0 -> 8 (`invgreybrown.dat`) uniformly for ALL components,
+  //   3..4 -> NULL (undyed), 1..2 and 5..7 -> that transform table directly (no Armor.txt lookup).
   const layer = (token: string | undefined, comp: SorceressComponent): LayerAppearance => {
     if (!token || token === 'nil') return { variant: null, transform: 0, color: null }
-    const color = colorByComponent.get(comp.toUpperCase()) ?? null
+    const compKey = comp.toUpperCase()
+    const color = colorByComponent.get(compKey) ?? null
     let transform = 0
     if (color !== null) {
-      if (comp !== 'hd' && comp !== 'rh' && comp !== 'lh' && comp !== 'sh' && TORSO_CLASS_TOKEN_TRANSFORM.has(token)) {
-        transform = TORSO_CLASS_TOKEN_TRANSFORM.get(token)!
-      } else {
-        transform = resolveTransform(token)
-      }
+      const encodedTransform = colorTransformByComponent.get(compKey) ?? 0
+      transform =
+        encodedTransform === 0
+          ? 8
+          : encodedTransform === 3 || encodedTransform === 4
+            ? 0
+            : encodedTransform
     }
     return transform > 0 ? { variant: token, transform, color } : { variant: token, transform: 0, color: null }
   }

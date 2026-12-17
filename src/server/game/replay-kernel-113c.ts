@@ -2133,6 +2133,144 @@ function killMonsterWithQuestAfterDeath113c(
   }
 }
 
+/**
+ * Authoritative 1.13c monster kill entrypoint for admin/host actions: runs the exact
+ * `MONSTER_StartDeath113c` -> `MONSTER_DropDeathItems_6FC95900_113c` + EXP + quest pipeline.
+ * When `triggerDrops === false`, sets stock `UNITFLAG_NODROP (0x20000)` before killing.
+ */
+export function SUNIT_KillMonsterWithDrops113c(
+  world: FallenSliceWorld113c,
+  pMonster: number,
+  pKiller: number,
+  triggerDrops = true,
+): { readonly killed: boolean; readonly droppedItemCount: number } {
+  const { m, pGame } = world
+  const mon = pMonster >>> 0
+  if (mon === 0 || pGame === 0) {
+    return { killed: false, droppedItemCount: 0 }
+  }
+  if ((m.get(mon, D2UnitStrc.dwUnitType) >>> 0) !== UNIT_MONSTER) {
+    return { killed: false, droppedItemCount: 0 }
+  }
+  const curMode = m.get(mon, D2UnitStrc.dwAnimMode) | 0
+  if (curMode === 0 || curMode === 12) {
+    return { killed: false, droppedItemCount: 0 }
+  }
+  attachSliceWorldCallbacks113c(world)
+  bindK2KernelGlobals113c(m)
+  const beforeItemId = m.u32((pGame + 0xa0) >>> 0) >>> 0
+  if (!triggerDrops) {
+    const curFlags = m.get(mon, D2UnitStrc.dwFlags) >>> 0
+    m.set(mon, D2UnitStrc.dwFlags, (curFlags | 0x20000) >>> 0)
+  }
+  STATLIST_SetUnitStat113c(m, mon, 6, 0, 0)
+  killMonsterWithQuestAfterDeath113c(world, mon, pKiller >>> 0, 0)
+  const afterItemId = m.u32((pGame + 0xa0) >>> 0) >>> 0
+  const droppedItemCount = afterItemId >= beforeItemId ? (afterItemId - beforeItemId) >>> 0 : 0
+  return { killed: true, droppedItemCount }
+}
+
+/**
+ * Flushes pending room/unit update packets (`S2C 0x69` monster death, `S2C 0x9C` drops, etc.) to
+ * all linked state-4 clients and clears per-tick sync flags WITHOUT advancing `dwGameFrame`,
+ * ticking AI/timers, or running periodic saves. Used by paused-room admin actions so kills/drops
+ * appear immediately and never double-emit on resume.
+ */
+export function SUNIT_FlushClientRoomUpdatesOnly113c(world: FallenSliceWorld113c): void {
+  const { m, pGame } = world
+  if (pGame === 0) return
+  attachSliceWorldCallbacks113c(world)
+  bindK2KernelGlobals113c(m)
+  let pWalkClient = hasLoadedU32_113c(m, (pGame + 0x88) >>> 0)
+    ? (m.u32((pGame + 0x88) >>> 0) >>> 0)
+    : 0
+  let guard = 0
+  const visited = new Set<number>()
+  while (pWalkClient !== 0 && guard++ < 64 && !visited.has(pWalkClient)) {
+    visited.add(pWalkClient)
+    const pNext = hasLoadedU32_113c(m, (pWalkClient + 0x4a8) >>> 0)
+      ? (m.u32((pWalkClient + 0x4a8) >>> 0) >>> 0)
+      : 0
+    if (
+      hasLoadedU32_113c(m, (pWalkClient + 0x04) >>> 0) &&
+      (m.u32((pWalkClient + 0x04) >>> 0) >>> 0) === 4 &&
+      hasLoadedU32_113c(m, (pWalkClient + 0x174) >>> 0)
+    ) {
+      const pWalkPlr = m.u32((pWalkClient + 0x174) >>> 0) >>> 0
+      if (pWalkPlr !== 0) {
+        CLIENTS_UpdatePlayerRoom113c(m, pWalkClient, pGame, {
+          syncCallees: buildClientRoomSyncCallees113c(world, pWalkClient, pWalkPlr),
+          ignoreActDirtyFlag: true,
+          skipArenaSync: true,
+          skipRefreshUnit: false,
+          onRoomChanged: () => {
+            if (world.hasFullDrlg === true) {
+              syncActRoomsAndUnitsIntoWorld113c(world)
+            }
+          },
+        })
+      }
+    }
+    pWalkClient = pNext
+  }
+
+  const realEndOfFrameReset = hasHydratedItemTables113c(m) || world.hasFullDrlg === true
+  if (realEndOfFrameReset) {
+    GAME_ClearAllActRoomUpdateLists113c(m, pGame)
+    for (const [uPtr, pu] of world.pathUnitByPtr) {
+      pu.dwFlags = m.get(uPtr, D2UnitStrc.dwFlags) >>> 0
+    }
+  }
+  const clearUnitFlags = (uUpd: number): void => {
+    if (realEndOfFrameReset) {
+      SUNIT_DeactivateUnitStatesAndEvents113c(m, uUpd, pGame)
+      const pu = world.pathUnitByPtr.get(uUpd)
+      if (pu !== undefined) {
+        pu.dwFlags = m.get(uUpd, D2UnitStrc.dwFlags) >>> 0
+      }
+      return
+    }
+    UNIT_FreeEventNotifyList113c(m, uUpd)
+    const uType = m.get(uUpd, D2UnitStrc.dwUnitType) >>> 0
+    if (uType === UNIT_ITEM) {
+      SUNIT_ClearItemPerTickCommandFlags_6FD00986_113c(m, uUpd)
+    }
+  }
+  for (const rPtr of world.roomByPtr.keys()) {
+    let uUpd = m.u32((rPtr + 0x1c) >>> 0) >>> 0
+    while (uUpd !== 0) {
+      const nextU = m.u32((uUpd + 0xe0) >>> 0) >>> 0
+      clearUnitFlags(uUpd)
+      uUpd = nextU
+    }
+    UNITROOM_ClearUpdateQueue113c(m, rPtr)
+  }
+  for (let actIdx = 0; actIdx < 5; actIdx++) {
+    const pActCur = m.u32((pGame + 0xbc + actIdx * 4) >>> 0) >>> 0
+    if (pActCur === 0) continue
+    let r = m.u32((pActCur + 0x10) >>> 0) >>> 0
+    while (r !== 0) {
+      let uUpd = m.u32((r + 0x1c) >>> 0) >>> 0
+      while (uUpd !== 0) {
+        const nextU = m.u32((uUpd + 0xe0) >>> 0) >>> 0
+        clearUnitFlags(uUpd)
+        uUpd = nextU
+      }
+      UNITROOM_ClearUpdateQueue113c(m, r)
+      r = m.u32((r + 0x7c) >>> 0) >>> 0
+    }
+  }
+  for (const pUnit of world.unitsByKey.values()) {
+    const curFlags = m.get(pUnit, D2UnitStrc.dwFlags)
+    if ((curFlags & UNITFLAG_PER_TICK_SYNC_MASK) !== 0) {
+      const cleared = (curFlags & ~UNITFLAG_PER_TICK_SYNC_MASK) >>> 0
+      m.set(pUnit, D2UnitStrc.dwFlags, cleared)
+      const pu = world.pathUnitByPtr.get(pUnit)
+      if (pu !== undefined) pu.dwFlags = cleared
+    }
+  }
+}
+
 function attachSliceWorldCallbacks113c(world: FallenSliceWorld113c): void {
   ensureKernelRuntimeHooksRegistered113c()
   if (world.onTownNpcAi === undefined) {

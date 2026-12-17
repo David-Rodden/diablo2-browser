@@ -457,16 +457,19 @@ export class ControlBarHud {
     }
 
     // 3. Stamina Bar (`D2Client.dll 0x6FAD78B0`: translucent fill over recessed panel art, red when w < 25)
-    const displayStamina =
+    // D2Client.dll 0x6FAD6B20: smooth on 256x (<< 8) fixed-point stamina when frame is supplied.
+    const stamFixed = Math.round(state.stamina * 256)
+    const maxStamFixed = Math.round(state.maxStamina * 256)
+    const displayStaminaFixed =
       state.frame !== undefined
-        ? this.smoother.sample(10, state.stamina, state.maxStamina, state.frame)
-        : state.stamina
+        ? this.smoother.sample(10, stamFixed, maxStamFixed, state.frame)
+        : stamFixed
     const stamVisual = computeStaminaBarVisual113c(
-      state.stamina,
-      state.maxStamina,
+      stamFixed,
+      maxStamFixed,
       Boolean(state.isStaminaBlue),
       stamBounds.width,
-      displayStamina,
+      displayStaminaFixed,
     )
     if (stamVisual.width > 0) {
       const prevAlpha = ctx.globalAlpha
@@ -556,11 +559,17 @@ export class ControlBarHud {
         .replace(/%[du]/, String(state.nextLevelXp))
       this.drawMiniTooltip(ctx, font, text, expBounds.x + 60, tipY)
     } else if (this.hoveredElement === 'stamina') {
+      // D2Client.dll 0x6FAD799A..0x6FAD79D8: divide 256x fixed-point smoothed/max stamina by 256
+      // (truncating toward zero) for the tooltip readout; clamp cur to max and tint blue (3) when
+      // `cur > max` or `STATE_SHRINE_STAMINA (0x88)` is active.
+      const tipCur = Math.trunc(displayStaminaFixed / 256)
+      const tipMax = Math.trunc(maxStamFixed / 256)
+      const tipBlue = Boolean(state.isStaminaBlue) || tipCur > tipMax
       const tmpl = resolveTblKey('panelstamina', this.lang) ?? (isEn ? 'Stamina: %d / %d' : '耐力： %d / %d')
       const text = tmpl
-        .replace(/%[du]/, String(stamVisual.tooltipCur))
-        .replace(/%[du]/, String(stamVisual.tooltipMax))
-      this.drawMiniTooltip(ctx, font, text, stamBounds.x + 51, tipY, stamVisual.tooltipColor)
+        .replace(/%[du]/, String(tipBlue ? tipMax : tipCur))
+        .replace(/%[du]/, String(tipMax))
+      this.drawMiniTooltip(ctx, font, text, stamBounds.x + 51, tipY, tipBlue ? 'blue' : 'white')
     } else if (this.hoveredElement === 'run') {
       const text = state.isRunning
         ? (resolveTblKey('RunOn', this.lang) ?? (isEn ? 'Run' : '跑步'))

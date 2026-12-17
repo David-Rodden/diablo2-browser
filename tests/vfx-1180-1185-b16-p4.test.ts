@@ -83,6 +83,8 @@ describe('B16-p4 Monster Skill VFX Parity (#1180–#1185)', () => {
       expect(getSkillTgtOverlay113c(179)).toBe('receiving')
       expect(getOverlayTxtData('receiving').id).toBe(27)
 
+      // S2C 0x4C populates caster.targetUnit before calling applySkillCastToUnit (D2Client 0x6FB55F70).
+      priest.targetUnit = { unitType: 1, id: zealot.id }
       ;(world as any).applySkillCastToUnit(priest, 179, 104, 100, 2, true, 1000)
 
       expect(priest.overlays.some((o) => o.token === 'healing')).toBe(true)
@@ -95,6 +97,7 @@ describe('B16-p4 Monster Skill VFX Parity (#1180–#1185)', () => {
       const priest = createMonsterCaster(world, 252, 912, 100, 100)
       const zealot = createMonsterCaster(world, 247, 913, 102, 102)
 
+      priest.targetUnit = { unitType: 1, id: zealot.id }
       ;(world as any).spawnMissilesForSkill(priest, 179, 102, 102, 1)
 
       expect(zealot.overlays.some((o) => o.token === 'receiving')).toBe(true)

@@ -92,8 +92,12 @@ describe('Issue #880: 1.13c Player-to-Player Trade UI & State Machine', () => {
     // while partner accept comes from S2C 0x77 0x05 (0x6fb0a2e7).
     world.apply({ type: 'Trade', source: 0x77, action: 0x04 })
     expect(world.trade.selfAccepted).toBe(false)
+    // D2Client.dll 0x6FB09600 (0x6FB0961B): local Accept stores tradeState = 7; set state 4 to exercise
+    // S2C 0x77 0x05's 4 -> 6 transition (0x6FB0A361), since state 7 is a no-op at 0x6FB0A518.
     world.noteOutgoingCommand({ type: 'ClickButton', buttonId: ClickButtonId.TradeOk, amount: 0 })
     expect(world.trade.selfAccepted).toBe(true)
+    expect(world.trade.tradeState).toBe(7)
+    ;(world.trade as { tradeState: number }).tradeState = 4
     world.apply({ type: 'Trade', source: 0x77, action: 0x05 })
     expect(world.trade.partnerAccepted).toBe(true)
     expect(world.trade.selfAccepted).toBe(true)
@@ -106,6 +110,7 @@ describe('Issue #880: 1.13c Player-to-Player Trade UI & State Machine', () => {
 
     // 0x77 action 0x0e (0x6fb0a4ff): ONLY sets acceptDisabled=true without clearing checkmarks
     world.noteOutgoingCommand({ type: 'ClickButton', buttonId: ClickButtonId.TradeOk, amount: 0 })
+    ;(world.trade as { tradeState: number }).tradeState = 4
     world.apply({ type: 'Trade', source: 0x77, action: 0x05 })
     world.apply({ type: 'Trade', source: 0x77, action: 0x0e })
     expect(world.trade.acceptDisabled).toBe(true)
@@ -260,10 +265,11 @@ describe('Issue #880: 1.13c Player-to-Player Trade UI & State Machine', () => {
     // Enable accept button -> clicking self accept sends 0x04 (TradeOk), clicking again sends 0x07 (TradeUnaccept)
     wp.trade.acceptDisabled = false
     wp.handleActiveLeftPanelClick('trade', 80 + 235, 60 + 395)
-    expect(buttonClicks).toEqual([{ buttonId: 0x04, complement: 0 }])
+    // D2Client.dll 0x6FB09600..0x6FB09637: Accept sends C2S 0x4F {0x04, selfGold} (here 10000).
+    expect(buttonClicks).toEqual([{ buttonId: 0x04, complement: 10000 }])
     wp.handleActiveLeftPanelClick('trade', 80 + 235, 60 + 395)
     expect(buttonClicks).toEqual([
-      { buttonId: 0x04, complement: 0 },
+      { buttonId: 0x04, complement: 10000 },
       { buttonId: 0x07, complement: 0 },
     ])
 

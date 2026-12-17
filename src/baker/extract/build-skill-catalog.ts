@@ -219,9 +219,10 @@ async function main() {
   const skillDescTable = tables.skilldesc!
   const monstatsTable = tables.monstats!
 
-  const engTbl = decodeTbl(await archives.read('data\\local\\LNG\\ENG\\string.tbl'))
-  const engExpTbl = decodeTbl(await archives.read('data\\local\\LNG\\ENG\\expansionstring.tbl'))
-  const engPatchTbl = decodeTbl(await archives.read('data\\local\\LNG\\ENG\\patchstring.tbl'))
+  // D2Lang.dll 0x6FC0A130: TBL strings decode as UTF-8.
+  const engTbl = decodeTbl(await archives.read('data\\local\\LNG\\ENG\\string.tbl'), 'utf-8')
+  const engExpTbl = decodeTbl(await archives.read('data\\local\\LNG\\ENG\\expansionstring.tbl'), 'utf-8')
+  const engPatchTbl = decodeTbl(await archives.read('data\\local\\LNG\\ENG\\patchstring.tbl'), 'utf-8')
 
   const chiTbl = decodeTbl(await archives.read('data\\local\\LNG\\CHI\\string.tbl'), 'utf-8')
   const chiPatchTbl = decodeTbl(await archives.read('data\\local\\LNG\\CHI\\patchstring.tbl'), 'utf-8')

@@ -79,9 +79,9 @@ describe('Automap Waypoint Parity (Issue #867 — Diablo II v1.13c Ground Truth)
 
     it('resolves Arcane Sanctuary (objectClassId 402, Level 74) to 307 (never 318) and skips in Level 46', () => {
       expect(CANONICAL_OBJECT_AUTOMAP_BY_ID[402]).toBe(307)
-      // Level 74 (Arcane Sanctuary): dwAutomap = 307
+      // Level 74 (Arcane Sanctuary): dwAutomap = 307; when autoMapCol == 0, 0x6FB11D00 returns -1.
       expect(resolveObjectAutomapCellId({ objectClassId: 402, autoMapCol: 307, levelId: 74 })).toBe(307)
-      expect(resolveObjectAutomapCellId({ objectClassId: 402, autoMapCol: 0, levelId: 74 })).toBe(307)
+      expect(resolveObjectAutomapCellId({ objectClassId: 402, autoMapCol: 0, levelId: 74 })).toBe(-1)
       // Level 46 (Canyon of the Magi): 0x6fb11db5 skips object 402 because waypoints are floor tiles 617..619
       expect(resolveObjectAutomapCellId({ objectClassId: 402, autoMapCol: 307, levelId: 46 })).toBe(-1)
       // Any other level: skipped
@@ -331,18 +331,8 @@ describe('Automap Waypoint Parity (Issue #867 — Diablo II v1.13c Ground Truth)
         const objs318 = automap.objects.filter(c => c.cellNo === 318)
         const fl617 = automap.floors.filter(c => c.cellNo >= 617 && c.cellNo <= 619)
 
-        const u580Count = (view.presetUnits ?? []).filter(u => u.type === 2 && u.index === 580).length
-        if (levelId === 79 && u580Count > 0) {
-          expect(objs318, 'Runtime Level 79 (Lower Kurast) BH.dll superchest 318 icons').toHaveLength(u580Count)
-          if (floors307[0]) {
-            expect(
-              objs318.some(c => c.xPixel === floors307[0]!.xPixel && c.yPixel === floors307[0]!.yPixel),
-              'Runtime Level 79 superchest 318 must not overlap waypoint 307',
-            ).toBe(false)
-          }
-        } else {
-          expect(objs318, `Runtime Level ${levelId} must not have cell 318`).toHaveLength(0)
-        }
+        // D2Client.dll 0x6FB11D00: vanilla v1.13c does not emit maphack superchest cell 318 icons (AutoMap == 0).
+        expect(objs318, `Runtime Level ${levelId} must not have cell 318`).toHaveLength(0)
         if (levelId === 74 || levelId >= 111) {
           expect(objs307, `Runtime Level ${levelId} must have 1 object 307`).toHaveLength(1)
           expect(floors307, `Runtime Level ${levelId} must have 0 floor 307`).toHaveLength(0)
@@ -469,8 +459,8 @@ describe('Automap Waypoint Parity (Issue #867 — Diablo II v1.13c Ground Truth)
     }, 30000)
   })
 
-  describe('6. BH.dll 0x101a94e0 (Maphack::RevealRoomPresetUnits) Quest/Special Preset Automap Icons (Issue #1621)', () => {
-    it('emits Horadric Orifice (152 -> 300), Hellforge (376 -> 376), Frozen Anya (460 -> 1468), and Izual (256 -> 300) in runtime LevelView', async () => {
+  describe('6. Vanilla v1.13c D2Client.dll 0x6FB11D00..0x6FB11DFD Preset Automap Exclusion (no maphack icons)', () => {
+    it('omits Horadric Orifice (152), Hellforge (376), Frozen Anya (460), and Izual (256) because AutoMap == 0 in Objects.txt', async () => {
       const packedDir = path.resolve(process.cwd(), 'public/act-packs/tiles')
       if (!fs.existsSync(path.join(packedDir, 'drlg-bundle.json'))) return
 
@@ -478,39 +468,25 @@ describe('Automap Waypoint Parity (Issue #867 — Diablo II v1.13c Ground Truth)
       const { MapService } = await import('../src/client/map/map-service.ts')
       const svc = await MapService.fromPackedDir('public/act-packs/tiles')
 
-      // Act 2 Tal Rasha's Tombs (Levels 66..72): exactly 1 True Tomb (dwStaffTombLevel) has Horadric Orifice (Objects.txt ID 152) -> cellNo 300
+      // Act 2 Tal Rasha's Tombs (Levels 66..72): exactly 1 True Tomb contains Horadric Orifice preset (152),
+      // but vanilla v1.13c (0x6FB11D00) does not emit cellNo 300 because Objects.txt AutoMap == 0.
       svc.loadAct({ act: 1, seed: 0x12345678, difficulty: 0, areaId: 66, revealMode: 'all' })
       let trueTombCount = 0
       for (let tombLevelId = 66; tombLevelId <= 72; tombLevelId++) {
         const tombView = svc.getLevelView(tombLevelId, 'all')
         const orificePresets = (tombView.presetUnits ?? []).filter(u => u.type === 2 && u.index === 152)
         const tombCells300 = tombView.automap.objects.filter(c => c.cellNo === 300)
-        if (orificePresets.length > 0) {
-          trueTombCount++
-          expect(tombCells300.length).toBeGreaterThanOrEqual(1)
-          for (const op of orificePresets) {
-            const expected = computeAutomapObjectPixelCoords(op.subX, op.subY)
-            expect(tombCells300.some(c => c.xPixel === expected.xPixel && c.yPixel === expected.yPixel)).toBe(true)
-          }
-        } else {
-          expect(tombCells300).toHaveLength(0)
-        }
+        if (orificePresets.length > 0) trueTombCount++
+        expect(tombCells300).toHaveLength(0)
       }
       expect(trueTombCount).toBe(1)
 
-      // Act 4 Plains of Despair (Level 105): Izual (MonPreset[13] -> hcIdx 256) -> cellNo 300
-      // Act 4 River of Flame (Level 107): Hellforge (Objects.txt ID 376) -> cellNo 376
       svc.loadAct({ act: 3, seed: 0x12345678, difficulty: 0, areaId: 105, revealMode: 'all' })
-      const plainsView = svc.getLevelView(105, 'all')
-      expect(plainsView.automap.objects.some(c => c.cellNo === 300)).toBe(true)
+      expect(svc.getLevelView(105, 'all').automap.objects.some(c => c.cellNo === 300)).toBe(false)
+      expect(svc.getLevelView(107, 'all').automap.objects.some(c => c.cellNo === 376)).toBe(false)
 
-      const riverView = svc.getLevelView(107, 'all')
-      expect(riverView.automap.objects.some(c => c.cellNo === 376)).toBe(true)
-
-      // Act 5 Frozen River (Level 114): Frozen Anya (Objects.txt ID 460) -> cellNo 1468
       svc.loadAct({ act: 4, seed: 0x12345678, difficulty: 0, areaId: 114, revealMode: 'all' })
-      const frozenRiverView = svc.getLevelView(114, 'all')
-      expect(frozenRiverView.automap.objects.some(c => c.cellNo === 1468)).toBe(true)
+      expect(svc.getLevelView(114, 'all').automap.objects.some(c => c.cellNo === 1468)).toBe(false)
     }, 30000)
   })
 })

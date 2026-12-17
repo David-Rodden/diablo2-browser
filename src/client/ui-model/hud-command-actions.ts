@@ -7,6 +7,7 @@
  * Zero imports from `src/netproto/{bncs,mcp,d2gs,crypto}/**` — consumes only `src/netproto/index.ts`.
  */
 
+import { isTownLevel } from '../../common/world/scene-population.ts'
 import {
   isNpcIntroMessageId,
   resolveNpcIntroMsgIdByTblKey,
@@ -25,9 +26,11 @@ import { townPortalSource } from '../input/town-portal.ts'
 import { resolveCubeQuestDifficultyMismatchHint113c } from '../world/quest-item-difficulty-qol.ts'
 import { BELT_COLS } from '../ui/belt.ts'
 import type { BaseStatKey } from '../ui/character-sheet.ts'
+import { decideUiOpen113c, UI_113C } from '../ui/ui-policy-113c.ts'
 import type { HudCommandSink } from '../ui/hud-manager.ts'
 import type { EquipSlotId } from '../ui/inventory.ts'
 import { GAMBLE_NPC_CLASS_IDS, getActQuests } from '../ui/world-panels.ts'
+import { watchArtisanAnswer } from './artisan-answer-watch.ts'
 import { STAT_KEY_TO_D2_STAT_ID } from './hud-item-adapter.ts'
 import { EQUIP_SLOT_TO_BODY_LOC } from './hud-skill-bonuses.ts'
 import type { VendorPriceContext, VendorPriceFn, VendorRepairAllFn } from './vendor-price.ts'
@@ -64,15 +67,15 @@ export function npcTransactionMessageKey(result: number): string | null {
     case 11:
       return 'TransactionResults8' // 3360
     case 12:
-      return 'TransactionResults10' // 3362
-    case 14:
-      return 'TransactionResults14'
+      return 'TransactionResults10' // 3362 (0x0D22)
     case 15:
-      return 'TransactionResults11' // 3363
+      return 'TransactionResults11' // 3363 (0x0D23)
     case 16:
-      return 'TransactionResults5' // 3357
+      return 'TransactionResults5' // 3357 (0x0D1D)
     default:
-      return 'TransactionResults9' // 3361
+      // D2Client.dll 0x6FAFB59C[7] -> 0x6FAFB492 & 0x6FAFB86C[7] -> 0x6FAFB75E:
+      // results 9, 13, 14, and unknown codes all map to TBL 0x0D21 ('TransactionResults9').
+      return 'TransactionResults9' // 3361 (0x0D21)
   }
 }
 
@@ -82,8 +85,6 @@ export const NPC_SELL_SOUND_ID = 0xdd
 /** `UnitType` id of monsters / NPCs in `UnitRef`. */
 export const UNIT_TYPE_MONSTER = 1
 
-const RED_TEXT = 1
-const ARTISAN_ANSWER_MS = 3000
 const ARTISAN_NAMES: Readonly<Record<number, string>> = { 154: 'Charsi', 511: 'Larzuk', 512: 'Anya' }
 const ARTISAN_WINDOWS = new Set(['imbue', 'add_sockets', 'personalize'])
 
@@ -230,6 +231,12 @@ export function allocateSkillImpl(model: any, skillId: number, count?: number): 
       : typeof model.now === 'function'
         ? model.now()
         : performance.now()
+  if (model.world) {
+    model.world.waitingForSkillUpdate = true
+  }
+  if (model.hudManager?.skillTree) {
+    model.hudManager.skillTree.pendingAllocationLock = true
+  }
   model.emitCommand({ type: 'AddSkillPoint', skillId }, nowMs)
   if (safeCount > 1) {
     model.pendingSkillBatch = {
@@ -395,9 +402,9 @@ export function activateSkillHotkeyImpl(model: any, slot: number): boolean {
   const key = slot < 8 ? `F${slot + 1}` : `SKILL${slot + 1}`
   const worldBinding = model.world.skillHotkeys.get(slot)
   if (worldBinding && worldBinding.skill >= 0 && worldBinding.skill !== 0xffff) {
+    // D2Client.dll 0x6FAED5B0: return immediately without deleting slot when temporarily unavailable
+    // (e.g. swapped off CtA / Teleport staff, 0 charges, temporary unequip).
     if (!isClientSkillSelectable(model, worldBinding.skill, worldBinding.itemId ?? 0xffffffff)) {
-      model.world.skillHotkeys.delete(slot)
-      model.hudManager?.hotkeys.bindings.delete(key)
       return false
     }
     model.lastSelectedHotkeySlot = slot
@@ -409,7 +416,6 @@ export function activateSkillHotkeyImpl(model: any, slot: number): boolean {
   if (hudBinding && hudBinding.skillId >= 0 && hudBinding.skillId !== 0xffff) {
     const resolvedItemId = hudBinding.itemId ?? 0xffffffff
     if (!isClientSkillSelectable(model, hudBinding.skillId, resolvedItemId)) {
-      model.hudManager?.hotkeys.bindings.delete(key)
       return false
     }
     model.lastSelectedHotkeySlot = slot
@@ -438,7 +444,7 @@ export function cycleBoundSkillsImpl(model: any, step: -1 | 1): boolean {
     if (!hand || skillId === undefined || skillId < 0 || skillId === 0xffff || skillId === 0x7fff) {
       return null
     }
-    return { hand, skillId, itemId: wb?.itemId ?? 0xffffffff, key }
+    return { hand, skillId, itemId: wb?.itemId ?? hb?.itemId ?? 0xffffffff, key }
   }
 
   let startSlot: number =
@@ -465,10 +471,8 @@ export function cycleBoundSkillsImpl(model: any, step: -1 | 1): boolean {
     else if (edi >= 16) edi = 0
     const entry = resolveSlotBinding(edi)
     if (entry && entry.hand === 'right') {
-      if (!isClientSkillSelectable(model, entry.skillId, entry.itemId)) {
-        model.world.skillHotkeys.delete(edi)
-        model.hudManager?.hotkeys.bindings.delete(entry.key)
-      } else {
+      // D2Client.dll 0x6FAED6D0: skip temporarily unavailable slots WITHOUT deleting any binding.
+      if (isClientSkillSelectable(model, entry.skillId, entry.itemId)) {
         matchedSlot = edi
         matchedEntry = entry
         count -= 1
@@ -763,15 +767,122 @@ export function partyActionImpl(model: any, action: number, targetPlayerId: numb
   model.emitCommand({ type: 'PartyAction', action: act, targetPlayerId: resolvedTarget >>> 0 })
 }
 
-export function setHostileImpl(model: any, targetPlayerId: number, hostile: boolean | number, button = 1): void {
-  if (!Number.isFinite(targetPlayerId) || targetPlayerId <= 0) return
-  if (button === 1) return
+/**
+ * Wire value of C2S `0x5D` byte 1, as sent by `D2Client.dll`: 1 loot (`0x6FB4DFD0`, flag `0x01`),
+ * 2 mute (`0x6FB4DF30`, flag `0x02`), 3 squelch (`0x6FB4DE90`, flag `0x04`), 4 hostile (`0x6FB4E520` ->
+ * `0x6FAC4850`, flag `0x08`). `D2Game.dll` table `0x6FD1A3B0` uses the same index.
+ */
+export const RELATION_BUTTON_LOOT_113C = 1
+export const RELATION_BUTTON_MUTE_113C = 2
+export const RELATION_BUTTON_SQUELCH_113C = 3
+export const RELATION_BUTTON_HOSTILE_113C = 4
+
+export type HostileToggleRefusal113c = 'no-self-roster' | 'self-level' | 'not-in-town' | 'no-target' | 'target-level'
+
+/**
+ * Gates of the party-screen hostile button, in the order the binary applies them.
+ *
+ * Click handler `0x6FB27746..0x6FB2777A` (button type 1): the local roster entry must exist and its level
+ * word `+0x20` must be at least 9 (`0x6FB2774B..0x6FB2775A`); the local player must have a room
+ * (D2Common `#10331`) for which D2Common `#10057` is non-zero (`0x6FB27764..0x6FB2777A`).
+ * Then `0x6FB4E520`: the target roster entry must exist (`0x6FB4E532`); unless the local relation towards
+ * it already has bit 8 (`0x6FB4E56D..0x6FB4E573`), its level word must be at least 9
+ * (`0x6FB4E575..0x6FB4E57A`).
+ */
+export function checkHostileToggle113c(input: {
+  readonly selfLevel: number | undefined
+  readonly inTown: boolean
+  readonly targetLevel: number | undefined
+  readonly alreadyHostile: boolean
+}): HostileToggleRefusal113c | null {
+  if (input.selfLevel === undefined) return 'no-self-roster'
+  if (input.selfLevel < 9) return 'self-level'
+  if (!input.inTown) return 'not-in-town'
+  if (input.targetLevel === undefined) return 'no-target'
+  if (!input.alreadyHostile && input.targetLevel < 9) return 'target-level'
+  return null
+}
+
+/**
+ * Party-screen relation buttons. `button` is the wire value (see the constants above).
+ *
+ * Hostile (4): the binary toggles; the `hostile` argument is not used. After the gates it flips relation
+ * bit 8 locally (`0x6FB4E57C..0x6FB4E584` -> `0x6FB4DCC0`) and sends C2S `0x5D` `{4, new state, target}`
+ * (`0x6FB4E589..0x6FB4E599`). Returns whether a packet was sent.
+ *
+ * When the new state is hostile and the target shares the local party id, also drops the local
+ * roster entry out of the party without a packet (`0x6FB4E59E..0x6FB4E5C7 -> 0x6FB4E120`).
+ */
+export function setHostileImpl(
+  model: any,
+  targetPlayerId: number,
+  _hostile: boolean | number,
+  button: number = RELATION_BUTTON_HOSTILE_113C,
+): boolean {
+  if (!Number.isFinite(targetPlayerId) || targetPlayerId <= 0) return false
+  const world = model.world
+  const selfId: number = world.selfId ?? 0
+  // Guard self-targeting so programmatic calls cannot flip self-to-self relation bits or emit C2S 0x5D.
+  if (selfId !== 0 && targetPlayerId === selfId) return false
+  if (button === RELATION_BUTTON_HOSTILE_113C) {
+    const selfRoster = world.party.get(selfId)
+    const targetRoster = world.party.get(targetPlayerId)
+    const refusal = checkHostileToggle113c({
+      selfLevel: selfRoster?.charLevel,
+      inTown: isTownLevel(world.areaId),
+      targetLevel: targetRoster?.charLevel,
+      alreadyHostile: world.testPlayerRelationBit(selfId, targetPlayerId, 0x08),
+    })
+    if (refusal !== null) return false
+    const nowHostile = world.toggleSelfRelationFlag113c(targetPlayerId, 0x08)
+    model.emitCommand({
+      type: 'Hostile',
+      targetPlayerId: targetPlayerId >>> 0,
+      hostile: nowHostile,
+      button: RELATION_BUTTON_HOSTILE_113C,
+    })
+    // D2Client.dll 0x6FB4E59E..0x6FB4E5C7 -> 0x6FB4E120: declaring hostile on a teammate leaves party
+    // locally (partyId = 0xFFFF, partyState = 1, resort) with no extra C2S 0x5E packet.
+    if (
+      nowHostile &&
+      selfRoster !== undefined &&
+      targetRoster !== undefined &&
+      targetRoster.partyId !== undefined &&
+      targetRoster.partyId !== 0xffff &&
+      targetRoster.partyId === selfRoster.partyId
+    ) {
+      world.leaveLocalPartyOnHostile113c()
+    }
+    model.syncFromWorld?.()
+    return true
+  }
+  // D2Client.dll 0x6FB4DFD0 (loot, btn 1, bit 0x01), 0x6FB4DF30 (mute, btn 2, bit 0x02),
+  // 0x6FB4DE90 (squelch, btn 3, bit 0x04) -> 0x6FB4DCC0 -> 0x6FAC43E0 (C2S 0x5D).
+  const relationMask =
+    button === RELATION_BUTTON_LOOT_113C
+      ? 0x01
+      : button === RELATION_BUTTON_MUTE_113C
+        ? 0x02
+        : button === RELATION_BUTTON_SQUELCH_113C
+          ? 0x04
+          : 0
+  if (relationMask === 0) return false
+  // D2Client.dll 0x6FB4DFD0/DF30/DE90 require a non-null roster pointer `esi`;
+  // 0x6FB273D9 restricts loot (button 1) to Hardcore (`[pGameInfo+0x1EB] & 4`).
+  if (!world.party?.has(targetPlayerId)) return false
+  if (button === RELATION_BUTTON_LOOT_113C && !Boolean(world.hardcore)) return false
+  const nextState =
+    typeof world.toggleSelfRelationFlag113c === 'function'
+      ? world.toggleSelfRelationFlag113c(targetPlayerId, relationMask)
+      : Boolean(_hostile)
   model.emitCommand({
     type: 'Hostile',
     targetPlayerId: targetPlayerId >>> 0,
-    hostile: Boolean(hostile),
-    button: button === 2 ? 2 : 1,
+    hostile: nextState,
+    button,
   })
+  model.syncFromWorld?.()
+  return true
 }
 
 export function clickButtonImpl(model: any, buttonId: number, complement = 0): void {
@@ -782,29 +893,34 @@ export function clickButtonImpl(model: any, buttonId: number, complement = 0): v
     // Local trade button clicks mutate client state immediately because D2Game.dll (0x6fc90750)
     // only sends S2C 0x77 0x05 (PartnerAccepted) to the partner, not 0x77 0x04 back to self.
     if (btn === 0x02) {
+      // D2Client.dll 0x6FB09650 (0x6FB0967B..0x6FB09695): when tradeState != 7, set cancel-pending
+      // flag [0x6FBC77F8]=1, snapshot timestamp [0x6FBC77F4] for 30s timeout (0x6FB09830), and move
+      // to state 7 awaiting server S2C 0x77 0x0C without destroying trade items/gold immediately.
       trade.pendingModal = null
-      trade.active = false
-      trade.panelOpen = false
-      trade.tradeState = 0
-      trade.selfAccepted = false
-      trade.partnerAccepted = false
-      trade.acceptDisabled = false
-      trade.partnerGold = 0
-      trade.selfGold = 0
-      model.world?.containers?.clearTrade?.()
+      if (trade.tradeState !== 7) {
+        trade.cancelPending = true
+        trade.cancelStartedAtMs = Date.now()
+        trade.tradeState = 7
+      }
     } else if (btn === 0x03) {
       // D2Client.dll 0x6fb0999b: target accepts incoming invitation -> [0x6fbcc2cc]=3, request dialog closed.
       trade.pendingModal = null
       trade.panelOpen = true
       trade.tradeState = 3
     } else if (btn === 0x04) {
-      if (!trade.acceptDisabled) {
-        trade.selfAccepted = true
-        trade.tradeState = trade.partnerAccepted ? 6 : 4
+      // D2Client.dll 0x6FB09600 (0x6FB0961B / 0x6FB0963C): Accept stores tradeState = 7 unconditionally,
+      // clears [0x6FBC77F4] = 0xFFFFFFFF (cancelStartedAtMs = undefined), and sends C2S 0x4F {0x04, ...}.
+      if (trade.acceptDisabled || trade.tradeState === 7) {
+        return
       }
+      trade.selfAccepted = true
+      trade.tradeState = 7
+      trade.cancelPending = false
+      trade.cancelStartedAtMs = undefined
     } else if (btn === 0x07) {
+      // D2Client.dll 0x6FB095C0 (0x6FB095E9): unconditionally reset tradeState to 3 until S2C 0x77 confirms.
       trade.selfAccepted = false
-      trade.tradeState = trade.partnerAccepted ? 5 : 3
+      trade.tradeState = 3
     } else if (btn === 0x08) {
       // D2Client.dll 0x6fb096a8..0x6fb096b5: ignore local TradeGold updates while tradeState is 4, 5, or 6.
       if (trade.tradeState === 4 || trade.tradeState === 5 || trade.tradeState === 6) {
@@ -824,24 +940,26 @@ export function clickButtonImpl(model: any, buttonId: number, complement = 0): v
   })
 }
 
+/**
+ * Confirm button of the item-accept window (`D2Client.dll 0x6FB4F830`).
+ *
+ * Only state 2 acts (`0x6FB4F83E`). The binary then plays UI sound 2 (`ebx = 2` at `0x6FB4F839`,
+ * `0x6FB4F84E`), creates the wait popup with TBL `0x0D19` (`0x6FB4F872..0x6FB4F8C3`), stores state 3
+ * (`0x6FB4F8CF..0x6FB4F8D4`) and sends either the 17-byte C2S `0x44` `{player id, [0x6FBBB21C],
+ * [0x6FBBB220], 3}` (mode 0, `0x6FB4F8DC..0x6FB4F917`) or the 13-byte C2S `0x38` through `0x6FAF5FB0`
+ * (mode 1, `0x6FB4F926..0x6FB4F92C`). Nothing else happens locally: the window stays open and the item
+ * is untouched until S2C `0x58` action 4 (back to state 2), 5 (Orifice done) or 6 / 7 (artisan done).
+ */
 export function confirmQuestRewardImpl(model: any, itemId: number, explicitNpcId?: number): void {
   if (!Number.isFinite(itemId) || itemId <= 0) return
+  // State 3 is the locked wait: 0x6FB4F83E only lets state 2 through.
+  if (model.world.itemAcceptState === 3) return
   const isOrifice =
     model.world.npcInteraction.window === 'orifice' ||
     model.world.npcInteraction.activeWindow === 'orifice' ||
     model.hudManager?.leftPanel === 'orifice' ||
     (model.hudManager?.worldPanels as any)?.activePanel === 'orifice'
-  const wasImbue =
-    model.world.npcInteraction.window === 'imbue' ||
-    model.world.npcInteraction.activeWindow === 'imbue' ||
-    model.hudManager?.leftPanel === 'imbue' ||
-    (model.hudManager?.worldPanels as any)?.activePanel === 'imbue'
-  const wasAddSockets =
-    model.world.npcInteraction.window === 'add_sockets' ||
-    model.world.npcInteraction.activeWindow === 'add_sockets' ||
-    model.hudManager?.leftPanel === 'add_sockets' ||
-    (model.hudManager?.worldPanels as any)?.activePanel === 'add_sockets'
-  let npcId =
+  const npcId =
     explicitNpcId ||
     model.world.npcInteraction.npcId ||
     model.world.npcInteraction.infoNpcId ||
@@ -850,101 +968,62 @@ export function confirmQuestRewardImpl(model: any, itemId: number, explicitNpcId
     (model.hudManager?.worldPanels as any)?.activeNpcId ||
     (model.hudManager?.worldPanels as any)?.vendorNpcId ||
     0
-  if (!isOrifice && npcId <= 0 && model.world.units?.values) {
-    const targetClassId = wasImbue ? 154 : wasAddSockets ? 511 : 512
-    for (const u of model.world.units.values()) {
-      if (u && (u.unitType === 'monster' || u.type === 1) && u.classId === targetClassId) {
-        npcId = u.id
-        break
-      }
-    }
-  }
-  if (isOrifice) {
-    ;(model.world.npcInteraction as any).window = 'none'
-    ;(model.world.npcInteraction as any).activeWindow = 'none'
-    ;(model.world.npcInteraction as any).npcId = null
-    ;(model.world.npcInteraction as any).infoNpcId = null
-    // D2Game.dll 0x6fc565e0 -> 0x6fcf2c70 + D2Client.dll 0x6fb4f9e0 / 0x6fb5029e:
-    // confirming the Orifice consumes the cursor-held Horadric Staff ('hst') and closes
-    // both the Orifice panel (0x0E) and the composite Inventory panel (0x01).
-    const cursorData = model.world.containers?.cursor
-    if (
-      cursorData &&
-      (cursorData.id === itemId || cursorData.code?.trim().toLowerCase() === 'hst')
-    ) {
-      model.world.containers.clearCursor?.()
-    } else if (itemId > 0) {
-      model.world.containers?.remove?.(itemId)
-    }
-    model.lastSyncedCursorItemRef = null
-    if (model.hudManager) {
-      ;(model.hudManager.worldPanels as any).questRewardItem = null
-      ;(model.hudManager.worldPanels as any).hoveredQuestRewardItem = null
-      ;(model.hudManager.worldPanels as any).activeNpcId = null
-      if (model.hudManager.inventory) {
-        model.hudManager.inventory.cursorItem = null
-        model.hudManager.inventory.visible = false
-      }
-      if (model.hudManager.leftPanel === 'orifice') {
-        model.hudManager.leftPanel = 'none'
-      }
-      if (model.hudManager.rightPanel === 'inv') {
-        model.hudManager.rightPanel = 'none'
-      }
-      if ((model.hudManager.worldPanels as any).activePanel === 'orifice') {
-        ;(model.hudManager.worldPanels as any).activePanel = 'none'
-      }
-    }
-    const cmd: ClientCommand = {
-      type: 'StaffInOrifice',
-      orificeObjectId: npcId >>> 0,
-      staffItemId: itemId >>> 0,
-      state: 3,
-      playerUnitId: (model.world.selfId || 0xffffffff) >>> 0,
-    }
-    model.world.noteOutgoingCommand?.(cmd)
-    model.emitCommand(cmd)
-    model.syncFromWorld?.()
-    model.hudManager?.syncPublishedState?.()
-    return
-  }
-  model.pendingArtisanConfirmNpcId = npcId > 0 ? npcId : null
+  model.uiSound?.(2)
+  model.pendingArtisanConfirmNpcId = !isOrifice && npcId > 0 ? npcId : null
   if (model.hudManager) {
-    ;(model.hudManager.worldPanels as any).questRewardItem = null
-    ;(model.hudManager.worldPanels as any).hoveredQuestRewardItem = null
-    if (
-      model.hudManager.leftPanel === 'imbue' ||
-      model.hudManager.leftPanel === 'add_sockets' ||
-      model.hudManager.leftPanel === 'personalize'
-    ) {
-      model.hudManager.leftPanel = 'none'
-    }
-    if (
-      (model.hudManager.worldPanels as any).activePanel === 'imbue' ||
-      (model.hudManager.worldPanels as any).activePanel === 'add_sockets' ||
-      (model.hudManager.worldPanels as any).activePanel === 'personalize'
-    ) {
-      ;(model.hudManager.worldPanels as any).activePanel = 'none'
-    }
-    model.hudManager.rightPanel = 'inv'
-    model.hudManager.inventory.visible = true
+    ;(model.hudManager.worldPanels as any).itemAcceptWaiting = true
   }
-  model.emitCommand({
-    type: 'NpcEntityAction',
-    action: 0,
-    npcId: npcId >>> 0,
-    complement: itemId >>> 0,
-  })
-  if (model.hudManager) model.syncFromWorld()
-  const artisan = ARTISAN_NAMES[model.world.getUnit('monster', npcId)?.classId ?? -1]
-  if (artisan !== undefined) {
-    setTimeout(() => {
-      if (model.world.awaitingArtisanConfirmNpcId === npcId && model.world.containers.cursor?.id === itemId) model.world.addLocalSystemMessage(`${artisan} didn't answer. Stand next to ${artisan} and try again.`, RED_TEXT)
-    }, ARTISAN_ANSWER_MS)
+  // Ensure world.npcInteraction.window reflects active artisan reward panel so noteOutgoingCommand
+  // (`world-event-applier.ts:3074`) reliably transitions itemAcceptState -> 3 (`D2Client.dll 0x6FB4F8D4`)
+  // even if the panel was opened without pre-seeding world.npcInteraction.window.
+  if (!isOrifice) {
+    const artisanKind =
+      model.world.npcInteraction.window === 'imbue' ||
+      model.world.npcInteraction.window === 'add_sockets' ||
+      model.world.npcInteraction.window === 'personalize'
+        ? model.world.npcInteraction.window
+        : model.hudManager?.leftPanel === 'imbue' ||
+            model.hudManager?.leftPanel === 'add_sockets' ||
+            model.hudManager?.leftPanel === 'personalize'
+          ? model.hudManager.leftPanel
+          : (model.hudManager?.worldPanels as any)?.activePanel === 'imbue' ||
+              (model.hudManager?.worldPanels as any)?.activePanel === 'add_sockets' ||
+              (model.hudManager?.worldPanels as any)?.activePanel === 'personalize'
+            ? (model.hudManager.worldPanels as any).activePanel
+            : null
+    if (artisanKind) {
+      ;(model.world.npcInteraction as any).window = artisanKind
+      ;(model.world.npcInteraction as any).activeWindow = artisanKind
+      if (npcId > 0 && !model.world.npcInteraction.npcId) {
+        ;(model.world.npcInteraction as any).npcId = npcId
+      }
+    }
   }
+  const cmd: ClientCommand = isOrifice
+    ? {
+        type: 'StaffInOrifice',
+        orificeObjectId: npcId >>> 0,
+        staffItemId: itemId >>> 0,
+        state: 3,
+        playerUnitId: (model.world.selfId || 0xffffffff) >>> 0,
+      }
+    : {
+        type: 'NpcEntityAction',
+        action: 0,
+        npcId: npcId >>> 0,
+        complement: itemId >>> 0,
+      }
+  model.world.noteOutgoingCommand?.(cmd)
+  model.emitCommand(cmd)
+  watchArtisanAnswer(model, npcId, itemId, ARTISAN_NAMES[model.world.getUnit('monster', npcId)?.classId ?? -1])
+  model.hudManager?.syncPublishedState?.()
 }
 
 export function closeHoradricOrificeImpl(model: any, explicitOrificeId?: number): void {
+  // D2Client.dll 0x6FB4FD70..0x6FB4FD82 (`UI_CloseItemAccept`): refuse cancel while state === 3.
+  if (model.world?.itemAcceptState === 3) return
+  // D2Client.dll 0x6FB4FDD8: PlaySound(1, 0, 0, 0, 0) on UseItem cancel.
+  model.uiSound?.(1)
   const returnedSlotItem = (model.hudManager?.worldPanels as any)?.questRewardItem ?? null
   if (model.hudManager) {
     if (returnedSlotItem) {
@@ -1005,6 +1084,8 @@ export function closeHoradricOrificeImpl(model: any, explicitOrificeId?: number)
 }
 
 export function closeActiveNpcPanelImpl(model: any): void {
+  // D2Client.dll 0x6FB4FD70..0x6FB4FD82 (`UI_CloseItemAccept`): never close or cancel in state 3.
+  if (model.world?.itemAcceptState === 3) return
   const wasOrifice =
     model.world.npcInteraction.window === 'orifice' ||
     model.world.npcInteraction.activeWindow === 'orifice' ||
@@ -1041,10 +1122,19 @@ export function closeActiveNpcPanelImpl(model: any): void {
   ) {
     model.closeWaypoint()
   }
+  const wasUseItemArtisan =
+    ITEM_ACCEPT_PANELS.has(model.world.npcInteraction.window) ||
+    ITEM_ACCEPT_PANELS.has(model.world.npcInteraction.activeWindow) ||
+    ITEM_ACCEPT_PANELS.has(model.hudManager?.leftPanel as string) ||
+    ITEM_ACCEPT_PANELS.has((model.hudManager?.worldPanels as any)?.activePanel as string)
   if (wasOrifice) {
     closeHoradricOrificeImpl(model, npcId ?? undefined)
     model.hudManager?.closeAllPanels()
     return
+  }
+  if (wasUseItemArtisan) {
+    // D2Client.dll 0x6FB4FDD8: PlaySound(1, 0, 0, 0, 0) on mode-1 artisan UseItem cancel.
+    model.uiSound?.(1)
   }
   if (npcId !== null && npcId > 0 && !isObjectInteraction) {
     model.closeNpc(npcId)
@@ -1060,6 +1150,9 @@ const ITEM_ACCEPT_PANELS = new Set(['orifice', 'imbue', 'add_sockets', 'personal
  */
 export function clearArtisanWaitStateImpl(model: any): void {
   model.pendingArtisanConfirmNpcId = null
+  if (model.hudManager) {
+    ;(model.hudManager.worldPanels as any).itemAcceptWaiting = false
+  }
 }
 
 /**
@@ -1218,8 +1311,14 @@ export function completeArtisanUiImpl(model: any, _uiId: 6 | 7, explicitNpcId?: 
     ) {
       wp.activePanel = 'none'
     }
-    model.hudManager.rightPanel = 'inv'
-    model.hudManager.inventory.visible = true
+    // D2Client.dll 0x6FB502D4 -> 0x6FB4F9E0 -> 0x6FB4FA7B UI_SetState(0x0E, 1, 0):
+    // closes composite UI 0x0E INCLUDING Inventory (leaving any cursor item untouched).
+    if (model.hudManager.rightPanel === 'inv') {
+      model.hudManager.rightPanel = 'none'
+      if (model.hudManager.inventory) {
+        model.hudManager.inventory.visible = false
+      }
+    }
   }
   if (cancelNpcId > 0) {
     model.closeNpc(cancelNpcId)
@@ -1232,33 +1331,109 @@ export function openArtisanWindowImpl(
   model: any,
   kind: 'imbue' | 'add_sockets' | 'personalize' | 'orifice',
   npcId?: number,
+  options?: { readonly preserveNpcMenu?: boolean | undefined },
 ): void {
   model.pendingArtisanConfirmNpcId = null
+  const hud = model.hudManager
+  const wp = hud?.worldPanels as any
   const resolvedNpcId =
     npcId ||
     model.world.npcInteraction.npcId ||
-    (model.hudManager?.worldPanels as any)?.npcMenu?.npcUnitId ||
-    (model.hudManager?.worldPanels as any)?.npcMenu?.npcId ||
-    (model.hudManager?.worldPanels as any)?.activeNpcId ||
+    wp?.npcMenu?.npcUnitId ||
+    wp?.npcMenu?.npcId ||
+    wp?.activeNpcId ||
     0
+
+  if (hud && wp) {
+    // D2Client.dll 0x6FAFBD4D: the NPC-menu caller closes UI[8] (NPC menu) BEFORE calling
+    // 0x6FB4FF70 (without clearing npcSpeech). Policy row 8 col 0x0E is 3 (refuse), so the
+    // UI-policy walk runs after closing the menu on artisan clicks (not on orifice opens).
+    if (kind !== 'orifice' && !options?.preserveNpcMenu) {
+      wp.npcMenu = null
+    }
+    const openUis = (
+      typeof hud.getOpenUiIds113c === 'function' ? (hud.getOpenUiIds113c() as number[]) : []
+    ).filter((u) => u !== UI_113C.inventory && u !== UI_113C.anvil)
+    // D2Client.dll 0x6FB50028 (speech gate [0x6FBC3A68]) + column +0x38 (UI_113C.anvil = 0x0E) policy walk.
+    const baseCtx = typeof hud.getUiOpenContext113c === 'function' ? hud.getUiOpenContext113c() : {}
+    const decision = decideUiOpen113c(openUis, UI_113C.anvil, {
+      ...baseCtx,
+      speechActive: wp.npcSpeech != null,
+    })
+    // D2Client.dll 0x6FB50040..0x6FB50091: apply earlier policy-1 closes before aborting on refusal.
+    for (const uiToClose of decision.close) {
+      if (uiToClose === UI_113C.skillTree && hud.rightPanel === 'skill') hud.rightPanel = 'none'
+      else if (uiToClose === UI_113C.skillSpeedBar && hud.hotkeys) hud.hotkeys.openPopup = null
+      else if (uiToClose === UI_113C.gameMenu) wp.escapeMenuOpen = false
+      else if (uiToClose === UI_113C.help) hud.helpOverlayOpen = false
+      else if (uiToClose === UI_113C.chat) {
+        const wasChatOpen = Boolean(hud.chatInputOpen)
+        hud.chatInputOpen = false
+        hud.chatInputText = ''
+        if (wasChatOpen) hud.onCloseChatInput?.()
+      } else if (uiToClose === UI_113C.questAlert && hud.questAlert) {
+        hud.questAlert = { ...hud.questAlert, alertVisible: false }
+      } else if (uiToClose === UI_113C.npcMenu) wp.npcMenu = null
+      else if (uiToClose === UI_113C.waypoint) wp.waypointOpen = false
+      else if (
+        uiToClose === UI_113C.character ||
+        uiToClose === UI_113C.questLog ||
+        uiToClose === UI_113C.party ||
+        uiToClose === UI_113C.hireling
+      ) {
+        hud.leftPanel = 'none'
+      }
+    }
+    if (!decision.allowed) {
+      // D2Client.dll 0x6FB501B5: auto-cancel when blocked (mode 0: C2S 0x44 state 2; mode 1: C2S 0x30).
+      if (resolvedNpcId > 0) {
+        if (kind === 'orifice') {
+          const cmd: ClientCommand = {
+            type: 'StaffInOrifice',
+            orificeObjectId: resolvedNpcId >>> 0,
+            staffItemId: 0,
+            state: 2,
+            playerUnitId: (model.world.selfId || 0xffffffff) >>> 0,
+          }
+          model.world.noteOutgoingCommand?.(cmd)
+          model.emitCommand(cmd)
+        } else {
+          const cancelCmd: ClientCommand = {
+            type: 'NpcCancel',
+            target: { unitType: 1, id: resolvedNpcId >>> 0 },
+            npcId: resolvedNpcId >>> 0,
+          }
+          model.world.noteOutgoingCommand?.(cancelCmd)
+          model.emitCommand(cancelCmd)
+        }
+      }
+      return
+    }
+  }
+
   ;(model.world.npcInteraction as any).window = kind
   ;(model.world.npcInteraction as any).activeWindow = kind
   if (resolvedNpcId > 0) {
     ;(model.world.npcInteraction as any).npcId = resolvedNpcId
   }
-  if (model.hudManager) {
-    model.hudManager.leftPanel = kind as any
-    ;(model.hudManager.worldPanels as any).activePanel = kind
-    ;(model.hudManager.worldPanels as any).npcMenu = null
-    ;(model.hudManager.worldPanels as any).npcSpeech = null
+  // D2Client.dll 0x6FB4FF70: [0x6FBBB214] = 1 (0x6FB4FF7E), click stamp [0x6FBBB228] = GetTickCount()
+  // (0x6FB4FF88..0x6FB4FF8E) and inventory mode [0x6FBCBC34] = 0x13 (0x6FB4FFED). Mode 0 (Orifice) gets
+  // the same from the S2C 0x58 action 0 handler in ClientWorld; mode 1 enters through 0x6FB50230.
+  model.world.noteItemAcceptWindowOpened?.()
+  if (hud && wp) {
+    wp.itemAcceptWaiting = false
+    wp.itemAcceptClickStampMs = performance.now()
+    hud.leftPanel = kind as any
+    wp.activePanel = kind
+    wp.npcMenu = null
     if (resolvedNpcId > 0) {
-      ;(model.hudManager.worldPanels as any).activeNpcId = resolvedNpcId
+      wp.activeNpcId = resolvedNpcId
     }
-    if (model.hudManager.rightPanel !== 'inv') {
+    if (hud.rightPanel !== 'inv') {
       // The anvil-style window carries its own inventory half (not the inventory UI 1).
-      model.hudManager.setRightPanelRaw('inv')
+      hud.setRightPanelRaw('inv')
     }
-    model.hudManager.inventory.visible = true
+    hud.inventory.visible = true
   }
 }
 
@@ -1483,11 +1658,61 @@ export function handleNpcMenuActionImpl(
 }
 
 export function swapWeaponsImpl(model: any): void {
+  // D2Client.dll 0x6FAEA9C0 -> 0x6FB40F60:
+  // Abort if UI[0x0C] NPC shop, UI[0x17] trade, or UI[0x19] stash is open, or Classic
+  // (`!Fog.#10227` clientExpansion at 0x6FB40F61 or `![0x6FBC9854]` expansion).
+  const left = model.hudManager?.leftPanel
+  if (left === 'vendor' || left === 'trade' || left === 'stash') return
+  if (model.world?.expansion === false || model.world?.clientExpansion === false) return
+  if (model.hudManager?.worldPanels) {
+    model.hudManager.worldPanels.hoveredItem = null
+  }
+  // 0x6FB40F75..0x6FB40F82: `mov ebx,1; call 0x6FB38A70` plays sound 1, then 0x6FB40F8C..0x6FB40F91
+  // sends the one-byte C2S 0x60. (0x6FB31CE0, called afterwards for the items in body locations 4 and
+  // 5, queues a timed unit event with state 0x36 and callback 0x6FB31A90; it plays nothing.)
+  model.hudManager?.onPlayUiSound?.(1)
   model.emitCommand({ type: 'SwapWeapons' })
 }
 
 export function requestQuestDataImpl(model: any): void {
   model.emitCommand({ type: 'RequestQuestData' })
+}
+
+export function flushQuestAnimationsImpl(model: any, act0: number): void {
+  const world = model.world
+  if (!world?.questLog || !world.quests) return
+  const acked: number[] = world.questLog.flushCompletingQuests(
+    act0,
+    world.quests,
+    world.gameQuests,
+    world.gameType !== 0,
+  )
+  const wp = model.hudManager?.worldPanels
+  for (const fidx of acked) {
+    if (wp && fidx < wp.serverQuestFlags.length) {
+      wp.serverQuestFlags[fidx] = ((wp.serverQuestFlags[fidx] ?? 0) | 0x1000) & 0xffff
+    }
+    model.emitCommand({ type: 'QuestMessageSound', questId: fidx })
+  }
+}
+
+export function ackQuestAnimationImpl(model: any, fidx: number): void {
+  const world = model.world
+  if (world?.quests && fidx >= 0 && fidx < world.quests.length) {
+    world.quests[fidx] = ((world.quests[fidx] ?? 0) | 0x1000) & 0xffff
+  }
+  model.emitCommand({ type: 'QuestMessageSound', questId: fidx })
+}
+
+export function priorityQuestIndexImpl(model: any, act0: number): number {
+  const world = model.world
+  if (!world?.questLog || !world.quests) return -1
+  return world.questLog.findPriorityQuestSlot(
+    act0,
+    world.quests,
+    world.gameQuests,
+    world.gameType !== 0,
+  )
 }
 
 export function onQuestLogOpenedImpl(model: any): number {
@@ -1497,8 +1722,13 @@ export function onQuestLogOpenedImpl(model: any): number {
       : Math.max(1, Math.min(5, model.world.act + 1))
   if (model.hudManager) {
     model.hudManager.worldPanels.selectedActTab = tab
+    model.hudManager.worldPanels.resetQuestAnimTimers()
   }
-  return model.world.questLog.openQuestLog(tab - 1, () => model.firstActiveQuestIndex(tab - 1))
+  return model.world.questLog.openQuestLog(
+    tab - 1,
+    () => model.firstActiveQuestIndex(tab - 1),
+    () => priorityQuestIndexImpl(model, tab - 1),
+  )
 }
 
 export function firstActiveQuestIndexImpl(model: any, act0: number): number {
@@ -1512,6 +1742,14 @@ export function firstActiveQuestIndexImpl(model: any, act0: number): number {
 }
 
 export function onQuestLogClosedImpl(model: any): void {
+  const wp = model.hudManager?.worldPanels
+  const act0 = wp ? wp.selectedActTab - 1 : model.world.questLog.actTab
+  // D2Client.dll 0x6FACE857 -> 0x6FACD8F0 -> 0x6FACCA00: flush displayState==0 quests when closing UI 0x0F.
+  flushQuestAnimationsImpl(model, act0)
+  if (wp) {
+    wp.questSpeaking = false
+    wp.cancelCloseButton()
+  }
   model.world.questLog.closeQuestLog()
 }
 
@@ -1520,7 +1758,16 @@ export function replayQuestSpeechImpl(model: any, speechKey: string): void {
   const wp = model.hudManager.worldPanels
   const bodyText = wp.lookupQuestString(speechKey, wp.lang) ?? lookupTbl(speechKey, wp.lang)
   if (!bodyText) return
-  wp.openStandaloneSpeech('', bodyText, { tblKey: speechKey })
+  wp.questSpeaking = true
+  model.world.questLog.speaking = true
+  wp.openStandaloneSpeech('', bodyText, {
+    tblKey: speechKey,
+    mode: 1,
+    onClose: () => {
+      wp.questSpeaking = false
+      model.world.questLog.speaking = false
+    },
+  })
 }
 
 export function toggleRunWalkImpl(model: any): boolean {
@@ -1629,8 +1876,11 @@ export function useItemImpl(model: any, itemId: number): void {
   }
   if (code === 'tr1') {
     if (model.hudManager) {
-      model.hudManager.worldPanels.openRecipeScroll()
-      model.hudManager.setLeftPanel('recipescroll')
+      if (typeof model.hudManager.openRecipeScroll113c === 'function') {
+        model.hudManager.openRecipeScroll113c()
+      } else if (model.hudManager.worldPanels?.openRecipeScroll?.()) {
+        model.hudManager.setLeftPanel('recipescroll')
+      }
     }
     const self = model.world.self
     model.emitCommand({ type: 'ItemUse', itemId, at: { x: self.x, y: self.y } })

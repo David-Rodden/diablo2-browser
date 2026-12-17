@@ -4,7 +4,7 @@ import type { Item } from '../../../common/items/items.ts'
 import type { TownNpcServiceDescriptor } from '../../../common/units/npc-table.ts'
 import type { VendorTabId } from '../../../common/items/vendor-generator.ts'
 import { transmuteCubeItems, type CubeTransmuteResult } from '../../../common/items/runeword-socket.ts'
-import { STASH_GRID_ORIGIN, CUBE_GRID_ORIGIN, CUBE_TRANSMUTE_BTN_BOUNDS, CUBE_CLOSE_BTN_BOUNDS, VENDOR_PANEL_ORIGIN, VENDOR_BUTTON_TABLE_X, VENDOR_BUTTON_HIT_Y_MIN, VENDOR_BUTTON_HIT_Y_MAX, VENDOR_BUTTON_HIT_W, type VendorButtonKind, VENDOR_BUTTON_SPECS, resolveVendorButtonLayout, VENDOR_TABS } from './panel-layout-constants.ts'
+import { getStashGridOrigin113c, CUBE_GRID_ORIGIN, CUBE_TRANSMUTE_BTN_BOUNDS, CUBE_CLOSE_BTN_BOUNDS, VENDOR_PANEL_ORIGIN, VENDOR_BUTTON_TABLE_X, VENDOR_BUTTON_HIT_Y_MIN, VENDOR_BUTTON_HIT_Y_MAX, VENDOR_BUTTON_HIT_W, type VendorButtonKind, VENDOR_BUTTON_SPECS, resolveVendorButtonLayout, resolveVendorDefaultTab113c, VENDOR_TABS } from './panel-layout-constants.ts'
 
 /**
  * D2Client.dll `0x6fb3b600` (Transmute button) & `0x6fb3b650` (Cube Close button):
@@ -31,18 +31,31 @@ export function hitTestCubeButtonImpl(this: WorldPanelsHud, logicalX: number, lo
   return null
 }
 /**
- * D2Client.dll `0x6fb3f710` (`0x6fb3f7a1–0x6fb3f873`):
- * If requested tab is empty, cycle forward `(idx + 1) % 4` up to 4 tries to find a non-empty tab.
+ * D2Client.dll `0x6fb3f710` (`0x6fb3f718..0x6fb3f873`):
+ * - Guards refresh with the 500 ms default-tab lock timer `[0x6FBCBC4C]` (`0x6FB3F723..0x6FB3F72A`).
+ * - Clamps invalid/out-of-range tab requests to `'armor'` (tab 0) without throwing (`0x6FB3F718`).
+ * - If requested tab is empty, cycles forward across `0..maxTab` up to 4 steps to find a non-empty tab.
  */
-export function selectVendorTabImpl(this: WorldPanelsHud, requestedTab: VendorTabId): void {
+export function selectVendorTabImpl(
+  this: WorldPanelsHud,
+  requestedTab: VendorTabId,
+  options?: { readonly nowMs?: number | undefined; readonly ignoreLock?: boolean | undefined },
+): void {
+  const nowMs =
+    options?.nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now())
+  if (this.vendorDefaultTabLockUntilMs > 0 && nowMs > this.vendorDefaultTabLockUntilMs) {
+    this.vendorDefaultTabLockUntilMs = 0
+  }
+  if (!options?.ignoreLock && this.vendorDefaultTabLockUntilMs > 0) {
+    this.vendorTabRefreshPending = true
+    return
+  }
   if (this.vendorMode === 'gamble') {
     this.activeVendorTab = 'armor'
     return
   }
-  const startIdx = VENDOR_TABS.findIndex(t => t.id === requestedTab)
-  if (startIdx === -1) {
-    throw new Error(`Invalid vendor tab: ${requestedTab}`)
-  }
+  const rawIdx = VENDOR_TABS.findIndex(t => t.id === requestedTab)
+  const startIdx = rawIdx >= 0 && rawIdx < 4 ? rawIdx : 0
   for (let step = 0; step < 4; step++) {
     const idx = (startIdx + step) % 4
     const candidate = VENDOR_TABS[idx]!
@@ -53,6 +66,21 @@ export function selectVendorTabImpl(this: WorldPanelsHud, requestedTab: VendorTa
   }
   this.activeVendorTab = VENDOR_TABS[startIdx]!.id
 }
+
+/**
+ * `D2Client.dll 0x6FB49480..0x6FB494BA`: per-frame vendor default-tab lock expiry.
+ * Once `nowMs > [0x6FBCBC4C]`, clears the lock timer and flushes any deferred `0x6FB3F710` tab refresh.
+ */
+export function pollVendorTabLockExpiryImpl(this: WorldPanelsHud, nowMs: number): void {
+  if (this.vendorDefaultTabLockUntilMs > 0 && nowMs > this.vendorDefaultTabLockUntilMs) {
+    this.vendorDefaultTabLockUntilMs = 0
+    if (this.vendorTabRefreshPending) {
+      this.vendorTabRefreshPending = false
+      this.selectVendorTab(this.activeVendorTab, { nowMs, ignoreLock: true })
+    }
+  }
+}
+
 /**
  * D2Client.dll `0x6fb4c27a` (mousedown) & `0x6fb3f260` (hover):
  * Open intervals `relX ∈ (tableX, tableX + 45)`, `relY ∈ (371, 415)`, enabled slots only.
@@ -63,13 +91,13 @@ export function hitTestVendorButtonSlotImpl(this: WorldPanelsHud, logicalX: numb
   const relY = logicalY - VENDOR_PANEL_ORIGIN.y
   if (relY <= VENDOR_BUTTON_HIT_Y_MIN || relY >= VENDOR_BUTTON_HIT_Y_MAX) return null
   const layout = resolveVendorButtonLayout(this.activeVendorDescriptor.hcIdx, this.vendorMode)
-  for (let slot = 0 as 0 | 1 | 2 | 3; slot < 4; slot = (slot + 1) as 0 | 1 | 2 | 3) {
+  for (let slot = 0; slot < layout.length && slot < 4; slot++) {
     const kind = layout[slot]!
     const spec = VENDOR_BUTTON_SPECS[kind]
     if (!spec.enabled) continue
     const tableX = VENDOR_BUTTON_TABLE_X[slot]!
     if (relX > tableX && relX < tableX + VENDOR_BUTTON_HIT_W) {
-      return slot
+      return slot as 0 | 1 | 2 | 3
     }
   }
   return null
@@ -77,14 +105,15 @@ export function hitTestVendorButtonSlotImpl(this: WorldPanelsHud, logicalX: numb
 export function getVendorButtonFrameImpl(
   this: WorldPanelsHud,
   slot: 0 | 1 | 2 | 3,
-  layout?: readonly [VendorButtonKind, VendorButtonKind, VendorButtonKind, VendorButtonKind],
+  layout?: readonly VendorButtonKind[],
 ): number {
   if (!layout && !this.activeVendorDescriptor) {
-    throw new Error('Cannot resolve vendor button frame without active vendor descriptor')
+    return 0
   }
   const resolvedLayout =
     layout ?? resolveVendorButtonLayout(this.activeVendorDescriptor!.hcIdx, this.vendorMode)
-  const kind = resolvedLayout[slot]!
+  const kind = resolvedLayout[slot]
+  if (!kind) return 0
   const spec = VENDOR_BUTTON_SPECS[kind]
   if (!spec.enabled) return spec.baseFrame
   const isPressed =
@@ -96,17 +125,20 @@ export function getVendorButtonFrameImpl(
 /**
  * Show the store the server filled with `0x9C AddToShop` items (`ClientWorld.containers.shop`).
  * `pages`: one entry per shop item with its bitstream `storePage` (1..4 -> tab index 0..3, D2Client
- * 0x6fb91178 tab table). Re-applying the same store keeps the selected tab unless it became empty
- * (D2Client 0x6fb3f710 advances to the next non-empty tab).
+ * 0x6fb91178 tab table; pages >= 5 are ignored per `0x6FB3F7CC`).
+ * On open (`!sameStore`), mirrors `D2Client.dll 0x6FB411A0`: selects the NPC-specific preferred default
+ * tab via `resolveVendorDefaultTab113c`, refreshes via `0x6FB3F710`, and arms the 500 ms lock timer
+ * `[0x6FBCBC4C] = nowMs + 0x1F4` so partial streamed S2C `0x9C` batches do not prematurely switch away.
  */
 export function setVendorShopImpl(this: WorldPanelsHud, p: {
   readonly npcId: number
   readonly descriptor: TownNpcServiceDescriptor
   readonly mode: 'trade' | 'gamble'
   readonly items: readonly { readonly storePage: number; readonly placement: GridPlacement }[]
+  readonly nowMs?: number | undefined
 }): void {
-  // Fail fast against the D2Client.dll 0x6fb3f430 button layout table.
-  resolveVendorButtonLayout(p.descriptor.hcIdx, p.mode)
+  const nowMs =
+    p.nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now())
   const sameStore =
     this.vendorNpcId === p.npcId &&
     this.vendorMode === p.mode &&
@@ -116,6 +148,8 @@ export function setVendorShopImpl(this: WorldPanelsHud, p: {
     this.hoveredVendorButtonSlot = null
     this.pressedMomentarySlot = null
     this.hoveredVendorItem = null
+    this.vendorDefaultTabLockUntilMs = 0
+    this.vendorTabRefreshPending = false
   }
   this.activeVendorDescriptor = p.descriptor
   this.vendorNpcId = p.npcId
@@ -127,6 +161,7 @@ export function setVendorShopImpl(this: WorldPanelsHud, p: {
       gamble.push(entry.placement)
       continue
     }
+    if (entry.storePage < 1 || entry.storePage > 4) continue
     const tab = VENDOR_TABS[entry.storePage - 1]
     if (!tab) continue
     tabs[tab.id].push(entry.placement)
@@ -135,11 +170,31 @@ export function setVendorShopImpl(this: WorldPanelsHud, p: {
   this.gamblePlacements = gamble
   if (p.mode === 'gamble') {
     this.activeVendorTab = 'armor'
+    this.vendorDefaultTabLockUntilMs = 0
+    this.vendorTabRefreshPending = false
   } else if (!sameStore) {
-    // D2Client.dll 0x6fb411a0 -> 0x6fb3f710(0): start at tab 0 and cycle to the first non-empty tab.
-    this.selectVendorTab('armor')
-  } else if (this.vendorTabPlacements[this.activeVendorTab].length === 0) {
-    this.selectVendorTab(this.activeVendorTab)
+    // D2Client.dll 0x6FB411A0 -> 0x6FB4122E..0x6FB412D1:
+    // Select NPC-specific default tab, call 0x6FB3F710(tab), then arm 500 ms lock timer [0x6FBCBC4C].
+    const def = resolveVendorDefaultTab113c(p.descriptor.hcIdx)
+    this.activeVendorTab = def.tab
+    if (p.items.length > 0 && (!def.lock500ms || tabs[def.tab].length > 0)) {
+      this.selectVendorTab(def.tab, { nowMs, ignoreLock: true })
+    } else if (!def.lock500ms) {
+      this.selectVendorTab(def.tab, { nowMs, ignoreLock: true })
+    } else {
+      // Streaming partial batch (preferred tab not yet populated): keep preferred tab locked for 500 ms.
+      this.vendorTabRefreshPending = tabs[def.tab].length === 0
+    }
+    if (def.lock500ms) {
+      this.vendorDefaultTabLockUntilMs = nowMs + 0x1f4
+    }
+  } else {
+    this.pollVendorTabLockExpiry(nowMs)
+    if (this.vendorDefaultTabLockUntilMs > 0) {
+      this.vendorTabRefreshPending = this.vendorTabPlacements[this.activeVendorTab].length === 0
+    } else if (this.vendorTabPlacements[this.activeVendorTab].length === 0) {
+      this.selectVendorTab(this.activeVendorTab, { nowMs })
+    }
   }
   if (this.hoveredVendorItem) {
     const matched = this.getActiveVendorPlacements().find(pl => pl.item.id === this.hoveredVendorItem!.item.id)
@@ -162,14 +217,17 @@ export function clearVendorShopImpl(this: WorldPanelsHud): void {
   this.vendorTabPlacements = { armor: [], weapons1: [], weapons2: [], misc: [] }
   this.gamblePlacements = []
   this.activeVendorTab = 'armor'
+  this.vendorDefaultTabLockUntilMs = 0
+  this.vendorTabRefreshPending = false
 }
 /**
  * Check whether an item of (w, h) can be placed at (col, row) in the 6x8 stash grid.
  * Throws RangeError if placed out of bounds. Returns all overlapping GridPlacements.
  */
 export function getStashOverlapsImpl(this: WorldPanelsHud, col: number, row: number, w: number, h: number): GridPlacement[] {
-  if (col < 0 || row < 0 || col + w > STASH_GRID_ORIGIN.cols || row + h > STASH_GRID_ORIGIN.rows) {
-    throw new RangeError('Out of 6x8 stash grid bounds')
+  const origin = getStashGridOrigin113c(this.gameExpansion)
+  if (col < 0 || row < 0 || col + w > origin.cols || row + h > origin.rows) {
+    throw new RangeError(`Out of ${origin.cols}x${origin.rows} stash grid bounds`)
   }
   return this.stashItems.filter(p => {
     const ox = col < p.col + p.item.invWidth && col + w > p.col
@@ -178,15 +236,17 @@ export function getStashOverlapsImpl(this: WorldPanelsHud, col: number, row: num
   })
 }
 export function canPlaceInStashImpl(this: WorldPanelsHud, col: number, row: number, w: number, h: number): boolean {
-  if (col < 0 || row < 0 || col + w > STASH_GRID_ORIGIN.cols || row + h > STASH_GRID_ORIGIN.rows) {
+  const origin = getStashGridOrigin113c(this.gameExpansion)
+  if (col < 0 || row < 0 || col + w > origin.cols || row + h > origin.rows) {
     return false
   }
   return this.getStashOverlaps(col, row, w, h).length === 0
 }
 export function autoPlaceInStashImpl(this: WorldPanelsHud, rawItem: UiInventoryItem | Item): boolean {
   const item = rawItem as UiInventoryItem
-  for (let col = 0; col <= STASH_GRID_ORIGIN.cols - item.invWidth; col++) {
-    for (let row = 0; row <= STASH_GRID_ORIGIN.rows - item.invHeight; row++) {
+  const origin = getStashGridOrigin113c(this.gameExpansion)
+  for (let col = 0; col <= origin.cols - item.invWidth; col++) {
+    for (let row = 0; row <= origin.rows - item.invHeight; row++) {
       if (this.canPlaceInStash(col, row, item.invWidth, item.invHeight)) {
         this.stashItems.push({ item, col, row })
         return true
@@ -243,11 +303,12 @@ export function clickStashCellImpl(
     return makeRes(true, null)
   }
 
+  const origin = getStashGridOrigin113c(this.gameExpansion)
   if (
     col < 0 ||
     row < 0 ||
-    col + cursorItem.invWidth > STASH_GRID_ORIGIN.cols ||
-    row + cursorItem.invHeight > STASH_GRID_ORIGIN.rows
+    col + cursorItem.invWidth > origin.cols ||
+    row + cursorItem.invHeight > origin.rows
   ) {
     return makeRes(false, cursorItem)
   }

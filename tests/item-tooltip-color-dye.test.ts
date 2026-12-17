@@ -386,8 +386,8 @@ describe('Diablo II v1.13c Item Tooltip & Color Dye Parity (Requirement R5)', ()
       expect(reqStrCall!.options?.font).toBe('font16')
       expect(['white', 'gray']).toContain(reqStrCall!.options?.color)
 
-      // Find reqLevel line
-      const reqLvlCall = calls.find(c => c.text.includes('需要等级') && c.text.includes('57'))
+      // Find reqLevel line (`D2Client.dll 0x6FB3DE40`: TBL 'ItemStats1p' = '須要等級：')
+      const reqLvlCall = calls.find(c => c.text.includes('須要等級') && c.text.includes('57'))
       expect(reqLvlCall, 'Req level 57 must be drawn').toBeDefined()
       expect(reqLvlCall!.options?.font).toBe('font16')
       expect(['white', 'gray']).toContain(reqLvlCall!.options?.color)
@@ -563,7 +563,7 @@ describe('Diablo II v1.13c Item Tooltip & Color Dye Parity (Requirement R5)', ()
       expect(byAbove, 'When hover.y >= 280, tooltip box by must be hover.y - boxH - 8').toBe(450 - boxHAbove - 8)
     })
 
-    it('2.4 clamps tooltip box to viewport boundaries [8, 800 - boxW - 8] and [8, 600 - boxH - 8]', () => {
+    it('2.4 clamps tooltip box to D2Win.dll #10110 (0x6F8F345F..0x6F8F3495) viewport boundaries [0, 800 - boxW] and Y bottom [boxH - 5, 600 - 5]', () => {
       const worldPanels = new WorldPanelsHud()
       const mockFont = createMockFontRenderer()
 
@@ -581,31 +581,33 @@ describe('Diablo II v1.13c Item Tooltip & Color Dye Parity (Requirement R5)', ()
         stats: [{ text: '+2 所有技能', color: 'blue' }],
       }
 
-      // Extreme Left: hover.x = 0
+      // Extreme Left: hover.x = 0 -> D2Win.dll 0x6F8F3467..0x6F8F346D clamps X to max(0, rawBx) = 0
       const ctxLeft = createMockCanvasContext()
       worldPanels.drawItemTooltip(ctxLeft, { item, x: 0, y: 350 }, mockFont)
       const [bxLeft, , boxWLeft] = ctxLeft.fillRectCalls[0]!
-      expect(bxLeft, 'Left clamped bx must be at least 8').toBe(8)
-      expect(bxLeft + boxWLeft).toBeLessThanOrEqual(792)
+      expect(bxLeft, 'Left clamped bx must be 0 per D2Win.dll #10110 (0x6F8F3467)').toBe(0)
+      expect(bxLeft + boxWLeft).toBeLessThanOrEqual(800)
 
-      // Extreme Right: hover.x = 800
+      // Extreme Right: hover.x = 800 -> D2Win.dll 0x6F8F3465..0x6F8F347D clamps X to screenW - boxW
       const ctxRight = createMockCanvasContext()
       worldPanels.drawItemTooltip(ctxRight, { item, x: 800, y: 350 }, mockFont)
       const [bxRight, , boxWRight] = ctxRight.fillRectCalls[0]!
-      expect(bxRight, 'Right clamped bx must not push box past 800 - 8').toBe(800 - boxWRight - 8)
+      expect(bxRight, 'Right clamped bx must equal 800 - boxW per D2Win.dll #10110 (0x6F8F3465..0x6F8F347D)').toBe(
+        800 - boxWRight,
+      )
 
-      // Extreme Top: hover.y = 0 (< 280, flips to y + 24 = 24 >= 8)
+      // Extreme Top: hover.y = 0 (< 280, flips to y + 24 = 24 >= 0)
       const ctxTop = createMockCanvasContext()
       worldPanels.drawItemTooltip(ctxTop, { item, x: 400, y: 0 }, mockFont)
       const [, byTop] = ctxTop.fillRectCalls[0]!
-      expect(byTop).toBeGreaterThanOrEqual(8)
+      expect(byTop).toBeGreaterThanOrEqual(0)
 
-      // Extreme Bottom: hover.y = 600 (>= 280, places above cursor, must not exceed 600 - boxH - 8)
+      // Extreme Bottom: hover.y = 600 (>= 280, places above cursor; D2Win.dll 0x6F8F347F clamps bottom <= 600 - 5)
       const ctxBottom = createMockCanvasContext()
       worldPanels.drawItemTooltip(ctxBottom, { item, x: 400, y: 600 }, mockFont)
       const [, byBottom, , boxHBottom] = ctxBottom.fillRectCalls[0]!
-      expect(byBottom).toBeLessThanOrEqual(600 - boxHBottom - 8)
-      expect(byBottom).toBeGreaterThanOrEqual(8)
+      expect(byBottom + boxHBottom).toBeLessThanOrEqual(600 - 5)
+      expect(byBottom).toBeGreaterThanOrEqual(0)
     })
 
     it('2.5 handles missing optional fields gracefully without durability, damage, or sockets lines', () => {
@@ -646,7 +648,8 @@ describe('Diablo II v1.13c Item Tooltip & Color Dye Parity (Requirement R5)', ()
       // Core attributes must appear
       expect(texts).toContain('马拉的万花筒')
       expect(texts).toContain('项链')
-      expect(texts.some(t => t.includes('需要等级: 67'))).toBe(true)
+      // D2Client.dll 0x6FB3DE40: TBL 'ItemStats1p' = '須要等級：'
+      expect(texts.some(t => t.includes('須要等級： 67'))).toBe(true)
       expect(texts).toContain('+2 所有技能')
     })
   })

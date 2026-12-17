@@ -452,6 +452,28 @@ export function isItemRepairable113c(item: TransactionCostInput, tables: Transac
   return hasDurability(item, rec)
 }
 
+/**
+ * `D2Client.dll 0x6FAF5B40`: whether a hovered item gets a repair price line at a repairing NPC.
+ *
+ * - `0x6FAF5B42..0x6FAF5B56`: the item type id (`D2Common #11088`) must not be 4 (`gold`) and
+ *   `D2Common #10087` ({@link isItemRepairable113c}) must hold.
+ * - `0x6FAF5B5A..0x6FAF5B7F`: has durability (`#10865`), a non-zero maximum (`#11116`) and stat `0x48`
+ *   below it; or
+ * - `0x6FAF5B87..0x6FAF5BA5`: stackable (`#10048`) with stat `0x46` below the stack limit (`#10463`); or
+ * - `0x6FAF5BA7..0x6FAF5BBC`: `#10607` reports charged skills and at least one is below its maximum.
+ */
+export function itemNeedsRepair113c(item: TransactionCostInput, tables: TransactionCostTables): boolean {
+  const rec = requireItem(tables, item.code)
+  if (rec.type === 'gold') return false
+  if (!isItemRepairable113c(item, tables)) return false
+  if (hasDurability(item, rec)) {
+    const max = maxDurability(item)
+    if (max !== 0 && fullStat(item, STAT_DURABILITY) < max) return true
+  }
+  if (rec.stackable && fullStat(item, STAT_QUANTITY) < maxStack(item, rec)) return true
+  return hasMissingCharges(item)
+}
+
 // ---------------------------------------------------------------------------
 // Cost terms
 // ---------------------------------------------------------------------------

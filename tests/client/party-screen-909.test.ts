@@ -157,12 +157,15 @@ describe('Issue #909: 1.13c Party Screen, PvP/Hostile Lock, and Auto-Party', () 
       ),
     ).toBe(true)
 
-    // Local player header text
-    expect(texts.some((t) => t.text === 'MyHero' && t.x === 80 + 105 && t.y === 60 + 29)).toBe(true)
-    expect(texts.some((t) => t.text.includes('Sorceress') && t.text.includes('42'))).toBe(true)
+    // Local player header text — D2Client.dll 0x6FB260F0: centered name at oy + 0x1F (31) with no
+    // fabricated level/class subtitle (y = 35..65 is reserved for hover tooltips 0x6FB25D30/0x6FB263C0).
+    expect(texts.some((t) => t.text === 'MyHero' && t.x === 80 + 105 && t.y === 60 + 31)).toBe(true)
+    expect(texts.some((t) => t.text.includes('Sorceress') && t.text.includes('42'))).toBe(false)
     expect(texts.some((t) => t.text === 'LEAVE')).toBe(true)
 
-    // Hover over Loot button at row 0 -> shows loot permission tooltip
+    // Hover over Loot button at row 0 -> shows loot permission tooltip.
+    // D2Client.dll 0x6FB26268..0x6FB26274: the loot button exists only when game flag byte +0x1EB has bit 4 (Hardcore).
+    ;(wp as any).isHardcore = true
     const ox = 80
     const oy = 60
     const row0Y = oy + PARTY_SCREEN_LAYOUT.row.firstRelY
@@ -195,7 +198,7 @@ describe('Issue #909: 1.13c Party Screen, PvP/Hostile Lock, and Auto-Party', () 
     expect(texts.some((t) => t.text.includes('AlliedPaladin'))).toBe(true)
   })
 
-  it('R2 & R3: handles Party Screen button clicks and strictly blocks Hostile toggle', () => {
+  it('R2 & R3: handles Party Screen button clicks; the Hostile icon forwards wire button 4', () => {
     const wp = new WorldPanelsHud()
     wp.activePanel = 'party'
     wp.localPlayerId = 1
@@ -237,25 +240,33 @@ describe('Issue #909: 1.13c Party Screen, PvP/Hostile Lock, and Auto-Party', () 
     const row0Y = oy + PARTY_SCREEN_LAYOUT.row.firstRelY
     const row1Y = oy + PARTY_SCREEN_LAYOUT.row.firstRelY + PARTY_SCREEN_LAYOUT.row.strideY
 
-    // 1. Clicking Hostile icon at row 0 is consumed as a no-op (PvP disabled)
+    // 1. Clicking the Hostile icon at row 0 reaches the command sink as button type 1 -> wire button 4.
+    //    D2Client.dll 0x6FB27746..0x6FB27783 -> 0x6FB273BD -> 0x6FB4E520 -> 0x6FAC4850 (push 4): the button
+    //    is live in v1.13c. The Issue #909 R3 lock had no binary basis; the gates (own level >= 9, in town,
+    //    target level >= 9 unless already hostile) live in the sink and are covered one by one in
+    //    tests/client/p2-client-c2a-s2-p1-113c.test.ts. The panel itself does not flip the row flag.
     wp.handleLeftDockClick(
       'party',
       ox + PARTY_SCREEN_LAYOUT.row.hostileRelX + 5,
       row0Y - 5,
       callbacks,
     )
-    expect(hostileCalls).toEqual([])
+    expect(hostileCalls).toEqual([{ targetId: 2, hostile: true, button: 4 }])
+    hostileCalls.length = 0
     expect(partyActions).toEqual([])
     expect(wp.partyMembers[0]?.hostile).toBe(false)
 
-    // 2. Clicking Loot icon at row 0 emits SetHostile with button=2
+    // 2. Clicking Loot icon at row 0 emits SetHostile with wire button 1 (Hardcore only, D2Client.dll
+    //    0x6FB273D4..0x6FB273E8 -> 0x6FB4DFD0 with ebx = 1; D2Game table 0x6FD1A3B0 index 1 is the loot
+    //    handler 0x6FD10F40). The earlier value 2 is the mute button on the wire (0x6FB4DF30).
+    ;(wp as any).isHardcore = true
     wp.handleLeftDockClick(
       'party',
       ox + PARTY_SCREEN_LAYOUT.row.lootRelX + 5,
       row0Y - 5,
       callbacks,
     )
-    expect(hostileCalls).toEqual([{ targetId: 2, hostile: true, button: 2 }])
+    expect(hostileCalls).toEqual([{ targetId: 2, hostile: true, button: 1 }])
     expect(wp.partyMembers[0]?.lootAllowed).toBe(true)
 
     // 3. Clicking Main Party Button at row 1 (invited_me) emits Accept (0x08)
@@ -444,19 +455,22 @@ describe('Issue #909: 1.13c Party Screen, PvP/Hostile Lock, and Auto-Party', () 
       targetPlayerId: 4,
     })
 
-    // 5. setHostile with button=1 (hostility) is blocked; button=2 (loot) is allowed
+    // 5. setHostile takes the wire value of C2S 0x5D byte 1: 1 loot (D2Client.dll 0x6FB4DFD0), 2 mute
+    //    (0x6FB4DF30), 3 squelch (0x6FB4DE90), 4 hostile (0x6FB4E520). All four call 0x6FB4DCC0 to toggle
+    //    their local relation bit (0x01/0x02/0x04/0x08) and transmit the resulting state; anything else is refused.
+    // D2Client.dll 0x6FB273D9: loot (button 1) requires Hardcore; 0x6FB4DFD0/DF30/DE90 require roster entry.
+    world.hardcore = true
     emitted.length = 0
     model.setHostile(2, true, 1)
-    expect(emitted).toEqual([])
-
     model.setHostile(2, true, 2)
+    model.setHostile(2, true, 3)
+    model.setHostile(2, false, 3)
+    model.setHostile(2, true, 7)
     expect(emitted).toEqual([
-      {
-        type: 'Hostile',
-        targetPlayerId: 2,
-        hostile: true,
-        button: 2,
-      },
+      { type: 'Hostile', targetPlayerId: 2, hostile: true, button: 1 },
+      { type: 'Hostile', targetPlayerId: 2, hostile: true, button: 2 },
+      { type: 'Hostile', targetPlayerId: 2, hostile: true, button: 3 },
+      { type: 'Hostile', targetPlayerId: 2, hostile: false, button: 3 },
     ])
   })
 
@@ -635,7 +649,7 @@ describe('Issue #909: 1.13c Party Screen, PvP/Hostile Lock, and Auto-Party', () 
     // Same-party button text: 在你的隊伍 (Yourparty), NEVER 在一個隊伍 (Inparty)
     expect(texts.some((t) => t.text === '在你的隊伍')).toBe(true)
     expect(texts.some((t) => t.text === '在一個隊伍')).toBe(false)
-    // Area name (蘿格營地) and life bar (46x4 at barX = 80 + 139, barY = 60 + 90 - 10)
+    // Area name (蘿格營地); D2Client.dll 0x6FB25780 does NOT draw a life bar in party screen rows
     expect(texts.some((t) => t.text === '蘿格營地')).toBe(true)
     expect(
       fillRectCalls.some(
@@ -645,7 +659,7 @@ describe('Issue #909: 1.13c Party Screen, PvP/Hostile Lock, and Auto-Party', () 
           c[2] === PARTY_SCREEN_LAYOUT.row.lifeBarW &&
           c[3] === PARTY_SCREEN_LAYOUT.row.lifeBarH,
       ),
-    ).toBe(true)
+    ).toBe(false)
 
     // 4. 0x7F PartyMemberState updates areaId (e.g. areaId = 3 Cold Plains / 冰冷之原) and lifePct (80%)
     world.apply(build0x7F(1, 80, 1, 3))

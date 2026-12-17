@@ -333,10 +333,10 @@ describe('Issue #1370 / #1401: Widescreen Player-Anchored Camera & Outdoor-Only 
 })
 
 describe('Issue #1371: Corner Minimap Clearance & Dummy Shrine Exclusion', () => {
-  it('shifts corner minimap viewport down to y = 120 and centerY = 232 to clear room HUD text', () => {
+  it('places corner minimap viewport at 1.13c y = 78 and centerY = 178 (D2Client.dll 0x6FB0FA56)', () => {
     const vp = computeAutomapViewport(800, 600, true)
-    expect(vp.y).toBe(120)
-    expect(vp.centerY).toBe(232)
+    expect(vp.y).toBe(78)
+    expect(vp.centerY).toBe(178)
   })
 
   it('excludes dummy shrine objects (86, 120, 301, 319, 625) from shrine names and overhead overlays', () => {

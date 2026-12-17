@@ -28,6 +28,9 @@ function resurrectOptionFor(world: ClientWorld, hcIdx: number): boolean {
     hasDeadMercenary: world.hasDeadMercenary,
     deadMercenaryReviveCost: world.deadMercReviveCost,
     playerLevel: 30,
+    // D2Client.dll 0x6FAFA070..0x6FAFA077: the Resurrect entry is added only when the game
+    // expansion flag [0x6FBC9854] is set.
+    expansion: world.expansion,
   })
   return opts.some((o) => o.id === 'resurrect')
 }

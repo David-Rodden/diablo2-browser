@@ -92,6 +92,8 @@ describe('HudManager applies the policy matrix', () => {
 describe('#1563 belt popup vs skill speed bar (matrix rows 0x1F / 3)', () => {
   it('opening the belt closes the speed bar and vice versa', () => {
     const hud = new HudManager()
+    // D2Client.dll 0x6FAEB300..0x6FAEB32A: ShowBelt requires an ITYPE_BELT item in bodyLoc 8.
+    hud.belt.setEquippedBelt('lbl')
     hud.toggleSkillSpeedBar113c()
     expect(hud.hotkeys.openPopup).toBe('right')
     hud.toggleBeltPopup113c()
@@ -104,6 +106,8 @@ describe('#1563 belt popup vs skill speed bar (matrix rows 0x1F / 3)', () => {
 
   it('opening the skill tree closes the belt popup', () => {
     const hud = new HudManager()
+    // D2Client.dll 0x6FAEB300..0x6FAEB32A: ShowBelt requires an ITYPE_BELT item in bodyLoc 8.
+    hud.belt.setEquippedBelt('lbl')
     hud.toggleBeltPopup113c()
     hud.toggleRightPanel('skill')
     expect(hud.belt.lockedOpen).toBe(false)

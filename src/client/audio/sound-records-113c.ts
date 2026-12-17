@@ -1113,6 +1113,18 @@ export class SoundRecords113c {
   }
 
   /**
+   * D2Client.dll 0x6fb386f0..0x6fb3875e: stops via `StopWithFade` (0x6fb38550) every active speech
+   * record strictly inside `2934..4656` (`0xb76..0x1230`), leaving unrelated SFX/ambience untouched.
+   */
+  stopSpeechRecords113c(): void {
+    const [lo, hi] = LOCAL_SPEECH_SOUND_RANGE_113C
+    for (const r of this.active) {
+      if (r.id < lo || r.id > hi) continue
+      this.stopWithFade(r)
+    }
+  }
+
+  /**
    * 0x6fad2623..0x6fad264c: resolves the variant group range `[groupBase, groupBase + leader.groupSize)`
    * using the GROUP LEADER row (`Sounds[groupBase]`) rather than the queried row, because non-leader
    * variant rows carry `groupSize = 1`.

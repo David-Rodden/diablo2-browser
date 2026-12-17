@@ -6,9 +6,9 @@
  */
 import { describe, expect, it } from 'vitest'
 
+import { LIVE_SEED_LOOP_CLOCK_PROVIDER_113C } from '../../realm-server/seed-loop-clock.ts'
 import {
   DRLGGRID_AllocAndInitGridCells113c,
-  LIVE_SEED_LOOP_CLOCK_PROVIDER_113C,
   SEED_GenerateLoopSeed113c,
   registerSeedLoopClockProvider113c,
 } from '../../src/server/common/drlg/drlg-grid.ts'

@@ -22,6 +22,7 @@ import {
   type UnitRef,
 } from '../../netproto/index.ts'
 import type { HudManager } from '../ui/hud-manager.ts'
+import { decideUiOpen113c, UI_113C } from '../ui/ui-policy-113c.ts'
 import type { AutomapView } from '../automap/automap-view.ts'
 import { getCollisionWorldSubTile, type LevelView } from '../map/level-view.ts'
 import type { MapService } from '../map/map-service.ts'
@@ -86,6 +87,7 @@ import {
 } from '../ui/hud-input-router.ts'
 import { handleEscapeSubmenuKeyDown } from '../ui/world-panels.ts'
 import { matchesKeyBinding } from '../settings/client-settings.ts'
+import { mouseButtonToBindingCode113c } from '../settings/default-key-113c.ts'
 import { SAY_MESSAGE_PHRASE_113C, type ControlActionId } from '../settings/key-bindings.ts'
 import { isTownLevel } from '../../common/world/scene-population.ts'
 import {
@@ -284,6 +286,8 @@ export interface CommandMapperDeps {
   readonly onAutomapNames?: (() => void) | undefined
   /** Optional callback when Space / Home re-centers the Automap. */
   readonly onAutomapCenter?: (() => void) | undefined
+  /** Optional predicate returning true while the server room is authoritatively paused. */
+  readonly isWorldPaused?: (() => boolean) | undefined
 }
 
 export interface PointerWorldTarget {
@@ -379,6 +383,7 @@ export class CommandMapper {
   private readonly onAutomapParty?: (() => void) | undefined
   private readonly onAutomapNames?: (() => void) | undefined
   private readonly onAutomapCenter?: (() => void) | undefined
+  private readonly isWorldPaused?: (() => boolean) | undefined
   private dispatchingFreshPress = false
 
   private shiftKeyHeld = false
@@ -513,6 +518,7 @@ export class CommandMapper {
     this.onAutomapParty = deps?.onAutomapParty
     this.onAutomapNames = deps?.onAutomapNames
     this.onAutomapCenter = deps?.onAutomapCenter
+    this.isWorldPaused = deps?.isWorldPaused
     this.assists = new PlayAssists(this.assistHost())
     const hudWithTouch = this.hudManager as {
       onTouchSkillCast?: (slot: SkillWheelSlotDescriptor) => void
@@ -1905,7 +1911,7 @@ export class CommandMapper {
       const hb = this.hudManager.hotkeys?.bindings?.get(key)
       const hand: Hand | undefined = cb?.hand ?? wb?.hand ?? hb?.side
       const skillId = cb?.skillId ?? wb?.skill ?? hb?.skillId
-      const itemId = cb?.itemId ?? wb?.itemId ?? 0xffffffff
+      const itemId = cb?.itemId ?? wb?.itemId ?? hb?.itemId ?? 0xffffffff
       if (!hand || skillId === undefined || skillId < 0 || skillId === 0xffff || skillId === 0x7fff) {
         return null
       }
@@ -1932,11 +1938,8 @@ export class CommandMapper {
       else if (edi >= 16) edi = 0
       const entry = resolveSlot(edi)
       if (entry && entry.hand === 'right') {
-        if (!this.isSkillSelectable113c(entry.skillId, entry.itemId)) {
-          this.skillHotkeys.delete(entry.key)
-          this.hudManager.hotkeys?.bindings?.delete(entry.key)
-          this.world.skillHotkeys?.delete(edi)
-        } else {
+        // D2Client.dll 0x6FAED6D0: skip temporarily unavailable slots WITHOUT deleting any binding.
+        if (this.isSkillSelectable113c(entry.skillId, entry.itemId)) {
           matchedSlot = edi
           matchedEntry = entry
           count -= 1
@@ -3000,6 +3003,16 @@ export class CommandMapper {
     this.pointerDownY = resolvedY
     this.hudManager.handleMouseMove(screenX, resolvedY)
 
+    // D2Client.dll 0x6FBA8C40 (`WM_MBUTTONDOWN` -> `0x6FAC2050` `0x100`),
+    // `0x6FBA8C4C` (`WM_XBUTTONDOWN` -> `0x6FAC2000` `0x101`/`0x102`): route middle/side mouse
+    // buttons through the command binding table so secondary defaults (Automap/ShowItems/ToggleRunWalk)
+    // and custom mouse bindings execute cleanly.
+    const mouseBindingCode = mouseButtonToBindingCode113c(resolvedButton)
+    if (mouseBindingCode !== null) {
+      this.handleKeyDown({ key: mouseBindingCode, code: mouseBindingCode }, resolvedNowMs)
+      return null
+    }
+
     // 1.13c D2Client 0x6faf48fb / 0x6faf474a: next button-down clears previous selection lock first
     if (resolvedButton === 0 || resolvedButton === 2) {
       this.selectionLocked = false
@@ -3017,7 +3030,10 @@ export class CommandMapper {
       | {
           readonly npcMenu?: { readonly talking?: boolean } | null
           readonly npcSpeech?: unknown
+          readonly npcConfirmDialog?: unknown
+          readonly npcTransactionErrorModal?: unknown
           readonly vendorTradeState?: string
+          readonly trade?: { readonly pendingModal?: 'wait' | 'request' | null } | null
         }
       | undefined
     const pendingIdentifyId = (this.hudManager as { readonly pendingIdentifyScrollId?: unknown })
@@ -3025,6 +3041,10 @@ export class CommandMapper {
     const hasModalHudSpeechOrCursor = Boolean(
       wp?.npcMenu?.talking ||
         (!wp?.npcMenu && wp?.npcSpeech !== null && wp?.npcSpeech !== undefined) ||
+        wp?.npcConfirmDialog != null ||
+        wp?.npcTransactionErrorModal != null ||
+        wp?.trade?.pendingModal === 'wait' ||
+        wp?.trade?.pendingModal === 'request' ||
         this.hudManager.inventory?.isIdentifyMode?.() ||
         (pendingIdentifyId !== null && pendingIdentifyId !== undefined) ||
         (wp?.vendorTradeState !== undefined && wp.vendorTradeState !== 'idle') ||
@@ -3189,6 +3209,11 @@ export class CommandMapper {
         this.selectionLocked = false
         this.lockedTargetUnit = null
         this.pressKind = 0
+      }
+    } else {
+      const mouseBindingCode = mouseButtonToBindingCode113c(button)
+      if (mouseBindingCode !== null) {
+        this.handleKeyUp({ key: mouseBindingCode, code: mouseBindingCode })
       }
     }
   }
@@ -3809,6 +3834,7 @@ export class CommandMapper {
           if (!inPlayerRange) {
             const path = this.startLocalPathPrediction(hoveredUnit.x, hoveredUnit.y, isRunning)
             this.pendingPlayerInteractId = hoveredUnit.id
+            this.lastDeferredRechaseAtMs = nowMs
             return this.dispatchRateLimited(
               {
                 type: 'MoveToUnit',
@@ -3875,6 +3901,7 @@ export class CommandMapper {
               )
             }
             this.pendingNpcInteractId = hoveredUnit.id
+            this.lastDeferredRechaseAtMs = nowMs
             return moveRecord
           }
           this.pendingNpcInteractId = null
@@ -4337,56 +4364,27 @@ export class CommandMapper {
 
     if (this.assists.handleKey(event)) return true
 
-    const kb = this.hudManager.getActiveKeyBindings?.()
-    const isPhysicalShiftKey =
-      event.key === 'Shift' || event.code === 'ShiftLeft' || event.code === 'ShiftRight'
-    const shiftBoundToStandStill = this.isShiftBoundToStandStill()
-    if ((isPhysicalShiftKey || event.shiftKey) && shiftBoundToStandStill) {
-      this.shiftKeyHeld = true
-    }
-    if (!isPhysicalShiftKey && matchesKeyBinding(kb, 'standStill', event)) {
-      this.customStandStillHeld = true
-    }
-    if ((isPhysicalShiftKey && shiftBoundToStandStill) || matchesKeyBinding(kb, 'standStill', event)) {
-      if (isPhysicalShiftKey) return false
-      return true
-    }
-    if (event.key === 'Alt' || event.altKey || matchesKeyBinding(kb, 'showItems', event)) {
-      this.altHeld = true
-      this.hudManager.showGroundLabels = true
-      this.hudManager.syncPublishedState()
-      event.preventDefault?.()
-      if (event.key === 'Alt' || matchesKeyBinding(kb, 'showItems', event)) return true
+    // D2Client.dll 0x6FAE8C12..0x6FAE8C26: exempt Alt+F4 (`vk == 0x73 && GetKeyState(0x12) < 0`)
+    if ((event.key === 'F4' || event.code === 'F4') && event.altKey) {
+      return false
     }
 
-    // Control is not a 1.13c command key (default.key binds nothing to it); D2Client.dll only polls it
-    // for Ctrl+click selling in the NPC shop (`GetAsyncKeyState(VK_CONTROL)` at 0x6fb46cb7), so it is
-    // tracked for HUD clicks and otherwise ignored.
-    if (event.key === 'Control' || event.code === 'ControlLeft' || event.code === 'ControlRight') {
+    const kb = this.hudManager.getActiveKeyBindings?.()
+
+    // Track physical Shift/Control modifier state for HUD mouse chords (e.g. Ctrl+click vendor sell
+    // at 0x6fb46cb7) WITHOUT early-returning so commands bound to Control (like Run cmd 34) still dispatch.
+    const isPhysicalShiftKey =
+      event.key === 'Shift' || event.code === 'ShiftLeft' || event.code === 'ShiftRight'
+    const isPhysicalCtrlKey =
+      event.key === 'Control' || event.code === 'ControlLeft' || event.code === 'ControlRight'
+    if (isPhysicalCtrlKey) {
       this.ctrlHeld = true
-      return true
     }
 
     // The 1.13c dispatcher (0x6fae8bb0) does not look at Ctrl/Shift; only browser/OS (Meta) chords are
     // left to the host page.
     if (event.metaKey) {
       return false
-    }
-
-    // Run (command 34, unbound in default.key): 0x6faeae40 sets the run-held flag 0x6FBCC3E8 and, only
-    // while the player is walking (mode 2), switches to running and sends C2S 0x53.
-    if (matchesKeyBinding(kb, 'run', event)) {
-      event.preventDefault?.()
-      if (!this.runKeyHeld) {
-        this.runKeyHeld = true
-        const self = this.world.getUnit?.('player', this.world.selfId || 1)
-        if (self && !this.world.isSelfDead && self.moveMode === 'walk') {
-          const cmd: ClientCommand = { type: 'RunToggle', run: true }
-          this.world.noteOutgoingCommand?.(cmd, nowMs)
-          this.sendCommand(cmd, nowMs)
-        }
-      }
-      return true
     }
 
     // Defer digit/Enter/Escape keys to HudManager when the gold drop/transfer dialog is open
@@ -4396,32 +4394,30 @@ export class CommandMapper {
 
     // D2Client.dll 0x6fae8bb5 (keydown command dispatcher): `test [msg.lParam], 0x40000000; jne skip`
     // -- an auto-repeated WM_KEYDOWN (previous-key-state bit set) never re-runs a command's fnDown.
-    // The Escape menu keeps its own key handling (arrow navigation), so it is exempt.
+    // Do NOT call preventDefault() unconditionally on unbound browser keys/shortcuts.
     if (event.repeat && !(this.hudManager.escapeMenuOpen || this.hudModel?.getSnapshot().panels.escapeMenu)) {
-      event.preventDefault?.()
-      return true
+      return false
     }
 
-    // Say commands 27..33 / 55 (0x6fae9d60..0x6fae9ca0, 0x6fae9c80): C2S 0x3F with phrase 0x19..0x20,
-    // sent straight to 0x6fac43e0 (its identical-packet window is the only throttle). Default keys
-    // Numpad 0..7 come from default.key and are rebindable.
-    for (const [actionId, phraseId] of Object.entries(SAY_MESSAGE_PHRASE_113C) as [ControlActionId, number][]) {
-      if (matchesKeyBinding(kb, actionId, event)) {
-        event.preventDefault?.()
-        const cmd: ClientCommand = { type: 'Say', phraseId }
-        this.world.noteOutgoingCommand?.(cmd, nowMs)
-        this.sendCommand(cmd, nowMs)
-        return true
-      }
-    }
-
-
-    // Escape: when dead -> Resurrect (0x41); otherwise close open HUD panels first, then escape menu
+    // Escape: when dead (strictly mode == 0x11 per 0x6FB71B08..0x6FB71B66) -> Resurrect (0x41),
+    // plus C2S 0x69 Save & Exit if Hardcore; otherwise close open HUD panels first, then escape menu.
     if (event.key === 'Escape') {
-      if (this.world.isSelfDead || this.world.isDead) {
+      // 0x6FB71AEB..0x6FB71AF7: 100 ms reopen debounce (`0x6FBAAD50`) runs before `mode == 0x11` resurrect.
+      // 0x6FB71B08..0x6FB71B11: unit type 0 AND mode == 0x11; any other mode (including the dying
+      // mode 0) takes the regular UI-open path at 0x6FB71B6B.
+      if (this.world.self?.mode === 17) {
+        if (this.hudManager.isChatOrMenuOpenBlocked113c?.(nowMs)) {
+          event.preventDefault?.()
+          return true
+        }
         const cmd: ClientCommand = { type: 'Resurrect' }
         this.sendCommand(cmd)
         this.world.noteOutgoingCommand(cmd)
+        if (this.world.hardcore) {
+          const leaveCmd: ClientCommand = { type: 'LeaveGame' }
+          this.sendCommand(leaveCmd)
+          this.world.noteOutgoingCommand(leaveCmd)
+        }
         event.preventDefault?.()
         return true
       }
@@ -4433,6 +4429,14 @@ export class CommandMapper {
         this.hudManager.worldPanels.npcSpeech ||
         ((this.world as any)?.npcInteraction?.npcId !== null && (this.world as any)?.npcInteraction?.npcId !== undefined)
       )
+      // D2Client.dll 0x6FB4FD70..0x6FB4FD82: swallow Escape while item-accept is in state 3 (waiting confirm).
+      if (
+        this.world.itemAcceptState === 3 ||
+        Boolean((this.hudManager.worldPanels as any)?.itemAcceptWaiting)
+      ) {
+        event.preventDefault?.()
+        return true
+      }
       if (
         this.hudManager.leftPanel !== 'none' ||
         this.hudManager.rightPanel !== 'none' ||
@@ -4466,8 +4470,12 @@ export class CommandMapper {
         return true
       }
 
-      // 0x6fb71aeb: the game menu does not open within 100 ms of a panel toggle/close (0x6FBAAD50).
-      if (this.hudManager.isChatOrMenuOpenBlocked113c?.()) {
+      // 0x6faec892 -> 0x6fb156b0: closing an already-open game menu never consults 0x6FBAAD50;
+      // 0x6fb71aeb / 0x6fb1599c: opening the game menu via Escape is blocked within 100 ms of a panel close.
+      const escapeMenuCurrentlyOpen = Boolean(
+        this.hudManager.escapeMenuOpen || this.hudModel?.getSnapshot().panels.escapeMenu,
+      )
+      if (!escapeMenuCurrentlyOpen && this.hudManager.isChatOrMenuOpenBlocked113c?.(nowMs)) {
         event.preventDefault?.()
         return true
       }
@@ -4519,8 +4527,15 @@ export class CommandMapper {
         return true
       }
       if (matchesKeyBinding(kb, 'say', event)) {
-        // 0x6fb71aeb: the chat box does not open within 100 ms of a panel toggle/close (0x6FBAAD50).
-        if (this.hudManager.isChatOrMenuOpenBlocked113c?.()) {
+        // D2Client.dll 0x6FAEBC10 (0x6FAEBC53..0x6FAEBC8B): check UI[0x05] (`chatInputOpen`) FIRST;
+        // closing already-open chat never consults the 100ms reopen guard (`[0x6FBAAD50]`), whereas
+        // opening chat delegates to `requestOpenChatInput113c(nowMs)` which enforces both `[0x6FBAAD50]`
+        // and UI policy column 0x05 (`0x6FB8D538`).
+        if (
+          !this.hudManager.chatInputOpen &&
+          typeof this.hudManager.requestOpenChatInput113c === 'function' &&
+          !this.hudManager.requestOpenChatInput113c(nowMs)
+        ) {
           event.preventDefault?.()
           return true
         }
@@ -4543,6 +4558,79 @@ export class CommandMapper {
     // and toggle minimap.
     if (this.isModalInputMode113c() && !this.isCommandAllowedInModal113c(kb, event)) {
       event.preventDefault?.()
+      return true
+    }
+
+    // Say commands 27..33 / 55 (0x6fae9d60..0x6fae9ca0, 0x6fae9c80, allowModal=1): dispatched AFTER
+    // Escape-menu & modal check so they never fire inside Escape Menu.
+    for (const [actionId, phraseId] of Object.entries(SAY_MESSAGE_PHRASE_113C) as [ControlActionId, number][]) {
+      if (matchesKeyBinding(kb, actionId, event)) {
+        event.preventDefault?.()
+        const cmd: ClientCommand = { type: 'Say', phraseId }
+        this.world.noteOutgoingCommand?.(cmd, nowMs)
+        this.sendCommand(cmd, nowMs)
+        return true
+      }
+    }
+
+    // Stand Still (cmd 36, allowModal=0): gated behind Escape menu and modal input mode (`0x6FAE8C28`).
+    const shiftBoundToStandStill = this.isShiftBoundToStandStill()
+    if ((isPhysicalShiftKey || event.shiftKey) && shiftBoundToStandStill) {
+      this.shiftKeyHeld = true
+    }
+    if (!isPhysicalShiftKey && matchesKeyBinding(kb, 'standStill', event)) {
+      this.customStandStillHeld = true
+    }
+    if ((isPhysicalShiftKey && shiftBoundToStandStill) || matchesKeyBinding(kb, 'standStill', event)) {
+      if (isPhysicalShiftKey) return false
+      return true
+    }
+
+    // ShowItems (cmd 37, UI[0x0D], allowModal=0, `0x6FAEB230`):
+    // Enforces UI policy column 0x0D, active NPC speech, dead player, and modal gates, and respects rebound keys.
+    if (matchesKeyBinding(kb, 'showItems', event)) {
+      event.preventDefault?.()
+      if (
+        !this.isSelfDeadForCommands113c() &&
+        !this.hudManager.worldPanels?.npcSpeech
+      ) {
+        const openUiIds =
+          typeof this.hudManager.getOpenUiIds113c === 'function'
+            ? this.hudManager.getOpenUiIds113c()
+            : []
+        const decision = decideUiOpen113c(
+          openUiIds,
+          UI_113C.showItems,
+          this.hudManager.getUiOpenContext113c?.(nowMs),
+        )
+        if (decision.allowed) {
+          this.altHeld = true
+          this.hudManager.showGroundLabels = true
+          this.hudManager.syncPublishedState()
+        }
+      }
+      return true
+    }
+
+    // Hold Run (cmd 34, allowModal=0, `0x6FAEAE40`):
+    // Sets runKeyHeld = true; switches walk -> run + sends C2S 0x53 ONLY when player is alive,
+    // walking (mode 2), AND STAT_STAMINA (0x0A) > 0 (`0x6FAEAE73..0x6FAEAE7F`).
+    if (matchesKeyBinding(kb, 'run', event)) {
+      event.preventDefault?.()
+      if (!this.runKeyHeld) {
+        this.runKeyHeld = true
+        const selfUnit = this.world.getUnit?.('player', this.world.selfId || 1)
+        const curStamina = this.world.self?.stamina ?? 0
+        if (selfUnit && !this.world.isSelfDead && selfUnit.moveMode === 'walk' && curStamina > 0) {
+          const cmd: ClientCommand = { type: 'RunToggle', run: true }
+          this.world.noteOutgoingCommand?.(cmd, nowMs)
+          this.sendCommand(cmd, nowMs)
+        }
+      }
+      return true
+    }
+
+    if (isPhysicalCtrlKey) {
       return true
     }
 
@@ -4648,44 +4736,51 @@ export class CommandMapper {
       worldSkillHotkeyBinding !== undefined
     ) {
       event.preventDefault?.()
-      // 0x6faeadb0 (skills 1..16): no bind/select while dead (mode 0x11). Slots 9..15 additionally require
-      // 0x6FBC9854 (0x6faea92b), which is set for the expansion game the web client always runs.
+      // 0x6faeadb0..0x6faea9f0 (skills 1..16): no bind/select while dead (mode 0x11).
+      // Slots 9..15 (`SelectSkill10..16`, 0x6FAEAB70..0x6FAEA9F0) additionally check bExpansion
+      // (`[0x6FBC9854] != 0`); slots 0..8 (`SelectSkill1..9`, 0x6FAEADB0..0x6FAEABB0) do not.
       if (this.isSelfDeadForCommands113c()) {
         return true
       }
-      // Enhancement row: equipment-granted auras / passives are display-only and can never take an F-key.
-      if (this.hudManager.hotkeys.openPopup !== null && this.hudManager.hotkeys.hoveredGrantedSkill != null) {
+      if (slotIdx !== null && slotIdx >= 9 && this.world.expansion === false) {
         return true
       }
-      // Native bind: skill popup open + hovered skill + bindable key (vanilla gate).
-      if (
-        SKILL_HOTKEY_KEY_RE_113C.test(effectiveSkillKey) &&
-        this.hudManager.hotkeys.openPopup !== null &&
-        this.hudManager.hotkeys.hoveredPopupSkill !== null
-      ) {
-        const hovered = this.hudManager.hotkeys.hoveredPopupSkill
-        const hoveredItemId = hovered.itemId ?? 0xffffffff
-        this.hudManager.hotkeys.bindHotkey(
-          effectiveSkillKey,
-          hovered.side,
-          hovered.skillId,
-          hoveredItemId,
-        )
-        this.bindSkillHotkey(effectiveSkillKey, {
-          skillId: hovered.skillId,
-          hand: hovered.side,
-          itemId: hoveredItemId,
-        })
-        if (slotIdx !== null) {
-          if (this.hudManager.hotkeys.onAssignHotkey) {
-            this.hudManager.hotkeys.onAssignHotkey(
-              slotIdx,
-              hovered.side,
-              hovered.skillId,
-              hoveredItemId,
-            )
-          } else if (this.hudModel) {
-            this.hudModel.assignSkillHotkey(slotIdx, hovered.side, hovered.skillId, hoveredItemId)
+      // D2Client.dll 0x6FAEADB0..0x6FAEA9F0: when speedbar UI[0x03] (`[0x6FBAAD8C]`) is open,
+      // invoke ONLY `0x6FAED180(slot)` (bind if hovering an icon, else no-op) and return without
+      // falling through to activate the previously bound skill (`0x6FAED5B0`).
+      if (this.hudManager.hotkeys.openPopup !== null) {
+        // Enhancement row: equipment-granted auras / passives are display-only and can never take an F-key.
+        if (this.hudManager.hotkeys.hoveredGrantedSkill != null) {
+          return true
+        }
+        if (
+          SKILL_HOTKEY_KEY_RE_113C.test(effectiveSkillKey) &&
+          this.hudManager.hotkeys.hoveredPopupSkill !== null
+        ) {
+          const hovered = this.hudManager.hotkeys.hoveredPopupSkill
+          const hoveredItemId = hovered.itemId ?? 0xffffffff
+          this.hudManager.hotkeys.bindHotkey(
+            effectiveSkillKey,
+            hovered.side,
+            hovered.skillId,
+            hoveredItemId,
+          )
+          this.bindSkillHotkey(effectiveSkillKey, {
+            skillId: hovered.skillId,
+            hand: hovered.side,
+            itemId: hoveredItemId,
+          })
+          if (slotIdx !== null) {
+            if (this.hudManager.hotkeys.onAssignHotkey) {
+              this.hudManager.hotkeys.onAssignHotkey(
+                slotIdx,
+                hovered.side,
+                hovered.skillId,
+                hoveredItemId,
+              )
+            } else if (this.hudModel) {
+              this.hudModel.assignSkillHotkey(slotIdx, hovered.side, hovered.skillId, hoveredItemId)
+            }
           }
         }
         return true
@@ -4705,12 +4800,8 @@ export class CommandMapper {
         worldSkillHotkeyBinding?.itemId ??
         0xffffffff
       if (skillId !== undefined) {
+        // D2Client.dll 0x6FAED5B0: return immediately WITHOUT deleting binding when temporarily unavailable.
         if (!this.isSkillSelectable113c(skillId, itemId)) {
-          this.skillHotkeys.delete(effectiveSkillKey)
-          this.hudManager.hotkeys.bindings.delete(effectiveSkillKey)
-          if (slotIdx !== null) {
-            this.world.skillHotkeys?.delete(slotIdx)
-          }
           return true
         }
         if (slotIdx !== null) {
@@ -4786,7 +4877,8 @@ export class CommandMapper {
       return true
     }
     if (matchesKeyBinding(kb, 'hirelingScreen', event)) {
-      if (this.world.merc && !this.world.merc.isDead) {
+      // D2Client.dll 0x6FAEAEE0: requires bExpansion ([0x6FBC9854] != 0) and an alive petType-7 merc.
+      if (this.world.expansion !== false && this.world.merc && !this.world.merc.isDead) {
         if (this.hudModel) {
           const prevLeft = this.hudManager.leftPanel as string
           const res = this.hudModel.togglePanel('merc')
@@ -4814,9 +4906,24 @@ export class CommandMapper {
       return true
     }
     if (matchesKeyBinding(kb, 'swapWeapons', event)) {
+      // D2Client.dll 0x6FAEA9C0 -> 0x6FB40F60:
+      // Blocked when UI[0x0C] NPC shop, UI[0x17] trade, or UI[0x19] stash is open, or Classic
+      // (`!Fog.#10227` clientExpansion at 0x6FB40F61 or `![0x6FBC9854]` expansion).
+      const leftP = this.hudManager.leftPanel
+      if (leftP === 'vendor' || leftP === 'trade' || leftP === 'stash') {
+        return true
+      }
+      if (this.world.expansion === false || this.world.clientExpansion === false) {
+        return true
+      }
       if (this.hudModel) {
         this.hudModel.swapWeapons()
       } else {
+        if (this.hudManager.worldPanels) {
+          ;(this.hudManager.worldPanels as any).hoveredItem = null
+        }
+        // 0x6FB40F7D..0x6FB40F91: sound 1 (`mov ebx,1; call 0x6FB38A70`), then C2S 0x60.
+        this.hudManager.onPlayUiSound?.(1)
         this.dispatchRateLimited({ type: 'SwapWeapons' }, nowMs)
       }
       return true
@@ -4915,7 +5022,9 @@ export class CommandMapper {
     }
     if (matchesKeyBinding(kb, 'showPortraits', event)) {
       if (typeof (this.hudManager as any).togglePartyPortraits === 'function') {
-        ;(this.hudManager as any).togglePartyPortraits()
+        const isMp =
+          this.world.gameType !== undefined ? this.world.gameType !== 0 : undefined
+        ;(this.hudManager as any).togglePartyPortraits(isMp)
       } else {
         ;(this.hudManager as any).showPartyPortraits = !((this.hudManager as any).showPartyPortraits ?? true)
         this.hudManager.syncPublishedState?.()
@@ -4957,13 +5066,19 @@ export class CommandMapper {
     kb: ReturnType<HudManager['getActiveKeyBindings']> | undefined,
     event: { key: string; code?: string | undefined },
   ): boolean {
-    return (
+    if (
       matchesKeyBinding(kb, 'showBelt', event) || // cmd 22
       matchesKeyBinding(kb, 'swapWeapons', event) || // cmd 44
       matchesKeyBinding(kb, 'toggleMiniMap', event) || // cmd 45
       matchesKeyBinding(kb, 'clearMessages', event) || // cmd 41
-      event.code === 'PrintScreen' // cmd 42 Screenshot (default.key PrintScreen; handled by the host OS)
-    )
+      event.code === 'PrintScreen' // cmd 42 Screenshot
+    ) {
+      return true
+    }
+    for (const actionId of Object.keys(SAY_MESSAGE_PHRASE_113C) as ControlActionId[]) {
+      if (matchesKeyBinding(kb, actionId, event)) return true
+    }
+    return false
   }
 
   /**
@@ -5008,7 +5123,9 @@ export class CommandMapper {
         this.sendCommand(cmd, nowMs)
       }
     }
-    if (event.key === 'Alt' || event.altKey === false || matchesKeyBinding(kb, 'showItems', event)) {
+    // ShowItems keyup (`0x6FAEB230` companion): clear ground labels ONLY when the actual bound
+    // showItems key is released (never on unrelated keyup with `event.altKey === false` when rebound).
+    if (matchesKeyBinding(kb, 'showItems', event)) {
       this.altHeld = false
       this.hudManager.showGroundLabels = false
       this.hudManager.syncPublishedState()
@@ -6179,6 +6296,11 @@ export class CommandMapper {
     targetY: number,
     isRunning: boolean,
   ): readonly SubTilePoint[] {
+    if (this.isWorldPaused?.() === true) {
+      this.lastPath = []
+      this.predictor?.stop()
+      return this.lastPath
+    }
     if (!this.predictor) {
       this.lastPath = [{ x: targetX, y: targetY }]
       return this.lastPath

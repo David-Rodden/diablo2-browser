@@ -55,7 +55,7 @@ console.log(`[Roundtrip] problems   ${problems.length}`)
 let fixtureProblems = 0
 try {
   const raw = readFileSync(join(import.meta.dirname, '../samples/fixtures/tbl/patchstring_113c_eng.tbl'))
-  const fixtureDecoded = decodeTbl(raw) // defaults to windows-1252
+  const fixtureDecoded = decodeTbl(raw, 'utf-8') // defaults to utf-8 (D2Lang.dll 0x6FC0A130)
   let hashFailures = 0
   let matched = 0
   for (const [key, value] of fixtureDecoded.dict.entries()) {

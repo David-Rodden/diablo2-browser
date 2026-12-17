@@ -95,9 +95,12 @@ describe('Issue #933: act tab visibility (acts not reached stay hidden)', () => 
     expect(tabDraws.length).toBe(1)
     expect(tabDraws[0]![1]).toBe(0) // Act I active frame
 
-    // Stale selection beyond the visible set is clamped back onto the last visible tab.
+    // D2Client.dll 0x6FACF0BC..0x6FACF153: Quest Log tabs test player quest records [7, 15, 23, 26]
+    // independently (plus Act I and the currently selected tab).
     wp.setCurrentLevel(75)
-    wp.selectedActTab = 5
+    wp.serverQuestFlags[7] = 1
+    wp.serverQuestFlags[15] = 1
+    wp.selectedActTab = wp.clampQuestActTab113c(5)
     draws.length = 0
     wp.drawLeftDockPanel(
       ctx,
@@ -108,7 +111,19 @@ describe('Issue #933: act tab visibility (acts not reached stay hidden)', () => 
     tabDraws = draws.filter(c => c[0] === tabsImg && c[4] === ACT_TAB_LAYOUT.height)
     expect(tabDraws.length).toBe(3)
     expect(wp.selectedActTab).toBe(3)
-    expect(wp.selectedQuestIdx).toBe(-1)
+
+    // Without fidx 7 (Act II), Act III can still draw independently alongside Act I when fidx 15 is set.
+    wp.serverQuestFlags[7] = 0
+    wp.selectedActTab = 1
+    draws.length = 0
+    wp.drawLeftDockPanel(
+      ctx,
+      'quest',
+      { questTabsImg: tabsImg, questBgImg: null, buySellBtnImg: null } as any,
+      { measureText: () => ({ width: 60 }), drawText: vi.fn() } as any,
+    )
+    tabDraws = draws.filter(c => c[0] === tabsImg && c[4] === ACT_TAB_LAYOUT.height)
+    expect(tabDraws.length).toBe(2)
   })
 })
 

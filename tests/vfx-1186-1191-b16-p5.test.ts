@@ -109,7 +109,13 @@ describe('B16-p5 Monster Skill VFX Parity (#1186–#1191)', () => {
       expect(maker.sourceSkillId).toBe(281)
       expect(maker.maxTicks).toBe(25 + 2 * (4 - 1)) // 31
 
-      // Step 1 tick: MissileCltDo52 emits 2 opposing perpendicular 'wake of destruction' wings
+      // 1.13c MissileCltDo52 (0x6FB672D0 -> 0x6FB67339): runs pre-step gated on D2Common.#10203 (_cltNewSubtile latched
+      // by prior tick's CltDo[1]). At Vel=10 (0.46875 sub-tiles/tick), tick 3 crosses into sub-tile 101 latching
+      // _cltNewSubtile, and tick 4 pre-step spawns the 2 opposing perpendicular V-wings at (101, 100).
+      ;(world as any).stepDiscreteSimulationTick()
+      ;(world as any).stepDiscreteSimulationTick()
+      ;(world as any).stepDiscreteSimulationTick()
+      expect(getActiveMissiles(world).filter((m) => m.missileKey === 'wake of destruction')).toHaveLength(0)
       ;(world as any).stepDiscreteSimulationTick()
       const wings = getActiveMissiles(world).filter((m) => m.missileKey === 'wake of destruction')
       expect(wings).toHaveLength(2)

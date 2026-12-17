@@ -110,6 +110,7 @@ import {
 } from '../common/statlist.ts'
 import {
   DATATBLS_GetObjectsTxtRecord113c,
+  UNITROOM_RefreshUnit113c,
   UNITROOM_RemoveUnitFromRoom113c,
   UNITS_GetRoom113c,
   UNITS_SetTargetUnitForDynamicUnitEx113c,
@@ -2036,6 +2037,69 @@ export function ITEMS_CreateDroppedItemAtUnit_6FC31880_113c(
     m.setU32((pDrop + 0x80) >>> 0, extraFlags2)
 
     return D2GAME_CreateItemEx_6FC31490_113c(m, game, pDrop, 0) >>> 0
+  } finally {
+    popItemDropStack113c(savedSp)
+  }
+}
+
+/**
+ * Spawns a genuine 1.13c ground gold pile (`'gld '`, `nItemId = 523`, `IMODE_ONGROUND = 3`) at a
+ * collision-free walkable subtile near `(centerX, centerY)` in `pRoom`, setting `dwFlags |= 0x1001`
+ * and registering the item on `pRoom->pUpdateList` so clients receive `S2C 0x9C action=0x02`
+ * (`DropToGround` airborne bounce animation + coin clink).
+ */
+export function ITEMS_DropGoldPileAtCoords113c(
+  m: Memory113c,
+  pGame: number,
+  pRoom: number,
+  centerX: number,
+  centerY: number,
+  goldAmount: number,
+  ilvl = 1,
+): number {
+  const game = pGame >>> 0
+  const room = pRoom >>> 0
+  const qty = goldAmount | 0
+  if (game === 0 || room === 0 || qty <= 0) return 0
+  if (!isSgptDataTablesLoaded113c(m)) return 0
+
+  const savedSp = itemDropStackCursor113c
+  try {
+    const pCenterCoords = pushItemDropStack113c(m, 8)
+    const pOutCoords = pushItemDropStack113c(m, 8)
+    const pDrop = pushItemDropStack113c(m, 0x84)
+    m.fill(pDrop, 0x84, 0)
+
+    m.setU32(pCenterCoords, centerX >>> 0)
+    m.setU32((pCenterCoords + 4) >>> 0, centerY >>> 0)
+    const pFoundRoom =
+      ITEMS_FindFreeGroundDropCoords_6FC2E930_113c(m, room, pCenterCoords, pOutCoords, 1) >>> 0
+    if (pFoundRoom === 0) {
+      return 0
+    }
+
+    const wItemFormat = m.u16((game + 0x78) >>> 0)
+    const effIlvl = (ilvl | 0) > 0 ? ilvl | 0 : 1
+    m.setU32((pDrop + 0x08) >>> 0, game)
+    m.setU32((pDrop + 0x0c) >>> 0, effIlvl >>> 0)
+    m.setU32((pDrop + 0x14) >>> 0, 523) // 'gld '
+    m.setU32((pDrop + 0x18) >>> 0, 3) // IMODE_ONGROUND
+    m.setU32((pDrop + 0x1c) >>> 0, m.u32(pOutCoords) >>> 0)
+    m.setU32((pDrop + 0x20) >>> 0, m.u32((pOutCoords + 4) >>> 0) >>> 0)
+    m.setU32((pDrop + 0x24) >>> 0, pFoundRoom)
+    m.setU16((pDrop + 0x28) >>> 0, 1)
+    m.setU16((pDrop + 0x2a) >>> 0, wItemFormat & 0xffff)
+    m.setU32((pDrop + 0x30) >>> 0, 2) // ITEMQUAL_NORMAL
+    m.setU32((pDrop + 0x54) >>> 0, qty >>> 0)
+
+    const pGold = D2GAME_CreateItemEx_6FC31490_113c(m, game, pDrop, 0) >>> 0
+    if (pGold === 0) return 0
+    STATLIST_SetUnitStat113c(m, pGold, 0x0e, qty, 0)
+    // Set UNITFLAG_ISINIT (0x01) + bit 12 (0x1000) so 0x6FCF40F0 emits S2C 0x9C action=0x02 DropToGround.
+    const curFlags = m.u32((pGold + 0xc4) >>> 0) >>> 0
+    m.setU32((pGold + 0xc4) >>> 0, (curFlags | 0x1001) >>> 0)
+    UNITROOM_RefreshUnit113c(m, pGold)
+    return pGold
   } finally {
     popItemDropStack113c(savedSp)
   }

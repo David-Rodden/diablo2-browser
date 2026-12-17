@@ -66,9 +66,14 @@ import {
   type AutomapEntityMarker,
   type AutomapPortalDescriptor,
   type AutomapShrineDescriptor,
+  type AutomapStashDescriptor,
   type Minimap,
   type MinimapLevel,
 } from '../ui/minimap.ts'
+import type { D2ColorCode } from '../ui/font.ts'
+import { OBJECTS_TXT_113C } from '../../common/world/objects-txt-113c.ts'
+import { formatPersonalizedItemName113c } from '../../common/items/item-bridge.ts'
+import { getLevelNames } from '../../common/world/level-names-zh.ts'
 import type { GroundItemBeamDescriptor, HudManager } from '../ui/hud-manager.ts'
 import { resolveOverheadBubbleText113c } from '../../common/chat/chat-113c.ts'
 import { getTblLang, lookupTbl } from '../i18n/lang.ts'
@@ -123,9 +128,16 @@ import type { SceneBackdropPass } from './backdrop-pass.ts'
 import { MONSTER_ART_MAP } from '../../common/units/monster-mapping.ts'
 import {
   getNpcDisplayNameByHcIdx,
+  getNpcPixHeight113c,
   getTownNpcDescriptorByHcIdx,
   isTownNpcHcIdx,
 } from '../../common/units/npc-table.ts'
+import {
+  computeAutomapObjectPixelCoords,
+  resolveObjectAutomapCellId,
+  type AutomapCell,
+} from '../../common/formats/automap-table.ts'
+import { CANONICAL_OBJECT_AUTOMAP_BY_ID } from '../../common/formats/automap-canonical-data.ts'
 import { BAKED_UI_MANIFEST, type SpriteRect } from '../../common/items/baked-ui-meta.ts'
 import {
   CANONICAL_QUEST_ITEM_CODES,
@@ -146,6 +158,79 @@ import {
 } from './lighting-presets.ts'
 import type { LightGrid } from '../../common/drlg/light-grid.ts'
 import { capGroundItemLabels, selectVfxSkipSet } from './vfx-budget.ts'
+
+export function resolveDynamicAutomapObjectCell113c(
+  objectClassId: number,
+  mode: number,
+  levelId: number,
+  subX: number,
+  subY: number,
+  existingObjects?: readonly { readonly cellNo: number; readonly xPixel: number; readonly yPixel: number }[],
+): AutomapCell | null {
+  if (objectClassId !== 366 || mode !== 2) return null
+  const cellNo = resolveObjectAutomapCellId({
+    objectClassId,
+    autoMapCol: CANONICAL_OBJECT_AUTOMAP_BY_ID[objectClassId] ?? 0,
+    levelId,
+    mode,
+  })
+  if (cellNo < 0) return null
+  const { xPixel, yPixel } = computeAutomapObjectPixelCoords(subX, subY)
+  const alreadyPresent = existingObjects?.some(
+    (c) =>
+      c.cellNo === cellNo &&
+      Math.abs(c.xPixel - xPixel) <= 8 &&
+      Math.abs(c.yPixel - yPixel) <= 8,
+  )
+  if (alreadyPresent) return null
+  return {
+    cellNo,
+    xPixel,
+    yPixel,
+    cellX: Math.floor(subX / 5),
+    cellY: Math.floor(subY / 5),
+    fSaved: 0,
+    preRevealed: true,
+  }
+}
+
+/**
+ * D2Client.dll 0x6FB11D91..0x6FB11DFB: persistently inserts dynamically revealed object automap
+ * cells (Act III Kurast Sewer Stairs 366 -> cell 223 on `mode === 2`) into `objects` using
+ * level-local `u.subX`/`u.subY` (already shifted by `cullAndNormalizeUnitsToPaddedView`) so
+ * `cellX`/`cellY` and `preRevealed` match `Minimap`.
+ */
+export function syncDynamicAutomapObjectCells113c(
+  units: readonly {
+    readonly unitKind: string
+    readonly classId: number
+    readonly mode: number
+    readonly subX?: number
+    readonly subY?: number
+  }[],
+  levelId: number,
+  objects: AutomapCell[],
+  invalidateSpatialIndex: (cells: readonly AutomapCell[]) => void,
+): number {
+  let added = 0
+  for (const u of units) {
+    if (u.unitKind !== 'object' || u.classId !== 366 || u.mode !== 2) continue
+    const dynCell = resolveDynamicAutomapObjectCell113c(
+      u.classId,
+      u.mode,
+      levelId,
+      u.subX ?? 0,
+      u.subY ?? 0,
+      objects,
+    )
+    if (dynCell) {
+      objects.push(dynCell)
+      invalidateSpatialIndex(objects)
+      added += 1
+    }
+  }
+  return added
+}
 
 export {
   computeAnimFrameIndex,
@@ -654,6 +739,8 @@ export interface SceneSourceRenderContext {
   readonly paperdollGpuCache?: PlayerPaperdollGpuCache | null | undefined
   readonly characterSkinService?: CharacterSkinService | null | undefined
   readonly activePlayerUnitId?: number | undefined
+  /** `D2Client.dll 0x6FB712D7`: `g_QuestAvail[1] != 0` (`S2C 0x5E` byte 1, Den of Evil availability). */
+  readonly denQuestAvailable?: boolean | undefined
   readonly localPlayerClassToken?: PlayerClassToken | null | undefined
   readonly playerClassByUnitId?: ReadonlyMap<number, PlayerClassToken> | undefined
   readonly entityArtCache?: EntityArtCache | null | undefined
@@ -691,6 +778,8 @@ export interface SceneSourceRenderContext {
   /** Graphics quality preset: max ground item labels per frame (`capGroundItemLabels`); absent / `Infinity` = no cap. */
   readonly groundLabelMax?: number | undefined
   readonly nowMs?: number | undefined
+  /** Optional separate real-time clock for HUD rendering while world `nowMs` is frozen (`ctrl_pause`). */
+  readonly hudNowMs?: number | undefined
   readonly onFrameSnapshot?: ((snapshot: SceneFrameSnapshot) => void) | undefined
 }
 
@@ -3379,12 +3468,19 @@ export function classifyAutomapMonsterMarker(
     | 'ownerId'
     | 'name'
     | 'nameZh'
+    | 'states'
   >,
   showMonsters: boolean,
   isEn: boolean,
   localPlayerId?: number,
+  partyMemberIds?: ReadonlySet<number>,
+  playerNamesById?: ReadonlyMap<number, string>,
 ): AutomapEntityMarker | null {
   if (u.isCorpse || u.mode === 0 || u.mode === 12 || u.lifePct <= 0) {
+    return null
+  }
+  // D2Client.dll 0x6FB1155B..0x6FB11574: UNITFLAG_21 (0x200000) suppresses automap marker.
+  if (((u.flags ?? 0) & 0x200000) !== 0) {
     return null
   }
   // Unactivated Arreat Ancients statues (hcIdx 537..539) never appear on automap
@@ -3453,11 +3549,35 @@ export function classifyAutomapMonsterMarker(
       localPlayerId !== undefined &&
       u.ownerId !== undefined &&
       u.ownerId !== localPlayerId
-    if (isHirelingClass) {
+    if (isForeignPlayerPet) {
+      // D2Client.dll 0x6FB11640..0x6FB11653: fail closed when party membership is unknown.
+      const inParty = partyMemberIds ? partyMemberIds.has(u.ownerId!) : false
+      // D2Client.dll 0x6FB1161D..0x6FB11653: transformed summon (Decoy/Shadow) requires state 0x25 (37).
+      // Non-party renders red (`0x6FBCC211`) with owner name; same-party renders `ownPet` (`0x6FBCC214`).
+      const hasTransformState =
+        u.states instanceof Set
+          ? u.states.has(0x25)
+          : Array.isArray(u.states)
+            ? u.states.includes(0x25)
+            : false
+      if (!inParty) {
+        if (hasTransformState) {
+          const ownerName = playerNamesById?.get(u.ownerId!)
+          return {
+            x: u.worldX,
+            y: u.worldY,
+            kind: 'nonPartyPlayer',
+            classId: u.classId,
+            alive: true,
+            ...(ownerName ? { name: ownerName } : {}),
+          }
+        }
+        return null
+      }
       return {
         x: u.worldX,
         y: u.worldY,
-        kind: isForeignPlayerPet ? 'partyPet' : 'mercenary',
+        kind: hasTransformState ? 'ownPet' : 'partyPet',
         classId: u.classId,
         alive: true,
       }
@@ -3465,7 +3585,7 @@ export function classifyAutomapMonsterMarker(
     return {
       x: u.worldX,
       y: u.worldY,
-      kind: isForeignPlayerPet ? 'partyPet' : 'summon',
+      kind: isHirelingClass ? 'mercenary' : 'ownPet',
       classId: u.classId,
       alive: true,
     }
@@ -3666,6 +3786,7 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
         }
     const levelView = ctx.source ? ctx.source.getLevelView() : null
     const nowMs = ctx.nowMs ?? performance.now()
+    const hudNowMs = ctx.hudNowMs ?? nowMs
     const renderer = ctx.renderer ?? null
 
     if (!snapshot.worldReady) {
@@ -3681,7 +3802,7 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
         hudManager.groundItemLabelBoxes = []
         hudManager.groundItemBeams = []
         hudManager.hoveredNpcLabel = null
-        hudManager.render(nowMs)
+        hudManager.render(hudNowMs)
       }
       ctx.onFrameSnapshot?.(snapshot)
       return snapshot
@@ -4041,33 +4162,14 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
             mode === 'level' ||
             mode === 'act'
           const effectiveAutomap = baseMinimapLevel.automap
-          for (const u of snapshot.entities.unitDrawables) {
-            if (u.unitKind === 'object' && u.classId === 366 && u.mode === 2) {
-              const xClient = u.worldX - effectiveOriginX
-              const yClient = u.worldY - effectiveOriginY
-              const xPixel = Math.trunc(xClient / 10) + 1
-              const yPixel = Math.trunc(yClient / 10) - 3
-              const alreadyPresent = effectiveAutomap.objects.some(
-                (c) => c.cellNo === 223 && c.xPixel === xPixel && c.yPixel === yPixel,
-              )
-              if (!alreadyPresent) {
-                ;(effectiveAutomap.objects as {
-                  cellNo: number
-                  cellX?: number
-                  cellY?: number
-                  xPixel: number
-                  yPixel: number
-                }[]).push({
-                  cellNo: 223,
-                  cellX: u.worldX,
-                  cellY: u.worldY,
-                  xPixel,
-                  yPixel,
-                })
-                ctx.minimap.invalidateSpatialIndex(effectiveAutomap.objects)
-              }
-            }
-          }
+          // `u.subX`/`u.subY` on `snapshot.entities.unitDrawables` are already normalized to
+          // level-local sub-tiles by `cullAndNormalizeUnitsToPaddedView` (do not re-subtract subOrigin).
+          syncDynamicAutomapObjectCells113c(
+            snapshot.entities.unitDrawables,
+            snapshot.levelId,
+            effectiveAutomap.objects as AutomapCell[],
+            (cells) => ctx.minimap?.invalidateSpatialIndex(cells),
+          )
           const effectiveMinimapLevel: MinimapLevel =
             (baseMinimapLevel.originX ?? 0) === effectiveOriginX &&
             (baseMinimapLevel.originY ?? 0) === effectiveOriginY &&
@@ -4103,15 +4205,29 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
               ? ctx.automapView.getShowWaypoints()
               : Boolean(radar.automapShowWaypoints)
           let localPlayerId: number | undefined
+          let localPlayerDead = Boolean(hudManager?.isDead)
+          let localPlayerHasBodyState = false
+          const partyMemberIds = new Set<number>()
+          const playerNamesById = new Map<number, string>()
           for (const u of snapshot.entities.unitDrawables) {
-            if (u.unitKind === 'player' && u.isLocalPlayer) {
-              localPlayerId = u.unitId
-              break
+            if (u.unitKind === 'player') {
+              if (u.name) playerNamesById.set(u.unitId, u.name)
+              if (u.isPartyMember) partyMemberIds.add(u.unitId)
+              if (u.isLocalPlayer) {
+                localPlayerId = u.unitId
+                if (u.mode === 0 || u.mode === 17 || ((u.flags ?? 0) & 0x10000) !== 0) {
+                  localPlayerDead = true
+                }
+                if (u.states instanceof Set ? u.states.has(7) : Array.isArray(u.states) ? u.states.includes(7) : false) {
+                  localPlayerHasBodyState = true
+                }
+              }
             }
           }
           const automapEntities: AutomapEntityMarker[] = []
           const automapShrines: AutomapShrineDescriptor[] = []
           const automapPortals: AutomapPortalDescriptor[] = []
+          const automapStashes: AutomapStashDescriptor[] = []
           // Miniature portal marker art: frame 0 of the looping Town Portal sprite (`town_portal_on_hd`).
           const portalIconArt = ctx.overlayArtMap?.get('town_portal_on_hd')
           const portalIconFrame = portalIconArt?.frames[0]?.[0]
@@ -4122,6 +4238,8 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
                 radar.automapShowMonsters,
                 isEn,
                 localPlayerId,
+                partyMemberIds,
+                playerNamesById,
               )
               if (marker) {
                 automapEntities.push(marker)
@@ -4141,19 +4259,45 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
                     ? { iconAtlas: portalIconArt.handle, iconFrame: portalIconFrame }
                     : {}),
                 })
+              } else if (u.classId === 267) {
+                // D2Client.dll 0x6FB11ACA..0x6FB11B29: Stash (0x10B) passes TBL 0xCF3 ("Stash").
+                const stashLabel = lookupTbl('string#3315', isEn ? 'ENG' : 'CHI') ?? (isEn ? 'Stash' : '儲藏箱')
+                automapStashes.push({
+                  x: u.worldX,
+                  y: u.worldY,
+                  label: stashLabel,
+                })
               } else if (radar.automapShowShrines) {
                 const shrineDesc = buildAutomapShrineDescriptor(u, isEn, ctx.overlayArtMap)
                 if (shrineDesc) {
                   automapShrines.push(shrineDesc)
                 }
               }
-            } else if (u.unitKind === 'player' && u.isPartyMember) {
-              automapEntities.push({
-                x: u.worldX,
-                y: u.worldY,
-                kind: 'party',
-                ...(u.name !== undefined ? { name: u.name } : {}),
-              })
+            } else if (u.unitKind === 'player' && !u.isLocalPlayer) {
+              const isDeadPlr = u.isCorpse || u.mode === 0 || u.mode === 17 || ((u.flags ?? 0) & 0x10000) !== 0
+              if (isDeadPlr) {
+                // D2Client.dll 0x6FB116EA..0x6FB11714 & 0x6FB11A25: only local player's own corpse (or matching owner GUID) is shown.
+                if (
+                  u.mode === 17 &&
+                  localPlayerId !== undefined &&
+                  u.corpseOwnerId !== undefined &&
+                  u.corpseOwnerId === localPlayerId
+                ) {
+                  automapEntities.push({
+                    x: u.worldX,
+                    y: u.worldY,
+                    kind: 'corpse',
+                    ...(u.name !== undefined ? { name: u.name } : {}),
+                  })
+                }
+              } else {
+                automapEntities.push({
+                  x: u.worldX,
+                  y: u.worldY,
+                  kind: u.isPartyMember && !u.isHostile ? 'party' : 'nonPartyPlayer',
+                  ...(u.name !== undefined ? { name: u.name } : {}),
+                })
+              }
             }
           }
           ctx.minimap.draw(
@@ -4173,8 +4317,13 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
               rightPanelOpen: Boolean(hudManager && hudManager.rightPanel !== 'none'),
               entities: automapEntities,
               portals: automapPortals,
+              ...(automapStashes.length > 0 ? { stashes: automapStashes } : {}),
               ...(automapShrines.length > 0 ? { shrines: automapShrines } : {}),
               ...(highlightWaypoints ? { highlightWaypoints: true } : {}),
+              autoMapPos: hudManager?.autoMapPos ?? ctx.minimap.autoMapPos,
+              portraitState: hudManager ? (hudManager.portraitDisplayMode113c ?? (hudManager.showPartyPortraits ? 0 : 2)) : 0,
+              playerDead: localPlayerDead,
+              playerHasBodyState: localPlayerHasBodyState,
               levelId: snapshot.levelId,
             },
           )
@@ -4218,8 +4367,19 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
         readonly screenX: number
         readonly screenY: number
       }> = []
-      let hoveredNpcLabel: { readonly text: string; readonly screenX: number; readonly screenY: number } | null = null
+      let hoveredNpcLabel: {
+        readonly text: string
+        readonly screenX: number
+        readonly screenY: number
+        readonly color?: D2ColorCode
+        readonly hpRatio128?: number
+        readonly category?: 'npc' | 'object' | 'player' | 'merc' | 'decoy' | 'warp'
+      } | null = null
       const externalHoveredId = anyCtx.hoveredUnit?.id
+      // D2Client.dll 0x6FB70D30..0x6FB70D46: suppress unit-under-mouse drawing when borderType == 3 (both side panels open).
+      const bothSidePanelsOpen = Boolean(
+        hudManager.leftPanel !== 'none' && hudManager.rightPanel !== 'none',
+      )
 
       for (const u of snapshot.entities.unitDrawables) {
         if (u.overheadText && !u.isCorpse) {
@@ -4228,9 +4388,13 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
             u.unitKind,
             isEn ? 'ENG' : 'CHI',
           )
-          if (resolvedOverhead) {
+          const bothPanelsOpenForOverhead =
+            hudManager.leftPanel !== 'none' && hudManager.rightPanel !== 'none'
+          if (resolvedOverhead && !bothPanelsOpenForOverhead) {
             const screenX = Math.round(u.worldX - camX + vpW / 2)
-            const screenY = Math.round(u.worldY - camY + vpH / 2)
+            // D2Client.dll 0x6FB2DC4C (-30 = -0x1E for players) & 0x6FB2DAEC (-10 = -0x0A for monsters/objects).
+            const yOffset = u.unitKind === 'player' ? -30 : -10
+            const screenY = Math.round(u.worldY - camY + vpH / 2) + yOffset
             overheadBubbles.push({
               unitType: u.unitKind,
               unitId: u.unitId,
@@ -4242,7 +4406,8 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
           }
         }
         const isUnitHovered =
-          u.isHovered || (externalHoveredId !== undefined && u.unitId === externalHoveredId)
+          !bothSidePanelsOpen &&
+          (u.isHovered || (externalHoveredId !== undefined && u.unitId === externalHoveredId))
         if (isUnitHovered) {
           const mk = u.unitKind === 'monster' ? getMonsterKindByClassId(u.classId) : undefined
           const isDummyMonster =
@@ -4255,7 +4420,68 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
               u.name === '一股邪惡力量' ||
               u.nameZh === '一股邪恶力量' ||
               u.nameZh === '一股邪惡力量')
-          if (
+          const isMercUnit = u.unitKind === 'monster' && ((((u.flags ?? 0) & 0x200) !== 0) || HIRELING_CLASS_IDS.has(u.classId))
+          const isShadowUnit = u.unitKind === 'monster' && (u.classId === 0x1a1 || u.classId === 0x1a2)
+          const isDecoyUnit = u.unitKind === 'monster' && u.classId === 0x164
+          if (u.unitKind === 'player' && !u.isLocalPlayer) {
+            // D2Client.dll 0x6FB70E38..0x6FB70E88 -> 0x6FB70450: remote player (or corpse) overhead name + HP bar at y - 72.
+            const tblLang = isEn ? 'ENG' : 'CHI'
+            const baseName = u.name ?? ''
+            if (baseName) {
+              const screenX = Math.round(u.worldX - camX + vpW / 2)
+              const screenY = Math.round(u.worldY - 72 - camY + vpH / 2)
+              if (u.isCorpse || u.mode === 17) {
+                const corpseWord = lookupTbl('string#2315', tblLang) ?? (isEn ? 'Corpse' : '屍體')
+                const label = formatPersonalizedItemName113c(baseName, corpseWord, tblLang)
+                hoveredNpcLabel = { text: label, screenX, screenY, color: 'red', hpRatio128: 0, category: 'player' }
+              } else {
+                const hpPct = Math.max(0, Math.min(100, Math.trunc((u.lifePct * 100) / 128)))
+                hoveredNpcLabel = {
+                  text: baseName,
+                  screenX,
+                  screenY,
+                  color: u.isHostile ? 'red' : 'white',
+                  hpRatio128: Math.trunc((hpPct * 128) / 100),
+                  category: 'player',
+                }
+              }
+            }
+          } else if (isShadowUnit || (isMercUnit && !u.isCorpse)) {
+            // D2Client.dll 0x6FB70EBF..0x6FB70FBE -> 0x6FB707C0: Shadow Warrior/Master (417/418) & merc (UNITFLAG_ISMERC 0x200) overhead bar at y - 72.
+            const tblLang = isEn ? 'ENG' : 'CHI'
+            const resolvedMkName = mk?.nameKey ? lookupTbl(mk.nameKey, tblLang) : undefined
+            const label =
+              (isEn ? (u.name || resolvedMkName || u.nameZh) : (u.nameZh || resolvedMkName || u.name)) ?? ''
+            if (label) {
+              const screenX = Math.round(u.worldX - camX + vpW / 2)
+              const screenY = Math.round(u.worldY - 72 - camY + vpH / 2)
+              hoveredNpcLabel = {
+                text: label,
+                screenX,
+                screenY,
+                color: 'white',
+                hpRatio128: Math.max(0, Math.min(128, Math.trunc(u.lifePct))),
+                category: 'merc',
+              }
+            }
+          } else if (isDecoyUnit && !u.isCorpse && u.mode !== 0 && u.mode !== 12 && u.ownerId) {
+            // D2Client.dll 0x6FB70EEB..0x6FB70F3B -> 0x6FB70390: Amazon Decoy (356) disguised as owner player overhead bar.
+            const ownerEnt = snapshot.entities.unitDrawables.find(
+              (p) => p.unitKind === 'player' && p.unitId === u.ownerId,
+            )
+            if (ownerEnt?.name) {
+              const screenX = Math.round(u.worldX - camX + vpW / 2)
+              const screenY = Math.round(u.worldY - 72 - camY + vpH / 2)
+              hoveredNpcLabel = {
+                text: ownerEnt.name,
+                screenX,
+                screenY,
+                color: ownerEnt.isHostile ? 'red' : 'white',
+                hpRatio128: Math.max(0, Math.min(128, Math.trunc(ownerEnt.lifePct))),
+                category: 'decoy',
+              }
+            }
+          } else if (
             u.unitKind === 'monster' &&
             !u.isCorpse &&
             !isDummyMonster &&
@@ -4276,9 +4502,10 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
               npcText !== '一股邪恶力量' &&
               npcText !== '一股邪惡力量'
             ) {
+              // D2Client.dll 0x6FB70E16 baseline (`worldY + 8`) minus unsigned byte `MonStats2.bin +0x0D` (`pixHeight`, `0x6FB70CA0..0x6FB70CA4`).
               const screenX = Math.round(u.worldX - camX + vpW / 2)
-              const screenY = Math.round(u.worldY - 72 - camY + vpH / 2)
-              hoveredNpcLabel = { text: npcText, screenX, screenY }
+              const screenY = Math.round(u.worldY + 8 - getNpcPixHeight113c(u.classId) - camY + vpH / 2)
+              hoveredNpcLabel = { text: npcText, screenX, screenY, category: 'npc' }
             }
           } else if (
             u.unitKind === 'monster' &&
@@ -4326,7 +4553,7 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
               if (mSpec) {
                 const screenX = Math.round(u.worldX - camX + vpW / 2)
                 const screenY = Math.round(u.worldY - 72 - camY + vpH / 2)
-                hoveredNpcLabel = { text: isEn ? mSpec.name.en : mSpec.name.zh, screenX, screenY }
+                hoveredNpcLabel = { text: isEn ? mSpec.name.en : mSpec.name.zh, screenX, screenY, category: 'merc' }
               }
             }
           } else if (
@@ -4335,27 +4562,59 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
             u.noSel !== true &&
             isObjectSelectableInMode(u.classId, u.mode)
           ) {
-            const fallbackObjNames =
-              (!isEn && !u.nameZh) || (isEn && !u.name)
-                ? resolveObjectDisplayName(u.classId, u.mode, undefined, undefined, snapshot.levelId)
-                : undefined
-            const objText =
-              (isEn
-                ? (u.name || fallbackObjNames?.name || u.nameZh || fallbackObjNames?.nameZh)
-                : (u.nameZh || fallbackObjNames?.nameZh || u.name || fallbackObjNames?.name)) ?? ''
-            if (objText) {
-              const screenX = Math.round(u.worldX - camX + vpW / 2)
-              const screenY = Math.round(u.worldY - 56 - camY + vpH / 2)
-              hoveredNpcLabel = { text: objText, screenX, screenY }
+            const objRec = OBJECTS_TXT_113C[u.classId]
+            const subClass = objRec?.subClass ?? 0
+            // D2Client.dll 0x6FB71148 (`test al, al; js`): SubClass & 0x80 suppresses object hover label.
+            if ((subClass & 0x80) === 0) {
+              const fallbackObjNames =
+                (!isEn && !u.nameZh) || (isEn && !u.name)
+                  ? resolveObjectDisplayName(u.classId, u.mode, undefined, undefined, snapshot.levelId)
+                  : undefined
+              let objText =
+                (isEn
+                  ? (u.name || fallbackObjNames?.name || u.nameZh || fallbackObjNames?.nameZh)
+                  : (u.nameZh || fallbackObjNames?.nameZh || u.name || fallbackObjNames?.name)) ?? ''
+              // D2Client.dll 0x6FB71150..0x6FB711FC: SubClass & 0x40 (Waypoint) concatenates
+              // `TBL 0xF9B` (" ", #3995) + `TBL 0xF9E` ("\n", #3998) + `<CurrentLevelName>`.
+              if ((subClass & 0x40) !== 0 && objText && snapshot.levelId > 0) {
+                const lvlNames = getLevelNames(snapshot.levelId)
+                const curLvlName = isEn ? lvlNames.nameEn : lvlNames.nameZh
+                if (curLvlName && curLvlName !== 'Unknown Area' && !objText.includes(curLvlName)) {
+                  objText = `${objText} \n${curLvlName}`
+                }
+              }
+              if (objText) {
+                // D2Client.dll 0x6FB71045 -> D2Common.#11059 (`Objects.txt NameOffset`, +0x168).
+                const nameOffset = objRec ? objRec.nameOffset : -56
+                const screenX = Math.round(u.worldX - camX + vpW / 2)
+                const screenY = Math.round(u.worldY + 8 + nameOffset - camY + vpH / 2)
+                hoveredNpcLabel = { text: objText, screenX, screenY, color: 'white', category: 'object' }
+              }
             }
           } else if (u.unitKind === 'warp' || u.unitKind === 'tile') {
-            const warpText = (isEn ? (u.name || u.nameZh) : (u.nameZh || u.name)) ?? ''
-            if (warpText) {
-              const offsetX = u.hitBox ? Math.round(u.hitBox.left + u.hitBox.width / 2) : 0
-              const topY = u.hitBox ? Math.min(u.hitBox.top - 8, -24) : -40
-              const screenX = Math.round(u.worldX + offsetX - camX + vpW / 2)
-              const screenY = Math.round(u.worldY + topY - camY + vpH / 2)
-              hoveredNpcLabel = { text: warpText, screenX, screenY }
+            // D2Client.dll 0x6FB70D5A..0x6FB70D6E: cull UNIT_WARP when distance > 100 (0x64) sub-tiles.
+            // Compare level-local `playerLocalSubTile` against level-local `u.subX`/`u.subY`.
+            const pSubX = snapshot.playerLocalSubTile.x
+            const pSubY = snapshot.playerLocalSubTile.y
+            const wSubX = u.subX ?? pSubX
+            const wSubY = u.subY ?? pSubY
+            const warpDist = Math.hypot(wSubX - pSubX, wSubY - pSubY)
+            if (warpDist <= 100) {
+              const tblLang = isEn ? 'ENG' : 'CHI'
+              let warpText = (isEn ? (u.name || u.nameZh) : (u.nameZh || u.name)) ?? ''
+              // D2Client.dll 0x6FB712AD..0x6FB712EC: destLevel == 8 (Den of Evil) switches 0x13DE (5086) vs 0x13DD (5085) by g_QuestAvail[1].
+              if (u.toLevelId === 8) {
+                const denAvail = anyCtx.denQuestAvailable ?? true
+                warpText = lookupTbl(denAvail ? 'string#5086' : 'string#5085', tblLang) ?? warpText
+              }
+              if (warpText) {
+                // D2Client.dll 0x6FB7125B..0x6FB71284: center at SelectX + (SelectDX >>> 1), SelectY + (SelectDY >>> 1).
+                const offsetX = u.hitBox ? u.hitBox.left + (u.hitBox.width >>> 1) : 0
+                const offsetY = u.hitBox ? u.hitBox.top + (u.hitBox.height >>> 1) : -40
+                const screenX = Math.round(u.worldX + offsetX - camX + vpW / 2)
+                const screenY = Math.round(u.worldY + 8 + offsetY - camY + vpH / 2)
+                hoveredNpcLabel = { text: warpText, screenX, screenY, color: 'white', category: 'warp' }
+              }
             }
           }
         }
@@ -4440,10 +4699,11 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
           isHovered: isUnitHovered,
         })
       }
-      // Graphics quality preset: cap the ground labels (hovered label always kept).
+      // D2Client.dll 0x6FB09087: hard 32-label cap (`cmp ebp, 0x20`), further bounded by graphics quality preset.
+      const effectiveLabelCap = Math.min(32, ctx.groundLabelMax ?? 32)
       const cappedLabelInputs = capGroundItemLabels(
         labelInputs,
-        ctx.groundLabelMax ?? Number.POSITIVE_INFINITY,
+        effectiveLabelCap,
         vpW / 2,
         vpH / 2,
       )
@@ -4453,10 +4713,13 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
       if (cappedLabelInputs.length === 0) {
         hudManager.groundItemLabelBoxes = []
       } else {
-        const sigParts: string[] = new Array(cappedLabelInputs.length)
+        const leftPanelOpen = hudManager.leftPanel !== 'none'
+        const rightPanelOpen = hudManager.rightPanel !== 'none'
+        const sigParts: string[] = new Array(cappedLabelInputs.length + 1)
+        sigParts[0] = `${leftPanelOpen ? 1 : 0}:${rightPanelOpen ? 1 : 0}`
         for (let i = 0; i < cappedLabelInputs.length; i += 1) {
           const li = cappedLabelInputs[i]!
-          sigParts[i] = `${li.id}:${li.screenX},${li.screenY},${li.width}:${li.color}:${li.text}:${li.isHovered ? 1 : 0}`
+          sigParts[i + 1] = `${li.id}:${li.screenX},${li.screenY},${li.width}:${li.color}:${li.text}:${li.isHovered ? 1 : 0}`
         }
         const layoutSig = sigParts.join(';')
         const cachedLayout = HUD_LABEL_LAYOUT_CACHE.get(hudManager)
@@ -4468,12 +4731,16 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
         ) {
           hudManager.groundItemLabelBoxes = cachedLayout.boxes
         } else {
-          const boxes = layoutGroundItemLabels(cappedLabelInputs, vpW, vpH)
+          const boxes = layoutGroundItemLabels(cappedLabelInputs, vpW, vpH, {
+            leftPanelOpen,
+            rightPanelOpen,
+            maxLabels: effectiveLabelCap,
+          })
           HUD_LABEL_LAYOUT_CACHE.set(hudManager, { vpW, vpH, sig: layoutSig, boxes })
           hudManager.groundItemLabelBoxes = boxes
         }
       }
-      hudManager.render(nowMs)
+      hudManager.render(hudNowMs)
     }
     ctx.onFrameSnapshot?.(snapshot)
     return snapshot

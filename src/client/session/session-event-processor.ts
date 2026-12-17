@@ -20,9 +20,11 @@ import {
 } from '../../netproto/index.ts'
 import {
   extractPlayersCommandCount,
+  isWhisperTargetInGameRoster113c,
   parseInGameChatInput,
   playersSetChatText113c,
   resolveChatTblIndex,
+  sanitizePrintableText113c,
 } from '../../common/chat/chat-113c.ts'
 import { Environment } from '../../common/world/environment.ts'
 import { OBJECTS_TXT_113C } from '../../common/world/objects-txt-113c.ts'
@@ -75,6 +77,7 @@ export interface SessionEventProcessorHost {
   readonly commandMapper: CommandMapper
   readonly logicClock: LogicClock
   readonly weather: WeatherController
+  readonly worldPaused?: boolean | undefined
   readonly audioRuntime: AudioRuntime113c
   levelView?: LevelView | null | undefined
   phaseValue: OnlineSessionPhase
@@ -265,7 +268,8 @@ export function submitSessionChatInput(
   rawInput: string,
   nowMs = performance.now(),
 ): boolean {
-  const trimmed = rawInput.trim()
+  const sanitized = sanitizePrintableText113c(rawInput)
+  const trimmed = sanitized.trim()
   if (!trimmed) return false
   if (host.chatInputHistory[host.chatInputHistory.length - 1] !== trimmed) {
     host.chatInputHistory.push(trimmed)
@@ -275,7 +279,7 @@ export function submitSessionChatInput(
   }
   host.chatInputHistoryIndex = host.chatInputHistory.length
 
-  const parsed = parseInGameChatInput(rawInput, host.world.lastWhisperTarget)
+  const parsed = parseInGameChatInput(sanitized, host.world.lastWhisperTarget, host.world.gameType)
   switch (parsed.kind) {
     case 'noop':
       return false
@@ -283,11 +287,24 @@ export function submitSessionChatInput(
       return host.dispatchCommand({ type: 'Chat', text: parsed.text }, nowMs)
     case 'overhead':
       return host.dispatchCommand({ type: 'OverheadChat', text: parsed.text }, nowMs)
-    case 'whisper':
+    case 'whisper': {
+      if (parsed.command !== undefined) {
+        // D2Client.dll 0x6FB2060A..0x6FB20671: only a name found in the game roster (roster+0x66) is
+        // whispered in game; any other name goes to Battle.net as "<command> <name> <message>".
+        const rosterNames: string[] = []
+        for (const member of host.world.party.values()) {
+          const name = member.displayName ?? member.charName
+          if (name) rosterNames.push(name)
+        }
+        if (!isWhisperTargetInGameRoster113c(parsed.target, rosterNames)) {
+          return host.sendBncsChatCommand(`${parsed.command} ${parsed.target} ${parsed.text}`)
+        }
+      }
       return host.dispatchCommand(
         { type: 'Chat', text: parsed.text, whisperTo: parsed.target },
         nowMs,
       )
+    }
     case 'bncs_command':
       return host.sendBncsChatCommand(parsed.command)
     case 'local_clear':
@@ -295,21 +312,46 @@ export function submitSessionChatInput(
       host.hudModel.syncFromWorld()
       return true
     case 'local_usage':
-      host.world.addSystemChatMessage(parsed.text, 1, nowMs)
+      // D2Client.dll 0x6FB205A4..0x6FB205AC (whisper usage) and 0x6FB2078C..0x6FB20791 (/help usage):
+      // chat type 4, colour 3.
+      host.world.addSystemChatMessage(parsed.text, 3, nowMs)
       host.hudModel.syncFromWorld()
       return false
     case 'local_nopickup':
       host.world.noPickup = !host.world.noPickup
       return true
-    case 'local_fps':
-      host.hudManager.showFps = !host.hudManager.showFps
+    case 'local_fps': {
+      // D2Client.dll 0x6FB20935 -> 0x6FB0A5E0 (`/framerate`, full): unconditionally toggles
+      // `[0x6FBCC2C0]` off when already visible and clears `[0x6FBCC2C8] = 0`.
+      // D2Client.dll 0x6FB20837..0x6FB20855 (`/fps`, compact): switches full -> compact while
+      // staying visible, and toggles off when already compact.
+      const prevMode = host.hudManager.fpsMode
+      if (parsed.mode === 'full') {
+        host.hudManager.fpsMode = 'full'
+        host.hudManager.showFps = !host.hudManager.showFps
+      } else if (host.hudManager.showFps && prevMode !== 'full') {
+        host.hudManager.showFps = false
+      } else {
+        host.hudManager.fpsMode = 'compact'
+        host.hudManager.showFps = true
+      }
+      return true
+    }
+    case 'local_soundchaosdebug':
+      // D2Client.dll 0x6FB20ADB -> 0x6FB38D00 (bare `soundchaosdebug` with no leading slash).
+      if (host.hudManager.onSoundChaosDebug) {
+        host.hudManager.onSoundChaosDebug()
+      } else {
+        host.hudManager.soundChaosDebug = !host.hudManager.soundChaosDebug
+      }
       return true
     case 'local_players': {
       if (parsed.valid && parsed.count !== null) {
         host.persistedPlayersCount = parsed.count
         host.appliedPersistedPlayersForGame = true
         getLocalLobbyProvider()?.setPersistedPlayersX?.(parsed.count)
-        host.world.addSystemChatMessage(playersSetChatText113c(parsed.count), 0, nowMs)
+        // D2Client.dll 0x6FB20A94..0x6FB20B75: `/players N` sends a single C2S 0x15 chat packet
+        // (`"players set to %d"`); the server echoes S2C 0x26 once (do not double-emit locally).
         host.dispatchCommand({ type: 'Chat', text: playersSetChatText113c(parsed.count) }, nowMs)
         host.hudModel.syncFromWorld()
         return true
@@ -423,6 +465,13 @@ export function forwardSessionCommandToAdapter(
       host.handleUnexpectedDisconnect(`Failed to send command ${cmd.type}: ${msg}`, 'error', true)
       return
     }
+  }
+  if (host.worldPaused === true) {
+    // Authoritative room pause: skip local movement/cast/interact prediction while keeping chat notes live.
+    if (cmd.type === 'Chat' || cmd.type === 'OverheadChat') {
+      host.world.noteOutgoingCommand(cmd, nowMs)
+    }
+    return
   }
   const predSnap = host.predictor.getSnapshot()
   const selfX = predSnap.x !== 0 || predSnap.y !== 0 ? predSnap.x : undefined
@@ -975,18 +1024,10 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       } else if (ev.uiId === 5) {
         // world.apply(ev) already queued { soundId: extra !== 0 ? 5 : 3 }; pass playSound=false to avoid duplicate playback.
         host.hudModel.completeOrificeUi(ev.extra ?? 0, false)
-      } else if (ev.uiId === 6) {
-        if (preOpenUiArtisanNpcId !== null || ev.unitType === undefined || ev.unitType === 0 || ev.unitId === 0) {
-          host.hudModel.completeArtisanUi(6, preOpenUiArtisanNpcId || ev.unitId)
-        } else {
-          host.hudModel.openArtisanWindow('imbue', ev.unitId)
-        }
-      } else if (ev.uiId === 7) {
-        if (preOpenUiArtisanNpcId !== null || ev.unitType === undefined || ev.unitType === 0 || ev.unitId === 0) {
-          host.hudModel.completeArtisanUi(7, preOpenUiArtisanNpcId || ev.unitId)
-        } else {
-          host.hudModel.openArtisanWindow('add_sockets', ev.unitId)
-        }
+      } else if (ev.uiId === 6 || ev.uiId === 7) {
+        // D2Client.dll 0x6FB50300 -> 0x6FB502D4: S2C 0x58 actions 6 & 7 unconditionally call 0x6FB4F9E0
+        // (close UI 0x0E + Inventory UI 0x01) followed by jmp 0x6FAF8150 (cancel NPC / C2S 0x30).
+        host.hudModel.completeArtisanUi(ev.uiId, preOpenUiArtisanNpcId || ev.unitId)
       } else if (ev.uiId === 8) {
         host.hudModel.openArtisanWindow('personalize', ev.unitId)
       }
@@ -998,11 +1039,10 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       if (ev.kind === 'ignored') {
         break
       }
-      // D2Client.dll 0x6fb2fb61 -> case 7: open recipe scroll UI (0x6fb47a70)
-      // Only S2C 0x26 chatType === 7 opens the recipe scroll; S2C 0x5A eventType === 7 is a party relation message.
+      // D2Client.dll 0x6fb2fb61 -> case 7: open recipe scroll UI 0x25 (0x6fb47a70)
+      // Preserves wire color ev.color (pkt[8]), gates on expansion && !npcSpeech, and applies UI 0x25 policy matrix.
       if (ev.kind !== 'event' && ev.eventType === 7) {
-        host.hudManager.worldPanels.openRecipeScroll(ev.text)
-        host.hudManager.setLeftPanel('recipescroll')
+        host.hudManager.openRecipeScroll113c(ev.text, ev.color)
       } else if (ev.kind === 'event' && ev.eventType === 0x12 && host.clientActLoaded) {
         // D2Client.dll 0x6fb2e601..0x6fb2e620 ("Diablo Walks the Earth"):
         // D2Common.#10358(gpAct, pRoom, 5, 0, 1) triggers eclipse lighting + env refresh.
@@ -1986,6 +2026,19 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
               type: 'NpcInit',
               target: { unitType: rawType as UnitTypeId, id: unitId },
             })
+            // D2Client.dll 0x6FAFBA7A..0x6FAFBAA9 -> 0x6FAFBBEC (0x6FAF7B20):
+            // If player is holding an item on cursor (`D2Common.#11017(Inv_GetCursorItem) != NULL`),
+            // immediately cancel interaction via C2S 0x30 without opening speech or menu.
+            if (
+              rawType === 1 &&
+              (host.world.containers.cursor !== null || host.hudManager.inventory.cursorItem !== null)
+            ) {
+              host.forwardCommandToAdapter({
+                type: 'NpcCancel',
+                target: { unitType: 1 as UnitTypeId, id: unitId },
+                npcId: unitId,
+              })
+            }
           } else {
             host.commandMapper.clearAllPendingInteractions()
             const cancelType = ev.timer !== undefined ? ev.timer & 0xff : rawType

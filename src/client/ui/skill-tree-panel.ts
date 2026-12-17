@@ -195,38 +195,38 @@ export const CLASS_SKILL_TREES: Record<CharacterClassCode, readonly SkillNodeDef
 
 export interface SkillSocketLabel {
   readonly text: string
-  readonly font: 'font6' | 'font8'
+  readonly font: 'font6' | 'font8' | 'font16' | 'fontformal10'
   readonly color: D2ColorCode
+  /** `D2Client.dll 0x6FB28A48`: `sub ebx, 4` horizontal shift when `totalLevel > 9`. */
+  readonly xShift?: number
 }
 
 /**
- * Formats the skill level stone socket label:
- * - When `showBasePlusBonus === false` (1.13c vanilla): total effective level in `font8`
- *   - `hard <= 0`: returns `null` (socket left empty)
- *   - `hard >= 1 && bonus > 0`: returns `{ text: String(hard + bonus), font: 'font8', color: 'blue' }`
- *   - `hard >= 1 && bonus === 0`: returns `{ text: String(hard), font: 'font8', color: 'white' }`
- * - When `showBasePlusBonus === true`: `hard+bonus` (`x+y`) in `font6`
- *   - `hard <= 0`: returns `null`
- *   - `hard >= 1`: returns `{ text: `${hard}+${Math.max(0, bonus)}`, font: 'font6', color: bonus > 0 ? 'blue' : 'white' }`
+ * Formats the skill level stone socket label (`D2Client.dll 0x6FB289DD..0x6FB28A8C`):
+ * - Returns `null` only when `hard === 0 && total === 0` (0-hard-point staffmod bonuses ARE shown).
+ * - Color from `D2Common.#11146`: `bonus > 0` -> `'blue'` (3), `bonus < 0` -> `'red'` (1), `0` -> `'white'` (0).
+ * - Font in vanilla 1.13c: `total > 9` -> `'fontformal10'` (font 4, `xShift = -4`), else `'font16'` (font 1, `xShift = 0`).
+ * - When `showBasePlusBonus === true` (plugin mode): `hard+bonus` in `'font6'`.
  */
 export function formatSkillSocketLabel(
   hard: number,
   bonus: number,
   showBasePlusBonus = false,
 ): SkillSocketLabel | null {
-  if (hard <= 0) return null
+  const total = hard + bonus
+  if (hard === 0 && total === 0) return null
+  const color: D2ColorCode = bonus > 0 ? 'blue' : bonus < 0 ? 'red' : 'white'
   if (showBasePlusBonus) {
-    const safeBonus = Math.max(0, bonus)
     return {
-      text: `${hard}+${safeBonus}`,
+      text: `${hard}${bonus >= 0 ? `+${bonus}` : String(bonus)}`,
       font: 'font6',
-      color: safeBonus > 0 ? 'blue' : 'white',
+      color,
     }
   }
-  if (bonus > 0) {
-    return { text: String(hard + bonus), font: 'font8', color: 'blue' }
+  if (total > 9) {
+    return { text: String(total), font: 'fontformal10', color, xShift: -4 }
   }
-  return { text: String(hard), font: 'font8', color: 'white' }
+  return { text: String(total), font: 'font16', color, xShift: 0 }
 }
 
 /**
@@ -238,6 +238,15 @@ export function formatSkillSocketLabel(
  * `[r, g, b, dr, dg, db]`) so baked skill icons (`public/skills/icon_<id>.png`) remap pixel-for-pixel
  * identically to 1.13c `gpPalette->textShifts[5]`.
  */
+const ACT1_PL2_TEXT_SHIFT_1_B64 =
+  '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'
+
+const ACT1_PL2_TEXT_SHIFT_3_B64 =
+  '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'
+
+const ACT1_PL2_TEXT_SHIFT_4_B64 =
+  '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'
+
 const ACT1_PL2_TEXT_SHIFT_5_B64 =
   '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'
 
@@ -247,8 +256,7 @@ for (let i = 0; i < B64_ALPHABET.length; i++) {
   B64_LOOKUP[B64_ALPHABET.charCodeAt(i)] = i
 }
 
-function buildAct1Pl2TextShift5Map(): ReadonlyMap<number, number> {
-  const b64 = ACT1_PL2_TEXT_SHIFT_5_B64
+function buildAct1Pl2TextShiftMap(b64: string): ReadonlyMap<number, number> {
   let pad = 0
   if (b64.endsWith('==')) pad = 2
   else if (b64.endsWith('=')) pad = 1
@@ -274,25 +282,57 @@ function buildAct1Pl2TextShift5Map(): ReadonlyMap<number, number> {
   return map
 }
 
-const ACT1_PL2_TEXT_SHIFT_5_MAP: ReadonlyMap<number, number> = buildAct1Pl2TextShift5Map()
+const ACT1_PL2_TEXT_SHIFT_1_MAP: ReadonlyMap<number, number> = buildAct1Pl2TextShiftMap(ACT1_PL2_TEXT_SHIFT_1_B64)
+const ACT1_PL2_TEXT_SHIFT_3_MAP: ReadonlyMap<number, number> = buildAct1Pl2TextShiftMap(ACT1_PL2_TEXT_SHIFT_3_B64)
+const ACT1_PL2_TEXT_SHIFT_4_MAP: ReadonlyMap<number, number> = buildAct1Pl2TextShiftMap(ACT1_PL2_TEXT_SHIFT_4_B64)
+const ACT1_PL2_TEXT_SHIFT_5_MAP: ReadonlyMap<number, number> = buildAct1Pl2TextShiftMap(ACT1_PL2_TEXT_SHIFT_5_B64)
+
+/** `ACT1/pal.pl2` `textRgb` anchor RGB for palette shifts 1 (red), 3 (blue), 4 (gold), 5 (dark gray). */
+const ACT1_PL2_TEXT_SHIFT_ANCHORS: Readonly<Record<1 | 3 | 4 | 5, readonly [number, number, number]>> = {
+  1: [255, 77, 77],
+  3: [105, 105, 255],
+  4: [199, 179, 119],
+  5: [105, 105, 105],
+}
 
 /**
- * Remaps an RGB pixel through 1.13c `ACT1/pal.pl2` `textShifts[5]` (`nColor = 5`, `RGB(105, 105, 105)`).
- * Falls back to `RGB(105, 105, 105)` luminance scaling (`105 / 255`) for non-palette synthetic colors.
+ * Remaps an RGB pixel through 1.13c `ACT1/pal.pl2` `textShifts[shade]` (`D2Gdi.dll 0x6F876580..0x6F87658F`).
+ * Falls back to `textRgb[shade]` luminance scaling for non-palette synthetic colors.
  */
+export function remapSkillIconPixelToTextShift(
+  shade: 1 | 3 | 4 | 5,
+  r: number,
+  g: number,
+  b: number,
+): readonly [number, number, number] {
+  const table =
+    shade === 1
+      ? ACT1_PL2_TEXT_SHIFT_1_MAP
+      : shade === 3
+        ? ACT1_PL2_TEXT_SHIFT_3_MAP
+        : shade === 4
+          ? ACT1_PL2_TEXT_SHIFT_4_MAP
+          : ACT1_PL2_TEXT_SHIFT_5_MAP
+  const key = ((r & 0xff) << 16) | ((g & 0xff) << 8) | (b & 0xff)
+  const mapped = table.get(key)
+  if (mapped !== undefined) {
+    return [(mapped >> 16) & 0xff, (mapped >> 8) & 0xff, mapped & 0xff]
+  }
+  const [ar, ag, ab] = ACT1_PL2_TEXT_SHIFT_ANCHORS[shade]
+  const maxC = Math.max(r & 0xff, g & 0xff, b & 0xff)
+  return [
+    Math.round((maxC * ar) / 255),
+    Math.round((maxC * ag) / 255),
+    Math.round((maxC * ab) / 255),
+  ]
+}
+
 export function remapSkillIconPixelToTextShift5(
   r: number,
   g: number,
   b: number,
 ): readonly [number, number, number] {
-  const key = ((r & 0xff) << 16) | ((g & 0xff) << 8) | (b & 0xff)
-  const mapped = ACT1_PL2_TEXT_SHIFT_5_MAP.get(key)
-  if (mapped !== undefined) {
-    return [(mapped >> 16) & 0xff, (mapped >> 8) & 0xff, mapped & 0xff]
-  }
-  const maxC = Math.max(r & 0xff, g & 0xff, b & 0xff)
-  const gray = Math.round((maxC * 105) / 255)
-  return [gray, gray, gray]
+  return remapSkillIconPixelToTextShift(5, r, g, b)
 }
 
 export class SkillTreePanel {
@@ -308,6 +348,15 @@ export class SkillTreePanel {
   showBasePlusBonusSkills = false
   /** Active skill tab: 2 = Cold (Top), 1 = Lightning (Middle), 0 = Fire (Bottom) for Sorceress. */
   activeTab: 0 | 1 | 2 = 2
+  /** `D2Client.dll 0x6FB288A3`: skill node currently held down (`btnState == 1`). */
+  pressedSkillId: number | null = null
+  /** Optional pressed-frame (`iconCel + 1`) overrides keyed by skillId. */
+  pressedSkillIcons = new Map<number, HTMLImageElement>()
+  /** `D2Client.dll 0x6FB28CBA`: `STATE_UNINTERRUPTABLE` (0x36 = 54) turns remaining-points counter red. */
+  uninterruptableState = false
+  /** `D2Client.dll 0x6FB28CC6`: pending-allocation lock `[0x6FBCBFB8]` turns remaining-points counter red. */
+  pendingAllocationLock = false
+  private readonly shadedSkillIcons = new Map<string, { source: HTMLImageElement; canvas: HTMLCanvasElement }>()
   /** Server stat 5 (`newskills`). */
   unspentSkillPoints = 0
   /**
@@ -360,14 +409,98 @@ export class SkillTreePanel {
   }
 
   /**
-   * Authentic D2 v1.13c skill icon palette state (`D2Client.dll` `0x6FB28AA0` / `0x6FB28C50` -> `0x6FB28820`):
-   * - When `unspentSkillPoints <= 0`: `hardPoints > 0` uses normal palette (`nColor = 0`), `hardPoints === 0` is dimmed (`nColor = 5`).
-   * - When `unspentSkillPoints > 0`: allocatable (`canAllocate === true`) or learned (`hardPoints > 0`) uses normal palette (`nColor = 0`),
-   *   and non-allocatable unlearned (`hardPoints === 0 && !canAllocate`) is dimmed (`nColor = 5`).
+   * Authentic D2 v1.13c skill icon button/shade state (`D2Client.dll 0x6FB28AA0` / `0x6FB28C50` -> `0x6FB28820`):
+   * - `unspentSkillPoints <= 0`: `totalLevel > 0` -> `btnState = pressed ? 1 : 0, shade = 0`; else `btnState = -1, shade = 5`.
+   * - `unspentSkillPoints > 0`: `canAllocate(skillId)` -> `btnState = pressed ? 1 : 0, shade = 0`; else `btnState = -1, shade = 5`
+   *   (even when `hard > 0`, e.g. maxed at 20 or `reqlevel + cur > charLevel`).
+   * - Then `0x6FB28820`: hover -> `shade = 3`; `!inGame` -> `shade = 1`; `hard === 0 && bonus !== 0 && btnState !== -1` -> `shade = 3`.
+   */
+  resolveSkillIconState113c(skillId: number): { readonly btnState: -1 | 0 | 1; readonly shade: 0 | 1 | 3 | 5 } {
+    const hard = this.getHardPoints(skillId)
+    const eff = this.getEffectiveLevel(skillId)
+    const bonus = eff - hard
+    const node = this.getSkillTree().find(n => n.skillId === skillId)
+    const isPressed = this.pressedSkillId === skillId
+    let btnState: -1 | 0 | 1 = -1
+    let shade: 0 | 1 | 3 | 5 = 5
+    if (this.unspentSkillPoints <= 0) {
+      if (eff > 0) {
+        btnState = isPressed ? 1 : 0
+        shade = 0
+      }
+    } else if (this.canAllocate(skillId)) {
+      btnState = isPressed ? 1 : 0
+      shade = 0
+    }
+    if (this.hoveredSkill?.skillId === skillId) {
+      shade = 3
+    }
+    if ((node as { inGame?: boolean } | undefined)?.inGame === false) {
+      shade = 1
+    }
+    if (hard === 0 && bonus !== 0 && btnState !== -1) {
+      shade = 3
+    }
+    return { btnState, shade }
+  }
+
+  /**
+   * Whether the skill icon is dimmed (`D2Client.dll 0x6FB28AA0` / `0x6FB28C50`).
    */
   isSkillDimmed(skillId: number): boolean {
-    const hard = this.getHardPoints(skillId)
-    return hard === 0 && (this.unspentSkillPoints <= 0 || !this.canAllocate(skillId))
+    if (this.unspentSkillPoints <= 0) {
+      return this.getEffectiveLevel(skillId) <= 0
+    }
+    return !this.canAllocate(skillId)
+  }
+
+  private getShadedSkillIcon(
+    skillId: number,
+    icon: HTMLImageElement,
+    shade: 1 | 3 | 4 | 5,
+  ): HTMLCanvasElement | HTMLImageElement {
+    if (shade === 5) return this.getDimmedSkillIcon(skillId, icon)
+    const cacheKey = `${skillId}:${shade}`
+    const cached = this.shadedSkillIcons.get(cacheKey)
+    if (cached && cached.source === icon) return cached.canvas
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return icon
+    const canvas = document.createElement('canvas')
+    if (!canvas || typeof canvas.getContext !== 'function') return icon
+    const w = icon.naturalWidth || icon.width || 48
+    const h = icon.naturalHeight || icon.height || 48
+    canvas.width = w
+    canvas.height = h
+    const octx = canvas.getContext('2d')
+    if (!octx) return icon
+    octx.imageSmoothingEnabled = false
+    octx.globalAlpha = 1.0
+    octx.drawImage(icon, 0, 0, w, h)
+    if (typeof octx.getImageData === 'function' && typeof octx.putImageData === 'function') {
+      try {
+        const imgData = octx.getImageData(0, 0, w, h)
+        const d = imgData.data
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i + 3]! === 0) continue
+          const [dr, dg, db] = remapSkillIconPixelToTextShift(shade, d[i]!, d[i + 1]!, d[i + 2]!)
+          d[i] = dr
+          d[i + 1] = dg
+          d[i + 2] = db
+          d[i + 3] = 255
+        }
+        octx.putImageData(imgData, 0, 0)
+        this.shadedSkillIcons.set(cacheKey, { source: icon, canvas })
+        return canvas
+      } catch {
+        // Fall through when tainted
+      }
+    }
+    const [ar, ag, ab] = ACT1_PL2_TEXT_SHIFT_ANCHORS[shade]
+    octx.globalCompositeOperation = 'source-atop'
+    octx.fillStyle = `rgb(${ar}, ${ag}, ${ab})`
+    octx.fillRect(0, 0, w, h)
+    octx.globalCompositeOperation = 'source-over'
+    this.shadedSkillIcons.set(cacheKey, { source: icon, canvas })
+    return canvas
   }
 
   private getDimmedSkillIcon(
@@ -463,6 +596,11 @@ export class SkillTreePanel {
         icon.src = `/skills/icon_${node.skillId}.png`
         this.skillIcons.set(node.skillId, icon)
       }
+      if (!this.pressedSkillIcons.has(node.skillId)) {
+        const pressed = new Image()
+        pressed.src = `/skills/icon_${node.skillId}_active.png`
+        this.pressedSkillIcons.set(node.skillId, pressed)
+      }
     }
   }
 
@@ -501,23 +639,19 @@ export class SkillTreePanel {
 
   getEffectiveLevel(skillId: number): number {
     const hard = this.getHardPoints(skillId)
-    const bonus = this.getBonusLevels(skillId) + this.bonusAllSkills
-    return hard > 0 ? hard + bonus : 0
+    const specific = this.getBonusLevels(skillId)
+    // D2Common.#10306: "+to all skills" applies only when the skill is in pSkillList (hard > 0 or staffmod/oskill grant).
+    if (hard <= 0 && specific === 0) return 0
+    return hard + specific + this.bonusAllSkills
   }
 
   /**
-   * Formats the skill tree level socket label as total effective skill level (`String(eff)`) or
-   * `hard+bonus` (`x+y` when `showBasePlusBonusSkills` is enabled) when `hard >= 1`, or `""` when `hard === 0`.
+   * Formats the skill tree level socket label (`D2Client.dll 0x6FB289DD..0x6FB28A8C`).
    */
   formatSkillSocketLabel(skillId: number): string {
     const hard = this.getHardPoints(skillId)
-    if (hard <= 0) return ''
     const eff = this.getEffectiveLevel(skillId)
-    const label = formatSkillSocketLabel(
-      hard,
-      Math.max(0, eff - hard),
-      this.showBasePlusBonusSkills,
-    )
+    const label = formatSkillSocketLabel(hard, eff - hard, this.showBasePlusBonusSkills)
     return label ? label.text : ''
   }
 
@@ -568,7 +702,10 @@ export class SkillTreePanel {
     if (cur >= maxLvl) return 0
     const levelCap = Math.floor(charLevel) - (node.reqLevel + cur) + 1
     if (levelCap <= 0) return 0
-    return Math.max(0, Math.min(Math.floor(this.unspentSkillPoints), maxLvl - cur, levelCap))
+    // D2Client.dll 0x6FB28E06..0x6FB28E1F: Skills.txt skpoints cost (all v1.13c rows are empty/1; allow override).
+    const costPerPoint = Math.max(1, (node as { skpointsCost?: number }).skpointsCost ?? 1)
+    const affordable = Math.floor(this.unspentSkillPoints / costPerPoint)
+    return Math.max(0, Math.min(affordable, maxLvl - cur, levelCap))
   }
 
   /**
@@ -652,6 +789,10 @@ export class SkillTreePanel {
     for (const node of tabNodes) {
       const r = SkillTreePanel.nodeScreenPos(node)
       if (logicalX >= r.x && logicalX <= r.x + r.w && logicalY >= r.y && logicalY <= r.y + r.h) {
+        const iconState = this.resolveSkillIconState113c(node.skillId)
+        if (iconState.btnState !== -1) {
+          this.pressedSkillId = node.skillId
+        }
         // Server-authoritative: request `AddSkillPoint (0x3B)` only; levels arrive via 0x21/0x94.
         const maxAlloc = this.getMaxAllocatableCount(node.skillId)
         if (maxAlloc > 0) {
@@ -674,6 +815,7 @@ export class SkillTreePanel {
    * pressed close `X` — dragging off the button and releasing cancels the close.
    */
   handleMouseUp(logicalX: number, logicalY: number): boolean {
+    this.pressedSkillId = null
     const triggered = this.closeButton.release(logicalX, logicalY) && this.visible
     if (triggered) this.visible = false
     return triggered
@@ -752,9 +894,11 @@ export class SkillTreePanel {
       color: 'gold',
       align: 'center',
     })
+    // D2Client.dll 0x6FB28CB1..0x6FB28CD8: remaining points are white (0) normally, red (1) only when
+    // STATE_UNINTERRUPTABLE (0x36) is active or pending-allocation lock [0x6FBCBFB8] != 0.
     font.drawText(ctx, String(this.unspentSkillPoints), ox + 276, oy + 78, {
       font: 'font16',
-      color: this.unspentSkillPoints > 0 ? 'red' : 'white',
+      color: this.uninterruptableState || this.pendingAllocationLock ? 'red' : 'white',
       align: 'center',
     })
 
@@ -790,10 +934,12 @@ export class SkillTreePanel {
       const hard = this.getHardPoints(node.skillId)
       const eff = this.getEffectiveLevel(node.skillId)
       const icon = this.skillIcons.get(node.skillId)
+      const { btnState, shade } = this.resolveSkillIconState113c(node.skillId)
 
       if (icon && icon.complete && icon.naturalWidth > 0) {
-        const isDimmed = hard === 0 && (this.unspentSkillPoints <= 0 || !this.canAllocate(node.skillId))
-        const drawImg = isDimmed ? this.getDimmedSkillIcon(node.skillId, icon) : icon
+        const pressedImg = btnState === 1 ? this.pressedSkillIcons.get(node.skillId) : undefined
+        const baseImg = pressedImg && pressedImg.complete && pressedImg.naturalWidth > 0 ? pressedImg : icon
+        const drawImg = shade !== 0 ? this.getShadedSkillIcon(node.skillId, baseImg, shade) : baseImg
         ctx.save()
         ctx.globalAlpha = 1.0
         ctx.drawImage(drawImg, pos.x, pos.y, 48, 48)
@@ -802,18 +948,11 @@ export class SkillTreePanel {
         reportMissingArt('ui-skill-icon', String(node.skillId), `Skill icon image missing for skillId=${node.skillId}`)
       }
 
-      if (this.hoveredSkill?.skillId === node.skillId) {
-        ctx.strokeStyle = '#e8c26b'
-        ctx.lineWidth = 2
-        ctx.strokeRect(pos.x + 0.5, pos.y + 0.5, 47, 47)
-      }
-
-      // Level socket: built-in DC6 stone socket has dark interior at pos.x + 42..60, pos.y + 50..60.
-      // Authentic D2 v1.13c displays the total effective skill level in font8 (blue when boosted by
-      // equipment/skill bonuses, white when unboosted), or leaves the socket empty when unlearned.
+      // Level socket (`D2Client.dll 0x6FB289DD..0x6FB28A8C`): drawn whenever hard != 0 || total != 0,
+      // at (x + 48 + (total > 9 ? -4 : 0), yBottom + 12) using font16 (<=9) or fontformal10 (>9).
       const socketLabel = formatSkillSocketLabel(
         hard,
-        Math.max(0, eff - hard),
+        eff - hard,
         this.showBasePlusBonusSkills,
       )
       if (socketLabel) {
@@ -826,10 +965,15 @@ export class SkillTreePanel {
           ctx.fillStyle = 'rgba(6, 6, 6, 0.82)'
           ctx.fillRect(Math.round(pos.x + 51 - pillW / 2), pos.y + 49, pillW, 12)
         }
-        font.drawText(ctx, socketLabel.text, pos.x + 51, pos.y + 59, {
+        const labelX = this.showBasePlusBonusSkills
+          ? pos.x + 51
+          : pos.x + 48 + (socketLabel.xShift ?? 0)
+        const labelY = this.showBasePlusBonusSkills ? pos.y + 59 : pos.y + 48 + 12
+        // D2Client.dll 0x6FB28A88..0x6FB28A90: `D2Win.#10150` (`DrawText`, left-aligned) at `ebx + 0x30`.
+        font.drawText(ctx, socketLabel.text, labelX, labelY, {
           font: socketLabel.font,
           color: socketLabel.color,
-          align: 'center',
+          align: this.showBasePlusBonusSkills ? 'center' : 'left',
         })
       }
     }
@@ -865,6 +1009,10 @@ export class SkillTreePanel {
     vm: TooltipViewModel,
     lang: TblLang = 'CHI',
     showBasePlusBonus = false,
+    options?: {
+      readonly canAllocate?: boolean | undefined
+      readonly hasAnyHardSkillPoints?: boolean | undefined
+    },
   ): FormattedTooltipLine[] {
     const soft = Math.max(0, vm.effectiveLevel - vm.hardPoints)
     return buildSkillTooltipLines({
@@ -875,6 +1023,10 @@ export class SkillTreePanel {
       maxLevel: getSkillMaxLevel(vm.skill.id),
       reqLevel: vm.reqlevel,
       lang: lang === 'ENG' ? 'en' : 'zh',
+      ...(options?.canAllocate !== undefined ? { canAllocate: options.canAllocate } : {}),
+      ...(options?.hasAnyHardSkillPoints !== undefined
+        ? { hasAnyHardSkillPoints: options.hasAnyHardSkillPoints }
+        : {}),
       ...(showBasePlusBonus && vm.effectiveLevel > 0
         ? { levelText: `${vm.effectiveLevel} (${vm.hardPoints}+${soft})` }
         : {}),
@@ -906,10 +1058,14 @@ export class SkillTreePanel {
     const vm = this.getTooltipViewModel(this.hoveredSkill.skillId)
     if (!vm) return
 
+    // D2Client.dll 0x6FB2899C (`cmp [esp+0x89c], -1`) & 0x6FADC8C0 (any hard point invested).
+    const canAllocate = this.resolveSkillIconState113c(this.hoveredSkill.skillId).btnState !== -1
+    const hasAnyHardSkillPoints = Array.from(this.hardPoints.values()).some((v) => v > 0)
     const lines = SkillTreePanel.formatSkillTooltipLines(
       vm,
       this.lang,
       this.showBasePlusBonusSkills,
+      { canAllocate, hasAnyHardSkillPoints },
     )
     if (lines.length === 0) return
 

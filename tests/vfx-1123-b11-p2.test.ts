@@ -108,7 +108,7 @@ describe('Diablo II v1.13c Spell VFX Parity — B11-p2 Amazon (#1123)', () => {
       expect(furyBolts).toHaveLength(0)
     })
 
-    it('spawns 0 furylightning bolts when lightningfury hits a wall without hitting a unit', () => {
+    it('releases furylightning bolts toward living hostiles even when lightningfury hits a wall (0x6FB6AEF0 ignores pHitUnit)', () => {
       const world = new ClientWorld()
       const caster = addPlayerCaster(world, 1, 100, 100)
       addHostileMonster(world, 101, 108, 104)
@@ -118,10 +118,11 @@ describe('Diablo II v1.13c Spell VFX Parity — B11-p2 Amazon (#1123)', () => {
       ;(world as any).triggerMissileImpact(jav, 105, 100, true, undefined)
 
       const furyBolts = getActiveMissiles(world).filter((m) => m.missileKey === 'furylightning')
-      expect(furyBolts).toHaveLength(0)
+      // 1.13c D2Client.dll 0x6FB6AEF0 never inspects pHitUnit: wall hits release bolts toward nearby living hostiles.
+      expect(furyBolts).toHaveLength(1)
     })
 
-    it('spawns 0 furylightning bolts when lightningfury hits a monster with 0 other living hostiles within 15 sub-tiles', () => {
+    it('filters out out-of-range, dead, and friendly targets while spawning toward living hostiles returned by 0x6FB51860', () => {
       const world = new ClientWorld()
       const caster = addPlayerCaster(world, 1, 100, 100)
       const hitMon = addHostileMonster(world, 101, 105, 100)
@@ -137,14 +138,16 @@ describe('Diablo II v1.13c Spell VFX Parity — B11-p2 Amazon (#1123)', () => {
       ;(world as any).triggerMissileImpact(jav, hitMon.x, hitMon.y, false, hitMon)
 
       const furyBolts = getActiveMissiles(world).filter((m) => m.missileKey === 'furylightning')
-      expect(furyBolts).toHaveLength(0)
+      // 1.13c 0x6FB6AEF0 -> 0x6FB51860 -> 0x6FB66480 spawns toward every matching living hostile (only hitMon=101 matches).
+      expect(furyBolts).toHaveLength(1)
+      expect(furyBolts[0]!.targetX).toBe(105)
     })
 
     it('spawns up to 1 + slvl (calc1=ln12) furylightning bolts (Range=25, pierce=true) toward living hostiles within Param3=15 sub-tiles on unit hit', () => {
       const world = new ClientWorld()
       const caster = addPlayerCaster(world, 1, 100, 100)
       const hitMon = addHostileMonster(world, 101, 105, 100)
-      // 4 living hostiles within 15 sub-tiles of (105, 100): distances 4, 8, 12, 15
+      // 4 additional living hostiles within 15 sub-tiles of (105, 100): distances 4, 8, 12, 15
       addHostileMonster(world, 102, 109, 100)
       addHostileMonster(world, 103, 113, 100)
       addHostileMonster(world, 104, 117, 100)
@@ -152,14 +155,14 @@ describe('Diablo II v1.13c Spell VFX Parity — B11-p2 Amazon (#1123)', () => {
       // 1 hostile outside 15 sub-tiles (dist = 15.5)
       addHostileMonster(world, 106, 120.5, 100)
 
-      // slvl = 2 -> maxBolts = 1 + 2 = 3
+      // slvl = 2 -> maxBolts = 1 + 2 = 3 (0x6FB6AEF0 / 0x6FB51860 includes living hitMon at 105, then 109, 113)
       ;(world as any).spawnMissilesForSkill(caster, 35, 105, 100, 2)
       const jav = getActiveMissiles(world).find((m) => m.missileKey === 'lightningfury')!
       ;(world as any).triggerMissileImpact(jav, hitMon.x, hitMon.y, false, hitMon)
 
       const furyBolts = getActiveMissiles(world).filter((m) => m.missileKey === 'furylightning')
       expect(furyBolts).toHaveLength(3)
-      expect(furyBolts.map((b) => b.targetX)).toEqual([109, 113, 117])
+      expect(furyBolts.map((b) => b.targetX)).toEqual([105, 109, 113])
       for (const bolt of furyBolts) {
         expect(bolt.maxTicks).toBe(25)
         expect(bolt.pierce).toBe(true)

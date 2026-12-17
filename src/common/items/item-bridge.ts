@@ -2870,8 +2870,8 @@ export function onlineItemDataToUiInventoryItem(
   }
 
   if (item.personalized && item.personalizedName) {
-    finalNameEn = `${item.personalizedName}'s ${finalNameEn}`
-    finalNameZh = `${item.personalizedName}的${finalNameZh}`
+    finalNameEn = formatPersonalizedItemName113c(item.personalizedName, finalNameEn, 'ENG')
+    finalNameZh = formatPersonalizedItemName113c(item.personalizedName, finalNameZh, 'CHI')
   }
 
   const dmgText = uiItem.damageEn ?? uiItem.damage
@@ -3654,6 +3654,52 @@ export function imbueUiInventoryItem113c(
     ...(source.personalized ? { personalized: true } : {}),
     ...(source.personalizedName ? { personalizedName: source.personalizedName } : {}),
   } as UiInventoryItem
+}
+
+/**
+ * Formats an Anya-personalized item name per `D2Lang.dll` `#10018` (`0x6FC08740` `Unicode::Personalize`):
+ * - Buffer overflow guard (`0x6FC0878D`): if `owner.length + item.length + 5 > maxLen`, returns unpersonalized `item`.
+ * - Language jump table `0x6FC08B94`: `[0, 1, 2, 3, 6, 4, 6, 6, 6, 6, 5, 6, 0]`:
+ *   - ENG (`0`, `12`): endsWith `'s'` (exact UTF-16, case-sensitive) -> `${owner}' ${item}`, else `${owner}'s ${item}`.
+ *   - ESP (`1`): `${item} de ${owner}`.
+ *   - DEU (`2`): endsWith `'s'` or `'z'` (exact UTF-16, case-sensitive) -> `${owner}' ${item}`, else `${owner}s ${item}`.
+ *   - FRA (`3`): startsWith lowercase vowel `a/e/i/o/u` (exact UTF-16, case-sensitive) -> `${item} d'${owner}`, else `${item} de ${owner}`.
+ *   - ITA (`5`): `${item} di ${owner}`.
+ *   - POL (`10`): `${item}(${owner}) ` (D2Lang.dll 0x6FC08995..0x6FC08A7B: no space before `(`, trailing space).
+ *   - CHI/SIN (`8` / `9` / `'CHI'`) & default (`4, 6, 7, 11`): `(${owner}) ${item}`.
+ */
+export function formatPersonalizedItemName113c(
+  ownerName: string,
+  itemName: string,
+  lang: 'ENG' | 'CHI' | number = 'ENG',
+  maxLen = 256,
+): string {
+  if (!ownerName) return itemName
+  if (ownerName.length + itemName.length + 5 > maxLen) {
+    return itemName
+  }
+  const langId = typeof lang === 'number' ? lang : lang === 'ENG' ? 0 : 9
+  const jmpTable = [0, 1, 2, 3, 6, 4, 6, 6, 6, 6, 5, 6, 0] as const
+  const mode = langId >= 0 && langId < jmpTable.length ? jmpTable[langId]! : 6
+  // D2Lang.dll 0x6FC08610 / 0x6FC084F7 compare raw UTF-16 code units against lowercase literals without folding case.
+  const lastChar = ownerName.charAt(ownerName.length - 1)
+  const firstChar = ownerName.charAt(0)
+  switch (mode) {
+    case 0: // ENG (0, 12)
+      return lastChar === 's' ? `${ownerName}' ${itemName}` : `${ownerName}'s ${itemName}`
+    case 1: // ESP (1)
+      return `${itemName} de ${ownerName}`
+    case 2: // DEU (2)
+      return lastChar === 's' || lastChar === 'z' ? `${ownerName}' ${itemName}` : `${ownerName}s ${itemName}`
+    case 3: // FRA (3)
+      return 'aeiou'.includes(firstChar) ? `${itemName} d'${ownerName}` : `${itemName} de ${ownerName}`
+    case 4: // ITA (5)
+      return `${itemName} di ${ownerName}`
+    case 5: // POL (10, D2Lang.dll 0x6FC08995..0x6FC08A7B)
+      return `${itemName}(${ownerName}) `
+    default: // CHI/SIN (8, 9) and langs 4, 6, 7, 11
+      return `(${ownerName}) ${itemName}`
+  }
 }
 
 export {

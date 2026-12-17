@@ -887,8 +887,27 @@ export function isSubTileInTown(
  * `D2Common.#10594` `isObjectInInteractRange113c` of every Stash object (`classId == 0x10B`) (#866).
  */
 export function enforceActiveInteractionRange113c(host: SessionLevelNavigationHost): void {
+  const wallNowMs = Date.now()
+  // D2Client.dll 0x6FB09830: poll 30-second (`0x7530` ms) trade-cancel timeout while tradeState === 7.
+  if (host.world.pollTradeCancelTimeout113c?.(wallNowMs)) {
+    host.forwardCommandToAdapter({ type: 'LeaveGame' })
+  }
+  // D2Client.dll 0x6FAF84C4..0x6FAF850D: poll NPC transaction wait dialog retry & 60s hard timeouts
+  // using ClientWorld's own monotonic event clock (omitting nowMs uses resolveEventNowMs(), matching arm).
+  const npcTxnOutcome = host.world.pollNpcTransactionTimeout113c?.()
+  if (npcTxnOutcome === 'leave_game') {
+    host.forwardCommandToAdapter({ type: 'LeaveGame' })
+  }
   const npcInt = host.world.npcInteraction
   const wp = host.hudManager.worldPanels as any
+  // D2Client.dll 0x6FAF8511..0x6FAF8567: auto-dismiss open transaction confirm dialog when player holds cursor item.
+  if (
+    (wp?.replaceMercConfirmOpen || wp?.npcConfirmDialog) &&
+    (host.hudManager.inventory?.cursorItem != null || host.world.containers.cursor !== null)
+  ) {
+    wp.dismissNpcConfirmDialogs?.()
+    host.world.noteNpcShopTxAbort?.()
+  }
   const leftPanel = host.hudManager.leftPanel
   const isNpcServiceLeftPanel =
     leftPanel === 'hire' ||
@@ -951,6 +970,12 @@ export function enforceActiveInteractionRange113c(host: SessionLevelNavigationHo
       if (host.hudManager.leftPanel === 'vendor') {
         wp?.clearVendorShop?.()
         host.hudManager.hideLeftPanelFromWorld('vendor')
+      }
+    } else if (npcUnit?.classId === 0x202) {
+      // D2Client.dll 0x6FAF8457..0x6FAF84C3: Nihlathak (0x202) idle timer 120+rand(30)s -> sound 0x11D0 (4560).
+      const hurrySound = host.world.pollNihlathakIdleSound113c?.(wallNowMs, npcUnit.classId)
+      if (hurrySound) {
+        host.hudManager.onPlayUiSound?.(hurrySound)
       }
     }
   } else if (isPlayerDead && hasOrphanDialogUi) {

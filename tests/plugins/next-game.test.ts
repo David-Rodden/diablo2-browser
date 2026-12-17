@@ -597,6 +597,8 @@ describe('next-game plugin (+1 seamless room switcher)', () => {
     expect(mon1.experience).toBe(mon1.baseExp)
     expect(mon1.monsterPlayerCount).toBe(1)
 
+    // /players is a local command only for gameType 0 (local kernel), as main.ts attaches it
+    session.world.gameType = 0
     // Set /players 8 in run-01 -> scales newly spawned monsters per 1.13c D2Game:0x6FCCFDB0 (+350% HP/XP)
     expect(session.submitChatInput('/players 8', 1_000)).toBe(true)
     adapter1.stepFrame()

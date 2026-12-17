@@ -40,10 +40,12 @@ import { resolveTblKey } from '../../common/data/canonical-tbl-strings.ts'
 import {
   CHAT_LINE_TTL_MS,
   MESSAGE_LOG_MAX_ENTRIES,
-  OVERHEAD_SPEECH_TTL_MS,
+  overheadSpeechByteLength113c,
+  overheadSpeechTtlMs113c,
   formatChatPacket0x26,
   formatEventPacket0x5A,
 } from '../../common/chat/chat-113c.ts'
+import { resolveCjkVoiceSubtitle113c } from '../../common/chat/cjk-voice-subtitles-113c.ts'
 import { BAKED_UI_MANIFEST } from '../../common/items/baked-ui-meta.ts'
 import {
   computeItemRequirements113c,
@@ -1718,6 +1720,7 @@ function maybeCompleteNpcShopBuyTx0x6FAF7CA0(
     abortCount > 0 && elapsed <= 1000 ? (Math.min(abortCount, 10) + 30) * 500 : 100
   world._npcShopCooldownUntilMs = now + delayMs
   world._npcShopPendingTx = { awaitingRemoval: false, result: 0, itemId: 0 }
+  world.clearNpcTransactionWait113c()
   world._npcShopRefreshSeq++
   return true
 }
@@ -1740,6 +1743,7 @@ function maybeCompleteNpcShopSellTx0x6FAF7AB0(
     abortCount > 0 && elapsed <= 1000 ? (Math.min(abortCount, 10) + 30) * 500 : 100
   world._npcShopCooldownUntilMs = now + delayMs
   world._npcShopPendingTx = { awaitingRemoval: false, result: 0, itemId: 0 }
+  world.clearNpcTransactionWait113c()
   world._npcShopRefreshSeq++
   return true
 }
@@ -2943,13 +2947,17 @@ export function noteOutgoingCommandImpl(
           // D2Client.dll 0x6FADACBA..0x6FADAD83: for attackable objects (dwFlags & 0x04 or
           // Objects.txt IsAttackable0=1), predict client Skill 1 (Kick) — or Skill 0 (Attack) for
           // Compelling Orb (404 mode 0) / Hellforge (376 mode 2) — right before transmitting C2S 0x13.
+          // Exception (0x6FADAD07..0x6FADAD2A): Hellforge (376) mode 0 (placing Soulstone) sends
+          // C2S 0x13 and returns immediately without calling 0x6FB530C0 (no Kick or Attack).
+          const targetObjMode = targetUnit.mode ?? 0
           if (
             targetUnit.unitType === 'object' &&
+            !(targetUnit.classId === 376 && targetObjMode === 0) &&
             ((targetUnit.flags & 0x04) !== 0 || OBJECT_IS_ATTACKABLE_SET_113C.has(targetUnit.classId))
           ) {
             const predictedSkill =
-              (targetUnit.classId === 404 && (targetUnit.mode ?? 0) === 0) ||
-              (targetUnit.classId === 376 && (targetUnit.mode ?? 0) === 2)
+              (targetUnit.classId === 404 && targetObjMode === 0) ||
+              (targetUnit.classId === 376 && targetObjMode === 2)
                 ? 0
                 : 1
             this.applySkillCastToUnit(selfUnit, predictedSkill, targetUnit.x, targetUnit.y, 1, true, nowMs, false)
@@ -2976,10 +2984,14 @@ export function noteOutgoingCommandImpl(
         if (opTarget) {
           const selfUnit = this.ensureUnit('player', resolvedSelfId)
           selfUnit.faceToward(opTarget.x, opTarget.y, false)
-          if ((opTarget.flags & 0x04) !== 0 || OBJECT_IS_ATTACKABLE_SET_113C.has(opTarget.classId)) {
+          const opObjMode = opTarget.mode ?? 0
+          if (
+            !(opTarget.classId === 376 && opObjMode === 0) &&
+            ((opTarget.flags & 0x04) !== 0 || OBJECT_IS_ATTACKABLE_SET_113C.has(opTarget.classId))
+          ) {
             const predictedSkill =
-              (opTarget.classId === 404 && (opTarget.mode ?? 0) === 0) ||
-              (opTarget.classId === 376 && (opTarget.mode ?? 0) === 2)
+              (opTarget.classId === 404 && opObjMode === 0) ||
+              (opTarget.classId === 376 && opObjMode === 2)
                 ? 0
                 : 1
             this.applySkillCastToUnit(selfUnit, predictedSkill, opTarget.x, opTarget.y, 1, true, nowMs, false)
@@ -3056,16 +3068,19 @@ export function noteOutgoingCommandImpl(
             !isTravelComplement &&
             (this._quests[3]! & 0x0002) !== 0 &&
             (npcUnit === undefined || npcUnit.classId === 154))
-        if (
-          curWin === 'imbue' ||
-          curWin === 'add_sockets' ||
-          curWin === 'personalize' ||
-          isCharsi
-        ) {
+        if (curWin === 'imbue' || curWin === 'add_sockets' || curWin === 'personalize') {
+          // D2Client.dll 0x6FB4F830 mode 1 (0x6FB4F926 -> 0x6FAF5FB0, C2S 0x38): the confirm sets
+          // [0x6FBBB214] = 3 (0x6FB4F8CF..0x6FB4F8D4) and leaves the window open; only S2C 0x58
+          // action 4 (back to state 2) or 6 / 7 (close) moves it on.
           this._awaitingArtisanConfirmNpcId = (cmd.npcId || cur.npcId) ?? null
-        }
-        if (isCharsi || curWin === 'add_sockets' || curWin === 'personalize' || curWin === 'orifice') {
-          this._npcInteraction = { ...cur, window: 'none', activeWindow: 'none' }
+          this._itemAcceptState = 3
+        } else {
+          if (isCharsi) {
+            this._awaitingArtisanConfirmNpcId = (cmd.npcId || cur.npcId) ?? null
+          }
+          if (isCharsi || curWin === 'orifice') {
+            this._npcInteraction = { ...cur, window: 'none', activeWindow: 'none' }
+          }
         }
       } else if (cmd.action === 1 || cmd.action === 2 || cmd.action === 3) {
         if (worldHasUnits && !this.getUnit('monster', cmd.npcId)) {
@@ -3131,12 +3146,23 @@ export function noteOutgoingCommandImpl(
       }
       this._s2cReplayShopOpen = false
       this._containers.clearShop()
+      // D2Client.dll 0x6FAF7B20 -> 0x6FAF6A60 + 0x6FAF7BF3: clear hireling candidate list
+      // and active NPC message list ([0x6FBC3B10] = 0), and clear wait/idle timers.
+      this._mercHireList.length = 0
+      this._npcMessageList = null
+      this.clearNpcTransactionWait113c()
+      this.resetNihlathakIdleTimer113c()
       const cancelNpcId = cmd.npcId ?? cur.npcId
       if (cancelNpcId !== null && cancelNpcId !== undefined && cancelNpcId !== 0) {
         this._pendingWantsInteractUnitIds.delete(cancelNpcId)
         const unit = this.getUnit('monster', cancelNpcId)
         if (unit) {
           unit.wantsInteract = false
+          // D2Client.dll 0x6FAF7BAD (`or ecx, 2`), 0x6FAF7C2B (`and ebx, ~0x40`), 0x6FAF7C35..0x6FAF7C57 (MONMODE_NEUTRAL = 1).
+          unit.flags = ((unit.flags | UNITFLAG_SELECTABLE) & ~0x40) >>> 0
+          if (!unit.dead && unit.mode !== 0 && unit.mode !== 12) {
+            unit.mode = 1
+          }
         }
       }
       this._npcInteraction = {
@@ -3157,7 +3183,18 @@ export function noteOutgoingCommandImpl(
     case 'StaffInOrifice': {
       this._awaitingArtisanConfirmNpcId = null
       this._pendingQuestObjectInteract = null
-      this._pendingQuestObjectInteract = null
+      if (cmd.state === 3) {
+        // D2Client.dll 0x6FB4F830 mode 0: the confirm (C2S 0x44 with state 3 at 0x6FB4F913) sets
+        // [0x6FBBB214] = 3 and leaves the Orifice window open until S2C 0x58 action 4 or 5.
+        this._itemAcceptState = 3
+        break
+      }
+      // D2Client.dll 0x6FB501FC -> 0x6FB4F9E0: clear item-accept state and inventory mode 0x13
+      // on non-confirm Orifice exit/auto-cancel (matching NpcCancel).
+      this._itemAcceptState = 0
+      if (this._inventoryMode === 0x13) {
+        this._inventoryMode = 0
+      }
       this._npcInteraction = {
         ...cur,
         npcId: null,
@@ -3184,13 +3221,18 @@ export function noteOutgoingCommandImpl(
         this._trade.panelOpen = true
         this._trade.tradeState = 3
       } else if (buttonId === ClickButtonId.TradeOk) {
+        // D2Client.dll 0x6FB09600 (0x6FB0961B / 0x6FB0963C): Accept sets tradeState = 7 and
+        // unconditionally clears [0x6FBC77F4] = 0xFFFFFFFF (cancelStartedAtMs = undefined).
+        this._trade.cancelPending = false
+        this._trade.cancelStartedAtMs = undefined
         if (!this._trade.acceptDisabled) {
           this._trade.selfAccepted = true
-          this._trade.tradeState = this._trade.partnerAccepted ? 6 : 4
+          this._trade.tradeState = 7
         }
       } else if (buttonId === ClickButtonId.TradeUnaccept) {
+        // D2Client.dll 0x6FB095C0 (0x6FB095E9): unconditionally reset gTradeState ([0x6FBCC2CC]) to 3.
         this._trade.selfAccepted = false
-        this._trade.tradeState = this._trade.partnerAccepted ? 5 : 3
+        this._trade.tradeState = 3
       } else if (buttonId === ClickButtonId.TradeGold) {
         // D2Client.dll 0x6fb096a8..0x6fb096b5: ignore local TradeGold updates while tradeState is 4, 5, or 6.
         const st = this._trade.tradeState ?? 0
@@ -3201,19 +3243,15 @@ export function noteOutgoingCommandImpl(
         this._trade.selfGold = Math.max(0, Math.floor(Number(offeredGold) || 0))
         this._trade.selfAccepted = false
       } else if (buttonId === ClickButtonId.TradeCancel) {
-        this._trade.active = false
-        this._trade.panelOpen = false
-        this._trade.tradeState = 0
+        // D2Client.dll 0x6FB09650 (0x6FB0967B..0x6FB09695): when gTradeState != 7, set cancel-pending
+        // flag [0x6FBC77F8]=1, snapshot GetTickCount() into [0x6FBC77F4] (30s timeout in 0x6FB09830),
+        // and transition tradeState=7 without destroying the trade view before S2C 0x77 0x0C arrives.
         this._trade.pendingModal = null
-        this._trade.selfAccepted = false
-        this._trade.partnerAccepted = false
-        this._trade.acceptDisabled = false
-        this._trade.partnerGold = 0
-        this._trade.selfGold = 0
-        if (this._inventoryMode === 0x0a || this._inventoryMode === 0x0b) {
-          this._inventoryMode = 0
+        if (this._trade.tradeState !== 7) {
+          this._trade.cancelPending = true
+          this._trade.cancelStartedAtMs = Date.now()
+          this._trade.tradeState = 7
         }
-        this._containers.clearTrade()
       }
       break
     }
@@ -3481,7 +3519,9 @@ export function noteOutgoingCommandImpl(
     }
     case 'NpcBuy': {
       // D2Client.dll 0x6faf7039: normal NPC shop send stamps [0x6fbd2309] only (not abort globals [0x6fbd2301/05]).
-      this._npcShopLastSendMs = this.resolveEventNowMs(nowMs)
+      const tNow = this.resolveEventNowMs(nowMs)
+      this._npcShopLastSendMs = tNow
+      this.armNpcTransactionWait113c(nowMs)
       // 0x32 with the gamble bit: the next unidentified item the server places into the inventory is the
       // purchased one (D2Game `dwBoughtItemId`), which 0x37 IdentifyFromGamble then identifies (#1006).
       if (cmd.gamble) this._pendingGambleBuyCount = (this._pendingGambleBuyCount ?? 0) + 1
@@ -3499,7 +3539,20 @@ export function noteOutgoingCommandImpl(
         this.getUnit('item', sellItemId) !== undefined
       if (!hasItem) {
         this.noteNpcShopTxAbort(tNow)
+      } else {
+        this.armNpcTransactionWait113c(nowMs)
       }
+      break
+    }
+    case 'NpcGamble':
+    case 'NpcRepairItem':
+    case 'NpcRepairAll':
+    case 'NpcIdentifyAll':
+    case 'NpcResurrectMerc':
+    case 'MercResurrect':
+    case 'HireMerc':
+    case 'MercHire': {
+      this.armNpcTransactionWait113c(nowMs)
       break
     }
     case 'OverheadChat': {
@@ -3509,8 +3562,10 @@ export function noteOutgoingCommandImpl(
         const cleaned = cmd.text.trim()
         if (cleaned.length > 0) {
           const tNow = this.resolveEventNowMs(nowMs)
+          const ttlMs = overheadSpeechTtlMs113c(overheadSpeechByteLength113c(cleaned))
           selfUnit.overheadText = cleaned
-          selfUnit.overheadExpireMs = tNow + OVERHEAD_SPEECH_TTL_MS
+          selfUnit.overheadExpireMs = tNow + ttlMs
+          ;(selfUnit as { _overheadTtlMs?: number | undefined })._overheadTtlMs = ttlMs
           selfUnit.overheadColor = 0
         } else {
           selfUnit.overheadText = undefined
@@ -3912,6 +3967,9 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
       this.difficulty = ev.difficulty
       this.hardcore = ev.hardcore
       this.expansion = ev.expansion
+      // D2Client.dll 0x6FACDAAC..0x6FACDABB: the Quest Log act-5 guard needs both the client
+      // capability (call at 0x6FACDAAC) and this game flag ([0x6FBC9854]).
+      this._questLog.expansion = this.clientExpansion && ev.expansion
       this.ladder = ev.ladder
       this.arenaFlags = (ev.arenaFlags ?? (ev.hardcore ? 0x0800 : 0)) >>> 0
       this._gameFlagsInitUiSeq++
@@ -4096,69 +4154,35 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         this.pushSoundRequest({ soundId: (ev.extra ?? 0) !== 0 ? 5 : 3 })
         closeItemAcceptOnly0x6FB4F9E0()
       } else if (ev.uiId === 6) {
-        const curWin = this._npcInteraction.activeWindow ?? this._npcInteraction.window
-        const isCompletion =
-          // S2C 0x58 has no unit type: wire actions 6/7 always close + end NPC (D2Client 0x6fb502d4, #1659).
-          ev.unitType === undefined ||
-          ev.unitType === 0 ||
-          ev.unitId === 0 ||
-          ITEM_ACCEPT_WINDOWS_113C.has(curWin) ||
-          this._awaitingArtisanConfirmNpcId !== null
-        if (isCompletion) {
-          this._itemAcceptState = 0
-          if (this._inventoryMode === 0x13) this._inventoryMode = 0
-          this._awaitingArtisanConfirmNpcId = null
-          this._pendingQuestObjectInteract = null
-          this._npcInteraction = {
-            ...this._npcInteraction,
-            npcId: null,
-            infoNpcId: null,
-            window: 'none',
-            activeWindow: 'none',
-          }
-        } else {
-          this._itemAcceptState = 1
-          this._inventoryMode = 0x13
-          this._npcInteraction = {
-            ...this._npcInteraction,
-            npcId: ev.unitId > 0 ? ev.unitId : this._npcInteraction.npcId,
-            window: 'imbue',
-            activeWindow: 'imbue',
-          }
+        // D2Client.dll 0x6FB502D4..0x6FB502D9: S2C 0x58 action 6 unconditionally closes UI 0x0E
+        // (0x6FB4F9E0) and ends NPC interaction (0x6FAF8150); never opens an artisan panel.
+        this._itemAcceptState = 0
+        if (this._inventoryMode === 0x13) this._inventoryMode = 0
+        this._awaitingArtisanConfirmNpcId = null
+        this._pendingQuestObjectInteract = null
+        this._npcInteraction = {
+          ...this._npcInteraction,
+          npcId: null,
+          infoNpcId: null,
+          window: 'none',
+          activeWindow: 'none',
         }
       } else if (ev.uiId === 7) {
-        const curWin = this._npcInteraction.activeWindow ?? this._npcInteraction.window
+        // D2Client.dll 0x6FB502D4..0x6FB502D9: S2C 0x58 action 7 unconditionally closes UI 0x0E
+        // (0x6FB4F9E0) and ends NPC interaction (0x6FAF8150); never opens an artisan panel.
         const refusedBy = this._awaitingArtisanConfirmNpcId === null ? undefined : this.getUnit('monster', this._awaitingArtisanConfirmNpcId)?.classId
         const refusal = refusedBy === undefined ? undefined : ARTISAN_REFUSALS[refusedBy]
         if (refusal !== undefined) addLocalSystemMessageImpl.call(this, refusal, RED_TEXT)
-        const isCompletion =
-          // S2C 0x58 has no unit type: wire actions 6/7 always close + end NPC (D2Client 0x6fb502d4, #1659).
-          ev.unitType === undefined ||
-          ev.unitType === 0 ||
-          ev.unitId === 0 ||
-          ITEM_ACCEPT_WINDOWS_113C.has(curWin) ||
-          this._awaitingArtisanConfirmNpcId !== null
-        if (isCompletion) {
-          this._itemAcceptState = 0
-          if (this._inventoryMode === 0x13) this._inventoryMode = 0
-          this._awaitingArtisanConfirmNpcId = null
-          this._pendingQuestObjectInteract = null
-          this._npcInteraction = {
-            ...this._npcInteraction,
-            npcId: null,
-            infoNpcId: null,
-            window: 'none',
-            activeWindow: 'none',
-          }
-        } else {
-          this._itemAcceptState = 1
-          this._inventoryMode = 0x13
-          this._npcInteraction = {
-            ...this._npcInteraction,
-            npcId: ev.unitId > 0 ? ev.unitId : this._npcInteraction.npcId,
-            window: 'add_sockets',
-            activeWindow: 'add_sockets',
-          }
+        this._itemAcceptState = 0
+        if (this._inventoryMode === 0x13) this._inventoryMode = 0
+        this._awaitingArtisanConfirmNpcId = null
+        this._pendingQuestObjectInteract = null
+        this._npcInteraction = {
+          ...this._npcInteraction,
+          npcId: null,
+          infoNpcId: null,
+          window: 'none',
+          activeWindow: 'none',
         }
       } else if (ev.uiId === 8) {
         this._itemAcceptState = 1
@@ -8588,8 +8612,12 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
             const { text: overhead } = resolveNpcMsgTexts113c(strId, displayLang)
             if (overhead) {
               const tNow = this._worldClockMs > 0 ? this._worldClockMs : Date.now()
+              // D2Client.dll 0x6FB2DEF9..0x6FB2DF23: the overhead struct is built from
+              // sprintf("%d", stringId) (format at 0x6FB8057C), so #10454 measures the decimal id.
+              const ttlMs = overheadSpeechTtlMs113c(String(strId).length)
               monsterUnit.overheadText = overhead
-              monsterUnit.overheadExpireMs = tNow + OVERHEAD_SPEECH_TTL_MS
+              monsterUnit.overheadExpireMs = tNow + ttlMs
+              ;(monsterUnit as { _overheadTtlMs?: number | undefined })._overheadTtlMs = ttlMs
               monsterUnit.overheadColor = 0
               ;(monsterUnit as { _overheadElapsedMs?: number | undefined })._overheadElapsedMs = 0
             }
@@ -8743,7 +8771,9 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
             const w = ev.npcFlags[i]! & 0xffff
             arr[i] = w
             if (w < MONSTATS_HCIDX_COUNT) {
-              this._npcIntroPlayedIds.add(w)
+              // D2Client.dll 0x6FAF5DD0..0x6FAF5E19: S2C 0x91 ONLY sets one-shot bWelcomeBack (+0x12 = 1)
+              // for mode-2 return greetings; it does NOT mark intro-played state.
+              this._npcWelcomeBackFlags.add(w)
             }
           }
           this._npcTalkFlagsByAct.set(actIdx, arr)
@@ -8773,6 +8803,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         this._npcShopPendingTx = stillPresent
           ? { awaitingRemoval: true, result: 1, itemId: txItemId }
           : { awaitingRemoval: false, result: 1, itemId: txItemId }
+        if (!stillPresent) this.clearNpcTransactionWait113c()
       } else if (ev.result === 0) {
         // D2Client.dll 0x6FAFB694..0x6FAFB6E6 (S2C 0x2A buy ok): if the bought item is not yet in
         // local player containers, arm [0x6FBC978E]=1 (`awaitingRemoval: true`) so subsequent 0x9C/0x9D
@@ -8783,8 +8814,10 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           txItemId !== 0xffffffff && !alreadyHeldLocally
             ? { awaitingRemoval: true, result: 0, itemId: txItemId }
             : { awaitingRemoval: false, result: 0, itemId: txItemId }
+        if (alreadyHeldLocally || txItemId === 0xffffffff) this.clearNpcTransactionWait113c()
       } else {
         this._npcShopPendingTx = { awaitingRemoval: false, result: Number(ev.result ?? 0) & 0xff, itemId: txItemId }
+        this.clearNpcTransactionWait113c()
       }
       // A rejected buy (result other than 0 buy-ok / 1 sell-ok) never delivers the gambled item (#1006).
       if (ev.result !== 0 && ev.result !== 1 && (this._pendingGambleBuyCount ?? 0) > 0) {
@@ -9034,6 +9067,20 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         }
         // 0x6fafb985: or DWORD PTR [esi+0xc4], 0x2
         foundUnit.flags = (foundUnit.flags | UNITFLAG_SELECTABLE) >>> 0
+        // 0x6FAFBA53..0x6FAFBA75: turn interacting NPC toward local player EXCEPT Frozen Anya (527 = 0x20F)
+        // and the 3 Ancient Statues (537..539 = 0x219..0x21B).
+        if (
+          rawType === 1 &&
+          foundUnit.classId !== 0x20f &&
+          foundUnit.classId !== 0x219 &&
+          foundUnit.classId !== 0x21a &&
+          foundUnit.classId !== 0x21b
+        ) {
+          const selfUnit = this.selfId !== 0 ? this.getUnit('player', this.selfId) : undefined
+          if (selfUnit && (selfUnit.x !== 0 || selfUnit.y !== 0)) {
+            foundUnit.faceToward(selfUnit.x, selfUnit.y, false)
+          }
+        }
       }
       this._hasPlayerQuests = true
       const incoming = ev.flags ?? ev.quests ?? []
@@ -9352,6 +9399,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           // incoming (A -> self) and third-party (A -> B) edges stay isolated in `_playerRelations`.
           if (this.selfId !== 0 && srcMember.unitId === this.selfId) {
             const lootPermit = (flags16 & 0x01) !== 0
+            const muted = (flags16 & 0x02) !== 0
             const squelched = (flags16 & 0x04) !== 0
             const hostile = (flags16 & 0x08) !== 0
             const dstMember = this._party.get(otherId)
@@ -9366,12 +9414,20 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
                 this._squelchedPlayerNames.delete(dstMember.charName.toLowerCase())
               }
             }
+            if (flags16 === 0) {
+              this._ignoredPlayerIds.delete(otherId)
+              if (dstMember?.charName) {
+                this._ignoredPlayerNames.delete(dstMember.charName.toLowerCase())
+              }
+            }
             if (dstMember) {
               this._party.set(otherId, {
                 ...dstMember,
                 relation: flags16,
                 lootPermit,
+                muted,
                 squelched,
+                ...(flags16 === 0 ? { ignored: false } : {}),
                 hostile,
               })
             }
@@ -9503,6 +9559,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           partyState,
           hostile: prev.hostile ?? (selfOutgoingFlags & 0x08) !== 0,
           lootPermit: prev.lootPermit ?? (selfOutgoingFlags & 0x01) !== 0,
+          muted: prev.muted ?? (selfOutgoingFlags & 0x02) !== 0,
           squelched: Boolean(squelched),
           ignored: Boolean(ignored),
         })
@@ -9816,9 +9873,13 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
       }
       this._trade.lastAction = action
 
-      // 0x6fb09650: protocol error-cancel -> emit C2S 0x4F subcmd=2 and set tradeState = 7.
+      // 0x6fb09650: protocol error-cancel -> emit C2S 0x4F subcmd=2, arm 30s timeout [0x6FBC77F4], and set tradeState = 7.
       const tradeErrorCancel0x6FB09650 = () => {
-        this._trade.tradeState = 7
+        if (this._trade.tradeState !== 7) {
+          this._trade.cancelPending = true
+          this._trade.cancelStartedAtMs = Date.now()
+          this._trade.tradeState = 7
+        }
         this._pendingTradeReplies.push({
           buttonId: ClickButtonId.TradeCancel,
           amount: 0,
@@ -9830,6 +9891,8 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
       // acceptDisabled + trade items/gold + inventoryMode, and if state != 0 send C2S 0x4F subcmd=2 & state=0.
       const closeTrade0x6FB09740 = (bCompleted: 0 | 1) => {
         this._trade.pendingModal = null
+        this._trade.cancelPending = false
+        this._trade.cancelStartedAtMs = undefined
         const curState = this._trade.tradeState ?? 0
         if (curState !== 7) {
           if (this._trade.panelOpen || this._trade.active) {
@@ -10058,6 +10121,9 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           if (!this._trade.panelOpen && !this._trade.active) {
             break
           }
+          // D2Client.dll 0x6FB0A2F8: mov DWORD PTR ds:0x6fbc77f4, 0xffffffff
+          this._trade.cancelPending = false
+          this._trade.cancelStartedAtMs = undefined
           initTradeInv0x6FB41070(1)
           const st = this._trade.tradeState ?? 0
           if (st === 3 || st === 5) {
@@ -10093,6 +10159,9 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
             buttonId: ClickButtonId.TradeGold,
             amount: this._trade.selfGold >>> 0,
           })
+          // D2Client.dll 0x6FB0A402: mov DWORD PTR ds:0x6fbc77f4, 0xffffffff
+          this._trade.cancelPending = false
+          this._trade.cancelStartedAtMs = undefined
           initTradeInv0x6FB41070(1)
           const st = this._trade.tradeState ?? 0
           if (st === 1) {
@@ -10220,7 +10289,28 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
       // 1.13c Party Squelch / Ignore filtering (D2Client.dll 0x6fb2f78e -> 0x6fb4dd80):
       // - Squelched players: drop normal chat (0x01), overhead speech (0x05), and incoming whispers (0x02).
       // - Ignored players: drop incoming whispers (0x02).
-      if (effectiveKind === 'say' || effectiveKind === 'overhead') {
+      // D2Client.dll 0x6FB2F78E..0x6FB2F7AB: the gate runs before the chat type is looked at, so it covers
+      // every type (4 and 6 included), but only when pkt[3] == 0 and the roster entry for pkt[4] exists.
+      const rawUnitType0x26 = (ev as { readonly rawUnitType?: number }).rawUnitType
+      const wireUnitType0x26: number | undefined =
+        rawUnitType0x26 !== undefined
+          ? rawUnitType0x26
+          : typeof ev.unit?.unitType === 'number'
+            ? ev.unit.unitType
+            : undefined
+      if (wireUnitType0x26 !== undefined && effectiveKind !== 'event') {
+        if (wireUnitType0x26 === 0 && this.isPlayerSquelched(senderUnitId, senderName)) {
+          break
+        }
+        if (
+          effectiveKind === 'whisper' &&
+          effectiveEventType !== 0x06 &&
+          wireUnitType0x26 === 0 &&
+          this.isPlayerIgnored(senderUnitId, senderName)
+        ) {
+          break
+        }
+      } else if (effectiveKind === 'say' || effectiveKind === 'overhead') {
         if (this.isPlayerSquelched(senderUnitId, senderName)) {
           break
         }
@@ -10259,8 +10349,11 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           const cleaned = ev.text.trim()
           if (cleaned.length > 0) {
             const tNow = this.resolveEventNowMs(nowMs)
+            // D2Client.dll 0x6FB2B470 -> D2Common #10454(0, text, [0x6FBC3ACE]) (0x6FB2B4B0..0x6FB2B4B9).
+            const ttlMs = overheadSpeechTtlMs113c(overheadSpeechByteLength113c(cleaned))
             unit.overheadText = cleaned
-            unit.overheadExpireMs = tNow + OVERHEAD_SPEECH_TTL_MS
+            unit.overheadExpireMs = tNow + ttlMs
+            ;(unit as { _overheadTtlMs?: number | undefined })._overheadTtlMs = ttlMs
             unit.overheadColor = ev.color ?? 0
             ;(unit as { _overheadElapsedMs?: number | undefined })._overheadElapsedMs = 0
           } else {
@@ -10370,22 +10463,28 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         const chatType = effectiveEventType === 0x06 ? 0x06 : 0x02
         const sender = senderName ?? ''
         const rawMsg = ev.name2 ?? ev.text
-        formattedEn = formatChatPacket0x26(
-          { chatType, color: ev.color ?? 2, senderName: sender, message: rawMsg },
-          'ENG',
-        ).text
-        formattedZh = formatChatPacket0x26(
-          { chatType, color: ev.color ?? 2, senderName: sender, message: rawMsg },
-          'CHI',
-        ).text
-        effectiveColor = ev.color ?? 2
+        formattedEn = formatChatPacket0x26({ chatType, senderName: sender, message: rawMsg }, 'ENG').text
+        formattedZh = formatChatPacket0x26({ chatType, senderName: sender, message: rawMsg }, 'CHI').text
+        // D2Client.dll 0x6FB2F8EA (type 6) and 0x6FB2F991 / 0x6FB2F9C9 (type 2): push 2, pkt[8] unused.
+        effectiveColor = 2
         if (sender) {
           this._lastWhisperTarget = sender
         }
       } else if (effectiveKind === 'say') {
         const sender = senderName ?? ''
         const rawMsg = ev.name2 ?? ev.text
-        if (sender && !rawMsg.startsWith(`${sender}: `) && !rawMsg.startsWith(`${sender}：`)) {
+        if (wireUnitType0x26 !== undefined) {
+          // D2Client.dll 0x6FB2F9ED..0x6FB2FB28: layout depends on pkt[3]; colour stays pkt[8].
+          const fmtIn = {
+            chatType: 0x01,
+            color: ev.color ?? 0,
+            senderName: sender,
+            message: rawMsg,
+            unitType: wireUnitType0x26,
+          }
+          formattedEn = formatChatPacket0x26(fmtIn, 'ENG').text
+          formattedZh = formatChatPacket0x26(fmtIn, 'CHI').text
+        } else if (sender && !rawMsg.startsWith(`${sender}: `) && !rawMsg.startsWith(`${sender}：`)) {
           formattedEn = formatChatPacket0x26(
             { chatType: 0x01, color: ev.color ?? 0, senderName: sender, message: rawMsg },
             'ENG',
@@ -10440,6 +10539,11 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
       this._activeChatStream.push({ ...entry })
       while (this._activeChatStream.length > MESSAGE_LOG_MAX_ENTRIES) {
         this._activeChatStream.shift()
+      }
+      // D2Client.dll 0x6FB2D9EA..0x6FB2DA1A: play sound ID 6 (cursor_switch) when enqueuing screen chat message, deduped per frame.
+      if ((this as { _lastChatNotifyFrame?: number })._lastChatNotifyFrame !== this.frameCount) {
+        ;(this as { _lastChatNotifyFrame?: number })._lastChatNotifyFrame = this.frameCount
+        this.pushSoundRequest({ kind: 'sound', soundId: 6 })
       }
       break
     }
@@ -10552,6 +10656,26 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
             this._speechPendingCount += 1
           }
           this.pushSoundRequest(resolved)
+          // D2Client.dll 0x6FB2C270: in CJK locales (CHI/KOR/JPN), attach voice-line overhead subtitles
+          // via 0x6FB2B470 for player/monster voice sounds in [0x0B76..0x1230] (only when played, never deferred).
+          const playedVoiceSoundId = resolved.speechSoundId ?? resolved.soundId
+          if (playedVoiceSoundId !== undefined) {
+            const cjkSubtitle = resolveCjkVoiceSubtitle113c(
+              uType,
+              unitClassId,
+              playedVoiceSoundId,
+              this.lang,
+            )
+            if (cjkSubtitle !== null) {
+              const tNow = this.resolveEventNowMs()
+              const ttlMs = overheadSpeechTtlMs113c(overheadSpeechByteLength113c(cjkSubtitle))
+              unit.overheadText = cjkSubtitle
+              unit.overheadExpireMs = tNow + ttlMs
+              ;(unit as { _overheadTtlMs?: number | undefined })._overheadTtlMs = ttlMs
+              ;(unit as { _overheadElapsedMs?: number | undefined })._overheadElapsedMs = 0
+              unit.overheadColor = 0
+            }
+          }
         }
       }
       if (isSelfPlayer && this._pendingQuestObjectInteract !== null) {

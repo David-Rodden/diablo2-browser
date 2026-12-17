@@ -25,11 +25,15 @@ import {
 } from '../src/netproto/index.ts'
 import {
   D2gsKernelBridge113c,
+  RoomControlController,
+  RoomControlError,
   canonicalRealmKey,
+  createRoomControlKernelAdapter113c,
   type D2gsRealmHost113c,
   type DrlgBundleData113c,
   type RealmFileTime113c,
   type RealmSaveReason,
+  type RoomControlCommand,
 } from '../src/server-host/index.ts'
 import { toDrlgBundleData } from './drlg-loader.ts'
 import {
@@ -286,6 +290,7 @@ interface HostedGame {
   readonly expansion: boolean
   readonly maxPlayers: number
   readonly bridge: D2gsKernelBridge113c
+  readonly controls: RoomControlController
   readonly clients: Map<number, HostedClient>
   readonly saveReasonStack: RealmSaveReason[]
   active0x68ClientId: number | null
@@ -293,6 +298,8 @@ interface HostedGame {
   hadAnyPlayer: boolean
   emptySinceMs: number
   lastEmptyCheckMs: number
+  lastEmittedPaused: boolean
+  lastEmittedSandbox: boolean
   closed: boolean
 }
 
@@ -424,6 +431,12 @@ export class RealmWorkerHost {
       case 'save_all':
         this.handleSaveAll(msg.reqId, msg.gameId)
         break
+      case 'room_control_get':
+        this.handleRoomControlGet(msg.reqId, msg.gameId)
+        break
+      case 'room_control_exec':
+        this.handleRoomControlExec(msg.reqId, msg.gameId, msg.command)
+        break
       case 'stats_req':
         this.emit({ type: 'rpc_ok', reqId: msg.reqId, value: this.getStatsSnapshot() })
         break
@@ -452,7 +465,16 @@ export class RealmWorkerHost {
     for (const game of snapshot) {
       if (game.closed || game.bridge.isClosed) continue
       try {
-        game.bridge.stepFrame()
+        game.controls.checkExpirations(nowEpochMs)
+        this.emitRoomControlStateIfChanged(game)
+        if (game.controls.isPaused) {
+          game.bridge.pumpSystemOnlyWhilePaused()
+        } else {
+          game.bridge.stepFrame()
+          if (game.controls.hasActiveTickHandlers) {
+            game.controls.onFrameTick(game.bridge.frame, nowEpochMs)
+          }
+        }
       } catch (err) {
         this.emit({
           type: 'worker_log',
@@ -528,6 +550,9 @@ export class RealmWorkerHost {
         frame: game.bridge.frame,
         playerCount: players.filter((p) => p.entered).length,
         hasFullDrlg: game.bridge.hasFullDrlg,
+        sandbox: game.controls.isSandbox,
+        paused: game.controls.isPaused,
+        activeModifierCount: game.controls.activeModifierCount,
         players,
       })
     }
@@ -690,6 +715,21 @@ export class RealmWorkerHost {
       },
       saveDatabaseCharacter: (info) => {
         const game = hostedRef
+        // Sandbox isolation (Issue #2201): never persist .d2s progress from a sandbox room.
+        if (game !== null && game.controls.isSandbox) {
+          this.emit({
+            type: 'realm_cb',
+            workerId: this.workerId,
+            payload: {
+              cb: 'save_unchanged',
+              gameId: payload.gameId,
+              gameData: info.gameData,
+              charName: info.charName,
+              accountName: info.accountName,
+            },
+          })
+          return
+        }
         const reason: RealmSaveReason =
           game !== null ? this.resolveCurrentSaveReason(game, info.d2sBytes) : 'leave'
         const copy = info.d2sBytes.slice()
@@ -754,6 +794,13 @@ export class RealmWorkerHost {
             }
           }
         }
+        if (game !== null && game.controls.isSandbox && matched !== undefined) {
+          game.bridge.sendSystemChatMessage(
+            matched.clientId,
+            '[Sandbox] This room is in Sandbox Mode. Progress will NOT be saved to your character or ladder.',
+            { chatType: 0x04, color: 0x04, senderName: '' },
+          )
+        }
         this.emit({
           type: 'realm_cb',
           workerId: this.workerId,
@@ -785,6 +832,10 @@ export class RealmWorkerHost {
         })
       },
       updateCharacterLadder: (info) => {
+        const game = hostedRef
+        if (game !== null && game.controls.isSandbox) {
+          return
+        }
         this.emit({
           type: 'realm_cb',
           workerId: this.workerId,
@@ -820,6 +871,7 @@ export class RealmWorkerHost {
         const game = hostedRef
         if (game === null || game.closed) return
         game.closed = true
+        game.controls.dispose()
         for (const c of Array.from(game.clients.values())) {
           this.notifyClientDisconnected(game, c)
         }
@@ -876,12 +928,15 @@ export class RealmWorkerHost {
         }
       })
 
+      const controlsAdapter = createRoomControlKernelAdapter113c(bridge)
+      const controls = new RoomControlController(controlsAdapter)
       const hosted: HostedGame = {
         gameId: payload.gameId,
         name: payload.name,
         expansion: payload.expansion,
         maxPlayers,
         bridge,
+        controls,
         clients: new Map(),
         saveReasonStack: [],
         active0x68ClientId: null,
@@ -889,6 +944,8 @@ export class RealmWorkerHost {
         hadAnyPlayer: false,
         emptySinceMs: nowMs,
         lastEmptyCheckMs: nowMs,
+        lastEmittedPaused: false,
+        lastEmittedSandbox: false,
         closed: false,
       }
       hostedRef = hosted
@@ -1407,6 +1464,7 @@ export class RealmWorkerHost {
     }
     if (!game.closed) {
       game.closed = true
+      game.controls.dispose()
       for (const c of Array.from(game.clients.values())) {
         this.notifyClientDisconnected(game, c)
       }
@@ -1467,7 +1525,7 @@ export class RealmWorkerHost {
 
   private handleSaveAll(reqId: number, gameId: number): void {
     const game = this.games.get(gameId)
-    if (game === undefined || game.closed) {
+    if (game === undefined || game.closed || game.controls.isSandbox) {
       this.emit({ type: 'rpc_ok', reqId, value: 0 })
       return
     }
@@ -1485,6 +1543,68 @@ export class RealmWorkerHost {
     } finally {
       game.saveReasonStack.pop()
     }
+  }
+
+  private handleRoomControlGet(reqId: number, gameId: number): void {
+    const game = this.games.get(gameId)
+    if (game === undefined || game.closed) {
+      this.emit({
+        type: 'rpc_err',
+        reqId,
+        code: 'GAME_NOT_FOUND',
+        message: `Game ${gameId} is not active on worker ${this.workerId}`,
+      })
+      return
+    }
+    this.emit({ type: 'rpc_ok', reqId, value: game.controls.getSnapshot() })
+  }
+
+  private handleRoomControlExec(reqId: number, gameId: number, command: RoomControlCommand): void {
+    const game = this.games.get(gameId)
+    if (game === undefined || game.closed) {
+      this.emit({
+        type: 'rpc_err',
+        reqId,
+        code: 'GAME_NOT_FOUND',
+        message: `Game ${gameId} is not active on worker ${this.workerId}`,
+      })
+      return
+    }
+    try {
+      const result = game.controls.execute(command, this.nowEpochMs())
+      this.emitRoomControlStateIfChanged(game)
+      this.emit({ type: 'rpc_ok', reqId, value: result })
+    } catch (err) {
+      if (err instanceof RoomControlError) {
+        this.emit({
+          type: 'rpc_err',
+          reqId,
+          code: err.code,
+          message: err.message,
+        })
+        return
+      }
+      this.emit({
+        type: 'rpc_err',
+        reqId,
+        code: 'INTERNAL_ERROR',
+        message: err instanceof Error ? err.message : String(err),
+      })
+    }
+  }
+
+  private emitRoomControlStateIfChanged(game: HostedGame): void {
+    const paused = game.controls.isPaused
+    const sandbox = game.controls.isSandbox
+    if (paused === game.lastEmittedPaused && sandbox === game.lastEmittedSandbox) return
+    game.lastEmittedPaused = paused
+    game.lastEmittedSandbox = sandbox
+    this.emit({
+      type: 'room_control_state',
+      gameId: game.gameId,
+      paused,
+      sandbox,
+    })
   }
 
   private handleShutdown(reqId: number): void {

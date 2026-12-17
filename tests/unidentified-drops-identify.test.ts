@@ -256,7 +256,8 @@ describe('Diablo II v1.13c Unidentified Equipment Drops & Identification System'
         },
         font,
       )
-      expect(fillStyles).toContain('rgba(72, 18, 18, 0.50)')
+      // D2Client.dll 0x6FB3C600..0x6FB3C6C7: red tint idx 0 = RGB(128, 0, 0) at DRAWMODE_TRANS25 (0.25 alpha)
+      expect(fillStyles).toContain('rgba(128, 0, 0, 0.25)')
 
       // Hover tooltip while unidentified
       const wp = new WorldPanelsHud()

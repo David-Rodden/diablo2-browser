@@ -13,7 +13,7 @@ import type { D2FontRenderer, D2ColorCode } from './font.ts'
 import type { CharacterClassCode } from '../../common/units/classes.ts'
 import { SKILLS_BY_ID } from '../../common/data/skills-catalog.ts'
 import { buildTooltipViewModel, calculateManaCost, createInitialState, type TooltipViewModel } from '../../common/skills/skill-calc-engine.ts'
-import { CLASS_SKILL_TREES, formatDamageTypeEn, type FormattedTooltipLine } from './skill-tree-panel.ts'
+import { CLASS_SKILL_TREES, formatDamageTypeEn, remapSkillIconPixelToTextShift, type FormattedTooltipLine } from './skill-tree-panel.ts'
 import type { TblLang } from '../i18n/lang.ts'
 import { reportMissingArt } from '../../client/scene/world-renderer.ts'
 
@@ -33,6 +33,7 @@ import {
   getCanonicalSkillIconCel,
   canUseSkillInMorphState,
   canUseSkillWithWeapon,
+  isSkillAllowedInTown,
   RESTRICT_STATE_IDS_113C,
   type WeaponEquipCheckState,
   type HotkeySkillEntry,
@@ -47,6 +48,7 @@ export {
   isAuraSkill,
   canUseSkillInMorphState,
   canUseSkillWithWeapon,
+  isSkillAllowedInTown,
   RESTRICT_STATE_IDS_113C,
   type WeaponEquipCheckState,
   type HotkeySkillEntry,
@@ -311,11 +313,14 @@ export class SkillHotkeysHud {
    */
   onAssignHotkey?: ((slot: number, side: 'left' | 'right', skillId: number, itemId?: number) => void) | undefined
   hasEquippedWeapon = true
+  /** True when the player is currently standing in a town area (`D2Common.#10057`, `0x6FAD8C1A`). */
+  inTown = false
   /** Optional current player mana for 1.13c insufficient-mana skill icon tinting (0x6fb565c0). */
   currentMana: number | null = null
   showBasePlusBonusSkills = false
   swordImage: HTMLImageElement | null = null
   private iconImages = new Map<number, HTMLImageElement>()
+  private tintedSkillIcons = new Map<string, { source: HTMLImageElement; canvas: HTMLCanvasElement }>()
   private cooldowns = new Map<number, { untilMs: number; totalMs: number }>()
   private globalSkillDelayUntilMs = 0
   private skillCharges = new Map<number, { charges: number; maxCharges?: number | undefined }>()
@@ -775,62 +780,64 @@ export class SkillHotkeysHud {
 
   /** Last selected hotkey slot index `0..15` (`0x6FBC9D70`, updated by `0x6FAED5B0`). */
   lastSelectedSlot = 0
+  /** Expansion game flag (`[0x6FBC9854]`); gates hotkey slots `9..15` (`SelectSkill10..16`, `0x6FAEAB70..0x6FAEA9F0`). */
+  gameExpansion = true
 
   triggerFunctionKey(fKey: string): { side: 'left' | 'right'; skillId: number; itemId?: number | undefined } | null {
     const key = fKey.trim().toUpperCase()
     const slotIndex = SkillHotkeysHud.slotIndexFromKey(key)
-    if (this.openPopup !== null && this.hoveredGrantedSkill !== null) {
+    // D2Client.dll 0x6FAEA9F0..0x6FAEAB70: SelectSkill10..16 (slots 9..15) check bExpansion ([0x6FBC9854]);
+    // SelectSkill1..9 (slots 0..8, 0x6FAEADB0..0x6FAEABB0) do not check bExpansion.
+    if (slotIndex !== null && slotIndex >= 9 && !this.gameExpansion) {
       return null
     }
-    if (this.openPopup !== null && this.hoveredPopupSkill !== null) {
-      const hovered = this.hoveredPopupSkill
-      this.bindHotkey(key, hovered.side, hovered.skillId, hovered.itemId)
-      if (slotIndex !== null) {
-        this.onAssignHotkey?.(slotIndex, hovered.side, hovered.skillId, hovered.itemId)
+    // D2Client.dll 0x6FAEADB0..0x6FAEA9F0: when speedbar UI[0x03] ([0x6FBAAD8C]) is open,
+    // invoke ONLY 0x6FAED180(slot) (bind if hovering an icon, else no-op) and return without
+    // falling through to activate the bound skill via 0x6FAED5B0.
+    if (this.openPopup !== null) {
+      if (this.hoveredGrantedSkill !== null) {
+        return null
       }
-      return hovered
+      if (this.hoveredPopupSkill !== null) {
+        const hovered = this.hoveredPopupSkill
+        this.bindHotkey(key, hovered.side, hovered.skillId, hovered.itemId)
+        if (slotIndex !== null) {
+          this.onAssignHotkey?.(slotIndex, hovered.side, hovered.skillId, hovered.itemId)
+        }
+        return hovered
+      }
+      return null
     }
     const bound = this.bindings.get(key)
     if (!bound) return null
-    if (!this.isSkillAvailable(bound.skillId)) {
-      this.bindings.delete(key)
+    // D2Client.dll 0x6FAED5B0: validate via 0x6FAED110 and return immediately WITHOUT deleting
+    // or mutating the slot when temporarily unavailable (e.g. swapped weapon set, 0 charges).
+    if (!this.isBoundSlotSelectable113c(bound)) {
       return null
     }
-    const owned = this.refreshBindingOwner(key, slotIndex)
-    if (!owned) return null
     if (slotIndex !== null) {
       this.lastSelectedSlot = slotIndex
     }
-    this.requestSelect(owned.side, owned.skillId, owned.itemId)
-    return owned
+    this.requestSelect(bound.side, bound.skillId, bound.itemId)
+    return bound
   }
 
   /**
-   * Re-resolve the owner of a bound hotkey. A slot bound to an item's charged copy whose charges ran out (or whose
-   * item was unequipped) falls back to the player's own skill when it is learned, so the F-key keeps working; a
-   * charged-only binding with no live copy left is dropped.
+   * Non-destructive availability check matching `D2Client.dll` `0x6FAED110`:
+   * verifies the bound `(skillId, ownerItemId)` copy is currently present and selectable
+   * without deleting or silently rebinding the slot.
    */
-  private refreshBindingOwner(
-    key: string,
-    slotIndex: number | null,
-  ): { side: 'left' | 'right'; skillId: number; itemId?: number | undefined } | null {
-    const bound = this.bindings.get(key)
-    if (!bound) return null
-    if (bound.skillId <= 0) return bound
-    const prevOwner = normalizeSkillItemId(bound.itemId)
-    if (prevOwner === undefined) return bound
-    if (this.findChargedSkillEntry(bound.skillId, prevOwner)) return bound
-    const nextOwner = this.resolveSkillOwnerItemId(bound.skillId, prevOwner)
-    if (nextOwner !== undefined && !this.findChargedSkillEntry(bound.skillId, nextOwner)) {
-      this.bindings.delete(key)
-      return null
+  private isBoundSlotSelectable113c(
+    bound: { side: 'left' | 'right'; skillId: number; itemId?: number | undefined },
+  ): boolean {
+    if (bound.skillId < 0 || bound.skillId === 0xffff) return false
+    if (bound.skillId === 0) return true
+    const owner = normalizeSkillItemId(bound.itemId)
+    if (owner !== undefined) {
+      const charged = this.findChargedSkillEntry(bound.skillId, owner)
+      return Boolean(charged && (charged.charges === undefined || charged.charges > 0))
     }
-    const next = { side: bound.side, skillId: bound.skillId, ...(nextOwner !== undefined ? { itemId: nextOwner } : {}) }
-    this.bindings.set(key, next)
-    if (slotIndex !== null) {
-      this.onAssignHotkey?.(slotIndex, next.side, next.skillId, nextOwner ?? 0xffffffff)
-    }
-    return next
+    return this.isSkillAvailable(bound.skillId)
   }
 
   /**
@@ -866,13 +873,11 @@ export class SkillHotkeysHud {
       const key = SkillHotkeysHud.keyFromSlotIndex(edi)
       const b = key ? this.bindings.get(key) : undefined
       if (b && b.skillId >= 0 && b.skillId !== 0xffff && b.side === 'right') {
-        const owned = key && this.isSkillAvailable(b.skillId) ? this.refreshBindingOwner(key, edi) : null
-        if (!owned) {
-          if (key) this.bindings.delete(key)
-        } else {
+        // D2Client.dll 0x6FAED6D0: skip temporarily unavailable slots WITHOUT deleting any binding.
+        if (this.isBoundSlotSelectable113c(b)) {
           matchedSlot = edi
-          matchedSkillId = owned.skillId
-          matchedItemId = owned.itemId
+          matchedSkillId = b.skillId
+          matchedItemId = b.itemId
           count -= 1
           if (count === 0) break
         }
@@ -1219,6 +1224,52 @@ export class SkillHotkeysHud {
     this.drawSkillTooltip(ctx, font)
   }
 
+  /**
+   * Remaps a loaded skill icon image through `ACT1/pal.pl2` `textShifts[shade]`
+   * (`D2Gdi.dll 0x6F876580..0x6F87658F`, `D2gfx.#10019`): `1` = red (unusable/delay/in-town),
+   * `4` = gold (`D2Common.#10787` code 6 = `Skills.bin +0x04` bit 5 `aura` @ `0x6FDA23CF`).
+   * Returns `null` when offscreen canvas pixel readback is unavailable (caller draws anchor fallback).
+   */
+  private getTintedSkillIcon113c(
+    cacheId: number,
+    icon: HTMLImageElement,
+    shade: 1 | 4,
+  ): HTMLCanvasElement | null {
+    const key = `${cacheId}:${shade}`
+    const cached = this.tintedSkillIcons.get(key)
+    if (cached && cached.source === icon) return cached.canvas
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null
+    const canvas = document.createElement('canvas')
+    if (!canvas || typeof canvas.getContext !== 'function') return null
+    const w = icon.naturalWidth || icon.width || 48
+    const h = icon.naturalHeight || icon.height || 48
+    canvas.width = w
+    canvas.height = h
+    const octx = canvas.getContext('2d')
+    if (!octx || typeof octx.getImageData !== 'function' || typeof octx.putImageData !== 'function') {
+      return null
+    }
+    octx.imageSmoothingEnabled = false
+    octx.drawImage(icon, 0, 0, w, h)
+    try {
+      const imgData = octx.getImageData(0, 0, w, h)
+      const d = imgData.data
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3]! === 0) continue
+        const [dr, dg, db] = remapSkillIconPixelToTextShift(shade, d[i]!, d[i + 1]!, d[i + 2]!)
+        d[i] = dr
+        d[i + 1] = dg
+        d[i + 2] = db
+        d[i + 3] = 255
+      }
+      octx.putImageData(imgData, 0, 0)
+      this.tintedSkillIcons.set(key, { source: icon, canvas })
+      return canvas
+    } catch {
+      return null
+    }
+  }
+
   private drawSkillButton(
     ctx: CanvasRenderingContext2D,
     x: number,
@@ -1234,6 +1285,30 @@ export class SkillHotkeysHud {
     ctx.fillStyle = '#14110d'
     ctx.fillRect(x, y, 48, 48)
 
+    // 1. 1.13c D2Client.dll 0x6FAD8BC0 -> 0x6FAEDA60 (`GetSkillIconTint`):
+    // Calls D2Common.#10787(pPlayer, pSkill) (`0x6FDA2340`).
+    // - Returns 0 (normal) if usable unless skilldelay is active -> 1 (red).
+    // - Returns 4 (gold `ACT1/pal.pl2 textShifts[4]`, `D2Gdi.dll 0x6F876580`) when code 6
+    //   (`Skills.bin +0x04` bit 5 `0x20` = `aura`, `0x6FDA23CF..0x6FDA23DA`) and allowed in town.
+    // - Returns 1 (red `ACT1/pal.pl2 textShifts[1]`) for any other unusable status: cooldown,
+    //   wrong weapon/state, insufficient mana, 0 charges, OR in-town when `InTown == 0` (`0x6FAD8BFE..0x6FAD8C23`).
+    const ownerArg = skillEntry ? skillOwnerArg(skillEntry) : undefined
+    const charges = skillEntry?.charges ?? this.getSkillCharges(skillId, ownerArg)
+    const iconTint = this.getSkillIconTint113c(skillId, ownerArg, _nowMs, charges)
+    let appliedPaletteRemap = false
+
+    const drawLoadedIcon = (img: HTMLImageElement, cacheId: number): void => {
+      if (iconTint === 1 || iconTint === 4) {
+        const remapped = this.getTintedSkillIcon113c(cacheId, img, iconTint)
+        if (remapped) {
+          ctx.drawImage(remapped, x, y, 48, 48)
+          appliedPaletteRemap = true
+          return
+        }
+      }
+      ctx.drawImage(img, x, y, 48, 48)
+    }
+
     if (skillId in GENERIC_SKILL_TBL_STRINGS) {
       const iconCel = getCanonicalSkillIconCel(skillId)
       if (skillId === 0 && !this.swordImage && typeof Image !== 'undefined') {
@@ -1243,9 +1318,9 @@ export class SkillHotkeysHud {
       }
       const icon = this.ensureSkillIcon(skillId)
       if (skillId === 0 && this.swordImage && this.swordImage.complete && this.swordImage.naturalWidth > 0) {
-        ctx.drawImage(this.swordImage, x, y, 48, 48)
+        drawLoadedIcon(this.swordImage, -1)
       } else if (icon && icon.complete && icon.naturalWidth > 0) {
-        ctx.drawImage(icon, x, y, 48, 48)
+        drawLoadedIcon(icon, skillId)
       } else if (genericSkillsImg && genericSkillsImg.complete && genericSkillsImg.naturalWidth > 0) {
         ctx.drawImage(genericSkillsImg, iconCel * 48, 0, 48, 48, x, y, 48, 48)
       } else {
@@ -1259,25 +1334,16 @@ export class SkillHotkeysHud {
     } else {
       const icon = this.ensureSkillIcon(skillId)
       if (icon && icon.complete && icon.naturalWidth > 0) {
-        ctx.drawImage(icon, x, y, 48, 48)
+        drawLoadedIcon(icon, skillId)
       } else if (!icon || icon.complete) {
         reportMissingArt('skill-icon', `icon_${skillId}`, `Missing class skill icon for skillId=${skillId} (${side})`)
       }
     }
 
-    // 1. 1.13c D2Client.dll 0x6fad8bc0 -> 0x6faeda60 (bottom bar) & 0x6faee7f0 (Speedbar popup):
-    // Calls D2Common.#10787(pPlayer, pSkill). Any non-zero status other than 6 (passive) — including
-    // 1 (insufficient mana), 2 (unusable weapon/state/town), 4 (0 charges), 8 (skilldelay cooldown) —
-    // sets nPalette = 1 (red icon tint).
-    const ownerArg = skillEntry ? skillOwnerArg(skillEntry) : undefined
-    const charges = skillEntry?.charges ?? this.getSkillCharges(skillId, ownerArg)
-    if (
-      this.isSkillOnCooldown(skillId, _nowMs) ||
-      !this.isSkillWeaponUsable(skillId) ||
-      !this.hasEnoughMana(skillId, ownerArg) ||
-      (charges !== undefined && charges <= 0)
-    ) {
-      ctx.fillStyle = 'rgba(180, 20, 20, 0.55)'
+    if (!appliedPaletteRemap && (iconTint === 1 || iconTint === 4)) {
+      // Fallback when offscreen palette readback is unavailable (sprite-sheet draw or headless mock):
+      // `ACT1/pal.pl2 textRgb[1]` = (255, 77, 77), `textRgb[4]` = (199, 179, 119) at 50% (`eDrawMode = 1`).
+      ctx.fillStyle = iconTint === 1 ? 'rgba(255, 77, 77, 0.5)' : 'rgba(199, 179, 119, 0.5)'
       ctx.fillRect(x + 1, y + 1, 46, 46)
     }
 
@@ -1286,27 +1352,62 @@ export class SkillHotkeysHud {
     ctx.lineWidth = highlighted ? 2 : 1
     ctx.strokeRect(x + 0.5, y + 0.5, 47, 47)
 
-    // 3. Hotkey label (F1..F8) at bottom-right
-    // Per owner: the native and charged copies carry their own F-key.
+    // 3. Hotkey label (`D2Client.dll` `0x6FAEE0C0` / `0x6FAEDCF0`):
+    //    Gold (`4`) at top-right `(x + 0x22, yBottom - 0x23)` (= `(x + 34, y + 13)`), shifted left when width > 13, <= 40px.
     const fKey = skillEntry
       ? this.getHotkeyLabelForSkillOwner(side, skillId, skillEntry.itemId)
       : this.getHotkeyLabelForSkill(side, skillId)
     if (fKey) {
-      font.drawText(ctx, fKey, x + 44, y + 44, {
+      const labelW = font.measureText(fKey, 'font8')
+      const drawX = labelW > 13 ? Math.max(x + 4, x + 44 - Math.min(40, labelW)) : x + 34
+      font.drawText(ctx, fKey, drawX, y + 13, {
         font: 'font8',
         color: 'gold',
-        align: 'right',
+        align: 'left',
       })
     }
 
-    // 4. Charges / Tome quantity display at bottom-left
-    if (charges !== undefined) {
-      const chargeColor = charges > 0 ? 'white' : 'red'
-      font.drawText(ctx, String(charges), x + 4, y + 44, {
+    // 4. Charges / Throwing quantity (`D2Client.dll` `0x6FAED3C0`):
+    //    Drawn ONLY when `qty > 0` in blue (`color = 3`) at `(x + 4, yBottom - 1)` (= `(x + 4, y + 47)`).
+    if (charges !== undefined && charges > 0) {
+      font.drawText(ctx, String(charges), x + 4, y + 47, {
         font: 'font8',
-        color: chargeColor,
+        color: 'blue',
       })
     }
+  }
+
+  /**
+   * `D2Client.dll` `0x6FAEDA60` (`GetSkillIconTint`) + `0x6FAD8BFE..0x6FAD8C23` (`InTown` gate):
+   * - `1` = red tint (cooldown, weapon/state unusable, insufficient mana, 0 charges, or `inTown && !InTown`)
+   * - `4` = aura tint (`D2Common.#10787` code `6` when not overridden by `InTown` red)
+   * - `0` = normal untinted icon
+   */
+  getSkillIconTint113c(
+    skillId: number,
+    ownerArg?: number,
+    nowMs = performance.now(),
+    chargesOverride?: number,
+  ): 0 | 1 | 4 {
+    // D2Client.dll 0x6FAD8BFE..0x6FAD8C28: in-town gate overrides aura tint 4 to red (1).
+    if (this.inTown && !isSkillAllowedInTown(skillId)) {
+      return 1
+    }
+    // D2Common.#10787 (0x6FDA23CF..0x6FDA23DA) returns code 6 (aura -> tint 4) BEFORE weapon/state/mana
+    // checks, and 0x6FAEDA60 returns 4 BEFORE the global skill-delay check (0x6FAEDA73).
+    if (isAuraSkill(skillId)) {
+      return 4
+    }
+    const charges = chargesOverride ?? this.getSkillCharges(skillId, ownerArg)
+    if (
+      this.isSkillOnCooldown(skillId, nowMs) ||
+      !this.isSkillWeaponUsable(skillId) ||
+      !this.hasEnoughMana(skillId, ownerArg) ||
+      (charges !== undefined && charges <= 0)
+    ) {
+      return 1
+    }
+    return 0
   }
 
   /**

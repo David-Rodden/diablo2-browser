@@ -1357,9 +1357,14 @@ export class ClientInventoryManager implements ClientItemContainers {
     }
 
     // 0x9C action 0x0D HandleItemSwapInContainer (D2Client.dll 0x6FB35AA0 -> 0x6FB33D00 / 0x6FB33EC0):
-    // Looks up existing item (returning if absent) and dispatches strictly on existing item mode:
+    // Looks up existing item in the client item hash table (0x6FBBAE08, returning if absent) and
+    // dispatches strictly on existing `pItem->dwAnimMode` ([eax+0x10]), NOT `pInv->pCursorItem`:
     // - in container grid (mode 0) -> 0x6FB33D00: remove from container, recreate if flags&0x01, move to cursor.
     // - on cursor (mode 4) -> 0x6FB33EC0: reject storePage === 0 (0xFF), place into container WITHOUT clearing cursor.
+    // In D2Game.dll 0x6FCF7300 (C2S 0x1F), `#10050` appends `pTargetItem` (0x6FCF753B) before `pCursorItem`
+    // (0x6FCF7624), and `D2Common.#10466` (0x6FD71790) overwrites `[pInv+0x20]` without freeing the displaced
+    // cursor item or clearing its `dwAnimMode == 4`, so `existing0d.container === 'cursor'` must be accepted
+    // even after `this.cursor` has already shifted to the swapped-out container item.
     if (action === 0x0d) {
       if (!isLocalPlayerOwner) {
         return
@@ -1393,7 +1398,7 @@ export class ClientInventoryManager implements ClientItemContainers {
         this.syncEmbeddedSocketChildren(cursor0d)
         return
       }
-      if (this.cursor?.id === item.id) {
+      if (this.cursor?.id === item.id || existing0d.container === 'cursor') {
         if (item.invPage === 0xff) {
           return
         }
@@ -1427,9 +1432,12 @@ export class ClientInventoryManager implements ClientItemContainers {
     }
 
     // 0x9C action 0x10 HandleItemSwapInBelt (D2Client.dll 0x6FB32E10 -> 0x6FB32A00 / 0x6FB32B20):
-    // Looks up existing item (returning if absent) and dispatches strictly on existing item mode:
+    // Looks up existing item in the client item hash table (0x6FBBAE08, returning if absent) and
+    // dispatches strictly on existing `pItem->dwAnimMode` ([eax+0x10]), NOT `pInv->pCursorItem`:
     // - in belt (mode 2) -> 0x6FB32A00: remove from belt, move to cursor.
     // - on cursor (mode 4) -> 0x6FB32B20: place into belt slot WITHOUT clearing cursor or deleting occupant.
+    // In D2Game.dll 0x6FCF5A00 (C2S 0x25), `#10050` appends `pBeltItem` (0x6FCF5B53) before `pCursorItem`
+    // (0x6FCF5BE0), so `existing10.container === 'cursor'` must be accepted after `this.cursor` shifts.
     if (action === 0x10) {
       if (!isLocalPlayerOwner) {
         return
@@ -1454,7 +1462,7 @@ export class ClientInventoryManager implements ClientItemContainers {
         this.syncEmbeddedSocketChildren(cursor10)
         return
       }
-      if (this.cursor?.id === item.id) {
+      if (this.cursor?.id === item.id || existing10.container === 'cursor') {
         const bSlot = item.gridX ?? item.x ?? 0
         const stored10: ItemData = {
           ...item,

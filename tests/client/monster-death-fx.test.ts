@@ -430,9 +430,11 @@ describe('Issue #872: Authentic 1.13c Monster Affix & Boss Death FX System', () 
 
   describe('5. Freeze Shatter (STATE_FREEZE #1) & Corpse Suppression', () => {
     it('spawns icebreaksmall/large + icebreaksmoke and suppresses DD corpse drawable and Redemption consumption', () => {
-      const shatterSmall = getFreezeShatterMissiles(1)
-      expect(shatterSmall).toContain('icebreaksmall')
-      expect(shatterSmall).toContain('icebreaksmoke')
+      // D2Client.dll 0x6FAFBF4A..0x6FAFBF8A: missile 0x10F + MonStats2 byte +0x0B (Height), then 0x113.
+      // Class 1 (skeleton2) has Height 3 -> 274 icebreaklarge; every other MonStats row is covered
+      // by the all-rows check in tests/client/p2-client-c2a-s2-p1-113c.test.ts.
+      const shatterClass1 = getFreezeShatterMissiles(1)
+      expect(shatterClass1).toEqual(['icebreaklarge', 'icebreaksmoke'])
 
       const world = new ClientWorld()
       world.applyEvent({
@@ -579,12 +581,13 @@ describe('Issue #872: Authentic 1.13c Monster Affix & Boss Death FX System', () 
       // Controller missile andycontrol0 is spawned
       expect(world.getUnitsByType('missile').some(m => m.missileKey === 'andycontrol0')).toBe(true)
 
-      // Advance 105 ticks and verify screen shake (starts at elapsed=90), sub-missiles, and surrounding monster purge
+      // Advance 125 ticks and verify screen shake (starts at elapsed=90), fire pillars, and falling debris
+      // (1.13c CltDo[29] 0x6FB6C335: falling debris window is 115 < elapsed < 315).
       let sawNonZeroShake = false
       let sawFireBase = false
       let sawFirewallMaker = false
       let sawDebris = false
-      for (let i = 0; i < 105; i++) {
+      for (let i = 0; i < 125; i++) {
         world.tick()
         const shake = world.screenShake
         if (shake.active && (shake.offsetX !== 0 || shake.offsetY !== 0)) {

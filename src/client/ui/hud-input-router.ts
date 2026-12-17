@@ -14,15 +14,24 @@
 import { isPassiveSkill, isAuraSkill, isLeftUsableSkill, SkillHotkeysHud } from './hotkeys.ts'
 import { isAutoBeltablePotion, itemToBeltPotion } from './belt.ts'
 import {
-  STASH_GRID_ORIGIN,
+  getStashGridOrigin113c,
   CUBE_GRID_ORIGIN,
   VENDOR_GRID_ORIGIN,
+  isUseItemPanel,
 } from './panels/panel-layout-constants.ts'
+import { decideUiOpen113c, UI_113C } from './ui-policy-113c.ts'
+import { SAY_MESSAGE_PHRASE_113C, type ControlActionId } from '../settings/key-bindings.ts'
 import type { MiniPanelAction } from './control-bar.ts'
 import { SKILLS_BY_ID } from '../../common/data/skills-catalog.ts'
 import { calculateManaCost } from '../../common/skills/skill-calc-engine.ts'
 import { getSkillName } from '../../common/skills/skills-meta.ts'
 import { getEmbeddedDropTables } from '../../common/items/embedded-drop-tables.ts'
+import { itemTypeIsA } from '../../common/items/item-types.ts'
+import {
+  checkItemCanEquipToHireling113c,
+  hirelingPassesItemClassRestriction113c,
+} from '../../common/items/hireling-equip-preview-113c.ts'
+import { getEffectiveItemReqClass } from '../../common/items/item-bridge.ts'
 import {
   type EquipSlotId,
   type UiInventoryItem,
@@ -215,6 +224,22 @@ export function handleHudMouseMove(hud: HudManager, logicalX: number, logicalY: 
     hud.charSheet.hoveredStat = null
     hud.charSheet.hoveredDamageHand = null
   }
+  if (hud.worldPanels.npcTransactionErrorModal) {
+    hud.worldPanels.handleNpcTransactionErrorMove(
+      logicalX,
+      logicalY,
+      hud.viewportProfile.width,
+      hud.viewportProfile.height,
+    )
+  }
+  if (hud.worldPanels.npcConfirmDialog) {
+    hud.worldPanels.handleNpcConfirmMove(
+      logicalX,
+      logicalY,
+      hud.viewportProfile.width,
+      hud.viewportProfile.height,
+    )
+  }
   if (hud.leftPanel === 'hire') {
     hud.worldPanels.handleHireMercMove(
       logicalX,
@@ -222,8 +247,12 @@ export function handleHudMouseMove(hud: HudManager, logicalX: number, logicalY: 
       hud.viewportProfile.width,
       hud.viewportProfile.height,
     )
-  } else if (hud.leftPanel === 'msg') {
+  } else if (hud.leftPanel === 'msg' || isUseItemPanel(hud.leftPanel)) {
     hud.worldPanels.handleMouseMove(logicalX, logicalY)
+    if (isUseItemPanel(hud.leftPanel) && hud.worldPanels.hoveredQuestRewardItem) {
+      // D2Client.dll 0x6FB4F460: UseItem coordinates are already absolute screen coordinates.
+      hud.inventory.hoveredItem = { ...hud.worldPanels.hoveredQuestRewardItem }
+    }
   } else if (hud.leftPanel !== 'none' && hud.leftPanel !== 'char') {
     const leftPt = toLeftDockLocal(logicalX, logicalY, docking)
     hud.worldPanels.handleMouseMove(leftPt.x, leftPt.y)
@@ -279,23 +308,6 @@ export function handleHudMouseMove(hud: HudManager, logicalX: number, logicalY: 
       )
       hud.inventory.hoveredItem = {
         ...hud.worldPanels.hoveredTradeItem,
-        x: tipPt.x,
-        y: tipPt.y,
-      }
-    } else if (
-      (hud.leftPanel === 'imbue' ||
-        hud.leftPanel === 'add_sockets' ||
-        hud.leftPanel === 'personalize' ||
-        hud.leftPanel === 'orifice') &&
-      hud.worldPanels.hoveredQuestRewardItem
-    ) {
-      const tipPt = fromLeftDockLocal(
-        hud.worldPanels.hoveredQuestRewardItem.x,
-        hud.worldPanels.hoveredQuestRewardItem.y,
-        docking,
-      )
-      hud.inventory.hoveredItem = {
-        ...hud.worldPanels.hoveredQuestRewardItem,
         x: tipPt.x,
         y: tipPt.y,
       }
@@ -412,11 +424,17 @@ export function computeSelectedItemActionBar(hud: HudManager): TouchActionBarLay
  * so scene clicks/walks underneath are suppressed.
  */
 export function isPointInterceptedByHud(hud: HudManager, logicalX: number, logicalY: number): boolean {
+  const pendingTradeModal = hud.trade?.pendingModal ?? hud.worldPanels.trade?.pendingModal
   if (
     hud.isDead ||
     Boolean((hud.worldPanels as any).isDead) ||
     hud.goldDialog ||
-    hud.worldPanels.escapeMenuOpen
+    hud.worldPanels.escapeMenuOpen ||
+    hud.worldPanels.npcTransactionErrorModal ||
+    hud.worldPanels.npcConfirmDialog ||
+    hud.worldPanels.replaceMercConfirmOpen ||
+    pendingTradeModal === 'wait' ||
+    pendingTradeModal === 'request'
   ) {
     return true
   }
@@ -533,9 +551,29 @@ export function isPointInterceptedByHud(hud: HudManager, logicalX: number, logic
     if (hud.hotkeys.openPopup !== null) return true
     const panelY = logicalY - profile.panelOffsetY
     if (
+      isUseItemPanel(hud.leftPanel) &&
+      logicalX >= 0 &&
+      logicalX <= 400 &&
+      logicalY >= 0 &&
+      logicalY <= 553
+    ) {
+      return true
+    }
+    if (
+      hud.leftPanel === 'recipescroll' &&
+      logicalX >= 0 &&
+      logicalX <= Math.floor(profile.width / 2) &&
+      logicalY >= 0 &&
+      logicalY <= profile.height - 49
+    ) {
+      return true
+    }
+    if (
       hud.leftPanel !== 'none' &&
       hud.leftPanel !== 'hire' &&
       hud.leftPanel !== 'msg' &&
+      hud.leftPanel !== 'recipescroll' &&
+      !isUseItemPanel(hud.leftPanel) &&
       !isPendingTradeOnly &&
       logicalX >= 0 &&
       logicalX <= 400 &&
@@ -676,8 +714,15 @@ export function handleCompactD2rHudClick(
           hud.toggleLeftPanel('msg' as any)
           break
         case 'chat':
-          if (hud.onToggleChatInput) hud.onToggleChatInput()
-          else hud.chatInputOpen = !hud.chatInputOpen
+          if (hud.onToggleChatInput) {
+            if (hud.chatInputOpen || hud.requestOpenChatInput113c()) {
+              hud.onToggleChatInput()
+            }
+          } else if (hud.chatInputOpen) {
+            hud.chatInputOpen = false
+          } else if (hud.requestOpenChatInput113c()) {
+            hud.chatInputOpen = true
+          }
           break
         case 'closePanels':
           hud.closeAllPanels()
@@ -1057,7 +1102,7 @@ export function resolveTouchPanelItemAt(
   const lp = toLeftDockLocal(logicalX, logicalY, docking)
   const leftGrid =
     hud.leftPanel === 'stash'
-      ? { source: 'stash' as const, grid: STASH_GRID_ORIGIN, items: hud.worldPanels.stashItems }
+      ? { source: 'stash' as const, grid: getStashGridOrigin113c(hud.worldPanels.gameExpansion), items: hud.worldPanels.stashItems }
       : hud.leftPanel === 'cube'
         ? { source: 'cube' as const, grid: CUBE_GRID_ORIGIN, items: hud.worldPanels.cubeItems }
         : hud.leftPanel === 'vendor'
@@ -1178,6 +1223,86 @@ export function drinkHudBeltSlot(hud: HudManager, col: number, shiftToMerc = fal
   return true
 }
 
+export type MercPortraitCursorCheck113c =
+  | { readonly allowed: true; readonly action: 'potion'; readonly speechId: 0x54 }
+  | { readonly allowed: true; readonly action: 'equip' }
+  | { readonly allowed: false; readonly reason: 'unidentified_or_broken'; readonly speechId: 0x56 }
+  | { readonly allowed: false; readonly reason: 'cannot_equip'; readonly speechId: 0x55 }
+  | { readonly allowed: false; readonly reason: 'unmet_requirements'; readonly speechId?: undefined }
+
+/**
+ * `D2Client.dll 0x6FB0BCD0..0x6FB0BF15`: validates left-clicking a mercenary portrait with a
+ * cursor item before sending `C2S 0x61 MercItem(0)`:
+ * 1. `D2Common.#10202`: must be identified (`0x10`) and not broken (`0x100`), else speech `0x56`.
+ * 2. `D2Common.#10744`: potion types `0x4C` (`hpot`, incl. `rpot`), `0x50` (`apot`), `0x51` (`wpot`)
+ *    feed the mercenary (speech `0x54`).
+ * 3. Otherwise `tors`/`helm` or per-hireling weapon/shield + requirements (`0x6FB0BDA7..0x6FB0BED4`),
+ *    else speech `0x55`.
+ */
+export function canFeedOrEquipCursorItemOnMerc113c(
+  cursorItem: UiInventoryItem,
+  mercClassId: number,
+  options?: {
+    readonly expansion?: boolean | undefined
+    readonly meetsRequirements?: boolean | undefined
+  },
+): MercPortraitCursorCheck113c {
+  const itemRec = cursorItem as { rawFlags?: unknown; flags?: unknown }
+  const rawFlags =
+    typeof itemRec.rawFlags === 'number'
+      ? itemRec.rawFlags
+      : typeof itemRec.flags === 'number'
+        ? itemRec.flags
+        : typeof cursorItem.rawItem?.rawFlags === 'number'
+          ? cursorItem.rawItem.rawFlags
+          : 0
+  const decodedFlags = cursorItem.rawItem?.flags as { broken?: boolean } | undefined
+  const isBroken = (rawFlags & 0x100) !== 0 || decodedFlags?.broken === true
+  if (isUiItemUnidentified(cursorItem) || isBroken) {
+    return { allowed: false, reason: 'unidentified_or_broken', speechId: 0x56 }
+  }
+  const typeCodes: string[] = []
+  const rawType = (cursorItem.rawItem as { itemType?: string } | undefined)?.itemType
+  if (rawType) typeCodes.push(rawType)
+  const itemType = (cursorItem as { type?: string }).type
+  if (itemType && !typeCodes.includes(itemType)) typeCodes.push(itemType)
+  let twoHanded = Boolean((cursorItem as { twoHanded?: boolean }).twoHanded)
+  const code = cursorItem.code?.trim().toLowerCase()
+  if (code) {
+    const tables = getEmbeddedDropTables()
+    const base = (tables.weapons.get(code) ?? tables.armor.get(code) ?? tables.misc.get(code)) as
+      | { readonly type?: string; readonly type2?: string; readonly twoHanded?: boolean }
+      | undefined
+    if (base?.type && !typeCodes.includes(base.type)) typeCodes.push(base.type)
+    if (base?.type2 && !typeCodes.includes(base.type2)) typeCodes.push(base.type2)
+    if (base?.twoHanded) twoHanded = true
+  }
+  const isFeedPotion = typeCodes.some(
+    (t) => itemTypeIsA(t, 'hpot') || itemTypeIsA(t, 'apot') || itemTypeIsA(t, 'wpot'),
+  )
+  if (isFeedPotion) {
+    return { allowed: true, action: 'potion', speechId: 0x54 }
+  }
+  const typeOk = checkItemCanEquipToHireling113c({
+    expansion: options?.expansion !== false,
+    identified: true,
+    broken: false,
+    typeCodes,
+    twoHanded,
+    mercClassId,
+    meetsRequirements: true,
+  })
+  if (!typeOk) {
+    return { allowed: false, reason: 'cannot_equip', speechId: 0x55 }
+  }
+  // D2Client.dll 0x6FB0BE7B..0x6FB0BE84: unmet requirements (D2Common.#10244) returns 0 without
+  // playing speech 0x55 (`0x6FAD3F20`).
+  if (options?.meetsRequirements === false) {
+    return { allowed: false, reason: 'unmet_requirements' }
+  }
+  return { allowed: true, action: 'equip' }
+}
+
 export function triggerHudResurrect(hud: HudManager): void {
   const sink = hud.commandSink
   if (sink?.onResurrect) {
@@ -1212,11 +1337,28 @@ export function handleHudKeyDown(
   ) {
     return
   }
-  if ((hud.isDead || Boolean((hud.worldPanels as any).isDead)) && e.key === 'Escape') {
-    e.preventDefault?.()
-    ;(e as any)._d2KeyHandled = true
-    ;(hud as any).triggerResurrect()
+  // D2Client.dll 0x6FAE8C12: exempt Alt+F4
+  if ((e.key === 'F4' || e.code === 'F4') && e.altKey) {
     return
+  }
+  if ((hud.isDead || Boolean((hud.worldPanels as any).isDead)) && e.key === 'Escape') {
+    // D2Client.dll 0x6FB71AEB..0x6FB71B66: 100 ms reopen guard runs before the dead-resurrect check,
+    // which fires ONLY when player mode is strictly 0x11 (17, PLRMODE_DEAD — NOT 0 PLRMODE_DEATH or
+    // undefined). Any other mode falls through to the regular UI path (`0x6FB71B11: jne 0x6fb71b6b`).
+    if (hud.selfMode === 17) {
+      if (hud.isChatOrMenuOpenBlocked113c?.()) {
+        e.preventDefault?.()
+        ;(e as any)._d2KeyHandled = true
+        return
+      }
+      e.preventDefault?.()
+      ;(e as any)._d2KeyHandled = true
+      ;(hud as any).triggerResurrect()
+      if (hud.isHardcore) {
+        hud.onEscapeMenuAction?.('saveAndExit')
+      }
+      return
+    }
   }
   if (hud.goldDialog) {
     e.preventDefault?.()
@@ -1271,9 +1413,41 @@ export function handleHudKeyDown(
     }
     return
   }
+  // D2Client.dll 0x6FAE8BB5: ignore auto-repeated WM_KEYDOWN outside Escape menu without
+  // unconditionally calling preventDefault() on unbound browser keys/shortcuts.
+  if (e.repeat) {
+    return
+  }
   const key = e.key.toUpperCase()
   const callbacks = (hud as any).callbacks
   const kb = hud.getActiveKeyBindings()
+
+  // D2Client.dll 0x6FAE8C28: modal input mode (shop/stash/cube/npcMenu/npcSpeech) only permits allowModal=1 commands
+  const inModal113c =
+    hud.leftPanel === 'vendor' ||
+    hud.leftPanel === 'stash' ||
+    hud.leftPanel === 'cube' ||
+    Boolean(hud.worldPanels.npcMenu || hud.worldPanels.npcSpeech)
+  const isSayPhrase = (Object.keys(SAY_MESSAGE_PHRASE_113C) as ControlActionId[]).some((actionId) =>
+    matchesKeyBinding(kb, actionId, e),
+  )
+  const allowedInModal113c =
+    !inModal113c ||
+    e.key === 'Escape' ||
+    e.key === 'Control' ||
+    e.key === 'PrintScreen' ||
+    e.code === 'PrintScreen' ||
+    matchesKeyBinding(kb, 'say', e) ||
+    isSayPhrase ||
+    matchesKeyBinding(kb, 'showBelt', e) ||
+    matchesKeyBinding(kb, 'swapWeapons', e) ||
+    matchesKeyBinding(kb, 'toggleMiniMap', e) ||
+    matchesKeyBinding(kb, 'clearMessages', e)
+  if (!allowedInModal113c) {
+    e.preventDefault?.()
+    ;(e as any)._d2KeyHandled = true
+    return
+  }
 
   if (matchesKeyBinding(kb, 'inventoryScreen', e)) {
     e.preventDefault?.()
@@ -1286,7 +1460,8 @@ export function handleHudKeyDown(
   } else if (matchesKeyBinding(kb, 'hirelingScreen', e)) {
     e.preventDefault?.()
     ;(e as any)._d2KeyHandled = true
-    if (hud.merc && !hud.merc.isDead) {
+    // D2Client.dll 0x6FAEAEE0: requires bExpansion ([0x6FBC9854] != 0) and an alive petType-7 merc.
+    if (hud.worldPanels.gameExpansion !== false && hud.merc && !hud.merc.isDead) {
       hud.toggleLeftPanel('merc')
     }
   } else if (matchesKeyBinding(kb, 'partyScreen', e)) {
@@ -1366,6 +1541,14 @@ export function handleHudKeyDown(
   } else if (matchesKeyBinding(kb, 'swapWeapons', e)) {
     e.preventDefault?.()
     ;(e as any)._d2KeyHandled = true
+    // D2Client.dll 0x6FAEA9C0: block swapWeapons when vendor/trade/stash is open or Classic
+    if (hud.leftPanel === 'vendor' || hud.leftPanel === 'trade' || hud.leftPanel === 'stash') {
+      return
+    }
+    // 0x6FB40F6A..0x6FB40F71: nothing happens unless the game expansion flag [0x6FBC9854] is set.
+    if (!hud.worldPanels.gameExpansion) {
+      return
+    }
     if (hud.commandSink) {
       hud.commandSink.swapWeapons()
     } else if (hud.onWeaponSwitch) {
@@ -1416,28 +1599,42 @@ export function handleHudKeyDown(
     matchesKeyBinding(kb, 'selectSkill6', e) ||
     matchesKeyBinding(kb, 'selectSkill7', e) ||
     matchesKeyBinding(kb, 'selectSkill8', e) ||
+    matchesKeyBinding(kb, 'selectSkill9', e) ||
+    matchesKeyBinding(kb, 'selectSkill10', e) ||
+    matchesKeyBinding(kb, 'selectSkill11', e) ||
+    matchesKeyBinding(kb, 'selectSkill12', e) ||
+    matchesKeyBinding(kb, 'selectSkill13', e) ||
+    matchesKeyBinding(kb, 'selectSkill14', e) ||
+    matchesKeyBinding(kb, 'selectSkill15', e) ||
+    matchesKeyBinding(kb, 'selectSkill16', e) ||
     /^(?:F[1-8]|SKILL(?:9|1[0-6]))$/.test(key)
   ) {
     e.preventDefault?.()
     ;(e as any)._d2KeyHandled = true
-    const fnKey = matchesKeyBinding(kb, 'selectSkill1', e)
-      ? 'F1'
-      : matchesKeyBinding(kb, 'selectSkill2', e)
-        ? 'F2'
-        : matchesKeyBinding(kb, 'selectSkill3', e)
-          ? 'F3'
-          : matchesKeyBinding(kb, 'selectSkill4', e)
-            ? 'F4'
-            : matchesKeyBinding(kb, 'selectSkill5', e)
-              ? 'F5'
-              : matchesKeyBinding(kb, 'selectSkill6', e)
-                ? 'F6'
-                : matchesKeyBinding(kb, 'selectSkill7', e)
-                  ? 'F7'
-                  : matchesKeyBinding(kb, 'selectSkill8', e)
-                    ? 'F8'
-                    : key
-    hud.hotkeys.triggerFunctionKey(fnKey)
+    const skillActions = [
+      ['selectSkill1', 'F1'],
+      ['selectSkill2', 'F2'],
+      ['selectSkill3', 'F3'],
+      ['selectSkill4', 'F4'],
+      ['selectSkill5', 'F5'],
+      ['selectSkill6', 'F6'],
+      ['selectSkill7', 'F7'],
+      ['selectSkill8', 'F8'],
+      ['selectSkill9', 'SKILL9'],
+      ['selectSkill10', 'SKILL10'],
+      ['selectSkill11', 'SKILL11'],
+      ['selectSkill12', 'SKILL12'],
+      ['selectSkill13', 'SKILL13'],
+      ['selectSkill14', 'SKILL14'],
+      ['selectSkill15', 'SKILL15'],
+      ['selectSkill16', 'SKILL16'],
+    ] as const
+    const matchedAction = skillActions.find(([act]) => matchesKeyBinding(kb, act, e))
+    const fnKey = matchedAction ? matchedAction[1] : key
+    if (!hud.isDead) {
+      hud.hotkeys.gameExpansion = hud.worldPanels.gameExpansion !== false
+      hud.hotkeys.triggerFunctionKey(fnKey)
+    }
     hud.syncPublishedState()
   } else if (matchesKeyBinding(kb, 'selectPreviousSkill', e) || matchesKeyBinding(kb, 'selectNextSkill', e)) {
     const step: -1 | 1 = matchesKeyBinding(kb, 'selectPreviousSkill', e) ? -1 : 1
@@ -1449,12 +1646,26 @@ export function handleHudKeyDown(
       hud.hotkeys.cycleBoundSkills(step)
     }
     hud.syncPublishedState()
-  } else if (matchesKeyBinding(kb, 'showItems', e) || e.key === 'Alt') {
-    e.preventDefault?.()
-    ;(e as any)._d2KeyHandled = true
-    hud.showGroundLabels = true
-    hud.syncPublishedState()
+  } else if (matchesKeyBinding(kb, 'showItems', e)) {
+    // D2Client.dll 0x6FAEB230..0x6FAEB2B0: gate ShowItems on configured binding (no hardcoded Alt),
+    // alive player, inactive speech [0x6FBC3A68], and UI policy column 0x0D.
+    if (
+      !hud.isDead &&
+      !hud.worldPanels.npcSpeech &&
+      decideUiOpen113c(hud.getOpenUiIds113c(), UI_113C.showItems, hud.getUiOpenContext113c()).allowed
+    ) {
+      e.preventDefault?.()
+      ;(e as any)._d2KeyHandled = true
+      hud.showGroundLabels = true
+      hud.syncPublishedState()
+    }
   } else if (e.key === 'Escape' || matchesKeyBinding(kb, 'clearScreen', e) || e.code === 'Space' || e.key === ' ') {
+    // D2Client.dll 0x6FB4FD70..0x6FB4FD82: swallow Escape/Space while item-accept is in state 3.
+    if ((hud.worldPanels as any).itemAcceptWaiting) {
+      e.preventDefault?.()
+      ;(e as any)._d2KeyHandled = true
+      return
+    }
     const isSpace = matchesKeyBinding(kb, 'clearScreen', e) || e.code === 'Space' || e.key === ' '
     const closed = hud.closeAllPanels()
     if (isSpace) {
@@ -1510,10 +1721,12 @@ export function bindHudWindowEvents(hud: HudManager): void {
     if (!hud.isInputFocused()) return
     if (isModalDomOverlayOpen()) return
     const ke = e as KeyboardEvent
-    if (matchesKeyBinding(hud.getActiveKeyBindings(), 'showItems', ke) || ke.key === 'Alt') {
-      e.preventDefault()
-      hud.showGroundLabels = false
-      hud.syncPublishedState()
+    if (matchesKeyBinding(hud.getActiveKeyBindings(), 'showItems', ke)) {
+      if (hud.showGroundLabels) {
+        e.preventDefault()
+        hud.showGroundLabels = false
+        hud.syncPublishedState()
+      }
     }
   })
 
@@ -1674,8 +1887,12 @@ export function handleHudMouseUp(
   // merc / trade-family panels): the press latched the depressed cell in
   // `WorldPanels`, the close fires only when the release lands back on it.
   const closeLeftPt = toLeftDockLocal(logicalX, logicalY, docking)
+  const wasUseItemClose = isUseItemPanel(hud.leftPanel)
   if (hud.worldPanels.releaseCloseButton(closeLeftPt.x, closeLeftPt.y, logicalX, logicalY)) {
-    hud.onPlayUiSound?.(4)
+    // D2Client.dll 0x6FB4FDD8: UseItem cancel plays UI sound 1 once (no extra sound 4).
+    if (!wasUseItemClose) {
+      hud.onPlayUiSound?.(4)
+    }
     if (hud.leftPanel !== 'none' && hud.worldPanels.activePanel === 'none') {
       hud.leftPanel = 'none'
     }
@@ -1720,28 +1937,39 @@ export function handleHudMouseUp(
         ? hud.inventory.handleMouseUp(rightPt.x, rightPt.y)
         : hud.skillTree.handleMouseUp(rightPt.x, rightPt.y)
     if (fired) {
-      hud.onPlayUiSound?.(4)
-      if (hud.tradeHallMode) {
+      const isUseItemLocked =
+        hud.rightPanel === 'inv' &&
+        isUseItemPanel(hud.leftPanel) &&
+        Boolean((hud.worldPanels as any).itemAcceptWaiting)
+      if (isUseItemLocked) {
+        // D2Client.dll 0x6FB4FD70..0x6FB4FD82: state 3 (waiting for server S2C 0x58) refuses
+        // closing composite UI 0x0E (both UseItem and its paired Inventory half).
         hud.inventory.visible = true
         hud.rightPanel = 'inv'
+        hud.syncPublishedState()
       } else {
-        if (!hud.inventory.visible && hud.rightPanel === 'inv') {
-          hud.rightPanel = 'none'
-          if (
-            hud.leftPanel === 'orifice' ||
-            hud.leftPanel === 'imbue' ||
-            hud.leftPanel === 'add_sockets' ||
-            hud.leftPanel === 'personalize'
-          ) {
-            const prevLeft = hud.leftPanel
-            hud.leftPanel = 'none'
-            ;(hud.worldPanels as any).activePanel = 'none'
-            hud.leaveLeftPanel(prevLeft)
-          }
+        const closingUseItemViaInv =
+          !hud.inventory.visible && hud.rightPanel === 'inv' && isUseItemPanel(hud.leftPanel)
+        if (!closingUseItemViaInv) {
+          hud.onPlayUiSound?.(4)
         }
-        if (!hud.skillTree.visible && hud.rightPanel === 'skill') hud.rightPanel = 'none'
+        if (hud.tradeHallMode) {
+          hud.inventory.visible = true
+          hud.rightPanel = 'inv'
+        } else {
+          if (!hud.inventory.visible && hud.rightPanel === 'inv') {
+            hud.rightPanel = 'none'
+            if (isUseItemPanel(hud.leftPanel)) {
+              const prevLeft = hud.leftPanel
+              hud.leftPanel = 'none'
+              ;(hud.worldPanels as any).activePanel = 'none'
+              hud.leaveLeftPanel(prevLeft)
+            }
+          }
+          if (!hud.skillTree.visible && hud.rightPanel === 'skill') hud.rightPanel = 'none'
+        }
+        hud.syncPublishedState()
       }
-      hud.syncPublishedState()
     }
   }
 }
@@ -1763,7 +1991,12 @@ export function createControlBarReleaseCallbacks(hud: HudManager): {
       else if (action === 'automap') callbacks.onToggleAutomap()
       else if (action === 'msg') callbacks.onToggleMessageLog?.() ?? hud.toggleLeftPanel('msg' as any)
       else if (action === 'quest') hud.toggleLeftPanel('quest')
-      else if (action === 'menu') hud.toggleEscapeMenu()
+      else if (action === 'menu') {
+        if (hud.toggleEscapeMenu()) {
+          // D2Client.dll 0x6FB1622B: `jmp 0x6FB6E2E0` re-arms the 100 ms guard after opening via menu button
+          hud.armUiReopenGuard113c()
+        }
+      }
     },
   }
 }
@@ -1805,6 +2038,97 @@ export function handleHudMouseDown(
     e.preventDefault()
     e.stopPropagation()
     if (e.button === 0) hud.handleEscapeMenuClick(pt.x, pt.y)
+    return
+  }
+  // D2Client.dll 0x6FAFB420/0x6FAFB5D0: red S2C 0x2A transaction error modal intercepts all clicks
+  // BEFORE npcMenu dismiss or !isPointInterceptedByHud early exit.
+  if (hud.worldPanels.npcTransactionErrorModal) {
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.button === 0) {
+      hud.worldPanels.handleNpcTransactionErrorClick(pt.x, pt.y)
+      hud.syncPublishedState()
+    }
+    return
+  }
+  // D2Client.dll 0x6FAF7500: cursor-anchored transaction confirmation modal (types 1..5) intercepts
+  // all clicks (Yes/No/outside-click dismiss via 0x6FAF754C -> 0x6FAF61D0) BEFORE npcMenu/dock guards.
+  if (hud.worldPanels.npcConfirmDialog) {
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.button === 0) {
+      hud.worldPanels.handleNpcConfirmClick(
+        pt.x,
+        pt.y,
+        hud.viewportProfile.width,
+        hud.viewportProfile.height,
+      )
+      hud.syncPublishedState()
+    }
+    return
+  }
+  // D2Client.dll 0x6FAF7500 type 5 (`replaceMercConfirmOpen`): Yes/No/outside-click dismiss via 0x6FAF61D0.
+  if (hud.worldPanels.replaceMercConfirmOpen) {
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.button === 0) {
+      hud.worldPanels.handleHireMercClick(
+        pt.x,
+        pt.y,
+        {
+          onClose: () => {
+            hud.leftPanel = 'none'
+            hud.worldPanels.activePanel = 'none'
+            hud.leaveLeftPanel('hire')
+          },
+          onHireMerc: (npcId: number, mercId: number) => {
+            if (typeof (hud.worldPanels as any).onHireMercClick === 'function') {
+              ;(hud.worldPanels as any).onHireMercClick(npcId, mercId)
+            } else {
+              hud.commandSink?.hireMerc?.(npcId, mercId)
+            }
+            hud.leftPanel = 'none'
+            hud.worldPanels.activePanel = 'none'
+          },
+        },
+        hud.viewportProfile.width,
+        hud.viewportProfile.height,
+      )
+      if (hud.worldPanels.activePanel !== 'hire') {
+        hud.leftPanel = 'none'
+      }
+      hud.syncPublishedState()
+    }
+    return
+  }
+  // D2Client.dll 0x6FB099E0/0x6FB09AC0: pending trade invitation/waiting stone modal (OK/Cancel/outside-click cancel).
+  const activePendingTradeModal = hud.trade?.pendingModal ?? hud.worldPanels.trade?.pendingModal
+  if (
+    (activePendingTradeModal === 'wait' || activePendingTradeModal === 'request') &&
+    typeof (hud.worldPanels as any).handlePendingTradeModalClick === 'function'
+  ) {
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.button === 0) {
+      const modalHandled = (hud.worldPanels as any).handlePendingTradeModalClick(
+        pt.x,
+        pt.y,
+        (buttonId: number, complement = 0) => {
+          if (typeof (hud.worldPanels as any).onTradeButtonClick === 'function') {
+            ;(hud.worldPanels as any).onTradeButtonClick(buttonId, complement)
+          } else if (typeof hud.onTradeButtonClick === 'function') {
+            hud.onTradeButtonClick(buttonId, complement)
+          } else {
+            hud.commandSink?.clickButton?.(buttonId, complement)
+          }
+        },
+        hud.viewportProfile.width,
+        hud.viewportProfile.height,
+      )
+      if (modalHandled) {
+        hud.syncPublishedState()
+      }
+    }
     return
   }
   if (hud.questAlert) {
@@ -1933,6 +2257,36 @@ export function handleHudMouseDown(
       hud.toggleLeftPanel('merc')
       hud.syncPublishedState()
     } else if (e.button === 0 && hud.inventory.cursorItem && !hud.merc?.isDead) {
+      const mercObj = hud.merc as { classId?: number; level?: number; str?: number; strength?: number; dex?: number; dexterity?: number } | undefined
+      const mercClassId = mercObj?.classId
+      if (typeof mercClassId === 'number' && mercClassId > 0) {
+        const hasMercStats =
+          typeof mercObj?.level === 'number' &&
+          (typeof mercObj?.str === 'number' || typeof mercObj?.strength === 'number') &&
+          (typeof mercObj?.dex === 'number' || typeof mercObj?.dexterity === 'number')
+        const meetsRequirements = hasMercStats
+          ? canPlayerUseUiItem(
+              hud.inventory.cursorItem,
+              {
+                level: mercObj.level!,
+                str: mercObj.str ?? mercObj.strength ?? 0,
+                dex: mercObj.dex ?? mercObj.dexterity ?? 0,
+                classCode: undefined,
+              },
+              'trade',
+            ) && hirelingPassesItemClassRestriction113c(getEffectiveItemReqClass(hud.inventory.cursorItem), mercClassId)
+          : hirelingPassesItemClassRestriction113c(getEffectiveItemReqClass(hud.inventory.cursorItem), mercClassId)
+        const check = canFeedOrEquipCursorItemOnMerc113c(hud.inventory.cursorItem, mercClassId, {
+          expansion: (hud.worldPanels as { gameExpansion?: boolean }).gameExpansion !== false,
+          meetsRequirements,
+        })
+        if (!check.allowed) {
+          if (check.speechId !== undefined) {
+            ;(hud as { onMercSpeech?: (id: number) => void }).onMercSpeech?.(check.speechId)
+          }
+          return
+        }
+      }
       const dispatchMercItem =
         (hud as any).onMercEquipSlotClick ??
         (hud.worldPanels as any).onMercEquipSlotClick ??
@@ -2126,33 +2480,6 @@ export function handleHudMouseDown(
     }
   }
 
-  // Centered Trade Invitation / Waiting Modal (D2Client.dll 0x6fb099e0) spans across x = 400
-  if (
-    (hud.leftPanel === 'trade' || hud.worldPanels.activePanel === 'trade' || hud.trade?.pendingModal) &&
-    (hud.trade?.pendingModal === 'wait' || hud.trade?.pendingModal === 'request') &&
-    typeof (hud.worldPanels as any).handlePendingTradeModalClick === 'function'
-  ) {
-    const modalHandled = (hud.worldPanels as any).handlePendingTradeModalClick(
-      pt.x,
-      pt.y,
-      (buttonId: number, complement = 0) => {
-        if (typeof (hud.worldPanels as any).onTradeButtonClick === 'function') {
-          ;(hud.worldPanels as any).onTradeButtonClick(buttonId, complement)
-        } else if (typeof hud.onTradeButtonClick === 'function') {
-          hud.onTradeButtonClick(buttonId, complement)
-        } else {
-          hud.commandSink?.clickButton?.(buttonId, complement)
-        }
-      },
-      hud.viewportProfile.width,
-      hud.viewportProfile.height,
-    )
-    if (modalHandled) {
-      hud.syncPublishedState()
-      return
-    }
-  }
-
   // Centered Mercenary Hire Dialog (490x350) spans across x = 400; route in viewport space before leftPt.x <= 400
   if (
     (hud.leftPanel === 'hire' || hud.worldPanels.activePanel === 'hire') &&
@@ -2198,11 +2525,17 @@ export function handleHudMouseDown(
     return
   }
 
-  // Left-Half Dock Click (or full-viewport `msg` / `hire` dialog)
+  // Left-Half Dock Click (or full-viewport `msg` / `hire` dialog, or absolute-screen UseItem panel)
   const leftPt = toLeftDockLocal(pt.x, pt.y, docking)
   if (
     hud.leftPanel === 'hire' ||
     hud.leftPanel === 'msg' ||
+    (hud.leftPanel === 'recipescroll' &&
+      pt.x >= 0 &&
+      pt.x <= Math.floor(hud.viewportProfile.width / 2) &&
+      pt.y >= 0 &&
+      pt.y <= hud.viewportProfile.height - 49) ||
+    (isUseItemPanel(hud.leftPanel) && pt.x >= 0 && pt.x <= 400 && pt.y >= 0 && pt.y <= 553) ||
     (leftPt.x >= 0 && leftPt.x <= 400 && leftPt.y >= 0 && leftPt.y <= 553)
   ) {
     if (hud.leftPanel === 'char') {
@@ -2214,15 +2547,14 @@ export function handleHudMouseDown(
       return
     } else if (hud.leftPanel !== 'none') {
       const dockKind = hud.leftPanel
-      const clickX = dockKind === 'hire' || dockKind === 'msg' ? pt.x : leftPt.x
-      const clickY = dockKind === 'hire' || dockKind === 'msg' ? pt.y : leftPt.y
+      const isAbsoluteLeft =
+        dockKind === 'hire' || dockKind === 'msg' || dockKind === 'recipescroll' || isUseItemPanel(dockKind)
+      const clickX = isAbsoluteLeft ? pt.x : leftPt.x
+      const clickY = isAbsoluteLeft ? pt.y : leftPt.y
       if (hud.partyMembers.length > 0 && hud.worldPanels.partyMembers.length === 0) {
         hud.worldPanels.partyMembers = hud.partyMembers
       }
       if (typeof (hud.worldPanels as any).handleActiveLeftPanelClick === 'function') {
-        const priorSlotItem = hud.worldPanels.questRewardItem
-        const priorCursorItem = hud.inventory.cursorItem
-        let confirmedUseItem = false
         const handled = (hud.worldPanels as any).handleActiveLeftPanelClick(
           dockKind,
           clickX,
@@ -2231,6 +2563,9 @@ export function handleHudMouseDown(
           e.shiftKey,
           {
             onClose: () => {
+              if (isUseItemPanel(dockKind) && Boolean((hud.worldPanels as any).itemAcceptWaiting)) {
+                return
+              }
               hud.leftPanel = 'none'
               ;(hud.worldPanels as any).activePanel = 'none'
               hud.leaveLeftPanel(dockKind)
@@ -2260,7 +2595,7 @@ export function handleHudMouseDown(
                 hud.commandSink?.partyAction?.(action, targetPlayerId)
               }
             },
-            onSetHostile: (targetPlayerId: number, hostile: boolean, button = 1) => {
+            onSetHostile: (targetPlayerId: number, hostile: boolean, button?: number) => {
               if (typeof (hud.worldPanels as any).onHostileToggleClick === 'function') {
                 ;(hud.worldPanels as any).onHostileToggleClick(targetPlayerId, hostile, button)
               } else if (typeof hud.onHostileToggleClick === 'function') {
@@ -2323,7 +2658,6 @@ export function handleHudMouseDown(
               }
             },
             onConfirmQuestReward: (itemId: number, npcId = 0) => {
-              confirmedUseItem = true
               if (typeof (hud.worldPanels as any).onConfirmQuestRewardClick === 'function') {
                 ;(hud.worldPanels as any).onConfirmQuestRewardClick(itemId, npcId)
               } else if (typeof hud.onConfirmQuestRewardClick === 'function') {
@@ -2334,23 +2668,9 @@ export function handleHudMouseDown(
                     | ((itemId: number, npcId?: number) => void)
                     | undefined
                 )?.(itemId, npcId)
-              } else if ((dockKind === 'imbue' || dockKind === 'add_sockets' || dockKind === 'personalize') && priorSlotItem) {
-                hud.inventory.cursorItem = priorSlotItem
               }
-              hud.leftPanel = 'none'
-              ;(hud.worldPanels as any).activePanel = 'none'
-              if (dockKind === 'orifice') {
-                hud.rightPanel = 'none'
-                hud.inventory.visible = false
-              } else if (
-                dockKind === 'imbue' ||
-                dockKind === 'add_sockets' ||
-                dockKind === 'personalize' ||
-                hud.inventory.cursorItem !== null
-              ) {
-                hud.rightPanel = 'inv'
-                hud.inventory.visible = true
-              }
+              // D2Client.dll 0x6FB4F830 does nothing else here: no local item change and no close.
+              // The window waits in state 3 for S2C 0x58 (action 4 / 5 / 6 / 7).
             },
             onIneligibleItem: () => hud.onPlayUiSound?.(3),
             inventory: hud.inventory,
@@ -2359,29 +2679,17 @@ export function handleHudMouseDown(
           hud.viewportProfile.height,
         )
         if (handled) {
-          if (
-            !confirmedUseItem &&
-            (dockKind === 'orifice' ||
-              dockKind === 'imbue' ||
-              dockKind === 'add_sockets' ||
-              dockKind === 'personalize')
-          ) {
-            if (priorCursorItem !== null && hud.worldPanels.questRewardItem === priorCursorItem) {
-              ;(hud as any).playItemDropUiSound?.(priorCursorItem)
-            } else if (
-              priorCursorItem === null &&
-              priorSlotItem !== null &&
-              hud.inventory.cursorItem === priorSlotItem &&
-              hud.worldPanels.questRewardItem === null
-            ) {
-              hud.onPlayUiSound?.(4)
-            }
-          }
           hud.syncPublishedState()
           return
         }
       }
-      hud.worldPanels.handleLeftDockClick(dockKind as any, leftPt.x, leftPt.y, {
+      const dockClickX = dockKind === 'recipescroll' ? pt.x : leftPt.x
+      const dockClickY = dockKind === 'recipescroll' ? pt.y : leftPt.y
+      hud.worldPanels.handleLeftDockClick(dockKind as any, dockClickX, dockClickY, {
+        viewportWidth: hud.viewportProfile.width,
+        viewportHeight: hud.viewportProfile.height,
+        viewportAnchorX: pt.x,
+        viewportAnchorY: pt.y,
         onClose: () => {
           hud.leftPanel = 'none'
           ;(hud.worldPanels as any).activePanel = 'none'
@@ -2396,7 +2704,7 @@ export function handleHudMouseDown(
             hud.commandSink?.partyAction?.(action, targetPlayerId)
           }
         },
-        onSetHostile: (targetPlayerId: number, hostile: boolean, button = 1) => {
+        onSetHostile: (targetPlayerId: number, hostile: boolean, button?: number) => {
           if (typeof (hud.worldPanels as any).onHostileToggleClick === 'function') {
             ;(hud.worldPanels as any).onHostileToggleClick(targetPlayerId, hostile, button)
           } else if (typeof hud.onHostileToggleClick === 'function') {
@@ -2557,7 +2865,14 @@ export function handleHudMouseDown(
         hud.leftPanel === 'vendor' &&
         !hud.inventory.isIdentifyMode() &&
         hud.pendingIdentifyScrollId === null &&
-        (hud as any).handleVendorInventoryClick(rightPt.x, rightPt.y, e.button === 2, Boolean(e.ctrlKey))
+        (hud as any).handleVendorInventoryClick(
+          rightPt.x,
+          rightPt.y,
+          e.button === 2,
+          Boolean(e.ctrlKey),
+          pt.x,
+          pt.y,
+        )
       ) {
         hud.syncPublishedState()
         return
@@ -2622,8 +2937,7 @@ export function handleHudMouseDown(
               hud.worldPanels.openBarkscroll(c === 'bkd', stoneOrder)
               hud.setLeftPanel('barkscroll')
             } else if (c === 'tr1') {
-              hud.worldPanels.openRecipeScroll()
-              hud.setLeftPanel('recipescroll')
+              hud.openRecipeScroll113c()
             }
             return true
           },
@@ -2638,17 +2952,17 @@ export function handleHudMouseDown(
         hud.inventory.visible = true
         hud.rightPanel = 'inv'
       } else if (!hud.inventory.visible) {
-        hud.rightPanel = 'none'
-        if (
-          hud.leftPanel === 'orifice' ||
-          hud.leftPanel === 'imbue' ||
-          hud.leftPanel === 'add_sockets' ||
-          hud.leftPanel === 'personalize'
-        ) {
-          const prevLeft = hud.leftPanel
-          hud.leftPanel = 'none'
-          ;(hud.worldPanels as any).activePanel = 'none'
-          hud.leaveLeftPanel(prevLeft)
+        if (isUseItemPanel(hud.leftPanel) && Boolean((hud.worldPanels as any).itemAcceptWaiting)) {
+          hud.inventory.visible = true
+          hud.rightPanel = 'inv'
+        } else {
+          hud.rightPanel = 'none'
+          if (isUseItemPanel(hud.leftPanel)) {
+            const prevLeft = hud.leftPanel
+            hud.leftPanel = 'none'
+            ;(hud.worldPanels as any).activePanel = 'none'
+            hud.leaveLeftPanel(prevLeft)
+          }
         }
       }
       hud.syncPublishedState()
@@ -2680,6 +2994,8 @@ export function handleVendorInventoryClick(
   y: number,
   isRightClick: boolean,
   isCtrlClick = false,
+  viewportX: number = hud.mouseX,
+  viewportY: number = hud.mouseY,
 ): boolean {
   const requireSink = (action: string): HudCommandSink => (hud as any).requireSink(action)
   const state = hud.worldPanels.vendorTradeState
@@ -2733,8 +3049,35 @@ export function handleVendorInventoryClick(
   }
   if (!target) return true
   const sink = requireSink(state === 'sell' ? 'vendorSell' : 'vendorRepairItem')
-  if (state === 'sell') sink.vendorSell(serverItemIdOf(target))
-  else sink.vendorRepairItem(serverItemIdOf(target))
+  const itemId = serverItemIdOf(target)
+  const itemName = (hud.lang === 'CHI' ? target.nameZh : target.name) ?? target.name ?? target.code
+  // D2Client.dll 0x6FAF7D60 -> 0x6FAF8041 -> 0x6FAF805D -> 0x6FAF7500:
+  // explicit Sell (`state === 'sell'`, type 2) and Repair (`state === 'repair'`, type 3)
+  // cursor-mode clicks open the cursor-anchored transaction confirmation modal.
+  // For Repair (`0x6FAF5B40`), skip undamaged / non-repairable items (`repairCost` absent or <= 0).
+  const rawSellCost =
+    (target as { sellCost?: number; sellPrice?: number; price?: number }).sellCost ??
+    (target as { sellPrice?: number; price?: number }).sellPrice ??
+    (target as { price?: number }).price ??
+    0
+  const rawRepairCost =
+    (target as { repairCost?: number; repairPrice?: number }).repairCost ??
+    (target as { repairPrice?: number }).repairPrice
+  if (state === 'repair' && (rawRepairCost === undefined || !Number.isFinite(rawRepairCost) || rawRepairCost <= 0)) {
+    return true
+  }
+  const cost = state === 'sell' ? Number(rawSellCost) : Number(rawRepairCost)
+  hud.worldPanels.openNpcConfirmDialog({
+    type: state === 'sell' ? 2 : 3,
+    itemName,
+    cost,
+    anchorX: viewportX,
+    anchorY: viewportY,
+    onConfirm: () => {
+      if (state === 'sell') sink.vendorSell(itemId)
+      else sink.vendorRepairItem(itemId)
+    },
+  })
   return true
 }
 
@@ -2984,8 +3327,9 @@ export function forwardGridClick(
       // Shift + Left-Click in inventory:
       // 1) If Stash is open (`0x6fb49fb0`), quick-transfer to first available Stash slot (buffer 4).
       if (hud.leftPanel === 'stash') {
-        for (let srow = 0; srow <= STASH_GRID_ORIGIN.rows - h; srow++) {
-          for (let scol = 0; scol <= STASH_GRID_ORIGIN.cols - w; scol++) {
+        const stashOrigin = getStashGridOrigin113c(hud.worldPanels.gameExpansion)
+        for (let srow = 0; srow <= stashOrigin.rows - h; srow++) {
+          for (let scol = 0; scol <= stashOrigin.cols - w; scol++) {
             if (hud.worldPanels.canPlaceInStash(scol, srow, w, h)) {
               sink.pickupItemToCursor(itemId)
               sink.placeCursorItem(itemId, scol, srow, 4)
@@ -3105,8 +3449,7 @@ export function forwardGridClick(
         hud.worldPanels.openBarkscroll(hitCode === 'bkd', stoneOrder)
         hud.setLeftPanel('barkscroll')
       } else if (hitCode === 'tr1') {
-        hud.worldPanels.openRecipeScroll()
-        hud.setLeftPanel('recipescroll')
+        hud.openRecipeScroll113c()
       }
       return
     }
@@ -3120,8 +3463,9 @@ export function forwardGridClick(
         return
       }
       if (hud.leftPanel === 'stash') {
-        for (let srow = 0; srow <= STASH_GRID_ORIGIN.rows - h; srow++) {
-          for (let scol = 0; scol <= STASH_GRID_ORIGIN.cols - w; scol++) {
+        const stashOrigin = getStashGridOrigin113c(hud.worldPanels.gameExpansion)
+        for (let srow = 0; srow <= stashOrigin.rows - h; srow++) {
+          for (let scol = 0; scol <= stashOrigin.cols - w; scol++) {
             if (hud.worldPanels.canPlaceInStash(scol, srow, w, h)) {
               sink.pickupItemToCursor(itemId)
               sink.placeCursorItem(itemId, scol, srow, 4)
