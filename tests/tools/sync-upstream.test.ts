@@ -156,6 +156,23 @@ describe('sync-upstream', () => {
     expect([result.status, result.stdout]).toEqual([0, expect.stringContaining('reused earlier conflict resolutions')])
     expect(s.read('src/engine.ts')).toBe('engine v2 with my tweak\n')
   })
+
+  it('learns from earlier merges that resolved a conflict by deleting the file', () => {
+    const s = setup()
+    writeFiles(s.work, { 'src/engine.ts': 'my engine tweak\n' })
+    git(s.work, 'commit', '-q', '-am', 'Tweak engine')
+    git(s.work, 'push', '-q', 'origin', 'main')
+    s.publish(Object.fromEntries(Object.entries(s.base).filter(([path]) => path !== 'src/engine.ts')), '2')
+    expect(s.sync().status).toBe(1)
+    git(s.work, 'merge', '--abort')
+    git(s.work, 'checkout', '-q', '-b', 'resolved')
+    expect(spawnSync('git', ['merge', '-q', '--no-edit', 'upstream'], { cwd: s.work, env: { ...process.env, ...IDENTITY } }).status).toBe(1)
+    git(s.work, 'rm', '-q', 'src/engine.ts')
+    git(s.work, 'commit', '-q', '-m', 'Merge snapshot (2)')
+    git(s.work, 'checkout', '-q', 'main')
+    const trained = spawnSync('bash', [TRAINER, 'resolved', 'upstream'], { cwd: s.work, env: { ...process.env, ...IDENTITY }, encoding: 'utf8' })
+    expect(trained.status).toBe(0)
+  })
 })
 
 describe('workflows', () => {
