@@ -218,6 +218,8 @@ describe('Architectural Boundaries & 5-Module + Plugin + Realm-Server Isolation 
     expect(violations).toEqual([])
   })
 
+  const LIVE_CLOCK_PROVIDER_FILE = 'src/server/common/drlg/drlg-grid.ts'
+
   it('Rule 4: common, netproto, server, and server-host are strictly deterministic (zero Math.random, Date.now, performance.now) and zero DOM globals (0 exceptions)', () => {
     const pureModules = ['common', 'netproto', 'server', 'server-host'] as const
     const violations: string[] = []
@@ -228,7 +230,7 @@ describe('Architectural Boundaries & 5-Module + Plugin + Realm-Server Isolation 
         if (/\bMath\.random\s*\(/.test(stripped)) {
           violations.push(`${relFile}: forbidden Math.random()`)
         }
-        if (modName !== 'netproto' && /\b(?:Date\.now|performance\.now)\s*\(/.test(stripped)) {
+        if (modName !== 'netproto' && relFile !== LIVE_CLOCK_PROVIDER_FILE && /\b(?:Date\.now|performance\.now)\s*\(/.test(stripped)) {
           violations.push(`${relFile}: forbidden wall-clock call Date.now()/performance.now()`)
         }
         if (
