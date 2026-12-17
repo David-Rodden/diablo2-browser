@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 
 export const SUMMARY_FOOTER = '<sub>Horadric Insight · refreshes on every push</sub>'
 const DIFF_BUDGET = 80_000
+const TOUCHED_LIMIT = 50
 const MAX_TOKENS = 600
 const SYSTEM_PROMPT = [
   'You summarize pull requests for a Diablo II browser client.',
@@ -63,7 +64,7 @@ export function renderSummary({ overview, files, upstreamFiles }: SummaryInput):
     '| --- | ---: | ---: | ---: |',
     ...groupByArea(files).map((a) => `| \`${a.area}\` | ${a.files} | ${a.added} | ${a.removed} |`),
     '',
-    touched.length > 0 ? `**Upstream files touched:** ${touched.map((p) => `\`${p}\``).join(', ')}` : '**Upstream files touched:** none',
+    touched.length > 0 ? `**Upstream files touched:** ${touched.slice(0, TOUCHED_LIMIT).map((p) => `\`${p}\``).join(', ')}${touched.length > TOUCHED_LIMIT ? `, and ${touched.length - TOUCHED_LIMIT} more` : ''}` : '**Upstream files touched:** none',
     '',
     SUMMARY_FOOTER,
   ].join('\n')
