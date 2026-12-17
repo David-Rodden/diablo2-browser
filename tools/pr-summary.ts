@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -72,6 +72,7 @@ export function renderSummary({ overview, files, upstreamFiles }: SummaryInput):
 export const isGenerated = (body: string | null | undefined): boolean => !body?.replace(/<!--[\s\S]*?-->/g, '').trim() || body.includes(SUMMARY_FOOTER)
 
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+const gitPrefix = (...args: string[]) => spawnSync('git', args, { encoding: 'utf8', maxBuffer: 2 * DIFF_BUDGET }).stdout ?? ''
 
 function modelOverview(prompt: string, model: string | undefined): string | null {
   if (!model) return null
@@ -99,7 +100,7 @@ function main(base: string, head: string, title: string): void {
   const commits = git('log', '--reverse', '--format=%s (%h)', range).split('\n').filter(Boolean)
   const files = parseNumstat(git('diff', '--numstat', range))
   const upstreamFiles = new Set(git('ls-tree', '-r', '--name-only', 'origin/upstream').split('\n'))
-  const diff = git('diff', '--stat', range) + '\n' + git('diff', '--unified=2', range, '--', '.', ':!*.gen.ts', ':!package-lock.json')
+  const diff = git('diff', '--stat', range) + '\n' + gitPrefix('diff', '--unified=2', range, '--', '.', ':!*.gen.ts', ':!package-lock.json')
   const prompt = [`Title: ${title}`, '', 'Commits:', ...commits, '', 'Diff:', diff.slice(0, DIFF_BUDGET)].join('\n')
   const followUps = commits.length > 1 ? `, plus ${commits.length - 1} follow-up commit${commits.length > 2 ? 's' : ''}` : ''
   const subject = title.length > 0 ? title : (commits[0] ?? 'No commits').replace(/ \([0-9a-f]+\)$/, '')
