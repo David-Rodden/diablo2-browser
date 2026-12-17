@@ -11,6 +11,7 @@
 
 import {
   PLAYERSAVE_WritePlrIntroSection_6FD0B610_113c,
+  SUBPARTY_ClearUnitBucketList_6FD0FD40_113c,
   SUBPARTY_CreatePlayerBucketHead_6FD0FED0_113c,
 } from '../server/game/k2-w5b9-113c.ts'
 import {
@@ -1234,6 +1235,7 @@ export class D2gsKernelBridge113c {
   readonly tables: ItemDataTables
   /** Opt-in Battle.net Pandemonium & World Event controller (`#2106` Layer 3; default disabled). */
   readonly battleNetEvents: BattleNetEventsController113c
+  private readonly endGameHooks = new Set<() => void>()
   private uberMinionsDespawned = false
   private readonly scheduledOraclePortals: OracleSpawnPortalSpec113c[] = []
   private readonly scheduledOracleMonsters: OracleSpawnMonsterSpec113c[] = []
@@ -1717,6 +1719,11 @@ export class D2gsKernelBridge113c {
   /** Game difficulty (`0` Normal, `1` Nightmare, `2` Hell). */
   get difficulty(): 0 | 1 | 2 {
     return this.difficultyValue
+  }
+
+  /** Deterministic game initial seed (`initSeed`). */
+  get initSeed(): number {
+    return this.initSeedValue >>> 0
   }
 
   /** True when the live 1.13c multi-room kernel DRLG world is active (`pAct->pDrlg`). */
@@ -4872,6 +4879,37 @@ export class D2gsKernelBridge113c {
     this.realmGameClosed = true
     const m = this.m
     if (this.pGame !== 0) {
+      let callbacksCleared = false
+      const clearKernelCallbacks = (): void => {
+        if (callbacksCleared) return
+        callbacksCleared = true
+        registerRealmKernelCallbacks113c(m, this.pGame, null)
+        registerBeforeClientFreeSaveHook113c(m, this.pGame, null)
+      }
+      const drainEndGameHooks = (): void => {
+        const hooks = [...this.endGameHooks]
+        this.endGameHooks.clear()
+        const runRemainingHooks = (startIndex: number): void => {
+          for (let i = startIndex; i < hooks.length; i++) {
+            try {
+              hooks[i]!()
+            } catch (hookErr) {
+              try {
+                runRemainingHooks(i + 1)
+              } catch (laterErr) {
+                throw new AggregateError(
+                  laterErr instanceof AggregateError
+                    ? [hookErr, ...laterErr.errors]
+                    : [hookErr, laterErr],
+                  'Multiple endGame teardown hooks threw',
+                )
+              }
+              throw hookErr
+            }
+          }
+        }
+        runRemainingHooks(0)
+      }
       try {
         let pWalk = hasLoadedU32_113c(m, (this.pGame + 0x88) >>> 0)
           ? m.u32((this.pGame + 0x88) >>> 0) >>> 0
@@ -4962,10 +5000,23 @@ export class D2gsKernelBridge113c {
             lifeSeconds,
           })
         }
+      } catch (endGameErr) {
+        clearKernelCallbacks()
+        try {
+          drainEndGameHooks()
+        } catch (hookErr) {
+          throw new AggregateError(
+            hookErr instanceof AggregateError
+              ? [endGameErr, ...hookErr.errors]
+              : [endGameErr, hookErr],
+            'endGame and one or more teardown hooks threw',
+          )
+        }
+        throw endGameErr
       } finally {
-        registerRealmKernelCallbacks113c(m, this.pGame, null)
-        registerBeforeClientFreeSaveHook113c(m, this.pGame, null)
+        clearKernelCallbacks()
       }
+      drainEndGameHooks()
     }
     return true
   }
@@ -5116,6 +5167,318 @@ export class D2gsKernelBridge113c {
     this.flushAllClientQueuesToSink()
     this.drainSinkToConsumers()
     return processed
+  }
+
+  /**
+   * Paused-room packet pump (`ctrl_pause`):
+   * - Pumps Queue `0` (`0x6D` Ping/Pong, `0x69` LeaveGame, `0x68` Logon) so clients stay alive
+   *   and can leave cleanly.
+   * - Drains Queue `1`: dispatches ONLY `C2S 0x15` chat and discards gameplay action opcodes so
+   *   players cannot move, attack, pick up items, or queue delayed actions for resume.
+   * - Whenever a movement/skill/interact packet (`0x01..0x11`, `0x13`, `0x5F`) is discarded for an
+   *   entered client, replies immediately with authoritative `S2C 0x15 ReassignPlayer` (`bFlash=0`)
+   *   + `S2C 0x0D PlayerStop` at the frozen server coordinates so client `LocalMovementPredictor`
+   *   cannot ghost-walk locally while paused.
+   */
+  pumpSystemOnlyWhilePaused(): number {
+    if (this.realmGameClosed || this.pGame === 0) return 0
+    let processed = this.pumpSystemQueue0()
+    const snapBackClientIds = new Set<number>()
+    while (true) {
+      const pktLen =
+        this.packetSink.dispatchIat(D2GAME_NET_IAT_VA_113C.dequeueQ1_10016, this.m, [
+          this.pRecvScratch,
+          0x200,
+        ]) | 0
+      if (pktLen < 0) break
+      const clientId = this.m.u32(this.pRecvScratch) >>> 0
+      const pPacket = (this.pRecvScratch + 4) >>> 0
+      const opcode = pktLen > 0 ? this.m.u8(pPacket) : 0
+      if (opcode === 0x15) {
+        this.handleGameplayQueue1Packet(clientId, pPacket, pktLen)
+      } else if (
+        (opcode >= 0x01 && opcode <= 0x11) ||
+        opcode === 0x13 ||
+        opcode === 0x5f
+      ) {
+        snapBackClientIds.add(clientId)
+      }
+      processed++
+    }
+    for (const cid of snapBackClientIds) {
+      const entry = this.clients.get(cid)
+      if (entry !== undefined) {
+        this.sendAuthoritativeFreezeToClient(entry)
+      }
+    }
+    this.flushAllClientQueuesToSink()
+    this.drainSinkToConsumers()
+    return processed
+  }
+
+  /**
+   * Immediately snaps every live entered player back to their exact authoritative server coords
+   * (`S2C 0x15 ReassignPlayer`, `bFlash = 0`, + `S2C 0x0D PlayerStop`) when `ctrl_pause` activates.
+   */
+  freezeLivePlayersForPause(): number {
+    if (this.realmGameClosed || this.pGame === 0) return 0
+    let count = 0
+    for (const entry of this.clients.values()) {
+      if (this.sendAuthoritativeFreezeToClient(entry)) {
+        count++
+      }
+    }
+    if (count > 0) {
+      this.flushAllClientQueuesToSink()
+      this.drainSinkToConsumers()
+    }
+    return count
+  }
+
+  private sendAuthoritativeFreezeToClient(entry: InternalClientEntry113c): boolean {
+    if (entry.closed || entry.pClient === 0) return false
+    if (!this.isClientLinkedInGame(entry.pClient)) return false
+    if (this.m.u32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) !== 4) return false
+    if (!this.hasLivePlayerUnit(entry)) return false
+    const pPlr = entry.pPlayer >>> 0
+    const mode = this.m.get(pPlr, D2UnitStrc.dwAnimMode) >>> 0
+    if (mode === 0 || mode === 17) return false
+    const x = UNITS_GetX113c(this.m, pPlr) & 0xffff
+    const y = UNITS_GetY113c(this.m, pPlr) & 0xffff
+    const curHp = (STATLIST_GetUnitStat113c(this.m, pPlr, STAT_HITPOINTS, 0) >> 8) & 0x7fff
+    const maxHp = Math.max(1, STATLIST_GetUnitStat113c(this.m, pPlr, STAT_MAXHP, 0) >> 8)
+    const lifePct = Math.min(100, Math.max(0, Math.trunc((curHp * 100) / maxHp)))
+    NET_SendReassignUnitPacket15_113c(this.m, pPlr, entry.pClient, 0)
+    // Authentic 13-byte S2C 0x0D PlayerStop (rawCode=0x07 -> TN/NU neutral stance).
+    const stopPkt = new Uint8Array(13)
+    const uid = entry.playerUnitId >>> 0
+    stopPkt[0] = 0x0d
+    stopPkt[1] = UNIT_PLAYER
+    stopPkt[2] = uid & 0xff
+    stopPkt[3] = (uid >>> 8) & 0xff
+    stopPkt[4] = (uid >>> 16) & 0xff
+    stopPkt[5] = (uid >>> 24) & 0xff
+    stopPkt[6] = 0x07
+    stopPkt[7] = x & 0xff
+    stopPkt[8] = (x >>> 8) & 0xff
+    stopPkt[9] = y & 0xff
+    stopPkt[10] = (y >>> 8) & 0xff
+    stopPkt[11] = 0x00
+    stopPkt[12] = lifePct & 0xff
+    this.queueBytesToClientBuffer(this.m, entry.pClient, stopPkt)
+    return true
+  }
+
+  /**
+   * Snapshot of live entered players for modular room-control handlers (`ctrl_kill_all`,
+   * `fun_gold_rain`, etc.).
+   */
+  listLivePlayersForAdmin(): readonly {
+    readonly clientId: number
+    readonly charName: string
+    readonly pPlayer: number
+    readonly areaId: number
+    readonly actIdx: number
+    readonly x: number
+    readonly y: number
+    readonly level: number
+    readonly alive: boolean
+  }[] {
+    if (this.realmGameClosed || this.pGame === 0) return []
+    const out: Array<{
+      readonly clientId: number
+      readonly charName: string
+      readonly pPlayer: number
+      readonly areaId: number
+      readonly actIdx: number
+      readonly x: number
+      readonly y: number
+      readonly level: number
+      readonly alive: boolean
+    }> = []
+    for (const entry of this.clients.values()) {
+      if (entry.closed || entry.pClient === 0) continue
+      if (!this.isClientLinkedInGame(entry.pClient)) continue
+      if (this.m.u32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) !== 4) continue
+      if (!this.hasLivePlayerUnit(entry)) continue
+      const pPlr = entry.pPlayer >>> 0
+      const pRoom = UNITS_GetRoom113c(this.m, pPlr) >>> 0
+      const areaId =
+        pRoom !== 0 ? (DUNGEON_GetLevelIdFromRoom113c(this.m, pRoom) | 0) : this.areaId
+      const actIdx = areaId > 0 ? (DRLG_GetActNoFromLevelId113c(this.m, areaId) | 0) : this.actIdx
+      const x = UNITS_GetX113c(this.m, pPlr) | 0
+      const y = UNITS_GetY113c(this.m, pPlr) | 0
+      const level = Math.max(1, STATLIST_GetUnitStat113c(this.m, pPlr, STAT_LEVEL, 0) | 0)
+      const mode = this.m.get(pPlr, D2UnitStrc.dwAnimMode) >>> 0
+      const alive = mode !== 0 && mode !== 17
+      out.push({
+        clientId: entry.clientId,
+        charName: entry.charName,
+        pPlayer: pPlr,
+        areaId,
+        actIdx,
+        x,
+        y,
+        level,
+        alive,
+      })
+    }
+    return out
+  }
+
+  /**
+   * Internal kernel/bridge accessors for modular room-control adapters
+   * (`RoomControlKernelAdapter113c`), keeping `d2gs-kernel-bridge-113c.ts` free of
+   * room-control/admin imports so single-player & oracle import graphs stay unchanged.
+   */
+  getRoomControlBridgeAccess(): {
+    readonly m: SparseMemory113c
+    readonly pGame: number
+    readonly sliceWorld: FallenSliceWorld113c
+    readonly isClosed: () => boolean
+    readonly getActIdx: () => number
+    readonly getAreaId: () => number
+    readonly getDefaultRoomPtr: () => number
+    readonly findFirstGamePlayerUnit: () => number
+    readonly resolveRoomAtSubtile: (x: number, y: number, fallbackRoom: number) => number
+    readonly syncItemUnitIdCounters: () => void
+    readonly flushAllClients: () => void
+    readonly swapLiveMonsterUnit: (
+      pOldMon: number,
+      oldUnitId: number,
+      pRoom: number,
+      levelId: number,
+      actIdx: number,
+      x: number,
+      y: number,
+      newClassId: number,
+      hpRatio: number,
+    ) => number
+    readonly registerEndGameHook: (hook: () => void) => () => void
+  } {
+    return {
+      m: this.m,
+      pGame: this.pGame,
+      sliceWorld: this.sliceWorld,
+      isClosed: () => this.realmGameClosed,
+      getActIdx: () => this.actIdx,
+      getAreaId: () => this.areaId,
+      getDefaultRoomPtr: () => this.defaultRoomPtr,
+      findFirstGamePlayerUnit: () => this.findFirstGamePlayerUnit(),
+      resolveRoomAtSubtile: (x, y, fallbackRoom) => this.resolveRoomAtSubtile(x, y, fallbackRoom),
+      syncItemUnitIdCounters: () => this.syncItemUnitIdCounters(),
+      flushAllClients: () => {
+        this.flushAllClientQueuesToSink()
+        this.drainSinkToConsumers()
+      },
+      swapLiveMonsterUnit: (
+        pOldMon,
+        oldUnitId,
+        pRoom,
+        levelId,
+        actIdx,
+        x,
+        y,
+        newClassId,
+        hpRatio,
+      ) =>
+        this.swapLiveMonsterUnit(
+          pOldMon,
+          oldUnitId,
+          pRoom,
+          levelId,
+          actIdx,
+          x,
+          y,
+          newClassId,
+          hpRatio,
+        ),
+      registerEndGameHook: (hook) => {
+        this.endGameHooks.add(hook)
+        return () => {
+          this.endGameHooks.delete(hook)
+        }
+      },
+    }
+  }
+
+  private swapLiveMonsterUnit(
+    pOldMon: number,
+    oldUnitId: number,
+    pRoom: number,
+    levelId: number,
+    actIdx: number,
+    x: number,
+    y: number,
+    newClassId: number,
+    hpRatio: number,
+  ): number {
+    if (levelId > 0) {
+      this.ensureMonRegForArea(levelId)
+    }
+    // Remove old unit completely (collision, room, game hash, update list, path, AI & events).
+    SUNIT_FreeUnit113c(this.m, this.pGame, pOldMon)
+    this.sliceWorld.unitsByKey.delete(`${UNIT_MONSTER}:${oldUnitId}`)
+    this.sliceWorld.monsterById.delete(oldUnitId)
+    this.sliceWorld.pathUnitByPtr.delete(pOldMon)
+
+    // Broadcast 6-byte S2C 0x0A RemoveUnit to linked clients in the same Act.
+    const removePkt = new Uint8Array(6)
+    removePkt[0] = 0x0a
+    removePkt[1] = UNIT_MONSTER
+    removePkt[2] = oldUnitId & 0xff
+    removePkt[3] = (oldUnitId >>> 8) & 0xff
+    removePkt[4] = (oldUnitId >>> 16) & 0xff
+    removePkt[5] = (oldUnitId >>> 24) & 0xff
+    this.broadcastRawS2cToActClients(actIdx, removePkt)
+
+    // Spawn replacement with wFlags=0x40 (no bonus party minions) and fallback search radius.
+    let pNew = this.spawnMonsterInRoomRaw(pRoom, newClassId, x, y, 3, 0x40) >>> 0
+    if (pNew === 0) {
+      pNew = this.spawnMonsterInRoomRaw(pRoom, newClassId, x, y, 6, 0x40) >>> 0
+    }
+    if (pNew === 0) return 0
+
+    if (hpRatio < 0.999) {
+      const newMaxHp = Math.max(256, STATLIST_GetUnitStat113c(this.m, pNew, STAT_MAXHP, 0) | 0)
+      const scaledHp = Math.max(256, Math.min(newMaxHp, Math.round(newMaxHp * hpRatio)))
+      STATLIST_SetUnitStat113c(this.m, pNew, STAT_HITPOINTS, scaledHp, 0)
+    }
+
+    this.syncUnitIntoSliceWorld()
+    for (const entry of this.clients.values()) {
+      if (entry.closed || entry.pClient === 0) continue
+      if (!this.isClientLinkedInGame(entry.pClient)) continue
+      if (this.m.u32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) !== 4) continue
+      if (!this.isClientInAct(entry, actIdx)) continue
+      D2GAME_PACKET_SendMonsterAssign113c(
+        this.m,
+        pNew,
+        entry.pClient,
+        D2COMMON_SGPT_DATATABLES_VA_113C,
+        this.gapBCallees,
+      )
+    }
+    return pNew
+  }
+
+  private isClientInAct(entry: InternalClientEntry113c, actIdx: number): boolean {
+    if (!this.hasLivePlayerUnit(entry)) return false
+    const pPlrRoom = UNITS_GetRoom113c(this.m, entry.pPlayer) >>> 0
+    const plrArea =
+      pPlrRoom !== 0 ? (DUNGEON_GetLevelIdFromRoom113c(this.m, pPlrRoom) | 0) : this.areaId
+    const plrAct = plrArea > 0 ? (DRLG_GetActNoFromLevelId113c(this.m, plrArea) | 0) : this.actIdx
+    return plrAct === actIdx
+  }
+
+  private broadcastRawS2cToActClients(actIdx: number, bytes: Uint8Array): void {
+    for (const recipient of this.clients.values()) {
+      if (recipient.closed || recipient.pClient === 0) continue
+      if (!this.isClientLinkedInGame(recipient.pClient)) continue
+      if (this.m.u32((recipient.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) !== 4) continue
+      if (!this.isClientInAct(recipient, actIdx)) continue
+      this.queueBytesToClientBuffer(this.m, recipient.pClient, bytes)
+    }
   }
 
   /**
@@ -6622,6 +6985,9 @@ export class D2gsKernelBridge113c {
             DUNGEON_RemoveClientFromRoom113c(this.m, pRoom, entry.pClient)
           }
           this.removeUnitFromGameHash(entry.pPlayer, UNIT_PLAYER, entry.playerUnitId)
+          if (this.pGame !== 0 && hasLoadedU32_113c(this.m, (entry.pPlayer + 0xd0) >>> 0)) {
+            SUBPARTY_ClearUnitBucketList_6FD0FD40_113c(this.m, this.pGame, entry.pPlayer)
+          }
         }
         // Unlink disconnected client from `pGame->pClientList (+0x88)`, count & hashes so
         // `0x6FC4D9B0` does not treat `dwClientState == 5` as an active client on future frames.
@@ -6900,6 +7266,9 @@ export class D2gsKernelBridge113c {
         }
       }
       this.removeUnitFromGameHash(pPlayer, UNIT_PLAYER, entry.playerUnitId)
+      if (this.pGame !== 0 && hasLoadedU32_113c(m, (pPlayer + 0xd0) >>> 0)) {
+        SUBPARTY_ClearUnitBucketList_6FD0FD40_113c(m, this.pGame, pPlayer)
+      }
       this.sliceClientById.delete(entry.clientId)
       entry.pPlayer = 0
       entry.playerUnitId = 0

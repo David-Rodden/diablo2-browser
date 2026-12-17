@@ -378,14 +378,17 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
           magic: 0,
         },
       }
+      // D2Client.dll 0x6FB701E0 -> 0x6FACFDD0: unique/superunique/champion subtext writes
+      // raceStrId (`si`) first followed by up to 9 wMonUModStrTable labels joined by single space
+      // `[0x6FBD23D0]` (0x6FAD065C); MonStats.DescStr is only appended on normal/non-unique monsters (0x6FB70BBC).
       const subEn = buildMonsterHoverSubtext(undeadUnique, 'en')
-      expect(subEn.line1).toBe('Undead  Extra Strong  Spectral Hit  Raises Fallen')
+      expect(subEn.line1).toBe('Undead Extra Strong Spectral Hit')
       expect(subEn.line1Y).toBe(55)
       expect(subEn.line2).toBe('Immune to Cold, Immune to Poison')
       expect(subEn.line2Y).toBe(69)
 
       const subZh = buildMonsterHoverSubtext(undeadUnique, 'zh')
-      expect(subZh.line1).toBe('不死的  特別強壯  幽靈一擊  復甦的沉淪魔')
+      expect(subZh.line1).toBe('不死的 特別強壯 幽靈一擊')
       expect(subZh.line2).toBe('冰冷系無效, 毒素系無效')
 
       // 2. Animal/Beast (neither Undead nor Demon, no DescStr, normal rank) -> empty subtext when no immunities
@@ -458,21 +461,22 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
         locale: 'en',
       })
 
-      // Two fillRect calls: dark backdrop (w=128, h=17 at top=19) and crimson HP fill (w=64, h=17 at top=19)
+      // Two non-overlapping fillRect calls (`D2Win.dll` `0x6F8F34A3..0x6F8F3508`):
+      // left HP fill (w=64, RGB(92,0,0) @ 50% alpha) + right remainder (w=64, black @ 75% alpha)
       expect(fillRectCalls).toHaveLength(2)
       expect(fillRectCalls[0]).toEqual({
         x: 400 - 64,
         y: 19,
-        w: 128,
+        w: 64,
         h: 17,
-        fillStyle: 'rgba(0, 0, 0, 0.72)',
+        fillStyle: 'rgba(92, 0, 0, 0.5)',
       })
       expect(fillRectCalls[1]).toEqual({
-        x: 400 - 64,
+        x: 400,
         y: 19,
         w: 64,
         h: 17,
-        fillStyle: 'rgba(156, 20, 20, 0.88)',
+        fillStyle: 'rgba(0, 0, 0, 0.75)',
       })
 
       // Three drawText calls: title at y=32, line 1 at y=55, line 2 at y=69
@@ -514,10 +518,11 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
         isUndead: true,
         modifiers: ['thief', 'curse', 'resist', '18'],
       }
+      // D2Client.dll 0x6FACFDD0 / 0x6FAD065C: single space `[0x6FBD23D0]` between race and modifiers.
       const thiefEn = buildMonsterHoverSubtext(thiefUnique, 'en')
-      expect(thiefEn.line1).toBe('Undead  Thief  Cursed  Magic Resistant  Cold Enchanted')
+      expect(thiefEn.line1).toBe('Undead Thief Cursed Magic Resistant Cold Enchanted')
       const thiefZh = buildMonsterHoverSubtext(thiefUnique, 'zh')
-      expect(thiefZh.line1).toBe('不死的  小偷  特別詛咒  魔法抵抗  冰冷強化')
+      expect(thiefZh.line1).toBe('不死的 小偷 特別詛咒 魔法抵抗 冰冷強化')
     })
 
     it('wraps multi-immunity Line 2 and clamps long modifier Line 1 within the open half-viewport when a side panel is open', () => {
@@ -585,8 +590,9 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
         },
         'en',
       )
-      expect(uniqueUndead.line1).toBe('Undead  Extra Strong  Spectral Hit  Raises Fallen')
-      expect(uniqueUndead.line1Colored).toBe('ÿc4Undead  Extra Strong  Spectral Hit  Raises Fallen')
+      // D2Client.dll 0x6FB701E0 -> 0x6FACFDD0: race + single-space modifiers, no DescStr on uniques.
+      expect(uniqueUndead.line1).toBe('Undead Extra Strong Spectral Hit')
+      expect(uniqueUndead.line1Colored).toBe('ÿc4Undead Extra Strong Spectral Hit')
 
       // 2. Champion Demon without DescStr -> line1Colored is blue ('ÿc3Demon'), not white
       const champFallen = buildMonsterHoverSubtext(
@@ -604,7 +610,7 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
       expect(champFallen.line1).toBe('Demon')
       expect(champFallen.line1Colored).toBe('ÿc3Demon')
 
-      // 3. Champion Demon with DescStr -> entire line1Colored is blue ('ÿc3Demon  Raises Fallen')
+      // 3. Champion Demon with DescStr -> unique/champ skips DescStr (`0x6FB701E0 -> 0x6FACFDD0`)
       const champShaman = buildMonsterHoverSubtext(
         {
           name: 'Fallen Shaman',
@@ -617,8 +623,10 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
         },
         'en',
       )
-      expect(champShaman.line1).toBe('Demon  Raises Fallen')
-      expect(champShaman.line1Colored).toBe('ÿc3Demon  Raises Fallen')
+      // D2Client.dll 0x6FB701E0 -> 0x6FACFDD0: Champions carry MONFLAG_UNIQUE (0x08), so si is
+      // raceStrId and MonStats.DescStr is not appended.
+      expect(champShaman.line1).toBe('Demon')
+      expect(champShaman.line1Colored).toBe('ÿc3Demon')
 
       // 4. Act Boss (Andariel, descKey = 'dummy') -> line1Colored is gold ('ÿc4Demon')
       const andarielSub = buildMonsterHoverSubtext(
@@ -637,7 +645,7 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
       expect(andarielSub.line1).toBe('Demon')
       expect(andarielSub.line1Colored).toBe('ÿc4Demon')
 
-      // 5. Minion Demon -> line1Colored is white ('Demon  Minion')
+      // 5. Minion Demon -> `TBL 0xF9B` (#3995) is a single space " " (`0x6FACFE36..0x6FACFE4A`)
       const minionSub = buildMonsterHoverSubtext(
         {
           name: 'Fallen',
@@ -649,8 +657,8 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
         },
         'en',
       )
-      expect(minionSub.line1).toBe('Demon  Minion')
-      expect(minionSub.line1Colored).toBe('Demon  Minion')
+      expect(minionSub.line1).toBe('Demon Minion')
+      expect(minionSub.line1Colored).toBe('Demon Minion')
     })
 
     it('resolves Champion subtype prefixes from numeric MonUMod IDs (16, 36..39), case-variants, and affixes fallback (.rdata:0x6fb86d64)', () => {
@@ -774,7 +782,8 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
 
     const bishiboshHud = ({ ...bishiboshStats, hp: 43, maxHp: bishiboshStats.hp, rank: 'unique' }) as MonsterTargetHudInfo
     const bishiboshSubEn = buildMonsterHoverSubtext(bishiboshHud, 'en')
-    expect(bishiboshSubEn.line1).toBe('Demon  Magic Resistant  Fire Enchanted  Raises Fallen')
+    // D2Client.dll 0x6FB701E0 -> 0x6FACFDD0: race + single-space modifiers, no DescStr on uniques.
+    expect(bishiboshSubEn.line1).toBe('Demon Magic Resistant Fire Enchanted')
     expect(bishiboshSubEn.line2).toBe('Immune to Fire')
     expect(bishiboshSubEn.line2Colored).toBe('ÿc1Immune to Fire')
 
@@ -871,7 +880,8 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
     expect(resolveMonsterTitleAndColor(bishInfo, 'en').titleColor).toBe('gold')
     expect(resolveMonsterTitleAndColor(bishInfo, 'zh').displayName).toBe('畢須博須')
     const bishSubEn = buildMonsterHoverSubtext(bishInfo, 'en')
-    expect(bishSubEn.line1).toBe('Demon  Magic Resistant  Fire Enchanted  Raises Fallen')
+    // D2Client.dll 0x6FB701E0 -> 0x6FACFDD0: race + single-space modifiers, no DescStr on superuniques.
+    expect(bishSubEn.line1).toBe('Demon Magic Resistant Fire Enchanted')
     expect(bishSubEn.line2).toBe('Immune to Fire')
     // Direct buildMonsterHoverSubtext call with raw internal MonUMod IDs ('22', 'questcomplete', '12')
     expect(
@@ -882,7 +892,7 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
         },
         'en',
       ).line1,
-    ).toBe('Demon  Magic Resistant  Fire Enchanted  Raises Fallen')
+    ).toBe('Demon Magic Resistant Fire Enchanted')
 
     // 3. Authentic 1.13c Champion packs (D2Game.dll 0x6fc6ffb9 sets 0x08 MONFLAG_UNIQUE alongside
     // 0x04 MONFLAG_CHAMPION and sends 16-bit nameSeed in 0xAC AssignNPC; D2Client.dll 0x6fad0758
@@ -952,10 +962,14 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
     })
     const minionInfo = clientUnitToMonsterTargetInfo(minionUnit, 0)
     expect(minionInfo.rank).toBe('minion')
-    expect(buildMonsterHoverSubtext(minionInfo, 'en').line1).toBe('Demon  Minion')
+    // D2Client.dll 0x6FACFE36..0x6FACFE4A: TBL 0xF9B (string.tbl #3995) is a single space " ".
+    expect(buildMonsterHoverSubtext(minionInfo, 'en').line1).toBe('Demon Minion')
 
     // 5. Act Boss Andariel (hcIdx = 156 andariel)
-    const andarielUnit = new ClientUnit({
+    // D2Client.dll 0x6FB70A6E..0x6FB70B21: non-unique gold color checks strictly the 13 hardcoded
+    // boss hcIdx values (156 Andariel is NOT in that list; she renders gold via MONFLAG_UNIQUE 0x08
+    // at 0x6FB70A8B, assigned at spawn and handled as a fixed unique boss at 0x6FAD07CC).
+    const andarielPlainUnit = new ClientUnit({
       unitType: 1,
       id: 105,
       classId: 156,
@@ -963,8 +977,23 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
       y: 5040,
       lifePct: 128,
     })
+    const andarielPlainInfo = clientUnitToMonsterTargetInfo(andarielPlainUnit, 0)
+    expect(andarielPlainInfo.rank).toBe('boss')
+    expect(andarielPlainInfo.isBoss).toBe(true)
+    expect(andarielPlainInfo.isDemon).toBe(true)
+    expect(resolveMonsterTitleAndColor(andarielPlainInfo, 'en').titleColor).toBe('white')
+
+    const andarielUnit = new ClientUnit({
+      unitType: 1,
+      id: 105,
+      classId: 156,
+      x: 5040,
+      y: 5040,
+      lifePct: 128,
+      flags: 0x08,
+    })
     const andarielInfo = clientUnitToMonsterTargetInfo(andarielUnit, 0)
-    expect(andarielInfo.rank).toBe('boss')
+    expect(andarielInfo.rank).toBe('unique')
     expect(andarielInfo.isBoss).toBe(true)
     expect(andarielInfo.isDemon).toBe(true)
     expect(resolveMonsterTitleAndColor(andarielInfo, 'en').titleColor).toBe('gold')

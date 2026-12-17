@@ -684,6 +684,11 @@ export async function bakeUi(mpqDir = 'samples/d2', outBaseDir = 'public'): Prom
   const eqtStrip = stitchHorizontalStrip(expQuestTabs.groups[0]!.frames)
   savePng('quest-tabs.png', eqtStrip.width, eqtStrip.height, eqtStrip.pixels)
 
+  // D2Client.dll 0x6FACD99F: Classic 4-act quest tabs (`questtabs.dc6`, 8 frames of 78x30).
+  const classicQuestTabs = await decodeUiDc6('data/global/ui/MENU/questtabs.dc6')
+  const cqtStrip = stitchHorizontalStrip(classicQuestTabs.groups[0]!.frames)
+  savePng('quest-tabs-classic.png', cqtStrip.width, cqtStrip.height, cqtStrip.pixels)
+
   const questSocketsDc6 = await decodeUiDc6('data/global/ui/MENU/questsockets.dc6')
   const qsStrip = stitchHorizontalStrip(questSocketsDc6.groups[0]!.frames)
   savePng('questsockets.png', qsStrip.width, qsStrip.height, qsStrip.pixels)
@@ -1418,13 +1423,14 @@ export async function bakeUi(mpqDir = 'samples/d2', outBaseDir = 'public'): Prom
   const questRects: Record<string, SpriteRect> = {}
   const questPlacements: BlitPlacement[] = []
 
-  // Pack 4 * 27 = 108 tiles in a 6-column grid (each tile 72x86):
-  // Width: 6 * 72 = 432
-  // Height: 18 rows * 86 = 1548
+  // Pack 4 * 27 base tiles + 27 questdone.dc6 pressed tiles + 23 * 27 completion animation frames (1..23)
+  // in a 6-column grid (each tile 72x86; D2Client.dll 0x6FACF26E..0x6FACF4E0).
   const QUEST_ATLAS_W = 432
-  const QUEST_ATLAS_H = 1548
+  const QUEST_TOTAL_TILES = 4 * 27 + 27 + 23 * 27
+  const QUEST_ATLAS_H = Math.ceil(QUEST_TOTAL_TILES / 6) * 86
 
-  await decodeUiDc6('data/global/ui/MENU/questdone.dc6')
+  const questDoneDc6 = await decodeUiDc6('data/global/ui/MENU/questdone.dc6')
+  const questDoneFrames = questDoneDc6.groups[0]!.frames
 
   for (let i = 0; i < canonicalQuests.length; i++) {
     const qSlug = canonicalQuests[i]!
@@ -1478,6 +1484,35 @@ export async function bakeUi(mpqDir = 'samples/d2', outBaseDir = 'public'): Prom
       const qx = col * 72
       const qy = row * 86
       questRects[`${qSlug}_unstarted`] = { x: qx, y: qy, w: 72, h: 86 }
+      questPlacements.push({ frame, x: qx, y: qy })
+    }
+
+    // 5. Pressed completed quest icon (`questdone.dc6` frame i, D2Client 0x6FACF389..0x6FACF3D3)
+    {
+      const frame = questDoneFrames[i]
+      if (frame) {
+        const idx = 108 + i
+        const col = idx % 6
+        const row = Math.floor(idx / 6)
+        const qx = col * 72
+        const qy = row * 86
+        questRects[`${qSlug}_done_pressed`] = { x: qx, y: qy, w: 72, h: 86 }
+        questPlacements.push({ frame, x: qx, y: qy })
+      }
+    }
+
+    // 6. Completion animation frames 1..23 (`D2Client.dll 0x6FACF26E..0x6FACF36C`, displayState == 0)
+    questRects[`${qSlug}_f0`] = questRects[qSlug]!
+    questRects[`${qSlug}_f24`] = questRects[`${qSlug}_done`]!
+    for (let f = 1; f <= 23; f++) {
+      const frame = qFrames[f]
+      if (!frame) continue
+      const idx = 135 + i * 23 + (f - 1)
+      const col = idx % 6
+      const row = Math.floor(idx / 6)
+      const qx = col * 72
+      const qy = row * 86
+      questRects[`${qSlug}_f${f}`] = { x: qx, y: qy, w: 72, h: 86 }
       questPlacements.push({ frame, x: qx, y: qy })
     }
   }
@@ -1766,6 +1801,7 @@ export async function bakeUi(mpqDir = 'samples/d2', outBaseDir = 'public'): Prom
     cursorHand: '/ui/cursor-hand.png',
     cursorAtlas: '/ui/cursor.png',
     questTabs: '/ui/quest-tabs.png',
+    questTabsClassic: '/ui/quest-tabs-classic.png',
     questSockets: '/ui/questsockets.png',
     questLast: '/ui/questlast.png',
     waypointTabs: '/ui/waypoint-tabs.png',

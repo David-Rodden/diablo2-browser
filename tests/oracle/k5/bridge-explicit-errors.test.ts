@@ -1184,5 +1184,83 @@ describe('[K5 / #2031] Explicit Errors for Silent Fallbacks', () => {
       expect(bridgeSrc.includes('private handleC2SClickButton(')).toBe(false)
       expect(/\bownedItems\b/.test(bridgeSrc)).toBe(false)
     })
+
+    it('endGame runs all remaining teardown hooks, clears them, and rethrows hook/closeGame errors without swallowing', () => {
+      // Single throwing hook: later hook still executes and original error propagates; hooks are cleared.
+      const singleBridge = new D2gsKernelBridge113c({ areaId: 1 })
+      const singleOrder: string[] = []
+      const singleErr = new Error('hook-1-boom')
+      const singleAccess = singleBridge.getRoomControlBridgeAccess()
+      singleAccess.registerEndGameHook(() => {
+        singleOrder.push('h1')
+        throw singleErr
+      })
+      singleAccess.registerEndGameHook(() => {
+        singleOrder.push('h2')
+      })
+      expect(() => singleBridge.endGame()).toThrow(singleErr)
+      expect(singleOrder).toEqual(['h1', 'h2'])
+      expect(singleBridge.endGame()).toBe(false)
+      expect(singleOrder).toEqual(['h1', 'h2'])
+
+      // Multiple throwing hooks: middle/trailing hooks still run and AggregateError carries all errors.
+      const multiBridge = new D2gsKernelBridge113c({ areaId: 1 })
+      const multiOrder: string[] = []
+      const errA = new Error('hook-a')
+      const errC = new Error('hook-c')
+      const multiAccess = multiBridge.getRoomControlBridgeAccess()
+      multiAccess.registerEndGameHook(() => {
+        multiOrder.push('a')
+        throw errA
+      })
+      multiAccess.registerEndGameHook(() => {
+        multiOrder.push('b')
+      })
+      multiAccess.registerEndGameHook(() => {
+        multiOrder.push('c')
+        throw errC
+      })
+      let caughtMulti: unknown
+      try {
+        multiBridge.endGame()
+      } catch (err) {
+        caughtMulti = err
+      }
+      expect(multiOrder).toEqual(['a', 'b', 'c'])
+      expect(caughtMulti).toBeInstanceOf(AggregateError)
+      expect((caughtMulti as AggregateError).errors).toEqual([errA, errC])
+
+      // closeGame throws AND a hook throws: remaining hooks still run and AggregateError preserves both.
+      const closeErr = new Error('close-game-boom')
+      const hookErr = new Error('teardown-hook-boom')
+      const bothOrder: string[] = []
+      const bothBridge = new D2gsKernelBridge113c({
+        areaId: 1,
+        realmHost: {
+          findPlayerToken: () => null,
+          getDatabaseCharacter: () => {},
+          closeGame: () => {
+            throw closeErr
+          },
+        },
+      })
+      const bothAccess = bothBridge.getRoomControlBridgeAccess()
+      bothAccess.registerEndGameHook(() => {
+        bothOrder.push('first')
+        throw hookErr
+      })
+      bothAccess.registerEndGameHook(() => {
+        bothOrder.push('second')
+      })
+      let caughtBoth: unknown
+      try {
+        bothBridge.endGame()
+      } catch (err) {
+        caughtBoth = err
+      }
+      expect(bothOrder).toEqual(['first', 'second'])
+      expect(caughtBoth).toBeInstanceOf(AggregateError)
+      expect((caughtBoth as AggregateError).errors).toEqual([closeErr, hookErr])
+    })
   })
 })

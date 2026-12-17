@@ -66,6 +66,9 @@ import {
   equipItemImpl,
   findWorldItemImpl,
   firstActiveQuestIndexImpl,
+  flushQuestAnimationsImpl,
+  ackQuestAnimationImpl,
+  priorityQuestIndexImpl,
   handleNpcMenuActionImpl,
   hireMercImpl,
   identifyAllAtNpcImpl,
@@ -230,6 +233,14 @@ export class HudModel implements HudCommandSink {
 
   private unsubWorld: (() => void) | null = null
   private hoveredMonsterId: number | null = null
+  /** `D2Client.dll .data:0x6FBA2188` / `0x6FBA218C` (both init to `0x13` = `fallen1`). */
+  lastHoveredMonsterClassId = 0x13
+  lastDefenseMonsterClassId = 0x13
+  /** Reset tracked monster class IDs back to `0x13` (`0x6FAF39FD`, `0x6FB01055`) on game reuse. */
+  resetTrackedMonsters(): void {
+    this.lastHoveredMonsterClassId = 0x13
+    this.lastDefenseMonsterClassId = 0x13
+  }
   private escapeMenuOpen = false
   private readonly priceProvider: VendorPriceFn | null
   private readonly repairAllProvider: VendorRepairAllFn | null
@@ -342,11 +353,9 @@ export class HudModel implements HudCommandSink {
         this.clearArtisanWaitState()
         return
       }
-      if (
-        ev.type === 'OpenUi' &&
-        (ev.uiId === 6 || ev.uiId === 7) &&
-        (this.pendingArtisanConfirmNpcId !== null || ev.unitType === undefined || ev.unitType === 0 || ev.unitId === 0)
-      ) {
+      // D2Client.dll 0x6FB50300 -> 0x6FB502D4: S2C 0x58 actions 6 & 7 unconditionally close UI 0x0E +
+      // Inventory UI 0x01 and cancel NPC interaction (C2S 0x30) regardless of unitType padding.
+      if (ev.type === 'OpenUi' && (ev.uiId === 6 || ev.uiId === 7)) {
         this.completeArtisanUi(ev.uiId, this.pendingArtisanConfirmNpcId ?? ev.unitId)
         return
       }
@@ -471,11 +480,13 @@ export class HudModel implements HudCommandSink {
     })
     hud.questAlert = this.world.questLog
     if (this.uiSound) {
-      hud.onPlayUiSound = (soundId) => {
+      const forwardSound = (soundId: number) => {
         if (typeof soundId === 'number') {
           this.uiSound?.(soundId)
         }
       }
+      hud.onPlayUiSound = forwardSound
+      hud.worldPanels.onPlayUiSound = forwardSound
     }
     hud.hotkeys.onSelectSkill = (side, skillId) => {
       this.selectSkill(side, skillId)
@@ -499,7 +510,7 @@ export class HudModel implements HudCommandSink {
     ;(hud as any).onPartyActionClick = (action: number, targetPlayerId: number) =>
       this.partyAction(action, targetPlayerId)
     ;(hud as any).onHostileToggleClick = (targetPlayerId: number, hostile: boolean, button?: number) =>
-      this.setHostile(targetPlayerId, hostile, button ?? 1)
+      this.setHostile(targetPlayerId, hostile, button)
     hud.onSquelchToggle = (targetPlayerId: number, squelched: boolean) => {
       this.world.setPlayerSquelched(targetPlayerId, squelched)
       this.syncFromWorld()
@@ -518,7 +529,15 @@ export class HudModel implements HudCommandSink {
       this.confirmQuestReward(itemId, npcId)
     const wp = hud.worldPanels as any
     wp.onQuestActTabSelected = (act0: number) =>
-      this.world.questLog.selectActTab(act0, () => this.firstActiveQuestIndex(act0))
+      this.world.questLog.selectActTab(
+        act0,
+        () => this.firstActiveQuestIndex(act0),
+        () => priorityQuestIndexImpl(this, act0),
+      )
+    wp.onFlushQuestAnimations = (act0: number) => flushQuestAnimationsImpl(this, act0)
+    wp.onQuestAnimationAck = (fidx: number) => ackQuestAnimationImpl(this, fidx)
+    wp.onQuestSlotSelected = (act0: number, slot: number) =>
+      this.world.questLog.rememberSelection(act0, slot)
     wp.onQuestMessage = (npcId: number, messageId = 0) => this.questMessage(npcId, messageId)
     wp.onReplayQuestSpeech = (speechKey: string) => this.replayQuestSpeech(speechKey)
     wp.onNpcEntityAction = (action: number, npcId: number, complement?: number) =>
@@ -537,9 +556,9 @@ export class HudModel implements HudCommandSink {
     wp.onMercItem = (slot: number) => this.mercItem(slot)
     wp.onPartyAction = (action: number, targetPlayerId: number) => this.partyAction(action, targetPlayerId)
     wp.onHostile = (targetPlayerId: number, hostile: boolean, button?: number) =>
-      this.setHostile(targetPlayerId, hostile, button ?? 1)
+      this.setHostile(targetPlayerId, hostile, button)
     wp.onSetHostile = (targetPlayerId: number, hostile: boolean, button?: number) =>
-      this.setHostile(targetPlayerId, hostile, button ?? 1)
+      this.setHostile(targetPlayerId, hostile, button)
     wp.onSquelchToggle = (targetPlayerId: number, squelched: boolean) => {
       this.world.setPlayerSquelched(targetPlayerId, squelched)
       this.syncFromWorld()
@@ -567,8 +586,8 @@ export class HudModel implements HudCommandSink {
       )
     wp.onPartyActionClick = (action: number, targetPlayerId: number) =>
       this.partyAction(action, targetPlayerId)
-    wp.onHostileToggleClick = (targetPlayerId: number, hostile: boolean, button?: 1 | 2) =>
-      this.setHostile(targetPlayerId, hostile, button ?? 1)
+    wp.onHostileToggleClick = (targetPlayerId: number, hostile: boolean, button?: number) =>
+      this.setHostile(targetPlayerId, hostile, button)
     wp.onTradeButtonClick = (buttonId: number, complement = 0) =>
       this.clickButton(buttonId, complement)
     wp.onConfirmQuestRewardClick = (itemId: number, npcIdOrPanel?: number | string) =>
@@ -590,12 +609,16 @@ export class HudModel implements HudCommandSink {
       this.hudManager.commandSink = null
       this.hudManager.questAlert = null
       this.hudManager.onPlayUiSound = undefined
+      this.hudManager.worldPanels.onPlayUiSound = null
     }
     this.boundHudInstance = null
     this.lastSyncedHudRef = null
     this.cachedMercEquipped = null
     this.cachedMercEquipment = null
     this.pendingSkillBatch = null
+    if (this.hudManager) {
+      this.hudManager.skillTree.pendingAllocationLock = false
+    }
     this.lastTickNowMs = null
     this.uiItemCacheById.clear()
     if (this.unsubWorld) {
@@ -612,6 +635,7 @@ export class HudModel implements HudCommandSink {
       this.hudManager.commandSink = null
       this.hudManager.questAlert = null
       this.hudManager.onPlayUiSound = undefined
+      this.hudManager.worldPanels.onPlayUiSound = null
     }
     if (this.hudManager !== hudManager) {
       this.boundHudInstance = null
@@ -848,7 +872,9 @@ export class HudModel implements HudCommandSink {
         this.hudManager.toggleLeftPanel('party' as any)
         return (this.hudManager.leftPanel as string) === 'party'
       case 'merc':
-        if (!this.world.merc || this.world.merc.isDead) {
+        // D2Client.dll 0x6FAEAEE0: hireling screen UI[0x24] requires bExpansion ([0x6FBC9854] != 0)
+        // in addition to a living petType-7 mercenary.
+        if (this.world.expansion === false || !this.world.merc || this.world.merc.isDead) {
           if ((this.hudManager.leftPanel as string) === 'merc') {
             this.hudManager.leftPanel = 'none'
           }
@@ -892,9 +918,13 @@ export class HudModel implements HudCommandSink {
     // 0x6faeb95a: the automap command does nothing while the player is dead (IsUnitDead 0x6FB55440).
     if (this.hudManager?.isSelfDeadUiLocked113c()) return
     if (this.automap.getMode() === 'off' && this.hudManager) {
-      if (!decideUiOpen113c(this.hudManager.getOpenUiIds113c(), UI_113C.automap).allowed) return
+      const ctx = this.hudManager.getUiOpenContext113c?.()
+      if (!decideUiOpen113c(this.hudManager.getOpenUiIds113c(), UI_113C.automap, ctx).allowed) return
     }
     this.automap.requestVisibilityToggle()
+    if (this.hudManager) {
+      this.hudManager.automapOpen = this.automap.getMode() !== 'off'
+    }
   }
 
   /**
@@ -1287,14 +1317,15 @@ export class HudModel implements HudCommandSink {
 
   /**
    * Toggle corpse loot permission (`0x5D Hostile`, 7B).
-   * Issue #909 R3: PvP hostility (`button = 1`) is disabled and never sends a packet.
+   * `button` is the wire value of C2S `0x5D` byte 1 (1 loot, 2 mute, 3 squelch, 4 hostile; default 4).
+   * The hostile button follows the gates of `D2Client.dll 0x6FB27746..0x6FB2777A` and `0x6FB4E520`.
    */
-  setHostile(targetPlayerId: number, hostile: boolean | number, button = 1): void {
-    setHostileImpl(this, targetPlayerId, hostile, button)
+  setHostile(targetPlayerId: number, hostile: boolean | number, button?: number): boolean {
+    return setHostileImpl(this, targetPlayerId, hostile, button)
   }
 
-  hostile(targetPlayerId: number, hostile: boolean | number, button = 1): void {
-    this.setHostile(targetPlayerId, hostile, button)
+  hostile(targetPlayerId: number, hostile: boolean | number, button?: number): boolean {
+    return this.setHostile(targetPlayerId, hostile, button)
   }
 
   /**

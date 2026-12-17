@@ -1,12 +1,100 @@
 import type { WorldPanelsHud } from '../world-panels.ts'
 import { D2FontRenderer, type D2ColorCode } from '../font.ts'
-import { classifyHandSlotItem, getInventoryLayout, resolvePaperdollSlotBackgroundFill, type InventoryPanel, type PlayerItemRequirementContext, type UiInventoryItem } from '../inventory.ts'
+import { GRID_ITEM_BG_GREEN, GRID_ITEM_BG_RED, canPlayerUseUiItem, classifyHandSlotItem, getInventoryLayout, isUiItemUnidentified, type InventoryPanel, type PlayerItemRequirementContext, type UiInventoryItem } from '../inventory.ts'
 import { requireTbl } from '../../i18n/lang.ts'
+import {
+  hirelingPassesItemClassRestriction113c,
+  resolveHirelingSlotPreviewTint113c,
+  type HirelingSlotPreviewInput113c,
+} from '../../../common/items/hireling-equip-preview-113c.ts'
+import {
+  getItemBaseEquipMeta113c,
+  getItemTypeEquipMeta113c,
+  resolveValidBodySlotsForType113c,
+} from '../../../common/items/equip-req-113c.ts'
+import { getEffectiveItemReqClass } from '../../../common/items/item-bridge.ts'
 import { getTownNpcDescriptorByHcIdx } from '../../../common/units/npc-table.ts'
 import { HIRELING_RECORDS, formatHirelingCandidateLines, resolveHirelingName } from '../../../common/units/hireling-table.ts'
 import { reportMissingArt } from '../../scene/world-renderer.ts'
 import { HIRE_DIALOG_WIDTH, HIRE_DIALOG_HEIGHT, HIRE_LIST_Y_OFFSET, HIRE_VISIBLE_CANDIDATES, HIRE_ROW_HEIGHT, HIRE_SLIDER_X_OFFSET, HIRE_SLIDER_Y_OFFSET, HIRE_TRACK_SEGMENTS, HIRE_CONFIRM_WIDTH, HIRE_CONFIRM_HEIGHT, STONE_BOX_BG_FILL, BUTTON_HOVER_BOX_PAD_X, BUTTON_HOVER_BOX_MIN_W, BUTTON_HOVER_BOX_H, BUTTON_HOVER_TEXT_OFFSET_Y, computeNpcMenuAnchor } from './panel-layout-constants.ts'
 import { drawStoneBoxFrame } from './npc-dialog-menu.ts'
+
+export type NpcConfirmDialogType113c = 1 | 2 | 3 | 4 | 5
+
+export interface NpcConfirmDialogState113c {
+  readonly type: NpcConfirmDialogType113c
+  readonly itemName?: string | undefined
+  readonly cost?: number | undefined
+  readonly anchorX?: number | undefined
+  readonly anchorY?: number | undefined
+  hoveredOption: 0 | 1 | null
+  readonly onConfirm?: (() => void) | undefined
+  readonly onCancel?: (() => void) | undefined
+}
+
+export interface NpcTransactionErrorModalState113c {
+  readonly text: string
+  readonly anchorX?: number | undefined
+  readonly anchorY?: number | undefined
+  readonly fromShop: boolean
+  hoveredContinue: boolean
+  readonly onDismiss?: (() => void) | undefined
+}
+
+export const NPC_CONFIRM_PROMPT_TBL_KEYS_113C: Readonly<Record<NpcConfirmDialogType113c, string>> = {
+  1: 'VerifyTransaction5', // 0x0D14 Buy
+  2: 'VerifyTransaction4', // 0x0D13 Sell
+  3: 'VerifyTransaction8', // 0x0D17 Repair
+  4: 'VerifyTransaction7', // 0x0D16 Identify
+  5: 'VerifyTransaction9', // 0x0D18 Replace Mercenary
+}
+
+export function computeNpcConfirmDialogRect113c(
+  anchorX: number | undefined,
+  anchorY: number | undefined,
+  confirmW: number,
+  confirmH: number,
+  screenWidth: number,
+  screenHeight: number,
+): { x: number; y: number; w: number; h: number } {
+  // D2Client.dll 0x6FAF752E..0x6FAF7553 -> 0x6FB53E40 -> 0x6FB53580:
+  // Cursor-anchored centered on (mouseX, mouseY) and clamped to viewport with 10px margin and 48px bottom bar pad.
+  let cx =
+    anchorX !== undefined
+      ? Math.round(anchorX - confirmW / 2)
+      : Math.floor((screenWidth - confirmW) / 2)
+  let cy =
+    anchorY !== undefined
+      ? Math.round(anchorY - confirmH / 2)
+      : Math.floor(screenHeight / 2) - 110
+  cx = Math.max(10, Math.min(screenWidth - confirmW - 10, cx))
+  cy = Math.max(10, Math.min(screenHeight - 48 - confirmH, cy))
+  return { x: cx, y: cy, w: confirmW, h: confirmH }
+}
+
+/**
+ * `D2Client.dll 0x6FB53E40(x, y, w=0, h=0)`: auto-size NPC transaction confirmation stone box
+ * width to fit the longest `font16` line cleanly inside the stone frame (never overflowing 300 px).
+ */
+export function resolveNpcConfirmDialogWidth113c(
+  font: D2FontRenderer | null | undefined,
+  lines: readonly string[],
+  screenWidth: number,
+): number {
+  let maxTextW = 0
+  for (const line of lines) {
+    if (!line) continue
+    const measured =
+      font && typeof (font as { measureText?: (t: string, f?: string) => number }).measureText === 'function'
+        ? font.measureText(line, 'font16')
+        : line.length * 10
+    if (Number.isFinite(measured) && measured > maxTextW) {
+      maxTextW = measured
+    }
+  }
+  const desired = Math.max(HIRE_CONFIRM_WIDTH, Math.ceil(maxTextW) + 36)
+  return Math.min(Math.max(HIRE_CONFIRM_WIDTH, screenWidth - 16), desired)
+}
 
 /**
  * Test if a point falls within the 1.13c centered Mercenary Hire dialog (0x6faf9440)
@@ -19,7 +107,7 @@ export function isPointInHireMercDialogImpl(
   screenWidth: number = this.viewportWidth,
   screenHeight: number = this.viewportHeight,
 ): boolean {
-  if (this._activePanel !== 'hire') return false
+  if (this._activePanel !== 'hire' && !this.replaceMercConfirmOpen) return false
   const dialogX = Math.floor((screenWidth - HIRE_DIALOG_WIDTH) / 2)
   const dialogY = Math.floor(screenHeight / 2) - 195
   const inHireDialog =
@@ -28,13 +116,25 @@ export function isPointInHireMercDialogImpl(
     logicalY >= dialogY &&
     logicalY <= dialogY + HIRE_DIALOG_HEIGHT
   if (this.replaceMercConfirmOpen) {
-    const cx = Math.floor((screenWidth - HIRE_CONFIRM_WIDTH) / 2)
-    const cy = Math.floor(screenHeight / 2) - 110
+    const validFont = this.font ?? this.defaultFont
+    const confirmW = resolveNpcConfirmDialogWidth113c(
+      validFont,
+      [requireTbl('VerifyTransaction9', this.lang)],
+      screenWidth,
+    )
+    const rect = computeNpcConfirmDialogRect113c(
+      this.replaceMercConfirmAnchor?.x,
+      this.replaceMercConfirmAnchor?.y,
+      confirmW,
+      HIRE_CONFIRM_HEIGHT,
+      screenWidth,
+      screenHeight,
+    )
     const inConfirmDialog =
-      logicalX >= cx &&
-      logicalX <= cx + HIRE_CONFIRM_WIDTH &&
-      logicalY >= cy &&
-      logicalY <= cy + HIRE_CONFIRM_HEIGHT
+      logicalX >= rect.x &&
+      logicalX <= rect.x + rect.w &&
+      logicalY >= rect.y &&
+      logicalY <= rect.y + rect.h
     return inConfirmDialog || inHireDialog
   }
   return inHireDialog
@@ -51,9 +151,23 @@ export function handleHireMercMoveImpl(
 ): void {
   if (this._activePanel !== 'hire') return
   if (this.replaceMercConfirmOpen) {
-    const cx = Math.floor((screenWidth - HIRE_CONFIRM_WIDTH) / 2)
-    const cy = Math.floor(screenHeight / 2) - 110
-    if (logicalX >= cx + 50 && logicalX <= cx + HIRE_CONFIRM_WIDTH - 50) {
+    const validFont = this.font ?? this.defaultFont
+    const confirmW = resolveNpcConfirmDialogWidth113c(
+      validFont,
+      [requireTbl('VerifyTransaction9', this.lang)],
+      screenWidth,
+    )
+    const rect = computeNpcConfirmDialogRect113c(
+      this.replaceMercConfirmAnchor?.x,
+      this.replaceMercConfirmAnchor?.y,
+      confirmW,
+      HIRE_CONFIRM_HEIGHT,
+      screenWidth,
+      screenHeight,
+    )
+    const cx = rect.x
+    const cy = rect.y
+    if (logicalX >= cx + 20 && logicalX <= cx + rect.w - 20) {
       if (logicalY >= cy + 90 && logicalY <= cy + 115) {
         this.hireConfirmHoveredOption = 0
         return
@@ -106,7 +220,7 @@ export function handleHireMercMoveImpl(
  * Handle mouse wheel scrolling in the Mercenary Hire dialog.
  */
 export function handleHireWheelImpl(this: WorldPanelsHud, deltaY: number): boolean {
-  if (this._activePanel !== 'hire') return false
+  if (this._activePanel !== 'hire' && !this.replaceMercConfirmOpen) return false
   const candidates = (this.mercHireList?.length ? this.mercHireList : this.hireList) ?? []
   if (candidates.length <= HIRE_VISIBLE_CANDIDATES) return false
   const maxScroll = candidates.length - HIRE_VISIBLE_CANDIDATES
@@ -137,7 +251,7 @@ export function handleHireMercClickImpl(
   screenWidth: number = this.viewportWidth,
   screenHeight: number = this.viewportHeight,
 ): boolean {
-  if (this._activePanel !== 'hire') return false
+  if (this._activePanel !== 'hire' && !this.replaceMercConfirmOpen) return false
 
   const npcId = Number(
     this._npcMenu?.npcUnitId ?? this._npcMenu?.npcId ?? this.activeNpcId ?? this.vendorNpcId ?? 0,
@@ -145,13 +259,38 @@ export function handleHireMercClickImpl(
 
   // Confirmation dialog click
   if (this.replaceMercConfirmOpen) {
-    const cx = Math.floor((screenWidth - HIRE_CONFIRM_WIDTH) / 2)
-    const cy = Math.floor(screenHeight / 2) - 110
-    if (logicalX >= cx + 50 && logicalX <= cx + HIRE_CONFIRM_WIDTH - 50) {
+    const validFont = this.font ?? this.defaultFont
+    const warnText = requireTbl('VerifyTransaction9', this.lang)
+    const confirmW = resolveNpcConfirmDialogWidth113c(validFont, [warnText], screenWidth)
+    const rect = computeNpcConfirmDialogRect113c(
+      this.replaceMercConfirmAnchor?.x,
+      this.replaceMercConfirmAnchor?.y,
+      confirmW,
+      HIRE_CONFIRM_HEIGHT,
+      screenWidth,
+      screenHeight,
+    )
+    const cx = rect.x
+    const cy = rect.y
+    const inBox =
+      logicalX >= cx &&
+      logicalX <= cx + rect.w &&
+      logicalY >= cy &&
+      logicalY <= cy + rect.h
+    if (!inBox) {
+      // D2Client.dll 0x6FAF754C -> 0x6FAF61D0: outside click dismisses confirmation dialog.
+      this.replaceMercConfirmOpen = false
+      this.replaceMercConfirmAnchor = null
+      this.pendingHireCandidate = null
+      this.hireConfirmHoveredOption = null
+      return true
+    }
+    if (logicalX >= cx + 20 && logicalX <= cx + rect.w - 20) {
       if (logicalY >= cy + 90 && logicalY <= cy + 115) {
         // Yes -> dispatch hire
         const cand = this.pendingHireCandidate
         this.replaceMercConfirmOpen = false
+        this.replaceMercConfirmAnchor = null
         this.pendingHireCandidate = null
         this._activePanel = 'none'
         this._npcMenu = null
@@ -165,6 +304,7 @@ export function handleHireMercClickImpl(
       if (logicalY >= cy + 116 && logicalY <= cy + 140) {
         // No -> close confirm, keep hire open
         this.replaceMercConfirmOpen = false
+        this.replaceMercConfirmAnchor = null
         this.pendingHireCandidate = null
         return true
       }
@@ -185,15 +325,24 @@ export function handleHireMercClickImpl(
     this._activePanel = 'none'
     this.hireSelectedIndex = -1
     this.hireHoveredIndex = null
+    // D2Client.dll 0x6FAF9440: returning from Hire dialog preserves saved NpcMenuContext
+    // (questFlags, playerLevel, expansion, hasDeadMercenary, difficulty) without replaying greeting.
     if (this._hireOriginNpc) {
       this.openNpcMenu(
         this._hireOriginNpc.descriptor,
         this._hireOriginNpc.x,
         this._hireOriginNpc.y,
         this._hireOriginNpc.npcId,
+        { ...(this._hireOriginNpc.context ?? {}), suppressGreeting: true },
       )
     } else if (this._npcMenu?.descriptor) {
-      this.openNpcMenu(this._npcMenu.descriptor, this._npcMenu.x, this._npcMenu.y, npcId)
+      this.openNpcMenu(
+        this._npcMenu.descriptor,
+        this._npcMenu.x,
+        this._npcMenu.y,
+        npcId,
+        { ...(this._npcMenu.context ?? {}), suppressGreeting: true },
+      )
     } else if (this.activeNpcId !== null) {
       const desc = getTownNpcDescriptorByHcIdx(this.activeNpcId)
       if (desc) {
@@ -270,6 +419,7 @@ export function handleHireMercClickImpl(
       if (hasExistingMerc) {
         if (this.hireSelectedIndex === candIdx) {
           this.replaceMercConfirmOpen = true
+          this.replaceMercConfirmAnchor = { x: logicalX, y: logicalY }
           this.pendingHireCandidate = cand
           return true
         }
@@ -363,12 +513,12 @@ export function drawHireMercDialogImpl(
   // 1. Outer carved stone frame (490x350)
   drawStoneBoxFrame(ctx, dialogX, dialogY, HIRE_DIALOG_WIDTH, HIRE_DIALOG_HEIGHT, boxPiecesImg)
 
-  // 2. Title Line: "Your Gold: %d     Hire which Mercenary?" (ItemDesc1s)
+  // 2. Title Line: "Your Gold: %d     Hire which Mercenary?" (ItemDesc1s, D2Client.dll 0x6FAF9597: color = 4 gold)
   const totalGold = (this.playerGold ?? 0) + (this.stashGold ?? 0)
   const rawTitleFmt = requireTbl('ItemDesc1s', this.lang)
   const titleText = rawTitleFmt.replace('%d', String(totalGold))
 
-  drawHireText(titleText, dialogX + Math.floor(HIRE_DIALOG_WIDTH / 2), dialogY + 21, 'white', 'center')
+  drawHireText(titleText, dialogX + Math.floor(HIRE_DIALOG_WIDTH / 2), dialogY + 21, 'gold', 'center')
 
   // 3. Candidate List
   const candidates = (this.mercHireList?.length ? this.mercHireList : this.hireList) ?? []
@@ -436,8 +586,8 @@ export function drawHireMercDialogImpl(
     }
   }
 
-  // 5. Bottom Cancel option at y = dialogY + 315
-  const cancelText = requireTbl('Back', this.lang)
+  // 5. Bottom Cancel option at y = dialogY + 315 (D2Client.dll 0x6FAF95B0: TBL 0x0D48 lowercasecancel)
+  const cancelText = requireTbl('lowercasecancel', this.lang)
   const cancelColor = this.hireHoveredIndex === -1 ? 'blue' : 'white'
   drawHireText(cancelText, dialogX + Math.floor(HIRE_DIALOG_WIDTH / 2), dialogY + 315, cancelColor, 'center')
 
@@ -493,10 +643,24 @@ export function drawHireConfirmDialogImpl(
 ): void {
   const validFont = this.assertHireDialogFont(font)
   const validBoxPiecesImg = this.assertValidUiImage(boxPiecesImg, 'boxPiecesImg')
-  const confirmW = HIRE_CONFIRM_WIDTH
-  const confirmH = HIRE_CONFIRM_HEIGHT
-  const cx = Math.floor((screenWidth - confirmW) / 2)
-  const cy = Math.floor(screenHeight / 2) - 110
+  // D2Client.dll 0x6FAF7500 (type 5): cursor-anchored stone confirm box, prompt 0x0D18 in gold font16 centered,
+  // Yes (0x0D10) and No (0x0D11) in white/blue font16 centered.
+  // D2Client.dll 0x6FB53E40(x, y, w=0, h=0): auto-size box width to fit font16 prompt text.
+  const warnText = requireTbl('VerifyTransaction9', this.lang)
+  const measuredConfirmW = resolveNpcConfirmDialogWidth113c(validFont, [warnText], screenWidth)
+  const rect = computeNpcConfirmDialogRect113c(
+    this.replaceMercConfirmAnchor?.x,
+    this.replaceMercConfirmAnchor?.y,
+    measuredConfirmW,
+    HIRE_CONFIRM_HEIGHT,
+    screenWidth,
+    screenHeight,
+  )
+  const cx = rect.x
+  const cy = rect.y
+  const confirmW = rect.w
+  const confirmH = rect.h
+  const centerX = cx + Math.floor(confirmW / 2)
 
   const drawConfirmText = (
     text: string,
@@ -515,23 +679,282 @@ export function drawHireConfirmDialogImpl(
   // Frame
   drawStoneBoxFrame(ctx, cx, cy, confirmW, confirmH, validBoxPiecesImg)
 
-  // Warning text: "This Mercenary will replace your current one." (VerifyTransaction9)
-  const warnText = requireTbl('VerifyTransaction9', this.lang)
-  if (typeof validFont.measureText === 'function') {
-    this.drawWrappedText(ctx, validFont, warnText, cx + 24, cy + 32, confirmW - 48, 16, 4, 'fontformal12')
-  } else {
-    validFont.drawText(ctx, warnText, cx + 24, cy + 32, { font: 'fontformal12', color: 'white', align: 'left' })
-  }
+  // Warning text: "This Mercenary will replace your current one." (VerifyTransaction9, 0x0D18, color=4 gold, font16)
+  drawConfirmText(warnText, centerX, cy + 44, 'gold', 'center')
 
-  // Option 1: Yes
+  // Option 1: Yes (0x0D10)
   const yesText = requireTbl('VerifyTransaction1', this.lang)
   const yesColor = this.hireConfirmHoveredOption === 0 ? 'blue' : 'white'
-  drawConfirmText(yesText, cx + Math.floor(confirmW / 2), cy + 104, yesColor, 'center')
+  drawConfirmText(yesText, centerX, cy + 104, yesColor, 'center')
 
-  // Option 2: No
+  // Option 2: No (0x0D11)
   const noText = requireTbl('VerifyTransaction2', this.lang)
   const noColor = this.hireConfirmHoveredOption === 1 ? 'blue' : 'white'
-  drawConfirmText(noText, cx + Math.floor(confirmW / 2), cy + 128, noColor, 'center')
+  drawConfirmText(noText, centerX, cy + 128, noColor, 'center')
+}
+
+/**
+ * `D2Client.dll 0x6FAF7500` (eNpcUiState = 4):
+ * Draws the cursor-anchored modal transaction confirmation dialog for types 1..5:
+ * - Types 1..4 (Buy 0x0D14 / Sell 0x0D13 / Repair 0x0D17 / Identify 0x0D16):
+ *   prompt + first line of itemName (truncated at '\n') + TBL 0x0D12 ('Gold:') + cost, all in gold font16,
+ *   plus selectable Yes (0x0D10) / No (0x0D11) lines.
+ * - Type 5 (Replace Mercenary 0x0D18): prompt in gold font16 centered, plus Yes (0x0D10) / No (0x0D11).
+ */
+export function drawNpcConfirmDialogImpl(
+  this: WorldPanelsHud,
+  ctx: CanvasRenderingContext2D,
+  font: D2FontRenderer | null | undefined,
+  boxPiecesImg: HTMLImageElement | null | undefined,
+  screenWidth: number = this.viewportWidth,
+  screenHeight: number = this.viewportHeight,
+): void {
+  const dlg = this.npcConfirmDialog
+  if (!dlg) return
+  const validFont = font ?? this.font ?? this.defaultFont
+  const img = boxPiecesImg !== undefined ? boxPiecesImg : this.getBoxPiecesImage()
+  const promptKey = NPC_CONFIRM_PROMPT_TBL_KEYS_113C[dlg.type]
+  const promptText = requireTbl(promptKey, this.lang)
+  const rawName = dlg.itemName ?? ''
+  const nlIdx = rawName.indexOf('\n')
+  const firstLine = nlIdx >= 0 ? rawName.slice(0, nlIdx) : rawName
+  const confirmW = resolveNpcConfirmDialogWidth113c(
+    validFont,
+    dlg.type === 5 ? [promptText] : [promptText, firstLine],
+    screenWidth,
+  )
+  const confirmH = dlg.type === 5 ? HIRE_CONFIRM_HEIGHT : 176
+  const rect = computeNpcConfirmDialogRect113c(
+    dlg.anchorX,
+    dlg.anchorY,
+    confirmW,
+    confirmH,
+    screenWidth,
+    screenHeight,
+  )
+  const cx = rect.x
+  const cy = rect.y
+  const centerX = cx + Math.floor(confirmW / 2)
+
+  if (img) {
+    drawStoneBoxFrame(ctx, cx, cy, confirmW, confirmH, img)
+  } else {
+    ctx.fillStyle = STONE_BOX_BG_FILL
+    ctx.fillRect(cx, cy, confirmW, confirmH)
+  }
+
+  validFont.drawText(ctx, promptText, centerX, cy + 28, { font: 'font16', color: 'gold', align: 'center' })
+
+  if (dlg.type !== 5) {
+    // 0x6FAF7698..0x6FAF76CF: first line of item name truncated at '\n' (0x0A) in gold font16.
+    if (firstLine.length > 0) {
+      validFont.drawText(ctx, firstLine, centerX, cy + 52, { font: 'font16', color: 'gold', align: 'center' })
+    }
+    // 0x6FAF7742..0x6FAF7778: TBL 0x0D12 ('Gold:') + numeric cost in gold font16.
+    const goldLabel = requireTbl('VerifyTransaction3', this.lang)
+    validFont.drawText(ctx, goldLabel, centerX, cy + 74, { font: 'font16', color: 'gold', align: 'center' })
+    validFont.drawText(ctx, String(Math.max(0, Math.trunc(dlg.cost ?? 0))), centerX, cy + 94, {
+      font: 'font16',
+      color: 'gold',
+      align: 'center',
+    })
+  }
+
+  const yesY = dlg.type === 5 ? cy + 104 : cy + 126
+  const noY = dlg.type === 5 ? cy + 128 : cy + 150
+  validFont.drawText(ctx, requireTbl('VerifyTransaction1', this.lang), centerX, yesY, {
+    font: 'font16',
+    color: dlg.hoveredOption === 0 ? 'blue' : 'white',
+    align: 'center',
+  })
+  validFont.drawText(ctx, requireTbl('VerifyTransaction2', this.lang), centerX, noY, {
+    font: 'font16',
+    color: dlg.hoveredOption === 1 ? 'blue' : 'white',
+    align: 'center',
+  })
+}
+
+export function handleNpcConfirmMoveImpl(
+  this: WorldPanelsHud,
+  logicalX: number,
+  logicalY: number,
+  screenWidth: number = this.viewportWidth,
+  screenHeight: number = this.viewportHeight,
+): void {
+  const dlg = this.npcConfirmDialog
+  if (!dlg) return
+  const validFont = this.font ?? this.defaultFont
+  const promptText = requireTbl(NPC_CONFIRM_PROMPT_TBL_KEYS_113C[dlg.type], this.lang)
+  const rawName = dlg.itemName ?? ''
+  const nlIdx = rawName.indexOf('\n')
+  const firstLine = nlIdx >= 0 ? rawName.slice(0, nlIdx) : rawName
+  const confirmW = resolveNpcConfirmDialogWidth113c(
+    validFont,
+    dlg.type === 5 ? [promptText] : [promptText, firstLine],
+    screenWidth,
+  )
+  const confirmH = dlg.type === 5 ? HIRE_CONFIRM_HEIGHT : 176
+  const rect = computeNpcConfirmDialogRect113c(
+    dlg.anchorX,
+    dlg.anchorY,
+    confirmW,
+    confirmH,
+    screenWidth,
+    screenHeight,
+  )
+  const yesTop = dlg.type === 5 ? rect.y + 90 : rect.y + 112
+  const noTop = dlg.type === 5 ? rect.y + 116 : rect.y + 136
+  if (logicalX >= rect.x + 20 && logicalX <= rect.x + confirmW - 20) {
+    if (logicalY >= yesTop && logicalY < noTop) {
+      dlg.hoveredOption = 0
+      return
+    }
+    if (logicalY >= noTop && logicalY <= noTop + 24) {
+      dlg.hoveredOption = 1
+      return
+    }
+  }
+  dlg.hoveredOption = null
+}
+
+export function handleNpcConfirmClickImpl(
+  this: WorldPanelsHud,
+  logicalX: number,
+  logicalY: number,
+  screenWidth: number = this.viewportWidth,
+  screenHeight: number = this.viewportHeight,
+): boolean {
+  const dlg = this.npcConfirmDialog
+  if (!dlg) return false
+  const validFont = this.font ?? this.defaultFont
+  const promptText = requireTbl(NPC_CONFIRM_PROMPT_TBL_KEYS_113C[dlg.type], this.lang)
+  const rawName = dlg.itemName ?? ''
+  const nlIdx = rawName.indexOf('\n')
+  const firstLine = nlIdx >= 0 ? rawName.slice(0, nlIdx) : rawName
+  const confirmW = resolveNpcConfirmDialogWidth113c(
+    validFont,
+    dlg.type === 5 ? [promptText] : [promptText, firstLine],
+    screenWidth,
+  )
+  const confirmH = dlg.type === 5 ? HIRE_CONFIRM_HEIGHT : 176
+  const rect = computeNpcConfirmDialogRect113c(
+    dlg.anchorX,
+    dlg.anchorY,
+    confirmW,
+    confirmH,
+    screenWidth,
+    screenHeight,
+  )
+  const inBox =
+    logicalX >= rect.x &&
+    logicalX <= rect.x + rect.w &&
+    logicalY >= rect.y &&
+    logicalY <= rect.y + rect.h
+  if (!inBox) {
+    // 0x6FAF754C: outside-click callback 0x6FAF61D0 cancels dialog.
+    this.npcConfirmDialog = null
+    dlg.onCancel?.()
+    return true
+  }
+  const yesTop = dlg.type === 5 ? rect.y + 90 : rect.y + 112
+  const noTop = dlg.type === 5 ? rect.y + 116 : rect.y + 136
+  if (logicalY >= yesTop && logicalY < noTop) {
+    this.npcConfirmDialog = null
+    dlg.onConfirm?.()
+    return true
+  }
+  if (logicalY >= noTop && logicalY <= noTop + 24) {
+    this.npcConfirmDialog = null
+    dlg.onCancel?.()
+    return true
+  }
+  return true
+}
+
+/**
+ * `D2Client.dll 0x6FAFB420` (eNpcUiState=0x0C) & `0x6FAFB5D0` (eNpcUiState=6):
+ * Draws the S2C 0x2A transaction failure modal popup with red (`color = 1`) text
+ * and a selectable TBL `0x0D4B` (`'string#3403'`, `"Continue"` / `"繼續"`) button.
+ */
+export function drawNpcTransactionErrorModalImpl(
+  this: WorldPanelsHud,
+  ctx: CanvasRenderingContext2D,
+  font: D2FontRenderer | null | undefined,
+  boxPiecesImg: HTMLImageElement | null | undefined,
+  screenWidth: number = this.viewportWidth,
+  screenHeight: number = this.viewportHeight,
+): void {
+  const modal = this.npcTransactionErrorModal
+  if (!modal) return
+  const validFont = font ?? this.font ?? this.defaultFont
+  const img = boxPiecesImg !== undefined ? boxPiecesImg : this.getBoxPiecesImage()
+  const boxW = 340
+  const boxH = 112
+  const rect = computeNpcConfirmDialogRect113c(
+    modal.anchorX,
+    modal.anchorY,
+    boxW,
+    boxH,
+    screenWidth,
+    screenHeight,
+  )
+  const centerX = rect.x + Math.floor(boxW / 2)
+  if (img) {
+    drawStoneBoxFrame(ctx, rect.x, rect.y, boxW, boxH, img)
+  } else {
+    ctx.fillStyle = STONE_BOX_BG_FILL
+    ctx.fillRect(rect.x, rect.y, boxW, boxH)
+  }
+  validFont.drawText(ctx, modal.text, centerX, rect.y + 40, {
+    font: 'font16',
+    color: 'red',
+    align: 'center',
+  })
+  const continueText = requireTbl('string#3403', this.lang)
+  validFont.drawText(ctx, continueText, centerX, rect.y + 84, {
+    font: 'font16',
+    color: modal.hoveredContinue ? 'blue' : 'white',
+    align: 'center',
+  })
+}
+
+export function handleNpcTransactionErrorMoveImpl(
+  this: WorldPanelsHud,
+  logicalX: number,
+  logicalY: number,
+  screenWidth: number = this.viewportWidth,
+  screenHeight: number = this.viewportHeight,
+): void {
+  const modal = this.npcTransactionErrorModal
+  if (!modal) return
+  const boxW = 340
+  const boxH = 112
+  const rect = computeNpcConfirmDialogRect113c(
+    modal.anchorX,
+    modal.anchorY,
+    boxW,
+    boxH,
+    screenWidth,
+    screenHeight,
+  )
+  modal.hoveredContinue =
+    logicalX >= rect.x + 20 &&
+    logicalX <= rect.x + boxW - 20 &&
+    logicalY >= rect.y + 66 &&
+    logicalY <= rect.y + 94
+}
+
+export function handleNpcTransactionErrorClickImpl(
+  this: WorldPanelsHud,
+  _logicalX: number,
+  _logicalY: number,
+): boolean {
+  const modal = this.npcTransactionErrorModal
+  if (!modal) return false
+  // D2Client.dll 0x6FAFB4E4 & 0x6FAFB520: both Continue and outside-click dismiss [0x6FBC975B].
+  this.npcTransactionErrorModal = null
+  modal.onDismiss?.()
+  return true
 }
 /**
  * Draw the authentic Diablo II v1.13c Mercenary (Hireling / Pet) Screen (`D2Client.dll` `UI_DrawMercScreen` @ `0x6fb4ae80`).
@@ -546,6 +969,23 @@ export function drawHireConfirmDialogImpl(
  *   - `rArm` (`slot 4`): `ox + 20, oy + 47, w: 55, h: 112`
  *   - `lArm` (`slot 5`): `ox + 251, oy + 47, w: 55, h: 112`
  */
+/**
+ * `D2Lang#10002` (`0x6FC09C35`, called at `D2Client.dll 0x6FB3EFFC`):
+ * formats signed integer mercenary stat values with comma thousands separators (`1,234,567`, `-100`).
+ */
+export function formatMercStatNumber113c(value: number): string {
+  const n = Number.isFinite(value) ? Math.trunc(value) : 0
+  const neg = n < 0
+  const digits = String(Math.abs(n))
+  let out = ''
+  for (let i = 0; i < digits.length; i++) {
+    const rem = digits.length - i
+    if (i > 0 && rem % 3 === 0) out += ','
+    out += digits[i]
+  }
+  return neg ? `-${out}` : out
+}
+
 export function drawMercenaryPanelImpl(
   this: WorldPanelsHud,
   ctx: CanvasRenderingContext2D,
@@ -655,7 +1095,7 @@ export function drawMercenaryPanelImpl(
     str,
     dex,
   }
-  const hasCursorItem = Boolean((assets?.inventory ?? this.activePlayerInventory)?.cursorItem)
+  const cursorItem = (assets?.inventory ?? this.activePlayerInventory)?.cursorItem ?? null
 
   const equipSlots: ReadonlyArray<{
     readonly x: number
@@ -663,6 +1103,7 @@ export function drawMercenaryPanelImpl(
     readonly w: number
     readonly h: number
     readonly item: UiInventoryItem | null
+    readonly bodyLoc: 1 | 3 | 4 | 5
     readonly phantom2H?: UiInventoryItem | null | undefined
   }> = [
     {
@@ -671,6 +1112,7 @@ export function drawMercenaryPanelImpl(
       w: hireLayout.slots.head.width,
       h: hireLayout.slots.head.height,
       item: headItem,
+      bodyLoc: 1,
     },
     {
       x: hireLayout.slots.torso.left + hOx,
@@ -678,6 +1120,7 @@ export function drawMercenaryPanelImpl(
       w: hireLayout.slots.torso.width,
       h: hireLayout.slots.torso.height,
       item: bodyItem,
+      bodyLoc: 3,
     },
     {
       x: hireLayout.slots.rArm.left + hOx,
@@ -685,6 +1128,7 @@ export function drawMercenaryPanelImpl(
       w: hireLayout.slots.rArm.width,
       h: hireLayout.slots.rArm.height,
       item: weaponItem,
+      bodyLoc: 4,
       phantom2H: !weaponItem && isLeft2H ? shieldItem : null,
     },
     {
@@ -693,10 +1137,13 @@ export function drawMercenaryPanelImpl(
       w: hireLayout.slots.lArm.width,
       h: hireLayout.slots.lArm.height,
       item: shieldItem,
+      bodyLoc: 5,
       phantom2H: !shieldItem && isRight2H ? weaponItem : null,
     },
   ]
 
+  // D2Client.dll 0x6FB452A0..0x6FB453A2: the mercenary equipped-item pass draws the item cel only
+  // (`0x6FB1B5A0`); it never fills a requirement or hover backdrop (no `[0x6FBBB330..0x6FBBB334]` read).
   for (const slot of equipSlots) {
     if (slot.item) {
       const isHovered =
@@ -704,14 +1151,6 @@ export function drawMercenaryPanelImpl(
         (this.hoveredMercItem?.item?.id !== undefined &&
           String(this.hoveredMercItem.item.id) ===
             String((slot.item as any).id ?? (slot.item as any).itemId))
-      const slotFill = resolvePaperdollSlotBackgroundFill(slot.item, mercReqCtx, {
-        isHovered,
-        hasCursorItem,
-      })
-      if (slotFill) {
-        ctx.fillStyle = slotFill
-        ctx.fillRect(slot.x + 1, slot.y + 1, slot.w - 2, slot.h - 2)
-      }
       this.drawItemSprite(ctx, slot.item, slot.x, slot.y, slot.w, slot.h, itemsAtlasImg, isHovered)
     } else if (slot.phantom2H) {
       ctx.save()
@@ -719,6 +1158,21 @@ export function drawMercenaryPanelImpl(
       this.drawItemSprite(ctx, slot.phantom2H, slot.x, slot.y, slot.w, slot.h, itemsAtlasImg, false)
       ctx.restore()
     }
+  }
+
+  // D2Client.dll 0x6FB3E8E0 (called at 0x6FB4AFFB, after the item pass): cursor-item eligibility
+  // preview over the hovered slot, occupied or not. Rect = (left, top, left + width, top + height).
+  const previewSlot = equipSlots.find(slot => slot.bodyLoc === this.hoveredMercBodyLoc)
+  if (cursorItem && previewSlot && m) {
+    const tint = resolveHirelingSlotPreviewTint113c(
+      buildHirelingSlotPreviewInput(cursorItem, previewSlot.bodyLoc, {
+        expansion: this.gameExpansion,
+        mercClassId: Number(m.classId ?? m.hcIdx),
+        mercReqCtx,
+      }),
+    )
+    ctx.fillStyle = tint === 'green' ? GRID_ITEM_BG_GREEN : GRID_ITEM_BG_RED
+    ctx.fillRect(previewSlot.x, previewSlot.y, previewSlot.w, previewSlot.h)
   }
 
   // 5. D2Client.dll `0x6fb4afc1` (`buysellbtn.dc6` frame 10/11 at `ox + 272, oy + 385`;
@@ -827,7 +1281,9 @@ export function drawMercenaryPanelImpl(
     align: 'left',
   })
 
-  // 8. D2Client.dll `0x6fb3ea20` (`.data` @ `0x6fb91210`): 12 dynamic stat readouts (`font16` -> `font6` overflow fallback)
+  // 8. D2Client.dll `0x6fb3ea20` (`.data` @ `0x6fb91210`): 12 dynamic stat readouts
+  //    Font 0 (`font8`) by default (`0x6fb3ea2e`/`0x6fb3f001`), shrinking to Font 6 (`font6`) + `y += 1`
+  //    on overflow (`0x6fb3f024..0x6fb3f03e`); integer stats formatted via D2Lang#10002 (`0x6fb3effc`).
   const maxLife = getStatVal(7, 'maxHp', m.maxLife ?? m.maxHp, 100)
   const rawLifePct = Number(m.lifePct ?? 128) || 0
   const lifePctScale =
@@ -836,7 +1292,7 @@ export function drawMercenaryPanelImpl(
     6,
     'hp',
     m.life ?? m.hp,
-    Math.round((rawLifePct / lifePctScale) * maxLife),
+    Math.trunc((rawLifePct * maxLife) / lifePctScale),
   )
   const exp = Number(m.experience || m.exp || getStatVal(13, 'experience', undefined, 0)) || 0
 
@@ -881,8 +1337,8 @@ export function drawMercenaryPanelImpl(
     maxW: number,
     color: D2ColorCode,
   ) => {
-    const overflow = maxW > 0 && font.measureText(text, 'font16') > maxW
-    const chosenFont = overflow ? 'font6' : 'font16'
+    const overflow = maxW > 0 && font.measureText(text, 'font8') > maxW
+    const chosenFont = overflow ? 'font6' : 'font8'
     const drawY = oy + relY - (overflow ? 1 : 2)
     font.drawText(ctx, text, ox + relX, drawY, {
       font: chosenFont,
@@ -891,17 +1347,54 @@ export function drawMercenaryPanelImpl(
     })
   }
 
-  drawMercStatVal(String(exp), 120, 254, 'right', 0, 'white')
-  drawMercStatVal(String(mLevel), 175, 254, 'right', 0, 'white')
-  drawMercStatVal(String(nextExp), 305, 254, 'right', 0, 'white')
+  drawMercStatVal(formatMercStatNumber113c(exp), 120, 254, 'right', 0, 'white')
+  drawMercStatVal(formatMercStatNumber113c(mLevel), 175, 254, 'right', 0, 'white')
+  drawMercStatVal(formatMercStatNumber113c(nextExp), 305, 254, 'right', 0, 'white')
   drawMercStatVal(`${life} / ${maxLife}`, 258, 215, 'center', 0, lifeColor)
-  drawMercStatVal(String(str), 154, 282, 'right', 48, strColor)
-  drawMercStatVal(String(dex), 154, 306, 'right', 48, dexColor)
+  drawMercStatVal(formatMercStatNumber113c(str), 154, 282, 'right', 48, strColor)
+  drawMercStatVal(formatMercStatNumber113c(dex), 154, 306, 'right', 48, dexColor)
   drawMercStatVal(`${minDmg}-${maxDmg}`, 154, 330, 'right', 48, dmgColor)
-  drawMercStatVal(String(def), 154, 354, 'right', 48, defColor)
-  drawMercStatVal(String(fr), 309, 282, 'right', 48, frColor)
-  drawMercStatVal(String(cr), 309, 306, 'right', 48, crColor)
-  drawMercStatVal(String(lr), 309, 330, 'right', 48, lrColor)
-  drawMercStatVal(String(pr), 309, 354, 'right', 48, prColor)
+  drawMercStatVal(formatMercStatNumber113c(def), 154, 354, 'right', 48, defColor)
+  drawMercStatVal(formatMercStatNumber113c(fr), 309, 282, 'right', 48, frColor)
+  drawMercStatVal(formatMercStatNumber113c(cr), 309, 306, 'right', 48, crColor)
+  drawMercStatVal(formatMercStatNumber113c(lr), 309, 330, 'right', 48, lrColor)
+  drawMercStatVal(formatMercStatNumber113c(pr), 309, 354, 'right', 48, prColor)
   drawCloseHoverTooltip()
+}
+
+/**
+ * Gathers the inputs of `D2Client.dll 0x6FB3E949..0x6FB3E99B` for a cursor item over a mercenary slot.
+ * An item whose base or type row is unknown has no body location and no type, so it previews red.
+ */
+export function buildHirelingSlotPreviewInput(
+  item: UiInventoryItem,
+  bodyLoc: 1 | 3 | 4 | 5,
+  ctx: {
+    readonly expansion: boolean
+    readonly mercClassId: number
+    readonly mercReqCtx: PlayerItemRequirementContext
+  },
+): HirelingSlotPreviewInput113c {
+  const base = getItemBaseEquipMeta113c((item.code ?? '').trim().toLowerCase())
+  const typeMeta = base ? getItemTypeEquipMeta113c(base.type) : undefined
+  const flags = item.rawItem?.flags as { readonly broken?: boolean } | undefined
+  const broken =
+    flags?.broken === true ||
+    (item.durability !== undefined && item.durability.max > 0 && item.durability.current <= 0)
+  // D2Common #10244 against the mercenary: level / strength / dexterity, then the class clause
+  // (0x6FD77028..0x6FD77062).
+  const meetsRequirements =
+    canPlayerUseUiItem(item, { ...ctx.mercReqCtx, classCode: undefined }, 'trade') &&
+    hirelingPassesItemClassRestriction113c(getEffectiveItemReqClass(item), ctx.mercClassId)
+  return {
+    expansion: ctx.expansion,
+    identified: !isUiItemUnidentified(item),
+    broken,
+    typeCodes: base ? [base.type, base.type2] : [],
+    twoHanded: base?.twoHanded === true,
+    mercClassId: ctx.mercClassId,
+    meetsRequirements,
+    // D2Common #10217 (0x6FD74C80): slots 1/3/4/5 match on BodyLoc1 / BodyLoc2 equality.
+    bodyLocMatches: resolveValidBodySlotsForType113c(typeMeta, false).includes(bodyLoc),
+  }
 }

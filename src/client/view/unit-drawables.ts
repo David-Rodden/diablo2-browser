@@ -252,9 +252,18 @@ export interface RenderableUnitInput {
   readonly missileLightRadius?: number | undefined
   /** Missiles: created with param flag 0x4000, so 0x6FB630F0 made no light for it (0x6FB6365B `test ah,0x40`). */
   readonly missileNoLight?: boolean | undefined
+  /** Missiles: `D2Client.dll 0x6FB63535` / `0x6FB6186D` (`dwFlagsEx & 0x40000` while `elapsed <= InitSteps`). */
+  readonly clientInitStepsFlag?: boolean | undefined
+  /** Missiles: 3D trajectory projected screen X/Y pixel offsets (`D2Client.dll 0x6FB781EC..0x6FB78202 -> D2Common.#10132`). */
+  readonly trajScreenOffsetX?: number | undefined
+  readonly trajScreenOffsetY?: number | undefined
   readonly portalOwnerName?: string | undefined
   readonly portalAreaId?: number | undefined
   readonly isPartyMember?: boolean | undefined
+  /** `D2Client.dll 0x6FB11490` / `0x6FB70450`: mutual/outgoing hostility with local player. */
+  readonly isHostile?: boolean | undefined
+  /** `D2Client.dll 0x6FB116F8`: player corpse owner GUID (`D2Common.#11134`). */
+  readonly corpseOwnerId?: number | undefined
   /** Stat 89 item_lightradius of the player: radius 13 + v, ≤ 0 → unchanged (0x6fac8bc0). */
   readonly playerLightRadiusBonus?: number | undefined
   /** Stat 90 item_lightcolor of the player: 0 → white, else 0xRRGGBB (0x6fac89a0). */
@@ -348,6 +357,10 @@ export interface SceneUnitDrawable {
   readonly portalOwnerName?: string | undefined
   readonly portalAreaId?: number | undefined
   readonly isPartyMember?: boolean | undefined
+  /** `D2Client.dll 0x6FB11490` / `0x6FB70450`: mutual/outgoing hostility with local player. */
+  readonly isHostile?: boolean | undefined
+  /** `D2Client.dll 0x6FB116F8`: player corpse owner GUID (`D2Common.#11134`). */
+  readonly corpseOwnerId?: number | undefined
   readonly hitBox?: UnitHitBox | undefined
   readonly isSel?: boolean | undefined
   readonly noSel?: boolean | undefined
@@ -405,6 +418,8 @@ export interface SceneMissileDrawable {
   readonly sortY: number
   readonly blendMode: DrawableBlendMode
   readonly trans: number
+  /** True when missile `dwFlags & 0x10000` (`UNITFLAG_DEAD` ground-layer draw: CltDo[2] blood/dirt, CltDo[48] crack). */
+  readonly groundLayer?: boolean | undefined
   /** Radius of the missile's light in sub-tiles (Missiles.txt `Light` or the SetRadius override); 0 = no light. */
   readonly lightRadius: number
   /** Missiles.txt Red/Green/Blue of the light. */
@@ -1417,6 +1432,9 @@ export function buildSceneDrawables(
       const knownRow = resolved !== null || (Number.isInteger(lightId) && lightId >= 0 && lightId < MISSILE_LIGHT_113C.length)
       const missileLight = knownRow ? missileLightEmitter(unit, lightId) : null
       if (missileLight?.emitter) lightEmitters.push(missileLight.emitter)
+      // D2Client 0x6FB63535 / 0x6FB6186D: unit+0xC8 & 0x40000 (`UNITFLAGEX_DONOTDRAW`) hides sprite while
+      // `elapsed <= InitSteps` (light above is still active).
+      if (rawAny.clientInitStepsFlag === true || rawAny.clientNoDraw === true) continue
       if (!resolved || missileLight === null) continue // Unknown Missiles.txt id: not drawn (no substitute art).
       const { key, entry } = resolved
       // No sprite (celFile 'null', e.g. whitelightmissile 154): nothing to draw, the light above still exists.
@@ -1430,6 +1448,8 @@ export function buildSceneDrawables(
         ? ((Math.floor(rawFrame) % totalFrames) + totalFrames) % totalFrames
         : Math.min(totalFrames - 1, Math.max(0, Math.floor(rawFrame)))
       const altitude = unit.altitude ?? 0
+      const trajOffX = unit.trajScreenOffsetX ?? 0
+      const trajOffY = unit.trajScreenOffsetY ?? 0
       const isTail = key === 'meteortail' || key === 'royalstrikemeteortail'
       const sortY = altitude > 0 ? worldY + altitude - (isTail ? 0.5 : 0) : worldY
       const pathSub = meteor3dPathSubTile(key, unit.x, unit.y, altitude)
@@ -1451,11 +1471,12 @@ export function buildSceneDrawables(
         subY: unit.y,
         ...lightSub(unit),
         ...(pathSub !== null ? { pathSubX: pathSub.x, pathSubY: pathSub.y } : {}),
-        worldX,
-        worldY,
+        worldX: worldX + trajOffX,
+        worldY: worldY + trajOffY,
         sortY,
         blendMode,
         trans: entry.trans ?? 0,
+        ...(((rawAny.flags ?? 0) & 0x10000) !== 0 ? { groundLayer: true } : {}),
         lightRadius: missileLight.radius,
         lightColor: missileLight.color,
       }
@@ -2077,6 +2098,8 @@ export function buildSceneDrawables(
       ...(unit.portalOwnerName !== undefined ? { portalOwnerName: unit.portalOwnerName } : {}),
       ...(unit.portalAreaId !== undefined ? { portalAreaId: unit.portalAreaId } : {}),
       ...(unit.isPartyMember !== undefined ? { isPartyMember: unit.isPartyMember } : {}),
+      ...(unit.isHostile !== undefined ? { isHostile: unit.isHostile } : {}),
+      ...(unit.corpseOwnerId !== undefined ? { corpseOwnerId: unit.corpseOwnerId } : {}),
       ...(unit.hitBox !== undefined ? { hitBox: unit.hitBox } : {}),
       ...(isMonSubmerged
         ? { isSel: false, noSel: true }
@@ -2119,7 +2142,7 @@ export function buildSceneDrawables(
     if (d.drawableKind === 'unit') {
       return d.unitKind === 'item' || d.isCorpse ? 0 : 1
     }
-    if (d.drawableKind === 'missile') return 1
+    if (d.drawableKind === 'missile') return d.groundLayer ? 0 : 1
     if (d.drawableKind === 'overlay') return d.preDraw ? 0 : 2
     return 1
   }

@@ -38,6 +38,9 @@ import {
   type RealmClock,
   type RealmRandom,
   type RealmStorage,
+  type RoomControlCommand,
+  type RoomControlExecuteResult,
+  type RoomControlSnapshot,
   type StaleLockRecoveryEntry,
 } from '../src/server-host/index.ts'
 import { startAdminServer, type AdminServerHandle } from './admin/admin-server.ts'
@@ -159,6 +162,8 @@ export interface RealmServerHandle {
   // ── Phase 6 Admin API hooks ──
   listRooms(): readonly AdminRoomSummary[]
   getRoomDetail(gameId: number): Promise<AdminRoomDetail | null>
+  getRoomControls(gameId: number): Promise<RoomControlSnapshot>
+  executeRoomControl(gameId: number, command: RoomControlCommand): Promise<RoomControlExecuteResult>
   listOnlinePlayers(): readonly AdminOnlinePlayerView[]
   kickPlayer(charName: string, reason?: string): Promise<boolean>
   kickAndAcquireAdminHold(
@@ -412,6 +417,9 @@ export async function startRealmServer(
       },
       onRealmCallback: (workerId, payload) => {
         gameManager.handleWorkerRealmCallback(workerId, payload)
+      },
+      onRoomControlState: (gameId, paused, sandbox) => {
+        gameManager.handleWorkerRoomControlState(gameId, paused, sandbox)
       },
       onGameClosed: (workerId, gameId, info) => {
         gameManager.handleWorkerGameClosed(workerId, gameId, info)
@@ -749,6 +757,9 @@ export async function startRealmServer(
 
     listRooms: () => gameManager.listRooms(),
     getRoomDetail: (gameId: number) => gameManager.getRoomDetail(gameId),
+    getRoomControls: (gameId: number) => gameManager.getRoomControls(gameId),
+    executeRoomControl: (gameId: number, command: RoomControlCommand) =>
+      gameManager.executeRoomControl(gameId, command),
     listOnlinePlayers: () => gameManager.listOnlinePlayers(),
     kickPlayer: (charName: string, reason?: string) => gameManager.kickPlayer(charName, reason),
     kickAndAcquireAdminHold: (

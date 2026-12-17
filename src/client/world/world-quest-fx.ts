@@ -17,7 +17,11 @@ import {
   TAINTED_SUN_CONTROL_MISSILE,
 } from './quest-fx-tainted-anya-baal-113c.ts'
 import { d2Rand, LIGHT_SEED_HI, type D2Seed } from '../../common/drlg/light-grid.ts'
-import { CANONICAL_113C_MISSILES, getMissileTxtData } from '../../common/skills/missiles-data.ts'
+import {
+  CANONICAL_113C_MISSILES,
+  MISSILE_CLASS_ID_TO_KEY,
+  getMissileTxtData,
+} from '../../common/skills/missiles-data.ts'
 import {
   D2CLIENT_DEATH_BOOM_POINTS,
   D2CLIENT_NOVA_RING_X,
@@ -26,7 +30,7 @@ import {
   calcColdEnchantedDeathNova,
   computeChargedBolt8WayVectors,
   getBossDeathFxSpec,
-  getFreezeShatterMissiles,
+  getShatterDeathMissileIds113c,
   getInnateMonsterDeathOverlays,
   hasMonsterUMod,
   hasShatterState113c,
@@ -237,12 +241,16 @@ export function triggerMonsterDeathFxImpl(this: ClientWorldInternal, unit: Clien
   if (hasShatterState113c(unit.states) || hasMonsterUMod(unit, MON_UMOD.SHATTER_ON_DEATH)) {
     unit.corpseSuppressed = true
     const shatterDir = (unit.id + Math.round(unit.x) + Math.round(unit.y)) & 3
-    const shatterMissiles = getFreezeShatterMissiles(unit.classId, this.getUnitSizeX(unit))
-    for (const mKey of shatterMissiles) {
+    // 0x6FAFBEDD..0x6FAFBF38: uberminion (#184) without freeze (#1) -> 0x1AB + 0x1AA, no ice;
+    // 0x6FAFBF42..0x6FAFBF92: otherwise 0x10F + MonStats2.Height, then 0x113.
+    for (const missileId of getShatterDeathMissileIds113c(unit.classId, unit.states)) {
+      const mKey = MISSILE_CLASS_ID_TO_KEY[missileId]
+      if (mKey === undefined) continue
+      const isShard = missileId >= 272 && missileId <= 274
       const shard = this.spawnMissileByKey(mKey, unit.x, unit.y, unit.x, unit.y, {
         ownerType: 'monster',
         ownerId: unit.id,
-        direction: mKey === 'icebreaksmoke' ? 0 : shatterDir,
+        direction: isShard ? shatterDir : 0,
         loopAnim: false,
       })
       shard.vx = 0
@@ -1142,8 +1150,9 @@ export function spawnHellforgeShowAtForgeImpl(this: ClientWorldInternal, forge: 
 
 /**
  * 0x6fb02c50 (special quest event 6) once the Tainted Sun altar (`Objects.txt` 149) is found:
- * spawns client missile 350 (`0x15e` `taintedsuncontrol`) at `(altarX, altarY)` with
- * `TargetX = altar.id`, `TargetY = 1` (`0x6fb02cae`).
+ * spawns client missile 350 (`0x15e` `taintedsuncontrol`) at `(altarX, altarY)` and writes
+ * `TargetY = altar.id` (`0x6fb02cec -> D2Common.#10019`), leaving `TargetX = 0` for the controller phase
+ * written by `CltDo[33]` (`0x6fb6492a -> D2Common.#10637`).
  */
 export function spawnTaintedSunShowAtAltarImpl(this: ClientWorldInternal, altar: ClientUnit): ClientUnit {
   if (altar.unitType !== 'object' || altar.classId !== TAINTED_SUN_ALTAR_OBJECT_CLASS) {
@@ -1158,8 +1167,8 @@ export function spawnTaintedSunShowAtAltarImpl(this: ClientWorldInternal, altar:
   })
   ctl.vx = 0
   ctl.vy = 0
-  ctl.cltCountdown = altar.id
-  ctl.cltCountdownY = 1
+  ctl.cltCountdown = 0
+  ctl.cltCountdownY = altar.id
   return ctl
 }
 

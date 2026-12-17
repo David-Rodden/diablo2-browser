@@ -315,6 +315,8 @@ interface ItemTypesIndex {
   readonly table: ItemTypeTable
   /** ItemTypes.txt row index (= the engine's item type id) by code. */
   readonly indexByCode: ReadonlyMap<string, number>
+  /** Compiled ItemTypes.txt numeric id -> code lookup (inverse of `indexByCode`). */
+  readonly codeByIndex: ReadonlyMap<number, string>
 }
 
 const getItemTypesIndex = lazy((): ItemTypesIndex => {
@@ -322,16 +324,20 @@ const getItemTypesIndex = lazy((): ItemTypesIndex => {
   const nameCol = requireColumn(raw, 'ItemType', 'ItemTypes.txt')
   const codeCol = requireColumn(raw, 'Code', 'ItemTypes.txt')
   const indexByCode = new Map<string, number>()
+  const codeByIndex = new Map<number, string>()
   // The D2 txt compiler drops the "Expansion" separator row, so engine type ids after it are one less
-  // than the raw row index (D2MOO D2Items.h D2C_ItemTypes: ITEMTYPE_JEWEL = 58, ITEMTYPE_HAND_TO_HAND = 67).
+  // than the raw row index (ITEMTYPE_JEWEL = 58, ITEMTYPE_HAND_TO_HAND = 67, ITEMTYPE_HAND_TO_HAND2 = 88).
   let typeId = 0
   for (const cells of raw.rows) {
     if ((cells[nameCol] ?? '').trim() === 'Expansion') continue
     const code = (cells[codeCol] ?? '').trim()
-    if (code !== '' && !indexByCode.has(code)) indexByCode.set(code, typeId)
+    if (code !== '') {
+      if (!indexByCode.has(code)) indexByCode.set(code, typeId)
+      codeByIndex.set(typeId, code)
+    }
     typeId++
   }
-  return { table: parseItemTypesTable(raw), indexByCode }
+  return { table: parseItemTypesTable(raw), indexByCode, codeByIndex }
 })
 
 /** ItemTypes.txt row index of a type code (D2 item type id, e.g. the param of mastery passives). */
@@ -339,6 +345,11 @@ export function getItemTypeIndex(typeCode: string): number {
   const index = getItemTypesIndex().indexByCode.get(typeCode)
   if (index === undefined) throw new StatEngineDataError(`ItemTypes.txt: no type '${typeCode}'`)
   return index
+}
+
+/** Resolves a compiled 1.13c `ItemTypes.txt` numeric ID to its 4-char code (`undefined` if unknown). */
+export function getItemTypeCodeById(typeId: number): string | undefined {
+  return getItemTypesIndex().codeByIndex.get(typeId)
 }
 
 /** ItemTypes.txt Equiv1/Equiv2 ancestry test (existing `isA`). Throws on unknown codes. */
@@ -1337,9 +1348,6 @@ export function aggregateUnit(input: StatEngineUnitInput): UnitAggregate {
           effectiveLevelOf: id => effectiveSkillLevel(id).effective,
         })
         flat.add(ps.stat, param, value)
-        if (ps.stat === 348 && param !== 0) {
-          flat.add(ps.stat, 0, value)
-        }
       }
       sources.push({ kind: 'passive', id: skill.passiveState, detail: skillId, stats: flat })
     }

@@ -175,7 +175,11 @@ describe('Issue #914: Quest Log slot geometry (D2Client.dll 1.13c 0x6fba8100)', 
     // Old code accepted (ox+28..ox+108, oy+64..oy+156) for slot 0; relY 140 is below the 1.13c rect (65..116).
     hud.handleLeftDockClick('quest', 80 + 40, 60 + 140, { onClose: () => {}, onWaypointTeleport: () => {} } as never)
     expect(hud.selectedQuestIdx).toBe(-1)
+    // D2Client.dll 0x6FACDF0E / 0x6FACEE17: mouse-down latches pressedQuestSlot; mouse-up inside commits selectedQuestIdx.
     hud.handleLeftDockClick('quest', 80 + 40, 60 + 70, { onClose: () => {}, onWaypointTeleport: () => {} } as never)
+    expect(hud.pressedQuestSlot).toBe(0)
+    expect(hud.selectedQuestIdx).toBe(-1)
+    hud.releaseCloseButton(80 + 40, 60 + 70, 80 + 40, 60 + 70)
     expect(hud.selectedQuestIdx).toBe(0)
   })
 })

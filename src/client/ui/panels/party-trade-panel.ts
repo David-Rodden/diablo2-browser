@@ -2,8 +2,10 @@ import type { WorldPanelsHud } from '../world-panels.ts'
 import { D2FontRenderer, type D2ColorCode } from '../font.ts'
 import {
   computeCursorItemGridPlacement,
+  drawCursorFootprintPreview113c,
+  drawGridItemBackdropCells113c,
   getInventoryLayout,
-  resolveGridItemBackgroundFill,
+  resolveGridItemTintIndex113c,
   type InventoryPanel,
   type UiInventoryItem,
 } from '../inventory.ts'
@@ -13,22 +15,23 @@ import { reportMissingArt } from '../../scene/world-renderer.ts'
 import { STONE_BOX_BG_FILL, BUTTON_HOVER_BOX_PAD_X, BUTTON_HOVER_BOX_MIN_W, isUseItemPanel, hitTestUseItemButton, hitTestUseItemSlot, isEligibleArtisanItem } from './panel-layout-constants.ts'
 import { CANONICAL_WAYPOINT_CHI_TBL_SUPPLEMENT, CANONICAL_WAYPOINT_ENG_TBL_SUPPLEMENT } from './quest-waypoint-data.ts'
 import { drawStoneBoxFrame } from './npc-dialog-menu.ts'
+import { resolveItemDropSoundId113c, type ItemDropSoundSource113c } from '../../audio/item-drop-sound-113c.ts'
 
 /**
  * Diablo II v1.13c Party Screen (`D2Client.dll` `PARTY_DrawPartyScreen` @ `0x6fb27250`) layout constants.
  * Relative to panel origin `(ox, oy)` (`(80, 60)` in 800x600 dock space, `(0, 0)` in 640x480):
  * - Background (`data/global/ui/MENU/party.dc6` -> `public/ui/party-bg.png`): `320x432` at `(ox, oy)`
  * - Close button (`0x6fb26050` & `0x6fb27278`, `buysellbtn.dc6` frames 10/11): `(ox + 278, oy + 389)`, `32x32` (`[ox+0x116..0x136, oy+0x185..0x1a5]`)
- * - Local player header (`0x6fb260f0` / `0x6fb263c0`): name centered at `ox + 105` (`[ox + 20..ox + 191]`), `oy + 29`; level & class at `oy + 48`
- * - Top "Leave Party" button (`0x6fb255d0`, `partybuttons.dc6` 53x20): `(ox + 227, oy + 15)` (`bottom = oy + 35`)
+ * - Local player header (`0x6fb260f0`): name centered in `[ox + 20..ox + 191]` at `oy + 31` (`0x1F`), font downscaled on `len+1` (`<=11` Font16, `12..13` Font8, `>=14` Font6); `y = 35..65` is reserved for hover tooltips (`0x6fb25d30` / `0x6fb263c0` mutual Hostility & HC Corpse-Loot banner)
+ * - Top "Leave Party" button (`0x6fb255d0`, `partybuttons.dc6` 53x20): `(ox + 227, oy + 15)` (`bottom = oy + 35`), Font8 green label at `oy + 33`
  * - Other player rows (`0x6fb26790` & `0x6fb269e0`): up to 7 rows, first `rowY = oy + 90` (`0x5a`), stride `38` (`0x26`)
- *   - Name (`0x6fb25780`): `ox + 36` (`0x24`), `rowY`, max width `95px` (`0x5f`) in party / `135px` (`0x87`) unpartied
+ *   - Name (`0x6fb25780`): `ox + 36` (`0x24`), `rowY - 2`, max width `95px` (`0x5f`) in party / `135px` (`0x87`) unpartied
  *   - Class (`0x6fb24ed0`): `ox + 36`, `rowY + 12` (`0x0c`)
- *   - Level (`0x6fb258c0`): `"Lvl : %2u"` at `ox + 266` (`0x10a`), `rowY + 12`
- *   - Area & Life (`0x6fb254a0`): area name at `ox + 126` (`0x7e`), `rowY + 12` (max width `140px` / `0x8c`), life bar (`partybar.dc6[1]` `46x4`) at `ox + 139`, `rowY - 10`
+ *   - Level (`0x6fb258c0`): localized TBL `#0x0D28` + `#0x0F9D` + `#0x0F9B` + `"%2u"` at `ox + 266` (`0x10a`), `rowY + 12`
+ *   - Area (`0x6fb254a0`): area name at `ox + 126` (`0x7e`), `rowY + 12` (max width `140px` / `0x8c`, preserving trailing char on truncation; no embedded life bar)
  *   - Separator bar (`0x6fb253d0` / `0x6fb25030`): `partybar.dc6[0]` (`255x4`) at `ox + 12` (`0x0c`) + `partybar.dc6[1]` (`46x4`) at `ox + 267` (`0x10b`), `y = oy + 67 + i * 38`
  *   - Row controls (`0x6fb269e0` / `0x6fb261c0`, bottom-anchored at `rowY`):
- *     - Hostile (`partyboxes.dc6` frame 4 peaceful swords, `19x19`): `ox + 14` (`0x0e`) — locked peaceful (PvP disabled)
+ *     - Hostile (`partyboxes.dc6` frame 4 peaceful / 6 hostile, `19x19`): `ox + 14` (`0x0e`)
  *     - Main Party Button (`partybuttons.dc6` `53x20`): `ox + 190` (`0xbe`)
  *     - Loot (`partyboxes.dc6` frames 12/14, `19x19`): `ox + 245` (`0xf5`)
  *     - Squelch / Mute (`partyboxes.dc6` frames 0/2, `19x19`): `ox + 266` (`0x10a`)
@@ -38,7 +41,7 @@ export const PARTY_SCREEN_LAYOUT = {
   width: 320,
   height: 432,
   closeBtn: { relX: 278, relY: 389, w: 32, h: 32 },
-  header: { centerX: 105, minRelX: 20, maxRelX: 191, nameRelY: 29, levelClassRelY: 48 },
+  header: { centerX: 105, minRelX: 20, maxRelX: 191, nameRelY: 31, levelClassRelY: 48 },
   leaveBtn: { relX: 227, relY: 15, bottomRelY: 35, w: 53, h: 20 },
   row: {
     firstRelY: 90,
@@ -148,11 +151,37 @@ export function truncatePartyTextWithEllipsis(
   return `${text.slice(0, Math.max(1, sliceLen))}${ellipsis}`
 }
 
+/**
+ * Truncate Party screen area name when width > `0x8C` (`140px`) per `D2Client.dll 0x6FB254A0`
+ * (`0x6FB254ED..0x6FB25593`): builds `"...."` (`0x6FB84CA0`), replaces its 4th dot with the
+ * original string's final character (`mov WORD PTR [esp+0x1e], bp` so e.g. closing `')'` or last
+ * digit is preserved), trims the prefix until `measure(prefix) <= 0x8B - measure(suffix)`, and
+ * appends `suffix`.
+ */
+export function truncatePartyAreaName113c(
+  text: string,
+  maxWidth: number,
+  font: Pick<D2FontRenderer, 'measureText'>,
+  fontName: 'font6' | 'font8' | 'font16' = 'font6',
+): string {
+  if (!text || maxWidth <= 0) return ''
+  if (font.measureText(text, fontName) <= maxWidth) return text
+  const lastChar = text[text.length - 1] ?? '.'
+  const suffix = `...${lastChar}`
+  const suffixW = font.measureText(suffix, fontName)
+  const limit = Math.max(0, maxWidth - 1 - suffixW)
+  let sliceLen = text.length - 1
+  while (sliceLen > 0 && font.measureText(text.slice(0, sliceLen), fontName) > limit) {
+    sliceLen--
+  }
+  return `${text.slice(0, Math.max(0, sliceLen))}${suffix}`
+}
+
 export type HoveredPartyControl =
   | { readonly kind: 'close'; readonly centerX: number; readonly anchorY: number }
   | { readonly kind: 'leave'; readonly centerX: number; readonly anchorY: number }
   | {
-      readonly kind: 'partyBtn' | 'loot' | 'mute' | 'ignore'
+      readonly kind: 'partyBtn' | 'hostile' | 'loot' | 'mute' | 'ignore' | 'name'
       readonly rowIndex: number
       readonly member: any
       readonly centerX: number
@@ -197,14 +226,15 @@ export function resolvePartyActionCode(
   throw new Error(`resolvePartyActionCode: unrecognized party relationship/state ${JSON.stringify(state)}`)
 }
 /**
- * Layout of the centered 1.13c Trade Invitation / Waiting stone modal (`D2Client.dll` `0x6fb099e0`):
- * - `pendingModal === 'wait'`: `"Waiting for other player"` (`strParty9`) + centered `cancel` (`0x4F 0x02`)
- * - `pendingModal === 'request'`: `"%s wants to trade with you"` (`strParty8`) + `ok` (`0x4F 0x03`) + `cancel` (`0x4F 0x02`)
+ * Layout of the 1.13c Trade Invitation / Waiting stone modal (`D2Client.dll` `0x6FB099E0` / `0x6FB09AC0`):
+ * Anchored top-center at `(screenWidth / 2, 100)` (`push 0x64; push 0x140` at `0x6FB09A0B` / `0x6FB09AE4`).
+ * - `pendingModal === 'wait'`: TBL `#0x0FCB` (`strWaitingForOtherPlayer`) + Cancel `#0x0D48` (`0x4F 0x02`)
+ * - `pendingModal === 'request'`: verbatim TBL `#0x0FCA` (`string#4042`) + OK `#0x0D49` (`0x4F 0x03`) + Cancel `#0x0D48` (`0x4F 0x02`)
  */
 export function getPendingTradeModalLayoutImpl(
   this: WorldPanelsHud,
   screenWidth: number = this.viewportWidth,
-  screenHeight: number = this.viewportHeight,
+  _screenHeight: number = this.viewportHeight,
 ): {
   readonly x: number
   readonly y: number
@@ -217,7 +247,7 @@ export function getPendingTradeModalLayoutImpl(
   const w = 260
   const h = 110
   const x = Math.round(screenWidth / 2 - w / 2)
-  const y = Math.round((screenHeight - 47) / 2 - h / 2)
+  const y = 100
   return {
     x,
     y,
@@ -241,40 +271,45 @@ export function handlePendingTradeModalClickImpl(
   const l = this.getPendingTradeModalLayout(screenWidth, screenHeight)
   const inRect = (r: { x: number; y: number; w: number; h: number }) =>
     mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h
+  const insideBox = mx >= l.x && mx <= l.x + l.w && my >= l.y && my <= l.y + l.h
   const fire = onClickButton ?? this.onTradeButtonClick ?? this.onClickButton
-  if (mode === 'wait') {
-    if (inRect(l.waitCancel) || inRect(l.cancel)) {
-      if (this.trade) {
-        this.trade.pendingModal = null
-        this.trade.active = false
-      }
-      if (!this.trade?.active) {
-        this._activePanel = 'none'
-      }
-      fire?.(0x02, 0)
-      return true
-    }
-    return mx >= l.x && mx <= l.x + l.w && my >= l.y && my <= l.y + l.h
-  }
-  if (inRect(l.ok)) {
+  const cancelPendingTrade113c = () => {
+    // D2Client.dll 0x6FB098A0 (wait) & 0x6FB09910 (request): play UI sound 2, destroy modal,
+    // transition tradeState = 7 with GetTickCount() timestamp (awaiting S2C 0x77 0x0C), send C2S 0x4F 0x02.
+    this.onPlayUiSound?.(2)
     if (this.trade) {
       this.trade.pendingModal = null
+      this.trade.tradeState = 7
+      ;(this.trade as any).cancelPending = true
+      ;(this.trade as any).cancelStartedAtMs = Date.now()
+    }
+    fire?.(0x02, 0)
+  }
+  if (mode === 'wait') {
+    // D2Client.dll 0x6FB099E0 (`0x6FB09A01..0x6FB09A06`, `0x6FB09A52`): BOTH Cancel and outside-click bind 0x6FB098A0.
+    if (inRect(l.waitCancel) || inRect(l.cancel) || !insideBox) {
+      cancelPendingTrade113c()
+      return true
+    }
+    return true
+  }
+  // mode === 'request' (`0x6FB09AC0`)
+  if (inRect(l.ok)) {
+    // D2Client.dll 0x6FB09980: play UI sound 2, destroy modal, set tradeState = 3, send C2S 0x4F 0x03.
+    this.onPlayUiSound?.(2)
+    if (this.trade) {
+      this.trade.pendingModal = null
+      this.trade.tradeState = 3
     }
     fire?.(0x03, 0)
     return true
   }
-  if (inRect(l.cancel)) {
-    if (this.trade) {
-      this.trade.pendingModal = null
-      this.trade.active = false
-    }
-    if (!this.trade?.active) {
-      this._activePanel = 'none'
-    }
-    fire?.(0x02, 0)
+  // D2Client.dll 0x6FB09AC0 (`0x6FB09ADA..0x6FB09ADF`, `0x6FB09B53`): BOTH Cancel and outside-click bind 0x6FB09910.
+  if (inRect(l.cancel) || !insideBox) {
+    cancelPendingTrade113c()
     return true
   }
-  return mx >= l.x && mx <= l.x + l.w && my >= l.y && my <= l.y + l.h
+  return true
 }
 /**
  * Handle mouse click on an active left-side dock panel (`merc`, `hire`, `party`, `trade`, `imbue`, `add_sockets`, `personalize`, `orifice`).
@@ -399,21 +434,36 @@ export function handleActiveLeftPanelClickImpl(
   }
 
   if (isUseItemPanel(panel)) {
-    // D2Client.dll useitem.cpp mouse handlers (absolute screen coordinates, see USE_ITEM_LAYOUT).
-    // The WM_LBUTTONDOWN handler (0x6fb50320) marks every left click as handled while the window is open.
-    if (isRightClick) return true
+    // D2Client.dll 0x6FB8ECB8: BOTH WM_LBUTTONDOWN (0x201) and WM_RBUTTONDOWN (0x204) bind to
+    // InputUseItemClick (0x6FB50320), which marks clicks as handled while the window is open.
+    // 400 ms click debounce (0x6FB5034C..0x6FB5035F): GetTickCount() - [0x6FBBB228] < 0x190 drops the
+    // click (still handled); an accepted click restamps before anything else.
+    const clickNowMs = performance.now()
+    if (clickNowMs - this.itemAcceptClickStampMs < 0x190) return true
+    this.itemAcceptClickStampMs = clickNowMs
+    // State 3 (waiting for S2C 0x58): the handler skips the button latch (0x6FB50364..0x6FB5038E only
+    // calls 0x6FB4F7B0 in states 1 and 2), the slot routine 0x6FB4F950 acts only in states 1 / 2, the
+    // confirm 0x6FB4F830 only in state 2 and the close 0x6FB4FD70 returns at once (0x6FB4FD78).
+    if (this.itemAcceptWaiting) return true
     const button = hitTestUseItemButton(mx, my)
     if (button === 1) {
-      // Close button (0x6fb4fd70): return the placed item and close the window.
+      // Close button (0x6fb4fd70): plays UI sound 1, returns the placed item and closes the window.
       // 1.13c semantics (issue #927): mouse-down latches the depressed cell, the
       // close fires on mouse-up landing back on the button (`releaseCloseButton`).
       this.pressedUseItemButton = 1
       return this.latchCloseButton(
         'useitem-close',
-        'dock',
+        'viewport',
         (x, y) => hitTestUseItemButton(x, y) === 1,
         () => {
           this.pressedUseItemButton = null
+          if (this.itemAcceptWaiting) return
+          const closeCb = callbacks?.onClose ?? this.onCloseActivePanel ?? this.onCloseNpcPanel
+          // D2Client.dll 0x6FB4FDD8: PlaySound(1, 0, 0, 0, 0) once on UseItem cancel.
+          // When a close callback is wired, closeHoradricOrificeImpl / closeActiveNpcPanelImpl emits sound 1.
+          if (!closeCb) {
+            this.onPlayUiSound?.(1)
+          }
           if (this.questRewardItem && callbacks?.inventory) {
             if (!callbacks.inventory.cursorItem) {
               callbacks.inventory.cursorItem = this.questRewardItem
@@ -424,50 +474,56 @@ export function handleActiveLeftPanelClickImpl(
           }
           this.hoveredQuestRewardItem = null
           this._activePanel = 'none'
-          ;(callbacks?.onClose ?? this.onCloseActivePanel ?? this.onCloseNpcPanel)?.()
+          closeCb?.()
         },
       )
     }
     if (button === 0) {
       // Confirm button (0x6fb4f830): only acts once an eligible item has been placed (state 2).
+      // The press only latches the depressed cell (0x6FB4F7B0); the action runs on mouse-up over the
+      // button, like the close button. The item and the window stay as they are: the binary goes to
+      // state 3 and waits for S2C 0x58.
       this.pressedUseItemButton = 0
-      const qItem = this.questRewardItem as
-        | { id?: string | number; itemId?: number; serverId?: number }
-        | null
-        | undefined
-      if (!qItem || !isEligibleArtisanItem(panel, qItem as any)) {
-        return true
-      }
-      const rawId = qItem.serverId ?? qItem.itemId ?? qItem.id ?? 1
-      const itemId =
-        typeof rawId === 'number' && rawId > 0
-          ? rawId
-          : Number.parseInt(String(rawId).replace(/\D+/g, ''), 10) || 1
-      if (itemId > 0) {
-        const npcId = Number(
-          this._npcMenu?.npcUnitId ?? this._npcMenu?.npcId ?? this.activeNpcId ?? this.vendorNpcId ?? 0,
-        )
-        const confirmCb =
-          callbacks?.onConfirmQuestReward ?? this.onConfirmQuestRewardClick ?? this.onConfirmQuestReward
-        this.pressedUseItemButton = null
-        if (confirmCb) {
-          confirmCb(itemId, npcId)
-        } else {
-          this.onNpcEntityAction?.(0, npcId, itemId)
-        }
-        this.questRewardItem = null
-        this.hoveredQuestRewardItem = null
-        this._activePanel = 'none'
-      }
-      return true
+      return this.latchCloseButton(
+        'useitem-confirm',
+        'viewport',
+        (x, y) => hitTestUseItemButton(x, y) === 0,
+        () => {
+          this.pressedUseItemButton = null
+          if (this.itemAcceptWaiting) return
+          const qItem = this.questRewardItem as
+            | { id?: string | number; itemId?: number; serverId?: number }
+            | null
+            | undefined
+          if (!qItem || !isEligibleArtisanItem(panel, qItem as any)) return
+          const rawId = qItem.serverId ?? qItem.itemId ?? qItem.id
+          const itemId =
+            typeof rawId === 'number' ? rawId : Number.parseInt(String(rawId ?? '').replace(/\D+/g, ''), 10)
+          if (!Number.isFinite(itemId) || itemId <= 0) return
+          const npcId = Number(
+            this._npcMenu?.npcUnitId ?? this._npcMenu?.npcId ?? this.activeNpcId ?? this.vendorNpcId ?? 0,
+          )
+          const confirmCb =
+            callbacks?.onConfirmQuestReward ?? this.onConfirmQuestRewardClick ?? this.onConfirmQuestReward
+          if (confirmCb) {
+            confirmCb(itemId, npcId)
+          } else {
+            this.onNpcEntityAction?.(0, npcId, itemId)
+          }
+        },
+      )
     }
     if (hitTestUseItemSlot(mx, my)) {
-      // Item drop/pick rect (0x6fb503ae..0x6fb503d2): cursor item must pass the NPC/orifice check.
+      // Item drop/pick rect (0x6fb503ae..0x6fb503d2 -> 0x6fb4f950): cursor item must pass the NPC/orifice check.
       if (callbacks?.inventory?.cursorItem) {
         if (isEligibleArtisanItem(panel, callbacks.inventory.cursorItem)) {
+          const placed = callbacks.inventory.cursorItem
           const prev = this.questRewardItem
-          this.questRewardItem = callbacks.inventory.cursorItem
+          this.questRewardItem = placed
           callbacks.inventory.cursorItem = prev ?? null
+          // D2Client.dll 0x6FB4F99F..0x6FB4F9A6: play item drop sound via 0x6FB31E40 on place.
+          const dropSoundId = resolveItemDropSoundId113c(placed as unknown as ItemDropSoundSource113c)
+          if (dropSoundId > 0) this.onPlayUiSound?.(dropSoundId)
         } else {
           // D2Client.dll 0x6fb50451: PlaySound(3, 0, 0, 0, 0) on ineligible item drop
           ;(callbacks?.onIneligibleItem ?? this.onIneligibleArtisanItem)?.()
@@ -475,6 +531,8 @@ export function handleActiveLeftPanelClickImpl(
       } else if (this.questRewardItem && callbacks?.inventory) {
         callbacks.inventory.cursorItem = this.questRewardItem
         this.questRewardItem = null
+        // D2Client.dll 0x6FB4F957..0x6FB4F9CF: PlaySound(1, 0, 0, 0, 0) on picking placed item back up.
+        this.onPlayUiSound?.(1)
       }
       return true
     }
@@ -611,7 +669,9 @@ export function handleActiveLeftPanelClickImpl(
         this.trade.selfAccepted = !accepted
         this.trade.myAccepted = !accepted
       }
-      fireTradeBtn?.(accepted ? 0x07 : 0x04, 0)
+      // D2Client.dll 0x6FB09600: pass offered selfGold as u32 complement (packed into hi16/lo16) on Accept (0x04)
+      const selfGold = Number(this.trade?.selfGold ?? this.trade?.myGold ?? 0) >>> 0
+      fireTradeBtn?.(accepted ? 0x07 : 0x04, accepted ? 0 : selfGold)
       return true
     }
 
@@ -697,25 +757,46 @@ export function isMemberInLocalPartyImpl(this: WorldPanelsHud, member: any): boo
 }
 /**
  * Determine whether a roster entry is in any active party (`partyId !== 0xffff`; `0` is a valid party ID,
- * `D2Client.dll 0x6fb4e5ae`).
+ * `D2Client.dll 0x6fb4e5ae`). Per `D2Client.dll 0x6FB26850..0x6FB2686D -> 0x6FB25690`, a party with
+ * `count <= 1` roster members is treated as unpartied (`0xFFFF`) so a lone remaining member after
+ * another player leaves via hostile displays the Invite button instead of `"In a party"`.
  */
 export function isMemberInAnyPartyImpl(this: WorldPanelsHud, member: any): boolean {
   if (this.isMemberInLocalParty(member)) return true
   const pid = Number(member?.partyId ?? 0xffff)
-  return Number.isFinite(pid) && pid >= 0 && pid !== 0xffff
+  if (!Number.isFinite(pid) || pid < 0 || pid === 0xffff) return false
+  let count = this.localPartyId === pid ? 1 : 0
+  const members: readonly any[] = (this as any).partyMembers ?? []
+  for (const m of members) {
+    if (Number(m?.partyId ?? 0xffff) === pid) count += 1
+  }
+  return count > 1
 }
 /**
- * Determine whether the local player is currently in an active party (`D2Client.dll` `0x6fb255d0`).
+ * Determine whether the local player is currently in an active party (`D2Client.dll` `0x6FB255D0`).
+ * `0x6FB25611..0x6FB25616`: requires `localPartyId != 0xFFFF` (including valid `0`) AND `partyCount > 1`
+ * (at least one other roster member shares the local party).
  */
 export function isLocalPlayerInPartyImpl(this: WorldPanelsHud): boolean {
-  if (
+  const selfPid =
     typeof this.localPartyId === 'number' &&
+    Number.isFinite(this.localPartyId) &&
     this.localPartyId >= 0 &&
     this.localPartyId !== 0xffff
-  ) {
-    return true
+      ? this.localPartyId
+      : 0xffff
+  let count = selfPid !== 0xffff ? 1 : 0
+  for (const m of this.partyMembers) {
+    if (!m || typeof m !== 'object') continue
+    if (m.isSelf || (this.localPlayerId > 0 && Number(m.unitId ?? m.playerId ?? 0) === this.localPlayerId)) {
+      continue
+    }
+    if (this.isMemberInLocalParty(m)) {
+      count += 1
+      if (count > 1 || selfPid === 0xffff) return true
+    }
   }
-  return this.partyMembers.some((m) => this.isMemberInLocalParty(m))
+  return count > 1
 }
 /**
  * Return up to 7 other players grouped by party (`D2Client.dll` `0x6fb26790`):
@@ -794,6 +875,28 @@ export function hitTestPartyControlImpl(this: WorldPanelsHud, mx: number, my: nu
     const rowY = oy + L.row.firstRelY + i * L.row.strideY
     if (my < rowY - 22 || my > rowY + 16) continue
 
+    // Hostile Button (`ox + 14..ox + 33`, y = `rowY - 13..rowY + 7` per `0x6FB26A36`)
+    if (mx >= ox + L.row.hostileRelX && mx <= ox + L.row.hostileRelX + L.row.boxSize) {
+      return {
+        kind: 'hostile',
+        rowIndex: i,
+        member,
+        centerX: ox + L.row.hostileRelX + Math.trunc(L.row.boxSize / 2),
+        anchorY: oy + 50,
+      }
+    }
+
+    // Player Name hover rect (`0x6FB26BA0..0x6FB26BC8`: `[ox + 0x24..ox + 0x8C, rowY - 13..rowY + 13]`)
+    if (mx >= ox + 0x24 && mx <= ox + 0x8c && my >= rowY - 13 && my <= rowY + 13) {
+      return {
+        kind: 'name',
+        rowIndex: i,
+        member,
+        centerX: ox + 0x58,
+        anchorY: oy + 50,
+      }
+    }
+
     // Main Party Button (`ox + 190..ox + 243`) — only interactive when member is not already in a party
     if (
       mx >= ox + L.row.partyBtnRelX &&
@@ -805,40 +908,44 @@ export function hitTestPartyControlImpl(this: WorldPanelsHud, mx: number, my: nu
         rowIndex: i,
         member,
         centerX: ox + L.row.partyBtnRelX + Math.trunc(L.row.partyBtnW / 2),
-        anchorY: rowY - L.row.partyBtnH,
+        anchorY: oy + 50,
       }
     }
 
-    // Loot Button (`ox + 245..ox + 264`)
-    if (mx >= ox + L.row.lootRelX && mx <= ox + L.row.lootRelX + L.row.boxSize) {
+    // Loot Button (`ox + 245..ox + 264`): strictly gated on Hardcore (`[pGameInfo+0x1EB] & 4`, `0x6FB26268`)
+    if (
+      Boolean((this as any).isHardcore) &&
+      mx >= ox + L.row.lootRelX &&
+      mx <= ox + L.row.lootRelX + L.row.boxSize
+    ) {
       return {
         kind: 'loot',
         rowIndex: i,
         member,
         centerX: ox + L.row.lootRelX + Math.trunc(L.row.boxSize / 2),
-        anchorY: rowY - L.row.boxSize,
+        anchorY: oy + 50,
       }
     }
 
-    // Squelch / Mute Button (`ox + 266..ox + 285`)
+    // Type=3 Mute / Hear-You Button (`ox + 266..ox + 285`, relation bit 0x2, `0x6FB26A8C`)
     if (mx >= ox + L.row.muteRelX && mx <= ox + L.row.muteRelX + L.row.boxSize) {
       return {
         kind: 'mute',
         rowIndex: i,
         member,
         centerX: ox + L.row.muteRelX + Math.trunc(L.row.boxSize / 2),
-        anchorY: rowY - L.row.boxSize,
+        anchorY: oy + 50,
       }
     }
 
-    // Ignore / Ear Button (`ox + 287..ox + 306`)
+    // Type=4 Chat Squelch Button (`ox + 287..ox + 306`, relation bit 0x4, `0x6FB26ABD`)
     if (mx >= ox + L.row.ignoreRelX && mx <= ox + L.row.ignoreRelX + L.row.boxSize) {
       return {
         kind: 'ignore',
         rowIndex: i,
         member,
         centerX: ox + L.row.ignoreRelX + Math.trunc(L.row.boxSize / 2),
-        anchorY: rowY - L.row.boxSize,
+        anchorY: oy + 50,
       }
     }
   }
@@ -855,40 +962,94 @@ export function resolvePartyHoverTooltipLinesImpl(this: WorldPanelsHud, ctrl: Ho
   if (ctrl.kind === 'leave') {
     return [requireTbl('strParty24', this.lang)]
   }
-  const mName = String(ctrl.member?.name ?? ctrl.member?.charName ?? '')
+  if (ctrl.kind === 'name') {
+    // D2Client.dll 0x6FB263C0 (`0x6FB92658..0x6FB92677`): gender-aware (classes 0/1/6 female)
+    // 2x2 hostile relation line, plus 2x2 Hardcore loot-permission line when `[pGameInfo+0x1EB] & 4`.
+    const m = ctrl.member
+    if (!m) return []
+    const mName = String(m.name ?? m.charName ?? '')
+    const cls = Number(m.charClass ?? m.classId ?? -1)
+    const female = cls === 0 || cls === 1 || cls === 6
+    const selfHostile = Boolean(m.hostile) ? 1 : 0
+    const incHostile = Boolean(m.incomingHostile) ? 1 : 0
+    const hostileIdx = incHostile + selfHostile * 2
+    // 0x6FB92658 (male) / 0x6FB92660 (female): [0x2783, 0x277F/80, 0x2781/82, 0x277E]
+    // Note: patchstring.tbl literally keys 0x2781 as `"Party 15"` (with a space).
+    const hostileKeys = female
+      ? (['Party17', 'Party14', 'Party16', 'Party12'] as const)
+      : (['Party17', 'Party13', 'Party 15', 'Party12'] as const)
+    const fmt = (key: string, same: boolean): string => {
+      const tmpl = requireTbl(key, this.lang)
+      return !same && tmpl.includes('%s') ? tmpl.replace('%s', mName) : tmpl
+    }
+    const lines = [fmt(hostileKeys[hostileIdx]!, selfHostile === incHostile)]
+    if (Boolean((this as any).isHardcore)) {
+      const selfLoot = Boolean(m.lootPermit ?? m.lootAllowed ?? m.lootPermitted) ? 1 : 0
+      const incLoot = Boolean(m.incomingLootPermit) ? 1 : 0
+      const lootIdx = incLoot + selfLoot * 2
+      // 0x6FB92668 (male) / 0x6FB92670 (female): [0x2789, 0x2787/88, 0x2785/86, 0x2784]
+      const lootKeys = female
+        ? (['Party23', 'Party22', 'Party20', 'Party18'] as const)
+        : (['Party23', 'Party21', 'Party19', 'Party18'] as const)
+      lines.push(fmt(lootKeys[lootIdx]!, selfLoot === incLoot))
+    }
+    return lines
+  }
+  if (ctrl.kind === 'hostile') {
+    // D2Client.dll 0x6FB26D3F..0x6FB26F3A:
+    // 1. Missing self roster, selfLevel < 9, or targetLevel < 9 -> 0x101A / 0x101B (string#4122 / #4123).
+    // 2. Not in town -> 0x1019 (string#4121).
+    // 3. Currently hostile (0x6FB4DD20 != 0) -> 0x100C / 0x100D (string#4108 / #4109).
+    // 4. Peaceful -> 0x100A / 0x100B (string#4106 / #4107).
+    const selfLvl = this.partySelfLevel
+    const targetLvl = Number(ctrl.member?.level ?? ctrl.member?.charLevel ?? 0)
+    if (selfLvl === undefined || selfLvl < 9 || targetLvl < 9) {
+      return [requireTbl('string#4122', this.lang), requireTbl('string#4123', this.lang)]
+    }
+    if (!this.isInTown) {
+      return [requireTbl('string#4121', this.lang)]
+    }
+    if (Boolean(ctrl.member?.hostile)) {
+      return [requireTbl('string#4108', this.lang), requireTbl('string#4109', this.lang)]
+    }
+    return [requireTbl('string#4106', this.lang), requireTbl('string#4107', this.lang)]
+  }
   if (ctrl.kind === 'partyBtn') {
     const code = this.resolvePartyActionCode(ctrl.member)
     if (code === 0x08) {
-      return [`${requireTbl('strParty3', this.lang)}${mName}`, requireTbl('strParty4', this.lang)]
+      return [requireTbl('strParty3', this.lang), requireTbl('strParty4', this.lang)]
     }
     if (code === 0x07) {
-      return [`${requireTbl('strParty5', this.lang)}${mName}`, requireTbl('strParty6', this.lang)]
+      return [requireTbl('strParty5', this.lang), requireTbl('strParty6', this.lang)]
     }
-    return [`${requireTbl('strParty1', this.lang)}${mName}`, requireTbl('strParty2', this.lang)]
+    return [requireTbl('strParty1', this.lang), requireTbl('strParty2', this.lang)]
   }
   if (ctrl.kind === 'loot') {
+    if (!Boolean((this as any).isHardcore)) return []
     const allowed = Boolean(ctrl.member?.lootPermit ?? ctrl.member?.lootAllowed ?? ctrl.member?.lootPermitted)
     if (allowed) {
-      return [`${requireTbl('strParty13', this.lang)}${mName}`, requireTbl('strParty14', this.lang)]
+      return [requireTbl('string#4112', this.lang), requireTbl('string#4113', this.lang)]
     }
-    return [`${requireTbl('strParty11', this.lang)}${mName}`, requireTbl('strParty12', this.lang)]
+    return [requireTbl('string#4110', this.lang), requireTbl('string#4111', this.lang)]
   }
+  // D2Client.dll 0x6FB26B20:
+  // type=3 at x=266 ('mute', relation bit 0x2): 2-line hear-you tooltips (#0x1012/13 & #0x1014/15 = strParty15..18)
+  // type=4 at x=287 ('ignore', relation bit 0x4): 1-line squelch tooltips (#0x1016/17 = strParty19/22)
   if (ctrl.kind === 'mute') {
-    const muted = Boolean(ctrl.member?.muted ?? ctrl.member?.squelched)
+    const muted = Boolean(ctrl.member?.muted)
     if (muted) {
-      return [`${requireTbl('strParty22', this.lang)}${mName}`]
+      return [requireTbl('strParty15', this.lang), requireTbl('strParty16', this.lang)]
     }
-    return [`${requireTbl('strParty19', this.lang)}${mName}`]
+    return [requireTbl('strParty17', this.lang), requireTbl('strParty18', this.lang)]
   }
-  const ignored = Boolean(ctrl.member?.ignored ?? ctrl.member?.deafened)
-  if (ignored) {
-    return [`${requireTbl('strParty15', this.lang)}${mName}`, requireTbl('strParty16', this.lang)]
+  const squelched = Boolean(ctrl.member?.squelched ?? ctrl.member?.ignored ?? ctrl.member?.deafened)
+  if (squelched) {
+    return [requireTbl('strParty22', this.lang)]
   }
-  return [`${requireTbl('strParty17', this.lang)}${mName}`, requireTbl('strParty18', this.lang)]
+  return [requireTbl('strParty19', this.lang)]
 }
 /**
  * Handle mouse click inside the 1.13c Party Screen (`D2Client.dll` `0x6fb261c0`).
- * Note: Hostile box (`ox + 14`) is permanently disabled (PvP closed).
  */
 export function handlePartyPanelClickImpl(
   this: WorldPanelsHud,
@@ -942,6 +1103,7 @@ export function handlePartyPanelClickImpl(
     my >= oy + L.leaveBtn.relY &&
     my <= oy + L.leaveBtn.bottomRelY
   ) {
+    this.pressedPartyButton = { kind: 'leave' }
     const firstMemberId = Number(
       this.partyMembers[0]?.unitId ?? this.partyMembers[0]?.playerId ?? 0,
     )
@@ -960,14 +1122,29 @@ export function handlePartyPanelClickImpl(
     const targetId = Number(member?.unitId ?? member?.playerId ?? 0)
     if (targetId <= 0) return true
 
-    // 3a. Hostile box (`ox + 14..ox + 33`): PvP / Hostile disabled (Issue #909 R3) — no-op!
+    // 3a. Hostile box (`ox + 14..ox + 33`), button type 1 (D2Client.dll 0x6FB27746..0x6FB27783 ->
+    //     0x6FB273BD -> 0x6FB4E520). The gates (own level >= 9, in town, target level >= 9 unless already
+    //     hostile) are applied by the command sink; the binary toggles, so the flag passed is only the
+    //     state the click is asking for.
     if (mx >= ox + L.row.hostileRelX && mx <= ox + L.row.hostileRelX + L.row.boxSize) {
+      const selfLvl = this.partySelfLevel
+      const targetLvl = Number(member?.level ?? member?.charLevel ?? 0)
+      if (this.isInTown && selfLvl !== undefined && selfLvl >= 9 && (targetLvl >= 9 || Boolean(member?.hostile))) {
+        this.pressedPartyButton = { kind: 'hostile', rowIndex: i }
+      }
+      ;(
+        callbacks?.onSetHostile ??
+        this.onHostileToggleClick ??
+        this.onSetHostile ??
+        this.onHostile
+      )?.(targetId, !Boolean(member?.hostile), 4)
       return true
     }
 
     // 3b. Main Party Button (`ox + 190..ox + 243`): Invite (0x06), Cancel (0x07), Accept (0x08)
     if (mx >= ox + L.row.partyBtnRelX && mx <= ox + L.row.partyBtnRelX + L.row.partyBtnW) {
       if (!this.isMemberInAnyParty(member)) {
+        this.pressedPartyButton = { kind: 'partyBtn', rowIndex: i }
         const action = this.resolvePartyActionCode(member)
         ;(callbacks?.onPartyAction ?? this.onPartyActionClick ?? this.onPartyAction)?.(
           action,
@@ -977,8 +1154,13 @@ export function handlePartyPanelClickImpl(
       return true
     }
 
-    // 3c. Loot Button (`ox + 245..ox + 264`): toggle corpse loot permission (`0x5D` button=2)
-    if (mx >= ox + L.row.lootRelX && mx <= ox + L.row.lootRelX + L.row.boxSize) {
+    // 3c. Loot Button (`ox + 245..ox + 264`): strictly Hardcore only (`[pGameInfo+0x1EB] & 4`, `0x6FB26268`)
+    if (
+      Boolean((this as any).isHardcore) &&
+      mx >= ox + L.row.lootRelX &&
+      mx <= ox + L.row.lootRelX + L.row.boxSize
+    ) {
+      this.pressedPartyButton = { kind: 'loot', rowIndex: i }
       const currentlyAllowed = Boolean(
         member?.lootPermit ?? member?.lootAllowed ?? member?.lootPermitted,
       )
@@ -991,25 +1173,42 @@ export function handlePartyPanelClickImpl(
         this.onHostileToggleClick ??
         this.onSetHostile ??
         this.onHostile
-      )?.(targetId, nextAllowed, 2)
+        // C2S 0x5D byte 1 = 1 for loot (D2Client.dll 0x6FB273D4..0x6FB273E8 -> 0x6FB4DFD0, ebx = 1).
+      )?.(targetId, nextAllowed, 1)
       return true
     }
 
-    // 3d. Squelch / Mute Button (`ox + 266..ox + 285`)
+    // 3d. Type=3 Mute / Hear-You Button (`ox + 266..ox + 285`, relation bit 0x2, `0x6FB26A8C`)
+    // D2Client.dll 0x6FB273FF..0x6FB27401 -> 0x6FB4DF30 toggles ONLY relation bit 0x02 (allow this
+    // player to hear you) and sends C2S 0x5D {2, new state, target}; it must NOT call onIgnoreToggle
+    // (which inserts into `_ignoredPlayerIds` and blocks incoming whispers).
     if (mx >= ox + L.row.muteRelX && mx <= ox + L.row.muteRelX + L.row.boxSize) {
-      const nextMuted = !Boolean(member?.muted ?? member?.squelched)
-      member.muted = nextMuted
-      member.squelched = nextMuted
-      ;(callbacks?.onSquelchToggle ?? this.onSquelchToggle)?.(targetId, nextMuted)
+      this.pressedPartyButton = { kind: 'mute', rowIndex: i }
+      const nextMuted = !Boolean(member?.muted)
+      ;(
+        callbacks?.onSetHostile ??
+        this.onHostileToggleClick ??
+        this.onSetHostile ??
+        this.onHostile
+      )?.(targetId, nextMuted, 2)
       return true
     }
 
-    // 3e. Ignore / Ear Button (`ox + 287..ox + 306`)
+    // 3e. Type=4 Chat Squelch Button (`ox + 287..ox + 306`, relation bit 0x4, `0x6FB26ABD`)
     if (mx >= ox + L.row.ignoreRelX && mx <= ox + L.row.ignoreRelX + L.row.boxSize) {
-      const nextIgnored = !Boolean(member?.ignored ?? member?.deafened)
-      member.ignored = nextIgnored
-      member.deafened = nextIgnored
-      ;(callbacks?.onIgnoreToggle ?? this.onIgnoreToggle)?.(targetId, nextIgnored)
+      this.pressedPartyButton = { kind: 'ignore', rowIndex: i }
+      const nextSquelched = !Boolean(member?.squelched ?? member?.ignored ?? member?.deafened)
+      member.squelched = nextSquelched
+      member.ignored = nextSquelched
+      member.deafened = nextSquelched
+      ;(callbacks?.onSquelchToggle ?? this.onSquelchToggle)?.(targetId, nextSquelched)
+      // D2Client.dll 0x6FB27418..0x6FB2741B -> 0x6FB4DE90: C2S 0x5D {3, new state of flag 0x04, target}.
+      ;(
+        callbacks?.onSetHostile ??
+        this.onHostileToggleClick ??
+        this.onSetHostile ??
+        this.onHostile
+      )?.(targetId, nextSquelched, 3)
       return true
     }
   }
@@ -1077,26 +1276,22 @@ export function drawPartyPanelImpl(
     )
   }
 
-  // 3. Local player header (`0x6fb260f0` / `0x6fb263c0`): centered at `ox + 105`, `oy + 29` and `oy + 48`
+  // 3. Local player header (`D2Client.dll 0x6FB260F0`):
+  // Centered in `[ox + 20..ox + 191]` at baseline `oy + 0x1F` (31) in white, dynamically downscaling
+  // font by `(nameLen + 1)`: `<= 11` -> Font16, `12..13` -> Font8, `>= 14` -> Font6 (`0x6FB26128..0x6FB2613B`).
+  // No level/class subtitle is drawn (`y = 35..65` is reserved for hover tooltips `0x6FB25D30`/`0x6FB263C0`).
   const localName = this.localPlayerName || (this.lang === 'CHI' ? '英雄' : 'Hero')
+  const nameLenPlusOne = localName.length + 1
+  const headerFont: 'font16' | 'font8' | 'font6' =
+    nameLenPlusOne <= 11 ? 'font16' : nameLenPlusOne < 14 ? 'font8' : 'font6'
   font.drawText(ctx, localName, ox + L.header.centerX, oy + L.header.nameRelY, {
-    font: 'font16',
-    color: 'white',
-    align: 'center',
-  })
-  const localLevel = Math.max(1, Number(this.localPlayerLevel || this.vendorCharLevel || 1))
-  const localClassStr = resolvePartyClassName(
-    this.localPlayerClass ?? this.vendorPlayerStats.classCode ?? 1,
-    this.lang,
-  )
-  const levelLine = `${requireTbl('level', this.lang)} ${localLevel} ${localClassStr}`
-  font.drawText(ctx, levelLine, ox + L.header.centerX, oy + L.header.levelClassRelY, {
-    font: 'font16',
+    font: headerFont,
     color: 'white',
     align: 'center',
   })
 
-  // 4. Top "Leave Party" button (`0x6fb255d0`: `partybuttons.dc6` 53x20 at `ox + 227, oy + 15`)
+  // 4. Top "Leave Party" button (`0x6FB255D0`: `partybuttons.dc6` 53x20 at `ox + 227, oy + 15`,
+  // Font8 green label `#0x1038` centered in `[ox+227..ox+281]` at `y = oy + 33`).
   if (this.isLocalPlayerInParty()) {
     const isLeavePressed = this.pressedPartyButton?.kind === 'leave'
     if (partyButtonsImg) {
@@ -1117,10 +1312,10 @@ export function drawPartyPanelImpl(
       ctx,
       leaveLabel,
       ox + L.leaveBtn.relX + Math.trunc(L.leaveBtn.w / 2) + (isLeavePressed ? -2 : 0),
-      oy + L.leaveBtn.relY + 15 + (isLeavePressed ? 2 : 0),
+      oy + 33 + (isLeavePressed ? 2 : 0),
       {
-        font: 'font16',
-        color: 'white',
+        font: 'font8',
+        color: 'green',
         align: 'center',
       },
     )
@@ -1133,8 +1328,10 @@ export function drawPartyPanelImpl(
     const { member, groupKey } = rows[i]!
     const rowY = oy + L.row.firstRelY + i * L.row.strideY
 
-    // 5a. Group separator bar (`0x6fb253d0` / `0x6fb25030`) between different party groups
-    if (i > 0 && rows[i - 1]!.groupKey !== groupKey) {
+    // 5a. Group separator bar (`0x6FB253D0` / `0x6FB25030`): drawn iff previous group != current group
+    // AND previous group is an active party (`groupKey !== 'none'`, where singleton partyIds have already
+    // been collapsed to `'none'` via `groupCount > 1` at `0x6FB25441`).
+    if (i > 0 && rows[i - 1]!.groupKey !== groupKey && rows[i - 1]!.groupKey !== 'none') {
       const sepY = oy + L.row.separatorBaseRelY + i * L.row.strideY
       if (partyBarImg) {
         ctx.drawImage(
@@ -1172,50 +1369,73 @@ export function drawPartyPanelImpl(
 
     const inSameParty = this.isMemberInLocalParty(member)
     const inAnyParty = this.isMemberInAnyParty(member)
+    const memberPartyId = Number(member.partyId ?? 0xffff)
+    let partyMemberCount = 0
+    if (memberPartyId !== 0xffff && Number.isFinite(memberPartyId)) {
+      if (this.localPartyId === memberPartyId) partyMemberCount += 1
+      for (const r of rows) {
+        if (Number(r.member?.partyId ?? 0xffff) === memberPartyId) partyMemberCount += 1
+      }
+    }
+    const isHostile = Boolean(member.hostile)
+    // D2Client.dll 0x6FB26880..0x6FB268FA:
+    // - partyMemberCount > 1 && partyId != 0xFFFF: green (2) if same party, else orange (8).
+    // - incomingHostile (member -> self relation bit 8, 0x6FB268B8..0x6FB268FA) overrides to red (1).
+    const isRowHostile =
+      member.incomingHostile !== undefined ? Boolean(member.incomingHostile) : isHostile
+    const rowColor: D2ColorCode = isRowHostile
+      ? 'red'
+      // D2Client.dll 0x6FB26896: unpartied `0xFFFF` stays white; green requires same party with `count > 1`.
+      : inSameParty && partyMemberCount > 1
+        ? 'green'
+        : inAnyParty && partyMemberCount > 1
+          ? 'orange'
+          : 'white'
 
-    // 5b. Player Name (`0x6fb25780`): green if in same party, white otherwise, truncated with `...`
+    // 5b. Player Name (`0x6FB25780`: drawn at `ox + 0x24`, `rowY - 2` at `0x6FB25895: sub eax, 2`)
     const rawName = String(
       member.name ?? member.charName ?? `Player #${member.unitId ?? member.playerId ?? i + 1}`,
     )
     const maxNameW = inAnyParty ? L.row.nameMaxWidthInParty : L.row.nameMaxWidthUnpartied
     const displayName = truncatePartyTextWithEllipsis(rawName, maxNameW, font, rowFont)
-    font.drawText(ctx, displayName, ox + L.row.nameRelX, rowY, {
+    font.drawText(ctx, displayName, ox + L.row.nameRelX, rowY - 2, {
       font: rowFont,
-      color: inSameParty ? 'green' : 'white',
+      color: rowColor,
       align: 'left',
     })
 
-    // 5c. Class (`0x6fb24ed0`) & Level (`0x6fb258c0`) on second line `rowY + 12`
+    // 5c. Class (`0x6fb24ed0`) & Level (`0x6FB258C0`: TBL #0x0D28 'Level' + #0x0F9D ':' + #0x0F9B ' ' + '%2u')
     const mClassStr = resolvePartyClassName(
       member.charClass ?? member.classId ?? member.classCode ?? 1,
       this.lang,
     )
     font.drawText(ctx, mClassStr, ox + L.row.classRelX, rowY + L.row.subLineOffsetY, {
       font: rowFont,
-      color: 'white',
+      color: rowColor,
       align: 'left',
     })
     const mLevel = Math.max(1, Number(member.level ?? member.charLevel ?? 1))
+    const lvlReadout = `${requireTbl('Level', this.lang)}${requireTbl('colon', this.lang)}${requireTbl('space', this.lang)}${String(mLevel).padStart(2, ' ')}`
     font.drawText(
       ctx,
-      `Lvl : ${String(mLevel).padStart(2, ' ')}`,
+      lvlReadout,
       ox + L.row.levelRelX,
       rowY + L.row.subLineOffsetY,
       {
         font: rowFont,
-        color: 'white',
+        color: rowColor,
         align: 'left',
       },
     )
 
-    // 5d. Same-Party Area Name & Life Bar (`0x6fb254a0`)
+    // 5d. Same-Party Area Name (`0x6FB254A0`: row color, preserves trailing char on >140px truncation, no life bar)
     if (inSameParty) {
       const areaStr = resolvePartyAreaName(
         Number(member.areaId ?? member.levelId ?? 0),
         this.lang,
       )
       if (areaStr) {
-        const displayArea = truncatePartyTextWithEllipsis(
+        const displayArea = truncatePartyAreaName113c(
           areaStr,
           L.row.areaMaxWidth,
           font,
@@ -1223,70 +1443,65 @@ export function drawPartyPanelImpl(
         )
         font.drawText(ctx, displayArea, ox + L.row.areaRelX, rowY + L.row.subLineOffsetY, {
           font: rowFont,
-          color: 'white',
+          color: rowColor,
           align: 'left',
         })
       }
-
-      const rawLife = Number(member.lifePct ?? 100)
-      const clampedPct = Math.max(
-        0,
-        Math.min(100, rawLife > 100 ? Math.round((rawLife * 100) / 128) : rawLife),
-      )
-      const fillW = Math.round((L.row.lifeBarW * clampedPct) / 100)
-      const barX = ox + L.row.lifeBarRelX
-      const barY = rowY + L.row.lifeBarOffsetY
-      ctx.fillStyle = '#180808'
-      ctx.fillRect(barX, barY, L.row.lifeBarW, L.row.lifeBarH)
-      if (fillW > 0) {
-        ctx.fillStyle = '#b81818'
-        ctx.fillRect(barX, barY, fillW, L.row.lifeBarH)
-      }
-      if (partyBarImg) {
-        ctx.drawImage(
-          partyBarImg,
-          L.row.separatorLeftW,
-          0,
-          L.row.lifeBarW,
-          L.row.lifeBarH,
-          barX,
-          barY,
-          L.row.lifeBarW,
-          L.row.lifeBarH,
-        )
-      }
     }
 
-    // 5e. Row Controls (`0x6fb269e0`):
-    // (1) Hostile box (`partyboxes.dc6` frame 4 peaceful swords at `ox + 14, rowY - 19`, locked peaceful)
+    // 5e. Row Controls (`0x6fb261c0` & `0x6fb269e0`):
+    // (1) Hostile box (`partyboxes.dc6` frame 4 peaceful / 6 hostile + 1 pressed at `ox + 14, rowY + 7 - boxSize`)
+    // 0x6FB27788..0x6FB27791 adds 2 to the button frame once the toggle went through: 4 peaceful, 6 hostile.
+    const isHostilePressed =
+      this.pressedPartyButton?.kind === 'hostile' && this.pressedPartyButton?.rowIndex === i
+    const hostileFrame = (isHostile ? 6 : 4) + (isHostilePressed ? 1 : 0)
+    const hostileDrawY = rowY + 7 - L.row.boxSize
     if (partyBoxesImg) {
       ctx.drawImage(
         partyBoxesImg,
-        4 * L.row.boxSize,
+        hostileFrame * L.row.boxSize,
         0,
         L.row.boxSize,
         L.row.boxSize,
         ox + L.row.hostileRelX,
-        rowY - L.row.boxSize,
+        hostileDrawY,
         L.row.boxSize,
         L.row.boxSize,
       )
     }
 
-    // (2) Main Party Button / Status (`ox + 190`)
+    // Disable mask (0x6FB262C0..0x6FB2638A): drawn when the local player has no room or D2Common #10057 is 0
+    // for it (0x6FB262CE..0x6FB262E4), or the row level [+0xBD] is below 9 without relation bit 8
+    // (0x6FB262E9..0x6FB26337), or the first roster entry (the local player) is below level 9
+    // (0x6FB2633C..0x6FB2634C). It is a filled rectangle in RGB(255, 0, 0) (0x6FB26352..0x6FB2635B), 0x14 wide
+    // and high, draw mode 1 (0x6FB26371..0x6FB2638A). Draw mode 1 is 50% alpha (`0x80/0x100 = 0.5` in
+    // D2Direct3D.dll 0x6F886B90 and `alphaBlend[1]` in D2Gdi.dll 0x6F8762FE).
+    const selfRosterLevel = this.partySelfLevel
+    const memberLevel = Number(member.level ?? member.charLevel ?? 0)
+    if (
+      !this.isInTown ||
+      selfRosterLevel === undefined ||
+      selfRosterLevel < 9 ||
+      (memberLevel < 9 && !isHostile)
+    ) {
+      ctx.fillStyle = 'rgba(255, 0, 0, 0.5)'
+      ctx.fillRect(ox + L.row.hostileRelX, hostileDrawY, 0x14, 0x14)
+    }
+
+    // (2) Main Party Button / Status (`0x6FB25690`: 'In your party' green at ox+155, 'In a party' orange at ox+175, 'Accept' white)
     const actionCode = this.resolvePartyActionCode(member)
     const btnCenterX = ox + L.row.partyBtnRelX + Math.trunc(L.row.partyBtnW / 2)
     if (inSameParty) {
-      font.drawText(ctx, requireTbl('Yourparty', this.lang), btnCenterX, rowY - 5, {
+      font.drawText(ctx, requireTbl('string#4148', this.lang), ox + 155, rowY - 5, {
         font: rowFont,
-        color: 'white',
-        align: 'center',
+        color: 'green',
+        align: 'left',
       })
     } else if (inAnyParty) {
-      font.drawText(ctx, requireTbl('Inparty', this.lang), btnCenterX, rowY - 5, {
+      font.drawText(ctx, requireTbl('string#4149', this.lang), ox + 175, rowY - 5, {
         font: rowFont,
-        color: 'white',
-        align: 'center',
+        color: 'orange',
+        align: 'left',
       })
     } else {
       const isBtnPressed =
@@ -1310,7 +1525,6 @@ export function drawPartyPanelImpl(
           : actionCode === 0x07
             ? requireTbl('strUiMenu1', this.lang)
             : requireTbl('Invite', this.lang)
-      const btnColor: D2ColorCode = actionCode === 0x08 ? 'green' : 'white'
       font.drawText(
         ctx,
         btnLabel,
@@ -1318,34 +1532,40 @@ export function drawPartyPanelImpl(
         rowY - 5 + (isBtnPressed ? 2 : 0),
         {
           font: rowFont,
-          color: btnColor,
+          color: 'white',
           align: 'center',
         },
       )
     }
 
-    // (3) Loot box (`partyboxes.dc6` frame 14 allowed / 12 disallowed at `ox + 245, rowY - 19`)
-    const lootAllowed = Boolean(
-      member.lootPermit ?? member.lootAllowed ?? member.lootPermitted,
-    )
-    const lootFrame = lootAllowed ? 14 : 12
-    if (partyBoxesImg) {
-      ctx.drawImage(
-        partyBoxesImg,
-        lootFrame * L.row.boxSize,
-        0,
-        L.row.boxSize,
-        L.row.boxSize,
-        ox + L.row.lootRelX,
-        rowY - L.row.boxSize,
-        L.row.boxSize,
-        L.row.boxSize,
+    // (3) Loot box (`partyboxes.dc6` frame 12..15 at `ox + 245`): strictly Hardcore only (`0x6FB26268`)
+    if (Boolean((this as any).isHardcore)) {
+      const lootAllowed = Boolean(
+        member.lootPermit ?? member.lootAllowed ?? member.lootPermitted,
       )
+      const isLootPressed =
+        this.pressedPartyButton?.kind === 'loot' && this.pressedPartyButton?.rowIndex === i
+      const lootFrame = (lootAllowed ? 14 : 12) + (isLootPressed ? 1 : 0)
+      if (partyBoxesImg) {
+        ctx.drawImage(
+          partyBoxesImg,
+          lootFrame * L.row.boxSize,
+          0,
+          L.row.boxSize,
+          L.row.boxSize,
+          ox + L.row.lootRelX,
+          rowY - L.row.boxSize,
+          L.row.boxSize,
+          L.row.boxSize,
+        )
+      }
     }
 
-    // (4) Squelch / Mute box (`partyboxes.dc6` frame 2 muted / 0 unmuted at `ox + 266, rowY - 19`)
-    const muted = Boolean(member.muted ?? member.squelched)
-    const muteFrame = muted ? 2 : 0
+    // (4) Type=3 Mute / Hear-You box (`partyboxes.dc6` frame 0/2 + pressed at `ox + 266`, relation bit 0x2)
+    const muted = Boolean(member.muted)
+    const isMutePressed =
+      this.pressedPartyButton?.kind === 'mute' && this.pressedPartyButton?.rowIndex === i
+    const muteFrame = (muted ? 2 : 0) + (isMutePressed ? 1 : 0)
     if (partyBoxesImg) {
       ctx.drawImage(
         partyBoxesImg,
@@ -1360,13 +1580,15 @@ export function drawPartyPanelImpl(
       )
     }
 
-    // (5) Ignore / Ear box (`partyboxes.dc6` frame 10 ignored / 8 unignored at `ox + 287, rowY - 19`)
-    const ignored = Boolean(member.ignored ?? member.deafened)
-    const ignoreFrame = ignored ? 10 : 8
+    // (5) Type=4 Chat Squelch box (`partyboxes.dc6` frame 8/10 + pressed at `ox + 287`, relation bit 0x4)
+    const squelched = Boolean(member.squelched ?? member.ignored ?? member.deafened)
+    const isSquelchPressed =
+      this.pressedPartyButton?.kind === 'ignore' && this.pressedPartyButton?.rowIndex === i
+    const squelchFrame = (squelched ? 10 : 8) + (isSquelchPressed ? 1 : 0)
     if (partyBoxesImg) {
       ctx.drawImage(
         partyBoxesImg,
-        ignoreFrame * L.row.boxSize,
+        squelchFrame * L.row.boxSize,
         0,
         L.row.boxSize,
         L.row.boxSize,
@@ -1378,34 +1600,62 @@ export function drawPartyPanelImpl(
     }
   }
 
-  // 6. Hover Tooltips (`0x6fb26b20` & `0x6fb25d30`)
+  // 6. Hover Tooltips (`0x6fb26b20` / `0x6fb263c0`):
   if (this.hoveredPartyControl !== null) {
-    const lines = this.resolvePartyHoverTooltipLines(this.hoveredPartyControl)
+    const ctrl = this.hoveredPartyControl
+    const lines = this.resolvePartyHoverTooltipLines(ctrl)
     if (lines.length > 0) {
-      const padX = BUTTON_HOVER_BOX_PAD_X
-      const lineH = 16
-      const maxLineW = Math.max(...lines.map((l) => font.measureText(l, 'font16')))
-      const boxW = Math.max(BUTTON_HOVER_BOX_MIN_W, maxLineW + padX * 2)
-      const boxH = lines.length * lineH + 6
-      const boxX = Math.max(
-        ox + 4,
-        Math.min(ox + L.width - boxW - 4, Math.round(this.hoveredPartyControl.centerX - boxW / 2)),
-      )
-      const boxY = Math.max(oy + 2, this.hoveredPartyControl.anchorY - boxH - 2)
-      ctx.fillStyle = STONE_BOX_BG_FILL
-      ctx.fillRect(boxX, boxY, boxW, boxH)
-      for (let idx = 0; idx < lines.length; idx++) {
-        font.drawText(
-          ctx,
-          lines[idx]!,
-          boxX + Math.round(boxW / 2),
-          boxY + 15 + idx * lineH,
-          {
-            font: 'font16',
-            color: 'white',
+      if (ctrl.kind === 'name') {
+        // D2Client.dll 0x6FB2668E..0x6FB26772: mode-2 black rect at (ox+0x24, oy+0x23), h=0x10 (SC) / 0x1E (HC);
+        // line 0 at (ox+0x29, oy+0x32) color white/orange(selfHostile)/red(incomingHostile);
+        // line 1 at (ox+0x29, oy+0x41) color white/yellow(selfLoot)/gold(incomingLoot).
+        const m = ctrl.member
+        const line0Color: D2ColorCode = Boolean(m?.incomingHostile)
+          ? 'red'
+          : Boolean(m?.hostile)
+            ? 'orange'
+            : 'white'
+        const line1Color: D2ColorCode = Boolean(m?.incomingLootPermit)
+          ? 'gold'
+          : Boolean(m?.lootPermit ?? m?.lootAllowed ?? m?.lootPermitted)
+            ? 'yellow'
+            : 'white'
+        const maxW = Math.max(...lines.map((l) => font.measureText(l, rowFont))) + 10
+        const rectH = lines.length > 1 ? 30 : 16
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.75)'
+        ctx.fillRect(ox + 36, oy + 35, maxW, rectH)
+        font.drawText(ctx, lines[0]!, ox + 41, oy + 50, { font: rowFont, color: line0Color, align: 'left' })
+        if (lines[1]) {
+          font.drawText(ctx, lines[1]!, ox + 41, oy + 65, { font: rowFont, color: line1Color, align: 'left' })
+        }
+      } else {
+        // D2Client.dll 0x6FB25D30 / 0x6FB25220:
+        // - Single-line centered tooltips (Leave `#0x1018` at `ox + 213`, out-of-town hostile `#0x1019`,
+        //   single-line squelch `#0x1016/17`) use 1-line box `y = oy + 0x2A (42), h = 0x0F (15)` and text at `oy + 55`.
+        // - 2-line tooltips use `y = oy + 35, h = 30`; row party-button tooltips (`0x6FB25E9A`) center at `ox + 0xDA (218)`.
+        const isOutOfTownHostile = ctrl.kind === 'hostile' && lines.length === 1
+        const isSingleLineSquelch = ctrl.kind === 'ignore' && lines.length === 1
+        const isLeaveBtn = ctrl.kind === 'leave'
+        const isSingleLineBanner = lines.length === 1
+        const bannerColor: D2ColorCode = isOutOfTownHostile ? 'red' : 'white'
+        const baseY = isOutOfTownHostile || isSingleLineSquelch || isLeaveBtn ? oy + 55 : oy + 50
+        const headerCenterX = isLeaveBtn
+          ? ox + 213
+          : ctrl.kind === 'partyBtn'
+            ? ox + 218
+            : ox + Math.trunc(L.width / 2)
+        const bannerW = Math.max(...lines.map((l) => font.measureText(l, rowFont))) + 10
+        const boxY = isSingleLineBanner ? oy + 42 : oy + 35
+        const boxH = isSingleLineBanner ? 15 : 30
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.75)'
+        ctx.fillRect(Math.round(headerCenterX - bannerW / 2), boxY, bannerW, boxH)
+        for (let li = 0; li < lines.length; li++) {
+          font.drawText(ctx, lines[li]!, headerCenterX, baseY + li * 15, {
+            font: rowFont,
+            color: bannerColor,
             align: 'center',
-          },
-        )
+          })
+        }
       }
     }
   }
@@ -1438,17 +1688,13 @@ export function drawPendingTradeModalImpl(
     ctx.strokeRect(l.x + 0.5, l.y + 0.5, l.w - 1, l.h - 1)
   }
 
-  // D2Client.dll 0x6fb099e0 (`0x77 0x00`) & 0x6fb09ac0 (`0x77 0x01`):
-  // Line 0 is `D2LANG_GetStringByReferenceIndex(0x0fcb)` (`strWaitingForOtherPlayer`, #4043) for 'wait',
-  // and `D2LANG_GetStringByReferenceIndex(0x0fca)` (`string#4042`, "agree to trade" / "同意進行交易") for 'request'
-  // without fabricating a placeholder name when `S2C 0x77 0x01` arrives before `S2C 0x78`.
-  const partnerName = this.trade?.partnerName?.trim()
+  // D2Client.dll 0x6FB099E0 (`0x77 0x00`) & 0x6FB09AC0 (`0x77 0x01`):
+  // Line 0 displays verbatim `D2LANG_GetStringByReferenceIndex(0x0fcb)` (`strWaitingForOtherPlayer`, #4043) for 'wait',
+  // and verbatim `D2LANG_GetStringByReferenceIndex(0x0fca)` (`string#4042`) for 'request' (NO partnerName prepended).
   const rawPrompt =
     mode === 'wait'
       ? requireTbl('strWaitingForOtherPlayer', this.lang)
-      : partnerName
-        ? `${partnerName} ${requireTbl('string#4042', this.lang)}`
-        : requireTbl('string#4042', this.lang)
+      : requireTbl('string#4042', this.lang)
   font.drawText(ctx, rawPrompt, l.x + Math.round(l.w / 2), l.y + 34, {
     font: 'font16',
     color: 'white',
@@ -1607,6 +1853,7 @@ export function drawTradePanelImpl(
 
   // 6. Partner 10x4 grid (ox + 18, oy + 36) & Self 10x4 grid (ox + 18, oy + 252), 29x29 cells
   const playerCtx = this.getEffectivePlayerContext()
+  const tradeCursorItem = this.activePlayerInventory?.cursorItem ?? null
   const drawTradeGridItems = (
     gridOriginX: number,
     gridOriginY: number,
@@ -1628,14 +1875,46 @@ export function drawTradePanelImpl(
         (this.hoveredTradeItem?.item?.id !== undefined &&
           String(this.hoveredTradeItem.item.id) ===
             String((rawIt as any).id ?? (rawIt as any).itemId))
-      const fill = resolveGridItemBackgroundFill(it, playerCtx, { isHovered })
-      ctx.fillStyle = fill
-      ctx.fillRect(cellX, cellY, cellW, cellH)
+      const tintIdx = resolveGridItemTintIndex113c(it, playerCtx, {
+        isHovered,
+        hasCursorItem: tradeCursorItem !== null,
+        uninterruptableState: this.uninterruptableState,
+        questFlags: this.serverQuestFlags.length > 0 ? this.serverQuestFlags : undefined,
+      })
+      drawGridItemBackdropCells113c(
+        ctx,
+        { x: gridOriginX, y: gridOriginY, cellPx: 29 },
+        gx,
+        gy,
+        gw,
+        gh,
+        tintIdx,
+        this.viewportWidth,
+        this.viewportHeight,
+      )
       this.drawItemSprite(ctx, it, cellX, cellY, cellW, cellH, itemsAtlasImg, isHovered)
     }
   }
   drawTradeGridItems(ox + 18, oy + 36, this.trade?.partnerItems)
   drawTradeGridItems(ox + 18, oy + 252, this.trade?.selfItems ?? this.trade?.myItems)
+  // D2Client.dll 0x6fb45b96..0x6fb45c26: held-item placement preview on the local trade page only
+  // (the partner page leaves at 0x6fb45b99).
+  drawCursorFootprintPreview113c(
+    ctx,
+    this.lastMouse,
+    { x: ox + 18, y: oy + 252, cols: 10, rows: 4, cellPx: 29 },
+    tradeCursorItem,
+    ((this.trade?.selfItems ?? this.trade?.myItems ?? []) as readonly any[]).map(rawIt => ({
+      item: rawIt as UiInventoryItem,
+      col: Math.max(0, Math.min(9, Number(rawIt.gridX ?? rawIt.col ?? 0))),
+      row: Math.max(0, Math.min(3, Number(rawIt.gridY ?? rawIt.row ?? 0))),
+    })),
+    this.lastValidTradeFootprint as never,
+    {
+      container: 'trade',
+      onValidPlacement: (p) => { this.lastValidTradeFootprint = p },
+    },
+  )
 
   // 7. Partner accept indicator (`buysellbtn.dc6` frame 16/17 at ox + 275, oy + 170),
   //    Self accept button (`buysellbtn.dc6` frame 16/17 at ox + 223, oy + 384),

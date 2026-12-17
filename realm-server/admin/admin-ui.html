@@ -1182,6 +1182,8 @@
               <div class="mock-title-wrap">
                 <h2 class="card-title" id="room-detail-title">Room Detail</h2>
                 <span class="badge badge-purple hidden" id="room-detail-mock-badge">MOCK</span>
+                <span class="badge badge-sky hidden" id="room-detail-paused-badge">PAUSED</span>
+                <span class="badge badge-purple hidden" id="room-detail-sandbox-badge">SANDBOX</span>
               </div>
               <div class="form-row">
                 <button class="btn btn-sm" id="btn-room-detail-refresh" type="button" data-i18n="rooms.reload">Reload Room</button>
@@ -1216,22 +1218,22 @@
             <div class="card-header">
               <div class="mock-title-wrap">
                 <h2 class="card-title" data-i18n="mock.title">Room Controls &amp; Modifiers</h2>
-                <span class="badge badge-purple">MOCK</span>
+                <span class="badge badge-purple" id="mock-card-mode-badge">MOCK</span>
               </div>
               <span class="mono muted" id="mock-room-ref"></span>
             </div>
 
             <div class="mock-banner">
               <div class="mock-banner-text">
-                <span class="badge badge-warn">MOCK</span>
-                <span data-i18n="mock.banner">Frontend mock only — does not mutate real rooms or player saves</span>
+                <span class="badge badge-warn" id="mock-banner-badge">MOCK</span>
+                <span id="mock-banner-text" data-i18n="mock.banner">Frontend mock only — does not mutate real rooms or player saves</span>
               </div>
               <label class="toggle-label">
                 <span class="mock-switch tier-purple">
                   <input type="checkbox" id="mock-sandbox-toggle" />
                   <span class="mock-switch-track"></span>
                 </span>
-                <span data-i18n="mock.sandbox">Sandbox Isolation (Mock): no save persistence / no ladder</span>
+                <span id="mock-sandbox-label" data-i18n="mock.sandbox">Sandbox Isolation (Mock): no save persistence / no ladder</span>
               </label>
             </div>
 
@@ -2041,6 +2043,32 @@
           'mock.title': 'Room Controls & Modifiers',
           'mock.banner': 'Frontend mock only — does not mutate real rooms or player saves',
           'mock.sandbox': 'Sandbox Isolation (Mock): no save persistence / no ladder',
+          'mock.liveBanner': 'LIVE controls mutate this real room immediately & write audit logs; PLANNED items remain frontend previews.',
+          'mock.liveSandbox': 'Sandbox Isolation (Irreversible once ON): blocks .d2s saves & ladder updates',
+          'mock.liveSandboxLocked': 'Sandbox Active (Irreversible): .d2s saves & ladder updates disabled',
+          'mock.liveBadge': 'LIVE',
+          'mock.plannedBadge': 'PLANNED',
+          'mock.badgePaused': 'PAUSED',
+          'mock.badgeSandbox': 'SANDBOX',
+          'mock.sandboxConfirmTitle': 'Enable Irreversible Sandbox Mode',
+          'mock.sandboxConfirmMsg': 'Enable Sandbox Mode for room #{id}? Once enabled, this room CANNOT revert to normal mode: character .d2s saves and ladder updates will remain disabled for its entire lifetime.',
+          'mock.sandboxConfirmOk': 'Enable Sandbox',
+          'mock.liveSandboxAutoTitle': 'Enable Sandbox & Apply Live Control',
+          'mock.liveSandboxAutoMsg': '"{name}" requires Sandbox Mode in room #{id}. Proceeding will permanently enable Sandbox Mode (disabling .d2s saves & ladder updates for this room) and execute the control immediately.',
+          'mock.liveSandboxAutoOk': 'Enable Sandbox & Apply',
+          'mock.liveConfirmTitle': 'Confirm Live High-Risk Control',
+          'mock.liveConfirmMsg': 'Execute "{name}" in live room #{id} now?',
+          'mock.liveConfirmOk': 'Execute Now',
+          'mock.liveResetConfirmTitle': 'Reset All Live Room Modifiers',
+          'mock.liveResetConfirmMsg': 'Revert all active modifiers (including Pause / Gold Rain / All Cows) in room #{id}? Sandbox Mode stays locked if already enabled.',
+          'mock.liveResetDoneToast': '[LIVE] Reset all modifiers in room #{id}.',
+          'mock.liveToastApplied': '[LIVE] {name}: {detail}',
+          'mock.liveToastRemoved': '[LIVE] Stopped {name}',
+          'mock.liveSandboxEnabledToast': '[LIVE] Sandbox Mode enabled (irreversible) for room #{id}.',
+          'mock.liveKillDetail': 'killed {killed}, dropped {drops} ({scope})',
+          'mock.liveCowDetail': 'converted {converted} -> Hell Bovines',
+          'mock.liveCowRevertDetail': 'restored {reverted} monster(s)',
+          'mock.liveGoldDetail': '{piles} initial pile(s), {gold}g (3-4 waves/sec)',
           'mock.noneActive': 'None active',
           'mock.resetAll': 'Reset All',
           'mock.duration': 'Duration',
@@ -2590,6 +2618,32 @@
           'mock.title': '房间控制与效果',
           'mock.banner': '仅前端演示，不改变真实房间或玩家存档',
           'mock.sandbox': '沙箱隔离（演示）：不保存正式存档 / 不计入天梯',
+          'mock.liveBanner': '标记 LIVE 的功能将实时作用于当前真实房间并写入审计日志；其余 PLANNED 项目暂为前端预览。',
+          'mock.liveSandbox': '沙箱隔离（开启后不可逆）：禁止写入正式 .d2s 存档与天梯',
+          'mock.liveSandboxLocked': '沙箱模式已锁定（本房不可逆）：已禁止保存正式存档与天梯',
+          'mock.liveBadge': 'LIVE',
+          'mock.plannedBadge': '待接入',
+          'mock.badgePaused': '已暂停',
+          'mock.badgeSandbox': '沙箱',
+          'mock.sandboxConfirmTitle': '开启不可逆沙箱模式',
+          'mock.sandboxConfirmMsg': '确定为房间 #{id} 开启沙箱模式？开启后本房生命周期内不可关闭，所有玩家在该房间内的进度均不会写入正式 .d2s 存档或天梯。',
+          'mock.sandboxConfirmOk': '确认开启沙箱',
+          'mock.liveSandboxAutoTitle': '开启沙箱并立即执行控制',
+          'mock.liveSandboxAutoMsg': '在房间 #{id} 中执行「{name}」必须启用沙箱模式。继续将永久锁定本房为沙箱模式（不写正式存档/天梯）并立即生效。',
+          'mock.liveSandboxAutoOk': '开启沙箱并执行',
+          'mock.liveConfirmTitle': '确认执行真实高风险操作',
+          'mock.liveConfirmMsg': '确定立即在真实房间 #{id} 中执行「{name}」？',
+          'mock.liveConfirmOk': '立即执行',
+          'mock.liveResetConfirmTitle': '一键重置全部实时效果',
+          'mock.liveResetConfirmMsg': '确定重置房间 #{id} 的全部生效效果（恢复暂停、停止天降金币、还原奶牛）？已开启的沙箱隔离将保持锁定。',
+          'mock.liveResetDoneToast': '[LIVE] 已重置房间 #{id} 的全部实时效果。',
+          'mock.liveToastApplied': '[LIVE] {name}：{detail}',
+          'mock.liveToastRemoved': '[LIVE] 已关闭 {name}',
+          'mock.liveSandboxEnabledToast': '[LIVE] 房间 #{id} 已开启沙箱模式（不可逆）。',
+          'mock.liveKillDetail': '击杀 {killed} 只，掉落 {drops} 件（{scope}）',
+          'mock.liveCowDetail': '已转化 {converted} 只怪物为地狱奶牛',
+          'mock.liveCowRevertDetail': '已还原 {reverted} 只怪物',
+          'mock.liveGoldDetail': '首批掉落 {piles} 堆（{gold} 金币），持续每秒 3~4 波',
           'mock.noneActive': '暂无生效效果',
           'mock.resetAll': '一键重置',
           'mock.duration': '持续时间',
@@ -3442,7 +3496,17 @@
               loadRoomDetail(r.gameId).catch(function () {});
             });
             tr.appendChild(el('td', 'mono', r.gameId));
-            tr.appendChild(el('td', '', r.name));
+            var nameTd = el('td');
+            nameTd.appendChild(document.createTextNode(String(r.name || '')));
+            if (r.paused) {
+              nameTd.appendChild(document.createTextNode(' '));
+              nameTd.appendChild(badge(t('mock.badgePaused'), 'sky'));
+            }
+            if (r.sandbox) {
+              nameTd.appendChild(document.createTextNode(' '));
+              nameTd.appendChild(badge(t('mock.badgeSandbox'), 'purple'));
+            }
+            tr.appendChild(nameTd);
             tr.appendChild(el('td', '', formatDiff(r.difficulty)));
             var modeTd = el('td');
             modeTd.appendChild(formatModeBadges(r));
@@ -3485,6 +3549,12 @@
         $('room-detail-card').classList.remove('hidden');
         $('room-detail-title').textContent = t('rooms.detailTitle', { id: r.gameId, name: r.name });
         $('room-detail-mock-badge').classList.toggle('hidden', !r.isMock);
+        var pausedBadge = $('room-detail-paused-badge');
+        pausedBadge.textContent = t('mock.badgePaused');
+        pausedBadge.classList.toggle('hidden', !r.paused);
+        var sbBadge = $('room-detail-sandbox-badge');
+        sbBadge.textContent = t('mock.badgeSandbox');
+        sbBadge.classList.toggle('hidden', !r.sandbox);
         renderKv($('room-detail-kv'), [
           [t('th.difficulty'), formatDiff(r.difficulty)],
           [t('th.mode'), formatModeBadges(r)],
@@ -3544,6 +3614,9 @@
         return apiFetch('/admin/api/rooms/' + encodeURIComponent(String(gameId))).then(function (data) {
           if (state.selectedRoomId !== gameId) return;
           state.lastRoomDetail = data.room;
+          if (data.room && data.room.controls) {
+            syncRealRoomControlsFromServer(gameId, data.room.controls);
+          }
           renderRoomDetail();
           renderMockPanel(false);
         }).catch(function (err) {
@@ -4107,7 +4180,7 @@
         { id: 'ctrl_recall_town', tier: 'blue', kind: 'button', btnKey: 'common.trigger' },
         {
           id: 'ctrl_kill_all', tier: 'red', kind: 'button', confirm: true, btnKey: 'common.trigger',
-          defaultOpts: { scope: 'area', triggerDrops: false },
+          defaultOpts: { scope: 'area', triggerDrops: true },
           selectOpt: { key: 'scope', options: [['area', 'mock.opt.scopeArea'], ['act', 'mock.opt.scopeAct'], ['all', 'mock.opt.scopeAll']] },
           checks: [['triggerDrops', 'mock.opt.triggerDrops']]
         },
@@ -4284,9 +4357,153 @@
         }
       })();
 
+      var DEFAULT_LIVE_CONTROL_IDS = ['ctrl_pause', 'ctrl_kill_all', 'ctrl_reset_all', 'fun_gold_rain', 'fun_all_cows'];
+      var LIVE_REQUIRES_SANDBOX = {
+        ctrl_kill_all: true,
+        fun_gold_rain: true,
+        fun_all_cows: true
+      };
+
+      function isRealRoomSelected() {
+        return state.selectedRoomId !== null &&
+          state.selectedRoomId !== MOCK_ROOM_ID &&
+          Boolean(state.lastRoomDetail) &&
+          !state.lastRoomDetail.isMock;
+      }
+
+      function getSupportedLiveControlIds(rs) {
+        if (rs && Array.isArray(rs.supportedControlIds) && rs.supportedControlIds.length > 0) {
+          return rs.supportedControlIds;
+        }
+        return DEFAULT_LIVE_CONTROL_IDS;
+      }
+
+      function isLiveControlForCurrentRoom(id) {
+        if (!isRealRoomSelected()) return false;
+        var rs = getRoomMockState(state.selectedRoomId);
+        return getSupportedLiveControlIds(rs).indexOf(id) >= 0;
+      }
+
+      function syncRealRoomControlsFromServer(roomId, snap) {
+        if (!snap || roomId === MOCK_ROOM_ID) return;
+        var rs = getRoomMockState(roomId);
+        rs.sandbox = Boolean(snap.sandbox);
+        rs.paused = Boolean(snap.paused);
+        if (Array.isArray(snap.supportedControlIds) && snap.supportedControlIds.length > 0) {
+          rs.supportedControlIds = snap.supportedControlIds.slice();
+        }
+        var supported = getSupportedLiveControlIds(rs);
+        var i, sid, serverMod, def;
+        for (i = 0; i < supported.length; i++) {
+          sid = supported[i];
+          if (sid === 'ctrl_reset_all') continue;
+          delete rs.active[sid];
+        }
+        var activeMap = snap.active || {};
+        var aKeys = Object.keys(activeMap);
+        for (i = 0; i < aKeys.length; i++) {
+          sid = aKeys[i];
+          serverMod = activeMap[sid];
+          def = MOCK_DEF_MAP[sid];
+          rs.active[sid] = {
+            id: sid,
+            tier: def ? getEffectiveTier(def, rs) : 'purple',
+            expiresAt: serverMod && serverMod.expiresAtMs ? Number(serverMod.expiresAtMs) : 0,
+            target: (serverMod && serverMod.target) || 'all'
+          };
+        }
+        if (state.lastRoomDetail && state.lastRoomDetail.gameId === roomId) {
+          state.lastRoomDetail.sandbox = rs.sandbox;
+          state.lastRoomDetail.paused = rs.paused;
+          state.lastRoomDetail.controls = snap;
+        }
+        if (Array.isArray(state.lastRooms)) {
+          for (i = 0; i < state.lastRooms.length; i++) {
+            if (state.lastRooms[i].gameId === roomId) {
+              state.lastRooms[i].sandbox = rs.sandbox;
+              state.lastRooms[i].paused = rs.paused;
+              state.lastRooms[i].activeModifierCount = aKeys.length;
+              break;
+            }
+          }
+        }
+      }
+
+      function formatLiveMetricsDetail(controlId, metrics) {
+        if (!metrics) return '';
+        if (controlId === 'ctrl_kill_all') {
+          return t('mock.liveKillDetail', {
+            killed: metrics.killedCount || 0,
+            drops: metrics.droppedItemCount || 0,
+            scope: metrics.scope || 'area'
+          });
+        }
+        if (controlId === 'fun_all_cows') {
+          if (typeof metrics.convertedCount === 'number') {
+            return t('mock.liveCowDetail', { converted: metrics.convertedCount });
+          }
+          if (typeof metrics.revertedCount === 'number') {
+            return t('mock.liveCowRevertDetail', { reverted: metrics.revertedCount });
+          }
+        }
+        if (controlId === 'fun_gold_rain' && typeof metrics.initialDroppedPiles === 'number') {
+          return t('mock.liveGoldDetail', {
+            piles: metrics.initialDroppedPiles,
+            gold: metrics.initialTotalGold || 0
+          });
+        }
+        return '';
+      }
+
+      function executeLiveControlApi(roomId, endpoint, payload, logMeta) {
+        return apiFetch('/admin/api/rooms/' + encodeURIComponent(String(roomId)) + '/controls/' + endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        }).then(function (res) {
+          var rs = getRoomMockState(roomId);
+          if (res && res.snapshot) {
+            syncRealRoomControlsFromServer(roomId, res.snapshot);
+          }
+          var metricsDetail = formatLiveMetricsDetail(logMeta.controlId || payload.controlId || '', res && res.metrics);
+          var finalDetail = metricsDetail || logMeta.detailRaw || '';
+          appendMockLog(rs, {
+            isLive: true,
+            titleKey: logMeta.titleKey,
+            tier: logMeta.tier || 'blue',
+            actionKey: logMeta.actionKey || 'mock.stateTriggered',
+            detailRaw: finalDetail,
+            payload: Object.assign({ gameId: roomId }, payload, res && res.metrics ? { metrics: res.metrics } : {}),
+            broadcast: Boolean(res && res.broadcastSent > 0),
+            target: payload.target || 'all'
+          });
+          if (logMeta.toastText) {
+            toast(logMeta.toastText, 'ok');
+          } else {
+            var nameStr = t(logMeta.titleKey);
+            toast(t('mock.liveToastApplied', { name: nameStr, detail: finalDetail || t(logMeta.actionKey || 'mock.stateTriggered') }), 'ok');
+          }
+          if (state.selectedRoomId === roomId) {
+            renderRooms();
+            renderRoomDetail();
+            renderMockPanel(true);
+          }
+          return res;
+        }).catch(function (err) {
+          var rs = getRoomMockState(roomId);
+          if (logMeta.controlId) patchMockCardDom(logMeta.controlId, rs);
+          if (endpoint === 'sandbox' && state.selectedRoomId === roomId) {
+            $('mock-sandbox-toggle').checked = Boolean(rs.sandbox);
+          }
+          toast((err && err.message) ? err.message : String(err), 'error');
+        });
+      }
+
       function createDefaultMockRoomState() {
         return {
           sandbox: false,
+          paused: false,
+          supportedControlIds: null,
           durationSec: 900,
           target: 'all',
           autoBroadcast: true,
@@ -4416,6 +4633,7 @@
         var now = new Date();
         var rec = {
           ts: now.toISOString().slice(11, 19),
+          isLive: Boolean(entry.isLive),
           titleKey: entry.titleKey,
           tier: entry.tier || 'purple',
           actionKey: entry.actionKey || 'mock.stateTriggered',
@@ -4641,6 +4859,9 @@
           for (var e = 0; e < visibleExpired.length; e++) {
             patchMockCardDom(visibleExpired[e], vrs);
           }
+          if (isRealRoomSelected()) {
+            loadRoomDetail(state.selectedRoomId).catch(function () {});
+          }
         } else if (visibleKey && state.mockRooms[visibleKey]) {
           var cdNodes = $('mock-active-chips').querySelectorAll('[data-mock-cd]');
           var activeMap = state.mockRooms[visibleKey].active;
@@ -4750,7 +4971,7 @@
           var row = el('div', 'mock-log-entry');
           var head = el('div', 'mock-log-head');
           head.appendChild(el('span', 'mono dim', rec.ts));
-          head.appendChild(badge('MOCK', 'purple'));
+          head.appendChild(badge(rec.isLive ? t('mock.liveBadge') : 'MOCK', rec.isLive ? 'ok' : 'purple'));
           head.appendChild(badge(t('mock.tier.' + rec.tier), tierBadgeVariant(rec.tier)));
           var titleText = t(rec.titleKey);
           var detail = rec.detailRaw ? (t(rec.actionKey) + ' · ' + rec.detailRaw) : t(rec.actionKey);
@@ -4772,9 +4993,25 @@
 
       function cancelMockModifier(id) {
         if (state.selectedRoomId === null) return;
-        var rs = getRoomMockState(state.selectedRoomId);
+        var roomId = state.selectedRoomId;
+        var rs = getRoomMockState(roomId);
         var def = MOCK_DEF_MAP[id];
         if (!rs.active[id]) return;
+        if (isLiveControlForCurrentRoom(id)) {
+          executeLiveControlApi(
+            roomId,
+            'cancel',
+            { controlId: id, autoBroadcast: rs.autoBroadcast },
+            {
+              controlId: id,
+              titleKey: 'mock.item.' + id + '.title',
+              tier: rs.active[id].tier,
+              actionKey: 'mock.stateDisabled',
+              toastText: t('mock.liveToastRemoved', { name: def ? t('mock.item.' + id + '.title') : id })
+            }
+          );
+          return;
+        }
         var tier = rs.active[id].tier;
         var target = rs.active[id].target;
         resetModifierToDefault(rs, id);
@@ -4797,6 +5034,28 @@
         if (state.selectedRoomId === null) return;
         var roomId = state.selectedRoomId;
         var rs = getRoomMockState(roomId);
+        if (isRealRoomSelected()) {
+          confirmDialog(
+            t('mock.liveResetConfirmTitle'),
+            t('mock.liveResetConfirmMsg', { id: roomId }),
+            t('mock.resetConfirmOk')
+          ).then(function (ok) {
+            if (!ok || state.selectedRoomId !== roomId) return;
+            executeLiveControlApi(
+              roomId,
+              'reset',
+              { confirmed: true, autoBroadcast: rs.autoBroadcast },
+              {
+                controlId: 'ctrl_reset_all',
+                titleKey: 'mock.resetLogTitle',
+                tier: 'red',
+                actionKey: 'mock.stateTriggered',
+                toastText: t('mock.liveResetDoneToast', { id: roomId })
+              }
+            );
+          });
+          return;
+        }
         var needConfirm = Boolean(forceConfirm) || hasNonDefaultMockState(rs);
         var doReset = function () {
           var touchedMap = {};
@@ -4890,11 +5149,61 @@
       }
 
       function commitToggle(def, rs, checked) {
+        var roomId = state.selectedRoomId;
+        if (isLiveControlForCurrentRoom(def.id)) {
+          if (!checked) {
+            executeLiveControlApi(
+              roomId,
+              'execute',
+              { controlId: def.id, enabled: false, autoBroadcast: rs.autoBroadcast },
+              {
+                controlId: def.id,
+                titleKey: 'mock.item.' + def.id + '.title',
+                tier: getEffectiveTier(def, rs),
+                actionKey: 'mock.stateDisabled',
+                toastText: t('mock.liveToastRemoved', { name: t('mock.item.' + def.id + '.title') })
+              }
+            );
+            return;
+          }
+          var needsSandboxAuto = Boolean(LIVE_REQUIRES_SANDBOX[def.id]) && !rs.sandbox;
+          var runLiveToggle = function (enableSandboxFlag) {
+            if (state.selectedRoomId !== roomId) return;
+            var payload = {
+              controlId: def.id,
+              enabled: true,
+              target: rs.target,
+              durationSec: def.timed ? (Number(rs.durationSec) || 0) : 0,
+              autoBroadcast: rs.autoBroadcast
+            };
+            if (enableSandboxFlag) payload.enableSandbox = true;
+            if (def.defaultOpts) payload.opts = Object.assign({}, getMockOpts(rs, def));
+            executeLiveControlApi(roomId, 'execute', payload, {
+              controlId: def.id,
+              titleKey: 'mock.item.' + def.id + '.title',
+              tier: getEffectiveTier(def, rs),
+              actionKey: 'mock.stateEnabled'
+            });
+          };
+          if (needsSandboxAuto) {
+            confirmDialog(
+              t('mock.liveSandboxAutoTitle'),
+              t('mock.liveSandboxAutoMsg', { name: t('mock.item.' + def.id + '.title'), id: roomId }),
+              t('mock.liveSandboxAutoOk')
+            ).then(function (ok) {
+              if (state.selectedRoomId !== roomId) return;
+              if (ok) runLiveToggle(true);
+              else patchMockCardDom(def.id, rs);
+            });
+          } else {
+            runLiveToggle(false);
+          }
+          return;
+        }
         if (!checked) {
           if (rs.active[def.id]) cancelMockModifier(def.id);
           return;
         }
-        var roomId = state.selectedRoomId;
         runWithOptionalConfirm(def, rs, function () {
           if (state.selectedRoomId !== roomId) return;
           var tier = getEffectiveTier(def, rs);
@@ -4958,12 +5267,39 @@
           resetAllMockModifiers(true);
           return;
         }
+        var roomId = state.selectedRoomId;
+        if (isLiveControlForCurrentRoom(def.id)) {
+          var curOptsLive = def.defaultOpts ? Object.assign({}, getMockOpts(rs, def)) : {};
+          var needsSandboxAuto = Boolean(LIVE_REQUIRES_SANDBOX[def.id]) && !rs.sandbox;
+          var dlgTitle = needsSandboxAuto ? t('mock.liveSandboxAutoTitle') : t('mock.liveConfirmTitle');
+          var dlgMsg = needsSandboxAuto
+            ? t('mock.liveSandboxAutoMsg', { name: t('mock.item.' + def.id + '.title'), id: roomId })
+            : t('mock.liveConfirmMsg', { name: t('mock.item.' + def.id + '.title'), id: roomId });
+          var dlgOk = needsSandboxAuto ? t('mock.liveSandboxAutoOk') : t('mock.liveConfirmOk');
+          confirmDialog(dlgTitle, dlgMsg, dlgOk).then(function (ok) {
+            if (!ok || state.selectedRoomId !== roomId) return;
+            var payload = {
+              controlId: def.id,
+              target: rs.target,
+              opts: curOptsLive,
+              autoBroadcast: rs.autoBroadcast,
+              confirmed: true
+            };
+            if (needsSandboxAuto) payload.enableSandbox = true;
+            executeLiveControlApi(roomId, 'execute', payload, {
+              controlId: def.id,
+              titleKey: 'mock.item.' + def.id + '.title',
+              tier: def.tier,
+              actionKey: 'mock.stateTriggered'
+            });
+          });
+          return;
+        }
         var o = getMockOpts(rs, def);
         if (def.requireText && !String(o.text || '').trim()) {
           toast(t('mock.emptyTextErr'), 'error');
           return;
         }
-        var roomId = state.selectedRoomId;
         runWithOptionalConfirm(def, rs, function () {
           if (state.selectedRoomId !== roomId) return;
           var curOpts = getMockOpts(rs, def);
@@ -5014,6 +5350,12 @@
         var rightHead = el('div', 'form-row');
         rightHead.style.gap = '6px';
         rightHead.style.flexWrap = 'nowrap';
+        if (isRealRoomSelected()) {
+          var liveFlag = isLiveControlForCurrentRoom(def.id);
+          var liveB = badge(liveFlag ? t('mock.liveBadge') : t('mock.plannedBadge'), liveFlag ? 'ok' : 'muted');
+          liveB.setAttribute('data-control-live-badge', liveFlag ? 'live' : 'planned');
+          rightHead.appendChild(liveB);
+        }
         var tb = badge(t('mock.tier.' + tier), tierBadgeVariant(tier));
         tb.setAttribute('data-mock-tier-badge', '1');
         rightHead.appendChild(tb);
@@ -5279,9 +5621,22 @@
           return;
         }
         var rs = getRoomMockState(r.gameId);
+        var isLiveRoom = isRealRoomSelected();
         $('room-mock-card').classList.remove('hidden');
         $('mock-room-ref').textContent = '#' + r.gameId + ' · ' + r.name;
-        $('mock-sandbox-toggle').checked = Boolean(rs.sandbox);
+        var modeBadge = $('mock-card-mode-badge');
+        modeBadge.className = 'badge ' + (isLiveRoom ? 'badge-ok' : 'badge-purple');
+        modeBadge.textContent = isLiveRoom ? t('mock.liveBadge') : 'MOCK';
+        var bannerBadge = $('mock-banner-badge');
+        bannerBadge.className = 'badge ' + (isLiveRoom ? 'badge-ok' : 'badge-warn');
+        bannerBadge.textContent = isLiveRoom ? t('mock.liveBadge') : 'MOCK';
+        $('mock-banner-text').textContent = t(isLiveRoom ? 'mock.liveBanner' : 'mock.banner');
+        var sbToggle = $('mock-sandbox-toggle');
+        sbToggle.checked = Boolean(rs.sandbox);
+        sbToggle.disabled = Boolean(isLiveRoom && rs.sandbox);
+        $('mock-sandbox-label').textContent = isLiveRoom
+          ? t(rs.sandbox ? 'mock.liveSandboxLocked' : 'mock.liveSandbox')
+          : t('mock.sandbox');
         $('mock-duration-select').value = String(rs.durationSec);
         $('mock-auto-broadcast').checked = Boolean(rs.autoBroadcast);
         renderMockTargetSelect();
@@ -5539,7 +5894,38 @@
       /* Mock panel toolbar & subtab listeners */
       $('mock-sandbox-toggle').addEventListener('change', function () {
         if (state.selectedRoomId === null) return;
-        var rs = getRoomMockState(state.selectedRoomId);
+        var roomId = state.selectedRoomId;
+        var rs = getRoomMockState(roomId);
+        if (isRealRoomSelected()) {
+          if (!this.checked) {
+            this.checked = Boolean(rs.sandbox);
+            return;
+          }
+          var toggleEl = this;
+          confirmDialog(
+            t('mock.sandboxConfirmTitle'),
+            t('mock.sandboxConfirmMsg', { id: roomId }),
+            t('mock.sandboxConfirmOk')
+          ).then(function (ok) {
+            if (!ok || state.selectedRoomId !== roomId) {
+              toggleEl.checked = Boolean(rs.sandbox);
+              return;
+            }
+            executeLiveControlApi(
+              roomId,
+              'sandbox',
+              { enabled: true, autoBroadcast: rs.autoBroadcast },
+              {
+                controlId: 'sandbox',
+                titleKey: 'mock.sandboxLogTitle',
+                tier: 'purple',
+                actionKey: 'mock.stateEnabled',
+                toastText: t('mock.liveSandboxEnabledToast', { id: roomId })
+              }
+            );
+          });
+          return;
+        }
         rs.sandbox = this.checked;
         appendMockLog(rs, {
           titleKey: 'mock.sandboxLogTitle',

@@ -1712,6 +1712,8 @@ export interface AvatarComponentLayerSpec {
   readonly rawCode: number
   readonly token: string
   readonly colorIndex: number
+  /** Upper 3 transform bits (`((rawColor - 1) & 0xff) >> 5`, `D2Win.dll` `0x6F8EB810`). */
+  readonly colorTransform?: number | undefined
   readonly colorCode: string | null
   readonly rgb: readonly [number, number, number] | null
 }
@@ -1795,27 +1797,60 @@ function resolveAvatarComponentToken(component: AvatarComponentName, rawCode: nu
   }
 }
 
-function resolveAvatarWeaponClass(rhCode: number, lhCode: number, shToken: string): string {
+function resolveAvatarWeaponClass(
+  rhCode: number,
+  lhCode: number,
+  shToken: string,
+  classToken: string,
+): string {
+  const isAssassin = classToken === 'ai' || classToken === 'as'
   const rhEntry = rhCode !== 0xff && rhCode !== 0 ? D2WIN_COMPONENT_TABLE[rhCode] : undefined
   const lhEntry = lhCode !== 0xff && lhCode !== 0 ? D2WIN_COMPONENT_TABLE[lhCode] : undefined
-  const rh = rhEntry?.wclass ? rhEntry : undefined
-  const lh = lhEntry?.wclass ? lhEntry : undefined
-  if (!rh && !lh) return 'hth'
-  if (rh && lh) {
-    const rhW = rh.wclass
-    const lhW = lh.wclass
-    if (rhW === 'ht1' && lhW === 'ht1') return 'ht2'
-    if (rhW === '1hs' && lhW === '1hs') return '1ss'
-    if (rhW === '1hs' && lhW === '1ht') return '1js'
-    if (rhW === '1ht' && lhW === '1hs') return '1jt'
-    if (rhW === '1ht' && lhW === '1ht') return '1st'
-    return rhW ?? '1hs'
+  const hasBothHands = rhCode !== 0xff && rhCode !== 0 && lhCode !== 0xff && lhCode !== 0
+  let rhW: string | undefined = rhEntry?.wclass
+  if (rhEntry && rhW) {
+    if (hasBothHands) {
+      // D2Win.dll 0x6F8EC1AE..0x6F8EC1DD: dual-wield reads 0x6f9a98a8 (twoHandedWclass ?? wclass)
+      rhW = rhEntry.twoHandedWclass ?? rhEntry.wclass
+    } else if ((lhCode === 0xff || lhCode === 0) && shToken === 'nil' && rhEntry.twoHandedWclass) {
+      // D2Win.dll 0x6F8EC1BA..0x6F8EC1DD: single RH promotes to twoHandedWclass only when LH & SH are empty
+      rhW = rhEntry.twoHandedWclass
+    }
+    if ((rhW === 'ht1' || rhW === 'ht2') && !isAssassin) {
+      rhW = undefined
+    }
   }
-  const single = (rh ?? lh)!
-  if (single.twoHandedWclass && shToken === 'nil') {
-    return single.twoHandedWclass
+  let lhW: string | undefined = lhEntry?.wclass
+  if (lhEntry && lhW) {
+    if (hasBothHands) {
+      // D2Win.dll 0x6F8EC22F: dual-wield LH also reads 0x6f9a98a8 (twoHandedWclass ?? wclass)
+      lhW = lhEntry.twoHandedWclass ?? lhEntry.wclass
+    }
+    if ((lhW === 'ht1' || lhW === 'ht2') && !isAssassin) {
+      lhW = undefined
+    }
   }
-  return single.wclass ?? 'hth'
+  if (!rhW && !lhW) return 'hth'
+  if (!rhW) return lhW!
+  if (!lhW) return rhW
+  // D2Win.dll 0x6F8EC2B3..0x6F8EC3B5 dual-wield combination table:
+  // 0x6f8ffe5c: 1=hth, 2=1ht, 3=2ht, 4=1hs, 5=2hs, 6=bow, 7=xbw, 8=stf, 9=1js, 10=1jt, 11=1ss, 12=1st, 13=ht1, 14=ht2
+  if (rhW === 'stf' || (rhW === lhW && (rhW === 'bow' || rhW === 'xbw'))) return rhW
+  if (rhW === '1hs' && lhW === '1hs') return '1ss'
+  if (rhW === '1hs' && lhW === '1ht') return '1js'
+  if (rhW === '1ht' && lhW === '1hs') return '1st'
+  if (rhW === '1ht' && lhW === '1ht') return '1jt'
+  if (
+    (rhW === '2hs' && (lhW === '1ht' || lhW === '1hs' || lhW === '2hs')) ||
+    (lhW === '2hs' && (rhW === '1ht' || rhW === '1hs'))
+  ) {
+    return '1ss'
+  }
+  if ((rhW === 'ht1' && lhW === 'ht1') || (rhW === 'ht2' && lhW === 'ht2')) {
+    return 'ht1'
+  }
+  if (rhW === 'hth' && lhW === 'hth') return 'hth'
+  return rhW
 }
 
 function toStatstringBytes(
@@ -1892,7 +1927,12 @@ export function parseMcpAvatarStatstring(
     const code = rawComponentCodes[i]!
     const rawColor = rawComponentColors[i]!
     const hasDyeColor = rawColor !== 0xff && rawColor !== 0
-    const colorIdx = hasDyeColor ? (rawColor - 1) & 0x1f : 0
+    // D2Win.dll 0x6F8EE356..0x6F8EE362 & 0x6F8EE522..0x6F8EE52E:
+    // preserves all 8 bits of `(rawColor - 1) & 0xff` so GetItemPalettePtr (0x6F8EB810)
+    // can extract transform = decoded >> 5 (0 -> 8 invgreybrown.dat) and colorIdx = decoded & 0x1f.
+    const decodedColor = hasDyeColor ? (rawColor - 1) & 0xff : 0xff
+    const colorIdx = hasDyeColor ? decodedColor & 0x1f : 0
+    const colorTransform = hasDyeColor ? (decodedColor >>> 5) & 0x07 : 0
     const token = resolveAvatarComponentToken(comp, code)
     componentTokens[comp] = token
     componentColors[comp] = colorIdx
@@ -1909,6 +1949,7 @@ export function parseMcpAvatarStatstring(
         rawCode: code,
         token,
         colorIndex: colorIdx,
+        colorTransform,
         colorCode: paletteEntry ? paletteEntry.code : null,
         rgb: paletteEntry ? paletteEntry.rgb : null,
       })
@@ -1919,6 +1960,7 @@ export function parseMcpAvatarStatstring(
     rawComponentCodes[5]!,
     rawComponentCodes[6]!,
     componentTokens.SH,
+    classToken,
   )
   const cofSignature = `${classToken}:TN:${weaponClass}:${AVATAR_COMPONENT_NAMES.map(
     (c) => `${c}=${componentTokens[c]}@${componentColors[c]!.toString(16)}`,

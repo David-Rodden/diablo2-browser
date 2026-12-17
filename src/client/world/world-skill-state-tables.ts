@@ -12,6 +12,7 @@ import {
   type UnitTypeName,
 } from '../../netproto/index.ts'
 import { PALADIN_AURA_STATE_BY_SKILL_ID } from '../../common/skills/paladin-auras.ts'
+import { missileCltColsByName113c } from '../../common/skills/missile-clt-cols-113c.ts'
 import { getSkillClientRow113c } from '../../common/skills/skill-client-113c.ts'
 import {
   MONSTER_MODE_MISSILES_113C,
@@ -57,6 +58,8 @@ export interface PartyMemberState {
   partyState?: number | undefined
   hostile?: boolean | undefined
   lootPermit?: boolean | undefined
+  /** 1.13c Party Screen Mute / Hear-You (relation bit `0x02`, wire button `2`, `D2Client.dll 0x6FB4DF30`). */
+  muted?: boolean | undefined
   /** 1.13c Party Screen Squelch: drops 0x26 normal chat (0x01), overhead speech (0x05), and whispers (0x02). */
   squelched?: boolean | undefined
   /** 1.13c Party Screen Ignore Whispers: drops 0x26 incoming whispers (0x02). */
@@ -81,6 +84,10 @@ export interface TradeSessionState {
   pendingModal?: 'wait' | 'request' | null | undefined
   partnerId?: number | undefined
   partnerName?: string | undefined
+  /** `D2Client.dll [0x6FBC77F8]`: cancel-pending flag while `tradeState === 7` awaits S2C `0x77 0x0C`. */
+  cancelPending?: boolean | undefined
+  /** `D2Client.dll [0x6FBC77F4]`: monotonic `GetTickCount()` timestamp when `tradeState === 7` started (`0x7530` = 30s timeout in `0x6FB09830`). */
+  cancelStartedAtMs?: number | undefined
   partnerGold: number
   selfGold: number
   selfAccepted: boolean
@@ -602,6 +609,10 @@ export interface SpawnMissileOptions {
   readonly initialFrame?: number | undefined
   readonly missileSeed?: D2Seed | undefined
   readonly jitterIndex?: number | undefined
+  /** Explicit PATHTYPE_CHARGEDBOLT low-seed (`0x6FB23B60` / `0x6FB60290` `PATH_GetTargetX`). */
+  readonly chargedBoltSeed?: number | undefined
+  /** Explicit PATHTYPE_CHARGEDBOLT step cap (`0xFF` for `0x6FB60290` vs `0x4D` for `0x6FB23B60`). */
+  readonly chargedBoltMaxSteps?: number | undefined
   readonly emitterKind?: 'frozenorb' | 'meteor_controller' | 'blizzard_controller' | undefined
   readonly originX?: number | undefined
   readonly originY?: number | undefined
@@ -613,6 +624,23 @@ export interface SpawnMissileOptions {
    * Replaces `Vel + VelLev*lvl/8` and is not clamped by MaxVel (D2Common 0x6FDCC4C2 has no clamp).
    */
   readonly velocity?: number | undefined
+  /**
+   * Explicit raw fixed-point velocity before `* 75 / 100` (missile param flag `0x14` = `0x10 | 0x04`,
+   * e.g. `0x6FB66BC0` ring16 passes `Param1 << 7` / `Param2 << 7` without extra `<< 8`).
+   */
+  readonly rawVelocity?: number | undefined
+  /** Missile param flag `0x100`: ballistic lob Z trajectory (`0x6FB77C80` + initial `TrajStep` + locked dir `(tx+ty)&0x3f`). */
+  readonly lob?: boolean | undefined
+  /** Missile param `+0x24`: lob launch height in pixels (defaults to `0x1e` = 30 when `<= 0`, `0x6FB69AFF`). */
+  readonly lobHeight?: number | undefined
+  /** Missile param flag `0x400`: override Range/remaining frames from distance `lobFrames(dist, dwVelocity)`. */
+  readonly lobClampRange?: boolean | undefined
+  /** Missile param flag `0x2000`: roll random 64-way direction via `unit.seed` (`0x6FB63570`). */
+  readonly randomDirection?: boolean | undefined
+  /** Pin missile path direction (`#10706` + `#10520(path, 0)`). */
+  readonly fixedDirection?: boolean | undefined
+  /** Target unit (`pParam+0x0C`, e.g. `SKILLS_CltDo18` locked Guided Arrow / Bone Spirit). */
+  readonly targetUnit?: UnitRef | undefined
   /**
    * Internal re-entry guard for `D2Client.dll 0x6FAD0180` (`MonUMod 29` multishot):
    * prevents flanking multishot copies from recursively re-dispatching `evIdx = 4`.
@@ -626,8 +654,8 @@ export interface SpawnMissileOptions {
    */
   readonly subLoopCount?: number | undefined
   /**
-   * 1.13c D2Client `0x6FB6345F` (`pParam+0x24`): percentage range modifier when non-zero and `!== 100`
-   * (`range += Math.trunc((range * rangePct) / 100)`, Issue #1514).
+   * 1.13c D2Client `0x6FB63450..0x6FB6346B` (`nSlowPct` at `[esp+0x24]`): when non-zero and `!== 100`,
+   * extends range by `range += Math.trunc((range * 100) / rangePct)` (SlowMissiles range compensation).
    */
   readonly rangePct?: number | undefined
   /**
@@ -922,6 +950,8 @@ export const MISSILE_COLLIDE_TYPE_8_KEYS_113C = new Set<string>([
 export function getMissileCollideType113c(missileKey?: string): number {
   if (!missileKey) return 3
   const k = missileKey.toLowerCase()
+  const clt = missileCltColsByName113c(k)
+  if (clt !== undefined) return clt.collideType
   if (MISSILE_COLLIDE_TYPE_0_KEYS_113C.has(k)) return 0
   if (MISSILE_COLLIDE_TYPE_8_KEYS_113C.has(k)) return 8
   return 3

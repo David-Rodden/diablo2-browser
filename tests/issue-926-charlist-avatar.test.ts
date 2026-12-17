@@ -85,17 +85,19 @@ describe('[Issue #926] Character-select avatar equipment compositing', () => {
     // base transtbl (5).
     const desc = {
       ...descWith({ HD: 'msk', TR: 'med', LG: 'hvy', RA: 'hvy', LA: 'hvy', RH: 'ob4', S1: 'hvy', S2: 'hvy' }, '1hs'),
+      // D2Win.dll 0x6F8EE7EC -> 0x6F8EB810: transform comes from statstring bits 5..7 (0 -> 8
+      // invgreybrown.dat uniformly for all components), not Armor.txt lookup.
       equippedLayers: [
-        { component: 'HD', rawCode: 20, token: 'msk', colorIndex: 18, colorCode: 'dpur', rgb: null },
-        { component: 'TR', rawCode: 3, token: 'med', colorIndex: 18, colorCode: 'dpur', rgb: null },
-        { component: 'RH', rawCode: 53, token: 'ob4', colorIndex: 18, colorCode: 'dpur', rgb: null },
+        { component: 'HD', rawCode: 20, token: 'msk', colorIndex: 18, colorTransform: 1, colorCode: 'dpur', rgb: null },
+        { component: 'TR', rawCode: 3, token: 'med', colorIndex: 18, colorTransform: 0, colorCode: 'dpur', rgb: null },
+        { component: 'RH', rawCode: 53, token: 'ob4', colorIndex: 18, colorTransform: 5, colorCode: 'dpur', rgb: null },
       ],
     } as unknown as ParsedMcpAvatarStatstring
     const spec = buildAvatarSpecFromStatstring('so', desc)
-    expect(spec.armorTint).toEqual({ transform: 5, color: 'dpur' })
+    expect(spec.armorTint).toEqual({ transform: 8, color: 'dpur' })
     expect(spec.helmTint).toEqual({ transform: 1, color: 'dpur' })
     expect(spec.weaponTint).toEqual({ transform: 5, color: 'dpur' })
-    expect(spec.layers.tr).toEqual({ variant: 'med', transform: 5, color: 'dpur' })
+    expect(spec.layers.tr).toEqual({ variant: 'med', transform: 8, color: 'dpur' })
     expect(spec.layers.rh).toEqual({ variant: 'ob4', transform: 5, color: 'dpur' })
   })
 
@@ -108,10 +110,11 @@ describe('[Issue #926] Character-select avatar equipment compositing', () => {
     // does in-game — not a guessed per-slot fallback.
     const desc = {
       ...descWith({ HD: 'msk', TR: 'gth', LG: 'gth', RA: 'gth', LA: 'gth' }, '1ht'),
+      // D2Win.dll 0x6F8EB810: pass encoded colorTransform (0 -> 8, 1 -> 1).
       equippedLayers: [
-        { component: 'TR', rawCode: 30, token: 'gth', colorIndex: 18, colorCode: 'dpur', rgb: [92, 35, 154] },
-        { component: 'HD', rawCode: 20, token: 'msk', colorIndex: 18, colorCode: 'dpur', rgb: [92, 35, 154] },
-        { component: 'LG', rawCode: 31, token: 'gth', colorIndex: 0, colorCode: null, rgb: null },
+        { component: 'TR', rawCode: 30, token: 'gth', colorIndex: 18, colorTransform: 0, colorCode: 'dpur', rgb: [92, 35, 154] },
+        { component: 'HD', rawCode: 20, token: 'msk', colorIndex: 18, colorTransform: 1, colorCode: 'dpur', rgb: [92, 35, 154] },
+        { component: 'LG', rawCode: 31, token: 'gth', colorIndex: 0, colorTransform: 0, colorCode: null, rgb: null },
       ],
     } as unknown as ParsedMcpAvatarStatstring
     const spec = buildAvatarSpecFromStatstring('so', desc)

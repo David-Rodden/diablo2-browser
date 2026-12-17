@@ -131,7 +131,7 @@ describe('Issue #1011: Physical/weapon-gated skills show unusable (red) and bloc
       expect(hud.isSkillWeaponUsable(73)).toBe(false)
       expect(hud.isSkillWeaponUsable(0)).toBe(true)
 
-      // Verify canvas draw applies red tint rgba(180, 20, 20, 0.55) to left/right buttons for skill 73
+      // Verify canvas draw applies red tint rgba(255, 77, 77, 0.5) to left/right buttons for skill 73
       const fillRectCalls: Array<{ style: string; x: number; y: number; w: number; h: number }> = []
       const ctx = {
         save: vi.fn(),
@@ -154,7 +154,7 @@ describe('Issue #1011: Physical/weapon-gated skills show unusable (red) and bloc
 
       hud.draw(ctx, null, { drawText: () => {}, measureText: () => 20 } as any)
       const redTints = fillRectCalls.filter(
-        c => c.style === 'rgba(180, 20, 20, 0.55)' && c.w === 46 && c.h === 46,
+        c => c.style === 'rgba(255, 77, 77, 0.5)' && c.w === 46 && c.h === 46,
       )
       expect(redTints.length).toBeGreaterThanOrEqual(2)
 

@@ -286,6 +286,8 @@ describe('Batch Input & Hotkeys (#1251, #1254, #1255, #1256, #1257, #1258)', () 
   describe('#1256: Missing 1.13c keyboard bindings (V, ~/`, Z, H, N, Space, Enter, F9..F12, Home, Ctrl, Numpad 0..7)', () => {
     it('routes V to MiniMap toggle and ~/backtick to Belt popup toggle', () => {
       const { hudManager } = createHarness()
+      // D2Client.dll 0x6FAEB300..0x6FAEB32A: ShowBelt requires an ITYPE_BELT item in bodyLoc 8.
+      hudManager.belt.setEquippedBelt('lbl')
       const toggleMiniMap = vi.fn()
       ;(hudManager as any).onToggleAutomapMode = toggleMiniMap
 
@@ -338,6 +340,13 @@ describe('Batch Input & Hotkeys (#1251, #1254, #1255, #1256, #1257, #1258)', () 
       hudManager.getActiveKeyBindings = () => kb
       const self = world.getUnit('player', world.selfId || 1)
       self.moveMode = 'walk'
+      // D2Client.dll 0x6FAEAE73..0x6FAEAE7F: STAT_STAMINA (0x0A) == 0 -> no mode switch, no C2S 0x53
+      world.self.stamina = 0
+      mapper.handleKeyDown({ key: 'x', code: 'KeyX' }, 1150)
+      expect(sentCommands).toEqual([])
+      mapper.handleKeyUp({ key: 'x', code: 'KeyX' }, 1160)
+      sentCommands.length = 0
+      world.self.stamina = 50
       mapper.handleKeyDown({ key: 'x', code: 'KeyX' }, 1200)
       expect(sentCommands).toEqual([{ type: 'RunToggle', run: true }])
       expect(Array.from(encodeC2sRunToggle(true))).toEqual([0x53])

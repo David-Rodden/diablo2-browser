@@ -88,24 +88,24 @@ describe('VFX-B14-p2 Druid Elemental Client VFX Parity (#1144, #1145, #1146, #11
       expect(m.maxTicks).toBe(150)
     }
 
-    // Step through ticks 1..22 (rem = 149..128): CltParam4=128 window has not started yet
-    for (let t = 1; t <= 22; t++) {
+    // 1.13c CltDo[50] (0x6FB6B2A0): checks ELAPSED frames `CltParam3 (2) < prevAgeTicks < CltParam4 (128)`
+    // with cadence `freq = 2`: ticks 1..4 (prevAgeTicks = 0..3) emit zero debris.
+    for (let t = 1; t <= 4; t++) {
       ;(world as any).stepDiscreteSimulationTick(40)
     }
     expect(getMissileUnits(world).some((m) => m.missileKey === 'volcano debris 2')).toBe(false)
 
-    // Tick 24 (rem = 126 < 128, rem % 2 === 0): first 'volcano debris 2' spawns with Range=16 and no 'fireexplode'
-    ;(world as any).stepDiscreteSimulationTick(40) // tick 23 (rem = 127)
-    ;(world as any).stepDiscreteSimulationTick(40) // tick 24 (rem = 126)
+    // Tick 5 (prevAgeTicks = 4 > 2, 4 % 2 === 0): first lobbed 'volcano debris 2' spawns via 0x6FB69A80 (flags=0x521)
+    ;(world as any).stepDiscreteSimulationTick(40)
     const debrisList = getMissileUnits(world).filter((m) => m.missileKey === 'volcano debris 2')
     expect(debrisList.length).toBe(1)
-    expect(debrisList[0]?.maxTicks).toBe(16)
+    expect(debrisList[0]?.traj3d).toBeDefined()
     expect(debrisList[0]?.explosionMissile ?? '').toBe('')
 
-    // Step 16 more ticks so the first 'volcano debris 2' reaches impact (pCltHitFunc=55)
+    // Step until lobbed 'volcano debris 2' reaches impact (pCltHitFunc=55)
     let sawVolcanoExplosion = false
     let sawVolcanoSmallFire = false
-    for (let t = 0; t < 18; t++) {
+    for (let t = 0; t < 25; t++) {
       ;(world as any).stepDiscreteSimulationTick(40)
       for (const m of getMissileUnits(world)) {
         expect(m.missileKey).not.toBe('fireexplode')

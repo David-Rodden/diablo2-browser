@@ -31,11 +31,17 @@ export function subtileTrailSpawn(
   row: MissileCltColsRow113c,
   elapsed: number,
   enteredNewSubtile: boolean,
+  skillLevel = 1,
 ): SubtileTrailSpawn | null {
   const subId = row.cltSubMissile[0]
   if (row.pCltDoFunc === 3) {
     if (!enteredNewSubtile || subId < 0) return null
-    return { sub: missileCltCols113c(subId), inheritLevel: true, loops: undefined }
+    // 1.13c Missiles.txt #245 `trap poison ball right` & #246 `trap poison ball left` have `CltCalc1 = "lvl*2"` (> 0):
+    // 0x6FB6BE60 -> 0x6FB69650 enables flag 0x8 (SubLoop range extension) with `nLoops = 2 * slvl - 2` (`0x6FB69719`).
+    const slvl = Math.max(1, Math.trunc(skillLevel))
+    const hasCltCalc1SubLoop = row.id === 245 || row.id === 246
+    const loops = hasCltCalc1SubLoop ? Math.max(0, 2 * slvl - 2) : undefined
+    return { sub: missileCltCols113c(subId), inheritLevel: true, loops }
   }
   if (row.pCltDoFunc === 18) {
     if (subId < 0 || elapsed < row.initSteps || !enteredNewSubtile) return null

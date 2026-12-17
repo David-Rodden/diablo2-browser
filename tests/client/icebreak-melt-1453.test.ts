@@ -53,7 +53,9 @@ describe('Issue #1453: frozen monster shatter -> icebreak melt (MissCltHitFunc 3
     expect(hasShatterState113c(new Set([11, 107]))).toBe(true)
   })
 
-  it.each([1, 107, 184])('state #%i death spawns shards, then the melt puddle when the shards expire', stateId => {
+  // State #184 alone is no longer in this list: D2Client.dll 0x6FAFBEDD..0x6FAFBF38 spawns missiles
+  // 0x1AB + 0x1AA (no ice) for uberminion without freeze; see the dedicated test below.
+  it.each([1, 107])('state #%i death spawns shards, then the melt puddle when the shards expire', stateId => {
     const world = new ClientWorld()
     assignMonster(world, 9100 + stateId, [stateId])
     kill(world, 9100 + stateId)
@@ -74,6 +76,21 @@ describe('Issue #1453: frozen monster shatter -> icebreak melt (MissCltHitFunc 3
     // Range 150: the puddle is gone after its lifetime.
     for (let i = 0; i < 160; i++) world.tick()
     expect(missileKeys(world)).not.toContain(meltKey)
+  })
+
+  it('state #184 (uberminion) without #1 spawns 0x1AB + 0x1AA and no ice; with #1 it spawns ice (0x6FAFBEDD..0x6FAFBF38)', () => {
+    const world = new ClientWorld()
+    assignMonster(world, 9300, [184])
+    kill(world, 9300)
+    expect(world.getUnit('monster', 9300)!.corpseSuppressed).toBe(true)
+    const classIds = world.getUnitsByType('missile').map(m => CANONICAL_113C_MISSILES[m.missileKey ?? '']?.id)
+    expect(classIds).toEqual([0x1ab, 0x1aa])
+
+    const frozen = new ClientWorld()
+    assignMonster(frozen, 9301, [184, 1])
+    kill(frozen, 9301)
+    const frozenIds = frozen.getUnitsByType('missile').map(m => CANONICAL_113C_MISSILES[m.missileKey ?? '']?.id)
+    expect(frozenIds).toEqual([0x10f + 3, 0x113])
   })
 
   it('a chilled-only (#11) death does not shatter', () => {

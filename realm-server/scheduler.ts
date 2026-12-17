@@ -19,8 +19,12 @@
 import { Worker } from 'node:worker_threads'
 import {
   RealmDomainError,
+  RoomControlError,
   type D2gsRealmCloseGameInfo113c,
   type RealmFileTime113c,
+  type RoomControlCommand,
+  type RoomControlExecuteResult,
+  type RoomControlSnapshot,
 } from '../src/server-host/index.ts'
 import type { RealmWorkerMode } from './config.ts'
 import type { SharedDrlgBundle } from './drlg-loader.ts'
@@ -61,6 +65,7 @@ export interface WorkerSchedulerHandlers {
     leaveGameFired: boolean,
   ) => void
   readonly onRealmCallback: (workerId: number, payload: WorkerRealmCallbackPayload) => void
+  readonly onRoomControlState?: (gameId: number, paused: boolean, sandbox: boolean) => void
   readonly onGameClosed: (workerId: number, gameId: number, info: D2gsRealmCloseGameInfo113c) => void
   readonly onWorkerCrash: (event: WorkerCrashEvent) => Promise<void> | void
 }
@@ -456,6 +461,21 @@ export class WorkerScheduler {
         if (pending !== undefined) {
           slot.pendingRpcs.delete(msg.reqId)
           clearTimeout(pending.timer)
+          if (
+            msg.code === 'SANDBOX_REQUIRED' ||
+            msg.code === 'SANDBOX_IRREVERSIBLE' ||
+            msg.code === 'CONFIRMATION_REQUIRED' ||
+            msg.code === 'CONTROL_NOT_IMPLEMENTED'
+          ) {
+            const rcStatus =
+              msg.code === 'SANDBOX_REQUIRED'
+                ? 409
+                : msg.code === 'CONTROL_NOT_IMPLEMENTED'
+                  ? 501
+                  : 400
+            pending.reject(new RoomControlError(msg.code, msg.message, rcStatus))
+            break
+          }
           const status =
             msg.code === 'GAME_NOT_FOUND'
               ? 404
@@ -492,6 +512,9 @@ export class WorkerScheduler {
         break
       case 'realm_cb':
         this.handlers.onRealmCallback(slot.workerId, msg.payload)
+        break
+      case 'room_control_state':
+        this.handlers.onRoomControlState?.(msg.gameId, msg.paused, msg.sandbox)
         break
       case 'game_closed':
         slot.gameIds.delete(msg.gameId)
@@ -846,6 +869,34 @@ export class WorkerScheduler {
       type: 'save_all',
       reqId,
       gameId,
+    }))
+  }
+
+  async getRoomControls(gameId: number): Promise<RoomControlSnapshot> {
+    const slot = this.getSlotForGame(gameId)
+    if (slot === null) {
+      throw new RealmDomainError('GAME_NOT_FOUND', `Game ${gameId} is not active`, 404)
+    }
+    return await this.sendRpc<RoomControlSnapshot>(slot, (reqId) => ({
+      type: 'room_control_get',
+      reqId,
+      gameId,
+    }))
+  }
+
+  async executeRoomControl(
+    gameId: number,
+    command: RoomControlCommand,
+  ): Promise<RoomControlExecuteResult> {
+    const slot = this.getSlotForGame(gameId)
+    if (slot === null) {
+      throw new RealmDomainError('GAME_NOT_FOUND', `Game ${gameId} is not active`, 404)
+    }
+    return await this.sendRpc<RoomControlExecuteResult>(slot, (reqId) => ({
+      type: 'room_control_exec',
+      reqId,
+      gameId,
+      command,
     }))
   }
 

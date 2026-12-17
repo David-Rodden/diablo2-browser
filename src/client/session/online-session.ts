@@ -28,6 +28,8 @@ import {
 } from '../../netproto/index.ts'
 import {
   formatBncsChatEvent113c,
+  formatInGameBncsChatEvent113c,
+  unwrapStormWin1252GbkString,
   type BncsChatEventFormatInput,
 } from '../../common/chat/chat-113c.ts'
 import { D2Rng } from '../../common/rng/d2-rng.ts'
@@ -375,6 +377,11 @@ export class OnlineSession {
   private gameAdapter: GameServerAdapter | null = null
   private unsubGameEvent: (() => void) | null = null
   private unsubGameClose: (() => void) | null = null
+  private unsubGameControl: (() => void) | null = null
+  private worldPausedValue = false
+  private worldPauseStartMs: number | null = null
+  private worldPausedAccumMs = 0
+  private lastWorldRenderNowMs: number | null = null
   private unsubFlowState: (() => void) | null = null
   private unsubFlowLost: (() => void) | null = null
   private unsubFlowChat: (() => void) | null = null
@@ -639,6 +646,9 @@ export class OnlineSession {
       if (this.hudManager.tradeHallMode) return
       this.audioRuntime.playSpeech(soundId)
     }
+    this.hudManager.onSoundChaosDebug = () => {
+      this.hudManager.soundChaosDebug = this.audioRuntime.toggleSoundChaosDebug()
+    }
 
     if (!this.hudManager.onEscapeMenuAction) {
       this.hudManager.onEscapeMenuAction = (action) => {
@@ -683,6 +693,7 @@ export class OnlineSession {
       isExternalUiIntercepted: options.isExternalUiIntercepted,
       onToggleChatInput: options.onToggleChatInput,
       onEscapeMenu: options.onEscapeMenu,
+      isWorldPaused: () => this.worldPausedValue,
     })
 
     this.sceneSource = new ClientWorldSceneSource(
@@ -784,6 +795,9 @@ export class OnlineSession {
       if (next.masterVolume !== prev.masterVolume || next.audioMuted !== prev.audioMuted) {
         this.audioRuntime.applySettings()
       }
+      if (next.keyBindings !== prev.keyBindings) {
+        this.hudManager.syncBeltHotkeyLabels()
+      }
       if (
         next.hudLayoutMode !== prev.hudLayoutMode ||
         next.mobileJoystickMode !== prev.mobileJoystickMode ||
@@ -841,6 +855,52 @@ export class OnlineSession {
 
   private asNavHost(): SessionLevelNavigationHost {
     return this as unknown as SessionLevelNavigationHost
+  }
+
+  /**
+   * True while the hosting RealmServer room is paused (`ctrl_pause` -> `/ws/game` `CONTROL` frame).
+   * Freezes world animations (campfire flames, weather, water, entity idle frames) while keeping
+   * chat, UI panels, and network ping/leave fully responsive.
+   */
+  get worldPaused(): boolean {
+    return this.worldPausedValue
+  }
+
+  /**
+   * Explicitly update the client's world pause freeze state (driven automatically by
+   * `GameServerAdapter.onControl`, and also callable in tests/harnesses).
+   */
+  setWorldPaused(paused: boolean): void {
+    const next = Boolean(paused)
+    if (this.worldPausedValue === next) return
+    this.worldPausedValue = next
+    if (next) {
+      if (this.lastWorldRenderNowMs !== null) {
+        this.worldPauseStartMs = this.lastWorldRenderNowMs
+      }
+      this.predictor.stop()
+      this.commandMapper.resetModifiers()
+    }
+    this.hudModel.syncFromWorld()
+  }
+
+  /**
+   * Monotonic world render clock in ms that freezes cleanly while `worldPaused === true` and
+   * resumes seamlessly from the exact paused millisecond with zero animation phase jump.
+   */
+  getWorldRenderTimeMs(nowMs: number = performance.now()): number {
+    this.lastWorldRenderNowMs = nowMs
+    if (this.worldPausedValue) {
+      if (this.worldPauseStartMs === null) {
+        this.worldPauseStartMs = nowMs
+      }
+      return this.worldPauseStartMs - this.worldPausedAccumMs
+    }
+    if (this.worldPauseStartMs !== null) {
+      this.worldPausedAccumMs += Math.max(0, nowMs - this.worldPauseStartMs)
+      this.worldPauseStartMs = null
+    }
+    return nowMs - this.worldPausedAccumMs
   }
 
   private asEventHost(): SessionEventProcessorHost {
@@ -1241,6 +1301,31 @@ export class OnlineSession {
    * into `ClientWorld`, `HudModel`, and `onChatMessage` listeners (`D2Client.dll` `0x6fb1fce0`).
    */
   handleBncsChatEvent(ev: BncsChatEventFormatInput, nowMs = performance.now()): ChatLogEntry | null {
+    // In a game the event goes through D2Client.dll 0x6FB1FCE0 (jump table 0x6FB1FFD8): one finished
+    // line in colour 2 or 3, or nothing. The lobby formatting below belongs to the D2Multi chat box.
+    if (this.phaseValue === 'ingame' && ev.eventId !== undefined) {
+      const line = formatInGameBncsChatEvent113c(
+        ev.eventId,
+        ev.username ?? '',
+        unwrapStormWin1252GbkString(ev.text ?? ''),
+        this.world.lang,
+      )
+      if (!line) return null
+      const prevCount = this.world.chatLog.length
+      this.world.apply({ type: 'Chat', kind: 'system', eventType: 0x04, text: line.text, color: line.color }, nowMs)
+      this.hudModel.syncFromWorld()
+      if (this.world.chatLog.length > prevCount) {
+        const entry = this.world.chatLog[this.world.chatLog.length - 1]
+        if (entry) {
+          const bncsEntry: ChatLogEntry = { ...entry, source: 'bncs' }
+          for (const listener of this.chatListeners) {
+            listener(bncsEntry)
+          }
+          return bncsEntry
+        }
+      }
+      return null
+    }
     const formatted = formatBncsChatEvent113c(ev, this.world.lang)
     if (!formatted) return null
     const prevCount = this.world.chatLog.length
@@ -1476,6 +1561,7 @@ export class OnlineSession {
     }
     this.rateLimiter.reset()
     this.gameAdapter = adapter
+    this.world.gameType = this.localCharacterContext !== null && this.flow === null ? 0 : 3
     this.disconnectReasonValue = null
     this.setPhase('ingame')
 
@@ -1509,6 +1595,20 @@ export class OnlineSession {
     } else {
       this.unsubGameClose = null
     }
+
+    if (typeof adapter.onControl === 'function') {
+      this.unsubGameControl = adapter.onControl((ctrl) => {
+        if (this.gameAdapter !== adapter) return
+        if (typeof ctrl.paused === 'boolean') {
+          this.setWorldPaused(ctrl.paused)
+        }
+      })
+      if (typeof adapter.lastControl?.paused === 'boolean') {
+        this.setWorldPaused(adapter.lastControl.paused)
+      }
+    } else {
+      this.unsubGameControl = null
+    }
   }
 
   /**
@@ -1520,12 +1620,21 @@ export class OnlineSession {
     const savedName = this.world.self.name
     const savedClass = this.world.self.charClass
     this.world.reset()
+    this.worldPausedValue = false
+    this.worldPauseStartMs = null
+    this.worldPausedAccumMs = 0
+    this.lastWorldRenderNowMs = null
     this.lastObjectLightBuildFrame = 0
     this.environmentValue = Environment.alloc()
     this.clientActLoaded = false
     this.pendingPreAssignHandshake = null
     this.weather.onGameInit()
     this.audioRuntime.gameInit()
+    this.hudModel.resetTrackedMonsters()
+    this.hudManager.disconnecting = false
+    this.hudManager.worldPanels.resetNpcGossipRotation()
+    this.hudManager.soundChaosDebug = false
+    this.hudManager.resetVitalSmoothers()
     this.questFx.resetForNewGame()
     this.knownAreaIds.clear()
     this.lastSyncedAreaId = 0
@@ -1604,6 +1713,12 @@ export class OnlineSession {
     this.leavingAdapter = adapter
     this.releaseActiveCharLease()
     this.detachGameServerListeners()
+    this.hudManager.disconnecting = true
+    if (this.hudManager.chatInputOpen) {
+      this.hudManager.chatInputOpen = false
+      this.hudManager.chatInputText = ''
+      this.hudManager.onCloseChatInput?.()
+    }
     this.hudModel.closeAllPanels()
     this.hudManager.closeAllPanels()
     // 1.13c D2Client 0x6FB70250 -> 0x6FB7035A (UI_ShutdownOnGameLeave): persist "Always Run" pref across sessions.
@@ -1690,6 +1805,10 @@ export class OnlineSession {
     this.hudManager.hoveredNpcLabel = null
     this.hudManager.overheadSpeechBubbles = []
     this.hudManager.targetMonster = null
+    this.hudModel.resetTrackedMonsters()
+    this.hudManager.worldPanels.resetNpcGossipRotation()
+    this.hudManager.soundChaosDebug = false
+    this.hudManager.resetVitalSmoothers()
   }
 
   /**
@@ -1786,6 +1905,12 @@ export class OnlineSession {
       }
     }
     this.pendingFlowClose = this.closeFlowQuietly()
+    this.hudManager.disconnecting = true
+    if (this.hudManager.chatInputOpen) {
+      this.hudManager.chatInputOpen = false
+      this.hudManager.chatInputText = ''
+      this.hudManager.onCloseChatInput?.()
+    }
     this.hudModel.closeAllPanels()
     this.hudManager.closeAllPanels()
     // 1.13c D2Client 0x6FB70250 -> 0x6FB7035A (UI_ShutdownOnGameLeave): persist "Always Run" pref across sessions.
@@ -2221,6 +2346,12 @@ export class OnlineSession {
     this.unsubGameEvent = null
     this.unsubGameClose?.()
     this.unsubGameClose = null
+    this.unsubGameControl?.()
+    this.unsubGameControl = null
+    this.worldPausedValue = false
+    this.worldPauseStartMs = null
+    this.worldPausedAccumMs = 0
+    this.lastWorldRenderNowMs = null
   }
 
   /** Detach from and close the current flow (which closes every BNCS/MCP/D2GS connection it owns). */

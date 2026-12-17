@@ -143,12 +143,14 @@ describe('Missiles 1.13c Data, Lifetime, Collision & Hit Dispatch Parity (#1511-
     const scaledBolt = world.spawnMissileByKey('sanctuarycenter', 10, 10, 15, 10, {
       skillLevel: 1,
       subLoopCount: 2,
-      rangePct: -20,
+      // D2Client.dll 0x6FB63450..0x6FB6346B (0x6FAB14A0): SlowMissiles range extension uses
+      // `range += trunc(range * 100 / nSlowPct)` (inverse of slow %, e.g. 33% speed -> +303% range).
+      rangePct: 33,
       startFrameOffset: 5,
     })
-    // Base range = 125; + 2 * (30 - 10) = 165; + Math.trunc(165 * -20 / 100) = 132; - 5 = 127
+    // Base range = 125; + 2 * (30 - 10) = 165; + Math.trunc(165 * 100 / 33) = 165 + 500 = 665; - 5 = 660
     expect(baseBolt.maxTicks).toBe(125)
-    expect(scaledBolt.maxTicks).toBe(127)
+    expect(scaledBolt.maxTicks).toBe(660)
   })
 
   it('#1515: desertfireball (#283, pCltHitFunc = 11 -> NULL in 1.13c) falls through to ExplosionMissile = explodingarrowexp', () => {

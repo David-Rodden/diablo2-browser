@@ -27,12 +27,14 @@ import {
   REALM_GAME_PROTOCOL_VERSION_113C,
   RealmGameFrameType,
   decodeRealmGameFrame,
+  encodeRealmGameControlS2c,
   encodeRealmGameFrame,
   encodeRealmGameHelloS2c,
   isMonotonicRealmGameSeq,
   nextRealmGameSeq,
   realmSessionIdsEqual,
   uuidStringToBytes,
+  type RealmGameControlPayload,
   type RealmGameFrame,
   type RealmGameHelloC2s,
 } from '../src/netproto/index.ts'
@@ -350,6 +352,11 @@ export class GameWsServer {
         return
       }
 
+      if (frame.frameType === RealmGameFrameType.CONTROL) {
+        this.closeConn(conn, 4002, 'Client may not send CONTROL frames', false, true)
+        return
+      }
+
       // Post-handshake HELLO is strictly forbidden.
       this.closeConn(conn, 4002, 'Unexpected HELLO after handshake', false, true)
     })
@@ -416,6 +423,9 @@ export class GameWsServer {
       sendS2c: (bytes: Uint8Array) => {
         this.sendS2cPayload(conn, bytes)
       },
+      sendControl: (payload: RealmGameControlPayload) => {
+        this.sendControlPayload(conn, payload)
+      },
       close: (code: number, reason: string, sendCloseFrame = false) => {
         this.closeConn(conn, code, reason, sendCloseFrame, false)
       },
@@ -449,6 +459,12 @@ export class GameWsServer {
         this.closeConn(conn, 1011, 'Failed to attach to game worker', false, false)
       }
     }
+  }
+
+  private sendControlPayload(conn: GameWsConn, payload: RealmGameControlPayload): void {
+    if (conn.closed || conn.sessionIdBytes === null) return
+    const frame = encodeRealmGameControlS2c(conn.sessionIdBytes, payload)
+    this.sendBinaryGuarded(conn, frame)
   }
 
   private sendS2cPayload(conn: GameWsConn, bytes: Uint8Array): void {

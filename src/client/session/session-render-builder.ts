@@ -43,6 +43,7 @@ import type { RenderableUnitInput } from '../view/unit-drawables.ts'
 import { computePanelCameraShift, panelDockWidth } from '../view/viewport-profile.ts'
 import type { WeatherController } from '../weather/weather-controller.ts'
 import type { ClientWorld } from '../world/client-world.ts'
+import { projectTraj3dScreenOffset113c } from '../world/quest-fx-horadric-113c.ts'
 import type { EnvEffectController } from '../world/env-effect.ts'
 import { easeObjectLight, objectLightRenderInput } from '../world/object-light.ts'
 import { DEN_OF_EVIL_LEVEL_ID, type QuestFxLight } from '../world/quest-fx-light.ts'
@@ -71,6 +72,7 @@ export interface SessionRenderBuilderHost {
   readonly commandMapper: CommandMapper
   readonly weather: WeatherController
   readonly audioRuntime: AudioRuntime113c
+  readonly worldPaused?: boolean | undefined
   levelView?: LevelView | null | undefined
   environmentValue: Environment
   clientActLoaded: boolean
@@ -173,6 +175,24 @@ export function tickSessionFrame(
   }
   const safeDt = Math.max(0, dtMs)
   const clampedDt = Math.min(200, safeDt)
+  if (host.worldPaused === true) {
+    // Authoritative room pause (`ctrl_pause`): keep HUD, chat, and side-panel camera alignment
+    // responsive while freezing world frameCount, entity animation ticks, movement prediction,
+    // remote entity interpolation, missiles, overlays, and weather stepping.
+    host.hudModel?.tick?.(nowMs)
+    host.world.expireChatAndOverhead(nowMs)
+    const tickProfile = host.hudManager?.viewportProfile ?? host.camera?.viewportProfile
+    if (tickProfile) {
+      host.camera.setPanelShiftX?.(
+        computePanelCameraShift(
+          (host.hudManager?.leftPanel ?? 'none') !== 'none',
+          (host.hudManager?.rightPanel ?? 'none') !== 'none',
+          panelDockWidth(tickProfile),
+        ),
+      )
+    }
+    return
+  }
   host.tickCounter++
   host.hudModel?.tick?.(nowMs)
   host.commandMapper.tick(nowMs)
@@ -217,6 +237,8 @@ export function tickSessionFrame(
   const predSnap = host.predictor.update(clampedDt)
   const tickProfile = host.hudManager?.viewportProfile ?? host.camera?.viewportProfile
   if (tickProfile) {
+    host.world.viewportWidth = tickProfile.width
+    host.world.viewportHeight = tickProfile.height
     host.camera.setPanelShiftX?.(
       computePanelCameraShift(
         (host.hudManager?.leftPanel ?? 'none') !== 'none',
@@ -663,6 +685,16 @@ export function buildRenderableUnits(
       ) {
         continue
       }
+      const isMeteor3dKey =
+        u.missileKey === 'meteor' ||
+        u.missileKey === 'meteortail' ||
+        u.missileKey === 'vampiremeteor' ||
+        u.missileKey === 'royalstrikemeteor' ||
+        u.missileKey === 'royalstrikemeteortail'
+      const trajOff =
+        u.traj3d !== undefined && !isMeteor3dKey && ((u.traj3d.x ?? 0) !== 0 || (u.traj3d.y ?? 0) !== 0)
+          ? projectTraj3dScreenOffset113c(u.traj3d)
+          : undefined
       out.push({
         id: u.id,
         kind: 'missile',
@@ -679,6 +711,12 @@ export function buildRenderableUnits(
         ...(u.totalFrames !== undefined ? { totalFrames: u.totalFrames } : {}),
         ...(u.loopAnim !== undefined ? { loopAnim: u.loopAnim } : {}),
         ...(u.altitude !== undefined ? { altitude: u.altitude } : {}),
+        ...(trajOff !== undefined && trajOff.screenX !== 0
+          ? { trajScreenOffsetX: trajOff.screenX }
+          : {}),
+        ...(trajOff !== undefined && trajOff.screenY !== 0
+          ? { trajScreenOffsetY: trajOff.screenY }
+          : {}),
         ...(u.fixedDirection === true ? { fixedDirection: true } : {}),
         ...(u.ageTicks !== undefined ? { ageTicks: u.ageTicks } : {}),
         ...(u.maxTicks !== undefined ? { maxTicks: u.maxTicks } : {}),
@@ -686,6 +724,8 @@ export function buildRenderableUnits(
           ? { missileLightRadius: u.missileLightRadius }
           : {}),
         ...(u.missileNoLight === true ? { missileNoLight: true } : {}),
+        ...(u.clientInitStepsFlag === true ? { clientInitStepsFlag: true } : {}),
+        ...(u.flags !== 0 ? { flags: u.flags } : {}),
         mode: u.mode,
         direction: u.direction,
         hpRatio: 1,
@@ -892,24 +932,18 @@ export function buildRenderableUnits(
       const destAreaNameZh = portal?.areaId
         ? levelDisplayName(portal.areaId, 'CHI')
         : undefined
-      const basePortalName = portal?.ownerName
-        ? `${portal.ownerName}'s Town Portal`
-        : u.name && u.name.trim() !== ''
-          ? u.name
-          : 'Town Portal'
-      const portalName =
-        destAreaName && !basePortalName.includes(destAreaName)
-          ? `${basePortalName} (${destAreaName})`
-          : basePortalName
-      const basePortalNameZh = portal?.ownerName
-        ? `${portal.ownerName} 的傳送門`
-        : u.nameZh && u.nameZh.trim() !== ''
-          ? u.nameZh
-          : '傳送門'
-      const portalNameZh =
-        destAreaNameZh && !basePortalNameZh.includes(destAreaNameZh)
-          ? `${basePortalNameZh} (${destAreaNameZh})`
-          : basePortalNameZh
+      // D2Client.dll 0x6FB7107E..0x6FB7111C: portal hover label is `<dest>` plus ` (%s) ` when multiplayer (`gameType` not 0 or 1).
+      const gameType = (host.world as { gameType?: number }).gameType ?? 0
+      const isMultiplayerPortal = gameType !== 0 && gameType !== 1
+      const ownerSuffix = isMultiplayerPortal && portal?.ownerName ? ` (${portal.ownerName}) ` : ''
+      const baseDestEn =
+        destAreaName ??
+        (u.name && u.name.trim() !== '' ? u.name : 'Town Portal')
+      const portalName = `${baseDestEn}${ownerSuffix}`
+      const baseDestZh =
+        destAreaNameZh ??
+        (u.nameZh && u.nameZh.trim() !== '' ? u.nameZh : '傳送門')
+      const portalNameZh = `${baseDestZh}${ownerSuffix}`
       out.push({
         id: u.id,
         kind: 'object',
@@ -999,11 +1033,23 @@ export function buildRenderableUnits(
     }
 
     const partyMember = u.unitType === 'player' ? host.world.party.get(u.id) : undefined
+    const selfParty = host.world.party.get(host.world.selfId)
+    // D2Client.dll 0x6FB11731..0x6FB11763 / 0x6FAD1A70..0x6FAD1A8F: party membership is strictly
+    // `selfPartyId !== 0xFFFF && selfPartyId === otherPartyId` (never `partyState === 1`, which
+    // also matches players in other parties or entries reset to `partyId = 0xFFFF` on hostile leave).
     const isPartyMember = Boolean(
       partyMember &&
-        (partyMember.partyState === 1 ||
-          (partyMember.partyId !== undefined && partyMember.partyId !== 0xffff)),
+        selfParty !== undefined &&
+        selfParty.partyId !== 0xffff &&
+        partyMember.partyId === selfParty.partyId,
     )
+    const isHostilePlayer =
+      u.unitType === 'player' &&
+      host.world.selfId !== 0 &&
+      u.id !== host.world.selfId &&
+      ((host.world.getPlayerRelationFlags(host.world.selfId, u.id) & 0x08) !== 0 ||
+        (host.world.getPlayerRelationFlags(u.id, host.world.selfId) & 0x08) !== 0)
+    const corpseOwnerId = u.unitType === 'player' ? host.world.corpses?.get(u.id) : undefined
     const remoteEquipSlots =
       u.unitType === 'player'
         ? host.world.containers.remoteEquipmentByPlayerId.get(u.id)
@@ -1138,6 +1184,8 @@ export function buildRenderableUnits(
       ...(u.unitType === 'player'
         ? {
             isPartyMember,
+            isHostile: isHostilePlayer,
+            ...(corpseOwnerId !== undefined ? { corpseOwnerId } : {}),
             isLocalPlayer: false,
             playerLightRadiusBonus: host.world.resolvePlayerLightRadiusBonus(u.id),
             playerLightColor: host.world.resolvePlayerLightColor(u.id),

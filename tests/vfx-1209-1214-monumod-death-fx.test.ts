@@ -59,10 +59,20 @@ function missiles(world: ClientWorld) {
   return world.getUnitsByType('missile')
 }
 
+function tickUntilMissile(world: ClientWorld, key: string, maxTicks = 24) {
+  for (let t = 0; t < maxTicks; t++) {
+    world.tick()
+    if (missiles(world).some(m => m.missileKey === key)) return
+  }
+}
+
 describe('#1209 Fire Enchanted death (D2Client 0x6fad0d20)', () => {
   it('spawns exactly 5 monstercorpseexplode + 5 fireexplosion, no fireexplode/explosion, no fire_explode overlay', () => {
     const world = new ClientWorld()
     killMonster(world, { id: 9101, classId: 1, x: 100, y: 100, monUMods: [MON_UMOD.FIRE] })
+    // D2Client.dll 0x6fad0d20 (umod 9, ev2): fires on mode 0 shifted frame 4 (D2Common.#10569).
+    expect(missiles(world)).toHaveLength(0)
+    tickUntilMissile(world, 'fireexplosion')
     const ms = missiles(world)
     const ce = ms.filter(m => m.missileKey === 'monstercorpseexplode')
     const fx = ms.filter(m => m.missileKey === 'fireexplosion')
@@ -94,6 +104,9 @@ describe('#1210 Bone Fetish death (D2Game.dll 0x6fc65320 deathDmg)', () => {
   it('MonUMod 31 corpseboom (0x6fad0e60) spawns 5 fireexplosion, never undeadmissile', () => {
     const world = new ClientWorld()
     killMonster(world, { id: 9202, classId: 1, x: 80, y: 80, monUMods: [MON_UMOD.CORPSEBOOMDEATH] })
+    // D2Client.dll 0x6fad0e60 (umod 31, ev2): fires on mode 0 shifted frame 4 (D2Common.#10569).
+    expect(missiles(world)).toHaveLength(0)
+    tickUntilMissile(world, 'fireexplosion')
     const ms = missiles(world)
     expect(ms.filter(m => m.missileKey === 'fireexplosion')).toHaveLength(5)
     expect(ms.some(m => (m.missileKey ?? '').startsWith('undeadmissile'))).toBe(false)
@@ -123,6 +136,9 @@ describe('#1211 Cold Enchanted death nova = coldunique 64-ring', () => {
   it('cold enchanted unique death spawns only coldunique, 64 of them, with frostnova Vel', () => {
     const world = new ClientWorld()
     killMonster(world, { id: 9301, classId: 10, x: 200, y: 200, monUMods: [MON_UMOD.COLD] })
+    // D2Client.dll 0x6fad0c40 (umod 18, ev2): fires on mode 0 shifted frame 4 (D2Common.#10569).
+    expect(missiles(world)).toHaveLength(0)
+    tickUntilMissile(world, 'coldunique')
     const ms = missiles(world)
     expect(ms.length).toBe(64)
     expect(ms.every(m => m.missileKey === 'coldunique')).toBe(true)
@@ -186,6 +202,9 @@ describe('#1214 MonUMod 40 painwormdeath (0x6fad0a60)', () => {
     expect(MON_UMOD.PAINWORMDEATH).toBe(40)
     const world = new ClientWorld()
     killMonster(world, { id: 9601, classId: 1, x: 60, y: 60, monUMods: [40] })
+    // D2Client.dll 0x6fad0fa0 -> 0x6fad0a60 (umod 40, ev2): fires on first ev2 tick in mode 0.
+    expect(missiles(world)).toHaveLength(0)
+    world.tick()
     const ms = missiles(world)
     expect(ms.filter(m => m.missileKey === 'monstercorpseexplode')).toHaveLength(1)
     const pw = ms.filter(m => m.missileKey === 'pain worm appear')

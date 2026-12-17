@@ -39,6 +39,7 @@ import {
   type LobbyJoinGameInfo,
 } from './frontend/flow-state.ts'
 import { FrontendImeSink } from './frontend/frontend-ime-sink.ts'
+import { sanitizePrintableText113c } from '../common/chat/chat-113c.ts'
 import { FrontendRenderer, type FrontendAsyncHandlers } from './frontend/frontend-renderer.ts'
 import {
   allowAllAvatarComposites,
@@ -735,6 +736,7 @@ export async function startPlayApp(options?: {
         sessionRef.submitChatInput(msg)
       }
     } else {
+      if (!hudManager.requestOpenChatInput113c()) return
       chatInputEl.placeholder = ''
       chatInputEl.hidden = false
       chatInputEl.value = ''
@@ -751,6 +753,10 @@ export async function startPlayApp(options?: {
   chatInputEl.autocomplete = 'off'
 
   chatInputEl.addEventListener('input', () => {
+    const sanitized = sanitizePrintableText113c(chatInputEl.value)
+    if (sanitized !== chatInputEl.value) {
+      chatInputEl.value = sanitized
+    }
     syncChatInputToHud()
   })
 
@@ -829,6 +835,15 @@ export async function startPlayApp(options?: {
   hudManager.enableIdleThrottle = true
   hudManager.touchControls.applyHudLayoutMode(initialSettings.hudLayoutMode ?? 'auto', window)
   hudManager.onToggleChatInput = toggleInGameChatInput
+  hudManager.onCloseChatInput = () => {
+    if (!chatInputEl.hidden) {
+      chatInputEl.value = ''
+      chatInputEl.hidden = true
+      chatInputEl.blur()
+    }
+    hudManager.chatInputOpen = false
+    hudManager.chatInputText = ''
+  }
   hudManager.touchControls.skillWheelBankMode = initialSettings.skillWheelBankMode ?? 'toggle'
   hudManager.touchControls.autoPickupGoldAndPotions = initialSettings.mobileAutoPickupGoldAndPotions ?? false
   hudManager.touchControls.hapticsEnabled = initialSettings.mobileHapticsEnabled ?? true
@@ -3401,7 +3416,8 @@ export async function startPlayApp(options?: {
       return
     }
 
-    motionSmoother.beginFrame(nowMs)
+    const worldNowMs = session.getWorldRenderTimeMs(nowMs)
+    motionSmoother.beginFrame(worldNowMs)
     preloadActiveAreaAssets()
     // S2C 0xA4 MonsterSpecial (D2Client.dll 0x6fb5d760 -> 0x6fb1a0c0): preload the requested monster art.
     for (const classId of session.world.drainMonsterPreloadRequests()) {
@@ -3457,11 +3473,14 @@ export async function startPlayApp(options?: {
     lastRenderSnapshot = renderSceneSourceFrame({
       source: session.sceneSource,
       lightingPreset: currentSettings.lightingPreset,
-      lightingTargets: { lightGrid, renderer, lightQuality: graphics.lightQuality, nowMs },
+      lightingTargets: { lightGrid, renderer, lightQuality: graphics.lightQuality, nowMs: worldNowMs },
       renderer,
       tileGpuCache,
       characterSkinService: getGlobalCharacterSkinService(),
       activePlayerUnitId: session.world.selfId || undefined,
+      denQuestAvailable: session.world.hasGameQuestAvailability
+        ? session.world.gameQuestAvailability[1] !== 0
+        : true,
       entityArtCache,
       characterArtByToken,
       ensureCharacterArt,
@@ -3477,7 +3496,8 @@ export async function startPlayApp(options?: {
       backdrop: backdropPass,
       vfxBudget: graphics.vfxBudget,
       groundLabelMax: graphics.groundLabelMax,
-      nowMs,
+      nowMs: worldNowMs,
+      hudNowMs: nowMs,
     })
     // 1.13c FPS counter 0x6fb0a9a0 (called at 0x6faf4392): after the draw and the UI.
     // The weather driver of this frame read the value of the previous frames.
@@ -3485,7 +3505,7 @@ export async function startPlayApp(options?: {
     session.hudManager.currentFps = fpsCounter.fps
     session.hudManager.pingMs = session.pingMs
     // 1.13c D2Client.dll 0x6faf4ea0 (`call D2Sound.#10035` SOUND_Tick): runs once per in-game render frame.
-    if (lastRenderSnapshot.worldReady) {
+    if (lastRenderSnapshot.worldReady && !session.worldPaused) {
       session.audioRuntime.soundTick(lastRenderSnapshot.tick)
     } else {
       session.audioRuntime.uiTick(1)

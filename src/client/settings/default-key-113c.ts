@@ -116,11 +116,81 @@ export const DEFAULT_KEY_113C: readonly (readonly [number, number])[] = [
 ]
 
 /**
+ * Compiled-in fallback binding table at `D2Client.dll` `0x6FBA4A98` (114 records × 10 bytes),
+ * used by `CmdTbl::LoadDefaultKeyBindings` (`0x6FAE9910`) when `default.key` is absent or invalid.
+ * Differs from shipped `default.key` solely on:
+ *   - cmd 34 (`run`): `[0x11 (VK_CONTROL), VK_NONE]` instead of `[VK_NONE, VK_NONE]`
+ * (cmd 1 `inventoryScreen` encodes `rec[2]=(1, 0x42 'B', slot=0)` and `rec[3]=(1, 0x49 'I', slot=1)`,
+ * which maps to `[0x49, 0x42]` — identical to shipped `default.key`.)
+ */
+export const DEFAULT_KEY_113C_BUILTIN_FALLBACK: readonly (readonly [number, number])[] =
+  DEFAULT_KEY_113C.map((pair, cmdId) => {
+    if (cmdId === D2_CMD.run) return [0x11, VK_NONE] as const
+    return pair
+  })
+
+/**
+ * Replays `D2Client.dll` `0x6FAE9910` (`CmdTbl::LoadDefaultKeyBindings`):
+ * validates the 6-byte header (`magic = 0x5357` `'WS'`, `version = 0x25`, `size = 0x47A`) and
+ * parses the 114 `{ DWORD cmdId; WORD vk; DWORD slot; }` records into `[primaryVk, secondaryVk]`
+ * pairs indexed by command id `0..56`. Falls back to the compiled-in table `0x6FBA4A98`
+ * (`DEFAULT_KEY_113C_BUILTIN_FALLBACK`) when `rawBytes` is absent or fails validation.
+ */
+export function parseDefaultKeyFile113c(
+  rawBytes?: Uint8Array | null,
+): readonly (readonly [number, number])[] {
+  if (!rawBytes || rawBytes.byteLength < 0x47a) {
+    return DEFAULT_KEY_113C_BUILTIN_FALLBACK
+  }
+  const view = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength)
+  const magic = view.getUint16(0, true)
+  const version = view.getUint16(2, true)
+  const size = view.getUint16(4, true)
+  if (magic !== 0x5357 || version !== 0x25 || size !== 0x47a) {
+    return DEFAULT_KEY_113C_BUILTIN_FALLBACK
+  }
+  const table: [number, number][] = Array.from({ length: 57 }, () => [VK_NONE, VK_NONE])
+  for (let i = 0; i < 114; i++) {
+    const off = 6 + i * 10
+    const cmdId = view.getUint32(off, true)
+    const vk = view.getUint16(off + 4, true)
+    const slot = view.getUint32(off + 6, true)
+    if (cmdId < 57) {
+      // slot === 1 is primary (first column in Configure Controls), slot === 0 is secondary.
+      table[cmdId]![slot === 1 ? 0 : 1] = vk
+    }
+  }
+  return table
+}
+
+/**
+ * Maps a DOM `MouseEvent.button` index to the corresponding 1.13c mouse pseudo-key binding code
+ * (`D2Client.dll` `0x6FBA8C40` `WM_MBUTTONDOWN` -> `0x6FAC2050` `0x100`,
+ * `0x6FBA8C4C` `WM_XBUTTONDOWN` -> `0x6FAC2000` `XBUTTON1` `0x101` / `XBUTTON2` `0x102`).
+ */
+export function mouseButtonToBindingCode113c(button: number): string | null {
+  switch (button) {
+    case 1:
+      return 'MouseMiddle'
+    case 3:
+      return 'MouseBack'
+    case 4:
+      return 'MouseForward'
+    default:
+      return null
+  }
+}
+
+/**
  * Maps a Win32 virtual-key code from `default.key` to the web binding code
- * (`KeyboardEvent.code`, the generic modifier names `Shift`/`Alt`/`Control`, or `WheelUp`/`WheelDown`).
+ * (`KeyboardEvent.code`, the generic modifier names `Shift`/`Alt`/`Control`,
+ * mouse button pseudo-keys `MouseMiddle`/`MouseBack`/`MouseForward`, or `WheelUp`/`WheelDown`).
  *
- * Returns `null` for `VK_NONE` and for the mouse pseudo-keys `0x100..0x102`, whose button
- * assignment has not been reverse-engineered yet (they are left unbound rather than guessed).
+ * Mouse pseudo-keys verified in `D2Client.dll`:
+ *   - `0x100` (`0x6FAC2050`, `WM_MBUTTONDOWN` at `0x6FBA8C40`) -> `'MouseMiddle'`
+ *   - `0x101` (`0x6FAC2000`, `WM_XBUTTONDOWN` `XBUTTON1` at `0x6FBA8C4C`) -> `'MouseBack'`
+ *   - `0x102` (`0x6FAC2000`, `WM_XBUTTONDOWN` `XBUTTON2` at `0x6FBA8C4C`) -> `'MouseForward'`
+ *   - `0x103` / `0x104` (`0x6FAC1910`, `WM_MOUSEWHEEL`) -> `'WheelUp'` / `'WheelDown'`
  */
 export function vkToBindingCode(vk: number): string | null {
   if (vk === VK_NONE) return null
@@ -147,6 +217,12 @@ export function vkToBindingCode(vk: number): string | null {
       return 'PrintScreen'
     case 0xc0:
       return 'Backquote'
+    case 0x100:
+      return 'MouseMiddle'
+    case 0x101:
+      return 'MouseBack'
+    case 0x102:
+      return 'MouseForward'
     case 0x103:
       return 'WheelUp'
     case 0x104:

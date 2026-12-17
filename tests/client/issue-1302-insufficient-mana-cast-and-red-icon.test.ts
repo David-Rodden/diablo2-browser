@@ -34,7 +34,7 @@ function createRecordingCanvasContext(): {
 
 describe('Issue #1302: Insufficient mana blocks spell casting, plays NeedMana voice prompt, and tints skill icons red', () => {
   describe('1. HUD active skill slots & Speedbar popup red tint (`D2Client.dll` 0x6faeda60 / 0x6faee7f0)', () => {
-    it('tints bottom-bar active skill buttons and Speedbar popup icons red (rgba(180, 20, 20, 0.55)) when mana is insufficient', () => {
+    it('tints bottom-bar active skill buttons and Speedbar popup icons red (rgba(255, 77, 77, 0.5)) when mana is insufficient', () => {
       const hud = new SkillHotkeysHud()
       hud.setAvailableSkills(
         [
@@ -82,7 +82,7 @@ describe('Issue #1302: Insufficient mana blocks spell casting, plays NeedMana vo
       hud.draw(ctx, null, { drawText: () => {}, measureText: () => 20 } as any)
 
       const redTints = fillRectCalls.filter(
-        c => c.style === 'rgba(180, 20, 20, 0.55)' && c.w === 46 && c.h === 46,
+        c => c.style === 'rgba(255, 77, 77, 0.5)' && c.w === 46 && c.h === 46,
       )
       const blueTints = fillRectCalls.filter(
         c => c.style === 'rgba(24, 60, 180, 0.42)' && c.w === 46 && c.h === 46,
@@ -99,7 +99,7 @@ describe('Issue #1302: Insufficient mana blocks spell casting, plays NeedMana vo
       hud.draw(ctx, null, { drawText: () => {}, measureText: () => 20 } as any)
 
       const redTintsPartial = fillRectCalls.filter(
-        c => c.style === 'rgba(180, 20, 20, 0.55)' && c.w === 46 && c.h === 46,
+        c => c.style === 'rgba(255, 77, 77, 0.5)' && c.w === 46 && c.h === 46,
       )
       // Only Fire Ball (#47) on right active button + right Speedbar popup = 2 red tints
       expect(redTintsPartial).toHaveLength(2)
@@ -109,7 +109,7 @@ describe('Issue #1302: Insufficient mana blocks spell casting, plays NeedMana vo
       fillRectCalls.length = 0
       hud.draw(ctx, null, { drawText: () => {}, measureText: () => 20 } as any)
       const redTintsFull = fillRectCalls.filter(
-        c => c.style === 'rgba(180, 20, 20, 0.55)' && c.w === 46 && c.h === 46,
+        c => c.style === 'rgba(255, 77, 77, 0.5)' && c.w === 46 && c.h === 46,
       )
       expect(redTintsFull).toHaveLength(0)
     })

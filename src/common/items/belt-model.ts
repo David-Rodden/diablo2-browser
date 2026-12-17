@@ -207,8 +207,17 @@ export function itemToBeltPotion(item: unknown): BeltPotion | null {
     }
   }
 
-  // Check if item has explicit beltable property from misc.txt
-  if (inner.beltable === 1 || inner.belt === 1 || base?.beltable === 1 || base?.belt === 1) {
+  // Check if item has explicit beltable property from misc.txt (numeric 1 or boolean true)
+  if (
+    inner.beltable === 1 ||
+    inner.beltable === true ||
+    inner.belt === 1 ||
+    inner.belt === true ||
+    base?.beltable === 1 ||
+    base?.beltable === true ||
+    base?.belt === 1 ||
+    base?.belt === true
+  ) {
     const idStr = String(inner.id ?? raw.id ?? `pot-${rawCode}`)
     return {
       id: idStr,
@@ -244,6 +253,16 @@ export class BeltModel {
 
   private _equippedBeltCode: string | null = null
   private _equippedBeltSource: (() => unknown) | null = null
+
+  /**
+   * Whether the player has a valid `ITYPE_BELT` (`0x13`) item equipped in `bodyLoc=8`
+   * (`D2Client.dll` `0x6FAEB310..0x6FAEB32A`: `D2Common.#11139(inv, 8)` + `D2Common.#10744(item, 0x13)`).
+   */
+  hasEquippedBelt(): boolean {
+    const code = this._equippedBeltSource ? beltCodeOf(this._equippedBeltSource()) : this._equippedBeltCode
+    if (!code) return false
+    return BELT_CODE_TO_ROWS[code.trim().toLowerCase()] !== undefined
+  }
 
   /**
    * Rows usable / shown for the currently equipped belt (`Belts.txt numboxes / 4`).

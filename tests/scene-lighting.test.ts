@@ -780,9 +780,10 @@ describe('Scene Lighting & Environment Integration', () => {
     expect(otherEmitterBase?.playerLightColor).toBe(0)
 
     // Remote player equips an item with +5 light radius and 0x00FF80 (cyan-green) color
+    // (0x9D action 0x06 PutInBodyLoc; 0x07 IndirectSwapBodyItem only accepts hand slots {4,5,11,12} per 0x6FB361A0).
     session.world.apply({
       type: 'ItemEvent',
-      action: 0x07,
+      action: 0x06,
       item: {
         id: 2001,
         code: 'hlm',

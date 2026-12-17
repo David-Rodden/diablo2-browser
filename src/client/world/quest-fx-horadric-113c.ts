@@ -63,37 +63,126 @@ export const TRAJ_FIXED_SHIFT = 11
  * velocities and targets stay 0 for every horadric missile, so the step reduces to z.
  */
 export interface Traj3dZ {
+  /** +0x04, optional 3D horizontal screen/world fixed-point x (`<< 11`, e.g. diagonal catapult / Anya steam / Andy fire). */
+  x?: number | undefined
+  /** +0x08, optional 3D horizontal screen/world fixed-point y (`<< 11`). */
+  y?: number | undefined
   /** +0x0c, fixed point (<< 11) */
   z: number
+  /** +0x10, optional fixed-point vx (`<< 11`). */
+  vx?: number | undefined
+  /** +0x14, optional fixed-point vy (`<< 11`). */
+  vy?: number | undefined
   /** +0x18 */
   vz: number
+  /** +0x1c, optional fixed-point ax. */
+  ax?: number | undefined
+  /** +0x20, optional fixed-point ay. */
+  ay?: number | undefined
   /** +0x24 */
   az: number
+  /** +0x28, optional target x pixels. */
+  targetX?: number | undefined
+  /** +0x2c, optional target y pixels. */
+  targetY?: number | undefined
   /** +0x30, pixels (compared with `z >> 11`) */
   targetZ: number
   /** flag 0x20 */
   rising: boolean
   /** flag 0x1 */
   stopped: boolean
+  /** flag 0x2: ballistic frame countdown (`+0x48`) set by `0x6FB77C80` (`TRAJ_InitBallistic`), cleared by `0x6FB77D00`. */
+  ballisticCountdown?: boolean | undefined
+  /** +0x48: remaining ballistic countdown frames when `ballisticCountdown === true`. */
+  ballisticFrames?: number | undefined
+  /** flag 0x4: damped bounce mode (`+0x40` bounce count, `+0x44` restitution %, `0x6FB7803F..0x6FB78084`). */
+  bounce?: boolean | undefined
+  /** +0x40: remaining bounces when `bounce === true` (e.g. Molten Boulder `cHitPar1 = 2`). */
+  bouncesRemaining?: number | undefined
+  /** +0x44: bounce restitution percentage (e.g. Molten Boulder `cHitPar2 = 50` -> `vz = trunc(vz * 50 / -100)`). */
+  restitutionPct?: number | undefined
+  /** Inverse of flag 0x8 (`0x6FB77BF0` sets flag 0x8; when clear / `explodeOnStop === true`, `CltDo[1]` `0x6FB6188B` calls `ClientHitExplode(u, NULL, 1)` on stop). */
+  explodeOnStop?: boolean | undefined
 }
 
 /**
- * `UNIT_Step3DTrajectory` 0x6fb77fb0 for a record without flags 0x2 / 0x4 / 0x10 and zero x / y terms:
- * position += velocity, velocity += acceleration (0x6fb77fe0..0x6fb7801a), then the target test of
- * 0x6fb78169..0x6fb781e5 (flag 0x20 clear: stop once `z >> 11 <= target`; set: once `z >> 11 >= target`),
- * which snaps z to the target and sets flag 0x1. Returns the drawn height `z >> 11` (+0x3c = -(z >> 11)).
+ * `UNIT_Step3DTrajectory` 0x6fb77fb0:
+ * position += velocity, velocity += acceleration (0x6fb77fe0..0x6fb7801a), optional flag 0x2 ballistic countdown
+ * (0x6fb7801d..0x6fb7803d), optional flag 0x4 damped bounce (0x6fb7803f..0x6fb78084), else target test
+ * (0x6fb78169..0x6fb781e5: flag 0x20 clear: stop once `z >> 11 <= target`; set: once `z >> 11 >= target`),
+ * which snaps to the target and sets flag 0x1 (`stopped`). Returns the drawn height `z >> 11`.
  */
 export function stepTraj3dZ(t: Traj3dZ): number {
   if (!t.stopped) {
+    if (t.x !== undefined || t.vx !== undefined) {
+      t.x = ((t.x ?? 0) + (t.vx ?? 0)) | 0
+      if (t.ax !== undefined) t.vx = ((t.vx ?? 0) + t.ax) | 0
+    }
+    if (t.y !== undefined || t.vy !== undefined) {
+      t.y = ((t.y ?? 0) + (t.vy ?? 0)) | 0
+      if (t.ay !== undefined) t.vy = ((t.vy ?? 0) + t.ay) | 0
+    }
     t.z = (t.z + t.vz) | 0
     t.vz = (t.vz + t.az) | 0
-    const zPx = t.z >> TRAJ_FIXED_SHIFT
-    if (t.rising ? zPx >= t.targetZ : zPx <= t.targetZ) {
-      t.z = t.targetZ << TRAJ_FIXED_SHIFT
-      t.stopped = true
+
+    if (t.ballisticCountdown === true) {
+      const rem = t.ballisticFrames ?? 0
+      if (rem !== 0) {
+        t.ballisticFrames = rem - 1
+      } else {
+        t.stopped = true
+        if (t.x !== undefined) t.x = 0
+        if (t.y !== undefined) t.y = 0
+      }
+    }
+
+    if (t.bounce === true) {
+      const zPx = t.z >> TRAJ_FIXED_SHIFT
+      if (zPx <= t.targetZ) {
+        const rest = t.restitutionPct ?? 0
+        // 0x6fb78055..0x6fb7806c: imul edx, ebp; idiv -100 (magic 0xae147ae1)
+        t.vz = Math.trunc((t.vz * rest) / -100) | 0
+        t.z = t.targetZ << TRAJ_FIXED_SHIFT
+        const bRem = t.bouncesRemaining ?? 0
+        if (bRem === 0) {
+          t.stopped = true
+        } else {
+          t.bouncesRemaining = bRem - 1
+        }
+      }
+    } else {
+      // 0x6fb7803d -> 0x6fb78089 -> 0x6fb78169: always runs when neither flag 0x4 (bounce) nor 0x10 is set,
+      // even when flag 0x2 (ballisticCountdown) was also active, snapping landed arcs cleanly to targetZ.
+      const zPx = t.z >> TRAJ_FIXED_SHIFT
+      const xOk = t.x === undefined || (t.rising ? (t.x >> TRAJ_FIXED_SHIFT) >= (t.targetX ?? 0) : (t.x >> TRAJ_FIXED_SHIFT) <= (t.targetX ?? 0))
+      const yOk = t.y === undefined || (t.rising ? (t.y >> TRAJ_FIXED_SHIFT) >= (t.targetY ?? 0) : (t.y >> TRAJ_FIXED_SHIFT) <= (t.targetY ?? 0))
+      const zOk = t.rising ? zPx >= t.targetZ : zPx <= t.targetZ
+      if (xOk && yOk && zOk) {
+        if (t.x !== undefined) t.x = (t.targetX ?? 0) << TRAJ_FIXED_SHIFT
+        if (t.y !== undefined) t.y = (t.targetY ?? 0) << TRAJ_FIXED_SHIFT
+        t.z = t.targetZ << TRAJ_FIXED_SHIFT
+        t.stopped = true
+      }
     }
   }
   return t.z >> TRAJ_FIXED_SHIFT
+}
+
+/**
+ * `D2Client.dll 0x6FB781EC..0x6FB78202 -> D2Common.#10132 (0x6FD9DB40)`:
+ * Projects `traj3d.x >> 11` and `traj3d.y >> 11` into screen pixel offsets
+ * `[traj + 0x34] = (tx - ty) >> 1` and `[traj + 0x38] = (tx + ty) >> 2`, added to
+ * the missile draw position in `0x6FB5687B..0x6FB568B5`.
+ */
+export function projectTraj3dScreenOffset113c(
+  t: Traj3dZ,
+): { readonly screenX: number; readonly screenY: number } {
+  const tx = (t.x ?? 0) >> TRAJ_FIXED_SHIFT
+  const ty = (t.y ?? 0) >> TRAJ_FIXED_SHIFT
+  return {
+    screenX: (tx - ty) >> 1,
+    screenY: (tx + ty) >> 2,
+  }
 }
 
 /** 0x6fb034cb..0x6fb0351c: the staff's trajectory after 0x6fb5ff10. */

@@ -69,7 +69,7 @@ function getDecoder(encoding: string): TextDecoder {
 
 const keyDecoder = new TextDecoder('latin1')
 
-export function decodeTbl(data: Uint8Array, encoding = 'windows-1252'): DecodedTbl {
+export function decodeTbl(data: Uint8Array, encoding = 'utf-8'): DecodedTbl {
   if (data.byteLength < 21) {
     throw new TblError(`TBL is ${data.byteLength} bytes, too short for a 21-byte header`)
   }
@@ -134,7 +134,7 @@ export function decodeTbl(data: Uint8Array, encoding = 'windows-1252'): DecodedT
   return out
 }
 
-export function lookupTblFast(data: Uint8Array, key: string, encoding = 'windows-1252'): string | undefined {
+export function lookupTblFast(data: Uint8Array, key: string, encoding = 'utf-8'): string | undefined {
   if (data.byteLength < 21) return undefined
   const numElements = u16(data, 2)
   const hashTableSize = u32(data, 4)

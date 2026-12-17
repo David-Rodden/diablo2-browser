@@ -38,9 +38,23 @@ describe('keyboard auto-repeat filter (D2Client.dll 0x6fae8bb5)', () => {
     const { hudManager, mapper } = setup()
     expect(mapper.handleKeyDown({ key: 'i', code: 'KeyI' })).toBe(true)
     expect(hudManager.rightPanel).toBe('inv')
+    // D2Client.dll 0x6fae8bb5 -> 0x6fae8bbc -> 0x6fae8ca5: auto-repeated WM_KEYDOWN returns
+    // immediately without setting [msg+0x18]=1 / calling Storm #515 (0x6fabbe84), so handleKeyDown
+    // returns false and never unconditionally preventDefaults unbound browser keys.
+    let prevented = false
     for (let i = 0; i < 5; i++) {
-      expect(mapper.handleKeyDown({ key: 'i', code: 'KeyI', repeat: true })).toBe(true)
+      expect(
+        mapper.handleKeyDown({
+          key: 'i',
+          code: 'KeyI',
+          repeat: true,
+          preventDefault: () => {
+            prevented = true
+          },
+        }),
+      ).toBe(false)
     }
+    expect(prevented).toBe(false)
     expect(hudManager.rightPanel).toBe('inv')
   })
 

@@ -1179,22 +1179,13 @@ export interface SeedLoopClockSample113c {
 
 export type SeedLoopClockProvider113c = (m: Memory113c) => SeedLoopClockSample113c;
 
-/**
- * Live wall-clock + monotonic-tick provider matching `D2Common:0x6FD86760` (`_time64(0)` + `GetTickCount()`).
- * Opt-in for unforced live games so deterministic Wine/K1 replays remain pinned to IAT slots by default.
- */
-export const LIVE_SEED_LOOP_CLOCK_PROVIDER_113C: SeedLoopClockProvider113c = () => ({
-  unixTimeSec: Math.floor(Date.now() / 1000) >>> 0,
-  tickCountMs:
-    (typeof performance !== 'undefined' && typeof performance.now === 'function'
-      ? Math.floor(performance.now())
-      : Date.now()) >>> 0,
-});
-
 let seedLoopClockProvider113c: SeedLoopClockProvider113c | null = null;
 
 /**
  * Registers (or clears when `null`) an optional clock/tick source for `SEED_GenerateLoopSeed113c` (`0x6FD86760`).
+ *
+ * The kernel remains strictly deterministic and pinned to IAT slots (`0x6FDD91D4` / `0x6FDD91FC`)
+ * by default; live wall-clock providers must be constructed and injected by an outer host runtime.
  */
 export function registerSeedLoopClockProvider113c(
   provider: SeedLoopClockProvider113c | null,

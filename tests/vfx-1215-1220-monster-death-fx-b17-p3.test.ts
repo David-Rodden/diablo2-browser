@@ -48,6 +48,13 @@ function killMonster(world: ClientWorld, unit: Record<string, unknown>, deathMod
   } as never)
 }
 
+function tickUntilMissile(world: ClientWorld, key: string, maxTicks = 24) {
+  for (let t = 0; t < maxTicks; t++) {
+    world.tick()
+    if (world.getUnitsByType('missile').some(m => m.missileKey === key)) return
+  }
+}
+
 describe('B17-p3 (#1215..#1220): 1.13c Monster & Boss Death VFX Parity', () => {
   describe('#1215 (B17-13): The Countess (corruptrogue3, class 45) death -> towermist (#291) + towerchestspawner (#332)', () => {
     it('registers Missiles.txt #291 towermist, #292 towermisttrail, #330 towermistfade, #332 towerchestspawner in QUEST_FX_MISSILES_113C and CANONICAL_113C_MISSILES', () => {
@@ -228,26 +235,47 @@ describe('B17-p3 (#1215..#1220): 1.13c Monster & Boss Death VFX Parity', () => {
     })
 
     it('spawns suicideiceexplode (#428, Range=13) on suicideminion1..8 (461..468) death and respects aip1 override', () => {
-      // Default suicideminion1 (461): MonStats.txt aip1 = 15 >= 2 -> suicideiceexplode (#428)
+      // Default suicideminion1 (461): server (D2Game 0x6FD0E260) attaches MonUMod 33 (0x21).
+      // D2Client 0x6FACFFC0 fires on mode 0 frame 4 (D2Common.#10569), spawns suicideiceexplode (#428,
+      // aip1=15 >= 2), and falls through at 0x6FAD006C to also spawn suicidecorpseexplode (#426).
       const worldIce = new ClientWorld()
-      killMonster(worldIce, { id: 4611, classId: 461, name: 'suicideminion1', x: 110, y: 110 })
+      killMonster(worldIce, {
+        id: 4611,
+        classId: 461,
+        name: 'suicideminion1',
+        x: 110,
+        y: 110,
+        monUMods: [MON_UMOD.SUICIDEMINION_EXPLODE],
+      })
+      expect(worldIce.getUnitsByType('missile')).toHaveLength(0)
+      tickUntilMissile(worldIce, 'suicideiceexplode')
       const iceMs = worldIce.getUnitsByType('missile')
-      expect(iceMs).toHaveLength(1)
-      expect(iceMs[0]!.missileKey).toBe('suicideiceexplode')
-      expect(iceMs[0]!.classId).toBe(428)
-      expect(iceMs[0]!.maxTicks).toBe(13)
+      expect(iceMs.map(m => [m.missileKey, m.classId, m.maxTicks])).toEqual([
+        ['suicideiceexplode', 428, 13],
+        ['suicidecorpseexplode', 426, 13],
+      ])
       expect(worldIce.getUnit('monster', 4611)!.corpseSuppressed).toBe(true)
 
-      // aip1 = 1 -> suicidefireexplode (#427)
+      // aip1 = 1 -> suicidefireexplode (#427) + fallthrough suicidecorpseexplode (#426)
       const worldFire = new ClientWorld()
-      killMonster(worldFire, { id: 4612, classId: 461, name: 'suicideminion1', x: 110, y: 110, aip1: 1 })
+      killMonster(worldFire, {
+        id: 4612,
+        classId: 461,
+        name: 'suicideminion1',
+        x: 110,
+        y: 110,
+        aip1: 1,
+        monUMods: [MON_UMOD.SUICIDEMINION_EXPLODE],
+      })
+      expect(worldFire.getUnitsByType('missile')).toHaveLength(0)
+      tickUntilMissile(worldFire, 'suicidefireexplode')
       const fireMs = worldFire.getUnitsByType('missile')
-      expect(fireMs).toHaveLength(1)
-      expect(fireMs[0]!.missileKey).toBe('suicidefireexplode')
-      expect(fireMs[0]!.classId).toBe(427)
-      expect(fireMs[0]!.maxTicks).toBe(13)
+      expect(fireMs.map(m => [m.missileKey, m.classId, m.maxTicks])).toEqual([
+        ['suicidefireexplode', 427, 13],
+        ['suicidecorpseexplode', 426, 13],
+      ])
 
-      // aip1 = 0 (classId 24 bighead1 has MonStats aip1 = 0) -> suicidecorpseexplode (#426)
+      // aip1 = 0 (classId 24 bighead1 has MonStats aip1 = 0) -> suicidecorpseexplode (#426) only
       const worldCorpse = new ClientWorld()
       killMonster(worldCorpse, {
         id: 4613,
@@ -256,6 +284,8 @@ describe('B17-p3 (#1215..#1220): 1.13c Monster & Boss Death VFX Parity', () => {
         y: 110,
         monUMods: [MON_UMOD.SUICIDEMINION_EXPLODE],
       })
+      expect(worldCorpse.getUnitsByType('missile')).toHaveLength(0)
+      tickUntilMissile(worldCorpse, 'suicidecorpseexplode')
       const corpseMs = worldCorpse.getUnitsByType('missile')
       expect(corpseMs).toHaveLength(1)
       expect(corpseMs[0]!.missileKey).toBe('suicidecorpseexplode')
@@ -278,6 +308,9 @@ describe('B17-p3 (#1215..#1220): 1.13c Monster & Boss Death VFX Parity', () => {
 
       const world = new ClientWorld()
       killMonster(world, { id: 1001, classId: 9, name: 'zombie5', x: 180, y: 180 })
+      // D2Client.dll 0x6fad0c40 (umod 10, ev2): fires on mode 0 shifted frame 4 (D2Common.#10569).
+      expect(world.getUnitsByType('missile')).toHaveLength(0)
+      tickUntilMissile(world, 'corpsepoisoncloud')
       const clouds = world.getUnitsByType('missile').filter(m => m.missileKey === 'corpsepoisoncloud')
       expect(clouds).toHaveLength(1)
       expect(clouds[0]!.classId).toBe(155)

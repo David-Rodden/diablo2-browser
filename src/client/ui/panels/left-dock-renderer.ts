@@ -1,12 +1,12 @@
 import type { WorldPanelsHud } from '../world-panels.ts'
 import { D2FontRenderer, type D2ColorCode, type D2FontName } from '../font.ts'
-import { canSocketUiItem, classifyHandSlotItem, computeCursorItemGridPlacement, drawImageWithEtherealAlpha, drawItemSocketOverlay, getInventoryLayout, isScrollForTome, isUiItemEthereal, isUiItemUnidentified, isUsableRightClickItem, resolveGridItemBackgroundFill, resolveItemSpriteRect, type InventoryPanel, type UiInventoryItem } from '../inventory.ts'
+import { canSocketUiItem, classifyHandSlotItem, computeCursorItemGridPlacement, drawCursorFootprintPreview113c, drawGridItemBackdropCells113c, drawImageWithEtherealAlpha, drawItemSocketOverlay, drawPanelGoldBox113c, getInventoryLayout, isScrollForTome, isUiItemEthereal, isUiItemUnidentified, isUsableRightClickItem, resolveGridItemTintIndex113c, resolveItemSpriteRect, type InventoryPanel, type UiInventoryItem } from '../inventory.ts'
 import { lookupTbl, requireTbl } from '../../i18n/lang.ts'
 import { BAKED_UI_MANIFEST } from '../../../common/items/baked-ui-meta.ts'
-import { buildQuestLogPage, trueTombSymbolFrame113c, INVPS_FRAME_W, INVPS_FRAME_H, INVPS_DRAW_REL_X, INVPS_DRAW_REL_BOTTOM_Y } from '../../world/quest-log-state.ts'
+import { buildQuestLogPage, trueTombSymbolFrame113c, hitTestQuestActTab113c, QUEST_STATE_BOX_GRAYED_MASK, INVPS_FRAME_W, INVPS_FRAME_H, INVPS_DRAW_REL_X, INVPS_DRAW_REL_BOTTOM_Y } from '../../world/quest-log-state.ts'
 import { D2_COLOR_INDEX_TO_NAME, MSG_LOG_MAX_VISIBLE_LINES, resolveChatTblIndex, wrapChatText113c, type WrappedChatLine113c } from '../../../common/chat/chat-113c.ts'
 import { drawStoneBoxFrame } from './npc-dialog-menu.ts'
-import { type LeftDockPanelKind, type WorldPanelType, BARKSCROLL_RUNE_POS, BARKSCROLL_GLOW_POS, BARKSCROLL_STEP_THRESHOLDS, STONE_BOX_BG_FILL, BUTTON_HOVER_BOX_PAD_X, BUTTON_HOVER_BOX_MIN_W, BUTTON_HOVER_BOX_H, BUTTON_HOVER_TEXT_OFFSET_Y, VENDOR_BUTTON_HOVER_ANCHOR_Y, VENDOR_STATUS_TEXT_POS, ACT_TAB_LAYOUT, QUEST_SOCKET_DC6_FRAME, questIconTopLeft113c, questSocketTopLeft113c, hitTestQuestSlot113c, STASH_GRID_ORIGIN, STASH_GOLD_BTN_HIT, STASH_DEPOSIT_ALL_BTN, CUBE_PANEL_ORIGIN, CUBE_GRID_ORIGIN, CUBE_TRANSMUTE_BTN_BOUNDS, CUBE_CLOSE_BTN_BOUNDS, VENDOR_GRID_ORIGIN, VENDOR_GOLD_BOX_RECESS, VENDOR_BUTTON_TABLE_X, VENDOR_BUTTON_DRAW_Y, VENDOR_BUTTON_HIT_Y_MIN, VENDOR_BUTTON_HIT_Y_MAX, VENDOR_BUTTON_HIT_W, VENDOR_BUTTON_SPECS, resolveVendorButtonLayout, VENDOR_TABS, type UseItemPanelKind, isUseItemPanel, USE_ITEM_LAYOUT, USE_ITEM_INSTRUCTION_TBL, USE_ITEM_BUTTON_TBL, hitTestUseItemButton, hitTestUseItemSlot, wrapUseItemText } from './panel-layout-constants.ts'
+import { type LeftDockPanelKind, type WorldPanelType, BARKSCROLL_RUNE_POS, BARKSCROLL_GLOW_POS, BARKSCROLL_STEP_THRESHOLDS, STONE_BOX_BG_FILL, BUTTON_HOVER_BOX_PAD_X, BUTTON_HOVER_BOX_MIN_W, BUTTON_HOVER_BOX_H, BUTTON_HOVER_TEXT_OFFSET_Y, VENDOR_BUTTON_HOVER_ANCHOR_Y, VENDOR_STATUS_TEXT_POS, ACT_TAB_LAYOUT, CLASSIC_QUEST_TAB_LAYOUT, QUEST_SOCKET_DC6_FRAME, questIconTopLeft113c, questSocketTopLeft113c, hitTestQuestSlot113c, getStashGridOrigin113c, getStashGoldBtnHit113c, STASH_DEPOSIT_ALL_BTN, CUBE_PANEL_ORIGIN, CUBE_GRID_ORIGIN, CUBE_TRANSMUTE_BTN_BOUNDS, CUBE_CLOSE_BTN_BOUNDS, VENDOR_GRID_ORIGIN, VENDOR_BUTTON_TABLE_X, VENDOR_BUTTON_DRAW_Y, VENDOR_BUTTON_HIT_Y_MIN, VENDOR_BUTTON_HIT_Y_MAX, VENDOR_BUTTON_HIT_W, VENDOR_BUTTON_SPECS, resolveVendorButtonLayout, VENDOR_TABS, type UseItemPanelKind, isUseItemPanel, USE_ITEM_LAYOUT, USE_ITEM_INSTRUCTION_TBL, USE_ITEM_BUTTON_TBL, hitTestUseItemButton, hitTestUseItemSlot, wrapUseItemText } from './panel-layout-constants.ts'
 import { questFlagWordIndex, getActQuests, resolveWaypointName, getActWaypoints, WAYPOINT_ROW_OFFSETS_Y, getWaypointRowOffsetY, getWaypointTextOffsetY } from './quest-waypoint-data.ts'
 
 /** D2Client.dll 0x6fb4c32c `mov ebx, 1` -> 0x6fb4c341 PlaySound: store button mousedown sound (Sounds.txt 1 `cursor_pass`). */
@@ -26,6 +26,7 @@ function drawStashDepositAllButton(ctx: CanvasRenderingContext2D, font: D2FontRe
 }
 
 export function handleMouseMoveImpl(this: WorldPanelsHud, logicalX: number, logicalY: number): void {
+  this.lastMouse = { x: logicalX, y: logicalY }
   if (this._activePanel === 'hire') {
     this.handleHireMercMove(logicalX, logicalY, this.viewportWidth, this.viewportHeight)
     return
@@ -43,6 +44,7 @@ export function handleMouseMoveImpl(this: WorldPanelsHud, logicalX: number, logi
   this.hoveredCubeItem = null
   this.hoveredVendorItem = null
   this.hoveredMercItem = null
+  this.hoveredMercBodyLoc = null
   this.hoveredTradeItem = null
   this.hoveredQuestRewardItem = null
   this.hoveredVendorButtonSlot = this.activeVendorDescriptor
@@ -59,11 +61,12 @@ export function handleMouseMoveImpl(this: WorldPanelsHud, logicalX: number, logi
 
   const ox = 80
   const oy = 60
+  const stashGoldHit = getStashGoldBtnHit113c(this.gameExpansion)
   if (
-    logicalX >= ox + STASH_GOLD_BTN_HIT.relX0 &&
-    logicalX <= ox + STASH_GOLD_BTN_HIT.relX1 &&
-    logicalY >= oy + STASH_GOLD_BTN_HIT.relY0 &&
-    logicalY <= oy + STASH_GOLD_BTN_HIT.relY1
+    logicalX >= ox + stashGoldHit.relX0 &&
+    logicalX <= ox + stashGoldHit.relX1 &&
+    logicalY >= oy + stashGoldHit.relY0 &&
+    logicalY <= oy + stashGoldHit.relY1
   ) {
     this.hoveredStashButton = 'gold'
   } else if (
@@ -97,8 +100,8 @@ export function handleMouseMoveImpl(this: WorldPanelsHud, logicalX: number, logi
   } else {
     this.hoveredQuestButton = null
   }
-  if (this.pressedQuestButton !== null && this.hoveredQuestButton !== this.pressedQuestButton) {
-    this.pressedQuestButton = null
+  if (this.hoveredQuestButton === null && this.pressedQuestButton !== null) {
+    // D2Client.dll 0x6FACEDB0 keeps pressedQuestButton latched until mouse-up.
   }
   if (logicalX >= ox + 17 && logicalX <= ox + 298) {
     const wps = getActWaypoints(this.selectedActTab)
@@ -112,24 +115,46 @@ export function handleMouseMoveImpl(this: WorldPanelsHud, logicalX: number, logi
     }
   }
 
+  // D2Client.dll 0x6FB445D0: grid mouse-hover splits cleanly on cursorItem != null vs empty cursor.
+  // When holding a cursor item, compute cursor-centered placement footprint and clear hoveredItem pointers.
+  const activeCursorItem = this.activePlayerInventory?.cursorItem ?? null
+
+  const stashOrigin = getStashGridOrigin113c(this.gameExpansion)
   if (
-    logicalX >= STASH_GRID_ORIGIN.x &&
-    logicalX < STASH_GRID_ORIGIN.x + STASH_GRID_ORIGIN.cols * STASH_GRID_ORIGIN.cellPx &&
-    logicalY >= STASH_GRID_ORIGIN.y &&
-    logicalY < STASH_GRID_ORIGIN.y + STASH_GRID_ORIGIN.rows * STASH_GRID_ORIGIN.cellPx
+    logicalX >= stashOrigin.x &&
+    logicalX < stashOrigin.x + stashOrigin.cols * stashOrigin.cellPx &&
+    logicalY >= stashOrigin.y &&
+    logicalY < stashOrigin.y + stashOrigin.rows * stashOrigin.cellPx
   ) {
-    const col = Math.floor((logicalX - STASH_GRID_ORIGIN.x) / STASH_GRID_ORIGIN.cellPx)
-    const row = Math.floor((logicalY - STASH_GRID_ORIGIN.y) / STASH_GRID_ORIGIN.cellPx)
-    const hit = this.stashItems.find(
-      p => col >= p.col && col < p.col + p.item.invWidth && row >= p.row && row < p.row + p.item.invHeight,
-    )
-    if (hit) {
-      this.hoveredStashItem = {
-        item: hit.item,
-        x: STASH_GRID_ORIGIN.x + (hit.col + hit.item.invWidth / 2) * STASH_GRID_ORIGIN.cellPx,
-        y: STASH_GRID_ORIGIN.y + hit.row * STASH_GRID_ORIGIN.cellPx,
+    if (activeCursorItem) {
+      const placement = computeCursorItemGridPlacement(
+        logicalX,
+        logicalY,
+        stashOrigin,
+        activeCursorItem,
+        this.stashItems,
+      )
+      if (placement.inBounds) {
+        this.lastValidStashFootprint = placement
+      }
+      this.hoveredStashItem = null
+    } else {
+      this.lastValidStashFootprint = null
+      const col = Math.floor((logicalX - stashOrigin.x) / stashOrigin.cellPx)
+      const row = Math.floor((logicalY - stashOrigin.y) / stashOrigin.cellPx)
+      const hit = this.stashItems.find(
+        p => col >= p.col && col < p.col + p.item.invWidth && row >= p.row && row < p.row + p.item.invHeight,
+      )
+      if (hit) {
+        this.hoveredStashItem = {
+          item: hit.item,
+          x: stashOrigin.x + (hit.col + hit.item.invWidth / 2) * stashOrigin.cellPx,
+          y: stashOrigin.y + hit.row * stashOrigin.cellPx,
+        }
       }
     }
+  } else {
+    this.lastValidStashFootprint = null
   }
 
   if (
@@ -138,18 +163,35 @@ export function handleMouseMoveImpl(this: WorldPanelsHud, logicalX: number, logi
     logicalY >= CUBE_GRID_ORIGIN.y &&
     logicalY < CUBE_GRID_ORIGIN.y + CUBE_GRID_ORIGIN.rows * CUBE_GRID_ORIGIN.cellPx
   ) {
-    const col = Math.floor((logicalX - CUBE_GRID_ORIGIN.x) / CUBE_GRID_ORIGIN.cellPx)
-    const row = Math.floor((logicalY - CUBE_GRID_ORIGIN.y) / CUBE_GRID_ORIGIN.cellPx)
-    const hit = this.cubeItems.find(
-      p => col >= p.col && col < p.col + p.item.invWidth && row >= p.row && row < p.row + p.item.invHeight,
-    )
-    if (hit) {
-      this.hoveredCubeItem = {
-        item: hit.item,
-        x: CUBE_GRID_ORIGIN.x + (hit.col + hit.item.invWidth / 2) * CUBE_GRID_ORIGIN.cellPx,
-        y: CUBE_GRID_ORIGIN.y + hit.row * CUBE_GRID_ORIGIN.cellPx,
+    if (activeCursorItem) {
+      const placement = computeCursorItemGridPlacement(
+        logicalX,
+        logicalY,
+        CUBE_GRID_ORIGIN,
+        activeCursorItem,
+        this.cubeItems,
+      )
+      if (placement.inBounds) {
+        this.lastValidCubeFootprint = placement
+      }
+      this.hoveredCubeItem = null
+    } else {
+      this.lastValidCubeFootprint = null
+      const col = Math.floor((logicalX - CUBE_GRID_ORIGIN.x) / CUBE_GRID_ORIGIN.cellPx)
+      const row = Math.floor((logicalY - CUBE_GRID_ORIGIN.y) / CUBE_GRID_ORIGIN.cellPx)
+      const hit = this.cubeItems.find(
+        p => col >= p.col && col < p.col + p.item.invWidth && row >= p.row && row < p.row + p.item.invHeight,
+      )
+      if (hit) {
+        this.hoveredCubeItem = {
+          item: hit.item,
+          x: CUBE_GRID_ORIGIN.x + (hit.col + hit.item.invWidth / 2) * CUBE_GRID_ORIGIN.cellPx,
+          y: CUBE_GRID_ORIGIN.y + hit.row * CUBE_GRID_ORIGIN.cellPx,
+        }
       }
     }
+  } else {
+    this.lastValidCubeFootprint = null
   }
 
   if (
@@ -158,19 +200,23 @@ export function handleMouseMoveImpl(this: WorldPanelsHud, logicalX: number, logi
     logicalY >= VENDOR_GRID_ORIGIN.y &&
     logicalY < VENDOR_GRID_ORIGIN.y + VENDOR_GRID_ORIGIN.rows * VENDOR_GRID_ORIGIN.cellPx
   ) {
-    const col = Math.floor((logicalX - VENDOR_GRID_ORIGIN.x) / VENDOR_GRID_ORIGIN.cellPx)
-    const row = Math.floor((logicalY - VENDOR_GRID_ORIGIN.y) / VENDOR_GRID_ORIGIN.cellPx)
-    const placements = this.getActiveVendorPlacements()
-    const hit = placements.find(
-      p => col >= p.col && col < p.col + p.item.invWidth && row >= p.row && row < p.row + p.item.invHeight,
-    )
-    if (hit) {
-      this.hoveredVendorItem = {
-        item: hit.item,
-        x: VENDOR_GRID_ORIGIN.x + (hit.col + hit.item.invWidth / 2) * VENDOR_GRID_ORIGIN.cellPx,
-        y: VENDOR_GRID_ORIGIN.y + hit.row * VENDOR_GRID_ORIGIN.cellPx,
-        col: hit.col,
-        row: hit.row,
+    if (activeCursorItem) {
+      this.hoveredVendorItem = null
+    } else {
+      const col = Math.floor((logicalX - VENDOR_GRID_ORIGIN.x) / VENDOR_GRID_ORIGIN.cellPx)
+      const row = Math.floor((logicalY - VENDOR_GRID_ORIGIN.y) / VENDOR_GRID_ORIGIN.cellPx)
+      const placements = this.getActiveVendorPlacements()
+      const hit = placements.find(
+        p => col >= p.col && col < p.col + p.item.invWidth && row >= p.row && row < p.row + p.item.invHeight,
+      )
+      if (hit) {
+        this.hoveredVendorItem = {
+          item: hit.item,
+          x: VENDOR_GRID_ORIGIN.x + (hit.col + hit.item.invWidth / 2) * VENDOR_GRID_ORIGIN.cellPx,
+          y: VENDOR_GRID_ORIGIN.y + hit.row * VENDOR_GRID_ORIGIN.cellPx,
+          col: hit.col,
+          row: hit.row,
+        }
       }
     }
   }
@@ -190,13 +236,14 @@ export function handleMouseMoveImpl(this: WorldPanelsHud, logicalX: number, logi
       weaponItem !== null &&
       (Boolean(weaponItem.twoHanded) ||
         classifyHandSlotItem(weaponItem as UiInventoryItem) === 'strict_two_handed_weapon')
-    const mercSlots: ReadonlyArray<{ x: number; y: number; w: number; h: number; item: UiInventoryItem | null }> = [
+    const mercSlots: ReadonlyArray<{ x: number; y: number; w: number; h: number; item: UiInventoryItem | null; bodyLoc: 1 | 3 | 4 | 5 }> = [
       {
         x: hireLayout.slots.head.left + hOx,
         y: hireLayout.slots.head.top + hOy,
         w: hireLayout.slots.head.width,
         h: hireLayout.slots.head.height,
         item: headItem,
+        bodyLoc: 1,
       },
       {
         x: hireLayout.slots.torso.left + hOx,
@@ -204,6 +251,7 @@ export function handleMouseMoveImpl(this: WorldPanelsHud, logicalX: number, logi
         w: hireLayout.slots.torso.width,
         h: hireLayout.slots.torso.height,
         item: bodyItem,
+        bodyLoc: 3,
       },
       {
         x: hireLayout.slots.rArm.left + hOx,
@@ -211,6 +259,7 @@ export function handleMouseMoveImpl(this: WorldPanelsHud, logicalX: number, logi
         w: hireLayout.slots.rArm.width,
         h: hireLayout.slots.rArm.height,
         item: weaponItem,
+        bodyLoc: 4,
       },
       {
         x: hireLayout.slots.lArm.left + hOx,
@@ -218,8 +267,17 @@ export function handleMouseMoveImpl(this: WorldPanelsHud, logicalX: number, logi
         w: hireLayout.slots.lArm.width,
         h: hireLayout.slots.lArm.height,
         item: shieldItem ?? (is2HWeapon ? weaponItem : null),
+        bodyLoc: 5,
       },
     ]
+    // D2Client.dll 0x6FB3E91B..0x6FB3E943: slot hit test is inclusive on all four edges and does not
+    // depend on the slot being occupied.
+    for (const s of mercSlots) {
+      if (logicalX >= s.x && logicalX <= s.x + s.w && logicalY >= s.y && logicalY <= s.y + s.h) {
+        this.hoveredMercBodyLoc = s.bodyLoc
+        break
+      }
+    }
     for (const s of mercSlots) {
       if (s.item && logicalX >= s.x && logicalX <= s.x + s.w && logicalY >= s.y && logicalY <= s.y + s.h) {
         this.hoveredMercItem = {
@@ -297,12 +355,15 @@ export function handleMouseMoveImpl(this: WorldPanelsHud, logicalX: number, logi
         }
       }
     }
-    // Authentic 1.13c trade.dc6 grid origins: partner at (ox + 18, oy + 36), self at (ox + 18, oy + 252),
-    // plus fallback for legacy test coordinates (ox + 15, oy + 60) / (ox + 15, oy + 220)
-    checkTradeGrid(ox + 18, oy + 36, this.trade.partnerItems)
-    checkTradeGrid(ox + 15, oy + 60, this.trade.partnerItems)
-    checkTradeGrid(ox + 18, oy + 252, this.trade.selfItems ?? this.trade.myItems)
-    checkTradeGrid(ox + 15, oy + 220, this.trade.selfItems ?? this.trade.myItems)
+    // D2Client.dll 0x6FB445D0: when cursor holds an item, suppress trade grid hover tooltip.
+    if (!this.activePlayerInventory?.cursorItem) {
+      // Authentic 1.13c trade.dc6 grid origins: partner at (ox + 18, oy + 36), self at (ox + 18, oy + 252),
+      // plus fallback for legacy test coordinates (ox + 15, oy + 60) / (ox + 15, oy + 220)
+      checkTradeGrid(ox + 18, oy + 36, this.trade.partnerItems)
+      checkTradeGrid(ox + 15, oy + 60, this.trade.partnerItems)
+      checkTradeGrid(ox + 18, oy + 252, this.trade.selfItems ?? this.trade.myItems)
+      checkTradeGrid(ox + 15, oy + 220, this.trade.selfItems ?? this.trade.myItems)
+    }
   }
 
   // useitem.cpp (`imbue` / `add_sockets` / `personalize` / `orifice`): button hover + placed-item tooltip
@@ -311,7 +372,8 @@ export function handleMouseMoveImpl(this: WorldPanelsHud, logicalX: number, logi
     if (this.pressedUseItemButton !== null && this.hoveredUseItemButton !== this.pressedUseItemButton) {
       this.pressedUseItemButton = null
     }
-    if (this.questRewardItem && hitTestUseItemSlot(logicalX, logicalY)) {
+    // D2Client.dll 0x6FB4FB2D: placed item is hidden & non-interactive in state 3 (`itemAcceptWaiting`).
+    if (this.questRewardItem && !this.itemAcceptWaiting && hitTestUseItemSlot(logicalX, logicalY)) {
       this.hoveredQuestRewardItem = {
         item: this.questRewardItem,
         x: USE_ITEM_LAYOUT.item.centerX,
@@ -386,18 +448,39 @@ export function handleLeftDockClickImpl(
         onPartyAction?: (action: number, targetPlayerId: number) => void
         /** Party Screen hostile / loot permission callback (`C2S 0x5D`). */
         onSetHostile?: (targetPlayerId: number, hostile: boolean, button?: number) => void
+        /** Current viewport dimensions & pointer coordinates for widescreen RecipeScroll / confirm modal anchoring. */
+        viewportWidth?: number | undefined
+        viewportHeight?: number | undefined
+        viewportAnchorX?: number | undefined
+        viewportAnchorY?: number | undefined
       }
     | number,
   explicitOy?: number,
 ): boolean {
+  const rawCallbacks =
+    typeof callbacksOrOx === 'object' && callbacksOrOx !== null ? callbacksOrOx : {}
+  const onClose = rawCallbacks.onClose ?? (() => this.onDefaultClose?.())
+  // D2Client.dll 0x6FB47910..0x6FB4799B (UI 0x25 RecipeScroll): no close button exists (0x6FB3E770);
+  // any left-click in the left half above the HUD bar (`0 <= x <= screenW/2 && 0 <= y <= screenH - 49`)
+  // dismisses it (must execute BEFORE the 400 px dock clamp on widescreen viewports).
+  if (kind === 'recipescroll') {
+    if (rawCallbacks.isRightClick) return false
+    const vpW = rawCallbacks.viewportWidth ?? this.viewportWidth
+    const vpH = rawCallbacks.viewportHeight ?? this.viewportHeight
+    const leftHalfMaxX = Math.floor(Math.max(800, vpW) / 2)
+    const aboveHudMaxY = Math.max(480, vpH) - 49
+    if (logicalX >= 0 && logicalX <= leftHalfMaxX && logicalY >= 0 && logicalY <= aboveHudMaxY) {
+      onClose()
+      return true
+    }
+    return false
+  }
   if (logicalX > 400) return false
   const ox = typeof callbacksOrOx === 'number' ? callbacksOrOx : 80
   const oy = typeof explicitOy === 'number' ? explicitOy : 60
-  const rawCallbacks =
-    typeof callbacksOrOx === 'object' && callbacksOrOx !== null ? callbacksOrOx : {}
   const callbacks = {
     ...rawCallbacks,
-    onClose: rawCallbacks.onClose ?? (() => this.onDefaultClose?.()),
+    onClose,
     onWaypointTeleport: (act: number, slug: string, levelId: number) => {
       const fn = rawCallbacks.onWaypointTeleport
       if (fn) {
@@ -429,28 +512,8 @@ export function handleLeftDockClickImpl(
     )
   }
 
-  // Generic Close button (`x = ox + 272, y = oy + 388` or `ox + 18, oy + 385`) for non-vendor/non-quest panels only.
-  // Quest, Waypoint, and Barkscroll panels only have the bottom-right close button (`D2Client.dll` 0x6fb5a210 / 0x6fb2cf90).
-  // RecipeScroll (`recipescroll.dc6`) has the centered close button at `ox + 148, oy + 368` (`228, 428` per `0x6fb3e846`) as well as bottom-right close.
-  // Vendor panels manage their 4 button slots via D2Client.dll 0x6fb3f430 / 0x6fb4c27a (where slot 3 is Repair All on blacksmiths).
-  if (
-    kind === 'recipescroll' &&
-    logicalX >= ox + 144 &&
-    logicalX <= ox + 184 &&
-    logicalY >= oy + 360 &&
-    logicalY <= oy + 404
-  ) {
-    // 1.13c semantics: press latches the depressed X, the close fires on mouse-up
-    // landing back on it (`releaseCloseButton`).
-    return this.latchCloseButton(
-      'recipescroll-center',
-      'dock',
-      (x, y) => x >= ox + 144 && x <= ox + 184 && y >= oy + 360 && y <= oy + 404,
-      () => callbacks.onClose(),
-    )
-  }
   const isCloseBtnX =
-    kind === 'quest' || kind === 'waypoint' || kind === 'barkscroll' || kind === 'recipescroll'
+    kind === 'quest' || kind === 'waypoint' || kind === 'barkscroll'
       ? logicalX >= ox + 260
       : logicalX >= ox + 260 || logicalX <= ox + 58
   if (
@@ -480,37 +543,85 @@ export function handleLeftDockClickImpl(
   }
 
   if (kind === 'quest') {
-    // Quest Log Close button (`D2Client.dll` 0x6facf3c0 / 0x6facf810: `buysellbtn.dc6` frame 10/11 at `ox + 278, oy + 386`, hitbox `relX ∈ [278, 313], relY ∈ [392, 425]`)
-    if (logicalX >= ox + 272 && logicalX <= ox + 313 && logicalY >= oy + 386 && logicalY <= oy + 425) {
-      // 1.13c semantics: press latches the depressed cell 11, close fires on mouse-up.
+    // D2Client.dll 0x6FACDE51..0x6FACDE5D: bSpeaking ([0x6FBD23F3]) swallows all Quest Log clicks.
+    if (this.questSpeaking) return true
+    const relX = logicalX - ox
+    const relY = logicalY - oy
+    // 1. Act Tabs (`0x6FACCA60`: relY 0..27, relX 0..319, stride 64 exp / 80 classic, inclusive upper bound).
+    const hitTab = hitTestQuestActTab113c(relX, relY, this.gameExpansion)
+    if (hitTab !== -1 && hitTab < 5) {
+      const prevAct0 = this.selectedActTab - 1
+      if (hitTab === prevAct0) return true
+      if (hitTab === 4 && !this.gameExpansion) return true // 0x6FACDE98: reject Act V in Classic
+      // 0x6FACDEA1: flush displayState==0 quests on the leaving tab via C2S 0x58.
+      this.onFlushQuestAnimations?.(prevAct0)
+      // 0x6FACDEA8: clamp target act down to highest unlocked act (`0x6FACCCD0`) and clear anim timers.
+      const clampedAct1 = this.clampQuestActTab113c(hitTab + 1)
+      this.resetQuestAnimTimers()
+      this.selectedActTab = clampedAct1
+      this.selectedQuestIdx = this.onQuestActTabSelected ? this.onQuestActTabSelected(clampedAct1 - 1) : -1
+      // 0x6FACDEBB -> 0x6FACC830: clear pressed latches.
+      this.cancelCloseButton()
+      return true
+    }
+    // 2. Quest Icons (`0x6FACC7A0` -> `0x6FACDEFC..0x6FACDF0E`): latch pressed slot & play sound 4; commit on mouse-up (`0x6FACEE17..0x6FACEE35`).
+    const actQuests = getActQuests(this.selectedActTab)
+    const slot = hitTestQuestSlot113c(relX, relY, actQuests.length)
+    if (slot >= 0) {
+      const q = actQuests[slot]!
+      if (this.getQuestStatus(q) !== 'locked') {
+        this.pressedQuestSlot = slot
+        ;(callbacks.onPlayUiSound ?? this.onPlayUiSound)?.(4)
+        this.pendingCloseRelease = {
+          space: 'dock',
+          contains: (x, y) => hitTestQuestSlot113c(x - ox, y - oy, getActQuests(this.selectedActTab).length) === slot,
+          fire: () => {
+            this.selectedQuestIdx = slot
+            this.onQuestSlotSelected?.(this.selectedActTab - 1, slot)
+          },
+        }
+      }
+      return true
+    }
+    // 3. Close button (`0x6FACC770`: relX 0x116..0x139 = 278..313, relY 0x188..0x1A9 = 392..425 inclusive; sound 4).
+    if (relX >= 278 && relX <= 313 && relY >= 392 && relY <= 425) {
+      ;(callbacks.onPlayUiSound ?? this.onPlayUiSound)?.(4)
       return this.latchCloseButton(
         'quest',
         'dock',
-        (x, y) => x >= ox + 272 && x <= ox + 313 && y >= oy + 386 && y <= oy + 425,
+        (x, y) => x >= ox + 278 && x <= ox + 313 && y >= oy + 392 && y <= oy + 425,
         () => {
           this.pressedQuestButton = null
           callbacks.onClose()
         },
       )
     }
-    // Quest Log Replay Speech button (`D2Client.dll` 0x6facf3c0 / 0x6facf870: `questlast.dc6` frame 0/1 at `ox + 226, oy + 387`, hitbox `relX ∈ [230, 259], relY ∈ [391, 423]`)
-    if (logicalX >= ox + 226 && logicalX <= ox + 259 && logicalY >= oy + 387 && logicalY <= oy + 423) {
-      const actQuests = getActQuests(this.selectedActTab)
-      const selectedQuest = this.selectedQuestIdx >= 0 ? actQuests[this.selectedQuestIdx] : undefined
-      if (selectedQuest && this.getQuestStatus(selectedQuest) !== 'locked') {
-        const speechKey = this.getQuestSpeechKey(selectedQuest)
-        if (speechKey) {
-          this.onReplayQuestSpeech?.(speechKey)
-        }
+    // 4. Replay Speech button (`0x6FACC800`: relX 230..259, relY 391..423 inclusive; latch & fire on mouse-up `0x6FACEE3C..0x6FACEE59`; sound 4).
+    if (relX >= 230 && relX <= 259 && relY >= 391 && relY <= 423) {
+      this.pressedQuestButton = 'speech'
+      ;(callbacks.onPlayUiSound ?? this.onPlayUiSound)?.(4)
+      this.pendingCloseRelease = {
+        space: 'dock',
+        contains: (x, y) => x >= ox + 230 && x <= ox + 259 && y >= oy + 391 && y <= oy + 423,
+        fire: () => {
+          const qs = getActQuests(this.selectedActTab)
+          const selectedQuest = this.selectedQuestIdx >= 0 ? qs[this.selectedQuestIdx] : undefined
+          if (selectedQuest && this.getQuestStatus(selectedQuest) !== 'locked') {
+            const speechKey = this.getQuestSpeechKey(selectedQuest)
+            if (speechKey) {
+              this.onReplayQuestSpeech?.(speechKey)
+            }
+          }
+        },
       }
       return true
     }
   }
 
-  // Act Tabs (`Act I..V` at top of Quest / Waypoint panels: `ox + 4 + i * 62`, `oy + 8 .. oy + 59` above row 0)
+  // Act Tabs for Waypoint panel (`Act I..V` at top of Waypoint panel: `ox + 4 + i * 62`, `oy + 8 .. oy + 59`)
   // 1.13c (issue #933): only acts reached in this difficulty respond — hidden tabs are not clickable.
   if (
-    (kind === 'quest' || kind === 'waypoint') &&
+    kind === 'waypoint' &&
     logicalY >= oy + ACT_TAB_LAYOUT.topYOffset &&
     logicalY < oy + WAYPOINT_ROW_OFFSETS_Y[0]!
   ) {
@@ -520,27 +631,12 @@ export function handleLeftDockClickImpl(
       const maxX = i === visibleCount - 1 ? tx + ACT_TAB_LAYOUT.frameWidth : tx + ACT_TAB_LAYOUT.strideX
       if (logicalX >= tx && logicalX < maxX) {
         this.selectedActTab = i + 1
-        if (kind === 'quest') {
-          this.selectedQuestIdx = this.onQuestActTabSelected ? this.onQuestActTabSelected(i) : -1
-        }
         return true
       }
     }
   }
 
-  if (kind === 'quest') {
-    // 6 Quest Sockets (`2 rows × 3 cols`) — unstarted (`locked` / mode 2) quests cannot be selected (`D2Client.dll` 0x6facce00 / 0x6facf4f3)
-    // Slot hit-rects come from the 1.13c table at `0x6fba8100` via `0x6facc7a0`.
-    const actQuests = getActQuests(this.selectedActTab)
-    const slot = hitTestQuestSlot113c(logicalX - ox, logicalY - oy, actQuests.length)
-    if (slot >= 0) {
-      const q = actQuests[slot]!
-      if (this.getQuestStatus(q) !== 'locked') {
-        this.selectedQuestIdx = slot
-      }
-      return true
-    }
-  } else if (kind === 'waypoint') {
+  if (kind === 'waypoint') {
     const list = getActWaypoints(this.selectedActTab)
     for (let i = 0; i < list.length; i++) {
       const rowY = getWaypointRowOffsetY(i)
@@ -732,28 +828,32 @@ export function handleLeftDockClickImpl(
       if (!callbacks.isRightClick) callbacks.onStashDepositAll?.()
       return true
     }
-    // Stash gold coin button (panel-relative x 73..150, y 24..41): opens the withdraw dialog.
+    // Stash gold coin button (`D2Client.dll 0x6FB3D1B6..0x6FB3D229`): LoD y=24..42, Classic y=220..238.
+    const stashGoldHit = getStashGoldBtnHit113c(this.gameExpansion)
     if (
-      logicalX >= ox + STASH_GOLD_BTN_HIT.relX0 &&
-      logicalX <= ox + STASH_GOLD_BTN_HIT.relX1 &&
-      logicalY >= oy + STASH_GOLD_BTN_HIT.relY0 &&
-      logicalY <= oy + STASH_GOLD_BTN_HIT.relY1
+      logicalX >= ox + stashGoldHit.relX0 &&
+      logicalX <= ox + stashGoldHit.relX1 &&
+      logicalY >= oy + stashGoldHit.relY0 &&
+      logicalY <= oy + stashGoldHit.relY1
     ) {
-      if (!callbacks.isRightClick && this.stashGold > 0) {
-        if (!callbacks.onStashGoldButton) throw new Error('handleLeftDockClick: stash gold button needs onStashGoldButton')
-        callbacks.onStashGoldButton()
+      if (!callbacks.isRightClick) {
+        this.pressedStashGoldButton = true
+        if (this.stashGold > 0) {
+          callbacks.onStashGoldButton?.()
+        }
       }
       return true
     }
-    // Stash 6x8 Grid
+    // Stash Grid (6x4 Classic y=203 / 6x8 LoD y=142 per D2Client.dll 0x6FB458FF..0x6FB4590F)
+    const stashOrigin = getStashGridOrigin113c(this.gameExpansion)
     if (
-      logicalX >= STASH_GRID_ORIGIN.x &&
-      logicalX < STASH_GRID_ORIGIN.x + STASH_GRID_ORIGIN.cols * STASH_GRID_ORIGIN.cellPx &&
-      logicalY >= STASH_GRID_ORIGIN.y &&
-      logicalY < STASH_GRID_ORIGIN.y + STASH_GRID_ORIGIN.rows * STASH_GRID_ORIGIN.cellPx
+      logicalX >= stashOrigin.x &&
+      logicalX < stashOrigin.x + stashOrigin.cols * stashOrigin.cellPx &&
+      logicalY >= stashOrigin.y &&
+      logicalY < stashOrigin.y + stashOrigin.rows * stashOrigin.cellPx
     ) {
-      const col = Math.floor((logicalX - STASH_GRID_ORIGIN.x) / STASH_GRID_ORIGIN.cellPx)
-      const row = Math.floor((logicalY - STASH_GRID_ORIGIN.y) / STASH_GRID_ORIGIN.cellPx)
+      const col = Math.floor((logicalX - stashOrigin.x) / stashOrigin.cellPx)
+      const row = Math.floor((logicalY - stashOrigin.y) / stashOrigin.cellPx)
       const hit = this.stashItems.find(
         p => col >= p.col && col < p.col + p.item.invWidth && row >= p.row && row < p.row + p.item.invHeight,
       )
@@ -782,7 +882,7 @@ export function handleLeftDockClickImpl(
           const placement = computeCursorItemGridPlacement(
             logicalX,
             logicalY,
-            STASH_GRID_ORIGIN,
+            stashOrigin,
             heldCursor,
             this.stashItems,
           )
@@ -878,7 +978,7 @@ export function handleLeftDockClickImpl(
           const placement = computeCursorItemGridPlacement(
             logicalX,
             logicalY,
-            STASH_GRID_ORIGIN,
+            stashOrigin,
             heldCursor,
             this.stashItems,
           )
@@ -920,6 +1020,8 @@ export function handleLeftDockClickImpl(
       const tabIdx = relX <= 80 ? 0 : relX <= 160 ? 1 : relX <= 240 ? 2 : 3
       const chosen = VENDOR_TABS[tabIdx]!
       if (this.isVendorTabPresent(chosen.id) && chosen.id !== this.activeVendorTab) {
+        this.vendorDefaultTabLockUntilMs = 0
+        this.vendorTabRefreshPending = false
         this.activeVendorTab = chosen.id
         this.hoveredVendorItem = null
       }
@@ -933,7 +1035,8 @@ export function handleLeftDockClickImpl(
       // PlaySound(ebx = 1 /* cursor_pass */, 0, 0, 0, 0) on mousedown, before the button action (#991).
       callbacks.onPlayUiSound?.(VENDOR_BUTTON_PRESS_SOUND_ID)
       const layout = resolveVendorButtonLayout(this.activeVendorDescriptor.hcIdx, this.vendorMode)
-      const btnKind = layout[hitSlot]!
+      const btnKind = layout[hitSlot]
+      if (!btnKind) return true
       if (btnKind === 'buy' || btnKind === 'sell' || btnKind === 'repair') {
         this.pressedMomentarySlot = null
         this.vendorTradeState = this.vendorTradeState === btnKind ? 'idle' : btnKind
@@ -988,7 +1091,28 @@ export function handleLeftDockClickImpl(
         )
         if (hit) {
           if (!callbacks.onVendorBuy) throw new Error('handleLeftDockClick: vendor buy needs onVendorBuy')
-          callbacks.onVendorBuy(hit.item, Boolean(callbacks.isShiftClick))
+          // D2Client.dll 0x6FAF7D60 -> 0x6FAF805D -> 0x6FAF7500 (type 1 Buy confirm):
+          // explicit Buy cursor mode (`vendorTradeState === 'buy'`) without quick Shift/RMB triggers confirmation modal.
+          if (this.vendorTradeState === 'buy' && !callbacks.isRightClick && !callbacks.isShiftClick) {
+            const onVendorBuy = callbacks.onVendorBuy
+            const itemName = (this.lang === 'CHI' ? hit.item.nameZh : hit.item.name) ?? hit.item.name ?? hit.item.code
+            const cost = Number(
+              (hit.item as { buyCost?: number; buyPrice?: number; price?: number }).buyCost ??
+                (hit.item as { buyPrice?: number; price?: number }).buyPrice ??
+                (hit.item as { price?: number }).price ??
+                0,
+            )
+            this.openNpcConfirmDialog({
+              type: 1,
+              itemName,
+              cost,
+              anchorX: callbacks.viewportAnchorX ?? logicalX,
+              anchorY: callbacks.viewportAnchorY ?? logicalY,
+              onConfirm: () => onVendorBuy(hit.item, false),
+            })
+          } else {
+            callbacks.onVendorBuy(hit.item, Boolean(callbacks.isShiftClick))
+          }
         }
       }
       return true
@@ -1009,6 +1133,7 @@ export function drawLeftDockPanelImpl(
     vendorBgImg: HTMLImageElement | null
     vendorTabsImg?: HTMLImageElement | null
     buySellBtnImg: HTMLImageElement | null
+    goldCoinBtnImg?: HTMLImageElement | null
     miniConvertImg?: HTMLImageElement | null
     questsAtlasImg?: HTMLImageElement | null
     questSocketsImg?: HTMLImageElement | null
@@ -1033,6 +1158,7 @@ export function drawLeftDockPanelImpl(
     waypointTabsImg?: HTMLImageElement | null
     waypointIconsImg?: HTMLImageElement | null
     questTabsImg?: HTMLImageElement | null
+    questTabsClassicImg?: HTMLImageElement | null
     inventory?: InventoryPanel | null
   },
   font: D2FontRenderer,
@@ -1060,13 +1186,51 @@ export function drawLeftDockPanelImpl(
 
   if (kind === 'quest') {
     if (assets.questBgImg) ctx.drawImage(assets.questBgImg, ox, oy)
-    this.drawActTabs(
-      ctx,
-      ox,
-      oy,
-      font,
-      assets.questTabsImg !== undefined ? assets.questTabsImg : this.getQuestTabsImage(),
+    // D2Client.dll 0x6FACF054..0x6FACF193: Quest Log tabs test quests 7/15/23/(26&&expansion) independently.
+    const questTabsImg =
+      assets.questTabsImg !== undefined ? assets.questTabsImg : this.getQuestTabsImage()
+    const validQuestTabs = this.assertValidUiImage(questTabsImg, 'questTabsImg')
+    const classicCandidate =
+      !this.gameExpansion
+        ? assets.questTabsClassicImg !== undefined
+          ? assets.questTabsClassicImg
+          : (typeof (this as any).getClassicQuestTabsImage === 'function'
+              ? ((this as any).getClassicQuestTabsImage() as HTMLImageElement | null)
+              : null)
+        : null
+    const useClassicSheet = Boolean(
+      classicCandidate && classicCandidate.complete !== false && (classicCandidate.naturalWidth ?? 0) > 0,
     )
+    const tabSheet = useClassicSheet ? classicCandidate! : validQuestTabs
+    const tabFrameW = useClassicSheet ? CLASSIC_QUEST_TAB_LAYOUT.frameWidth : ACT_TAB_LAYOUT.frameWidth
+    const tabFrameH = useClassicSheet ? CLASSIC_QUEST_TAB_LAYOUT.height : ACT_TAB_LAYOUT.height
+    const maxQuestTabs = this.gameExpansion ? 5 : 4
+    const tabOffsets = this.gameExpansion
+      ? [0x05, 0x43, 0x81, 0xbf, 0xfd]
+      : CLASSIC_QUEST_TAB_LAYOUT.offsets
+    if (this.selectedActTab > maxQuestTabs) {
+      this.selectedActTab = maxQuestTabs
+      this.selectedQuestIdx = -1
+    }
+    for (let i = 0; i < maxQuestTabs; i++) {
+      const act = i + 1
+      if (!this.isQuestActTabVisible113c(act)) continue
+      const active = this.selectedActTab === act
+      const frameIdx = active ? i * 2 : i * 2 + 1
+      const sx = frameIdx * tabFrameW
+      const tx = ox + (tabOffsets[i] ?? (ACT_TAB_LAYOUT.startXOffset + i * ACT_TAB_LAYOUT.strideX))
+      ctx.drawImage(
+        tabSheet,
+        sx,
+        0,
+        tabFrameW,
+        tabFrameH,
+        tx,
+        oy + ACT_TAB_LAYOUT.topYOffset,
+        tabFrameW,
+        tabFrameH,
+      )
+    }
 
     const quests = getActQuests(this.selectedActTab)
     if (this.selectedQuestIdx >= quests.length) {
@@ -1090,21 +1254,70 @@ export function drawLeftDockPanelImpl(
       const q = quests[i]!
       const status = this.getQuestStatus(q)
       const selected = this.selectedQuestIdx === i && status !== 'locked'
-
-      const rectKey =
-        status === 'completed'
-          ? `${q.iconKey}_done`
-          : selected && `${q.iconKey}_pressed` in BAKED_UI_MANIFEST.questRects
+      const pressed = this.pressedQuestSlot === i && status !== 'locked'
+      let displayState = this.getQuestDisplayState(q)
+      let rectKey = q.iconKey
+      let mouseDownShift = false
+      if (displayState === 0) {
+        // D2Client.dll 0x6FACF26E..0x6FACF36C: 25-frame completion animation (>100ms/frame), sound 0x0E on frame 1 (expansion),
+        // ack bit 12 + C2S 0x58 once frame >= 25 (0x19).
+        let frame = this.questAnimFrames[i]!
+        if (frame >= 25) {
+          const fidx = questFlagWordIndex(q)
+          if (fidx < this.serverQuestFlags.length) {
+            this.serverQuestFlags[fidx] = ((this.serverQuestFlags[fidx] ?? 0) | QUEST_STATE_BOX_GRAYED_MASK) & 0xffff
+          }
+          this.questDisplayStates.set(q.id, 1)
+          this.onQuestAnimationAck?.(fidx)
+          frame = 24
+          displayState = 1
+        }
+        const animKey = `${q.iconKey}_f${frame}`
+        rectKey = animKey in BAKED_UI_MANIFEST.questRects
+          ? animKey
+          : frame >= 24 && `${q.iconKey}_done` in BAKED_UI_MANIFEST.questRects
+            ? `${q.iconKey}_done`
+            : q.iconKey
+        if (displayState === 0) {
+          const now = assets.nowMs ?? (typeof performance !== 'undefined' ? performance.now() : 0)
+          const last = this.questAnimLastTickMs[i]!
+          if (last === 0) {
+            this.questAnimLastTickMs[i] = now
+          } else if (now - last > 0x64) {
+            this.questAnimLastTickMs[i] = now
+            this.questAnimFrames[i] = frame + 1
+            if (frame + 1 === 1 && this.gameExpansion) {
+              this.onPlayUiSound?.(0x0e)
+            }
+          }
+        }
+      } else if (displayState === 1) {
+        // D2Client.dll 0x6FACF371..0x6FACF418: completed static; mouse-down uses questdone.dc6 + y-1 shift ([0x6FBAA3FC]=-1).
+        if (pressed) {
+          const donePressedKey = `${q.iconKey}_done_pressed`
+          rectKey = donePressedKey in BAKED_UI_MANIFEST.questRects ? donePressedKey : `${q.iconKey}_done`
+          mouseDownShift = true
+        } else {
+          rectKey = `${q.iconKey}_done`
+        }
+      } else if (displayState === 3) {
+        // D2Client.dll 0x6FACF4AC..0x6FACF4CE: active; frame 0x19 (_pressed) ONLY while mouse-down pressed (`0x6FBD23F5`).
+        rectKey =
+          pressed && `${q.iconKey}_pressed` in BAKED_UI_MANIFEST.questRects
             ? `${q.iconKey}_pressed`
-            : status === 'locked' && `${q.iconKey}_unstarted` in BAKED_UI_MANIFEST.questRects
-              ? `${q.iconKey}_unstarted`
-              : q.iconKey
+            : q.iconKey
+      } else {
+        rectKey =
+          `${q.iconKey}_unstarted` in BAKED_UI_MANIFEST.questRects
+            ? `${q.iconKey}_unstarted`
+            : q.iconKey
+      }
       const rect = BAKED_UI_MANIFEST.questRects[rectKey]
       if (!rect) {
         throw new Error(`Missing quest icon sprite rect: ${rectKey}`)
       }
       // D2Client.dll 0x6facf2c1..0x6facf4e0: icon DC6 bottom-left anchored at slot table `0x6fba8100` (drawX, drawY).
-      const icon = questIconTopLeft113c(i)
+      const icon = questIconTopLeft113c(i, mouseDownShift)
       ctx.drawImage(atlas, rect.x, rect.y, rect.w, rect.h, ox + icon.x, oy + icon.y, rect.w, rect.h)
 
       // D2Client.dll 0x6facf4f3..0x6facf558: questsockets.dc6 overlay drawn after the icon, 1px higher when selected.
@@ -1231,38 +1444,37 @@ export function drawLeftDockPanelImpl(
     }
   } else if (kind === 'stash') {
     if (assets.stashBgImg) ctx.drawImage(assets.stashBgImg, ox, oy)
-    font.drawText(ctx, requireTbl('bank', this.lang), ox + 172, oy + 35, {
-      font: 'font8',
-      color: 'gold',
-      align: 'center',
+    // D2Client.dll 0x6FB3CFB0(0) (`0x6FB3D137..0x6FB3D2DF`):
+    // Draws Panel\goldcoinbtn.dc6 at (ox + 0x4B, oy + 22 LoD / oy + 218 Classic) with pressed frame 1 & y+1,
+    // and plain '%d' STAT_GOLDBANK left-aligned in Font16 at (ox + 0xA5, oy + 40 LoD / oy + 236 Classic).
+    drawPanelGoldBox113c(ctx, font, 0, {
+      ox,
+      oy,
+      gold: this.stashGold,
+      goldCoinBtnImg:
+        assets.goldCoinBtnImg !== undefined ? assets.goldCoinBtnImg : this.getGoldCoinBtnImage(),
+      pressed: this.pressedStashGoldButton,
+      expansion: this.gameExpansion,
+      lang: this.lang,
     })
-    font.drawText(
-      ctx,
-      `${requireTbl('strGoldInStash', this.lang)} ${this.stashGold}`,
-      ox + 160,
-      oy + 61,
-      {
-        font: 'font8',
-        color: 'white',
-        align: 'center',
-      },
-    )
 
     if (this.stashDepositAllEnabled) drawStashDepositAllButton(ctx, font, ox, oy, this.lang === 'ENG' ? 'Deposit All' : '全部存入')
 
-    // 6x8 grid cell borders
-    for (let r = 0; r < STASH_GRID_ORIGIN.rows; r++) {
-      for (let c = 0; c < STASH_GRID_ORIGIN.cols; c++) {
-        const cx = STASH_GRID_ORIGIN.x + c * STASH_GRID_ORIGIN.cellPx
-        const cy = STASH_GRID_ORIGIN.y + r * STASH_GRID_ORIGIN.cellPx
+    // Stash grid cell borders (6x4 Classic / 6x8 LoD per D2Client.dll 0x6FB458FF..0x6FB4590F)
+    const stashOrigin = getStashGridOrigin113c(this.gameExpansion)
+    for (let r = 0; r < stashOrigin.rows; r++) {
+      for (let c = 0; c < stashOrigin.cols; c++) {
+        const cx = stashOrigin.x + c * stashOrigin.cellPx
+        const cy = stashOrigin.y + r * stashOrigin.cellPx
         ctx.strokeStyle = 'rgba(64, 52, 38, 0.4)'
-        ctx.strokeRect(cx + 0.5, cy + 0.5, STASH_GRID_ORIGIN.cellPx - 1, STASH_GRID_ORIGIN.cellPx - 1)
+        ctx.strokeRect(cx + 0.5, cy + 0.5, stashOrigin.cellPx - 1, stashOrigin.cellPx - 1)
       }
     }
 
     // Draw items stored in stash
     const playerCtx = this.getEffectivePlayerContext()
-    const hasCursorItem = Boolean((assets.inventory ?? this.activePlayerInventory)?.cursorItem)
+    const stashCursorItem = (assets.inventory ?? this.activePlayerInventory)?.cursorItem ?? null
+    const hasCursorItem = Boolean(stashCursorItem)
     const atlas =
       this.stashItems.length > 0
         ? this.assertValidUiImage(
@@ -1271,17 +1483,27 @@ export function drawLeftDockPanelImpl(
           )
         : (assets.itemsAtlasImg ?? null)
     for (const placed of this.stashItems) {
-      const gx = STASH_GRID_ORIGIN.x + placed.col * STASH_GRID_ORIGIN.cellPx
-      const gy = STASH_GRID_ORIGIN.y + placed.row * STASH_GRID_ORIGIN.cellPx
-      const gw = placed.item.invWidth * STASH_GRID_ORIGIN.cellPx
-      const gh = placed.item.invHeight * STASH_GRID_ORIGIN.cellPx
+      const gx = stashOrigin.x + placed.col * stashOrigin.cellPx
+      const gy = stashOrigin.y + placed.row * stashOrigin.cellPx
+      const gw = placed.item.invWidth * stashOrigin.cellPx
+      const gh = placed.item.invHeight * stashOrigin.cellPx
       const isHovered = this.hoveredStashItem?.item.id === placed.item.id
 
-      ctx.fillStyle = resolveGridItemBackgroundFill(placed.item, playerCtx, {
+      const tintIdx = resolveGridItemTintIndex113c(placed.item, playerCtx, {
         isHovered,
         hasCursorItem,
+        uninterruptableState: this.uninterruptableState,
+        questFlags: this.serverQuestFlags.length > 0 ? this.serverQuestFlags : undefined,
       })
-      ctx.fillRect(gx + 1, gy + 1, gw - 2, gh - 2)
+      drawGridItemBackdropCells113c(
+        ctx,
+        stashOrigin,
+        placed.col,
+        placed.row,
+        placed.item.invWidth,
+        placed.item.invHeight,
+        tintIdx,
+      )
 
       const rect = resolveItemSpriteRect(placed.item, BAKED_UI_MANIFEST.itemRects)
       if (!rect) {
@@ -1302,6 +1524,19 @@ export function drawLeftDockPanelImpl(
         isHovered,
       })
     }
+    // D2Client.dll 0x6fb45b9f..0x6fb45c26: held-item placement preview, after the item pass.
+    drawCursorFootprintPreview113c(
+      ctx,
+      this.lastMouse,
+      stashOrigin,
+      stashCursorItem,
+      this.stashItems,
+      this.lastValidStashFootprint as never,
+      {
+        container: 'stash',
+        onValidPlacement: (p) => { this.lastValidStashFootprint = p },
+      },
+    )
   } else if (kind === 'cube') {
     if (assets.cubeBgImg) ctx.drawImage(assets.cubeBgImg, ox, oy)
 
@@ -1332,11 +1567,21 @@ export function drawLeftDockPanelImpl(
       const gh = placed.item.invHeight * CUBE_GRID_ORIGIN.cellPx
       const isHovered = this.hoveredCubeItem?.item.id === placed.item.id
 
-      ctx.fillStyle = resolveGridItemBackgroundFill(placed.item, playerCtx, {
+      const tintIdx = resolveGridItemTintIndex113c(placed.item, playerCtx, {
         isHovered,
         hasCursorItem,
+        uninterruptableState: this.uninterruptableState,
+        questFlags: this.serverQuestFlags.length > 0 ? this.serverQuestFlags : undefined,
       })
-      ctx.fillRect(gx + 1, gy + 1, gw - 2, gh - 2)
+      drawGridItemBackdropCells113c(
+        ctx,
+        CUBE_GRID_ORIGIN,
+        placed.col,
+        placed.row,
+        placed.item.invWidth,
+        placed.item.invHeight,
+        tintIdx,
+      )
 
       const rect = resolveItemSpriteRect(placed.item, BAKED_UI_MANIFEST.itemRects)
       if (!rect) {
@@ -1357,6 +1602,20 @@ export function drawLeftDockPanelImpl(
         isHovered,
       })
     }
+    // D2Client.dll 0x6fb45b9f..0x6fb45c26: held-item placement preview, after the item pass.
+    const cubeCursorItem = (assets.inventory ?? this.activePlayerInventory)?.cursorItem ?? null
+    drawCursorFootprintPreview113c(
+      ctx,
+      this.lastMouse,
+      CUBE_GRID_ORIGIN,
+      cubeCursorItem,
+      this.cubeItems,
+      this.lastValidCubeFootprint as never,
+      {
+        container: 'cube',
+        onValidPlacement: (p) => { this.lastValidCubeFootprint = p },
+      },
+    )
 
     // D2Client.dll `0x6fb49615..0x6fb49656`: Cube Close button (`buysellbtn.dc6` frame 10 or 11 at `ox + 275, oy + 383`)
     if (assets.buySellBtnImg) {
@@ -1436,6 +1695,11 @@ export function drawLeftDockPanelImpl(
       throw new Error('Missing required baked UI assets for vendor panel (vendorBgImg, vendorTabsImg, buySellBtnImg)')
     }
 
+    // D2Client.dll 0x6FB49480..0x6FB494BA: expire 500 ms vendor default-tab lock & flush deferred refresh.
+    const vendorNowMs =
+      assets.nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now())
+    this.pollVendorTabLockExpiry(vendorNowMs)
+
     // 1. D2Client.dll `0x6fb45c8a–0x6fb45d63`: `buysell.dc6` 320x432 stitched background
     ctx.drawImage(assets.vendorBgImg, ox, oy)
 
@@ -1457,12 +1721,22 @@ export function drawLeftDockPanelImpl(
       const gh = placed.item.invHeight * VENDOR_GRID_ORIGIN.cellPx
       const isHovered = this.hoveredVendorItem?.item.id === placed.item.id
 
-      ctx.fillStyle = resolveGridItemBackgroundFill(placed.item, playerCtx, {
+      const tintIdx = resolveGridItemTintIndex113c(placed.item, playerCtx, {
         isHovered,
         hasCursorItem,
         vendorMode: this.vendorMode,
+        uninterruptableState: this.uninterruptableState,
+        questFlags: this.serverQuestFlags.length > 0 ? this.serverQuestFlags : undefined,
       })
-      ctx.fillRect(gx + 1, gy + 1, gw - 2, gh - 2)
+      drawGridItemBackdropCells113c(
+        ctx,
+        VENDOR_GRID_ORIGIN,
+        placed.col,
+        placed.row,
+        placed.item.invWidth,
+        placed.item.invHeight,
+        tintIdx,
+      )
 
       const rect = resolveItemSpriteRect(placed.item, BAKED_UI_MANIFEST.itemRects)
       if (!rect) {
@@ -1484,10 +1758,10 @@ export function drawLeftDockPanelImpl(
       })
     }
 
-    // 3. D2Client.dll `0x6fb45df1–0x6fb45e51`: 4 button slots (`buysellbtn.dc6` at `ox + tableX - 1`, `oy + 385`)
+    // 3. D2Client.dll `0x6fb45df1–0x6fb45e51`: button slots (`buysellbtn.dc6` at `ox + tableX - 1`, `oy + 385`)
     const btnLayout = resolveVendorButtonLayout(this.activeVendorDescriptor.hcIdx, this.vendorMode)
-    for (let slot = 0 as 0 | 1 | 2 | 3; slot < 4; slot = (slot + 1) as 0 | 1 | 2 | 3) {
-      const frameIdx = this.getVendorButtonFrame(slot, btnLayout)
+    for (let slot = 0; slot < btnLayout.length && slot < 4; slot++) {
+      const frameIdx = this.getVendorButtonFrame(slot as 0 | 1 | 2 | 3, btnLayout)
       const drawX = ox + VENDOR_BUTTON_TABLE_X[slot]! - 1
       const drawY = oy + VENDOR_BUTTON_DRAW_Y
       ctx.drawImage(assets.buySellBtnImg, frameIdx * 32, 0, 32, 32, drawX, drawY, 32, 32)
@@ -1511,8 +1785,8 @@ export function drawLeftDockPanelImpl(
     }
 
     // 5. D2Client.dll `0x6fb494c5` -> `0x6fb3cfb0(2)` (`0x6fb3d00e..0x6fb3d0da`, `0x6fb3d25d..0x6fb3d2a0`):
-    //    Bottom-left recessed box (`relX 17..200, relY 359..375`) displays Stash Gold (`strIdx 0xcf3` `'stash'`
-    //    left-aligned at `ox + 21` and `STAT_GOLDBANK` right-aligned at `ox + 198`), or temporary status toast.
+    //    Bottom-left recessed box displays Stash Gold in Font16 (`#0xCF3` `'stash'` left-aligned at `ox + 21`
+    //    and plain `%d` `STAT_GOLDBANK` right-aligned at `ox + 198`, baseline `oy + 374`), or temporary status toast.
     if (this.vendorStatusMsg && performance.now() < this.vendorStatusMsg.untilMs) {
       font.drawText(
         ctx,
@@ -1526,36 +1800,20 @@ export function drawLeftDockPanelImpl(
         },
       )
     } else {
-      font.drawText(
-        ctx,
-        requireTbl('stash', this.lang),
-        ox + VENDOR_GOLD_BOX_RECESS.labelRelX,
-        oy + VENDOR_GOLD_BOX_RECESS.textRelY,
-        {
-          font: 'font8',
-          color: 'white',
-          align: 'left',
-        },
-      )
-      font.drawText(
-        ctx,
-        String(Math.floor(Math.max(0, this.stashGold))),
-        ox + VENDOR_GOLD_BOX_RECESS.amountRightRelX,
-        oy + VENDOR_GOLD_BOX_RECESS.textRelY,
-        {
-          font: 'font8',
-          color: 'white',
-          align: 'right',
-        },
-      )
+      drawPanelGoldBox113c(ctx, font, 2, {
+        ox,
+        oy,
+        gold: this.stashGold,
+        lang: this.lang,
+      })
     }
 
     // 6. D2Client.dll `0x6fb3f260` -> D2Win #10085 (`0x6f8f33a0`): Left-anchored framed button hover text
     if (this.hoveredVendorButtonSlot !== null) {
       const slot = this.hoveredVendorButtonSlot
-      const btnKind = btnLayout[slot]!
-      const spec = VENDOR_BUTTON_SPECS[btnKind]
-      if (spec.enabled) {
+      const btnKind = btnLayout[slot]
+      const spec = btnKind ? VENDOR_BUTTON_SPECS[btnKind] : undefined
+      if (btnKind && spec?.enabled) {
         const hoverText =
           btnKind === 'repairAll'
             ? requireTbl('patchstring#95', this.lang).replace('%d', String(this.requireRepairAllCost()))
@@ -1564,14 +1822,18 @@ export function drawLeftDockPanelImpl(
               : isEn
                 ? spec.labelEn
                 : spec.labelZh
-        const padX = BUTTON_HOVER_BOX_PAD_X
-        const boxW = Math.max(BUTTON_HOVER_BOX_MIN_W, font.measureText(hoverText, 'font16') + padX * 2)
-        const boxH = BUTTON_HOVER_BOX_H
-        const boxX = ox + VENDOR_BUTTON_TABLE_X[slot]!
-        const boxY = oy + VENDOR_BUTTON_HOVER_ANCHOR_Y - boxH
+        // D2Win.dll #10110 (0x6F8F33A0 DrawPopupText): boxW = textW + 8, clamped to viewport
+        const boxW = font.measureText(hoverText, 'font16') + 8
+        const boxH = isEn ? 16 : 14
+        const canvasW = ctx.canvas?.width || 800
+        const canvasH = ctx.canvas?.height || 600
+        const rawBoxX = ox + VENDOR_BUTTON_TABLE_X[slot]!
+        const rawBoxY = oy + VENDOR_BUTTON_HOVER_ANCHOR_Y - boxH
+        const boxX = Math.max(0, Math.min(Math.max(0, canvasW - boxW), rawBoxX))
+        const boxY = Math.max(0, Math.min(Math.max(0, canvasH - boxH - 5), rawBoxY))
         ctx.fillStyle = STONE_BOX_BG_FILL
         ctx.fillRect(boxX, boxY, boxW, boxH)
-        font.drawText(ctx, hoverText, boxX + padX, boxY + BUTTON_HOVER_TEXT_OFFSET_Y, {
+        font.drawText(ctx, hoverText, boxX + 4, boxY + Math.round(boxH * 0.75), {
           font: 'font16',
           color: 'white',
           align: 'left',
@@ -1593,11 +1855,9 @@ export function drawLeftDockPanelImpl(
     //    (`scroin3.dc6` frames 1..20 with `eDrawMode = 3` screen blend) in `cairnStoneOrder`.
     if (this.barkscrollDeciphered) {
       const now = assets.nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now())
+      // D2Client.dll 0x6FB2CC60: start barkscrollAnimFrame at 0 on first draw and advance at 50ms steps.
       if (this.barkscrollLastTickMs === null) {
         this.barkscrollLastTickMs = now
-        if (this.barkscrollAnimFrame === 0) {
-          this.barkscrollAnimFrame = 1
-        }
       } else if (now - this.barkscrollLastTickMs >= 50) {
         const steps = Math.min(10, Math.floor((now - this.barkscrollLastTickMs) / 50))
         this.barkscrollLastTickMs += steps * 50
@@ -1612,6 +1872,11 @@ export function drawLeftDockPanelImpl(
         const threshold = BARKSCROLL_STEP_THRESHOLDS[stepIdx]!
         if (this.barkscrollAnimFrame > threshold) {
           const delta = this.barkscrollAnimFrame - threshold
+          // D2Client.dll 0x6FB2CDC7..0x6FB2CDE2: play sound 0x0A6F (2671 shrine_portal) once per rune on delta == 1.
+          if ((this.barkscrollSoundPlayedMask & (1 << stepIdx)) === 0) {
+            this.barkscrollSoundPlayedMask |= 1 << stepIdx
+            this.onPlayUiSound?.(0x0a6f)
+          }
           const stoneIdx = Math.max(0, Math.min(4, order[stepIdx] ?? stepIdx))
           if (scroinRunesImg) {
             const runePos = BARKSCROLL_RUNE_POS[stoneIdx]!
@@ -1672,8 +1937,11 @@ export function drawLeftDockPanelImpl(
       ctx.drawImage(assets.buySellBtnImg, closeFrame * 32, 0, 32, 32, ox + 277, oy + 387, 32, 32)
     }
   } else if (kind === 'recipescroll') {
-    // D2Client.dll 0x6fb3e770 (UI_DrawRecipeScroll):
-    // 1. Background `recipescroll.dc6` (320x432) at (ox, oy).
+    // D2Client.dll 0x6FB3E770..0x6FB3E8CE (UI_DrawRecipeScroll):
+    // Expansion-only ([0x6FBC9854] != 0); draws recipescroll.dc6 (320x432) at (ox, oy) and
+    // stored scroll text [0x6FBCCC38] in font 4 (fontformal10) with stored color [0x6FBCBEF4]
+    // at (ox + 0x50 = 80, oy + 0x82 = 130). Draws NO close button.
+    if (!this.gameExpansion) return
     const recipeScrollBgImg =
       assets.recipeScrollBgImg !== undefined
         ? assets.recipeScrollBgImg
@@ -1681,7 +1949,6 @@ export function drawLeftDockPanelImpl(
     if (recipeScrollBgImg) {
       ctx.drawImage(recipeScrollBgImg, ox, oy)
     }
-    // 2. Scroll text (`a2q2scroll`, string ID 3396) in fontformal10 (D2Client.dll 0x6FB3E894 SetFont(4)) at (ox + 64, oy + 120)
     const scrollText = (
       this.recipeScrollText ||
       this.lookupQuestString('a2q2scroll', this.lang) ||
@@ -1689,13 +1956,8 @@ export function drawLeftDockPanelImpl(
     )
       .replace(/^\d+\r?\n/, '')
       .trim()
-    this.drawWrappedText(ctx, font, scrollText, ox + 64, oy + 120, 192, 16, 10, 'fontformal10')
-    // 3. Close button (`buysellbtn.dc6` frame 10 at `ox + 148, oy + 368` per `0x6fb3e846`;
-    //    frame 11 depressed while held down, 1.13c mouse driver semantics)
-    if (assets.buySellBtnImg) {
-      const closeFrame = this.pressedCloseKind === 'recipescroll-center' ? 11 : 10
-      ctx.drawImage(assets.buySellBtnImg, closeFrame * 32, 0, 32, 32, ox + 148, oy + 368, 32, 32)
-    }
+    const scrollColor = (D2_COLOR_INDEX_TO_NAME[this.recipeScrollColor ?? 0] ?? 'white') as D2ColorCode
+    this.drawWrappedText(ctx, font, scrollText, ox + 80, oy + 130, 192, 16, 10, 'fontformal10', scrollColor)
   } else if (kind === 'merc') {
     this.drawMercenaryPanel(ctx, ox, oy, font, {
       mercBgImg: assets.mercBgImg,
@@ -1746,16 +2008,16 @@ export function drawLeftDockPanelImpl(
       const padX = BUTTON_HOVER_BOX_PAD_X
       const boxW = Math.max(BUTTON_HOVER_BOX_MIN_W, font.measureText(hoverText, 'font16') + padX * 2)
       const boxH = BUTTON_HOVER_BOX_H
-      const centerX = isGold ? ox + 111 : ox + 288
-      const anchorY = isGold ? oy + 22 : oy + 384
-      const boxX = Math.round(centerX - boxW / 2)
+      // D2Client.dll 0x6FB3D1F8 / 0x6FB3D23E: gold button tooltip #0x101C anchored at ox + 0x35 (53), oy + 22 (LoD) / oy + 218 (Classic).
+      const anchorY = isGold ? oy + (this.gameExpansion ? 22 : 218) : oy + 384
+      const boxX = isGold ? ox + 0x35 : Math.round(ox + 288 - boxW / 2)
       const boxY = anchorY - boxH
       ctx.fillStyle = STONE_BOX_BG_FILL
       ctx.fillRect(boxX, boxY, boxW, boxH)
-      font.drawText(ctx, hoverText, centerX, boxY + BUTTON_HOVER_TEXT_OFFSET_Y, {
+      font.drawText(ctx, hoverText, isGold ? boxX + padX : ox + 288, boxY + BUTTON_HOVER_TEXT_OFFSET_Y, {
         font: 'font16',
         color: 'white',
-        align: 'center',
+        align: isGold ? 'left' : 'center',
       })
     } else if (kind === 'waypoint' && this.hoveredWaypointClose) {
       const hoverText = requireTbl('strClose', this.lang)
@@ -1821,6 +2083,7 @@ export function drawWrappedTextImpl(
   lineH: number,
   maxLines = 10,
   fontName: D2FontName = 'fontformal12',
+  color: D2ColorCode = 'white',
 ): void {
   const paragraphs = text.split(/\r?\n/)
   let curY = y
@@ -1836,10 +2099,10 @@ export function drawWrappedTextImpl(
       if (line && font.measureText(candidate, fontName) > maxW) {
         if (linesDrawn + 1 >= maxLines) {
           const truncated = line.slice(0, Math.max(0, line.length - 2)) + '...'
-          font.drawText(ctx, truncated, x, curY, { font: fontName, color: 'white' })
+          font.drawText(ctx, truncated, x, curY, { font: fontName, color })
           return
         }
-        font.drawText(ctx, line, x, curY, { font: fontName, color: 'white' })
+        font.drawText(ctx, line, x, curY, { font: fontName, color })
         linesDrawn++
         curY += lineH
         line = trimmed
@@ -1853,17 +2116,17 @@ export function drawWrappedTextImpl(
         }
         if (linesDrawn + 1 >= maxLines) {
           const truncated = line.slice(0, Math.max(1, splitIdx - 2)) + '...'
-          font.drawText(ctx, truncated, x, curY, { font: fontName, color: 'white' })
+          font.drawText(ctx, truncated, x, curY, { font: fontName, color })
           return
         }
-        font.drawText(ctx, line.slice(0, splitIdx), x, curY, { font: fontName, color: 'white' })
+        font.drawText(ctx, line.slice(0, splitIdx), x, curY, { font: fontName, color })
         linesDrawn++
         curY += lineH
         line = line.slice(splitIdx)
       }
     }
     if (line && linesDrawn < maxLines) {
-      font.drawText(ctx, line, x, curY, { font: fontName, color: 'white' })
+      font.drawText(ctx, line, x, curY, { font: fontName, color })
       linesDrawn++
       curY += lineH
     }
@@ -1944,9 +2207,11 @@ export function drawUseItemPanelImpl(
     }
   }
 
-  // 5. Placed item, drawn 1:1 at x = 167 - (w >> 1), y = 106 + (h < 112 ? (114 - h) >> 1 : 0).
+  // 5. Placed item (`D2Client.dll 0x6FB4FB2D..0x6FB4FC18`): drawn ONLY when state === 2 (hidden during state 3
+  //    confirmation wait), 1:1 at x = 167 - (w >> 1), y = 106 + (h < 112 ? (114 - h) >> 1 : 0) via DrawItemGfx
+  //    with NO socket overlay.
   const item = this.questRewardItem
-  if (item) {
+  if (item && !this.itemAcceptWaiting) {
     const rect = resolveItemSpriteRect(item, BAKED_UI_MANIFEST.itemRects)
     if (!rect) throw new Error(`useitem panel: no baked inventory sprite for item code '${item.code}'`)
     const atlasImg = this.assertValidUiImage(
@@ -1958,10 +2223,30 @@ export function drawUseItemPanelImpl(
     drawImageWithEtherealAlpha(ctx, isUiItemEthereal(item), () => {
       ctx.drawImage(atlasImg, rect.x, rect.y, rect.w, rect.h, dx, dy, rect.w, rect.h)
     })
-    drawItemSocketOverlay(ctx, item, dx, dy, rect.w, rect.h, {
-      itemsAtlasImg: atlasImg,
-      itemRects: BAKED_UI_MANIFEST.itemRects,
-      isHovered: this.hoveredQuestRewardItem?.item.id === item.id,
+  }
+
+  // 6. State 3: wait popup [0x6FBBB224] created by the confirm (D2Client.dll 0x6FB4F853..0x6FB4F8C3)
+  //    via 0x6FB53E40(0x96, 0x82, cb=0x6FB4F430, ...) storing [esi+0x24]=150, [esi+0x28]=130, with the
+  //    single line TBL 0x0D19 ("Waiting for confirmation of transaction...") and no button.
+  if (this.itemAcceptWaiting) {
+    const waitText = requireTbl('string#3353', this.lang)
+    const measuredW =
+      typeof fontRenderer.measureText === 'function' ? fontRenderer.measureText(waitText, 'font16') : waitText.length * 10
+    const boxW = Math.min(Math.max(300, Math.ceil(measuredW) + 36), Math.max(300, this.viewportWidth - 16))
+    const boxH = 72
+    const boxX = Math.max(8, Math.min(Math.max(8, this.viewportWidth - boxW - 8), 150))
+    const boxY = Math.max(8, Math.min(Math.max(8, this.viewportHeight - boxH - 8), 130))
+    const boxPiecesImg = this.getBoxPiecesImage()
+    if (boxPiecesImg) {
+      drawStoneBoxFrame(ctx, boxX, boxY, boxW, boxH, boxPiecesImg)
+    } else {
+      ctx.fillStyle = STONE_BOX_BG_FILL
+      ctx.fillRect(boxX, boxY, boxW, boxH)
+    }
+    fontRenderer.drawText(ctx, waitText, boxX + Math.round(boxW / 2), boxY + Math.round(boxH / 2), {
+      font: 'font16',
+      color: 'white',
+      align: 'center',
     })
   }
 }
@@ -2078,10 +2363,11 @@ export function renderActiveLeftPanelImpl(
       y: number,
       colorCode: D2ColorCode = 'gold',
       align: 'left' | 'center' | 'right' = 'left',
+      fontName: 'font16' | 'fontingamechat' = 'fontingamechat',
     ) => {
       if (font && typeof font.drawText === 'function') {
         font.drawText(ctx, text, x, y, {
-          font: 'fontingamechat',
+          font: fontName,
           color: colorCode,
           align,
           lang: isEn ? 'ENG' : 'CHI',
@@ -2091,8 +2377,10 @@ export function renderActiveLeftPanelImpl(
       }
     }
 
+    // D2Client.dll 0x6FB2C7DF..0x6FB2C82C: Outer D2Dialog Title (0x0FC3) & Close (0x1030) inherit font16 (font 1),
+    // while inner D2TextSlid entries explicitly push font 0x0D (fontingamechat, 0x6FB2C860).
     const centerX = frameX + Math.floor(frameW / 2)
-    drawMsgText(header, centerX, frameY + 21, 'gold', 'center')
+    drawMsgText(header, centerX, frameY + 21, 'gold', 'center', 'font16')
 
     const maxWrapW = Math.max(160, boxW - 50)
     const measureFn = (s: string) =>
@@ -2145,10 +2433,10 @@ export function renderActiveLeftPanelImpl(
       }
     }
 
-    // D2Client.dll 0x6fb2c801..0x6fb2c82c & 0x6fb2c8d8: Line 1 "Close" (`0x1030`) at `y = screenHeight - 114`
+    // D2Client.dll 0x6fb2c801..0x6fb2c82c & 0x6fb2c8d8: Line 1 "Close" (`0x1030`) in font16 at `y = screenHeight - 114`
     const closeY = frameY + 21 + (screenHeight - 165)
     const closeColor: D2ColorCode = this.messageLogCloseHovered ? 'blue' : 'white'
-    drawMsgText(closeLabel, centerX, closeY, closeColor, 'center')
+    drawMsgText(closeLabel, centerX, closeY, closeColor, 'center', 'font16')
     return
   }
 

@@ -16,7 +16,9 @@
 import type { D2FontRenderer, D2ColorCode } from './font.ts'
 import { LevelPlusButton, LEVEL_BTN_CELL_SIZE } from './level-button.ts'
 import { PanelCloseButton } from './close-button.ts'
-import { getTblLang, requireTbl, type TblLang } from '../i18n/lang.ts'
+import { getTblLang, lookupTbl, requireTbl, type TblLang } from '../i18n/lang.ts'
+import { MONLVL_113C_ROWS, MONSTATS_113C_ROWS } from '../../common/units/monstats-113c-data.ts'
+import { hasMonStats2Flag, MONSTATS2_FLAGINDEX } from '../../common/units/monstats2-flags.ts'
 import { CANONICAL_CHARSTATS, type CharacterClassCode } from '../../common/units/classes.ts'
 import type { BaseStatKey, CharacterAttributes } from '../../common/units/unit-types.ts'
 import { SKILLS_BY_ID } from '../../common/data/skills-catalog.ts'
@@ -121,6 +123,87 @@ export function computeCharacterBlockChancePct(attrs: CharacterSheetAttributes):
   return 0
 }
 
+/**
+ * `D2Client.dll .data:0x6FBA2188` (`lastHoveredMonsterClassId`) and `.data:0x6FBA218C`
+ * (`lastDefenseMonsterClassId`) both initialize to `0x13` (19 = `fallen1`, "Fallen").
+ */
+export const DEFAULT_LAST_MONSTER_CLASS_ID_113C = 0x13
+
+/**
+ * `D2Client.dll 0x6FB01A2A..0x6FB01A75`: updates `[0x6FBA2188]` only for monsters with
+ * `!npc` (`MonStats +0x0D` bit 0), `align !== 1` (`MonStats +0x4C`), and `isAtt` (`MonStats2` bit 9).
+ */
+export function shouldTrackHoveredMonster113c(classId: number): boolean {
+  const row = MONSTATS_113C_ROWS[classId]
+  if (!row || row.npc || row.align === 1) return false
+  return hasMonStats2Flag(classId, MONSTATS2_FLAGINDEX.ISATT)
+}
+
+/**
+ * `D2Client.dll 0x6FB01A2A..0x6FB01A75`: updates `[0x6FBA218C]` (defense hover tooltip target)
+ * only when {@link shouldTrackHoveredMonster113c} holds AND `inert` (`MonStats2` bit 17) is clear.
+ */
+export function shouldTrackDefenseMonster113c(classId: number): boolean {
+  return shouldTrackHoveredMonster113c(classId) && !hasMonStats2Flag(classId, MONSTATS2_FLAGINDEX.INERT)
+}
+
+export interface MonsterHoverCombatStats113c {
+  readonly classId: number
+  readonly nameKey: string
+  readonly level: number
+  readonly attackRating: number
+  readonly defense: number
+}
+
+/**
+ * `D2Client.dll 0x6FB6C520..0x6FB6C6A5` & `D2Common.#11089` (`0x6FDA4A00`):
+ * computes a monster's hover-tooltip level, attack rating (probing `a1.th` -> `a2.th` -> `s1.th`),
+ * and defense from `MonStats` and `MonLvl`.
+ * - `useLadder = (gameType >= 2 && gameType <= 3) ? Boolean(ladder) : true`.
+ * - `noRatio` bypasses the `* monLvl / 100` scaling.
+ * - Classic NM/Hell (`align !== 1 && expansion === false && diff !== 0`): `ar = trunc(ar * 10 / 15)` (`0x6FB6C69B`).
+ */
+export function computeMonsterHoverCombatStats113c(
+  classId: number,
+  difficulty: number,
+  options?: {
+    readonly expansion?: boolean | undefined
+    readonly ladder?: boolean | undefined
+    readonly gameType?: number | undefined
+  },
+): MonsterHoverCombatStats113c | null {
+  const row = MONSTATS_113C_ROWS[classId]
+  if (!row) return null
+  const diff = difficulty === 2 ? 2 : difficulty === 1 ? 1 : 0
+  const level = Math.max(1, row.level[diff] ?? row.level[0] ?? 1)
+  const monLvl =
+    MONLVL_113C_ROWS[level]?.level === level
+      ? MONLVL_113C_ROWS[level]
+      : MONLVL_113C_ROWS.find((r) => r.level === level)
+  const gt = options?.gameType
+  const useLadder = gt !== undefined && gt >= 2 && gt <= 3 ? Boolean(options?.ladder) : true
+  const thBase = (useLadder ? monLvl?.lTh[diff] : monLvl?.th[diff]) ?? 0
+  const acBase = (useLadder ? monLvl?.lAc[diff] : monLvl?.ac[diff]) ?? 0
+  const rawTh = row.a1.th[diff] || row.a2.th[diff] || row.s1.th[diff] || 0
+  let attackRating = row.noRatio ? rawTh : Math.trunc((rawTh * thBase) / 100)
+  if (row.align !== 1 && options?.expansion === false && diff !== 0) {
+    attackRating = Math.trunc((attackRating * 10) / 15)
+  }
+  const rawAc = row.ac[diff] ?? 0
+  let defense = row.noRatio ? rawAc : Math.trunc((rawAc * acBase) / 100)
+  // D2Client.dll 0x6FB6CC76..0x6FB6CC9B: Classic NM/Hell monster defense scaled by trunc(def * 10 / 12).
+  if (row.align !== 1 && options?.expansion === false && diff !== 0) {
+    defense = Math.trunc((defense * 10) / 12)
+  }
+  return {
+    classId,
+    nameKey: row.nameStr,
+    level,
+    attackRating,
+    defense,
+  }
+}
+
 export interface CharacterSheetAttributes extends CharacterAttributes {
   baseStr?: number | undefined
   baseDex?: number | undefined
@@ -142,6 +225,14 @@ export interface CharacterSheetAttributes extends CharacterAttributes {
   lastMonsterLevel?: number | undefined
   lastMonsterAttackRating?: number | undefined
   lastMonsterDefense?: number | undefined
+  lastDefenseMonsterName?: string | undefined
+  lastDefenseMonsterLevel?: number | undefined
+  lastMonsterClassId?: number | undefined
+  lastDefenseMonsterClassId?: number | undefined
+  difficulty?: 0 | 1 | 2 | undefined
+  expansion?: boolean | undefined
+  ladder?: boolean | undefined
+  gameType?: number | undefined
   leftAR?: number | undefined
   leftARColor?: D2ColorCode | undefined
   leftARTop?: number | undefined
@@ -201,10 +292,10 @@ export interface CharacterSheetAttributes extends CharacterAttributes {
 }
 
 /**
- * Resolves canonical D2 1.13c resistance value color (`D2Client.dll`):
- * - `displayed >= maxCap` -> `'gold'`
+ * Resolves canonical D2 1.13c resistance value color (`D2Client.dll` `0x6FB6D933..0x6FB6D955`):
  * - `displayed < 0` or (`baseDisplayed !== undefined && displayed < baseDisplayed`) -> `'red'`
- * - `baseDisplayed !== undefined && displayed > baseDisplayed` -> `'blue'`
+ * - `baseDisplayed !== undefined && displayed > baseDisplayed` -> `'blue'` (preserved even when capped!)
+ * - `displayed >= maxCap` -> `'gold'` (only when not blue)
  * - otherwise -> `'white'`
  */
 export function resolveResistanceValueColor(
@@ -212,12 +303,12 @@ export function resolveResistanceValueColor(
   maxCap: number = 75,
   baseDisplayed?: number,
 ): D2ColorCode {
-  if (displayed >= maxCap) return 'gold'
   if (displayed < 0) return 'red'
   if (baseDisplayed !== undefined) {
     if (displayed < baseDisplayed) return 'red'
     if (displayed > baseDisplayed) return 'blue'
   }
+  if (displayed >= maxCap) return 'gold'
   return 'white'
 }
 
@@ -1547,7 +1638,9 @@ export class CharacterSheetPanel {
       color: 'tan',
       align: 'center',
     })
-    font.drawText(ctx, String(Math.floor(this.attrs.xp)), ox + 124, oy + 62, {
+    // D2Lang.#10006 (0x6FC09A80..0x6FC09B4B): inserts ASCII 0x2C (',') every 3 digits when strlen > 3,
+    // matching `toLocaleString('en-US')` for non-negative integers.
+    font.drawText(ctx, Math.floor(this.attrs.xp).toLocaleString('en-US'), ox + 124, oy + 62, {
       font: 'font6',
       color: 'white',
       align: 'center',
@@ -1558,7 +1651,7 @@ export class CharacterSheetPanel {
       color: 'tan',
       align: 'center',
     })
-    font.drawText(ctx, String(Math.floor(this.attrs.nextLevelXp)), ox + 252, oy + 62, {
+    font.drawText(ctx, Math.floor(this.attrs.nextLevelXp).toLocaleString('en-US'), ox + 252, oy + 62, {
       font: 'font6',
       color: 'white',
       align: 'center',
@@ -1648,29 +1741,29 @@ export class CharacterSheetPanel {
       }
     }
 
-    // Remaining Stat Points (`strchrstat` + `strchrrema`): always visible in the
-    // 1.13c client — two runtime sunken slots (label banner + counter socket),
-    // red stacked labels centered in the banner, WHITE counter centered in its
-    // socket. The section stays up at 0 points; only the `+` buttons disappear.
-    drawStatPointsSunkenSlot(ctx, STAT_POINTS_BANNER_BOUNDS.x, STAT_POINTS_BANNER_BOUNDS.y, STAT_POINTS_BANNER_BOUNDS.w, STAT_POINTS_BANNER_BOUNDS.h)
-    drawStatPointsSunkenSlot(ctx, STAT_POINTS_NUMBER_BOX_BOUNDS.x, STAT_POINTS_NUMBER_BOX_BOUNDS.y, STAT_POINTS_NUMBER_BOX_BOUNDS.w, STAT_POINTS_NUMBER_BOX_BOUNDS.h)
-    const statPtsLabel = requireTbl('strchrstat', this.lang)
-    const remLabel = requireTbl('strchrrema', this.lang)
-    font.drawText(ctx, statPtsLabel, ox + 44, oy + 349, {
-      font: 'font6',
-      color: 'red',
-      align: 'center',
-    })
-    font.drawText(ctx, remLabel, ox + 44, oy + 358, {
-      font: 'font6',
-      color: 'red',
-      align: 'center',
-    })
-    font.drawText(ctx, String(this.attrs.statPoints), ox + 104, oy + 355, {
-      font: 'fontexocet10',
-      color: 'white',
-      align: 'center',
-    })
+    // Remaining Stat Points (`strchrstat` + `strchrrema`):
+    // D2Client.dll 0x6FB6D02D..0x6FB6D037: skipped when stat(4) == 0.
+    if (this.attrs.statPoints > 0) {
+      drawStatPointsSunkenSlot(ctx, STAT_POINTS_BANNER_BOUNDS.x, STAT_POINTS_BANNER_BOUNDS.y, STAT_POINTS_BANNER_BOUNDS.w, STAT_POINTS_BANNER_BOUNDS.h)
+      drawStatPointsSunkenSlot(ctx, STAT_POINTS_NUMBER_BOX_BOUNDS.x, STAT_POINTS_NUMBER_BOX_BOUNDS.y, STAT_POINTS_NUMBER_BOX_BOUNDS.w, STAT_POINTS_NUMBER_BOX_BOUNDS.h)
+      const statPtsLabel = requireTbl('strchrstat', this.lang)
+      const remLabel = requireTbl('strchrrema', this.lang)
+      font.drawText(ctx, statPtsLabel, ox + 44, oy + 349, {
+        font: 'font6',
+        color: 'red',
+        align: 'center',
+      })
+      font.drawText(ctx, remLabel, ox + 44, oy + 358, {
+        font: 'font6',
+        color: 'red',
+        align: 'center',
+      })
+      font.drawText(ctx, String(this.attrs.statPoints), ox + 104, oy + 355, {
+        font: 'fontexocet10',
+        color: 'white',
+        align: 'center',
+      })
+    }
 
     // 6. Combat Ratings (Left/Right Skill Damage, Left/Right Attack Rating, Defense), Stamina, Life, Mana
     const dmgLabel = requireTbl('strchrskm', this.lang)
@@ -1751,16 +1844,30 @@ export class CharacterSheetPanel {
     }
 
     // Three boxes next to Dexterity (y=138..159 Left AR, y=164..185 Right AR, y=192..213 Defense)
-    const arTemplate = requireTbl('strchratr', this.lang)
-    const arParts = arTemplate.replace('%s', '').trim().split('\n').filter(Boolean)
-    const arLabelText = arParts[arParts.length - 1] ?? requireTbl('strchratr', this.lang)
-    font.drawText(ctx, arLabelText, ox + 166, oy + 153, {
-      font: isEn ? 'font6' : 'font8',
-      color: 'tan',
-    })
+    // D2Client.dll 0x6FAE001B..0x6FAE0045: draws per-skill AR label for EACH skill slot displaying AR:
+    // nSkillId == 0 (`Attack`) uses 0xFE1 (`string#4065`, `%s\nRating`); != 0 uses 0xFDF (`strchratr`, `%s\nAttack Rating`).
+    const formatSkillArLabel = (skillName: string, skillId: number | null | undefined): [string, string] => {
+      const tmpl = requireTbl(skillId === 0 ? 'string#4065' : 'strchratr', this.lang)
+      const formatted = tmpl.includes('%s') ? tmpl.replace('%s', skillName) : `${skillName}\n${tmpl}`
+      const parts = formatted.split('\n').map(s => s.trim()).filter(Boolean)
+      return [parts[0] ?? skillName, parts[1] ?? '']
+    }
     // Box 1: Left-hand Attack Rating (y=138..159, baseline oy + 153) — gated by doesSkillUseAttackRating (0x6FADE350)
     const leftSkillUsesAr = doesSkillUseAttackRating(leftId) && this.attrs.leftSkillBlockEmpty !== true
     if (leftSkillUsesAr) {
+      const [lArLine1, lArLine2] = formatSkillArLabel(leftSkillLabel, leftId)
+      font.drawText(ctx, lArLine1, ox + 214, oy + 148, {
+        font: isEn ? 'font6' : 'font8',
+        color: 'tan',
+        align: 'center',
+      })
+      if (lArLine2) {
+        font.drawText(ctx, lArLine2, ox + 214, oy + 157, {
+          font: isEn ? 'font6' : 'font8',
+          color: 'tan',
+          align: 'center',
+        })
+      }
       if (this.attrs.leftARTop !== undefined && this.attrs.leftARBottom !== undefined) {
         font.drawText(ctx, String(this.attrs.leftARTop), ox + 290, oy + 148, {
           font: 'font6',
@@ -1784,6 +1891,19 @@ export class CharacterSheetPanel {
     // Box 2: Right-hand Attack Rating (y=164..185, baseline oy + 178) — gated by doesSkillUseAttackRating (0x6FADE350)
     const rightSkillUsesAr = doesSkillUseAttackRating(rightId) && this.attrs.rightSkillBlockEmpty !== true
     if (rightSkillUsesAr) {
+      const [rArLine1, rArLine2] = formatSkillArLabel(rightSkillLabel, rightId)
+      font.drawText(ctx, rArLine1, ox + 214, oy + 173, {
+        font: isEn ? 'font6' : 'font8',
+        color: 'tan',
+        align: 'center',
+      })
+      if (rArLine2) {
+        font.drawText(ctx, rArLine2, ox + 214, oy + 182, {
+          font: isEn ? 'font6' : 'font8',
+          color: 'tan',
+          align: 'center',
+        })
+      }
       if (this.attrs.rightARTop !== undefined && this.attrs.rightARBottom !== undefined) {
         font.drawText(ctx, String(this.attrs.rightARTop), ox + 290, oy + 173, {
           font: 'font6',
@@ -1823,9 +1943,10 @@ export class CharacterSheetPanel {
     //  [10] x1=273..308 (mid=291): statId=6  (STAT_HITPOINTS, white)
     //  [12] x1=232..267 (mid=250): statId=9  (STAT_MAXMANA, blue when boosted / red when reduced)
     //  [13] x1=273..308 (mid=291): statId=8  (STAT_MANA, white)
-    // Authentic 1.13c draws Maximum in the LEFT box (ox + 251) and Current in the RIGHT box (ox + 291).
-    const maxStam = Math.round(this.attrs.maxStamina || liveRuntime.maxStamina)
-    const curStam = Math.round(liveRuntime.stamina)
+    // Authentic 1.13c draws Maximum in the LEFT box (ox + 251) and Current in the RIGHT box (ox + 291),
+    // using arithmetic >> 8 (Math.floor, NOT Math.round), and clamps alive life [0, 1] -> 1 (0x6FB6D748..0x6FB6D777).
+    const maxStam = Math.floor(this.attrs.maxStamina || liveRuntime.maxStamina)
+    const curStam = Math.floor(liveRuntime.stamina)
     font.drawText(ctx, requireTbl('strchrstm', this.lang), ox + 166, oy + 242, {
       font: 'font8',
       color: 'tan',
@@ -1841,8 +1962,9 @@ export class CharacterSheetPanel {
       align: 'center',
     })
 
-    const maxHp = Math.round(this.attrs.maxHp || liveRuntime.maxHp)
-    const curHp = Math.round(liveRuntime.hp)
+    const maxHp = Math.floor(this.attrs.maxHp || liveRuntime.maxHp)
+    const rawCurHp = Math.floor(liveRuntime.hp)
+    const curHp = !this.attrs.isDead && rawCurHp >= 0 && rawCurHp <= 1 ? 1 : rawCurHp
     font.drawText(ctx, requireTbl('strchrlif', this.lang), ox + 166, oy + 266, {
       font: 'font8',
       color: 'tan',
@@ -1858,8 +1980,8 @@ export class CharacterSheetPanel {
       align: 'center',
     })
 
-    const maxMana = Math.round(this.attrs.maxMana || liveRuntime.maxMana)
-    const curMana = Math.round(liveRuntime.mana)
+    const maxMana = Math.floor(this.attrs.maxMana || liveRuntime.maxMana)
+    const curMana = Math.floor(liveRuntime.mana)
     font.drawText(ctx, requireTbl('strchrman', this.lang), ox + 166, oy + 304, {
       font: 'font8',
       color: 'tan',
@@ -1903,9 +2025,18 @@ export class CharacterSheetPanel {
           align: 'center',
         })
       }
-      font.drawText(ctx, `${res.val}%`, ox + 291, oy + res.y, {
+      // D2Client.dll 0x6FB6D933..0x6FB6D95F: formats `%ld` without `%`, preserves blue (3) when capped,
+      // applies gold (4) only when capped and not blue, and `test esi, esi; jge` (0x6FB6D95B) overrides
+      // ANY negative resistance to red (1) AFTER the blue/gold checks.
+      const resColor: D2ColorCode =
+        res.val < 0 || (res as any).colorStr === 'red'
+          ? 'red'
+          : (res as any).colorStr === 'blue'
+            ? 'blue'
+            : resolveResistanceValueColor(res.val, res.maxCap, res.base)
+      font.drawText(ctx, `${res.val}`, ox + 291, oy + res.y, {
         font: 'fontexocet10',
-        color: (res as any).colorStr === 'red' ? 'red' : res.val >= res.maxCap ? 'gold' : res.val < 0 ? 'red' : ((res as any).colorStr === 'blue' ? 'blue' : resolveResistanceValueColor(res.val, res.maxCap, res.base)),
+        color: resColor,
         align: 'center',
       })
     }
@@ -2421,13 +2552,27 @@ export class CharacterSheetPanel {
   formatVanillaHoverTooltipLines(): string[] {
     if (!this.hoveredElement) return []
     const clvl = Math.max(1, Math.trunc(this.attrs.level || 1))
-    const monLvl = Math.max(1, Math.trunc(this.attrs.lastMonsterLevel || clvl))
-    const monName =
-      this.attrs.lastMonsterName && this.attrs.lastMonsterName.trim().length > 0
-        ? this.attrs.lastMonsterName.trim()
-        : this.lang === 'ENG'
-          ? `level ${monLvl} monster`
-          : `等級 ${monLvl} 怪物`
+    const diff = this.attrs.difficulty ?? 0
+    const monOpts = {
+      expansion: this.attrs.expansion,
+      ladder: this.attrs.ladder,
+      gameType: this.attrs.gameType,
+    }
+    const hoverStats = computeMonsterHoverCombatStats113c(
+      this.attrs.lastMonsterClassId ?? DEFAULT_LAST_MONSTER_CLASS_ID_113C,
+      diff,
+      monOpts,
+    )
+    const defStats = computeMonsterHoverCombatStats113c(
+      this.attrs.lastDefenseMonsterClassId ?? this.attrs.lastMonsterClassId ?? DEFAULT_LAST_MONSTER_CLASS_ID_113C,
+      diff,
+      monOpts,
+    )
+    const resolveMonName = (explicit: string | undefined, fallbackKey: string | undefined): string => {
+      if (explicit && explicit.trim().length > 0) return explicit.trim()
+      if (fallbackKey) return lookupTbl(fallbackKey, this.lang) ?? ''
+      return ''
+    }
 
     if (this.hoveredElement === 'close') {
       return [requireTbl('strClose', this.lang)]
@@ -2436,18 +2581,22 @@ export class CharacterSheetPanel {
       return [this.lang === 'ENG' ? 'Advanced Stats' : '更多属性']
     }
     if (this.hoveredElement === 'defense') {
-      const monAr = this.attrs.lastMonsterAttackRating ?? monLvl * 15
-      const monHitPct = computeCharSheetHitChancePct(monAr, this.attrs.defense, monLvl, clvl)
+      // D2Client.dll 0x6FB6C520: uses [0x6FBA218C] (defaults to 0x13 fallen1), adds STAT_ARMORCLASS_VS_HTH (33).
+      const defMonLvl = Math.max(1, Math.trunc(this.attrs.lastDefenseMonsterLevel ?? this.attrs.lastMonsterLevel ?? defStats?.level ?? 1))
+      const defMonName = resolveMonName(this.attrs.lastDefenseMonsterName ?? this.attrs.lastMonsterName, defStats?.nameKey)
+      const monAr = this.attrs.lastMonsterAttackRating ?? defStats?.attackRating ?? 0
+      const effDef = (this.attrs.defense ?? 0) + (this.attrs.defenseVsHth ?? 0)
+      const monHitPct = computeCharSheetHitChancePct(monAr, effDef, defMonLvl, clvl)
       const blockPct = computeCharacterBlockChancePct(this.attrs)
       if (blockPct > 0) {
         const raw = requireTbl('patchstring#105', this.lang)
           .replace('%d', String(blockPct))
-          .replace('%s', monName)
+          .replace('%s', defMonName)
           .replace('%d', String(monHitPct))
         return raw.split(/\r?\n/).filter(Boolean)
       }
       const raw = requireTbl('patchstring#104', this.lang)
-        .replace('%s', monName)
+        .replace('%s', defMonName)
         .replace('%d', String(monHitPct))
       return raw.split(/\r?\n/).filter(Boolean)
     }
@@ -2461,11 +2610,13 @@ export class CharacterSheetPanel {
         this.hoveredElement === 'leftAr'
           ? (this.attrs.leftAttackRating ?? this.attrs.leftAR ?? this.attrs.attackRating)
           : (this.attrs.rightAttackRating ?? this.attrs.rightAR ?? this.attrs.attackRating)
-      const monDef = this.attrs.lastMonsterDefense ?? monLvl * 10
-      const hitPct = computeCharSheetHitChancePct(ar, monDef, clvl, monLvl)
+      const atkMonLvl = Math.max(1, Math.trunc(this.attrs.lastMonsterLevel ?? hoverStats?.level ?? 1))
+      const atkMonName = resolveMonName(this.attrs.lastMonsterName, hoverStats?.nameKey)
+      const monDef = this.attrs.lastMonsterDefense ?? hoverStats?.defense ?? 0
+      const hitPct = computeCharSheetHitChancePct(ar, monDef, clvl, atkMonLvl)
       const header = requireTbl('StrChr20', this.lang)
       const detail = requireTbl('patchstring#103', this.lang)
-        .replace('%s', monName)
+        .replace('%s', atkMonName)
         .replace('%d', String(hitPct))
       return [header, detail]
     }

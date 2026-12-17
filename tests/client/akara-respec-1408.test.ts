@@ -136,10 +136,17 @@ function setupAkaraSession(): { session: OnlineSession; akaraId: number } {
 }
 
 describe('Issue #1408 — Akara respec', () => {
-  it('gates the respec item on quest 1 bit 0 (D2Client 0x6fba2330)', () => {
+  it('gates the respec item on quest 1 bit 0 (D2Client 0x6fba2330 / 0x6faf8f18)', () => {
     const desc = getTownNpcDescriptorByHcIdx(AKARA_HCIDX)!
-    const withBit0 = buildNpcMenuOptions(desc, { questFlags: [0, 1] }).map((o) => o.id)
-    const withBit1Only = buildNpcMenuOptions(desc, { questFlags: [0, 2] }).map((o) => o.id)
+    // D2Client.dll 0x6FAF8F18..0x6FAF8F64: Normal difficulty requires q[41] bit 1 (0x0002) set alongside q[1] bit 0.
+    const flagsBit0 = new Array(48).fill(0)
+    flagsBit0[1] = 1
+    flagsBit0[41] = 2
+    const flagsBit1Only = new Array(48).fill(0)
+    flagsBit1Only[1] = 2
+    flagsBit1Only[41] = 2
+    const withBit0 = buildNpcMenuOptions(desc, { questFlags: flagsBit0 }).map((o) => o.id)
+    const withBit1Only = buildNpcMenuOptions(desc, { questFlags: flagsBit1Only }).map((o) => o.id)
     expect(withBit0).toContain('respec')
     expect(withBit1Only).not.toContain('respec')
   })
@@ -148,6 +155,7 @@ describe('Issue #1408 — Akara respec', () => {
     const { session, akaraId } = setupAkaraSession()
     const wp = session.hudManager.worldPanels
     session.world.quests[1] = 1
+    session.world.quests[41] = 2
     session.world.noteOutgoingCommand({ type: 'NpcInit', target: { unitType: 1, id: akaraId } })
     session.hudModel.syncFromWorld()
     wp.closeNpcSpeech()
@@ -188,7 +196,10 @@ describe('Issue #1408 — Akara respec', () => {
     wp.onNpcCancel = (id) => log.push(`cancel:${id}`)
     wp.onNpcEntityAction = (a, id, c) => log.push(`action:${a}:${id}:${c}`)
     const desc = getTownNpcDescriptorByHcIdx(AKARA_HCIDX)!
-    wp.openNpcMenu(77, desc, { questFlags: [0, 1] } as any)
+    const qFlags = new Array(48).fill(0)
+    qFlags[1] = 1
+    qFlags[41] = 2
+    wp.openNpcMenu(77, desc, { questFlags: qFlags } as any)
     expect(wp.clickNpcMenuOption('respec')).toBe(true)
     expect(wp.clickNpcMenuOption('confirm_respec')).toBe(true)
     expect(log).toEqual(['cancel:77', 'action:0:77:0'])
@@ -211,7 +222,10 @@ describe('Issue #1408 — Akara respec', () => {
     const wp = new WorldPanelsHud()
     const desc = getTownNpcDescriptorByHcIdx(AKARA_HCIDX)!
     let cancelFired = false
-    const ctx = { questFlags: [0, 1], onCancel: () => { cancelFired = true } }
+    const qFlags = new Array(48).fill(0)
+    qFlags[1] = 1
+    qFlags[41] = 2
+    const ctx = { questFlags: qFlags, onCancel: () => { cancelFired = true } }
     wp.openNpcMenu(desc, 400, 300, 77, ctx)
     expect(wp.clickNpcMenuOption('respec', ctx)).toBe(true)
     expect(wp.npcMenu?.submenu).toBe('respec')

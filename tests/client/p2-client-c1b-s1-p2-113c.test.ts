@@ -861,8 +861,13 @@ describe('Wave C1b (#2175) — Cluster 4: Path, Motion, CUnit & Tick Ordering', 
     expect(world.portalFlags & getPortalLevelBit113c(1)).toBe(getPortalLevelBit113c(1))
     world.onPlayerRoomChanged0x6FACBE90(2) // Blood Moor (wilderness)
     expect(world.npcInteraction.npcId).toBeNull()
+    // D2Client.dll 0x6FACBE90 does NOT write 0x6FBA37BA (+0x12, `_npcWelcomeBackFlags`);
+    // byte +0x12 is populated solely by S2C 0x91 (0x6FAF5E10) and cleared by 0x6FAF6A53 / 0x6FAFA80E.
+    expect(world._npcWelcomeBackFlags.has(148)).toBe(false)
+    expect(world._npcWelcomeBackFlags.has(2)).toBe(false)
+    world.apply({ type: 'Npc', kind: 'setTalk', act: 0, npcFlags: [148, 0xffff] } as any)
     expect(world._npcWelcomeBackFlags.has(148)).toBe(true)
-    expect(world._npcWelcomeBackFlags.has(2)).toBe(false) // levelId never mixed into monster classId Set!
+    expect(world._npcWelcomeBackFlags.has(0xffff)).toBe(false)
     world.onPlayerRoomChanged0x6FACBE90(46) // Canyon of the Magi
     expect(world.portalFlags & getPortalLevelBit113c(46)).toBe(getPortalLevelBit113c(46))
 
@@ -1084,16 +1089,19 @@ describe('Wave C1b (#2175) — Cluster 6: Lighting, Monster Modifiers, Death FX 
     expect(world.getUnitsByType('missile').filter((m) => m.classId === 0xc3).length).toBe(8)
   })
 
-  it('0x6FACFDD0 / 0x6FAD0620: descText prepended, Uber 704..709 suppression, strict 0x6FAD0620 Champion uMods ({1,12,16,36..39}) + 0x1506 SuperUnique fallback', () => {
+  it('0x6FB701E0 / 0x6FACFDD0 / 0x6FAD0620: raceStrId (si) prepended, single-space join, Uber 704..709 suppression, strict 0x6FAD0620 Champion uMods ({1,12,16,36..39}) + 0x1506 SuperUnique fallback', () => {
     const sub = buildMonsterHoverSubtext({
       name: 'Boss',
       hp: 100,
       maxHp: 100,
       rank: 'unique',
+      isDemon: true,
       descStr: 'Stone Skin',
       modifiers: ['extra_strong', 'fire_enchanted'],
     }, 'en')
-    expect(sub.line1.startsWith('Stone Skin ')).toBe(true)
+    // D2Client.dll 0x6FB70BAC -> 0x6FB70239 -> 0x6FACFDD0: eax/si is raceStrId (not MonStats.DescStr);
+    // joined with single space [0x6FBD23D0] (0x6FAD065C).
+    expect(sub.line1).toBe('Demon Extra Strong Fire Enchanted')
     expect(sub.line1).not.toContain('  ')
 
     const uberSub = buildMonsterHoverSubtext({

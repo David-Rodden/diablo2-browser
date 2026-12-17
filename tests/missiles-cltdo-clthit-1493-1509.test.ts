@@ -67,8 +67,10 @@ describe('1.13c Missile CltDo/CltHit Parity (#1493, #1494, #1501, #1507, #1508, 
     const altar = world.getUnit('object', 50)!
     const ctl = world.spawnTaintedSunShowAtAltar(altar)
     expect(ctl.classId).toBe(TAINTED_SUN_CONTROL_MISSILE)
-    expect(ctl.cltCountdown).toBe(50)
-    expect(ctl.cltCountdownY).toBe(1)
+    // 1.13c D2Client.dll 0x6FB02CEC (#10019 SetTargetY(altar.id)) & 0x6FB6492A (#10637 SetTargetX(phase)):
+    // TargetX holds controller phase (0 initially -> 2 -> 3), TargetY holds altar unit ID (50).
+    expect(ctl.cltCountdown).toBe(0)
+    expect(ctl.cltCountdownY).toBe(50)
 
     // Step 15 frames so the first flash (spawned at rem=300, Range=12) expires via CltHit38 and spawns taintedsunball (#352)
     for (let i = 0; i < 15; i++) {
@@ -160,6 +162,13 @@ describe('1.13c Missile CltDo/CltHit Parity (#1493, #1494, #1501, #1507, #1508, 
     expect(baalFxControlTick(200, 100, 100, seed).nextPhaseY).toBe(2)
 
     const world = new ClientWorld()
+    world.selfId = 1
+    // 1.13c D2Client.dll 0x6FB69FF8..0x6FB6A007 (`CltDo[64]`): requires a resolved owner unit (GetOwner != null).
+    world.applyEvent({
+      type: 'UnitAssign',
+      unit: { unitType: 'player', id: 1, classId: 1, name: 'Hero', x: 100, y: 100, mode: 1, lifePct: 100 },
+      isSelf: true,
+    })
     const ctl = world.spawnMissileByKey('baalfx control', 100, 100, 100, 100, {
       classId: BAALFX_CONTROL_MISSILE,
       ownerType: 'player',
@@ -191,8 +200,10 @@ describe('1.13c Missile CltDo/CltHit Parity (#1493, #1494, #1501, #1507, #1508, 
     const units = world.listUnits()
     const trails = units.filter((u) => u.missileKey === 'advlighttrailingjav2')
     const explodes = units.filter((u) => u.missileKey === 'advlightjavexplode')
+    // 1.13c D2Client.dll CltHit[51] (0x6FB6A9A0): returns 1 (allows ExplosionMissile advlightjavexplode = +1)
+    // and calls 0x6FB525C0(cHitPar1=18), whose `je` loop check (0x6FB52613) emits 24 bolts => 25 total.
     expect(trails.length).toBeGreaterThanOrEqual(2)
-    expect(explodes.length).toBe(18)
+    expect(explodes.length).toBe(25)
     expect(explodes.some((e) => (e.pathWaypoints?.length ?? 0) > 0)).toBe(true)
   })
 

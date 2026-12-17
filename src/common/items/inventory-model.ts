@@ -115,6 +115,8 @@ export interface UiInventoryItem {
   readonly sellCost?: number | undefined
   readonly sellPrice?: number | undefined
   readonly repairCost?: number | undefined
+  /** Repair cursor mode over an unidentified item (`D2Client.dll 0x6FAF6365..0x6FAF6395`, TBL `0x0FB6`). */
+  readonly repairUnidentified?: boolean | undefined
   readonly permStore?: boolean | undefined
   readonly isGambleMystery?: boolean | undefined
   readonly identified?: boolean | undefined

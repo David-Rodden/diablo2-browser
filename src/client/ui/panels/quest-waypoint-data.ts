@@ -306,6 +306,7 @@ export function applyServerQuestStateImpl(this: WorldPanelsHud, state: {
     this.tombOffset = state.tombOffset
   }
   this.questStatuses.clear()
+  this.questDisplayStates.clear()
   for (const quest of ALL_QUESTS) {
     const bitIdx = questFlagWordIndex(quest)
     const qFlags = this.serverQuestFlags[bitIdx] ?? 0
@@ -322,12 +323,17 @@ export function applyServerQuestStateImpl(this: WorldPanelsHud, state: {
       barbs: this.questBarbsRemaining,
     })
     let status: 'completed' | 'active' | 'locked' = 'locked'
+    let displayState: 0 | 1 | 2 | 3 = 2
     if (
       (qFlags & QUEST_FLAG_COMPLETED) !== 0 ||
       slotEntry?.text === 'qstsComplete' ||
       slotEntry?.text === 'qstsprevious'
     ) {
       status = 'completed'
+      // D2Client.dll 0x6FACD56D..0x6FACD584: bit 12 (QUESTSTATE_BoxGrayed) clear -> 0 (animate), set -> 1 (static).
+      displayState = page?.displayState === 0 || page?.displayState === 1
+        ? page.displayState
+        : (qFlags & 0x1000) !== 0 ? 1 : 0
     } else if (
       page !== null ||
       (statusByte >= 1 && statusByte <= 15 && slotEntry && slotEntry.text !== 'qstsnull') ||
@@ -335,8 +341,10 @@ export function applyServerQuestStateImpl(this: WorldPanelsHud, state: {
       (gFlags & 0x2000) !== 0
     ) {
       status = 'active'
+      displayState = page?.displayState ?? 3
     }
     this.questStatuses.set(quest.id, status)
+    this.questDisplayStates.set(quest.id, displayState)
   }
 }
 export function lookupQuestStringImpl(this: WorldPanelsHud, key: string, lang: TblLang = this.lang): string | undefined {

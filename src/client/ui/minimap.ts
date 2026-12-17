@@ -194,8 +194,8 @@ export const AUTOMAP_CROSSHAIR_COLORS = {
   neutral: COLOR_NEUTRAL,
   /** Portal crosshair: Palette 0x218 (`RGB(244, 244, 0)`). */
   portal: COLOR_PORTAL,
-  /** Valkyrie (357) / Iron Golem (291) crosshair: Palette 0x216 (`RGB(244, 244, 244)`). */
-  valkyrieOrIronGolem: COLOR_NPC,
+  /** Valkyrie (357) / Iron Golem (291): same own-pet palette 0x214 (`D2Client.dll 0x6FB1168F..0x6FB116CA`). */
+  valkyrieOrIronGolem: COLOR_OWN_PET,
   /** Boss crosshair retained for test backward compatibility: Palette 0x211 (`RGB(255, 0, 0)`). */
   boss: COLOR_RED,
 } as const
@@ -357,6 +357,11 @@ export interface AutomapViewportMetrics {
   readonly effectivePanY: number
   readonly panX: number
   readonly panY: number
+  /** `D2Client.dll 0x6FB0FA9E..0x6FB0FAF2`: clip rect (`[x-8, y, x+w, y+h]` mini; `[-16, -16, W, H]` full). */
+  readonly clipLeft: number
+  readonly clipTop: number
+  readonly clipRight: number
+  readonly clipBottom: number
 }
 
 /**
@@ -371,19 +376,23 @@ export function computeAutomapViewport(
   rightPanelOpen = false,
   panX = 0,
   panY = 0,
+  autoMapPos = 0,
+  portraitState = 0,
 ): AutomapViewportMetrics {
   const safeW = Math.max(1, Math.trunc(screenWidth))
   const safeH = Math.max(1, Math.trunc(screenHeight))
 
   if (bMinimap) {
-    const vpW = 279
-    const vpH = 225
-    const vpX = Math.max(0, safeW - 281)
-    // Issue #1371: shift corner minimap topOffset down to 120px to prevent
-    // overlapping the multi-line room HUD text (Area, Difficulty, Room, Server, Timer down to y ≈ 115px).
-    const vpY = 120
-    const centerX = Math.max(139, safeW - 142)
-    const centerY = 232 // vpY + 112
+    // D2Client.dll 0x6FB0FA40..0x6FB0FAF8:
+    // - AutoMapPos ([0x6FBCC240]) != 0 (top-left): x = 0, y = ([0x6FBCC284] == 2 ? 0 : 0x60).
+    // - AutoMapPos == 0 (top-right): x = trunc(2*W/3), y = 0x4E (78).
+    // - Size: trunc(W/3) x trunc(H/3), clip left = x - 8.
+    const vpW = Math.trunc(safeW / 3)
+    const vpH = Math.trunc(safeH / 3)
+    const vpX = autoMapPos !== 0 ? 0 : Math.trunc((2 * safeW) / 3)
+    const vpY = autoMapPos !== 0 ? (portraitState === 2 ? 0 : 0x60) : 0x4e
+    const centerX = vpX + (vpW >> 1)
+    const centerY = vpY + (vpH >> 1)
     return {
       bMinimap: true,
       divisor: 20,
@@ -404,6 +413,10 @@ export function computeAutomapViewport(
       effectivePanY: 0,
       panX: 0,
       panY: 0,
+      clipLeft: vpX - 8,
+      clipTop: vpY,
+      clipRight: vpX + vpW,
+      clipBottom: vpY + vpH,
     }
   }
 
@@ -443,6 +456,10 @@ export function computeAutomapViewport(
     effectivePanY: effPanY,
     panX: effPanX,
     panY: effPanY,
+    clipLeft: -16,
+    clipTop: -16,
+    clipRight: safeW,
+    clipBottom: safeH,
   }
 }
 
@@ -659,6 +676,14 @@ export interface MinimapDrawOptions {
   readonly levelName?: string
   /** Override difficulty string (`Normal` / `Nightmare` / `Hell`) for top-right `Font16` HUD readout. */
   readonly difficulty?: string
+  /** `D2Client.dll 0x6FBCC240`: `0` = top-right (default), non-zero = top-left. */
+  readonly autoMapPos?: number
+  /** `D2Client.dll 0x6FBCC284`: `2` suppresses the 96px top-left portrait offset. */
+  readonly portraitState?: number
+  /** `D2Client.dll 0x6FB119FB..0x6FB11A2F`: local player is dead/dying (`flags & 0x10000` or mode `0`/`17`). */
+  readonly playerDead?: boolean
+  /** `D2Client.dll 0x6FB11A25`: `STATE_playerbody` (7) allows drawing the dead player marker. */
+  readonly playerHasBodyState?: boolean
 }
 
 export interface AutomapOverlayLabel {
@@ -755,6 +780,13 @@ export class Minimap {
 
   /** Manual pan offset Y in screen pixels (active only when `!bMinimap`). */
   panY = 0
+
+  /** `D2Client.dll 0x6FBCC240`: `0` = top-right, `1` = top-left in mini mode. */
+  autoMapPos = 0
+
+  /** `D2Client.dll 0x6FBD3470` / `0x6FBD3474`: cached mini-mode pos & portrait state for `ResetAutomapCenter(1)`. */
+  private lastAutoMapPos = 0
+  private lastPortraitNonTwo = 1
 
   /** Loaded WebGL atlas handles keyed by sheet name (`MaxiMap`, `MaxiMapS`, etc.). */
   private readonly atlases = new Map<AutomapSpriteKey, AtlasHandle>()
@@ -1469,6 +1501,15 @@ export class Minimap {
 
     const screenW = Math.max(1, Math.trunc(viewport.width))
     const screenH = Math.max(1, Math.trunc(viewport.height))
+    const effAutoMapPos = options?.autoMapPos ?? this.autoMapPos
+    const effPortraitState = options?.portraitState ?? 0
+    const portraitNonTwo = effPortraitState !== 2 ? 1 : 0
+    // D2Client.dll 0x6FB0F9F0..0x6FB0FA3B: changing AutoMapPos or portrait state in mini mode resets automap center.
+    if (this.bMinimap && (portraitNonTwo !== this.lastPortraitNonTwo || effAutoMapPos !== this.lastAutoMapPos)) {
+      this.lastPortraitNonTwo = portraitNonTwo
+      this.lastAutoMapPos = effAutoMapPos
+      this.resetPan()
+    }
     const vp = computeAutomapViewport(
       screenW,
       screenH,
@@ -1477,6 +1518,8 @@ export class Minimap {
       options?.rightPanelOpen ?? false,
       this.panX,
       this.panY,
+      effAutoMapPos,
+      effPortraitState,
     )
 
     const automapLayer = level.automap
@@ -1925,7 +1968,7 @@ export class Minimap {
         const eClientY = Math.round(entity.y - originY)
         const ex = Math.trunc(eClientX / vp.divisor) - offsetX
         const ey = Math.trunc(eClientY / vp.divisor) - offsetY - 8
-        if (ex < vp.vpX || ex > vp.vpX + vp.vpW || ey < vp.vpY || ey > vp.vpY + vp.vpH) {
+        if (ex < vp.clipLeft || ex > vp.clipRight || ey < vp.clipTop || ey > vp.clipBottom) {
           continue
         }
 
@@ -1951,10 +1994,8 @@ export class Minimap {
           color = AUTOMAP_CROSSHAIR_COLORS.partyPet
           this.lastRenderStats.crosshairsDrawn.mercenaries += 1
         } else if (entity.kind === 'summon') {
-          color =
-            entity.classId === 357 || entity.classId === 291
-              ? AUTOMAP_CROSSHAIR_COLORS.valkyrieOrIronGolem
-              : AUTOMAP_CROSSHAIR_COLORS.ownPet
+          // D2Client.dll 0x6FB1168F..0x6FB116CA: all own pets and mercenaries use 0x6FBCC214 regardless of classId.
+          color = AUTOMAP_CROSSHAIR_COLORS.ownPet
           this.lastRenderStats.crosshairsDrawn.mercenaries += 1
         } else if (entity.kind === 'monsterNormal') {
           color = AUTOMAP_MONSTER_COLORS.monsterNormal
@@ -1993,38 +2034,52 @@ export class Minimap {
         )
         this.lastRenderStats.crosshairsDrawn.total += 1
 
-        if (
-          this.showNames &&
-          entity.name &&
-          (entity.kind === 'party' ||
-            entity.kind === 'npc' ||
-            entity.kind === 'monsterSuperUnique' ||
-            entity.kind === 'superunique')
-        ) {
-          this.lastRenderStats.entityLabels.push({
-            text: entity.name,
-            x: ex,
-            y: ey - 10,
-            color:
-              entity.kind === 'npc'
-                ? 'gold'
-                : entity.kind === 'party'
-                  ? 'green'
-                  : 'purple',
-            kind: 'entity',
-          })
+        // D2Client.dll 0x6FB11B4E..0x6FB11CE5: AutoMapPartyNames ([0x6FBA16BC]) gates NPC gold labels,
+        // and AutoMapParty ([0x6FBA16B8]) + AutoMapPartyNames gate party green / non-party & hostile red labels.
+        if (this.showNames && entity.name) {
+          if (entity.kind === 'npc') {
+            this.lastRenderStats.entityLabels.push({
+              text: entity.name,
+              x: ex,
+              y: ey - 10,
+              color: 'gold',
+              kind: 'entity',
+            })
+          } else if (
+            this.showParty &&
+            (entity.kind === 'party' || entity.kind === 'nonPartyPlayer')
+          ) {
+            this.lastRenderStats.entityLabels.push({
+              text: entity.name,
+              x: ex,
+              y: ey - 10,
+              color: entity.kind === 'party' ? 'green' : 'red',
+              kind: 'entity',
+            })
+          } else if (entity.kind === 'monsterSuperUnique' || entity.kind === 'superunique') {
+            this.lastRenderStats.entityLabels.push({
+              text: entity.name,
+              x: ex,
+              y: ey - 10,
+              color: 'purple',
+              kind: 'entity',
+            })
+          }
         }
       }
     }
 
     // 7. Player 12-segment closed directional polygon crosshair (`AUTOMAP_DrawDynamicUnit` @ `0x6fb119e0` -> `0x6fb0f1c0`)
+    // D2Client.dll 0x6FB119FB..0x6FB11A2F: skip dead/dying local player unless STATE_playerbody (7) is set.
+    const skipDeadPlayer = Boolean(options?.playerDead) && !options?.playerHasBodyState
     const playerScreenX = Math.trunc(playerClientX / vp.divisor) - offsetX
     const playerScreenY = Math.trunc(playerClientY / vp.divisor) - offsetY - 8
     if (
-      playerScreenX >= vp.vpX &&
-      playerScreenX <= vp.vpX + vp.vpW &&
-      playerScreenY >= vp.vpY &&
-      playerScreenY <= vp.vpY + vp.vpH
+      !skipDeadPlayer &&
+      playerScreenX >= vp.clipLeft &&
+      playerScreenX <= vp.clipRight &&
+      playerScreenY >= vp.clipTop &&
+      playerScreenY <= vp.clipBottom
     ) {
       this.drawCrosshairPolygon(
         renderer,
@@ -2105,14 +2160,31 @@ export class Minimap {
         const sClientY = Math.round(stash.y - originY)
         const sx = Math.trunc(sClientX / vp.divisor) - offsetX
         const sy = Math.trunc(sClientY / vp.divisor) - offsetY - 8
-        if (sx >= vp.vpX && sx <= vp.vpX + vp.vpW && sy >= vp.vpY && sy <= vp.vpY + vp.vpH) {
-          this.lastRenderStats.warpLabels.push({
-            text: stash.label || stash.name || 'Stash',
-            x: sx,
-            y: sy,
-            color: 'gold',
-            kind: 'stash',
-          })
+        if (sx >= vp.clipLeft && sx <= vp.clipRight && sy >= vp.clipTop && sy <= vp.clipBottom) {
+          // D2Client.dll 0x6FB11ACA..0x6FB11B3F & 0x6FB114D9: Stash (0x10B) color 0 (white);
+          // when AutoMapPartyNames != 0 draw TBL 0xCF3 ("Stash") centered at (x, y - 10), else X-marker.
+          if (this.showNames) {
+            this.lastRenderStats.warpLabels.push({
+              text: stash.label || stash.name || 'Stash',
+              x: sx,
+              y: sy - 10,
+              color: 'white',
+              kind: 'stash',
+            })
+          } else {
+            this.drawCrosshairPolygon(
+              renderer,
+              sx,
+              sy,
+              this.bMinimap,
+              [1.0, 1.0, 1.0, 1.0],
+              toWorldX,
+              toWorldY,
+              zoom,
+              false,
+            )
+            this.lastRenderStats.crosshairsDrawn.total += 1
+          }
         }
       }
     }

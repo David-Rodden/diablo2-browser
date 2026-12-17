@@ -1019,12 +1019,14 @@ describe('ClientWorld authoritative state mirror', () => {
     expect(strafeArrows[0]!.targetX).toBe(5008)
     expect(strafeArrows[0]!.targetY).toBe(5006)
 
-    // Guided Arrow (#22) homes toward nearest hostile monster every 5 frames (CltDoFunc=17)
+    // Guided Arrow (#22): D2Client.dll 0x6FB62EB0 (CltDo[7]) repaths every 5 frames when locked (`TargetX & 1`)
+    // toward `targetUnit` (ground-cast retargeting happens at range end in CltHit[13] 0x6FB61350 -> 0x6FB61270).
     const gaUnit = amaWorld.spawnMissileByKey('guidedarrow', 5000, 5000, 5020, 5000, {
       ownerType: 'player',
       ownerId: 1,
       sourceSkillId: 22,
       skillLevel: 1,
+      targetUnit: { unitType: 'monster', id: 77 },
     })
     expect(gaUnit.vy).toBeCloseTo(0, 5)
     for (let i = 1; i <= 6; i++) {
@@ -1032,7 +1034,8 @@ describe('ClientWorld authoritative state mirror', () => {
     }
     expect(gaUnit.vy).toBeGreaterThan(0)
 
-    // Immolation Arrow (#27) CltHitFunc=12 spawns wCltMissileB=explodingarrowexp + radius-3 disc of 100-frame firewall/firesmall/firemedium ground patches (no fireexplosion, no immolationfire)
+    // 1.13c Immolation Arrow (#27) CltHitFunc=12 (0x6FB6B070 -> 0x6FB69740): 0 explodingarrowexp/fireexplosion/immolationfire,
+    // radius-3 disc of firewall/firesmall/firemedium with 100 + RAND(25) - 12 duration jitter ([88..112]).
     const immArrow = amaWorld.spawnMissileByKey('immolationarrow', 5007, 5006, 5008, 5006, {
       ownerType: 'player',
       ownerId: 1,
@@ -1042,14 +1045,15 @@ describe('ClientWorld authoritative state mirror', () => {
     immArrow.alwaysExplode = true
     amaWorld.tick(40, 3000)
     const afterImm = Array.from(amaWorld.units.values()).filter(u => u.unitType === 'missile')
-    expect(afterImm.some(u => u.missileKey === 'explodingarrowexp')).toBe(true)
+    expect(afterImm.some(u => u.missileKey === 'explodingarrowexp')).toBe(false)
     expect(afterImm.filter(u => u.missileKey === 'fireexplosion')).toHaveLength(0)
     expect(afterImm.filter(u => u.missileKey === 'immolationfire')).toHaveLength(0)
     const immPatches = afterImm.filter(
       u => u.missileKey === 'firewall' || u.missileKey === 'firesmall' || u.missileKey === 'firemedium',
     )
     expect(immPatches.length).toBeGreaterThanOrEqual(20)
-    expect(immPatches[0]!.maxTicks).toBe(100)
+    expect(immPatches[0]!.maxTicks).toBeGreaterThanOrEqual(88)
+    expect(immPatches[0]!.maxTicks).toBeLessThanOrEqual(112)
 
     // Freezing Arrow (#31) spawns freezingarrowexp1 + 3..4 freezingarrowexp2 on impact via CltHit14
     const faArrow = amaWorld.spawnMissileByKey('freezingarrow', 5007, 5006, 5008, 5006, {
@@ -1304,13 +1308,16 @@ describe('ClientWorld authoritative state mirror', () => {
     })
     fireActionFrame(world, 'player:1')
 
-    // 1. At tick 0 (rem = 59): 1 meteorcenter + 1 meteortail + 1 meteor
+    // 1. At cast: only meteorcenter (#101, Range=60). On tick 1 (elapsed === 0), CltDo[9] (0x6FB68F00) spawns
+    //    CltSubMissile1 ('meteor') FIRST and CltSubMissile2 ('meteortail') SECOND with 59-tick 3D trajectory.
     const getMissiles = () => Array.from(world.units.values()).filter(u => u.unitType === 'missile')
-    const initial = getMissiles()
-    expect(initial).toHaveLength(3)
-    const center = initial.find(m => m.missileKey === 'meteorcenter')!
-    const tail = initial.find(m => m.missileKey === 'meteortail')!
-    const core = initial.find(m => m.missileKey === 'meteor')!
+    expect(getMissiles().map(m => m.missileKey)).toEqual(['meteorcenter'])
+    world.tick(40)
+    const afterTick1 = getMissiles()
+    expect(afterTick1).toHaveLength(3)
+    const center = afterTick1.find(m => m.missileKey === 'meteorcenter')!
+    const tail = afterTick1.find(m => m.missileKey === 'meteortail')!
+    const core = afterTick1.find(m => m.missileKey === 'meteor')!
     expect(center).toBeDefined()
     expect(tail).toBeDefined()
     expect(core).toBeDefined()
@@ -1324,9 +1331,9 @@ describe('ClientWorld authoritative state mirror', () => {
     expect(tail.y).toBe(core.y)
     expect(tail.altitude).toBe(core.altitude)
 
-    // 2. Scene drawables depth sort order & additive blendMode at tick 0
+    // 2. Scene drawables depth sort order & additive blendMode at tick 1 (rem = 59)
     const scene0 = buildSceneDrawables(
-      initial.map(u => ({
+      afterTick1.map(u => ({
         id: u.id,
         kind: 'missile' as const,
         classId: u.classId,
@@ -1339,6 +1346,7 @@ describe('ClientWorld authoritative state mirror', () => {
         frame: u.frame,
         totalFrames: u.totalFrames,
         loopAnim: u.loopAnim,
+        ...(u.missileLightRadius !== undefined ? { missileLightRadius: u.missileLightRadius } : {}),
       })),
     )
     expect(scene0.missileDrawables).toHaveLength(3)
@@ -1355,8 +1363,8 @@ describe('ClientWorld authoritative state mirror', () => {
     expect(centerDrawable0.blendMode).toBe('additive')
     expect(centerDrawable0.lightRadius).toBe(4) // Missiles.txt Light of meteorcenter (#830)
 
-    // 3. Step 59 ticks (ticks 1..59): continuous lockstep descent, no extra meteortail puffs spawned
-    for (let t = 1; t <= 59; t++) {
+    // 3. Step 58 more ticks (meteorcenter ticks 2..59, meteor/meteortail descent steps 1..58): continuous lockstep descent
+    for (let t = 1; t <= 58; t++) {
       world.tick(40)
       const active = getMissiles()
       expect(active).toHaveLength(3)
@@ -1369,8 +1377,7 @@ describe('ClientWorld authoritative state mirror', () => {
       expect(tail.altitude).toBe(core.altitude)
     }
 
-    // At tick 59 the meteorcenter light is still Missiles.txt Light 4: the age-based growth was invented and is gone
-    // (#830); the 1.13c growth at 0x6fb6905b is not ported yet.
+    // 1.13c CltDo[9] (0x6FB6905B): meteorcenter light radius progressively ramps from 4 up to Skills.txt #56 calc1 = 6.
     const scene59 = buildSceneDrawables([
       {
         id: center.id,
@@ -1381,22 +1388,24 @@ describe('ClientWorld authoritative state mirror', () => {
         y: center.y,
         ageTicks: center.ageTicks,
         maxTicks: center.maxTicks,
+        ...(center.missileLightRadius !== undefined
+          ? { missileLightRadius: center.missileLightRadius }
+          : {}),
       },
     ])
-    expect(scene59.missileDrawables[0]?.lightRadius).toBe(4)
+    expect(scene59.missileDrawables[0]?.lightRadius).toBe(6)
 
-    // 4. Block 1 ground fire sub-tile before tick 60 impact to verify collision filtering
+    // 4. Tick 60: impact! 1.13c CltHit[18] (0x6FB66540) spawns all 18 ground fires unconditionally (no blocked filter).
     const blockedOff = METEOR_FIRE_SUBTILE_OFFSETS[5]!
     world.setSubTileBlocked(targetX + blockedOff.x, targetY + blockedOff.y, true)
 
-    // Tick 60: impact!
     world.tick(40)
     const afterImpact = getMissiles()
     expect(afterImpact.some(m => m.missileKey === 'meteorcenter')).toBe(false)
     expect(afterImpact.some(m => m.missileKey === 'meteor')).toBe(false)
     expect(afterImpact.some(m => m.missileKey === 'meteortail')).toBe(false)
 
-    // 5 cross meteorexplode at METEOR_EXPLODE_SUBTILE_OFFSETS
+    // 5 cross meteorexplode at METEOR_EXPLODE_SUBTILE_OFFSETS (flags=0x4001 noLight)
     const explodes = afterImpact.filter(m => m.missileKey === 'meteorexplode')
     expect(explodes).toHaveLength(5)
     for (const off of METEOR_EXPLODE_SUBTILE_OFFSETS) {
@@ -1405,10 +1414,10 @@ describe('ClientWorld authoritative state mirror', () => {
       ).toBe(true)
     }
 
-    // 1 whitelightmissile at (targetX, targetY) with maxTicks = 10 + 5 * 10 = 60
+    // 1 whitelightmissile at (targetX, targetY) with maxTicks = 30 + (5 - 1) * 15 = 90 (0x6FB666D8 -> 0x6FAB15E0)
     const whiteLights = afterImpact.filter(m => m.missileKey === 'whitelightmissile')
     expect(whiteLights).toHaveLength(1)
-    expect(whiteLights[0]?.maxTicks).toBe(60)
+    expect(whiteLights[0]?.maxTicks).toBe(30 + (slvl - 1) * 15)
     const impactScene = buildSceneDrawables(
       whiteLights.map(u => ({
         id: u.id,
@@ -1426,12 +1435,14 @@ describe('ClientWorld authoritative state mirror', () => {
     expect(impactScene.lightEmitters).toHaveLength(1)
     expect(impactScene.lightEmitters[0]).toMatchObject({ unitType: 3, lightType: 1, radius: 12, fadeOnRemove: true })
 
-    // 17 unblocked ground fires (3 firemedium + 14 firesmall), all with subStart=12, subStop=36
+    // 18 ground fires (3 firemedium + 15 firesmall), all with maxTicks = 90, noLight, subStart=12, subStop=36 (0x6FB66714)
     const fireMediums = afterImpact.filter(m => m.missileKey === 'firemedium')
     const fireSmalls = afterImpact.filter(m => m.missileKey === 'firesmall')
     expect(fireMediums).toHaveLength(3)
-    expect(fireSmalls).toHaveLength(14)
+    expect(fireSmalls).toHaveLength(15)
     for (const fm of [...fireMediums, ...fireSmalls]) {
+      expect(fm.maxTicks).toBe(30 + (slvl - 1) * 15)
+      expect(fm.missileNoLight).toBe(true)
       expect(fm.subLoop).toBe(1)
       expect(fm.subStart).toBe(12)
       expect(fm.subStop).toBe(36)
@@ -1932,7 +1943,13 @@ describe('ClientWorld authoritative state mirror', () => {
         ownerId: 201,
       })
       const slowedSpeed = Math.hypot(slowedArrow.vx ?? 0, slowedArrow.vy ?? 0)
-      expect(slowedSpeed).toBeCloseTo(normalSpeed * 0.33, 5)
+      // D2Client.dll 0x6FB63272..0x6FB632E8: integer-truncated `trunc(trunc((Vel << 8) * 33 / 100) * 75 / 100)`
+      // (arrow Vel=24 -> 6144 -> 2027 -> 1520 -> 16*1520/65536 = 0.37109375) + range extension 0x6FB63450..0x6FB6346B.
+      const expectedSlowDwVel = Math.trunc((Math.trunc(((24 << 8) * 33) / 100) * 75) / 100)
+      expect(slowedSpeed).toBeCloseTo((16 * expectedSlowDwVel) / 65536, 6)
+      expect(slowedArrow.maxTicks).toBe(
+        (normalArrow.maxTicks ?? 0) + Math.trunc(((normalArrow.maxTicks ?? 0) * 100) / 33),
+      )
     })
 
     it('treats #28 Decoy (dopplezon classId 356) as friendly/non-hostile alongside #32 Valkyrie (classId 357)', () => {
@@ -2006,6 +2023,8 @@ describe('ClientWorld authoritative state mirror', () => {
       )!
       expect(plg).toBeDefined()
       expect(plg.explosionMissile).toBe('')
+      // 1.13c CltDo[3] (0x6FB6BE60) checks #10203 pre-step: tick 0 crosses sub-tile, tick 1 spawns trail at integer cell.
+      ;(world as any).stepMissileUnit(plg)
       ;(world as any).stepMissileUnit(plg)
       expect(
         Array.from(world.units.values()).some(
@@ -2041,11 +2060,12 @@ describe('ClientWorld authoritative state mirror', () => {
       )!
       const hitMon = world.getUnit('monster', 101)!
       ;(world as any).triggerMissileImpact(lf, 105, 100, false, hitMon)
-      // Monster 102 is at dist 7 (<= 15), monster 103 is at dist 18 (> 15) -> 1 furylightning bolt spawned
+      // 1.13c CltHit[25] (0x6FB6AEF0 -> 0x6FB51860 -> 0x6FB66480): living hostiles 101 (dist 0) & 102 (dist 7 <= 15) match,
+      // while 103 (dist 18 > 15) is excluded -> 2 furylightning bolts spawned.
       const furyBolts = Array.from(world.units.values()).filter(
         (u) => u.unitType === 'missile' && u.missileKey === 'furylightning',
       )
-      expect(furyBolts.length).toBe(1)
+      expect(furyBolts.length).toBe(2)
       expect(furyBolts[0]!.pierce).toBe(true)
 
       // #34 Lightning Strike at slvl 1: maxHits = 2, searchRadius = 20 (reaches monster 103 at dist 18 from 105)

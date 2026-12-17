@@ -112,7 +112,8 @@ describe('B16-p3 Monster Skill VFX Parity (#1174–#1179)', () => {
       const speeds = new Set<string>()
       for (const c of clouds) {
         expect(c.pierce).toBe(true)
-        expect(c.maxTicks).toBe(60)
+        // 1.13c 0x6FB66BC0 (flags=0x1f SubLoop, loops=slvl-1=4) -> 0x6FB63441 extends Range: 60 + (19 - 10) * 4 = 96.
+        expect(c.maxTicks).toBe(96)
         expect((c as any).subLoops).toBe(4) // lvl - 1 = 4
         const spd = Math.hypot(c.vx ?? 0, c.vy ?? 0)
         expect(spd).toBeGreaterThan(0)

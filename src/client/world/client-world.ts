@@ -240,6 +240,32 @@ export {
   type CharacterAnimSpeedParams,
 }
 
+/**
+ * `D2Client.dll 0x6FAF5C50` (`IsNonMenuNpc`): exact 13 NPC monster classIds that have no stone
+ * menu and auto-cancel (`C2S 0x30`) on `S2C 0x28` when no menu 0/1 speech is queued.
+ */
+export const NON_MENU_NPC_CLASS_IDS_113C: ReadonlySet<number> = new Set([
+  146, // 0x92 Deckard Cain (Tristram)
+  251, // 0xFB Tyrael (Act 2)
+  266, // 0x10A Navi
+  331, // 0x14B
+  377, // 0x179
+  378, // 0x17A
+  406, // 0x196 Izual Ghost
+  408, // 0x198 Hadriel
+  521, // 0x209 Act 5 Barbarian Combatant
+  527, // 0x20F Frozen Anya
+  537, // 0x219 Ancient Statue 1
+  538, // 0x21A Ancient Statue 2
+  539, // 0x21B Ancient Statue 3
+])
+
+/** `D2Client.dll 0x6FAFBA53..0x6FAFBA71`: NPCs that must NOT turn toward the player on S2C 0x28 hit. */
+export const NO_TURN_ON_INTERACT_NPC_CLASS_IDS_113C: ReadonlySet<number> = new Set([527, 537, 538, 539])
+
+/** `D2Client.dll 0x6FAFB553..0x6FAFB592`: the 5 Deckard Cain classIds across Acts 1..5. */
+export const CAIN_NPC_CLASS_IDS_113C: ReadonlySet<number> = new Set([244, 245, 246, 265, 520])
+
 export class ClientWorld {
   act = 0
   mapSeed = 0
@@ -250,9 +276,17 @@ export class ClientWorld {
   clientExpansion = true
   /** Game-flags expansion mode (`D2Client.dll [0x6fbc9854]`, written by `S2C 0x01 GameFlags` @ `0x6fb5faa0`). */
   expansion = true
+  /**
+   * D2Client game type (`[0x6FBCC394]`): `0` = Single Player, `1` = Open/SP-local,
+   * `3` = Closed Battle.net (`6`/`8` = TCP/IP / Open host). `undefined` before an adapter attaches.
+   */
+  gameType: number | undefined = undefined
   ladder = false
   /** Raw 32-bit `S2C 0x01 GameFlags` arena flags (`D2Client.dll [0x6fb9264c]`, bit `0x800` = hardcore). */
   arenaFlags = 0
+  /** Active viewport size in pixels (`D2Client.dll [0x6FBA9E14]/[0x6FBA9E18]`), used by `CltDo[2]` (`0x6FB63060`) off-screen decal culling. */
+  viewportWidth = 800
+  viewportHeight = 600
   private _areaId = 0
   loading = true
   selfId = 0
@@ -773,7 +807,19 @@ export class ClientWorld {
   private _lastRoomChangeAreaId = 0
   private _wasPlayerInTown = false
   private _roomLosDrawFlag = false
+  /** `D2Client.dll 0x6FBA37BA` (`+0x12`): set to 1 solely by `S2C 0x91` (`0x6FAF5E10`), cleared on reset (`0x6FAF6A53`) or consume (`0x6FAFA80E`). */
   readonly _npcWelcomeBackFlags = new Set<number>()
+  /** Tracks NPC classIds whose S2C 0x91 welcome-back greeting has already been consumed this game so fallback client intro speech does not replay over it. */
+  readonly _npcWelcomeBackConsumedIds = new Set<number>()
+  /** `D2Client.dll 0x6FBA37BD` (`+0x15`): starts 1 in static table, cleared to 0 on first greeting (`0x6FAFA822`/`0x6FAFAAC2`); tracks consumed classIds. */
+  readonly _npcGreetingConsumedIds = new Set<number>()
+  /** `D2Client.dll 0x6FAF83B0` (`[0x6FBC975F]` / `[0x6FBC974B]`): active NPC transaction wait dialog & 60s (`0xEA60`) hard timeout. */
+  _npcTxnWaitActive = false
+  _npcTxnHardTimeoutMs = 0
+  /** `D2Client.dll 0x6FAF8457..0x6FAF84C3` (`[0x6FBC97B4]`/`[0x6FBC97B8]`/`[0x6FBC97BC]`): Nihlathak (`0x202`) idle voice `0x11D0` timer. */
+  _nihlathakIdlePlayed = false
+  _nihlathakIdleArmed = false
+  _nihlathakIdleDeadlineMs = 0
   /** `D2Client.dll 0x6FBCC4C4`: last global combat/flee sound tick (`0x6FAD2C10` 4-tick cooldown). */
   _lastCombatSoundTick = -100
   /** `D2Client.dll 0x6FADB1EC..0x6FADB299`: pending C2S `0x4B` RequestEntityUpdate queue driven by `dwFlags & 0x800000` + `dwFlagsEx & 0x20`. */
@@ -1344,10 +1390,19 @@ export class ClientWorld {
   }
 
   /**
-   * Returns whether NPC `hcIdx` has its welcome-back / intro-played flag set.
-   * D2Client.dll `0x6faf5dd0` ignores `pkt[1]` (`nAct`), checks `u16 classId < 734` (`[sgptDataTables+0xA80]`),
-   * and marks matching entries in the act-independent NPC table (`0x6fba37a8`, byte `+0x12 = 1`).
-   * Raw words in `_npcTalkFlagsByAct` are `u16` classIds (unused slots = `0xFFFF`), never a bitmask.
+   * `D2Client.dll 0x6FAF5DD0` (`[0x6FBA37A8 + i*0x16 + 0x12]`): returns whether S2C `0x91` flagged
+   * a pending one-shot welcome-back return greeting (mode 2) for this NPC classId (distinct from intro-played).
+   */
+  hasNpcWelcomeBack(npcClassId: number): boolean {
+    const cleanIdx = Math.floor(npcClassId)
+    if (!Number.isFinite(cleanIdx) || cleanIdx < 0 || cleanIdx >= MONSTATS_HCIDX_COUNT) {
+      return false
+    }
+    return this._npcWelcomeBackFlags.has(cleanIdx)
+  }
+
+  /**
+   * Returns whether NPC `hcIdx` has its intro-played flag set (independent of S2C 0x91 welcome-back).
    */
   hasNpcIntroPlayed(_act: number, npcIndexOrHcIdx: number): boolean {
     const cleanIdx = Math.floor(npcIndexOrHcIdx)
@@ -1414,6 +1469,8 @@ export class ClientWorld {
     this._trade.acceptDisabled = false
     this._trade.partnerGold = 0
     this._trade.selfGold = 0
+    this._trade.cancelPending = false
+    this._trade.cancelStartedAtMs = undefined
     this._itemAcceptState = 0
     this._inventoryMode = 0
     this._pendingCloseCancelablePanels = true
@@ -1446,6 +1503,46 @@ export class ClientWorld {
     const canonicalSrc = this._party.has(srcId) ? srcId : this._corpses.get(srcId)
     if (canonicalSrc === undefined) return 0
     return this._playerRelations.get(canonicalSrc)?.get(dstId) ?? 0
+  }
+
+  /**
+   * `D2Client.dll 0x6FB4DCC0`: flips `mask` in the local player's directed relation towards `dstId`
+   * (`0x6FAFFE20` creates the entry, `0x6FAFFDD0` stores the inverse of the current test) before the
+   * C2S `0x5D` goes out. Returns the new state of the bit.
+   */
+  toggleSelfRelationFlag113c(dstId: number, mask: number): boolean {
+    const src = this.selfId
+    if (src !== 0 && dstId === src) return false
+    let row = this._playerRelations.get(src)
+    if (row === undefined) {
+      row = new Map<number, number>()
+      this._playerRelations.set(src, row)
+    }
+    const cur = row.get(dstId) ?? 0
+    const next = (cur & mask) !== 0 ? cur & ~mask : cur | mask
+    row.set(dstId, next)
+    const dstMember = this._party.get(dstId)
+    if (dstMember !== undefined) {
+      if ((mask & 0x01) !== 0) dstMember.lootPermit = (next & 0x01) !== 0
+      if ((mask & 0x02) !== 0) dstMember.muted = (next & 0x02) !== 0
+      if ((mask & 0x04) !== 0) dstMember.squelched = (next & 0x04) !== 0
+      if ((mask & 0x08) !== 0) dstMember.hostile = (next & 0x08) !== 0
+    }
+    return (next & mask) !== 0
+  }
+
+  /**
+   * `D2Client.dll 0x6FB4E120`: remove the local player's roster entry from its party directly
+   * (`partyId = 0xFFFF`, `partyState = 1`, resort) with NO outbound packet. Tail-called from
+   * `0x6FB4E520` (`0x6FB4E5C7`) when declaring hostile against a same-party teammate.
+   */
+  leaveLocalPartyOnHostile113c(): void {
+    if (this.selfId === 0) return
+    const selfRoster = this._party.get(this.selfId)
+    if (!selfRoster) return
+    selfRoster.partyId = 0xffff
+    selfRoster.partyState = 1
+    this._rosterSortSeq++
   }
 
   /** Tests whether any bit in `mask` is set in directed relation `srcId -> dstId` (`D2Client.dll 0x6faffd90`). */
@@ -1518,6 +1615,45 @@ export class ClientWorld {
   /** Item-accept UI state (`D2Client.dll [0x6fbbb214]`: `0` closed, `1` open, `2` wait widget cleared by `S2C 0x58` action 4). */
   get itemAcceptState(): number {
     return this._itemAcceptState
+  }
+
+  /**
+   * Item-accept window opened (`D2Client.dll 0x6FB4FF70`): state 1 (`0x6FB4FF7E`) and inventory mode
+   * `0x13` (`0x6FB4FFED`).
+   */
+  noteItemAcceptWindowOpened(): void {
+    this._itemAcceptState = 1
+    this._inventoryMode = 0x13
+  }
+
+  /**
+   * Local item-accept window close (`D2Client.dll 0x6FB4F9E0`, e.g. player death at `0x6FB4FB1F`):
+   * resets `[0x6FBBB214] = 0`, clears pending artisan confirm wait, and restores inventory mode if `0x13`.
+   */
+  noteItemAcceptWindowClosed(): void {
+    this._itemAcceptState = 0
+    this._awaitingArtisanConfirmNpcId = null
+    if (this._inventoryMode === 0x13) {
+      this._inventoryMode = 0
+    }
+    const curW = this._npcInteraction.window
+    const curAw = this._npcInteraction.activeWindow ?? curW
+    if (
+      curW === 'orifice' ||
+      curW === 'imbue' ||
+      curW === 'add_sockets' ||
+      curW === 'personalize' ||
+      curAw === 'orifice' ||
+      curAw === 'imbue' ||
+      curAw === 'add_sockets' ||
+      curAw === 'personalize'
+    ) {
+      this._npcInteraction = {
+        ...this._npcInteraction,
+        window: 'none',
+        activeWindow: 'none',
+      }
+    }
   }
 
   /** Item-accept target unit ID (`D2Client.dll [0x6fbbb21c]`, set by `S2C 0x58` action 0). */
@@ -1677,6 +1813,84 @@ export class ClientWorld {
   /** Monotonic count of `D2Client.dll 0x6faf7ab0` shop cooldown refreshes triggered on sold-item removal. */
   get npcShopRefreshSeq(): number {
     return this._npcShopRefreshSeq
+  }
+
+  private nowNpcTxnClockMs(nowMs?: number): number {
+    if (nowMs !== undefined && Number.isFinite(nowMs)) return nowMs
+    return typeof performance !== 'undefined' ? performance.now() : Date.now()
+  }
+
+  /** `D2Client.dll 0x6FAF6B49..0x6FAF6B65`: arm NPC transaction wait dialog `[0x6FBC975F]` with 60s (`0xEA60`) hard timeout and zero stale retry cooldown `[0x6FBC974F]`. */
+  armNpcTransactionWait113c(nowMs?: number, hardTimeoutMs = 0xea60): void {
+    const tNow = this.nowNpcTxnClockMs(nowMs)
+    this._npcShopCooldownUntilMs = 0
+    this._npcTxnWaitActive = true
+    this._npcTxnHardTimeoutMs = tNow + hardTimeoutMs
+  }
+
+  /** `D2Client.dll 0x6FAFB420`/`0x6FAFB5D0`/`0x6FAF7B20`: clear active NPC transaction wait dialog. */
+  clearNpcTransactionWait113c(): void {
+    this._npcTxnWaitActive = false
+    this._npcTxnHardTimeoutMs = 0
+  }
+
+  /**
+   * `D2Client.dll 0x6FAF84C4..0x6FAF850D`: per-frame NPC transaction wait timeout check.
+   * - If retry cooldown `[0x6FBC974F]` elapsed while waiting (`0x6FAF84D8`), unlocks shop (`0x6FAF7920`) and returns `'retry_unlock'`.
+   * - If hard timeout `[0x6FBC974B]` (60s = `0xEA60`) elapsed (`0x6FAF84EA`), clears wait and returns `'leave_game'` (`0x6FAC4660`).
+   */
+  pollNpcTransactionTimeout113c(nowMs?: number): 'none' | 'retry_unlock' | 'leave_game' {
+    if (!this._npcTxnWaitActive) return 'none'
+    const tNow = this.nowNpcTxnClockMs(nowMs)
+    if (this._npcShopCooldownUntilMs > 0 && tNow > this._npcShopCooldownUntilMs) {
+      this._npcShopCooldownUntilMs = 0
+      this._npcTxnWaitActive = false
+      this._npcTxnHardTimeoutMs = 0
+      this._npcShopPendingTx = { awaitingRemoval: false, result: 0, itemId: 0 }
+      this._npcShopRefreshSeq++
+      return 'retry_unlock'
+    }
+    if (this._npcTxnHardTimeoutMs !== 0 && tNow > this._npcTxnHardTimeoutMs) {
+      this._npcTxnWaitActive = false
+      this._npcTxnHardTimeoutMs = 0
+      this._npcShopPendingTx = { awaitingRemoval: false, result: 0, itemId: 0 }
+      return 'leave_game'
+    }
+    return 'none'
+  }
+
+  /** Reset Nihlathak (`0x202`) idle hurry-up timer (`0x6FAF8457..0x6FAF84C3`). */
+  resetNihlathakIdleTimer113c(): void {
+    this._nihlathakIdlePlayed = false
+    this._nihlathakIdleArmed = false
+    this._nihlathakIdleDeadlineMs = 0
+  }
+
+  /**
+   * `D2Client.dll 0x6FAF8457..0x6FAF84C3`: while interacting with Nihlathak (`classId === 0x202` = 514),
+   * arms a one-shot `(120 + rand(30)) * 1000` ms timer and returns sound `0x11D0` (4560 `nihlathak_hurryup`) once.
+   */
+  pollNihlathakIdleSound113c(nowMs: number, activeNpcClassId: number | null, rand30?: number): number | null {
+    if (activeNpcClassId !== 0x202) {
+      return null
+    }
+    if (this._nihlathakIdlePlayed) {
+      return null
+    }
+    if (!this._nihlathakIdleArmed) {
+      const jitter =
+        rand30 !== undefined
+          ? Math.max(0, Math.min(29, Math.floor(rand30)))
+          : Math.floor((((this.mapSeed ^ nowMs) >>> 0) % 30))
+      this._nihlathakIdleArmed = true
+      this._nihlathakIdleDeadlineMs = nowMs + (0x78 + jitter) * 0x3e8
+      return null
+    }
+    if (nowMs >= this._nihlathakIdleDeadlineMs) {
+      this._nihlathakIdlePlayed = true
+      return 0x11d0
+    }
+    return null
   }
 
   get isDead(): boolean {
@@ -2426,6 +2640,9 @@ export class ClientWorld {
       targetY,
       opts,
     )
+    if (missile.aborted === true) {
+      return missile
+    }
     if (opts?.isMultishotCopy !== true && opts?.ownerType === 'monster' && opts.ownerId !== undefined) {
       const ownerMon = this._monsters.get(opts.ownerId)
       if (ownerMon) {
@@ -2589,11 +2806,8 @@ export class ClientWorld {
           hadWantsInteract: undefined,
         }
       }
-      for (const m of this._monsters.values()) {
-        if (m.isNpc || isTownNpcHcIdx(m.classId)) {
-          this._npcWelcomeBackFlags.add(m.classId)
-        }
-      }
+      // D2Client.dll 0x6FACBE90 does NOT write 0x6FBA37BA (+0x12, `_npcWelcomeBackFlags`);
+      // byte +0x12 is populated solely by S2C 0x91 (0x6FAF5E10).
     }
   }
 
@@ -3523,6 +3737,36 @@ export class ClientWorld {
     return this._trade
   }
 
+  /**
+   * `D2Client.dll 0x6FB09830..0x6FB09899`: polls the 30-second (`0x7530` ms) timeout while
+   * `gTradeState ([0x6FBCC2CC]) === 7` awaits server `S2C 0x77 0x0C` ack.
+   * When expired, clears trade state/items/gold (`0x6FB09740(0)`) and returns `true` so the caller
+   * emits `C2S 0x69 LeaveGame` (`0x6FAC4660`).
+   */
+  pollTradeCancelTimeout113c(nowMs: number = Date.now()): boolean {
+    if (this._trade.tradeState !== 7) return false
+    const startedAt = this._trade.cancelStartedAtMs
+    if (startedAt === undefined) return false
+    if (nowMs - startedAt <= 0x7530) return false
+    this._trade.tradeState = 0
+    this._trade.pendingModal = null
+    this._trade.active = false
+    this._trade.panelOpen = false
+    this._trade.acceptDisabled = false
+    this._trade.selfAccepted = false
+    this._trade.partnerAccepted = false
+    this._trade.partnerGold = 0
+    this._trade.selfGold = 0
+    this._trade.cancelPending = false
+    this._trade.cancelStartedAtMs = undefined
+    this._trade.lastCloseResult = 0
+    if (this._inventoryMode === 0x0a || this._inventoryMode === 0x0b) {
+      this._inventoryMode = 0
+    }
+    this._containers.clearTrade()
+    return true
+  }
+
   get chatLog(): readonly ChatLogEntry[] {
     return this._chatLog
   }
@@ -3581,8 +3825,8 @@ export class ClientWorld {
     this._activeChatStream.length = 0
   }
 
-  addLocalSystemMessage(text: string, color = 4, nowMs?: number): ChatLogEntry {
-    return addLocalSystemMessageImpl.call(this as unknown as ClientWorldInternal, text, color, nowMs)
+  addLocalSystemMessage(text: string, color = 4, nowMs?: number, silent = false): ChatLogEntry {
+    return addLocalSystemMessageImpl.call(this as unknown as ClientWorldInternal, text, color, nowMs, silent)
   }
 
   addSystemChatMessage(text: string, color = 4, nowMs?: number): ChatLogEntry {
@@ -3597,7 +3841,8 @@ export class ClientWorld {
       return false
     }
     this._lastQuestQolHint = { text, atMs: tNow }
-    this.addLocalSystemMessage(text, 1, tNow)
+    // Client-only QoL hint overlay (not a v1.13c 0x6FB2D950 chat message): suppress cursor_switch sound 6.
+    this.addLocalSystemMessage(text, 1, tNow, true)
     return true
   }
 
@@ -3649,8 +3894,8 @@ export class ClientWorld {
     hitY: number,
     isWallHit: boolean,
     hitUnit?: ClientUnit,
-  ): void {
-    triggerMissileImpactImpl.call(
+  ): boolean {
+    return triggerMissileImpactImpl.call(
       this as unknown as ClientWorldInternal,
       missile,
       hitX,
@@ -3921,6 +4166,7 @@ export class ClientWorld {
     this.hardcore = false
     this.clientExpansion = true
     this.expansion = true
+    this.gameType = undefined
     this.ladder = false
     this.arenaFlags = 0
     this.areaId = 0
@@ -4003,6 +4249,8 @@ export class ClientWorld {
     this._trade.selfAccepted = false
     this._trade.partnerAccepted = false
     this._trade.acceptDisabled = false
+    this._trade.cancelPending = false
+    this._trade.cancelStartedAtMs = undefined
     this._npcMessageList = null
     this._standaloneObjectBanner = null
     this._standaloneObjectBannerSeq = 0
@@ -4034,6 +4282,8 @@ export class ClientWorld {
     this._wasPlayerInTown = false
     this._roomLosDrawFlag = false
     this._npcWelcomeBackFlags.clear()
+    this._npcWelcomeBackConsumedIds.clear()
+    this._npcGreetingConsumedIds.clear()
     this._pendingEntityUpdateRequests.length = 0
     this._pendingSkillFallback0x6FAC9030 = null
     this._lastCombatSoundTick = -100
@@ -4056,9 +4306,15 @@ export class ClientWorld {
     this._npcShopLastAbortMs = 0
     this._npcShopAbortCount = 0
     this._npcShopRefreshSeq = 0
+    this._npcTxnWaitActive = false
+    this._npcTxnHardTimeoutMs = 0
+    this._nihlathakIdlePlayed = false
+    this._nihlathakIdleArmed = false
+    this._nihlathakIdleDeadlineMs = 0
     this._s2cReplayShopOpen = false
     this._chatLog.length = 0
     this._activeChatStream.length = 0
+    ;(this as { _lastChatNotifyFrame?: number })._lastChatNotifyFrame = -1
     this._nextChatEntryId = 1
     this._lastWhisperTarget = null
     this._squelchedPlayerIds.clear()

@@ -288,12 +288,13 @@ describe('Diablo II v1.13c Mercenary Screen (UI_DrawMercScreen @ 0x6fb4ae80)', (
     expect(twoHandRec.drawnImages.some((d) => d.img === invWeaponsImg)).toBe(false)
     // Translucent 2H phantom sprite drawn in left arm with globalAlpha = 0.45
     expect(twoHandRec.drawnImages.some((d) => d.img === itemsAtlasImg && d.globalAlpha === 0.45)).toBe(true)
-    // Wide damage '1234-5678' (9 chars * 9 = 81 > 48) falls back from font16 to font6
+    // D2Client.dll 0x6FB3EA20 (0x6FB3EA5A): merc stat numbers draw in FONT_8 ('font8'), shrinking to FONT_6 ('font6') on overflow (> 48px).
+    // Wide damage '1234-5678' (9 chars * 9 = 81 > 48) falls back from font8 to font6
     const dmgCall = fontCalls.find((c) => c.text === '1234-5678')
     expect(dmgCall?.font).toBe('font6')
-    // Normal strength '52' (2 chars * 9 = 18 <= 48) stays font16
+    // Normal strength '52' (2 chars * 9 = 18 <= 48) stays font8
     const strCall = fontCalls.find((c) => c.text === '52')
-    expect(strCall?.font).toBe('font16')
+    expect(strCall?.font).toBe('font8')
   })
 
   it('reports missing art via reportMissingArt when mercBgImg is null (no silent fallback)', () => {
@@ -467,7 +468,9 @@ describe('Diablo II v1.13c Mercenary Screen (UI_DrawMercScreen @ 0x6fb4ae80)', (
     const buySellBtnImg = { id: 'buySellBtn', width: 512, height: 32 } as unknown as HTMLImageElement
 
     const capturePortraitAndPanelNames = () => {
-      // 1. Capture top-left HUD portrait label (slotX + 24 = 40, y = 10)
+      // 1. Capture top-left HUD portrait label: D2Client.dll 0x6FB0C7F0 / 0x6FB0C817 initializes
+      //    nX = 0x0F (15), so the 48x48 frame starts 1px left at slotX = 14 (PORTRAIT_STRIP_FIRST_FRAME_X_113C)
+      //    and the centered merc label is drawn at (slotX + 24 = 38, y = 10).
       const portraitCalls: Array<{ text: string; x: number; y: number }> = []
       const origDrawText = hud.font.drawText.bind(hud.font)
       hud.font.drawText = ((_ctx: unknown, text: string, x: number, y: number) => {
@@ -496,7 +499,9 @@ describe('Diablo II v1.13c Mercenary Screen (UI_DrawMercScreen @ 0x6fb4ae80)', (
         buySellBtnImg,
       })
 
-      const portraitLabel = portraitCalls.find((c) => c.x === 40 && c.y === 10)?.text
+      // D2Client.dll 0x6FB0C7F0 / 0x6FB0B5A0: portrait strip frame starts at x=14 (cel nX=0x0F=15)
+      // with life bar at y=14..19 above the cel, placing centered merc label at (14+24=38, y=9).
+      const portraitLabel = portraitCalls.find((c) => c.x === 38 && c.y === 9)?.text
       const panelLabel = panelCalls.find((c) => c.x === 95 && c.y === 274)?.text
       return { portraitLabel, panelLabel }
     }

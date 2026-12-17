@@ -326,24 +326,25 @@ describe('1.13c S2C parity: InteractionStop (0x62) & SetNPCTalk (0x91)', () => {
     },
   )
 
-  it('0x91 stores raw u16 NPC classIds (not a 192-bit bitmask): trailing 0xFFFF must NOT mark Act 1/2 NPCs as introduced (D2Client.dll 0x6faf5dd0)', () => {
+  it('0x91 stores raw u16 NPC classIds in separate bWelcomeBack flags (not intro-played or a 192-bit bitmask) (D2Client.dll 0x6faf5dd0)', () => {
     const world = new ClientWorld()
-    // Only Akara (148) introduced; slots 1..11 are 0xFFFF (including slots 9..11 covering bits 144..191).
+    // Only Akara (148) flagged; slots 1..11 are 0xFFFF (including slots 9..11 covering bits 144..191).
     world.apply(decodeD2gsS2cPacket(wire0x91(0, [148])))
 
-    expect(world.hasNpcIntroPlayed(0, 148)).toBe(true)
+    // D2Client.dll 0x6FAF5DD0..0x6FAF5E19 writes byte +0x12 (bWelcomeBack), NOT intro-played.
+    expect(world.hasNpcWelcomeBack(148)).toBe(true)
+    expect(world.hasNpcIntroPlayed(0, 148)).toBe(false)
     // Act 1 NPCs (146..155) except 148 must NOT be falsely flagged.
     for (const hcIdx of [146, 147, 150, 154, 155]) {
-      expect(world.hasNpcIntroPlayed(0, hcIdx), `Act1 hcIdx=${hcIdx}`).toBe(false)
+      expect(world.hasNpcWelcomeBack(hcIdx), `Act1 hcIdx=${hcIdx}`).toBe(false)
     }
     // Act 2 NPCs (175..191) must NOT be falsely flagged either.
     for (const hcIdx of [175, 176, 177, 178, 190, 191]) {
-      expect(world.hasNpcIntroPlayed(0, hcIdx), `Act2 hcIdx=${hcIdx}`).toBe(false)
-      expect(world.hasNpcIntroPlayed(1, hcIdx), `Act2(act=1) hcIdx=${hcIdx}`).toBe(false)
+      expect(world.hasNpcWelcomeBack(hcIdx), `Act2 hcIdx=${hcIdx}`).toBe(false)
     }
     // ClassIds whose bit happens to be set in 148 (0x0094 -> bits 2, 4, 7) must NOT be flagged.
     for (const bitIdx of [2, 4, 7]) {
-      expect(world.hasNpcIntroPlayed(0, bitIdx), `bitIdx=${bitIdx}`).toBe(false)
+      expect(world.hasNpcWelcomeBack(bitIdx), `bitIdx=${bitIdx}`).toBe(false)
     }
   })
 
@@ -353,21 +354,20 @@ describe('1.13c S2C parity: InteractionStop (0x62) & SetNPCTalk (0x91)', () => {
     world.apply(decodeD2gsS2cPacket(wire0x91(3, [0, 42, 175, 733, 734, 1000, 0xffef, 0xffff])))
 
     // Act-independent matching (pkt[1] ignored at 0x6faf5de0).
-    expect(world.hasNpcIntroPlayed(0, 0)).toBe(true)
-    expect(world.hasNpcIntroPlayed(0, 42)).toBe(true)
-    expect(world.hasNpcIntroPlayed(1, 175)).toBe(true)
-    expect(world.hasNpcIntroPlayed(4, 175)).toBe(true)
-    expect(world.hasNpcIntroPlayed(0, 733)).toBe(true)
+    expect(world.hasNpcWelcomeBack(0)).toBe(true)
+    expect(world.hasNpcWelcomeBack(42)).toBe(true)
+    expect(world.hasNpcWelcomeBack(175)).toBe(true)
+    expect(world.hasNpcWelcomeBack(733)).toBe(true)
 
     // Out-of-bounds (>= 734) skipped by `cmp ecx, [eax+0xa80]; jge` (0x6faf5df5).
-    expect(world.hasNpcIntroPlayed(3, 734)).toBe(false)
-    expect(world.hasNpcIntroPlayed(3, 1000)).toBe(false)
-    expect(world.hasNpcIntroPlayed(3, 0xffef)).toBe(false)
-    expect(world.hasNpcIntroPlayed(3, 0xffff)).toBe(false)
+    expect(world.hasNpcWelcomeBack(734)).toBe(false)
+    expect(world.hasNpcWelcomeBack(1000)).toBe(false)
+    expect(world.hasNpcWelcomeBack(0xffef)).toBe(false)
+    expect(world.hasNpcWelcomeBack(0xffff)).toBe(false)
 
-    // Reset clears intro table (D2Client.dll 0x6faf6a30).
+    // Reset clears welcome-back table (D2Client.dll 0x6faf6a30).
     world.reset()
-    expect(world.hasNpcIntroPlayed(0, 175)).toBe(false)
+    expect(world.hasNpcWelcomeBack(175)).toBe(false)
   })
 })
 

@@ -19,6 +19,7 @@ import {
   canAcceptCharNameChar,
   isValidAccountChar,
 } from './flow-state.ts'
+import { sanitizePrintableText113c } from '../../common/chat/chat-113c.ts'
 import type { FrontendRenderer } from './frontend-renderer.ts'
 
 export interface FieldInputAttributes {
@@ -163,13 +164,7 @@ export function sanitizeFieldValue(
       return [...raw].filter((ch) => /^[A-Za-z0-9_-]$/.test(ch)).join('').slice(0, 15)
 
     case 'gameDescription':
-      return [...raw]
-        .filter((ch) => {
-          const code = ch.charCodeAt(0)
-          return code >= 0x20 && code <= 0x7e
-        })
-        .join('')
-        .slice(0, 31)
+      return sanitizePrintableText113c(raw).slice(0, 31)
 
     case 'maxPlayers': {
       const match = raw.replace(/[^1-8]/g, '')
@@ -184,7 +179,7 @@ export function sanitizeFieldValue(
     }
 
     case 'chatInput':
-      return raw.slice(0, 38)
+      return sanitizePrintableText113c(raw).slice(0, 38)
   }
 }
 

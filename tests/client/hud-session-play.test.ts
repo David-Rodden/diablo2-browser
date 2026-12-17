@@ -636,8 +636,13 @@ describe('Milestone M5 — HudModel, CommandMapper, and OnlineSession', () => {
       })
       const portalUnits = session.buildRenderableUnits()
       const portalRenderable = portalUnits.find((u) => u.id === 601)
-      expect(portalRenderable?.name).toContain("Sorceress's Town Portal")
+      // D2Client.dll 0x6FB7107E..0x6FB7111C: portal label is `<dest>` in SP/open (gameType 0/1)
+      // and `<dest> (<owner>) ` in multiplayer (never `<owner>'s Town Portal`).
+      expect(portalRenderable?.name).toBe('Rogue Encampment')
       expect(portalRenderable?.portalOwnerName).toBe('Sorceress')
+      session.world.gameType = 3
+      expect(session.buildRenderableUnits().find((u) => u.id === 601)?.name).toBe('Rogue Encampment (Sorceress) ')
+      session.world.gameType = undefined
 
       const beforePortalCmds = dispatched.length
       const portalScreen = session.camera.subtileToScreen(5110, 5094)
@@ -739,7 +744,8 @@ describe('Milestone M5 — HudModel, CommandMapper, and OnlineSession', () => {
       expect(selfDrawable?.mode).toBe(10)
       expect(selfDrawable?.animMode).toBe('SC')
 
-      // R4.4: Player death + Escape -> Resurrect (0x41)
+      // R4.4: Player death + Escape -> Resurrect (0x41). D2Client.dll 0x6FB71B0D: only in mode 0x11 (dead);
+      // the dying mode 0 takes the regular UI-open path (0x6FB71B11 jne 0x6FB71B6B) and sends nothing.
       session.handleServerEvent({
         type: 'UnitMode',
         unitType: 0,
@@ -749,6 +755,16 @@ describe('Milestone M5 — HudModel, CommandMapper, and OnlineSession', () => {
       })
       expect(session.world.isSelfDead).toBe(true)
       session.commandMapper.handleKeyDown({ key: 'Escape' }, 4000)
+      expect(dispatched.some((c) => c.type === 'Resurrect')).toBe(false)
+      if (session.hudManager.worldPanels.escapeMenuOpen) session.hudManager.toggleEscapeMenu()
+      session.handleServerEvent({
+        type: 'UnitMode',
+        unitType: 0,
+        id: 1,
+        mode: 17,
+        lifePct: 0,
+      })
+      session.commandMapper.handleKeyDown({ key: 'Escape' }, 4100)
       expect(dispatched.some((c) => c.type === 'Resurrect')).toBe(true)
 
       // R5.1/R5.2: Corpse state (mode 17) + LifeMana revives to mode 5 (#1709), then Party ('P') and Mercenary ('O') hotkeys + player click trade interaction
@@ -1139,9 +1155,9 @@ describe('Milestone M5 — HudModel, CommandMapper, and OnlineSession', () => {
 
       const snap0 = session.sceneSource.buildFrameSnapshot()
       expect(snap0.entities.overlayDrawables.some((o) => o.token === 'fire_cast_2' && o.loop === false)).toBe(true)
-      const fireball0 = snap0.entities.missileDrawables.find((m) => m.missileKey === 'fireball')
-      expect(fireball0).toBeDefined()
-      expect(['additive', 'highlight']).toContain(fireball0?.blendMode)
+      // D2Client.dll 0x6FB63535 & 0x6FB6185C..0x6FB6186D: fireball (#62) has InitSteps=1, so its sprite is hidden
+      // while elapsed <= InitSteps (tick 0..1), while its light emitter (0x6FB6365B) is active immediately.
+      expect(snap0.entities.missileDrawables.find((m) => m.missileKey === 'fireball')).toBeUndefined()
       // 1.13c light records (#830): the fireball missile light (0x6fb63647: type 1, Missiles.txt Light 7,
       // RGB 255/178/64, Light Quality High only, Kill on removal) and the fire_cast_2 overlay light
       // (0x6fb1b49f–0x6fb1b4e0: type 1, overlay.bin InitRadius 1, then SetTargetRadius(Radius 9)).
@@ -1161,9 +1177,18 @@ describe('Milestone M5 — HudModel, CommandMapper, and OnlineSession', () => {
       )
       expect(castLight).toMatchObject({ unitId: 1, lightType: 1, radius: 1, targetRadius: 9, red: 255, green: 178, blue: 64 })
 
-      // Advance 7 ticks (280ms) -> fireball (0.9375 sub-tiles/tick) collides with blocked LevelView sub-tile at (5056, 5050)
+      // After 3 ticks (prevAgeTicks=2 > InitSteps=1 at 0x6FB6185C..0x6FB6186D), CltDo[1] clears clientInitStepsFlag and fireball renders.
+      session.tick(40, 1040)
+      session.tick(40, 1080)
+      session.tick(40, 1120)
+      const snap3 = session.sceneSource.buildFrameSnapshot()
+      const fireball3 = snap3.entities.missileDrawables.find((m) => m.missileKey === 'fireball')
+      expect(fireball3).toBeDefined()
+      expect(['additive', 'highlight']).toContain(fireball3?.blendMode)
+
+      // Advance remaining 4 ticks (7 total = 280ms) -> fireball (0.9375 sub-tiles/tick) collides with blocked LevelView sub-tile at (5056, 5050)
       // and spawns one-shot explodingarrowexp
-      for (let i = 1; i <= 7; i++) {
+      for (let i = 4; i <= 7; i++) {
         session.tick(40, 1000 + i * 40)
       }
       const snapImpact = session.sceneSource.buildFrameSnapshot()

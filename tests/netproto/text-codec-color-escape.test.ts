@@ -99,8 +99,10 @@ describe('GBK decode keeps D2 colour escapes', () => {
     expect(computeFontMetrics113c(9, 'CHI')).toEqual({ lineHeight: 12, lineAdvance: 12, baseline: 1 })
 
     const font = new D2FontRenderer('pd2')
-    expect(font.getLineAdvance113c('font8', 'ENG')).toBe(12)
-    expect(font.getLineAdvance113c('fontexocet10', 'ENG')).toBe(14)
+    // d2data.mpq data\\local\\font\\latin\\font8.tbl byte 10 = 14 -> (16*14)/10 = 22;
+    // fontexocet10.tbl byte 10 = 10 -> (16*10)/10 = 16 (D2Win.dll #10083 `movzx eax, BYTE PTR [ecx+0xa]`).
+    expect(font.getLineAdvance113c('font8', 'ENG')).toBe(22)
+    expect(font.getLineAdvance113c('fontexocet10', 'ENG')).toBe(16)
 
     const ys: number[] = []
     const ctx = {
@@ -114,7 +116,7 @@ describe('GBK decode keeps D2 colour escapes', () => {
       textBaseline: 'alphabetic',
     } as unknown as CanvasRenderingContext2D
     font.drawText(ctx, 'Line 1\nLine 2', 10, 100, { font: 'font8', lang: 'ENG' })
-    expect(ys).toEqual([100, 112])
+    expect(ys).toEqual([100, 122])
   })
 
   // Issue #1738: D2Win.dll 0x6F9AA380 in-game font set includes font42 (3), fontformal10 (4), fontformal11 (8), fontingamechat (13)

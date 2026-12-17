@@ -198,12 +198,13 @@ describe('Authentic D2 v1.13c Skill Tree Panel Layout & Alignment', () => {
       SKILL_PANEL_ORIGIN.y + 50,
       expect.objectContaining({ font: 'font8', color: 'gold', align: 'center' }),
     )
+    // D2Client.dll 0x6FB28AA0: remaining skill points counter is white unless STATE_UNINTERRUPTABLE (54) or pending allocation.
     expect(mockFont.drawText).toHaveBeenCalledWith(
       mockCtx,
       '12',
       SKILL_PANEL_ORIGIN.x + 276,
       SKILL_PANEL_ORIGIN.y + 78,
-      expect.objectContaining({ font: 'font16', color: 'red', align: 'center' }),
+      expect.objectContaining({ font: 'font16', color: 'white', align: 'center' }),
     )
 
     // Redundant bottom skillpoints.png banner is NOT drawn
@@ -305,21 +306,30 @@ describe('Authentic D2 v1.13c Skill Tree Panel Layout & Alignment', () => {
     panel.hardPoints.set(37, 1) // Warmth: hard = 1, bonus = 0 -> total = 1
     panel.bonusLevels.set(41, 2) // Inferno: hard = 0, bonus = +2 -> unlearned (empty)
 
+    // D2Client.dll 0x6FB28820: font16 for total <= 9 (fontformal10 with xShift -4 for > 9); 0-hard-point staffmods still display.
     expect(SkillTreePanel.formatSkillSocketLabel(1, 2)).toEqual({
       text: '3',
-      font: 'font8',
+      font: 'font16',
       color: 'blue',
+      xShift: 0,
     })
     expect(SkillTreePanel.formatSkillSocketLabel(1, 0)).toEqual({
       text: '1',
-      font: 'font8',
+      font: 'font16',
       color: 'white',
+      xShift: 0,
     })
-    expect(SkillTreePanel.formatSkillSocketLabel(0, 2)).toBeNull()
+    expect(SkillTreePanel.formatSkillSocketLabel(0, 2)).toEqual({
+      text: '2',
+      font: 'font16',
+      color: 'blue',
+      xShift: 0,
+    })
+    expect(SkillTreePanel.formatSkillSocketLabel(0, 0)).toBeNull()
 
     expect(panel.formatSkillSocketLabel(36)).toBe('3')
     expect(panel.formatSkillSocketLabel(37)).toBe('1')
-    expect(panel.formatSkillSocketLabel(41)).toBe('')
+    expect(panel.formatSkillSocketLabel(41)).toBe('2')
 
     const mockCtx = {
       save: vi.fn(),
@@ -349,26 +359,27 @@ describe('Authentic D2 v1.13c Skill Tree Panel Layout & Alignment', () => {
     const warmthPos = SkillTreePanel.nodeScreenPos(panel.getSkillTree().find(n => n.skillId === 37)!)
     const infernoPos = SkillTreePanel.nodeScreenPos(panel.getSkillTree().find(n => n.skillId === 41)!)
 
+    // D2Client.dll 0x6FB28A88..0x6FB28A90: `D2Win.#10150` (`DrawText`) left-aligns socket label at `ebx + 0x30`.
     expect(mockFont.drawText).toHaveBeenCalledWith(
       mockCtx,
       '3',
-      fbPos.x + 51,
-      fbPos.y + 59,
-      expect.objectContaining({ font: 'font8', color: 'blue', align: 'center' }),
+      fbPos.x + 48,
+      fbPos.y + 60,
+      expect.objectContaining({ font: 'font16', color: 'blue', align: 'left' }),
     )
     expect(mockFont.drawText).toHaveBeenCalledWith(
       mockCtx,
       '1',
-      warmthPos.x + 51,
-      warmthPos.y + 59,
-      expect.objectContaining({ font: 'font8', color: 'white', align: 'center' }),
+      warmthPos.x + 48,
+      warmthPos.y + 60,
+      expect.objectContaining({ font: 'font16', color: 'white', align: 'left' }),
     )
-    expect(mockFont.drawText).not.toHaveBeenCalledWith(
+    expect(mockFont.drawText).toHaveBeenCalledWith(
       mockCtx,
-      expect.anything(),
-      infernoPos.x + 51,
-      infernoPos.y + 59,
-      expect.anything(),
+      '2',
+      infernoPos.x + 48,
+      infernoPos.y + 60,
+      expect.objectContaining({ font: 'font16', color: 'blue', align: 'left' }),
     )
   })
 })
@@ -563,12 +574,11 @@ describe('Issue #864: 1.13c 100% Opaque Dimmed Skill Icons (D2Client.dll 0x6FB28
     // Fire Wall (51): reqLevel 18 > charLevel 12 -> canAllocate == false -> dimmed
     expect(panel.canAllocate(51)).toBe(false)
     expect(panel.isSkillDimmed(51)).toBe(true)
-    // Learned skill that cannot currently be allocated further (e.g. charLevel < reqLevel + hardPoints):
-    // Blaze (46) with hard = 1 at charLevel 12 requires charLevel 13 for next point -> canAllocate(46) == false,
-    // but hard > 0 so it remains bright (not dimmed) per #864 spec!
+    // D2Client.dll 0x6FB2896B: when unspentSkillPoints > 0, ANY non-allocatable skill is dimmed even if hard > 0
+    // (Blaze hard = 1 at charLevel 12 requires charLevel 13 for next point -> canAllocate == false -> dimmed).
     panel.hardPoints.set(46, 1)
     expect(panel.canAllocate(46)).toBe(false)
-    expect(panel.isSkillDimmed(46)).toBe(false)
+    expect(panel.isSkillDimmed(46)).toBe(true)
   })
 
   it('falls back to opaque #696969 source-atop tint when canvas mock lacks getImageData', () => {

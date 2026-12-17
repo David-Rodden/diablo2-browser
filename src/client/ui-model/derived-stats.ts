@@ -257,6 +257,8 @@ function extractItemAndSocketStats(
   const filteredItemStats: ItemStat[] = []
 
   const skipPlaceholderOnNonArmor = kind !== 'armor' && isDefaultPlaceholderArmorStat(item, rawList)
+  let itemHasPoison = false
+  let itemHasExplicitPoisCount = false
   if (!skipPlaceholderOnNonArmor) {
     for (const raw of rawList) {
       const statId = Number(raw.statId ?? (raw as any).id ?? -1)
@@ -273,7 +275,17 @@ function extractItemAndSocketStats(
         consumedArmorStat = true
         continue
       }
+      if ((statId === 57 || statId === 58) && value !== 0) itemHasPoison = true
+      if (statId === 326 && value > 0) itemHasExplicitPoisCount = true
       filteredItemStats.push({ statId, param, value })
+    }
+  }
+  // D2Common.dll 0x6FD7B8CC..0x6FD7B913 (`ItemStatCost.txt` row 326 `poison_count`, `Saved=0`):
+  // synthesize +1 runtime STAT_POISON_COUNT per poison-bearing item when not explicitly serialized.
+  if (!itemHasExplicitPoisCount) {
+    const pCount = (item as { poisonCount?: number }).poisonCount ?? (itemHasPoison ? 1 : 0)
+    if (pCount > 0) {
+      filteredItemStats.push({ statId: 326, param: 0, value: pCount })
     }
   }
 
@@ -284,12 +296,16 @@ function extractItemAndSocketStats(
     const childRawStats = Array.isArray(child.stats) ? child.stats : []
     const isChildPlaceholder = isDefaultPlaceholderArmorStat(child, childRawStats)
     const effectiveChildStats = isChildPlaceholder ? [] : childRawStats
+    let childHasPoison = false
+    let childHasExplicitPoisCount = false
     if (effectiveChildStats.length > 0) {
       for (const s of effectiveChildStats) {
         const sid = Number(s.statId ?? (s as any).id ?? -1)
         const param = Number(s.param ?? 0)
         const value = Number(s.value ?? 0)
         if (sid >= 0 && Number.isFinite(value)) {
+          if ((sid === 57 || sid === 58) && value !== 0) childHasPoison = true
+          if (sid === 326 && value > 0) childHasExplicitPoisCount = true
           filteredItemStats.push({ statId: sid, param, value })
         }
       }
@@ -303,8 +319,18 @@ function extractItemAndSocketStats(
               ? gemDef.shieldMods
               : gemDef.helmMods
         for (const m of mods) {
-          filteredItemStats.push(...gemModToItemStats(m))
+          for (const st of gemModToItemStats(m)) {
+            if ((st.statId === 57 || st.statId === 58) && st.value !== 0) childHasPoison = true
+            if (st.statId === 326 && st.value > 0) childHasExplicitPoisCount = true
+            filteredItemStats.push(st)
+          }
         }
+      }
+    }
+    if (!childHasExplicitPoisCount) {
+      const cpCount = (child as { poisonCount?: number }).poisonCount ?? (childHasPoison ? 1 : 0)
+      if (cpCount > 0) {
+        filteredItemStats.push({ statId: 326, param: 0, value: cpCount })
       }
     }
   }
@@ -871,9 +897,11 @@ export function computeEffectiveMercenaryStats(
   let totalMagMax = 0
   let totalColdMin = 0
   let totalColdMax = 0
-  let offWeapPoisRateMin = 0
-  let offWeapPoisRateMax = 0
-  let offWeapPoisFrames = 0
+  let poisRateMinSum = 0
+  let poisRateMaxSum = 0
+  let poisFramesSum = 0
+  let poisOverrideFramesSum = 0
+  let poisCountSum = 0
   let mercW1: WeaponHandSummary | null = null
   let mercW2: WeaponHandSummary | null = null
 
@@ -1018,13 +1046,19 @@ export function computeEffectiveMercenaryStats(
           totalColdMax += st.value
           break
         case 57:
-          if (kind !== 'weapon') offWeapPoisRateMin += st.value
+          poisRateMinSum += st.value
           break
         case 58:
-          if (kind !== 'weapon') offWeapPoisRateMax += st.value
+          poisRateMaxSum += st.value
           break
         case 59:
-          if (kind !== 'weapon') offWeapPoisFrames += st.value
+          poisFramesSum += st.value
+          break
+        case 101:
+          poisOverrideFramesSum += st.value
+          break
+        case 326:
+          poisCountSum += st.value
           break
       }
     }
@@ -1123,11 +1157,12 @@ export function computeEffectiveMercenaryStats(
   const explicitLife = readRawStat(6, 'life') ?? readRawStat(6, 'hp')
   const normExplicitLife =
     explicitLife !== undefined ? normalizeItemPoolStat(explicitLife) : undefined
+  // D2Client.dll 0x6FB3EB17..0x6FB3EB2B: integer truncation (no Math.round) of (rosterPct * maxLife) / scale.
   const hp = mercRaw.isDead
     ? 0
     : normExplicitLife !== undefined && normExplicitLife > 0
       ? Math.min(maxHp, normExplicitLife)
-      : Math.max(0, Math.min(maxHp, Math.round((Math.max(0, rawLifePct) / lifePctScale) * maxHp)))
+      : Math.max(0, Math.min(maxHp, Math.trunc((Math.max(0, rawLifePct) * maxHp) / lifePctScale)))
 
   // Defense
   const explicitMercDef = readRawStat(31, 'defense') ?? 0
@@ -1238,23 +1273,26 @@ export function computeEffectiveMercenaryStats(
     Math.floor(((baseMaxDamage + wAddedMax + globalMaxDmg) * (100 + totalEdMax)) / 100) +
     totalFlat111
 
-  // Poison damage calculation
-  const effOffPoisFrames =
-    offWeapPoisFrames > 0
-      ? offWeapPoisFrames
-      : offWeapPoisRateMin > 0 || offWeapPoisRateMax > 0
-        ? 50
-        : 0
-  const offPoisMin =
-    effOffPoisFrames > 0 && offWeapPoisRateMin >= 16
-      ? Math.floor((offWeapPoisRateMin * effOffPoisFrames + 128) / 256)
-      : offWeapPoisRateMin
-  const offPoisMax =
-    effOffPoisFrames > 0 && offWeapPoisRateMax >= 16
-      ? Math.floor((offWeapPoisRateMax * effOffPoisFrames + 128) / 256)
-      : Math.max(offPoisMin, offWeapPoisRateMax)
-  const totalPoisMin = (primaryW?.elemPoisTotalMin ?? 0) + offPoisMin
-  const totalPoisMax = (primaryW?.elemPoisTotalMax ?? 0) + offPoisMax
+  // Poison damage calculation (`D2Client.dll 0x6FB3EDD8..0x6FB3EE52`):
+  // - len = stat(0x65=101) > 0 ? stat(101) : trunc(stat(0x3B=59) / max(1, stat(0x146=326)))
+  // - poisMin = (rateMin * len) >> 8, poisMax = (rateMax * len) >> 8 (sar 8, no rounding bias, no default 50 frames)
+  const totalPoisRateMin = (readRawStat(57, 'poisonMinDamage') ?? 0) + poisRateMinSum
+  const totalPoisRateMax = (readRawStat(58, 'poisonMaxDamage') ?? 0) + poisRateMaxSum
+  const totalPoisFrames = (readRawStat(59, 'poisonLength') ?? 0) + poisFramesSum
+  const totalPoisOverrideFrames =
+    (readRawStat(101, 'skillPoisonOverrideLength') ?? 0) + poisOverrideFramesSum
+  const totalPoisCount = (readRawStat(326, 'poisonCount') ?? 0) + poisCountSum
+  const hasPoisonDmg = totalPoisRateMin !== 0 || totalPoisRateMax !== 0
+  let totalPoisMin = 0
+  let totalPoisMax = 0
+  if (hasPoisonDmg) {
+    const effPoisLen =
+      totalPoisOverrideFrames > 0
+        ? totalPoisOverrideFrames
+        : Math.trunc(totalPoisFrames / Math.max(1, totalPoisCount))
+    totalPoisMin = (totalPoisRateMin * effPoisLen) >> 8
+    totalPoisMax = (totalPoisRateMax * effPoisLen) >> 8
+  }
 
   // Total elemental & poison damage
   const effFireMax = Math.max(totalFireMin, totalFireMax)
@@ -1285,22 +1323,30 @@ export function computeEffectiveMercenaryStats(
   } else if (lEdMin < 0 || lEdMax < 0) {
     damageColor = 'red'
   }
-  // 3. Elemental & poison priority override (0x6fb3ed93..0x6fb3ee02):
-  // Poison (2=green) > Cold (3=blue) > Magic (8=orange) > Lightning (9=yellow) > Fire (1=red)
-  if (totalPoisMax > 0 || totalPoisMin > 0) {
+  // 3. Elemental & poison priority override (`D2Client.dll 0x6FB3ED28..0x6FB3EE48`):
+  // Poison (2=green) > Cold (3=blue) > Magic (3=blue) > Lightning (9=yellow) > Fire (1=red)
+  if (hasPoisonDmg) {
     damageColor = 'green'
   } else if (effColdMax > 0 || totalColdMin > 0) {
     damageColor = 'blue'
   } else if (effMagMax > 0 || totalMagMin > 0) {
-    damageColor = 'orange'
+    damageColor = 'blue'
   } else if (effLtngMax > 0 || totalLtngMin > 0) {
     damageColor = 'yellow'
   } else if (effFireMax > 0 || totalFireMin > 0) {
     damageColor = 'red'
   }
 
-  // Resistances (`tableBaseResist` + difficulty penalty + gear/sockets/auras, clamped to `[-100, min(95, 75 + maxAdd)]`)
-  const diffPenalty = RESIST_PENALTY_BY_DIFFICULTY[world.difficulty] ?? 0
+  // Resistances (`D2Client.dll 0x6FB3EF7B..0x6FB3EFA2`):
+  // LoD applies DifficultyLevels resist penalty (0 / -40 / -100); Classic subtracts 20 (NM) / 50 (Hell).
+  const diffPenalty =
+    world.expansion === false
+      ? world.difficulty === 2
+        ? -50
+        : world.difficulty === 1
+          ? -20
+          : 0
+      : (RESIST_PENALTY_BY_DIFFICULTY[world.difficulty] ?? 0)
   const maxFireResist = Math.min(95, 75 + maxFireAdd)
   const maxColdResist = Math.min(95, 75 + maxColdAdd)
   const maxLightResist = Math.min(95, 75 + maxLightAdd)

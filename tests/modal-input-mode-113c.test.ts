@@ -42,12 +42,27 @@ describe('modal input mode (stash/cube/shop/NPC dialog)', () => {
     expect(hudManager.helpOverlayOpen).toBe(false)
   })
 
-  it('still dispatches the dwAllowInModal commands: show belt, swap weapons', () => {
+  it('dispatches dwAllowInModal commands (show belt in stash; swap weapons blocked by 0x6FAEA9D2 in stash, allowed in cube modal)', () => {
     const { hudManager, mapper, sent } = setup()
+    // 1. In stash modal (UI[0x19], 0x6FBCC434 == 2): showBelt (cmd 22, dwAllowInModal = 1) runs when a
+    //    belt (`ITYPE_BELT`, 0x13) is equipped in bodyLoc=8 (D2Client.dll 0x6FAEB300..0x6FAEB32A),
+    //    while swapWeapons (cmd 44, fnDown = 0x6FAEA9C0) is explicitly blocked by 0x6FAEA9D2 (`UI[0x19] != 0`).
+    hudManager.belt.setEquippedBelt('lbl')
     hudManager.toggleLeftPanel('stash')
     mapper.handleKeyDown({ key: '`', code: 'Backquote' })
     expect(hudManager.belt.lockedOpen).toBe(true)
     mapper.handleKeyDown({ key: 'w', code: 'KeyW' }, 10_000)
+    expect(sent.some((c) => c.type === 'SwapWeapons')).toBe(false)
+
+    // 2. In cube modal (UI[0x1A], 0x6FBCC434 == 2 per 0x6FB72037): non-modal commands like C are still
+    //    blocked, while dwAllowInModal = 1 lets W reach 0x6FAEA9C0 -> 0x6FB40F60 (which only blocks
+    //    UI[0x0C] vendor, UI[0x17] trade, and UI[0x19] stash) and emit SwapWeapons (C2S 0x60).
+    hudManager.toggleLeftPanel('stash')
+    hudManager.toggleLeftPanel('cube')
+    expect(hudManager.leftPanel).toBe('cube')
+    mapper.handleKeyDown({ key: 'c', code: 'KeyC' }, 10_500)
+    expect(hudManager.leftPanel).toBe('cube')
+    mapper.handleKeyDown({ key: 'w', code: 'KeyW' }, 11_000)
     expect(sent.some((c) => c.type === 'SwapWeapons')).toBe(true)
   })
 

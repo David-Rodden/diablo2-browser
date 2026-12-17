@@ -183,8 +183,11 @@ describe('Issue #1622: Barkscroll (Scroll of Inifuss) 1.13c layout and animation
     const order: [number, number, number, number, number] = [2, 4, 0, 3, 1]
     hud.openBarkscroll(true, order)
 
-    // Initial tick (t = 1000ms -> animFrame = 1, step 0 delta = 1 at stoneIdx = order[0] = 2):
-    const firstDraws = render(1000)
+    // D2Client.dll 0x6FB2CC60: initial draw stamps tick with animFrame = 0 (no rune/glow yet);
+    // first 50ms tick advances animFrame = 1 (step 0 delta = 1 at stoneIdx = order[0] = 2).
+    const initDraws = render(1000)
+    expect(initDraws.filter((d) => d.kind === 'rune')).toHaveLength(0)
+    const firstDraws = render(1050)
     const firstRunes = firstDraws.filter((d) => d.kind === 'rune')
     const firstGlows = firstDraws.filter((d) => d.kind === 'glow')
     expect(firstRunes).toEqual([
@@ -208,14 +211,14 @@ describe('Issue #1622: Barkscroll (Scroll of Inifuss) 1.13c layout and animation
       },
     ])
 
-    // Advance in 50ms increments past all 5 step thresholds and 20-frame glows (70 ticks total):
-    for (let tick = 1; tick <= 70; tick++) {
+    // Advance in 50ms increments past all 5 step thresholds and 20-frame glows (71 ticks total):
+    for (let tick = 2; tick <= 71; tick++) {
       render(1000 + tick * 50)
     }
 
     // After all 5 glows complete (delta > 20 for all 5 steps), glows are gone and all 5 numerals 1..5
     // remain permanently visible at 100% alpha at their mapped stone positions:
-    const finalDraws = render(1000 + 71 * 50)
+    const finalDraws = render(1000 + 72 * 50)
     expect(finalDraws.filter((d) => d.kind === 'glow')).toHaveLength(0)
     expect(finalDraws.filter((d) => d.kind === 'rune')).toEqual(
       order.map((stoneIdx, stepIdx) => ({

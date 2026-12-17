@@ -28,6 +28,7 @@ import { requireTbl, type TblLang } from '../i18n/lang.ts'
 import { LineGlide } from './line-glide.ts'
 import { drawXpBar, drawXpGains } from './xp-bar.ts'
 import { drawToasts } from './toasts.ts'
+import { isUseItemPanel } from './panels/panel-layout-constants.ts'
 import { drawLowLifeWarning, lowLifeIntensity } from './low-life-warning.ts'
 import type { AutomapHudFootprint } from './minimap.ts'
 import { drawAutoCombatBadge } from './auto-combat-badge.ts'
@@ -41,6 +42,9 @@ import {
   OVERHEAD_BUBBLE_BASELINE_OFFSET_Y,
   computeChatOverlayLayout113c,
   computeOverheadBubbleLayout113c,
+  computeStandaloneBannerLayout113c,
+  isStandaloneBannerDrawn113c,
+  standaloneBannerLifetimeMs113c,
   resolveOverheadBubbleOverlap113c,
   resolveOverheadBubbleText113c,
   wrapChatText113c,
@@ -417,60 +421,101 @@ export function renderHudFrame(
   const automapFootprint = internal.callbacks.onRenderAutomapOverlay?.(ctx, hud.font, profile.width, profile.height) ?? null
 
   // 0b. Top-Left Mercenary Portrait & Life Bar (R3.3) + Summoned Minions + Party Mini-Portraits (R5.1)
-  if (!hud.tradeHallMode && hud.leftPanel === 'none' && hud.showPartyPortraits !== false) {
+  // D2Client.dll 0x6FB0C7F0 / 0x6FB0BA90 / 0x6FB0C3D0:
+  // portraitDisplayMode113c (`[0x6FBCC284]`): 0 = all, 1 = merc/summons only (party hidden), 2 = all hidden.
+  const portraitMode =
+    hud.portraitDisplayMode113c ?? (hud.showPartyPortraits === false ? 2 : 0)
+  if (!hud.tradeHallMode && hud.leftPanel === 'none' && portraitMode !== 2) {
     const atlasImg = internal.images.get('portraitsAtlas')
-    let slotX = 16
+    // D2Client.dll 0x6FB0C7F0 (portrait strip dispatcher): `nX = 0x0F` (0x6FB0C817), label `nY = 0x48`
+    // (0x6FB0C80B), stagger 0 (0x6FB0C813); calls 0x6FB0BA90 (party) FIRST (0x6FB0C991), then 0x6FB0B930
+    // (hireling, 0x6FB0C9A7), then the PetType loop. The DC6 cel is drawn at `x = nX` (bottom y = 0x3C = 60,
+    // height 41 => y = 19..60), while the 46x5 life bar (`0x6FB0B5A0`) sits ABOVE the cel at y = 14..19.
+    let slotX = PORTRAIT_STRIP_FIRST_FRAME_X_113C
 
-    // 1. Mercenary (slot 0 — Hireables.cpp 0x6fb0b5a0: only living mercenary in g_pRosterPetList)
+    // 1. Allied party members (`0x6FB0BA90`): skipped when portraitMode !== 0 (`0x6FB0BAF5`).
+    const samePartyAllies = portraitMode === 0 ? getPortraitStripPartyAllies113c(hud) : []
+    let labelStagger = 0
+    for (let idx = 0; idx < samePartyAllies.length; idx++) {
+      const member = samePartyAllies[idx]!
+      const lifePct = Number(member.lifePct ?? 100)
+      ctx.fillStyle = 'rgba(16, 16, 20, 0.82)'
+      ctx.fillRect(slotX, 13, 48, 48)
+      ctx.strokeStyle = member.hostile ? '#c02020' : '#7a6840'
+      ctx.strokeRect(slotX + 0.5, 13.5, 47, 47)
+
+      drawPortraitLifeBar113c(ctx, slotX + 1, lifePct)
+
+      const classIcon = member.portraitIcon || resolvePlayerClassPortraitIcon(member.charClass)
+      const mRect =
+        internal.portraitRects[classIcon] || internal.portraitRects[String(classIcon).toLowerCase()]
+      if (mRect && atlasImg) {
+        ctx.save()
+        ctx.globalAlpha = 0.5
+        ctx.drawImage(atlasImg, mRect.x, mRect.y, mRect.w, mRect.h, slotX + 1, 19, 46, 41)
+        ctx.restore()
+      }
+
+      const memberName = String(member.name || `P${member.unitId ?? idx + 1}`)
+      // 0x6FB0AC70 centres the label on nX + 0x16; nX is the cel X (slotX + 1)
+      hud.font.drawText(ctx, memberName, slotX + 1 + 0x16, 0x48 + labelStagger, {
+        font: 'font6',
+        color: 'white',
+        align: 'center',
+      })
+      labelStagger = labelStagger === 0 ? 0x0a : 0
+      slotX += PORTRAIT_STRIP_STRIDE_113C
+    }
+
+    // 2. Mercenary (`0x6FB0B930` -> `0x6FB0B5A0`: only living mercenary in `g_pRosterPetList`)
     if (hud.merc && !hud.merc.isDead) {
       const mercLabel = internal.resolveLocalizedMercLabel(hud.merc, hud.lang)
-      hud.font.drawText(ctx, mercLabel, slotX + 24, 10, {
+      hud.font.drawText(ctx, mercLabel, slotX + 24, 9, {
         font: 'font6',
         color: 'gold',
         align: 'center',
         shadow: true,
       })
 
-      const hpRatio = Math.max(
-        0,
-        Math.min(1, Number(hud.merc.hp ?? 0) / Math.max(1, Number(hud.merc.maxHp ?? 1))),
-      )
+      const hpPct =
+        (Number(hud.merc.hp ?? 0) * 100) / Math.max(1, Number(hud.merc.maxHp ?? 1))
       ctx.fillStyle = 'rgba(16, 16, 20, 0.85)'
-      ctx.fillRect(slotX, 16, 48, 48)
+      ctx.fillRect(slotX, 13, 48, 48)
       ctx.strokeStyle = '#8b7344'
-      ctx.strokeRect(slotX + 0.5, 16.5, 47, 47)
+      ctx.strokeRect(slotX + 0.5, 13.5, 47, 47)
+
+      drawPortraitLifeBar113c(ctx, slotX + 1, hpPct)
 
       const iconKey = String(hud.merc.iconKey || resolveMercPortraitIcon(hud.merc.classId))
       const pRect = internal.portraitRects[iconKey] || internal.portraitRects[iconKey.toLowerCase()]
       if (pRect && atlasImg) {
-        ctx.drawImage(atlasImg, pRect.x, pRect.y, pRect.w, pRect.h, slotX + 1, 17, 46, 41)
+        ctx.drawImage(atlasImg, pRect.x, pRect.y, pRect.w, pRect.h, slotX + 1, 19, 46, 41)
       }
-
-      // 1.13c Hireables.cpp (0x6fb0b5a0): 46x5 life bar inside bottom slot of 48x48 portrait frame
-      ctx.fillStyle = '#181818'
-      ctx.fillRect(slotX + 1, 58, 46, 5)
-      ctx.fillStyle = hpRatio >= 0.5 ? '#20a020' : hpRatio >= 0.25 ? '#d0a020' : '#c02020'
-      ctx.fillRect(slotX + 1, 58, Math.round(46 * hpRatio), 5)
       slotX += 56
     }
 
-    // 2. Summoned Minions (PetType.txt & Hireables.cpp)
+    // 3. Summoned Minions (PetType.txt & `0x6FB0B890` -> `0x6FB0B5A0`)
     if (hud.summonPortraits && hud.summonPortraits.length > 0) {
       for (let sIdx = 0; sIdx < hud.summonPortraits.length; sIdx++) {
         const summon = hud.summonPortraits[sIdx]
         if (!summon) continue
         const sLabel = String(summon.label || '')
-        hud.font.drawText(ctx, sLabel, slotX + 24, 10, {
+        hud.font.drawText(ctx, sLabel, slotX + 24, 9, {
           font: 'font6',
           color: 'white',
           align: 'center',
         })
 
+        const sFrameY = summon.drawHp ? 13 : 18
         const sFrameH = summon.drawHp ? 48 : 43
         ctx.fillStyle = 'rgba(16, 16, 20, 0.85)'
-        ctx.fillRect(slotX, 16, 48, sFrameH)
+        ctx.fillRect(slotX, sFrameY, 48, sFrameH)
         ctx.strokeStyle = '#6c5838'
-        ctx.strokeRect(slotX + 0.5, 16.5, 47, sFrameH - 1)
+        ctx.strokeRect(slotX + 0.5, sFrameY + 0.5, 47, sFrameH - 1)
+
+        if (summon.drawHp) {
+          drawPortraitLifeBar113c(ctx, slotX + 1, Number(summon.lifePct ?? 100))
+        }
 
         if (summon.customPortrait) {
           ctx.drawImage(
@@ -480,7 +525,7 @@ export function renderHudFrame(
             summon.customPortrait.width,
             summon.customPortrait.height,
             slotX + 1,
-            17,
+            19,
             46,
             41,
           )
@@ -489,69 +534,17 @@ export function renderHudFrame(
             internal.portraitRects[summon.iconKey] ||
             internal.portraitRects[String(summon.iconKey).toLowerCase()]
           if (sRect && atlasImg) {
-            ctx.drawImage(atlasImg, sRect.x, sRect.y, sRect.w, sRect.h, slotX + 1, 17, 46, 41)
+            ctx.drawImage(atlasImg, sRect.x, sRect.y, sRect.w, sRect.h, slotX + 1, 19, 46, 41)
           }
         }
 
-        if (summon.drawHp) {
-          const sLifeRatio = Math.max(0, Math.min(1, Number(summon.lifePct ?? 100) / 100))
-          ctx.fillStyle = '#181818'
-          ctx.fillRect(slotX + 1, 58, 46, 5)
-          ctx.fillStyle = sLifeRatio >= 0.5 ? '#20a020' : sLifeRatio >= 0.25 ? '#d0a020' : '#c02020'
-          ctx.fillRect(slotX + 1, 58, Math.round(46 * sLifeRatio), 5)
-        }
-
         if (summon.iconType === 2 || summon.count > 1) {
-          hud.font.drawText(ctx, String(summon.count), slotX + 4, 28, {
+          hud.font.drawText(ctx, String(summon.count), slotX + 4, 30, {
             font: 'font6',
             color: 'white',
             align: 'left',
           })
         }
-        slotX += 56
-      }
-    }
-
-    // 3. Allied Party Members (Only in same party, excluding self and unpartied players)
-    if (hud.partyMembers.length > 0) {
-      for (let idx = 0; idx < hud.partyMembers.length; idx++) {
-        const member = hud.partyMembers[idx]
-        if (!member) continue
-        if (member.isSelf === true) continue
-        const isExplicitUnpartied =
-          member.partyId === 0xffff && (member.partyState === 'none' || member.partyState === 0)
-        if (isExplicitUnpartied) continue
-
-        const memberName = String(member.name || `P${member.unitId ?? idx + 1}`)
-        hud.font.drawText(ctx, memberName, slotX + 24, 10, {
-          font: 'font6',
-          color: 'white',
-          align: 'center',
-        })
-
-        const lifeRatio = Math.max(0, Math.min(1, Number(member.lifePct ?? 100) / 100))
-        ctx.fillStyle = 'rgba(16, 16, 20, 0.82)'
-        ctx.fillRect(slotX, 16, 48, 48)
-        ctx.strokeStyle = member.hostile ? '#c02020' : '#7a6840'
-        ctx.strokeRect(slotX + 0.5, 16.5, 47, 47)
-
-        const classIcon = member.portraitIcon || resolvePlayerClassPortraitIcon(member.charClass)
-        const mRect =
-          internal.portraitRects[classIcon] || internal.portraitRects[String(classIcon).toLowerCase()]
-        if (mRect && atlasImg) {
-          ctx.drawImage(atlasImg, mRect.x, mRect.y, mRect.w, mRect.h, slotX + 1, 17, 46, 41)
-        }
-
-        ctx.fillStyle = '#181818'
-        ctx.fillRect(slotX + 1, 58, 46, 5)
-        ctx.fillStyle = member.hostile
-          ? '#c02020'
-          : lifeRatio >= 0.5
-            ? '#20a020'
-            : lifeRatio >= 0.25
-              ? '#d0a020'
-              : '#c02020'
-        ctx.fillRect(slotX + 1, 58, Math.round(46 * lifeRatio), 5)
         slotX += 56
       }
     }
@@ -641,35 +634,66 @@ export function renderHudFrame(
     ctx.restore()
   }
 
-  // 0d. Hovered NPC / Object Overhead Name Label (`D2Client.dll` `0x6fb70920` world-space overhead text)
-  if (hud.hoveredNpcLabel && !hud.worldPanels.npcMenu) {
-    const { text, screenX, screenY } = hud.hoveredNpcLabel
-    // Suppress only if the label's screen position falls directly inside an open npcSpeech box
-    const overlapsSpeech =
-      Boolean(hud.worldPanels.npcSpeech) &&
-      screenX >= 200 &&
-      screenX <= 600 &&
-      screenY >= 50 &&
-      screenY <= 300
-    if (text && !overlapsSpeech) {
+  // 0d. Hovered NPC / Object Overhead Name Label (`D2Client.dll` `0x6FB70C70` / `0x6FB70D30`, `D2Win.dll` `#10110`)
+  //     Per-category gating: `[0x6FBC3A68]` (`npcSpeech`) suppresses town NPCs (`0x6FB70C82`) and
+  //     objects (`0x6FB7102C`) only; `[0x6FBC9721]` (`npcMenu`) suppresses NPCs, objects, and
+  //     merc/shadow (`0x6FB707C3`). Remote players, Decoy, and warps stay visible.
+  if (hud.hoveredNpcLabel) {
+    const { text, screenX, screenY, color, hpRatio128, category } = hud.hoveredNpcLabel
+    const isNpcOrObj = category === undefined || category === 'npc' || category === 'object'
+    const suppressedBySpeech = Boolean(hud.worldPanels.npcSpeech) && isNpcOrObj
+    const suppressedByMenu = Boolean(hud.worldPanels.npcMenu) && (isNpcOrObj || category === 'merc')
+    if (text && !suppressedBySpeech && !suppressedByMenu) {
       ctx.save()
-      const boxW = Math.max(48, hud.font.measureText(text, 'font16') + 16)
-      const boxH = 20
-      const boxX = Math.round(screenX - boxW / 2)
-      const boxY = Math.round(screenY - boxH + 4)
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.72)'
-      ctx.fillRect(boxX, boxY, boxW, boxH)
-      hud.font.drawText(ctx, text, Math.round(screenX), Math.round(screenY), {
-        font: 'font16',
-        color: 'gold',
-        align: 'center',
-      })
+      const canvasW = profile.width
+      const canvasH = profile.height
+      const lines = text.split('\n')
+      const lineH = hud.lang === 'ENG' ? 16 : 14
+      let maxLineW = 0
+      for (const line of lines) {
+        const w = hud.font.measureText(line, 'font16')
+        if (w > maxLineW) maxLineW = w
+      }
+      const boxW = maxLineW + 8
+      const boxH = lineH * lines.length
+      const boxX = Math.max(0, Math.min(Math.max(0, canvasW - boxW), Math.round(screenX - boxW / 2)))
+      const rawBoxY = Math.round(screenY - boxH + 4)
+      const boxY = Math.max(0, Math.min(Math.max(0, canvasH - boxH - 5), rawBoxY))
+      // D2Win.dll 0x6F8F34A3..0x6F8F3508 (`DrawPopupText` / `#10070`): non-overlapping health fill
+      // `nearest(0x50, 0, 0)` = RGB(92, 0, 0) mode 1 (50%) on left, black mode 2 (75%) on remainder.
+      const clamped =
+        hpRatio128 !== undefined && hpRatio128 > 0
+          ? Math.max(0, Math.min(128, Math.trunc(hpRatio128)))
+          : 0
+      const fillW = clamped > 0 ? Math.max(0, Math.min(boxW, (boxW * clamped) >> 7)) : 0
+      if (fillW > 0) {
+        ctx.fillStyle = 'rgba(92, 0, 0, 0.5)'
+        ctx.fillRect(boxX, boxY, fillW, boxH)
+      }
+      if (boxW - fillW > 0) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.75)'
+        ctx.fillRect(boxX + fillW, boxY, boxW - fillW, boxH)
+      }
+      for (let li = 0; li < lines.length; li++) {
+        hud.font.drawText(
+          ctx,
+          lines[li]!,
+          boxX + Math.round(boxW / 2),
+          boxY + li * lineH + Math.round(lineH * 0.75),
+          {
+            font: 'font16',
+            color: color ?? 'white',
+            align: 'center',
+          },
+        )
+      }
       ctx.restore()
     }
   }
 
   // 0e. Unit Overhead Speech Bubbles (`D2Client.dll` `0x6fb2ca40` `MSG_DrawOverheadSpeech` & `0x6fb2af20` `MSG_ResolveOverheadOverlap`)
   hud.renderOverheadSpeechBubbles(ctx, nowMs)
+  renderStandaloneObjectBanner(hud, ctx, nowMs)
 
   if (hud.messageLogEntries.length > 0 && hud.worldPanels.messageLogEntries.length === 0) {
     hud.worldPanels.messageLogEntries = hud.messageLogEntries
@@ -715,7 +739,12 @@ export function renderHudFrame(
       hud.leftPanel === 'trade' &&
       !hud.trade?.active &&
       (hud.trade?.pendingModal === 'wait' || hud.trade?.pendingModal === 'request')
-    if (hud.leftPanel !== 'hire' && hud.leftPanel !== 'msg' && !isPendingTradeOnly) {
+    if (
+      hud.leftPanel !== 'hire' &&
+      hud.leftPanel !== 'msg' &&
+      !isPendingTradeOnly &&
+      !isUseItemPanel(hud.leftPanel)
+    ) {
       ctx.translate(deltaLeft, panelOffsetY)
     }
     if (hud.partyMembers.length > 0 && hud.worldPanels.partyMembers.length === 0) {
@@ -753,12 +782,14 @@ export function renderHudFrame(
           vendorBgImg: internal.images.get('vendorBg') ?? null,
           vendorTabsImg: internal.images.get('vendorTabs') ?? null,
           buySellBtnImg: internal.images.get('buySellBtn') ?? null,
+          goldCoinBtnImg: internal.images.get('goldCoinBtn') ?? null,
           miniConvertImg: internal.images.get('miniConvert') ?? null,
           questsAtlasImg: internal.images.get('questsAtlas') ?? null,
           itemsAtlasImg: internal.images.get('itemsAtlas') ?? null,
           waypointTabsImg: internal.images.get('waypointTabs') ?? null,
           waypointIconsImg: internal.images.get('waypointIcons') ?? null,
           questTabsImg: internal.images.get('questTabs') ?? null,
+          questTabsClassicImg: internal.images.get('questTabsClassic') ?? null,
           questSocketsImg: internal.images.get('questSockets') ?? null,
           questLastImg: internal.images.get('questLast') ?? null,
           scroinBgImg: internal.images.get('scroinBg') ?? null,
@@ -819,12 +850,14 @@ export function renderHudFrame(
           vendorBgImg: internal.images.get('vendorBg') ?? null,
           vendorTabsImg: internal.images.get('vendorTabs') ?? null,
           buySellBtnImg: internal.images.get('buySellBtn') ?? null,
+          goldCoinBtnImg: internal.images.get('goldCoinBtn') ?? null,
           miniConvertImg: internal.images.get('miniConvert') ?? null,
           questsAtlasImg: internal.images.get('questsAtlas') ?? null,
           itemsAtlasImg: internal.images.get('itemsAtlas') ?? null,
           waypointTabsImg: internal.images.get('waypointTabs') ?? null,
           waypointIconsImg: internal.images.get('waypointIcons') ?? null,
           questTabsImg: internal.images.get('questTabs') ?? null,
+          questTabsClassicImg: internal.images.get('questTabsClassic') ?? null,
           questSocketsImg: internal.images.get('questSockets') ?? null,
           questLastImg: internal.images.get('questLast') ?? null,
           scroinBgImg: internal.images.get('scroinBg') ?? null,
@@ -989,10 +1022,12 @@ export function renderHudFrame(
 
     ctx.save()
     ctx.translate(barOffsetX, barOffsetY)
+    const effectiveSimFrame =
+      hud.simFrame !== undefined ? hud.simFrame : Math.max(0, Math.floor(nowMs / 40))
     hud.syncControlBarPanels()
     hud.controlBar.draw(
       ctx,
-      internal.buildControlBarState(),
+      { ...internal.buildControlBarState(), frame: effectiveSimFrame },
       {
         ctrlPnlImg: activeCtrlPnlImg,
         runBtnImg: internal.images.get('runBtn') ?? null,
@@ -1018,6 +1053,7 @@ export function renderHudFrame(
         potionLifePercent: hud.potionLifePercent,
         manaPotActive: hud.manaPotActive,
         potionManaPercent: hud.potionManaPercent,
+        frame: effectiveSimFrame,
       },
       {
         lifeImg: internal.images.get('globeLife') ?? null,
@@ -1029,7 +1065,7 @@ export function renderHudFrame(
       hud.font,
     )
 
-    // 5. 4x4 Belt & Pop-up Belt (`ctrlpnl_popbelt.dc6`)
+    // 5. 4x4 Belt & Pop-up Belt (`ctrlpnl_popbelt.dc6`, D2Client.dll 0x6FAD8DC0)
     hud.belt.draw(
       ctx,
       {
@@ -1038,6 +1074,12 @@ export function renderHudFrame(
         itemRects: internal.itemRects,
       },
       hud.font,
+      {
+        escapeMenuOpen: Boolean(hud.escapeMenuOpen),
+        uninterruptableState: Boolean(hud.uninterruptableState),
+        cursorItem: hud.inventory.cursorItem,
+        hotkeyLabels: hud.beltHotkeyLabels,
+      },
     )
 
     // 6. Left & Right Active Skill Slots & Speedbar Popup (`spellsel.cpp`) — drawn above belt so speedbar popup & tooltips are never occluded
@@ -1109,6 +1151,28 @@ export function renderHudFrame(
         boxPiecesImg: internal.images.get('boxPieces') ?? null,
         focus16Img: internal.images.get('focus16') ?? null,
       },
+      profile.width,
+      profile.height,
+    )
+  }
+
+  // 8b. Cursor-anchored NPC transaction confirmation modal (`D2Client.dll 0x6FAF7500`)
+  if (hud.worldPanels.npcConfirmDialog) {
+    hud.worldPanels.drawNpcConfirmDialog(
+      ctx,
+      hud.font,
+      internal.images.get('boxPieces') ?? null,
+      profile.width,
+      profile.height,
+    )
+  }
+
+  // 8c. Red S2C 0x2A NPCTransaction error popup (`D2Client.dll 0x6FAFB420`/`0x6FAFB5D0`, TBL `0x0D4B` Continue)
+  if (hud.worldPanels.npcTransactionErrorModal) {
+    hud.worldPanels.drawNpcTransactionErrorModal(
+      ctx,
+      hud.font,
+      internal.images.get('boxPieces') ?? null,
       profile.width,
       profile.height,
     )
@@ -1207,26 +1271,27 @@ export function renderHudFrame(
     )
   }
 
-  // 10d. Authentic Death Presentation (`youdiedhardcore.dc6` & `youdiedinst.dc6` centered at (W/2, H/2 - 94) and (W/2, H/2 - 46))
+  // 10d. Authentic Death Presentation (`D2Client.dll 0x6FB6EE60..0x6FB6F0B2`):
+  // No full-screen red scrim; D2Win.#10138 takes BOTTOM Y (W/2 - img.width/2 - 1, bottomY - img.height).
   if (hud.isDead || Boolean((hud.worldPanels as any).isDead)) {
-    const centerX = Math.round(profile.width / 2)
-    const centerY = Math.round(profile.height / 2)
+    const centerX = Math.trunc(profile.width / 2)
+    let curY = Math.trunc(profile.height / 2) - 0x5e
     ctx.save()
-    ctx.fillStyle = 'rgba(80, 0, 0, 0.45)'
-    ctx.fillRect(0, 0, profile.width, profile.height)
     const hardcoreImg = internal.images.get('deathHardcore')
     const instImg = internal.images.get('deathInst')
-    const y1 = centerY - 94
-    const y2 = centerY - 46
 
     if (hardcoreImg) {
-      ctx.drawImage(hardcoreImg, centerX - Math.round(hardcoreImg.width / 2), y1)
+      ctx.drawImage(
+        hardcoreImg,
+        centerX - Math.trunc(hardcoreImg.width / 2) - 1,
+        curY - hardcoreImg.height,
+      )
     } else {
       hud.font.drawText(
         ctx,
         hud.lang === 'CHI' ? '你已經死了' : 'YOU HAVE DIED',
         centerX,
-        y1 + 18,
+        curY,
         {
           font: 'fontexocet10',
           color: 'red',
@@ -1236,21 +1301,56 @@ export function renderHudFrame(
       )
     }
 
+    curY += 0x30
     if (instImg) {
-      ctx.drawImage(instImg, centerX - Math.round(instImg.width / 2), y2)
+      ctx.drawImage(
+        instImg,
+        centerX - Math.trunc(instImg.width / 2) - 1,
+        curY - instImg.height,
+      )
     } else {
       hud.font.drawText(
         ctx,
         hud.lang === 'CHI' ? '請按 ESC 繼續' : 'PRESS ESC TO CONTINUE.',
         centerX,
-        y2 + 18,
+        curY,
         {
           font: 'font16',
-          color: 'gold',
+          color: 'red',
           align: 'center',
           lang: hud.lang,
         },
       )
+    }
+
+    const isHardcore = Boolean(hud.isHardcore || (hud.worldPanels as any).gameHardcore)
+    const goldLost = Math.trunc(hud.goldLost ?? 0)
+    const difficulty = Math.trunc(hud.difficulty ?? 0)
+    // Line 3 (`0x6FB6EF9E..0x6FB6F049`): Hardcore TBL 0x13E8, else if STAT_GOLDLOST (0xAF) != 0 -> TBL 0x13E6.
+    let line3: string | null = null
+    if (isHardcore) {
+      line3 = requireTbl('string#5096', hud.lang)
+    } else if (goldLost !== 0) {
+      line3 = requireTbl('string#5094', hud.lang).replace('%d', String(goldLost))
+    }
+    if (line3) {
+      curY += 0x30
+      hud.font.drawText(ctx, line3, centerX, curY, {
+        font: 'font30',
+        color: 'red',
+        align: 'center',
+        lang: hud.lang,
+      })
+    }
+    // Line 4 (`0x6FB6F04E..0x6FB6F0B2`): difficulty > 0 (NM/Hell) && !Hardcore -> TBL 0x13E7.
+    if (difficulty > 0 && !isHardcore) {
+      curY += 0x30
+      hud.font.drawText(ctx, requireTbl('string#5095', hud.lang), centerX, curY, {
+        font: 'font30',
+        color: 'red',
+        align: 'center',
+        lang: hud.lang,
+      })
     }
     ctx.restore()
   }
@@ -1271,17 +1371,67 @@ export function renderHudFrame(
  * Returns true when any top-left portrait (mercenary, summon, or allied party member) is visible.
  * Used by `MSG_DrawChatOverlay` (`0x6fb2b730`) to shift `startY` from `20` (`0x14`) to `95` (`0x5F`).
  */
+/** Left edge of the first 48x48 portrait frame: the cel is drawn at `nX = 0x0F` (`D2Client.dll` `0x6FB0C817`), frame 1px left. */
+export const PORTRAIT_STRIP_FIRST_FRAME_X_113C = 14
+/** Per-portrait horizontal stride `nX += 0x38` (`D2Client.dll` `0x6FB0BC3E`, `0x6FB0BA74`). */
+export const PORTRAIT_STRIP_STRIDE_113C = 0x38
+
+/**
+ * Roster members drawn by `D2Client.dll` `0x6FB0BA90`: local partyId (`roster+0x22`) != `0xFFFF`
+ * (`0x6FB0BAEC`), member partyId equal to it (`0x6FB0BB4D`), member is not the local player (`0x6FB0BB64`).
+ */
+export function getPortraitStripPartyAllies113c(hud: HudManager): any[] {
+  const localPartyId = Number((hud.worldPanels as any)?.localPartyId ?? 0xffff)
+  if (!(localPartyId >= 0) || localPartyId === 0xffff) return []
+  return hud.partyMembers.filter((m: any) => {
+    if (!m || m.isSelf === true) return false
+    const mp = Number(m.partyId ?? 0xffff)
+    return mp !== 0xffff && mp === localPartyId
+  })
+}
+
+/**
+ * `D2Client.dll 0x6FB0B5A0..0x6FB0B6B0`: top-left portrait 46x5 life bar above the 41px cel.
+ * - Suppressed completely when `lifePct === 0` (`test eax, eax; je ret` at `0x6FB0B5DB`).
+ * - Clamps to `[0, 100]`, computes truncating width `Math.trunc(pct * 46 / 100)` (`0x6FB0B5FD..0x6FB0B614`).
+ * - Exact 1.13c palette colors: `#008000` (`>= 50`), `#c0c000` (`25..49`), `#ff0000` (`< 25`),
+ *   remaining track `#000000`, at `y = 14..19` (`0x0E..0x13`).
+ */
+export function drawPortraitLifeBar113c(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  lifePct: number,
+): void {
+  const rawPct = Math.trunc(Number.isFinite(lifePct) ? lifePct : 0)
+  if (rawPct === 0) return
+  const clampedPct = rawPct < 0 ? 0 : rawPct > 100 ? 100 : rawPct
+  const fillW = Math.trunc((clampedPct * 46) / 100)
+  const fillColor =
+    clampedPct >= 50 ? '#008000' : clampedPct >= 25 ? '#c0c000' : '#ff0000'
+  if (fillW > 0) {
+    ctx.fillStyle = fillColor
+    ctx.fillRect(x, 14, fillW, 5)
+  }
+  const remainW = 46 - fillW
+  if (remainW > 0) {
+    ctx.fillStyle = '#000000'
+    ctx.fillRect(x + fillW, 14, remainW, 5)
+  }
+}
+
+/** Left edge of the hireling portrait frame: drawn by `0x6FB0B930` right after the party portraits (`0x6FB0C9A7`). */
+export function getMercPortraitFrameX113c(hud: HudManager): number {
+  const mode = hud.portraitDisplayMode113c ?? (hud.showPartyPortraits === false ? 2 : 0)
+  const partyCount = mode === 0 ? getPortraitStripPartyAllies113c(hud).length : 0
+  return PORTRAIT_STRIP_FIRST_FRAME_X_113C + PORTRAIT_STRIP_STRIDE_113C * partyCount
+}
+
 export function hasVisibleTopLeftPortraits(hud: HudManager): boolean {
-  if (hud.leftPanel !== 'none' || hud.showPartyPortraits === false) return false
+  const mode = hud.portraitDisplayMode113c ?? (hud.showPartyPortraits === false ? 2 : 0)
+  if (hud.leftPanel !== 'none' || mode === 2) return false
   if (hud.merc && !hud.merc.isDead) return true
   if (hud.summonPortraits && hud.summonPortraits.length > 0) return true
-  for (const member of hud.partyMembers) {
-    if (!member || member.isSelf === true) continue
-    const isExplicitUnpartied =
-      member.partyId === 0xffff && (member.partyState === 'none' || member.partyState === 0)
-    if (!isExplicitUnpartied) return true
-  }
-  return false
+  return mode === 0 && getPortraitStripPartyAllies113c(hud).length > 0
 }
 
 interface BakedBeamSprite {
@@ -1581,6 +1731,10 @@ export function renderOverheadSpeechBubbles(
   nowMs: number,
 ): void {
   if (!hud.overheadSpeechBubbles || hud.overheadSpeechBubbles.length === 0) return
+  // D2Client.dll 0x6FB2DB0F..0x6FB2DB10 & 0x6FB2DC6F..0x6FB2DC70: skip all overhead bubbles when both panels are open (side == 3).
+  if (hud.leftPanel !== 'none' && hud.rightPanel !== 'none') return
+  const screenW = hud.viewportProfile?.width ?? ctx.canvas?.width ?? 800
+  const screenH = hud.viewportProfile?.height ?? ctx.canvas?.height ?? 600
   ctx.save()
   const placedRects: OverheadSpeechRect113c[] = []
   const measureFn = (s: string) => hud.font.measureText(s, 'fontingamechat')
@@ -1589,6 +1743,10 @@ export function renderOverheadSpeechBubbles(
   for (const bubble of hud.overheadSpeechBubbles) {
     if (!bubble.text) continue
     if (bubble.expireAtMs !== undefined && bubble.expireAtMs <= nowMs) continue
+    // D2Client.dll 0x6FB2DB38..0x6FB2DB5A & 0x6FB2DC98..0x6FB2DCBA: cull screen anchor outside x in (-100, sw+100), y in (0, sh).
+    if (bubble.screenY <= 0 || bubble.screenY >= screenH || bubble.screenX <= -100 || bubble.screenX >= screenW + 100) {
+      continue
+    }
     const resolvedText = resolveOverheadBubbleText113c(
       bubble.text,
       bubble.unitType ?? bubble.unitKey,
@@ -1603,33 +1761,93 @@ export function renderOverheadSpeechBubbles(
       bubble.color ?? 0,
     )
     if (layout.lines.length === 0) continue
-    const resolved = resolveOverheadBubbleOverlap113c(
-      {
-        x: layout.boxX,
-        y: layout.boxY,
-        width: layout.boxW,
-        height: layout.boxH,
-      },
-      placedRects,
-    )
+    // D2Client.dll 0x6FB2CB02..0x6FB2CB2C: if overlap resolution fails, drop the bubble without drawing.
+    const resolved =
+      placedRects.length < 16
+        ? resolveOverheadBubbleOverlap113c(
+            {
+              x: layout.boxX,
+              y: layout.boxY,
+              width: layout.boxW,
+              height: layout.boxH,
+            },
+            placedRects,
+          )
+        : {
+            x: layout.boxX,
+            y: layout.boxY,
+            width: layout.boxW,
+            height: layout.boxH,
+          }
+    if (!resolved) continue
+    // D2Client.dll 0x6FB2B26B..0x6FB2B283: skip drawing if y < 0 || y + h >= screenH.
+    if (resolved.y < 0 || resolved.y + resolved.height >= screenH) continue
 
-    // D2Client.dll 0x6fb2b240 (MSG_DrawOverheadBubbleAt): translucent black rect (no border stroke),
-    // with alphabetic text baseline at top + 16 + i * 15 so 13px fontingamechat glyphs sit inside [top+3, top+16].
+    // D2Client.dll 0x6FB2B28B..0x6FB2B29E: translucent black rect (x, y+4)..(x+w, y+h-1), drawMode 1.
     ctx.fillStyle = 'rgba(0, 0, 0, 0.72)'
-    ctx.fillRect(resolved.x, resolved.y, resolved.width, resolved.height)
+    ctx.fillRect(resolved.x, resolved.y + 4, resolved.width, Math.max(1, resolved.height - 5))
 
-    const centerX = Math.round(resolved.x + resolved.width / 2)
+    // D2Client.dll 0x6FB2B2C8..0x6FB2B2DD: font 13 left-aligned at x + 10, baseline y + 18 + i * 15.
+    const textX = resolved.x + 10
     for (let i = 0; i < layout.lines.length; i++) {
       const line = layout.lines[i]!
       const colorName = (D2_COLOR_INDEX_TO_NAME[line.color] ?? 'white') as D2ColorCode
       const lineY = resolved.y + OVERHEAD_BUBBLE_BASELINE_OFFSET_Y + i * CHAT_OVERLAY_LINE_HEIGHT
-      hud.font.drawText(ctx, line.text, centerX, lineY, {
+      hud.font.drawText(ctx, line.text, textX, lineY, {
         font: 'fontingamechat',
         color: colorName,
-        align: 'center',
+        align: 'left',
         lang,
       })
     }
+  }
+  ctx.restore()
+}
+
+/**
+ * D2Client.dll `0x6FB2C8F0` (raise) / `0x6FB2EC45..0x6FB2ED09` (per-frame expiry + draw) /
+ * `0x6FB2B240` (box + lines): the standalone object banner of S2C 0x27 `unitType == 2`, `menu == 3`.
+ *
+ * Not ported: the other paths that free the banner (`0x6FB2D437`, `0x6FB2E707`), which were not
+ * disassembled in full.
+ */
+export function renderStandaloneObjectBanner(
+  hud: HudManager,
+  ctx: CanvasRenderingContext2D,
+  nowMs: number,
+): void {
+  const banner = hud.standaloneObjectBanner
+  if (!banner || !banner.text) return
+  if (banner.seq !== hud.standaloneObjectBannerShownSeq) {
+    hud.standaloneObjectBannerShownSeq = banner.seq
+    hud.standaloneObjectBannerExpireAtMs = nowMs + standaloneBannerLifetimeMs113c(banner.text)
+  }
+  // 0x6FB2EC5F..0x6FB2EC65: `cmp [expiry], GetTickCount(); jae draw` - gone once now > expiry.
+  if (nowMs > hud.standaloneObjectBannerExpireAtMs) return
+  const layout = computeStandaloneBannerLayout113c(banner.text, (s) =>
+    hud.font.measureText(s, 'fontingamechat'),
+  )
+  if (!layout) return
+  const profile = hud.viewportProfile
+  const panelMode = (hud.leftPanel !== 'none' ? 2 : 0) | (hud.rightPanel !== 'none' ? 1 : 0)
+  if (!isStandaloneBannerDrawn113c(layout, panelMode, profile.width, profile.height)) return
+  const lang: TblLang = hud.lang === 'ENG' ? 'ENG' : 'CHI'
+  ctx.save()
+  // 0x6FB2B28B..0x6FB2B29E: D2gfx #10014 rect (x, y + 4) .. (x + w, y + h - 1), colour 0, mode 1.
+  // The fill opacity is the one this file already uses for the same routine's overhead bubbles; it
+  // is not a value read from the binary.
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.72)'
+  ctx.fillRect(layout.x, layout.y + 4, layout.width, layout.height - 5)
+  for (let i = 0; i < layout.lines.length; i++) {
+    const line = layout.lines[i]!
+    const colorName = (D2_COLOR_INDEX_TO_NAME[line.color] ?? 'white') as D2ColorCode
+    // 0x6FB2B2C8..0x6FB2B2DD: D2Win #10150 at (x + 10, y + 0x12 + i * 0xF). The y is passed
+    // through unchanged; how D2Win's y relates to this renderer's baseline was not derived here.
+    hud.font.drawText(ctx, line.text, layout.x + 10, layout.y + 0x12 + i * 0xf, {
+      font: 'fontingamechat',
+      color: colorName,
+      lang,
+    })
   }
   ctx.restore()
 }
@@ -1659,16 +1877,33 @@ export function renderChatOverlay(
   nowMs: number,
 ): void {
   if (hud.showFps && !hud.worldPanels.escapeMenuOpen) {
-    const fpsText = `FPS: ${hud.currentFps}   Ping: ${hud.pingMs}`
-    hud.font.drawText(ctx, fpsText, screenWidth - 16, 16, {
-      font: 'font16',
-      color: 'gold',
-      align: 'right',
-    })
+    // D2Client.dll 0x6FB0AA21..0x6FB0ABD8: compact (`/fps`, `[0x6FBCC2C8] = 1`) shows FPS + Ping;
+    // full (`/framerate`, `[0x6FBCC2C8] = 0`) adds `%d FPS  %d Skip` (`0x6FB85844`) and `Video: %s` (`0x6FB857D0`).
+    if (hud.fpsMode === 'full') {
+      hud.font.drawText(ctx, `${hud.currentFps} FPS  0 Skip   Ping: ${hud.pingMs}`, screenWidth - 16, 16, {
+        font: 'font16',
+        color: 'gold',
+        align: 'right',
+      })
+      hud.font.drawText(ctx, 'Video: Canvas2D', screenWidth - 16, 32, {
+        font: 'font16',
+        color: 'gold',
+        align: 'right',
+      })
+    } else {
+      const fpsText = `FPS: ${hud.currentFps}   Ping: ${hud.pingMs}`
+      hud.font.drawText(ctx, fpsText, screenWidth - 16, 16, {
+        font: 'font16',
+        color: 'gold',
+        align: 'right',
+      })
+    }
   }
   if (!hud.chatOverlayMessages || hud.chatOverlayMessages.length === 0) return
   if (hud.worldPanels.escapeMenuOpen) return
-  if (hud.leftPanel === 'msg' || (hud.leftPanel !== 'none' && hud.rightPanel !== 'none')) return
+  // D2Client.dll 0x6FB2ECCC..0x6FB2ECDA: caller ONLY hides chat overlay when Message Log UI 0x18 is open
+  // (NOT when both left and right panels are open during shop/stash/trade).
+  if (hud.leftPanel === 'msg') return
 
   const activeMsgs = hud.chatOverlayMessages.filter(
     (m) => m.text && (m.expireAtMs === undefined || m.expireAtMs > nowMs),
@@ -1746,6 +1981,16 @@ export function renderChatInputBox(
       hud.chatInputText = domInput.value
     }
   }
+  // D2Client.dll 0x6FB20267..0x6FB20379: auto-close chat input UI & clear DOM edit box when disconnecting ([0x6FBCC3A4] != 0).
+  if (hud.disconnecting) {
+    const wasOpen = hud.chatInputOpen
+    hud.chatInputOpen = false
+    hud.chatInputText = ''
+    if (wasOpen) {
+      hud.onCloseChatInput?.()
+    }
+    return
+  }
   if (!hud.chatInputOpen || hud.worldPanels.escapeMenuOpen) return
 
   const barOffsetX = screenWidth > 800 ? Math.floor((screenWidth - 800) / 2) : 0
@@ -1759,17 +2004,25 @@ export function renderChatInputBox(
   // 0x6fb2025b: D2GFX_DrawFilledRect(127, screenHeight - 103, screenWidth - 128, screenHeight - 56, 0, 1)
   ctx.fillStyle = 'rgba(0, 0, 0, 0.72)'
   ctx.fillRect(boxLeft, boxTop, boxWidth, boxHeight)
+  if (typeof ctx.beginPath === 'function' && typeof ctx.rect === 'function' && typeof ctx.clip === 'function') {
+    ctx.beginPath()
+    ctx.rect(boxLeft, boxTop, boxWidth, boxHeight)
+    ctx.clip()
+  }
 
   const maxWrapW = Math.max(100, boxWidth - 10)
   const lang: TblLang = hud.lang === 'ENG' ? 'ENG' : 'CHI'
   const measureFn = (s: string) => hud.font.measureText(s, 'fontingamechat')
 
+  // D2Client.dll 0x6FB203D5..0x6FB20415: wrap EVERY line (including line 2) to boxWidth - 10,
+  // and clip at edi >= 0x2D (3 lines max) so long input never overflows past the right edge of the box.
   const rawText = hud.chatInputText ?? ''
   const lines: string[] = []
   let rem = rawText
   for (let lineIdx = 0; lineIdx < 3; lineIdx++) {
-    if (lineIdx === 2 || measureFn(rem) <= maxWrapW) {
+    if (measureFn(rem) <= maxWrapW) {
       lines.push(rem)
+      rem = ''
       break
     }
     let fitLen = 1

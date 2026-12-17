@@ -31,7 +31,12 @@ import {
   RUNE_INFO_ZH,
 } from '../../common/i18n/tooltip-i18n.ts'
 import { CANONICAL_QUEST_TBL_STRINGS } from '../../common/data/canonical-quest-data.ts'
+import {
+  MONSTER_CJK_SUBTITLE_TABLE_113C,
+  PLAYER_CJK_SUBTITLE_TABLES_113C,
+} from '../../common/chat/cjk-voice-subtitles-113c.ts'
 import { EXPANSION_NPC_DIALOG_CHI } from './expansion-npc-dialog-chi.ts'
+import { EXPANSION_VOICE_SUBTITLES_CHI } from './expansion-voice-subtitles-chi.ts'
 
 /**
  * Act 5 `Levels.txt` `LevelName` keys (levels 109..132) live in `expansionstring.tbl`, which the 1.13c MPQ set
@@ -750,13 +755,13 @@ async function main() {
   //   - 1066: "Diablo II was unable to connect to the realm server. ..." (string index 11066)
   //   - 76: Charsi Imbue restriction line "No Magic, Socketed, Rare, Unique, or Set Items. No Jewelry."
   //         (key "upgraderestrictEx", D2Client useitem.cpp 0x6fb4f688 string index 0x275c = 10076)
-  for (const idx of [95, 500, 1066, 1078, 76, 103, 104, 105, 106, 107, 108, 109, 808, 1004, 1005, 1018]) {
+  for (const idx of [95, 500, 916, 1066, 1078, 76, 103, 104, 105, 106, 107, 108, 109, 808, 1004, 1005, 1018]) {
     const alias = `patchstring#${idx}`
     const engPatch = eng.tables[0]
     const chiPatch = chi.tables[0]
     const resolvedEngIdx = engPatch && idx < engPatch.length ? idx : 500
     const resolvedChiIdx = chiPatch && idx < chiPatch.length ? idx : 500
-    const ev = engPatch?.[resolvedEngIdx]?.replace(/\u00c3\u00bfc/g, 'ÿc')
+    const ev = engPatch?.[resolvedEngIdx]
     const cv = chiPatch?.[resolvedChiIdx]
     if (ev === undefined || cv === undefined) throw new Error(`patchstring.tbl index ${idx} missing (ENG or CHI)`)
     engOut[alias] = ev
@@ -777,27 +782,51 @@ async function main() {
   // Index-only string.tbl (d2data.mpq) Battle.net connection, chat/event (0x26/0x5A), party, and UI strings,
   // emitted under `string#<n>` (string.tbl index n = global tbl index n). Read straight from string.tbl so the
   // index cannot shift with the patch/expansion chain order.
-  const engStringTbl = decodeTbl(await archives.read('data\\local\\lng\\eng\\string.tbl'), 'windows-1252')
+  const engStringTbl = decodeTbl(await archives.read('data\\local\\lng\\eng\\string.tbl'), 'utf-8')
   const chiStringTbl = decodeTbl(await archives.read('data\\local\\lng\\chi\\string.tbl'), 'utf-8')
   const stringTblIndices = [
     500,
     1691, // 0x069B strGuildMasterKicked (S2C 0x5A event 0x0B, D2Client.dll 0x6fb2e570)
+    2315, // 0x090B Corpse (D2Client.dll 0x6fb709b5)
     3224,
+    3315, // 0x0CF3 Stash (D2Client.dll 0x6fb11aea)
+    3353, // 0x0D19 Waiting for confirmation of transaction... (D2Client.dll 0x6fb4f8a9)
     3401, 3402, 3403,
     3639, 3640, 3641, 3642, 3643, 3644, 3645, 3646, 3647, 3648, 3649, 3651, 3652, 3653, 3654, 3655, 3658,
     3660, 3661, 3662, 3663, 3664, 3665, 3666, 3667, 3668, 3669, 3670, 3671, 3672, 3673, 3674, 3675, 3676, 3677, 3678, 3679, 3680, 3681, 3682,
     3683, 3684, 3685, 3686, 3687, 3688, 3689, 3690, 3691, 3692, 3693, 3694, 3695, 3696, 3697, 3698, 3699, 3700, 3701, 3702, 3703, 3704, 3705,
     3706, 3707, 3708, 3709, 3710,
     3792, 3970, 3981,
-    4017, 4024, 4025, 4026, 4027, 4028, 4029, 4030, 4031, 4032, 4035, 4040, 4041, 4042, 4043, 4044, 4045, 4046, 4047, 4048, 4051,
-    4114, 4115, 4116, 4117, 4118, 4119, 4125, 4130, 4131, 4132, 4134, 4135, 4143, 4144, 4159, 4160, 4174,
+    4017, 4022, 4024, 4025, 4026, 4027, 4028, 4029, 4030, 4031, 4032, 4035, 4040, 4041, 4042, 4043, 4044, 4045, 4046, 4047, 4048, 4051,
+    4063, 4065, // 0x0FDF strchratr, 0x0FE1 %s\nRating (D2Client.dll 0x6fae0026/0x6fae0040)
+    4106, 4107, 4108, 4109, 4110, 4111, 4112, 4113, // 0x100A..0x1011 Party hostile/loot hover tooltips
+    4114, 4115, 4116, 4117, 4118, 4119, 4121, 4122, 4123, // 0x1012..0x101B Party mute/squelch/hostile-disabled tooltips
+    4125, 4130, 4131, 4132, 4134, 4135, 4143, 4144, 4148, 4149, 4159, 4160, 4174,
+    5085, 5086, // 0x13DD To The Cave Level 1 / 0x13DE To The Den of Evil (D2Client.dll 0x6fb712e0)
+    5094, 5095, 5096, // 0x13E6..0x13E8 Death message gold/xp/hardcore lines (D2Client.dll 0x6fb6efb0..0x6fb6f074)
+    5332, 5333, // 0x14D4 From %s: %s, 0x14D5 Sent to %s: %s (D2Client.dll 0x6fb1fec0/0x6fb1fec7)
     5349, 5351, 5352, 5353, 5357,
   ]
-  for (const idx of stringTblIndices) {
+  // Include all D2Client.dll 0x6FB2C270 (`0x6FB924C0`/`0x6FB924DC`) CJK voice-line subtitle
+  // indices (`string.tbl` < 10000 and `expansionstring.tbl` >= 20000).
+  const cjkVoiceStringIndices = new Set<number>()
+  const cjkVoiceExpansionIndices = new Set<number>()
+  for (const table of PLAYER_CJK_SUBTITLE_TABLES_113C) {
+    for (const gid of Object.values(table)) {
+      if (gid < 10000) cjkVoiceStringIndices.add(gid)
+      else if (gid >= 20000) cjkVoiceExpansionIndices.add(gid - 20000)
+    }
+  }
+  for (const gid of Object.values(MONSTER_CJK_SUBTITLE_TABLE_113C)) {
+    if (gid < 10000) cjkVoiceStringIndices.add(gid)
+    else if (gid >= 20000) cjkVoiceExpansionIndices.add(gid - 20000)
+  }
+
+  for (const idx of [...new Set([...stringTblIndices, ...cjkVoiceStringIndices])].sort((a, b) => a - b)) {
     const alias = `string#${idx}`
     const resolvedEngIdx = idx < engStringTbl.length ? idx : 500
     const resolvedChiIdx = idx < chiStringTbl.length ? idx : 500
-    const ev = engStringTbl[resolvedEngIdx]?.replace(/\u00c3\u00bfc/g, 'ÿc')
+    const ev = engStringTbl[resolvedEngIdx]
     const cv = chiStringTbl[resolvedChiIdx]
     if (ev === undefined || cv === undefined) throw new Error(`string.tbl index ${idx} missing (ENG or CHI)`)
     engOut[alias] = ev
@@ -811,20 +840,21 @@ async function main() {
   //   - expansionstring 2748 "add sockets" (0x58dc, Larzuk confirm hover)
   //   - expansionstring 2749 "personalize" (0x58dd, Anya confirm hover)
   //   - expansionstring 2750 "Choose the item to which you wish to add sockets." (0x58de, Larzuk)
-  const engExpTbl = decodeTbl(await archives.read('data\\local\\lng\\eng\\expansionstring.tbl'), 'windows-1252')
+  const engExpTbl = decodeTbl(await archives.read('data\\local\\lng\\eng\\expansionstring.tbl'), 'utf-8')
   // The 1.13c MPQ set ships no `data\local\lng\chi\expansionstring.tbl` (CHI expansion strings elsewhere in this
   // packer come from EXPANSION_CHI_FALLBACKS); use the MPQ table when present, else the explicit translations below
   // (Traditional Chinese, matching the MPQ CHI string.tbl/patchstring.tbl script).
   const chiExpPath = 'data\\local\\lng\\chi\\expansionstring.tbl'
   const chiExpTbl = archives.has(chiExpPath) ? decodeTbl(await archives.read(chiExpPath), 'utf-8') : null
   const useItemChiFallbacks: Readonly<Record<number, string>> = {
+    ...EXPANSION_VOICE_SUBTITLES_CHI,
     500: chiOut['r06L'] ?? '伊司',
     2747: '選擇你想要以你的名字個人化的物品。',
     2748: '增加凹槽',
     2749: '個人化',
     2750: '選擇你想要增加凹槽的物品。',
   }
-  for (const idx of [500, 2747, 2748, 2749, 2750]) {
+  for (const idx of [...new Set([500, 2747, 2748, 2749, 2750, ...cjkVoiceExpansionIndices])].sort((a, b) => a - b)) {
     const alias = `expansionstring#${idx}`
     const resolvedEngIdx = idx < engExpTbl.length ? idx : 500
     const ev = engExpTbl[resolvedEngIdx]

@@ -39,10 +39,13 @@ import {
 } from '../../src/netproto/index.ts'
 import {
   RealmDomainError,
+  RoomControlError,
   canonicalRealmKey,
   validateRealmD2sBytes,
   type CharacterLockInfo,
   type RealmAccountInfo,
+  type RoomControlCommand,
+  type RoomControlValue,
 } from '../../src/server-host/index.ts'
 import type {
   AdminOnlinePlayerView,
@@ -771,6 +774,14 @@ function mapErrorToHttp(err: unknown): {
       closeConnection: err.closeConnection,
     }
   }
+  if (err instanceof RoomControlError) {
+    return {
+      status: err.httpStatus,
+      code: err.code,
+      message: err.message,
+      closeConnection: false,
+    }
+  }
   if (err instanceof RealmDomainError) {
     return {
       status: err.httpStatus,
@@ -979,15 +990,177 @@ export function createAdminRequestHandler(
         return
       }
 
-      if (method === 'GET' && pathname.startsWith('/admin/api/rooms/')) {
+      if (pathname.startsWith('/admin/api/rooms/')) {
         const rest = pathname.slice('/admin/api/rooms/'.length)
-        if (!rest.includes('/')) {
-          const gameId = parseGameIdParam(rest)
+        const parts = rest.split('/')
+        if (method === 'GET' && parts.length === 1) {
+          const gameId = parseGameIdParam(parts[0]!)
           const detail = await realm.getRoomDetail(gameId)
           if (detail === null) {
             throw new AdminHttpError(404, 'GAME_NOT_FOUND', `Room ${gameId} not found`)
           }
           sendJson(req, res, 200, { ok: true, room: formatRoomDetail(detail) })
+          return
+        }
+
+        if (parts.length === 2 && parts[1] === 'controls' && method === 'GET') {
+          const gameId = parseGameIdParam(parts[0]!)
+          const controls = await realm.getRoomControls(gameId)
+          sendJson(req, res, 200, { ok: true, gameId, controls })
+          return
+        }
+
+        if (parts.length === 3 && parts[1] === 'controls' && method === 'POST') {
+          const gameId = parseGameIdParam(parts[0]!)
+          const subAction = parts[2]!
+          auditParams.gameId = gameId
+          const body = await readJsonObjectBody(req, deps.maxJsonBodyBytes)
+
+          let command: RoomControlCommand
+          if (subAction === 'sandbox') {
+            if (typeof body.enabled !== 'boolean') {
+              throw new AdminHttpError(400, 'BAD_REQUEST', 'enabled boolean is required')
+            }
+            if (body.autoBroadcast !== undefined && typeof body.autoBroadcast !== 'boolean') {
+              throw new AdminHttpError(400, 'BAD_REQUEST', 'autoBroadcast must be a boolean')
+            }
+            auditParams.enabled = body.enabled
+            command = {
+              action: 'set_sandbox',
+              enabled: body.enabled,
+              ...(body.autoBroadcast !== undefined ? { autoBroadcast: body.autoBroadcast } : {}),
+            }
+            auditSummary = `Set room #${gameId} sandbox=${String(body.enabled)}`
+          } else if (subAction === 'execute') {
+            if (typeof body.controlId !== 'string' || body.controlId.trim().length === 0) {
+              throw new AdminHttpError(400, 'BAD_REQUEST', 'controlId string is required')
+            }
+            const controlId = sanitizeAuditText(body.controlId.trim(), 64)
+            if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
+              throw new AdminHttpError(400, 'BAD_REQUEST', 'enabled must be a boolean')
+            }
+            let parsedValue: RoomControlValue | undefined
+            if (body.value !== undefined) {
+              if (
+                typeof body.value === 'boolean' ||
+                (typeof body.value === 'number' && Number.isFinite(body.value)) ||
+                typeof body.value === 'string'
+              ) {
+                parsedValue = body.value
+              } else {
+                throw new AdminHttpError(
+                  400,
+                  'BAD_REQUEST',
+                  'value must be a boolean, finite number, or string',
+                )
+              }
+            }
+            let parsedOpts: Readonly<Record<string, unknown>> | undefined
+            if (body.opts !== undefined) {
+              if (!isPlainObject(body.opts)) {
+                throw new AdminHttpError(400, 'BAD_REQUEST', 'opts must be a JSON object')
+              }
+              parsedOpts = body.opts
+            }
+            let parsedTarget: string | undefined
+            if (body.target !== undefined) {
+              if (typeof body.target !== 'string' || body.target.trim().length > 32) {
+                throw new AdminHttpError(400, 'BAD_REQUEST', 'target must be a string (<= 32 chars)')
+              }
+              parsedTarget = sanitizeAuditText(body.target.trim(), 32)
+            }
+            if (
+              body.durationSec !== undefined &&
+              (typeof body.durationSec !== 'number' || !Number.isFinite(body.durationSec))
+            ) {
+              throw new AdminHttpError(400, 'BAD_REQUEST', 'durationSec must be a finite number')
+            }
+            if (body.autoBroadcast !== undefined && typeof body.autoBroadcast !== 'boolean') {
+              throw new AdminHttpError(400, 'BAD_REQUEST', 'autoBroadcast must be a boolean')
+            }
+            if (body.enableSandbox !== undefined && typeof body.enableSandbox !== 'boolean') {
+              throw new AdminHttpError(400, 'BAD_REQUEST', 'enableSandbox must be a boolean')
+            }
+            if (body.confirmed !== undefined && typeof body.confirmed !== 'boolean') {
+              throw new AdminHttpError(400, 'BAD_REQUEST', 'confirmed must be a boolean')
+            }
+
+            auditParams.controlId = controlId
+            if (body.enabled !== undefined) auditParams.enabled = body.enabled
+            if (parsedValue !== undefined) auditParams.value = parsedValue
+            if (parsedTarget !== undefined) auditParams.target = parsedTarget
+            if (body.durationSec !== undefined) auditParams.durationSec = body.durationSec
+            if (body.enableSandbox === true) auditParams.enableSandbox = true
+            if (parsedOpts !== undefined) auditParams.opts = parsedOpts
+
+            command = {
+              action: 'execute',
+              controlId,
+              ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
+              ...(parsedValue !== undefined ? { value: parsedValue } : {}),
+              ...(parsedOpts !== undefined ? { opts: parsedOpts } : {}),
+              ...(parsedTarget !== undefined ? { target: parsedTarget } : {}),
+              ...(body.durationSec !== undefined ? { durationSec: body.durationSec } : {}),
+              ...(body.autoBroadcast !== undefined ? { autoBroadcast: body.autoBroadcast } : {}),
+              ...(body.enableSandbox !== undefined ? { enableSandbox: body.enableSandbox } : {}),
+              ...(body.confirmed !== undefined ? { confirmed: body.confirmed } : {}),
+            }
+            auditSummary = `Executed room #${gameId} control "${controlId}"`
+          } else if (subAction === 'cancel') {
+            if (typeof body.controlId !== 'string' || body.controlId.trim().length === 0) {
+              throw new AdminHttpError(400, 'BAD_REQUEST', 'controlId string is required')
+            }
+            const controlId = sanitizeAuditText(body.controlId.trim(), 64)
+            if (body.autoBroadcast !== undefined && typeof body.autoBroadcast !== 'boolean') {
+              throw new AdminHttpError(400, 'BAD_REQUEST', 'autoBroadcast must be a boolean')
+            }
+            auditParams.controlId = controlId
+            command = {
+              action: 'cancel',
+              controlId,
+              ...(body.autoBroadcast !== undefined ? { autoBroadcast: body.autoBroadcast } : {}),
+            }
+            auditSummary = `Cancelled room #${gameId} control "${controlId}"`
+          } else if (subAction === 'reset') {
+            if (body.confirmed !== undefined && typeof body.confirmed !== 'boolean') {
+              throw new AdminHttpError(400, 'BAD_REQUEST', 'confirmed must be a boolean')
+            }
+            if (body.autoBroadcast !== undefined && typeof body.autoBroadcast !== 'boolean') {
+              throw new AdminHttpError(400, 'BAD_REQUEST', 'autoBroadcast must be a boolean')
+            }
+            auditParams.confirmed = body.confirmed === true
+            command = {
+              action: 'reset_all',
+              confirmed: body.confirmed === true,
+              ...(body.autoBroadcast !== undefined ? { autoBroadcast: body.autoBroadcast } : {}),
+            }
+            auditSummary = `Reset all modifiers for room #${gameId}`
+          } else {
+            throw new AdminHttpError(404, 'NOT_FOUND', 'Admin API endpoint not found')
+          }
+
+          const result = await realm.executeRoomControl(gameId, command)
+          if (result.metrics !== undefined) {
+            auditParams.metrics = result.metrics
+          }
+          await flushAuditAndSendJson(
+            req,
+            res,
+            {
+              required: true,
+              actor,
+              method,
+              path: pathname,
+              params: auditParams,
+              ok: true,
+              statusCode: 200,
+              summary: auditSummary,
+            },
+            {
+              ...result,
+              gameId,
+            },
+          )
           return
         }
       }

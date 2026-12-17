@@ -194,6 +194,14 @@ describe('B16-p6 Monster Skill VFX Parity (#1192–#1197)', () => {
       expect(maker.sourceSkillId).toBe(318)
       expect(maker.maxTicks).toBe(50)
 
+      // 1.13c D2Client.dll 0x6FB672D0 (0x6FB67339): CltDo[52] runs pre-step gated on D2Common.#10203 (entering a new sub-tile
+      // latched by the previous tick's CltDo[1]). At Vel=20 (0.9375 subtiles/tick):
+      // tick 1 moves 100 -> 100.9375 (same sub-tile: 0 wings); tick 2 crosses into 101 latching _cltNewSubtile (0 wings);
+      // tick 3 pre-step CltDo[52] spawns 2 opposing V-wings at (101, 100).
+      ;(world as any).stepDiscreteSimulationTick()
+      expect(getActiveMissiles(world).filter((m) => m.missileKey === 'baal cold trail')).toHaveLength(0)
+      ;(world as any).stepDiscreteSimulationTick()
+      expect(getActiveMissiles(world).filter((m) => m.missileKey === 'baal cold trail')).toHaveLength(0)
       ;(world as any).stepDiscreteSimulationTick()
       const wings = getActiveMissiles(world).filter((m) => m.missileKey === 'baal cold trail')
       expect(wings).toHaveLength(2)

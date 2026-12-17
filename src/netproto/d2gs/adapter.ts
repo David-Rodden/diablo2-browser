@@ -7,7 +7,11 @@ import { Emitter } from '../core/emitter.ts'
 import { ProtocolError } from '../core/errors.ts'
 import type { TextEncoding } from '../core/text-codec.ts'
 import type { ClientCommand } from '../domain/client-command.ts'
-import type { GameServerAdapter, GameServerStats } from '../domain/game-server-adapter.ts'
+import type {
+  GameRoomControlSignal,
+  GameServerAdapter,
+  GameServerStats,
+} from '../domain/game-server-adapter.ts'
 import type { CharClassId, ItemDataTables } from '../domain/ids.ts'
 import type { ServerEvent } from '../domain/server-event.ts'
 import type { ByteStream, CloseReason } from '../transport/byte-stream.ts'
@@ -15,11 +19,17 @@ import { decodeD2gsS2cPacket, encodeD2gsClientCommand } from './registry.ts'
 import { D2gsSession } from './session.ts'
 import { getDefault113cItemDataTables } from './tables/item-tables-113c.ts'
 
+export interface D2gsControlSource {
+  onControl(cb: (ev: GameRoomControlSignal) => void): () => void
+  readonly lastControl: GameRoomControlSignal | null
+}
+
 export interface D2gsAdapterOptions {
   readonly session: D2gsSession
   readonly tables: ItemDataTables
   readonly encoding?: TextEncoding | undefined
   readonly clock?: Clock | undefined
+  readonly controlSource?: D2gsControlSource | undefined
 }
 
 export interface D2gsStreamAdapterOptions {
@@ -56,6 +66,7 @@ export class D2gsAdapter implements GameServerAdapter {
   private readonly tables: ItemDataTables
   private readonly encoding: TextEncoding
   private readonly clock: Clock
+  private readonly controlSource: D2gsControlSource | undefined
   private readonly eventEmitter = new Emitter<ServerEvent>()
   private readonly earlyEvents: Array<{ readonly ev: ServerEvent; readonly pkt: Uint8Array }> = []
   private hasAttachedListener = false
@@ -73,6 +84,10 @@ export class D2gsAdapter implements GameServerAdapter {
       this.encoding = streamOptions?.encoding ?? 'gbk'
       this.clock = streamOptions?.clock ?? defaultClock
       this.tables = streamOptions?.tables ?? getDefault113cItemDataTables()
+      this.controlSource =
+        typeof (optionsOrStream as Partial<D2gsControlSource>).onControl === 'function'
+          ? (optionsOrStream as unknown as D2gsControlSource)
+          : undefined
       const rawClass = streamOptions?.classId ?? streamOptions?.charClass ?? 0
       const charClass = (typeof rawClass === 'number' ? (rawClass & 0x07) : 0) as CharClassId
       this.session = new D2gsSession({
@@ -95,6 +110,7 @@ export class D2gsAdapter implements GameServerAdapter {
       this.tables = optionsOrStream.tables
       this.encoding = optionsOrStream.encoding ?? 'gbk'
       this.clock = optionsOrStream.clock ?? defaultClock
+      this.controlSource = optionsOrStream.controlSource
     }
 
     this.session.onPacket((pkt) =>
@@ -189,6 +205,14 @@ export class D2gsAdapter implements GameServerAdapter {
 
   onClose(cb: (reason: CloseReason) => void): () => void {
     return this.session.onClose(cb)
+  }
+
+  onControl(cb: (ev: GameRoomControlSignal) => void): () => void {
+    return this.controlSource ? this.controlSource.onControl(cb) : () => {}
+  }
+
+  get lastControl(): GameRoomControlSignal | null {
+    return this.controlSource ? this.controlSource.lastControl : null
   }
 
   send(cmd: ClientCommand): void {

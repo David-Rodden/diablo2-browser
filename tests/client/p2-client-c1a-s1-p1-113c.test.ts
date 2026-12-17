@@ -651,6 +651,93 @@ describe('Phase 2 Client Stage 1 P1 cleanup — #2170 Item Bitstream, StatEngine
     expect(world.containers.inventory.has(9130)).toBe(false)
     expect(world.containers.cursor?.id).toBe(9130)
 
+    // Authentic v1.13c FIFO order (D2Game.dll 0x6FCF7300 -> #10050): target container item arrives
+    // FIRST (moving onto cursor via #10466), then the displaced cursor item arrives SECOND (still
+    // mode 4 / container === 'cursor' in allById per D2Client.dll 0x6FB35AA0..0x6FB35B24).
+    const swapPages: ReadonlyArray<{
+      readonly container: 'inventory' | 'stash' | 'cube' | 'tradeSelf'
+      readonly storePage: number
+      readonly invPage: number
+      readonly targetId: number
+      readonly cursorId: number
+      readonly map: ReadonlyMap<number, ItemData>
+    }> = [
+      { container: 'inventory', storePage: 1, invPage: 0, targetId: 9131, cursorId: 9132, map: world.containers.inventory },
+      { container: 'tradeSelf', storePage: 3, invPage: 2, targetId: 9133, cursorId: 9134, map: world.containers.tradeSelf },
+      { container: 'cube', storePage: 4, invPage: 3, targetId: 9135, cursorId: 9136, map: world.containers.cube },
+      { container: 'stash', storePage: 5, invPage: 4, targetId: 9137, cursorId: 9138, map: world.containers.stash },
+    ]
+    for (const pg of swapPages) {
+      world.containers.applyItemEvent(
+        0x04,
+        makeTestItem({ id: pg.targetId, action: 0x04, code: 'hp1', location: 0, storePage: pg.storePage, invPage: pg.invPage, x: 1, y: 2, gridX: 1, gridY: 2 }),
+        pg.container,
+        1,
+      )
+      world.containers.applyItemEvent(
+        0x12,
+        makeTestItem({ id: pg.cursorId, action: 0x12, code: 'rvs', location: 4, container: 'cursor' }),
+        'cursor',
+        1,
+      )
+      // 1st packet: container target -> cursor (displaces pg.cursorId from this.cursor, keeping it in allById as 'cursor')
+      world.containers.applyItemEvent(
+        0x0d,
+        makeTestItem({ id: pg.targetId, action: 0x0d, code: 'hp1', location: 4, storePage: 0, x: 1, y: 2, gridX: 1, gridY: 2 }),
+        'cursor',
+        1,
+      )
+      // 2nd packet: displaced cursor item -> container
+      world.containers.applyItemEvent(
+        0x0d,
+        makeTestItem({ id: pg.cursorId, action: 0x0d, code: 'rvs', location: 0, storePage: pg.storePage, invPage: pg.invPage, x: 1, y: 2, gridX: 1, gridY: 2 }),
+        pg.container,
+        1,
+      )
+      expect(world.containers.cursor?.id).toBe(pg.targetId)
+      expect(pg.map.has(pg.targetId)).toBe(false)
+      expect(pg.map.get(pg.cursorId)?.gridX).toBe(1)
+      expect(pg.map.get(pg.cursorId)?.gridY).toBe(2)
+    }
+
+    // Authentic v1.13c FIFO order (D2Game.dll 0x6FCF5A00 -> #10050) for 0x9C action 0x10 SwapInBelt:
+    // belt target arrives FIRST (moving onto cursor), displaced cursor item arrives SECOND -> belt slot.
+    world.containers.applyItemEvent(
+      0x0e,
+      makeTestItem({ id: 9139, action: 0x0e, code: 'hp1', location: 2, x: 1, gridX: 1, container: 'belt' }),
+      'belt',
+      1,
+    )
+    world.containers.applyItemEvent(
+      0x12,
+      makeTestItem({ id: 9143, action: 0x12, code: 'mp1', location: 4, container: 'cursor' }),
+      'cursor',
+      1,
+    )
+    world.containers.applyItemEvent(
+      0x10,
+      makeTestItem({ id: 9139, action: 0x10, code: 'hp1', location: 4, x: 1, gridX: 1 }),
+      'cursor',
+      1,
+    )
+    world.containers.applyItemEvent(
+      0x10,
+      makeTestItem({ id: 9143, action: 0x10, code: 'mp1', location: 2, x: 1, gridX: 1 }),
+      'belt',
+      1,
+    )
+    expect(world.containers.cursor?.id).toBe(9139)
+    expect(world.containers.belt.has(9139)).toBe(false)
+    expect(world.containers.belt.get(9143)?.gridX).toBe(1)
+    expect(world.containers.beltBySlot.get(1)?.id).toBe(9143)
+    // Non-cursor/non-belt item (9132 in inventory) still no-ops on 0x10, and belt item (9143) still no-ops on 0x0D
+    world.containers.applyItemEvent(0x10, makeTestItem({ id: 9132, action: 0x10, code: 'rvs', location: 2, x: 3 }), 'belt', 1)
+    expect(world.containers.belt.has(9132)).toBe(false)
+    expect(world.containers.inventory.has(9132)).toBe(true)
+    world.containers.applyItemEvent(0x0d, makeTestItem({ id: 9143, action: 0x0d, code: 'mp1', location: 0, storePage: 1, x: 5, y: 0 }), 'inventory', 1)
+    expect(world.containers.inventory.has(9143)).toBe(false)
+    expect(world.containers.belt.has(9143)).toBe(true)
+
     // 0x6FB333F0 / 0x6FB335C0: ITEMFLAG_BOUGHT (0x02) cleared, C2S 0x37 queued on 0x04/0x0E/0x06, never forges IDENTIFIED
     ;(world as any)._pendingGambleIdentifyItemIds.length = 0
     world.apply({

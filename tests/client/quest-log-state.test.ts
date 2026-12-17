@@ -530,10 +530,11 @@ describe('1.13c Quest Log State Machine, Packet Decoders & Quest Alert (UI 0x11)
     hud.drawLeftDockPanel(mockCtx, 'quest', baseAssets, font)
     expect(atlasBlits.length).toBe(6)
 
+    // D2Client.dll 0x6FACF2B0: selected slot renders base active icon; `_pressed` is only drawn while mouse-down.
     const expectedAct1Keys = [
       'a1q1_done',
       'a1q2_unstarted',
-      'a1q4_pressed',
+      'a1q4',
       'a1q5',
       'a1q3_unstarted',
       'a1q6_unstarted',
@@ -563,7 +564,7 @@ describe('1.13c Quest Log State Machine, Packet Decoders & Quest Alert (UI 0x11)
     expect(atlasBlits.length).toBe(6)
 
     const expectedAct3Keys = [
-      'a3q4_pressed',
+      'a3q4',
       'a3q3_done',
       'a3q2',
       'a3q1_unstarted',

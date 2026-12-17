@@ -107,14 +107,15 @@ export interface ItemNameChains {
 /**
  * Loads the string table chain for the specified language from mounted MPQ archives.
  *
- * - ENG: windows-1252 encoding across patchstring -> expansionstring -> string.tbl
- * - CHI: utf-8 encoding across patchstring -> string.tbl
+ * `D2Lang.dll` `#10008` (`0x6FC0A130` `TablesLoadStrings`) decodes all `.tbl` string
+ * values using UTF-8 (`Unicode::toUnicode`, `0x6FC08CD0`) unconditionally across all
+ * languages including ENG (`patchstring -> expansionstring -> string.tbl`) and CHI.
  */
 export async function loadStringTableChain(
   archives: MountedArchives,
   lang: ItemLanguage,
 ): Promise<StringTableChain> {
-  const encoding = lang === 'ENG' ? 'windows-1252' : 'utf-8'
+  const encoding = 'utf-8'
   const paths = lang === 'ENG' ? ENG_STRING_TABLE_PATHS : CHI_STRING_TABLE_PATHS
   const tables: DecodedTbl[] = []
 
