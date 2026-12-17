@@ -2,10 +2,10 @@
  * Diablo II v1.13c `D2Game.dll` Binary Disassembly Verification Suite (Wave 13: +133 VAs).
  *
  * Audits and verifies 133 `D2Game.dll` (`0x6FC20000`) closure functions across 4 shards:
- * - `k2w5-b5` (`src/d2kern-113c/game/k2-w5b5-113c.ts`, 34 eligible functions; 0 indirectUnknown)
- * - `k2w16-b1` (`src/d2kern-113c/game/k2-w16b1-113c.ts`, 33 eligible functions; 0 indirectUnknown)
- * - `k2w6-b4` (`src/d2kern-113c/game/k2-w6b4-113c.ts`, 33 eligible functions; 0 indirectUnknown)
- * - `k2w4-b8` (`src/d2kern-113c/game/k2-w4b8-113c.ts`, 33 eligible functions; `0x6FCD8A70`
+ * - `k2w5-b5` (`src/server/game/k2-w5b5-113c.ts`, 34 eligible functions; 0 indirectUnknown)
+ * - `k2w16-b1` (`src/server/game/k2-w16b1-113c.ts`, 33 eligible functions; 0 indirectUnknown)
+ * - `k2w6-b4` (`src/server/game/k2-w6b4-113c.ts`, 33 eligible functions; 0 indirectUnknown)
+ * - `k2w4-b8` (`src/server/game/k2-w4b8-113c.ts`, 33 eligible functions; `0x6FCD8A70`
  *   `indirectUnknown` kept at `ported`)
  *
  * Enforces:
@@ -39,19 +39,19 @@ import { describe, expect, it } from 'vitest'
 import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   D2COMMON_ITEMS_TXT_COUNT_VA_113C,
   D2COMMON_ITEMS_TXT_PTR_VA_113C,
   ITEMS_TXT_STRIDE_113C,
-} from '../../../src/d2kern-113c/common/inventory.ts'
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items.ts'
-import { PATH_SetTargetUnit113c } from '../../../src/d2kern-113c/common/path.ts'
+} from '../../../src/server/common/inventory.ts'
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items.ts'
+import { PATH_SetTargetUnit113c } from '../../../src/server/common/path.ts'
 import {
   QUESTRECORD_AllocRecord113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
-import { SGPT_EXPERIENCE_TXT_PTR_VA_113C } from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/quest-record.ts'
+import { SGPT_EXPERIENCE_TXT_PTR_VA_113C } from '../../../src/server/common/skills.ts'
 import {
   STATLIST_AllocList113c,
   STATLIST_CreateEx113c,
@@ -59,8 +59,8 @@ import {
   STATLIST_SetStat113c,
   STATLIST_SetState113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
 import {
   ACT2Q0_RelocateJerhynBetweenPalaceAndHarem_6FCE8FD0_113c,
   ACT2Q0_SpawnJerhynAtPalaceEntrance_6FCE7C20_113c,
@@ -96,7 +96,7 @@ import {
   PLAYER_IssueMercAiMoveCommand_6FCEC750_113c,
   PLRMODES_BroadcastSlainPlayerPacket5A_6FCEC370_113c,
   SKILLS_ValidateSkillAllocationEligibility_6FCEB610_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b5-113c.ts'
+} from '../../../src/server/game/k2-w5b5-113c.ts'
 import {
   ACT3Q4_OnLamEsensTomeStandOperate_6FD094C0_113c,
   ACT4Q2_OnHellforgeObjectOperate_6FCDB8D0_113c,
@@ -131,7 +131,7 @@ import {
   PLAYER_ProcessPlayerDeathAndPenalties_6FC99E40_113c,
   PLRTRADE_HandleClientTradeButton_6FC94200_113c,
   SKILLS_ClearPlayerCursorIdentifyOrUseState_6FCC1580_113c,
-} from '../../../src/d2kern-113c/game/k2-w16b1-113c.ts'
+} from '../../../src/server/game/k2-w16b1-113c.ts'
 import {
   ACT1Q1_TimerPromoteState5_6FC83B50_113c,
   ACT1Q2_TimerPromoteState3_6FC83A80_113c,
@@ -166,7 +166,7 @@ import {
   SKILLS_SrvDo_MeleePctPhysAndLeech_6FC2C760_113c,
   SKILLS_SrvDo_WhirlwindTick_6FC48BE0_113c,
   SKILLS_UpdateLeapMovementStep_6FC48740_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b4-113c.ts'
+} from '../../../src/server/game/k2-w6b4-113c.ts'
 import {
   ACT4Q1_CheckPlayerNearIzualAndMarkQuestBits_6FCD93B0_113c,
   ACT4Q1_IsRoomClearOfQuestPlayers_6FCD9C00_113c,
@@ -201,13 +201,13 @@ import {
   SKILLS_SrvSt58_ComputeApproachPathToTarget_6FCD3890_113c,
   SKILLS_SrvSt59_SaveTargetPosToSkillParams_6FCD3930_113c,
   SKILLS_SrvSt61_PrepareSubmergedSummonParams_6FCD5FB0_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b8-113c.ts'
+} from '../../../src/server/game/k2-w4b8-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2ActStrc,
   D2ActiveRoomStrc,
@@ -223,13 +223,13 @@ import {
   D2SkillStrc,
   D2SkillsTxt,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   SGPT_ITEMS_TXT_COUNT_VA,
   SGPT_ITEMS_TXT_PTR_VA,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -960,7 +960,6 @@ describe('D2Game.dll v1.13c Disassembly Verification Wave 13 (+133 VAs across w5
     // Register game in STORM TSHashTable at 0x6FD31C24 (key = 5) for 0x6FC4AAE0
     const pHashTbl = m.alloc(0x30) >>> 0
     const pBuckets = m.alloc(128 * 12) >>> 0
-    m.setU16(0x6fd27d98, 5)
     m.setU32(pGame, 5)
     m.setU32((pGame + 0x28) >>> 0, 5)
     m.setU16((pGame + 0x2c) >>> 0, 5)
@@ -983,9 +982,11 @@ describe('D2Game.dll v1.13c Disassembly Verification Wave 13 (+133 VAs across w5
     expect(m.u32((pClient + 0x174) >>> 0)).toBe(1)
 
     // 0x6FC4DC70 packet 0x5A string offsets +0x08 (char) and +0x18 (account)
+    // Pass `getClientGameKey = () => 5` matching `D2Net.#10015` (`0x6FC4DC7A -> 0x6FC2A364 -> IAT 0x6FD18B60`)
+    // without colliding with `D2Game.dll` PE `gShrineEffectTable` (`0x6FD27D4C..0x6FD27E50`).
     m.setU32((pClient + 0x174) >>> 0, pPlayer)
     beginVaTrace113c()
-    CLIENTS_DisconnectAndSaveClientById_6FC4DC70_113c(m, 77, 0)
+    CLIENTS_DisconnectAndSaveClientById_6FC4DC70_113c(m, 77, 0, () => 5)
     const hitsDC70 = endVaTrace113c()
     expect(hitsDC70.has('D2Game:0x6FC4DC70')).toBe(true)
     expect(hitsDC70.has('D2Game:0x6FC4C830')).toBe(true)

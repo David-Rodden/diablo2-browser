@@ -2,12 +2,12 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import * as w11b1 from '../../../src/d2kern-113c/game/k2-w11b1-113c';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory';
+import * as w11b1 from '../../../src/server/game/k2-w11b1-113c';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-const SRC_PATH = resolve(__dirname, '../../../src/d2kern-113c/game/k2-w11b1-113c.ts');
+const SRC_PATH = resolve(__dirname, '../../../src/server/game/k2-w11b1-113c.ts');
 const SRC_TEXT = readFileSync(SRC_PATH, 'utf8');
 
 type AnyFn = (...args: any[]) => any;

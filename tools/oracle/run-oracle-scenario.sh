@@ -13,7 +13,8 @@ WORK="$OUT.d"
 mkdir -p "$WORK"
 
 # Flatten the JSON into the hook's line format + shell variables.
-eval "$(python3 - "$SCN" "$WORK/scenario.txt" "$REPO" <<'EOF'
+# Assign before eval so Bash `set -e` preserves python3's non-zero exit status on validation error.
+FLATTENED=$(python3 - "$SCN" "$WORK/scenario.txt" "$REPO" <<'EOF'
 import json, os, shlex, sys
 s = json.load(open(sys.argv[1]))
 with open(sys.argv[2], 'w') as f:
@@ -54,13 +55,29 @@ with open(sys.argv[2], 'w') as f:
 print('SEED=%d' % int(s['seed']))
 print('SAVE=%s' % shlex.quote(s['save']))
 print('FRAMES=%d' % int(s['frames']))
-print('MENU=%s' % shlex.quote(s.get('oracleMenu', 'tools/oracle/menus/sp-first-char.txt')))
+print('MENU=%s' % shlex.quote(s.get('oracleMenu', '')))
 print('DIFF=%d' % int(s.get('difficulty', 0)))
+raw_cname = str(s.get('charName') or '')
+if raw_cname and (len(raw_cname) > 15 or not raw_cname.isascii() or not all(c.isalnum() or c in '_-' for c in raw_cname)):
+    raise SystemExit(f'invalid charName {raw_cname!r} in scenario (expected 1..15 ASCII [A-Za-z0-9_-])')
+print('CHAR_NAME=%s' % shlex.quote(raw_cname))
 EOF
-)"
+)
+eval "$FLATTENED"
 
-if [ "$DIFF" != 0 ]; then
-  echo "difficulty $DIFF needs a difficulty-select menu script" >&2
+if [ "$DIFF" != 0 ] && [ "$DIFF" != 1 ] && [ "$DIFF" != 2 ]; then
+  echo "invalid difficulty $DIFF (expected 0, 1, or 2)" >&2
+  exit 2
+fi
+
+if [ -z "$MENU" ]; then
+  case "$DIFF" in
+    0) MENU="tools/oracle/menus/sp-first-char.txt" ;;
+    1) MENU="tools/oracle/menus/sp-diff-nightmare.txt" ;;
+    2) MENU="tools/oracle/menus/sp-diff-hell.txt" ;;
+  esac
+elif [ "$DIFF" != 0 ] && [ "$MENU" = "tools/oracle/menus/sp-first-char.txt" ]; then
+  echo "difficulty $DIFF needs a difficulty-select menu script (cannot use sp-first-char.txt)" >&2
   exit 2
 fi
 
@@ -70,6 +87,7 @@ cd "$REPO"
 case "$SAVE" in /*) ;; *) SAVE="$REPO/$SAVE" ;; esac
 case "$MENU" in /*) ;; *) MENU="$REPO/$MENU" ;; esac
 ORACLE_SCENARIO="$WORK/scenario.txt" ORACLE_SAVE="$SAVE" \
+  ORACLE_CHAR_NAME="${CHAR_NAME:-${ORACLE_CHAR_NAME:-Oracle}}" \
   "$HERE/run-oracle.sh" "$MENU" "$WORK" "$SECS" -w -ns -seed "$SEED"
 
 if [ ! -f "$WORK/done" ]; then

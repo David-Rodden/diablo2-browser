@@ -23,7 +23,7 @@ import {
 } from '../../netproto/index.ts'
 import type { HudManager } from '../ui/hud-manager.ts'
 import type { AutomapView } from '../automap/automap-view.ts'
-import type { LevelView } from '../map/level-view.ts'
+import { getCollisionWorldSubTile, type LevelView } from '../map/level-view.ts'
 import type { MapService } from '../map/map-service.ts'
 import {
   findPlayerPathD2Common113c,
@@ -89,20 +89,31 @@ import { matchesKeyBinding } from '../settings/client-settings.ts'
 import { SAY_MESSAGE_PHRASE_113C, type ControlActionId } from '../settings/key-bindings.ts'
 import { isTownLevel } from '../../common/world/scene-population.ts'
 import {
+  busyGate113c,
   clickGate113c,
   HOLD_WALK_FRAME_WINDOW_113C,
   isNpcInInteractRange113c,
+  isSkillsTxtRow113c,
   isWarpInInteractRange113c,
   monsterHasInteractFlag113c,
+  resolveSkillMessageFallback113c,
+  shouldRightClickWalkH2h113c,
+  skillHasAttackNoMana113c,
+  skillHasInterrupt113c,
   skillHasTargetItem113c,
+  skillRange113c,
+  TARGET_ALLY_SKILL_IDS_113C,
   TARGET_CORPSE_SKILL_IDS_113C,
   TARGET_PET_OR_ALLY_SKILL_IDS_113C,
+  TARGET_PET_SKILL_IDS_113C,
+  getSkillFailSpeechEventCode113c,
   walkAdjust113c,
   WARP_CLICK_COOLDOWN_MS_113C,
   type NpcInteractPhase113c,
   type PressKind113c,
   type WalkAdjustResult113c,
 } from './click-rules-113c.ts'
+import { D2Common_10399_AtSubtiles } from '../../common/path/step.ts'
 import { MONSTATS2FLAG_REVIVE, getMonsterPathRecord } from '../../common/path/units.ts'
 import { hasMonStats2Flag, MONSTATS2_FLAGINDEX } from '../../common/units/monstats2-flags.ts'
 import { MONSTATS2_FLAGS_BY_HCIDX } from '../../common/units/monstats2-flags-data.ts'
@@ -113,6 +124,8 @@ import { PET_TYPE_UNSUMMON_IDX_113C } from '../../common/units/pet-type-table.ts
 
 export const CORPSE_TARGET_SKILL_IDS = new Set<number>(TARGET_CORPSE_SKILL_IDS_113C)
 
+export const TARGET_PET_SKILL_IDS = new Set<number>(TARGET_PET_SKILL_IDS_113C)
+export const TARGET_ALLY_SKILL_IDS = new Set<number>(TARGET_ALLY_SKILL_IDS_113C)
 export const ALLY_OR_PET_TARGET_SKILL_IDS = new Set<number>(TARGET_PET_OR_ALLY_SKILL_IDS_113C)
 
 function canRightSkillTargetObjectOrItem(skillId: number): boolean {
@@ -410,8 +423,11 @@ export class CommandMapper {
   private pendingItemPickupId: number | null = null
   private pendingNpcInteractId: number | null = null
   private pendingObjectInteractId: number | null = null
+  /** 1.13c D2Client pPlayerData+0x150..+0x15c (`0x6fac9ef0` / `0x6fadafb0`): deferred player (type 0) 0x13 interaction. */
+  private pendingPlayerInteractId: number | null = null
   /** 1.13c D2Client pPlayerData+0x150..+0x15c (`0x6facaf0c` -> `0x6fab2d50`): deferred warp (type 5) 0x13 interaction. */
   private pendingWarpInteractId: number | null = null
+  private lastDeferredRechaseAtMs = -Infinity
   /** 1.13c D2Client `[0x6fbc9828]` (`0x6facaed0..0x6facaedc` / `0x6fadb11f`): 500ms warp click cooldown timestamp. */
   private nextWarpClickAllowedMs = -Infinity
   /** 1.13c D2Client `unit[+0xD4]` (`0x6fadadbc..0x6fadadda`): per-monster 200ms (`0xC8`) `C2S 0x13` (`Interact`) throttle. */
@@ -421,10 +437,9 @@ export class CommandMapper {
   private pendingQuickCastRestoreSkillId: number | null = null
   private lastPath: readonly SubTilePoint[] = []
   private lastHoldDispatchMs = 0
-  /** 1.13c D2Client `[0x6fbd34c4]` (`0x6fac86a0`): frame of the last accepted walk/run click. */
+  /** 1.13c D2Client `[0x6fbd34c4]` (`0x6fac86a0`): frame of the last accepted walk/run click on one monotonic 25Hz clock. */
   private lastWalkFrame = -HOLD_WALK_FRAME_WINDOW_113C
-  private lastWalkWorldFrame = -HOLD_WALK_FRAME_WINDOW_113C
-  private lastWalkTimeFrame = -HOLD_WALK_FRAME_WINDOW_113C
+  private walkClockSource: 'none' | 'world' | 'time' = 'none'
 
   /**
    * NOT 1.13c: Quick Cast mode (Issue #952, PD2/D2R parity; toggled by the `quick-cast`
@@ -687,12 +702,16 @@ export class CommandMapper {
           (s.charges !== undefined ? s.charges > 0 : (s.level ?? 0) > 0),
       )
       if (match) return true
-      if (self?.skillEntries?.has(skillId) || self?.skillCharges?.has(skillId)) {
+      if (
+        self?.skillEntries?.has(skillId) ||
+        self?.skillCharges?.has(skillId) ||
+        self?.skillQuantities?.has(skillId)
+      ) {
         return false
       }
     }
-    if (self?.skillCharges?.has(skillId)) {
-      const ch = self.skillCharges.get(skillId) ?? 0
+    if (self?.skillCharges?.has(skillId) || self?.skillQuantities?.has(skillId)) {
+      const ch = Math.max(self.skillCharges?.get(skillId) ?? 0, self.skillQuantities?.get(skillId) ?? 0)
       if (ch > 0) return true
       const entry = self?.skillEntries?.get(skillId)
       const eff = entry ? (entry.baseLevel ?? entry.level ?? 0) + (entry.bonus ?? 0) : 0
@@ -701,7 +720,7 @@ export class CommandMapper {
     if (self?.skillEntries?.has(skillId)) {
       const entry = self.skillEntries.get(skillId)!
       const eff = (entry.baseLevel ?? entry.level ?? 0) + (entry.bonus ?? 0)
-      const charges = self.skillCharges?.get(skillId) ?? 0
+      const charges = Math.max(self.skillCharges?.get(skillId) ?? 0, self.skillQuantities?.get(skillId) ?? 0)
       if (eff <= 0 && charges <= 0 && (itemId === undefined || itemId === 0xffffffff)) {
         return false
       }
@@ -746,6 +765,7 @@ export class CommandMapper {
             { readonly level?: number; readonly baseLevel?: number; readonly bonus?: number }
           >
           readonly skillCharges?: ReadonlyMap<number, number>
+          readonly skillQuantities?: ReadonlyMap<number, number>
           readonly castState?: { readonly skillId?: number } | undefined
         }
       | undefined
@@ -788,7 +808,11 @@ export class CommandMapper {
       ? (nativeEntry.baseLevel ?? nativeEntry.level ?? 0) + (nativeEntry.bonus ?? 0)
       : 0
     if (nativeLevel <= 0) {
-      if (self?.skillCharges?.has(skillId) || hotkeys?.getSkillCharges?.(skillId) !== undefined) {
+      if (
+        self?.skillCharges?.has(skillId) ||
+        self?.skillQuantities?.has(skillId) ||
+        hotkeys?.getSkillCharges?.(skillId) !== undefined
+      ) {
         return true
       }
     } else if (hotkeys?.getSkillCharges?.(skillId, 0xffffffff) !== undefined) {
@@ -904,10 +928,12 @@ export class CommandMapper {
     const classId = this.resolveSelfClassId(skillId, world)
     const entry = PLAYER_SOUND_TABLE_0x6FBA7694[classId] ?? PLAYER_SOUND_TABLE_0x6FBA7694[1]!
     const soundId = entry.needMana1
+    // D2Client.dll 0x6FAC8F40 / table 0x6FBA8508: fail reason 1 -> eventCode 21 (needMana1).
+    const eventCode = getSkillFailSpeechEventCode113c(1)
     world?.pushSoundRequest?.({
       soundId,
       speechSoundId: soundId,
-      eventCode: 21,
+      eventCode,
       local: true,
     })
     if (!this.hudModel) {
@@ -933,10 +959,12 @@ export class CommandMapper {
     const classId = this.resolveSelfClassId(0, world)
     const entry = PLAYER_SOUND_TABLE_0x6FBA7694[classId] ?? PLAYER_SOUND_TABLE_0x6FBA7694[1]!
     const soundId = entry.impossible1
+    // D2Client.dll 0x6FAC8F40 / table 0x6FBA8508: fail reasons 2/3/4 -> eventCode 19 (impossible1).
+    const eventCode = getSkillFailSpeechEventCode113c(2)
     world?.pushSoundRequest?.({
       soundId,
       speechSoundId: soundId,
-      eventCode: 19,
+      eventCode,
       local: true,
     })
     if (!this.hudModel) {
@@ -1085,6 +1113,33 @@ export class CommandMapper {
   }
 
   /**
+   * Clears all deferred unit interactions and queued client-side action fields, matching
+   * `D2Client.dll 0x6fafb8ee..0x6fafb922` (zeroing `pPlayerData+0x150..+0x15C` on S2C 0x28 miss).
+   */
+  clearAllPendingInteractions(): void {
+    const hadAny =
+      this.pendingNpcInteractId !== null ||
+      this.pendingObjectInteractId !== null ||
+      this.pendingPlayerInteractId !== null ||
+      this.pendingItemPickupId !== null ||
+      this.pendingWarpInteractId !== null ||
+      this.lastMeleeChaseTargetPos !== null ||
+      this.pendingQuickCastRestoreSkillId !== null
+    this.pendingNpcInteractId = null
+    this.pendingObjectInteractId = null
+    this.pendingPlayerInteractId = null
+    this.pendingItemPickupId = null
+    this.pendingWarpInteractId = null
+    this.lastMeleeChaseTargetPos = null
+    this.pendingQuickCastRestoreSkillId = null
+    this.lockedTargetUnit = null
+    this.selectionLocked = false
+    if (hadAny) {
+      this.rateLimiter.clearPendingMove()
+    }
+  }
+
+  /**
    * 1.13c `D2Client.dll` `0x6fadadbc..0x6fadadda` (Issue #1711):
    * Per-monster `unit[+0xD4]` 200ms (`0xC8`) throttle on sending `C2S 0x13` (`Interact`).
    */
@@ -1102,6 +1157,18 @@ export class CommandMapper {
 
   isFriendlySummonOrPet(unit: ClientUnit, world: ClientWorld = this.world): boolean {
     if (unit.unitType !== 'monster') return false
+    // 1.13c D2Client 0x6FB562A0 -> D2Common.#10666: dynamic STAT_ALIGNMENT (172) populated by S2C 0xAC
+    // takes precedence over static MonStats.txt align (handles Conversion/Mind Blast/Revive).
+    if (unit.stats?.has(172)) {
+      const dynAlign = unit.stats.get(172)
+      if (dynAlign === 2) return true
+      if (dynAlign === 0) {
+        // Explicit hostile alignment (unless pet roster / own merc overrides)
+        if (!world.pets?.has(unit.id) && !(world.merc && world.merc.mercId === unit.id)) {
+          return false
+        }
+      }
+    }
     if (isPlayerSummonClassId(unit.classId)) return true
     if (
       unit.classId === 271 ||
@@ -1143,6 +1210,66 @@ export class CommandMapper {
           return true
         }
       }
+    }
+    return false
+  }
+
+  /**
+   * 1.13c D2Client `0x6FB551F0` (`SkillIsTargetOwnedPet`):
+   * Returns true iff `skillId` has `Skills.txt TargetPet` (bit 1: `#3`, `#52`, `#101`) AND
+   * `target` is a monster whose roster owner (`0x6FAD16A0` over `g_pRosterPetList`) equals `selfId`.
+   */
+  isSkillTargetOwnedPet113c(unit: ClientUnit, skillId: number, world: ClientWorld = this.world): boolean {
+    if (unit.unitType !== 'monster') return false
+    if (!TARGET_PET_SKILL_IDS_113C.has(skillId)) return false
+    const selfId = world.selfId || (world.self as { id?: number | undefined })?.id || 0
+    if (selfId === 0) return false
+    const pet = world.pets?.get(unit.id)
+    if (pet !== undefined) {
+      return pet.ownerId === selfId
+    }
+    return world.merc !== null && world.merc !== undefined && world.merc.mercId === unit.id
+  }
+
+  /**
+   * 1.13c D2Client `0x6FB4D6C0` (`CheckPlayersInSameParty`):
+   * Returns true iff both players share a valid `partyId !== 0xFFFF` (`0x6FB55B90` ally check).
+   */
+  arePlayersInSameParty113c(playerIdA: number, playerIdB: number, world: ClientWorld = this.world): boolean {
+    if (playerIdA === 0 || playerIdB === 0) return false
+    const pa = world.party?.get(playerIdA)
+    const pb = world.party?.get(playerIdB)
+    const partyA = pa?.partyId ?? 0xffff
+    const partyB = pb?.partyId ?? 0xffff
+    return partyA !== 0xffff && partyA === partyB
+  }
+
+  /**
+   * 1.13c D2Client `0x6FB55B90` (`SkillIsTargetAlliedUnit`):
+   * Returns true iff `skillId` has `Skills.txt TargetAlly` (bit 2: `#52`, `#101`) AND:
+   * - for monster: resolves roster owner via `g_pRosterPetList` (rejecting non-roster `-1`),
+   *   then requires same party (`0x6FB4D6C0`) or own pet (`ownerId === selfId`).
+   * - for remote player: requires same party (`0x6FB4D6C0`, equal `partyId != 0xFFFF`).
+   */
+  isSkillTargetAlliedUnit113c(unit: ClientUnit, skillId: number, world: ClientWorld = this.world): boolean {
+    if (!TARGET_ALLY_SKILL_IDS_113C.has(skillId)) return false
+    const selfId = world.selfId || (world.self as { id?: number | undefined })?.id || 0
+    if (selfId === 0) return false
+    if (unit.unitType === 'monster') {
+      const pet = world.pets?.get(unit.id)
+      const ownerId =
+        pet !== undefined
+          ? pet.ownerId
+          : world.merc && world.merc.mercId === unit.id
+            ? selfId
+            : -1
+      if (ownerId < 0) return false
+      if (ownerId === selfId) return true
+      return this.arePlayersInSameParty113c(selfId, ownerId, world)
+    }
+    if (unit.unitType === 'player') {
+      if (unit.id === selfId) return false
+      return this.arePlayersInSameParty113c(selfId, unit.id, world)
     }
     return false
   }
@@ -1198,7 +1325,12 @@ export class CommandMapper {
   }
 
   isMonsterDead(unit: ClientUnit, world: ClientWorld = this.world): boolean {
-    return unit.unitType === 'monster' && !this.isTownOrInteractiveNpc(unit, world) && (unit.dead || unit.mode === 0 || unit.mode === 12 || unit.lifePct <= 0)
+    // D2Client.dll 0x6FB55440 (UNIT_IsDead): never uses lifePct <= 0 on living monster modes.
+    return (
+      unit.unitType === 'monster' &&
+      !this.isTownOrInteractiveNpc(unit, world) &&
+      (unit.dead || unit.mode === 0 || unit.mode === 12 || (unit.flags & 0x10000) !== 0)
+    )
   }
 
   private isDeadOutOfReach(unit: ClientUnit, canTargetCorpse: boolean): boolean {
@@ -1219,8 +1351,60 @@ export class CommandMapper {
     return unit.dead
   }
 
-  isPlayerHostile(_unit: ClientUnit, _world: ClientWorld = this.world): boolean {
-    // Issue #909 R3: PvP and player hostility are permanently disabled.
+  /**
+   * 1.13c D2Client `0x6FB4DC30`: a dead player corpse is selectable/lootable ONLY if it is the
+   * local player's own corpse OR the corpse owner granted directed loot-permit bit `0x01`
+   * (`S2C 0x8C`, `0x6FAFFD90(..., 0x01)`).
+   */
+  isPlayerCorpseSelectable113c(unit: ClientUnit, world: ClientWorld = this.world): boolean {
+    if (!this.isPlayerCorpse(unit, world)) return false
+    const selfId = world.selfId || (world.self as { id?: number | undefined })?.id || 0
+    const corpseOwnerId = world.corpses?.get(unit.id)
+    if (corpseOwnerId !== undefined) {
+      if (selfId !== 0 && corpseOwnerId === selfId) return true
+      if (selfId !== 0 && typeof world.getPlayerRelationFlags === 'function') {
+        return (world.getPlayerRelationFlags(corpseOwnerId, selfId) & 0x01) !== 0
+      }
+      return false
+    }
+    // Fallback when S2C 0x74/0x8E corpse roster was not populated: check own name or direct relation bit 0x01.
+    if (selfId !== 0 && typeof world.getPlayerRelationFlags === 'function') {
+      if ((world.getPlayerRelationFlags(unit.id, selfId) & 0x01) !== 0) return true
+    }
+    const selfName = world.self?.name
+    if (selfName && unit.name && unit.name === selfName) return true
+    return false
+  }
+
+  /**
+   * 1.13c D2Client `0x6FB5646D` -> `0x6FAFFD90(self, targetOwner, 0x08)`:
+   * Checks directed hostility bit `0x08` in `_playerRelations` (including resolving monster pet -> owner).
+   */
+  isPlayerHostile(unit: ClientUnit, world: ClientWorld = this.world): boolean {
+    const selfId = world.selfId || (world.self as { id?: number | undefined })?.id || 0
+    if (selfId === 0) return false
+    let targetOwnerId = 0
+    if (unit.unitType === 'player') {
+      if (unit.id === selfId) return false
+      targetOwnerId = unit.id
+    } else if (unit.unitType === 'monster') {
+      const pet = world.pets?.get(unit.id)
+      if (pet && pet.ownerId !== selfId) {
+        targetOwnerId = pet.ownerId
+      } else {
+        return false
+      }
+    } else {
+      return false
+    }
+    if (typeof world.getPlayerRelationFlags === 'function') {
+      if (
+        (world.getPlayerRelationFlags(selfId, targetOwnerId) & 0x08) !== 0 ||
+        (world.getPlayerRelationFlags(targetOwnerId, selfId) & 0x08) !== 0
+      ) {
+        return true
+      }
+    }
     return false
   }
 
@@ -1258,7 +1442,16 @@ export class CommandMapper {
         ) {
           return false
         }
-        return ALLY_OR_PET_TARGET_SKILL_IDS.has(skillId)
+        // Outside town, hostile player's pet can be attacked per 0x6FB5646D.
+        if (!this.isTownArea(world) && this.isPlayerHostile(unit, world)) {
+          return true
+        }
+        // D2Client.dll 0x6FB551F0 (TargetPet: strict roster owner === selfId) &
+        // 0x6FB55B90 (TargetAlly: roster pet whose owner is in the same party).
+        return (
+          this.isSkillTargetOwnedPet113c(unit, skillId, world) ||
+          this.isSkillTargetAlliedUnit113c(unit, skillId, world)
+        )
       }
       if (this.isMonsterCorpse(unit, world)) {
         if (!CORPSE_TARGET_SKILL_IDS.has(skillId)) return false
@@ -1315,8 +1508,10 @@ export class CommandMapper {
       // Player bodies have no UNITFLAG_CANBEATTACKED: D2Client click router 0x6facb7f0 sends them (any non-monster
       // that cannot be attacked) to the interact handler 0x6facab20 (@0x6facbb55), never to a skill (Issue #922).
       if (this.isPlayerCorpse(unit, world)) return false
-      if (ALLY_OR_PET_TARGET_SKILL_IDS.has(skillId) && skillId !== 3) return true
-      return false
+      // Outside town, directed hostility (0x8C bit 0x08) permits offensive skills; otherwise
+      // TargetAlly (0x6FB55B90) requires same-party membership (partyId != 0xFFFF).
+      if (!this.isTownArea(world) && this.isPlayerHostile(unit, world)) return true
+      return this.isSkillTargetAlliedUnit113c(unit, skillId, world)
     }
     return false
   }
@@ -1436,19 +1631,41 @@ export class CommandMapper {
     const isRight = ev.button === 'right' || ev.button === 2
     const isShift = Boolean(ev.shiftKey ?? this.shiftHeld)
     const isHold = Boolean(ev.hold)
-    const skillId = isRight
+    const rawSkillId = isRight
       ? (activeWorld.self?.rightSkill ?? this.hudModel?.rightSkillId ?? this.hudManager.hotkeys.rightSkillId)
       : (activeWorld.self?.leftSkill ?? this.hudModel?.leftSkillId ?? this.hudManager.hotkeys.leftSkillId)
+    // 1.13c D2Client 0x6FAC8F90 + 0x6FAC9030 (sCheckSkillMessage): if out of mana and Skills.txt
+    // AttackNoMana=1 (byte+7 & 0x10), rewrite skill to basic Attack (0) and clear owner itemGuid (-1).
+    const rawItemGuid = isRight
+      ? (activeWorld.self?.rightSkillItemId ?? 0xffffffff)
+      : (activeWorld.self?.leftSkillItemId ?? 0xffffffff)
+    const resolvedMsg = resolveSkillMessageFallback113c(
+      rawSkillId,
+      rawItemGuid,
+      this.hasEnoughManaForSkill(rawSkillId, activeWorld),
+    )
+    const skillId = resolvedMsg.skillId
+    if (resolvedMsg.rewritten) {
+      activeWorld.setPendingSkillFallback0x6FAC9030?.(isRight ? 'right' : 'left', skillId, resolvedMsg.itemGuid)
+    }
     const morphAllowed = canUseSkillInMorphState(skillId, activeWorld.self?.states)
+    // 1.13c D2Client 0x6FACBA99..0x6FACBAF6: check town status for BOTH self area and target unit room.
+    const targetInTown =
+      ev.hoveredUnit !== null &&
+      ev.hoveredUnit !== undefined &&
+      this.isUnitInTownArea113c(ev.hoveredUnit, activeWorld)
     const canCastSkillHere =
-      (!this.isTownArea(activeWorld) || isSkillAllowedInTown(skillId)) && morphAllowed
+      ((!this.isTownArea(activeWorld) && !targetInTown) || isSkillAllowedInTown(skillId)) && morphAllowed
     if (
       !isRight &&
       !morphAllowed &&
       (isShift ||
-        ((!this.isTownArea(activeWorld) || isSkillAllowedInTown(skillId)) &&
+        (((!this.isTownArea(activeWorld) && !targetInTown) || isSkillAllowedInTown(skillId)) &&
           this.isValidSkillTargetUnit(ev.hoveredUnit, skillId, activeWorld)))
     ) {
+      if (!isHold) {
+        this.triggerImpossibleSpeech(nowMs, activeWorld)
+      }
       return null
     }
     const hoveredUnit =
@@ -1472,8 +1689,12 @@ export class CommandMapper {
 
     if (isRight) {
       if (!canCastSkillHere) {
-        if (!isHold && this.isTownArea(activeWorld) && !isSkillAllowedInTown(skillId)) {
-          this.triggerNotInTownSpeech(nowMs, skillId, activeWorld)
+        if (!isHold) {
+          if ((this.isTownArea(activeWorld) || targetInTown) && !isSkillAllowedInTown(skillId)) {
+            this.triggerNotInTownSpeech(nowMs, skillId, activeWorld)
+          } else if (!morphAllowed) {
+            this.triggerImpossibleSpeech(nowMs, activeWorld)
+          }
         }
         return null
       }
@@ -1506,6 +1727,15 @@ export class CommandMapper {
           target: unitToRef(hoveredUnit),
           shift: isShift,
           hold: isHold,
+        }
+      }
+      // 1.13c D2Client 0x6FACBBC0 / 0x6FACBC40 -> 0x6FACB7F0: right-click on empty ground without Shift
+      // when skill range == h2h (or AttackNoMana fell back to Attack 0) walks instead of swinging in place.
+      if (!hoveredUnit && shouldRightClickWalkH2h113c(skillId, isShift)) {
+        return {
+          type: 'Move',
+          run: this.isCurrentlyRunning(),
+          to: { x: ev.worldX, y: ev.worldY },
         }
       }
       const targetAt =
@@ -1761,7 +1991,9 @@ export class CommandMapper {
       case 'tile':
         return 0
       case 'item':
-        return this.altHeld ? 10 : -4
+        // D2Client.dll 0x6FB56BA3: Alt disables world-sprite hit-tests on ground items so only
+        // Alt label plaques capture clicks (no +10 sprite boost).
+        return -4
       case 'object':
         return -6
       default:
@@ -1880,34 +2112,46 @@ export class CommandMapper {
       predSnap && (predSnap.x !== 0 || predSnap.y !== 0) ? predSnap.y : this.world.self.y
     const leftSkill = this.hudModel ? this.hudModel.leftSkillId : this.hudManager.hotkeys.leftSkillId
     const rightSkill = this.hudModel ? this.hudModel.rightSkillId : this.hudManager.hotkeys.rightSkillId
-    const canTargetCorpse =
-      CORPSE_TARGET_SKILL_IDS.has(this.world.self.leftSkill) ||
-      CORPSE_TARGET_SKILL_IDS.has(this.world.self.rightSkill) ||
-      CORPSE_TARGET_SKILL_IDS.has(leftSkill) ||
-      CORPSE_TARGET_SKILL_IDS.has(rightSkill)
-    const canTargetAllyOrPet =
-      ALLY_OR_PET_TARGET_SKILL_IDS.has(this.world.self.leftSkill) ||
-      ALLY_OR_PET_TARGET_SKILL_IDS.has(this.world.self.rightSkill) ||
-      ALLY_OR_PET_TARGET_SKILL_IDS.has(leftSkill) ||
-      ALLY_OR_PET_TARGET_SKILL_IDS.has(rightSkill)
+    const equippedSkills = [
+      this.world.self.leftSkill,
+      this.world.self.rightSkill,
+      leftSkill,
+      rightSkill,
+    ]
+    const canTargetCorpse = equippedSkills.some((s) => CORPSE_TARGET_SKILL_IDS.has(s))
 
     const isSelectableCandidate = (unit: ClientUnit): boolean => {
       if (unit.hidden || unit.clientNoDraw) {
         return false
       }
+      // 1.13c D2Client 0x6FB5693B: reject client-only units (dwFlags bit 21 = 0x200000).
+      if ((unit.flags & 0x200000) !== 0) {
+        return false
+      }
+      // 1.13c D2Client 0x6FB568E0: require flagsEx bit 7 (0x80) when explicitly cleared.
+      if (typeof unit.flagsEx === 'number' && (unit.flagsEx & 0x80) === 0) {
+        return false
+      }
+      const skillTargetsPetOrAlly = (u: ClientUnit): boolean =>
+        equippedSkills.some(
+          (s) =>
+            this.isSkillTargetOwnedPet113c(u, s, this.world) ||
+            this.isSkillTargetAlliedUnit113c(u, s, this.world),
+        )
       if (unit.unitType === 'player') {
         if (localPlayerId !== 0 && unit.id === localPlayerId) {
           return false
         }
-        // 1.13c HoverUpdate 0x6fb01e80 skips only the local player unit (@0x6fb01fd7); a player body (dead player,
-        // hover priority +1 via 0x6fb55440) is always a candidate (Issue #922).
+        // 1.13c D2Client 0x6FB56321 / 0x6FB4DC30: dead player corpse requires own corpse OR loot-permit bit 0x01.
+        if (this.isPlayerCorpse(unit)) {
+          return this.isPlayerCorpseSelectable113c(unit, this.world)
+        }
+        // 1.13c D2Client 0x6FB562A0: in town, living remote players are selectable (trade/interact);
+        // outside town, living remote players require hostility (bit 0x08) OR same-party TargetAlly skill.
         if (
-          !this.isPlayerCorpse(unit) &&
           !this.isTownArea() &&
           !this.isPlayerHostile(unit) &&
-          !canTargetAllyOrPet &&
-          (this.world.party?.get(unit.id)?.hostile === false ||
-            (unit as { hostile?: boolean }).hostile === false)
+          !equippedSkills.some((s) => this.isSkillTargetAlliedUnit113c(unit, s, this.world))
         ) {
           return false
         }
@@ -1916,9 +2160,8 @@ export class CommandMapper {
         if (this.world.noPickup) {
           return false
         }
-        // D2Client.dll 0x6fb32820: airborne items (ITEMMODE_DROPPING === 5) are non-targetable
-        // until they land in mode 3 (ITEMMODE_ON_GROUND).
-        if (unit.mode === 5) {
+        // D2Client.dll 0x6FB56B99..0x6FB56BA3: UNIT_ITEM sprite hit-test requires mode === 3 AND !UI_HOLDALT.
+        if (unit.mode !== 3 || this.altHeld) {
           return false
         }
       } else if (unit.unitType === 'object') {
@@ -1926,7 +2169,7 @@ export class CommandMapper {
           return false
         }
       } else if (unit.unitType === 'monster') {
-        if (unit.states?.has(0x8f)) {
+        if (unit.selectableCleared === true || unit.states?.has(0x8f)) {
           return false
         }
         // 1.13c Submerge (#176 cltstfunc 53 `0x6FB069C0`: `dwFlags &= ~0x0E`) & MagottDown (#162):
@@ -1937,9 +2180,17 @@ export class CommandMapper {
         ) {
           return false
         }
-        // 1.13c MonStats2.txt `noSel` (bit 5) and `isSel` (bit 3): non-selectable ambient town actors
-        // (e.g. `act2guard1` cid=203 at the Palace gate, `camel` cid=185, `act2male` cid=195) have `isSel = 0`.
-        if (!unit.isNpc && !isTownNpcHcIdx(unit.classId)) {
+        // 1.13c SelectProc 0x6FB56250 (sandleaper baseId 0x4E = 78..82): non-selectable in mode 14/leap-hide.
+        if (
+          unit.classId >= 78 &&
+          unit.classId <= 82 &&
+          unit.mode === 14
+        ) {
+          return false
+        }
+        // 1.13c D2Client 0x6FB56491..0x6FB564B0: check MonStats2.alSel (bit 4) BEFORE noSel (bit 5)!
+        const hasAlSel = hasMonStats2Flag(unit.classId, MONSTATS2_FLAGINDEX.ALSEL)
+        if (!hasAlSel && !unit.isNpc && !isTownNpcHcIdx(unit.classId)) {
           if (hasMonStats2Flag(unit.classId, MONSTATS2_FLAGINDEX.NOSEL)) {
             return false
           }
@@ -1953,8 +2204,15 @@ export class CommandMapper {
             return false
           }
         }
-        if (this.isFriendlySummonOrPet(unit) && !canTargetAllyOrPet) {
-          return false
+        if (this.isFriendlySummonOrPet(unit)) {
+          if (this.isTownArea()) {
+            // 1.13c D2Client 0x6FB56363: in town, monster pets require SkillIsTargetOwnedPet (0x6FB551F0).
+            if (!equippedSkills.some((s) => this.isSkillTargetOwnedPet113c(unit, s, this.world))) {
+              return false
+            }
+          } else if (!this.isPlayerHostile(unit) && !skillTargetsPetOrAlly(unit)) {
+            return false
+          }
         }
         if (this.isDeadOutOfReach(unit, canTargetCorpse)) {
           return false
@@ -1964,10 +2222,27 @@ export class CommandMapper {
     }
 
     const testUnit = (unit: ClientUnit): boolean => {
+      // 1.13c D2Client 0x6FB56C80..0x6FB56C86: Barbarian (type==0, classId==4) in mode 18 (Whirlwind/Seq) auto-hits.
+      if (unit.unitType === 'player' && unit.classId === 4 && unit.mode === 18) {
+        return true
+      }
       const hb = typeof (unit as any).getHitBox === 'function'
         ? (unit as any).getHitBox()
         : ((unit as any).hitBox ?? { left: -24, top: -48, width: 48, height: 48 })
+      if (hb.width <= 0 || hb.height <= 0) {
+        return false
+      }
       const pos = this.cameraSubtileToScreen(unit.x, unit.y, panelShiftX)
+      // 1.13c D2Client 0x6FB557E0 (WarpIsPointInClickArea): inclusive [SelectX, SelectX+SelectDX] x [SelectY, SelectY+SelectDY].
+      if (unit.unitType === 'tile') {
+        return (
+          screenX >= pos.x + hb.left &&
+          screenX <= pos.x + hb.left + hb.width &&
+          screenY >= pos.y + hb.top &&
+          screenY <= pos.y + hb.top + hb.height
+        )
+      }
+      // 1.13c D2Client 0x6FB1A677 / 0x6FB56CC1: half-open [left, left+width) == inclusive [left, left+width-1].
       return (
         screenX >= pos.x + hb.left &&
         screenX < pos.x + hb.left + hb.width &&
@@ -2202,19 +2477,66 @@ export class CommandMapper {
   }
 
   /**
-   * Returns true if the local player is currently executing a non-expired cast
-   * or attack animation window. Continuous channeling skills (#41 Inferno,
-   * #230 Arctic Blast) are not considered blocked when sustaining the same skill.
+   * Checks whether `unit` stands in a town room/area (`D2Client.dll 0x6FACBA99..0x6FACBAF6`),
+   * resolving via `world.resolveAreaFromRevealedRooms(unit.x, unit.y)` first (falling back to
+   * synthetic `unit.areaId` only when no revealed room covers `(unit.x, unit.y)`).
+   */
+  isUnitInTownArea113c(unit: ClientUnit, world: ClientWorld = this.world): boolean {
+    const revealedArea =
+      typeof world.resolveAreaFromRevealedRooms === 'function'
+        ? world.resolveAreaFromRevealedRooms(unit.x, unit.y)
+        : 0
+    if (revealedArea > 0) {
+      return isTownLevel(revealedArea)
+    }
+    const syntheticArea = (unit as { areaId?: number }).areaId
+    return typeof syntheticArea === 'number' && syntheticArea > 0 && isTownLevel(syntheticArea)
+  }
+
+  /**
+   * 1.13c D2Client `0x6FAD9F30` (`sCanInterruptSkill`): direct busy-gate check via `busyGate113c`.
+   * Returns `true` when no skill is active, skillId is out of range, `Skills.txt interrupt=1`,
+   * or the local player has returned to mode 1 (NU) / 5 (TN).
+   */
+  canInterruptActiveSkill113c(): boolean {
+    const selfUnit =
+      this.world.selfId !== 0 ? this.world.getUnit('player', this.world.selfId) : undefined
+    const castState = selfUnit?.castState ?? this.world.self.castState
+    const selfMode = selfUnit ? selfUnit.mode : this.world.self.mode
+    return busyGate113c({
+      usedSkillId: castState ? castState.skillId : null,
+      selfMode,
+    })
+  }
+
+  /**
+   * 1.13c D2Client `0x6FAD9F30` (`sCanInterruptSkill`) integrated with active cast animation gating:
+   * - If the player has returned to mode 1 (NU) or 5 (TN), never busy (even before `castState.untilMs`).
+   * - If `busyGate113c` returns `false` (`Skills.txt interrupt === 0` e.g. Zeal/Whirlwind/Jab/Strafe),
+   *   blocks until mode returns to NU/TN.
+   * - For `interrupt === 1` skills: channeling sustain (`#41`/`#230`) or switching to a different skill
+   *   is allowed; same-skill hold repeats wait for the active cast frame window to complete.
    */
   isPlayerBusyCasting(nowMs = performance.now(), activeSkillId?: number): boolean {
     const selfUnit =
       this.world.selfId !== 0 ? this.world.getUnit('player', this.world.selfId) : undefined
     const castState = selfUnit?.castState ?? this.world.self.castState
     if (!castState) return false
+    const selfMode = selfUnit ? selfUnit.mode : this.world.self.mode
+    // 1.13c 0x6FAD9F81..0x6FAD9F8C: NU (1) / TN (5) always passes immediately even before untilMs expires.
+    if (selfMode === 1 || selfMode === 5) {
+      return false
+    }
+    const canInterrupt = busyGate113c({
+      usedSkillId: castState.skillId,
+      selfMode,
+    })
+    if (!canInterrupt) {
+      return true
+    }
     if (
       activeSkillId !== undefined &&
-      castState.skillId === activeSkillId &&
-      (activeSkillId === 41 || activeSkillId === 230)
+      (activeSkillId !== castState.skillId || activeSkillId === 41 || activeSkillId === 230)
     ) {
       return false
     }
@@ -2283,6 +2605,41 @@ export class CommandMapper {
    *   interaction 0x6fac9ef07)), on integer sub-tile coordinates (`Math.round` = `wPosX/wPosY`).
    *   Whether the NPC is walking does not matter (#890).
    */
+  /**
+   * 1.13c D2Client `0x6FB57E38..0x6FB57E3D` (`TeleportUnitToPosition` S2C 0x15 UnitReassign):
+   * Clears `[0x6fbcc2f8]` (`selectionLocked`) and `[0x6fbcc2f4]` (`lockedTargetUnit`) on local player reassign.
+   */
+  clearSelectionLock(): void {
+    this.selectionLocked = false
+    this.lockedTargetUnit = null
+  }
+
+  /**
+   * 1.13c D2Client `0x6FACABAD` / `0x6FACACBF` / `0x6FACADD3` (`D2Common.#10324(player, target, 0x804)`):
+   * Checks whether a solid wall / missile-barrier (`0x804`) blocks direct line-of-sight between
+   * `(fromX, fromY)` and `(toX, toY)` before immediate interaction.
+   */
+  isInteractionLosBlocked0x804(fromX: number, fromY: number, toX: number, toY: number): boolean {
+    const lv = this.levelViewAt(fromX, fromY)
+    if (!lv || !lv.collision || lv.collision.length === 0) return false
+    const x0 = Math.round(fromX)
+    const y0 = Math.round(fromY)
+    const x1 = Math.round(toX)
+    const y1 = Math.round(toY)
+    const dx = Math.abs(x1 - x0)
+    const dy = Math.abs(y1 - y0)
+    const steps = Math.max(dx, dy)
+    if (steps <= 1) return false
+    for (let i = 1; i < steps; i++) {
+      const cx = Math.round(x0 + ((x1 - x0) * i) / steps)
+      const cy = Math.round(y0 + ((y1 - y0) * i) / steps)
+      if ((getCollisionWorldSubTile(lv, cx, cy) & 0x804) !== 0) {
+        return true
+      }
+    }
+    return false
+  }
+
   isWithinInteractionMeleeRange(
     selfX: number,
     selfY: number,
@@ -2301,39 +2658,28 @@ export class CommandMapper {
       return isWarpInInteractRange113c(sx, sy, tx, ty)
     }
     if (targetUnit.unitType === 'object') {
-      if (isObjectInInteractRange113c(sx, sy, 2, tx, ty, targetUnit.classId)) {
-        return true
-      }
-      // #801 workaround kept for interactive portals (59, 60, 342, 563, 565, 566, 569) and doors
-      // whose center subtile may be blocked by preset walls; waypoints are pure #10594.
-      const objMeta = CANONICAL_113C_OBJECTS[targetUnit.classId]
-      const isLargePortalOrDoor =
-        targetUnit.classId === 59 ||
-        targetUnit.classId === 60 ||
-        targetUnit.classId === 342 ||
-        targetUnit.classId === 563 ||
-        targetUnit.classId === 565 ||
-        targetUnit.classId === 566 ||
-        targetUnit.classId === 569 ||
-        Boolean(objMeta?.isDoor)
-      if (isLargePortalOrDoor) {
-        return Math.hypot(targetUnit.x - selfX, targetUnit.y - selfY) <= 4.5
-      }
-      return false
+      return isObjectInInteractRange113c(sx, sy, 2, tx, ty, targetUnit.classId)
+    }
+    if (targetUnit.unitType === 'player' || targetUnit.unitType === 'item') {
+      // 1.13c D2Client 0x6FACACBF / 0x6FACADD3: D2Common #10407(target, player) <= 2 (never throws RangeError).
+      const targetSizeX = targetUnit.unitType === 'player' ? 2 : 0
+      return D2Common_10399_AtSubtiles(tx, ty, targetSizeX, sx, sy, 2) <= 2
     }
     if (targetUnit.unitType !== 'monster') {
-      throw new RangeError(
-        `isWithinInteractionMeleeRange: expected an object, monster, or tile target, got ${targetUnit.unitType} #${String(targetUnit.id)}`,
-      )
+      return false
     }
+    const validMonClass =
+      Number.isInteger(targetUnit.classId) &&
+      targetUnit.classId >= 0 &&
+      targetUnit.classId < 734
     return isNpcInInteractRange113c({
       phase,
-      interact: monsterHasInteractFlag113c(targetUnit.classId),
+      interact: validMonClass && monsterHasInteractFlag113c(targetUnit.classId),
       playerX: sx,
       playerY: sy,
       npcX: tx,
       npcY: ty,
-      npcSizeX: world.getUnitSizeX(targetUnit),
+      npcSizeX: validMonClass ? world.getUnitSizeX(targetUnit) : 0,
     })
   }
 
@@ -2351,11 +2697,16 @@ export class CommandMapper {
     const locked = this.lockedTargetUnit
     if (!locked) return null
     const liveUnit = this.world.getUnit(locked.unitType, locked.id)
-    if (!liveUnit) {
+    if (!liveUnit || liveUnit.hidden || liveUnit.clientNoDraw || liveUnit.selectableCleared || (liveUnit.flags & 0x200000) !== 0) {
       this.lockedTargetUnit = null
       return null
     }
-    if (liveUnit.unitType === 'monster') {
+    if (liveUnit.unitType === 'item') {
+      if (liveUnit.mode !== 3 || this.altHeld || (liveUnit.flags !== 0 && (liveUnit.flags & 0x02) === 0)) {
+        this.lockedTargetUnit = null
+        return null
+      }
+    } else if (liveUnit.unitType === 'monster') {
       if (liveUnit.states?.has(0x8f)) {
         this.lockedTargetUnit = null
         return null
@@ -2365,9 +2716,18 @@ export class CommandMapper {
           this.lockedTargetUnit = null
           return null
         }
-      } else if (this.isDeadOutOfReach(liveUnit, CORPSE_TARGET_SKILL_IDS.has(skillId))) {
+      } else if (
+        this.isDeadOutOfReach(liveUnit, CORPSE_TARGET_SKILL_IDS.has(skillId))
+      ) {
         this.lockedTargetUnit = null
         return null
+      }
+    } else if (liveUnit.unitType === 'player') {
+      if (liveUnit.dead || liveUnit.mode === 0 || liveUnit.mode === 17) {
+        if (!TARGET_CORPSE_SKILL_IDS_113C.has(skillId) && !this.isPlayerCorpseSelectable113c(liveUnit)) {
+          this.lockedTargetUnit = null
+          return null
+        }
       }
     } else if (liveUnit.unitType === 'object') {
       if (!isObjectSelectableInMode(liveUnit.classId, liveUnit.mode)) {
@@ -2389,7 +2749,7 @@ export class CommandMapper {
   }
 
   /**
-   * 1.13c D2Client `0x6fac86a0` walk-click adjust + 7-frame hold-walk gate.
+   * 1.13c D2Client `0x6fac86a0` walk-click adjust + 7-frame hold-walk gate on a single monotonic 25Hz clock.
    */
   private applyWalkAdjust113c(
     selfX: number,
@@ -2402,9 +2762,12 @@ export class CommandMapper {
   ): WalkAdjustResult113c {
     const worldFrame = Math.trunc(this.world.frameCount ?? 0)
     const timeFrame = Math.floor((Number.isFinite(nowMs) ? nowMs : 0) / 40)
-    const useWorldFrame = worldFrame !== this.lastWalkWorldFrame && worldFrame > 0
-    const frame = useWorldFrame ? worldFrame : timeFrame
-    const prevFrame = useWorldFrame ? this.lastWalkWorldFrame : this.lastWalkTimeFrame
+    const source: 'world' | 'time' = worldFrame > 0 ? 'world' : 'time'
+    const frame = source === 'world' ? worldFrame : timeFrame
+    if (this.walkClockSource !== 'none' && this.walkClockSource !== source) {
+      this.lastWalkFrame = frame - HOLD_WALK_FRAME_WINDOW_113C
+    }
+    this.walkClockSource = source
     const selfMode = this.getSelfPlayerMode() ?? this.world.self?.mode ?? 1
     const result = walkAdjust113c({
       phase,
@@ -2416,12 +2779,10 @@ export class CommandMapper {
       selfIsPlayer: true,
       selfMode,
       frame,
-      lastWalkFrame: prevFrame,
+      lastWalkFrame: this.lastWalkFrame,
     })
     if (result.accepted) {
       this.lastWalkFrame = result.lastWalkFrame
-      this.lastWalkWorldFrame = worldFrame
-      this.lastWalkTimeFrame = timeFrame
     }
     return result
   }
@@ -3097,9 +3458,23 @@ export class CommandMapper {
 
   private runPrimaryWorldAction(subtileX: number, subtileY: number, hoveredUnit: ClientUnit | null, nowMs: number, isHold: boolean): DispatchedCommandRecord | null {
     const isRunning = this.isCurrentlyRunning()
-    const leftSkillId =
+    const rawLeftSkillId =
       this.world.self?.leftSkill || (this.hudModel ? this.hudModel.leftSkillId : this.hudManager.hotkeys.leftSkillId)
-    const canCastLeftSkillHere = !this.isTownArea() || isSkillAllowedInTown(leftSkillId)
+    // 1.13c D2Client 0x6FAC8F90 + 0x6FAC9030: AttackNoMana=1 falls back to skill 0 (Attack) and clears itemGuid (-1).
+    const rawLeftItemGuid = this.world.self?.leftSkillItemId ?? 0xffffffff
+    const leftFallback = resolveSkillMessageFallback113c(
+      rawLeftSkillId,
+      rawLeftItemGuid,
+      this.hasEnoughManaForSkill(rawLeftSkillId, this.world),
+    )
+    const leftSkillId = leftFallback.skillId
+    if (leftFallback.rewritten) {
+      this.world.setPendingSkillFallback0x6FAC9030?.('left', leftSkillId, leftFallback.itemGuid)
+    }
+    const hoveredTargetInTown =
+      hoveredUnit !== null && this.isUnitInTownArea113c(hoveredUnit, this.world)
+    const canCastLeftSkillHere =
+      (!this.isTownArea() && !hoveredTargetInTown) || isSkillAllowedInTown(leftSkillId)
     const predSnap = this.predictor?.getSnapshot()
     const selfX =
       predSnap && (predSnap.x !== 0 || predSnap.y !== 0) ? predSnap.x : this.world.self.x
@@ -3121,8 +3496,13 @@ export class CommandMapper {
 
     // Stand-still modifier (Shift): cast left skill on location/target instead of moving (when skill is allowed in current area)
     if (this.shiftHeld && canCastLeftSkillHere) {
+      if (!this.isSkillWeaponUsable(leftSkillId)) {
+        if (!isHold) {
+          this.triggerImpossibleSpeech(nowMs, this.world)
+        }
+        return null
+      }
       if (
-        !this.isSkillWeaponUsable(leftSkillId) ||
         this.isPlayerBusyCasting(nowMs, leftSkillId) ||
         this.world.isSkillOnCooldown?.(leftSkillId, nowMs)
       ) {
@@ -3136,6 +3516,7 @@ export class CommandMapper {
       this.pendingItemPickupId = null
       this.pendingNpcInteractId = null
       this.pendingObjectInteractId = null
+      this.pendingPlayerInteractId = null
       this.pendingWarpInteractId = null
       this.world.cancelPendingMeleeAttack()
       if (this.isValidSkillTargetUnit(hoveredUnit, leftSkillId)) {
@@ -3164,14 +3545,22 @@ export class CommandMapper {
     // Unit interaction when clicking directly on an entity
     if (hoveredUnit) {
       if (hoveredUnit.unitType === 'item') {
+        if (!this.canInterruptActiveSkill113c()) {
+          return null
+        }
+        if (hoveredUnit.selectableCleared || (hoveredUnit.flags !== 0 && (hoveredUnit.flags & 0x02) === 0)) {
+          return null
+        }
         this.cancelActiveNpcOrStashForWorldAction(hoveredUnit, selfX, selfY, nowMs)
         this.pendingNpcInteractId = null
         this.pendingObjectInteractId = null
+        this.pendingPlayerInteractId = null
         this.pendingWarpInteractId = null
         this.world.cancelPendingMeleeAttack()
         const path = this.startLocalPathPrediction(hoveredUnit.x, hoveredUnit.y, isRunning)
         const dist = Math.hypot(hoveredUnit.x - selfX, hoveredUnit.y - selfY)
-        if (dist > 4) {
+        const itemLosBlocked = this.isInteractionLosBlocked0x804(selfX, selfY, hoveredUnit.x, hoveredUnit.y)
+        if (dist > 4 || itemLosBlocked) {
           this.pendingItemPickupId = hoveredUnit.id
           this.sendCommand(
             {
@@ -3208,6 +3597,9 @@ export class CommandMapper {
       }
 
       if (hoveredUnit.unitType === 'tile' || (hoveredUnit as any).kind === 'warp') {
+        if (!this.canInterruptActiveSkill113c()) {
+          return null
+        }
         // 1.13c D2Client 0x6facaed0..0x6facafe7 (`UNIT_TILE = 5` warp branch):
         // 1) 500ms warp click cooldown (`[0x6fbc9828]`): ignore click without side effects when `nowMs < nextWarpClickAllowedMs`.
         if (nowMs < this.nextWarpClickAllowedMs) {
@@ -3218,6 +3610,7 @@ export class CommandMapper {
         this.pendingItemPickupId = null
         this.pendingNpcInteractId = null
         this.pendingObjectInteractId = null
+        this.pendingPlayerInteractId = null
         this.world.cancelPendingMeleeAttack()
         const targetRef: UnitRef = {
           unitType: UNIT_TYPE_TO_ID.tile,
@@ -3291,13 +3684,29 @@ export class CommandMapper {
 
       this.pendingItemPickupId = null
       this.pendingNpcInteractId = null
+      this.pendingPlayerInteractId = null
       this.pendingWarpInteractId = null
 
       if (hoveredUnit.unitType === 'object') {
+        if (!this.canInterruptActiveSkill113c()) {
+          return null
+        }
+        // 1.13c D2Client 0x6FACAB78..0x6FACAB8E: suppress Town Portal (classId 59 = 0x3B) clicks
+        // while local player has STATE_JUSTPORTALED (102 = 0x66).
+        const selfUnitObj =
+          this.world.selfId !== 0 ? this.world.getUnit('player', this.world.selfId) : undefined
+        if (
+          hoveredUnit.classId === 59 &&
+          (this.world.self.states.has(102) || selfUnitObj?.states.has(102))
+        ) {
+          return null
+        }
         this.cancelActiveNpcOrStashForWorldAction(hoveredUnit, selfX, selfY, nowMs)
         this.world.cancelPendingMeleeAttack()
         const inMeleeRange = this.isWithinInteractionMeleeRange(selfX, selfY, hoveredUnit)
-        if (!inMeleeRange) {
+        const losBlocked =
+          inMeleeRange && this.isInteractionLosBlocked0x804(selfX, selfY, hoveredUnit.x, hoveredUnit.y)
+        if (!inMeleeRange || losBlocked) {
           const path = this.startLocalPathPrediction(hoveredUnit.x, hoveredUnit.y, isRunning)
           this.pendingObjectInteractId = hoveredUnit.id
           return this.dispatchRateLimited(
@@ -3347,8 +3756,13 @@ export class CommandMapper {
 
       if (hoveredUnit.unitType === 'player') {
         if (canCastLeftSkillHere && this.isValidSkillTargetUnit(hoveredUnit, leftSkillId)) {
+          if (!this.isSkillWeaponUsable(leftSkillId)) {
+            if (!isHold) {
+              this.triggerImpossibleSpeech(nowMs, this.world)
+            }
+            return null
+          }
           if (
-            !this.isSkillWeaponUsable(leftSkillId) ||
             this.isPlayerBusyCasting(nowMs, leftSkillId) ||
             this.world.isSkillOnCooldown?.(leftSkillId, nowMs)
           ) {
@@ -3374,42 +3788,56 @@ export class CommandMapper {
         const explicitlyFriendly =
           partyMember?.hostile === false ||
           (hoveredUnit as { hostile?: boolean | undefined }).hostile === false
-        // A player body is not attackable: router 0x6facb7f0 -> interact handler 0x6facab20, player case 0x6facadba
-        // sends C2S 0x13 (type 0, body GUID) whatever the left skill (D2Game sub_6FC828D0 picks a PLRMODE_DEAD target
-        // up within 8, and walks the player there first up to 50) (Issue #922).
+        // A player body is not attackable: router 0x6facb7f0 -> interact handler 0x6facab20 / 0x6fac9ef0,
+        // player case 0x6facadba sends C2S 0x13 (type 0, body/player GUID) when in range (#10407 <= 2 + 0x804 LOS),
+        // else walks and queues deferred UNIT_PLAYER (0) interact on arrival (Issue #922 / 0x6FAC9EF0).
         if (
-          this.isPlayerCorpse(hoveredUnit) ||
+          this.isPlayerCorpseSelectable113c(hoveredUnit) ||
           this.isTownArea() ||
           (!explicitlyFriendly && leftSkillId === 0)
         ) {
+          if (!this.canInterruptActiveSkill113c()) {
+            return null
+          }
           this.cancelActiveNpcOrStashForWorldAction(hoveredUnit, selfX, selfY, nowMs)
           this.world.cancelPendingMeleeAttack()
-          const path = this.startLocalPathPrediction(hoveredUnit.x, hoveredUnit.y, isRunning)
           const ref = unitToRef(hoveredUnit)
-          const dist = Math.hypot(hoveredUnit.x - selfX, hoveredUnit.y - selfY)
-          if (dist > 4) {
-            this.sendCommand(
+          // 1.13c D2Client 0x6FAC9EF0 / 0x6FACADD3: player interact uses D2Common #10407 <= 2 + 0x804 LOS clearance.
+          const inPlayerRange =
+            this.isWithinInteractionMeleeRange(selfX, selfY, hoveredUnit, 'arrival') &&
+            !this.isInteractionLosBlocked0x804(selfX, selfY, hoveredUnit.x, hoveredUnit.y)
+          if (!inPlayerRange) {
+            const path = this.startLocalPathPrediction(hoveredUnit.x, hoveredUnit.y, isRunning)
+            this.pendingPlayerInteractId = hoveredUnit.id
+            return this.dispatchRateLimited(
               {
                 type: 'MoveToUnit',
                 run: isRunning,
                 target: ref,
               },
               nowMs,
+              path,
             )
           }
+          this.pendingPlayerInteractId = null
+          this.rateLimiter.clearPendingMove()
+          this.predictor?.stop()
+          this.predictor?.facePoint(hoveredUnit.x, hoveredUnit.y, false)
           return this.dispatchRateLimited(
             {
               type: 'Interact',
               target: ref,
             },
             nowMs,
-            path,
           )
         }
       }
 
       if (hoveredUnit.unitType === 'monster') {
         if (this.isTownOrInteractiveNpc(hoveredUnit)) {
+          if (!this.canInterruptActiveSkill113c()) {
+            return null
+          }
           const activeNpcId =
             this.world.npcInteraction.unitType !== 2 ? this.world.npcInteraction.npcId : null
           const wp = this.hudManager.worldPanels as
@@ -3482,8 +3910,13 @@ export class CommandMapper {
         if (canCastLeftSkillHere && this.isValidSkillTargetUnit(hoveredUnit, leftSkillId)) {
           // Hostile monster or valid corpse/pet skill target: attack/cast left skill on unit
           this.pendingNpcInteractId = null
+          if (!this.isSkillWeaponUsable(leftSkillId)) {
+            if (!isHold) {
+              this.triggerImpossibleSpeech(nowMs, this.world)
+            }
+            return null
+          }
           if (
-            !this.isSkillWeaponUsable(leftSkillId) ||
             this.isPlayerBusyCasting(nowMs, leftSkillId) ||
             this.world.isSkillOnCooldown?.(leftSkillId, nowMs)
           ) {
@@ -3509,8 +3942,9 @@ export class CommandMapper {
       }
     }
 
-    // Ground walk / run
-    if (this.isPlayerBusyCasting(nowMs)) {
+    // Ground walk / run (D2Client.dll 0x6FAD9F30: interrupt === 1 skills allow movement clicks to
+    // interrupt; interrupt === 0 skills like Zeal/Whirlwind/Jab/Strafe block until NU/TN).
+    if (!this.canInterruptActiveSkill113c()) {
       return null
     }
     const walkAdj = this.applyWalkAdjust113c(
@@ -3529,6 +3963,7 @@ export class CommandMapper {
     this.pendingItemPickupId = null
     this.pendingNpcInteractId = null
     this.pendingObjectInteractId = null
+    this.pendingPlayerInteractId = null
     this.pendingWarpInteractId = null
     this.world.cancelPendingMeleeAttack()
     this.flushPendingQuickCastRestore(nowMs)
@@ -3556,20 +3991,36 @@ export class CommandMapper {
     /** Explicit skill id overriding the current right-hand slot read (Quick Cast, Issue #952). */
     overrideSkillId?: number | undefined,
   ): DispatchedCommandRecord | null {
-    const rightSkillId =
+    const rawRightSkillId =
       overrideSkillId ??
       (this.world.self?.rightSkill ||
         (this.hudModel ? this.hudModel.rightSkillId : this.hudManager.hotkeys.rightSkillId))
+    // 1.13c D2Client 0x6FAC8F90 + 0x6FAC9030: AttackNoMana=1 falls back to basic Attack (0) and clears itemGuid (-1).
+    const rawRightItemGuid = this.world.self?.rightSkillItemId ?? 0xffffffff
+    const rightFallback = resolveSkillMessageFallback113c(
+      rawRightSkillId,
+      rawRightItemGuid,
+      this.hasEnoughManaForSkill(rawRightSkillId, this.world),
+    )
+    const rightSkillId = rightFallback.skillId
+    if (rightFallback.rewritten) {
+      this.world.setPendingSkillFallback0x6FAC9030?.('right', rightSkillId, rightFallback.itemGuid)
+    }
     if (rightSkillId > 0 && !this.isSkillSelectable113c(rightSkillId)) {
       return null
     }
-    if (this.isTownArea() && !isSkillAllowedInTown(rightSkillId)) {
+    const rightTargetInTown =
+      hoveredUnit !== null && this.isUnitInTownArea113c(hoveredUnit, this.world)
+    if ((this.isTownArea() || rightTargetInTown) && !isSkillAllowedInTown(rightSkillId)) {
       if (!isHold) {
         this.triggerNotInTownSpeech(nowMs, rightSkillId, this.world)
       }
       return null
     }
     if (!this.isSkillWeaponUsable(rightSkillId)) {
+      if (!isHold) {
+        this.triggerImpossibleSpeech(nowMs, this.world)
+      }
       return null
     }
     // 1.13c corpse skills (Skills.txt TargetCorpse=1: Raise Skeleton 70, Corpse Explosion 74,
@@ -3621,18 +4072,22 @@ export class CommandMapper {
     this.pendingItemPickupId = null
     this.pendingNpcInteractId = null
     this.pendingObjectInteractId = null
+    this.pendingPlayerInteractId = null
     this.pendingWarpInteractId = null
     const isRightItemOrObject =
       hoveredUnit !== null &&
       (hoveredUnit.unitType === 'object' || hoveredUnit.unitType === 'item')
-    // 1.13c D2Client right-click melee behavior (Issue #1298):
-    // Without Shift held, a right-hand melee skill (e.g. Power Strike #14, Jab #10, Zeal #106)
+    // 1.13c D2Client 0x6FACBBC0 / 0x6FACBC40 right-click melee behavior (Issue #1298):
+    // Without Shift held, a right-hand melee/h2h skill (e.g. Attack #0, Power Strike #14, Jab #10, Zeal #106)
     // does NOT swing in place on empty ground; it checks for a nearby valid monster within 2.5
     // sub-tiles to lock/chase, or else walks/runs to the clicked ground location.
+    const isRightWalkH2h =
+      shouldRightClickWalkH2h113c(rightSkillId, this.shiftHeld) ||
+      (!this.shiftHeld &&
+        typeof this.world.isSelfMeleeSkill === 'function' &&
+        this.world.isSelfMeleeSkill(rightSkillId))
     if (
-      !this.shiftHeld &&
-      typeof this.world.isSelfMeleeSkill === 'function' &&
-      this.world.isSelfMeleeSkill(rightSkillId) &&
+      isRightWalkH2h &&
       !(
         hoveredUnit !== null &&
         (this.isValidSkillTargetUnit(hoveredUnit, rightSkillId, this.world) ||
@@ -3732,11 +4187,22 @@ export class CommandMapper {
     if (!this.isSkillSelectable113c(skillId, itemId)) return false
     if (this.hudManager.goldDialog) return false
     // Pre-gate before the swap so a blocked cast never emits the SelectSkill round-trip.
-    if (this.isTownArea() && !isSkillAllowedInTown(skillId)) {
+    const quickTarget =
+      typeof this.world.getUnitsByType === 'function'
+        ? this.resolvePointerTarget(this.lastPointerX, this.lastPointerY)
+        : null
+    const quickTargetInTown =
+      quickTarget?.hoveredUnit !== null &&
+      quickTarget?.hoveredUnit !== undefined &&
+      this.isUnitInTownArea113c(quickTarget.hoveredUnit, this.world)
+    if ((this.isTownArea() || quickTargetInTown) && !isSkillAllowedInTown(skillId)) {
       this.triggerNotInTownSpeech(nowMs, skillId, this.world)
       return false
     }
-    if (!this.isSkillWeaponUsable(skillId)) return false
+    if (!this.isSkillWeaponUsable(skillId)) {
+      this.triggerImpossibleSpeech(nowMs, this.world)
+      return false
+    }
     if (this.isPlayerBusyCasting(nowMs, skillId) || this.world.isSkillOnCooldown?.(skillId, nowMs)) {
       return false
     }
@@ -4582,12 +5048,12 @@ export class CommandMapper {
     this.pendingItemPickupId = null
     this.pendingNpcInteractId = null
     this.pendingObjectInteractId = null
+    this.pendingPlayerInteractId = null
     this.pendingWarpInteractId = null
     this.lastMeleeChaseTargetPos = null
     this.pendingQuickCastRestoreSkillId = null
     this.lastWalkFrame = -HOLD_WALK_FRAME_WINDOW_113C
-    this.lastWalkWorldFrame = -HOLD_WALK_FRAME_WINDOW_113C
-    this.lastWalkTimeFrame = -HOLD_WALK_FRAME_WINDOW_113C
+    this.walkClockSource = 'none'
     this.rateLimiter.clearPendingMove()
   }
 
@@ -4732,6 +5198,26 @@ export class CommandMapper {
         this.handlePointerDown(screenX, screenY, 0, nowMs)
         return track('hud')
       }
+    }
+
+    // 1b. Left-joystick on-canvas lock medallion button (world context only; ignored while dragging stick).
+    if (
+      context === 'world' &&
+      !tc.joystick.active &&
+      !this.isExternalUiIntercepted?.(screenX, screenY) &&
+      tc.hitTestLockButton(
+        screenX,
+        screenY,
+        profile.width,
+        profile.height,
+        hud.leftPanel !== 'none',
+        hud.belt.isExpanded,
+      )
+    ) {
+      tc.toggleJoystickLock(profile.width, profile.height, nowMs)
+      triggerMobileHaptic('tap', tc.hapticsEnabled)
+      hud.syncPublishedState()
+      return track('hud')
     }
 
     // 2. Left-thumb floating joystick (world context, or free world space while an NPC dialog is open).
@@ -5120,8 +5606,16 @@ export class CommandMapper {
     // Check deferred ground item pickup upon arrival within reach (<= 4 subtiles)
     if (this.pendingItemPickupId !== null) {
       const pendingItem = this.world.getUnit('item', this.pendingItemPickupId)
-      if (!pendingItem) {
+      if (
+        !pendingItem ||
+        pendingItem.selectableCleared ||
+        (pendingItem.flags !== 0 && (pendingItem.flags & 0x02) === 0)
+      ) {
         this.pendingItemPickupId = null
+        if (this.lockedTargetUnit?.unitType === 'item' && this.lockedTargetUnit.id === pendingItem?.id) {
+          this.lockedTargetUnit = null
+          this.selectionLocked = false
+        }
       } else {
         const predSnap = this.predictor?.getSnapshot()
         const selfX =
@@ -5154,11 +5648,75 @@ export class CommandMapper {
       }
     }
 
-    // Check deferred NPC interaction upon arrival: 1.13c deferred interaction 0x6fac9ef0 (#10407 <= 2)
+    // Check deferred UNIT_PLAYER (0) interaction upon arrival: 1.13c D2Client 0x6FADB090 -> 0x6FADAFB0 -> 0x6FAC9EF0
+    if (this.pendingPlayerInteractId !== null) {
+      const pendingPlayer = this.world.getUnit('player', this.pendingPlayerInteractId)
+      if (!pendingPlayer || pendingPlayer.selectableCleared) {
+        this.pendingPlayerInteractId = null
+        if (this.lockedTargetUnit?.unitType === 'player') {
+          this.lockedTargetUnit = null
+          this.selectionLocked = false
+        }
+      } else {
+        const predSnap = this.predictor?.getSnapshot()
+        const hasPredPos = Boolean(predSnap && (predSnap.x !== 0 || predSnap.y !== 0))
+        const selfX = hasPredPos ? predSnap!.x : this.world.self.x
+        const selfY = hasPredPos ? predSnap!.y : this.world.self.y
+        const inRangePred =
+          this.isWithinInteractionMeleeRange(selfX, selfY, pendingPlayer, 'arrival') &&
+          !this.isInteractionLosBlocked0x804(selfX, selfY, pendingPlayer.x, pendingPlayer.y)
+        const inRangeServer =
+          !inRangePred &&
+          !predSnap?.moving &&
+          (this.world.self.x !== 0 || this.world.self.y !== 0) &&
+          this.isWithinInteractionMeleeRange(this.world.self.x, this.world.self.y, pendingPlayer, 'arrival') &&
+          !this.isInteractionLosBlocked0x804(this.world.self.x, this.world.self.y, pendingPlayer.x, pendingPlayer.y)
+        if (inRangePred || inRangeServer) {
+          const ref = unitToRef(pendingPlayer)
+          this.rateLimiter.clearPendingMove()
+          this.predictor?.stop()
+          this.predictor?.facePoint(pendingPlayer.x, pendingPlayer.y, false)
+          const interactRecord = this.dispatchRateLimited({ type: 'Interact', target: ref }, nowMs)
+          if (interactRecord.rateLimit.allowed) {
+            this.pendingPlayerInteractId = null
+            return interactRecord.command
+          }
+        } else if (predSnap && !predSnap.moving) {
+          const d = Math.hypot(pendingPlayer.x - selfX, pendingPlayer.y - selfY)
+          if (d <= 50 && nowMs - this.lastDeferredRechaseAtMs >= 280) {
+            this.lastDeferredRechaseAtMs = nowMs
+            const isRunning = this.isCurrentlyRunning()
+            const path = this.startLocalPathPrediction(pendingPlayer.x, pendingPlayer.y, isRunning)
+            const moveRecord = this.dispatchRateLimited(
+              { type: 'MoveToUnit', run: isRunning, target: unitToRef(pendingPlayer) },
+              nowMs,
+              path,
+            )
+            if (moveRecord.rateLimit.allowed) {
+              return moveRecord.command
+            }
+          } else if (d > 50) {
+            this.pendingPlayerInteractId = null
+          }
+        }
+      }
+    }
+
+    // Check deferred NPC interaction upon arrival: 1.13c deferred interaction 0x6fadb090 -> 0x6fadaea0 (#10407 <= 2)
     if (this.pendingNpcInteractId !== null) {
       const pendingNpc = this.world.getUnit('monster', this.pendingNpcInteractId)
-      if (!pendingNpc || pendingNpc.lifePct <= 0 || pendingNpc.mode === 0 || pendingNpc.mode === 12) {
+      if (
+        !pendingNpc ||
+        pendingNpc.lifePct <= 0 ||
+        pendingNpc.mode === 0 ||
+        pendingNpc.mode === 12 ||
+        pendingNpc.selectableCleared
+      ) {
         this.pendingNpcInteractId = null
+        if (this.lockedTargetUnit?.unitType === 'monster') {
+          this.lockedTargetUnit = null
+          this.selectionLocked = false
+        }
       } else {
         const predSnap = this.predictor?.getSnapshot()
         const hasPredPos = Boolean(predSnap && (predSnap.x !== 0 || predSnap.y !== 0))
@@ -5183,6 +5741,24 @@ export class CommandMapper {
               this.pendingNpcInteractId = null
               return interactRecord.command
             }
+          }
+        } else if (predSnap && !predSnap.moving) {
+          // 1.13c D2Client 0x6FADAF67..0x6FADAF82: target NPC moved out of arrival range after path end -> re-chase!
+          const d = Math.hypot(pendingNpc.x - selfX, pendingNpc.y - selfY)
+          if (d <= 50 && nowMs - this.lastDeferredRechaseAtMs >= 280) {
+            this.lastDeferredRechaseAtMs = nowMs
+            const isRunning = this.isCurrentlyRunning()
+            const path = this.startLocalPathPrediction(pendingNpc.x, pendingNpc.y, isRunning)
+            const moveRecord = this.dispatchRateLimited(
+              { type: 'MoveToUnit', run: isRunning, target: unitToRef(pendingNpc) },
+              nowMs,
+              path,
+            )
+            if (moveRecord.rateLimit.allowed) {
+              return moveRecord.command
+            }
+          } else if (d > 50) {
+            this.pendingNpcInteractId = null
           }
         }
       }
@@ -5251,8 +5827,16 @@ export class CommandMapper {
     // Check deferred warp (tile) interaction upon arrival: 1.13c D2Client 0x6fadb090 / 0x6facc41b (#10407 <= 4)
     if (this.pendingWarpInteractId !== null) {
       const pendingWarp = this.world.getUnit('tile', this.pendingWarpInteractId)
-      if (!pendingWarp) {
+      if (
+        !pendingWarp ||
+        pendingWarp.selectableCleared ||
+        (pendingWarp.flags !== 0 && (pendingWarp.flags & 0x02) === 0)
+      ) {
         this.pendingWarpInteractId = null
+        if (this.lockedTargetUnit?.unitType === 'tile') {
+          this.lockedTargetUnit = null
+          this.selectionLocked = false
+        }
       } else {
         const predSnap = this.predictor?.getSnapshot()
         const hasPredPos = Boolean(predSnap && (predSnap.x !== 0 || predSnap.y !== 0))

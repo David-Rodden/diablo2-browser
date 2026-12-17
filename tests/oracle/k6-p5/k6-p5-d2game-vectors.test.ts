@@ -5,43 +5,43 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
 import {
   MONSTER_FreeAiCmdCircularList113c,
   MONSTER_FreeAiGeneral113c,
-} from '../../../src/d2kern-113c/game/a1c-post150-f150-f276-113c'
+} from '../../../src/server/game/a1c-post150-f150-f276-113c'
 import {
   ITEMS_SyncSocketedSubItemsToClient113c,
   SKILLS_ApplyProgressiveAttackRatingAndPhysBonuses113c,
   SKILLS_ApplyProgressiveChargesToDamage113c,
-} from '../../../src/d2kern-113c/game/a1c-post150-f786-f1040-113c'
+} from '../../../src/server/game/a1c-post150-f786-f1040-113c'
 import {
   CLIENTS_ForEachInGameClient113c,
   GAME_ExpireItemsAndMinionListsPeriodic113c,
   MONSTER_CalcLifePercentage128_113c,
   MONSTER_GetHirelingLevelBonusFactor113c,
-} from '../../../src/d2kern-113c/game/boot-init-gap-a-113c'
+} from '../../../src/server/game/boot-init-gap-a-113c'
 import {
   AIGENERAL_PopAiCommand113c,
   PLAYER_SnapshotHandSkillsToStruct113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c'
+} from '../../../src/server/game/k2-real-s2c-combat-113c'
 import {
   ACT1Q0_Callback00_WarrivIntroActivate_6FC82410_113c,
   ACT1Q1_Callback00_NpcActivate_6FC82220_113c,
   ACT1Q2_Callback00_NpcActivate_6FC81F50_113c,
   ACT1Q3_Callback00_NpcActivate_6FC81030_113c,
   ACT1Q5_Callback00_NpcActivate_6FC81C60_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b6-113c'
+} from '../../../src/server/game/k2-w3b6-113c'
 import {
   PETS_SendPetOrMercAssignPacket_6FCB66E0_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b5-113c'
+} from '../../../src/server/game/k2-w4b5-113c'
 import {
   QUESTS_Act2RadamentSetStateAndDebugPrint_6FC55EB0_113c,
-} from '../../../src/d2kern-113c/game/k2-w7b1-113c'
+} from '../../../src/server/game/k2-w7b1-113c'
 import {
   GAME_GetEffectivePlayerCount113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c'
+} from '../../../src/server/game/regpop-spawn-113c'
 import {
   ACT1Q0_CheckWarrivIntroNpcAlert113c,
   ACT1Q1_CheckDenOfEvilNpcAlert113c,
@@ -51,10 +51,10 @@ import {
   ACT1Q4_CheckSearchForCainNpcAlert113c,
   ACT1Q5_CheckCharsiImbueNpcAlert113c,
   ACT1Q6_CheckTravelEastNpcAlert113c,
-} from '../../../src/d2kern-113c/game/town-runtime-gap-113c'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+} from '../../../src/server/game/town-runtime-gap-113c'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
 type DispatchFn = (m: SparseMemory113c, a: readonly number[]) => unknown

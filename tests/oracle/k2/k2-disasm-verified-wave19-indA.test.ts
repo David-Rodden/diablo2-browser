@@ -18,78 +18,78 @@ import { describe, expect, it } from 'vitest'
 import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   D2COMMON_ITEMS_TXT_COUNT_VA_113C,
   D2COMMON_ITEMS_TXT_PTR_VA_113C,
   ITEMS_TXT_STRIDE_113C,
-} from '../../../src/d2kern-113c/common/inventory.ts'
-import { QUESTRECORD_AllocRecord113c } from '../../../src/d2kern-113c/common/quest-record.ts'
-import { MISSILE_GetRemainingFrames113c } from '../../../src/d2kern-113c/common/missile.ts'
-import { SGPT_EXPERIENCE_TXT_PTR_VA_113C } from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/inventory.ts'
+import { QUESTRECORD_AllocRecord113c } from '../../../src/server/common/quest-record.ts'
+import { MISSILE_GetRemainingFrames113c } from '../../../src/server/common/missile.ts'
+import { SGPT_EXPERIENCE_TXT_PTR_VA_113C } from '../../../src/server/common/skills.ts'
 import {
   STATLIST_CreateEx113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { QUESTS_TriggerCallback113c } from '../../../src/d2kern-113c/game/a1c-post150-f150-f276-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { QUESTS_TriggerCallback113c } from '../../../src/server/game/a1c-post150-f150-f276-113c.ts'
 import {
   D2GAME_PLRMODES_DispatchModeSyncToClient113c,
   D2GAME_SUNIT_IterateAllLivingPlayers113c,
-} from '../../../src/d2kern-113c/game/boot-init-gap-b-113c.ts'
-import { AURA_ForEachUnitInRadius113c } from '../../../src/d2kern-113c/game/k2-gap-itemdef-113c.ts'
+} from '../../../src/server/game/boot-init-gap-b-113c.ts'
+import { AURA_ForEachUnitInRadius113c } from '../../../src/server/game/k2-gap-itemdef-113c.ts'
 import {
   MISSILE_CreateServerProjectile113c,
   MISSILE_DispatchFrameTick113c,
   MISSILE_ProcessTargetCollisionHit113c,
-} from '../../../src/d2kern-113c/game/k2-gap-melee-dot-113c.ts'
-import { MONUMOD_ApplyToMinionCallback113c } from '../../../src/d2kern-113c/game/k2-items-tc-w1-113c.ts'
-import { AIGENERAL_ForEachPackMember_6FC41490_113c } from '../../../src/d2kern-113c/game/k2-laneI-0x6fc3-w1-113c.ts'
-import { QUESTS_RefreshInventoryQuestItems_6FC54760_113c } from '../../../src/d2kern-113c/game/k2-laneK-0x6fc5-w1-113c.ts'
-import { MONSTER_CloseAllNpcInteractionsAndNotify_6FC68410_113c } from '../../../src/d2kern-113c/game/k2-laneL-0x6fc6-w1-113c.ts'
-import { MONUMOD_AssignSpecificUModAndInit_6FC432B0_113c } from '../../../src/d2kern-113c/game/k2-w2b1-113c.ts'
-import { SKILLS_DispatchSrvDoFunc_6FCBE420_113c } from '../../../src/d2kern-113c/game/k2-w2b4-113c.ts'
-import { MONAI_InvokeUnitFindFilterIfUnmatched_6FCD06F0_113c } from '../../../src/d2kern-113c/game/k2-w2b5-113c.ts'
+} from '../../../src/server/game/k2-gap-melee-dot-113c.ts'
+import { MONUMOD_ApplyToMinionCallback113c } from '../../../src/server/game/k2-items-tc-w1-113c.ts'
+import { AIGENERAL_ForEachPackMember_6FC41490_113c } from '../../../src/server/game/k2-laneI-0x6fc3-w1-113c.ts'
+import { QUESTS_RefreshInventoryQuestItems_6FC54760_113c } from '../../../src/server/game/k2-laneK-0x6fc5-w1-113c.ts'
+import { MONSTER_CloseAllNpcInteractionsAndNotify_6FC68410_113c } from '../../../src/server/game/k2-laneL-0x6fc6-w1-113c.ts'
+import { MONUMOD_AssignSpecificUModAndInit_6FC432B0_113c } from '../../../src/server/game/k2-w2b1-113c.ts'
+import { SKILLS_DispatchSrvDoFunc_6FCBE420_113c } from '../../../src/server/game/k2-w2b4-113c.ts'
+import { MONAI_InvokeUnitFindFilterIfUnmatched_6FCD06F0_113c } from '../../../src/server/game/k2-w2b5-113c.ts'
 import {
   MONUMOD_SpawnSuperUniqueOrBoss_6FC446D0_113c,
   OBJECTS_DispatchPresetObjectSpawner_6FC4E830_113c,
   OBJECTS_SpawnRandomObjectWithCallback_6FC51B40_113c,
   OBJECTS_SpawnWallAlignedObjectWithCallback_6FC517F0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b2-113c.ts'
+} from '../../../src/server/game/k2-w3b2-113c.ts'
 import {
   QUESTS_AllocAndInitGameQuests_6FC548A0_113c,
   QUESTS_SendPlayerQuestAlert5D_6FC554F0_113c,
   QUESTS_SendQuestLogPackets50And52_6FC55640_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b3-113c.ts'
+} from '../../../src/server/game/k2-w3b3-113c.ts'
 import {
   ACT5Q1_SeqFilter_6FC76D10_113c,
   ACT5Q4_SeqFilter_6FC76B10_113c,
   ACT5Q5_SeqFilter_6FC76BD0_113c,
   ACT5Q6_SeqFilter_6FC767A0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b5-113c.ts'
+} from '../../../src/server/game/k2-w3b5-113c.ts'
 import {
   QUESTS_CheckActiveOrChainRefresh_6FC806E0_113c,
   QUESTS_CheckFirstTimeActiveOrChainRefresh_6FC801B0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b6-113c.ts'
+} from '../../../src/server/game/k2-w3b6-113c.ts'
 import {
   PARTY_ForEachSubPartyPlayerUnit_6FCBC160_113c,
   PETS_ForEachPlayerPetUnit_6FCB6AF0_113c,
   SKILLS_ApplyMonsterSkillBuffAndUMod_6FCB1660_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b5-113c.ts'
+} from '../../../src/server/game/k2-w4b5-113c.ts'
 import {
   MONAI_ForEachUnitInAdjacentRooms_6FCD0720_113c,
   MONAI_ForEachUnitInNonTownAdjacentRoomsWithPlayer_6FCD0CE0_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b7-113c.ts'
-import { ACT4Q1_EnsureStartedOrInvokeLinkedQuestCallback_6FCD8A70_113c } from '../../../src/d2kern-113c/game/k2-w4b8-113c.ts'
+} from '../../../src/server/game/k2-w4b7-113c.ts'
+import { ACT4Q1_EnsureStartedOrInvokeLinkedQuestCallback_6FCD8A70_113c } from '../../../src/server/game/k2-w4b8-113c.ts'
 import {
   AURA_ForEachUnitInTargetRadius_6FCC0AD0_113c,
   ITEMS_UseSpellIconOrScrollItem_6FCCD0F0_113c,
   SKILLS_ForEachUnitNearTargetCoords_6FCC06F0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b3-113c.ts'
+} from '../../../src/server/game/k2-w5b3-113c.ts'
 import {
   ACT2Q1_SeqFilter_6FCE24A0_113c,
   ACT2Q3_SeqFilter_6FCE21E0_113c,
   ACT2Q4_ChainSeqFilter_6FCE1FF0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b4-113c.ts'
+} from '../../../src/server/game/k2-w5b4-113c.ts'
 import {
   QUESTS_ChainStatusFilterNotState5_6FD02F00_113c,
   QUESTS_ChainStatusFilterNotState7_6FD02A40_113c,
@@ -98,59 +98,59 @@ import {
   QUESTS_ChainStatusFilterPromoteState1B_6FD02E80_113c,
   SUNITDMG_ApplyRadialMissileSplashDamage_6FCFE380_113c,
   SUNIT_FindFirstLivingPlayerOrMonsterMatching_6FCFFCC0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b7-113c.ts'
-import { PARTY_DispatchRelationAction_6FD10A70_113c } from '../../../src/d2kern-113c/game/k2-w5b9-113c.ts'
+} from '../../../src/server/game/k2-w5b7-113c.ts'
+import { PARTY_DispatchRelationAction_6FD10A70_113c } from '../../../src/server/game/k2-w5b9-113c.ts'
 import {
   AITARGET_FindBestHostileTargetTether75_6FCD7090_113c,
   AITARGET_FindBestHostileTarget_6FCC4610_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b5-113c.ts'
-import { PLAYER_LevelUp_6FD0B090_113c } from '../../../src/d2kern-113c/game/k2-w6b6-113c.ts'
+} from '../../../src/server/game/k2-w6b5-113c.ts'
+import { PLAYER_LevelUp_6FD0B090_113c } from '../../../src/server/game/k2-w6b6-113c.ts'
 import {
   AI_Think_CainAndAnyaPrisonPortal_6FC3BF60_113c,
   STORM_TSHashTableInsertOrCreateNode_6FC22090_113c,
-} from '../../../src/d2kern-113c/game/k2-w7b1-113c.ts'
+} from '../../../src/server/game/k2-w7b1-113c.ts'
 import {
   ACT1Q2_ActivateOrChainQuest_6FC84E10_113c,
   ACT1Q3_ActivateOrChainQuest_6FC84AA0_113c,
   ACT1Q4_ActivateOrChainQuest_6FC846D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w7b2-113c.ts'
+} from '../../../src/server/game/k2-w7b2-113c.ts'
 import {
   ACT2Q3_SeqCallback_6FCE6390_113c,
   ACT4Q1_SeqCallback_6FCDA270_113c,
-} from '../../../src/d2kern-113c/game/k2-w7b3-113c.ts'
+} from '../../../src/server/game/k2-w7b3-113c.ts'
 import {
   ACT2Q1_Callback01_NpcDeactivate_6FCE6E90_113c,
   ACT2Q3_Callback01_NpcDeactivate_6FCE6B30_113c,
-} from '../../../src/d2kern-113c/game/k2-w8b3-113c.ts'
+} from '../../../src/server/game/k2-w8b3-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   AITARGET_IterateRoomActiveClients113c,
   PLAYER_StepAnimationModeTick113c,
   QUESTS_CheckNpcQuestInteractAlert113c,
   QUESTS_StepQuestTimers113c,
   registerK4QuestNpcAlertDispatcher113c,
-} from '../../../src/d2kern-113c/game/town-runtime-gap-113c.ts'
+} from '../../../src/server/game/town-runtime-gap-113c.ts'
 import {
   D2LevelsTxt,
   D2LevelsTxt_SIZE,
   D2MonStats2Txt_SIZE,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/mem/layout.generated.ts'
 import {
   PATH_TYPE_FLAGS_6FDE4180,
   PATH_TYPE_STEP_NUMS_6FDE4138,
-} from '../../../src/d2kern-113c/common/path.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/path.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   SGPT_ITEMS_TXT_COUNT_VA,
   SGPT_ITEMS_TXT_PTR_VA,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -161,35 +161,35 @@ const AUDIT_BATCH_A_PATH = path.join(REPO_ROOT, 'tools/oracle/callgraph/indirect
 const D2_DATA_DIR = process.env.D2_DATA_DIR || path.join(os.homedir(), 'd2-data')
 
 const ALLOWED_KERN_FILES = new Set([
-  'src/d2kern-113c/game/a1c-post150-f150-f276-113c.ts',
-  'src/d2kern-113c/game/town-runtime-gap-113c.ts',
-  'src/d2kern-113c/game/boot-init-gap-b-113c.ts',
-  'src/d2kern-113c/game/k2-items-tc-w1-113c.ts',
-  'src/d2kern-113c/game/k2-gap-melee-dot-113c.ts',
-  'src/d2kern-113c/game/k2-gap-itemdef-113c.ts',
-  'src/d2kern-113c/game/k2-laneI-0x6fc3-w1-113c.ts',
-  'src/d2kern-113c/game/k2-laneK-0x6fc5-w1-113c.ts',
-  'src/d2kern-113c/game/k2-laneL-0x6fc6-w1-113c.ts',
-  'src/d2kern-113c/game/k2-w2b1-113c.ts',
-  'src/d2kern-113c/game/k2-w2b4-113c.ts',
-  'src/d2kern-113c/game/k2-w2b5-113c.ts',
-  'src/d2kern-113c/game/k2-w3b2-113c.ts',
-  'src/d2kern-113c/game/k2-w3b3-113c.ts',
-  'src/d2kern-113c/game/k2-w3b5-113c.ts',
-  'src/d2kern-113c/game/k2-w3b6-113c.ts',
-  'src/d2kern-113c/game/k2-w4b5-113c.ts',
-  'src/d2kern-113c/game/k2-w4b7-113c.ts',
-  'src/d2kern-113c/game/k2-w4b8-113c.ts',
-  'src/d2kern-113c/game/k2-w5b3-113c.ts',
-  'src/d2kern-113c/game/k2-w5b4-113c.ts',
-  'src/d2kern-113c/game/k2-w5b7-113c.ts',
-  'src/d2kern-113c/game/k2-w5b9-113c.ts',
-  'src/d2kern-113c/game/k2-w6b5-113c.ts',
-  'src/d2kern-113c/game/k2-w6b6-113c.ts',
-  'src/d2kern-113c/game/k2-w7b1-113c.ts',
-  'src/d2kern-113c/game/k2-w7b2-113c.ts',
-  'src/d2kern-113c/game/k2-w7b3-113c.ts',
-  'src/d2kern-113c/game/k2-w8b3-113c.ts',
+  'src/server/game/a1c-post150-f150-f276-113c.ts',
+  'src/server/game/town-runtime-gap-113c.ts',
+  'src/server/game/boot-init-gap-b-113c.ts',
+  'src/server/game/k2-items-tc-w1-113c.ts',
+  'src/server/game/k2-gap-melee-dot-113c.ts',
+  'src/server/game/k2-gap-itemdef-113c.ts',
+  'src/server/game/k2-laneI-0x6fc3-w1-113c.ts',
+  'src/server/game/k2-laneK-0x6fc5-w1-113c.ts',
+  'src/server/game/k2-laneL-0x6fc6-w1-113c.ts',
+  'src/server/game/k2-w2b1-113c.ts',
+  'src/server/game/k2-w2b4-113c.ts',
+  'src/server/game/k2-w2b5-113c.ts',
+  'src/server/game/k2-w3b2-113c.ts',
+  'src/server/game/k2-w3b3-113c.ts',
+  'src/server/game/k2-w3b5-113c.ts',
+  'src/server/game/k2-w3b6-113c.ts',
+  'src/server/game/k2-w4b5-113c.ts',
+  'src/server/game/k2-w4b7-113c.ts',
+  'src/server/game/k2-w4b8-113c.ts',
+  'src/server/game/k2-w5b3-113c.ts',
+  'src/server/game/k2-w5b4-113c.ts',
+  'src/server/game/k2-w5b7-113c.ts',
+  'src/server/game/k2-w5b9-113c.ts',
+  'src/server/game/k2-w6b5-113c.ts',
+  'src/server/game/k2-w6b6-113c.ts',
+  'src/server/game/k2-w7b1-113c.ts',
+  'src/server/game/k2-w7b2-113c.ts',
+  'src/server/game/k2-w7b3-113c.ts',
+  'src/server/game/k2-w8b3-113c.ts',
 ])
 
 interface Pe32FnSpec {
@@ -369,6 +369,7 @@ function createFixtureWorld(): {
   pRoom: number
   pLevel: number
   pDrlg: number
+  pMonReg: number
 } {
   const m = new SparseMemory113c()
   m.fill(0x0, 0x100, 0)
@@ -387,6 +388,7 @@ function createFixtureWorld(): {
     const rec = pMonStats + i * 0x1a8
     m.setU16(rec + 0x02, i)
     m.setU16(rec + 0x18, i)
+    m.setU8(rec + 0x0f, 0x02) // MonStats+0x0F bit 1 `enabled` (gdwBitMasks[1]), required by SUNIT_AllocUnitData (D2Game 0x6FD01DAB..0x6FD01DD4)
   }
 
   const pMonStats2 = allocZero(m, D2MonStats2Txt_SIZE * 16)
@@ -501,6 +503,8 @@ function createFixtureWorld(): {
   const pLevel = allocZero(m, 0x200)
   m.setU32(pLevel + 0x00, pDrlg)
   m.setU32(pLevel + 0x1d0, 2) // Blood Moor (Act 0, non-town)
+  const pMonReg = allocZero(m, 0x300)
+  m.setU32(pGame + 0xf0 + 2 * 4, pMonReg)
 
   const pRoom = allocZero(m, 0x100)
   const pRoomEx = allocZero(m, 0x100)
@@ -553,6 +557,7 @@ function createFixtureWorld(): {
     pRoom,
     pLevel,
     pDrlg,
+    pMonReg,
   }
 }
 
@@ -915,7 +920,7 @@ describe('Wave 19 (indirectUnknown Batch A — 63 D2Game VAs across 29 disjoint 
   })
 
   it('0x6FC446D0 MONUMOD_SpawnSuperUniqueOrBoss_6FC446D0_113c: marks minion flag 0x10, bBoss=0, and iterates all 9 slots', () => {
-    const { m, pGame, pMonStats, pMonStats2, pRoom } = createFixtureWorld()
+    const { m, pGame, pMonStats, pMonStats2, pRoom, pMonReg } = createFixtureWorld()
     // Configure valid monster class 1 so MONSTER_Create succeeds
     m.setU16(pMonStats + 1 * 0x1a8 + 0x00, 1)
     m.setU16(pMonStats + 1 * 0x1a8 + 0x02, 1)
@@ -960,6 +965,7 @@ describe('Wave 19 (indirectUnknown Batch A — 63 D2Game VAs across 29 disjoint 
     expect(m.u16(pGame + 0x10f6)).toBe(5)
     // Slot 2 (mod 9 -> 0x6FC42740) WAS invoked even though slots 0..1 were 0, AND bBoss === 0!
     expect(seenModCalls).toContainEqual([0x6fc42740, 9, 0])
+    expect(m.u32(pMonReg + 0x2cc)).toBe(1)
   })
 
   it('0x6FC517F0 & 0x6FC51B40: pass pGame (not nObjectId) as arg1 to onObjectPosValidate', () => {

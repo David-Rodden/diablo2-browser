@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import * as w7b3Exports from '../../../src/d2kern-113c/game/k2-w7b3-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
+import * as w7b3Exports from '../../../src/server/game/k2-w7b3-113c.ts'
 import {
   ACT2Q3_SeqCallback_6FCE6390_113c,
   ACT2Q3_StartEclipseEvent_6FCE6A30_113c,
@@ -43,8 +43,8 @@ import {
   SKILLS_SrvDo132_MeleeAndDirectionalMissile_6FCD5600_113c,
   SKILLS_SrvDo134_LaunchSubClassIndexedMissile_6FCD58A0_113c,
   SKILLS_SrvDo135_ApplyRandomOblivionKnightCurse_6FCD5950_113c,
-} from '../../../src/d2kern-113c/game/k2-w7b3-113c.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/k2-w7b3-113c.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function allocGame(m: SparseMemory113c): number {
   const pGame = m.alloc(0x2000) >>> 0
@@ -71,7 +71,7 @@ describe('K2 Wave 7 Batch 3 (39 D2Game VAs)', () => {
     expect(fnNames.length).toBe(39)
 
     const src = readFileSync(
-      resolve(__dirname, '../../../src/d2kern-113c/game/k2-w7b3-113c.ts'),
+      resolve(__dirname, '../../../src/server/game/k2-w7b3-113c.ts'),
       'utf8',
     )
     expect(src).not.toContain('server/')

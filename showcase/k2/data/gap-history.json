@@ -45,7 +45,7 @@
    "sha": "6665cc947bdae3ff3623ae80e885bb593b595b8f",
    "shortSha": "6665cc94",
    "committedAt": "2026-11-13T07:56:20Z",
-   "subject": "Purify d2kern-113c/game modules onto pure path/unit kernel primitives",
+   "subject": "Purify server/game modules onto pure path/unit kernel primitives",
    "measured": null,
    "measureError": "runReplay113c has no tsExecutedVas at this commit",
    "reportMd": {

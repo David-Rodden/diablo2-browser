@@ -14,19 +14,19 @@ import {
   INVENTORY_UpdateWeaponGuidOnInsert113c,
   INVENTORY_UpdateWeaponGuidOnRemoval113c,
   ITEMS_DecodeItemCompactBitstreamV96_113c,
-} from '../../../src/d2kern-113c/common/inventory.js'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.js'
-import { MISSILE_RollLimitedFromUnitSeed113c } from '../../../src/d2kern-113c/common/missile.js'
-import { HIRELING_GetActIndex113c } from '../../../src/d2kern-113c/common/quest-record.js'
-import { STATES_CheckStateMask33OnUnit113c } from '../../../src/d2kern-113c/common/statlist.js'
+} from '../../../src/server/common/inventory.js'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.js'
+import { MISSILE_RollLimitedFromUnitSeed113c } from '../../../src/server/common/missile.js'
+import { HIRELING_GetActIndex113c } from '../../../src/server/common/quest-record.js'
+import { STATES_CheckStateMask33OnUnit113c } from '../../../src/server/common/statlist.js'
 import {
   UNITS_GetTransformGfx113c,
   UNITS_GetUnitSizeX113c,
   UNITS_IsCastAnimMode113c,
   UNITS_StepAnimSeqFrame113c,
-} from '../../../src/d2kern-113c/common/unit.js'
-import { UNITS_IsCorpseUseable113c } from '../../../src/d2kern-113c/common/waypoint.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
+} from '../../../src/server/common/unit.js'
+import { UNITS_IsCorpseUseable113c } from '../../../src/server/common/waypoint.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
 
 interface MemBlock {
   base: string

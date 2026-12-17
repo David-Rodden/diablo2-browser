@@ -14,7 +14,7 @@ import {
   SparseMemory113c,
   type FieldLayout113c,
   type Memory113c,
-} from '../../src/d2kern-113c/index.ts'
+} from '../../src/server/index.ts'
 import {
   SNAP_PTR_BUF,
   SNAP_PTR_GAME,

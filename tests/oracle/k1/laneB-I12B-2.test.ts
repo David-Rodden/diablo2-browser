@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts'
 import {
   ITEMMODS_ApplyDmgMaxProperty113c,
   ITEMMODS_ApplyDmgMinProperty113c,
@@ -10,7 +10,7 @@ import {
   ITEMMODS_ApplyStatMaxProperty113c,
   ITEMMODS_ApplyStatMinProperty113c,
   ITEMMODS_ApplyStatRolledProperty113c,
-} from '../../../src/d2kern-113c/common/items.ts'
+} from '../../../src/server/common/items.ts'
 import {
   MISSILE_EvalCalcOwnerSkillFieldByCtx113c,
   SKILLS_CalcKickBootDamage113c,
@@ -20,10 +20,10 @@ import {
   SKILLS_GetSkillPhysMinDamage113c,
   SKILLS_GetSkillUseFailReason113c,
   SKILLS_IsSkillBlockedByState113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { STATLIST_GetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/skills.ts'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { STATLIST_GetUnitStat113c } from '../../../src/server/common/statlist.ts'
 
 interface VectorRecord {
   va: string

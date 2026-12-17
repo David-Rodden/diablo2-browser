@@ -45,6 +45,7 @@ describe('S2C 0x5A EventMessages: raw decode (0x6fb5d6b0), client-side formattin
       subType: 3,
       name1: 'Paladin',
       name2: 'pal_acc',
+      name2Word: 0x6170, // raw u16LE @0x18 ('p', 'a')
     })
   })
 
@@ -60,8 +61,8 @@ describe('S2C 0x5A EventMessages: raw decode (0x6fb5d6b0), client-side formattin
     expect(en?.text).toBe("Paladin(pal_acc) joined our world. Diablo's minions grow stronger.")
     expect(en?.formattedEn).toBe("Paladin(pal_acc) joined our world. Diablo's minions grow stronger.")
     expect(en?.formattedZh).toBe('Paladin（pal_acc）進入了我們的世界。暗黑破壞神的嘍囉又更強了。')
-    // Event 0x02 forces colour 4 (gold) whatever the packet carries.
-    expect(en?.color).toBe(4)
+    // D2Client.dll 0x6fb2e66e passes wire BYTE [pkt+2] verbatim without overriding to 4.
+    expect(en?.color).toBe(0)
 
     world.lang = 'CHI'
     const slain = decodeD2gsS2cPacket(

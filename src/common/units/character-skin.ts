@@ -131,6 +131,23 @@ export interface CharacterSkinMeshSpec {
 
 export const REQUIRED_MESH_HERO_CLIP_KEYS = ['nu', 'wl', 'dt'] as const
 
+/**
+ * Mesh clip key: a Diablo II mode token, optionally specialised for one paper-doll weapon option
+ * (`a1:staff` replaces `a1` while the model wears the `staff` option of its `weapon` slot).
+ */
+const MESH_CLIP_KEY_PATTERN = /^[a-z0-9]{2}(:[a-z0-9_-]{1,24})?$/
+
+/** The weapon-specific variant of `clipKey` when `clips` has one, else `clipKey`. */
+export function resolveMeshWeaponClipKey(
+  clipKey: string,
+  weaponOption: string | undefined,
+  clips: Readonly<Record<string, unknown>>,
+): string {
+  if (weaponOption === undefined) return clipKey
+  const variant = `${clipKey}:${weaponOption}`
+  return clips[variant] !== undefined ? variant : clipKey
+}
+
 export interface CharacterSkinMinionSpec {
   readonly name: CharacterSkinLocalizedText
   readonly directions: number
@@ -185,7 +202,22 @@ export interface CharacterSkinManifest {
   readonly minions?: Readonly<Record<string, CharacterSkinMinionSpec>> | undefined
   /** Present exactly when `format === 'mesh'`. */
   readonly mesh?: CharacterSkinMeshSpec | undefined
+  /**
+   * Mesh skins only: models shown while the player is shape-shifted, keyed by the morph's unit
+   * token (`40` werewolf, `tg` werebear, `va` vampire, `fk` fetish). A morph without an entry keeps
+   * following the morph policy (hero model or vanilla morph sprite).
+   */
+  readonly morphs?: Readonly<Record<string, CharacterSkinMorphSpec>> | undefined
 }
+
+/** A shape-shift form of a mesh skin: one fixed model, no paper-doll. */
+export interface CharacterSkinMorphSpec {
+  readonly mesh: CharacterSkinMeshSpec
+  readonly shadowScale?: number | undefined
+}
+
+/** Unit tokens of the 1.13c player morphs a skin may provide a model for. */
+export const SKINNABLE_MORPH_TOKENS = ['40', 'tg', 'va', 'fk'] as const
 
 export interface CharacterSkinCatalogEntry {
   readonly id: string
@@ -429,8 +461,10 @@ function validateMeshSpec(
   const clips: Record<string, CharacterSkinMeshClip> = {}
   for (const [rawKey, rawClip] of Object.entries(obj.clips as Record<string, unknown>)) {
     const key = rawKey.trim().toLowerCase()
-    if (!/^[a-z0-9]{2}$/.test(key)) {
-      throw new Error(`Invalid character skin ${label}.clips key "${rawKey}" (expected a 2-character mode token)`)
+    if (!MESH_CLIP_KEY_PATTERN.test(key)) {
+      throw new Error(
+        `Invalid character skin ${label}.clips key "${rawKey}" (expected a 2-character mode token, optionally followed by ":<weapon option>")`,
+      )
     }
     if (!rawClip || typeof rawClip !== 'object' || Array.isArray(rawClip)) {
       throw new Error(`Invalid character skin ${label}.clips.${rawKey}: expected clip object`)
@@ -689,6 +723,39 @@ export function validateCharacterSkinManifest(raw: unknown): CharacterSkinManife
     }
   }
 
+  let morphs: Readonly<Record<string, CharacterSkinMorphSpec>> | undefined
+  if (obj.morphs !== undefined) {
+    if (!isMesh) throw new Error(`Character skin "${obj.id}" has morphs but format is "rgba"`)
+    if (!obj.morphs || typeof obj.morphs !== 'object' || Array.isArray(obj.morphs)) {
+      throw new Error('Invalid character skin morphs: expected JSON object')
+    }
+    const validated: Record<string, CharacterSkinMorphSpec> = {}
+    for (const [rawToken, rawMorph] of Object.entries(obj.morphs as Record<string, unknown>)) {
+      const token = rawToken.trim().toLowerCase()
+      if (!(SKINNABLE_MORPH_TOKENS as readonly string[]).includes(token)) {
+        throw new Error(
+          `Invalid character skin morphs key "${rawToken}" (expected one of ${SKINNABLE_MORPH_TOKENS.join(', ')})`,
+        )
+      }
+      if (!rawMorph || typeof rawMorph !== 'object' || Array.isArray(rawMorph)) {
+        throw new Error(`Invalid character skin morphs.${rawToken}: expected JSON object`)
+      }
+      const mo = rawMorph as Record<string, unknown>
+      let morphShadowScale: number | undefined
+      if (mo.shadowScale !== undefined) {
+        morphShadowScale = Number(mo.shadowScale)
+        if (!Number.isFinite(morphShadowScale) || morphShadowScale < 0 || morphShadowScale > 4) {
+          throw new Error(`Invalid character skin morphs.${rawToken}.shadowScale=${String(mo.shadowScale)}`)
+        }
+      }
+      validated[token] = {
+        mesh: validateMeshSpec(mo.mesh, `morphs.${rawToken}.mesh`, REQUIRED_MINION_CLIP_KEYS),
+        ...(morphShadowScale !== undefined ? { shadowScale: morphShadowScale } : {}),
+      }
+    }
+    if (Object.keys(validated).length > 0) morphs = validated
+  }
+
   return {
     schema: isMesh ? 2 : 1,
     id: obj.id,
@@ -712,6 +779,7 @@ export function validateCharacterSkinManifest(raw: unknown): CharacterSkinManife
     ...(glowGroups !== undefined ? { glowGroups } : {}),
     ...(minions !== undefined ? { minions } : {}),
     ...(mesh !== undefined ? { mesh } : {}),
+    ...(morphs !== undefined ? { morphs } : {}),
   }
 }
 

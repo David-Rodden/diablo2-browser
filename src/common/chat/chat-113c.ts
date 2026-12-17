@@ -405,10 +405,18 @@ export interface Packet0x5AFormatInput {
   readonly subType?: number | undefined
   readonly name1?: string | undefined
   readonly name2?: string | undefined
-  /** Optional player name looked up from roster by `arg` (unitId) for `eventType === 0x07`. */
+  /** Raw u16LE @0x18 (SuperUnique ID for event 0x06 subType 1, `D2Client.dll 0x6fb2e4c1`). */
+  readonly name2Word?: number | undefined
+  /** Optional local player roster display name (`0x6fb4d850`) to suppress self-join on event `0x02` (`0x6fb2e148`). */
+  readonly localPlayerName?: string | undefined
+  /** Optional player name looked up from roster+0x66 (`displayName ?? charName`) by `arg` for `eventType === 0x07`. */
   readonly resolvedPlayerName?: string | undefined
-  /** Optional killer name looked up from monster table by `arg` for `eventType === 0x06`. */
+  /** True when the sender of `eventType === 0x07` has chat squelch bit `0x04` set from self (`0x6fb2d1b6`). */
+  readonly senderSquelched?: boolean | undefined
+  /** Optional killer name looked up from MonStats / SuperUniques / Objects.txt for `eventType === 0x06`. */
   readonly resolvedKillerName?: string | undefined
+  /** Optional explicit infix TBL ID (`0x0E3F` monster/object vs `0x0E40` player/SuperUnique) for `eventType === 0x06`. */
+  readonly killerMidTblId?: 0x0e3f | 0x0e40 | undefined
 }
 
 export interface FormattedEvent0x5A {
@@ -424,8 +432,9 @@ export function formatPartyRelationEvent0x5A(
   subType: number,
   playerName: string,
   lang: 'ENG' | 'CHI' = 'CHI',
+  allowEmptyName = false,
 ): string {
-  const name = playerName || 'Player'
+  const name = allowEmptyName ? playerName : (playerName || 'Player')
   switch (subType) {
     case 1:
       // 0x277A = patchstring#106: "%s permits you to loot his corpse."
@@ -472,8 +481,10 @@ export function formatPartyRelationEvent0x5A(
 }
 
 /**
- * Formats an incoming `S2C 0x5A` event packet per `D2Client.dll` `0x6fb2e200`
- * (`MSG_Packet0x5A_EventMessage`, jump table `0x6fb2e68c`).
+ * Formats an incoming `S2C 0x5A` event packet per `D2Client.dll` `0x6fb2dfb0`
+ * (jump table `0x6fb2e68c`, `0x00..0x12`). Always preserves wire `color = pkt[2]` verbatim
+ * (`0x6fb2e66e` / `0x6fb2e547`), suppresses silent events (`0x0C`, `0x0E`, `>0x12`, self-join `0x02`,
+ * invalid/squelched `0x07`) by returning `text: ''`.
  */
 export function formatEventPacket0x5A(
   input: Packet0x5AFormatInput,
@@ -483,38 +494,43 @@ export function formatEventPacket0x5A(
   const color = input.color ?? 0
   const arg = input.arg ?? 0
   const subType = input.subType ?? 0
-  const name1 = input.name1 ?? ''
+  const name1 = (input.name1 ?? '').slice(0, 15)
   const name2 = input.name2 ?? ''
 
   switch (eventType) {
     case 0x00: {
-      // Dropped due to timeout (0x0E37 = string#3639, forced color 4 = gold)
+      // Dropped due to timeout (0x0E37 = string#3639)
       const suffix = resolveChatTblIndex(0x0e37, lang) || ' dropped due to timeout.'
-      return { text: `${name1}${suffix}`, color: 4 }
+      return { text: `${name1}${suffix}`, color }
     }
     case 0x01: {
-      // Dropped due to errors (0x0E38 = string#3640, forced color 4 = gold)
+      // Dropped due to errors (0x0E38 = string#3640)
       const suffix = resolveChatTblIndex(0x0e38, lang) || ' dropped due to errors.'
-      return { text: `${name1}${suffix}`, color: 4 }
+      return { text: `${name1}${suffix}`, color }
     }
     case 0x02: {
-      // Joined our world (0x0E3B = string#3643 with account, 0x0E39 = string#3641 without account, color 4)
+      // D2Client.dll 0x6fb2e148..0x6fb2e18b: if gpPlayer != NULL and strcmp(name1, localRosterName) == 0,
+      // jump straight to 0x6fb2e66c with an empty message buffer (no self-join line displayed).
+      if (input.localPlayerName !== undefined && input.localPlayerName.length > 0 && name1 === input.localPlayerName) {
+        return { text: '', color }
+      }
+      // Joined our world (0x0E3B = string#3643 with account, 0x0E39 = string#3641 without account)
       if (name2) {
         const tmpl =
           resolveChatTblIndex(0x0e3b, lang) || "%s(%s) joined our world. Diablo's minions grow stronger."
-        return { text: formatTblPrintf(tmpl, name1, name2), color: 4 }
+        return { text: formatTblPrintf(tmpl, name1, name2), color }
       }
       const tmpl = resolveChatTblIndex(0x0e39, lang) || "%s joined our world. Diablo's minions grow stronger."
-      return { text: formatTblPrintf(tmpl, name1), color: 4 }
+      return { text: formatTblPrintf(tmpl, name1), color }
     }
     case 0x03: {
-      // Left our world (0x0E3C = string#3644 with account, 0x0E3A = string#3642 without account, color 4)
+      // Left our world (0x0E3C = string#3644 with account, 0x0E3A = string#3642 without account)
       if (name2) {
         const tmpl = resolveChatTblIndex(0x0e3c, lang) || "%s(%s) left our world. Diablo's minions weaken."
-        return { text: formatTblPrintf(tmpl, name1, name2), color: 4 }
+        return { text: formatTblPrintf(tmpl, name1, name2), color }
       }
       const tmpl = resolveChatTblIndex(0x0e3a, lang) || "%s left our world. Diablo's minions weaken."
-      return { text: formatTblPrintf(tmpl, name1), color: 4 }
+      return { text: formatTblPrintf(tmpl, name1), color }
     }
     case 0x04: {
       // Is not in the game (0x0E3D = string#3645)
@@ -527,19 +543,55 @@ export function formatEventPacket0x5A(
       return { text: `${name1}${suffix}`, color }
     }
     case 0x06: {
-      // Slain by (0x0E3F = string#3647 / 0x0E41 = string#3649)
-      const killer = resolvedKillerName || name2
+      // D2Client.dll 0x6fb2e3f5..0x6fb2e533: branch on subType (pkt[7]):
+      // - 0 (player): non-empty name2 + TBL 0x0E40
+      // - 1 (monster): pkt[0x18]==0 -> MonStats[arg] + TBL 0x0E3F; else SuperUniques[u16@0x18] + TBL 0x0E40
+      // - 2 (object): arg==0x0B -> TBL 0x0C98 ('an Exploding Barrel'), else ObjectsTxt[arg] + TBL 0x0E3F
+      // - missing row / other subType -> TBL 0x0E41 (' was slain.')
+      let killer: string | undefined
+      let midTbl: 0x0e3f | 0x0e40 = 0x0e3f
+      if (subType === 0) {
+        if (name2.length > 0) {
+          killer = name2.slice(0, 15)
+          midTbl = 0x0e40
+        }
+      } else if (subType === 1) {
+        const rawWord = input.name2Word ?? (name2.length > 0 ? name2.charCodeAt(0) & 0xff : 0)
+        midTbl = input.killerMidTblId ?? ((rawWord & 0xff) === 0 ? 0x0e3f : 0x0e40)
+        if (resolvedKillerName && resolvedKillerName.length > 0) {
+          killer = resolvedKillerName
+        }
+      } else if (subType === 2) {
+        midTbl = 0x0e3f
+        if (arg === 0x0b) {
+          killer = resolveChatTblIndex(0x0c98, lang) || 'an Exploding Barrel'
+        } else if (resolvedKillerName && resolvedKillerName.length > 0) {
+          killer = resolvedKillerName
+        }
+      }
       if (killer) {
-        const mid = resolveChatTblIndex(0x0e3f, lang) || ' was slain by '
+        const mid = resolveChatTblIndex(midTbl, lang) || ' was slain by '
+        // 0x6fb2e45f..0x6fb2e468: drop message if (strlen(mid) + strlen(killer) + 0x10) >= 0x132.
+        if (mid.length + killer.length + 0x10 >= 0x132) {
+          return { text: '', color }
+        }
         return { text: `${name1}${mid}${killer}`, color }
       }
       const suffix = resolveChatTblIndex(0x0e41, lang) || ' was slain.'
       return { text: `${name1}${suffix}`, color }
     }
     case 0x07: {
-      // Party / hostility / corpse loot relation change (0x6fb2cfc0)
-      const targetName = resolvedPlayerName || name1 || (arg ? `Player#${arg}` : 'Player')
-      const text = formatPartyRelationEvent0x5A(subType, targetName, lang)
+      // Party / hostility / corpse loot relation change (D2Client.dll 0x6fb2cfc0)
+      if (subType < 1 || subType > 11) {
+        return { text: '', color }
+      }
+      // 0x6fb2d174..0x6fb2d1c4: hostility messages (3, 4) bypass squelch; all other subTypes check bit 0x04.
+      if (subType !== 3 && subType !== 4 && input.senderSquelched) {
+        return { text: '', color }
+      }
+      const hasResolved = resolvedPlayerName !== undefined
+      const targetName = hasResolved ? resolvedPlayerName.slice(0, 15) : (name1 || (arg ? `Player#${arg}` : ''))
+      const text = formatPartyRelationEvent0x5A(subType, targetName, lang, hasResolved)
       return { text, color }
     }
     case 0x08: {
@@ -562,13 +614,20 @@ export function formatEventPacket0x5A(
       const text = resolveChatTblIndex(0x1027, lang) || 'An item has been in your box.'
       return { text, color }
     }
+    case 0x0b: {
+      // D2Client.dll 0x6fb2e562..0x6fb2e593: TBL 0x069B (string#1691, strGuildMasterKicked) formatted with name1.
+      const tmpl = resolveChatTblIndex(0x069b, lang)
+      return { text: tmpl ? formatTblPrintf(tmpl, name1) : '', color }
+    }
+    case 0x0c:
+    case 0x0e: {
+      // D2Client.dll jump table 0x6fb2e68c: cases 0x0C and 0x0E jump directly to 0x6fb2e67c (return, no message).
+      return { text: '', color }
+    }
     case 0x0d: {
       // Player is not listening to you (0x0E44 = string#3652)
       const suffix = resolveChatTblIndex(0x0e44, lang) || ' is not listening to you.'
       return { text: `${name1}${suffix}`, color }
-    }
-    case 0x0e: {
-      return { text: name1 || name2, color }
     }
     case 0x0f: {
       // Realm going down in %d minutes (0x0E43 = string#3651)
@@ -583,18 +642,18 @@ export function formatEventPacket0x5A(
       return { text, color }
     }
     case 0x11: {
-      // %d Stones of Jordan Sold to Merchants (0x2AFC = patchstring#1004, color 4)
+      // %d Stones of Jordan Sold to Merchants (0x2AFC = patchstring#1004)
       const tmpl = resolveChatTblIndex(0x2afc, lang) || '%d Stones of Jordan Sold to Merchants'
-      return { text: formatTblPrintf(tmpl, arg), color: color || 4 }
+      return { text: formatTblPrintf(tmpl, arg), color }
     }
     case 0x12: {
-      // Diablo Walks the Earth (0x2AFD = patchstring#1005, color 4)
+      // Diablo Walks the Earth (0x2AFD = patchstring#1005)
       const text = resolveChatTblIndex(0x2afd, lang) || 'Diablo Walks the Earth'
-      return { text, color: color || 4 }
+      return { text, color }
     }
     default: {
-      const fallback = [name1, name2].filter(Boolean).join(' ')
-      return { text: fallback || `Event 0x${eventType.toString(16)}`, color }
+      // D2Client.dll 0x6fb2e02b..0x6fb2e02e: eventType > 0x12 returns immediately without displaying anything.
+      return { text: '', color }
     }
   }
 }

@@ -111,9 +111,6 @@ export class D2gsAdapter implements GameServerAdapter {
    * monster standing and targetable with no trace).
    */
   private handlePacket(pkt: Uint8Array): void {
-    if (pkt.byteLength > 0 && pkt[0] === 0xaf) {
-      return
-    }
     let ev: ServerEvent
     try {
       ev = decodeD2gsS2cPacket(pkt, {

@@ -700,21 +700,30 @@ export class SkillHotkeysHud {
     return slot < 8 ? `F${slot + 1}` : `SKILL${slot + 1}`
   }
 
-  bindHotkey(fKey: string, side: 'left' | 'right', skillId: number, itemId?: number): void {
+  bindHotkey(
+    fKey: string,
+    side: 'left' | 'right',
+    skillId: number,
+    itemId?: number,
+    deduplicate = true,
+  ): void {
     const normKey = fKey.trim().toUpperCase()
     // 0xffffffff is the 1.13c "no item" sentinel (explicitly a non-item binding): never store it as
     // a concrete itemId and never re-resolve it to a charged item (#1975 regression from fa7180ed).
     // Issue #289: an omitted owner prefers the player's own skill over an item's charged copy of the same id.
     const resolvedItemId = this.resolveSkillOwnerItemId(skillId, itemId)
-    // 1.13c D2Client.dll 0x6faed280..0x6faed2e5: deduplicate any other slot bound to the same (side, skillId, itemId).
-    for (const [existingKey, existing] of Array.from(this.bindings.entries())) {
-      if (
-        existingKey !== normKey &&
-        existing.side === side &&
-        existing.skillId === skillId &&
-        (existing.itemId ?? 0xffffffff) === (resolvedItemId ?? 0xffffffff)
-      ) {
-        this.bindings.delete(existingKey)
+    // 1.13c D2Client.dll 0x6faed280..0x6faed2e5: interactive UI binds deduplicate any other slot bound
+    // to the same (side, skillId, itemId); S2C 0x7B server sync (0x6fb5c6d0) passes deduplicate=false.
+    if (deduplicate) {
+      for (const [existingKey, existing] of Array.from(this.bindings.entries())) {
+        if (
+          existingKey !== normKey &&
+          existing.side === side &&
+          existing.skillId === skillId &&
+          (existing.itemId ?? 0xffffffff) === (resolvedItemId ?? 0xffffffff)
+        ) {
+          this.bindings.delete(existingKey)
+        }
       }
     }
     this.bindings.set(normKey, {

@@ -1,4 +1,5 @@
 import { detectInitialLang, type GameLang } from '../i18n/lang.ts'
+import { isLocalRealmHost } from '../../netproto/index.ts'
 import { Sgd2FreeResPresentation } from '../../common/ui/pd2-sgd2freeres.ts'
 import {
   DEFAULT_GRAPHICS_QUALITY,
@@ -74,8 +75,10 @@ export type WeatherOverrideSetting = 'off' | 'rain' | 'snow'
  */
 export type LightQualitySetting = 0 | 1 | 2
 export type HudLayoutMode = 'auto' | 'classic' | 'compact-d2r'
+export type MobileJoystickMode = 'floating' | 'fixed'
 export type SkillWheelBankMode = 'toggle' | 'hold'
 export type MultiboxAudioFocusPolicy = 'focus-only' | 'all'
+export type OnlineTransportMode = 'realm-api' | 'legacy-bncs'
 
 export interface HudEnhancementsConfig {
   readonly showBasePlusBonusStats: boolean
@@ -104,6 +107,11 @@ export interface ClientSettings
     GroundItemEnhancementsConfig {
   readonly version: 1
   readonly serverHost: string // default: 'www.laiseek.xyz'
+  /**
+   * Online multiplayer transport: `'legacy-bncs'` (default; PvPGN BNCS/MCP via `/d2net`) or
+   * `'realm-api'` (requires the modern realm API server to be deployed).
+   */
+  readonly onlineTransport?: OnlineTransportMode | undefined
   readonly lang: 'zh' | 'en' // default: detected from URL/browser or 'zh'
   readonly lightingPreset: ClientLightingPreset
   readonly lightQuality: LightQualitySetting // default: 2
@@ -128,6 +136,9 @@ export interface ClientSettings
   readonly extraItemContext: boolean // default: true
   readonly keyBindings: KeyBindingsConfig
   readonly hudLayoutMode?: HudLayoutMode | undefined
+  readonly mobileJoystickMode?: MobileJoystickMode | undefined
+  readonly mobileJoystickAnchorRx?: number | undefined
+  readonly mobileJoystickAnchorRy?: number | undefined
   readonly skillWheelBankMode?: SkillWheelBankMode | undefined
   readonly mobileAutoPickupGoldAndPotions?: boolean | undefined
   readonly mobileHapticsEnabled?: boolean | undefined
@@ -137,6 +148,10 @@ export interface ClientSettings
   readonly multiboxAudioFocusPolicy?: MultiboxAudioFocusPolicy | undefined
   /** Whether background survival alert sounds are enabled when non-focused instances take damage (#1363). */
   readonly multiboxAlertSoundEnabled?: boolean | undefined
+  /** 1.13c D2Client `0x6FB6F964` / `0x6FB7035A` ("Always Run" persisted across game sessions). */
+  readonly alwaysRun?: boolean | undefined
+  /** 1.13c D2Client `0x6FB6F935` ("PopupHireling" persisted pref; true suppresses merc tip `[0x6FBCC29C]`). */
+  readonly popupHirelingDisabled?: boolean | undefined
 }
 
 export const VALID_LIGHTING_PRESETS: readonly ClientLightingPreset[] = [
@@ -196,13 +211,25 @@ export const VALID_HUD_LAYOUT_MODES: readonly HudLayoutMode[] = [
   'classic',
   'compact-d2r',
 ] as const
+export const VALID_MOBILE_JOYSTICK_MODES: readonly MobileJoystickMode[] = [
+  'floating',
+  'fixed',
+] as const
+export const VALID_ONLINE_TRANSPORT_MODES: readonly OnlineTransportMode[] = [
+  'realm-api',
+  'legacy-bncs',
+] as const
 
+// Production runs the PvPGN BNCS/MCP servers behind `/d2net/*`; the modern realm API
+// (`/api/v1/*`, `/ws/*`) is not deployed yet, so the live client must default to legacy-bncs.
+export const DEFAULT_ONLINE_TRANSPORT: OnlineTransportMode = 'legacy-bncs'
 export const DEFAULT_LIGHT_QUALITY: LightQualitySetting = 2
 export const DEFAULT_GAMMA_113C: number = GAMMA_DEFAULT_113C
 export const DEFAULT_CONTRAST_113C: number = CONTRAST_DEFAULT_113C
 export const DEFAULT_AUDIO_MUTED = false
 export const DEFAULT_MASTER_VOLUME = 0.8
 export const DEFAULT_HUD_LAYOUT_MODE: HudLayoutMode = 'auto'
+export const DEFAULT_MOBILE_JOYSTICK_MODE: MobileJoystickMode = 'floating'
 export const DEFAULT_SKILL_WHEEL_BANK_MODE: SkillWheelBankMode = 'toggle'
 export const DEFAULT_MULTIBOX_ENABLED = false
 export const DEFAULT_MULTIBOX_AUDIO_FOCUS_POLICY: MultiboxAudioFocusPolicy = 'focus-only'
@@ -212,6 +239,7 @@ export function createDefaultClientSettings(defaultLang?: GameLang): ClientSetti
   return {
     version: 1,
     serverHost: DEFAULT_SERVER_HOST,
+    onlineTransport: DEFAULT_ONLINE_TRANSPORT,
     lang: defaultLang ?? detectInitialLang(),
     lightingPreset: 'auto',
     lightQuality: DEFAULT_LIGHT_QUALITY,
@@ -243,16 +271,20 @@ export function createDefaultClientSettings(defaultLang?: GameLang): ClientSetti
     extraItemContext: true,
     keyBindings: createDefaultKeyBindings(),
     hudLayoutMode: DEFAULT_HUD_LAYOUT_MODE,
+    mobileJoystickMode: DEFAULT_MOBILE_JOYSTICK_MODE,
     skillWheelBankMode: DEFAULT_SKILL_WHEEL_BANK_MODE,
     multiboxEnabled: DEFAULT_MULTIBOX_ENABLED,
     multiboxAudioFocusPolicy: DEFAULT_MULTIBOX_AUDIO_FOCUS_POLICY,
     multiboxAlertSoundEnabled: DEFAULT_MULTIBOX_ALERT_SOUND_ENABLED,
+    alwaysRun: true,
+    popupHirelingDisabled: false,
   }
 }
 
 export const DEFAULT_CLIENT_SETTINGS: ClientSettings = {
   version: 1,
   serverHost: DEFAULT_SERVER_HOST,
+  onlineTransport: DEFAULT_ONLINE_TRANSPORT,
   lang: 'zh',
   lightingPreset: 'auto',
   lightQuality: DEFAULT_LIGHT_QUALITY,
@@ -282,10 +314,13 @@ export const DEFAULT_CLIENT_SETTINGS: ClientSettings = {
   extraItemContext: true,
   keyBindings: DEFAULT_KEY_BINDINGS,
   hudLayoutMode: DEFAULT_HUD_LAYOUT_MODE,
+  mobileJoystickMode: DEFAULT_MOBILE_JOYSTICK_MODE,
   skillWheelBankMode: DEFAULT_SKILL_WHEEL_BANK_MODE,
   multiboxEnabled: DEFAULT_MULTIBOX_ENABLED,
   multiboxAudioFocusPolicy: DEFAULT_MULTIBOX_AUDIO_FOCUS_POLICY,
   multiboxAlertSoundEnabled: DEFAULT_MULTIBOX_ALERT_SOUND_ENABLED,
+  alwaysRun: true,
+  popupHirelingDisabled: false,
 }
 
 export type ServerHostValidationErrorReason =
@@ -481,6 +516,63 @@ export function validateServerHost(
   }
 }
 
+export function normalizeOnlineTransport(
+  value: unknown,
+  fallback: OnlineTransportMode = DEFAULT_ONLINE_TRANSPORT,
+): OnlineTransportMode {
+  if (typeof value !== 'string') return fallback
+  const clean = value.trim().toLowerCase()
+  if (clean === 'realm-api' || clean === 'legacy-bncs') {
+    return clean
+  }
+  return fallback
+}
+
+export interface PageLocationLike {
+  readonly protocol: string
+  readonly host: string
+  readonly origin: string
+}
+
+/**
+ * Strictly validate an optional `?realmUrl=` query override to prevent open-origin credential
+ * redirection and `http:` TLS downgrade:
+ * - Only `http:` and `https:` schemes with non-null origin and no embedded `username`/`password`.
+ * - `http:` is permitted ONLY when both the target host is loopback AND the page itself is `http:`.
+ * - Target origin must match `pageLocation.origin`, OR both target and page must be loopback hosts.
+ */
+export function parseSafeRealmUrlQueryParam(
+  rawUrl: string | null | undefined,
+  pageLocation: PageLocationLike,
+): string | undefined {
+  if (typeof rawUrl !== 'string') return undefined
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return undefined
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return undefined
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined
+  if (parsed.username !== '' || parsed.password !== '') return undefined
+  if (!parsed.origin || parsed.origin === 'null' || !parsed.host) return undefined
+
+  const targetIsLoopback = isLocalRealmHost(parsed.host)
+  const pageIsLoopback = isLocalRealmHost(pageLocation.host)
+  const pageProtocol = pageLocation.protocol.trim().toLowerCase()
+
+  if (parsed.protocol === 'http:' && (!targetIsLoopback || pageProtocol !== 'http:')) {
+    return undefined
+  }
+  const isSameOrigin = parsed.origin === pageLocation.origin
+  if (!isSameOrigin && !(targetIsLoopback && pageIsLoopback)) {
+    return undefined
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/, '')
+  return `${parsed.origin}${cleanPath}`
+}
+
 export function normalizeClientLightingPreset(value: unknown): ClientLightingPreset {
   if (typeof value !== 'string') return 'auto'
   const clean = value.trim().toLowerCase()
@@ -544,6 +636,28 @@ export function normalizeHudLayoutMode(
   return fallback
 }
 
+export function normalizeMobileJoystickMode(
+  value: unknown,
+  fallback: MobileJoystickMode = DEFAULT_MOBILE_JOYSTICK_MODE,
+): MobileJoystickMode {
+  if (typeof value !== 'string') return fallback
+  const clean = value.trim().toLowerCase()
+  if ((VALID_MOBILE_JOYSTICK_MODES as readonly string[]).includes(clean)) {
+    return clean as MobileJoystickMode
+  }
+  return fallback
+}
+
+export function normalizeJoystickAnchorRatio(
+  value: unknown,
+  min: number,
+  max: number,
+): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
+  const clamped = Math.max(min, Math.min(max, value))
+  return Math.round(clamped * 10000) / 10000
+}
+
 /**
  * Sanitize an arbitrary input value into a strictly valid `ClientSettings` object.
  * Never throws; strips unknown fields and replaces corrupt fields with defaults.
@@ -569,6 +683,11 @@ export function sanitizeClientSettings(
       serverHost = check.normalizedHost
     }
   }
+
+  const onlineTransport = normalizeOnlineTransport(
+    rec.onlineTransport,
+    defaults.onlineTransport ?? DEFAULT_ONLINE_TRANSPORT,
+  )
 
   let lang: GameLang = defaults.lang
   if (rec.lang === 'en' || rec.lang === 'zh') {
@@ -686,6 +805,12 @@ export function sanitizeClientSettings(
     rec.hudLayoutMode,
     defaults.hudLayoutMode ?? DEFAULT_HUD_LAYOUT_MODE,
   )
+  const mobileJoystickMode: MobileJoystickMode = normalizeMobileJoystickMode(
+    rec.mobileJoystickMode,
+    defaults.mobileJoystickMode ?? DEFAULT_MOBILE_JOYSTICK_MODE,
+  )
+  const mobileJoystickAnchorRx = normalizeJoystickAnchorRatio(rec.mobileJoystickAnchorRx, 0.02, 0.45)
+  const mobileJoystickAnchorRy = normalizeJoystickAnchorRatio(rec.mobileJoystickAnchorRy, 0.25, 0.95)
   const skillWheelBankMode: SkillWheelBankMode =
     rec.skillWheelBankMode === 'toggle' || rec.skillWheelBankMode === 'hold'
       ? rec.skillWheelBankMode
@@ -708,10 +833,17 @@ export function sanitizeClientSettings(
     typeof rec.multiboxAlertSoundEnabled === 'boolean'
       ? rec.multiboxAlertSoundEnabled
       : DEFAULT_MULTIBOX_ALERT_SOUND_ENABLED
+  const alwaysRun: boolean =
+    typeof rec.alwaysRun === 'boolean' ? rec.alwaysRun : (defaults.alwaysRun ?? true)
+  const popupHirelingDisabled: boolean =
+    typeof rec.popupHirelingDisabled === 'boolean'
+      ? rec.popupHirelingDisabled
+      : (defaults.popupHirelingDisabled ?? false)
 
   return {
     version: 1,
     serverHost,
+    onlineTransport,
     lang,
     lightingPreset,
     lightQuality,
@@ -743,9 +875,15 @@ export function sanitizeClientSettings(
     extraItemContext,
     keyBindings,
     hudLayoutMode,
+    mobileJoystickMode,
+    ...(mobileJoystickAnchorRx !== undefined && mobileJoystickAnchorRy !== undefined
+      ? { mobileJoystickAnchorRx, mobileJoystickAnchorRy }
+      : {}),
     multiboxEnabled,
     multiboxAudioFocusPolicy,
     multiboxAlertSoundEnabled,
+    alwaysRun,
+    popupHirelingDisabled,
     ...(skillWheelBankMode !== undefined ? { skillWheelBankMode } : {}),
     ...(mobileAutoPickupGoldAndPotions !== undefined ? { mobileAutoPickupGoldAndPotions } : {}),
     ...(mobileHapticsEnabled !== undefined ? { mobileHapticsEnabled } : {}),
@@ -763,7 +901,20 @@ export function parseClientSettingsJson(
     return createDefaultClientSettings(options?.defaultLang)
   }
   try {
-    const parsed: unknown = JSON.parse(jsonStr)
+    let parsed: unknown = JSON.parse(jsonStr)
+    // 2026-12-16 hotfix: the previous default persisted `onlineTransport: 'realm-api'` into
+    // every visitor's localStorage before the realm API server existed, which broke Battle.net
+    // login (GET/POST /api/v1/* -> 404). While the deployment default is legacy-bncs, migrate
+    // that auto-written value back to the default; an explicitly requested transport still wins.
+    if (
+      DEFAULT_ONLINE_TRANSPORT !== 'realm-api' &&
+      parsed !== null &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      (parsed as Record<string, unknown>).onlineTransport === 'realm-api'
+    ) {
+      parsed = { ...(parsed as Record<string, unknown>), onlineTransport: undefined }
+    }
     return sanitizeClientSettings(parsed, options)
   } catch {
     return createDefaultClientSettings(options?.defaultLang)

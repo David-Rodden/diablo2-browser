@@ -17,7 +17,7 @@ import { ByteReader } from '../../core/byte-reader.ts'
 import { type Hand, type SkillLevel, wireUnitTypeId } from '../../domain/ids.ts'
 import type { ServerEvent } from '../../domain/server-event.ts'
 import { requirePacketLength, unitLookupMiss } from './packet-length.ts'
-import { resolveMonsterCmdMode } from './units.ts'
+import { resolveMonsterCmdLifePct, resolveMonsterCmdMode } from './units.ts'
 
 /**
  * 0x21 UpdateSkill (12B, D2Client.dll 0x6fb5c910):
@@ -26,17 +26,19 @@ import { resolveMonsterCmdMode } from './units.ts'
  * stack padding and are never read (#1654).
  */
 export function decode0x21UpdateSkill(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x21 UpdateSkill', 12)
   const r = new ByteReader(pkt)
   r.u8() // 0x21
   const unitTypeRaw = r.u8()
   const unitType = wireUnitTypeId(unitTypeRaw)
-  if (unitType === undefined) return unitLookupMiss(pkt) // #1656: D2Client unit lookup fails // unitType
-  const flag = r.u8() // flag @2
+  if (unitType === undefined) return unitLookupMiss(pkt) // #1656: D2Client unit lookup fails
+  const flag = r.u8() // @2: bRemove passed to D2Common.#10302 (0x6fda2bc0)
   const unitId = r.u32LE()
   const skill = r.u16LE()
   const baseLevel = r.u8()
   return {
     type: 'SkillList',
+    source: 0x21,
     unitId,
     unitType,
     flag,
@@ -66,6 +68,7 @@ export function decode0x22UpdateSkillStatus(pkt: Uint8Array): ServerEvent {
   const playerBodySkip = r.u8() !== 0
   return {
     type: 'SkillList',
+    source: 0x22,
     unitId,
     unitType,
     skills: playerBodySkip ? [] : [{ skillId: skill, level: quantity, quantity } as any],
@@ -75,11 +78,12 @@ export function decode0x22UpdateSkillStatus(pkt: Uint8Array): ServerEvent {
   } as ServerEvent
 }
 
-/** 0x23 AssignSkill (13B, D2Client.dll 0x6fb5c780) */
+/** 0x23 AssignSkill (13B, D2Client.dll 0x6fb5c780: player hash table lookup only, @1 ignored) */
 export function decode0x23AssignSkill(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x23 AssignSkill', 13)
   const r = new ByteReader(pkt)
   r.u8() // 0x23
-  r.u8() // unitType (0)
+  r.u8() // @1 ignored; D2Client looks up [0x6fbba608] (player table) directly
   const unitId = r.u32LE()
   const handByte = r.u8()
   const skill = r.u16LE()
@@ -87,6 +91,7 @@ export function decode0x23AssignSkill(pkt: Uint8Array): ServerEvent {
   const hand: Hand = handByte === 0 ? 'right' : 'left'
   return {
     type: 'ActiveSkill',
+    source: 0x23,
     unitId,
     hand,
     skill,
@@ -94,50 +99,55 @@ export function decode0x23AssignSkill(pkt: Uint8Array): ServerEvent {
   }
 }
 
-/** 0x4C UnitUseSkillOnTarget (16B, D2Client.dll 0x6fb5f1d0) */
+/** 0x4C UnitUseSkillOnTarget (16B, D2Client.dll 0x6fb5f1d0 -> unit cmd 0x16 via 0x6fada750) */
 export function decode0x4CSkillOnTarget(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x4C UnitUseSkillOnTarget', 16)
   const r = new ByteReader(pkt)
   r.u8() // 0x4C
   const casterTypeRaw = r.u8()
   const casterType = wireUnitTypeId(casterTypeRaw)
   if (casterType === undefined) return unitLookupMiss(pkt) // #1656: D2Client unit lookup fails
   const casterId = r.u32LE()
-  const skill = r.u16LE()
-  const level = r.u8()
+  const skill = r.u16LE() // 0x6fb5f1f6: movzx edx, word [eax+6]
+  const level = r.u8() // 0x6fb5f208: movzx eax, byte [eax+8] (0 preserved verbatim)
   // D2Client 0x6fb5f1d0 copies target type @9 / id @10 into unit command 0x16 unchecked; a type outside 0..5 can
   // never resolve and `SkillCast` has no unresolvable-unit target, so the packet is dropped (#1656).
   const targetType = wireUnitTypeId(r.u8())
   if (targetType === undefined) return unitLookupMiss(pkt)
   const targetId = r.u32LE()
-  r.u16LE()
+  const trailing = r.u16LE() // @14..15: unread by 0x6fb5f1d0, kept when non-zero for lossless roundtrip
   return {
     type: 'SkillCast',
     caster: { unitType: casterType, id: casterId },
     skill,
     level,
     target: { unitType: targetType, id: targetId },
+    ...(trailing !== 0 ? { param: trailing } : {}),
   }
 }
 
-/** 0x4D UnitUseSkill (17B, D2Client.dll 0x6fb5f160) */
+/** 0x4D UnitUseSkill (17B, D2Client.dll 0x6fb5f160 -> unit cmd 0x15 via 0x6fada750) */
 export function decode0x4DSkillOnLocation(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x4D UnitUseSkill', 17)
   const r = new ByteReader(pkt)
   r.u8() // 0x4D
   const casterTypeRaw = r.u8()
   const casterType = wireUnitTypeId(casterTypeRaw)
   if (casterType === undefined) return unitLookupMiss(pkt) // #1656: D2Client unit lookup fails
   const casterId = r.u32LE()
-  const skill = r.u32LE() & 0xffff
-  const level = r.u8()
+  // 0x6fb5f186: mov edx, dword [eax+6] — full 32-bit skill ID (high-16-bit-nonzero invalid IDs must NOT alias low 16 bits).
+  const skill = r.u32LE()
+  const level = r.u8() // 0x6fb5f198: movzx eax, byte [eax+0xa] (0 preserved verbatim)
   const x = r.u16LE()
   const y = r.u16LE()
-  r.u16LE()
+  const trailing = r.u16LE() // @15..16: unread by 0x6fb5f160, kept when non-zero for lossless roundtrip
   return {
     type: 'SkillCast',
     caster: { unitType: casterType, id: casterId },
     skill,
     level,
     target: { x, y },
+    ...(trailing !== 0 ? { param: trailing } : {}),
   }
 }
 
@@ -158,11 +168,13 @@ export function decode0x6CNpcAttack(pkt: Uint8Array): ServerEvent {
   const x = r.u16LE()
   const y = r.u16LE()
   const mode = resolveMonsterCmdMode(rawCmd)
+  const lifePct = resolveMonsterCmdLifePct(rawCmd, b0B)
   return {
     type: 'UnitMode',
     unitType: 1,
     id,
     mode,
+    ...(lifePct !== undefined ? { lifePct } : {}),
     npc: {
       opcode: 0x6c,
       cmd: rawCmd,
@@ -182,6 +194,7 @@ export const SKILLS_TXT_ROW_COUNT_113C = 357
  * bit 15 (`and edx, 0x8000`) selects the left hand.
  */
 export function decode0x7BAssignSkillHotkey(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x7B AssignSkillHotkey', 8)
   const r = new ByteReader(pkt)
   r.u8() // 0x7B
   const slot = r.u8()
@@ -190,14 +203,17 @@ export function decode0x7BAssignSkillHotkey(pkt: Uint8Array): ServerEvent {
   const skill = masked > SKILLS_TXT_ROW_COUNT_113C ? -1 : masked
   const hand: Hand = (word & 0x8000) !== 0 ? 'left' : 'right'
   const itemId = r.u32LE()
+  const canonicalWord = skill < 0 ? 0xffff : (skill & 0x0fff) | (hand === 'left' ? 0x8000 : 0)
   return {
     type: 'ActiveSkill',
+    source: 0x7b,
     unitId: slot,
     hand,
     skill,
     itemId,
     slot,
     isHotkey: true,
+    ...(word !== canonicalWord ? { rawSkillWord: word } : {}),
   } as ServerEvent
 }
 
@@ -215,16 +231,16 @@ export function decode0x94BaseSkillLevels(pkt: Uint8Array): ServerEvent {
   }
   return {
     type: 'SkillList',
+    source: 0x94,
     unitId,
     skills,
   }
 }
 
 /**
- * 0x99 SkillTriggeredOnTarget (16B, D2Client.dll 0x6fb5f0f0). Same wire layout as 0x4C: D2Game.dll
- * 0x6fcad210 builds both (`sete al; dec al; and al,0x4d; add al,0x4c` -> 0x4C or 0x99):
- * [1] casterType, [2..5] casterId, [6..7] skill, [8] level, [9] targetType, [10..13] targetId, [14..15] u16.
- * The client reads skill @6 (`movzx ecx, word [edi+6]`), level @8, target @9/@10 and calls 0x6fb79030.
+ * 0x99 SkillTriggeredOnTarget (16B, D2Client.dll 0x6fb5f0f0 -> 0x6fb79030).
+ * [1] casterType, [2..5] casterId, [6..7] u16 skill, [8] u8 level, [9] targetType, [10..13] targetId,
+ * [14..15] u16 param (`0x6fb5f13a: mov cx, word [edi+0xe]`, forwarded into `0x6fb79030 -> 0x6fb52c90`).
  */
 export function decode0x99SkillTriggeredOnTarget(pkt: Uint8Array): ServerEvent {
   requirePacketLength(pkt, '0x99 SkillTriggeredOnTarget', 16)
@@ -234,12 +250,12 @@ export function decode0x99SkillTriggeredOnTarget(pkt: Uint8Array): ServerEvent {
   const casterType = wireUnitTypeId(casterTypeRaw)
   if (casterType === undefined) return unitLookupMiss(pkt) // #1656: D2Client unit lookup fails
   const casterId = r.u32LE()
-  const skill = r.u16LE()
-  const level = r.u8()
+  const skill = r.u16LE() // 0x6fb5f13f: movzx ecx, word [edi+6]
+  const level = r.u8() // 0x6fb5f134: movzx edx, byte [edi+8] (0 preserved verbatim)
   const targetType = wireUnitTypeId(r.u8())
   if (targetType === undefined) return unitLookupMiss(pkt) // #1656: target lookup 0x6fb5f12b fails -> return
   const targetId = r.u32LE()
-  r.u16LE()
+  const param = r.u16LE() // 0x6fb5f13a: mov cx, word [edi+0xe]
   return {
     type: 'SkillCast',
     caster: { unitType: casterType, id: casterId },
@@ -247,13 +263,15 @@ export function decode0x99SkillTriggeredOnTarget(pkt: Uint8Array): ServerEvent {
     level,
     target: { unitType: targetType, id: targetId },
     triggered: true,
+    param,
   }
 }
 
 /**
- * 0x9A SkillTriggeredOnLocation (17B, D2Client.dll 0x6fb5f090). Same wire layout as 0x4D: D2Game.dll
- * 0x6fc9ae67..0x6fc9aeaf writes [1] casterType, [2..5] casterId, [6..9] skill (dword), [10] level,
- * [11..12] x, [13..14] y, [15..16] u16. The client skips the packet when x or y is 0 (0x6fb5f0b9 / 0x6fb5f0c1).
+ * 0x9A SkillTriggeredOnLocation (17B, D2Client.dll 0x6fb5f090 -> 0x6fb79030).
+ * [1] casterType, [2..5] casterId, [6..7] u16 skill (`0x6fb5f0cd: movzx ecx, word [edi+6]`), [8..9] unread,
+ * [10] u8 level, [11..12] x, [13..14] y (dropped in L3 when x==0 || y==0),
+ * [15..16] u16 param (`0x6fb5f0c7: mov dx, word [edi+0xf]`, forwarded into `0x6fb79030 -> 0x6fb52c90`).
  */
 export function decode0x9ASkillTriggeredOnLocation(pkt: Uint8Array): ServerEvent {
   requirePacketLength(pkt, '0x9A SkillTriggeredOnLocation', 17)
@@ -263,11 +281,12 @@ export function decode0x9ASkillTriggeredOnLocation(pkt: Uint8Array): ServerEvent
   const casterType = wireUnitTypeId(casterTypeRaw)
   if (casterType === undefined) return unitLookupMiss(pkt) // #1656: D2Client unit lookup fails
   const casterId = r.u32LE()
-  const skill = r.u32LE() & 0xffff
-  const level = r.u8()
+  const skill = r.u16LE() // 0x6fb5f0cd: movzx ecx, word [edi+6]
+  const rawSkillHighWord = r.u16LE() // @8..9: unread by 0x6fb5f090; preserved when non-zero for roundtrip
+  const level = r.u8() // 0x6fb5f0d2: movzx eax, byte [edi+0xa] (0 preserved verbatim)
   const x = r.u16LE()
   const y = r.u16LE()
-  r.u16LE()
+  const param = r.u16LE() // 0x6fb5f0c7: mov dx, word [edi+0xf]
   return {
     type: 'SkillCast',
     caster: { unitType: casterType, id: casterId },
@@ -275,5 +294,7 @@ export function decode0x9ASkillTriggeredOnLocation(pkt: Uint8Array): ServerEvent
     level,
     target: { x, y },
     triggered: true,
+    param,
+    ...(rawSkillHighWord !== 0 ? { rawSkillHighWord } : {}),
   }
 }

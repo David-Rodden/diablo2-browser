@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { COLLISION_FindAdjacentUnitWithCallback113c } from '../../../src/d2kern-113c/common/collision.ts'
-import { STATLIST_EnumerateCopyListStats113c } from '../../../src/d2kern-113c/common/drlg/preset.ts'
-import { DUNGEON_AllocActiveRoom113c } from '../../../src/d2kern-113c/common/dungeon.ts'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { ITEMS_GetRepairAllCost113c } from '../../../src/d2kern-113c/common/items.ts'
+import { COLLISION_FindAdjacentUnitWithCallback113c } from '../../../src/server/common/collision.ts'
+import { STATLIST_EnumerateCopyListStats113c } from '../../../src/server/common/drlg/preset.ts'
+import { DUNGEON_AllocActiveRoom113c } from '../../../src/server/common/dungeon.ts'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts'
+import { ITEMS_GetRepairAllCost113c } from '../../../src/server/common/items.ts'
 import {
   DATATBLS_GetItemsTxtRecordMemPort113c,
   DUNGEON_CheckRoomIsTownMemPort113c,
@@ -25,21 +25,21 @@ import {
   STATLIST_AddUnitStatMemPort113c,
   STATLIST_ExpireStateListsOnModeChangeMemPort113c,
   STATLIST_GetStatListFromUnitAndStateMemPort113c,
-} from '../../../src/d2kern-113c/common/k0-d2common-memports.ts'
-import { D2COMMON_LOG_ENABLED_VA_113C, D2COMMON_LOG_LOCK_VA_113C, LOGGING_WriteLockedEntry113c } from '../../../src/d2kern-113c/common/logging.ts'
+} from '../../../src/server/common/k0-d2common-memports.ts'
+import { D2COMMON_LOG_ENABLED_VA_113C, D2COMMON_LOG_LOCK_VA_113C, LOGGING_WriteLockedEntry113c } from '../../../src/server/common/logging.ts'
 import {
   SKILLS_GetThrowingWeaponMasteryBonus113c,
   STATLIST_GetStatsByIdFromList113c,
-} from '../../../src/d2kern-113c/common/missile.ts'
+} from '../../../src/server/common/missile.ts'
 import {
   STATLIST_NotifyIfStatModified113c,
   STATLIST_SetFullStatEntry113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   UNITFINDS_FindNearestUnitInRange113c,
   UNITFINDS_MatchUnitCandidate113c,
-} from '../../../src/d2kern-113c/common/unit-finds.ts'
-import { type Memory113c, SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/unit-finds.ts'
+import { type Memory113c, SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 interface MemBlock {
   base: string

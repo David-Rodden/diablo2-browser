@@ -52,6 +52,7 @@ export const SKILL_FLAG_BITS_113C = Object.freeze({
   targetAlly: 16,
   warp: 32,
   progressive: 64,
+  attackNoMana: 128,
 })
 
 export interface NoGfxHitBox113c {
@@ -133,6 +134,7 @@ export function buildInputTables113c(tables: {
     if (parseFlagCell(skills, row, 'TargetAlly', where)) flags |= SKILL_FLAG_BITS_113C.targetAlly
     if (parseFlagCell(skills, row, 'warp', where)) flags |= SKILL_FLAG_BITS_113C.warp
     if (parseFlagCell(skills, row, 'progressive', where)) flags |= SKILL_FLAG_BITS_113C.progressive
+    if (parseFlagCell(skills, row, 'AttackNoMana', where)) flags |= SKILL_FLAG_BITS_113C.attackNoMana
     if (!skills.header.includes('range')) throw new Error(`pack-input-tables-113c: ${where} has no column range`)
     const range = cell(skills, row, 'range').trim()
     if (!(SKILL_RANGE_VALUES_113C as readonly string[]).includes(range)) {
@@ -238,6 +240,8 @@ export const SKILL_FLAG_TARGET_ALLY_113C = ${String(SKILL_FLAG_BITS_113C.targetA
 export const SKILL_FLAG_WARP_113C = ${String(SKILL_FLAG_BITS_113C.warp)}
 /** Skills.txt \`progressive\` — S2C 0xA3 handler 1.13c D2Client 0x6fb5f03e (\`byte+4 & 0x04\`). */
 export const SKILL_FLAG_PROGRESSIVE_113C = ${String(SKILL_FLAG_BITS_113C.progressive)}
+/** Skills.txt \`AttackNoMana\` — 1.13c D2Client 0x6fac8f90 (\`byte+7 & 0x10\`, bit 0x1C). */
+export const SKILL_FLAG_ATTACK_NO_MANA_113C = ${String(SKILL_FLAG_BITS_113C.attackNoMana)}
 
 /** Per-skill flag word indexed by Skills.txt \`Id\` (${String(tables.skillFlags.length)} rows). */
 export const SKILL_INPUT_FLAGS_113C: readonly number[] = [

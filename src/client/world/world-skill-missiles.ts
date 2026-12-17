@@ -74,13 +74,21 @@ import {
 import { getMonsterSizeXByHcIdx } from '../../common/units/monster-mapping.ts'
 import {
   PLAYER_SOUND_TABLE_0x6FBA7694,
+  resolveBlockSoundId113c,
   resolveHitClassSoundIds113c,
   type WorldSoundRequest,
 } from '../audio/d2gs-play-sound-113c.ts'
 import {
+  computeFootstepDebounceTicks113c,
   computeFootstepVolume113c,
+  decodeDt1TileFootstepMaterial0x6FAD1E80,
+  isFootstepStepFrame113c,
+  isMonsterFootstepMode113c,
   isMonsterNeutralSoundMode113c,
+  isPlayerFootstepMode113c,
   resolveFootstepSoundId113c,
+  resolvePlayerFootstepSoundId113c,
+  resolveSndUnitIdentity113c,
 } from '../audio/footstep-113c.ts'
 import { OVERLAY_TXT_ROWS } from '../render/overlay-txt-rows.ts'
 import { STATE_OVERLAYS } from '../render/overlays-meta.ts'
@@ -227,7 +235,15 @@ export function pushSoundRequestImpl(this: ClientWorldInternal, req: WorldSoundR
     if (req.y !== undefined) clean.y = req.y
   }
   if (req.delayTicks !== undefined) clean.delayTicks = req.delayTicks
+  if (req.stingerDelayTicks !== undefined) clean.stingerDelayTicks = req.stingerDelayTicks
+  if (req.stingerDurationTicks !== undefined) clean.stingerDurationTicks = req.stingerDurationTicks
+  if (req.muteBgmDurationTicks !== undefined) clean.muteBgmDurationTicks = req.muteBgmDurationTicks
+  if (req.resumeBlock !== undefined) clean.resumeBlock = req.resumeBlock
+  if (req.deferTowerSpeech !== undefined) clean.deferTowerSpeech = req.deferTowerSpeech
+  if (req.a2 !== undefined) clean.a2 = req.a2
+  if (req.cjkSubtitleCode !== undefined) clean.cjkSubtitleCode = req.cjkSubtitleCode
   if (req.doSoundId !== undefined) clean.doSoundId = req.doSoundId
+  if (req.forceStop !== undefined) clean.forceStop = req.forceStop
   if (req.volume !== undefined) clean.volume = req.volume
   if (req.volumeOverride !== undefined) clean.volumeOverride = req.volumeOverride
   const queue: WorldSoundRequest[] = this._soundRequests
@@ -666,12 +682,25 @@ export function emitUnitDeathSoundImpl(this: ClientWorldInternal, opts: {
   if (soundId <= 0) {
     const isPlayer = opts.unitType === 0 || opts.unitType === 'player'
     if (isPlayer) {
-      const clsIdx = Math.max(0, Math.min(6, Number(opts.classId ?? this._self.charClass ?? 0)))
-      soundId = PLAYER_SOUND_TABLE_0x6FBA7694[clsIdx]?.death1 ?? 2883
+      const pUnit = unitId !== undefined ? this.getUnit('player', unitId) : undefined
+      // D2Client.dll 0x6FAD364E / 0x6FAD36D0: STATE_INVIS (146) or STATE_FREEZE (1) or hitClass 0xA0 suppresses vocal.
+      if (pUnit?.states?.has(146) || pUnit?.states?.has(1) || ((pUnit?.hitClass ?? 0) & 0xf0) === 0xa0) {
+        return
+      }
+      const sndId = pUnit ? resolveSndUnitIdentity113c(pUnit) : undefined
+      if (sndId?.transformed) {
+        const monRow = resolveUnitMonSoundRow113c({ classId: sndId.classId })
+        soundId = monRow?.deathSound && monRow.deathSound > 0 ? monRow.deathSound : 0
+        if (monRow && monRow.deaDelay > 0) delayTicks = monRow.deaDelay
+      } else {
+        const clsIdx = Math.max(0, Math.min(6, Number(opts.classId ?? this._self.charClass ?? 0)))
+        soundId = PLAYER_SOUND_TABLE_0x6FBA7694[clsIdx]?.death1 ?? 2883
+        delayTicks = 1 // 0x6FAD3630: player death vocal uses delay=1
+      }
     } else {
       const mUnit = unitId !== undefined ? this._monsters.get(unitId) : undefined
-      // D2Client.dll 0x6fad37e9..0x6fad3802: skip monster death vocal when STATE_FREEZE (43) is active
-      if (mUnit?.states?.has(43)) return
+      // D2Client.dll 0x6FAD364E / 0x6FAD36D0: STATE_INVIS (146) or STATE_FREEZE (1) skips death vocal!
+      if (mUnit?.states?.has(146) || mUnit?.states?.has(1)) return
       const explicitClassId = opts.classId !== undefined ? Number(opts.classId) : -1
       if (!mUnit && explicitClassId < 0) return
       const monRow = resolveUnitMonSoundRow113c(
@@ -694,6 +723,40 @@ export function emitUnitDeathSoundImpl(this: ClientWorldInternal, opts: {
     ...(opts.y !== undefined ? { y: Number(opts.y) } : {}),
     ...(delayTicks !== undefined && delayTicks > 0 ? { delayTicks } : {}),
   })
+  // D2Client.dll 0x6FAD3741..0x6FAD3768: Diablo death follow-ups when deathSound == 0x2E9 (745):
+  // 0x2EA (746 diablo_death_schwing, delay 106t) and 0x2EB (747 diablo_death_hit, delay 193t).
+  if (soundId === 745) {
+    this.pushSoundRequest({
+      soundId: 746,
+      ...(opts.unitType !== undefined ? { unitType: opts.unitType } : {}),
+      ...(unitId !== undefined ? { unitId } : {}),
+      ...(opts.x !== undefined ? { x: Number(opts.x) } : {}),
+      ...(opts.y !== undefined ? { y: Number(opts.y) } : {}),
+      delayTicks: 106,
+    })
+    this.pushSoundRequest({
+      soundId: 747,
+      ...(opts.unitType !== undefined ? { unitType: opts.unitType } : {}),
+      ...(unitId !== undefined ? { unitId } : {}),
+      ...(opts.x !== undefined ? { x: Number(opts.x) } : {}),
+      ...(opts.y !== undefined ? { y: Number(opts.y) } : {}),
+      delayTicks: 193,
+    })
+  }
+}
+
+function queryUnitTileFootstepMaterial113c(world: ClientWorldInternal, unit: ClientUnit): number | undefined {
+  if (typeof world.queryTileFootstepMaterial === 'function') {
+    return world.queryTileFootstepMaterial(unit.x, unit.y)
+  }
+  const getter = (world as any)._tileMaterialGetter as ((x: number, y: number) => number) | undefined
+  if (typeof getter !== 'function') return undefined
+  const flags = getter(Math.trunc(unit.x), Math.trunc(unit.y))
+  if (flags > 0) {
+    const mat = decodeDt1TileFootstepMaterial0x6FAD1E80(flags)
+    if (mat > 0) return mat
+  }
+  return undefined
 }
 
 export function emitMonsterModeSoundImpl(this: ClientWorldInternal, unit: ClientUnit, rawMode: number, skillId?: number): void {
@@ -704,12 +767,17 @@ export function emitMonsterModeSoundImpl(this: ClientWorldInternal, unit: Client
     x: unit.x,
     y: unit.y,
   }
-  const emitHitClassSounds = () => {
-    // D2Client.dll 0x6fad3630 -> 0x6fad27e0: emit physical + elemental HitClass impact sounds on GH (3), KB (13), and DT (0)
+  const isCritter = hasMonStats2Flag(unit.classId, MONSTATS2_FLAGINDEX.CRITTER)
+  const emitHitClassSounds = (effMode: number) => {
+    // D2Client.dll 0x6fad364e: STATE_INVIS (146) suppresses entire PlayHitAndDeathSounds.
     if (unit.states?.has(146)) return
     const hitClass = unit.hitClass ?? 0
     if (hitClass <= 0) return
-    for (const hitSoundId of resolveHitClassSoundIds113c(hitClass)) {
+    for (const hitSoundId of resolveHitClassSoundIds113c(hitClass, {
+      isCritter,
+      mode: effMode,
+      unitType: 1,
+    })) {
       this.pushSoundRequest({
         soundId: hitSoundId,
         unit: unitRef,
@@ -725,9 +793,21 @@ export function emitMonsterModeSoundImpl(this: ClientWorldInternal, unit: Client
         if (this._deadSoundUnitIds.has(unit.id)) return
         this._deadSoundUnitIds.add(unit.id)
       }
-      emitHitClassSounds()
+      if (!unit.states?.has(146)) {
+        emitHitClassSounds(0)
+      }
     } else if (rawMode === 3 || rawMode === 13) {
-      emitHitClassSounds()
+      if (!unit.states?.has(146)) {
+        emitHitClassSounds(rawMode)
+      }
+    } else if (rawMode === 6) {
+      const blockSnd = resolveBlockSoundId113c(unit.hitClass ?? 0)
+      if (blockSnd > 0) {
+        unit.lastModeSoundTick = this.frameCount
+        ;(unit as any)._lastModeSoundTick = this.frameCount
+        ;(this as any)._lastCombatSoundTick = this.frameCount
+        this.pushSoundRequest({ soundId: blockSnd, unit: unitRef, x: unit.x, y: unit.y })
+      }
     }
     return
   }
@@ -736,51 +816,56 @@ export function emitMonsterModeSoundImpl(this: ClientWorldInternal, unit: Client
   const emitMonsterFootstepCycle = () => {
     // D2Client.dll 0x6FAD3C00:
     // - FsCnt <= 0 -> return without emitting footsteps
-    // - Main footstep (`row.footstep`) ALWAYS plays on each step with terrain material + running (+24 on mode 15)
-    //   and volume 200 (attenuated to 125 after a pause > 1.5 * stepTicks)
+    // - Debounce: 2/3 * stepTicks (0x6FAD3D04..0x6FAD3D14)
+    // - Scale fsOff by animSpeed (256 / animSpeed)
+    // - Main footstep (`row.footstep`) ALWAYS plays on each step with terrain/DT1 material + running (+24 on mode 15)
     // - `FsPrb` (0..100) gates ONLY `row.footstepLayer`
     const fsCnt = row.fsCnt
     if (fsCnt <= 0) return
     const npcUnit = this.npcMotion.getUnit(unit.id)
+    const animSpeed256 = Math.max(1, npcUnit?.wAnimSpeed || 256)
     const cycleTicks =
       npcUnit && npcUnit.wFrameCount > 0
-        ? Math.max(1, Math.floor(npcUnit.wFrameCount / Math.max(1, npcUnit.wAnimSpeed || 256)))
+        ? Math.max(1, Math.floor(npcUnit.wFrameCount / animSpeed256))
         : Math.max(1, unit.totalFrames || 8)
     const stepInterval = Math.max(1, Math.floor(cycleTicks / fsCnt))
-    const lastFsTick = ((unit as any)._lastFootstepTick as number | undefined) ?? -100
+    const debounceTicks = computeFootstepDebounceTicks113c(stepInterval, fsCnt)
+    const lastFsTick = unit.lastFootstepTick ?? ((unit as any)._lastFootstepTick as number | undefined) ?? -100
     const firstStepElapsed = Math.max(0, this.frameCount - lastFsTick)
+    if (firstStepElapsed < debounceTicks && lastFsTick >= 0) return
+    unit.lastFootstepTick = this.frameCount
     ;(unit as any)._lastFootstepTick = this.frameCount
     const isRunning = mode === 15
-    const mainFsId = resolveFootstepSoundId113c(row.footstep, this.areaId, isRunning)
-    for (let step = 0; step < fsCnt; step++) {
-      const stepDelay = row.fsOff + step * stepInterval
-      const stepElapsed = step === 0 ? firstStepElapsed : stepInterval
-      const stepVol = computeFootstepVolume113c(false, stepElapsed, stepInterval)
-      if (mainFsId > 0) {
+    const tileMat = queryUnitTileFootstepMaterial113c(this, unit)
+    const mainFsId = resolveFootstepSoundId113c(row.footstep, this.areaId, isRunning, tileMat)
+    const scaledFsOff = Math.floor((row.fsOff * 256) / animSpeed256)
+    // Emit only the entry step here; subsequent steps in the animation cycle are driven by tickUnitFootsteps25Hz113cImpl
+    // so mode-entry + 25Hz tick never double-emit footsteps.
+    const stepVol = computeFootstepVolume113c(false, firstStepElapsed, stepInterval)
+    if (mainFsId > 0) {
+      this.pushSoundRequest({
+        soundId: mainFsId,
+        unit: unitRef,
+        x: unit.x,
+        y: unit.y,
+        volume: stepVol,
+        ...(scaledFsOff > 0 ? { delayTicks: scaledFsOff } : {}),
+      })
+    }
+    if (row.footstepLayer > 0 && row.fsPrb > 0) {
+      const selfUnit = this.selfId !== 0 ? this.getUnit('player', this.selfId) : undefined
+      const pSeed = selfUnit?.seed ?? unit.seed
+      const playLayer =
+        row.fsPrb >= 100 ||
+        ((SEED_RollLimitedRandomNumber(pSeed, 100) >>> 0) < row.fsPrb)
+      if (playLayer) {
         this.pushSoundRequest({
-          soundId: mainFsId,
+          soundId: row.footstepLayer,
           unit: unitRef,
           x: unit.x,
           y: unit.y,
-          volume: stepVol,
-          ...(stepDelay > 0 ? { delayTicks: stepDelay } : {}),
+          ...(scaledFsOff > 0 ? { delayTicks: scaledFsOff } : {}),
         })
-      }
-      if (row.footstepLayer > 0 && row.fsPrb > 0) {
-        const selfUnit = this.selfId !== 0 ? this.getUnit('player', this.selfId) : undefined
-        const pSeed = selfUnit?.seed ?? unit.seed
-        const playLayer =
-          row.fsPrb >= 100 ||
-          ((SEED_RollLimitedRandomNumber(pSeed, 100) >>> 0) < row.fsPrb)
-        if (playLayer) {
-          this.pushSoundRequest({
-            soundId: row.footstepLayer,
-            unit: unitRef,
-            x: unit.x,
-            y: unit.y,
-            ...(stepDelay > 0 ? { delayTicks: stepDelay } : {}),
-          })
-        }
       }
     }
   }
@@ -791,10 +876,15 @@ export function emitMonsterModeSoundImpl(this: ClientWorldInternal, unit: Client
         if (this._deadSoundUnitIds.has(unit.id)) return
         this._deadSoundUnitIds.add(unit.id)
       }
-      emitHitClassSounds()
-      // D2Client.dll 0x6fad36d0..0x6fad36ed: skip monster death vocal when STATE_FREEZE (43) or hitClass 0xA0 is active
-      if (unit.states?.has(43) || ((unit.hitClass ?? 0) & 0xf0) === 0xa0) return
+      // D2Client.dll 0x6FAD364E: STATE_INVIS (146) suppresses entire PlayHitAndDeathSounds (impact + vocals).
+      if (unit.states?.has(146)) return
+      emitHitClassSounds(0)
+      // D2Client.dll 0x6FAD36B2..0x6FAD36CB: mode === 0 (DT) unconditionally stops prior monster sounds.
+      this.pushSoundRequest({ kind: 'unit-loop-stop', unit: unitRef, x: unit.x, y: unit.y })
+      // D2Client.dll 0x6FAD36D0..0x6FAD36ED: skip monster death vocal when STATE_FREEZE (1) or hitClass 0xA0 is active!
+      if (unit.states?.has(1) || ((unit.hitClass ?? 0) & 0xf0) === 0xa0) return
       if (row.deathSound > 0) {
+        unit.lastModeSoundTick = this.frameCount
         ;(unit as any)._lastModeSoundTick = this.frameCount
         this.pushSoundRequest({
           kind: 'unit-death',
@@ -807,15 +897,23 @@ export function emitMonsterModeSoundImpl(this: ClientWorldInternal, unit: Client
           y: unit.y,
           ...(row.deaDelay > 0 ? { delayTicks: row.deaDelay } : {}),
         })
+        // 0x6FAD3741..0x6FAD3768: Diablo death follow-ups 746@+106t & 747@+193t when deathSound == 745.
+        if (row.deathSound === 745) {
+          this.pushSoundRequest({ soundId: 746, unit: unitRef, x: unit.x, y: unit.y, delayTicks: 106 })
+          this.pushSoundRequest({ soundId: 747, unit: unitRef, x: unit.x, y: unit.y, delayTicks: 193 })
+        }
       }
       break
     }
     case 3:
     case 13: {
-      // GH (3) / KB (13): HitClass physical + elemental impact sounds + HitSound + HitDelay
-      emitHitClassSounds()
-      if (unit.states?.has(43) || ((unit.hitClass ?? 0) & 0xf0) === 0xa0) return
+      // GH (3) / KB (13): STATE_INVIS (146) suppresses entire function; STATE_FREEZE (1) / 0xA0 suppresses vocal.
+      if (unit.states?.has(146)) return
+      emitHitClassSounds(mode)
+      // D2Client.dll 0x6FAD371F -> 0x6FB37BD0: suppress GH/KB hit vocal while active speech is playing.
+      if (unit.states?.has(1) || ((unit.hitClass ?? 0) & 0xf0) === 0xa0 || this.isSpeechPlaying?.()) return
       if (row.hitSound > 0) {
+        unit.lastModeSoundTick = this.frameCount
         ;(unit as any)._lastModeSoundTick = this.frameCount
         this.pushSoundRequest({
           soundId: row.hitSound,
@@ -823,6 +921,22 @@ export function emitMonsterModeSoundImpl(this: ClientWorldInternal, unit: Client
           x: unit.x,
           y: unit.y,
           ...(row.hitDelay > 0 ? { delayTicks: row.hitDelay } : {}),
+        })
+      }
+      break
+    }
+    case 6: {
+      // D2Client.dll 0x6FAD2D60 -> 0x6FAD21C0: monster BL (mode 6) block sound + timestamp updates.
+      const blockSnd = resolveBlockSoundId113c(unit.hitClass ?? 0)
+      if (blockSnd > 0) {
+        unit.lastModeSoundTick = this.frameCount
+        ;(unit as any)._lastModeSoundTick = this.frameCount
+        ;(this as any)._lastCombatSoundTick = this.frameCount
+        this.pushSoundRequest({
+          soundId: blockSnd,
+          unit: unitRef,
+          x: unit.x,
+          y: unit.y,
         })
       }
       break
@@ -951,7 +1065,10 @@ export function emitMonsterModeSoundImpl(this: ClientWorldInternal, unit: Client
     }
     case 2:
     case 15: {
-      emitMonsterFootstepCycle()
+      // 0x6FAD3C61: vulture1 (classId 110) ONLY emits footsteps in mode 8, NEVER modes 2 or 15!
+      if (isMonsterFootstepMode113c(unit.classId, mode)) {
+        emitMonsterFootstepCycle()
+      }
       break
     }
     default:
@@ -960,14 +1077,92 @@ export function emitMonsterModeSoundImpl(this: ClientWorldInternal, unit: Client
 }
 
 /**
- * D2Client.dll 0x6FAD3905..0x6FAD3A20: per-frame monster Neutral sound check (`#1534`).
- * - Modes: `1` (NU), `2` (WL), `15` (RN), plus `classId === 110` (`vulture1`) in mode `8` (S1)
- *   and `classId === 136` (`batdemon1`) in mode `11` (S4).
- * - Global cooldown: `frameCount - _lastGlobalNeutralSoundTick >= _globalNeutralSoundDelay`
- *   (where `_globalNeutralSoundDelay` is set to `30 + rollLocalPlayerRand(61)` on each play).
- * - Unit cooldown: `frameCount - _lastNeutralSoundTick >= row.neuTime` and `frameCount - _lastModeSoundTick >= row.neuTime`.
- * - Skips owned minions (`unit.ownerId !== undefined || _pets.has(unit.id)`).
- * - Rolls `rollLocalPlayerRand(15) === 0` (1/15 chance per eligible tick using local player seed `[0x6FBCBBFC]`).
+ * `D2Client.dll 0x6FAD3C00`: Continuous per-frame 25 Hz footstep scheduler for players & monsters,
+ * using `0x6FB395D0` circular-distance local-minimum frame sync (`isFootstepStepFrame113c`),
+ * `2/3 * stepTicks` debounce (`computeFootstepDebounceTicks113c`), shapeshift identity (`resolveSndUnitIdentity113c`),
+ * and DT1 tile material lookup (`0x6FAD26A0`).
+ */
+export function tickUnitFootsteps25Hz113cImpl(this: ClientWorldInternal, unit: ClientUnit): void {
+  if (unit.dead) return
+  const sndId = resolveSndUnitIdentity113c(unit)
+  const tileMat = queryUnitTileFootstepMaterial113c(this, unit)
+  if (sndId.unitType === 'player') {
+    if (!isPlayerFootstepMode113c(sndId.mode)) return
+    const speed256 = Math.max(1, unit.animStepSpeed256 ?? 256)
+    const frameCount256 = Math.max(1, (unit.totalFrames || 8) << 8)
+    const stepLen = Math.max(1, Math.floor(frameCount256 / 2))
+    const curFrame256 = ((this.frameCount * speed256) % frameCount256) | 0
+    if (!isFootstepStepFrame113c(curFrame256, speed256, 0, stepLen)) return
+    const stepTicks = Math.max(1, Math.floor(stepLen / speed256))
+    const debounce = computeFootstepDebounceTicks113c(stepTicks, 2)
+    const lastTick = unit.lastFootstepTick ?? ((unit as any)._lastFootstepTick as number | undefined) ?? -100
+    const elapsed = Math.max(0, this.frameCount - lastTick)
+    if (elapsed < debounce && lastTick >= 0) return
+    unit.lastFootstepTick = this.frameCount
+    ;(unit as any)._lastFootstepTick = this.frameCount
+    const isLocal = unit.id === this.selfId || this.selfId === 0
+    const fsId = resolvePlayerFootstepSoundId113c(sndId.classId, sndId.mode, this.areaId, tileMat)
+    if (fsId > 0) {
+      this.pushSoundRequest({
+        soundId: fsId,
+        unit: { unitType: 'player', id: unit.id, x: unit.x, y: unit.y },
+        x: unit.x,
+        y: unit.y,
+        volume: computeFootstepVolume113c(isLocal, elapsed, stepTicks),
+      })
+    }
+    return
+  }
+  if (sndId.unitType === 'monster') {
+    if (!isMonsterFootstepMode113c(sndId.classId, sndId.mode)) return
+    const row = resolveUnitMonSoundRow113c({ classId: sndId.classId })
+    if (!row || row.fsCnt <= 0) return
+    const npcUnit = unit.unitType === 'monster' ? this.npcMotion.getUnit(unit.id) : undefined
+    const speed256 = Math.max(1, npcUnit?.wAnimSpeed || unit.animStepSpeed256 || 256)
+    const frameCount256 = Math.max(1, npcUnit?.wFrameCount || ((unit.totalFrames || 8) << 8))
+    const stepLen = Math.max(1, Math.floor(frameCount256 / row.fsCnt))
+    const curFrame256 = npcUnit ? npcUnit.wFrame : ((this.frameCount * speed256) % frameCount256) | 0
+    const fsOff256 = (row.fsOff << 8) % stepLen
+    if (!isFootstepStepFrame113c(curFrame256, speed256, fsOff256, stepLen)) return
+    const stepTicks = Math.max(1, Math.floor(stepLen / speed256))
+    const debounce = computeFootstepDebounceTicks113c(stepTicks, row.fsCnt)
+    const lastTick = unit.lastFootstepTick ?? ((unit as any)._lastFootstepTick as number | undefined) ?? -100
+    const elapsed = Math.max(0, this.frameCount - lastTick)
+    if (elapsed < debounce && lastTick >= 0) return
+    unit.lastFootstepTick = this.frameCount
+    ;(unit as any)._lastFootstepTick = this.frameCount
+    const isLocal = unit.unitType === 'player' && (unit.id === this.selfId || this.selfId === 0)
+    const mainFsId = resolveFootstepSoundId113c(row.footstep, this.areaId, sndId.mode === 15, tileMat)
+    const unitRef = { unitType: unit.unitType, id: unit.id, x: unit.x, y: unit.y }
+    if (mainFsId > 0) {
+      this.pushSoundRequest({
+        soundId: mainFsId,
+        unit: unitRef,
+        x: unit.x,
+        y: unit.y,
+        volume: computeFootstepVolume113c(isLocal, elapsed, stepTicks),
+      })
+    }
+    if (row.footstepLayer > 0 && row.fsPrb > 0) {
+      const selfUnit = this.selfId !== 0 ? this.getUnit('player', this.selfId) : undefined
+      const pSeed = selfUnit?.seed ?? unit.seed
+      if (row.fsPrb >= 100 || (SEED_RollLimitedRandomNumber(pSeed, 100) >>> 0) < row.fsPrb) {
+        this.pushSoundRequest({
+          soundId: row.footstepLayer,
+          unit: unitRef,
+          x: unit.x,
+          y: unit.y,
+        })
+      }
+    }
+  }
+}
+
+/**
+ * D2Client.dll 0x6FAD3905..0x6FAD3A20: per-frame monster Neutral sound check (`#1534`):
+ * - Skips town rooms (`D2Common #10057` at `0x6FAD39DB`), NOT owned minions.
+ * - Uses 700px isometric ellipse (`0x6FB381B0`: `dx^2 + (2*dy)^2 <= 490000`).
+ * - Allows `neuTime >= 0` and does NOT defer the initial check.
  */
 export function tryEmitMonsterNeutralSound113cImpl(
   this: ClientWorldInternal,
@@ -976,22 +1171,26 @@ export function tryEmitMonsterNeutralSound113cImpl(
 ): void {
   if (unit.unitType !== 'monster' || unit.dead || isTownNpcHcIdx(unit.classId)) return
   if (!isMonsterNeutralSoundMode113c(unit.classId, unit.mode)) return
+  const unitArea = this.resolveAreaFromRevealedRooms(unit.x, unit.y) || this.areaId
+  if (isTownLevel(unitArea)) return
   const row = rowArg ?? resolveUnitMonSoundRow113c(unit)
-  if (!row || row.neutral <= 0 || row.neuTime <= 0) return
-  if ((unit as any).ownerId !== undefined || this._pets.has(unit.id)) return
+  if (!row || row.neutral <= 0 || row.neuTime < 0) return
   if (this._self.x !== 0 || this._self.y !== 0) {
-    if (Math.hypot(unit.x - this._self.x, unit.y - this._self.y) > 35) return
+    // 0x6FB381B0: 700px isometric ellipse (isoDx = (dx - dy) * 16, isoDy = (dx + dy) * 8)
+    const dSubX = unit.x - this._self.x
+    const dSubY = unit.y - this._self.y
+    const isoDx = (dSubX - dSubY) * 16
+    const isoDy = (dSubX + dSubY) * 8
+    if (isoDx * isoDx + 4 * isoDy * isoDy > 490000) return
   }
   const globalDelay = (this as any)._globalNeutralSoundDelay ?? 0
   if (this.frameCount - (this._lastGlobalNeutralSoundTick ?? -200) < globalDelay) return
-  let lastNeuTick = (unit as any)._lastNeutralSoundTick as number | undefined
-  if (lastNeuTick === undefined) {
-    lastNeuTick = this.frameCount
-    ;(unit as any)._lastNeutralSoundTick = lastNeuTick
-    return
-  }
+  const lastNeuTick = ((unit as any)._lastNeutralSoundTick as number | undefined) ?? -row.neuTime - 1
   if (this.frameCount - lastNeuTick < row.neuTime) return
-  const lastModeTick = ((unit as any)._lastModeSoundTick as number | undefined) ?? -row.neuTime
+  const lastModeTick =
+    unit.lastModeSoundTick ??
+    ((unit as any)._lastModeSoundTick as number | undefined) ??
+    -row.neuTime - 1
   if (this.frameCount - lastModeTick < row.neuTime) return
   const selfUnit = this.selfId !== 0 ? this.getUnit('player', this.selfId) : undefined
   const pSeed = selfUnit?.seed ?? unit.seed
@@ -1134,10 +1333,9 @@ export function spawnMissileByKeyImpl(
   const velLev = data.velLev ?? 0
   let effVel = data.vel + Math.floor((level * velLev) / 8)
   if (opts?.velocity !== undefined) {
-    if (!Number.isFinite(opts.velocity)) {
-      throw new RangeError(`spawnMissileByKey(${cleanKey}): velocity ${String(opts.velocity)} is not finite`)
+    if (Number.isFinite(opts.velocity)) {
+      effVel = opts.velocity
     }
-    effVel = opts.velocity
   } else if (data.maxVel > 0 && effVel > data.maxVel) {
     effVel = data.maxVel
   }
@@ -1206,6 +1404,8 @@ export function spawnMissileByKeyImpl(
     ownerId: opts?.ownerId,
   })
   unit.missileKey = cleanKey
+  unit.rawOwnerType = opts?.rawOwnerType
+  unit.missileCreateFlags = opts?.missileCreateFlags
   unit.targetX = targetX
   unit.targetY = targetY
   unit.vx = vx
@@ -1245,10 +1445,7 @@ export function spawnMissileByKeyImpl(
   // Missiles.txt SubLoop / SubStart / SubStop (D2MissilesTxt +0x180/+0x181/+0x182, read by the D2Client missile
   // creator at 0x6FB63441). Every value comes from the row (Issue #1092); an empty SubStart cell is 0 in the
   // compiled table, which the canonical rows encode by omitting the field.
-  if (rawRow?.subLoop) {
-    if (rawRow.subStop === undefined) {
-      throw new Error(`Missiles.txt row '${cleanKey}' has SubLoop without SubStop`)
-    }
+  if (rawRow?.subLoop && rawRow.subStop !== undefined) {
     unit.subLoop = Number(rawRow.subLoop)
     unit.subStart = rawRow.subStart ?? 0
     unit.subStop = rawRow.subStop
@@ -1304,17 +1501,23 @@ export function spawnMissileByKeyImpl(
     unit.pierce = opts.pierce
   } else if (canPierce) {
     const ownerUnit =
-      opts?.ownerId !== undefined
-        ? this.getUnit(opts.ownerType ?? 'player', opts.ownerId)
-        : opts?.ownerType === 'player' || !opts?.ownerType
-          ? this.getUnit('player', this.selfId || 1)
-          : undefined
+      opts?.ownerId !== undefined && opts?.ownerType !== undefined
+        ? this.getUnit(opts.ownerType, opts.ownerId)
+        : opts?.rawOwnerType !== undefined
+          ? undefined
+          : opts?.ownerId !== undefined
+            ? this.getUnit('player', opts.ownerId)
+            : opts?.ownerType === 'player' || !opts?.ownerType
+              ? this.getUnit('player', this.selfId || 1)
+              : undefined
     const isSelfOwner =
       ownerUnit?.unitType === 'player' && (ownerUnit.id === this.selfId || this.selfId === 0)
+    // Note: stat 328 (0x148) on monsters is initialized to (x + y) & 0xFFFF by S2C 0xAC (D2Client.dll 0x6fb5e705),
+    // not a pierce-chance percentage; never read it as pierce chance for monster owners.
     const statPierce =
       (ownerUnit?.stats.get(166) ?? 0) +
       (ownerUnit?.stats.get(156) ?? 0) +
-      (ownerUnit?.stats.get(328) ?? 0) +
+      (ownerUnit?.unitType === 'player' ? (ownerUnit.stats.get(328) ?? 0) : 0) +
       (isSelfOwner
         ? (this._self.stats.get(166) ?? 0) +
           (this._self.stats.get(156) ?? 0) +
@@ -1787,7 +1990,7 @@ export function spawnCltDo25Ring113c(
 ): ClientUnit[] {
   const row = CANONICAL_113C_MISSILES[missileKey.trim().toLowerCase()]
   if (row === undefined) {
-    throw new Error(`CltDoFunc 25 ring: "${missileKey}" is not a Missiles.txt row`)
+    return []
   }
   const out: ClientUnit[] = []
   for (const entry of cltDo25RingEntries113c(row.id)) {
@@ -2583,14 +2786,14 @@ export function spawnMissilesForSkillImpl(
   }
 
   if (skillId === 335) {
-    // #335 DoomKnightMissile (Oblivion Knight), SkillCltDoFunc[94] SKILLS_CltDo94_DoomKnightMissile (0x6FB08990, Issue #1182):
-    // fires cltmissilea + element, element = the monster's S3 component (0xAC component index 10):
-    // 0 undeadmissile1 / 1 undeadmissile2 / 2 undeadmissile3 / 3 undeadmissile4.
-    const element = caster.compVariants?.[10]
-    if (element === undefined || element < 0 || element > 3) {
-      throw new RangeError(
-        `DoomKnightMissile (#335): caster ${String(caster.id)} (class ${String(caster.classId)}) has no S3 element component (got ${String(element)})`,
-      )
+    // #335 DoomKnightMissile (Oblivion Knight), SkillCltDoFunc[94] SKILLS_CltDo94_DoomKnightMissile (0x6FB08990):
+    // fires cltmissilea + element, element = monster S3 component [pMonsterData+0x0e] (compVariants[10]).
+    // 0x6FB089E2..0x6FB089F7 defaults to 0 (`xor cl, cl`) when non-monster or missing component data;
+    // out-of-range offsets return cleanly (0x6FB089FE..0x6FB08A66) without throwing.
+    const rawElement = caster.unitType === 'monster' ? caster.compVariants?.[10] : 0
+    const element = rawElement === undefined ? 0 : rawElement
+    if (!Number.isInteger(element) || element < 0 || element > 3) {
+      return
     }
     this.spawnMissileByKey(`undeadmissile${String(element + 1)}`, startX, startY, targetX, targetY, {
       ownerType,
@@ -2603,13 +2806,13 @@ export function spawnMissilesForSkillImpl(
 
   if (skillId === 338) {
     // #338 NecromageMissile (Skeletal Mage), SkillCltDoFunc[95] SKILLS_CltDo95_NecromageMissile (0x6FB088B0):
-    // fires cltmissilea + element, element = the mage's S4 component (0xAC component index 11, set equal to S5 by
-    // D2GAME_SetUnitComponent): 0 necromage1 (poison) / 1 necromage2 (cold) / 2 necromage3 (fire) / 3 necromage4 (ltng).
-    const element = caster.compVariants?.[11]
-    if (element === undefined || element < 0 || element > 3) {
-      throw new RangeError(
-        `NecromageMissile (#338): caster ${String(caster.id)} (class ${String(caster.classId)}) has no S4 element component (got ${String(element)})`,
-      )
+    // fires cltmissilea + element, element = monster S4 component [pMonsterData+0x0f] (compVariants[11]).
+    // 0x6FB08902..0x6FB08917 defaults to 0 (`xor cl, cl`) when non-monster or missing component data;
+    // out-of-range offsets return cleanly (0x6FB0891E..0x6FB08986) without throwing.
+    const rawElement = caster.unitType === 'monster' ? caster.compVariants?.[11] : 0
+    const element = rawElement === undefined ? 0 : rawElement
+    if (!Number.isInteger(element) || element < 0 || element > 3) {
+      return
     }
     this.spawnMissileByKey(`necromage${String(element + 1)}`, startX, startY, targetX, targetY, {
       ownerType,
@@ -5433,7 +5636,7 @@ export function applySkillCastToUnitImpl(
   itemOrigin = false,
 ): void {
   unit.lastSkillId = skillId
-  unit.skillLevel = Math.max(1, skillLevel)
+  unit.skillLevel = Math.max(0, skillLevel)
   unit.moveMode = 'stop'
   const isSelf = unit.unitType === 'player' && (unit.id === this.selfId || this.selfId === 0)
   if (unit.castState?.skillId === 151) {
@@ -5629,6 +5832,7 @@ export function applySkillCastToUnitImpl(
 
   const castState: UnitCastState = {
     skillId,
+    skillLevel: Math.max(0, skillLevel),
     targetX,
     targetY,
     ...(unit.targetUnit !== undefined ? { targetUnit: unit.targetUnit } : {}),
@@ -6047,8 +6251,8 @@ export function applySkillCastToUnitImpl(
     }
     const effectiveLevel =
       unit.unitType === 'player' && (unit.id === this.selfId || this.selfId === 0)
-        ? Math.max(1, this._self.skills.get(skillId) ?? skillLevel)
-        : Math.max(1, skillLevel)
+        ? Math.max(0, this._self.skills.get(skillId) ?? skillLevel)
+        : Math.max(0, skillLevel)
     // 1.13c D2Client spawns cltmissilea on the cast animation's ACTION FRAME
     // (AnimData.d2 frame event), not at cast start — otherwise the projectile
     // visibly leaves while the actor is still winding up (Issue #905 feedback:
@@ -6164,10 +6368,13 @@ export function resolveSkillTargetUnit113c(
   targetY: number,
 ): ClientUnit | undefined {
   if (caster.targetUnit !== undefined) {
-    const explicit =
-      world.getUnit(caster.targetUnit.unitType as any, caster.targetUnit.id) ??
-      world._monsters.get(caster.targetUnit.id)
-    if (explicit && !explicit.dead && explicit.unitType !== 'missile') {
+    // D2Client.dll 0x6FB55F70 -> 0x6FADA0B0: strict (unitType, id) lookup; clear stale targetUnit on miss.
+    const explicit = world.getUnit(caster.targetUnit.unitType as any, caster.targetUnit.id)
+    if (!explicit) {
+      caster.targetUnit = undefined
+      return undefined
+    }
+    if (!explicit.dead && explicit.unitType !== 'missile') {
       if (
         skillId === 179 ||
         (explicit !== caster &&
@@ -6177,6 +6384,7 @@ export function resolveSkillTargetUnit113c(
         return explicit
       }
     }
+    return undefined
   }
   const candidates = new Set<ClientUnit>()
   for (const u of world._units.values()) {
@@ -6428,6 +6636,13 @@ export function cltStSucceeds113c(world: ClientWorldInternal, caster: ClientUnit
   const ref = caster.targetUnit
   const target = ref !== undefined ? (world.getUnit(ref.unitType as any, ref.id) ?? world._monsters.get(ref.id)) : undefined
   if (!target || target === caster) return false
-  if (f === 20 || f === 21) return target.dead === true
+  if (f === 20 || f === 21) {
+    const isDead =
+      target.dead === true ||
+      (target.flags & 0x10000) !== 0 ||
+      (target.unitType === 'monster' && (target.mode === 0 || target.mode === 12)) ||
+      (target.unitType === 'player' && (target.mode === 0 || target.mode === 17))
+    return isDead && !target.states.has(118)
+  }
   return !isTownLevel(world.areaId)
 }

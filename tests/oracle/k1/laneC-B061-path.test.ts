@@ -15,8 +15,8 @@ import {
   PATH_ResolveTargetUnitPosition113c,
   UNITS_GetDirectionToCoords113c,
   UNITS_TransferStateMaskDCToRemoved113c,
-} from '../../../src/d2kern-113c/common/path.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/path.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;

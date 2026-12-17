@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/common/inline-helpers.ts';
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts';
+import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/server/common/inline-helpers.ts';
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts';
 import {
   ACT4Prologue_InitQuestDescriptor_6FCD9D80_113c,
   ACT4Q1_PropagateQuestFailureToSubParty_6FCDA180_113c,
@@ -47,8 +47,8 @@ import {
   SKILLS_SrvDoInfernoChannelTick_6FCD6840_113c,
   SUNITDMG_ProcHitMonsterFleeOrTaunt_6FCCF2E0_113c,
   SUNITDMG_ProcHitOpenWounds_6FCCD410_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b3-113c.ts';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/game/k2-w5b3-113c.ts';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 function setupTables(m: SparseMemory113c): number {
   const pTables = m.alloc(0x1000);

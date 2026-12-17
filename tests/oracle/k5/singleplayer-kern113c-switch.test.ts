@@ -8,20 +8,28 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { createSiteConfigHttpMiddleware } from '../../../src/baker/io/site-config.ts'
-import { loadSiteConfig } from '../../../src/client/config/site-config.ts'
+import {
+  createSiteConfigHttpMiddleware,
+  parseExplicitSinglePlayerBackend,
+  resolveServerSiteConfig,
+} from '../../../src/baker/io/site-config.ts'
+import { loadSiteConfig, parseSinglePlayerBackend } from '../../../src/client/config/site-config.ts'
 import { OnlineSession } from '../../../src/client/session/online-session.ts'
 import { VIEWPORT_1280x720, VIEWPORT_800x600 } from '../../../src/client/view/viewport-profile.ts'
-import { STATLIST_SetUnitStat113c, UNITS_GetX113c, UNITS_GetY113c } from '../../../src/d2kern-113c/index.ts'
-import { asSubTile, type LocalAreaLevelGeometry, type LocalAreaLevelSource } from '../../../src/netproto/index.ts'
+import { STATLIST_SetUnitStat113c, UNITS_GetX113c, UNITS_GetY113c } from '../../../src/server/index.ts'
+import {
+  asSubTile,
+  type LocalAreaLevelGeometry,
+  type LocalAreaLevelSource,
+  type SinglePlayerBackendMode,
+} from '../../../src/netproto/index.ts'
 import {
   LocalKernelD2gsAdapter113c,
   LocalLobbyProvider,
-  LocalLoopbackAdapter,
   createLocalKernelSession113c,
   createLocalLoopbackSession,
   readD2sSave113c,
-} from '../../../src/server/index.ts'
+} from '../../../src/server-host/index.ts'
 import {
   runK5BrowserMultiresE2e,
   stripPngAncillaryChunks,
@@ -67,66 +75,21 @@ function buildRogueEncampmentLevelSource(): LocalAreaLevelSource {
 }
 
 describe('[K5] Single-Player d2kern-113c Runtime Switch & Live Multi-Resolution Verification', () => {
-  it('parses singlePlayerBackend cleanly in loadSiteConfig & createSiteConfigHttpMiddleware without altering default shape', async () => {
-    // 1. Default omitted backend preserves exact { singlePlayerEnabled } shape
-    const cfgDefault = await loadSiteConfig({
-      fetchFn: async () =>
-        new Response(JSON.stringify({ singlePlayerEnabled: true }), { status: 200 }),
-    })
-    expect(cfgDefault).toEqual({ singlePlayerEnabled: true })
-
-    // 2. Explicit d2kern-113c & legacy rollback backends in site-config.json
-    const cfgKern = await loadSiteConfig({
-      fetchFn: async () =>
-        new Response(
-          JSON.stringify({ singlePlayerEnabled: true, singlePlayerBackend: 'd2kern-113c' }),
-          { status: 200 },
-        ),
-    })
-    expect(cfgKern).toEqual({
-      singlePlayerEnabled: true,
-      singlePlayerBackend: 'd2kern-113c',
-    })
-
-    const cfgLegacyRollback = await loadSiteConfig({
-      fetchFn: async () =>
-        new Response(
-          JSON.stringify({ singlePlayerEnabled: true, singlePlayerBackend: 'legacy' }),
-          { status: 200 },
-        ),
-    })
-    expect(cfgLegacyRollback).toEqual({
-      singlePlayerEnabled: true,
-      singlePlayerBackend: 'legacy',
-    })
-
-    // 3. Env override fallback when fetch fails
-    const cfgEnv = await loadSiteConfig({
-      buildEnvSinglePlayer: 'true',
-      buildEnvSinglePlayerBackend: 'legacy',
-      fetchFn: async () => {
-        throw new Error('offline')
-      },
-    })
-    expect(cfgEnv).toEqual({
-      singlePlayerEnabled: true,
-      singlePlayerBackend: 'legacy',
-    })
-
-    // 4. Dev server HTTP middleware serves singlePlayerBackend cleanly
-    const tempPublicDir = mkdtempSync(join(tmpdir(), 'd2w-k5-sitecfg-'))
-    try {
-      writeFileSync(
-        join(tempPublicDir, 'site-config.json'),
-        JSON.stringify({ singlePlayerEnabled: true, singlePlayerBackend: 'd2kern-113c' }),
-      )
-      const mw = createSiteConfigHttpMiddleware({ publicDir: tempPublicDir, env: {} })
+  it('parses d2kern-113c cleanly and fails closed on retired legacy backend in loadSiteConfig & createSiteConfigHttpMiddleware', async () => {
+    const invokeSiteCfgMiddleware = async (
+      mw: ReturnType<typeof createSiteConfigHttpMiddleware>,
+      url = '/site-config.json?ts=1',
+    ): Promise<{ status: number; body: string; headers: Record<string, string> }> => {
       let status = 0
       let body = ''
+      const headers: Record<string, string> = {}
       await new Promise<void>((resolve) => {
-        const req = { method: 'GET', url: '/site-config.json?ts=1' } as IncomingMessage
+        const req = { method: 'GET', url } as IncomingMessage
         const res = {
-          setHeader: () => res,
+          setHeader: (name: string, value: string) => {
+            headers[name.toLowerCase()] = value
+            return res
+          },
           end: (chunk?: string) => {
             body = chunk ?? ''
             resolve()
@@ -140,17 +103,145 @@ describe('[K5] Single-Player d2kern-113c Runtime Switch & Live Multi-Resolution 
         } as unknown as ServerResponse
         mw(req, res, () => resolve())
       })
-      expect(status).toBe(200)
-      expect(JSON.parse(body)).toEqual({
+      return { status, body, headers }
+    }
+
+    // 1. Default / omitted / empty backend preserves exact { singlePlayerEnabled } shape
+    expect(parseSinglePlayerBackend(undefined)).toBeUndefined()
+    expect(parseSinglePlayerBackend(null)).toBeUndefined()
+    expect(parseSinglePlayerBackend('')).toBeUndefined()
+    expect(parseSinglePlayerBackend('  D2KERN-113C  ')).toBe('d2kern-113c')
+    expect(() => parseSinglePlayerBackend('legacy')).toThrow(
+      /Unsupported singlePlayerBackend "legacy".*d2kern-113c/,
+    )
+    expect(() => parseSinglePlayerBackend('ts')).toThrow(
+      /Unsupported singlePlayerBackend "ts".*d2kern-113c/,
+    )
+
+    const cfgDefault = await loadSiteConfig({
+      fetchFn: async () =>
+        new Response(JSON.stringify({ singlePlayerEnabled: true }), { status: 200 }),
+    })
+    expect(cfgDefault).toEqual({ singlePlayerEnabled: true })
+
+    // 2. Explicit d2kern-113c succeeds; retired legacy & unknown values reject explicitly (never swallowed)
+    const cfgKern = await loadSiteConfig({
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({ singlePlayerEnabled: true, singlePlayerBackend: 'd2kern-113c' }),
+          { status: 200 },
+        ),
+    })
+    expect(cfgKern).toEqual({
+      singlePlayerEnabled: true,
+      singlePlayerBackend: 'd2kern-113c',
+    })
+
+    await expect(
+      loadSiteConfig({
+        fetchFn: async () =>
+          new Response(
+            JSON.stringify({ singlePlayerEnabled: true, singlePlayerBackend: 'legacy' }),
+            { status: 200 },
+          ),
+      }),
+    ).rejects.toThrow(/Unsupported singlePlayerBackend "legacy".*d2kern-113c/)
+
+    await expect(
+      loadSiteConfig({
+        fetchFn: async () =>
+          new Response(JSON.stringify({ singlePlayerBackend: 'LEGACY' }), { status: 200 }),
+      }),
+    ).rejects.toThrow(/Unsupported singlePlayerBackend "LEGACY".*d2kern-113c/)
+
+    // 3. Build-env fallback accepts d2kern-113c offline and rejects retired legacy explicitly
+    const cfgEnvKern = await loadSiteConfig({
+      buildEnvSinglePlayer: 'true',
+      buildEnvSinglePlayerBackend: 'd2kern-113c',
+      fetchFn: async () => {
+        throw new Error('offline')
+      },
+    })
+    expect(cfgEnvKern).toEqual({
+      singlePlayerEnabled: true,
+      singlePlayerBackend: 'd2kern-113c',
+    })
+
+    await expect(
+      loadSiteConfig({
+        buildEnvSinglePlayer: 'true',
+        buildEnvSinglePlayerBackend: 'legacy',
+        fetchFn: async () => {
+          throw new Error('offline')
+        },
+      }),
+    ).rejects.toThrow(/Unsupported singlePlayerBackend "legacy".*d2kern-113c/)
+
+    // 4. Dev server HTTP middleware serves d2kern-113c and rejects legacy with HTTP 500 error JSON
+    expect(parseExplicitSinglePlayerBackend(undefined)).toBeUndefined()
+    expect(parseExplicitSinglePlayerBackend(null)).toBeUndefined()
+    expect(parseExplicitSinglePlayerBackend('   ')).toBeUndefined()
+    expect(parseExplicitSinglePlayerBackend('d2kern-113c')).toBe('d2kern-113c')
+    expect(() => parseExplicitSinglePlayerBackend('legacy')).toThrow(
+      /Unsupported singlePlayerBackend "legacy".*d2kern-113c/,
+    )
+
+    const tempPublicDir = mkdtempSync(join(tmpdir(), 'd2w-k5-sitecfg-'))
+    try {
+      // 4a. Explicit d2kern-113c on disk -> HTTP 200
+      writeFileSync(
+        join(tempPublicDir, 'site-config.json'),
+        JSON.stringify({ singlePlayerEnabled: true, singlePlayerBackend: 'd2kern-113c' }),
+      )
+      const mw = createSiteConfigHttpMiddleware({ publicDir: tempPublicDir, env: {} })
+      const okRes = await invokeSiteCfgMiddleware(mw)
+      expect(okRes.status).toBe(200)
+      expect(JSON.parse(okRes.body)).toEqual({
         singlePlayerEnabled: true,
         singlePlayerBackend: 'd2kern-113c',
+      })
+
+      // 4b. Explicit legacy in env -> resolveServerSiteConfig throws; middleware returns HTTP 500
+      expect(() =>
+        resolveServerSiteConfig({
+          publicDir: tempPublicDir,
+          env: { VITE_SINGLE_PLAYER_BACKEND: 'legacy' },
+        }),
+      ).toThrow(/Unsupported singlePlayerBackend "legacy".*d2kern-113c/)
+      const mwLegacyEnv = createSiteConfigHttpMiddleware({
+        publicDir: tempPublicDir,
+        env: { VITE_SINGLE_PLAYER_BACKEND: 'legacy' },
+      })
+      const envErrRes = await invokeSiteCfgMiddleware(mwLegacyEnv)
+      expect(envErrRes.status).toBe(500)
+      expect(envErrRes.headers['cache-control']).toContain('no-store')
+      expect(JSON.parse(envErrRes.body)).toEqual({
+        singlePlayerEnabled: false,
+        error: expect.stringMatching(/Unsupported singlePlayerBackend "legacy".*d2kern-113c/),
+      })
+
+      // 4c. Explicit legacy in public/site-config.json -> resolveServerSiteConfig throws; middleware returns HTTP 500
+      writeFileSync(
+        join(tempPublicDir, 'site-config.json'),
+        JSON.stringify({ singlePlayerEnabled: true, singlePlayerBackend: 'legacy' }),
+      )
+      expect(() => resolveServerSiteConfig({ publicDir: tempPublicDir, env: {} })).toThrow(
+        /Unsupported singlePlayerBackend "legacy".*d2kern-113c/,
+      )
+      const diskErrRes = await invokeSiteCfgMiddleware(mw)
+      expect(diskErrRes.status).toBe(500)
+      expect(diskErrRes.headers['cache-control']).toContain('no-store')
+      expect(JSON.parse(diskErrRes.body)).toEqual({
+        singlePlayerEnabled: false,
+        error: expect.stringMatching(/Unsupported singlePlayerBackend "legacy".*d2kern-113c/),
       })
     } finally {
       rmSync(tempPublicDir, { recursive: true, force: true })
     }
   })
 
-  it('defaults LocalLobbyProvider and createLocalLoopbackSession to d2kern-113c while preserving explicit legacy opt-in', async () => {
+  it('defaults LocalLobbyProvider and createLocalLoopbackSession to d2kern-113c and rejects retired legacy backend everywhere', async () => {
+    const retiredLegacy = 'legacy' as unknown as SinglePlayerBackendMode
     const lobby = new LocalLobbyProvider({ defaultMapSeed: 0x2468ace0 })
     expect(lobby.getBackend()).toBe('d2kern-113c')
 
@@ -172,21 +263,19 @@ describe('[K5] Single-Player d2kern-113c Runtime Switch & Live Multi-Resolution 
     expect(defaultKern.stats.protocolErrors).toBe(0)
     defaultKern.leave()
 
-    // 2. Per-call override `{ backend: 'legacy' }` cleanly falls back to LocalLoopbackAdapter
-    const perCallLegacy = await lobby.enterGame({
-      charName: 'SwitchSor',
-      backend: 'legacy',
-    })
-    expect(perCallLegacy).toBeInstanceOf(LocalLoopbackAdapter)
-    expect(perCallLegacy.kind).toBe('ts')
-    perCallLegacy.leave()
+    // 2. Per-call override `{ backend: 'legacy' }` fails closed explicitly
+    await expect(
+      lobby.enterGame({
+        charName: 'SwitchSor',
+        backend: retiredLegacy,
+      }),
+    ).rejects.toThrow(/Unsupported Single-Player backend "legacy".*d2kern-113c/)
 
-    // 3. Provider-level setBackend('legacy') and setBackend('d2kern-113c') switch cleanly
-    lobby.setBackend('legacy')
-    expect(lobby.getBackend()).toBe('legacy')
-    const legacyAdapter = await lobby.enterSinglePlayerGame('SwitchSor')
-    expect(legacyAdapter).toBeInstanceOf(LocalLoopbackAdapter)
-    legacyAdapter.leave()
+    // 3. Provider-level setBackend('legacy') throws explicitly without altering active backend
+    expect(() => lobby.setBackend(retiredLegacy)).toThrow(
+      /Unsupported Single-Player backend "legacy".*d2kern-113c/,
+    )
+    expect(lobby.getBackend()).toBe('d2kern-113c')
 
     lobby.setBackend('d2kern-113c')
     expect(lobby.getBackend()).toBe('d2kern-113c')
@@ -194,15 +283,12 @@ describe('[K5] Single-Player d2kern-113c Runtime Switch & Live Multi-Resolution 
     expect(switchedAdapter).toBeInstanceOf(LocalKernelD2gsAdapter113c)
     switchedAdapter.leave()
 
-    // 4. Constructor `{ backend: 'legacy' }` initializes directly in legacy mode
-    const legacyLobby = new LocalLobbyProvider({ defaultMapSeed: 0x11223344, backend: 'legacy' })
-    expect(legacyLobby.getBackend()).toBe('legacy')
-    await legacyLobby.createCharacter({ name: 'LegacyAma', classId: 0 })
-    const ctorLegacy = await legacyLobby.enterGame({ charName: 'LegacyAma' })
-    expect(ctorLegacy).toBeInstanceOf(LocalLoopbackAdapter)
-    ctorLegacy.leave()
+    // 4. Constructor `{ backend: 'legacy' }` throws explicitly
+    expect(
+      () => new LocalLobbyProvider({ defaultMapSeed: 0x11223344, backend: retiredLegacy }),
+    ).toThrow(/Unsupported Single-Player backend "legacy".*d2kern-113c/)
 
-    // 5. Factory helpers default to LocalKernelD2gsAdapter113c and honor explicit `{ backend: 'legacy' }`
+    // 5. Factory helpers default to LocalKernelD2gsAdapter113c and reject `{ backend: 'legacy' }`
     const defaultFactory = createLocalLoopbackSession({
       charName: 'SwitchPal',
       charClass: 3,
@@ -212,14 +298,14 @@ describe('[K5] Single-Player d2kern-113c Runtime Switch & Live Multi-Resolution 
     expect(defaultFactory.gameAdapter.playerId).toBeGreaterThan(0)
     defaultFactory.adapter.leave()
 
-    const legacyFactory = createLocalLoopbackSession({
-      backend: 'legacy',
-      charName: 'LegacyPal',
-      charClass: 3,
-      mapSeed: 0x13579bdf,
-    })
-    expect(legacyFactory.adapter).toBeInstanceOf(LocalLoopbackAdapter)
-    legacyFactory.adapter.leave()
+    expect(() =>
+      createLocalLoopbackSession({
+        backend: retiredLegacy,
+        charName: 'LegacyPal',
+        charClass: 3,
+        mapSeed: 0x13579bdf,
+      }),
+    ).toThrow(/Unsupported Single-Player backend "legacy".*d2kern-113c/)
 
     const directKern = createLocalKernelSession113c({
       charName: 'DirectAma',
@@ -228,6 +314,13 @@ describe('[K5] Single-Player d2kern-113c Runtime Switch & Live Multi-Resolution 
     })
     expect(directKern.gameAdapter.kind).toBe('d2kern-113c')
     directKern.adapter.leave()
+
+    // 6. Browser E2E runner rejects retired legacy option before spawning Vite/Chrome
+    await expect(
+      runK5BrowserMultiresE2e({
+        singlePlayerBackend: retiredLegacy,
+      }),
+    ).rejects.toThrow(/Unsupported singlePlayerBackend "legacy".*d2kern-113c/)
   })
 
   it('drives full OnlineSession Single-Player lifecycle over default LocalKernelD2gsAdapter113c (DRLG town, walk/run, 800x600 & 1280x720 snapshots, stat spend & .d2s auto-save)', async () => {
@@ -426,7 +519,7 @@ describe('[K5] Single-Player d2kern-113c Runtime Switch & Live Multi-Resolution 
         expect(audit.movedDistanceSubtiles).toBeGreaterThanOrEqual(1.0)
       }
 
-      expect(res.screenshots.length).toBe(10)
+      expect(res.screenshots.length).toBe(13)
       for (const shot of res.screenshots) {
         expect(existsSync(shot.filePath)).toBe(true)
         const diskBytes = new Uint8Array(readFileSync(shot.filePath))

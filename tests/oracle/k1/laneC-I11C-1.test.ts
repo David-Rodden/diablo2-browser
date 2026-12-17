@@ -7,8 +7,8 @@ import {
   D2COMMON_SGPT_DATATABLES_VA_113C,
   D2CommonAssertError,
   DATATABLES_OFF_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/inline-helpers.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;
@@ -165,19 +165,19 @@ function assertPostMemory(
   }
 }
 
-import { DRLGROOM_AllocAndInsertOrthNode113c } from '../../../src/d2kern-113c/common/drlg/drlg-room.ts';
+import { DRLGROOM_AllocAndInsertOrthNode113c } from '../../../src/server/common/drlg/drlg-room.ts';
 import {
   DRLGOUTJUNG_SpawnAct2LutGholeinBorderPreset113c,
   DRLGOUTJUNG_SpawnKurastCausewayPresets113c,
   DRLGOUTJUNG_SpawnLowerKurastPresets113c,
   DRLGOUTJUNG_SpawnOuterSteppesTransitions113c,
   DRLGOUTJUNG_SpawnPandemoniumFortressPresets113c,
-} from '../../../src/d2kern-113c/common/drlg/out-jung.ts';
-import { DRLGROOMTILE_FindAdjacentRoomTileGrid113c } from '../../../src/d2kern-113c/common/drlg/room-tile.ts';
+} from '../../../src/server/common/drlg/out-jung.ts';
+import { DRLGROOMTILE_FindAdjacentRoomTileGrid113c } from '../../../src/server/common/drlg/room-tile.ts';
 import {
   DUNGEON_GetRoomCoordListFromSubtile113c,
   DUNGEON_IsTownLevelId113c,
-} from '../../../src/d2kern-113c/common/dungeon.ts';
+} from '../../../src/server/common/dungeon.ts';
 import {
   PATH_AStar_ComputePath113c,
   PATH_AllocDynamicPath113c,
@@ -191,7 +191,7 @@ import {
   PATH_TYPE_STEP_NUMS_6FDE4138,
   PATH_TYPE_STEP_NUMS_VA_6FDE4138,
   PATH_WallFollow_StepBidirectional113c,
-} from '../../../src/d2kern-113c/common/path.ts';
+} from '../../../src/server/common/path.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FIXTURE_PATH = resolve(__dirname, '../../fixtures/oracle/k1/i11c-1-vectors.ndjson');

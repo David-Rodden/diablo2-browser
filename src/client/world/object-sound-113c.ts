@@ -28,11 +28,29 @@ import {
   SHRINE_SOUNDS_113C,
 } from '../../common/audio/object-sounds-113c.ts'
 import { SOUNDS_113C } from '../../common/audio/sounds-113c.ts'
-import { CANONICAL_113C_OBJECTS } from '../../common/world/objects-meta.ts'
 import type { ObjectsTxtRecord113c } from '../../common/world/objects-txt-113c.ts'
 
 /** Class 59 (`Portal`, town portal): 0x6fad38af `cmp eax, 0x3b` plays the one-shot even on first sight. */
 export const TOWN_PORTAL_CLASS_ID_113C = 59
+/** Class 26 (`CainGibbet`): 0x6fad3808 `cmp eax, 0x1a` plays `cain_act1_help` (0xE57 = 3671) once when dist < 20. */
+export const CAIN_GIBBET_CLASS_ID_113C = 26
+export const CAIN_ACT1_HELP_SOUND_ID_113C = 0xe57
+
+/**
+ * 1.13c `D2Client.dll 0x6FAD3803..0x6FAD3844`:
+ * When Cain's Gibbet (classId 26) is in mode 0, has not yet played (`[unit+0x80] == 0`), and
+ * distance to local player < 20 tiles (`0x14`), stamps `cainGibbetSoundPlayed = true` and returns `3671`.
+ */
+export function checkCainGibbetSound0x6FAD3803(
+  unit: { readonly classId: number; readonly mode: number; cainGibbetSoundPlayed?: boolean | undefined },
+  distanceTiles: number,
+): number {
+  if (unit.classId !== CAIN_GIBBET_CLASS_ID_113C || unit.mode !== 0) return 0
+  if (unit.cainGibbetSoundPlayed) return 0
+  if (distanceTiles >= 0x14) return 0
+  unit.cainGibbetSoundPlayed = true
+  return CAIN_ACT1_HELP_SOUND_ID_113C
+}
 
 /** The unit fields the handler reads and writes. */
 export interface ObjectSoundUnit113c {
@@ -45,6 +63,8 @@ export interface ObjectSoundUnit113c {
   objectSoundMode?: number | undefined
   /** Port of unit `+0x78` active looping sound group: current looping mode-bound sound ID (`0` / `undefined` = none). */
   objectLoopSoundId?: number | undefined
+  /** Set when `0x0E` event `0x15` (`0x6FAD4A70`) already emitted the shrine operate sound anchored on the player. */
+  shrineOperateSoundEmittedBy0x15?: boolean | undefined
 }
 
 /** One sound the handler emits for the object. */
@@ -110,69 +130,38 @@ export function updateObjectModeSound113c(
 
   const out: ObjectSoundEmit113c[] = []
 
-  // D2Client.dll 0x6fad5d0d -> 0x6fad4b90 -> 0x6fad4a70 (OperateFn = 2 shrine client handler):
-  // When a shrine transitions from unactivated (mode 0) into operating/activated (mode 1 or 2),
-  // look up SHRINE_SOUNDS_113C[shrineCode] (0x6fb82f60 + shrineCode * 0x14 + 0x10).
-  if (prevMode === 0 && (mode === 1 || mode === 2)) {
-    const objMeta = CANONICAL_113C_OBJECTS[unit.classId]
-    const recAny = record as { readonly operateFn?: number; readonly isShrine?: boolean } | undefined
-    const isShrine =
-      objMeta?.isShrine === true ||
-      recAny?.isShrine === true ||
-      recAny?.operateFn === 2 ||
-      (unit.shrineType !== undefined && unit.shrineType > 0)
-    if (isShrine) {
-      const explicitCode =
-        unit.shrineType !== undefined && unit.shrineType > 0
-          ? unit.shrineType
-          : unit.interactType !== undefined && unit.interactType > 0
-            ? unit.interactType
-            : unit.flags !== undefined && unit.flags > 0
-              ? unit.flags
-              : 0
-      const shrineCode =
-        explicitCode > 0
-          ? explicitCode
-          : !OBJECT_SOUNDS_113C[unit.classId]
-            ? objMeta?.parm0 === 1
-              ? 2
-              : objMeta?.parm0 === 2
-                ? 3
-                : 0
-            : 0
-      if (shrineCode >= 1 && shrineCode < SHRINE_SOUNDS_113C.length) {
-        const shrineSoundId = SHRINE_SOUNDS_113C[shrineCode] ?? 0
-        if (shrineSoundId > 0) {
-          out.push({ soundId: shrineSoundId })
-          if (explicitCode > 0 || !OBJECT_SOUNDS_113C[unit.classId]) {
-            return out
-          }
-        }
-      }
+  // D2Client.dll 0x6FAD4A70 is normally triggered by ObjectEvent 0x15 (anchored on the operating player).
+  // For shrine OperateFn=2 objects that transition 0 -> 1/2 with an explicit wire shrine code (1..22, NEVER
+  // fabricated from record.parm0) and without a prior 0x15 emission, emit the shrine operate sound cleanly.
+  if (
+    record.operateFn === 2 &&
+    prevMode === 0 &&
+    (mode === 1 || mode === 2) &&
+    !unit.shrineOperateSoundEmittedBy0x15
+  ) {
+    const rawCode = unit.shrineType ?? unit.interactType ?? 0
+    const shrineSoundId = rawCode >= 1 && rawCode <= 22 ? (SHRINE_SOUNDS_113C[rawCode] ?? 0) : 0
+    if (shrineSoundId > 0) {
+      out.push({ soundId: shrineSoundId })
+      return out
     }
   }
-
   if (!OBJECT_SOUNDS_113C[unit.classId]) return out
   const bound = objectModeBoundSound113c(unit.classId, mode)
   const prevLoop = unit.objectLoopSoundId ?? 0
   if (bound > 0) {
     if (isLoopingSound(bound)) {
-      if (prevLoop > 0 && !sameSoundGroup(prevLoop, bound)) {
-        out.push({ kind: 'unit-loop-stop', soundId: 0 })
-      }
+      // D2Client.dll 0x6FAD3885..0x6FAD38A1: ONLY calls 0x6FAD3070 (unit-loop-stop) when bound == 0!
+      // Switching to a different non-zero mode-bound sound layers it (preserving Cairn Stone 0x3D modes 1..5).
       if (!sameSoundGroup(prevLoop, bound)) {
         unit.objectLoopSoundId = bound
         out.push({ kind: 'unit-loop-start', soundId: bound })
       }
     } else {
-      if (prevLoop > 0) {
-        unit.objectLoopSoundId = 0
-        out.push({ kind: 'unit-loop-stop', soundId: 0 })
-      }
       out.push({ soundId: bound })
     }
   } else if (prevLoop > 0) {
-    // 0x6fad389c -> 0x6fad3070: stop looping mode-bound sounds attached to this unit.
+    // 0x6fad389c -> 0x6fad3070: stop looping mode-bound sounds attached to this unit when bound == 0.
     unit.objectLoopSoundId = 0
     out.push({ kind: 'unit-loop-stop', soundId: 0 })
   }

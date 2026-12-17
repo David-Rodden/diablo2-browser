@@ -24,28 +24,13 @@ import {
   encodeC2sLeaveGame,
   encodeC2sPing,
 } from './c2s/session.ts'
+import { formatD2gsCantEnterError113c } from './cant-enter-reason-113c.ts'
 import { type D2gsFramedS2cPacket, D2gsS2cFramer } from './framing-s2c.ts'
 
 export const D2GS_S2C_RING_BUFFER_SIZE = 64
 
 function formatD2gsCantEnterError(reason: number, charName: string): ProtocolError {
-  const hex = `0x${(reason >>> 0).toString(16).padStart(2, '0')}`
-  if (reason === 0x06) {
-    return new ProtocolError(
-      `该角色 "${charName}" 已经登录并处于游戏中，无法重复创建或加入房间 (Unable to enter game: character is already in a game, reason=${hex})`,
-      { proto: 'd2gs', packetId: 0xb4 },
-    )
-  }
-  if (reason === 0x13) {
-    return new ProtocolError(
-      `该房间人数已满，无法加入房间 (Game is full, reason=${hex})`,
-      { proto: 'd2gs', packetId: 0xb4 },
-    )
-  }
-  return new ProtocolError(
-    `无法进入房间，角色 "${charName}" 可能已在游戏中 (Unable to enter game, reason=${hex})`,
-    { proto: 'd2gs', packetId: 0xb4 },
-  )
+  return formatD2gsCantEnterError113c(reason, charName, { expansion: true })
 }
 
 /**
@@ -94,6 +79,8 @@ export class D2gsSession {
   private packetsInValue = 0
   private packetsOutValue = 0
   private enterGameSent = false
+  /** Count of S2C `0x02 GameLogonSuccess` replies (`D2Client.dll [0x6fbcc4e0]`/`[0x6fbcc4e8]`). */
+  private gameLogonSuccessCountValue = 0
   /** Set once C2S `0x69` LeaveGame was sent by `leaveGracefully`; blocks any further C2S traffic. */
   private leaving = false
   private leavePromise: Promise<void> | undefined
@@ -183,6 +170,11 @@ export class D2gsSession {
 
   get pingSampleCount(): number {
     return this.pingSampleCountValue
+  }
+
+  /** Number of S2C `0x02 GameLogonSuccess` packets processed (each sends C2S `0x6B`, `D2Client.dll 0x6fb5c4f0`). */
+  get gameLogonSuccessCount(): number {
+    return this.gameLogonSuccessCountValue
   }
 
   get stats(): {
@@ -383,14 +375,22 @@ export class D2gsSession {
       this.sendRawPacket(encodeC2sGameLogon(this.logon))
       return
     }
-    if (op === 0x02 && !this.enterGameSent) {
-      // Server sent 0x02 GameLogonSuccess; record incoming packet first, then send 0x6B EnterGame + 5s Ping loop
-      this.enterGameSent = true
-      this.setState('entering')
+    if (op === 0x02) {
+      // D2Client.dll 0x6fb5c4f0: unconditionally reply with 1B C2S 0x6B EnterGame and increment
+      // counters [0x6fbcc4e0] / [0x6fbcc4e8] on every S2C 0x02 (without touching any loading flag).
+      // State transition ('entering') and initial 5s Ping loop start once on the first 0x02.
+      const isFirst = !this.enterGameSent
+      if (isFirst) {
+        this.enterGameSent = true
+        this.setState('entering')
+      }
+      this.gameLogonSuccessCountValue++
       this.emitPacket(pkt)
       this.sendRawPacket(encodeC2sEnterGame())
-      this.sendPing()
-      this.startPing()
+      if (isFirst) {
+        this.sendPing()
+        this.startPing()
+      }
       return
     }
     if (op === 0x04 || (op === 0x03 && this.stateValue === 'entering')) {

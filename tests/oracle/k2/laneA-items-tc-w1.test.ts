@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { INVENTORY_SIGNATURE_113C } from '../../../src/d2kern-113c/common/inventory.ts'
+import { INVENTORY_SIGNATURE_113C } from '../../../src/server/common/inventory.ts'
 import {
   D2ActiveRoomStrc,
   D2DrlgLevelStrc,
@@ -13,15 +13,15 @@ import {
   D2TextHeaderStrc,
   D2TextNodeStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   SGPT_ITEMS_TXT_COUNT_VA,
   SGPT_ITEMS_TXT_PTR_VA,
   SGPT_MAGICAFFIX_TXT_COUNT_VA,
   SGPT_MAGICAFFIX_TXT_PTR_VA,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   AIGENERAL_GetField3C_113c,
   AIGENERAL_GetQuestDataPtr38_113c,
@@ -72,7 +72,7 @@ import {
   QUESTS_SendQuestItemState2_5D_113c,
   QUESTS_SendQuestStateAlert5D_113c,
   SUNIT_FindItemEventNode113c,
-} from '../../../src/d2kern-113c/game/k2-items-tc-w1-113c.ts'
+} from '../../../src/server/game/k2-items-tc-w1-113c.ts'
 
 /** Exact v1.13c `D2Game.dll` `.data` `monUModTable[0..42]` (`0x6FD2E550`). */
 const MONUMOD_TABLE_43_113C = [

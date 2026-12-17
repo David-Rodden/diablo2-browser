@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts';
 import {
   D2GAME_PACKET_SendStatByteWordDword113c,
   D2GAME_PACKET_SendUnitStop113c,
@@ -38,7 +38,7 @@ import {
   D2GAME_PARTY_SyncAllPlayerRelationsOnJoin113c,
   D2GAME_MONSTER_SendMonsterMovementSync113c,
   D2GAME_MONSTER_SyncMonsterUnitToClient113c,
-} from '../../../src/d2kern-113c/game/boot-init-gap-b-113c.ts';
+} from '../../../src/server/game/boot-init-gap-b-113c.ts';
 
 describe('K1R14-LaneJ3: D2Game.dll Boot/Init Coverage Gap Closure Part B (37 VAs)', () => {
   it('verifies packet builders 0x6FCABD00..0x6FCAE170', () => {
@@ -186,7 +186,8 @@ describe('K1R14-LaneJ3: D2Game.dll Boot/Init Coverage Gap Closure Part B (37 VAs
 
     // 9. 0x6FCBB3B0: D2GAME_INVENTORY_DestroyUnitInventoryItems113c
     const pInv = mem.alloc(0x40);
-    mem.setU32(pInv + 0x00, 0x10203040); // signature
+    mem.setU32(pInv + 0x00, 0x01020304); // INVENTORY_SIGNATURE_113C
+    mem.setU32(pInv + 0x24, 10); // dwOwnerId (D2Common:0x6FD6E766) matching pPlayer guid 10
     mem.setU32(pPlayer + 0x60, pInv);
     D2GAME_INVENTORY_DestroyUnitInventoryItems113c(mem, pPlayer, pGame, callees);
     expect((mem.u32(pPlayer + 0xc4) >>> 6) & 1).toBe(0);

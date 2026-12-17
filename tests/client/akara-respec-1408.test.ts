@@ -12,8 +12,100 @@ import { describe, expect, it } from 'vitest'
 import { OnlineSession } from '../../src/client/session/online-session.ts'
 import { WorldPanelsHud, buildNpcMenuOptions } from '../../src/client/ui/world-panels.ts'
 import { getTownNpcDescriptorByHcIdx } from '../../src/common/units/npc-table.ts'
-import { encodeClientCommand, type ClientCommand } from '../../src/netproto/index.ts'
-import { GameInstance } from '../../src/server/engine/game-instance.ts'
+import {
+  encodeClientCommand,
+  type ClientCommand,
+  type ItemData,
+} from '../../src/netproto/index.ts'
+import { DRLGWARP_TestRoomTileBit113c } from '../../src/server/common/items.ts'
+import { UNITS_GetRightSkill113c } from '../../src/server/common/quest-record.ts'
+import {
+  SKILLS_EvaluateSkillLevel113c,
+  SKILLS_GetSkillById113c,
+  SKILLS_GetSkillIdFromSkill113c,
+} from '../../src/server/common/skills.ts'
+import { STATLIST_GetUnitBaseStat113c } from '../../src/server/common/statlist.ts'
+import { ACT1Q1_CompleteAkaraRespecReward_6FC82340_113c } from '../../src/server/game/k2-w2b2-113c.ts'
+import { D2gsKernelBridge113c } from '../../src/server-host/d2gs-kernel-bridge-113c.ts'
+
+function feedCmd(bridge: D2gsKernelBridge113c, clientId: number, cmd: ClientCommand): void {
+  for (const pkt of encodeClientCommand(cmd)) {
+    bridge.feedC2SPacket(clientId, pkt)
+  }
+}
+
+function getRightSkillId(bridge: D2gsKernelBridge113c, pPlayer: number): number {
+  const pSkill = UNITS_GetRightSkill113c(bridge.m, pPlayer) >>> 0
+  return pSkill !== 0 ? SKILLS_GetSkillIdFromSkill113c(bridge.m, pSkill, 0, 0) : 0
+}
+
+function getBaseSkillLevel(bridge: D2gsKernelBridge113c, pPlayer: number, skillId: number): number {
+  const pSkill = SKILLS_GetSkillById113c(bridge.m, pPlayer, skillId, -1) >>> 0
+  return pSkill !== 0 ? (SKILLS_EvaluateSkillLevel113c(bridge.m, pPlayer, pSkill, 0) | 0) : 0
+}
+
+function makeKernelItem(
+  id: number,
+  code: string,
+  opts: {
+    location: number
+    bodyLoc?: number
+    x?: number
+    y?: number
+    invWidth?: number
+    invHeight?: number
+    quality?: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8
+    stats?: { statId: number; param?: number; value: number }[]
+  },
+): ItemData {
+  const flags = 0x00000010
+  return {
+    id,
+    itemId: id,
+    opcode: 0x9c,
+    action: 0,
+    category: 0,
+    flags,
+    rawFlags: flags,
+    version: 101,
+    location: opts.location,
+    container: opts.location === 1 ? 'equipment' : 'inventory',
+    bodyLoc: opts.bodyLoc ?? 0,
+    equippedSlot: opts.bodyLoc ?? 0,
+    gridX: opts.x ?? 0,
+    gridY: opts.y ?? 0,
+    storePage: opts.location === 1 ? 0 : 1,
+    storagePage: opts.location === 1 ? 0 : 1,
+    worldX: 0,
+    worldY: 0,
+    x: opts.x ?? 0,
+    y: opts.y ?? 0,
+    code,
+    rawCode: code.padEnd(4, ' '),
+    compact: false,
+    simple: false,
+    identified: true,
+    socketed: false,
+    ethereal: false,
+    runeword: false,
+    personalized: false,
+    isEar: false,
+    newItem: false,
+    starterItem: false,
+    broken: false,
+    inSocket: false,
+    equipped: opts.location === 1,
+    socketedChildCount: 0,
+    usedSockets: 0,
+    totalSockets: 0,
+    quality: opts.quality ?? 2,
+    invWidth: opts.invWidth ?? 1,
+    invHeight: opts.invHeight ?? 1,
+    stats: (opts.stats ?? []).map((s) => ({ statId: s.statId, param: s.param ?? 0, value: s.value })),
+    setBonusStats: [],
+    runewordStats: [],
+  }
+}
 
 const AKARA_HCIDX = 148
 
@@ -139,66 +231,68 @@ describe('Issue #1408 — Akara respec', () => {
     expect(log).toEqual(['cancel:77', 'action:0:77:0'])
   })
 
-  it('GameInstance executes Akara respec (stats + skills + Quest 41 bit 0) on NpcEntityAction(0, akara, 0)', () => {
-    const game = new GameInstance({ seed: 12345 })
-    const playerId = game.connectPlayer({
-      name: 'Sorceress',
-      classId: 1, // Sorceress: base str=10, dex=25, vit=10, ene=35
-      level: 10,
+  it('D2gsKernelBridge113c executes Akara respec (stats + skills + Quest 41 bit 0) on C2S 0x38 NpcEntityAction(0, akara, 0)', () => {
+    const bridge = new D2gsKernelBridge113c({
+      initSeed: 12345,
       areaId: 1,
-      x: 5100,
-      y: 5050,
+      spawnX: 5100,
+      spawnY: 5050,
+      // Sorceress base stats: str=10, dex=25, vit=10, ene=35; start with 10 statPts & 3 skill points
+      initialPlayerStats: { 4: 10, 5: 3, 12: 10 },
     })
-    const akaraId = game.spawnMonster({
-      hcIdx: AKARA_HCIDX,
-      areaId: 1,
+    const conn = bridge.connectD2gsAdapter({ defaultCharName: 'Sorceress', defaultCharClass: 1 })
+    const cid = conn.clientId
+    const pPlayer = conn.handle.getPlayerPtr() >>> 0
+    const akara = bridge.createKernelMonsterInRoom({
+      classId: AKARA_HCIDX,
       x: 5101,
       y: 5050,
-      isNpc: true,
     })
-    const player = (game as any).players.get(playerId)!
-    player.statPts = 10
-    player.newSkills = 2
-    // Complete Den of Evil (a1q1) -> grants +1 skill point and Quest 41 = 0x2002
-    ;(game as any).setPlayerQuestFlag(player, 'a1q1', 1)
-    expect(player.newSkills).toBe(3)
-    expect(player.questFlags[41]).toBe(0x2002)
+    bridge.stepFrame()
 
-    // Allocate 5 Str, 5 Vit, and 2 points into Fire Bolt (skill 36)
-    game.enqueueCommand(playerId, { type: 'AllocateStat', statId: 0, amount: 5 })
-    game.enqueueCommand(playerId, { type: 'AllocateStat', statId: 3, amount: 5 })
-    game.enqueueCommand(playerId, { type: 'AllocateSkill', skillId: 36 })
-    game.enqueueCommand(playerId, { type: 'AllocateSkill', skillId: 36 })
-    game.enqueueCommand(playerId, { type: 'SelectSkill', hand: 'right', skill: 36 })
-    game.stepFrame()
+    // Grant Akara respec reward via D2Game:0x6FC82340 (sets Quest 41 bits 1 & 13 -> 0x2002)
+    ACT1Q1_CompleteAkaraRespecReward_6FC82340_113c(bridge.m, pPlayer, bridge.pGame)
+    const pQuestRec = bridge.getPlayerQuestRecordPtr(cid)
+    expect(DRLGWARP_TestRoomTileBit113c(bridge.m, pQuestRec, 41, 1)).toBe(1)
+    expect(DRLGWARP_TestRoomTileBit113c(bridge.m, pQuestRec, 41, 0)).toBe(0)
 
-    expect(player.strength).toBe(15)
-    expect(player.vitality).toBe(15)
-    expect(player.statPts).toBe(0)
-    expect(player.skills.get(36)).toBe(2)
-    expect(player.newSkills).toBe(1)
-    expect(player.rightSkill).toBe(36)
+    // Allocate 5 Str, 5 Vit, and 2 points into Fire Bolt (skill 36) over real C2S wire packets
+    feedCmd(bridge, cid, { type: 'AllocateStat', statId: 0, amount: 5 })
+    feedCmd(bridge, cid, { type: 'AllocateStat', statId: 3, amount: 5 })
+    feedCmd(bridge, cid, { type: 'AllocateSkill', skillId: 36 })
+    feedCmd(bridge, cid, { type: 'AllocateSkill', skillId: 36 })
+    bridge.stepFrame()
+    feedCmd(bridge, cid, { type: 'SelectSkill', hand: 'right', skill: 36 })
+    bridge.stepFrame()
 
-    // Trigger Akara Respec via NpcEntityAction(0, akaraId, 0)
-    game.enqueueCommand(playerId, { type: 'NpcCancel', target: { unitType: 1, id: akaraId }, npcId: akaraId })
-    game.enqueueCommand(playerId, { type: 'NpcEntityAction', action: 0, npcId: akaraId, complement: 0 })
-    game.stepFrame()
+    expect(STATLIST_GetUnitBaseStat113c(bridge.m, pPlayer, 0, 0)).toBe(15)
+    expect(STATLIST_GetUnitBaseStat113c(bridge.m, pPlayer, 3, 0)).toBe(15)
+    expect(STATLIST_GetUnitBaseStat113c(bridge.m, pPlayer, 4, 0)).toBe(0)
+    expect(getBaseSkillLevel(bridge, pPlayer, 36)).toBe(2)
+    expect(STATLIST_GetUnitBaseStat113c(bridge.m, pPlayer, 5, 0)).toBe(1)
+    expect(getRightSkillId(bridge, pPlayer)).toBe(36)
 
-    // Base stats restored & all points refunded
-    expect(player.strength).toBe(10)
-    expect(player.vitality).toBe(10)
-    expect(player.statPts).toBe(10)
-    expect(player.skills.size).toBe(0)
-    expect(player.newSkills).toBe(3)
-    expect(player.rightSkill).toBe(0)
-    expect(player.questFlags[41]).toBe(0x2001)
+    // Trigger Akara Respec via C2S 0x30 NpcCancel + C2S 0x38 NpcEntityAction(0, akaraId, 0)
+    feedCmd(bridge, cid, { type: 'NpcCancel', target: { unitType: 1, id: akara.unitId }, npcId: akara.unitId })
+    feedCmd(bridge, cid, { type: 'NpcEntityAction', action: 0, npcId: akara.unitId, complement: 0 })
+    bridge.stepFrame()
+
+    // Base stats restored, all stat/skill points refunded, and Quest 41 transitions bit 1 -> bit 0 (0x2001)
+    expect(STATLIST_GetUnitBaseStat113c(bridge.m, pPlayer, 0, 0)).toBe(10)
+    expect(STATLIST_GetUnitBaseStat113c(bridge.m, pPlayer, 3, 0)).toBe(10)
+    expect(STATLIST_GetUnitBaseStat113c(bridge.m, pPlayer, 4, 0)).toBe(10)
+    expect(getBaseSkillLevel(bridge, pPlayer, 36)).toBe(0)
+    expect(STATLIST_GetUnitBaseStat113c(bridge.m, pPlayer, 5, 0)).toBe(3)
+    expect(getRightSkillId(bridge, pPlayer)).toBe(0)
+    expect(DRLGWARP_TestRoomTileBit113c(bridge.m, pQuestRec, 41, 0)).toBe(1)
+    expect(DRLGWARP_TestRoomTileBit113c(bridge.m, pQuestRec, 41, 1)).toBe(0)
 
     // Second respec attempt in the same difficulty must be rejected
-    game.enqueueCommand(playerId, { type: 'AllocateStat', statId: 0, amount: 5 })
-    game.enqueueCommand(playerId, { type: 'NpcEntityAction', action: 0, npcId: akaraId, complement: 0 })
-    game.stepFrame()
-    expect(player.strength).toBe(15)
-    expect(player.statPts).toBe(5)
+    feedCmd(bridge, cid, { type: 'AllocateStat', statId: 0, amount: 5 })
+    feedCmd(bridge, cid, { type: 'NpcEntityAction', action: 0, npcId: akara.unitId, complement: 0 })
+    bridge.stepFrame()
+    expect(STATLIST_GetUnitBaseStat113c(bridge.m, pPlayer, 0, 0)).toBe(15)
+    expect(STATLIST_GetUnitBaseStat113c(bridge.m, pPlayer, 4, 0)).toBe(5)
   })
 
   it('Issue #1490 — Akara respec clears bound skill hotkeys (WorldState, HudHotkeys, CommandMapper) and blocks selecting/casting unlearned skills even with +All Skills gear', () => {
@@ -307,95 +401,93 @@ describe('Issue #1408 — Akara respec', () => {
     expect(session.world.self?.rightSkill).toBe(0)
   })
 
-  it('Issue #1490 — Server rejects SelectSkill (0x3C) and AssignSkillHotkey (0x51) for unlearned skills after respec and validates active skills on unequip', () => {
-    const game = new GameInstance({ seed: 54321 })
-    const playerId = game.connectPlayer({
-      name: 'Sorceress',
-      classId: 1,
-      level: 5,
+  it('Issue #1490 — 1.13c kernel rejects SelectSkill (0x3C) after respec, validates active skills on oskill unequip (0x6FCF1ED0), and supports Token of Absolution (toa)', () => {
+    const bridge = new D2gsKernelBridge113c({
+      initSeed: 54321,
       areaId: 1,
-      x: 5100,
-      y: 5050,
+      spawnX: 5100,
+      spawnY: 5050,
+      initialPlayerStats: { 5: 3, 12: 20 },
+      initialItems: [
+        makeKernelItem(8801, 'wnd', {
+          location: 1,
+          bodyLoc: 4,
+          invWidth: 1,
+          invHeight: 2,
+          quality: 4,
+          stats: [{ statId: 97, param: 54, value: 1 }], // +1 Teleport (oskill)
+        }),
+        makeKernelItem(8802, 'toa', {
+          location: 0,
+          x: 0,
+          y: 0,
+          invWidth: 1,
+          invHeight: 1,
+          quality: 2,
+        }),
+      ],
     })
-    const akaraId = game.spawnMonster({
-      hcIdx: AKARA_HCIDX,
-      areaId: 1,
+    const conn = bridge.connectD2gsAdapter({ defaultCharName: 'Sorceress', defaultCharClass: 1 })
+    const cid = conn.clientId
+    const pPlayer = conn.handle.getPlayerPtr() >>> 0
+    const akara = bridge.createKernelMonsterInRoom({
+      classId: AKARA_HCIDX,
       x: 5101,
       y: 5050,
-      isNpc: true,
     })
-    const player = (game as any).players.get(playerId)!
-    player.newSkills = 2
-    ;(game as any).setPlayerQuestFlag(player, 'a1q1', 1)
+    bridge.stepFrame()
+    ACT1Q1_CompleteAkaraRespecReward_6FC82340_113c(bridge.m, pPlayer, bridge.pGame)
 
     // Learn Fire Bolt (36), select it on right hand, and bind slot 0 hotkey
-    game.enqueueCommand(playerId, { type: 'AllocateSkill', skillId: 36 })
-    game.enqueueCommand(playerId, { type: 'SelectSkill', hand: 'right', skill: 36 })
-    game.enqueueCommand(playerId, {
+    feedCmd(bridge, cid, { type: 'AllocateSkill', skillId: 36 })
+    bridge.stepFrame()
+    feedCmd(bridge, cid, { type: 'SelectSkill', hand: 'right', skill: 36 })
+    feedCmd(bridge, cid, {
       type: 'AssignSkillHotkey',
       slot: 0,
       skill: 36,
       hand: 'right',
       itemId: 0xffffffff,
     })
-    game.stepFrame()
-    expect(player.rightSkill).toBe(36)
+    bridge.stepFrame()
+    expect(getRightSkillId(bridge, pPlayer)).toBe(36)
 
     // Reset at Akara
-    game.enqueueCommand(playerId, { type: 'NpcEntityAction', action: 0, npcId: akaraId, complement: 0 })
-    game.stepFrame()
-    expect(player.rightSkill).toBe(0)
-    expect(player.skills.size).toBe(0)
+    feedCmd(bridge, cid, { type: 'NpcEntityAction', action: 0, npcId: akara.unitId, complement: 0 })
+    bridge.stepFrame()
+    expect(getRightSkillId(bridge, pPlayer)).toBe(0)
+    expect(getBaseSkillLevel(bridge, pPlayer, 36)).toBe(0)
 
-    // Forged/stale SelectSkill(36) after respec must be rejected by D2Game 0x6fcef480 gate
-    game.enqueueCommand(playerId, { type: 'SelectSkill', hand: 'right', skill: 36 })
-    game.stepFrame()
-    expect(player.rightSkill).toBe(0)
+    // Forged/stale SelectSkill(36) after respec must be rejected by D2Game:0x6FCEF480 gate
+    feedCmd(bridge, cid, { type: 'SelectSkill', hand: 'right', skill: 36 })
+    bridge.stepFrame()
+    expect(getRightSkillId(bridge, pPlayer)).toBe(0)
 
-    // Equip an item granting +1 Teleport (oskill 97/54), select it, then unequip -> resets rightSkill to 0 (0x6fcf1ed0)
-    player.items.push({
-      unitId: 8801,
-      code: 'wnd',
-      location: 'equipped',
-      bodyLoc: 4,
-      x: 0,
-      y: 0,
-      width: 1,
-      height: 2,
-      stats: new Map(),
-      socketedItems: [],
-      rawItemData: { stats: [{ statId: 97, param: 54, value: 1 }], runewordStats: [] },
-    })
-    game.enqueueCommand(playerId, { type: 'SelectSkill', hand: 'right', skill: 54 })
-    game.stepFrame()
-    expect(player.rightSkill).toBe(54)
+    // Equipped wand grants +1 Teleport (oskill 97/54): select it, then unequip -> resets rightSkill to 0 (0x6FCF1ED0)
+    feedCmd(bridge, cid, { type: 'SelectSkill', hand: 'right', skill: 54 })
+    bridge.stepFrame()
+    expect(getRightSkillId(bridge, pPlayer)).toBe(54)
 
-    game.enqueueCommand(playerId, { type: 'ItemUnequip', slot: 4 })
-    game.stepFrame()
-    expect(player.rightSkill).toBe(0)
+    feedCmd(bridge, cid, { type: 'ItemUnequip', slot: 4 })
+    bridge.stepFrame()
+    expect(getRightSkillId(bridge, pPlayer)).toBe(0)
 
-    // Token of Absolution ('toa', D2Game 0x6fcf9f55): re-allocate skill 36, select it, then consume 'toa'
-    game.enqueueCommand(playerId, { type: 'AllocateSkill', skillId: 36 })
-    game.enqueueCommand(playerId, { type: 'SelectSkill', hand: 'right', skill: 36 })
-    player.items.push({
-      unitId: 8802,
-      code: 'toa',
-      location: 'inventory',
-      bodyLoc: 0,
-      x: 0,
-      y: 0,
-      width: 1,
-      height: 1,
-      stats: new Map(),
-      socketedItems: [],
-    })
-    game.stepFrame()
-    expect(player.skills.get(36)).toBe(1)
-    expect(player.rightSkill).toBe(36)
+    // Put wand into inventory so cursor is empty before using Token of Absolution ('toa')
+    const wndId = bridge.getPlayerOwnedItems(cid).find((i) => i.code.trim() === 'wnd')!.id
+    const toaId = bridge.getPlayerOwnedItems(cid).find((i) => i.code.trim() === 'toa')!.id
+    feedCmd(bridge, cid, { type: 'ItemPlace', itemId: wndId, x: 2, y: 0, buffer: 0 })
+    // Token of Absolution ('toa', D2Game:0x6FCF9F55): re-allocate skill 36, select it, then consume 'toa'
+    feedCmd(bridge, cid, { type: 'AllocateSkill', skillId: 36 })
+    bridge.stepFrame()
+    feedCmd(bridge, cid, { type: 'SelectSkill', hand: 'right', skill: 36 })
+    bridge.stepFrame()
+    expect(getBaseSkillLevel(bridge, pPlayer, 36)).toBe(1)
+    expect(getRightSkillId(bridge, pPlayer)).toBe(36)
 
-    game.enqueueCommand(playerId, { type: 'ItemUse', itemId: 8802, at: { x: 5100, y: 5050 } })
-    game.stepFrame()
-    expect(player.skills.size).toBe(0)
-    expect(player.rightSkill).toBe(0)
+    feedCmd(bridge, cid, { type: 'ItemUse', itemId: toaId, at: { x: 5100, y: 5050 } })
+    bridge.stepFrame()
+    expect(getBaseSkillLevel(bridge, pPlayer, 36)).toBe(0)
+    expect(getRightSkillId(bridge, pPlayer)).toBe(0)
+    expect(bridge.getPlayerOwnedItems(cid).some((i) => i.code.trim() === 'toa')).toBe(false)
   })
 })

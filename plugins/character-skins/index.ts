@@ -20,16 +20,27 @@ import {
   type PluginStatus,
 } from '../../src/client/plugin-host/api.ts'
 
-/** Classes with a built-in skin: plugin setting key and the built-in skin id it toggles. */
-const BUILTIN_CLASS_SKINS = [
-  { cls: 'ne', settingKey: 'neSkin', skinId: 'ne-kelthuzad' },
-  { cls: 'so', settingKey: 'soSkin', skinId: 'so-jaina' },
-  { cls: 'am', settingKey: 'amSkin', skinId: 'am-sylvanas' },
-  { cls: 'pa', settingKey: 'paSkin', skinId: 'pa-arthas' },
-  { cls: 'ba', settingKey: 'baSkin', skinId: 'ba-grom' },
-  { cls: 'dz', settingKey: 'dzSkin', skinId: 'dz-malfurion' },
-  { cls: 'ai', settingKey: 'aiSkin', skinId: 'ai-maiev' },
-] as const
+/**
+ * Classes with built-in skins: plugin setting key, the default built-in skin id, and any other
+ * built-in skins offered for the class (every id is also a value of the setting).
+ */
+const BUILTIN_CLASS_SKINS: readonly {
+  readonly cls: 'am' | 'so' | 'ne' | 'pa' | 'ba' | 'dz' | 'ai'
+  readonly settingKey: string
+  readonly skinId: string
+  readonly otherSkinIds: readonly string[]
+}[] = [
+  { cls: 'ne', settingKey: 'neSkin', skinId: 'ne-wow-undead', otherSkinIds: ['ne-kelthuzad'] },
+  { cls: 'so', settingKey: 'soSkin', skinId: 'so-wow-human-mage', otherSkinIds: ['so-jaina'] },
+  { cls: 'am', settingKey: 'amSkin', skinId: 'am-wow-bloodelf', otherSkinIds: ['am-sylvanas'] },
+  { cls: 'pa', settingKey: 'paSkin', skinId: 'pa-wow-dwarf', otherSkinIds: ['pa-arthas'] },
+  { cls: 'ba', settingKey: 'baSkin', skinId: 'ba-wow-orc', otherSkinIds: ['ba-grom', 'ba-android18'] },
+  { cls: 'dz', settingKey: 'dzSkin', skinId: 'dz-wow-nightelf', otherSkinIds: ['dz-malfurion'] },
+  { cls: 'ai', settingKey: 'aiSkin', skinId: 'ai-wow-draenei', otherSkinIds: ['ai-maiev'] },
+]
+
+const isBuiltinSkinOf = (entry: (typeof BUILTIN_CLASS_SKINS)[number], id: string): boolean =>
+  id === entry.skinId || entry.otherSkinIds.includes(id)
 
 export function createCharacterSkinsPlugin(): D2WebPlugin {
   return {
@@ -51,8 +62,12 @@ export function createCharacterSkinsPlugin(): D2WebPlugin {
           zh: '死灵法师外观',
           en: 'Necromancer Skin',
         },
-        default: 'ne-kelthuzad',
+        default: 'ne-wow-undead',
         options: [
+          {
+            value: 'ne-wow-undead',
+            label: { zh: '亡灵死灵法师（随装备换装）', en: 'Undead Necromancer (follows equipment)' },
+          },
           {
             value: 'ne-kelthuzad',
             label: { zh: '巫妖克尔苏加德（含天灾军团召唤物）', en: "Kel'Thuzad + Scourge Summons" },
@@ -70,8 +85,12 @@ export function createCharacterSkinsPlugin(): D2WebPlugin {
           zh: '法师外观',
           en: 'Sorceress Skin',
         },
-        default: 'so-jaina',
+        default: 'so-wow-human-mage',
         options: [
+          {
+            value: 'so-wow-human-mage',
+            label: { zh: '人类女法师（随装备换装）', en: 'Human Mage (follows equipment)' },
+          },
           {
             value: 'so-jaina',
             label: { zh: '吉安娜·普罗德摩尔', en: 'Jaina Proudmoore' },
@@ -89,8 +108,12 @@ export function createCharacterSkinsPlugin(): D2WebPlugin {
           zh: '亚马逊外观',
           en: 'Amazon Skin',
         },
-        default: 'am-sylvanas',
+        default: 'am-wow-bloodelf',
         options: [
+          {
+            value: 'am-wow-bloodelf',
+            label: { zh: '血精灵游侠（随装备换装）', en: 'Blood Elf Ranger (follows equipment)' },
+          },
           {
             value: 'am-sylvanas',
             label: { zh: '黑暗游侠希尔瓦娜斯', en: 'Sylvanas (Dark Ranger)' },
@@ -108,8 +131,12 @@ export function createCharacterSkinsPlugin(): D2WebPlugin {
           zh: '圣骑士外观',
           en: 'Paladin Skin',
         },
-        default: 'pa-arthas',
+        default: 'pa-wow-dwarf',
         options: [
+          {
+            value: 'pa-wow-dwarf',
+            label: { zh: '矮人圣骑士（随装备换装）', en: 'Dwarf Paladin (follows equipment)' },
+          },
           {
             value: 'pa-arthas',
             label: { zh: '阿尔萨斯王子', en: 'Arthas (Paladin)' },
@@ -127,11 +154,19 @@ export function createCharacterSkinsPlugin(): D2WebPlugin {
           zh: '野蛮人外观',
           en: 'Barbarian Skin',
         },
-        default: 'ba-grom',
+        default: 'ba-wow-orc',
         options: [
+          {
+            value: 'ba-wow-orc',
+            label: { zh: '兽人战士（随装备换装，可双持）', en: 'Orc Warrior (follows equipment, dual wield)' },
+          },
           {
             value: 'ba-grom',
             label: { zh: '格罗姆·地狱咆哮', en: 'Grom Hellscream' },
+          },
+          {
+            value: 'ba-android18',
+            label: { zh: '人造人 18 号（武器随装备，可双持）', en: 'Android 18 (weapons follow equipment, dual wield)' },
           },
           {
             value: 'none',
@@ -146,8 +181,12 @@ export function createCharacterSkinsPlugin(): D2WebPlugin {
           zh: '德鲁伊外观',
           en: 'Druid Skin',
         },
-        default: 'dz-malfurion',
+        default: 'dz-wow-nightelf',
         options: [
+          {
+            value: 'dz-wow-nightelf',
+            label: { zh: '暗夜精灵德鲁伊（随装备换装，变身狼人 / 熊人）', en: 'Night Elf Druid (follows equipment, worgen / furbolg forms)' },
+          },
           {
             value: 'dz-malfurion',
             label: { zh: '玛法里奥·怒风', en: 'Malfurion Stormrage' },
@@ -165,8 +204,12 @@ export function createCharacterSkinsPlugin(): D2WebPlugin {
           zh: '刺客外观',
           en: 'Assassin Skin',
         },
-        default: 'ai-maiev',
+        default: 'ai-wow-draenei',
         options: [
+          {
+            value: 'ai-wow-draenei',
+            label: { zh: '德莱尼刺客（随装备换装，可双持）', en: 'Draenei Assassin (follows equipment, dual wield)' },
+          },
           {
             value: 'ai-maiev',
             label: { zh: '守望者玛维', en: 'Maiev Shadowsong (Warden)' },
@@ -257,11 +300,13 @@ export function createCharacterSkinsPlugin(): D2WebPlugin {
       const applyFromSettings = (): void => {
         const currentSelected = ctx.characterSkins.getConfig().selectedByClass
         const selected: Record<string, string | null | undefined> = { ...currentSelected }
-        for (const { cls, settingKey, skinId } of BUILTIN_CLASS_SKINS) {
+        for (const entry of BUILTIN_CLASS_SKINS) {
+          const { cls, settingKey, skinId } = entry
           const current = currentSelected[cls]
           const wanted = readSkinSetting(settingKey, skinId)
           // Preserve a custom imported skin for the class if one is already active and the setting is not 'none'.
-          selected[cls] = wanted === null ? null : current && current !== skinId && wanted === skinId ? current : wanted
+          selected[cls] =
+            wanted === null ? null : current && !isBuiltinSkinOf(entry, current) && wanted === skinId ? current : wanted
         }
         ctx.characterSkins.setConfig({
           enabled: true,
@@ -298,10 +343,14 @@ export function createCharacterSkinsPlugin(): D2WebPlugin {
 
       const unsubService = ctx.characterSkins.subscribe(() => {
         const cfg = ctx.characterSkins.getConfig()
-        for (const { cls, settingKey, skinId } of BUILTIN_CLASS_SKINS) {
+        for (const entry of BUILTIN_CLASS_SKINS) {
+          const { cls, settingKey } = entry
           const activeId = cfg.selectedByClass[cls] ?? null
-          const targetSettingVal = activeId === null ? 'none' : skinId
-          if (ctx.settings.get(settingKey) !== targetSettingVal && (activeId === null || activeId === skinId)) {
+          const targetSettingVal = activeId === null ? 'none' : activeId
+          if (
+            ctx.settings.get(settingKey) !== targetSettingVal &&
+            (activeId === null || isBuiltinSkinOf(entry, activeId))
+          ) {
             syncingFromService = true
             try {
               ctx.settings.set(settingKey, targetSettingVal)

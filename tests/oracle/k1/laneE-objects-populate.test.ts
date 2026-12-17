@@ -1,5 +1,5 @@
 /**
- * Lane E: `D2Game:0x6FC4F0D0` / `0x6FC4EEA0` random room objects (`src/d2kern-113c/game/objects-populate-113c.ts`),
+ * Lane E: `D2Game:0x6FC4F0D0` / `0x6FC4EEA0` random room objects (`src/server/game/objects-populate-113c.ts`),
  * checked against the control flow of the `D2Game.dll` disassembly on hand-built tables.
  */
 import { describe, expect, it } from 'vitest'
@@ -8,15 +8,15 @@ import {
   OBJECTS_PopulateRoom113c,
   OBJECTS_SpawnRandomObjectInRoom113c,
   type ObjectsPopulateCallees113c,
-} from '../../../src/d2kern-113c/game/objects-populate-113c.ts'
-import { D2GAME_IAT_SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/objects-populate-113c.ts'
+import { D2GAME_IAT_SGPT_DATATABLES_VA_113C } from '../../../src/server/game/regpop-spawn-113c.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   DATATABLES_LEVELS_COUNT_OFF_113C,
   DATATABLES_LEVELS_TXT_OFF_113C,
   SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/tables/lvl-tbls-113c.ts'
-import { D2LevelsTxt_SIZE } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/tables/lvl-tbls-113c.ts'
+import { D2LevelsTxt_SIZE } from '../../../src/server/mem/layout.generated.ts'
 
 function step(lo: number, hi: number): [number, number] {
   const p = BigInt(lo >>> 0) * 0x6ac690c5n + BigInt(hi >>> 0)

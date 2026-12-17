@@ -7,7 +7,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { Heap113c } from '../../src/d2kern-113c/mem/heap.ts'
+import { Heap113c } from '../../src/server/mem/heap.ts'
 import {
   D2GAME_D2NET_IAT_113C,
   D2NET_MAX_PACKET_LEN_113C,
@@ -19,7 +19,7 @@ import {
   dispatchD2NetIat113c,
   fogCompressPacket113c,
   frameServerPacket113c,
-} from '../../src/d2kern-113c/net/packet-sink.ts'
+} from '../../src/server/net/packet-sink.ts'
 import { isOracleToolchainAvailable113c } from '../../tools/oracle/fn-daemon.ts'
 
 interface PeImage {

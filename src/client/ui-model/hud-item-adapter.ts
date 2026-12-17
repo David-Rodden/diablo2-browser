@@ -71,7 +71,8 @@ export function computeEquippedItemsSignature(equippedItems: readonly ItemData[]
   let sig = ''
   for (let i = 0; i < equippedItems.length; i++) {
     const eq = equippedItems[i]!
-    sig += `${eq.id}:${eq.code}:${eq.quality ?? ''}:${(eq as { setItemId?: number }).setItemId ?? ''}:${eq.bodyLoc || eq.equippedSlot || 0}:${eq.identified !== false ? 1 : 0}:${eq.broken ? 1 : 0}|`
+    const noEquip = ((typeof eq.rawFlags === 'number' ? eq.rawFlags : 0) & 0x4000) !== 0 ? 1 : 0
+    sig += `${eq.id}:${eq.code}:${eq.quality ?? ''}:${(eq as { setItemId?: number }).setItemId ?? ''}:${eq.bodyLoc || eq.equippedSlot || 0}:${eq.identified !== false ? 1 : 0}:${eq.broken ? 1 : 0}:${noEquip}|`
   }
   return sig
 }
@@ -107,6 +108,7 @@ export function computeItemUiCacheKey(
       : String(item.flags ?? ''),
     item.ethereal ?? '',
     item.broken ?? '',
+    (typeof item.rawFlags === 'number' ? item.rawFlags : 0) & 0x4100,
     item.socketed ?? '',
     anyItem.sockets ?? item.totalSockets ?? '',
     item.usedSockets ?? '',
@@ -567,15 +569,31 @@ export function clientUnitToMonsterTargetInfo(
         monsterDisplayName(nameKey, 'ENG') ??
         explicitName ??
         nameKey)
-      : (explicitName ?? `Monster #${unit.classId}`)
+      : isSuperUnique
+        ? (lookupMonsterTblString('dummy', 'en') ?? 'an evil force')
+        : (explicitName ?? `Monster #${unit.classId}`)
 
   if (!hasCustomLiteralName && isChampion) {
-    // D2Client.dll 0x6fad0758..0x6fad07c7: Champion subtype lookup (.rdata:0x6fb86d64) + ChampFormatX (0x2b40)
-    const champSubtype = CANONICAL_CHAMPION_MODIFIERS.find((c) => rawModIds.includes(c.id))
+    // D2Client.dll 0x6FBAA340 + 0x6fad0758..0x6fad07c7: sequential last-match ONLY across
+    // 0x6FAD0620-invoking uMods ({1, 12, 16, 36, 37, 38, 39}); uMods 1/12/39 fall through to uMod 39 (Berserker, 0x2b4f),
+    // while non-name mods (e.g. 3 Light, 6 Extra Fast) never invoke 0x6FAD0620.
+    let champSubtype: (typeof CANONICAL_CHAMPION_MODIFIERS)[number] | undefined
+    for (const modId of rawModIds) {
+      const matched = CANONICAL_CHAMPION_MODIFIERS.find((c) => c.id === modId)
+      if (matched) {
+        champSubtype = matched
+      } else if (modId === 1 || modId === 12) {
+        champSubtype = CANONICAL_CHAMPION_MODIFIERS.find((c) => c.id === 39)
+      }
+    }
     const champTblKey = champSubtype?.tblKey ?? 'Champion'
     const prefix = lookupMonsterTblString(champTblKey, 'en') ?? champSubtype?.label ?? 'Champion'
+    const champTpl = lookupMonsterTblString('ChampFormatX', 'en') ?? '%0 %1'
     if (!resolvedName.startsWith(`${prefix} `)) {
-      resolvedName = `${prefix} ${resolvedName}`
+      resolvedName =
+        champTpl.includes('%0') && champTpl.includes('%1')
+          ? champTpl.replace(/%0/g, prefix).replace(/%1/g, resolvedName)
+          : `${prefix} ${resolvedName}`
     }
   } else if (
     !hasCustomLiteralName &&
@@ -587,7 +605,16 @@ export function clientUnitToMonsterTargetInfo(
       resolvedName = lookupMonsterTblString('Blood Raven', 'en') ?? 'Blood Raven'
     } else {
       const partKeys = rollUniqueMonsterNameKeys(unit.nameSeed)
-      resolvedName = partKeys.map((k) => lookupMonsterTblString(k, 'en') ?? k).join(' ')
+      const parts = partKeys.map((k) => lookupMonsterTblString(k, 'en') ?? k)
+      const tpl =
+        parts.length >= 3
+          ? (lookupMonsterTblString('Monster2Format', 'en') ?? '%0 %1 %2')
+          : parts.length === 2
+            ? (lookupMonsterTblString('Monster1Format', 'en') ?? '%0 %1')
+            : '%0'
+      resolvedName = tpl.includes('%0')
+        ? tpl.replace(/%([0-2])/g, (_, d) => parts[Number(d)] ?? '')
+        : parts.join(' ')
     }
   }
 

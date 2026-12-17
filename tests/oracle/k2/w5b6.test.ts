@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { INVENTORY_AllocInventory113c, INVENTORY_SetCursorItem113c } from '../../../src/d2kern-113c/common/inventory.js'
-import { STATLIST_CreateEx113c, STATLIST_GetUnitStat113c, STATLIST_SetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.js'
+import { INVENTORY_AllocInventory113c, INVENTORY_SetCursorItem113c } from '../../../src/server/common/inventory.js'
+import { STATLIST_CreateEx113c, STATLIST_GetUnitStat113c, STATLIST_SetUnitStat113c } from '../../../src/server/common/statlist.js'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.js'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.js'
+} from '../../../src/server/game/regpop-spawn-113c.js'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.js'
 import {
   A5Q3_SpawnRedPortalObject13E_6FCE8CD0_113c,
   A5Q4_OpenTemplePortalObject_6FCE94E0_113c,
@@ -52,8 +52,8 @@ import {
   SKILLS_SrvDo_PulseElementalAura_6FCBAF50_113c,
   SKILLS_SrvDo_PulseUndeadAura_6FCBABC0_113c,
   SKILLS_TestPathReachableToCoords_6FCED790_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b6-113c.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
+} from '../../../src/server/game/k2-w5b6-113c.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
 
 interface W5B6Fixture {
   m: SparseMemory113c

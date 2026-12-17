@@ -1,7 +1,7 @@
 /**
  * Zone 1 — K1/K2 5-scenario lockstep replay player (`showcase/k2/zone1-replay.ts`).
  *
- * The backend boots `src/d2kern-113c` from the recorded F2 snapshot, steps it frame by frame with
+ * The backend boots `src/server` from the recorded F2 snapshot, steps it frame by frame with
  * the scenario's C2S inputs and compares every frame against the original 1.13c DLL golden trace.
  * This zone only visualises that payload: unit positions of both engines, a per-frame divergence
  * timeline and the independent strict status of every channel (`t0`/`t1`/`t3`/`t4`/`gs`/`s2c`).

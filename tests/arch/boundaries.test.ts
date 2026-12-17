@@ -10,22 +10,46 @@ const ROOT_DIR = resolve(__dirname, '../..')
 const SRC_DIR = resolve(ROOT_DIR, 'src')
 const PLUGINS_DIR = resolve(ROOT_DIR, 'plugins')
 const TOOLS_DIR = resolve(ROOT_DIR, 'tools')
+const REALM_SERVER_DIR = resolve(ROOT_DIR, 'realm-server')
+const ALLOWED_REALM_SERVER_PACKAGES = new Set<string>(['ws'])
 
-const CANONICAL_MODULES = ['baker', 'client', 'common', 'd2kern-113c', 'netproto', 'server'] as const
+const CANONICAL_MODULES = ['baker', 'client', 'common', 'netproto', 'server', 'server-host'] as const
 const LEGACY_HTML_FILES = ['acts.html', 'acts-zh.html', 'acts-en.html', 'bnet.html', 'stats.html'] as const
+const ALLOWED_SERVER_TOP_ENTRIES = [
+  'README.md',
+  'common',
+  'game',
+  'index.ts',
+  'mem',
+  'net',
+  'prng.ts',
+  'tables',
+  'va-trace-113c.ts',
+] as const
 const RETIRED_SERVER_SUBPATHS = [
-  'engine/engine.ts',
-  'engine/combat.ts',
-  'scene/skill-caster.ts',
-  'scene/weapon-combat.ts',
+  'ai',
+  'combat',
+  'engine',
+  'engine.ts',
+  'items',
+  'loopback-adapter.ts',
+  'net/aoi.ts',
+  'net/party.ts',
+  'net/session.ts',
+  'net/trade-manager-113c.ts',
+  'room-host.ts',
+  'route2',
+  'save',
   'scene',
+  'skills',
+  'world',
 ] as const
 
 const ALLOWED_MODULE_TARGETS: Record<string, ReadonlySet<string>> = {
   common: new Set(['common']),
   netproto: new Set(['netproto']),
-  'd2kern-113c': new Set(['common', 'netproto', 'd2kern-113c']),
-  server: new Set(['common', 'netproto', 'd2kern-113c', 'server']),
+  server: new Set(['server']),
+  'server-host': new Set(['common', 'netproto', 'server', 'server-host']),
   client: new Set(['common', 'netproto', 'client']),
   baker: new Set(['common', 'baker']),
 }
@@ -138,8 +162,8 @@ function checkNoDynamicImportBypasses(files: readonly string[]): string[] {
   return dynamicViolations
 }
 
-describe('Architectural Boundaries & 5-Module + Plugin Isolation (Rules 1â€“12 â€” Zero Whitelist Exceptions)', () => {
-  it('Rule 1: src/ contains ONLY the 5 canonical module directories (common, netproto, server, client, baker)', () => {
+describe('Architectural Boundaries & 5-Module + Plugin + Realm-Server Isolation (Rules 1â€“13 â€” Zero Whitelist Exceptions)', () => {
+  it('Rule 1: src/ contains ONLY the 6 canonical module directories (baker, client, common, netproto, server, server-host)', () => {
     const entries = readdirSync(SRC_DIR).sort()
     expect(entries).toEqual([...CANONICAL_MODULES].sort())
     for (const entry of entries) {
@@ -147,7 +171,7 @@ describe('Architectural Boundaries & 5-Module + Plugin Isolation (Rules 1â€“12 â
     }
   })
 
-  it('Rule 2: enforces strict acyclic module dependency DAG across common, netproto, server, client, and baker (0 exceptions)', () => {
+  it('Rule 2: enforces strict acyclic module dependency DAG across common, netproto, server (hermetically sealed 1.13c kernel), server-host, client, and baker (0 exceptions)', () => {
     const violations: string[] = []
     for (const modName of CANONICAL_MODULES) {
       const files = collectTsFiles(resolve(SRC_DIR, modName))
@@ -173,8 +197,8 @@ describe('Architectural Boundaries & 5-Module + Plugin Isolation (Rules 1â€“12 â
     expect(violations).toEqual([])
   })
 
-  it('Rule 3: common, netproto, d2kern-113c, server, and client never import node:* builtins or Node globals (0 exceptions)', () => {
-    const browserAndSimModules = ['common', 'netproto', 'd2kern-113c', 'server', 'client'] as const
+  it('Rule 3: common, netproto, server, server-host, and client never import node:* builtins or Node globals (0 exceptions)', () => {
+    const browserAndSimModules = ['common', 'netproto', 'server', 'server-host', 'client'] as const
     const violations: string[] = []
     for (const modName of browserAndSimModules) {
       for (const file of collectTsFiles(resolve(SRC_DIR, modName))) {
@@ -194,8 +218,8 @@ describe('Architectural Boundaries & 5-Module + Plugin Isolation (Rules 1â€“12 â
     expect(violations).toEqual([])
   })
 
-  it('Rule 4: common, netproto, d2kern-113c, and server are strictly deterministic (zero Math.random, Date.now, performance.now) and zero DOM globals (0 exceptions)', () => {
-    const pureModules = ['common', 'netproto', 'd2kern-113c', 'server'] as const
+  it('Rule 4: common, netproto, server, and server-host are strictly deterministic (zero Math.random, Date.now, performance.now) and zero DOM globals (0 exceptions)', () => {
+    const pureModules = ['common', 'netproto', 'server', 'server-host'] as const
     const violations: string[] = []
     for (const modName of pureModules) {
       for (const file of collectTsFiles(resolve(SRC_DIR, modName))) {
@@ -229,12 +253,12 @@ describe('Architectural Boundaries & 5-Module + Plugin Isolation (Rules 1â€“12 â
     expect(violations).toEqual([])
   })
 
-  it('Rule 6: every import from src/{common,d2kern-113c,server,client,baker}/** and tools/** into src/netproto/ resolves specifically to src/netproto/index.ts', () => {
+  it('Rule 6: every import from src/{common,server,server-host,client,baker}/** and tools/** into src/netproto/ resolves specifically to src/netproto/index.ts', () => {
     const netprotoDir = resolve(SRC_DIR, 'netproto')
     const netprotoIndex = resolve(netprotoDir, 'index.ts')
     const violations: string[] = []
     const filesToCheck = [
-      ...(['common', 'd2kern-113c', 'server', 'client', 'baker'] as const).flatMap((m) =>
+      ...(['common', 'server', 'server-host', 'client', 'baker'] as const).flatMap((m) =>
         collectTsFiles(resolve(SRC_DIR, m)),
       ),
       ...collectTsFiles(TOOLS_DIR),
@@ -271,9 +295,12 @@ describe('Architectural Boundaries & 5-Module + Plugin Isolation (Rules 1â€“12 â
     expect(indexHtml).not.toContain('/src/client/main.ts')
     expect(indexHtml).not.toContain('/plugins/index.ts')
 
-    // 2. play.html is the game client entry composing /src/client/main.ts and /plugins/index.ts
+    // 2. play.html is the game client entry composing /src/server-host/loopback-adapter.ts, /src/client/main.ts, and /plugins/index.ts
     expect(existsSync(resolve(ROOT_DIR, 'play.html'))).toBe(true)
     const playHtml = readFileSync(resolve(ROOT_DIR, 'play.html'), 'utf8')
+    expect(playHtml).toContain('/src/server-host/loopback-adapter.ts')
+    expect(playHtml).not.toContain('/src/server/')
+    expect(playHtml).not.toContain('/src/d2kern-113c/')
     expect(playHtml).toContain('/src/client/main.ts')
     expect(playHtml).toContain('/plugins/index.ts')
     expect(playHtml).toContain('D2Exocet')
@@ -497,46 +524,214 @@ describe('Architectural Boundaries & 5-Module + Plugin Isolation (Rules 1â€“12 â
     expect(discoveredHtmlPages).toContain('kill-stats')
   })
 
-  it('Rule 11: legacy split-track prototype files (engine/engine.ts, engine/combat.ts, scene/skill-caster.ts, scene/weapon-combat.ts) and src/server/scene/ remain permanently deleted', () => {
+  it('Rule 11: src/d2kern-113c and all retired legacy src/server/ subpaths remain permanently deleted, and src/server/ top-level entries match the pure 1.13c kernel whitelist', () => {
+    const oldKernDir = resolve(SRC_DIR, 'd2kern-113c')
+    expect(existsSync(oldKernDir), 'old src/d2kern-113c/ must remain deleted').toBe(false)
+    expect(existsSync(`${oldKernDir}.bak`)).toBe(false)
+    expect(existsSync(`${oldKernDir}.old`)).toBe(false)
+
+    const serverDir = resolve(SRC_DIR, 'server')
+    expect(existsSync(serverDir), 'pure kernel src/server/ must exist').toBe(true)
+    expect(existsSync(`${serverDir}.bak`)).toBe(false)
+    expect(existsSync(`${serverDir}.old`)).toBe(false)
+    expect(readdirSync(serverDir).sort()).toEqual([...ALLOWED_SERVER_TOP_ENTRIES])
+
     for (const subpath of RETIRED_SERVER_SUBPATHS) {
-      const targetPath = resolve(SRC_DIR, 'server', subpath)
-      expect(existsSync(targetPath), `src/server/${subpath} must remain deleted`).toBe(false)
+      const targetPath = resolve(serverDir, subpath)
+      expect(existsSync(targetPath), `retired legacy src/server/${subpath} must remain deleted`).toBe(false)
       expect(existsSync(`${targetPath}.bak`)).toBe(false)
       expect(existsSync(`${targetPath}.old`)).toBe(false)
     }
   })
 
-  it('Rule 12: src/d2kern-113c/** has zero .sort()/.toSorted() calls and zero server/ path strings or imports (raw text incl. comments, 0 exceptions)', () => {
+  it('Rule 12: src/server/** (pure 1.13c kernel) has zero .sort()/.toSorted() calls and zero d2kern-113c/, server-host/, or retired legacy src/server/* path strings or imports (raw text incl. comments, 0 exceptions)', () => {
     // Detector self-check (negative + positive controls): the rule must fire on known-bad snippets and
-    // must not fire on benign identifiers, so a broken regex cannot turn this rule into a no-op.
+    // must not fire on benign pure-kernel identifiers/headers, so a broken regex cannot turn this rule into a no-op.
     expect(findKernPurityViolations113c('x.ts', 'a.sort((p, q) => p - q)').length).toBe(1)
     expect(findKernPurityViolations113c('x.ts', 'const b = a.toSorted()').length).toBe(1)
     expect(findKernPurityViolations113c('x.ts', 'xs . sort ()').length).toBe(1)
     expect(findKernPurityViolations113c('x.ts', 'const o = arr["sort"]').length).toBe(1)
-    expect(findKernPurityViolations113c('x.ts', "import { y } from '../../server/sim/y.ts'").length).toBeGreaterThan(0)
-    expect(findKernPurityViolations113c('x.ts', "const m = await import('../server/x.ts')").length).toBeGreaterThan(0)
+    expect(findKernPurityViolations113c('x.ts', "import { y } from '../../d2kern-113c/game/y.ts'").length).toBeGreaterThan(0)
+    expect(findKernPurityViolations113c('x.ts', '// see src/d2kern-113c/game/x.ts').length).toBeGreaterThan(0)
+    expect(findKernPurityViolations113c('x.ts', "import { h } from '../../server-host/loopback-adapter.ts'").length).toBeGreaterThan(0)
+    expect(findKernPurityViolations113c('x.ts', '// see src/server-host/d2gs-kernel-bridge-113c.ts').length).toBeGreaterThan(0)
+    expect(findKernPurityViolations113c('x.ts', "const m = await import('../../server/engine/x.ts')").length).toBeGreaterThan(0)
     expect(findKernPurityViolations113c('x.ts', '// see src/server/engine for the old path').length).toBe(1)
+    expect(findKernPurityViolations113c('x.ts', '// see src/server/skills/foo.ts or src/server/items/bar.ts').length).toBe(1)
+    expect(findKernPurityViolations113c('x.ts', '// @file src/server/game/c2s-dispatch-113c.ts').length).toBe(0)
     expect(findKernPurityViolations113c('x.ts', 'const sorted = 1; resort(); x.sortKey; serverMode = 1').length).toBe(0)
     expect(findKernPurityViolations113c('x.ts', '// server-mode wire framing, bucket is sorted descending').length).toBe(0)
 
-    const kernFiles = collectTsFiles(resolve(SRC_DIR, 'd2kern-113c'))
-    expect(kernFiles.length).toBeGreaterThan(10)
+    const kernFiles = collectTsFiles(resolve(SRC_DIR, 'server'))
+    expect(kernFiles.length).toBeGreaterThan(150)
     const violations = kernFiles.flatMap((f) =>
       findKernPurityViolations113c(relative(ROOT_DIR, f).replace(/\\/g, '/'), readFileSync(f, 'utf8')),
     )
     expect(violations).toEqual([])
   })
+
+  it('Rule 13: realm-server/** (AST-audited) may ONLY import node:*, approved external packages (ws), src/server-host/index.ts, src/netproto/index.ts, or relative .ts paths within realm-server/**; strictly erasable TS; src/** and plugins/** never import realm-server/**; zero tests or dynamic import bypasses', () => {
+    expect(existsSync(REALM_SERVER_DIR), 'realm-server/ directory must exist').toBe(true)
+    const realmSourceExts = ['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs'] as const
+    const allRealmFiles = collectAllFiles(REALM_SERVER_DIR)
+    const realmCodeFiles = allRealmFiles.filter((f) => realmSourceExts.some((ext) => f.endsWith(ext)))
+    expect(realmCodeFiles.length).toBeGreaterThan(0)
+
+    const paramPropKinds = new Set<ts.SyntaxKind>([
+      ts.SyntaxKind.PublicKeyword,
+      ts.SyntaxKind.PrivateKeyword,
+      ts.SyntaxKind.ProtectedKeyword,
+      ts.SyntaxKind.ReadonlyKeyword,
+    ])
+
+    const inspectAstImports = (
+      file: string,
+      checkErasable: boolean,
+    ): { readonly specifiers: string[]; readonly extraViolations: string[] } => {
+      const relFile = relative(ROOT_DIR, file).replace(/\\/g, '/')
+      const text = readFileSync(file, 'utf8')
+      const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
+      const specifiers: string[] = []
+      const extraViolations: string[] = []
+      const visit = (node: ts.Node) => {
+        if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+          specifiers.push(node.moduleSpecifier.text)
+        } else if (
+          ts.isExportDeclaration(node) &&
+          node.moduleSpecifier !== undefined &&
+          ts.isStringLiteral(node.moduleSpecifier)
+        ) {
+          specifiers.push(node.moduleSpecifier.text)
+        } else if (
+          ts.isCallExpression(node) &&
+          node.expression.kind === ts.SyntaxKind.ImportKeyword
+        ) {
+          // Handles both 1-arg `import(spec)` and 2-arg `import(spec, { with: ... })`
+          const firstArg = node.arguments[0]
+          if (firstArg !== undefined && ts.isStringLiteral(firstArg)) {
+            specifiers.push(firstArg.text)
+          } else {
+            extraViolations.push(
+              `${relFile}: non-literal dynamic import(${firstArg?.getText(sf) ?? ''})`,
+            )
+          }
+        } else if (
+          ts.isImportTypeNode(node) &&
+          ts.isLiteralTypeNode(node.argument) &&
+          ts.isStringLiteral(node.argument.literal)
+        ) {
+          specifiers.push(node.argument.literal.text)
+        } else if (ts.isImportEqualsDeclaration(node)) {
+          if (
+            ts.isExternalModuleReference(node.moduleReference) &&
+            ts.isStringLiteral(node.moduleReference.expression)
+          ) {
+            specifiers.push(node.moduleReference.expression.text)
+          }
+          if (checkErasable) {
+            extraViolations.push(`${relFile}: non-erasable import= declaration`)
+          }
+        }
+        if (checkErasable) {
+          if (ts.isEnumDeclaration(node)) {
+            extraViolations.push(`${relFile}: non-erasable enum '${node.name.text}'`)
+          } else if (ts.isModuleDeclaration(node)) {
+            extraViolations.push(`${relFile}: non-erasable namespace/module '${node.name.getText(sf)}'`)
+          } else if (ts.isExportAssignment(node) && node.isExportEquals) {
+            extraViolations.push(`${relFile}: non-erasable export= assignment`)
+          } else if (
+            ts.isParameter(node) &&
+            node.modifiers !== undefined &&
+            node.modifiers.some((mod) => paramPropKinds.has(mod.kind))
+          ) {
+            extraViolations.push(
+              `${relFile}: non-erasable constructor parameter property '${node.name.getText(sf)}'`,
+            )
+          }
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(sf)
+      return { specifiers, extraViolations }
+    }
+
+    const violations: string[] = []
+    for (const file of realmCodeFiles) {
+      const relFile = relative(ROOT_DIR, file).replace(/\\/g, '/')
+      const { specifiers, extraViolations } = inspectAstImports(file, true)
+      violations.push(...extraViolations)
+      for (const spec of specifiers) {
+        if (spec.startsWith('node:') || ALLOWED_REALM_SERVER_PACKAGES.has(spec)) {
+          continue
+        }
+        if (!spec.startsWith('.')) {
+          violations.push(`${relFile}: unapproved external import '${spec}'`)
+          continue
+        }
+        if (!spec.endsWith('.ts')) {
+          violations.push(`${relFile}: relative import '${spec}' must include explicit '.ts' extension`)
+          continue
+        }
+        const targetAbs = resolve(dirname(file), spec)
+        const targetRel = relative(ROOT_DIR, targetAbs).replace(/\\/g, '/')
+        const isWithinRealmServer = targetRel.startsWith('realm-server/')
+        const isServerHostBarrel = targetRel === 'src/server-host/index.ts'
+        const isNetprotoBarrel = targetRel === 'src/netproto/index.ts'
+        if (!isWithinRealmServer && !isServerHostBarrel && !isNetprotoBarrel) {
+          violations.push(
+            `${relFile}: forbidden import '${spec}' -> '${targetRel}' (allowed: realm-server/**/*.ts, src/server-host/index.ts, src/netproto/index.ts, node:*, ws)`,
+          )
+        }
+      }
+    }
+
+    // Strict one-way dependency: src/** and plugins/** must NEVER import realm-server/** (AST scan).
+    for (const file of [...collectTsFiles(SRC_DIR), ...collectTsFiles(PLUGINS_DIR)]) {
+      const relFile = relative(ROOT_DIR, file).replace(/\\/g, '/')
+      const { specifiers } = inspectAstImports(file, false)
+      for (const spec of specifiers) {
+        if (spec.includes('realm-server')) {
+          violations.push(`${relFile}: forbidden import specifier referencing realm-server '${spec}'`)
+          continue
+        }
+        if (!spec.startsWith('.')) continue
+        const targetRel = relative(ROOT_DIR, resolve(dirname(file), spec)).replace(/\\/g, '/')
+        if (targetRel === 'realm-server' || targetRel.startsWith('realm-server/')) {
+          violations.push(`${relFile}: forbidden import into realm-server ('${spec}' -> '${targetRel}')`)
+        }
+      }
+    }
+
+    expect(violations).toEqual([])
+
+    const testFilesInRealm = allRealmFiles
+      .map((f) => relative(ROOT_DIR, f).replace(/\\/g, '/'))
+      .filter((f) => f.endsWith('.test.ts') || f.endsWith('.spec.ts') || f.includes('__tests__'))
+    expect(testFilesInRealm).toEqual([])
+    expect(checkNoDynamicImportBypasses(realmCodeFiles)).toEqual([])
+  })
 })
+
+const RETIRED_LEGACY_SERVER_PATH_RE =
+  /(?:^|[^A-Za-z0-9_])(?:src\/)?server\/(?:engine|skills|ai|items|combat|world|save|route2|scene)(?:\/|\.ts\b|\b)|(?:^|[^A-Za-z0-9_])(?:src\/)?server\/(?:loopback-adapter\.ts|room-host\.ts|net\/(?:aoi|party|session|trade-manager-113c)\.ts)\b/
 
 function findKernPurityViolations113c(relFile: string, source: string): string[] {
   const v: string[] = []
   if (/\.\s*(?:sort|toSorted)\s*\(/.test(source)) v.push(`${relFile}: forbidden .sort()/.toSorted()`)
   if (/\[\s*['"`](?:sort|toSorted)['"`]\s*\]/.test(source)) v.push(`${relFile}: forbidden ['sort'] access`)
-  if (/(?:^|[^A-Za-z0-9_])src\/server\b|['"`][^'"`\n]*\bserver\//.test(source)) {
-    v.push(`${relFile}: server/ path string`)
+  if (/(?:^|[^A-Za-z0-9_])(?:src\/d2kern-113c\b|d2kern-113c\/)/.test(source)) {
+    v.push(`${relFile}: stale d2kern-113c path string`)
+  }
+  if (/(?:^|[^A-Za-z0-9_])(?:src\/server-host\b|server-host\/)/.test(source)) {
+    v.push(`${relFile}: forbidden server-host path string`)
+  }
+  if (RETIRED_LEGACY_SERVER_PATH_RE.test(source)) {
+    v.push(`${relFile}: retired legacy src/server/* path string`)
   }
   for (const spec of extractImportSpecifiers(source)) {
-    if (/(^|\/)server(\/|$)/.test(spec)) v.push(`${relFile}: import '${spec}' into server`)
+    if (/(^|\/)d2kern-113c(\/|$)/.test(spec)) v.push(`${relFile}: import '${spec}' into d2kern-113c`)
+    if (/(^|\/)server-host(\/|$)/.test(spec)) v.push(`${relFile}: import '${spec}' into server-host`)
+    if (RETIRED_LEGACY_SERVER_PATH_RE.test(spec)) v.push(`${relFile}: import '${spec}' into retired legacy server`)
   }
   return v
 }

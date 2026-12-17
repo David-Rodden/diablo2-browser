@@ -2,9 +2,9 @@
  * Diablo II v1.13c `D2Game.dll` Binary Disassembly Verification Suite (Wave 10: +108 VAs).
  *
  * Audits and verifies 108 `D2Game.dll` (`0x6FC20000`) closure functions across:
- * - `k2w1-laneB-sunit-spawn` (`src/d2kern-113c/game/k2-sunit-spawn-w1-113c.ts`, 36 functions)
- * - `k2w6-b2` (`src/d2kern-113c/game/k2-w6b2-113c.ts`, 36 functions)
- * - `k2w7-b4` (`src/d2kern-113c/game/k2-w7b4-113c.ts`, 36 functions)
+ * - `k2w1-laneB-sunit-spawn` (`src/server/game/k2-sunit-spawn-w1-113c.ts`, 36 functions)
+ * - `k2w6-b2` (`src/server/game/k2-w6b2-113c.ts`, 36 functions)
+ * - `k2w7-b4` (`src/server/game/k2-w7b4-113c.ts`, 36 functions)
  *
  * Enforces:
  * 1. Exact PE32 `.text` machine-code leading/trailing opcode & size verification in `D2Game.dll`.
@@ -22,27 +22,27 @@ import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
   DATATABLES_OFF_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   INVENTORY_AllocInventory113c,
   INVENTORY_GetCursorItem113c,
   INVENTORY_LinkItemToInventoryList113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   DRLGWARP_TestRoomTileBit113c,
   ITEMS_SetInvPage113c,
   ITEMS_SetItemFlag113c,
   ITEMS_SetItemQuality113c,
   ITEMS_SetOrClearCommandFlags113c,
-} from '../../../src/d2kern-113c/common/items.ts'
+} from '../../../src/server/common/items.ts'
 import {
   QUESTRECORD_AllocRecord113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
+} from '../../../src/server/common/quest-record.ts'
 import {
   SGPT_EXPERIENCE_TXT_PTR_VA_113C,
   SKILLS_AddSkillToUnit113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/skills.ts'
 import {
   STATES_ToggleState113c,
   STATLIST_AllocList113c,
@@ -53,12 +53,12 @@ import {
   STATLIST_MergeStatLists113c,
   STATLIST_SetStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   DATATABLES_LEVELS_TXT_COUNT_OFF_113C,
   DATATABLES_LEVELS_TXT_PTR_OFF_113C,
-} from '../../../src/d2kern-113c/common/waypoint.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/common/waypoint.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
 import {
   ACT3Q0_MarkWandererSeenCallback113c,
   ACT3Q0_StatusFilter113c,
@@ -96,7 +96,7 @@ import {
   SKILLS_DivideValueByMonLvlHp113c,
   SKILLS_SrvSt18_ReturnOne113c,
   SUNIT_CanTargetOwnPetWithSkill113c,
-} from '../../../src/d2kern-113c/game/k2-sunit-spawn-w1-113c.ts'
+} from '../../../src/server/game/k2-sunit-spawn-w1-113c.ts'
 import {
   ACT1Q3_SpawnCairnStonePortalLightning_6FC85E90_113c,
   ACT2Q2_Callback_UnitDropOrDestroyHoradricItem_6FCE23C0_113c,
@@ -134,7 +134,7 @@ import {
   SKILLS_SrvDo_MonsterSmiteAndProgressiveCharge_6FCD6790_113c,
   SKILLS_SrvDo_SpawnChargeScaledScatteredProjectiles_6FCB4DC0_113c,
   SKILLS_SrvDo_SpawnChargedProjectileAtTarget_6FCB2230_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b2-113c.ts'
+} from '../../../src/server/game/k2-w6b2-113c.ts'
 import {
   ACT2Q1_OnRadamentKilled_6FCE7540_113c,
   ACT2Q6_OnDurielKilled_6FCE97D0_113c,
@@ -172,13 +172,14 @@ import {
   PLAYERSAVE_WriteSaveFileBuffer_6FD0C7F0_113c,
   PLRTRADE_RemoveTradeItemToCursorAndResetAccept_6FC91330_113c,
   SUNITDMG_GrantExpToPlayerOrHireling_6FCFE870_113c,
-} from '../../../src/d2kern-113c/game/k2-w7b4-113c.ts'
+} from '../../../src/server/game/k2-w7b4-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+  SUNIT_SetMonsterAlignmentState113c,
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2ItemsTxt,
   D2ItemsTxt_SIZE,
@@ -189,14 +190,14 @@ import {
   D2MonLvlTxt_SIZE,
   D2MonStats2Txt_SIZE,
   D2ObjectsTxt_SIZE,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   SGPT_INVENTORY_TXT_MAX_VA,
   SGPT_INVENTORY_TXT_PTR_VA,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
-import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/d2kern-113c/tables/item-tbls-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
+import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/server/tables/item-tbls-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -893,24 +894,28 @@ describe('K2 Disassembly Verification Wave 10 (+108 D2Game.dll v1.13c VAs)', () 
     expect(ITEMS_DispatchCommandFlagPacketsToClient_6FCBB630_113c(m, itFlag40, pPlayer, pClient)).toBe(1)
 
     // Fix #2 (0x6FCC7C20): Death Sentry searches corpses around pTarget (NOT trap pUnit).
-    // Trap at (60, 80), target at (61, 80) (dist 1 from trap), corpse at (70, 83) (dist ~9.5 <= 10 from target, ~10.4 > 10 from trap).
-    const { pMonster: trap, pAiGen: trapAiGen, pAiCtrl: trapAiCtrl } = allocMonster(
+    // Trap at (72, 80), target at (73, 80) (dist 1 from trap), corpse at (82, 83) (dist ~9.5 <= 10 from target, ~10.4 > 10 from trap)
+    // — all inside pRoom's [70..109] collision grid so 0x6FCD1820's [esp+0x44] 0x04 LOS raycast succeeds.
+    const { pMonster: trap, pMonData: trapMonData, pAiGen: trapAiGen, pAiCtrl: trapAiCtrl } = allocMonster(
       m,
       pGame,
       20,
       2010,
-      60,
+      72,
       80,
       pRoom,
     )
-    const { pMonster: targetMon } = allocMonster(m, pGame, 21, 2011, 61, 80, pRoom)
-    const { pMonster: corpseMon } = allocMonster(m, pGame, 22, 2012, 70, 83, pRoom)
+    allocMonster(m, pGame, 21, 2011, 73, 80, pRoom)
+    const { pMonster: corpseMon } = allocMonster(m, pGame, 22, 2012, 82, 83, pRoom)
     // Wire trap's summon owner (pPlayer guid 1001, type 0) so AI_UpdateSummonOwnerTownAndChargeCounter passes
     m.setU32((trapAiGen + 0x2c) >>> 0, 1001)
     m.setU32((trapAiGen + 0x30) >>> 0, 0)
-    // Player-aligned trap (state 17 -> alignment 2) targeting hostile monster (alignment 0)
-    STATES_ToggleState113c(m, trap, 17, 1)
-    m.setU32((trap + 0x94) >>> 0, targetMon)
+    // Player-aligned trap targeting hostile monster (alignment 0). Alignment lives in the state
+    // `0x69` sub-list's stat `0xAC` (`D2Common 0x6FD891F0`); state 17 is `innersight`, not alignment.
+    SUNIT_SetMonsterAlignmentState113c(m, trap, 2, 0)
+    // Switch-AI monster target (D2Game:0x6FCD1820 state=2 -> monster hash +0x1320, guid=2011)
+    m.setU32((trapMonData + 0x34) >>> 0, 2011)
+    m.setU32((trapMonData + 0x38) >>> 0, 2)
     m.setU32((corpseMon + 0x10) >>> 0, 0x0c)
     m.setU8((pMonStats2Txt + 22 * D2MonStats2Txt_SIZE + 0x04) >>> 0, 0x80)
     // Configure trap skill1 = 276 (Death Sentry CE) with param3=24, param4=0 -> ceRadius = 12
@@ -1008,12 +1013,14 @@ describe('K2 Disassembly Verification Wave 10 (+108 D2Game.dll v1.13c VAs)', () 
     expect(meleeHits.has('D2Game:0x6FCFE5A0')).toBe(true)
 
     // Fix #7 (0x6FCA51E0): Calls diff-verified AI_ApproachTarget113c (0x6FD12540) instead of private stand-in
-    const { pMonster: skirMon, pAiCtrl: skirAiCtrl } = allocMonster(m, pGame, 27, 2050, 95, 80, pRoom)
+    const { pMonster: skirMon, pMonData: skirMonData, pAiCtrl: skirAiCtrl } = allocMonster(m, pGame, 27, 2050, 95, 80, pRoom)
     const skirRec = (pMonStatsTxt + 27 * 0x1a8) >>> 0
     m.setU16((skirRec + 0x56) >>> 0, 100) // aip1 = 100%
     m.setU16((skirRec + 0x5c) >>> 0, 5) // aip2
     m.setU16((skirRec + 0x62) >>> 0, 100) // aip3
-    m.setU32((skirMon + 0x94) >>> 0, pPlayer)
+    // Switch-AI player target (D2Game:0x6FCD1820 state=1 -> player hash +0x1120, guid=1001)
+    m.setU32((skirMonData + 0x34) >>> 0, 1001)
+    m.setU32((skirMonData + 0x38) >>> 0, 1)
     const pSkirParam = m.alloc(0x30) >>> 0
     m.setU32(pSkirParam, skirAiCtrl)
     m.setU32((pSkirParam + 0x1c) >>> 0, skirRec)
@@ -1386,6 +1393,11 @@ describe('K2 Disassembly Verification Wave 10 (+108 D2Game.dll v1.13c VAs)', () 
       MONAI_StationaryMeleeWithin25ThinkA_6FCC8270_113c(m, pGame, mon, pAiParam)
       MONAI_StationaryMeleeWithin25ThinkB_6FCC8350_113c(m, pGame, mon, pAiParam)
       expect(ITEMS_UseAntidoteOrThawingCurePotion_6FCCF370_113c(m, pGame, plr, itm, 0, 80, 80, 0)).toBe(0)
+      // Restore mon's path target after the AI think calls above ran MONSTER_StartMode113c
+      // (D2Game:0x6FC95ECB..0x6FC95EDB updates pPath->pTargetUnit via PATH_SetTargetUnit/Pos).
+      m.setU32((monPath + 0x58) >>> 0, plr)
+      m.setU32((monPath + 0x5c) >>> 0, 0)
+      m.setU32((monPath + 0x60) >>> 0, 5001)
       expect(SKILLS_SrvDo_MonsterOrFeralRageMeleeHit_6FCD41B0_113c(m, pGame, mon, 1, 1)).toBe(1)
       expect(SKILLS_SrvDo_MonsterSmiteAndProgressiveCharge_6FCD6790_113c(m, pGame, mon, 1, 1)).toBe(0)
       expect(ACT4Q3_PropagateQuestCompletionToPartyCallback_6FCDA490_113c(m, pGame, plr, 0)).toBe(0)

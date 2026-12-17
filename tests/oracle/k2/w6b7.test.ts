@@ -3,19 +3,19 @@ import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
   D2CommonAssertError,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/common/inline-helpers.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   STATLIST_CreateEx113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { D2GAME_PARTY_SetPlayerRelationState113c } from '../../../src/d2kern-113c/game/boot-init-gap-b-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { D2GAME_PARTY_SetPlayerRelationState113c } from '../../../src/server/game/boot-init-gap-b-113c.ts'
 import {
   PARTY_GetPlayerRelationState113c,
   PARTY_TestPlayerRelationFlags113c,
-} from '../../../src/d2kern-113c/game/k2-sunit-spawn-w1-113c.ts'
-import * as w6b7Exports from '../../../src/d2kern-113c/game/k2-w6b7-113c.ts'
+} from '../../../src/server/game/k2-sunit-spawn-w1-113c.ts'
+import * as w6b7Exports from '../../../src/server/game/k2-w6b7-113c.ts'
 import {
   OBJECTS_ApplyTrapDamageToTarget_6FD142D0_113c,
   PACKET_ProcessChatOrWhisperMessage_6FCEDBB0_113c,
@@ -28,8 +28,8 @@ import {
   PARTY_UpdateMuteFlag02AndSyncRoster_6FD10EE0_113c,
   PARTY_UpdateRelationFlagAndSyncRoster_6FD10C60_113c,
   PARTY_UpdateSquelchFlag04AndSyncRoster_6FD10E80_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b7-113c.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/k2-w6b7-113c.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function writeCString(m: SparseMemory113c, ptr: number, text: string): void {
   for (let i = 0; i < text.length; i++) {

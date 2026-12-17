@@ -224,6 +224,7 @@ describe('Issue #940 — HUD sync event grading, hudRevision, and O(1) container
       stat: 72,
       value: 7,
       param: 0,
+      flag: 1,
     })
     expect(hudManager.inventory.gridItems).not.toBe(gridItemsRef1)
     expect(hudManager.inventory.gridItems[0]!.item.durability?.current).toBe(7)

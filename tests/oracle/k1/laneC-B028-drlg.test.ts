@@ -11,8 +11,8 @@ import {
   OUTDOORS_VERTEX_DY_VA,
   SGPT_CUBEMAIN_RECS_VA,
   SGPT_CUBEMAIN_TXT_VA,
-} from '../../../src/d2kern-113c/common/drlg/drlg-ver.ts';
-import { DRLGMAZE_HasMapDS1113c } from '../../../src/d2kern-113c/common/drlg/maze.ts';
+} from '../../../src/server/common/drlg/drlg-ver.ts';
+import { DRLGMAZE_HasMapDS1113c } from '../../../src/server/common/drlg/maze.ts';
 import {
   D2CMP_10027_GetTileRarity113c,
   D2CMP_10051_GetTileFlags113c,
@@ -25,8 +25,8 @@ import {
   DRLGROOMTILE_InitRoofTileData113c,
   DRLGROOMTILE_InitTileData113c,
   DRLGROOMTILE_ReallocRoofTiles113c,
-} from '../../../src/d2kern-113c/common/drlg/room-tile.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/drlg/room-tile.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;

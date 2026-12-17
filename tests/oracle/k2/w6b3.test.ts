@@ -45,9 +45,9 @@ import {
   PACKET_SrvMercMoveToUnit_6FCED3D0_113c,
   PLAYER_SyncClientLifeManaStaminaGoldAndCoords_6FCEC030_113c,
   SUNIT_CancelPlayerUnitInteraction_6FD00BF0_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b3-113c';
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory';
+} from '../../../src/server/game/k2-w6b3-113c';
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory';
 
 function createBaseMemory() {
   const m = new SparseMemory113c();

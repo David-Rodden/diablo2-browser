@@ -151,6 +151,7 @@ describe('Issue #866 — S2C 0x77 0x11 Close Stash (D2Client 0x6fb09ed0 / D2Game
     const decoded = decode0x77ButtonActions(raw)
     expect(decoded).toEqual({
       type: 'Trade',
+      source: 0x77,
       action: 0x11,
     })
 

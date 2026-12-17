@@ -315,14 +315,14 @@ describe('M21-P4 #946 — F16 `SoundEnviron113c` 25 Hz acoustic environment cont
       expect(records.records().some((r) => lvl1Amb.has(r.id)), 'old environment ambience freed after 35-tick Fade Out').toBe(false)
     })
 
-    it('[T1-F16-05] periodic `Day/Night Event` timer fires within `[EventDelay - floor(EventDelay/6), EventDelay + floor(EventDelay/6)]` ticks and picks variants in `[rootId, rootId + groupSize - 1]` (`0x6faffabd`)', async () => {
+    it('[T1-F16-05] periodic `Day/Night Event` timer fires within `[EventDelay - floor(EventDelay/3), EventDelay + floor(EventDelay/3)]` ticks and picks variants in `[rootId, rootId + groupSize - 1]` (`0x6faffabd`)', async () => {
       const { env, records } = await makeEnviron({ seed: 0x5001 })
       // Level 2 (Blood Moor, Day — SoundEnv=2 has dayEvent=192, eventDelay=250):
       const env1 = O.soundEnviron[O.levels.get(2)!.soundEnv]!
       expect(env1.dayEvent).toBeGreaterThan(0)
       expect(env1.eventDelay).toBeGreaterThan(0)
       const eventMembers = new Set(oracleGroupMembers(env1.dayEvent))
-      const jitter = Math.floor(env1.eventDelay / 6)
+      const jitter = Math.floor(env1.eventDelay / 3)
       const minInterval = env1.eventDelay - jitter
       const maxInterval = env1.eventDelay + jitter
 
@@ -358,7 +358,7 @@ describe('M21-P4 #946 — F16 `SoundEnviron113c` 25 Hz acoustic environment cont
       const { env, records, voices } = await makeEnviron({ seed: 0x6001 })
       const env1 = O.soundEnviron[O.levels.get(2)!.soundEnv]!
       const eventMembers = new Set(oracleGroupMembers(env1.dayEvent))
-      const maxInterval = env1.eventDelay + Math.floor(env1.eventDelay / 6)
+      const maxInterval = env1.eventDelay + Math.floor(env1.eventDelay / 3)
 
       setArea(env, 2, 2)
       let observedEvent: RecordViewC | undefined

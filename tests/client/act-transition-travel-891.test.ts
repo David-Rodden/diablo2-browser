@@ -45,12 +45,12 @@ describe('Issue #891 — Act Transition Travel Reliability & 1.13c Parity', () =
     expect(session.world.canGoToAct(1)).toBe(false)
     expect(session.world.canGoToAct(2)).toBe(false)
 
-    // Receive S2C 0x61 CanGoToAct (act=2)
-    session.handleServerEvent({ type: 'CanGoToAct', act: 2 })
+    // Receive S2C 0x61 PlayCutscene (cutsceneId=2, D2Client.dll 0x6fb5f940 -> 0x6fb399a0):
+    // cutscene playback MUST NOT grant act-travel authorization (travel is quest-gated only).
+    session.handleServerEvent({ type: 'CanGoToAct', act: 2, cutsceneId: 2 })
 
-    // World state updated
-    expect(session.world.canGoToAct(1)).toBe(true)
-    expect(session.world.canGoToAct(2)).toBe(true)
+    expect(session.world.canGoToAct(1)).toBe(false)
+    expect(session.world.canGoToAct(2)).toBe(false)
 
     // Client sent C2S 0x48 CancelController to clear pPlayerData->bBusy on server
     const sent = session.getSentCommands()

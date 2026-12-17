@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { STATES_CheckState113c, STATLIST_GetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import { UNITS_GetX113c, UNITS_GetY113c } from '../../../src/d2kern-113c/common/unit.ts'
-import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+import { STATES_CheckState113c, STATLIST_GetUnitStat113c } from '../../../src/server/common/statlist.ts'
+import { UNITS_GetX113c, UNITS_GetY113c } from '../../../src/server/common/unit.ts'
+import { D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
 import {
   fogCompressPacket113c,
   frameServerPacket113c,
-} from '../../../src/d2kern-113c/net/packet-sink.ts'
+} from '../../../src/server/net/packet-sink.ts'
 import {
   D2gsAdapter,
   D2gsS2cFramer,
@@ -25,7 +25,7 @@ import {
 import {
   D2GS_KERNEL_FRAME_MS_113C,
   D2gsKernelBridge113c,
-} from '../../../src/server/net/d2gs-kernel-bridge-113c.ts'
+} from '../../../src/server-host/d2gs-kernel-bridge-113c.ts'
 
 describe('[K5] ByteStream <-> d2kern-113c D2gsKernelBridge113c', () => {
   it('completes full [0xAF, 0x01] -> 0x68 -> 0x01/0x02 -> 0x6B -> 0x03..0x04 room-entry handshake into D2gsAdapter', () => {
@@ -231,7 +231,12 @@ describe('[K5] ByteStream <-> d2kern-113c D2gsKernelBridge113c', () => {
     expect(UNITS_GetY113c(bridge.m, pPlayer)).toBe(5020)
     expect(events.some((e) => e.type === 'UnitMove' && e.mode === 'walk')).toBe(true)
     expect(events.some((e) => e.type === 'UnitMove' && e.mode === 'stop')).toBe(true) // 0x0D PlayerStop upon arrival
-    expect(events.some((e) => e.type === 'WalkVerify')).toBe(true) // 0x96 WalkVerify upon arrival
+    // Authentic `D2Game.dll:0x6FC4BE20` -> `0x6FCEC030` sends `0x96 WalkVerify` when stamina
+    // changes or after `tickCounter > 3` (4 sync intervals) with `>= 2` subtile coord delta.
+    for (let i = 0; i < 100 && !events.some((e) => e.type === 'WalkVerify'); i++) {
+      bridge.stepFrame()
+    }
+    expect(events.some((e) => e.type === 'WalkVerify')).toBe(true)
 
     // 2. Send C2S `0x03 RunToLocation` via `D2gsAdapter.send` -> verifies Run mode (`0x0F`), stamina drain (`0x95`), and arrival (`0x0D`)
     events.length = 0
@@ -247,8 +252,8 @@ describe('[K5] ByteStream <-> d2kern-113c D2gsKernelBridge113c', () => {
     expect(events.some((e) => e.type === 'LifeMana' || e.type === 'WalkVerify')).toBe(true)
 
     // 3. Spawn a monster and test C2S `0x02 WalkToUnit` & `0x04 RunToUnit` over raw ByteStream
-    const mon = bridge.spawnMonsterInRoom({
-      classId: 1, // Fallen
+    const mon = bridge.createKernelMonsterInRoom({
+      classId: 1, // Skeleton (classId 1)
       x: 5052,
       y: 5032,
     })
@@ -259,7 +264,11 @@ describe('[K5] ByteStream <-> d2kern-113c D2gsKernelBridge113c', () => {
 
     conn.clientStream.write(encodeC2sMoveToUnit(true, { unitType: 1, id: mon.unitId })) // 0x04 RunToUnit
     bridge.advanceTimeMs(D2GS_KERNEL_FRAME_MS_113C * 30)
-    expect(Math.abs(UNITS_GetX113c(bridge.m, pPlayer) - 5052)).toBeLessThanOrEqual(3)
+    // RunToUnit targets the unit's live position (`PATH_SetTargetUnit`); the Skeleton's own AI may step
+    // toward the player meanwhile, so confirm the player actually advanced and stopped within melee range.
+    expect(UNITS_GetX113c(bridge.m, pPlayer)).toBeGreaterThan(5042)
+    expect(Math.abs(UNITS_GetX113c(bridge.m, pPlayer) - UNITS_GetX113c(bridge.m, mon.pMonster))).toBeLessThanOrEqual(3)
+    expect(Math.abs(UNITS_GetY113c(bridge.m, pPlayer) - UNITS_GetY113c(bridge.m, mon.pMonster))).toBeLessThanOrEqual(3)
     expect(conn.adapter.stats.protocolErrors).toBe(0)
 
     void conn.adapter.close()
@@ -280,7 +289,7 @@ describe('[K5] ByteStream <-> d2kern-113c D2gsKernelBridge113c', () => {
     const pPlayer = conn.handle.getPlayerPtr()
 
     // 1. Unit packet `0xAC AssignNpc`
-    const fallen = bridge.spawnMonsterInRoom({
+    const fallen = bridge.createKernelMonsterInRoom({
       classId: 1,
       x: 5570,
       y: 5924,
@@ -518,7 +527,7 @@ describe('[K5] ByteStream <-> d2kern-113c D2gsKernelBridge113c', () => {
       expect(uncompChunks.length).toBeGreaterThan(0)
       expect(uncompChunks[0]![0]).not.toBe(0xaf)
 
-      bridge.spawnMonsterInRoom({ classId: 1, x: 5255, y: 5245 })
+      bridge.createKernelMonsterInRoom({ classId: 1, x: 5255, y: 5245 })
       uncompClient.write(encodeC2sMove(true, { x: 5248, y: 5240 }))
       for (let f = 0; f < 20; f++) {
         bridge.stepFrame()

@@ -335,13 +335,14 @@ function isClientSkillSelectable(model: any, skillId: number, itemId = 0xfffffff
     if (
       self?.skillEntries?.has(skillId) ||
       self?.skillCharges?.has(skillId) ||
+      self?.skillQuantities?.has(skillId) ||
       model.lastEquipmentChargedSkills?.has(skillId)
     ) {
       return false
     }
   }
-  if (self?.skillCharges?.has(skillId)) {
-    const ch = self.skillCharges.get(skillId) ?? 0
+  if (self?.skillCharges?.has(skillId) || self?.skillQuantities?.has(skillId)) {
+    const ch = Math.max(self.skillCharges?.get(skillId) ?? 0, self.skillQuantities?.get(skillId) ?? 0)
     if (ch > 0) return true
     const entry = self?.skillEntries?.get(skillId)
     const eff = entry ? (entry.baseLevel ?? entry.level ?? 0) + (entry.bonus ?? 0) : 0
@@ -350,7 +351,7 @@ function isClientSkillSelectable(model: any, skillId: number, itemId = 0xfffffff
   if (self?.skillEntries?.has(skillId)) {
     const entry = self.skillEntries.get(skillId)!
     const eff = (entry.baseLevel ?? entry.level ?? 0) + (entry.bonus ?? 0)
-    const charges = self.skillCharges?.get(skillId) ?? 0
+    const charges = Math.max(self.skillCharges?.get(skillId) ?? 0, self.skillQuantities?.get(skillId) ?? 0)
     if (eff <= 0 && charges <= 0 && (itemId === undefined || itemId === 0xffffffff)) {
       return false
     }
@@ -783,6 +784,8 @@ export function clickButtonImpl(model: any, buttonId: number, complement = 0): v
     if (btn === 0x02) {
       trade.pendingModal = null
       trade.active = false
+      trade.panelOpen = false
+      trade.tradeState = 0
       trade.selfAccepted = false
       trade.partnerAccepted = false
       trade.acceptDisabled = false
@@ -790,14 +793,23 @@ export function clickButtonImpl(model: any, buttonId: number, complement = 0): v
       trade.selfGold = 0
       model.world?.containers?.clearTrade?.()
     } else if (btn === 0x03) {
+      // D2Client.dll 0x6fb0999b: target accepts incoming invitation -> [0x6fbcc2cc]=3, request dialog closed.
       trade.pendingModal = null
+      trade.panelOpen = true
+      trade.tradeState = 3
     } else if (btn === 0x04) {
       if (!trade.acceptDisabled) {
         trade.selfAccepted = true
+        trade.tradeState = trade.partnerAccepted ? 6 : 4
       }
     } else if (btn === 0x07) {
       trade.selfAccepted = false
+      trade.tradeState = trade.partnerAccepted ? 5 : 3
     } else if (btn === 0x08) {
+      // D2Client.dll 0x6fb096a8..0x6fb096b5: ignore local TradeGold updates while tradeState is 4, 5, or 6.
+      if (trade.tradeState === 4 || trade.tradeState === 5 || trade.tradeState === 6) {
+        return
+      }
       trade.selfGold = complement >>> 0
       trade.selfAccepted = false
       trade.partnerAccepted = false
@@ -1040,6 +1052,21 @@ export function closeActiveNpcPanelImpl(model: any): void {
   model.hudManager?.closeAllPanels()
 }
 
+const ITEM_ACCEPT_PANELS = new Set(['orifice', 'imbue', 'add_sockets', 'personalize'])
+
+/**
+ * Handle `S2C 0x58` `uiAction = 4` (`D2Client.dll 0x6fb5027b..0x6fb5029d`):
+ * set item-accept state to 2 and destroy/clear the "please wait" widget (`[0x6fbbb224] = 0`).
+ */
+export function clearArtisanWaitStateImpl(model: any): void {
+  model.pendingArtisanConfirmNpcId = null
+}
+
+/**
+ * Handle `S2C 0x58` `uiAction = 1` (`D2Client.dll 0x6fb502cf -> 0x6fb4f9e0`):
+ * close any open item-accept UI (`orifice`, `imbue`, `add_sockets`, `personalize`) WITHOUT
+ * terminating the underlying NPC interaction (only actions 6/7 call `0x6faf8150`).
+ */
 export function cancelOrificeUiFromServerImpl(model: any): void {
   const returnedSlotItem = (model.hudManager?.worldPanels as any)?.questRewardItem ?? null
   if (model.hudManager) {
@@ -1054,23 +1081,26 @@ export function cancelOrificeUiFromServerImpl(model: any): void {
     ;(model.hudManager.worldPanels as any).hoveredQuestRewardItem = null
   }
   model.pendingArtisanConfirmNpcId = null
-  ;(model.world.npcInteraction as any).window = 'none'
-  ;(model.world.npcInteraction as any).activeWindow = 'none'
-  ;(model.world.npcInteraction as any).npcId = null
-  ;(model.world.npcInteraction as any).infoNpcId = null
+  const curWin = model.world.npcInteraction.window
+  const curActiveWin = model.world.npcInteraction.activeWindow
+  if (ITEM_ACCEPT_PANELS.has(curWin)) {
+    ;(model.world.npcInteraction as any).window = 'none'
+  }
+  if (ITEM_ACCEPT_PANELS.has(curActiveWin)) {
+    ;(model.world.npcInteraction as any).activeWindow = 'none'
+  }
   if (model.hudManager) {
-    ;(model.hudManager.worldPanels as any).activeNpcId = null
-    const wasOrificeOpen =
-      model.hudManager.leftPanel === 'orifice' ||
-      (model.hudManager.worldPanels as any).activePanel === 'orifice'
-    if (wasOrificeOpen) {
-      if (typeof model.hudManager.hideLeftPanelFromWorld === 'function') {
-        model.hudManager.hideLeftPanelFromWorld('orifice')
+    const leftPanel = model.hudManager.leftPanel as string
+    const wpActive = (model.hudManager.worldPanels as any).activePanel as string
+    const wasItemAcceptOpen = ITEM_ACCEPT_PANELS.has(leftPanel) || ITEM_ACCEPT_PANELS.has(wpActive)
+    if (wasItemAcceptOpen) {
+      if (ITEM_ACCEPT_PANELS.has(leftPanel) && typeof model.hudManager.hideLeftPanelFromWorld === 'function') {
+        model.hudManager.hideLeftPanelFromWorld(leftPanel)
       }
-      if (model.hudManager.leftPanel === 'orifice') {
+      if (ITEM_ACCEPT_PANELS.has(model.hudManager.leftPanel as string)) {
         model.hudManager.leftPanel = 'none'
       }
-      if ((model.hudManager.worldPanels as any).activePanel === 'orifice') {
+      if (ITEM_ACCEPT_PANELS.has((model.hudManager.worldPanels as any).activePanel as string)) {
         ;(model.hudManager.worldPanels as any).activePanel = 'none'
       }
       if (model.hudManager.rightPanel === 'inv') {
@@ -1094,38 +1124,57 @@ export function cancelOrificeUiFromServerImpl(model: any): void {
   }
 }
 
-export function completeOrificeUiImpl(model: any, extra = 0): void {
-  model.uiSound?.(extra !== 0 ? 5 : 3)
+/**
+ * Handle `S2C 0x58` `uiAction = 5` (`D2Client.dll 0x6fb5029e..0x6fb502cf`):
+ * unconditionally calls `D2Common.#10466(pInv, NULL)` to clear the cursor item BEFORE checking `extra`,
+ * plays UI sound `extra !== 0 ? 5 : 3`, and closes the item-accept panel via `0x6fb4f9e0` without ending
+ * NPC interaction (`0x6faf8150` is only called by actions 6/7).
+ */
+export function completeOrificeUiImpl(model: any, extra = 0, playSound = true): void {
+  model.world.containers?.clearCursor?.()
+  if (playSound) {
+    model.uiSound?.(extra !== 0 ? 5 : 3)
+  }
   model.pendingArtisanConfirmNpcId = null
-  ;(model.world.npcInteraction as any).window = 'none'
-  ;(model.world.npcInteraction as any).activeWindow = 'none'
-  ;(model.world.npcInteraction as any).npcId = null
-  ;(model.world.npcInteraction as any).infoNpcId = null
-  if (
-    extra !== 0 ||
-    model.world.containers?.cursor?.code?.trim().toLowerCase() === 'hst'
-  ) {
-    model.world.containers?.clearCursor?.()
+  const curWin = model.world.npcInteraction.window
+  const curActiveWin = model.world.npcInteraction.activeWindow
+  const hadWorldItemAccept = ITEM_ACCEPT_PANELS.has(curWin) || ITEM_ACCEPT_PANELS.has(curActiveWin)
+  if (ITEM_ACCEPT_PANELS.has(curWin)) {
+    ;(model.world.npcInteraction as any).window = 'none'
+  }
+  if (ITEM_ACCEPT_PANELS.has(curActiveWin)) {
+    ;(model.world.npcInteraction as any).activeWindow = 'none'
   }
   model.lastSyncedCursorItemRef = null
   if (model.hudManager) {
     ;(model.hudManager.worldPanels as any).questRewardItem = null
     ;(model.hudManager.worldPanels as any).hoveredQuestRewardItem = null
-    ;(model.hudManager.worldPanels as any).activeNpcId = null
+    const leftPanel = model.hudManager.leftPanel as string
+    const wpActive = (model.hudManager.worldPanels as any).activePanel as string
+    const wasItemAcceptOpen =
+      hadWorldItemAccept || ITEM_ACCEPT_PANELS.has(leftPanel) || ITEM_ACCEPT_PANELS.has(wpActive)
     if (model.hudManager.inventory) {
       model.hudManager.inventory.cursorItem = null
-      if (model.hudManager.rightPanel === 'inv') {
-        model.hudManager.inventory.visible = false
+    }
+    if (wasItemAcceptOpen) {
+      if (
+        ITEM_ACCEPT_PANELS.has(leftPanel) &&
+        typeof model.hudManager.hideLeftPanelFromWorld === 'function'
+      ) {
+        model.hudManager.hideLeftPanelFromWorld(leftPanel)
       }
-    }
-    if (model.hudManager.leftPanel === 'orifice') {
-      model.hudManager.leftPanel = 'none'
-    }
-    if (model.hudManager.rightPanel === 'inv') {
-      model.hudManager.rightPanel = 'none'
-    }
-    if ((model.hudManager.worldPanels as any).activePanel === 'orifice') {
-      ;(model.hudManager.worldPanels as any).activePanel = 'none'
+      if (ITEM_ACCEPT_PANELS.has(model.hudManager.leftPanel as string)) {
+        model.hudManager.leftPanel = 'none'
+      }
+      if (ITEM_ACCEPT_PANELS.has((model.hudManager.worldPanels as any).activePanel as string)) {
+        ;(model.hudManager.worldPanels as any).activePanel = 'none'
+      }
+      if (model.hudManager.rightPanel === 'inv') {
+        model.hudManager.rightPanel = 'none'
+        if (model.hudManager.inventory) {
+          model.hudManager.inventory.visible = false
+        }
+      }
     }
   }
   model.syncFromWorld?.()
@@ -1826,8 +1875,21 @@ export function cancelNpcSessionImpl(model: any, npcId?: number): void {
   }
 }
 
+function isNpcShopTxBlocked0x6FAF7AB0(model: any): boolean {
+  const pending = model.world?.npcShopPendingTx
+  if (pending?.awaitingRemoval) return true
+  const cooldownUntil = model.world?.npcShopCooldownUntilMs ?? 0
+  if (cooldownUntil > 0) {
+    const now = typeof model.now === 'function' ? model.now() : Date.now()
+    if (now < cooldownUntil) return true
+  }
+  return false
+}
+
 export function vendorBuyImpl(model: any, itemId: number, shiftFill: boolean): boolean {
   const store = model.requireOpenStore('vendorBuy')
+  // D2Client.dll 0x6FAF7AB0: enforce pending-tx lock ([0x6FBC978E]) and cooldown deadline ([0x6FBC974F]).
+  if (isNpcShopTxBlocked0x6FAF7AB0(model)) return false
   const item = model.world.containers.shop.get(itemId)
   if (!item) throw new Error(`HudModel.vendorBuy: shop item #${itemId} not in the store`)
   const cost = model.requireVendorPrice()(item, store.gamble ? 2 : 0, store.ctx)
@@ -1849,6 +1911,8 @@ export function vendorBuyImpl(model: any, itemId: number, shiftFill: boolean): b
 
 export function vendorSellImpl(model: any, itemId: number): boolean {
   const store = model.requireOpenStore('vendorSell')
+  // D2Client.dll 0x6FAF7AB0: enforce pending-tx lock ([0x6FBC978E]) and cooldown deadline ([0x6FBC974F]).
+  if (isNpcShopTxBlocked0x6FAF7AB0(model)) return false
   const item = model.requirePlayerItem(itemId, 'vendorSell')
   const code = (item.code ?? '').trim().toLowerCase()
   if (item.isEar || QUEST_ITEM_CODES.has(code)) return false

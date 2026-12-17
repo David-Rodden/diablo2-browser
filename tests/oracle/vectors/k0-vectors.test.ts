@@ -2,7 +2,7 @@
  * Plan §3.6.2 & §4.1 #4 K0 Subsystem Vector Gate (`npx vitest run tests/oracle/vectors/*.test.ts`).
  *
  * Verifies frozen DLL-emitted `.d2tv` vector files in `tests/fixtures/oracle/vectors/`
- * (`prng-10k.d2tv` and `eventwheel-113c.d2tv`) against `src/d2kern-113c/`.
+ * (`prng-10k.d2tv` and `eventwheel-113c.d2tv`) against `src/server/`.
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'

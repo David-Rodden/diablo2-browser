@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { MpqArchive } from '../../../src/common/mpq/archive.ts'
 import type { MpqSource } from '../../../src/common/mpq/source.ts'
-import * as d2kern from '../../../src/d2kern-113c/index.ts'
-import type { Memory113c, SparseMemory113c } from '../../../src/d2kern-113c/index.ts'
+import * as d2kern from '../../../src/server/index.ts'
+import type { Memory113c, SparseMemory113c } from '../../../src/server/index.ts'
 import {
   DRLG_LEVEL_HEADER_MARKER,
   DRLG_TOWN_LEVEL_IDS,
@@ -157,7 +157,7 @@ function getOrInitRunnerEnv(): RunnerEnv {
   const entrypoints = resolveKernelEntrypoints()
   if (!entrypoints) {
     throw new Error(
-      'DRLG entrypoints (DUNGEON_AllocAct113c / DRLG_AllocAndInitLevel113c / DRLG_InitLevelRooms113c / DRLGROOM_EnsureRoomAndGetRoom1_113c) are not yet exported by src/d2kern-113c/index.ts',
+      'DRLG entrypoints (DUNGEON_AllocAct113c / DRLG_AllocAndInitLevel113c / DRLG_InitLevelRooms113c / DRLGROOM_EnsureRoomAndGetRoom1_113c) are not yet exported by src/server/index.ts',
     )
   }
   const dataDir = getDrlgDataDir()
@@ -643,7 +643,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const hasImg = existsSync(DRLG_DATATBLS_IMG_PATH)
     const hasMpqs = hasDrlgMpqFiles()
     console.log(
-      `[drlg-ts-runner] Blocked pending DRLG root entrypoint export in src/d2kern-113c/index.ts ` +
+      `[drlg-ts-runner] Blocked pending DRLG root entrypoint export in src/server/index.ts ` +
         `(datatblsImg=${hasImg}, mpqs=${hasMpqs}): 0/${parsedDig.records.length} matched, ` +
         `${parsedDig.records.length}/${parsedDig.records.length} blocked.`,
     )

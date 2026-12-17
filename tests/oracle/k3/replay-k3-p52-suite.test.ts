@@ -2,7 +2,7 @@
  * Milestone 34 ([K3]) Longitudinal Golden Replay Suite:
  * Replays all 9 [K3] `p52-*` scenarios from their F2 boot snapshots
  * (`tests/fixtures/oracle/k3/replay/<scenario>.snap-f002.ndjson.gz`) through the pure
- * `ReplayKernel113c` (`src/d2kern-113c/`) against the authoritative 1.13c oracle goldens
+ * `ReplayKernel113c` (`src/server/`) against the authoritative 1.13c oracle goldens
  * (`tests/fixtures/oracle/golden/<scenario>.oracle.ndjson.gz`), enforces upward-only
  * ratchet horizons (`tests/fixtures/oracle/k3/replay/horizons.json`), verifies committed
  * divergence artifacts (`docs/oracle/k3-replay/<scenario>.divergence.json`), and locks in
@@ -12,8 +12,12 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { D2GameStrc, D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { collectImportGraph, legacyReachable } from '../../../tools/oracle/kern-replay/import-graph.ts'
+import { D2GameStrc, D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
+import {
+  RETIRED_LEGACY_SERVER_PREFIXES_113C,
+  collectImportGraph,
+  legacyReachable,
+} from '../../../tools/oracle/kern-replay/import-graph.ts'
 import {
   K3_DIVERGENCE_DIR_113C,
   K3_REPLAY_SCENARIOS_113C,
@@ -1057,11 +1061,13 @@ describe('K3 replay purity & suite roster', () => {
   const entries = ['tools/oracle/kern-replay/k3-replay.ts']
   const graph = collectImportGraph(REPO_ROOT_113C, entries)
 
-  it('k3-replay runner never imports legacy src/common or src/server modules', () => {
+  it('k3-replay runner never imports legacy src/common, src/server-host, src/d2kern-113c, or retired legacy src/server modules', () => {
     expect(legacyReachable(graph, entries)).toEqual([])
     for (const f of graph.files) {
-      expect(f.startsWith('src/server/')).toBe(false)
+      expect(f.startsWith('src/d2kern-113c/')).toBe(false)
+      expect(f.startsWith('src/server-host/')).toBe(false)
       expect(f.startsWith('src/common/')).toBe(false)
+      expect(RETIRED_LEGACY_SERVER_PREFIXES_113C.some((p) => f.startsWith(p))).toBe(false)
     }
   })
 

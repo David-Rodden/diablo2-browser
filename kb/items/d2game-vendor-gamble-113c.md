@@ -11,7 +11,7 @@
 |---|---|---|---|
 | `0x6FCAF4E0` | `NPC_InitVendorTemplate` | `NPC_InitVendor` | 从全局商人表 (`0x6FD30208` / `0x6FD30210`) 初始化 `D2NpcVendorStrc`，构建可售随机商品缓存 (`pItemCache`) 与常驻商品缓存 (`pPermCache`) |
 | `0x6FCAF620` | `NPC_DestroyPlayerGambleInventory` | `NPC_FreeGamble` | 遍历 `pNpcRecord->pGambleList` (`+0x08`)，销毁指定 `dwPlayerGUID` 的赌博物品栏节点并释放其中所有预览物品 |
-| `0x6FCAFBC0` | `NPC_InitGameNpcControl` | `NPC_AllocControl` | 为当前游戏分配 `[pGame+0x1D24]` (`D2NpcControlStrc`) 及 68 字节 (`0x44`) 步长的 `D2NpcRecordStrc` 数组 |
+| `0x6FCAFBE0` | `NPC_InitGameNpcControl` | `NPC_AllocControl` | 为当前游戏分配 `[pGame+0x1D24]` (`D2NpcControlStrc`) 及 68 字节 (`0x44`) 步长的 `D2NpcRecordStrc` 数组 |
 | `0x6FCB02E0` | `NPC_DestroyStoreInventory` | `NPC_FreeStore` | 清空 `pNpcRecord->pInventory` 中的所有商店物品，并将 `pNpcRecord->vendor.bItemsGenerated` (`+0x20`) 复位为 `0` |
 | `0x6FCB0320` | `NPC_CheckTownEmptyAndRefresh` | `NPC_RefreshStores` | 检查对应幕城镇区域是否仍有玩家 (`0x6FC68390`)；仅当城镇区域内玩家数为 `0` 时调用 `0x6FCB02E0` 清空商店库存 |
 | `0x6FCDCB20` | `NPC_GetVendorItemLevel` | `NPC_GetStoreIlvl` | 计算商店生成物品等级：`ilvl = max(1, cLvl + 5)`；普通难度 (`nDifficulty == 0`) 按幕数 `0..4` 截断上限 `[12, 20, 28, 36, 45]` |
@@ -30,7 +30,7 @@
 
 ## 2. `D2NpcRecordStrc` 与商店/赌博库存生命周期
 
-### 2.1 `D2NpcRecordStrc` 结构布局 (`0x44` = 68 Bytes, `0x6FCAFBC0` / `0x6FCAF4E0`)
+### 2.1 `D2NpcRecordStrc` 结构布局 (`0x44` = 68 Bytes, `0x6FCAFBE0` / `0x6FCAF4E0`)
 
 ```c
 struct D2NpcGambleStrc {          // sizeof = 0x0C (allocated at 0x6FCDF1FA)
@@ -98,20 +98,23 @@ struct D2NpcRecordStrc {          // sizeof = 0x44 (68 bytes)
 ### 3.1 商店物品等级 `ilvl` 与普通难度幕数上限 (`0x6FCDCB20`)
 
 ```asm
-6fcdcb26: push 0x0
-6fcdcb28: push 0xc                          ; STAT_LEVEL (12)
-6fcdcb2a: push eax                          ; pPlayer
-6fcdcb2b: call 0x6fd1ab9c                   ; D2Common_GetUnitStat(pPlayer, STAT_LEVEL, 0)
-6fcdcb32: add  eax, 0x5                     ; ilvl = cLvl + 5
-6fcdcb35: cmp  byte ptr [esi+0x6d], 0x0     ; pGame->nDifficulty == 0 (Normal)?
-6fcdcb39: jne  0x6fcdcb4b
-6fcdcb3b: mov  ecx, [ecx*4+0x6fd296f8]      ; Normal Act caps: [12, 20, 28, 36, 45]
-6fcdcb42: cmp  eax, ecx
-6fcdcb44: jle  0x6fcdcb4b
-6fcdcb46: mov  eax, ecx                     ; ilvl = min(ilvl, actCap)
-6fcdcb4b: cmp  eax, 0x1
-6fcdcb4e: jge  0x6fcdcb55
-6fcdcb50: mov  eax, 0x1                     ; ilvl = max(1, ilvl)
+; 0x6FCDCB20: Clamp Normal-difficulty vendor ilvl (`edi` = caller's cLvl + 5) by NPC act (`0..4`)
+6fcdcb20: mov  dl, [ecx+0x6d]               ; pGame->nDifficulty
+6fcdcb26: test dl, dl
+6fcdcb28: jne  0x6fcdcb7f                   ; Nightmare/Hell -> return unclamped edi
+6fcdcb3b: call 0x6fcaf5c0                   ; find D2NpcRecordStrc for NPC classId
+6fcdcb45: mov  al, [eax+0x22]               ; pNpcRecord->vendor.nAct (0..4)
+6fcdcb48: cmp  al, 0x5
+6fcdcb4a: mov  dword ptr [esp+0x04], 0x0c   ; Act 1 cap = 12
+6fcdcb52: mov  dword ptr [esp+0x08], 0x14   ; Act 2 cap = 20
+6fcdcb5a: mov  dword ptr [esp+0x0c], 0x1c   ; Act 3 cap = 28
+6fcdcb62: mov  dword ptr [esp+0x10], 0x24   ; Act 4 cap = 36
+6fcdcb6a: mov  dword ptr [esp+0x14], 0x2d   ; Act 5 cap = 45
+6fcdcb72: jae  0x6fcdcb7f
+6fcdcb77: mov  eax, [esp+eax*4+0x04]        ; actCap = stackCaps[nAct]
+6fcdcb7b: cmp  eax, edi
+6fcdcb7d: jl   0x6fcdcb81                   ; if actCap < ilvl -> return actCap
+6fcdcb7f: mov  eax, edi                     ; else return ilvl
 ```
 
 - 公式：`ilvl = max(1, cLvl + 5)`；在普通难度 (`difficulty == 0`) 下按商人所在幕数 `actIndex` (`0..4`) 截断为 `[12, 20, 28, 36, 45]`。

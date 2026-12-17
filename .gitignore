@@ -75,4 +75,7 @@ public/**/*.br
 public/**/*.gz
 public/**/*.tmp.*
 
+# 离线静态语义审计中间缓存（可随时由 tools/oracle/ref-audit/ 重建）
+.cache/ref-audit/
+
 

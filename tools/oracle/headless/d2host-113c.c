@@ -23,7 +23,7 @@
  *          at full CPU speed with zero 25 fps Sleep throttle.
  *
  * Usage:
- *   d2host-113c.exe --seed <N> --frames <N> [--difficulty 0|1|2]
+ *   d2host-113c.exe --seed <N> --frames <N> [--difficulty 0|1|2] [--players 1..8]
  *                   [--char <Name>] [--save <path.d2s>] [--oracle-dll <dll>]
  *                   [--dump-isc <out.bin>] [--dump-layout <out.ndjson>]
  *                   [--test-huffman <out.ndjson>]
@@ -108,12 +108,547 @@ typedef void(__stdcall *D2Net_Shutdown_t)(void);
 typedef void(__stdcall *D2Game_SetGameHash_t)(void *pHashTable, void *pCallbackDummy);
 typedef int(__stdcall *D2Game_InitGameData_t)(void);
 typedef void(__stdcall *D2Game_SetInitSeed_t)(uint32_t dwSeed);
+typedef void(__fastcall *D2Game_SetDifficultyPlayers_t)(int nPlayers);
 typedef void(__stdcall *D2Game_ReceivePackets_t)(void);
 typedef int(__stdcall *D2Game_UpdateGames_t)(int bFlag);
 typedef int(__stdcall *D2Game_SendUpdates_t)(int bForce, int bUnused);
 
 typedef void(__cdecl *OracleHeadlessInit_t)(void);
 typedef int(__cdecl *OracleIsDone_t)(void);
+/* Out-of-frame S2C capture variant (headless/build.sh builds d2host-113c-oof.exe with
+ * -DD2ORACLE_S2C_OUT_OF_FRAME; the default d2host-113c.exe compiles none of the blocks guarded
+ * by the define and is instruction for instruction the pre-out-of-frame host). The capture
+ * host closes each frame line after D2Game.#10024 (`d2oracle_finish_frame`), injects `q0`
+ * Queue-0 inputs, and exits non-zero on lost `q0` inputs or dropped S2C packets. */
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+typedef void(__cdecl *OracleFinishFrame_t)(void);
+typedef int(__cdecl *OracleLogQueue0_t)(const uint8_t *pkt, uint32_t len);
+typedef int(__cdecl *OracleS2cDropped_t)(void);
+
+/* Exit codes of the out-of-frame host for conditions that must never pass
+ * silently (run-headless-oracle.sh fails the run on any non-zero code). */
+#define EXIT_Q0_SCENARIO 15    /* unreadable / malformed / out-of-range `q0` / client directive */
+#define EXIT_Q0_UNDELIVERED 16 /* a `q0` input was never injected or logged */
+#define EXIT_S2C_DROPPED 17    /* the hook dropped at least one S2C packet */
+#define EXIT_MP_REJECTED 18    /* multi-client join / save-chunk / IAT hook failure */
+
+typedef struct {
+  uint32_t frame;
+  uint32_t clientId;
+  uint32_t len;
+  uint8_t data[0x204];
+} Q0Input;
+
+#define MAX_Q0_INPUTS 512
+static Q0Input g_q0_inputs[MAX_Q0_INPUTS];
+static int g_q0_count = 0;
+
+#define MAX_MP_CLIENTS 8
+typedef struct {
+  uint32_t clientId;
+  uint32_t joinFrame;
+  char charName[16];
+  char savePath[MAX_PATH];
+  uint8_t charClass;
+  uint8_t charStatus;
+  int joined;
+} MpClientSpec;
+
+static int g_mp_client_count = 1;
+static int g_mp_client_count_from_cli = 0;
+static MpClientSpec g_mp_clients[MAX_MP_CLIENTS];
+static int g_mp_spec_count = 0;
+
+/* Deterministic single-threaded virtual D2Net IAT router (kb/network/d2game-d2net-multiclient-iat-113c.md).
+ * Active ONLY when g_mp_client_count > 1; zero TCP sockets, zero background threads, zero Sleep(). */
+#define VNET_QUEUE_CAP 1024
+typedef struct {
+  uint32_t clientId;
+  uint32_t len;
+  uint8_t data[0x5B4];
+} VNetPkt;
+
+typedef struct {
+  VNetPkt items[VNET_QUEUE_CAP];
+  int head;
+  int tail;
+  int count;
+} VNetQueue;
+
+typedef struct {
+  int active;
+  int closing;
+  uint32_t gameTag;
+  uint32_t lastErrCode;
+} VNetClientState;
+
+static int g_vnet_enabled = 0;
+static VNetQueue g_vnet_q0;
+static VNetQueue g_vnet_q1;
+static VNetClientState g_vnet_clients[MAX_MP_CLIENTS + 2];
+static uint32_t g_vnet_close_cb = 0;
+
+static int vnet_enqueue(VNetQueue *q, uint32_t clientId, const uint8_t *pkt, uint32_t len) {
+  if (!pkt || len == 0 || len > sizeof(q->items[0].data) - 4u || q->count >= VNET_QUEUE_CAP) {
+    return 0;
+  }
+  VNetPkt *slot = &q->items[q->tail];
+  slot->clientId = clientId;
+  slot->len = len;
+  memcpy(slot->data, pkt, len);
+  q->tail = (q->tail + 1) % VNET_QUEUE_CAP;
+  q->count++;
+  return 1;
+}
+
+static int vnet_dequeue(VNetQueue *q, uint8_t *pOutBuf, uint32_t nMaxLen) {
+  if (q->count <= 0) return -1;
+  VNetPkt *slot = &q->items[q->head];
+  uint32_t fullLen = slot->len;
+  uint32_t clampMax = nMaxLen < 0x5B4u ? nMaxLen : 0x5B4u;
+  uint32_t totalBytes = fullLen + 4u;
+  uint32_t copyBytes = totalBytes < clampMax ? totalBytes : clampMax;
+  if (pOutBuf && copyBytes >= 4u) {
+    *(uint32_t *)pOutBuf = slot->clientId;
+    if (copyBytes > 4u) {
+      memcpy(pOutBuf + 4u, slot->data, copyBytes - 4u);
+    }
+  } else if (pOutBuf && copyBytes > 0u) {
+    uint8_t cidBytes[4];
+    *(uint32_t *)cidBytes = slot->clientId;
+    memcpy(pOutBuf, cidBytes, copyBytes);
+  }
+  q->head = (q->head + 1) % VNET_QUEUE_CAP;
+  q->count--;
+  return (int)fullLen;
+}
+
+static int __stdcall vnet_10003_GetLastError(void) { return 0; }
+
+static int __stdcall vnet_10017_GetClientIp(uint32_t dwClientId, char *szOut, uint32_t nBufLen) {
+  if (!szOut || nBufLen == 0) return 0;
+  if (dwClientId >= 1u && dwClientId <= MAX_MP_CLIENTS && g_vnet_clients[dwClientId].active) {
+    strncpy(szOut, "127.0.0.1", nBufLen - 1u);
+    szOut[nBufLen - 1u] = '\0';
+  } else {
+    szOut[0] = '\0';
+  }
+  return 0;
+}
+
+static int __stdcall vnet_10000_DisconnectClient(uint32_t dwClientId) {
+  if (dwClientId < 1u || dwClientId > MAX_MP_CLIENTS || !g_vnet_clients[dwClientId].active) {
+    return 0;
+  }
+  if (g_vnet_clients[dwClientId].closing) return 1;
+  g_vnet_clients[dwClientId].closing = 1;
+  g_vnet_clients[dwClientId].gameTag = 0u;
+  return 1;
+}
+
+static int __stdcall vnet_10016_DequeueQ1(uint8_t *pOutBuf, uint32_t nMaxLen) {
+  return vnet_dequeue(&g_vnet_q1, pOutBuf, nMaxLen);
+}
+
+static int __stdcall vnet_10035_DequeueQ0(uint8_t *pOutBuf, uint32_t nMaxLen) {
+  return vnet_dequeue(&g_vnet_q0, pOutBuf, nMaxLen);
+}
+
+static int __stdcall vnet_10014_DequeueQ2(uint8_t *pOutBuf, uint32_t nMaxLen) {
+  (void)pOutBuf;
+  (void)nMaxLen;
+  return -1;
+}
+
+static uint32_t __stdcall vnet_10015_GetClientGameId(uint32_t dwClientId) {
+  if (dwClientId < 1u || dwClientId > MAX_MP_CLIENTS || !g_vnet_clients[dwClientId].active) {
+    return 0u;
+  }
+  return g_vnet_clients[dwClientId].gameTag;
+}
+
+static uint32_t __stdcall vnet_10002_SendToClient(uint32_t nQueue,
+                                                  uint32_t dwClientId,
+                                                  const uint8_t *pBuf,
+                                                  uint32_t nLen) {
+  if (dwClientId < 1u || dwClientId > MAX_MP_CLIENTS ||
+      !g_vnet_clients[dwClientId].active || g_vnet_clients[dwClientId].closing) {
+    return 0u;
+  }
+  if (nQueue == 0u && pBuf && nLen >= 1u) {
+    if (pBuf[0] == 0xB4 && nLen >= 5u) {
+      uint32_t errCode = 0;
+      memcpy(&errCode, pBuf + 1, sizeof(errCode));
+      g_vnet_clients[dwClientId].lastErrCode = errCode;
+      fprintf(stderr, "[d2host-113c] VNet S2C 0xB4 error for client %u: 0x%08x\n",
+              (unsigned)dwClientId, (unsigned)errCode);
+    } else if (pBuf[0] == 0xB0) {
+      g_vnet_clients[dwClientId].lastErrCode = 0xB0u;
+      fprintf(stderr, "[d2host-113c] VNet S2C 0xB0 join rejected for client %u\n",
+              (unsigned)dwClientId);
+    }
+  }
+  return nLen;
+}
+
+static void __stdcall vnet_10001_DropClientSource(uint32_t dwClientId,
+                                                  const char *szFile,
+                                                  uint32_t nLine) {
+  fprintf(stderr, "[d2host-113c] VNet DropClientSource cid=%u file=%s line=%u\n",
+          (unsigned)dwClientId, szFile ? szFile : "(null)", (unsigned)nLine);
+  if (dwClientId >= 1u && dwClientId <= MAX_MP_CLIENTS) {
+    g_vnet_clients[dwClientId].closing = 1;
+  }
+}
+
+static uint32_t __stdcall vnet_10009_SetCloseCallback(uint32_t pfnCallback) {
+  g_vnet_close_cb = pfnCallback;
+  return pfnCallback;
+}
+
+static void __stdcall vnet_10021_SetClientGameId(uint32_t dwClientId, uint32_t dwGameTag) {
+  if (dwClientId >= 1u && dwClientId <= MAX_MP_CLIENTS && g_vnet_clients[dwClientId].active) {
+    g_vnet_clients[dwClientId].gameTag = dwGameTag;
+  }
+}
+
+static int install_vnet_iat_hooks(HMODULE hD2Game, HMODULE hD2Net, uintptr_t d2gameRebase) {
+  static const struct {
+    uintptr_t iatVa;
+    int ordinal;
+    void *hookFn;
+  } kSlots[11] = {
+      {0x6FD18B48u, 10003, (void *)vnet_10003_GetLastError},
+      {0x6FD18B4Cu, 10017, (void *)vnet_10017_GetClientIp},
+      {0x6FD18B50u, 10000, (void *)vnet_10000_DisconnectClient},
+      {0x6FD18B54u, 10016, (void *)vnet_10016_DequeueQ1},
+      {0x6FD18B58u, 10035, (void *)vnet_10035_DequeueQ0},
+      {0x6FD18B5Cu, 10014, (void *)vnet_10014_DequeueQ2},
+      {0x6FD18B60u, 10015, (void *)vnet_10015_GetClientGameId},
+      {0x6FD18B64u, 10002, (void *)vnet_10002_SendToClient},
+      {0x6FD18B68u, 10001, (void *)vnet_10001_DropClientSource},
+      {0x6FD18B6Cu, 10009, (void *)vnet_10009_SetCloseCallback},
+      {0x6FD18B70u, 10021, (void *)vnet_10021_SetClientGameId},
+  };
+  (void)hD2Game;
+  for (int i = 0; i < 11; i++) {
+    void *expected = (void *)(void (*)(void))GetProcAddress(
+        hD2Net, MAKEINTRESOURCEA(kSlots[i].ordinal));
+    void **slot = (void **)(kSlots[i].iatVa + d2gameRebase);
+    if (!expected || *slot != expected) {
+      fprintf(stderr,
+              "[d2host-113c] ERROR: D2Game D2Net IAT slot 0x%08lx (#%d) mismatch "
+              "(got %p, expected %p)\n",
+              (unsigned long)kSlots[i].iatVa, kSlots[i].ordinal, *slot, expected);
+      return 0;
+    }
+    DWORD oldProt = 0;
+    VirtualProtect(slot, sizeof(void *), PAGE_EXECUTE_READWRITE, &oldProt);
+    *slot = kSlots[i].hookFn;
+    VirtualProtect(slot, sizeof(void *), oldProt, &oldProt);
+  }
+  return 1;
+}
+
+static int vnet_enqueue_save_chunks(uint32_t clientId, const char *savePath) {
+  FILE *f = fopen(savePath, "rb");
+  if (!f) {
+    fprintf(stderr, "[d2host-113c] ERROR: cannot open save %s for client %u\n",
+            savePath, (unsigned)clientId);
+    return 0;
+  }
+  uint8_t saveBuf[0x2000];
+  size_t totalSize = fread(saveBuf, 1, sizeof(saveBuf), f);
+  int extraByte = fgetc(f);
+  fclose(f);
+  if (totalSize == 0 || totalSize >= 0x2000u || extraByte != EOF) {
+    fprintf(stderr,
+            "[d2host-113c] ERROR: save %s size %u is outside 1..0x1FFF (0x6FCEB0DB limit)\n",
+            savePath, (unsigned)totalSize);
+    return 0;
+  }
+  /* C2S 0x6C: [0x6C, u8 chunkLen, u32 LE totalSize, u8 data[chunkLen]] */
+  size_t off = 0;
+  while (off < totalSize) {
+    size_t rem = totalSize - off;
+    uint8_t chunkLen = (uint8_t)(rem > 250u ? 250u : rem);
+    uint8_t pkt[6 + 255];
+    pkt[0] = 0x6C;
+    pkt[1] = chunkLen;
+    uint32_t totalSizeU32 = (uint32_t)totalSize;
+    memcpy(pkt + 2, &totalSizeU32, sizeof(totalSizeU32));
+    memcpy(pkt + 6, saveBuf + off, chunkLen);
+    if (!vnet_enqueue(&g_vnet_q0, clientId, pkt, 6u + (uint32_t)chunkLen)) {
+      fprintf(stderr, "[d2host-113c] ERROR: VNet Q0 overflow uploading save chunk for client %u\n",
+              (unsigned)clientId);
+      return 0;
+    }
+    off += chunkLen;
+  }
+  return 1;
+}
+
+static int vnet_enqueue_join_client(const MpClientSpec *cs) {
+  if (cs->clientId < 2u || cs->clientId > MAX_MP_CLIENTS) return 0;
+  memset(&g_vnet_clients[cs->clientId], 0, sizeof(g_vnet_clients[0]));
+  g_vnet_clients[cs->clientId].active = 1;
+
+  /* C2S 0x68 (37 bytes): wGameToken=1 (0x6FCEAD63), dwVersion=0x0D (0x6FCEADC4). */
+  uint8_t pkt68[0x25];
+  memset(pkt68, 0, sizeof(pkt68));
+  pkt68[0x00] = 0x68;
+  uint16_t gameToken = 1u;
+  uint32_t protoVer = 0x0Du;
+  memcpy(pkt68 + 0x05, &gameToken, sizeof(gameToken));
+  pkt68[0x07] = cs->charClass;
+  memcpy(pkt68 + 0x08, &protoVer, sizeof(protoVer));
+  pkt68[0x14] = 0u; /* ENG locale */
+  snprintf((char *)(pkt68 + 0x15), 16, "%s", cs->charName);
+
+  if (!vnet_enqueue(&g_vnet_q0, cs->clientId, pkt68, sizeof(pkt68))) {
+    fprintf(stderr, "[d2host-113c] ERROR: VNet Q0 overflow on C2S 0x68 for client %u\n",
+            (unsigned)cs->clientId);
+    return 0;
+  }
+  if (!vnet_enqueue_save_chunks(cs->clientId, cs->savePath)) {
+    return 0;
+  }
+  uint8_t pkt6B[1] = {0x6B};
+  if (!vnet_enqueue(&g_vnet_q0, cs->clientId, pkt6B, 1u)) {
+    fprintf(stderr, "[d2host-113c] ERROR: VNet Q0 overflow on C2S 0x6B for client %u\n",
+            (unsigned)cs->clientId);
+    return 0;
+  }
+  return 1;
+}
+
+static int parse_hex_nibble(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+/* Parse every `q0 <frame> <hex>`, `q0c <frame> <clientId> <hex>`, `clients <N>`,
+ * and `client <cid> <joinFrame> <charName> <savePath>` directive of the flattened
+ * scenario file. Returns 0 on success; any unreadable, malformed or out-of-range
+ * directive is fatal. */
+static int load_q0_scenario(const char *path, uint32_t maxFrames) {
+  FILE *f = fopen(path, "r");
+  if (!f) {
+    fprintf(stderr, "[d2host-113c] ERROR: cannot open scenario file %s\n", path);
+    return 1;
+  }
+  char line[1280];
+  int lineNo = 0;
+  int rc = 0;
+  int sawClientsDirective = 0;
+  while (fgets(line, sizeof(line), f)) {
+    lineNo++;
+    if (strncmp(line, "clients ", 8) == 0) {
+      unsigned nc = 0;
+      char extra = 0;
+      if (sscanf(line, "clients %u %c", &nc, &extra) != 1 || nc < 1u || nc > MAX_MP_CLIENTS) {
+        fprintf(stderr, "[d2host-113c] ERROR: invalid clients directive on line %d\n", lineNo);
+        rc = 1;
+        break;
+      }
+      if ((g_mp_client_count_from_cli || sawClientsDirective) && (int)nc != g_mp_client_count) {
+        fprintf(stderr,
+                "[d2host-113c] ERROR: conflicting clients %u on line %d (expected %d)\n",
+                nc, lineNo, g_mp_client_count);
+        rc = 1;
+        break;
+      }
+      g_mp_client_count = (int)nc;
+      sawClientsDirective = 1;
+      continue;
+    }
+    if (strncmp(line, "client ", 7) == 0) {
+      unsigned cid = 0, jfr = 0;
+      char cname[32] = {0};
+      char spath[MAX_PATH] = {0};
+      char extra = 0;
+      if (sscanf(line, "client %u %u %31s %259s %c", &cid, &jfr, cname, spath, &extra) != 4 ||
+          cid < 1u || cid > MAX_MP_CLIENTS || strlen(cname) < 2 || strlen(cname) > 15 ||
+          jfr < 2u || (maxFrames > 0u && jfr > maxFrames)) {
+        fprintf(stderr, "[d2host-113c] ERROR: malformed client directive on line %d\n", lineNo);
+        rc = 1;
+        break;
+      }
+      if (cid == 1u && jfr != 2u) {
+        fprintf(stderr,
+                "[d2host-113c] ERROR: client 1 must have joinFrame=2 (got %u on line %d)\n",
+                jfr, lineNo);
+        rc = 1;
+        break;
+      }
+      int dup = 0;
+      for (int k = 0; k < g_mp_spec_count; k++) {
+        if (g_mp_clients[k].clientId == cid) {
+          fprintf(stderr, "[d2host-113c] ERROR: duplicate clientId %u on line %d\n", cid, lineNo);
+          dup = 1;
+          break;
+        }
+        if (_stricmp(g_mp_clients[k].charName, cname) == 0) {
+          fprintf(stderr, "[d2host-113c] ERROR: duplicate charName '%s' on line %d\n", cname, lineNo);
+          dup = 1;
+          break;
+        }
+      }
+      if (dup) {
+        rc = 1;
+        break;
+      }
+      if (g_mp_spec_count >= MAX_MP_CLIENTS) {
+        fprintf(stderr, "[d2host-113c] ERROR: too many client directives on line %d\n", lineNo);
+        rc = 1;
+        break;
+      }
+      MpClientSpec *cs = &g_mp_clients[g_mp_spec_count++];
+      memset(cs, 0, sizeof(*cs));
+      cs->clientId = cid;
+      cs->joinFrame = jfr;
+      snprintf(cs->charName, sizeof(cs->charName), "%s", cname);
+      snprintf(cs->savePath, sizeof(cs->savePath), "%s", spath);
+      cs->charClass = 4;
+      cs->charStatus = 0x20;
+      continue;
+    }
+    int isQ0c = (strncmp(line, "q0c", 3) == 0 &&
+                 (line[3] == ' ' || line[3] == '\t' || line[3] == '\r' || line[3] == '\n' ||
+                  line[3] == '\0'));
+    int isQ0 = (!isQ0c && strncmp(line, "q0", 2) == 0 &&
+                (line[2] == ' ' || line[2] == '\t' || line[2] == '\r' || line[2] == '\n' ||
+                 line[2] == '\0'));
+    if (!isQ0 && !isQ0c) {
+      continue;
+    }
+    unsigned fr = 0;
+    unsigned qCid = 1;
+    char frTok[32];
+    char hex[1100];
+    char extra = 0;
+    if (strchr(line, '\n') == NULL && !feof(f)) {
+      fprintf(stderr, "[d2host-113c] ERROR: q0 directive on line %d is too long\n", lineNo);
+      rc = 1;
+      break;
+    }
+    if (isQ0c) {
+      if (sscanf(line, "q0c %31s %u %1099s %c", frTok, &qCid, hex, &extra) != 3 ||
+          qCid < 1u || qCid > MAX_MP_CLIENTS) {
+        fprintf(stderr, "[d2host-113c] ERROR: malformed q0c directive on line %d\n", lineNo);
+        rc = 1;
+        break;
+      }
+    } else if (sscanf(line, "q0 %31s %1099s %c", frTok, hex, &extra) != 2) {
+      fprintf(stderr, "[d2host-113c] ERROR: malformed q0 directive on line %d\n", lineNo);
+      rc = 1;
+      break;
+    }
+    {
+      char *endPtr = NULL;
+      if (frTok[0] < '0' || frTok[0] > '9') {
+        fprintf(stderr, "[d2host-113c] ERROR: invalid q0 frame %s on line %d\n", frTok, lineNo);
+        rc = 1;
+        break;
+      }
+      unsigned long parsedFr = strtoul(frTok, &endPtr, 10);
+      if (!endPtr || *endPtr != '\0' || parsedFr > 0xFFFFFFFFul) {
+        fprintf(stderr, "[d2host-113c] ERROR: invalid q0 frame %s on line %d\n", frTok, lineNo);
+        rc = 1;
+        break;
+      }
+      fr = (unsigned)parsedFr;
+    }
+    if (g_q0_count >= MAX_Q0_INPUTS) {
+      fprintf(stderr, "[d2host-113c] ERROR: more than %d q0 directives\n", MAX_Q0_INPUTS);
+      rc = 1;
+      break;
+    }
+    if (fr < 2u || (maxFrames > 0u && fr > maxFrames)) {
+      fprintf(stderr,
+              "[d2host-113c] ERROR: q0 frame %u on line %d is outside the server loop "
+              "(valid: 2..%u)\n",
+              fr, lineNo, maxFrames);
+      rc = 1;
+      break;
+    }
+    size_t hlen = strlen(hex);
+    if (hlen == 0 || (hlen & 1u) != 0 || (hlen / 2u) > sizeof(g_q0_inputs[0].data)) {
+      fprintf(stderr, "[d2host-113c] ERROR: invalid q0 hex payload length on line %d\n", lineNo);
+      rc = 1;
+      break;
+    }
+    Q0Input item;
+    item.frame = fr;
+    item.clientId = qCid;
+    item.len = 0;
+    int ok = 1;
+    for (size_t i = 0; i < hlen; i += 2) {
+      int hi = parse_hex_nibble(hex[i]);
+      int lo = parse_hex_nibble(hex[i + 1]);
+      if (hi < 0 || lo < 0) {
+        ok = 0;
+        break;
+      }
+      item.data[item.len++] = (uint8_t)((hi << 4) | lo);
+    }
+    if (!ok) {
+      fprintf(stderr, "[d2host-113c] ERROR: non-hex byte in q0 payload on line %d\n", lineNo);
+      rc = 1;
+      break;
+    }
+    /* Stable insertion sort by frame number. */
+    int j = g_q0_count;
+    while (j > 0 && g_q0_inputs[j - 1].frame > item.frame) {
+      g_q0_inputs[j] = g_q0_inputs[j - 1];
+      j--;
+    }
+    g_q0_inputs[j] = item;
+    g_q0_count++;
+  }
+  fclose(f);
+  if (rc == 0) {
+    if (g_mp_client_count > 1) {
+      if (g_mp_spec_count != g_mp_client_count) {
+        fprintf(stderr,
+                "[d2host-113c] ERROR: expected %d client directives for --clients %d, got %d\n",
+                g_mp_client_count, g_mp_client_count, g_mp_spec_count);
+        return 1;
+      }
+      int hasClient1 = 0;
+      for (int k = 0; k < g_mp_spec_count; k++) {
+        if (g_mp_clients[k].clientId > (unsigned)g_mp_client_count) {
+          fprintf(stderr,
+                  "[d2host-113c] ERROR: clientId %u exceeds clients=%d\n",
+                  (unsigned)g_mp_clients[k].clientId, g_mp_client_count);
+          return 1;
+        }
+        if (g_mp_clients[k].clientId == 1u) hasClient1 = 1;
+      }
+      if (!hasClient1) {
+        fprintf(stderr, "[d2host-113c] ERROR: multi-client scenario missing client 1 directive\n");
+        return 1;
+      }
+    } else if (g_mp_spec_count > 0) {
+      fprintf(stderr,
+              "[d2host-113c] ERROR: unexpected client directive(s) (%d) for clients=%d (specify clients >= 2)\n",
+              g_mp_spec_count, g_mp_client_count);
+      return 1;
+    }
+    for (int k = 0; k < g_q0_count; k++) {
+      if (g_q0_inputs[k].clientId < 1u || g_q0_inputs[k].clientId > (unsigned)g_mp_client_count) {
+        fprintf(stderr,
+                "[d2host-113c] ERROR: q0c targets unknown clientId %u (clients=%d)\n",
+                (unsigned)g_q0_inputs[k].clientId, g_mp_client_count);
+        return 1;
+      }
+    }
+  }
+  return rc;
+}
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
 
 /* ------------------------ Storm TSHashTable<D2GameStrc> (0x68 bytes exact) */
 
@@ -463,9 +998,13 @@ int main(int argc, char **argv) {
   uint32_t seed = 12345;
   uint32_t maxFrames = 0;
   uint8_t difficulty = 0;
+  uint32_t playersX = 1;
   char charName[16] = "Oracle";
   const char *savePathArg = NULL;
   const char *oracleDllPath = NULL;
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  const char *scenarioPathArg = NULL;
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   const char *dumpIscPath = NULL;
   const char *dumpLayoutPath = NULL;
   const char *testHuffmanPath = NULL;
@@ -477,6 +1016,23 @@ int main(int argc, char **argv) {
       maxFrames = (uint32_t)strtoul(argv[++i], NULL, 0);
     } else if (!strcmp(argv[i], "--difficulty") && i + 1 < argc) {
       difficulty = (uint8_t)strtoul(argv[++i], NULL, 0);
+    } else if (!strcmp(argv[i], "--players")) {
+      if (i + 1 >= argc) {
+        fprintf(stderr, "[d2host-113c] ERROR: --players requires an integer in 1..8\n");
+        return 1;
+      }
+      const char *val = argv[++i];
+      char *endPtr = NULL;
+      if (val[0] < '0' || val[0] > '9') {
+        fprintf(stderr, "[d2host-113c] ERROR: invalid --players value '%s' (expected 1..8)\n", val);
+        return 1;
+      }
+      unsigned long parsed = strtoul(val, &endPtr, 10);
+      if (!endPtr || *endPtr != '\0' || parsed < 1ul || parsed > 8ul) {
+        fprintf(stderr, "[d2host-113c] ERROR: invalid --players value '%s' (expected 1..8)\n", val);
+        return 1;
+      }
+      playersX = (uint32_t)parsed;
     } else if (!strcmp(argv[i], "--char") && i + 1 < argc) {
       strncpy(charName, argv[++i], 15);
       charName[15] = '\0';
@@ -484,6 +1040,28 @@ int main(int argc, char **argv) {
       savePathArg = argv[++i];
     } else if (!strcmp(argv[i], "--oracle-dll") && i + 1 < argc) {
       oracleDllPath = argv[++i];
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+    } else if (!strcmp(argv[i], "--scenario") && i + 1 < argc) {
+      scenarioPathArg = argv[++i];
+    } else if (!strcmp(argv[i], "--clients")) {
+      if (i + 1 >= argc) {
+        fprintf(stderr, "[d2host-113c] ERROR: --clients requires an integer in 1..8\n");
+        return 1;
+      }
+      const char *val = argv[++i];
+      char *endPtr = NULL;
+      if (val[0] < '0' || val[0] > '9') {
+        fprintf(stderr, "[d2host-113c] ERROR: invalid --clients value '%s' (expected 1..8)\n", val);
+        return 1;
+      }
+      unsigned long parsed = strtoul(val, &endPtr, 10);
+      if (!endPtr || *endPtr != '\0' || parsed < 1ul || parsed > MAX_MP_CLIENTS) {
+        fprintf(stderr, "[d2host-113c] ERROR: invalid --clients value '%s' (expected 1..8)\n", val);
+        return 1;
+      }
+      g_mp_client_count = (int)parsed;
+      g_mp_client_count_from_cli = 1;
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
     } else if (!strcmp(argv[i], "--dump-isc") && i + 1 < argc) {
       dumpIscPath = argv[++i];
     } else if (!strcmp(argv[i], "--dump-layout") && i + 1 < argc) {
@@ -730,6 +1308,22 @@ int main(int argc, char **argv) {
     ExitProcess(0);
   }
 
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  /* Load scenario directives early so `--clients` / `clients <N>` decides whether
+   * Step 5 uses D2Net loopback (single-client) or the virtual D2Net IAT router (2..8). */
+  if (scenarioPathArg && scenarioPathArg[0]) {
+    if (load_q0_scenario(scenarioPathArg, maxFrames) != 0) return EXIT_Q0_SCENARIO;
+  } else if (g_mp_client_count > 1) {
+    fprintf(stderr,
+            "[d2host-113c] ERROR: --clients %d requires --scenario with client directives\n",
+            g_mp_client_count);
+    return EXIT_Q0_SCENARIO;
+  }
+  if (g_mp_client_count > 1) {
+    g_vnet_enabled = 1;
+  }
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
+
   /* 5. Initialize D2Net in local memory queue mode (protocol=1, maxClients=1),
    *    matching D2Client 0x6FB5FE24..0x6FB5FEF6. */
   D2Net_InitServer_t p_NetInitServer =
@@ -745,6 +1339,9 @@ int main(int argc, char **argv) {
   D2Net_RecvFromServer_t p_NetRecv =
       (D2Net_RecvFromServer_t)(void (*)(void))GetProcAddress(hD2Net, MAKEINTRESOURCEA(10020));
 
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  if (!g_vnet_enabled) {
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   p_NetInitServer(1, 1);
   p_NetConnect(1, NULL);
   if (p_NetGetStatus) {
@@ -753,6 +1350,9 @@ int main(int argc, char **argv) {
     }
   }
   p_NetSetAccept(0);
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  }
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
 
   /* 6. Initialize D2Game hash table, game tables, and fixed seed override. */
   init_game_hash_table(&g_game_hash);
@@ -769,11 +1369,29 @@ int main(int argc, char **argv) {
   D2Game_SendUpdates_t p_SendUpdates =
       (D2Game_SendUpdates_t)(void (*)(void))GetProcAddress(hD2Game, MAKEINTRESOURCEA(10024));
 
+  uintptr_t d2gameRebase = (uintptr_t)hD2Game - pref_base(hD2Game);
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  if (g_vnet_enabled) {
+    if (!install_vnet_iat_hooks(hD2Game, hD2Net, d2gameRebase)) {
+      return EXIT_MP_REJECTED;
+    }
+  }
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
+
   p_SetGameHash(&g_game_hash, g_client_callback_dummy);
   p_InitGameData();
   p_SetInitSeed(seed);
+  if (playersX >= 1u && playersX <= 8u) {
+    D2Game_SetDifficultyPlayers_t p_SetDifficultyPlayers =
+        (D2Game_SetDifficultyPlayers_t)(void (*)(void))GetProcAddress(
+            hD2Game, MAKEINTRESOURCEA(10049));
+    if (!p_SetDifficultyPlayers) {
+      fprintf(stderr, "[d2host-113c] ERROR: D2Game.#10049 missing\n");
+      return 1;
+    }
+    p_SetDifficultyPlayers((int)playersX);
+  }
 
-  uintptr_t d2gameRebase = (uintptr_t)hD2Game - pref_base(hD2Game);
   /* Force deterministic 0x400 (1.0x 40ms) frame delta in D2Game.#10008 (0x6FC4E26F). */
   *(uint32_t *)(0x6FD2E35Cu + d2gameRebase) = 1u;
   volatile uint32_t *pLastTickMs = (volatile uint32_t *)(0x6FD31C44u + d2gameRebase);
@@ -785,6 +1403,9 @@ int main(int argc, char **argv) {
 
   /* Accept client 1 into D2Game (0x6FC4E4AF) and drain S2C 0xAF BEFORE sending 0x67! */
   uint8_t s2cDrain[1024];
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  if (!g_vnet_enabled) {
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   for (int i = 0; i < 200; i++) {
     p_RecvPackets();
     int gotAf = 0;
@@ -795,9 +1416,17 @@ int main(int argc, char **argv) {
     if (gotAf) break;
     Sleep(1);
   }
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  }
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
 
   /* 7. Optionally attach d2oracle.dll in synchronous headless mode. */
   OracleIsDone_t p_OracleIsDone = NULL;
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  OracleFinishFrame_t p_OracleFinishFrame = NULL;
+  OracleLogQueue0_t p_OracleLogQueue0 = NULL;
+  OracleS2cDropped_t p_OracleS2cDropped = NULL;
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   if (oracleDllPath && oracleDllPath[0]) {
     SetEnvironmentVariableA("ORACLE_HEADLESS", "1");
     HMODULE hOracle = LoadLibraryA(oracleDllPath);
@@ -811,11 +1440,32 @@ int main(int argc, char **argv) {
             hOracle, "d2oracle_headless_init");
     p_OracleIsDone =
         (OracleIsDone_t)(void (*)(void))GetProcAddress(hOracle, "d2oracle_is_done");
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+    p_OracleFinishFrame =
+        (OracleFinishFrame_t)(void (*)(void))GetProcAddress(
+            hOracle, "d2oracle_finish_frame");
+    p_OracleLogQueue0 =
+        (OracleLogQueue0_t)(void (*)(void))GetProcAddress(hOracle, "d2oracle_log_queue0");
+    p_OracleS2cDropped =
+        (OracleS2cDropped_t)(void (*)(void))GetProcAddress(hOracle, "d2oracle_s2c_dropped");
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
     if (!p_HeadlessInit) {
       fprintf(stderr, "[d2host-113c] d2oracle_headless_init missing in %s\n",
               oracleDllPath);
       return 5;
     }
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+    /* This host drives out-of-frame capture; a hook DLL built without it
+     * (no finish-frame / Queue-0 log / drop-count exports) must not be paired
+     * with it, or the trace would silently lack `s2cPre` / `s2cPost`. */
+    if (!p_OracleFinishFrame || !p_OracleLogQueue0 || !p_OracleS2cDropped) {
+      fprintf(stderr,
+              "[d2host-113c] ERROR: %s lacks the out-of-frame capture exports "
+              "(build it with -DD2ORACLE_S2C_OUT_OF_FRAME)\n",
+              oracleDllPath);
+      return 5;
+    }
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
     p_HeadlessInit();
   }
 
@@ -834,6 +1484,32 @@ int main(int argc, char **argv) {
       memcpy(charName, parsedName, 16);
     }
   }
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  if (g_vnet_enabled) {
+    for (int ci = 0; ci < g_mp_spec_count; ci++) {
+      MpClientSpec *cs = &g_mp_clients[ci];
+      char pName[16] = {0};
+      uint8_t pClass = 4;
+      uint8_t pStatus = 0x20;
+      if (!read_d2s_meta(cs->savePath, pName, &pClass, &pStatus)) {
+        fprintf(stderr, "[d2host-113c] ERROR: failed to read .d2s metadata for client %u (%s)\n",
+                (unsigned)cs->clientId, cs->savePath);
+        return EXIT_MP_REJECTED;
+      }
+      cs->charClass = pClass;
+      cs->charStatus = pStatus;
+      if (pName[0]) {
+        memcpy(cs->charName, pName, 16);
+      }
+      if (cs->clientId == 1u) {
+        memcpy(charName, cs->charName, 16);
+        charClassId = cs->charClass;
+        charStatus = cs->charStatus;
+        snprintf(saveFilePath, sizeof(saveFilePath), "%s", cs->savePath);
+      }
+    }
+  }
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
 
   QueryPerformanceCounter(&tInit);
 
@@ -842,7 +1518,11 @@ int main(int argc, char **argv) {
   memset(pkt67, 0, sizeof(pkt67));
   pkt67[0x00] = 0x67;
   memcpy(pkt67 + 0x01, charName, 15); /* szGameName (pkt67[0x10] stays 0) */
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  pkt67[0x11] = g_vnet_enabled ? 0x02 : 0x03; /* 2=TCP/IP Open MP, 3=Single Player */
+#else
   pkt67[0x11] = 0x03;                 /* Single Player gameType=3 */
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   pkt67[0x12] = charClassId;
   pkt67[0x13] = (charStatus & 0x04) ? 0x04 : 0x00;
   pkt67[0x14] = difficulty;
@@ -852,6 +1532,15 @@ int main(int argc, char **argv) {
   *(uint32_t *)(pkt67 + 0x27) = arenaFlags;
   pkt67[0x2D] = 0x00; /* locale ENG */
 
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  if (g_vnet_enabled) {
+    memset(&g_vnet_clients[1], 0, sizeof(g_vnet_clients[1]));
+    g_vnet_clients[1].active = 1;
+    if (!vnet_enqueue(&g_vnet_q0, 1u, pkt67, sizeof(pkt67))) return EXIT_MP_REJECTED;
+    p_RecvPackets();
+    if (p_SendUpdates) p_SendUpdates(1, 0);
+  } else {
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   p_NetSend((int)sizeof(pkt67), 0, pkt67);
   for (int i = 0; i < 200; i++) {
     p_RecvPackets();
@@ -862,24 +1551,76 @@ int main(int argc, char **argv) {
     if (slotKey && slotKey != 0xFFFFFFFFu) break;
     Sleep(1);
   }
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  }
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   uint32_t gameHashKey = *(uint32_t *)(0x6FD30C08u + d2gameRebase);
   if (!gameHashKey || gameHashKey == 0xFFFFFFFFu) {
     fprintf(stderr, "[d2host-113c] ERROR: C2S 0x67 did not create game (slotKey=0x%08x)\n",
             gameHashKey);
     return 6;
   }
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  if (g_vnet_enabled) {
+    /* Under gameType=2 (D2Game:0x6FC76442 -> 0x6FC761D1), Client 1 MUST upload its .d2s
+     * via C2S 0x6C chunks before C2S 0x6B (otherwise D2Game rejects with error 0x0E). */
+    if (!vnet_enqueue_save_chunks(1u, saveFilePath)) return EXIT_MP_REJECTED;
+    p_RecvPackets();
+    if (g_vnet_clients[1].closing || g_vnet_clients[1].lastErrCode != 0u) {
+      fprintf(stderr,
+              "[d2host-113c] ERROR: Client 1 rejected during C2S 0x6C upload (err=0x%08x)\n",
+              (unsigned)g_vnet_clients[1].lastErrCode);
+      return EXIT_MP_REJECTED;
+    }
+  }
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
 
   /* 10. Execute Frame 1 BEFORE C2S 0x6B (matches Game.exe SP logon order!). */
   g_virtual_tick_ms += 40u;
   *pLastTickMs = ((GetTickCount() & 0x7FFFFFFFu) - 40u);
   p_UpdateGames(1);
   if (p_SendUpdates) p_SendUpdates(1, 0);
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  if (p_OracleFinishFrame) p_OracleFinishFrame();
+  if (!g_vnet_enabled) {
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   while (p_NetRecv(s2cDrain, sizeof(s2cDrain)) > 0) {
   }
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  }
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
 
   /* 11. Send C2S 0x6B (CS_ENTER_GAME, 1 byte) and process immediately so
    *     player #1 and Rogue Encampment rooms spawn before Frame 2. */
   uint8_t pkt6B[1] = {0x6B};
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  if (g_vnet_enabled) {
+    if (!vnet_enqueue(&g_vnet_q0, 1u, pkt6B, 1u)) return EXIT_MP_REJECTED;
+    p_RecvPackets();
+    if (p_SendUpdates) p_SendUpdates(1, 0);
+    if (g_vnet_clients[1].closing || g_vnet_clients[1].lastErrCode != 0u) {
+      fprintf(stderr, "[d2host-113c] ERROR: Client 1 rejected on C2S 0x6B (err=0x%08x)\n",
+              (unsigned)g_vnet_clients[1].lastErrCode);
+      return EXIT_MP_REJECTED;
+    }
+    /* Optional joinFrame==2 peer joins (unit-test override; K9-MP recordings use joinFrame>=3). */
+    for (int ci = 0; ci < g_mp_spec_count; ci++) {
+      MpClientSpec *cs = &g_mp_clients[ci];
+      if (cs->clientId >= 2u && cs->joinFrame == 2u && !cs->joined) {
+        if (!vnet_enqueue_join_client(cs)) return EXIT_MP_REJECTED;
+        p_RecvPackets();
+        if (p_SendUpdates) p_SendUpdates(1, 0);
+        if (g_vnet_clients[cs->clientId].closing ||
+            g_vnet_clients[cs->clientId].lastErrCode != 0u) {
+          fprintf(stderr, "[d2host-113c] ERROR: Client %u rejected at joinFrame=2 (err=0x%08x)\n",
+                  (unsigned)cs->clientId, (unsigned)g_vnet_clients[cs->clientId].lastErrCode);
+          return EXIT_MP_REJECTED;
+        }
+        cs->joined = 1;
+      }
+    }
+  } else {
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   p_NetSend(1, 0, pkt6B);
   for (int i = 0; i < 200; i++) {
     p_RecvPackets();
@@ -903,24 +1644,118 @@ int main(int argc, char **argv) {
     if (hasPlayer) break;
     Sleep(1);
   }
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  }
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
 
   /* 12. Run unthrottled server frame loop (Frames 2..N). */
   if (dumpLayoutPath && dumpLayoutPath[0] && maxFrames == 0) {
     maxFrames = 35;
   }
   uint32_t executedFrames = 1;
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  int q0Next = 0;
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   for (;;) {
     if (p_OracleIsDone && p_OracleIsDone()) break;
     if (maxFrames > 0 && executedFrames >= maxFrames) break;
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+    uint32_t nextFrame = executedFrames + 1u;
+    int joinedThisFrame = 0;
+    if (g_vnet_enabled) {
+      for (int ci = 0; ci < g_mp_spec_count; ci++) {
+        MpClientSpec *cs = &g_mp_clients[ci];
+        if (cs->clientId >= 2u && cs->joinFrame == nextFrame && !cs->joined) {
+          if (!vnet_enqueue_join_client(cs)) return EXIT_MP_REJECTED;
+          cs->joined = 1;
+          joinedThisFrame = 1;
+        }
+      }
+    }
+    while (q0Next < g_q0_count && g_q0_inputs[q0Next].frame == nextFrame) {
+      if (p_OracleLogQueue0 &&
+          !p_OracleLogQueue0(g_q0_inputs[q0Next].data, g_q0_inputs[q0Next].len)) {
+        fprintf(stderr, "[d2host-113c] ERROR: q0 log overflow on frame %u\n",
+                (unsigned)nextFrame);
+        fflush(stderr);
+        ExitProcess(EXIT_Q0_UNDELIVERED);
+      }
+      if (g_vnet_enabled) {
+        if (!vnet_enqueue(&g_vnet_q0, g_q0_inputs[q0Next].clientId,
+                          g_q0_inputs[q0Next].data, g_q0_inputs[q0Next].len)) {
+          fprintf(stderr, "[d2host-113c] ERROR: VNet q0 overflow on frame %u\n",
+                  (unsigned)nextFrame);
+          fflush(stderr);
+          ExitProcess(EXIT_Q0_UNDELIVERED);
+        }
+      } else {
+        p_NetSend((int)g_q0_inputs[q0Next].len, 0, g_q0_inputs[q0Next].data);
+      }
+      q0Next++;
+    }
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
     p_RecvPackets();
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+    if (g_vnet_enabled && joinedThisFrame) {
+      for (int ci = 0; ci < g_mp_spec_count; ci++) {
+        const MpClientSpec *cs = &g_mp_clients[ci];
+        if (cs->clientId >= 2u && cs->joinFrame == nextFrame) {
+          if (g_vnet_clients[cs->clientId].closing ||
+              g_vnet_clients[cs->clientId].lastErrCode != 0u) {
+            fprintf(stderr,
+                    "[d2host-113c] ERROR: Client %u (%s) rejected at joinFrame=%u (err=0x%08x)\n",
+                    (unsigned)cs->clientId, cs->charName, (unsigned)nextFrame,
+                    (unsigned)g_vnet_clients[cs->clientId].lastErrCode);
+            fflush(stderr);
+            ExitProcess(EXIT_MP_REJECTED);
+          }
+        }
+      }
+    }
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
     g_virtual_tick_ms += 40u;
     *pLastTickMs = ((GetTickCount() & 0x7FFFFFFFu) - 40u);
     if (p_UpdateGames(1)) {
       executedFrames++;
     }
     if (p_SendUpdates) p_SendUpdates(1, 0);
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+    if (p_OracleFinishFrame) p_OracleFinishFrame();
+    if (!g_vnet_enabled) {
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
     while (p_NetRecv(s2cDrain, sizeof(s2cDrain)) > 0) {
     }
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+    }
+  }
+
+  if (g_vnet_enabled) {
+    for (int ci = 0; ci < g_mp_spec_count; ci++) {
+      if (g_mp_clients[ci].clientId >= 2u && !g_mp_clients[ci].joined) {
+        fprintf(stderr,
+                "[d2host-113c] ERROR: Client %u (%s) scheduled at joinFrame=%u never joined "
+                "(executed %u frames)\n",
+                (unsigned)g_mp_clients[ci].clientId, g_mp_clients[ci].charName,
+                (unsigned)g_mp_clients[ci].joinFrame, (unsigned)executedFrames);
+        fflush(stderr);
+        ExitProcess(EXIT_MP_REJECTED);
+      }
+    }
+  }
+  if (q0Next < g_q0_count) {
+    fprintf(stderr,
+            "[d2host-113c] ERROR: %d q0 input(s) were never injected (next frame %u, "
+            "executed %u frames)\n",
+            g_q0_count - q0Next, (unsigned)g_q0_inputs[q0Next].frame, (unsigned)executedFrames);
+    fflush(stderr);
+    ExitProcess(EXIT_Q0_UNDELIVERED);
+  }
+  if (p_OracleS2cDropped && p_OracleS2cDropped() > 0) {
+    fprintf(stderr, "[d2host-113c] ERROR: d2oracle dropped %d S2C packet(s) (queue overflow)\n",
+            p_OracleS2cDropped());
+    fflush(stderr);
+    ExitProcess(EXIT_S2C_DROPPED);
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   }
 
   /* Optional live server struct layout dump (Game, Act, Env, Room1, RoomEx, CollGrid, CoordList, Monster/AI, alloc_sizes, oracle getters). */
@@ -1134,8 +1969,8 @@ int main(int argc, char **argv) {
   double totalMs = (double)(tEnd.QuadPart - t0.QuadPart) * 1000.0 / (double)qpf.QuadPart;
   double fps = simMs > 0.0 ? ((double)executedFrames * 1000.0 / simMs) : 0.0;
 
-  printf("[d2host-113c] done: frames=%u seed=%u diff=%u init_ms=%.2f sim_ms=%.2f total_ms=%.2f effective_fps=%.1f\n",
-         executedFrames, seed, (unsigned)difficulty, initMs, simMs, totalMs, fps);
+  printf("[d2host-113c] done: frames=%u seed=%u diff=%u init_ms=%.2f sim_ms=%.2f total_ms=%.2f effective_fps=%.1f players=%u\n",
+         executedFrames, seed, (unsigned)difficulty, initMs, simMs, totalMs, fps, playersX);
   fflush(stdout);
 
   /* Terminate cleanly without waiting for background D2Net worker threads. */

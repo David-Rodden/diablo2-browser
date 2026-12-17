@@ -22,7 +22,6 @@ import {
 import { D2FontRenderer } from '../src/client/ui/font.ts'
 import { HudManager } from '../src/client/ui/hud-manager.ts'
 import { WaypointNetwork } from '../src/common/world/portal.ts'
-import { GameEngine, type GameEngineOptions, type WorldMapProvider } from '../src/server/engine/game-engine.ts'
 import { rebudgetMonsterPacks } from '../src/common/world/scene-population.ts'
 import {
   CANONICAL_CHAMPION_MODIFIERS,

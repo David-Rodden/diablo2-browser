@@ -1,22 +1,22 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.js'
-import { INVENTORY_AppendItemGuidNode113c } from '../../../src/d2kern-113c/common/inventory.js'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.js'
+import { INVENTORY_AppendItemGuidNode113c } from '../../../src/server/common/inventory.js'
 import {
   D2COMMON_LOG_LOCK_VA_113C,
   LOGGING_WriteLockedEntry113c,
-} from '../../../src/d2kern-113c/common/logging.js'
+} from '../../../src/server/common/logging.js'
 import {
   PLAYER_StoreLeftSkill113c,
   PLAYER_StoreRightSkill113c,
   PLAYER_StoreSwitchLeftSkill113c,
   PLAYER_StoreSwitchRightSkill113c,
-} from '../../../src/d2kern-113c/common/quest-record.js'
+} from '../../../src/server/common/quest-record.js'
 import {
   ITEMMODS_GetOrCreateStatList113c,
   STATES_CheckStateMaskOnUnit113c,
-} from '../../../src/d2kern-113c/common/statlist.js'
+} from '../../../src/server/common/statlist.js'
 import {
   UNITROOM_ClearUnitRoom113c,
   UNITROOM_UnlinkUnitFromUpdateList113c,
@@ -25,10 +25,10 @@ import {
   UNITS_FreeUnit113c,
   UNITS_GetUnitSizeY113c,
   UNITS_IsAttackAnimMode113c,
-} from '../../../src/d2kern-113c/common/unit.js'
-import { UNITS_IsInMovingMode113c } from '../../../src/d2kern-113c/common/waypoint.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
-import { SEED_PickRandomListNode113c } from '../../../src/d2kern-113c/prng.js'
+} from '../../../src/server/common/unit.js'
+import { UNITS_IsInMovingMode113c } from '../../../src/server/common/waypoint.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
+import { SEED_PickRandomListNode113c } from '../../../src/server/prng.js'
 
 interface MemBlock {
   base: string

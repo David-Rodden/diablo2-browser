@@ -668,24 +668,32 @@ export function getMonStatsAip1_113c(
 }
 
 /**
- * 1.13c `D2Client.dll` `0x6facffc0` (`MonUMod` #33 `suicideminion` event-2 handler, Issue #1218):
+ * 1.13c `D2Client.dll` `0x6facffc0` (`MonUMod` #33 `suicideminion` event-2 handler):
  * Reads `edi = MonStats.bin[classId].wAiParam[0][difficulty]` (`aip1`, `aip1(N)`, `aip1(H)`):
- * - `edi === 1` -> `0x1ab` (`427` `'suicidefireexplode'`, `Range = 13`)
- * - `edi >= 2`  -> `0x1ac` (`428` `'suicideiceexplode'`, `Range = 13`)
- * - otherwise   -> `0x1aa` (`426` `'suicidecorpseexplode'`, `Range = 13`)
+ * - `edi === 1` -> spawns `0x1ab` (`427` `'suicidefireexplode'`) AND falls through to spawn `0x1aa` (`426` `'suicidecorpseexplode'`).
+ * - `edi >= 2`  -> spawns `0x1ac` (`428` `'suicideiceexplode'`) AND falls through to spawn `0x1aa` (`426` `'suicidecorpseexplode'`).
+ * - otherwise   -> spawns `0x1aa` (`426` `'suicidecorpseexplode'`).
  */
+export function resolveSuicideExplodeMissileKeys(
+  classId: number,
+  difficulty: number | 'normal' | 'nightmare' | 'hell' = 0,
+  aip1Override?: number,
+): readonly ('suicidecorpseexplode' | 'suicidefireexplode' | 'suicideiceexplode')[] {
+  const aip1 =
+    aip1Override !== undefined
+      ? Math.trunc(aip1Override)
+      : getMonStatsAip1_113c(classId, difficulty)
+  if (aip1 === 1) return ['suicidefireexplode', 'suicidecorpseexplode']
+  if (aip1 >= 2) return ['suicideiceexplode', 'suicidecorpseexplode']
+  return ['suicidecorpseexplode']
+}
+
 export function resolveSuicideExplodeMissileKey(
   classId: number,
   difficulty: number | 'normal' | 'nightmare' | 'hell' = 0,
   aip1Override?: number,
 ): 'suicidecorpseexplode' | 'suicidefireexplode' | 'suicideiceexplode' {
-  const aip1 =
-    aip1Override !== undefined
-      ? Math.trunc(aip1Override)
-      : getMonStatsAip1_113c(classId, difficulty)
-  if (aip1 === 1) return 'suicidefireexplode'
-  if (aip1 >= 2) return 'suicideiceexplode'
-  return 'suicidecorpseexplode'
+  return resolveSuicideExplodeMissileKeys(classId, difficulty, aip1Override)[0]!
 }
 
 export const SUICIDE_MINION_EXPLOSION_RADIUS = 4
@@ -1010,25 +1018,21 @@ export function getBossDeathFxSpec(
     })
   }
   if (numId === 156 || clean === 'andariel') {
-    // 0x6fad0fb0 -> 0x6fb02230: andycontrol0 (#307, Range 350). No death-handler shake; CltDo 29 shakes at elapsed 90 (#1718).
+    // 0x6fad0fb0 (umod 22, mode 0) -> 0x6fb02230: andycontrol0 (#307, Range 350). No death-handler shake; CltDo 29 shakes at elapsed 90 (#1718).
     return buildBossDeathSpec({
       bossKey: 'andariel',
       controllerMissileKey: 'andycontrol0',
       controllerClassId: 307,
-      minionPurge: {
-        radiusSubTiles: 35,
-        minDelayFrames: 1,
-        maxDelayFrames: 51,
-      },
+      requiresQuestCompleteUMod: true,
     })
   }
   if (numId === 211 || clean === 'duriel') {
-    // 0x6fad0fb0 -> 0x6fb02620: durieldeathcontrol (#363, Range 400). No death-handler shake; CltDo 36 shakes at rem 325 (#1718).
+    // 0x6fad0fb0 (umod 22, mode 0) -> 0x6fb02620: durieldeathcontrol (#363, Range 400). No client-fabricated maggots.
     return buildBossDeathSpec({
       bossKey: 'duriel',
       controllerMissileKey: 'durieldeathcontrol',
       controllerClassId: 363,
-      spawnMaggots: DURIEL_MAGGOT_OFFSETS,
+      requiresQuestCompleteUMod: true,
     })
   }
   if (numId === 267 || clean === 'bloodraven') {
@@ -1038,82 +1042,60 @@ export function getBossDeathFxSpec(
       controllerMissileKey: 'brdeathcontrol',
       controllerClassId: 284,
       requiresQuestCompleteUMod: true,
-      minionPurge: {
-        radiusSubTiles: 35,
-        minDelayFrames: 25,
-        maxDelayFrames: 125,
-      },
     })
   }
   if (numId === 229 || clean === 'radament') {
-    // 0x6fad0fb0 -> 0x6fb027a0: radamentdeath (#347, Range 400).
+    // 0x6fad0fb0 (umod 22, mode 0) -> 0x6fb027a0: radamentdeath (#347, Range 400).
     return buildBossDeathSpec({
       bossKey: 'radament',
       controllerMissileKey: 'radamentdeath',
       controllerClassId: 347,
-      minionPurge: {
-        radiusSubTiles: 35,
-        minDelayFrames: 1,
-        maxDelayFrames: 35,
-      },
+      requiresQuestCompleteUMod: true,
     })
   }
   if (numId === 284 || clean === 'maggotqueen1' || clean === 'coldworm' || clean === 'coldwormtheburrower') {
-    // 0x6fad0fb0 (mode 14) -> 0x6fb026e0: queendeathcenter (#353, Range 100).
+    // 0x6fad0fb0 (umod 22, mode 14 MONMODE_SEQUENCE) -> 0x6fb026e0: queendeathcenter (#353, Range 100).
     return buildBossDeathSpec({
       bossKey: 'coldworm',
       controllerMissileKey: 'queendeathcenter',
       controllerClassId: 353,
+      requiresQuestCompleteUMod: true,
     })
   }
   if (numId === 242 || clean === 'mephisto') {
-    // 0x6fad0fb0 -> 0x6fb02270: mephistodeathcontrol (#299, Range 275) + TargetX/Y 75, mephistoholedelay (#358),
-    // mephistodonotdraw (#306); see boss-death-cltdo-113c.ts (#1208). No shake (#1718).
+    // 0x6fad0fb0 (umod 22, mode 0) -> 0x6fb02270: mephistodeathcontrol (#299, Range 275).
     return buildBossDeathSpec({
       bossKey: 'mephisto',
       controllerMissileKey: 'mephistodeathcontrol',
       controllerClassId: 299,
+      requiresQuestCompleteUMod: true,
     })
   }
   if (numId === 256 || clean === 'izual') {
-    // 0x6fad0fb0 -> 0x6fb03070: izual control (#379, Range 200).
+    // 0x6fad0fb0 (umod 22, mode 0) -> 0x6fb03070: izual control (#379, Range 200).
     return buildBossDeathSpec({
       bossKey: 'izual',
       controllerMissileKey: 'izual control',
       controllerClassId: 379,
-      minionPurge: {
-        radiusSubTiles: 105,
-        minDelayFrames: 1,
-        maxDelayFrames: 2,
-      },
+      requiresQuestCompleteUMod: true,
     })
   }
   if (numId === 243 || clean === 'diablo') {
-    // 0x6fad0fb0 -> 0x6fb02600 creates no missile (#1205) and no shake (#1718).
+    // 0x6fad0fb0 (umod 22, mode 0) -> 0x6fb02600 creates no missile (#1205) and no shake (#1718).
     return buildBossDeathSpec({
       bossKey: 'diablo',
       controllerMissileKey: null,
       controllerClassId: null,
-      minionPurge: {
-        radiusSubTiles: 45,
-        minDelayFrames: 1,
-        maxDelayFrames: 50,
-      },
+      requiresQuestCompleteUMod: true,
     })
   }
   if (numId === 479 || clean === 'overseer1' || clean === 'shenk' || clean === 'shenktheoverseer') {
-    // 0x6fad0fb0 (umod 22, mode 0) -> 0x6fb02bd0; Missiles.txt overseercontrol (#602) Range = 500. Only Shenk (a
-    // SuperUnique, so umod 22) has the show; a plain overseer1 dies without it (Issue #1042). No shake (#1718).
+    // 0x6fad0fb0 (umod 22, mode 0) -> 0x6fb02bd0; Missiles.txt overseercontrol (#602) Range = 500.
     return buildBossDeathSpec({
       bossKey: 'shenk',
       controllerMissileKey: 'overseercontrol',
       controllerClassId: 602,
       requiresQuestCompleteUMod: true,
-      minionPurge: {
-        radiusSubTiles: 35,
-        minDelayFrames: 25,
-        maxDelayFrames: 125,
-      },
     })
   }
   // 526 nihlathakboss has no MonUMod 22 death show: special quest event 17 (D2Client 0x6fb02af0) creates
@@ -1126,19 +1108,21 @@ export function getBossDeathFxSpec(
     clean === 'korlic' ||
     clean === 'ancient'
   ) {
-    // 0x6fad0fb0 -> 0x6fb029f0: ancient death center (#541, Range 400).
+    // 0x6fad0fb0 (umod 22, mode 0) -> 0x6fb029f0: ancient death center (#541, Range 400).
     return buildBossDeathSpec({
       bossKey: 'ancient',
       controllerMissileKey: 'ancient death center',
       controllerClassId: 541,
+      requiresQuestCompleteUMod: true,
     })
   }
   if (numId === 544 || clean === 'baalcrab' || clean === 'baal') {
-    // 0x6fad0fb0 -> 0x6fb02570: baalfx control (#625, Range 650). No shake (#1718).
+    // 0x6fad0fb0 (umod 22, mode 0) -> 0x6fb02570: baalfx control (#625, Range 650). No shake (#1718).
     return buildBossDeathSpec({
       bossKey: 'baal',
       controllerMissileKey: 'baalfx control',
       controllerClassId: 625,
+      requiresQuestCompleteUMod: true,
     })
   }
   return null

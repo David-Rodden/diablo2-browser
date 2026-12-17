@@ -20,6 +20,7 @@ import type { DropTables } from '../items/drop-tables.ts'
 import { getEmbeddedDropTables } from '../items/embedded-drop-tables.ts'
 import { COLOR_CODES } from '../items/gems-data.ts'
 import type { Item } from '../items/items.ts'
+import { isItemInactive113c } from '../items/item-types.ts'
 import { onlineItemDataToUiInventoryItem, resolveItemColorTransform, type ItemData } from '../items/item-bridge.ts'
 import type { EquipSlotId, UiItemQuality } from '../items/inventory-model.ts'
 
@@ -525,10 +526,31 @@ export function resolveEquipmentSlotsToAppearanceInput(
   const toResolvable = (item: ItemData | EquipmentSlotArrayEntry | undefined): ResolvableEquippedItem | undefined => {
     if (!item) return undefined
     if ('container' in item && typeof item.id === 'number') {
-      const children = sockets?.get(item.id)
-      return onlineItemDataToUiInventoryItem(item as ItemData, children, tables)
+      const data = item as ItemData
+      // D2Client.dll 0x6fb32610 (S2C 0x7D broken 0x100) & 0x6fb33149 (0x6fb32fe0 NOEQUIP 0x4000):
+      // broken or unwearable equipped items detach their visual component until repaired/satisfied.
+      if (
+        isItemInactive113c(
+          data as {
+            readonly broken?: boolean | undefined
+            readonly rawFlags?: number | undefined
+            readonly flags?: unknown
+          },
+        )
+      ) {
+        return undefined
+      }
+      const children = sockets?.get(data.id)
+      return onlineItemDataToUiInventoryItem(data, children, tables)
     }
     const entry = item as EquipmentSlotArrayEntry
+    if (
+      isItemInactive113c(
+        entry as { readonly broken?: boolean | undefined; readonly rawFlags?: number | undefined; readonly flags?: unknown },
+      )
+    ) {
+      return undefined
+    }
     const code = entry.code ?? entry.itemCode
     if (!code) return undefined
     const chrtransform = entry.chrtransform ?? entry.tint ?? entry.color ?? entry.magicColor ?? undefined

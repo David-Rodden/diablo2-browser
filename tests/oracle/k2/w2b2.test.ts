@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items.ts'
-import { QUESTRECORD_SetQuestState113c } from '../../../src/d2kern-113c/common/quest-record.ts'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts'
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items.ts'
+import { QUESTRECORD_SetQuestState113c } from '../../../src/server/common/quest-record.ts'
 import {
   STATLIST_GetUnitBaseStat113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   QUESTS_GuidListAdd113c,
   QUESTS_GuidListContains113c,
-} from '../../../src/d2kern-113c/game/k2-items-tc-w1-113c.ts'
+} from '../../../src/server/game/k2-items-tc-w1-113c.ts'
 import {
   ACT1Q0_Callback12_WarrivIntroSetState0_6FC82490_113c,
   ACT1Q1_CompleteAkaraRespecReward_6FC82340_113c,
@@ -57,9 +57,9 @@ import {
   SHRINES_ApplyHealthRechargeEffect_6FC898A0_113c,
   SHRINES_ApplyManaExchangeEffect_6FC897A0_113c,
   SHRINES_ApplyManaRechargeEffect_6FC89860_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b2-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/k2-w2b2-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function createPlayerWithQuestFlags(m: SparseMemory113c, nDiff = 0): {
   pGame: number

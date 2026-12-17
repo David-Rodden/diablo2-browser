@@ -1144,57 +1144,65 @@ export function itemToUiInventoryItem(
   )
 
   let flippyFile: string | undefined = (rawItem as any).flippyFile ?? (rawItem as any).flippyfile
-  if (!flippyFile && quality === 'unique') {
-    flippyFile = rawItem.uniqueItemDef?.flippyfile
-    if (!flippyFile && dropTables?.uniques) {
-      const targetName = (rawItem.name ?? '').trim()
-      let match =
-        (targetName ? dropTables.uniques.get?.(targetName) : undefined) ??
-        (targetName
-          ? dropTables.uniques.all?.find(
-              u => u.enabled && u.index.trim().toLowerCase() === targetName.toLowerCase(),
-            )
-          : undefined)
-      if (!match && code) {
-        const byCode = dropTables.uniques.getEnabledByCode?.(code.trim())
-        if (byCode && byCode.length === 1) {
-          match = byCode[0]
-        }
-      }
-      if (match?.flippyfile) {
-        flippyFile = match.flippyfile
+  let matchedUniqueDef: any = quality === 'unique' ? rawItem.uniqueItemDef : undefined
+  let matchedSetDef: any = quality === 'set' ? rawItem.setItemDef : undefined
+  if (quality === 'unique' && !matchedUniqueDef && dropTables?.uniques) {
+    const targetName = (rawItem.name ?? '').trim()
+    matchedUniqueDef =
+      (targetName ? dropTables.uniques.get?.(targetName) : undefined) ??
+      (targetName
+        ? dropTables.uniques.all?.find(
+            u => u.enabled && u.index.trim().toLowerCase() === targetName.toLowerCase(),
+          )
+        : undefined)
+    if (!matchedUniqueDef && code) {
+      const byCode = dropTables.uniques.getEnabledByCode?.(code.trim())
+      if (byCode && byCode.length === 1) {
+        matchedUniqueDef = byCode[0]
       }
     }
-  } else if (!flippyFile && quality === 'set') {
-    flippyFile = rawItem.setItemDef?.flippyfile
-    if (!flippyFile && dropTables?.sets?.items) {
-      const targetName = (rawItem.name ?? '').trim()
-      let match =
-        (targetName ? dropTables.sets.items.getByIndex?.(targetName) : undefined) ??
-        (targetName
-          ? dropTables.sets.items.entries?.find(
-              s => s.index.trim().toLowerCase() === targetName.toLowerCase(),
-            )
-          : undefined)
-      if (!match && code) {
-        const lowerCode = code.trim().toLowerCase()
-        const byCode = dropTables.sets.items.entries?.filter(
-          s => s.item?.trim().toLowerCase() === lowerCode,
-        )
-        if (byCode && byCode.length === 1) {
-          match = byCode[0]
-        }
-      }
-      if (match?.flippyfile) {
-        flippyFile = match.flippyfile
+  } else if (quality === 'set' && !matchedSetDef && dropTables?.sets?.items) {
+    const targetName = (rawItem.name ?? '').trim()
+    matchedSetDef =
+      (targetName ? dropTables.sets.items.getByIndex?.(targetName) : undefined) ??
+      (targetName
+        ? dropTables.sets.items.entries?.find(
+            s => s.index.trim().toLowerCase() === targetName.toLowerCase(),
+          )
+        : undefined)
+    if (!matchedSetDef && code) {
+      const lowerCode = code.trim().toLowerCase()
+      const byCode = dropTables.sets.items.entries?.filter(
+        s => s.item?.trim().toLowerCase() === lowerCode,
+      )
+      if (byCode && byCode.length === 1) {
+        matchedSetDef = byCode[0]
       }
     }
   }
   if (!flippyFile) {
-    flippyFile = (base as any).flippyfile
+    flippyFile = matchedUniqueDef?.flippyfile ?? matchedSetDef?.flippyfile ?? (base as any).flippyfile
   }
-  const dropSound = (rawItem as any).dropSound ?? (rawItem as any).dropsound ?? (base as any).dropsound
-  const dropSfxFrame = (rawItem as any).dropSfxFrame ?? (rawItem as any).dropsfxframe ?? (base as any).dropsfxframe
+  // D2Client.dll 0x6fb31e40: Unique (quality 7) / Set (quality 5) dropsound & dropsfxframe override base.
+  const overrideDropSound =
+    quality === 'unique'
+      ? matchedUniqueDef?.dropsound
+      : quality === 'set'
+        ? matchedSetDef?.dropsound
+        : undefined
+  const overrideDropSfxFrame =
+    quality === 'unique' && matchedUniqueDef?.dropsound
+      ? matchedUniqueDef?.dropsfxframe
+      : quality === 'set' && matchedSetDef?.dropsound
+        ? matchedSetDef?.dropsfxframe
+        : undefined
+  const dropSound =
+    (rawItem as any).dropSound ?? (rawItem as any).dropsound ?? overrideDropSound ?? (base as any).dropsound
+  const dropSfxFrame =
+    (rawItem as any).dropSfxFrame ??
+    (rawItem as any).dropsfxframe ??
+    (typeof overrideDropSfxFrame === 'number' && overrideDropSfxFrame > 0 ? overrideDropSfxFrame : undefined) ??
+    (base as any).dropsfxframe
   const permStore = Boolean(rawItem.permStore ?? base.permStoreItem)
 
   const reqClass = !isGambleMystery
@@ -2548,8 +2556,11 @@ export function onlineItemDataToUiInventoryItem(
     uniqueinvfile: baseRow?.uniqueinvfile,
     setinvfile: baseRow?.setinvfile,
     flippyfile: uniqueItemDef?.flippyfile ?? setItemDef?.flippyfile ?? baseRow?.flippyfile,
-    dropsound: baseRow?.dropsound,
-    dropsfxframe: baseRow?.dropsfxframe,
+    dropsound: uniqueItemDef?.dropsound ?? setItemDef?.dropsound ?? baseRow?.dropsound,
+    dropsfxframe:
+      (uniqueItemDef?.dropsound && uniqueItemDef.dropsfxframe ? uniqueItemDef.dropsfxframe : undefined) ??
+      (setItemDef?.dropsound && setItemDef.dropsfxframe ? setItemDef.dropsfxframe : undefined) ??
+      baseRow?.dropsfxframe,
     twoHanded: Boolean(baseRow?.twoHanded || baseRow?.twohanded === '1' || baseRow?.['2handed'] === 1),
     oneOrTwoHanded: Boolean(baseRow?.oneOrTwoHanded || baseRow?.['1or2handed'] === '1' || baseRow?.['1or2handed'] === 1),
   }

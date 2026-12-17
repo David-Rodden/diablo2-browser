@@ -2,8 +2,8 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { fileURLToPath } from 'url'
 import { describe, expect, it } from 'vitest'
-import { INVENTORY_InitItemGfxCodeTable113c } from '../../../src/d2kern-113c/common/inventory.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+import { INVENTORY_InitItemGfxCodeTable113c } from '../../../src/server/common/inventory.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)

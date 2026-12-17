@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/common/skills.ts'
+import { SGPT_DATATABLES_VA_113C } from '../../../src/server/common/skills.ts'
 import {
   AIINIT_SpawnerResetFrameTimers113c,
   AITHINK_Fn146_UberMephistoNoop113c,
@@ -47,8 +47,8 @@ import {
   PLRTRADE_TradeButtonNoopAction2_113c,
   PLRTRADE_TradeButtonNoopAction3_113c,
   SUNITDMG_GetDefenderColdEffect113c,
-} from '../../../src/d2kern-113c/game/k2-combat-core-w1-113c.ts'
-import { D2GAME_IAT_SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/k2-combat-core-w1-113c.ts'
+import { D2GAME_IAT_SGPT_DATATABLES_VA_113C } from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   D2ActiveRoomStrc,
   D2DrlgLevelStrc,
@@ -61,8 +61,8 @@ import {
   D2RoomExStrc,
   D2SkillStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 const ITEMS_TXT_COUNT_VA_113C = 0x6fdefb94
 const ITEMS_TXT_PTR_VA_113C = 0x6fdefb98

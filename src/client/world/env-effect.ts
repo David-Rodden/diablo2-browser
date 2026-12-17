@@ -121,6 +121,11 @@ export function applyEnvEffect(unit: ClientUnit, period: PeriodOfDay, nowMs: num
   return true
 }
 
+function hasValidEnvEffectObjectMode(unit: ClientUnit): boolean {
+  const def = ENV_EFFECT_OBJECTS.get(unit.classId)
+  return def !== undefined && Number.isInteger(unit.mode) && unit.mode >= 0 && unit.mode < def.lit.length
+}
+
 /**
  * Per-session EnvEffect state: the refresh cache `[0x6fbd3420]` and the ClientFn 14 deadlines
  * `unit[0xd4]`.
@@ -145,6 +150,7 @@ export class EnvEffectController {
    */
   onObjectCreated(unit: ClientUnit, period: PeriodOfDay, nowMs: number): boolean {
     this.nextPollMs.delete(unit)
+    if (!hasValidEnvEffectObjectMode(unit)) return false
     return applyEnvEffect(unit, period, nowMs)
   }
 
@@ -152,13 +158,16 @@ export class EnvEffectController {
   refresh(objects: Iterable<ClientUnit>, period: PeriodOfDay, nowMs: number): void {
     if (period === this.refreshedPeriodValue) return
     this.refreshedPeriodValue = period
-    for (const unit of objects) applyEnvEffect(unit, period, nowMs)
+    for (const unit of objects) {
+      if (hasValidEnvEffectObjectMode(unit)) applyEnvEffect(unit, period, nowMs)
+    }
   }
 
   /** ClientFn 14 (0x6fad53d0) for every object of the 25 Hz unit update (0x6fb58110). */
   poll(objects: Iterable<ClientUnit>, period: PeriodOfDay, nowMs: number): void {
     for (const unit of objects) {
       if (ENV_EFFECT_OBJECTS.get(unit.classId)?.clientFn !== ENV_EFFECT_POLL_CLIENT_FN) continue
+      if (!hasValidEnvEffectObjectMode(unit)) continue
       if (!(nowMs > (this.nextPollMs.get(unit) ?? 0))) continue
       applyEnvEffect(unit, period, nowMs)
       this.nextPollMs.set(unit, nowMs + ENV_EFFECT_POLL_INTERVAL_MS)

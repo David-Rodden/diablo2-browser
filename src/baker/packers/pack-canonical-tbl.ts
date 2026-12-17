@@ -781,6 +781,7 @@ async function main() {
   const chiStringTbl = decodeTbl(await archives.read('data\\local\\lng\\chi\\string.tbl'), 'utf-8')
   const stringTblIndices = [
     500,
+    1691, // 0x069B strGuildMasterKicked (S2C 0x5A event 0x0B, D2Client.dll 0x6fb2e570)
     3224,
     3401, 3402, 3403,
     3639, 3640, 3641, 3642, 3643, 3644, 3645, 3646, 3647, 3648, 3649, 3651, 3652, 3653, 3654, 3655, 3658,

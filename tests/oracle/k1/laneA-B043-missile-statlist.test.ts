@@ -7,7 +7,7 @@ import {
   MISSILE_RollCriticalStrike113c,
   SKILLS_GetThrowingWeaponMasteryBonus113c,
   UNITS_GetMonsterActiveWeapon113c,
-} from '../../../src/d2kern-113c/common/missile.js'
+} from '../../../src/server/common/missile.js'
 import {
   DATATBLS_CalculateMonsterStatsByLevel113c,
   MISSILE_CalculateMasteryBonus113c,
@@ -25,9 +25,9 @@ import {
   STATLIST_SetBaseStatEx113c,
   STATLIST_UnlinkUnitStatList113c,
   STATLIST_UpdateUnitStateSetFlag113c,
-} from '../../../src/d2kern-113c/common/statlist.js'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
+} from '../../../src/server/common/statlist.js'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
 
 interface MemBlock {
   base: string

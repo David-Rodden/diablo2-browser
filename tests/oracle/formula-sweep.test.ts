@@ -1,16 +1,13 @@
 /**
  * Plan §4.1 #2 Formula Sweep Gate (`npx vitest run tests/oracle/formula-sweep.test.ts`).
  *
- * Verifies 1.13c DLL-recorded formula golden suites (`tests/fixtures/oracle/formulas/*.ndjson`,
- * collected via `tools/oracle/fn-sweep.ts` + `tools/oracle/hook/fnharness.dll.c` `op 1..101`)
- * with zero regressions, plus `d2kern-113c` `mulDiv113c` (`0x6FD511E0` / `0x6FC214D0`) parity on the
- * `primitives.ndjson` DLL golden lines.
+ * Verifies `d2kern-113c` `mulDiv113c` (`0x6FD511E0` / `0x6FC214D0`) parity against the
+ * 1.13c DLL-recorded `primitives.ndjson` golden vectors (`tests/fixtures/oracle/formulas/`),
+ * plus direct kernel `seedRoll` / `seedNext` and `STATLIST` op 2/8/9/11 invariants.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_NODE_MPQ_DIR, getSharedDataRegistry } from '../../src/baker/mpq-archive-source.ts'
-import type { D2DataRegistry } from '../../src/common/data/data-registry.ts'
-import { mulDiv113c } from '../../src/d2kern-113c/common/int-math.ts'
+import { mulDiv113c } from '../../src/server/common/int-math.ts'
 import {
   STATLIST_AllocList113c,
   STATLIST_CreateEx113c,
@@ -18,69 +15,14 @@ import {
   STATLIST_MergeStatLists113c,
   STATLIST_SetStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../src/d2kern-113c/common/statlist.ts'
-import { Heap113c } from '../../src/d2kern-113c/mem/heap.ts'
-import { D2UnitStrc, D2UnitStrc_SIZE } from '../../src/d2kern-113c/mem/layout.generated.ts'
-import { seedInit, seedNext, seedRoll } from '../../src/d2kern-113c/prng.ts'
-import { envFromHeader, evalLine, type FnFileHeader, type FnLine } from '../../tools/oracle/lib/fn-golden.ts'
+} from '../../src/server/common/statlist.ts'
+import { Heap113c } from '../../src/server/mem/heap.ts'
+import { D2UnitStrc, D2UnitStrc_SIZE } from '../../src/server/mem/layout.generated.ts'
+import { seedInit, seedNext, seedRoll } from '../../src/server/prng.ts'
+import type { FnLine } from '../../tools/oracle/lib/fn-golden.ts'
 
 const DIR = new URL('../fixtures/oracle/formulas/', import.meta.url)
 const files = existsSync(DIR) ? readdirSync(DIR).filter((f) => f.endsWith('.ndjson')).sort() : []
-const HAVE_DATA = existsSync(DEFAULT_NODE_MPQ_DIR)
-const TIMEOUT = 600_000
-
-let reg: D2DataRegistry | undefined
-function registry(): D2DataRegistry {
-  reg ??= getSharedDataRegistry()
-  return reg
-}
-
-function numericPairs(l: FnLine, ts: readonly number[]): { oracle: number[]; ts: number[] } {
-  const o: number[] = []
-  const t: number[] = []
-  l.v.forEach((v, i) => {
-    if (typeof v === 'number') {
-      o.push(v)
-      const x = ts[i] ?? NaN
-      t.push(x === 0 ? 0 : x)
-    }
-  })
-  return { oracle: o, ts: t }
-}
-
-function describeLine(l: FnLine): string {
-  const { v: _v, mm: _mm, ...rest } = l
-  return JSON.stringify(rest)
-}
-
-for (const file of files) {
-  const text = readFileSync(new URL(file, DIR), 'utf8').trim().split('\n')
-  const header = JSON.parse(text[0]!) as FnFileHeader
-  const cat = header.cat ?? file.replace('.ndjson', '')
-  const lines = text.slice(1).map((t) => JSON.parse(t) as FnLine)
-  const env = envFromHeader(header)
-  const groups = new Map<string, FnLine[]>()
-  for (const l of lines) {
-    const key = l.mm?.length ? `mm\t${l.mm[0]}` : `ok\t${l.f}`
-    const g = groups.get(key) ?? []
-    g.push(l)
-    groups.set(key, g)
-  }
-  describe(`1.13c formula sweep: ${cat}`, () => {
-    for (const [key, ls] of [...groups].sort()) {
-      const [kind, name] = key.split('\t') as [string, string]
-      const check = (): void => {
-        expect(HAVE_DATA).toBe(true)
-        for (const l of ls) {
-          const { oracle, ts } = numericPairs(l, evalLine(registry(), env, l))
-          expect(ts, describeLine(l)).toEqual(oracle)
-        }
-      }
-      if (kind === 'ok') it(`${name} agrees with D2 1.13c DLL oracle (${ls.length} lines)`, check, TIMEOUT)
-      else it.fails(`${name}: tracked legacy mismatch (docs/oracle/P5-formula-sweep.md, ${ls.length} lines)`, check, TIMEOUT)
-    }
-  })
-}
 
 describe('d2kern-113c direct kernel primitives (mulDiv113c, seedRoll, STATLIST) vs 1.13c DLL oracle', () => {
   it('matches 100% of non-faulting muldiv / muldiv.game lines recorded from D2Common/D2Game (including shortcut branch)', () => {

@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest'
 import {
   D2CommonAssertError,
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   PATH_SetTargetPos113c,
   PATH_SetTargetUnit113c,
   PATH_TYPE_FLAGS_6FDE4180,
   PATH_TYPE_STEP_NUMS_6FDE4138,
-} from '../../../src/d2kern-113c/common/path.ts'
+} from '../../../src/server/common/path.ts'
 import {
   SKILLS_GetParam3113c,
   SKILLS_GetParam4113c,
@@ -16,7 +16,7 @@ import {
   SKILLS_SetParam2113c,
   SKILLS_SetParam3113c,
   SKILLS_SetParam4113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/skills.ts'
 import {
   STATES_CheckState113c,
   STATLIST_AllocList113c,
@@ -24,9 +24,9 @@ import {
   STATLIST_GetUnitStat113c,
   STATLIST_MergeStatLists113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import * as w3b2Exports from '../../../src/d2kern-113c/game/k2-w3b2-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import * as w3b2Exports from '../../../src/server/game/k2-w3b2-113c.ts'
 import {
   AI_SelectAndCastHirelingSkill_6FC3C4E0_113c,
   AI_SpawnPackMinionOrStartMode_6FC3BCA0_113c,
@@ -73,14 +73,14 @@ import {
   SKILLS_SrvDo_FindItemCorpseDrop_6FC476D0_113c,
   SKILLS_SrvDo_SpawnCorpseMissile_6FC47C90_113c,
   SUNIT_BroadcastRemoveAndFreeUnit_6FC4CD10_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b2-113c.ts'
+} from '../../../src/server/game/k2-w3b2-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c, EVENT_SetEventFull113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import { D2LevelsTxt, D2LevelsTxt_SIZE } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c, EVENT_SetEventFull113c } from '../../../src/server/game/timer-wheel.ts'
+import { D2LevelsTxt, D2LevelsTxt_SIZE } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function createW3B2World() {
   const m = new SparseMemory113c()

@@ -21,8 +21,8 @@ import {
   DUNGEON_SetRoomFlag2_113c,
   DUNGEON_UpdateRoomIdleCounter113c,
   DUNGEON_VerifyRoomClientsNonNull113c,
-} from '../../../src/d2kern-113c/common/dungeon.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/dungeon.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;

@@ -73,6 +73,7 @@ import {
   PATH_RecacheRoomIfNeeded,
   PATH_ResetToPreviousType,
   PATH_SetDirection,
+  PATH_SetFootprintCollisionMask,
   PATH_SetNewDistance,
   PATH_SetStepNum,
   PATH_SetTargetUnit,
@@ -92,6 +93,7 @@ import {
   u16,
   u32,
 } from '../../common/path/index.ts'
+import { hasMonStats2Flag, MONSTATS2_FLAGINDEX } from '../../common/units/monstats2-flags.ts'
 import { MONSTATS_TXT_RECORD_COUNT } from '../../common/path/monster-path-data.ts'
 import type { NpcCommandPayload113c } from '../../netproto/index.ts'
 
@@ -224,10 +226,11 @@ export function doesNpcModeMove113c(classId: number, mode: number): boolean {
 
 /**
  * `0x6FAB1C10(classId, mode)`: returns true when `MonStats2.dwModeFlags` (`+0xF0`) enables `mode`.
+ * Bounds-checks `classId` in `[0, MONSTATS_TXT_RECORD_COUNT)` and returns `false` on any failure.
  */
 export function monsterClassHasMode113c(classId: number, mode: number): boolean {
-  if (mode < 0 || mode >= 16) return false
-  if (classId < 0 || classId >= MONSTATS_TXT_RECORD_COUNT) return true
+  if (!Number.isInteger(mode) || mode < 0 || mode >= 16) return false
+  if (!Number.isInteger(classId) || classId < 0 || classId >= MONSTATS_TXT_RECORD_COUNT) return false
   const rec = getMonsterPathRecord(classId)
   return (rec.modeFlags & (1 << mode)) !== 0
 }
@@ -326,6 +329,8 @@ export class NpcMotionUnit implements PathUnit {
   stat102 = 0
   /** `STAT_ITEM_FASTERCASTRATE` (stat 105). */
   stat105 = 0
+  /** `STAT_PIERCE_IDX` (stat `0x148` = 328): seeded to `(x + y) & 0xffff` on `0xAC`, incremented on `0x6D` (`0x6FB5F309..0x6FB5F320`). */
+  stat148 = 0
 
   /** `unit+0x44`: animation frame in 8-bit fixed-point (`frame << 8`). */
   wFrame = 0
@@ -353,6 +358,13 @@ export class NpcMotionUnit implements PathUnit {
 
   /** Latest life byte / percentage (`0..128`) from server packets. */
   lifeByte = 128
+
+  /** `pMonsterData+0x17` flags (`D2Client.dll 0x6facfca0`: bit 0 set/cleared from `0x0C` cmd `0x06`/`0x13`). */
+  monsterData17 = 0
+  monsterData17Updated = false
+
+  /** Granted client monster skills from MonUMod init (e.g. `0x6FACFC40` umod 26 -> `0xB8 MonTeleport`, mode 4). */
+  monsterSkills?: Map<number, { readonly level: number; readonly mode: number }> | undefined
 
   /** Target unit reference stored by `0x6FB56040` (`unit` target fields). */
   targetUnitType = 0
@@ -453,6 +465,20 @@ export interface NpcMotionHostCallbacks {
   ): { readonly frameCount: number; readonly animSpeed: number } | undefined
   /** Called whenever a monster's position, mode, direction, target, or life changes. */
   onUnitUpdated?(unit: NpcMotionUnit, prevMode: number, animRestarted?: boolean): void
+  /** Local player world sub-tile position for offscreen-both snap (0x6FB1E860) and idle town-NPC facing (0x6FAFF565). */
+  getLocalPlayerPos?(): { readonly x: number; readonly y: number } | null
+  /** MonUMod event dispatcher callback (`0x6FAD12F0`: ev0 exit, ev1 enter, ev2 tick, ev3 hit). */
+  onMonUniqueEvent?(unit: NpcMotionUnit, evIdx: 0 | 1 | 2 | 3): void
+  /** Attach server overlay on monster (e.g. `baseId === 304` cmd `0x0A` overlay `0xA9`). */
+  onMonsterAttachOverlay?(unit: NpcMotionUnit, overlayId: number): void
+  /** `evilhut` (528) mode-0 death hook spawning client object 478 in mode 2 (`0x6FAFF675`). */
+  onEvilHutDeathObject?(unit: NpcMotionUnit): void
+  /** `catapult1` (baseId 497) mode 4 end hook (`0x6FAFDB94`). */
+  onCatapultMode4End?(unit: NpcMotionUnit): void
+  /** `splEndDeath === 1` Fetish Shaman split hook (`0x6FAFE3D6`). */
+  onSplEndDeathSplit?(unit: NpcMotionUnit): void
+  /** `STATE_SPIDERLAY (22)` web-trail hook (`0x6FADA700 -> 0x6FB078F0`) on entering a new sub-tile. */
+  onSpiderLayStep?(unit: NpcMotionUnit): void
 }
 
 const SYNTH_ROOM_SIZE = 40
@@ -911,6 +937,7 @@ export class NpcMotion {
     if (params.lifePct !== undefined) unit.lifeByte = params.lifePct | 0
     unit.lastServerX = sx
     unit.lastServerY = sy
+    unit.stat148 = (sx + sy) & 0xffff
 
     const path = PATH_AllocDynamicPath(room, sx, sy, unit, 1)
     if (params.direction !== undefined) {
@@ -919,10 +946,18 @@ export class NpcMotion {
 
     if (unit.dwAnimMode === MONMODE_DEATH || unit.dwAnimMode === MONMODE_DEAD || (unit.dwFlags & UNITFLAG_ISDEAD) !== 0) {
       unit.dwFlags = u32(unit.dwFlags | UNITFLAG_ISDEAD)
-      PATH_SetUnitDeadCollision(unit, 0)
+      if (!hasMonStats2Flag(unit.dwClassId, MONSTATS2_FLAGINDEX.DEADCOL)) {
+        PATH_SetUnitDeadCollision(unit, 0)
+      }
     }
 
     this.initAnimStartFrame10595(unit)
+    // D2Client.dll 0x6FAFD384..0x6FAFD38F: randomize initial neutral animation frame via unit seed % frameCount.
+    if (unit.dwAnimMode === MONMODE_NEUTRAL && unit.wFrameCount > 0x100) {
+      const totalFrames = Math.max(1, unit.wFrameCount >> 8)
+      const randFrame = ((Math.imul(id, 0x6ac690c5) + 666) >>> 0) % totalFrames
+      unit.wFrame = randFrame << 8
+    }
     if (unit.dwAnimMode === MONMODE_SEQUENCE && isSubmergeCapableMonsterHcIdx113c(unit.dwClassId)) {
       unit.wFrame = Math.max(0, unit.wFrameCount - 0x100)
       unit.lastAnimRestarted = false
@@ -965,9 +1000,33 @@ export class NpcMotion {
     const room = this.roomStore.findOrCreateRoomAt(sx, sy, UNITS_GetRoom(unit))
     if (room) {
       if (!D2Common_10229(unit.pDynamicPath, unit, room, sx, sy)) {
-        D2Common_10231(unit.pDynamicPath, unit, room, sx, sy)
+        // D2Client.dll 0x6FB57E20: when #10533 fails, run D2Common.#10509(room, &pt, size, 0x1c09, 1)
+        // spiral free-tile search before falling back to #10075 (D2Common_10231).
+        let freeX = sx
+        let freeY = sy
+        let foundFree = false
+        for (let r = 1; r <= 8 && !foundFree; r++) {
+          for (let dy = -r; dy <= r && !foundFree; dy++) {
+            for (let dx = -r; dx <= r && !foundFree; dx++) {
+              if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue
+              const cx = sx + dx
+              const cy = sy + dy
+              const cRoom = this.roomStore.findOrCreateRoomAt(cx, cy, room)
+              const mask = cRoom?.grid?.get(cx, cy) ?? 0
+              if ((mask & 0x1c09) === 0 && !this.callbacks.isSubTileBlocked?.(cx, cy)) {
+                freeX = cx
+                freeY = cy
+                foundFree = true
+              }
+            }
+          }
+        }
+        const destRoom = this.roomStore.findOrCreateRoomAt(freeX, freeY, room) ?? room
+        D2Common_10231(unit.pDynamicPath, unit, destRoom, freeX, freeY)
       }
     }
+    // D2Client.dll 0x6FB5F6CF..0x6FB5F6E7: live monster (#10648 == 0) -> #11056(pPath, 0x100).
+    PATH_SetFootprintCollisionMask(unit.pDynamicPath, 0x100)
     unit.lastServerX = sx
     unit.lastServerY = sy
     this.callbacks.onUnitUpdated?.(unit, unit.dwAnimMode)
@@ -1125,9 +1184,39 @@ export class NpcMotion {
    * - Per-axis Chebyshev check against integer sub-tiles `PATH_GetXPosition` / `PATH_GetYPosition`:
    *   if `|X - x| > T || |Y - y| > T`, snaps via `#10906` (`D2Common_10230`).
    */
-  runDriftCheck0x6FADA1B0(unit: NpcMotionUnit, x: number, y: number): boolean {
-    const sx = x | 0
-    const sy = y | 0
+  /**
+   * `D2Client.dll 0x6FAFD610` (`ClientMonster_ChangeClass`):
+   * Updates `dwClassId` (bounds-checked `< 734`), refreshes base velocity (`MonStats.velocity << 8`),
+   * resets stats 67/68/69 = 100, sets `MONMODE_NEUTRAL`, and reinitializes anim start frame.
+   */
+  changeMonsterClass0x6FAFD610(unitId: number, newClassId: number): NpcMotionUnit | null {
+    if (!Number.isInteger(newClassId) || newClassId < 0 || newClassId >= MONSTATS_TXT_RECORD_COUNT) {
+      return null
+    }
+    const unit = this.units.get(unitId >>> 0)
+    if (!unit) return null
+    unit.dwClassId = newClassId
+    unit.stat67 = 100
+    unit.stat68 = 100
+    unit.stat69 = 100
+    unit.dwAnimMode = MONMODE_NEUTRAL
+    const rec = getMonsterPathRecord(newClassId)
+    if (unit.pDynamicPath) {
+      PATH_SetVelocity(unit.pDynamicPath, rec.velocity << 8)
+    }
+    this.initAnimStartFrame10595(unit)
+    if (unit.wFrameCount > 0x100) {
+      const totalFrames = Math.max(1, unit.wFrameCount >> 8)
+      const randFrame = ((Math.imul(unit.dwUnitId ^ newClassId, 0x6ac690c5) + 666) >>> 0) % totalFrames
+      unit.wFrame = randFrame << 8
+    }
+    this.callbacks.onUnitUpdated?.(unit, MONMODE_NEUTRAL, true)
+    return unit
+  }
+
+  runDriftCheck0x6FADA1B0(unit: NpcMotionUnit, x: number, y: number, flag: 0 | 1 | 2 = 0): boolean {
+    const sx = x & 0xffff
+    const sy = y & 0xffff
     if (sx === 0 || sy === 0) return false
     if ((unit.dwFlags & UNITFLAG_ISDEAD) !== 0) return false
     if (unit.dwAnimMode === MONMODE_DEATH || unit.dwAnimMode === MONMODE_DEAD) return false
@@ -1142,15 +1231,28 @@ export class NpcMotion {
     const errX = Math.abs(sx - curX)
     const errY = Math.abs(sy - curY)
     const maxAxisErr = Math.max(errX, errY)
-    const threshold = getMonsterDriftThreshold113c(unit.dwAnimMode)
+    const threshold = flag === 1 ? 10 : flag === 2 ? 0 : getMonsterDriftThreshold113c(unit.dwAnimMode)
 
     this.driftStats.checks += 1
     if (maxAxisErr > this.driftStats.maxErr) {
       this.driftStats.maxErr = maxAxisErr
     }
 
+    let forceOffscreenSnap = false
     if (errX <= threshold && errY <= threshold) {
-      return false
+      const selfPos = this.callbacks.getLocalPlayerPos?.()
+      if (selfPos && (selfPos.x !== 0 || selfPos.y !== 0)) {
+        const px = Math.trunc(selfPos.x)
+        const py = Math.trunc(selfPos.y)
+        const curOff = Math.abs(curX - px) > 32 || Math.abs(curY - py) > 32
+        const srvOff = Math.abs(sx - px) > 32 || Math.abs(sy - py) > 32
+        if (curOff && srvOff) {
+          forceOffscreenSnap = true
+        }
+      }
+      if (!forceOffscreenSnap) {
+        return false
+      }
     }
 
     this.roomStore.refreshSyntheticObstacles()
@@ -1187,6 +1289,12 @@ export class NpcMotion {
 
     if (npc.driftCheckAt !== null && npc.driftCheckAt !== undefined) {
       this.runDriftCheck0x6FADA1B0(unit, npc.driftCheckAt.x, npc.driftCheckAt.y)
+    }
+
+    // D2Client.dll 0x6fb5f309..0x6fb5f320 (S2C 0x6D NPCStop):
+    // increment stat 0x148 (328, pierce_idx) before calling 0x6fada750(cmd=7).
+    if (npc.opcode === 0x6d) {
+      unit.stat148 = (unit.stat148 + 1) | 0
     }
 
     this.executeCmd0x6FAFDC70(unit, npc.cmd, npc.s)
@@ -1229,6 +1337,22 @@ export class NpcMotion {
       }
     }
 
+    // 0x6FAFDC78: exiting MONMODE_KNOCKBACK (13) on a new command snaps to subtile center & resets path type.
+    if (unit.dwAnimMode === MONMODE_KNOCKBACK && cmd !== 0x13 && cmd !== 0x14) {
+      const snapX = PATH_GetXPosition(path)
+      const snapY = PATH_GetYPosition(path)
+      const snapRoom = this.roomStore.findOrCreateRoomAt(snapX, snapY, path.pRoom)
+      if (snapRoom) {
+        D2Common_10230(path, unit, snapRoom, snapX, snapY)
+      }
+      PATH_ResetToPreviousType(path)
+    }
+
+    // MonUMod ev0 (mode exit) before entering new mode (0x6FAD12F0)
+    if (cmd !== 0x13) {
+      this.callbacks.onMonUniqueEvent?.(unit, 0)
+    }
+
     // Living footprint refresh (#11011 = D2Common_10214); dead monsters ignore non-death commands
     // unless explicitly resurrected first via `reviveMonster`.
     const isDeadOrDying =
@@ -1242,13 +1366,22 @@ export class NpcMotion {
       D2Common_10214(unit)
     }
 
-    // Town NPC fixed-direction overrides in KB/RN (0x6FAFDF43..0x6FAFDFC6)
+    const rec =
+      unit.dwClassId >= 0 && unit.dwClassId < MONSTATS_TXT_RECORD_COUNT
+        ? getMonsterPathRecord(unit.dwClassId)
+        : undefined
+    const baseId = rec?.baseId ?? unit.dwClassId
+
+    // Town NPC fixed-direction overrides on cmd 0x0D / 0x0F (0x6FAFDF43..0x6FAFDFC6):
+    // baseId 154->0x38, 155->0x34, 178->0x04, classId 405 cmd 0x0D->0x34 / 0x0F->0x30.
     const mappedMode = NPC_CMD_TO_MODE_113C[cmd]!
-    if (mappedMode === MONMODE_KNOCKBACK || mappedMode === MONMODE_RUN) {
-      if (unit.dwClassId === 154) D2COMMON_10160_PathUpdateDirection(path, 0x38)
-      else if (unit.dwClassId === 155) D2COMMON_10160_PathUpdateDirection(path, 0x34)
-      else if (unit.dwClassId === 178) D2COMMON_10160_PathUpdateDirection(path, 0x30)
-      else if (unit.dwClassId === 405) D2COMMON_10160_PathUpdateDirection(path, 0x04)
+    if (cmd === 0x0d || cmd === 0x0f) {
+      if (baseId === 154) D2COMMON_10160_PathUpdateDirection(path, 0x38)
+      else if (baseId === 155) D2COMMON_10160_PathUpdateDirection(path, 0x34)
+      else if (baseId === 178) D2COMMON_10160_PathUpdateDirection(path, 0x04)
+      else if (unit.dwClassId === 405) {
+        D2COMMON_10160_PathUpdateDirection(path, cmd === 0x0d ? 0x34 : 0x30)
+      }
     }
 
     switch (cmd) {
@@ -1331,8 +1464,13 @@ export class NpcMotion {
         unit.lifeByte = 0
         unit.dwFlags = u32(unit.dwFlags | UNITFLAG_ISDEAD)
         D2Common_10153(path)
-        PATH_SetUnitDeadCollision(unit, 0)
+        if (!hasMonStats2Flag(unit.dwClassId, MONSTATS2_FLAGINDEX.DEADCOL)) {
+          PATH_SetUnitDeadCollision(unit, 0)
+        }
         this.changeAnimMode0x6FADA6C0(unit, MONMODE_DEATH)
+        if (rec?.splEndDeath === 1) {
+          this.callbacks.onSplEndDeathSplit?.(unit)
+        }
         break
       }
 
@@ -1341,13 +1479,22 @@ export class NpcMotion {
         unit.lifeByte = 0
         unit.dwFlags = u32(unit.dwFlags | UNITFLAG_ISDEAD)
         D2Common_10153(path)
-        PATH_SetUnitDeadCollision(unit, 0)
-        this.changeAnimMode0x6FADA6C0(unit, MONMODE_DEAD)
+        if (!hasMonStats2Flag(unit.dwClassId, MONSTATS2_FLAGINDEX.DEADCOL)) {
+          PATH_SetUnitDeadCollision(unit, 0)
+        }
+        // Coldworm the Burrower (baseId 284) stays in MONMODE_SEQUENCE (14) on DD (0x6FAFE79C).
+        this.changeAnimMode0x6FADA6C0(unit, baseId === 284 ? MONMODE_SEQUENCE : MONMODE_DEAD)
         break
       }
 
-      // cmd 6 (GH / get-hit) — 0x6FAFE095: ignores s0/s1; reads s2 (life) and s6 (hitClass)
+      // cmd 6 (GH / get-hit) — 0x6FAFE095: ignores s0/s1; reads s2 (bit 7 -> monsterData17 bit 0 via 0x6FACFCA0, low 7 -> life) and s6 (hitClass)
       case 0x06: {
+        unit.monsterData17Updated = true
+        if ((s2 & 0x80) !== 0) {
+          unit.monsterData17 = (unit.monsterData17 | 0x01) & 0xff
+        } else {
+          unit.monsterData17 = (unit.monsterData17 & 0xfe) & 0xff
+        }
         let life = s2 & 0x7f
         if (life > 0) {
           if (life > 1) life = (life + 1) | 0
@@ -1357,6 +1504,7 @@ export class NpcMotion {
         D2COMMON_10212_PATH_SetMoveFlags(unit, 0)
         PATH_RecacheRoomIfNeeded(path)
         this.changeAnimMode0x6FADA6C0(unit, MONMODE_GETHIT, true)
+        this.callbacks.onMonUniqueEvent?.(unit, 3)
         break
       }
 
@@ -1372,6 +1520,9 @@ export class NpcMotion {
         unit.targetUnitType = s0
         unit.targetUnitId = s1 >>> 0
         const target = this.callbacks.resolveTargetUnit?.(s0, s1 >>> 0) ?? null
+        // D2Client.dll 0x6FAFDF02 -> 0x6FB56040 -> D2Common.#11129: always bind pDynamicPath.pTargetUnit
+        // for targeted attacks even when the attack mode does not move.
+        PATH_SetTargetUnit(path, target)
         if (target) {
           const tx = target.pDynamicPath
             ? PATH_GetXPosition(target.pDynamicPath)
@@ -1387,6 +1538,10 @@ export class NpcMotion {
             D2Common_10434_FaceSubtile(unit, tx, ty)
           }
         }
+        if (cmd === 0x0a && baseId === 304) {
+          // D2Client.dll 0x6FAFE000: baseId 304 cmd 0x0A attaches overlay 0xA9 (169).
+          this.callbacks.onMonsterAttachOverlay?.(unit, 0xa9)
+        }
         this.changeAnimMode0x6FADA6C0(unit, mappedMode, true)
         if (doesNpcModeMove113c(unit.dwClassId, unit.dwAnimMode)) {
           this.pathToTargetUnit0x6FADA070(unit, s0, s1 >>> 0)
@@ -1396,13 +1551,13 @@ export class NpcMotion {
         break
       }
 
-      // XY attack/skill group: 4 (SC), 0xB (A1), 0xC (S1), 0xE (S2), 0x11 (A2), 0x19 (S1), 0x1A (S3), 0x1C (S4) — 0x6FAFE006
+      // XY attack/skill group: 4 (SC), 0xB (A1), 0xC (S1), 0xE (S2), 0x11 (A2), 0x1A (S3), 0x1C (S4) — 0x6FAFE006
+      // Note: cmd 0x19 routes to default neutral fallback (0x6FAFEBE4[0x19] = 13).
       case 0x04:
       case 0x0b:
       case 0x0c:
       case 0x0e:
       case 0x11:
-      case 0x19:
       case 0x1a:
       case 0x1c: {
         D2COMMON_10212_PATH_SetMoveFlags(unit, 0)
@@ -1426,27 +1581,48 @@ export class NpcMotion {
         D2COMMON_10212_PATH_SetMoveFlags(unit, 0)
         unit.targetUnitType = s0
         unit.targetUnitId = s1 >>> 0
+        const blockTarget = this.callbacks.resolveTargetUnit?.(s0, s1 >>> 0) ?? null
+        // D2Client.dll 0x6FAFE279 -> 0x6FB56040 -> D2Common.#11129: bind pDynamicPath.pTargetUnit on block.
+        PATH_SetTargetUnit(path, blockTarget)
+        if (blockTarget) {
+          const btx = blockTarget.pDynamicPath
+            ? PATH_GetXPosition(blockTarget.pDynamicPath)
+            : blockTarget.pStaticPath?.x ?? 0
+          const bty = blockTarget.pDynamicPath
+            ? PATH_GetYPosition(blockTarget.pDynamicPath)
+            : blockTarget.pStaticPath?.y ?? 0
+          if (btx !== 0 || bty !== 0) {
+            D2Common_10434_FaceSubtile(unit, btx, bty)
+          }
+        }
         D2Common_10153(path)
         this.changeAnimMode0x6FADA6C0(unit, MONMODE_BLOCK, true)
         break
       }
 
-      // cmd 0x13 (KB overlay without path) — 0x6FAFE14D
+      // cmd 0x13 (non-FHR hit notification without mode change) — D2Client.dll 0x6FAFE14D..0x6FAFE1D3
+      // Reads rawLife from s[1] ([ebx+0x4]) and hitClass from s[0] ([ebx]).
       case 0x13: {
-        let life = s2 & 0x7f
+        unit.monsterData17Updated = true
+        if ((s1 & 0x80) !== 0) {
+          unit.monsterData17 = (unit.monsterData17 | 0x01) & 0xff
+        } else {
+          unit.monsterData17 = (unit.monsterData17 & 0xfe) & 0xff
+        }
+        let life = s1 & 0x7f
+        if (life > 1) life = (life + 1) | 0
         if (life > 0) {
-          if (life > 1) life = (life + 1) | 0
           unit.lifeByte = life
         }
-        unit.hitClass = s6 & 0xff
+        unit.hitClass = s0 & 0xff
+        this.callbacks.onMonUniqueEvent?.(unit, 3)
         break
       }
 
-      // cmd 0x14 (KB / knockback path) — 0x6FAFE1D8
+      // cmd 0x14 (KB / knockback path) — 0x6FAFE1D8..0x6FAFE1F6: unmasked s[5] (no 128 cap) -> SetUnitStat(6, s[5] << 8)
       case 0x14: {
-        let life = s5 & 0x7f
+        const life = s5 & 0xff
         if (life > 0) {
-          if (life > 1) life = (life + 1) | 0
           unit.lifeByte = life
         }
         unit.hitClass = s6 & 0xff
@@ -1460,19 +1636,44 @@ export class NpcMotion {
         break
       }
 
-      // cmd 0x15 / 0x16 (SQ / sequence) — 0x6FAFEA16 / 0x6FAFEA9F
+      // cmd 0x15 / 0x16 (skill/SQ) — 0x6FAFEA16 / 0x6FAFEA9F
       case 0x15:
       case 0x16: {
         D2COMMON_10212_PATH_SetMoveFlags(unit, 0)
-        if (!doesNpcModeMove113c(unit.dwClassId, MONMODE_SEQUENCE)) {
+        // D2Client.dll 0x6FACFC40 (MonUMod 26 teleport -> skill 0xB8 bound to mode 4):
+        // consume granted monsterSkills entry when s2 identifies a granted skill ID.
+        const grantedSkill = unit.monsterSkills?.get(s2)
+        const targetMode =
+          grantedSkill !== undefined && monsterClassHasMode113c(unit.dwClassId, grantedSkill.mode)
+            ? grantedSkill.mode
+            : s2 >= 4 && s2 <= 14 && monsterClassHasMode113c(unit.dwClassId, s2)
+              ? s2
+              : MONMODE_SEQUENCE
+        if (grantedSkill !== undefined) {
+          unit.lastSkillId = s2
+        }
+        if (!doesNpcModeMove113c(unit.dwClassId, targetMode)) {
           D2Common_10153(path)
         }
-        this.changeAnimMode0x6FADA6C0(unit, MONMODE_SEQUENCE, true)
+        this.changeAnimMode0x6FADA6C0(unit, targetMode, true)
         break
       }
 
+      case 0x19:
       default:
+        // 0x6FAFEBE4[0x19] = 13: default neutral fallback
+        this.goNeutralAndStop0x6FAFEB6C(unit)
         break
+    }
+
+    // MonUMod ev1 (mode enter, e.g. umod 22 Coldworm mode 14 / bosses mode 0)
+    if (cmd !== 0x13) {
+      this.callbacks.onMonUniqueEvent?.(unit, 1)
+    }
+
+    // Tail npcInteractFlags & 1 guard (0x6FAFEB10): interacting town NPCs cannot keep moving.
+    if ((unit.npcInteractFlags & 1) !== 0 && (unit.dwAnimMode === MONMODE_WALK || unit.dwAnimMode === MONMODE_RUN)) {
+      this.goNeutralAndStop0x6FAFEB6C(unit)
     }
 
     // Velocity tail (0x6FAFEB18): when applyVel && s4 != 0, update stat67 and call #10819
@@ -1562,28 +1763,21 @@ export class NpcMotion {
    */
   changeAnimMode0x6FADA6C0(unit: NpcMotionUnit, newMode: number, forceRestart = false): boolean {
     if (newMode < 0 || newMode >= 16) return false
-    let resolvedMode = newMode
-    if (
-      (resolvedMode === MONMODE_ATTACK2 || resolvedMode === MONMODE_CAST) &&
-      !monsterClassHasMode113c(unit.dwClassId, resolvedMode) &&
-      monsterClassHasMode113c(unit.dwClassId, MONMODE_ATTACK1)
-    ) {
-      resolvedMode = MONMODE_ATTACK1
-    }
+    // D2Client.dll 0x6FADA6C0 -> D2Common.#11090(unit, mode) verbatim (no A2/SC -> A1 remap).
     unit.dwFlags = u32(unit.dwFlags & ~0x40)
-    if (unit.dwAnimMode === resolvedMode) {
+    if (unit.dwAnimMode === newMode) {
       if (forceRestart) {
         unit.dwFlags = u32(unit.dwFlags | UNITFLAG_DOUPDATE)
         this.initAnimStartFrame10595(unit)
         return true
       }
-      if (resolvedMode !== MONMODE_NEUTRAL) {
+      if (newMode !== MONMODE_NEUTRAL) {
         unit.dwFlags = u32(unit.dwFlags | UNITFLAG_DOUPDATE)
       }
       return false
     }
     unit.dwFlags = u32(unit.dwFlags | UNITFLAG_DOUPDATE)
-    unit.dwAnimMode = resolvedMode
+    unit.dwAnimMode = newMode
     this.initAnimStartFrame10595(unit)
     return true
   }
@@ -1712,21 +1906,43 @@ export class NpcMotion {
   }
 
   /**
+   * Refresh synthetic obstacles once per world tick before per-unit `tickUnit` stepping.
+   */
+  beginWorldTick(): void {
+    this.roomStore.refreshSyntheticObstacles()
+  }
+
+  /**
+   * Advance a single monster unit (`0x6FADB1E0 -> 0x6FAFF4A0 + 0x6FB5BC20`) inside the world's
+   * strict 8-table phase order (`0x6FB58110`) after unit overlays have been advanced.
+   */
+  tickUnit(unitId: number): void {
+    const unit = this.units.get(unitId)
+    if (!unit) return
+    this.stepMonster0x6FAFF4A0(unit)
+    if (this.units.has(unit.dwUnitId) && unit.queue.length > 0) {
+      this.drainUnitQueue(unit)
+    }
+  }
+
+  /**
    * `0x6FAFF4A0(unit)`: advances one monster by one 40 ms tick.
    */
   stepMonster0x6FAFF4A0(unit: NpcMotionUnit): void {
     const prevMode = unit.dwAnimMode
     unit.lastAnimRestarted = false
     if (unit.dwAnimMode < 0 || unit.dwAnimMode >= 16) return
-    if (unit.states.has(1)) return // STATE_FREEZE (1) skips step (0x6FAFF4B8)
+    // D2Client.dll 0x6FAFF4B9..0x6FAFF4CD: STATE_FREEZE (1) skips step ONLY when monster is alive
+    // (UNIT_IsDead == 0); dead frozen monsters continue stepping their death animation!
+    const isDeadUnit =
+      (unit.dwFlags & UNITFLAG_ISDEAD) !== 0 ||
+      unit.dwAnimMode === MONMODE_DEATH ||
+      unit.dwAnimMode === MONMODE_DEAD
+    if (unit.states.has(1) && !isDeadUnit) return
 
     const entry = selectNpcModeStepEntry113c(unit.dwClassId, unit.dwAnimMode)
     if (!entry) return
 
-    // Move switch (0x6FAFF540):
-    // - move == 1: 0x6FADA700(unit) -> 0x6FADA0B0 (validate target unit) -> #10342 D2Common_10226(unit, 0)
-    // - move == 2: special callback -> pathDone = false
-    // - move == 0: in NU(1), when NPC interaction lock bit 0 is clear, run #10340 D2Common_10213(unit)
     let pathContinued = false
     let pathDone = false
     if (entry.move === 1) {
@@ -1745,10 +1961,40 @@ export class NpcMotion {
           }
         }
         this.recheckTargetUnit0x6FADA0B0(unit)
-        if (D2Common_10213(unit)) {
-          this.changeAnimMode0x6FADA6C0(unit, MONMODE_WALK)
+        // D2Client.dll 0x6FAFF55F: calls D2Common.#10340 without forcing NU -> WL mode switch.
+        D2Common_10213(unit)
+        // D2Client.dll 0x6FAFF565..0x6FAFF613: idle town-NPC auto-facing toward local player
+        // (MonStats interact bit, mode 1, !(flags & 0x200), classId not 537..539, dist < 7, rand(100) < 10).
+        if (
+          (unit.dwFlags & 0x200) === 0 &&
+          (unit.dwClassId < 537 || unit.dwClassId > 539) &&
+          unit.dwClassId >= 0 &&
+          unit.dwClassId < MONSTATS_TXT_RECORD_COUNT &&
+          (getMonsterPathRecord(unit.dwClassId).monStatsFlags & (1 << MONSTATSFLAGINDEX_INTERACT)) !== 0
+        ) {
+          const selfPos = this.callbacks.getLocalPlayerPos?.()
+          if (selfPos && unit.pDynamicPath) {
+            const dx = Math.trunc(selfPos.x) - PATH_GetXPosition(unit.pDynamicPath)
+            const dy = Math.trunc(selfPos.y) - PATH_GetYPosition(unit.pDynamicPath)
+            if (dx * dx + dy * dy < 49) {
+              const roll100 = ((Math.imul(unit.dwUnitId + unit.wFrame + unit.stat148, 0x6ac690c5) + 666) >>> 0) % 100
+              if (roll100 < 10) {
+                D2Common_10434_FaceSubtile(unit, Math.trunc(selfPos.x), Math.trunc(selfPos.y))
+              }
+            }
+          }
         }
       }
+    }
+
+    // Per-tick MonUMod event-2 dispatch (0x6FAFF653..0x6FAFF658 -> 0x6FAD12F0(unit, 0, 2))
+    this.callbacks.onMonUniqueEvent?.(unit, 2)
+
+    // 0x6FAFF675..0x6FAFF6BE: evilhut (classId 528 = 0x210) mode-0 death hook spawns client object 478 in mode 2
+    // and clears dwFlags & ~1 once.
+    if (unit.dwClassId === 528 && unit.dwAnimMode === MONMODE_DEATH && (unit.dwFlags & 1) !== 0) {
+      unit.dwFlags = u32(unit.dwFlags & ~1)
+      this.callbacks.onEvilHutDeathObject?.(unit)
     }
 
     // Anim advance (0x6FAFEE40)
@@ -1809,14 +2055,17 @@ export class NpcMotion {
   }
 
   /**
-   * `0x6FADA700(unit)`: runs `0x6FADA0B0(unit)` then `#10342` (`D2Common_10226(unit, 0)`).
+   * `0x6FADA700(unit)`: runs `0x6FADA0B0(unit)`, checks `STATE_SPIDERLAY (22)` (`0x6FB078F0`),
+   * then `#10342` (`D2Common_10226(unit, 0)`).
    * Returns `true` when the path continued (`res !== 0`), `false` when the path finished (`res === 0`).
    */
   private stepPath0x6FADA700(unit: NpcMotionUnit): boolean {
+    const prevSubX = unit.pDynamicPath ? PATH_GetXPosition(unit.pDynamicPath) : 0
+    const prevSubY = unit.pDynamicPath ? PATH_GetYPosition(unit.pDynamicPath) : 0
     if (unit.pDynamicPath) {
       const currRoom = this.roomStore.findOrCreateRoomAt(
-        PATH_GetXPosition(unit.pDynamicPath),
-        PATH_GetYPosition(unit.pDynamicPath),
+        prevSubX,
+        prevSubY,
         unit.pDynamicPath.pRoom,
       )
       if (!unit.pDynamicPath.pRoom) {
@@ -1824,7 +2073,15 @@ export class NpcMotion {
       }
     }
     this.recheckTargetUnit0x6FADA0B0(unit)
-    return D2Common_10226(unit, 0) !== 0
+    const continued = D2Common_10226(unit, 0) !== 0
+    if (unit.states.has(22) && unit.pDynamicPath) {
+      const nextSubX = PATH_GetXPosition(unit.pDynamicPath)
+      const nextSubY = PATH_GetYPosition(unit.pDynamicPath)
+      if (nextSubX !== prevSubX || nextSubY !== prevSubY) {
+        this.callbacks.onSpiderLayStep?.(unit)
+      }
+    }
+    return continued
   }
 
   /**
@@ -1881,12 +2138,14 @@ export class NpcMotion {
         return false
       }
       case 1: {
+        // D2Client.dll 0x6FAFEEDB..0x6FAFEEF3: check #10426 BEFORE advancing; if not finished,
+        // advance wFrame and return false so the final frame displays for a full tick.
         if (this.isAnimAtEnd10426(unit)) {
           return true
         }
         unit.wActionFrame = 0
         unit.wFrame += unit.wAnimSpeed
-        return this.isAnimAtEnd10426(unit)
+        return false
       }
       case 2: {
         if (!this.isAnimAtEnd10426(unit)) {
@@ -1895,6 +2154,10 @@ export class NpcMotion {
         } else {
           unit.wFrame = Math.max(0, unit.wFrameCount - 0x100)
           unit.wAnimSpeed = 0
+          // D2Client.dll 0x6FAFEF03..0x6FAFEF19: when DT (mode 0) finishes, set dwFlags |= 0x20.
+          if (unit.dwAnimMode === MONMODE_DEATH) {
+            unit.dwFlags = u32(unit.dwFlags | 0x20)
+          }
         }
         return false
       }
@@ -1916,16 +2179,50 @@ export class NpcMotion {
    */
   private handleModeEnd0x6FAFDA60(unit: NpcMotionUnit): void {
     const mode = unit.dwAnimMode
+    const rec =
+      unit.dwClassId >= 0 && unit.dwClassId < MONSTATS_TXT_RECORD_COUNT
+        ? getMonsterPathRecord(unit.dwClassId)
+        : undefined
+    const baseId = rec?.baseId ?? unit.dwClassId
+
+    // D2Client.dll 0x6FAFDAA7..0x6FAFDADE: when KB (mode 13) ends and baseId !== 78 (sandleaper1),
+    // snap path to subtile center, clear path flag 0x20, reset path type (#10498), and enter MONMODE_GETHIT (3).
+    if (mode === MONMODE_KNOCKBACK && baseId !== 78) {
+      if (unit.pDynamicPath) {
+        const snapX = PATH_GetXPosition(unit.pDynamicPath)
+        const snapY = PATH_GetYPosition(unit.pDynamicPath)
+        const snapRoom = this.roomStore.findOrCreateRoomAt(snapX, snapY, unit.pDynamicPath.pRoom)
+        if (snapRoom) {
+          D2Common_10230(unit.pDynamicPath, unit, snapRoom, snapX, snapY)
+        }
+        D2COMMON_10212_PATH_SetMoveFlags(unit, 0)
+        PATH_ResetToPreviousType(unit.pDynamicPath)
+        PATH_SetTargetUnit(unit.pDynamicPath, null)
+      }
+      this.changeAnimMode0x6FADA6C0(unit, MONMODE_GETHIT, true)
+      return
+    }
+
+    // D2Client.dll 0x6FAFDADF..0x6FAFDAEC: clear active path target on mode end.
+    if (unit.pDynamicPath) {
+      PATH_SetTargetUnit(unit.pDynamicPath, null)
+    }
+
     if (mode === MONMODE_SEQUENCE && shouldFreezeMonsterSequenceAtEnd113c(unit.dwClassId, unit.lastSkillId)) {
       unit.wFrame = Math.max(0, unit.wFrameCount - 0x100)
       return
     }
-    if (unit.dwClassId >= 0 && unit.dwClassId < MONSTATS_TXT_RECORD_COUNT) {
-      const rec = getMonsterPathRecord(unit.dwClassId)
-      if (rec.splClientEnd !== 0) {
-        const baseId = rec.baseId
+    if (rec) {
+      // D2Client.dll 0x6FAFDAF1 -> 0x6FAB1230(baseId): look up splClientEnd on baseId record.
+      const baseRec =
+        baseId >= 0 && baseId < MONSTATS_TXT_RECORD_COUNT ? getMonsterPathRecord(baseId) : rec
+      if (baseRec.splClientEnd !== 0 || rec.splClientEnd !== 0) {
         if (mode === MONMODE_WALK && (baseId === 231 || baseId === 118)) {
           return // iceglobe / willowisp: keep WL
+        }
+        if (mode === MONMODE_ATTACK1 && baseId === 497) {
+          // 0x6FAFDB94..0x6FAFDBA8: catapult1 mode 4 end detaches attached missile.
+          this.callbacks.onCatapultMode4End?.(unit)
         }
         if (
           (mode === MONMODE_ATTACK1 || mode === MONMODE_ATTACK2 || mode === MONMODE_SKILL2) &&

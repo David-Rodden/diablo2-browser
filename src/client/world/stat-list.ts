@@ -173,6 +173,40 @@ export class StatList {
     this.combatRevisionValue = nextRev
   }
 
+  /**
+   * Merges `(statId, param) -> value` entries into the state's stat list, matching
+   * `D2Client.dll 0x6fb22610 -> D2Common.#10188` (`0x6fd8a280`: `STATLIST_SetStat`) per-key updates:
+   * - non-zero `value` updates the matching `(statId, param)` entry in place or appends it;
+   * - `value === 0` removes an existing entry (`0x6fd8a2e9..0x6fd8a2f7`) and skips inserting a missing one (`0x6fd8a2ba`).
+   */
+  mergeStateStats(stateId: number, stats: readonly ItemStat[]): readonly ItemStat[] {
+    const existing = this.stateStats.get(stateId)
+    const merged: ItemStat[] = existing ? existing.map((e) => ({ statId: e.statId, param: e.param ?? 0, value: e.value })) : []
+    for (const st of stats) {
+      const param = st.param ?? 0
+      const idx = merged.findIndex((e) => e.statId === st.statId && (e.param ?? 0) === param)
+      if (st.value === 0) {
+        if (idx >= 0) merged.splice(idx, 1)
+        continue
+      }
+      const entry: ItemStat = { statId: st.statId, param, value: st.value }
+      if (idx >= 0) {
+        merged[idx] = entry
+      } else {
+        merged.push(entry)
+      }
+    }
+    if (merged.length === 0) {
+      this.stateStats.delete(stateId)
+    } else {
+      this.stateStats.set(stateId, merged)
+    }
+    const nextRev = ++statListRevisionSeq
+    this.revisionValue = nextRev
+    this.combatRevisionValue = nextRev
+    return merged
+  }
+
   removeStateStats(stateId: number): void {
     this.stateStats.delete(stateId)
     const nextRev = ++statListRevisionSeq

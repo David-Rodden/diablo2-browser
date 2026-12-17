@@ -976,6 +976,7 @@ export const getMonSoundById113c = getMonSoundRow113c
 export interface MonsterSoundUnitRef113c {
   readonly classId: number
   readonly isUnique?: boolean | undefined
+  readonly isMinion?: boolean | undefined
   readonly isChampion?: boolean | undefined
   readonly isSuperUnique?: boolean | undefined
   readonly superUniqueId?: number | undefined
@@ -984,8 +985,11 @@ export interface MonsterSoundUnitRef113c {
 
 /**
  * 1.13c `D2Client.dll` `0x6fad2a70` (`GetUnitMonSoundTxtRecord`):
- * Resolves a monster unit (`MonStats.txt` `hcIdx` + `SuperUniques.txt` + unique/champion flags)
+ * Resolves a monster unit (`MonStats.txt` `hcIdx` + `SuperUniques.txt` + Unique/Minion flags)
  * to its `MonSounds.txt` profile ID (`MonSound` / `UMonSound`).
+ * - SuperUnique.txt `MonSound` (+0x18) wins first when present (`0x6fad2ac8..0x6fad2ad1`).
+ * - `MonStats.UMonSound` is selected ONLY when `(bTypeFlags & 0x08)` (Unique, `0x6fad2ae6`)
+ *   OR `0x6fafc0d0(unit)` `(bTypeFlags & 0x10)` (Minion, `0x6fad2aee`), NOT for Champions/SuperUniques without `isUnique`/`isMinion`.
  */
 export function resolveMonsterSoundProfileId113c(unit: MonsterSoundUnitRef113c): string {
   if (unit.isSuperUnique) {
@@ -1001,7 +1005,7 @@ export function resolveMonsterSoundProfileId113c(unit: MonsterSoundUnitRef113c):
   const tuple = MON_STATS_SOUND_BY_HCIDX_113C[unit.classId]
   if (!tuple) return ""
   const [, monSound, uMonSound] = tuple
-  if ((unit.isUnique || unit.isChampion || unit.isSuperUnique) && uMonSound.length > 0) {
+  if ((unit.isUnique || unit.isMinion) && uMonSound.length > 0) {
     return uMonSound
   }
   return monSound
@@ -1159,7 +1163,7 @@ export function resolveMonsterSoundId113c(
     case "init":
       return row.init
     case "taunt":
-      return row.taunt || row.init || row.skill4 || row.attack1
+      return row.taunt
     case "flee":
       return row.flee
     default:

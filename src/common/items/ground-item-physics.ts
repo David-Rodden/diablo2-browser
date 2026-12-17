@@ -1,7 +1,7 @@
 /**
  * Pure Ground Item Bounce Physics & Pickup Reach Geometry (`src/common/items/ground-item-physics.ts`).
  *
- * Shared across `src/common/`, `src/server/`, and `src/client/`.
+ * Shared across `src/common/` and `src/client/`.
  * Zero DOM or Node globals.
  */
 

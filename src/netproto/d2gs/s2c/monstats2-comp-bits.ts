@@ -188,8 +188,22 @@ export const MONSTATS2_COMP_BIT_WIDTHS_BY_HCIDX: Readonly<Record<number, readonl
 export const MONSTATS_HCIDX_COUNT = 734
 
 /**
+ * Look up the 16 component bit widths read by `0xAC` (`ASSIGN_NPC`) when `hasAnimComp === 1`,
+ * mirroring `D2Client.dll` `0x6fb5e488..0x6fb5e494` -> `0x6fab1260`:
+ * sign-extends 16-bit `hcIdx` and returns `undefined` when no `MonStats`/`MonStats2` row exists
+ * (all 734 v1.13c rows `0..733` resolve to a valid `MonStats2` entry; out-of-range returns `NULL`
+ * and aborts `0xAC`).
+ */
+export function lookupMonsterAnimCompBitWidths(hcIdx: number): readonly number[] | undefined {
+  if (!Number.isInteger(hcIdx)) return undefined
+  const signed = (hcIdx << 16) >> 16
+  if (signed < 0 || signed >= MONSTATS_HCIDX_COUNT) return undefined
+  return MONSTATS2_COMP_BIT_WIDTHS_BY_HCIDX[signed] ?? DEFAULT_MONSTER_COMP_BIT_WIDTHS
+}
+
+/**
  * Return the 16 component bit widths read by `0xAC` (`ASSIGN_NPC`) when `hasAnimComp === 1`.
  */
 export function getMonsterAnimCompBitWidths(hcIdx: number): readonly number[] {
-  return MONSTATS2_COMP_BIT_WIDTHS_BY_HCIDX[hcIdx] ?? DEFAULT_MONSTER_COMP_BIT_WIDTHS
+  return lookupMonsterAnimCompBitWidths(hcIdx) ?? DEFAULT_MONSTER_COMP_BIT_WIDTHS
 }

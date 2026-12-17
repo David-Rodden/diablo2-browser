@@ -6,7 +6,8 @@
  *   register | login | chars | create-char | games | create-game | join | idle | record | walk | audit-levels
  *
  * Options:
- *   --via=mixed|wss|tcp        (default: mixed — TCP <bnetHost>:6112 for bnet, WSS for realm/game)
+ *   --via=realm|mixed|wss|tcp  (default: mixed — TCP <bnetHost>:6112 for bnet, WSS for realm/game; defaults to realm when --url is passed)
+ *   --url=<https://...>        (Realm API base URL for --via=realm; defaults to D2_REALM_URL or derived from --host)
  *   --host=<bnetHost>          (default: D2_BNET_HOST or www.laiseek.xyz)
  *   --ws-host=<bridgeHost>     (default: www.laiseek.xyz)
  *   --account=<username>       (default: d2webbot1)
@@ -49,13 +50,17 @@ import {
   InMemoryPacketTap,
   createD2OnlineFlow,
   createMixedResolver,
+  createRealmOnlineFlow,
   createTcpResolver,
   createWsBridgeResolver,
   registerDefaultTcpOpener,
+  resolveRealmApiBaseUrl,
   unitTypeToId,
   type CharClassId,
+  type D2OnlineFlow,
   type EndpointResolver,
   type GameServerAdapter,
+  type ItemDataTables,
 } from '../src/netproto/index.ts'
 import { connectNodeTcpStream } from './lib/node-tcp-stream.ts'
 import { isVendorScenario, runVendorScenario } from './lib/vendor-scenarios.ts'
@@ -91,10 +96,13 @@ export interface BotAccountsFile {
   readonly accounts: Record<string, BotAccountRecord>
 }
 
-function loadOrInitBotAccounts(serverHost: string): BotAccountsFile {
-  if (existsSync(ACCOUNTS_PATH)) {
+function loadOrInitBotAccounts(
+  serverHost: string,
+  accountsPath: string = ACCOUNTS_PATH,
+): BotAccountsFile {
+  if (existsSync(accountsPath)) {
     try {
-      return JSON.parse(readFileSync(ACCOUNTS_PATH, 'utf8')) as BotAccountsFile
+      return JSON.parse(readFileSync(accountsPath, 'utf8')) as BotAccountsFile
     } catch {
       // Fall through to re-init
     }
@@ -128,14 +136,14 @@ function loadOrInitBotAccounts(serverHost: string): BotAccountsFile {
     updatedAt: new Date().toISOString(),
     accounts: defaults,
   }
-  mkdirSync(dirname(ACCOUNTS_PATH), { recursive: true })
-  writeFileSync(ACCOUNTS_PATH, JSON.stringify(data, null, 2) + '\n', 'utf8')
+  mkdirSync(dirname(accountsPath), { recursive: true })
+  writeFileSync(accountsPath, JSON.stringify(data, null, 2) + '\n', 'utf8')
   return data
 }
 
-function saveBotAccounts(data: BotAccountsFile): void {
-  mkdirSync(dirname(ACCOUNTS_PATH), { recursive: true })
-  writeFileSync(ACCOUNTS_PATH, JSON.stringify(data, null, 2) + '\n', 'utf8')
+function saveBotAccounts(data: BotAccountsFile, accountsPath: string = ACCOUNTS_PATH): void {
+  mkdirSync(dirname(accountsPath), { recursive: true })
+  writeFileSync(accountsPath, JSON.stringify(data, null, 2) + '\n', 'utf8')
 }
 
 function parseArgs(argv: readonly string[]): {
@@ -163,6 +171,27 @@ function sleep(ms: number): Promise<void> {
   return new Promise(r => setTimeout(r, ms))
 }
 
+export type BotViaMode = 'realm' | 'mixed' | 'wss' | 'tcp'
+
+/**
+ * Resolves the `d2-bot` transport mode from `--via`, restoring the original `'mixed'` PvPGN
+ * default unless `--via` or an explicit `--url` Realm API target is provided.
+ */
+export function parseBotViaMode(
+  raw: string | boolean | undefined,
+  hasExplicitUrl = false,
+): BotViaMode {
+  if (raw === undefined) return hasExplicitUrl ? 'realm' : 'mixed'
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    throw new Error('Missing value for --via. Expected one of: realm, mixed, wss, tcp.')
+  }
+  const clean = raw.trim().toLowerCase()
+  if (clean === 'realm' || clean === 'mixed' || clean === 'wss' || clean === 'tcp') {
+    return clean
+  }
+  throw new Error(`Invalid --via mode "${raw}". Expected one of: realm, mixed, wss, tcp.`)
+}
+
 function buildResolver(
   via: 'mixed' | 'wss' | 'tcp',
   bnetHost: string,
@@ -186,6 +215,36 @@ function buildResolver(
     scheme: 'wss',
     basePath: '/d2net',
     timeoutMs: 12_000,
+  })
+}
+
+function buildOnlineFlow(options: {
+  readonly via: BotViaMode
+  readonly realmUrl: string
+  readonly bnetHost: string
+  readonly wsHost: string
+  readonly defaultRealm: string
+  readonly itemTables: ItemDataTables
+  readonly tap: InMemoryPacketTap
+  readonly bncsKeepaliveIntervalMs?: number | undefined
+}): D2OnlineFlow {
+  if (options.via === 'realm') {
+    return createRealmOnlineFlow({
+      baseUrl: options.realmUrl,
+      defaultRealm: options.defaultRealm,
+      itemTables: options.itemTables,
+      tap: options.tap,
+    })
+  }
+  return createD2OnlineFlow({
+    resolver: buildResolver(options.via, options.bnetHost, options.wsHost),
+    bnetHost: options.bnetHost,
+    defaultRealm: options.defaultRealm,
+    itemTables: options.itemTables,
+    tap: options.tap,
+    ...(options.bncsKeepaliveIntervalMs !== undefined
+      ? { bncsKeepaliveIntervalMs: options.bncsKeepaliveIntervalMs }
+      : {}),
   })
 }
 
@@ -627,14 +686,15 @@ function getActIndexForAreaId(areaId: number): 0 | 1 | 2 | 3 | 4 {
 }
 
 async function runAuditLevelsSubcommand(options: {
-  readonly via: 'mixed' | 'wss' | 'tcp'
+  readonly via: BotViaMode
+  readonly realmUrl: string
   readonly bnetHost: string
   readonly wsHost: string
   readonly accountsFile: BotAccountsFile
   readonly tables: ReturnType<typeof getCanonicalItemDataTables>
   readonly tap: InMemoryPacketTap
 }): Promise<void> {
-  const { via, bnetHost, wsHost, accountsFile, tables, tap } = options
+  const { via, realmUrl, bnetHost, wsHost, accountsFile, tables, tap } = options
   const botAcc = accountsFile.accounts.d2webbot2 ?? {
     username: 'd2webbot2',
     password: `d2w_${randomBytes(6).toString('hex')}`,
@@ -645,9 +705,11 @@ async function runAuditLevelsSubcommand(options: {
   const auditCharName = botAcc.defaultChar || 'WebBotTwo'
 
   const runBootstrapPrepGame = async (): Promise<void> => {
-    const prepFlow = createD2OnlineFlow({
-      resolver: buildResolver(via, bnetHost, wsHost),
+    const prepFlow = buildOnlineFlow({
+      via,
+      realmUrl,
       bnetHost,
+      wsHost,
       defaultRealm: accountsFile.realm,
       itemTables: tables,
       tap,
@@ -748,9 +810,11 @@ async function runAuditLevelsSubcommand(options: {
   }
 
   const mapService = await MapService.fromPackedDir(resolve(ROOT_DIR, 'public/act-packs/tiles'))
-  const auditFlow = createD2OnlineFlow({
-    resolver: buildResolver(via, bnetHost, wsHost),
+  const auditFlow = buildOnlineFlow({
+    via,
+    realmUrl,
     bnetHost,
+    wsHost,
     defaultRealm: accountsFile.realm,
     itemTables: tables,
     tap,
@@ -1259,15 +1323,28 @@ async function runAuditLevelsSubcommand(options: {
 
 async function main(): Promise<void> {
   const { cmd, flags } = parseArgs(process.argv.slice(2))
-  const via = ((typeof flags.via === 'string' ? flags.via : 'mixed') as 'mixed' | 'wss' | 'tcp')
-  const bnetHost =
-    typeof flags.host === 'string' ? flags.host : (process.env.D2_BNET_HOST ?? 'www.laiseek.xyz')
+  const explicitUrl = typeof flags.url === 'string' && flags.url.trim() ? flags.url.trim() : undefined
+  const via = parseBotViaMode(flags.via, explicitUrl !== undefined)
+  const explicitHost =
+    typeof flags.host === 'string' && flags.host.trim() ? flags.host.trim() : undefined
+  const bnetHost = explicitHost ?? process.env.D2_BNET_HOST ?? 'www.laiseek.xyz'
+  // Precedence: --url > --host > D2_REALM_URL > D2_BNET_HOST > default host
+  const realmUrl = resolveRealmApiBaseUrl(
+    explicitUrl ?? explicitHost ?? process.env.D2_REALM_URL ?? process.env.D2_BNET_HOST ?? 'www.laiseek.xyz',
+  )
+  const serverTargetLabel = via === 'realm' ? realmUrl : bnetHost
   const wsHost = typeof flags['ws-host'] === 'string' ? flags['ws-host'] : 'www.laiseek.xyz'
   const showWorld = Boolean(flags.world)
   const capturePath = typeof flags.capture === 'string' ? resolve(flags.capture) : undefined
   const scenario = typeof flags.scenario === 'string' ? flags.scenario : 'full'
 
-  const accountsFile = loadOrInitBotAccounts(bnetHost)
+  const accountsPath =
+    typeof flags['accounts-file'] === 'string' && flags['accounts-file'].trim().length > 0
+      ? resolve(flags['accounts-file'].trim())
+      : typeof process.env.D2_BOT_ACCOUNTS_PATH === 'string' && process.env.D2_BOT_ACCOUNTS_PATH.trim().length > 0
+        ? resolve(process.env.D2_BOT_ACCOUNTS_PATH.trim())
+        : ACCOUNTS_PATH
+  const accountsFile = loadOrInitBotAccounts(serverTargetLabel, accountsPath)
   const defaultAccountKey = cmd === 'walk' || cmd === 'audit-levels' ? 'd2webbot2' : 'd2webbot1'
   const accountKey = typeof flags.account === 'string' ? flags.account : defaultAccountKey
   let accountRec = accountsFile.accounts[accountKey]
@@ -1280,7 +1357,7 @@ async function main(): Promise<void> {
       createdAt: new Date().toISOString(),
     }
     accountsFile.accounts[accountKey] = accountRec
-    saveBotAccounts(accountsFile)
+    saveBotAccounts(accountsFile, accountsPath)
   }
 
   const charName = typeof flags.char === 'string' ? flags.char : accountRec.defaultChar
@@ -1297,7 +1374,7 @@ async function main(): Promise<void> {
     const jsonl = tap.toD2CapJsonl({
       format: 'd2cap-v1',
       createdAt: new Date().toISOString(),
-      server: `${bnetHost} (via=${via})`,
+      server: `${serverTargetLabel} (via=${via})`,
       account: '<redacted>',
       character: charName,
       scenario: scenLabel,
@@ -1313,9 +1390,11 @@ async function main(): Promise<void> {
         : Object.values(accountsFile.accounts)
 
     for (const acc of targets) {
-      const flow = createD2OnlineFlow({
-        resolver: buildResolver(via, bnetHost, wsHost),
+      const flow = buildOnlineFlow({
+        via,
+        realmUrl,
         bnetHost,
+        wsHost,
         defaultRealm: accountsFile.realm,
         itemTables: tables,
         tap,
@@ -1343,7 +1422,7 @@ async function main(): Promise<void> {
         await flow.close()
       }
     }
-    saveBotAccounts(accountsFile)
+    saveBotAccounts(accountsFile, accountsPath)
     writeCaptureIfRequested('register')
     return
   }
@@ -1351,6 +1430,7 @@ async function main(): Promise<void> {
   if (cmd === 'audit-levels') {
     await runAuditLevelsSubcommand({
       via,
+      realmUrl,
       bnetHost,
       wsHost,
       accountsFile,
@@ -1366,9 +1446,11 @@ async function main(): Promise<void> {
       ? Number(flags['bncs-keepalive-ms'])
       : undefined
 
-  const flow = createD2OnlineFlow({
-    resolver: buildResolver(via, bnetHost, wsHost),
+  const flow = buildOnlineFlow({
+    via,
+    realmUrl,
     bnetHost,
+    wsHost,
     defaultRealm: accountsFile.realm,
     itemTables: tables,
     tap,
@@ -1376,7 +1458,8 @@ async function main(): Promise<void> {
   })
 
   try {
-    console.log(`[d2-bot] Connecting to ${bnetHost} (via=${via}) as "${accountRec.username}"...`)
+    const targetLabel = via === 'realm' ? realmUrl : bnetHost
+    console.log(`[d2-bot] Connecting to ${targetLabel} (via=${via}) as "${accountRec.username}"...`)
     await flow.loginOrRegister(accountRec.username, accountRec.password, { register: true })
 
     if (cmd === 'login') {

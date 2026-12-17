@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.js'
-import { MISSILE_CalculateDamageData113c } from '../../../src/d2kern-113c/common/missile.js'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.js'
+import { MISSILE_CalculateDamageData113c } from '../../../src/server/common/missile.js'
 import {
   ITEMMODS_ApplyItemModProperty113c,
   ITEMMODS_ApplyStateSkillTripletMod113c,
@@ -11,13 +11,13 @@ import {
   ITEMS_ReadCompactEarItemFromBitstream113c,
   ITEMS_ReadItemBitstream113c,
   MISSILE_ApplyDamageDataToStatList113c,
-} from '../../../src/d2kern-113c/common/statlist.js'
+} from '../../../src/server/common/statlist.js'
 import {
   UNITS_GetAnimDataRecord113c,
   UNITS_SetUnitAnimMode113c,
   UNITS_UpdateAnimFrame113c,
-} from '../../../src/d2kern-113c/common/unit.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
+} from '../../../src/server/common/unit.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
 
 interface MemBlock {
   base: string

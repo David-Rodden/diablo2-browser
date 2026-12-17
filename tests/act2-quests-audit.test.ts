@@ -8,7 +8,6 @@ import { CommandMapper } from '../src/client/input/command-mapper.js'
 import { LocalMovementPredictor } from '../src/client/motion/predictor.js'
 import { ClientWorld } from '../src/client/world/client-world.js'
 import { HudModel } from '../src/client/ui-model/hud-model.js'
-import { GameInstance } from '../src/server/engine/game-instance.js'
 import type { ClientCommand } from '../src/netproto/domain/client-command.js'
 
 if (typeof globalThis.window === 'undefined') {
@@ -564,67 +563,6 @@ describe('Act 2 Quests Audit Fixes (1.13c Ground Truth)', () => {
           playerUnitId: 7,
         },
       ])
-    })
-
-    it('handles C2S 0x44 StaffInOrifice(state=2 & state=3) in GameInstance server engine', () => {
-      const game = new GameInstance({ areaId: 66 })
-      const p1 = game.connectPlayer({ name: 'Hero', classId: 1, x: 100, y: 100, areaId: 66 })
-      const orificeId = game.spawnObject({
-        classId: 152,
-        x: 101,
-        y: 100,
-        areaId: 66,
-        mode: 1,
-      })
-      const staff = (game as any).givePlayerInventoryQuestItem(
-        (game as any).players.get(p1),
-        'hst',
-      )
-      staff.location = 'cursor'
-      game.drainPlayerEvents(p1)
-
-      // state = 2 cancels and resets mode 1 -> 0
-      game.enqueueCommand(p1, {
-        type: 'StaffInOrifice',
-        orificeObjectId: orificeId,
-        staffItemId: 0,
-        state: 2,
-        playerUnitId: p1,
-      })
-      game.stepFrame()
-      const cancelEvents = game.drainPlayerEvents(p1)
-      expect(cancelEvents).toContainEqual({
-        type: 'OpenUi',
-        unitType: 2,
-        unitId: orificeId,
-        uiId: 1,
-        extra: 0,
-      })
-      expect((game as any).objects.get(orificeId).mode).toBe(0)
-
-      // state = 3 consumes 'hst', emits OpenUi(uiId=5, extra=1), and schedules Duriel's Lair (100)
-      game.enqueueCommand(p1, {
-        type: 'StaffInOrifice',
-        orificeObjectId: orificeId,
-        staffItemId: staff.unitId,
-        state: 3,
-        playerUnitId: p1,
-      })
-      game.stepFrame()
-      const confirmEvents = game.drainPlayerEvents(p1)
-      expect(confirmEvents).toContainEqual({
-        type: 'OpenUi',
-        unitType: 2,
-        unitId: orificeId,
-        uiId: 5,
-        extra: 1,
-      })
-      expect((game as any).objects.get(orificeId).mode).toBe(2)
-      expect(
-        (game as any).players
-          .get(p1)
-          .items.some((it: any) => it.code.trim().toLowerCase() === 'hst'),
-      ).toBe(false)
     })
   })
 

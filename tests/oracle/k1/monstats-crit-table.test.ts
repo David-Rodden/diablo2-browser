@@ -4,8 +4,8 @@
  * (tests/fixtures/oracle/k1/d2game-datatbls-113c.img.gz).
  */
 import { describe, expect, it } from 'vitest'
-import { getMonsterCritPure113c } from '../../../src/d2kern-113c/game/tables-bootstrap-113c.ts'
-import { D2GAME_IAT_SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+import { getMonsterCritPure113c } from '../../../src/server/game/tables-bootstrap-113c.ts'
+import { D2GAME_IAT_SGPT_DATATABLES_VA_113C } from '../../../src/server/game/regpop-spawn-113c.ts'
 import { createK2DatatblsMemory113c } from '../../../tools/oracle/vectors/monspawn-vector.ts'
 
 const MONSTATS_RECORD_SIZE = 0x1a8

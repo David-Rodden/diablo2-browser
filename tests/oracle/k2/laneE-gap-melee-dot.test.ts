@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   D2ActiveRoomStrc,
   D2ActiveRoomStrc_SIZE,
@@ -17,7 +17,7 @@ import {
   D2StatListExStrc,
   D2StatListStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/mem/layout.generated.ts'
 import {
   STATES_CheckState113c,
   STATES_ToggleGfxStateFlag113c,
@@ -29,15 +29,15 @@ import {
   STATLIST_SetStatRemoveProc113c,
   STATLIST_SetState113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   UNITS_Create113c,
   UNITS_InitPath113c,
-} from '../../../src/d2kern-113c/common/unit.ts'
-import { SKILLS_AddSkillToUnit113c } from '../../../src/d2kern-113c/common/skills.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import * as laneE from '../../../src/d2kern-113c/game/k2-gap-melee-dot-113c.ts'
+} from '../../../src/server/common/unit.ts'
+import { SKILLS_AddSkillToUnit113c } from '../../../src/server/common/skills.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
+import * as laneE from '../../../src/server/game/k2-gap-melee-dot-113c.ts'
 import {
   BITSTREAM_WriteVarUint113c,
   D2GAME_FP_REMOVE_CLEAR_STATE_GFX_VA_113C,
@@ -82,7 +82,7 @@ import {
   SKILLS_SrvDo_NovaRing113c,
   STATES_ClearCurseStatesOnUnit113c,
   STATES_OnTimedStateRemoved113c,
-} from '../../../src/d2kern-113c/game/k2-gap-melee-dot-113c.ts'
+} from '../../../src/server/game/k2-gap-melee-dot-113c.ts'
 
 // Canonical D2Common static VAs hydrated in SparseMemory113c
 const D2COMMON_SGPT_DATATABLES_VA = 0x6fde9e1c

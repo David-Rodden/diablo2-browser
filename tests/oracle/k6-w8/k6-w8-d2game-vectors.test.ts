@@ -3,7 +3,7 @@
  * Differential Vector Suite (150 net-new VAs, >= 450 real-DLL vectors).
  *
  * Replays every real-DLL vector emitted by tools/oracle/k6-w8/k6-w8-d2game-emitter.c
- * against the live TypeScript kernel implementations in src/d2kern-113c/game/*,
+ * against the live TypeScript kernel implementations in src/server/game/*,
  * verifying 100% bit-exact agreement on return values, Fog.#10024 assertion line numbers,
  * staged arena mutations, heap allocations, and va-trace-113c runtime hits.
  */
@@ -11,36 +11,36 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
 
 import {
   SKILLS_ApplyBloodManaHealthCost_6FC2BE20_113c,
   SKILLS_SrvSt59_Submerge_6FC2BEE0_113c,
-} from '../../../src/d2kern-113c/game/k2-laneH-0x6fc2-w1-113c'
-import { AI_ScanOverlordMinionTargetsCallback_6FC35C40_113c } from '../../../src/d2kern-113c/game/k2-laneI-0x6fc3-w1-113c'
+} from '../../../src/server/game/k2-laneH-0x6fc2-w1-113c'
+import { AI_ScanOverlordMinionTargetsCallback_6FC35C40_113c } from '../../../src/server/game/k2-laneI-0x6fc3-w1-113c'
 import {
   MONUMOD_RollSelfResurrectEvent7_6FC43570_113c,
   OBJECTS_CheckSpawnSpotClearMargin2_6FC4E5D0_113c,
   OBJECTS_CheckSpawnSpotClearMargin7_6FC4E660_113c,
   PLRMODE_CanCastSkillAtTargetSubtile_6FC46B30_113c,
-} from '../../../src/d2kern-113c/game/k2-laneJ-0x6fc4-w1-113c'
+} from '../../../src/server/game/k2-laneJ-0x6fc4-w1-113c'
 import {
   MISSILES_SrvDo_DrainPlayerManaPct_6FC596E0_113c,
   MISSILES_SrvHit_RollSizeScaledHitFlag_6FC59A40_113c,
   MISSILES_WarpPathToOwnerPos_6FC5A1D0_113c,
   PLAYER_ApplyDeathExpPenalty_6FC57730_113c,
-} from '../../../src/d2kern-113c/game/k2-laneK-0x6fc5-w1-113c'
+} from '../../../src/server/game/k2-laneK-0x6fc5-w1-113c'
 import {
   SKILLS_ApplyCorpseExplosionAreaDamageCallback_6FC6F370_113c,
   SKILLS_InitNecroMageSkeletonComponents_6FC6E900_113c,
   SKILLS_SrvDo32_FlagSkillEndAndExecuteEvents_6FC6F920_113c,
-} from '../../../src/d2kern-113c/game/k2-laneL-0x6fc6-w1-113c'
+} from '../../../src/server/game/k2-laneL-0x6fc6-w1-113c'
 import {
   ACT5Q2_CompleteSoldierRescuePartyCallback_6FC782E0_113c,
   ACT5Q3_CompleteAnyaRescuePartyCallback_6FC780A0_113c,
@@ -48,19 +48,19 @@ import {
   ACT5Q5_SyncRiteOfPassageQuestStateCallback_6FC77750_113c,
   ACT5Q6_SyncBaalQuestStateCallback_6FC77320_113c,
   SAVE_SerializeUnflaggedItemToBuffer_6FC73470_113c,
-} from '../../../src/d2kern-113c/game/k2-laneM-0x6fc7-w1-113c'
-import { D2Game_6FC8F4F0_113c } from '../../../src/d2kern-113c/game/k2-w13b1-113c'
+} from '../../../src/server/game/k2-laneM-0x6fc7-w1-113c'
+import { D2Game_6FC8F4F0_113c } from '../../../src/server/game/k2-w13b1-113c'
 import {
   CLIENTS_SaveAndDrainAllSinglePlayerClients_6FC4DE30_113c,
   PLAYER_ClearActiveInteractOnDeath_6FC58AB0_113c,
-} from '../../../src/d2kern-113c/game/k2-w16b1-113c'
+} from '../../../src/server/game/k2-w16b1-113c'
 import {
   ACT5Q4_ScheduleTimerEventIfActiveFlag87_6FC7E7F0_113c,
   ACT5Q5_InitAncientStatueObject14_6FC78EF0_113c,
   ACT5Q5_InitAncientStatueObject18_6FC78EA0_113c,
   ACT5Q5_InitAncientStatueObject1C_6FC78E50_113c,
   QUESTS_SyncPlayerQuestLogAndPacket89_6FC559C0_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b1-113c'
+} from '../../../src/server/game/k2-w2b1-113c'
 import {
   ACT1Q1_PlayDenClearedSoundCallback_6FC82C60_113c,
   ACT1Q1_SetCompletedBeforeAlertCallback_6FC82CD0_113c,
@@ -70,8 +70,8 @@ import {
   ACT1Q6_PlayAndarielDefeatedSoundCallback_6FC826C0_113c,
   QUESTS_ClearPlayerNpcIntroFlag_6FC89490_113c,
   QUESTS_SetPlayerNpcIntroFlag_6FC895F0_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b2-113c'
-import { CLIENT_RemoveClientFromAdjacentRooms_6FCBD550_113c } from '../../../src/d2kern-113c/game/k2-w2b4-113c'
+} from '../../../src/server/game/k2-w2b2-113c'
+import { CLIENT_RemoveClientFromAdjacentRooms_6FCBD550_113c } from '../../../src/server/game/k2-w2b4-113c'
 import {
   AI_InitBaalThroneTentaclePositionDelta_6FC359B0_113c,
   ITEMS_RemoveItemFromAllPlayersAndFree_6FC2EE70_113c,
@@ -79,29 +79,29 @@ import {
   ITEMS_RollSpawnableArmorId_6FC2FA30_113c,
   ITEMS_RollSpawnableWeaponId_6FC2F8F0_113c,
   SKILLS_SrvSt60_InitSummonParams_6FC2BF90_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b1-113c'
+} from '../../../src/server/game/k2-w3b1-113c'
 import {
   AIGENERAL_RemoveFromMinionList_6FC416A0_113c,
   MONUMOD_ApplyStrongToHitAndDamageBonus_6FC42BC0_113c,
   SKILLS_SelectPotionCodeFromActAndDifficulty_6FC46F70_113c,
   SKILLS_SetupChargeOrLeapPath_6FC46A80_113c,
   SUNIT_BroadcastRemoveAndFreeUnit_6FC4CD10_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b2-113c'
+} from '../../../src/server/game/k2-w3b2-113c'
 import {
   MISSILES_ApplyColdLengthToDamage_6FC59080_113c,
   MISSILES_SrvDmg05_DispatchSkillSrvDo_6FC59DA0_113c,
   MISSILES_SrvDmg14_HolyBoltHeal_6FC59E30_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b3-113c'
+} from '../../../src/server/game/k2-w3b3-113c'
 import {
   MISSILE_SrvDo_FollowOwnerOrCollide_6FC60860_113c,
   MISSILE_SrvDo_StoppedSubtileCollision_6FC61AE0_113c,
   SKILLS_TransferGolemDamageToOwnerLife_6FC6E500_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b4-113c'
+} from '../../../src/server/game/k2-w3b4-113c'
 import {
   ACT5Q1_RewardPlayerInAct5PartyCallback_6FC78640_113c,
   ACT5Q6_RewardPlayerInAct5PartyCallback_6FC78C90_113c,
   STATES_OnStateRemovedResetMonsterAi_6FC70130_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b5-113c'
+} from '../../../src/server/game/k2-w3b5-113c'
 import {
   ACT1Q1_Callback13_RefreshQuestState_6FC820E0_113c,
   ACT1Q1_CompleteDenOfEvilPartyCallback_6FC821B0_113c,
@@ -122,7 +122,7 @@ import {
   ACT1Q6_UpdatePlayerQuestStateCallback_6FC80D00_113c,
   ACT5Q3_InitFrozenAnyaObject_6FC7E8D0_113c,
   QUESTS_CompleteQuestForGuidListPlayers_6FC83270_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b6-113c'
+} from '../../../src/server/game/k2-w3b6-113c'
 import {
   CUBE_RollRandomItemIdByTypeAndLevel_6FC91060_113c,
   MONSTER_ApplyRoomCrushDamageToNearbyPlayers_6FC955C0_113c,
@@ -131,13 +131,13 @@ import {
   OBJ_EventHoverMsgTimeout_6FC8E470_113c,
   PLAYER_ClearCursorItemAndNotify42_6FC97D90_113c,
   QUESTS_FreeBitBufferPair_6FC892D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b7-113c'
+} from '../../../src/server/game/k2-w3b7-113c'
 import {
   AI_ScanCallbackFetishMinions_6FC9BB90_113c,
   AI_UnburrowAndScheduleThink_6FC9BE10_113c,
   EVENT_HandleFreeHoverMsg_6FC99AA0_113c,
   PLAYER_PruneAndCountLiveCorpses_6FC97F00_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b8-113c'
+} from '../../../src/server/game/k2-w3b8-113c'
 import {
   ITEMS_ApplySetItemModsByFormat_6FC341E0_113c,
   ITEMS_RollMagicAffixByFormat_6FC34B50_113c,
@@ -149,7 +149,7 @@ import {
   MONUMOD_ApplyLightningEnchantedStats_6FC42600_113c,
   MONUMOD_ApplyPoisonEnchantedStats_6FC421D0_113c,
   MONUMOD_RollRandomUniqueBossMod_6FC43980_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b1-113c'
+} from '../../../src/server/game/k2-w4b1-113c'
 import {
   ACT1Q2_SendAlert02IfQuest02Active_6FC82C00_113c,
   ACT1Q3_SendAlert03IfQuest03Active_6FC82AE0_113c,
@@ -163,7 +163,7 @@ import {
   ACT5Q5_SendAlert23IfQuest27Active_6FC78F90_113c,
   ACT5Q6_SendAlert24IfQuest28Active_6FC78D40_113c,
   MISSILE_SrvDmg_HealOwnerFromElemDamage_6FC5A920_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b2-113c'
+} from '../../../src/server/game/k2-w4b2-113c'
 import {
   ACT1Q1_SendAlert01IfQuest01Active_6FC82D30_113c,
   ACT1Q6_SyncCompletionForPlayerOutsideAct1_6FC83000_113c,
@@ -171,27 +171,27 @@ import {
   MISSILE_SrvDmg_ApplyOwnerDmgPercentAndDemonUndeadBonus_6FC5AAA0_113c,
   MISSILE_SrvDmg_TriggerQuest24PortalSpawnOnExpire_6FC5BBB0_113c,
   MISSILE_SrvDo_LinearQuest24PortalTrigger_6FC5F670_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b3-113c'
+} from '../../../src/server/game/k2-w4b3-113c'
 import {
   AI_SelectHostileTargetByMetrics_6FCA4720_113c,
   NET_FlushPacket16_GroundUnitBatch_6FCAA2A0_113c,
   PARTY_BroadcastPlayerPartyIdPacket8D_6FCACFB0_113c,
   STORM_TSListArraySetCount_6FC22510_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b4-113c'
+} from '../../../src/server/game/k2-w4b4-113c'
 import {
   INVENTORY_FreeAllItems_6FCAF470_113c,
   ITEMS_HasUnitFlagOrLiveInventoryNodeItem_6FCBB570_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b5-113c'
+} from '../../../src/server/game/k2-w4b5-113c'
 import {
   CLIENT_SendLoadActAndEnvStatePackets_6FCBD610_113c,
   SKILLS_UnlinkMonsterFromMinionList_6FCBF730_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b6-113c'
+} from '../../../src/server/game/k2-w4b6-113c'
 import {
   PLAYER_ApplyDeathGoldAndExpPenalties_6FC583A0_113c,
   SKILLS_ApplyDirectSkillElemDamageAndIcon_6FC62B40_113c,
   SKILLS_CanCastAtNonTownTargetCoords_6FC62AD0_113c,
   STATES_OnTransformStateRemoved_6FC64A60_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b1-113c'
+} from '../../../src/server/game/k2-w5b1-113c'
 import {
   ACT1Q1_PropagateQuestStateToPartyCallback_6FC85200_113c,
   ACT1Q2_PropagateQuestStateToPartyCallback_6FC84FE0_113c,
@@ -204,23 +204,23 @@ import {
   ACT5Q6_PropagateQuestStateToPartyCallback_6FC7AB00_113c,
   NPCS_FreeVendorAndGambleInventoriesForSlot_6FCB0170_113c,
   PETS_WarpPetListBucketToRoomAndCoord_6FCB72C0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b2-113c'
-import { SKILLS_DoUnsummonStart_6FCBFEF0_113c } from '../../../src/d2kern-113c/game/k2-w5b3-113c'
+} from '../../../src/server/game/k2-w5b2-113c'
+import { SKILLS_DoUnsummonStart_6FCBFEF0_113c } from '../../../src/server/game/k2-w5b3-113c'
 import {
   SKILLS_SpawnProjectileAtTargetUnitIfBothOutsideTown_6FC62510_113c,
   STORM_TSHashTableCheckChainAndGrow_6FC221D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b1-113c'
-import { PETS_KillAllPetsInSlotAndClear_6FCB64B0_113c } from '../../../src/d2kern-113c/game/k2-w6b2-113c'
-import { ITEMS_RollAndApplyWeaponDurabilityOrQuantityLoss_6FC6C9E0_113c } from '../../../src/d2kern-113c/game/k2-w6b4-113c'
-import { PARTY_ProcessPendingJoinRelationQueue_6FCBC6F0_113c } from '../../../src/d2kern-113c/game/k2-w6b5-113c'
-import { SKILLS_ApplyTerrorOrConfusionCallback_6FC70DB0_113c } from '../../../src/d2kern-113c/game/k2-w7b1-113c'
-import { STASH_ClearKillerInfoAndRecountScrolls_6FC91270_113c } from '../../../src/d2kern-113c/game/k2-w7b2-113c'
-import { PETS_FreePlayerPetTable_6FCB7640_113c } from '../../../src/d2kern-113c/game/k2-w7b3-113c'
+} from '../../../src/server/game/k2-w6b1-113c'
+import { PETS_KillAllPetsInSlotAndClear_6FCB64B0_113c } from '../../../src/server/game/k2-w6b2-113c'
+import { ITEMS_RollAndApplyWeaponDurabilityOrQuantityLoss_6FC6C9E0_113c } from '../../../src/server/game/k2-w6b4-113c'
+import { PARTY_ProcessPendingJoinRelationQueue_6FCBC6F0_113c } from '../../../src/server/game/k2-w6b5-113c'
+import { SKILLS_ApplyTerrorOrConfusionCallback_6FC70DB0_113c } from '../../../src/server/game/k2-w7b1-113c'
+import { STASH_ClearKillerInfoAndRecountScrolls_6FC91270_113c } from '../../../src/server/game/k2-w7b2-113c'
+import { PETS_FreePlayerPetTable_6FCB7640_113c } from '../../../src/server/game/k2-w7b3-113c'
 import {
   ACT1Q5_OnHoradricMalusDroppedOrRemoved_6FC855F0_113c,
   SKILLS_SrvDo_ResurrectMonsterAndSetCollisionMask_6FC2C1B0_113c,
-} from '../../../src/d2kern-113c/game/k2-w8b1-113c'
-import { AI_MapAiAction5_WalkAndMode9_113c } from '../../../src/d2kern-113c/game/town-npc-ai-113c'
+} from '../../../src/server/game/k2-w8b1-113c'
+import { AI_MapAiAction5_WalkAndMode9_113c } from '../../../src/server/game/town-npc-ai-113c'
 
 const DISPATCH_BY_VA: Record<string, (m: SparseMemory113c, a: readonly number[]) => number> = {
   '0x6FC78D40': (m, a) => (ACT5Q6_SendAlert24IfQuest28Active_6FC78D40_113c(m, a[0]!, a[1]!, a[2]!) as number) | 0,

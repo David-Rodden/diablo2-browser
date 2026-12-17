@@ -6,7 +6,10 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { AudioRuntime113c } from '../../src/client/audio/audio-runtime-113c.ts'
-import { QUEST_STINGER_BY_0x2C_CODE_113C } from '../../src/client/audio/d2gs-play-sound-113c.ts'
+import {
+  QUEST_STINGER_BY_0x2C_CODE_113C,
+  QUEST_STINGER_SCHEDULE_0x6FAF5570,
+} from '../../src/client/audio/d2gs-play-sound-113c.ts'
 import {
   MusicStreamer,
   MUSIC_OPTIONS_SOUND_ID_113C,
@@ -266,6 +269,11 @@ describe('MusicStreamer unit behavior', () => {
         sound: code,
       })
       drainFn.call(fakeSession)
+      const delay = QUEST_STINGER_SCHEDULE_0x6FAF5570[code]?.stingerDelayTicks ?? 0
+      if (delay > 0) {
+        expect(audioRuntime.musicStreamer.scheduledQuestStinger?.soundId).toBe(expectedStingerId)
+        audioRuntime.musicStreamer.tick(delay)
+      }
       expect(audioRuntime.musicStreamer.currentTrackId).toBe(expectedStingerId)
       expect(audioRuntime.music.currentTrackId).toBe(expectedStingerId)
     }

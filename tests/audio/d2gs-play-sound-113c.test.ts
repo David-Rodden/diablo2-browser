@@ -9,6 +9,7 @@ import {
   NPC_GREETING_BY_CLASS_ID_113C,
   PLAYER_SOUND_TABLE_0x6FBA7694,
   QUEST_STINGER_BY_0x2C_CODE_113C,
+  QUEST_STINGER_SCHEDULE_0x6FAF5570,
   QUEST_VOICE_DELAY12_CODES,
   resolve0x2CPlaySound113c,
 } from '../../src/client/audio/d2gs-play-sound-113c.ts'
@@ -142,7 +143,9 @@ describe('D2GS 0x2C PlaySound 1.13c event code resolver (0x6fad3f20 / 0x6fad3200
         if (QUEST_STINGER_BY_0x2C_CODE_113C[code] !== undefined) {
           expect(res!.stingerSoundId).toBe(QUEST_STINGER_BY_0x2C_CODE_113C[code])
         }
-        if (QUEST_VOICE_DELAY12_CODES.has(code)) {
+        if (QUEST_STINGER_SCHEDULE_0x6FAF5570[code] !== undefined) {
+          expect(res!.delayTicks).toBe(QUEST_STINGER_SCHEDULE_0x6FAF5570[code]!.speechDelayTicks)
+        } else if (QUEST_VOICE_DELAY12_CODES.has(code)) {
           expect(res!.delayTicks).toBe(12)
         } else {
           expect(res!.delayTicks).toBeUndefined()

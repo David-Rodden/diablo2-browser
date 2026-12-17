@@ -2,25 +2,25 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts'
 import {
   ITEMS_CheckIfSocketFiller113c,
   ITEMS_GetActiveWeaponForAttack113c,
   ITEMS_GetMissileType113c,
-} from '../../../src/d2kern-113c/common/items.ts'
+} from '../../../src/server/common/items.ts'
 import {
   SKILLS_ApplyElementalMasteryBonus113c,
   SKILLS_CheckItemChargedSkillHasCharges113c,
   SKILLS_GetBasePhysDamageMinOrMax113c,
   SKILLS_GetWeaponFromArmSlot113c,
   STATES_CheckUnitAnyActiveStateMask113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/skills.ts'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   ITEMS_GetQuiverType113c,
   ITEMS_GetWeaponClassCode113c,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
 
 interface VectorRecord {
   va: string

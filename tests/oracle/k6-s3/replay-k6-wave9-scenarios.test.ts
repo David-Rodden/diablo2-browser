@@ -2,7 +2,7 @@
  * [K6] Wave 9 Bosses, Quests, Full 30-Skill Druid/Assassin, Crafting/Runewords, Remaining C2S & MonAI
  * Headless 1.13c DLL Scenarios & INT3 Coverage Gate:
  * - Boots all 8 Wave 9 scenarios (`tests/fixtures/oracle/k6-s3/<name>.snap-f002.ndjson.gz`) through
- *   the pure `ReplayKernel113c` (`src/d2kern-113c/`) and replays against real 1.13c DLL goldens
+ *   the pure `ReplayKernel113c` (`src/server/`) and replays against real 1.13c DLL goldens
  *   (`<name>.oracle.ndjson.gz`).
  * - Enforces upward-only ratchet horizons (`tests/fixtures/oracle/k6-s3/horizons.json`),
  *   100% `rc === 0` across all 1,543 C2S packets, `otherThreadHits === 0`, manifest validity,
@@ -17,7 +17,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+import { D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
 import {
   K6_S3_REPLAY_SCENARIOS_113C,
   k6S3SnapshotPath113c,
@@ -28,6 +28,7 @@ import {
   runK6S3Replay113c,
   type K6S3ReplayScenarioName113c,
 } from '../../../tools/oracle/k6-s3/k6-s3-replay.ts'
+import { computeK6SteppedRuntimeExecSummary113c } from '../../../tools/oracle/k6/k6-runtime-exec-exemptions.ts'
 import {
   REPO_ROOT_113C,
   bootFromSnapshot113c,
@@ -58,8 +59,8 @@ const K6_S3_SCENARIO_SPECS_113C: readonly K6S3ScenarioSpec113c[] = [
     totalHits: 1609,
     d2CommonExecuted: 859,
     d2GameExecuted: 750,
-    minStrictHorizon: 374,
-    minPosHorizon: 387,
+    minStrictHorizon: 1475,
+    minPosHorizon: 1475,
   },
   {
     name: 'k6s3-assassin-full-30-skills',
@@ -68,8 +69,8 @@ const K6_S3_SCENARIO_SPECS_113C: readonly K6S3ScenarioSpec113c[] = [
     totalHits: 1605,
     d2CommonExecuted: 835,
     d2GameExecuted: 770,
-    minStrictHorizon: 304,
-    minPosHorizon: 395,
+    minStrictHorizon: 1480,
+    minPosHorizon: 1480,
   },
   {
     name: 'k6s3-act1-bosses-cowlevel-imbue',
@@ -78,8 +79,8 @@ const K6_S3_SCENARIO_SPECS_113C: readonly K6S3ScenarioSpec113c[] = [
     totalHits: 1801,
     d2CommonExecuted: 924,
     d2GameExecuted: 877,
-    minStrictHorizon: 5,
-    minPosHorizon: 159,
+    minStrictHorizon: 1611,
+    minPosHorizon: 1611,
   },
   {
     name: 'k6s3-act2-bosses-staff-duriel',
@@ -88,8 +89,8 @@ const K6_S3_SCENARIO_SPECS_113C: readonly K6S3ScenarioSpec113c[] = [
     totalHits: 1856,
     d2CommonExecuted: 932,
     d2GameExecuted: 924,
-    minStrictHorizon: 38,
-    minPosHorizon: 385,
+    minStrictHorizon: 3028,
+    minPosHorizon: 3028,
   },
   {
     name: 'k6s3-act3-council-mephisto-quests',
@@ -98,8 +99,8 @@ const K6_S3_SCENARIO_SPECS_113C: readonly K6S3ScenarioSpec113c[] = [
     totalHits: 1816,
     d2CommonExecuted: 914,
     d2GameExecuted: 902,
-    minStrictHorizon: 55,
-    minPosHorizon: 257,
+    minStrictHorizon: 2001,
+    minPosHorizon: 2001,
   },
   {
     name: 'k6s3-act4-izual-hellforge-diablo',
@@ -108,8 +109,8 @@ const K6_S3_SCENARIO_SPECS_113C: readonly K6S3ScenarioSpec113c[] = [
     totalHits: 1810,
     d2CommonExecuted: 931,
     d2GameExecuted: 879,
-    minStrictHorizon: 110,
-    minPosHorizon: 119,
+    minStrictHorizon: 4217,
+    minPosHorizon: 4217,
   },
   {
     name: 'k6s3-act5-shenk-anya-ancients-baal',
@@ -118,8 +119,8 @@ const K6_S3_SCENARIO_SPECS_113C: readonly K6S3ScenarioSpec113c[] = [
     totalHits: 1934,
     d2CommonExecuted: 940,
     d2GameExecuted: 994,
-    minStrictHorizon: 183,
-    minPosHorizon: 499,
+    minStrictHorizon: 6547,
+    minPosHorizon: 6547,
   },
   {
     name: 'k6s3-crafting-runewords-c2s-monai',
@@ -128,8 +129,8 @@ const K6_S3_SCENARIO_SPECS_113C: readonly K6S3ScenarioSpec113c[] = [
     totalHits: 1687,
     d2CommonExecuted: 956,
     d2GameExecuted: 731,
-    minStrictHorizon: 22,
-    minPosHorizon: 211,
+    minStrictHorizon: 1834,
+    minPosHorizon: 1834,
   },
 ]
 
@@ -216,8 +217,14 @@ describe('[K6] Wave 9 8-scenario F2 boot hydration, ratchet horizons, and real-D
       const r = getReplay(spec.name)
       expect(r.bootCheck).toBeNull()
       expect(r.lastGoldenFrame).toBe(spec.frames)
-      expect(r.strictHorizon).toBeGreaterThanOrEqual(h!.strict)
-      expect(r.posHorizon).toBeGreaterThanOrEqual(h!.pos)
+      expect(
+        r.strictHorizon,
+        `${spec.name}: firstStrict=${JSON.stringify(r.firstStrictDivergence)}`,
+      ).toBeGreaterThanOrEqual(h!.strict)
+      expect(
+        r.posHorizon,
+        `${spec.name}: firstPos=${JSON.stringify(r.firstPosDivergence)}`,
+      ).toBeGreaterThanOrEqual(h!.pos)
       expect(r.strictHorizon).toBeGreaterThanOrEqual(spec.minStrictHorizon)
       expect(r.posHorizon).toBeGreaterThanOrEqual(spec.minPosHorizon)
 
@@ -249,6 +256,16 @@ describe('[K6] Wave 9 8-scenario F2 boot hydration, ratchet horizons, and real-D
       }
       expect(cCount).toBe(spec.d2CommonExecuted)
       expect(gCount).toBe(spec.d2GameExecuted)
+
+      const stepped = computeK6SteppedRuntimeExecSummary113c(spec.name, cov, r.tsExecutedVas, 2)
+      expect(
+        stepped.d2CommonUnexemptedGap,
+        `${spec.name}: unexempted F3+ D2Common runtime gap: ${stepped.missingSteppedD2CommonVas.join(', ')}`,
+      ).toBe(0)
+      expect(
+        stepped.d2GameUnexemptedGap,
+        `${spec.name}: unexempted F3+ D2Game runtime gap: ${stepped.missingSteppedD2GameVas.join(', ')}`,
+      ).toBe(0)
     })
   }
 

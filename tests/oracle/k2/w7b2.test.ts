@@ -3,9 +3,9 @@ import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
   D2CommonAssertError,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts';
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items.ts';
-import { QUESTRECORD_SetQuestState113c } from '../../../src/d2kern-113c/common/quest-record.ts';
+} from '../../../src/server/common/inline-helpers.ts';
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items.ts';
+import { QUESTRECORD_SetQuestState113c } from '../../../src/server/common/quest-record.ts';
 import {
   ACT1Q1_InitPlayerQuestStateAndResetFlag0A_6FC83BB0_113c,
   ACT1Q2_ActivateOrChainQuest_6FC84E10_113c,
@@ -47,14 +47,14 @@ import {
   SKILLS_TryConvertMonsterOnHit_6FCB5120_113c,
   STASH_ClearKillerInfoAndRecountScrolls_6FC91270_113c,
   STASH_HandleBankGoldOrCloseAction_6FC917E0_113c,
-} from '../../../src/d2kern-113c/game/k2-w7b2-113c.ts';
+} from '../../../src/server/game/k2-w7b2-113c.ts';
 import {
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts';
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
-import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/d2kern-113c/tables/item-tbls-113c.ts';
+} from '../../../src/server/game/regpop-spawn-113c.ts';
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts';
+import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/server/tables/item-tbls-113c.ts';
 
 function allocBitBuffer(m: SparseMemory113c): number {
   const pBitBuf = m.alloc(0x10);

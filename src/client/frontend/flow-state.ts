@@ -295,6 +295,11 @@ export interface BnetFlowState {
   maxPlayers: string
   charDifferenceEnabled: boolean
   charDifference: string
+  /**
+   * Single Player `char_select` option (`#2037`): record the next game from frame `0` for Oracle
+   * scenario / `.d2cap` export. Not part of the 1.13c UI; defaults to off.
+   */
+  recordSinglePlayer?: boolean | undefined
   difficulty: GameDifficulty
   createGameError: string | null
   gameList?: LobbyGameEntry[] | undefined
@@ -1254,6 +1259,7 @@ export function createInitialFlowState(initialRoster: RosterCharacter[] = []): B
     maxPlayers: '8',
     charDifferenceEnabled: false,
     charDifference: '99',
+    recordSinglePlayer: false,
     difficulty: 'normal',
     createGameError: null,
     realmGames: [],

@@ -35,7 +35,7 @@ import {
   StatTableRegistry113c,
   parseCharStatsBin113c,
   parseItemStatCostBin113c,
-} from '../../src/d2kern-113c/common/statlist.ts'
+} from '../../src/server/common/statlist.ts'
 import { isOracleToolchainAvailable113c } from '../../tools/oracle/fn-daemon.ts'
 
 function openMpqFromBuffer(label: string, buf: Uint8Array): MpqArchive {

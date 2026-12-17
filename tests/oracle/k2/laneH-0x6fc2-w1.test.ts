@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   D2CommonAssertError,
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { SKILLS_SetUsedSkillMemPort113c } from '../../../src/d2kern-113c/common/k0-d2common-memports.ts'
-import { PATH_SetTargetUnit113c } from '../../../src/d2kern-113c/common/path.ts'
+} from '../../../src/server/common/inline-helpers.ts'
+import { SKILLS_SetUsedSkillMemPort113c } from '../../../src/server/common/k0-d2common-memports.ts'
+import { PATH_SetTargetUnit113c } from '../../../src/server/common/path.ts'
 import {
   STATES_CheckState113c,
   STATLIST_AllocList113c,
@@ -15,9 +15,9 @@ import {
   STATLIST_SetStat113c,
   STATLIST_SetState113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import * as laneHExports from '../../../src/d2kern-113c/game/k2-laneH-0x6fc2-w1-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import * as laneHExports from '../../../src/server/game/k2-laneH-0x6fc2-w1-113c.ts'
 import {
   CHARSTATS_GetRecordPtrFast_6FC210A0_113c,
   CHECKSUM_ComputeCrc32_6FC2B470_113c,
@@ -64,14 +64,14 @@ import {
   STORM_TSListInitFromPrototype_6FC22740_113c,
   STORM_TSListUnlinkAll_6FC22180_113c,
   UNIQUEITEMS_GetRecordPtrFast_6FC216F0_113c,
-} from '../../../src/d2kern-113c/game/k2-laneH-0x6fc2-w1-113c.ts'
+} from '../../../src/server/game/k2-laneH-0x6fc2-w1-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   initD2GameGlobalsInMem113c,
   type MonsterCreateSpawnArgs113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { D2LevelsTxt_SIZE, D2SkillStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { D2LevelsTxt_SIZE, D2SkillStrc } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 interface TestWorld {
   m: SparseMemory113c

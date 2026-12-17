@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
 import {
   ACT1Q6_InitQuestData_6FC88060_113c,
   ACT2Q3_InitQuestData_6FCE7480_113c,
@@ -26,7 +26,7 @@ import {
   SKILLS_SrvDo_Telekinesis_6FC631C0_113c,
   STATES_OnBuffStateRemovedRefreshAnim_6FC622B0_113c,
   STATES_OnSkillStateRemovedRefreshAnim_6FC47190_113c,
-} from '../../../src/d2kern-113c/game/k2-w10b1-113c'
+} from '../../../src/server/game/k2-w10b1-113c'
 
 function createTestMem(): SparseMemory113c {
   const m = new SparseMemory113c()

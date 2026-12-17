@@ -4,16 +4,16 @@ import {
   D2COMMON_SGPT_DATATABLES_VA_113C,
   D2CommonAssertError,
   DATATABLES_OFF_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.js';
-import { SGPT_EXPERIENCE_TXT_PTR_VA_113C } from '../../../src/d2kern-113c/common/skills.js';
-import { STATLIST_FLAG_EXTENDED } from '../../../src/d2kern-113c/common/statlist.js';
+} from '../../../src/server/common/inline-helpers.js';
+import { SGPT_EXPERIENCE_TXT_PTR_VA_113C } from '../../../src/server/common/skills.js';
+import { STATLIST_FLAG_EXTENDED } from '../../../src/server/common/statlist.js';
 import {
   DATATABLES_LEVELS_TXT_COUNT_OFF_113C,
   DATATABLES_LEVELS_TXT_PTR_OFF_113C,
   GDW_WAYPOINT_TABLE_COUNT_VA_113C,
   GW_WAYPOINT_TABLE_BASE_VA_113C,
-} from '../../../src/d2kern-113c/common/waypoint.js';
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.js';
+} from '../../../src/server/common/waypoint.js';
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.js';
 import {
   ACT2Q1_GetRadamentSpawnCoords_6FCE1EE0_113c,
   ACT2Q1_IsSewerTrapDoorOpen_6FCE1F40_113c,
@@ -60,8 +60,8 @@ import {
   SKILLS_SrvSt_ClearUnitFlags0E_6FCD2FA0_113c,
   SKILLS_SrvSt_SetUnitFlags0E_6FCD2F80_113c,
   STATES_PurgeExpStateStatLists_6FCDC920_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b6-113c.js';
-import { D2GAME_IAT_SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/game/regpop-spawn-113c.js';
+} from '../../../src/server/game/k2-w2b6-113c.js';
+import { D2GAME_IAT_SGPT_DATATABLES_VA_113C } from '../../../src/server/game/regpop-spawn-113c.js';
 import {
   D2HirelingTxt,
   D2HirelingTxt_SIZE,
@@ -74,13 +74,13 @@ import {
   D2StatListExStrc,
   D2StatListStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.js';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js';
+} from '../../../src/server/mem/layout.generated.js';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js';
 import {
   G_HIRELING_COUNT_VA_113C,
   G_HIRELING_TXT_VA_113C,
   HIRELING_TXT_SELLER_OFF_113C,
-} from '../../../src/d2kern-113c/tables/monster-tbls-113c.js';
+} from '../../../src/server/tables/monster-tbls-113c.js';
 
 const ITEMS_TXT_COUNT_VA_113C = 0x6fdefb94;
 const ITEMS_TXT_PTR_VA_113C = 0x6fdefb98;

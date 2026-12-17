@@ -9,10 +9,14 @@ import { ByteReader } from '../../core/byte-reader.ts'
 import type { TextEncoding } from '../../core/text-codec.ts'
 import { wireUnitTypeId } from '../../domain/ids.ts'
 import type { ServerEvent } from '../../domain/server-event.ts'
+import { requirePacketLength } from './packet-length.ts'
 
 /**
- * 0x26 ChatMessage (variable size, D2Client.dll 0x6fb5f9f0 -> 0x6fb2dee0):
+ * 0x26 ChatMessage (variable size, D2Client.dll 0x6fb5f9f0 -> 0x6fb2f780):
  * u8 0x26 | u8 chatType | u8 locale | u8 unitType | u32 unitId | u8 color | u8 subType | string nick\0 | string msg\0
+ *
+ * `0x6fb2f780` handles only `chatType` in `{1, 2, 4, 5, 6, 7}`; all other values return immediately at
+ * `0x6fb2fb63` without displaying anything (`kind: 'ignored'`). Unit lookup at `0x6fb2f816` accepts `unitId === 0`.
  */
 export function decode0x26ChatMessage(pkt: Uint8Array, encoding: TextEncoding = 'gbk'): ServerEvent {
   const r = new ByteReader(pkt)
@@ -29,16 +33,19 @@ export function decode0x26ChatMessage(pkt: Uint8Array, encoding: TextEncoding = 
   const from = r.cStringBounded(0x10, encoding)
   const text = r.cStringBounded(0x100, encoding)
 
-  let kind: 'say' | 'whisper' | 'overhead' | 'system' = 'say'
-  if (chatType === 0x05) kind = 'overhead'
+  let kind: 'say' | 'whisper' | 'overhead' | 'system' | 'ignored'
+  if (chatType === 0x01 || chatType === 0x07) kind = 'say'
   else if (chatType === 0x02 || chatType === 0x06) kind = 'whisper'
   else if (chatType === 0x04) kind = 'system'
+  else if (chatType === 0x05) kind = 'overhead'
+  else kind = 'ignored'
 
   return {
     type: 'Chat',
     kind,
     from: from.length > 0 ? from : undefined,
-    unit: unitId !== 0 && unitType !== undefined ? { unitType, id: unitId } : undefined,
+    unit: unitType !== undefined ? { unitType, id: unitId } : undefined,
+    ...(unitType === undefined ? { rawUnitType, rawUnitId: unitId } : {}),
     text,
     color,
     locale,
@@ -59,13 +66,18 @@ export function decode0x26ChatMessage(pkt: Uint8Array, encoding: TextEncoding = 
  * no free text (`text: ''`) and the raw `color`.
  */
 export function decode0x5AEventMessage(pkt: Uint8Array, encoding: TextEncoding = 'gbk'): ServerEvent {
+  requirePacketLength(pkt, '0x5A EventMessages', 40)
   const r = new ByteReader(pkt)
   r.u8() // 0x5A
   const eventType = r.u8()
   const color = r.u8()
   const arg = r.u32LE()
   const subType = r.u8()
-  const name1 = r.fixedCString(16, encoding)
+  // D2Client.dll 0x6fb2e01f..0x6fb2e024 clamps pkt[0x17] = 0 when name1 has length >= 15.
+  const name1 = r.fixedCString(15, encoding)
+  r.u8() // byte @0x17 NUL terminator slot
+  // Preserve raw u16LE @0x18 before text decode (SuperUnique ID for event 0x06 subType 1, 0x6fb2e4c1).
+  const name2Word = (pkt[0x18]! | (pkt[0x19]! << 8)) >>> 0
   const name2 = r.fixedCString(16, encoding)
   return {
     type: 'Chat',
@@ -78,5 +90,6 @@ export function decode0x5AEventMessage(pkt: Uint8Array, encoding: TextEncoding =
     subType,
     name1,
     name2,
+    name2Word,
   }
 }

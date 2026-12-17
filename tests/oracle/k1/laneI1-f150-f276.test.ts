@@ -53,12 +53,12 @@ import {
   SUNIT_GetUnitField78_113c,
   SUNIT_UnlinkFromRoomUpdateList113c,
   UNIT_SaveInactiveUnitNode113c,
-} from '../../../src/d2kern-113c/game/a1c-post150-f150-f276-113c.ts'
+} from '../../../src/server/game/a1c-post150-f150-f276-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function createLaneI1Memory(): { m: SparseMemory113c; sgpt: number } {
   const m = new SparseMemory113c()

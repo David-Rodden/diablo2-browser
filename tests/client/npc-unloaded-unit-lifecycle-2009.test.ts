@@ -9,8 +9,9 @@
  * 2. Outgoing `NpcInit`, `NpcOpenTrade`, `NpcOpenGamble`, `NpcEntityAction(1..3)`, `HudModel.openNpcTrade`,
  *    `HudModel.openNpcGamble`, and `HudModel.syncFromWorld` when the monster unit was unloaded from a
  *    populated `ClientWorld` cleanly abort/cancel without throwing `HudModel: NPC unit #<id> is not in the world`.
- * 3. Server `GameInstance` `emitRoomUnitsRemovedToPlayer` clears `player.activeNpcId`,
- *    `player.lastNpcInteractHandshakeId`, and `player.activeVendorMode` when unloading an NPC's room.
+ * 3. 1.13c kernel `MONSTER_CloseAllNpcInteractionsAndNotify_6FC68410_113c` (`D2Game:0x6FC68410`) clears
+ *    active player NPC interact fields (`+0x64 = 0xFFFFFFFF`, `+0x68 = 6`, `+0x6C = 0`), empties the NPC's
+ *    interact list, and emits S2C `0x62` to the client; `hideRoomFromClient` emits authentic S2C `0x08`.
  */
 
 import { describe, expect, it } from 'vitest'
@@ -18,8 +19,14 @@ import { OnlineSession } from '../../src/client/session/online-session.ts'
 import { HudManager } from '../../src/client/ui/hud-manager.ts'
 import { HudModel } from '../../src/client/ui-model/hud-model.ts'
 import { ClientWorld } from '../../src/client/world/client-world.ts'
-import type { ClientCommand } from '../../src/netproto/index.ts'
-import { GameInstance } from '../../src/server/engine/game-instance.ts'
+import { MONSTER_CloseAllNpcInteractionsAndNotify_6FC68410_113c } from '../../src/server/game/k2-laneL-0x6fc6-w1-113c.ts'
+import {
+  encodeC2sInteract,
+  encodeC2sNpcInit,
+  type ClientCommand,
+  type ServerEvent,
+} from '../../src/netproto/index.ts'
+import { D2gsKernelBridge113c } from '../../src/server-host/d2gs-kernel-bridge-113c.ts'
 
 if (typeof globalThis.window === 'undefined') {
   ;(globalThis as unknown as { window: Record<string, unknown> }).window = {
@@ -251,60 +258,70 @@ describe('Issue #2009 — Unloaded / missing NPC & Stash unit lifecycle parity',
     expect(hud.leftPanel).toBe('none')
   })
 
-  it('4. Server GameInstance emitRoomUnitsRemovedToPlayer clears activeNpcId and activeVendorMode when unloading an NPC room', () => {
-    const game = new GameInstance({ seed: 200901, areaId: 75, difficulty: 0 })
-    const pid = game.connectPlayer({
-      charClass: 'sor',
-      name: 'ActOneSorc',
-      x: 5100,
-      y: 5050,
+  it('4. 1.13c kernel MONSTER_CloseAllNpcInteractionsAndNotify (0x6FC68410) clears player NPC interact state and emits S2C 0x62 + S2C 0x08 RoomHide', () => {
+    const bridge = new D2gsKernelBridge113c({
+      initSeed: 200901,
+      act: 2,
       areaId: 75,
-      hp: 500,
-      maxHp: 500,
+      difficulty: 0,
+      spawnX: 5100,
+      spawnY: 5050,
     })
-    const npcUnitId = game.spawnMonster({
-      defId: 'ormus',
-      hcIdx: ORMUS_CLASS_ID,
+    const events: ServerEvent[] = []
+    const conn = bridge.connectD2gsAdapter({
+      defaultCharClass: 1,
+      defaultCharName: 'ActOneSorc',
+      onEvent: (ev) => events.push(ev),
+    })
+    const cid = conn.clientId
+    const pPlayer = conn.handle.getPlayerPtr() >>> 0
+    const ormus = bridge.createKernelMonsterInRoom({
       classId: ORMUS_CLASS_ID,
-      areaId: 75,
       x: 5102,
       y: 5050,
       hp: 100,
       maxHp: 100,
     })
-    const playerRec = (
-      game as unknown as {
-        players: Map<
-          number,
-          {
-            unitId: number
-            activeNpcId?: number
-            lastNpcInteractHandshakeId?: number
-            activeVendorMode?: 'trade' | 'gamble' | null
-          }
-        >
-      }
-    ).players.get(pid)
-    expect(playerRec).toBeDefined()
-    playerRec!.activeNpcId = npcUnitId
-    playerRec!.lastNpcInteractHandshakeId = npcUnitId
-    playerRec!.activeVendorMode = 'trade'
+    bridge.stepFrame()
 
-    ;(
-      game as unknown as {
-        emitRoomUnitsRemovedToPlayer: (
-          p: unknown,
-          areaId: number,
-          subX: number,
-          subY: number,
-          subW: number,
-          subH: number,
-        ) => void
-      }
-    ).emitRoomUnitsRemovedToPlayer(playerRec!, 75, 5080, 5040, 40, 40)
+    // Initiate real NPC interaction via C2S 0x13 Interact + C2S 0x2F NpcInit
+    bridge.feedC2SPacket(cid, encodeC2sInteract({ unitType: 1, id: ormus.unitId }))
+    bridge.stepFrame()
+    bridge.feedC2SPacket(cid, encodeC2sNpcInit({ unitType: 1, id: ormus.unitId }))
+    bridge.stepFrame()
 
-    expect(playerRec!.activeNpcId).toBeUndefined()
-    expect(playerRec!.lastNpcInteractHandshakeId).toBeUndefined()
-    expect(playerRec!.activeVendorMode).toBeNull()
+    const m = bridge.m
+    // Verify player interact link is active before closing (and confirm pMonsterData->pInteract head)
+    const pMonData = m.u32((ormus.pMonster + 0x14) >>> 0) >>> 0
+    const pInteract = pMonData !== 0 ? (m.u32((pMonData + 0x30) >>> 0) >>> 0) : 0
+    expect(pInteract).not.toBe(0)
+    expect(m.u32(pInteract) >>> 0).not.toBe(0)
+    expect(m.u8((pPlayer + 0x6c) >>> 0)).toBe(1)
+    expect(m.u32((pPlayer + 0x68) >>> 0)).toBe(1)
+    expect(m.u32((pPlayer + 0x64) >>> 0)).toBe(ormus.unitId)
+
+    bridge.drainUncompressedS2CPackets(cid)
+    // Execute authentic D2Game:0x6FC68410 when unloading / despawning the NPC
+    MONSTER_CloseAllNpcInteractionsAndNotify_6FC68410_113c(m, bridge.pGame, ormus.pMonster, 0)
+    bridge.stepFrame()
+
+    expect(m.u32((pPlayer + 0x64) >>> 0)).toBe(0xffffffff)
+    expect(m.u32((pPlayer + 0x68) >>> 0)).toBe(6)
+    expect(m.u8((pPlayer + 0x6c) >>> 0)).toBe(0)
+    expect(m.u32(pInteract) >>> 0).toBe(0)
+
+    const s2c = bridge.drainUncompressedS2CPackets(cid)
+    const pkt62 = s2c.find((p) => p.opcode === 0x62)
+    expect(pkt62).toBeDefined()
+    expect(pkt62!.bytes[1]).toBe(1) // unitType = monster
+    const dv = new DataView(pkt62!.bytes.buffer, pkt62!.bytes.byteOffset, pkt62!.bytes.byteLength)
+    expect(dv.getUint32(2, true)).toBe(ormus.unitId)
+
+    // Hide the room via bridge -> authentic S2C 0x08 RoomHide decoded through D2gsAdapter
+    events.length = 0
+    expect(bridge.hideRoomFromClient(cid, 1016, 1008, 75)).toBe(true)
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'RoomHide', tileX: 1016, tileY: 1008, areaId: 75 }),
+    )
   })
 })

@@ -35,6 +35,7 @@ export const MENU_TEXT = {
   reset: { zh: '全部恢复默认', en: 'Reset everything' },
   empty: { zh: '还没有插件。', en: 'No plugins yet.' },
   authorCredit: { zh: '作者：{author} · 感谢贡献！', en: 'Author: {author} · Special thanks for contributing!' },
+  singlePlayerBadge: { zh: '仅单机', en: 'SP Only' },
 } as const satisfies Record<string, Text>
 
 export type MenuTextKey = keyof typeof MENU_TEXT

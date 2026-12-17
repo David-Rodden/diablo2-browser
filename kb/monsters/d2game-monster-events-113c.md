@@ -145,6 +145,26 @@ void MONSTER_DispatchEvent(
 - `MONSTER_StepWalk` (`0x6FC97010`) / `MONSTER_StepRun` (`0x6FC96FE0`): calls `MONSTER_StepPath` (`0x6FD01930` -> `D2Common_10226(pUnit, 0x400)`). When path completion returns `eax == 2`, calls `MONSTER_EndToAiOrNeutral` (`0x6FC96BF0`) inline. For `0x6FD2F14C[mode] == 1` (`WL=2, RN=15`), `0x6FC96E3D` sets `pUnit->dwAnimMode = 1` (`NU`) via `D2Common.#10348` **without** `MONSTER_ClearModeEvents` and immediately calls `AI_RunMonsterAI` (`0x6FCBD3B0`) inline. If AI stalls (`0x6FD122C0`), `dwAnimMode == 1` skips `MONSTER_StartMode(1)`, leaving persistent `Event 0` to fire one final cleanup frame via `0x6FC95320`.
 - `MONSTER_Event1_ModeEnd` (`0x6FC952A0`): looks up `entry = MONSTER_GetModeEntry(pUnit, pUnit->dwAnimMode)`. Calls `entry->pfnEnd` if non-null, else `0x6FC950F0` (`D2Common.#11103` + `0x6FC94E60` neutral fallback).
 
+### 3.3 `trappedsoul1` (`hcIdx 403`) Special `pfnEnd` Handlers (`0x6FC96A50` & `0x6FC96B20`) and `0x6FCC5580` `bPathType`
+
+Verified via `objdump -d -M intel` on `D2Game.dll` (`0x6FC96A50..0x6FC96BEC`, `0x6FCC5580..0x6FCC57DD`, `0x6FC949E0..0x6FC94BA0`):
+
+- **`MONSTER_GetModeEntry` (`0x6FC949A0`) Jump-Table Sweep**: Exhaustive scan of jump tables `0x6FC94A98`/`0x6FC94AA8` (`hcIdx 243..418`) and `0x6FC94B58`/`0x6FC94B64` (`hcIdx 544..709`) confirms **6** special mode structs (`0x6FD1A508`, `0x6FD1A598`, `0x6FD1A5A8`, `0x6FD1A5B8`, `0x6FD1A5C8`, `0x6FD1A5D8`). Across all 16 base entries and all 6 special overrides, the complete set of non-null `pfnEnd` VAs is:
+  - `0x6FC96040` (`DT` -> `MONSTER_EndDeath`)
+  - `0x6FC965E0` (`KB` -> `MONSTER_StartGetHitOrScheduleAi`)
+  - `0x6FC96BF0` (`GH`/`A1`/`A2`/`BL`/`SC`/`S1`/`S2`/`SQ` + Diablo/Shadow/Baal overrides -> `MONSTER_EndToAiOrNeutral`)
+  - `0x6FC94890` (`S3` -> single-byte `ret` no-op, `bScheduleEvents = 0`)
+  - `0x6FC96A50` (`403:trappedsoul1` `S1=8`/`S2=9`, `0x6FD1A5C8` -> `MONSTER_StartMode8CastA`)
+  - `0x6FC96B20` (`403:trappedsoul1` `A1=4`/`A2=5`, `0x6FD1A5B8` -> `MONSTER_StartMode8CastB`)
+- **Identical Binary Behavior (`0x6FC96A50` & `0x6FC96B20`, `205B` each)**:
+  1. Clears `pUsedSkill` via `D2Common.#10953` (`0x6FC2A496`).
+  2. Builds a 32-byte `D2ModeChangeStrc` with `nMode = 8` (`MONMODE_SKILL1`), `pUnit = esi`, and `bPathType (+0x15) = 0x65` if `(MonStats2[dwClassId].bFlags105 & gdwBitMasks[0]) != 0` else `0x64`.
+  3. Validates path target via `SUNIT_ValidatePathTargetUnit` (`0x6FD007A0`), reads `pTarget = PATH_GetTargetUnit(pUnit->pPath)` (`0x6FC2A598`), clears self-target (`pTarget == pUnit ? NULL : pTarget`), and calls `MONSTER_ChangeMode(pGame, pModeChange, bForce=1)` (`0x6FC95E10`), queuing `S2C 0x6C` (`attackType = 0x000D`).
+  4. If `!STATES_CheckState(pUnit, STATE_FREEZE=1)` or `SUNIT_IsDeadOrDying(pUnit)`, invokes `*(0x6FD1BC1C)` (`AI_RunMonsterAI`, `0x6FCBD3B0`) inline.
+- **Root Cause & Fix (`#2079` `A4G1` `a4g1-outer-steppes-seed3` F1519)**:
+  - `replay-kernel-113c.ts` `onModeEnd` previously dispatched only `0x6FC96040`, `0x6FC965E0`, and `0x6FC96BF0`, silently dropping `0x6FC96A50` and `0x6FC96B20` so `403:trappedsoul1` remained stuck in mode `9` (`S2`) after its 15-frame emerge animation ended instead of transitioning to mode `8` (`S1`) and emitting `S2C 0x6C` (`0x000D`) + running AI.
+  - Additionally, `AI_TickEmergeQuadrantAttackAndSubmerge_6FCC5580_113c` (`0x6FCC5665` / `0x6FCC57BC`) computed `bPathType` (`0x64`/`0x65`) into `[esp+0x45]` (`pModeStrc + 0x15`) but did not forward `bAnimSpeed` (`arg7`) and `bForce = 1` (`arg8`) into `MONSTER_StartMode113c`. Both paths are now wired identically to `D2Game.dll`.
+
 ---
 
 ## 4. Mode Event Lifecycle in `MONSTER_ChangeMode` (`0x6FC95E10`)

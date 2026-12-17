@@ -27,7 +27,7 @@ import { MpqArchive } from '../src/common/mpq/archive.ts'
 import { MountedArchives } from '../src/common/mpq/mount.ts'
 import { fileSource } from '../src/baker/io/file-source.ts'
 import { loadDrlgMpqData, type DrlgMpqData } from '../src/baker/io/drlg-mpq-source.ts'
-import { createActSpawnLocator } from '../src/server/world/area-bootstrap.ts'
+import { createActSpawnLocator } from '../src/server-host/area-bootstrap.ts'
 import type { LocalAreaLevelGeometry } from '../src/netproto/index.ts'
 
 const ARCHIVE_DIR = resolve(import.meta.dirname, '../samples/d2')

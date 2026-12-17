@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   GDW_BITMASKS_IAT_VA_113C,
   SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/skills.ts'
 import {
   ACT1Q2_OnScrollMessageBloodRaven_6FC88920_113c,
   ACT1Q3_OnNpcInitCainSearch_6FC86960_113c,
@@ -45,15 +45,15 @@ import {
   SKILLS_SrvDo_SummonVineOrCreeper_6FC668A0_113c,
   SKILLS_SrvDo_Valkyrie_6FCB5980_113c,
   SKILLS_SummonMonsterFromSkillOrMissile_6FCB5D50_113c,
-} from '../../../src/d2kern-113c/game/k2-w14b1-113c.ts'
+} from '../../../src/server/game/k2-w14b1-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 
 function createTestMem(): SparseMemory113c {
   const m = new SparseMemory113c()

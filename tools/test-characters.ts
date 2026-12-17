@@ -1,17 +1,61 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { D2sItemInput } from '../src/server/save/d2s-reader.ts'
-import type { ItemStat } from '../src/netproto/index.ts'
-import { writeD2s } from '../src/server/save/d2s-writer.ts'
-import { FIXED_ONE } from '../src/server/engine/stat-list.ts'
-import { QUEST_FLAG_COMPLETED_113C, QUEST_FLAG_REWARD_PENDING_113C, QUEST_INFO_BY_ID_113C } from '../src/server/engine/quests-113c.ts'
+import { writeD2s, type D2sItemInput, type ItemStat } from '../src/netproto/index.ts'
+import { CANONICAL_QUESTS_BY_ACT } from '../src/common/data/canonical-quest-data.ts'
 import { getEmbeddedDropTables } from '../src/common/items/embedded-drop-tables.ts'
 import { propStats, type ItemProp } from '../src/common/items/item-score.ts'
 import { SKILLS_CATALOG } from '../src/common/data/skills-catalog.ts'
 import { EXPERIENCE_TABLE_BY_CLASS } from '../src/common/skills/formulas.ts'
 import { CANONICAL_CHARSTATS, CHARACTER_CLASS_CODES, CHARACTER_CLASS_NAMES, calculateVitalsAtLevel } from '../src/common/units/classes.ts'
 import SPECS from './test-characters.json'
+
+const FIXED_ONE = 256
+
+/** 1.13c `.d2s` "Woo!" quest word metadata (matches `D2Client.dll` `0x6fba8188`). */
+export interface QuestFlagInfo113c {
+  readonly act: number
+  readonly wordIndex: number
+  readonly protocolId: number
+  readonly titleEn: string
+}
+
+/** 1.13c `D2BitBufferStrc` quest flag bits. */
+export const QUEST_FLAG_COMPLETED_113C = 0x0001
+export const QUEST_FLAG_REWARD_PENDING_113C = 0x0002
+
+const QUEST_ACT_BASE: Readonly<Record<number, number>> = { 1: 1, 2: 9, 3: 17, 4: 25, 5: 35 }
+const QUEST_ACT_PROTOCOL_BASE: Readonly<Record<number, number>> = {
+  1: 0x01,
+  2: 0x08,
+  3: 0x0f,
+  4: 0x16,
+  5: 0x1f,
+}
+
+export const QUEST_INFO_BY_ID_113C: ReadonlyMap<string, QuestFlagInfo113c> = (() => {
+  const out = new Map<string, QuestFlagInfo113c>()
+  for (const act of [1, 2, 3, 4, 5]) {
+    const base = QUEST_ACT_BASE[act]!
+    const protoBase = QUEST_ACT_PROTOCOL_BASE[act]!
+    for (const quest of CANONICAL_QUESTS_BY_ACT[act] ?? []) {
+      const m = /^qstsa(\d)q(\d)$/.exec(quest.titleKey)
+      if (!m || Number(m[1]) !== act) continue
+      const slotOffset = Number(m[2]) - 1
+      out.set(quest.id, {
+        act,
+        wordIndex: base + slotOffset,
+        protocolId: protoBase + slotOffset,
+        titleEn: quest.titleEn,
+      })
+    }
+  }
+  return out
+})()
+
+export function questWordIndex113c(questId: string): number | undefined {
+  return QUEST_INFO_BY_ID_113C.get(questId)?.wordIndex
+}
 
 export interface ItemSpec {
   readonly unique?: string

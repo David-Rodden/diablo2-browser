@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import * as drlgRoomMod from '../../../src/d2kern-113c/common/drlg/drlg-room.ts'
-import * as itemsMod from '../../../src/d2kern-113c/common/items.ts'
-import * as outPlaceMod from '../../../src/d2kern-113c/common/drlg/out-place.ts'
+import * as drlgRoomMod from '../../../src/server/common/drlg/drlg-room.ts'
+import * as itemsMod from '../../../src/server/common/items.ts'
+import * as outPlaceMod from '../../../src/server/common/drlg/out-place.ts'
 import {
   DRLG_EnsureRoomExActiveAndLoaded113c,
   DRLG_FindLevelSpawnRoom113c,
   DRLG_FindPortalTargetRoomEx113c,
   DRLG_FindWarpTargetRoom113c,
   DRLG_FindWaypointRoomExAndPos113c,
-} from '../../../src/d2kern-113c/common/dungeon.ts'
+} from '../../../src/server/common/dungeon.ts'
 import {
   DRLGROOM_ConnectOutdoorLevelOrthNodes113c,
   DRLGROOM_SetupAct1OutdoorLinks113c,
@@ -17,19 +17,19 @@ import {
   DRLGROOM_SetupAct4OutdoorLinks113c,
   DRLGROOM_SetupAct5OutdoorLinks113c,
   DRLGROOM_SpawnOutdoorBorderPresets113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-room.ts'
+} from '../../../src/server/common/drlg/drlg-room.ts'
 import {
   DRLGOUTPLACE_BuildOutdoorMazeLinkPath113c,
   DRLGOUTPLACE_ExpandMazeLinkPath113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-ver.ts'
+} from '../../../src/server/common/drlg/drlg-ver.ts'
 import {
   INVENTORY_UpdateEquippedGfxAndColor113c,
   INVENTORY_UpdateItemBodyLocGfx113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   ITEMMODS_ToggleSetItemStateList113c,
   ITEMMODS_UpdateSetItemEquipmentState113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   ADDR_ACT,
   ADDR_CTX,

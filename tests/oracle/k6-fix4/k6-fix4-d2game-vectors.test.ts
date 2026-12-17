@@ -2,7 +2,7 @@
  * [K6] Fix 4 — Real-DLL D2Game.dll 100.00% Grand Slam Closer Suite (Final 34 VAs).
  *
  * Replays every real-DLL vector emitted by tools/oracle/k6-fix4/k6-fix4-d2game-emitter.c
- * against the fixed TypeScript v1.13c kernel in src/d2kern-113c/game/*, verifying 100%
+ * against the fixed TypeScript v1.13c kernel in src/server/game/*, verifying 100%
  * bit-exact agreement on return values, Fog.#10024 assertion line numbers, staged arena
  * memory mutations, extra global captures, heap allocations, and va-trace-113c runtime hits.
  */
@@ -10,22 +10,22 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
-import { AI_DespawnIfNoPlayerInteracting_6FC35BB0_113c } from '../../../src/d2kern-113c/game/k2-laneI-0x6fc3-w1-113c'
-import { CLIENT_NotifyAndDisconnectClient_6FC4D090_113c } from '../../../src/d2kern-113c/game/k2-w15b1-113c'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
+import { AI_DespawnIfNoPlayerInteracting_6FC35BB0_113c } from '../../../src/server/game/k2-laneI-0x6fc3-w1-113c'
+import { CLIENT_NotifyAndDisconnectClient_6FC4D090_113c } from '../../../src/server/game/k2-w15b1-113c'
 import {
   ACT5Q6_OnTyraelPortalEnteredTriggerEndgame_6FC7FD00_113c,
   CLIENTS_DisconnectAndSaveClientById_6FC4DC70_113c,
   CLIENTS_DisconnectFlag20OrFallbackClient_6FC4E160_113c,
   CLIENTS_SendNextSaveChunkPacketB3_6FC4D140_113c,
-} from '../../../src/d2kern-113c/game/k2-w16b1-113c'
-import { MONMODE_StepPathOrFinishToDeadMode12_6FC959F0_113c } from '../../../src/d2kern-113c/game/k2-w2b3-113c'
+} from '../../../src/server/game/k2-w16b1-113c'
+import { MONMODE_StepPathOrFinishToDeadMode12_6FC959F0_113c } from '../../../src/server/game/k2-w2b3-113c'
 import {
   MISSILES_SpawnRadial8SubMissiles_6FC5CB00_113c,
   QUESTS_AllocAndInitGameQuests_6FC548A0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b3-113c'
-import { ACT5Q3_ThawFrozenAnyaMonster_6FC7DD00_113c } from '../../../src/d2kern-113c/game/k2-w3b5-113c'
+} from '../../../src/server/game/k2-w3b3-113c'
+import { ACT5Q3_ThawFrozenAnyaMonster_6FC7DD00_113c } from '../../../src/server/game/k2-w3b5-113c'
 import {
   MONSTER_StartMode8CastA_6FC96A50_113c,
   MONSTER_StartMode8CastB_6FC96B20_113c,
@@ -33,36 +33,39 @@ import {
   OBJ_ShrineEffectFireNovaAndHpDamage_6FC8C900_113c,
   OBJ_ShrineEffectPoisonPotionsAndClouds_6FC8C200_113c,
   OBJ_SpawnSingleMonsterFromObject_6FC8B7A0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b7-113c'
+} from '../../../src/server/game/k2-w3b7-113c'
 import {
   AI_SubmergedOrStuckTransition_6FC9D550_113c,
   AI_TentacleSkillCastA_6FC9C060_113c,
   AI_TentacleSkillCastB_6FC9C1D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b8-113c'
-import { ITEMS_SpawnAndDropPlayerEar_6FC32AF0_113c } from '../../../src/d2kern-113c/game/k2-w4b1-113c'
+} from '../../../src/server/game/k2-w3b8-113c'
+import { ITEMS_SpawnAndDropPlayerEar_6FC32AF0_113c } from '../../../src/server/game/k2-w4b1-113c'
 import {
   OBJ_SpawnMonster326FromObject_6FC8B880_113c,
   OBJ_SpawnMonster329FromObject_6FC8B870_113c,
   OBJ_SpawnMonster330FromObject_6FC8B890_113c,
   OBJ_SpawnMonster369FromObject_6FC8B860_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b3-113c'
+} from '../../../src/server/game/k2-w4b3-113c'
 import {
   OBJ_DispatchObjectTrapOrMonsterSpawn_6FC89970_113c,
   OBJ_OperateStashWithGoldAndPotions_6FC8DBF0_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b4-113c'
-import { SKILLS_AllocAndFindUnitsInRadius_6FCBE570_113c } from '../../../src/d2kern-113c/game/k2-w4b6-113c'
-import { AI_ThinkSpecialAiState3_6FCBCC00_113c } from '../../../src/d2kern-113c/game/k2-w6b3-113c'
-import { STORM_TSHashTableInsertOrCreateNode_6FC22090_113c } from '../../../src/d2kern-113c/game/k2-w7b1-113c'
+} from '../../../src/server/game/k2-w4b4-113c'
+import { SKILLS_AllocAndFindUnitsInRadius_6FCBE570_113c } from '../../../src/server/game/k2-w4b6-113c'
+import { AI_ThinkSpecialAiState3_6FCBCC00_113c } from '../../../src/server/game/k2-w6b3-113c'
+import {
+  registerStormHashTableInternalNew113c,
+  STORM_TSHashTableInsertOrCreateNode_6FC22090_113c,
+} from '../../../src/server/game/k2-w7b1-113c'
 import {
   GAME_CreateMultiClientGame_6FC4C570_113c,
   GAME_CreateSinglePlayerOrTcpIpGame_6FC4C2D0_113c,
   PLAYERSAVE_SerializeAndAppendClientSaveData_6FC73E50_113c,
   PLAYERSAVE_WriteAndCommitRealmCharSave_6FC74000_113c,
-} from '../../../src/d2kern-113c/game/k2-w8b1-113c'
-import { EVENT_AllocChunk113c } from '../../../src/d2kern-113c/game/timer-wheel'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+} from '../../../src/server/game/k2-w8b1-113c'
+import { EVENT_AllocChunk113c } from '../../../src/server/game/timer-wheel'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
 type DispatchFn = (m: SparseMemory113c, a: readonly number[]) => unknown
@@ -483,6 +486,24 @@ describe('[K6] Fix 4 real-DLL D2Game.dll 100.00% Grand Slam Closer (Final 34 VAs
     mem.fill(STAGE_CS_GAME, 0x20, 0)
     mem.fill(0x28000000, 0x10, 0)
     mem.setU32(0x28000004, 1)
+    // Mirror tools/oracle/k6-fix4/k6-fix4-d2game-emitter.c game_hash_alloc_node at HASH_VTABLE_ADDR+0x04
+    registerStormHashTableInternalNew113c(mem, (m, _pTable, pBucketHead, nExtra) => {
+      const allocBytes = (0x1df4 + (nExtra >>> 0)) >>> 0
+      const pNode = m.alloc(allocBytes) >>> 0
+      m.fill(pNode, allocBytes, 0)
+      const headAddr = (pBucketHead + 0x04) >>> 0
+      const prevPtr = m.u32(headAddr) >>> 0
+      const linkOff = m.u32(pBucketHead) | 0
+      const prevNextField =
+        prevPtr === headAddr
+          ? ((pBucketHead + 0x08) >>> 0)
+          : ((prevPtr + linkOff + 0x04) >>> 0)
+      m.setU32((pNode + 0x04) >>> 0, prevPtr)
+      m.setU32((pNode + 0x08) >>> 0, m.u32(prevNextField) >>> 0)
+      m.setU32(prevNextField, pNode)
+      m.setU32(headAddr, pNode)
+      return pNode
+    })
     // Initialize known-zero D2Game global regions referenced by Group 6
     mem.fill(0x6fd18d10, 4, 0)
     mem.fill(0x6fd2d8bc, 4, 0)

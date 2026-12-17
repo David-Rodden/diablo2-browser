@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts';
 import {
   AI_Think_CainAndAnyaPrisonPortal_6FC3BF60_113c,
   AI_Think_Overlord_6FC37CB0_113c,
@@ -42,7 +42,7 @@ import {
   SKILLS_SrvDo070_NecromancerWeakenOrDecrepify_6FC71A90_113c,
   SKILLS_StartOrUpdateDelayedChannelSkillState_6FC643F0_113c,
   STORM_TSHashTableInsertOrCreateNode_6FC22090_113c,
-} from '../../../src/d2kern-113c/game/k2-w7b1-113c.js';
+} from '../../../src/server/game/k2-w7b1-113c.js';
 
 function initDataTables(m: SparseMemory113c): number {
   const pDataTablesPtr = 0x100000;

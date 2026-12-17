@@ -2,19 +2,19 @@ import { describe, expect, it } from 'vitest'
 import {
   D2CommonAssertError,
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   INVENTORY_SIGNATURE_113C,
   INVENTORY_SetCursorItem113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   STATLIST_AllocList113c,
   STATLIST_GetUnitBaseStat113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import * as w3b1Exports from '../../../src/d2kern-113c/game/k2-w3b1-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import * as w3b1Exports from '../../../src/server/game/k2-w3b1-113c.ts'
 import {
   AI_CheckTargetIsUnboundPutridDefiler_6FC35B00_113c,
   AI_InitBaalThroneTentaclePositionDelta_6FC359B0_113c,
@@ -61,12 +61,12 @@ import {
   SKILLS_SrvDo139_ChanneledHoseTick_6FC2DE70_113c,
   SKILLS_SrvSt60_InitSummonParams_6FC2BF90_113c,
   STORM_TSListDestroy_6FC21FE0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b1-113c.ts'
+} from '../../../src/server/game/k2-w3b1-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2ActiveRoomStrc,
   D2ActiveRoomStrc_SIZE,
@@ -82,8 +82,8 @@ import {
   D2RoomExStrc,
   D2RoomExStrc_SIZE,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function createW3B1Mem(): {
   m: SparseMemory113c

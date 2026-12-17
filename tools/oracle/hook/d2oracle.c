@@ -69,6 +69,11 @@ typedef void *(__stdcall *GetRoom_t)(void *unit);
 typedef int(__stdcall *LevelIdFromRoom_t)(void *room);
 static GetRoom_t p_GetRoom;
 static LevelIdFromRoom_t p_LevelIdFromRoom;
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+/* D2Common.#10459 DRLG_GetActNoFromLevelId (stdcall(levelId) -> act u8). */
+typedef uint8_t(__stdcall *GetActNoFromLevelId_t)(int levelId);
+static GetActNoFromLevelId_t p_GetActNo;
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
 
 /* SUNITDMG_ApplyDamage 0x6FCFC0B0: stdcall(pGame, pAttacker, pDefender,
  * pDamage), ret 0x10. Wrapped at its 4 call sites. */
@@ -88,6 +93,28 @@ typedef struct {
 static DotEntry g_dotlog[512];
 static int g_dotn;
 
+/* ---------------------------------------------------- S2C capture variants
+ * This file builds two hook DLLs (hook/build.sh):
+ *
+ *   d2oracle.dll      (no define)  in-frame capture only: trace key "s2c".
+ *                     Every conditional block below keeps, in its
+ *                     `#ifndef D2ORACLE_S2C_OUT_OF_FRAME` branch, the exact
+ *                     pre-out-of-frame code, so this DLL is instruction for
+ *                     instruction the hook the K1-K6 goldens were recorded
+ *                     with (uninitialized packet padding the DLL leaks from
+ *                     its stack depends on the hook's own stack usage, so
+ *                     "same keys" is not enough for byte-identical traces).
+ *                     Do not edit those branches.
+ *
+ *   d2oracle-oof.dll  (-DD2ORACLE_S2C_OUT_OF_FRAME)  adds out-of-frame
+ *                     capture ("s2cPre" / "s2cPost", header
+ *                     "s2cOutOfFrame":true, "q0" input log, "s2cOverflow"
+ *                     marker). It is driven by d2host-113c-oof.exe and used
+ *                     only for scenarios with `oracleS2cOutOfFrame: true`
+ *                     (play recordings); see run-headless-oracle.sh and
+ *                     kb/network/d2game-out-of-frame-s2c-sendupdates-113c.md.
+ */
+#ifndef D2ORACLE_S2C_OUT_OF_FRAME
 /* CLIENTS_QueuePacket (D2Game 0x6FCAA3E0: eax = pClient, stack: pPacket,
  * nPacketLen, ret 8): sole inner choke point queueing uncompressed S2C packets
  * into pClient+0x1B8/+0x1BC. Gated on [on_pre_frame .. on_frame] so trace
@@ -113,6 +140,125 @@ void __cdecl s2c_record(uint8_t *client, const uint8_t *pkt, uint32_t len) {
   g_s2c_n++;
 }
 
+#else /* D2ORACLE_S2C_OUT_OF_FRAME */
+/* CLIENTS_QueuePacket (D2Game 0x6FCAA3E0: eax = pClient, stack: pPacket,
+ * nPacketLen, ret 8): sole inner choke point queueing uncompressed S2C packets
+ * into pClient+0x1B8/+0x1BC. NET_FlushPacket16_GroundUnitBatch (0x6FCAA2A0:
+ * edx = pClient) writes S2C 0x16 directly into [pClient+0x1B8], bypassing
+ * 0x6FCAA3E0, and is hooked separately below.
+ *
+ * Phase routing (g_s2c_phase):
+ *   OFF      (0): discard (Step 9 pre-game C2S 0x67 handshake & post-done)
+ *   PRE      (1): s2cPre  (Step 11 C2S 0x6B join burst + Queue-0 0x6FCEAF30)
+ *   IN_FRAME (2): s2c     ([on_pre_frame .. on_frame], unchanged K1-K6 contract)
+ *   POST     (3): s2cPost (D2Game.#10024 -> 0x6FC4D500 SendUpdates after frame)
+ */
+enum {
+  S2C_PHASE_OFF = 0,
+  S2C_PHASE_PRE = 1,
+  S2C_PHASE_IN_FRAME = 2,
+  S2C_PHASE_POST = 3,
+};
+
+#define S2C_MAX_PKTS 4096
+#define S2C_BUF_CAP 262144
+#define S2C_PRE_MAX_PKTS 4096
+#define S2C_PRE_BUF_CAP 262144
+#define S2C_POST_MAX_PKTS 2048
+#define S2C_POST_BUF_CAP 131072
+
+typedef struct {
+  uint8_t *buf;
+  uint32_t *off;
+  uint32_t *len;
+  uint32_t *cid;
+  int max_pkts;
+  uint32_t buf_cap;
+  int n;
+  uint32_t used;
+  int overflow_logged;
+} S2cQueue;
+
+static int g_nclients = 1;
+
+/* Packets the hook could not record (queue full or oversize) are never silent:
+ * the affected frame line carries `"s2cOverflow":true`, the running count is
+ * exported through d2oracle_s2c_dropped() so d2host-113c.exe exits non-zero,
+ * and the play-recording comparator rejects any row carrying the marker. */
+static int g_s2c_row_overflow = 0;
+static LONG g_s2c_dropped = 0;
+
+/* Queue-0 C2S inputs the host injected ahead of the next frame
+ * (d2oracle_log_queue0), written as `"q0":[...]` on that frame's line so a
+ * trace can be audited for its Queue-0 inputs. */
+#define Q0_LOG_CAP 65536
+static char g_q0log[Q0_LOG_CAP];
+static int g_q0log_len = 0;
+
+void *g_s2c_tramp;
+void *g_pkt16_tramp;
+
+static uint8_t g_s2c_in_buf[S2C_BUF_CAP];
+static uint32_t g_s2c_in_off[S2C_MAX_PKTS];
+static uint32_t g_s2c_in_len[S2C_MAX_PKTS];
+static uint32_t g_s2c_in_cid[S2C_MAX_PKTS];
+static S2cQueue g_s2c_in = {g_s2c_in_buf, g_s2c_in_off, g_s2c_in_len, g_s2c_in_cid,
+                            S2C_MAX_PKTS, S2C_BUF_CAP,  0,
+                            0,            0};
+
+static uint8_t g_s2c_pre_buf[S2C_PRE_BUF_CAP];
+static uint32_t g_s2c_pre_off[S2C_PRE_MAX_PKTS];
+static uint32_t g_s2c_pre_len[S2C_PRE_MAX_PKTS];
+static uint32_t g_s2c_pre_cid[S2C_PRE_MAX_PKTS];
+static S2cQueue g_s2c_pre = {g_s2c_pre_buf,    g_s2c_pre_off, g_s2c_pre_len, g_s2c_pre_cid,
+                             S2C_PRE_MAX_PKTS, S2C_PRE_BUF_CAP, 0,
+                             0,                0};
+
+static uint8_t g_s2c_post_buf[S2C_POST_BUF_CAP];
+static uint32_t g_s2c_post_off[S2C_POST_MAX_PKTS];
+static uint32_t g_s2c_post_len[S2C_POST_MAX_PKTS];
+static uint32_t g_s2c_post_cid[S2C_POST_MAX_PKTS];
+static S2cQueue g_s2c_post = {g_s2c_post_buf,    g_s2c_post_off, g_s2c_post_len, g_s2c_post_cid,
+                              S2C_POST_MAX_PKTS, S2C_POST_BUF_CAP, 0,
+                              0,                 0};
+
+static int g_s2c_phase = S2C_PHASE_OFF;
+static int g_headless_mode = 0;
+static int g_line_open = 0;
+static int g_pending_done = 0;
+static LONG g_last_frame_count = 0;
+
+static void s2c_queue_reset(S2cQueue *q) {
+  q->n = 0;
+  q->used = 0;
+}
+
+void __cdecl s2c_record(uint8_t *client, const uint8_t *pkt, uint32_t len) {
+  if (!client || !pkt || len == 0) return;
+  S2cQueue *q = NULL;
+  if (g_s2c_phase == S2C_PHASE_IN_FRAME) q = &g_s2c_in;
+  else if (g_s2c_phase == S2C_PHASE_PRE) q = &g_s2c_pre;
+  else if (g_s2c_phase == S2C_PHASE_POST) q = &g_s2c_post;
+  else return;
+  if (len > 0x400 || q->n >= q->max_pkts || q->used + len > q->buf_cap) {
+    g_s2c_row_overflow = 1;
+    InterlockedIncrement(&g_s2c_dropped);
+    if (!q->overflow_logged) {
+      q->overflow_logged = 1;
+      logf_("ERROR: s2c queue overflow phase=%d n=%d/%d used=%u+%u/%u",
+            g_s2c_phase, q->n, q->max_pkts, q->used, len, q->buf_cap);
+    }
+    return;
+  }
+  q->off[q->n] = q->used;
+  q->len[q->n] = len;
+  q->cid[q->n] = *(uint32_t *)(client + 0x00);
+  memcpy(q->buf + q->used, pkt, len);
+  q->used += len;
+  q->n++;
+}
+
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
 __attribute__((naked)) static void s2c_wrap(void) {
   __asm__ volatile(
       "pushfl\n\t"
@@ -127,6 +273,70 @@ __attribute__((naked)) static void s2c_wrap(void) {
       "jmp *%0\n\t" ::"m"(g_s2c_tramp));
 }
 
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+/* NET_FlushPacket16_GroundUnitBatch (D2Game 0x6FCAA2A0): edx = pClient, no
+ * stack args, clobbers eax/ecx/edx. Returns early without touching
+ * [pClient+0x1B8] when [pClient+0x3BC] (nCount) == 0. When nCount > 0, writes
+ * S2C 0x16 directly into [pClient+0x1B8] (bypassing 0x6FCAA3E0) and advances
+ * *(u32*)pBuf by 9*nCount + 13. */
+typedef struct {
+  uint8_t *client;
+  uint8_t *buf_before;
+  uint32_t old_len;
+  uint32_t count;
+} Pkt16State;
+
+_Static_assert(sizeof(Pkt16State) == 16, "Pkt16State must be 16 bytes for pkt16_wrap");
+
+void __cdecl pkt16_pre(uint8_t *client, Pkt16State *st) {
+  st->client = client;
+  st->buf_before = NULL;
+  st->old_len = 0;
+  st->count = 0;
+  if (!client) return;
+  uint32_t cnt = *(uint32_t *)(client + 0x3BC);
+  st->count = cnt;
+  if (cnt == 0) return;
+  uint8_t *pbuf = (uint8_t *)(uintptr_t)(*(uint32_t *)(client + 0x1B8));
+  st->buf_before = pbuf;
+  st->old_len = pbuf ? *(uint32_t *)pbuf : 0u;
+}
+
+void __cdecl pkt16_post(const Pkt16State *st) {
+  if (!st->client || st->count == 0) return;
+  uint8_t *pbuf_after = (uint8_t *)(uintptr_t)(*(uint32_t *)(st->client + 0x1B8));
+  if (!pbuf_after) return;
+  uint32_t new_len = *(uint32_t *)pbuf_after;
+  uint32_t start_off = (pbuf_after == st->buf_before) ? st->old_len : 0u;
+  if (new_len > start_off) {
+    s2c_record(st->client, pbuf_after + 4u + start_off, new_len - start_off);
+  }
+}
+
+__attribute__((naked)) static void pkt16_wrap(void) {
+  __asm__ volatile(
+      "sub $16, %%esp\n\t"
+      "pushal\n\t"
+      "lea 32(%%esp), %%eax\n\t"
+      "push %%eax\n\t"
+      "push %%edx\n\t"
+      "call _pkt16_pre\n\t"
+      "add $8, %%esp\n\t"
+      "popal\n\t"
+      "call *%0\n\t"
+      "pushfl\n\t"
+      "pushal\n\t"
+      "lea 36(%%esp), %%eax\n\t"
+      "push %%eax\n\t"
+      "call _pkt16_post\n\t"
+      "add $4, %%esp\n\t"
+      "popal\n\t"
+      "popfl\n\t"
+      "add $16, %%esp\n\t"
+      "ret\n\t" ::"m"(g_pkt16_tramp));
+}
+
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
 /* Stats sampled per player/monster each frame (overridable via scenario). */
 static int g_stat_ids[64] = {0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
 static int g_nstats = 14;
@@ -340,6 +550,7 @@ static void dump_items(uint8_t *game) {
   fputc(']', g_trace);
 }
 
+#ifndef D2ORACLE_S2C_OUT_OF_FRAME
 static void dump_s2c(void) {
   fputs(",\"s2c\":[", g_trace);
   for (int i = 0; i < g_s2c_n; i++) {
@@ -354,6 +565,92 @@ static void dump_s2c(void) {
   g_s2c_n = 0;
   g_s2c_used = 0;
 }
+#else /* D2ORACLE_S2C_OUT_OF_FRAME */
+static void dump_s2c_queue(const char *key, S2cQueue *q) {
+  fprintf(g_trace, ",\"%s\":[", key);
+  for (int i = 0; i < q->n; i++) {
+    if (i) fputc(',', g_trace);
+    fputc('"', g_trace);
+    const uint8_t *p = q->buf + q->off[i];
+    uint32_t len = q->len[i];
+    for (uint32_t k = 0; k < len; k++) fprintf(g_trace, "%02x", p[k]);
+    fputc('"', g_trace);
+  }
+  fputc(']', g_trace);
+  s2c_queue_reset(q);
+}
+
+/* Mirror Client 1's slice of `q` into single-client key (`s2cPre`/`s2c`/`s2cPost`)
+ * alongside `s2c*ByClient` in multi-client mode without resetting `q`, matching
+ * `PlayRecordingBundle113c` (`d2cap` = cid 1, `d2capByClient` = all clients). */
+static void dump_s2c_queue_client1_mirror(const char *key, const S2cQueue *q, int include_empty) {
+  int cnt = 0;
+  for (int i = 0; i < q->n; i++) {
+    if (q->cid[i] == 1) cnt++;
+  }
+  if (cnt == 0 && !include_empty) return;
+  fprintf(g_trace, ",\"%s\":[", key);
+  int first = 1;
+  for (int i = 0; i < q->n; i++) {
+    if (q->cid[i] != 1) continue;
+    if (!first) fputc(',', g_trace);
+    first = 0;
+    fputc('"', g_trace);
+    const uint8_t *p = q->buf + q->off[i];
+    uint32_t len = q->len[i];
+    for (uint32_t k = 0; k < len; k++) fprintf(g_trace, "%02x", p[k]);
+    fputc('"', g_trace);
+  }
+  fputc(']', g_trace);
+}
+
+static void dump_s2c_queue_by_client(const char *key, S2cQueue *q, int include_empty) {
+  uint32_t cids[16];
+  int ncids = 0;
+  if (include_empty) {
+    for (int c = 1; c <= g_nclients && ncids < 16; c++) cids[ncids++] = (uint32_t)c;
+  }
+  for (int i = 0; i < q->n; i++) {
+    uint32_t cid = q->cid[i];
+    int found = 0;
+    for (int j = 0; j < ncids; j++) {
+      if (cids[j] == cid) {
+        found = 1;
+        break;
+      }
+    }
+    if (!found && ncids < 16) cids[ncids++] = cid;
+  }
+  for (int i = 0; i < ncids; i++) {
+    for (int j = i + 1; j < ncids; j++) {
+      if (cids[j] < cids[i]) {
+        uint32_t tmp = cids[i];
+        cids[i] = cids[j];
+        cids[j] = tmp;
+      }
+    }
+  }
+  fprintf(g_trace, ",\"%s\":{", key);
+  for (int ci = 0; ci < ncids; ci++) {
+    uint32_t cid = cids[ci];
+    fprintf(g_trace, "%s\"%u\":[", ci ? "," : "", cid);
+    int first = 1;
+    for (int i = 0; i < q->n; i++) {
+      if (q->cid[i] != cid) continue;
+      if (!first) fputc(',', g_trace);
+      first = 0;
+      fputc('"', g_trace);
+      const uint8_t *p = q->buf + q->off[i];
+      uint32_t len = q->len[i];
+      for (uint32_t k = 0; k < len; k++) fprintf(g_trace, "%02x", p[k]);
+      fputc('"', g_trace);
+    }
+    fputc(']', g_trace);
+  }
+  fputc('}', g_trace);
+  s2c_queue_reset(q);
+}
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
 
 /* ------------------------------------------------------------- inputs */
 
@@ -361,12 +658,22 @@ static void dump_s2c(void) {
  * stack: pGame, nSize (callee pops 8). See kb/engine/oracle-hooks-113c.md. */
 void *g_c2s_dispatch;
 
+#ifndef D2ORACLE_S2C_OUT_OF_FRAME
 typedef struct {
   uint32_t frame;
   uint32_t len;
   uint8_t data[64];
 } Input;
 static Input g_inputs[4096];
+#else /* D2ORACLE_S2C_OUT_OF_FRAME */
+typedef struct {
+  uint32_t frame;
+  uint32_t client_id;
+  uint32_t len;
+  uint8_t data[512];
+} Input;
+static Input g_inputs[8192];
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
 static int g_ninputs, g_next_input;
 static uint32_t g_max_frames; /* 0 = unlimited */
 /* Exploration helper ("steer DX DY PERIOD FROM TO"): every PERIOD frames in
@@ -407,6 +714,190 @@ typedef struct {
 } Equip;
 static Equip g_equip[16];
 static int g_nequip;
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+/* "spawnportal FRAME DESTLEVEL DX DY PORTALCLS DIRECT": invoke live
+ * D2Game:0x6FCC24C0 (PORTAL_SpawnLinkedPortalPair: __usercall eax=pOwner,
+ * 8 stack args, ret 0x20) on pre-frame NEXT (OOF build only; #2106). */
+#define MAX_SPAWN_PORTALS 16
+#define MAX_SPAWN_MONSTERS 64
+void *g_spawn_portal_fn;
+void *g_sp_owner, *g_sp_game, *g_sp_room, *g_sp_outptr;
+int32_t g_sp_x, g_sp_y, g_sp_dest, g_sp_cls, g_sp_direct;
+uint32_t g_sp_ret;
+typedef struct {
+  uint32_t frame;
+  int32_t destLevel;
+  int32_t dx, dy;
+  int32_t portalClass;
+  int32_t directCoords;
+} SpawnPortalCmd;
+static SpawnPortalCmd g_spawn_portals[MAX_SPAWN_PORTALS];
+static int g_nspawn_portals;
+
+/* "spawnmonster FRAME CLASSID DX DY MAXRAD FLAGS_HEX": invoke live
+ * D2Game:0x6FD0EF10 (MONSTER_Create: __fastcall ecx=D2MonsterCreateStrc*,
+ * plain ret) on pre-frame NEXT (OOF build only; #2106). */
+typedef struct {
+  void *pGame;          /* +0x00 */
+  void *pRoom;          /* +0x04 */
+  void *pRoomCoordList; /* +0x08 */
+  int32_t nClassId;     /* +0x0C */
+  int32_t nMode;        /* +0x10 */
+  int32_t dwData;       /* +0x14 */
+  int32_t nX;           /* +0x18 */
+  int32_t nY;           /* +0x1C */
+  int32_t nMaxRadius;   /* +0x20 (-1 exact tile; >= 1 rings 3..3*r; NEVER 0) */
+  uint16_t wFlags;      /* +0x24 */
+  uint16_t _pad;        /* +0x26 */
+} D2MonsterCreateStrc;
+_Static_assert(sizeof(D2MonsterCreateStrc) == 0x28, "D2MonsterCreateStrc must be 40 bytes");
+typedef void *(__fastcall *MonsterCreate_t)(D2MonsterCreateStrc *args);
+static MonsterCreate_t p_MonsterCreate;
+typedef struct {
+  uint32_t frame;
+  int32_t classId;
+  int32_t dx, dy;
+  int32_t maxRadius;
+  uint16_t flags;
+} SpawnMonsterCmd;
+static SpawnMonsterCmd g_spawn_monsters[MAX_SPAWN_MONSTERS];
+static int g_nspawn_monsters;
+
+static void fail_oracle_directive_(const char *fmt, ...) {
+  char msg[512];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(msg, sizeof msg, fmt, ap);
+  va_end(ap);
+  logf_("FATAL: %s", msg);
+  fprintf(stderr, "d2oracle FATAL: %s\n", msg);
+  fflush(stderr);
+  if (g_log) {
+    fflush(g_log);
+    fclose(g_log);
+    g_log = NULL;
+  }
+  ExitProcess(2);
+}
+
+static int next_int_tok_(const char **pp, int base, int64_t *out) {
+  const char *p = *pp;
+  while (*p == ' ' || *p == '\t') p++;
+  if (*p == '\0' || *p == '\r' || *p == '\n') {
+    *pp = p;
+    return 0; /* end of line */
+  }
+  const char *start = p;
+  if (*p == '+' || *p == '-') {
+    if (base == 16 && *p == '-') return -1;
+    p++;
+  }
+  if (base == 16 && p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) p += 2;
+  const char *digits = p;
+  while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') p++;
+  if (p == digits || (p - digits) > 12) return -1;
+  char buf[24];
+  size_t len = (size_t)(p - start);
+  if (len >= sizeof buf) return -1;
+  memcpy(buf, start, len);
+  buf[len] = '\0';
+  char *end = NULL;
+  long long v = strtoll(buf, &end, base);
+  if (!end || *end != '\0') return -1;
+  *out = (int64_t)v;
+  *pp = p;
+  return 1;
+}
+
+static void parse_spawnportal_line_(const char *line) {
+  if (g_nspawn_portals >= MAX_SPAWN_PORTALS) {
+    fail_oracle_directive_("spawnportal capacity exceeded (max %d)", MAX_SPAWN_PORTALS);
+  }
+  const char *p = line + 11;
+  int64_t vals[6] = {0, 0, 0, 0, 0x3C, 0};
+  int count = 0;
+  for (int i = 0; i < 6; i++) {
+    int rc = next_int_tok_(&p, 10, &vals[i]);
+    if (rc < 0) fail_oracle_directive_("spawnportal malformed integer at field %d", i + 1);
+    if (rc == 0) break;
+    count++;
+  }
+  int64_t extra = 0;
+  if (next_int_tok_(&p, 10, &extra) != 0) {
+    fail_oracle_directive_("spawnportal trailing tokens (expected 2..6 fields)");
+  }
+  if (count < 2) {
+    fail_oracle_directive_("spawnportal requires at least FRAME DESTLEVEL (got %d)", count);
+  }
+  if (vals[0] < 3 || vals[0] > 0x7FFFFFFFLL) {
+    fail_oracle_directive_("spawnportal frame out of range: %lld (expected >= 3)", (long long)vals[0]);
+  }
+  if (vals[1] < 1 || vals[1] > 136) {
+    fail_oracle_directive_("spawnportal destLevel out of range: %lld (expected 1..136)", (long long)vals[1]);
+  }
+  if (vals[2] < -256 || vals[2] > 256 || vals[3] < -256 || vals[3] > 256) {
+    fail_oracle_directive_("spawnportal dx/dy out of range: (%lld,%lld)", (long long)vals[2], (long long)vals[3]);
+  }
+  if (vals[4] != 0x3B && vals[4] != 0x3C) {
+    fail_oracle_directive_("spawnportal portalClass invalid: %lld (expected 59 or 60)", (long long)vals[4]);
+  }
+  if (vals[5] != 0 && vals[5] != 1) {
+    fail_oracle_directive_("spawnportal directCoords invalid: %lld (expected 0 or 1)", (long long)vals[5]);
+  }
+  SpawnPortalCmd *sp = &g_spawn_portals[g_nspawn_portals++];
+  sp->frame = (uint32_t)vals[0];
+  sp->destLevel = (int32_t)vals[1];
+  sp->dx = (int32_t)vals[2];
+  sp->dy = (int32_t)vals[3];
+  sp->portalClass = (int32_t)vals[4];
+  sp->directCoords = (int32_t)vals[5];
+}
+
+static void parse_spawnmonster_line_(const char *line) {
+  if (g_nspawn_monsters >= MAX_SPAWN_MONSTERS) {
+    fail_oracle_directive_("spawnmonster capacity exceeded (max %d)", MAX_SPAWN_MONSTERS);
+  }
+  const char *p = line + 12;
+  int64_t vals[6] = {0, 0, 0, 0, 4, 0};
+  int bases[6] = {10, 10, 10, 10, 10, 16};
+  int count = 0;
+  for (int i = 0; i < 6; i++) {
+    int rc = next_int_tok_(&p, bases[i], &vals[i]);
+    if (rc < 0) fail_oracle_directive_("spawnmonster malformed integer at field %d", i + 1);
+    if (rc == 0) break;
+    count++;
+  }
+  int64_t extra = 0;
+  if (next_int_tok_(&p, 10, &extra) != 0) {
+    fail_oracle_directive_("spawnmonster trailing tokens (expected 4..6 fields)");
+  }
+  if (count < 4) {
+    fail_oracle_directive_("spawnmonster requires at least FRAME CLASSID DX DY (got %d)", count);
+  }
+  if (vals[0] < 3 || vals[0] > 0x7FFFFFFFLL) {
+    fail_oracle_directive_("spawnmonster frame out of range: %lld (expected >= 3)", (long long)vals[0]);
+  }
+  if (vals[1] < 0 || vals[1] > 733) {
+    fail_oracle_directive_("spawnmonster classId out of range: %lld (expected 0..733)", (long long)vals[1]);
+  }
+  if (vals[2] < -256 || vals[2] > 256 || vals[3] < -256 || vals[3] > 256) {
+    fail_oracle_directive_("spawnmonster dx/dy out of range: (%lld,%lld)", (long long)vals[2], (long long)vals[3]);
+  }
+  if (vals[4] == 0 || vals[4] < -1 || vals[4] > 64) {
+    fail_oracle_directive_("spawnmonster maxRadius invalid: %lld (expected -1 or 1..64; 0 forbidden)", (long long)vals[4]);
+  }
+  if (vals[5] < 0 || vals[5] > 0xFFFFLL) {
+    fail_oracle_directive_("spawnmonster flags out of range: 0x%llx (expected 0..FFFF)", (unsigned long long)vals[5]);
+  }
+  SpawnMonsterCmd *sm = &g_spawn_monsters[g_nspawn_monsters++];
+  sm->frame = (uint32_t)vals[0];
+  sm->classId = (int32_t)vals[1];
+  sm->dx = (int32_t)vals[2];
+  sm->dy = (int32_t)vals[3];
+  sm->maxRadius = (int32_t)vals[4];
+  sm->flags = (uint16_t)vals[5];
+}
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
 /* "dumpcoll FRAME RADIUS": write the collision map around the player. */
 static uint32_t g_coll_frame, g_coll_radius;
 /* "animdump CLASS FROM TO": per frame in [FROM, TO], log every monster of MonStats class CLASS as
@@ -448,7 +939,11 @@ void *g_se_tramp, *g_de_tramp, *g_ss_tramp, *g_ts_tramp; /* referenced from asm 
  * slot, 0x30 each) as a record {"fn":"EVENT_UpdateTimers"} to out\\fnrec.ndjson. */
 static uint32_t g_tm_from = 0xFFFFFFFFu, g_tm_to;
 void *g_timers_fn; /* referenced from asm */
+#ifndef D2ORACLE_S2C_OUT_OF_FRAME
 static char g_inlog[8192];
+#else /* D2ORACLE_S2C_OUT_OF_FRAME */
+static char g_inlog[16384];
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
 static int g_inlog_len;
 /* K1 longitudinal replay recording (docs/oracle/k1-replay/README.md):
  * "snapshot FRAME": at the end of FRAME write out\snap_<FRAME>.ndjson with raw blocks for pGame
@@ -509,6 +1004,7 @@ static uint32_t c2s_dispatch(void *game, void *player, uint8_t *pkt,
 static void load_scenario(void) {
   FILE *f = fopen(ORACLE_DIR "scenario.txt", "r");
   if (!f) return;
+#ifndef D2ORACLE_S2C_OUT_OF_FRAME
   char line[512];
   while (fgets(line, sizeof line, f)) {
     char hex[256];
@@ -523,6 +1019,52 @@ static void load_scenario(void) {
         in->data[in->len++] = (uint8_t)b;
       }
       g_ninputs++;
+#else /* D2ORACLE_S2C_OUT_OF_FRAME */
+  char line[2048];
+  while (fgets(line, sizeof line, f)) {
+    char hex[1040];
+    unsigned fr, cid;
+    if (!strncmp(line, "clients ", 8) && sscanf(line, "clients %u", &cid) == 1) {
+      if (cid >= 1u && cid <= 8u) g_nclients = (int)cid;
+    } else if (!strncmp(line, "inc ", 4) && sscanf(line, "inc %u %u %1039s", &fr, &cid, hex) == 3) {
+      if (g_ninputs >= 8192) {
+        logf_("d2oracle: WARNING input cap 8192 reached; dropping inc at frame %u", fr);
+        continue;
+      }
+      Input *in = &g_inputs[g_ninputs];
+      in->frame = fr;
+      in->client_id = cid;
+      in->len = 0;
+      for (char *h = hex; h[0] && h[1] && in->len < sizeof(in->data); h += 2) {
+        unsigned b = 0;
+        if (sscanf(h, "%2x", &b) != 1) break;
+        in->data[in->len++] = (uint8_t)b;
+      }
+      g_ninputs++;
+    } else if (!strncmp(line, "in ", 3) && sscanf(line, "in %u %1039s", &fr, hex) == 2) {
+      if (g_ninputs >= 8192) {
+        logf_("d2oracle: WARNING input cap 8192 reached; dropping in at frame %u", fr);
+        continue;
+      }
+      Input *in = &g_inputs[g_ninputs];
+      in->frame = fr;
+      in->client_id = 1;
+      in->len = 0;
+      for (char *h = hex; h[0] && h[1] && in->len < sizeof(in->data); h += 2) {
+        unsigned b = 0;
+        if (sscanf(h, "%2x", &b) != 1) break;
+        in->data[in->len++] = (uint8_t)b;
+      }
+      g_ninputs++;
+    } else if (!strncmp(line, "spawnportal", 11) &&
+               (line[11] == ' ' || line[11] == '\t' || line[11] == '\r' ||
+                line[11] == '\n' || line[11] == '\0')) {
+      parse_spawnportal_line_(line);
+    } else if (!strncmp(line, "spawnmonster", 12) &&
+               (line[12] == ' ' || line[12] == '\t' || line[12] == '\r' ||
+                line[12] == '\n' || line[12] == '\0')) {
+      parse_spawnmonster_line_(line);
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
     } else if (!strncmp(line, "steer ", 6) && g_nsteer < 64) {
       Steer *st = &g_steer[g_nsteer];
       if (sscanf(line, "steer %d %d %u %u %u", &st->dx, &st->dy, &st->period,
@@ -602,6 +1144,47 @@ static uint8_t *first_player(uint8_t *game) {
   return NULL;
 }
 
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+/* Walk pGame->pClientList (+0x88, next +0x4A8) matching dwClientId (+0x00) to
+ * resolve target client's pPlayer (+0x174), matching D2Game 0x6FCEAEA8..0x6FCEAF15. */
+static uint8_t *player_for_client(uint8_t *game, uint32_t client_id) {
+  uint8_t *cli = (uint8_t *)(uintptr_t)RD32(game, 0x88);
+  for (int guard = 0; cli && guard < 64; guard++) {
+    if (RD32(cli, 0x00) == client_id) {
+      return (uint8_t *)(uintptr_t)RD32(cli, 0x174);
+    }
+    cli = (uint8_t *)(uintptr_t)RD32(cli, 0x4A8);
+  }
+  return NULL;
+}
+
+static void log_input_cid(uint32_t r, const uint8_t *d, uint32_t len, uint32_t cid) {
+  const int cap = (int)sizeof g_inlog;
+  if (g_inlog_len < 0 || g_inlog_len >= cap - 40) return;
+  int rem = cap - g_inlog_len;
+  int n = snprintf(g_inlog + g_inlog_len, (size_t)rem, "%s[%u,\"", g_inlog_len ? "," : "", r);
+  if (n < 0 || n >= rem - 20) {
+    g_inlog[g_inlog_len] = '\0';
+    return;
+  }
+  g_inlog_len += n;
+  for (uint32_t i = 0; i < len && g_inlog_len < cap - 24; i++) {
+    rem = cap - g_inlog_len;
+    n = snprintf(g_inlog + g_inlog_len, (size_t)rem, "%02x", d[i]);
+    if (n < 0 || n >= rem) {
+      g_inlog_len = cap - 1;
+      return;
+    }
+    g_inlog_len += n;
+  }
+  rem = cap - g_inlog_len;
+  if (rem > 1) {
+    n = snprintf(g_inlog + g_inlog_len, (size_t)rem, "\",%u]", cid);
+    if (n > 0) g_inlog_len += (n < rem) ? n : (rem - 1);
+  }
+}
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
+
 /* Runs before GAME_UpdateGameFrame: inputs tagged frame F are delivered
  * while dwGameFrame == F-1, i.e. "at the start of frame F". */
 static void log_input(uint32_t r, const uint8_t *d, uint32_t len) {
@@ -671,13 +1254,112 @@ static void author_equip_item(uint8_t *game, uint8_t *pl, const Equip *eq) {
         g_eq_itemid, eq->bodyloc, eq->quality, g_eq_ret, swapped);
 }
 
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+static void exec_spawn_portal(uint8_t *game, uint8_t *pl, const SpawnPortalCmd *sp) {
+  if (!g_spawn_portal_fn || !p_GetRoom || !p_LevelIdFromRoom || !p_GetActNo) {
+    fail_oracle_directive_("spawnportal dest=%d: unresolved DLL pointers", sp->destLevel);
+  }
+  void *room = p_GetRoom(pl);
+  if (!room) {
+    fail_oracle_directive_("spawnportal dest=%d at frame %u: player room is NULL",
+                           sp->destLevel, sp->frame);
+  }
+  int srcLevel = p_LevelIdFromRoom(room);
+  uint8_t srcAct = p_GetActNo(srcLevel);
+  uint8_t dstAct = p_GetActNo(sp->destLevel);
+  /* Guard against FogAssert line 0xE5C at D2Game:0x6FCC2565. */
+  if (srcAct != dstAct) {
+    fail_oracle_directive_(
+        "spawnportal dest=%d at frame %u: act mismatch srcLevel=%d(act=%u) dstAct=%u",
+        sp->destLevel, sp->frame, srcLevel, (unsigned)srcAct, (unsigned)dstAct);
+  }
+  uint32_t px = 0, py = 0;
+  unit_xy(pl, &px, &py);
+  void *outPortal = NULL;
+  g_sp_owner = pl;
+  g_sp_game = game;
+  g_sp_room = room;
+  g_sp_x = (int32_t)px + sp->dx;
+  g_sp_y = (int32_t)py + sp->dy;
+  g_sp_dest = sp->destLevel;
+  g_sp_outptr = &outPortal;
+  g_sp_cls = sp->portalClass;
+  g_sp_direct = sp->directCoords;
+  g_sp_ret = 0;
+  /* Exact __usercall (D2Game:0x6FCC24C0): push arg8..arg1 RTL, EAX=pOwner, callee ret 0x20. */
+  __asm__ volatile(
+      "pushal\n\t"
+      "push _g_sp_direct\n\t"
+      "push _g_sp_cls\n\t"
+      "push _g_sp_outptr\n\t"
+      "push _g_sp_dest\n\t"
+      "push _g_sp_y\n\t"
+      "push _g_sp_x\n\t"
+      "push _g_sp_room\n\t"
+      "push _g_sp_game\n\t"
+      "mov _g_sp_owner, %%eax\n\t"
+      "call *_g_spawn_portal_fn\n\t"
+      "mov %%eax, _g_sp_ret\n\t"
+      "popal\n\t" ::: "memory");
+  logf_("spawnportal f=%u src=%d dest=%d at=(%d,%d) cls=0x%x direct=%d -> ret=%u id=%u",
+        sp->frame, srcLevel, sp->destLevel, g_sp_x, g_sp_y, sp->portalClass,
+        sp->directCoords, g_sp_ret, outPortal ? RD32((uint8_t *)outPortal, U_ID) : 0u);
+  if (!g_sp_ret) {
+    fail_oracle_directive_("spawnportal dest=%d at frame %u returned 0",
+                           sp->destLevel, sp->frame);
+  }
+}
+
+static void exec_spawn_monster(uint8_t *game, uint8_t *pl, const SpawnMonsterCmd *sm) {
+  if (!p_MonsterCreate || !p_GetRoom) {
+    fail_oracle_directive_("spawnmonster cls=%d: unresolved DLL pointers", sm->classId);
+  }
+  if (sm->maxRadius == 0 || sm->classId < 0 || sm->classId > 733) {
+    fail_oracle_directive_("spawnmonster cls=%d rad=%d: invalid parameters",
+                           sm->classId, sm->maxRadius);
+  }
+  void *room = p_GetRoom(pl);
+  if (!room) {
+    fail_oracle_directive_("spawnmonster cls=%d at frame %u: player room is NULL",
+                           sm->classId, sm->frame);
+  }
+  uint32_t px = 0, py = 0;
+  unit_xy(pl, &px, &py);
+  D2MonsterCreateStrc args;
+  memset(&args, 0, sizeof args);
+  args.pGame = game;
+  args.pRoom = room;
+  args.pRoomCoordList = NULL;
+  args.nClassId = sm->classId;
+  args.nMode = 1; /* MONMODE_NEUTRAL */
+  args.dwData = 0;
+  args.nX = (int32_t)px + sm->dx;
+  args.nY = (int32_t)py + sm->dy;
+  args.nMaxRadius = sm->maxRadius;
+  args.wFlags = sm->flags;
+  void *mon = p_MonsterCreate(&args);
+  logf_("spawnmonster f=%u cls=%d at=(%d,%d) rad=%d flags=0x%x -> id=%u",
+        sm->frame, sm->classId, args.nX, args.nY, sm->maxRadius,
+        (unsigned)sm->flags, mon ? RD32((uint8_t *)mon, U_ID) : 0u);
+  if (!mon) {
+    fail_oracle_directive_("spawnmonster cls=%d at=(%d,%d) rad=%d frame=%u returned NULL",
+                           sm->classId, args.nX, args.nY, sm->maxRadius, sm->frame);
+  }
+}
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
+
 void __cdecl on_pre_frame(uint8_t *game) {
   uint32_t next = RD32(game, G_FRAME) + 1;
   if (g_cov_tls != TLS_OUT_OF_INDEXES && next >= g_cov_from && next <= g_cov_to) cover_arm(next);
   g_inlog_len = 0;
+#ifndef D2ORACLE_S2C_OUT_OF_FRAME
   g_s2c_n = 0;
   g_s2c_used = 0;
   g_s2c_active = 1;
+#else /* D2ORACLE_S2C_OUT_OF_FRAME */
+  s2c_queue_reset(&g_s2c_in);
+  g_s2c_phase = g_trace ? S2C_PHASE_IN_FRAME : S2C_PHASE_OFF;
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   if (g_setexp_frame && next == g_setexp_frame && p_SetUnitStat) {
     uint8_t *pl = first_player(game);
     if (pl) {
@@ -703,6 +1385,26 @@ void __cdecl on_pre_frame(uint8_t *game) {
       }
     }
   }
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  if (g_nspawn_portals > 0) {
+    for (int i = 0; i < g_nspawn_portals; i++) {
+      if (g_spawn_portals[i].frame == next) {
+        uint8_t *pl = first_player(game);
+        if (!pl) fail_oracle_directive_("spawnportal at frame %u: no player unit", next);
+        exec_spawn_portal(game, pl, &g_spawn_portals[i]);
+      }
+    }
+  }
+  if (g_nspawn_monsters > 0) {
+    for (int i = 0; i < g_nspawn_monsters; i++) {
+      if (g_spawn_monsters[i].frame == next) {
+        uint8_t *pl = first_player(game);
+        if (!pl) fail_oracle_directive_("spawnmonster at frame %u: no player unit", next);
+        exec_spawn_monster(game, pl, &g_spawn_monsters[i]);
+      }
+    }
+  }
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   for (int i = 0; i < g_nsteer; i++) {
     Steer *st = &g_steer[i];
     if (next < st->from || next > st->to || (next - st->from) % st->period)
@@ -719,9 +1421,21 @@ void __cdecl on_pre_frame(uint8_t *game) {
   }
   while (g_next_input < g_ninputs && g_inputs[g_next_input].frame <= next) {
     Input *in = &g_inputs[g_next_input++];
+#ifndef D2ORACLE_S2C_OUT_OF_FRAME
     uint8_t *pl = first_player(game);
     uint32_t r = pl ? c2s_dispatch(game, pl, in->data, in->len) : 0xFFFFFFFF;
     log_input(r, in->data, in->len);
+#else /* D2ORACLE_S2C_OUT_OF_FRAME */
+    if (g_nclients > 1) {
+      uint8_t *pl = player_for_client(game, in->client_id);
+      uint32_t r = pl ? c2s_dispatch(game, pl, in->data, in->len) : 0xFFFFFFFF;
+      log_input_cid(r, in->data, in->len, in->client_id);
+    } else {
+      uint8_t *pl = first_player(game);
+      uint32_t r = pl ? c2s_dispatch(game, pl, in->data, in->len) : 0xFFFFFFFF;
+      log_input(r, in->data, in->len);
+    }
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   }
 }
 
@@ -1279,8 +1993,35 @@ static void cover_write(void) {
   logf_("cover written: %ld hit, %ld other-thread traps", g_cov_hits, g_cov_other_hits);
 }
 
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+/* Append `"s2cOverflow":true` to the open frame line when the hook dropped at
+ * least one packet for it. */
+static void emit_s2c_overflow_marker(void) {
+  if (g_s2c_row_overflow && g_trace) fputs(",\"s2cOverflow\":true", g_trace);
+  g_s2c_row_overflow = 0;
+}
+
+static void finish_trace_session(void) {
+  if (g_trace) {
+    fclose(g_trace);
+    g_trace = NULL;
+  }
+  FILE *d = fopen(ORACLE_DIR "out\\done", "w");
+  if (d) fclose(d);
+  if (g_rec) {
+    fclose(g_rec);
+    g_rec = NULL;
+  }
+  logf_("reached %u frames", g_max_frames);
+}
+
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
 void __cdecl on_frame(uint8_t *game) {
+#ifndef D2ORACLE_S2C_OUT_OF_FRAME
   g_s2c_active = 0;
+#else /* D2ORACLE_S2C_OUT_OF_FRAME */
+  g_s2c_phase = S2C_PHASE_OFF;
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   LONG n = InterlockedIncrement(&g_frames);
   if (g_cov_active) cover_disarm();
   if (g_ncov && !g_cov_written && g_cov_from != 0xFFFFFFFFu && RD32(game, G_FRAME) >= g_cov_to) {
@@ -1317,14 +2058,26 @@ void __cdecl on_frame(uint8_t *game) {
   if (!g_trace) {
     g_dotn = 0;
     g_nlast_dmg = 0;
+#ifndef D2ORACLE_S2C_OUT_OF_FRAME
     g_s2c_n = 0;
     g_s2c_used = 0;
+#else /* D2ORACLE_S2C_OUT_OF_FRAME */
+    s2c_queue_reset(&g_s2c_pre);
+    s2c_queue_reset(&g_s2c_in);
+    s2c_queue_reset(&g_s2c_post);
+    g_q0log_len = 0;
+    g_s2c_row_overflow = 0;
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
     return;
   }
   if (n == 1) {
     fprintf(g_trace,
             "{\"schema\":\"d2oracle/1\",\"source\":\"oracle\","
+#ifndef D2ORACLE_S2C_OUT_OF_FRAME
             "\"initSeed\":%u,\"seedOverride\":%u,\"dot\":true,\"s2c\":true,"
+#else /* D2ORACLE_S2C_OUT_OF_FRAME */
+            "\"initSeed\":%u,\"seedOverride\":%u,\"dot\":true,\"s2c\":true%s,"
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
             "\"unitFields\":[\"id\",\"class\",\"mode\",\"x\",\"y\","
             "\"seedLo\",\"seedHi\",\"level\"],"
             "\"itemFields\":[\"id\",\"class\",\"mode\",\"x\",\"y\","
@@ -1335,10 +2088,23 @@ void __cdecl on_frame(uint8_t *game) {
             "\"magicSuffix0\",\"magicSuffix1\",\"magicSuffix2\","
             "\"bodyLoc\",\"itemPage\",\"earLevel\",\"invGfxIdx\"],"
             "\"statIds\":[",
+#ifndef D2ORACLE_S2C_OUT_OF_FRAME
             RD32(game, 0x7C), RD32(game, 0x84));
+#else /* D2ORACLE_S2C_OUT_OF_FRAME */
+            RD32(game, 0x7C), RD32(game, 0x84),
+            g_headless_mode ? ",\"s2cOutOfFrame\":true" : "");
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
     for (int i = 0; i < g_nstats; i++)
       fprintf(g_trace, "%s%d", i ? "," : "", g_stat_ids[i]);
+#ifndef D2ORACLE_S2C_OUT_OF_FRAME
     fputs("]}\n", g_trace);
+#else /* D2ORACLE_S2C_OUT_OF_FRAME */
+    if (g_nclients > 1) {
+      fprintf(g_trace, "],\"clients\":%d}\n", g_nclients);
+    } else {
+      fputs("]}\n", g_trace);
+    }
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   }
   fprintf(g_trace, "{\"frame\":%u", RD32(game, G_FRAME));
   dump_units(game, 0);
@@ -1348,7 +2114,21 @@ void __cdecl on_frame(uint8_t *game) {
   if (RD32(game, G_FRAME) % 250 == 0) list_histogram(game);
   fprintf(g_trace, ",\"gs\":[%u,%u]", RD32(game, 0xD0), RD32(game, 0xD4));
   if (g_nstates && p_CheckState) dump_states(game);
+#ifndef D2ORACLE_S2C_OUT_OF_FRAME
   dump_s2c();
+#else /* D2ORACLE_S2C_OUT_OF_FRAME */
+  if (g_nclients > 1) {
+    if (g_s2c_pre.n > 0) {
+      dump_s2c_queue_client1_mirror("s2cPre", &g_s2c_pre, 0);
+      dump_s2c_queue_by_client("s2cPreByClient", &g_s2c_pre, 0);
+    }
+    dump_s2c_queue_client1_mirror("s2c", &g_s2c_in, 1);
+    dump_s2c_queue_by_client("s2cByClient", &g_s2c_in, 1);
+  } else {
+    if (g_s2c_pre.n > 0) dump_s2c_queue("s2cPre", &g_s2c_pre);
+    dump_s2c_queue("s2c", &g_s2c_in);
+  }
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   if (g_dmglog_len) {
     fprintf(g_trace, ",\"dmg\":[%s]", g_dmglog);
     g_dmglog_len = 0;
@@ -1368,7 +2148,14 @@ void __cdecl on_frame(uint8_t *game) {
     fprintf(g_trace, ",\"ord\":[%s]", g_ordlog);
     g_ordlog_len = 0;
   }
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  if (g_q0log_len) {
+    fprintf(g_trace, ",\"q0\":[%s]", g_q0log);
+    g_q0log_len = 0;
+  }
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   if (g_inlog_len) fprintf(g_trace, ",\"in\":[%s]", g_inlog);
+#ifndef D2ORACLE_S2C_OUT_OF_FRAME
   fputs("}\n", g_trace);
   if (g_max_frames && RD32(game, G_FRAME) >= g_max_frames) {
     fclose(g_trace);
@@ -1378,10 +2165,31 @@ void __cdecl on_frame(uint8_t *game) {
     if (g_rec) {
       fclose(g_rec);
       g_rec = NULL;
+#else /* D2ORACLE_S2C_OUT_OF_FRAME */
+  if (g_headless_mode) {
+    g_line_open = 1;
+    g_last_frame_count = n;
+    if (g_max_frames && RD32(game, G_FRAME) >= g_max_frames) {
+      g_pending_done = 1;
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
     }
+#ifndef D2ORACLE_S2C_OUT_OF_FRAME
     logf_("reached %u frames", g_max_frames);
+#else /* D2ORACLE_S2C_OUT_OF_FRAME */
+    s2c_queue_reset(&g_s2c_post);
+    g_s2c_phase = S2C_PHASE_POST;
+  } else {
+    emit_s2c_overflow_marker();
+    fputs("}\n", g_trace);
+    if (g_max_frames && RD32(game, G_FRAME) >= g_max_frames) {
+      finish_trace_session();
+    }
+    if (g_trace && (n & 31) == 0) fflush(g_trace);
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   }
+#ifndef D2ORACLE_S2C_OUT_OF_FRAME
   if ((n & 31) == 0) fflush(g_trace);
+#endif /* ! D2ORACLE_S2C_OUT_OF_FRAME */
 }
 
 /* Original: eax = pGame, no stack args, caller-saved regs clobbered. */
@@ -2009,6 +2817,20 @@ static void install_d2game_hooks(void) {
                                &g_s2c_tramp);
     logf_("%d/1 s2c queue hooks", s2ck);
   }
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  {
+    static const uint8_t pkt16_prologue[7] = {0x51, 0x8B, 0x82, 0xBC, 0x03, 0x00, 0x00};
+    int pkt16k = patch_entry_jmp(G(0x6FCAA2A0), pkt16_prologue, 7,
+                                 (void *)pkt16_wrap, &g_pkt16_tramp);
+    logf_("%d/1 pkt16 hooks", pkt16k);
+  }
+  if (common) {
+    p_GetActNo = (GetActNoFromLevelId_t)(void (*)(void))GetProcAddress(
+        common, MAKEINTRESOURCEA(10459));
+  }
+  g_spawn_portal_fn = (void *)G(0x6FCC24C0);
+  p_MonsterCreate = (MonsterCreate_t)(void (*)(void))G(0x6FD0EF10);
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   if (g_rec && g_rec_from != 0xFFFFFFFFu) {
     static const uint8_t se_prologue[5] = {0x53, 0x8B, 0x5C, 0x24, 0x08};
     int rk = patch_entry_jmp(G(0x6FCAEA80), se_prologue, 5, (void *)se_wrap, &g_se_tramp);
@@ -2177,6 +2999,19 @@ static DWORD WINAPI oracle_thread(LPVOID unused) {
 }
 
 __declspec(dllexport) void __cdecl d2oracle_headless_init(void) {
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+  g_headless_mode = 1;
+  g_nclients = 1;
+  g_s2c_phase = S2C_PHASE_OFF;
+  g_line_open = 0;
+  g_pending_done = 0;
+  g_s2c_row_overflow = 0;
+  g_s2c_dropped = 0;
+  g_q0log_len = 0;
+  s2c_queue_reset(&g_s2c_pre);
+  s2c_queue_reset(&g_s2c_in);
+  s2c_queue_reset(&g_s2c_post);
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   CreateDirectoryA(ORACLE_DIR "out", NULL);
   g_log = fopen(ORACLE_DIR "out\\log.txt", "w");
   g_trace = fopen(ORACLE_DIR "out\\trace.ndjson", "wb");
@@ -2188,6 +3023,64 @@ __declspec(dllexport) void __cdecl d2oracle_headless_init(void) {
   } else {
     logf_("ERROR: D2Game.dll not loaded before d2oracle_headless_init");
   }
+#ifdef D2ORACLE_S2C_OUT_OF_FRAME
+}
+
+/* Finalize an open headless frame line after D2Game.#10024 (SendUpdates /
+ * 0x6FC4D500) returns for all clients, then transition into S2C_PHASE_PRE so
+ * Step 11 (C2S 0x6B) or the next frame's Queue-0 p_RecvPackets() populates
+ * the following frame's s2cPre buffer. */
+__declspec(dllexport) void __cdecl d2oracle_finish_frame(void) {
+  if (!g_headless_mode || !g_line_open) return;
+  g_s2c_phase = S2C_PHASE_OFF;
+  if (g_trace) {
+    if (g_s2c_post.n > 0) {
+      if (g_nclients > 1) {
+        dump_s2c_queue_client1_mirror("s2cPost", &g_s2c_post, 0);
+        dump_s2c_queue_by_client("s2cPostByClient", &g_s2c_post, 0);
+      } else {
+        dump_s2c_queue("s2cPost", &g_s2c_post);
+      }
+    }
+    emit_s2c_overflow_marker();
+    fputs("}\n", g_trace);
+    g_line_open = 0;
+    if (g_pending_done) {
+      g_pending_done = 0;
+      finish_trace_session();
+      return;
+    }
+    if ((g_last_frame_count & 31) == 0) fflush(g_trace);
+  } else {
+    g_line_open = 0;
+    s2c_queue_reset(&g_s2c_post);
+    return;
+  }
+  s2c_queue_reset(&g_s2c_pre);
+  g_s2c_phase = S2C_PHASE_PRE;
+}
+
+/* Number of S2C packets the hook failed to record since load (0 on a sound
+ * run). d2host-113c.exe turns a non-zero count into a failing exit code. */
+__declspec(dllexport) int __cdecl d2oracle_s2c_dropped(void) {
+  return (int)g_s2c_dropped;
+}
+
+/* Called by d2host-113c.exe for every Queue-0 C2S input it injects ahead of
+ * the next frame's D2Game.#10040. Returns 0 when the per-frame log is full
+ * (the host treats that as fatal). */
+__declspec(dllexport) int __cdecl d2oracle_log_queue0(const uint8_t *pkt, uint32_t len) {
+  if (!pkt || len == 0) return 0;
+  if ((uint32_t)g_q0log_len + len * 2u + 4u >= Q0_LOG_CAP) return 0;
+  if (g_q0log_len) g_q0log[g_q0log_len++] = ',';
+  g_q0log[g_q0log_len++] = '"';
+  for (uint32_t k = 0; k < len; k++) {
+    g_q0log_len += snprintf(g_q0log + g_q0log_len, 3, "%02x", pkt[k]);
+  }
+  g_q0log[g_q0log_len++] = '"';
+  g_q0log[g_q0log_len] = 0;
+  return 1;
+#endif /* D2ORACLE_S2C_OUT_OF_FRAME */
 }
 
 __declspec(dllexport) int __cdecl d2oracle_is_done(void) {

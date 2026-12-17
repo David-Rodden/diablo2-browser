@@ -92,8 +92,8 @@ const BAKE_BY_HCIDX = new Map<number, MonsterComponentVariantBake113c>(
 )
 
 /**
- * Variant pack key for a monster unit, or `null` when the class has no per-unit variant bake or the unit carries
- * no 0xAC component bytes (then the shared `<token>-<weapon>` pack applies). Throws on an out-of-range component.
+ * Variant pack key for a monster unit, or `null` when the class has no per-unit variant bake, the unit carries
+ * no 0xAC component bytes, or the selector index is outside the baked variant list (falls back to `<token>-<weapon>`).
  */
 export function resolveMonsterComponentVariantKey113c(
   classId: number,
@@ -102,6 +102,6 @@ export function resolveMonsterComponentVariantKey113c(
   const bake = BAKE_BY_HCIDX.get(classId)
   if (bake === undefined || compVariants === undefined) return null
   const idx = compVariants[bake.selectorComponent]
-  if (idx === undefined) return null
+  if (idx === undefined || !Number.isInteger(idx) || idx < 0 || idx >= bake.variants.length) return null
   return monsterComponentVariantKey113c(bake, idx)
 }

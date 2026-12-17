@@ -1,14 +1,14 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.js'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.js'
 import {
   INVENTORY_FindEquippedSkillChargeItem113c,
   INVENTORY_FindReagentForTome113c,
   INVENTORY_FindStackableCompatItemInBelt113c,
   INVENTORY_FindStackableCompatItemInGrid0_113c,
   INVENTORY_UpdateQuiverComponentDisplay113c,
-} from '../../../src/d2kern-113c/common/inventory.js'
+} from '../../../src/server/common/inventory.js'
 import {
   ITEMMODS_ApplyAddDamageTripletPropStat113c,
   ITEMMODS_ApplyAddSingleSkillPropStat113c,
@@ -22,18 +22,18 @@ import {
   ITEMMODS_UpdateSetItemBonusStates113c,
   STATES_ApplyMonSkillIconToUnit113c,
   STATLIST_GetStatValue113c,
-} from '../../../src/d2kern-113c/common/statlist.js'
+} from '../../../src/server/common/statlist.js'
 import {
   UNITFINDS_FindNearestUnitInRange113c,
   UNITFINDS_MatchUnitCandidate113c,
-} from '../../../src/d2kern-113c/common/unit-finds.js'
+} from '../../../src/server/common/unit-finds.js'
 import {
   UNITS_FindUnitAnimDataRecord113c,
   UNITS_GetMonsterSplitSpawnParams113c,
   UNITS_GetVelocity113c,
   UNITS_IsUnitInObjRectRange113c,
-} from '../../../src/d2kern-113c/common/unit.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
+} from '../../../src/server/common/unit.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
 
 interface MemBlock {
   base: string

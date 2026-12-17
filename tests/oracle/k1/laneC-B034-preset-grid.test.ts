@@ -10,7 +10,7 @@ import {
   KERNEL32_GET_TICK_COUNT_IAT_VA_6FDD91FC,
   KERNEL32_TIME_IAT_VA_6FDD91D4,
   SEED_GenerateLoopSeed113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-grid.ts';
+} from '../../../src/server/common/drlg/drlg-grid.ts';
 import {
   DRLGPRESET_AllocDrlgMap113c,
   DRLGPRESET_BuildRoomTombCoords113c,
@@ -19,8 +19,8 @@ import {
   DRLGPRESET_FreeSaveHeaderBlock113c,
   DRLGPRESET_GetFileSize113c,
   DRLGPRESET_ReadFileData113c,
-} from '../../../src/d2kern-113c/common/drlg/preset.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/drlg/preset.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;

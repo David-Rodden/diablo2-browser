@@ -11,7 +11,13 @@ Authoritative reverse-engineering note for the v1.13c monster kill experience ca
 | `0x6FCFB6B0` | `SUNITDMG_ClampMercenaryExpGain` | Caps single-kill mercenary experience to `(D2Common_10448(mercLvl + 1, expPerLvl) - D2Common_10448(mercLvl, expPerLvl)) >>> 6`. |
 | `0x6FCFC030` | `SUNITDMG_CalculateExperienceGain` | Full per-kill experience pipeline for players (`unitType == 0`) and mercenaries (`unitType == 1`). |
 | `0x6FCFDCB0` | `SUNITDMG_AddMercenaryExperience` | Adds experience to `STAT_EXPERIENCE` (`13`) on a mercenary and levels up while `mercLvl < ownerLvl` and `mercLvl < 98`. |
-| `0x6FCFDCF0` | `SUNITDMG_AddPlayerExperience` | Adds experience to `STAT_EXPERIENCE` (`13`) on a player, clamps at `D2Common_10786(classId, 98)` (`3,520,485,254`), and levels up via `0x6FCFDBB0`. |
+| `0x6FCFE6D0` | `SUNITDMG_AddPlayerExperienceAndCheckLevelUp` | Adds experience to `STAT_EXPERIENCE` (`13`) and records delta in `STAT_LASTEXP` (`29`) on a player, clamps at `D2Common.#10399` `DATATBLS_GetStartExpForLevel(classId, maxLvl - 1)` (`0x6FDAE810`, via `0x6FC2A3D6` -> IAT `0x6FD18274`, `3,520,485,254`), and on level change invokes `PLAYER_LevelUp` (`0x6FD0B090`) + `SUNIT_DispatchItemEventCallbacks` (`0x6FC57030`, event `0x0C`). Emits zero S2C packets directly. |
+| `0x6FD0B090` | `PLAYER_LevelUp` | Updates `STAT_LEVEL (12)`, `STAT_NEXTEXP (30)`, `STAT_MAXHP/MAXMANA/MAXSTAMINA` (`CharStatsTxt` gains `<< 6`), refills HP/Mana/Stamina to max, grants `+5 STAT_STATPTS (4)` and `+1 STAT_NEWSKILLS (5)` per level gained, notifies active NPC slots (`0x6FCAF720` via `pGame+0x1D24`), sends party roster `0x75` (`0x6FD0B070` -> `0x6FCAD120`), and refreshes equipped item statlists (`0x6FCF24B0`). |
+| `0x6FC4BE20` | `PLAYER_CheckAndSendCharSaveToClient` | Post-frame client vitals/XP/gold sync gate called from `CLIENTS_FlushPositionsSaveAndPacketQueue` (`0x6FC4D500`): sets `bForceSync = 1` when (`pClient+0x1B8 != 0` and `[pClient+0x1B0] >= 10`) or `[pClient+0x1B0] >= 20`, calls `0x6FCEC030`, and resets `[pClient+0x1B0] = 0` on sync. |
+| `0x6FCEC030` | `PLAYER_SyncClientLifeManaStaminaGoldAndCoords` | Emits S2C `0x18` (`0x6FCAB8C0`) / `0x95` (`0x6FCAB7F0`) / `0x96` (`0x6FCAB750`), gold `0x19`/`0x1D..1F` (`0x6FCABE10`), and experience `0x1A`/`0x1B`/`0x1C` (`0x6FCABDA0`) by diffing current stats against shadow state at `pClient+0x48C..+0x4A4` (`CLIENTS_GetSaveHeaderPtr` `0x6FC69240`). |
+| `0x6FCABDA0` | `NET_SendPacket1A1B1C_StatUpdate` | Encodes experience diff `delta = newVal - oldVal`: `0 <= delta < 0xFF` -> 2B `0x1A` (`u8 delta`); `0xFF <= delta < 0xFFFF` -> 3B `0x1B` (`u16 delta`); else (`delta < 0 || delta >= 0xFFFF`) -> 5B `0x1C` (`u32 total newVal`, NOT delta). |
+| `0x6FC6B400` | `CLIENTS_UpdatePlayerRoom` | Per-frame room sync: enumerates modified stats (`pListEx->pModStat`, `D2Common.#10984` `0x6FC2B1F2` -> `0x6FCEC2F0` -> `0x6FCABD00`) to emit S2C `0x1D`/`0x1E`/`0x1F` for `ISC_FLAG_SAVED` stat changes (`STAT_LEVEL`, `STAT_STATPTS`, `STAT_NEWSKILLS`, `STAT_MAXHP`, etc.). |
+| `0x6FD00860` | `SUNIT_DeactivateUnitStatesAndEvents` | End-of-frame unit cleanup: calls `D2Common.#10615` `STATLIST_FreeModStats` (`0x6FD87E20`, via `0x6FC2A730` -> IAT `0x6FD184B4`) to clear `pListEx->pModStat` so `0x1D`/`0x1E`/`0x1F` updates emit once rather than repeating on subsequent frames. |
 | `0x6FCFAED0` | `SUNITDMG_PartyExpCallback` | Collects living same-party members in the same level within `dx^2 + dy^2 <= 0x1900` (`6400`, `80` sub-tiles, `0x6FCFAFCA: cmp eax, 0x1900; ja 0x6FCFB024`), up to `8` members (`0x6FCFAFD8: cmp [esi+0x44], 8`). |
 | `0x6FCFE8F0` | `SUNITDMG_DistributeExperience` | Party experience pool (`baseExp + ((baseExp * (N - 1) * 89) >> 8)`) and level-proportional split (`trunc(memberLvl * (float(pool) / float(sumLvls)))`) across members collected by `0x6FCFAED0`. |
 | `0x6FCFEA00` | `SUNITDMG_AddExperienceForKill` | Orchestrates mercenary experience (`100%` on merc kill, `trunc(exp * 86 / 256)` on player/pet kill) and solo/party player experience. |
@@ -42,13 +48,13 @@ Authoritative reverse-engineering note for the v1.13c monster kill experience ca
    - If `rawExp > 0x7FFFFF` (`8,388,607`), clamp to `0x7FFFFF`.
    - Else if `rawExp <= 0`, return `1`.
 2. **Max Level Guard (`0x6FCFC053..0x6FCFC069`)**:
-   - For players (`unitType == 0`), queries `D2Common_10628_GetMaxLevel(classId)` (`99`); if `clvl >= 99`, returns `0`.
+   - For players (`unitType == 0`), queries `D2Common.#10066` `DATATBLS_GetMaxLevel(classId)` (`0x6FDAE7E0`, via thunk `0x6FC2A48A` -> IAT `0x6FD182F0`, returns `99`); if `clvl >= 99`, returns `0`.
 3. **Level-Difference Scaling (`0x6FCFC088`)**:
    - `exp = SUNITDMG_ComputeLevelDiffExp(clvl, mlvl, exp)` (`0x6FCFAA40`).
 4. **`ExpRatio` Scaling (`0x6FCFC090`)**:
    - `exp = SUNITDMG_ApplyExpRatio(exp, clvl)` (`0x6FCFA9E0`, `(exp * ExpRatio[clvl]) >> 10`).
 5. **Signed `STAT_ITEM_ADDEXPERIENCE` (`stat 85`, `0x6FCFC099..0x6FCFC0B0`)**:
-   - Reads signed `stat 85` via `D2Common_10519_GetStatSigned(pUnit, 85, 0)`.
+   - Reads signed `stat 85` via `D2Common.#10973` `STATLIST_GetUnitStatSigned(pUnit, 85, 0)` (`0x6FD88B70`, via thunk `0x6FC2A42A` -> IAT `0x6FD182B0`).
    - If `stat85 != 0`: `exp += Math.trunc((exp * stat85) / 100)` (`0x6FC214D0`).
    - Negative `stat 85` values reduce experience gain; Experience Shrine (`state 137`) adds `+50` directly to `stat 85` via `0x6FD1A600` / `0x6FC8ABB0`, so shrine and item bonuses (`Annihilus`, `Ondal's Wisdom`) are additive inside `stat 85`.
 
@@ -78,8 +84,8 @@ Each 12-byte entry at `0x6FD1A5F8 + code * 12` (`Shrines.txt` `Code 6..15`) cont
      - Calls `PLAYER_DropGoldPile(pGame, pVictim, loss)` (`0x6FC57F80`) to drop `loss` on the ground.
    - **Non-PK branch (`0x6FC582E9..0x6FC58360`, monster / trap / environment)**:
      - If `loss <= gold`: calls `PLAYER_DropGoldPile(pGame, pVictim, gold - loss)` (`0x6FC57F80`) to drop the remaining carried gold on the ground; `STAT_GOLDBANK (15)` is unchanged.
-     - If `loss > gold` (and `nGameType != 3`): deducts the shortfall from stash via `D2Common_10517_SetStat(pVictim, 15, Math.max(0, bank - (loss - gold)), 0)`; no gold is dropped on the ground.
-     - Unconditionally zeroes carried gold: `D2Common_10517_SetStat(pVictim, 14, 0, 0)` (`0x6FC5834A..0x6FC58360`).
+     - If `loss > gold` (and `nGameType != 3`): deducts the shortfall from stash via `D2Common.#10887` `STATLIST_SetUnitStat(pVictim, 15, Math.max(0, bank - (loss - gold)), 0)` (`0x6FD8A740`, via thunk `0x6FC2A472` -> IAT `0x6FD182E0`); no gold is dropped on the ground.
+     - Unconditionally zeroes carried gold: `D2Common.#10887` `STATLIST_SetUnitStat(pVictim, 14, 0, 0)` (`0x6FC5834A..0x6FC58360`).
    - Records `Math.max(0, loss)` in stat `0xAF` (`175`, `0x6FC58365..0x6FC58391`).
 2. **`PLAYER_ApplyDeathExpPenalty` (`0x6FC57730`)**:
    - Skipped when killed by a player or player-owned pet (`0x6FC583AD..0x6FC583E3`), or when `clvl <= 1` or `DeathExpPenalty <= 0`.
@@ -108,10 +114,28 @@ Each 12-byte entry at `0x6FD1A5F8 + code * 12` (`Shrines.txt` `Code 6..15`) cont
      $$\text{maxGain} = \left(\text{Threshold}(\text{mercLevel} + 1) - \text{Threshold}(\text{mercLevel})\right) \gg 6$$
 
 3. **`SUNITDMG_AddMercExperience` (`D2Game.dll` `0x6FCFDCB0`)**:
-   - Reads `currentExp = D2Common_10519_GetUnitBaseStat(pMerc, STAT_EXPERIENCE (13), 0)`.
+   - Reads `currentExp = D2Common.#10587` `STATLIST_GetUnitBaseStat(pMerc, STAT_EXPERIENCE (13), 0)` (`0x6FD88C20`, via thunk `0x6FC2A3E2` -> IAT `0x6FD1827C`).
    - Guards (`0x6FCFDD10..0x6FCFDD3B`): if `mercLevel >= ownerLevel` or `mercLevel >= 98`, returns immediately **without adding experience**.
    - Doubles the experience gain (`0x6FCFDD24`: `lea edi, [ebx + edi*2]`, `newExp = currentExp + expGain * 2`) and writes `STAT_EXPERIENCE (13) = newExp`.
    - Level-up loop (`0x6FCFDD4D..0x6FCFDD9D`): increments `newLevel` while `newLevel < 98`, `newLevel < ownerLevel`, and `newExp >= Threshold(newLevel + 1, expPerLvl)`.
    - On level-up (`newLevel > mercLevel`): calls `MERCS_SetStats(pGame, pOwner, pMerc, newLevel)` (`0x6FC68BA0`), recomputing `Hireling.txt` stats (`HP`, `Damage`, `AR`, `Defense`, `Resist`, skills/auras) and healing `STAT_HITPOINTS (6) = STAT_MAXHP (7)`.
+
+## 6. Experience & Level-Up S2C Packet Sync Pipelines (`0x6FC4BE20` -> `0x6FCEC030` -> `0x6FCABDA0` and `pModStat` `0x6FC6B400` -> `0x6FD00860`)
+
+Verified via `objdump -d -M intel samples/d2/D2Game.dll`:
+
+1. **Why `0x6FCFE6D0` (`SUNITDMG_AddPlayerExperienceAndCheckLevelUp`) emits zero S2C packets directly**:
+   - `0x6FCFE6D0..0x6FCFE74C` updates `STAT_LASTEXP (0x1D)` (`0x6FCFE713`), writes `STAT_EXPERIENCE (0x0D)` (`0x6FCFE71E`), and on level change calls `PLAYER_LevelUp` (`0x6FD0B090` at `0x6FCFE735`) + `SUNIT_DispatchItemEventCallbacks` (`0x6FC57030`, event `0x0C` at `0x6FCFE743`).
+   - Neither `0x6FCFE6D0` nor `0x6FD0B090` sends `0x1A`/`0x1B`/`0x1C` or `0x95` directly. Instead, S2C delivery splits across two distinct kernel channels:
+     - **Channel A (`0x1D`/`0x1E`/`0x1F` via `pModStat`, inside `GAME_UpdateGameFrame` `0x6FC4E050`)**: `STATLIST_SetUnitStat`/`AddUnitStat` records `ISC_FLAG_SAVED` stat changes (excluding `{6, 8, 10, 13, 14}`) into `pListEx->pModStat (+0x50/+0x54)` (`D2Common:0x6FD88550`). During room update, `CLIENTS_UpdatePlayerRoom` (`0x6FC6B400`, `0x6FC6B45C..0x6FC6B463`) calls `D2Common.#10984` (`STATLIST_EnumerateCopyListStats`, thunk `0x6FC2B1F2`) with callback `0x6FCEC2F0` (`D2GAME_PLRMODES_SendStatToClientOrParty`) -> `0x6FCABD00` (`< 0xFF` -> `0x1D`, `< 0xFFFF` -> `0x1E`, `>= 0xFFFF` -> `0x1F`). At end of frame, `SUNIT_DeactivateUnitStatesAndEvents` (`0x6FD00860`, `0x6FD00886`) calls `D2Common.#10615` `STATLIST_FreeModStats` (`0x6FD87E20`, thunk `0x6FC2A730` -> IAT `0x6FD184B4`) to free `pModStat` so each stat delta is transmitted exactly once.
+     - **Channel B (`0x18`/`0x95`/`0x96`, gold `0x19`/`0x1D..1F`, and XP `0x1A`/`0x1B`/`0x1C`, post-frame in `CLIENTS_FlushPositionsSaveAndPacketQueue` `0x6FC4D500`)**: `PLAYER_CheckAndSendCharSaveToClient` (`0x6FC4BE20`) triggers `0x6FCEC030` (`PLAYER_SyncClientLifeManaStaminaGoldAndCoords`) with `bForceSync = 1` on a 10-frame cadence while packets are queued (`[pClient+0x1B8] != 0 && [pClient+0x1B0] >= 10`, `0x6FC4BE6B..0x6FC4BE78`) or a 20-frame cadence unconditionally (`[pClient+0x1B0] >= 20`, `0x6FC4BE7D..0x6FC4BE86`), resetting `[pClient+0x1B0] = 0` (`0x6FC4BEBB`) when `0x6FCEC030` returns non-zero.
+2. **`0x6FCEC030` (`PLAYER_SyncClientLifeManaStaminaGoldAndCoords`) early-return guard (`0x6FCEC0B7..0x6FCEC0DF`)**:
+   - When `bForceSync == 0`, computes `pctDiff = trunc((|prevLife - curLife| * 100) / maxLife)` (`0x6FCEC0BF..0x6FCEC0C3`) and returns `0` if `pctDiff < 10` (`0x6FCEC0C5..0x6FCEC0C8`) **or** if `curLife == 0 && prevLife != 0` (`0x6FCEC0CA..0x6FCEC0D3`: `test ebx, ebx; jne sync; test bp, bp; je sync; return 0`).
+   - Otherwise sends `0x18` (potion/shrine regen rate change), `0x95` (life or mana change), or `0x96` (stamina change or `>3` ticks + `>=2` coord delta), then diffs carried gold (`0x6FCABE10`) and `STAT_EXPERIENCE (13)` (`0x6FCABDA0` at `0x6FCEC2A7` — the sole caller of `0x6FCABDA0` in `D2Game.dll`).
+3. **`0x6FCABDA0` (`NET_SendPacket1A1B1C_StatUpdate`) encoding (`0x6FCABDA0..0x6FCABE04`)**:
+   - Computes signed `delta = newVal - oldVal` (`edx - esi`).
+   - `0 <= delta < 0xFF` (`0x6FCABDB1..0x6FCABDD1`): 2-byte `S2C 0x1A` (`[0x1A, delta & 0xFF]`).
+   - `0xFF <= delta < 0xFFFF` (`0x6FCABDD2..0x6FCABDEB`): 3-byte `S2C 0x1B` (`[0x1B, u16(delta)]`).
+   - `delta < 0 || delta >= 0xFFFF` (`0x6FCABDEC..0x6FCABE04`): 5-byte `S2C 0x1C` (`[0x1C, u32(newVal)]` — sends absolute **total `newVal`**, NOT `delta`).
 
 

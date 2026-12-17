@@ -132,7 +132,7 @@ export function mountZone4Callgraph(container: HTMLElement): CallgraphZoneContro
       <div class="k1-panel">
         <div class="k1-panel__hdr">
           <h3 class="k1-panel__title" id="k1-cg-drawer-title">
-            三栏二进制同构对照抽屉 (1.13c x86 Intel Disassembly | src/d2kern-113c TypeScript | Oracle Diff & Callgraph)
+            三栏二进制同构对照抽屉 (1.13c x86 Intel Disassembly | src/server TypeScript | Oracle Diff & Callgraph)
           </h3>
           <span class="k1-badge k1-badge--ok" id="k1-cg-drawer-badge">diff-verified</span>
         </div>
@@ -148,7 +148,7 @@ export function mountZone4Callgraph(container: HTMLElement): CallgraphZoneContro
 
           <div class="k1-drawer-col">
             <div class="k1-drawer-col__hdr">
-              <span>2. src/d2kern-113c 纯函数同构源码</span>
+              <span>2. src/server 纯函数同构源码</span>
               <span class="k1-mono k1-muted" id="k1-cg-ts-meta">--</span>
             </div>
             <pre class="k1-code-pre k1-mono" id="k1-cg-ts-pre">Loading TypeScript port...</pre>
@@ -408,7 +408,7 @@ export function mountZone4Callgraph(container: HTMLElement): CallgraphZoneContro
       tsMeta.textContent = fn.kernFile ?? 'unported'
       tsPre.textContent = detail.tsReference
         ? `// Symbol reference: ${detail.tsReference}`
-        : '// Not yet ported to src/d2kern-113c'
+        : '// Not yet ported to src/server'
     }
 
     evMeta.textContent = `SCC #${fn.sccId} · ${detail.callers.length} in / ${detail.callees.length} out`
@@ -430,7 +430,7 @@ export function mountZone4Callgraph(container: HTMLElement): CallgraphZoneContro
 
     addSection(
       'Differential Verification Evidence (Oracle 差分证据)',
-      detail.diffEvidence ?? (fn.status === 'ported' ? 'Ported in src/d2kern-113c (pure kernel closure)' : 'Unported'),
+      detail.diffEvidence ?? (fn.status === 'ported' ? 'Ported in src/server (pure kernel closure)' : 'Unported'),
     )
     addSection(
       'Kernel Module & Symbol',

@@ -169,7 +169,7 @@ describe('Issue #993 item 6: Bone Armor overlays', () => {
     expect(unit.overlays.filter((o) => o.token === 'bonearmor_front')).toHaveLength(1)
     expect(unit.overlays.filter((o) => o.token === 'bonearmor_back')).toHaveLength(1)
 
-    // 0xA7 (no stat list) does not run the set function
+    // 0xA7 runs StateSetFunc[6] on the preserved noclear=1 bonearmor stat list (count unchanged -> still 1 pair)
     world.applyServerEvent({
       type: 'StateSet',
       unit: { unitType: 'player', id: 1 },

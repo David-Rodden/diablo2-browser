@@ -686,25 +686,37 @@ function trackEmitter(st: LightingPassState, quality: LightQuality, e: LightEmit
   return t
 }
 
-/** Stat 89 / 90 callbacks of a player (0x6fac8bc0 SetRadius, 0x6fac89a0 SetColor). */
-function applyPlayerStats(
+/**
+ * Stat 89 / 90 callbacks (`D2Client.dll 0x6fac8bc0` SetUnitLightRadius, `0x6fac89a0` SetUnitLightColor):
+ * applies to BOTH `UNIT_PLAYER (0)` (base 13) and `UNIT_MONSTER (1)` (base = max(componentLight, MonStats2.light)).
+ */
+function applyUnitLightStats0x6FAC8BC0(
   st: LightingPassState,
   t: TrackedLight,
+  baseRadius: number,
   radiusBonus?: number | undefined,
   lightColor?: number | undefined,
+  isPlayer = true,
+  baseRed = 255,
+  baseGreen = 255,
+  baseBlue = 255,
 ): void {
   const rec = t.rec
   if (rec === null) return
-  const radius = PLAYER_LIGHT_RADIUS + (radiusBonus ?? 0)
-  if (radius !== t.appliedRadius) {
-    st.lights.setRadius(rec, radius > 0 ? radius : 0)
-    t.appliedRadius = radius
+  if (isPlayer || radiusBonus !== undefined || t.appliedRadius !== undefined) {
+    const radius = baseRadius + (radiusBonus ?? 0)
+    if (radius !== t.appliedRadius) {
+      st.lights.setRadius(rec, radius > 0 ? radius : 0)
+      t.appliedRadius = radius
+    }
   }
-  const color = (lightColor ?? 0) >>> 0
-  if (color !== t.appliedColor) {
-    if (color === 0) st.lights.setColor(rec, 255, 255, 255)
-    else st.lights.setColor(rec, (color >>> 16) & 0xff, (color >>> 8) & 0xff, color & 0xff)
-    t.appliedColor = color
+  if (isPlayer || lightColor !== undefined || t.appliedColor !== undefined) {
+    const color = (lightColor ?? 0) >>> 0
+    if (color !== t.appliedColor) {
+      if (color === 0) st.lights.setColor(rec, isPlayer ? 255 : baseRed, isPlayer ? 255 : baseGreen, isPlayer ? 255 : baseBlue)
+      else st.lights.setColor(rec, (color >>> 16) & 0xff, (color >>> 8) & 0xff, color & 0xff)
+      t.appliedColor = color
+    }
   }
 }
 
@@ -726,12 +738,24 @@ function reconcileLights(st: LightingPassState, quality: LightQuality, inputs: L
       green: 255,
       blue: 255,
     })
-    applyPlayerStats(st, t, inputs.playerLightRadiusBonus, inputs.playerLightColor)
+    applyUnitLightStats0x6FAC8BC0(st, t, PLAYER_LIGHT_RADIUS, inputs.playerLightRadiusBonus, inputs.playerLightColor, true)
   }
   for (const e of inputs.lightEmitters) {
     const t = trackEmitter(st, quality, e)
-    if (e.unitType === 0 && e.slot === 'unit') {
-      applyPlayerStats(st, t, e.playerLightRadiusBonus, e.playerLightColor)
+    if ((e.unitType === 0 || e.unitType === 1) && e.slot === 'unit') {
+      const isPlayer = e.unitType === 0
+      const baseRadius = isPlayer ? PLAYER_LIGHT_RADIUS : e.radius
+      applyUnitLightStats0x6FAC8BC0(
+        st,
+        t,
+        baseRadius,
+        e.playerLightRadiusBonus,
+        e.playerLightColor,
+        isPlayer,
+        e.red,
+        e.green,
+        e.blue,
+      )
     }
   }
   for (const [key, t] of st.tracked) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   ACT2Q1_InitQuestData_6FCE7B40_113c,
   ACT2Q3_Callback13_PlayerEnterSyncState_6FCE72C0_113c,
@@ -16,7 +16,7 @@ import {
   ITEMS_UseOrEquipCursorItemOnMerc_6FCF05B0_113c,
   PARTY_NotifySubPartyAndLeaveParty_6FD110F0_113c,
   SKILLS_EquipSummonedPetItems_6FD0E6F0_113c,
-} from '../../../src/d2kern-113c/game/k2-w9b2-113c.js'
+} from '../../../src/server/game/k2-w9b2-113c.js'
 
 function initTestEnv(m: SparseMemory113c): number {
   const pDataTablesPtr = 0x100000

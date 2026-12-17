@@ -1,5 +1,5 @@
 /**
- * Generate `src/d2kern-113c/mem/layout.generated.ts` from `docs/oracle/route2-layout.json`.
+ * Generate `src/server/mem/layout.generated.ts` from `docs/oracle/route2-layout.json`.
  *
  *   npx tsx tools/oracle/gen-route2-layout.ts          # write
  *   npx tsx tools/oracle/gen-route2-layout.ts --check  # fail if the generated file is stale
@@ -23,7 +23,7 @@ interface StructDef {
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const LAYOUT_PATH = join(REPO, 'docs/oracle/route2-layout.json')
-const OUT_PATH = join(REPO, 'src/d2kern-113c/mem/layout.generated.ts')
+const OUT_PATH = join(REPO, 'src/server/mem/layout.generated.ts')
 
 function generate(): string {
   const layout = JSON.parse(readFileSync(LAYOUT_PATH, 'utf8')) as { structs: Record<string, StructDef> }

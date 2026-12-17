@@ -6,24 +6,24 @@ import {
   DRLGOUTDOORS_FreeOutdoorLevelData113c,
   DRLGOUTROOM_FreeOutdoorRoomData113c,
   DRLGPRESET_BuildPresetRoomGridsFromFile113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-grid.ts';
-import { DRLGVER_BuildAndLocalizeRoomVertices113c } from '../../../src/d2kern-113c/common/drlg/drlg-ver.ts';
+} from '../../../src/server/common/drlg/drlg-grid.ts';
+import { DRLGVER_BuildAndLocalizeRoomVertices113c } from '../../../src/server/common/drlg/drlg-ver.ts';
 import {
   DRLGMAZE_AssignMazeRoomPrestId113c,
   DRLGMAZE_PickSequentialSpecialPresetFileIndex113c,
-} from '../../../src/d2kern-113c/common/drlg/maze.ts';
+} from '../../../src/server/common/drlg/maze.ts';
 import {
   DRLGPRESET_CopyMapPresetUnitNode113c,
   DRLGPRESET_FreePresetRoomData113c,
   DRLGPRESET_LoadFileFromArchive113c,
   DRLGPRESET_ReleaseCachedPresetFile113c,
-} from '../../../src/d2kern-113c/common/drlg/preset.ts';
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts';
+} from '../../../src/server/common/drlg/preset.ts';
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts';
 import {
   PATH_GetTargetTypeAndPosition113c,
   PATH_ResetToDefaultType113c,
-} from '../../../src/d2kern-113c/common/path.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/path.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;

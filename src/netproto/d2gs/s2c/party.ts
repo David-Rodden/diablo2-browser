@@ -4,7 +4,7 @@
  * - 0x5B PlayerInGame (variable u16@1, 0x6fb5d8f0)
  * - 0x5C PlayerLeftGame (5B, 0x6fb5d8e0)
  * - 0x65 PlayerKillCount (7B, 0x6fb5d890)
- * - 0x66 PartyMemberUpdate (7B, 0x6fb5c040)
+ * - 0x66 Ignore6 (7B, 0x6fb5c040 = bare ret no-op)
  * - 0x74 PlayerCorpseAssign (10B, 0x6fb5def0)
  * - 0x75 PlayerPartyInfo (13B, 0x6fb5d870)
  * - 0x7F PartyMemberState (10B, 0x6fb5d820)
@@ -17,22 +17,28 @@
 
 import { ByteReader } from '../../core/byte-reader.ts'
 import { ByteWriter } from '../../core/byte-writer.ts'
+import { resolveTextCodec, type TextEncoding } from '../../core/text-codec.ts'
 import type { ServerEvent } from '../../domain/server-event.ts'
+import { requirePacketLength } from './packet-length.ts'
 
 /**
- * 0x5B PlayerInGame (variable u16@1, D2Client.dll 0x6fb5d8f0 -> 0x6fb4e3d0 -> 0x6fb4d310):
+ * 0x5B PlayerInGame (variable u16@1, D2Net min 34B @ 0x6fbf67f4, D2Client.dll 0x6fb5d8f0 -> 0x6fb4e3d0 -> 0x6fb4d310):
  * id @3, class @7, name[16] @8, level @0x18 (roster+0x20), partyId @0x1A (roster+0x22), u16 @0x1C (passed
  * along but never stored), relation @0x1E (roster+0x30, the same field 0x8B writes), u16 @0x20 (roster+0x44),
  * then two NUL-terminated strings from @0x22 (roster+0x46 / +0x4A). When the first string is non-empty the
  * roster display name is `"%s {%s}"` (name, string), otherwise the plain name (0x6fb4d37c..0x6fb4d3a8).
  */
-export function decode0x5BPlayerInGame(pkt: Uint8Array): ServerEvent {
+export function decode0x5BPlayerInGame(pkt: Uint8Array, encoding?: TextEncoding): ServerEvent {
+  if (pkt.byteLength < 34) {
+    throw new RangeError(`0x5B PlayerInGame: expected at least 34 bytes, got ${String(pkt.byteLength)}`)
+  }
+  const codec = resolveTextCodec(encoding)
   const r = new ByteReader(pkt)
   r.u8() // 0x5B
   r.u16LE() // packetLen
   const unitId = r.u32LE()
   const charClass = r.u8()
-  const charName = r.fixedCString(16)
+  const charName = r.fixedCString(16, codec)
   const charLevel = r.u16LE()
   const partyId = r.u16LE()
   r.u16LE() // @0x1C: forwarded to 0x6fb4e3d0 but dropped by 0x6fb4d310
@@ -43,7 +49,7 @@ export function decode0x5BPlayerInGame(pkt: Uint8Array): ServerEvent {
   for (let k = 0; k < 2 && p < pkt.byteLength; k++) {
     let e = p
     while (e < pkt.byteLength && pkt[e] !== 0) e++
-    strings.push(String.fromCharCode(...pkt.subarray(p, e)))
+    strings.push(codec.decode(pkt.subarray(p, e)))
     p = e + 1
   }
   const nameSuffix = strings[0] ?? ''
@@ -86,8 +92,9 @@ export function encode0x5BPlayerInGame(params: {
   return w.toUint8Array()
 }
 
-/** 0x5C PlayerLeftGame (5B, D2Client.dll 0x6fb5d8e0) */
+/** 0x5C PlayerLeftGame (5B, D2Client.dll 0x6fb5d8e0 -> 0x6fb4e280) */
 export function decode0x5CPlayerLeftGame(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x5C PlayerLeftGame', 5)
   const r = new ByteReader(pkt)
   r.u8() // 0x5C
   const unitId = r.u32LE()
@@ -128,23 +135,26 @@ export function decode0x65PlayerKillCount(pkt: Uint8Array): ServerEvent {
   }
 }
 
-/** 0x66 PartyMemberUpdate (7B, D2Client.dll 0x6fb5c040) */
-export function decode0x66PartyMemberUpdate(pkt: Uint8Array): ServerEvent {
-  const r = new ByteReader(pkt)
-  r.u8() // 0x66
-  const unitId = r.u32LE()
-  const lifePct = r.u16LE()
+/**
+ * 0x66 Ignore6 (7B, D2Client.dll 0x6fb5c040 = `0xC3 ret`, D2Net size = 7):
+ * pure zero-side-effect no-op; preserves raw 7-byte payload for lossless roundtrip without fabricating fields.
+ */
+export function decode0x66Ignore6(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x66 Ignore6', 7)
   return {
-    type: 'Party',
-    kind: 'memberState',
-    source: 0x66,
-    unitId,
-    lifePct,
+    type: 'ProtocolSync',
+    opcode: 0x66,
+    byteLength: 7,
+    raw: pkt.slice(),
   }
 }
 
-/** 0x74 PlayerCorpseAssign (10B, D2Client.dll 0x6fb5def0) */
+/** Backward-compatible alias for `decode0x66Ignore6`. */
+export const decode0x66PartyMemberUpdate = decode0x66Ignore6
+
+/** 0x74 PlayerCorpseAssign (10B, D2Client.dll 0x6fb5def0 -> 0x6fac94e0) */
 export function decode0x74PlayerCorpseAssign(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x74 PlayerCorpseAssign', 10)
   const r = new ByteReader(pkt)
   r.u8() // 0x74
   const assign = r.u8()
@@ -152,21 +162,26 @@ export function decode0x74PlayerCorpseAssign(pkt: Uint8Array): ServerEvent {
   const corpseId = r.u32LE()
   return {
     type: 'CorpseAssign',
+    source: 0x74,
     assign,
     ownerId,
     corpseId,
   }
 }
 
-/** 0x75 PlayerPartyInfo (13B, D2Client.dll 0x6fb5d870) */
+/**
+ * 0x75 PlayerPartyInfo (13B, D2Client.dll 0x6fb5d870 -> 0x6fb4e380):
+ * reads unitId=u32@1, partyId=u16@5, level=u16@7, partyFlags=u16@0xB; bytes 9..10 are never read.
+ */
 export function decode0x75PlayerPartyInfo(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x75 PlayerPartyInfo', 13)
   const r = new ByteReader(pkt)
   r.u8() // 0x75
   const unitId = r.u32LE()
   const partyId = r.u16LE()
   const charLevel = r.u16LE()
-  const relation = r.u16LE()
-  const inParty = r.u16LE()
+  r.u16LE() // @0x9..0xA: unread in D2Client 0x6fb5d870
+  const partyFlags = r.u16LE() // @0xB..0xC -> DWORD [roster+0x30]
   return {
     type: 'Party',
     kind: 'roster',
@@ -175,8 +190,9 @@ export function decode0x75PlayerPartyInfo(pkt: Uint8Array): ServerEvent {
     playerId: unitId,
     partyId,
     charLevel,
-    relation: (inParty << 16) | relation,
-    inParty: inParty !== 0,
+    partyFlags,
+    relation: partyFlags,
+    inParty: partyFlags !== 0,
   }
 }
 
@@ -199,6 +215,7 @@ export function encode0x75PlayerPartyInfo(params: {
 
 /** 0x7F PartyMemberState (10B, D2Client.dll 0x6fb5d820) */
 export function decode0x7FPartyMemberState(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x7F PartyMemberState', 10)
   const r = new ByteReader(pkt)
   r.u8() // 0x7F
   const isPlayer = r.u8()
@@ -235,6 +252,7 @@ export function encode0x7FPartyMemberPulse(params: {
 
 /** 0x8B PlayerPartyRelationship (6B, D2Client.dll 0x6fb5d800) */
 export function decode0x8BPlayerPartyRelation(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x8B PlayerPartyRelation', 6)
   const r = new ByteReader(pkt)
   r.u8() // 0x8B
   const unitId = r.u32LE()
@@ -259,6 +277,7 @@ export function encode0x8BPartyInvite(unitId: number, state: number): Uint8Array
 
 /** 0x8C RelationshipUpdate (11B, D2Client.dll 0x6fb5d7b0) */
 export function decode0x8CRelationshipUpdate(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x8C RelationshipUpdate', 11)
   const r = new ByteReader(pkt)
   r.u8() // 0x8C
   const unitId = r.u32LE()
@@ -290,6 +309,7 @@ export function encode0x8CPlayerRelation(
 
 /** 0x8D AssignPlayerToParty (7B, D2Client.dll 0x6fb5d780) */
 export function decode0x8DAssignPlayerToParty(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x8D AssignPlayerToParty', 7)
   const r = new ByteReader(pkt)
   r.u8() // 0x8D
   const unitId = r.u32LE()
@@ -313,8 +333,9 @@ export function encode0x8DAssignPlayerToParty(unitId: number, partyNumber: numbe
   return w.toUint8Array()
 }
 
-/** 0x8E CorpseAssign (10B, D2Client.dll 0x6fb5d130) */
+/** 0x8E CorpseAssign (10B, D2Client.dll 0x6fb5d130 -> 0x6fb4d760/0x6fb4d700) */
 export function decode0x8ECorpseAssign(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x8E CorpseAssign', 10)
   const r = new ByteReader(pkt)
   r.u8() // 0x8E
   const assign = r.u8()
@@ -322,19 +343,21 @@ export function decode0x8ECorpseAssign(pkt: Uint8Array): ServerEvent {
   const corpseId = r.u32LE()
   return {
     type: 'CorpseAssign',
+    source: 0x8e,
     assign,
     ownerId,
     corpseId,
   }
 }
 
-/** 0x90 PartyMemberMapPos (13B, D2Client.dll 0x6fb5d220) */
+/** 0x90 PartyMemberMapPos (13B, D2Client.dll 0x6fb5d220: i32 x @5, i32 y @9) */
 export function decode0x90PartyMemberPos(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x90 PartyMemberMapPos', 13)
   const r = new ByteReader(pkt)
   r.u8() // 0x90
   const unitId = r.u32LE()
-  const x = r.u32LE()
-  const y = r.u32LE()
+  const x = r.i32LE()
+  const y = r.i32LE()
   return {
     type: 'Party',
     kind: 'memberPos',

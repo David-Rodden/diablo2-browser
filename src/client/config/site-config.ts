@@ -12,7 +12,7 @@
  * 3. Default: `{ singlePlayerEnabled: false }`.
  */
 
-export type SinglePlayerBackendConfig = 'legacy' | 'd2kern-113c'
+export type SinglePlayerBackendConfig = 'd2kern-113c'
 
 export interface SiteConfig {
   readonly singlePlayerEnabled: boolean
@@ -45,15 +45,23 @@ export function parseSinglePlayerFlag(raw: unknown): boolean | undefined {
 }
 
 /**
- * Parses an explicit Single-Player backend mode (`'legacy'` or `'d2kern-113c'`).
- * Returns `undefined` when omitted or unrecognized.
+ * Parses an explicit Single-Player backend mode (`'d2kern-113c'`).
+ * Returns `undefined` when omitted or empty; throws an explicit `Error` for retired `'legacy'`
+ * or any other unsupported backend value.
  */
 export function parseSinglePlayerBackend(raw: unknown): SinglePlayerBackendConfig | undefined {
-  if (typeof raw !== 'string') return undefined
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'string') {
+    throw new Error(
+      `Unsupported singlePlayerBackend "${String(raw)}": legacy server has been retired; only "d2kern-113c" is supported`,
+    )
+  }
   const norm = raw.trim().toLowerCase()
+  if (norm === '') return undefined
   if (norm === 'd2kern-113c' || norm === 'd2kern') return 'd2kern-113c'
-  if (norm === 'legacy') return 'legacy'
-  return undefined
+  throw new Error(
+    `Unsupported singlePlayerBackend "${raw.trim()}": legacy server has been retired; only "d2kern-113c" is supported`,
+  )
 }
 
 function readBuildEnvSinglePlayerFlag(): unknown {
@@ -106,21 +114,25 @@ export async function loadSiteConfig(options?: LoadSiteConfigOptions): Promise<S
   }
 
   const url = options?.configUrl ?? './site-config.json'
+  let data: unknown
+  let hasRemotePayload = false
   try {
     const res = await fetchImpl(url, { cache: 'no-store' })
     if (res.ok && res.status === 200) {
-      const data = (await res.json()) as unknown
-      if (data && typeof data === 'object' && !Array.isArray(data)) {
-        const obj = data as Record<string, unknown>
-        const remoteFlag = parseSinglePlayerFlag(obj.singlePlayerEnabled)
-        const remoteBackend = parseSinglePlayerBackend(obj.singlePlayerBackend) ?? fallbackBackend
-        if (remoteFlag !== undefined) {
-          return buildResult(remoteFlag, remoteBackend)
-        }
-      }
+      data = (await res.json()) as unknown
+      hasRemotePayload = true
     }
   } catch {
     // Network / JSON errors fail closed to fallbackFlag (false by default)
+  }
+
+  if (hasRemotePayload && data && typeof data === 'object' && !Array.isArray(data)) {
+    const obj = data as Record<string, unknown>
+    const remoteFlag = parseSinglePlayerFlag(obj.singlePlayerEnabled)
+    const remoteBackend = parseSinglePlayerBackend(obj.singlePlayerBackend) ?? fallbackBackend
+    if (remoteFlag !== undefined) {
+      return buildResult(remoteFlag, remoteBackend)
+    }
   }
 
   return buildResult(fallbackFlag, fallbackBackend)

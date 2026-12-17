@@ -15,9 +15,19 @@ export function encodeC2sNpcInit(target: UnitRef): Uint8Array {
   return validateC2sPacket(w.toUint8Array())
 }
 
-/** 0x30 TerminateEntityChat (9B): u8 0x30 | u32 unitType (1) | u32 npcId */
+/**
+ * 0x30 TerminateEntityChat (9B): u8 0x30 | u32 unitTypeOrActionType | u32 npcId.
+ * Note: on S2C 0x28 unit lookup miss (`D2Client.dll 0x6fafb923..0x6fafb93f`), D2Client writes
+ * `u32(pkt[6])` (the 0x28 `nActionType`/`timer` byte, 0..255) into bytes `1..4`, so numeric
+ * `target.unitType` values are emitted verbatim without clamping to unit types `0..5`.
+ */
 export function encodeC2sNpcCancel(target: UnitRef | number): Uint8Array {
-  const unitType = typeof target === 'number' ? 1 : unitTypeToId(target.unitType)
+  const unitType =
+    typeof target === 'number'
+      ? 1
+      : typeof target.unitType === 'number'
+        ? target.unitType >>> 0
+        : unitTypeToId(target.unitType)
   const id = typeof target === 'number' ? target : target.id
   const w = new ByteWriter(9)
   w.u8(0x30)
