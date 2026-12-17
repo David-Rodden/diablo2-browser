@@ -42,10 +42,10 @@ import {
   UNIT_SendFullUnitSyncToClient113c,
   UNIT_SendGfxStatesBitstreamToClient113c,
   UNIT_SyncStateAndStatsToClient113c,
-} from '../../../src/d2kern-113c/game/boot-init-gap-a-113c.ts';
-import { EVENT_InitTimerQueue113c, EVENT_SetEventFull113c } from '../../../src/d2kern-113c/game/timer-wheel.ts';
-import { D2EventStrc, D2GameStrc, D2TimerStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/game/boot-init-gap-a-113c.ts';
+import { EVENT_InitTimerQueue113c, EVENT_SetEventFull113c } from '../../../src/server/game/timer-wheel.ts';
+import { D2EventStrc, D2GameStrc, D2TimerStrc } from '../../../src/server/mem/layout.generated.ts';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 describe('K1R14-LaneJ2: D2Game.dll Boot/Init & Event/Sync Coverage Gap Closure Part 1 (36 VAs)', () => {
   it('verifies OBJECT_CheckRespawnOrPortalInRoom113c (0x6FC2BD10) & OBJECT_SetAnimMode2Wrapper113c (0x6FC4E750)', () => {

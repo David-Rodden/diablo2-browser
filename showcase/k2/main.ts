@@ -11,6 +11,7 @@
  * from repo files and live kernel replays, so the page stays correct as the gap closes.
  */
 
+import { renderKNavStripHtml } from '../shared/k-nav.ts'
 import { fetchJson, fmtInt, fmtPct, type K2GapResponse, type K2OverviewResponse, type K2ZoneController } from './types.ts'
 import { mountZone1Replay } from './zone1-replay.ts'
 import { mountZone2Gap } from './zone2-gap.ts'
@@ -34,7 +35,7 @@ const ZONES: readonly ZoneMeta[] = [
     indexLabel: 'ZONE 01',
     navTitle: '五场景锁步回放器',
     navSub: '逐帧 / 逐通道 分歧状态',
-    headerTitle: 'Zone 1 · K1/K2 Lockstep Replay (1.13c DLL golden trace vs TS src/d2kern-113c)',
+    headerTitle: 'Zone 1 · K1/K2 Lockstep Replay (1.13c DLL golden trace vs TS src/server)',
     headerSub:
       '服务端实时启动内核，从 F2 快照逐帧步进并与原版 DLL 黄金轨迹做 strict 比对；每帧每个通道独立判定。',
   },
@@ -108,9 +109,11 @@ export function mountK2ShowcaseApp(root: HTMLElement): void {
           </div>
         </div>
 
+        ${renderKNavStripHtml('K2', 'k2')}
+
         <div class="k2-sidebar-links">
-          <a href="/k1-showcase.html" class="k2-btn k2-btn--block">K1 展厅 (D2Common)</a>
           <a href="/" class="k2-btn k2-btn--block">庇护之地门户 (Portal)</a>
+          <a href="/play.html" class="k2-btn k2-btn--block">进入完整游戏 (Play)</a>
         </div>
       </aside>
 

@@ -202,9 +202,15 @@ export interface LocalAreaWarp {
   readonly destAreaId: number
 }
 
+/** Plain-data packed 1.13c DRLG asset bundle (`drlg-bundle.json` text + `drlg-bundle.bin` bytes). */
+export interface LocalDrlgBundleData {
+  readonly manifestJson: string
+  readonly binData: Uint8Array
+}
+
 /**
  * Everything the local game server needs to bring one area online (collision, rooms, presets, warps,
- * spawn), built by the server-side area bootstrap resolver (`src/server/world/area-bootstrap.ts`).
+ * spawn), built by the server-side area bootstrap resolver (`src/server-host/area-bootstrap.ts`).
  */
 export interface LocalAreaBootstrap {
   readonly areaId: number
@@ -234,6 +240,8 @@ export interface LocalAreaBootstrap {
    * Absent when the level geometry carried no spawn capture.
    */
   readonly findActSpawnLocation?: ((nTileIndex: number, nUnitSize: number) => { x: number; y: number }) | undefined
+  /** Optional plain-data packed DS1/DT1 bundle so the 1.13c kernel executes multi-room DRLG directly. */
+  readonly drlgBundleData?: LocalDrlgBundleData | undefined
 }
 
 export type LocalAreaBootstrapResolver = (params: {
@@ -310,6 +318,8 @@ export interface LocalAreaLevelGeometry {
   readonly warps: readonly LocalAreaLevelWarp[]
   /** `DUNGEON_FindActSpawnLocationEx` inputs (special tiles, rooms, level seed). */
   readonly actSpawn?: LocalAreaActSpawn | undefined
+  /** Optional plain-data packed DS1/DT1 bundle so the 1.13c kernel executes multi-room DRLG directly. */
+  readonly drlgBundleData?: LocalDrlgBundleData | undefined
 }
 
 export interface LocalAreaLevelRequest {
@@ -322,8 +332,8 @@ export interface LocalAreaLevelRequest {
 /** Builds the DRLG geometry of a level; `null` when the level cannot be built (map assets not loaded). */
 export type LocalAreaLevelSource = (request: LocalAreaLevelRequest) => LocalAreaLevelGeometry | null
 
-/** Runtime backend mode for Single-Player / local game server sessions (`'legacy'` TS GameInstance vs `'d2kern-113c'` ByteStream + D2gsAdapter kernel bridge). */
-export type SinglePlayerBackendMode = 'legacy' | 'd2kern-113c'
+/** Runtime backend mode for Single-Player / local game server sessions (`'d2kern-113c'` ByteStream + D2gsAdapter kernel bridge). */
+export type SinglePlayerBackendMode = 'd2kern-113c'
 
 export interface LobbyEnterGameTarget {
   readonly mode?: 'local' | 'd2gs' | 'ts' | 'single' | 'create' | 'join' | undefined
@@ -344,6 +354,11 @@ export interface LobbyEnterGameTarget {
   readonly gameHash?: number | undefined
   /** Single Player: DRLG host the local game server builds areas from (server-side area bootstrap). */
   readonly areaLevelSource?: LocalAreaLevelSource | undefined
+  /**
+   * Single Player (`d2kern-113c` backend only): passively record the whole game from frame `0`
+   * for Oracle scenario / `.d2cap` export (`#2037`). Default `false` (no recording).
+   */
+  readonly recordPlay?: boolean | undefined
 }
 
 export interface LobbyProvider {
@@ -383,7 +398,7 @@ export interface LobbyProvider {
   /** Session-scoped `/players N` (`1..8`) override persisted across consecutive games (`D2Game.dll` `0x6FD31C1C`). */
   getPersistedPlayersX?(): number | undefined
   setPersistedPlayersX?(value: number | undefined): void
-  /** Active Single-Player server backend (`'legacy'` vs `'d2kern-113c'`). */
+  /** Active Single-Player server backend (`'d2kern-113c'`). */
   getBackend?(): SinglePlayerBackendMode
   setBackend?(mode: SinglePlayerBackendMode): void
 }
@@ -438,7 +453,7 @@ export function getLocalServerFactory(): LocalServerFactory | null {
 
 export function createLocalServerSession(options?: LocalServerOptions): LocalServerSessionHandle {
   if (!registeredLocalServerFactory) {
-    throw new Error('No LocalServerFactory registered; import src/server/loopback-adapter.ts or call registerLocalServerFactory() first.')
+    throw new Error('No LocalServerFactory registered; import src/server-host/loopback-adapter.ts or call registerLocalServerFactory() first.')
   }
   return registeredLocalServerFactory(options)
 }

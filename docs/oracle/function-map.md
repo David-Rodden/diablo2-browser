@@ -1,4 +1,4 @@
-# Function Map — D2Game / D2Common 1.13c → TS server (draft)
+# Function Map — D2Game / D2Common 1.13c → TS server
 
 Status legend: **diff-verified** = covered by a real-DLL differential suite or oracle golden scenario with
 no divergence in the relevant columns; **ported** = implemented in `src/d2kern-113c/`, awaiting direct
@@ -12,21 +12,22 @@ metric is the share of rows in **diff-verified**.
 
 > **Manifest Status Accounting (`manifest-113c.json` / `src/d2kern-113c/`)**: `manifest-113c.json` binds
 > the **`4,810` reachable `D2Game.dll` (`3,331`) + `D2Common.dll` (`1,479`)** room-tick/packet closure
-> functions (`4,626` Tarjan SCCs across `31` topological layers `0..30`, `45` binary-verified dispatch
+> functions (`4,285` Tarjan SCCs across `37` topological layers `0..36`, `45` binary-verified dispatch
 > tables, `49` pruned host/CRT/Realm targets, `721` `D2Game` + `880` `D2Common` outside closure) strictly
 > 1-to-1 against `src/d2kern-113c/**/*.ts`: **`4,810` `diff-verified` (`100.00%`) + `0` `ported` (`0.00%`) =
 > `4,810` implemented closure functions** (`0` `unported`, **`0` unblocked `ready`** = `0`
 > `readyPureLeaf` + `0` `readyHostImport` + `0` `readyInternalComposite`). Startup `.bin` loaders
 > (`0x6FDC3330`, `0x6FDB0A80`), outer loop / standalone persistent-event wrappers (`0x6FC4E460`,
 > `0x6FCAE940`, `0x6FCAE960`), and the external 11-slot `D2Net.dll` IAT boundary
-> (`0x6FD18B48..0x6FD18B70`) sit outside the room-tick closure. Earlier rows mapped only to legacy
-> `src/server/`, `src/client/`, or `src/common/` modules (`52` closure functions) remain
-> `status: "unported"` in `manifest-113c.json` with `legacyRef` metadata until ported into
-> `src/d2kern-113c/`.
+> (`0x6FD18B48..0x6FD18B70`) sit outside the room-tick closure. Historical non-kernel rows below
+> (`src/server/`, `src/client/`, `src/common/`) are retained for P4/P5 provenance only (`0` `legacyRef`
+> entries remain in `manifest-113c.json`; all `4,810` closure functions are bound 1-to-1 in
+> `src/d2kern-113c/`).
 
-Golden scenarios: 13 (`a1-town-walk`, `a1-bloodmoor-melee` and the 11 `p52-*` combat scenarios; ratchet in
-`tests/fixtures/oracle/golden/parity-baseline.json`). Rows that say "all 10 scenarios" are from P4 and
-still hold for the 13 scenarios.
+Golden recordings: 53 (`*.oracle.ndjson.gz` under `tests/fixtures/oracle/`: `14` legacy `golden/`
+recordings including `parity-baseline.json`, `5` `k4/` quest recordings, and `34` `k6*` longitudinal
+recordings [`7` `k6`, `8` `k6-s2`, `3` `k6-s2c`, `8` `k6-s3`, `8` `k6-s4`]; scenario-only coverage is audited by
+`tools/oracle/k6/audit-dll-coverage.py`). Historical P4/P5 rows below note earlier 10- and 13-scenario pilot cohorts.
 
 ## Engine core
 
@@ -129,6 +130,6 @@ generated from `manifest-113c.json` by `tools/oracle/callgraph/sync-gates.py` an
 | D2Game `0x6FCAE420`, `0x6FCAE630`, `0x6FCAE540`, `0x6FCAE680`, `0x6FCAE6F0`, `0x6FD02240`, `0x6FCAE810`, `0x6FCAEA80`, `0x6FCAE880`, `0x6FCAE8C0`, `0x6FCAE900`, `0x6FCAE490`, `0x6FCAF070` | 64-slot partitioned `D2TimerStrc` (`0xA20`), `0x7088` chunk pool (`600` nodes), `fFlags & 0x01/0x08` re-entrant delete guard, `MONSTER_SetUninterruptableAndClearAiEvents` (`state 0x36` & `0x5C`), `EVENT_SetPersistentEvent`, `EVENT_SetEvent`, `EVENT_RemoveUnitEvents`, `EVENT_DeleteEventByType` (`nType` `+0x00` & `pfnHandler` `+0x2C`), `EVENT_DeleteEventByArg14` (`nType` `+0x00` & `dwArg14` `+0x14`), `EVENT_GetNextEventFrame`, `EVENT_UpdateTimers` (`2->0->1->3->4`) | `EVENT_AllocChunk113c`, `EVENT_InitTimerQueue113c`, `EVENT_AllocNodeWithGrowth113c`, `EVENT_CreateNodeWithGrowth113c`, `EVENT_FreeNode113c`, `MONSTER_RefreshAiEvent113c`, `EVENT_SetPersistentEventFull113c`, `EVENT_SetEventFull113c`, `EVENT_RemoveUnitEvents113c`, `EVENT_DeleteEventByType113c`, `EVENT_DeleteEventByArg14_113c`, `EVENT_GetNextEventFrame113c`, `EVENT_UpdateTimers113c` `src/d2kern-113c/game/timer-wheel.ts` | **diff-verified** (`eventwheel-113c.d2tv` `45,101` events + `94` `fnrec` + `kern-10k-diff.test.ts` `3,000` sequences) |
 | D2Game `0x6FC949A0`, `0x6FC95320`, `0x6FD00750`, `0x6FD00B40`, `0x6FC952E0`, `0x6FC952A0`, `0x6FCBD3B0`, `0x6FC969A0`, D2Common #10348 `0x6FD83920` | `MONSTER_GetModeEntry` (`0x6FD1A498` 21-row table + `0x6FC94A18` jump-table overrides), `MONSTER_ClearStepEvents`, `MONSTER_ClearModeEvents` (2-pass `type 0/1`), `MONSTER_RegisterContinuousModeEvent`, `MONSTER_Event0_ModeStep`, `MONSTER_Event1_ModeEnd`, `AI_RunMonsterAI`, `MONSTER_DispatchEvent` (`0..14`), `UNITS_ChangeAnimMode` | `MONSTER_GetModeEntry113c`, `MONSTER_ClearStepEvents113c`, `MONSTER_ClearModeEvents113c`, `MONSTER_RegisterContinuousModeEvent113c`, `MONSTER_Event0_ModeStep113c`, `MONSTER_Event1_ModeEnd113c`, `AI_RunMonsterAI113c`, `MONSTER_DispatchEvent113c`, `UNITS_ChangeAnimMode113c` `src/d2kern-113c/game/monster-events.ts` | **diff-verified** (`route2-replay-setevent.test.ts` `75` live `fnrec` snapshots + `kern-fallen-f790-f821.test.ts`) |
 | D2Game `0x6FCD08F0`, `0x6FD122C0`, `0x6FC95E10`, `0x6FC94F90`, `0x6FD12540`, `0x6FD12D80`, `0x6FCA3130`, `0x6FC96BF0`, `0x6FD01930`, `0x6FC97010`, `0x6FC96270`, `0x6FC96040`, `0x6FCFDE90`, `0x6FC99B10`, `0x6FC99A60`, `0x6FCFF7B0`, `0x6FC987C0`, `0x6FC4E050` | `UNITS_GetDistanceToCoordinates`, `AI_Stall`, `MONSTER_StartMode`, `MONSTER_StartMove`, `AI_ApproachTarget`, `AI_FleeFrom`, `AiFallen`, `MONSTER_EndToAiOrNeutral` (`0x6FD2F14C` inline AI), `MONSTER_StepPath`, `MONSTER_StepWalk`, `MONSTER_StartDeath` (`DT = 0`), `MONSTER_EndDeath` (`DT 0 -> DD 12`), `SUNITDMG_CheckToHit`, `PLAYER_Event3_RegenTick`, `PLAYER_Event11_PeriodicTick`, `SUNIT_ScheduleModeAnimEvents`, `PLAYER_StartModeAttackWithTarget`, `GAME_UpdateGameFrame` | `MONSTER_StartMode113c`, `MONSTER_StartDeath113c`, `MONSTER_EndDeath113c`, `MONSTER_EndToAiOrNeutral113c`, `MONSTER_StepPath113c`, `MONSTER_StepWalk113c`, `AiFallen113c`, `SUNITDMG_CheckToHit113c`, `stepFallenSliceFrame113c` `src/d2kern-113c/game/fallen-ai-113c.ts` | **diff-verified** (`kern-fallen-f790-f821.test.ts` `40/40` frames `F786..F825`: `ord`, `dmg`, `dwPrecisionX/Y`, `dwVelocity=1600`, `dwDeathRing[0]=12`) |
-| — | — | `src/d2kern-113c/` (0 remaining) | **ported** (`0` closure functions remaining in `src/d2kern-113c/`; `100.00%` function-level `diff-verified` in `manifest-113c.json`) |
+| — | — | `src/server/` (0 remaining) | **ported** (`0` closure functions remaining in `src/server/`; `100.00%` function-level `diff-verified` in `manifest-113c.json`) |
 | D2Net #10003, #10017, #10000, #10016, #10035, #10014, #10015, #10002, #10001, #10009, #10021 (11 IAT slots `0x6FD18B48..0x6FD18B70`) | Complete 11-slot `D2Game.dll -> D2Net.dll` IAT contract + `Fog.#10223` (`0x6FF6EE60`, bit-lengths `0x6FF7F210`) & `Fog.#10156` (`0x6FF5DA60`) | `D2NetPacketSink113c`, `dispatchD2NetIat113c`, `buildFogHuffmanCodes113c` `src/d2kern-113c/net/packet-sink.ts` | **diff-verified** (`tests/oracle/d2net-iat-113c.test.ts` `559`-packet real-DLL `Fog.#10223` + `D2Net.#10002` verification and `778` `--test-huffman` vectors; external DLL IAT boundary) |
 

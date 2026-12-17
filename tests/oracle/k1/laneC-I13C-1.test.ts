@@ -7,28 +7,28 @@ import {
   COLLISION_FindAdjacentUnitWithCallback113c,
   COLLISION_FindFreePosition113c,
   COLLISION_MoveUnitToRoomAndCoord113c,
-} from '../../../src/d2kern-113c/common/collision.ts';
-import { DRLG_CollectWarpAndSpecialRoomCenters113c } from '../../../src/d2kern-113c/common/drlg/drlg.ts';
+} from '../../../src/server/common/collision.ts';
+import { DRLG_CollectWarpAndSpecialRoomCenters113c } from '../../../src/server/common/drlg/drlg.ts';
 import {
   DRLGMAZE_FillAdjacentRoomsWithPreset113c,
   DRLGMAZE_PlaceOrReplaceSpecialRoomPreset113c,
   DRLGMAZE_SpawnAndAssignCornerRoomPresets113c,
   DRLGMAZE_SpawnCrossOrPairSpecialRooms113c,
   MAZE_CORNER_PRESET_BY_DIR_6FDE6CC8,
-} from '../../../src/d2kern-113c/common/drlg/maze.ts';
+} from '../../../src/server/common/drlg/maze.ts';
 import {
   DRLGROOMTILE_AllocLevelWarpPresetUnit113c,
   DRLGROOMTILE_RasterizeOutdoorRoadsToPreset113c,
   DRLGROOMTILE_SpawnWarpPresetUnit113c,
   WARP_TILE_PRESET_UNIT_6FDDBF34,
-} from '../../../src/d2kern-113c/common/drlg/room-tile.ts';
+} from '../../../src/server/common/drlg/room-tile.ts';
 import {
   DUNGEON_AddClientToRoom113c,
   DUNGEON_CanFreeActiveRoom113c,
   DUNGEON_RemoveClientFromRoom113c,
-} from '../../../src/d2kern-113c/common/dungeon.ts';
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/dungeon.ts';
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;

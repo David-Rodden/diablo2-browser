@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   GDW_BITMASKS_IAT_VA_113C,
   SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/skills.ts'
-import { STATLIST_CreateEx113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import * as w6b1Exports from '../../../src/d2kern-113c/game/k2-w6b1-113c.ts'
+} from '../../../src/server/common/skills.ts'
+import { STATLIST_CreateEx113c } from '../../../src/server/common/statlist.ts'
+import * as w6b1Exports from '../../../src/server/game/k2-w6b1-113c.ts'
 import {
   ACT1Q4_RandomizeCairnStonesOrder_6FC833C0_113c,
   ACT1Q5_StatusFilter_6FC85500_113c,
@@ -51,14 +51,14 @@ import {
   SKILLS_SrvSt_PrepareMultiTargetRangedVolley_6FC6C870_113c,
   SKILLS_SrvSt_ValidateTargetMonsterCorpse_6FC6ED60_113c,
   STORM_TSHashTableCheckChainAndGrow_6FC221D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b1-113c.ts'
+} from '../../../src/server/game/k2-w6b1-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function setupTestMem() {
   const m = new SparseMemory113c()

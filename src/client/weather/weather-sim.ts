@@ -516,6 +516,18 @@ export class WeatherSim {
   }
 
   /**
+   * WeatherFree (`D2Client.dll 0x6fb30220`, called by `S2C 0x05 UnloadDone 0x6fb5cb70`):
+   * frees the active act's weather particle/splash/bubble pools and marks weather unloaded until the next
+   * `LoadWeather` (`0x03 LoadAct`).
+   */
+  unloadWeather(): void {
+    this.particles.clearAll()
+    this.splashes.clearAll()
+    this.bubbles.clearAll()
+    this.loaded = false
+  }
+
+  /**
    * ForceLightning(0) 0x6fb301f0, from skill fn #84 (Thunder Storm, push 0 @0x6fb24444, call
    * 0x6fb24445). No `loaded` requirement: vanilla has none, the state just waits for the driver.
    */

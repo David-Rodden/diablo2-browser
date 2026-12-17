@@ -26,14 +26,14 @@
  */
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { UNIT_ITEM, UNIT_MONSTER, UNIT_PLAYER, UNITS_GetX113c } from '../../../src/d2kern-113c/common/unit.ts'
+import { UNIT_ITEM, UNIT_MONSTER, UNIT_PLAYER, UNITS_GetX113c } from '../../../src/server/common/unit.ts'
 import {
   ITEMS_CheckNotBrokenOrUnequipping113c,
   SKILLS_GetFlags113c,
   STATLIST_FindSubListByStateAndFlags113c,
   UNITS_CanDualWield113c,
-} from '../../../src/d2kern-113c/game/fallen-ai-113c.ts'
-import { D2StatListExStrc, D2StatListStrc, D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/game/fallen-ai-113c.ts'
+import { D2StatListExStrc, D2StatListStrc, D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
 import {
   expectFnFixtureMatches113c,
   expectMutantsKilled113c,

@@ -40,11 +40,13 @@ describe('#1654 S2C 0x22 playerbody skip byte and 0x21 padding', () => {
     expect((decode0x21UpdateSkill(p) as any).flag).toBe(1)
   })
 
-  it('the world applier keeps the previous charge count when the packet is skipped', () => {
+  it('the world applier keeps the previous native skill quantity when the packet is skipped', () => {
     const w = new ClientWorld() as any
+    w.apply({ type: 'UnitAssign', unitType: 0, id: 7, classId: 0, x: 5000, y: 5000, isSelf: true })
     w.apply(decode0x22UpdateSkillStatus(pkt22({ id: 7, skill: 220, qty: 5, skip: 0 })))
-    expect(w._self.skillCharges.get(220)).toBe(5)
+    expect(w._self.skillQuantities.get(220)).toBe(5)
+    expect(w._self.skillCharges.has(220)).toBe(false)
     w.apply(decode0x22UpdateSkillStatus(pkt22({ id: 7, skill: 220, qty: 0, skip: 1 })))
-    expect(w._self.skillCharges.get(220)).toBe(5)
+    expect(w._self.skillQuantities.get(220)).toBe(5)
   })
 })

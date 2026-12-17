@@ -1,6 +1,6 @@
 /*
  * Standalone MinGW real-DLL differential vector emitter for K1r4 Iteration 9 Lane B Part 2:
- * - Batch I9B-A (18 D2Common.dll v1.13c ItemTypes functions in src/d2kern-113c/common/items.ts)
+ * - Batch I9B-A (18 D2Common.dll v1.13c ItemTypes functions in src/server/common/items.ts)
  *
  * Loads the real Diablo II v1.13c Storm.dll, Fog.dll (image base 0x6FF50000) and D2Common.dll (image base
  * 0x6FD50000), stages deterministic synthetic records inside a scratch arena at 0x20000000, patches the

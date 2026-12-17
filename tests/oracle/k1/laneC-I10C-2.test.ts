@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts';
-import { COLLISION_MoveUnitCollisionMask113c } from '../../../src/d2kern-113c/common/collision.ts';
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts';
+import { COLLISION_MoveUnitCollisionMask113c } from '../../../src/server/common/collision.ts';
 import {
   PATH_AStar_ExpandNodeNeighbors113c,
   PATH_AStar_IsTargetReachableOrHasNoTargetUnit113c,
@@ -16,8 +16,8 @@ import {
   PATH_RaycastGridLineCollision113c,
   PATH_RemoveUnitCollisionFootprint113c,
   PATH_StopMovementAndSnapToTileCenter113c,
-} from '../../../src/d2kern-113c/common/path.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/path.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;

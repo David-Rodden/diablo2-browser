@@ -2,12 +2,12 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts'
 import {
   ITEMS_CanUseCharmInInventory113c,
   ITEMS_CheckRequirements113c,
   ITEMS_CraftModAddSockets113c,
-} from '../../../src/d2kern-113c/common/items.ts'
+} from '../../../src/server/common/items.ts'
 import {
   SKILLS_CheckSkillManaOrCharges113c,
   SKILLS_CheckUnitEquippedWeaponsMatchSkill113c,
@@ -15,9 +15,9 @@ import {
   SKILLS_GetSkillBonusLevel113c,
   SKILLS_GetSkillLevelByIdWithBonus113c,
   SKILLS_GetUnitSkillBonusBySkillId113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/skills.ts'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   DRLGOUTROOM_SpawnAct5BarricadeWallStrip113c,
   DRLGOUTROOM_SpawnAct5EdgeTransitions113c,
@@ -25,9 +25,9 @@ import {
   DRLGOUTROOM_SpawnHellAct5SpecialCorners113c,
   DRLGOUTROOM_TraceAndSpawnPlateauPerimeter113c,
   DRLGOUTROOM_TryUpgradeBorderPreset113c,
-} from '../../../src/d2kern-113c/tables/anim-tbls-113c.ts'
-import { DATATBLS_GetItemRatioTxtRecord113c } from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
-import { DRLGOUTWILD_SpawnRiverColumnAndBridge113c } from '../../../src/d2kern-113c/tables/field-tbls-113c.ts'
+} from '../../../src/server/tables/anim-tbls-113c.ts'
+import { DATATBLS_GetItemRatioTxtRecord113c } from '../../../src/server/tables/datatbls-113c.ts'
+import { DRLGOUTWILD_SpawnRiverColumnAndBridge113c } from '../../../src/server/tables/field-tbls-113c.ts'
 
 interface VectorRecord {
   va: string

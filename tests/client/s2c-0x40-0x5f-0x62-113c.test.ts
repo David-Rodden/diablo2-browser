@@ -12,8 +12,10 @@ describe('S2C 0x40 / 0x5F / 0x62 are applied (1.13c)', () => {
 
   it('0x5F stores pPlayerData+0x2C (D2Common #10073)', () => {
     const world = new ClientWorld()
+    world.apply({ type: 'UnitAssign', isSelf: true, unit: { unitType: 0, id: 1, classId: 1, x: 5000, y: 5000, lifePct: 128 } })
     world.apply(decodeD2gsS2cPacket(new Uint8Array([0x5f, 0x78, 0x56, 0x34, 0x12])))
     expect((world.self as { playerData2C?: number }).playerData2C).toBe(0x12345678)
+    expect(world.portalFlags).toBe(0x12345678)
   })
 
   it('0x62 type 1 ends the NPC interaction (D2Client.dll 0x6faf9370)', () => {

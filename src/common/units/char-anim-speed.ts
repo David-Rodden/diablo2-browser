@@ -33,6 +33,7 @@
 import { ANIMDATA_PLAYER_CLIPS_113C } from './char-anim-clips-113c.generated.ts'
 import { cltStAttackRate113c } from '../skills/clt-st-attackrate-113c.ts'
 import { RAW_ARMOR, RAW_WEAPONS } from '../data/canonical-drop-data.ts'
+import { isItemInactive113c } from '../items/item-types.ts'
 import { parseWeaponsTable, type WeaponBase, type WeaponTable } from '../items/weapons.ts'
 import { getMonsterPathRecord } from '../path/units.ts'
 import { getSkillAnimModes, resolveSkillSequenceFrame } from '../skills/skill-anim-modes.ts'
@@ -821,6 +822,8 @@ export interface EquippedItemLike {
   readonly equipSlot?: number | undefined
   readonly bodyLoc?: number | undefined
   readonly broken?: boolean | undefined
+  readonly rawFlags?: number | undefined
+  readonly flags?: unknown
   readonly inSocket?: boolean | undefined
   readonly stats?: readonly EquippedItemStatLike[] | undefined
   readonly runewordStats?: readonly EquippedItemStatLike[] | undefined
@@ -831,6 +834,7 @@ export interface EquippedItemLike {
 
 export interface StatListReaderLike {
   get(statId: number, param?: number): number
+  getBase?(statId: number, param?: number): number
   has?(statId: number, param?: number): boolean
 }
 
@@ -848,7 +852,7 @@ export function resolveEquippedWeaponWsm(
   let fallbackWsm: number | undefined
 
   for (const item of equipment) {
-    if (!item || item.broken || item.inSocket) continue
+    if (!item || isItemInactive113c(item) || item.inSocket) continue
     const weapon = resolveWeaponBase113c(item.code)
     if (!weapon) continue
     const slot = item.equippedSlot ?? item.equipSlot ?? item.bodyLoc ?? 0
@@ -910,7 +914,7 @@ export function resolveCharacterStatTotal(
   const visitedIds = new Set<number>()
 
   const addFromItem = (item: EquippedItemLike, includeRuneword: boolean): void => {
-    if (!item || item.broken) return
+    if (!item || isItemInactive113c(item)) return
     if (item.id !== undefined) {
       if (visitedIds.has(item.id)) return
       visitedIds.add(item.id)
@@ -923,7 +927,7 @@ export function resolveCharacterStatTotal(
 
   if (sources.equipment) {
     for (const item of sources.equipment) {
-      if (!item || item.broken || item.inSocket) continue
+      if (!item || isItemInactive113c(item) || item.inSocket) continue
       addFromItem(item, true)
       if (item.id !== undefined && sources.sockets) {
         const children = sources.sockets.get(item.id)
@@ -1102,7 +1106,7 @@ export function resolvePrimaryWeaponWsm113c(
   let slot5Wsm: number | undefined
   let fallbackWsm: number | undefined
   for (const item of equipment) {
-    if (!item || item.broken || item.inSocket) continue
+    if (!item || isItemInactive113c(item) || item.inSocket) continue
     const weapon = resolveWeaponBase113c(item.code)
     if (!weapon) continue
     const slot = item.equippedSlot ?? item.equipSlot ?? item.bodyLoc ?? 0
@@ -1131,7 +1135,7 @@ export function resolvePrimaryWeaponIas113c(sources: {
   let slot5Item: EquippedItemLike | undefined
   let fallbackItem: EquippedItemLike | undefined
   for (const item of sources.equipment) {
-    if (!item || item.broken || item.inSocket) continue
+    if (!item || isItemInactive113c(item) || item.inSocket) continue
     const weapon = resolveWeaponBase113c(item.code)
     if (!weapon) continue
     const slot = item.equippedSlot ?? item.equipSlot ?? item.bodyLoc ?? 0
@@ -1148,7 +1152,7 @@ export function resolvePrimaryWeaponIas113c(sources: {
     const children = sources.sockets.get(primary.id)
     if (children) {
       for (const child of children) {
-        if (!child || child.broken) continue
+        if (!child || isItemInactive113c(child)) continue
         total += sumItemStatList(child.stats, STAT_FASTERATTACKRATE)
       }
     }
@@ -1310,7 +1314,7 @@ export function resolveEquippedWeaponClass(
     let fallbackWeapon: WeaponBase | undefined
     let hasNonWeaponHandItem = false
     for (const item of equipment) {
-      if (!item || item.broken || item.inSocket) continue
+      if (!item || isItemInactive113c(item) || item.inSocket) continue
       const slot = item.equippedSlot ?? item.equipSlot ?? item.bodyLoc ?? 0
       const w = resolveWeaponBase113c(item.code)
       if (!w) {
@@ -1405,7 +1409,21 @@ export function resolveCharacterAnimSpeedParams(
 
   const fcr = resolveCharacterStatTotal(STAT_FASTERCASTRATE, normalizedSources)
   const itemIas = resolveCharacterStatTotal(STAT_FASTERATTACKRATE, normalizedSources)
-  const skillIas = resolveCharacterStatTotal(STAT_SKILL_IAS, normalizedSources)
+  // D2Client.dll 0x6fac9252 initializes player base STAT_ATTACKRATE (68) = 100 on creation (0x59);
+  // strip the 100 base per source before picking unit vs self so untouched base 100 contributes 0,
+  // a -100 slow debuff (total 0 with base 100) still yields -100, and selfStats deltas are not shadowed.
+  const unitVal68 = normalizedSources.unitStats?.get(STAT_SKILL_IAS) ?? 0
+  const unitBase68 = normalizedSources.unitStats?.getBase?.(STAT_SKILL_IAS)
+  const unitDelta68 = unitBase68 === 100 ? unitVal68 - 100 : unitVal68
+  const selfVal68 = normalizedSources.selfStats?.get(STAT_SKILL_IAS) ?? 0
+  const selfBase68 = normalizedSources.selfStats?.getBase?.(STAT_SKILL_IAS)
+  const selfDelta68 = selfBase68 === 100 ? selfVal68 - 100 : selfVal68
+  const equipOnlySkillIas = resolveCharacterStatTotal(STAT_SKILL_IAS, {
+    equipment: normalizedSources.equipment,
+    sockets: normalizedSources.sockets,
+    setBonusStats: normalizedSources.setBonusStats,
+  })
+  const skillIas = (unitDelta68 !== 0 ? unitDelta68 : selfDelta68) + equipOnlySkillIas
   const fhr = resolveCharacterStatTotal(STAT_FASTERHITRECOVERY, normalizedSources)
   const fbr = resolveCharacterStatTotal(STAT_FASTERBLOCKRATE, normalizedSources)
   const weaponWsm =
@@ -1510,7 +1528,7 @@ export function resolveCharacterAnimSpeedParams(
       Boolean(sources.weaponCode) ||
       Boolean(
         equipmentList?.some(
-          (it) => it && !it.broken && !it.inSocket && Boolean(resolveWeaponBase113c(it.code)),
+          (it) => it && !isItemInactive113c(it) && !it.inSocket && Boolean(resolveWeaponBase113c(it.code)),
         ),
       )
     const weaponDelay = computeShapeshiftWeaponDelay113c(
@@ -1544,24 +1562,45 @@ export function resolveCharacterAnimSpeedParams(
     let armorSpeedPenalty = 0
     if (equipmentList) {
       for (const item of equipmentList) {
-        if (!item || item.broken || item.inSocket) continue
+        if (!item || isItemInactive113c(item) || item.inSocket) continue
         armorSpeedPenalty += resolveArmorSpeed113c(item.code)
       }
     }
     const explicitStat67 = sources.stat67VelocityPercent
-    const stat67 =
-      explicitStat67 !== undefined && explicitStat67 !== null && Math.trunc(explicitStat67) !== 0
-        ? Math.trunc(explicitStat67)
-        : normalizedSources.unitStats && normalizedSources.unitStats.get(STAT_VELOCITYPERCENT) !== 0
-          ? normalizedSources.unitStats.get(STAT_VELOCITYPERCENT)
-          : normalizedSources.selfStats && normalizedSources.selfStats.get(STAT_VELOCITYPERCENT) !== 0
-            ? normalizedSources.selfStats.get(STAT_VELOCITYPERCENT)
-            : undefined
+    const unitStat67 = normalizedSources.unitStats?.get(STAT_VELOCITYPERCENT) ?? 0
+    const unitBase67 = normalizedSources.unitStats?.getBase?.(STAT_VELOCITYPERCENT)
+    const selfStat67 = normalizedSources.selfStats?.get(STAT_VELOCITYPERCENT) ?? 0
+    const selfBase67 = normalizedSources.selfStats?.getBase?.(STAT_VELOCITYPERCENT)
+    // D2Client.dll 0x6fac925e initializes base STAT_VELOCITYPERCENT (67) = 100 on player creation;
+    // when stat 67 holds the 100 base (plus optional state-list deltas, incl. total=0 => -100 slow),
+    // feed the delta into skillVelocityPercent so run (+50%), armor penalty, passive speed, and
+    // selfStats deltas all compose cleanly without shadowing.
+    let stat67: number | undefined
+    let stateVelDelta = 0
+    if (explicitStat67 !== undefined && explicitStat67 !== null && Math.trunc(explicitStat67) !== 0) {
+      stat67 = Math.trunc(explicitStat67)
+    } else if (unitBase67 === 100) {
+      const unitDelta67 = unitStat67 - 100
+      if (unitDelta67 !== 0) {
+        stateVelDelta = unitDelta67
+      } else if (selfBase67 === 100) {
+        stateVelDelta = selfStat67 - 100
+      } else if (selfStat67 !== 0) {
+        stat67 = selfStat67
+      }
+    } else if (unitStat67 !== 0) {
+      stat67 = unitStat67
+    } else if (selfBase67 === 100) {
+      stateVelDelta = selfStat67 - 100
+    } else if (selfStat67 !== 0) {
+      stat67 = selfStat67
+    }
+    const combinedSkillVel = (sources.skillVelocityPercent ?? 0) + stateVelDelta
     const velocityPercent = computeMoveVelocityPercent113c({
       stat67,
       itemFrw,
       armorSpeedPenalty,
-      skillVelocityPercent: sources.skillVelocityPercent ?? undefined,
+      skillVelocityPercent: combinedSkillVel !== 0 ? combinedSkillVel : undefined,
       running: clipKey === 'rn',
     })
     const stepSpeed256 = computeLocomotionStepSpeed256(locomotionBaseSpeed, velocityPercent)

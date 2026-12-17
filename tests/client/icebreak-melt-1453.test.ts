@@ -8,7 +8,10 @@ import {
 import { CANONICAL_113C_MISSILES } from '../../src/common/skills/missiles-data.ts'
 import { MISSILE_METAS } from '../../src/client/render/missiles-meta.ts'
 import { ClientWorld } from '../../src/client/world/client-world.ts'
-import { GameInstance } from '../../src/server/engine/game-instance.ts'
+import { STATES_CheckState113c } from '../../src/server/common/statlist.ts'
+import { D2UnitStrc } from '../../src/server/mem/layout.generated.ts'
+import { encodeC2sSkillOnUnit, type ServerEvent } from '../../src/netproto/index.ts'
+import { D2gsKernelBridge113c } from '../../src/server-host/d2gs-kernel-bridge-113c.ts'
 
 function assignMonster(world: ClientWorld, id: number, states: number[]): void {
   world.applyEvent({
@@ -154,65 +157,139 @@ describe('Issue #1453: frozen monster shatter -> icebreak melt (MissCltHitFunc 3
     expect(dirs.size).toBe(4)
   })
 
-  it('GameInstance broadcasts shatter state before UnitMode(12) when a freezing skill (#45 Ice Blast) kills a monster', () => {
-    const server = new GameInstance({ areaId: 2, seed: 42 }) as any
-    const playerId = server.connectPlayer({
-      charName: 'FrostSorc',
-      classId: 1,
-      level: 30,
+  it('D2gsKernelBridge113c broadcasts freeze state (#1, S2C 0xA7) before UnitMode(12) when Ice Blast (#45) kills a monster and replays shatter -> melt in ClientWorld', () => {
+    // 1. One-shot lethal Ice Blast (#45) on an unfrozen monster (5 HP):
+    //    D2Game emits S2C 0x69 (cmd=8, MONMODE_DEATH=0) + S2C 0xA7 (StateSet state=1 FREEZE) on the
+    //    killing frame, followed by S2C 0x69 (cmd=9, MONMODE_DEAD=12) once DT finishes.
+    //    With 1.13c D2Client per-unit FIFO deferral (deferUnitPackets113c=true, 0x6fb5ce20 -> 0x6fadb1e0),
+    //    same-frame S2C 0xA7 applies before 0x69 drains, suppressing the corpse and spawning shatter -> melt.
+    const bridge1 = new D2gsKernelBridge113c({
       areaId: 2,
-      x: 100,
-      y: 100,
-      skills: { 45: 10 },
+      initSeed: 42,
+      spawnX: 5560,
+      spawnY: 5920,
+      initialPlayerStats: { 8: 200 << 8, 9: 200 << 8, 12: 30 },
+      initialSkillLevels: { 39: 1, 45: 10 },
+      initialRightSkill: 45,
     })
-    const monsterId = server.spawnMonster({
-      defId: 'zombie1',
-      areaId: 2,
-      x: 102,
-      y: 100,
+    const allEvents1: ServerEvent[] = []
+    const frameEvents1: ServerEvent[] = []
+    const conn1 = bridge1.connectD2gsAdapter({
+      defaultCharName: 'FrostSorc',
+      defaultCharClass: 1,
+      onEvent: ev => {
+        allEvents1.push(ev)
+        frameEvents1.push(ev)
+      },
+    })
+    const { pMonster: pMon1, unitId: monId1 } = bridge1.createKernelMonsterInRoom({
+      classId: 5, // zombie1
+      x: 5563,
+      y: 5920,
       hp: 5,
       maxHp: 5,
     })
-    server.drainPlayerEvents(playerId)
-    // Lethal Ice Blast (#45, srvdofunc=18 freezing skill) hit on an unfrozen monster
-    server.finishMonsterDamage(
-      server.players.get(playerId),
-      server.monsters.get(monsterId),
-      50,
-      45,
-      'cold',
-    )
-    const monster = server.monsters.get(monsterId)
-    expect(monster.dead).toBe(true)
-    expect(monster.shattered).toBe(true)
-    expect(monster.states.has(1)).toBe(true)
+    bridge1.stepFrame()
+    allEvents1.length = 0
+    frameEvents1.length = 0
 
-    const events = server.drainPlayerEvents(playerId)
-    const stateIdx = events.findIndex(
-      (e: any) =>
-        e.type === 'UnitState' &&
-        e.unitType === 'monster' &&
-        (e.unitId === monsterId || e.id === monsterId) &&
-        (e.state === 1 || e.stateId === 1) &&
-        e.active === true,
-    )
-    const modeIdx = events.findIndex(
-      (e: any) =>
-        e.type === 'UnitMode' &&
-        (e.unitType === 'monster' || e.unitType === 1) &&
-        e.id === monsterId &&
-        e.mode === 12,
-    )
-    expect(stateIdx).toBeGreaterThanOrEqual(0)
-    expect(modeIdx).toBeGreaterThan(stateIdx)
+    const world1 = new ClientWorld()
+    world1.deferUnitPackets113c = true
+    assignMonster(world1, monId1, [])
 
-    // Replay into ClientWorld: corpse is suppressed and icebreak shard -> melt puddle spawns
-    const world = new ClientWorld()
-    assignMonster(world, monsterId, [])
-    for (const ev of events) world.applyEvent(ev)
-    expect(world.getUnit('monster', monsterId)!.corpseSuppressed).toBe(true)
+    bridge1.feedC2SPacket(
+      conn1.clientId,
+      encodeC2sSkillOnUnit('right', { unitType: 1, id: monId1 }, false, false),
+    )
+    let sawShard1 = false
+    for (let i = 0; i < 60; i++) {
+      bridge1.stepFrame()
+      for (const ev of frameEvents1.splice(0, frameEvents1.length)) world1.applyEvent(ev)
+      world1.tick(40)
+      if (missileKeys(world1).some(k => k === 'icebreaksmall' || k === 'icebreaklarge')) {
+        sawShard1 = true
+      }
+      if ((bridge1.m.get(pMon1, D2UnitStrc.dwAnimMode) >>> 0) === 12) break
+    }
+    expect(bridge1.m.get(pMon1, D2UnitStrc.dwAnimMode) >>> 0).toBe(12)
+    expect(STATES_CheckState113c(bridge1.m, pMon1, 1) !== 0).toBe(true)
+
+    const isFreezeStateEv = (e: ServerEvent, id: number): boolean =>
+      e.type === 'StateSet' &&
+      (e.unit.unitType === 1 || e.unit.unitType === 'monster') &&
+      e.unit.id === id &&
+      e.state === 1
+    const isModeEv = (e: ServerEvent, id: number, mode: number): boolean =>
+      e.type === 'UnitMode' &&
+      (e.unitType === 1 || e.unitType === 'monster') &&
+      e.id === id &&
+      e.mode === mode
+
+    const stateIdx1 = allEvents1.findIndex(e => isFreezeStateEv(e, monId1))
+    const mode12Idx1 = allEvents1.findIndex(e => isModeEv(e, monId1, 12))
+    expect(stateIdx1).toBeGreaterThanOrEqual(0)
+    expect(mode12Idx1).toBeGreaterThan(stateIdx1)
+    expect(world1.getUnit('monster', monId1)!.corpseSuppressed).toBe(true)
+    expect(sawShard1).toBe(true)
+    for (let i = 0; i < 40; i++) world1.tick(40)
     expect(
-      missileKeys(world).some(k => k === 'icebreaksmall' || k === 'icebreaklarge'),
+      missileKeys(world1).some(k => k === 'icebreaksmallmelt' || k === 'icebreaklargemelt'),
+    ).toBe(true)
+
+    // 2. Two-shot Ice Blast (#45, 120 HP): hit 1 freezes (S2C 0xA7 state=1), hit 2 kills (0x69 mode=0 -> 12).
+    //    StateSet strictly precedes both mode=0 and mode=12, so immediate replay (deferUnitPackets113c=false) shatters.
+    const bridge2 = new D2gsKernelBridge113c({
+      areaId: 2,
+      initSeed: 42,
+      spawnX: 5560,
+      spawnY: 5920,
+      initialPlayerStats: { 8: 200 << 8, 9: 200 << 8, 12: 30 },
+      initialSkillLevels: { 39: 1, 45: 10 },
+      initialRightSkill: 45,
+    })
+    const events2: ServerEvent[] = []
+    const conn2 = bridge2.connectD2gsAdapter({
+      defaultCharName: 'FrostSorc2',
+      defaultCharClass: 1,
+      onEvent: ev => events2.push(ev),
+    })
+    const { pMonster: pMon2, unitId: monId2 } = bridge2.createKernelMonsterInRoom({
+      classId: 5,
+      x: 5563,
+      y: 5920,
+      hp: 120,
+      maxHp: 120,
+    })
+    bridge2.stepFrame()
+    events2.length = 0
+
+    bridge2.feedC2SPacket(
+      conn2.clientId,
+      encodeC2sSkillOnUnit('right', { unitType: 1, id: monId2 }, false, false),
+    )
+    for (let i = 0; i < 16; i++) bridge2.stepFrame()
+    expect(STATES_CheckState113c(bridge2.m, pMon2, 1) !== 0).toBe(true)
+
+    bridge2.feedC2SPacket(
+      conn2.clientId,
+      encodeC2sSkillOnUnit('right', { unitType: 1, id: monId2 }, false, false),
+    )
+    for (let i = 0; i < 45; i++) bridge2.stepFrame()
+    expect(bridge2.m.get(pMon2, D2UnitStrc.dwAnimMode) >>> 0).toBe(12)
+
+    const stateIdx2 = events2.findIndex(e => isFreezeStateEv(e, monId2))
+    const mode0Idx2 = events2.findIndex(e => isModeEv(e, monId2, 0))
+    const mode12Idx2 = events2.findIndex(e => isModeEv(e, monId2, 12))
+    expect(stateIdx2).toBeGreaterThanOrEqual(0)
+    expect(mode0Idx2).toBeGreaterThan(stateIdx2)
+    expect(mode12Idx2).toBeGreaterThan(mode0Idx2)
+
+    const world2 = new ClientWorld()
+    assignMonster(world2, monId2, [])
+    for (const ev of events2) world2.applyEvent(ev)
+    expect(world2.getUnit('monster', monId2)!.corpseSuppressed).toBe(true)
+    expect(
+      missileKeys(world2).some(k => k === 'icebreaksmall' || k === 'icebreaklarge'),
     ).toBe(true)
   })
 })

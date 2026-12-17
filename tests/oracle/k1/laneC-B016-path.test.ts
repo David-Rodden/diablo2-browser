@@ -25,8 +25,8 @@ import {
   PATH_SetTargetUnit113c,
   PATH_SetVelocity113c,
   PATH_UpdateOutOfRoomFlag113c,
-} from '../../../src/d2kern-113c/common/path.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/path.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..');
 const FIXTURE_PATH = path.join(REPO_ROOT, 'tests', 'fixtures', 'oracle', 'k1', 'laneC', 'b016-vectors.ndjson');

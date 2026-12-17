@@ -1,16 +1,16 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
-import { COMPOSIT_GetWeaponClassCode113c } from '../../../src/d2kern-113c/common/composit.js'
-import { INVENTORY_EmptyInventory113c, INVENTORY_FindGridPlacementMode0_113c, INVENTORY_FindGridPlacementMode1_113c, INVENTORY_FindGridPlacementMode2_113c, INVENTORY_FindGridPlacementMode3_113c, INVENTORY_GetItemEquipLocation113c, INVENTORY_RemoveItemFromInventory113c, INVENTORY_SetCursorItem113c } from '../../../src/d2kern-113c/common/inventory.js'
-import { ITEMS_AddOrSetStatOnStatList113c, ITEMS_ApplyElemMasteryOrPierceStat113c, ITEMS_ApplySkillBonusStat113c } from '../../../src/d2kern-113c/common/statlist.js'
-import { UNITS_FindFreeCoords113c, UNITS_SetTargetUnitForDynamicUnitEx113c, UNITS_TestCollisionBetweenUnitsWithDoors113c } from '../../../src/d2kern-113c/common/unit.js'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
+import { COMPOSIT_GetWeaponClassCode113c } from '../../../src/server/common/composit.js'
+import { INVENTORY_EmptyInventory113c, INVENTORY_FindGridPlacementMode0_113c, INVENTORY_FindGridPlacementMode1_113c, INVENTORY_FindGridPlacementMode2_113c, INVENTORY_FindGridPlacementMode3_113c, INVENTORY_GetItemEquipLocation113c, INVENTORY_RemoveItemFromInventory113c, INVENTORY_SetCursorItem113c } from '../../../src/server/common/inventory.js'
+import { ITEMS_AddOrSetStatOnStatList113c, ITEMS_ApplyElemMasteryOrPierceStat113c, ITEMS_ApplySkillBonusStat113c } from '../../../src/server/common/statlist.js'
+import { UNITS_FindFreeCoords113c, UNITS_SetTargetUnitForDynamicUnitEx113c, UNITS_TestCollisionBetweenUnitsWithDoors113c } from '../../../src/server/common/unit.js'
 import {
   UNITS_GetDistanceToOtherUnit113c,
   UNITS_GetMeleeRange113c,
-} from '../../../src/d2kern-113c/common/unit.js'
+} from '../../../src/server/common/unit.js'
 
 interface MemBlock {
   base: string

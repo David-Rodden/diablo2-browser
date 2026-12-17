@@ -8,11 +8,13 @@ import { convertWorldItemToUiItem } from '../src/client/ui-model/hud-item-adapte
 describe('Issue #1014: Weapon Final Damage Calculation (Affixes, Socketed Runes/Jewels, Set Bonuses, Per-Level & Throw)', () => {
   const tables = getEmbeddedDropTables()
 
-  it('1. resolveItemContainer routes 0x0A (PutInSocket) and 0x13 (ItemInSocket) to socket container regardless of location bits', () => {
+  it('1. resolveItemContainer routes 0x9D action 0x13 (ItemInSocket) and location 6 to socket container, while 0x9C action 0x0A is an in-place reload (not socket)', () => {
     expect(resolveItemContainer(0x9c, 0x04, undefined, 6, 0)).toBe('socket')
-    expect(resolveItemContainer(0x9d, 0x0a, 'item', 4, 0)).toBe('socket')
-    expect(resolveItemContainer(0x9d, 0x0a, 'item', 0, 0)).toBe('socket')
     expect(resolveItemContainer(0x9d, 0x13, 'item', 4, 0)).toBe('socket')
+    expect(resolveItemContainer(0x9d, 0x13, 'item', 0, 0)).toBe('socket')
+    // D2Client.dll 0x6fb5e122 -> 0x6fb32320: 0x9C action 0x0A is in-place reload, never forced to 'socket'
+    expect(resolveItemContainer(0x9c, 0x0a, undefined, 0, 1)).toBe('inventory')
+    expect(resolveItemContainer(0x9c, 0x0a, undefined, 0, 5)).toBe('stash')
   })
 
   it('2. ClientInventoryManager updates socket array reference and invalidates convertWorldItemToUiItem cache when socketed runes arrive after parent weapon', () => {
@@ -85,7 +87,7 @@ describe('Issue #1014: Weapon Final Damage Calculation (Affixes, Socketed Runes/
     const ohm1: ItemData = {
       ...parentWeapon,
       id: 5002,
-      action: 0x0a, // PutInSocket
+      action: 0x13, // 0x9D PutInSocket (D2Client.dll 0x6fb33880)
       code: 'r27',
       location: 6,
       bodyLoc: 0,
@@ -106,8 +108,8 @@ describe('Issue #1014: Weapon Final Damage Calculation (Affixes, Socketed Runes/
       gridX: 1,
     }
 
-    inv.applyItemEvent(0x0a, ohm1, 'socket', 1)
-    inv.applyItemEvent(0x0a, ohm2, 'socket', 1)
+    inv.applyItemEvent(0x13, ohm1, 'socket', 1)
+    inv.applyItemEvent(0x13, ohm2, 'socket', 1)
 
     // Subsequent HUD render must invalidate cache and include both Ohm Runes (+100% ED -> total +300% ED -> 77*4=308 to 106*4=424)
     const hudAfterSockets = convertWorldItemToUiItem(mockModel, inv.equipmentBySlot.get(4)!)

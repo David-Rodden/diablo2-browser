@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.js';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js';
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.js';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js';
 import {
   CLIENT_SendLoadActAndEnvStatePackets_6FCBD610_113c,
   ACT_AllocGameActAndInitEclipse_6FCBD6F0_113c,
@@ -47,7 +47,7 @@ import {
   AI_TickEmergeQuadrantAttackAndSubmerge_6FCC5580_113c,
   AI_TickTimedSkillCasterOrExpire_6FCC57E0_113c,
   AI_TickAmbientMode8OrStall30_6FCC58D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b6-113c.js';
+} from '../../../src/server/game/k2-w4b6-113c.js';
 
 describe('K2 Wave 4 Batch 6 (w4b6: 0x6FCBD610..0x6FCC58D0)', () => {
   it('1. CLIENT_SendLoadActAndEnvStatePackets_6FCBD610_113c throws on null client and queues packets', () => {

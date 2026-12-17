@@ -16,6 +16,7 @@ import {
   ITEM_FLAG_SIMPLE_EXTENDED,
   ITEM_FLAG_SOCKETED,
   ITEM_FLAG_STARTERITEM,
+  isValidItemActionForOpcode,
   resolveItemContainer,
 } from './item-types.ts'
 
@@ -52,6 +53,23 @@ export interface DecodeItemBitstreamOptions {
    */
   readonly saveFormat?: boolean
   readonly expectJmHeader?: boolean
+  /**
+   * Outer `.d2s` / protocol `dwSaveVersion` (`0x60` = 96 for 1.10–1.13c `.d2s` and live D2GS
+   * `0x9C`/`0x9D` packets), distinct from the 10-bit per-item `wItemFormat` header field
+   * (`0/1/2` = Classic, `100/101` = Expansion). See `D2Common.dll` `0x6FD7C470` / `0x6FD7A600` /
+   * `0x6FD7C0C0`. When omitted, Classic formats (`wItemFormat <= 2`) default to `0x60` while
+   * values `>= 3` (including `100/101` and synthetic legacy test versions `0x50..0x5f`) pass through.
+   */
+  readonly saveVersion?: number
+}
+
+/**
+ * Resolve `D2Common.dll` `dwSaveVersion` (`[esp+0x4c]` in `0x6FD7A600`, `[esp+0x14]` in `0x6FD7C0C0`)
+ * from the 10-bit per-item `wItemFormat` (`pItemData+0x30`) and optional explicit `saveVersion`.
+ */
+function resolveItemSaveVersion(wItemFormat: number, explicitSaveVersion?: number): number {
+  if (explicitSaveVersion !== undefined) return explicitSaveVersion
+  return wItemFormat <= 2 ? 0x60 : wItemFormat
 }
 
 /**
@@ -77,6 +95,12 @@ export function decodeD2gsItemPacket(
   }
 
   const action = pkt[1]!
+  if (!isValidItemActionForOpcode(opcode, action)) {
+    throw new ProtocolError(
+      `D2GS 0x${opcode.toString(16)} invalid item action 0x${action.toString(16).padStart(2, '0')} (not in v1.13c dispatch table)`,
+      opcode,
+    )
+  }
   const packetSize = pkt[2]!
   if (packetSize !== pkt.length) {
     throw new ProtocolError(
@@ -91,7 +115,14 @@ export function decodeD2gsItemPacket(
   let ownerType: UnitType | undefined
   let ownerId: number | undefined
   if (opcode === 0x9d) {
-    ownerType = pkt[8]! as UnitType
+    const rawOwnerType = pkt[8]!
+    if (rawOwnerType > 5) {
+      throw new ProtocolError(
+        `D2GS 0x9d invalid ownerType ${rawOwnerType} (expected 0..5)`,
+        opcode,
+      )
+    }
+    ownerType = rawOwnerType as UnitType
     ownerId = view.getUint32(9, true)
   }
 
@@ -186,6 +217,7 @@ export function decodeItemBitstreamWithLength(
         : {
             saveFormat: hasJm || optionsOrVersion === 96,
             expectJmHeader: hasJm,
+            ...(typeof optionsOrVersion === 'number' ? { saveVersion: optionsOrVersion } : {}),
           }
   } else {
     header = headerOrTables
@@ -234,8 +266,12 @@ function decodeItemFromReader(
   const simpleExtended = (rawFlags & ITEM_FLAG_SIMPLE_EXTENDED) !== 0
   const runeword = (rawFlags & ITEM_FLAG_RUNEWORD) !== 0
 
-  // 2. 10-bit version (0x6fd7c0c1 / 0x6fd7a612)
+  // D2Common.dll 0x6FD7C4E1 / 0x6FD7C527: strip transient wire flags 0x02000000 (SIMPLE_EXTENDED)
+  // and 0x00080000 (bit 3 of byte +0x1A) from stored item dwFlags.
+  const cleanedFlags = (rawFlags & ~0x02080000) >>> 0
   const version = reader.readBits(10)
+  // Outer dwSaveVersion (0x60 = 96 in 1.10–1.13c), distinct from wItemFormat.
+  const saveVersion = resolveItemSaveVersion(version, options?.saveVersion)
 
   // 3. 3-bit mode / location (0x6fd7c10b / 0x6fd7a662)
   const location = reader.readBits(3)
@@ -277,14 +313,18 @@ function decodeItemFromReader(
       earName = read7BitString(reader)
     } else {
       code = read4CharCode(reader)
+      // D2Common.dll 0x6FD720FA..0x6FD72108: legacy saveVersion <= 0x5C remaps 'nec ' -> 'neg '
+      if (saveVersion <= 0x5c && code === 'nec ') {
+        code = 'neg '
+      }
       if (code === 'gld ') {
         const isBigPile = reader.readBit()
         goldAmount = reader.readBits(isBigPile ? 32 : 12)
         stats.push({ statId: 14, param: 0, value: goldAmount })
       }
     }
-    // D2Common.dll @ 0x6fd7c2d7: if version > 0x5c and item has quest && questDiffCheck
-    if (version > 0x5c) {
+    // D2Common.dll @ 0x6fd7c2d7: if dwSaveVersion > 0x5c and item has quest && questDiffCheck
+    if (saveVersion > 0x5c) {
       const baseItem = lookupBaseItem(code, tables)
       if (baseItem?.quest && baseItem?.questDiffCheck) {
         const stat356 = getStatField(tables, 356)
@@ -295,13 +335,13 @@ function decodeItemFromReader(
         }
       }
     }
-    // D2Common.dll @ 0x6fd7c3e3..0x6fd7c42c: realm-data bit when (bSave && version > 0x56), ears included.
-    if (saveFormat && version > 0x56 && reader.remainingBits >= 1) {
+    // D2Common.dll @ 0x6fd7c3e3..0x6fd7c42c: realm-data bit when (bSave && dwSaveVersion > 0x56), ears included.
+    if (saveFormat && saveVersion > 0x56 && reader.remainingBits >= 1) {
       const hasRealmData = reader.readBit()
       if (hasRealmData) {
         reader.readBits(32)
         reader.readBits(32)
-        if (version > 0x5d) reader.readBits(32)
+        if (saveVersion > 0x5d) reader.readBits(32)
       }
     }
 
@@ -314,8 +354,8 @@ function decodeItemFromReader(
       category: header.category,
       ...(header.ownerType !== undefined ? { ownerType: header.ownerType } : {}),
       ...(header.ownerId !== undefined ? { ownerId: header.ownerId } : {}),
-      flags: rawFlags,
-      rawFlags,
+      flags: cleanedFlags,
+      rawFlags: cleanedFlags,
       version,
       location,
       container,
@@ -325,6 +365,7 @@ function decodeItemFromReader(
       gridY,
       storePage,
       storagePage: storePage,
+      ...(location === 0 ? { invPage: storePage > 0 ? storePage - 1 : 0xff } : {}),
       worldX,
       worldY,
       x: location === 3 || location === 5 ? worldX : gridX,
@@ -333,6 +374,8 @@ function decodeItemFromReader(
       rawCode: code,
       compact: true,
       simple: true,
+      ilvl: 1,
+      quality: 2,
       identified,
       socketed,
       ethereal,
@@ -361,7 +404,12 @@ function decodeItemFromReader(
   }
 
   // 6. Branch B: Extended Item (D2Common.dll @ 0x6fd7a600)
-  const rawCode = isEar ? 'ear ' : read4CharCode(reader)
+  // D2Common.dll 0x6fd7a725: unconditionally reads 32-bit 4-char code even when isEar (0x10000) is set.
+  let rawCode = read4CharCode(reader)
+  // D2Common.dll 0x6FD720FA..0x6FD72108: legacy saveVersion <= 0x5C remaps 'nec ' -> 'neg '
+  if (saveVersion <= 0x5c && rawCode === 'nec ') {
+    rawCode = 'neg '
+  }
   const code = rawCode.trimEnd()
 
   // D2Common.dll @ 0x6fd7a746: if simpleExtended (dwFlags & 0x02000000), stop right after itemCode
@@ -375,8 +423,8 @@ function decodeItemFromReader(
       category: header.category,
       ...(header.ownerType !== undefined ? { ownerType: header.ownerType } : {}),
       ...(header.ownerId !== undefined ? { ownerId: header.ownerId } : {}),
-      flags: rawFlags,
-      rawFlags,
+      flags: cleanedFlags,
+      rawFlags: cleanedFlags,
       version,
       location,
       container,
@@ -386,6 +434,7 @@ function decodeItemFromReader(
       gridY,
       storePage,
       storagePage: storePage,
+      ...(location === 0 ? { invPage: storePage > 0 ? storePage - 1 : 0xff } : {}),
       worldX,
       worldY,
       x: location === 3 || location === 5 ? worldX : gridX,
@@ -394,6 +443,8 @@ function decodeItemFromReader(
       rawCode,
       compact: false,
       simple: false,
+      ilvl: 1,
+      quality: 1,
       identified,
       socketed,
       ethereal,
@@ -472,8 +523,18 @@ function decodeItemFromReader(
       if (baseEntry?.isBodyPart || BODY_PART_CODES.has(code)) {
         bodyPartMonsterClass = reader.readBits(10)
       }
-      if (code === 'tbk' || code === 'ibk' || code === 'tsc' || code === 'isc') {
+      // D2Common.dll 0x6fd7a9a3: ItemType 0x16 (scro: tsc/isc/0sc) || 0x12 (book: tbk/ibk)
+      // reads 5-bit suffix and stores it in wMagicSuffix[0] (#10525).
+      if (
+        baseEntry?.isTome ||
+        code === 'tbk' ||
+        code === 'ibk' ||
+        code === 'tsc' ||
+        code === 'isc' ||
+        code === '0sc'
+      ) {
         tomeData = reader.readBits(5)
+        magicSuffixId = tomeData
       }
       break
     }
@@ -541,13 +602,13 @@ function decodeItemFromReader(
     personalizedName = read7BitString(reader)
   }
 
-  // Save-only realmData (0x6fd7acdf)
-  if (saveFormat && version > 0x56) {
+  // Save-only realmData (0x6fd7acdf..0x6fd7ad1d: dwSaveVersion > 0x56, 3rd dword > 0x5d)
+  if (saveFormat && saveVersion > 0x56) {
     const hasRealmData = reader.readBit() === 1
     if (hasRealmData) {
       reader.readBits(32)
       reader.readBits(32)
-      if (version > 0x5d) reader.readBits(32)
+      if (saveVersion > 0x5d) reader.readBits(32)
     }
   }
 
@@ -569,7 +630,7 @@ function decodeItemFromReader(
     maxDurability = (reader.readBits(stat73.saveBits) - stat73.saveAdd) << stat73.valShift
     if (maxDurability > 0) {
       const stat72 = getStatField(tables, 72)
-      const durBits = version > 0x5f ? stat72.saveBits : 8
+      const durBits = saveVersion > 0x5f ? stat72.saveBits : 8
       curDurability = (reader.readBits(durBits) - stat72.saveAdd) << stat72.valShift
     }
   } else if (isWeapon) {
@@ -577,7 +638,7 @@ function decodeItemFromReader(
     maxDurability = (reader.readBits(stat73.saveBits) - stat73.saveAdd) << stat73.valShift
     if (maxDurability > 0) {
       const stat72 = getStatField(tables, 72)
-      const durBits = version > 0x5f ? stat72.saveBits : 8
+      const durBits = saveVersion > 0x5f ? stat72.saveBits : 8
       curDurability = (reader.readBits(durBits) - stat72.saveAdd) << stat72.valShift
     }
   } else if (rawCode === 'gld ') {
@@ -586,38 +647,48 @@ function decodeItemFromReader(
   }
 
   if (baseEntry?.stackable) {
-    quantity = reader.readBits(version > 0x50 ? 9 : 8)
+    quantity = reader.readBits(saveVersion > 0x50 ? 9 : 8)
   }
 
   if (socketed) {
     const stat194 = getStatField(tables, 194)
-    totalSockets = (reader.readBits(stat194.saveBits) - stat194.saveAdd) << stat194.valShift
+    const rawSockets = (reader.readBits(stat194.saveBits) - stat194.saveAdd) << stat194.valShift
+    // D2Common.dll 0x6FD7B24D -> #10599 (0x6FD7A3D0): clamp to [1, min(6, invW * invH)]
+    const maxCap =
+      baseEntry && baseEntry.invWidth > 0 && baseEntry.invHeight > 0
+        ? Math.min(6, baseEntry.invWidth * baseEntry.invHeight)
+        : 6
+    totalSockets = Math.min(maxCap, Math.max(1, rawSockets))
   }
 
   // Stat lists (0x6fd7b252..0x6fd7bf1c): present ONLY if saveFormat || identified
   const stats: ItemStat[] = []
+  if (rawCode === 'gld ' && goldAmount !== undefined) {
+    // D2Common.dll 0x6FD7B1D7: extended gold pile records STAT_GOLD (14) on item statlist.
+    stats.push({ statId: 14, param: 0, value: goldAmount })
+  }
   const setBonusStats: SetBonusStatList[] = []
   const runewordStats: ItemStat[] = []
 
   if (hasIdData) {
     let setBonusMask = 0
-    if (version > 0x54 && quality === 5) {
+    if (saveVersion > 0x54 && quality === 5) {
       setBonusMask = reader.readBits(5)
     }
 
     // Base stat list (listIdx == -1)
-    readStatList(reader, tables, version, stats)
+    readStatList(reader, tables, saveVersion, stats)
 
     // Set bonus stat lists: D2MOO `D2Common/src/Items/Items.cpp` item bitstream reader — for
     // counter 0..4 with bit `counter` set in the 5-bit `nSetItemMask`, one stat list is read into a
     // statlist with state `gnItemSetStates[counter]` (STATE_ITEMSET1..5) and flag
     // `STATLIST_SET | 0x40` (created disabled; SetItems.txt `add func` enables it later). Keep the
     // mask bit as `index` so the add-func gating can address list `index` exactly.
-    if (version > 0x54 && quality === 5) {
+    if (saveVersion > 0x54 && quality === 5) {
       for (let i = 0; i < 5; i++) {
         if ((setBonusMask & (1 << i)) !== 0) {
           const bonusList: ItemStat[] = []
-          readStatList(reader, tables, version, bonusList)
+          readStatList(reader, tables, saveVersion, bonusList)
           setBonusStats.push({ index: i, stats: bonusList })
         }
       }
@@ -625,7 +696,7 @@ function decodeItemFromReader(
 
     // Runeword stat list
     if (runeword) {
-      readStatList(reader, tables, version, runewordStats)
+      readStatList(reader, tables, saveVersion, runewordStats)
     }
   }
 
@@ -637,8 +708,8 @@ function decodeItemFromReader(
     category: header.category,
     ...(header.ownerType !== undefined ? { ownerType: header.ownerType } : {}),
     ...(header.ownerId !== undefined ? { ownerId: header.ownerId } : {}),
-    flags: rawFlags,
-    rawFlags,
+    flags: cleanedFlags,
+    rawFlags: cleanedFlags,
     version,
     location,
     container,
@@ -648,6 +719,7 @@ function decodeItemFromReader(
     gridY,
     storePage,
     storagePage: storePage,
+    ...(location === 0 ? { invPage: storePage > 0 ? storePage - 1 : 0xff } : {}),
     worldX,
     worldY,
     x: location === 3 || location === 5 ? worldX : gridX,
@@ -672,6 +744,9 @@ function decodeItemFromReader(
     totalSockets,
     invWidth: baseEntry?.invWidth ?? 1,
     invHeight: baseEntry?.invHeight ?? 1,
+    ...(stats.some((s) => s.statId === 57)
+      ? { poisonCount: stats.filter((s) => s.statId === 57).length }
+      : {}),
     ...(guid !== undefined ? { guid } : {}),
     ilvl,
     quality,
@@ -776,6 +851,7 @@ export function encodeItemBitstream(
   rawFlags >>>= 0
 
   const version = item.version ?? 100
+  const saveVersion = resolveItemSaveVersion(version, options?.saveVersion)
   const location = normalizeNumericLocation(item.location ?? item.container)
   const isCompact = Boolean(item.compact || item.simple || (rawFlags & ITEM_FLAG_COMPACT) !== 0)
   const isEar = Boolean(item.isEar || (rawFlags & ITEM_FLAG_ISEAR) !== 0)
@@ -828,7 +904,7 @@ export function encodeItemBitstream(
       }
     }
     // Shared compact tail (0x6fd7c2d7 / 0x6fd7c3e3), written for ears too (#1644).
-    if (version > 0x5c) {
+    if (saveVersion > 0x5c) {
       const baseItem = lookupBaseItem(code, tables)
       if (baseItem?.quest && baseItem?.questDiffCheck) {
         const stat356 = getStatField(tables, 356)
@@ -837,13 +913,11 @@ export function encodeItemBitstream(
         bw.writeBits(rawVal, stat356.saveBits)
       }
     }
-    if (saveFormat && version > 0x56) {
+    if (saveFormat && saveVersion > 0x56) {
       bw.writeBit(0)
     }
   } else {
-    if (!isEar) {
-      write4CharCode(bw, rawCode)
-    }
+    write4CharCode(bw, rawCode)
     if ((rawFlags & ITEM_FLAG_SIMPLE_EXTENDED) === 0) {
       const socketedChildCount =
         item.socketedChildCount ?? item.usedSockets ?? item.socketedItems?.length ?? 0
@@ -891,8 +965,16 @@ export function encodeItemBitstream(
           if (baseEntry?.isBodyPart || BODY_PART_CODES.has(code)) {
             bw.writeBits((item.bodyPartMonsterClass ?? 0) & 0x3ff, 10)
           }
-          if (code === 'tbk' || code === 'ibk' || code === 'tsc' || code === 'isc') {
-            bw.writeBits((item.tomeData ?? 0) & 0x1f, 5)
+          if (
+            baseEntry?.isTome ||
+            code === 'tbk' ||
+            code === 'ibk' ||
+            code === 'tsc' ||
+            code === 'isc' ||
+            code === '0sc'
+          ) {
+            const defaultBookId = code === 'ibk' || code === 'isc' ? 1 : 0
+            bw.writeBits((item.tomeData ?? item.magicSuffixId ?? defaultBookId) & 0x1f, 5)
           }
           break
         case 4:
@@ -950,7 +1032,7 @@ export function encodeItemBitstream(
         write7BitString(bw, item.personalizedName ?? '')
       }
 
-      if (saveFormat && version > 0x56) {
+      if (saveFormat && saveVersion > 0x56) {
         bw.writeBit(0)
       }
 
@@ -966,7 +1048,7 @@ export function encodeItemBitstream(
         bw.writeBits(((maxDur >> stat73.valShift) + stat73.saveAdd) >>> 0, stat73.saveBits)
         if (maxDur > 0) {
           const stat72 = getStatField(tables, 72)
-          const durBits = version > 0x5f ? stat72.saveBits : 8
+          const durBits = saveVersion > 0x5f ? stat72.saveBits : 8
           const curDur = item.curDurability ?? item.durability ?? maxDur
           bw.writeBits(((curDur >> stat72.valShift) + stat72.saveAdd) >>> 0, durBits)
         }
@@ -976,7 +1058,7 @@ export function encodeItemBitstream(
         bw.writeBits(((maxDur >> stat73.valShift) + stat73.saveAdd) >>> 0, stat73.saveBits)
         if (maxDur > 0) {
           const stat72 = getStatField(tables, 72)
-          const durBits = version > 0x5f ? stat72.saveBits : 8
+          const durBits = saveVersion > 0x5f ? stat72.saveBits : 8
           const curDur = item.curDurability ?? item.durability ?? maxDur
           bw.writeBits(((curDur >> stat72.valShift) + stat72.saveAdd) >>> 0, durBits)
         }
@@ -988,7 +1070,7 @@ export function encodeItemBitstream(
       }
 
       if (baseEntry?.stackable) {
-        bw.writeBits((item.quantity ?? 1) >>> 0, version > 0x50 ? 9 : 8)
+        bw.writeBits((item.quantity ?? 1) >>> 0, saveVersion > 0x50 ? 9 : 8)
       }
 
       if (isSocketed) {
@@ -1006,10 +1088,10 @@ export function encodeItemBitstream(
         // item owns a statlist with state STATE_ITEMSET(i + 1) (flag `0x2040` or `0x40`, i.e. even
         // when it is disabled or empty); the lists are then written in ascending state order.
         const setLists =
-          version > 0x54 && quality === 5
+          saveVersion > 0x54 && quality === 5
             ? orderSetBonusListsForEncode(item.setBonusStats ?? [], item.opcode ?? 0x9c)
             : []
-        if (version > 0x54 && quality === 5) {
+        if (saveVersion > 0x54 && quality === 5) {
           let mask = 0
           for (const list of setLists) {
             mask |= 1 << list.index
@@ -1089,16 +1171,23 @@ function readStatList(
   version: number,
   out: ItemStat[],
 ): void {
+  const maxStatCount = tables.itemStatCost.size > 0 ? tables.itemStatCost.size : 359
+  let prevStatId = -1
   while (true) {
     const statId = reader.readBits(9)
     if (statId === 0x1ff) {
       break
     }
-    if (statId < 0 || statId >= 511) {
-      throw new ProtocolError(`Invalid item statId=${statId} in item bitstream`, 0x9c)
+    // D2Common.dll 0x6FD7B3D0..0x6FD7B3EF: reject two consecutive statId == 0 and statId >= nItemStatCost (359).
+    if (statId === 0 && prevStatId === 0) {
+      throw new ProtocolError('Duplicate consecutive statId=0 in item bitstream', 0x9c)
     }
+    if (statId < 0 || statId >= maxStatCount) {
+      throw new ProtocolError(`Invalid item statId=${statId} (max=${maxStatCount}) in item bitstream`, 0x9c)
+    }
+    prevStatId = statId
 
-    // Paired / chained stats in D2Common.dll @ 0x6fd7b560..0x6fd7b8c9
+    // Paired / chained stats in D2Common.dll @ 0x6fd7b560..0x6fd7b913
     switch (statId) {
       case 17: // item_maxdamage_percent -> 17, 18
         out.push(readSingleStat(reader, tables, 17, version))
@@ -1121,7 +1210,7 @@ function readStatList(
         out.push(readSingleStat(reader, tables, 55, version))
         out.push(readSingleStat(reader, tables, 56, version))
         break
-      case 57: // poisonmindam -> 57, 58, 59
+      case 57: // poisonmindam -> 57, 58, 59 (runtime STAT_POISON_COUNT 326 derived into poisonCount / StatList)
         out.push(readSingleStat(reader, tables, 57, version))
         out.push(readSingleStat(reader, tables, 58, version))
         out.push(readSingleStat(reader, tables, 59, version))

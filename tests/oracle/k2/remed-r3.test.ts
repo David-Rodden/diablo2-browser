@@ -3,38 +3,38 @@ import {
   STATLIST_CreateEx113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   PATH_GetType113c,
   PATH_TYPE_FLAGS_6FDE4180,
   PATH_TYPE_STEP_NUMS_6FDE4138,
-} from '../../../src/d2kern-113c/common/path.ts'
-import { DRLG_PopulateSingleRoom_6FC4CB80_113c } from '../../../src/d2kern-113c/game/k2-laneJ-0x6fc4-w1-113c.ts'
-import { MONSTER_UnburrowOrResurrectCollisionInit_6FCA9730_113c } from '../../../src/d2kern-113c/game/k2-w11b1-113c.ts'
-import { D2Game_6FC92220_113c } from '../../../src/d2kern-113c/game/k2-w13b1-113c.ts'
-import { NPCS_HandleNpcMenuRequest_6FCE00C0_113c } from '../../../src/d2kern-113c/game/k2-w16b1-113c.ts'
-import { ITEMS_CreateGoldPileInRoomAtCoords_6FC320E0_113c } from '../../../src/d2kern-113c/game/k2-w3b1-113c.ts'
+} from '../../../src/server/common/path.ts'
+import { DRLG_PopulateSingleRoom_6FC4CB80_113c } from '../../../src/server/game/k2-laneJ-0x6fc4-w1-113c.ts'
+import { MONSTER_UnburrowOrResurrectCollisionInit_6FCA9730_113c } from '../../../src/server/game/k2-w11b1-113c.ts'
+import { D2Game_6FC92220_113c } from '../../../src/server/game/k2-w13b1-113c.ts'
+import { NPCS_HandleNpcMenuRequest_6FCE00C0_113c } from '../../../src/server/game/k2-w16b1-113c.ts'
+import { ITEMS_CreateGoldPileInRoomAtCoords_6FC320E0_113c } from '../../../src/server/game/k2-w3b1-113c.ts'
 import {
   MONSTER_StartMode8CastA_6FC96A50_113c,
   MONSTER_StartMode8CastB_6FC96B20_113c,
   OBJ_ShrineEffectExplodingPotionsAndMissiles_6FC8C580_113c,
   OBJ_ShrineEffectPoisonPotionsAndClouds_6FC8C200_113c,
   OBJ_SpawnItemByCodeNearUnit_6FC8AFA0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b7-113c.ts'
+} from '../../../src/server/game/k2-w3b7-113c.ts'
 import {
   AI_TentacleSkillCastA_6FC9C060_113c,
   AI_TentacleSkillCastB_6FC9C1D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b8-113c.ts'
+} from '../../../src/server/game/k2-w3b8-113c.ts'
 import {
   ITEMS_SpawnGoldPilesAtUnit_6FC32B90_113c,
   ITEMS_SpawnRandomArmorInRoomAtCoords_6FC31FB0_113c,
   ITEMS_SpawnRandomCompactWeaponInRoomAtCoords_6FC31E20_113c,
   ITEMS_SpawnRandomMiscItemInRoomAtCoords_6FC31CA0_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b1-113c.ts'
+} from '../../../src/server/game/k2-w4b1-113c.ts'
 import {
   ACT5Q3_RegisterAnyaObjectAndSpawnMonster200_6FC7EB30_113c,
   ACT5Q3_SpawnFrozenAnyaAndObject189_6FC7C690_113c,
@@ -57,16 +57,16 @@ import {
   OBJ_OperateFn19_ArmorStand_6FC8B2E0_113c,
   OBJ_OperateFn20_WeaponRack_6FC8B280_113c,
   PLRTRADE_DropPlayerInventoryGold_6FC57F80_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b3-113c.ts'
-import { SKILLS_CreateDroppedItemByCodeAtUnit_6FCC1350_113c } from '../../../src/d2kern-113c/game/k2-w4b6-113c.ts'
-import { MISSILES_SrvDo_StashGoldFountain_6FC608D0_113c } from '../../../src/d2kern-113c/game/k2-w5b1-113c.ts'
-import { ACT2Q2_SpawnCubeDropItemAndRemoveOld_6FC8B070_113c } from '../../../src/d2kern-113c/game/k2-w6b4-113c.ts'
-import { MONAI_DarkWandererThink_6FCC6E60_113c } from '../../../src/d2kern-113c/game/k2-w8b2-113c.ts'
+} from '../../../src/server/game/k2-w4b3-113c.ts'
+import { SKILLS_CreateDroppedItemByCodeAtUnit_6FCC1350_113c } from '../../../src/server/game/k2-w4b6-113c.ts'
+import { MISSILES_SrvDo_StashGoldFountain_6FC608D0_113c } from '../../../src/server/game/k2-w5b1-113c.ts'
+import { ACT2Q2_SpawnCubeDropItemAndRemoveOld_6FC8B070_113c } from '../../../src/server/game/k2-w6b4-113c.ts'
+import { MONAI_DarkWandererThink_6FCC6E60_113c } from '../../../src/server/game/k2-w8b2-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2DynamicPathStrc,
   D2ItemsTxt_SIZE,
@@ -75,14 +75,14 @@ import {
   D2LevelsTxt_SIZE,
   D2RoomExStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   SGPT_ITEMS_LINKER_PTR_VA,
   SGPT_ITEMS_TXT_COUNT_VA,
   SGPT_ITEMS_TXT_PTR_VA,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 
 const ALL_41_R3_VAS = [
   'D2Game:0x6FC31A70',

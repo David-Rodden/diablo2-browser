@@ -11,10 +11,11 @@ import { BitReader } from '../../core/bit-reader.ts'
 import { ByteReader } from '../../core/byte-reader.ts'
 import { wireUnitTypeId, type ItemDataTables, type ItemStat } from '../../domain/ids.ts'
 import type { ServerEvent, StateSetEntry } from '../../domain/server-event.ts'
-import { unitLookupMiss } from './packet-length.ts'
+import { requirePacketLength, unitLookupMiss } from './packet-length.ts'
 
-/** 0xA7 DelayedState (7B, D2Client.dll 0x6fb5deb0: state @6) */
+/** 0xA7 DelayedState (7B, D2Client.dll 0x6fb5deb0: state @6, calls SetState 0x6fb23760 + StateSetFunc 0x6fb22530) */
 export function decode0xA7DelayedState(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0xA7 DelayedState', 7)
   const r = new ByteReader(pkt)
   r.u8() // 0xA7
   const unitTypeRaw = r.u8()
@@ -63,6 +64,7 @@ export function readStateStats(bits: BitReader, tables: ItemDataTables): { stats
  * Only the terminator reaches the state set-function dispatch 0x6fb22530 (0x6fb5dea3): `complete`.
  */
 export function decode0xA8SetState(pkt: Uint8Array, tables?: ItemDataTables): ServerEvent {
+  if (pkt.byteLength < 8) return unitLookupMiss(pkt)
   const r = new ByteReader(pkt)
   r.u8() // 0xA8
   const unitTypeRaw = r.u8()
@@ -87,8 +89,9 @@ export function decode0xA8SetState(pkt: Uint8Array, tables?: ItemDataTables): Se
   }
 }
 
-/** 0xA9 EndState (7B, D2Client.dll 0x6fb5dd30) */
+/** 0xA9 EndState (7B, D2Client.dll 0x6fb5dd30: calls StateRemFunc 0x6fb220b0 before ClearState 0x6fb23630) */
 export function decode0xA9EndState(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0xA9 EndState', 7)
   const r = new ByteReader(pkt)
   r.u8() // 0xA9
   const unitTypeRaw = r.u8()
@@ -109,7 +112,8 @@ export function decode0xA9EndState(pkt: Uint8Array): ServerEvent {
  * 0xA8's. The client sets every state and calls the set-function dispatch after each one (0x6fb5dcfa); a
  * stat bail-out ends the whole packet (that state stays `complete: false`, later states are not read).
  */
-export function decode0xAAAddUnitState(pkt: Uint8Array, tables: ItemDataTables): ServerEvent {
+export function decode0xAAAddUnitState(pkt: Uint8Array, tables?: ItemDataTables): ServerEvent {
+  if (pkt.byteLength < 7) return unitLookupMiss(pkt)
   const r = new ByteReader(pkt)
   r.u8() // 0xAA
   const unitTypeRaw = r.u8()
@@ -130,6 +134,10 @@ export function decode0xAAAddUnitState(pkt: Uint8Array, tables: ItemDataTables):
       if (bits.readBits(1) === 0) {
         states.push({ state, complete: true })
         continue
+      }
+      if (!tables) {
+        states.push({ state, complete: false })
+        break
       }
       const { stats, complete } = readStateStats(bits, tables)
       states.push({ state, ...(stats.length > 0 ? { stats } : {}), complete })

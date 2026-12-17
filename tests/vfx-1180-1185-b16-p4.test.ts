@@ -102,7 +102,7 @@ describe('B16-p4 Monster Skill VFX Parity (#1180–#1185)', () => {
   })
 
   describe('#1182 (B16-21): #335 DoomKnightMissile (CltDo94)', () => {
-    it('spawns undeadmissile1..4 for compVariants[10] = 0..3 and throws RangeError when missing or out of range', () => {
+    it('spawns undeadmissile1..4 for compVariants[10] = 0..3, defaults missing S3 to 0 (0x6FB089F7), and ignores OOB without throwing', () => {
       for (const element of [0, 1, 2, 3] as const) {
         const world = new ClientWorld()
         const knight = createMonsterCaster(world, 312, 920 + element, 100, 100)
@@ -116,11 +116,22 @@ describe('B16-p4 Monster Skill VFX Parity (#1180–#1185)', () => {
         expect(missiles[0]!.sourceSkillId).toBe(335)
       }
 
+      // D2Client.dll 0x6FB089E2..0x6FB089F7 (`xor cl, cl`): missing S3 defaults to variant 0 (undeadmissile1).
       const worldMissing = new ClientWorld()
       const knightNoS3 = createMonsterCaster(worldMissing, 312, 929, 100, 100)
       expect(() => {
         ;(worldMissing as any).spawnMissilesForSkill(knightNoS3, 335, 110, 100, 1)
-      }).toThrow(RangeError)
+      }).not.toThrow()
+      expect(getActiveMissiles(worldMissing).map((m) => m.missileKey)).toEqual(['undeadmissile1'])
+
+      // D2Client.dll 0x6FB089FE..0x6FB08A66: out-of-range variant cleanly spawns 0 missiles.
+      const worldOob = new ClientWorld()
+      const knightOob = createMonsterCaster(worldOob, 312, 930, 100, 100)
+      knightOob.compVariants = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4]
+      expect(() => {
+        ;(worldOob as any).spawnMissilesForSkill(knightOob, 335, 110, 100, 1)
+      }).not.toThrow()
+      expect(getActiveMissiles(worldOob)).toHaveLength(0)
     })
   })
 

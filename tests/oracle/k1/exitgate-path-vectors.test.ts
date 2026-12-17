@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { FOG_SIN_TABLE } from '../../../src/client/weather/fog-sin-table.ts'
-import * as d2kern from '../../../src/d2kern-113c/index.ts'
+import * as d2kern from '../../../src/server/index.ts'
 import {
   D2CommonAssertError,
   PATH_AllocDynamicPath113c,
@@ -15,7 +15,7 @@ import {
   SparseMemory113c,
   type FieldLayout113c,
   type Memory113c,
-} from '../../../src/d2kern-113c/index.ts'
+} from '../../../src/server/index.ts'
 import {
   PATH_META_MAGIC,
   PATH_PREFLAG_SET_PREV_TYPE,
@@ -863,13 +863,13 @@ describe('[K1-6] PATH Real-DLL D2TV Vector Suite, World Image & Closure Ratchet'
     expect(pathClosure.unportedFunctions).toBe(0)
     expect(pathClosure.unportedBytes).toBe(0)
 
-    // Dynamically resolve all 104 ported / diff-verified symbols in the PATH closure from src/d2kern-113c/index.ts
+    // Dynamically resolve all 104 ported / diff-verified symbols in the PATH closure from src/server/index.ts
     const kernExports = d2kern as Record<string, unknown>
     for (const fn of pathClosure.portedEntries) {
       expect(fn.tsSymbol, `Missing tsSymbol on ported manifest entry ${fn.va}`).toBeTruthy()
       expect(
         typeof kernExports[fn.tsSymbol!],
-        `Ported symbol ${fn.tsSymbol} (${fn.va}) is missing from src/d2kern-113c/index.ts`,
+        `Ported symbol ${fn.tsSymbol} (${fn.va}) is missing from src/server/index.ts`,
       ).toBe('function')
     }
 

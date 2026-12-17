@@ -6,7 +6,7 @@ import {
   DATATBLS_GetLevelsTxtRecord113c,
   DATATBLS_GetLvlTypesTxtRecord113c,
   DATATBLS_UnusedStub10469_113c,
-} from '../../../src/d2kern-113c/tables/lvl-tbls-113c.ts'
+} from '../../../src/server/tables/lvl-tbls-113c.ts'
 import {
   DATATBLS_GetGambleDataTables113c,
   DATATBLS_GetItemDataTables113c,
@@ -15,15 +15,15 @@ import {
   PATH_AStar_FindPointInVisitedCache113c,
   PATH_AStar_GetNodeFromPendingCache113c,
   PATH_AStar_PropagateNewFScoreToChildren113c,
-} from '../../../src/d2kern-113c/tables/item-tbls-113c.ts'
+} from '../../../src/server/tables/item-tbls-113c.ts'
 import {
   DATATBLS_CalcMissileSubLoopFrames113c,
   DRLGROOM_SetStatusLink0_113c,
   DRLGROOM_SetStatusLink113c,
   DRLGROOM_SetStatusLink1_113c,
   DRLGROOM_SetStatusLink3_113c,
-} from '../../../src/d2kern-113c/tables/missile-tbls-113c.ts'
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/tables/missile-tbls-113c.ts'
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..')
 const FIXTURE_PATH = path.join(REPO_ROOT, 'tests', 'fixtures', 'oracle', 'k1', 'b006-vectors.json')

@@ -16,13 +16,15 @@
  */
 
 import {
-  BncsCreateAccountError, D2gsS2cFramer, InMemoryPacketTap, createD2OnlineFlow, createWsBridgeResolver,
-  getLocalLobbyProvider,
+  BncsCreateAccountError, D2gsS2cFramer, InMemoryPacketTap, createD2OnlineFlow,
+  createRealmOnlineFlow, createWsBridgeResolver, getLocalLobbyProvider,
+  normalizeExplicitRealmApiBaseUrl, resolveRealmApiBaseUrl,
   type CharCreateSpec, type CharSummary, type ChatEvent, type ClientCommand, type CloseReason, type D2CapRecord,
   type D2OnlineConfig, type D2OnlineFlow, type D2OnlineSessionKind, type D2OnlineSessionLost,
   type D2OnlineSessionLostCause, type D2OnlineState, type EndpointResolver, type GameCreateSpec,
-  type GameInfoDetail, type GameListEntry, type GameServerAdapter, type ItemDataTables,
-  type RealmSummary, type ServerEvent, type UnitType,
+  type GameInfoDetail, type GameListEntry, type GameServerAdapter, type ItemData, type ItemDataTables,
+  type RealmFetchFn, type RealmOnlineFlowConfig, type RealmSummary, type RealmWebSocketCtor,
+  type ServerEvent, type UnitType,
 } from '../../netproto/index.ts'
 import {
   formatBncsChatEvent113c,
@@ -34,10 +36,11 @@ import { requireTbl } from '../i18n/lang.ts'
 import { HudManager } from '../ui/hud-manager.ts'
 import { AutomapView } from '../automap/automap-view.ts'
 import { CommandMapper, ViewportCamera, type CameraLike } from '../input/command-mapper.ts'
-import type { LevelView } from '../map/level-view.ts'
+import { lookupLevelViewFloorMaterialFlags113c, type LevelView } from '../map/level-view.ts'
 import type { MapService } from '../map/map-service.ts'
 import { RemoteEntityInterpolator } from '../motion/interpolate.ts'
 import { LocalMovementPredictor, type ServerPositionSource } from '../motion/predictor.ts'
+import { DEFAULT_ONLINE_TRANSPORT, type OnlineTransportMode } from '../settings/client-settings.ts'
 import { getGlobalSettingsStore, type SettingsStore } from '../settings/settings-store.ts'
 import { HudModel } from '../ui-model/hud-model.ts'
 import { vendorPrice113c, vendorRepairAll113c } from '../ui-model/vendor-price.ts'
@@ -80,7 +83,7 @@ import {
   type SessionLevelNavigationHost,
 } from './session-level-navigation.ts'
 import {
-  applyPersistedPlayersToCurrentGame, dispatchSessionCommand, drainWorldSoundRequests,
+  applyPersistedPlayersToCurrentGame, applySkillCastSessionSideEffects, dispatchSessionCommand, drainWorldSoundRequests,
   forwardSessionCommandToAdapter, handleServerEvent, navigateSessionChatInputHistory,
   resolveReassignWeatherArg, resolveTargetUnitWorldPos, submitSessionChatInput,
   syncAudioSkillPacks, unitKnownByRawType,
@@ -120,10 +123,24 @@ export type OnlineSessionPhase =
   | 'disconnected'
   | 'error'
 
+export function isOnlineSessionSnapshot(snap: OnlineSessionLobbySnapshot): boolean {
+  if (snap.isSinglePlayer === true) return false
+  if (snap.flowState !== 'idle') return true
+  return (
+    snap.phase === 'connecting' ||
+    snap.phase === 'lobby' ||
+    snap.phase === 'entering-game' ||
+    snap.phase === 'ingame' ||
+    snap.phase === 'replay'
+  )
+}
+
 export interface OnlineSessionLoginParams {
   readonly host?: string | undefined
   readonly bncsPort?: number | undefined
   readonly wsBridgeBaseUrl?: string | undefined
+  readonly onlineTransport?: OnlineTransportMode | undefined
+  readonly realmApiBaseUrl?: string | undefined
   readonly username: string
   readonly password: string
   readonly realmIndex?: number | undefined
@@ -156,6 +173,16 @@ export interface OnlineSessionOptions {
   readonly settingsStore?: SettingsStore | undefined
   readonly resolver?: EndpointResolver | undefined
   readonly flowFactory?: ((config: D2OnlineConfig) => D2OnlineFlow) | undefined
+  /** Online transport mode: defaults to `'legacy-bncs'`; `resolver`/`wsBridgeBaseUrl` also select legacy-bncs. */
+  readonly onlineTransport?: OnlineTransportMode | undefined
+  /** Explicit HTTP(S) base URL for `'realm-api'` transport (overrides resolving from `serverHost`). */
+  readonly realmApiBaseUrl?: string | undefined
+  /** Injectable `fetch` implementation for `'realm-api'` transport (primarily for hermetic tests). */
+  readonly realmFetchFn?: RealmFetchFn | undefined
+  /** Injectable `WebSocket` constructor for `'realm-api'` transport (primarily for hermetic tests). */
+  readonly realmWebSocketCtor?: RealmWebSocketCtor | undefined
+  /** Optional override factory for `'realm-api'` flow creation. */
+  readonly realmFlowFactory?: ((config: RealmOnlineFlowConfig) => D2OnlineFlow) | undefined
   readonly itemTables?: ItemDataTables | undefined
   readonly defaultHost?: string | undefined
   readonly defaultBncsPort?: number | undefined
@@ -301,9 +328,15 @@ export class OnlineSession {
 
   private resolver: EndpointResolver
   private readonly hasCustomResolver: boolean
+  private readonly hasCustomFlowFactory: boolean
   private readonly customWsBridgeBaseUrl: string | undefined
+  private readonly explicitOnlineTransport: OnlineTransportMode | undefined
+  private readonly customRealmApiBaseUrl: string | undefined
+  private readonly realmFetchFn: RealmFetchFn | undefined
+  private readonly realmWebSocketCtor: RealmWebSocketCtor | undefined
   private resolverWsBase: string
   private readonly flowFactory: (config: D2OnlineConfig) => D2OnlineFlow
+  private readonly realmFlowFactory: (config: RealmOnlineFlowConfig) => D2OnlineFlow
   private readonly itemTables: ItemDataTables
   private readonly defaultHost: string
   private readonly defaultBncsPort: number
@@ -319,6 +352,7 @@ export class OnlineSession {
    * null act).
    */
   private clientActLoaded = false
+  private pendingPreAssignHandshake: Extract<ServerEvent, { type: 'UnitAssign' }> | null = null
   /** EnvEffect objects; one per session like 1.13c's process-wide refresh cache `[0x6fbd3420]`. */
   private readonly envEffects = new EnvEffectController()
   /**
@@ -392,6 +426,7 @@ export class OnlineSession {
   private activeLeaseGame: string | null = null
   private leaseHeartbeatTimer: ReturnType<typeof setInterval> | null = null
   private unsubPageUnload: (() => void) | null = null
+  private unsubQueuedUnitPacketDrain: (() => void) | null = null
 
   constructor(options: OnlineSessionOptions = {}) {
     this.settingsStore = options.settingsStore ?? getGlobalSettingsStore()
@@ -401,8 +436,42 @@ export class OnlineSession {
     this.world = options.world ?? new ClientWorld()
     this.world.skipSelfTurnStep = true
     this.world.skipRemoteUnitStep = true
+    this.world.setTileMaterialGetter((subX, subY) => {
+      const roomArea =
+        (typeof this.world.resolveAreaFromRevealedRooms === 'function'
+          ? this.world.resolveAreaFromRevealedRooms(subX, subY)
+          : 0) || this.world.areaId
+      let roomView: LevelView | null = null
+      if (roomArea > 0 && typeof this.mapService?.peekLevelView === 'function') {
+        try {
+          roomView = this.mapService.peekLevelView(roomArea, 'all') ?? null
+        } catch {
+          roomView = null
+        }
+      }
+      if (roomView) {
+        const flags = lookupLevelViewFloorMaterialFlags113c(roomView, subX, subY)
+        if (flags !== 0) return flags
+      }
+      const lv = this.levelView ?? this.cachedCollisionView ?? null
+      return lv && lv !== roomView ? lookupLevelViewFloorMaterialFlags113c(lv, subX, subY) : 0
+    })
+    this.world.setIsSpeechPlayingGetter(() => this.audioRuntime?.isSpeechPlaying() ?? false)
+    this.unsubQueuedUnitPacketDrain = this.world.onQueuedUnitPacketDrained((_unit, drainedEv) => {
+      if (drainedEv.type === 'SkillCast' && drainedEv.triggered !== true) {
+        applySkillCastSessionSideEffects(this.asEventHost(), drainedEv)
+      }
+    })
     this.camera = options.camera ?? new ViewportCamera(initialViewport)
     this.hudManager = options.hudManager ?? new HudManager()
+    // 1.13c D2Client 0x6FB6F850 (UI_InitOnGameJoin): apply persisted "Always Run" & "PopupHireling" prefs.
+    if (typeof currentSettings.alwaysRun === 'boolean') {
+      this.hudManager.isRunning = currentSettings.alwaysRun
+      this.world.self.runMode = currentSettings.alwaysRun
+    }
+    if (typeof currentSettings.popupHirelingDisabled === 'boolean') {
+      this.world.popupHirelingDisabled = currentSettings.popupHirelingDisabled
+    }
     // Level entry title quest overrides (D2Client 0x6fb8be88) read `g_QuestAvail` (S2C 0x5E).
     this.hudManager.levelEntryQuestSource = this.questFx
     // 0x6fb6f0d0 reads the player's room level and skips frames without a room (#10331). After an act-changing
@@ -443,6 +512,24 @@ export class OnlineSession {
     }
     if (currentSettings.mobileHapticsEnabled !== undefined) {
       this.hudManager.touchControls.hapticsEnabled = currentSettings.mobileHapticsEnabled
+    }
+    const initVp = this.hudManager.viewportProfile
+    this.hudManager.touchControls.applyJoystickSettings(
+      currentSettings.mobileJoystickMode,
+      currentSettings.mobileJoystickAnchorRx,
+      currentSettings.mobileJoystickAnchorRy,
+      initVp.width,
+      initVp.height,
+      performance.now(),
+      false,
+    )
+    this.hudManager.touchControls.onJoystickLockChange = (ev) => {
+      this.settingsStore.set({
+        mobileJoystickMode: ev.mode,
+        ...(ev.anchorRx !== undefined && ev.anchorRy !== undefined
+          ? { mobileJoystickAnchorRx: ev.anchorRx, mobileJoystickAnchorRy: ev.anchorRy }
+          : {}),
+      })
     }
 
     this.mapService = options.mapService ?? null
@@ -501,6 +588,8 @@ export class OnlineSession {
         unitId: selfId,
         x: selfUnit?.x ?? this.world.self.x,
         y: selfUnit?.y ?? this.world.self.y,
+        mode: selfUnit?.mode ?? this.world.self.mode,
+        playerLastSoundTick: selfUnit?.lastModeSoundTick ?? 0,
         questAvailability: this.world.gameQuestAvailability,
         hasQuestAvailability: this.world.hasGameQuestAvailability,
         playerWords: this.world.quests,
@@ -604,11 +693,25 @@ export class OnlineSession {
     this.defaultHost = options.defaultHost ?? currentSettings.serverHost
     this.defaultBncsPort = options.defaultBncsPort ?? 6112
     this.hasCustomResolver = options.resolver !== undefined
+    this.hasCustomFlowFactory = options.flowFactory !== undefined
     this.customWsBridgeBaseUrl = options.wsBridgeBaseUrl
+    this.explicitOnlineTransport = options.onlineTransport
+    if (options.realmApiBaseUrl !== undefined) {
+      const normalized = normalizeExplicitRealmApiBaseUrl(options.realmApiBaseUrl)
+      if (normalized === null) {
+        throw new Error('OnlineSession: invalid realmApiBaseUrl (expected http:// or https:// without credentials)')
+      }
+      this.customRealmApiBaseUrl = normalized
+    } else {
+      this.customRealmApiBaseUrl = undefined
+    }
+    this.realmFetchFn = options.realmFetchFn
+    this.realmWebSocketCtor = options.realmWebSocketCtor
     const wsBase = options.wsBridgeBaseUrl ?? this.resolveWsBridgeBaseUrl(currentSettings.serverHost)
     this.resolverWsBase = wsBase
     this.resolver = options.resolver ?? createWsBridgeResolver(this.parseWsBridgeUrl(wsBase))
     this.flowFactory = options.flowFactory ?? createD2OnlineFlow
+    this.realmFlowFactory = options.realmFlowFactory ?? createRealmOnlineFlow
     this.leaseStorage =
       options.leaseStorage !== undefined ? options.leaseStorage : getDefaultBrowserLeaseStorage()
     this.tabId =
@@ -683,12 +786,43 @@ export class OnlineSession {
       }
       if (
         next.hudLayoutMode !== prev.hudLayoutMode ||
+        next.mobileJoystickMode !== prev.mobileJoystickMode ||
+        next.mobileJoystickAnchorRx !== prev.mobileJoystickAnchorRx ||
+        next.mobileJoystickAnchorRy !== prev.mobileJoystickAnchorRy ||
         next.skillWheelBankMode !== prev.skillWheelBankMode ||
         next.mobileAutoPickupGoldAndPotions !== prev.mobileAutoPickupGoldAndPotions ||
         next.mobileHapticsEnabled !== prev.mobileHapticsEnabled
       ) {
         if (next.hudLayoutMode !== prev.hudLayoutMode) {
           this.hudManager.touchControls.applyHudLayoutMode(next.hudLayoutMode ?? 'auto')
+        }
+        if (
+          next.mobileJoystickMode !== prev.mobileJoystickMode ||
+          next.mobileJoystickAnchorRx !== prev.mobileJoystickAnchorRx ||
+          next.mobileJoystickAnchorRy !== prev.mobileJoystickAnchorRy
+        ) {
+          const vp = this.hudManager.viewportProfile
+          const resolved = this.hudManager.touchControls.applyJoystickSettings(
+            next.mobileJoystickMode,
+            next.mobileJoystickAnchorRx,
+            next.mobileJoystickAnchorRy,
+            vp.width,
+            vp.height,
+            performance.now(),
+            next.mobileJoystickMode !== prev.mobileJoystickMode,
+          )
+          if (
+            resolved.mode === 'fixed' &&
+            resolved.anchorRx !== undefined &&
+            resolved.anchorRy !== undefined &&
+            (resolved.anchorRx !== next.mobileJoystickAnchorRx ||
+              resolved.anchorRy !== next.mobileJoystickAnchorRy)
+          ) {
+            this.settingsStore.set({
+              mobileJoystickAnchorRx: resolved.anchorRx,
+              mobileJoystickAnchorRy: resolved.anchorRy,
+            })
+          }
         }
         if (next.skillWheelBankMode !== undefined) {
           this.hudManager.touchControls.skillWheelBankMode = next.skillWheelBankMode
@@ -767,6 +901,33 @@ export class OnlineSession {
       isSinglePlayer:
         this.localCharacterContext !== null && this.flow === null && this.gameAdapter !== null,
     }
+  }
+
+  /**
+   * Single-Player-only authoritative ground item spawn. Refuses unconditionally in any online
+   * Battle.net/D2GS session or outside a live Single Player game.
+   */
+  spawnSinglePlayerGroundItem(item: Partial<ItemData> & { readonly code: string }): ItemData {
+    const snap = this.getSnapshot()
+    if (snap.phase !== 'ingame' || !snap.isSinglePlayer || !this.gameAdapter?.spawnGroundItem) {
+      throw new Error(
+        'spawnSinglePlayerGroundItem is only available during an active Single Player game',
+      )
+    }
+    return this.gameAdapter.spawnGroundItem(item)
+  }
+
+  /**
+   * Single-Player-only live `.d2s` export. Serializes the active local player's authoritative
+   * in-game state without leaving the game. Refuses unconditionally in any online Battle.net/D2GS
+   * session or outside an active Single Player game.
+   */
+  exportSinglePlayerD2s(): Uint8Array {
+    const snap = this.getSnapshot()
+    if (snap.phase !== 'ingame' || !snap.isSinglePlayer || !this.gameAdapter?.exportD2s) {
+      throw new Error('exportSinglePlayerD2s is only available during an active Single Player game')
+    }
+    return new Uint8Array(this.gameAdapter.exportD2s())
   }
 
   onStateChange(cb: (snapshot: OnlineSessionLobbySnapshot) => void): () => void {
@@ -870,27 +1031,51 @@ export class OnlineSession {
     this.loginHostValue = (params.host ?? this.defaultHost).trim() || this.defaultHost
     this.setPhase('connecting')
 
-    let resolver: EndpointResolver
-    if (params.wsBridgeBaseUrl) {
-      resolver = createWsBridgeResolver(this.parseWsBridgeUrl(params.wsBridgeBaseUrl))
-    } else if (!this.hasCustomResolver && !this.customWsBridgeBaseUrl) {
-      const targetWsBase = this.resolveWsBridgeBaseUrl(this.loginHostValue)
-      if (targetWsBase !== this.resolverWsBase) {
-        this.resolverWsBase = targetWsBase
-        this.resolver = createWsBridgeResolver(this.parseWsBridgeUrl(targetWsBase))
+    let flow: D2OnlineFlow
+    const transport = this.resolveOnlineTransport(params)
+    if (this.hasCustomFlowFactory || transport === 'legacy-bncs') {
+      let resolver: EndpointResolver
+      if (params.wsBridgeBaseUrl) {
+        resolver = createWsBridgeResolver(this.parseWsBridgeUrl(params.wsBridgeBaseUrl))
+      } else if (!this.hasCustomResolver && !this.customWsBridgeBaseUrl) {
+        const targetWsBase = this.resolveWsBridgeBaseUrl(this.loginHostValue)
+        if (targetWsBase !== this.resolverWsBase) {
+          this.resolverWsBase = targetWsBase
+          this.resolver = createWsBridgeResolver(this.parseWsBridgeUrl(targetWsBase))
+        }
+        resolver = this.resolver
+      } else {
+        resolver = this.resolver
       }
-      resolver = this.resolver
-    } else {
-      resolver = this.resolver
-    }
 
-    const flow = this.flowFactory({
-      resolver,
-      bnetHost: this.loginHostValue,
-      bnetPort: params.bncsPort ?? this.defaultBncsPort,
-      itemTables: this.itemTables,
-      tap: this.packetTap,
-    })
+      flow = this.flowFactory({
+        resolver,
+        bnetHost: this.loginHostValue,
+        bnetPort: params.bncsPort ?? this.defaultBncsPort,
+        itemTables: this.itemTables,
+        tap: this.packetTap,
+      })
+    } else {
+      let baseUrl: string
+      if (params.realmApiBaseUrl !== undefined) {
+        const normalized = normalizeExplicitRealmApiBaseUrl(params.realmApiBaseUrl)
+        if (normalized === null) {
+          throw new Error('OnlineSession.login: invalid realmApiBaseUrl (expected http:// or https:// without credentials)')
+        }
+        baseUrl = normalized
+      } else {
+        baseUrl = this.customRealmApiBaseUrl ?? this.resolveRealmApiUrl(this.loginHostValue)
+      }
+      flow = this.realmFlowFactory({
+        baseUrl,
+        itemTables: this.itemTables,
+        tap: this.packetTap,
+        ...(this.realmFetchFn !== undefined ? { fetchFn: this.realmFetchFn } : {}),
+        ...(this.realmWebSocketCtor !== undefined
+          ? { WebSocketCtor: this.realmWebSocketCtor }
+          : {}),
+      })
+    }
 
     this.bindFlowListeners(flow)
     this.flow = flow
@@ -1338,6 +1523,7 @@ export class OnlineSession {
     this.lastObjectLightBuildFrame = 0
     this.environmentValue = Environment.alloc()
     this.clientActLoaded = false
+    this.pendingPreAssignHandshake = null
     this.weather.onGameInit()
     this.audioRuntime.gameInit()
     this.questFx.resetForNewGame()
@@ -1420,6 +1606,12 @@ export class OnlineSession {
     this.detachGameServerListeners()
     this.hudModel.closeAllPanels()
     this.hudManager.closeAllPanels()
+    // 1.13c D2Client 0x6FB70250 -> 0x6FB7035A (UI_ShutdownOnGameLeave): persist "Always Run" pref across sessions.
+    try {
+      this.settingsStore.set({ alwaysRun: Boolean(this.hudManager.isRunning) })
+    } catch {
+      // Ignore storage persistence errors on leave
+    }
     try {
       if (flow && flow.state === 'ingame') {
         try {
@@ -1470,9 +1662,20 @@ export class OnlineSession {
     const savedClass = this.world.self.charClass
     const savedDifficulty = this.world.difficulty
     this.world.reset()
+    this.clientActLoaded = false
+    this.pendingPreAssignHandshake = null
     this.world.self.name = savedName
     this.world.self.charClass = savedClass
     this.world.difficulty = savedDifficulty
+    // 1.13c D2Client 0x6FB6F850: re-apply persisted user prefs after world.reset() so multi-game reuse stays synced.
+    const persistedPrefs = this.settingsStore.get()
+    if (typeof persistedPrefs.alwaysRun === 'boolean') {
+      this.hudManager.isRunning = persistedPrefs.alwaysRun
+      this.world.self.runMode = persistedPrefs.alwaysRun
+    }
+    if (typeof persistedPrefs.popupHirelingDisabled === 'boolean') {
+      this.world.popupHirelingDisabled = persistedPrefs.popupHirelingDisabled
+    }
     this.predictor.setPosition(0, 0)
     this.interpolator.clear()
     this.knownAreaIds.clear()
@@ -1585,6 +1788,12 @@ export class OnlineSession {
     this.pendingFlowClose = this.closeFlowQuietly()
     this.hudModel.closeAllPanels()
     this.hudManager.closeAllPanels()
+    // 1.13c D2Client 0x6FB70250 -> 0x6FB7035A (UI_ShutdownOnGameLeave): persist "Always Run" pref across sessions.
+    try {
+      this.settingsStore.set({ alwaysRun: Boolean(this.hudManager.isRunning) })
+    } catch {
+      // Ignore storage persistence errors on leave
+    }
     this.clearActiveGameWorldState()
 
     this.disconnectReasonValue = event.reason
@@ -1839,6 +2048,19 @@ export class OnlineSession {
       adapter.tick(dtMs)
     }
     tickSessionFrame(this.asRenderHost(), dtMs, nowMs)
+    const entityUpdateReqs = this.world.drainEntityUpdateRequests()
+    if (
+      entityUpdateReqs.length > 0 &&
+      this.phaseValue === 'ingame' &&
+      this.gameAdapter !== null
+    ) {
+      for (const req of entityUpdateReqs) {
+        this.dispatchCommand(
+          { type: 'RequestEntityUpdate', unitType: req.unitType, unitId: req.id },
+          nowMs,
+        )
+      }
+    }
   }
 
   private enforceActiveInteractionRange113c(): void { enforceActiveInteractionRange113c(this.asNavHost()) }
@@ -1883,6 +2105,24 @@ export class OnlineSession {
   }
 
   // ─── Internal Error & Lifecycle Helpers ──────────────────────
+
+  resolveOnlineTransport(
+    params?: Pick<OnlineSessionLoginParams, 'onlineTransport' | 'realmApiBaseUrl' | 'wsBridgeBaseUrl'>,
+  ): OnlineTransportMode {
+    if (params?.onlineTransport !== undefined) return params.onlineTransport
+    if (params?.realmApiBaseUrl !== undefined) return 'realm-api'
+    if (params?.wsBridgeBaseUrl !== undefined) return 'legacy-bncs'
+    if (this.explicitOnlineTransport !== undefined) return this.explicitOnlineTransport
+    if (this.customRealmApiBaseUrl !== undefined) return 'realm-api'
+    if (this.hasCustomResolver || this.customWsBridgeBaseUrl !== undefined) return 'legacy-bncs'
+    return this.settingsStore.get().onlineTransport ?? DEFAULT_ONLINE_TRANSPORT
+  }
+
+  resolveRealmApiUrl(serverHost?: string): string {
+    const pageProtocol =
+      typeof window !== 'undefined' && window.location ? window.location.protocol : undefined
+    return resolveRealmApiBaseUrl(serverHost ?? this.defaultHost, pageProtocol)
+  }
 
   resolveWsBridgeBaseUrl(serverHost?: string): string {
     const rawHost = (serverHost || 'www.laiseek.xyz').trim()
@@ -2088,6 +2328,8 @@ export class OnlineSession {
     this.releaseActiveCharLease()
     this.unsubPageUnload?.()
     this.unsubPageUnload = null
+    this.unsubQueuedUnitPacketDrain?.()
+    this.unsubQueuedUnitPacketDrain = null
     this.audioRuntime.gameExit()
     this.detachGameServerListeners()
     void this.closeFlowQuietly()

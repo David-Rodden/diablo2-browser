@@ -16,6 +16,7 @@ import {
   CANONICAL_GEMS_TABLE,
   type GemModifier,
 } from '../../common/items/gems.ts'
+import { isItemInactive113c } from '../../common/items/item-types.ts'
 import { parseWeaponsTable, type WeaponTable, type WeaponBase } from '../../common/items/weapons.ts'
 import { parseArmorTable, type ArmorTable, type ArmorBase } from '../../common/items/armor.ts'
 import { parseTable } from '../../common/world/acts.ts'
@@ -340,7 +341,7 @@ function extractItemAndSocketStats(
 }
 
 function isItemUsable(item: ItemData): boolean {
-  if (item.broken === true) return false
+  if (isItemInactive113c(item)) return false
   if (item.identified === false) return false
   const isIndestructible = item.stats?.some((s) => (s.statId ?? (s as any).id) === 152 && s.value > 0)
   if (
@@ -827,10 +828,14 @@ export function computeEffectiveMercenaryStats(
     return undefined
   }
 
+  const mercDeactivated =
+    typeof world.getUnit === 'function' && typeof world.merc?.mercId === 'number'
+      ? world.getUnit('monster', world.merc.mercId)?.deactivatedItemIds
+      : undefined
   const mercSlots: Array<{ readonly slot: number; readonly item: ItemData }> = []
   for (const s of [1, 3, 4, 5]) {
     const it = findMercSlot(s)
-    if (it && isItemUsable(it)) mercSlots.push({ slot: s, item: it })
+    if (it && isItemUsable(it) && !mercDeactivated?.has(it.id)) mercSlots.push({ slot: s, item: it })
   }
   const activeMercItems = mercSlots.map((s) => s.item)
 

@@ -8,8 +8,9 @@ import { wireUnitTypeId } from '../../domain/ids.ts'
 import type { ServerEvent } from '../../domain/server-event.ts'
 import { requirePacketLength, unitLookupMiss } from './packet-length.ts'
 
-/** 0x00 GameLoading (1B, D2Client.dll 0x6fb5c520) */
-export function decode0x00GameLoading(_pkt: Uint8Array): ServerEvent {
+/** 0x00 GameLoading (1B, D2Client.dll 0x6fb5c520: bare `ret` shared no-op, zero state mutation). */
+export function decode0x00GameLoading(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x00 GameLoading', 1)
   return { type: 'GameLoading' }
 }
 
@@ -46,9 +47,14 @@ export function decode0x01GameFlags(pkt: Uint8Array): ServerEvent {
   }
 }
 
-/** 0x02 GameLogonSuccess (1B, D2Client.dll 0x6fb5c4f0) */
-export function decode0x02GameLogonSuccess(_pkt: Uint8Array): ServerEvent {
-  return { type: 'GameLoading' }
+/**
+ * 0x02 GameLogonSuccess (1B, D2Client.dll 0x6fb5c4f0):
+ * unconditionally sends 1B C2S `0x6B` EnterGame and increments counters `[0x6fbcc4e0]`/`[0x6fbcc4e8]`.
+ * Does NOT touch any loading flag (distinct from `0x00 GameLoading` and `0xAF CompressionInfo`).
+ */
+export function decode0x02GameLogonSuccess(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x02 GameLogonSuccess', 1)
+  return { type: 'GameLogonSuccess' }
 }
 
 /** Max act index in 1.13c (`ACT_NUM_ACTS = 5`, indices `0..4`, D2Client.dll 0x6faf405f). */
@@ -88,12 +94,14 @@ export function decode0x03LoadAct(pkt: Uint8Array): ServerEvent {
 }
 
 /** 0x04 LoadDone (1B, D2Client.dll 0x6fb5dfe0) */
-export function decode0x04LoadDone(_pkt: Uint8Array): ServerEvent {
+export function decode0x04LoadDone(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x04 LoadDone', 1)
   return { type: 'LoadComplete' }
 }
 
 /** 0x05 UnloadDone (1B, D2Client.dll 0x6fb5cb70) */
-export function decode0x05UnloadDone(_pkt: Uint8Array): ServerEvent {
+export function decode0x05UnloadDone(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x05 UnloadDone', 1)
   return { type: 'UnloadComplete' }
 }
 
@@ -134,6 +142,7 @@ export function decode0x08RoomHide(pkt: Uint8Array): ServerEvent {
 
 /** 0x0B GameHandshake (6B, D2Client.dll 0x6fb5d6e0) */
 export function decode0x0BGameHandshake(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x0B GameHandshake', 6)
   const r = new ByteReader(pkt)
   r.u8() // 0x0B
   // D2Client 0x6fb5d6e0 looks the unit up with the raw type byte (no mask); outside 0..5 it fails (#1656).
@@ -142,6 +151,7 @@ export function decode0x0BGameHandshake(pkt: Uint8Array): ServerEvent {
   const id = r.u32LE()
   return {
     type: 'UnitAssign',
+    source: 0x0b,
     classId: -1,
     unit: {
       unitType,
@@ -159,15 +169,27 @@ export function decode0xB0ConnectionTerminated(_pkt: Uint8Array): ServerEvent {
   return { type: 'GameLogout' }
 }
 
-/** 0xB3 SaveChunk (variable pkt[1], D2Client.dll 0x6fb5cd70) */
+/**
+ * 0xB3 SaveChunk (variable `pkt[1] + 7`, D2Net.dll 0x6fbf6907, D2Client.dll 0x6fb5cd70):
+ * `pkt[2] !== 0` starts a new save buffer (freeing any prior in-progress buffer and zeroing offset);
+ * `pkt[2] === 0` appends to the active buffer (`0x6fb5cd7c: cmp byte [esi+2], 0; je 0x6fb5cdb1`).
+ */
 export function decode0xB3SaveChunk(pkt: Uint8Array): ServerEvent {
+  // D2Net.dll 0x6fbf6907: cmp esi, 0x8; jb incomplete — valid framed 0xB3 packets are >= 8 bytes (chunkLen >= 1).
+  if (pkt.byteLength < 8) {
+    throw new RangeError(`0xB3 SaveChunk: expected at least 8 bytes, got ${String(pkt.byteLength)}`)
+  }
   const r = new ByteReader(pkt)
   r.u8() // 0xB3
   const chunkLen = r.u8()
-  const isFirst = r.u8() === 0
+  if (chunkLen < 1 || pkt.byteLength < 7 + chunkLen) {
+    throw new RangeError(
+      `0xB3 SaveChunk: expected ${String(Math.max(8, 7 + chunkLen))} bytes (chunkLen=${String(chunkLen)}), got ${String(pkt.byteLength)}`,
+    )
+  }
+  const isFirst = r.u8() !== 0
   const totalSize = r.u32LE()
-  const payloadLen = Math.max(0, Math.min(pkt.byteLength - 7, chunkLen))
-  const chunk = r.bytes(payloadLen)
+  const chunk = r.bytes(chunkLen)
   return {
     type: 'SaveChunk',
     isFirst,
@@ -178,11 +200,9 @@ export function decode0xB3SaveChunk(pkt: Uint8Array): ServerEvent {
 
 /** 0xB4 TimeoutReason / CantEnterGame (5B, D2Client.dll 0x6fb5cbf0) */
 export function decode0xB4TimeoutReason(pkt: Uint8Array): ServerEvent {
-  if (pkt.byteLength >= 5) {
-    const r = new ByteReader(pkt)
-    r.u8() // 0xB4
-    const reason = r.u32LE()
-    return { type: 'GameLogout', reason }
-  }
-  return { type: 'GameLogout' }
+  requirePacketLength(pkt, '0xB4 TimeoutReason', 5)
+  const r = new ByteReader(pkt)
+  r.u8() // 0xB4
+  const reason = r.u32LE()
+  return { type: 'GameLogout', reason }
 }

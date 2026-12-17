@@ -1,21 +1,21 @@
 import { describe, expect, it } from 'vitest'
-import { QUESTRECORD_AllocRecord113c, QUESTRECORD_SetQuestState113c } from '../../../src/d2kern-113c/common/quest-record.ts'
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items.ts'
+import { QUESTRECORD_AllocRecord113c, QUESTRECORD_SetQuestState113c } from '../../../src/server/common/quest-record.ts'
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items.ts'
 import {
   PATH_SetTargetUnit113c,
   PATH_TYPE_FLAGS_6FDE4180,
   PATH_TYPE_STEP_NUMS_6FDE4138,
-} from '../../../src/d2kern-113c/common/path.ts'
+} from '../../../src/server/common/path.ts'
 import {
   SKILLS_GetParam3113c,
   SKILLS_GetParam4113c,
   SKILLS_SetParam3113c,
   SKILLS_SetParam4113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
-import { D2MonStatsTxt } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { STATLIST_GetUnitStat113c, STATLIST_SetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import * as laneJExports from '../../../src/d2kern-113c/game/k2-laneJ-0x6fc4-w1-113c.ts'
+} from '../../../src/server/common/skills.ts'
+import { D2MonStatsTxt } from '../../../src/server/mem/layout.generated.ts'
+import { STATLIST_GetUnitStat113c, STATLIST_SetUnitStat113c } from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import * as laneJExports from '../../../src/server/game/k2-laneJ-0x6fc4-w1-113c.ts'
 import {
   CLIENT_BroadcastPlayerLeftPacket5C_6FC4BED0_113c,
   CLIENT_SelectFlag20ClientCallback_6FC4A700_113c,
@@ -62,13 +62,13 @@ import {
   QUESTS_TriggerItemPickedUp_6FC54510_113c,
   SKILLS_SrvSt33_CheckSelectableCorpseNoState76_6FC47270_113c,
   SKILLS_SrvSt34_CheckSelectableCorpseTarget_6FC47240_113c,
-} from '../../../src/d2kern-113c/game/k2-laneJ-0x6fc4-w1-113c.ts'
+} from '../../../src/server/game/k2-laneJ-0x6fc4-w1-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c, EVENT_SetEventFull113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c, EVENT_SetEventFull113c } from '../../../src/server/game/timer-wheel.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 interface LaneJWorld {
   m: SparseMemory113c

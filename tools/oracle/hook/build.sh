@@ -24,6 +24,12 @@ build() { # <output> <source> [extra flags...]
 
 build "$OUT/oracle-inject.exe" "$HERE/injector.c"
 build "$OUT/d2oracle.dll" "$HERE/d2oracle.c" -shared -Wl,--enable-stdcall-fixup
+# Out-of-frame S2C capture variant (`s2cPre` / `s2cPost`, header `"s2cOutOfFrame":true`),
+# used only with d2host-113c-oof.exe for scenarios that set `oracleS2cOutOfFrame: true`.
+# The default d2oracle.dll above compiles the same source without the define and is
+# instruction-for-instruction the hook the K1-K6 goldens were recorded with.
+build "$OUT/d2oracle-oof.dll" "$HERE/d2oracle.c" -DD2ORACLE_S2C_OUT_OF_FRAME -shared \
+  -Wl,--enable-stdcall-fixup
 # Extra hook DLLs: every hook/*.dll.c builds to <name>.dll.
 for src in "$HERE"/*.dll.c; do
   [ -e "$src" ] || continue

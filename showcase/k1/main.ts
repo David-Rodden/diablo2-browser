@@ -9,6 +9,7 @@
  *   - Zone 4: `D2Common.dll` `1,479 / 1,479 (100%)` Binary-Isomorphism Callgraph Explorer
  */
 
+import { renderKNavStripHtml } from '../shared/k-nav.ts'
 import type { ShowcaseOverviewResponse } from './types.ts'
 import { mountZone1Replay } from './zone1-replay.ts'
 import { mountZone2Drlg } from './zone2-drlg.ts'
@@ -32,7 +33,7 @@ const ZONES: readonly ZoneMeta[] = [
     indexLabel: 'ZONE 01',
     navTitle: '双引擎锁步回放器',
     navSub: '750f & 2,000f Frame Diff = 0',
-    headerTitle: 'Zone 1 · Dual-Engine Lockstep Replay (Wine 1.13c DLL vs TS src/d2kern-113c)',
+    headerTitle: 'Zone 1 · Dual-Engine Lockstep Replay (Wine 1.13c DLL vs TS src/server)',
     headerSub:
       'a1-town-walk (750/750) & a1c-bloodmoor-fallen (2,000/2,000) · 0.00 Subtile Delta · 64-bit PRNG Seed Exact Lockstep',
   },
@@ -52,7 +53,7 @@ const ZONES: readonly ZoneMeta[] = [
     navSub: 'PATHTYPE 0..17 · 6,924 Vecs',
     headerTitle: 'Zone 3 · [K1-6] #10342 PATHTYPE 0..17 Real-Time Browser Pathfinding Sandbox',
     headerSub:
-      '100% Real src/d2kern-113c/common/path.ts (PATH_Compute113c) Running in Browser · 6,924 D2Common.dll Oracle Vectors',
+      '100% Real src/server/common/path.ts (PATH_Compute113c) Running in Browser · 6,924 D2Common.dll Oracle Vectors',
   },
   {
     id: 'callgraph',
@@ -103,6 +104,8 @@ export function mountK1ShowcaseApp(root: HTMLElement): void {
             <strong class="k1-mono" id="k1-m-rep">F2..F2000 (Δ=0)</strong>
           </div>
         </div>
+
+        ${renderKNavStripHtml('K1', 'k1')}
 
         <div class="k1-sidebar-links">
           <a href="/" class="k1-btn k1-btn--block">庇护之地门户 (Portal)</a>

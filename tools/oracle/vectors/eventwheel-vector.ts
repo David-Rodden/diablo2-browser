@@ -25,7 +25,7 @@ import {
   EVENT_SetPersistentEventFull113c,
   EVENT_UpdateTimers113c,
   SparseMemory113c,
-} from '../../../src/d2kern-113c/index.ts'
+} from '../../../src/server/index.ts'
 
 export const EVTWHEEL_RECORD_SIZE = 32
 export const EVTWHEEL_DEFAULT_SEED = 0xd2113ce7
@@ -80,7 +80,7 @@ function packAction(kind: number, p1: number, p2: number): number {
 }
 
 /**
- * Runs deterministic scenario `scenarioId` against `src/d2kern-113c/game/timer-wheel.ts`,
+ * Runs deterministic scenario `scenarioId` against `src/server/game/timer-wheel.ts`,
  * mirroring `tools/oracle/vectors/eventwheel-emitter.c` step for step.
  */
 export function runEventWheelScenario113c(

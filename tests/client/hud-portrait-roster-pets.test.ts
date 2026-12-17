@@ -600,8 +600,28 @@ describe('Top-Left HUD Portraits & 1.13c RosterPets Parity (Hireables.cpp)', () 
     expect((hud as any).summonPortraits.find((p: any) => p.petType === 4)?.count).toBe(3)
     expect((hud as any).summonPortraits.find((p: any) => p.petType === 3)?.count).toBe(1)
 
-    // 2. Server leashes Skeletons & Golem to new position via 0x15 ReassignPlayer (UnitReassign) without re-sending 0x7A
+    // 2. D2Client.dll 0x6fb5f664: 0x15 UnitReassign alone does not fabricate removed units, while
+    //    top-left HUD portraits remain anchored to the 0x7A pet roster; once 0xAC re-assigns them in
+    //    the destination room (without re-sending 0x7A), 0x15 leashes them to (5402, 5402).
     for (const petId of [201, 202, 203, 204]) {
+      world.apply({
+        type: 'UnitReassign',
+        unitType: 1,
+        id: petId,
+        at: { x: 5402, y: 5402 },
+      })
+      expect(world.getUnit('monster', petId)).toBeUndefined()
+    }
+    for (const [petId, classId] of [
+      [201, 363],
+      [202, 363],
+      [203, 363],
+      [204, 289],
+    ] as const) {
+      world.apply({
+        type: 'UnitAssign',
+        unit: { unitType: 1, id: petId, classId, x: 5400, y: 5400, lifePct: 128, mode: 1 },
+      })
       world.apply({
         type: 'UnitReassign',
         unitType: 1,
@@ -790,13 +810,24 @@ describe('Top-Left HUD Portraits & 1.13c RosterPets Parity (Hireables.cpp)', () 
     expect((hud as any).merc.maxHp).toBe(200)
     expect((hud as any).merc.hp).toBe(50)
 
-    // Subsequent 0x3E Npc heal (lifePct=128) invalidates stale stat 6=50 and restores full 200/200 HP
+    // S2C 0xAB skips hirelings with dwFlags bit 0x200 (set by 0x81 -> 0x6FAFEF6D, guarded at 0x6FB5D0DB).
     world.apply({
       type: 'Npc',
       kind: 'heal',
       unitId: 95,
       result: 128,
     })
+    model.syncFromWorld()
+    expect((hud as any).merc.hp).toBe(50)
+
+    // Subsequent 0x6D NPCStop lifePct=128 invalidates stale stat 6=50 and restores full 200/200 HP.
+    world.apply({
+      type: 'UnitMove',
+      unit: { unitType: 'monster', id: 95 },
+      to: { x: 5000, y: 5000 },
+      lifePct: 128,
+      npc: { opcode: 0x6d, cmd: 0x01, unitId: 95, s: [5000, 5000, 128], b: [], d: [] },
+    } as any)
     model.syncFromWorld()
     expect((hud as any).merc.hp).toBe(200)
   })

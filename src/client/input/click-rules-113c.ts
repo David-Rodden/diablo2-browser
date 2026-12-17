@@ -9,6 +9,7 @@
 
 import {
   SKILL_CLT_PRG_FUNC1_113C,
+  SKILL_FLAG_ATTACK_NO_MANA_113C,
   SKILL_FLAG_INTERRUPT_113C,
   SKILL_FLAG_PROGRESSIVE_113C,
   SKILL_FLAG_TARGET_ALLY_113C,
@@ -85,6 +86,12 @@ export function isSkillsTxtRow113c(skillId: number): boolean {
   return Number.isInteger(skillId) && skillId >= 0 && skillId < SKILL_INPUT_FLAGS_113C.length
 }
 
+/** Skills.txt `AttackNoMana` — 1.13c D2Client 0x6fac8f90 (`byte+7 & 0x10`, bit 0x1C). */
+export function skillHasAttackNoMana113c(skillId: number): boolean {
+  if (!isSkillsTxtRow113c(skillId)) return false
+  return (SKILL_INPUT_FLAGS_113C[skillId]! & SKILL_FLAG_ATTACK_NO_MANA_113C) !== 0
+}
+
 /** Skills.txt `progressive` — S2C 0xA3 handler 1.13c D2Client 0x6fb5f03e (`byte+4 & 0x04`) → 0x6fb52950. */
 export function skillIsProgressive113c(skillId: number): boolean {
   return (skillFlagWord113c(skillId, 'skillIsProgressive113c') & SKILL_FLAG_PROGRESSIVE_113C) !== 0
@@ -111,9 +118,24 @@ export const TARGET_CORPSE_SKILL_IDS_113C: ReadonlySet<number> = collectSkillIds
   flags => (flags & SKILL_FLAG_TARGET_CORPSE_113C) !== 0,
 )
 
+/** Every Skills.txt row with `TargetPet` = 1 (`#3` Unsummon, `#52` Enchant, `#101` Holy Bolt). */
+export const TARGET_PET_SKILL_IDS_113C: ReadonlySet<number> = collectSkillIds113c(
+  flags => (flags & SKILL_FLAG_TARGET_PET_113C) !== 0,
+)
+
+/** Every Skills.txt row with `TargetAlly` = 1 (`#52` Enchant, `#101` Holy Bolt). */
+export const TARGET_ALLY_SKILL_IDS_113C: ReadonlySet<number> = collectSkillIds113c(
+  flags => (flags & SKILL_FLAG_TARGET_ALLY_113C) !== 0,
+)
+
 /** Every Skills.txt row with `TargetPet` = 1 or `TargetAlly` = 1. */
 export const TARGET_PET_OR_ALLY_SKILL_IDS_113C: ReadonlySet<number> = collectSkillIds113c(
   flags => (flags & (SKILL_FLAG_TARGET_PET_113C | SKILL_FLAG_TARGET_ALLY_113C)) !== 0,
+)
+
+/** Every Skills.txt row with `AttackNoMana` = 1 (`D2Client.dll 0x6fac8f90`). */
+export const ATTACK_NO_MANA_SKILL_IDS_113C: ReadonlySet<number> = collectSkillIds113c(
+  flags => (flags & SKILL_FLAG_ATTACK_NO_MANA_113C) !== 0,
 )
 
 // ─── ClickGate 0x6fac85e0 ─────────────────────────────────────────────────────
@@ -173,11 +195,13 @@ export interface BusyGateInput113c {
 
 /**
  * 1.13c D2Client 0x6fad9f30 busy gate (first call of every send path: SendSkillPacket 0x6faca060
- * branches and the predict-and-send helper 0x6fada7c0): pass when no skill is in use, or the used
- * skill has Skills.txt `interrupt` (`byte+7 & 0x80`), or the player is in mode 1 NU / 5 TN.
+ * branches and the predict-and-send helper 0x6fada7c0): pass when no skill is in use, or skill id
+ * is out of range (0x6fad9f4a..0x6fad9f6e returns 1 without throwing), or the used skill has
+ * Skills.txt `interrupt` (`byte+7 & 0x80`), or the player is in mode 1 NU / 5 TN.
  */
 export function busyGate113c(input: BusyGateInput113c): boolean {
   if (input.usedSkillId === null) return true
+  if (!isSkillsTxtRow113c(input.usedSkillId)) return true
   if (skillHasInterrupt113c(input.usedSkillId)) return true
   return input.selfMode === 1 || input.selfMode === 5
 }
@@ -210,8 +234,8 @@ export type NpcInteractPhase113c = 'click' | 'arrival'
 
 /**
  * MonStats `interact` (`dwMonStatsFlags` bit 9, the bit tested @0x6facb00a) of monster class `classId`.
- * Fails fast (`getMonsterPathRecord` throws) on a class id outside MonStats.txt instead of taking the
- * binary's defensive no-row branch.
+ * Fails fast via `getMonsterPathRecord(classId)` for out-of-range class IDs; callers on live click
+ * paths must range-check `classId` before invoking.
  */
 export function monsterHasInteractFlag113c(classId: number): boolean {
   return (getMonsterPathRecord(classId).monStatsFlags & (1 << MONSTATSFLAGINDEX_INTERACT)) !== 0
@@ -343,18 +367,57 @@ export function isWarpInInteractRange113c(
 }
 
 
+/**
+ * 1.13c D2Client `0x6FAC8F40` (`sPlaySkillFailSpeech`): DWORD table `0x6FBA8508[9]`:
+ * reason 1 (no mana) -> 21 (`needMana`), reasons 2/3/4 (no ammo / wrong weapon / unusable skill) -> 19 (`impossible1`).
+ */
+export const SKILL_FAIL_SPEECH_EVENT_TABLE_113C = [0, 21, 19, 19, 19, 0, 0, 0, 0] as const
+
+export function getSkillFailSpeechEventCode113c(reason: number): number {
+  if (!Number.isInteger(reason) || reason < 0 || reason >= SKILL_FAIL_SPEECH_EVENT_TABLE_113C.length) {
+    return 0
+  }
+  return SKILL_FAIL_SPEECH_EVENT_TABLE_113C[reason] ?? 0
+}
+
+/**
+ * 1.13c D2Client `0x6FAC9030` (`sCheckSkillMessage`) + `0x6FAC8F90` (`sCheckCanUseSkill`):
+ * When out of mana and `Skills.txt AttackNoMana=1`, rewrites the skill message to basic Attack (`0`)
+ * and resets `itemGuid` (`[esi+4]`) to `0xFFFFFFFF` (native skill).
+ */
+export function resolveSkillMessageFallback113c(
+  skillId: number,
+  itemGuid: number,
+  hasEnoughMana: boolean,
+): { readonly skillId: number; readonly itemGuid: number; readonly rewritten: boolean } {
+  if (skillId > 0 && !hasEnoughMana && skillHasAttackNoMana113c(skillId)) {
+    return { skillId: 0, itemGuid: 0xffffffff, rewritten: true }
+  }
+  return { skillId, itemGuid, rewritten: false }
+}
+
+/**
+ * 1.13c D2Client `0x6FACBBC0` / `0x6FACBC40`: right-click on empty ground without Shift sets
+ * walk-fallback flag `0x80` when `Skills.txt range (+0x14) == 1` (`h2h`) or `AttackNoMana` fell back to `0`.
+ */
+export function shouldRightClickWalkH2h113c(skillId: number, shiftHeld: boolean): boolean {
+  if (shiftHeld) return false
+  return skillId === 0 || (isSkillsTxtRow113c(skillId) && skillRange113c(skillId) === 'h2h')
+}
+
 // ─── Walk handler 0x6fac86a0 ──────────────────────────────────────────────────
 
 /**
  * 1.13c D2Client 0x6fb587b0: octagonal distance approximation
  * `(max(|dx|,|dy|) * 0x3d7 + min(|dx|,|dy|) * 0x197) >> 10` (unsigned shift).
+ * Guards non-finite coordinates cleanly without throwing.
  */
 export function approxDistance113c(dx: number, dy: number): number {
-  if (!Number.isInteger(dx) || !Number.isInteger(dy)) {
-    throw new RangeError(`approxDistance113c: non-integer delta (${String(dx)}, ${String(dy)})`)
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+    return 0
   }
-  const ax = Math.abs(dx)
-  const ay = Math.abs(dy)
+  const ax = Math.abs(Math.trunc(dx))
+  const ay = Math.abs(Math.trunc(dy))
   const hi = ax >= ay ? ax : ay
   const lo = ax >= ay ? ay : ax
   return ((hi * 0x3d7 + lo * 0x197) >>> 0) >>> 10
@@ -409,28 +472,33 @@ export type WalkAdjustResult113c =
  * `[I]` x87 precision control: MSVC's default 53-bit mantissa is assumed (= JS double arithmetic).
  */
 export function walkAdjust113c(input: WalkAdjustInput113c): WalkAdjustResult113c {
-  for (const [name, v] of [
-    ['playerX', input.playerX],
-    ['playerY', input.playerY],
-    ['clickX', input.clickX],
-    ['clickY', input.clickY],
-    ['frame', input.frame],
-    ['lastWalkFrame', input.lastWalkFrame],
-  ] as const) {
-    if (!Number.isInteger(v)) throw new RangeError(`walkAdjust113c: ${name} must be an integer, got ${String(v)}`)
+  const safeLastWalkFrame = Number.isFinite(input.lastWalkFrame) ? Math.trunc(input.lastWalkFrame) : 0
+  if (
+    !Number.isFinite(input.playerX) ||
+    !Number.isFinite(input.playerY) ||
+    !Number.isFinite(input.clickX) ||
+    !Number.isFinite(input.clickY) ||
+    !Number.isFinite(input.frame)
+  ) {
+    return { accepted: false, lastWalkFrame: safeLastWalkFrame }
   }
-  let dx = input.clickX - input.playerX
-  let dy = input.clickY - input.playerY
+  const playerX = Math.trunc(input.playerX)
+  const playerY = Math.trunc(input.playerY)
+  const clickX = Math.trunc(input.clickX)
+  const clickY = Math.trunc(input.clickY)
+  const frame = Math.trunc(input.frame)
+  let dx = clickX - playerX
+  let dy = clickY - playerY
   if (
     Math.abs(dx) >= 0x100 ||
     Math.abs(dy) >= 0x100 ||
     Math.abs(dx) > MAX_WALK_PACKET_AXIS_DELTA_113C ||
     Math.abs(dy) > MAX_WALK_PACKET_AXIS_DELTA_113C
   ) {
-    return { accepted: false, lastWalkFrame: input.lastWalkFrame }
+    return { accepted: false, lastWalkFrame: safeLastWalkFrame }
   }
   if (Math.abs(dx) < 1 && Math.abs(dy) < 1) {
-    return { accepted: false, lastWalkFrame: input.lastWalkFrame }
+    return { accepted: false, lastWalkFrame: safeLastWalkFrame }
   }
   const dist = Math.max(1, approxDistance113c(dx, dy))
   const minStep = input.phase === 'down' ? (input.run ? 5 : 3) : input.run ? 5 : 4
@@ -439,15 +507,15 @@ export function walkAdjust113c(input: WalkAdjustInput113c): WalkAdjustResult113c
     dx = Math.trunc(dx * scale)
     dy = Math.trunc(dy * scale)
   }
-  const x = input.playerX + dx
-  const y = input.playerY + dy
+  const x = playerX + dx
+  const y = playerY + dy
   if (
     input.selfIsPlayer &&
     input.phase === 'hold' &&
     (input.selfMode === 2 || input.selfMode === 3 || input.selfMode === 6) &&
-    ((input.frame - input.lastWalkFrame) >>> 0) < HOLD_WALK_FRAME_WINDOW_113C
+    ((frame - safeLastWalkFrame) >>> 0) < HOLD_WALK_FRAME_WINDOW_113C
   ) {
-    return { accepted: false, lastWalkFrame: input.lastWalkFrame }
+    return { accepted: false, lastWalkFrame: safeLastWalkFrame }
   }
-  return { accepted: true, x, y, lastWalkFrame: input.frame }
+  return { accepted: true, x, y, lastWalkFrame: frame }
 }

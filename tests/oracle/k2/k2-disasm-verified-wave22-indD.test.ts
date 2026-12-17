@@ -2,7 +2,7 @@
  * Diablo II v1.13c `D2Game.dll` Binary Disassembly Verification Suite
  * (Wave 22: FINAL 32 Unaudited D2Game Functions — 31 `indirectUnknown` Batch D VAs + `0x6FC4CB80`).
  *
- * Audits and verifies all 32 functions across 10 `src/d2kern-113c/game/` files:
+ * Audits and verifies all 32 functions across 10 `src/server/game/` files:
  * - 1 final regular ported VA: `0x6FC4CB80` (`DRLG_PopulateSingleRoom_6FC4CB80_113c`)
  * - 31 Batch D `indirectUnknown` VAs (`12 static_table`, `11 vtable_or_struct_table`, `8 caller_callback`)
  *
@@ -21,19 +21,19 @@ import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
   D2CommonAssertError,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   QUESTRECORD_AllocRecord113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
+} from '../../../src/server/common/quest-record.ts'
 import {
   STATLIST_CreateEx113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   PARTY_ForEachPartyMemberInSameLevel113c,
   SUNIT_DispatchItemEventCallbacks113c,
-} from '../../../src/d2kern-113c/game/a1c-post150-f786-f1040-113c.ts'
+} from '../../../src/server/game/a1c-post150-f786-f1040-113c.ts'
 import {
   CLIENTS_ForEachInGameClient113c,
   EVENT_ExecuteItemEvents113c,
@@ -43,24 +43,24 @@ import {
   EVENT_ExecutePlayerEvents113c,
   GAME_StepClientJoinStatesAndTimeouts113c,
   MONSTER_DispatchMinionComponentCallbacks113c,
-} from '../../../src/d2kern-113c/game/boot-init-gap-a-113c.ts'
+} from '../../../src/server/game/boot-init-gap-a-113c.ts'
 import {
   PLAYER_StartModeAtCoords113c,
   PLAYER_StartModeOnUnit113c,
-} from '../../../src/d2kern-113c/game/c2s-packet-113c.ts'
-import { GAME_AllocGameStrc113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/game/c2s-packet-113c.ts'
+import { GAME_AllocGameStrc113c } from '../../../src/server/game/game-strc.ts'
 import {
   DRLG_PopulateSingleRoom_6FC4CB80_113c,
   QUESTS_AttachQuestToUnit_6FC53F80_113c,
   QUESTS_DispatchUnitChainCallbacks_6FC53C70_113c,
   QUESTS_TriggerItemDropped_6FC545A0_113c,
   QUESTS_TriggerItemPickedUp_6FC54510_113c,
-} from '../../../src/d2kern-113c/game/k2-laneJ-0x6fc4-w1-113c.ts'
+} from '../../../src/server/game/k2-laneJ-0x6fc4-w1-113c.ts'
 import {
   ACT5Q5_Callback02_OnAncientKilled_6FC7EED0_113c,
   PLAYERSAVE_SaveAllClientCharactersInGame_6FC4C830_113c,
   PLAYERSAVE_SaveClientAndAllOtherPlayers_6FC4C910_113c,
-} from '../../../src/d2kern-113c/game/k2-w10b1-113c.ts'
+} from '../../../src/server/game/k2-w10b1-113c.ts'
 import {
   ACT1Q1_NpcIntroAndRewardAkaraDenOfEvil_6FC85260_113c,
   ACT1Q5_NpcIntroAndRewardCharsiImbue_6FC84430_113c,
@@ -69,27 +69,27 @@ import {
   GAME_CreateSinglePlayerOrTcpIpGame_6FC4C2D0_113c,
   PLAYERSAVE_WriteAndCommitRealmCharSave_6FC74000_113c,
   QUESTS_DefaultSequenceFilter_6FC7AFB0_113c,
-} from '../../../src/d2kern-113c/game/k2-w8b1-113c.ts'
+} from '../../../src/server/game/k2-w8b1-113c.ts'
 import {
   OBJECTS_CheckLevelObjectHook113c,
   OBJECTS_InitObjectUnit113c,
   OBJECTS_PopulateRoom113c,
-} from '../../../src/d2kern-113c/game/objects-populate-113c.ts'
+} from '../../../src/server/game/objects-populate-113c.ts'
 import {
   AI_InitMonsterAiThinkFn113c,
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { C2S_Dispatch113c } from '../../../src/d2kern-113c/game/replay-kernel-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { C2S_Dispatch113c } from '../../../src/server/game/c2s-dispatch-113c.ts'
 import {
   EVENT_InitTimerQueue113c,
   EVENT_SetEventFull113c,
-} from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import { AI_FollowDs1NpcPathMem113c } from '../../../src/d2kern-113c/game/town-npc-ai-113c.ts'
-import { D2GameStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/game/timer-wheel.ts'
+import { AI_FollowDs1NpcPathMem113c } from '../../../src/server/game/town-npc-ai-113c.ts'
+import { D2GameStrc } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 import {
   bootFromSnapshot113c,
   loadSnapshotFile113c,
@@ -160,38 +160,38 @@ interface IndirectAuditFile {
 }
 
 const WAVE22_SPECS: readonly Wave22VaSpec[] = [
-  { va: '0x6FC3BBC0', size: 149, headHex: '8b4c240c8b11558b', tailHex: '5f5e5dc20c00', tsSymbol: 'AI_FollowDs1NpcPathMem113c', kernFile: 'src/d2kern-113c/game/town-npc-ai-113c.ts', category: 'static_table' },
-  { va: '0x6FC468E0', size: 208, headHex: '83ec0853578bfa33', tailHex: '83c408c20800', tsSymbol: 'MONSTER_DispatchMinionComponentCallbacks113c', kernFile: 'src/d2kern-113c/game/boot-init-gap-a-113c.ts', category: 'static_table' },
-  { va: '0x6FC49820', size: 90, headHex: '568bf085f6750768', tailHex: '85f675ea5ec3', tsSymbol: 'CLIENTS_ForEachInGameClient113c', kernFile: 'src/d2kern-113c/game/boot-init-gap-a-113c.ts', category: 'caller_callback' },
-  { va: '0x6FC4C2D0', size: 670, headHex: '5155568bf0a1241c', tailHex: '5e5d59c22c00', tsSymbol: 'GAME_CreateSinglePlayerOrTcpIpGame_6FC4C2D0_113c', kernFile: 'src/d2kern-113c/game/k2-w8b1-113c.ts', category: 'caller_callback' },
-  { va: '0x6FC4C570', size: 691, headHex: 'a1241cd36f83ec08', tailHex: '83c408c22000', tsSymbol: 'GAME_CreateMultiClientGame_6FC4C570_113c', kernFile: 'src/d2kern-113c/game/k2-w8b1-113c.ts', category: 'caller_callback' },
-  { va: '0x6FC4C830', size: 223, headHex: '518b442408578bb8', tailHex: '5b5f59c20400', tsSymbol: 'PLAYERSAVE_SaveAllClientCharactersInGame_6FC4C830_113c', kernFile: 'src/d2kern-113c/game/k2-w10b1-113c.ts', category: 'caller_callback' },
-  { va: '0x6FC4C910', size: 269, headHex: '51568b74240c85f6', tailHex: '5b5e59c20800', tsSymbol: 'PLAYERSAVE_SaveClientAndAllOtherPlayers_6FC4C910_113c', kernFile: 'src/d2kern-113c/game/k2-w10b1-113c.ts', category: 'caller_callback' },
-  { va: '0x6FC4CB80', size: 91, headHex: '568bf057e8c7ad01', tailHex: '27e7fdff5ec3', tsSymbol: 'DRLG_PopulateSingleRoom_6FC4CB80_113c', kernFile: 'src/d2kern-113c/game/k2-laneJ-0x6fc4-w1-113c.ts', category: 'regular' },
-  { va: '0x6FC4D9B0', size: 703, headHex: '81ec34010000558b', tailHex: 'e8ce4dfdffcc', tsSymbol: 'GAME_StepClientJoinStatesAndTimeouts113c', kernFile: 'src/d2kern-113c/game/boot-init-gap-a-113c.ts', category: 'caller_callback' },
-  { va: '0x6FC4EAD0', size: 407, headHex: '8b410c8b51088d04', tailHex: '83c43cc20c00', tsSymbol: 'OBJECTS_CheckLevelObjectHook113c', kernFile: 'src/d2kern-113c/game/objects-populate-113c.ts', category: 'static_table' },
-  { va: '0x6FC4F0D0', size: 545, headHex: '83ec1455578b7c24', tailHex: 'e84c37fdffcc', tsSymbol: 'OBJECTS_PopulateRoom113c', kernFile: 'src/d2kern-113c/game/objects-populate-113c.ts', category: 'static_table' },
-  { va: '0x6FC4F300', size: 432, headHex: '83ec1c5556e84cbe', tailHex: '83c41cc21000', tsSymbol: 'OBJECTS_InitObjectUnit113c', kernFile: 'src/d2kern-113c/game/objects-populate-113c.ts', category: 'static_table' },
-  { va: '0x6FC53C70', size: 107, headHex: '8b4708568b707485', tailHex: 'e862edfcffcc', tsSymbol: 'QUESTS_DispatchUnitChainCallbacks_6FC53C70_113c', kernFile: 'src/d2kern-113c/game/k2-laneJ-0x6fc4-w1-113c.ts', category: 'vtable_or_struct_table' },
-  { va: '0x6FC54510', size: 140, headHex: '83ec1c56894c2404', tailHex: 'e8a1e4fcffcc', tsSymbol: 'QUESTS_TriggerItemPickedUp_6FC54510_113c', kernFile: 'src/d2kern-113c/game/k2-laneJ-0x6fc4-w1-113c.ts', category: 'vtable_or_struct_table' },
-  { va: '0x6FC545A0', size: 140, headHex: '83ec1c56894c2404', tailHex: 'e811e4fcffcc', tsSymbol: 'QUESTS_TriggerItemDropped_6FC545A0_113c', kernFile: 'src/d2kern-113c/game/k2-laneJ-0x6fc4-w1-113c.ts', category: 'vtable_or_struct_table' },
-  { va: '0x6FC57030', size: 170, headHex: '85db558b6c240875', tailHex: '0c5e5dc21000', tsSymbol: 'SUNIT_DispatchItemEventCallbacks113c', kernFile: 'src/d2kern-113c/game/a1c-post150-f786-f1040-113c.ts', category: 'vtable_or_struct_table' },
-  { va: '0x6FC74000', size: 786, headHex: 'b838200000e81628', tailHex: '200000c21800', tsSymbol: 'PLAYERSAVE_WriteAndCommitRealmCharSave_6FC74000_113c', kernFile: 'src/d2kern-113c/game/k2-w8b1-113c.ts', category: 'caller_callback' },
-  { va: '0x6FC7AFB0', size: 117, headHex: '568bf18a460c3c04', tailHex: 'c35f32c05ec3', tsSymbol: 'QUESTS_DefaultSequenceFilter_6FC7AFB0_113c', kernFile: 'src/d2kern-113c/game/k2-w8b1-113c.ts', category: 'vtable_or_struct_table' },
-  { va: '0x6FC7B4F0', size: 402, headHex: '81ec840000005355', tailHex: 'c484000000c3', tsSymbol: 'ACT5Q1_NpcIntroAndRewardLarzuk_6FC7B4F0_113c', kernFile: 'src/d2kern-113c/game/k2-w8b1-113c.ts', category: 'vtable_or_struct_table' },
-  { va: '0x6FC7EED0', size: 805, headHex: '83ec105556578bf9', tailHex: 'e84838faffcc', tsSymbol: 'ACT5Q5_Callback02_OnAncientKilled_6FC7EED0_113c', kernFile: 'src/d2kern-113c/game/k2-w10b1-113c.ts', category: 'vtable_or_struct_table' },
-  { va: '0x6FC84430', size: 670, headHex: '81ec900000005355', tailHex: 'c490000000c3', tsSymbol: 'ACT1Q5_NpcIntroAndRewardCharsiImbue_6FC84430_113c', kernFile: 'src/d2kern-113c/game/k2-w8b1-113c.ts', category: 'vtable_or_struct_table' },
-  { va: '0x6FC85260', size: 431, headHex: '81ec840000005355', tailHex: 'c484000000c3', tsSymbol: 'ACT1Q1_NpcIntroAndRewardAkaraDenOfEvil_6FC85260_113c', kernFile: 'src/d2kern-113c/game/k2-w8b1-113c.ts', category: 'vtable_or_struct_table' },
-  { va: '0x6FC98430', size: 276, headHex: '538bd885db558b6c', tailHex: '5e5d5bc21400', tsSymbol: 'PLAYER_StartModeOnUnit113c', kernFile: 'src/d2kern-113c/game/c2s-packet-113c.ts', category: 'static_table' },
-  { va: '0x6FC98550', size: 180, headHex: '538bd985db578bfa', tailHex: '5d5f5bc21400', tsSymbol: 'PLAYER_StartModeAtCoords113c', kernFile: 'src/d2kern-113c/game/c2s-packet-113c.ts', category: 'static_table' },
-  { va: '0x6FCAE9A0', size: 212, headHex: '85c056578b7c240c', tailHex: 'b15f5ec20400', tsSymbol: 'EVENT_ExecuteMissileEvents113c', kernFile: 'src/d2kern-113c/game/boot-init-gap-a-113c.ts', category: 'vtable_or_struct_table' },
-  { va: '0x6FCAEBC0', size: 246, headHex: '85c053558b6c240c', tailHex: '5e5d5bc20800', tsSymbol: 'EVENT_ExecuteMonsterEvents113c', kernFile: 'src/d2kern-113c/game/boot-init-gap-a-113c.ts', category: 'vtable_or_struct_table' },
-  { va: '0x6FCAECC0', size: 272, headHex: '85c056578b7c240c', tailHex: '955f5ec20400', tsSymbol: 'EVENT_ExecutePlayerEvents113c', kernFile: 'src/d2kern-113c/game/boot-init-gap-a-113c.ts', category: 'static_table' },
-  { va: '0x6FCAEDD0', size: 325, headHex: '85c0538b5c240c55', tailHex: 'e8283bf7ffcc', tsSymbol: 'EVENT_ExecuteItemEvents113c', kernFile: 'src/d2kern-113c/game/boot-init-gap-a-113c.ts', category: 'static_table' },
-  { va: '0x6FCAEF20', size: 325, headHex: '85c0538b5c240c55', tailHex: 'e8d839f7ffcc', tsSymbol: 'EVENT_ExecuteObjectEvents113c', kernFile: 'src/d2kern-113c/game/boot-init-gap-a-113c.ts', category: 'static_table' },
-  { va: '0x6FCBC070', size: 227, headHex: '558b6c240c568bf0', tailHex: 'e8ea68f6ffcc', tsSymbol: 'PARTY_ForEachPartyMemberInSameLevel113c', kernFile: 'src/d2kern-113c/game/a1c-post150-f786-f1040-113c.ts', category: 'caller_callback' },
-  { va: '0x6FCBD230', size: 381, headHex: '83ec2853558bea6a', tailHex: 'e89056f6ffcc', tsSymbol: 'AI_InitMonsterAiThinkFn113c', kernFile: 'src/d2kern-113c/game/regpop-spawn-113c.ts', category: 'static_table' },
-  { va: '0x6FCEC550', size: 298, headHex: '8a0384c0558b6c24', tailHex: '00005dc20800', tsSymbol: 'C2S_Dispatch113c', kernFile: 'src/d2kern-113c/game/replay-kernel-113c.ts', category: 'static_table' },
+  { va: '0x6FC3BBC0', size: 149, headHex: '8b4c240c8b11558b', tailHex: '5f5e5dc20c00', tsSymbol: 'AI_FollowDs1NpcPathMem113c', kernFile: 'src/server/game/town-npc-ai-113c.ts', category: 'static_table' },
+  { va: '0x6FC468E0', size: 208, headHex: '83ec0853578bfa33', tailHex: '83c408c20800', tsSymbol: 'MONSTER_DispatchMinionComponentCallbacks113c', kernFile: 'src/server/game/boot-init-gap-a-113c.ts', category: 'static_table' },
+  { va: '0x6FC49820', size: 90, headHex: '568bf085f6750768', tailHex: '85f675ea5ec3', tsSymbol: 'CLIENTS_ForEachInGameClient113c', kernFile: 'src/server/game/boot-init-gap-a-113c.ts', category: 'caller_callback' },
+  { va: '0x6FC4C2D0', size: 670, headHex: '5155568bf0a1241c', tailHex: '5e5d59c22c00', tsSymbol: 'GAME_CreateSinglePlayerOrTcpIpGame_6FC4C2D0_113c', kernFile: 'src/server/game/k2-w8b1-113c.ts', category: 'caller_callback' },
+  { va: '0x6FC4C570', size: 691, headHex: 'a1241cd36f83ec08', tailHex: '83c408c22000', tsSymbol: 'GAME_CreateMultiClientGame_6FC4C570_113c', kernFile: 'src/server/game/k2-w8b1-113c.ts', category: 'caller_callback' },
+  { va: '0x6FC4C830', size: 223, headHex: '518b442408578bb8', tailHex: '5b5f59c20400', tsSymbol: 'PLAYERSAVE_SaveAllClientCharactersInGame_6FC4C830_113c', kernFile: 'src/server/game/k2-w10b1-113c.ts', category: 'caller_callback' },
+  { va: '0x6FC4C910', size: 269, headHex: '51568b74240c85f6', tailHex: '5b5e59c20800', tsSymbol: 'PLAYERSAVE_SaveClientAndAllOtherPlayers_6FC4C910_113c', kernFile: 'src/server/game/k2-w10b1-113c.ts', category: 'caller_callback' },
+  { va: '0x6FC4CB80', size: 91, headHex: '568bf057e8c7ad01', tailHex: '27e7fdff5ec3', tsSymbol: 'DRLG_PopulateSingleRoom_6FC4CB80_113c', kernFile: 'src/server/game/k2-laneJ-0x6fc4-w1-113c.ts', category: 'regular' },
+  { va: '0x6FC4D9B0', size: 703, headHex: '81ec34010000558b', tailHex: 'e8ce4dfdffcc', tsSymbol: 'GAME_StepClientJoinStatesAndTimeouts113c', kernFile: 'src/server/game/boot-init-gap-a-113c.ts', category: 'caller_callback' },
+  { va: '0x6FC4EAD0', size: 407, headHex: '8b410c8b51088d04', tailHex: '83c43cc20c00', tsSymbol: 'OBJECTS_CheckLevelObjectHook113c', kernFile: 'src/server/game/objects-populate-113c.ts', category: 'static_table' },
+  { va: '0x6FC4F0D0', size: 545, headHex: '83ec1455578b7c24', tailHex: 'e84c37fdffcc', tsSymbol: 'OBJECTS_PopulateRoom113c', kernFile: 'src/server/game/objects-populate-113c.ts', category: 'static_table' },
+  { va: '0x6FC4F300', size: 432, headHex: '83ec1c5556e84cbe', tailHex: '83c41cc21000', tsSymbol: 'OBJECTS_InitObjectUnit113c', kernFile: 'src/server/game/objects-populate-113c.ts', category: 'static_table' },
+  { va: '0x6FC53C70', size: 107, headHex: '8b4708568b707485', tailHex: 'e862edfcffcc', tsSymbol: 'QUESTS_DispatchUnitChainCallbacks_6FC53C70_113c', kernFile: 'src/server/game/k2-laneJ-0x6fc4-w1-113c.ts', category: 'vtable_or_struct_table' },
+  { va: '0x6FC54510', size: 140, headHex: '83ec1c56894c2404', tailHex: 'e8a1e4fcffcc', tsSymbol: 'QUESTS_TriggerItemPickedUp_6FC54510_113c', kernFile: 'src/server/game/k2-laneJ-0x6fc4-w1-113c.ts', category: 'vtable_or_struct_table' },
+  { va: '0x6FC545A0', size: 140, headHex: '83ec1c56894c2404', tailHex: 'e811e4fcffcc', tsSymbol: 'QUESTS_TriggerItemDropped_6FC545A0_113c', kernFile: 'src/server/game/k2-laneJ-0x6fc4-w1-113c.ts', category: 'vtable_or_struct_table' },
+  { va: '0x6FC57030', size: 170, headHex: '85db558b6c240875', tailHex: '0c5e5dc21000', tsSymbol: 'SUNIT_DispatchItemEventCallbacks113c', kernFile: 'src/server/game/a1c-post150-f786-f1040-113c.ts', category: 'vtable_or_struct_table' },
+  { va: '0x6FC74000', size: 786, headHex: 'b838200000e81628', tailHex: '200000c21800', tsSymbol: 'PLAYERSAVE_WriteAndCommitRealmCharSave_6FC74000_113c', kernFile: 'src/server/game/k2-w8b1-113c.ts', category: 'caller_callback' },
+  { va: '0x6FC7AFB0', size: 117, headHex: '568bf18a460c3c04', tailHex: 'c35f32c05ec3', tsSymbol: 'QUESTS_DefaultSequenceFilter_6FC7AFB0_113c', kernFile: 'src/server/game/k2-w8b1-113c.ts', category: 'vtable_or_struct_table' },
+  { va: '0x6FC7B4F0', size: 402, headHex: '81ec840000005355', tailHex: 'c484000000c3', tsSymbol: 'ACT5Q1_NpcIntroAndRewardLarzuk_6FC7B4F0_113c', kernFile: 'src/server/game/k2-w8b1-113c.ts', category: 'vtable_or_struct_table' },
+  { va: '0x6FC7EED0', size: 805, headHex: '83ec105556578bf9', tailHex: 'e84838faffcc', tsSymbol: 'ACT5Q5_Callback02_OnAncientKilled_6FC7EED0_113c', kernFile: 'src/server/game/k2-w10b1-113c.ts', category: 'vtable_or_struct_table' },
+  { va: '0x6FC84430', size: 670, headHex: '81ec900000005355', tailHex: 'c490000000c3', tsSymbol: 'ACT1Q5_NpcIntroAndRewardCharsiImbue_6FC84430_113c', kernFile: 'src/server/game/k2-w8b1-113c.ts', category: 'vtable_or_struct_table' },
+  { va: '0x6FC85260', size: 431, headHex: '81ec840000005355', tailHex: 'c484000000c3', tsSymbol: 'ACT1Q1_NpcIntroAndRewardAkaraDenOfEvil_6FC85260_113c', kernFile: 'src/server/game/k2-w8b1-113c.ts', category: 'vtable_or_struct_table' },
+  { va: '0x6FC98430', size: 276, headHex: '538bd885db558b6c', tailHex: '5e5d5bc21400', tsSymbol: 'PLAYER_StartModeOnUnit113c', kernFile: 'src/server/game/c2s-packet-113c.ts', category: 'static_table' },
+  { va: '0x6FC98550', size: 180, headHex: '538bd985db578bfa', tailHex: '5d5f5bc21400', tsSymbol: 'PLAYER_StartModeAtCoords113c', kernFile: 'src/server/game/c2s-packet-113c.ts', category: 'static_table' },
+  { va: '0x6FCAE9A0', size: 212, headHex: '85c056578b7c240c', tailHex: 'b15f5ec20400', tsSymbol: 'EVENT_ExecuteMissileEvents113c', kernFile: 'src/server/game/boot-init-gap-a-113c.ts', category: 'vtable_or_struct_table' },
+  { va: '0x6FCAEBC0', size: 246, headHex: '85c053558b6c240c', tailHex: '5e5d5bc20800', tsSymbol: 'EVENT_ExecuteMonsterEvents113c', kernFile: 'src/server/game/boot-init-gap-a-113c.ts', category: 'vtable_or_struct_table' },
+  { va: '0x6FCAECC0', size: 272, headHex: '85c056578b7c240c', tailHex: '955f5ec20400', tsSymbol: 'EVENT_ExecutePlayerEvents113c', kernFile: 'src/server/game/boot-init-gap-a-113c.ts', category: 'static_table' },
+  { va: '0x6FCAEDD0', size: 325, headHex: '85c0538b5c240c55', tailHex: 'e8283bf7ffcc', tsSymbol: 'EVENT_ExecuteItemEvents113c', kernFile: 'src/server/game/boot-init-gap-a-113c.ts', category: 'static_table' },
+  { va: '0x6FCAEF20', size: 325, headHex: '85c0538b5c240c55', tailHex: 'e8d839f7ffcc', tsSymbol: 'EVENT_ExecuteObjectEvents113c', kernFile: 'src/server/game/boot-init-gap-a-113c.ts', category: 'static_table' },
+  { va: '0x6FCBC070', size: 227, headHex: '558b6c240c568bf0', tailHex: 'e8ea68f6ffcc', tsSymbol: 'PARTY_ForEachPartyMemberInSameLevel113c', kernFile: 'src/server/game/a1c-post150-f786-f1040-113c.ts', category: 'caller_callback' },
+  { va: '0x6FCBD230', size: 381, headHex: '83ec2853558bea6a', tailHex: 'e89056f6ffcc', tsSymbol: 'AI_InitMonsterAiThinkFn113c', kernFile: 'src/server/game/regpop-spawn-113c.ts', category: 'static_table' },
+  { va: '0x6FCEC550', size: 298, headHex: '8a0384c0558b6c24', tailHex: '00005dc20800', tsSymbol: 'C2S_Dispatch113c', kernFile: 'src/server/game/c2s-dispatch-113c.ts', category: 'static_table' },
 ]
 
 function loadPeSectionMapper(dllPath: string, expectedBase: number) {
@@ -356,12 +356,15 @@ function makeGameHashTable(m: SparseMemory113c): number {
   const pBuckets = m.alloc(8 * 0x0c) >>> 0
   m.setU32((pVtable + 0x04) >>> 0, 0x77001111)
   m.setU32(pHash, pVtable)
+  m.setU32((pHash + 0x04) >>> 0, 0x0c)
   m.setU32((pHash + 0x08) >>> 0, pSentinel)
   m.setU32((pHash + 0x1c) >>> 0, pBuckets)
   m.setU32((pHash + 0x24) >>> 0, 7)
   for (let i = 0; i < 8; i++) {
     const b = (pBuckets + i * 0x0c) >>> 0
-    m.setU32((b + 0x04) >>> 0, m.alloc(0x20))
+    m.setU32(b, 4)
+    m.setU32((b + 0x04) >>> 0, (b + 0x04) >>> 0)
+    m.setU32((b + 0x08) >>> 0, (~((b + 0x04) >>> 0)) >>> 0)
   }
   return pHash
 }
@@ -718,10 +721,28 @@ describe('Wave 22 — FINAL 32 Unaudited D2Game Functions (Batch D 31 indirect +
     // 0x41 (resurrect) requires dead mode 0x11 -> alive returns 0
     expect(C2S_Dispatch113c(m, pGame, pPlayer, new Uint8Array([0x41]))).toBe(0)
 
-    // Dead player (mode 0x11): standard op 0x01 returns 0, bypass op 0x15 returns 1
+    // Dead player (mode 0x11):
+    // - standard op 0x01 returns 0 without hitting handler 0x6FCEE0D0
+    // - bypass op 0x15 invokes 0x6FCEDBB0, where 3-byte [0x15, 0, 0] fails (msgLen + 4 >= nSize) -> returns 2
+    // - bypass op 0x66 invokes 0x6FCEB190 (always-noop) -> returns 0
     m.setU32((pPlayer + 0x10) >>> 0, 0x11)
+    beginVaTrace113c()
     expect(C2S_Dispatch113c(m, pGame, pPlayer, new Uint8Array([0x01, 0, 0, 0, 0]))).toBe(0)
-    expect(C2S_Dispatch113c(m, pGame, pPlayer, new Uint8Array([0x15, 0, 0]))).toBe(1)
+    const blockedHits = endVaTrace113c()
+    expect(hasD2GameHit(blockedHits, 0x6fcec550)).toBe(true)
+    expect(hasD2GameHit(blockedHits, 0x6fcee0d0)).toBe(false)
+
+    beginVaTrace113c()
+    expect(C2S_Dispatch113c(m, pGame, pPlayer, new Uint8Array([0x15, 0, 0]))).toBe(2)
+    const chatHits = endVaTrace113c()
+    expect(hasD2GameHit(chatHits, 0x6fcec550)).toBe(true)
+    expect(hasD2GameHit(chatHits, 0x6fcedbb0)).toBe(true)
+
+    beginVaTrace113c()
+    expect(C2S_Dispatch113c(m, pGame, pPlayer, new Uint8Array([0x66, 0]))).toBe(0)
+    const wardenHits = endVaTrace113c()
+    expect(hasD2GameHit(wardenHits, 0x6fcec550)).toBe(true)
+    expect(hasD2GameHit(wardenHits, 0x6fceb190)).toBe(true)
   })
 
   it('0x6FC4D9B0 invokes host pfnEnterGame hook and all 5 timer wheel executors dispatch 0x6FD00410 + defaults', () => {

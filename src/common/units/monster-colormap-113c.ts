@@ -61,10 +61,8 @@ export interface MonsterPaletteIndexInput {
   readonly hasFriendlyOwner: boolean
 }
 
-function columns(classId: number): readonly [string, number, number, number, number] {
-  const row = MONSTER_PALETTE_COLUMNS_113C[classId]
-  if (row === undefined) throw new RangeError(`monster class ${String(classId)} is outside MonStats.txt`)
-  return row
+function columns(classId: number): readonly [string, number, number, number, number] | undefined {
+  return Number.isInteger(classId) ? MONSTER_PALETTE_COLUMNS_113C[classId] : undefined
 }
 
 /** 0x6fb039e0: re-seed the unit seed from classId + low byte of the name seed and roll `% 30 + 9`. */
@@ -73,15 +71,18 @@ export function rollUniquePaletteIndex113c(seed: D2SeedStrc, classId: number, na
   return (SEED_RollRandomNumber(seed) % 30) + 9
 }
 
-/** The palette index D2Client stores at gfx+0x38 when it creates a monster unit (0x6fb57780). */
+/**
+ * The palette index D2Client stores at gfx+0x38 when it creates a monster unit (0x6fb57780).
+ * Out-of-range classId returns `BASE_PALETTE_INDEX` cleanly (matching 0x6fb03c4f NULL return),
+ * and an absent unique `nameSeed` defaults to 0 (matching 0x6fb5e4eb / Fog.#10130 short-read).
+ */
 export function resolveMonsterPaletteIndex113c(input: MonsterPaletteIndexInput): number {
-  const [, transLvl, ...utrans] = columns(input.classId)
+  const row = columns(input.classId)
+  if (row === undefined) return BASE_PALETTE_INDEX
+  const [, transLvl, ...utrans] = row
   let idx = transLvl < 8 ? transLvl + 2 : BASE_PALETTE_INDEX
   if ((input.flags & MONFLAG_UNIQUE) !== 0 && !hasMonStats2Flag(input.classId, MONSTATS2_FLAGINDEX.NOUNIQUESHIFT)) {
-    if (input.nameSeed === undefined) {
-      throw new Error(`unique monster class ${String(input.classId)} has no 0xAC name seed`)
-    }
-    idx = rollUniquePaletteIndex113c(input.seed, input.classId, input.nameSeed)
+    idx = rollUniquePaletteIndex113c(input.seed, input.classId, input.nameSeed ?? 0)
   }
   const u = utrans[input.difficulty] ?? 0
   if (u !== 0) idx = u === UTRANS_OWNER_CHECK ? (input.hasFriendlyOwner ? 1 : 0) : u
@@ -90,7 +91,7 @@ export function resolveMonsterPaletteIndex113c(input: MonsterPaletteIndexInput):
     const s = su?.[input.difficulty] ?? 0
     if (s !== 0) idx = s
   }
-  if (idx >= PALETTE_INDEX_LIMIT) idx = BASE_PALETTE_INDEX
+  if (!Number.isInteger(idx) || idx < 0 || idx >= PALETTE_INDEX_LIMIT) idx = BASE_PALETTE_INDEX
   return idx
 }
 
@@ -110,22 +111,27 @@ function isIdentity(table: Pl2Transform): boolean {
 }
 
 /**
- * 0x6fb03a30: the 256-byte colormap drawn for `classId` at `paletteIndex`, or null for no colormap. Identity tables
+ * 0x6fb03a30: the 256-byte colormap drawn for `classId` at `paletteIndex`, or null for no colormap (including
+ * out-of-range `classId` or `paletteIndex`, matching 0x6fb03c4f NULL palshift return). Identity tables
  * are reported as null (drawing through them changes nothing).
  */
 export function resolveMonsterColormap113c(classId: number, paletteIndex: number): Pl2Transform | null {
-  const [token] = columns(classId)
+  const row = columns(classId)
+  if (row === undefined || !Number.isInteger(paletteIndex)) return null
+  const [token] = row
   const entries = MONSTER_PALSHIFT_BY_TOKEN[token]
   if (entries === undefined) return null
   let table: Pl2Transform | undefined
   if (paletteIndex <= 1) {
     if (classId < LOW_INDEX_CLASS_MIN || classId > LOW_INDEX_CLASS_MAX || paletteIndex < 0) return null
-    table = palshiftTables()[entries[paletteIndex]!]
+    const entryIdx = entries[paletteIndex]
+    table = entryIdx !== undefined ? palshiftTables()[entryIdx] : undefined
   } else if (paletteIndex <= 7) {
-    table = palshiftTables()[entries[paletteIndex]!]
+    const entryIdx = entries[paletteIndex]
+    table = entryIdx !== undefined ? palshiftTables()[entryIdx] : undefined
   } else {
     table = RAND_TRANSFORMS_113C[paletteIndex - 8]
   }
-  if (table === undefined) throw new RangeError(`palette index ${String(paletteIndex)} has no colormap`)
+  if (table === undefined) return null
   return isIdentity(table) ? null : table
 }

@@ -1113,14 +1113,27 @@ export class SoundRecords113c {
   }
 
   /**
+   * 0x6fad2623..0x6fad264c: resolves the variant group range `[groupBase, groupBase + leader.groupSize)`
+   * using the GROUP LEADER row (`Sounds[groupBase]`) rather than the queried row, because non-leader
+   * variant rows carry `groupSize = 1`.
+   */
+  private resolveSoundGroupRange(soundId: number): { readonly groupBase: number; readonly groupEnd: number } | null {
+    const targetRow = this.rows.get(soundId)
+    if (targetRow === undefined) return null
+    const groupBase = targetRow.groupBase
+    const leaderRow = this.rows.get(groupBase) ?? targetRow
+    const groupEnd = groupBase + Math.max(1, leaderRow.groupSize)
+    return { groupBase, groupEnd }
+  }
+
+  /**
    * 0x6fad25d0: returns true when `unit` already has an active, non-stopping record in `soundId`'s
-   * variant group (`[groupBase, groupBase + groupSize)`).
+   * variant group (`[groupBase, groupBase + leader.groupSize)`).
    */
   isUnitSoundPlaying(unit: SoundUnitRef113c, soundId: number): boolean {
-    const targetRow = this.rows.get(soundId)
-    if (targetRow === undefined) return false
-    const groupBase = targetRow.groupBase
-    const groupEnd = groupBase + Math.max(1, targetRow.groupSize)
+    const range = this.resolveSoundGroupRange(soundId)
+    if (range === null) return false
+    const { groupBase, groupEnd } = range
     for (const r of this.active) {
       if (r.stop || r.state === 2) continue
       if (r.id >= groupBase && r.id < groupEnd && r.units.some((u) => sameUnit(u, unit))) {
@@ -1132,13 +1145,12 @@ export class SoundRecords113c {
 
   /**
    * Returns true when any active, non-stopping unitless or local record exists in `soundId`'s
-   * variant group (`[groupBase, groupBase + groupSize)`).
+   * variant group (`[groupBase, groupBase + leader.groupSize)`).
    */
   isSoundGroupPlaying(soundId: number): boolean {
-    const targetRow = this.rows.get(soundId)
-    if (targetRow === undefined) return false
-    const groupBase = targetRow.groupBase
-    const groupEnd = groupBase + Math.max(1, targetRow.groupSize)
+    const range = this.resolveSoundGroupRange(soundId)
+    if (range === null) return false
+    const { groupBase, groupEnd } = range
     for (const r of this.active) {
       if (r.stop || r.state === 2) continue
       if (r.id >= groupBase && r.id < groupEnd && (r.units.length === 0 || r.local)) {
@@ -1153,10 +1165,9 @@ export class SoundRecords113c {
    * (used by `UpdateScreenShakeSound` 0x6fb3ad30 to modulate `0x1c4` without re-starting the loop).
    */
   setUnitSoundVolume(unit: SoundUnitRef113c, soundId: number, vol: number): boolean {
-    const targetRow = this.rows.get(soundId)
-    if (targetRow === undefined) return false
-    const groupBase = targetRow.groupBase
-    const groupEnd = groupBase + Math.max(1, targetRow.groupSize)
+    const range = this.resolveSoundGroupRange(soundId)
+    if (range === null) return false
+    const { groupBase, groupEnd } = range
     const clamped = Math.max(0, Math.min(255, Math.trunc(vol)))
     let updated = false
     for (const r of this.active) {
@@ -1173,10 +1184,9 @@ export class SoundRecords113c {
    * SetVolume 0x6fb37ed0 on active unitless or local records in `soundId`'s variant group.
    */
   setSoundGroupVolume(soundId: number, vol: number): boolean {
-    const targetRow = this.rows.get(soundId)
-    if (targetRow === undefined) return false
-    const groupBase = targetRow.groupBase
-    const groupEnd = groupBase + Math.max(1, targetRow.groupSize)
+    const range = this.resolveSoundGroupRange(soundId)
+    if (range === null) return false
+    const { groupBase, groupEnd } = range
     const clamped = Math.max(0, Math.min(255, Math.trunc(vol)))
     let updated = false
     for (const r of this.active) {
@@ -1187,6 +1197,34 @@ export class SoundRecords113c {
       }
     }
     return updated
+  }
+
+  /**
+   * 0x6fad3120 (`DetachAllUnitSounds`) -> 0x6fb38c20(handle, unit, bForceStop):
+   * detaches `unit` from every active sound record (looping or one-shot, local or remote).
+   * When a record has no remaining attached units:
+   * - `forceStop === true` (0x6fb38cc0): unconditionally calls `StopWithFade` (even for one-shots).
+   * - `forceStop === false`: one-shots and fading-out loops survive; active loops call `StopWithFade`.
+   *
+   * @returns number of records from which `unit` was detached.
+   */
+  detachUnitSounds(unit: SoundUnitRef113c, forceStop = false): number {
+    let detached = 0
+    for (const r of this.active) {
+      if (!r.units.some((u) => sameUnit(u, unit))) continue
+      r.units = r.units.filter((u) => !sameUnit(u, unit))
+      detached += 1
+      if (r.units.length > 0) continue // 0x6fb38cb6: shared Compound sound stays alive for remaining units
+      if (forceStop) {
+        // 0x6fb38cc0..0x6fb38cca: bForceStop != 0 forces StopWithFade even on one-shots
+        this.stopWithFade(r)
+        continue
+      }
+      const row = this.row(r.id)
+      const keepsPlaying = !row.loop || (r.fading && r.ft === 0) // 0x6fb38c98..0x6fb38cb1
+      if (!keepsPlaying) this.stopWithFade(r)
+    }
+    return detached
   }
 
   /**
@@ -1213,13 +1251,12 @@ export class SoundRecords113c {
   /**
    * 0x6fad25d0 + StopSound 0x6fb38bf0 (used by SKILLS_CltDo45_Whirlwind 0x6fb76472 / 0x6fb7655d for
    * barbarian_whirlwind 2531): detaches `unit` from active records in `soundId`'s variant group
-   * (`[groupBase, groupBase + groupSize)`) and stops/fades each record left with no attached units.
+   * (`[groupBase, groupBase + leader.groupSize)`) and stops/fades each record left with no attached units.
    */
   stopUnitSound(unit: SoundUnitRef113c, soundId: number): number {
-    const targetRow = this.rows.get(soundId)
-    if (targetRow === undefined) return 0
-    const groupBase = targetRow.groupBase
-    const groupEnd = groupBase + Math.max(1, targetRow.groupSize)
+    const range = this.resolveSoundGroupRange(soundId)
+    if (range === null) return 0
+    const { groupBase, groupEnd } = range
     let stopped = 0
     for (const r of this.active) {
       if (r.stop || r.state === 2) continue
@@ -1242,10 +1279,9 @@ export class SoundRecords113c {
    * `0x1c4` `andariel_quake_loop` at `0x6fb3ad30 -> 0x6fb38bf0`).
    */
   stopSoundById(soundId: number): number {
-    const targetRow = this.rows.get(soundId)
-    if (targetRow === undefined) return 0
-    const groupBase = targetRow.groupBase
-    const groupEnd = groupBase + Math.max(1, targetRow.groupSize)
+    const range = this.resolveSoundGroupRange(soundId)
+    if (range === null) return 0
+    const { groupBase, groupEnd } = range
     let stopped = 0
     for (const r of this.active) {
       if (r.stop || r.state === 2) continue

@@ -4,9 +4,9 @@ import {
   D2COMMON_SGPT_DATATABLES_VA_113C,
   DATATABLES_OFF_113C,
   D2CommonAssertError,
-} from '../../../src/d2kern-113c/common/inline-helpers.js'
-import { STATES_ToggleState113c } from '../../../src/d2kern-113c/common/statlist.js'
-import { UNITS_InitPath113c } from '../../../src/d2kern-113c/common/unit.js'
+} from '../../../src/server/common/inline-helpers.js'
+import { STATES_ToggleState113c } from '../../../src/server/common/statlist.js'
+import { UNITS_InitPath113c } from '../../../src/server/common/unit.js'
 import {
   AI_ClearState12InitThinkFnAndStall1_6FC9C8C0_113c,
   AI_FindClosestEvilMonsterCallback_6FC9B9F0_113c,
@@ -53,16 +53,16 @@ import {
   PLRTRADE_PrependTradeItemNode_6FC8FFC0_113c,
   PLRTRADE_WalkTradeItemList_6FC8FFA0_113c,
   SUNITMSG_QueuePacketA4ToUnit_6FC9A090_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b3-113c.js'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.js'
+} from '../../../src/server/game/k2-w2b3-113c.js'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.js'
 import {
   D2MonStatsTxt_SIZE,
   D2ObjectsTxt_SIZE,
-} from '../../../src/d2kern-113c/mem/layout.generated.js'
+} from '../../../src/server/mem/layout.generated.js'
 import {
   type Memory113c,
   SparseMemory113c,
-} from '../../../src/d2kern-113c/mem/sparse-memory.js'
+} from '../../../src/server/mem/sparse-memory.js'
 
 const SGPT_OBJECTS_TXT_PTR_VA_113C = 0x6fdf0b94
 const SGPT_OBJECTS_TXT_COUNT_VA_113C = 0x6fdf0b98

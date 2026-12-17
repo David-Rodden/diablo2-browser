@@ -268,6 +268,20 @@ export class WeatherController {
   }
 
   /**
+   * S2C `0x05` UnloadDone (`D2Client.dll 0x6fb5cb70 -> 0x6fb30220` WeatherFree):
+   * unloads the current act's weather state and drops pending frame/palette state until the next `0x03` LoadAct.
+   */
+  onUnloadDone(): void {
+    this.sim.unloadWeather()
+    this.activeValue = false
+    this.pendingLoadActLevelId = 0
+    this.pendingReassignArgs.length = 0
+    this.paletteValue = null
+    this.hasOrigin = false
+    this.lightningFrameValue = NO_LIGHTNING_113C
+  }
+
+  /**
    * ForceLightning(0) 0x6fb301f0 for an S2C `0xA3` that passed
    * {@link unitSkillEventForcesLightning113c}. Vanilla runs it from the packet handler, before the
    * render callback; it draws nothing, so the port applies it at once, even before LoadWeather.

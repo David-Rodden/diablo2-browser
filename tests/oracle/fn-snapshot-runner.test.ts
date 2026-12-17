@@ -25,7 +25,7 @@ import {
   UNITS_Create113c,
   UNITS_GetSeed113c,
   UNITS_SetSeed113c,
-} from '../../src/d2kern-113c/index.ts'
+} from '../../src/server/index.ts'
 import {
   FnOracleDaemon,
   isOracleToolchainAvailable113c,

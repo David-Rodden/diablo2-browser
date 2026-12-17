@@ -22,7 +22,7 @@ import {
   queryTreasureClass,
   queryAutoTreasureClass,
   type AutoTcNode,
-} from '../src/server/items/auto-tc.ts'
+} from '../src/common/items/auto-tc.ts'
 
 const hasD2 = fs.existsSync('samples/d2/d2data.mpq')
 

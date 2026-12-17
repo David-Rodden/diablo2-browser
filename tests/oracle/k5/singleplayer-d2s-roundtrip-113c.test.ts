@@ -8,15 +8,14 @@ import { OnlineSession } from '../../../src/client/session/online-session.ts'
 import {
   SKILLS_GetSkillById113c,
   SKILLS_GetSkillLevel113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/skills.ts'
 import {
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { GAME_GetEffectivePlayerCount113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { GAME_GetEffectivePlayerCount113c } from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   encodeC2sAddSkillPoint,
-  encodeC2sAssignSkillHotkey,
   encodeC2sChat,
   encodeC2sSelectSkill,
   type CharClassId,
@@ -29,7 +28,7 @@ import {
   readD2sSave113c,
   writeD2sSave113c,
   type D2sItemInput,
-} from '../../../src/server/index.ts'
+} from '../../../src/server-host/index.ts'
 
 describe('[K5] Single-Player .d2s Skills, Hotkeys, playersX & Items Round-Trip Parity', () => {
   it('hydrates all 7 character classes .d2s 30-byte skill sections into SparseMemory113c, streams S2C 0x94 BaseSkillLevels, and exports losslessly', () => {
@@ -113,7 +112,16 @@ describe('[K5] Single-Player .d2s Skills, Hotkeys, playersX & Items Round-Trip P
         .drainUncompressedS2CPackets(adapter.handle.clientId)
         .filter((p) => p.opcode === 0x94)
       expect(s2c94.length).toBe(1)
-      expect(s2c94[0]!.bytes.byteLength).toBe(6 + nonZeroCount * 3)
+      // `0x94` lists the `CharStats.txt` start skills first (Attack, Throw, Kick, ...; real D2GS
+      // joins do the same, see `tests/fixtures/netproto/02-d2gs-town-walk-chat.d2cap`), then the
+      // 30 class skills that have hard points.
+      const bytes94 = s2c94[0]!.bytes
+      const ids94: number[] = []
+      for (let k = 0; k < bytes94[1]!; k++) ids94.push(bytes94[6 + k * 3]! | (bytes94[7 + k * 3]! << 8))
+      expect(bytes94.byteLength).toBe(6 + ids94.length * 3)
+      expect(ids94.slice(0, 3)).toEqual([0, 2, 1])
+      const startSkillIds = new Set([0, 1, 2, 3, 4, 5, 217, 218, 219, 220])
+      expect(ids94.filter((id) => !startSkillIds.has(id)).length).toBe(nonZeroCount)
 
       // Verify SparseMemory113c pPlayer->pSkills matches exact hard points
       const pPlayer = adapter.handle.getPlayerPtr()
@@ -227,8 +235,22 @@ describe('[K5] Single-Player .d2s Skills, Hotkeys, playersX & Items Round-Trip P
     adapter2.clientStream.write(encodeC2sSelectSkill('left', 45, 0xffffffff))
     adapter2.clientStream.write(encodeC2sSelectSkill('right', 42, 0xffffffff))
     // Bind F1 (slot 0) -> right Static Field (42), F2 (slot 1) -> left Ice Blast (45) via C2S 0x51
-    adapter2.clientStream.write(encodeC2sAssignSkillHotkey(0, 'right', 42, 0xffffffff))
-    adapter2.clientStream.write(encodeC2sAssignSkillHotkey(1, 'left', 45, 0xffffffff))
+    // (1.13c `D2Game:0x6FCEBC70 -> 0x6FC57890` updates `D2ClientStrc+0x3DC` silently without echoing S2C 0x7B;
+    // the client updates its local hotkey map on `AssignSkillHotkey` and receives `0x7B` on rejoin.)
+    session2.sendCommand({
+      type: 'AssignSkillHotkey',
+      slot: 0,
+      hand: 'right',
+      skill: 42,
+      itemId: 0xffffffff,
+    })
+    session2.sendCommand({
+      type: 'AssignSkillHotkey',
+      slot: 1,
+      hand: 'left',
+      skill: 45,
+      itemId: 0xffffffff,
+    })
     step40(session2)
 
     expect(session2.world.self.leftSkill).toBe(45)
@@ -486,10 +508,22 @@ describe('[K5] Single-Player .d2s Skills, Hotkeys, playersX & Items Round-Trip P
     expect(SKILLS_GetSkillLevel113c(adapter.bridge.m, pPlayer, pFb, 0)).toBe(0)
     expect(SKILLS_GetSkillLevel113c(adapter.bridge.m, pPlayer, pFb, 1)).toBe(2)
 
-    // Verify exportD2s() preserves all 5 items losslessly
+    // Verify exportD2s() preserves all 5 items losslessly (kernel JM join orders equipment before
+    // inventory/stash before belt so 4-row belts equip prior to belt potion validation).
     const exported = readD2sSave113c(adapter.exportD2s(), tables)
     expect(exported.items.length).toBe(5)
-    expect(exported.items.map((it) => it.code.trim())).toEqual(['cap', 'sst', 'hp1', 'tsc', 'box'])
+    expect(exported.items.map((it) => it.code.trim()).sort()).toEqual([
+      'box',
+      'cap',
+      'hp1',
+      'sst',
+      'tsc',
+    ])
+    expect(exported.items.find((it) => it.code.trim() === 'cap')?.bodyLoc).toBe(1)
+    expect(exported.items.find((it) => it.code.trim() === 'sst')?.bodyLoc).toBe(4)
+    expect(exported.items.find((it) => it.code.trim() === 'hp1')?.location).toBe(2)
+    expect(exported.items.find((it) => it.code.trim() === 'tsc')?.storagePage).toBe(1)
+    expect(exported.items.find((it) => it.code.trim() === 'box')?.storagePage).toBe(5)
 
     session.leaveGame()
   })

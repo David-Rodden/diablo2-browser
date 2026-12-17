@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
 
 interface MemBlock {
   base: string
@@ -125,7 +125,7 @@ import {
   DRLGMAZE_PlaceAct5GlacialPresets113c,
   DRLGMAZE_PlaceAct5IceCavesPresets113c,
   DRLGMAZE_ReplaceMazeRoomWithPresetRooms113c,
-} from '../../../src/d2kern-113c/common/drlg/maze.js'
+} from '../../../src/server/common/drlg/maze.js'
 
 const FIXTURE_PATH = resolve(import.meta.dirname, '../../fixtures/oracle/k1/i14a-2-vectors.ndjson')
 

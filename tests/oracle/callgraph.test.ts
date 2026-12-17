@@ -721,7 +721,7 @@ describe('Diablo II v1.13c Kernel Call Graph & Manifest ([K0] Track A)', () => {
     }
   });
 
-  it('enforces 1-to-1 VA/symbol binding and strict diff-verified vs ported provenance in src/d2kern-113c/', () => {
+  it('enforces 1-to-1 VA/symbol binding and strict diff-verified vs ported provenance in src/server/', () => {
     const verifiedFns = manifest.functions.filter(f => f.status === 'diff-verified');
     const portedFns = manifest.functions.filter(f => f.status === 'ported');
     const legacyFns = manifest.functions.filter(f => f.legacyRef !== undefined);
@@ -825,7 +825,7 @@ describe('Diablo II v1.13c Kernel Call Graph & Manifest ([K0] Track A)', () => {
     expect(fnByKey.get('D2Game:6FC21180')!.name).toBe('SEED_RollLimitedRandomNumber');
     expect(fnByKey.get('D2Common:6FD510B0')!.name).toBe('SEED_RollRandomNumber');
 
-    // Verify every @va-tagged closure function across src/d2kern-113c/**/*.ts is bound in manifest-113c.json
+    // Verify every @va-tagged closure function across src/server/**/*.ts is bound in manifest-113c.json
     // unless explicitly downgraded to 'unported' in docs/oracle/k2-stub-audit.md.
     const auditMdPath = path.join(REPO_ROOT, 'docs', 'oracle', 'k2-stub-audit.md');
     const auditedDowngradedKeys = new Set<string>();
@@ -840,7 +840,7 @@ describe('Diablo II v1.13c Kernel Call Graph & Manifest ([K0] Track A)', () => {
       expect(fn, `Audited downgraded key ${key} must exist in manifest-113c.json`).toBeDefined();
       expect(fn!.status, `Audited downgraded key ${key} must be 'unported' in manifest-113c.json`).toBe('unported');
     }
-    const kernTsFiles = collectFilesRecursive(path.join(REPO_ROOT, 'src', 'd2kern-113c'), new Set(['.ts']));
+    const kernTsFiles = collectFilesRecursive(path.join(REPO_ROOT, 'src', 'server'), new Set(['.ts']));
     const vaTagRegex = /@va\s+(D2Game|D2Common):(0x[0-9A-Fa-f]{8})\b/g;
     for (const tsFile of kernTsFiles) {
       const content = fs.readFileSync(tsFile, 'utf-8');
@@ -867,7 +867,7 @@ describe('Diablo II v1.13c Kernel Call Graph & Manifest ([K0] Track A)', () => {
       seenNames.add(fn.name);
 
       expect(fn.kernFile, `${fn.va} (${fn.name}) missing kernFile`).toBeDefined();
-      expect(fn.kernFile!.startsWith('src/d2kern-113c/')).toBe(true);
+      expect(fn.kernFile!.startsWith('src/server/')).toBe(true);
       expect(fn.tsSymbol && fn.tsSymbol.length).toBeGreaterThan(2);
 
       const absPath = path.join(REPO_ROOT, fn.kernFile!);
@@ -921,7 +921,7 @@ describe('Diablo II v1.13c Kernel Call Graph & Manifest ([K0] Track A)', () => {
     }
   });
 
-  it('enforces single-definition rule for manifest-bound tsSymbols in src/d2kern-113c/** (monotonic <= 98 allowlist)', () => {
+  it('enforces single-definition rule for manifest-bound tsSymbols in src/server/** (monotonic <= 98 allowlist)', () => {
     const allowlistPath = path.join(REPO_ROOT, 'tools', 'oracle', 'callgraph', 'duplicate-tssymbol-allowlist.json');
     expect(fs.existsSync(allowlistPath)).toBe(true);
     const allowCfg = JSON.parse(fs.readFileSync(allowlistPath, 'utf-8')) as {
@@ -946,7 +946,7 @@ describe('Diablo II v1.13c Kernel Call Graph & Manifest ([K0] Track A)', () => {
     }
 
     const defsBySymbol = new Map<string, string[]>();
-    const kernTsFiles = collectFilesRecursive(path.join(REPO_ROOT, 'src', 'd2kern-113c'), new Set(['.ts']));
+    const kernTsFiles = collectFilesRecursive(path.join(REPO_ROOT, 'src', 'server'), new Set(['.ts']));
     const exportDefRe = /^export\s+(?:async\s+)?(?:function|const)\s+([A-Za-z0-9_$]+)\b/gm;
     for (const absFile of kernTsFiles) {
       const relFile = path.relative(REPO_ROOT, absFile).replace(/\\/g, '/');
@@ -969,7 +969,7 @@ describe('Diablo II v1.13c Kernel Call Graph & Manifest ([K0] Track A)', () => {
       .map(([sym, files]) => `${sym}: ${files.join(', ')}`);
     expect(
       unallowlisted,
-      `New duplicate manifest-bound tsSymbol definitions detected in src/d2kern-113c/** (single-definition gate)`,
+      `New duplicate manifest-bound tsSymbol definitions detected in src/server/** (single-definition gate)`,
     ).toEqual([]);
 
     const actualDupSet = new Set(actualDuplicates.map(([sym]) => sym));

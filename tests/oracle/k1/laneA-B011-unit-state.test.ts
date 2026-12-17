@@ -8,23 +8,23 @@ import {
   COMPOSIT_GetWeaponClassIdFromCode113c,
   UNITS_GetStashGoldLimit113c,
   UNITS_HasObjectSubClassBit0113c,
-} from '../../../src/d2kern-113c/common/composit.ts'
-import { MONSTERS_IsTownOrFriendlyUnit113c } from '../../../src/d2kern-113c/common/monsters.ts'
+} from '../../../src/server/common/composit.ts'
+import { MONSTERS_IsTownOrFriendlyUnit113c } from '../../../src/server/common/monsters.ts'
 import {
   DRLG_SetWarpId113c,
   HIRELING_GetExpForLevel113c,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
+} from '../../../src/server/common/quest-record.ts'
 import {
   CHAT_CopyHoverMsg113c,
   CHAT_GetTimeoutFromHoverMsg113c,
   DRLGVER_SnapAndOffsetVertex113c,
-} from '../../../src/d2kern-113c/common/text.ts'
+} from '../../../src/server/common/text.ts'
 import {
   UNITS_SetAnimSpeed113c,
   WAYPOINT_GetWaypointNoFromLevelId113c,
-} from '../../../src/d2kern-113c/common/waypoint.ts'
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { SEED_InitLowSeed113c, SEED_InitSeed113c } from '../../../src/d2kern-113c/prng.ts'
+} from '../../../src/server/common/waypoint.ts'
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { SEED_InitLowSeed113c, SEED_InitSeed113c } from '../../../src/server/prng.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)

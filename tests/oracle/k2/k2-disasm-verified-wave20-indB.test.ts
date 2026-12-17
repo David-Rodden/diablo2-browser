@@ -24,41 +24,41 @@ import {
   D2CommonAssertError,
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { INVENTORY_AllocInventory113c } from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inline-helpers.ts'
+import { INVENTORY_AllocInventory113c } from '../../../src/server/common/inventory.ts'
 import {
   ITEMS_GetCommandFlags113c,
   ITEMS_SetInvPage113c,
   ITEMS_SetItemQuality113c,
-} from '../../../src/d2kern-113c/common/items.ts'
-import { QUESTRECORD_SetQuestState113c } from '../../../src/d2kern-113c/common/quest-record.ts'
+} from '../../../src/server/common/items.ts'
+import { QUESTRECORD_SetQuestState113c } from '../../../src/server/common/quest-record.ts'
 import {
   STATLIST_CreateEx113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import { D2Game_6FC92220_113c } from '../../../src/d2kern-113c/game/k2-w13b1-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { D2Game_6FC92220_113c } from '../../../src/server/game/k2-w13b1-113c.ts'
 import {
   MONSTER_StartMode8CastA_6FC96A50_113c,
   MONSTER_StartMode8CastB_6FC96B20_113c,
   OBJ_OperateShrine_6FC8DA00_113c,
   OBJ_RollAndDispatchObjectEffectTable_6FC89E50_113c,
   OBJ_ValidateAndDispatchOperateFn_6FC8A330_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b7-113c.ts'
-import { MONUMOD_InitBossAndMinionPackUMods_6FC448A0_113c } from '../../../src/d2kern-113c/game/k2-w4b1-113c.ts'
+} from '../../../src/server/game/k2-w3b7-113c.ts'
+import { MONUMOD_InitBossAndMinionPackUMods_6FC448A0_113c } from '../../../src/server/game/k2-w4b1-113c.ts'
 import {
   SKILLS_FindClosestUnitCallback_6FCBEDB0_113c,
   SKILLS_ForEachUnitInSearchRadius_6FCBEEB0_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b6-113c.ts'
-import { AI_HandleSpecialQuestNpcCmd3_6FC3BDF0_113c } from '../../../src/d2kern-113c/game/k2-w5b1-113c.ts'
-import { ACT4Q1_OnNpcMessage_6FCDA5E0_113c } from '../../../src/d2kern-113c/game/k2-w8b2-113c.ts'
+} from '../../../src/server/game/k2-w4b6-113c.ts'
+import { AI_HandleSpecialQuestNpcCmd3_6FC3BDF0_113c } from '../../../src/server/game/k2-w5b1-113c.ts'
+import { ACT4Q1_OnNpcMessage_6FCDA5E0_113c } from '../../../src/server/game/k2-w8b2-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2HoverTextStrc,
   D2ItemsTxt_SIZE,
@@ -70,17 +70,17 @@ import {
   D2MonStatsTxt_SIZE,
   D2RoomExStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   SGPT_INVENTORY_TXT_MAX_VA,
   SGPT_INVENTORY_TXT_PTR_VA,
   SGPT_ITEMS_LINKER_PTR_VA,
   SGPT_ITEMS_TXT_COUNT_VA,
   SGPT_ITEMS_TXT_PTR_VA,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
-import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/d2kern-113c/tables/item-tbls-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
+import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/server/tables/item-tbls-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -161,7 +161,7 @@ const BATCH_B_SPECS: readonly BatchBVaSpec[] = [
     headHex: '83ec1c55568bf033',
     tailHex: 'c20400',
     tsSymbol: 'AI_HandleSpecialQuestNpcCmd3_6FC3BDF0_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w5b1-113c.ts',
+    kernFile: 'src/server/game/k2-w5b1-113c.ts',
   },
   {
     va: '0x6FC448A0',
@@ -169,7 +169,7 @@ const BATCH_B_SPECS: readonly BatchBVaSpec[] = [
     headHex: '85c053555674128b',
     tailHex: 'c20c00',
     tsSymbol: 'MONUMOD_InitBossAndMinionPackUMods_6FC448A0_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w4b1-113c.ts',
+    kernFile: 'src/server/game/k2-w4b1-113c.ts',
   },
   {
     va: '0x6FC89E50',
@@ -177,7 +177,7 @@ const BATCH_B_SPECS: readonly BatchBVaSpec[] = [
     headHex: 'a14c7ed26f0fb6c9',
     tailHex: 'c20400',
     tsSymbol: 'OBJ_RollAndDispatchObjectEffectTable_6FC89E50_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w3b7-113c.ts',
+    kernFile: 'src/server/game/k2-w3b7-113c.ts',
   },
   {
     va: '0x6FC8A330',
@@ -185,7 +185,7 @@ const BATCH_B_SPECS: readonly BatchBVaSpec[] = [
     headHex: '83ec14c700010000',
     tailHex: 'f9ffcc',
     tsSymbol: 'OBJ_ValidateAndDispatchOperateFn_6FC8A330_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w3b7-113c.ts',
+    kernFile: 'src/server/game/k2-w3b7-113c.ts',
   },
   {
     va: '0x6FC8DA00',
@@ -193,7 +193,7 @@ const BATCH_B_SPECS: readonly BatchBVaSpec[] = [
     headHex: '83ec14568bf18b4e',
     tailHex: 'c414c3',
     tsSymbol: 'OBJ_OperateShrine_6FC8DA00_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w3b7-113c.ts',
+    kernFile: 'src/server/game/k2-w3b7-113c.ts',
   },
   {
     va: '0x6FC92220',
@@ -201,7 +201,7 @@ const BATCH_B_SPECS: readonly BatchBVaSpec[] = [
     headHex: '81ec1401000033c0',
     tailHex: 'c21000',
     tsSymbol: 'D2Game_6FC92220_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w13b1-113c.ts',
+    kernFile: 'src/server/game/k2-w13b1-113c.ts',
   },
   {
     va: '0x6FC96A50',
@@ -209,7 +209,7 @@ const BATCH_B_SPECS: readonly BatchBVaSpec[] = [
     headHex: '83ec205356578bf2',
     tailHex: 'c420c3',
     tsSymbol: 'MONSTER_StartMode8CastA_6FC96A50_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w3b7-113c.ts',
+    kernFile: 'src/server/game/k2-w3b7-113c.ts',
   },
   {
     va: '0x6FC96B20',
@@ -217,7 +217,7 @@ const BATCH_B_SPECS: readonly BatchBVaSpec[] = [
     headHex: '83ec205356578bf2',
     tailHex: 'c420c3',
     tsSymbol: 'MONSTER_StartMode8CastB_6FC96B20_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w3b7-113c.ts',
+    kernFile: 'src/server/game/k2-w3b7-113c.ts',
   },
   {
     va: '0x6FCBEDB0',
@@ -225,7 +225,7 @@ const BATCH_B_SPECS: readonly BatchBVaSpec[] = [
     headHex: '56578b790c8b4710',
     tailHex: '005ec3',
     tsSymbol: 'SKILLS_FindClosestUnitCallback_6FCBEDB0_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w4b6-113c.ts',
+    kernFile: 'src/server/game/k2-w4b6-113c.ts',
   },
   {
     va: '0x6FCBEEB0',
@@ -233,7 +233,7 @@ const BATCH_B_SPECS: readonly BatchBVaSpec[] = [
     headHex: '83ec6485f6750768',
     tailHex: 'c20400',
     tsSymbol: 'SKILLS_ForEachUnitInSearchRadius_6FCBEEB0_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w4b6-113c.ts',
+    kernFile: 'src/server/game/k2-w4b6-113c.ts',
   },
   {
     va: '0x6FCDA5E0',
@@ -241,7 +241,7 @@ const BATCH_B_SPECS: readonly BatchBVaSpec[] = [
     headHex: '81ec880000005355',
     tailHex: 'f4ffcc',
     tsSymbol: 'ACT4Q1_OnNpcMessage_6FCDA5E0_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w8b2-113c.ts',
+    kernFile: 'src/server/game/k2-w8b2-113c.ts',
   },
 ] as const
 

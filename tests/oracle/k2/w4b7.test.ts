@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { D2COMMON_GDWBITMASKS_IAT_VA_113C } from '../../../src/d2kern-113c/common/inline-helpers.ts';
+import { D2COMMON_GDWBITMASKS_IAT_VA_113C } from '../../../src/server/common/inline-helpers.ts';
 import {
   D2COMMON_ITEMS_TXT_COUNT_VA_113C,
   D2COMMON_ITEMS_TXT_PTR_VA_113C,
   INVENTORY_AllocInventory113c,
   ITEMS_TXT_STRIDE_113C,
-} from '../../../src/d2kern-113c/common/inventory.ts';
-import { ITEMS_AllocItemData113c } from '../../../src/d2kern-113c/common/items.ts';
+} from '../../../src/server/common/inventory.ts';
+import { ITEMS_AllocItemData113c } from '../../../src/server/common/items.ts';
 import {
   MISSILE_AllocMissileData113c,
   MISSILE_SetLevel113c,
   MISSILE_SetRemainingFrames113c,
   MISSILE_SetSkill113c,
   MISSILE_SetTotalFrames113c,
-} from '../../../src/d2kern-113c/common/missile.ts';
-import { PATH_SetTargetUnit113c } from '../../../src/d2kern-113c/common/path.ts';
+} from '../../../src/server/common/missile.ts';
+import { PATH_SetTargetUnit113c } from '../../../src/server/common/path.ts';
 import {
   STATLIST_AllocList113c,
   STATLIST_CreateEx113c,
@@ -22,8 +22,8 @@ import {
   STATLIST_SetStat113c,
   STATLIST_SetState113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts';
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts';
+} from '../../../src/server/common/statlist.ts';
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts';
 import {
   AI_CalcApproxDistFromUnitToCoords_6FCD0980_113c,
   ARENA_UpdatePlayerArenaScore_6FCD2820_113c,
@@ -70,10 +70,10 @@ import {
   MONSTER_StartChargeSkillStateAndParam1_6FCD2ED0_113c,
   SKILLS_RemoveAuraStateAndEvent9OnSkillChange_6FCCD050_113c,
   SKILLS_RestartAuraEvent9AndTriggerOnSkillChange_6FCCDB30_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b7-113c.ts';
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts';
-import { ensureD2CommonPathGlobals113c } from '../../../src/d2kern-113c/game/tables-bootstrap-113c.ts';
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts';
+} from '../../../src/server/game/k2-w4b7-113c.ts';
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts';
+import { ensureD2CommonPathGlobals113c } from '../../../src/server/game/tables-bootstrap-113c.ts';
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts';
 import {
   D2ActiveRoomStrc,
   D2ActiveRoomStrc_SIZE,
@@ -85,8 +85,8 @@ import {
   D2RoomCollisionGridStrc_SIZE,
   D2RoomExStrc,
   D2RoomExStrc_SIZE,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/mem/layout.generated.ts';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 function createW4B7World() {
   const m = new SparseMemory113c();

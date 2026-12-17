@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts'
 import {
   AI_CastSkillWithModeRandomScatter_6FD12420_113c,
   AI_CircleStrafeTarget_6FD126B0_113c,
@@ -13,12 +13,12 @@ import {
   NET_SendMonsterSkillCastPacket4COr4D_6FD134C0_113c,
   NET_SendPacket57MonsterUniqueEnchants_6FD13410_113c,
   OBJECTS_RollScaledByte19C_6FD14260_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b10-113c.ts'
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/k2-w5b10-113c.ts'
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   EVENT_GetNextEventFrame113c,
   EVENT_InitTimerQueue113c,
-} from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/timer-wheel.ts'
 import {
   D2ActiveRoomStrc,
   D2ActiveRoomStrc_SIZE,
@@ -32,8 +32,8 @@ import {
   D2MonsterDataStrc_SIZE,
   D2UnitStrc,
   D2UnitStrc_SIZE,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function createKernelTestHarness() {
   const m = new SparseMemory113c()

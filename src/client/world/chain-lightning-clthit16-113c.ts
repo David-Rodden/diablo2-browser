@@ -28,6 +28,13 @@ export function lightningStrikeHits113c(slvl: number): number {
 /** Skills.txt aurarangecalc of the skills whose missiles use CltHitFunc 16 with cHitPar1 = 0 (both `par1`, Param1 = 20). */
 const CLTHIT16_SKILL_AURARANGE_113C: Readonly<Record<number, number>> = Object.freeze({ 34: 20, 53: 20 })
 
+/** Non-throwing bounce search radius for live 25 Hz missile hits (0x6fb66878-b9): returns `0` (no bounce) when unmapped. */
+export function tryCltHit16Radius113c(cHitPar1: number, sourceSkillId: number | undefined): number {
+  if (cHitPar1 > 0) return cHitPar1
+  const r = sourceSkillId === undefined ? undefined : CLTHIT16_SKILL_AURARANGE_113C[sourceSkillId]
+  return r === undefined ? 0 : Math.max(1, r)
+}
+
 /** Bounce search radius in sub-tiles (0x6fb66878-b9). An unknown skill with cHitPar1 = 0 throws (no invented radius). */
 export function cltHit16Radius113c(cHitPar1: number, sourceSkillId: number | undefined): number {
   if (cHitPar1 > 0) return cHitPar1

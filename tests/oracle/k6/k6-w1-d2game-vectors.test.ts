@@ -3,7 +3,7 @@
  * Replays all 159 NDJSON vectors emitted by `tools/oracle/k6/k6-w1-d2game-emitter.c`
  * (`tests/fixtures/oracle/k6/k6-w1-d2game-vectors.ndjson.gz`, 53 previously uncovered
  * `D2Game.dll` v1.13c functions x 3 non-degenerate inputs each) against our TypeScript
- * ports in `src/d2kern-113c/game/`, asserting 100% bit-exact agreement on:
+ * ports in `src/server/game/`, asserting 100% bit-exact agreement on:
  *   1. Return value `(ret >>> 0) & retMask === expectedEax`
  *   2. Post-call memory arena (`workHex` byte-for-byte equality)
  *   3. `Fog.#10024` assertion line (`D2CommonAssertError.line === expectedAssert.line`)
@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest'
 import {
   D2CommonAssertError,
   D2COMMON_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   AIGENERAL_GetField3C_113c,
   AIGENERAL_GetQuestDataPtr38_113c,
@@ -38,7 +38,7 @@ import {
   OBJECTS_InitFn27_RollSubType3_113c,
   QUESTS_GuidListContains113c,
   QUESTS_HasPlayerGuidInQuest113c,
-} from '../../../src/d2kern-113c/game/k2-items-tc-w1-113c.ts'
+} from '../../../src/server/game/k2-items-tc-w1-113c.ts'
 import {
   CHARSTATS_GetRecordPtrFast_6FC210A0_113c,
   CHECKSUM_ComputeCrc32_6FC2B470_113c,
@@ -73,13 +73,13 @@ import {
   STORM_TSListInitFromPrototype_6FC22740_113c,
   STORM_TSListUnlinkAll_6FC22180_113c,
   UNIQUEITEMS_GetRecordPtrFast_6FC216F0_113c,
-} from '../../../src/d2kern-113c/game/k2-laneH-0x6fc2-w1-113c.ts'
+} from '../../../src/server/game/k2-laneH-0x6fc2-w1-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 import { REPO_ROOT_113C, loadManifest113c } from '../../../tools/oracle/kern-replay/replay-113c.ts'
 
 interface TablesHeaderRow {

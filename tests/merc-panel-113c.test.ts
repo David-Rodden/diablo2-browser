@@ -773,7 +773,7 @@ describe('Diablo II v1.13c Mercenary Screen (UI_DrawMercScreen @ 0x6fb4ae80)', (
       1,
     )
     world.containers.applyItemEvent(
-      0x0b,
+      0x13,
       {
         id: 3099,
         code: 'gcv',
@@ -1387,13 +1387,17 @@ describe('Diablo II v1.13c Mercenary Screen (UI_DrawMercScreen @ 0x6fb4ae80)', (
       y: 5100,
     })
     world.apply({
-      type: 'MonsterSpawn',
-      unitId: 1,
-      classId: 338,
-      x: 5104,
-      y: 5104,
-      lifePct: 128,
-    } as any)
+      type: 'UnitAssign',
+      unit: {
+        unitType: 'monster',
+        id: 1,
+        classId: 338,
+        x: 5104,
+        y: 5104,
+        mode: 1,
+        lifePct: 128,
+      },
+    })
 
     // Pre-0x81 baseline stats sent by D2GS (stat 13 = 78445830, stat 12 = 89, stat 0 = 197, stat 2 = 160, etc.)
     world.apply({ type: 'Merc', kind: 'stat', mercId: 1, stat: 13, value: 78445830 })
@@ -1430,13 +1434,17 @@ describe('Diablo II v1.13c Mercenary Screen (UI_DrawMercScreen @ 0x6fb4ae80)', (
       objectSeed: 0x55667788,
     })
     world.apply({
-      type: 'MonsterSpawn',
-      unitId: 1,
-      classId: 338,
-      x: 5200,
-      y: 5200,
-      lifePct: 128,
-    } as any)
+      type: 'UnitAssign',
+      unit: {
+        unitType: 'monster',
+        id: 1,
+        classId: 338,
+        x: 5200,
+        y: 5200,
+        mode: 1,
+        lifePct: 128,
+      },
+    })
 
     // 3. First monster kill in the new area sends 0xA1/0xA2 MercGainExp delta (+500 XP).
     //    Must add onto 78,445,830 (= 78,446,330) and remain Level 89, NEVER resetting to 500 XP / Level 1!
@@ -1489,13 +1497,17 @@ describe('Diablo II v1.13c Mercenary Screen (UI_DrawMercScreen @ 0x6fb4ae80)', (
       seed: 0x12345678,
     } as any)
     world.apply({
-      type: 'MonsterSpawn',
-      unitId: 2,
-      classId: 338,
-      x: 5300,
-      y: 5300,
-      lifePct: 128,
-    } as any)
+      type: 'UnitAssign',
+      unit: {
+        unitType: 'monster',
+        id: 2,
+        classId: 338,
+        x: 5300,
+        y: 5300,
+        mode: 1,
+        lifePct: 128,
+      },
+    })
     world.apply({
       type: 'Merc',
       kind: 'exp',

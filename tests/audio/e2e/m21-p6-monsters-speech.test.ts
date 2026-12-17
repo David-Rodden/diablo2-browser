@@ -326,7 +326,10 @@ describe('M21-P6 #948 — F23 Monster SFX packs (`sfx-mon-act{1..5}.bin`), `mon-
       })
 
       const fallen = monSounds.find((m) => m.id.toLowerCase() === 'fallen') ?? monSounds[0]!
-      const diablo = monSounds.find((m) => m.id.toLowerCase() === 'diablo') ?? monSounds.find((m) => m.taunt > 0)!
+      // D2Client.dll 0x6fad2a70: MonSounds.txt row 43 (diablo) has taunt = 0 (taunt uses row.taunt strictly with no skill4/init fallback).
+      const taunter =
+        monSounds.find((m) => m.id.toLowerCase() === 'baal' && m.taunt > 0) ??
+        monSounds.find((m) => m.taunt > 0)!
 
       // Support monster runtime helper on mon-sounds-113c.ts or AudioRuntime113c:
       const playMonsterEvent =
@@ -334,7 +337,7 @@ describe('M21-P6 #948 — F23 Monster SFX packs (`sfx-mon-act{1..5}.bin`), `mon-
         (monMod.emitMonsterSound113c as ((opts: Record<string, unknown>) => unknown) | undefined)
 
       if (typeof playMonsterEvent === 'function') {
-        playMonsterEvent({ records, rng, profileId: diablo.id, event: 'taunt', x: 120, y: -60 })
+        playMonsterEvent({ records, rng, profileId: taunter.id, event: 'taunt', x: 120, y: -60 })
         playMonsterEvent({ records, rng, profileId: fallen.id, event: 'death', x: 80, y: 40 })
       } else {
         const rtMod = await loadProductModule(PRODUCT.audioRuntime, F23)
@@ -354,7 +357,7 @@ describe('M21-P6 #948 — F23 Monster SFX packs (`sfx-mon-act{1..5}.bin`), `mon-
         })
         const fn = rt.playMonsterSound ?? rt.onMonsterEvent
         expect(typeof fn, 'AudioRuntime113c.playMonsterSound / onMonsterEvent or playMonsterSoundEvent113c').toBe('function')
-        fn!.call(rt, { profileId: diablo.id, event: 'taunt', x: 120, y: -60 })
+        fn!.call(rt, { profileId: taunter.id, event: 'taunt', x: 120, y: -60 })
         fn!.call(rt, { profileId: fallen.id, event: 'death', x: 80, y: 40 })
       }
 
@@ -362,10 +365,10 @@ describe('M21-P6 #948 — F23 Monster SFX packs (`sfx-mon-act{1..5}.bin`), `mon-
         records.update()
         records.endTick()
       }
-      const tauntMembers = new Set(oracleGroupMembers(diablo.taunt || diablo.skill4))
+      const tauntMembers = new Set(oracleGroupMembers(taunter.taunt))
       const deathMembers = new Set(oracleGroupMembers(fallen.deathSound))
       const startedIds = new Set(voices.starts().map((s) => s.soundId))
-      expect([...tauntMembers].some((id) => startedIds.has(id)), 'Diablo Taunt started').toBe(true)
+      expect([...tauntMembers].some((id) => startedIds.has(id)), `${taunter.id} Taunt started`).toBe(true)
       expect([...deathMembers].some((id) => startedIds.has(id)), 'Fallen DeathSound started after DeaDelay').toBe(true)
     })
   })

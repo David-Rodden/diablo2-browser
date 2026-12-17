@@ -34,6 +34,7 @@ export const UI_113C = {
   showItems: 0x0d,
   anvil: 0x0e,
   questLog: 0x0f,
+  questAlert: 0x11,
   waypoint: 0x14,
   party: 0x16,
   trade: 0x17,

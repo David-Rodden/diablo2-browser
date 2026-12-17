@@ -6,6 +6,7 @@ import {
   unitTypeFromId,
   type ItemData,
   type Pt,
+  type RunewordTableRecord113c,
   type UnitRef,
   type UnitType,
   type UnitTypeName,
@@ -44,6 +45,8 @@ export interface PartyMemberState {
   /** S2C 0x5B roster display name (`"%s {%s}"` with the first trailing string, D2Client.dll 0x6fb4d37c). */
   displayName?: string | undefined
   nameSuffix?: string | undefined
+  /** Second trailing NUL-terminated string from S2C 0x5B (`roster+0x4A`, `D2Client.dll 0x6fb5d90f -> 0x6fb4d36b`). */
+  nameSuffix2?: string | undefined
   rosterWord44?: number | undefined
   areaId?: number | undefined
   levelId?: number | undefined
@@ -58,11 +61,23 @@ export interface PartyMemberState {
   squelched?: boolean | undefined
   /** 1.13c Party Screen Ignore Whispers: drops 0x26 incoming whispers (0x02). */
   ignored?: boolean | undefined
+  /** Local portal object GUID (`roster+0x3C`, `S2C 0x82`, `D2Client.dll 0x6fb5d20f`). */
+  portalLocalId?: number | undefined
+  /** Remote portal object GUID (`roster+0x40`, `S2C 0x82`, `D2Client.dll 0x6fb5d212`). */
+  portalRemoteId?: number | undefined
+  /** Linked player corpse GUIDs (`roster+0x38`, dedup+prepend on `S2C 0x8E` assign `0x6fb4d760`, unlink on unassign `0x6fb4d700`). */
+  corpseIds?: number[] | undefined
 }
 
 export interface TradeSessionState {
   active: boolean
   lastAction: number
+  /** `D2Client.dll [0x6fbcc2cc]` trade state machine (`0` idle, `1` wait, `2` request, `3` open, `4` selfAccept, `5` partnerAccept, `6` bothAccept, `7` cancelling). */
+  tradeState?: number | undefined
+  /** `D2Client.dll [0x6fbaaddc]` (`UI 0x17` trade UI flag; open during wait/request modals and active trade). */
+  panelOpen?: boolean | undefined
+  /** Last `0x6fb09740(bCompleted)` close arg (`0` cancelled/declined via `0x02`/`0x0C`, `1` completed via `0x0D`). */
+  lastCloseResult?: 0 | 1 | null | undefined
   pendingModal?: 'wait' | 'request' | null | undefined
   partnerId?: number | undefined
   partnerName?: string | undefined
@@ -71,6 +86,27 @@ export interface TradeSessionState {
   selfAccepted: boolean
   partnerAccepted: boolean
   acceptDisabled: boolean
+}
+
+/** 1.13c `S2C 0x27` `unitType===2 && slot[0].menu===3` standalone banner (`D2Client.dll 0x6fb2c8f0`, `[0x6fbc3a60]`). */
+export interface StandaloneObjectBannerState {
+  readonly seq: number
+  readonly stringId: number
+  readonly text: string
+  readonly textEn: string
+  readonly textZh: string
+}
+
+/** 1.13c `S2C 0x27` `unitType===2 && slot[0].menu!==3` object speech scroll (`D2Client.dll 0x6fb2d200`, `[0x6fbc3ac6]`/`[0x6fbc3af4]`). */
+export interface ObjectSpeechDialogState {
+  readonly seq: number
+  readonly unitId: number
+  readonly objectClassId: number
+  readonly stringId: number
+  readonly menu: number
+  readonly text: string
+  readonly textEn: string
+  readonly textZh: string
 }
 
 export interface MercHireEntry {
@@ -95,6 +131,8 @@ export interface MercenaryState {
   exp?: number | undefined
   lifePct: number
   lifePctScale?: 100 | 128 | undefined
+  /** Last area ID written by S2C 0x7F (`DWORD [pet+0x10]`, `D2Client.dll 0x6fad1972`). */
+  areaId?: number | undefined
   isDead: boolean
   reviveCost: number
   deadNameId?: number | undefined
@@ -108,9 +146,36 @@ export interface RosterPetState {
   readonly ownerId: number
   readonly petType: number
   readonly classId: number
+  /** Level / area ID (`DWORD [pet+0x10]`, updated by S2C 0x7F `D2Client.dll 0x6fad1972`). */
+  areaId?: number | undefined
   lifePct: number
   lifePctScale?: 100 | 128 | undefined
   isDead: boolean
+  /** Generic pet args copied by S2C 0x81 (`D2Client.dll 0x6fad1dc2..0x6fad1dd0`: +0x24=seed, +0x28=nameDword, +0x2C=0). */
+  arg0?: number | undefined
+  arg1?: number | undefined
+  arg2?: number | undefined
+  /** Resolved hireling metadata when `petType === 7` (populated for both local and remote owners). */
+  nameId?: number | undefined
+  name?: string | undefined
+  nameZh?: string | undefined
+}
+
+/** 1.13c client act environment parameters set by `D2Common.#10358` (`S2C 0x53` and `S2C 0x5A` event `0x12`). */
+export interface WorldEnvironmentState {
+  readonly cycleIndex: number
+  readonly ticks: number
+  readonly eclipse: boolean
+}
+
+/** 1.13c `S2C 0xB3 SaveChunk` reassembly state (`D2Client.dll 0x6fb5cd70`, `[0x6fbcbbcc]` / `[0x6fbcbbd0]`). */
+export interface SaveChunkReassemblyState {
+  readonly inProgress: boolean
+  readonly offset: number
+  readonly totalSize: number
+  readonly completedSeq: number
+  readonly lastCompletedSize: number
+  readonly lastCompletedValidD2s: boolean
 }
 
 export interface ChatLogEntry {
@@ -150,7 +215,9 @@ export interface PortalState {
   readonly remoteId?: number | undefined
   readonly ownerName?: string | undefined
   readonly ownerId?: number | undefined
-  readonly areaId: number
+  /** Destination level ID (set by `S2C 0x60 TownPortalState`; `undefined` if only `S2C 0x82` received). */
+  readonly areaId?: number | undefined
+  /** Accumulated portal flags (`S2C 0x60` bitwise-ORs `0x01 | 0x02`). */
   readonly flags?: number | undefined
 }
 
@@ -215,6 +282,29 @@ export const BUTTON_ACTION_OPEN_STASH = 0x10
 export const BUTTON_ACTION_CLOSE_STASH = 0x11
 /** S2C 0x77 ButtonActions action that opens the Horadric Cube panel (D2Constants.h UPDATEUI_OPENCUBE = 21; D2Client jump table 0x6fb0a520[0x15] -> 0x6fb48070). */
 export const BUTTON_ACTION_OPEN_CUBE = 0x15
+
+/**
+ * Exact 16 `Levels.txt` levels with `Portal = 1` in v1.13c (`D2Common.#10805` `0x6fd8bc40`,
+ * `DUNGEON_GetPortalLevelBit`): bit `1 << index` is stored in `pPlayerData+0x2C` (`S2C 0x5F`).
+ */
+export const PORTAL_LEVEL_IDS_113C: readonly number[] = Object.freeze([
+  1, 3, 5, 7, 27, 29, 33, 36, 40, 43, 45, 46, 53, 54, 74, 134,
+])
+
+/**
+ * Maps a v1.13c level ID to its `pPlayerData+0x2C` portal bit (`D2Common.#10805` `0x6fd8bc40`).
+ * Returns `0` for levels without `Portal = 1`.
+ */
+export function getPortalLevelBit113c(levelId: number): number {
+  const idx = PORTAL_LEVEL_IDS_113C.indexOf(levelId)
+  return idx >= 0 ? (1 << idx) >>> 0 : 0
+}
+
+/**
+ * Act-unload watchdog threshold in ms (`0x2BF20` = 180,000 ms, `D2Client.dll 0x6faf361d..0x6faf3633`),
+ * compared against the `GetTickCount()` stamp recorded by `S2C 0x05 UnloadDone` (`0x6fb5cb9d` -> `[0x6fbc9884]`).
+ */
+export const ACT_UNLOAD_TIMEOUT_MS_113C = 0x2bf20
 
 /** Largest 1.13c stat id: stat ids are 9 bits wide in the stat bitstream (ItemStatCost.txt). */
 export const MAX_D2_STAT_ID = 0x1ff
@@ -495,7 +585,11 @@ export interface SpawnMissileOptions {
   readonly id?: number | undefined
   readonly classId?: number | undefined
   readonly ownerType?: UnitTypeName | undefined
+  /** Raw wire `u8` owner type (`S2C 0x73 @0x19`) preserved verbatim even when > 5. */
+  readonly rawOwnerType?: number | undefined
   readonly ownerId?: number | undefined
+  /** 1.13c `0x73` creation flags (`0x40000021` targeted vs `0x40000001` untargeted). */
+  readonly missileCreateFlags?: number | undefined
   readonly sourceSkillId?: number | undefined
   readonly skillLevel?: number | undefined
   readonly pierce?: boolean | undefined
@@ -519,6 +613,11 @@ export interface SpawnMissileOptions {
    * Replaces `Vel + VelLev*lvl/8` and is not clamped by MaxVel (D2Common 0x6FDCC4C2 has no clamp).
    */
   readonly velocity?: number | undefined
+  /**
+   * Internal re-entry guard for `D2Client.dll 0x6FAD0180` (`MonUMod 29` multishot):
+   * prevents flanking multishot copies from recursively re-dispatching `evIdx = 4`.
+   */
+  readonly isMultishotCopy?: boolean | undefined
   /** Missile param flag 0x4000: no CreateLight for this missile (0x6FB6365B). */
   readonly noLight?: boolean | undefined
   /**
@@ -544,6 +643,92 @@ export interface SpawnMissileOptions {
 }
 
 export class UnitMap extends Map<string, ClientUnit> {
+  /**
+   * Bumped whenever a non-missile unit is added, replaced or removed. Missiles come and go many times per tick, the
+   * other unit types rarely, so the per-type lists below stay valid across a whole burst of missile steps.
+   */
+  private nonMissileRevision = 0
+  private cachedListsRevision = -1
+  private cachedPlayerUnits: readonly ClientUnit[] = []
+  private cachedPlayerAndMonsterUnits: readonly ClientUnit[] = []
+  private cachedPlayersOrIdRevision = -1
+  private cachedPlayersOrIdKey: number | undefined = undefined
+  private cachedPlayersOrId: readonly ClientUnit[] = []
+
+  override set(key: string, unit: ClientUnit): this {
+    const prev = super.get(key)
+    if (unit.unitType !== 'missile' || (prev !== undefined && prev.unitType !== 'missile')) {
+      this.nonMissileRevision++
+    }
+    return super.set(key, unit)
+  }
+
+  override delete(key: string): boolean {
+    const prev = super.get(key)
+    if (prev !== undefined && prev.unitType !== 'missile') {
+      this.nonMissileRevision++
+    }
+    return super.delete(key)
+  }
+
+  override clear(): void {
+    this.nonMissileRevision++
+    super.clear()
+  }
+
+  private refreshCachedLists(): void {
+    if (this.cachedListsRevision === this.nonMissileRevision) return
+    const players: ClientUnit[] = []
+    const playersAndMonsters: ClientUnit[] = []
+    for (const u of this.values()) {
+      if (u.unitType === 'player') {
+        players.push(u)
+        playersAndMonsters.push(u)
+      } else if (u.unitType === 'monster') {
+        playersAndMonsters.push(u)
+      }
+    }
+    this.cachedPlayerUnits = players
+    this.cachedPlayerAndMonsterUnits = playersAndMonsters
+    this.cachedListsRevision = this.nonMissileRevision
+  }
+
+  /**
+   * Every `player` unit, in map order. Same units a `values()` scan filtered by `unitType === 'player'` yields,
+   * without walking the missiles: a per-missile target scan costs the players, not every unit of the level.
+   * The returned array is never mutated (a membership change builds a new one), so it is safe to iterate while
+   * units are added or removed.
+   */
+  playerUnits(): readonly ClientUnit[] {
+    this.refreshCachedLists()
+    return this.cachedPlayerUnits
+  }
+
+  /** Every `player` and `monster` unit, in map order (see {@link playerUnits}). */
+  playerAndMonsterUnits(): readonly ClientUnit[] {
+    this.refreshCachedLists()
+    return this.cachedPlayerAndMonsterUnits
+  }
+
+  /**
+   * Every non-missile unit that is a `player` or whose id is `id` (the hireling id of the missile-vs-player scans),
+   * in map order. `id === undefined` yields the players only.
+   */
+  playersAndUnitsWithId(id: number | undefined): readonly ClientUnit[] {
+    if (id === undefined) return this.playerUnits()
+    if (this.cachedPlayersOrIdRevision !== this.nonMissileRevision || this.cachedPlayersOrIdKey !== id) {
+      const out: ClientUnit[] = []
+      for (const u of this.values()) {
+        if (u.unitType === 'missile') continue
+        if (u.unitType === 'player' || u.id === id) out.push(u)
+      }
+      this.cachedPlayersOrId = out
+      this.cachedPlayersOrIdKey = id
+      this.cachedPlayersOrIdRevision = this.nonMissileRevision
+    }
+    return this.cachedPlayersOrId
+  }
+
   override get(key: string | number): ClientUnit | undefined {
     if (typeof key === 'number') {
       for (const prefix of ['player', 'monster', 'object', 'missile', 'item', 'tile']) {
@@ -742,10 +927,16 @@ export function getMissileCollideType113c(missileKey?: string): number {
   return 3
 }
 
+/** Fixed 10-slot merc hire list cap (`D2Client.dll 0x6faf5a56..0x6faf5a70`: `(0x6FBC9725 - 0x6FBC9685) / 0x10`). */
+export const MERC_HIRE_LIST_MAX_SLOTS_113C = 10
+
 export type ClientWorldInternal = Record<string, any> & {
   _units: UnitMap
   _monsters: Map<number, ClientUnit>
   _pendingMercStats: Map<number, Map<number, number>>
+  _dynamicRunewordRecords: Map<number, RunewordTableRecord113c>
+  _dynamicRunewordCount: number
+  _queuedUnitPacketDrainListeners: Set<(unit: ClientUnit, ev: QueuedUnitPacket113c) => void>
   /** Dead-hireling name id from S2C 0x9B (`word [0x6fba23e8]`), `DEAD_MERC_NAME_ID_NONE` when none. */
   _deadMercNameId: number
   /** Dead-hireling revive cost from S2C 0x9B (`dword [0x6fbcc334]`). */
@@ -757,6 +948,8 @@ export type ClientWorldInternal = Record<string, any> & {
   ensureUnit(unitType: UnitType, id: number): ClientUnit
   ensureWorldOrGroundUnit(unitType: UnitType, id: number): ClientUnit | undefined
   getUnit(unitType: UnitType, id: number): ClientUnit | undefined
+  isOwnRosterMercUnitId(unitId: number): boolean
+  attachServerOverlay(unit: ClientUnit, overlayIndex: number): ClientUnitOverlay | undefined
   attachUnitOverlay(unit: ClientUnit, overlayToken: string, loop?: boolean): ClientUnitOverlay
   spawnMonsterModeMissile(
     unit: ClientUnit,

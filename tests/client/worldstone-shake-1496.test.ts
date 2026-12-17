@@ -12,7 +12,9 @@ import {
 } from '../../src/client/world/quest-fx-worldstone-113c.ts'
 import { QuestFxLight } from '../../src/client/world/quest-fx-light.ts'
 import { ClientWorld } from '../../src/client/world/client-world.ts'
-import { GameInstance } from '../../src/server/engine/game-instance.ts'
+import { ACT5Q6_OnBaalKilledCompleteQuestAndSpawnPortal_6FC7FE30_113c } from '../../src/server/game/k2-w16b1-113c.ts'
+import type { ServerEvent } from '../../src/netproto/index.ts'
+import { D2gsKernelBridge113c } from '../../src/server-host/d2gs-kernel-bridge-113c.ts'
 
 describe('worldstone shake (event 19, 0x6fb032c0, CltDo66 0x6fb69ea0, #1496)', () => {
   it('rows and levels', () => {
@@ -89,22 +91,51 @@ describe('worldstone shake (event 19, 0x6fb032c0, CltDo66 0x6fb69ea0, #1496)', (
     expect(world.updateWorldstoneShakeTrigger(131)).toBeUndefined()
   })
 
-  it('Issue #2023: S2C 0x89 SpecialQuestEvent 19 (emitted on A5Q6 Baal death) arms worldstone shake in ClientWorld and leaving 132 stops shake + 452 loop', () => {
-    const game = new GameInstance({ seed: 12345, difficulty: 0, areaId: 132 })
-    const p1 = game.addPlayer({ name: 'Hero', classId: 0, level: 80, x: 15100, y: 5900, areaId: 132 })
-    const baalId = game.spawnMonster({
-      classId: 544,
-      defId: 'baalcrab',
-      name: 'Baal',
-      x: 15110,
-      y: 5900,
+  it('Issue #2023: S2C 0x89 SpecialQuestEvent 19 (emitted on A5Q6 Baal death via D2Game:0x6FC7FE30) arms worldstone shake in ClientWorld and leaving 132 stops shake + 452 loop', () => {
+    const bridge = new D2gsKernelBridge113c({
+      initSeed: 12345,
+      difficulty: 0,
+      act: 4,
       areaId: 132,
+      spawnX: 15100,
+      spawnY: 5900,
+      initialPlayerStats: { 12: 80 },
+    })
+    const events: ServerEvent[] = []
+    const conn = bridge.connectD2gsAdapter({
+      defaultCharName: 'Hero',
+      defaultCharClass: 0,
+      onEvent: ev => events.push(ev),
+    })
+    const pPlayer = conn.handle.getPlayerPtr() >>> 0
+    const baal = bridge.createKernelMonsterInRoom({
+      classId: 544, // baalcrab
+      x: 15102,
+      y: 5900,
       hp: 10,
       maxHp: 10,
     })
-    game.drainEvents()
-    game.applyDamageToMonster(baalId, 100, p1)
-    const events = game.drainEvents()
+    bridge.stepFrame()
+    events.length = 0
+    bridge.drainUncompressedS2CPackets(conn.clientId)
+
+    // Locate A5Q6 quest node (quest id 0x24 = 36) in pGame->pQuestControl and execute 0x6FC7FE30
+    const m = bridge.m
+    const pQuestCtrl = m.u32((bridge.pGame + 0x10f4) >>> 0) >>> 0
+    let pQuest = pQuestCtrl !== 0 ? (m.u32(pQuestCtrl) >>> 0) : 0
+    while (pQuest !== 0 && (m.u32(pQuest) | 0) !== 0x24) {
+      pQuest = m.u32((pQuest + 0xf4) >>> 0) >>> 0
+    }
+    expect(pQuest).not.toBe(0)
+    const pQuestArg = m.alloc(0x20) >>> 0
+    m.setU32(pQuestArg, bridge.pGame)
+    m.setU32((pQuestArg + 0x08) >>> 0, baal.pMonster)
+    m.setU32((pQuestArg + 0x0c) >>> 0, pPlayer)
+    ACT5Q6_OnBaalKilledCompleteQuestAndSpawnPortal_6FC7FE30_113c(m, pQuest, pQuestArg)
+    bridge.stepFrame()
+
+    const wire89 = bridge.drainUncompressedS2CPackets(conn.clientId).find(p => p.opcode === 0x89)
+    expect(wire89?.bytes).toEqual(new Uint8Array([0x89, 19]))
     const special19 = events.find(
       ev => ev.type === 'QuestState' && ev.kind === 'special' && ev.specialEventId === 19,
     )

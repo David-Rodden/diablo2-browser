@@ -88,6 +88,7 @@ export type {
   LocalAreaRoomRect,
   LocalAreaRoomReveal,
   LocalAreaWarp,
+  LocalDrlgBundleData,
   LocalServerFactory,
   LocalServerOptions,
   LocalServerSessionFactory,
@@ -118,6 +119,7 @@ export {
   asUnitId,
   unitTypeFromId,
   unitTypeToId,
+  wireUnitTypeId,
 } from './domain/ids.ts'
 export { createD2OnlineFlow } from './flow/online-flow.ts'
 export {
@@ -236,6 +238,8 @@ export {
   encodeC2sRunToggle,
   encodeC2sWarpTo,
 } from './d2gs/c2s/movement.ts'
+export { map0x0DCodeToPlrMode, resolveMoveMode } from './d2gs/s2c/movement.ts'
+export { resolveMonsterCmdLifePct } from './d2gs/s2c/units.ts'
 
 export {
   NPC_BUY_FLAG_GAMBLE,
@@ -265,9 +269,11 @@ export {
 export {
   decode0x27NpcInfo,
   decode0x2ANpcTransaction,
+  decode0x8ANpcWantsInteract,
   decode0x91NpcMenu,
   decode0x91SetNpcTalk,
   decode0xABNpcHeal,
+  decode0xABUpdateUnitLife,
 } from './d2gs/s2c/npc.ts'
 export {
   encodeC2sHostile,
@@ -292,21 +298,46 @@ export {
 export { encodeC2sTrade } from './d2gs/c2s/trade.ts'
 export { encodeC2sRequestEntityUpdate, encodeC2sUpdatePlayerPos } from './d2gs/c2s/position.ts'
 export {
+  RUNES_BIN_RECORD_SIZE_113C,
+  decode0x57MonsterEnchant,
   decode0x58OpenUi,
+  decode0x5FPortalFlags,
   decode0x61CanGoToAct,
+  decode0x61PlayCutscene,
   decode0x73CreateMissile,
   decode0xA3AuraSkill,
   decode0xA4MonsterSpecial,
+  decode0xA6UpdateRunewordTable,
+  decode0xAFCompressionInfo,
   decodeRare113cS2cPacket,
   encode0xA3AuraSkill,
+  parseRunesBinRecord113c,
+  type RunewordTableProperty113c,
+  type RunewordTableRecord113c,
 } from './d2gs/s2c/misc.ts'
+export {
+  decode0x00GameLoading,
+  decode0x01GameFlags,
+  decode0x02GameLogonSuccess,
+  decode0x04LoadDone,
+  decode0x05UnloadDone,
+  decode0xB4TimeoutReason,
+} from './d2gs/s2c/load.ts'
+export {
+  D2CLIENT_ERROR_STRING_IDS_0x6FBA4790,
+  formatD2gsCantEnterError113c,
+  mapD2gs0xB4ReasonToErrorCode113c,
+  resolveD2ClientErrorCode113c,
+  resolveD2gs0xB4ErrorInfo113c,
+  type D2gs0xB4ErrorInfo,
+} from './d2gs/cant-enter-reason-113c.ts'
 export {
   decode0x11UnitOverlay,
   decode0xACAssignNpc,
   encode0x11UnitOverlay,
   encode0xACAssignNpc,
 } from './d2gs/s2c/units.ts'
-export { decode0x9C0x9DItemAction } from './d2gs/s2c/items.ts'
+export { decode0x3FAssignCursorItem, decode0x9C0x9DItemAction } from './d2gs/s2c/items.ts'
 export {
   decode0x63WaypointMenu,
   encode0x63WaypointMenu,
@@ -334,22 +365,66 @@ export {
   MONSTATS2_COMP_BIT_WIDTHS_BY_HCIDX,
   MONSTATS_HCIDX_COUNT,
   getMonsterAnimCompBitWidths,
+  lookupMonsterAnimCompBitWidths,
 } from './d2gs/s2c/monstats2-comp-bits.ts'
 export {
+  decode0x20AttrNotification,
   decode0x3EUpdateItemStats,
   encode0x18LifeManaRegen,
   encode0x1D_0x1E_0x1FStat,
   encode0x95LifeMana,
   encode0x95LifeManaPot,
+  toSignedVelocity,
+  toUnsignedVelocityByte,
 } from './d2gs/s2c/stats.ts'
 export {
   decode0x21UpdateSkill,
   decode0x22UpdateSkillStatus,
+  decode0x23AssignSkill,
   decode0x7BAssignSkillHotkey,
 } from './d2gs/s2c/skills.ts'
-export { decode0x28QuestInfo } from './d2gs/s2c/quest.ts'
-export { decode0x75PlayerPartyInfo } from './d2gs/s2c/party.ts'
-export { decode0x81AssignMerc } from './d2gs/s2c/merc.ts'
+export {
+  decode0x28QuestInfo,
+  decode0x29GameQuestLog,
+  decode0x50QuestItemState,
+  decode0x5DQuestStatus,
+} from './d2gs/s2c/quest.ts'
+export {
+  decode0x77ButtonActions,
+  decode0x78TradePartnerInfo,
+  decode0x78TradeAccepted,
+  decode0x79GoldInTrade,
+  decode0x92RemoveUnitItems,
+  decode0x92RemoveObjectTrade,
+} from './d2gs/s2c/trade.ts'
+export {
+  decode0x60TownPortalState,
+  decode0x82PortalOwnership,
+} from './d2gs/s2c/waypoint.ts'
+export {
+  decode0x5BPlayerInGame,
+  decode0x5CPlayerLeftGame,
+  decode0x66Ignore6,
+  decode0x66PartyMemberUpdate,
+  decode0x75PlayerPartyInfo,
+  decode0x8DAssignPlayerToParty,
+  decode0x8ECorpseAssign,
+  decode0x90PartyMemberPos,
+} from './d2gs/s2c/party.ts'
+export {
+  decode0x7ASummonAction,
+  decode0x81AssignMerc,
+  decode0x9EMercAttrByte,
+  decode0x9EMonsterStatByte,
+  decode0x9FMercAttrWord,
+  decode0x9FMonsterStatWord,
+  decode0xA0MercAttrDword,
+  decode0xA0MonsterStatDword,
+  decode0xA1MercExpByte,
+  decode0xA1MonsterStatAddByte,
+  decode0xA2MercExpWord,
+  decode0xA2MonsterStatAddWord,
+} from './d2gs/s2c/merc.ts'
 export { encodeMcpGameList } from './mcp/packets.ts'
 export {
   decodeD2gsItemPacket,
@@ -363,14 +438,20 @@ export {
   type ItemPacketHeaderMeta,
 } from './d2gs/items/item-bitstream.ts'
 export {
+  D2GS_0X9C_VALID_ACTIONS,
+  D2GS_0X9D_VALID_ACTIONS,
   ITEM_FLAG_COMPACT,
   ITEM_FLAG_DELETED,
   ITEM_FLAG_ETHEREAL,
   ITEM_FLAG_IDENTIFIED,
   ITEM_FLAG_INSOCKET,
+  ITEM_FLAG_PERSONALIZED,
   ITEM_FLAG_RUNEWORD,
   ITEM_FLAG_SIMPLE_EXTENDED,
   ITEM_FLAG_SOCKETED,
+  ITEM_FLAG_TARGETING,
+  isValidItemActionForOpcode,
+  resolveItemContainer,
 } from './d2gs/items/item-types.ts'
 export {
   createLocalServerSession,
@@ -478,3 +559,129 @@ export function decodePacket(
   }
   return { ok: true, opcode }
 }
+
+export {
+  D2S_ATTR_BITS,
+  D2S_CHECKSUM_OFFSET,
+  D2S_MAGIC,
+  D2S_VERSION,
+  computeD2sChecksum,
+  d2sChecksum,
+  decodeGfStatSection,
+  encodeGfStatSection,
+  verifyD2sChecksum,
+  writeD2sChecksum,
+  type D2sAttributes,
+  type D2sAttributesInput,
+  type D2sDecodedAttributes,
+} from './d2s/d2s-format.ts'
+export {
+  D2S_HEADER_SIZE_113C,
+  extractCharSummaryFromD2s,
+  isD2sNewCharacterHeader113c,
+  readD2s,
+  readD2sNewCharacterHeader113c,
+  readD2sSave,
+  readD2sSave113c,
+  readItemListSection,
+  tryReadD2sSave113c,
+  type D2sCharacterData,
+  type D2sCharacterSave,
+  type D2sDecodedCharacterSave,
+  type D2sDecodedMercData,
+  type D2sItemInput,
+  type D2sMercData,
+  type D2sMercenaryHeader,
+  type D2sNewCharacterHeader113c,
+  type D2sReadErrorCode113c,
+  type D2sSavedItem,
+  type TryReadD2sSaveResult113c,
+} from './d2s/d2s-reader.ts'
+export {
+  createDefaultNpcIntroData,
+  createDefaultQuestData,
+  createDefaultWaypointData,
+  writeD2s,
+  writeD2sSave,
+  writeD2sSave113c,
+  writeItemListSection,
+} from './d2s/d2s-writer.ts'
+export { xsha1Words } from './crypto/xsha1.ts'
+export {
+  REALM_GAME_FRAME_FLAG_RESUME,
+  REALM_GAME_FRAME_HEADER_SIZE,
+  REALM_GAME_FRAME_MAGIC,
+  REALM_GAME_FRAME_MAX_PAYLOAD,
+  REALM_GAME_FRAME_SESSION_ID_SIZE,
+  REALM_GAME_FRAME_VERSION,
+  REALM_GAME_PROTOCOL_VERSION_113C,
+  REALM_GAME_STREAM_MAX_PENDING_BYTES,
+  RealmApiError,
+  RealmGameFrameType,
+  RealmGameWsStream,
+  connectRealmGameWsStream,
+  createRealmOnlineFlow,
+  decodeRealmBase64,
+  decodeRealmGameFrame,
+  encodeRealmBase64,
+  encodeRealmGameFrame,
+  encodeRealmGameHelloC2s,
+  encodeRealmGameHelloS2c,
+  encodeRealmPathSegment,
+  hydrateRealmCharacterSummary,
+  isLocalRealmHost,
+  isMonotonicRealmGameSeq,
+  nextRealmGameSeq,
+  normalizeExplicitRealmApiBaseUrl,
+  realmHttpBaseToWsUrl,
+  realmSessionIdsEqual,
+  resolveRealmApiBaseUrl,
+  serializeRealmCharacterSummary,
+  uuidBytesToString,
+  uuidStringToBytes,
+  validateRealmWsPath,
+  type ConnectRealmGameWsStreamOptions,
+  type EncodeRealmGameFrameInput,
+  type RealmAccountInfo,
+  type RealmApiErrorCode,
+  type RealmApiErrorOptions,
+  type RealmApiErrorResponse,
+  type RealmApiResponse,
+  type RealmApiSuccessResponse,
+  type RealmCharacterResponse,
+  type RealmCharacterSummaryJson,
+  type RealmChatC2sMessage,
+  type RealmChatS2cMessage,
+  type RealmCreateCharacterRequest,
+  type RealmCreateGameRequest,
+  type RealmCreateGameResponse,
+  type RealmDeleteCharacterResponse,
+  type RealmFetchFn,
+  type RealmFetchRequestInit,
+  type RealmFetchResponseLike,
+  type RealmGameFrame,
+  type RealmGameFrameTypeCode,
+  type RealmGameHelloC2s,
+  type RealmGameHelloS2c,
+  type RealmGetGameInfoResponse,
+  type RealmHealthResponse,
+  type RealmJoinGameRequest,
+  type RealmJoinGameTicket,
+  type RealmLadderEntry,
+  type RealmLadderMode,
+  type RealmLadderQuery,
+  type RealmLadderResponse,
+  type RealmListCharactersResponse,
+  type RealmListGamesQuery,
+  type RealmListGamesResponse,
+  type RealmListRealmsResponse,
+  type RealmLoginRequest,
+  type RealmLoginResponse,
+  type RealmLogoutResponse,
+  type RealmOnlineFlow,
+  type RealmOnlineFlowConfig,
+  type RealmRegisterRequest,
+  type RealmRegisterResponse,
+  type RealmWebSocketCtor,
+  type RealmWebSocketLike,
+} from './realm-api/index.ts'

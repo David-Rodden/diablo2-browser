@@ -2,25 +2,25 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts';
-import { DRLGLOGIC_AllocAndBuildRoomCoordList113c } from '../../../src/d2kern-113c/common/drlg/drlg-logic.ts';
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts';
+import { DRLGLOGIC_AllocAndBuildRoomCoordList113c } from '../../../src/server/common/drlg/drlg-logic.ts';
 import {
   DRLGMAZE_SpawnAdjacentSpecialPresetRoom113c,
   DRLGOUTPLACE_ApplyOutdoorVerticesToGrids113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-room.ts';
-import { DRLGMAZE_SpawnAndLinkAdjacentRoomEx113c } from '../../../src/d2kern-113c/common/drlg/maze.ts';
+} from '../../../src/server/common/drlg/drlg-room.ts';
+import { DRLGMAZE_SpawnAndLinkAdjacentRoomEx113c } from '../../../src/server/common/drlg/maze.ts';
 import {
   DRLGOUTJUNG_PlaceShuffledPresetList113c,
   DRLGOUTJUNG_SpawnSpiderForestSpecialPreset113c,
-} from '../../../src/d2kern-113c/common/drlg/out-jung.ts';
+} from '../../../src/server/common/drlg/out-jung.ts';
 import {
   PATH_AdvancePrecisionStep113c,
   PATH_CheckTargetMovedAndRecompute113c,
   PATH_MarkUnitDeadCollision113c,
   PATH_RaymarchSubtileSteps113c,
   PATH_Step113c,
-} from '../../../src/d2kern-113c/common/path.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/path.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;

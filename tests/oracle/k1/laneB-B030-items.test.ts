@@ -17,12 +17,12 @@ import {
   ITEMS_ResetBaseDamageOrACStatFromTxt113c,
   ITEMS_SetOwnerGuid113c,
   ITEMS_WriteBitsClamped113c,
-} from '../../../src/d2kern-113c/common/items.ts'
+} from '../../../src/server/common/items.ts'
 
 const ITEMS_TXT_COUNT_VA_113C = 0x6fdefb94
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 interface VectorRecord {
   va: string

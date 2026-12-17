@@ -184,11 +184,12 @@ export function resolveLevelSoundEnviron113c(levelId: number): SoundEnvironRow11
 
 /**
  * D2Client.dll 0x6faffad3-0x6faffaf5 & 0x6faffb8e-0x6faffbaa:
- * Computes jittered event delay in ticks: `EventDelay - floor(EventDelay/6) + rng.rand(2 * floor(EventDelay/6) + 1)`.
+ * Computes jittered event delay in ticks: `EventDelay - floor(EventDelay/3) + rng.rand(2 * floor(EventDelay/3) + 1)`
+ * (`mov eax, 0xaaaaaaab; mul [ebp+0x14]; shr edx, 1` == `floor(D / 3)`).
  */
 export function rollEventDelayTicks113c(eventDelay: number, rng: D2Rng): number {
   if (eventDelay <= 0) return 0
-  const jitter = Math.floor(eventDelay / 6)
+  const jitter = Math.floor(eventDelay / 3)
   const span = jitter * 2 + 1
   const draw = rng.rand(span)
   return eventDelay - jitter + draw
@@ -592,8 +593,7 @@ export class SoundEnviron113c {
   }
 
   /**
-   * D2Client.dll 0x6faff7c0 (`AmbientReset`): stops active ambience, event, and rain handles
-   * and resets controller state.
+   * Hard-cut teardown for full audio shutdown (`gameExit`): immediately stops ambience, events, and rain.
    */
   stopAll(): void {
     this.stopAmbienceAndEventsImmediate()
@@ -609,9 +609,42 @@ export class SoundEnviron113c {
     this.targetRainVolume = 0
   }
 
-  /** Alias of {@link stopAll}. */
+  /**
+   * D2Client.dll `0x6faff7c0` (`AmbientReset`): calls `StopWithFade` (`records.stop`) on active
+   * ambience (`[0x6fbcc314]`) and rain (`[0x6fbcc318]`) handles, clears the 8 sound-environ globals,
+   * and lets active one-shot event handles decay naturally without hard-cutting them.
+   */
   reset(): void {
-    this.stopAll()
+    if (this.ambienceHandleValue !== 0) {
+      this.records.stop(this.ambienceHandleValue)
+      this.ambienceHandleValue = 0
+    }
+    if (this.fadingAmbienceHandles.length > 0) {
+      for (const h of this.fadingAmbienceHandles) {
+        if (h !== 0) this.records.stop(h)
+      }
+      this.fadingAmbienceHandles = []
+    }
+    if (this.rainHandleValue !== 0) {
+      this.records.stop(this.rainHandleValue)
+      this.rainHandleValue = 0
+    }
+    // 0x6faff7c0: one-shot event handle is cleared without stopping, letting active events finish naturally.
+    this.eventHandleValue = 0
+    this.currentAmbienceId = 0
+    this.currentEventId = 0
+    this.eventDelayTicks = 0
+    this.lastEventTick = 0
+    this.currentRainVolume = 0
+    this.levelIdValue = 0
+    this.envIndexValue = 0
+    this.lastEaxEnvIdx = 0
+    this.currentEaxPresetValue = scaleSoundEnvironEaxPreset113c(0)
+    this.records.setEaxPreset?.(null, 0)
+    this.lastTickValue = null
+    this.lastPreloadedAct = 0
+    this.rainingValue = false
+    this.targetRainVolume = 0
   }
 
   private stepWeatherRain(rainId: number): void {

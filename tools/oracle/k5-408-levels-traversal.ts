@@ -1,6 +1,6 @@
 /**
  * Milestone 36 [K5]: Deterministic 136 Levels x 3 Difficulties (= 408 level instances)
- * full-spectrum traversal harness over pure `src/d2kern-113c/`.
+ * full-spectrum traversal harness over pure `src/server/`.
  *
  * Initializes `sgptDataTables` (`Levels.bin`, `LvlPrest.bin`, `LvlTypes.bin`, `LvlMaze.bin`,
  * `LvlSub.bin`, `LvlWarp.bin`, `Objects.bin`, `LevelDefs.bin`) from the pinned 1.13c page image
@@ -25,26 +25,26 @@ import type { MpqSource } from '../../src/common/mpq/source.ts'
 import {
   COLLISION_CheckMaskWithPattern1_113c,
   COLLISION_GetCombinedMaskForBoxRecursively113c,
-} from '../../src/d2kern-113c/common/collision.ts'
+} from '../../src/server/common/collision.ts'
 import {
   DRLG_AllocAndInitLevel113c,
   DRLG_GetActNoFromLevelId113c,
-} from '../../src/d2kern-113c/common/drlg/drlg.ts'
+} from '../../src/server/common/drlg/drlg.ts'
 import {
   DRLGROOM_EnsureRoomAndGetRoom1_113c,
   DRLG_InitLevelRooms113c,
-} from '../../src/d2kern-113c/common/drlg/drlg-room.ts'
-import { DRLGROOMTILE_GetWarpLevelsArray113c } from '../../src/d2kern-113c/common/drlg/room-tile.ts'
+} from '../../src/server/common/drlg/drlg-room.ts'
+import { DRLGROOMTILE_GetWarpLevelsArray113c } from '../../src/server/common/drlg/room-tile.ts'
 import {
   DRLG_FindWarpTargetRoom113c,
   DUNGEON_AllocAct113c,
   DUNGEON_FindFreeSpawnPositionInLevel113c,
-} from '../../src/d2kern-113c/common/dungeon.ts'
+} from '../../src/server/common/dungeon.ts'
 import {
   ROOM_SpawnPresetUnits113c,
   type RoomPresetCallees113c,
-} from '../../src/d2kern-113c/game/room-presets-113c.ts'
-import { SparseMemory113c, type Memory113c } from '../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../src/server/game/room-presets-113c.ts'
+import { SparseMemory113c, type Memory113c } from '../../src/server/mem/sparse-memory.ts'
 import {
   DRLG_LEVEL_HEADER_MARKER,
   type DrlgLevelHeaderRecord,
@@ -469,7 +469,7 @@ function getOrCreateK5Env(): K5RuntimeEnv {
 
 /**
  * Traverses all 136 levels (`1..136`, Acts 1-5 + Pandemonium/Uber levels `133..136`)
- * for a single `(seed, difficulty)` pair in pure `src/d2kern-113c/`.
+ * for a single `(seed, difficulty)` pair in pure `src/server/`.
  */
 export function traverseDifficultyLevels113c(
   seed: number,

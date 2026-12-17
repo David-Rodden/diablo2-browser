@@ -9,12 +9,15 @@ import { describe, expect, it } from 'vitest'
 const ROOT = resolve(__dirname, '../..')
 
 describe('issue #1637: attack-rating address citations', () => {
-  it('no source cites 0x6FD82B10 as UNITS_GetAttackRate; stat-list cites #10621 @ 0x6FD81EA0', () => {
-    for (const rel of ['src/server/engine/stat-list.ts', 'src/client/ui-model/combat-stats.ts']) {
+  it('no source cites 0x6FD82B10 as attack-rate; d2kern unit.ts and combat-stats cite #10621 @ 0x6FD81EA0', () => {
+    for (const rel of ['src/server/common/unit.ts', 'src/client/ui-model/combat-stats.ts']) {
       const src = readFileSync(resolve(ROOT, rel), 'utf8')
-      expect(src, rel).not.toMatch(/GetAttackRate[^\n]*0x6FD82B10/i)
+      expect(src, rel).not.toMatch(/(?:GetAttackRate|GetPlayerBaseToHit)[^\n]*0x6FD82B10/i)
     }
-    const statList = readFileSync(resolve(ROOT, 'src/server/engine/stat-list.ts'), 'utf8')
-    expect(statList).toContain('#10621 @ `0x6FD81EA0`')
+    const unitKernel = readFileSync(resolve(ROOT, 'src/server/common/unit.ts'), 'utf8')
+    expect(unitKernel).toContain('`@va D2Common:0x6FD81EA0` (`D2Common.#10621` `UNITS_GetPlayerBaseToHit`')
+    expect(unitKernel).toContain('hitD2CommonVa113c(0x6FD81EA0)')
+    const combatStats = readFileSync(resolve(ROOT, 'src/client/ui-model/combat-stats.ts'), 'utf8')
+    expect(combatStats).toContain('#10621 @ `0x6FD81EA0`')
   })
 })

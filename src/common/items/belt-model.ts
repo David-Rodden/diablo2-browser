@@ -1,7 +1,7 @@
 /**
  * Pure Belt Potion Catalog & Compatibility Model (`src/common/items/belt-model.ts`).
  *
- * Shared across `src/common/`, `src/server/`, and `src/client/`.
+ * Shared across `src/common/` and `src/client/`.
  * Zero DOM or Node globals.
  */
 

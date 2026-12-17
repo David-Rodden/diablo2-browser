@@ -5,8 +5,8 @@ import { describe, expect, it } from 'vitest';
 import {
   DRLGROOM_LinkRoomAndWarps113c,
   DRLGWARP_LinkWarpRoomExByDir113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-room.ts';
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts';
+} from '../../../src/server/common/drlg/drlg-room.ts';
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts';
 import {
   ITEMMODS_ApplyItemProperty113c,
   ITEMMODS_ApplyPropertyById113c,
@@ -14,8 +14,8 @@ import {
   ITEMS_ApplyItemQualityMods113c,
   ITEMS_ApplyRunewordProps113c,
   ITEMS_ApplySinglePropAndEthereal113c,
-} from '../../../src/d2kern-113c/common/items.ts';
-import { MONSTERS_GetCompCode113c } from '../../../src/d2kern-113c/common/monsters.ts';
+} from '../../../src/server/common/items.ts';
+import { MONSTERS_GetCompCode113c } from '../../../src/server/common/monsters.ts';
 import {
   SKILLS_AddSkillToUnit113c,
   SKILLS_InitCharStartSkills113c,
@@ -23,8 +23,8 @@ import {
   SKILLS_RemoveOrDecrementSkillFromUnit113c,
   SKILLS_SetSkillLevelOnUnit113c,
   SKILLS_FindMeleeTargetPosition113c,
-} from '../../../src/d2kern-113c/common/skills.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/skills.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;

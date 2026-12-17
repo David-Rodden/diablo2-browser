@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   GDW_BITMASKS_IAT_VA_113C,
   SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/skills.ts'
-import * as w9b1Exports from '../../../src/d2kern-113c/game/k2-w9b1-113c.ts'
+} from '../../../src/server/common/skills.ts'
+import * as w9b1Exports from '../../../src/server/game/k2-w9b1-113c.ts'
 import {
   ACT1Q1_InitQuestData_6FC85990_113c,
   ACT1Q4_OperateInifussTree_6FC85B40_113c,
@@ -30,14 +30,14 @@ import {
   QUESTS_ObjectEvent07_DispatchByClassId_6FC56C50_113c,
   QUESTS_OnTaintedSunAltarInitOrFallbackMode2_6FC56100_113c,
   SKILLS_SrvDo_RadialAuraDamage_6FCB57F0_113c,
-} from '../../../src/d2kern-113c/game/k2-w9b1-113c.ts'
+} from '../../../src/server/game/k2-w9b1-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function setupTestMem() {
   const m = new SparseMemory113c()

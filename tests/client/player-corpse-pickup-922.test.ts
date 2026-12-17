@@ -47,20 +47,22 @@ function pkt59(id: number, classId: number, name: string, x: number, y: number):
 function pkt0D(id: number, code: number, x: number, y: number, lifePct: number): Uint8Array {
   return Uint8Array.from([0x0d, 0, ...u32(id), code, ...u16(x), ...u16(y), 0, lifePct])
 }
-/** S2C 0x74 PlayerCorpseAssign (10B): assign u8 | owner u32 | corpse u32 */
-function pkt74(assign: number, ownerId: number, corpseId: number): Uint8Array {
-  return Uint8Array.from([0x74, assign, ...u32(ownerId), ...u32(corpseId)])
+/** S2C 0x8E CorpseAssign (10B, D2Client 0x6fb5d130 -> roster+0x38): assign u8 | owner u32 | corpse u32 */
+function pkt8E(assign: number, ownerId: number, corpseId: number): Uint8Array {
+  return Uint8Array.from([0x8e, assign, ...u32(ownerId), ...u32(corpseId)])
 }
 
 function setup(leftSkill: number) {
   const world = new ClientWorld()
-  world.apply({ type: 'LoadAct', act: 3, mapSeed: 1, areaId: RIVER_OF_FLAME } as any)
-  world.apply(decodeD2gsS2cPacket(Uint8Array.from([0x0b, 0, ...u32(SELF_ID)])))
+  world.apply({ type: 'LoadAct', act: 3, mapSeed: 1, areaId: RIVER_OF_FLAME })
+  // 1.13c wire order: 0x59 AssignPlayer creates the player unit before 0x0B GameHandshake attaches control (0x6fb5d6e0).
   world.apply(decodeD2gsS2cPacket(pkt59(SELF_ID, 0, 'Amazona', 5000, 5000)))
-  // The body lies a few sub-tiles away (D2GAME_SUNITMSG_FirstFn_6FCC5520 order: 0x59, mode send, 0x74).
+  world.apply(decodeD2gsS2cPacket(Uint8Array.from([0x0b, 0, ...u32(SELF_ID)])))
+  // The resurrected player walks back to a body a few sub-tiles away: 0x59, mode-17 0x0D, and 0x8E roster corpse entry.
+  // (0x74 PlayerCorpseAssign fires at death time to force PLRMODE_DEATH, snap corpse to owner, and strip equipment.)
   world.apply(decodeD2gsS2cPacket(pkt59(CORPSE_ID, 0, 'Amazona', 5003, 5001)))
   world.apply(decodeD2gsS2cPacket(pkt0D(CORPSE_ID, 0x09, 5003, 5001, 0)))
-  world.apply(decodeD2gsS2cPacket(pkt74(1, SELF_ID, CORPSE_ID)))
+  world.apply(decodeD2gsS2cPacket(pkt8E(1, SELF_ID, CORPSE_ID)))
   world.self.leftSkill = leftSkill
   world.self.rightSkill = 0
   const camera = new ViewportCamera()

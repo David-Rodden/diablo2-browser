@@ -19,7 +19,7 @@ import { join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { Heap113c } from '../../src/d2kern-113c/mem/heap.ts'
+import { Heap113c } from '../../src/server/mem/heap.ts'
 import {
   D2EventStrc,
   D2EventStrc_SIZE,
@@ -31,9 +31,9 @@ import {
   D2TimerStrc_SIZE,
   D2UnitStrc,
   D2UnitStrc_SIZE,
-} from '../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c, type Memory113c } from '../../src/d2kern-113c/mem/sparse-memory.ts'
-import { STATES_CheckState113c, STATLIST_FLAG_EXTENDED } from '../../src/d2kern-113c/common/statlist.ts'
+} from '../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c, type Memory113c } from '../../src/server/mem/sparse-memory.ts'
+import { STATES_CheckState113c, STATLIST_FLAG_EXTENDED } from '../../src/server/common/statlist.ts'
 import {
   EVENT_CHUNK_FREE_OFF_113C,
   EVENT_CHUNK_NEXT_OFF_113C,
@@ -54,7 +54,7 @@ import {
   EVENT_UPDATE_PARTITION_ORDER_113C,
   EVENT_UpdateTimers113c,
   type EventWheelHooks113c,
-} from '../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../src/server/game/timer-wheel.ts'
 import { parseVectorHeader } from '../../tools/oracle/vectors/vector-format.ts'
 import {
   decodeEventWheelRecord,
@@ -1786,7 +1786,7 @@ describe('A/B Evaluation: Full 1.13c EventWheel (0x30 D2EventStrc + 0xA20 D2Time
     const candATotalSloc = candACoreSloc + candACodecSloc
 
     const timerWheelText = readFileSync(
-      resolve(import.meta.dirname, '../../src/d2kern-113c/game/timer-wheel.ts'),
+      resolve(import.meta.dirname, '../../src/server/game/timer-wheel.ts'),
       'utf8',
     )
     const candBTimerWheelSloc = countSourceLines(timerWheelText)

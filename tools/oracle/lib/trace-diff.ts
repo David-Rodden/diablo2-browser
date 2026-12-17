@@ -9,6 +9,8 @@
  * usually consequences of the first one, so only the first is authoritative.
  */
 
+import { normalizeS2cPacket113c } from './s2c-normalizer.ts'
+
 export interface TraceHeader {
   schema: string
   source: string
@@ -112,10 +114,19 @@ export function diffItemFrameRows(
   }
   const idIdx = Math.max(0, itemFields.indexOf('id'))
   const actualById = new Map<number, UnitRow>()
-  for (const row of actualRows) actualById.set(row[idIdx] as number, row)
+  for (const row of actualRows) {
+    const id = row[idIdx] as number
+    if (actualById.has(id)) {
+      return { key: 't4', id, field: 'duplicate-id', expected: null, actual: row }
+    }
+    actualById.set(id, row)
+  }
   const goldIds = new Set<number>()
   for (const grow of goldenRows) {
     const id = grow[idIdx] as number
+    if (goldIds.has(id)) {
+      return { key: 't4', id, field: 'duplicate-id', expected: grow, actual: null }
+    }
     goldIds.add(id)
     const arow = actualById.get(id)
     if (arow === undefined) {
@@ -153,31 +164,12 @@ export function diffItemFrameRows(
 
 /**
  * Pure frame-level `s2c` uncompressed packet list comparator reusable by `replay-113c` (`diffFrame113c`) and tests.
+ * Delegates all 7 disassembly-proven uninitialized stack padding masks to `normalizeS2cPacket113c`
+ * (`tools/oracle/lib/s2c-normalizer.ts`) so `trace-diff`, `replay-113c`, and `import-play-recording`
+ * share a single authoritative normalizer.
  */
 function normalizeS2cUninitPadBytes(hex: string | null): string | null {
-  if (hex === null) return null
-  // D2Game.dll@0x6FCAD5F0..0x6FCAD661 (NET_SendPacket21_UpdateUnitSkill) writes only
-  // bytes [0..10] of the 12-byte stack buffer before queueing 0x0C bytes via 0x6FCAA3E0;
-  // byte [11] (chars 22..23) is an uninitialized MSVC stack-frame padding byte.
-  if (hex.length === 24 && hex.startsWith('21')) {
-    return `${hex.slice(0, 22)}00`
-  }
-  // D2Game.dll@0x6FCAD040..0x6FCAD10B (NET_SendPacket82_PortalOwnerInfo) writes bytes [5..N]
-  // of the 16-byte owner name buffer via Storm#501 (SStrCopy) without zeroing trailing bytes
-  // between the first NUL byte and offset 21 (`dwPortalGuid`).
-  if (hex.length === 58 && hex.startsWith('82')) {
-    let nulCharEnd = 42
-    for (let pos = 10; pos < 42; pos += 2) {
-      if (hex.slice(pos, pos + 2) === '00') {
-        nulCharEnd = pos + 2
-        break
-      }
-    }
-    if (nulCharEnd < 42) {
-      return `${hex.slice(0, nulCharEnd)}${'0'.repeat(42 - nulCharEnd)}${hex.slice(42)}`
-    }
-  }
-  return hex
+  return hex === null ? null : normalizeS2cPacket113c(hex)
 }
 
 export function diffS2cFramePackets(
@@ -190,8 +182,8 @@ export function diffS2cFramePackets(
   }
   const maxLen = Math.max(goldenPkts.length, actualPkts.length)
   for (let i = 0; i < maxLen; i++) {
-    const gp = normalizeS2cUninitPadBytes(goldenPkts[i]?.toLowerCase() ?? null)
-    const ap = normalizeS2cUninitPadBytes(actualPkts[i]?.toLowerCase() ?? null)
+    const gp = normalizeS2cUninitPadBytes(goldenPkts[i] ?? null)
+    const ap = normalizeS2cUninitPadBytes(actualPkts[i] ?? null)
     if (gp !== ap) {
       return { key: 's2c', id: null, field: `s2c[${i}]`, expected: goldenPkts[i] ?? null, actual: actualPkts[i] ?? null }
     }

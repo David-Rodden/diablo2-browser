@@ -1,5 +1,5 @@
 /**
- * Lane E: `D2Game:0x6FD01430` room preset-unit spawning (`src/d2kern-113c/game/room-presets-113c.ts`),
+ * Lane E: `D2Game:0x6FD01430` room preset-unit spawning (`src/server/game/room-presets-113c.ts`),
  * checked against the control flow of the `D2Game.dll` disassembly on hand-built rooms.
  */
 import { describe, expect, it } from 'vitest'
@@ -8,8 +8,8 @@ import {
   ROOM_SpawnPresetUnits113c,
   SUNIT_CreatePresetUnit113c,
   type RoomPresetCallees113c,
-} from '../../../src/d2kern-113c/game/room-presets-113c.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/room-presets-113c.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 interface Rec {
   readonly log: string[]

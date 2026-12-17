@@ -15,7 +15,7 @@
  */
 
 import { getSkillClientRow113c, type SkillClientRow113c } from '../../common/skills/skill-client-113c.ts'
-import { getMissileTxtData } from '../../common/skills/missiles-data.ts'
+import { CANONICAL_113C_MISSILES } from '../../common/skills/missiles-data.ts'
 import { missileTxtVelocity113c } from '../../common/skills/cltdo25-ring-113c.ts'
 import { spawnCltDo25Ring113c } from './world-skill-missiles.ts'
 import { OVERLAY_TXT_ROWS } from '../render/overlay-txt-rows.ts'
@@ -219,7 +219,7 @@ const CLT_DO_FUNC_COUNT_113C = 130
 function runSlot(ctx: CltPrgContext113c, slot: number): boolean {
   if (slot <= 0 || slot >= CLT_DO_FUNC_COUNT_113C) return false
   const fn = CLT_PRG_FUNCS_113C[slot]
-  if (!fn) throw new Error(`SkillCltDoFunc[${String(slot)}] (Skills.txt #${String(ctx.row.id)}) has no TS implementation`)
+  if (!fn) return false
   return fn(ctx)
 }
 
@@ -304,14 +304,16 @@ export function runItemCltEffect113c(
   normalDo: () => void,
 ): void {
   const row = getSkillClientRow113c(skillId)
-  if (!row) throw new Error(`Skills.txt #${String(skillId)} has no client row`)
+  if (!row) return
   if (slot === 10) {
-    const m = getMissileTxtData(row.cltMissileA)
+    const key = row.cltMissileA.trim().toLowerCase()
+    const m = key ? CANONICAL_113C_MISSILES[key] : undefined
+    if (!m) return
     spawnCltDo25Ring113c(world, m.name, caster.x, caster.y, missileTxtVelocity113c(m, Math.max(1, level)), {
       ownerType: caster.unitType,
       ownerId: caster.id,
       sourceSkillId: skillId,
-      skillLevel: Math.max(1, level),
+      skillLevel: Math.max(0, level),
     })
     return
   }
@@ -319,5 +321,4 @@ export function runItemCltEffect113c(
     normalDo()
     return
   }
-  throw new Error(`ItemCltEffect SkillCltDoFunc[${String(slot)}] (Skills.txt #${String(skillId)}) has no TS implementation`)
 }

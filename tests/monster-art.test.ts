@@ -37,8 +37,8 @@ describe('monster-art', () => {
     expect(dccDirs).toEqual([4, 0, 5, 1, 6, 2, 7, 3])
   })
 
-  it('calculates 8-direction facing correctly from dx, dy in combat.ts', async () => {
-    const { facingOf } = await import('../src/server/ai/monster-ai.ts')
+  it('calculates 8-direction facing correctly from dx, dy in scene-links-nav.ts', async () => {
+    const { facingOf } = await import('../src/common/world/scene-links-nav.ts')
     // 0: South (dx=0, dy>0)
     expect(facingOf(0, 10)).toBe(0)
     // 1: South-West (dx<0, dy>0)

@@ -3,8 +3,8 @@ import {
   G_INVENTORY_TXT_TABLE_VA_113C,
   INVENTORY_AllocInventory113c,
   INVENTORY_SetCursorItem113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
-import { STATLIST_AllocList113c, STATLIST_SetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/inventory.ts'
+import { STATLIST_AllocList113c, STATLIST_SetUnitStat113c } from '../../../src/server/common/statlist.ts'
 import {
   SGPT_BELTS_TXT_COUNT_VA,
   SGPT_BELTS_TXT_PTR_VA,
@@ -15,9 +15,9 @@ import {
   SGPT_ITEMS_TXT_PTR_VA,
   SGPT_QUALITYITEMS_TXT_COUNT_VA,
   SGPT_QUALITYITEMS_TXT_PTR_VA,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import * as w5b7Exports from '../../../src/d2kern-113c/game/k2-w5b7-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
+import * as w5b7Exports from '../../../src/server/game/k2-w5b7-113c.ts'
 import {
   ACT5Q3_FindAnyaTownSpawnPosition_6FD02780_113c,
   ITEMS_AddScrollOrTomeSkillChargesAndSync22_6FCF31D0_113c,
@@ -64,8 +64,8 @@ import {
   SUNIT_RewindAndRescheduleAnimEvents_6FD02480_113c,
   SUNIT_ScheduleAnimEventsFromStartFrame_6FD02310_113c,
   SUNIT_ScaleElapsedAndRescheduleAnimEvents_6FD02600_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b7-113c.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/k2-w5b7-113c.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function allocZero(m: SparseMemory113c, size: number): number {
   const ptr = m.alloc(size) >>> 0

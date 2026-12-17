@@ -14,9 +14,9 @@ import {
   UNITS_SetObjectShrineTxt113c,
   UNITS_SetPlayerActiveWeaponFlags113c,
   UNITS_SetPlayerName113c,
-} from '../../../src/d2kern-113c/common/composit.js'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
+} from '../../../src/server/common/composit.js'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
 
 interface VectorRecord {
   va: string

@@ -9,7 +9,7 @@ import {
   DRLGTILESUB_StampMatchedTemplates113c,
   DRLGTILESUB_StampRandomTemplates113c,
   DRLGTILESUB_StampRoomTemplate113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-grid.ts';
+} from '../../../src/server/common/drlg/drlg-grid.ts';
 import {
   DRLGOUTJUNG_InitAct2OutdoorLevel113c,
   DRLGOUTJUNG_InitAct4OutdoorLevel113c,
@@ -19,15 +19,15 @@ import {
   DRLGOUTJUNG_SpawnAct3KurastBazaarBorders113c,
   DRLGOUTJUNG_SpawnAct3LowerKurastBorders113c,
   DRLGOUTJUNG_SpawnRandomPresetRange113c,
-} from '../../../src/d2kern-113c/common/drlg/out-jung.ts';
+} from '../../../src/server/common/drlg/out-jung.ts';
 import {
   DRLGOUTWILD_InitAct1OutdoorLevel113c,
   DRLGOUTWILD_SpawnAct1OutdoorPresetsByLevel113c,
   DRLGOUTWILD_SpawnOptionalBorderPair113c,
   DRLGOUTWILD_SpawnSpecialOutdoorEdgesAndWaypoint113c,
-} from '../../../src/d2kern-113c/common/drlg/outdoors.ts';
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/drlg/outdoors.ts';
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;

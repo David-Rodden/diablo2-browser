@@ -3,30 +3,30 @@ import {
   D2CommonAssertError,
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers'
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items'
-import { SKILLS_SetUsedSkillMemPort113c } from '../../../src/d2kern-113c/common/k0-d2common-memports'
+} from '../../../src/server/common/inline-helpers'
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items'
+import { SKILLS_SetUsedSkillMemPort113c } from '../../../src/server/common/k0-d2common-memports'
 import {
   MISSILE_GetTargetX113c,
   MISSILE_GetTargetY113c,
-} from '../../../src/d2kern-113c/common/missile'
+} from '../../../src/server/common/missile'
 import {
   PATH_SetTargetPos113c,
   PATH_SetTargetUnit113c,
   PATH_TYPE_FLAGS_6FDE4180,
   PATH_TYPE_STEP_NUMS_6FDE4138,
-} from '../../../src/d2kern-113c/common/path'
+} from '../../../src/server/common/path'
 import {
   QUESTRECORD_AllocRecord113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record'
+} from '../../../src/server/common/quest-record'
 import {
   SKILLS_GetParam3113c,
   SKILLS_SetParam1113c,
   SKILLS_SetParam2113c,
   SKILLS_SetParam3113c,
   SKILLS_SetParam4113c,
-} from '../../../src/d2kern-113c/common/skills'
+} from '../../../src/server/common/skills'
 import {
   STATES_CheckGfxStateFlag113c,
   STATES_CheckState113c,
@@ -39,8 +39,8 @@ import {
   STATLIST_SetStat113c,
   STATLIST_SetState113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc'
+} from '../../../src/server/common/statlist'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc'
 import {
   CHARSTATS_GetRecordPtrFast_6FC210A0_113c,
   CHECKSUM_ComputeCrc32_6FC2B470_113c,
@@ -82,7 +82,7 @@ import {
   STORM_TSListInitFromPrototype_6FC22740_113c,
   STORM_TSListUnlinkAll_6FC22180_113c,
   UNIQUEITEMS_GetRecordPtrFast_6FC216F0_113c,
-} from '../../../src/d2kern-113c/game/k2-laneH-0x6fc2-w1-113c'
+} from '../../../src/server/game/k2-laneH-0x6fc2-w1-113c'
 import {
   ACT2Q0_Callback10_RemovePlayerGuidFromDataEx_6FCE4550_113c,
   ACT2Q0_StatusFilter_6FCE25C0_113c,
@@ -124,7 +124,7 @@ import {
   PACKET_Srv53_TurnOnWalkToRun_6FCEB450_113c,
   PACKET_Srv54_TurnOffRunToWalk_6FCEB420_113c,
   STATES_ClearGfxStateFlag_6FCEB1A0_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b7-113c'
+} from '../../../src/server/game/k2-w2b7-113c'
 import {
   AI_SpawnPackMinionOrStartMode_6FC3BCA0_113c,
   AI_StepTurnAndCastSkill4_6FC3C1E0_113c,
@@ -166,7 +166,7 @@ import {
   SKILLS_SrvDo_FindItemCorpseDrop_6FC476D0_113c,
   SKILLS_SrvDo_SpawnCorpseMissile_6FC47C90_113c,
   SUNIT_BroadcastRemoveAndFreeUnit_6FC4CD10_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b2-113c'
+} from '../../../src/server/game/k2-w3b2-113c'
 import {
   AI_Thinker_MeleeRangedApproachStall_6FC38A90_113c,
   AI_Thinker_PutridDefiler_6FC38730_113c,
@@ -208,23 +208,23 @@ import {
   SKILLS_SrvSt31_CappedMultiHitMeleeStart_6FC6C600_113c,
   STATES_OnTransformStateRemoved_6FC64A60_113c,
   STORM_TSHashTableGrowAndRehash_6FC222D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b1-113c'
+} from '../../../src/server/game/k2-w5b1-113c'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
   type MonsterCreateSpawnArgs113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c'
-import { EVENT_InitTimerQueue113c, EVENT_SetEventFull113c } from '../../../src/d2kern-113c/game/timer-wheel'
+} from '../../../src/server/game/regpop-spawn-113c'
+import { EVENT_InitTimerQueue113c, EVENT_SetEventFull113c } from '../../../src/server/game/timer-wheel'
 import {
   D2ItemsTxt_SIZE,
   D2LevelsTxt,
   D2LevelsTxt_SIZE,
   D2SkillStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/d2kern-113c/tables/item-tbls-113c'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+} from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/server/tables/item-tbls-113c'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 
 function formatD2GameHit(va: number): string {
   return `D2Game:0x${(va >>> 0).toString(16).toUpperCase().padStart(8, '0')}`

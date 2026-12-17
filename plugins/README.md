@@ -21,7 +21,7 @@
    - **`src/**` 对具体插件 100% 无感知**：`src/**`（含 `src/client/main.ts`）包含 **0 个** 指向 `plugins/` 的导入语句，且包含 **0 个** `'plugins/'` 或具体插件 ID（如 `'kill-stats'`、`'drop-tracker'`、`'trade-hall'`）的字符串字面量。
 2. **Rule 7 — 根 HTML 入口与内联组合根校验**：
    - 仓库根目录仅包含两个 HTML 入口文件：`index.html`（庇护之地主页门户，提供进入 `/play.html` 与 `/musicbox.html` 的导航）与 `play.html`（游戏客户端组合根）。
-   - `index.html` 与 `play.html` 均声明本地 `D2Exocet`（`/ui/fonts/D2Exocet.ttf`）与 `D2Formal436`（`/ui/fonts/D2Formal436.ttf`）字体，`play.html` 的外部 `<script type="module" src="/src/server/loopback-adapter.ts">` 仅负责向 `src/netproto` 注册可选单机钩子，而内联 `<script type="module">` 仅导入 `['/src/client/main.ts', '/plugins/index.ts']`。
+   - `index.html` 与 `play.html` 均声明本地 `D2Exocet`（`/ui/fonts/D2Exocet.ttf`）与 `D2Formal436`（`/ui/fonts/D2Formal436.ttf`）字体，`play.html` 的外部 `<script type="module" src="/src/server-host/loopback-adapter.ts">` 仅负责向 `src/netproto` 注册可选单机钩子，而内联 `<script type="module">` 仅导入 `['/src/client/main.ts', '/plugins/index.ts']`。
 3. **Rule 9 — `plugins/` 依赖白名单、物理隔离与核心零耦合**：
    - `plugins/index.ts` 仅允许导入 `./<id>/index.ts` 与 `src/client/plugin-host/api.ts`。
    - `plugins/<id>/**` 仅允许导入：
@@ -29,7 +29,7 @@
      - `src/common/**`（只读 1.13c 数据表与通用解析器）
      - `src/netproto/index.ts`（协议栈唯一公共门面，严禁导入 `src/netproto/` 内部子路径）
      - `src/client/plugin-host/api.ts`（唯一允许导入的 `src/client/` 模块）
-   - 严禁跨插件导入（`plugins/<a>/**` 不得导入 `plugins/<b>/**`），严禁导入 `src/client/` 内部实现（如 `world/`、`session/`、`ui/`、`render/`、`i18n/`、`settings/`）或 `src/server/**`、`src/baker/**`。
+   - 严禁跨插件导入（`plugins/<a>/**` 不得导入 `plugins/<b>/**`），严禁导入 `src/client/` 内部实现（如 `world/`、`session/`、`ui/`、`render/`、`i18n/`、`settings/`）或 `src/server/**`、`src/server-host/**`、`src/baker/**`。
    - `plugins/**` 严禁包含任何 `node:*` 内置模块导入、严禁包含 `.test.ts` / `.spec.ts` 测试文件、严禁包含非字面量动态 `import(...)` 调用。
 4. **Rule 10 — 独立插件 HTML 页面规范（`plugins/<id>/index.html`）**：
    - 每个 `plugins/<id>/index.html` 必须声明本地 `D2Exocet`（`/ui/fonts/D2Exocet.ttf`）与 `D2Formal436`（`/ui/fonts/D2Formal436.ttf`）`@font-face` 规则，且包含 **0 个** `http://` 或 `https://` 外部 URL。
@@ -334,7 +334,7 @@ The plugin system enforces zero core coupling, guarded by [`tests/arch/boundarie
    - **`src/**` is 100% Plugin-Agnostic**: `src/**` (including `src/client/main.ts`) contains **zero** imports pointing to `plugins/` and **zero** string literals referencing `'plugins/'` or any specific plugin ID (such as `'kill-stats'`, `'drop-tracker'`, or `'trade-hall'`).
 2. **Rule 7 — Root HTML Entry & Inline Composition Check**:
    - The repository root contains only two HTML entry files: `index.html` (Sanctuary homepage portal linking to `/play.html` and `/musicbox.html`) and `play.html` (game client composition root).
-   - Both `index.html` and `play.html` declare local `D2Exocet` (`/ui/fonts/D2Exocet.ttf`) and `D2Formal436` (`/ui/fonts/D2Formal436.ttf`) fonts; `play.html` loads `/src/server/loopback-adapter.ts` via an external `<script type="module" src="...">` to register optional local Single-Player / loopback hooks on `src/netproto`, while its inline `<script type="module">` imports exclusively `['/src/client/main.ts', '/plugins/index.ts']`.
+   - Both `index.html` and `play.html` declare local `D2Exocet` (`/ui/fonts/D2Exocet.ttf`) and `D2Formal436` (`/ui/fonts/D2Formal436.ttf`) fonts; `play.html` loads `/src/server-host/loopback-adapter.ts` via an external `<script type="module" src="...">` to register optional local Single-Player / loopback hooks on `src/netproto`, while its inline `<script type="module">` imports exclusively `['/src/client/main.ts', '/plugins/index.ts']`.
 3. **Rule 9 — `plugins/` Import Whitelist, Physical Isolation & Core Decoupling**:
    - `plugins/index.ts` may only import `./<id>/index.ts` and `src/client/plugin-host/api.ts`.
    - `plugins/<id>/**` may only import:
@@ -342,7 +342,7 @@ The plugin system enforces zero core coupling, guarded by [`tests/arch/boundarie
      - `src/common/**` (read-only 1.13c data tables and format parsers)
      - `src/netproto/index.ts` (the sole public facade of the protocol stack; deep imports into `src/netproto/` are forbidden)
      - `src/client/plugin-host/api.ts` (the sole `src/client/` module accessible to plugins)
-   - Cross-plugin imports (`plugins/<a>/**` importing `plugins/<b>/**`) and imports from internal `src/client/` modules (`world/`, `session/`, `ui/`, `render/`, `i18n/`, `settings/`), `src/server/**`, or `src/baker/**` are strictly forbidden.
+   - Cross-plugin imports (`plugins/<a>/**` importing `plugins/<b>/**`) and imports from internal `src/client/` modules (`world/`, `session/`, `ui/`, `render/`, `i18n/`, `settings/`), `src/server/**`, `src/server-host/**`, or `src/baker/**` are strictly forbidden.
    - `plugins/**` must contain zero `node:*` builtin imports, zero `.test.ts` / `.spec.ts` files, and zero non-literal dynamic `import(...)` calls.
 4. **Rule 10 — Standalone Plugin HTML Page Policy (`plugins/<id>/index.html`)**:
    - Every `plugins/<id>/index.html` must declare local `D2Exocet` and `D2Formal436` `@font-face` rules and contain **zero** `http://` or `https://` external URLs.

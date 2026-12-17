@@ -1,19 +1,19 @@
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { COLLISION_CheckSubtileMask113c } from '../../../src/d2kern-113c/common/collision.ts'
-import { DRLG_GetLevel113c } from '../../../src/d2kern-113c/common/drlg/drlg.ts'
+import { COLLISION_CheckSubtileMask113c } from '../../../src/server/common/collision.ts'
+import { DRLG_GetLevel113c } from '../../../src/server/common/drlg/drlg.ts'
 import {
   DRLG_InitLevelRooms113c,
   DRLGROOM_EnsureRoomAndGetRoom1_113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-room.ts'
-import { DRLG_GetRoomExFromCoordinates113c } from '../../../src/d2kern-113c/common/dungeon.ts'
+} from '../../../src/server/common/drlg/drlg-room.ts'
+import { DRLG_GetRoomExFromCoordinates113c } from '../../../src/server/common/dungeon.ts'
 import {
   ITEMS_GetCommandFlags113c,
   ITEMS_GetItemFormat113c,
   ITEMS_GetItemQuality113c,
   ITEMS_GetItemSeed113c,
-} from '../../../src/d2kern-113c/common/items.ts'
-import { STATLIST_GetUnitStat113c, STATLIST_SetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/items.ts'
+import { STATLIST_GetUnitStat113c, STATLIST_SetUnitStat113c } from '../../../src/server/common/statlist.ts'
 import {
   UNIT_ITEM,
   UNIT_MONSTER,
@@ -21,7 +21,7 @@ import {
   UNITS_GetRoom113c,
   UNITS_GetX113c,
   UNITS_GetY113c,
-} from '../../../src/d2kern-113c/common/unit.ts'
+} from '../../../src/server/common/unit.ts'
 import {
   ITEMS_ApplyItemDurabilityLoss113c,
   ITEMS_ExpireGroundItemsInAct113c,
@@ -30,22 +30,22 @@ import {
   ITEMS_RollItemQuality113c,
   MONSTER_DropDeathItems113c,
   SUNIT_GetServerUnitFromHash113c,
-} from '../../../src/d2kern-113c/game/combat-a1c-113c.ts'
-import { ITEMS_CalcGroundExpireFrame_6FC2E0A0_113c } from '../../../src/d2kern-113c/game/k2-laneI-0x6fc3-w1-113c.ts'
+} from '../../../src/server/game/combat-a1c-113c.ts'
+import { ITEMS_CalcGroundExpireFrame_6FC2E0A0_113c } from '../../../src/server/game/k2-laneI-0x6fc3-w1-113c.ts'
 import {
   D2GAME_CreateItemEx_6FC31490_113c,
   SUNIT_ClearItemPerTickCommandFlags_6FD00986_113c,
   buildGroundItemPacket9C_6FCAD3D0_113c,
   dropMonsterDeathItemsOnMemory113c,
-} from '../../../src/d2kern-113c/game/k2-real-itemdrop-113c.ts'
+} from '../../../src/server/game/k2-real-itemdrop-113c.ts'
 import {
   ITEMS_RollRarePrefixId_6FC34210_113c,
   ITEMS_RollRareSuffixId_6FC34370_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b1-113c.ts'
-import { SUNIT_AllocUnitData113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { D2ActiveRoomStrc, D2GameStrc, D2UnitStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import type { Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { SEED_InitLowSeed113c } from '../../../src/d2kern-113c/prng.ts'
+} from '../../../src/server/game/k2-w3b1-113c.ts'
+import { SUNIT_AllocUnitData113c } from '../../../src/server/game/regpop-spawn-113c.ts'
+import { D2ActiveRoomStrc, D2GameStrc, D2UnitStrc } from '../../../src/server/mem/layout.generated.ts'
+import type { Memory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { SEED_InitLowSeed113c } from '../../../src/server/prng.ts'
 import {
   bootFromSnapshot113c,
   loadSnapshotFile113c,

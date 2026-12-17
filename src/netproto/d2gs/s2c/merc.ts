@@ -6,15 +6,16 @@
  * - 0x7A SummonAction (13B, 0x6fb5c720)
  * - 0x81 AssignMerc (20B, 0x6fb5eba0)
  * - 0x9B MercReviveCost (7B, 0x6fb5e1e0)
- * - 0x9E..0xA2 MercAttributeByte/Word/Dword & MercExpByte/Word (0x6fb5ea40)
+ * - 0x9E..0xA2 MonsterStatByte/Word/Dword & MonsterStatAddByte/Word (0x6fb5ea40)
  */
 
 import { ByteReader } from '../../core/byte-reader.ts'
 import type { ServerEvent } from '../../domain/server-event.ts'
 import { requirePacketLength } from './packet-length.ts'
 
-/** 0x4E MercForHire (7B, D2Client.dll 0x6fb5c0b0) */
+/** 0x4E MercForHire (7B, D2Client.dll 0x6fb5c0b0 -> 0x6faf5a50, 10-slot cap) */
 export function decode0x4EMercForHire(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x4E MercForHire', 7)
   const r = new ByteReader(pkt)
   r.u8() // 0x4E
   const nameId = r.u16LE()
@@ -56,6 +57,7 @@ export function decode0x7ASummonAction(pkt: Uint8Array): ServerEvent {
   return {
     type: 'Merc',
     kind: 'assign',
+    source: 0x7a,
     ownerId,
     mercId,
     classId,
@@ -84,20 +86,23 @@ export function decode0x81AssignMerc(pkt: Uint8Array): ServerEvent {
   requirePacketLength(pkt, '0x81 AssignMerc', 20)
   const r = new ByteReader(pkt)
   r.u8() // 0x81
-  r.u8() // kind
+  const petType = r.u8() // @0x1: pet kind (7 = hireling; all kinds register in g_pPetList)
   const classId = r.u16LE()
   const ownerId = r.u32LE()
   const mercId = r.u32LE()
-  const seed = r.u32LE() // @0xC
-  const nameDword = r.u32LE() // @0x10
+  const seed = r.u32LE() // @0xC -> pet+0x24
+  const nameDword = r.u32LE() // @0x10 -> pet+0x28
   const nameId = nameDword & 0xffff
   return {
     type: 'Merc',
     kind: 'assign',
+    source: 0x81,
+    petType,
     ownerId,
     mercId,
     classId,
     nameId,
+    nameDword,
     seed,
     value: seed,
   }
@@ -121,8 +126,9 @@ export function decode0x9BMercReviveCost(pkt: Uint8Array): ServerEvent {
   }
 }
 
-/** 0x9E MercAttributeByte (7B, D2Client.dll 0x6fb5ea40) */
-export function decode0x9EMercAttrByte(pkt: Uint8Array): ServerEvent {
+/** 0x9E MonsterStatByte (7B, D2Client.dll 0x6fb5ea40 jt[0] -> 0x6fb5ea5d: SetUnitStat u8 on any monster) */
+export function decode0x9EMonsterStatByte(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x9E MonsterStatByte', 7)
   const r = new ByteReader(pkt)
   r.u8() // 0x9E
   const stat = r.u8()
@@ -131,14 +137,19 @@ export function decode0x9EMercAttrByte(pkt: Uint8Array): ServerEvent {
   return {
     type: 'Merc',
     kind: 'stat',
+    source: 0x9e,
     mercId,
     stat,
     value,
   }
 }
 
-/** 0x9F MercAttributeWord (8B, D2Client.dll 0x6fb5ea40) */
-export function decode0x9FMercAttrWord(pkt: Uint8Array): ServerEvent {
+/** Backward-compatible alias for `decode0x9EMonsterStatByte`. */
+export const decode0x9EMercAttrByte = decode0x9EMonsterStatByte
+
+/** 0x9F MonsterStatWord (8B, D2Client.dll 0x6fb5ea40 jt[1] -> 0x6fb5ea78: SetUnitStat u16 on any monster) */
+export function decode0x9FMonsterStatWord(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x9F MonsterStatWord', 8)
   const r = new ByteReader(pkt)
   r.u8() // 0x9F
   const stat = r.u8()
@@ -147,14 +158,19 @@ export function decode0x9FMercAttrWord(pkt: Uint8Array): ServerEvent {
   return {
     type: 'Merc',
     kind: 'stat',
+    source: 0x9f,
     mercId,
     stat,
     value,
   }
 }
 
-/** 0xA0 MercAttributeDword (10B, D2Client.dll 0x6fb5ea40 — signed 32-bit except stat 13 experience) */
-export function decode0xA0MercAttrDword(pkt: Uint8Array): ServerEvent {
+/** Backward-compatible alias for `decode0x9FMonsterStatWord`. */
+export const decode0x9FMercAttrWord = decode0x9FMonsterStatWord
+
+/** 0xA0 MonsterStatDword (10B, D2Client.dll 0x6fb5ea40 jt[2] -> 0x6fb5ea63: SetUnitStat i32/u32 on any monster) */
+export function decode0xA0MonsterStatDword(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0xA0 MonsterStatDword', 10)
   const r = new ByteReader(pkt)
   r.u8() // 0xA0
   const stat = r.u8()
@@ -163,14 +179,19 @@ export function decode0xA0MercAttrDword(pkt: Uint8Array): ServerEvent {
   return {
     type: 'Merc',
     kind: 'stat',
+    source: 0xa0,
     mercId,
     stat,
     value,
   }
 }
 
-/** 0xA1 MercExpByte (7B, D2Client.dll 0x6fb5ea40) */
-export function decode0xA1MercExpByte(pkt: Uint8Array): ServerEvent {
+/** Backward-compatible alias for `decode0xA0MonsterStatDword`. */
+export const decode0xA0MercAttrDword = decode0xA0MonsterStatDword
+
+/** 0xA1 MonsterStatAddByte (7B, D2Client.dll 0x6fb5ea40 jt[3] -> 0x6fb5ea68: AddUnitStat u8 delta on any monster) */
+export function decode0xA1MonsterStatAddByte(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0xA1 MonsterStatAddByte', 7)
   const r = new ByteReader(pkt)
   r.u8() // 0xA1
   const stat = r.u8()
@@ -179,14 +200,19 @@ export function decode0xA1MercExpByte(pkt: Uint8Array): ServerEvent {
   return {
     type: 'Merc',
     kind: 'exp',
+    source: 0xa1,
     mercId,
     stat,
     value,
   }
 }
 
-/** 0xA2 MercExpWord (8B, D2Client.dll 0x6fb5ea40) */
-export function decode0xA2MercExpWord(pkt: Uint8Array): ServerEvent {
+/** Backward-compatible alias for `decode0xA1MonsterStatAddByte`. */
+export const decode0xA1MercExpByte = decode0xA1MonsterStatAddByte
+
+/** 0xA2 MonsterStatAddWord (8B, D2Client.dll 0x6fb5ea40 jt[4] -> 0x6fb5ea73: AddUnitStat u16 delta on any monster) */
+export function decode0xA2MonsterStatAddWord(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0xA2 MonsterStatAddWord', 8)
   const r = new ByteReader(pkt)
   r.u8() // 0xA2
   const stat = r.u8()
@@ -195,8 +221,12 @@ export function decode0xA2MercExpWord(pkt: Uint8Array): ServerEvent {
   return {
     type: 'Merc',
     kind: 'exp',
+    source: 0xa2,
     mercId,
     stat,
     value,
   }
 }
+
+/** Backward-compatible alias for `decode0xA2MonsterStatAddWord`. */
+export const decode0xA2MercExpWord = decode0xA2MonsterStatAddWord

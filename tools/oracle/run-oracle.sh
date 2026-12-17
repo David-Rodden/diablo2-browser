@@ -35,7 +35,14 @@ if [ -n "${ORACLE_SCENARIO:-}" ]; then cp "$ORACLE_SCENARIO" "$C/oracle/scenario
 # Fresh save directory: exactly one character from ORACLE_SAVE (if given).
 rm -rf "$C/D2/Save"
 mkdir -p "$C/D2/Save"
-if [ -n "${ORACLE_SAVE:-}" ]; then cp "$ORACLE_SAVE" "$C/D2/Save/Oracle.d2s"; fi
+if [ -n "${ORACLE_SAVE:-}" ]; then
+  SAFE_CHAR=${ORACLE_CHAR_NAME:-Oracle}
+  if [[ ! "$SAFE_CHAR" =~ ^[A-Za-z0-9_-]{1,15}$ ]]; then
+    echo "run-oracle.sh: invalid ORACLE_CHAR_NAME '$SAFE_CHAR' (expected 1..15 ASCII [A-Za-z0-9_-])" >&2
+    exit 2
+  fi
+  cp "$ORACLE_SAVE" "$C/D2/Save/${SAFE_CHAR}.d2s"
+fi
 DLL=${ORACLE_DLL:-d2oracle.dll}
 cp "$BUILD_DIR/$DLL" "$BUILD_DIR/oracle-inject.exe" "$C/D2/"
 

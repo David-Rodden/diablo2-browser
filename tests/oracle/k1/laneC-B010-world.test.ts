@@ -7,7 +7,7 @@ import {
   COLLISION_ClearMaskForBoundingBox113c,
   COLLISION_FillTileSubtilesMask113c,
   COLLISION_SetMaskForBoundingBox113c,
-} from '../../../src/d2kern-113c/common/collision.ts';
+} from '../../../src/server/common/collision.ts';
 import {
   DRLGLOGIC_AssignTileDataCoordListPointers113c,
   DRLGLOGIC_FloodFillLogicalCoordGrid113c,
@@ -17,7 +17,7 @@ import {
   FLOOD_DIR_DELTAS_6FDDA80C,
   WALL_FLOOD_ACTION_TABLE_6FDDA794,
   WALL_STYLE_GROUP_TABLE_6FDDA758,
-} from '../../../src/d2kern-113c/common/drlg/drlg-logic.ts';
+} from '../../../src/server/common/drlg/drlg-logic.ts';
 import {
   ACT_LEVEL_THRESHOLDS_6FDE4668,
   DRLG_ComputeLevelRoomsBoundingBox113c,
@@ -27,7 +27,7 @@ import {
   DRLG_GetRectTouchDirection113c,
   DRLG_InitActWarpLists113c,
   DRLG_MarkLevelRoomsWithWarpFlag113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg.ts';
+} from '../../../src/server/common/drlg/drlg.ts';
 import {
   DRLGOUTDOORS_ClearOutdoorCellFlag200_113c,
   DRLGOUTDOORS_MapPresetSlotIndex113c,
@@ -35,7 +35,7 @@ import {
   DRLGOUTDOORS_SpawnOutdoorRoomEx113c,
   DRLGOUTDOORS_SpawnRandomOutdoorThemes113c,
   OUTDOOR_THEME_FLAGS_6FDE345C,
-} from '../../../src/d2kern-113c/common/drlg/outdoors.ts';
+} from '../../../src/server/common/drlg/outdoors.ts';
 import {
   ENV_CYCLE_ACT3_ECLIPSE_6FDEB1A8,
   ENV_CYCLE_ECLIPSE_6FDEB1F0,
@@ -44,8 +44,8 @@ import {
   ENVIRONMENT_ApplyCycleColors113c,
   ENVIRONMENT_Init113c,
   ENVIRONMENT_SetCycleIndex113c,
-} from '../../../src/d2kern-113c/common/env.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/env.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..');
 const FIXTURE_PATH = path.join(
@@ -335,10 +335,10 @@ describe('Lane C B010 — Real D2Common.dll Differential Replay & Negative Contr
       }
     }
 
-    // 4. WALL_STYLE_GROUP_TABLE_6FDDA758 at VA 0x6FDDA758 (.rdata, 15 ints = 60 bytes)
+    // 4. WALL_STYLE_GROUP_TABLE_6FDDA758 at VA 0x6FDDA758 (.rdata, 20 ints = 80 bytes covering orientations 0..19)
     const wallGroupOff = 0x6fdda758 - 0x6fd50000;
-    expect(WALL_STYLE_GROUP_TABLE_6FDDA758.length).toBe(15);
-    for (let i = 0; i < 15; i++) {
+    expect(WALL_STYLE_GROUP_TABLE_6FDDA758.length).toBe(20);
+    for (let i = 0; i < 20; i++) {
       expect(WALL_STYLE_GROUP_TABLE_6FDDA758[i]).toBe(buf.readInt32LE(wallGroupOff + i * 4));
     }
 

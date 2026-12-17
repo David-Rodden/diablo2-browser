@@ -302,7 +302,8 @@ describe('Milestone M5 — HudModel, CommandMapper, and OnlineSession', () => {
       expect(snap.rightSkillId).toBe(54)
       expect(snap.beltCount).toBe(1)
       expect(snap.inventoryCount).toBe(1)
-      expect(snap.unlockedWaypoints).toEqual([1, 3, 4, 5, 6, 40])
+      // D2Common.#10979 (0x6fdb7dcb): bit 0 (Rogue Encampment) is always OR'd into S2C 0x63 waypoints.
+      expect(snap.unlockedWaypoints).toEqual([0, 1, 3, 4, 5, 6, 40])
 
       // Verify HudManager mirror
       expect(hudManager.hp).toBe(380)
@@ -787,7 +788,8 @@ describe('Milestone M5 — HudModel, CommandMapper, and OnlineSession', () => {
       ).toBe(true)
       session.commandMapper.handleKeyDown({ key: 'Escape' }, 5150)
 
-      // Player click for trade interaction (MoveToUnit + Interact on player unit)
+      // Player click for trade interaction in town (D2Client.dll 0x6FB562A0: trade/interact on living remote player in town)
+      session.world.areaId = 1
       session.handleServerEvent({
         type: 'UnitAssign',
         unit: { unitType: 0, id: 2, classId: 3, name: 'Paladin', x: 5108, y: 5096 },
@@ -796,6 +798,9 @@ describe('Milestone M5 — HudModel, CommandMapper, and OnlineSession', () => {
       const playerClickScreen = session.camera.subtileToScreen(5108, 5096)
       session.commandMapper.handlePointerDown(playerClickScreen.x, playerClickScreen.y, 0, 5200)
       session.commandMapper.handlePointerUp(0)
+      // D2Client.dll 0x6FAC9EF0 / 0x6FADB090: far player click walks first, then fires deferred UNIT_PLAYER Interact on arrival
+      session.predictor.setPosition(5106, 5096)
+      session.commandMapper.tick(5250)
       const playerClickCmds = dispatched.slice(beforePlayerClick)
       expect(
         playerClickCmds.some(

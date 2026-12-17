@@ -19,8 +19,8 @@ import {
   PATH_SpliceSegmentPoints113c,
   PATH_TYPE_FLAGS_VA_6FDE4180,
   PATH_TYPE_STEP_NUMS_VA_6FDE4138,
-} from '../../../src/d2kern-113c/common/path.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/path.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;

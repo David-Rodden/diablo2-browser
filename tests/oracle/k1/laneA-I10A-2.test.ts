@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.js'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.js'
 import {
   MONSTERS_ApplyClassicConversionStats113c,
   STATES_SetMonsterSkillIconOnUnit113c,
@@ -16,7 +16,7 @@ import {
   STATLIST_GetUnitStatBonus113c,
   STATLIST_SetBaseStatExIfValid113c,
   STATLIST_UpdateUnitByTimeStats113c,
-} from '../../../src/d2kern-113c/common/statlist.js'
+} from '../../../src/server/common/statlist.js'
 import {
   UNITS_GetAnimStartFrame113c,
   UNITS_GetDistanceToOtherUnit113c,
@@ -24,8 +24,8 @@ import {
   UNITS_IsUnitMovingBool113c,
   UNITS_SetCollisionMaskAtCoords113c,
   UNITS_SyncDualWieldWeaponStatLists113c,
-} from '../../../src/d2kern-113c/common/unit.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
+} from '../../../src/server/common/unit.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
 
 interface MemBlock {
   base: string

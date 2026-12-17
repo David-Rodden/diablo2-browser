@@ -10,7 +10,7 @@ import {
   INVENTORY_GetSecondaryWeapon113c,
   INVENTORY_RemoveItemFromGrid113c,
   ITEMS_AreStackablesCompatible113c,
-} from '../../../src/d2kern-113c/common/inventory.js'
+} from '../../../src/server/common/inventory.js'
 import {
   PATH_ResetDynamicPathRoomAndCoordsInline113c,
   STATES_UpdateGfxStateFlagsByMask113c,
@@ -21,9 +21,9 @@ import {
   UNITS_GetSpawnedMonsterOrSkillSummonInfo113c,
   UNITS_SetUnitUpdateFlags113c,
   UNITS_TransferStateMaskToRemoved113c,
-} from '../../../src/d2kern-113c/common/unit.js'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
+} from '../../../src/server/common/unit.js'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
 
 interface MemBlock {
   base: string

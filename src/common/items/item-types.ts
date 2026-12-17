@@ -446,3 +446,36 @@ export function itemTypeIsA(
   return false
 }
 
+/**
+ * `pItemData+0x18` mask for items whose StatList and visual component are detached:
+ * `IFLAG_BROKEN` (`0x100`) | `IFLAG_NOEQUIP` (`0x4000`) (`D2Client.dll 0x6fb33128..0x6fb33149`,
+ * `D2Common.dll #11057` @ `0x6fd787e7..0x6fd78807`).
+ */
+export const ITEM_INACTIVE_FLAGS_MASK_113C = 0x4100
+
+/**
+ * Returns true when an item is broken or flagged `IFLAG_NOEQUIP` (`0x4000`) and therefore
+ * contributes no attributes, skills, auras, charges, set bonuses, anim speeds, or visuals.
+ * Minimal items with undefined `rawFlags`/`flags` remain active unless `broken === true`.
+ */
+export function isItemInactive113c(
+  item:
+    | {
+        readonly broken?: boolean | undefined
+        readonly rawFlags?: number | undefined
+        readonly flags?: unknown
+      }
+    | null
+    | undefined,
+): boolean {
+  if (!item) return true
+  if (item.broken === true) return true
+  const raw =
+    typeof item.rawFlags === 'number'
+      ? item.rawFlags
+      : typeof item.flags === 'number'
+        ? item.flags
+        : 0
+  return (raw & ITEM_INACTIVE_FLAGS_MASK_113C) !== 0
+}
+

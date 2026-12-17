@@ -5,6 +5,7 @@
  */
 
 import { resolveOnlineItemReqLevel } from '../../common/items/item-bridge.ts'
+import { isItemInactive113c } from '../../common/items/item-types.ts'
 import {
   computeRepairAllCost113c,
   computeTransactionCost113c,
@@ -116,8 +117,14 @@ export function itemToTransactionCostInput(
   /** Pricing context for `npcClass` (MonStats hcIdx) from the server-mirrored world. */
   export function transactionCostContextFromWorld(world: ClientWorld, npcClass: number): TransactionCostContext {
     let reduced = world.self.stats.get(STAT_ITEM_REDUCEDPRICES)
+    const selfDeactivated =
+      typeof world.getUnit === 'function' && world.selfId !== 0
+        ? world.getUnit('player', world.selfId)?.deactivatedItemIds
+        : undefined
     let hasSlot4Or5 = false
     let hasSlot11Or12 = false
+    // Physical slot occupancy detects active-in-4/5 vs legacy-unswapped-11/12 layout;
+    // do not skip inactive items here or a broken/0x4000 weapon in 4/5 would leak slot 11/12 bonuses.
     for (const it of world.containers.equipment.values()) {
       const loc = it.bodyLoc || it.equippedSlot || 0
       if (loc === 4 || loc === 5) hasSlot4Or5 = true
@@ -125,6 +132,7 @@ export function itemToTransactionCostInput(
     }
     const isSwap = world.self.weaponSet === 1 && !hasSlot4Or5 && hasSlot11Or12
     for (const it of world.containers.equipment.values()) {
+      if (isItemInactive113c(it) || it.identified === false || selfDeactivated?.has(it.id)) continue
       const loc = it.bodyLoc || it.equippedSlot || 0
       if (!isSwap && (loc === 11 || loc === 12)) continue
       if (isSwap && (loc === 4 || loc === 5)) continue
@@ -140,6 +148,7 @@ export function itemToTransactionCostInput(
       const socks = world.containers.sockets.get(it.id)
       if (socks) {
         for (const sock of socks) {
+          if (isItemInactive113c(sock) || sock.identified === false) continue
           for (const s of sock.stats) {
             if (s.statId === STAT_ITEM_REDUCEDPRICES) reduced += s.value
           }
@@ -155,7 +164,14 @@ export function itemToTransactionCostInput(
           : world.self.stats.get(12)
     const seenUniqueCharmIds = new Set<number>()
     for (const it of world.containers.inventory.values()) {
-      if (it.broken || it.identified === false || (it as any).flags?.identified === false) continue
+      if (
+        isItemInactive113c(it) ||
+        selfDeactivated?.has(it.id) ||
+        it.identified === false ||
+        (it as any).flags?.identified === false
+      ) {
+        continue
+      }
       const code = (it.code ?? '').trim().toLowerCase()
       if (code === 'cm1' || code === 'cm2' || code === 'cm3') {
         if (playerLvl > 0) {

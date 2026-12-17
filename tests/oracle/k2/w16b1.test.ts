@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { INVENTORY_AllocInventory113c } from '../../../src/d2kern-113c/common/inventory';
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c';
+import { INVENTORY_AllocInventory113c } from '../../../src/server/common/inventory';
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c';
 import {
   ACT2Q2_InitQuestTableRecord_6FCE7ED0_113c,
   ACT2Q6_InitQuestTableRecord_6FCE9F60_113c,
@@ -44,8 +44,8 @@ import {
   PLAYER_ProcessPlayerDeathAndPenalties_6FC99E40_113c,
   PLRTRADE_HandleClientTradeButton_6FC94200_113c,
   SKILLS_ClearPlayerCursorIdentifyOrUseState_6FCC1580_113c,
-} from '../../../src/d2kern-113c/game/k2-w16b1-113c';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory';
+} from '../../../src/server/game/k2-w16b1-113c';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory';
 
 function createMem(): SparseMemory113c {
   const m = new SparseMemory113c();

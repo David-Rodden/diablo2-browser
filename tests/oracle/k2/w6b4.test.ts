@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/common/inline-helpers.ts';
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts';
+import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../../src/server/common/inline-helpers.ts';
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts';
 import {
   ACT1Q1_Callback00_NpcActivateAkara_6FC83C40_113c,
   ACT1Q1_TimerPromoteState5_6FC83B50_113c,
@@ -47,8 +47,8 @@ import {
   SKILLS_SrvDo_MeleePctPhysAndLeech_6FC2C760_113c,
   SKILLS_SrvDo_WhirlwindTick_6FC48BE0_113c,
   SKILLS_UpdateLeapMovementStep_6FC48740_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b4-113c.ts';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/game/k2-w6b4-113c.ts';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 function setupTables(m: SparseMemory113c): number {
   const pTables = m.alloc(0x1000);

@@ -5,20 +5,20 @@ import {
   D2COMMON_ITEMS_TXT_COUNT_VA_113C,
   D2COMMON_ITEMS_TXT_PTR_VA_113C,
   INVENTORY_SIGNATURE_113C,
-} from '../../../src/d2kern-113c/common/inventory.ts'
-import { DATATABLES_OFF_113C } from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items.ts'
-import { QUESTRECORD_AllocRecord113c } from '../../../src/d2kern-113c/common/quest-record.ts'
-import { SKILLS_GetParam1113c, SKILLS_GetParam2113c } from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/inventory.ts'
+import { DATATABLES_OFF_113C } from '../../../src/server/common/inline-helpers.ts'
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items.ts'
+import { QUESTRECORD_AllocRecord113c } from '../../../src/server/common/quest-record.ts'
+import { SKILLS_GetParam1113c, SKILLS_GetParam2113c } from '../../../src/server/common/skills.ts'
 import {
   STATES_CheckState113c,
   STATES_ToggleGfxStateFlag113c,
   STATLIST_CreateEx113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import * as laneKExports from '../../../src/d2kern-113c/game/k2-laneK-0x6fc5-w1-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import * as laneKExports from '../../../src/server/game/k2-laneK-0x6fc5-w1-113c.ts'
 import {
   MISSILES_AddElemDamageByEType_6FC59260_113c,
   MISSILES_ConsumePierceStat_6FC58F40_113c,
@@ -65,18 +65,18 @@ import {
   SKILLS_RedemptionCorpseCallback_6FC59930_113c,
   SKILLS_SrvSt13_ResetSkillParams_6FC62230_113c,
   SKILLS_StatListExpireClearState_6FC62290_113c,
-} from '../../../src/d2kern-113c/game/k2-laneK-0x6fc5-w1-113c.ts'
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/k2-laneK-0x6fc5-w1-113c.ts'
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   bindRoomCollisionGrid113c,
   ensureD2CommonPathGlobals113c,
-} from '../../../src/d2kern-113c/game/tables-bootstrap-113c.ts'
+} from '../../../src/server/game/tables-bootstrap-113c.ts'
 import {
   EVENT_GetNextEventFrame113c,
   EVENT_InitTimerQueue113c,
-} from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import { D2MonLvlTxt_SIZE } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/timer-wheel.ts'
+import { D2MonLvlTxt_SIZE } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 interface LaneKTestWorld {
   m: SparseMemory113c
@@ -133,8 +133,8 @@ function createLaneKWorld(): LaneKTestWorld {
     m.setU16(pMonStatsTxt + i * 0x1a8 + 0x18, i)
   }
 
-  // SuperUniques count
-  m.setU32(pDataTables + 0xa74, 66)
+  // SuperUniques count (`sgpt+0xADC` = `0x6FDF09B4`)
+  m.setU32(pDataTables + 0xadc, 66)
   m.setU32(0x6fdf0dc4, 66)
 
   // MissilesTxt (400 * 0x1A4)
@@ -304,10 +304,10 @@ describe('Milestone 33 [K2] Lane K2-K: 45 D2Game 0x6FC54660..0x6FC62290 Function
       expect(typeof (laneKExports as Record<string, unknown>)[name]).toBe('function')
     }
 
-    const entry = 'src/d2kern-113c/game/k2-laneK-0x6fc5-w1-113c.ts'
+    const entry = 'src/server/game/k2-laneK-0x6fc5-w1-113c.ts'
     const graph = collectImportGraph(REPO_ROOT_113C, [entry])
     expect(legacyReachable(graph, [entry])).toEqual([])
-    expect(graph.files.has('src/d2kern-113c/game/fallen-ai-113c.ts')).toBe(false)
+    expect(graph.files.has('src/server/game/fallen-ai-113c.ts')).toBe(false)
   })
 
   it('ports QUESTS_TriggerCallback00_6FC54660_113c (0x6FC54660)', () => {

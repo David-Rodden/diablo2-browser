@@ -13,12 +13,18 @@ import { BitWriter } from '../../core/bit-writer.ts'
 import { ByteReader } from '../../core/byte-reader.ts'
 import { ByteWriter } from '../../core/byte-writer.ts'
 import type { ServerEvent } from '../../domain/server-event.ts'
+import { requirePacketLength } from './packet-length.ts'
 
-function toSignedVelocity(rawByte: number): number {
-  return rawByte > 0x80 ? rawByte - 0x100 : rawByte
+/**
+ * Decode v1.13c 8-bit signed motion delta (`D2Client.dll 0x6fb5d984` 0x96, `0x6fb5ec24` 0x95,
+ * `0x6fb5ed04` 0x18): `cmp reg, 0x80; jle +6; sub reg, 0x100` (so `0x80` is `+128`, `0x81` is `-127`).
+ */
+export function toSignedVelocity(rawByte: number): number {
+  const b = rawByte & 0xff
+  return b > 0x80 ? b - 0x100 : b
 }
 
-function toUnsignedVelocityByte(v: number | undefined): number {
+export function toUnsignedVelocityByte(v: number | undefined): number {
   if (v === undefined || v === 0) return 0
   const clamped = Math.max(-127, Math.min(128, Math.trunc(v)))
   return clamped < 0 ? (clamped + 0x100) & 0xff : clamped & 0xff
@@ -99,10 +105,36 @@ export const encode0x95LifeManaPot = encode0x95LifeMana
  * - `0x100 <= value <= 0xFFFF` -> `0x1E` (4B).
  * - `value < 0 || value > 0xFFFF` -> `0x1F` (6B).
  */
-export function encode0x1D_0x1E_0x1FStat(stat: number, value: number, param?: number): Uint8Array {
+export function encode0x1D_0x1E_0x1FStat(
+  stat: number,
+  value: number,
+  param?: number,
+  source?: 0x19 | 0x1d | 0x1e | 0x1f | undefined,
+): Uint8Array {
   const intVal = Math.trunc(value)
-  if (stat === 14 && param === 1 && intVal >= 0 && intVal <= 0xff) {
+  if (
+    (source === 0x19 || (source === undefined && stat === 14 && param === 1)) &&
+    intVal >= 0 &&
+    intVal <= 0xff
+  ) {
     return new Uint8Array([0x19, intVal & 0xff])
+  }
+  if (source === 0x1d && intVal >= 0 && intVal <= 0xff) {
+    return new Uint8Array([0x1d, stat & 0xff, intVal & 0xff])
+  }
+  if (source === 0x1e && intVal >= 0 && intVal <= 0xffff) {
+    const w = new ByteWriter(4)
+    w.u8(0x1e)
+    w.u8(stat & 0xff)
+    w.u16LE(intVal & 0xffff)
+    return w.toUint8Array()
+  }
+  if (source === 0x1f) {
+    const w = new ByteWriter(6)
+    w.u8(0x1f)
+    w.u8(stat & 0xff)
+    w.u32LE(intVal >>> 0)
+    return w.toUint8Array()
   }
   if (intVal >= 0 && intVal <= 0xff) {
     return new Uint8Array([0x1d, stat & 0xff, intVal & 0xff])
@@ -126,6 +158,7 @@ export function encode0x1D_0x1E_0x1FStat(stat: number, value: number, param?: nu
  * 8b packetId (0x18) | 15b life | 15b mana | 15b stamina | 7b lifeRegen | 7b manaRegen | 16b x | 16b y | 8b vx | 8b vy
  */
 export function decode0x18LifeManaRegen(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x18 HPMPUpdate', 15)
   const b = new BitReader(pkt)
   b.readBits(8) // 0x18
   const life = b.readBits(15)
@@ -155,6 +188,7 @@ export function decode0x18LifeManaRegen(pkt: Uint8Array): ServerEvent {
  * 8b packetId (0x95) | 15b life | 15b mana | 15b stamina | 16b x | 16b y | 8b vx | 8b vy
  */
 export function decode0x95LifeMana(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x95 HPMPPotUpdate', 13)
   const b = new BitReader(pkt)
   b.readBits(8) // 0x95
   const life = b.readBits(15)
@@ -177,8 +211,10 @@ export function decode0x95LifeMana(pkt: Uint8Array): ServerEvent {
 
 /** 0x19 GoldToInvByte (2B, D2Client.dll 0x6fb5edf0): adds u8 gold to stat 14 (gold) */
 export function decode0x19GoldByte(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x19 GoldToInvByte', 2)
   return {
     type: 'StatSet',
+    source: 0x19,
     stat: 14,
     value: pkt[1]!,
     param: 1, // delta flag
@@ -187,6 +223,7 @@ export function decode0x19GoldByte(pkt: Uint8Array): ServerEvent {
 
 /** 0x1A AddExpByte (2B, D2Client.dll 0x6fb5edf0) */
 export function decode0x1AExpByte(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x1A AddExpByte', 2)
   return {
     type: 'Experience',
     value: pkt[1]!,
@@ -196,6 +233,7 @@ export function decode0x1AExpByte(pkt: Uint8Array): ServerEvent {
 
 /** 0x1B AddExpWord (3B, D2Client.dll 0x6fb5edf0) */
 export function decode0x1BExpWord(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x1B AddExpWord', 3)
   const r = new ByteReader(pkt)
   r.u8()
   return {
@@ -210,6 +248,7 @@ export function decode0x1BExpWord(pkt: Uint8Array): ServerEvent {
  * Unlike 0x1A (u8 delta) and 0x1B (u16 delta), 0x1C carries the absolute 32-bit total experience.
  */
 export function decode0x1CExpDword(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x1C SetExpDword', 5)
   const r = new ByteReader(pkt)
   r.u8()
   return {
@@ -220,40 +259,44 @@ export function decode0x1CExpDword(pkt: Uint8Array): ServerEvent {
 }
 
 /**
- * Normalize 1.13c stat values from 0x1D/0x1E/0x1F (D2Client.dll 0x6fb5edf0):
- * Note: For stats 6..11 (hp, maxhp, mana, maxmana, stamina, maxstamina) the value is passed through
- * unchanged: it is the engine's 8.8 fixed-point number (ItemStatCost.txt ValShift = 8), e.g. a fresh
- * level-1 Assassin's maxhp arrives as `1e 07 00 32` = 12800 = 50 << 8. Consumers apply `>> 8`.
+ * 0x1D BaseAttributeByte (3B, D2Client.dll 0x6fb5edf0 -> 0x6fb5ee8a: `movzx u8@2`, `movzx u8@1`).
+ * Pool stats 6..11 stay in raw 8.8 fixed-point (`ItemStatCost.txt` ValShift = 8); consumers apply `>> 8`.
  */
 export function decode0x1DAttrByte(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x1D BaseAttributeByte', 3)
   return {
     type: 'StatSet',
+    source: 0x1d,
     stat: pkt[1]!,
     value: pkt[2]!,
   }
 }
 
-/** 0x1E BaseAttributeWord (4B, D2Client.dll 0x6fb5edf0) */
+/** 0x1E BaseAttributeWord (4B, D2Client.dll 0x6fb5edf0 -> 0x6fb5ee90: `movzx u16LE@2`, `movzx u8@1`). */
 export function decode0x1EAttrWord(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x1E BaseAttributeWord', 4)
   const r = new ByteReader(pkt)
   r.u8()
   const stat = r.u8()
   const value = r.u16LE()
   return {
     type: 'StatSet',
+    source: 0x1e,
     stat,
     value,
   }
 }
 
-/** 0x1F BaseAttributeDword (6B, D2Client.dll 0x6fb5edf0 — signed 32-bit except stat 13 experience) */
+/** 0x1F BaseAttributeDword (6B, D2Client.dll 0x6fb5edf0 -> 0x6fb5ee96: 32-bit dword@2, signed except stat 13 experience). */
 export function decode0x1FAttrDword(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x1F BaseAttributeDword', 6)
   const r = new ByteReader(pkt)
   r.u8()
   const stat = r.u8()
   const value = stat === 13 ? r.u32LE() : r.i32LE()
   return {
     type: 'StatSet',
+    source: 0x1f,
     stat,
     value,
   }
@@ -261,6 +304,7 @@ export function decode0x1FAttrDword(pkt: Uint8Array): ServerEvent {
 
 /** 0x20 AttributeNotification (10B, D2Client.dll 0x6fb5ed80 — signed 32-bit except stat 13 experience) */
 export function decode0x20AttrNotification(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x20 AttributeNotification', 10)
   const r = new ByteReader(pkt)
   r.u8() // 0x20
   const unitId = r.u32LE()
@@ -268,6 +312,7 @@ export function decode0x20AttrNotification(pkt: Uint8Array): ServerEvent {
   const value = stat === 13 ? r.u32LE() : r.i32LE()
   return {
     type: 'StatSet',
+    source: 0x20,
     stat,
     value,
     unit: { unitType: 0, id: unitId },

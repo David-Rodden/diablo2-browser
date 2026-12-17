@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts'
 import {
   ITEMMODS_ApplyChargedSkillProperty113c,
   ITEMMODS_ApplyEnhancedDamageProperty113c,
@@ -10,7 +10,7 @@ import {
   ITEMMODS_ApplyMinDamagePercentProperty113c,
   ITEMS_CalcWeaponAttackSpeed113c,
   UNITS_GetAnimDataStringOrPath113c,
-} from '../../../src/d2kern-113c/common/items.ts'
+} from '../../../src/server/common/items.ts'
 import {
   SKILLS_CalcUnitVelocityDivided113c,
   SKILLS_EvalCalcSkillFieldPair113c,
@@ -22,9 +22,9 @@ import {
   SKILLS_GetSkillPeriodicDelayOrLength113c,
   SKILLS_GetSkillToHitBonus113c,
   SKILLS_SkillCalcVarCallback113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/skills.ts'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 interface VectorRecord {
   va: string

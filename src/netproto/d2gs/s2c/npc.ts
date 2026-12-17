@@ -4,11 +4,13 @@
  * - 0x27 NPCInfo (40B, 0x6fb5d680)
  * - 0x2A NPCTransaction (15B, 0x6fb5f9b0)
  * - 0x91 NPCGossip / SetNPCTalk (26B, 0x6fb5c750)
- * - 0xAB NPCHeal (7B, 0x6fb5d0b0)
+ * - 0xAB UpdateUnitLife (7B, 0x6fb5d0b0)
  */
 
 import { ByteReader } from '../../core/byte-reader.ts'
+import { wireUnitTypeId } from '../../domain/ids.ts'
 import type { ServerEvent } from '../../domain/server-event.ts'
+import { requirePacketLength, unitLookupMiss } from './packet-length.ts'
 
 export interface D2NpcMessageEntry {
   readonly menu: number
@@ -20,7 +22,7 @@ export interface D2NpcMessageEntry {
  * - `[0]` = `0x27`
  * - `[1]` = `unitType` (`1` = monster/NPC, `2` = object)
  * - `[2..5]` = `dwUnitId` (`u32LE`)
- * - `[6]` = `count` (`u8`, clamped to `0..8` by `D2Common.#10485`)
+ * - `[6]` = `count` (`u8`; wire carries 8 slots, and `D2Common.#10485` asserts `count < 8`, so `0..7` are valid in 1.13c; clamped to `0..8` at L1)
  * - `[7]` = struct alignment padding (never read; uninitialized stack in `D2Game.dll 0x6fc54b80`, `0x6fc68cd1`, `0x6fd118b0`)
  * - `[8..39]` = 8 × 4-byte `D2MessageStrc` wire slots (`off = 8 + i * 4`):
  *   - `pkt[off]` = `nMenu` (`u8`: `0` = auto-open speech, `1` = talk quest topic, `2` = talk intro/gossip, `3` = unused / overhead speech)
@@ -32,7 +34,7 @@ export interface D2NpcMessageEntry {
  * sits on the stack) and must never be added to `messages`.
  */
 export function decode0x27NpcInfo(pkt: Uint8Array): ServerEvent {
-  if (pkt.length < 40) throw new RangeError(`0x27 NPCInfo: expected at least 40 bytes, got ${pkt.length}`)
+  requirePacketLength(pkt, '0x27 NPCInfo', 40)
   const r = new ByteReader(pkt)
   r.u8() // 0x27
   const unitType = r.u8()
@@ -48,13 +50,21 @@ export function decode0x27NpcInfo(pkt: Uint8Array): ServerEvent {
     const msgId = pkt[off + 2]! | (pkt[off + 3]! << 8)
     const entry = { menu: menuIndex, stringId: msgId, msgId, menuIndex }
     allMessages.push(entry)
-    if (
-      i < count &&
-      msgId > 0 &&
-      (menuIndex <= 2 || (count === 1 && menuIndex === 3))
-    ) {
-      messages.push(entry)
+    if (unitType === 1) {
+      // D2Client.dll 0x6fb2dedb..0x6fb2deb9: monster overhead (count==1 && slot0.menu==3)
+      // or D2Common.#10485 message list for slots 0..count-1.
+      if (i < count && msgId > 0 && (menuIndex <= 2 || (count === 1 && menuIndex === 3))) {
+        messages.push(entry)
+      }
+    } else if (unitType === 2 && i === 0) {
+      // D2Client.dll 0x6fb2df47..0x6fb2df88: object packets unconditionally read slot[0]
+      // (menu==3 -> 0x6fb2c8f0 standalone banner, menu!=3 -> 0x6fb2d200 scroll dialog)
+      // regardless of `count` or `menu` value.
+      if (msgId > 0) {
+        messages.push(entry)
+      }
     }
+    // unitType !== 1 && unitType !== 2 (0x6fb2df92): frees & nulls gpNpcMessageList; no slots loaded.
   }
   return {
     type: 'Npc',
@@ -96,11 +106,16 @@ export function decode0x2ANpcTransaction(pkt: Uint8Array): ServerEvent {
   }
 }
 
-/** 0x8A NPCWantsInteract (6B, D2Client.dll 0x6fb5db30): [0x8A, unitType(u8), npcId(u32LE)] */
+/**
+ * 0x8A NPCWantsInteract (6B, D2Client.dll 0x6fb5db30 -> 0x6faf7970):
+ * `[0x8A, unitType(u8 0..5), npcId(u32LE)]`. Types outside `0..5` never match a client unit table.
+ */
 export function decode0x8ANpcWantsInteract(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x8A NPCWantsInteract', 6)
   const r = new ByteReader(pkt)
   r.u8() // 0x8A
-  const unitType = r.u8()
+  const unitType = wireUnitTypeId(r.u8())
+  if (unitType === undefined) return unitLookupMiss(pkt) // #1656: D2Client unit lookup fails
   const npcId = r.u32LE()
   return {
     type: 'Npc',
@@ -150,22 +165,28 @@ export function decode0x91SetNpcTalk(pkt: Uint8Array): ServerEvent & {
 export const decode0x91NpcMenu = decode0x91SetNpcTalk
 
 /**
- * 0xAB UnitLife (7B, D2Client.dll 0x6fb5d0b0). A generic life update for any unit, not an NPC heal:
- * `[1]` unit type, `[2..5]` id, `[6]` life on the 128 scale. The client ignores its own player and units with
- * `[unit+0xC4]` bit 9; a monster gets `SetStat(6, life << 8)` (0x6fb5d0fd), any other type updates the roster
- * entry: `roster+0x14 = (life * 100) / 128` (signed truncating division, 0x6fb5d113..0x6fb5d126).
+ * 0xAB UpdateUnitLife (7B, D2Client.dll 0x6fb5d0b0):
+ * `[1]` u8 unitType (0..5), `[2..5]` u32LE unitId, `[6]` u8 life128 (128-scale).
+ * The client looks up the unit via `0x6fb54e20`, returns on NULL, self player (`[0x6fbcbbfc]`), or
+ * `([unit+0xC4] >> 9) & 1 != 0`; monsters get `D2Common.#10887(unit, 6, life128 << 8, 0)` (`0x6fb5d0fd`),
+ * any other unit type looks up roster `0x6fb4d630(id)` and writes `[roster+0x14] = (life128 * 100) >> 7`.
  */
-export function decode0xABNpcHeal(pkt: Uint8Array): ServerEvent {
+export function decode0xABUpdateUnitLife(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0xAB UpdateUnitLife', 7)
   const r = new ByteReader(pkt)
   r.u8() // 0xAB
-  const unitType = r.u8()
+  const unitType = wireUnitTypeId(r.u8())
+  if (unitType === undefined) return unitLookupMiss(pkt) // #1656: D2Client unit lookup fails
   const npcId = r.u32LE()
-  const lifePct = r.u8()
+  const life128 = r.u8()
   return {
     type: 'Npc',
     kind: 'heal',
     unitType,
     npcId,
-    result: lifePct,
+    result: life128,
   }
 }
+
+/** Backward-compatible alias for `decode0xABUpdateUnitLife`. */
+export const decode0xABNpcHeal = decode0xABUpdateUnitLife

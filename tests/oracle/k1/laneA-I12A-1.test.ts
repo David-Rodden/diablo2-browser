@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
 import {
   INVENTORY_FreeInventory113c,
   INVENTORY_GetBeltAutoPlaceSlot113c,
@@ -11,7 +11,7 @@ import {
   INVENTORY_CanDualWieldItems113c,
   INVENTORY_PlaceItemInGridPage113c,
   INVENTORY_PlaceItemInSocket113c,
-} from '../../../src/d2kern-113c/common/inventory.js'
+} from '../../../src/server/common/inventory.js'
 import {
   ITEMMODS_ApplyPropertyAura113c,
   ITEMMODS_ApplyPropertyClassSkill113c,
@@ -19,11 +19,11 @@ import {
   ITEMMODS_ApplyPropertySimpleStat113c,
   ITEMMODS_ApplyPropertySingleSkill113c,
   ITEMMODS_ApplyPropertySkillOnHit113c,
-} from '../../../src/d2kern-113c/common/logging.js'
+} from '../../../src/server/common/logging.js'
 import {
   UNITS_AdvanceAnimFrame113c,
   UNITS_TestCollisionBetweenUnits113c,
-} from '../../../src/d2kern-113c/common/unit.js'
+} from '../../../src/server/common/unit.js'
 
 interface MemBlock {
   base: string

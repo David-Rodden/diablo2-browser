@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel'
 import {
   AI_HandleSpecialQuestNpcCmd3_6FC3BDF0_113c,
   AI_Thinker_MeleeRangedApproachStall_6FC38A90_113c,
@@ -46,12 +46,12 @@ import {
   SKILLS_SrvSt32_EnsureWeaponOrQuiverOrStartCast_6FC6C840_113c,
   STATES_OnTransformStateRemoved_6FC64A60_113c,
   STORM_TSHashTableGrowAndRehash_6FC222D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b1-113c'
+} from '../../../src/server/game/k2-w5b1-113c'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
+} from '../../../src/server/game/regpop-spawn-113c'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
 
 function setupTables(m: SparseMemory113c): {
   pDataTables: number

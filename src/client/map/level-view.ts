@@ -883,3 +883,47 @@ export function nearRoomIndices(pRoom: D2DrlgRoomStrc): readonly number[] {
   }
   return out
 }
+
+const floorMaterialGridCache = new WeakMap<LevelView, Uint16Array>()
+
+/**
+ * `D2Client.dll 0x6FAD26A0`: O(1) lookup of DT1 floor tile `materialFlags` (u16 at `+0x06`,
+ * e.g. `0x400` snow / `0x80` wood) at world sub-tile `(worldSubX, worldSubY)` on a `LevelView`.
+ */
+export function lookupLevelViewFloorMaterialFlags113c(
+  levelView: LevelView | null | undefined,
+  worldSubX: number,
+  worldSubY: number,
+): number {
+  if (!levelView) {
+    return 0
+  }
+  const localCellX = Math.floor((worldSubX - levelView.subOriginX) / 5)
+  const localCellY = Math.floor((worldSubY - levelView.subOriginY) / 5)
+  if (
+    localCellX < 0 ||
+    localCellY < 0 ||
+    localCellX >= levelView.cellsX ||
+    localCellY >= levelView.cellsY
+  ) {
+    return 0
+  }
+  let grid = floorMaterialGridCache.get(levelView)
+  if (!grid) {
+    if (!Array.isArray(levelView.floors)) {
+      return 0
+    }
+    grid = new Uint16Array(Math.max(0, levelView.cellsX * levelView.cellsY))
+    for (const fl of levelView.floors) {
+      const mf = fl.materialFlags ?? 0
+      if (mf === 0) continue
+      const cx = fl.cellX | 0
+      const cy = fl.cellY | 0
+      if (cx >= 0 && cy >= 0 && cx < levelView.cellsX && cy < levelView.cellsY) {
+        grid[cy * levelView.cellsX + cx] = (grid[cy * levelView.cellsX + cx]! | mf) & 0xffff
+      }
+    }
+    floorMaterialGridCache.set(levelView, grid)
+  }
+  return grid[localCellY * levelView.cellsX + localCellX] ?? 0
+}

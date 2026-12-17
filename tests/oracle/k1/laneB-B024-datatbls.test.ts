@@ -1,7 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   DATATBLS_AdjustMonsterPresetIndex113c,
   DATATBLS_GetBeltsTxtRecordCountPtr113c,
@@ -18,7 +18,7 @@ import {
   DATATBLS_GetShrinesTxtRecord113c,
   DATATBLS_GetStartExpForLevel113c,
   UNITS_IsPointWithinRadius113c,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..')
 const FIXTURE_PATH = path.join(REPO_ROOT, 'tests', 'fixtures', 'oracle', 'k1', 'b024-vectors.ndjson')

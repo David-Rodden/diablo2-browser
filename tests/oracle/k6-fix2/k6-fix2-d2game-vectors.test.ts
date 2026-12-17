@@ -2,7 +2,7 @@
  * [K6] Fix 2 — Real-DLL D2Game.dll Kernel Parity Round-2 & MonAI Unlock Suite.
  *
  * Replays every real-DLL vector emitted by tools/oracle/k6-fix2/k6-fix2-d2game-emitter.c
- * against the fixed TypeScript v1.13c kernel in src/d2kern-113c/game/*, verifying 100%
+ * against the fixed TypeScript v1.13c kernel in src/server/game/*, verifying 100%
  * bit-exact agreement on return values, Fog.#10024 assertion line numbers, staged arena
  * memory mutations, heap allocations, and va-trace-113c runtime hits.
  */
@@ -10,45 +10,45 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers'
-import { AI_CastSkillMode14_113c } from '../../../src/d2kern-113c/game/ai-fallen-113c'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
-import { PLAYER_FreePlayerCorpses_6FC579E0_113c } from '../../../src/d2kern-113c/game/k2-laneK-0x6fc5-w1-113c'
-import { PLAYER_StartModeCast113c } from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c'
-import { DUNGEON_TeleportUnitToRoomAndCoords_6FD019C0_113c } from '../../../src/d2kern-113c/game/k2-w10b1-113c'
-import { PLAYER_TeleportToCoordsWithRateLimitDelay_6FCEFE40_113c } from '../../../src/d2kern-113c/game/k2-w11b1-113c'
-import { ACT4Q2_InitQuestData_6FCDAD40_113c } from '../../../src/d2kern-113c/game/k2-w15b1-113c'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers'
+import { AI_CastSkillMode14_113c } from '../../../src/server/game/ai-fallen-113c'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
+import { PLAYER_FreePlayerCorpses_6FC579E0_113c } from '../../../src/server/game/k2-laneK-0x6fc5-w1-113c'
+import { PLAYER_StartModeCast113c } from '../../../src/server/game/k2-real-s2c-combat-113c'
+import { DUNGEON_TeleportUnitToRoomAndCoords_6FD019C0_113c } from '../../../src/server/game/k2-w10b1-113c'
+import { PLAYER_TeleportToCoordsWithRateLimitDelay_6FCEFE40_113c } from '../../../src/server/game/k2-w11b1-113c'
+import { ACT4Q2_InitQuestData_6FCDAD40_113c } from '../../../src/server/game/k2-w15b1-113c'
 import {
   AI_RunTowardTarget_6FD12F00_113c,
   AI_StartModeAtCoordsKeepSteps_6FD121E0_113c,
   AI_StartModeAtCoordsStep0_6FD11FA0_113c,
   AI_StartModeAtCoordsStep1_6FD11FF0_113c,
   AI_WalkTowardTarget_6FD12F30_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b8-113c'
+} from '../../../src/server/game/k2-w2b8-113c'
 import {
   ACT1Q4_Callback13_RefreshQuestState_6FC81540_113c,
   ACT1Q5_Callback13_RefreshQuestState_6FC81A80_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b6-113c'
-import { PLAYERSAVE_WriteInventoryOrCachedSaveBuffer_6FC73B40_113c } from '../../../src/d2kern-113c/game/k2-w4b2-113c'
+} from '../../../src/server/game/k2-w3b6-113c'
+import { PLAYERSAVE_WriteInventoryOrCachedSaveBuffer_6FC73B40_113c } from '../../../src/server/game/k2-w4b2-113c'
 import {
   ITEMMODS_ApplyAttackerTakesDamage_6FCCD6C0_113c,
   MONAI_MeleeAndRangedSkillThink_6FCC6530_113c,
   MONAI_MeleeSkillOrApproachWithTimerThink_6FCC5D70_113c,
   MONAI_MinionSwitchToBaseAiThink_6FCC5C80_113c,
   MONAI_UnburrowThink_6FCC59B0_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b7-113c'
+} from '../../../src/server/game/k2-w4b7-113c'
 import {
   AI_CastSkillWithModeRandomScatter_6FD12420_113c,
   AI_CircleStrafeTarget_6FD126B0_113c,
   AI_RunFleeFromUnit_6FD12C10_113c,
   AI_RunWanderAroundUnit_6FD12750_113c,
   AI_WalkToLeashDistanceFromUnit_6FD11C30_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b10-113c'
+} from '../../../src/server/game/k2-w5b10-113c'
 import {
   ITEMS_SetDroppedItemGroundModeAndRefreshOwner_6FCF2840_113c,
   SUNITDMG_OnStunOrFreezeEndNeutralCallback_6FCFBD90_113c,
   SUNITDMG_OpenMatchingObjectAtUnitPos_6FCFAB00_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b7-113c'
+} from '../../../src/server/game/k2-w5b7-113c'
 import {
   AIBAAL_CombatThink_6FCC9610_113c,
   AIBAAL_ThroneRoomThink_6FCD8610_113c,
@@ -57,22 +57,22 @@ import {
   MONAI_WorldstoneMinionThink_6FCC7410_113c,
   SKILLS_SrvDo122_LaunchMonsterVariantMissile0E_6FCD4C20_113c,
   SKILLS_SrvDo132_MeleeAndDirectionalMissile_6FCD5600_113c,
-} from '../../../src/d2kern-113c/game/k2-w7b3-113c'
-import { SUNIT_FreeUnit113c } from '../../../src/d2kern-113c/game/replay-final11-113c'
-import { AI_InitShadowMasterSkillSlot113c } from '../../../src/d2kern-113c/game/k2-items-tc-w1-113c'
+} from '../../../src/server/game/k2-w7b3-113c'
+import { SUNIT_FreeUnit113c } from '../../../src/server/game/replay-final11-113c'
+import { AI_InitShadowMasterSkillSlot113c } from '../../../src/server/game/k2-items-tc-w1-113c'
 import {
   AI_InitClearFreezeAndStall_6FC36060_113c,
   AI_ThinkMeleeOrApproach7_6FC372B0_113c,
   AI_ThinkSingleStrikeTurret_6FC360B0_113c,
   AI_ThinkStaticTrapAttack_6FC36190_113c,
-} from '../../../src/d2kern-113c/game/k2-laneI-0x6fc3-w1-113c'
+} from '../../../src/server/game/k2-laneI-0x6fc3-w1-113c'
 import {
   AI_Think_BurrowingScarabOrFrog_6FCA9C30_113c,
   AI_Think_Raven_6FCCA1D0_113c,
   AI_Think_SandMaggot_6FCA9870_113c,
-} from '../../../src/d2kern-113c/game/k2-w12b1-113c'
-import { AI_MercOrShadowWarriorThink_6FCCC8E0_113c } from '../../../src/d2kern-113c/game/k2-w14b1-113c'
-import { AI_ClearState12InitThinkFnAndStall1_6FC9C8C0_113c } from '../../../src/d2kern-113c/game/k2-w2b3-113c'
+} from '../../../src/server/game/k2-w12b1-113c'
+import { AI_MercOrShadowWarriorThink_6FCCC8E0_113c } from '../../../src/server/game/k2-w14b1-113c'
+import { AI_ClearState12InitThinkFnAndStall1_6FC9C8C0_113c } from '../../../src/server/game/k2-w2b3-113c'
 import {
   AI_ThinkBloodHawk_6FC376B0_113c,
   AI_ThinkBloodLordFrenzy_6FC36270_113c,
@@ -81,10 +81,10 @@ import {
   AI_ThinkDualAttack95Pct_6FC381A0_113c,
   AI_ThinkGiantSpider_6FC377E0_113c,
   AI_ThinkThornedHulk_6FC379A0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b1-113c'
+} from '../../../src/server/game/k2-w3b1-113c'
 import {
   AI_StepTurnAndCastSkill4_6FC3C1E0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b2-113c'
+} from '../../../src/server/game/k2-w3b2-113c'
 import {
   AI_AlternatingMeleeOrApproach_6FC9F9A0_113c,
   AI_AuraBuffAndLineOfSightSkillCaster_6FC9E640_113c,
@@ -104,25 +104,25 @@ import {
   AI_TentacleMeleeAttack_6FC9C580_113c,
   AI_ThreeStageSuicideMinion_6FC9F5A0_113c,
   AI_WallTrapVerticalX_6FC9C460_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b8-113c'
+} from '../../../src/server/game/k2-w3b8-113c'
 import {
   AI_ThinkPackIdlePatrol_6FC373D0_113c,
   AI_ThinkPutridDefiler_6FC389E0_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b1-113c'
+} from '../../../src/server/game/k2-w4b1-113c'
 import {
   AI_ThinkMeleeBasic_6FCA1F50_113c,
   AI_ThinkMonsterSpawnerNest_6FCA7A60_113c,
   AI_ThinkSimpleMeleeVariantA_6FCA2430_113c,
   AI_ThinkWakeOrUnburrowSkill_6FC9CE40_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b4-113c'
+} from '../../../src/server/game/k2-w4b4-113c'
 import {
   AI_AttackWestOffsetThenDie_6FCC4B90_113c,
   AI_TickAmbientMode8OrStall30_6FCC58D0_113c,
   AI_TickEmergeQuadrantAttackAndSubmerge_6FCC5580_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b6-113c'
-import { AIBAAL_ReinitAiThinkAndRestoreCmd10_6FCD78A0_113c } from '../../../src/d2kern-113c/game/k2-w4b8-113c'
-import { AI_Thinker_MeleeRangedApproachStall_6FC38A90_113c } from '../../../src/d2kern-113c/game/k2-w5b1-113c'
-import { AI_ReverseCheckAndCastRandomPosSkill_6FCC4FD0_113c } from '../../../src/d2kern-113c/game/k2-w5b3-113c'
+} from '../../../src/server/game/k2-w4b6-113c'
+import { AIBAAL_ReinitAiThinkAndRestoreCmd10_6FCD78A0_113c } from '../../../src/server/game/k2-w4b8-113c'
+import { AI_Thinker_MeleeRangedApproachStall_6FC38A90_113c } from '../../../src/server/game/k2-w5b1-113c'
+import { AI_ReverseCheckAndCastRandomPosSkill_6FCC4FD0_113c } from '../../../src/server/game/k2-w5b3-113c'
 import {
   MONAI_AuraKnightOrZealotThink_6FCA9430_113c,
   MONAI_BaalThroneThink_6FCC8430_113c,
@@ -133,13 +133,13 @@ import {
   MONAI_SandMaggotThink_6FCA1C80_113c,
   MONAI_SuccubusThink_6FCA8A70_113c,
   MONAI_TentacleBeastHeadThink_6FCA43F0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b6-113c'
-import { AI_ThinkSuccubus_6FC3A9F0_113c } from '../../../src/d2kern-113c/game/k2-w6b1-113c'
+} from '../../../src/server/game/k2-w5b6-113c'
+import { AI_ThinkSuccubus_6FC3A9F0_113c } from '../../../src/server/game/k2-w6b1-113c'
 import {
   MONAI_SkirmishApproachFleeAttackThink_6FCA51E0_113c,
   MONAI_StationaryMeleeWithin25ThinkA_6FCC8270_113c,
   MONAI_StationaryMeleeWithin25ThinkB_6FCC8350_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b2-113c'
+} from '../../../src/server/game/k2-w6b2-113c'
 import {
   AI_ThinkBloodLord_6FCA8810_113c,
   AI_ThinkChargeStateIconMelee_6FCA4A90_113c,
@@ -159,13 +159,13 @@ import {
   AI_ThinkVampire_6FCA6900_113c,
   AI_ThinkWillowisp_6FCA7010_113c,
   AI_ThinkZakarumHealerOrPriest_6FC39080_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b3-113c'
-import { AI_Think_Overlord_6FC37CB0_113c } from '../../../src/d2kern-113c/game/k2-w7b1-113c'
-import { MONAI_DarkWandererThink_6FCC6E60_113c } from '../../../src/d2kern-113c/game/k2-w8b2-113c'
-import { AI_GreaterMummyThink_6FCA8380_113c } from '../../../src/d2kern-113c/game/k2-w9b1-113c'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+} from '../../../src/server/game/k2-w6b3-113c'
+import { AI_Think_Overlord_6FC37CB0_113c } from '../../../src/server/game/k2-w7b1-113c'
+import { MONAI_DarkWandererThink_6FCC6E60_113c } from '../../../src/server/game/k2-w8b2-113c'
+import { AI_GreaterMummyThink_6FCA8380_113c } from '../../../src/server/game/k2-w9b1-113c'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
 type DispatchFn = (m: SparseMemory113c, a: readonly number[]) => unknown
@@ -569,6 +569,7 @@ describe('[K6] Fix 2 real-DLL D2Game.dll Round-2 parity & MonAI unlock vectors',
       off += 4100
     }
     bindK2KernelGlobals113c(mem)
+    mem.fill(0x6fd18d10, 4, 0)
     mem.fill(STAGE_BASE, STAGE_FIXED_SIZE, 0)
     mem.commitOverlayToBase()
   })

@@ -44,14 +44,14 @@ import {
   D2Game_6FD08EB0_113c,
   D2Game_6FD08F30_113c,
   D2Game_6FD095E0_113c,
-} from '../../../src/d2kern-113c/game/k2-w13b1-113c';
-import { INVENTORY_SetCursorItem113c } from '../../../src/d2kern-113c/common/inventory';
+} from '../../../src/server/game/k2-w13b1-113c';
+import { INVENTORY_SetCursorItem113c } from '../../../src/server/common/inventory';
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c';
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory';
+} from '../../../src/server/game/regpop-spawn-113c';
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory';
 
 function createTestMem(): {
   m: SparseMemory113c;

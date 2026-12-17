@@ -1,8 +1,8 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { LOGGING_WriteFormattedEntry113c } from '../../../src/d2kern-113c/common/logging.ts'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts'
+import { LOGGING_WriteFormattedEntry113c } from '../../../src/server/common/logging.ts'
 import {
   DUNGEON_GetActLevelId113c,
   DUNGEON_GetRoomTileSubtypesPtr113c,
@@ -13,7 +13,7 @@ import {
   STATLIST_RollRandomItemGraphicStat113c,
   STATLIST_UnpackSkillStatParam113c,
   UNITS_ApplyRunWalkStatListInline113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   CHAT_AllocHoverMsg113c,
   CHAT_FreeHoverMsg113c,
@@ -21,14 +21,14 @@ import {
   TEXT_AllocTextList113c,
   TEXT_BuildMessageList113c,
   TEXT_FreeTextList113c,
-} from '../../../src/d2kern-113c/common/text.ts'
+} from '../../../src/server/common/text.ts'
 import {
   UNITFINDS_FindUnitInAdjacentRooms113c,
   UNITFINDS_FreeUnitFindData113c,
   UNITFINDS_GrowUnitsArray113c,
   UNITFINDS_InitUnitFindData113c,
-} from '../../../src/d2kern-113c/common/unit-finds.ts'
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/unit-finds.ts'
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..')
 const FIXTURE_PATH = path.join(REPO_ROOT, 'tests', 'fixtures', 'oracle', 'k1', 'b029-vectors.ndjson')

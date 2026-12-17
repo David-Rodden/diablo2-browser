@@ -12,7 +12,7 @@ import {
   FIXED_POINT_STAT_SWITCH_6FD95668,
   ITEMMODS_ShiftStatValueIfFixedPoint113c,
   ITEMMODS_StubReturnOne113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-room.ts';
+} from '../../../src/server/common/drlg/drlg-room.ts';
 import {
   DRLGROOMTILE_CountAllTileTypes113c,
   DRLGROOMTILE_CountPresetWallTileCells113c,
@@ -24,8 +24,8 @@ import {
   PATH_CheckStepTargetDistance113c,
   WARP_LEVEL_RANGES_6FDDBD68,
   WARP_TILE_DESC_6FDDBF28,
-} from '../../../src/d2kern-113c/common/drlg/room-tile.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/drlg/room-tile.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..');
 const FIXTURE_PATH = path.join(REPO_ROOT, 'tests', 'fixtures', 'oracle', 'k1', 'laneC', 'b004-vectors.ndjson');

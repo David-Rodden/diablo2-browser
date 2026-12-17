@@ -31,7 +31,18 @@ import {
 import { ClientWorld } from '../../src/client/world/client-world.ts'
 import { durielDeathPhase113c } from '../../src/client/world/boss-death-cltdo-113c.ts'
 import { buildSceneDrawables as buildUnitDrawables } from '../../src/client/view/unit-drawables.ts'
-import { createWorld, damageMonster } from '../../src/server/ai/monster-ai.ts'
+import { MONSTATS_113C_ROWS } from '../../src/common/units/monstats-113c-data.ts'
+import {
+  STATES_CheckState113c,
+  STATES_CheckStateMask2OnUnit113c,
+} from '../../src/server/common/statlist.ts'
+import {
+  MONSTER_SetDeathPathAndAnim113c,
+  SUNITDMG_ApplyFreezeEffect113c,
+} from '../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { getOrHydrateSliceWorld113c } from '../../src/server/game/replay-kernel-113c.ts'
+import { D2UnitStrc } from '../../src/server/mem/layout.generated.ts'
+import { LocalKernelD2gsAdapter113c } from '../../src/server-host/local-kernel-d2gs-adapter-113c.ts'
 
 describe('Issue #872: Authentic 1.13c Monster Affix & Boss Death FX System', () => {
   describe('1. Asset Pipeline: Authentic MPQ Missiles, Overlays & Maggot (MA) Registration', () => {
@@ -180,6 +191,11 @@ describe('Issue #872: Authentic 1.13c Monster Affix & Boss Death FX System', () 
         mode: 0,
         lifePct: 0,
       })
+      // D2Client.dll 0x6FAD0D20: umod 9 (FIRE) fires at mode 0 shifted frame == 4
+      for (let t = 0; t < 16; t++) {
+        world.tick()
+        if (world.getUnitsByType('missile').some(m => m.ownerId === 5001 && m.missileKey === 'fireexplosion')) break
+      }
       const bossUnit = world.getUnit('monster', 5001)!
       expect(bossUnit.overlays.some(ov => ov.token === 'fire_explode')).toBe(false)
       expect(world.getUnitsByType('missile').filter(m => m.ownerId === 5001 && m.missileKey === 'fireexplosion').length).toBe(5)
@@ -290,6 +306,11 @@ describe('Issue #872: Authentic 1.13c Monster Affix & Boss Death FX System', () 
         mode: 0,
         lifePct: 0,
       })
+      // D2Client.dll 0x6FAD0C40: umod 18 (COLD) fires at mode 0 shifted frame == 4
+      for (let t = 0; t < 16; t++) {
+        world.tick()
+        if (world.getUnitsByType('missile').some(m => m.missileKey === 'coldunique')) break
+      }
       const frostNovas = world.getUnitsByType('missile').filter(m => m.missileKey === 'coldunique')
       expect(frostNovas.length).toBe(64)
 
@@ -397,6 +418,11 @@ describe('Issue #872: Authentic 1.13c Monster Affix & Boss Death FX System', () 
         mode: 0,
         lifePct: 0,
       })
+      // D2Client.dll 0x6FAD0C40: umod 10 (POISON) fires at mode 0 shifted frame == 4
+      for (let t = 0; t < 16; t++) {
+        world.tick()
+        if (world.getUnitsByType('missile').some(m => m.missileKey === 'corpsepoisoncloud')) break
+      }
       const clouds = world.getUnitsByType('missile').filter(m => m.missileKey === 'corpsepoisoncloud')
       expect(clouds).toHaveLength(1)
     })
@@ -441,34 +467,62 @@ describe('Issue #872: Authentic 1.13c Monster Affix & Boss Death FX System', () 
       const { unitDrawables } = buildUnitDrawables([shatteredUnit])
       expect(unitDrawables.some(d => d.id === 5050)).toBe(false)
 
-      // Server combat & Redemption check: frozen monster death sets corpseSuppressed = true
-      const serverWorld = createWorld(0, 0, 100, 50)
-      serverWorld.monsters.push({
-        index: 0,
-        stats: {
-          id: 'fallen1',
-          name: 'Fallen',
-          hp: 20,
-          damage: 2,
-          cooldownTicks: 20,
-          reach: 30,
-          aggroRadius: 200,
-          speed: 100,
-          xp: 10,
-        },
-        x: 10,
-        y: 10,
-        hp: 10,
-        cooldown: 0,
-        state: 'idle',
-        facing: 0,
-        hitFlash: 0,
-        corpseTicks: 0,
-        frozenTicks: 50,
+      // Server combat & Redemption check (`d2kern-113c`, D2Game:0x6FCFDAC0 + 0x6FC95350):
+      // Dying while frozen (`STATE_FREEZE = 1`) matches `STATES_CheckStateMask2OnUnit113c` (`0x6FD84020`)
+      // and clears `UNITFLAG_SELECTABLE` (`dwFlags & 0x02`) so the shattered corpse cannot be targeted
+      // by corpse skills such as Redemption or Corpse Explosion, while a non-frozen corpse remains selectable.
+      const fallenHcIdx = MONSTATS_113C_ROWS.find(r => r.id === 'fallen1')!.hcIdx
+      const adapter = new LocalKernelD2gsAdapter113c({
+        mapSeed: 0x872,
+        difficulty: 0,
+        areaId: 2,
+        classId: 1,
       })
-      damageMonster(serverWorld, 0, 25)
-      expect(serverWorld.monsters[0]!.state).toBe('dead')
-      expect(serverWorld.monsters[0]!.corpseSuppressed).toBe(true)
+      try {
+        const { m, pGame } = adapter.bridge
+        const pPlayer = adapter.handle.getPlayerPtr()
+        const sliceWorld = getOrHydrateSliceWorld113c(m, pGame)
+        const frozenMon = adapter.bridge.createKernelMonsterInRoom({
+          classId: fallenHcIdx,
+          x: 5044,
+          y: 5040,
+        })
+        const normalMon = adapter.bridge.createKernelMonsterInRoom({
+          classId: fallenHcIdx,
+          x: 5048,
+          y: 5040,
+        })
+        // Ensure both living monsters start with `UNITFLAG_SELECTABLE` (0x02) set
+        m.setU32((frozenMon.pMonster + 0xc4) >>> 0, (m.u32((frozenMon.pMonster + 0xc4) >>> 0) | 0x02) >>> 0)
+        m.setU32((normalMon.pMonster + 0xc4) >>> 0, (m.u32((normalMon.pMonster + 0xc4) >>> 0) | 0x02) >>> 0)
+
+        SUNITDMG_ApplyFreezeEffect113c(m, pGame, pPlayer, frozenMon.pMonster, 50)
+        expect(STATES_CheckState113c(m, frozenMon.pMonster, 1)).not.toBe(0)
+        expect(STATES_CheckStateMask2OnUnit113c(m, frozenMon.pMonster)).not.toBe(0)
+        expect(STATES_CheckStateMask2OnUnit113c(m, normalMon.pMonster)).toBe(0)
+
+        MONSTER_SetDeathPathAndAnim113c(
+          sliceWorld,
+          frozenMon.pMonster,
+          pPlayer,
+          m.u32((frozenMon.pMonster + 0xc4) >>> 0),
+          m.u32((frozenMon.pMonster + 0xc8) >>> 0),
+        )
+        MONSTER_SetDeathPathAndAnim113c(
+          sliceWorld,
+          normalMon.pMonster,
+          pPlayer,
+          m.u32((normalMon.pMonster + 0xc4) >>> 0),
+          m.u32((normalMon.pMonster + 0xc8) >>> 0),
+        )
+
+        expect(m.get(frozenMon.pMonster, D2UnitStrc.dwAnimMode)).toBe(0)
+        expect(m.u32((frozenMon.pMonster + 0xc4) >>> 0) & 0x02).toBe(0)
+        expect(m.get(normalMon.pMonster, D2UnitStrc.dwAnimMode)).toBe(0)
+        expect(m.u32((normalMon.pMonster + 0xc4) >>> 0) & 0x02).toBe(0x02)
+      } finally {
+        adapter.close()
+      }
     })
   })
 
@@ -500,7 +554,7 @@ describe('Issue #872: Authentic 1.13c Monster Affix & Boss Death FX System', () 
           lifePct: 100,
         },
       })
-      // Andariel spawns and dies at (100, 100)
+      // Andariel spawns and dies at (100, 100) with MonUMod 22 (questcomplete, 0x6FAD0FB0)
       world.applyEvent({
         type: 'UnitAssign',
         unit: {
@@ -511,6 +565,7 @@ describe('Issue #872: Authentic 1.13c Monster Affix & Boss Death FX System', () 
           y: 100,
           mode: 1,
           lifePct: 100,
+          monUMods: [MON_UMOD.QUESTCOMPLETE],
         },
       })
       world.applyEvent({
@@ -541,10 +596,10 @@ describe('Issue #872: Authentic 1.13c Monster Affix & Boss Death FX System', () 
         if (activeMissiles.some(m => m.missileKey?.startsWith('andyfallingdebris'))) sawDebris = true
       }
 
-      // Nearby monster (dist ~14.14 <= 35) is purged; far monster (dist ~141.4 > 35) stays alive
+      // D2Client.dll 0x6FAD0FB0 does NOT purge nearby monsters client-side (server sends S2C deaths).
       const nearMon = world.getUnit('monster', 6001)!
       const farMon = world.getUnit('monster', 6002)!
-      expect(nearMon.dead).toBe(true)
+      expect(nearMon.dead).toBe(false)
       expect(farMon.dead).toBe(false)
 
       expect(sawNonZeroShake).toBe(true)
@@ -571,7 +626,7 @@ describe('Issue #872: Authentic 1.13c Monster Affix & Boss Death FX System', () 
         },
       })
 
-      // Duriel spawns and dies at (100, 100)
+      // Duriel spawns and dies at (100, 100) with MonUMod 22 (questcomplete, 0x6FAD0FB0)
       world.applyEvent({
         type: 'UnitAssign',
         unit: {
@@ -582,6 +637,7 @@ describe('Issue #872: Authentic 1.13c Monster Affix & Boss Death FX System', () 
           y: 100,
           mode: 1,
           lifePct: 100,
+          monUMods: [MON_UMOD.QUESTCOMPLETE],
         },
       })
       world.applyEvent({
@@ -597,32 +653,12 @@ describe('Issue #872: Authentic 1.13c Monster Affix & Boss Death FX System', () 
       expect(ovTokens).toContain('durieldead_fwd')
       expect(ovTokens).toContain('durieldead_rear')
 
-      // 5 maggots spawned around (100, 100)
+      // D2Client.dll 0x6FAD0FB0 does NOT fabricate client-side Duriel maggots (maggots are server-spawned).
       const maggots = world
         .getUnitsByType('monster')
         .filter(u => u.classId === DURIEL_MAGGOT_HCIDX)
-      expect(maggots.length).toBe(DURIEL_MAGGOT_OFFSETS.length)
-      expect(maggots.every(m => !m.dead)).toBe(true)
-
-      // Move self player onto the first maggot's coordinates and tick
-      const firstMaggot = maggots[0]!
-      world.applyEvent({
-        type: 'UnitAssign',
-        isSelf: true,
-        unit: {
-          unitType: 'player',
-          id: 1,
-          classId: 0,
-          x: firstMaggot.x,
-          y: firstMaggot.y,
-          mode: 2,
-          lifePct: 100,
-        },
-      })
-      world.tick()
-
-      expect(firstMaggot.dead).toBe(true)
-      expect(firstMaggot.mode).toBe(12)
+      expect(maggots.length).toBe(0)
+      expect(DURIEL_MAGGOT_OFFSETS.length).toBe(5)
     })
 
     it('follows 1.13c 0x6FB83610 phase cadence table in durieldeathcontrol (CltDo 36) for explodingarrowexp (#42) and durieldeathrock (#364)', () => {
@@ -636,7 +672,7 @@ describe('Issue #872: Authentic 1.13c Monster Affix & Boss Death FX System', () 
       const world = new ClientWorld()
       world.applyEvent({
         type: 'UnitAssign',
-        unit: { unitType: 'monster', id: 7010, classId: 211, x: 100, y: 100, mode: 1, lifePct: 100 },
+        unit: { unitType: 'monster', id: 7010, classId: 211, x: 100, y: 100, mode: 1, lifePct: 100, monUMods: [MON_UMOD.QUESTCOMPLETE] },
       })
       world.applyEvent({
         type: 'UnitMode',
@@ -708,7 +744,7 @@ describe('Issue #872: Authentic 1.13c Monster Affix & Boss Death FX System', () 
       const worldAndy = new ClientWorld()
       worldAndy.applyEvent({
         type: 'UnitAssign',
-        unit: { unitType: 'monster', id: 8100, classId: 156, x: 100, y: 100, mode: 1, lifePct: 100 },
+        unit: { unitType: 'monster', id: 8100, classId: 156, x: 100, y: 100, mode: 1, lifePct: 100, monUMods: [MON_UMOD.QUESTCOMPLETE] },
       })
       worldAndy.applyEvent({
         type: 'UnitMode',
@@ -731,7 +767,7 @@ describe('Issue #872: Authentic 1.13c Monster Affix & Boss Death FX System', () 
       const worldDuriel = new ClientWorld()
       worldDuriel.applyEvent({
         type: 'UnitAssign',
-        unit: { unitType: 'monster', id: 8101, classId: 211, x: 100, y: 100, mode: 1, lifePct: 100 },
+        unit: { unitType: 'monster', id: 8101, classId: 211, x: 100, y: 100, mode: 1, lifePct: 100, monUMods: [MON_UMOD.QUESTCOMPLETE] },
       })
       worldDuriel.applyEvent({
         type: 'UnitMode',

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { D2COMMON_GDWBITMASKS_IAT_VA_113C, DATATABLES_OFF_113C } from '../../../src/d2kern-113c/common/inline-helpers.ts'
+import { D2COMMON_GDWBITMASKS_IAT_VA_113C, DATATABLES_OFF_113C } from '../../../src/server/common/inline-helpers.ts'
 import {
   INVENTORY_AllocInventory113c,
   INVENTORY_GetCursorItem113c,
   INVENTORY_GetFirstItem113c,
   INVENTORY_LinkItemToInventoryList113c,
   INVENTORY_SetCursorItem113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   ITEMS_GetItemCell113c,
   ITEMS_SetItemQuality113c,
@@ -14,7 +14,7 @@ import {
   ITEMS_SetMagicSuffix113c,
   ITEMS_SetRarePrefix113c,
   ITEMS_SetRareSuffix113c,
-} from '../../../src/d2kern-113c/common/items.ts'
+} from '../../../src/server/common/items.ts'
 import {
   ITEMS_SetItemCell113c,
   STATES_CheckState113c,
@@ -25,9 +25,9 @@ import {
   STATLIST_MergeStatLists113c,
   STATLIST_SetStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import * as laneIExports from '../../../src/d2kern-113c/game/k2-laneI-0x6fc3-w1-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import * as laneIExports from '../../../src/server/game/k2-laneI-0x6fc3-w1-113c.ts'
 import {
   AI_CastNextPatrolPointSkill_6FC35F90_113c,
   AI_CountAdjacentUnitsCallback_6FC35590_113c,
@@ -74,25 +74,25 @@ import {
   MONUMOD_SetShatterOnDeath_6FC41A70_113c,
   MONUMOD_SpawnPainWormOnDeath_6FC42B10_113c,
   SKILLS_ResetUnitAiThinkEvent_6FC2DE20_113c,
-} from '../../../src/d2kern-113c/game/k2-laneI-0x6fc3-w1-113c.ts'
+} from '../../../src/server/game/k2-laneI-0x6fc3-w1-113c.ts'
 import {
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   EVENT_GetNextEventFrame113c,
   EVENT_InitTimerQueue113c,
   EVENT_SetEventFull113c,
-} from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/timer-wheel.ts'
 import {
   D2ItemsTxt,
   D2ItemsTxt_SIZE,
   D2ItemStatCostTxt_SIZE,
   D2LevelsTxt_SIZE,
   D2MonStats2Txt_SIZE,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/d2kern-113c/tables/item-tbls-113c.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/server/tables/item-tbls-113c.ts'
 
 interface LaneITestWorld {
   m: SparseMemory113c
