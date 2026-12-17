@@ -2,11 +2,11 @@
  * Diablo II v1.13c `D2Game.dll` Binary Disassembly Verification Suite (Wave 15: +122 VAs).
  *
  * Audits and verifies 122 `D2Game.dll` (`0x6FC20000`) closure functions across 5 disjoint shards:
- * - `k2w3-b5` (`src/d2kern-113c/game/k2-w3b5-113c.ts`, 28 eligible; 4 `indirectUnknown` stay `ported`)
- * - `k2w5-b8` (`src/d2kern-113c/game/k2-w5b8-113c.ts`, 25 eligible; 0 `indirectUnknown`)
- * - `k2w8-b2` (`src/d2kern-113c/game/k2-w8b2-113c.ts`, 25 eligible; 1 `indirectUnknown` stays `ported`)
- * - `k2w8-b3` (`src/d2kern-113c/game/k2-w8b3-113c.ts`, 23 eligible; 2 `indirectUnknown` stay `ported`)
- * - `k2w11-b1` (`src/d2kern-113c/game/k2-w11b1-113c.ts`, 21 eligible; 0 `indirectUnknown`)
+ * - `k2w3-b5` (`src/server/game/k2-w3b5-113c.ts`, 28 eligible; 4 `indirectUnknown` stay `ported`)
+ * - `k2w5-b8` (`src/server/game/k2-w5b8-113c.ts`, 25 eligible; 0 `indirectUnknown`)
+ * - `k2w8-b2` (`src/server/game/k2-w8b2-113c.ts`, 25 eligible; 1 `indirectUnknown` stays `ported`)
+ * - `k2w8-b3` (`src/server/game/k2-w8b3-113c.ts`, 23 eligible; 2 `indirectUnknown` stay `ported`)
+ * - `k2w11-b1` (`src/server/game/k2-w11b1-113c.ts`, 21 eligible; 0 `indirectUnknown`)
  *
  * Enforces:
  * 1. Exact PE32 `.text` machine-code leading/trailing opcode & size verification in `D2Game.dll`,
@@ -25,37 +25,37 @@ import {
   D2CommonAssertError,
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   D2COMMON_ITEMS_TXT_COUNT_VA_113C,
   D2COMMON_ITEMS_TXT_PTR_VA_113C,
   INVENTORY_AllocInventory113c,
   ITEMS_TXT_STRIDE_113C,
-} from '../../../src/d2kern-113c/common/inventory.ts'
-import { PATH_SetTargetUnit113c } from '../../../src/d2kern-113c/common/path.ts'
+} from '../../../src/server/common/inventory.ts'
+import { PATH_SetTargetUnit113c } from '../../../src/server/common/path.ts'
 import {
   QUESTRECORD_AllocRecord113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
-import { SGPT_EXPERIENCE_TXT_PTR_VA_113C } from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/quest-record.ts'
+import { SGPT_EXPERIENCE_TXT_PTR_VA_113C } from '../../../src/server/common/skills.ts'
 import {
   STATES_CheckState113c,
   STATLIST_CreateEx113c,
   STATLIST_GetStatValue113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import * as w11b1 from '../../../src/d2kern-113c/game/k2-w11b1-113c.ts'
-import * as w3b5 from '../../../src/d2kern-113c/game/k2-w3b5-113c.ts'
-import * as w5b8 from '../../../src/d2kern-113c/game/k2-w5b8-113c.ts'
-import * as w8b2 from '../../../src/d2kern-113c/game/k2-w8b2-113c.ts'
-import * as w8b3 from '../../../src/d2kern-113c/game/k2-w8b3-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import * as w11b1 from '../../../src/server/game/k2-w11b1-113c.ts'
+import * as w3b5 from '../../../src/server/game/k2-w3b5-113c.ts'
+import * as w5b8 from '../../../src/server/game/k2-w5b8-113c.ts'
+import * as w8b2 from '../../../src/server/game/k2-w8b2-113c.ts'
+import * as w8b3 from '../../../src/server/game/k2-w8b3-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2DynamicPathStrc,
   D2ItemDataStrc,
@@ -64,17 +64,17 @@ import {
   D2SkillStrc,
   D2SkillsTxt,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   beginFrameS2CTrace113c,
   endFrameS2CTrace113c,
-} from '../../../src/d2kern-113c/net/packet-sink.ts'
+} from '../../../src/server/net/packet-sink.ts'
 import {
   SGPT_ITEMS_TXT_COUNT_VA,
   SGPT_ITEMS_TXT_PTR_VA,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)

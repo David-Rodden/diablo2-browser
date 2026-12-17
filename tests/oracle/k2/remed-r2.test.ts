@@ -2,21 +2,21 @@ import { describe, expect, it } from 'vitest'
 import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers'
+} from '../../../src/server/common/inline-helpers'
 import {
   INVENTORY_AllocInventory113c,
   INVENTORY_GetFirstItem113c,
   INVENTORY_PlaceItemInGridCell113c,
   INVENTORY_UnitIsItem113c,
   UNITS_GetInventoryRecordId113c,
-} from '../../../src/d2kern-113c/common/inventory'
-import { ITEMS_SetInvPage113c } from '../../../src/d2kern-113c/common/items'
+} from '../../../src/server/common/inventory'
+import { ITEMS_SetInvPage113c } from '../../../src/server/common/items'
 import {
   STATLIST_CreateEx113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist'
-import { GAME_AllocGameStrc113c, SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc'
+} from '../../../src/server/common/statlist'
+import { GAME_AllocGameStrc113c, SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc'
 import {
   ACT1Q4_Callback02_OnCairnStoneActivate_6FC864F0_113c,
   ACT2Q2_OnHoradricStaffOrificeActivate_6FCE9CB0_113c,
@@ -43,7 +43,7 @@ import {
   SKILLS_SpawnSkillSummonMonsterAtTarget_6FCB6280_113c,
   SKILLS_SrvDo_SpawnRadialMinionRing12_6FC71E70_113c,
   SKILLS_SrvDo_SummonPetWithAiInit_6FCB6310_113c,
-} from '../../../src/d2kern-113c/game/k2-w15b1-113c'
+} from '../../../src/server/game/k2-w15b1-113c'
 import {
   ACT1Q4_DropCountessChestGoldTick_6FC88E20_113c,
   ACT5Q3_TriggerFrozenAnyaSpawn_6FC7CC30_113c,
@@ -61,14 +61,14 @@ import {
   OBJ_OperateTomeOrScrollStand_6FC8B340_113c,
   OBJ_OperateWirtsBody_6FC8D960_113c,
   PLAYER_ApplyDeathGoldPenaltyAndDrop_6FC58180_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b4-113c'
+} from '../../../src/server/game/k2-w4b4-113c'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+} from '../../../src/server/game/regpop-spawn-113c'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 
 describe('Lane K2-R2 remediation: 40 D2Game 1.13c functions (w4b4 + w15b1) hookless parity', () => {
   it('1. 0x6FCA2430 & 0x6FCA2570 enforce MonStats2[+0x104] & 0x10 (0x64 stationary vs 0x65 path type 13)', () => {

@@ -216,7 +216,7 @@ export function mountZone3Callgraph(container: HTMLElement): K2ZoneController {
           <td style="color: ${fn.exec === 0 ? '#968a74' : EXEC_COLORS[fn.exec]}">${fn.exec === 1 ? 'DLL∩TS' : fn.exec === 2 ? '缺口' : '—'}</td>
           <td class="k2-mono">${fn.size}</td>
           <td class="k2-mono">${escapeHtml(fn.tsSymbol ?? '—')}</td>
-          <td class="k2-mono">${escapeHtml(kf.replace('src/d2kern-113c/', '') || '—')}</td>
+          <td class="k2-mono">${escapeHtml(kf.replace('src/server/', '') || '—')}</td>
         </tr>`
       })
       .join('')

@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { D2UnitStrc, D2GameStrc } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+import { D2UnitStrc, D2GameStrc } from '../../../src/server/mem/layout.generated.ts'
 import {
   bootFromSnapshot113c,
   diffFrame113c,

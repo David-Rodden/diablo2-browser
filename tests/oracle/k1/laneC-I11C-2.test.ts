@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;
@@ -170,7 +170,7 @@ import {
   PATH_ComputeStraightLineWalk113c,
   PATH_IdaStar_ComputePathWithRooms113c,
   PATH_WallFollow_ComputePath113c,
-} from '../../../src/d2kern-113c/common/path.ts';
+} from '../../../src/server/common/path.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FIXTURE_PATH = resolve(__dirname, '../../fixtures/oracle/k1/i11c-2-vectors.ndjson');

@@ -290,6 +290,10 @@ export function lookupMonsterTblString(key: string, locale: 'en' | 'zh' = 'en'):
 }
 
 export const CHAMPION_SUBTYPE_TBL_KEYS: Readonly<Record<string, string>> = {
+  // D2Client.dll 0x6FBAA340 -> 0x6FAD0620: ONLY uMods {1, 12, 16, 36, 37, 38, 39} invoke MonUMod_GenerateUniqueName;
+  // inside 0x6FAD0758..0x6FAD07C7, loop checks {16, 36, 37, 38} and unmatched 0x6FAD0620 IDs ({1, 12, 39}) fall through to uMod 39 (Berserker).
+  '1': 'champberserkX',
+  '12': 'champberserkX',
   '16': 'Champion',
   champion: 'Champion',
   '36': 'champghostlyX',
@@ -354,9 +358,16 @@ export function resolveMonsterTitleAndColor(
         }
       }
       const partKeys = rollUniqueMonsterNameKeys(target.nameSeed)
-      const rolledName = partKeys
-        .map(k => lookupMonsterTblString(k, locale) ?? k)
-        .join(' ')
+      const parts = partKeys.map(k => lookupMonsterTblString(k, locale) ?? k)
+      const tpl =
+        parts.length >= 3
+          ? (lookupMonsterTblString('Monster2Format', locale) ?? '%0 %1 %2')
+          : parts.length === 2
+            ? (lookupMonsterTblString('Monster1Format', locale) ?? '%0 %1')
+            : '%0'
+      const rolledName = tpl.includes('%0')
+        ? tpl.replace(/%([0-2])/g, (_, d) => parts[Number(d)] ?? '')
+        : parts.join(' ')
       return {
         displayName: rolledName,
         paddedTitle: `  ${rolledName}  `,
@@ -364,29 +375,41 @@ export function resolveMonsterTitleAndColor(
       }
     }
 
+    // D2Client.dll 0x6FAD069F: SuperUnique missing wNameStr fallback 0x1506 ("an evil force")
+    const resolvedGoldName =
+      baseName && baseName.trim().length > 0
+        ? baseName
+        : (lookupMonsterTblString('dummy', locale) ?? (locale === 'zh' ? '邪恶力量' : 'an evil force'))
     return {
-      displayName: baseName,
-      paddedTitle: `  ${baseName}  `,
+      displayName: resolvedGoldName,
+      paddedTitle: `  ${resolvedGoldName}  `,
       titleColor: 'gold',
     }
   }
 
   if (target.rank === 'champion') {
-    let champTblKey = 'Champion'
+    let champTblKey: string | null = null
     const mods =
       target.modifiers && target.modifiers.length > 0
         ? target.modifiers
         : (target.affixes ?? [])
+    // D2Client.dll 0x6FBAA340 + 0x6FAD0758..0x6FAD07C7: sequential last-match ONLY across
+    // 0x6FAD0620-invoking uMods ({1, 12, 16, 36, 37, 38, 39}); ordinary mods like Extra Fast / Light never invoke 0x6FAD0620.
     for (const mod of mods) {
       const normalized = String(mod).trim().toLowerCase()
       const mapped = CHAMPION_SUBTYPE_TBL_KEYS[normalized]
       if (mapped) {
         champTblKey = mapped
-        break
       }
     }
-    const prefix = lookupMonsterTblString(champTblKey, locale) ?? 'Champion'
-    const displayName = baseName.startsWith(`${prefix} `) ? baseName : `${prefix} ${baseName}`
+    const finalKey = champTblKey ?? 'Champion'
+    const prefix = lookupMonsterTblString(finalKey, locale) ?? (finalKey === 'champberserkX' ? 'Berserker' : 'Champion')
+    const champTpl = lookupMonsterTblString('ChampFormatX', locale) ?? '%0 %1'
+    const displayName = baseName.startsWith(`${prefix} `)
+      ? baseName
+      : champTpl.includes('%0') && champTpl.includes('%1')
+        ? champTpl.replace(/%0/g, prefix).replace(/%1/g, baseName)
+        : `${prefix} ${baseName}`
     return {
       displayName,
       paddedTitle: `  ${displayName}  `,
@@ -594,12 +617,46 @@ export function buildMonsterHoverSubtext(
   let abilityPlain = ''
   let abilityColorPrefix = ''
 
-  if (target.rank === 'unique' || target.rank === 'superunique') {
-    const modParts: string[] = []
-    const mods = (target.modifiers && target.modifiers.length > 0)
-      ? target.modifiers
-      : (target.affixes ?? [])
-    for (const mod of mods) {
+  // D2Client.dll 0x6FACFDD0:
+  // - Prepend MonStats DescStr FIRST (0x6FACFE90..0x6FACFED5).
+  // - Suppress modifiers for Uber bosses hcIdx 704..709 (0x2C0..0x2C5, 0x6FACFEDE..0x6FACFEEA).
+  // - Walk at most 9 mod slots on ANY non-minion monster with displayed mod slots, joining with
+  //   a single space [0x6FBD23D0] and stopping once font-6 pixel width would exceed 480px (0x1E0).
+  const isUberBoss = target.hcIdx !== undefined && target.hcIdx >= 704 && target.hcIdx <= 709
+  const estimateFont6Px = (text: string): number => {
+    let px = 0
+    for (let i = 0; i < text.length; i++) {
+      px += text.charCodeAt(i) > 0x7f ? 13 : 7
+    }
+    return px
+  }
+
+  if (target.rank === 'minion') {
+    abilityPlain = lookupMonsterTblString('minion', locale) ?? 'Minion'
+    abilityColorPrefix = ''
+  } else {
+    const rawMods =
+      !isUberBoss
+        ? ((target.modifiers && target.modifiers.length > 0 ? target.modifiers : (target.affixes ?? [])).slice(0, 9))
+        : []
+    const lineParts: string[] = []
+    let lineWidthPx = 0
+    const tryAppendPart = (part: string): boolean => {
+      if (!part) return true
+      const sepPx = lineParts.length > 0 ? 7 : 0
+      const partPx = estimateFont6Px(part)
+      if (lineParts.length > 0 && lineWidthPx + sepPx + partPx > 480) {
+        return false
+      }
+      lineParts.push(part)
+      lineWidthPx += sepPx + partPx
+      return true
+    }
+
+    if (descText) {
+      tryAppendPart(descText)
+    }
+    for (const mod of rawMods) {
       const normalizedMod = String(mod).trim().toLowerCase()
       const normalizedKey = normalizedMod.replace(/_/g, ' ')
       const umodEntry =
@@ -615,26 +672,25 @@ export function buildMonsterHoverSubtext(
       // non-display MonUMod IDs (e.g. 22 questcomplete, 12 bloodraven, 15 killminionsdeath).
       if (!umodEntry) continue
       const label = lookupMonsterTblString(umodEntry.tblKey, locale) ?? umodEntry.label
-      if (label && label.toLowerCase() !== 'dummy') modParts.push(label)
+      if (label && label.toLowerCase() !== 'dummy') {
+        if (!tryAppendPart(label)) break
+      }
     }
-    if (descText) {
-      modParts.push(descText)
+
+    if (lineParts.length > 0) {
+      abilityPlain = lineParts.join(' ')
+    } else if (target.rank !== 'unique' && target.rank !== 'superunique') {
+      const rawSubType = (target.subType ?? '').trim()
+      const cleanSubType =
+        rawSubType.toLowerCase() === 'dummy'
+          ? ''
+          : rawSubType.includes(' · ')
+            ? (locale === 'en' ? rawSubType.split(' · ')[0]! : rawSubType.split(' · ').slice(-1)[0]!)
+            : rawSubType
+      abilityPlain = cleanSubType
     }
-    abilityPlain = modParts.join('  ')
-    abilityColorPrefix = 'ÿc4'
-  } else if (target.rank === 'minion') {
-    abilityPlain = lookupMonsterTblString('minion', locale) ?? 'Minion'
-    abilityColorPrefix = ''
-  } else {
-    const rawSubType = (target.subType ?? '').trim()
-    const cleanSubType =
-      rawSubType.toLowerCase() === 'dummy'
-        ? ''
-        : rawSubType.includes(' · ')
-          ? (locale === 'en' ? rawSubType.split(' · ')[0]! : rawSubType.split(' · ').slice(-1)[0]!)
-          : rawSubType
-    abilityPlain = descText || cleanSubType
-    if (target.rank === 'boss' || target.isBoss) {
+
+    if (target.rank === 'unique' || target.rank === 'superunique' || target.rank === 'boss' || target.isBoss) {
       abilityColorPrefix = 'ÿc4'
     } else if (target.rank === 'champion') {
       abilityColorPrefix = 'ÿc3'

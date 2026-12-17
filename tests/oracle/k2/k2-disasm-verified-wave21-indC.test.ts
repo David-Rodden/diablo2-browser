@@ -2,9 +2,9 @@
  * Diablo II v1.13c `D2Game.dll` Binary Disassembly Verification Suite (Wave 21: `indirectUnknown` Batch C — 14 VAs).
  *
  * Audits and verifies all 14 `indirectUnknown` `D2Game.dll` (`0x6FC20000`) functions across 3 disjoint shards:
- * - `src/d2kern-113c/game/k2-w4b4-113c.ts` (1 VA: `0x6FC89970` — `static_table`)
- * - `src/d2kern-113c/game/k2-w14b1-113c.ts` (6 VAs: `0x6FC6B7F0` — `caller_callback`; `0x6FC7C9E0`, `0x6FC86CE0`, `0x6FC87000`, `0x6FC88920`, `0x6FCDAA50` — `vtable_or_struct_table`)
- * - `src/d2kern-113c/game/k2-w15b1-113c.ts` (7 VAs: `0x6FC56890`, `0x6FCE8050`, `0x6FD089A0`, `0x6FD08B60`, `0x6FD08FE0`, `0x6FD09600`, `0x6FD0A140` — `vtable_or_struct_table`)
+ * - `src/server/game/k2-w4b4-113c.ts` (1 VA: `0x6FC89970` — `static_table`)
+ * - `src/server/game/k2-w14b1-113c.ts` (6 VAs: `0x6FC6B7F0` — `caller_callback`; `0x6FC7C9E0`, `0x6FC86CE0`, `0x6FC87000`, `0x6FC88920`, `0x6FCDAA50` — `vtable_or_struct_table`)
+ * - `src/server/game/k2-w15b1-113c.ts` (7 VAs: `0x6FC56890`, `0x6FCE8050`, `0x6FD089A0`, `0x6FD08B60`, `0x6FD08FE0`, `0x6FD09600`, `0x6FD0A140` — `vtable_or_struct_table`)
  *
  * Enforces:
  * 1. Exact PE32 `.text` machine-code leading/trailing opcode, size, and indirect-site opcode verification in `D2Game.dll`,
@@ -22,21 +22,21 @@ import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
   D2CommonAssertError,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   INVENTORY_PlaceItemInBodyLoc113c,
   INVENTORY_SIGNATURE_113C,
-} from '../../../src/d2kern-113c/common/inventory.ts'
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items.ts'
+} from '../../../src/server/common/inventory.ts'
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items.ts'
 import {
   QUESTRECORD_AllocRecord113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
+} from '../../../src/server/common/quest-record.ts'
 import {
   STATLIST_CreateEx113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { GAME_AllocGameStrc113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/common/statlist.ts'
+import { GAME_AllocGameStrc113c } from '../../../src/server/game/game-strc.ts'
 import {
   ACT1Q2_OnScrollMessageBloodRaven_6FC88920_113c,
   ACT1Q3_OnScrollMessageCainSearch_6FC86CE0_113c,
@@ -44,7 +44,7 @@ import {
   ACT3Q3_OnScrollMessageOrmusGidbinn_6FCDAA50_113c,
   ACT5Q2_OnQualKehkScrollCallback_6FC7C9E0_113c,
   CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c,
-} from '../../../src/d2kern-113c/game/k2-w14b1-113c.ts'
+} from '../../../src/server/game/k2-w14b1-113c.ts'
 import {
   ACT2Q6_OnNpcSpeechComplete_6FCE8050_113c,
   ACT3Q1_OnNpcSpeechComplete_6FD08B60_113c,
@@ -54,17 +54,17 @@ import {
   ACT3Q5_OnNpcSpeechComplete_6FD089A0_113c,
   D2GAME_SCRATCH_W15B1_113C,
   QUESTS_OnBossActChangeOrBossKill_6FC56890_113c,
-} from '../../../src/d2kern-113c/game/k2-w15b1-113c.ts'
+} from '../../../src/server/game/k2-w15b1-113c.ts'
 import {
   OBJ_DispatchObjectTrapOrMonsterSpawn_6FC89970_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b4-113c.ts'
+} from '../../../src/server/game/k2-w4b4-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -129,7 +129,7 @@ const WAVE21_INDC_SPECS: readonly Wave21VaSpec[] = [
     headHex: '83ec2453558b6c24',
     tailHex: '83c424c20400',
     tsSymbol: 'QUESTS_OnBossActChangeOrBossKill_6FC56890_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w15b1-113c.ts',
+    kernFile: 'src/server/game/k2-w15b1-113c.ts',
     category: 'vtable_or_struct_table',
   },
   {
@@ -138,7 +138,7 @@ const WAVE21_INDC_SPECS: readonly Wave21VaSpec[] = [
     headHex: '83ec1c53558b6c24',
     tailHex: 'd0e9bffeffff',
     tsSymbol: 'CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w14b1-113c.ts',
+    kernFile: 'src/server/game/k2-w14b1-113c.ts',
     category: 'caller_callback',
   },
   {
@@ -147,7 +147,7 @@ const WAVE21_INDC_SPECS: readonly Wave21VaSpec[] = [
     headHex: '81ec8c0000005355',
     tailHex: 'c48c000000c3',
     tsSymbol: 'ACT5Q2_OnQualKehkScrollCallback_6FC7C9E0_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w14b1-113c.ts',
+    kernFile: 'src/server/game/k2-w14b1-113c.ts',
     category: 'vtable_or_struct_table',
   },
   {
@@ -156,7 +156,7 @@ const WAVE21_INDC_SPECS: readonly Wave21VaSpec[] = [
     headHex: '81ec8c0000005355',
     tailHex: 'c48c000000c3',
     tsSymbol: 'ACT1Q3_OnScrollMessageCainSearch_6FC86CE0_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w14b1-113c.ts',
+    kernFile: 'src/server/game/k2-w14b1-113c.ts',
     category: 'vtable_or_struct_table',
   },
   {
@@ -165,7 +165,7 @@ const WAVE21_INDC_SPECS: readonly Wave21VaSpec[] = [
     headHex: '81ec880000005355',
     tailHex: 'c488000000c3',
     tsSymbol: 'ACT1Q5_OnScrollMessageCharsiMalus_6FC87000_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w14b1-113c.ts',
+    kernFile: 'src/server/game/k2-w14b1-113c.ts',
     category: 'vtable_or_struct_table',
   },
   {
@@ -174,7 +174,7 @@ const WAVE21_INDC_SPECS: readonly Wave21VaSpec[] = [
     headHex: '81ec840000005355',
     tailHex: 'c484000000c3',
     tsSymbol: 'ACT1Q2_OnScrollMessageBloodRaven_6FC88920_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w14b1-113c.ts',
+    kernFile: 'src/server/game/k2-w14b1-113c.ts',
     category: 'vtable_or_struct_table',
   },
   {
@@ -183,7 +183,7 @@ const WAVE21_INDC_SPECS: readonly Wave21VaSpec[] = [
     headHex: '5356578bf2568bd9',
     tailHex: 'd26f5f5e5bc3',
     tsSymbol: 'OBJ_DispatchObjectTrapOrMonsterSpawn_6FC89970_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w4b4-113c.ts',
+    kernFile: 'src/server/game/k2-w4b4-113c.ts',
     category: 'static_table',
   },
   {
@@ -192,7 +192,7 @@ const WAVE21_INDC_SPECS: readonly Wave21VaSpec[] = [
     headHex: '81ec840000005355',
     tailHex: 'c484000000c3',
     tsSymbol: 'ACT3Q3_OnScrollMessageOrmusGidbinn_6FCDAA50_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w14b1-113c.ts',
+    kernFile: 'src/server/game/k2-w14b1-113c.ts',
     category: 'vtable_or_struct_table',
   },
   {
@@ -201,7 +201,7 @@ const WAVE21_INDC_SPECS: readonly Wave21VaSpec[] = [
     headHex: '81ecac0000005355',
     tailHex: 'c4ac000000c3',
     tsSymbol: 'ACT2Q6_OnNpcSpeechComplete_6FCE8050_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w15b1-113c.ts',
+    kernFile: 'src/server/game/k2-w15b1-113c.ts',
     category: 'vtable_or_struct_table',
   },
   {
@@ -210,7 +210,7 @@ const WAVE21_INDC_SPECS: readonly Wave21VaSpec[] = [
     headHex: '51535556578bfa66',
     tailHex: '5f5e5d5b59c3',
     tsSymbol: 'ACT3Q5_OnNpcSpeechComplete_6FD089A0_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w15b1-113c.ts',
+    kernFile: 'src/server/game/k2-w15b1-113c.ts',
     category: 'vtable_or_struct_table',
   },
   {
@@ -219,7 +219,7 @@ const WAVE21_INDC_SPECS: readonly Wave21VaSpec[] = [
     headHex: '83ec0c535556578b',
     tailHex: '5d5b83c40cc3',
     tsSymbol: 'ACT3Q1_OnNpcSpeechComplete_6FD08B60_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w15b1-113c.ts',
+    kernFile: 'src/server/game/k2-w15b1-113c.ts',
     category: 'vtable_or_struct_table',
   },
   {
@@ -228,7 +228,7 @@ const WAVE21_INDC_SPECS: readonly Wave21VaSpec[] = [
     headHex: '83ec10535556578b',
     tailHex: '5d5b83c410c3',
     tsSymbol: 'ACT3Q4_OnNpcSpeechComplete_6FD08FE0_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w15b1-113c.ts',
+    kernFile: 'src/server/game/k2-w15b1-113c.ts',
     category: 'vtable_or_struct_table',
   },
   {
@@ -237,7 +237,7 @@ const WAVE21_INDC_SPECS: readonly Wave21VaSpec[] = [
     headHex: '83ec0853558bea66',
     tailHex: '5d5b83c408c3',
     tsSymbol: 'ACT3Q2_OnNpcSpeechComplete_6FD09600_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w15b1-113c.ts',
+    kernFile: 'src/server/game/k2-w15b1-113c.ts',
     category: 'vtable_or_struct_table',
   },
   {
@@ -246,7 +246,7 @@ const WAVE21_INDC_SPECS: readonly Wave21VaSpec[] = [
     headHex: '515355568bf18b46',
     tailHex: '5d33c05b59c3',
     tsSymbol: 'ACT3Q5_OnCompellingOrbOperate_6FD0A140_113c',
-    kernFile: 'src/d2kern-113c/game/k2-w15b1-113c.ts',
+    kernFile: 'src/server/game/k2-w15b1-113c.ts',
     category: 'vtable_or_struct_table',
   },
 ]

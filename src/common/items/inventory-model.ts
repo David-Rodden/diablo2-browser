@@ -1,7 +1,7 @@
 /**
  * Pure Inventory & Paperdoll Slot Data Model (`src/common/items/inventory-model.ts`).
  *
- * Shared across `src/common/`, `src/server/`, and `src/client/`.
+ * Shared across `src/common/` and `src/client/`.
  * Zero DOM or Node globals.
  */
 

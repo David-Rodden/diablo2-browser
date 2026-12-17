@@ -40,6 +40,7 @@ import {
 } from '../../common/drlg/level-scripted-monsters-113c.ts'
 import { resolveMonPlacePreset113c } from '../../common/units/monai-113c.ts'
 import { buildLevelViewFromSession, nearRoomIndices, type LevelRoomView, type LevelView } from './level-view.ts'
+import type { LocalDrlgBundleData } from '../../netproto/index.ts'
 import { TileAtlas } from './tile-atlas.ts'
 
 export interface LevelPreloadPlan {
@@ -211,14 +212,21 @@ export class MapWorkerEngine {
   private env: DrlgEnv | null = null
   private ctx: DrlgMapContext | null = null
   private tileAtlas: TileAtlas | null = null
+  private drlgBundleData: LocalDrlgBundleData | null = null
   private session: DrlgActSession | null = null
   private activeAct: number | null = null
   private readonly viewCache = new Map<string, LevelView>()
 
-  initWithEnv(env: DrlgEnv, ctx: DrlgMapContext, tileAtlas?: TileAtlas): void {
+  initWithEnv(
+    env: DrlgEnv,
+    ctx: DrlgMapContext,
+    tileAtlas?: TileAtlas,
+    drlgBundleData?: LocalDrlgBundleData | null,
+  ): void {
     this.env = env
     this.ctx = ctx
     this.tileAtlas = tileAtlas ?? TileAtlas.fromDt1Map(ctx.dt1)
+    this.drlgBundleData = drlgBundleData ?? null
     this.session = null
     this.activeAct = null
     this.viewCache.clear()
@@ -228,9 +236,14 @@ export class MapWorkerEngine {
     manifest: PackedDrlgBundleManifest,
     bundleBytes: Uint8Array,
     catalogIndex: PackedTileCatalogIndex,
+    manifestJson?: string,
   ): void {
     const { env, ctx, tileAtlas } = createEnvFromPackedBundle(manifest, bundleBytes, catalogIndex)
-    this.initWithEnv(env, ctx, tileAtlas)
+    const bundleData: LocalDrlgBundleData = {
+      manifestJson: manifestJson ?? JSON.stringify(manifest),
+      binData: bundleBytes,
+    }
+    this.initWithEnv(env, ctx, tileAtlas, bundleData)
   }
 
   getTileAtlas(): TileAtlas | null {
@@ -239,6 +252,10 @@ export class MapWorkerEngine {
 
   getDrlgEnv(): DrlgEnv | null {
     return this.env
+  }
+
+  getDrlgBundleData(): LocalDrlgBundleData | null {
+    return this.drlgBundleData
   }
 
   /**

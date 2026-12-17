@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import * as w12b1 from '../../../src/d2kern-113c/game/k2-w12b1-113c';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory';
+import * as w12b1 from '../../../src/server/game/k2-w12b1-113c';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory';
 
 function createMem(): SparseMemory113c {
   const m = new SparseMemory113c();

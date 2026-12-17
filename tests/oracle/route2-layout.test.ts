@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
-import { Heap113c } from '../../src/d2kern-113c/mem/heap.ts'
+import { Heap113c } from '../../src/server/mem/heap.ts'
 import {
   D2ActStrc,
   D2ActStrc_SIZE,
@@ -39,11 +39,11 @@ import {
   D2TimerStrc_SIZE,
   D2UnitStrc,
   D2UnitStrc_SIZE,
-} from '../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../src/server/mem/layout.generated.ts'
 import { isOracleToolchainAvailable113c } from '../../tools/oracle/fn-daemon.ts'
 
 /**
- * Route-2 layout gate (`§3.4` / `§3.5`): generated layout in `src/d2kern-113c/mem/layout.generated.ts`
+ * Route-2 layout gate (`§3.4` / `§3.5`): generated layout in `src/server/mem/layout.generated.ts`
  * is checked against both:
  * 1. Raw 1.13c oracle memory (`a1c-memdump-f820.ndjson.gz` at `F801`, `F820`, `F821`), and
  * 2. Live 1.13c Wine memory (`d2host-113c.exe --dump-layout`) covering full `D2GameStrc` (`0x1DF4`),

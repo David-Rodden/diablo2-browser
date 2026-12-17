@@ -1,5 +1,5 @@
 /**
- * Lane E: `D2Game:0x6FC4CBE0` act room loop and its ambient-spawn helpers (`src/d2kern-113c/game/act-rooms-113c.ts`),
+ * Lane E: `D2Game:0x6FC4CBE0` act room loop and its ambient-spawn helpers (`src/server/game/act-rooms-113c.ts`),
  * checked against the control flow of the `D2Game.dll` disassembly on hand-built rooms.
  */
 import { describe, expect, it } from 'vitest'
@@ -9,15 +9,15 @@ import {
   REGPOP_SpawnAmbientPack113c,
   ROOM_TickSeedAndAmbientSpawn113c,
   type ActRoomsCallees113c,
-} from '../../../src/d2kern-113c/game/act-rooms-113c.ts'
-import { D2GAME_IAT_SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { D2LevelsTxt_SIZE } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+} from '../../../src/server/game/act-rooms-113c.ts'
+import { D2GAME_IAT_SGPT_DATATABLES_VA_113C } from '../../../src/server/game/regpop-spawn-113c.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { D2LevelsTxt_SIZE } from '../../../src/server/mem/layout.generated.ts'
 import {
   DATATABLES_LEVELS_COUNT_OFF_113C,
   DATATABLES_LEVELS_TXT_OFF_113C,
   SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/tables/lvl-tbls-113c.ts'
+} from '../../../src/server/tables/lvl-tbls-113c.ts'
 
 function step(lo: number, hi: number): [number, number] {
   const p = BigInt(lo >>> 0) * 0x6ac690c5n + BigInt(hi >>> 0)

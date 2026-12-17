@@ -202,6 +202,9 @@ describe('1.13c Quest Log State Machine, Packet Decoders & Quest Alert (UI 0x11)
     expect(qlog.barbs).toBe(10)
     qlog.apply50([36, 9, 9, 9])
     expect(qlog.den).toBe(3)
+    expect(qlog.barbs).toBe(10)
+    expect(qlog.baalThroneMonsterPending).toBe(true)
+    expect(qlog.baalThroneMonsterArg).toBe(9)
   })
 
   it('builds 1.13c Quest Log pages (0x6facce00) for Den of Evil across active, count, turn-in, and complete states', () => {

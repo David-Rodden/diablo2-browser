@@ -17,8 +17,8 @@ import {
   UNITS_IsRunModeForType113c,
   UNITS_IsShapeshifted113c,
   UNITS_IsWalkModeForType113c,
-} from '../../../src/d2kern-113c/common/unit.ts'
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/unit.ts'
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..')
 const FIXTURE_PATH = path.join(REPO_ROOT, 'tests', 'fixtures', 'oracle', 'k1', 'b026-vectors.ndjson')

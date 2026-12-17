@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
-import * as presetMod from '../../../src/d2kern-113c/common/drlg/preset.ts';
+import * as presetMod from '../../../src/server/common/drlg/preset.ts';
 import {
   DRLGROOM_BuildRoomGridsAndTiles113c,
   DRLGROOM_DecrementNearRoomsStatus113c,
@@ -14,7 +14,7 @@ import {
   DRLGROOM_PropagateRoomStatusIncrement113c,
   DRLGROOM_SetRoomStatus2AndInitIfNear_113c,
   DRLGROOM_SetRoomStatus2IfReady_113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-room.ts';
+} from '../../../src/server/common/drlg/drlg-room.ts';
 import {
   DRLGROOMTILE_AddLinkedWarpTileData113c,
   DRLGROOMTILE_AddTileDataToRoomLink113c,
@@ -27,9 +27,9 @@ import {
   DRLGROOMTILE_PopulateRoomTileGrid113c,
   DRLGROOMTILE_ProcessGridCellTile113c,
   DRLGROOMTILE_UpdateTileData113c,
-} from '../../../src/d2kern-113c/common/drlg/room-tile.ts';
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/drlg/room-tile.ts';
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;
@@ -298,7 +298,9 @@ describe('Lane C I14C-2 real-DLL differential vectors (21 functions)', () => {
       const pNode = m.alloc(0x20);
       const pBlock = m.alloc(0x10);
       const pSeq4Entry = m.alloc(0x30);
-      m.setU32(pSeq4Entry + 0x18, 0);
+      // `D2Common:0x6FDB925E`/`0x6FDB9319` compares `D2CMP.#10045(pEntry)` against
+      // `baseStyle = (dwFlags >>> 8) & 0xff` (= 1, matching `pNode` style=1), not `nLayer` (= 0).
+      m.setU32(pSeq4Entry + 0x18, 1);
       m.setU32(pSeq4Entry + 0x1c, 2);
       m.setU32(pNode + 0x00, 1);
       m.setU32(pNode + 0x04, 4);

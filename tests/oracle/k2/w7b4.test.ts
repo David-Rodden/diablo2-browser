@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers'
 import {
   ACT2Q1_OnRadamentKilled_6FCE7540_113c,
   ACT2Q6_OnDurielKilled_6FCE97D0_113c,
@@ -40,12 +40,12 @@ import {
   PLAYERSAVE_WriteSaveFileBuffer_6FD0C7F0_113c,
   PLRTRADE_RemoveTradeItemToCursorAndResetAccept_6FC91330_113c,
   SUNITDMG_GrantExpToPlayerOrHireling_6FCFE870_113c,
-} from '../../../src/d2kern-113c/game/k2-w7b4-113c'
+} from '../../../src/server/game/k2-w7b4-113c'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
+} from '../../../src/server/game/regpop-spawn-113c'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
 
 function setupTables(m: SparseMemory113c): {
   pDataTables: number

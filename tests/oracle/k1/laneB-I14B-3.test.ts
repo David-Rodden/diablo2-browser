@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import * as drlgGridMod from '../../../src/d2kern-113c/common/drlg/drlg-grid.ts'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import * as drlgRoomMod from '../../../src/d2kern-113c/common/drlg/drlg-room.ts'
-import * as outJungMod from '../../../src/d2kern-113c/common/drlg/out-jung.ts'
-import * as outdoorsMod from '../../../src/d2kern-113c/common/drlg/outdoors.ts'
-import * as presetMod from '../../../src/d2kern-113c/common/drlg/preset.ts'
-import * as envMod from '../../../src/d2kern-113c/common/env.ts'
-import { DRLGROOM_LinkAdjacentWarpRooms113c } from '../../../src/d2kern-113c/common/drlg/drlg-room.ts'
+import * as drlgGridMod from '../../../src/server/common/drlg/drlg-grid.ts'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts'
+import * as drlgRoomMod from '../../../src/server/common/drlg/drlg-room.ts'
+import * as outJungMod from '../../../src/server/common/drlg/out-jung.ts'
+import * as outdoorsMod from '../../../src/server/common/drlg/outdoors.ts'
+import * as presetMod from '../../../src/server/common/drlg/preset.ts'
+import * as envMod from '../../../src/server/common/env.ts'
+import { DRLGROOM_LinkAdjacentWarpRooms113c } from '../../../src/server/common/drlg/drlg-room.ts'
 import {
   DRLGVER_ApplyMazeBorderTiles113c,
   DRLGVER_CollectOutdoorRoomLinks113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-ver.ts'
+} from '../../../src/server/common/drlg/drlg-ver.ts'
 import {
   DRLGOUTDOORS_BuildOutdoorRoomExList113c,
   DRLGOUTDOORS_BuildOutdoorSubstContext113c,
@@ -18,21 +18,21 @@ import {
   DRLGOUTDOORS_PlaceClosestOutdoorPresetToRect113c,
   DRLGOUTDOORS_PlaceRandomOutdoorPresetNearSeed113c,
   DRLGOUTDOORS_PlaceRandomOutdoorShrineOrSpecial113c,
-} from '../../../src/d2kern-113c/common/drlg/outdoors.ts'
+} from '../../../src/server/common/drlg/outdoors.ts'
 import {
   DRLGOUTWILD_BuildOutdoorPathsAndEnv113c,
   DRLGOUTWILD_ResolveOutdoorRoomBridgeTargets113c,
-} from '../../../src/d2kern-113c/common/drlg/room-tile.ts'
+} from '../../../src/server/common/drlg/room-tile.ts'
 import {
   DUNGEON_FindFreeSpawnPositionInLevel113c,
   DUNGEON_FindLevelSpawnRoom113c,
   DUNGEON_FindRoomBySubtileCoords113c,
   DUNGEON_FindWarpPortalUnitInTargetLevel113c,
-} from '../../../src/d2kern-113c/common/dungeon.ts'
+} from '../../../src/server/common/dungeon.ts'
 import {
   DRLGOUTANIM_BuildAct5Outdoors113c,
   DRLGOUTANIM_BuildAct5PresetContext113c,
-} from '../../../src/d2kern-113c/tables/anim-tbls-113c.ts'
+} from '../../../src/server/tables/anim-tbls-113c.ts'
 import {
   ADDR_ACT,
   ADDR_DRLG,

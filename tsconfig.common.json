@@ -13,10 +13,10 @@
   "exclude": [
     "src/client",
     "src/client/**",
-    "src/d2kern-113c",
-    "src/d2kern-113c/**",
     "src/server",
     "src/server/**",
+    "src/server-host",
+    "src/server-host/**",
     "src/baker",
     "src/baker/**",
     "src/netproto",

@@ -16,6 +16,7 @@ describe('S2C 0xAB unit life (1.13c)', () => {
       charLevel: 10,
       partyId: 0xffff,
     })
+    world.apply({ type: 'UnitAssign', unit: { unitType: 0, id: 7, classId: 1, name: 'Ally', x: 5002, y: 5000 } })
     world.apply({ type: 'UnitAssign', unit: { unitType: 1, id: 7, classId: 5, x: 5000, y: 5000, lifePct: 128 } })
     const ev = decodeD2gsS2cPacket(new Uint8Array([0xab, 0x00, 0x07, 0x00, 0x00, 0x00, 0x40]))
     world.apply(ev)

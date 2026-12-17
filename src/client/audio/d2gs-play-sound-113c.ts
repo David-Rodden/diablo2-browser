@@ -12,8 +12,7 @@
  */
 
 import type { UnitRef, UnitTypeName } from '../../netproto/index.ts'
-import { SKILLS_BY_ID } from '../../common/data/skills-catalog.ts'
-import { getSoundIdByName113c } from '../../common/audio/sounds-113c.ts'
+import { SKILL_SOUNDS_113C } from '../../common/audio/skill-sounds-113c.ts'
 import { resolveNpcGreetingSoundId113c } from '../../common/audio/npc-speech-113c.ts'
 import { resolveUnitMonSoundRow113c } from '../../common/audio/mon-sounds-113c.ts'
 import { QUEST_LOG_DESCRIPTORS, questLogRowIndex } from '../world/quest-log-state.ts'
@@ -39,6 +38,7 @@ export interface WorldSoundRequest {
     | 'unit-loop-start'
     | 'unit-loop-stop'
     | 'unit-sound-stop'
+    | 'unit-sounds-detach'
     | string
     | undefined
   readonly soundId?: number | undefined
@@ -62,8 +62,16 @@ export interface WorldSoundRequest {
   readonly x?: number | undefined
   readonly y?: number | undefined
   readonly delayTicks?: number | undefined
+  readonly stingerDelayTicks?: number | undefined
+  readonly stingerDurationTicks?: number | undefined
+  readonly muteBgmDurationTicks?: number | undefined
+  readonly resumeBlock?: boolean | undefined
+  readonly deferTowerSpeech?: boolean | undefined
+  readonly a2?: number | undefined
+  readonly cjkSubtitleCode?: number | undefined
   readonly volume?: number | undefined
   readonly volumeOverride?: number | undefined
+  readonly forceStop?: boolean | undefined
 }
 
 /**
@@ -185,6 +193,31 @@ export const PLAYER_SOUND_TABLE_0x6FBA7694: readonly PlayerSoundClassEntry113c[]
   },
 ]
 
+export interface QuestStingerSchedule113c {
+  readonly stingerSoundId: number
+  readonly stingerDelayTicks: number
+  readonly stingerDurationTicks: number
+  readonly speechDelayTicks: number
+  readonly resumeBlock: boolean
+}
+
+/**
+ * `D2Client.dll 0x6FAD3200 -> 0x6FAF5570` timed stinger & speech scheduling table for `0x2C` quest codes
+ * (verified against `D2Client.dll 0x6FAD32A9..0x6FAD347A`).
+ */
+export const QUEST_STINGER_SCHEDULE_0x6FAF5570: Readonly<Record<number, QuestStingerSchedule113c>> = {
+  33: { stingerSoundId: 4685, stingerDelayTicks: 0, stingerDurationTicks: 475, speechDelayTicks: 425, resumeBlock: false },
+  34: { stingerSoundId: 4686, stingerDelayTicks: 475, stingerDurationTicks: 800, speechDelayTicks: 525, resumeBlock: true },
+  35: { stingerSoundId: 4688, stingerDelayTicks: 0, stingerDurationTicks: 300, speechDelayTicks: 250, resumeBlock: true },
+  50: { stingerSoundId: 4693, stingerDelayTicks: 475, stingerDurationTicks: 1100, speechDelayTicks: 525, resumeBlock: true },
+  52: { stingerSoundId: 4694, stingerDelayTicks: 0, stingerDurationTicks: 425, speechDelayTicks: 375, resumeBlock: true },
+  66: { stingerSoundId: 4692, stingerDelayTicks: 0, stingerDurationTicks: 425, speechDelayTicks: 375, resumeBlock: false },
+  75: { stingerSoundId: 4695, stingerDelayTicks: 0, stingerDurationTicks: 475, speechDelayTicks: 325, resumeBlock: false },
+  80: { stingerSoundId: 4698, stingerDelayTicks: 0, stingerDurationTicks: 500, speechDelayTicks: 475, resumeBlock: true },
+  82: { stingerSoundId: 4697, stingerDelayTicks: 0, stingerDurationTicks: 550, speechDelayTicks: 400, resumeBlock: true },
+  83: { stingerSoundId: 4696, stingerDelayTicks: 0, stingerDurationTicks: 525, speechDelayTicks: 425, resumeBlock: true },
+}
+
 /**
  * Quest completion `0x2C` codes (`33..83`) that also trigger a quest music stinger via `0x6faf5570`.
  */
@@ -299,6 +332,7 @@ export interface PlaySoundUnitContext113c {
   readonly modifierListSkillId?: number | undefined
   readonly hasSkill?: ((skillId: number) => boolean) | undefined
   readonly isUnique?: boolean | undefined
+  readonly isMinion?: boolean | undefined
   readonly isChampion?: boolean | undefined
   readonly isSuperUnique?: boolean | undefined
   readonly superUniqueId?: number | undefined
@@ -353,9 +387,7 @@ export function resolve0x2CPlaySound113c(
       const skillId = unit.modifierListSkillId ?? 0
       if (skillId <= 0) return null
       if (unit.hasSkill && !unit.hasSkill(skillId)) return null
-      const skillRow = SKILLS_BY_ID[skillId]
-      const stSoundName = (skillRow as { readonly stsound?: string } | undefined)?.stsound
-      const stSoundId = stSoundName ? (getSoundIdByName113c(stSoundName) ?? 0) : 0
+      const stSoundId = SKILL_SOUNDS_113C[skillId]?.stsound ?? 0
       if (stSoundId <= 0) return null
       return {
         soundId: stSoundId,
@@ -431,7 +463,7 @@ export function resolve0x2CPlaySound113c(
     }
 
     case 18: {
-      // 0x6fad4171 -> 0x6fb4cce0: Town NPC Greeting (0x6fb8f0dc..0x6fb8f37c, Stream=1 NPC speech)
+      // 0x6fad4171..0x6fad4189 -> 0x6fb4cce0: Town NPC Greeting attached to gpPlayer with a2 = 1.
       const greetingId =
         resolveNpcGreetingSoundId113c(
           unit.classId,
@@ -440,20 +472,24 @@ export function resolve0x2CPlaySound113c(
         NPC_GREETING_BY_CLASS_ID_113C[unit.classId] ||
         0
       if (greetingId <= 0) return null
+      const playerRef: UnitRef =
+        worldCtx.localPlayerId > 0 ? { unitType: 'player', id: worldCtx.localPlayerId } : unitRef
       return {
         speechSoundId: greetingId,
         eventCode: code,
-        unit: unitRef,
-        x: unit.x,
-        y: unit.y,
+        unit: playerRef,
+        x: worldCtx.localPlayerId > 0 ? worldCtx.localPlayerX : unit.x,
+        y: worldCtx.localPlayerId > 0 ? worldCtx.localPlayerY : unit.y,
+        a2: 1,
       }
     }
 
     case 84: {
-      // 0x6fad400f: Hireling "Thank you" (271 roguehire -> 4615, else 4625)
+      // 0x6fad400f: Hireling "Thank you" (271 roguehire -> 4615, else 4625) + 0x6FB2C270 CJK subtitle hook
       return {
         speechSoundId: unit.classId === 271 ? 4615 : 4625,
         eventCode: code,
+        cjkSubtitleCode: code,
         unit: unitRef,
         x: unit.x,
         y: unit.y,
@@ -461,10 +497,11 @@ export function resolve0x2CPlaySound113c(
     }
 
     case 85: {
-      // 0x6fad4058: Hireling "Can't use ever" (271 roguehire -> 4612, else 4616)
+      // 0x6fad4058: Hireling "Can't use ever" (271 roguehire -> 4612, else 4616) + 0x6FB2C270 CJK subtitle hook
       return {
         speechSoundId: unit.classId === 271 ? 4612 : 4616,
         eventCode: code,
+        cjkSubtitleCode: code,
         unit: unitRef,
         x: unit.x,
         y: unit.y,
@@ -472,10 +509,11 @@ export function resolve0x2CPlaySound113c(
     }
 
     case 86: {
-      // 0x6fad4089: Hireling "Can't use yet" (271 roguehire -> 4613, else 4619)
+      // 0x6fad4089: Hireling "Can't use yet" (271 roguehire -> 4613, else 4619) + 0x6FB2C270 CJK subtitle hook
       return {
         speechSoundId: unit.classId === 271 ? 4613 : 4619,
         eventCode: code,
+        cjkSubtitleCode: code,
         unit: unitRef,
         x: unit.x,
         y: unit.y,
@@ -483,10 +521,11 @@ export function resolve0x2CPlaySound113c(
     }
 
     case 87: {
-      // 0x6fad40bd: Hireling "Good use" (271 roguehire -> 4614, else 4622)
+      // 0x6fad40bd: Hireling "Good use" (271 roguehire -> 4614, else 4622) + 0x6FB2C270 CJK subtitle hook
       return {
         speechSoundId: unit.classId === 271 ? 4614 : 4622,
         eventCode: code,
+        cjkSubtitleCode: code,
         unit: unitRef,
         x: unit.x,
         y: unit.y,
@@ -543,7 +582,8 @@ export function resolve0x2CPlaySound113c(
     return null
   }
   // 0x6fad3245: Dead local player guard (mode == 17 PLRMODE_DEAD)
-  if (unit.isLocalPlayer && unit.mode === 17) {
+  const isLocal = unit.isLocalPlayer ?? (worldCtx.localPlayerId > 0 && unit.id === worldCtx.localPlayerId)
+  if (isLocal && unit.mode === 17) {
     return null
   }
 
@@ -606,15 +646,46 @@ export function resolve0x2CPlaySound113c(
     }
   }
 
-  // Codes 33..83 (0x6fad3297..0x6fad34a6): per-class quest monologues (+ quest music stingers)
+  // Codes 33..83 (0x6fad3297..0x6fad34a6): per-class quest monologues (+ quest music stingers via 0x6FAF5570)
   if (code >= 33 && code <= 83) {
     const speechSoundId = cls.questBase + (code - 33)
+    if (code === 37) {
+      // 0x6FAD3200 code 0x25 (Forgotten Tower): silences BGM (dur=0x5DC=1500t, resumeBlock=0) and defers speech for code 92!
+      return {
+        speechSoundId,
+        eventCode: code,
+        cjkSubtitleCode: code,
+        muteBgmDurationTicks: 1500,
+        resumeBlock: false,
+        deferTowerSpeech: true,
+        unit: unitRef,
+        x: unit.x,
+        y: unit.y,
+      }
+    }
+    const sched = QUEST_STINGER_SCHEDULE_0x6FAF5570[code]
+    if (sched !== undefined) {
+      return {
+        speechSoundId,
+        stingerSoundId: sched.stingerSoundId,
+        stingerDelayTicks: sched.stingerDelayTicks,
+        stingerDurationTicks: sched.stingerDurationTicks,
+        delayTicks: sched.speechDelayTicks,
+        resumeBlock: sched.resumeBlock,
+        eventCode: code,
+        cjkSubtitleCode: code,
+        unit: unitRef,
+        x: unit.x,
+        y: unit.y,
+      }
+    }
     const stingerSoundId = QUEST_STINGER_BY_0x2C_CODE_113C[code]
     const delayTicks = QUEST_VOICE_DELAY12_CODES.has(code) ? 12 : undefined
     return {
       speechSoundId,
       ...(stingerSoundId !== undefined ? { stingerSoundId } : {}),
       eventCode: code,
+      cjkSubtitleCode: code,
       unit: unitRef,
       x: unit.x,
       y: unit.y,
@@ -647,7 +718,20 @@ export function resolve0x2CPlaySound113c(
  *   - `0x80` (Thorns): `2390` (`0x956`, `paladin_thorns_hit`)
  *   - `0xB0` (Goo): `391` (`0x187`, `impact_goo_1`)
  */
-export function resolveHitClassSoundIds113c(hitClass: number): readonly number[] {
+export interface HitClassSoundOptions113c {
+  /** MonStats2 `CRITTER` flag (`0x6FAD282D`: suppresses all hit-class impact sounds). */
+  readonly isCritter?: boolean | undefined
+  /** Effective unit mode (`0` = DT suppresses Cold `0x30` & Poison `0x50` layers when `baseSound !== 0`). */
+  readonly mode?: number | undefined
+  /** Effective unit type (`0`/`'player'` or `1`/`'monster'`). */
+  readonly unitType?: number | string | undefined
+}
+
+export function resolveHitClassSoundIds113c(
+  hitClass: number,
+  opts?: HitClassSoundOptions113c,
+): readonly number[] {
+  if (opts?.isCritter) return []
   const h = (hitClass | 0) & 0xff
   if (h === 0) return []
   const baseNibble = h & 0x0f
@@ -684,6 +768,14 @@ export function resolveHitClassSoundIds113c(hitClass: number): readonly number[]
       break
   }
 
+  const isDeathPlrOrMon =
+    opts?.mode === 0 &&
+    (opts.unitType === undefined ||
+      opts.unitType === 0 ||
+      opts.unitType === 1 ||
+      opts.unitType === 'player' ||
+      opts.unitType === 'monster')
+
   let elemSound = 0
   switch (elemNibble) {
     case 0x10:
@@ -693,13 +785,15 @@ export function resolveHitClassSoundIds113c(hitClass: number): readonly number[]
       elemSound = baseSound !== 0 ? 356 : 353 // 0x164 impact_fire_layer_1 : 0x161 impact_fire_1
       break
     case 0x30:
-      elemSound = baseSound !== 0 ? 362 : 359 // 0x16a impact_cold_layer_1 : 0x167 impact_cold_1
+      // 0x6FAD28BB..0x6FAD28E3: suppress Cold layer (362) on mode == 0 (DT) when baseSound != 0.
+      elemSound = baseSound !== 0 ? (isDeathPlrOrMon ? 0 : 362) : 359
       break
     case 0x40:
       elemSound = baseSound !== 0 ? 372 : 368 // 0x174 impact_lightning_layer_1 : 0x170 impact_lightning_1
       break
     case 0x50:
-      elemSound = 376 // 0x178 impact_poison_1
+      // 0x6FAD2905..0x6FAD2919: suppress Poison layer (376) on mode == 0 (DT) when baseSound != 0.
+      elemSound = baseSound !== 0 && isDeathPlrOrMon ? 0 : 376
       break
     case 0x60:
       elemSound = 382 // 0x17e impact_stun_1
@@ -726,12 +820,16 @@ export function resolveHitClassSoundIds113c(hitClass: number): readonly number[]
 
 /**
  * Resolve shield / weapon block sound ID (`Sounds.txt` row) from `hitClass` byte
- * (`D2Client.dll` `0x6fad21c0` `UNIT_ResolveBlockSound`, called from `0x6fad2d60`).
- * - `base = 0x0A..0x0B` (Bow / Crossbow): `401` (`0x191`, `block_arrow_1`)
- * - `base = 0x01..0x09` (or default `0x00`): `398` (`0x18e`, `block_weapon_1`)
+ * (`D2Client.dll` `0x6fad21c0` `UNIT_ResolveBlockSound`, called from `0x6fad2d60`):
+ * - `base = 0x01..0x09`: `398` (`0x18e`, `block_weapon_1`)
+ * - `base = 0x0A..0x0B`: `401` (`0x191`, `block_arrow_1`)
+ * - `base = 0x00` or `0x0C..0x0F`: `0` (`dec ecx; cmp ecx, 0xA; ja ret_zero`)
  */
 export function resolveBlockSoundId113c(hitClass: number): number {
   const baseNibble = (hitClass | 0) & 0x0f
+  if (baseNibble === 0 || baseNibble >= 0x0c) {
+    return 0
+  }
   if (baseNibble === 0x0a || baseNibble === 0x0b) {
     return 401 // 0x191 block_arrow_1
   }
@@ -838,11 +936,31 @@ export function isAreaSpeechQuestActive113c(
   return true
 }
 
+/**
+ * `D2Client.dll 0x6fad2c3b..0x6fad2c6a`: rolls monster flee sound delay (`6 + (lcg % 3)` in `6..8` ticks)
+ * using the 1.13c 64-bit LCG (`mul 0x6ac690c5; add hi`) on the local player's seed.
+ */
+export function rollMonsterFleeDelayTicks113c(seed: { lo: number; hi: number }): number {
+  const prod = BigInt(seed.lo >>> 0) * 0x6ac690c5n + BigInt(seed.hi >>> 0)
+  const nextLo = Number(prod & 0xffffffffn) >>> 0
+  const nextHi = Number((prod >> 32n) & 0xffffffffn) >>> 0
+  seed.lo = nextLo
+  seed.hi = nextHi
+  return 6 + (nextLo % 3)
+}
+
 export interface AreaEntrySpeechContext113c extends AreaSpeechQuestState113c {
   readonly charClass?: number | undefined
   readonly unitId?: number | undefined
   readonly x?: number | undefined
   readonly y?: number | undefined
+  readonly mode?: number | undefined
+  /**
+   * Local player's last combat/sound tick `[player+0x7C]` (0x6fad3efc: `nowTick - [ebx+0x7C] > 0x3E`).
+   * Stamped by combat/getHit/block/flee/speech sounds (0x6fad2070, 0x6fad2d81, 0x6fad37ba, 0x6fad4306).
+   */
+  readonly playerLastSoundTick?: number | undefined
+  /** Deprecated alias for `playerLastSoundTick`. */
   readonly playerSpawnTick?: number | undefined
   readonly isSpeechPlaying?: boolean | (() => boolean) | undefined
 }
@@ -863,7 +981,7 @@ export class AreaEntrySpeechController113c {
   private currentLevelId = 0 // [0x6fbcc34c]
   private lastMusicTickLevelId = 0 // [0x6fbcc374]
   private roomStampTick = 0 // [0x6fbcc340]
-  private playerSpawnTick = 0 // [player+0x7c]
+  private playerLastSoundTick = 0 // [player+0x7c] last combat/sound tick
   private lastGameTick = 0
   private getContextFn: (() => AreaEntrySpeechContext113c) | undefined
   private readonly isSpeechPlayingFn: (() => boolean) | undefined
@@ -879,22 +997,32 @@ export class AreaEntrySpeechController113c {
     this.getContextFn = provider
   }
 
-  reset(playerSpawnTick = 0): void {
+  reset(playerLastSoundTick = 0): void {
     this.visitedLevels.fill(0)
     this.lastCheckedLevelId = 0
     this.currentLevelId = 0
     this.lastMusicTickLevelId = 0
     this.roomStampTick = 0
-    this.playerSpawnTick = Math.max(0, Math.trunc(playerSpawnTick))
+    this.playerLastSoundTick = Math.max(0, Math.trunc(playerLastSoundTick))
     this.lastGameTick = 0
   }
 
-  setPlayerSpawnTick(tick: number): void {
-    this.playerSpawnTick = Math.max(0, Math.trunc(tick))
+  setPlayerLastSoundTick(tick: number): void {
+    this.playerLastSoundTick = Math.max(0, Math.trunc(tick))
   }
 
+  getPlayerLastSoundTick(): number {
+    return this.playerLastSoundTick
+  }
+
+  /** Alias for {@link setPlayerLastSoundTick}. */
+  setPlayerSpawnTick(tick: number): void {
+    this.setPlayerLastSoundTick(tick)
+  }
+
+  /** Alias for {@link getPlayerLastSoundTick}. */
   getPlayerSpawnTick(): number {
-    return this.playerSpawnTick
+    return this.getPlayerLastSoundTick()
   }
 
   getCurrentLevelId(): number {
@@ -969,8 +1097,9 @@ export class AreaEntrySpeechController113c {
       return null
     }
 
-    const spawnTick = ctx?.playerSpawnTick ?? this.playerSpawnTick
-    if (((gameTick - spawnTick) >>> 0) <= AREA_SPEECH_PLAYER_SPAWN_DELAY_TICKS_113C) {
+    const lastSoundTick =
+      ctx?.playerLastSoundTick ?? ctx?.playerSpawnTick ?? this.playerLastSoundTick
+    if (((gameTick - lastSoundTick) >>> 0) <= AREA_SPEECH_PLAYER_SPAWN_DELAY_TICKS_113C) {
       return null
     }
 
@@ -992,6 +1121,7 @@ export class AreaEntrySpeechController113c {
       classId: charClass,
       x,
       y,
+      ...(ctx?.mode !== undefined ? { mode: ctx.mode } : {}),
       isLocalPlayer: true,
     }
     const resolved = resolve0x2CPlaySound113c(matched.voiceSlot, playerUnit, {

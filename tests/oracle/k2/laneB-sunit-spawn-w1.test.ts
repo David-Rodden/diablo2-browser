@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { QUESTRECORD_AllocRecord113c, QUESTRECORD_SetQuestState113c } from '../../../src/d2kern-113c/common/quest-record.ts'
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import * as laneBExports from '../../../src/d2kern-113c/game/k2-sunit-spawn-w1-113c.ts'
+import { QUESTRECORD_AllocRecord113c, QUESTRECORD_SetQuestState113c } from '../../../src/server/common/quest-record.ts'
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts'
+import * as laneBExports from '../../../src/server/game/k2-sunit-spawn-w1-113c.ts'
 import {
   ACT3Q0_ActiveFilter113c,
   ACT3Q0_MarkWandererSeenCallback113c,
@@ -50,9 +50,9 @@ import {
   SKILLS_SrvSt18_ReturnOne113c,
   SUNIT_CanTargetOwnPetWithSkill113c,
   SUNIT_GetOwnerUnit113c,
-} from '../../../src/d2kern-113c/game/k2-sunit-spawn-w1-113c.ts'
-import { D2MonLvlTxt_SIZE } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/k2-sunit-spawn-w1-113c.ts'
+import { D2MonLvlTxt_SIZE } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 interface TestWorld {
   m: SparseMemory113c

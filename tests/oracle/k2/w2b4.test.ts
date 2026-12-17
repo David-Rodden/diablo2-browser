@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { STATES_CheckState113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import * as w2b4Exports from '../../../src/d2kern-113c/game/k2-w2b4-113c.ts'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts'
+import { STATES_CheckState113c } from '../../../src/server/common/statlist.ts'
+import * as w2b4Exports from '../../../src/server/game/k2-w2b4-113c.ts'
 import {
   CLIENT_RemoveClientFromAdjacentRooms_6FCBD550_113c,
   D2GAME_ITEM_CLEAR_CMD_FLAGS_ARRAY_VA_113C,
@@ -53,8 +53,8 @@ import {
   STATES_ClearGfxStateFlagCallback_6FCB0F00_113c,
   VECTOR_NormalizePerpendicularToMaxSq3_6FCBE450_113c,
   VECTOR_ScaleUpBelowSq4AndSq16_6FCBE490_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b4-113c.ts'
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/k2-w2b4-113c.ts'
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   D2ActiveRoomStrc,
   D2ActiveRoomStrc_SIZE,
@@ -79,8 +79,8 @@ import {
   D2StatListExStrc_SIZE,
   D2StatListStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function createKernelMem(): { m: SparseMemory113c; pDataTables: number } {
   const m = new SparseMemory113c()
@@ -755,7 +755,8 @@ describe('[K2] Wave 2 Batch 4 (w2b4: 0x6FCABF80..0x6FCBE490)', () => {
     // 4. SKILLS_DispatchSrvDoFunc_6FCBE420_113c
     expect(SKILLS_DispatchSrvDoFunc_6FCBE420_113c(m, -1, 0, 0, 0, 0)).toBe(-1)
     expect(SKILLS_DispatchSrvDoFunc_6FCBE420_113c(m, 0xbf, 0, 0, 0, 0)).toBe(0xbf)
-    expect(SKILLS_DispatchSrvDoFunc_6FCBE420_113c(m, 5, 0, 0, 0, 0)).toBe(0)
+    expect(SKILLS_DispatchSrvDoFunc_6FCBE420_113c(m, 0, 0, 0, 0, 0)).toBe(0)
+    expect(SKILLS_DispatchSrvDoFunc_6FCBE420_113c(m, 5, 0, 0, 0, 0)).toBe(0x6fcc2a40)
     m.setU32(D2GAME_SRVDOFUNC_TABLE_VA_113C + 5 * 4, 0x6fcb1234)
     expect(
       SKILLS_DispatchSrvDoFunc_6FCBE420_113c(m, 5, 0x100, 0x200, 3, 4, {

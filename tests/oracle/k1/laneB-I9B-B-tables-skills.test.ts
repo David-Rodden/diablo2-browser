@@ -12,21 +12,21 @@ import {
   SKILLS_IsSelectableCorpse11157_113c,
   SKILLS_IsSelectableCorpseWithFlag12_113c,
   SKILLS_IsSelectableCorpseWithVelocity113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/skills.ts'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   ANIMDATA_FindRecordByCode113c,
   ANIMDATA_GetAnimDataInfo113c,
-} from '../../../src/d2kern-113c/tables/anim-tbls-113c.ts'
-import { PLAYER_SetPlayerData150ParamsExport113c } from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
+} from '../../../src/server/tables/anim-tbls-113c.ts'
+import { PLAYER_SetPlayerData150ParamsExport113c } from '../../../src/server/tables/datatbls-113c.ts'
 import {
   DRLGROOM_RefreshStatusFromCounts113c,
   DRLGROOM_RefreshStatusFromCountsA113c,
   DRLGROOM_RefreshStatusFromCountsB113c,
   DRLGROOM_RefreshStatusFromCountsEax113c,
   DRLGROOM_SetStatusLink0Fastcall113c,
-} from '../../../src/d2kern-113c/tables/missile-tbls-113c.ts'
+} from '../../../src/server/tables/missile-tbls-113c.ts'
 
 interface VectorRecord {
   va: string

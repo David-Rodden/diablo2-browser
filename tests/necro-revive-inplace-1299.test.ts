@@ -48,8 +48,9 @@ describe('Issue #1299: Necromancer Revive (#95) In-Place Corpse Resurrection (0x
       ownerId: 1,
     } as any)
 
-    // Pet in _pets must not be initialized with lifePct: 0
-    expect(world.pets.get(88)?.lifePct).toBe(128)
+    // Pet in _pets is initialized to 0x64 (100, percent scale) per D2Client.dll 0x6FAD18C0 (never 0)
+    expect(world.pets.get(88)?.lifePct).toBe(100)
+    expect(world.pets.get(88)?.lifePctScale).toBe(100)
     expect(world.pets.get(88)?.isDead).toBe(false)
 
     // S2C 0x6d (UnitMove stop with npc payload opcode 0x6d, lifeByte=128) arrives for the same unitId 88

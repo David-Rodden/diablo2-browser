@@ -1,8 +1,9 @@
+import { registerTriggeredSkillSrvDoDispatcher113c } from '../../../src/server/game/triggered-skill-dispatch-113c.ts'
 import { describe, expect, it } from 'vitest'
 import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   SKILLS_AddSkillToUnit113c,
   SKILLS_AllocSkillList113c,
@@ -12,7 +13,7 @@ import {
   SKILLS_SetRightSkill113c,
   SKILLS_SetSkillLevelOnUnit113c,
   SGPT_EXPERIENCE_TXT_PTR_VA_113C,
-} from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/skills.ts'
 import {
   STATES_CheckState113c,
   STATLIST_AllocList113c,
@@ -25,7 +26,7 @@ import {
   STATLIST_SetStat113c,
   STATLIST_SetState113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   AURAS_ApplyRadialStatBuffCallback113c,
   AURA_CheckCircleIntersectsRoom113c,
@@ -60,17 +61,17 @@ import {
   SrvDoFunc_065_AuraRadialStatBuff113c,
   UNITEVENT_RegisterTimerOrItemEventNode113c,
   UNIT_QueueSkillCastNotify99_113c,
-} from '../../../src/d2kern-113c/game/k2-gap-itemdef-113c.ts'
+} from '../../../src/server/game/k2-gap-itemdef-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   EVENT_InitTimerQueue113c,
   EVENT_SetEventFull113c,
-} from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import { D2MonLvlTxt_SIZE } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/timer-wheel.ts'
+import { D2MonLvlTxt_SIZE } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   SGPT_GEMS_TXT_COUNT_VA,
   SGPT_GEMS_TXT_PTR_VA,
@@ -78,7 +79,7 @@ import {
   SGPT_ITEMS_TXT_PTR_VA,
   SGPT_QUALITYITEMS_TXT_COUNT_VA,
   SGPT_QUALITYITEMS_TXT_PTR_VA,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
 import { collectImportGraph, legacyReachable } from '../../../tools/oracle/kern-replay/import-graph.ts'
 import { REPO_ROOT_113C } from '../../../tools/oracle/kern-replay/replay-113c.ts'
 
@@ -144,6 +145,7 @@ function createItemDefTestEnv(): TestEnv {
   const pSkillsTxt = m.alloc(nSkills * 0x23c)
   for (let i = 0; i < nSkills; i++) {
     m.setU16(pSkillsTxt + i * 0x23c, i)
+    m.setU16(pSkillsTxt + i * 0x23c + 0x46, 0xffff) // wSrvMissile = -1 (none), matching compiled Skills.bin
     m.setU32(pSkillsTxt + i * 0x23c + 0x170, 0xffffffff)
   }
   m.setU32(pDataTables + 0xb98, pSkillsTxt)
@@ -322,7 +324,7 @@ function allocTestRoom(
 
 describe('Lane K2-F: p52-item-defense 32 Dynamic-Gap D2Game.dll VAs (8,978 B)', () => {
   it('maintains 100% d2kern-113c import-graph purity with zero legacy edges', () => {
-    const entry = 'src/d2kern-113c/game/k2-gap-itemdef-113c.ts'
+    const entry = 'src/server/game/k2-gap-itemdef-113c.ts'
     const graph = collectImportGraph(REPO_ROOT_113C, [entry])
     expect(legacyReachable(graph, [entry])).toEqual([])
   })
@@ -650,11 +652,13 @@ describe('Lane K2-F: p52-item-defense 32 Dynamic-Gap D2Game.dll VAs (8,978 B)', 
 
     // 3. 0x6FCCDCE0 -> 0x6FD117E0 -> 0x6FD114F0 -> 0x6FC9A4C0 (100% Chance to Cast Skill #38 Charged Bolt slvl 3)
     const pProcSkillTxt = pSkillsTxt + 38 * 0x23c
-    m.setU16(pProcSkillTxt + 0x0a, 2) // SrvDoFunc
-    m.setU16(pProcSkillTxt + 0x0c, 2)
+    m.setU16(pProcSkillTxt + 0x2e, 2) // wSrvDoFunc (+0x2E per D2Game:0x6FCC1AF9; +0x0A/+0x0C are flag bytes)
     m.setU16(pProcSkillTxt + 0x16a, 2) // wItemEffect != 0 required by 0x6FD114F0
     m.setU8(pProcSkillTxt + 0x120, 1) // target self mode 1
 
+    // This synthetic world cannot run the real srvdofunc 2 body; the step only checks the
+    // 0x6FD114F0 -> 0x6FC9A4C0 plumbing, so run it without the live srvdofunc table dispatcher.
+    registerTriggeredSkillSrvDoDispatcher113c(null)
     const encodedLayer = (38 << 6) | 3
     STATLIST_SetStat113c(m, m.u32(pDefender + 0x5c), 198, 100, encodedLayer)
     expect(STATLIST_GetUnitStatWithLayer113c(m, pDefender, 198, encodedLayer)).toBe(100)

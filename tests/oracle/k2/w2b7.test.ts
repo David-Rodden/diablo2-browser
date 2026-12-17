@@ -1,19 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items.ts'
-import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/d2kern-113c/tables/item-tbls-113c.ts'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts'
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items.ts'
+import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/server/tables/item-tbls-113c.ts'
 import {
   QUESTRECORD_AllocRecord113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
+} from '../../../src/server/common/quest-record.ts'
 import {
   STATES_CheckGfxStateFlag113c,
   STATES_CheckState113c,
   STATES_ToggleGfxStateFlag113c,
   STATLIST_CreateEx113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import * as w2b7Exports from '../../../src/d2kern-113c/game/k2-w2b7-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import * as w2b7Exports from '../../../src/server/game/k2-w2b7-113c.ts'
 import {
   ACT2Q0_ActiveFilter_6FCE2590_113c,
   ACT2Q0_Callback10_RemovePlayerGuidFromDataEx_6FCE4550_113c,
@@ -60,10 +60,10 @@ import {
   PACKET_Srv53_TurnOnWalkToRun_6FCEB450_113c,
   PACKET_Srv54_TurnOffRunToWalk_6FCEB420_113c,
   STATES_ClearGfxStateFlag_6FCEB1A0_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b7-113c.ts'
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { D2ItemsTxt_SIZE, D2LevelsTxt_SIZE } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/k2-w2b7-113c.ts'
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts'
+import { D2ItemsTxt_SIZE, D2LevelsTxt_SIZE } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 interface TestHarness {
   m: SparseMemory113c

@@ -2,24 +2,24 @@ import { describe, expect, it } from 'vitest'
 import {
   D2CommonAssertError,
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   ITEMS_GetItemCell113c,
   ITEMS_GetItemQuality113c,
-} from '../../../src/d2kern-113c/common/items.ts'
+} from '../../../src/server/common/items.ts'
 import {
   PATH_TYPE_FLAGS_6FDE4180,
   PATH_TYPE_STEP_NUMS_6FDE4138,
-} from '../../../src/d2kern-113c/common/path.ts'
-import { SKILLS_SetParam0C113c } from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/path.ts'
+import { SKILLS_SetParam0C113c } from '../../../src/server/common/skills.ts'
 import {
   STATES_CheckState113c,
   STATLIST_CreateEx113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import * as w4b1Exports from '../../../src/d2kern-113c/game/k2-w4b1-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import * as w4b1Exports from '../../../src/server/game/k2-w4b1-113c.ts'
 import {
   AI_ThinkPackIdlePatrol_6FC373D0_113c,
   AI_ThinkPutridDefiler_6FC389E0_113c,
@@ -66,14 +66,14 @@ import {
   SKILLS_SetTargetAndDoNihlathakCorpseExplosion_6FC2C8D0_113c,
   SKILLS_SrvDo_PackLeaderMarkAndFireMissile_6FC2D170_113c,
   STORM_TSListDestroySehWrapper_6FC21F60_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b1-113c.ts'
+} from '../../../src/server/game/k2-w4b1-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import { D2LevelsTxt, D2LevelsTxt_SIZE } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
+import { D2LevelsTxt, D2LevelsTxt_SIZE } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   SGPT_ITEMS_LINKER_PTR_VA,
   SGPT_ITEMS_TXT_COUNT_VA,
@@ -84,7 +84,7 @@ import {
   SGPT_OBJGROUP_TXT_PTR_VA,
   SGPT_QUALITYITEMS_TXT_COUNT_VA,
   SGPT_QUALITYITEMS_TXT_PTR_VA,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
 
 function createW4B1World() {
   const m = new SparseMemory113c()

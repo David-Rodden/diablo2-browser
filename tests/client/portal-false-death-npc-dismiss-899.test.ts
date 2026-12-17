@@ -67,28 +67,30 @@ function build0x0DPacket(params: {
 
 describe('Issue #899 — 1.13c 0x0D PlayerStop rawCode mapping & Byte 12 lifePct guard', () => {
   it('map0x0DCodeToPlrMode maps rawCode 0x00 (walk-to-unit stop) to Neutral (1/5), and only 0x08 -> 0 (DT), 0x09 -> 17 (DD)', () => {
-    // 0x00 = Walk to Target Unit stop (e.g. clicking Town Portal or NPC)
-    expect(map0x0DCodeToPlrMode(0x00, false)).toBe(1)
-    expect(map0x0DCodeToPlrMode(0x00, true)).toBe(5)
+    // 0x00 = Walk to Target Unit (0x6fac9963 -> ebp = TW 6 / WL 2)
+    expect(map0x0DCodeToPlrMode(0x00, false)).toBe(2)
+    expect(map0x0DCodeToPlrMode(0x00, true)).toBe(6)
 
-    // 0x01 = Walk to Location stop, 0x07 = Neutral
-    expect(map0x0DCodeToPlrMode(0x01, false)).toBe(1)
-    expect(map0x0DCodeToPlrMode(0x01, true)).toBe(5)
+    // 0x01 = Walk to Location (0x6fac9939 -> ebp = TW 6 / WL 2), 0x07 = Neutral (0x6fac9c39 -> edi = TN 5 / NU 1)
+    expect(map0x0DCodeToPlrMode(0x01, false)).toBe(2)
+    expect(map0x0DCodeToPlrMode(0x01, true)).toBe(6)
     expect(map0x0DCodeToPlrMode(0x07, false)).toBe(1)
     expect(map0x0DCodeToPlrMode(0x07, true)).toBe(5)
 
-    // Explicit death / dead / hit / block / knockback / skill1 codes
+    // Explicit death / dead / hit / block / knockback / run / skill1 codes (D2Client.dll 0x6fac9830)
     expect(map0x0DCodeToPlrMode(0x08)).toBe(0) // PLRMODE_DEATH (DT)
     expect(map0x0DCodeToPlrMode(0x09)).toBe(17) // PLRMODE_DEAD (DD)
     expect(map0x0DCodeToPlrMode(0x06)).toBe(4) // PLRMODE_GETHIT (GH)
     expect(map0x0DCodeToPlrMode(0x12)).toBe(9) // PLRMODE_BLOCK (BL)
-    expect(map0x0DCodeToPlrMode(0x13)).toBe(19) // PLRMODE_KNOCKBACK (KB)
-    expect(map0x0DCodeToPlrMode(0x14)).toBe(19) // PLRMODE_KNOCKBACK (KB)
-    expect(map0x0DCodeToPlrMode(0x19)).toBe(13) // PLRMODE_SKILL1 (S1)
+    expect(map0x0DCodeToPlrMode(0x13)).toBeUndefined() // Non-FHR damage (0x6fac9a0d never calls SetAnimMode)
+    expect(map0x0DCodeToPlrMode(0x14)).toBe(19) // PLRMODE_KNOCKBACK (KB, 0x6fac9ad4)
+    expect(map0x0DCodeToPlrMode(0x17)).toBe(3) // PLRMODE_RUN (RN, 0x6fac9973)
+    expect(map0x0DCodeToPlrMode(0x18)).toBe(3) // PLRMODE_RUN (RN, 0x6fac99a2)
+    expect(map0x0DCodeToPlrMode(0x19)).toBe(13) // PLRMODE_SKILL1 (S1, 0x6fac9cc6)
 
     // Invalid command codes (such as 0x11 = 17 decimal) must NEVER map to PLRMODE_DEAD (17) or PLRMODE_DEATH (0)
-    expect(map0x0DCodeToPlrMode(0x11, false)).toBe(1)
-    expect(map0x0DCodeToPlrMode(0x11, true)).toBe(5)
+    expect(map0x0DCodeToPlrMode(0x11, false)).toBeUndefined()
+    expect(map0x0DCodeToPlrMode(0x11, true)).toBeUndefined()
 
     // decode0x0DPlayerStop with rawCode = 0x00 and lifePct = 0x00
     const decoded = decode0x0DPlayerStop(
@@ -96,9 +98,11 @@ describe('Issue #899 — 1.13c 0x0D PlayerStop rawCode mapping & Byte 12 lifePct
     )
     expect(decoded).toEqual({
       type: 'UnitMode',
+      source: 0x0d,
       unitType: 0,
       id: 1,
-      mode: 1,
+      rawCmd: 0x00,
+      mode: 2,
       at: { x: 5641, y: 5496 },
       lifePct: 0,
     })
@@ -143,7 +147,7 @@ describe('Issue #899 — 1.13c 0x0D PlayerStop rawCode mapping & Byte 12 lifePct
     expect(session.world.isDead).toBe(false)
     expect(selfUnit.dead).toBe(false)
     expect(selfUnit.lifePct).toBeGreaterThan(0)
-    expect(selfUnit.mode).toBe(5) // TownNeutral in Rogue Encampment (areaId = 1)
+    expect(selfUnit.mode).toBe(6) // TownWalk (0x6fac9939: cmd=0x01 to (5641,5496) from (5640,5495) in areaId=1)
     expect(session.world.party.get(1)?.lifePct).toBe(0)
 
     // Also test rawCode = 0x00 (Walk to Unit stop, e.g. walking to Town Portal) with lifePct = 0x00

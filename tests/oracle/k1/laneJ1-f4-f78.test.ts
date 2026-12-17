@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts';
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts';
 import {
   ACT1Q0_CheckWarrivIntroNpcAlert113c,
   ACT1Q1_CheckDenOfEvilNpcAlert113c,
@@ -35,7 +35,7 @@ import {
   SPLAYER_GetClientActNo113c,
   SUNIT_FindValidNextRoomInAct113c,
   SUNIT_UpdateUnitPositionAndRoom113c,
-} from '../../../src/d2kern-113c/game/town-runtime-gap-113c.ts';
+} from '../../../src/server/game/town-runtime-gap-113c.ts';
 
 function createTestMem(): SparseMemory113c {
   const m = new SparseMemory113c();

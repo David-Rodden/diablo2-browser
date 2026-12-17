@@ -93,7 +93,7 @@ import {
   UNITS_GetY113c,
   UNITS_InitPath113c,
   type EventWheelHooks113c,
-} from '../../src/d2kern-113c/index.ts'
+} from '../../src/server/index.ts'
 import {
   KERN_10K_FIXTURE_PATH,
   KERN_10K_ML_QITEM_STATS,

@@ -17,13 +17,11 @@ import {
   TAINTED_SUN_CONTROL_MISSILE,
 } from './quest-fx-tainted-anya-baal-113c.ts'
 import { d2Rand, LIGHT_SEED_HI, type D2Seed } from '../../common/drlg/light-grid.ts'
-import { getMissileTxtData } from '../../common/skills/missiles-data.ts'
+import { CANONICAL_113C_MISSILES, getMissileTxtData } from '../../common/skills/missiles-data.ts'
 import {
   D2CLIENT_DEATH_BOOM_POINTS,
   D2CLIENT_NOVA_RING_X,
   D2CLIENT_NOVA_RING_Y,
-  DURIEL_MAGGOT_HCIDX,
-  DURIEL_MAGGOT_OFFSETS,
   MON_UMOD,
   calcColdEnchantedDeathNova,
   computeChargedBolt8WayVectors,
@@ -34,13 +32,12 @@ import {
   hasShatterState113c,
   isBaalCloneMonster,
   isBoneFetishMonster,
-  isDurielMonster,
   isFireTowerMonster,
-  isMaggotSmallMonster,
   isPoisonDeadMonster,
   isScarabMonster,
   isSuicideMinionMonster,
-  resolveSuicideExplodeMissileKey,
+  resolveMonsterUModIds,
+  resolveSuicideExplodeMissileKeys,
 } from '../../common/units/monster-death-fx.ts'
 import { ClientUnit } from './client-unit.ts'
 import { applyClientMonsterDeathModeOverlays113c } from './monster-overlays-113c.ts'
@@ -84,7 +81,11 @@ export function triggerMonsterGetHitFxImpl(this: ClientWorldInternal, unit: Clie
   }
   const vectors = computeChargedBolt8WayVectors(16)
   const mlvl = Math.max(1, unit.stats.get(12) || 1)
-  if (!unit.isMinion && hasMonsterUMod(unit, MON_UMOD.LIGHTNING)) {
+  if (
+    !unit.isMinion &&
+    hasMonsterUMod(unit, MON_UMOD.LIGHTNING) &&
+    (unit.monsterData17 === undefined || (unit.monsterData17 & 1) !== 0)
+  ) {
     for (const vec of vectors) {
       this.spawnMissileByKey(
         'lightunique',
@@ -173,12 +174,15 @@ function spawnD2ClientNovaRing(
   velocityMissileKey: string,
   level: number,
 ): void {
-  const ownVel = getMissileTxtData(missileKey).vel
-  const overrideVel = getMissileTxtData(velocityMissileKey).vel
+  const ownData = CANONICAL_113C_MISSILES[missileKey.trim().toLowerCase()]
+  const overrideData = CANONICAL_113C_MISSILES[velocityMissileKey.trim().toLowerCase()]
+  if (!ownData || !overrideData) {
+    return
+  }
+  const ownVel = ownData.vel
+  const overrideVel = overrideData.vel
   if (!(ownVel > 0) || !(overrideVel > 0)) {
-    throw new Error(
-      `nova ring ${missileKey}: Missiles.txt Vel must be > 0 (own ${ownVel}, ${velocityMissileKey} ${overrideVel})`,
-    )
+    return
   }
   const velScale = overrideVel / ownVel
   for (let i = 0; i < D2CLIENT_NOVA_RING_X.length; i++) {
@@ -246,19 +250,56 @@ export function triggerMonsterDeathFxImpl(this: ClientWorldInternal, unit: Clien
     }
   }
 
-  // 2. MonUMod Death Effects (minions excluded per MonUMod.txt exclude=1)
+  // 2. MonUMod Death Effects
+  // D2Client.dll 0x6FAD0C40 / 0x6FAD0D20 / 0x6FAD0E60 / 0x6FAD0FA0:
+  // - umod 9 (FIRE) & umod 31 (CORPSEBOOMDEATH): mode 0 frame 4 via ev2 (`!isMinion`); never on mode-12 dead-spawn!
+  // - umod 40 (PAINWORMDEATH, 0x6FAD0FA0): mode 0 live death regardless of isMinion (discards isUnique arg); never on mode-12!
+  // - umod 18 (COLD): mode 0 frame 4 via ev2 (`!isMinion`); umod 10 (POISON) & umod 42 (NOVADEATH): regardless of isMinion.
   if (!unit.isMinion) {
-    if (hasMonsterUMod(unit, MON_UMOD.FIRE)) {
-      // D2Client 0x6fad0d20 (umod 9, mode 0, event param 4): 5x 0x75 monstercorpseexplode then
-      // 5x 0x52 fireexplosion at (x,y) and the four diagonal neighbours, then sound 0x99a.
-      // No overlay is attached (#1209).
+    if (hasMonsterUMod(unit, MON_UMOD.KILL_MINIONS)) {
+      // MonUMod 15 killminionsdeath (D2Game.dll 0x6fc6fd10) (#1213).
+      for (const m of this._monsters.values()) {
+        if (m.id === unit.id || m.dead) continue
+        if (
+          (m.isMinion || m.ownerId === unit.id) &&
+          Math.hypot(m.x - unit.x, m.y - unit.y) <= 25
+        ) {
+          m.tempSummonExpireTick = this.frameCount + 1
+        }
+      }
+    }
+  }
+
+  // UMod 42 (NOVADEATH) runs on mode 0 regardless of isMinion (0x6FAD0C40 edi==0x2A).
+  if (unit.mode === 0 && hasMonsterUMod(unit, MON_UMOD.NOVADEATH)) {
+    spawnD2ClientNovaRing.call(this, unit, 'nova', 'nova', mlvl)
+    markMonUniqueFired113c(unit, 'ev2:42')
+  }
+
+  // UMod 9 (FIRE), 10 (POISON), 18 (COLD), 31 (CORPSEBOOMDEATH), 40 (PAINWORMDEATH) fire on live mode 0
+  // via ev2 (frame 4 for 9/10/18/31); if the monster has no active NpcMotion frame stepper (synthetic snapshot),
+  // fire immediately for mode 0 (never on mode 12 dead-assigned corpses!).
+  const hasActiveNpcMotion = this.npcMotion.getUnit(unit.id) !== undefined
+  if (unit.mode === 0 && !hasActiveNpcMotion) {
+    if (!unit.isMinion && hasMonsterUMod(unit, MON_UMOD.FIRE)) {
       spawnDeathBoomPoints.call(this, unit, 'monstercorpseexplode')
       spawnDeathBoomPoints.call(this, unit, 'fireexplosion')
       pushCorpseExplodeSound.call(this, unit)
+      markMonUniqueFired113c(unit, 'ev2:9')
     }
-
-    if (unit.mode === 0 && hasMonsterUMod(unit, MON_UMOD.COLD)) {
-      // D2Client 0x6fad0c40 edi==0x12: coldunique (#194) ring with frostnova (#119) Vel (#1211).
+    if (!unit.isMinion && hasMonsterUMod(unit, MON_UMOD.CORPSEBOOMDEATH)) {
+      spawnDeathBoomPoints.call(this, unit, 'fireexplosion')
+      pushCorpseExplodeSound.call(this, unit)
+      markMonUniqueFired113c(unit, 'ev2:31')
+    }
+    if (hasMonsterUMod(unit, MON_UMOD.PAINWORMDEATH)) {
+      for (const key of ['monstercorpseexplode', 'pain worm appear'] as const) {
+        spawnStaticDeathMissile.call(this, unit, key, unit.x, unit.y)
+      }
+      pushCorpseExplodeSound.call(this, unit)
+      markMonUniqueFired113c(unit, 'ev2:40')
+    }
+    if (!unit.isMinion && hasMonsterUMod(unit, MON_UMOD.COLD)) {
       const novaSpec = calcColdEnchantedDeathNova(mlvl)
       spawnD2ClientNovaRing.call(
         this,
@@ -267,36 +308,9 @@ export function triggerMonsterDeathFxImpl(this: ClientWorldInternal, unit: Clien
         novaSpec.velocityMissileKey,
         novaSpec.skillLevel,
       )
+      markMonUniqueFired113c(unit, 'ev2:18')
     }
-
-    if (unit.mode === 0 && hasMonsterUMod(unit, MON_UMOD.NOVADEATH)) {
-      // D2Client 0x6fad0c40 edi==0x2a (umod 42 novadeath, mode 0): 0x5a nova (#90) ring,
-      // velocity from 0x6fabcb5c(0x5a) (#1212).
-      spawnD2ClientNovaRing.call(this, unit, 'nova', 'nova', mlvl)
-    }
-
-    if (hasMonsterUMod(unit, MON_UMOD.CORPSEBOOMDEATH)) {
-      // D2Client 0x6fad0e60 (umod 31 corpseboom, mode 0, event param 4): 5x 0x52 fireexplosion
-      // at (x,y) and the four diagonal neighbours, then sound 0x99a.
-      spawnDeathBoomPoints.call(this, unit, 'fireexplosion')
-      pushCorpseExplodeSound.call(this, unit)
-    }
-
-    if (hasMonsterUMod(unit, MON_UMOD.PAINWORMDEATH)) {
-      // D2Client 0x6fad0fa0 -> 0x6fad0a60 (umod 40): 0x75 monstercorpseexplode + 0x221
-      // 'pain worm appear' (#545) at the unit, then sound 0x99a (#1214).
-      for (const key of ['monstercorpseexplode', 'pain worm appear'] as const) {
-        spawnStaticDeathMissile.call(this, unit, key, unit.x, unit.y)
-      }
-      pushCorpseExplodeSound.call(this, unit)
-    }
-
-    if (
-      unit.mode === 0 &&
-      (hasMonsterUMod(unit, MON_UMOD.POISON) || isPoisonDeadMonster(unit.classId, unit.name))
-    ) {
-      // D2Client 0x6fad0c40 (edi == 0xa, MonUMod 10 poisondead, mode 0): 1x 0x9b corpsepoisoncloud (#155)
-      // at the unit (#1219).
+    if (hasMonsterUMod(unit, MON_UMOD.POISON) || isPoisonDeadMonster(unit.classId, unit.name)) {
       const centerCloud = this.spawnMissileByKey(
         'corpsepoisoncloud',
         unit.x,
@@ -312,43 +326,12 @@ export function triggerMonsterDeathFxImpl(this: ClientWorldInternal, unit: Clien
       )
       centerCloud.vx = 0
       centerCloud.vy = 0
+      markMonUniqueFired113c(unit, 'ev2:10')
     }
+  }
 
-    if (isBoneFetishMonster(unit.classId, unit.name)) {
-      applyBoneFetishDeath.call(this, unit)
-    }
-
-    if (hasMonsterUMod(unit, MON_UMOD.KILL_MINIONS)) {
-      // MonUMod 15 killminionsdeath (D2Game.dll 0x6fc6fd10) (#1213).
-      for (const m of this._monsters.values()) {
-        if (m.id === unit.id || m.dead) continue
-        if (
-          (m.isMinion || m.ownerId === unit.id) &&
-          Math.hypot(m.x - unit.x, m.y - unit.y) <= 25
-        ) {
-          m.tempSummonExpireTick = this.frameCount + 1
-        }
-      }
-    }
-  } else if (isBoneFetishMonster(unit.classId, unit.name)) {
-    // Innate Bone Fetish death explosion applies even to minion Bone Fetishes
+  if (isBoneFetishMonster(unit.classId, unit.name)) {
     applyBoneFetishDeath.call(this, unit)
-  } else if (unit.mode === 0 && isPoisonDeadMonster(unit.classId, unit.name)) {
-    const centerCloud = this.spawnMissileByKey(
-      'corpsepoisoncloud',
-      unit.x,
-      unit.y,
-      unit.x,
-      unit.y,
-      {
-        ownerType: 'monster',
-        ownerId: unit.id,
-        skillLevel: mlvl,
-        maxTicks: getMissileTxtData('corpsepoisoncloud').range,
-      },
-    )
-    centerCloud.vx = 0
-    centerCloud.vy = 0
   }
 
   // MonUMod #20 Scarab (`D2Client.dll` mode 0 / `D2Game.dll` `0x6FC41B00` -> `0x6FC460D0`, #1995):
@@ -377,19 +360,18 @@ export function triggerMonsterDeathFxImpl(this: ClientWorldInternal, unit: Clien
   }
   if (
     unit.mode === 0 &&
-    ((!unit.isMinion && hasMonsterUMod(unit, MON_UMOD.SUICIDEMINION_EXPLODE)) ||
+    (hasMonsterUMod(unit, MON_UMOD.SUICIDEMINION_EXPLODE) ||
       isSuicideMinionMonster(unit.classId, unit.name))
   ) {
-    // D2Client 0x6facffc0 (MonUMod 33 event 2, mode 0): selects suicidefireexplode (#427, aip1==1),
-    // suicideiceexplode (#428, aip1>=2), or suicidecorpseexplode (#426, default) + sound 0x99a (#1218).
+    // D2Client 0x6FACFFC0 (MonUMod 33 event 2, mode 0 frame 4): spawns 427/428 if aip1>=1 AND unconditionally
+    // falls through to also spawn 426 (suicidecorpseexplode). Ignores isMinion and emits NO direct 0x99A sound.
     unit.corpseSuppressed = true
-    const suiKey = resolveSuicideExplodeMissileKey(
-      unit.classId,
-      this.difficulty ?? 0,
-      unit.aip1,
-    )
-    spawnStaticDeathMissile.call(this, unit, suiKey, unit.x, unit.y)
-    pushCorpseExplodeSound.call(this, unit)
+    if (!hasActiveNpcMotion) {
+      for (const suiKey of resolveSuicideExplodeMissileKeys(unit.classId, this.difficulty ?? 0, unit.aip1)) {
+        spawnStaticDeathMissile.call(this, unit, suiKey, unit.x, unit.y)
+      }
+      markMonUniqueFired113c(unit, 'ev2:33')
+    }
   }
   if (isFireTowerMonster(unit.classId, unit.name)) {
     // D2Client 0x6fafe850 (classId 0x1b3 = 435 barricadetower): spawns 0x1a8 'tower death' (#424, Range=1) (#1220).
@@ -403,198 +385,411 @@ export function triggerMonsterDeathFxImpl(this: ClientWorldInternal, unit: Clien
     spawnStaticDeathMissile.call(this, unit, 'baalclonedeath', unit.x, unit.y)
   }
 
-  // 4. Duriel (hcIdx=211) Death: 5x Small Maggots (hcIdx=227) + durieldead_fwd / durieldead_rear
-  if (isDurielMonster(unit.classId, unit.name)) {
-    for (let i = 0; i < DURIEL_MAGGOT_OFFSETS.length; i++) {
-      const off = DURIEL_MAGGOT_OFFSETS[i]!
-      let mx = unit.x + off.dx
-      let my = unit.y + off.dy
-      if (this.isSubTileBlocked(mx, my)) {
-        mx = unit.x
-        my = unit.y
-      }
-      const maggotId = 960000 + ((unit.id * 10 + i) % 30000)
-      const maggot = new ClientUnit({
-        unitType: 'monster',
-        id: maggotId,
-        classId: DURIEL_MAGGOT_HCIDX,
-        name: 'maggot',
-        x: mx,
-        y: my,
-        mode: 1,
-        direction: (i * 12) & 0x3f,
-        lifePct: 128,
-        isMinion: true,
-        ownerType: 'monster',
-        ownerId: unit.id,
-      })
-      this._units.set(maggot.key, maggot)
-      this._monsters.set(maggot.id, maggot)
-      this.npcMotion.spawnMonster({
-        unitId: maggot.id,
-        classId: maggot.classId,
-        x: maggot.x,
-        y: maggot.y,
-        mode: maggot.mode,
-        direction: maggot.direction,
-        lifePct: maggot.lifePct,
-        isDead: false,
-      })
-    }
+  // 4 & 5 & 6. Act Boss & Quest Boss Death FX Controller (D2Client.dll 0x6FAD0FB0 MonUMod 22 event 1):
+  // Gated strictly on MonUMod 22 and mode === 0 (or mode === 14 for Coldworm 284); never replays on dead-assigned
+  // mode-12 corpses, and never fabricates client-side Duriel maggots or client-side minion purges.
+  dispatchMonUniqueQuestComplete0x6FAD0FB0(this, unit)
+}
+
+function hasMonUniqueFired113c(unit: ClientUnit, key: string): boolean {
+  const fired = (unit as any)._monUniqueFiredKeys as Set<string> | undefined
+  return fired !== undefined && fired.has(key)
+}
+
+function markMonUniqueFired113c(unit: ClientUnit, key: string): void {
+  let fired = (unit as any)._monUniqueFiredKeys as Set<string> | undefined
+  if (!fired) {
+    fired = new Set<string>()
+    ;(unit as any)._monUniqueFiredKeys = fired
+  }
+  fired.add(key)
+}
+
+/**
+ * `D2Client.dll 0x6FAD0FB0` (`MonUMod` 22 `questcomplete`, event 1):
+ * Triggers boss death FX controllers strictly when the monster has MonUMod 22 and enters `mode === 0`
+ * (or `mode === 14` `MONMODE_SEQUENCE` for Coldworm the Burrower `classId === 284`).
+ */
+export function dispatchMonUniqueQuestComplete0x6FAD0FB0(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+): boolean {
+  if (unit.unitType !== 'monster') return false
+  if (!hasMonsterUMod(unit, MONUMOD_QUESTCOMPLETE)) return false
+  const isColdworm = unit.classId === 284
+  if (isColdworm ? unit.mode !== 14 : unit.mode !== 0) return false
+  if (hasMonUniqueFired113c(unit, 'ev1:22')) return false
+  markMonUniqueFired113c(unit, 'ev1:22')
+
+  if (unit.classId === COMPELLING_ORB_MONSTER_CLASS) {
+    world.spawnCompellingOrbMist(unit)
+    return true
   }
 
-  // 5. Act Boss & Quest Boss Death FX Controller + Screen Shake + Minion Purge
-  const rawBossSpec = getBossDeathFxSpec(unit.classId, unit.name)
-  // 1.13c Blood Raven (267) / Shenk (overseer1 479) death shows are the MonUMod 22 `questcomplete` event-1 handler
-  // 0x6fad0fb0 (mode 0 only): a plain overseer1 without umod 22 has no show and purges nothing (Issue #1042).
-  const bossSpec =
-    rawBossSpec !== null &&
-    rawBossSpec.requiresQuestCompleteUMod === true &&
-    !(unit.mode === 0 && hasMonsterUMod(unit, MONUMOD_QUESTCOMPLETE))
-      ? null
-      : rawBossSpec
-  if (bossSpec) {
-    const ctrlSeed: D2Seed = {
-      lo: ((unit.id ^ 0x6ac690c5) + Math.floor(unit.x) * 31 + Math.floor(unit.y)) >>> 0,
+  const bossSpec = getBossDeathFxSpec(unit.classId, unit.name)
+  if (!bossSpec) return false
+
+  const ctrlSeed: D2Seed = {
+    lo: ((unit.id ^ 0x6ac690c5) + Math.floor(unit.x) * 31 + Math.floor(unit.y)) >>> 0,
+    hi: LIGHT_SEED_HI,
+  }
+  if (bossSpec.bossKey === 'countess') {
+    const x = Math.floor(unit.x)
+    const y = Math.floor(unit.y)
+    let chest: { x: number; y: number } | null =
+      world._nearRoomObjectFinder !== null
+        ? world._nearRoomObjectFinder(x, y, TOWER_CHEST_OBJECT_CLASS)
+        : null
+    if (chest === null) {
+      for (const obj of world._units.values()) {
+        if (obj.unitType === 'object' && obj.classId === TOWER_CHEST_OBJECT_CLASS) {
+          chest = { x: Math.floor(obj.x), y: Math.floor(obj.y) }
+          break
+        }
+      }
+    }
+    const target = orbMistTarget(
+      { x, y },
+      chest === null ? null : { x: Math.floor(chest.x), y: Math.floor(chest.y) },
+    )
+    const mistRow = TOWER_MIST_MISSILE_ROWS.mist
+    world.spawnMissileByKey(mistRow.name, x, y, target.x, target.y, {
+      classId: mistRow.id,
+      ownerType: 'monster',
+      ownerId: unit.id,
+      maxTicks: mistRow.range,
+      loopAnim: true,
+      missileSeed: ctrlSeed,
+    })
+    const spawnerRow = TOWER_MIST_MISSILE_ROWS.chestSpawner
+    const spawnerSeed: D2Seed = {
+      lo: ((unit.id ^ 0x5bd1e995) + target.x * 31 + target.y) >>> 0,
       hi: LIGHT_SEED_HI,
     }
-    if (bossSpec.bossKey === 'countess') {
-      // 1.13c D2Client 0x6fad0fb0 (MonUMod 22 event 1, mode 0) -> 0x6fb02860 (The Countess, MonStats 45 corruptrogue3):
-      // Finds objects.txt 0x173 (371, Tower Tome / quest chest) in room or near rooms (fallback (x-15, y-15)),
-      // spawns moving towermist (#291, Vel=2, Range=400, pCltDoFunc=25) from (x,y) toward (target.x, target.y),
-      // and spawns stationary towerchestspawner (#332, Vel=0, Range=400, pCltDoFunc=30) at (target.x, target.y)
-      // with SetTargetY(0) (#1215).
-      const x = Math.floor(unit.x)
-      const y = Math.floor(unit.y)
-      let chest: { x: number; y: number } | null =
-        this._nearRoomObjectFinder !== null
-          ? this._nearRoomObjectFinder(x, y, TOWER_CHEST_OBJECT_CLASS)
-          : null
-      if (chest === null) {
-        for (const obj of this._units.values()) {
-          if (obj.unitType === 'object' && obj.classId === TOWER_CHEST_OBJECT_CLASS) {
-            chest = { x: Math.floor(obj.x), y: Math.floor(obj.y) }
-            break
-          }
-        }
-      }
-      const target = orbMistTarget(
-        { x, y },
-        chest === null ? null : { x: Math.floor(chest.x), y: Math.floor(chest.y) },
-      )
-      const mistRow = TOWER_MIST_MISSILE_ROWS.mist
-      this.spawnMissileByKey(mistRow.name, x, y, target.x, target.y, {
-        classId: mistRow.id,
+    const spawner = world.spawnMissileByKey(
+      spawnerRow.name,
+      target.x,
+      target.y,
+      target.x,
+      target.y,
+      {
+        classId: spawnerRow.id,
         ownerType: 'monster',
         ownerId: unit.id,
-        maxTicks: mistRow.range,
+        maxTicks: spawnerRow.range,
         loopAnim: true,
-        missileSeed: ctrlSeed,
-      })
-      const spawnerRow = TOWER_MIST_MISSILE_ROWS.chestSpawner
-      const spawnerSeed: D2Seed = {
-        lo: ((unit.id ^ 0x5bd1e995) + target.x * 31 + target.y) >>> 0,
-        hi: LIGHT_SEED_HI,
-      }
-      const spawner = this.spawnMissileByKey(
-        spawnerRow.name,
-        target.x,
-        target.y,
-        target.x,
-        target.y,
-        {
-          classId: spawnerRow.id,
-          ownerType: 'monster',
-          ownerId: unit.id,
-          maxTicks: spawnerRow.range,
-          loopAnim: true,
-          missileSeed: spawnerSeed,
-        },
-      )
-      spawner.vx = 0
-      spawner.vy = 0
-      spawner.cltCountdownY = 0
-    } else {
-      // The controller lives for its Missiles.txt Range (no maxTicks override, #1207); Diablo's 0x6fb02600 creates no
-      // missile at all (#1205).
-      const ctrl =
-        bossSpec.controllerMissile === null
-          ? null
-          : this.spawnMissileByKey(bossSpec.controllerMissile, unit.x, unit.y, unit.x, unit.y, {
-              ownerType: 'monster',
-              ownerId: unit.id,
-              loopAnim: true,
-              missileSeed: ctrlSeed,
-            })
-      if (ctrl) {
-        ctrl.vx = 0
-        ctrl.vy = 0
-        if (bossSpec.bossKey === 'bloodraven') {
-          // 0x6fb02320: brdeathcontrol + SetTargetX(50), then brdeathspirits1 and brdeathsmokes1, once each, on Blood
-          // Raven; their S1 -> NU -> DT chains are the rows' ExplosionMissile + AlwaysExplode (Issue #1041).
-          ctrl.cltCountdown = BR_DEATH_CONTROL_INITIAL_COUNTDOWN
-          for (const key of BR_DEATH_MISSILES_113C.slice(1)) {
-            const m = this.spawnMissileByKey(key, unit.x, unit.y, unit.x, unit.y, {
-              ownerType: 'monster',
-              ownerId: unit.id,
-            })
-            m.vx = 0
-            m.vy = 0
-          }
-        } else if (bossSpec.bossKey === 'shenk') {
-          // 0x6fb02bd0: overseercontrol + SetTargetX(25) (Issue #1040).
-          ctrl.cltCountdown = OVERSEER_CONTROL_INITIAL_COUNTDOWN
-        } else if (bossSpec.bossKey === 'mephisto') {
-          // 0x6fb02270: mephistodeathcontrol + SetTargetX(75) / SetTargetY(75), then mephistoholedelay and
-          // mephistodonotdraw, once each, on Mephisto (Issue #1208).
-          ctrl.cltCountdown = MEPHISTO_DEATH_CONTROL_INITIAL_COUNTDOWN
-          ctrl.cltCountdownY = MEPHISTO_DEATH_CONTROL_INITIAL_COUNTDOWN
-          // Both are static (Vel 0, AnimLen 2) helpers that live for their Missiles.txt Range (50 / 70): holedelay
-          // then explodes into mephistoholebirth, donotdraw fires its corpseexplosions at elapsed CltParam1.
-          for (const key of MEPHISTO_DEATH_MISSILES_113C.slice(1)) {
-            const m = this.spawnMissileByKey(key, unit.x, unit.y, unit.x, unit.y, {
-              ownerType: 'monster',
-              ownerId: unit.id,
-              maxTicks: getMissileTxtData(key).range,
-            })
-            m.vx = 0
-            m.vy = 0
-          }
+        missileSeed: spawnerSeed,
+      },
+    )
+    spawner.vx = 0
+    spawner.vy = 0
+    spawner.cltCountdownY = 0
+  } else {
+    const ctrl =
+      bossSpec.controllerMissile === null
+        ? null
+        : world.spawnMissileByKey(bossSpec.controllerMissile, unit.x, unit.y, unit.x, unit.y, {
+            ownerType: 'monster',
+            ownerId: unit.id,
+            loopAnim: true,
+            missileSeed: ctrlSeed,
+          })
+    if (ctrl) {
+      ctrl.vx = 0
+      ctrl.vy = 0
+      if (bossSpec.bossKey === 'bloodraven') {
+        ctrl.cltCountdown = BR_DEATH_CONTROL_INITIAL_COUNTDOWN
+        for (const key of BR_DEATH_MISSILES_113C.slice(1)) {
+          const m = world.spawnMissileByKey(key, unit.x, unit.y, unit.x, unit.y, {
+            ownerType: 'monster',
+            ownerId: unit.id,
+          })
+          m.vx = 0
+          m.vy = 0
         }
-      }
-    }
-
-    // 1.13c monster death handlers (0x6FB02xxx) never trigger StartScreenShake (#1718):
-    // Andariel and Duriel shakes come from their controller missiles (CltDo 29 at elapsed 90, CltDo 36 at rem 325).
-
-    if (bossSpec.purgeSurroundingMonstersRadius > 0) {
-      for (const m of this._monsters.values()) {
-        if (m.id === unit.id || m.dead) continue
-        if (this.isFriendlyOrNonHostileMonster(m)) continue
-        if (isMaggotSmallMonster(m.classId, m.name)) continue
-        const dist = Math.hypot(m.x - unit.x, m.y - unit.y)
-        if (dist <= bossSpec.purgeSurroundingMonstersRadius) {
-          if (
-            bossSpec.bossKey === 'andariel' ||
-            bossSpec.bossKey === 'shenk' ||
-            m.isMinion ||
-            m.ownerId === unit.id
-          ) {
-            m.tempSummonExpireTick = this.frameCount + 12 + (m.id % 20)
-          }
+      } else if (bossSpec.bossKey === 'shenk') {
+        ctrl.cltCountdown = OVERSEER_CONTROL_INITIAL_COUNTDOWN
+      } else if (bossSpec.bossKey === 'mephisto') {
+        ctrl.cltCountdown = MEPHISTO_DEATH_CONTROL_INITIAL_COUNTDOWN
+        ctrl.cltCountdownY = MEPHISTO_DEATH_CONTROL_INITIAL_COUNTDOWN
+        for (const key of MEPHISTO_DEATH_MISSILES_113C.slice(1)) {
+          const m = world.spawnMissileByKey(key, unit.x, unit.y, unit.x, unit.y, {
+            ownerType: 'monster',
+            ownerId: unit.id,
+            maxTicks: getMissileTxtData(key).range,
+          })
+          m.vx = 0
+          m.vy = 0
         }
       }
     }
   }
+  return true
+}
 
-  // 6. 1.13c MonUMod 22 `questcomplete` event 1 (0x6fba9fe0[22 * 5 + 1] = 0x6fad0fb0): MonStats 366 `compellingorb`
-  // in mode 0 -> 0x6fb030d0, the orb mist that flows to the Durance stairs (Issue #917).
+/**
+ * Exact v1.13c `Missiles.bin` `+0x05 & 0x10` (`NoMultiShot`, 148 rows, checked at `D2Client.dll 0x6FAD01F2..0x6FAD01FE`)
+ * plus `+0x05 & 0x20` (`NoUniqueMod`, 7 rows: 144, 145, 398, 399, 493, 494, 675).
+ * Multishot (`MonUMod 29`, `0x6FAD0180`) never clones these missiles.
+ */
+const MULTISHOT_EXCLUDED_MISSILE_IDS_113C = new Set<number>([
+  18, 19, 20, 21, 29, 30, 33, 34, 42, 51, 52, 53, 54, 81, 82, 83, 84, 88, 89, 97, 103,
+  106, 107, 108, 109, 110, 111, 112, 113, 115, 116, 117, 134, 144, 145, 151, 152, 153,
+  154, 158, 159, 160, 161, 162, 163, 164, 165, 173, 174, 191, 194, 195, 201, 202, 204,
+  216, 233, 250, 251, 253, 254, 256, 257, 263, 265, 284, 291, 293, 294, 295, 296, 297,
+  298, 299, 302, 303, 304, 305, 306, 307, 311, 312, 313, 314, 315, 316, 317, 318, 319,
+  327, 328, 342, 354, 359, 360, 361, 362, 368, 369, 373, 374, 375, 376, 377, 378, 380,
+  385, 386, 388, 398, 399, 405, 407, 409, 412, 414, 416, 417, 419, 422, 426, 427, 428,
+  430, 435, 442, 445, 454, 466, 467, 468, 481, 482, 493, 494, 496, 501, 519, 522, 529,
+  533, 541, 542, 551, 556, 560, 566, 576, 578, 579, 587, 588, 671, 672, 675,
+])
+
+function spawnMonUniqueLightBolts0x6FAD0BF0(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  mlvl: number,
+): void {
+  // D2Client.dll 0x6FAD035D..0x6FAD038B: spawning missile 0xC3 ('lightunique') on UNIT_MONSTER
+  // requires (pMonsterData+0x17 & 1) != 0 when set via 0x6FACFCA0 (cmd 0x06 s2&0x80 / cmd 0x13 s1&0x80).
+  if (unit.monsterData17 !== undefined && (unit.monsterData17 & 1) === 0) {
+    return
+  }
+  const vectors = computeChargedBolt8WayVectors(16)
+  const boltLevel = Math.max(1, mlvl >> 1)
+  for (const vec of vectors) {
+    world.spawnMissileByKey('lightunique', unit.x, unit.y, unit.x + vec.dx, unit.y + vec.dy, {
+      classId: 0xc3,
+      ownerType: 'monster',
+      ownerId: unit.id,
+      sourceSkillId: 38,
+      skillLevel: boltLevel,
+      jitterIndex: vec.index + 1,
+      isMultishotCopy: true,
+    })
+  }
+}
+
+/**
+ * `D2Client.dll 0x6FAD12F0` (`MonUnique_DispatchEvent`):
+ * Unified 5-event dispatcher walking the 9 mod slots (`0x6FBA9FE0[43][5]`, 14 active umods / 15 entries):
+ * - `evIdx = 0` (mode exit): umod 23 (`0x6FAD0BF0`: `isUnique && mode === 3 && frame === 2` -> 8-way `0xC3` bolts)
+ * - `evIdx = 1` (mode enter): umod 22 (`0x6FAD0FB0` questcomplete)
+ * - `evIdx = 2` (25 Hz tick): umods 9, 10, 11 (`0x6FAD1210` overlays @ mode 0 frame 13 + maggot spawn @ mode 12),
+ *   17 (`0x6FAD0BF0`: `isUnique && mode === 3 && frame === 2` -> 8-way `0xC3` bolts), 18, 20 (`0x6FAD0B70`),
+ *   31, 32 (`0x6FAD00E0`), 33 (`0x6FACFFC0`), 40, 42 (`0x6FAD0C40`)
+ * - `evIdx = 3` (hit): umod 17 (`0x6FAD0BC0`: `isUnique && mode !== 3` -> 8-way `0xC3` bolts)
+ * - `evIdx = 4` (missile create): umod 29 (`0x6FAD0180`: `isUnique && !NoMultiShot` -> 2 angled flanking copies)
+ */
+export function dispatchMonUniqueEvent113c(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  evIdx: 0 | 1 | 2 | 3 | 4,
+  arg?: unknown,
+): void {
+  if (unit.unitType !== 'monster') return
+  const umods = [...resolveMonsterUModIds(unit)].slice(0, 9)
   if (
-    unit.classId === COMPELLING_ORB_MONSTER_CLASS &&
+    evIdx === 2 &&
     unit.mode === 0 &&
-    hasMonsterUMod(unit, MONUMOD_QUESTCOMPLETE)
+    !umods.includes(MON_UMOD.POISON) &&
+    isPoisonDeadMonster(unit.classId, unit.name)
   ) {
-    this.spawnCompellingOrbMist(unit)
+    umods.push(MON_UMOD.POISON)
+  }
+  if (umods.length === 0) return
+
+  const mlvl = Math.max(1, unit.stats.get(12) || 1)
+  const npc = world.npcMotion.getUnit(unit.id)
+  const shiftedFrame = npc ? (npc.wFrame >> 8) : 4
+
+  for (const modId of umods) {
+    if (modId === 0) break
+    if (evIdx === 0) {
+      // 0x6FAD0BF0 (umod 23 ev0): isUnique && mode === 3 (GH) && frame === 2 -> 8-way 0xC3 lightunique at mlvl >> 1.
+      if (modId === 23 && !unit.isMinion && unit.mode === 3 && shiftedFrame === 2) {
+        spawnMonUniqueLightBolts0x6FAD0BF0(world, unit, mlvl)
+      }
+      continue
+    }
+
+    if (evIdx === 1) {
+      if (modId === MONUMOD_QUESTCOMPLETE) {
+        dispatchMonUniqueQuestComplete0x6FAD0FB0(world, unit)
+      }
+      continue
+    }
+
+    if (evIdx === 2) {
+      if (modId === 11 && unit.mode === 0 && shiftedFrame === 13 && !hasMonUniqueFired113c(unit, 'ev2:11')) {
+        // 0x6FAD1210 (umod 11 durieldead): attach overlays 0x34 (52) & 0x9C (156) at mode 0 frame 13.
+        markMonUniqueFired113c(unit, 'ev2:11')
+        world.attachServerOverlay(unit, 0x34)
+        world.attachServerOverlay(unit, 0x9c)
+      } else if (modId === 11 && unit.mode === 12) {
+        // 0x6FAD1296..0x6FAD12E6 (umod 11 durieldead mode 12): seed % 100 === 0 && monsterData18 < 100
+        // -> spawn 4 client maggot critters (classId 0xE3 = 227) and increment monsterData18 by 4.
+        const spawnedCount = unit.monsterData18 ?? 0
+        if (d2Rand(unit.seed, 100) === 0 && spawnedCount < 100) {
+          unit.monsterData18 = spawnedCount + 4
+          for (let i = 0; i < 4; i++) {
+            const clientId = 0x7f100000 + ((unit.id & 0xffff) << 8) + ((spawnedCount + i) & 0xff)
+            const ox = (i % 2 === 0 ? -1 : 1)
+            const oy = (i < 2 ? -1 : 1)
+            world.apply({
+              type: 'UnitAssign',
+              unit: {
+                unitType: 'monster',
+                id: clientId,
+                classId: 227,
+                x: unit.x + ox,
+                y: unit.y + oy,
+                mode: 1,
+                lifePct: 100,
+              },
+            })
+          }
+        }
+      } else if (modId === MON_UMOD.LIGHTNING && !unit.isMinion && unit.mode === 3 && shiftedFrame === 2) {
+        // 0x6FAD0BF0 (umod 17 ev2): isUnique && mode === 3 (GH) && frame === 2 -> 8-way 0xC3 lightunique at mlvl >> 1.
+        spawnMonUniqueLightBolts0x6FAD0BF0(world, unit, mlvl)
+      } else if (
+        modId === MON_UMOD.COLD &&
+        unit.mode === 0 &&
+        shiftedFrame === 4 &&
+        !unit.isMinion &&
+        !hasMonUniqueFired113c(unit, 'ev2:18')
+      ) {
+        markMonUniqueFired113c(unit, 'ev2:18')
+        const novaSpec = calcColdEnchantedDeathNova(mlvl)
+        spawnD2ClientNovaRing.call(
+          world,
+          unit,
+          novaSpec.missileKey,
+          novaSpec.velocityMissileKey,
+          novaSpec.skillLevel,
+        )
+      } else if (
+        modId === MON_UMOD.POISON &&
+        unit.mode === 0 &&
+        shiftedFrame === 4 &&
+        !hasMonUniqueFired113c(unit, 'ev2:10')
+      ) {
+        markMonUniqueFired113c(unit, 'ev2:10')
+        const centerCloud = world.spawnMissileByKey(
+          'corpsepoisoncloud',
+          unit.x,
+          unit.y,
+          unit.x,
+          unit.y,
+          {
+            ownerType: 'monster',
+            ownerId: unit.id,
+            skillLevel: mlvl,
+            maxTicks: getMissileTxtData('corpsepoisoncloud').range,
+          },
+        )
+        centerCloud.vx = 0
+        centerCloud.vy = 0
+      } else if (
+        modId === MON_UMOD.FIRE &&
+        unit.mode === 0 &&
+        shiftedFrame === 4 &&
+        !unit.isMinion &&
+        !hasMonUniqueFired113c(unit, 'ev2:9')
+      ) {
+        // 0x6FAD0D20 (umod 9 fire): mode 0 frame 4 -> 5x 0x75 monstercorpseexplode + 5x 0x52 fireexplosion + sound 0x99A.
+        markMonUniqueFired113c(unit, 'ev2:9')
+        spawnDeathBoomPoints.call(world, unit, 'monstercorpseexplode')
+        spawnDeathBoomPoints.call(world, unit, 'fireexplosion')
+        pushCorpseExplodeSound.call(world, unit)
+      } else if (
+        modId === MON_UMOD.CORPSEBOOMDEATH &&
+        unit.mode === 0 &&
+        shiftedFrame === 4 &&
+        !unit.isMinion &&
+        !hasMonUniqueFired113c(unit, 'ev2:31')
+      ) {
+        // 0x6FAD0E60 (umod 31 corpseboom): mode 0 frame 4 -> 5x 0x52 fireexplosion + sound 0x99A.
+        markMonUniqueFired113c(unit, 'ev2:31')
+        spawnDeathBoomPoints.call(world, unit, 'fireexplosion')
+        pushCorpseExplodeSound.call(world, unit)
+      } else if (
+        modId === MON_UMOD.PAINWORMDEATH &&
+        unit.mode === 0 &&
+        !hasMonUniqueFired113c(unit, 'ev2:40')
+      ) {
+        // 0x6FAD0FA0 -> 0x6FAD0A60 (umod 40 worms_on_death): ignores isUnique/isMinion, fires on mode 0 live death.
+        markMonUniqueFired113c(unit, 'ev2:40')
+        for (const key of ['monstercorpseexplode', 'pain worm appear'] as const) {
+          spawnStaticDeathMissile.call(world, unit, key, unit.x, unit.y)
+        }
+        pushCorpseExplodeSound.call(world, unit)
+      } else if (modId === 32 && unit.mode === 0 && shiftedFrame === 4 && !hasMonUniqueFired113c(unit, 'ev2:32')) {
+        // 0x6FAD00E0 (umod 32 firespike_explode): spawns missile 42 ('explodingarrowexp') at mode 0 frame 4.
+        markMonUniqueFired113c(unit, 'ev2:32')
+        spawnStaticDeathMissile.call(world, unit, 'explodingarrowexp', unit.x, unit.y)
+      } else if (
+        modId === MON_UMOD.SUICIDEMINION_EXPLODE &&
+        unit.mode === 0 &&
+        shiftedFrame === 4 &&
+        !hasMonUniqueFired113c(unit, 'ev2:33')
+      ) {
+        // 0x6FACFFC0 (umod 33 suicideminion_explode): mode 0 frame 4, ignores isMinion, spawns elem + 426, no 0x99A.
+        markMonUniqueFired113c(unit, 'ev2:33')
+        unit.corpseSuppressed = true
+        for (const suiKey of resolveSuicideExplodeMissileKeys(unit.classId, world.difficulty ?? 0, unit.aip1)) {
+          spawnStaticDeathMissile.call(world, unit, suiKey, unit.x, unit.y)
+        }
+      } else if (modId === MON_UMOD.NOVADEATH && unit.mode === 0 && !hasMonUniqueFired113c(unit, 'ev2:42')) {
+        markMonUniqueFired113c(unit, 'ev2:42')
+        spawnD2ClientNovaRing.call(world, unit, 'nova', 'nova', mlvl)
+      }
+      continue
+    }
+
+    if (evIdx === 3) {
+      // 0x6FAD0BC0 (umod 17 ev3): requires isUnique (!unit.isMinion) && mode !== 3 (avoids double-fire with ev2).
+      if (modId === MON_UMOD.LIGHTNING && !unit.isMinion && unit.mode !== 3) {
+        spawnMonUniqueLightBolts0x6FAD0BF0(world, unit, mlvl)
+      }
+      continue
+    }
+
+    if (evIdx === 4) {
+      if (modId === 29 && !unit.isMinion && arg && typeof arg === 'object') {
+        // 0x6FAD0180 (umod 29 multishot): requires isUnique (!unit.isMinion), skips NoMultiShot/NoUniqueMod
+        // missiles (Missiles.bin +0x05 & 0x10/0x20), and passes isMultishotCopy: true to prevent recursion.
+        const baseMissile = arg as ClientUnit
+        if (
+          baseMissile.unitType === 'missile' &&
+          baseMissile.missileKey &&
+          !(baseMissile as any)._isMultishotCopy
+        ) {
+          const missileClassId =
+            baseMissile.classId >= 0 ? baseMissile.classId : getMissileTxtData(baseMissile.missileKey).id
+          if (!MULTISHOT_EXCLUDED_MISSILE_IDS_113C.has(missileClassId)) {
+            const dx = (baseMissile.targetX ?? baseMissile.x) - baseMissile.x
+            const dy = (baseMissile.targetY ?? baseMissile.y) - baseMissile.y
+            const dist = Math.hypot(dx, dy)
+            if (dist > 0.05) {
+              const baseAngle = Math.atan2(dy, dx)
+              for (const spread of [-0.18, 0.18]) {
+                const a = baseAngle + spread
+                const tx = baseMissile.x + Math.cos(a) * dist
+                const ty = baseMissile.y + Math.sin(a) * dist
+                const copy = world.spawnMissileByKey(baseMissile.missileKey, baseMissile.x, baseMissile.y, tx, ty, {
+                  ownerType: 'monster',
+                  ownerId: unit.id,
+                  skillLevel: baseMissile.skillLevel ?? mlvl,
+                  isMultishotCopy: true,
+                })
+                ;(copy as any)._isMultishotCopy = true
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }
 

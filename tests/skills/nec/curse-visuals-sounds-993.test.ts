@@ -106,7 +106,7 @@ describe('#993 item 11: cursecenter scatter math (0x6fb78b40 / 0x6fb6bb40 / 0x6f
     expect(curseVisualRadius113c(7)).toBe(4) // Iron Maiden / Lower Resist slvl 1
     expect(curseVisualRadius113c(9)).toBe(6) // Weaken slvl 1 / Attract
     expect(curseVisualRadius113c(28)).toBe(25) // Weaken slvl 20
-    expect(() => curseVisualRadius113c(Number.NaN)).toThrow()
+    expect(curseVisualRadius113c(Number.NaN)).toBe(0)
   })
 
   it('waves fire on elapsed 0, 3, 6 only (elapsed < CltParam1 = 7, elapsed % 3 == 0)', () => {
@@ -216,13 +216,14 @@ describe('#993 item 11: ClientWorld curse visual pipeline', () => {
     }
   })
 
-  it('a cursecenter without CltDo30 data fails fast', () => {
+  it('a cursecenter without CltDo30 data removes itself client-side (0x6fb6bb8e -> 0x6fb61720)', () => {
     const world = makeWorld()
     const w = world as unknown as WorldInternals & {
       spawnMissileByKey(k: string, sx: number, sy: number, tx: number, ty: number): ClientUnit
     }
     const bare = w.spawnMissileByKey('cursecenter', 50, 50, 50, 50)
-    expect(() => w.stepMissileUnit(bare)).toThrow(/cursecenter/)
+    expect(() => w.stepMissileUnit(bare)).not.toThrow()
+    expect(world.getUnit('missile', bare.id)).toBeUndefined()
   })
 })
 

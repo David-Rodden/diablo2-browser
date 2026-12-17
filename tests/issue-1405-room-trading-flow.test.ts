@@ -122,19 +122,20 @@ describe('Issue #1405: In-room player-to-player trading full flow parity', () =>
       onCommand: cmd => commands.push(cmd),
     })
 
-    // 1. Target receives trade request (0x77 0x01)
-    world.apply({ type: 'Trade', action: 0x01, partnerName: 'tt1', partnerId: 11 } as any)
+    // 1. Target receives partner info (0x78) followed by trade request (0x77 0x01)
+    world.apply({ type: 'Trade', source: 0x78, action: 0x78, partnerName: 'tt1', partnerId: 11 })
+    world.apply({ type: 'Trade', source: 0x77, action: 0x01 })
     model.syncFromWorld()
     expect((hud as any).trade.pendingModal).toBe('request')
 
-    // Click OK (0x03) -> pendingModal cleared on world.trade and survives next syncFromWorld
+    // Click OK (0x03) -> pendingModal cleared on world.trade, state=3, survives next syncFromWorld
     model.clickButton(0x03, 0)
     model.syncFromWorld()
     expect(world.trade.pendingModal).toBeNull()
     expect((hud as any).trade.pendingModal).toBeNull()
 
-    // 2. Trade session opens (0x78)
-    world.apply({ type: 'Trade', action: 0x78, partnerName: 'tt1', partnerId: 11 } as any)
+    // 2. Trade session opens (0x77 0x06 after 0x4F 0x03)
+    world.apply({ type: 'Trade', source: 0x77, action: 0x06 })
     model.syncFromWorld()
     expect(hud.leftPanel).toBe('trade')
     expect(hud.rightPanel).toBe('inv')

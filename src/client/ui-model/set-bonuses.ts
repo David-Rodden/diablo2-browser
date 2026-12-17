@@ -36,6 +36,7 @@ import {
   type PropertiesTable,
   type PropertyRecord,
 } from '../../common/items/properties.ts'
+import { isItemInactive113c } from '../../common/items/item-types.ts'
 import { parseSetItemsTable, parseSetsTable, type SetBonusProp } from '../../common/items/set-items.ts'
 import { parseTable, type D2Table } from '../../common/world/acts.ts'
 import type { ItemData, ItemStat } from '../../netproto/index.ts'
@@ -590,7 +591,7 @@ export function computeSetBonusStats(activeEquipped: readonly ItemData[]): ItemS
     seenIds.add(item.id)
     const bodyLoc = item.bodyLoc || item.equippedSlot || 0
     if (bodyLoc < MIN_STAT_BODYLOC || bodyLoc > MAX_STAT_BODYLOC) continue
-    if (item.quality !== ITEM_QUALITY_SET || item.setItemId === undefined || item.broken) continue
+    if (item.quality !== ITEM_QUALITY_SET || item.setItemId === undefined || isItemInactive113c(item)) continue
     const info = tables.setItemsById.get(item.setItemId)
     if (!info) throw new Error(`set-bonuses: item ${item.id} has unknown SetItems.txt id ${item.setItemId}`)
     counted.push({ item, info })
@@ -657,7 +658,7 @@ function collectCountedSetItems(
     seenIds.add(item.id)
     const bodyLoc = item.bodyLoc || item.equippedSlot || 0
     if (bodyLoc < MIN_STAT_BODYLOC || bodyLoc > MAX_STAT_BODYLOC) continue
-    if (item.quality !== ITEM_QUALITY_SET || item.broken) continue
+    if (item.quality !== ITEM_QUALITY_SET || isItemInactive113c(item)) continue
     const setItemId = item.setItemId ?? (allowFallbackResolve ? resolveSetItemIdByCodeOrName(item) : undefined)
     if (setItemId === undefined) continue
     const info = tables.setItemsById.get(setItemId)
@@ -679,7 +680,7 @@ function collectCountedSetItems(
  * `op 4` `ac/lvl`/`dmg/lvl`, `op 5` `ac%/lvl`/`dmg%/lvl`) evaluate with `owner: 'item'`.
  */
 export function computeItemSetBonusStats(item: ItemData, activeEquipped: readonly ItemData[]): ItemStat[] {
-  if (item.quality !== ITEM_QUALITY_SET || item.broken || !item.setBonusStats || item.setBonusStats.length === 0) {
+  if (item.quality !== ITEM_QUALITY_SET || isItemInactive113c(item) || !item.setBonusStats || item.setBonusStats.length === 0) {
     return []
   }
   const { counted, maskBySet } = collectCountedSetItems(activeEquipped, true)

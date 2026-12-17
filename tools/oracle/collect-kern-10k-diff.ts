@@ -33,7 +33,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
-import { seedInit, seedNext, seedRoll } from '../../src/d2kern-113c/prng.ts'
+import { seedInit, seedNext, seedRoll } from '../../src/server/prng.ts'
 import {
   FnOracleDaemon,
   SNAP_PTR_PLAYER,

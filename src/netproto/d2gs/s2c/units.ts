@@ -9,9 +9,10 @@ import { BitReader } from '../../core/bit-reader.ts'
 import { BitWriter } from '../../core/bit-writer.ts'
 import { ByteReader } from '../../core/byte-reader.ts'
 import { ByteWriter } from '../../core/byte-writer.ts'
+import { resolveTextCodec, type TextEncoding } from '../../core/text-codec.ts'
 import { wireUnitTypeId, type ItemDataTables, type ItemStat } from '../../domain/ids.ts'
 import type { ServerEvent } from '../../domain/server-event.ts'
-import { getMonsterAnimCompBitWidths } from './monstats2-comp-bits.ts'
+import { lookupMonsterAnimCompBitWidths } from './monstats2-comp-bits.ts'
 import { requirePacketLength, unitLookupMiss } from './packet-length.ts'
 import { readStateStats } from './states.ts'
 
@@ -40,8 +41,9 @@ export function decode0x09AssignWarp(pkt: Uint8Array): ServerEvent {
   }
 }
 
-/** 0x0A RemoveGroundUnit (6B, D2Client.dll 0x6fb5ca40) */
+/** 0x0A RemoveUnit (6B, D2Client.dll 0x6fb5ca40): removes any unit type 0..5 except own roster merc. */
 export function decode0x0ARemoveUnit(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x0A RemoveUnit', 6)
   const r = new ByteReader(pkt)
   r.u8() // 0x0A
   const unitTypeRaw = r.u8()
@@ -55,23 +57,32 @@ export function decode0x0ARemoveUnit(pkt: Uint8Array): ServerEvent {
   }
 }
 
-/** 0x0C NPCGetHit (9B, D2Client.dll 0x6fb5f5f0, D2MOO SCmd.cpp:190-202 & MonsterMsg.cpp:94) */
+/**
+ * 0x0C NPCGetHit (9B, D2Client.dll 0x6fb5f5f0 -> 0x6fada750):
+ * `[1]` unitType, `[2..5]` u32 id, `[6]` u8 nMessageType (typically `0x13`), `[7]` u8 msg[0] (hitClass),
+ * `[8]` u8 msg[1] (rawLife: bit 7 `0x80` -> `0x6facfca0` sets `pMonsterData+0x17` bit 0; low 7 bits
+ * `& 0x7f` update stat 6 only when non-zero, never killing on 0). Does NOT update party roster HP.
+ */
 export function decode0x0CNpcGetHit(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x0C NPCGetHit', 9)
   const r = new ByteReader(pkt)
   r.u8() // 0x0C
   const unitTypeRaw = r.u8()
   const unitType = wireUnitTypeId(unitTypeRaw)
   if (unitType === undefined) return unitLookupMiss(pkt) // #1656: D2Client unit lookup fails
   const id = r.u32LE()
-  r.u8() // unk0x06 (19)
+  const rawCmd = r.u8()
   const hitClass = r.u8()
   const rawLife = r.u8()
   const lifePct = rawLife & 0x7f
   return {
     type: 'UnitMode',
+    source: 0x0c,
     unitType,
     id,
+    rawCmd,
     hitClass,
+    rawLife,
     lifePct,
   }
 }
@@ -86,6 +97,7 @@ export function decode0x0CNpcGetHit(pkt: Uint8Array): ServerEvent {
  * The flag is the door path argument of DoorSetMode 0x6fad5040 for doors.
  */
 export function decode0x0ESetObjectState(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x0E SetObjectState', 12)
   const r = new ByteReader(pkt)
   r.u8() // 0x0E
   const unitTypeRaw = r.u8()
@@ -97,6 +109,7 @@ export function decode0x0ESetObjectState(pkt: Uint8Array): ServerEvent {
   const mode = r.u32LE()
   return {
     type: 'UnitMode',
+    source: 0x0e,
     unitType,
     id,
     mode,
@@ -116,9 +129,7 @@ export function decode0x0ESetObjectState(pkt: Uint8Array): ServerEvent {
  * which makes the client's lookup fail).
  */
 export function decode0x11UnitOverlay(pkt: Uint8Array): ServerEvent {
-  if (pkt.byteLength !== 8) {
-    throw new Error(`0x11 UnitOverlay: expected 8 bytes, got ${String(pkt.byteLength)}`)
-  }
+  requirePacketLength(pkt, '0x11 UnitOverlay', 8)
   const r = new ByteReader(pkt)
   r.u8() // 0x11
   const rawUnitType = r.u8()
@@ -153,8 +164,9 @@ export function encode0x11UnitOverlay(params: {
   return w.toUint8Array()
 }
 
-/** 0x51 AssignObject (14B, D2Client.dll 0x6fb5df40) */
+/** 0x51 AssignObject (14B, D2Client.dll 0x6fb5df40 -> 0x6fb575c0 -> 0x6fb57400) */
 export function decode0x51AssignObject(pkt: Uint8Array): ServerEvent {
+  requirePacketLength(pkt, '0x51 AssignObject', 14)
   const r = new ByteReader(pkt)
   r.u8() // 0x51
   const unitTypeRaw = r.u8()
@@ -165,9 +177,10 @@ export function decode0x51AssignObject(pkt: Uint8Array): ServerEvent {
   const x = r.u16LE()
   const y = r.u16LE()
   const mode = r.u8()
-  const flags = r.u8()
+  const interactType = r.u8()
   return {
     type: 'UnitAssign',
+    source: 0x51,
     classId,
     unit: {
       unitType,
@@ -176,7 +189,8 @@ export function decode0x51AssignObject(pkt: Uint8Array): ServerEvent {
       x,
       y,
       mode,
-      flags,
+      flags: interactType,
+      interactType,
     },
   }
 }
@@ -225,34 +239,50 @@ export function resolveMonsterCmdMode(rawCmd: number): number {
 }
 
 /**
- * In 1.13c (`D2Game.dll 0x6fd13620` & `D2Client.dll 0x6fafdc70`):
- * - `pkt[10]` (`0x69`/`0x6B`) / `pkt[11]` (`0x6A`) carries `lifePct & 0x7f` ONLY when `rawCmd === 0x06` (`MONMODE_GETHIT`, `0x6fd13829` / `0x6fafe16c`).
- * - When `rawCmd === 0x08` (`MONMODE_DEATH`) or `0x09` (`MONMODE_DEAD`), `D2Client.dll` (`0x6fafe298`) sets HP to `0`.
- * - For all other commands (e.g. `0x0C` `MONMODE_SEQUENCE` when Charsi hammers the anvil), the byte is `0` on the wire and must NOT overwrite `unit.lifePct` with `0`.
+ * Resolve monster life byte from `s[2]` (`pkt[10]` on `0x69`/`0x6B`, `pkt[11]` on `0x6A`/`0x6C`)
+ * per `D2Client.dll 0x6fafdc70`:
+ * - `0x08` (`MONMODE_DEATH`, `0x6fafe298`) / `0x09` (`MONMODE_DEAD`, `0x6fafe79c`): `0`.
+ * - `0x06` (`MONMODE_GETHIT`, `0x6fafe0b1..0x6fafe0bf`): `v = paramByte & 0x7f`; if `0` skip (`undefined`),
+ *   if `v > 1` increment (`v + 1`, so `0x7f -> 128`).
+ * - `0x07` (`MONMODE_NEUTRAL`, `0x6fafe8f2..0x6fafe902`): unmasked `paramByte` when non-zero (capped at `128`).
+ * - All other commands (`0x00..0x05`, `0x0A..0x1D`): `s[2]` is NOT a life byte (e.g. knockback step / skill param)
+ *   and MUST return `undefined` so merc/pet `lifePct` is never corrupted.
  */
-function resolveMonsterCmdLifePct(rawCmd: number, paramByte: number): number | undefined {
+export function resolveMonsterCmdLifePct(rawCmd: number, paramByte: number): number | undefined {
   if (rawCmd === 0x08 || rawCmd === 0x09) {
     return 0
   }
   if (rawCmd === 0x06) {
-    if (paramByte === 0) return undefined
-    const masked = paramByte & 0x7f
-    return masked > 0 ? masked : undefined
+    let masked = paramByte & 0x7f
+    if (masked === 0) return undefined
+    if (masked > 1) masked = (masked + 1) | 0
+    return masked
   }
-  return paramByte > 0 && paramByte <= 0x80 ? paramByte : undefined
+  if (rawCmd === 0x07) {
+    const raw = paramByte & 0xff
+    return raw > 0 ? Math.min(128, raw) : undefined
+  }
+  return undefined
 }
 
-/** 0x59 AssignPlayer (26B, D2Client.dll 0x6fb5df20 -> 0x6fac9275) */
-export function decode0x59AssignPlayer(pkt: Uint8Array): ServerEvent {
+/**
+ * 0x59 AssignPlayer (26B, D2Client.dll 0x6fb5df20 -> 0x6fb57630 -> 0x6fac91e0):
+ * - Decodes fixed 16-byte character name with active `encoding` (`ctx.encoding`).
+ * - Sets initial anim mode to `5` (`PLRMODE_TOWN_NEUTRAL`, `0x6fac9275: push 0x5; call D2Common.#11090`).
+ */
+export function decode0x59AssignPlayer(pkt: Uint8Array, encoding?: TextEncoding): ServerEvent {
+  requirePacketLength(pkt, '0x59 AssignPlayer', 26)
+  const codec = resolveTextCodec(encoding)
   const r = new ByteReader(pkt)
   r.u8() // 0x59
   const id = r.u32LE()
   const classId = r.u8()
-  const name = r.fixedCString(16)
+  const name = r.fixedCString(16, codec)
   const x = r.u16LE()
   const y = r.u16LE()
   return {
     type: 'UnitAssign',
+    source: 0x59,
     classId,
     unit: {
       unitType: 0,
@@ -261,7 +291,7 @@ export function decode0x59AssignPlayer(pkt: Uint8Array): ServerEvent {
       name,
       x,
       y,
-      mode: 1,
+      mode: 5,
     },
   }
 }
@@ -379,23 +409,24 @@ export function decode0x76HoverTextClear(pkt: Uint8Array): ServerEvent {
  * 0xAC AssignNPC (variable pkt[12], D2Game.dll 0x6fcaca40 -> D2Client.dll 0x6fb5e420).
  *
  * Bitstream layout starting at offset 13 (`0x6fb5e462`):
- * - 4 bits: initial monster mode `nMode` (`D2Game.dll 0x6fcacac9`: `0=DT`, `8=S1`, `9=S2`, `12=DD`,
- *   or `1=NU` for all other alive modes; normalized on initial `0xAC` sight so transient one-shot
- *   modes `3..11`, `13` start in `1=NU` while persistent `1=NU, 2=WL, 14=XX, 15=RN` and dead `0=DT, 12=DD` are preserved)
+ * - 4 bits: initial monster mode `nMode` (`0x6fb5e462..0x6fb5e648`, passed verbatim into `0x6fb57780`
+ *   without clamping `S1(8)`/`S2(9)` or other alive modes).
  * - 1 bit: `hasAnimComp` (`0x6fb5e47f`)
- *   - If `hasAnimComp === 1`, 16 component variant values follow with bit widths from
- *     `monstats2.bin[monstats.bin[hcIdx].wMonStatsEx].nComponentVariants[0..15]` (`0x6fab1260`).
+ *   - If `hasAnimComp === 1`, looks up `MonStats2` via `0x6fab1260((i16)classId)`; a NULL lookup aborts
+ *     the handler immediately (`0x6fb5e494: je 0x6fb5e860`). Otherwise 16 component variant values follow
+ *     with bit widths from `monstats2.bin[wMonStatsEx].nComponentVariants[0..15]`.
  * - 1 bit: `hasMonsterFlags` (`0x6fb5e4fc`)
  *   - If `hasMonsterFlags === 1`:
  *     - 5 flag bits: `champion (0x04)`, `unique (0x08)`, `superunique (0x02)`, `minion (0x10)`, `ghostly (0x40)`
- *     - If `superunique`: 16-bit `superUniqueId` (`0x6fb5e549`)
- *     - Up to 9 `uint8` `bossMods` terminated by `0` (`0x6fb5e565..0x6fb5e585`)
- *     - 16-bit `nameSeed` (`0x6fb5e594`)
- *     - 1 bit: `hasOwner` (`0x6fb5e5da`), followed by 32-bit `ownerId` (`0x6fb5e5ea`) when `1`.
+ *     - If `superunique`: signed 16-bit `superUniqueId` (`0x6fb5e57e`, `Fog.#10129`)
+ *     - `uint8` `bossMods` read until the mandatory `0x00` terminator (`0x6fb5e5a0..0x6fb5e5c1`;
+ *       `D2Game.dll 0x6fcacd1d` always emits the trailing `0x00` even after 9 non-zero mods)
+ *     - 16-bit `nameSeed` truncated to its low 8 bits (`0x6fb5e5ca..0x6fb5e5cf: movzx si, al`)
+ *     - 1 bit: `hasOwner` (`0x6fb5e5da`), followed by 32-bit `monsterOwnerId` (`nOwnerGUID`, `0x6fb5e5ea`) when `1`.
  *   - If `hasMonsterFlags === 0` there is NO owner bit: the client jumps straight to 0x6fb5e5f1
  *     (`je 0x6fb5e5f1` at 0x6fb5e503) and D2Game.dll writes only the single 0 bit (0x6fcacbb3 -> 0x6fcacdb8).
- * - 1 bit + 31-bit player owner GUID (`0x6fb5e717..0x6fb5e730` -> D2Common #10069 SetOwner(unit, 0, id);
- *   D2Game.dll 0x6fcacdbd..0x6fcace05 writes `[unit+0x98] & 0x8fffffff`).
+ * - 1 bit + 31-bit player owner GUID (`0x6fb5e717..0x6fb5e730` -> `D2Common.#10069` SetOwner(unit, 0, id)),
+ *   independent of the flags-block 32-bit `nOwnerGUID`.
  * - 1 bit `hasStats` (`0x6fb5e73c`), then 9-bit stat ids until 0x1FF read with ItemStatCost
  *   `Send Param Bits` / `Send Bits` / `Signed` exactly like 0xA8 (`0x6fb5e752..0x6fb5e85a`; D2Game.dll
  *   0x6fcace0a..0x6fcacf3f only sends `Send Other` stats). A stat the table lacks ends the list.
@@ -431,10 +462,14 @@ export function decode0xACAssignNpc(pkt: Uint8Array, tables?: ItemDataTables): S
         const hasAnimComp = bitReader.readBit()
         let canReadFlags = true
         if (hasAnimComp === 1) {
-          const widths = getMonsterAnimCompBitWidths(classId)
+          // D2Client.dll 0x6fb5e488..0x6fb5e494: movsx eax, si; call 0x6fab1260; test ebx, ebx; je ret
+          const widths = lookupMonsterAnimCompBitWidths(classId)
+          if (widths === undefined) {
+            return unitLookupMiss(pkt)
+          }
           const comps: number[] = []
           for (let i = 0; i < 16; i++) {
-            const w = widths[i] ?? 1
+            const w = widths[i]!
             if (bitReader.remainingBits < w) {
               canReadFlags = false
               break
@@ -469,30 +504,41 @@ export function decode0xACAssignNpc(pkt: Uint8Array, tables?: ItemDataTables): S
               if (bitReader.readBit()) flags |= 0x40 // ghostly
               if (isSuperUnique) {
                 if (bitReader.remainingBits >= 16) {
-                  superUniqueId = bitReader.readBits(16)
+                  // D2Client.dll 0x6fb5e57e: Fog.#10129 signed 16-bit read (e.g. 0xFFFF -> -1)
+                  superUniqueId = bitReader.readSignedBits(16)
                 } else {
                   flagsComplete = false
                 }
               }
               if (flagsComplete) {
+                // D2Client.dll 0x6fb5e5a0..0x6fb5e5c1 & D2Game.dll 0x6fcacd00..0x6fcacd26:
+                // always reads u8 bytes until the 0x00 terminator (even after 9 non-zero mods).
                 const mods: number[] = []
-                for (let i = 0; i < 9; i++) {
+                while (true) {
                   if (bitReader.remainingBits < 8) {
                     flagsComplete = false
                     break
                   }
                   const mod = bitReader.readBits(8)
                   if (mod === 0) break
-                  mods.push(mod)
+                  if (mods.length < 9) {
+                    mods.push(mod)
+                  }
                 }
                 if (mods.length > 0) {
                   bossMods = mods
                 }
               }
               if (flagsComplete && bitReader.remainingBits >= 16) {
-                nameSeed = bitReader.readBits(16)
+                // D2Client.dll 0x6fb5e5ca..0x6fb5e5cf: Fog.#10130(16) followed by `movzx si, al` (low 8 bits).
+                nameSeed = bitReader.readBits(16) & 0xff
               } else {
                 flagsComplete = false
+                if ((flags & 0x08) !== 0 && nameSeed === undefined) {
+                  // D2Client.dll 0x6fb5e4eb (`xor esi, esi`) + 0x6fb5e5ca (short-read returns 0):
+                  // never leave unique flag 0x08 paired with an undefined nameSeed on truncated 0xAC.
+                  nameSeed = 0
+                }
               }
               // Owner bit exists only inside the flags block (0x6fb5e5da / 0x6fb5e5ea).
               if (flagsComplete && bitReader.remainingBits >= 1) {
@@ -531,20 +577,15 @@ export function decode0xACAssignNpc(pkt: Uint8Array, tables?: ItemDataTables): S
     }
   }
 
-  const mode =
-    lifePct <= 0
-      ? rawMode === 0 || rawMode === 12
-        ? rawMode
-        : 12
-      : rawMode === 1 || rawMode === 2 || rawMode === 14 || rawMode === 15
-        ? rawMode
-        : 1
+  // D2Client.dll 0x6fb5e462..0x6fb5e648: 4-bit nMode is passed straight to CreateMonster without clamping.
+  const mode = rawMode !== undefined ? rawMode : lifePct <= 0 ? 12 : 1
 
   // D2Client.dll 0x6fafd512..0x6fafd59c (D2CLIENT_InitMonsterUnit): initial facing seeded by unit id
   const direction = Math.imul(id, 0x6ac690c5) & 0x3f
 
   return {
     type: 'UnitAssign',
+    source: 0xac,
     classId,
     unit: {
       unitType: 1,
@@ -563,10 +604,13 @@ export function decode0xACAssignNpc(pkt: Uint8Array, tables?: ItemDataTables): S
       ...(bossMods !== undefined ? { bossMods } : {}),
       ...(nameSeed !== undefined ? { nameSeed } : {}),
       ...(compVariants !== undefined ? { compVariants } : {}),
-      ...(ownerId !== undefined
-        ? { ownerId }
-        : playerOwnerId !== undefined
-          ? { ownerType: 0 as const, ownerId: playerOwnerId }
+      // Preserve both independent owners: 32-bit flags-block nOwnerGUID (0x6fb5e5ea) and
+      // 31-bit trailing player owner (0x6fb5e727 -> D2Common.#10069 SetOwner(unit, 0, id)).
+      ...(ownerId !== undefined ? { monsterOwnerId: ownerId } : {}),
+      ...(playerOwnerId !== undefined
+        ? { ownerType: 0 as const, ownerId: playerOwnerId, playerOwnerId }
+        : ownerId !== undefined
+          ? { ownerId }
           : {}),
       ...(stats !== undefined ? { stats } : {}),
     },
@@ -595,17 +639,11 @@ export function encode0xACAssignNpc(params: {
   readonly nameSeed?: number | undefined
   readonly compVariants?: readonly number[] | undefined
   readonly ownerId?: number | undefined
+  readonly monsterOwnerId?: number | undefined
   readonly playerOwnerId?: number | undefined
 }): Uint8Array {
   const lifePct = Math.max(0, Math.min(128, Math.round(params.lifePct ?? 128)))
-  const rawMode =
-    lifePct <= 0
-      ? params.mode === 0 || params.mode === 12
-        ? params.mode
-        : 12
-      : params.mode === 1 || params.mode === 2 || params.mode === 14 || params.mode === 15
-        ? params.mode
-        : 1
+  const rawMode = (params.mode !== undefined ? params.mode : lifePct <= 0 ? 12 : 1) & 0x0f
 
   const flags = params.flags ?? 0
   const isChampion = Boolean(params.isChampion || (flags & 0x04) !== 0)
@@ -613,14 +651,19 @@ export function encode0xACAssignNpc(params: {
   const isSuperUnique = Boolean(params.isSuperUnique || (flags & 0x02) !== 0)
   const isMinion = Boolean(params.isMinion || (flags & 0x10) !== 0)
   const isGhostly = (flags & 0x40) !== 0
-  // D2Game.dll 0x6fcacbe0..0x6fcacc04 writes all nonzero anMonUMod[0..8] bytes (client UI wMonUModStrTable[22] == 0 suppresses hover label).
+  // D2Game.dll 0x6fcacd00..0x6fcacd26 writes up to 9 nonzero anMonUMod[0..8] bytes, always followed by 0x00.
   const mods = (params.bossMods ?? [])
     .filter((m) => Number.isInteger(m) && m > 0 && m <= 255)
     .slice(0, 9)
-  const hasMonsterOwner =
-    params.ownerId !== undefined &&
-    params.ownerId > 0 &&
-    (params.playerOwnerId === undefined || params.playerOwnerId <= 0)
+  const resolvedMonsterOwnerId =
+    params.monsterOwnerId !== undefined
+      ? params.monsterOwnerId
+      : params.ownerId !== undefined &&
+          params.ownerId > 0 &&
+          (params.playerOwnerId === undefined || params.playerOwnerId <= 0)
+        ? params.ownerId
+        : undefined
+  const hasMonsterOwner = resolvedMonsterOwnerId !== undefined
   const hasMonsterFlags =
     isChampion ||
     isUnique ||
@@ -631,12 +674,15 @@ export function encode0xACAssignNpc(params: {
     hasMonsterOwner
 
   const bw = new BitWriter()
-  bw.writeBits(rawMode & 0x0f, 4)
+  bw.writeBits(rawMode, 4)
   if (params.compVariants && params.compVariants.length > 0) {
+    const widths = lookupMonsterAnimCompBitWidths(params.classId)
+    if (widths === undefined) {
+      throw new RangeError(`0xAC AssignNPC: classId ${String(params.classId)} has no MonStats2 record`)
+    }
     bw.writeBit(1)
-    const widths = getMonsterAnimCompBitWidths(params.classId)
     for (let i = 0; i < 16; i++) {
-      const width = widths[i] ?? 1
+      const width = widths[i]!
       const mask = (1 << width) - 1
       bw.writeBits((params.compVariants[i] ?? 0) & mask, width)
     }
@@ -656,13 +702,12 @@ export function encode0xACAssignNpc(params: {
     for (const mod of mods) {
       bw.writeBits(mod & 0xff, 8)
     }
-    if (mods.length < 9) {
-      bw.writeBits(0, 8)
-    }
+    // D2Game.dll 0x6fcacd1d: ALWAYS emit trailing 0x00 terminator even when mods.length === 9.
+    bw.writeBits(0, 8)
     bw.writeBits((params.nameSeed ?? 0) & 0xffff, 16)
     if (hasMonsterOwner) {
       bw.writeBit(1)
-      bw.writeBits((params.ownerId ?? 0) >>> 0, 32)
+      bw.writeBits(resolvedMonsterOwnerId >>> 0, 32)
     } else {
       bw.writeBit(0)
     }

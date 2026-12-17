@@ -187,7 +187,7 @@ export function mountZone1Replay(container: HTMLElement): ReplayZoneController {
         </div>
         <div class="k1-canvas-card" id="k1-replay-right-card">
           <div class="k1-canvas-card__hdr">
-            <span>Pure TypeScript src/d2kern-113c Isomorphic Kernel</span>
+            <span>Pure TypeScript src/server Isomorphic Kernel</span>
             <span class="k1-mono k1-text--ok" id="k1-replay-right-sub">SparseMemory113c</span>
           </div>
           <canvas id="k1-replay-canvas-right" class="k1-canvas" width="520" height="320"></canvas>
@@ -436,7 +436,7 @@ export function mountZone1Replay(container: HTMLElement): ReplayZoneController {
         ? 'GHOST OVERLAY (Ring=Wine, Core=TS)'
         : mode === 'wine'
           ? 'WINE ORACLE (D2Game.dll)'
-          : 'TS KERNEL (src/d2kern-113c)'
+          : 'TS KERNEL (src/server)'
     ctx.fillText(tag, 14, 23)
     ctx.fillStyle = '#b9ad96'
     ctx.font = '11px monospace'
@@ -506,7 +506,7 @@ export function mountZone1Replay(container: HTMLElement): ReplayZoneController {
     if (viewMode === 'ghost') {
       canvasGrid.classList.add('k1-canvas-grid--single')
       rightCard.hidden = true
-      leftTitle.textContent = 'Ghost Overlay (外环=Wine 1.13c DLL · 内核=TS src/d2kern-113c · 0.00 subtile 完美重合)'
+      leftTitle.textContent = 'Ghost Overlay (外环=Wine 1.13c DLL · 内核=TS src/server · 0.00 subtile 完美重合)'
       leftSub.textContent = `Δ = ${maxDist.toFixed(2)} subtile`
       canvasLeft.width = 920
       canvasLeft.height = 330

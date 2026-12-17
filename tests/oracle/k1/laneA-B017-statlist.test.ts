@@ -16,8 +16,8 @@ import {
   STATLIST_SetExpireFrame113c,
   STATLIST_SetExpireFrameEx113c,
   STATLIST_SetState113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)

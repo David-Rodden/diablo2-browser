@@ -51,73 +51,85 @@ describe('Issue #880: 1.13c Player-to-Player Trade UI & State Machine', () => {
     expect(Array.from(pkt)).toEqual([0x4f, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00])
   })
 
-  it('transitions ClientWorld trade state accurately across S2C 0x77 / 0x78 / 0x79 / 0x92', () => {
+  it('transitions ClientWorld trade state accurately across S2C 0x77 / 0x78 / 0x79 (v1.13c D2Client 0x6fb09ed0 / 0x6fb5bfd0)', () => {
     const world = new ClientWorld()
 
-    // 0x77 action 0x00: RequestTrade -> initiator waiting modal
-    world.apply({ type: 'Trade', action: 0x00 } as any)
-    expect(world.trade.pendingModal).toBe('wait')
-    expect(world.trade.active).toBe(false)
-
-    // 0x77 action 0x01: TargetTradeRequest -> target invitation modal
-    world.apply({ type: 'Trade', action: 0x01, partnerName: 'Tyrael', partnerId: 42 } as any)
-    expect(world.trade.pendingModal).toBe('request')
+    // 0x78 TradePartnerInfo (0x6fb5bfd0): caches partner name & GUID WITHOUT opening trade UI
+    world.apply({ type: 'Trade', source: 0x78, action: 0x78, partnerName: 'Tyrael', partnerId: 42 })
     expect(world.trade.partnerName).toBe('Tyrael')
     expect(world.trade.partnerId).toBe(42)
-
-    // 0x78: TradeAccepted -> opens trade session & clears pending modal
-    world.apply({ type: 'Trade', action: 0x78, partnerName: 'AkaraHero', partnerId: 77 } as any)
-    expect(world.trade.active).toBe(true)
+    expect(world.trade.active).toBe(false)
     expect(world.trade.pendingModal).toBeNull()
+
+    // 0x77 action 0x00: RequestTrade -> initiator waiting modal (state 1), closes cleanly with 0x0C
+    world.apply({ type: 'Trade', source: 0x77, action: 0x00 })
+    expect(world.trade.pendingModal).toBe('wait')
+    expect(world.trade.active).toBe(false)
+    world.apply({ type: 'Trade', source: 0x77, action: 0x0c })
+
+    // 0x78 + 0x77 action 0x01: TargetTradeRequest -> target invitation modal (state 2)
+    world.apply({ type: 'Trade', source: 0x78, action: 0x78, partnerName: 'AkaraHero', partnerId: 77 })
+    world.apply({ type: 'Trade', source: 0x77, action: 0x01 })
+    expect(world.trade.pendingModal).toBe('request')
     expect(world.trade.partnerName).toBe('AkaraHero')
     expect(world.trade.partnerId).toBe(77)
+
+    // Target accepts invitation locally (C2S 0x4F 0x03 -> state 3) and server sends 0x77 0x06 (OpenTrade)
+    world.noteOutgoingCommand({ type: 'ClickButton', buttonId: ClickButtonId.TradeAccept, amount: 0 })
+    world.apply({ type: 'Trade', source: 0x77, action: 0x06 })
+    expect(world.trade.active).toBe(true)
+    expect(world.trade.pendingModal).toBeNull()
     expect(world.trade.selfAccepted).toBe(false)
     expect(world.trade.partnerAccepted).toBe(false)
 
     // 0x79 GoldInTrade: partner (low byte 0) and self (low byte 1)
-    world.apply({ type: 'Trade', action: 0x7900, gold: 12500 } as any)
-    world.apply({ type: 'Trade', action: 0x7901, gold: 5000 } as any)
+    world.apply({ type: 'Trade', source: 0x79, action: 0x7900, gold: 12500 })
+    world.apply({ type: 'Trade', source: 0x79, action: 0x7901, gold: 5000 })
     expect(world.trade.partnerGold).toBe(12500)
     expect(world.trade.selfGold).toBe(5000)
 
-    // 0x77 action 0x04 (selfAccepted) & 0x05 (partnerAccepted)
-    world.apply({ type: 'Trade', action: 0x04 } as any)
+    // 0x77 action 0x04 is a no-op in D2Client 0x6fb0a520; local accept comes from ClickButton 0x04,
+    // while partner accept comes from S2C 0x77 0x05 (0x6fb0a2e7).
+    world.apply({ type: 'Trade', source: 0x77, action: 0x04 })
+    expect(world.trade.selfAccepted).toBe(false)
+    world.noteOutgoingCommand({ type: 'ClickButton', buttonId: ClickButtonId.TradeOk, amount: 0 })
     expect(world.trade.selfAccepted).toBe(true)
-    world.apply({ type: 'Trade', action: 0x05 } as any)
+    world.apply({ type: 'Trade', source: 0x77, action: 0x05 })
     expect(world.trade.partnerAccepted).toBe(true)
+    expect(world.trade.selfAccepted).toBe(true)
 
     // 0x77 action 0x06: OpenTrade / ResetCheckmarks keeps trade open and resets checkmarks
-    world.apply({ type: 'Trade', action: 0x06 } as any)
+    world.apply({ type: 'Trade', source: 0x77, action: 0x06 })
     expect(world.trade.active).toBe(true)
     expect(world.trade.selfAccepted).toBe(false)
     expect(world.trade.partnerAccepted).toBe(false)
 
-    // 0x77 action 0x0e: DisableAcceptButton sets acceptDisabled and clears checkmarks
-    world.apply({ type: 'Trade', action: 0x04 } as any)
-    world.apply({ type: 'Trade', action: 0x05 } as any)
-    world.apply({ type: 'Trade', action: 0x0e } as any)
+    // 0x77 action 0x0e (0x6fb0a4ff): ONLY sets acceptDisabled=true without clearing checkmarks
+    world.noteOutgoingCommand({ type: 'ClickButton', buttonId: ClickButtonId.TradeOk, amount: 0 })
+    world.apply({ type: 'Trade', source: 0x77, action: 0x05 })
+    world.apply({ type: 'Trade', source: 0x77, action: 0x0e })
     expect(world.trade.acceptDisabled).toBe(true)
-    expect(world.trade.selfAccepted).toBe(false)
-    expect(world.trade.partnerAccepted).toBe(false)
+    expect(world.trade.selfAccepted).toBe(true)
+    expect(world.trade.partnerAccepted).toBe(true)
 
-    // While acceptDisabled is true, 0x04/0x05 cannot check accept
-    world.apply({ type: 'Trade', action: 0x04 } as any)
+    // Server clears checkmarks via 0x06; while acceptDisabled is true, local ClickButton 0x04 cannot accept
+    world.apply({ type: 'Trade', source: 0x77, action: 0x06 })
+    world.noteOutgoingCommand({ type: 'ClickButton', buttonId: ClickButtonId.TradeOk, amount: 0 })
     expect(world.trade.selfAccepted).toBe(false)
 
-    // 0x77 action 0x0f: EnableAcceptButton clears lockout
-    world.apply({ type: 'Trade', action: 0x0f } as any)
+    // 0x77 action 0x0f (0x6fb0a50e): EnableAcceptButton clears lockout
+    world.apply({ type: 'Trade', source: 0x77, action: 0x0f })
     expect(world.trade.acceptDisabled).toBe(false)
-    world.apply({ type: 'Trade', action: 0x04 } as any)
+    world.noteOutgoingCommand({ type: 'ClickButton', buttonId: ClickButtonId.TradeOk, amount: 0 })
     expect(world.trade.selfAccepted).toBe(true)
 
-    // 0x77 action 0x07..0x0a: NoRoom / NotEnoughGold unchecks both without closing trade
-    world.apply({ type: 'Trade', action: 0x08 } as any)
+    // 0x77 action 0x08 is a bare ret no-op in 0x6fb0a520 (does not clear checkmarks or close trade)
+    world.apply({ type: 'Trade', source: 0x77, action: 0x08 })
     expect(world.trade.active).toBe(true)
-    expect(world.trade.selfAccepted).toBe(false)
-    expect(world.trade.partnerAccepted).toBe(false)
+    expect(world.trade.selfAccepted).toBe(true)
 
     // 0x77 action 0x0c: CloseTrade closes trade and resets gold
-    world.apply({ type: 'Trade', action: 0x0c } as any)
+    world.apply({ type: 'Trade', source: 0x77, action: 0x0c })
     expect(world.trade.active).toBe(false)
     expect(world.trade.partnerGold).toBe(0)
     expect(world.trade.selfGold).toBe(0)

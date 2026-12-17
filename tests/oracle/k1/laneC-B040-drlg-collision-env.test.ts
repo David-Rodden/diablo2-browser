@@ -9,26 +9,26 @@ import {
   COLLISION_OrTileSubtileFlagsToCollGrid113c,
   COLLISION_SplitClipRectByRoomBounds113c,
   D2CMP_10011_GetTileSubtileFlagsPtr113c,
-} from '../../../src/d2kern-113c/common/collision.ts';
+} from '../../../src/server/common/collision.ts';
 import {
   DRLGLOGIC_AllocSingleRoomCoordList113c,
   DRLGLOGIC_GetRoomCoordListAtSubtile113c,
   DRLGLOGIC_GetRoomCoordListFromWorldSubtile113c,
   DRLGLOGIC_GetRoomCoordListIndexAtSubtile113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg-logic.ts';
+} from '../../../src/server/common/drlg/drlg-logic.ts';
 import {
   DATATBLS_FindWallTileCacheEntry113c,
   DRLG_GetOrAllocObjectPresetRecord113c,
   DRLG_InitActTownFloorTileData113c,
   DRLG_LoadActTownTileLibrary113c,
-} from '../../../src/d2kern-113c/common/drlg/drlg.ts';
-import { DRLGOUTDOORS_ScaleAndCompactVertices113c } from '../../../src/d2kern-113c/common/drlg/outdoors.ts';
+} from '../../../src/server/common/drlg/drlg.ts';
+import { DRLGOUTDOORS_ScaleAndCompactVertices113c } from '../../../src/server/common/drlg/outdoors.ts';
 import {
   ENV_GetCycleState113c,
   ENV_UpdateIntensityAndSunAngle113c,
   ENV_UpdateLightColor113c,
-} from '../../../src/d2kern-113c/common/env.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/env.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;

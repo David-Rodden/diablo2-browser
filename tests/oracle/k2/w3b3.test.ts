@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   D2CommonAssertError,
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   MISSILE_SetLevel113c,
   MISSILE_SetRemainingFrames113c,
@@ -10,15 +10,15 @@ import {
   MISSILE_SetTargetX113c,
   MISSILE_SetTargetY113c,
   MISSILE_SetTotalFrames113c,
-} from '../../../src/d2kern-113c/common/missile.ts'
-import { QUESTRECORD_AllocRecord113c } from '../../../src/d2kern-113c/common/quest-record.ts'
-import { STATLIST_CreateEx113c, STATLIST_SetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.ts'
-import * as w3b3 from '../../../src/d2kern-113c/game/k2-w3b3-113c.ts'
+} from '../../../src/server/common/missile.ts'
+import { QUESTRECORD_AllocRecord113c } from '../../../src/server/common/quest-record.ts'
+import { STATLIST_CreateEx113c, STATLIST_SetUnitStat113c } from '../../../src/server/common/statlist.ts'
+import * as w3b3 from '../../../src/server/game/k2-w3b3-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2ActiveRoomStrc,
   D2ActiveRoomStrc_SIZE,
@@ -29,8 +29,8 @@ import {
   D2RoomExStrc,
   D2RoomExStrc_SIZE,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 function createEnv() {
   const m = new SparseMemory113c()
@@ -228,10 +228,10 @@ describe('K2 Wave 3 Batch 3 (w3b3: 45 functions across 0x6FC533D0..0x6FC5FED0)',
     expect(w3b3.MISSILES_SrvDmg09_ApplySkillAuraState_6FC5ABD0_113c(m, pGame, pMissile, pPlayer)).toBe(1)
 
     const pFilterCtx = m.alloc(0x20)
-    m.setU32(pFilterCtx + 0x00, pMissile)
-    m.setU32(pFilterCtx + 0x04, pGame)
-    m.setU32(pFilterCtx + 0x08, m1)
-    m.setU32(pFilterCtx + 0x0c, pPlayer)
+    m.setU32(pFilterCtx + 0x00, pGame)
+    m.setU32(pFilterCtx + 0x04, pMissile)
+    m.setU32(pFilterCtx + 0x08, pPlayer)
+    m.setU32(pFilterCtx + 0x0c, m1)
     expect(w3b3.MISSILES_TargetFilter_PlayersAndAlignedMonsters_6FC5AD70_113c(m, 0, pFilterCtx)).toBe(0)
     expect(w3b3.MISSILES_TargetFilter_MonstersOnly_6FC5ADD0_113c(m, pPlayer, pFilterCtx)).toBe(0)
 

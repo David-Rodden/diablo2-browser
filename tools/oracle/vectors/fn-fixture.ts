@@ -20,11 +20,11 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated.ts'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated.ts'
 import {
   SparseMemory113c,
   type Memory113c,
-} from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/sparse-memory.ts'
 import {
   compileFnRequest113c,
   type CompiledFnRequest113c,

@@ -7,7 +7,7 @@ import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
   DATATABLES_OFF_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   D2COMMON_CHAR_INV_REC_COUNT_VA_113C,
   D2COMMON_CHAR_INV_REC_TABLE_VA_113C,
@@ -16,21 +16,21 @@ import {
   INVENTORY_GetCursorItem113c,
   INVENTORY_LinkItemToInventoryList113c,
   INVENTORY_SetCursorItem113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   ITEMS_SetBodyLocation113c,
   ITEMS_SetInvPage113c,
   ITEMS_SetItemFlag113c,
   ITEMS_SetNodePage113c,
   ITEMS_SetOrClearCommandFlags113c,
-} from '../../../src/d2kern-113c/common/items.ts'
-import { PATH_SetTargetUnit113c } from '../../../src/d2kern-113c/common/path.ts'
-import { QUESTRECORD_AllocRecord113c } from '../../../src/d2kern-113c/common/quest-record.ts'
+} from '../../../src/server/common/items.ts'
+import { PATH_SetTargetUnit113c } from '../../../src/server/common/path.ts'
+import { QUESTRECORD_AllocRecord113c } from '../../../src/server/common/quest-record.ts'
 import {
   SKILLS_GetSkillById113c,
   SKILLS_SetSkillLevelOnUnit113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
-import { STATLIST_GetStatListFromUnitAndStateMemPort113c } from '../../../src/d2kern-113c/common/k0-d2common-memports.ts'
+} from '../../../src/server/common/skills.ts'
+import { STATLIST_GetStatListFromUnitAndStateMemPort113c } from '../../../src/server/common/k0-d2common-memports.ts'
 import {
   STATES_CheckState113c,
   STATES_ToggleGfxStateFlag113c,
@@ -40,8 +40,8 @@ import {
   STATLIST_MergeStatLists113c,
   STATLIST_SetState113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
 import {
   AIINIT_SpawnerResetFrameTimers113c,
   AITHINK_Fn146_UberMephistoNoop113c,
@@ -80,7 +80,7 @@ import {
   PLRTRADE_SyncClonedItemEarOrPersonalizedData113c,
   PLRTRADE_TradeButtonNoopAction2_113c,
   PLRTRADE_TradeButtonNoopAction3_113c,
-} from '../../../src/d2kern-113c/game/k2-combat-core-w1-113c.ts'
+} from '../../../src/server/game/k2-combat-core-w1-113c.ts'
 import {
   ACT_AllocGameActAndInitEclipse_6FCBD6F0_113c,
   AI_AttackWestOffsetThenDie_6FCC4B90_113c,
@@ -119,7 +119,7 @@ import {
   STATES_ClearSameGroupStatesOnUnit_6FCBEA30_113c,
   STATES_HasOtherActiveStateInSameGroup_6FCC3A20_113c,
   STATES_SetupAndCreateSkillAuraStatList_6FCC09F0_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b6-113c.ts'
+} from '../../../src/server/game/k2-w4b6-113c.ts'
 import {
   ACT5Q3_FindAnyaTownSpawnPosition_6FD02780_113c,
   ITEMS_AddScrollOrTomeSkillChargesAndSync22_6FCF31D0_113c,
@@ -157,7 +157,7 @@ import {
   SUNIT_RewindAndRescheduleAnimEvents_6FD02480_113c,
   SUNIT_ScaleElapsedAndRescheduleAnimEvents_6FD02600_113c,
   SUNIT_ScheduleAnimEventsFromStartFrame_6FD02310_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b7-113c.ts'
+} from '../../../src/server/game/k2-w5b7-113c.ts'
 import {
   ACT3Q0_OnWandererSeenSpawnFleshBeasts_6FD057D0_113c,
   ACT3Q1_OnGoldenBirdItemDropped_6FD06B20_113c,
@@ -196,17 +196,17 @@ import {
   PLAYERSTATS_ResetBaseAttributesToCharStats_6FD0AF80_113c,
   PLAYERSTATS_SpendSingleStatPoint_6FD0AEE0_113c,
   QUESTS_OnUberTristramBossKilledDropTorchAndStandards_6FD0AA30_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b6-113c.ts'
-import { SUNITDMG_AllocCombat113c } from '../../../src/d2kern-113c/game/combat-a1c-113c.ts'
+} from '../../../src/server/game/k2-w6b6-113c.ts'
+import { SUNITDMG_AllocCombat113c } from '../../../src/server/game/combat-a1c-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   initD2GameGlobalsInMem113c,
   SUNIT_SetMonsterAlignmentState113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   EVENT_GetNextEventFrame113c,
   EVENT_InitTimerQueue113c,
-} from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/timer-wheel.ts'
 import {
   D2ActStrc,
   D2ActiveRoomStrc,
@@ -233,8 +233,8 @@ import {
   D2SkillsTxt_SIZE,
   D2StatListStrc,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   MONSTER_SUBCLASS_VEL_TABLE_VA,
   SGPT_BELTS_TXT_COUNT_VA,
@@ -249,9 +249,9 @@ import {
   SGPT_MONSTATS_TXT_PTR_VA,
   SGPT_QUALITYITEMS_TXT_COUNT_VA,
   SGPT_QUALITYITEMS_TXT_PTR_VA,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
-import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/d2kern-113c/tables/item-tbls-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
+import { SG_ITEM_DATATABLES_VA_113C } from '../../../src/server/tables/item-tbls-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 import type { Manifest } from '../../../tools/oracle/callgraph/status.ts'
 
 const __filename = fileURLToPath(import.meta.url)

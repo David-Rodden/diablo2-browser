@@ -1,24 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers';
+} from '../../../src/server/common/inline-helpers';
 import {
   INVENTORY_AllocCorpse113c,
   INVENTORY_PlaceItemInBodyLoc113c,
   INVENTORY_SIGNATURE_113C,
   INVENTORY_SetCursorItem113c,
-} from '../../../src/d2kern-113c/common/inventory';
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items';
+} from '../../../src/server/common/inventory';
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items';
 import {
   QUESTRECORD_AllocRecord113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record';
+} from '../../../src/server/common/quest-record';
 import {
   STATLIST_CreateEx113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist';
-import { GAME_AllocGameStrc113c } from '../../../src/d2kern-113c/game/game-strc';
+} from '../../../src/server/common/statlist';
+import { GAME_AllocGameStrc113c } from '../../../src/server/game/game-strc';
 import {
   ACT1Q2_InitQuestData_6FC89130_113c,
   ACT1Q4_Callback02_OnCairnStoneActivate_6FC864F0_113c,
@@ -51,12 +51,12 @@ import {
   SKILLS_SpawnSkillSummonMonsterAtTarget_6FCB6280_113c,
   SKILLS_SrvDo_SpawnRadialMinionRing12_6FC71E70_113c,
   SKILLS_SrvDo_SummonPetWithAiInit_6FCB6310_113c,
-} from '../../../src/d2kern-113c/game/k2-w15b1-113c';
+} from '../../../src/server/game/k2-w15b1-113c';
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory';
+} from '../../../src/server/game/regpop-spawn-113c';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory';
 
 function allocItemUnit(m: SparseMemory113c, classId: number, guid = 500): number {
   const pItem = m.alloc(0x100);

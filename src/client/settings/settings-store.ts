@@ -33,6 +33,7 @@ export interface SettingsStoreOptions {
 
 const COMPARE_KEYS: readonly SettingsKey[] = [
   'serverHost',
+  'onlineTransport',
   'lang',
   'lightingPreset',
   'lightQuality',
@@ -61,12 +62,17 @@ const COMPARE_KEYS: readonly SettingsKey[] = [
   'showEtherealTag',
   'extraItemContext',
   'hudLayoutMode',
+  'mobileJoystickMode',
+  'mobileJoystickAnchorRx',
+  'mobileJoystickAnchorRy',
   'skillWheelBankMode',
   'mobileAutoPickupGoldAndPotions',
   'mobileHapticsEnabled',
   'multiboxEnabled',
   'multiboxAudioFocusPolicy',
   'multiboxAlertSoundEnabled',
+  'alwaysRun',
+  'popupHirelingDisabled',
 ] as const
 
 function resolveDefaultStorage(): StorageLike | null {

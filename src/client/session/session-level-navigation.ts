@@ -206,12 +206,16 @@ export function verifyLocalPlayerPosition(
   // skips a unit without a room when the server position has none either
   // (0x6FAB1400 / 0x6FABC2E0), so there is nothing to verify against.
   if (inTown === null) return
+  const selfUnit =
+    host.world.selfId !== 0 ? host.world.getUnit('player', host.world.selfId) : undefined
+  const plrMode = selfUnit?.mode
   const verdict = host.predictor.verifyServerPosition({
     x,
     y,
     source,
     rttMs: host.pingMs,
     inTown,
+    ...(plrMode !== undefined ? { plrMode } : {}),
   })
   if (verdict.action === 'request-resync') {
     host.forwardCommandToAdapter({
@@ -614,28 +618,44 @@ export function resolveSceneAmbient(
 }
 
 /**
- * The state set-function dispatch 0x6fb22530 for the states of an S2C 0xA8 / 0xAA the client applied
- * to a known unit: 0xA8 reaches it only after the 0x1ff stat terminator (0x6fb5dea3), 0xAA after each
- * state (0x6fb5dcfa). 0xA7 carries no stats, so a re-set state has no statlist when 0xA7's dispatch runs
- * and the fade starter returns; 0xA5 does not go through the dispatch.
+ * The state set-function dispatch `0x6fb22530` for the states of an S2C `0xA7` / `0xA8` / `0xAA`
+ * applied to a known unit:
+ * - `0xA7` (`0x6fb5dee2`): unconditionally calls `0x6fb22530` right after `SetState` (`0x6fb23760`).
+ *   (For `noclear=0` states such as #153 Cloak of Shadows, `0x6fb237f5` cleared any prior statlist, so
+ *   `onStateSetFunc` is still invoked and receives `undefined` stats.)
+ * - `0xA8` (`0x6fb5dea3`): reaches `0x6fb22530` only after the `0x1ff` stat terminator (`complete`).
+ * - `0xAA` (`0x6fb5dcfa`): reaches `0x6fb22530` after each complete state in the bitstream.
+ * - `0xA5` does not invoke `0x6fb22530`.
  */
 export function runStateSetFunctions(
   host: SessionLevelNavigationHost,
   ev: Extract<ServerEvent, { type: 'StateSet' }>,
 ): void {
+  const unit = host.world.getUnit(ev.unit.unitType, ev.unit.id)
+  if (!unit) return
   let entries: readonly StateSetEntry[]
-  if (ev.origin === 0xa8) {
-    entries = [{ state: ev.state, stats: ev.stats, complete: ev.complete === true }]
+  if (ev.origin === 0xa7) {
+    entries = [{ state: ev.state, stats: unit.stats.getStateStats(ev.state), complete: true }]
+  } else if (ev.origin === 0xa8) {
+    entries = [
+      {
+        state: ev.state,
+        stats: unit.stats.getStateStats(ev.state) ?? ev.stats,
+        complete: ev.complete === true,
+      },
+    ]
   } else if (ev.origin === 0xaa) {
-    if (ev.states === undefined) {
-      throw new Error('S2C 0xAA AddUnitState event without its state list')
-    }
+    if (ev.states === undefined) return
     entries = ev.states
   } else {
     return
   }
   for (const entry of entries) {
-    if (!entry.complete || !SETFUNC_FADE_STATES.includes(entry.state)) continue
+    if (!entry.complete) {
+      if (ev.origin === 0xaa) break
+      continue
+    }
+    if (entry.state < 0 || entry.state >= 185 || !SETFUNC_FADE_STATES.includes(entry.state)) continue
     host.questFx.onStateSetFunc(entry.state, entry.stats, host.resolveUnitRoomLevelId(ev.unit))
   }
 }

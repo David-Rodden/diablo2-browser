@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { QUESTRECORD_AllocRecord113c } from '../../../src/d2kern-113c/common/quest-record.js'
-import { D2GAME_IAT_SGPT_DATATABLES_VA_113C } from '../../../src/d2kern-113c/game/regpop-spawn-113c.js'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.js'
+import { QUESTRECORD_AllocRecord113c } from '../../../src/server/common/quest-record.js'
+import { D2GAME_IAT_SGPT_DATATABLES_VA_113C } from '../../../src/server/game/regpop-spawn-113c.js'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.js'
 import {
   ACT4Q0_InitTyraelIntroDialog_6FCD9730_113c,
   ACT4Q1_CheckPlayerNearIzualAndMarkQuestBits_6FCD93B0_113c,
@@ -48,8 +48,8 @@ import {
   SKILLS_SrvSt58_ComputeApproachPathToTarget_6FCD3890_113c,
   SKILLS_SrvSt59_SaveTargetPosToSkillParams_6FCD3930_113c,
   SKILLS_SrvSt61_PrepareSubmergedSummonParams_6FCD5FB0_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b8-113c.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
+} from '../../../src/server/game/k2-w4b8-113c.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
 
 function zeroRange(m: SparseMemory113c, base: number, size: number): void {
   for (let i = 0; i < size; i += 4) {

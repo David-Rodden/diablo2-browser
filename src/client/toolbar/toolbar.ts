@@ -15,14 +15,18 @@ import {
 import type { ToolbarContributionSpec } from '../plugin-host/plugin-host.ts'
 import {
   DEFAULT_HUD_LAYOUT_MODE,
+  DEFAULT_MOBILE_JOYSTICK_MODE,
   normalizeHudLayoutMode,
+  normalizeMobileJoystickMode,
   VALID_HUD_LAYOUT_MODES,
+  VALID_MOBILE_JOYSTICK_MODES,
   VALID_VIEWPORT_RESOLUTIONS,
   validateServerHost,
   type AutomapRevealMode,
   type ClientLightingPreset,
   type ClientSettings,
   type HudLayoutMode,
+  type MobileJoystickMode,
   type ServerHostValidationResult,
   type ViewportResolution,
 } from '../settings/client-settings.ts'
@@ -37,6 +41,7 @@ import {
   closeModalDomOverlay,
   openModalDomOverlay,
 } from '../ui/dom-overlay.ts'
+import { detectMobileTouchEnvironment } from '../ui/touch-controls.ts'
 import {
   DEFAULT_ALLOWED_VIEWPORT_RESOLUTIONS,
   formatViewportLabel,
@@ -139,6 +144,8 @@ export interface ToolbarOptions {
     submission: BugReportSubmission,
   ) => Promise<BugReportSaveResponse>) | undefined
   readonly callbacks?: ToolbarCallbacks | undefined
+  /** Whether the runtime is a mobile/touch environment (defaults to `detectMobileTouchEnvironment()`). */
+  readonly isMobile?: boolean | undefined
 }
 
 export interface ToolbarSnapshot {
@@ -260,6 +267,7 @@ export class Toolbar {
     diagnosticKind: 'none',
   }
   private allowedViewports: readonly ViewportResolution[]
+  private isMobileEnvironment: boolean
   private serverInputValue: string
   private serverInputValid = true
   private cacheUsageBytes = 0
@@ -296,6 +304,7 @@ export class Toolbar {
 
   // Config modal DOM elements
   private configOverlayEl: HTMLElement | null = null
+  private configBodyEl: HTMLElement | null = null
   private configTitleEl: HTMLElement | null = null
   private configSubtitleEl: HTMLElement | null = null
   private configCloseBtnEl: HTMLButtonElement | null = null
@@ -306,8 +315,12 @@ export class Toolbar {
   private worldFpsSelectEl: HTMLSelectElement | null = null
   private graphicsLabelEl: HTMLElement | null = null
   private graphicsSelectEl: HTMLSelectElement | null = null
+  private hudLayoutRowEl: HTMLElement | null = null
   private hudLayoutLabelEl: HTMLElement | null = null
   private hudLayoutSelectEl: HTMLSelectElement | null = null
+  private joystickModeRowEl: HTMLElement | null = null
+  private joystickModeLabelEl: HTMLElement | null = null
+  private joystickModeSelectEl: HTMLSelectElement | null = null
   private volumeLabelEl: HTMLElement | null = null
   private muteBtnEl: HTMLButtonElement | null = null
   private muteBtnIconEl: HTMLElement | null = null
@@ -389,6 +402,7 @@ export class Toolbar {
           : true)
     this.submitBugReportFn = options?.submitBugReportFn ?? defaultSubmitBugReport
     this.callbacks = options?.callbacks ?? {}
+    this.isMobileEnvironment = options?.isMobile ?? detectMobileTouchEnvironment()
     this.serverInputValue = this.store.get().serverHost
 
     if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
@@ -625,6 +639,31 @@ export class Toolbar {
     this.store.set({ hudLayoutMode: normalized })
     this.syncDom()
     return normalized
+  }
+
+  setMobileJoystickMode(mode: MobileJoystickMode): MobileJoystickMode {
+    const normalized = normalizeMobileJoystickMode(mode)
+    this.store.set({ mobileJoystickMode: normalized })
+    this.syncDom()
+    return normalized
+  }
+
+  isMobile(): boolean {
+    return this.isMobileEnvironment
+  }
+
+  setMobileEnvironment(isMobile: boolean): void {
+    const next = Boolean(isMobile)
+    if (next === this.isMobileEnvironment) return
+    this.isMobileEnvironment = next
+    if (typeof document !== 'undefined' && this.configBodyEl) {
+      if (next) {
+        this.mountMobileConfigRows(document)
+      } else {
+        this.unmountMobileConfigRows()
+      }
+    }
+    this.syncDom()
   }
 
   getMultiboxSlotElement(): HTMLElement | null {
@@ -1232,6 +1271,13 @@ export class Toolbar {
       this.rootEl.parentNode.removeChild(this.rootEl)
     }
     this.rootEl = null
+    this.configBodyEl = null
+    this.hudLayoutRowEl = null
+    this.hudLayoutLabelEl = null
+    this.hudLayoutSelectEl = null
+    this.joystickModeRowEl = null
+    this.joystickModeLabelEl = null
+    this.joystickModeSelectEl = null
   }
 
   private ensureStyles(doc: Document): void {
@@ -2128,29 +2174,6 @@ a.d2-toolbar__btn:active {
     graphicsRow.appendChild(graphicsLabel)
     graphicsRow.appendChild(graphicsSelect)
 
-    // Config Row 3b: Touch HUD Layout (#d2-config-hud-layout-row, #d2-toolbar-hud-layout-select)
-    const hudLayoutRow = doc.createElement('div')
-    hudLayoutRow.id = 'd2-config-hud-layout-row'
-    hudLayoutRow.className = 'd2-toolbar-modal__row'
-    const hudLayoutLabel = doc.createElement('label')
-    hudLayoutLabel.id = 'd2-config-hud-layout-label'
-    hudLayoutLabel.className = 'd2-toolbar__label d2-toolbar-modal__row-label'
-    hudLayoutLabel.htmlFor = 'd2-toolbar-hud-layout-select'
-    const hudLayoutSelect = doc.createElement('select')
-    hudLayoutSelect.id = 'd2-toolbar-hud-layout-select'
-    hudLayoutSelect.className = 'd2-toolbar__select'
-    for (const mode of VALID_HUD_LAYOUT_MODES) {
-      const opt = doc.createElement('option')
-      opt.value = mode
-      hudLayoutSelect.appendChild(opt)
-    }
-    hudLayoutSelect.value = this.store.get().hudLayoutMode ?? DEFAULT_HUD_LAYOUT_MODE
-    hudLayoutSelect.addEventListener('change', () => {
-      this.setHudLayoutMode(hudLayoutSelect.value as HudLayoutMode)
-    })
-    hudLayoutRow.appendChild(hudLayoutLabel)
-    hudLayoutRow.appendChild(hudLayoutSelect)
-
     // Config Row 4: Battle.net Server (#d2-config-server-row, #d2-toolbar-server-input, #d2-toolbar-server-apply-btn)
     const serverRow = doc.createElement('div')
     serverRow.id = 'd2-config-server-row'
@@ -2315,7 +2338,10 @@ a.d2-toolbar__btn:active {
     configBody.appendChild(viewportRow)
     configBody.appendChild(fpsRow)
     configBody.appendChild(graphicsRow)
-    configBody.appendChild(hudLayoutRow)
+    this.configBodyEl = configBody
+    if (this.isMobileEnvironment) {
+      this.mountMobileConfigRows(doc)
+    }
     configBody.appendChild(serverRow)
     configBody.appendChild(serverStatus)
     configBody.appendChild(volumeRow)
@@ -2556,8 +2582,6 @@ a.d2-toolbar__btn:active {
     this.worldFpsSelectEl = fpsSelect
     this.graphicsLabelEl = graphicsLabel
     this.graphicsSelectEl = graphicsSelect
-    this.hudLayoutLabelEl = hudLayoutLabel
-    this.hudLayoutSelectEl = hudLayoutSelect
     this.volumeLabelEl = volumeLabel
     this.muteBtnEl = muteBtn
     this.muteBtnIconEl = muteBtnIcon
@@ -2606,6 +2630,98 @@ a.d2-toolbar__btn:active {
     this.diagBannerEl = diagBanner
 
     this.syncDom()
+  }
+
+  private mountMobileConfigRows(doc: Document): void {
+    const configBody = this.configBodyEl
+    if (!configBody || this.hudLayoutRowEl || this.joystickModeRowEl) return
+
+    // Config Row 3b: Touch HUD Layout (#d2-config-hud-layout-row, #d2-toolbar-hud-layout-select)
+    const hudLayoutRow = doc.createElement('div')
+    hudLayoutRow.id = 'd2-config-hud-layout-row'
+    hudLayoutRow.className = 'd2-toolbar-modal__row'
+    const hudLayoutLabel = doc.createElement('label')
+    hudLayoutLabel.id = 'd2-config-hud-layout-label'
+    hudLayoutLabel.className = 'd2-toolbar__label d2-toolbar-modal__row-label'
+    hudLayoutLabel.htmlFor = 'd2-toolbar-hud-layout-select'
+    const hudLayoutSelect = doc.createElement('select')
+    hudLayoutSelect.id = 'd2-toolbar-hud-layout-select'
+    hudLayoutSelect.className = 'd2-toolbar__select'
+    for (const mode of VALID_HUD_LAYOUT_MODES) {
+      const opt = doc.createElement('option')
+      opt.value = mode
+      hudLayoutSelect.appendChild(opt)
+    }
+    hudLayoutSelect.value = this.store.get().hudLayoutMode ?? DEFAULT_HUD_LAYOUT_MODE
+    hudLayoutSelect.addEventListener('change', () => {
+      this.setHudLayoutMode(hudLayoutSelect.value as HudLayoutMode)
+    })
+    hudLayoutRow.appendChild(hudLayoutLabel)
+    hudLayoutRow.appendChild(hudLayoutSelect)
+
+    // Config Row 3c: Left Joystick Mode (#d2-config-joystick-mode-row, #d2-toolbar-joystick-mode-select)
+    const joystickModeRow = doc.createElement('div')
+    joystickModeRow.id = 'd2-config-joystick-mode-row'
+    joystickModeRow.className = 'd2-toolbar-modal__row'
+    const joystickModeLabel = doc.createElement('label')
+    joystickModeLabel.id = 'd2-config-joystick-mode-label'
+    joystickModeLabel.className = 'd2-toolbar__label d2-toolbar-modal__row-label'
+    joystickModeLabel.htmlFor = 'd2-toolbar-joystick-mode-select'
+    const joystickModeSelect = doc.createElement('select')
+    joystickModeSelect.id = 'd2-toolbar-joystick-mode-select'
+    joystickModeSelect.className = 'd2-toolbar__select'
+    for (const mode of VALID_MOBILE_JOYSTICK_MODES) {
+      const opt = doc.createElement('option')
+      opt.value = mode
+      joystickModeSelect.appendChild(opt)
+    }
+    joystickModeSelect.value =
+      this.store.get().mobileJoystickMode ?? DEFAULT_MOBILE_JOYSTICK_MODE
+    joystickModeSelect.addEventListener('change', () => {
+      this.setMobileJoystickMode(joystickModeSelect.value as MobileJoystickMode)
+    })
+    joystickModeRow.appendChild(joystickModeLabel)
+    joystickModeRow.appendChild(joystickModeSelect)
+
+    const anchor =
+      this.serverRowEl && this.serverRowEl.parentNode === configBody ? this.serverRowEl : null
+    if (anchor && typeof configBody.insertBefore === 'function') {
+      configBody.insertBefore(hudLayoutRow, anchor)
+      configBody.insertBefore(joystickModeRow, anchor)
+    } else {
+      configBody.appendChild(hudLayoutRow)
+      configBody.appendChild(joystickModeRow)
+    }
+
+    this.hudLayoutRowEl = hudLayoutRow
+    this.hudLayoutLabelEl = hudLayoutLabel
+    this.hudLayoutSelectEl = hudLayoutSelect
+    this.joystickModeRowEl = joystickModeRow
+    this.joystickModeLabelEl = joystickModeLabel
+    this.joystickModeSelectEl = joystickModeSelect
+  }
+
+  private unmountMobileConfigRows(): void {
+    if (this.hudLayoutRowEl) {
+      if (this.hudLayoutRowEl.parentNode) {
+        this.hudLayoutRowEl.parentNode.removeChild(this.hudLayoutRowEl)
+      } else if (typeof this.hudLayoutRowEl.remove === 'function') {
+        this.hudLayoutRowEl.remove()
+      }
+    }
+    if (this.joystickModeRowEl) {
+      if (this.joystickModeRowEl.parentNode) {
+        this.joystickModeRowEl.parentNode.removeChild(this.joystickModeRowEl)
+      } else if (typeof this.joystickModeRowEl.remove === 'function') {
+        this.joystickModeRowEl.remove()
+      }
+    }
+    this.hudLayoutRowEl = null
+    this.hudLayoutLabelEl = null
+    this.hudLayoutSelectEl = null
+    this.joystickModeRowEl = null
+    this.joystickModeLabelEl = null
+    this.joystickModeSelectEl = null
   }
 
   private syncDom(): void {
@@ -2800,6 +2916,21 @@ a.d2-toolbar__btn:active {
         }
       }
       this.hudLayoutSelectEl.value = snap.settings.hudLayoutMode ?? DEFAULT_HUD_LAYOUT_MODE
+    }
+    if (this.joystickModeLabelEl) {
+      this.joystickModeLabelEl.textContent = tToolbar('toolbar.config.joystickMode', lang)
+    }
+    if (this.joystickModeSelectEl) {
+      const opts = Array.from(this.joystickModeSelectEl.options)
+      for (let i = 0; i < VALID_MOBILE_JOYSTICK_MODES.length; i += 1) {
+        const mode = VALID_MOBILE_JOYSTICK_MODES[i]!
+        const optEl = opts[i]
+        if (optEl) {
+          optEl.textContent = tToolbar(`toolbar.config.joystickMode.${mode}` as const, lang)
+        }
+      }
+      this.joystickModeSelectEl.value =
+        snap.settings.mobileJoystickMode ?? DEFAULT_MOBILE_JOYSTICK_MODE
     }
     if (this.serverLabelEl) {
       this.serverLabelEl.textContent = tToolbar('toolbar.server.label', lang)

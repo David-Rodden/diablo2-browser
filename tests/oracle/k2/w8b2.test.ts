@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   GDW_BITMASKS_IAT_VA_113C,
   SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/skills.js';
-import * as w8b2Exports from '../../../src/d2kern-113c/game/k2-w8b2-113c.js';
+} from '../../../src/server/common/skills.js';
+import * as w8b2Exports from '../../../src/server/game/k2-w8b2-113c.js';
 import {
   ACT1Q1_OnMonsterKilled_6FC85760_113c,
   ACT1Q4_OnCairnStoneInit_6FC87D20_113c,
@@ -29,14 +29,14 @@ import {
   SKILLS_SrvDo_MonResurrectCorpse_6FCD5BD0_113c,
   SKILLS_SrvDo_SummonFallenShamanPack_6FCD4410_113c,
   SKILLS_SrvDo_Unsummon_6FCC2EA0_113c,
-} from '../../../src/d2kern-113c/game/k2-w8b2-113c.js';
+} from '../../../src/server/game/k2-w8b2-113c.js';
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.js';
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.js';
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js';
+} from '../../../src/server/game/regpop-spawn-113c.js';
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.js';
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js';
 
 function createBaseMemory(): { m: SparseMemory113c; pDataTables: number; pGame: number } {
   const m = new SparseMemory113c();

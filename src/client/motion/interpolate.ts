@@ -31,14 +31,21 @@ import {
   D2_TICK_MS,
 } from './predictor.ts'
 
-/** Default drift (sub-tiles) beyond which a remote monster/NPC snaps to the server position (`D2Client.dll 0x6FADA2CF`). */
-const DEFAULT_REMOTE_SNAP_THRESHOLD = 5.0
+/** Default drift (sub-tiles) for moving monsters/NPCs (`D2Client.dll 0x6FADA1B0`: WL/RN = 15). */
+const DEFAULT_REMOTE_SNAP_THRESHOLD = 15.0
 
 /**
  * Per-axis drift tolerance (sub-tiles) for remote players (`unitType === 0`, `pUnit != gpPlayerUnit`)
  * in 1.13c (`D2Client.dll 0x6FADA1B0` at `0x6FADA25D..0x6FADA2B4`: `mov ecx, 0xf`).
  */
 export const D2_REMOTE_PLAYER_SNAP_THRESHOLD = 15.0
+
+function hasMonsterWlMode113c(classId: number | undefined): boolean {
+  if (classId === undefined || !Number.isInteger(classId) || classId < 0 || classId >= MONSTATS_TXT_RECORD_COUNT) {
+    return true
+  }
+  return (getMonsterPathRecord(classId).modeFlags & (1 << 2)) !== 0
+}
 
 export type RemoteCollisionChecker = (x: number, y: number) => boolean
 
@@ -301,9 +308,7 @@ export function resolveRemoteMoveSpeed(options: {
   const running =
     options.running ??
     (options.moveType !== undefined
-      ? options.moveType === 0x17 ||
-        options.moveType === 0x18 ||
-        (options.moveType & 0x02) !== 0
+      ? options.moveType === 0x17 || options.moveType === 0x18
       : false)
   if (options.speedSubTilesPerSec !== undefined && options.speedSubTilesPerSec > 0) {
     return { running, speedSubTilesPerSec: options.speedSubTilesPerSec }
@@ -528,13 +533,11 @@ export class RemoteEntityInterpolator {
       if (currentX !== undefined && currentY !== undefined) {
         // D2Client.dll 0x6FADA1B0 per-axis tolerance gate:
         // - Remote player (unitType === 0, pUnit != gpPlayerUnit): 15 sub-tiles (0x6FADA2AF: mov ecx, 0xf)
-        // - Monster / self: WL=5, RN=7 (0x6FADA2CF / 0x6FADA2D6)
+        // - Moving monster (WL/RN): 15 sub-tiles (0x6FADA29B..0x6FADA2B4)
         const defaultLimit =
           cmd.unitType === 0
             ? D2_REMOTE_PLAYER_SNAP_THRESHOLD
-            : running
-              ? 7
-              : this.snapThreshold
+            : this.snapThreshold
         const snapLimit =
           cmd.hardSnapThreshold ??
           this.customSnapThreshold ??
@@ -609,12 +612,12 @@ export class RemoteEntityInterpolator {
     const dy = cmd.y - state.y
     const dist = Math.hypot(dx, dy)
     const maxAxisDrift = Math.max(Math.abs(dx), Math.abs(dy))
+    const intDx = Math.abs(Math.trunc(cmd.x) - Math.trunc(state.x))
+    const intDy = Math.abs(Math.trunc(cmd.y) - Math.trunc(state.y))
     const defaultLimit =
       cmd.unitType === 0
         ? D2_REMOTE_PLAYER_SNAP_THRESHOLD
-        : state.running
-          ? 7
-          : this.snapThreshold
+        : this.snapThreshold
     const snapLimit =
       cmd.hardSnapThreshold ??
       this.customSnapThreshold ??
@@ -624,29 +627,35 @@ export class RemoteEntityInterpolator {
       dist > 0.15 &&
       isSegmentBlocked(this.collisionChecker, state.x, state.y, cmd.x, cmd.y)
 
-    const fwdX = state.targetX - state.x
-    const fwdY = state.targetY - state.y
-    const dot = dx * fwdX + dy * fwdY
-    // D2Client.dll 0x6FADA460 (0x6FADA494..0x6FADA4DF): when a remote player stops within 1 sub-tile
-    // on both axes (or has slightly overshot the integer stop coordinate along its current heading),
-    // halt in place without snapping backward or turning 180° to walk backward.
-    const haltRemotePlayerInPlace =
-      cmd.unitType === 0 &&
+    // D2Client.dll 0x6FADA460 (StopUnitAtCoords):
+    // Tests |x - curX| > 1 || |y - curY| > 1 (and for monsters checks 0x6FAB1C10(classId, 2) has WL mode).
+    // When within 1 sub-tile on both axes (or monster lacks WL mode), halts in place without snapping or gliding,
+    // except: (a) sub-pixel <= 0.15 snaps cleanly keeping facing; (b) an actively moving unit already heading to
+    // the exact stop target finishes its final sub-tile step without halting short.
+    const withinOneSubTile = intDx <= 1 && intDy <= 1
+    const monsterLacksWl = cmd.unitType === 1 && !hasMonsterWlMode113c(state.classId)
+    const finishingSameStopTarget =
+      state.moving &&
+      dist > 0.15 &&
+      Math.hypot(state.targetX - cmd.x, state.targetY - cmd.y) <= 0.5 &&
+      !blockedSegment
+    const haltInPlace0x6FADA460 =
       cmd.hardSnapThreshold === undefined &&
+      dist > 0.15 &&
+      !finishingSameStopTarget &&
       (state.x !== 0 || state.y !== 0) &&
-      dist > 0.25 &&
-      dot <= 0 &&
-      (maxAxisDrift <= 1.0 || (state.moving && maxAxisDrift <= 2.5))
+      (withinOneSubTile || monsterLacksWl)
 
-    if (haltRemotePlayerInPlace) {
+    if (haltInPlace0x6FADA460) {
       state.targetX = state.x
       state.targetY = state.y
       state.waypoints = []
       state.waypointIndex = 0
       state.moving = false
     } else if (
-      !state.moving ||
-      dist <= (cmd.unitType === 0 ? 0.25 : 0.15) ||
+      cmd.hardSnapThreshold === 0 ||
+      dist <= 0.15 ||
+      (!state.moving && withinOneSubTile) ||
       maxAxisDrift > snapLimit ||
       blockedSegment
     ) {
@@ -658,8 +667,16 @@ export class RemoteEntityInterpolator {
       state.waypointIndex = 0
       state.moving = false
     } else {
-      // Smoothly finish the small remaining glide to the authoritative stop point, turning toward
-      // it via D2Common.#10425 (bInstant = 0) so the unit never slides backwards.
+      // 0x6FADA460 catch-up when > 1 sub-tile away (or finishing final sub-tile of active move):
+      // - Living remote player (unitType === 0): RUN (0x17) to (cmd.x, cmd.y) when > 1 sub-tile
+      // - Monster (unitType === 1): WALK (0x01) to (cmd.x, cmd.y)
+      if (!finishingSameStopTarget) {
+        if (cmd.unitType === 0) {
+          state.running = true
+        } else if (cmd.unitType === 1) {
+          state.running = false
+        }
+      }
       state.targetX = cmd.x
       state.targetY = cmd.y
       state.waypoints = [{ x: cmd.x, y: cmd.y }]
@@ -669,6 +686,34 @@ export class RemoteEntityInterpolator {
       targetUnitTurnTowardPoint(state.turnState, state.x, state.y, cmd.x, cmd.y, false)
     }
 
+    return toState(state)
+  }
+
+  /**
+   * D2Client.dll `0x6FAC8E20` (called by `0x6FADA1B0` on remote player drift snap):
+   * snaps `(x, y)` to authoritative coords while preserving active walk/run waypoints and heading.
+   */
+  snapPositionPreservingPath(
+    unitType: number,
+    unitId: number,
+    x: number,
+    y: number,
+  ): RemoteEntityMotionState {
+    const key = entityKey(unitType, unitId)
+    const state = this.entities.get(key)
+    if (!state) {
+      return this.spawnOrSnap({ unitType, unitId, x, y })
+    }
+    state.x = x
+    state.y = y
+    if (!state.moving || state.waypoints.length === 0) {
+      state.targetX = x
+      state.targetY = y
+    } else if (Math.hypot(state.targetX - state.x, state.targetY - state.y) <= 1e-4) {
+      state.waypoints = []
+      state.waypointIndex = 0
+      state.moving = false
+    }
     return toState(state)
   }
 

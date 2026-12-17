@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
 import {
   INVENTORY_AutoPlaceItemInBelt113c,
   INVENTORY_AutoPlaceItemInBeltSlot113c,
@@ -15,7 +15,7 @@ import {
   INVENTORY_PlaceItemInBodyLoc113c,
   INVENTORY_PlaceItemInGridCell113c,
   INVENTORY_ReserveGridFreePosition113c,
-} from '../../../src/d2kern-113c/common/inventory.js'
+} from '../../../src/server/common/inventory.js'
 import {
   ITEMMODS_ApplyPropertyCondResetAndRoll113c,
   ITEMMODS_ApplyPropertyCondResetAndSeedRoll113c,
@@ -23,12 +23,12 @@ import {
   ITEMMODS_ApplyPropertyResetAndRoll113c,
   ITEMMODS_ApplyPropertyResetAndSeedRoll113c,
   ITEMMODS_ApplyPropertySimpleLayer0_113c,
-} from '../../../src/d2kern-113c/common/logging.js'
+} from '../../../src/server/common/logging.js'
 import {
   ITEMMODS_ApplyPropertyCondResetRollDurability113c,
   ITEMMODS_ApplyPropertyIndestructible113c,
   ITEMMODS_ApplyPropertyPackedDuration113c,
-} from '../../../src/d2kern-113c/common/statlist.js'
+} from '../../../src/server/common/statlist.js'
 
 interface MemBlock {
   base: string

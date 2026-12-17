@@ -1,15 +1,15 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
-import { COMPOSIT_GetUnitWeaponClassCode113c, COMPOSIT_IsUnitUsingBowOrCrossbow113c } from '../../../src/d2kern-113c/common/composit.js'
-import { HIRELING_RollAndPopulateStatsEntry113c, ITEMS_AddChargedSkillStatToItemOrSocket113c, ITEMS_ApplyElemMasteryOrPierceMaxOnly113c, ITEMS_ApplyElemMasteryOrPierceMinToMax113c, ITEMS_RollAndApplySkillBonusStat113c } from '../../../src/d2kern-113c/common/statlist.js'
-import { ANIMSEQ_GetPlayerSeqWeaponClassIdx113c, ANIMSEQ_GetUnitSeqFrameCountFp8_113c, ANIMSEQ_GetUnitSeqFrameDataField8_113c, ANIMSEQ_GetUnitSeqLookupEntry113c, ANIMSEQ_GetUnitSeqRecordPtr113c, UNITS_CanUnitMeleeAttackTarget113c, UNITS_GetAnimOrSeqEventAtFrame113c, UNITS_GetApproximateDistance113c, UNITS_GetEquippedWeaponAdder113c, UNITS_InitSkillAnimSequence113c } from '../../../src/d2kern-113c/common/unit.js'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
+import { COMPOSIT_GetUnitWeaponClassCode113c, COMPOSIT_IsUnitUsingBowOrCrossbow113c } from '../../../src/server/common/composit.js'
+import { HIRELING_RollAndPopulateStatsEntry113c, ITEMS_AddChargedSkillStatToItemOrSocket113c, ITEMS_ApplyElemMasteryOrPierceMaxOnly113c, ITEMS_ApplyElemMasteryOrPierceMinToMax113c, ITEMS_RollAndApplySkillBonusStat113c } from '../../../src/server/common/statlist.js'
+import { ANIMSEQ_GetPlayerSeqWeaponClassIdx113c, ANIMSEQ_GetUnitSeqFrameCountFp8_113c, ANIMSEQ_GetUnitSeqFrameDataField8_113c, ANIMSEQ_GetUnitSeqLookupEntry113c, ANIMSEQ_GetUnitSeqRecordPtr113c, UNITS_CanUnitMeleeAttackTarget113c, UNITS_GetAnimOrSeqEventAtFrame113c, UNITS_GetApproximateDistance113c, UNITS_GetEquippedWeaponAdder113c, UNITS_InitSkillAnimSequence113c } from '../../../src/server/common/unit.js'
 import {
   ITEMS_ApplyElemMasteryOrPierceMaxOnly113c as LOGGING_MaxOnlyAlias,
   ITEMS_ApplyElemMasteryOrPierceMinToMax113c as LOGGING_MinToMaxAlias,
-} from '../../../src/d2kern-113c/common/logging.js'
+} from '../../../src/server/common/logging.js'
 
 interface MemBlock {
   base: string

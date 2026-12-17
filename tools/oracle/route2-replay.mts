@@ -1,11 +1,11 @@
 /**
  * Route-2 replay: run recorded 1.13c calls (oracle hook `fnrec`, scenario key `oracleFnRec`) through the
- * shipped TS kernel ports in `src/d2kern-113c/index.ts` on `TrackedMemory113c` (`SparseMemory113c` +
+ * shipped TS kernel ports in `src/server/index.ts` on `TrackedMemory113c` (`SparseMemory113c` +
  * write-set verification) and compare post-call memory byte for byte.
  *
  *   npx tsx tools/oracle/route2-replay.mts <fnrec.ndjson[.gz]> [trace.ndjson with ord]
  *
- * Supported recorded functions (all imported directly from `src/d2kern-113c/index.ts`):
+ * Supported recorded functions (all imported directly from `src/server/index.ts`):
  * - `EVENT_SetEvent` (`0x6FCAEA80` -> `EVENT_SetEventFull113c`, default `STATES_CheckState113c(0x36)` + `0x6FD02240`)
  * - `MONSTER_DeleteModeEvents` (`0x6FD00750` -> `MONSTER_ClearModeEvents113c`, 2-pass `0` then `1`)
  * - `STATLIST_SetUnitStat` (`0x6FD8A740` -> `STATLIST_SetUnitStat113c`)
@@ -24,7 +24,7 @@ import {
   SparseMemory113c,
   STATES_ToggleState113c,
   STATLIST_SetUnitStat113c,
-} from '../../src/d2kern-113c/index.ts'
+} from '../../src/server/index.ts'
 import { runFnrecDifferential113c, type FnrecCallRecord113c } from './fn-snapshot-runner.ts'
 
 export type Rec = FnrecCallRecord113c

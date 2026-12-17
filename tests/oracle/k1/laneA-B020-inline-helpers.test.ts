@@ -18,8 +18,8 @@ import {
   DATATBLS_HasValidSkillDescInline113c,
   DATATBLS_WalkMonsterClassChainInline113c,
   MONSTERS_GetBaseIdFromMonsterUnitInline113c,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/inline-helpers.ts'
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..')
 const FIXTURE_PATH = path.join(REPO_ROOT, 'tests', 'fixtures', 'oracle', 'k1', 'b020-vectors.ndjson')

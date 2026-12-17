@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   ACT2Q1_Callback01_NpcDeactivate_6FCE6E90_113c,
   ACT2Q1_OnPlayerEnterSewersLevel3_6FCE6D20_113c,
@@ -31,7 +31,7 @@ import {
   NPCS_PlaceGambledOrBoughtItemIntoNpcTabOrFree_6FCDD920_113c,
   NPCS_RepairAndRechargeUnitItem_6FCDD9B0_113c,
   NPCS_ReturnSoldOrGambledItemToPlayerInventoryOrFree_6FCDD880_113c,
-} from '../../../src/d2kern-113c/game/k2-w8b3-113c.js'
+} from '../../../src/server/game/k2-w8b3-113c.js'
 
 function initTestEnv(m: SparseMemory113c): number {
   const pDataTablesPtr = 0x100000

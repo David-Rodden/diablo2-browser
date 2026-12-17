@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.ts'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts'
 import {
   SKILLS_AllocSkillList113c,
   SKILLS_EvaluateSkillManaCost113c,
@@ -23,16 +23,16 @@ import {
   SKILLS_SetParam3113c,
   SKILLS_SetParam4113c,
   SKILLS_SetRightSkill113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { ANIMTBLS_CompareCode8113c } from '../../../src/d2kern-113c/tables/anim-tbls-113c.ts'
+} from '../../../src/server/common/skills.ts'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { ANIMTBLS_CompareCode8113c } from '../../../src/server/tables/anim-tbls-113c.ts'
 import {
   FIELD_AllocField113c,
   FIELD_FreeField113c,
   FIELD_StepFieldCoords113c,
-} from '../../../src/d2kern-113c/tables/field-tbls-113c.ts'
-import { DATATBLS_GetItemIdFromItemCode113c } from '../../../src/d2kern-113c/tables/item-tbls-113c.ts'
+} from '../../../src/server/tables/field-tbls-113c.ts'
+import { DATATBLS_GetItemIdFromItemCode113c } from '../../../src/server/tables/item-tbls-113c.ts'
 
 interface VectorRecord {
   va: string

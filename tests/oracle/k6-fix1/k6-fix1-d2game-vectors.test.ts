@@ -2,7 +2,7 @@
  * [K6] Fix 1 — Real-DLL D2Game.dll Kernel Parity Unlock Suite (47 net-new VAs, 151 real-DLL vectors).
  *
  * Replays every real-DLL vector emitted by tools/oracle/k6-fix1/k6-fix1-d2game-emitter.c
- * against the fixed TypeScript v1.13c kernel in src/d2kern-113c/game/*, verifying 100%
+ * against the fixed TypeScript v1.13c kernel in src/server/game/*, verifying 100%
  * bit-exact agreement on return values, Fog.#10024 assertion line numbers, staged arena
  * memory mutations (S2C client packet buffers, timer wheels, statlists, paths, quest
  * records, combat damage structs, animation frame/speed fields), heap allocations, and
@@ -12,13 +12,13 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers'
-import '../../../src/d2kern-113c/game/ai-fallen-113c'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers'
+import '../../../src/server/game/ai-fallen-113c'
 import {
   NET_QueuePacketToClientBuffer113c,
   NET_SendFixed40BytePacketToClient113c,
-} from '../../../src/d2kern-113c/game/boot-init-gap-a-113c'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
+} from '../../../src/server/game/boot-init-gap-a-113c'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
 import {
   CLIENT_BroadcastPlayerLeftPacket5C_6FC4BED0_113c,
   OBJECTS_InitFn10_InitRogueFireAndScheduleEvent_6FC53740_113c,
@@ -27,72 +27,72 @@ import {
   OBJECTS_InitFn26_SetAnimMode1_6FC4E730_113c,
   OBJECTS_InitFn34_RandomSetAnimMode1_6FC4EC70_113c,
   QUESTS_AppendQuestTimer_6FC53AF0_113c,
-} from '../../../src/d2kern-113c/game/k2-laneJ-0x6fc4-w1-113c'
+} from '../../../src/server/game/k2-laneJ-0x6fc4-w1-113c'
 import {
   SKILLS_OnCurseExpireResetAlignmentA_6FC6EB90_113c,
   SKILLS_OnCurseExpireResetAlignmentB_6FC6EBE0_113c,
-} from '../../../src/d2kern-113c/game/k2-laneL-0x6fc6-w1-113c'
+} from '../../../src/server/game/k2-laneL-0x6fc6-w1-113c'
 import {
   ACT5Q6_InitWorldstoneChamberObject94_6FC76520_113c,
   ACT5Q6_InitWorldstoneChamberObject9C_6FC764D0_113c,
-} from '../../../src/d2kern-113c/game/k2-laneM-0x6fc7-w1-113c'
+} from '../../../src/server/game/k2-laneM-0x6fc7-w1-113c'
 import {
   SUNITDMG_AddPlayerExperienceAndCheckLevelUp113c,
   SUNITDMG_ApplySideEffectsAndKill113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c'
+} from '../../../src/server/game/k2-real-s2c-combat-113c'
 import {
   OBJECTS_InitOperatingObjectWithTimer25_6FC88F90_113c,
   OBJECTS_OperateToggleObjectMode012_6FC89A80_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b2-113c'
+} from '../../../src/server/game/k2-w2b2-113c'
 import {
   MONMODE_EnterAnimMode10_6FC94C90_113c,
   MONMODE_EnterAnimMode6_6FC94C10_113c,
   MONMODE_EnterMode11AndScheduleEndAnim15_6FC96700_113c,
   OBJ_ResetSubClassBit0ObjectToNeutral_6FC89D60_113c,
   OBJ_ToggleNeutralAndOperatingMode_6FC89AD0_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b3-113c'
+} from '../../../src/server/game/k2-w2b3-113c'
 import {
   ACT4Q3_ActivateHarrogathWaypointForPlayer_6FCD9030_113c,
   SKILLS_SrvSt_AllocZeroDamageCombatForTarget_6FCD3EB0_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b6-113c'
+} from '../../../src/server/game/k2-w2b6-113c'
 import {
   PACKET_Srv53_TurnOnWalkToRun_6FCEB450_113c,
   PACKET_Srv54_TurnOffRunToWalk_6FCEB420_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b7-113c'
-import { SUNIT_FreeCombatListAndChangeAnimMode_6FCFF980_113c } from '../../../src/d2kern-113c/game/k2-w2b8-113c'
-import { NET_SendPacket26_ChatMessage_6FCAB470_113c } from '../../../src/d2kern-113c/game/k2-w4b4-113c'
+} from '../../../src/server/game/k2-w2b7-113c'
+import { SUNIT_FreeCombatListAndChangeAnimMode_6FCFF980_113c } from '../../../src/server/game/k2-w2b8-113c'
+import { NET_SendPacket26_ChatMessage_6FCAB470_113c } from '../../../src/server/game/k2-w4b4-113c'
 import {
   NET_SendPacket21_UpdateUnitSkill_6FCAD5F0_113c,
   NET_SendPacket22_UnitSkillAmmoCount_6FCAD570_113c,
   NET_SendPacket75_PartyUnitRosterUpdate_6FCAD120_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b5-113c'
+} from '../../../src/server/game/k2-w4b5-113c'
 import {
   ITEMMODS_ApplyAttackerTakesFireDamage_6FCCD7B0_113c,
   ITEMMODS_ApplyAttackerTakesLightningDamage_6FCCD860_113c,
   MONAI_NestOrMeleeWanderThink_6FCC5B30_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b7-113c'
-import { NET_SendChatMessagePacket26Wrapper_6FCEB580_113c } from '../../../src/d2kern-113c/game/k2-w5b5-113c'
-import { NET_SendPacket5A_PartyRelationEvent_6FD10720_113c } from '../../../src/d2kern-113c/game/k2-w5b9-113c'
+} from '../../../src/server/game/k2-w4b7-113c'
+import { NET_SendChatMessagePacket26Wrapper_6FCEB580_113c } from '../../../src/server/game/k2-w5b5-113c'
+import { NET_SendPacket5A_PartyRelationEvent_6FD10720_113c } from '../../../src/server/game/k2-w5b9-113c'
 import {
   PARTY_InvitePlayerToParty_6FD10870_113c,
   PARTY_SyncJoinedPartyRelationsCallback_6FD10B90_113c,
   PARTY_UpdateMuteFlag02AndSyncRoster_6FD10EE0_113c,
   PARTY_UpdateRelationFlagAndSyncRoster_6FD10C60_113c,
   PARTY_UpdateSquelchFlag04AndSyncRoster_6FD10E80_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b7-113c'
+} from '../../../src/server/game/k2-w6b7-113c'
 import {
   PARTY_DeclareHostility_6FD10CD0_113c,
   SUNITDMG_GrantExpToPlayerOrHireling_6FCFE870_113c,
-} from '../../../src/d2kern-113c/game/k2-w7b4-113c'
+} from '../../../src/server/game/k2-w7b4-113c'
 import {
   PARTY_AcceptInviteAndSyncParty_6FD10D50_113c,
   PARTY_DeclareHostilityBetweenPlayers_6FD10FF0_113c,
-} from '../../../src/d2kern-113c/game/k2-w8b4-113c'
-import { MONSTER_StartNeutral113c } from '../../../src/d2kern-113c/game/monster-events'
-import { SUNIT_SetMonsterAlignmentState113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+} from '../../../src/server/game/k2-w8b4-113c'
+import { MONSTER_StartNeutral113c } from '../../../src/server/game/monster-events'
+import { SUNIT_SetMonsterAlignmentState113c } from '../../../src/server/game/regpop-spawn-113c'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
 type DispatchFn = (m: SparseMemory113c, a: readonly number[]) => unknown

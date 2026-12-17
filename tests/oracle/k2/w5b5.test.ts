@@ -3,21 +3,21 @@ import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
   D2CommonAssertError,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items.ts'
+} from '../../../src/server/common/inline-helpers.ts'
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items.ts'
 import {
   QUESTRECORD_AllocRecord113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
+} from '../../../src/server/common/quest-record.ts'
 import {
   STATLIST_AllocList113c,
   STATLIST_CreateEx113c,
   STATLIST_MergeStatLists113c,
   STATLIST_SetStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { TEXT_AllocTextList113c } from '../../../src/d2kern-113c/common/text.ts'
-import * as w5b5Exports from '../../../src/d2kern-113c/game/k2-w5b5-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { TEXT_AllocTextList113c } from '../../../src/server/common/text.ts'
+import * as w5b5Exports from '../../../src/server/game/k2-w5b5-113c.ts'
 import {
   ACT2Intro_Callback_NpcActivateDialog_6FCE4690_113c,
   ACT2Intro_Callback_ScrollMessageSetNpcIntro_6FCE4780_113c,
@@ -64,8 +64,8 @@ import {
   PLAYER_IssueMercAiMoveCommand_6FCEC750_113c,
   PLRMODES_BroadcastSlainPlayerPacket5A_6FCEC370_113c,
   SKILLS_ValidateSkillAllocationEligibility_6FCEB610_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b5-113c.ts'
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/k2-w5b5-113c.ts'
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   D2ActStrc,
   D2ActiveRoomStrc,
@@ -75,8 +75,8 @@ import {
   D2ItemsTxt_SIZE,
   D2LevelsTxt_SIZE,
   D2RoomExStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 interface TestHarness {
   m: SparseMemory113c

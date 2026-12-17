@@ -2,7 +2,7 @@
  * [K6-P9] Band B (0x6FC70000..0x6FCAFFFF) Real-DLL D2Game.dll Vector Tests.
  *
  * Replays every real-DLL vector emitted by tools/oracle/k6-p9/k6-p9-d2game-emitter.c
- * against the TypeScript v1.13c kernel in src/d2kern-113c/game/*, verifying 100%
+ * against the TypeScript v1.13c kernel in src/server/game/*, verifying 100%
  * bit-exact agreement on return values, Fog.#10024 assertion line numbers, staged arena
  * memory mutations, extra D2Game global ranges, heap allocations, and va-trace-113c hits.
  */
@@ -10,21 +10,21 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers'
-import { bindK2KernelGlobals113c } from '../../../src/d2kern-113c/game/k2-d2tv-evaluators-113c'
-import type { FieldLayout113c } from '../../../src/d2kern-113c/mem/layout.generated'
-import { type Memory113c, SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers'
+import { bindK2KernelGlobals113c } from '../../../src/server/game/k2-d2tv-evaluators-113c'
+import type { FieldLayout113c } from '../../../src/server/mem/layout.generated'
+import { type Memory113c, SparseMemory113c } from '../../../src/server/mem/sparse-memory'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c'
 import { parseVectorHeader } from '../../../tools/oracle/vectors/vector-format'
 
-import { S2C_SendPacket0F_UnitWalkToTarget113c } from '../../../src/d2kern-113c/game/a1c-post150-f786-f1040-113c'
+import { S2C_SendPacket0F_UnitWalkToTarget113c } from '../../../src/server/game/a1c-post150-f786-f1040-113c'
 import {
   AI_FallenShaman113c,
   MONSTER_AdvanceAttackOrSkillStep113c,
   MONSTER_ExecuteMeleeSwing113c,
   MONSTER_FireModeMissile113c,
   MONSTER_StartAttackOrCast113c,
-} from '../../../src/d2kern-113c/game/ai-fallen-113c'
+} from '../../../src/server/game/ai-fallen-113c'
 import {
   EVENT_ExecuteMonsterEvents113c,
   MONSTER_ApplyElementalDamageAndResistStats113c,
@@ -33,26 +33,26 @@ import {
   UNIT_FlushEventNotifyQueueToClient113c,
   UNIT_FreeEventNotifyList113c,
   UNIT_SyncStateAndStatsToClient113c,
-} from '../../../src/d2kern-113c/game/boot-init-gap-a-113c'
+} from '../../../src/server/game/boot-init-gap-a-113c'
 import {
   D2GAME_PACKET_Send0x5BPlayerInGame113c,
   D2GAME_PACKET_Send0x73MissileSync113c,
   D2GAME_PACKET_SendMonsterAssign113c,
   D2GAME_PACKET_SendPlayerPartyRelationship113c,
-} from '../../../src/d2kern-113c/game/boot-init-gap-b-113c'
-import { PLAYER_StartModeAtCoords113c } from '../../../src/d2kern-113c/game/c2s-packet-113c'
-import { NET_SendUnitTargetedSkillAction113c } from '../../../src/d2kern-113c/game/k2-gap-itemdef-113c'
+} from '../../../src/server/game/boot-init-gap-b-113c'
+import { PLAYER_StartModeAtCoords113c } from '../../../src/server/game/c2s-packet-113c'
+import { NET_SendUnitTargetedSkillAction113c } from '../../../src/server/game/k2-gap-itemdef-113c'
 import {
   MISSILE_InitOwnerDamageStats113c,
   MONSTER_Event03_RegenAndPoisonTick113c,
   MONSTER_Event12_ExpireTimedStats113c,
   PLAYER_StartCastSkillAtCoords113c,
-} from '../../../src/d2kern-113c/game/k2-gap-melee-dot-113c'
-import { ACT5_InitObjectNoop_6FC76CE0_113c } from '../../../src/d2kern-113c/game/k2-laneM-0x6fc7-w1-113c'
+} from '../../../src/server/game/k2-gap-melee-dot-113c'
+import { ACT5_InitObjectNoop_6FC76CE0_113c } from '../../../src/server/game/k2-laneM-0x6fc7-w1-113c'
 import {
   MONSTER_DropDeathItems_6FC95900_113c,
   MONSTER_DropTreasureOnDeath_6FC95680_113c,
-} from '../../../src/d2kern-113c/game/k2-real-itemdrop-113c'
+} from '../../../src/server/game/k2-real-itemdrop-113c'
 import {
   MONSTER_BroadcastEventSoundToClients113c,
   MONSTER_ExecuteEventsWrapper113c,
@@ -62,15 +62,15 @@ import {
   PLAYER_StartBlockMode113c,
   SUNITDMG_AllocCombat113c,
   SUNITDMG_RollMeleeToHitAndBlock_6FCFE5A0_113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c'
+} from '../../../src/server/game/k2-real-s2c-combat-113c'
 import {
   ACT5Q5_Callback02_OnAncientKilled_6FC7EED0_113c,
   QUESTS_ObjectEvent07_FastcallThunk_6FC8F510_113c,
-} from '../../../src/d2kern-113c/game/k2-w10b1-113c'
+} from '../../../src/server/game/k2-w10b1-113c'
 import {
   OBJ_OperateFn_TownAndPermanentPortal_6FC8D0F0_113c,
   SKILLS_PostInitSummonedPetStatsAndAi_6FC70070_113c,
-} from '../../../src/d2kern-113c/game/k2-w11b1-113c'
+} from '../../../src/server/game/k2-w11b1-113c'
 import {
   D2Game_6FC56470_113c,
   D2Game_6FC565E0_113c,
@@ -79,7 +79,7 @@ import {
   D2Game_6FC92220_113c,
   D2Game_6FC98D00_113c,
   D2Game_6FCE1030_113c,
-} from '../../../src/d2kern-113c/game/k2-w13b1-113c'
+} from '../../../src/server/game/k2-w13b1-113c'
 import {
   ACT1Q2_OnScrollMessageBloodRaven_6FC88920_113c,
   ACT1Q3_OnNpcInitCainSearch_6FC86960_113c,
@@ -92,18 +92,18 @@ import {
   SKILLS_SrvDo_ClayBloodFireGolem_6FC71750_113c,
   SKILLS_SrvDo_IronGolem_6FC71540_113c,
   SKILLS_SrvDo_RaiseSkeletonOrMage_6FC718B0_113c,
-} from '../../../src/d2kern-113c/game/k2-w14b1-113c'
+} from '../../../src/server/game/k2-w14b1-113c'
 import {
   OBJ_OperateDuranceStairs_6FC8CD40_113c,
   PLRTRADE_DispatchSubAction17Or18_6FC934E0_113c,
   SKILLS_SrvDo_SpawnRadialMinionRing12_6FC71E70_113c,
-} from '../../../src/d2kern-113c/game/k2-w15b1-113c'
+} from '../../../src/server/game/k2-w15b1-113c'
 import {
   ACT5Q6_OnBaalKilledCompleteQuestAndSpawnPortal_6FC7FE30_113c,
   OBJ_HandleShrineOrOrificeItemAction_6FC8E680_113c,
   PLRTRADE_HandleClientTradeButton_6FC94200_113c,
-} from '../../../src/d2kern-113c/game/k2-w16b1-113c'
-import { SUNITPROXY_FindOrCreateNodeInList18_6FCAF6C0_113c } from '../../../src/d2kern-113c/game/k2-w2b4-113c'
+} from '../../../src/server/game/k2-w16b1-113c'
+import { SUNITPROXY_FindOrCreateNodeInList18_6FCAF6C0_113c } from '../../../src/server/game/k2-w2b4-113c'
 import {
   ACT5Q1_Callback00_NpcActivate_6FC787C0_113c,
   ACT5Q2_Callback00_NpcActivate_6FC783C0_113c,
@@ -116,11 +116,11 @@ import {
   ACT5Q6_Callback00_NpcActivate_6FC77000_113c,
   ACT5Q6_SeqFilter_6FC767A0_113c,
   PLAYERSAVE_WriteInventoryAndCursorItems_6FC737D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b5-113c'
+} from '../../../src/server/game/k2-w3b5-113c'
 import {
   ACT1Q4_SpawnCainCageAndPortalInTristram_6FC863A0_113c,
   ACT1Q6_Callback00_NpcActivate_6FC80A80_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b6-113c'
+} from '../../../src/server/game/k2-w3b6-113c'
 import {
   CUBE_ValidateRecipeInputSlot_6FC90240_113c,
   MONSTER_StartGetHitOrScheduleAi_6FC965E0_113c,
@@ -128,17 +128,17 @@ import {
   OBJ_OperateWaypoint_6FC8CF90_113c,
   OBJ_SyncObjectMode2Or5ByCollision_6FC8A220_113c,
   OBJ_ValidateAndDispatchOperateFn_6FC8A330_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b7-113c'
+} from '../../../src/server/game/k2-w3b7-113c'
 import {
   AI_LinkedOwnerTurretCycle_6FC9CB10_113c,
   AI_ScanCallbackResurrectOrHealTarget_6FC9B8E0_113c,
   AI_TryCastTentacleSpawnAtDirection_6FC9C6E0_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b8-113c'
+} from '../../../src/server/game/k2-w3b8-113c'
 import {
   ACT5Q1_SpawnShenkAndAttachQuestData_6FC7C3A0_113c,
   ACT5Q5_ResetAncientsToStatuesAndAltar_6FC7E0E0_113c,
   QUESTS_SpawnQuestMonsterWithRetryRings_6FC561E0_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b2-113c'
+} from '../../../src/server/game/k2-w4b2-113c'
 import {
   ACT1Q4_SpawnGriswoldInTristram_6FC860D0_113c,
   ACT5Q3_RegisterAnyaObjectAndSpawnMonster200_6FC7EB30_113c,
@@ -146,7 +146,7 @@ import {
   ACT5Q5_ActivateAncientStatueAndSpawnMonster_6FC7E420_113c,
   ACT5Q5_OnArreatSummitPortalResetAncients_6FC7E3C0_113c,
   OBJ_TryOperateObjectIfInRange_6FC8A720_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b3-113c'
+} from '../../../src/server/game/k2-w4b3-113c'
 import {
   ACT1Q4_DropCountessChestGoldTick_6FC88E20_113c,
   AI_ThinkDualAttackMelee_6FCA3AC0_113c,
@@ -155,42 +155,42 @@ import {
   MONSTER_TickPathStepAndAnim_6FC96A10_113c,
   OBJ_OperateWirtsBody_6FC8D960_113c,
   PLRTRADE_ValidateTradeItemAndCancelSession_6FC93860_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b4-113c'
-import { NPCS_RecordEvent4ForActiveNpcSlots_6FCAF720_113c } from '../../../src/d2kern-113c/game/k2-w4b5-113c'
+} from '../../../src/server/game/k2-w4b4-113c'
+import { NPCS_RecordEvent4ForActiveNpcSlots_6FCAF720_113c } from '../../../src/server/game/k2-w4b5-113c'
 import {
   ACT1Q4_OperateCainGibbetCageObject_6FC88FC0_113c,
   NET_SendPacket59_AssignPlayerAndPartyRoster_6FCAD710_113c,
   NPCS_FreePlayerGambleInventoryForNpc_6FCAF620_113c,
   SUNIT_SendHoverMsgOrClearPacketToClient_6FC9ACB0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b2-113c'
+} from '../../../src/server/game/k2-w5b2-113c'
 import {
   MONAI_CorpseSpitterThink_6FCA3FE0_113c,
   MONAI_CorruptRogueArcherThink_6FCA26B0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b6-113c'
+} from '../../../src/server/game/k2-w5b6-113c'
 import {
   SKILLS_ApplyAttractCurseCallback_6FC70B70_113c,
   SKILLS_ApplyCurseStateAndStatsCallback_6FC70250_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b1-113c'
+} from '../../../src/server/game/k2-w6b1-113c'
 import {
   MONAI_PutridDefilerImpregnateThink_6FCA5500_113c,
   NET_SendPacket7F_PartyMemberLifeAndLevel_6FCAE2A0_113c,
   SKILLS_CreateDirectionalProjectileWithToHitAndAmmo_6FCC28F0_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b2-113c'
+} from '../../../src/server/game/k2-w6b2-113c'
 import {
   AI_ThinkCommand14TriggeredSkill_6FC9D670_113c,
   AI_ThinkGiantMosquito_6FCA6280_113c,
   AI_ThinkMephistoBoss_6FCA5B60_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b3-113c'
+} from '../../../src/server/game/k2-w6b3-113c'
 import {
   ACT1Q4_Callback00_NpcActivateAkaraOrCain_6FC835D0_113c,
   ACT3Q2_RemoveAllCubePage3ItemsFromUnit_6FC911D0_113c,
   ACT5Q5_CheckSummitPlayerDeathResetAncients_6FC7E200_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b4-113c'
+} from '../../../src/server/game/k2-w6b4-113c'
 import {
   QUESTS_Act5AncientsGrantExperienceReward_6FC7BF70_113c,
   SKILLS_SrvDo067_NecromancerCurseRadius_6FC705D0_113c,
   SKILLS_SrvDo070_NecromancerWeakenOrDecrepify_6FC71A90_113c,
-} from '../../../src/d2kern-113c/game/k2-w7b1-113c'
+} from '../../../src/server/game/k2-w7b1-113c'
 import {
   ACT1Q4_OnCainGibbetOperated_6FC87730_113c,
   ACT1Q4_SpawnTristramPortalAtCairnStones_6FC87A90_113c,
@@ -201,7 +201,7 @@ import {
   MONSTER_SpawnSiegeBeastStompProjectiles_6FC95A40_113c,
   OBJECTS_FloorSpikesEventTick_6FC8E270_113c,
   STASH_HandleBankGoldOrCloseAction_6FC917E0_113c,
-} from '../../../src/d2kern-113c/game/k2-w7b2-113c'
+} from '../../../src/server/game/k2-w7b2-113c'
 import {
   ACT1Q1_NpcIntroAndRewardAkaraDenOfEvil_6FC85260_113c,
   ACT1Q5_NpcIntroAndRewardCharsiImbue_6FC84430_113c,
@@ -211,11 +211,11 @@ import {
   PLAYERSAVE_SaveSinglePlayerCharFileToDisk_6FC73F10_113c,
   QUESTS_DefaultSequenceFilter_6FC7AFB0_113c,
   SKILLS_SrvDo058_AttractConvertAndTauntRadius_6FC71C60_113c,
-} from '../../../src/d2kern-113c/game/k2-w8b1-113c'
+} from '../../../src/server/game/k2-w8b1-113c'
 import {
   CUBE_Op15_SpawnSecretCowLevelPortal_6FC92210_113c,
   OBJ_OperateDoorWithLockCheck_6FC8A9D0_113c,
-} from '../../../src/d2kern-113c/game/k2-w8b2-113c'
+} from '../../../src/server/game/k2-w8b2-113c'
 import {
   ACT1Q6_OnAndarielKilled_6FC87E00_113c,
   ACT5Q4_Callback01_NpcDeactivate_6FC7B7A0_113c,
@@ -223,26 +223,26 @@ import {
   ACT5Q5_OperateAncientsAltar_6FC7D0A0_113c,
   AI_SummonerThink_6FCA5780_113c,
   PLAYERSAVE_SavePlayerCharacter_6FC74320_113c,
-} from '../../../src/d2kern-113c/game/k2-w9b1-113c'
+} from '../../../src/server/game/k2-w9b1-113c'
 import {
   MONSTER_ClearStepEvents113c,
   MONSTER_DispatchEvent113c,
   MONSTER_Event0_ModeStep113c,
   MONSTER_Event1_ModeEnd113c,
-} from '../../../src/d2kern-113c/game/monster-events'
-import { PLAYER_StepModeWalkOrRun113c } from '../../../src/d2kern-113c/game/replay-final11-113c'
+} from '../../../src/server/game/monster-events'
+import { PLAYER_StepModeWalkOrRun113c } from '../../../src/server/game/replay-final11-113c'
 import {
   PLAYER_DrainRunStamina113c,
   PLAYER_UpdateManaRegen113c,
   SUNIT_ScheduleModeAnimEvents113c,
-} from '../../../src/d2kern-113c/game/replay-kernel-113c'
-import { EVENT_FreeNode113c } from '../../../src/d2kern-113c/game/timer-wheel'
+} from '../../../src/server/game/replay-kernel-113c'
+import { EVENT_FreeNode113c } from '../../../src/server/game/timer-wheel'
 import {
   AITHINK_CanPlayerStartSkillOrCast113c,
   D2NET_SendUnitPosSync0x15ToClient113c,
   PLAYER_RecalcTargetUnitPath113c,
   PLAYER_StepAnimationModeTick113c,
-} from '../../../src/d2kern-113c/game/town-runtime-gap-113c'
+} from '../../../src/server/game/town-runtime-gap-113c'
 
 const W4B3_QUEST_HOOKS = {
   onSpawnQuestMonsterWithRetryRings_6FC561E0: (

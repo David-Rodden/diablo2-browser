@@ -15,14 +15,14 @@ import { ClientWorld } from '../../src/client/world/client-world.ts'
 
 describe('Issues #1530, #1532, #1534, #1536: 1.13c footstep scheduler, terrain material & run variants, monster Neutral sound, and state 172 restinpeace', () => {
   it('#1532: resolves footstep material from SoundEnviron.txt Material1 (0x6FAD26A0) and applies 0x6FAD3050 material + run (+24) offsets (0x6FAD2FB0)', () => {
-    // 1. Material table offsets: 1->0, 2->+4, 3->+8, 4->+12, 5->+20, 6->+16
+    // 1. Material table offsets (D2Client.dll 0x6FAD2FB0): 1->0, 2->+4, 3->+8, 4->+12, 5(Snow)->+16, 6(Wood)->+20
     expect(FOOTSTEP_MATERIAL_OFFSET_113C).toEqual({
       1: 0,
       2: 4,
       3: 8,
       4: 12,
-      5: 20,
-      6: 16,
+      5: 16,
+      6: 20,
     })
 
     // 2. Level SoundEnviron Material1 resolution
@@ -32,23 +32,23 @@ describe('Issues #1530, #1532, #1534, #1536: 1.13c footstep scheduler, terrain m
     expect(resolveFootstepMaterial113c(40)).toBe(3) // Lut Gholein -> Outdoor Stone (3)
     expect(resolveFootstepMaterial113c(41)).toBe(4) // Rocky Waste (Desert) -> Sand (4)
     expect(resolveFootstepMaterial113c(120)).toBe(3) // Arreat Summit -> Outdoor Stone (3)
-    expect(resolveFootstepMaterial113c(1, 5)).toBe(5) // explicit tile material Wood (5)
-    expect(resolveFootstepMaterial113c(1, 6)).toBe(6) // explicit tile material Snow (6)
+    expect(resolveFootstepMaterial113c(1, 5)).toBe(5) // explicit tile material Snow (5)
+    expect(resolveFootstepMaterial113c(1, 6)).toBe(6) // explicit tile material Wood (6)
 
     // 3. Light (2720), Medium (2768), Heavy (2816) walk & run across materials
     expect(resolveFootstepSoundId113c(2720, 1, false)).toBe(2720) // light_walk_dirt_1
     expect(resolveFootstepSoundId113c(2720, 33, false)).toBe(2724) // light_walk_istone_1 (+4)
     expect(resolveFootstepSoundId113c(2720, 40, false)).toBe(2728) // light_walk_ostone_1 (+8)
     expect(resolveFootstepSoundId113c(2720, 41, false)).toBe(2732) // light_walk_sand_1 (+12)
-    expect(resolveFootstepSoundId113c(2720, 109, false, 6)).toBe(2736) // light_walk_snow_1 (+16)
-    expect(resolveFootstepSoundId113c(2720, 75, false, 5)).toBe(2740) // light_walk_wood_1 (+20)
+    expect(resolveFootstepSoundId113c(2720, 109, false, 5)).toBe(2736) // light_walk_snow_1 (+16)
+    expect(resolveFootstepSoundId113c(2720, 75, false, 6)).toBe(2740) // light_walk_wood_1 (+20)
     expect(resolveFootstepSoundId113c(2720, 1, true)).toBe(2744) // light_run_dirt_1 (+24)
-    expect(resolveFootstepSoundId113c(2720, 75, true, 5)).toBe(2764) // light_run_wood_1 (+20 + 24)
+    expect(resolveFootstepSoundId113c(2720, 75, true, 6)).toBe(2764) // light_run_wood_1 (+20 + 24)
 
     // 4. Player class footstep resolution (Barbarian classId=4 -> heavy 2816)
     expect(resolvePlayerFootstepSoundId113c(4, 2, 1)).toBe(2816) // heavy_walk_dirt_1
     expect(resolvePlayerFootstepSoundId113c(4, 3, 41)).toBe(2816 + 12 + 24) // heavy_run_sand_1 (2852)
-    expect(resolvePlayerFootstepSoundId113c(4, 3, 109, 6)).toBe(2816 + 16 + 24) // heavy_run_snow_1 (2856)
+    expect(resolvePlayerFootstepSoundId113c(4, 3, 109, 5)).toBe(2816 + 16 + 24) // heavy_run_snow_1 (2856)
   })
 
   it('#1530: 0x6FAD3C00 step-frame circular distance (0x6FB395D0), pause attenuation, FsPrb gating FootstepLayer only, and special monster modes', () => {
@@ -93,13 +93,13 @@ describe('Issues #1530, #1532, #1534, #1536: 1.13c footstep scheduler, terrain m
     expect(isMonsterNeutralSoundMode113c(136, 11)).toBe(true)
     expect(isMonsterNeutralSoundMode113c(19, 8)).toBe(false)
 
-    // Owned minion / pet must not emit neutral sound
+    // D2Client.dll 0x6FAD39DB: monsters in town rooms (isTownLevel) must not emit neutral sound
     const world = new ClientWorld()
+    world.apply({ type: 'LoadAct', act: 0, mapSeed: 1, areaId: 1 })
     world.apply({
       type: 'UnitAssign',
       unit: { unitType: 1, id: 301, classId: 19, x: 5100, y: 5100, mode: 1, lifePct: 128 },
     })
-    ;(world.getUnit('monster', 301) as any).ownerId = 1
     world.drainWorldSoundRequests()
     for (let i = 0; i < 400; i++) {
       world.tick(40)

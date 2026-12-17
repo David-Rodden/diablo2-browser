@@ -16,6 +16,7 @@ import {
   resolveCharacterAppearance,
   resolveEquipmentSlotsToAppearanceInput,
 } from '../../common/units/char-appearance.ts'
+import { resolveMeshPaperdollKeyFromSlots } from '../../common/units/mesh-skin-paperdoll.ts'
 import { isMonsterSubmergedMode113c } from '../../common/units/monai-113c.ts'
 import { resolveLevelAmbient } from '../../common/world/ambient-light.ts'
 import type { Environment } from '../../common/world/environment.ts'
@@ -577,6 +578,12 @@ export function buildRenderableUnits(
       isCorpse: isSelfDead,
       equipmentAppearance: selfEquipmentAppearance,
       appearanceKey: selfAppearanceKey,
+      meshPaperdoll: resolveMeshPaperdollKeyFromSlots(
+        (bodyLoc) => host.world.containers.equipmentBySlot.get(bodyLoc)?.code,
+        selfWeaponSet,
+        (bodyLoc) => host.world.containers.equipmentBySlot.get(bodyLoc)?.quality,
+        (bodyLoc) => host.world.containers.equipmentBySlot.get(bodyLoc)?.uniqueItemId,
+      ),
       states: selfStates,
       stats: selfUnit?.stats ?? host.world.self.stats,
       ...((selfUnit as any)?.chargeCounts !== undefined
@@ -919,7 +926,9 @@ export function buildRenderableUnits(
         states: Array.from(u.states.list()),
         ...(unitAnimStartedAtMs !== undefined ? { animStartedAtMs: unitAnimStartedAtMs } : {}),
         ...(portal?.ownerName !== undefined ? { portalOwnerName: portal.ownerName } : {}),
-        ...(portal?.areaId !== undefined ? { portalAreaId: portal.areaId } : {}),
+        ...((portal?.areaId ?? u.portalAreaId) !== undefined
+          ? { portalAreaId: portal?.areaId ?? u.portalAreaId }
+          : {}),
         ...(objectPointLight !== undefined
           ? { objectPointLight, objectLightAllocation: u.objectLight ?? undefined }
           : {}),
@@ -1115,6 +1124,10 @@ export function buildRenderableUnits(
       ...(objectPointLight !== undefined
         ? { objectPointLight, objectLightAllocation: u.objectLight ?? undefined }
         : {}),
+      ...(u.unitType === 'monster' && u.monsterLight !== undefined ? { monsterLight: u.monsterLight } : {}),
+      ...(u.unitType === 'monster' ? { seed: { lo: u.seed.lo, hi: u.seed.hi } } : {}),
+      ...(u.unitType === 'monster' && u.stats.has(89) ? { playerLightRadiusBonus: u.stats.get(89) } : {}),
+      ...(u.unitType === 'monster' && u.stats.has(90) ? { playerLightColor: u.stats.get(90) } : {}),
       ...(u.overheadText !== undefined &&
       (nowMs === undefined || u.overheadExpireMs === undefined || u.overheadExpireMs > nowMs)
         ? {
@@ -1133,6 +1146,16 @@ export function buildRenderableUnits(
               ? { equipmentAppearance: remoteEquipmentAppearance }
               : {}),
             ...(remoteAppearanceKey !== undefined ? { appearanceKey: remoteAppearanceKey } : {}),
+            ...(remoteEquipSlots
+              ? {
+                  meshPaperdoll: resolveMeshPaperdollKeyFromSlots(
+                    (bodyLoc) => remoteEquipSlots.get(bodyLoc)?.code,
+                    0,
+                    (bodyLoc) => remoteEquipSlots.get(bodyLoc)?.quality,
+                    (bodyLoc) => remoteEquipSlots.get(bodyLoc)?.uniqueItemId,
+                  ),
+                }
+              : {}),
           }
         : u.unitType === 'monster' && u.classId === 356
           ? (() => {

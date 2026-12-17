@@ -1,6 +1,6 @@
 /**
  * Milestone 36 [K5]: 136 Levels x 3 Difficulties (= 408 level instances)
- * Full-Spectrum Pure Kernel Traversal Exit Gate (`src/d2kern-113c/`).
+ * Full-Spectrum Pure Kernel Traversal Exit Gate (`src/server/`).
  *
  * Covers Acts 1-5 (`1..132`) plus Pandemonium / Uber levels (`133` Matron's Den,
  * `134` Forgotten Sands, `135` Furnace of Pain, `136` Uber Tristram) across
@@ -11,12 +11,12 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { DRLG_GetActNoFromLevelId113c } from '../../../src/d2kern-113c/common/drlg/drlg.ts'
+import { DRLG_GetActNoFromLevelId113c } from '../../../src/server/common/drlg/drlg.ts'
 import {
   DRLG_FindPortalTargetRoomEx113c,
   WAYPOINT_PAIR_GROUP_6FDE4F48,
-} from '../../../src/d2kern-113c/common/dungeon.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/dungeon.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   K5_ACT_LEVEL_RANGES,
   K5_COLLIDE_VOID_SENTINEL,

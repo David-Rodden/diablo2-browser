@@ -79,11 +79,14 @@ export type ServerPositionSource =
    */
   | { readonly kind: 'life-mana'; readonly vx: number; readonly vy: number }
   /**
-   * `0x0D` for the local player: gate flag 1. D2Game sends the owner `0x0D` only for the
-   * death, get-hit, block and dead modes (and message mode 0x13); its stand / walk / run
-   * senders skip the owning client (D2MOO `PlrMsg.cpp`, `stru_6FD30708`).
+   * `0x0D` for the local player (cmds `0x06`/`0x12`/`0x13`): gate flag 1 (tolerance 10).
    */
   | { readonly kind: 'player-stop' }
+  /**
+   * `0x0F` (`0x6FB5F542`), `0x16` (`0x6FB5DA51`), or `0x0D` cmds `0x08`/`0x19` (`0x6FAC9BF6`/`0x6FAC9CE6`):
+   * gate flag 0 with zero target `(0, 0)` (no leading-server exemption).
+   */
+  | { readonly kind: 'unit-update' }
 
 export interface ServerPositionCheck {
   /** Server sub-tile X (u16). */
@@ -589,8 +592,9 @@ export class LocalMovementPredictor {
       throw new RangeError(`vx/vy must be integers, got ${String(source.vx)}/${String(source.vy)}`)
     }
 
-    const clientX = Math.round(this.logicalX)
-    const clientY = Math.round(this.logicalY)
+    // D2Client.dll 0x6FADA1B0 reads integer sub-tile coords via PATH_GetXPosition/PATH_GetYPosition (truncation).
+    const clientX = Math.trunc(this.logicalX)
+    const clientY = Math.trunc(this.logicalY)
     if (check.x === 0 || check.y === 0) {
       return { action: 'none', reason: 'no-position', clientX, clientY, threshold: 0 }
     }

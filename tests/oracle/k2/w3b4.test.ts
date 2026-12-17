@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest'
 import {
   D2CommonAssertError,
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   D2COMMON_ITEMS_TXT_COUNT_VA_113C,
   D2COMMON_ITEMS_TXT_PTR_VA_113C,
   INVENTORY_AllocInventory113c,
   ITEMS_TXT_STRIDE_113C,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   MISSILE_AllocMissileData113c,
   MISSILE_GetRemainingFrames113c,
@@ -20,15 +20,15 @@ import {
   MISSILE_SetTargetX113c,
   MISSILE_SetTargetY113c,
   MISSILE_SetTotalFrames113c,
-} from '../../../src/d2kern-113c/common/missile.ts'
+} from '../../../src/server/common/missile.ts'
 import {
   PATH_SetTargetUnit113c,
   PATH_SetVelocity113c,
-} from '../../../src/d2kern-113c/common/path.ts'
+} from '../../../src/server/common/path.ts'
 import {
   SKILLS_SetParam1113c,
   SKILLS_GetParam1113c,
-} from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/skills.ts'
 import {
   STATES_CheckState113c,
   STATES_ToggleGfxStateFlag113c,
@@ -40,10 +40,10 @@ import {
   STATLIST_SetStat113c,
   STATLIST_SetState113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
-import { ensureD2CommonPathGlobals113c } from '../../../src/d2kern-113c/game/tables-bootstrap-113c.ts'
-import * as w3b4Exports from '../../../src/d2kern-113c/game/k2-w3b4-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { ensureD2CommonPathGlobals113c } from '../../../src/server/game/tables-bootstrap-113c.ts'
+import * as w3b4Exports from '../../../src/server/game/k2-w3b4-113c.ts'
 import {
   CLIENTS_AllocAndLinkClient_6FC6A9B0_113c,
   CLIENTS_BuildPlayerPortraitDescString_6FC6AE90_113c,
@@ -90,9 +90,9 @@ import {
   SKILLS_SrvSt_ValidateTargetInCalc1Range_6FC62360_113c,
   SKILLS_TransferGolemDamageToOwnerLife_6FC6E500_113c,
   SUNIT_InsertNearestPlayerIntoSortedList_6FC6A460_113c,
-} from '../../../src/d2kern-113c/game/k2-w3b4-113c.ts'
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/k2-w3b4-113c.ts'
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2ActiveRoomStrc,
   D2ActiveRoomStrc_SIZE,
@@ -104,8 +104,8 @@ import {
   D2RoomCollisionGridStrc_SIZE,
   D2RoomExStrc,
   D2RoomExStrc_SIZE,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 interface W3B4World {
   m: SparseMemory113c

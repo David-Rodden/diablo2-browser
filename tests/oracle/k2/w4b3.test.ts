@@ -45,8 +45,8 @@ import {
   PLRTRADE_DropPlayerInventoryGold_6FC57F80_113c,
   PLRTRADE_TryInitiatePlayerTrade_6FC90D90_113c,
   STORM_TSListArrayResize_6FC22630_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b3-113c'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
+} from '../../../src/server/game/k2-w4b3-113c'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
 
 function initSparseGlobals(m: SparseMemory113c): number {
   m.fill(0x6fd18000, 0x30000, 0)

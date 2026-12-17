@@ -2,9 +2,9 @@
  * Diablo II v1.13c `D2Game.dll` Binary Disassembly Verification Suite (Wave 1: +128 VAs).
  *
  * Audits and verifies 128 `D2Game.dll` (`0x6FC20000`) closure functions across:
- * - `k2w2-b1` (`src/d2kern-113c/game/k2-w2b1-113c.ts`, 43 functions)
- * - `k2w2-b2` (`src/d2kern-113c/game/k2-w2b2-113c.ts`, 43 functions)
- * - `k2w2-b5` (`src/d2kern-113c/game/k2-w2b5-113c.ts`, 42 functions)
+ * - `k2w2-b1` (`src/server/game/k2-w2b1-113c.ts`, 43 functions)
+ * - `k2w2-b2` (`src/server/game/k2-w2b2-113c.ts`, 43 functions)
+ * - `k2w2-b5` (`src/server/game/k2-w2b5-113c.ts`, 42 functions)
  *
  * Enforces:
  * 1. Exact PE32 `.text` machine-code leading/trailing opcode & size verification in `D2Game.dll`.
@@ -21,15 +21,15 @@ import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
   DATATABLES_OFF_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   INVENTORY_SIGNATURE_113C,
-} from '../../../src/d2kern-113c/common/inventory.ts'
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items.ts'
+} from '../../../src/server/common/inventory.ts'
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items.ts'
 import {
   QUESTRECORD_AllocRecord113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
+} from '../../../src/server/common/quest-record.ts'
 import {
   STATES_CheckState113c,
   STATES_ToggleGfxStateFlag113c,
@@ -41,11 +41,11 @@ import {
   STATLIST_SetStat113c,
   STATLIST_SetState113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
+} from '../../../src/server/common/statlist.ts'
 import {
   QUESTS_GuidListAdd113c,
   QUESTS_GuidListContains113c,
-} from '../../../src/d2kern-113c/game/k2-items-tc-w1-113c.ts'
+} from '../../../src/server/game/k2-items-tc-w1-113c.ts'
 import {
   ACT1_IntroStatusFilter_6FC80800_113c,
   ACT1Q4_GetCairnStonesTargetCoords_6FC804C0_113c,
@@ -90,7 +90,7 @@ import {
   STORM_TSHashTableAllocUniqueKey_6FC22060_113c,
   STORM_TSListPlacementNewCopy_6FC226F0_113c,
   STORM_TSListPlacementNewDefault_6FC225A0_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b1-113c.ts'
+} from '../../../src/server/game/k2-w2b1-113c.ts'
 import {
   ACT1Q1_CompleteAkaraRespecReward_6FC82340_113c,
   ACT1Q1_PlayDenClearedSoundCallback_6FC82C60_113c,
@@ -135,7 +135,7 @@ import {
   SHRINES_ApplyHealthRechargeEffect_6FC898A0_113c,
   SHRINES_ApplyManaExchangeEffect_6FC897A0_113c,
   SHRINES_ApplyManaRechargeEffect_6FC89860_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b2-113c.ts'
+} from '../../../src/server/game/k2-w2b2-113c.ts'
 import {
   ARENA_AllocGameArenaCtrl_6FCD2560_113c,
   ARENA_AllocPlayerArenaUnit_6FCD24D0_113c,
@@ -179,12 +179,12 @@ import {
   SKILLS_RollSkillAttackHitFlags_6FCC11B0_113c,
   SKILLS_SetElemDurationInDamageData_6FCBE9B0_113c,
   SKILLS_TargetRingScanCallback_6FCBED70_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b5-113c.ts'
+} from '../../../src/server/game/k2-w2b5-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2ActiveRoomStrc,
   D2ActiveRoomStrc_SIZE,
@@ -204,9 +204,9 @@ import {
   D2RoomExStrc_SIZE,
   D2StatListExStrc_SIZE,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 import type { Manifest } from '../../../tools/oracle/callgraph/status.ts'
 
 const __filename = fileURLToPath(import.meta.url)

@@ -4,6 +4,7 @@
 
 import {
   checkMissileSubtileRayFootprintOverlap113c,
+  missileStepMayReachSubtile113c,
   stepMissileSubtileRay113c,
 } from '../../common/skills/missile-size-footprint-113c.ts'
 import { resolveUnitMonSoundRow113c } from '../../common/audio/mon-sounds-113c.ts'
@@ -33,14 +34,18 @@ import { getMonsterSizeXByHcIdx } from '../../common/units/monster-mapping.ts'
 import { MONSTATS_113C_ROWS, getMonsterKindByClassId } from '../../common/units/monsters-data.ts'
 import { hasMonStats2Flag, MONSTATS2_FLAGINDEX } from '../../common/units/monstats2-flags.ts'
 import { isTownNpcHcIdx } from '../../common/units/npc-table.ts'
-import { getObjectsTxtRecord113c, type ObjectsTxtRecord113c } from '../../common/world/objects-txt-113c.ts'
+import { OBJECTS_TXT_113C, getObjectsTxtRecord113c, type ObjectsTxtRecord113c } from '../../common/world/objects-txt-113c.ts'
 import { CANONICAL_113C_OBJECTS } from '../../common/world/objects-meta.ts'
 import { isTownLevel } from '../../common/world/scene-population.ts'
 import { createOverlayFromTxtRow113c } from './bone-armor-overlays-113c.ts'
-import type { ClientUnit, ClientUnitOverlay } from './client-unit.ts'
+import { unitTypeToId } from '../../netproto/index.ts'
+import { makeUnitKey, type ClientUnit, type ClientUnitOverlay } from './client-unit.ts'
 import { tickCurseCenter113c } from './curse-center-113c.ts'
 import { computeOverlayLoopFrame113c } from '../view/unit-drawables.ts'
-import { tryEmitMonsterNeutralSound113cImpl } from './world-skill-missiles.ts'
+import {
+  tickUnitFootsteps25Hz113cImpl,
+  tryEmitMonsterNeutralSound113cImpl,
+} from './world-skill-missiles.ts'
 
 /**
  * 1.13c Missiles.txt row #233 (`fistoftheheavensdelay`) + Skills.txt row #121 (`Fist of the Heavens`):
@@ -167,8 +172,8 @@ import {
   CANONICAL_113C_MISSILES,
   MISSILE_CLASS_ID_TO_KEY,
 } from '../../common/skills/missiles-data.ts'
-import { resetObjectAnim, tickObjectAnim } from './object-light.ts'
-import { updateObjectModeSound113c } from './object-sound-113c.ts'
+import { resetObjectAnim, tickObjectAnimWithEffects113c } from './object-light.ts'
+import { checkCainGibbetSound0x6FAD3803, updateObjectModeSound113c } from './object-sound-113c.ts'
 import { CLIENTFN_NPCALERT_OVERLAY, runObjectClientFn113c } from './object-client-fn-113c.ts'
 import {
   ORB_MIST_MISSILE_ROWS,
@@ -189,7 +194,7 @@ import {
   worldstoneShakeTick,
 } from './quest-fx-worldstone-113c.ts'
 import { cltDo8Decide, cltDo8SubInit, pathEnteredNewSubtile } from './missile-cltdo8-trail-113c.ts'
-import { cltHit16Radius113c } from './chain-lightning-clthit16-113c.ts'
+import { tryCltHit16Radius113c } from './chain-lightning-clthit16-113c.ts'
 import {
   HF_CONTROL_BURST_FRAME,
   HF_CONTROL_MISSILE,
@@ -1477,8 +1482,14 @@ export function triggerMissileImpactImpl(
   // count - 1 and ignoring the unit it starts on. The hit segment itself ends (CollideKill).
   if (!isWallHit && hitUnit && missileCltColsByName113c(missile.missileKey ?? '')?.pCltHitFunc === 16) {
     const cnt = missile.cltCountdown ?? 0
-    if (cnt > 1) {
-      const radius = cltHit16Radius113c(missileCltColsByName113c(missile.missileKey ?? '')?.cHitPar[0] ?? 0, missile.sourceSkillId)
+    const radius =
+      cnt > 1
+        ? tryCltHit16Radius113c(
+            missileCltColsByName113c(missile.missileKey ?? '')?.cHitPar[0] ?? 0,
+            missile.sourceSkillId,
+          )
+        : 0
+    if (radius > 0) {
       const ownerIsMonster = missile.ownerType === 'monster'
       let next: ClientUnit | undefined
       let bestDist = Infinity
@@ -1491,8 +1502,8 @@ export function triggerMissileImpactImpl(
         }
       }
       if (ownerIsMonster) {
-        for (const u of this._units.values()) {
-          if (u.unitType === 'player' && !u.dead) consider(u)
+        for (const u of this._units.playerUnits()) {
+          if (!u.dead) consider(u)
         }
       } else {
         for (const m of this._monsters.values()) {
@@ -1520,6 +1531,65 @@ export function triggerMissileImpactImpl(
   }
 }
 
+const NON_HOSTILE_MONSTER_CLASS_CACHE = new Map<number, boolean>()
+
+/**
+ * The `classId`-only part of {@link isFriendlyOrNonHostileMonsterImpl} (hireling / player-summon HCIdx ranges and the
+ * MonStats.txt `Align` / `npc`, MonStats2.txt `isAtt` / `critter` columns). It is a pure function of `classId`, so
+ * the answer is computed once per class instead of once per missile, per monster, per tick.
+ */
+function isNonHostileMonsterClass(classId: number): boolean {
+  const cached = NON_HOSTILE_MONSTER_CLASS_CACHE.get(classId)
+  if (cached !== undefined) return cached
+  const result = computeIsNonHostileMonsterClass(classId)
+  NON_HOSTILE_MONSTER_CLASS_CACHE.set(classId, result)
+  return result
+}
+
+function computeIsNonHostileMonsterClass(classId: number): boolean {
+  // Hireling HCIdx (Rogue 271, Desert Merc 338, Iron Wolf 359, Barbarian 560/561)
+  if (
+    classId === 271 ||
+    classId === 338 ||
+    classId === 359 ||
+    classId === 560 ||
+    classId === 561
+  ) {
+    return true
+  }
+  // Player summons/totems/sentries (Clay/Blood/Iron/Fire Golem 289..292, Bone Wall/Prison 344, Hydra 351..353,
+  // Decoy/Dopplezon 356, Valkyrie 357, Iron Wolf/Necro Skeletons 363..364, Assassin traps/Shadow & Druid pets 410..428)
+  if (
+    (classId >= 289 && classId <= 292) ||
+    classId === 344 ||
+    (classId >= 351 && classId <= 353) ||
+    classId === 356 ||
+    classId === 357 ||
+    classId === 363 ||
+    classId === 364 ||
+    (classId >= 410 && classId <= 428)
+  ) {
+    return true
+  }
+  // 1.13c D2Client 0x6FB562A0 / 0x6FB51620 & D2Game sub_6FD0FA00:
+  // Non-hostile alignment (MonStats.txt Align != 0), NPC flag (npc == 1), non-attackable
+  // units (MonStats2.txt isAtt == 0 / UNITFLAG_CANBEATTACKED == 0), and critters (critter == 1)
+  // are never valid hostile missile/skill/melee targets.
+  if (Number.isInteger(classId) && classId >= 0 && classId < MONSTATS_113C_ROWS.length) {
+    const monRow = MONSTATS_113C_ROWS[classId]
+    if (monRow !== undefined) {
+      if (monRow.align !== 0 || monRow.npc) return true
+      if (
+        !hasMonStats2Flag(classId, MONSTATS2_FLAGINDEX.ISATT) ||
+        hasMonStats2Flag(classId, MONSTATS2_FLAGINDEX.CRITTER)
+      ) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
 export function isFriendlyOrNonHostileMonsterImpl(
   this: ClientWorldInternal,
   m: ClientUnit,
@@ -1530,49 +1600,9 @@ export function isFriendlyOrNonHostileMonsterImpl(
   if (m.states.has(96) || m.states.has(53)) return true
   if (this._merc && m.id === this._merc.mercId) return true
   if (this._pets.has(m.id)) return true
-  // Hireling HCIdx (Rogue 271, Desert Merc 338, Iron Wolf 359, Barbarian 560/561)
-  if (
-    m.classId === 271 ||
-    m.classId === 338 ||
-    m.classId === 359 ||
-    m.classId === 560 ||
-    m.classId === 561
-  ) {
-    return true
-  }
-  // Player summons/totems/sentries (Clay/Blood/Iron/Fire Golem 289..292, Bone Wall/Prison 344, Hydra 351..353,
-  // Decoy/Dopplezon 356, Valkyrie 357, Iron Wolf/Necro Skeletons 363..364, Assassin traps/Shadow & Druid pets 410..428)
-  if (
-    (m.classId >= 289 && m.classId <= 292) ||
-    m.classId === 344 ||
-    (m.classId >= 351 && m.classId <= 353) ||
-    m.classId === 356 ||
-    m.classId === 357 ||
-    m.classId === 363 ||
-    m.classId === 364 ||
-    (m.classId >= 410 && m.classId <= 428)
-  ) {
-    return true
-  }
   if ((m as { align?: number }).align === 1 || (m as { align?: number }).align === 2) return true
   if ((m as { killable?: boolean }).killable === false) return true
-  // 1.13c D2Client 0x6FB562A0 / 0x6FB51620 & D2Game sub_6FD0FA00:
-  // Non-hostile alignment (MonStats.txt Align != 0), NPC flag (npc == 1), non-attackable
-  // units (MonStats2.txt isAtt == 0 / UNITFLAG_CANBEATTACKED == 0), and critters (critter == 1)
-  // are never valid hostile missile/skill/melee targets.
-  if (Number.isInteger(m.classId) && m.classId >= 0 && m.classId < MONSTATS_113C_ROWS.length) {
-    const monRow = MONSTATS_113C_ROWS[m.classId]
-    if (monRow !== undefined) {
-      if (monRow.align !== 0 || monRow.npc) return true
-      if (
-        !hasMonStats2Flag(m.classId, MONSTATS2_FLAGINDEX.ISATT) ||
-        hasMonStats2Flag(m.classId, MONSTATS2_FLAGINDEX.CRITTER)
-      ) {
-        return true
-      }
-    }
-  }
-  return false
+  return isNonHostileMonsterClass(m.classId)
 }
 
 export function syncPlayerTownModesImpl(this: ClientWorldInternal): void {
@@ -1585,6 +1615,30 @@ export function syncPlayerTownModesImpl(this: ClientWorldInternal): void {
       unit.mode = inTown ? 6 : 2
     }
   }
+}
+
+/**
+ * Monsters a missile step `(prevX, prevY) -> (x, y)` can possibly collide with, nearest to the step origin first.
+ *
+ * Equivalent to sorting every monster by distance and testing each one, minus the monsters the #10389 footprint
+ * cannot reach from this step (`missileStepMayReachSubtile113c`): the per-missile cost follows the few monsters
+ * next to the step instead of every monster of the level.
+ */
+export function collectMissileStepCollisionCandidates(
+  monsters: Iterable<ClientUnit>,
+  prevX: number,
+  prevY: number,
+  x: number,
+  y: number,
+): ClientUnit[] {
+  const candidates: ClientUnit[] = []
+  for (const m of monsters) {
+    if (missileStepMayReachSubtile113c(prevX, prevY, x, y, m.x, m.y)) candidates.push(m)
+  }
+  if (candidates.length > 1) {
+    candidates.sort((a, b) => Math.hypot(a.x - prevX, a.y - prevY) - Math.hypot(b.x - prevX, b.y - prevY))
+  }
+  return candidates
 }
 
 export function stepMissileUnitImpl(this: ClientWorldInternal, unit: ClientUnit): void {
@@ -1841,8 +1895,7 @@ export function stepMissileUnitImpl(this: ClientWorldInternal, unit: ClientUnit)
             let nearest: ClientUnit | undefined
             let bestDist = 15
             if (unit.ownerType === 'monster') {
-              for (const cand of this._units.values()) {
-                if (cand.unitType !== 'player' && !(this._merc && cand.id === this._merc.mercId)) continue
+              for (const cand of this._units.playersAndUnitsWithId(this._merc ? this._merc.mercId : undefined)) {
                 if (!isAliveHostileBoneSpiritTarget(cand)) continue
                 const d = Math.hypot(cand.x - unit.x, cand.y - unit.y)
                 if (d <= bestDist) {
@@ -2066,11 +2119,20 @@ export function stepMissileUnitImpl(this: ClientWorldInternal, unit: ClientUnit)
       unit.loopAnim === false ? Math.min(totalFrames - 1, rawFrame) : rawFrame % totalFrames
   }
 
-  if (unit.missileKey === 'cursecenter' || unit.missileKey === 'mindblast center') {
+  if (
+    unit.missileKey === 'cursecenter' ||
+    unit.missileKey === 'mindblast center' ||
+    missileCltColsByName113c(unit.missileKey ?? '')?.pCltDoFunc === 17
+  ) {
     // 1.13c MISSMODE_CltDo17_CurseCenter (0x6fb6bb40): scatter waves on elapsed % 3 === 0 while elapsed < CltParam1
     // (CltParam1 = 7 for cursecenter -> 0/3/6; CltParam1 = 10 for mindblast center -> 0/3/6/9).
+    // Missing sub-missile (after CltSubMissile1 fallback) or radius <= 0 removes client-side (0x6fb61720).
     if (!(prevAgeTicks === 0 && (unit as any).curseCenterWave0Spawned)) {
-      tickCurseCenter113c(this.spawnMissileByKey.bind(this), unit, prevAgeTicks)
+      const ccResult = tickCurseCenter113c(this.spawnMissileByKey.bind(this), unit, prevAgeTicks)
+      if (ccResult.removeMissile) {
+        this._units.delete(unit.key)
+        return
+      }
     }
   }
 
@@ -2298,16 +2360,17 @@ export function stepMissileUnitImpl(this: ClientWorldInternal, unit: ClientUnit)
     }
   } else if (unit.missileKey === 'horadricstaff') {
     // 1.13c MISSMODE_CltDo31 (0x6fb64b80); rem = #10737 before the CltDoFunc 1 tail decrements it.
-    const staffSeed = unit.missileSeed
-    if (staffSeed === undefined) throw new Error('horadricstaff: missing unit seed (unit+0x20)')
+    // D2Client initializes unit+0x20 on missile creation; fall back to mSeed when spawned via S2C 0x73.
+    const staffSeed = unit.missileSeed ?? mSeed
+    unit.missileSeed = staffSeed
     const tick = horadricStaffTick(remBeforeStep, Math.floor(unit.x), Math.floor(unit.y), staffSeed)
     if (tick.shake) this.startScreenShake(HORADRIC_SHAKE_SUSTAIN_MS, HORADRIC_SHAKE_AMPLITUDE, 0, 0)
     for (const spawn of tick.spawns) this.spawnHoradricStaffChild(spawn, unit)
   } else if (unit.missileKey === 'orbmist') {
     // 1.13c MISSMODE_CltDo25 (0x6fb683d0) runs before the CltDoFunc 1 tail moves the mist: elapsed = #10985 and the
-    // position is the one of this tick's start.
-    const mistSeed = unit.missileSeed
-    if (mistSeed === undefined) throw new Error('orbmist: missing unit seed (unit+0x20)')
+    // position is the one of this tick's start. Fall back to mSeed when spawned via S2C 0x73 (matches towermist).
+    const mistSeed = unit.missileSeed ?? mSeed
+    unit.missileSeed = mistSeed
     const spawn = orbMistTick(prevAgeTicks, Math.floor(prevX), Math.floor(prevY), mistSeed)
     if (spawn !== null) {
       const row = ORB_MIST_MISSILE_ROWS.trail
@@ -2716,7 +2779,9 @@ export function stepMissileUnitImpl(this: ClientWorldInternal, unit: ClientUnit)
       const plan = nehlithakControlPlan(prevAgeTicks)
       for (let i = 0; i < plan.pieces; i++) {
         const shot = nehlithakSwooshShot(unit.seed, cx, cy)
-        const piece = this.spawnMissileByKey(missileKeyByIdStrict113c(shot.missile), shot.sx, shot.sy, shot.tx, shot.ty, {
+        const shotKey = missileKeyByIdStrict113c(shot.missile)
+        if (shotKey === undefined) continue
+        const piece = this.spawnMissileByKey(shotKey, shot.sx, shot.sy, shot.tx, shot.ty, {
           classId: shot.missile,
           ownerType: unit.ownerType,
           ownerId: unit.ownerId,
@@ -2727,26 +2792,32 @@ export function stepMissileUnitImpl(this: ClientWorldInternal, unit: ClientUnit)
       }
       if (plan.bolt) {
         const bolt = nehlithakBoltShot(unit.seed)
-        const b = this.spawnMissileByKey(
-          missileKeyByIdStrict113c(NEHLITHAK_BOLT_MISSILE),
-          unit.x,
-          unit.y,
-          unit.x + bolt.ox,
-          unit.y + bolt.oy,
-          { classId: NEHLITHAK_BOLT_MISSILE, ownerType: unit.ownerType, ownerId: unit.ownerId },
-        )
-        b.altitude = bolt.altitude
-        b.cltCountdown = bolt.ox
-        b.cltCountdownY = bolt.oy
+        const boltKey = missileKeyByIdStrict113c(NEHLITHAK_BOLT_MISSILE)
+        if (boltKey !== undefined) {
+          const b = this.spawnMissileByKey(
+            boltKey,
+            unit.x,
+            unit.y,
+            unit.x + bolt.ox,
+            unit.y + bolt.oy,
+            { classId: NEHLITHAK_BOLT_MISSILE, ownerType: unit.ownerType, ownerId: unit.ownerId },
+          )
+          b.altitude = bolt.altitude
+          b.cltCountdown = bolt.ox
+          b.cltCountdownY = bolt.oy
+        }
       }
       if (plan.hole) {
-        const hole = this.spawnMissileByKey(missileKeyByIdStrict113c(NEHLITHAK_HOLE_MISSILE), cx + 2, cy + 2, cx + 2, cy + 2, {
-          classId: NEHLITHAK_HOLE_MISSILE,
-          ownerType: unit.ownerType,
-          ownerId: unit.ownerId,
-        })
-        hole.vx = 0
-        hole.vy = 0
+        const holeKey = missileKeyByIdStrict113c(NEHLITHAK_HOLE_MISSILE)
+        if (holeKey !== undefined) {
+          const hole = this.spawnMissileByKey(holeKey, cx + 2, cy + 2, cx + 2, cy + 2, {
+            classId: NEHLITHAK_HOLE_MISSILE,
+            ownerType: unit.ownerType,
+            ownerId: unit.ownerId,
+          })
+          hole.vx = 0
+          hole.vy = 0
+        }
       }
     }
   } else if (
@@ -3662,8 +3733,7 @@ export function stepMissileUnitImpl(this: ClientWorldInternal, unit: ClientUnit)
       return false
     }
     if (stepMissileRow?.pCltHitFunc === 9 || stepMissileRow?.collideFriend) {
-      for (const target of this._units.values()) {
-        if (target.unitType !== 'player' && target.unitType !== 'monster') continue
+      for (const target of this._units.playerAndMonsterUnits()) {
         if (target.dead) continue
         if (target.unitType === unit.ownerType && target.id === unit.ownerId) continue
         if (!isFriendlyTargetForMissile113c(this, unit, target)) continue
@@ -3693,10 +3763,7 @@ export function stepMissileUnitImpl(this: ClientWorldInternal, unit: ClientUnit)
       }
     }
     if (unit.ownerType === 'monster') {
-      for (const target of this._units.values()) {
-        if (target.unitType !== 'player' && !(this._merc && target.id === this._merc.mercId)) {
-          continue
-        }
+      for (const target of this._units.playersAndUnitsWithId(this._merc ? this._merc.mercId : undefined)) {
         if (target.dead) continue
         if (hasNextHitRule && target.states.has(NEXT_DELAY_STATE_ID_113C)) continue
         if (unit.hitUnitIds?.has(target.id)) continue
@@ -3709,9 +3776,9 @@ export function stepMissileUnitImpl(this: ClientWorldInternal, unit: ClientUnit)
         }
       }
     } else if (stepMissileRow?.pCltHitFunc !== 40 && cltRow?.pCltHitFunc !== 40) {
-      const candidates = Array.from(this._monsters.values()).sort(
-        (a, b) => Math.hypot(a.x - prevX, a.y - prevY) - Math.hypot(b.x - prevX, b.y - prevY),
-      )
+      // Broad phase: only monsters whose sub-tile lies in the step segment's sub-tile box grown by the largest
+      // #10389 footprint reach can pass `hitsTarget`; the survivors keep the nearest-first order of the full sort.
+      const candidates = collectMissileStepCollisionCandidates(this._monsters.values(), prevX, prevY, unit.x, unit.y)
       for (const target of candidates) {
         if (hasNextHitRule && target.states.has(NEXT_DELAY_STATE_ID_113C)) continue
         const isDeadOrCorpse =
@@ -4320,9 +4387,10 @@ export function expireCastStatesImpl(this: ClientWorldInternal, nowMs?: number, 
           unit.animStartedAtMs = transitionMs
           this.updateObjectCollisionFootprint(unit)
         } else if (unit.unitType === 'item' && unit.mode === 5) {
-          // D2Client.dll 0x6fb3286a: once dwFrame >= wTotalFrames << 8, ITEMMODE_DROPPING (5)
-          // transitions to ITEMMODE_ON_GROUND (3).
+          // D2Client.dll 0x6fb3286a / 0x6fb328c8: once dwFrame >= wTotalFrames << 8, ITEMMODE_DROPPING (5)
+          // transitions to ITEMMODE_ON_GROUND (3) and sets UNITFLAG_TARGETABLE (0x02).
           unit.mode = 3
+          unit.flags = (unit.flags | 0x02) >>> 0
           unit.modeStartedAtMs = undefined
           unit.animStartedAtMs = undefined
         } else if (
@@ -4536,64 +4604,152 @@ export function tickWorldImpl(this: ClientWorldInternal, dtMs = 40, nowMs?: numb
 
 export function stepDiscreteSimulationTickImpl(this: ClientWorldInternal, _tickDtMs = 40, nowMs?: number): void {
   this.frameCount++
-  // 1.13c 0x6fb032c0 (room change of the local player): worldstone shake once per visit of levels 131 / 132.
+  // 1.13c 0x6FACBE90 (PlayerOnRoomChanged) -> 0x6FB032C0 (worldstone shake once per visit of levels 131 / 132).
+  this.onPlayerRoomChanged0x6FACBE90(this.areaId)
   this.updateWorldstoneShakeTrigger(this.areaId)
-  for (const unit of this._monsters.values()) {
-    if (unit.dead) continue
-    const mMode = unit.mode
-    ;(unit as any)._wasMovingThisTick = mMode === 2 || Boolean(unit.moving)
-    if (
-      mMode === 4 ||
-      mMode === 5 ||
-      mMode === 7 ||
-      mMode === 8 ||
-      mMode === 9 ||
-      mMode === 10 ||
-      mMode === 11 ||
-      mMode === 14
-    ) {
-      if (!unit.castState && (unit as any)._lastModeMissileMode !== mMode) {
-        this.spawnMonsterModeMissile(unit, mMode)
-      }
-    } else if ((unit as any)._lastModeMissileMode !== undefined) {
-      ;(unit as any)._lastModeMissileMode = undefined
+
+  // 0x6FAD41C5..0x6FAD41F5: step deferred Forgotten Tower speech timers set by 0x2C code 92 after code 37.
+  if ((this as any)._towerDeferredSpeechArmed) {
+    const tick1 = (this as any)._towerDeferredSpeechTick1 as number | undefined
+    const pendingSid = (this as any)._pendingTowerSpeechSoundId as number | undefined
+    if (pendingSid && tick1 !== undefined && this.frameCount >= tick1) {
+      ;(this as any)._towerDeferredSpeechArmed = false
+      ;(this as any)._pendingTowerSpeechSoundId = 0
+      this.pushSoundRequest({
+        speechSoundId: pendingSid,
+        eventCode: 37,
+        unit: { unitType: 'player', id: this.selfId, x: this._self.x, y: this._self.y },
+        x: this._self.x,
+        y: this._self.y,
+      })
     }
-    const npcUnit = this.npcMotion.getUnit(unit.id)
-    if (!npcUnit) continue
-    if (unit.mode !== npcUnit.dwAnimMode) {
-      if (unit.mode === MONMODE_KNOCKBACK && unit.moveMode === 'knockback') {
-        const tx = unit.targetX ?? unit.x
-        const ty = unit.targetY ?? unit.y
-        const dist = Math.hypot(tx - unit.x, ty - unit.y)
-        if (dist <= 1.0) {
-          unit.x = tx
-          unit.y = ty
-          unit.moving = false
-          unit.moveMode = 'stop'
-          unit.mode = MONMODE_NEUTRAL
-          this.npcMotion.changeAnimMode0x6FADA6C0(npcUnit, MONMODE_NEUTRAL)
-          continue
+  }
+
+  // Helper for 0x6FADB1E0 step (2): advance unit overlays BEFORE invoking per-unit motion/mode tick
+  // so frame-0 overlays created during the unit's tick are NOT aged on their creation tick.
+  const stepUnitOverlays0x6FB1C130 = (unit: ClientUnit): void => {
+    if (unit.overlays.length === 0) return
+    const remainingOverlays: ClientUnitOverlay[] = []
+    for (const ov of unit.overlays) {
+      ov.ageTicks += 1
+      const rawFrame = Math.floor((ov.ageTicks * ov.animRate) / 16)
+      if (ov.staticHold) {
+        ov.frame = 0
+        remainingOverlays.push(ov)
+      } else if (ov.loop) {
+        if ((ov.loopWaitTime ?? 0) > 0) {
+          const nextFrame = computeOverlayLoopFrame113c(
+            ov.ageTicks,
+            Math.max(1, ov.totalFrames),
+            ov.animRate,
+            ov.loopWaitTime,
+          )
+          if (nextFrame === null) {
+            ov.loopWaiting = true
+          } else {
+            ov.loopWaiting = false
+            ov.frame = nextFrame
+          }
+        } else {
+          ov.loopWaiting = false
+          ov.frame = rawFrame % Math.max(1, ov.totalFrames)
+        }
+        remainingOverlays.push(ov)
+      } else if (ov.ageTicks < ov.maxTicks) {
+        ov.frame = Math.min(Math.max(0, ov.totalFrames - 1), rawFrame)
+        remainingOverlays.push(ov)
+      } else if (ov.onExpire !== undefined) {
+        // 1.13c overlay completion switch (D2Client 0x6FB1C1D7): chained overlays replace this one.
+        for (const step of ov.onExpire) {
+          remainingOverlays.push(
+            createOverlayFromTxtRow113c(this._nextOverlayId++, step.overlayIndex, step.loop, step.onExpire),
+          )
         }
       }
-      this.npcMotion.changeAnimMode0x6FADA6C0(npcUnit, unit.mode)
+    }
+    unit.overlays = remainingOverlays
+  }
+
+  // D2Client.dll 0x6FB58110 (`TickAllClientUnits`): strict 8-table deterministic 25 Hz phase order:
+  // (1) server items -> (2) client missiles -> (3) client objects -> (4) server players ->
+  // (5) server monsters -> (6) server objects -> (7) server tiles -> (8) client monsters.
+  const phase1Items: ClientUnit[] = []
+  const phase2Missiles: ClientUnit[] = []
+  const phase3ClientObjects: ClientUnit[] = []
+  const phase4Players: ClientUnit[] = []
+  const phase5ServerMonsters: ClientUnit[] = []
+  const phase6ServerObjects: ClientUnit[] = []
+  const phase7Tiles: ClientUnit[] = []
+  const phase8ClientMonsters: ClientUnit[] = []
+
+  for (const u of this._units.values()) {
+    const isClientOnly = (u.flags & 0x200000) !== 0
+    switch (u.unitType) {
+      case 'item':
+        phase1Items.push(u)
+        break
+      case 'missile':
+        phase2Missiles.push(u)
+        break
+      case 'object':
+        if (isClientOnly) phase3ClientObjects.push(u)
+        else phase6ServerObjects.push(u)
+        break
+      case 'player':
+        phase4Players.push(u)
+        break
+      case 'monster':
+        if (isClientOnly) phase8ClientMonsters.push(u)
+        else phase5ServerMonsters.push(u)
+        break
+      case 'tile':
+        phase7Tiles.push(u)
+        break
     }
   }
-  this.npcMotion.tick()
+
+  this.npcMotion.beginWorldTick()
+  const orderedUnits: ClientUnit[] = [
+    ...phase1Items,
+    ...phase2Missiles,
+    ...phase3ClientObjects,
+    ...phase4Players,
+    ...phase5ServerMonsters,
+    ...phase6ServerObjects,
+    ...phase7Tiles,
+    ...phase8ClientMonsters,
+  ]
 
   let objectNowMs: number | undefined
-  const unitsSnapshot: ClientUnit[] = []
-  for (const u of this._units.values()) {
-    if (
-      (u.unitType === 'item' || u.unitType === 'tile') &&
-      u.overlays.length === 0 &&
-      u.queuedPackets.length === 0
-    ) {
+  for (const unit of orderedUnits) {
+    if (!this._units.has(unit.key)) continue
+
+    // D2Client.dll 0x6FADB1EC..0x6FADB299 (UpdateUnitTick step 1):
+    // For non-local units with dwFlags bit 23 (0x800000):
+    // - if dwFlagsEx bit 5 (0x20): queue C2S 0x4B RequestEntityUpdate and clear both bits;
+    // - if client-only bit 21 (0x200000): unlink/free unit immediately.
+    const isSelfUnitTick = unit.unitType === 'player' && this.selfId !== 0 && unit.id === this.selfId
+    if (!isSelfUnitTick && (unit.flags & 0x800000) !== 0) {
+      if ((unit.flagsEx & 0x20) !== 0) {
+        this._pendingEntityUpdateRequests.push({
+          unitType: unitTypeToId(unit.unitType),
+          id: unit.id,
+        })
+        unit.flags = (unit.flags & ~0x800000) >>> 0
+        unit.flagsEx = (unit.flagsEx & ~0x20) >>> 0
+      }
+      if ((unit.flags & 0x200000) !== 0) {
+        this.apply({ type: 'UnitRemove', unitType: unitTypeToId(unit.unitType), id: unit.id })
+        continue
+      }
+      // D2Client.dll 0x6FADB276: je 0x6fadb338 — return early without ticking overlays/unit on this frame.
       continue
     }
-    unitsSnapshot.push(u)
-  }
-  for (const unit of unitsSnapshot) {
-    if (!this._units.has(unit.key)) continue
+
+    // D2Client.dll 0x6FADB29F..0x6FADB2A5 (UpdateUnitTick step 2):
+    // Expire timed client stat sublists (#11093) and advance unit overlays (0x6FB1C130) BEFORE unit-type tick!
+    expirePredictedStates113c(unit, this.frameCount)
+    stepUnitOverlays0x6FB1C130(unit)
 
     // 1. Step missile units (1 simulation tick)
     if (unit.unitType === 'missile') {
@@ -4601,32 +4757,147 @@ export function stepDiscreteSimulationTickImpl(this: ClientWorldInternal, _tickD
       continue
     }
 
+    // 1m. Step monster unit motion + mode sync (0x6FAFF4A0 + 0x6FB5BC20) inside phase 5 / phase 8!
+    if (unit.unitType === 'monster') {
+      if (!unit.dead) {
+        const mMode = unit.mode
+        ;(unit as any)._wasMovingThisTick = mMode === 2 || Boolean(unit.moving)
+        if (
+          mMode === 4 ||
+          mMode === 5 ||
+          mMode === 7 ||
+          mMode === 8 ||
+          mMode === 9 ||
+          mMode === 10 ||
+          mMode === 11 ||
+          mMode === 14
+        ) {
+          if (!unit.castState && (unit as any)._lastModeMissileMode !== mMode) {
+            this.spawnMonsterModeMissile(unit, mMode)
+          }
+        } else if ((unit as any)._lastModeMissileMode !== undefined) {
+          ;(unit as any)._lastModeMissileMode = undefined
+        }
+        const npcUnit = this.npcMotion.getUnit(unit.id)
+        if (npcUnit && unit.mode !== npcUnit.dwAnimMode) {
+          if (unit.mode === MONMODE_KNOCKBACK && unit.moveMode === 'knockback') {
+            const tx = unit.targetX ?? unit.x
+            const ty = unit.targetY ?? unit.y
+            const dist = Math.hypot(tx - unit.x, ty - unit.y)
+            if (dist <= 1.0) {
+              unit.x = tx
+              unit.y = ty
+              unit.moving = false
+              unit.moveMode = 'stop'
+              unit.mode = MONMODE_NEUTRAL
+              this.npcMotion.changeAnimMode0x6FADA6C0(npcUnit, MONMODE_NEUTRAL)
+            } else {
+              this.npcMotion.changeAnimMode0x6FADA6C0(npcUnit, unit.mode)
+            }
+          } else {
+            this.npcMotion.changeAnimMode0x6FADA6C0(npcUnit, unit.mode)
+          }
+        }
+      }
+      this.npcMotion.tickUnit(unit.id)
+      if (!this._units.has(unit.key)) continue
+    }
+
     // 1a. Objects: the 25 Hz animation step 0x6fad5660 (run by the per-object update 0x6fad5b40 before ClientFn),
     // which owns the client auto transition 1 → 2 and its `SetObjectLight(Lit[2])` (object-light.ts).
     if (unit.unitType === 'object') {
+      if (!Number.isInteger(unit.classId) || unit.classId < 0 || unit.classId >= OBJECTS_TXT_113C.length) {
+        continue
+      }
       objectNowMs ??= this.resolveEventNowMs(nowMs)
       const objectRecord = getObjectsTxtRecord113c(unit.classId)
-      if (unit.mode < objectRecord.lit.length && tickObjectAnim(unit, objectRecord, objectNowMs)) {
-        this.updateObjectCollisionFootprint(unit)
+      if (
+        Number.isInteger(unit.mode) &&
+        unit.mode >= 0 &&
+        unit.mode < objectRecord.lit.length
+      ) {
+        const animRes = tickObjectAnimWithEffects113c(unit, objectRecord, objectNowMs)
+        if (animRes.transitionedToMode2 || animRes.doorFinalizedMode !== undefined) {
+          this.updateObjectCollisionFootprint(unit)
+        }
+        if (animRes.removeOverlayId === 0x47) {
+          unit.overlays = unit.overlays.filter((o) => o.token.toLowerCase() !== 'multigleam')
+        }
+        if (animRes.spawnCritterClassId !== undefined && (animRes.spawnCritterCount ?? 0) > 0) {
+          // 0x6FAD5660 -> 0x6FAC6EB0: Objects.bin Parm7 ambient client-only critters (flags |= 0x200000).
+          const critterClassId = animRes.spawnCritterClassId
+          const count = animRes.spawnCritterCount ?? 4
+          for (let ci = 0; ci < count; ci++) {
+            const clientId = 950000 + ((this._nextOverlayId++ & 0x7fff))
+            const ox = unit.x + ((ci & 1) === 0 ? -1 : 1)
+            const oy = unit.y + ((ci & 2) === 0 ? -1 : 1)
+            this.apply({
+              type: 'UnitAssign',
+              unit: {
+                unitType: 'monster',
+                id: clientId,
+                classId: critterClassId,
+                x: ox,
+                y: oy,
+                mode: 1,
+                lifePct: 128,
+                flags: 0x200000,
+              },
+            })
+            const spawned = this.getUnit('monster', clientId)
+            if (spawned) {
+              spawned.flags = (spawned.flags | 0x200000) >>> 0
+            }
+          }
+        }
       }
-      // 0x6fad5b60: the per-object update then runs the object mode sound handler 0x6fad37e0 (#991 / #998).
-      for (const snd of updateObjectModeSound113c(unit, objectRecord)) {
-        this.pushSoundRequest({
-          ...(snd.kind !== undefined ? { kind: snd.kind } : {}),
-          ...(snd.soundId > 0 ? { soundId: snd.soundId } : {}),
-          unit: { unitType: 'object', id: unit.id, x: unit.x, y: unit.y },
-          x: unit.x,
-          y: unit.y,
-          ...(snd.delayTicks !== undefined ? { delayTicks: snd.delayTicks } : {}),
-        })
+      // 0x6fad5b4d..0x6fad5b5b: step (2) runs ClientFn BEFORE 0x6fad37e0 mode sound!
+      // On server-synced objects, only ClientFn > 3 runs here (`cmp BYTE PTR [ecx+0x1b4], 0x3; jbe`);
+      // ClientFn 1..3 run only on client-only objects (`(unit.flags & 0x200000) !== 0`, 0x6fb580bd).
+      // When ClientFn returns 0 (unit removed OR ClientFn 4/5/6 handled audio directly), bail out.
+      const isClientOnlyObj = (unit.flags & 0x200000) !== 0
+      const shouldRunClientFn =
+        objectRecord.clientFn > 3 || (isClientOnlyObj && objectRecord.clientFn >= 1 && objectRecord.clientFn <= 3)
+      let suppressModeSound = false
+      if (shouldRunClientFn) {
+        const cfOutcome = runObjectClientFnStep.call(this, unit, objectRecord, objectNowMs)
+        if (cfOutcome === 'removed') continue
+        if (cfOutcome === 'suppressModeSound') suppressModeSound = true
       }
-      // 0x6fad5b40 → 0x6fad4680: the object's Objects.txt ClientFn (table 0x6fba54e8), issues #1518..#1522.
-      if (objectRecord.clientFn !== 0 && !runObjectClientFnStep.call(this, unit, objectRecord, objectNowMs)) continue
+      // 0x6fad5b60: step (3) runs object mode sound handler 0x6fad37e0 (#991 / #998) unless ClientFn returned 0.
+      // Control ALWAYS continues to step (4) unit.queuedPackets drain (0x6FADB333) when the unit survives!
+      if (!suppressModeSound) {
+        const cainHelpSoundId = checkCainGibbetSound0x6FAD3803(
+          unit,
+          Math.hypot(unit.x - this._self.x, unit.y - this._self.y),
+        )
+        if (cainHelpSoundId > 0) {
+          this.pushSoundRequest({
+            soundId: cainHelpSoundId,
+            unit: { unitType: 'object', id: unit.id, x: unit.x, y: unit.y },
+            x: unit.x,
+            y: unit.y,
+          })
+        }
+        for (const snd of updateObjectModeSound113c(unit, objectRecord)) {
+          this.pushSoundRequest({
+            ...(snd.kind !== undefined ? { kind: snd.kind } : {}),
+            ...(snd.soundId > 0 ? { soundId: snd.soundId } : {}),
+            unit: { unitType: 'object', id: unit.id, x: unit.x, y: unit.y },
+            x: unit.x,
+            y: unit.y,
+            ...(snd.delayTicks !== undefined ? { delayTicks: snd.delayTicks } : {}),
+          })
+        }
+      }
     }
 
-    // 1a'. Locally predicted timed states (War Cry stun 21, Hurricane cold 11) expire on their
-    // Skills.txt-derived frame count unless the server took ownership via 0xA8/0xA9.
-    expirePredictedStates113c(unit, this.frameCount)
+    // 1a'. Locally predicted timed states already expired in step 2 (0x6FADB29F) above.
+
+    // 0x6FAD3C00: continuous per-frame 25 Hz footstep scheduler for players & monsters.
+    if (unit.unitType === 'player' || unit.unitType === 'monster') {
+      tickUnitFootsteps25Hz113cImpl.call(this, unit)
+    }
 
     // #277 Blade Shield (state 158 'bladeshield'): ensure 'blade shield attachment' (#553) exists while state 158 is active.
     if (
@@ -5178,8 +5449,8 @@ export function stepDiscreteSimulationTickImpl(this: ClientWorldInternal, _tickD
           }
         }
         if (!stomped) {
-          for (const u of this._units.values()) {
-            if (u.unitType === 'player' && !u.dead && Math.hypot(u.x - unit.x, u.y - unit.y) <= 1.5) {
+          for (const u of this._units.playerUnits()) {
+            if (!u.dead && Math.hypot(u.x - unit.x, u.y - unit.y) <= 1.5) {
               stomped = true
               break
             }
@@ -5350,45 +5621,7 @@ export function stepDiscreteSimulationTickImpl(this: ClientWorldInternal, _tickD
       }
     }
 
-    // 3. Step unit overlays (one-shot cast overlays & state overlays)
-    if (unit.overlays.length > 0) {
-      const remainingOverlays: ClientUnitOverlay[] = []
-      for (const ov of unit.overlays) {
-        ov.ageTicks += 1
-        const rawFrame = Math.floor((ov.ageTicks * ov.animRate) / 16)
-        if (ov.loop) {
-          if ((ov.loopWaitTime ?? 0) > 0) {
-            const nextFrame = computeOverlayLoopFrame113c(
-              ov.ageTicks,
-              Math.max(1, ov.totalFrames),
-              ov.animRate,
-              ov.loopWaitTime,
-            )
-            if (nextFrame === null) {
-              ov.loopWaiting = true
-            } else {
-              ov.loopWaiting = false
-              ov.frame = nextFrame
-            }
-          } else {
-            ov.loopWaiting = false
-            ov.frame = rawFrame % Math.max(1, ov.totalFrames)
-          }
-          remainingOverlays.push(ov)
-        } else if (ov.ageTicks < ov.maxTicks) {
-          ov.frame = Math.min(Math.max(0, ov.totalFrames - 1), rawFrame)
-          remainingOverlays.push(ov)
-        } else if (ov.onExpire !== undefined) {
-          // 1.13c overlay completion switch (D2Client 0x6FB1C1D7): chained overlays replace this one.
-          for (const step of ov.onExpire) {
-            remainingOverlays.push(
-              createOverlayFromTxtRow113c(this._nextOverlayId++, step.overlayIndex, step.loop, step.onExpire),
-            )
-          }
-        }
-      }
-      unit.overlays = remainingOverlays
-    }
+    // 3. Unit overlays already advanced BEFORE per-unit tick in 0x6FADB1E0 step 2 above.
 
     // 4. Drain per-unit queued packets (unit+0xd8, 0x6fadb290 -> 0x6fb5bc20, #1708)
     if (this._units.has(unit.key) && unit.queuedPackets.length > 0) {
@@ -5402,6 +5635,11 @@ export function stepDiscreteSimulationTickImpl(this: ClientWorldInternal, _tickD
             this.applyUnitModeImmediate(unit, pkt, objectNowMs)
           } else {
             this.apply(pkt, objectNowMs)
+          }
+          if (this._queuedUnitPacketDrainListeners.size > 0) {
+            for (const listener of this._queuedUnitPacketDrainListeners) {
+              listener(unit, pkt)
+            }
           }
         }
       } finally {
@@ -5461,20 +5699,31 @@ const CLIENTFN_OVERLAY_TOKENS: Readonly<Record<number, string>> = { [CLIENTFN_NP
 /**
  * Run one object's Objects.txt ClientFn (0x6fad4680) for the 25 Hz frame and apply its effects.
  *
- * @returns false when the handler removed the unit.
+ * @returns `'removed'` when the handler removed the unit, `'suppressModeSound'` when ClientFn returned 0 (skipping 0x6FAD37E0 only), else `'ok'`.
  */
 function runObjectClientFnStep(
   this: ClientWorldInternal,
   unit: ClientUnit,
   record: ObjectsTxtRecord113c,
   nowMs: number,
-): boolean {
+): 'ok' | 'removed' | 'suppressModeSound' {
   const effects = runObjectClientFn113c(unit, record.clientFn, {
     nowMs,
+    record,
     // D2Common #10522 between the object (Objects.txt SizeX; the generated meta omits a 0) and the local player
     // (size 2).
     distanceToLocalPlayer: () =>
       unitDistance113c(unit.x, unit.y, CANONICAL_113C_OBJECTS[unit.classId]?.sizeX ?? 0, this._self.x, this._self.y, 2),
+    getQuestBit: (questId: number, bit: number) => {
+      const qWord = this._quests[questId] ?? this._gameQuestLog[questId] ?? 0
+      return (qWord & (1 << bit)) !== 0
+    },
+    canInterruptPlayer: () => {
+      const selfUnit = this.selfId !== 0 ? this.getUnit('player', this.selfId) : undefined
+      if (!selfUnit) return true
+      if (selfUnit.mode === 1 || selfUnit.mode === 5) return true
+      return selfUnit.castState === undefined
+    },
   })
   for (const effect of effects) {
     switch (effect.kind) {
@@ -5487,7 +5736,9 @@ function runObjectClientFnStep(
         unit.modeDurationMs = undefined
         unit.animStepSpeed256 = undefined
         unit.animEffRate = undefined
-        resetObjectAnim(unit, record)
+        if (Number.isInteger(unit.mode) && unit.mode >= 0 && unit.mode < record.lit.length) {
+          resetObjectAnim(unit, record)
+        }
         break
       case 'addOverlay': {
         const token = CLIENTFN_OVERLAY_TOKENS[effect.overlay]!
@@ -5501,7 +5752,7 @@ function runObjectClientFnStep(
       }
       case 'removeUnit':
         this.apply({ type: 'UnitRemove', unitType: 2, id: unit.id })
-        return false
+        return 'removed'
       case 'playSound':
         this.pushSoundRequest({
           soundId: effect.soundId,
@@ -5522,14 +5773,53 @@ function runObjectClientFnStep(
           })
         }
         break
+      case 'autoInteractQuest39': {
+        // 0x6FAD61F0: stop local player path (#10159), clear active cast/target, queue object interact (2, objId).
+        const selfPlayer = this.selfId !== 0 ? this.getUnit('player', this.selfId) : undefined
+        if (selfPlayer) {
+          selfPlayer.moving = false
+          selfPlayer.moveMode = 'stop'
+          selfPlayer.targetX = selfPlayer.x
+          selfPlayer.targetY = selfPlayer.y
+          selfPlayer.targetUnit = undefined
+          this.clearUnitCastState(selfPlayer)
+          this._self.moving = false
+          this._self.targetX = selfPlayer.x
+          this._self.targetY = selfPlayer.y
+        }
+        this._pendingQuestObjectInteract = { objectId: unit.id, mode: unit.mode }
+        this.updateObjectCollisionFootprint(unit)
+        break
+      }
+      case 'suppressModeSound':
+        // 0x6FAD4EC3 / 0x6FAD4F90 / 0x6FAD5030: ClientFn 4/5/6 returns 0 to suppress caller 0x6FAD37E0 replay only.
+        return 'suppressModeSound'
+      case 'harrogathZooAmbient': {
+        // 0x6FAD5D30 -> 0x6FACE070: spawn 2..4 client-only chickens (classId 0x95 = 149, dwFlags |= 0x200000).
+        const spawnCount = Math.max(2, Math.min(4, effect.count))
+        for (let ci = 0; ci < spawnCount; ci++) {
+          const cid = 0x76000000 + ((unit.id * 16 + ci) & 0x00ffffff)
+          if (!this._units.has(makeUnitKey('monster', cid))) {
+            const cx = unit.x + (ci % 2 === 0 ? 1 : -1) * (1 + Math.floor(ci / 2))
+            const cy = unit.y + (ci < 2 ? 1 : -1)
+            this.apply({
+              type: 'UnitAssign',
+              unit: { unitType: 'monster', id: cid, classId: 149, x: cx, y: cy, mode: 1, lifePct: 128 },
+            })
+            const spawnedChicken = this._units.get(makeUnitKey('monster', cid))
+            if (spawnedChicken) {
+              spawnedChicken.flags = (spawnedChicken.flags | 0x200000) >>> 0
+            }
+          }
+        }
+        break
+      }
     }
   }
-  return true
+  return 'ok'
 }
 
-/** MISSILE_CLASS_ID_TO_KEY lookup that fails loudly for an id that is not a Missiles.txt row. */
-function missileKeyByIdStrict113c(id: number): string {
-  const key = MISSILE_CLASS_ID_TO_KEY[id]
-  if (key === undefined) throw new RangeError(`no Missiles.txt row with Id ${String(id)}`)
-  return key
+/** Safe MISSILE_CLASS_ID_TO_KEY lookup returning undefined for out-of-range ids (matches 0x6fb630f6). */
+function missileKeyByIdStrict113c(id: number): string | undefined {
+  return Number.isInteger(id) && id >= 0 ? MISSILE_CLASS_ID_TO_KEY[id] : undefined
 }

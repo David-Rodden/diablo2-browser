@@ -13,6 +13,7 @@ import {
 } from '../../common/data/canonical-tbl-strings.ts'
 import { SKILLS_BY_ID, type SkillCatalogEntry } from '../../common/data/skills-catalog.ts'
 import { resolveOnlineItemReqLevel } from '../../common/items/item-bridge.ts'
+import { isItemInactive113c } from '../../common/items/item-types.ts'
 import { skillTabStatParam } from '../../common/skills/skills-data.ts'
 import type { CharacterClassCode } from '../../common/units/classes.ts'
 import type { CharClassId, ItemData, ItemStat } from '../../netproto/index.ts'
@@ -96,6 +97,8 @@ export interface PreaggregatedEquipmentSkillBonuses {
   readonly tabSkills: ReadonlyMap<number, number>
   readonly singleSkills: ReadonlyMap<number, number>
   readonly elemSkills: ReadonlyMap<string, number>
+  /** `item_elemskill` (stat 126) keyed by numeric `ElemTypes.txt` index (`Skills.bin +0x1dc`). */
+  readonly elemSkillsByParam?: ReadonlyMap<number, number>
   readonly oskills: ReadonlyMap<number, number>
   /**
    * `item_aura` (stat 151, `param` = aura skill id, `value` = aura level) summed per aura over the active
@@ -125,12 +128,14 @@ export function preaggregateEquipmentSkillBonuses(
   activeWeaponSet: 0 | 1 = 0,
   wearerLevel?: number,
   charClassCode?: CharacterClassCode | null,
+  deactivatedItemIds?: ReadonlySet<number> | undefined,
 ): PreaggregatedEquipmentSkillBonuses {
   let allSkills = 0
   const classSkills = new Map<number, number>()
   const tabSkills = new Map<number, number>()
   const singleSkills = new Map<number, number>()
   const elemSkills = new Map<string, number>()
+  const elemSkillsByParam = new Map<number, number>()
   const oskills = new Map<number, number>()
   const itemAuras = new Map<number, number>()
 
@@ -164,6 +169,9 @@ export function preaggregateEquipmentSkillBonuses(
           singleSkills.set(param, (singleSkills.get(param) ?? 0) + val)
           break
         case 126: { // item_elemskill
+          if (param > 0) {
+            elemSkillsByParam.set(param, (elemSkillsByParam.get(param) ?? 0) + val)
+          }
           const eType = ELEM_TYPE_BY_PARAM[param]
           if (eType) {
             elemSkills.set(eType, (elemSkills.get(eType) ?? 0) + val)
@@ -182,8 +190,9 @@ export function preaggregateEquipmentSkillBonuses(
 
   let hasSlot4Or5 = false
   let hasSlot11Or12 = false
+  // Physical slot occupancy detects active-in-4/5 vs legacy-unswapped-11/12 layout;
+  // do not skip inactive items here or a broken/0x4000 weapon in 4/5 would leak slot 11/12 bonuses.
   for (const item of containers.equipment.values()) {
-    if (item.identified === false || item.broken === true) continue
     const bodyLoc = item.bodyLoc || item.equippedSlot || 0
     if (bodyLoc === 4 || bodyLoc === 5) hasSlot4Or5 = true
     else if (bodyLoc === 11 || bodyLoc === 12) hasSlot11Or12 = true
@@ -192,7 +201,7 @@ export function preaggregateEquipmentSkillBonuses(
 
   const activeEquipped: ItemData[] = []
   for (const item of containers.equipment.values()) {
-    if (item.identified === false || item.broken === true) continue
+    if (item.identified === false || isItemInactive113c(item) || deactivatedItemIds?.has(item.id)) continue
     const bodyLoc = item.bodyLoc || item.equippedSlot || 0
     if (!useSwapSlots) {
       if (bodyLoc === 11 || bodyLoc === 12) continue
@@ -244,7 +253,7 @@ export function preaggregateEquipmentSkillBonuses(
     const socketChildren = containers.sockets?.get(item.id)
     if (socketChildren) {
       for (const child of socketChildren) {
-        if (child.identified === false || child.broken === true) continue
+        if (child.identified === false || isItemInactive113c(child)) continue
         if ((!child.stats || child.stats.length === 0) && isGemsTxtItem(child.code) && child.code !== 'jew') {
           try {
             const { row } = getItemBaseRow(item.code)
@@ -267,7 +276,14 @@ export function preaggregateEquipmentSkillBonuses(
 
   const seenUniqueCharmIds = new Set<number>()
   for (const item of containers.inventory.values()) {
-    if (item.identified === false || (item as any).flags?.identified === false || item.broken === true) continue
+    if (
+      item.identified === false ||
+      (item as any).flags?.identified === false ||
+      isItemInactive113c(item) ||
+      deactivatedItemIds?.has(item.id)
+    ) {
+      continue
+    }
     const code = (item.code ?? '').trim().toLowerCase()
     if (!CHARM_ITEM_CODES.has(code)) continue
     if (effectiveWearerLevel > 0) {
@@ -288,9 +304,11 @@ export function preaggregateEquipmentSkillBonuses(
     if (allSkillsStat > 0) allSkills += allSkillsStat
 
     for (const [elemParamStr, elemType] of Object.entries(ELEM_TYPE_BY_PARAM)) {
-      const elemStat = selfStats.get(126, Number(elemParamStr))
+      const elemParam = Number(elemParamStr)
+      const elemStat = selfStats.get(126, elemParam)
       if (elemStat > 0) {
         elemSkills.set(elemType, (elemSkills.get(elemType) ?? 0) + elemStat)
+        elemSkillsByParam.set(elemParam, (elemSkillsByParam.get(elemParam) ?? 0) + elemStat)
       }
     }
   }
@@ -301,6 +319,7 @@ export function preaggregateEquipmentSkillBonuses(
     tabSkills,
     singleSkills,
     elemSkills,
+    elemSkillsByParam,
     oskills,
     itemAuras,
   }

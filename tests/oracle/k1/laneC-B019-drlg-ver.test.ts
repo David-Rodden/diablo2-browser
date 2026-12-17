@@ -14,8 +14,8 @@ import {
   MONSTER_IsSarcophagusBaseAndZeroArg113c,
   PATH_QuantizeDeltaIndex25_113c,
   SGPT_DATA_TABLES_PTR_VA,
-} from '../../../src/d2kern-113c/common/drlg/drlg-ver.ts';
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts';
+} from '../../../src/server/common/drlg/drlg-ver.ts';
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts';
 
 interface VectorRecord {
   va: string;

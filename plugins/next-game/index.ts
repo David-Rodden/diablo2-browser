@@ -309,20 +309,8 @@ function ensurePersistedPlayersAppliedOnNewRoom(
     getPlayersX?: () => number
     setPlayersX?: (n: number) => number
     send?: (cmd: { readonly type: 'Chat'; readonly text: string }) => void
-    getGameInstance?: () => {
-      tickCount?: number
-      getPlayersX?: () => number
-      setPlayersX?: (n: number, opts?: { readonly syncMonsterPlayerCount?: boolean }) => number
-    }
   } | null
-  const game =
-    typeof localAdapter?.getGameInstance === 'function' ? localAdapter.getGameInstance() : null
-  if (game && typeof game.setPlayersX === 'function') {
-    const syncMonsterPlayerCount = (game.tickCount ?? 0) <= 1
-    if (syncMonsterPlayerCount || game.getPlayersX?.() !== count) {
-      game.setPlayersX(count, { syncMonsterPlayerCount })
-    }
-  } else if (typeof localAdapter?.setPlayersX === 'function' && localAdapter.getPlayersX?.() !== count) {
+  if (typeof localAdapter?.setPlayersX === 'function' && localAdapter.getPlayersX?.() !== count) {
     localAdapter.setPlayersX(count)
   }
 

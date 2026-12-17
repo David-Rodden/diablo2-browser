@@ -188,20 +188,6 @@ function isTyraelHarrogathTravelUnlocked(q: ArrayLike<number>, expansion: boolea
   return ((q[28] ?? 0) & 1) !== 0
 }
 
-function checkCanGoToAct(
-  canGoToAct: ((act: number) => boolean) | ReadonlySet<number> | ArrayLike<number | boolean> | undefined,
-  targetAct: number,
-): boolean {
-  if (!canGoToAct) return false
-  if (typeof canGoToAct === 'function') {
-    return canGoToAct(targetAct) || canGoToAct(targetAct + 1)
-  }
-  if (canGoToAct instanceof Set || typeof (canGoToAct as any).has === 'function') {
-    return (canGoToAct as Set<number>).has(targetAct) || (canGoToAct as Set<number>).has(targetAct + 1)
-  }
-  const arr = canGoToAct as ArrayLike<number | boolean>
-  return Boolean(arr[targetAct] || arr[targetAct + 1])
-}
 export function buildNpcMenuOptions(
   descriptor: TownNpcServiceDescriptor,
   context?: NpcMenuContext,
@@ -371,33 +357,27 @@ export function buildNpcMenuOptions(
     pushHireAndResurrect()
   }
 
-  // Travel actions (static in g_NpcMenuTable per D2Client.dll 0x6FB1EC00, gated by quest / 0x61):
+  // Travel actions (static in g_NpcMenuTable per D2Client.dll 0x6FB1EC00, gated strictly by player quest bits;
+  // S2C 0x61 PlayCutscene at 0x6FB5F940 only plays a cinematic and never grants act-travel permission):
   for (const travelAct of descriptor.travelActions ?? []) {
     let allowTravel = true
     if (context?.questFlags !== undefined && context.questFlags.length > 0) {
       const q = context.questFlags
       if (travelAct === 'travel_east') {
         if (descriptor.hcIdx === 210 || descriptor.npcTxtKey === 'meshif1') {
-          // Act 2 -> Act 3 (Meshif Sail East): requires A2Q6 completed (q[14] & 1) or canGoToAct(2)
-          const qDone = ((q[14] ?? 0) & 1) !== 0
-          const canGo = checkCanGoToAct(context.canGoToAct, 2)
-          allowTravel = qDone || canGo
+          // Act 2 -> Act 3 (Meshif Sail East): requires A2Q6 completed (q[14] & 1)
+          allowTravel = ((q[14] ?? 0) & 1) !== 0
         } else {
-          // Act 1 -> Act 2 (Warriv Go East): requires A1Q6 completed (q[6] & 1) or canGoToAct(1)
-          const qDone = ((q[6] ?? 0) & 1) !== 0
-          const canGo = checkCanGoToAct(context.canGoToAct, 1)
-          allowTravel = qDone || canGo
+          // Act 1 -> Act 2 (Warriv Go East): requires A1Q6 completed (q[6] & 1)
+          allowTravel = ((q[6] ?? 0) & 1) !== 0
         }
       } else if (travelAct === 'travel_harrogath') {
         allowTravel = isTyraelHarrogathTravelUnlocked(q, context.expansion)
       }
     } else if (context?.canGoToAct !== undefined) {
-      if (travelAct === 'travel_east') {
-        const targetAct = descriptor.hcIdx === 210 || descriptor.npcTxtKey === 'meshif1' ? 2 : 1
-        allowTravel = checkCanGoToAct(context.canGoToAct, targetAct)
-      } else if (travelAct === 'travel_harrogath') {
-        // No quest record: the 1.13c gate reads only the player quest record (never S2C 0x61), so the
-        // A5 unlock bit cannot be set and the option is absent.
+      if (travelAct === 'travel_east' || travelAct === 'travel_harrogath') {
+        // No quest record: the 1.13c gate reads only the player quest record (never S2C 0x61), so forward
+        // act-travel options stay absent until questFlags confirm completion.
         allowTravel = false
       }
     }

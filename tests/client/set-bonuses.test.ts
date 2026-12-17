@@ -811,7 +811,7 @@ describe('Issue #938: 7 class-specific full-set visual effects (1.13c parity)', 
         type: 'ItemAction',
         action: 0x17,
         container: 'equipment',
-        item: { ...lastPiece, bodyLoc: 11, equippedSlot: 11 },
+        item: { ...lastPiece, bodyLoc: 11, equippedSlot: 11, rawFlags: (lastPiece.rawFlags ?? 0x10) | 0x01 },
       })
       expect(unit.states.has(175), `${setName} state 175 removed on swap to slot 11`).toBe(false)
       expect(world.self.states.has(175)).toBe(false)
@@ -926,7 +926,7 @@ describe('Issue #938: 7 class-specific full-set visual effects (1.13c parity)', 
       type: 'ItemAction',
       action: 0x09,
       container: 'cursor',
-      item: { ...pieces[0]!, bodyLoc: 0, equippedSlot: 0, location: 4 },
+      item: { ...pieces[0]!, bodyLoc: 0, equippedSlot: 0, location: 4, rawFlags: 0x80 },
     })
     expect(unit.states.has(176)).toBe(false)
     const sceneAfter = buildSceneDrawables([
@@ -1017,7 +1017,7 @@ describe('Issue #938: 7 class-specific full-set visual effects (1.13c parity)', 
       type: 'ItemAction',
       action: 0x09,
       container: 'cursor',
-      item: { ...pieces[0]!, bodyLoc: 0, equippedSlot: 0, location: 4 },
+      item: { ...pieces[0]!, bodyLoc: 0, equippedSlot: 0, location: 4, rawFlags: 0x80 },
     })
     expect(world.isPlayerFaded(1)).toBe(false)
   })

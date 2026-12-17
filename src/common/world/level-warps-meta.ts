@@ -669,9 +669,11 @@ export function resolveLevelWarpName(toLevelId: number): { readonly name: string
 }
 
 /**
- * Resolves the 1.13c LvlWarp.txt hover/selection bounding box and pixel radii for a warp ID.
+ * Strict 1.13c `D2Client.dll 0x6FB557E0` (`WarpIsPointInClickArea`) LvlWarp.txt lookup:
+ * returns `null` when the LvlWarp record is absent or has non-positive `SelectDX`/`SelectDY`
+ * (never synthesizes a fallback click box).
  */
-export function resolveLvlWarpBounds(warpId: number): LvlWarpBounds {
+export function resolveLvlWarpBoundsStrict113c(warpId: number): LvlWarpBounds | null {
   const geom = CANONICAL_LVLWARP_GEOMETRY[warpId]
   if (geom && geom.selectDX > 0 && geom.selectDY > 0) {
     return {
@@ -683,12 +685,21 @@ export function resolveLvlWarpBounds(warpId: number): LvlWarpBounds {
       radiusY: Math.round(geom.selectDY / 2),
     }
   }
-  return {
-    selectX: -28,
-    selectY: -20,
-    selectDX: 56,
-    selectDY: 40,
-    radiusX: 28,
-    radiusY: 20,
-  }
+  return null
+}
+
+/**
+ * Resolves the 1.13c LvlWarp.txt hover/selection bounding box and pixel radii for a warp ID.
+ */
+export function resolveLvlWarpBounds(warpId: number): LvlWarpBounds {
+  return (
+    resolveLvlWarpBoundsStrict113c(warpId) ?? {
+      selectX: -28,
+      selectY: -20,
+      selectDX: 56,
+      selectDY: 40,
+      radiusX: 28,
+      radiusY: 20,
+    }
+  )
 }

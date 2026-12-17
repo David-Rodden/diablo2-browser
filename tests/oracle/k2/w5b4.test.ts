@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { INVENTORY_SIGNATURE_113C } from '../../../src/d2kern-113c/common/inventory.ts'
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items.ts'
+import { INVENTORY_SIGNATURE_113C } from '../../../src/server/common/inventory.ts'
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items.ts'
 import {
   QUESTRECORD_AllocRecord113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
+} from '../../../src/server/common/quest-record.ts'
 import {
   STATLIST_CreateEx113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import * as w5b4Exports from '../../../src/d2kern-113c/game/k2-w5b4-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import * as w5b4Exports from '../../../src/server/game/k2-w5b4-113c.ts'
 import {
   ACT2Q1_ActiveFilter_6FCE2520_113c,
   ACT2Q1_SeqFilter_6FCE24A0_113c,
@@ -61,20 +61,20 @@ import {
   NPC_RollStoreItemUpgrade_6FCDD040_113c,
   NPC_TransferInventoryItemsToOwner_6FCDCD90_113c,
   QUESTS_ConsumeSkillChargesAndSyncPacket22_6FCDF8F0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b4-113c.ts'
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/k2-w5b4-113c.ts'
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   D2HirelingTxt_SIZE,
   D2ItemsTxt_SIZE,
   D2LevelsTxt_SIZE,
   D2SkillsTxt_SIZE,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   G_HIRELING_COUNT_VA_113C,
   G_HIRELING_TXT_VA_113C,
   HIRELING_TXT_SELLER_OFF_113C,
-} from '../../../src/d2kern-113c/tables/monster-tbls-113c.ts'
+} from '../../../src/server/tables/monster-tbls-113c.ts'
 
 interface Harness {
   m: SparseMemory113c

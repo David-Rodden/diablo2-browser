@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { D2CommonAssertError } from '../../../src/d2kern-113c/common/inline-helpers.js'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.js'
 import {
   QUESTRECORD_AllocRecord113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record.js'
-import { STATLIST_CreateEx113c, STATLIST_GetUnitStat113c, STATLIST_SetUnitStat113c } from '../../../src/d2kern-113c/common/statlist.js'
+} from '../../../src/server/common/quest-record.js'
+import { STATLIST_CreateEx113c, STATLIST_GetUnitStat113c, STATLIST_SetUnitStat113c } from '../../../src/server/common/statlist.js'
 import {
   ACT3Q0_InitDarkWandererPreset_6FD08290_113c,
   ACT3Q2_InitGidbinnBossActivePreset_6FD08560_113c,
@@ -51,13 +51,13 @@ import {
   SUBPARTY_CreatePlayerBucketHead_6FD0FED0_113c,
   SUBPARTY_InsertUnitAfterBucketHead_6FD0FE40_113c,
   SUBPARTY_PrependUnitToBucket8Or9_6FD0FDB0_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b9-113c.js'
+} from '../../../src/server/game/k2-w5b9-113c.js'
 import {
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.js'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.js'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.js'
+} from '../../../src/server/game/regpop-spawn-113c.js'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.js'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.js'
 
 function setupTables(m: SparseMemory113c): number {
   const pDataTables = m.alloc(0x1000)

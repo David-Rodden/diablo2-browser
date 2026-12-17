@@ -1,7 +1,7 @@
 /**
  * Issue #1324 — Single Player shares the Battle.net in-game `OnlineSession` lifecycle.
  *
- * Only the `GameServerAdapter` differs (`LocalLoopbackAdapter` vs D2GS):
+ * Only the `GameServerAdapter` differs (`LocalKernelD2gsAdapter113c` vs D2GS):
  * 1. every attach of a new standalone adapter runs the full 1.13c game-init reset (also after
  *    `leaveGame` cleared the previous adapter);
  * 2. the local server is stepped by `OnlineSession.tick` (one 25 Hz tick line, pause-aware);
@@ -15,16 +15,14 @@ import { OnlineSession } from '../../src/client/session/online-session.ts'
 import {
   LocalKernelD2gsAdapter113c,
   LocalLobbyProvider,
-  LocalLoopbackAdapter,
-} from '../../src/server/loopback-adapter.ts'
-import { readD2sSave113c } from '../../src/server/save/d2s-reader.ts'
-import type { GameServerAdapter } from '../../src/netproto/index.ts'
+} from '../../src/server-host/loopback-adapter.ts'
+import { readD2sSave113c, type GameServerAdapter } from '../../src/netproto/index.ts'
 
 async function enterLocalGame(
   session: OnlineSession,
   lobby: LocalLobbyProvider,
   charName: string,
-): Promise<LocalKernelD2gsAdapter113c | LocalLoopbackAdapter> {
+): Promise<LocalKernelD2gsAdapter113c> {
   const adapter = await lobby.enterGame({ charName, difficulty: 0 })
   const characters = await lobby.listCharacters()
   session.attachGameServer(adapter, {

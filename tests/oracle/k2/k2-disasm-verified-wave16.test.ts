@@ -2,11 +2,11 @@
  * Diablo II v1.13c `D2Game.dll` Binary Disassembly Verification Suite (Wave 16: +82 VAs).
  *
  * Audits and verifies 82 `D2Game.dll` (`0x6FC20000`) closure functions across 4 shards:
- * - `k2-remed-r2` (`src/d2kern-113c/game/k2-w4b4-113c.ts`, `src/d2kern-113c/game/k2-w15b1-113c.ts`,
+ * - `k2-remed-r2` (`src/server/game/k2-w4b4-113c.ts`, `src/server/game/k2-w15b1-113c.ts`,
  *   31 eligible; 8 `indirectUnknown` VAs kept `ported`)
- * - `k2w4-b4` (`src/d2kern-113c/game/k2-w4b4-113c.ts`, 20 eligible; 0 `indirectUnknown`)
- * - `k2-remed-r1` (`src/d2kern-113c/game/k2-w14b1-113c.ts`, 29 eligible; 6 `indirectUnknown` VAs kept `ported`)
- * - `k2w14-b1` (`src/d2kern-113c/game/k2-w14b1-113c.ts`, 2 eligible; 0 `indirectUnknown`)
+ * - `k2w4-b4` (`src/server/game/k2-w4b4-113c.ts`, 20 eligible; 0 `indirectUnknown`)
+ * - `k2-remed-r1` (`src/server/game/k2-w14b1-113c.ts`, 29 eligible; 6 `indirectUnknown` VAs kept `ported`)
+ * - `k2w14-b1` (`src/server/game/k2-w14b1-113c.ts`, 2 eligible; 0 `indirectUnknown`)
  *
  * Enforces:
  * 1. Exact PE32 `.text` machine-code leading/trailing opcode & size verification in `D2Game.dll`,
@@ -25,11 +25,11 @@ import { describe, expect, it } from 'vitest'
 import {
   SGPT_CUBEMAIN_RECS_VA,
   SGPT_CUBEMAIN_TXT_VA,
-} from '../../../src/d2kern-113c/common/drlg/drlg-ver.ts'
+} from '../../../src/server/common/drlg/drlg-ver.ts'
 import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   D2COMMON_CHAR_INV_REC_COUNT_VA_113C,
   D2COMMON_CHAR_INV_REC_TABLE_VA_113C,
@@ -42,16 +42,16 @@ import {
   INVENTORY_PlaceItemInBodyLoc113c,
   INVENTORY_SetCursorItem113c,
   ITEMS_TXT_STRIDE_113C,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   DRLGWARP_TestRoomTileBit113c,
-} from '../../../src/d2kern-113c/common/items.ts'
-import { PATH_SetTargetUnit113c } from '../../../src/d2kern-113c/common/path.ts'
+} from '../../../src/server/common/items.ts'
+import { PATH_SetTargetUnit113c } from '../../../src/server/common/path.ts'
 import {
   QUESTRECORD_AllocRecord113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
-import { SGPT_EXPERIENCE_TXT_PTR_VA_113C } from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/quest-record.ts'
+import { SGPT_EXPERIENCE_TXT_PTR_VA_113C } from '../../../src/server/common/skills.ts'
 import {
   STATES_CheckGfxStateFlag113c,
   STATLIST_AllocList113c,
@@ -61,8 +61,8 @@ import {
   STATLIST_InsertSubList113c,
   STATLIST_SetStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
 import {
   ACT2Q2_CleanupHoradricStaffItemsOnEnterAct1_6FCE7D00_113c,
   ACT3Q2_OperateGidbinnAltar_6FD09C80_113c,
@@ -95,7 +95,7 @@ import {
   SKILLS_SrvDo_SummonVineOrCreeper_6FC668A0_113c,
   SKILLS_SrvDo_Valkyrie_6FCB5980_113c,
   SKILLS_SummonMonsterFromSkillOrMissile_6FCB5D50_113c,
-} from '../../../src/d2kern-113c/game/k2-w14b1-113c.ts'
+} from '../../../src/server/game/k2-w14b1-113c.ts'
 import {
   ACT1Q4_Callback02_OnCairnStoneActivate_6FC864F0_113c,
   ACT2Q2_OnHoradricStaffOrificeActivate_6FCE9CB0_113c,
@@ -114,7 +114,7 @@ import {
   SKILLS_SpawnSkillSummonMonsterAtTarget_6FCB6280_113c,
   SKILLS_SrvDo_SpawnRadialMinionRing12_6FC71E70_113c,
   SKILLS_SrvDo_SummonPetWithAiInit_6FCB6310_113c,
-} from '../../../src/d2kern-113c/game/k2-w15b1-113c.ts'
+} from '../../../src/server/game/k2-w15b1-113c.ts'
 import {
   ACT1Q4_DropCountessChestGoldTick_6FC88E20_113c,
   ACT5Q3_TriggerFrozenAnyaSpawn_6FC7CC30_113c,
@@ -151,13 +151,13 @@ import {
   PLRTRADE_SavePlayerInventorySnapshot_6FC90FB0_113c,
   PLRTRADE_ValidateTradeItemAndCancelSession_6FC93860_113c,
   STORM_TSListArraySetCount_6FC22510_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b4-113c.ts'
+} from '../../../src/server/game/k2-w4b4-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2AiCmdStrc,
   D2CubemainTxt_SIZE,
@@ -167,23 +167,23 @@ import {
   D2RoomExStrc,
   D2SkillsTxt_SIZE,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   SGPT_INVENTORY_TXT_MAX_VA,
   SGPT_INVENTORY_TXT_PTR_VA,
   SGPT_ITEMS_LINKER_PTR_VA,
   SGPT_ITEMS_TXT_COUNT_VA,
   SGPT_ITEMS_TXT_PTR_VA,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
 import {
   G_HIRELING_COUNT_VA_113C,
   G_HIRELING_TXT_VA_113C,
   G_SUPERUNIQUES_COUNT_VA_113C,
   G_SUPERUNIQUES_TXT_VA_113C,
   HIRELING_TXT_SELLER_OFF_113C,
-} from '../../../src/d2kern-113c/tables/monster-tbls-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/tables/monster-tbls-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)

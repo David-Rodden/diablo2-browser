@@ -73,6 +73,7 @@ function createMonsterOverlayFromRow113c(
   overlayIndex: number,
   loop: boolean,
   onExpire?: readonly ClientUnitOverlayChainStep[],
+  staticHold?: boolean,
 ): ClientUnitOverlay | undefined {
   const row = OVERLAY_TXT_ROWS[overlayIndex]
   if (row === undefined) return undefined
@@ -83,15 +84,19 @@ function createMonsterOverlayFromRow113c(
     token,
     frame: 0,
     totalFrames,
-    animRate: row.animRate,
+    animRate: staticHold ? 0 : row.animRate,
     loop,
+    ...(staticHold ? { staticHold: true } : {}),
     blendMode: row.trans,
     xOffset: row.xOffset,
     yOffset: computeOverlayYOffset113c(row, unit),
     preDraw: row.preDraw !== 0,
     startedAtMs: Date.now(),
     ageTicks: 0,
-    maxTicks: row.animRate > 0 ? Math.ceil((totalFrames * 16) / row.animRate) : Number.POSITIVE_INFINITY,
+    maxTicks:
+      staticHold || row.animRate <= 0
+        ? Number.POSITIVE_INFINITY
+        : Math.ceil((totalFrames * 16) / row.animRate),
     lightRadius: row.radius,
     lightColor: [row.red, row.green, row.blue] as const,
     ...(row.loopWaitTime > 0 ? { loopWaitTime: row.loopWaitTime } : {}),
@@ -105,23 +110,74 @@ function attachReplacedMonsterOverlay113c(
   overlayIndex: number,
   loop: boolean,
   onExpire?: readonly ClientUnitOverlayChainStep[],
+  staticHold?: boolean,
 ): void {
-  const entry = createMonsterOverlayFromRow113c(unit, nextOverlayId(), overlayIndex, loop, onExpire)
+  const entry = createMonsterOverlayFromRow113c(
+    unit,
+    nextOverlayId(),
+    overlayIndex,
+    loop,
+    onExpire,
+    staticHold,
+  )
   if (!entry) return
   unit.overlays = [...unit.overlays.filter(o => o.token !== entry.token), entry]
 }
 
 /**
+ * `D2Client.dll` `0x6FB570C0` 3D trajectory initializers (`0x6FB77B00` + `0x6FB77E30`, coords `<< 11`):
+ * - `340..343` (`boneprison1..4`): corner offsets `(-32,-32,0), (-32,+32,0), (+32,+32,0), (+32,-32,0)`.
+ * - `406` (`izualghost`): rising `pos=(0,0,-55<<11), vel=(0,0,0x800), target=(0,0,0x32), flags |= 0x20`.
+ * - `521` (`tyrael3`, `0x6FB03320`): descent `pos=(0,0,0x96000), vel=(0,0,-0x1000), target=(0,0,5), flags &= ~0x20`.
+ */
+export function initClientMonsterSpecialTrajectory0x6FB570C0(unit: ClientUnit): {
+  readonly syncTyraelRoomMissile?: boolean
+} {
+  if (unit.unitType !== 'monster') return {}
+  switch (unit.classId) {
+    case 340:
+      unit.trajectory3d = { x: -32 << 11, y: -32 << 11, z: 0, vx: 0, vy: 0, vz: 0, tx: 0, ty: 0, tz: 0, flags: 1 }
+      return {}
+    case 341:
+      unit.trajectory3d = { x: -32 << 11, y: 32 << 11, z: 0, vx: 0, vy: 0, vz: 0, tx: 0, ty: 0, tz: 0, flags: 1 }
+      return {}
+    case 342:
+      unit.trajectory3d = { x: 32 << 11, y: 32 << 11, z: 0, vx: 0, vy: 0, vz: 0, tx: 0, ty: 0, tz: 0, flags: 1 }
+      return {}
+    case 343:
+      unit.trajectory3d = { x: 32 << 11, y: -32 << 11, z: 0, vx: 0, vy: 0, vz: 0, tx: 0, ty: 0, tz: 0, flags: 1 }
+      return {}
+    case 406:
+      unit.trajectory3d = { x: 0, y: 0, z: -55 << 11, vx: 0, vy: 0, vz: 0x800, tx: 0, ty: 0, tz: 0x32, flags: 1 }
+      unit.flags = (unit.flags | 0x20) >>> 0
+      return {}
+    case 521:
+      unit.trajectory3d = { x: 0, y: 0, z: 0x96000, vx: 0, vy: 0, vz: -0x1000, tx: 0, ty: 0, tz: 5, flags: 1 }
+      unit.flags = (unit.flags & ~0x20) >>> 0
+      return { syncTyraelRoomMissile: true }
+    default:
+      return {}
+  }
+}
+
+/**
  * `D2Client.dll` `0x6FAFD610` + `0x6FB570C0` monster creation overlay hooks across all 734 `MonStats.txt` classes.
+ * Runs unconditionally on every newly created monster (`0x6FB570C0` does not gate on mode/dead/lifePct).
  */
 export function applyClientMonsterInitOverlays113c(
   unit: ClientUnit,
   nextOverlayId: () => number,
 ): void {
   if (!canAttachMonsterOverlay113c(unit)) return
-  if (unit.dead || unit.mode === 0 || unit.mode === 12 || unit.lifePct <= 0) return
 
   const classId = unit.classId
+  if (classId === 527) {
+    // 0x6FAFD9B9..0x6FAFD9C1: drehyaiced -> #227 ice_cage (type=5 static hold frame 0).
+    if (!unit.overlays.some(o => o.token === 'ice_cage')) {
+      attachReplacedMonsterOverlay113c(unit, nextOverlayId, OVERLAY_ICE_CAGE, false, undefined, true)
+    }
+    return
+  }
   const innateLoop = INNATE_LOOP_MONSTER_OVERLAY_BY_CLASS_113C[classId]
   if (innateLoop !== undefined) {
     if (!unit.overlays.some(o => o.token === innateLoop.token)) {
@@ -165,7 +221,7 @@ export function applyClientMonsterInitOverlays113c(
  * `D2Client.dll` `0x6FB235B0 -> 0x6FAFD610` (`StateSetFunc[8]` for `States.txt` `#142` `changeclass`):
  * Frees all overlays on the morphing monster (`0x6FB19700`, e.g. removing `baal_on_throne` when `baalthrone`
  * `#543` morphs to `baalcrabstairs` `#559`), clears `UNITFLAG_DONOTDRAW`, updates `classId`, and applies
- * `0x6FAFD610` class overlays (`#527` `drehyaiced` -> `ice_cage`).
+ * `0x6FAFD610` class overlays (`#527` `drehyaiced` -> `ice_cage` static hold frame 0).
  */
 export function applyClientMonsterChangeClassOverlays113c(
   unit: ClientUnit,
@@ -177,7 +233,7 @@ export function applyClientMonsterChangeClassOverlays113c(
   unit.clientNoDraw = false
   unit.classId = newClassId
   if (newClassId === 527 && canAttachMonsterOverlay113c(unit)) {
-    attachReplacedMonsterOverlay113c(unit, nextOverlayId, OVERLAY_ICE_CAGE, true)
+    attachReplacedMonsterOverlay113c(unit, nextOverlayId, OVERLAY_ICE_CAGE, false, undefined, true)
   }
 }
 

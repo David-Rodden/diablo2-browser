@@ -81,6 +81,8 @@ export interface UniqueItem {
   flippyfile?: string
   /** Sound played on drop (from `dropsound`). */
   dropsound?: string
+  /** Drop SFX frame offset (from `dropsfxframe`). */
+  dropsfxframe?: number
   /** Sound played on use (from `usesound`). */
   usesound?: string
 }
@@ -195,6 +197,8 @@ export function parseUniqueItemsTable(table: D2Table): UniqueItemsTable {
     const uber = getCell(row, '*uber', 'uber') === '1'
     const flippyfile = getCell(row, 'flippyfile')
     const dropsound = getCell(row, 'dropsound')
+    const rawDropSfxFrame = getCell(row, 'dropsfxframe')
+    const dropsfxframe = rawDropSfxFrame !== '' ? parseNumber(rawDropSfxFrame, 0) : undefined
     const usesound = getCell(row, 'usesound')
 
     const props: UniqueItemProp[] = []
@@ -235,6 +239,7 @@ export function parseUniqueItemsTable(table: D2Table): UniqueItemsTable {
       ...(uber ? { uber: true } : {}),
       ...(flippyfile ? { flippyfile } : {}),
       ...(dropsound ? { dropsound } : {}),
+      ...(dropsfxframe !== undefined && dropsfxframe > 0 ? { dropsfxframe } : {}),
       ...(usesound ? { usesound } : {}),
     }
 

@@ -16,7 +16,12 @@ import {
   computeMeshSkinJointMatrices,
   meshSkinBillboardBasis,
   meshSkinCameraRotation,
+  resolveMeshSkinLook,
+  skinMeshSkinAttachment,
   skinMeshSkinGeoset,
+  type MeshSkinAttachPoint,
+  type MeshSkinGeoset,
+  type MeshSkinLook,
   type MeshSkinModel,
   type MeshSkinPose,
 } from '../../common/units/mesh-skin-model.ts'
@@ -47,13 +52,112 @@ interface GpuGeoset {
   readonly indexCount: number
 }
 
+/** A paper-doll image kept on the CPU side so looks can be composited after the upload. */
+type RetainedImage =
+  | { readonly kind: 'pixels'; readonly pixels: Uint8Array; readonly width: number; readonly height: number }
+  | { readonly kind: 'canvas'; readonly canvas: HTMLCanvasElement | OffscreenCanvas }
+
 export interface MeshSkinGpuModel {
   readonly model: MeshSkinModel
   readonly textures: readonly WebGLTexture[]
   readonly geosets: readonly GpuGeoset[]
   readonly globals: Float32Array
   readonly joints: Float32Array
+  /** Look worn when the caller passes none (`null` for a model without a paper-doll). */
+  readonly defaultLook: MeshSkinLook | null
+  /** Paper-doll canvas and layer images by image index. */
+  readonly retained: ReadonlyMap<number, RetainedImage>
+  /** Composited canvas textures by {@link MeshSkinLook.canvasKey}. */
+  readonly canvasTextures: Map<string, WebGLTexture>
+  /** Second set of vertex buffers, made when the model is first drawn as a mirrored attachment. */
+  mirrorGeosets: GpuGeoset[] | null
   disposed: boolean
+}
+
+/** A rigid model (a weapon) drawn on one joint of the model being rendered. */
+export interface MeshSkinAttachment {
+  readonly gpu: MeshSkinGpuModel
+  readonly point: MeshSkinAttachPoint
+  /** Mirror the model across its XZ plane (a right-hand weapon held in the left hand). */
+  readonly mirror: boolean
+}
+
+/** One geoset to draw this impostor: a geoset of the model itself or of an attachment. */
+interface DrawItem {
+  readonly geo: MeshSkinGeoset
+  readonly buf: GpuGeoset
+  readonly textures: readonly WebGLTexture[]
+  /** Geoset index in the model being rendered, or `-1` for an attachment's geoset. */
+  readonly g: number
+}
+
+function createScratchCanvas(width: number, height: number): HTMLCanvasElement | OffscreenCanvas {
+  if (typeof OffscreenCanvas === 'function') return new OffscreenCanvas(width, height)
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    return canvas
+  }
+  throw new Error('Mesh skin renderer: no 2D canvas is available to composite paper-doll textures')
+}
+
+function context2d(
+  canvas: HTMLCanvasElement | OffscreenCanvas,
+): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D {
+  const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null
+  if (ctx === null) throw new Error('Mesh skin renderer: 2D canvas context unavailable')
+  return ctx
+}
+
+function retainImage(src: MeshSkinTextureSource): RetainedImage {
+  if ('pixels' in src) return { kind: 'pixels', pixels: src.pixels, width: src.width, height: src.height }
+  const size = src as { readonly width: number; readonly height: number }
+  const canvas = createScratchCanvas(size.width, size.height)
+  context2d(canvas).drawImage(src as CanvasImageSource, 0, 0)
+  return { kind: 'canvas', canvas }
+}
+
+/**
+ * Source-over composite of `layers` onto a copy of `base` (straight alpha, nearest scaling).
+ * Exported for tests; the browser path uses a 2D canvas instead.
+ */
+export function compositeMeshSkinCanvasPixels(
+  base: { readonly pixels: Uint8Array; readonly width: number; readonly height: number },
+  layers: readonly {
+    readonly pixels: Uint8Array
+    readonly width: number
+    readonly height: number
+    readonly x: number
+    readonly y: number
+    readonly w: number
+    readonly h: number
+  }[],
+): Uint8Array {
+  const out = new Uint8Array(base.pixels)
+  for (const layer of layers) {
+    for (let j = 0; j < layer.h; j += 1) {
+      const dy = layer.y + j
+      if (dy < 0 || dy >= base.height) continue
+      const sy = Math.min(layer.height - 1, Math.floor((j * layer.height) / layer.h))
+      for (let i = 0; i < layer.w; i += 1) {
+        const dx = layer.x + i
+        if (dx < 0 || dx >= base.width) continue
+        const sx = Math.min(layer.width - 1, Math.floor((i * layer.width) / layer.w))
+        const s = (sy * layer.width + sx) * 4
+        const d = (dy * base.width + dx) * 4
+        const a = layer.pixels[s + 3]! / 255
+        if (a <= 0) continue
+        const da = out[d + 3]! / 255
+        const oa = a + da * (1 - a)
+        for (let k = 0; k < 3; k += 1) {
+          out[d + k] = Math.round((layer.pixels[s + k]! * a + out[d + k]! * da * (1 - a)) / oa)
+        }
+        out[d + 3] = Math.round(oa * 255)
+      }
+    }
+  }
+  return out
 }
 
 /** Side length of the per-frame impostor atlas and of the supersampled scratch target. */
@@ -63,6 +167,14 @@ const CELL_MARGIN = 1
 const MAX_TEXEL_SCALE = 4
 const DEPTH_RANGE_UNITS = 2048
 const GLOW_DEPTH_BIAS = 0.004
+/** Item glow: additive strength on the item itself, and of each of the offset halo taps around it. */
+const ITEM_GLOW_CORE = 0.08
+const ITEM_GLOW_HALO = 0.05
+/** Halo radius in scene pixels and its tap directions. */
+const ITEM_GLOW_RADIUS_PX = 1.8
+const ITEM_GLOW_TAPS: readonly (readonly [number, number])[] = [
+  [1, 0], [-1, 0], [0, 1], [0, -1], [0.7071, 0.7071], [-0.7071, 0.7071], [0.7071, -0.7071], [-0.7071, -0.7071],
+]
 
 const MESH_VS = `#version 300 es
 layout(location = 0) in vec3 a_position;
@@ -112,8 +224,12 @@ void main() {
     outColor = vec4(rgb, a);
   } else if (u_mode == 3) {
     outColor = vec4(rgb * u_color.a, 1.0);
-  } else {
+  } else if (u_mode == 4) {
     outColor = vec4(rgb * texel.a * u_color.a, 1.0);
+  } else {
+    // Flat emissive silhouette (item quality glow): the texture only cuts the shape out.
+    if (texel.a < 0.5) discard;
+    outColor = vec4(u_color.rgb * u_color.a, 1.0);
   }
 }`
 
@@ -337,7 +453,16 @@ export class MeshSkinRenderer {
     this.renderer.flush()
     const textures: WebGLTexture[] = []
     const geosets: GpuGeoset[] = []
+    const retained = new Map<number, RetainedImage>()
     try {
+      const doll = model.paperdoll
+      if (doll !== null) {
+        const keep = new Set<number>([doll.canvas])
+        for (const options of Object.values(doll.slots)) {
+          for (const option of Object.values(options)) for (const layer of option.layers) keep.add(layer.image)
+        }
+        for (const index of keep) retained.set(index, retainImage(images[index]!))
+      }
       gl.activeTexture(gl.TEXTURE0)
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
@@ -357,25 +482,7 @@ export class MeshSkinRenderer {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT)
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT)
       }
-      for (const geo of model.geosets) {
-        const vao = gl.createVertexArray()
-        const vbo = gl.createBuffer()
-        const ibo = gl.createBuffer()
-        if (vao === null || vbo === null || ibo === null) throw new Error('Mesh skin renderer: buffer allocation failed')
-        geosets.push({ vao, vbo, ibo, indexCount: geo.indices.length })
-        gl.bindVertexArray(vao)
-        gl.bindBuffer(gl.ARRAY_BUFFER, vbo)
-        gl.bufferData(gl.ARRAY_BUFFER, (geo.positions.length / 3) * 8 * 4, gl.DYNAMIC_DRAW)
-        gl.enableVertexAttribArray(0)
-        gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0)
-        gl.enableVertexAttribArray(1)
-        gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12)
-        gl.enableVertexAttribArray(2)
-        gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 32, 24)
-        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo)
-        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geo.indices, gl.STATIC_DRAW)
-      }
-      gl.bindVertexArray(null)
+      this.createGeosetBuffers(model, geosets)
     } catch (err) {
       gl.bindVertexArray(null)
       for (const tex of textures) gl.deleteTexture(tex)
@@ -392,10 +499,41 @@ export class MeshSkinRenderer {
       geosets,
       globals: new Float32Array(model.nodeCount * 12),
       joints: new Float32Array(model.nodeCount * 12),
+      defaultLook: resolveMeshSkinLook(model, {}),
+      retained,
+      canvasTextures: new Map(),
+      mirrorGeosets: null,
       disposed: false,
     }
     this.models.add(gpu)
     return gpu
+  }
+
+  /** Vertex and index buffers for every geoset of `model`, appended to `out` as they are made. */
+  private createGeosetBuffers(model: MeshSkinModel, out: GpuGeoset[]): void {
+    const gl = this.renderer.gl
+    try {
+      for (const geo of model.geosets) {
+        const vao = gl.createVertexArray()
+        const vbo = gl.createBuffer()
+        const ibo = gl.createBuffer()
+        if (vao === null || vbo === null || ibo === null) throw new Error('Mesh skin renderer: buffer allocation failed')
+        out.push({ vao, vbo, ibo, indexCount: geo.indices.length })
+        gl.bindVertexArray(vao)
+        gl.bindBuffer(gl.ARRAY_BUFFER, vbo)
+        gl.bufferData(gl.ARRAY_BUFFER, (geo.positions.length / 3) * 8 * 4, gl.DYNAMIC_DRAW)
+        gl.enableVertexAttribArray(0)
+        gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0)
+        gl.enableVertexAttribArray(1)
+        gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12)
+        gl.enableVertexAttribArray(2)
+        gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 32, 24)
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo)
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geo.indices, gl.STATIC_DRAW)
+      }
+    } finally {
+      gl.bindVertexArray(null)
+    }
   }
 
   disposeModel(gpu: MeshSkinGpuModel): void {
@@ -405,11 +543,67 @@ export class MeshSkinRenderer {
     if (this.renderer.isDisposed) return
     const gl = this.renderer.gl
     for (const tex of gpu.textures) gl.deleteTexture(tex)
-    for (const g of gpu.geosets) {
+    for (const tex of gpu.canvasTextures.values()) gl.deleteTexture(tex)
+    gpu.canvasTextures.clear()
+    for (const g of [...gpu.geosets, ...(gpu.mirrorGeosets ?? [])]) {
       gl.deleteVertexArray(g.vao)
       gl.deleteBuffer(g.vbo)
       gl.deleteBuffer(g.ibo)
     }
+    gpu.mirrorGeosets = null
+  }
+
+  /**
+   * Texture of the paper-doll canvas dressed with `look`'s layers (composited once per distinct
+   * layer set and cached for the life of the model).
+   */
+  private canvasTextureFor(gpu: MeshSkinGpuModel, look: MeshSkinLook): WebGLTexture {
+    const doll = gpu.model.paperdoll
+    if (doll === null || look.layers.length === 0) return gpu.textures[doll?.canvas ?? 0]!
+    const cached = gpu.canvasTextures.get(look.canvasKey)
+    if (cached) return cached
+    const base = gpu.retained.get(doll.canvas)
+    if (!base) throw new Error('Mesh skin renderer: paper-doll canvas image was not retained')
+    const sources = look.layers.map((layer) => {
+      const img = gpu.retained.get(layer.image)
+      if (!img) throw new Error('Mesh skin renderer: paper-doll layer image was not retained')
+      return { layer, img }
+    })
+    const gl = this.renderer.gl
+    this.renderer.flush()
+    const tex = gl.createTexture()
+    if (tex === null) throw new Error('Mesh skin renderer: texture allocation failed')
+    gl.activeTexture(gl.TEXTURE0)
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
+    gl.bindTexture(gl.TEXTURE_2D, tex)
+    if (base.kind === 'pixels') {
+      const pixels = compositeMeshSkinCanvasPixels(
+        base,
+        sources.map(({ layer, img }) => {
+          if (img.kind !== 'pixels') throw new Error('Mesh skin renderer: mixed paper-doll image sources')
+          return { pixels: img.pixels, width: img.width, height: img.height, x: layer.x, y: layer.y, w: layer.w, h: layer.h }
+        }),
+      )
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, base.width, base.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+    } else {
+      const canvas = createScratchCanvas(base.canvas.width, base.canvas.height)
+      const ctx = context2d(canvas)
+      ctx.drawImage(base.canvas, 0, 0)
+      for (const { layer, img } of sources) {
+        if (img.kind !== 'canvas') throw new Error('Mesh skin renderer: mixed paper-doll image sources')
+        ctx.drawImage(img.canvas, layer.x, layer.y, layer.w, layer.h)
+      }
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas)
+    }
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT)
+    gl.bindTexture(gl.TEXTURE_2D, null)
+    gpu.canvasTextures.set(look.canvasKey, tex)
+    return tex
   }
 
   /** Number of models whose GPU resources are currently alive. */
@@ -481,6 +675,8 @@ export class MeshSkinRenderer {
    * Render `gpu` in `pose` facing `dir64` into a fresh atlas cell.
    *
    * @param pxPerUnit - scene pixels per model unit.
+   * @param look - paper-doll state to wear; `null` wears the model's default look.
+   * @param attachments - rigid models drawn on joints of `gpu` (weapons of a shared pack).
    * @returns the impostor frames, or `null` when the atlas is full or the context is lost.
    */
   drawImpostor(
@@ -489,12 +685,20 @@ export class MeshSkinRenderer {
     dir64: number,
     pxPerUnit: number,
     box: MeshSkinBox,
+    look: MeshSkinLook | null = null,
+    attachments: readonly MeshSkinAttachment[] = [],
   ): MeshSkinImpostor | null {
     if (this.disposed || gpu.disposed || this.renderer.isDisposed) return null
     const gl = this.renderer.gl
     if (typeof gl.isContextLost === 'function' && gl.isContextLost()) return null
     const targets = this.ensureTargets()
     const model = gpu.model
+    const worn = model.paperdoll === null ? null : (look ?? gpu.defaultLook)
+    if (worn !== null && worn.visible.length !== model.geosets.length) {
+      throw new Error('Mesh skin renderer: look does not belong to this model')
+    }
+    const canvasImage = model.paperdoll?.canvas ?? -1
+    const canvasTexture = worn !== null ? this.canvasTextureFor(gpu, worn) : null
 
     const fullScale = Math.min(MAX_TEXEL_SCALE, Math.max(1, this.renderer.getSceneTexelScale()))
     this.frameDemand += (box.width * fullScale + 2 * CELL_MARGIN) * (box.height * fullScale + 2 * CELL_MARGIN)
@@ -519,8 +723,29 @@ export class MeshSkinRenderer {
     meshSkinCameraRotation(dir64, this.rot)
     meshSkinBillboardBasis(this.rot, this.basis)
     computeMeshSkinJointMatrices(model, pose, this.basis, gpu.globals, gpu.joints)
-    if (this.skinScratch.length < model.maxVertexCount * 8) {
-      this.skinScratch = new Float32Array(model.maxVertexCount * 8)
+    // A mirrored attachment gets its own vertex buffers, so one model can sit in both hands.
+    const attached = attachments.filter((a) => !a.gpu.disposed && a.point.joint < model.nodeCount)
+    let maxVertexCount = model.maxVertexCount
+    for (const a of attached) {
+      maxVertexCount = Math.max(maxVertexCount, a.gpu.model.maxVertexCount)
+      if (a.mirror && a.gpu.mirrorGeosets === null) {
+        const made: GpuGeoset[] = []
+        this.renderer.flush()
+        try {
+          this.createGeosetBuffers(a.gpu.model, made)
+        } catch (err) {
+          for (const g of made) {
+            gl.deleteVertexArray(g.vao)
+            gl.deleteBuffer(g.vbo)
+            gl.deleteBuffer(g.ibo)
+          }
+          throw err
+        }
+        a.gpu.mirrorGeosets = made
+      }
+    }
+    if (this.skinScratch.length < maxVertexCount * 8) {
+      this.skinScratch = new Float32Array(maxVertexCount * 8)
     }
 
     const rot = this.rot
@@ -542,46 +767,66 @@ export class MeshSkinRenderer {
 
       // Skin and upload every visible geoset once; all passes reuse the uploaded vertices.
       const visible: number[] = []
+      const items: DrawItem[] = []
       for (let g = 0; g < model.geosets.length; g += 1) {
         if (!(pose.geosetAlpha[g]! > 0.02)) continue
+        if (worn !== null && worn.visible[g] !== 1) continue
         const geo = model.geosets[g]!
         const floats = (geo.positions.length / 3) * 8
         skinMeshSkinGeoset(geo, gpu.joints, this.skinScratch)
         gl.bindBuffer(gl.ARRAY_BUFFER, gpu.geosets[g]!.vbo)
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.skinScratch, 0, floats)
         visible.push(g)
+        items.push({ geo, buf: gpu.geosets[g]!, textures: gpu.textures, g })
+      }
+      for (const a of attached) {
+        const buffers = a.mirror ? a.gpu.mirrorGeosets! : a.gpu.geosets
+        a.gpu.model.geosets.forEach((geo, i) => {
+          skinMeshSkinAttachment(geo, gpu.joints, a.point, a.mirror, this.skinScratch)
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffers[i]!.vbo)
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.skinScratch, 0, (geo.positions.length / 3) * 8)
+          items.push({ geo, buf: buffers[i]!, textures: a.gpu.textures, g: -1 })
+        })
       }
 
       const drawPass = (pass: 0 | 1 | 2): boolean => {
         let drew = false
         for (let layerIndex = 0; layerIndex < 8; layerIndex += 1) {
           let anyLayer = false
-          for (const g of visible) {
-            const geo = model.geosets[g]!
+          for (const { geo, buf, textures, g } of items) {
             const layer = geo.layers[layerIndex]
             if (!layer) continue
             anyLayer = true
             const layerPass = layer.filterMode <= 1 ? 0 : layer.filterMode === 2 ? 1 : 2
             if (layerPass !== pass) continue
-            const alpha = pose.geosetAlpha[g]! * pose.layerAlpha[layer.slot]!
+            // Attachments are not animated: their geosets and layers are always fully opaque.
+            const own = g >= 0
+            const alpha = own ? pose.geosetAlpha[g]! * pose.layerAlpha[layer.slot]! : geo.alpha * layer.alpha
             if (!(alpha > 0.02)) continue
             gl.uniform4f(
               u.u_color!,
-              layer.color[0] * pose.geosetColor[g * 3]!,
-              layer.color[1] * pose.geosetColor[g * 3 + 1]!,
-              layer.color[2] * pose.geosetColor[g * 3 + 2]!,
+              layer.color[0] * (own ? pose.geosetColor[g * 3]! : geo.color[0]),
+              layer.color[1] * (own ? pose.geosetColor[g * 3 + 1]! : geo.color[1]),
+              layer.color[2] * (own ? pose.geosetColor[g * 3 + 2]! : geo.color[2]),
               alpha,
             )
             gl.uniform1i(u.u_mode!, layer.filterMode)
             gl.uniform1f(u.u_unshaded!, layer.unshaded ? 1 : 0)
-            if (layer.texAnim >= 0) {
+            if (own && layer.texAnim >= 0) {
               gl.uniform2f(u.u_uvOffset!, pose.texOffset[layer.texAnim * 2]!, pose.texOffset[layer.texAnim * 2 + 1]!)
             } else {
               gl.uniform2f(u.u_uvOffset!, 0, 0)
             }
-            gl.bindTexture(gl.TEXTURE_2D, layer.image >= 0 ? gpu.textures[layer.image]! : targets.whiteTexture)
-            gl.bindVertexArray(gpu.geosets[g]!.vao)
-            gl.drawElements(gl.TRIANGLES, gpu.geosets[g]!.indexCount, gl.UNSIGNED_SHORT, 0)
+            gl.bindTexture(
+              gl.TEXTURE_2D,
+              layer.image < 0
+                ? targets.whiteTexture
+                : own && canvasTexture !== null && layer.image === canvasImage
+                  ? canvasTexture
+                  : textures[layer.image]!,
+            )
+            gl.bindVertexArray(buf.vao)
+            gl.drawElements(gl.TRIANGLES, buf.indexCount, gl.UNSIGNED_SHORT, 0)
             drew = true
           }
           if (!anyLayer) break
@@ -616,6 +861,40 @@ export class MeshSkinRenderer {
       gl.uniform1f(u.u_depthBias!, GLOW_DEPTH_BIAS)
       gl.blendFunc(gl.ONE, gl.ONE)
       glowDrawn = drawPass(2)
+
+      // Item quality glow: the glowing item's silhouette, once in place and once per halo tap.
+      if (worn !== null) {
+        const footX = box.footX * texelsPerPxX
+        const footY = box.footY * texelsPerPxY
+        gl.uniform1i(u.u_mode!, 5)
+        gl.uniform1f(u.u_unshaded!, 1)
+        gl.uniform2f(u.u_uvOffset!, 0, 0)
+        for (const item of worn.glow) {
+          for (const g of item.geosets) {
+            if (!visible.includes(g)) continue
+            const layer = model.geosets[g]!.layers[0]
+            if (!layer) continue
+            gl.bindTexture(
+              gl.TEXTURE_2D,
+              layer.image < 0 ? targets.whiteTexture : gpu.textures[layer.image]!,
+            )
+            gl.bindVertexArray(gpu.geosets[g]!.vao)
+            gl.uniform4f(u.u_color!, item.color[0], item.color[1], item.color[2], ITEM_GLOW_CORE)
+            gl.drawElements(gl.TRIANGLES, gpu.geosets[g]!.indexCount, gl.UNSIGNED_SHORT, 0)
+            gl.uniform4f(u.u_color!, item.color[0], item.color[1], item.color[2], ITEM_GLOW_HALO)
+            for (const [dx, dy] of ITEM_GLOW_TAPS) {
+              gl.uniform2f(
+                u.u_foot!,
+                footX + dx * ITEM_GLOW_RADIUS_PX * texelsPerPxX,
+                footY + dy * ITEM_GLOW_RADIUS_PX * texelsPerPxY,
+              )
+              gl.drawElements(gl.TRIANGLES, gpu.geosets[g]!.indexCount, gl.UNSIGNED_SHORT, 0)
+            }
+            gl.uniform2f(u.u_foot!, footX, footY)
+            glowDrawn = true
+          }
+        }
+      }
 
       // Resolve the supersampled scratch into this frame's atlas cell (plus a transparent margin).
       gl.disable(gl.DEPTH_TEST)

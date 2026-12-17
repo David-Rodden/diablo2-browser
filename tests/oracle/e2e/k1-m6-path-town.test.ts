@@ -6,7 +6,7 @@ import {
   D2ActiveRoomStrc_SIZE,
   D2RoomExStrc,
   D2RoomExStrc_SIZE,
-} from '../../../src/d2kern-113c/index.ts'
+} from '../../../src/server/index.ts'
 
 describe('M6 Pathfinding - Town Check', () => {
   it('should identify valid town level IDs', () => {

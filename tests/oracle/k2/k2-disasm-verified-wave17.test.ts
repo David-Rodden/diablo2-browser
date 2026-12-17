@@ -19,7 +19,7 @@ import { describe, expect, it } from 'vitest'
 import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers.ts'
+} from '../../../src/server/common/inline-helpers.ts'
 import {
   D2COMMON_GRID0_INFO_VA_113C,
   D2COMMON_ITEMS_TXT_COUNT_VA_113C,
@@ -28,67 +28,68 @@ import {
   INVENTORY_AllocInventory113c,
   INVENTORY_SIGNATURE_113C,
   ITEMS_TXT_STRIDE_113C,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 
 const D2COMMON_GRID1_INFO_VA_113C = 0x6fded390
 import {
   ITEMS_SetItemFlag113c,
-} from '../../../src/d2kern-113c/common/items.ts'
-import { PATH_SetTargetUnit113c } from '../../../src/d2kern-113c/common/path.ts'
+  ITEMS_SetOrClearCommandFlags113c,
+} from '../../../src/server/common/items.ts'
+import { PATH_SetTargetUnit113c } from '../../../src/server/common/path.ts'
 import {
   QUESTRECORD_AllocRecord113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
-import { SGPT_EXPERIENCE_TXT_PTR_VA_113C } from '../../../src/d2kern-113c/common/skills.ts'
+} from '../../../src/server/common/quest-record.ts'
+import { SGPT_EXPERIENCE_TXT_PTR_VA_113C } from '../../../src/server/common/skills.ts'
 import {
   STATLIST_CreateEx113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import { SUNIT_CanPlayerTargetUnitWithSkill113c } from '../../../src/d2kern-113c/game/a1c-post150-f786-f1040-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import { SUNIT_CanPlayerTargetUnitWithSkill113c } from '../../../src/server/game/a1c-post150-f786-f1040-113c.ts'
 import {
   SUNIT_InsertServerUnit113c,
-} from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/game/game-strc.ts'
 import {
   SUNITDMG_DistributeExperience113c,
   SUNITDMG_GetPlayerClientClassId113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
 import {
   PARTY_AddPlayerToSubParty_6FCBC4F0_113c,
-} from '../../../src/d2kern-113c/game/k2-w7b3-113c.ts'
+} from '../../../src/server/game/k2-w7b3-113c.ts'
 import {
   PARTY_AllocPartyControl_6FCBBE40_113c,
-} from '../../../src/d2kern-113c/game/k2-w2b4-113c.ts'
+} from '../../../src/server/game/k2-w2b4-113c.ts'
 import {
   PARTY_CreateAndLinkSubParty_6FCBBF70_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b5-113c.ts'
+} from '../../../src/server/game/k2-w4b5-113c.ts'
 import {
   SKILLS_CanUnownedMonsterUseSkillInMode12_6FC47130_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b1-113c.ts'
+} from '../../../src/server/game/k2-w6b1-113c.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
 import {
   D2ItemsTxt_SIZE,
   D2LevelsTxt_SIZE,
   D2MonStats2Txt_SIZE,
   D2SkillsTxt_SIZE,
   D2UnitStrc,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 import {
   SGPT_ITEMS_TXT_COUNT_VA,
   SGPT_ITEMS_TXT_PTR_VA,
-} from '../../../src/d2kern-113c/tables/datatbls-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../../src/server/tables/datatbls-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 import {
   REGPOP_RollAmbientSpawn113c,
   REGPOP_SpawnAmbientPack113c,
   ROOM_TickSeedAndAmbientSpawn113c,
-} from '../../../src/d2kern-113c/game/act-rooms-113c.ts'
+} from '../../../src/server/game/act-rooms-113c.ts'
 import {
   AI_CastSkillMode14_113c,
   AI_FallenShaman113c,
@@ -96,7 +97,7 @@ import {
   AI_SetAiControlOverrides113c,
   AI_Skeleton113c,
   SKILLS_CanMonsterCastAtTarget113c,
-} from '../../../src/d2kern-113c/game/ai-fallen-113c.ts'
+} from '../../../src/server/game/ai-fallen-113c.ts'
 import {
   C2S_Packet02_WalkToUnit113c,
   C2S_Packet04_RunToUnit113c,
@@ -111,20 +112,20 @@ import {
   C2S_Packet10_RepeatRightSkillOnUnit113c,
   C2S_Packet11_RepeatShiftRightSkillOnUnit113c,
   C2S_Packet5F_UpdatePlayerPos113c,
-} from '../../../src/d2kern-113c/game/c2s-packet-113c.ts'
+} from '../../../src/server/game/c2s-packet-113c.ts'
 import {
   GAME_InitSeed113c,
-} from '../../../src/d2kern-113c/game/game-strc.ts'
+} from '../../../src/server/game/game-strc.ts'
 import {
   OBJECTS_SpawnSingleDensityObjectInRoom_6FC52BC0_113c,
-} from '../../../src/d2kern-113c/game/k2-laneJ-0x6fc4-w1-113c.ts'
+} from '../../../src/server/game/k2-laneJ-0x6fc4-w1-113c.ts'
 import {
   OBJECTS_FindFreeDropCoordsAndSpawnItem_6FC51000_113c,
-} from '../../../src/d2kern-113c/game/k2-real-itemdrop-113c.ts'
+} from '../../../src/server/game/k2-real-itemdrop-113c.ts'
 import {
   AIGENERAL_GetOwnerData_6FC40D50_113c,
   SUNITDMG_ComputeExperienceGain113c,
-} from '../../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
+} from '../../../src/server/game/k2-real-s2c-combat-113c.ts'
 import {
   DUNGEON_TeleportUnitToRoomAndCoords_6FD019C0_113c,
   MONSTER_AssignAuraEnchantedSkill_6FC44CD0_113c,
@@ -142,7 +143,7 @@ import {
   SKILLS_SrvDo_Telekinesis_6FC631C0_113c,
   STATES_OnBuffStateRemovedRefreshAnim_6FC622B0_113c,
   STATES_OnSkillStateRemovedRefreshAnim_6FC47190_113c,
-} from '../../../src/d2kern-113c/game/k2-w10b1-113c.ts'
+} from '../../../src/server/game/k2-w10b1-113c.ts'
 import {
   AI_CastSkillWithModeRandomScatter_6FD12420_113c,
   AI_CircleStrafeTarget_6FD126B0_113c,
@@ -153,7 +154,7 @@ import {
   AI_WalkToLeashDistanceFromUnit_6FD11C30_113c,
   NET_SendPacket57MonsterUniqueEnchants_6FD13410_113c,
   OBJECTS_RollScaledByte19C_6FD14260_113c,
-} from '../../../src/d2kern-113c/game/k2-w5b10-113c.ts'
+} from '../../../src/server/game/k2-w5b10-113c.ts'
 import {
   OBJECTS_ApplyTrapDamageToTarget_6FD142D0_113c,
   PACKET_ProcessChatOrWhisperMessage_6FCEDBB0_113c,
@@ -166,7 +167,7 @@ import {
   PARTY_UpdateMuteFlag02AndSyncRoster_6FD10EE0_113c,
   PARTY_UpdateRelationFlagAndSyncRoster_6FD10C60_113c,
   PARTY_UpdateSquelchFlag04AndSyncRoster_6FD10E80_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b7-113c.ts'
+} from '../../../src/server/game/k2-w6b7-113c.ts'
 import {
   ACT1Q1_SequenceFilter_6FC85410_113c,
   ACT1Q2_OnBurialGroundsEntered_6FC85440_113c,
@@ -186,7 +187,7 @@ import {
   SKILLS_SrvDo058_AttractConvertAndTauntRadius_6FC71C60_113c,
   SKILLS_SrvDo_ResurrectMonsterAndSetCollisionMask_6FC2C1B0_113c,
   SKILLS_SrvSt25_InfernoCheckManaAndStart_6FC64550_113c,
-} from '../../../src/d2kern-113c/game/k2-w8b1-113c.ts'
+} from '../../../src/server/game/k2-w8b1-113c.ts'
 import {
   ACT3Q1_OnBossKilledDropJadeFigurine_6FD08010_113c,
   ACT3Q1_OnQuestItemPickedUp_6FD07640_113c,
@@ -195,7 +196,7 @@ import {
   ACT3Q7_OnMephistoKilled_6FD09A10_113c,
   PARTY_AcceptInviteAndSyncParty_6FD10D50_113c,
   PARTY_DeclareHostilityBetweenPlayers_6FD10FF0_113c,
-} from '../../../src/d2kern-113c/game/k2-w8b4-113c.ts'
+} from '../../../src/server/game/k2-w8b4-113c.ts'
 import {
   ACT1Q4_OperateInifussTree_6FC85B40_113c,
   ACT1Q6_OnAndarielKilled_6FC87E00_113c,
@@ -216,7 +217,7 @@ import {
   QUESTS_ObjectEvent07_DispatchByClassId_6FC56C50_113c,
   QUESTS_OnTaintedSunAltarInitOrFallbackMode2_6FC56100_113c,
   SKILLS_SrvDo_RadialAuraDamage_6FCB57F0_113c,
-} from '../../../src/d2kern-113c/game/k2-w9b1-113c.ts'
+} from '../../../src/server/game/k2-w9b1-113c.ts'
 import {
   ACT2Q3_ScheduleTaintedSunTimer_6FCE7250_113c,
   ACT2Q4_CompleteJerhynIntroAndActivateArcane_6FCE6CA0_113c,
@@ -226,10 +227,10 @@ import {
   ITEMS_UseOrEquipCursorItemOnMerc_6FCF05B0_113c,
   PARTY_NotifySubPartyAndLeaveParty_6FD110F0_113c,
   SKILLS_EquipSummonedPetItems_6FD0E6F0_113c,
-} from '../../../src/d2kern-113c/game/k2-w9b2-113c.ts'
+} from '../../../src/server/game/k2-w9b2-113c.ts'
 import {
   MONSTER_NullModeEventFallback113c,
-} from '../../../src/d2kern-113c/game/monster-events.ts'
+} from '../../../src/server/game/monster-events.ts'
 import {
   MONSTER_AddSkillToUnit113c,
   MONSTER_FindValidFloorSpawnCoords113c,
@@ -239,13 +240,13 @@ import {
   SEED_RollMaskFast113c,
   SEED_RollRangeHalfOpen113c,
   UNIT_CalcSqDistSubtiles113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   SUNIT_GetLastAttacker113c,
-} from '../../../src/d2kern-113c/game/timer-wheel.ts'
+} from '../../../src/server/game/timer-wheel.ts'
 import {
   AI_MapAiAction5_WalkAndMode9_113c,
-} from '../../../src/d2kern-113c/game/town-npc-ai-113c.ts'
+} from '../../../src/server/game/town-npc-ai-113c.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -1161,7 +1162,7 @@ describe('Wave 17 D2Game.dll 1:1 PE32 Disassembly Verification (+126 VAs, 21 ind
     const victim = allocUnit(0, 0, 111, 110)
     const pot = allocUnit(4, 13, 0, 0)
     m.setU32((pot.pUnit + 0x10) >>> 0, 2) // ITEMMODE_INBELT
-    ITEMS_SetItemFlag113c(m, pot.pUnit, 0x200000, 1) // ITEMFLAG_COMPACT_SAVE
+    ITEMS_SetOrClearCommandFlags113c(m, pot.pUnit, 0x200000, 1) // ITEMFLAG_COMPACT_SAVE (pItemData+0x18 per D2Common:0x6FD78D88/0x6FD7C5C2)
     m.setU32((pot.pUnitData + 0x5c) >>> 0, victim.pInv) // pExtraOwnerInventory
     m.setU8((pot.pUnitData + 0x68) >>> 0, 2) // nodePos = gridIdx + 1 (belt grid 1)
     m.setU32((victim.pInv + 0x0c) >>> 0, pot.pUnit) // pFirstItem

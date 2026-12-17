@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { INVENTORY_SIGNATURE_113C } from '../../../src/d2kern-113c/common/inventory.ts'
+import { INVENTORY_SIGNATURE_113C } from '../../../src/server/common/inventory.ts'
 import {
   QUESTRECORD_AllocRecord113c,
   QUESTRECORD_SetQuestState113c,
-} from '../../../src/d2kern-113c/common/quest-record.ts'
+} from '../../../src/server/common/quest-record.ts'
 import {
   STATLIST_CreateEx113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist.ts'
-import * as w6b5Exports from '../../../src/d2kern-113c/game/k2-w6b5-113c.ts'
+} from '../../../src/server/common/statlist.ts'
+import * as w6b5Exports from '../../../src/server/game/k2-w6b5-113c.ts'
 import {
   ACT2Q1_OnAtmaTalkCallback_6FCE61C0_113c,
   ACT2Q1_TimerSendQuest9Alert_6FCE6010_113c,
@@ -56,17 +56,17 @@ import {
   SKILLS_SrvDo_FireChargedChannelMissile_6FCB5560_113c,
   SKILLS_SrvDo_SpawnChargedGuidedNova_6FCB4F50_113c,
   SKILLS_SrvDo_SpawnChargedSpiralNova_6FCB4E60_113c,
-} from '../../../src/d2kern-113c/game/k2-w6b5-113c.ts'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel.ts'
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+} from '../../../src/server/game/k2-w6b5-113c.ts'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel.ts'
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   D2ItemsTxt_SIZE,
   D2LevelsTxt_SIZE,
   D2MonStatsTxt_SIZE,
   D2ObjectsTxt_SIZE,
   D2SkillsTxt_SIZE,
-} from '../../../src/d2kern-113c/mem/layout.generated.ts'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/mem/layout.generated.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 interface Harness {
   m: SparseMemory113c

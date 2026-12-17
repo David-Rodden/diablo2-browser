@@ -14,8 +14,72 @@ import {
 } from '../../src/client/ui/inventory.ts'
 import { forwardInventoryPanelClick } from '../../src/client/ui/hud-input-router.ts'
 import { getEmbeddedDropTables } from '../../src/common/items/embedded-drop-tables.ts'
-import { executeNormalAttack } from '../../src/server/engine/combat-pipeline.ts'
-import { GameEngine } from '../../src/server/engine/game-engine.ts'
+import { STATLIST_GetUnitStat113c } from '../../src/server/common/statlist.ts'
+import { D2UnitStrc } from '../../src/server/mem/layout.generated.ts'
+import { encodeC2sSkillOnUnit, type ItemData } from '../../src/netproto/index.ts'
+import { D2gsKernelBridge113c } from '../../src/server-host/d2gs-kernel-bridge-113c.ts'
+
+function makeEquippedKernelItem(id: number, code: string, bodyLoc: number, quantity?: number): ItemData {
+  const flags = 0x00000010
+  return {
+    id,
+    itemId: id,
+    opcode: 0x9c,
+    action: 0,
+    category: 0,
+    flags,
+    rawFlags: flags,
+    version: 101,
+    location: 1,
+    container: 'equipment',
+    bodyLoc,
+    equippedSlot: bodyLoc,
+    gridX: 0,
+    gridY: 0,
+    storePage: 0,
+    storagePage: 0,
+    worldX: 0,
+    worldY: 0,
+    x: 0,
+    y: 0,
+    code,
+    rawCode: code.padEnd(4, ' '),
+    compact: false,
+    simple: false,
+    identified: true,
+    socketed: false,
+    ethereal: false,
+    runeword: false,
+    personalized: false,
+    isEar: false,
+    newItem: false,
+    starterItem: false,
+    broken: false,
+    inSocket: false,
+    equipped: true,
+    socketedChildCount: 0,
+    usedSockets: 0,
+    totalSockets: 0,
+    quality: 2,
+    invWidth: 1,
+    invHeight: 3,
+    ...(quantity !== undefined ? { quantity } : {}),
+    stats: [],
+    setBonusStats: [],
+    runewordStats: [],
+  }
+}
+
+function hasActiveKernelMissile(bridge: D2gsKernelBridge113c): boolean {
+  const base = (bridge.pGame + 0x1920) >>> 0
+  for (let b = 0; b < 128; b++) {
+    const pUnit = bridge.m.u32((base + b * 4) >>> 0) >>> 0
+    if (pUnit !== 0 && (bridge.m.get(pUnit, D2UnitStrc.dwUnitType) >>> 0) === 3) {
+      return true
+    }
+  }
+  return false
+}
 
 function makeUiItemFromCode(code: string, id = `item-${code}`): UiInventoryItem {
   const tables = getEmbeddedDropTables()
@@ -302,33 +366,50 @@ describe('Issue #1303: 1.13c Bow/Crossbow & Quiver Hand-Slot Compatibility (D2Co
     })
   })
 
-  describe('4. Ranged weapon attack with Bow+Arrows in either hand slot', () => {
+  describe('4. Ranged weapon attack with Bow+Arrows in either hand slot (D2gsKernelBridge113c)', () => {
     it('fires ranged arrow projectile whether Bow is in weapon1+Arrows in weapon2 or Arrows in weapon1+Bow in weapon2', () => {
-      const engine = new GameEngine()
-      const bow = makeUiItemFromCode('sbw', 'bow-1')
-      const arrows = { ...makeUiItemFromCode('aqv', 'quiver-1'), quantity: 50 }
+      for (const [bowLoc, quiverLoc] of [
+        [4, 5],
+        [5, 4],
+      ] as const) {
+        const bridge = new D2gsKernelBridge113c({
+          areaId: 2,
+          initSeed: 1303,
+          spawnX: 5560,
+          spawnY: 5920,
+          initialLeftSkill: 0,
+          initialPlayerStats: { 0: 50, 2: 200, 12: 30 },
+          initialItems: [
+            makeEquippedKernelItem(1001, 'sbw', bowLoc),
+            makeEquippedKernelItem(1002, 'aqv', quiverLoc, 50),
+          ],
+        })
+        const conn = bridge.connectD2gsAdapter({ defaultCharName: 'BowAma', defaultCharClass: 0 })
+        const target = bridge.createKernelMonsterInRoom({
+          classId: 5,
+          x: 5566,
+          y: 5920,
+          hp: 200,
+          maxHp: 200,
+        })
+        bridge.stepFrame()
 
-      const res1 = executeNormalAttack(engine.world.player.x + 100, engine.world.player.y, {
-        engine,
-        hudLike: {
-          mana: 100,
-          inventory: {
-            equipped: { weapon1: bow, weapon2: arrows },
-          } as any,
-        } as any,
-      })
-      expect(res1.casted).toBe(true)
-
-      const res2 = executeNormalAttack(engine.world.player.x + 100, engine.world.player.y, {
-        engine,
-        hudLike: {
-          mana: 100,
-          inventory: {
-            equipped: { weapon1: arrows, weapon2: bow },
-          } as any,
-        } as any,
-      })
-      expect(res2.casted).toBe(true)
+        bridge.feedC2SPacket(
+          conn.clientId,
+          encodeC2sSkillOnUnit('left', { unitType: 1, id: target.unitId }, true, false),
+        )
+        let sawMissile = false
+        for (let f = 0; f < 25; f++) {
+          bridge.stepFrame()
+          if (hasActiveKernelMissile(bridge)) sawMissile = true
+          const hp = STATLIST_GetUnitStat113c(bridge.m, target.pMonster, 6, 0) >> 8
+          if (sawMissile && hp < 200) break
+        }
+        const quiverAfter = bridge.getPlayerOwnedItems(conn.clientId).find((i) => i.code.trim() === 'aqv')
+        const hpAfter = STATLIST_GetUnitStat113c(bridge.m, target.pMonster, 6, 0) >> 8
+        expect(sawMissile || hpAfter < 200, `bow@${bowLoc} aqv@${quiverLoc} should fire ranged arrow`).toBe(true)
+        expect(quiverAfter?.quantity ?? 50, `bow@${bowLoc} aqv@${quiverLoc} should consume arrow`).toBeLessThan(50)
+      }
     })
   })
 })

@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest'
 import {
   D2COMMON_GDWBITMASKS_IAT_VA_113C,
   D2COMMON_SGPT_DATATABLES_VA_113C,
-} from '../../../src/d2kern-113c/common/inline-helpers'
+} from '../../../src/server/common/inline-helpers'
 import {
   STATLIST_CreateEx113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
-} from '../../../src/d2kern-113c/common/statlist'
-import { SUNIT_InsertServerUnit113c } from '../../../src/d2kern-113c/game/game-strc'
+} from '../../../src/server/common/statlist'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc'
 import {
   ACT1Q4_DropCountessChestGoldTick_6FC88E20_113c,
   ACT5Q3_TriggerFrozenAnyaSpawn_6FC7CC30_113c,
@@ -55,13 +55,13 @@ import {
   PLRTRADE_SavePlayerInventorySnapshot_6FC90FB0_113c,
   PLRTRADE_ValidateTradeItemAndCancelSession_6FC93860_113c,
   STORM_TSListArraySetCount_6FC22510_113c,
-} from '../../../src/d2kern-113c/game/k2-w4b4-113c'
+} from '../../../src/server/game/k2-w4b4-113c'
 import {
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   initD2GameGlobalsInMem113c,
-} from '../../../src/d2kern-113c/game/regpop-spawn-113c'
-import { EVENT_InitTimerQueue113c } from '../../../src/d2kern-113c/game/timer-wheel'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
+} from '../../../src/server/game/regpop-spawn-113c'
+import { EVENT_InitTimerQueue113c } from '../../../src/server/game/timer-wheel'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
 
 function createW4B4World() {
   const m = new SparseMemory113c()

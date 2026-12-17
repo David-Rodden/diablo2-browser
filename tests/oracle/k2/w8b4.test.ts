@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DRLGWARP_TestRoomTileBit113c } from '../../../src/d2kern-113c/common/items'
+import { DRLGWARP_TestRoomTileBit113c } from '../../../src/server/common/items'
 import {
   ACT3Q1_OnBossKilledDropJadeFigurine_6FD08010_113c,
   ACT3Q1_OnQuestItemPickedUp_6FD07640_113c,
@@ -9,8 +9,8 @@ import {
   ACT3Q7_OnMephistoKilled_6FD09A10_113c,
   PARTY_AcceptInviteAndSyncParty_6FD10D50_113c,
   PARTY_DeclareHostilityBetweenPlayers_6FD10FF0_113c,
-} from '../../../src/d2kern-113c/game/k2-w8b4-113c'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory'
+} from '../../../src/server/game/k2-w8b4-113c'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory'
 
 function createTestMemory(): SparseMemory113c {
   const m = new SparseMemory113c()

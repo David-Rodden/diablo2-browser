@@ -21,23 +21,95 @@
  * 3. Quest item tooltip in Nightmare/Hell (`gameDifficulty > 0`):
  *    - Displays red mismatch line when `questItemDifficulty < gameDifficulty` and gold line when valid;
  *      displays no extra line in Normal (`gameDifficulty = 0`).
- * 4. Built-in `GameInstance` server parity (`0x6FC2E660` & `CubeMain` `op == 28`):
- *    - Rejects lower-difficulty `hst` on Orifice `152` with `PlaySound(19)` and allows higher-or-equal difficulty.
+ * 4. 1.13c kernel parity (`D2Game:0x6FCE6240` / `0x6FC2E660` & `CubeMain` `op == 28` `0x6FC90240`):
+ *    - Rejects lower-difficulty `hst` on Orifice `152` with `PlaySound(19)` (`S2C 0x2C`) and allows
+ *      higher-or-equal difficulty (`OpenUi(0)` / `S2C 0x58`), and enforces `stat 356 >= difficulty` in Cube.
  */
 
 import { describe, expect, it } from 'vitest'
 import { onlineItemDataToUiInventoryItem } from '../../src/common/items/item-bridge.ts'
 import { resolveQuestItemDifficulty113c } from '../../src/common/items/quest-item-difficulty.ts'
-import { D2Rng } from '../../src/common/rng/d2-rng.ts'
 import { setGameLang } from '../../src/client/i18n/lang.ts'
 import { CommandMapper } from '../../src/client/input/command-mapper.ts'
 import { LocalMovementPredictor } from '../../src/client/motion/predictor.ts'
 import { HudModel } from '../../src/client/ui-model/hud-model.ts'
 import { HudManager } from '../../src/client/ui/hud-manager.ts'
 import { ClientWorld } from '../../src/client/world/client-world.ts'
-import { ClickButtonId, type ClientCommand } from '../../src/netproto/index.ts'
-import { GameInstance } from '../../src/server/engine/game-instance.ts'
-import { executeCubeTransmute113c } from '../../src/server/items/cube-engine-113c.ts'
+import { STATLIST_GetUnitStat113c, STATLIST_SetUnitStat113c } from '../../src/server/common/statlist.ts'
+import { UNITS_GetX113c, UNITS_GetY113c } from '../../src/server/common/unit.ts'
+import { SUNIT_GetServerUnit113c } from '../../src/server/game/game-strc.ts'
+import { ITEMS_FindQuestItemByBaseCode_6FC2E660_113c } from '../../src/server/game/k2-laneI-0x6fc3-w1-113c.ts'
+import { D2UnitStrc } from '../../src/server/mem/layout.generated.ts'
+import {
+  ClickButtonId,
+  encodeC2sClickButton,
+  encodeC2sInteract,
+  encodeC2sItemToCube,
+  encodeC2sItemToCursor,
+  encodeC2sItemUse,
+  type ClientCommand,
+  type ItemData,
+  type ServerEvent,
+} from '../../src/netproto/index.ts'
+import { D2gsKernelBridge113c } from '../../src/server-host/d2gs-kernel-bridge-113c.ts'
+
+function makeKernelQuestItem(
+  id: number,
+  code: string,
+  x: number,
+  y: number,
+  invWidth: number,
+  invHeight: number,
+  questDiff?: 0 | 1 | 2,
+): ItemData {
+  const flags = 0x00000010
+  return {
+    id,
+    itemId: id,
+    opcode: 0x9c,
+    action: 0,
+    category: 0,
+    flags,
+    rawFlags: flags,
+    version: 101,
+    location: 0,
+    container: 'inventory',
+    bodyLoc: 0,
+    equippedSlot: 0,
+    gridX: x,
+    gridY: y,
+    storePage: 1,
+    storagePage: 1,
+    worldX: 0,
+    worldY: 0,
+    x,
+    y,
+    code,
+    rawCode: code.padEnd(4, ' '),
+    compact: false,
+    simple: false,
+    identified: true,
+    socketed: false,
+    ethereal: false,
+    runeword: false,
+    personalized: false,
+    isEar: false,
+    newItem: false,
+    starterItem: false,
+    broken: false,
+    inSocket: false,
+    equipped: false,
+    socketedChildCount: 0,
+    usedSockets: 0,
+    totalSockets: 0,
+    quality: 2,
+    invWidth,
+    invHeight,
+    stats: questDiff !== undefined ? [{ statId: 356, param: 0, value: questDiff }] : [],
+    setBonusStats: [],
+    runewordStats: [],
+  }
+}
 
 if (typeof globalThis.window === 'undefined') {
   ;(globalThis as unknown as { window: Record<string, unknown> }).window = {
@@ -380,63 +452,104 @@ describe('Issue #2027 — Quest Item Difficulty Mismatch & Quest Object Rejectio
     })
   })
 
-  it('enforces stat 356 >= gameDifficulty on GameInstance Orifice (152) and Cube op=28 recipes', () => {
-    const game = new GameInstance({ areaId: 70, difficulty: 1 })
-    const p1 = game.connectPlayer({ name: 'Hero', classId: 1, x: 100, y: 100, areaId: 70 })
-    const orificeId = game.spawnObject({ classId: 152, x: 101, y: 100, areaId: 70, mode: 0 })
-    const playerRec = (game as any).players.get(p1)
-    const staff = (game as any).givePlayerInventoryQuestItem(playerRec, 'hst')
-    staff.stats.set(356, 0) // Normal staff in Nightmare game
-    game.drainPlayerEvents(p1)
-
-    game.enqueueCommand(p1, { type: 'Interact', target: { unitType: 2, id: orificeId } })
-    game.stepFrame()
-    const rejectedEvents = game.drainPlayerEvents(p1)
-    expect(rejectedEvents).toContainEqual({
-      type: 'PlaySound',
-      unit: { unitType: 0, id: p1 },
-      sound: 19,
+  it('enforces stat 356 >= gameDifficulty on 1.13c kernel Orifice (152, 0x6FCE6240 / 0x6FC2E660) and Cube op=28 recipes (0x6FC90240)', () => {
+    // 1. Orifice (152) in Nightmare (difficulty = 1) with Normal Horadric Staff (stat 356 = 0)
+    const bridge = new D2gsKernelBridge113c({
+      act: 1,
+      areaId: 70,
+      difficulty: 1,
+      initSeed: 2027,
+      spawnX: 5100,
+      spawnY: 5050,
+      initialItems: [makeKernelQuestItem(101, 'hst', 0, 0, 1, 4, 0)],
     })
-    expect(rejectedEvents.some((e: any) => e.type === 'OpenUi')).toBe(false)
-    expect((game as any).objects.get(orificeId).mode).toBe(0)
+    const events: ServerEvent[] = []
+    const conn = bridge.connectD2gsAdapter({
+      defaultCharName: 'Hero',
+      defaultCharClass: 1,
+      onEvent: (ev) => events.push(ev),
+    })
+    const cid = conn.clientId
+    const pPlayer = conn.handle.getPlayerPtr() >>> 0
+    const playerId = conn.handle.getPlayerUnitId() >>> 0
+    const orifice = bridge.spawnObjectInRoom({ classId: 152, x: 5101, y: 5050, mode: 0 })
+    bridge.stepFrame()
 
-    // Upgrade staff to Nightmare (stat 356 = 1) -> Orifice opens
-    staff.stats.set(356, 1)
-    game.enqueueCommand(p1, { type: 'Interact', target: { unitType: 2, id: orificeId } })
-    game.stepFrame()
-    const acceptedEvents = game.drainPlayerEvents(p1)
-    expect(acceptedEvents.some((e: any) => e.type === 'PlaySound' && e.sound === 19)).toBe(false)
+    const hstItemId = bridge.getPlayerOwnedItems(cid).find((i) => i.code.trim() === 'hst')!.id
+    const pHst = SUNIT_GetServerUnit113c(bridge.m, bridge.pGame, 4, hstItemId) >>> 0
+    expect(pHst).not.toBe(0)
+    STATLIST_SetUnitStat113c(bridge.m, pHst, 356, 0, 0)
+    expect(ITEMS_FindQuestItemByBaseCode_6FC2E660_113c(bridge.m, pPlayer, bridge.pGame, 0x20747368)).toBe(0)
 
-    // Cube op=28: Hell msf (356=2) + Nightmare vip (356=1) succeeds in Nightmare (difficulty=1), fails in Hell (difficulty=2)
-    const cubeInputs = [
-      { id: 1, code: 'msf', ilvl: 50, quality: 7, identified: true, stats: [{ statId: 356, param: 0, value: 2 }] },
-      { id: 2, code: 'vip', ilvl: 50, quality: 7, identified: true, stats: [{ statId: 356, param: 0, value: 1 }] },
-    ] as any
+    events.length = 0
+    bridge.feedC2SPacket(cid, encodeC2sInteract({ unitType: 2, id: orifice.unitId }))
+    for (let i = 0; i < 6; i++) bridge.stepFrame()
     expect(
-      executeCubeTransmute113c({
-        cubeItems: cubeInputs,
-        rng: new D2Rng(12345),
-        playerLevel: 50,
-        playerClassCode: 'sor',
-        difficulty: 1,
-        areaId: 40,
-        isLadder: true,
-        isExpansion: true,
-        allocateUnitId: () => 999,
-      }).matched,
+      events.some(
+        (e) => e.type === 'PlaySound' && e.unit?.unitType === 0 && e.unit?.id === playerId && e.sound === 19,
+      ),
     ).toBe(true)
-    expect(
-      executeCubeTransmute113c({
-        cubeItems: cubeInputs,
-        rng: new D2Rng(12345),
-        playerLevel: 50,
-        playerClassCode: 'sor',
-        difficulty: 2,
+    expect(events.some((e) => e.type === 'OpenUi')).toBe(false)
+    expect(bridge.m.get(orifice.pObject, D2UnitStrc.dwAnimMode)).toBe(0)
+
+    // Upgrade staff to Nightmare (stat 356 = 1) -> 0x6FC2E660 finds it and Orifice opens with S2C 0x58
+    STATLIST_SetUnitStat113c(bridge.m, pHst, 356, 1, 0)
+    expect(ITEMS_FindQuestItemByBaseCode_6FC2E660_113c(bridge.m, pPlayer, bridge.pGame, 0x20747368)).toBe(pHst)
+    events.length = 0
+    bridge.feedC2SPacket(cid, encodeC2sInteract({ unitType: 2, id: orifice.unitId }))
+    for (let i = 0; i < 6; i++) bridge.stepFrame()
+    expect(events.some((e) => e.type === 'PlaySound' && e.sound === 19)).toBe(false)
+    expect(events.some((e) => e.type === 'OpenUi' && e.uiId === 0)).toBe(true)
+    expect(bridge.m.get(orifice.pObject, D2UnitStrc.dwAnimMode)).toBe(1)
+
+    // 2. Cube op=28 (0x1C in 0x6FC90240): Hell msf (356=2) + Nightmare vip (356=1)
+    //    succeeds in Nightmare (difficulty=1 -> 'hst'), fails in Hell (difficulty=2)
+    const runStaffCubeTransmute = (difficulty: 1 | 2): string[] => {
+      const cb = new D2gsKernelBridge113c({
+        act: 1,
         areaId: 40,
-        isLadder: true,
-        isExpansion: true,
-        allocateUnitId: () => 999,
-      }).matched,
-    ).toBe(false)
+        difficulty,
+        initSeed: 12345,
+        initialPlayerStats: { 12: 50 },
+        initialItems: [
+          makeKernelQuestItem(201, 'box', 0, 0, 2, 2),
+          makeKernelQuestItem(202, 'msf', 2, 0, 1, 3, 2),
+          makeKernelQuestItem(203, 'vip', 3, 0, 1, 1, 1),
+        ],
+      })
+      const c = cb.connectD2gsAdapter({ defaultCharName: 'Cuber', defaultCharClass: 1 })
+      const pPlr = c.handle.getPlayerPtr() >>> 0
+      cb.stepFrame()
+      const owned = cb.getPlayerOwnedItems(c.clientId)
+      const boxId = owned.find((i) => i.code.trim() === 'box')!.id
+      const msfId = owned.find((i) => i.code.trim() === 'msf')!.id
+      const vipId = owned.find((i) => i.code.trim() === 'vip')!.id
+      // Verify STAT_QUESTITEMDIFFICULTY (0x164 = 356) was hydrated verbatim from initialItems
+      const pMsf = SUNIT_GetServerUnit113c(cb.m, cb.pGame, 4, msfId) >>> 0
+      const pVip = SUNIT_GetServerUnit113c(cb.m, cb.pGame, 4, vipId) >>> 0
+      expect(STATLIST_GetUnitStat113c(cb.m, pMsf, 356, 0)).toBe(2)
+      expect(STATLIST_GetUnitStat113c(cb.m, pVip, 356, 0)).toBe(1)
+
+      for (const itemId of [msfId, vipId]) {
+        cb.feedC2SPacket(c.clientId, encodeC2sItemToCursor(itemId))
+        cb.stepFrame()
+        cb.feedC2SPacket(c.clientId, encodeC2sItemToCube(itemId, boxId))
+        cb.stepFrame()
+      }
+      const px = UNITS_GetX113c(cb.m, pPlr) & 0xffff
+      const py = UNITS_GetY113c(cb.m, pPlr) & 0xffff
+      cb.feedC2SPacket(c.clientId, encodeC2sItemUse(boxId, { x: px, y: py }))
+      cb.stepFrame()
+      cb.feedC2SPacket(c.clientId, encodeC2sClickButton(ClickButtonId.Transmute, 0))
+      cb.stepFrame()
+      return cb
+        .getPlayerOwnedItems(c.clientId)
+        .filter((i) => i.storagePage === 4)
+        .map((i) => i.code.trim())
+        .sort()
+    }
+
+    expect(runStaffCubeTransmute(1)).toEqual(['hst'])
+    expect(runStaffCubeTransmute(2)).toEqual(['msf', 'vip'])
   })
 })

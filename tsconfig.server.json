@@ -7,13 +7,15 @@
     "noEmit": true
   },
   "include": [
-    "src/d2kern-113c/**/*.ts",
-    "src/server/**/*.ts",
-    "src/common/**/*.ts",
-    "src/common/**/*.d.ts",
-    "src/netproto/**/*.ts"
+    "src/server/**/*.ts"
   ],
   "exclude": [
+    "src/common",
+    "src/common/**",
+    "src/netproto",
+    "src/netproto/**",
+    "src/server-host",
+    "src/server-host/**",
     "src/client",
     "src/client/**",
     "src/baker",

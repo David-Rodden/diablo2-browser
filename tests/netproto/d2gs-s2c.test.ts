@@ -85,10 +85,13 @@ describe('D2GS S->C 1.13c packet decoders (M1)', () => {
     expect(decodeD2gsS2cPacket(w81.toUint8Array())).toEqual({
       type: 'Merc',
       kind: 'assign',
+      source: 0x81,
+      petType: 0,
       ownerId: 1,
       mercId: 99,
       classId: 271,
       nameId: 14,
+      nameDword: 0x5678000e,
       seed: 0xdeadbeef,
       value: 0xdeadbeef,
     })
@@ -105,12 +108,13 @@ describe('D2GS S->C 1.13c packet decoders (M1)', () => {
     })
   })
 
-  it('decodes 0x77 ButtonActions, 0x78 TradeAccepted (with partnerName), 0x79 GoldInTrade, and 0x92 ClearDisplay', () => {
+  it('decodes 0x77 ButtonActions, 0x78 TradePartnerInfo (with partnerName), 0x79 GoldInTrade, and 0x92 ClearDisplay', () => {
     const w77 = new ByteWriter(2)
     w77.u8(0x77)
     w77.u8(0x01)
     expect(decodeD2gsS2cPacket(w77.toUint8Array())).toEqual({
       type: 'Trade',
+      source: 0x77,
       action: 0x01,
     })
 
@@ -120,6 +124,7 @@ describe('D2GS S->C 1.13c packet decoders (M1)', () => {
     w78.u32LE(7)
     expect(decodeD2gsS2cPacket(w78.toUint8Array())).toEqual({
       type: 'Trade',
+      source: 0x78,
       action: 0x78,
       partnerId: 7,
       partnerName: 'TradeBuddy',
@@ -131,6 +136,7 @@ describe('D2GS S->C 1.13c packet decoders (M1)', () => {
     w79.u32LE(12500)
     expect(decodeD2gsS2cPacket(w79.toUint8Array())).toEqual({
       type: 'Trade',
+      source: 0x79,
       action: 0x7901,
       gold: 12500,
     })
@@ -231,7 +237,8 @@ describe('D2GS S->C 1.13c packet decoders (M1)', () => {
       expect(bossEv.unit.isSuperUnique).toBe(true)
       expect(bossEv.unit.superUniqueId).toBe(0)
       expect(bossEv.unit.bossMods).toEqual([8, 9])
-      expect(bossEv.unit.nameSeed).toBe(0x1234)
+      // D2Client.dll 0x6fb5e5ca..0x6fb5e5cf: reads 16 bits, truncates to low 8 bits (`movzx si, al`)
+      expect(bossEv.unit.nameSeed).toBe(0x34)
       expect(bossEv.unit.ownerId).toBe(0xdeadbeef)
       expect(bossEv.unit.compVariants).toHaveLength(16)
     }
@@ -253,18 +260,22 @@ describe('D2GS S->C 1.13c packet decoders (M1)', () => {
 
     // cmd 0x07 -> mode 1 (MONMODE_NEUTRAL)
     expect(make69(0x07, 128)).toMatchObject({ type: 'UnitMode', id: 77, mode: 1, lifePct: 128 })
-    // cmd 0x06 -> mode 3 (MONMODE_GETHIT)
-    expect(make69(0x06, 96)).toMatchObject({ type: 'UnitMode', id: 77, mode: 3, lifePct: 96 })
+    // cmd 0x06 -> mode 3 (MONMODE_GETHIT): D2Client.dll 0x6fafe0b1..0x6fafe0bf bumps low7 > 1 by +1 (96 -> 97)
+    expect(make69(0x06, 96)).toMatchObject({ type: 'UnitMode', id: 77, mode: 3, lifePct: 97 })
     // cmd 0x08 -> mode 0 (MONMODE_DEATH)
     expect(make69(0x08, 0)).toMatchObject({ type: 'UnitMode', id: 77, mode: 0, lifePct: 0 })
     // cmd 0x09 -> mode 12 (MONMODE_DEAD)
     expect(make69(0x09, 0)).toMatchObject({ type: 'UnitMode', id: 77, mode: 12, lifePct: 0 })
-    // cmd 0x0A -> mode 4 (MONMODE_ATTACK1)
-    expect(make69(0x0a, 128)).toMatchObject({ type: 'UnitMode', id: 77, mode: 4, lifePct: 128 })
-    // cmd 0x10 -> mode 5 (MONMODE_ATTACK2)
-    expect(make69(0x10, 128)).toMatchObject({ type: 'UnitMode', id: 77, mode: 5, lifePct: 128 })
-    // cmd 0x04 -> mode 7 (MONMODE_CAST)
-    expect(make69(0x04, 128)).toMatchObject({ type: 'UnitMode', id: 77, mode: 7, lifePct: 128 })
+    // Non-life cmds (0x0A A1, 0x10 A2, 0x04 SC) NEVER emit byte @0xA as lifePct (0x6fafdc70)
+    const ev0a = make69(0x0a, 128)
+    expect(ev0a).toMatchObject({ type: 'UnitMode', id: 77, mode: 4 })
+    expect((ev0a as { lifePct?: number }).lifePct).toBeUndefined()
+    const ev10 = make69(0x10, 128)
+    expect(ev10).toMatchObject({ type: 'UnitMode', id: 77, mode: 5 })
+    expect((ev10 as { lifePct?: number }).lifePct).toBeUndefined()
+    const ev04 = make69(0x04, 128)
+    expect(ev04).toMatchObject({ type: 'UnitMode', id: 77, mode: 7 })
+    expect((ev04 as { lifePct?: number }).lifePct).toBeUndefined()
 
     // Real 1.13c Charsi 0x6B NPCAction2 packet from 02-d2gs-town-walk-chat.d2cap:
     // 6b 08000000 0c 000000000000 3f16 9a11 (rawCmd=0x0C Sequence, paramByte=0x00 must NOT zero out lifePct)

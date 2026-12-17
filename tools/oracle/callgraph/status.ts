@@ -1,10 +1,10 @@
 /**
  * Diablo II v1.13c Isomorphic Server Kernel Call Graph Status Board.
  *
- * Reads manifest-113c.json and reports src/d2kern-113c/ verification progress,
+ * Reads manifest-113c.json and reports src/server/ verification progress,
  * host-infrastructure pruning counts, factual outside-closure breakdowns,
  * ready-frontier splits (readyPureLeaf vs readyHostImport vs readyInternalComposite),
- * legacy parity reference counts (never conflated with src/d2kern-113c/ ports),
+ * legacy parity reference counts (never conflated with src/server/ ports),
  * topological layering, and next unblocked leaf work orders.
  */
 import * as fs from 'fs';
@@ -113,7 +113,7 @@ export function runStatusCli(): void {
   console.log(`SCC Units:           ${summary.sccCount}`);
   console.log(`Max Topo Depth:      Level ${summary.maxTopoLevel}`);
 
-  printHeader(`Porting, Verification & Unblocked Ready Frontier (src/d2kern-113c/ ONLY)`);
+  printHeader(`Porting, Verification & Unblocked Ready Frontier (src/server/ ONLY)`);
   const total = summary.totalReachable || 1;
   const verified = summary.statusBreakdown['diff-verified'] || 0;
   const ported = summary.statusBreakdown.ported || 0;
@@ -122,13 +122,13 @@ export function runStatusCli(): void {
 
   const pct = (n: number) => ((n / total) * 100).toFixed(2);
   console.log(
-    `[+] diff-verified:   ${String(verified).padStart(5)} (${pct(verified)}%) [src/d2kern-113c/ real-DLL differential parity]`
+    `[+] diff-verified:   ${String(verified).padStart(5)} (${pct(verified)}%) [src/server/ real-DLL differential parity]`
   );
   console.log(
-    `[~] ported:          ${String(ported).padStart(5)} (${pct(ported)}%) [src/d2kern-113c/ implemented, awaiting DLL harness]`
+    `[~] ported:          ${String(ported).padStart(5)} (${pct(ported)}%) [src/server/ implemented, awaiting DLL harness]`
   );
   console.log(
-    `[-] unported:        ${String(unported).padStart(5)} (${pct(unported)}%) [Not yet ported to src/d2kern-113c/]`
+    `[-] unported:        ${String(unported).padStart(5)} (${pct(unported)}%) [Not yet ported to src/server/]`
   );
   console.log(
     `[>] ready (total):   ${String(ready).padStart(5)} unported fns with 0 unported closure callees:`

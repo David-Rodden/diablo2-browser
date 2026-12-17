@@ -1,6 +1,4 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -41,6 +39,10 @@ import {
   type K2ReplayPayload as ServerReplayPayload,
 } from '../../../tools/oracle/k2-showcase-server.ts'
 import viteConfig from '../../../vite.config.ts'
+import {
+  startShowcaseTestServer,
+  type ShowcaseTestServer,
+} from '../../helpers/showcase-test-server.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../../..')
 
@@ -82,30 +84,16 @@ function dllD2GameVas(name: string): Set<string> {
 }
 
 describe('[K2] Interactive Visual Showcase Backend, Browser SUNITDMG Engine & Route Wiring', () => {
-  let server: Server
+  let showcase: ShowcaseTestServer
   let baseUrl = ''
 
   beforeAll(async () => {
-    const mw = createK2ShowcaseHttpMiddleware({ rootDir: REPO_ROOT })
-    server = createServer((req, res) => {
-      mw(req, res, () => {
-        res.statusCode = 404
-        res.end('Not Found')
-      })
-    })
-    server.keepAliveTimeout = 60_000
-    server.headersTimeout = 65_000
-    await new Promise<void>((resolveListen) => {
-      server.listen(0, '127.0.0.1', () => resolveListen())
-    })
-    const addr = server.address() as AddressInfo
-    baseUrl = `http://127.0.0.1:${addr.port}`
+    showcase = await startShowcaseTestServer(createK2ShowcaseHttpMiddleware({ rootDir: REPO_ROOT }))
+    baseUrl = showcase.baseUrl
   })
 
   afterAll(async () => {
-    await new Promise<void>((resolveClose) => {
-      server.close(() => resolveClose())
-    })
+    await showcase.close()
   })
 
   async function getJson<T>(path: string): Promise<T> {
@@ -340,7 +328,7 @@ describe('[K2] Interactive Visual Showcase Backend, Browser SUNITDMG Engine & Ro
       expect(root.va).toBe('0x6FC4E050')
       expect(root.exec).toBe(1)
       expect(root.tsSymbol).toBeTypeOf('string')
-      expect(root.kernFile).toMatch(/^src\/d2kern-113c\//)
+      expect(root.kernFile).toMatch(/^src\/server\//)
       expect(root.callees.length).toBeGreaterThan(0)
       const listed = cg.functions.find((f) => f.va === root.va)!
       expect(listed.name).toBe(root.name)
@@ -361,7 +349,7 @@ describe('[K2] Interactive Visual Showcase Backend, Browser SUNITDMG Engine & Ro
       expect(data.vectorPath).toBe(K2_COMBAT_VECTOR_REL_PATH)
       expect(data.dllVa).toBe('0x6FCFC0B0')
       expect(data.kernSymbol).toBe('SUNITDMG_ApplyResistancesAndAbsorb113c')
-      expect(data.kernFile).toMatch(/^src\/d2kern-113c\//)
+      expect(data.kernFile).toMatch(/^src\/server\//)
       expect(data.argNames.length).toBe(14)
 
       // Settlements are exactly the distinct inputs of the fixture; every sampled field is carried over.

@@ -7,8 +7,12 @@ import {
   formatStatByIscDescFunc,
 } from '../src/common/items/item-tooltip.ts'
 import { encodeChargedSkillValue } from '../src/common/items/charged-skill.ts'
-import { encodeByTimeStat113c } from '../src/server/engine/stat-list.ts'
 import type { Item } from '../src/common/items/items.ts'
+
+/** Pack a 1.13c bytime (Encode=4, D2Common.#10449) 22-bit test fixture value. */
+function encodeByTimeStat113c(period: number, min: number, max: number): number {
+  return (period & 0x3) | (((Math.trunc(min) + 0x100) & 0x3ff) << 2) | (((Math.trunc(max) + 0x100) & 0x3ff) << 12)
+}
 
 describe('D2Client.dll 1.13c Item Tooltip Parity (#1598, #1600, #1602, #1603)', () => {
   describe('#1598 — Enhanced Damage (stat 17 item_maxdamage_percent + stat 18 item_mindamage_percent, 0x6FB04000 / 0x6FB04594)', () => {

@@ -9,7 +9,7 @@ import {
   MONSTER_ClearModeEvents113c,
   STATES_ToggleState113c,
   STATLIST_SetUnitStat113c,
-} from '../../src/d2kern-113c/index.ts'
+} from '../../src/server/index.ts'
 import {
   runFnrecDifferential113c,
   type FnrecCallRecord113c,
@@ -19,7 +19,7 @@ import { replayFile, replayRecord } from '../../tools/oracle/route2-replay.mts'
 /**
  * Route-2 fnrec replay gate (`§3.3` / `§3.5`):
  * Replays real-game `fnrec` snapshots recorded by `d2oracle.dll` across live scenarios
- * byte for byte on `SparseMemory113c` using ONLY shipped `src/d2kern-113c/` functions:
+ * byte for byte on `SparseMemory113c` using ONLY shipped `src/server/` functions:
  * - `EVENT_SetEvent` (`0x6FCAEA80` -> `EVENT_SetEventFull113c`, 94 calls, zero hooks override)
  * - `STATLIST_SetUnitStat` (`0x6FD8A740` -> `STATLIST_SetUnitStat113c`, 80 non-noop calls across 21 stats)
  * - `STATES_ToggleState` (`0x6FD88730` -> `STATES_ToggleState113c`, 39 non-noop calls across 13 states incl. disguise `93`)

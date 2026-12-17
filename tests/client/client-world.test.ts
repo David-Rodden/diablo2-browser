@@ -272,7 +272,13 @@ describe('ClientWorld authoritative state mirror', () => {
     expect(world.getUnit(0, 1)?.states.has(16)).toBe(false)
     expect(world.self.states.has(16)).toBe(false)
 
+    // S2C 0x29 GameQuestLog (D2Client.dll 0x6fb5c330) writes strictly into gameQuests ([0x6fbc973f]),
+    // isolated from personal player quests ([0x6fbc973b]), which are populated by S2C 0x28 ('update').
     world.apply({ type: 'QuestState', kind: 'log', quests: new Uint16Array([0x0001, 0x0004]) })
+    expect(world.gameQuests[0]).toBe(0x0001)
+    expect(world.gameQuests[1]).toBe(0x0004)
+    expect(world.quests[0]).toBe(0x0000)
+    world.apply({ type: 'QuestState', kind: 'update', updateType: 6, quests: new Uint16Array([0x0001, 0x0004]) })
     expect(world.quests[0]).toBe(0x0001)
     expect(world.quests[1]).toBe(0x0004)
 
@@ -564,11 +570,12 @@ describe('ClientWorld authoritative state mirror', () => {
     expect(world.containers.merc.has(810)).toBe(true)
     expect(world.containers.merc.get(1)?.id).toBe(810)
 
-    // Unequip merc helm to cursor
+    // Unequip merc helm: D2Client.dll 0x6FB35FEE (cmp owner, gpPlayer; jne free) removes from merc
+    // without touching local player's cursor (server sends separate ToCursor for player).
     world.apply({ type: 'ItemEvent', action: 8, item: mercHelm, container: 'merc' })
     expect(world.containers.merc.has(810)).toBe(false)
     expect(world.containers.merc.get(1)).toBeUndefined()
-    expect(world.containers.cursor?.id).toBe(810)
+    expect(world.containers.cursor).toBeNull()
 
     // Merc death & revive cost (0x9B)
     world.apply({ type: 'Merc', kind: 'stat', nameId: 10, value: 15000 })
@@ -635,11 +642,30 @@ describe('ClientWorld authoritative state mirror', () => {
     expect(world.party.has(2)).toBe(false)
 
     // 8. Trade session state & trade grids (1.13c D2Client.dll 0x6fb0a520 / 0x6fb5bfd0)
-    world.apply({ type: 'Trade', action: 0x01 }) // target trade invitation dialog
+    // Place helm 810 on the local player's cursor via 0x12 ToCursor (D2Game sends a separate ToCursor after merc 0x08);
+    // per 0x6fb0a108 (#11017), 0x77 0x01 auto-rejects while holding a cursor item.
+    world.apply({
+      type: 'ItemEvent',
+      action: 0x12,
+      container: 'cursor',
+      item: { ...mercHelm, ownerType: 0, ownerId: 1, location: 4, container: 'cursor' },
+    })
+    world.apply({ type: 'Trade', source: 0x78, action: 0x78, partnerId: 2, partnerName: 'BarbPeer' }) // cache partner info only
+    expect(world.trade.partnerName).toBe('BarbPeer')
+    expect(world.trade.active).toBe(false)
+
+    world.apply({ type: 'Trade', source: 0x77, action: 0x01 })
+    expect(world.trade.pendingModal).toBeNull()
+    expect(world.drainPendingTradeReplies()).toEqual([{ buttonId: 0x02, amount: 0 }])
+    world.containers.clearCursor()
+
+    world.apply({ type: 'Trade', source: 0x77, action: 0x01 }) // target trade invitation dialog
     expect(world.trade.pendingModal).toBe('request')
     expect(world.trade.active).toBe(false)
 
-    world.apply({ type: 'Trade', action: 0x78, partnerId: 2, partnerName: 'BarbPeer' }) // open trade session
+    // Target accepts locally (0x4F 0x03 -> state 3), server opens trade with 0x77 0x06
+    world.noteOutgoingCommand({ type: 'ClickButton', buttonId: 0x03, amount: 0 })
+    world.apply({ type: 'Trade', source: 0x77, action: 0x06 }) // open trade session
     expect(world.trade.active).toBe(true)
     expect(world.trade.pendingModal).toBeNull()
     expect(world.trade.partnerName).toBe('BarbPeer')
@@ -669,22 +695,22 @@ describe('ClientWorld authoritative state mirror', () => {
     expect(world.containers.tradeGrid.some(i => i.id === 820)).toBe(true)
     expect(world.containers.partnerTradeGrid.some(i => i.id === 821)).toBe(true)
 
-    world.apply({ type: 'Trade', action: 0x05 }) // PartnerAccepted (0x6fb0a3b9)
+    world.apply({ type: 'Trade', source: 0x77, action: 0x05 }) // PartnerAccepted (0x6fb0a2e7)
     expect(world.trade.partnerAccepted).toBe(true)
 
-    world.apply({ type: 'Trade', action: 0x7901, gold: 5000 })
-    world.apply({ type: 'Trade', action: 0x7900, gold: 8000 })
+    world.apply({ type: 'Trade', source: 0x79, action: 0x7901, gold: 5000 })
+    world.apply({ type: 'Trade', source: 0x79, action: 0x7900, gold: 8000 })
     expect(world.trade.selfGold).toBe(5000)
     expect(world.trade.partnerGold).toBe(8000)
 
-    world.apply({ type: 'Trade', action: 0x0e }) // DisableAcceptButton (0x6fb0a4ff)
+    world.apply({ type: 'Trade', source: 0x77, action: 0x0e }) // DisableAcceptButton (0x6fb0a4ff: red-lock only)
     expect(world.trade.acceptDisabled).toBe(true)
-    expect(world.trade.partnerAccepted).toBe(false)
+    expect(world.trade.partnerAccepted).toBe(true)
 
-    world.apply({ type: 'Trade', action: 0x0f }) // EnableAcceptButton (0x6fb0a50e)
+    world.apply({ type: 'Trade', source: 0x77, action: 0x0f }) // EnableAcceptButton (0x6fb0a50e)
     expect(world.trade.acceptDisabled).toBe(false)
 
-    world.apply({ type: 'Trade', action: 0x02 }) // cancel trade
+    world.apply({ type: 'Trade', source: 0x77, action: 0x02 }) // cancel trade
     expect(world.trade.active).toBe(false)
     expect(world.containers.tradeGrid).toHaveLength(0)
     expect(world.containers.partnerTradeGrid).toHaveLength(0)
@@ -1444,7 +1470,7 @@ describe('ClientWorld authoritative state mirror', () => {
       // Remote player equips a helm (slot 1) with stat 89 (item_lightradius = 3)
       world.applyServerEvent({
         type: 'ItemEvent',
-        action: 0x07, // Equip
+        action: 0x06, // Equip (0x07 IndirectSwapBodyItem only accepts hand slots 4/5/11/12 per 0x6FB361A0)
         item: makeItem({
           id: 1001,
           code: 'hlm',
@@ -1482,7 +1508,7 @@ describe('ClientWorld authoritative state mirror', () => {
       // Remote player equips armor (slot 3) containing a socketed jewel with +2 light radius
       world.applyServerEvent({
         type: 'ItemEvent',
-        action: 0x07,
+        action: 0x06,
         item: makeItem({
           id: 1003,
           code: 'aar',
@@ -1515,7 +1541,7 @@ describe('ClientWorld authoritative state mirror', () => {
       // Inactive swap weapon (slot 11) with +10 light radius should NOT be counted
       world.applyServerEvent({
         type: 'ItemEvent',
-        action: 0x07,
+        action: 0x06,
         item: makeItem({
           id: 1005,
           code: 'wnd',
@@ -1557,6 +1583,7 @@ describe('ClientWorld authoritative state mirror', () => {
           equippedSlot: 4,
           ownerType: 0,
           ownerId: 42,
+          rawFlags: 0x00200011,
           stats: [
             { statId: 89, param: 0, value: 1 },
             { statId: 90, param: 0, value: 0xff8000 },
@@ -1578,6 +1605,7 @@ describe('ClientWorld authoritative state mirror', () => {
           equippedSlot: 4,
           ownerType: 0,
           ownerId: 42,
+          rawFlags: 0x00200011,
           stats: [{ statId: 89, param: 0, value: 10 }],
         }),
       })
@@ -1596,6 +1624,7 @@ describe('ClientWorld authoritative state mirror', () => {
           equippedSlot: 4,
           ownerType: 0,
           ownerId: 42,
+          rawFlags: 0x00200011,
           stats: [
             { statId: 89, param: 0, value: 1 },
             { statId: 90, param: 0, value: 0xff8000 },
@@ -1732,14 +1761,32 @@ describe('ClientWorld authoritative state mirror', () => {
       world.pruneNonSelfUnitsOnAreaTransition()
       expect(world.getUnit('monster', 950)).toBeUndefined()
 
-      // 0x9E..0xA2 Merc stat & exp arriving before 0xAC must NOT create a phantom (0, 0) classId=0 monster unit
+      // 0x9E..0xA2 MonsterStat* (D2Client.dll 0x6fb5ea40 -> 0x6fb5c0a0(1, id)) arriving before 0xAC
+      // returns immediately when the monster unit is absent: no phantom unit and no buffered mutation.
       world.apply({ type: 'Merc', kind: 'stat', mercId: 950, stat: 12, value: 24 })
       world.apply({ type: 'Merc', kind: 'exp', mercId: 950, stat: 13, value: 50000 })
       expect(world.getUnit('monster', 950)).toBeUndefined()
-      expect(world.merc?.stats.get(12)).toBe(24)
-      expect(world.merc?.exp).toBe(50000)
+      expect(world.merc?.stats.get(12)).toBe(1)
+      expect(world.merc?.exp).toBeUndefined()
 
-      // Even if 0x15 UnitReassign arrives before 0xAC UnitAssign, ensureUnit resolves classId=271 and copies merc stats
+      // D2Client.dll 0x6fb5f664: 0x15 UnitReassign drops unknown units (returns when lookup is NULL);
+      // it never fabricates a phantom unit before 0xAC AssignNPC arrives.
+      world.apply({
+        type: 'UnitReassign',
+        unitType: 1,
+        id: 950,
+        at: { x: 5200, y: 5200 },
+      })
+      expect(world.getUnit('monster', 950)).toBeUndefined()
+
+      // Once 0xAC AssignNPC creates the merc in the new act, 0x9E..0xA2 apply directly to the monster
+      // (and mirror to world.merc) and a subsequent 0x15 UnitReassign moves it cleanly to (5200, 5200).
+      world.apply({
+        type: 'UnitAssign',
+        unit: { unitType: 1, id: 950, classId: 271, x: 5100, y: 5100, lifePct: 128, mode: 1 },
+      })
+      world.apply({ type: 'Merc', kind: 'stat', mercId: 950, stat: 12, value: 24 })
+      world.apply({ type: 'Merc', kind: 'exp', mercId: 950, stat: 13, value: 50000 })
       world.apply({
         type: 'UnitReassign',
         unitType: 1,
@@ -1748,8 +1795,12 @@ describe('ClientWorld authoritative state mirror', () => {
       })
       const reassignedMerc = world.getUnit('monster', 950)
       expect(reassignedMerc?.classId).toBe(271)
+      expect(reassignedMerc?.x).toBe(5200)
+      expect(reassignedMerc?.y).toBe(5200)
       expect(reassignedMerc?.stats.get(12)).toBe(24)
       expect(reassignedMerc?.stats.get(13)).toBe(50000)
+      expect(world.merc?.stats.get(12)).toBe(24)
+      expect(world.merc?.exp).toBe(50000)
       expect(world.npcMotion.getUnit(950)?.dwClassId).toBe(271)
     })
   })
@@ -2025,7 +2076,10 @@ describe('ClientWorld authoritative state mirror', () => {
       expect(world.isSelfDead).toBe(false)
       expect(world.self.isDead).toBe(false)
       expect(world.self.life).toBe(0)
-      expect(world.self.stats.get(6)).toBe(1)
+      // D2Client.dll 0x6fb5ec05 (0x95) / 0x6fb5ecc5 (0x18): unconditionally writes STAT_HITPOINTS = life << 8
+      // onto both self and selfUnit, while `life == 0` STILL never marks a living player dead.
+      expect(world.self.stats.get(6)).toBe(0)
+      expect(selfUnit.stats.get(6)).toBe(0)
       expect(selfUnit.dead).toBe(false)
       expect(selfUnit.mode).toBe(5)
 

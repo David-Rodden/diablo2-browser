@@ -2,7 +2,7 @@
  * [K2] In-browser `SUNITDMG_*` settlement engine (`showcase/k2/combat-browser-engine.ts`).
  *
  * Runs the canonical manifest-bound kernel port of `D2Game.dll` `0x6FCFC0B0`
- * (`SUNITDMG_ApplyResistancesAndAbsorb113c`, `src/d2kern-113c/game/k2-real-s2c-combat-113c.ts`)
+ * (`SUNITDMG_ApplyResistancesAndAbsorb113c`, `src/server/game/k2-real-s2c-combat-113c.ts`)
  * and its callees (`0x6FCFA7B0`, `0x6FCFBD00`, `0x6FCFB3C0`, `0x6FCFAD00`, `0x6FCFB570`, ...)
  * directly in the browser on a `SparseMemory113c` image. Pure TypeScript, zero Node imports;
  * the same module is executed under vitest so the page and the test run identical code.
@@ -27,10 +27,10 @@ import {
   SparseMemory113c,
   UNIT_MONSTER,
   UNIT_PLAYER,
-} from '../../src/d2kern-113c/index.ts'
-import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../src/d2kern-113c/common/inline-helpers.ts'
-import { SUNITDMG_ApplyResistancesAndAbsorb113c } from '../../src/d2kern-113c/game/k2-real-s2c-combat-113c.ts'
-import { beginVaTrace113c, endVaTrace113c } from '../../src/d2kern-113c/va-trace-113c.ts'
+} from '../../src/server/index.ts'
+import { D2COMMON_SGPT_DATATABLES_VA_113C } from '../../src/server/common/inline-helpers.ts'
+import { SUNITDMG_ApplyResistancesAndAbsorb113c } from '../../src/server/game/k2-real-s2c-combat-113c.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../src/server/va-trace-113c.ts'
 import type { K2CombatChannel, K2CombatExpected, K2CombatSettlement } from './types.ts'
 
 export const K2_COMBAT_FIELDS = ['phys', 'elem', 'total', 'absorb'] as const

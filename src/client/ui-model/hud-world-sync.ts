@@ -21,6 +21,7 @@ import {
   resolveNpcIntroTblKey113c,
 } from '../../common/audio/npc-speech-113c.ts'
 import { SKILLS_BY_ID } from '../../common/data/skills-catalog.ts'
+import { isItemInactive113c } from '../../common/items/item-types.ts'
 import {
   extractItemChargedSkills113c,
   type DecodedChargedSkillEntry,
@@ -149,6 +150,13 @@ function hashPlayerSkillsAndStates(self: any, skillHotkeys: ReadonlyMap<number, 
     for (const [id, ch] of self.skillCharges.entries()) {
       h = Math.imul(h ^ (id | 0), 16777619) >>> 0
       h = Math.imul(h ^ (ch | 0), 16777619) >>> 0
+    }
+  }
+  h = Math.imul(h ^ 0x9e3779b1, 16777619) >>> 0
+  if (self.skillQuantities) {
+    for (const [id, qty] of self.skillQuantities.entries()) {
+      h = Math.imul(h ^ (id | 0), 16777619) >>> 0
+      h = Math.imul(h ^ (qty | 0), 16777619) >>> 0
     }
   }
   h = Math.imul(h ^ 0x27d4eb2f, 16777619) >>> 0
@@ -304,9 +312,10 @@ export function isFastPathMonsterEventImpl(
     type === 'Opaque' ||
     type === 'EnvironmentSync' ||
     type === 'GameLoading' ||
+    type === 'GameLogonSuccess' ||
+    type === 'CompressionInfo' ||
     type === 'GameFlags' ||
-    type === 'GameLogonAck' ||
-    type === 'UseSpecialItem'
+    type === 'GameLogonAck'
   ) {
     return true
   }
@@ -315,6 +324,12 @@ export function isFastPathMonsterEventImpl(
   const id = Number(
     ev.id ?? ev.unitId ?? ev.npcId ?? ev.npcUnitId ?? ev.unit?.id ?? 0,
   )
+  // S2C 0x7C clears state 0x36 on self._states/_stats when targeting the local player, so only skip non-self units.
+  if (type === 'UseSpecialItem') {
+    const isSelfTarget =
+      (uType === 0 || uType === 'player') && model.world.selfId !== 0 && id === model.world.selfId
+    return !isSelfTarget
+  }
   if (activeNpcId !== null && id > 0 && id === activeNpcId) {
     return false
   }
@@ -487,6 +502,48 @@ export function applyQuestEventToPlayerQuestsImpl(
 }
 
 export function syncFromWorldImpl(model: any, hud: HudManager): void {
+  // S2C 0x62 InteractionStop unitType 2/4/6 (D2Client.dll 0x6faf941a -> 0x6fb6e350(1, 0)):
+  // close all cancelable HUD panels (table 0x6fb809d8, leaving automap 0x0A untouched).
+  // Detach server-backed panel markers first so HudManager.closeAllPanels() hides them
+  // silently without emitting duplicate C2S cancel commands for an ended interaction.
+  if (model.world.consumePendingCloseCancelablePanels?.()) {
+    model.escapeMenuOpen = false
+    model.activeWaypointUnitId = null
+    model.waypointPacketSent = false
+    model.pendingArtisanConfirmNpcId = null
+    model.prevTradeActive = false
+    model.prevTradeSessionActive = false
+    model.prevNpc = model.world.npcInteraction
+    model.playedAutoQuestStringIds?.clear?.()
+    const prevLeft = hud.leftPanel as string
+    hud.worldPanels.cancelCloseButton()
+    if (prevLeft === 'vendor') {
+      hud.worldPanels.clearVendorShop()
+      model.lastSyncedVendorKey = null
+    }
+    if (
+      prevLeft === 'vendor' ||
+      prevLeft === 'stash' ||
+      prevLeft === 'cube' ||
+      prevLeft === 'orifice' ||
+      prevLeft === 'waypoint' ||
+      prevLeft === 'trade' ||
+      prevLeft === 'imbue' ||
+      prevLeft === 'add_sockets' ||
+      prevLeft === 'personalize' ||
+      prevLeft === 'hire'
+    ) {
+      hud.leftPanel = 'none'
+    }
+    // D2Client.dll 0x6fb809d8[0x0d] === 1 (help overlay is cancelable; automap 0x0a stays untouched).
+    hud.helpOverlayOpen = false
+    hud.worldPanels.npcMenu = null
+    hud.worldPanels.closeNpcSpeech()
+    hud.worldPanels.npcSpeech = null
+    ;(hud.worldPanels as any).activeNpcId = null
+    hud.closeAllPanels()
+  }
+
   const self = model.world.self
   const stats = self.stats
 
@@ -709,6 +766,10 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
       if (b > 0) hardSkillLevels.set(id, b)
       else hardSkillLevels.delete(id)
     }
+    const selfDeactivated =
+      typeof model.world.getUnit === 'function' && model.world.selfId !== 0
+        ? model.world.getUnit('player', model.world.selfId)?.deactivatedItemIds
+        : undefined
     const playerAgg = aggregateUnit({
       kind: 'player',
       stats: self.stats,
@@ -717,6 +778,7 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
       classId: self.charClass!,
       hardSkillLevels,
       containers: model.world.containers,
+      deactivatedItemIds: selfDeactivated,
     })
 
     const tot = (id: number) => playerAgg.total(id)
@@ -1756,6 +1818,10 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
   hud.hotkeys.weaponEquipState = weaponState
   hud.hotkeys.setActiveStates?.(self.states)
   hud.hotkeys.clearWeaponUsability?.()
+  const selfDeactivatedSkills =
+    typeof model.world.getUnit === 'function' && model.world.selfId !== 0
+      ? model.world.getUnit('player', model.world.selfId)?.deactivatedItemIds
+      : undefined
   const preaggSkillBonuses =
     classCode &&
     (self.skillEntries.size > 0 ||
@@ -1768,6 +1834,7 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
           self.weaponSet === 1 ? 1 : 0,
           self.level,
           classCode,
+          selfDeactivatedSkills,
         )
       : null
 
@@ -1791,14 +1858,14 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     }
   }
   for (const item of model.world.containers.equipment.values()) {
-    if (item.identified === false || item.broken === true) continue
+    if (item.identified === false || isItemInactive113c(item) || selfDeactivatedSkills?.has(item.id)) continue
     const bodyLoc = item.bodyLoc || item.equippedSlot || 0
     if (bodyLoc === 11 || bodyLoc === 12) continue
     collectChargedFromItem(item)
     const socketChildren = model.world.containers.sockets?.get(item.id)
     if (socketChildren) {
       for (const child of socketChildren) {
-        if (child.identified === false || child.broken === true) continue
+        if (child.identified === false || isItemInactive113c(child)) continue
         collectChargedFromItem(child)
       }
     }
@@ -1922,7 +1989,10 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
       activeChargedBySkill.has(skillId) ||
       depletedChargedSkillIds.has(skillId) ||
       prevEquipmentChargedSkills.has(skillId)
-    const charges = (isEquipmentChargedSkill ? undefined : self.skillCharges?.get(skillId)) ?? scrollCounts.get(skillId)
+    const charges =
+      self.skillQuantities?.get(skillId) ??
+      (isEquipmentChargedSkill ? undefined : self.skillCharges?.get(skillId)) ??
+      scrollCounts.get(skillId)
     if (effSkillLevel <= 0 && (charges === undefined || charges <= 0)) continue
     const genericEntry = createCanonicalGenericSkillEntry(skillId, charges)
     if (genericEntry) {
@@ -2097,7 +2167,8 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     hud.hotkeys.bindings.clear()
     for (const [slot, binding] of model.world.skillHotkeys.entries()) {
       const fKey = slot < 8 ? `F${slot + 1}` : `SKILL${slot + 1}`
-      hud.hotkeys.bindHotkey(fKey, binding.hand, binding.skill, binding.itemId)
+      // Pass deduplicate=false so multi-slot S2C 0x7B (0x6fb5c6d0) bindings survive HUD sync.
+      hud.hotkeys.bindHotkey(fKey, binding.hand, binding.skill, binding.itemId, false)
     }
   }
   if (availableIds && hud.hotkeys.bindings.size > 0) {
@@ -2207,43 +2278,83 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     model.lastSyncedCubeItemsRef = nextCubeItems
   }
 
-  const pendingStackable = model.world.consumePendingUseStackableItem?.()
-  if (pendingStackable) {
-    if (
-      pendingStackable.cursorAction === 0xff ||
-      pendingStackable.itemId === 0xffffffff ||
-      pendingStackable.itemId === 0
-    ) {
+  // S2C 0x3F AssignCursorItem (D2Client.dll 0x6fb5f910 -> 0x6fb36a40):
+  // - Cancel strictly on `skillId === 0xFFFF && icon === 0xFF` (`cancelled === true`).
+  // - Auto-open inventory ONLY for `icon` in `{0, 2}` (`0x6FBA9E94`/`0x6FBA9E98`), respecting blocking
+  //   panels and canceling active NPC dialog menus (`0x6FB36FE0`/`0x6FB36FF4` panel type 4).
+  // - Look up item globally across all containers (`allById`, matching `0x6FBBAE08`) including cube/stash.
+  // - Always store generic cursor target mode 6 + icon (`[0x6FBCB854/58]`), and also enter identify
+  //   UI mode when the referenced item is a Scroll/Tome of Identify (`isc`/`ibk`).
+  const pendingCursor = model.world.consumePendingCursorItemAssign?.()
+  if (pendingCursor) {
+    if (pendingCursor.cancelled) {
+      hud.clearCursorTargetState()
       if (hud.pendingIdentifyScrollId !== null || hud.inventory.isIdentifyMode()) {
         hud.pendingIdentifyScrollId = null
         hud.inventory.cancelIdentifyMode()
       }
-    } else if (pendingStackable.itemId > 0) {
-      const matchPlaced = hud.inventory.gridItems.find(
-        (p) =>
-          String(p.item.id) === String(pendingStackable.itemId) ||
-          (p.item as { serverId?: number }).serverId === pendingStackable.itemId,
-      )
-      const beltSource = matchPlaced
-        ? undefined
-        : model.world.containers.belt.get(pendingStackable.itemId)
-      const started = matchPlaced
-        ? hud.inventory.startIdentifyMode(matchPlaced.item, 'inventory')
-        : beltSource !== undefined &&
-          hud.inventory.startIdentifyMode(
-            {
-              id: String(beltSource.id),
-              code: beltSource.code,
-              name: beltSource.code.toUpperCase(),
-              invWidth: 1,
-              invHeight: 1,
-            } as any,
-            'belt',
+    } else {
+      if (
+        pendingCursor.autoOpenInventory &&
+        hud.rightPanel !== 'inv' &&
+        !model.world.isSelfDead &&
+        !hud.worldPanels?.escapeMenuOpen &&
+        !hud.escapeMenuOpen &&
+        !hud.helpOverlayOpen
+      ) {
+        hud.dismissNpcMenu?.()
+        hud.toggleRightPanel('inv')
+      }
+      if (pendingCursor.itemFound) {
+        const containers = model.world.containers
+        const worldItem =
+          containers.allById.get(pendingCursor.itemId) ??
+          containers.inventory.get(pendingCursor.itemId) ??
+          containers.belt.get(pendingCursor.itemId) ??
+          containers.cube.get(pendingCursor.itemId) ??
+          containers.stash.get(pendingCursor.itemId) ??
+          containers.equipment.get(pendingCursor.itemId)
+        if (worldItem) {
+          hud.cursorTargetMode = 6
+          hud.cursorTargetIcon = pendingCursor.icon
+          hud.cursorTargetItemId = pendingCursor.itemId
+          hud.cursorTargetSkillId = pendingCursor.skillId
+          const matchPlaced = hud.inventory.gridItems.find(
+            (p) =>
+              String(p.item.id) === String(pendingCursor.itemId) ||
+              (p.item as { serverId?: number }).serverId === pendingCursor.itemId,
           )
-      if (started) {
-        hud.pendingIdentifyScrollId = pendingStackable.itemId
-        if (hud.rightPanel !== 'inv') {
-          hud.toggleRightPanel('inv')
+          const srcContainer: 'inventory' | 'stash' | 'cube' | 'belt' = containers.belt.has(
+            pendingCursor.itemId,
+          )
+            ? 'belt'
+            : containers.cube.has(pendingCursor.itemId)
+              ? 'cube'
+              : containers.stash.has(pendingCursor.itemId)
+                ? 'stash'
+                : 'inventory'
+          const codeLower = (worldItem.code ?? '').trim().toLowerCase()
+          if (codeLower === 'isc' || codeLower === 'ibk') {
+            const uiSource =
+              matchPlaced?.item ??
+              ({
+                id: String(worldItem.id),
+                code: worldItem.code,
+                name: worldItem.code.toUpperCase(),
+                invWidth: worldItem.invWidth ?? 1,
+                invHeight: worldItem.invHeight ?? 1,
+                quantity:
+                  worldItem.quantity ??
+                  worldItem.stats?.find((s: { statId: number; value: number }) => s.statId === 70)?.value ??
+                  1,
+              } as any)
+            if (hud.inventory.startIdentifyMode(uiSource, matchPlaced ? 'inventory' : srcContainer)) {
+              hud.pendingIdentifyScrollId = pendingCursor.itemId
+            }
+          } else if (hud.pendingIdentifyScrollId !== null || hud.inventory.isIdentifyMode()) {
+            hud.pendingIdentifyScrollId = null
+            hud.inventory.cancelIdentifyMode()
+          }
         }
       }
     }
@@ -2419,6 +2530,7 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
       classId: null as any,
       hardSkillLevels: null as any,
       containers: model.world.containers,
+      deactivatedItemIds: mUnit?.deactivatedItemIds,
     })
 
     const mercLifePct = Number(mercRaw?.lifePct ?? 0)
@@ -2717,10 +2829,10 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
   }
   ;(hud.worldPanels as any).hasUnidentifiedItems = model.cachedHasUnidentifiedItems
 
-  // 5d. Party state
+  // 5d. Party state (1.13c D2Client.dll 0x6fb4e5ae: ONLY 0xFFFF is no-party; partyId === 0 is valid!)
   const selfRoster = model.world.selfId !== 0 ? model.world.party.get(model.world.selfId) : undefined
   let selfPartyId =
-    selfRoster?.partyId !== undefined && selfRoster.partyId !== 0xffff && selfRoster.partyId > 0
+    selfRoster?.partyId !== undefined && selfRoster.partyId !== 0xffff && selfRoster.partyId >= 0
       ? selfRoster.partyId
       : 0xffff
   if (selfPartyId === 0xffff) {
@@ -2733,7 +2845,7 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
           (m as any).relationship === 'in_party') &&
         m.partyId !== undefined &&
         m.partyId !== 0xffff &&
-        m.partyId > 0
+        m.partyId >= 0
       ) {
         selfPartyId = m.partyId
         break
@@ -3713,6 +3825,21 @@ export function syncNpcInteractionImpl(model: any, hud: HudManager): void {
       const buySound = model.pendingVendorBuySoundId
       model.pendingVendorBuySoundId = 0
       if (buySound > 0) model.uiSound?.(buySound)
+    }
+  }
+  // d2. D2Client.dll 0x6FAF7AB0 -> 0x6FAF7920: on shop tx completion (`world.npcShopRefreshSeq`),
+  // clear vendor hover/tooltip state and restore active shop trade UI state.
+  const shopRefreshSeq = model.world.npcShopRefreshSeq ?? 0
+  if (shopRefreshSeq !== model.handledNpcShopRefreshSeq) {
+    model.handledNpcShopRefreshSeq = shopRefreshSeq
+    if (hud.inventory) {
+      hud.inventory.hoveredItem = null
+      if ('hoveredSource' in hud.inventory) {
+        ;(hud.inventory as { hoveredSource?: unknown }).hoveredSource = null
+      }
+    }
+    if ((wp as any).hoveredVendorItem !== undefined) {
+      ;(wp as any).hoveredVendorItem = null
     }
   }
 }

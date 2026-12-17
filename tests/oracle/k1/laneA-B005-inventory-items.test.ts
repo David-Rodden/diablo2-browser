@@ -13,7 +13,7 @@ import {
   INVENTORY_LinkItemToInventoryList113c,
   INVENTORY_UnitIsItem113c,
   INVENTORY_UnlinkItemFromList113c,
-} from '../../../src/d2kern-113c/common/inventory.ts'
+} from '../../../src/server/common/inventory.ts'
 import {
   ITEMS_ApplyClassLifePotionScale113c,
   ITEMS_ApplyClassManaPotionScale113c,
@@ -22,8 +22,8 @@ import {
   ITEMS_SetInvPage113c,
   ITEMS_SetOrClearFlagMask113c,
   ITEMS_TestFlagMask113c,
-} from '../../../src/d2kern-113c/common/items.ts'
-import { SparseMemory113c, type Memory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
+} from '../../../src/server/common/items.ts'
+import { SparseMemory113c, type Memory113c } from '../../../src/server/mem/sparse-memory.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)

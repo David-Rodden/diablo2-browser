@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { SparseMemory113c } from '../../../src/d2kern-113c/mem/sparse-memory.ts'
-import { initD2GameGlobalsInMem113c } from '../../../src/d2kern-113c/game/regpop-spawn-113c.ts'
+import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts'
 import {
   CLIENTS_GetPlayerUnit113c,
   CLIENTS_UpdatePlayerRoom113c,
@@ -13,7 +13,7 @@ import {
   SUNIT_FreeUnit113c,
   SUNIT_SendRemovePortalsInAdjacentRooms113c,
   SUNIT_SyncAdjacentRoomUnitsToClient113c,
-} from '../../../src/d2kern-113c/game/replay-final11-113c.ts'
+} from '../../../src/server/game/replay-final11-113c.ts'
 
 function createTestMem(): SparseMemory113c {
   const m = new SparseMemory113c()

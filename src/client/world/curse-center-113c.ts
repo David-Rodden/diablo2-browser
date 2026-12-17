@@ -18,6 +18,7 @@
  */
 
 import { d2Rand, type D2Seed } from '../../common/drlg/light-grid.ts'
+import { MISSILE_CLT_COLS_113C, missileCltColsByName113c } from '../../common/skills/missile-clt-cols-113c.ts'
 import type { ClientUnit } from './client-unit.ts'
 import type { SpawnMissileOptions } from './world-skill-state-tables.ts'
 
@@ -30,24 +31,51 @@ type SpawnMissileFn = (
   opts?: SpawnMissileOptions,
 ) => ClientUnit
 
+export interface CurseCenterTickResult113c {
+  /** True when D2Client.dll 0x6fb6bb40 removes the missile via MISSILE_RemoveClientSide (0x6fb61720). */
+  readonly removeMissile: boolean
+}
+
 /**
- * MISSMODE_CltDo17_CurseCenter (0x6fb6bb40) for one `cursecenter` tick. `elapsed` is the missile's frame count
- * before this step (0 on the first tick). Missing wCltMissileA / nVisualRadius is a wiring bug and throws.
+ * MISSMODE_CltDo17_CurseCenter (0x6fb6bb40) for one `cursecenter` / `mindblast center` tick.
+ * `elapsed` is the missile's frame count before this step (0 on the first tick).
+ * Falls back from `curseSubMissileKey` (sParam1) to `Missiles.txt CltSubMissile1` (+0x1e, 0x6fb6bb82..0x6fb6bb86),
+ * and signals clean client-side removal (`removeMissile: true`, matching 0x6fb61720) when the missile row is
+ * missing, the resolved sub-missile is absent (0x6fb6bb8e), or the visual radius is unset / `<= 0` (0x6fb6bba4).
  */
 export function tickCurseCenter113c(
   spawnMissileByKey: SpawnMissileFn,
   unit: ClientUnit,
   elapsed: number,
-): void {
+): CurseCenterTickResult113c {
+  const row = missileCltColsByName113c(unit.missileKey ?? '')
+  if (row === undefined) {
+    return { removeMissile: true }
+  }
+  let subKey = unit.curseSubMissileKey
+  if (subKey === undefined || subKey === '') {
+    const fallbackSubId = row.cltSubMissile[0]
+    subKey = fallbackSubId >= 0 ? MISSILE_CLT_COLS_113C[fallbackSubId]?.name : undefined
+  }
+  if (subKey === undefined || subKey === '') {
+    return { removeMissile: true }
+  }
+  const rawRadius = unit.curseVisualRadius
+  if (rawRadius === undefined || !Number.isFinite(rawRadius)) {
+    return { removeMissile: true }
+  }
+  const radius = Math.trunc(rawRadius)
+  if (radius <= 0) {
+    return { removeMissile: true }
+  }
   const cltParam1 =
-    unit.missileKey === 'mindblast center'
-      ? MINDBLAST_CENTER_CLT_PARAM1_113C
-      : CURSECENTER_CLT_PARAM1_113C
-  if (!isCurseCenterWaveTick113c(elapsed, cltParam1)) return
-  const subKey = unit.curseSubMissileKey
-  const radius = unit.curseVisualRadius
-  if (subKey === undefined || radius === undefined) {
-    throw new Error(`cursecenter missile ${String(unit.id)} has no wCltMissileA / nVisualRadius (SKILLS_CltDo30_Curse)`)
+    row.cltParam[0] > 0
+      ? row.cltParam[0]
+      : unit.missileKey === 'mindblast center'
+        ? MINDBLAST_CENTER_CLT_PARAM1_113C
+        : CURSECENTER_CLT_PARAM1_113C
+  if (!isCurseCenterWaveTick113c(elapsed, cltParam1)) {
+    return { removeMissile: false }
   }
   // The client missile's own seed drives the scatter RAND (unit +0x20). Its initial value is not modelled; derive a
   // deterministic per-missile seed once so the three waves continue one RAND stream like the original.
@@ -63,6 +91,7 @@ export function tickCurseCenter113c(
       skillLevel: unit.skillLevel,
     })
   }
+  return { removeMissile: false }
 }
 
 /** Missiles.txt `cursecenter` (#191) CltParam1: waves fire while `elapsed < 7`. */
@@ -80,10 +109,10 @@ export const MINDBLAST_CENTER_RANGE_113C = 10
 /** Skills.txt #273 Mind Blast aurarangecalc = par7 = 4 sub-tiles (SkillCltDoFunc[8] 0x6FAF1290). */
 export const MINDBLAST_VISUAL_RADIUS_113C = 4
 
-/** 0x6fb78bd4..0x6fb78bde: `max(nAuraRange - 3, 2)`. */
+/** 0x6fb78bd4..0x6fb78bde: `max(nAuraRange - 3, 2)`; returns `0` cleanly for non-finite inputs. */
 export function curseVisualRadius113c(auraRangeSubtiles: number): number {
   if (!Number.isFinite(auraRangeSubtiles)) {
-    throw new RangeError(`curse aura range ${String(auraRangeSubtiles)} is not finite`)
+    return 0
   }
   return Math.max(Math.trunc(auraRangeSubtiles) - 3, 2)
 }

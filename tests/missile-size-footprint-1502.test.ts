@@ -19,7 +19,6 @@ import {
   getMissileSizeFootprintOffsets113c,
 } from '../src/common/skills/missile-size-footprint-113c.ts'
 import { getMonsterSizeXByHcIdx } from '../src/common/units/monster-mapping.ts'
-import * as serverEngine from '../src/server/engine/missile-engine.ts'
 
 describe('Issue #1502: shared 1.13c missile Size footprint', () => {
   it('implements all 9 (missile Size, target SizeX) cases of the 0x6FDCF8E8 jump table', () => {
@@ -57,7 +56,7 @@ describe('Issue #1502: shared 1.13c missile Size footprint', () => {
     expect(inside(1, 0, 0, 0)).toBe(false)
   })
 
-  it('every missiles.bin row has a Size in 0..3 and the server re-exports the shared implementation', () => {
+  it('every missiles.bin row has a Size in 0..3', () => {
     const counts = [0, 0, 0, 0]
     for (let id = 0; id < MISSILE_CLT_COLS_113C_COUNT; id++) {
       const size = missileCltCols113c(id)!.size
@@ -67,7 +66,6 @@ describe('Issue #1502: shared 1.13c missile Size footprint', () => {
     }
     expect(counts.reduce((a, b) => a + b, 0)).toBe(MISSILE_CLT_COLS_113C_COUNT)
     expect(counts[1]).toBeGreaterThan(0)
-    expect(serverEngine.checkMissileSizeFootprintOverlap113c).toBe(checkMissileSizeFootprintOverlap113c)
   })
 
   it('sweeps the whole movement step (sub-tile ray) rather than only the end point', () => {
