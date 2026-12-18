@@ -81,11 +81,15 @@ describe('B16-p3 Monster Skill VFX Parity (#1174–#1179)', () => {
   })
 
   describe('#1175 (B16-14): #164 AndrialSpray (CltSt34 / CltDo48)', () => {
-    it('spawns a 9-bolt directional fan sweep of andarielspray (#32, Pierce=true, Range=40)', () => {
+    it('spawns a 9-bolt directional fan sweep of andarielspray (#32, Pierce=true, Range=40) 1 bolt per action frame', () => {
       const world = new ClientWorld()
       const andariel = createMonsterCaster(world, 156, 810, 100, 100)
 
+      // 1.13c CltDo[48] (0x6FB07140): emits 1 bolt per action frame across 9 frames (total 9 bolts).
       ;(world as any).applySkillCastToUnit(andariel, 164, 114, 100, 4, true, 1000)
+      for (let t = 0; t < 9; t++) {
+        ;(world as any).stepDiscreteSimulationTick(40, 1000 + (t + 1) * 40)
+      }
 
       const bolts = getActiveMissiles(world).filter((m) => m.missileKey === 'andarielspray')
       expect(bolts).toHaveLength(9)
@@ -111,7 +115,8 @@ describe('B16-p3 Monster Skill VFX Parity (#1174–#1179)', () => {
 
       const speeds = new Set<string>()
       for (const c of clouds) {
-        expect(c.pierce).toBe(true)
+        // 1.13c Missiles.txt #220 primepoisoncloud has empty Pierce -> pierce=false (never overridden).
+        expect(c.pierce).toBe(false)
         // 1.13c 0x6FB66BC0 (flags=0x1f SubLoop, loops=slvl-1=4) -> 0x6FB63441 extends Range: 60 + (19 - 10) * 4 = 96.
         expect(c.maxTicks).toBe(96)
         expect((c as any).subLoops).toBe(4) // lvl - 1 = 4
@@ -136,7 +141,7 @@ describe('B16-p3 Monster Skill VFX Parity (#1174–#1179)', () => {
   })
 
   describe('#1177 (B16-16): #203 DesertTurret (CltDo60)', () => {
-    it('spawns calc1=3 parallel lateral desertfireball (#283, Vel=16, Range=40) that explode into explodingarrowexp', () => {
+    it('spawns calc1=3 parallel lateral desertfireball (#283, Vel=16, Range=40, AlwaysExplode=0) that explode into explodingarrowexp on impact', () => {
       const world = new ClientWorld()
       const turret = createMonsterCaster(world, 326, 830, 100, 100)
 
@@ -147,15 +152,17 @@ describe('B16-p3 Monster Skill VFX Parity (#1174–#1179)', () => {
       const targetsY = new Set<number>()
       for (const b of balls) {
         expect(b.maxTicks).toBe(40)
-        expect(b.alwaysExplode).toBe(true)
-        expect(b.x).toBe(104) // 100 + trunc(12 / 3)
+        // 1.13c Missiles.txt #283 AlwaysExplode is empty (0); CltDo[60] (0x6FB07910) divides by 6 (100 + trunc(12/6) = 102).
+        expect(b.alwaysExplode).toBeFalsy()
+        expect(b.explosionMissile).toBe('explodingarrowexp')
+        expect(b.x).toBe(102)
         targetsY.add(b.targetY ?? b.y)
       }
       expect(targetsY.size).toBe(3)
 
-      // Step to range expiry (40 ticks) and verify ExplosionMissile = 'explodingarrowexp'
-      for (let t = 0; t < 40; t++) {
-        ;(world as any).stepDiscreteSimulationTick()
+      // Trigger impact on each fireball and verify ExplosionMissile = 'explodingarrowexp'
+      for (const b of balls) {
+        ;(world as any).triggerMissileImpact(b, b.x, b.y, false)
       }
       const exps = getActiveMissiles(world).filter((m) => m.missileKey === 'explodingarrowexp')
       expect(exps).toHaveLength(3)
@@ -163,9 +170,12 @@ describe('B16-p3 Monster Skill VFX Parity (#1174–#1179)', () => {
   })
 
   describe('#1178 (B16-17): #204 ArcaneTower (CltDo61)', () => {
-    it('spawns 64 radial lightningtowernova (#643, Vel=24, Range=13, Accel=-1000) from the 64-entry radius-30 ring table', () => {
+    it('spawns 64 radial lightningtowernova (#643, Vel=24, Range=13, Z=120 px) from the 64-entry radius-30 ring table when target unit is present', () => {
       const world = new ClientWorld()
       const tower = createMonsterCaster(world, 297, 840, 100, 100)
+      const victim = createMonsterCaster(world, 1, 841, 108, 100)
+      // 1.13c CltDo[61] (0x6FB07BB0) requires confirmed explicit target unit via 0x6FB55F70.
+      tower.targetUnit = { unitType: 'monster', id: victim.id }
 
       ;(world as any).spawnMissilesForSkill(tower, 204, 108, 100, 2)
 
@@ -173,26 +183,29 @@ describe('B16-p3 Monster Skill VFX Parity (#1174–#1179)', () => {
       expect(novas).toHaveLength(64)
       for (const n of novas) {
         expect(n.maxTicks).toBe(13)
-        expect(n.altitude).toBeCloseTo(3.75, 4)
+        // 1.13c D2Trajectory 11-bit fixed-point Z: 0x3C000 >> 11 = 120 px.
+        expect(n.altitude).toBe(120)
         expect(Math.hypot(n.vx ?? 0, n.vy ?? 0)).toBeGreaterThan(0)
       }
     })
   })
 
   describe('#1179 (B16-18): #177 FetishAura (CltDo53)', () => {
-    it('spawns cltcalc1=3 curseeffectred (#142, Range=20) around target and does NOT locally add states', () => {
+    it('spawns curseeffectred (#142, Range=20) across full radius disk (1/3 chance per tile) and does NOT locally add states', () => {
       const world = new ClientWorld()
       const shaman = createMonsterCaster(world, 72, 850, 100, 100)
       const ally = createMonsterCaster(world, 58, 851, 104, 102)
 
-      ;(world as any).spawnMissilesForSkill(shaman, 177, 104, 102, 3)
+      // slvl=1 -> aurarangecalc = 10 -> radius = max(1, 10 - 6) = 4 (49 disk tiles, 1/3 probability each).
+      ;(world as any).spawnMissilesForSkill(shaman, 177, 104, 102, 1)
 
       const reds = getActiveMissiles(world).filter((m) => m.missileKey === 'curseeffectred')
-      expect(reds).toHaveLength(3)
+      expect(reds.length).toBeGreaterThan(0)
       for (const r of reds) {
         expect(r.maxTicks).toBe(20)
         expect(r.vx).toBe(0)
         expect(r.vy).toBe(0)
+        expect(Math.hypot(r.x - 104, r.y - 102)).toBeLessThanOrEqual(4.0001)
       }
       expect(Array.from(shaman.states)).toHaveLength(0)
       expect(Array.from(ally.states)).toHaveLength(0)

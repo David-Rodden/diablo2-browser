@@ -103,6 +103,17 @@ export interface Traj3dZ {
   restitutionPct?: number | undefined
   /** Inverse of flag 0x8 (`0x6FB77BF0` sets flag 0x8; when clear / `explodeOnStop === true`, `CltDo[1]` `0x6FB6188B` calls `ClientHitExplode(u, NULL, 1)` on stop). */
   explodeOnStop?: boolean | undefined
+  /** flag 0x10 (`0x6FB78089..0x6FB78168`): attach trajectory to owner COF component offset, skipping target/bounce checks. */
+  ownerComponentAttach?: boolean | undefined
+  /** Optional owner COF component offset callback / pixels when `ownerComponentAttach === true`. */
+  ownerOffsetX?: number | undefined
+  ownerOffsetY?: number | undefined
+  /** +0x34: projected isometric screen X offset (`(tx - ty) >> 1` from `D2Common.#10132`, `0x6FB781EC..0x6FB78202`). */
+  screenOffsetX?: number | undefined
+  /** +0x38: projected isometric screen Y offset (`(tx + ty) >> 2` from `D2Common.#10132`, `0x6FB781EC..0x6FB78202`). */
+  screenOffsetY?: number | undefined
+  /** +0x3c: negated screen altitude (`-(z >> 11)`, `0x6FB78207..0x6FB7820F`). */
+  screenOffsetZ?: number | undefined
 }
 
 /**
@@ -150,6 +161,12 @@ export function stepTraj3dZ(t: Traj3dZ): number {
           t.bouncesRemaining = bRem - 1
         }
       }
+    } else if (t.ownerComponentAttach === true) {
+      // D2Client.dll 0x6FB78089..0x6FB78168 (flag 0x10): follow owner COF component offset directly,
+      // bypassing target stop check and skipping isometric projection at 0x6FB781E7.
+      t.screenOffsetX = t.ownerOffsetX ?? 0
+      t.screenOffsetY = t.ownerOffsetY ?? 0
+      t.screenOffsetZ = -(t.z >> TRAJ_FIXED_SHIFT)
     } else {
       // 0x6fb7803d -> 0x6fb78089 -> 0x6fb78169: always runs when neither flag 0x4 (bounce) nor 0x10 is set,
       // even when flag 0x2 (ballisticCountdown) was also active, snapping landed arcs cleanly to targetZ.
@@ -163,6 +180,13 @@ export function stepTraj3dZ(t: Traj3dZ): number {
         t.z = t.targetZ << TRAJ_FIXED_SHIFT
         t.stopped = true
       }
+    }
+    // D2Client.dll 0x6FB781E7..0x6FB78212: update projected screen offsets (+0x34/+0x38/+0x3c) when !(flags & 0x10).
+    if (t.ownerComponentAttach !== true) {
+      const proj = projectTraj3dScreenOffset113c(t)
+      t.screenOffsetX = proj.screenX
+      t.screenOffsetY = proj.screenY
+      t.screenOffsetZ = -(t.z >> TRAJ_FIXED_SHIFT)
     }
   }
   return t.z >> TRAJ_FIXED_SHIFT

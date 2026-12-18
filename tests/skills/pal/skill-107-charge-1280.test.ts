@@ -55,13 +55,14 @@ describe('Issue #1280: Paladin Charge (#107) dash displacement, state 18 (skill_
     for (let t = 3; t <= 4; t++) {
       world.tick(40, 1000 + t * 40)
     }
-    // At tick 4, reaches melee range of Skeleton -> terminates charge, triggers Attack1, and removes state 18
-    expect(pal.castState).toBeUndefined()
+    // At tick 4, reaches melee range of Skeleton -> clears state 18 & dash flags and advances SQ to impact strike phase (0x6FADB7D2)
     expect(pal.states.has(18)).toBe(false)
     expect(world.self.states.has(18)).toBe(false)
+    expect((pal.usedSkillFlags ?? 0) & 0x1003).toBe(0)
+    expect(pal.castState?.dwFrame).toBeGreaterThanOrEqual(((pal.castState?.chargeDashEndFrame ?? 4) + 1) << 8)
   })
 
-  it('3. S2C 0xA5 (skillId=107) terminates Charge and removes state 18 without adding state 107 (shatter)', () => {
+  it('3. S2C 0xA5 (skillId=107) sets usedSkillFlags |= 2 & removes state 18 so CltDo[37] terminates Charge without adding state 107 (shatter)', () => {
     const world = new ClientWorld()
     world.selfId = 1
     world.areaId = 2
@@ -77,10 +78,21 @@ describe('Issue #1280: Paladin Charge (#107) dash displacement, state 18 (skill_
     const pkt107 = new Uint8Array([0xa5, 0x00, 0x01, 0x00, 0x00, 0x00, 107, 0])
     world.apply(decode0xA5StateSkillEffect(pkt107))
 
-    expect(pal.castState).toBeUndefined()
+    // 1.13c 0x6FADB4C0 sets usedSkillFlags |= 2 and clears state 18/54 while preserving castState for CltDo[37] stop handling
+    expect(((pal.usedSkillFlags ?? 0) & 2)).toBe(2)
+    expect(pal.castState?.skillId).toBe(107)
     expect(pal.states.has(18)).toBe(false)
     expect(pal.states.has(107)).toBe(false)
     expect(world.self.states.has(107)).toBe(false)
+
+    // Tick 1: CltDo[37] (0x6FADB6E0 -> handleChargeStopped) sees flags & 2 with no nearby target -> truncates dwFrameRemain=0x100
+    world.tick(40, 1040)
+    expect(pal.castState?.chargeStopped).toBe(true)
+    expect(pal.castState?.dwFrameRemain).toBe(0x100)
+
+    // Tick 2: truncated Charge clip completes and clears castState
+    world.tick(40, 1080)
+    expect(pal.castState).toBeUndefined()
   })
 
   it('4. [Issue #1307] Charge (#107) on a target already in melee range attacks immediately in-place (mode 7) without dashing or state 18', () => {
@@ -146,11 +158,15 @@ describe('Issue #1280: Paladin Charge (#107) dash displacement, state 18 (skill_
     expect(pal.x).toBeCloseTo(5001.125, 5)
     expect(pal.states.has(18)).toBe(true)
 
-    // Tick 2: next step would hit 5002.25 which is blocked -> charge terminates!
+    // Tick 2: next step would hit 5002.25 which is blocked -> 0x6FADB830 clears state 18 & truncates dwFrameRemain=0x100
     world.tick(40, 3080)
-    expect(pal.castState).toBeUndefined()
     expect(pal.states.has(18)).toBe(false)
     expect(world.self.states.has(18)).toBe(false)
+    expect(pal.castState?.chargeStopped).toBe(true)
+    expect(pal.castState?.dwFrameRemain).toBe(0x100)
+    // Next tick completes truncated SQ clip and returns to neutral mode 1
+    world.tick(40, 3120)
+    expect(pal.castState).toBeUndefined()
     expect(pal.mode).toBe(1)
   })
 

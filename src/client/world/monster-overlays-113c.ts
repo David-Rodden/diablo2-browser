@@ -218,10 +218,10 @@ export function applyClientMonsterInitOverlays113c(
 }
 
 /**
- * `D2Client.dll` `0x6FB235B0 -> 0x6FAFD610` (`StateSetFunc[8]` for `States.txt` `#142` `changeclass`):
+ * `D2Client.dll` `0x6FB235B0 -> 0x6FAFD610` (`StateSetFunc[5]` for `States.txt` `#142` `changeclass`):
  * Frees all overlays on the morphing monster (`0x6FB19700`, e.g. removing `baal_on_throne` when `baalthrone`
- * `#543` morphs to `baalcrabstairs` `#559`), clears `UNITFLAG_DONOTDRAW`, updates `classId`, and applies
- * `0x6FAFD610` class overlays (`#527` `drehyaiced` -> `ice_cage` static hold frame 0).
+ * `#543` morphs to `baalcrabstairs` `#559`), resets light & component/palette caches (`0x6FAFD668..0x6FAFD6C8`),
+ * clears `UNITFLAG_DONOTDRAW`, updates `classId`, and applies `0x6FAFD610` class overlays (`#527` `drehyaiced` -> `ice_cage`).
  */
 export function applyClientMonsterChangeClassOverlays113c(
   unit: ClientUnit,
@@ -230,6 +230,9 @@ export function applyClientMonsterChangeClassOverlays113c(
 ): void {
   if (unit.unitType !== 'monster') return
   unit.overlays = []
+  unit.monsterLight = undefined
+  unit.paletteIndex = undefined
+  unit.compVariants = undefined
   unit.clientNoDraw = false
   unit.classId = newClassId
   if (newClassId === 527 && canAttachMonsterOverlay113c(unit)) {

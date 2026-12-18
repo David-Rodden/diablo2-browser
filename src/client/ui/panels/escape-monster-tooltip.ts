@@ -1,6 +1,6 @@
 import type { WorldPanelsHud } from '../world-panels.ts'
 import { drawUpgradeMarks, upgradeSuffix } from '../item-badges.ts'
-import { D2FontRenderer, type D2ColorCode, type D2FontName } from '../font.ts'
+import { D2FontRenderer, FONT_TBL_NHEIGHT_113C, type D2ColorCode, type D2FontName } from '../font.ts'
 import { getEffectiveItemReqClass, isUiItemUnidentified, type UiInventoryItem } from '../inventory.ts'
 import type { WeaponDamageInfo } from '../../../common/items/inventory-model.ts'
 import type { CharacterClassCode } from '../../../common/units/classes.ts'
@@ -190,25 +190,59 @@ export function computeEscapeMenuLayout(
 }
 
 /**
- * Hit-test the In-Game Escape Menu (`D2Client.dll` `0x6fb15560` horizontal guard + `0x6fb14080` row check).
- * Returns row index `0` (`options`), `1` (`saveAndExit`), `2` (`returnToGame`), or `null` if outside bounds.
+ * Hit-test the In-Game Escape Menu per `D2Client.dll 0x6FB14080` (`EscMenu_HitTestRow`):
+ * - No horizontal X clamp (tests purely by mouse Y across the screen width).
+ * - `midY = trunc((H - 80) / 2)`, `half = trunc((numItems * rowStep) / 2)` (`75` for 3 rows * 50px).
+ * - Strict `logicalY > midY - half && logicalY < midY + half` (`jle` / `jge` at `0x6FB140AD` / `0x6FB140B3`).
+ * - Iterates rows picking the last row with `row.y != 0 && logicalY >= row.y + numItems` (`0x6FB140CA: add eax, esi`).
+ * - Rejects `type == -1` (non-selectable header) or disabled (`!isEnabled()`).
  */
 export function hitTestEscapeMenu(
   logicalX: number,
   logicalY: number,
+  hudWidth?: number,
+  hudHeight?: number,
+): EscapeMenuRowIndex | null
+export function hitTestEscapeMenu(
+  logicalX: number,
+  logicalY: number,
+  hudWidth: number,
+  hudHeight: number,
+  rowsMeta: readonly { readonly y: number; readonly type?: number; readonly disabled?: boolean }[],
+): number | null
+export function hitTestEscapeMenu(
+  _logicalX: number,
+  logicalY: number,
   hudWidth = 800,
   hudHeight = 600,
-): EscapeMenuRowIndex | null {
-  const centerX = Math.trunc(hudWidth / 2)
-  if (logicalX < centerX - 260 || logicalX > centerX + 260) {
+  rowsMeta?: readonly { readonly y: number; readonly type?: number; readonly disabled?: boolean }[],
+): number | null {
+  void hudWidth
+  const numItems = rowsMeta ? rowsMeta.length : 3
+  const rowStep = 50
+  const half = Math.trunc((numItems * rowStep) / 2)
+  const midY = Math.trunc((hudHeight - 80) / 2)
+  if (logicalY <= midY - half || logicalY >= midY + half) {
     return null
   }
-  const topY = Math.trunc((hudHeight - 80) / 2) - 75
-  if (logicalY < topY || logicalY >= topY + 150) {
-    return null
+  const topY = midY - half
+  const rows = rowsMeta ?? [
+    { y: topY, type: 0, disabled: false },
+    { y: topY + rowStep, type: 0, disabled: false },
+    { y: topY + rowStep * 2, type: 0, disabled: false },
+  ]
+  let hit = -1
+  for (let i = 0; i < numItems; i += 1) {
+    const r = rows[i]!
+    if (r.y === 0) continue
+    if (logicalY >= r.y + numItems) {
+      hit = i
+    }
   }
-  const idx = Math.floor((logicalY - topY) / 50)
-  return idx === 0 || idx === 1 || idx === 2 ? idx : null
+  if (hit < 0) return null
+  const matched = rows[hit]!
+  if (matched.type === -1 || matched.disabled) return null
+  return rowsMeta ? hit : hit === 0 || hit === 1 || hit === 2 ? hit : null
 }
 
 /**
@@ -626,10 +660,13 @@ export function buildMonsterHoverSubtext(
   target: MonsterTargetHudInfo,
   locale: 'en' | 'zh' = 'en',
   showResists = false,
+  fontHeight16?: number,
 ): MonsterHoverSubtextResult {
+  const fontH = fontHeight16 ?? FONT_TBL_NHEIGHT_113C.font16
   // D2Client.dll 0x6FB70B64..0x6FB70C65: corpse hover clears subtext buffer [0x6FBCC780] = 0 and skips immunities.
   if (target.isCorpse) {
-    return { line1: '', line1Colored: '', line1Y: 55, line2: '', line2Colored: '', line2Y: 55 }
+    const corpseY = fontH + 39
+    return { line1: '', line1Colored: '', line1Y: corpseY, line2: '', line2Colored: '', line2Y: corpseY }
   }
 
   // D2Client.dll 0x6FB70B8D..0x6FB70BA7: Demon (D2Common.#10255 -> 0x275E) is checked BEFORE Undead (#10239 -> 0x275D).
@@ -744,7 +781,8 @@ export function buildMonsterHoverSubtext(
   const res = target.resists ?? target.resistances
   const immPlainParts: string[] = []
   const immColoredParts: string[] = []
-  if (res) {
+  // D2Client.dll 0x6FB6FCAE..0x6FB6FCBD: suppress immunities directly for Uber bosses hcIdx 704..709 (`0x2C0..0x2C5`).
+  if (!isUberBoss && res) {
     for (const desc of CANONICAL_IMMUNITY_DESCRIPTORS) {
       const val = res[desc.key]
       if (typeof val === 'number' && (val >= 100 || (showResists && val !== 0))) {
@@ -755,10 +793,15 @@ export function buildMonsterHoverSubtext(
     }
   }
 
+  // D2Client.dll 0x6FB6FCC7..0x6FB6FD75: joins immunity entries with plain `0xf0c` (`,`) + `0xf9b` (` `)
+  // inheriting the preceding immunity's color (NEVER emitting a `ÿc0` reset to white).
   const line2 = immPlainParts.join(', ')
-  const line2Colored = immColoredParts.join('ÿc0, ')
-  const line1Y = 55
-  const line2Y = line1 !== '' ? 69 : 55
+  const line2Colored = immColoredParts.join(', ')
+  // D2Client.dll 0x6FB719B0 (`0x6FB71A00..0x6FB71A09`) & 0x6FB71A20 (`0x6FB71A30..0x6FB71A68`):
+  // `line1Y = D2Win#10083() + 0x27` (`nHeight + 39`), `line2Y = line1 !== '' ? line1Y + D2Win#10083() : line1Y`.
+  const fontH16 = fontHeight16 ?? FONT_TBL_NHEIGHT_113C.font16
+  const line1Y = fontH16 + 39
+  const line2Y = line1 !== '' ? line1Y + fontH16 : line1Y
 
   return {
     line1,
@@ -1055,13 +1098,17 @@ export function drawMonsterTargetBarImpl(
     align: 'center',
   })
 
-  // 4. 2-Line Subtext (`font6` at `y = 55` and `y = 69` / `55`)
-  const subtext = buildMonsterHoverSubtext(monster, locale, this.showMonsterResists)
+  // 4. 2-Line Subtext (`font6` at `y1 = D2Win#10083() + 39` and `y2 = y1 + D2Win#10083()`, `0x6FB719B0` & `0x6FB71A20`)
+  const fontH16 =
+    typeof font.getFontHeight113c === 'function'
+      ? font.getFontHeight113c('font16')
+      : FONT_TBL_NHEIGHT_113C.font16
+  const subtext = buildMonsterHoverSubtext(monster, locale, this.showMonsterResists, fontH16)
   const singleSidePanelOpen = (leftPanelOpen && !rightPanelOpen) || (rightPanelOpen && !leftPanelOpen)
-  const activeViewportWidth = singleSidePanelOpen ? Math.max(200, canvasWidth - 400) : canvasWidth
-  // D2Client.dll 0x6facff8d caps modifier accumulation at 0x1e0 (480px), further bounded by open viewport width
+  // D2Client.dll 0x6FB6EA10: open-viewport width is `Math.floor(canvasWidth / 2)` when one side panel is open (`320` @ 640x480, `400` @ 800x600).
+  const activeViewportWidth = singleSidePanelOpen ? Math.floor(canvasWidth / 2) : canvasWidth
+  // D2Client.dll 0x6facff8d caps modifier accumulation at 0x1e0 (480px), bounded by open viewport width
   const maxLine1Width = Math.min(480, Math.max(120, activeViewportWidth - 8))
-  const maxLine2Width = Math.max(120, activeViewportWidth - 8)
 
   if (subtext.line1 !== '') {
     let line1ToDraw = subtext.line1Colored
@@ -1082,40 +1129,13 @@ export function drawMonsterTargetBarImpl(
     })
   }
   if (subtext.line2 !== '') {
-    if (font.measureText(subtext.line2, 'font6') > maxLine2Width && subtext.line2Colored.includes('ÿc0, ')) {
-      const plainParts = subtext.line2.split(', ')
-      const coloredParts = subtext.line2Colored.split('ÿc0, ')
-      const wrappedColoredLines: string[] = []
-      let curPlain = ''
-      let curColored = ''
-      for (let i = 0; i < coloredParts.length; i += 1) {
-        const pPart = plainParts[i] ?? ''
-        const cPart = coloredParts[i] ?? ''
-        const nextPlain = curPlain ? `${curPlain}, ${pPart}` : pPart
-        if (curPlain && font.measureText(nextPlain, 'font6') > maxLine2Width) {
-          wrappedColoredLines.push(curColored)
-          curPlain = pPart
-          curColored = cPart
-        } else {
-          curPlain = nextPlain
-          curColored = curColored ? `${curColored}ÿc0, ${cPart}` : cPart
-        }
-      }
-      if (curColored) wrappedColoredLines.push(curColored)
-      for (let i = 0; i < wrappedColoredLines.length; i += 1) {
-        font.drawText(ctx, wrappedColoredLines[i]!, layout.centerX, subtext.line2Y + i * 14, {
-          font: 'font6',
-          color: 'white',
-          align: 'center',
-        })
-      }
-    } else {
-      font.drawText(ctx, subtext.line2Colored, layout.centerX, subtext.line2Y, {
-        font: 'font6',
-        color: 'white',
-        align: 'center',
-      })
-    }
+    // D2Client.dll 0x6FB71A68..0x6FB71A77: draws immunities on a single centered `font6` line
+    // with default base color `[0x6FBCC778] = 4` (`gold`).
+    font.drawText(ctx, subtext.line2Colored, layout.centerX, subtext.line2Y, {
+      font: 'font6',
+      color: 'gold',
+      align: 'center',
+    })
   }
 }
 function formatSingleWeaponDamageFormula(
@@ -1245,44 +1265,77 @@ export function drawItemTooltipImpl(
   const upgrade = this.upgradeVerdictFor(item)
 
   const rawItemCode = (item.code ?? '').trim().toLowerCase()
+  // D2Client.dll 0x6FB6FEC0 (`FormatItemNameWithQuality`):
+  // - Quest items (`bQuest != 0 && dwCode != 'leg '`, `0x6FB6FF6B..0x6FB6FF81`) -> gold (4); Wirt's Leg (`leg`) excluded!
+  // - Runes (`ITYPE_RUNE = 0x4A`, `r01..r33`) & 11 special 4CCs (`ceh, bet, tes, fed, toa, dhn, bey, mbr, pk1, pk2, pk3`, `0x6FB6FF8A..0x6FB6FFE5`) -> orange (8).
+  // - Quality 4..9 -> blue/green/yellow/gold/orange/darkgreen; <= 3 with ethereal or socketed -> gray (5), else white (0).
   const isQuestCode =
-    rawItemCode === 'bks' ||
-    rawItemCode === 'bkd' ||
-    rawItemCode === 'leg' ||
-    rawItemCode === 'hdm' ||
-    rawItemCode === 'ass' ||
-    rawItemCode === 'tr1' ||
-    rawItemCode === 'box' ||
-    rawItemCode === 'hst' ||
-    rawItemCode === 'msf' ||
-    rawItemCode === 'vip' ||
-    rawItemCode === 'j34' ||
-    rawItemCode === 'g34' ||
-    rawItemCode === 'xyz' ||
-    rawItemCode === 'g33' ||
-    rawItemCode === 'd33' ||
-    rawItemCode === 'bbb' ||
-    rawItemCode === 'qey' ||
-    rawItemCode === 'qhr' ||
-    rawItemCode === 'qbr' ||
-    rawItemCode === 'qf1' ||
-    rawItemCode === 'qf2' ||
-    rawItemCode === 'mss' ||
-    rawItemCode === 'hfh' ||
-    rawItemCode === 'ice' ||
-    rawItemCode === 'tr2'
+    rawItemCode !== 'leg' &&
+    (rawItemCode === 'bks' ||
+      rawItemCode === 'bkd' ||
+      rawItemCode === 'hdm' ||
+      rawItemCode === 'ass' ||
+      rawItemCode === 'tr1' ||
+      rawItemCode === 'box' ||
+      rawItemCode === 'hst' ||
+      rawItemCode === 'msf' ||
+      rawItemCode === 'vip' ||
+      rawItemCode === 'j34' ||
+      rawItemCode === 'g34' ||
+      rawItemCode === 'xyz' ||
+      rawItemCode === 'g33' ||
+      rawItemCode === 'd33' ||
+      rawItemCode === 'bbb' ||
+      rawItemCode === 'qey' ||
+      rawItemCode === 'qhr' ||
+      rawItemCode === 'qbr' ||
+      rawItemCode === 'qf1' ||
+      rawItemCode === 'qf2' ||
+      rawItemCode === 'mss' ||
+      rawItemCode === 'hfh' ||
+      rawItemCode === 'ice' ||
+      rawItemCode === 'tr2')
+  const isSpecialOrangeCode =
+    rawItemCode === 'ceh' ||
+    rawItemCode === 'bet' ||
+    rawItemCode === 'tes' ||
+    rawItemCode === 'fed' ||
+    rawItemCode === 'toa' ||
+    rawItemCode === 'dhn' ||
+    rawItemCode === 'bey' ||
+    rawItemCode === 'mbr' ||
+    rawItemCode === 'pk1' ||
+    rawItemCode === 'pk2' ||
+    rawItemCode === 'pk3'
+  const isRuneItemCode = isRuneCode(rawItemCode)
+  const isRunewordItem =
+    (item.quality as string) === 'runeword' ||
+    Boolean((item as { isRuneword?: boolean }).isRuneword) ||
+    Boolean((item as { runewordRunes?: string }).runewordRunes) ||
+    (item.quality === 'rune' && !isRuneItemCode)
+  const isGrayNormal =
+    Boolean(item.ethereal) ||
+    Boolean((item as { isEthereal?: boolean }).isEthereal) ||
+    (typeof item.sockets === 'number' && item.sockets > 0) ||
+    (Array.isArray(item.socketedItems) && item.socketedItems.length > 0)
   const titleColor: D2ColorCode =
-    item.quality === 'unique' || item.quality === 'rune' || isQuestCode
-      ? 'gold'
-      : item.quality === 'set'
-        ? 'green'
-        : item.quality === 'rare'
-          ? 'yellow'
-          : item.quality === 'magic'
-            ? 'blue'
-            : item.quality === 'craft'
-              ? 'orange'
-              : 'white'
+    isRuneItemCode || isSpecialOrangeCode
+      ? 'orange'
+      : item.quality === 'unique' || isRunewordItem || isQuestCode
+        ? 'gold'
+        : item.quality === 'set'
+          ? 'green'
+          : item.quality === 'rare'
+            ? 'yellow'
+            : item.quality === 'magic'
+              ? 'blue'
+              : item.quality === 'craft'
+                ? 'orange'
+                : (item.quality as string) === 'tempered'
+                  ? 'darkgreen'
+                  : isGrayNormal
+                    ? 'gray'
+                    : 'white'
 
   const resolveHeaderZh = (raw: string): string => localizeStarterTooltipLine(raw, false)
   const resolveBaseName = (): string | undefined => {
@@ -1785,28 +1838,34 @@ export function drawItemTooltipImpl(
     }
   }
 
-  // D2Win.dll `#10110` (`0x6F8F33A0` `DrawPopupText`):
-  // - `boxW = GetTextWidth + 8`, `boxH = GetBlockHeight` (`16*n` ENG / `14*n` CHI for Font16).
+  // D2Win.dll `#10110` (`0x6F8F33A0` `DrawPopupText`) & `#10177` (`0x6F8F2700` `GetTextDimensions`):
+  // - `boxW = GetTextWidth + 8`, `boxH = GetBlockHeight(nLines) = trunc(nLines * blockHeightMult * tbl[10] / 10)`.
   // - Auto-shrinks font while `boxH > viewportHeight - 10`: `font16` -> `font8` -> `font6`.
   // - Clamps `bx in [0, viewportWidth - boxW]` and `yBottom in [boxH - 5, viewportHeight - 5]`.
-  const fontLineHeight113c = (f: D2FontName): number => {
-    if (f === 'font16') return isEn ? 16 : 14
-    if (f === 'font8') return 14
-    return 10
-  }
+  const tooltipLang = isEn ? 'ENG' : 'CHI'
+  const computeBlockH = (f: D2FontName): number =>
+    typeof font.getBlockHeight113c === 'function'
+      ? font.getBlockHeight113c(lines.length, f, tooltipLang)
+      : lines.length * (f === 'font16' ? (isEn ? 16 : 14) : f === 'font8' ? (isEn ? 22 : 19) : (isEn ? 11 : 9))
+  const computeLineAdv = (f: D2FontName): number =>
+    typeof font.getLineAdvance113c === 'function'
+      ? font.getLineAdvance113c(f, tooltipLang)
+      : f === 'font16'
+        ? (isEn ? 16 : 14)
+        : f === 'font8'
+          ? (isEn ? 22 : 19)
+          : (isEn ? 11 : 9)
   let popupFont: D2FontName = 'font16'
-  let lineH = fontLineHeight113c(popupFont)
-  let boxH = lines.length * lineH
+  let boxH = computeBlockH(popupFont)
   if (boxH > viewportHeight - 10) {
     popupFont = 'font8'
-    lineH = fontLineHeight113c(popupFont)
-    boxH = lines.length * lineH
+    boxH = computeBlockH(popupFont)
     if (boxH > viewportHeight - 10) {
       popupFont = 'font6'
-      lineH = fontLineHeight113c(popupFont)
-      boxH = lines.length * lineH
+      boxH = computeBlockH(popupFont)
     }
   }
+  const lineH = computeLineAdv(popupFont)
   const effectiveLines =
     popupFont === 'font16'
       ? lines

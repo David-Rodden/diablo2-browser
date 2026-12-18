@@ -14,6 +14,7 @@ import { automapRevealPlugin } from './automap-reveal/index.ts'
 import { autoPotionPlugin } from './auto-potion/index.ts'
 import { beltRefillPlugin } from './belt-refill/index.ts'
 import { characterSkinsPlugin } from './character-skins/index.ts'
+import { d2rHdUiPlugin } from './d2r-hd-ui/index.ts'
 import { dragInteractPlugin } from './drag-interact/index.ts'
 import { dropTrackerPlugin } from './drop-tracker/index.ts'
 import { experienceBarPlugin } from './experience-bar/index.ts'
@@ -42,6 +43,7 @@ export const BUILTIN_PLUGINS: readonly D2WebPlugin[] = [
   extendedViewportsPlugin,
   hudEnhancementsPlugin,
   characterSkinsPlugin,
+  d2rHdUiPlugin,
   groundItemBeamPlugin,
   quickCastPlugin,
   nextGamePlugin,
@@ -89,6 +91,7 @@ export const PLUGIN_MENU_LAYOUT: MenuLayout = {
     'experience-bar': 'tracking',
     'hud-enhancements': 'interface',
     'character-skins': 'interface',
+    'd2r-hd-ui': 'interface',
     'extended-viewports': 'interface',
     'next-game': 'interface',
     'trade-hall': 'interface',
@@ -185,6 +188,24 @@ export const PLUGIN_MENU_LAYOUT: MenuLayout = {
       settings: {
         showFloatingButton: { zh: '游戏内显示工坊快捷按钮', en: 'Show floating forge button in-game' },
         showToolbarShortcut: { zh: '顶部工具栏显示物品工坊入口', en: 'Show Item Forge shortcut in toolbar' },
+      },
+    },
+    'd2r-hd-ui': {
+      name: { zh: '暗黑2重制版高清界面与图标 (D2R HD UI)', en: 'Diablo II: Resurrected HD UI & Icons' },
+      description: {
+        zh: '把全部静态界面与图标换成暗黑2重制版高清资源（物品/技能图标、横向技能树、底部 HUD、血蓝球、光标、头像、任务图标、全部面板及登录前界面）。纯 2D 零显存开销，默认关闭，关掉立刻恢复原版 1.13c，与 3D 模型/特效插件完全独立。',
+        en: 'Replaces all static UI and icons with Diablo II: Resurrected HD art (item/skill icons, horizontal skill tree, bottom HUD, globes, cursors, portraits, quest icons, all panels, and pre-game frontend). Pure 2D with zero VRAM cost, off by default, instant vanilla 1.13c restore, independent from 3D models & VFX.',
+      },
+      settings: {
+        itemIconsEnabled: { zh: '4× 高清物品图标', en: '4x HD item icons' },
+        skillIconsEnabled: { zh: '高清技能图标', en: 'HD skill icons' },
+        skillPanelEnabled: { zh: '重制版横向技能树面板', en: 'D2R skill tree panel' },
+        hudEnabled: { zh: '底部控制栏、血蓝球与边框', en: 'Bottom HUD, globes & borders' },
+        panelsEnabled: { zh: '全部游戏内面板与菜单', en: 'All in-game panels & menus' },
+        cursorsEnabled: { zh: '重制版高清光标', en: 'D2R HD cursors' },
+        portraitsEnabled: { zh: '高清头像与任务图标', en: 'HD portraits & quest icons' },
+        frontendEnabled: { zh: '登录/主菜单/选人/大厅界面', en: 'Pre-game frontend & lobby UI' },
+        automapEnabled: { zh: '高清小地图', en: 'HD automap' },
       },
     },
   },

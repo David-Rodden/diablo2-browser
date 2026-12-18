@@ -568,7 +568,7 @@ export const SELF_BUFF_SKILL_STATES: Readonly<Record<number, number>> = Object.f
   117: 101, // Holy Shield -> state 101 (holyshield, component resolver 0x6FB1E289 sh='hsh', Issue #1278)
   138: 26, // Shout -> state 26
   144: 15, // Concentrate -> state 15
-  147: 94, // Frenzy -> state 94
+  // Note: #147 Frenzy state 94 ('frenzy') is granted ONLY on server melee hit (S2C 0xA8), never in CltDo[39] (0x6FB76940).
   149: 32, // Battle Orders -> state 32
   // Note: #151 Whirlwind state 174 is active ONLY while Whirlwind castState is active (Issue #1272).
   152: 95, // Berserk -> state 95
@@ -668,6 +668,12 @@ export interface SpawnMissileOptions {
    * (`cltActivateTicks = range - activate`, Issue #1511).
    */
   readonly activateOverride?: number | undefined
+  /** `D2Client.dll 0x6FAF0200` sinuous zigzag path seed (`#280 Royal Strike` tier 2 `royalstrikechainlightning`). */
+  readonly sinuousSeed?: number | undefined
+  /** When `true`, skips `PATHTYPE_CHARGEDBOLT` random walk (`0x6FB06D00` DiabWall 20% straight-line branch). */
+  readonly skipChargedBoltPath?: boolean | undefined
+  /** Explicit 3D trajectory flag bits (`gfx+0x30` `[+0x00]`). */
+  readonly trajectoryFlags?: number | undefined
 }
 
 export class UnitMap extends Map<string, ClientUnit> {

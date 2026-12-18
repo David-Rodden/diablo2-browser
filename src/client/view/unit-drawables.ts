@@ -28,18 +28,75 @@ import {
   computeOverlayYOffset113c,
   hasMonStats2Flag,
 } from '../../common/units/monstats2-flags.ts'
-import { DEFAULT_RED_TRANSFORM_113C, DEFAULT_REVIVE_TRANSFORM_113C } from '../../common/formats/pl2.ts'
+import {
+  DEFAULT_RED_TRANSFORM_113C,
+  DEFAULT_REVIVE_TRANSFORM_113C,
+  getRedTransformForAct113c,
+  getReviveTransformForAct113c,
+} from '../../common/formats/pl2.ts'
 import { colormapPaletteRow } from '../render/colormap-rows.ts'
 import { assertDir64, dir64FromPoints, dir64ToClipDirection, dir64ToDcc } from '../../common/units/direction.ts'
 import { reportMissingArt } from '../../client/scene/missing-art.ts'
+import { OBJECTS_TXT_113C } from '../../common/world/objects-txt-113c.ts'
 import type { OverlayTxtRow } from '../../common/data/overlay-txt-row-type.ts'
 import type { UnitKind, UnitSnapshot } from '../../netproto/index.ts'
 import type { LightEmitterInput, PointLightInput } from '../../client/scene/lighting-presets.ts'
+/**
+ * `States.txt` `aura=1` states that render type-8 sequential cycling aura overlays
+ * (`D2Client.dll 0x6FB1B52A..0x6FB1B539 -> 0x6FB18AE0`): overlays belonging to the SAME
+ * `stateId` share active/phase, while distinct aura `stateId`s cycle sequentially one at a time.
+ */
+export const AURA_CYCLE_STATES_113C: ReadonlySet<number> = new Set([
+  3, 4, 5, 8, 26, 28, 29, 32, 33, 34, 35, 36, 37, 40, 41, 42, 43,
+  45, 46, 47, 48, 49, 50, 51, 147, 148, 149, 157,
+])
+
+/**
+ * `D2Client.dll 0x6FB56180` (`IsUnitDrawUnder`) + `0x6FB2A94B..0x6FB2A967` (`dwFlags & 0x100000`):
+ * Classifies entities that belong in Wall2's draw-under cell list `[cell+0x10]` (`0x6FB2A260`),
+ * drawn ahead of standing units `[cell+0x18]` (`0x6FB2A500`) in the same cell.
+ */
+export function isUnitDrawUnder113c(d: SceneEntityDrawable): boolean {
+  if (d.drawableKind === 'missile') {
+    return Boolean(d.groundLayer) || (typeof d.flags === 'number' && (d.flags & 0x100000) !== 0)
+  }
+  if (d.drawableKind === 'overlay') {
+    return Boolean(d.attachedDrawUnder)
+  }
+  if (typeof d.flags === 'number' && (d.flags & 0x100000) !== 0) {
+    return true
+  }
+  if (d.unitKind === 'item') {
+    return d.mode === undefined || d.mode === 3
+  }
+  if (d.unitKind === 'player') {
+    return d.mode === 17 || d.isCorpse
+  }
+  if (d.unitKind === 'monster') {
+    if (hasMonStats2Flag(d.classId, MONSTATS2_FLAGINDEX.UNFLATDEAD)) {
+      return false
+    }
+    return d.mode === 12 || d.isCorpse
+  }
+  if (d.unitKind === 'object') {
+    const rec = OBJECTS_TXT_113C[d.classId]
+    if (!rec) return false
+    if ((rec.drawUnder & 0x2) !== 0) return true
+    if (d.mode === 2 && (rec.drawUnder & 0x1) !== 0) return true
+    return false
+  }
+  return false
+}
+
 export type { LightEmitterInput, PointLightInput }
 import type { StatListReaderLike } from '../../common/units/char-anim-speed.ts'
 import type { ClientUnitOverlay, UnitCastState } from '../world/client-unit.ts'
 import { INNATE_LOOP_MONSTER_OVERLAY_BY_CLASS_113C } from '../world/monster-overlays-113c.ts'
-import { isStateCastOverlayPlaying113c } from '../world/state-cast-overlay-113c.ts'
+import {
+  STATE_OVERLAY_ROW_BY_ID_113C,
+  isStateCastOverlayPlaying113c,
+} from '../world/state-cast-overlay-113c.ts'
+import { evalMaulFeralRageCalc2_113c } from '../world/state-funcs-113c.ts'
 import {
   OBJECT_LIGHT_INTENSITY,
   OBJECT_LIGHT_MAX_RADIUS,
@@ -189,6 +246,8 @@ export interface RenderableUnitInput {
   readonly itemQuality?: number | undefined
   readonly itemColor?: string | undefined
   readonly goldAmount?: number | undefined
+  readonly ethereal?: boolean | undefined
+  readonly sockets?: number | undefined
   readonly token?: string | undefined
   readonly equipmentAppearance?: SorceressAppearanceSpec | undefined
   readonly appearanceKey?: string | undefined
@@ -202,6 +261,10 @@ export interface RenderableUnitInput {
   readonly corpseSuppressed?: boolean | undefined
   /** True when D2Client UNITFLAG_DONOTDRAW (0x40000) is set (e.g. mephistodonotdraw MissCltHitFunc[34] 0x6FB607E0, nihlithak1). */
   readonly clientNoDraw?: boolean | undefined
+  /** Attached state flags (`[gfx+0x30]+0x00`, `0x6FB22970`/`0x6FB22930`: bit `0x10` = `STATE_ATTACHED`). */
+  readonly attachedFlags?: number | undefined
+  /** Attached state 3D render offset (`[gfx+0x30]+0x04..+0x0C`, cleared by `0x6FB22930`). */
+  readonly attachedOffset?: { readonly x: number; readonly y: number; readonly z: number } | undefined
   readonly quality?: number | undefined
   readonly isLocalPlayer?: boolean | undefined
   readonly hpRatio?: number | undefined
@@ -218,6 +281,8 @@ export interface RenderableUnitInput {
   readonly invFile?: string | undefined
   readonly invtransform?: string | undefined
   readonly castState?: UnitCastState | undefined
+  /** Active skill sequence mode (`D2Common.#10175`, `[unit+0x40]`). */
+  readonly activeSeqMode?: number | undefined
   readonly lastSkillId?: number | undefined
   readonly animMode?: string | undefined
   readonly animStartedAtMs?: number | undefined
@@ -239,8 +304,8 @@ export interface RenderableUnitInput {
   readonly monsterLight?: { readonly radius: number; readonly r: number; readonly g: number; readonly b: number } | undefined
   /** Monsters: max light radius from equipped component items (D2Common #11077, used by 0x6fac8bc0). */
   readonly componentLightRadius?: number | undefined
-  /** Unit 64-bit RNG seed (used by MonUMod 3 fallback when monsterLight was not pre-allocated). */
-  readonly seed?: { readonly lo: number; readonly hi: number } | undefined
+  /** Unit 64-bit RNG seed (used by MonUMod 3 fallback and missile flicker 0x6fb60df0). */
+  readonly seed?: { lo: number; hi: number } | undefined
   /** Monsters: MonUMod ids of the 0xAC packet (up to 9, zero-terminated and trimmed); drives the umod-3 light. */
   readonly bossMods?: readonly number[] | undefined
   /** Monsters: S2C 0xAC component bytes (HD..S8), selecting per-unit MonStats2 variants such as Skeletal Mage hands. */
@@ -295,7 +360,9 @@ export interface RenderableUnitInput {
   readonly hasInvisState?: boolean | undefined
   readonly chargeCounts?: ReadonlyMap<number, number> | Record<number, number> | undefined
   readonly maulCharges?: number | undefined
+  readonly maulMaxCharges?: number | undefined
   readonly feralRageCharges?: number | undefined
+  readonly feralRageMaxCharges?: number | undefined
 }
 
 export type RenderableUnit = RenderableUnitInput
@@ -311,6 +378,8 @@ export interface SceneUnitDrawable {
   readonly itemQuality?: number | undefined
   readonly itemColor?: string | undefined
   readonly goldAmount?: number | undefined
+  readonly ethereal?: boolean | undefined
+  readonly sockets?: number | undefined
   readonly mode: number
   /** Facing as a dir64; the renderer picks the clip direction with `dir64ToClipDirection`. */
   readonly direction: number
@@ -344,6 +413,8 @@ export interface SceneUnitDrawable {
   readonly invFile?: string | undefined
   readonly invtransform?: string | undefined
   readonly castState?: UnitCastState | undefined
+  /** Active skill sequence mode (`D2Common.#10175`, `[unit+0x40]`). */
+  readonly activeSeqMode?: number | undefined
   readonly lastSkillId?: number | undefined
   readonly animMode?: string | undefined
   readonly animStartedAtMs?: number | undefined
@@ -385,7 +456,9 @@ export interface SceneUnitDrawable {
   readonly states?: ReadonlySet<number> | readonly number[] | Iterable<number> | undefined
   readonly chargeCounts?: ReadonlyMap<number, number> | Record<number, number> | undefined
   readonly maulCharges?: number | undefined
+  readonly maulMaxCharges?: number | undefined
   readonly feralRageCharges?: number | undefined
+  readonly feralRageMaxCharges?: number | undefined
 }
 
 export interface SceneMissileDrawable {
@@ -420,6 +493,8 @@ export interface SceneMissileDrawable {
   readonly trans: number
   /** True when missile `dwFlags & 0x10000` (`UNITFLAG_DEAD` ground-layer draw: CltDo[2] blood/dirt, CltDo[48] crack). */
   readonly groundLayer?: boolean | undefined
+  /** Raw `UnitAny.dwFlags` (e.g. `0x20` = `UNITFLAG_NOSHADOW`, `0x100000` = `UNITFLAG_DRAWUNDER`). */
+  readonly flags?: number | undefined
   /** Radius of the missile's light in sub-tiles (Missiles.txt `Light` or the SetRadius override); 0 = no light. */
   readonly lightRadius: number
   /** Missiles.txt Red/Green/Blue of the light. */
@@ -435,6 +510,7 @@ export interface SceneOverlayDrawable {
   readonly totalFrames: number
   readonly loop?: boolean | undefined
   readonly preDraw?: boolean | undefined
+  readonly attachedDrawUnder?: boolean | undefined
   readonly xOffset?: number | undefined
   readonly subX?: number | undefined
   readonly subY?: number | undefined
@@ -522,20 +598,42 @@ export const STATES_TXT_COLOR_SHIFT_ROWS_113C: readonly StatesTxtColorShiftRow11
   { stateId: 96, state: 'revive', colorpri: 85, colorshift: 73, lightRgb: [255, 255, 255] },
 ]
 
+let activeStateColorshiftAct113c: 1 | 2 | 3 | 4 | 5 = 1
+
+/**
+ * Update the active act (`1..5`) for per-act `D2Win #10164` (`0x6F8EEE50`) state color shifts
+ * (`actN/pal.pl2` `hueVariations[99]` Red and `hueVariations[72]` Revive).
+ */
+export function setActiveActForStateColorshifts113c(act: number): void {
+  const clamped = Math.max(1, Math.min(5, Math.trunc(act || 1))) as 1 | 2 | 3 | 4 | 5
+  activeStateColorshiftAct113c = clamped
+}
+
+export function getActiveActForStateColorshifts113c(): 1 | 2 | 3 | 4 | 5 {
+  return activeStateColorshiftAct113c
+}
+
 /**
  * Maps `States.txt` `colorshift` (`1..128`) to its hardware palette row (`D2Win #10164` `0x6F8EEE50`:
- * `hueVariations[colorshift - 1]`).
+ * `hueVariations[colorshift - 1]` from the currently loaded act's `pal.pl2`).
  */
-export function resolveStateColorshiftPaletteRow113c(colorshift: number): number {
+export function resolveStateColorshiftPaletteRow113c(
+  colorshift: number,
+  act: number = activeStateColorshiftAct113c,
+): number {
   switch (colorshift) {
     case 108:
       return 1 // hueVariations[107] (pre-baked in palette.bin row 1)
     case 104:
       return 2 // hueVariations[103] (pre-baked in palette.bin row 2)
     case 100:
-      return colormapPaletteRow(DEFAULT_RED_TRANSFORM_113C) // hueVariations[99]
+      return colormapPaletteRow(
+        act === 1 ? DEFAULT_RED_TRANSFORM_113C : getRedTransformForAct113c(act),
+      ) // actN/pal.pl2 hueVariations[99]
     case 73:
-      return colormapPaletteRow(DEFAULT_REVIVE_TRANSFORM_113C) // hueVariations[72]
+      return colormapPaletteRow(
+        act === 1 ? DEFAULT_REVIVE_TRANSFORM_113C : getReviveTransformForAct113c(act),
+      ) // actN/pal.pl2 hueVariations[72]
     default:
       return 0
   }
@@ -597,8 +695,8 @@ export function resolveStateLightColor113c(
 
 const PLAYER_CLASS_TOKENS: readonly string[] = ['AM', 'SO', 'NE', 'PA', 'BA', 'DZ', 'AI']
 
-/** States.txt `hide=1` states that suppress corpse rendering (`#1 freeze, #99 redeemed, #104 corpse_nodraw, #107 shatter, #154 recycled, #173 corpseexp, #184 uberminion`). */
-export const CORPSE_HIDE_STATES_113C: ReadonlySet<number> = new Set([1, 99, 104, 107, 154, 173, 184])
+/** States.txt `hide=1` states that suppress corpse rendering (`#1 freeze, #63 dopplezon, #99 redeemed, #104 corpse_nodraw, #107 shatter, #119 shadowwarrior, #154 recycled, #173 corpseexp, #184 uberminion`). */
+export const CORPSE_HIDE_STATES_113C: ReadonlySet<number> = new Set([1, 63, 99, 104, 107, 119, 154, 173, 184])
 /** States.txt `nooverlays=1` states (`#14 bonearmor, #117 maul, #120 feralrage, #151 cyclonearmor`). */
 export const STATE_NOOVERLAYS_113C: ReadonlySet<number> = new Set([14, 117, 120, 151])
 /** States.txt `bonearmor` (14): `nooverlays=1` (overlays owned by StateSetFunc[6] 0x6FB23230). */
@@ -838,7 +936,10 @@ function readStateStatListValue(unit: RenderableUnitInput, stateId: number, stat
         if (!entry || typeof entry !== 'object') continue
         const e = entry as { id?: number; statId?: number; stat?: number; param?: number; value?: number }
         const id = e.id ?? e.statId ?? e.stat
-        if (statId !== undefined && id !== undefined && id !== statId) continue
+        if (statId !== undefined) {
+          if (id !== statId) continue
+          if ((e.param ?? 0) !== 0) continue
+        }
         if (typeof e.param === 'number' && e.param > 0 && statId === undefined) {
           return e.param & 0x3f
         }
@@ -873,8 +974,18 @@ export function resolveStateOverlayTokens113c(
   const raw = unit as unknown as Record<string, unknown>
 
   // States 117 (maul) & 120 (feralrage): StateSetFunc[16] 0x6FB22E40 (stage 1..5 front + back)
+  // Reads stat 169 (skill_frenzy), stat 350 (modifierlist_skill), stat 351 (modifierlist_level) from the
+  // state's statlist, evaluates Skills[eSkill].calc2 (lvl/2 + 3), clamps BOTH nMax and nStack to range (=5),
+  // computes nShown = trunc((nStack - 1) * range / nMax), and emits NO overlay when nMax <= 0 or nStack <= 0.
   if (stateId === 117 || stateId === 120) {
-    const skillId = stateId === 117 ? 233 : 232
+    const defaultSkillId = stateId === 117 ? 233 : 232
+    const stateListFromStates = (unit.states as { getStateStats?: (id: number) => unknown } | undefined)?.getStateStats?.(stateId)
+    const stateListFromStats = (unit.stats as { getStateStats?: (id: number) => unknown } | undefined)?.getStateStats?.(stateId)
+    const hasAttachedStateList =
+      stateListFromStates !== undefined ||
+      stateListFromStats !== undefined ||
+      (unit.stats as { hasStateStatList?: (id: number) => boolean } | undefined)?.hasStateStatList?.(stateId) === true
+
     const specificStage =
       stateId === 117
         ? (typeof raw.maulStage === 'number' ? raw.maulStage : undefined)
@@ -883,72 +994,127 @@ export function resolveStateOverlayTokens113c(
       stateId === 117
         ? (typeof raw.maulCharges === 'number' ? raw.maulCharges : undefined)
         : (typeof raw.feralRageCharges === 'number' ? raw.feralRageCharges : undefined)
-    const genericCharges =
+    const stat169Stack = readStateStatListValue(unit, stateId, 169)
+    const stat350Skill = readStateStatListValue(unit, stateId, 350)
+    const stat351Level = readStateStatListValue(unit, stateId, 351)
+    const syntheticCharges =
       typeof raw.charges === 'number'
         ? raw.charges
         : typeof raw.charge === 'number'
           ? raw.charge
           : (readKeyedNumber(raw.charges, stateId) ??
-            readKeyedNumber(raw.charges, skillId) ??
+            readKeyedNumber(raw.charges, defaultSkillId) ??
             readKeyedNumber(raw.chargeCounts, stateId) ??
-            readKeyedNumber(raw.chargeCounts, skillId) ??
-            readKeyedNumber(raw.stateCharges, stateId) ??
-            readStateStatListValue(unit, stateId) ??
-            resolveUnitStat(unit.stats, stateId))
-    const rawCount = specificStage ?? specificCharges ?? genericCharges ?? 1
-    const maxCharges =
-      stateId === 117
-        ? (typeof raw.maulMaxCharges === 'number' ? raw.maulMaxCharges : undefined)
-        : (typeof raw.feralRageMaxCharges === 'number' ? raw.feralRageMaxCharges : undefined)
-    let stage: number
-    if (specificStage !== undefined) {
-      stage = Math.min(5, Math.max(1, Math.floor(specificStage)))
-    } else if (rawCount <= 0) {
-      stage = 1
-    } else if (maxCharges !== undefined && maxCharges > 5 && rawCount > 5) {
-      stage = Math.min(5, Math.max(1, Math.trunc(((rawCount - 1) * 5) / maxCharges) + 1))
-    } else {
-      stage = Math.min(5, Math.max(1, Math.floor(rawCount)))
-    }
+            readKeyedNumber(raw.chargeCounts, defaultSkillId) ??
+            readKeyedNumber(raw.stateCharges, stateId))
+
     const baseTokens = STATE_OVERLAYS[stateId]
     if (!baseTokens || baseTokens.length < 3) return baseTokens ?? []
     const frontBaseIdx = OVERLAY_INDEX_BY_NAME.get(baseTokens[0]!.toLowerCase())
+    const frontEndIdx = OVERLAY_INDEX_BY_NAME.get(baseTokens[1]!.toLowerCase())
     const backBaseIdx = OVERLAY_INDEX_BY_NAME.get(baseTokens[2]!.toLowerCase())
+    const range =
+      frontBaseIdx !== undefined && frontEndIdx !== undefined && frontEndIdx >= frontBaseIdx
+        ? frontEndIdx - frontBaseIdx + 1
+        : 5
+
+    let nShown: number
+    if (specificStage !== undefined) {
+      if (specificStage <= 0) return []
+      nShown = Math.min(range - 1, Math.floor(specificStage) - 1)
+    } else {
+      const rawStack = hasAttachedStateList
+        ? (stat169Stack ?? 0)
+        : (specificCharges ?? syntheticCharges)
+      if (rawStack === undefined || rawStack <= 0) return []
+
+      let rawMax: number
+      if (hasAttachedStateList) {
+        // D2Client 0x6FB22EA9..0x6FB22F06: when state statlist is attached, stat 350 (default 0 -> Skills[0] calc2=0)
+        // governs nMax strictly; absent/0 stat 350 yields nMax = 0 -> [] (never invent fallback skill 233/232 or range 5).
+        rawMax =
+          stat350Skill !== undefined && stat350Skill > 0
+            ? evalMaulFeralRageCalc2_113c(stat350Skill, stat351Level ?? 0)
+            : 0
+      } else {
+        const unitMax =
+          stateId === 117
+            ? (typeof raw.maulMaxCharges === 'number' ? raw.maulMaxCharges : undefined)
+            : (typeof raw.feralRageMaxCharges === 'number' ? raw.feralRageMaxCharges : undefined)
+        rawMax = unitMax ?? range
+      }
+      if (rawMax <= 0) return []
+      const clampedMax = Math.min(rawMax, range)
+      const clampedStack = Math.min(Math.floor(rawStack), range)
+      nShown = Math.trunc(((clampedStack - 1) * range) / clampedMax)
+      if (nShown < 0 || nShown >= range) return []
+    }
+
     const frontName =
       frontBaseIdx !== undefined
-        ? OVERLAY_TXT_ROWS[frontBaseIdx + stage - 1]?.name.toLowerCase()
+        ? OVERLAY_TXT_ROWS[frontBaseIdx + nShown]?.name.toLowerCase()
         : undefined
     const backName =
       backBaseIdx !== undefined
-        ? OVERLAY_TXT_ROWS[backBaseIdx + stage - 1]?.name.toLowerCase()
+        ? OVERLAY_TXT_ROWS[backBaseIdx + nShown]?.name.toLowerCase()
         : undefined
     return [frontName ?? baseTokens[0]!, backName ?? baseTokens[2]!]
   }
 
   // State 151 (cyclonearmor): StateSetFunc[8] 0x6FB23000 (cumulative back+front layers by remaining absorb thirds)
+  // Requires an attached state-151 statlist (`D2Common.#10871 !== NULL`); reads stats 132/133 (param 0) strictly from
+  // state 151 (NEVER falling back to global unit.stats which may carry Bone Armor state 14 absorb).
   if (stateId === 151) {
     const stagePairs: ReadonlyArray<readonly [string, string]> = [
       ['cyclonearmor1back', 'cyclonearmor1front'],
       ['cyclonearmor2back', 'cyclonearmor2front'],
       ['cyclonearmor3back', 'cyclonearmor3front'],
     ]
-    let idx = 2
+    let idx: number
     if (typeof raw.cycloneArmorStage === 'number' && Number.isFinite(raw.cycloneArmorStage)) {
       idx = Math.min(2, Math.max(0, Math.floor(raw.cycloneArmorStage) - 1))
-    } else {
+    } else if (
+      typeof raw.cycloneArmorAbsorb === 'number' ||
+      typeof raw.absorb === 'number' ||
+      typeof raw.cycloneArmorMaxAbsorb === 'number' ||
+      typeof raw.maxAbsorb === 'number'
+    ) {
       const curAbsorb =
         (typeof raw.cycloneArmorAbsorb === 'number' ? raw.cycloneArmorAbsorb : undefined) ??
-        (typeof raw.absorb === 'number' ? raw.absorb : undefined) ??
-        readStateStatListValue(unit, 151, 132) ??
-        resolveUnitStat(unit.stats, 132)
+        (typeof raw.absorb === 'number' ? raw.absorb : 0)
       const maxAbsorb =
         (typeof raw.cycloneArmorMaxAbsorb === 'number' ? raw.cycloneArmorMaxAbsorb : undefined) ??
-        (typeof raw.maxAbsorb === 'number' ? raw.maxAbsorb : undefined) ??
-        readStateStatListValue(unit, 151, 133) ??
-        resolveUnitStat(unit.stats, 133)
-      if (curAbsorb !== undefined && maxAbsorb !== undefined && maxAbsorb > 0) {
+        (typeof raw.maxAbsorb === 'number' ? raw.maxAbsorb : 0)
+      const third = Math.trunc(maxAbsorb / 3)
+      idx = 2 - (curAbsorb < third ? 1 : 0) - (curAbsorb < third * 2 ? 1 : 0)
+    } else {
+      const statsHasStateApi =
+        typeof (unit.stats as { hasStateStatList?: unknown } | undefined)?.hasStateStatList === 'function' ||
+        typeof (unit.stats as { getStateStats?: unknown } | undefined)?.getStateStats === 'function'
+      const statesHasStateApi =
+        typeof (unit.states as { getStateStats?: unknown } | undefined)?.getStateStats === 'function'
+      if (statsHasStateApi || statesHasStateApi) {
+        const stateListFromStats = (unit.stats as { getStateStats?: (id: number) => unknown } | undefined)?.getStateStats?.(151)
+        const stateListFromStates = (unit.states as { getStateStats?: (id: number) => unknown } | undefined)?.getStateStats?.(151)
+        const hasState151List =
+          (unit.stats as { hasStateStatList?: (id: number) => boolean } | undefined)?.hasStateStatList?.(151) === true ||
+          stateListFromStats !== undefined ||
+          stateListFromStates !== undefined
+        // 0x6FB23044: test edi, edi; je ret (no overlays when state 151 has no attached statlist).
+        if (!hasState151List) return []
+        const curAbsorb = readStateStatListValue(unit, 151, 132) ?? 0
+        const maxAbsorb = readStateStatListValue(unit, 151, 133) ?? 0
         const third = Math.trunc(maxAbsorb / 3)
-        idx = curAbsorb < third ? 0 : curAbsorb < third * 2 ? 1 : 2
+        idx = 2 - (curAbsorb < third ? 1 : 0) - (curAbsorb < third * 2 ? 1 : 0)
+      } else {
+        // Legacy test-only plain Map input without StatList API
+        const curAbsorb = resolveUnitStat(unit.stats, 132)
+        const maxAbsorb = resolveUnitStat(unit.stats, 133)
+        if (curAbsorb === undefined && maxAbsorb === undefined) return []
+        const cur = curAbsorb ?? 0
+        const max = maxAbsorb ?? 0
+        const third = Math.trunc(max / 3)
+        idx = 2 - (cur < third ? 1 : 0) - (cur < third * 2 ? 1 : 0)
       }
     }
     const out: string[] = []
@@ -959,11 +1125,12 @@ export function resolveStateOverlayTokens113c(
     return out
   }
 
-  // States 122..127 (progressive_*): StateSetFunc[1] 0x6FB23410 (pgsvoverlay + charges - 1)
+  // States 122..127 (progressive_*): StateSetFunc[1] 0x6FB23410 (pgsvoverlay + nVal - 1)
+  // ItemStatCost IDs are 318..323 (stateId + 196); emits NO overlay when !(1 <= nVal <= 3).
   const pgsvBase = STATE_PGSV_OVERLAYS[stateId]
   if (pgsvBase !== undefined) {
     const skillId = PROGRESSIVE_STATE_SKILL_IDS[stateId]
-    const statId = stateId + 204 // 326..331
+    const statId = stateId + 196 // 318..323 (progressive_damage..progressive_lightning)
     let chargeCount =
       typeof raw.charges === 'number'
         ? raw.charges
@@ -975,9 +1142,7 @@ export function resolveStateOverlayTokens113c(
             (skillId !== undefined ? readKeyedNumber(raw.chargeCounts, skillId) : undefined) ??
             readKeyedNumber(raw.stateCharges, stateId) ??
             readStateStatListValue(unit, stateId, statId) ??
-            readStateStatListValue(unit, stateId) ??
-            resolveUnitStat(unit.stats, statId) ??
-            resolveUnitStat(unit.stats, stateId))
+            resolveUnitStat(unit.stats, statId))
     if (chargeCount === undefined && unit.overlays) {
       const prefix = pgsvBase.slice(0, -1).toLowerCase()
       for (const ov of unit.overlays) {
@@ -990,7 +1155,9 @@ export function resolveStateOverlayTokens113c(
         }
       }
     }
-    const stage = Math.min(3, Math.max(1, Math.floor(chargeCount ?? 1)))
+    if (chargeCount === undefined) return []
+    const stage = Math.floor(chargeCount)
+    if (stage < 1 || stage > 3) return []
     const baseIdx = OVERLAY_INDEX_BY_NAME.get(pgsvBase.toLowerCase())
     if (baseIdx !== undefined) {
       const targetRow = OVERLAY_TXT_ROWS[baseIdx + stage - 1]
@@ -1058,7 +1225,11 @@ function pushCastLight(out: LightEmitterInput[], unit: RenderableUnitInput): voi
   const cast = unit.castState
   if (!cast) return
   // 0x6FB521E6: no cast light when the SkillCltStFunc failed.
-  if ((cast as { cltStFailed?: boolean }).cltStFailed === true) return
+  // 0x6FB52E34: cast light is freed immediately once SKILLS_ClientDo executes on the action frame.
+  const castFlags = cast as { cltStFailed?: boolean; missileSpawned?: boolean; castLightFreed?: boolean }
+  if (castFlags.cltStFailed === true || castFlags.missileSpawned === true || castFlags.castLightFreed === true) {
+    return
+  }
   const [lightRadius, r, g, b] = skillCastLight113c(cast.skillId)
   if (lightRadius <= 0) return
   const { x8, y8 } = unitLightPos8(unit)
@@ -1210,7 +1381,13 @@ function missileLightEmitter(
       red,
       green,
       blue,
-      ...(flicker !== 0 ? { flicker } : {}),
+      ...(flicker !== 0
+        ? {
+            flicker,
+            ...(unit.frame !== undefined ? { flickerFrame: Math.floor(unit.frame) } : {}),
+            ...(unit.seed !== undefined ? { seed: unit.seed } : {}),
+          }
+        : {}),
       fadeOnRemove: true,
       requiresHighQuality: true,
     },
@@ -1420,9 +1597,14 @@ export function buildSceneDrawables(
       y: resolvedY,
     }
 
-    const { x: worldX, y: worldY } = hasExplicitSubtileCoords
+    const { x: baseWorldX, y: baseWorldY } = hasExplicitSubtileCoords
       ? { x: resolvedX - originX, y: resolvedY - originY }
       : subTileToWorldOrtho(unit.x, unit.y, originX, originY)
+    // D2Client.dll 0x6FB22970 / 0x6FB22930: attached state (`flag 0x10`) shifts rendered coordinates by `[gfx+0x30]+0x04..+0x0C`.
+    const attachedActive = ((unit.attachedFlags ?? 0) & 0x10) !== 0 && unit.attachedOffset !== undefined
+    const worldX = attachedActive ? baseWorldX + unit.attachedOffset!.x : baseWorldX
+    const worldY = attachedActive ? baseWorldY + unit.attachedOffset!.y : baseWorldY
+    const effectiveAltitude = (unit.altitude ?? 0) + (attachedActive ? unit.attachedOffset!.z : 0)
 
     if (unit.kind === 'missile') {
       const resolved = resolveMissileMetadata(unit.classId, unit.missileKey ?? unit.token ?? unit.name)
@@ -1477,6 +1659,7 @@ export function buildSceneDrawables(
         blendMode,
         trans: entry.trans ?? 0,
         ...(((rawAny.flags ?? 0) & 0x10000) !== 0 ? { groundLayer: true } : {}),
+        ...(typeof rawAny.flags === 'number' && rawAny.flags !== 0 ? { flags: rawAny.flags } : {}),
         lightRadius: missileLight.radius,
         lightColor: missileLight.color,
       }
@@ -1595,7 +1778,7 @@ export function buildSceneDrawables(
             ...(preDraw ? { preDraw: true } : {}),
             ...(xOffset !== 0 ? { xOffset } : {}),
             worldX: worldX + xOffset,
-            worldY: worldY + yOffset - (unit.altitude ?? 0),
+            worldY: worldY + yOffset - effectiveAltitude,
             sortY: worldY,
             blendMode: overlayTransToBlendMode(npcAlertRow.trans),
           }
@@ -1605,8 +1788,12 @@ export function buildSceneDrawables(
         }
       }
     }
+    const monsterHasNoOvly =
+      unit.kind === 'monster' && hasMonStats2Flag(unit.classId, MONSTATS2_FLAGINDEX.NOOVLY)
+
     if (unit.overlays) {
       for (const ov of unit.overlays) {
+        if (monsterHasNoOvly) continue
         if ((ov as { loopWaiting?: boolean }).loopWaiting === true) {
           continue
         }
@@ -1683,7 +1870,7 @@ export function buildSceneDrawables(
           subX: unit.x,
           subY: unit.y,
           worldX: worldX + xOffset,
-          worldY: worldY + yOffset - (unit.altitude ?? 0),
+          worldY: worldY + yOffset - effectiveAltitude,
           sortY: worldY,
           blendMode,
         }
@@ -1729,7 +1916,7 @@ export function buildSceneDrawables(
             subX: unit.x,
             subY: unit.y,
             worldX: worldX + xOffset,
-            worldY: worldY + yOffset - (unit.altitude ?? 0),
+            worldY: worldY + yOffset - effectiveAltitude,
             sortY: worldY,
             blendMode: overlayTransToBlendMode(ovRow.trans),
           }
@@ -1756,8 +1943,46 @@ export function buildSceneDrawables(
     let hasInvisState = false
     const statesIter = unit.states ?? unit.activeStates ?? (rawAny.activeStates as Iterable<number> | undefined)
     if (statesIter) {
+      const stateList = Array.from(statesIter)
+      // D2Client.dll 0x6FB1C236..0x6FB1C24F (`UpdateUnitOverlays` type-8 AURA cycling):
+      // Fixed 50-tick (`0x32` = 2.0s @ 25Hz) dwell per aura state when 2+ aura states carry
+      // renderable persistent overlays simultaneously (not dead, not NOOVLY, not cast-overlay holding),
+      // cycling deterministically in ascending stateId order.
+      const renderableAuraStates: number[] = []
+      if (!isDeadAnim && !monsterHasNoOvly) {
+        const seenAuras = new Set<number>()
+        for (const sId of stateList) {
+          if (seenAuras.has(sId)) continue
+          const stRow = STATE_OVERLAY_ROW_BY_ID_113C.get(sId)
+          const isAura = stRow?.aura === true || AURA_CYCLE_STATES_113C.has(sId)
+          if (!isAura || stRow?.noOverlays) continue
+          if (isStateCastOverlayPlaying113c(unit.overlays as readonly ClientUnitOverlay[] | undefined, sId)) continue
+          const toks = resolveStateOverlayTokens113c(unit, sId)
+          if (toks.length === 0) continue
+          let hasArt = false
+          for (const tk of toks) {
+            const r = OVERLAY_ROW_BY_NAME.get(tk.toLowerCase())
+            if (r && r.filename !== '' && r.filename.toLowerCase() !== 'null') {
+              hasArt = true
+              break
+            }
+          }
+          if (hasArt) {
+            seenAuras.add(sId)
+            renderableAuraStates.push(sId)
+          }
+        }
+      }
+      let activeAuraStateId: number | undefined
+      let activeAuraLocalTick = tick
+      if (renderableAuraStates.length >= 2) {
+        renderableAuraStates.sort((a, b) => a - b)
+        const cycleSlot = Math.floor(Math.max(0, tick) / 50) % renderableAuraStates.length
+        activeAuraStateId = renderableAuraStates[cycleSlot]
+        activeAuraLocalTick = ((tick % 50) + 50) % 50
+      }
       let highestShift: StateColorShift | null = null
-      for (const stateId of statesIter) {
+      for (const stateId of stateList) {
         if (stateId === 159) {
           hasFadeState = true
         }
@@ -1774,12 +1999,28 @@ export function buildSceneDrawables(
             highestShift = shift
           }
         }
-        if (isDeadAnim) {
+        if (isDeadAnim || monsterHasNoOvly) {
+          continue
+        }
+        // D2Client.dll 0x6FB18AE0 / 0x6FB22C80: when 2+ aura states coexist, only the active aura state renders on this tick.
+        if (
+          activeAuraStateId !== undefined &&
+          (STATE_OVERLAY_ROW_BY_ID_113C.get(stateId)?.aura === true || AURA_CYCLE_STATES_113C.has(stateId)) &&
+          stateId !== activeAuraStateId
+        ) {
           continue
         }
         // States.txt bonearmor (14) has nooverlays=1: its overlays are owned by StateSetFunc[6]
         // 0x6FB23230 (unit.overlays, see bone-armor-overlays-113c.ts), not the generic state path.
         if (stateId === STATE_BONEARMOR_NOOVERLAYS) {
+          continue
+        }
+        // States.txt cyclonearmor (151) has nooverlays=1: when StateSetFunc[8] (0x6FB23000) manages
+        // stateful paired overlays in unit.overlays, do not re-synthesize stateless layers on top.
+        if (
+          stateId === 151 &&
+          unitOverlays.some((o) => o.token.toLowerCase().startsWith('cyclonearmor'))
+        ) {
           continue
         }
         // D2Client 0x6FB22C80 (LOOPEX=4 / AURAEX=9): while a state's one-shot castoverlay is playing,
@@ -1789,6 +2030,8 @@ export function buildSceneDrawables(
         }
         const stateTokens = resolveStateOverlayTokens113c(unit, stateId)
         if (stateTokens.length > 0) {
+          const stateTick =
+            activeAuraStateId !== undefined && stateId === activeAuraStateId ? activeAuraLocalTick : tick
           for (const token of stateTokens) {
             const normToken = token.toLowerCase()
             const isDuplicate = unitOverlays.some((o) => {
@@ -1818,8 +2061,21 @@ export function buildSceneDrawables(
             }
             const totalFrames = Math.max(1, ovRow.frames)
             const animRate = ovRow.animRate
-            const rawFrame = Math.floor((tick * animRate) / 16)
-            const frame = ((rawFrame % totalFrames) + totalFrames) % totalFrames
+            let frame: number
+            if (ovRow.loopWaitTime > 0) {
+              // 0x6FB1C1FF..0x6FB1C221 & 0x6FB1B062: LOOPWAIT pauses drawing for loopWaitTime ms after each cycle.
+              const activeTicks = Math.max(1, Math.ceil((totalFrames * 16) / Math.max(1, animRate)))
+              const waitTicks = Math.max(1, Math.round(ovRow.loopWaitTime / 40))
+              const cycleLen = activeTicks + waitTicks
+              const cyclePos = ((stateTick % cycleLen) + cycleLen) % cycleLen
+              if (cyclePos >= activeTicks) {
+                continue
+              }
+              frame = Math.min(totalFrames - 1, Math.floor((cyclePos * animRate) / 16))
+            } else {
+              const rawFrame = Math.floor((stateTick * animRate) / 16)
+              frame = ((rawFrame % totalFrames) + totalFrames) % totalFrames
+            }
             const yOffset = computeOverlayYOffset113c(ovRow, unit)
             const xOffset = ovRow.xOffset
             const preDraw = ovRow.preDraw !== 0
@@ -1838,7 +2094,7 @@ export function buildSceneDrawables(
               subX: unit.x,
               subY: unit.y,
               worldX: worldX + xOffset,
-              worldY: worldY + yOffset - (unit.altitude ?? 0),
+              worldY: worldY + yOffset - effectiveAltitude,
               sortY: worldY,
               blendMode,
             }
@@ -1858,8 +2114,9 @@ export function buildSceneDrawables(
           (unit.isLocalPlayer === true || selfUnitId === undefined || unit.id === selfUnitId)
         const suppressLocalPoisonShift =
           isLocalPlayerUnit && highestShift.colorShift === 104 && !softwarePaletteMode
-        if (highestShift.paletteRow > 0 && !suppressLocalPoisonShift) {
-          activePaletteRow = highestShift.paletteRow
+        const resolvedPaletteRow = resolveStateColorshiftPaletteRow113c(highestShift.colorShift)
+        if (resolvedPaletteRow > 0 && !suppressLocalPoisonShift) {
+          activePaletteRow = resolvedPaletteRow
         }
         tintColor = null
       }
@@ -1924,7 +2181,7 @@ export function buildSceneDrawables(
     const velocityPercent =
       unit.velocityPercent ?? (rawAny.velocityPercent as number | undefined)
 
-    if (activeCastState) {
+    if (activeCastState && !monsterHasNoOvly) {
       const castOverlayKey =
         activeCastState.castOverlayToken ?? getSkillCastOverlay(activeCastState.skillId)
       if (
@@ -1964,7 +2221,7 @@ export function buildSceneDrawables(
             subX: unit.x,
             subY: unit.y,
             worldX: worldX + xOffset,
-            worldY: worldY + yOffset - (unit.altitude ?? 0),
+            worldY: worldY + yOffset - effectiveAltitude,
             sortY: worldY,
             blendMode: overlayTransToBlendMode(rawTrans),
           }
@@ -2023,7 +2280,7 @@ export function buildSceneDrawables(
       worldX,
       worldY,
       sortY: worldY,
-      ...(unit.altitude !== undefined && unit.altitude !== 0 ? { altitude: unit.altitude } : {}),
+      ...(effectiveAltitude !== 0 ? { altitude: effectiveAltitude } : {}),
       blendMode: isFaded ? 'trans50' : 'normal',
       lifePct:
         unit.lifePct ?? (unit.hpRatio !== undefined ? Math.round(unit.hpRatio * 128) : 100),
@@ -2077,6 +2334,8 @@ export function buildSceneDrawables(
       ...(radiusX !== undefined ? { radiusX } : {}),
       ...(radiusY !== undefined ? { radiusY } : {}),
       ...(unit.goldAmount !== undefined ? { goldAmount: unit.goldAmount } : {}),
+      ...(unit.ethereal !== undefined ? { ethereal: unit.ethereal } : {}),
+      ...(unit.sockets !== undefined ? { sockets: unit.sockets } : {}),
       ...(unit.itemCode !== undefined ? { itemCode: unit.itemCode } : {}),
       ...(unit.flippyFile !== undefined ? { flippyFile: unit.flippyFile } : {}),
       ...(unit.invFile !== undefined ? { invFile: unit.invFile } : {}),
@@ -2087,6 +2346,7 @@ export function buildSceneDrawables(
           ? { itemQuality: unit.quality }
           : {}),
       ...(activeCastState !== undefined ? { castState: activeCastState } : {}),
+      ...(unit.activeSeqMode !== undefined ? { activeSeqMode: unit.activeSeqMode } : {}),
       ...(unit.lastSkillId !== undefined ? { lastSkillId: unit.lastSkillId } : {}),
       ...(animMode !== undefined ? { animMode } : {}),
       ...(animStartedAtMs !== undefined ? { animStartedAtMs } : {}),
@@ -2135,29 +2395,38 @@ export function buildSceneDrawables(
     if (isCorpse && statesIterHasAny(statesIter, CORPSE_HIDE_STATES_113C)) {
       continue
     }
+    if (isUnitDrawUnder113c(unitDrawable) && unitOverlays.length > 0) {
+      for (const ov of unitOverlays) {
+        ;(ov as { attachedDrawUnder?: boolean }).attachedDrawUnder = true
+      }
+    }
     unitDrawables.push(unitDrawable)
   }
 
-  const getEntityLayer = (d: SceneEntityDrawable): number => {
-    if (d.drawableKind === 'unit') {
-      return d.unitKind === 'item' || d.isCorpse ? 0 : 1
-    }
-    if (d.drawableKind === 'missile') return d.groundLayer ? 0 : 1
-    if (d.drawableKind === 'overlay') return d.preDraw ? 0 : 2
-    return 1
-  }
+  // D2Client.dll 0x6FB3B27D -> 0x6FB4F270 (Pass 2.5 draw-under [cell+0x10]) BEFORE
+  // 0x6FB3B283 -> 0x6FB4EE90 (Pass 3 standing units & walls [cell+0x14]/[cell+0x18]):
+  // Partition globally into draw-under vs standing passes; within each pass, sort strictly by
+  // `(cellDepth, sortY)` first and break equal-sortY ties by `overlayOrder` (`preDraw=0`, `unit=1`, `postDraw=2`).
+  const overlayOrder = (d: SceneEntityDrawable): number =>
+    d.drawableKind === 'overlay' ? (d.preDraw ? 0 : 2) : 1
+  const compareDepth = (a: SceneEntityDrawable, b: SceneEntityDrawable): number =>
+    sceneEntityCellDepth(a) - sceneEntityCellDepth(b) ||
+    a.sortY - b.sortY ||
+    overlayOrder(a) - overlayOrder(b) ||
+    a.worldX - b.worldX
 
-  const sortedDrawables: SceneEntityDrawable[] = [
-    ...unitDrawables,
-    ...missileDrawables,
-    ...overlayDrawables,
-  ].sort(
-    (a, b) =>
-      sceneEntityCellDepth(a) - sceneEntityCellDepth(b) ||
-      a.sortY - b.sortY ||
-      getEntityLayer(a) - getEntityLayer(b) ||
-      a.worldX - b.worldX,
-  )
+  const drawUnderDrawables: SceneEntityDrawable[] = []
+  const standingDrawables: SceneEntityDrawable[] = []
+  for (const e of [...unitDrawables, ...missileDrawables, ...overlayDrawables]) {
+    if (isUnitDrawUnder113c(e)) {
+      drawUnderDrawables.push(e)
+    } else {
+      standingDrawables.push(e)
+    }
+  }
+  drawUnderDrawables.sort(compareDepth)
+  standingDrawables.sort(compareDepth)
+  const sortedDrawables: SceneEntityDrawable[] = [...drawUnderDrawables, ...standingDrawables]
 
   return {
     unitDrawables,

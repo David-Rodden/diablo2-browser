@@ -9,6 +9,13 @@
  *   `IsDoor` (`+0x13A`) or `CollisionSubst` (`+0x19D`) is set.
  */
 import { MONSTATS_113C_ROWS } from "./monstats-113c-data.ts"
+import {
+  MONSTER_MODE_TOKENS_113C,
+  PLAYER_MODE_TOKENS_113C,
+  monsterToPlayerMode113c,
+  playerToMonsterMode113c,
+  resolveMorphMonsterClassId113c,
+} from "./unit-transform-mode-113c.ts"
 
 export type CofBox113c = readonly [xMin: number, xMax: number, yMin: number, yMax: number]
 
@@ -882,18 +889,6 @@ export const OBJECT_COF_BOXES_113C: Readonly<Record<string, CofBox113c>> = {
 
 const PLAYER_CLASS_TOKENS_113C: readonly string[] = ["am", "so", "ne", "pa", "ba", "dz", "ai"]
 
-/** 1.13c PlrMode.txt tokens indexed by player mode (0..19). */
-const PLAYER_MODE_TOKENS_113C: readonly string[] = [
-  "dt", "nu", "wl", "rn", "gh", "tn", "tw", "a1", "a2", "bl",
-  "sc", "tp", "kk", "s1", "s2", "s3", "s4", "dd", "sq", "kb",
-]
-
-/** 1.13c MonMode.txt tokens indexed by monster mode (0..15). */
-const MONSTER_MODE_TOKENS_113C: readonly string[] = [
-  "dt", "nu", "wl", "gh", "a1", "a2", "bl", "sc",
-  "s1", "s2", "s3", "s4", "dd", "gh", "xx", "rn",
-]
-
 /** 1.13c ObjMode.txt tokens indexed by object mode (0..7). */
 const OBJECT_MODE_TOKENS_113C: readonly string[] = [
   "nu", "op", "on", "s1", "s2", "s3", "s4", "s5",
@@ -939,20 +934,26 @@ function lookupCofBoxInTable(
 
 /**
  * Resolve the 1.13c `0x6FB1A550` COF ±16 px hit-test box for a player unit.
+ * Consults `activeSeqMode` (`D2Common.#10175`) when present, and remaps `PlrMode -> MonMode` via
+ * `D2Common.#10350` (`0x6FD9F780`) when morphed (`morphToken`: `'40'`, `'tg'`, `'va'`, `'fk'`).
  */
 export function getPlayerCofHitBox113c(
   classId: number,
   mode = 1,
   weaponClass = "hth",
   morphToken?: string,
+  activeSeqMode?: number,
 ): { left: number; top: number; width: number; height: number } {
+  const effectiveBaseMode = activeSeqMode !== undefined ? activeSeqMode : mode
   if (morphToken) {
-    const mTok = MONSTER_MODE_TOKENS_113C[mode] ?? "nu"
+    const morphClassId = resolveMorphMonsterClassId113c(morphToken)
+    const monMode = playerToMonsterMode113c(effectiveBaseMode, morphClassId)
+    const mTok = MONSTER_MODE_TOKENS_113C[monMode] ?? "nu"
     const box = lookupCofBoxInTable(MONSTER_COF_BOXES_113C, morphToken, mTok, "hth")
     if (box) return cofBoxToHitBox113c(box)
   }
   const tok = PLAYER_CLASS_TOKENS_113C[classId] ?? "am"
-  const mTok = PLAYER_MODE_TOKENS_113C[mode] ?? "nu"
+  const mTok = PLAYER_MODE_TOKENS_113C[effectiveBaseMode] ?? "nu"
   const box =
     lookupCofBoxInTable(CHAR_COF_BOXES_113C, tok, mTok, weaponClass) ??
     CHAR_COF_BOXES_113C["amnuhth"]!
@@ -961,13 +962,18 @@ export function getPlayerCofHitBox113c(
 
 /**
  * Resolve the 1.13c `0x6FB1A550` COF ±16 px hit-test box for a monster unit (when `noGfxHitTest == 0`).
+ * Consults `activeSeqMode` (`D2Common.#10175`) when present, and remaps `MonMode -> PlrMode` via
+ * `D2Common.#10350` (`0x6FDE30D8`, incl. Assassin `gfxclass == 6` mode 4 -> 12 `'kk'`) for disguised
+ * player-model summons (`am` / `ai`).
  */
 export function getMonsterCofHitBox113c(
   classId: number,
   mode = 1,
   weaponClass?: string,
   explicitToken?: string,
+  activeSeqMode?: number,
 ): { left: number; top: number; width: number; height: number } {
+  const effectiveBaseMode = activeSeqMode !== undefined ? activeSeqMode : mode
   const row = MONSTATS_113C_ROWS[classId]
   const rawTok =
     explicitToken && explicitToken.trim() !== "" && !explicitToken.startsWith("MON_")
@@ -980,14 +986,14 @@ export function getMonsterCofHitBox113c(
             ? "2t"
             : (row?.code ?? "").toLowerCase()
   const w = (weaponClass ?? row?.baseW ?? "hth").trim().toLowerCase() || "hth"
-  const mTok = MONSTER_MODE_TOKENS_113C[mode] ?? "nu"
   if (rawTok === "am" || rawTok === "ai") {
-    const pTok = PLAYER_MODE_TOKENS_113C[mode] ?? mTok
-    const charBox =
-      lookupCofBoxInTable(CHAR_COF_BOXES_113C, rawTok, mTok, w) ??
-      lookupCofBoxInTable(CHAR_COF_BOXES_113C, rawTok, pTok, w)
+    const playerClassId = rawTok === "ai" ? 6 : 0
+    const plrMode = monsterToPlayerMode113c(effectiveBaseMode, playerClassId)
+    const pTok = PLAYER_MODE_TOKENS_113C[plrMode] ?? "nu"
+    const charBox = lookupCofBoxInTable(CHAR_COF_BOXES_113C, rawTok, pTok, w)
     if (charBox) return cofBoxToHitBox113c(charBox)
   }
+  const mTok = MONSTER_MODE_TOKENS_113C[effectiveBaseMode] ?? "nu"
   if (rawTok) {
     const monBox = lookupCofBoxInTable(MONSTER_COF_BOXES_113C, rawTok, mTok, w)
     if (monBox) return cofBoxToHitBox113c(monBox)

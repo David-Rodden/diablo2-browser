@@ -477,13 +477,17 @@ export function syncVitalsFromWorldImpl(model: any): void {
   if (hud.hotkeys && (self.hasManaState || maxMana > 0 || self.mana > 0)) {
     hud.hotkeys.currentMana = hud.mana
   }
-  hud.stamina = Math.max(0, Math.min(maxStamina, self.stamina))
+  // D2Client.dll 0x6FAD78B0: remove `Math.min(maxStamina, self.stamina)` clamp so `cur > max` overflow
+  // triggers blue bar & tooltip; split bar blue (136|180) from shrine-only tooltip blue (136).
+  hud.stamina = Math.max(0, self.stamina)
   hud.isStaminaBlue = Boolean(self.states.has(136) || self.states.has(180))
+  hud.isStaminaShrine = Boolean(self.states.has(136))
   hud.poisoned = self.states.has(2 /* STATE_POISON */)
   hud.healthPotActive = self.states.has(100 /* STATE_HEALTHPOT */)
-  hud.potionLifePercent = stats.getBase(74 /* STAT_HPREGEN */)
+  // D2Client.dll 0x6FAD7C54 & 0x6FAD7B04: D2Common#10973 reads TOTAL stat 74/26 (including state modifiers).
+  hud.potionLifePercent = stats.get(74 /* STAT_HPREGEN */)
   hud.manaPotActive = self.states.has(106 /* STATE_MANAPOT */)
-  hud.potionManaPercent = stats.getBase(26 /* STAT_MANARECOVERY */)
+  hud.potionManaPercent = stats.get(26 /* STAT_MANARECOVERY */)
   ;(hud as any).isDead = model.world.isDead
   ;(hud.worldPanels as any).isDead = model.world.isDead
   hud.syncPublishedState()
@@ -517,10 +521,29 @@ export function applyQuestEventToPlayerQuestsImpl(
 }
 
 export function syncFromWorldImpl(model: any, hud: HudManager): void {
-  // S2C 0x62 InteractionStop unitType 2/4/6 (D2Client.dll 0x6faf941a -> 0x6fb6e350(1, 0)):
-  // close all cancelable HUD panels (table 0x6fb809d8, leaving automap 0x0A untouched).
-  // Detach server-backed panel markers first so HudManager.closeAllPanels() hides them
-  // silently without emitting duplicate C2S cancel commands for an ended interaction.
+  // D2Client.dll 0x6FB73540 (`InitUI`, tail-called by S2C 0x01 GameFlags handler `0x6FB5FA90`):
+  // consume `world.gameFlagsInitUiSeq` on every game join to reset HUD panels, help overlay,
+  // miniPanel, vital smoothers, reopen guard, and reload persisted Show HP/MP Text flags.
+  const initUiSeq = Number(model.world.gameFlagsInitUiSeq ?? 0)
+  const lastInitUiSeq = Number(model.lastConsumedGameFlagsInitUiSeq ?? 0)
+  if (initUiSeq === 0 && lastInitUiSeq !== 0) {
+    model.lastConsumedGameFlagsInitUiSeq = 0
+  } else if (initUiSeq > 0 && initUiSeq !== lastInitUiSeq) {
+    model.lastConsumedGameFlagsInitUiSeq = initUiSeq
+    if (Array.isArray(model._pendingBeltUseByCol)) {
+      model._pendingBeltUseByCol.fill(null)
+    }
+    if (model.lastItemGrantedSkills instanceof Set) {
+      model.lastItemGrantedSkills.clear()
+    }
+    hud.resetForInitUi?.()
+  }
+
+  // S2C 0x62 InteractionStop unitType 2/4/6 (D2Client.dll 0x6faf941a -> push 0; push 1; call 0x6fb6e350):
+  // __stdcall CloseCancelableUI(bCloseAutomap=1, bSetUiArg=0) closes all cancelable HUD panels
+  // (table 0x6fb809d8: Help 0x21, ShowItems 0x0d, Chat 0x05, side panels, NPC menus) AND Automap (0x0a).
+  // Detach server-backed panel markers first so HudManager.closeAllPanels({ closeAutomap: true }) hides
+  // them silently without emitting duplicate C2S cancel commands for an ended interaction.
   if (model.world.consumePendingCloseCancelablePanels?.()) {
     model.escapeMenuOpen = false
     model.activeWaypointUnitId = null
@@ -531,6 +554,7 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     model.prevNpc = model.world.npcInteraction
     model.playedAutoQuestStringIds?.clear?.()
     const prevLeft = hud.leftPanel as string
+    const prevRight = hud.rightPanel as string
     hud.worldPanels.cancelCloseButton()
     if (prevLeft === 'vendor') {
       hud.worldPanels.clearVendorShop()
@@ -550,13 +574,22 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     ) {
       hud.leftPanel = 'none'
     }
-    // D2Client.dll 0x6fb809d8[0x0d] === 1 (help overlay is cancelable; automap 0x0a stays untouched).
+    // D2Client.dll 0x6fb6e38d..0x6fb6e3d5: reset hover/grid slot state if Stash (0x19) or Inventory (0x01) was open
+    if (prevLeft === 'stash' || prevRight === 'inv') {
+      hud.inventory.resetHoverAndGridState113c()
+      hud.worldPanels.resetContainerHoverState113c()
+    }
+    // D2Client.dll 0x6fb809d8[0x21] === 1 (Help overlay), [0x0d] === 1 (ShowItems), [0x05] === 1 (Chat),
+    // and arg1 bCloseAutomap === 1 closes Automap (0x0a).
     hud.helpOverlayOpen = false
     hud.worldPanels.npcMenu = null
     hud.worldPanels.closeNpcSpeech()
     hud.worldPanels.npcSpeech = null
     ;(hud.worldPanels as any).activeNpcId = null
-    hud.closeAllPanels()
+    model.closeAutomap?.()
+    // D2Client.dll 0x6FAF941A -> CloseCancelableUI(bCloseAutomap=1, bSetUiArg=0):
+    // model.closeAutomap() already closed Automap (0x0A) once; close remaining panels with setUiArg=false.
+    hud.closeAllPanels({ closeAutomap: false, setUiArg: false })
   }
 
   const self = model.world.self
@@ -592,13 +625,14 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     hud.hotkeys.currentMana = hud.mana
   }
   hud.maxStamina = self.maxStamina
-  hud.stamina = Math.max(0, Math.min(self.maxStamina, self.stamina))
+  hud.stamina = Math.max(0, self.stamina)
   hud.isStaminaBlue = Boolean(self.states.has(136) || self.states.has(180))
+  hud.isStaminaShrine = Boolean(self.states.has(136))
   hud.poisoned = self.states.has(2 /* STATE_POISON */)
   hud.healthPotActive = self.states.has(100 /* STATE_HEALTHPOT */)
-  hud.potionLifePercent = stats.getBase(74 /* STAT_HPREGEN */)
+  hud.potionLifePercent = stats.get(74 /* STAT_HPREGEN */)
   hud.manaPotActive = self.states.has(106 /* STATE_MANAPOT */)
-  hud.potionManaPercent = stats.getBase(26 /* STAT_MANARECOVERY */)
+  hud.potionManaPercent = stats.get(26 /* STAT_MANARECOVERY */)
 
   // 2. Gold (stat 14 inventory gold, stat 15 stash gold).
   hud.inventory.gold = stats.get(D2StatId.Gold)
@@ -1252,7 +1286,9 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
         flatPhysMin = flatMin
         flatPhysMax = flatMax
         skillPhysical256 = { min: flatMin << 8, max: flatMax << 8 }
-        if (skillId === 257 || skillId === 266) {
+        // D2Client.dll 0x6FAE5167 (`descdam[24]` #266 Blade Fury): uses `Skills.txt SrcDam` (96)
+        // unmodified even for 2-handed weapons (no 2H halving on client LCS; only #257 halves).
+        if (skillId === 257) {
           const rArm = buildArm(4)
           const lArm = buildArm(5)
           const mainWep = rArm?.weapon ?? lArm?.weapon
@@ -1323,14 +1359,21 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
                 ? playerAgg.flatSum(elemStatId, 0, ['item', 'charm', 'state'])
                 : 0
             const totalElemPct = masteryBonusPct + equipSpellDamagePct
-            skillElemMin =
-              dmg.withSynergyMin256 !== undefined
-                ? Math.floor((dmg.withSynergyMin256 + Math.trunc((dmg.withSynergyMin256 * totalElemPct) / 100)) / 256)
-                : Math.floor((dmg.withSynergyMin * (100 + totalElemPct)) / 100)
-            skillElemMax =
-              dmg.withSynergyMax256 !== undefined
-                ? Math.floor((dmg.withSynergyMax256 + Math.trunc((dmg.withSynergyMax256 * totalElemPct) / 100)) / 256)
-                : Math.floor((dmg.withSynergyMax * (100 + totalElemPct)) / 100)
+            if (dmg.withSynergyMin256 !== undefined && dmg.withSynergyMax256 !== undefined) {
+              const postMin256 = dmg.withSynergyMin256 + Math.trunc((dmg.withSynergyMin256 * totalElemPct) / 100)
+              const postMax256 = dmg.withSynergyMax256 + Math.trunc((dmg.withSynergyMax256 * totalElemPct) / 100)
+              if (dmg.streamFramesFactor !== undefined) {
+                const div = dmg.streamDivisor ?? 1
+                skillElemMin = Math.trunc((postMin256 * dmg.streamFramesFactor) / div) >> 8
+                skillElemMax = Math.trunc((postMax256 * dmg.streamFramesFactor) / div) >> 8
+              } else {
+                skillElemMin = Math.floor(postMin256 / 256)
+                skillElemMax = Math.floor(postMax256 / 256)
+              }
+            } else {
+              skillElemMin = Math.floor((dmg.withSynergyMin * (100 + totalElemPct)) / 100)
+              skillElemMax = Math.floor((dmg.withSynergyMax * (100 + totalElemPct)) / 100)
+            }
             skillElemType = def.eType
             skillElemBreakdown = {
               spellType: dmg.type,
@@ -1421,17 +1464,31 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
               }
             }
             const totalSpellPct = masteryBonusPct + equipSpellDamagePct
-            const afterMasteryMin =
-              dmg.withSynergyMin256 !== undefined
-                ? Math.floor((dmg.withSynergyMin256 + Math.trunc((dmg.withSynergyMin256 * totalSpellPct) / 100)) / 256)
-                : Math.floor((dmg.withSynergyMin * (100 + totalSpellPct)) / 100)
-            const afterMasteryMax =
-              dmg.withSynergyMax256 !== undefined
-                ? Math.floor((dmg.withSynergyMax256 + Math.trunc((dmg.withSynergyMax256 * totalSpellPct) / 100)) / 256)
-                : Math.floor((dmg.withSynergyMax * (100 + totalSpellPct)) / 100)
+            let afterMasteryMin: number
+            let afterMasteryMax: number
+            if (dmg.withSynergyMin256 !== undefined && dmg.withSynergyMax256 !== undefined) {
+              // D2Client.dll 0x6FAE07B0 (`descdam[8]`): mastery + equip %elem stay in 256ths BEFORE
+              // multiplying by `(ddamCalc1 || 1) * 25 / (ddamCalc2 || 1)` and shifting `>> 8`.
+              const postMin256 = dmg.withSynergyMin256 + Math.trunc((dmg.withSynergyMin256 * totalSpellPct) / 100)
+              const postMax256 = dmg.withSynergyMax256 + Math.trunc((dmg.withSynergyMax256 * totalSpellPct) / 100)
+              if (dmg.streamFramesFactor !== undefined) {
+                const div = dmg.streamDivisor ?? 1
+                afterMasteryMin = Math.trunc((postMin256 * dmg.streamFramesFactor) / div) >> 8
+                afterMasteryMax = Math.trunc((postMax256 * dmg.streamFramesFactor) / div) >> 8
+              } else {
+                afterMasteryMin = Math.floor(postMin256 / 256)
+                afterMasteryMax = Math.floor(postMax256 / 256)
+              }
+            } else {
+              afterMasteryMin = Math.floor((dmg.withSynergyMin * (100 + totalSpellPct)) / 100)
+              afterMasteryMax = Math.floor((dmg.withSynergyMax * (100 + totalSpellPct)) / 100)
+            }
             const finalMin = Math.floor((afterMasteryMin * (100 + auraBonusPct)) / 100)
             const finalMax = Math.floor((afterMasteryMax * (100 + auraBonusPct)) / 100)
             spellDamage = { min: finalMin, max: finalMax }
+            if (def.eType && def.eType !== '') {
+              skillElemType = def.eType
+            }
             spellBreakdown = {
               spellType: dmg.type,
               baseMin: dmg.baseMin,
@@ -1646,6 +1703,7 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
         }
       },
       hasStateColorFlag: (flag: any) => selfColorFlags.has(flag),
+      hasState: (stateId: number) => self.states.has(stateId),
       leftSkill: buildSkill(self.leftSkill),
       rightSkill: buildSkill(self.rightSkill),
     }
@@ -1966,18 +2024,26 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
       : null
 
   // 1.13c Equipment Charged Skills (`stat 204` / `Properties.txt` `charged`, `D2Client.dll` `0x6FAC8D31` / `0x6FAEE7F0`):
-  // Player stat-giving body locations are 1..10 (`ItemMode.cpp:1981, 1996`); 11/12 (inactive weapon-swap set) never grant charged skills.
+  // Player stat-giving body locations are 1..10; 11/12 (inactive weapon-swap set) never grant charged skills.
+  // Per `D2Client.dll 0x6FAEE7F0`, 0-charge equipped item skills remain on the skill list and render
+  // red-tinted in Speedbar Row 4 (`0x6FAEDA60`), while `depletedChargedSkillIds` tracks 0-charge skills.
   const activeChargedBySkill = new Map<number, DecodedChargedSkillEntry>()
+  const depletedChargedBySkill = new Map<number, DecodedChargedSkillEntry>()
   const depletedChargedSkillIds = new Set<number>()
   const collectChargedFromItem = (item: ItemData): void => {
     for (const cs of extractItemChargedSkills113c(item)) {
       if (cs.charges <= 0) {
         if (!activeChargedBySkill.has(cs.skillId)) {
           depletedChargedSkillIds.add(cs.skillId)
+          const prevDep = depletedChargedBySkill.get(cs.skillId)
+          if (!prevDep || cs.level > prevDep.level) {
+            depletedChargedBySkill.set(cs.skillId, cs)
+          }
         }
         continue
       }
       depletedChargedSkillIds.delete(cs.skillId)
+      depletedChargedBySkill.delete(cs.skillId)
       const prev = activeChargedBySkill.get(cs.skillId)
       if (!prev || cs.level > prev.level || (cs.level === prev.level && cs.charges > prev.charges)) {
         activeChargedBySkill.set(cs.skillId, cs)
@@ -2027,26 +2093,37 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
   }
   model.lastEquipmentChargedSkills = nextEquipmentChargedSkills
 
+  const prevItemGrantedSkills: Set<number> =
+    model.lastItemGrantedSkills instanceof Set
+      ? new Set(model.lastItemGrantedSkills)
+      : new Set<number>()
+  const nextItemGrantedSkills = new Set<number>()
   const mergedSkillEntries = new Map<number, { level: number; baseLevel?: number; bonus?: number }>()
   for (const [skillId, sl] of self.skillEntries.entries()) {
     mergedSkillEntries.set(skillId, sl)
   }
   if (preaggSkillBonuses && classCode) {
     for (const [oskillId, val] of preaggSkillBonuses.oskills.entries()) {
-      if (val > 0 && !mergedSkillEntries.has(oskillId) && SKILLS_BY_ID[oskillId]) {
-        mergedSkillEntries.set(oskillId, { level: 0, baseLevel: 0, bonus: 0 })
+      if (val > 0 && SKILLS_BY_ID[oskillId]) {
+        nextItemGrantedSkills.add(oskillId)
+        if (!mergedSkillEntries.has(oskillId)) {
+          mergedSkillEntries.set(oskillId, { level: 0, baseLevel: 0, bonus: 0 })
+        }
       }
     }
     for (const [singleId, val] of preaggSkillBonuses.singleSkills.entries()) {
-      if (
-        val > 0 &&
-        !mergedSkillEntries.has(singleId) &&
-        SKILLS_BY_ID[singleId]?.classCode === classCode
-      ) {
-        mergedSkillEntries.set(singleId, { level: 0, baseLevel: 0, bonus: 0 })
+      if (val > 0 && SKILLS_BY_ID[singleId]?.classCode === classCode) {
+        nextItemGrantedSkills.add(singleId)
+        if (!mergedSkillEntries.has(singleId)) {
+          mergedSkillEntries.set(singleId, { level: 0, baseLevel: 0, bonus: 0 })
+        }
       }
     }
   }
+  for (const [scrollSkillId, qty] of scrollCounts.entries()) {
+    if (qty > 0) nextItemGrantedSkills.add(scrollSkillId)
+  }
+  model.lastItemGrantedSkills = nextItemGrantedSkills
 
   // Enhancement row (display only): equipment-granted non-class passives (oskill, stat 97) and item auras
   // (stat 151) that the 1.13c Speedbar never lists. See `GrantedSkillEntry` in ui/hotkeys.ts.
@@ -2175,10 +2252,14 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
   }
 
   // 1.13c keeps an item's charged skill as its own `D2SkillStrc` node (`dwOwnerGUID` = item GUID), separate from
-  // the player's learned skill of the same id. The Speedbar shows both icons, and hotkeys bind `(skillId, owner)`;
-  // never fold the item GUID / charges into the native entry (issue #289).
-  for (const cs of activeChargedBySkill.values()) {
-    if (cs.charges <= 0 || isPassiveSkill(cs.skillId)) continue
+  // the player's learned skill of the same id. Per `D2Client.dll 0x6FAEE7F0`, ALL equipped charged skills
+  // (including 0-charge depleted items, which `0x6FAEDA60` tints red) render in Speedbar Row 4.
+  const allEquippedChargedEntries: DecodedChargedSkillEntry[] = [
+    ...activeChargedBySkill.values(),
+    ...depletedChargedBySkill.values(),
+  ]
+  for (const cs of allEquippedChargedEntries) {
+    if (isPassiveSkill(cs.skillId)) continue
     const tableMeta = getSkillTableMeta(cs.skillId)
     if (tableMeta && tableMeta.listRow < 0) continue
     const weaponUsable = canUseSkillWithWeapon(cs.skillId, weaponState, self.states)
@@ -2285,18 +2366,36 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     }
   }
 
+  // D2Client.dll 0x6FAD8CFC..0x6FAD8D98 (`DrawSkillIcons`): any active hand whose skill level drops to <= 0
+  // (including unequipped/weapon-swapped oskills stat 97, staffmods stat 107, and exhausted scroll skills 217..220)
+  // must reset to `SKILL_ATTACK (0)` with owner `0xFFFFFFFF`.
+  const isScrollSkillId = (skillId: number): boolean =>
+    skillId === 217 || skillId === 218 || skillId === 219 || skillId === 220
   const isTrackedSkillForAvailability = (skillId: number): boolean =>
     mergedSkillEntries.has(skillId) ||
     prevEquipmentChargedSkills.has(skillId) ||
+    prevItemGrantedSkills.has(skillId) ||
+    isScrollSkillId(skillId) ||
     depletedChargedSkillIds.has(skillId) ||
     activeChargedBySkill.has(skillId)
   const hasTrackedSkills =
     mergedSkillEntries.size > 0 ||
     prevEquipmentChargedSkills.size > 0 ||
+    prevItemGrantedSkills.size > 0 ||
+    scrollCounts.size > 0 ||
     depletedChargedSkillIds.size > 0 ||
-    activeChargedBySkill.size > 0
+    activeChargedBySkill.size > 0 ||
+    isScrollSkillId(self.leftSkill) ||
+    isScrollSkillId(self.rightSkill)
+  // Only positive-charge / native skills count as active selectable IDs for hand availability
+  // (0-charge equipped skills stay visible red-tinted in Speedbar Row 4 per 0x6FAEE7F0,
+  // but a hand pointing at a depleted charged skill still resets to Attack or native fallback).
   const availableIds = hasTrackedSkills
-    ? new Set<number>(hud.hotkeys.availableSkills.map((s) => s.skillId))
+    ? new Set<number>(
+        hud.hotkeys.availableSkills
+          .filter((s) => !(s.isItemSkill && s.charges !== undefined && s.charges <= 0))
+          .map((s) => s.skillId),
+      )
     : null
   // Only prune hotkey slots when an explicitly tracked learned skill was zeroed out (e.g. Akara respec),
   // NEVER when an off-swap oskill or temporarily depleted charged-item skill is absent (`0x6FAED5B0`).
@@ -2304,6 +2403,8 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     mergedSkillEntries.has(skillId) &&
     !activeChargedBySkill.has(skillId) &&
     !prevEquipmentChargedSkills.has(skillId) &&
+    !prevItemGrantedSkills.has(skillId) &&
+    !nextItemGrantedSkills.has(skillId) &&
     !depletedChargedSkillIds.has(skillId)
   if (availableIds && model.world.skillHotkeys.size > 0) {
     for (const [slot, binding] of model.world.skillHotkeys.entries()) {
@@ -2572,6 +2673,20 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
       }
       hud.belt.grid[row]![col] = pot
     }
+    if (Array.isArray(model._pendingBeltUseByCol)) {
+      const nowMs = typeof model.now === 'function' ? model.now() : performance.now()
+      for (let c = 0; c < BELT_COLS; c++) {
+        const entry = model._pendingBeltUseByCol[c]
+        if (entry !== null && entry !== undefined) {
+          const pendingId = typeof entry === 'number' ? entry : entry.itemId
+          const expired = typeof entry === 'object' && nowMs >= entry.expiresAtMs
+          const curBottom = model.world.containers.beltBySlot?.get(c)
+          if (expired || !curBottom || curBottom.id !== pendingId) {
+            model._pendingBeltUseByCol[c] = null
+          }
+        }
+      }
+    }
 
     const cursorItem = model.world.containers.cursor
     if (
@@ -2612,8 +2727,13 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     hud.resetVitalSmoothers?.()
     model.resetTrackedMonsters?.()
   }
-  if (model.automap) {
-    hud.automapOpen = model.automap.getMode() !== 'off'
+  // D2Client.dll 0x6FB6E350: `hud.automapOpen` tracks Automap overlay visibility (`UI 0x0A` / `minimap.visible`),
+  // NEVER the `automap-reveal` plugin mode (`automap.getMode()`).
+  if (
+    typeof model.getAutomapVisible === 'function' &&
+    !(model.automap as { hasPendingVisibilityCommand?: () => boolean } | null)?.hasPendingVisibilityCommand?.()
+  ) {
+    hud.automapOpen = model.getAutomapVisible()
   }
   hud.syncBeltHotkeyLabels?.()
   if (model.world.isDead) {
@@ -2931,9 +3051,14 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     ;(hud.worldPanels as any).merc = null
   }
   if (!model.world.merc || Boolean((hud as any).merc?.isDead)) {
+    hud.mercPortraitIconOpen113c = false
     if ((hud.leftPanel as string) === 'merc') {
       hud.leftPanel = 'none'
     }
+  } else if (hud.worldPanels.gameExpansion === false) {
+    hud.mercPortraitIconOpen113c = false
+  } else {
+    hud.mercPortraitIconOpen113c = true
   }
 
   // 5c2. Summoned Minions (PetType.txt & Hireables.cpp)

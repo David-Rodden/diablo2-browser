@@ -97,6 +97,8 @@ export function scaleSoundEnvironEaxPreset113c(
 
 export interface WeatherAudioStateInput113c {
   readonly raining?: boolean | undefined
+  readonly snow?: boolean | undefined
+  readonly snowing?: boolean | undefined
   readonly rainVolume?: number | undefined
   readonly rainIntensity?: number | undefined
 }
@@ -105,6 +107,7 @@ export interface SoundEnvironTickOptions113c {
   readonly levelId?: number | undefined
   readonly tod?: number | undefined
   readonly raining?: boolean | undefined
+  readonly snow?: boolean | undefined
   readonly rainVolume?: number | undefined
 }
 
@@ -147,10 +150,13 @@ export function periodOfDayToSoundEnvironTod113c(cycleIndex: number): number {
 }
 
 /**
- * D2Client.dll 0x6faffa28 -> 0x6fb30450 -> D2Common.#10215: returns true when `Levels.txt` `Rain`
- * is non-zero for `levelId` (1..136).
+ * D2Client.dll 0x6faffa28 -> 0x6fb30450 (`Weather_IsRainingForAudio`) -> D2Common.#10215:
+ * First checks `gbSnow` (`[0x6fbcbf78]`): if non-zero (`snowing === true`), returns `false`
+ * immediately so Act V snowstorms never play `scene_rain` (SFX 64). Only when not snowing
+ * does it check `Levels.txt` `Rain` for `levelId` (1..136).
  */
-export function isLevelRainable113c(levelId: number): boolean {
+export function isLevelRainable113c(levelId: number, snowing = false): boolean {
+  if (snowing) return false
   if (!Number.isInteger(levelId) || levelId < 1 || levelId > 136) return false
   return getLevelLighting(levelId)?.rain === true
 }
@@ -227,8 +233,8 @@ export class SoundEnviron113c {
   private lastTickValue: number | null = null
   private lastPreloadedAct = 0
 
-  // BSS [0x6fba16c0]: last applied EAX SoundEnv index (0x6fb0cf90)
-  private lastEaxEnvIdx = 0
+  // BSS [0x6fba16c0]: last applied EAX SoundEnv index (initialized to -1 per D2Client 0x6fb0cf90)
+  private lastEaxEnvIdx = -1
   private soundModeValue: 0 | 1 | 2 = 0
   private currentEaxPresetValue: SoundEnvironEaxPreset113c = scaleSoundEnvironEaxPreset113c(0)
 
@@ -243,8 +249,9 @@ export class SoundEnviron113c {
   private eventDelayTicks = 0
   private lastEventTick = 0
 
-  // BSS [0x6fbcc318], [0x6fbcc320]
+  // BSS [0x6fbcc318], [0x6fbcc320], [0x6fbcbf78] (gbSnow)
   private rainingValue = false
+  private snowingValue = false
   private targetRainVolume = 0
   private currentRainVolume = 0
   private rainHandleValue = 0
@@ -301,6 +308,10 @@ export class SoundEnviron113c {
     return this.rainingValue
   }
 
+  get snowing(): boolean {
+    return this.snowingValue
+  }
+
   get rainVolume(): number {
     return this.currentRainVolume
   }
@@ -335,7 +346,7 @@ export class SoundEnviron113c {
     this.soundModeValue = normalized
     this.records.setSoundMode?.(normalized)
     if (normalized === 2 && this.envIndexValue > 0) {
-      this.lastEaxEnvIdx = 0
+      this.lastEaxEnvIdx = -1
       this.applySoundEnvironEax113c(this.envIndexValue)
     } else if (normalized !== 2) {
       this.currentEaxPresetValue = scaleSoundEnvironEaxPreset113c(0)
@@ -408,9 +419,20 @@ export class SoundEnviron113c {
     }
   }
 
-  /** Sets weather rain state and target volume (`0..255`). */
-  setRaining(raining: boolean, targetVolume = 255): void {
-    this.rainingValue = Boolean(raining)
+  /** Sets `gbSnow` (`[0x6fbcbf78]`). When true, `Weather_IsRainingForAudio` (`0x6fb30450`) suppresses `scene_rain` (SFX 64). */
+  setSnowing(snowing: boolean): void {
+    this.snowingValue = Boolean(snowing)
+    if (this.snowingValue) {
+      this.targetRainVolume = 0
+    }
+  }
+
+  /** Sets weather rain state and target volume (`0..255`), optionally updating `gbSnow` (`[0x6fbcbf78]`). */
+  setRaining(raining: boolean, targetVolume = 255, snowing?: boolean): void {
+    if (snowing !== undefined) {
+      this.snowingValue = Boolean(snowing)
+    }
+    this.rainingValue = Boolean(raining) && !this.snowingValue
     if (!this.rainingValue) {
       this.targetRainVolume = 0
       return
@@ -422,22 +444,24 @@ export class SoundEnviron113c {
     this.targetRainVolume = clamped
   }
 
-  /** Sets weather state from a structured state object (`raining`, `rainVolume`, `rainIntensity`) or boolean. */
+  /** Sets weather state from a structured state object (`raining`, `snow`, `rainVolume`, `rainIntensity`) or boolean. */
   setWeather(state: WeatherAudioStateInput113c | boolean, targetVolume?: number): void {
     if (typeof state === 'boolean') {
       this.setRaining(state, targetVolume ?? (state ? 255 : 0))
       return
     }
-    const raining = Boolean(state?.raining)
+    const snowing = Boolean((state as { readonly snow?: boolean | undefined; readonly snowing?: boolean | undefined })?.snow ?? (state as { readonly snowing?: boolean | undefined })?.snowing)
+    this.snowingValue = snowing
+    const raining = Boolean(state?.raining) && !snowing
     if (!raining) {
-      this.setRaining(false, 0)
+      this.setRaining(false, 0, snowing)
       return
     }
     const vol =
       targetVolume ??
       state.rainVolume ??
       (state.rainIntensity !== undefined ? Math.trunc(state.rainIntensity * 255) : 255)
-    this.setRaining(true, vol)
+    this.setRaining(true, vol, snowing)
   }
 
   /** Sets weather rain from normalized intensity (`0..1` or `0..255`). */
@@ -456,7 +480,10 @@ export class SoundEnviron113c {
    * (drawn first at 0x6fb3067a) and `x = -200 + rand(400)` (drawn second at 0x6fb30690).
    */
   triggerThunder(rngOverride?: D2Rng): number {
-    if (this.levelIdValue !== 0 && !isLevelRainable113c(this.levelIdValue)) {
+    if (this.snowingValue) {
+      return 0
+    }
+    if (this.levelIdValue !== 0 && !isLevelRainable113c(this.levelIdValue, this.snowingValue)) {
       return 0
     }
     const rng = rngOverride ?? this.rng
@@ -486,6 +513,9 @@ export class SoundEnviron113c {
     } else if (opts?.tod !== undefined && opts.tod !== this.todValue) {
       this.setTimeOfDay(opts.tod)
     }
+    if (opts && 'snow' in opts && (opts as { readonly snow?: boolean | undefined }).snow !== undefined) {
+      this.setSnowing(Boolean((opts as { readonly snow?: boolean | undefined }).snow))
+    }
     if (opts?.raining !== undefined) {
       this.setRaining(opts.raining, opts.rainVolume ?? (opts.raining ? (this.targetRainVolume || 255) : 0))
     }
@@ -511,7 +541,7 @@ export class SoundEnviron113c {
     const night = isNightTimeOfDay113c(this.todValue)
     const wantAmbience = night ? envRow.nightAmbience : envRow.dayAmbience
     const wantEvent = night ? envRow.nightEvent : envRow.dayEvent
-    const rainId = isLevelRainable113c(this.levelIdValue) ? WEATHER_RAIN_SOUND_ID_113C : 0
+    const rainId = isLevelRainable113c(this.levelIdValue, this.snowingValue) ? WEATHER_RAIN_SOUND_ID_113C : 0
 
     // Prune any fading ambience handles that have already been freed by SoundRecords113c.
     if (this.fadingAmbienceHandles.length > 0) {
@@ -600,7 +630,8 @@ export class SoundEnviron113c {
     this.stopRainImmediate()
     this.levelIdValue = 0
     this.envIndexValue = 0
-    this.lastEaxEnvIdx = 0
+    this.snowingValue = false
+    this.lastEaxEnvIdx = -1
     this.currentEaxPresetValue = scaleSoundEnvironEaxPreset113c(0)
     this.records.setEaxPreset?.(null, 0)
     this.lastTickValue = null
@@ -638,12 +669,13 @@ export class SoundEnviron113c {
     this.currentRainVolume = 0
     this.levelIdValue = 0
     this.envIndexValue = 0
-    this.lastEaxEnvIdx = 0
+    this.lastEaxEnvIdx = -1
     this.currentEaxPresetValue = scaleSoundEnvironEaxPreset113c(0)
     this.records.setEaxPreset?.(null, 0)
     this.lastTickValue = null
     this.lastPreloadedAct = 0
     this.rainingValue = false
+    this.snowingValue = false
     this.targetRainVolume = 0
   }
 

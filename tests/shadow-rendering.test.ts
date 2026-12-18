@@ -470,8 +470,10 @@ describe('Shadow Layer (DT1 Type 13) Rendering & Parity', () => {
 
     it('draws perspective ground shadow before sprite body with exact Z-order vertex coordinates for all 4 living unit branches', () => {
       const ctx = makeMockCtx()
-      // worldX=200, worldY=300, anchorX=-32, anchorY=-72 -> drawX=168, drawY=228
-      const expectedQuad = computeUnitShadowQuad(168, 228, 64, 80)
+      // worldX=200, worldY=300, anchorX=-32, anchorY=-72, width=64, height=80 -> drawX=168, drawY=228
+      // D2CMP.#10072 (0x6FE22480): offsetY = anchorY + height = +8 -> halfOffY = trunc(8/2) = 4,
+      // blX = 168 + 4 = 172, brX = 236, bottomY = 300 + 4 = 304, shadowHeight = 80 >>> 1 = 40.
+      const expectedQuad = computeUnitShadowQuad(168, 228, 64, 80, 300)
       const expectedVertices = [
         expectedQuad.x0,
         expectedQuad.y0,
@@ -489,8 +491,8 @@ describe('Shadow Layer (DT1 Type 13) Rendering & Parity', () => {
       expect(m1.callOrder).toEqual(['drawQuad', 'draw'])
       const shadowCall1 = m1.drawQuadCalls[0]!
       expect(shadowCall1.slice(1, 9)).toEqual(expectedVertices)
-      expect(shadowCall1[5]).toBe(168) // x2 = blX = drawX
-      expect(shadowCall1[7]).toBe(232) // x3 = brX = drawX + width
+      expect(shadowCall1[5]).toBe(172) // x2 = blX = drawX + trunc(offsetY / 2)
+      expect(shadowCall1[7]).toBe(236) // x3 = brX = blX + width
       expect(shadowCall1[9]).toEqual({
         atlas: sampleAtlas,
         tint: SHADOW_TINT,

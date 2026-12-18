@@ -252,8 +252,12 @@ export interface LightEmitterInput {
   readonly red: number
   readonly green: number
   readonly blue: number
-  /** Missiles.txt Flicker (0x6fb60df0): once `r >> 3 >= radius`, target = radius + RAND(seed, flicker) per update. */
+  /** Missiles.txt Flicker (0x6fb60df0): once `r >> 3 >= radius`, target = radius + RAND(seed, flicker) every 4th frame. */
   readonly flicker?: number | undefined
+  /** Missile integer animation frame (`nGfxCurrentFrame >> 8`, 0x6fb60e21 `test ah, 3`): re-roll only when `(flickerFrame & 3) === 0`. */
+  readonly flickerFrame?: number | undefined
+  /** Unit 64-bit RNG seed (`unit+0x20`, 0x6fb60e49) mutated by 0x6fab1380 on flicker re-rolls. */
+  readonly seed?: D2Seed | undefined
   /** Kill instead of Free when the emitter disappears (missile end, 0x6fb616c9 / 0x6fb6177b). */
   readonly fadeOnRemove?: boolean | undefined
   /** Created only at Light Quality 2 (missile units, 0x6fb63647); never created later for the same key. */
@@ -682,7 +686,13 @@ function trackEmitter(st: LightingPassState, quality: LightQuality, e: LightEmit
   rec.y8 = e.y8
   if (e.lightType === 2 && rec.r !== Math.min(e.radius, LIGHT_MAX_RADIUS) * 8) st.lights.setRadius(rec, e.radius)
   const flicker = e.flicker ?? 0
-  if (flicker !== 0 && rec.r >> 3 >= e.radius) st.lights.setTargetRadius(rec, e.radius + d2Rand(t.seed, flicker))
+  if (
+    flicker !== 0 &&
+    (e.flickerFrame === undefined || (Math.floor(e.flickerFrame) & 3) === 0) &&
+    rec.r >> 3 >= e.radius
+  ) {
+    st.lights.setTargetRadius(rec, e.radius + d2Rand(e.seed ?? t.seed, flicker))
+  }
   return t
 }
 

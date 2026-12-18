@@ -37,8 +37,8 @@ const U32_MAX = 0xffffffff
 const I32_MIN = -0x80000000
 const I32_MAX = 0x7fffffff
 
-const PER_MODE_COLUMNS = ['Lit', 'FrameCnt', 'FrameDelta', 'CycleAnim', 'Start'] as const
-const SCALAR_COLUMNS = ['Name', 'Id', 'Red', 'Green', 'Blue', 'Sync', 'IsDoor', 'Lockable', 'EnvEffect', 'ClientFn', 'OperateFn', 'Parm0', 'SubClass', 'NameOffset'] as const
+const PER_MODE_COLUMNS = ['Lit', 'BlocksLight', 'FrameCnt', 'FrameDelta', 'CycleAnim', 'Start'] as const
+const SCALAR_COLUMNS = ['Name', 'Id', 'Red', 'Green', 'Blue', 'Sync', 'IsDoor', 'Orientation', 'Xoffset', 'Yoffset', 'Draw', 'DrawUnder', 'Lockable', 'EnvEffect', 'ClientFn', 'OperateFn', 'Parm0', 'SubClass', 'NameOffset'] as const
 
 /** One compiled record, as the generated module stores it. */
 export interface ObjectsTxtRow {
@@ -48,6 +48,7 @@ export interface ObjectsTxtRow {
   readonly idColumn: number
   readonly name: string
   readonly lit: readonly number[]
+  readonly blocksLight: readonly number[]
   readonly red: number
   readonly green: number
   readonly blue: number
@@ -57,6 +58,11 @@ export interface ObjectsTxtRow {
   readonly start: readonly number[]
   readonly sync: number
   readonly isDoor: number
+  readonly orientation: number
+  readonly xOffset: number
+  readonly yOffset: number
+  readonly draw: number
+  readonly drawUnder: number
   readonly lockable: number
   readonly envEffect: number
   readonly clientFn: number
@@ -133,6 +139,7 @@ export function readObjectsTxtRows(table: D2Table): ObjectsTxtRow[] {
       idColumn: intCell(table, row, 'Id', where, U32_MAX),
       name: cell(table, row, 'Name').trim(),
       lit: perMode(table, row, 'Lit', where, U8_MAX),
+      blocksLight: perMode(table, row, 'BlocksLight', where, U8_MAX),
       red: intCell(table, row, 'Red', where, U8_MAX),
       green: intCell(table, row, 'Green', where, U8_MAX),
       blue: intCell(table, row, 'Blue', where, U8_MAX),
@@ -142,6 +149,11 @@ export function readObjectsTxtRows(table: D2Table): ObjectsTxtRow[] {
       start: perMode(table, row, 'Start', where, U8_MAX),
       sync: intCell(table, row, 'Sync', where, U8_MAX),
       isDoor: intCell(table, row, 'IsDoor', where, U8_MAX),
+      orientation: intCell(table, row, 'Orientation', where, U8_MAX),
+      xOffset: signedIntCell(table, row, 'Xoffset', where, I32_MIN, I32_MAX),
+      yOffset: signedIntCell(table, row, 'Yoffset', where, I32_MIN, I32_MAX),
+      draw: intCell(table, row, 'Draw', where, U8_MAX),
+      drawUnder: intCell(table, row, 'DrawUnder', where, U8_MAX),
       lockable: intCell(table, row, 'Lockable', where, U8_MAX),
       envEffect: intCell(table, row, 'EnvEffect', where, U8_MAX),
       clientFn: intCell(table, row, 'ClientFn', where, U8_MAX),
@@ -179,6 +191,8 @@ export function renderObjectsTxt(rows: readonly ObjectsTxtRow[]): string {
     '  readonly name: string',
     '  /** Lit0..7 (record +0x110, u8). SetObjectLight 0x6fad4920 gives the object a light of Lit >> 1 sub-tiles. */',
     '  readonly lit: readonly number[]',
+    '  /** BlocksLight0..7 (record +0x118, u8): per-mode shadow/light-blocking flag read by DrawUnitShadow 0x6fb1aafb. */',
+    '  readonly blocksLight: readonly number[]',
     '  /** Red (record +0x164, u8): light colour, applied when the light is allocated */',
     '  readonly red: number',
     '  /** Green (record +0x165, u8) */',
@@ -197,6 +211,16 @@ export function renderObjectsTxt(rows: readonly ObjectsTxtRow[]): string {
     '  readonly sync: number',
     '  /** IsDoor (record +0x13A, u8) */',
     '  readonly isDoor: number',
+    '  /** Orientation (record +0x13C, u8): door axis for closed-door hover occlusion (0x6fb01230/0x6fb012e0: 1=Y, else=X) */',
+    '  readonly orientation: number',
+    '  /** Xoffset (record +0x148, i32): draw & shadow X pixel offset (0x6fb1ab0a / 0x6fb1bc85) */',
+    '  readonly xOffset: number',
+    '  /** Yoffset (record +0x14C, i32): draw & shadow Y pixel offset (0x6fb1ab10 / 0x6fb1bc8b) */',
+    '  readonly yOffset: number',
+    '  /** Draw (record +0x150, u8): object draw/shadow enable flag (0x6fb1aaf1) */',
+    '  readonly draw: number',
+    '  /** DrawUnder (record +0x1B7, u8): bit 1 = always draw under, bit 0 = draw under in mode 2 (0x6fb5619f) */',
+    '  readonly drawUnder: number',
     '  /** EnvEffect (record +0x139, u8): day/night switch, D2Client 0x6fad5280 */',
     '  readonly envEffect: number',
     '  /** ClientFn (record +0x1B4, u8): client update function index (table 0x6fba54e8) */',
@@ -219,6 +243,7 @@ export function renderObjectsTxt(rows: readonly ObjectsTxtRow[]): string {
     'function rec(',
     '  name: string,',
     '  lit: readonly number[],',
+    '  blocksLight: readonly number[],',
     '  rgb: readonly [number, number, number],',
     '  frameCnt: readonly number[],',
     '  frameDelta: readonly number[],',
@@ -226,6 +251,11 @@ export function renderObjectsTxt(rows: readonly ObjectsTxtRow[]): string {
     '  start: readonly number[],',
     '  sync: number,',
     '  isDoor: number,',
+    '  orientation: number,',
+    '  xOffset: number,',
+    '  yOffset: number,',
+    '  draw: number,',
+    '  drawUnder: number,',
     '  envEffect: number,',
     '  clientFn: number,',
     '  operateFn: number,',
@@ -236,6 +266,7 @@ export function renderObjectsTxt(rows: readonly ObjectsTxtRow[]): string {
     '  return Object.freeze({',
     '    name,',
     '    lit: Object.freeze(lit),',
+    '    blocksLight: Object.freeze(blocksLight),',
     '    red: rgb[0],',
     '    green: rgb[1],',
     '    blue: rgb[2],',
@@ -245,6 +276,11 @@ export function renderObjectsTxt(rows: readonly ObjectsTxtRow[]): string {
     '    start: Object.freeze(start),',
     '    sync,',
     '    isDoor,',
+    '    orientation,',
+    '    xOffset,',
+    '    yOffset,',
+    '    draw,',
+    '    drawUnder,',
     '    envEffect,',
     '    clientFn,',
     '    operateFn,',
@@ -260,9 +296,10 @@ export function renderObjectsTxt(rows: readonly ObjectsTxtRow[]): string {
   for (const row of rows) {
     const comment = row.idColumn === row.index ? `${String(row.index)}` : `${String(row.index)} (Id column ${String(row.idColumn)})`
     lines.push(
-      `  rec(${quote(row.name)}, ${list(row.lit)}, [${String(row.red)}, ${String(row.green)}, ${String(row.blue)}], ` +
+      `  rec(${quote(row.name)}, ${list(row.lit)}, ${list(row.blocksLight)}, [${String(row.red)}, ${String(row.green)}, ${String(row.blue)}], ` +
         `${list(row.frameCnt)}, ${list(row.frameDelta)}, ${list(row.cycleAnim)}, ${list(row.start)}, ` +
-        `${String(row.sync)}, ${String(row.isDoor)}, ${String(row.envEffect)}, ${String(row.clientFn)}, ${String(row.operateFn)}, ${String(row.parm0)}, ${String(row.subClass)}, ${String(row.nameOffset)}), // ${comment}`,
+        `${String(row.sync)}, ${String(row.isDoor)}, ${String(row.orientation)}, ${String(row.xOffset)}, ${String(row.yOffset)}, ${String(row.draw)}, ${String(row.drawUnder)}, ` +
+        `${String(row.envEffect)}, ${String(row.clientFn)}, ${String(row.operateFn)}, ${String(row.parm0)}, ${String(row.subClass)}, ${String(row.nameOffset)}), // ${comment}`,
     )
   }
   lines.push(

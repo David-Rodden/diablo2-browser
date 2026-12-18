@@ -211,14 +211,6 @@
       "file": "src/client/ui/character-sheet.ts",
       "enclosingSymbol": "CharacterSheetPanel",
       "category": "PROTOTYPE_TAMPER",
-      "sha256": "8353059f61634f6745a5d946e9a2f62b17530b6b70d37ddb72fbf328e4a2beb1",
-      "statement": "const arParts = arTemplate.replace('%s', '').trim().split('\\n').filter(Boolean)",
-      "why": "Pre-existing primitive coercion callback (.map/.filter/.every with Number/String/Boolean) on a non-literal array receiver; content-pinned to prevent custom-object builtin leaks."
-    },
-    {
-      "file": "src/client/ui/character-sheet.ts",
-      "enclosingSymbol": "CharacterSheetPanel",
-      "category": "PROTOTYPE_TAMPER",
       "sha256": "9774e80c75ba78904648314a9357fbe272300c3da6d9d8d938a632ddafb58725",
       "statement": "return raw.split(/\\r?\\n/).filter(Boolean)",
       "count": 2,
@@ -1004,14 +996,6 @@
       "why": "Standalone browser verification/benchmark CLI launches Vite dev server; never imported by other modules."
     },
     {
-      "file": "tools/drlg-diff.ts",
-      "enclosingSymbol": "parseArgs",
-      "category": "PROTOTYPE_TAMPER",
-      "sha256": "d754b3d3e4bfc449b0b9e0efd956f81f368596742d68f4c062efde104367d3f7",
-      "statement": "args.seeds.push(...next().split(',').filter(Boolean).map(s => Number(s) >>> 0))",
-      "why": "Pre-existing primitive coercion callback (.map/.filter/.every with Number/String/Boolean) on a non-literal array receiver; content-pinned to prevent custom-object builtin leaks."
-    },
-    {
       "file": "tools/oracle/diff.ts",
       "enclosingSymbol": "main",
       "category": "PROTOTYPE_TAMPER",
@@ -1088,14 +1072,6 @@
         "tools/verify-speedbar-granted-row-browser.ts"
       ],
       "why": "Headless CDP browser verification harness launches Vite dev server; strictly isolated to its eight existing browser verification scripts."
-    },
-    {
-      "file": "tools/render-drlg-compare.ts",
-      "enclosingSymbol": "parseLevelsSpec",
-      "category": "PROTOTYPE_TAMPER",
-      "sha256": "c41c49c4d3ac6168cc57331ee0b34e977b40a0e182ba6255794b171671c3958f",
-      "statement": "for (const part of spec.split(',').map(s => s.trim()).filter(Boolean)) { const range = /^(\\d+)-(\\d+)$/.exec(part) if (range !== null) { const lo = Number(ran...",
-      "why": "Pre-existing primitive coercion callback (.map/.filter/.every with Number/String/Boolean) on a non-literal array receiver; content-pinned to prevent custom-object builtin leaks."
     },
     {
       "file": "tools/verify-automap.ts",

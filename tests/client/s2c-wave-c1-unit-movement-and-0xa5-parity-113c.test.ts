@@ -740,12 +740,18 @@ describe('S2C Wave C1 L2/L3 client parity (v1.13c D2Client.dll)', () => {
       expect(self.states.has(54)).toBe(true)
       expect(self.castState?.skillId).toBe(107)
 
-      // srvdofunc 0x43: Charge (#107) -> usedSkillFlags bit 1 set (when bit 0 set), clears state 54 & 18
+      // srvdofunc 0x43: Charge (#107) -> 0x6FADB4C0 sets usedSkillFlags bit 1 (when bit 0 set), clears state 54 & 18,
+      // and preserves castState so CltDo[37] (0x6FADB6E0) executes handleChargeStopped() on tick.
       self.usedSkillFlags = 0x01
       world.apply(decodeD2gsS2cPacket(new Uint8Array([0xa5, 0, ...u32(1), ...u16(107)])))
       expect(self.usedSkillFlags).toBe(0x03)
       expect(self.states.has(54)).toBe(false)
       expect(self.states.has(18)).toBe(false)
+      expect(self.castState?.skillId).toBe(107)
+      // Stepping ticks runs CltDo[37] handleChargeStopped(): clears usedSkillFlags, truncates SQ, and finishes castState.
+      world.tick(40, 40)
+      expect(self.usedSkillFlags).toBe(0)
+      world.tick(40, 80)
       expect(self.castState).toBeUndefined()
 
       // srvdofunc 0x43: SerpentCharge (#352) on monster -> also clears state 54 & 18 + sets bit 1

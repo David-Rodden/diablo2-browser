@@ -42,7 +42,12 @@ export function computeStaminaBarVisual113c(
   isStaminaBlue = false,
   barWidth = 102,
   displayStamina = stamina,
+  isStaminaShrine: boolean = isStaminaBlue,
 ): { width: number; color: string; tooltipCur: number; tooltipMax: number; tooltipColor: D2ColorCode } {
+  // D2Client.dll 0x6FAD7920..0x6FAD795A:
+  // - Bar blue when `displayStamina > maxStamina + 5` (fixed-point 256x when called from draw()) OR state mask 0x18 (136|180).
+  // - Red override (`0x6FAD793C..0x6FAD7958`) ALWAYS applies when `effectiveMax <= 0` or `width < 25`, even if `isBlueDraw` was set!
+  // - Tooltip (`0x6FAD79C1..0x6FAD79D8`) tests ONLY `STATE_SHRINE_STAMINA (0x88 = 136)` (`isStaminaShrine`) or `cur > max`, NOT stamina potion (180).
   const isBlueDraw = Boolean(isStaminaBlue) || displayStamina > maxStamina + 5
   const effectiveMax = isBlueDraw ? displayStamina : maxStamina
   let width = 0
@@ -50,12 +55,12 @@ export function computeStaminaBarVisual113c(
     width = Math.min(barWidth, Math.max(0, Math.trunc((displayStamina * barWidth) / effectiveMax)))
   }
   let color = isBlueDraw ? STAMINA_BAR_COLOR_BLUE : STAMINA_BAR_COLOR_YELLOW
-  if (!isBlueDraw && (effectiveMax <= 0 || width < STAMINA_BAR_LOW_WIDTH_THRESHOLD)) {
+  if (effectiveMax <= 0 || width < STAMINA_BAR_LOW_WIDTH_THRESHOLD) {
     color = STAMINA_BAR_COLOR_RED
   }
-  const curInt = Math.floor(stamina)
-  const maxInt = Math.floor(maxStamina)
-  const isBlueTip = Boolean(isStaminaBlue) || curInt > maxInt
+  const curInt = Math.trunc(stamina)
+  const maxInt = Math.trunc(maxStamina)
+  const isBlueTip = Boolean(isStaminaShrine) || curInt > maxInt
   return {
     width,
     color,
@@ -116,7 +121,10 @@ export interface ControlBarState {
   readonly isRunning: boolean
   readonly unspentStatPoints: number
   readonly unspentSkillPoints: number
+  /** Bar blue state mask `0x18`: `STATE_SHRINE_STAMINA (136)` OR `STATE_STAMINAPOT (180)` (`0x6FAD7927`). */
   readonly isStaminaBlue?: boolean
+  /** Tooltip blue state `0x88`: `STATE_SHRINE_STAMINA (136)` ONLY (`0x6FAD79C7`). */
+  readonly isStaminaShrine?: boolean
   readonly frame?: number
 }
 
@@ -442,6 +450,7 @@ export class ControlBarHud {
     }
 
     // 2. Experience Bar (`D2Client.dll 0x6FAD6970`: two 1-px white lines at y = H - 38..H - 37, hidden at max level)
+    // D2Client.dll 0x6FAD6AF3..0x6FAD6B0E: D2gfx#10010(esi, edi, esi + fill, edi) draws inclusive endpoints -> `expFill + 1` px wide.
     const expFill = computeExpBarFill113c(
       state.xp,
       state.currentLevelXp,
@@ -451,9 +460,10 @@ export class ControlBarHud {
       expBounds.width,
     )
     if (expFill > 0) {
+      const expDrawW = expFill + 1
       ctx.fillStyle = EXP_BAR_COLOR
-      ctx.fillRect(expBounds.x, expBounds.y, expFill, 1)
-      ctx.fillRect(expBounds.x, expBounds.y + 1, expFill, 1)
+      ctx.fillRect(expBounds.x, expBounds.y, expDrawW, 1)
+      ctx.fillRect(expBounds.x, expBounds.y + 1, expDrawW, 1)
     }
 
     // 3. Stamina Bar (`D2Client.dll 0x6FAD78B0`: translucent fill over recessed panel art, red when w < 25)
@@ -464,12 +474,15 @@ export class ControlBarHud {
       state.frame !== undefined
         ? this.smoother.sample(10, stamFixed, maxStamFixed, state.frame)
         : stamFixed
+    const staminaShrineFlag =
+      state.isStaminaShrine !== undefined ? Boolean(state.isStaminaShrine) : Boolean(state.isStaminaBlue)
     const stamVisual = computeStaminaBarVisual113c(
       stamFixed,
       maxStamFixed,
       Boolean(state.isStaminaBlue),
       stamBounds.width,
       displayStaminaFixed,
+      staminaShrineFlag,
     )
     if (stamVisual.width > 0) {
       const prevAlpha = ctx.globalAlpha
@@ -548,28 +561,40 @@ export class ControlBarHud {
 
     // 8. Hover Tooltip over Experience / Stamina / Mini-panel buttons
     const isEn = this.lang === 'ENG'
+    const screenW = this.is640 ? 640 : 800
+    const screenH = this.is640 ? 480 : 600
     const tipY = this.is640 ? 398 : 518
     const miniTipY = this.is640 ? 382 : 502
     const miniBounds = this.currentMiniPanelBounds
     const miniTipCx = miniBounds.x + Math.round(miniBounds.width / 2)
     if (this.hoveredElement === 'exp') {
+      // D2Client.dll 0x6FAD6A50..0x6FAD6A8F: borderless Font16 white centered at `(W/2 - 0x92, H - 0x33)` (`D2Win#10085`).
       const tmpl = resolveTblKey('panelexp', this.lang) ?? (isEn ? 'Experience: %u / %u' : '經驗： %u / %u')
       const text = tmpl
         .replace(/%[du]/, String(state.xp))
         .replace(/%[du]/, String(state.nextLevelXp))
-      this.drawMiniTooltip(ctx, font, text, expBounds.x + 60, tipY)
+      font.drawText(ctx, text, Math.trunc(screenW / 2) - 0x92, screenH - 0x33, {
+        font: 'font16',
+        color: 'white',
+        align: 'center',
+      })
     } else if (this.hoveredElement === 'stamina') {
-      // D2Client.dll 0x6FAD799A..0x6FAD79D8: divide 256x fixed-point smoothed/max stamina by 256
-      // (truncating toward zero) for the tooltip readout; clamp cur to max and tint blue (3) when
-      // `cur > max` or `STATE_SHRINE_STAMINA (0x88)` is active.
+      // D2Client.dll 0x6FAD799A..0x6FAD7A50: divide 256x fixed-point smoothed/max stamina by 256
+      // (truncating toward zero); clamp cur to max and tint blue (3) ONLY when `cur > max` or
+      // `STATE_SHRINE_STAMINA (0x88 = 136)` is active (NOT stamina potion 180); draw borderless Font16
+      // centered at `(W/2 - 0x4c, H - 0x34)` (`D2Win#10085`).
       const tipCur = Math.trunc(displayStaminaFixed / 256)
       const tipMax = Math.trunc(maxStamFixed / 256)
-      const tipBlue = Boolean(state.isStaminaBlue) || tipCur > tipMax
+      const tipBlue = staminaShrineFlag || tipCur > tipMax
       const tmpl = resolveTblKey('panelstamina', this.lang) ?? (isEn ? 'Stamina: %d / %d' : '耐力： %d / %d')
       const text = tmpl
         .replace(/%[du]/, String(tipBlue ? tipMax : tipCur))
         .replace(/%[du]/, String(tipMax))
-      this.drawMiniTooltip(ctx, font, text, stamBounds.x + 51, tipY, tipBlue ? 'blue' : 'white')
+      font.drawText(ctx, text, Math.trunc(screenW / 2) - 0x4c, screenH - 0x34, {
+        font: 'font16',
+        color: tipBlue ? 'blue' : 'white',
+        align: 'center',
+      })
     } else if (this.hoveredElement === 'run') {
       const text = state.isRunning
         ? (resolveTblKey('RunOn', this.lang) ?? (isEn ? 'Run' : '跑步'))

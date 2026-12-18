@@ -15,7 +15,7 @@ import type { UnitRef, UnitTypeName } from '../../netproto/index.ts'
 import { SKILL_SOUNDS_113C } from '../../common/audio/skill-sounds-113c.ts'
 import { resolveNpcGreetingSoundId113c } from '../../common/audio/npc-speech-113c.ts'
 import { resolveUnitMonSoundRow113c } from '../../common/audio/mon-sounds-113c.ts'
-import { QUEST_LOG_DESCRIPTORS, questLogRowIndex } from '../world/quest-log-state.ts'
+import { QUEST_LOG_DESCRIPTORS, buildQuestLogPage, questLogRowIndex } from '../world/quest-log-state.ts'
 
 export interface WorldSoundUnitRef extends UnitRef {
   readonly x?: number | undefined
@@ -904,10 +904,13 @@ export function isAreaSpeechQuestActive113c(
   if (questId === 0) return true
   if (!Number.isInteger(questId) || questId < 0 || questId >= 0x25) return false
 
-  if (state?.questAvailability !== undefined && (state.hasQuestAvailability ?? true)) {
-    if (((state.questAvailability[questId] ?? 0) & 0xff) === 0) {
-      return false
-    }
+  // D2Client.dll 0x6FACD740..0x6FACD785: requires S2C 0x5E quest availability synced ([0x6FBCC0A0] != 0)
+  // AND availability byte [questId + 0x6FBC5590] != 0.
+  if (!state?.questAvailability || state.hasQuestAvailability === false) {
+    return false
+  }
+  if (((state.questAvailability[questId] ?? 0) & 0xff) === 0) {
+    return false
   }
 
   const row = questLogRowIndex(questId)
@@ -916,19 +919,39 @@ export function isAreaSpeechQuestActive113c(
     return false
   }
 
-  const gw = (state?.gameWords?.[row] ?? 0) & 0xffff
+  // D2Client.dll 0x6FACD7B5..0x6FACD7BC: requires non-null game quest buffer [0x6FBC973F].
+  if (!state.gameWords) {
+    return false
+  }
+  const gw = (state.gameWords[row] ?? 0) & 0xffff
   if ((gw & 0x2000) !== 0) {
     return false
   }
 
-  const pw = (state?.playerWords?.[row] ?? 0) & 0xffff
+  // D2Client.dll 0x6FACD7CB..0x6FACD7D2: requires non-null player quest buffer [0x6FBC973B].
+  if (!state.playerWords) {
+    return false
+  }
+  const pw = (state.playerWords[row] ?? 0) & 0xffff
   if ((pw & (0x0001 | 0x0002 | 0x4000)) !== 0) {
     return false
   }
 
+  // D2Client.dll 0x6FACD805..0x6FACD828: for questId === 1 (Den of Evil), calls 0x6FACCE00
+  // (buildQuestLogPage) and tests resolved descriptor step byte [entry+0x265] < 5
+  // (which 0x6FACD033..0x6FACD059 can override to 6 from quest record bits).
   if (questId === 1) {
-    const status = (state?.statusBytes?.[row] ?? 0) & 0xff
-    if (status >= 5) {
+    const rawStatus = (state.statusBytes?.[row] ?? 0) & 0xff
+    const resolved = buildQuestLogPage({
+      row,
+      playerWords: state.playerWords,
+      gameWords: state.gameWords,
+      status: rawStatus,
+      den: 0,
+      barbs: 0,
+    })
+    const resolvedSubState = resolved?.subState ?? rawStatus
+    if (resolvedSubState >= 5) {
       return false
     }
   }

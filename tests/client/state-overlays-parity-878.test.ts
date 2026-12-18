@@ -393,19 +393,32 @@ describe('Issue #878: STATE_OVERLAYS States.txt / states.bin Parity & overlay.bi
     const andyOv = andyScene.overlayDrawables.find((o) => o.token === 'curseamplifydamage')!
     expect(andyOv.worldY - andyBaseY).toBe(-60)
 
-    // Bonewall (hcIdx 344, OverlayHeight = 0 -> h = -1 < 0 -> +75 fallback at 0x6FB1B475)
-    const bonewallScene = buildSceneDrawables([
+    // Maggot (hcIdx 227, OverlayHeight = 0, noOvly = 0 -> h = -1 < 0 -> +75 fallback at 0x6FB1B475)
+    const maggotScene = buildSceneDrawables([
       {
         kind: 'monster',
         id: 6,
+        classId: 227,
+        x: 10,
+        y: 10,
+        overlays: [{ overlayId: 128, token: 'curseamplifydamage' }],
+      } as any,
+    ])
+    const maggotBaseY = maggotScene.unitDrawables[0]!.worldY
+    const maggotOv = maggotScene.overlayDrawables.find((o) => o.token === 'curseamplifydamage')!
+    expect(maggotOv.worldY - maggotBaseY).toBe(75)
+
+    // Bonewall (hcIdx 344, noOvly = 1 -> rejected unconditionally per D2Client 0x6FB1B379..0x6FB1B38D)
+    const bonewallScene = buildSceneDrawables([
+      {
+        kind: 'monster',
+        id: 7,
         classId: 344,
         x: 10,
         y: 10,
         overlays: [{ overlayId: 128, token: 'curseamplifydamage' }],
       } as any,
     ])
-    const bonewallBaseY = bonewallScene.unitDrawables[0]!.worldY
-    const bonewallOv = bonewallScene.overlayDrawables.find((o) => o.token === 'curseamplifydamage')!
-    expect(bonewallOv.worldY - bonewallBaseY).toBe(75)
+    expect(bonewallScene.overlayDrawables.find((o) => o.token === 'curseamplifydamage')).toBeUndefined()
   })
 })

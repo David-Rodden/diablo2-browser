@@ -398,7 +398,8 @@ describe('Wave C5 — Roster & Map opcodes 0x5B, 0x5C, 0x90', () => {
     const pal = world.party.get(10)
     expect(pal).toBeDefined()
     expect(pal?.partyId).toBe(0)
-    expect(pal?.partyState).toBe(1)
+    // D2Client 0x6FB4D356: partyState stores wire relation verbatim (0 here), never synthesized from partyId !== 0xFFFF.
+    expect(pal?.partyState).toBe(0)
     expect(pal?.displayName).toBe('PalZero {ClanA}')
     expect(pal?.nameSuffix).toBe('ClanA')
     expect(pal?.nameSuffix2).toBe('TagB')

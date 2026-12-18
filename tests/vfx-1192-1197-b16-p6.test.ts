@@ -112,7 +112,8 @@ describe('B16-p6 Monster Skill VFX Parity (#1192–#1197)', () => {
       expect(head.homingTarget).toEqual({ unitType: 'player', id: player.id })
       expect(Math.abs(head.vy ?? 0)).toBeLessThan(1e-5)
 
-      // Step 3 frames: at ageTicks=3, CltDo15 spawns stationary trailing fingermagespider with maxTicks=20
+      // Step 3 frames: CltDo15 spawns stationary trailing fingermagespider (flags=0x5 -> Missiles.txt Range=80,
+      // TargetX initialized to 0 and decremented until <= -CltParam2 (-20) so it lives a full 20 ticks).
       for (let t = 0; t < 3; t++) {
         ;(world as any).stepDiscreteSimulationTick()
       }
@@ -121,7 +122,8 @@ describe('B16-p6 Monster Skill VFX Parity (#1192–#1197)', () => {
       expect(trails.length).toBeGreaterThanOrEqual(1)
       expect(trails[0]!.vx).toBe(0)
       expect(trails[0]!.vy).toBe(0)
-      expect(trails[0]!.maxTicks).toBe(20)
+      expect(trails[0]!.maxTicks).toBe(80)
+      expect(trails[0]!.cltCountdown).toBeLessThanOrEqual(0)
 
       // Step 3 more frames (through prevAgeTicks=5): CltDo15 repaths head toward player at (110, 106) so vy > 0
       for (let t = 0; t < 3; t++) {
@@ -147,10 +149,15 @@ describe('B16-p6 Monster Skill VFX Parity (#1192–#1197)', () => {
       for (const mk of makers) {
         expect(mk.sourceSkillId).toBe(197)
         expect(mk.maxTicks).toBe(77) // Clamped from Range=80 to 0x4D (77) by 0x6FB06D00
-        expect(mk.pathWaypoints?.length).toBeGreaterThan(0)
       }
+      // 1.13c CltDo[58] (0x6FB06D00): 80% get PATHTYPE_CHARGEDBOLT waypoints, 20% stay straight-line.
+      expect(makers.some((mk) => (mk.pathWaypoints?.length ?? 0) > 0)).toBe(true)
 
-      ;(world as any).stepDiscreteSimulationTick()
+      // 1.13c CltDo[16] (`0x6FB68AA0`): runs pre-step on prior-tick #10203 sub-tile crossing (`vx ≈ 0.94`),
+      // so Tick 0 moves to 100.94, Tick 1 crosses to 101.88 (`_cltNewSubtile = true`), and Tick 2 emits >= 3 diabwall.
+      for (let t = 0; t < 3; t++) {
+        ;(world as any).stepDiscreteSimulationTick()
+      }
       const walls = getActiveMissiles(world).filter((m) => m.missileKey === 'diabwall')
       expect(walls.length).toBeGreaterThanOrEqual(3)
       for (const w of walls) {
@@ -163,9 +170,12 @@ describe('B16-p6 Monster Skill VFX Parity (#1192–#1197)', () => {
   })
 
   describe('#1195 (B16-34): #172 GargoyleTrap (CltDo51)', () => {
-    it('spawns shafire3 (#24, Range=40, Vel=12, Pierce=1, ExplosionMissile=shamanexp)', () => {
+    it('spawns shafire3 (#24, Range=40, Vel=12, Pierce=1, ExplosionMissile=shamanexp) when target unit is present', () => {
       const world = new ClientWorld()
       const trap = createMonsterCaster(world, 204, 995, 100, 100)
+      const victim = createMonsterCaster(world, 1, 998, 114, 100)
+      // 1.13c CltDo[51] (0x6FB08220): requires explicit target unit via 0x6FB55F70.
+      trap.targetUnit = { unitType: 'monster', id: victim.id }
 
       ;(world as any).spawnMissilesForSkill(trap, 172, 114, 100, 2)
 
@@ -222,6 +232,19 @@ describe('B16-p6 Monster Skill VFX Parity (#1192–#1197)', () => {
 
       expect(uberDiablo.states.has(145)).toBe(true)
       expect(uberDiablo.armageddonUntilTick).toBe((world as any).frameCount + 1000 + (4 - 1) * 50)
+      // 1.13c Skills.txt #349 Diablogeddon: cltdofunc is empty; rocks spawn via S2C 0xA3 -> CltPrgFunc1[92] (0x6FB7A1E0).
+      expect(getActiveMissiles(world)).toHaveLength(0)
+
+      world.applyEvent({
+        type: 'UnitSkillEvent',
+        flag: 1,
+        skill: 349,
+        level: 4,
+        caster: { rawUnitType: 1, id: uberDiablo.id },
+        target: { rawUnitType: 1, id: 0 },
+        x: 103,
+        y: 102,
+      } as any)
 
       const initial = getActiveMissiles(world)
       const rock = initial.find((m) => m.missileKey === 'diablogeddonrock')!
@@ -238,8 +261,7 @@ describe('B16-p6 Monster Skill VFX Parity (#1192–#1197)', () => {
       expect(tail.altitude).toBe(625)
       expect(tail.verticalDescentPerTick).toBe(25)
 
-      // Step 26 ticks so the initial diablogeddonrock expires (Range=25) and triggers pCltHitFunc=55,
-      // while periodic monster state 145 ticks also drop additional rocks every 8 frames.
+      // Step 26 ticks so diablogeddonrock expires (Range=25) and triggers pCltHitFunc=55.
       let sawExp = false
       let sawFire = false
       for (let t = 0; t < 26; t++) {

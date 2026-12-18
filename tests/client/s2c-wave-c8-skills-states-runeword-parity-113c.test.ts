@@ -514,11 +514,22 @@ describe('Wave C8 L2/L3 — P2-D skills/states/runeword S2C parity (v1.13c)', ()
       expect(fb!.targetY).toBe(5008)
       expect(fb!.skillLevel).toBe(0)
 
-      // Frost Nova (#44): ItemCltEffect=10 triggers ring spawn with preserved skillLevel=0.
+      // Frost Nova (#44): ItemCltEffect=10 (0x6FAF07C0) strictly requires pTarget != NULL:
+      // 0x9A (ground coord, pTarget=NULL) returns 0, while 0x99 (target monster) centers ring on target with skillLevel=0.
       world.apply(decodeD2gsS2cPacket(build0x9A(0, 1, 44, 0, 5005, 5005, 1), DECODE_CTX))
+      expect(world.getUnitsByType('missile').filter((m) => m.sourceSkillId === 44)).toHaveLength(0)
+
+      const mon = (world as any).ensureUnit('monster', 77)
+      mon.x = 5005
+      mon.y = 5005
+      mon.mode = 1
+      mon.lifePct = 128
+      ;(world as any)._monsters.set(77, mon)
+      world.apply(decodeD2gsS2cPacket(build0x99(0, 1, 44, 0, 1, 77, 1), DECODE_CTX))
       const fnovas = world.getUnitsByType('missile').filter((m) => m.sourceSkillId === 44)
       expect(fnovas.length).toBeGreaterThan(0)
       expect(fnovas.every((m) => m.skillLevel === 0)).toBe(true)
+      expect(fnovas.every((m) => m.x === 5005 && m.y === 5005)).toBe(true)
     })
   })
 
@@ -577,10 +588,12 @@ describe('Wave C8 L2/L3 — P2-D skills/states/runeword S2C parity (v1.13c)', ()
       expect((mon as unknown as { redeemed?: boolean }).redeemed).toBe(true)
       expect(world.getUnitsByType('missile').some((m) => m.ownerId === 10 && m.name === 'redemption')).toBe(true)
 
-      // Known player with state 158 (bladeshield) -> attaches blade shield missile via StateSetFunc tail.
+      // Known player with state 158 (bladeshield): States.txt #158 has no setfunc/remfunc and Skills.txt #277
+      // has empty cltmissilea — state 158 sets the bladeshield overlay without auto-spawning #553 client-side.
       world.apply(decodeD2gsS2cPacket(build0x59(1, 6, 'Sin', 5002, 5002), DECODE_CTX))
       world.apply(decodeD2gsS2cPacket(build0xA7(0, 1, 158), DECODE_CTX))
-      expect(world.getUnitsByType('missile').some((m) => m.ownerId === 1 && m.missileKey === 'blade shield attachment')).toBe(true)
+      expect(world.getUnit('player', 1)!.states.has(158)).toBe(true)
+      expect(world.getUnitsByType('missile').some((m) => m.ownerId === 1 && m.missileKey === 'blade shield attachment')).toBe(false)
 
       // noclear=1 state 14 (bonearmor): an aborted 0xA8 attaches stats 132/133 without firing StateSetFunc[6]
       // (boneCount stays 0, no null1/null2 phase-offset overlays); a subsequent 0xA7 preserves the noclear stats
@@ -834,7 +847,12 @@ describe('Wave C8 L2/L3 — P2-D skills/states/runeword S2C parity (v1.13c)', ()
       expect(world.self.states.has(144)).toBe(false)
       expect(world.self.stats.getStateStats(144)).toBeUndefined()
 
-      // Blade shield missile attachment removed on 0xA9 state 158.
+      // Explicitly spawned blade shield attachment (e.g., server-sent #553) is cleaned up on 0xA9 state 158.
+      world.spawnMissileByKey('blade shield attachment', 5002, 5002, 5002, 5002, {
+        classId: 553,
+        ownerType: 'player',
+        ownerId: 1,
+      })
       world.apply(decodeD2gsS2cPacket(build0xA9(0, 1, 158), DECODE_CTX))
       expect(world.getUnitsByType('missile').some((m) => m.missileKey === 'blade shield attachment')).toBe(false)
     })

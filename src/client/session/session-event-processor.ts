@@ -20,6 +20,7 @@ import {
 } from '../../netproto/index.ts'
 import {
   extractPlayersCommandCount,
+  isLocalPlayersAllowed113c,
   isWhisperTargetInGameRoster113c,
   parseInGameChatInput,
   playersSetChatText113c,
@@ -45,6 +46,7 @@ import type { MapService } from '../map/map-service.ts'
 import type { RemoteEntityInterpolator } from '../motion/interpolate.ts'
 import type { LocalMovementPredictor, ServerPositionSource } from '../motion/predictor.ts'
 import type { HudManager } from '../ui/hud-manager.ts'
+import type { Minimap } from '../ui/minimap.ts'
 import { UI_113C, uiPolicy113c } from '../ui/ui-policy-113c.ts'
 import type { HudModel } from '../ui-model/hud-model.ts'
 import {
@@ -71,6 +73,7 @@ export interface SessionEventProcessorHost {
   readonly camera: CameraLike
   readonly mapService: MapService | null
   readonly automapView: AutomapView
+  readonly minimap?: Minimap | null | undefined
   readonly predictor: LocalMovementPredictor
   readonly interpolator: RemoteEntityInterpolator
   readonly rateLimiter: OutboundRateLimiter
@@ -95,6 +98,7 @@ export interface SessionEventProcessorHost {
   prefetchedGateForAreaId: number
   lastSyncedAreaId: number
   pingMsValue: number
+  readonly flow?: unknown | null | undefined
   gameAdapter: GameServerAdapter | null
   readonly outboundCommandsLog: ClientCommand[]
   readonly c2sDedupe: C2sIdenticalPacketDedupe113c
@@ -130,6 +134,8 @@ export interface SessionEventProcessorHost {
   startNihlathakShowIfNear(): void
   spawnDiabloAppearsIfInChaosSanctuary(): void
   isSubTileInTown(subX: number, subY: number): boolean
+  isSinglePlayerSession?(): boolean
+  onClassicEndgameTriggered?(): void
   syncAudioSkillPacks(): void
   drainWorldSoundRequests(): void
   resolveTargetUnitWorldPos(
@@ -193,6 +199,18 @@ function syncPersistedPlayersXToLocalServer(
   }
 }
 
+function effectivePlayersGameType(
+  host: Pick<SessionEventProcessorHost, 'world' | 'flow'>,
+): number | undefined {
+  return host.flow != null ? 3 : host.world.gameType
+}
+
+function isSessionLocalPlayersAllowed(
+  host: Pick<SessionEventProcessorHost, 'world' | 'flow'>,
+): boolean {
+  return isLocalPlayersAllowed113c(effectivePlayersGameType(host))
+}
+
 export function dispatchSessionCommand(
   host: SessionEventProcessorHost,
   cmd: ClientCommand | Record<string, any>,
@@ -208,8 +226,12 @@ export function dispatchSessionCommand(
           y: Number(rawCmd.targetY ?? rawCmd.y ?? 0),
         }
       : (cmd as ClientCommand)
-  if (normalized.type === 'Chat' && typeof normalized.text === 'string') {
-    const playersCount = extractPlayersCommandCount(normalized.text)
+  if (
+    normalized.type === 'Chat' &&
+    typeof normalized.text === 'string' &&
+    isSessionLocalPlayersAllowed(host)
+  ) {
+    const playersCount = extractPlayersCommandCount(normalized.text, host.world.gameType)
     if (playersCount !== null) {
       host.persistedPlayersCount = playersCount
       host.appliedPersistedPlayersForGame = true
@@ -279,7 +301,11 @@ export function submitSessionChatInput(
   }
   host.chatInputHistoryIndex = host.chatInputHistory.length
 
-  const parsed = parseInGameChatInput(sanitized, host.world.lastWhisperTarget, host.world.gameType)
+  const parsed = parseInGameChatInput(
+    sanitized,
+    host.world.lastWhisperTarget,
+    effectivePlayersGameType(host),
+  )
   switch (parsed.kind) {
     case 'noop':
       return false
@@ -379,6 +405,9 @@ export function applyPersistedPlayersToCurrentGame(
   host: SessionEventProcessorHost,
   nowMs = performance.now(),
 ): boolean {
+  if (!isSessionLocalPlayersAllowed(host)) {
+    return false
+  }
   const count = host.persistedPlayersCount
   if (count === null || count < 1 || count > 8 || host.appliedPersistedPlayersForGame) {
     return false
@@ -711,7 +740,12 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
           : null))
       : null
   let skipDuplicatePlayersChatApply = false
-  if (ev.type === 'Chat' && ev.kind === 'system' && typeof ev.text === 'string') {
+  if (
+    ev.type === 'Chat' &&
+    ev.kind === 'system' &&
+    typeof ev.text === 'string' &&
+    isSessionLocalPlayersAllowed(host)
+  ) {
     const playersSetMatch = /^players set to (\d+)$/i.exec(ev.text.trim())
     if (playersSetMatch && playersSetMatch[1] !== undefined) {
       const count = parseInt(playersSetMatch[1], 10)
@@ -875,6 +909,12 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
 
   switch (ev.type) {
     case 'LoadAct': {
+      // D2Client.dll 0x6FB71580 (`LoadingsScreen`): activate in-game Wanderer-door transition overlay
+      // and reset progress frame counter (`0..9`) whenever switching acts.
+      const actChanged = host.clientActLoaded && host.lastSyncedAreaId !== 0 && host.lastSyncedAreaId !== ev.areaId
+      if (actChanged) {
+        host.hudManager.beginActLoadingScreen113c?.(ev.act)
+      }
       if (host.mapService) {
         try {
           host.mapService.onLoadActPacket(
@@ -915,6 +955,13 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
         ev.areaId,
         activeView,
       )
+      // D2Client.dll 0x6FB12AF0 (`[0x6FBCC204]`): arm post-warp automap reveal delay on act/area load.
+      host.minimap?.setPostWarpRevealDelay113c?.(1)
+      // D2Client.dll 0x6FB0F3E0: open single-player `.map`/`.ma0..ma3` seed slot session on LoadAct.
+      if (host.isSinglePlayerSession?.() && host.minimap) {
+        const spCharName = host.world.self.name || 'default'
+        host.minimap.openSinglePlayerMapSession113c(spCharName, ev.mapSeed, host.world.difficulty)
+      }
       // The new client act gets a fresh environment clock (ENVIRONMENT_Alloc 0x6fd87ba0: noon,
       // ticks 0); S2C 0x53 then syncs it with the server's act.
       host.environmentValue = Environment.alloc()
@@ -938,6 +985,9 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       )
       host.audioRuntime.playLevelMusic(ev.areaId)
       host.syncAudioSkillPacks()
+      if (host.hudManager.actLoadingOverlay113c?.active) {
+        host.hudManager.advanceActLoadingProgress113c?.(0.5)
+      }
       break
     }
 
@@ -1924,8 +1974,19 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
         }
         // D2Client.dll 0x6fb2acc0 (type 4): only copies 12B to 0x6fbc3950 and zeroes [0x6fbc3b14];
         // does NOT auto-open barkscroll (opened when reading the scroll item).
-        // D2Client.dll 0x6faf5e65..0x6faf5e78 (type 2): SetUIState(0x23, 0, 0) OPENS expansion merc
-        // portrait icon UI 0x23 (`world.questLog.mercIconOpen`, skipped on Classic / dead); does NOT close NPC hire panel.
+        // D2Client.dll 0x6faf5e65..0x6faf5ea1 (type 2): SetUIState(0x23, 0, 0) OPENS expansion merc
+        // portrait icon UI 0x23 (`world.questLog.mercIconOpen`, skipped on Classic / dead) and triggers
+        // first-time hireling tutorial popup when `PopupHireling == 0` (`popupHirelingTip`).
+        if (fx50?.openMercIconUi) {
+          host.hudManager.setMercPortraitIconOpen113c?.(true)
+        }
+        if (fx50?.popupHirelingTip) {
+          host.hudManager.showHirelingTutorialPopup113c?.()
+        }
+        // D2Client.dll 0x6face070: consume S2C 0x50 type 36 pending Baal throne class 0x95 client monsters.
+        if (host.world.questLog.baalThroneMonsterPending) {
+          host.world.spawnPendingBaalThroneClientMonsters113c()
+        }
         if (fx50?.sendLeaveGame0x69) {
           // D2Client.dll 0x6fb12eae -> 0x6fac4660: send raw 1-byte C2S 0x69 LeaveGame via D2Net.#10024
           // without synchronously firing NpcCancel or wiping world/questLog flags; flags
@@ -1960,6 +2021,41 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
           if (cancelNpcId !== null) {
             host.hudModel.cancelNpcSession(cancelNpcId)
           }
+        }
+        // D2Client.dll 0x6face160 consumers:
+        // (1) Duriel 0xD3 (or other) monster preload requests (`0x6fb1a0c0` -> `ClientWorld._monsterPreloadRequests`, drained by `main.ts`)
+        const preloadClasses = host.world.questLog.drainPendingPreloadMonsterClasses113c()
+        for (const clsId of preloadClasses) {
+          host.world.requestMonsterPreload?.(clsId)
+        }
+        // (2) A4Q3 Diablo endgame countdown timer (`0x6fb021a0`) & Classic/LoD Diablo/Baal victory flags (`0x6faf2bd0`)
+        if (host.world.questLog.classicEndgameTitleFlag) {
+          host.onClassicEndgameTriggered?.()
+        }
+        if (host.world.questLog.endgameCountdownDeadlineSec > 0) {
+          host.hudManager.syncEndgameQuestState113c?.({
+            countdownDeadlineSec: host.world.questLog.endgameCountdownDeadlineSec,
+            countdownSec: host.world.questLog.endgameCountdownSec,
+            classicEndgameCompleted: host.world.questLog.classicEndgameCompleted,
+            classicEndgameTitleFlag: host.world.questLog.classicEndgameTitleFlag,
+            classicEndgameTitleBits: host.world.questLog.classicEndgameTitleBits,
+            expansionDiabloCompleted: host.world.questLog.expansionDiabloCompleted,
+            baalQuestCompletedFlag: host.world.questLog.baalQuestCompletedFlag,
+          })
+        } else if (
+          host.world.questLog.classicEndgameCompleted ||
+          host.world.questLog.expansionDiabloCompleted ||
+          host.world.questLog.baalQuestCompletedFlag
+        ) {
+          host.hudManager.syncEndgameQuestState113c?.({
+            countdownDeadlineSec: host.world.questLog.endgameCountdownDeadlineSec,
+            countdownSec: host.world.questLog.endgameCountdownSec,
+            classicEndgameCompleted: host.world.questLog.classicEndgameCompleted,
+            classicEndgameTitleFlag: host.world.questLog.classicEndgameTitleFlag,
+            classicEndgameTitleBits: host.world.questLog.classicEndgameTitleBits,
+            expansionDiabloCompleted: host.world.questLog.expansionDiabloCompleted,
+            baalQuestCompletedFlag: host.world.questLog.baalQuestCompletedFlag,
+          })
         }
       }
       if (ev.kind === 'availability' || ev.source === 0x5e) {
@@ -2078,8 +2174,10 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
     }
 
     case 'LoadComplete': {
-      // S2C 0x04 LoadDone (D2Client.dll 0x6fb5dfe0): zero pPlayerData+0x150..+0x15C pending interaction/queued skill fields.
+      // S2C 0x04 LoadDone (D2Client.dll 0x6fb5dfe0): zero pPlayerData+0x150..+0x15C pending interaction/queued skill fields
+      // and finish any active in-game Wanderer-door transition overlay (`0x6FB71580`).
       host.commandMapper.clearAllPendingInteractions()
+      host.hudManager.finishActLoadingScreen113c?.()
       break
     }
 
@@ -2242,8 +2340,6 @@ export function drainWorldSoundRequests(
         ...(req.charclass !== undefined ? { charclass: req.charclass } : {}),
         ...(req.unitId !== undefined ? { unitId: req.unitId } : {}),
         ...(req.unit !== undefined ? { unit: req.unit } : {}),
-        ...(req.x !== undefined ? { worldX: req.x } : {}),
-        ...(req.y !== undefined ? { worldY: req.y } : {}),
         ...rel,
         ...(req.local !== undefined ? { local: req.local } : {}),
       })
@@ -2256,8 +2352,6 @@ export function drainWorldSoundRequests(
         flag: req.flag ?? 1,
         ...(req.doSoundId !== undefined ? { doSoundId: req.doSoundId } : {}),
         ...(req.weaponSoundId !== undefined ? { weaponSoundId: req.weaponSoundId } : {}),
-        ...(req.x !== undefined ? { worldX: req.x } : {}),
-        ...(req.y !== undefined ? { worldY: req.y } : {}),
         ...rel,
         ...(req.local !== undefined ? { local: req.local } : {}),
       })
@@ -2268,8 +2362,6 @@ export function drainWorldSoundRequests(
       runtime?.onMissileSpawn({
         missileId: req.missileId,
         ...(req.entityId !== undefined ? { entityId: req.entityId } : {}),
-        ...(req.x !== undefined ? { worldX: req.x } : {}),
-        ...(req.y !== undefined ? { worldY: req.y } : {}),
         ...rel,
       })
       continue
@@ -2278,8 +2370,6 @@ export function drainWorldSoundRequests(
       const rel = toRelPos(req.x ?? 0, req.y ?? 0)
       runtime?.onMissileTick({
         entityId: req.entityId,
-        ...(req.x !== undefined ? { worldX: req.x } : {}),
-        ...(req.y !== undefined ? { worldY: req.y } : {}),
         x: rel.x ?? 0,
         y: rel.y ?? 0,
       })
@@ -2294,8 +2384,6 @@ export function drainWorldSoundRequests(
       runtime?.onMissileImpact({
         missileId: req.missileId,
         ...(req.entityId !== undefined ? { entityId: req.entityId } : {}),
-        ...(req.x !== undefined ? { worldX: req.x } : {}),
-        ...(req.y !== undefined ? { worldY: req.y } : {}),
         ...rel,
         ...(req.prog !== undefined ? { prog: req.prog } : {}),
       })
@@ -2372,13 +2460,10 @@ export function drainWorldSoundRequests(
             ...(req.resumeBlock !== undefined ? { resumeBlock: req.resumeBlock } : {}),
           }
         : undefined
-    if (
+    const hasStinger =
       req.stingerSoundId !== undefined &&
       req.stingerSoundId >= 4685 &&
       req.stingerSoundId <= 4698
-    ) {
-      runtime?.playQuestStinger(req.stingerSoundId, stingerScheduleOpts)
-    }
     if (req.speechSoundId !== undefined && req.speechSoundId > 0) {
       if (
         req.eventCode === 18 &&
@@ -2386,10 +2471,10 @@ export function drainWorldSoundRequests(
           Boolean(host.hudManager?.worldPanels.npcMenu) ||
           host.world.npcInteraction.npcId !== null)
       ) {
+        if (hasStinger) {
+          runtime?.playQuestStinger(req.stingerSoundId!, stingerScheduleOpts)
+        }
         continue
-      }
-      if (req.cjkSubtitleCode !== undefined) {
-        runtime?.recordCjkSubtitle(req.cjkSubtitleCode, req.speechSoundId)
       }
       // 0x6FAD3200 / 0x6FAD3F20: preserve delayTicks, unit attachment, and a2 flag when calling playSpeech!
       const spUnit = req.unit
@@ -2399,7 +2484,7 @@ export function drainWorldSoundRequests(
         (spUnit !== undefined &&
           unitTypeToId(spUnit.unitType) === 0 &&
           (spUnit.id === host.world.selfId || host.world.selfId === 0))
-      runtime?.playSpeech(req.speechSoundId, {
+      const speechPlayOpts = {
         ...(spUnit !== undefined
           ? {
               unit: {
@@ -2414,10 +2499,44 @@ export function drainWorldSoundRequests(
         ...(req.x !== undefined ? { x: req.x } : {}),
         ...(req.y !== undefined ? { y: req.y } : {}),
         ...(spLocal !== undefined ? { local: spLocal, isLocalPlayer: spLocal } : {}),
-        ...(req.delayTicks !== undefined ? { delayTicks: req.delayTicks } : {}),
+        ...(req.volumeOverride !== undefined || req.volume !== undefined
+          ? { volume: req.volumeOverride ?? req.volume }
+          : {}),
         ...(req.a2 !== undefined ? { a2: req.a2 } : {}),
+      }
+      if (hasStinger && req.delayTicks !== undefined && req.delayTicks > 0) {
+        // D2Client.dll 0x6FAD32A9..0x6FAD3470 -> 0x6FAF5570 -> 0x6FAF57D3..0x6FAF5813:
+        // record CJK subtitle immediately (`0x6FAD3460`), and schedule delayed quest monologue
+        // inside MusicTick with `!IsUnitDead(gpPlayer)` guard.
+        const speechSid = req.speechSoundId
+        if (req.cjkSubtitleCode !== undefined) {
+          runtime?.recordCjkSubtitle(req.cjkSubtitleCode, speechSid)
+        }
+        runtime?.playQuestStinger(req.stingerSoundId!, {
+          ...stingerScheduleOpts,
+          speechId: speechSid,
+          speechDelayTicks: req.delayTicks,
+          enableSpeech: true,
+          onOverrideSpeech: (sid) => {
+            runtime?.playSpeech(sid, speechPlayOpts)
+          },
+        })
+        continue
+      }
+      if (hasStinger) {
+        runtime?.playQuestStinger(req.stingerSoundId!, stingerScheduleOpts)
+      }
+      if (req.cjkSubtitleCode !== undefined) {
+        runtime?.recordCjkSubtitle(req.cjkSubtitleCode, req.speechSoundId)
+      }
+      runtime?.playSpeech(req.speechSoundId, {
+        ...speechPlayOpts,
+        ...(req.delayTicks !== undefined ? { delayTicks: req.delayTicks } : {}),
       })
       continue
+    }
+    if (hasStinger) {
+      runtime?.playQuestStinger(req.stingerSoundId!, stingerScheduleOpts)
     }
     const soundId = req.soundId
     if (soundId === undefined || soundId <= 0) continue

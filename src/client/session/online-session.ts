@@ -36,6 +36,7 @@ import { D2Rng } from '../../common/rng/d2-rng.ts'
 import { Environment } from '../../common/world/environment.ts'
 import { requireTbl } from '../i18n/lang.ts'
 import { HudManager } from '../ui/hud-manager.ts'
+import type { Minimap } from '../ui/minimap.ts'
 import { AutomapView } from '../automap/automap-view.ts'
 import { CommandMapper, ViewportCamera, type CameraLike } from '../input/command-mapper.ts'
 import { lookupLevelViewFloorMaterialFlags113c, type LevelView } from '../map/level-view.ts'
@@ -58,7 +59,13 @@ import type { ClientUnit } from '../world/client-unit.ts'
 import { LogicClock } from '../loop/logic-clock.ts'
 import { OutboundRateLimiter } from './rate-limiter.ts'
 import { C2sIdenticalPacketDedupe113c } from './c2s-identical-dedupe-113c.ts'
-import { computeGameCompletion113c, type GameCompletion113c } from './game-completion-113c.ts'
+import {
+  computeClassicGameCompletion113c,
+  computeGameCompletion113c,
+  packCharacterFlagsWord113c,
+  type GameCompletion113c,
+  type GameCompletionCharacter,
+} from './game-completion-113c.ts'
 import { AudioRuntime113c } from '../audio/audio-runtime-113c.ts'
 import {
   ACTIVE_CHAR_LEASE_HEARTBEAT_MS, DuplicateCharacterLoginError, createMemoryLeaseStorage,
@@ -75,8 +82,8 @@ import {
 import {
   applyViewRetention, enforceActiveInteractionRange113c, findObjectNearLocalPlayer,
   findObjectNearSubTile, findStoneAlphaNearLocalPlayer, startNihlathakShowIfNear, getCandidateAreaIds, isLocalPlayerInTown,
-  isSubTileBlockedInView, isSubTileInTown, isSubTileMissileBlockedInView, isWorldSubTileBlocked,
-  isWorldSubTileMissileBlocked, prefetchGateNeighbourLevels, pruneMissingInterpolatorEntities,
+  isSubTileBlockedInView, isSubTileCollisionMaskBlockedInView, isSubTileInTown, isSubTileMissileBlockedInView,
+  isWorldSubTileBlocked, isWorldSubTileCollisionMaskBlocked, isWorldSubTileMissileBlocked, prefetchGateNeighbourLevels, pruneMissingInterpolatorEntities,
   resolveCollisionLevelView, resolveNeighbourLevelViews, resolveSceneAmbient,
   resolveUnitRoomLevelId, runStateSetFunctions, spawnDiabloAppearsIfInChaosSanctuary,
   spawnHoradricStaffIfOrificeNear, spawnHellforgeShowIfForgeNear,
@@ -172,6 +179,8 @@ export interface OnlineSessionOptions {
   readonly predictor?: LocalMovementPredictor | undefined
   readonly interpolator?: RemoteEntityInterpolator | undefined
   readonly rateLimiter?: OutboundRateLimiter | undefined
+  /** Optional Minimap instance for SP `.map`/`.ma0..ma3` persistence (`0x6FB0F3E0`) & post-warp reveal delay (`0x6FB12AF0`). */
+  readonly minimap?: Minimap | undefined
   readonly settingsStore?: SettingsStore | undefined
   readonly resolver?: EndpointResolver | undefined
   readonly flowFactory?: ((config: D2OnlineConfig) => D2OnlineFlow) | undefined
@@ -326,6 +335,7 @@ export class OnlineSession {
   readonly weather: WeatherController
   /** 1.13c client sound runtime (`SOUND_Tick` / `AudioRuntime113c`). */
   readonly audioRuntime: AudioRuntime113c
+  readonly minimap: Minimap | null
   levelView?: LevelView | null | undefined
 
   private resolver: EndpointResolver
@@ -471,6 +481,7 @@ export class OnlineSession {
     })
     this.camera = options.camera ?? new ViewportCamera(initialViewport)
     this.hudManager = options.hudManager ?? new HudManager()
+    this.minimap = options.minimap ?? null
     // 1.13c D2Client 0x6FB6F850 (UI_InitOnGameJoin): apply persisted "Always Run" & "PopupHireling" prefs.
     if (typeof currentSettings.alwaysRun === 'boolean') {
       this.hudManager.isRunning = currentSettings.alwaysRun
@@ -478,6 +489,20 @@ export class OnlineSession {
     }
     if (typeof currentSettings.popupHirelingDisabled === 'boolean') {
       this.world.popupHirelingDisabled = currentSettings.popupHirelingDisabled
+    }
+    // 1.13c D2Client 0x6FAD7E9C / 0x6FAD7EC4 ("Show HP Text" / "Show MP Text"): restore & persist pins.
+    if (typeof currentSettings.showHpText === 'boolean' || typeof currentSettings.showMpText === 'boolean') {
+      this.hudManager.globes.restorePersistedTextPins113c({
+        ...(typeof currentSettings.showHpText === 'boolean' ? { showHpText: currentSettings.showHpText } : {}),
+        ...(typeof currentSettings.showMpText === 'boolean' ? { showMpText: currentSettings.showMpText } : {}),
+      })
+    }
+    this.hudManager.globes.onTextPinChanged = (showHpText, showMpText) => {
+      try {
+        this.settingsStore.set({ showHpText, showMpText })
+      } catch {
+        // Ignore storage errors
+      }
     }
     // Level entry title quest overrides (D2Client 0x6fb8be88) read `g_QuestAvail` (S2C 0x5E).
     this.hudManager.levelEntryQuestSource = this.questFx
@@ -580,7 +605,53 @@ export class OnlineSession {
         },
         settings: {
           masterVolume: () => this.settingsStore.get().masterVolume,
+          musicVolume: () => this.settingsStore.get().musicVolume ?? 0.5,
+          soundMode: () => this.settingsStore.get().soundMode ?? 0,
+          positionalBias: () => this.settingsStore.get().positionalBias ?? 50,
+          npcSpeech: () => this.settingsStore.get().npcSpeech ?? 'audioAndText',
+          optionsMusic: () => this.settingsStore.get().optionsMusic ?? true,
           muted: () => this.settingsStore.get().audioMuted,
+        },
+        isPlayerDead: () => {
+          const selfUnit = this.world.selfId ? this.world.getUnit('player', this.world.selfId) : undefined
+          const mode = selfUnit?.mode ?? this.world.self.mode
+          return this.world.isSelfDead || mode === 0 || mode === 17
+        },
+        // D2Client.dll 0x6FB38440 -> D2Common.#10839(gpPlayer, unit, 0x2): full Bresenham LOS check against COLLIDE_VISIBLE (0x0002)
+        isLineOfSightBlocked: (unit) => {
+          if (unit.isLocalPlayer === true) return false
+          const uPos = unit.getPos ? unit.getPos() : unit.x !== undefined && unit.y !== undefined ? { x: unit.x, y: unit.y } : null
+          if (uPos === null) return false
+          const snap = this.predictor.getSnapshot()
+          const rawX0 = snap.x !== 0 || snap.y !== 0 ? snap.x : this.world.self.x
+          const rawY0 = snap.x !== 0 || snap.y !== 0 ? snap.y : this.world.self.y
+          if (
+            !Number.isFinite(rawX0) ||
+            !Number.isFinite(rawY0) ||
+            !Number.isFinite(uPos.x) ||
+            !Number.isFinite(uPos.y)
+          ) {
+            return false
+          }
+          const x0 = Math.round(rawX0)
+          const y0 = Math.round(rawY0)
+          const x1 = Math.round(uPos.x)
+          const y1 = Math.round(uPos.y)
+          const dx = Math.abs(x1 - x0)
+          const dy = Math.abs(y1 - y0)
+          const steps = Math.max(dx, dy)
+          // Safe upper bound well beyond v1.13c audible range (~50 subtiles) so real dungeon rays (>64 subtiles)
+          // are never truncated while unpositioned (0,0) / cross-map coordinates cannot burn 15k lookups.
+          const MAX_LOS_STEPS = 512
+          if (steps <= 1 || steps > MAX_LOS_STEPS) return false
+          for (let s = 1; s < steps; s += 1) {
+            const sx = Math.round(x0 + ((x1 - x0) * s) / steps)
+            const sy = Math.round(y0 + ((y1 - y0) * s) / steps)
+            if (this.world.isSubTileCollisionMaskBlocked(sx, sy, 0x0002)) {
+              return true
+            }
+          }
+          return false
         },
       })
     this.audioRuntime.setAreaSpeechContextProvider(() => {
@@ -615,6 +686,9 @@ export class OnlineSession {
     this.world.setMissileCollisionChecker((subX, subY, collideType) =>
       isWorldSubTileMissileBlocked(this.asNavHost(), subX, subY, collideType),
     )
+    this.world.setCollisionMaskChecker((subX, subY, maskBits) =>
+      isWorldSubTileCollisionMaskBlocked(this.asNavHost(), subX, subY, maskBits),
+    )
     this.interpolator.setCollisionChecker((x, y) => this.world.isSubTileBlocked(x, y))
     this.predictor.setCollisionChecker((x, y) => this.world.isSubTileBlocked(x, y))
     this.rateLimiter = options.rateLimiter ?? new OutboundRateLimiter()
@@ -628,6 +702,7 @@ export class OnlineSession {
       hudManager: this.hudManager,
       predictor: this.predictor,
       automap: this.automapView,
+      ...(this.minimap ? { getAutomapVisible: () => Boolean(this.minimap?.visible) } : {}),
       onCommand: (cmd, nowMs) => {
         this.dispatchCommand(cmd, nowMs)
       },
@@ -644,7 +719,7 @@ export class OnlineSession {
     }
     this.hudManager.worldPanels.onPlayNpcSpeech = (soundId) => {
       if (this.hudManager.tradeHallMode) return
-      this.audioRuntime.playSpeech(soundId)
+      this.audioRuntime.playSpeech(soundId, { npcDialog: true })
     }
     this.hudManager.onSoundChaosDebug = () => {
       this.hudManager.soundChaosDebug = this.audioRuntime.toggleSoundChaosDebug()
@@ -664,6 +739,11 @@ export class OnlineSession {
           const s = this.settingsStore.get()
           return {
             masterVolume: s.masterVolume,
+            musicVolume: s.musicVolume,
+            soundMode: s.soundMode,
+            positionalBias: s.positionalBias,
+            npcSpeech: s.npcSpeech,
+            optionsMusic: s.optionsMusic,
             audioMuted: s.audioMuted,
             viewport: s.viewport,
             worldRenderFps: s.worldRenderFps,
@@ -792,7 +872,18 @@ export class OnlineSession {
       if (next.weatherOverride !== prev.weatherOverride) {
         this.weather.setOverride(next.weatherOverride)
       }
-      if (next.masterVolume !== prev.masterVolume || next.audioMuted !== prev.audioMuted) {
+      if (
+        next.masterVolume !== prev.masterVolume ||
+        next.musicVolume !== prev.musicVolume ||
+        next.audioMuted !== prev.audioMuted ||
+        next.soundMode !== prev.soundMode ||
+        next.positionalBias !== prev.positionalBias ||
+        next.npcSpeech !== prev.npcSpeech ||
+        next.optionsMusic !== prev.optionsMusic
+      ) {
+        if (next.soundMode !== prev.soundMode) {
+          this.audioRuntime.setSoundMode(next.soundMode ?? 0)
+        }
         this.audioRuntime.applySettings()
       }
       if (next.keyBindings !== prev.keyBindings) {
@@ -943,6 +1034,10 @@ export class OnlineSession {
 
   getSentBncsChatCommands(): readonly string[] {
     return this.outboundBncsChatLog
+  }
+
+  isSinglePlayerSession(): boolean {
+    return this.localCharacterContext !== null && this.flow === null && this.gameAdapter !== null
   }
 
   getSnapshot(): OnlineSessionLobbySnapshot {
@@ -1424,16 +1519,25 @@ export class OnlineSession {
     ) {
       await (this.mapService as { ensureLoaded: () => Promise<unknown> }).ensureLoaded()
     }
-    const effectiveSpec: GameCreateSpec | undefined =
-      request.mode === 'create'
-        ? this.persistedPlayersCount !== null &&
+    const isLocalStandalone = !this.flow && this.localCharacterContext !== null
+    let effectiveSpec: GameCreateSpec | undefined
+    if (request.mode === 'create') {
+      if (isLocalStandalone) {
+        effectiveSpec =
+          this.persistedPlayersCount !== null &&
           this.persistedPlayersCount >= 1 &&
           this.persistedPlayersCount <= 8 &&
           request.spec.playersX === undefined
-          ? { ...request.spec, playersX: this.persistedPlayersCount }
-          : request.spec
-        : undefined
-    if (effectiveSpec?.playersX !== undefined) {
+            ? { ...request.spec, playersX: this.persistedPlayersCount }
+            : request.spec
+      } else if (request.spec.playersX !== undefined) {
+        const { playersX: _ignored, ...realmSpec } = request.spec
+        effectiveSpec = realmSpec
+      } else {
+        effectiveSpec = request.spec
+      }
+    }
+    if (isLocalStandalone && effectiveSpec?.playersX !== undefined) {
       getLocalLobbyProvider()?.setPersistedPlayersX?.(effectiveSpec.playersX)
     }
     if (!this.flow && this.localCharacterContext) {
@@ -1558,6 +1662,7 @@ export class OnlineSession {
     if (!reattach) {
       this.appliedPersistedPlayersForGame = false
       this.c2sDedupe.reset()
+      this.seedClassicEndgameFlagsFromSelectedChar()
     }
     this.rateLimiter.reset()
     this.gameAdapter = adapter
@@ -1579,6 +1684,13 @@ export class OnlineSession {
         // Our own LeaveGame (C2S 0x69 / local save-and-exit) closing the game is not a lost session.
         if (this.leavingAdapter === adapter) return
         if (this.phaseValue === 'ingame' || this.phaseValue === 'entering-game') {
+          // D2Client.dll 0x6FAF355A (`SetDisconnectError`): when Classic endgame (`[0x6FBCC388] != 0`)
+          // or Expansion completion (`[0x6FBCC3B0] != 0`) is armed, suppress disconnect error alerts
+          // and transition cleanly through the post-game victory screen flow (`0x6FAF51E3`).
+          if (this.world.questLog.classicEndgameTitleFlag || this.pendingGameCompletionValue !== null) {
+            void this.leaveGame()
+            return
+          }
           const technical =
             reason.kind === 'error'
               ? `D2GS game connection error: ${reason.error.message}`
@@ -1634,7 +1746,7 @@ export class OnlineSession {
     this.hudManager.disconnecting = false
     this.hudManager.worldPanels.resetNpcGossipRotation()
     this.hudManager.soundChaosDebug = false
-    this.hudManager.resetVitalSmoothers()
+    this.hudManager.resetForInitUi()
     this.questFx.resetForNewGame()
     this.knownAreaIds.clear()
     this.lastSyncedAreaId = 0
@@ -1707,7 +1819,92 @@ export class OnlineSession {
    * closing as a consequence is never reported as a lost session. `afterGameClosed` runs after the game
    * connection is closed (and the local game saved) but before the phase change is published.
    */
+  /**
+   * Seeds `QuestLogState.classicEndgameTitleBits` (`WORD [pGameInfo + 0x1EB]`) from the currently
+   * selected character's flags & progression on game entry so `0x6FAF2BD0` preserves low/upper flags.
+   */
+  private seedClassicEndgameFlagsFromSelectedChar(): void {
+    const name = this.selectedCharValue
+    const character = name === null ? undefined : this.charactersValue.find((c) => c.name === name)
+    if (!character) return
+    const flagsWord = packCharacterFlagsWord113c({
+      hardcore: character.hardcore,
+      expansion: character.expansion,
+      progression: character.progression,
+    })
+    this.world.questLog.seedClassicEndgameFlags113c(flagsWord)
+  }
+
+  /**
+   * `D2Client.dll 0x6FAF2BD0` (`TriggerClassicEndgame`): immediately writes updated Classic
+   * progression `((classicEndgameTitleBits >> 8) & 0x1f)` (`(difficulty + 1) * 4`) back into the
+   * cached character info when S2C `0x5D` (`flags & 2`, quest 23) fires on a Classic character.
+   */
+  onClassicEndgameTriggered(): void {
+    const name = this.selectedCharValue
+    const character = name === null ? undefined : this.charactersValue.find((c) => c.name === name)
+    if (!character) return
+    const newProg = (this.world.questLog.classicEndgameTitleBits >> 8) & 0x1f
+    if (newProg > 0 && character.progression !== newProg) {
+      this.charactersValue = this.charactersValue.map((c) =>
+        c === character ? { ...c, progression: newProg } : c,
+      )
+    }
+  }
+
+  /**
+   * Builds and records the Classic victory-screen completion (`0x6FAF51E3..0x6FAF5287 -> 0x6FAF3A70`)
+   * when exiting a game with `classicEndgameTitleFlag` (`[0x6FBCC388]`) set.
+   */
+  private prepareClassicEndgameCompletionOnLeave(): (() => void) | undefined {
+    if (this.pendingGameCompletionValue !== null || !this.world.questLog.classicEndgameTitleFlag) {
+      return undefined
+    }
+    this.world.questLog.classicEndgameTitleFlag = false
+    const diff = this.world.difficulty
+    if (!Number.isInteger(diff) || diff < 0 || diff > 2) {
+      return undefined
+    }
+    const name = this.selectedCharValue ?? (this.world.self.name || null)
+    const character = name === null ? undefined : this.charactersValue.find((c) => c.name === name)
+    const bits = this.world.questLog.classicEndgameTitleBits
+    const charSummary = character
+      ? {
+          name: character.name,
+          charClass: character.charClass,
+          hardcore: character.hardcore,
+          expansion: false,
+          progression: character.progression ?? ((bits >> 8) & 0x1f),
+        }
+      : {
+          name: name ?? '',
+          charClass: (this.world.self.charClass ?? 0) as GameCompletionCharacter['charClass'],
+          hardcore: (bits & 0x04) !== 0,
+          expansion: false,
+          progression: (bits >> 8) & 0x1f,
+        }
+    const completion = computeClassicGameCompletion113c(diff, charSummary)
+    if (character) {
+      this.charactersValue = this.charactersValue.map((c) =>
+        c === character ? { ...c, progression: completion.newProgression } : c,
+      )
+    }
+    this.pendingGameCompletionValue = completion
+    const writeProgression = this.localProgressionWriter
+    return writeProgression && charSummary.name
+      ? () => writeProgression(charSummary.name, completion.newProgression)
+      : undefined
+  }
+
   async leaveGame(afterGameClosed?: () => void): Promise<void> {
+    const classicAfterClosed = this.prepareClassicEndgameCompletionOnLeave()
+    const combinedAfterClosed =
+      afterGameClosed || classicAfterClosed
+        ? () => {
+            classicAfterClosed?.()
+            afterGameClosed?.()
+          }
+        : undefined
     const flow = this.flow
     const adapter = this.gameAdapter
     this.leavingAdapter = adapter
@@ -1721,6 +1918,7 @@ export class OnlineSession {
     }
     this.hudModel.closeAllPanels()
     this.hudManager.closeAllPanels()
+    this.minimap?.closeSinglePlayerMapSession113c()
     // 1.13c D2Client 0x6FB70250 -> 0x6FB7035A (UI_ShutdownOnGameLeave): persist "Always Run" pref across sessions.
     try {
       this.settingsStore.set({ alwaysRun: Boolean(this.hudManager.isRunning) })
@@ -1755,7 +1953,7 @@ export class OnlineSession {
     this.c2sDedupe.reset()
     let afterGameClosedError: unknown = null
     try {
-      afterGameClosed?.()
+      combinedAfterClosed?.()
     } catch (err) {
       afterGameClosedError = err
     }
@@ -1776,6 +1974,7 @@ export class OnlineSession {
     const savedName = this.world.self.name
     const savedClass = this.world.self.charClass
     const savedDifficulty = this.world.difficulty
+    this.minimap?.closeSinglePlayerMapSession113c()
     this.world.reset()
     this.clientActLoaded = false
     this.pendingPreAssignHandshake = null
@@ -1790,6 +1989,12 @@ export class OnlineSession {
     }
     if (typeof persistedPrefs.popupHirelingDisabled === 'boolean') {
       this.world.popupHirelingDisabled = persistedPrefs.popupHirelingDisabled
+    }
+    if (typeof persistedPrefs.showHpText === 'boolean' || typeof persistedPrefs.showMpText === 'boolean') {
+      this.hudManager.globes.restorePersistedTextPins113c({
+        ...(typeof persistedPrefs.showHpText === 'boolean' ? { showHpText: persistedPrefs.showHpText } : {}),
+        ...(typeof persistedPrefs.showMpText === 'boolean' ? { showMpText: persistedPrefs.showMpText } : {}),
+      })
     }
     this.predictor.setPosition(0, 0)
     this.interpolator.clear()
@@ -1913,6 +2118,7 @@ export class OnlineSession {
     }
     this.hudModel.closeAllPanels()
     this.hudManager.closeAllPanels()
+    this.minimap?.closeSinglePlayerMapSession113c()
     // 1.13c D2Client 0x6FB70250 -> 0x6FB7035A (UI_ShutdownOnGameLeave): persist "Always Run" pref across sessions.
     try {
       this.settingsStore.set({ alwaysRun: Boolean(this.hudManager.isRunning) })
@@ -1945,6 +2151,7 @@ export class OnlineSession {
   private verifyLocalPlayerPosition(x: number, y: number, source: ServerPositionSource): void { verifyLocalPlayerPosition(this.asNavHost(), x, y, source) }
   private isSubTileBlockedInView(activeView: LevelView, subX: number, subY: number): boolean { return isSubTileBlockedInView(activeView, subX, subY) }
   private isSubTileMissileBlockedInView(activeView: LevelView, subX: number, subY: number, collideType = 3): boolean { return isSubTileMissileBlockedInView(activeView, subX, subY, collideType) }
+  private isSubTileCollisionMaskBlockedInView(activeView: LevelView, subX: number, subY: number, maskBits: number): boolean { return isSubTileCollisionMaskBlockedInView(activeView, subX, subY, maskBits) }
   private prefetchGateNeighbourLevels(view: LevelView): void { prefetchGateNeighbourLevels(this.asNavHost(), view) }
   private resolveNeighbourLevelViews(primaryView: LevelView | null | undefined): readonly LevelView[] { return resolveNeighbourLevelViews(this.asNavHost(), primaryView) }
   private applyViewRetention(primaryView: LevelView, neighbours: readonly LevelView[]): void { applyViewRetention(this.asNavHost(), primaryView, neighbours) }
@@ -2065,8 +2272,10 @@ export class OnlineSession {
     return { sentNetworkResync }
   }
   /**
-   * In-memory `/players N` (`1..8`) setting persisted across games within the current session
+   * In-memory `/players N` (`1..8`) setting persisted across local games within the current session
    * (`null` when the player has not set `/players N` in this session; resets to default on page reload).
+   * Preserved dormant across flow-backed / non-local sessions (`D2Client.dll 0x6FB20A4B..0x6FB20AA7`,
+   * `D2Game.dll 0x6FD31C1C`) and never read, written, or sent when `gameType` is outside `{0, 1, 6, 8}`.
    */
   persistedPlayersCount: number | null = null
   appliedPersistedPlayersForGame = false
@@ -2333,6 +2542,12 @@ export class OnlineSession {
     cause: Extract<OnlineSessionLostCause, 'error' | 'closed'> = 'error',
     useTbl = false,
   ): void {
+    // D2Client.dll 0x6FAF355A (`SetDisconnectError`): suppress disconnect error alerts when
+    // Classic endgame (`[0x6FBCC388]`) or Expansion completion (`[0x6FBCC3B0]`) is active.
+    if (this.world.questLog.classicEndgameTitleFlag || this.pendingGameCompletionValue !== null) {
+      void this.leaveGame()
+      return
+    }
     this.handleSessionLost({
       session: 'd2gs',
       cause,

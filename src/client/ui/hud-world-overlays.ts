@@ -64,14 +64,19 @@ import {
   toMonsterTargetHudInfo,
 } from './touch-controls.ts'
 import { resolveTouchHudContext } from './hud-input-router.ts'
+import { getGlobalD2rUiAssetsService, type D2rUiAssetsService } from './d2r-ui-service.ts'
+import { createResolvedHudImagesMap } from './d2r-ui-image-resolver.ts'
+import { withD2rHdSheetDrawImage } from './d2r-hd-sheet.ts'
 
 interface HudRenderInternal {
   lastHudFrameTiming: { mouseX: number; mouseY: number; drawMs: number } | null
   lastFullHudRepaintMs: number
   lastIdleRepaintSignature: string | null
   lastCursorLayerSignature: string | null
+  lastHudD2rIconRevision?: number | undefined
   readonly cursorCanvas: HTMLCanvasElement | null
   readonly hudCanvas: HTMLCanvasElement
+  readonly d2rUiService?: D2rUiAssetsService | null | undefined
   activeRenderDockingLayout: DockingLayout | null
   groundItemEnhancements: GroundItemEnhancementsConfig
   images: Map<string, HTMLImageElement>
@@ -124,6 +129,12 @@ export function groundLabelHexToD2Color(hex: string | undefined): D2ColorCode {
     default:
       return 'white'
   }
+}
+
+function resolveHudD2rUiService(internal: HudRenderInternal): D2rUiAssetsService | null {
+  return internal.d2rUiService === null
+    ? null
+    : (internal.d2rUiService ?? getGlobalD2rUiAssetsService())
 }
 
 /**
@@ -258,7 +269,11 @@ export function hudRepaintUnchanged(hud: HudManager, nowMs: number): boolean {
     hud.partyMembers && hud.partyMembers.length > 0
       ? hud.partyMembers.map((p) => `${p.unitId}:${p.lifePct}:${p.partyState}`).join(',')
       : '',
+    hud.actLoadingOverlay113c.active ? `load:${hud.actLoadingOverlay113c.frame}` : '',
+    hud.hirelingTutorialPopupVisible113c ? 'htip' : '',
+    hud.mercPortraitIconOpen113c ? 'micon' : '',
     hud.hudRevision,
+    resolveHudD2rUiService(internal)?.getUiRevision() ?? 0,
   ].join('|')
   const prevSignature = internal.lastIdleRepaintSignature
   internal.lastIdleRepaintSignature = signature
@@ -335,6 +350,15 @@ export function renderHudFrame(
   ) {
     internal.lastHudFrameTiming = null
   }
+  const d2rSvcForRev = resolveHudD2rUiService(internal)
+  const d2rIconRevision = d2rSvcForRev === null ? 0 : d2rSvcForRev.getUiRevision()
+  if (
+    internal.lastHudD2rIconRevision !== undefined &&
+    internal.lastHudD2rIconRevision !== d2rIconRevision
+  ) {
+    internal.lastHudFrameTiming = null
+  }
+  internal.lastHudD2rIconRevision = d2rIconRevision
   // #940 R3: the cursor lives on its own layer and repaints every call, ahead
   // of both idle gates — cursor animation must never be throttled away.
   if (internal.cursorCanvas !== null) {
@@ -417,6 +441,40 @@ export function renderHudFrame(
   // 0. Automap 2D Text Overlay (Warp/Stash Font6 labels, NPC names, Top-Right Gold Font16 Level Name + Difficulty)
   ctx.translate(Math.round(offsetX * dpr), Math.round(offsetY * dpr))
   ctx.scale(uiScale * dpr, uiScale * dpr)
+
+  const origImages = internal.images
+  const useHdUi = d2rSvcForRev !== null && d2rSvcForRev.isActive()
+  if (useHdUi) {
+    internal.images = createResolvedHudImagesMap(origImages, d2rSvcForRev) as Map<string, HTMLImageElement>
+  }
+  try {
+  withD2rHdSheetDrawImage(ctx, useHdUi, () => {
+
+  // D2Client.dll 0x6FB71580 (`LoadingsScreen`): full-screen Wanderer-door act transition overlay
+  // covers the entire viewport with zero in-game HUD chrome (bottom bar, globes, belt, icons) drawn on top.
+  const actLoad = hud.actLoadingOverlay113c
+  if (actLoad.active) {
+    ctx.save()
+    ctx.fillStyle = '#000000'
+    ctx.fillRect(0, 0, profile.width, profile.height)
+    const doorImg =
+      (hud.lang !== 'ENG' ? internal.images.get('loadingDoorLocal') : null) ??
+      internal.images.get('loadingDoor') ??
+      null
+    const doorX = Math.trunc(profile.width / 2) - 0x80
+    const doorY = Math.trunc(profile.height / 2) - 0x80
+    if (doorImg && (doorImg.naturalWidth ?? 0) >= 256) {
+      const frameIdx = Math.max(0, Math.min(9, Math.trunc(actLoad.frame)))
+      ctx.drawImage(doorImg, frameIdx * 256, 0, 256, 256, doorX, doorY, 256, 256)
+    }
+    ctx.restore()
+    ctx.restore()
+    hud.syncPublishedState()
+    internal.lastHudFrameTiming = { mouseX: hud.mouseX, mouseY: hud.mouseY, drawMs: nowMs }
+    internal.activeRenderDockingLayout = null
+    return
+  }
+
   if (hud.lowLifeWarning) drawLowLifeWarning(ctx, profile.width, profile.height, lowLifeIntensity(hud.hp, hud.maxHp), nowMs)
   const automapFootprint = internal.callbacks.onRenderAutomapOverlay?.(ctx, hud.font, profile.width, profile.height) ?? null
 
@@ -481,7 +539,11 @@ export function renderHudFrame(
         (Number(hud.merc.hp ?? 0) * 100) / Math.max(1, Number(hud.merc.maxHp ?? 1))
       ctx.fillStyle = 'rgba(16, 16, 20, 0.85)'
       ctx.fillRect(slotX, 13, 48, 48)
-      ctx.strokeStyle = '#8b7344'
+      // D2Client.dll 0x6FAF5E69 (UI 0x23 `mercPortraitIconOpen113c`): highlight expansion merc portrait icon when active.
+      ctx.strokeStyle =
+        hud.mercPortraitIconOpen113c && hud.worldPanels.gameExpansion !== false
+          ? '#e8c860'
+          : '#8b7344'
       ctx.strokeRect(slotX + 0.5, 13.5, 47, 47)
 
       drawPortraitLifeBar113c(ctx, slotX + 1, hpPct)
@@ -617,19 +679,31 @@ export function renderHudFrame(
           ? 'rgba(16, 36, 104, 0.85)'
           : 'rgba(0, 0, 0, 0.5)'
         : 'rgba(0, 0, 0, 0.75)'
-      ctx.fillRect(box.x, box.y, box.width, box.height)
+      // D2Win.dll #10013 (0x6F8F2E90 DrawFramedTextBg):
+      // clamp x in [0, W - boxW], yBottom in [boxH, H - 31] (0x6F8F2EEE: add edi, 0xffffffe1),
+      // and baseline at yBottom - trunc(baselineMult * tbl[10] / 10) (-3px ENG / -2px CHI for Font16).
+      const clampedX = Math.max(0, Math.min(Math.max(0, profile.width - box.width), box.x))
+      const maxYBottom = Math.max(box.height, profile.height - 31)
+      const clampedYBottom = Math.max(box.height, Math.min(maxYBottom, box.y + box.height))
+      const clampedY = clampedYBottom - box.height
+      ctx.fillRect(clampedX, clampedY, box.width, box.height)
       const d2Color = groundLabelHexToD2Color(box.color)
       const badges = hud.groundLabelBadges(box.id)
       const textWidth = hud.font.renderedWidth(ctx, box.text, 'font16')
-      const textLeft = Math.round(box.x + (box.width - textWidth - badgesWidth(badges, hud.font)) / 2)
+      const textLeft = Math.round(clampedX + (box.width - textWidth - badgesWidth(badges, hud.font)) / 2)
       const textCenterX = textLeft + textWidth / 2
-      const textBaselineY = Math.round(box.y + box.height - 4)
+      // D2Win.dll #10013 (0x6F8F2E90 DrawFramedTextBg -> 0x6F8F2F2E `lea ecx, [eax+eax*2]`):
+      // baseline inset is unconditionally `trunc(3 * tbl[10] / 10)` (`3` px for Font16 across all locales).
+      const font16Height =
+        typeof hud.font.getFontHeight113c === 'function' ? hud.font.getFontHeight113c('font16') : 10
+      const baselineInset = Math.trunc((3 * font16Height) / 10)
+      const textBaselineY = Math.round(clampedYBottom - baselineInset)
       hud.font.drawText(ctx, box.text, textCenterX, textBaselineY, {
         font: 'font16',
         color: d2Color,
         align: 'center',
       })
-      drawBadges(ctx, hud.font, badges, textLeft + textWidth, box.y + box.height / 2)
+      drawBadges(ctx, hud.font, badges, textLeft + textWidth, clampedY + box.height / 2)
     }
     ctx.restore()
   }
@@ -724,7 +798,10 @@ export function renderHudFrame(
       },
       {
         borderLeftImg,
-        charSheetImg: internal.images.get('charSheet') ?? null,
+        charSheetImg:
+          (!hud.worldPanels.gameExpansion ? internal.images.get('charSheetClassic') : null) ??
+          internal.images.get('charSheet') ??
+          null,
         buySellBtnImg: internal.images.get('buySellBtn') ?? null,
         levelBtnImg: internal.images.get('levelBtn') ?? null,
         questLastImg: internal.images.get('questLast') ?? null,
@@ -787,6 +864,7 @@ export function renderHudFrame(
           questsAtlasImg: internal.images.get('questsAtlas') ?? null,
           itemsAtlasImg: internal.images.get('itemsAtlas') ?? null,
           waypointTabsImg: internal.images.get('waypointTabs') ?? null,
+          waypointTabsClassicImg: internal.images.get('waypointTabsClassic') ?? null,
           waypointIconsImg: internal.images.get('waypointIcons') ?? null,
           questTabsImg: internal.images.get('questTabs') ?? null,
           questTabsClassicImg: internal.images.get('questTabsClassic') ?? null,
@@ -855,6 +933,7 @@ export function renderHudFrame(
           questsAtlasImg: internal.images.get('questsAtlas') ?? null,
           itemsAtlasImg: internal.images.get('itemsAtlas') ?? null,
           waypointTabsImg: internal.images.get('waypointTabs') ?? null,
+          waypointTabsClassicImg: internal.images.get('waypointTabsClassic') ?? null,
           waypointIconsImg: internal.images.get('waypointIcons') ?? null,
           questTabsImg: internal.images.get('questTabs') ?? null,
           questTabsClassicImg: internal.images.get('questTabsClassic') ?? null,
@@ -922,7 +1001,10 @@ export function renderHudFrame(
       ctx,
       {
         borderRightImg,
-        invSheetImg: internal.images.get('invSheet') ?? null,
+        invSheetImg:
+          (!hud.worldPanels.gameExpansion ? internal.images.get('invSheetClassic') : null) ??
+          internal.images.get('invSheet') ??
+          null,
         invTab0Img: internal.images.get('invTab0') ?? null,
         invTab1Img: internal.images.get('invTab1') ?? null,
         buySellBtnImg: internal.images.get('buySellBtn') ?? null,
@@ -935,6 +1017,9 @@ export function renderHudFrame(
     )
     ctx.restore()
   } else if (hud.rightPanel === 'skill') {
+    if (internal.d2rUiService !== undefined) {
+      hud.skillTree.d2rUiService = internal.d2rUiService
+    }
     ctx.save()
     ctx.translate(deltaRight, panelOffsetY)
     hud.skillTree.draw(
@@ -966,6 +1051,49 @@ export function renderHudFrame(
     }
   }
   drawToasts(ctx, hud.font, hud.toasts, nowMs, profile.width / 2, hud.showXpBar ? 36 : 8)
+  // D2Client.dll 0x6FB021A0 (A4Q3 Diablo endgame countdown) & 0x6FAF5EA1 (first-time hireling tutorial popup)
+  const endgameRemainingSec = hud.getEndgameCountdownRemainingSec113c(Date.now() / 1000)
+  if (endgameRemainingSec > 0) {
+    const label =
+      overlayLang === 'ENG'
+        ? `Endgame countdown: ${endgameRemainingSec}s`
+        : `通关倒计时: ${endgameRemainingSec}秒`
+    hud.font.drawText(ctx, label, Math.trunc(profile.width / 2), 68, {
+      font: 'font16',
+      color: 'gold',
+      align: 'center',
+    })
+  }
+  if (hud.hirelingTutorialPopupVisible113c) {
+    const tip =
+      overlayLang === 'ENG'
+        ? 'Press O to open Hireling Inventory'
+        : '按 O 键打开佣兵装备栏'
+    hud.font.drawText(ctx, tip, Math.trunc(profile.width / 2), 92, {
+      font: 'font16',
+      color: 'white',
+      align: 'center',
+    })
+  }
+  // D2Client.dll 0x6FAD7D60 (`Panel\DuroIcon.dc6`): low-durability equipment warning icon (<= 25% dura)
+  const duroIconImg = internal.images.get('duroIcon') ?? null
+  if (duroIconImg && hud.leftPanel === 'none' && hud.rightPanel === 'none') {
+    const hasLowDurability = Object.values(hud.inventory.equipped).some(
+      (it) =>
+        typeof it === 'object' &&
+        it !== null &&
+        it.durability !== undefined &&
+        it.durability.max > 0 &&
+        it.durability.current / it.durability.max <= 0.25,
+    )
+    if (hasLowDurability) {
+      const iconW = 48
+      const iconH = 64
+      const iconX = profile.width - iconW - 12
+      const iconY = 84
+      ctx.drawImage(duroIconImg, 0, 0, iconW, iconH, iconX, iconY, iconW, iconH)
+    }
+  }
 
   // 3..6. Bottom Control Panel, Globes, Belt, and Skill Hotkeys
   // When Mobile Phase 3 (#1383) D2R Compact HUD mode is active, render the 524px Demon/Angel Compact Center Bar,
@@ -1054,6 +1182,7 @@ export function renderHudFrame(
         manaPotActive: hud.manaPotActive,
         potionManaPercent: hud.potionManaPercent,
         frame: effectiveSimFrame,
+        isDead: hud.isDead,
       },
       {
         lifeImg: internal.images.get('globeLife') ?? null,
@@ -1365,6 +1494,10 @@ export function renderHudFrame(
   hud.syncPublishedState()
   internal.lastHudFrameTiming = { mouseX: hud.mouseX, mouseY: hud.mouseY, drawMs: nowMs }
   internal.activeRenderDockingLayout = null
+  })
+  } finally {
+    if (useHdUi) internal.images = origImages
+  }
 }
 
 /**
@@ -2085,6 +2218,8 @@ export function renderCursorLayer(hud: HudManager, nowMs: number): void {
   hud.syncCursorMode(nowMs)
   const cursorInfo = hud.cursor.getCurrentFrame(nowMs)
   const heldItem = hud.inventory.cursorItem
+  const d2rSvcForRev = resolveHudD2rUiService(internal)
+  const d2rIconRevision = d2rSvcForRev === null ? 0 : d2rSvcForRev.getUiRevision()
   const signature = [
     hud.mouseX,
     hud.mouseY,
@@ -2092,6 +2227,7 @@ export function renderCursorLayer(hud: HudManager, nowMs: number): void {
     cursorInfo.frame?.y ?? -1,
     hud.cursor.tradeCursorMode ?? '',
     heldItem === null ? '' : heldItem.id,
+    d2rIconRevision,
     canvas.clientWidth,
     canvas.clientHeight,
   ].join('|')
@@ -2124,7 +2260,18 @@ export function renderCursorLayer(hud: HudManager, nowMs: number): void {
   ctx.save()
   ctx.translate(Math.round(offsetX * dpr), Math.round(offsetY * dpr))
   ctx.scale(uiScale * dpr, uiScale * dpr)
-  hud.renderCursor(ctx, nowMs)
+  const origCursorImages = internal.images
+  const useHdCursorUi = d2rSvcForRev !== null && d2rSvcForRev.isActive()
+  if (useHdCursorUi) {
+    internal.images = createResolvedHudImagesMap(origCursorImages, d2rSvcForRev) as Map<string, HTMLImageElement>
+  }
+  try {
+    withD2rHdSheetDrawImage(ctx, useHdCursorUi, () => {
+      hud.renderCursor(ctx, nowMs)
+    })
+  } finally {
+    if (useHdCursorUi) internal.images = origCursorImages
+  }
   ctx.restore()
 }
 
@@ -2182,6 +2329,7 @@ export function renderCursor(
             hasAnyOwnKey(internal.itemRects) ? internal.itemRects : BAKED_UI_MANIFEST.itemRects,
           ) ?? null,
         ethereal: isUiItemEthereal(hud.inventory.cursorItem),
+        item: hud.inventory.cursorItem,
       }
     : null
 
@@ -2190,7 +2338,12 @@ export function renderCursor(
     cursorAtlas,
     nowMs,
     heldItem && heldItem.atlas && heldItem.rect
-      ? { atlas: heldItem.atlas, rect: heldItem.rect, ethereal: heldItem.ethereal }
+      ? {
+          atlas: heldItem.atlas,
+          rect: heldItem.rect,
+          ethereal: heldItem.ethereal,
+          item: heldItem.item,
+        }
       : null,
   )
 }

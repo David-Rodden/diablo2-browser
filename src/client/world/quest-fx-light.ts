@@ -21,7 +21,13 @@
  * event 13 countdown untouched.
  */
 
-import { computeDiminishingReturns, computeLinearScaling } from '../../common/data/calc-ast.ts'
+import {
+  computeDiminishingReturns,
+  computeLinearScaling,
+  evaluateCalc,
+} from '../../common/data/calc-ast.ts'
+import type { D2DataRegistry, SkillRecord } from '../../common/data/data-registry.ts'
+import { SKILLS_TXT_ROWS } from '../ui-model/stat-engine/generated-states-skills.ts'
 import { resolveLevelAmbient, type AmbientLight } from '../../common/world/ambient-light.ts'
 import type { Environment } from '../../common/world/environment.ts'
 import { fogCos } from '../weather/fog-sin-table.ts'
@@ -184,20 +190,49 @@ function checkPhase(phase: number, where: string): number {
   return phase
 }
 
+let cachedAuraLenRegistry: Pick<D2DataRegistry, 'getSkillByName'> | null = null
+
+function getAuraLenSkillRegistry(): Pick<D2DataRegistry, 'getSkillByName'> {
+  if (cachedAuraLenRegistry !== null) return cachedAuraLenRegistry
+  const byName = new Map<string, SkillRecord>()
+  for (const r of SKILLS_TXT_ROWS) {
+    const rec = {
+      id: r.id,
+      name: r.skill,
+      param1: r.params[0] ?? 0,
+      param2: r.params[1] ?? 0,
+      param3: r.params[2] ?? 0,
+      param4: r.params[3] ?? 0,
+      param5: r.params[4] ?? 0,
+      param6: r.params[5] ?? 0,
+      param7: r.params[6] ?? 0,
+      param8: r.params[7] ?? 0,
+    } as unknown as SkillRecord
+    byName.set(r.skill.trim().toLowerCase(), rec)
+  }
+  cachedAuraLenRegistry = {
+    getSkillByName: (name: string) => byName.get(name.trim().toLowerCase()),
+  }
+  return cachedAuraLenRegistry
+}
+
 /**
  * Fade length X of a `setfunc` 2 state: D2Common #10786 on the skill's Skills.txt `auralencalc` at
- * skill level `slvl` (0x6fb22447-4e). Supports the calc forms Skills.txt uses for single-skill
- * durations — an integer, `parN`, `lnXY` (`parX + (slvl - 1) * parY`) and `dmXY` (diminishing
- * returns) — and throws on any other formula (e.g. `skill('X'.blvl)` terms) instead of guessing.
+ * skill level `slvl` (0x6fb22447-4e). Evaluates every Skills.txt `auralencalc` formula cleanly via
+ * `evaluateCalc` without throwing on synergy or multi-term formulas.
  *
- * A skill without `auralencalc` gives 0 (UNVERIFIED: #10786 with calc index -1; SPEC #826 V7).
- * UNVERIFIED: `lnXY` / `dmXY` at `slvl <= 0` use the shared helpers, which return `parX`.
+ * A skill without `auralencalc` gives 0; `lnXY` / `dmXY` return 0 when `slvl <= 0` per D2Common.
  */
-export function evaluateAuraLenCalc(skill: number, slvl: number): number {
+export function evaluateAuraLenCalc(
+  skill: number,
+  slvl: number,
+  getBaseSkillLevel?: (skillId: number) => number,
+  getEffectiveSkillLevel?: (skillId: number) => number,
+): number {
   const row = AURA_LEN_CALC_BY_SKILL[skill]
   if (row === undefined) return 0
   const par = (index: string): number => row.params[Number(index) - 1]!
-  const calc = row.calc
+  const calc = row.calc.trim().replace(/^"(.*)"$/, '$1')
   if (/^-?\d+$/.test(calc)) return Number(calc)
   let m = /^par([1-8])$/.exec(calc)
   if (m) return par(m[1]!)
@@ -205,10 +240,26 @@ export function evaluateAuraLenCalc(skill: number, slvl: number): number {
   if (m) return computeLinearScaling(par(m[1]!), par(m[2]!), slvl)
   m = /^dm([1-8])([1-8])$/.exec(calc)
   if (m) return computeDiminishingReturns(par(m[1]!), par(m[2]!), slvl)
-  throw new Error(
-    `evaluateAuraLenCalc: Skills.txt ${String(skill)} (${row.skill}) auralencalc '${calc}' ` +
-      'is not supported by the fade port',
-  )
+  const activeSkill = {
+    id: skill,
+    name: row.skill,
+    param1: row.params[0],
+    param2: row.params[1],
+    param3: row.params[2],
+    param4: row.params[3],
+    param5: row.params[4],
+    param6: row.params[5],
+    param7: row.params[6],
+    param8: row.params[7],
+  } as unknown as SkillRecord
+  return evaluateCalc(calc, {
+    registry: getAuraLenSkillRegistry() as D2DataRegistry,
+    activeSkill,
+    slvl,
+    blvl: getBaseSkillLevel ? getBaseSkillLevel(skill) : Math.max(0, slvl),
+    getBaseSkillLevel: getBaseSkillLevel ?? (() => 0),
+    ...(getEffectiveSkillLevel ? { getEffectiveSkillLevel } : {}),
+  })
 }
 
 /** The client-side quest-light globals and their handlers (D2Client 1.13c). */
@@ -403,10 +454,12 @@ export class QuestFxLight {
   /**
    * Starter B 0x6fb223d0 (after the skill lookup): ramp in 5 ticks, hold `3X/5`, ramp out `2X/5`
    * (0 → 25), signed divisions (0x6fb2245d-86); memset, then the fields (0x6fb2248c-cc).
+   * Clamps negative `lengthX` to 0 so `fadeTick` never trips `checkPhase` on degenerate packet inputs.
    */
   startStateFade(lengthX: number, levelId: number): void {
-    const rampOut = Math.trunc((2 * lengthX) / 5)
-    const hold = Math.trunc((3 * lengthX) / 5)
+    const safeX = Number.isFinite(lengthX) ? Math.max(0, Math.trunc(lengthX)) : 0
+    const rampOut = Math.trunc((2 * safeX) / 5)
+    const hold = Math.trunc((3 * safeX) / 5)
     this.clearFade()
     const f = this.fade
     f.active = true

@@ -263,8 +263,13 @@ describe('shapeshifted player locomotion anim speed (#869 Diff 5)', () => {
     world.apply({ type: 'UnitMode', unitType: 'player', id: 1, mode: 3 }, 1040)
     expect(world.getUnit('player', 1)!.animStepSpeed256).toBe(151)
 
-    // Shapeshift into Werewolf (state 139) while running -> refreshes immediately to 156
+    // Shapeshift into Werewolf (state 139) -> StateSetFunc[14] (0x6FB23AA0 -> 0x6FAC9CC6) transitions to S1 morph (mode 13, speed 232)
     world.apply({ type: 'StateSet', unit: { unitType: 'player', id: 1 }, state: 139 }, 1080)
+    expect(world.getUnit('player', 1)!.mode).toBe(13)
+    expect(world.getUnit('player', 1)!.animStepSpeed256).toBe(232)
+
+    // Resume running (mode 3) while in Werewolf -> 156
+    world.apply({ type: 'UnitMode', unitType: 'player', id: 1, mode: 3 }, 1100)
     expect(world.getUnit('player', 1)!.animStepSpeed256).toBe(156)
 
     // Switch to walk (mode 2) while in Werewolf -> 128 (NOT human 213)

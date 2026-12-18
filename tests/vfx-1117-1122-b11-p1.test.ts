@@ -114,15 +114,21 @@ describe('Diablo II v1.13c Spell VFX Parity — B11-p1 Amazon (#1117..#1122)', (
   })
 
   describe('#1118 (B11-2): Lightning Strike (#34) chain lightning originates at struck monster and requires a secondary target within 20 sub-tiles', () => {
-    it('creates 0 lightningstrike missiles when only a single monster exists', () => {
+    it('creates 0 lightningstrike missiles when targetUnit is NULL, and falls back to monA without phantom lightning overlay when only monA exists', () => {
       const world = new ClientWorld()
       const caster = addPlayerCaster(world, 1, 100, 100)
       const monA = addHostileMonster(world, 401, 103, 100)
 
+      // 1.13c CltDo[22] (0x6FAC5660): returns 0 with no explicit targetUnit.
       ;(world as any).spawnMissilesForSkill(caster, 34, monA.x, monA.y, 5)
-      const lsMissiles = getActiveMissiles(world).filter((m) => m.missileKey === 'lightningstrike')
-      expect(lsMissiles).toHaveLength(0)
-      expect(monA.overlays.some((o) => o.token === 'lightning')).toBe(true)
+      expect(getActiveMissiles(world).filter((m) => m.missileKey === 'lightningstrike')).toHaveLength(0)
+
+      // With explicit targetUnit monA and no other monsters, 0x6FB509F0 wrap-around (id <= excludedGuid) selects monA;
+      // CltDo[22] never locally attaches 'lightning' overlay (Skills.txt #34 tgtoverlay is empty).
+      caster.targetUnit = { unitType: 'monster', id: monA.id }
+      ;(world as any).spawnMissilesForSkill(caster, 34, monA.x, monA.y, 5)
+      expect(getActiveMissiles(world).filter((m) => m.missileKey === 'lightningstrike')).toHaveLength(1)
+      expect(monA.overlays.some((o) => o.token === 'lightning')).toBe(false)
     })
 
     it('spawns lightningstrike from monster A toward monster B when 2 monsters are within 20 sub-tiles', () => {
@@ -130,6 +136,7 @@ describe('Diablo II v1.13c Spell VFX Parity — B11-p1 Amazon (#1117..#1122)', (
       const caster = addPlayerCaster(world, 1, 100, 100)
       const monA = addHostileMonster(world, 411, 104, 100)
       const monB = addHostileMonster(world, 412, 116, 105)
+      caster.targetUnit = { unitType: 'monster', id: monA.id }
 
       ;(world as any).spawnMissilesForSkill(caster, 34, monA.x, monA.y, 5)
       const lsMissiles = getActiveMissiles(world).filter((m) => m.missileKey === 'lightningstrike')
@@ -191,10 +198,11 @@ describe('Diablo II v1.13c Spell VFX Parity — B11-p1 Amazon (#1117..#1122)', (
         cltMissileB: 'multipleshotbolt',
       })
 
-      // 1) Bow equipped (default / 'lwb')
+      // 1) Bow equipped ('lwb') with arrows equipped ('aqv', passes 0x6FB50A30 ammo check)
       const bowWorld = new ClientWorld()
       const bowCaster = addPlayerCaster(bowWorld, 1, 100, 100)
       ;(bowWorld as any)._containers.equipmentBySlot.set(4, { code: 'lwb' })
+      ;(bowWorld as any)._containers.equipmentBySlot.set(5, { code: 'aqv', stats: [{ statId: 70, value: 100 }] })
       ;(bowWorld as any).spawnMissilesForSkill(bowCaster, 26, 120, 100, 1)
       for (let f = 0; f < 20; f++) bowWorld.tick(40)
       const bowMissiles = getActiveMissiles(bowWorld).filter((m) => m.sourceSkillId === 26)
@@ -203,10 +211,11 @@ describe('Diablo II v1.13c Spell VFX Parity — B11-p1 Amazon (#1117..#1122)', (
         expect(m.missileKey).toBe('multipleshotarrow')
       }
 
-      // 2) Crossbow equipped ('lxb')
+      // 2) Crossbow equipped ('lxb') with bolts equipped ('cqv', passes 0x6FB50A30 ammo check)
       const xbowWorld = new ClientWorld()
       const xbowCaster = addPlayerCaster(xbowWorld, 1, 100, 100)
       ;(xbowWorld as any)._containers.equipmentBySlot.set(4, { code: 'lxb' })
+      ;(xbowWorld as any)._containers.equipmentBySlot.set(5, { code: 'cqv', stats: [{ statId: 70, value: 100 }] })
       ;(xbowWorld as any).spawnMissilesForSkill(xbowCaster, 26, 120, 100, 1)
       for (let f = 0; f < 20; f++) xbowWorld.tick(40)
       const xbowMissiles = getActiveMissiles(xbowWorld).filter((m) => m.sourceSkillId === 26)
@@ -292,8 +301,9 @@ describe('Diablo II v1.13c Spell VFX Parity — B11-p1 Amazon (#1117..#1122)', (
         expect(hits).toHaveLength(0)
       }
 
-      // 2) lightningbolt in flight -> one lightninghit per new sub-tile (MissCltDoFunc[8] 0x6fb691c0, #1497),
-      //    SubLoop count CltParam1 = 3, maxTicks === Range 12
+      // 2) lightningbolt in flight -> one lightninghit per new sub-tile (MissCltDoFunc[8] 0x6fb691c0, #1497):
+      //    runs PRE-CltDo[1] checking prior-tick #10203 sub-tile entry, so Tick 0 moves across a sub-tile (0 hits)
+      //    and Tick 1 spawns 1 lightninghit (Range=12, SubLoop=0 -> no dead subLoops write).
       const worldLb = new ClientWorld()
       const lb = (worldLb as any).spawnMissileByKey('lightningbolt', 100, 100, 130, 100, {
         ownerType: 'player',
@@ -302,10 +312,11 @@ describe('Diablo II v1.13c Spell VFX Parity — B11-p1 Amazon (#1117..#1122)', (
         skillLevel: 1,
       })
       ;(worldLb as any).stepMissileUnit(lb)
+      expect(getActiveMissiles(worldLb).filter((u) => u.missileKey === 'lightninghit')).toHaveLength(0)
+      ;(worldLb as any).stepMissileUnit(lb)
       const lbHits = getActiveMissiles(worldLb).filter((u) => u.missileKey === 'lightninghit')
       expect(lbHits).toHaveLength(1)
       for (const h of lbHits) {
-        expect(h.subLoops).toBe(3)
         expect(h.maxTicks).toBe(12)
       }
     })

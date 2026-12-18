@@ -60,6 +60,8 @@ export class StatList {
   private readonly baseStats = new Map<number, number>()
   private readonly paramStats = new Map<string, ItemStat>()
   private readonly stateStats = new Map<number, readonly ItemStat[]>()
+  /** Attached state StatListEx shells (`D2Client 0x6FB22610 -> D2Common.#11013/#10807`): persists even when all stats inside are zeroed until ClearState (`#11111`). */
+  private readonly attachedStateLists = new Set<number>()
   private revisionValue = ++statListRevisionSeq
   private combatRevisionValue = this.revisionValue
 
@@ -110,6 +112,19 @@ export class StatList {
       return this.baseStats.get(statId) ?? 0
     }
     return this.paramStats.get(`${statId}:${param}`)?.value ?? 0
+  }
+
+  /** Sum of state-attached statlist deltas (e.g. Conviction / Lower Resist via `S2C 0xA8` `mergeStateStats`). */
+  getStateDelta(statId: number, param = 0): number {
+    let delta = 0
+    for (const list of this.stateStats.values()) {
+      for (const s of list) {
+        if (s.statId === statId && s.param === param) {
+          delta += s.value
+        }
+      }
+    }
+    return delta
   }
 
   set(statId: number, value: number, param = 0): void {
@@ -167,6 +182,7 @@ export class StatList {
   }
 
   setStateStats(stateId: number, stats: readonly ItemStat[]): void {
+    this.attachedStateLists.add(stateId)
     this.stateStats.set(stateId, stats)
     const nextRev = ++statListRevisionSeq
     this.revisionValue = nextRev
@@ -180,6 +196,7 @@ export class StatList {
    * - `value === 0` removes an existing entry (`0x6fd8a2e9..0x6fd8a2f7`) and skips inserting a missing one (`0x6fd8a2ba`).
    */
   mergeStateStats(stateId: number, stats: readonly ItemStat[]): readonly ItemStat[] {
+    this.attachedStateLists.add(stateId)
     const existing = this.stateStats.get(stateId)
     const merged: ItemStat[] = existing ? existing.map((e) => ({ statId: e.statId, param: e.param ?? 0, value: e.value })) : []
     for (const st of stats) {
@@ -207,8 +224,25 @@ export class StatList {
     return merged
   }
 
+  /** True when a state StatListEx shell is attached (`D2Common.#10871 !== NULL`), even if all entries were zeroed. */
+  hasStateStatList(stateId: number): boolean {
+    return this.attachedStateLists.has(stateId) || this.stateStats.has(stateId)
+  }
+
+  /**
+   * Clears all stat entries inside an existing state StatListEx WITHOUT unlinking the attached shell
+   * (`D2Client.dll 0x6FB237F5 -> D2Common.#10343` on `noclear = 0` active-state refresh).
+   */
+  clearStateStatEntries(stateId: number): void {
+    this.stateStats.delete(stateId)
+    const nextRev = ++statListRevisionSeq
+    this.revisionValue = nextRev
+    this.combatRevisionValue = nextRev
+  }
+
   removeStateStats(stateId: number): void {
     this.stateStats.delete(stateId)
+    this.attachedStateLists.delete(stateId)
     const nextRev = ++statListRevisionSeq
     this.revisionValue = nextRev
     this.combatRevisionValue = nextRev
@@ -247,6 +281,7 @@ export class StatList {
     this.baseStats.clear()
     this.paramStats.clear()
     this.stateStats.clear()
+    this.attachedStateLists.clear()
     const nextRev = ++statListRevisionSeq
     this.revisionValue = nextRev
     this.combatRevisionValue = nextRev

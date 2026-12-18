@@ -42,30 +42,31 @@ function getActiveMissiles(world: ClientWorld): ClientUnit[] {
 
 describe('B16-p5 Monster Skill VFX Parity (#1186–#1191)', () => {
   describe('#1186 (B16-25): #282 Imp Inferno (CltDo71)', () => {
-    it('spawns dual-layer impinfernoflame1 (#398) and impinfernoflame2 (#399) with zOffset=8 and rangeFrames=15+slvl', () => {
+    it('spawns 1 flame per tick (impinfernoflame1 or impinfernoflame2) with mounted zOffset+8, rangeFrames=15+slvl, and integer idiv velZ', () => {
       const world = new ClientWorld()
       const imp = createMonsterCaster(world, 453, 961, 100, 100)
 
       ;(world as any).spawnMissilesForSkill(imp, 282, 112, 100, 5)
 
       const missiles = getActiveMissiles(world)
-      expect(missiles.map((m) => m.missileKey).sort()).toEqual(['impinfernoflame1', 'impinfernoflame2'])
+      expect(missiles).toHaveLength(1)
       const expectedRange = 16 + 5 - 1 // Param2=16 + (slvl-1) = 20
       const expectedAnimSpeed = Math.max(1, Math.floor((15 * 16) / expectedRange)) // floor(240/20) = 12
-      for (const m of missiles) {
-        expect(m.sourceSkillId).toBe(282)
-        expect(m.maxTicks).toBe(expectedRange)
-        expect(m.animSpeed).toBe(expectedAnimSpeed)
-        expect(m.pierce).toBe(true)
-        expect(m.altitude).toBe(8)
-        expect(m.verticalDescentPerTick).toBeCloseTo(16 / expectedRange, 5)
-        expect(MISSILE_METAS[m.missileKey!]).toBeDefined()
-      }
+      const m = missiles[0]!
+      expect(['impinfernoflame1', 'impinfernoflame2']).toContain(m.missileKey)
+      expect(m.sourceSkillId).toBe(282)
+      expect(m.maxTicks).toBe(expectedRange)
+      expect(m.animSpeed).toBe(expectedAnimSpeed)
+      expect(m.pierce).toBe(true)
+      expect(m.altitude).toBe(8)
+      // 1.13c CltDo[71] (0x6FB784E0): integer idiv `trunc(-16 / 20) === 0`
+      expect(m.verticalDescentPerTick).toBe(0)
+      expect(MISSILE_METAS[m.missileKey!]).toBeDefined()
     })
   })
 
   describe('#1187 (B16-26): #283 Imp Fireball (CltDo72)', () => {
-    it('spawns impfireball (#404) with altitude=40, castoverlay=fire_cast_2, and explodes into impfireballexplode (#405)', () => {
+    it('spawns impfireball (#404) with casterZ + cltcalc2(0), castoverlay=fire_cast_2, and explodes into impfireballexplode (#405)', () => {
       const world = new ClientWorld()
       const imp = createMonsterCaster(world, 453, 962, 100, 100)
 
@@ -77,8 +78,9 @@ describe('B16-p5 Monster Skill VFX Parity (#1186–#1191)', () => {
       const fb = missiles[0]!
       expect(fb.missileKey).toBe('impfireball')
       expect(fb.sourceSkillId).toBe(283)
-      expect(fb.altitude).toBe(40)
-      expect(fb.verticalDescentPerTick).toBeGreaterThan(0)
+      // 1.13c CltDo[72] (0x6FB785A0): Skills.txt #283 cltcalc2 is empty (0); unmounted imp has altitude=0, velZ=0.
+      expect(fb.altitude).toBe(0)
+      expect(fb.verticalDescentPerTick).toBe(0)
       expect(fb.alwaysExplode).toBe(true)
       expect(fb.explosionMissile).toBe('impfireballexplode')
 

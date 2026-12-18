@@ -128,3 +128,54 @@ export function computeGameCompletion113c(
     titleLine: `${title}${character.name}`,
   }
 }
+
+/**
+ * Packs character flags + 5-bit progression into the v1.13c `WORD [pGameInfo + 0x1EB]` layout:
+ * - bits `0..7`: save/char flags (`0x04` hardcore, `0x08` died, `0x20` expansion, `0x40` ladder)
+ * - bits `8..12`: 5-bit progression (`(progression & 0x1f) << 8`)
+ * - bits `13..15`: preserved upper flags (`rawFlagsWord & 0xe000`)
+ */
+export function packCharacterFlagsWord113c(character: {
+  readonly hardcore?: boolean | undefined
+  readonly expansion?: boolean | undefined
+  readonly progression?: number | undefined
+  readonly rawFlagsWord?: number | undefined
+}): number {
+  const base = character.rawFlagsWord !== undefined ? character.rawFlagsWord & 0xffff : 0
+  const lowFlags =
+    (base & 0x00ff) |
+    (character.hardcore ? 0x04 : 0) |
+    (character.expansion ? 0x20 : 0)
+  const prog = character.progression !== undefined ? character.progression & 0x1f : (base >> 8) & 0x1f
+  return ((base & 0xe000) | (prog << 8) | lowFlags) & 0xffff
+}
+
+/**
+ * Port of D2Client.dll `0x6faf2bd0` (`TriggerClassicEndgame`) + `0x6faf51e3..0x6faf5287`
+ * (post-loop Classic Act IV endgame cinematic + `DrawCongratz` `0x6faf3a70`):
+ * - Sets progression to `(difficulty + 1) * 4` (`4` Normal, `8` Nightmare, `12` Hell)
+ *   corresponding to `WORD [pGameInfo+0x1EB] = (cur & 0xe0ff) | ((difficulty + 1) << 10)`.
+ * - Always shows the Classic victory/congratulations screen (`0x6faf51e3..0x6faf5287` jumps directly to `0x6faf3a70`).
+ * - Resolves the Classic title (`Sir/Dame`, `Lord/Lady`, `Baron/Baroness`, or HC `Count/Countess`, `Duke/Duchess`, `King/Queen`).
+ */
+export function computeClassicGameCompletion113c(
+  difficulty: number,
+  character: GameCompletionCharacter,
+): GameCompletion113c {
+  if (!Number.isInteger(difficulty) || difficulty < 0 || difficulty > 2) {
+    throw new Error(`computeClassicGameCompletion113c: game difficulty ${difficulty} is not 0..2`)
+  }
+  const newProgression = (difficulty + 1) * 4
+  const title = characterTitle113c(
+    character.charClass,
+    newProgression,
+    character.hardcore,
+    false,
+  )
+  return {
+    showVictoryScreen: true,
+    newProgression,
+    nameLine: character.name,
+    titleLine: `${title}${character.name}`,
+  }
+}

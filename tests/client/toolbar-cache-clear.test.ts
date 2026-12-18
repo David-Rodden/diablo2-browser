@@ -408,12 +408,12 @@ describe('Top Toolbar Layout, Right Icon Buttons, Config Modal & Bug Report Pers
       expect(toolbar.isConfigModalOpen()).toBe(true)
       expect(configBtn.getAttribute('aria-expanded')).toBe('true')
 
-      // Volume & Mute inside Config modal
+      // Volume & Mute inside Config modal (1.13c D2sound.#10042 default masterVolume = 1.0 = 100%)
       const muteBtn = configOverlay.querySelector('#d2-toolbar-mute-btn')!
       const volumeSlider = configOverlay.querySelector('#d2-toolbar-volume-slider')!
       const volumeValue = configOverlay.querySelector('#d2-toolbar-volume-value')!
-      expect(volumeSlider.value).toBe('80')
-      expect(volumeValue.textContent).toBe('80%')
+      expect(volumeSlider.value).toBe('100')
+      expect(volumeValue.textContent).toBe('100%')
       expect(muteBtn.querySelector('.d2-toolbar__btn-icon')!.innerHTML).toBe(
         TOOLBAR_VOLUME_ON_ICON_SVG,
       )

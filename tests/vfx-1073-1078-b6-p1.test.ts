@@ -232,10 +232,11 @@ describe('VFX-B6-p1: Invented Overlay Token Removal & 1.13c Parity (#1073–#107
       expect(getMissingArtEntries()).toEqual([])
     })
 
-    it('selects blood missile classId in [18..20] (blood1/blood2/bigblood1) per seeded cltcalc1=3 evaluation and positions it at the target unit', () => {
+    it('selects blood missile classId in [18..20] (blood1/blood2/bigblood1) per seeded 0x6FADB530 RNG order and positions it at the caster', () => {
       clearMissingArtEntries()
       const { world, caster } = createPaladinWorld(100, 100)
       const target = addHostileMonster(world, 501, 102, 101)
+      caster.targetUnit = { unitType: 'monster', id: target.id }
 
       const seenClassIds = new Set<number>()
       for (let seedVal = 1; seedVal <= 30; seedVal++) {
@@ -244,6 +245,9 @@ describe('VFX-B6-p1: Invented Overlay Token Removal & 1.13c Parity (#1073–#107
         }
         SEED_InitLowSeed(caster.seed, seedVal)
         const mirrorSeed: D2SeedStrc = { lo: caster.seed.lo, hi: caster.seed.hi }
+        // D2Client.dll 0x6FADB530 exact RNG order when idle: RAND(8) dir8, RAND(3) jitter, then RAND(3) missile offset.
+        SEED_RollLimitedRandomNumber(mirrorSeed, 8)
+        SEED_RollLimitedRandomNumber(mirrorSeed, 3)
         const expectedClassId = 18 + SEED_RollLimitedRandomNumber(mirrorSeed, 3)
 
         ;(world as any).spawnMissilesForSkill(caster, 96, target.x, target.y, 10)
@@ -259,8 +263,8 @@ describe('VFX-B6-p1: Invented Overlay Token Removal & 1.13c Parity (#1073–#107
         expect(blood.classId).toBe(expectedClassId)
         expect(blood.classId).toBeGreaterThanOrEqual(18)
         expect(blood.classId).toBeLessThanOrEqual(20)
-        expect(blood.x).toBe(target.x)
-        expect(blood.y).toBe(target.y)
+        expect(blood.x).toBe(caster.x)
+        expect(blood.y).toBe(caster.y)
         expect(blood.maxTicks).toBe(128)
         expect(Math.hypot(blood.vx ?? 0, blood.vy ?? 0)).toBeGreaterThan(0)
         seenClassIds.add(blood.classId)

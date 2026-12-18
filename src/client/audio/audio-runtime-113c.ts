@@ -28,9 +28,14 @@ import {
   getSkillPackIdsForClasses113c,
 } from '../../common/audio/skill-sounds-113c.ts'
 import { SOUNDS_113C } from '../../common/audio/sounds-113c.ts'
+import { SOUND_ENVIRON_113C } from '../../common/audio/sound-environ-113c.ts'
 import { isUnshippedSoundId113c } from '../../common/audio/speech-index-113c.ts'
 import { D2Rng } from '../../common/rng/d2-rng.ts'
-import { MUSIC_QUEST_STINGER_RANGE_113C, MusicStreamer } from './music-streamer.ts'
+import {
+  MUSIC_QUEST_STINGER_RANGE_113C,
+  MusicStreamer,
+  type QuestStingerOverrideOptions113c,
+} from './music-streamer.ts'
 import { SfxChunkLoader } from './sfx-chunk-loader.ts'
 import {
   SoundEnviron113c,
@@ -54,6 +59,10 @@ import {
 export interface AudioRuntimeSettingsSource113c {
   masterVolume(): number
   muted(): boolean
+  musicVolume?(): number
+  positionalBias?(): number
+  npcSpeech?(): 0 | 1 | 2 | 'audioAndText' | 'audioOnly' | 'textOnly'
+  optionsMusic?(): boolean
   threeDSound?(): boolean
   soundMode?(): 0 | 1 | 2
 }
@@ -71,6 +80,8 @@ export interface AudioRuntime113cOptions {
   readonly soundMode?: (() => 0 | 1 | 2) | (0 | 1 | 2) | undefined
   readonly threeDSound?: (() => boolean) | boolean | undefined
   readonly onCjkSubtitle?: ((code: number, speechSoundId?: number) => void) | undefined
+  readonly isPlayerDead?: (() => boolean) | undefined
+  readonly isLineOfSightBlocked?: ((unit: SoundUnitRef113c) => boolean) | undefined
 }
 
 export interface AudioRuntimePlayOptions113c extends PlaySoundOptions {
@@ -80,6 +91,7 @@ export interface AudioRuntimePlayOptions113c extends PlaySoundOptions {
   readonly x?: number | undefined
   readonly y?: number | undefined
   readonly isLocalPlayer?: boolean | undefined
+  readonly npcDialog?: boolean | undefined
 }
 
 export interface WorldSoundRequest113c {
@@ -115,7 +127,13 @@ export interface WorldSoundRequest113c {
 }
 
 function clampMasterVolume100(volume01: number): number {
-  if (!Number.isFinite(volume01)) return 80
+  if (!Number.isFinite(volume01)) return 100
+  const clamped = Math.max(0, Math.min(1, volume01))
+  return Math.round(clamped * 100)
+}
+
+function clampMusicVolume100(volume01: number): number {
+  if (!Number.isFinite(volume01)) return 50
   const clamped = Math.max(0, Math.min(1, volume01))
   return Math.round(clamped * 100)
 }
@@ -197,7 +215,11 @@ export class AudioRuntime113c {
     this.onCjkSubtitleCb = options.onCjkSubtitle
     const rng = options.rng ?? new D2Rng(0x6fb0e8e1, 0x00000113)
     this.settings = options.settings ?? {
-      masterVolume: () => 0.8,
+      masterVolume: () => 1.0,
+      musicVolume: () => 0.5,
+      positionalBias: () => 50,
+      npcSpeech: () => 2,
+      optionsMusic: () => true,
       muted: () => false,
     }
     this.loader =
@@ -212,7 +234,9 @@ export class AudioRuntime113c {
         return { ctx: this.ctx, node: this.musicGain }
       },
       getMasterVolume: () => this.settings.masterVolume(),
+      getMusicVolume: () => this.getMusicVolume01(),
       isMuted: () => this.isEffectiveMuted(),
+      isPlayerDead: options.isPlayerDead,
     })
     this.voices = new WebAudioSoundVoices(
       (): WebAudioOutputBus113c | null => {
@@ -243,6 +267,13 @@ export class AudioRuntime113c {
       SoundRecords113c.fromSounds113c({
         rng,
         master: () => clampMasterVolume100(this.settings.masterVolume()),
+        musicVolume: () => clampMusicVolume100(this.getMusicVolume01()),
+        positionalBias: () => this.getPositionalBias100(),
+        isLineOfSightBlocked: options.isLineOfSightBlocked,
+        isPlayerIndoors: () => {
+          const envIdx = this.soundEnviron?.envIndex ?? 0
+          return (SOUND_ENVIRON_113C[envIdx]?.indoors ?? 0) !== 0
+        },
         paused: options.paused ?? (() => false),
         listenerPos: options.listenerPos ?? (() => ({ x: 0, y: 0 })),
         voices: options.voices ?? this.voices,
@@ -272,6 +303,12 @@ export class AudioRuntime113c {
       musicStreamer: this.musicStreamer,
       getMasterVolume: () => this.settings.masterVolume(),
       isMuted: () => this.isEffectiveMuted(),
+      isNpcAudioDisabled: () => this.isNpcSpeechAudioDisabled(),
+      getReverbBus: () => ({
+        ctx: this.ctx,
+        output: this.sfxGain,
+        convolver: this.voices.getActiveReverbConvolver(),
+      }),
       listenerPos: options.listenerPos,
       rng,
     })
@@ -428,6 +465,12 @@ export class AudioRuntime113c {
       this.set3DSound(this.settings.threeDSound())
     }
     this.musicStreamer.applySettings()
+    if (
+      !this.isOptionsMusicEnabled() &&
+      (this.musicStreamer.currentTrackId === 4668 || this.musicStreamer.currentTrackId === 4699)
+    ) {
+      this.musicStreamer.stop()
+    }
     this.speechStreamer.applySettings()
   }
 
@@ -536,20 +579,56 @@ export class AudioRuntime113c {
    * Drains async-decoded UI SFX (`cursor_button_click`), updates active UI sound records,
    * and advances `MusicStreamer` crossfades without mutating `this.lastGameTick`.
    */
+  private getMusicVolume01(): number {
+    if (typeof this.settings.musicVolume === 'function') {
+      const v = this.settings.musicVolume()
+      if (Number.isFinite(v)) return Math.max(0, Math.min(1, v))
+    }
+    return 0.5
+  }
+
+  private getPositionalBias100(): number {
+    if (typeof this.settings.positionalBias === 'function') {
+      const v = this.settings.positionalBias()
+      if (Number.isFinite(v)) return Math.max(0, Math.min(100, Math.trunc(v)))
+    }
+    return 50
+  }
+
+  private isNpcSpeechAudioDisabled(): boolean {
+    if (typeof this.settings.npcSpeech === 'function') {
+      const mode = this.settings.npcSpeech()
+      return mode === 1 || mode === 'textOnly'
+    }
+    return false
+  }
+
+  private isOptionsMusicEnabled(): boolean {
+    if (typeof this.settings.optionsMusic === 'function') {
+      return Boolean(this.settings.optionsMusic())
+    }
+    return true
+  }
+
+  private drainDecodedPendingQueue113c(): void {
+    // D2Client.dll 0x6FB0ED90 (`AsyncLoadPoll`): release completed decoded handles immediately
+    // without blocking on other in-flight fetches, sorted DESCENDING by priority (highest first).
+    if (this.decodedPendingQueue.length === 0) return
+    this.decodedPendingQueue.sort((a, b) => b.priority - a.priority || a.handle - b.handle)
+    const batch = this.decodedPendingQueue.splice(0, 12)
+    for (const item of batch) {
+      this.records.setAsyncReady(item.handle)
+    }
+  }
+
   uiTick(ticks = 1): void {
     const count = Number.isFinite(ticks) && ticks > 0 ? Math.max(1, Math.round(ticks)) : 1
     for (let i = 0; i < count; i += 1) {
-      if (this.decodedPendingQueue.length > 0 && this.inFlightAsyncCount === 0) {
-        this.decodedPendingQueue.sort((a, b) => a.priority - b.priority || a.handle - b.handle)
-        const batch = this.decodedPendingQueue.splice(0, 12)
-        for (const item of batch) {
-          this.records.setAsyncReady(item.handle)
-        }
-      }
+      this.musicStreamer.soundTick()
+      this.speechStreamer.tick(1)
+      this.drainDecodedPendingQueue113c()
       this.records.update()
       this.records.endTick()
-      this.speechStreamer.tick(1)
-      this.musicStreamer.soundTick()
     }
   }
 
@@ -568,14 +647,17 @@ export class AudioRuntime113c {
       }
     }
     this.lastGameTick = gameTick
-    if (this.decodedPendingQueue.length > 0 && this.inFlightAsyncCount === 0) {
-      this.decodedPendingQueue.sort((a, b) => a.priority - b.priority || a.handle - b.handle)
-      const batch = this.decodedPendingQueue.splice(0, 12)
-      for (const item of batch) {
-        this.records.setAsyncReady(item.handle)
-      }
-    }
+    // Exact 1.13c SoundTick order (`D2Client.dll 0x6FB0F020`):
+    // 1. SoundEnvironTick (0x6faff860)
     this.soundEnviron.tick(gameTick)
+    // 2. MusicTick + AreaSpeech + SpeechStreamer (0x6faf5660)
+    this.musicStreamer.soundTick(gameTick)
+    if (!this.musicStreamer.isOverrideActive()) {
+      this.areaSpeech.tick(gameTick)
+    }
+    this.speechStreamer.tick(1)
+    // 3. AsyncLoadPoll (0x6fb0ed90) — drains ready handles immediately without stalling on inFlightAsyncCount
+    this.drainDecodedPendingQueue113c()
     // D2Client.dll 0x6FB38D90..0x6FB38DC4: when enabled, fire every 3rd tick in 0xB76..0x1230 (0x6BB entries).
     if (this.soundChaosDebug && gameTick % 3 === 0) {
       const [lo, hi] = LOCAL_SPEECH_SOUND_RANGE_113C
@@ -584,19 +666,24 @@ export class AudioRuntime113c {
       const randomSoundId = lo + (this.soundChaosRng % span)
       this.playBySoundId(randomSoundId)
     }
+    // 4. SoundUpdate (0x6fb38dd0)
     this.records.update()
+    // 5. PollFinishedChannels + clock++ (0x6fb0d080)
     this.records.endTick()
-    this.speechStreamer.tick(1)
-    this.musicStreamer.soundTick(gameTick)
-    this.areaSpeech.tick(gameTick)
     return true
   }
 
   playTitleMusic(): boolean {
+    if (!this.isOptionsMusicEnabled()) {
+      return false
+    }
     return this.musicStreamer.playTitleMusic()
   }
 
   playOptionsMusic(): boolean {
+    if (!this.isOptionsMusicEnabled()) {
+      return false
+    }
     return this.musicStreamer.playOptionsMusic()
   }
 
@@ -631,8 +718,12 @@ export class AudioRuntime113c {
     this.soundEnviron.setTimeOfDay(tod)
   }
 
-  setRaining(raining: boolean, targetVolume = 255): void {
-    this.soundEnviron.setRaining(raining, targetVolume)
+  setSnowing(snowing: boolean): void {
+    this.soundEnviron.setSnowing(snowing)
+  }
+
+  setRaining(raining: boolean, targetVolume = 255, snowing?: boolean): void {
+    this.soundEnviron.setRaining(raining, targetVolume, snowing)
   }
 
   setWeather(state: WeatherAudioStateInput113c | boolean, targetVolume?: number): void {
@@ -702,6 +793,7 @@ export class AudioRuntime113c {
       ...(options?.volume !== undefined ? { volume: options.volume } : {}),
       ...(options?.delayTicks !== undefined ? { delayTicks: options.delayTicks } : {}),
       ...(options?.a2 !== undefined ? { a2: options.a2 } : {}),
+      ...(options?.npcDialog !== undefined ? { npcDialog: options.npcDialog } : {}),
     })
   }
 
@@ -796,19 +888,12 @@ export class AudioRuntime113c {
 
   playQuestStinger(
     soundId: number,
-    onEndedOrOpts?:
-      | (() => void)
-      | {
-          readonly delayTicks?: number | undefined
-          readonly durationTicks?: number | undefined
-          readonly resumeBlock?: boolean | undefined
-          readonly onEnded?: (() => void) | undefined
-        },
+    onEndedOrOpts?: (() => void) | QuestStingerOverrideOptions113c,
   ): boolean {
     return this.musicStreamer.playQuestStinger(soundId, onEndedOrOpts)
   }
 
-  muteBgmForTicks(durationTicks: number, resumeBlock = true): void {
+  muteBgmForTicks(durationTicks: number, resumeBlock: boolean | number = false): void {
     this.musicStreamer.muteBgmForTicks(durationTicks, resumeBlock)
   }
 
@@ -838,18 +923,18 @@ export class AudioRuntime113c {
       return this.playSpeech(soundId, options) ? 1 : 0
     }
 
-    const groupSize = Math.max(1, row.groupSize)
-    const variantIds: number[] = []
-    let allCached = true
-    let anyHasEntry = false
-    for (let k = 0; k < groupSize; k += 1) {
-      const vid = soundId + k
-      if (getSfxPackEntry113c(vid) !== undefined) {
-        anyHasEntry = true
-        variantIds.push(vid)
-        if (this.loader.getCachedBuffer(vid) === undefined) {
-          allCached = false
-        }
+    // D2Client.dll 0x6FB0EBC0 (`LoadSoundFile`): load ONLY the single rolled variant independently,
+    // never waiting on `Promise.all` across all group siblings or cancelling on a sibling failure.
+    // Defer variant RNG draw until AFTER `records.play` confirms a new record was allocated
+    // (never burning RNG on coalesced/rejected plays and never stopping a coalesced playing sound).
+    const rawA2 = options?.a2 ?? (options?.volume !== undefined ? 2 : 0)
+    const groupSize = (rawA2 & 1) === 0 && row.groupSize > 1 ? row.groupSize : 1
+    let allGroupCached = true
+    for (let i = 0; i < groupSize; i += 1) {
+      const vid = soundId + i
+      if (getSfxPackEntry113c(vid) !== undefined && this.loader.getCachedBuffer(vid) === undefined) {
+        allGroupCached = false
+        break
       }
     }
 
@@ -868,9 +953,11 @@ export class AudioRuntime113c {
       ...(options?.a3 !== undefined ? { a3: options.a3 } : {}),
     }
 
-    if (!anyHasEntry || allCached) {
+    if (allGroupCached) {
       const handle =
-        Object.keys(basePlayOpts).length === 0 ? this.records.play(soundId) : this.records.play(soundId, basePlayOpts)
+        Object.keys(basePlayOpts).length === 0
+          ? this.records.play(soundId)
+          : this.records.play(soundId, basePlayOpts)
       if (handle > 0) {
         if (!resolvedUnit && !basePlayOpts.local && options?.x !== undefined && options?.y !== undefined) {
           this.records.setSoundPos(handle, Math.trunc(options.x), Math.trunc(options.y))
@@ -896,22 +983,36 @@ export class AudioRuntime113c {
     if (options?.volume !== undefined) {
       this.records.setVolume(handle, options.volume)
     }
-    if (this.inFlightHandles.has(handle)) {
+    const recView = this.records.record(handle)
+    // If `records.play` coalesced onto an already-playing or already-in-flight compound record,
+    // do NOT roll RNG or launch a duplicate fetch that could stop the active sound on error.
+    if (recView === undefined || !recView.asyncPending || this.inFlightHandles.has(handle)) {
       return handle
     }
 
-    const recView = this.records.record(handle)
-    const priority = recView?.priority ?? (row.priority & 0xff)
+    const pickedVariantId =
+      groupSize > 1 ? this.records.peekOrPickVariantId(soundId, rawA2) : soundId
+    if (groupSize > 1) {
+      this.records.setPrePickedVariantId(handle, pickedVariantId)
+    }
+    const pickedEntry = getSfxPackEntry113c(pickedVariantId)
+    const isPickedCached =
+      pickedEntry === undefined ||
+      this.loader.getCachedBuffer(pickedVariantId) !== undefined
+    if (isPickedCached) {
+      this.records.setAsyncReady(handle)
+      return handle
+    }
+
+    const priority = recView.priority ?? (row.priority & 0xff)
     const epoch = this.sessionEpoch
     this.inFlightHandles.add(handle)
     this.inFlightAsyncCount += 1
     void (async () => {
       try {
-        const buffers = await Promise.all(
-          variantIds.map((vid) => this.loader.loadSoundBuffer(vid, this.ctx)),
-        )
+        const buffer = await this.loader.loadSoundBuffer(pickedVariantId, this.ctx)
         if (this.sessionEpoch !== epoch) return
-        if (buffers.every((b) => b !== null)) {
+        if (buffer !== null) {
           this.decodedPendingQueue.push({ handle, priority })
         } else {
           this.records.stop(handle)
@@ -1083,12 +1184,6 @@ export class AudioRuntime113c {
             }
           : undefined
       if (req.speechSoundId !== undefined && req.speechSoundId > 0) {
-        if (stingerId !== undefined) {
-          this.playQuestStinger(stingerId, stingerScheduleOpts)
-        }
-        if (req.cjkSubtitleCode !== undefined) {
-          this.recordCjkSubtitle(req.cjkSubtitleCode, req.speechSoundId)
-        }
         const resolvedSpeechUnit: SoundUnitRef113c | undefined =
           req.unit ??
           (req.unitId !== undefined
@@ -1104,7 +1199,7 @@ export class AudioRuntime113c {
                     : {}),
               }
             : undefined)
-        const ok = this.playSpeech(req.speechSoundId, {
+        const speechOpts = {
           ...(resolvedSpeechUnit !== undefined ? { unit: resolvedSpeechUnit } : {}),
           ...(req.x !== undefined ? { x: req.x } : {}),
           ...(req.y !== undefined ? { y: req.y } : {}),
@@ -1116,8 +1211,37 @@ export class AudioRuntime113c {
           ...(req.volumeOverride !== undefined || req.volume !== undefined
             ? { volume: req.volumeOverride ?? req.volume }
             : {}),
-          ...(req.delayTicks !== undefined ? { delayTicks: req.delayTicks } : {}),
           ...(req.a2 !== undefined ? { a2: req.a2 } : {}),
+        }
+        // D2Client.dll 0x6FAD32A9..0x6FAD3470 -> 0x6FAF5570: when a quest stinger is paired with
+        // delayed speech, CJK subtitle records immediately (`0x6FAD3460`) while MusicTick schedules
+        // the audio speech at `speechDelayTicks` gated on `!IsUnitDead(gpPlayer)`.
+        if (stingerId !== undefined && req.delayTicks !== undefined && req.delayTicks > 0) {
+          const speechSid = req.speechSoundId
+          if (req.cjkSubtitleCode !== undefined) {
+            this.recordCjkSubtitle(req.cjkSubtitleCode, speechSid)
+          }
+          this.playQuestStinger(stingerId, {
+            ...stingerScheduleOpts,
+            speechId: speechSid,
+            speechDelayTicks: req.delayTicks,
+            enableSpeech: true,
+            onOverrideSpeech: (sid) => {
+              this.playSpeech(sid, speechOpts)
+            },
+          })
+          handles.push(1)
+          continue
+        }
+        if (stingerId !== undefined) {
+          this.playQuestStinger(stingerId, stingerScheduleOpts)
+        }
+        if (req.cjkSubtitleCode !== undefined) {
+          this.recordCjkSubtitle(req.cjkSubtitleCode, req.speechSoundId)
+        }
+        const ok = this.playSpeech(req.speechSoundId, {
+          ...speechOpts,
+          ...(req.delayTicks !== undefined ? { delayTicks: req.delayTicks } : {}),
         })
         if (ok) handles.push(1)
         continue

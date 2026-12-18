@@ -305,7 +305,8 @@ describe('Diablo II v1.13c Monster Skills VFX Parity — Work Unit B16-p1 (#1162
           unit: { unitType: 1, id: 302, classId: 411, x: 100, y: 100, lifePct: 128, mode: 1 },
         })
         const sentry = world.getUnit('monster', 302)!
-        sentry.stats.set(256, 6)
+        // 1.13c Skill_GetBaseSkillLevel(owner, 256) reads baseSkillLevels, NOT stat 256 (item_slash_damage).
+        sentry.baseSkillLevels = new Map([[256, 6]])
         ;(world as any).spawnMissilesForSkill(sentry, 306, 120, 100, 5)
         const bolts = Array.from(world.units.values()).filter(
           (u) => u.unitType === 'missile' && u.ownerId === 302,

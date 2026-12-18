@@ -11,7 +11,8 @@
 
 import type { UpgradeVerdict } from '../../common/items/item-comparison.ts'
 import { D2FontRenderer, type D2ColorCode } from './font.ts'
-import { GRID_ITEM_BG_BLUE, GRID_ITEM_BG_GREEN, GRID_ITEM_BG_RED, canPlayerUseUiItem, drawImageWithEtherealAlpha, drawItemSocketOverlay, isUiItemEthereal, nextPlayerContextSeq, resolveGridItemBackgroundFill, resolveItemSpriteRect, type GridPlacement, type InventoryPanel, type PlayerItemRequirementContext, type UiInventoryItem } from './inventory.ts'
+import { GRID_ITEM_BG_BLUE, GRID_ITEM_BG_GREEN, GRID_ITEM_BG_RED, canPlayerUseUiItem, drawItemSocketOverlay, nextPlayerContextSeq, resolveGridItemBackgroundFill, resolveItemSpriteRect, type GridPlacement, type InventoryPanel, type PlayerItemRequirementContext, type UiInventoryItem } from './inventory.ts'
+import { drawResolvedItemIcon } from './item-icon-renderer.ts'
 import type { Item } from '../../common/items/items.ts'
 import { getTblLang, lookupTbl, type TblLang } from '../i18n/lang.ts'
 import { STASH_GOLD_CAP, getInventoryGoldLimit, getStashGoldLimit } from '../../common/items/inventory-model.ts'
@@ -21,7 +22,7 @@ import { type TownNpcServiceDescriptor, getLocalizedNpcName } from '../../common
 import type { VendorTabId } from '../../common/items/vendor-generator.ts'
 import { DRLG_GetActNoFromLevelId } from '../../common/drlg/drlg-drlg.ts'
 import { isQuestActTabUnlocked113c, clampQuestActTab113c } from '../world/quest-log-state.ts'
-import { type WorldPanelType, VENDOR_STATUS_DURATION_MS, ACT_TAB_LAYOUT, computeNpcMenuAnchor, type VendorButtonKind, type VendorTradeState, VENDOR_BUTTON_SPECS, resolveVendorButtonLayout, isEligibleArtisanItem } from './panels/panel-layout-constants.ts'
+import { type WorldPanelType, VENDOR_STATUS_DURATION_MS, ACT_TAB_LAYOUT, CLASSIC_WAYPOINT_TAB_LAYOUT, computeNpcMenuAnchor, type VendorButtonKind, type VendorTradeState, VENDOR_BUTTON_SPECS, resolveVendorButtonLayout, isEligibleArtisanItem } from './panels/panel-layout-constants.ts'
 import { type QuestEntry, type QuestTblLookup, type WaypointEntry, questFlagWordIndex, ACT_QUESTS, ACT_WAYPOINTS, getActWaypoints, applyServerQuestFlagsImpl, applyServerQuestStateImpl, lookupQuestStringImpl, resolveCanonicalQuestStateTextImpl, resolveRawQuestStatePrefixImpl, getQuestSpeechKeyImpl, getQuestDisplayTextImpl, isWaypointUnlockedImpl, setUnlockedWaypointsImpl } from './panels/quest-waypoint-data.ts'
 import { type NpcMenuActionId, type NpcMenuOption, type NpcMenuContext, initNpcGossipRotation113c, resolveNpcMenuHeaderText113c, buildNpcTalkSubmenuOptions, buildNpcMenuOptions, type NpcMenuState, type NpcSpeechState, setLanguageImpl, openNpcSpeechImpl, openStandaloneSpeechImpl, closeNpcSpeechImpl, handleNpcSpeechWheelImpl, handleNpcSpeechKeyDownImpl, openNpcMenuImpl, openNpcMenuByNameImpl, clickNpcMenuOptionImpl, getNpcMenuLayoutImpl, isPointInNpcMenuImpl, handleNpcMenuMoveImpl, handleNpcMenuClickImpl, drawNpcMenuImpl } from './panels/npc-dialog-menu.ts'
 import { hitTestCubeButtonImpl, selectVendorTabImpl, pollVendorTabLockExpiryImpl, hitTestVendorButtonSlotImpl, getVendorButtonFrameImpl, setVendorShopImpl, clearVendorShopImpl, getStashOverlapsImpl, canPlaceInStashImpl, autoPlaceInStashImpl, clickStashCellImpl, quickTransferToStashImpl, quickTransferFromStashImpl, getCubeOverlapsImpl, canPlaceInCubeImpl, canFitInCubeImpl, autoPlaceInCubeImpl, clickCubeCellImpl, transmuteCubeImpl, quickTransferToCubeImpl, quickTransferFromCubeImpl } from './panels/stash-cube-vendor-state.ts'
@@ -43,6 +44,8 @@ import {
   createDefaultKeyBindings,
   DEFAULT_AUDIO_MUTED,
   DEFAULT_MASTER_VOLUME,
+  DEFAULT_MUSIC_VOLUME,
+  DEFAULT_NPC_SPEECH_MODE_113C,
   DEFAULT_VIEWPORT_RESOLUTION,
   type KeyBindingsConfig,
   type ViewportResolution,
@@ -491,7 +494,7 @@ export class WorldPanelsHud {
       if (act <= count) continue
       if (quests.some(q => (this.serverQuestFlags[questFlagWordIndex(q)] ?? 0) !== 0)) count = act
     }
-    return Math.min(ACT_TAB_LAYOUT.count, count)
+    return Math.min(this.gameExpansion ? ACT_TAB_LAYOUT.count : CLASSIC_WAYPOINT_TAB_LAYOUT.count, count)
   }
 
   get selectedWaypointAct(): number {
@@ -552,8 +555,8 @@ export class WorldPanelsHud {
     fullscreenSupported: boolean
   } = {
     masterVolume: DEFAULT_MASTER_VOLUME,
-    musicVolume: DEFAULT_MASTER_VOLUME,
-    npcSpeech: 'audioAndText',
+    musicVolume: DEFAULT_MUSIC_VOLUME,
+    npcSpeech: DEFAULT_NPC_SPEECH_MODE_113C,
     audioMuted: DEFAULT_AUDIO_MUTED,
     automapSize: 'full',
     automapFade: 'no',
@@ -909,15 +912,18 @@ export class WorldPanelsHud {
   ): void {
     const rect = resolveItemSpriteRect(item, BAKED_UI_MANIFEST.itemRects)
     const atlasImg = atlas !== undefined ? atlas : this.getItemsAtlasImage()
-    if (rect && atlasImg) {
+    let drawn = false
+    if (rect) {
       const scale = Math.min(w / rect.w, h / rect.h, 1)
       const dw = Math.round(rect.w * scale)
       const dh = Math.round(rect.h * scale)
       const dx = x + Math.round((w - dw) / 2)
       const dy = y + Math.round((h - dh) / 2)
-      drawImageWithEtherealAlpha(ctx, isUiItemEthereal(item), () => {
-        ctx.drawImage(atlasImg, rect.x, rect.y, rect.w, rect.h, dx, dy, dw, dh)
-      })
+      drawn = drawResolvedItemIcon(ctx, item, dx, dy, dw, dh, atlasImg, rect)
+    } else {
+      drawn = drawResolvedItemIcon(ctx, item, x, y, w, h, atlasImg, null)
+    }
+    if (drawn) {
       drawItemSocketOverlay(
         ctx,
         item,
@@ -1284,6 +1290,17 @@ export class WorldPanelsHud {
     return img
   }
 
+  /** Optional Classic 4-act `waygatetabs.dc6` strip (`D2Client.dll 0x6FB5A447`, 8 × 78×30). */
+  cachedWaypointTabsClassicImg: HTMLImageElement | null = null
+  getClassicWaypointTabsImage(): HTMLImageElement | null {
+    if (this.cachedWaypointTabsClassicImg) return this.cachedWaypointTabsClassicImg
+    const url = BAKED_UI_MANIFEST.images.waypointTabsClassic
+    if (!url) return null
+    const img = this.createOrLoadUiImage(url, 'waypointTabsClassic')
+    this.cachedWaypointTabsClassicImg = img
+    return img
+  }
+
   cachedMercBgImg: HTMLImageElement | null = null
   cachedInvArmorImg: HTMLImageElement | null = null
   cachedInvHelmGloveImg: HTMLImageElement | null = null
@@ -1390,6 +1407,24 @@ export class WorldPanelsHud {
   hoveredTradeButton: 'partnerAccept' | 'selfAccept' | 'cancel' | 'gold' | null = null
   pressedTradeButton: 'selfAccept' | 'cancel' | 'gold' | null = null
   hoveredStashButton: 'gold' | 'close' | null = null
+
+  /**
+   * `D2Client.dll 0x6FB6E38D..0x6FB6E3D5`: clears Stash/container hover pointers when closing
+   * Inventory (`0x01`) or Stash (`0x19`) via `CloseCancelableUI`.
+   */
+  resetContainerHoverState113c(): void {
+    this.hoveredStashItem = null
+    this.hoveredStashButton = null
+    this.hoveredCubeItem = null
+    this.hoveredCubeButton = null
+    this.hoveredTradeItem = null
+    this.hoveredTradeButton = null
+    this.hoveredVendorItem = null
+    this.hoveredVendorButtonSlot = null
+    this.hoveredMercItem = null
+    this.hoveredMercBodyLoc = null
+    this.hoveredQuestRewardItem = null
+  }
   hoveredWaypointClose = false
   hoveredMercClose = false
   hoveredQuestRewardItem: { item: UiInventoryItem; x: number; y: number } | null = null
@@ -1841,7 +1876,11 @@ export class WorldPanelsHud {
       this.renderActiveLeftPanel(ctx, this._activePanel, _font)
     }
 
-    if (this._npcSpeech) {
+    const npcSpeechMode =
+      this.getEscapeMenuSettings?.().npcSpeech ?? this.escapeMenuFallbackSettings.npcSpeech
+    const hideNpcSpeechText =
+      npcSpeechMode === 'audioOnly' && this._npcSpeech?.standaloneMode === undefined
+    if (this._npcSpeech && !hideNpcSpeechText) {
       ctx.fillStyle = 'rgba(12, 10, 8, 0.92)'
       ctx.fillRect(230, 140, 340, 156)
       ctx.strokeStyle = '#6c5838'

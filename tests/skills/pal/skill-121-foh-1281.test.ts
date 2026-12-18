@@ -67,10 +67,12 @@ describe('Issue #1281: Paladin Fist of the Heavens (#121) monster target resolut
     m2.mode = 1
     m2.lifePct = 128
 
+    // 1.13c CltDo[36] (0x6FADBD20): requires explicit targetUnit via 0x6FB55F70 and does NOT locally attach handofgod.
+    pal.targetUnit = { unitType: 'monster', id: 300 }
     ;(world as any).spawnMissilesForSkill(pal, 121, 110, 100, 1)
-    expect(m1.overlays.filter((o) => o.token === 'handofgod').length).toBe(1)
+    expect(m1.overlays.filter((o) => o.token === 'handofgod').length).toBe(0)
 
-    // S2C 0x11 UnitOverlay (overlayIndex: 158) within 10 ticks must not duplicate handofgod
+    // S2C 0x11 UnitOverlay (overlayIndex: 158) attaches handofgod exactly once
     world.apply({
       type: 'UnitOverlay',
       rawUnitType: 1,

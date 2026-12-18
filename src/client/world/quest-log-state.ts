@@ -533,6 +533,9 @@ export interface QuestSelectRequest {
 /**
  * Stateful client Quest Log & Quest Alert controller (`D2Client.dll` `0x6fbd23d8..0x6fbd3395`).
  */
+/** Disjoint high client-only unit ID base for Baal throne chickens (`0x6FACE070`), avoiding collision with server monster IDs `1..N`. */
+export const BAAL_THRONE_CLIENT_MONSTER_UNIT_ID_BASE_113C = 0x7f110000
+
 export class QuestLogState {
   /** `0x6fbd2496` (`41B` status byte array; `0x6fbd2495` in the binary precedes it with `0x52` opcode). */
   readonly statusBytes = new Uint8Array(QUEST_LOG_ROW_COUNT)
@@ -571,6 +574,16 @@ export class QuestLogState {
   baalThroneMonsterPending = false
   /** `DWORD [0x6fbd33a5]`: `u16@3` written by `S2C 0x50` type 36 (`0x6fb12e86`). */
   baalThroneMonsterArg = 0
+  /** `BYTE [0x6fbd33a0]`: set to `true` once `0x6face070` spawns client-only class `0x95` monsters (checked by `0x6facd6e0`). */
+  baalThroneMonsterSpawned = false
+  /** `DWORD [0x6fbd33a1]`: v1.13c sequence GUID (`0x6fb8e834`) of the last client-only class `0x95` monster spawned by `0x6face070`. */
+  baalThroneLastMonsterGuid = 0
+  /** Disjoint `ClientWorld._units` ID of the last spawned client-only class `0x95` monster (prevents overwriting server `monster:1..N`). */
+  baalThroneLastMonsterWorldUnitId = 0
+  /** `DWORD [0x6fb8e834]`: monotonic client-side unit GUID allocator (initializes to `1` in `.data`, so first `inc` yields `2`). */
+  private clientMonsterGuidSeq = 1
+  /** Monster classes from `preloadedMonsterClasses` already dispatched to a consumer. */
+  readonly consumedPreloadedMonsterClasses = new Set<number>()
   /** `BYTE [0x6fbcc29c]`: set to `true` by `S2C 0x50` type 2 (`0x6faf5ea1`) when `PopupHireling` pref is 0. */
   popupHirelingTip = false
   /** `DWORD [0x6fbaae0c]` (UI `0x23`): opened by `S2C 0x50` type 2 via `SetUIState(0x23, 0, 0)` on expansion while alive (`0x6faf5e78 -> 0x6fb727db..e6`). */
@@ -597,8 +610,17 @@ export class QuestLogState {
   classicEndgameCompleted = false
   /** `DWORD [0x6fbcc388]`: classic endgame flag set by `0x6faf2bd0` (`0x6faf2be6`). */
   classicEndgameTitleFlag = false
-  /** `WORD [pGameInfo+0x1EB]`: title progression bits updated by `0x6faf2bd0` (`(prev & 0xe0ff) | ((diff + 1) << 10)`). */
+  /** `WORD [pGameInfo+0x1EB]`: title progression bits seeded from character flags and updated by `0x6faf2bd0` (`(prev & 0xe0ff) | ((diff + 1) << 10)`). */
   classicEndgameTitleBits = 0
+
+  /**
+   * Seeds `WORD [pGameInfo + 0x1EB]` (`classicEndgameTitleBits`) from the active character's flags word
+   * on game entry so `TriggerClassicEndgame` (`0x6faf2bd0`) preserves low flags (hardcore `0x04`, etc.)
+   * and upper bits (`0xe000`) when writing `(cur & 0xe0ff) | ((difficulty + 1) << 10)`.
+   */
+  seedClassicEndgameFlags113c(flagsWord: number): void {
+    this.classicEndgameTitleBits = flagsWord & 0xffff
+  }
   /** `DWORD [0x6fbcc3ac]`: Baal quest completion flag (`S2C 0x5D` `flags&2, q=36`, `0x6face2cd`). */
   baalQuestCompletedFlag = false
   /** `DWORD [0x6fbcc2e8]`: endgame countdown deadline (`Fog.#10055() + max(1, s16)`) set once by `0x6fb021a0` (`S2C 0x5D` `flags&0x20, q=23, extra=5`). */
@@ -649,6 +671,8 @@ export class QuestLogState {
       readonly openUiIds?: Iterable<number> | undefined
       /** Optional policy resolver `desc[openUi][0x11]` (`+0x44`); defaults to verified `0x6fb8d538[i]+0x44`. */
       readonly uiConflictPolicy?: ((openUiId: number) => number) | undefined
+      /** `BYTE [0x6FBD23F3]` (`bSpeaking`): suppresses selected-quest switch while replay speech is active (`0x6FACE523`). */
+      readonly bSpeaking?: boolean | undefined
     },
   ): Quest5DSideEffects {
     const q = questId & 0xff
@@ -809,7 +833,9 @@ export class QuestLogState {
       if (row < 0) return result()
       this.statusBytes[row] = state
       const desc = QUEST_LOG_DESCRIPTORS[row]!
-      if (desc.act === this.actTab) {
+      const isSpeaking = context.bSpeaking ?? this.speaking
+      // D2Client.dll 0x6FACE523: mov cl, BYTE PTR ds:0x6fbd23f3; skip selection update while speech plays.
+      if (desc.act === this.actTab && !isSpeaking) {
         this.pushSelectRequest(desc.act, desc.local)
       }
       return result()
@@ -891,7 +917,7 @@ export class QuestLogState {
       this.den = (words[1] ?? 0) & 0xffff
       this.tombOffset = (words[2] ?? 0) & 0xffff
       this.barbs = (words[3] ?? 0) & 0xffff
-      return { openMercIconUi: false, sendLeaveGame0x69: false }
+      return { openMercIconUi: false, popupHirelingTip: false, sendLeaveGame0x69: false }
     }
     if (type === 2) {
       this.lastHiredMercNameId = (words[1] ?? 0) & 0xffff
@@ -903,17 +929,18 @@ export class QuestLogState {
       if (openMercIconUi) {
         this.mercIconOpen = true
       }
-      if (!context?.popupHirelingDisabled) {
+      const popupHirelingTip = !context?.popupHirelingDisabled
+      if (popupHirelingTip) {
         this.popupHirelingTip = true
       }
-      return { openMercIconUi, sendLeaveGame0x69: false }
+      return { openMercIconUi, popupHirelingTip, sendLeaveGame0x69: false }
     }
     if (type === 3) {
       if (context?.hasInteractingNpc) {
         this.npcQuestSpecialFlag = 1
         this.npcQuestSpecialType = 3
       }
-      return { openMercIconUi: false, sendLeaveGame0x69: false }
+      return { openMercIconUi: false, popupHirelingTip: false, sendLeaveGame0x69: false }
     }
     if (type === 4) {
       const w1 = (words[1] ?? 0) & 0xffff
@@ -925,21 +952,21 @@ export class QuestLogState {
       this.cairnStoneWords = [w1, w2, w3, w4, w5, w6]
       this.cairnStoneOrder = [w1, w2, w3, w4, w5]
       this.cairnScrollState = 0
-      return { openMercIconUi: false, sendLeaveGame0x69: false }
+      return { openMercIconUi: false, popupHirelingTip: false, sendLeaveGame0x69: false }
     }
     if (type === 23) {
       this.gameLoopActiveFlag = 0
       this.gameExitFlag404 = true
       this.diabloQuestEventFlag = true
-      return { openMercIconUi: false, sendLeaveGame0x69: true }
+      return { openMercIconUi: false, popupHirelingTip: false, sendLeaveGame0x69: true }
     }
     if (type === 36) {
       this.baalThroneMonsterPending = true
       this.baalThroneMonsterArg = (words[1] ?? 0) & 0xffff
-      return { openMercIconUi: false, sendLeaveGame0x69: false }
+      return { openMercIconUi: false, popupHirelingTip: false, sendLeaveGame0x69: false }
     }
     // Includes type === 6 (0x6faf65f0 checks wType == 3) and type === 13 (0x6fb2acc0 checks wType == 4).
-    return { openMercIconUi: false, sendLeaveGame0x69: false }
+    return { openMercIconUi: false, popupHirelingTip: false, sendLeaveGame0x69: false }
   }
 
   /**
@@ -1170,6 +1197,71 @@ export class QuestLogState {
     }
   }
 
+  /**
+   * `D2Client.dll` `0x6FACE070`: consumes `baalThroneMonsterPending` (`[0x6FBD339F] != 0`), advances
+   * the local player's 64-bit LCG seed (`lo * 0x6AC690C5 + hi`), computes `count = (nextLo % 3) + 2`
+   * (`2..4`), allocates client-side GUIDs via `[0x6FB8E834]` (wrapping `0xFFFFFFFF -> 0`), and returns
+   * the exact client-only `UNIT_MONSTER` `classId = 0x95` (`149`, chicken) spawn descriptors at
+   * `(x + (i & 1), y + (i & 1))`.
+   */
+  consumeBaalThroneMonsterSpawn113c(
+    seed: { lo: number; hi: number },
+    x: number,
+    y: number,
+  ): {
+    readonly classId: 149
+    readonly spawns: readonly { readonly guid: number; readonly worldUnitId: number; readonly x: number; readonly y: number }[]
+  } | null {
+    if (!this.baalThroneMonsterPending) return null
+    const prod = BigInt(seed.lo >>> 0) * 0x6ac690c5n + BigInt(seed.hi >>> 0)
+    const nextLo = Number(prod & 0xffffffffn) >>> 0
+    const nextHi = Number((prod >> 32n) & 0xffffffffn) >>> 0
+    seed.lo = nextLo
+    seed.hi = nextHi
+    const count = (nextLo % 3) + 2
+    const baseX = Math.trunc(x)
+    const baseY = Math.trunc(y)
+    const spawns: { readonly guid: number; readonly worldUnitId: number; readonly x: number; readonly y: number }[] = []
+    let lastGuid = 0
+    let lastWorldUnitId = 0
+    for (let i = 0; i < count; i += 1) {
+      let nextGuid = (this.clientMonsterGuidSeq + 1) >>> 0
+      if (nextGuid === 0xffffffff) nextGuid = 0
+      this.clientMonsterGuidSeq = nextGuid
+      lastGuid = nextGuid
+      const worldUnitId = (BAAL_THRONE_CLIENT_MONSTER_UNIT_ID_BASE_113C + (nextGuid & 0xffff)) >>> 0
+      lastWorldUnitId = worldUnitId
+      const delta = i & 1
+      spawns.push({ guid: nextGuid, worldUnitId, x: baseX + delta, y: baseY + delta })
+    }
+    this.baalThroneLastMonsterGuid = lastGuid
+    this.baalThroneLastMonsterWorldUnitId = lastWorldUnitId
+    this.baalThroneMonsterSpawned = true
+    return { classId: 149, spawns }
+  }
+
+  /**
+   * Returns remaining seconds for the `0x6FB021A0` A4Q3 Diablo endgame countdown (`0` when inactive/expired).
+   */
+  getEndgameCountdownRemainingSec113c(nowSec: number): number {
+    if (this.endgameCountdownDeadlineSec <= 0) return 0
+    return Math.max(0, this.endgameCountdownDeadlineSec - Math.floor(nowSec))
+  }
+
+  /**
+   * Drain newly queued monster class preloads from `preloadedMonsterClasses` (e.g. Duriel `0xD3`).
+   */
+  drainPendingPreloadMonsterClasses113c(): number[] {
+    const out: number[] = []
+    for (const cls of this.preloadedMonsterClasses) {
+      if (!this.consumedPreloadedMonsterClasses.has(cls)) {
+        this.consumedPreloadedMonsterClasses.add(cls)
+        out.push(cls)
+      }
+    }
+    return out
+  }
+
   reset(): void {
     this.statusBytes.fill(0)
     this.alertState = 0
@@ -1186,6 +1278,11 @@ export class QuestLogState {
     this.cairnScrollState = 0
     this.baalThroneMonsterPending = false
     this.baalThroneMonsterArg = 0
+    this.baalThroneMonsterSpawned = false
+    this.baalThroneLastMonsterGuid = 0
+    this.baalThroneLastMonsterWorldUnitId = 0
+    this.clientMonsterGuidSeq = 1
+    this.consumedPreloadedMonsterClasses.clear()
     this.popupHirelingTip = false
     this.mercIconOpen = false
     this.lastHiredMercNameId = null
@@ -1219,6 +1316,8 @@ export class QuestLogState {
 export interface Quest50SideEffects {
   /** `type === 2` (`0x6faf5e78 -> SetUIState(0x23, 0, 0)`): open expansion merc portrait icon UI `0x23`. */
   readonly openMercIconUi: boolean
+  /** `type === 2` (`0x6faf5ea1` `[0x6fbcc29c]=1`): trigger first-time hireling tutorial popup when `PopupHireling == 0`. */
+  readonly popupHirelingTip: boolean
   /** `type === 23` (`0x6fb12eae -> 0x6fac4660`): emit 1-byte `C2S 0x69` (`LeaveGame`). */
   readonly sendLeaveGame0x69: boolean
 }

@@ -11,7 +11,6 @@
 
 import {
   PLAYERSAVE_WritePlrIntroSection_6FD0B610_113c,
-  SUBPARTY_ClearUnitBucketList_6FD0FD40_113c,
   SUBPARTY_CreatePlayerBucketHead_6FD0FED0_113c,
 } from '../server/game/k2-w5b9-113c.ts'
 import {
@@ -3553,7 +3552,11 @@ export class D2gsKernelBridge113c {
     if (this.pGame !== 0) {
       const gameType = this.m.u8((this.pGame + 0x6a) >>> 0)
       // A closed-realm game keeps `bGameType = 0` (`D2Game.#10044` never writes `pGame + 0x6A`).
-      if ((gameType < 1 || gameType > 3) && this.realmHost === undefined) {
+      if (
+        (gameType < 1 || gameType > 3) &&
+        this.realmHost === undefined &&
+        this.gameTypeValue !== 0
+      ) {
         this.m.setU8((this.pGame + 0x6a) >>> 0, 3)
       }
       this.m.setU32((this.pGame + 0x1d20) >>> 0, next >>> 0)
@@ -6985,9 +6988,6 @@ export class D2gsKernelBridge113c {
             DUNGEON_RemoveClientFromRoom113c(this.m, pRoom, entry.pClient)
           }
           this.removeUnitFromGameHash(entry.pPlayer, UNIT_PLAYER, entry.playerUnitId)
-          if (this.pGame !== 0 && hasLoadedU32_113c(this.m, (entry.pPlayer + 0xd0) >>> 0)) {
-            SUBPARTY_ClearUnitBucketList_6FD0FD40_113c(this.m, this.pGame, entry.pPlayer)
-          }
         }
         // Unlink disconnected client from `pGame->pClientList (+0x88)`, count & hashes so
         // `0x6FC4D9B0` does not treat `dwClientState == 5` as an active client on future frames.
@@ -7266,9 +7266,6 @@ export class D2gsKernelBridge113c {
         }
       }
       this.removeUnitFromGameHash(pPlayer, UNIT_PLAYER, entry.playerUnitId)
-      if (this.pGame !== 0 && hasLoadedU32_113c(m, (pPlayer + 0xd0) >>> 0)) {
-        SUBPARTY_ClearUnitBucketList_6FD0FD40_113c(m, this.pGame, pPlayer)
-      }
       this.sliceClientById.delete(entry.clientId)
       entry.pPlayer = 0
       entry.playerUnitId = 0
@@ -8545,44 +8542,56 @@ export class D2gsKernelBridge113c {
               }
             }
           }
-          if (opcode === 0x15 && len >= 4) {
-            let s1End = 3
-            while (s1End < len && rawBytes[s1End] !== 0) s1End++
-            const msgBytes = rawBytes.subarray(3, s1End)
-            let msgText = ''
-            for (let i = 0; i < msgBytes.byteLength; i++) {
-              msgText += String.fromCharCode(msgBytes[i]!)
-            }
-            const trimmed = msgText.trim()
-            const playersSetMatch = /^players set to (-?\d+)$/i.exec(trimmed)
-            const slashPlayersMatch = /^\/players(.*)$/i.exec(trimmed)
-            const barePlayersMatch = /^players(?:\s+(?:set\s+)?|\s*:\s*)(-?\d+)$/i.exec(trimmed)
-            if (playersSetMatch || slashPlayersMatch || barePlayersMatch) {
-              let parsedVal: number
-              if (playersSetMatch) {
-                parsedVal = Number(playersSetMatch[1])
-              } else if (slashPlayersMatch) {
-                const atoiMatch = /^[\t\n\v\f\r :]*([+-]?\d+)/.exec(slashPlayersMatch[1] ?? '')
-                parsedVal = atoiMatch ? Number.parseInt(atoiMatch[1]!, 10) : 1
-              } else {
-                parsedVal = Number(barePlayersMatch![1])
+          if (
+            opcode === 0x15 &&
+            len >= 4 &&
+            this.realmHost === undefined &&
+            this.gameTypeValue >= 1 &&
+            this.gameTypeValue <= 3
+          ) {
+            // D2Game.dll 0x6FC579BC..0x6FC579CC & 0x6FCEDBB0: closed-realm games (`bGameType = 0` /
+            // `realmHost !== undefined`) never parse C2S 0x15 chat for `/players` overrides; fall
+            // through to authentic `PACKET_ProcessChatOrWhisperMessage_6FCEDBB0_113c` as ordinary chat.
+            const bGameType = pGame !== 0 ? mem.u8((pGame + 0x6a) >>> 0) : this.gameTypeValue
+            if (bGameType >= 1 && bGameType <= 3) {
+              let s1End = 3
+              while (s1End < len && rawBytes[s1End] !== 0) s1End++
+              const msgBytes = rawBytes.subarray(3, s1End)
+              let msgText = ''
+              for (let i = 0; i < msgBytes.byteLength; i++) {
+                msgText += String.fromCharCode(msgBytes[i]!)
               }
-              const applied = this.setPlayersX(parsedVal)
-              const sysReply = `players set to ${applied}`
-              const srvName = 'Server'
-              const s2cSys = new Uint8Array(10 + srvName.length + 1 + sysReply.length + 1)
-              s2cSys[0] = 0x26
-              s2cSys[1] = 0x04
-              for (let i = 0; i < srvName.length; i++) {
-                s2cSys[10 + i] = srvName.charCodeAt(i) & 0x7f
+              const trimmed = msgText.trim()
+              const playersSetMatch = /^players set to (-?\d+)$/i.exec(trimmed)
+              const slashPlayersMatch = /^\/players(.*)$/i.exec(trimmed)
+              const barePlayersMatch = /^players(?:\s+(?:set\s+)?|\s*:\s*)(-?\d+)$/i.exec(trimmed)
+              if (playersSetMatch || slashPlayersMatch || barePlayersMatch) {
+                let parsedVal: number
+                if (playersSetMatch) {
+                  parsedVal = Number(playersSetMatch[1])
+                } else if (slashPlayersMatch) {
+                  const atoiMatch = /^[\t\n\v\f\r :]*([+-]?\d+)/.exec(slashPlayersMatch[1] ?? '')
+                  parsedVal = atoiMatch ? Number.parseInt(atoiMatch[1]!, 10) : 1
+                } else {
+                  parsedVal = Number(barePlayersMatch![1])
+                }
+                const applied = this.setPlayersX(parsedVal)
+                const sysReply = `players set to ${applied}`
+                const srvName = 'Server'
+                const s2cSys = new Uint8Array(10 + srvName.length + 1 + sysReply.length + 1)
+                s2cSys[0] = 0x26
+                s2cSys[1] = 0x04
+                for (let i = 0; i < srvName.length; i++) {
+                  s2cSys[10 + i] = srvName.charCodeAt(i) & 0x7f
+                }
+                s2cSys[10 + srvName.length] = 0
+                for (let i = 0; i < sysReply.length; i++) {
+                  s2cSys[10 + srvName.length + 1 + i] = sysReply.charCodeAt(i) & 0x7f
+                }
+                s2cSys[s2cSys.byteLength - 1] = 0
+                this.queueBytesToClientBuffer(mem, entry.pClient, s2cSys)
+                return len
               }
-              s2cSys[10 + srvName.length] = 0
-              for (let i = 0; i < sysReply.length; i++) {
-                s2cSys[10 + srvName.length + 1 + i] = sysReply.charCodeAt(i) & 0x7f
-              }
-              s2cSys[s2cSys.byteLength - 1] = 0
-              this.queueBytesToClientBuffer(mem, entry.pClient, s2cSys)
-              return len
             }
             // Normal / whisper C2S 0x15 chat falls through to `C2S_DispatchPacketMem113c` ->
             // authentic `D2Game:0x6FCEDBB0` (`PACKET_ProcessChatOrWhisperMessage_6FCEDBB0_113c`).

@@ -1849,14 +1849,32 @@ export class SkillSoundController113c {
   private emitSound(soundId: number, opts?: SkillSoundPlayOptions113c): number {
     if (!Number.isFinite(soundId) || soundId <= 0) return 0
     const sid = Math.trunc(soundId)
-    const wx = opts?.worldX ?? opts?.x
-    const wy = opts?.worldY ?? opts?.y
+    // D2Client.dll 0x6FB38BA0 (`SetSoundPos`): prefer listener-relative screen coordinates `(x, y)`
+    // when provided; fall back to `(worldX - listenerX, worldY - listenerY)` or `worldX/worldY` otherwise.
+    const rawRelX = opts?.x
+    const rawRelY = opts?.y
+    const posX =
+      rawRelX !== undefined
+        ? rawRelX
+        : opts?.worldX !== undefined
+          ? opts.listenerX !== undefined
+            ? opts.worldX - opts.listenerX
+            : opts.worldX
+          : undefined
+    const posY =
+      rawRelY !== undefined
+        ? rawRelY
+        : opts?.worldY !== undefined
+          ? opts.listenerY !== undefined
+            ? opts.worldY - opts.listenerY
+            : opts.worldY
+          : undefined
     const normalizedOpts: SkillSoundPlayOptions113c = {
       ...opts,
-      worldX: wx,
-      worldY: wy,
-      x: wx !== undefined ? Math.round(wx) : undefined,
-      y: wy !== undefined ? Math.round(wy) : undefined,
+      worldX: opts?.worldX ?? posX,
+      worldY: opts?.worldY ?? posY,
+      x: posX !== undefined ? Math.round(posX) : undefined,
+      y: posY !== undefined ? Math.round(posY) : undefined,
     }
     if (this.records?.play) {
       return this.records.play(sid, normalizedOpts) || 0
@@ -1895,7 +1913,9 @@ export class SkillSoundController113c {
     if (!Number.isFinite(handle) || handle <= 0) return
     const recs = this.records ?? this.runtime?.getSoundRecords?.()
     if (recs && typeof recs.setSoundPos === 'function') {
-      recs.setSoundPos(handle, Math.round(worldX), Math.round(worldY), 0)
+      const rx = listenerX !== undefined ? worldX - listenerX : worldX
+      const ry = listenerY !== undefined ? worldY - listenerY : worldY
+      recs.setSoundPos(handle, Math.round(rx), Math.round(ry), 0)
       return
     }
     if (recs && typeof recs.updatePosition === 'function') {
@@ -1920,6 +1940,8 @@ export class SkillSoundController113c {
     if (!row) return 0
     const worldX = toFiniteNumber(rec.worldX ?? rec.x)
     const worldY = toFiniteNumber(rec.worldY ?? rec.y)
+    const relX = toFiniteNumber(rec.x)
+    const relY = toFiniteNumber(rec.y)
     const listenerX = toFiniteNumber(rec.listenerX)
     const listenerY = toFiniteNumber(rec.listenerY)
     const unitId = toFiniteNumber(rec.unitId ?? rec.casterId)
@@ -1939,6 +1961,8 @@ export class SkillSoundController113c {
     const playOpts: SkillSoundPlayOptions113c = {
       worldX,
       worldY,
+      ...(relX !== undefined ? { x: relX } : {}),
+      ...(relY !== undefined ? { y: relY } : {}),
       local,
       delayTicks,
       listenerX,
@@ -2042,6 +2066,8 @@ export class SkillSoundController113c {
     if (!row) return 0
     const worldX = toFiniteNumber(rec.worldX ?? rec.x)
     const worldY = toFiniteNumber(rec.worldY ?? rec.y)
+    const relX = toFiniteNumber(rec.x)
+    const relY = toFiniteNumber(rec.y)
     const listenerX = toFiniteNumber(rec.listenerX)
     const listenerY = toFiniteNumber(rec.listenerY)
     const unitId = toFiniteNumber(rec.unitId ?? rec.casterId)
@@ -2049,6 +2075,8 @@ export class SkillSoundController113c {
     const playOpts: SkillSoundPlayOptions113c = {
       worldX,
       worldY,
+      ...(relX !== undefined ? { x: relX } : {}),
+      ...(relY !== undefined ? { y: relY } : {}),
       local,
       listenerX,
       listenerY,
@@ -2105,11 +2133,15 @@ export class SkillSoundController113c {
     }
     const worldX = toFiniteNumber(rec.worldX ?? rec.x)
     const worldY = toFiniteNumber(rec.worldY ?? rec.y)
+    const relX = toFiniteNumber(rec.x)
+    const relY = toFiniteNumber(rec.y)
     const listenerX = toFiniteNumber(rec.listenerX)
     const listenerY = toFiniteNumber(rec.listenerY)
     const handle = this.emitSound(mRow.travelSound, {
       worldX,
       worldY,
+      ...(relX !== undefined ? { x: relX } : {}),
+      ...(relY !== undefined ? { y: relY } : {}),
       listenerX,
       listenerY,
       unitId: missileUid,
@@ -2150,10 +2182,12 @@ export class SkillSoundController113c {
     } else if (evOrId && typeof evOrId === 'object') {
       const rec = evOrId as Record<string, unknown>
       missileUid = toFiniteNumber(rec.entityId ?? rec.missileUid ?? rec.uid ?? rec.id)
-      worldX = toFiniteNumber(rec.worldX ?? rec.x)
-      worldY = toFiniteNumber(rec.worldY ?? rec.y)
-      listenerX = toFiniteNumber(rec.listenerX)
-      listenerY = toFiniteNumber(rec.listenerY)
+      const relX = toFiniteNumber(rec.x)
+      const relY = toFiniteNumber(rec.y)
+      worldX = relX !== undefined ? relX : toFiniteNumber(rec.worldX)
+      worldY = relY !== undefined ? relY : toFiniteNumber(rec.worldY)
+      listenerX = relX !== undefined ? undefined : toFiniteNumber(rec.listenerX)
+      listenerY = relY !== undefined ? undefined : toFiniteNumber(rec.listenerY)
     }
     if (missileUid === undefined) return false
     const state = this.activeMissiles.get(missileUid)
@@ -2214,12 +2248,16 @@ export class SkillSoundController113c {
     if (!mRow) return 0
     const worldX = toFiniteNumber(rec.worldX ?? rec.x)
     const worldY = toFiniteNumber(rec.worldY ?? rec.y)
+    const relX = toFiniteNumber(rec.x)
+    const relY = toFiniteNumber(rec.y)
     const listenerX = toFiniteNumber(rec.listenerX)
     const listenerY = toFiniteNumber(rec.listenerY)
     const unitId = toFiniteNumber(rec.unitId ?? rec.entityId ?? rec.missileUid ?? rec.uid)
     const playOpts: SkillSoundPlayOptions113c = {
       worldX,
       worldY,
+      ...(relX !== undefined ? { x: relX } : {}),
+      ...(relY !== undefined ? { y: relY } : {}),
       listenerX,
       listenerY,
       unitId,

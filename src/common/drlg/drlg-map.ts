@@ -599,6 +599,7 @@ export function buildDrlgLevelMap(input: DrlgLevelInput, ctx: DrlgMapContext): D
           ...((p.t.flags & MAPTILE_TREES) !== 0 ? { noFade: true } : {}),
           ...((p.t.flags & MAPTILE_UNK_0x200) !== 0 ? { revealHidden: true } : {}),
           ...((p.t.flags & MAPTILE_FLOOR_LINKER_PATH) !== 0 ? { popLinkage: true } : {}),
+          tileFlags: p.t.flags,
           ...withCollision,
         },
       })

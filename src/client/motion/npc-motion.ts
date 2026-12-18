@@ -370,6 +370,9 @@ export class NpcMotionUnit implements PathUnit {
   targetUnitType = 0
   targetUnitId = 0
 
+  /** Monster alignment (`UNITSTAT_alignment = 172`, `D2Client.dll 0x6FB559E0`: `2` = good/friendly). */
+  alignment = 0
+
   /** Active states (e.g. `1` = `STATE_FREEZE`, `143` = `STATE_ATTACHED`). */
   readonly states = new Set<number>()
 
@@ -1033,6 +1036,33 @@ export class NpcMotion {
     return unit
   }
 
+  /**
+   * Synchronizes fractional sub-tile position (and optional facing) from client-stepped monster movement skills
+   * (`#198 DiabRun`, `#352 SerpentCharge`, `#151 Whirlwind`, `#132/#143 Leap/Leap Attack`, `STATE_ATTACHED`)
+   * without triggering `onUnitUpdated` overwrite or integer-tile spiral snapping.
+   */
+  syncSkillDisplacement(unitId: number, x: number, y: number, direction?: number): void {
+    const unit = this.units.get(unitId >>> 0)
+    if (!unit || !unit.pDynamicPath) return
+    const px = u32(Math.round(x * 65536) + 0x8000)
+    const py = u32(Math.round(y * 65536) + 0x8000)
+    const sx = Math.floor(x)
+    const sy = Math.floor(y)
+    unit.pDynamicPath.dwPrecisionX = px
+    unit.pDynamicPath.dwPrecisionY = py
+    const room = this.roomStore.findOrCreateRoomAt(sx, sy, UNITS_GetRoom(unit))
+    if (room) {
+      unit.pDynamicPath.pRoom = room
+    }
+    unit.lastServerX = sx
+    unit.lastServerY = sy
+    if (direction !== undefined) {
+      const d = direction & 0x3f
+      unit.pDynamicPath.nDirection = d
+      unit.pDynamicPath.nNewDirection = d
+    }
+  }
+
   // -------------------------------------------------------------------------
   // NPC Interaction Lock (0x6FAB1E40: C2S 0x59 set / C2S 0x30 clear)
   // -------------------------------------------------------------------------
@@ -1119,12 +1149,17 @@ export class NpcMotion {
    * clears `UNITFLAG_ISDEAD` (`0x10000`), restores living collision (`PATH_SetUnitAliveCollision`),
    * updates `lifeByte`, and transitions to `mode`.
    */
-  reviveMonster(unitId: number, lifeByte = 128, mode = MONMODE_NEUTRAL): NpcMotionUnit | null {
+  reviveMonster(unitId: number, lifeByte = 128, mode = MONMODE_NEUTRAL, isReviveState = false): NpcMotionUnit | null {
     const unit = this.units.get(unitId >>> 0)
     if (!unit) return null
-    unit.dwFlags = u32(unit.dwFlags & ~UNITFLAG_ISDEAD)
+    unit.dwFlags = u32((unit.dwFlags & ~(UNITFLAG_ISDEAD | (isReviveState ? 0x40 : 0))) | (isReviveState ? 0x80000000 : 0))
     unit.dwFlagEx = u32(unit.dwFlagEx & ~0x40000)
     PATH_SetUnitAliveCollision(unit, 0)
+    if (isReviveState) {
+      // D2Client.dll 0x6FB235A9 -> D2Common.#10704 (`D2Common_10214`): recompute collision pattern
+      // (remapping 1->3 / 2->4 via MONSTERS_CanBeInTown + UNITFLAG_ISREVIVE) and re-stamp footprint.
+      D2Common_10214(unit)
+    }
     unit.lifeByte = Math.max(1, Math.min(128, Math.round(lifeByte)))
     this.changeAnimMode0x6FADA6C0(unit, mode, true)
     return unit
@@ -1189,7 +1224,7 @@ export class NpcMotion {
    * Updates `dwClassId` (bounds-checked `< 734`), refreshes base velocity (`MonStats.velocity << 8`),
    * resets stats 67/68/69 = 100, sets `MONMODE_NEUTRAL`, and reinitializes anim start frame.
    */
-  changeMonsterClass0x6FAFD610(unitId: number, newClassId: number): NpcMotionUnit | null {
+  changeMonsterClass0x6FAFD610(unitId: number, newClassId: number, nextMode: number = MONMODE_NEUTRAL): NpcMotionUnit | null {
     if (!Number.isInteger(newClassId) || newClassId < 0 || newClassId >= MONSTATS_TXT_RECORD_COUNT) {
       return null
     }
@@ -1199,7 +1234,7 @@ export class NpcMotion {
     unit.stat67 = 100
     unit.stat68 = 100
     unit.stat69 = 100
-    unit.dwAnimMode = MONMODE_NEUTRAL
+    unit.dwAnimMode = nextMode
     const rec = getMonsterPathRecord(newClassId)
     if (unit.pDynamicPath) {
       PATH_SetVelocity(unit.pDynamicPath, rec.velocity << 8)
@@ -1210,7 +1245,7 @@ export class NpcMotion {
       const randFrame = ((Math.imul(unit.dwUnitId ^ newClassId, 0x6ac690c5) + 666) >>> 0) % totalFrames
       unit.wFrame = randFrame << 8
     }
-    this.callbacks.onUnitUpdated?.(unit, MONMODE_NEUTRAL, true)
+    this.callbacks.onUnitUpdated?.(unit, nextMode, true)
     return unit
   }
 

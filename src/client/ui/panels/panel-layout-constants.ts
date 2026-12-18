@@ -1,4 +1,5 @@
 import { D2FontRenderer } from '../font.ts'
+import { wordWrap113c } from '../../../common/ui/d2lang-text-113c.ts'
 import { isUiItemUnidentified, resolveUiSocketTargetCategory, type UiInventoryItem } from '../inventory.ts'
 import { requireTbl } from '../../i18n/lang.ts'
 import { getEmbeddedDropTables } from '../../../common/items/embedded-drop-tables.ts'
@@ -121,9 +122,9 @@ export const VENDOR_STATUS_DURATION_MS = 2800
 export const VENDOR_STATUS_TEXT_POS = { relX: 109, relY: 371 } as const
 
 /**
- * D2Client.dll Quest Log & Waypoint Act Tab bar geometry (`Menu\expquesttabs.dc6`, `Menu\waygatetabs.dc6`):
- * 5 tabs starting at `ox + 4` with horizontal stride `62px` (`width = 62`, sprite frame width `63`),
- * vertical span `oy + 8 .. oy + 39` (`height = 31`).
+ * D2Client.dll Quest Log & Waypoint Act Tab bar geometry (`Menu\expquesttabs.dc6`, `Menu\expwaygatetabs.dc6`):
+ * 5 tabs at `D2Client.dll 0x6FACF075` / `0x6FB5B0F4` X offsets `[0x05, 0x43, 0x81, 0xbf, 0xfd]` (`[5, 67, 129, 191, 253]`),
+ * horizontal stride `62px` (`width = 62`, sprite frame width `63`), vertical span `oy + 8 .. oy + 39` (`height = 31`).
  */
 export const ACT_TAB_LAYOUT = {
   startXOffset: 4,
@@ -134,11 +135,13 @@ export const ACT_TAB_LAYOUT = {
   topYOffset: 8,
   bottomYOffset: 39,
   count: 5,
+  offsets: [0x05, 0x43, 0x81, 0xbf, 0xfd],
 } as const
 
 /**
  * Classic (`!expansion`) Quest Log Act Tab geometry (`data/global/ui/MENU/questtabs.dc6`,
- * `D2Client.dll 0x6FACD99F`): 8 frames (`4 × {active, inactive}`), each `78 × 30`, stride `0x4D` (77 px).
+ * `D2Client.dll 0x6FACD99F` / `0x6FACF09E`): 8 frames (`4 × {active, inactive}`), each `78 × 30`,
+ * X offsets `[0x05, 0x52, 0x9f, 0xec]` (`[5, 82, 159, 236]`, stride `0x4D` = 77 px).
  */
 export const CLASSIC_QUEST_TAB_LAYOUT = {
   frameWidth: 78,
@@ -146,6 +149,19 @@ export const CLASSIC_QUEST_TAB_LAYOUT = {
   count: 4,
   topYOffset: 8,
   offsets: [0x05, 0x52, 0x9f, 0xec],
+} as const
+
+/**
+ * Classic (`!expansion`) Waypoint Act Tab geometry (`data/global/ui/MENU/waygatetabs.dc6`,
+ * `D2Client.dll 0x6FB5A447` / `0x6FB5B11C..0x6FB5B135`): 8 frames (`4 × {active, inactive}`), each `78 × 30`,
+ * X offsets `[0x03, 0x51, 0x9f, 0xed]` (`[3, 81, 159, 237]`, stride `0x4E` = 78 px).
+ */
+export const CLASSIC_WAYPOINT_TAB_LAYOUT = {
+  frameWidth: 78,
+  height: 30,
+  count: 4,
+  topYOffset: 8,
+  offsets: [0x03, 0x51, 0x9f, 0xed],
 } as const
 
 /**
@@ -718,25 +734,19 @@ export function hitTestUseItemSlot(x: number, y: number): boolean {
 }
 
 /**
- * Greedy word wrap at `maxW` px in font16 (D2Win #10059 splits on spaces; CJK text without spaces breaks
- * per character).
+ * Word wrap at `maxW` px in font16 (`D2Win!#10059` `0x6F8F2410` + `D2Lang!#10027` `0x6FC08630`):
+ * honors CJK kinsoku rules and hard-splits single tokens wider than `maxW`.
  */
-export function wrapUseItemText(font: Pick<D2FontRenderer, 'measureText'>, text: string, maxW: number): string[] {
-  const tokens = text.match(/\s*[\x21-\xff]+|\s*[^\s\x21-\xff]/g) ?? []
-  const lines: string[] = []
-  let line = ''
-  for (const raw of tokens) {
-    const word = raw.trimStart()
-    const candidate = line ? `${line}${raw.startsWith(' ') ? ' ' : ''}${word}` : word
-    if (line && font.measureText(candidate, 'font16') > maxW) {
-      lines.push(line)
-      line = word
-    } else {
-      line = candidate
-    }
-  }
-  if (line) lines.push(line)
-  return lines
+export function wrapUseItemText(
+  font: Pick<D2FontRenderer, 'measureText'> & Partial<Pick<D2FontRenderer, 'measureTextPartial113c'>>,
+  text: string,
+  maxW: number,
+): string[] {
+  const measurePartial = (str: string, maxChars: number): number =>
+    typeof font.measureTextPartial113c === 'function'
+      ? font.measureTextPartial113c(str, maxChars, 'font16')
+      : font.measureText(str.slice(0, maxChars), 'font16')
+  return wordWrap113c(text, maxW, measurePartial)
 }
 
 export function isEligibleArtisanItem(

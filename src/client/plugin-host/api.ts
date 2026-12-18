@@ -82,6 +82,10 @@ import {
 } from './plugin-config-store.ts'
 import type { PlayerClassToken } from '../../common/units/char-appearance.ts'
 import type {
+  D2rUiCatalogLoadStatus,
+  D2rUiRuntimeConfig,
+} from '../../common/ui/d2r-ui-assets.ts'
+import type {
   CharacterSkinCatalogEntry,
   CharacterSkinMorphPolicy,
   CharacterSkinRuntimeConfig,
@@ -347,6 +351,8 @@ export type {
   CharacterSkinMorphPolicy,
   CharacterSkinRuntimeConfig,
   CharacterSkinScope,
+  D2rUiCatalogLoadStatus,
+  D2rUiRuntimeConfig,
   PlayerClassToken,
 }
 
@@ -363,6 +369,15 @@ export interface PluginCharacterSkinPort {
   removeCustomSkin(skinId: string): Promise<boolean>
   subscribe(fn: () => void): () => void
   openManagerModal(): void
+}
+
+export interface PluginD2rUiPort {
+  getConfig(): D2rUiRuntimeConfig
+  setConfig(patch: Partial<D2rUiRuntimeConfig>): void
+  resetToVanilla(): void
+  getCatalogStatus(): D2rUiCatalogLoadStatus
+  ensureCatalogLoaded(): Promise<void>
+  subscribe(fn: () => void): () => void
 }
 
 export interface PluginModalOverlayOwnerHandle {
@@ -494,6 +509,7 @@ export interface PluginContext {
   readonly autoLoot: PluginAutoLootPort
   readonly inventoryCare: PluginInventoryCarePort
   readonly characterSkins: PluginCharacterSkinPort
+  readonly d2rUi: PluginD2rUiPort
   readonly localItemDrop: PluginLocalItemDropPort
   readonly lang: {
     get(): GameLang

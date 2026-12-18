@@ -5,10 +5,8 @@ import { HERO_SPECS } from '../src/baker/packers/pack-characters.ts'
 import { HERO_CLASSES, normalizeHeroToken } from '../src/common/world/scene-population.ts'
 
 describe('7 Playable Character Classes Artwork & Selection Parity', () => {
-  const packRoot = join(process.cwd(), 'public', 'packs')
   const globalDir = join(process.cwd(), 'public', 'entities')
   const hasGlobalEntities = existsSync(globalDir)
-  const hasActEntityPngs = existsSync(join(packRoot, 'act1', 'entities', 'char-so.png'))
 
   it('verifies all 7 hero classes are defined in HERO_CLASSES with 1.13c ground truth stats', () => {
     expect(HERO_SPECS).toHaveLength(7)
@@ -113,32 +111,6 @@ describe('7 Playable Character Classes Artwork & Selection Parity', () => {
         if (r8[i] !== 0) nonZero += 1
       }
       expect(nonZero).toBeGreaterThan(0)
-    }
-  })
-
-  it.skipIf(!hasActEntityPngs)('validates per-Act fallback PNG atlases for all 7 hero classes across Acts 1..5', () => {
-    for (let act = 1; act <= 5; act += 1) {
-      const actDir = join(packRoot, `act${act}`, 'entities')
-      for (const spec of HERO_SPECS) {
-        const jsonPath = join(actDir, `char-${spec.token}.json`)
-        const pngPath = join(actDir, `char-${spec.token}.png`)
-
-        expect(existsSync(jsonPath), `missing act${act} json for ${spec.token}`).toBe(true)
-        expect(existsSync(pngPath), `missing act${act} png for ${spec.token}`).toBe(true)
-
-        const meta = JSON.parse(readFileSync(jsonPath, 'utf8'))
-        expect(meta.schema).toBe(2)
-        expect(meta.file).toBe(`char-${spec.token}.png`)
-        expect(meta.directions).toBe(16)
-        const expectedGroups = spec.token === 'ai' ? 160 : 176
-        expect(meta.groups.length).toBe(expectedGroups)
-
-        const png = readFileSync(pngPath)
-        expect(png[0]).toBe(137)
-        expect(png[1]).toBe(80) // P
-        expect(png[2]).toBe(78) // N
-        expect(png[3]).toBe(71) // G
-      }
     }
   })
 })

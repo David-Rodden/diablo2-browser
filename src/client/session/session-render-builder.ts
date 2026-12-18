@@ -99,6 +99,30 @@ export interface SessionRenderBuilderHost {
   enforceActiveInteractionRange113c(): void
 }
 
+/**
+ * `D2Client.dll 0x6FB728D3..0x6FB72CE0` (`SetUIState` camera shift switch):
+ * - Pending unaccepted trade modal does NOT shift camera.
+ * - UI `0x18` (`msg` message log) -> case 6: NO border/camera shift.
+ * - UI `0x0E` (`imbue`/`add_sockets`/`personalize`/`orifice` use-item anvil) -> case 5 (`0x6FB72C5F`):
+ *   `borderType = 1` (right-panel shift `-W/4` ONLY, not balanced `0`).
+ */
+export function resolvePanelCameraShiftFlags113c(
+  hudManager: HudManager | null | undefined,
+): { readonly leftPanelOpen: boolean; readonly rightPanelOpen: boolean } {
+  if (!hudManager) return { leftPanelOpen: false, rightPanelOpen: false }
+  const tradeState = (hudManager as any).trade ?? (hudManager.worldPanels as any)?.trade
+  const isPendingTradeOnly =
+    hudManager.leftPanel === 'trade' &&
+    !tradeState?.active &&
+    (tradeState?.pendingModal === 'wait' || tradeState?.pendingModal === 'request')
+  const lp = hudManager.leftPanel
+  const isUseItemAnvil =
+    lp === 'imbue' || lp === 'add_sockets' || lp === 'personalize' || lp === 'orifice'
+  const leftPanelOpen = lp !== 'none' && !isPendingTradeOnly && lp !== 'msg' && !isUseItemAnvil
+  const rightPanelOpen = hudManager.rightPanel !== 'none' || isUseItemAnvil
+  return { leftPanelOpen, rightPanelOpen }
+}
+
 export function buildSceneSnapshot(host: SessionRenderBuilderHost): ClientSceneWorldAdapter {
   // #539: the scene is anchored only on server-provided state (0x03 LoadAct area + 0x07
   // revealed rooms + server player position). No `|| 1` Rogue Encampment default and no
@@ -114,13 +138,7 @@ export function buildSceneSnapshot(host: SessionRenderBuilderHost): ClientSceneW
   const neighbourLevelViews = host.resolveNeighbourLevelViews(levelView)
   const levelId = levelView?.areaId ?? (host.world.areaId > 0 ? host.world.areaId : 0)
   const actId = levelId > 0 ? getActForArea(levelId) : undefined
-  const tradeState = (host.hudManager as any).trade ?? (host.hudManager.worldPanels as any)?.trade
-  const isPendingTradeOnly =
-    host.hudManager.leftPanel === 'trade' &&
-    !tradeState?.active &&
-    (tradeState?.pendingModal === 'wait' || tradeState?.pendingModal === 'request')
-  const leftPanelOpen = host.hudManager.leftPanel !== 'none' && !isPendingTradeOnly
-  const rightPanelOpen = host.hudManager.rightPanel !== 'none'
+  const { leftPanelOpen, rightPanelOpen } = resolvePanelCameraShiftFlags113c(host.hudManager)
   const profile = host.hudManager.viewportProfile ?? host.camera.viewportProfile
   const panelShiftX = computePanelCameraShift(
     leftPanelOpen,
@@ -183,10 +201,11 @@ export function tickSessionFrame(
     host.world.expireChatAndOverhead(nowMs)
     const tickProfile = host.hudManager?.viewportProfile ?? host.camera?.viewportProfile
     if (tickProfile) {
+      const shiftFlags = resolvePanelCameraShiftFlags113c(host.hudManager)
       host.camera.setPanelShiftX?.(
         computePanelCameraShift(
-          (host.hudManager?.leftPanel ?? 'none') !== 'none',
-          (host.hudManager?.rightPanel ?? 'none') !== 'none',
+          shiftFlags.leftPanelOpen,
+          shiftFlags.rightPanelOpen,
           panelDockWidth(tickProfile),
         ),
       )
@@ -239,10 +258,11 @@ export function tickSessionFrame(
   if (tickProfile) {
     host.world.viewportWidth = tickProfile.width
     host.world.viewportHeight = tickProfile.height
+    const shiftFlags = resolvePanelCameraShiftFlags113c(host.hudManager)
     host.camera.setPanelShiftX?.(
       computePanelCameraShift(
-        (host.hudManager?.leftPanel ?? 'none') !== 'none',
-        (host.hudManager?.rightPanel ?? 'none') !== 'none',
+        shiftFlags.leftPanelOpen,
+        shiftFlags.rightPanelOpen,
         panelDockWidth(tickProfile),
       ),
     )
@@ -446,7 +466,13 @@ export function tickSessionFrame(
     }
     if (!host.hudManager?.tradeHallMode) {
       host.audioRuntime.setTimeOfDay(periodOfDayToSoundEnvironTod113c(env.cycleIndex))
-      const rainTargetVol = Math.max(0, Math.min(255, Math.trunc(host.weather.sim.intensity * 255)))
+      // D2Client.dll 0x6FB30450 (`Weather_IsRainingForAudio`) + 0x6FAFF770 (`GetRainIntensity`):
+      // if gbSnow (`host.weather.sim.snow`) is non-zero, rain audio is silenced (volume 0, rainId = 0).
+      const isSnowing = Boolean(host.weather.sim.snow)
+      host.audioRuntime.setSnowing?.(isSnowing)
+      const rainTargetVol = isSnowing
+        ? 0
+        : Math.max(0, Math.min(255, Math.trunc(host.weather.sim.intensity * 255)))
       host.audioRuntime.setRaining(rainTargetVol > 0, rainTargetVol)
     }
   }
@@ -614,10 +640,22 @@ export function buildRenderableUnits(
       ...((selfUnit as any)?.maulCharges !== undefined
         ? { maulCharges: (selfUnit as any).maulCharges }
         : {}),
+      ...(selfUnit?.maulMaxCharges !== undefined
+        ? { maulMaxCharges: selfUnit.maulMaxCharges }
+        : {}),
       ...((selfUnit as any)?.feralRageCharges !== undefined
         ? { feralRageCharges: (selfUnit as any).feralRageCharges }
         : {}),
+      ...(selfUnit?.feralRageMaxCharges !== undefined
+        ? { feralRageMaxCharges: selfUnit.feralRageMaxCharges }
+        : {}),
+      ...(selfUnit?.clientNoDraw ? { clientNoDraw: true } : {}),
+      ...(selfUnit?.attachedFlags !== undefined ? { attachedFlags: selfUnit.attachedFlags } : {}),
+      ...(selfUnit?.attachedOffset !== undefined ? { attachedOffset: selfUnit.attachedOffset } : {}),
       ...(selfCastState !== undefined ? { castState: selfCastState } : {}),
+      ...(selfMode === 18 && selfUnit?.activeSeqMode !== undefined
+        ? { activeSeqMode: selfUnit.activeSeqMode }
+        : {}),
       ...(selfUnit && selfUnit.overlays.length > 0 ? { overlays: selfUnit.overlays } : {}),
       ...(selfAnimStartedAtMs !== undefined ? { animStartedAtMs: selfAnimStartedAtMs } : {}),
       ...(selfAnimStepSpeed256 !== undefined ? { animStepSpeed256: selfAnimStepSpeed256 } : {}),
@@ -692,8 +730,15 @@ export function buildRenderableUnits(
         u.missileKey === 'royalstrikemeteor' ||
         u.missileKey === 'royalstrikemeteortail'
       const trajOff =
-        u.traj3d !== undefined && !isMeteor3dKey && ((u.traj3d.x ?? 0) !== 0 || (u.traj3d.y ?? 0) !== 0)
-          ? projectTraj3dScreenOffset113c(u.traj3d)
+        u.traj3d !== undefined && !isMeteor3dKey
+          ? u.traj3d.ownerComponentAttach === true
+            ? {
+                screenX: u.traj3d.screenOffsetX ?? 0,
+                screenY: u.traj3d.screenOffsetY ?? 0,
+              }
+            : (u.traj3d.x ?? 0) !== 0 || (u.traj3d.y ?? 0) !== 0
+              ? projectTraj3dScreenOffset113c(u.traj3d)
+              : undefined
           : undefined
       out.push({
         id: u.id,
@@ -707,7 +752,7 @@ export function buildRenderableUnits(
         ...(u.targetY !== undefined ? { targetY: u.targetY } : {}),
         ...(u.vx !== undefined ? { vx: u.vx } : {}),
         ...(u.vy !== undefined ? { vy: u.vy } : {}),
-        ...(u.frame !== undefined ? { frame: u.frame } : {}),
+        frame: u.frame ?? 0,
         ...(u.totalFrames !== undefined ? { totalFrames: u.totalFrames } : {}),
         ...(u.loopAnim !== undefined ? { loopAnim: u.loopAnim } : {}),
         ...(u.altitude !== undefined ? { altitude: u.altitude } : {}),
@@ -726,6 +771,7 @@ export function buildRenderableUnits(
         ...(u.missileNoLight === true ? { missileNoLight: true } : {}),
         ...(u.clientInitStepsFlag === true ? { clientInitStepsFlag: true } : {}),
         ...(u.flags !== 0 ? { flags: u.flags } : {}),
+        seed: u.seed,
         mode: u.mode,
         direction: u.direction,
         hpRatio: 1,
@@ -1028,6 +1074,8 @@ export function buildRenderableUnits(
         isHovered,
         ...(goldAmount !== undefined ? { goldAmount } : {}),
         ...(itemQuality !== undefined ? { itemQuality, quality: itemQuality } : {}),
+        ...(meta?.ethereal ? { ethereal: true } : {}),
+        ...(meta?.sockets !== undefined ? { sockets: meta.sockets } : {}),
       })
       continue
     }
@@ -1133,12 +1181,18 @@ export function buildRenderableUnits(
       isCorpse,
       ...(u.corpseSuppressed ? { corpseSuppressed: true } : {}),
       ...(u.clientNoDraw ? { clientNoDraw: true } : {}),
+      ...(u.attachedFlags !== undefined ? { attachedFlags: u.attachedFlags } : {}),
+      ...(u.attachedOffset !== undefined ? { attachedOffset: u.attachedOffset } : {}),
       isHovered: isObjSelectable === false || isMonSubmerged ? false : isHovered,
       ...(isObjSelectable !== undefined
         ? { isSel: isObjSelectable, noSel: !isObjSelectable }
         : isMonSubmerged
           ? { isSel: false, noSel: true }
           : {}),
+      ...(((u.unitType === 'player' && mode === 18) || (u.unitType === 'monster' && mode === 14)) &&
+      u.activeSeqMode !== undefined
+        ? { activeSeqMode: u.activeSeqMode }
+        : {}),
       ...(u.lastSkillId !== undefined ? { lastSkillId: u.lastSkillId } : {}),
       ...(hellGateDestName !== undefined ? { portalAreaId: 103 } : {}),
       isChampion: u.isChampion,
@@ -1158,8 +1212,12 @@ export function buildRenderableUnits(
       stats: u.stats,
       ...((u as any).chargeCounts !== undefined ? { chargeCounts: (u as any).chargeCounts } : {}),
       ...((u as any).maulCharges !== undefined ? { maulCharges: (u as any).maulCharges } : {}),
+      ...(u.maulMaxCharges !== undefined ? { maulMaxCharges: u.maulMaxCharges } : {}),
       ...((u as any).feralRageCharges !== undefined
         ? { feralRageCharges: (u as any).feralRageCharges }
+        : {}),
+      ...(u.feralRageMaxCharges !== undefined
+        ? { feralRageMaxCharges: u.feralRageMaxCharges }
         : {}),
       ...(castState !== undefined ? { castState } : {}),
       ...(u.overlays.length > 0 ? { overlays: u.overlays } : {}),

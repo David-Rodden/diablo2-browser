@@ -107,11 +107,13 @@ describe('Issues #1530, #1532, #1534, #1536: 1.13c footstep scheduler, terrain m
     expect(world.drainWorldSoundRequests().some((r) => r.soundId === 907)).toBe(false)
   })
 
-  it('#1536: StateSetFunc[17] (0x6FB23930) spawns redemption client missile on state 172 (restinpeace) and blocks corpse selection', () => {
+  it('#1536: StateSetFunc[17] (0x6FB23930) spawns redemption on MONMODE_DEATH (mode 0), skips re-fire on MONMODE_DEAD (mode 12, notondead 0x6FB22584), and blocks corpse selection', () => {
     const world = new ClientWorld()
+    // D2Client.dll 0x6FB22575..0x6FB22588 & 0x6FB237A8..0x6FB237B8: States.txt row 172 (restinpeace) has
+    // notondead=1 (+0x14 bit 0x80), so StateSetFunc[17] fires on MONMODE_DEATH (mode 0) and is skipped on MONMODE_DEAD (mode 12).
     world.apply({
       type: 'UnitAssign',
-      unit: { unitType: 1, id: 401, classId: 19, x: 5120, y: 5120, mode: 12, lifePct: 0 },
+      unit: { unitType: 1, id: 401, classId: 19, x: 5120, y: 5120, mode: 0, lifePct: 0 },
     })
     const mapper = new CommandMapper()
     const corpse = world.getUnit('monster', 401)!
@@ -123,7 +125,7 @@ describe('Issues #1530, #1532, #1534, #1536: 1.13c footstep scheduler, terrain m
       states: [{ state: 172, complete: true }],
     })
 
-    // 1. Spawns client missile 'redemption' at the corpse position
+    // 1. Spawns client missile 'redemption' at the dying monster's position
     const missiles = Array.from(world.units.values()).filter(
       (u) => u.unitType === 'missile' && u.name === 'redemption',
     )
@@ -133,5 +135,20 @@ describe('Issues #1530, #1532, #1534, #1536: 1.13c footstep scheduler, terrain m
 
     // 2. Corpse with state 172 (udead=1) cannot be selected by corpse skills
     expect(mapper.isMonsterCorpse(corpse, world)).toBe(false)
+
+    // 3. Already-DEAD (MONMODE_DEAD = 12) corpse receiving state 172 does NOT re-spawn redemption (notondead gate)
+    world.apply({
+      type: 'UnitAssign',
+      unit: { unitType: 1, id: 402, classId: 19, x: 5130, y: 5130, mode: 12, lifePct: 0 },
+    })
+    world.apply({
+      type: 'StateSet',
+      unit: { unitType: 1, id: 402 },
+      states: [{ state: 172, complete: true }],
+    })
+    const missiles402 = Array.from(world.units.values()).filter(
+      (u) => u.unitType === 'missile' && u.name === 'redemption' && u.ownerId === 402,
+    )
+    expect(missiles402).toHaveLength(0)
   })
 })

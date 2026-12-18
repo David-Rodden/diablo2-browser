@@ -69,7 +69,43 @@ function getDecoder(encoding: string): TextDecoder {
 
 const keyDecoder = new TextDecoder('latin1')
 
-export function decodeTbl(data: Uint8Array, encoding = 'utf-8'): DecodedTbl {
+/**
+ * `D2Lang.dll` `#10001` (`0x6FC092F0` `ComputeTblCrc16`):
+ * CRC16-CCITT (init `0xFFFF`, polynomial `0x1021` via table at `0x6FC0FBB0`)
+ * over byte slice `[startOffset, endOffset)`.
+ */
+export const TBL_CRC16_TABLE_113C: Uint16Array = (() => {
+  const tbl = new Uint16Array(256)
+  for (let i = 0; i < 256; i += 1) {
+    let c = i << 8
+    for (let b = 0; b < 8; b += 1) {
+      c = (c & 0x8000) !== 0 ? ((c << 1) ^ 0x1021) & 0xffff : (c << 1) & 0xffff
+    }
+    tbl[i] = c
+  }
+  return tbl
+})()
+
+export function computeTblCrc16(
+  data: Uint8Array,
+  startOffset: number = 0,
+  endOffset: number = data.byteLength,
+): number {
+  let crc = 0xffff
+  const start = Math.max(0, startOffset)
+  const end = Math.min(data.byteLength, endOffset)
+  for (let i = start; i < end; i += 1) {
+    const idx = ((crc >>> 8) ^ data[i]!) & 0xff
+    crc = (((crc & 0xff) << 8) ^ TBL_CRC16_TABLE_113C[idx]!) & 0xffff
+  }
+  return crc
+}
+
+export function decodeTbl(
+  data: Uint8Array,
+  encoding = 'utf-8',
+  options?: { readonly verifyCrc?: boolean },
+): DecodedTbl {
   if (data.byteLength < 21) {
     throw new TblError(`TBL is ${data.byteLength} bytes, too short for a 21-byte header`)
   }
@@ -93,6 +129,14 @@ export function decodeTbl(data: Uint8Array, encoding = 'utf-8'): DecodedTbl {
   }
   if (fileSize !== data.byteLength) {
     throw new TblError(`fileSize ${fileSize} does not match actual buffer length ${data.byteLength}`)
+  }
+  if (options?.verifyCrc !== false) {
+    const expectedCrc = computeTblCrc16(data, stringOffset, fileSize)
+    if (crc !== expectedCrc) {
+      throw new TblError(
+        `TBL CRC16 mismatch: header 0x${crc.toString(16).padStart(4, '0')} !== computed 0x${expectedCrc.toString(16).padStart(4, '0')}`,
+      )
+    }
   }
 
   const valDecoder = getDecoder(encoding)

@@ -91,22 +91,26 @@ describe('Diablo II v1.13c In-Game Escape Menu (D2Client.dll gmenu.cpp 0x6fb13b0
     expect(layout1024.leftPent.baselineY).toBe(269 + 50 + 51) // 370
   })
 
-  it('hit-tests rows within [centerX-260, centerX+260] and [topY, topY+150) per 0x6fb15560 & 0x6fb14080', () => {
-    // Inside row 0 (185..234)
-    expect(hitTestEscapeMenu(400, 185, 800, 600)).toBe(0)
-    expect(hitTestEscapeMenu(140, 234, 800, 600)).toBe(0)
-    // Inside row 1 (235..284)
-    expect(hitTestEscapeMenu(400, 235, 800, 600)).toBe(1)
-    expect(hitTestEscapeMenu(660, 284, 800, 600)).toBe(1)
-    // Inside row 2 (285..334)
-    expect(hitTestEscapeMenu(400, 285, 800, 600)).toBe(2)
+  it('hit-tests rows Y-only across screen width with strict bounds and +numItems offset per D2Client.dll 0x6FB14080', () => {
+    // D2Client.dll 0x6FB14080 (`EscMenu_HitTestRow`):
+    // midY = 260, half = 75 -> strict y in (185, 335); row threshold is `rowY + numItems` (`+3`), NO X clamp.
+    // Inside row 0 (188..237)
+    expect(hitTestEscapeMenu(400, 188, 800, 600)).toBe(0)
+    expect(hitTestEscapeMenu(140, 237, 800, 600)).toBe(0)
+    // Inside row 1 (238..287)
+    expect(hitTestEscapeMenu(400, 238, 800, 600)).toBe(1)
+    expect(hitTestEscapeMenu(660, 287, 800, 600)).toBe(1)
+    // Inside row 2 (288..334)
+    expect(hitTestEscapeMenu(400, 288, 800, 600)).toBe(2)
     expect(hitTestEscapeMenu(400, 334, 800, 600)).toBe(2)
 
-    // Outside X bounds (140..660)
-    expect(hitTestEscapeMenu(139, 210, 800, 600)).toBeNull()
-    expect(hitTestEscapeMenu(661, 210, 800, 600)).toBeNull()
-    // Outside Y bounds (185..334)
+    // No horizontal X clamp per 0x6FB14080 (mouse X is never tested)
+    expect(hitTestEscapeMenu(139, 210, 800, 600)).toBe(0)
+    expect(hitTestEscapeMenu(661, 210, 800, 600)).toBe(0)
+    // Outside Y bounds (`<= 185`, `< 185 + 3`, `>= 335`)
     expect(hitTestEscapeMenu(400, 184, 800, 600)).toBeNull()
+    expect(hitTestEscapeMenu(400, 185, 800, 600)).toBeNull()
+    expect(hitTestEscapeMenu(400, 187, 800, 600)).toBeNull()
     expect(hitTestEscapeMenu(400, 335, 800, 600)).toBeNull()
   })
 

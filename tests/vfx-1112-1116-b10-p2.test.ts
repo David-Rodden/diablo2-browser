@@ -51,9 +51,14 @@ describe('B10-p2 Spell VFX Parity (#1112, #1113, #1114, #1115, #1116)', () => {
         expect(exp1[0]!.y).toBe(100)
         expect(exp2.length === 3 || exp2.length === 4).toBe(true)
         countsSeen.add(exp2.length)
+        // 1.13c D2Client.dll 0x6FB60870 (`0x6FB609C8..0x6FB609F6`): spawns freezingarrowexp2 at exact
+        // impact origin `(hitX, hitY)` and aims it toward `(hitX + offX[dir], hitY + offY[dir])` via
+        // the `0x6FB83D0C`/`0x6FB83CEC` 8-dir vector table.
         for (const sub of exp2) {
-          const dx = sub.x - 105
-          const dy = sub.y - 100
+          expect(sub.x).toBe(105)
+          expect(sub.y).toBe(100)
+          const dx = (sub.targetX ?? sub.x) - 105
+          const dy = (sub.targetY ?? sub.y) - 100
           expect([-1, 0, 1]).toContain(dx)
           expect([-1, 0, 1]).toContain(dy)
           expect(dx !== 0 || dy !== 0).toBe(true)

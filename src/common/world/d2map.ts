@@ -1319,7 +1319,11 @@ export function buildIsoMapScene(
           ...(wall.noFade === true ? { noFade: true } : {}),
           ...wallPopFields,
         }
-        if (wall.type === ROOF_WALL_TYPE) {
+        // D2Client.dll 0x6FB2A715..0x6FB2A729: wall tiles whose (dwFlags & 0x1c000) == 0 route into the
+        // floor/shadow pass (0x6fb29c80) BEFORE the roof (type == 15) / lower-wall (16..19) / upper-wall split.
+        if (wall.tileFlags !== undefined && (wall.tileFlags & 0x1c000) === 0) {
+          rawShadows.push({ ...draw, ...wallPopFields })
+        } else if (wall.type === ROOF_WALL_TYPE) {
           // Roofs use the engine's own roof offset and are painted after
           // everything else, so they leave the wall painter order entirely.
           rawRoofs.push({

@@ -119,10 +119,12 @@ export function buildSkillTooltipLines(input: SkillTooltipInput): FormattedToolt
       }
     }
   } else {
-    // 0x6FAE3B50 (`DrawSkillTooltipUnlocked`)
+    // 0x6FAE3B50 (`DrawSkillTooltipUnlocked`):
+    // At 0x6FAE3D2A..0x6FAE3D57, `lvl == 0` emits 0x10AD (`StrSkill17` "First Level") while
+    // `lvl > 0` emits 0x109D (`StrSkill1` "Next Level"), with NO "Required Level" line.
     if (baseLevel < input.maxLevel) {
       if (pushLines(evaluateSkillDescLines(state, skill, lvl + 1, 'desc', difficulty))) {
-        buf.push({ text: tbl('StrSkill1') })
+        buf.push({ text: tbl(lvl === 0 ? 'StrSkill17' : 'StrSkill1') })
         nl()
         nl()
       }
@@ -159,8 +161,9 @@ export function buildSkillTooltipLines(input: SkillTooltipInput): FormattedToolt
     nl()
     buf.push({ text: tbl('StrSkill118') })
   }
-  // 0x6FAE3AB2 -> 0x6FADC8C0: emit StrSkill119 (`0x1114`) only when the character has 0 hard points in ANY class skill.
-  if (effectiveLevel <= 0 && !hasAnyHard) {
+  // 0x6FAE3AB2 & 0x6FAE4056 -> 0x6FADC8C0: emit StrSkill119 (`0x1114`) whenever the character has
+  // 0 hard points across ALL class skills (independent of effectiveLevel from +skill items).
+  if (!hasAnyHard) {
     nl()
     nl()
     buf.push({ text: tbl('StrSkill119') })

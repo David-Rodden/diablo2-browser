@@ -121,10 +121,39 @@ import { hasMonStats2Flag, MONSTATS2_FLAGINDEX } from '../../common/units/monsta
 import { MONSTATS2_FLAGS_BY_HCIDX } from '../../common/units/monstats2-flags-data.ts'
 import { SKILL_INPUT_FLAGS_113C } from './generated/input-tables-113c.ts'
 import { isMetalItemCode113c } from '../../common/items/metal-items-113c.ts'
+import { OBJECTS_TXT_113C } from '../../common/world/objects-txt-113c.ts'
 import { ITEM_PICKUP_REACH_SUBTILES, PlayAssists, type PlayAssistHost } from './play-assists.ts'
 import { PET_TYPE_UNSUMMON_IDX_113C } from '../../common/units/pet-type-table.ts'
 
 export const CORPSE_TARGET_SKILL_IDS = new Set<number>(TARGET_CORPSE_SKILL_IDS_113C)
+
+/**
+ * `Skills.txt SearchEnemyNear=1` living-target player skills (`D2Client.dll 0x6FB01650`, radius `9` subtiles):
+ * - #86 Attract, #88 Bone Prison, #121 Fist of the Heavens, #137 Taunt, #253 Psychic Hammer, #275 Dragon Flight.
+ */
+export const SEARCH_ENEMY_NEAR_LIVING_SKILL_IDS_113C: ReadonlySet<number> = new Set<number>([
+  86, 88, 121, 137, 253, 275,
+])
+
+/**
+ * `D2Client.dll 0x6FB01230` / `0x6FB012E0`: returns `true` when `door` is a closed (`mode === 0`)
+ * `Objects.txt IsDoor != 0` object strictly separating `(playerX, playerY)` and `(other.x, other.y)`
+ * along the Y axis (`Orientation === 1`) or X axis (`Orientation !== 1`).
+ */
+export function isClosedDoorSeparatingPlayerAndUnit113c(
+  door: ClientUnit,
+  other: ClientUnit,
+  playerX: number,
+  playerY: number,
+): boolean {
+  if (door.unitType !== 'object' || door.mode !== 0) return false
+  const rec = OBJECTS_TXT_113C[door.classId]
+  if (!rec || rec.isDoor === 0) return false
+  if (rec.orientation === 1) {
+    return (other.y > door.y && door.y > playerY) || (other.y < door.y && door.y < playerY)
+  }
+  return (other.x > door.x && door.x > playerX) || (other.x < door.x && door.x < playerX)
+}
 
 export const TARGET_PET_SKILL_IDS = new Set<number>(TARGET_PET_SKILL_IDS_113C)
 export const TARGET_ALLY_SKILL_IDS = new Set<number>(TARGET_ALLY_SKILL_IDS_113C)
@@ -433,8 +462,13 @@ export class CommandMapper {
   /** 1.13c D2Client pPlayerData+0x150..+0x15c (`0x6facaf0c` -> `0x6fab2d50`): deferred warp (type 5) 0x13 interaction. */
   private pendingWarpInteractId: number | null = null
   private lastDeferredRechaseAtMs = -Infinity
-  /** 1.13c D2Client `[0x6fbc9828]` (`0x6facaed0..0x6facaedc` / `0x6fadb11f`): 500ms warp click cooldown timestamp. */
+  /** 1.13c D2Client `[0x6fbc9828]` (`0x6facaed0..0x6facaedc` / `0x6fadb11f` / `0x6fb01470`): 500ms warp cooldown/hover debounce. */
   private nextWarpClickAllowedMs = -Infinity
+  /** 1.13c D2Client `[0x6fbd347c]` (`0x6fb01f13..0x6fb01f28`): last observed player room key for warp hover debounce. */
+  private lastHoverRoomKey = ''
+  /** 1.13c D2Client `[0x6fbd3480]` (`0x6fb01470`): armed on room/area transition; suppresses warp hover for 500ms (`0x1f4`). */
+  private warpHoverDebounceArmed = false
+  private warpHoverDebounceUntilMs = -Infinity
   /** 1.13c D2Client `unit[+0xD4]` (`0x6fadadbc..0x6fadadda`): per-monster 200ms (`0xC8`) `C2S 0x13` (`Interact`) throttle. */
   private readonly lastMonsterInteractAtMsByUnitId = new Map<number, number>()
   private lastMeleeChaseTargetPos: { unitType: number | string; id: number; x: number; y: number } | null =
@@ -1523,35 +1557,69 @@ export class CommandMapper {
   }
 
   /**
-   * Find the nearest valid corpse for a corpse-targeting skill (`TARGET_CORPSE_SKILL_IDS_113C`,
-   * e.g. Raise Skeleton #70, Raise Skeletal Mage #80, Revive #95, Corpse Explosion #74, etc.)
-   * within `radiusSubtiles` of `(subtileX, subtileY)`.
-   * Allows casting skeleton/revive/corpse skills when the cursor is near a corpse or when a higher-priority
-   * unit (such as a dropped ground item or live monster) overlaps the corpse under the cursor (Issue #1010).
+   * Find the nearest valid corpse for a `Skills.txt SearchEnemyNear=1, TargetCorpse=1` skill
+   * (`#70, #74, #80, #83, #95, #131, #142, #150`) within `radiusSubtiles` (`9` per `D2Client 0x6FB0179F..0x6FB017C2`),
+   * using `D2Common.#10080` (`0x6FDCF5E0`) octagonal distance `trunc((2*max + min) / 2) < radius + 1`.
+   * Re-centers search coordinates onto a hovered non-matching unit per `0x6FB016AC..0x6FB0170C`.
    */
   findNearestValidCorpseForSkill(
     subtileX: number,
     subtileY: number,
     skillId: number,
     world: ClientWorld = this.world,
-    radiusSubtiles = 10,
+    radiusSubtiles = 9,
+    hoveredUnit?: ClientUnit | null,
   ): ClientUnit | null {
     if (!TARGET_CORPSE_SKILL_IDS_113C.has(skillId)) return null
-    const maxDistSq = radiusSubtiles * radiusSubtiles
+    const cx = hoveredUnit ? hoveredUnit.x : subtileX
+    const cy = hoveredUnit ? hoveredUnit.y : subtileY
+    const maxOctDist = radiusSubtiles + 1
     let bestCorpse: ClientUnit | null = null
-    let bestDistSq = maxDistSq
+    let bestOctDist = maxOctDist
     for (const unit of world.getUnitsByType(1)) {
       if (unit.hidden || unit.clientNoDraw || unit.states?.has(0x8f)) continue
       if (!this.isValidSkillTargetUnit(unit, skillId, world)) continue
-      const dx = unit.x - subtileX
-      const dy = unit.y - subtileY
-      const dSq = dx * dx + dy * dy
-      if (dSq <= bestDistSq && (bestCorpse === null || dSq < bestDistSq)) {
-        bestDistSq = dSq
+      const ax = Math.abs(unit.x - cx)
+      const ay = Math.abs(unit.y - cy)
+      const octDist = Math.trunc((2 * Math.max(ax, ay) + Math.min(ax, ay)) / 2)
+      if (octDist < bestOctDist) {
+        bestOctDist = octDist
         bestCorpse = unit
       }
     }
     return bestCorpse
+  }
+
+  /**
+   * `D2Client.dll 0x6FB01741..0x6FB01766` (Iron Golem `#90`, `SearchEnemyNear=1`, `TargetItem=1`):
+   * Searches nearby metallic ground `UNIT_ITEM`s (`D2Common.#11064` / `isMetalItemCode113c`) within octagonal
+   * radius `9` subtiles (`D2Common.#10080`, re-centered on any hovered non-matching unit per `0x6FB016AC..0x6FB0170C`).
+   */
+  findNearestValidMetalItemForIronGolem(
+    subtileX: number,
+    subtileY: number,
+    world: ClientWorld = this.world,
+    radiusSubtiles = 9,
+    hoveredUnit?: ClientUnit | null,
+  ): ClientUnit | null {
+    if (typeof world.getUnitsByType !== 'function') return null
+    const cx = hoveredUnit ? hoveredUnit.x : subtileX
+    const cy = hoveredUnit ? hoveredUnit.y : subtileY
+    const maxOctDist = radiusSubtiles + 1
+    let bestItem: ClientUnit | null = null
+    let bestOctDist = maxOctDist
+    for (const unit of world.getUnitsByType(4)) {
+      if (unit.hidden || unit.clientNoDraw) continue
+      if (!this.isValidSkillTargetUnit(unit, 90, world)) continue
+      const ax = Math.abs(unit.x - cx)
+      const ay = Math.abs(unit.y - cy)
+      const octDist = Math.trunc((2 * Math.max(ax, ay) + Math.min(ax, ay)) / 2)
+      if (octDist < bestOctDist) {
+        bestOctDist = octDist
+        bestItem = unit
+      }
+    }
+    return bestItem
   }
 
   /**
@@ -1588,29 +1656,34 @@ export class CommandMapper {
   }
 
   /**
-   * Find the nearest valid living hostile monster for `TargetableOnly=1` monster-targeted skills
-   * (e.g. Fist of the Heavens #121, Issue #1281) within `radiusSubtiles` of `(subtileX, subtileY)`.
+   * `D2Client.dll 0x6FB01650` (`SearchEnemyNear=1` living-target branch, `nFindFlags=0x2003`, radius `9`):
+   * Finds the nearest valid living hostile monster for ALL `SearchEnemyNear=1` living-target skills
+   * (`#86 Attract`, `#88 Bone Prison`, `#121 Fist of the Heavens`, `#137 Taunt`, `#253 Psychic Hammer`,
+   * `#275 Dragon Flight`) within `radiusSubtiles` (`9`), re-centering onto a hovered non-matching unit.
    */
   findNearestMonsterForTargetableOnlySkill(
     subtileX: number,
     subtileY: number,
     skillId: number,
     world: ClientWorld = this.world,
-    radiusSubtiles = 4,
+    radiusSubtiles = 9,
+    hoveredUnit?: ClientUnit | null,
   ): ClientUnit | null {
-    if (skillId !== 121) return null
+    if (!SEARCH_ENEMY_NEAR_LIVING_SKILL_IDS_113C.has(skillId)) return null
     if (typeof world.getUnitsByType !== 'function') return null
-    const maxDistSq = radiusSubtiles * radiusSubtiles
+    const cx = hoveredUnit ? hoveredUnit.x : subtileX
+    const cy = hoveredUnit ? hoveredUnit.y : subtileY
+    const maxOctDist = radiusSubtiles + 1
     let bestMon: ClientUnit | null = null
-    let bestDistSq = maxDistSq
+    let bestOctDist = maxOctDist
     for (const unit of world.getUnitsByType(1)) {
       if (unit.hidden || unit.clientNoDraw || unit.states?.has(0x8f)) continue
       if (!this.isValidSkillTargetUnit(unit, skillId, world)) continue
-      const dx = unit.x - subtileX
-      const dy = unit.y - subtileY
-      const dSq = dx * dx + dy * dy
-      if (dSq <= bestDistSq && (bestMon === null || dSq < bestDistSq)) {
-        bestDistSq = dSq
+      const ax = Math.abs(unit.x - cx)
+      const ay = Math.abs(unit.y - cy)
+      const octDist = Math.trunc((2 * Math.max(ax, ay) + Math.min(ax, ay)) / 2)
+      if (octDist < bestOctDist) {
+        bestOctDist = octDist
         bestMon = unit
       }
     }
@@ -1679,18 +1752,29 @@ export class CommandMapper {
       TARGET_CORPSE_SKILL_IDS_113C.has(skillId) &&
       !(ev.hoveredUnit && this.isValidSkillTargetUnit(ev.hoveredUnit, skillId, activeWorld)) &&
       (isRight || isShift)
-        ? this.findNearestValidCorpseForSkill(ev.worldX, ev.worldY, skillId, activeWorld)
+        ? this.findNearestValidCorpseForSkill(ev.worldX, ev.worldY, skillId, activeWorld, 9, ev.hoveredUnit)
         : canCastSkillHere &&
-            skillId === 121 &&
-            !(ev.hoveredUnit && this.isValidSkillTargetUnit(ev.hoveredUnit, skillId, activeWorld)) &&
+            skillId === 90 &&
+            !(
+              ev.hoveredUnit &&
+              ev.hoveredUnit.unitType === 'item' &&
+              this.isValidSkillTargetUnit(ev.hoveredUnit, skillId, activeWorld)
+            ) &&
             (isRight || isShift)
-          ? (this.findNearestMonsterForTargetableOnlySkill(
-              ev.worldX,
-              ev.worldY,
-              skillId,
-              activeWorld,
-            ) ?? ev.hoveredUnit)
-          : ev.hoveredUnit
+          ? this.findNearestValidMetalItemForIronGolem(ev.worldX, ev.worldY, activeWorld, 9, ev.hoveredUnit)
+          : canCastSkillHere &&
+              SEARCH_ENEMY_NEAR_LIVING_SKILL_IDS_113C.has(skillId) &&
+              !(ev.hoveredUnit && this.isValidSkillTargetUnit(ev.hoveredUnit, skillId, activeWorld)) &&
+              (isRight || isShift)
+            ? (this.findNearestMonsterForTargetableOnlySkill(
+                ev.worldX,
+                ev.worldY,
+                skillId,
+                activeWorld,
+                9,
+                ev.hoveredUnit,
+              ) ?? ev.hoveredUnit)
+            : ev.hoveredUnit
     const validTarget = canCastSkillHere && this.isValidSkillTargetUnit(hoveredUnit, skillId, activeWorld)
 
     if (isRight) {
@@ -2097,15 +2181,23 @@ export class CommandMapper {
     this.setHoveredUnit(target.hoveredUnit)
   }
 
+  /** Arm the 500ms (`0x1F4`) warp-tile hover debounce after a room/area transition (`D2Client 0x6FB01F1B -> 0x6FB01470`). */
+  notifyRoomChanged(nowMs = Date.now()): void {
+    this.warpHoverDebounceArmed = true
+    this.warpHoverDebounceUntilMs = nowMs + 500
+  }
+
   /**
    * Test if unit's screen-space bounding box contains `(screenX, screenY)`.
    * Follows 1.13c `D2Client.dll` `0x6fb01e80` (`HoverUpdate`):
-   * - Skips monsters with state `0x8F` (`143`).
-   * - Applies type priority (`0x6fba2190`), breaking ties by smallest squared distance to the **local player**
-   *   (`0x6fb010b0`), with sticky current selection when the previously hovered unit still passes hit-test
-   *   at the top priority tier.
+   * - Sticky selection (`0x6fb01ec0..0x6fb01eef`) keeps ANY previously hovered unit still passing hit-test
+   *   (dropping `UNIT_ITEM` when `/nopickup` or Alt is active).
+   * - 500ms (`0x1F4`) warp-tile hover debounce after room/area change (`0x6fb01f13..0x6fb01f28` -> `0x6fb01470`).
+   * - Closed-door occlusion priority (`0x6fb020c4..0x6fb0210b` -> `0x6fb01230`/`0x6fb012e0`): a closed door
+   *   strictly separating player and a non-object target beats units behind it.
+   * - Base priority (`0x6fba2190`), breaking ties by smallest squared distance to the **local player** (`0x6fb010b0`).
    */
-  findUnitAtScreenPoint(screenX: number, screenY: number): ClientUnit | null {
+  findUnitAtScreenPoint(screenX: number, screenY: number, nowMs = Date.now()): ClientUnit | null {
     const panelShiftX = this.syncCameraState()
     const localPlayerId = this.world.selfId
     const predSnap = this.predictor?.getSnapshot()
@@ -2113,6 +2205,23 @@ export class CommandMapper {
       predSnap && (predSnap.x !== 0 || predSnap.y !== 0) ? predSnap.x : this.world.self.x
     const selfY =
       predSnap && (predSnap.x !== 0 || predSnap.y !== 0) ? predSnap.y : this.world.self.y
+
+    // 1.13c D2Client 0x6FB01F13..0x6FB01F28: detect room/area change and arm 500ms warp-tile hover debounce.
+    const revealedRoomKey =
+      typeof this.world.resolveRoomKeyAt === 'function'
+        ? this.world.resolveRoomKeyAt(selfX, selfY)
+        : null
+    const activeRoomTag = revealedRoomKey
+      ? `area:${this.world.areaId}:r:${revealedRoomKey}`
+      : `area:${this.world.areaId}`
+    if (this.lastHoverRoomKey !== '' && activeRoomTag !== this.lastHoverRoomKey) {
+      this.warpHoverDebounceArmed = true
+      this.warpHoverDebounceUntilMs = nowMs + 500
+    }
+    this.lastHoverRoomKey = activeRoomTag
+    if (this.warpHoverDebounceArmed && nowMs >= this.warpHoverDebounceUntilMs) {
+      this.warpHoverDebounceArmed = false
+    }
     const leftSkill = this.hudModel ? this.hudModel.leftSkillId : this.hudManager.hotkeys.leftSkillId
     const rightSkill = this.hudModel ? this.hudModel.rightSkillId : this.hudManager.hotkeys.rightSkillId
     const equippedSkills = [
@@ -2254,15 +2363,16 @@ export class CommandMapper {
       )
     }
 
-    // 1. Sticky current selection (`0x6fb01ec0..0x6fb01eef`): if currently hovered unit still passes hit-test
-    // and is not superseded by Alt-item mode, keep it when its priority is >= 0.
+    // 1. Sticky current selection (`0x6fb01ec0..0x6fb01eef`): retain ANY previously hovered unit that still
+    // passes HitTest(u, x, y, 1) and selectable checks (incl. objects -6, items -4, corpses -8), dropping
+    // UNIT_ITEM when /nopickup (`0x6fbcc2f0`) or Alt-label mode is active and skipping debounced warps.
     if (
       this.hoveredUnit &&
+      !(this.hoveredUnit.unitType === 'tile' && this.warpHoverDebounceArmed && nowMs < this.warpHoverDebounceUntilMs) &&
       (!this.altHeld || this.hoveredUnit.unitType === 'item') &&
       this.world.getUnit(this.hoveredUnit.unitType, this.hoveredUnit.id) === this.hoveredUnit &&
       isSelectableCandidate(this.hoveredUnit) &&
-      testUnit(this.hoveredUnit) &&
-      this.computeHoverPriority113c(this.hoveredUnit) >= 0
+      testUnit(this.hoveredUnit)
     ) {
       return this.hoveredUnit
     }
@@ -2273,12 +2383,35 @@ export class CommandMapper {
 
     for (const unitType of [1, 0, 5, 4, 2] as const) {
       for (const unit of this.world.getUnitsByType(unitType)) {
+        if (unitType === 5 && this.warpHoverDebounceArmed && nowMs < this.warpHoverDebounceUntilMs) {
+          continue
+        }
         if (!isSelectableCandidate(unit)) continue
         if (!testUnit(unit)) continue
         const score = this.computeHoverPriority113c(unit)
         const playerDistSq = (unit.x - selfX) ** 2 + (unit.y - selfY) ** 2
+        if (bestUnit === null) {
+          bestUnit = unit
+          bestScore = score
+          bestPlayerDistSq = playerDistSq
+          continue
+        }
+        // D2Client.dll 0x6FB020C4..0x6FB0210B (`0x6FB01230`/`0x6FB012E0`): a closed door (`IsDoor != 0`,
+        // `mode === 0`) strictly separating the local player and a non-object unit takes hover precedence
+        // over that occluded unit behind the door.
+        if (unit.unitType !== 'object' && bestUnit.unitType === 'object') {
+          if (isClosedDoorSeparatingPlayerAndUnit113c(bestUnit, unit, selfX, selfY)) {
+            continue
+          }
+        } else if (unit.unitType === 'object' && bestUnit.unitType !== 'object') {
+          if (isClosedDoorSeparatingPlayerAndUnit113c(unit, bestUnit, selfX, selfY)) {
+            bestUnit = unit
+            bestScore = score
+            bestPlayerDistSq = playerDistSq
+            continue
+          }
+        }
         if (
-          bestUnit === null ||
           score > bestScore ||
           (score === bestScore && playerDistSq < bestPlayerDistSq)
         ) {
@@ -2944,8 +3077,17 @@ export class CommandMapper {
         let holdUnit = this.selectionLocked
           ? this.resolveLockedHoldTarget113c(rightSkillId)
           : this.hoveredUnit
-        if (!holdUnit && TARGET_CORPSE_SKILL_IDS_113C.has(rightSkillId)) {
-          holdUnit = this.findNearestValidCorpseForSkill(liveSubtile.x, liveSubtile.y, rightSkillId)
+        const hasValidHoldTarget =
+          holdUnit !== null &&
+          (rightSkillId === 90
+            ? holdUnit.unitType === 'item' && this.isValidSkillTargetUnit(holdUnit, 90)
+            : this.isValidSkillTargetUnit(holdUnit, rightSkillId))
+        if (!hasValidHoldTarget && TARGET_CORPSE_SKILL_IDS_113C.has(rightSkillId)) {
+          holdUnit = this.findNearestValidCorpseForSkill(liveSubtile.x, liveSubtile.y, rightSkillId, this.world, 9, holdUnit)
+        } else if (!hasValidHoldTarget && rightSkillId === 90) {
+          holdUnit = this.findNearestValidMetalItemForIronGolem(liveSubtile.x, liveSubtile.y, this.world, 9, holdUnit)
+        } else if (!hasValidHoldTarget && SEARCH_ENEMY_NEAR_LIVING_SKILL_IDS_113C.has(rightSkillId)) {
+          holdUnit = this.findNearestMonsterForTargetableOnlySkill(liveSubtile.x, liveSubtile.y, rightSkillId, this.world, 9, holdUnit)
         }
         const gate = clickGate113c({
           phase: 'hold',
@@ -3114,20 +3256,30 @@ export class CommandMapper {
       const resolvedRightUnit =
         TARGET_CORPSE_SKILL_IDS_113C.has(rightSkillId) &&
         !(target.hoveredUnit && this.isValidSkillTargetUnit(target.hoveredUnit, rightSkillId))
-          ? this.findNearestValidCorpseForSkill(target.subtileX, target.subtileY, rightSkillId)
-          : rightSkillId === 121 &&
-              !(target.hoveredUnit && this.isValidSkillTargetUnit(target.hoveredUnit, rightSkillId))
-            ? (this.findNearestMonsterForTargetableOnlySkill(
-                target.subtileX,
-                target.subtileY,
-                rightSkillId,
-              ) ?? target.hoveredUnit)
-            : !this.shiftHeld &&
-                typeof this.world.isSelfMeleeSkill === 'function' &&
-                this.world.isSelfMeleeSkill(rightSkillId) &&
+          ? this.findNearestValidCorpseForSkill(target.subtileX, target.subtileY, rightSkillId, this.world, 9, target.hoveredUnit)
+          : rightSkillId === 90 &&
+              !(
+                target.hoveredUnit &&
+                target.hoveredUnit.unitType === 'item' &&
+                this.isValidSkillTargetUnit(target.hoveredUnit, rightSkillId)
+              )
+            ? this.findNearestValidMetalItemForIronGolem(target.subtileX, target.subtileY, this.world, 9, target.hoveredUnit)
+            : SEARCH_ENEMY_NEAR_LIVING_SKILL_IDS_113C.has(rightSkillId) &&
                 !(target.hoveredUnit && this.isValidSkillTargetUnit(target.hoveredUnit, rightSkillId))
-              ? this.findNearestValidMeleeTarget(target.subtileX, target.subtileY, rightSkillId)
-            : target.hoveredUnit
+              ? (this.findNearestMonsterForTargetableOnlySkill(
+                  target.subtileX,
+                  target.subtileY,
+                  rightSkillId,
+                  this.world,
+                  9,
+                  target.hoveredUnit,
+                ) ?? target.hoveredUnit)
+              : !this.shiftHeld &&
+                  typeof this.world.isSelfMeleeSkill === 'function' &&
+                  this.world.isSelfMeleeSkill(rightSkillId) &&
+                  !(target.hoveredUnit && this.isValidSkillTargetUnit(target.hoveredUnit, rightSkillId))
+                ? this.findNearestValidMeleeTarget(target.subtileX, target.subtileY, rightSkillId)
+              : target.hoveredUnit
       const isRightItemOrObject =
         resolvedRightUnit !== null &&
         (resolvedRightUnit.unitType === 'object' || resolvedRightUnit.unitType === 'item')
@@ -3506,16 +3658,16 @@ export class CommandMapper {
     const selfY =
       predSnap && (predSnap.x !== 0 || predSnap.y !== 0) ? predSnap.y : this.world.self.y
 
-    // 1.13c D2Client ProcessClick 0x6FACB844..0x6FACB8BE: plain left-click (!this.shiftHeld) on
-    // empty ground walks unconditionally; only Shift+left-click snaps Fist of the Heavens (#121).
+    // 1.13c D2Client ProcessClick 0x6FACB844..0x6FACB8BE + 0x6FB01650: plain left-click (!this.shiftHeld) on
+    // empty ground walks unconditionally; Shift+left-click snaps SearchEnemyNear=1 living-target skills (radius 9).
     if (
       this.shiftHeld &&
       canCastLeftSkillHere &&
-      leftSkillId === 121 &&
+      SEARCH_ENEMY_NEAR_LIVING_SKILL_IDS_113C.has(leftSkillId) &&
       !(hoveredUnit !== null && this.isValidSkillTargetUnit(hoveredUnit, leftSkillId, this.world))
     ) {
       hoveredUnit =
-        this.findNearestMonsterForTargetableOnlySkill(subtileX, subtileY, leftSkillId, this.world) ??
+        this.findNearestMonsterForTargetableOnlySkill(subtileX, subtileY, leftSkillId, this.world, 9, hoveredUnit) ??
         hoveredUnit
     }
 
@@ -4059,20 +4211,21 @@ export class CommandMapper {
       TARGET_CORPSE_SKILL_IDS_113C.has(rightSkillId) &&
       !(hoveredUnit !== null && this.isValidSkillTargetUnit(hoveredUnit, rightSkillId, this.world))
     ) {
-      hoveredUnit = this.findNearestValidCorpseForSkill(subtileX, subtileY, rightSkillId, this.world)
+      hoveredUnit = this.findNearestValidCorpseForSkill(subtileX, subtileY, rightSkillId, this.world, 9, hoveredUnit)
       if (!hoveredUnit) {
         return null
       }
     }
     if (
-      rightSkillId === 121 &&
+      SEARCH_ENEMY_NEAR_LIVING_SKILL_IDS_113C.has(rightSkillId) &&
       !(hoveredUnit !== null && this.isValidSkillTargetUnit(hoveredUnit, rightSkillId, this.world))
     ) {
       hoveredUnit =
-        this.findNearestMonsterForTargetableOnlySkill(subtileX, subtileY, rightSkillId, this.world) ??
+        this.findNearestMonsterForTargetableOnlySkill(subtileX, subtileY, rightSkillId, this.world, 9, hoveredUnit) ??
         hoveredUnit
     }
-    // 1.13c Iron Golem (#90, TargetItem=1, cltstfunc=19) requires a valid metallic ground item target.
+    // 1.13c Iron Golem (#90, SearchEnemyNear=1, TargetItem=1, 0x6FB01741..0x6FB01766):
+    // search nearby metallic ground items within radius 9 before failing.
     if (
       rightSkillId === 90 &&
       !(
@@ -4081,7 +4234,10 @@ export class CommandMapper {
         this.isValidSkillTargetUnit(hoveredUnit, rightSkillId, this.world)
       )
     ) {
-      return null
+      hoveredUnit = this.findNearestValidMetalItemForIronGolem(subtileX, subtileY, this.world, 9, hoveredUnit)
+      if (!hoveredUnit) {
+        return null
+      }
     }
     if (this.isPlayerBusyCasting(nowMs, rightSkillId) || this.world.isSkillOnCooldown?.(rightSkillId, nowMs)) {
       return null
@@ -4437,12 +4593,30 @@ export class CommandMapper {
         event.preventDefault?.()
         return true
       }
+      // D2Client.dll 0x6FAEC880 -> 0x6FB6E350(0, 1): close every open UI whose table entry at
+      // 0x6FB809D8[0..0x25] is 1 — including UI[0x03] skill speedbar, UI[0x1F] belt popup,
+      // UI[0x21] help overlay, and modal/confirm/cursor-identify states — and open GameMenu ONLY if zero UIs were closed.
+      const hasModalOrIdentifyOpen =
+        (this.hudManager.worldPanels as any)?.npcConfirmDialog != null ||
+        (this.hudManager.worldPanels as any)?.npcTransactionErrorModal != null ||
+        Boolean((this.hudManager.worldPanels as any)?.replaceMercConfirmOpen) ||
+        Boolean(this.hudManager.inventory?.isIdentifyMode?.()) ||
+        (this.hudManager as any)?.pendingIdentifyScrollId != null ||
+        (this.hudManager as any)?.cursorTargetMode === 6 ||
+        Boolean(this.hudManager.hirelingTutorialPopupVisible113c)
       if (
         this.hudManager.leftPanel !== 'none' ||
         this.hudManager.rightPanel !== 'none' ||
+        this.hudManager.hotkeys.openPopup !== null ||
+        this.hudManager.belt.lockedOpen ||
+        this.hudManager.helpOverlayOpen ||
         worldPanelOpen ||
-        isNpcMenuOrSpeechOpen
+        isNpcMenuOrSpeechOpen ||
+        hasModalOrIdentifyOpen
       ) {
+        if (this.hudManager.hirelingTutorialPopupVisible113c) {
+          this.hudManager.dismissHirelingTutorialPopup113c?.()
+        }
         const npcId =
           (this.hudManager.worldPanels as any)?.npcMenu?.npcUnitId ??
           (this.hudManager.worldPanels as any)?.npcMenu?.npcId ??
@@ -4489,7 +4663,7 @@ export class CommandMapper {
         event.preventDefault?.()
         return true
       }
-      this.hudManager.toggleEscapeMenu()
+      this.hudManager.toggleEscapeMenu({ nowMs })
       event.preventDefault?.()
       return true
     }
@@ -4634,18 +4808,51 @@ export class CommandMapper {
       return true
     }
 
-    // Space: close open panels (`0x6faee250`) and re-center automap (`0x6faed260` action 0x3D)
+    // ClearScreen (`D2Client.dll 0x6FAF3870`, command 38 = Space):
+    // Phase 1: CloseCancelableUI(bCloseAutomap=0, bSetUiArg=1); if any panel closed, return immediately
+    // WITHOUT touching automap pan or visibility (`0x6faf3888: jne 0x6faf3910`).
+    // Phase 2 (only when no other panel was open): re-center automap if AutoMapCenter (`0x6fba16b4`) != 0,
+    // then CloseCancelableUI(bCloseAutomap=1, bSetUiArg=0) closing Automap (`UI 0x0A`).
     if (matchesKeyBinding(kb, 'clearScreen', event)) {
       event.preventDefault?.()
-      if (this.hudModel) {
-        this.hudModel.closeActiveNpcPanel()
-      } else {
-        this.hudManager.closeAllPanels?.()
+      // D2Client.dll 0x6FB4FD70..0x6FB4FD82: swallow ClearScreen while item-accept is in state 3.
+      if ((this.hudManager.worldPanels as { itemAcceptWaiting?: boolean } | undefined)?.itemAcceptWaiting) {
+        return true
       }
-      if (this.onAutomapCenter) {
-        this.onAutomapCenter()
-      } else if (this.automapView && typeof (this.automapView as any).resetManualPan === 'function') {
-        ;(this.automapView as any).resetManualPan()
+      const closed = this.hudModel
+        ? this.hudModel.closeAllPanels({ closeAutomap: false, setUiArg: true })
+        : Boolean(this.hudManager.closeAllPanels?.({ closeAutomap: false, setUiArg: true }))
+      if (closed) {
+        return true
+      }
+      const hudCbs = (
+        this.hudManager as unknown as {
+          callbacks?: { onClearScreenAutomapCenter?: () => void }
+        } | null
+      )?.callbacks
+      if (typeof hudCbs?.onClearScreenAutomapCenter === 'function') {
+        hudCbs.onClearScreenAutomapCenter()
+      } else {
+        const autoCenterEnabled =
+          this.hudManager.worldPanels?.getEscapeMenuSettings?.().automapCenter ??
+          this.hudManager.worldPanels?.escapeMenuFallbackSettings?.automapCenter ??
+          true
+        if (autoCenterEnabled) {
+          if (this.onAutomapCenter) {
+            this.onAutomapCenter()
+          } else if (
+            this.automapView &&
+            typeof (this.automapView as any).resetManualPan === 'function'
+          ) {
+            ;(this.automapView as any).resetManualPan()
+          }
+        }
+      }
+      if (this.hudModel) {
+        this.hudModel.closeAutomap()
+      } else {
+        ;(this.automapView as any)?.requestClose?.()
+        this.hudManager.closeAllPanels?.({ closeAutomap: true, setUiArg: false })
       }
       return true
     }
@@ -6031,8 +6238,17 @@ export class CommandMapper {
       let holdUnit = this.selectionLocked
         ? this.resolveLockedHoldTarget113c(rightSkillId)
         : this.resolvePointerTarget(this.lastPointerX, this.lastPointerY).hoveredUnit
-      if (!holdUnit && TARGET_CORPSE_SKILL_IDS_113C.has(rightSkillId)) {
-        holdUnit = this.findNearestValidCorpseForSkill(liveSubtile.x, liveSubtile.y, rightSkillId)
+      const hasValidHoldTarget =
+        holdUnit !== null &&
+        (rightSkillId === 90
+          ? holdUnit.unitType === 'item' && this.isValidSkillTargetUnit(holdUnit, 90)
+          : this.isValidSkillTargetUnit(holdUnit, rightSkillId))
+      if (!hasValidHoldTarget && TARGET_CORPSE_SKILL_IDS_113C.has(rightSkillId)) {
+        holdUnit = this.findNearestValidCorpseForSkill(liveSubtile.x, liveSubtile.y, rightSkillId, this.world, 9, holdUnit)
+      } else if (!hasValidHoldTarget && rightSkillId === 90) {
+        holdUnit = this.findNearestValidMetalItemForIronGolem(liveSubtile.x, liveSubtile.y, this.world, 9, holdUnit)
+      } else if (!hasValidHoldTarget && SEARCH_ENEMY_NEAR_LIVING_SKILL_IDS_113C.has(rightSkillId)) {
+        holdUnit = this.findNearestMonsterForTargetableOnlySkill(liveSubtile.x, liveSubtile.y, rightSkillId, this.world, 9, holdUnit)
       }
       const gate = clickGate113c({
         phase: 'hold',

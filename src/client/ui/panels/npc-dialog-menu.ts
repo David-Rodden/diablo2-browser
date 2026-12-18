@@ -1,5 +1,6 @@
 import type { WorldPanelsHud } from '../world-panels.ts'
 import { D2FontRenderer, type D2FontName } from '../font.ts'
+import { containsCjkChars113c, wordWrap113c } from '../../../common/ui/d2lang-text-113c.ts'
 import { lookupTbl, requireTbl, type TblLang } from '../../i18n/lang.ts'
 import { type TownNpcServiceDescriptor, TOWN_NPC_DESCRIPTORS, NPC_CANONICAL_GOSSIP_KEYS, getTownNpcDescriptorByName, getLocalizedNpcName, getLocalizedNpcGreetings, getLocalizedNpcGossip, resolveNpcDialogueTblText, parseNpcSpeechScrollRate113c, npcSpeechScrollPixels113c, NPC_SPEECH_LINE_HEIGHT_113C } from '../../../common/units/npc-table.ts'
 import { CANONICAL_NPC_MSG_ID_TO_TBL_KEY, isNpcIntroMessageId, resolveQuestTitleKeyForMsgId } from '../../../common/data/canonical-npc-dialog-table.ts'
@@ -730,22 +731,26 @@ export function drawStoneBoxFrame(
   drawPiece(9, right - 12, bottom + 1)
 }
 /**
- * Wraps multi-paragraph speech text for NpcTextBox rendering without line truncation.
+ * Wraps multi-paragraph speech text for NpcTextBox rendering (`D2Win!#10059` `0x6F8F2410` + `D2Lang!#10027` `0x6FC08630`).
  */
 export function wrapSpeechText(
-  font: Pick<D2FontRenderer, 'measureText'> | null | undefined,
+  font: (Pick<D2FontRenderer, 'measureText'> & Partial<Pick<D2FontRenderer, 'measureTextPartial113c'>>) | null | undefined,
   text: string,
   maxW: number,
   fontName: D2FontName = 'fontformal12',
 ): string[] {
   const trimmedText = text.replace(/(?:\r?\n)+$/, '')
-  const cleanedText = /\p{Script=Han}/u.test(trimmedText) ? trimmedText : trimmedText.replace(/([^\r\n])\r?\n(?=[^\r\n])/g, '$1 ')
+  const isCjk = /\p{Script=Han}/u.test(trimmedText) || containsCjkChars113c(trimmedText)
+  const cleanedText = isCjk ? trimmedText : trimmedText.replace(/([^\r\n])\r?\n(?=[^\r\n])/g, '$1 ')
   const paragraphs = cleanedText.split(/\r?\n/)
   const allLines: string[] = []
 
-  const measure = (str: string): number => {
-    if (!font) return str.length * (fontName === 'fontformal12' ? 7 : 6)
-    return font.measureText(str, fontName)
+  const measurePartial = (str: string, maxChars: number): number => {
+    if (!font) return Math.min(str.length, maxChars) * (fontName === 'fontformal12' ? 7 : 6)
+    if (typeof font.measureTextPartial113c === 'function') {
+      return font.measureTextPartial113c(str, maxChars, fontName)
+    }
+    return font.measureText(str.slice(0, maxChars), fontName)
   }
 
   for (const p of paragraphs) {
@@ -753,29 +758,8 @@ export function wrapSpeechText(
       allLines.push('')
       continue
     }
-    const rawTokens = p.match(/\s*[\x21-\xff]+|\s*[^\s\x21-\xff]/g) ?? []
-    let line = ''
-    for (const rawToken of rawTokens) {
-      const trimmed = rawToken.trimStart()
-      const candidate = line ? `${line}${rawToken.startsWith(' ') ? ' ' : ''}${trimmed}` : trimmed
-      if (line && measure(candidate) > maxW) {
-        allLines.push(line)
-        line = trimmed
-      } else {
-        line = candidate
-      }
-      while (line && measure(line) > maxW && line.length > 1) {
-        let splitIdx = 1
-        while (splitIdx < line.length && measure(line.slice(0, splitIdx + 1)) <= maxW) {
-          splitIdx++
-        }
-        allLines.push(line.slice(0, splitIdx))
-        line = line.slice(splitIdx)
-      }
-    }
-    if (line) {
-      allLines.push(line)
-    }
+    const wrapped = wordWrap113c(p, maxW, measurePartial, isCjk ? 'CHI' : 'ENG')
+    for (const ln of wrapped) allLines.push(ln)
   }
   return allLines
 }
@@ -1787,6 +1771,13 @@ export function drawNpcMenuImpl(
     'boxPiecesImg',
   )
   if (this.npcMenu?.talking || (!this.npcMenu && this._npcSpeech !== null)) {
+    // D2Client.dll 0x6FB14250 (`ApplyNpcSpeechOption`) & 0x6FB2BBF3..0x6FB2BE28 (`[0x6fbc3ab6]`):
+    // When `npcSpeech === 'audioOnly'`, suppress the NPC dialog text scroll box while audio plays.
+    const npcSpeechMode =
+      this.getEscapeMenuSettings?.().npcSpeech ?? this.escapeMenuFallbackSettings.npcSpeech
+    if (npcSpeechMode === 'audioOnly' && this._npcSpeech?.standaloneMode === undefined) {
+      return
+    }
     const talkHeaderName = this.npcMenu
       ? this.npcMenu.descriptor
         ? getLocalizedNpcName(this.npcMenu.descriptor, this.lang)
@@ -1864,10 +1855,25 @@ export function drawNpcMenuImpl(
       const lineTop = textY + i * lineH - scrollY
       // Only draw lines whose glyphs fit inside the inner box without being sliced at top/bottom borders
       if (lineTop >= textY - 3 && lineTop + lineH <= textY + textH + 2) {
-        font.drawText(ctx, wrappedLines[i]!, textX, lineTop + baselineOffset, {
-          font: 'fontformal11',
-          color: 'white',
-        })
+        if (typeof font.drawClippedText113c === 'function') {
+          font.drawClippedText113c(
+            ctx,
+            wrappedLines[i]!,
+            textX,
+            lineTop + baselineOffset,
+            { x: textX, y: textY, w: textW, h: textH },
+            {
+              font: 'fontformal11',
+              color: 'white',
+              lang: this.lang,
+            },
+          )
+        } else {
+          font.drawText(ctx, wrappedLines[i]!, textX, lineTop + baselineOffset, {
+            font: 'fontformal11',
+            color: 'white',
+          })
+        }
       }
     }
     ctx.restore()

@@ -105,23 +105,26 @@ describe('Issue #1330: 1.13c DrawGrid upper-wall vs unit depth order & initial P
       units: [
         {
           id: 1,
-          kind: 'item',
+          kind: 'player',
           classId: 0,
-          code: 'gld',
+          token: 'am',
           x: 54,
           y: 146,
-          mode: 3,
+          mode: 1,
           direction: 0,
+          flags: 0x20,
         },
         {
           id: 2,
-          kind: 'item',
+          kind: 'player',
           classId: 0,
-          code: 'gld',
+          token: 'am',
+          isLocalPlayer: true,
           x: 57,
           y: 147,
-          mode: 3,
+          mode: 1,
           direction: 0,
+          flags: 0x20,
         },
       ],
     })
@@ -147,6 +150,7 @@ describe('Issue #1330: 1.13c DrawGrid upper-wall vs unit depth order & initial P
       setLighting: vi.fn(),
       setUnitLight: vi.fn(),
       setBlendMode: vi.fn(),
+      drawQuad: vi.fn(),
       draw: vi.fn((_f: unknown, x: number) => {
         if (Math.round(x) === 111) {
           draws.push('tree-wall')
@@ -187,7 +191,17 @@ describe('Issue #1330: 1.13c DrawGrid upper-wall vs unit depth order & initial P
         ensureActPalette: vi.fn(),
         getPageHandle: () => ({ texture: {}, width: 64, height: 64 }),
       },
-      itemsAtlasHandle: { texture: {}, width: 64, height: 64 },
+      characterArtByToken: new Map([
+        [
+          'am',
+          {
+            handle: { texture: {}, width: 64, height: 64, indexed: false },
+            directions: 1,
+            groups: [[{ x: 0, y: 0, width: 8, height: 8, anchorX: 0, anchorY: 0 }]],
+            clips: { nu: { group: 0, directions: 1, speed: 256, loop: true } },
+          },
+        ],
+      ]),
       source,
     } as unknown as SceneSourceRenderContext
 

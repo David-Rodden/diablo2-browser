@@ -1,4 +1,8 @@
 import { CANONICAL_113C_OVERLAYS } from '../../common/skills/missiles-data.ts'
+import {
+  isUnitDrawUnder113c,
+  setActiveActForStateColorshifts113c,
+} from '../view/unit-drawables.ts'
 import { resolveSkillSequenceFrame } from '../../common/skills/skill-anim-modes.ts'
 import {
   computeAnimFrameIndex,
@@ -89,6 +93,13 @@ import {
 import { isTownLevel } from '../../common/world/scene-population.ts'
 import { hasMonStats2Flag, MONSTATS2_FLAGINDEX } from '../../common/units/monstats2-flags.ts'
 import { getMonsterCofHitBox113c } from '../../common/units/cof-boxes-113c.ts'
+import {
+  MONSTER_MODE_TOKENS_113C,
+  PLAYER_MODE_TOKENS_113C,
+  monsterToPlayerMode113c,
+  playerToMonsterMode113c,
+  resolveMorphMonsterClassId113c,
+} from '../../common/units/unit-transform-mode-113c.ts'
 import { MONSTATS_113C_ROWS } from '../../common/units/monstats-113c-data.ts'
 import { getMonsterKindByClassId, getSuperUniqueByIndex } from '../../common/units/monsters-data.ts'
 import { MONSTER_CLASS_TO_PET_TYPE_IDX } from '../../common/units/pet-type-table.ts'
@@ -337,7 +348,7 @@ function measureFont16LabelWidthCached(
   }
   const hit = byText.get(labelText)
   if (hit !== undefined) return hit
-  const width = Math.max(40, font.measureText(labelText, 'font16') + 14)
+  const width = font.measureText(labelText, 'font16') + 8
   if (byText.size >= FONT16_LABEL_WIDTH_MAX) {
     const oldest = byText.keys().next().value
     if (oldest !== undefined) byText.delete(oldest)
@@ -430,6 +441,7 @@ export class TileAtlasGpuCache {
 
   ensureActPalette(actId: number): void {
     const normalizedAct = Math.max(1, Math.min(5, Math.floor(actId || 1)))
+    setActiveActForStateColorshifts113c(normalizedAct)
     const existing = this.paletteBytesByAct.get(normalizedAct)
     if (existing) {
       if (this.activePaletteAct !== normalizedAct) {
@@ -815,7 +827,12 @@ function resolveOnlineMonsterArt(
 /**
  * D2Client.dll 1.13c @ 0x6fb1aa30 / 0x6fb1ba90 -> D2gfx.#10011 (0x6fa8afd0, vtable +0x90) ->
  * D2Gdi 0x6f876360 -> D2CMP.#10072 (0x6fe22480):
- * Isometric perspective ground shadow tint and quad projection (`scaleY = 0.5`, `shearX = -0.5` towards top-left).
+ * Foot-pivoted isometric ground shadow projection:
+ * - `offsetY = (drawY + height) - unitWorldY` (DC6/DCC frame bottom offset relative to ground foot)
+ * - `halfOffY = Math.trunc(offsetY / 2)` (`cdq; sub eax, edx; sar eax, 1` @ `0x6fe224f8..0x6fe224fb`)
+ * - `blX = drawX + halfOffY`, `bottomY = unitWorldY + halfOffY` (`0x6fe224fd..0x6fe2250b`)
+ * - `shadowHeight = height >>> 1` (`shr esi, 1` @ `0x6fe2251a`), `shearX = -shadowHeight`.
+ * When `unitWorldY` is omitted, defaults to `offsetY = 0` (`bottomY = drawY + height`, `blX = drawX`).
  */
 export const SHADOW_TINT: readonly [number, number, number, number] = [0, 0, 0, 0.5]
 
@@ -824,6 +841,7 @@ export function computeUnitShadowQuad(
   drawY: number,
   width: number,
   height: number,
+  unitWorldY?: number,
 ): {
   readonly x0: number
   readonly y0: number
@@ -842,14 +860,16 @@ export function computeUnitShadowQuad(
   readonly brX: number
   readonly brY: number
 } {
-  const bottomY = drawY + height
-  const shadowHeight = height * 0.5
+  const offsetY = unitWorldY !== undefined ? drawY + height - unitWorldY : 0
+  const halfOffY = Math.trunc(offsetY / 2)
+  const bottomY = unitWorldY !== undefined ? unitWorldY + halfOffY : drawY + height
+  const shadowHeight = Math.max(0, Math.floor(height)) >>> 1
   const topY = bottomY - shadowHeight
   const shearX = -shadowHeight
-  const tlX = drawX + shearX
-  const trX = drawX + width + shearX
-  const blX = drawX
-  const brX = drawX + width
+  const blX = drawX + halfOffY
+  const brX = blX + width
+  const tlX = blX + shearX
+  const trX = brX + shearX
   return {
     x0: tlX,
     y0: topY,
@@ -878,12 +898,30 @@ export function drawUnitPerspectiveShadow(
   atlas?: AtlasHandle,
   overrideWidth?: number,
   overrideHeight?: number,
+  unitWorldY?: number,
+  altitude = 0,
+  trajOffsetX = 0,
+  trajOffsetY = 0,
 ): void {
   if (typeof renderer.drawQuad !== 'function') return
   const w = overrideWidth ?? frame.width
   const h = overrideHeight ?? frame.height
   if (w <= 0 || h <= 0 || (frame.width <= 1 && frame.height <= 1)) return
-  const q = computeUnitShadowQuad(drawX, drawY, w, h)
+  // D2Client.dll 0x6FB1BBE0..0x6FB1BC06: in 2D ortho mode, airborne altitude (`screenZ = -altitude`)
+  // shifts BOTH shadow X and Y by `trunc(screenZ / 2)` plus any 3D trajectory isometric offset.
+  const safeAltitude = Number.isFinite(altitude) ? altitude : 0
+  const safeTrajX = Number.isFinite(trajOffsetX) ? trajOffsetX : 0
+  const safeTrajY = Number.isFinite(trajOffsetY) ? trajOffsetY : 0
+  const halfScreenZ = safeAltitude !== 0 ? Math.trunc(-safeAltitude / 2) : 0
+  const shiftX = halfScreenZ + safeTrajX
+  const shiftY = halfScreenZ + safeTrajY
+  const q = computeUnitShadowQuad(
+    drawX + shiftX,
+    drawY + shiftY,
+    w,
+    h,
+    unitWorldY !== undefined ? unitWorldY + shiftY : undefined,
+  )
   renderer.drawQuad(frame, q.x0, q.y0, q.x1, q.y1, q.x2, q.y2, q.x3, q.y3, {
     ...(atlas !== undefined ? { atlas } : {}),
     tint: SHADOW_TINT,
@@ -913,22 +951,43 @@ function unitHasState113c(unit: SceneUnitDrawable, stateId: number): boolean {
 
 /**
  * 1.13c `D2Client.dll` unit shadow gating (`0x6FB1AA30` / `0x6FB1BA90`, #1722):
- * - Monster spawn (`0x6FAFE942..0x6FAFE95D` -> `0x6FAB13D0`) sets `unit+0xC4 |= 0x20` when
- *   `MonStats2.txt` flag 14 (`Shadow`, `MONSTATS2_FLAGINDEX.SHADOW`) is clear.
  * - `0x6FB1AA3A..0x6FB1AA5D` / `0x6FB1BAA5..0x6FB1BAC8` return without drawing when
  *   `unit+0xC4 & 0x20` is set or `D2Common.#10494(unit, 0x92)` (`STATE_INVIS = 146`) is non-zero.
+ * - `0x6FB1AA89..0x6FB1AAA7` resolves state transforms (`D2Common.#10350`) prior to gating.
+ * - `UNIT_MONSTER`: gates on `MonStats2.SHADOW` (bit 14); disguised player-model summons (`356/357/417/418`)
+ *   cast player shadows while alive.
+ * - `UNIT_OBJECT` (`0x6FB1AAF1..0x6FB1AB08`): requires `Objects.txt Draw (+0x150) != 0` and
+ *   per-mode `BlocksLight[mode] (+0x118) != 0`.
  */
 export function shouldDrawUnitShadow113c(unit: SceneUnitDrawable): boolean {
   if (unit.isCorpse || Boolean((unit as { dead?: boolean }).dead)) return false
-  if (unit.unitKind === 'player') {
-    if (unit.mode === 0 || unit.mode === 17) return false
-  } else if (unit.unitKind === 'monster') {
-    if (unit.mode === 0 || unit.mode === 12) return false
-    if (!hasMonStats2Flag(unit.classId, MONSTATS2_FLAGINDEX.SHADOW)) return false
-  }
   if (typeof unit.flags === 'number' && (unit.flags & 0x20) !== 0) return false
   if (unitHasState113c(unit, STATE_INVIS_113C)) return false
-  return true
+  if (unit.unitKind === 'player') {
+    if (unit.mode === 0 || unit.mode === 17) return false
+    const morphClassId = resolveMorphMonsterClassId113c(unit.token)
+    if (morphClassId !== undefined) {
+      return hasMonStats2Flag(morphClassId, MONSTATS2_FLAGINDEX.SHADOW)
+    }
+    return true
+  }
+  if (unit.unitKind === 'monster') {
+    if (unit.mode === 0 || unit.mode === 12) return false
+    const isDisguisedPlayerSummon =
+      unit.classId === 356 || unit.classId === 357 || unit.classId === 417 || unit.classId === 418
+    if (isDisguisedPlayerSummon) return true
+    return hasMonStats2Flag(unit.classId, MONSTATS2_FLAGINDEX.SHADOW)
+  }
+  if (unit.unitKind === 'object') {
+    const rec = OBJECTS_TXT_113C[unit.classId]
+    if (!rec || rec.draw === 0) return false
+    const modeIdx = Math.max(0, Math.min(7, Math.floor(unit.mode || 0)))
+    return (rec.blocksLight[modeIdx] ?? 0) !== 0
+  }
+  if (unit.unitKind === 'item') {
+    return unit.mode === 3 || unit.mode === 5
+  }
+  return false
 }
 
 /**
@@ -1317,7 +1376,7 @@ function drawMeshSkinUnit(
     const shH = Math.max(1, Math.round(spec.box.footY * meshUnit.shadowScale))
     const shX = Math.round(drawX + (drawW - shW) * 0.5)
     const shY = Math.round(unit.worldY + meshUnit.shadowOffsetY - shH)
-    drawUnitPerspectiveShadow(renderer, shadowFrame, shX, shY, frame.atlas, shW, shH)
+    drawUnitPerspectiveShadow(renderer, shadowFrame, shX, shY, frame.atlas, shW, shH, unit.worldY + meshUnit.shadowOffsetY)
   }
 
   renderer.draw(frame, drawX, drawY, {
@@ -1365,14 +1424,19 @@ function drawPlayerMeshSkin(
   if (meshUnit === null || meshUnit === 'loading') return false
   const isMorph = morphToken !== null
 
+  // Derive modeToken from unit.mode so non-morphed mesh-skin players still execute the
+  // multi-frame `modeToken === 'sq'` sequence path (`D2Common.#10175` 0x6FD7F1B0).
   const modeToken = PLR_MODES[unit.mode]?.token.toLowerCase() ?? 'nu'
   // A morph model has its own skeleton, so it animates under its own key.
   const unitKey = isMorph ? `player:${unit.unitId}:${morphToken}` : `player:${unit.unitId}`
   const isHeldCorpse = Boolean(unit.isCorpse) && modeToken !== 'dt'
   let rawKey = isHeldCorpse ? 'dd' : modeToken
   let sequenceProgress: number | null = null
-  if (!unit.isCorpse && modeToken === 'sq' && isMorph) {
-    rawKey = 'a1'
+  if (!unit.isCorpse && isMorph) {
+    const morphClassId = resolveMorphMonsterClassId113c(morphToken)
+    const morphBaseMode = unit.mode === 18 && unit.activeSeqMode !== undefined ? unit.activeSeqMode : unit.mode
+    const monMode = playerToMonsterMode113c(morphBaseMode, morphClassId)
+    rawKey = MONSTER_MODE_TOKENS_113C[monMode] ?? 'nu'
   } else if (!unit.isCorpse && modeToken === 'sq') {
     const seqSkillId = unit.castState?.skillId ?? (unit.classId === 1 ? 49 : 0)
     const seqWClass = unit.equipmentAppearance?.wclass ?? 'hth'
@@ -1388,7 +1452,11 @@ function drawPlayerMeshSkin(
       Math.floor(Math.max(0, nowMs - seqStartedAtMs) / 40),
       unit.animStepSpeed256 ?? unit.castState?.stepSpeed256 ?? 256,
     )
-    rawKey = resolvedSeq?.clipKey ?? (unit.classId === 1 ? 's1' : 'a1')
+    rawKey =
+      resolvedSeq?.clipKey ??
+      (unit.activeSeqMode !== undefined
+        ? (PLAYER_MODE_TOKENS_113C[unit.activeSeqMode] ?? (unit.classId === 1 ? 's1' : 'a1'))
+        : (unit.classId === 1 ? 's1' : 'a1'))
     if (resolvedSeq) {
       const seqFrames = Math.max(1, getCharAnimClip113c(unit.classId, resolvedSeq.clipKey).frames)
       sequenceProgress = Math.min(1, resolvedSeq.frameIndex / seqFrames)
@@ -1562,6 +1630,11 @@ export function drawSceneUnitDrawable(
   nowMs: number,
   actId: number,
 ): void {
+  // 1.13c UNITFLAGEX_NODRAW (0x40000, e.g. state 150 vine_beast 0x6FB22280 / state 99 redeemed 0x6FB239C0):
+  // suppress unit sprite rendering across all unit kinds when clientNoDraw is active.
+  if ((unit as { clientNoDraw?: boolean }).clientNoDraw === true) {
+    return
+  }
   if (unit.unitKind === 'player') {
     const tokenLower = unit.token.toLowerCase()
     const isTransformedMorph =
@@ -1768,6 +1841,7 @@ export function drawSceneUnitDrawable(
                   frame.atlas ?? skinArt.handle,
                   shW,
                   shH,
+                  unit.worldY + skinArt.shadowOffsetY,
                 )
               }
 
@@ -1838,42 +1912,16 @@ export function drawSceneUnitDrawable(
         return
       }
       if (art !== undefined) {
-        const isMoving = unit.mode === 2 || unit.mode === 3 || unit.mode === 6
-        // Per D2Common.dll #11013 PlayerToMonsterMode (0x6FD9F780, lookup table @ 0x6FDE3088):
-        // PLRMODE_CAST (10) -> MONMODE_CAST ('sc', fallback 's3'/'a1'),
-        // PLRMODE_BLOCK (9) -> MONMODE_BLOCK ('bl', fallback 'a1'),
-        // PLRMODE_KICK (12) -> MONMODE_SKILL4 ('s4', fallback 'a1'),
-        // PLRMODE_SEQUENCE (18) -> MONMODE_ATTACK1 ('a1'),
-        // PLRMODE_RUN (3) -> MONMODE_RUN ('rn', fallback 'wl').
-        const morphClip =
-          unit.mode === 7 || unit.mode === 18
-            ? 'a1'
-            : unit.mode === 8
-              ? (art.clips?.a2 ? 'a2' : 'a1')
-              : unit.mode === 10
-                ? (art.clips?.sc ? 'sc' : art.clips?.s3 ? 's3' : 'a1')
-                : unit.mode === 13
-                  ? (art.clips?.s1 ? 's1' : art.clips?.sc ? 'sc' : 'a1')
-                  : unit.mode === 14
-                    ? (art.clips?.s2 ? 's2' : art.clips?.s1 ? 's1' : 'a1')
-                    : unit.mode === 15
-                      ? (art.clips?.s3 ? 's3' : art.clips?.s1 ? 's1' : 'a1')
-                      : unit.mode === 16 || unit.mode === 12
-                        ? (art.clips?.s4 ? 's4' : art.clips?.s1 ? 's1' : 'a1')
-                        : unit.mode === 9
-                          ? (art.clips?.bl ? 'bl' : 'a1')
-                          : unit.mode === 4 || unit.mode === 19
-                            ? 'gh'
-                            : unit.mode === 0 || unit.mode === 17
-                              ? 'dt'
-                              : unit.mode === 3
-                                ? (art.clips?.rn ? 'rn' : 'wl')
-                                : isMoving
-                                  ? 'wl'
-                                  : 'nu'
+        const effectiveBaseMode =
+          unit.mode === 18 && unit.activeSeqMode !== undefined ? unit.activeSeqMode : unit.mode
+        const isMoving = effectiveBaseMode === 2 || effectiveBaseMode === 3 || effectiveBaseMode === 6
+        // Per D2Client 0x6FAB1AF0 -> D2Common.#10175 + #10350 (`0x6FD9F780`, table `0x6FDE3088`):
+        // canonical PlrMode -> MonMode mapping with exact MonStats2 mode-presence fallback chain.
+        const resolvedMonMode = playerToMonsterMode113c(effectiveBaseMode, morphClassId, art.clips)
+        const morphClip = MONSTER_MODE_TOKENS_113C[resolvedMonMode] ?? 'nu'
         const requestedClipKey = unit.isCorpse
-          ? (art.clips?.dt ? 'dt' : art.clips?.dd ? 'dd' : 'nu')
-          : (art.clips?.[morphClip] ? morphClip : (isMoving ? 'wl' : 'nu'))
+          ? (art.clips?.dd ? 'dd' : art.clips?.dt ? 'dt' : 'nu')
+          : (art.clips?.[morphClip] ? morphClip : (isMoving && art.clips?.wl ? 'wl' : 'nu'))
         const clip = art.clips?.[requestedClipKey] ?? art.clips?.nu ?? art.clips?.wl
         if (clip) {
           const dirCount = Math.max(1, clip.directions || art.directions)
@@ -1981,7 +2029,7 @@ export function drawSceneUnitDrawable(
                 ? ([1.0, 1.0, 1.0, baseAlpha] as const)
                 : undefined
             if (shouldDrawUnitShadow113c(unit)) {
-              drawUnitPerspectiveShadow(renderer, frame, drawX, groundDrawY, art.handle)
+              drawUnitPerspectiveShadow(renderer, frame, drawX, groundDrawY, art.handle, undefined, undefined, unit.worldY, altitude)
             }
             renderer.draw(frame, drawX, drawY, {
               atlas: art.handle,
@@ -2060,7 +2108,10 @@ export function drawSceneUnitDrawable(
           elapsedTicks,
           prelimStepSpeed256,
         )
-        requestedClipKey = resolvedSeq?.clipKey ?? (unit.classId === 1 ? 's1' : 'a1')
+        requestedClipKey =
+          resolvedSeq?.clipKey ??
+          (unit.activeSeqMode !== undefined ? PLR_MODES[unit.activeSeqMode]?.token.toLowerCase() : undefined) ??
+          (unit.classId === 1 ? 's1' : 'a1')
         if (!charArt.clips?.[requestedClipKey]) {
           if (unit.classId === 1 && charArt.clips?.sc) {
             requestedClipKey = 'sc'
@@ -2198,7 +2249,7 @@ export function drawSceneUnitDrawable(
               ? ([1.0, 1.0, 1.0, baseAlpha] as const)
               : undefined
         if (shouldDrawUnitShadow113c(unit)) {
-          drawUnitPerspectiveShadow(renderer, frame, drawX, groundDrawY, charArt.handle)
+          drawUnitPerspectiveShadow(renderer, frame, drawX, groundDrawY, charArt.handle, undefined, undefined, unit.worldY, altitude)
         }
         renderer.draw(frame, drawX, drawY, {
           atlas: charArt.handle,
@@ -2258,10 +2309,15 @@ export function drawSceneUnitDrawable(
         }
       }
       if (charArt !== null) {
-        const modeClip = MONSTER_MODE_TO_CLIP[unit.mode] ?? 'nu'
+        // Per D2Client 0x6FAB1AF0 -> D2Common.#10175 + #10350 (`0x6FDA02CF..0x6FDA031D`, table `0x6FDE30D8`):
+        // remaps MonMode -> PlrMode, incl. Assassin (gfxclass=6) MONMODE_ATTACK1(4) -> PLRMODE_KICK(12, 'kk').
+        const effectiveMonMode =
+          unit.mode === 14 && unit.activeSeqMode !== undefined ? unit.activeSeqMode : unit.mode
+        const mappedPlrMode = monsterToPlayerMode113c(effectiveMonMode, charClassId)
+        const modeClip = PLAYER_MODE_TOKENS_113C[mappedPlrMode] ?? 'nu'
         const requestedClipKey = charArt.clips?.[modeClip]
           ? modeClip
-          : (modeClip === 'a2' || modeClip === 'sc' || modeClip === 'xx') && charArt.clips?.a1
+          : (modeClip === 'a2' || modeClip === 'sc' || modeClip === 'sq') && charArt.clips?.a1
             ? 'a1'
             : 'nu'
         const clip = charArt.clips?.[requestedClipKey]
@@ -2309,14 +2365,16 @@ export function drawSceneUnitDrawable(
           }
           const frame = group?.[frameIndex] ?? group?.[0]
           if (frame !== undefined) {
+            const altitude = unit.altitude ?? 0
             const drawX =
               frame.anchorX !== undefined
                 ? unit.worldX + frame.anchorX
                 : unit.worldX - frame.width / 2
-            const drawY =
+            const groundDrawY =
               frame.anchorY !== undefined
                 ? unit.worldY + frame.anchorY
                 : unit.worldY - frame.height + FEET_HEIGHT / 2
+            const drawY = groundDrawY - altitude
             // 1.13c: Decoy (356) blue-white sheen; Valkyrie (357) golden sheen; Shadow Warrior (417) dark shadow sheen; Shadow Master (418) ethereal violet sheen
             const isFaded = unit.overlays.some((o) => o.token === 'fade')
             const baseAlpha = isFaded ? 0.55 : isAmazonDisguiseSummon && unit.classId === 356 ? 0.85 : isAssassinDisguiseSummon ? 0.8 : 1.0
@@ -2340,7 +2398,7 @@ export function drawSceneUnitDrawable(
                         ? ([1.0, 1.0, 1.0, baseAlpha] as const)
                         : undefined
             if (isSummonAlive && shouldDrawUnitShadow113c(unit)) {
-              drawUnitPerspectiveShadow(renderer, frame, drawX, drawY, charArt.handle)
+              drawUnitPerspectiveShadow(renderer, frame, drawX, groundDrawY, charArt.handle, undefined, undefined, unit.worldY, altitude)
             }
             renderer.draw(frame, drawX, drawY, {
               atlas: charArt.handle,
@@ -2552,6 +2610,7 @@ export function drawSceneUnitDrawable(
                   frame.atlas ?? minionArt.handle,
                   shW,
                   shH,
+                  unit.worldY + minionArt.shadowOffsetY,
                 )
               }
 
@@ -2665,7 +2724,12 @@ export function drawSceneUnitDrawable(
             : art.clips?.dt
               ? 'dt'
               : 'nu'
-        : (sequenceStep?.clipKey ?? MONSTER_MODE_TO_CLIP[unit.mode] ?? (isMoving ? 'wl' : 'nu'))
+        : (sequenceStep?.clipKey ??
+            (unit.mode === 14 && unit.activeSeqMode !== undefined
+              ? MONSTER_MODE_TO_CLIP[unit.activeSeqMode]
+              : undefined) ??
+            MONSTER_MODE_TO_CLIP[unit.mode] ??
+            (isMoving ? 'wl' : 'nu'))
       const clip =
         art.clips?.[requestedClipKey] ??
         (requestedClipKey === 'a2' || requestedClipKey === 'sc' || requestedClipKey === 'xx'
@@ -2758,7 +2822,7 @@ export function drawSceneUnitDrawable(
             ] as const)
           : undefined
         if (shouldDrawUnitShadow113c(unit)) {
-          drawUnitPerspectiveShadow(renderer, frame, drawX, groundDrawY, art.handle)
+          drawUnitPerspectiveShadow(renderer, frame, drawX, groundDrawY, art.handle, undefined, undefined, unit.worldY, altitude)
         }
         renderer.draw(frame, drawX, drawY, {
           atlas: art.handle,
@@ -2938,8 +3002,23 @@ export function drawSceneUnitDrawable(
       // resting ground alignment.
       const drawX = Math.round(unit.worldX + (sr.offsetX ?? -sr.w / 2))
       const drawY = Math.round(unit.worldY - sr.h + (sr.offsetY ?? 0))
+      const itemFrame: AtlasFrame = { x: sr.x, y: sr.y, width: sr.w, height: sr.h }
+      // D2Client.dll 0x6FB1BA90 -> 0x6FB1AA30: ground/dropping items cast perspective shadows unless flags & 0x20.
+      if (shouldDrawUnitShadow113c(unit)) {
+        drawUnitPerspectiveShadow(
+          renderer,
+          itemFrame,
+          drawX,
+          drawY,
+          ctx.itemsAtlasHandle,
+          sr.w,
+          sr.h,
+          unit.worldY,
+          unit.altitude ?? 0,
+        )
+      }
       renderer.draw(
-        { x: sr.x, y: sr.y, width: sr.w, height: sr.h },
+        itemFrame,
         drawX,
         drawY,
         {
@@ -3170,8 +3249,9 @@ export function drawSceneUnitDrawable(
       const frame = group?.[frameIndex] ?? group?.[0]
       if (frame !== undefined) {
         const objMeta = CANONICAL_113C_OBJECTS[unit.classId]
-        const objXOffset = objArt.xOffset ?? objMeta?.xOffset ?? 0
-        const objYOffset = objArt.yOffset ?? objMeta?.yOffset ?? 0
+        const objTxtRec = OBJECTS_TXT_113C[unit.classId]
+        const objXOffset = objArt.xOffset ?? objMeta?.xOffset ?? objTxtRec?.xOffset ?? 0
+        const objYOffset = objArt.yOffset ?? objMeta?.yOffset ?? objTxtRec?.yOffset ?? 0
         const drawX =
           (frame.anchorX !== undefined
             ? unit.worldX + frame.anchorX
@@ -3188,6 +3268,21 @@ export function drawSceneUnitDrawable(
               1.0,
             ] as const)
           : undefined
+        // D2Client.dll 0x6FB1AA30 / 0x6FB1BA90 (`0x6FB1AAF1..0x6FB1AB16`, `0x6FB1BC6F..0x6FB1BC99`):
+        // draw ground shadow for world objects with `Objects.txt Draw != 0 && BlocksLight[mode] != 0`,
+        // adding `Objects.txt Xoffset/Yoffset` (`+0x148/+0x14C`) to the foot pivot.
+        if (shouldDrawUnitShadow113c(unit)) {
+          drawUnitPerspectiveShadow(
+            renderer,
+            frame,
+            drawX,
+            drawY,
+            objArt.handle,
+            undefined,
+            undefined,
+            unit.worldY + objYOffset,
+          )
+        }
         renderer.draw(frame, drawX, drawY, {
           atlas: objArt.handle,
           blendMode: objArt.blendMode ?? 'normal',
@@ -3323,10 +3418,11 @@ export function drawSceneMissileDrawable(
         frame.anchorX !== undefined
           ? missile.worldX + frame.anchorX
           : missile.worldX - frame.width / 2
-      const drawY =
-        (frame.anchorY !== undefined
+      const groundDrawY =
+        frame.anchorY !== undefined
           ? missile.worldY + frame.anchorY
-          : missile.worldY - frame.height / 2) - altitude
+          : missile.worldY - frame.height / 2
+      const drawY = groundDrawY - altitude
       const isTranslucentBlend =
         art.meta.blendMode === 'trans25' ||
         art.meta.blendMode === 'trans50' ||
@@ -3345,6 +3441,21 @@ export function drawSceneMissileDrawable(
                   : art.meta.blendMode === 'burn' || art.meta.blendMode === 'multiply'
                     ? 'burn'
                     : (missile.blendMode ?? 'normal')
+      // D2Client.dll 0x6FB1BA90 -> 0x6FB1AA30: opaque physical missiles (not ground-layer, not additive/translucent,
+      // and without UNITFLAG_NOSHADOW `0x20`) cast perspective ground shadows offset by `trunc(-altitude / 2)`.
+      if (resolvedBlendMode === 'normal' && !missile.groundLayer && ((missile.flags ?? 0) & 0x20) === 0) {
+        drawUnitPerspectiveShadow(
+          renderer,
+          frame,
+          drawX,
+          groundDrawY,
+          art.handle,
+          undefined,
+          undefined,
+          missile.worldY,
+          altitude,
+        )
+      }
       renderer.draw(frame, drawX, drawY, {
         atlas: art.handle,
         blendMode: resolvedBlendMode,
@@ -3834,6 +3945,7 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
 
     if (renderer !== null) {
       ctx.tileGpuCache?.ensureActPalette(snapshot.actId)
+      hudManager?.font?.setAct?.(snapshot.actId)
       renderer.begin({ x: renderCamX, y: renderCamY, zoom: 1 }, [0.02, 0.02, 0.03])
 
       if (ctx.backdrop) {
@@ -4073,8 +4185,8 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
       const vfxSkip =
         ctx.vfxBudget !== undefined ? selectVfxSkipSet(sortedEntities, ctx.vfxBudget, camX, camY) : null
 
-      for (const entity of sortedEntities) {
-        if (vfxSkip !== null && vfxSkip.has(entity)) continue
+      const isEntityVisible = (entity: SceneEntityDrawable): boolean => {
+        if (vfxSkip !== null && vfxSkip.has(entity)) return false
         const isLocalPlayerUnit = entity.drawableKind === 'unit' && entity.isLocalPlayer === true
         const screenEntityY =
           entity.drawableKind === 'missile' || entity.drawableKind === 'unit'
@@ -4087,8 +4199,28 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
             (entity.worldY < minEntityY && screenEntityY < minEntityY) ||
             (entity.worldY > maxEntityY && screenEntityY > maxEntityY))
         ) {
-          continue
+          return false
         }
+        return true
+      }
+
+      // 2.5. Dedicated draw-under pass (D2Client 0x6FB3B27D -> 0x6FB4F270: [cell+0x10] items, corpses,
+      // ground missiles, DrawUnder objects, flags&0x100000) rendered globally BEFORE upper walls & standing units.
+      const standingEntities: SceneEntityDrawable[] = []
+      for (const entity of sortedEntities) {
+        if (isUnitDrawUnder113c(entity)) {
+          if (isEntityVisible(entity)) {
+            drawEntity(entity)
+          }
+        } else {
+          standingEntities.push(entity)
+        }
+      }
+
+      // 3. Depth-interleaved upper walls and standing entities (D2Client 0x6FB3B283 -> 0x6FB4EE90).
+      // Standing entities remain strictly monotonic in (cellDepth, sortY) so `wallIdx` never inverts.
+      for (const entity of standingEntities) {
+        if (!isEntityVisible(entity)) continue
         const entityCellDepth = sceneEntityCellDepth(entity)
         drawWallsBeforeEntity(entityCellDepth, entity.sortY - (levelView?.isoOriginY ?? 0))
         drawEntity(entity)
@@ -4130,6 +4262,12 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
         }
         const automapWithToggle = ctx.automapView as AutomapView & {
           consumeVisibilityToggleRequest?: () => boolean
+          consumeCloseRequest?: () => boolean
+        }
+        if (typeof automapWithToggle.consumeCloseRequest === 'function') {
+          if (automapWithToggle.consumeCloseRequest()) {
+            ctx.minimap.visible = false
+          }
         }
         if (typeof automapWithToggle.consumeVisibilityToggleRequest === 'function') {
           if (automapWithToggle.consumeVisibilityToggleRequest()) {
@@ -4657,7 +4795,8 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
         const forceUniqueSetLabel = alwaysShowUniqueSetLabels && lootBeamQuality !== null
         if (!isUnitHovered && ((!showAll && !forceUniqueSetLabel) || hudManager.hidesGroundItem(u.unitId))) continue
         const screenX = itemScreenX
-        const screenY = Math.round(u.worldY - 14 - camY + vpH / 2)
+        // D2Client.dll 0x6FB6FECF (`sub ecx, 0x10`): ground item labels lift 16px above item worldY.
+        const screenY = Math.round(u.worldY - 16 - camY + vpH / 2)
         if (screenX < -60 || screenX > vpW + 60 || screenY < -10 || screenY > vpH + 20) {
           continue
         }
@@ -4669,6 +4808,8 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
                   ...(u.itemQuality !== undefined ? { quality: u.itemQuality } : {}),
                   ...(u.goldAmount !== undefined ? { goldAmount: u.goldAmount } : {}),
                   ...(u.name !== undefined ? { name: u.name } : {}),
+                  ...(u.ethereal !== undefined ? { ethereal: u.ethereal } : {}),
+                  ...(u.sockets !== undefined ? { sockets: u.sockets } : {}),
                 },
                 u.goldAmount,
               )
@@ -4687,6 +4828,12 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
         const measuredW =
           measureFont16LabelWidthCached(hudManager.font, labelText) +
           hudManager.groundLabelBadgesWidth(u.unitId)
+        const labelHeight =
+          typeof hudManager.font.getBlockHeight113c === 'function'
+            ? hudManager.font.getBlockHeight113c(1, 'font16', isEn ? 'ENG' : 'CHI')
+            : isEn
+              ? 16
+              : 14
         labelInputs.push({
           id: u.unitId,
           text: labelText,
@@ -4695,7 +4842,7 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
           screenX,
           screenY,
           width: measuredW,
-          height: 18,
+          height: labelHeight,
           isHovered: isUnitHovered,
         })
       }

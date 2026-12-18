@@ -12,7 +12,10 @@
  */
 
 import { CursorController } from '../ui/cursor.ts'
+import { withD2rHdSheetDrawImage } from '../ui/d2r-hd-sheet.ts'
+import { getGlobalD2rUiAssetsService } from '../ui/d2r-ui-service.ts'
 import { isPrintableChar113c } from '../../common/chat/chat-113c.ts'
+import { wordWrap113c } from '../../common/ui/d2lang-text-113c.ts'
 import { syncCrispBackingStore } from '../view/crisp-scale.ts'
 import type { FontAtlasMeta } from '../ui/font.ts'
 import { SharedAssetPool } from '../multibox/shared-asset-pool.ts'
@@ -831,31 +834,9 @@ export class FrontendRenderer {
     }
   }
 
-  private tokenizeWrapText(text: string): { readonly token: string; readonly isCjk: boolean }[] {
-    const tokens: { readonly token: string; readonly isCjk: boolean }[] = []
-    let asciiBuf = ''
-    const flushAscii = () => {
-      if (!asciiBuf) return
-      for (const w of asciiBuf.split(/\s+/)) {
-        if (w) tokens.push({ token: w, isCjk: false })
-      }
-      asciiBuf = ''
-    }
-    for (let i = 0; i < text.length; i++) {
-      const code = text.charCodeAt(i)
-      if (code > 0xff) {
-        flushAscii()
-        tokens.push({ token: text[i]!, isCjk: true })
-      } else {
-        asciiBuf += text[i]!
-      }
-    }
-    flushAscii()
-    return tokens
-  }
-
   /**
-   * Measure pixel width of a single line of text in the specified D2 bitmap font.
+   * Measure pixel width of a single line of text in the specified D2 bitmap font
+   * (`D2Win.dll` `0x6F8F1FB0`: any `0xFF` + 2 chars skipped, except `ÿm<X>`/`ÿM<X>` which adds width of `'m'`).
    * Fails fast if font metrics or glyph metrics are missing (`#709`).
    */
   measureBitmapText(text: string, font: FrontendFontName): number {
@@ -867,8 +848,14 @@ export class FrontendRenderer {
     let width = 0
     for (let i = 0; i < text.length; i++) {
       const rawCode = text.charCodeAt(i)
-      if (rawCode === 0xff && text[i + 1] === 'c') {
-        i += i + 2 < text.length ? 2 : 1
+      if (rawCode === 0x0a) continue
+      if (rawCode === 0xff) {
+        const nextChar = text[i + 1]
+        if (nextChar === 'm' || nextChar === 'M') {
+          const gm = meta.glyphs[0x6d]
+          if (gm) width += gm.width
+        }
+        i += 2
         continue
       }
       if (rawCode > 0xff) {
@@ -881,6 +868,71 @@ export class FrontendRenderer {
         throw new Error(`Missing glyph metric for charCode ${code} in font "${font}"`)
       }
       width += g.width
+    }
+    return width
+  }
+
+  /**
+   * `D2Win.dll` `#10055` (`0x6F8F2080` `GetRawWidthN`): sums glyph widths for up to `maxChars`
+   * skipping ONLY `'\n'` (`0x0A`) and NOT stripping `'ÿc'`/`'ÿm'` escapes.
+   */
+  measureBitmapTextRawN113c(text: string, maxChars: number, font: FrontendFontName): number {
+    if (!text || maxChars <= 0) return 0
+    const meta = this.fontMetas[font]
+    if (!meta) return 0
+    const cjkAdvance = this.getCjkFontPx(font, meta.lineHeight)
+    const limit = Math.min(maxChars, text.length)
+    let width = 0
+    for (let i = 0; i < limit; i++) {
+      const rawCode = text.charCodeAt(i)
+      if (rawCode === 0x0a) continue
+      if (rawCode > 0xff) {
+        width += cjkAdvance
+        continue
+      }
+      const g = meta.glyphs[rawCode & 0xff] ?? meta.glyphs[0]
+      if (g) width += g.width
+    }
+    return width
+  }
+
+  /**
+   * `D2Win.dll` `#10028` (`0x6F8F2B20` `GetRawWidth`): raw width without stripping `'ÿc'`/`'ÿm'`.
+   */
+  measureBitmapTextRaw113c(text: string, font: FrontendFontName): number {
+    return this.measureBitmapTextRawN113c(text, text.length, font)
+  }
+
+  /**
+   * `D2Win.dll` `#10171` (`0x6F8F20C0` `GetWidthPartial`): skips `ÿc0..ÿc6` only when `i + 3 < maxChars`.
+   */
+  measureBitmapTextPartial113c(text: string, maxChars: number, font: FrontendFontName): number {
+    if (!text || maxChars <= 0) return 0
+    const meta = this.fontMetas[font]
+    if (!meta) return 0
+    const cjkAdvance = this.getCjkFontPx(font, meta.lineHeight)
+    const limit = Math.min(maxChars, text.length)
+    let width = 0
+    for (let i = 0, ebx = 3; i < limit; i++, ebx++) {
+      const rawCode = text.charCodeAt(i)
+      if (rawCode === 0x0a) continue
+      if (
+        ebx < maxChars &&
+        rawCode === 0xff &&
+        text.charCodeAt(i + 1) === 0x63 &&
+        text.charCodeAt(i + 2) >= 0x30 &&
+        text.charCodeAt(i + 2) < 0x37
+      ) {
+        i += 2
+        ebx += 2
+        continue
+      }
+      if (rawCode > 0xff) {
+        width += cjkAdvance
+        continue
+      }
+      const g = meta.glyphs[rawCode & 0xff] ?? meta.glyphs[0]
+      if (g) width += g.width
     }
     return width
   }
@@ -1044,23 +1096,7 @@ export class FrontendRenderer {
     } = {},
   ): void {
     const font = options.font ?? 'font16'
-    const tokens = this.tokenizeWrapText(text)
-    const lines: string[] = []
-    let current = ''
-    let prevIsCjk = false
-    for (const { token, isCjk } of tokens) {
-      const sep = current && !prevIsCjk && !isCjk ? ' ' : ''
-      const candidate = current ? `${current}${sep}${token}` : token
-      if (this.measureBitmapText(candidate, font) <= maxWidth || !current) {
-        current = candidate
-        prevIsCjk = isCjk
-      } else {
-        lines.push(current)
-        current = token
-        prevIsCjk = isCjk
-      }
-    }
-    if (current) lines.push(current)
+    const lines = this.wrapText(text, maxWidth, font)
     if (options.maxLines !== undefined && lines.length > options.maxLines) {
       lines.length = Math.max(1, options.maxLines)
       lines[lines.length - 1] = `${lines[lines.length - 1]!} ...`
@@ -2191,32 +2227,13 @@ export class FrontendRenderer {
   }
 
   wrapText(text: string, maxWidth: number, font: FrontendFontName = 'font16'): string[] {
-    const paragraphs = text.split('\n')
-    const out: string[] = []
-    for (const para of paragraphs) {
-      const trimmed = para.trim()
-      if (!trimmed) {
-        out.push('')
-        continue
-      }
-      const tokens = this.tokenizeWrapText(trimmed)
-      let current = ''
-      let prevIsCjk = false
-      for (const { token, isCjk } of tokens) {
-        const sep = current && !prevIsCjk && !isCjk ? ' ' : ''
-        const candidate = current ? `${current}${sep}${token}` : token
-        if (this.measureBitmapText(candidate, font) <= maxWidth || !current) {
-          current = candidate
-          prevIsCjk = isCjk
-        } else {
-          out.push(current)
-          current = token
-          prevIsCjk = isCjk
-        }
-      }
-      if (current) out.push(current)
-    }
-    return out
+    const lang = isChiFrontendActive() ? 'CHI' : undefined
+    return wordWrap113c(
+      text,
+      maxWidth,
+      (str, maxChars) => this.measureBitmapTextPartial113c(str, maxChars, font),
+      lang,
+    )
   }
 
   private getTermsWrappedLines(): string[] {
@@ -2240,8 +2257,9 @@ export class FrontendRenderer {
     // On-demand rendering: skip frames whose scene inputs did not change (see
     // shouldRenderMenuFrame) — an idle main menu stops repainting 800x600 at
     // display refresh rate and the GPU load drops with it.
+    const d2rUi = getGlobalD2rUiAssetsService()
     const signal: MenuFrameDirtySignal = {
-      stage: `${this.state.stage}:${this.state.lobbySubPanel}:${this.state.activeInput ?? ''}:${this.state.popupModal?.message ?? ''}:${this.state.createGameError ?? ''}:${this.state.lastError ?? ''}:${this.state.realmGames.length}:${this.state.selectedGameName}:${this.state.selectedGameInfo?.name ?? ''}:${this.state.selectedGameInfo?.uptimeSec ?? -1}`,
+      stage: `${this.state.stage}:${this.state.lobbySubPanel}:${this.state.activeInput ?? ''}:${this.state.popupModal?.message ?? ''}:${this.state.createGameError ?? ''}:${this.state.lastError ?? ''}:${this.state.realmGames.length}:${this.state.selectedGameName}:${this.state.selectedGameInfo?.name ?? ''}:${this.state.selectedGameInfo?.uptimeSec ?? -1}:${d2rUi.isActive() ? d2rUi.getUiRevision() : 0}`,
       tick: this.state.globalTick,
       mouseX: this.lastMouseX,
       mouseY: this.lastMouseY,
@@ -2261,6 +2279,38 @@ export class FrontendRenderer {
   }
 
   private renderInner(nowMs: number): void {
+    const d2rUi = getGlobalD2rUiAssetsService()
+    if (!d2rUi.isActive()) {
+      this.renderInnerImpl(nowMs)
+      return
+    }
+    const origImages = this.images
+    if (d2rUi.isFrontendActive()) {
+      this.images = {
+        get: (key: string) => d2rUi.resolveFrontendImage(key) ?? origImages.get(key),
+        has: (key: string) => origImages.has(key),
+        get size() {
+          return origImages.size
+        },
+        entries: () => origImages.entries(),
+        keys: () => origImages.keys(),
+        values: () => origImages.values(),
+        forEach: (cb: (v: HTMLImageElement, k: string, m: Map<string, HTMLImageElement>) => void, thisArg?: unknown) => {
+          origImages.forEach((v, k, m) => cb.call(thisArg, d2rUi.resolveFrontendImage(k) ?? v, k, m))
+        },
+        [Symbol.iterator]: () => origImages[Symbol.iterator](),
+      } as unknown as Map<string, HTMLImageElement>
+    }
+    try {
+      withD2rHdSheetDrawImage(this.ctx, true, () => {
+        this.renderInnerImpl(nowMs)
+      })
+    } finally {
+      this.images = origImages
+    }
+  }
+
+  private renderInnerImpl(nowMs: number): void {
     this.lastRenderNowMs = nowMs
     const ctx = this.ctx
     const pixelScale = syncCrispBackingStore(this.canvas, 800, 600)
@@ -3369,23 +3419,9 @@ export class FrontendRenderer {
         wrapped.push({ text: '', color })
         continue
       }
-      const tokens = this.tokenizeWrapText(entry.text)
-      let current = ''
-      let prevIsCjk = false
-      for (const { token, isCjk } of tokens) {
-        const sep = current && !prevIsCjk && !isCjk ? ' ' : ''
-        const candidate = current ? `${current}${sep}${token}` : token
-        if (this.measureBitmapText(candidate, 'fontformal10') <= maxWidth || !current) {
-          current = candidate
-          prevIsCjk = isCjk
-        } else {
-          wrapped.push({ text: current, color })
-          current = token
-          prevIsCjk = isCjk
-        }
-      }
-      if (current) {
-        wrapped.push({ text: current, color })
+      const entryLines = this.wrapText(entry.text, maxWidth, 'fontformal10')
+      for (const ln of entryLines) {
+        wrapped.push({ text: ln, color })
       }
     }
     return wrapped
@@ -3454,7 +3490,11 @@ export class FrontendRenderer {
     ctx.fillStyle = '#000000'
     ctx.fillRect(0, 0, 800, 600)
 
-    const doorStrip = this.manifest?.animStrips['loadingDoor']
+    // D2Client.dll 0x6FB71590..0x6FB715BE: non-English locales prefer `DATA\LOCAL\UI\LoadingScreen` (`loadingDoorLocal`) when present.
+    const isNonEnglish = isChiFrontendActive()
+    const doorStrip =
+      (isNonEnglish ? this.manifest?.animStrips['loadingDoorLocal'] : undefined) ??
+      this.manifest?.animStrips['loadingDoor']
     if (!doorStrip || doorStrip.frames.length === 0) {
       throw new Error('Missing loadingDoor animation strip in manifest.json')
     }

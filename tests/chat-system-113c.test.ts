@@ -1101,3 +1101,87 @@ describe('#1570 local usage lines (D2Client 0x6fb2059e / 0x6fb20786)', () => {
     expect(parseInGameChatInput('/? x')).toEqual({ kind: 'local_usage', text: '<BattleNet>: Correct usage is: /?' })
   })
 })
+
+describe('/players gameType gate (D2Client 0x6FB20A4B..0x6FB20AA7)', () => {
+  it('allows 0/1/6/8 (and undefined) and rejects 2/3/4/5/7/9', async () => {
+    const {
+      extractPlayersCommandCount,
+      isLocalPlayersAllowed113c,
+      parseInGameChatInput,
+    } = await import('../src/common/chat/chat-113c.ts')
+
+    for (const gt of [undefined, 0, 1, 6, 8] as const) {
+      expect(isLocalPlayersAllowed113c(gt)).toBe(true)
+      expect(parseInGameChatInput('/players 5', null, gt)).toEqual({
+        kind: 'local_players',
+        count: 5,
+        valid: true,
+      })
+      expect(extractPlayersCommandCount('/players 5', gt)).toBe(5)
+    }
+
+    for (const gt of [2, 3, 4, 5, 7, 9] as const) {
+      expect(isLocalPlayersAllowed113c(gt)).toBe(false)
+      expect(extractPlayersCommandCount('/players 5', gt)).toBeNull()
+    }
+    expect(parseInGameChatInput('/players 5', null, 3)).toEqual({
+      kind: 'bncs_command',
+      command: '/players 5',
+    })
+  })
+
+  it('does not latch persistedPlayersCount or auto-send on gameType 3, while applying on gameType 0', () => {
+    const { canvas } = createMockCanvas(800, 600)
+    const session = new OnlineSession({ hudManager: new HudManager(canvas) })
+    session.world.gameType = 3
+
+    // Direct dispatchCommand('/players 8') does not latch on gameType 3.
+    expect(session.dispatchCommand({ type: 'Chat', text: '/players 8' }, 1_000)).toBe(true)
+    expect(session.persistedPlayersCount).toBeNull()
+
+    // Incoming S2C 0x26 system line still renders, but does not latch on gameType 3.
+    session.handleServerEvent({
+      type: 'Chat',
+      kind: 'system',
+      eventType: 0x04,
+      text: 'players set to 8',
+      color: 0,
+    } as any)
+    expect(
+      session.world.activeChatOverlayEntries.some(
+        (m) => m.kind === 'system' && m.text === 'players set to 8',
+      ),
+    ).toBe(true)
+    expect(session.persistedPlayersCount).toBeNull()
+
+    // Dormant persistedPlayersCount is not auto-sent on LoadAct when gameType === 3.
+    session.persistedPlayersCount = 8
+    session.appliedPersistedPlayersForGame = false
+    const sentBeforeRealmInit = session.getSentCommands().length
+    session.handleServerEvent({
+      type: 'LoadAct',
+      act: 0,
+      mapSeed: 0x11112222,
+      areaId: 1,
+      objectSeed: 0,
+    })
+    expect(session.getSentCommands().slice(sentBeforeRealmInit)).toEqual([])
+    expect(session.appliedPersistedPlayersForGame).toBe(false)
+
+    // Switching back to gameType 0 applies the dormant count on LoadAct.
+    session.world.gameType = 0
+    const sentBeforeSpInit = session.getSentCommands().length
+    session.handleServerEvent({
+      type: 'LoadAct',
+      act: 0,
+      mapSeed: 0x33334444,
+      areaId: 1,
+      objectSeed: 0,
+    })
+    expect(session.getSentCommands().slice(sentBeforeSpInit)).toEqual([
+      { type: 'Chat', text: 'players set to 8' },
+    ])
+    expect(session.appliedPersistedPlayersForGame).toBe(true)
+    session.destroy()
+  })
+})

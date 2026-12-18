@@ -43,7 +43,7 @@ function getActiveMissiles(world: ClientWorld): ClientUnit[] {
 
 describe('B16-p4 Monster Skill VFX Parity (#1180–#1185)', () => {
   describe('#1180 (B16-19): #214 RegurgitatorEat (CltDo63)', () => {
-    it('consumes corpse (STATE_CORPSE_NODRAW=104) and spawns 1..2 corpseexplosion (#115) + 5..8 bigblood1 (#20)', () => {
+    it('spawns exact 1 corpseexplosion (#115) + 5 bigblood1 (#20) around caster without locally mutating corpse state 104', () => {
       const world = new ClientWorld()
       const regurgitator = createMonsterCaster(world, 304, 901, 100, 100)
       const corpse = createMonsterCaster(world, 1, 902, 103, 101)
@@ -51,24 +51,29 @@ describe('B16-p4 Monster Skill VFX Parity (#1180–#1185)', () => {
       corpse.mode = 12
       corpse.lifePct = 0
 
+      // 1.13c CltDo[63] (0x6FB07990): does NOT mutate corpse state 104; spawns exact 1 corpseexplosion within [-2,1]
+      // and exact 5 bigblood1 within [-4,3] around the CASTER (100, 100).
       ;(world as any).spawnMissilesForSkill(regurgitator, 214, 103, 101, 1)
 
-      expect(corpse.states.has(104)).toBe(true)
+      expect(corpse.states.has(104)).toBe(false)
       const missiles = getActiveMissiles(world)
       const ce = missiles.filter((m) => m.missileKey === 'corpseexplosion')
       const blood = missiles.filter((m) => m.missileKey === 'bigblood1')
-      expect(ce.length).toBeGreaterThanOrEqual(1)
-      expect(ce.length).toBeLessThanOrEqual(2)
-      expect(blood.length).toBeGreaterThanOrEqual(5)
-      expect(blood.length).toBeLessThanOrEqual(8)
+      expect(ce).toHaveLength(1)
+      expect(blood).toHaveLength(5)
       for (const c of ce) {
-        expect(c.x).toBe(103)
-        expect(c.y).toBe(101)
+        expect(c.x).toBeGreaterThanOrEqual(98)
+        expect(c.x).toBeLessThanOrEqual(101)
+        expect(c.y).toBeGreaterThanOrEqual(98)
+        expect(c.y).toBeLessThanOrEqual(101)
         expect(c.sourceSkillId).toBe(214)
       }
       for (const b of blood) {
-        expect(b.x).toBe(103)
-        expect(b.y).toBe(101)
+        expect(b.x).toBeGreaterThanOrEqual(96)
+        expect(b.x).toBeLessThanOrEqual(103)
+        expect(b.y).toBeGreaterThanOrEqual(96)
+        expect(b.y).toBeLessThanOrEqual(103)
+        expect(b.maxTicks).toBe(128)
         expect(b.sourceSkillId).toBe(214)
       }
     })
@@ -175,26 +180,28 @@ describe('B16-p4 Monster Skill VFX Parity (#1180–#1185)', () => {
   })
 
   describe('#1184 (B16-23): #311 mon inferno sentry (CltSt52 / CltDo77)', () => {
-    it('spawns only inferno sentry 1 (#523) and inferno sentry 2 (#524) with Range=20+wofBlvl and valid MISSILE_METAS', () => {
+    it('spawns 1 flame per tick (inferno sentry 1 or 2) with Range=20+wofBlvl, Z=-37, and valid MISSILE_METAS', () => {
       const world = new ClientWorld()
       const sentry = createMonsterCaster(world, 415, 940, 100, 100)
-      sentry.stats.set(262, 5) // Wake of Fire blvl = 5
+      // 1.13c Skill_GetBaseSkillLevel(owner, 262) reads baseSkillLevels (NOT stat 262).
+      sentry.baseSkillLevels = new Map([[262, 5]]) // Wake of Fire blvl = 5
 
       ;(world as any).spawnMissilesForSkill(sentry, 311, 112, 100, 4)
 
       const missiles = getActiveMissiles(world)
-      expect(missiles.map((m) => m.missileKey).sort()).toEqual(['inferno sentry 1', 'inferno sentry 2'])
-      for (const m of missiles) {
-        expect(m.maxTicks).toBe(25) // 20 + 5
-        expect(m.pierce).toBe(true)
-        expect(m.sourceSkillId).toBe(311)
-        expect(MISSILE_METAS[m.missileKey!]).toBeDefined()
-      }
+      expect(missiles).toHaveLength(1)
+      const m = missiles[0]!
+      expect(['inferno sentry 1', 'inferno sentry 2']).toContain(m.missileKey)
+      expect(m.maxTicks).toBe(25) // 20 + 5
+      expect(m.altitude).toBe(-37) // 0x6FB786D8: CltDo[77] posZ = -37
+      expect(m.pierce).toBe(true)
+      expect(m.sourceSkillId).toBe(311)
+      expect(MISSILE_METAS[m.missileKey!]).toBeDefined()
     })
   })
 
   describe('#1185 (B16-24): #312 mon death sentry (CltSt50 / CltDo78)', () => {
-    it('attaches death_sentry overlay to caster, consumes corpse, and spawns corpseexplosion (#115) + deathsentryexplode (#519)', () => {
+    it('blocks death_sentry castoverlay on NOOVLY deathsentry (416) per 0x6FB1B379, attaches on non-NOOVLY caster, consumes corpse, and spawns corpseexplosion (#115) + deathsentryexplode (#519)', () => {
       const world = new ClientWorld()
       const sentry = createMonsterCaster(world, 416, 950, 100, 100)
       const corpse = createMonsterCaster(world, 5, 951, 106, 104)
@@ -204,7 +211,9 @@ describe('B16-p4 Monster Skill VFX Parity (#1180–#1185)', () => {
 
       ;(world as any).spawnMissilesForSkill(sentry, 312, 106, 104, 3)
 
-      expect(sentry.overlays.some((o) => o.token === 'death_sentry')).toBe(true)
+      // 1.13c D2Client 0x6FB521E1 -> 0x6FB1B379..0x6FB1B38D + MonStats2.txt (`deathsentry` noOvly=1):
+      // AttachOverlay unconditionally rejects ALL overlays on monsters with MonStats2.NOOVLY.
+      expect(sentry.overlays.some((o) => o.token === 'death_sentry')).toBe(false)
       expect(corpse.states.has(104)).toBe(true)
       const missiles = getActiveMissiles(world)
       expect(missiles.map((m) => m.missileKey).sort()).toEqual(['corpseexplosion', 'deathsentryexplode'])
@@ -213,6 +222,11 @@ describe('B16-p4 Monster Skill VFX Parity (#1180–#1185)', () => {
         expect(m.y).toBe(104)
         expect(m.sourceSkillId).toBe(312)
       }
+
+      // Non-NOOVLY caster (classId=5 zombie) casting #312 DOES receive the death_sentry castoverlay.
+      const nonNoOvlyCaster = createMonsterCaster(world, 5, 952, 112, 112)
+      ;(world as any).spawnMissilesForSkill(nonNoOvlyCaster, 312, 114, 112, 3)
+      expect(nonNoOvlyCaster.overlays.some((o) => o.token === 'death_sentry')).toBe(true)
     })
 
     it('all B16-p4 missile keys have matching MISSILE_METAS entries matching Missiles.txt CelFile', () => {

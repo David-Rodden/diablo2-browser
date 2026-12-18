@@ -756,7 +756,9 @@ describe('Milestone M5 — HudModel, CommandMapper, and OnlineSession', () => {
       expect(session.world.isSelfDead).toBe(true)
       session.commandMapper.handleKeyDown({ key: 'Escape' }, 4000)
       expect(dispatched.some((c) => c.type === 'Resurrect')).toBe(false)
-      if (session.hudManager.worldPanels.escapeMenuOpen) session.hudManager.toggleEscapeMenu()
+      if (session.hudManager.worldPanels.escapeMenuOpen) {
+        session.hudManager.toggleEscapeMenu({ nowMs: 4000 })
+      }
       session.handleServerEvent({
         type: 'UnitMode',
         unitType: 0,

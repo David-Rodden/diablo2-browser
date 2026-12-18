@@ -18,6 +18,9 @@ import { getSkillClientRow113c, type SkillClientRow113c } from '../../common/ski
 import { CANONICAL_113C_MISSILES } from '../../common/skills/missiles-data.ts'
 import { missileTxtVelocity113c } from '../../common/skills/cltdo25-ring-113c.ts'
 import { spawnCltDo25Ring113c } from './world-skill-missiles.ts'
+import { chainLightningHits113c } from './chain-lightning-clthit16-113c.ts'
+import { resolveExplicitTargetUnit0x6FB55F70 } from './skill-targeting-113c.ts'
+import { spawnBloodParticles0x6FAFC500 } from './state-funcs-113c.ts'
 import { OVERLAY_TXT_ROWS } from '../render/overlay-txt-rows.ts'
 import type { ClientUnit } from './client-unit.ts'
 import type { ClientWorldInternal } from './world-skill-state-tables.ts'
@@ -109,8 +112,17 @@ const cltDo13: CltPrgFunc113c = ctx => {
  * missiles are spawned by `spawnMartialArtsReleaseTier113c` in world-skill-missiles.ts.
  */
 const cltDoMartialRelease: CltPrgFunc113c = ctx => {
-  ctx.world.spawnMartialArtsReleaseTier(ctx.caster, ctx.row.id, ctx.charge, ctx.targetX, ctx.targetY)
-  return true
+  return Boolean(
+    ctx.world.spawnMartialArtsReleaseTier(
+      ctx.caster,
+      ctx.row.id,
+      ctx.charge,
+      ctx.targetX,
+      ctx.targetY,
+      ctx.target ?? null,
+      ctx.level,
+    ),
+  )
 }
 
 /** CltDo84 `0x6FB24350` (Thunder Storm): `thunderstorm1` above the target unit and `prgoverlay` on it. */
@@ -161,7 +173,7 @@ const cltDo92: CltPrgFunc113c = ctx => {
   const fall = constCalc113c(ctx.row, 1)
   const slide = constCalc113c(ctx.row, 2)
   if (frames <= 0 || fall <= 0 || slide <= 0) return false
-  const skyX = ctx.targetX - (frames * slide) / 32
+  const skyX = ctx.targetX + (frames * slide) / 32
   for (const key of [ctx.row.cltMissileA, ctx.row.cltMissileB]) {
     if (key === '') continue
     const m = ctx.world.spawnMissileByKey(key, skyX, ctx.targetY, ctx.targetX, ctx.targetY, {
@@ -173,22 +185,25 @@ const cltDo92: CltPrgFunc113c = ctx => {
       altitude: frames * fall,
       verticalDescentPerTick: fall,
     })
-    m.vx = slide / 32
+    m.vx = -slide / 32
     m.vy = 0
   }
   return true
 }
 
 /**
- * CltDo93 `0x6FB75670` (CorpseCycler / VineCycler): needs the target unit (the corpse, 0x6FB55F70); spawns
- * `cltmissileb` (`recycler delay`) on it.
+ * CltDo93 `0x6FB75670` (CorpseCycler / VineCycler): needs the target unit (the corpse, 0x6FB55F70);
+ * sprays 3 blood particles via `0x6FAFC500(corpse, 3)` (`0x6FB756D2`) and spawns `cltmissileb`
+ * (`recycler delay`) with BOTH `pOwner = corpse` and `pOrigin = corpse` (`0x6FB756FF..0x6FB75703`)
+ * so `MissCltDoFunc[51]` hides the corpse at elapsed == 23.
  */
 const cltDo93: CltPrgFunc113c = ctx => {
   const corpse = ctx.target
   if (!corpse || ctx.row.cltMissileB === '') return false
+  spawnBloodParticles0x6FAFC500(ctx.world, corpse, 3, false)
   const m = ctx.world.spawnMissileByKey(ctx.row.cltMissileB, corpse.x, corpse.y, corpse.x, corpse.y, {
-    ownerType: ctx.caster.unitType,
-    ownerId: ctx.caster.id,
+    ownerType: corpse.unitType,
+    ownerId: corpse.id,
     sourceSkillId: ctx.row.id,
     skillLevel: Math.max(1, ctx.level),
   })
@@ -241,16 +256,19 @@ export function applyUnitSkillEvent113c(world: ClientWorldInternal, ev: UnitSkil
   const targetY = target ? target.y : ev.x !== 0 && ev.y !== 0 ? ev.y : caster.y
   const base = { world, row, caster, target, targetX, targetY, level: ev.level }
   if (row.progressive) {
-    // 0x6FB52992..0x6FB52A21: no aurastate / aurastat1 -> nothing happens.
+    // 0x6FB52992..0x6FB52A21: no aurastate / aurastat1 or out-of-range charge -> nothing happens.
     if (row.auraState < 0 || row.auraStat1 < 0) return false
     const charge = ev.flag
+    const idx = charge - 1
+    if (!Number.isInteger(charge) || idx < 0 || idx >= row.cltPrgFunc.length) return false
+    const slot = row.cltPrgFunc[idx]
+    if (slot === undefined || slot <= 0) return false
     let charges = (caster as any).chargeCounts as Map<number, number> | undefined
     if (!charges) {
       charges = new Map<number, number>()
       ;(caster as any).chargeCounts = charges
     }
     caster.states.add(row.auraState)
-    const idx = charge - 1
     if (row.prgStack) {
       for (let i = 0; i < idx; i++) {
         charges.set(row.id, i + 1)
@@ -258,8 +276,6 @@ export function applyUnitSkillEvent113c(world: ClientWorldInternal, ev: UnitSkil
       }
     }
     charges.set(row.id, charge)
-    const slot = row.cltPrgFunc[idx]
-    if (slot === undefined || slot <= 0) return false
     if (!runSlot({ ...base, charge }, slot)) return false
     runTail(world, row, caster, target)
     return true
@@ -290,10 +306,12 @@ export function runSkillDoTargetTail113c(
 /**
  * `SkillCltDoFunc[ItemCltEffect]` for item casts (1.13c Skills.txt: #44 Frost Nova / #48 Nova = 10, #53 Chain
  * Lightning = 96):
- * - CltDo10 `0x6FAF07C0`: `missile = cltmissilea` (`0x6FAF0550`, non-progressive), `velocity = Missiles.txt
- *   velocity at the skill level` (`0x6FABCB5C`), ring of that missile around the caster (`0x6FB51020`).
- * - CltDo96 `0x6FB24610`: one `cltmissilea` from the caster toward the target (`0x6FB51340` / `0x6FB55F70`) with
- *   `eval(calc1)` set on it (`0x6FABC448`) — the same missile the regular #53 Do spawns (`normalDo`).
+ * - CltDo10 `0x6FAF07C0`: strictly requires explicit `pTarget = 0x6FB55F70(caster)` (`0x6FAF083F` returns `false` if NULL),
+ *   resolves `missile = cltmissilea`, computes `vel = D2Common.#11169(missileId, slvl)`, and spawns the 64-way ring
+ *   centered on `(pTarget.x, pTarget.y)` with `pOwner = caster`.
+ * - CltDo96 `0x6FB24610`: resolves `pTarget = 0x6FB55F70(caster)`; when non-NULL shifts spawn origin to
+ *   `(pTarget.x, pTarget.y)` (`caster + (target - caster)` at `0x6FB246A9..0x6FB24708`); requires non-zero target coords
+ *   (`0x6FB2472D..3B`), spawns `'chainlightning'`, and stores `#10637(m, eval(calc1))`.
  */
 export function runItemCltEffect113c(
   world: ClientWorldInternal,
@@ -301,24 +319,51 @@ export function runItemCltEffect113c(
   skillId: number,
   slot: number,
   level: number,
-  normalDo: () => void,
-): void {
+  normalDo: () => boolean | void,
+  targetX?: number,
+  targetY?: number,
+): boolean {
   const row = getSkillClientRow113c(skillId)
-  if (!row) return
+  if (!row) return false
   if (slot === 10) {
+    const target = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+    if (!target) return false
     const key = row.cltMissileA.trim().toLowerCase()
     const m = key ? CANONICAL_113C_MISSILES[key] : undefined
-    if (!m) return
-    spawnCltDo25Ring113c(world, m.name, caster.x, caster.y, missileTxtVelocity113c(m, Math.max(1, level)), {
+    if (!m) return false
+    spawnCltDo25Ring113c(world, m.name, target.x, target.y, missileTxtVelocity113c(m, Math.max(1, level)), {
       ownerType: caster.unitType,
       ownerId: caster.id,
       sourceSkillId: skillId,
       skillLevel: Math.max(0, level),
     })
-    return
+    return true
   }
   if (slot === 96) {
-    normalDo()
-    return
+    caster.flags = (caster.flags | 0x40) >>> 0
+    const target = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+    const originX = target ? target.x : caster.x
+    const originY = target ? target.y : caster.y
+    const tx = targetX ?? (target ? target.x : caster.targetX ?? 0)
+    const ty = targetY ?? (target ? target.y : caster.targetY ?? 0)
+    if (tx === 0 || ty === 0) return false
+    const key = row.cltMissileA.trim().toLowerCase() || 'chainlightning'
+    const aimX =
+      tx === originX && ty === originY
+        ? originX + (target ? target.x - caster.x : 0)
+        : tx
+    const aimY =
+      tx === originX && ty === originY
+        ? originY + (target ? target.y - caster.y : 0)
+        : ty
+    const bolt = world.spawnMissileByKey(key, originX, originY, aimX, aimY, {
+      ownerType: caster.unitType,
+      ownerId: caster.id,
+      sourceSkillId: skillId,
+      skillLevel: Math.max(1, level),
+    })
+    bolt.cltCountdown = chainLightningHits113c(level)
+    return true
   }
+  return normalDo() !== false
 }

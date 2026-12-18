@@ -179,6 +179,7 @@ import {
   spawnMissilesForSkillImpl,
   spawnMonsterModeMissileImpl,
   syncSelfRightHandAuraStateImpl,
+  tickSpiderLayTrail0x6FB078F0,
 } from './world-skill-missiles.ts'
 import { runItemCltEffect113c, runSkillDoTargetTail113c } from './skill-prg-dispatch-113c.ts'
 import { getSkillClientRow113c } from '../../common/skills/skill-client-113c.ts'
@@ -755,9 +756,26 @@ export class ClientWorld {
 
   /** 1.13c D2Client `0x6FB6F935` ("PopupHireling" user preference): suppresses merc hire tip when true. */
   popupHirelingDisabled = false
+  /** `D2Client.dll 0x6FBD23F3` (`bSpeaking`): suppresses `S2C 0x5D` selected-quest override (`0x6FACE523`) while quest speech replays. */
+  get questLogSpeaking113c(): boolean {
+    return this._questLog.speaking
+  }
 
-  /** MonStats ids queued by S2C 0xA4 (D2Client.dll 0x6fb5d760 -> 0x6fb1a0c0) for asset preloading. */
+  set questLogSpeaking113c(value: boolean) {
+    this._questLog.speaking = Boolean(value)
+  }
+
+  /** MonStats ids queued by S2C 0xA4 / 0x5D (D2Client.dll 0x6fb5d760 / 0x6face42f -> 0x6fb1a0c0) for asset preloading. */
   readonly _monsterPreloadRequests: number[] = []
+
+  /** Queue a MonStats classId for background art preloading (`D2Client.dll 0x6FB1A0C0`, drained by `main.ts`). */
+  requestMonsterPreload(classId: number): void {
+    const cls = Math.trunc(classId)
+    if (!Number.isFinite(cls) || cls < 0) return
+    if (!this._monsterPreloadRequests.includes(cls)) {
+      this._monsterPreloadRequests.push(cls)
+    }
+  }
 
   /**
    * Transient skill message rewrite from 1.13c D2Client `0x6FAC9030` (`sCheckSkillMessage`):
@@ -850,6 +868,8 @@ export class ClientWorld {
   private readonly _blockedSubTiles = new Set<string>()
   private readonly _missileBlockedSubTiles = new Set<string>()
   private readonly _unblockedSubTiles = new Set<string>()
+  /** Dynamic per-subtile collision bitmasks stamped by skills/states (e.g. Nest `#167` bit `0x100`, `0x6FB22290`). */
+  private readonly _dynamicSubTileCollisionBits = new Map<string, number>()
   /** Object-unit footprints currently stamped into `_blockedSubTiles` (unit key -> stamped sub-tile keys). */
   private readonly _objectCollisionFootprints = new Map<string, readonly string[]>()
   /** Object-unit footprints with `BlockMissile=1` / `BlocksVis=1` stamped into `_missileBlockedSubTiles`. */
@@ -864,6 +884,9 @@ export class ClientWorld {
   private _nearRoomObjectFinder: ((subX: number, subY: number, classId: number) => ClientUnit | null) | null = null
   private _missileCollisionChecker:
     | ((subX: number, subY: number, collideType: number) => boolean)
+    | null = null
+  private _collisionMaskChecker:
+    | ((subX: number, subY: number, maskBits: number) => boolean)
     | null = null
   private _collisionContextGetter: (() => unknown) | null = null
   private _collisionContextKey: unknown = null
@@ -985,12 +1008,17 @@ export class ClientWorld {
         // D2Client.dll 0x6FADA700 -> 0x6FB078F0: STATE_SPIDERLAY (22) spawns client spider web trail on new sub-tile.
         const u = this._monsters.get(npcUnit.dwUnitId)
         if (!u || u.dead) return
-        this.spawnMissileByKey('spidergoolay', u.x, u.y, u.x, u.y, {
-          ownerType: 'monster',
-          ownerId: u.id,
-          sourceSkillId: 173,
-          skillLevel: 1,
-        })
+        u.x = npcUnit.preciseX
+        u.y = npcUnit.preciseY
+        u.setDirection(npcUnit.direction)
+        ;(u as unknown as { _spiderLayNpcTick?: number })._spiderLayNpcTick = this.frameCount
+        tickSpiderLayTrail0x6FB078F0(
+          this as unknown as ClientWorldInternal,
+          u,
+          true,
+          npcUnit.subtileX,
+          npcUnit.subtileY,
+        )
       },
     })
   }
@@ -1138,6 +1166,9 @@ export class ClientWorld {
       unit.dead = true
     } else if (!wasDead) {
       unit.mode = npcUnit.dwAnimMode
+    }
+    if (unit.mode !== 14) {
+      unit.activeSeqMode = undefined
     }
     if (!wasDead && unit.dead) {
       unit.diedAtMs = this._timeMs
@@ -2042,6 +2073,7 @@ export class ClientWorld {
     modeOrClipKey: number | string,
     unitId = this.selfId,
     skillId?: number,
+    excludingShrineSkill = false,
   ): CharacterAnimSpeedParams {
     const unit = unitId !== 0 ? this.getUnit('player', unitId) : undefined
     const isSelf = unitId === this.selfId || this.selfId === 0
@@ -2068,6 +2100,10 @@ export class ClientWorld {
           : hasDelirium
             ? 212
             : undefined
+    const hasShrineSkill =
+      !excludingShrineSkill &&
+      (Boolean(unit?.states.has(134)) || (isSelf && this._self.states.has(134)))
+    const shrineSkillBonus = hasShrineSkill ? 2 : 0
     let skillVelocityPercent = 0
     if (isSelf) {
       const entry148 = this._self.skillEntries.get(148)
@@ -2079,11 +2115,16 @@ export class ClientWorld {
           ? Math.max(
               base148 + Math.max(0, Number(entry148?.bonus ?? 0)),
               Number(this._self.skills.get(148) ?? base148),
-            )
+            ) + shrineSkillBonus
           : 0
       if (eff148 > 0) {
         // Increased Speed #148 passivecalc1 = dm12 (7, 50) → D2Common 0x6FD9DC30 (issue #1678).
         skillVelocityPercent += computeDiminishingReturns(7, 50, eff148)
+      }
+    } else if (unit) {
+      const remoteBase148 = Math.max(0, Number(unit.skills.get(148) ?? 0))
+      if (remoteBase148 > 0) {
+        skillVelocityPercent += computeDiminishingReturns(7, 50, remoteBase148 + shrineSkillBonus)
       }
     }
     return resolveCharacterAnimSpeedParams(classId, modeOrClipKey, {
@@ -2101,6 +2142,25 @@ export class ClientWorld {
         Boolean(unit?.states.has(STATE_HOLYSHIELD)) ||
         (isSelf && this._self.states.has(STATE_HOLYSHIELD)),
     })
+  }
+
+  /**
+   * `D2Common.#10418` (`0x6FDA2AE0` `UpdateAllPassiveSkills`, invoked by `StateSetFunc[9]` `0x6FB21FC0`
+   * and `StateRemFunc[6]` `0x6FB21FB0` for state `134` `shrine_skill`): refreshes runtime passive-skill
+   * animation velocity and locomotion cadence on `unit`.
+   */
+  updateAllPassiveSkills0x6FDA2AE0(
+    unit: ClientUnit,
+    isSelf: boolean,
+    excludingShrineSkill = false,
+  ): void {
+    if (unit.unitType !== 'player') return
+    const speedInfo = this.resolvePlayerAnimSpeed(unit.mode, unit.id, undefined, excludingShrineSkill)
+    unit.animStepSpeed256 = speedInfo.stepSpeed256
+    unit.animEffRate = speedInfo.effRate
+    if (isSelf && (unit.mode === 2 || unit.mode === 3 || unit.mode === 6)) {
+      this._selfLocomotionAnimSpeed256 = speedInfo.stepSpeed256
+    }
   }
 
   private _selfLocomotionAnimSpeed256: number | undefined
@@ -2303,6 +2363,7 @@ export class ClientWorld {
     unit.modeDurationMs = undefined
     unit.modeElapsedMs = undefined
     if (!freezeMonsterSequence) {
+      unit.activeSeqMode = undefined
       unit.animStepSpeed256 = undefined
     } else if (unit.animStartedAtMs === undefined && prevCastStartedAtMs !== undefined) {
       unit.animStartedAtMs = prevCastStartedAtMs
@@ -2432,6 +2493,16 @@ export class ClientWorld {
   }
 
   /**
+   * Registers a raw 1.13c collision bitmask callback (`D2Common.#10839` LOS `0x0002` `COLLIDE_VISIBLE`, etc.).
+   */
+  setCollisionMaskChecker(
+    checker: ((subX: number, subY: number, maskBits: number) => boolean) | null,
+  ): void {
+    this._collisionMaskChecker = checker
+    this._collisionRevision++
+  }
+
+  /**
    * Marks or unmarks an individual sub-tile `(subX, subY)` as blocked for walk and missile collision.
    */
   setSubTileBlocked(subX: number, subY: number, blocked = true): void {
@@ -2449,8 +2520,44 @@ export class ClientWorld {
     }
   }
 
+  /** Stamps collision bitmask `mask` at sub-tile `(subX, subY)` (`D2Common.#10588` pattern 1). */
+  setSubTileCollisionBits(subX: number, subY: number, mask: number): void {
+    const bits = mask & 0xffff
+    if (bits === 0) return
+    const key = `${Math.floor(subX)},${Math.floor(subY)}`
+    const prev = this._dynamicSubTileCollisionBits.get(key) ?? 0
+    const next = (prev | bits) & 0xffff
+    if (next !== prev) {
+      this._dynamicSubTileCollisionBits.set(key, next)
+      this._collisionRevision++
+    }
+  }
+
+  /** Clears collision bitmask `mask` at sub-tile `(subX, subY)` (`D2Common.#11073` pattern 1, e.g. `0x6FB22290`). */
+  clearSubTileCollisionBits(subX: number, subY: number, mask: number): void {
+    const bits = mask & 0xffff
+    if (bits === 0) return
+    const key = `${Math.floor(subX)},${Math.floor(subY)}`
+    const prev = this._dynamicSubTileCollisionBits.get(key) ?? 0
+    if (prev === 0) return
+    const next = (prev & ~bits) & 0xffff
+    if (next === 0) {
+      this._dynamicSubTileCollisionBits.delete(key)
+    } else {
+      this._dynamicSubTileCollisionBits.set(key, next)
+    }
+    if (next !== prev) {
+      this._collisionRevision++
+    }
+  }
+
+  /** Reads dynamic collision bitmask stamped at sub-tile `(subX, subY)`. */
+  getSubTileCollisionBits(subX: number, subY: number): number {
+    return this._dynamicSubTileCollisionBits.get(`${Math.floor(subX)},${Math.floor(subY)}`) ?? 0
+  }
+
   hasExplicitBlockedSubTiles(): boolean {
-    return this._blockedSubTiles.size > 0
+    return this._blockedSubTiles.size > 0 || this._dynamicSubTileCollisionBits.size > 0
   }
 
   /**
@@ -2576,6 +2683,10 @@ export class ClientWorld {
     const iy = Math.floor(subY)
     const key = `${ix},${iy}`
     if (this._blockedSubTiles.size > 0 && this._blockedSubTiles.has(key)) return true
+    if (this._dynamicSubTileCollisionBits.size > 0) {
+      const dynBits = this._dynamicSubTileCollisionBits.get(key) ?? 0
+      if ((dynBits & 0x0101) !== 0) return true
+    }
     if (this._unblockedSubTiles.size > 0 && this._unblockedSubTiles.has(key)) return false
     if (this._collisionChecker) {
       return Boolean(this._collisionChecker(ix, iy))
@@ -2586,6 +2697,8 @@ export class ClientWorld {
   /**
    * Returns `true` when sub-tile `(subX, subY)` blocks a missile with the given 1.13c `CollideType`.
    * - `CollideType === 0`: never blocked by terrain/walls (`false`).
+   * - `CollideType === 4`: strict `COLLIDE_MISSILE_BARRIER` (`0x0004` only, excluding `COLLIDE_DOOR` `0x0800`
+   *   and walkability fallback; used by `D2Client.dll 0x6FB63A90` Anya vent & `0x6FB68DF0` Cairn Stones).
    * - `CollideType === 8`: floor-hugging missiles blocked by `COLLIDE_WALL | COLLIDE_MISSILE_BARRIER | COLLIDE_DOOR` (`0x0805`).
    * - `CollideType === 1, 3, 6` (default `3`): flying missiles blocked by `COLLIDE_MISSILE_BARRIER | COLLIDE_DOOR` (`0x0804`).
    * - `missileSize` (`1..3`, `D2Common.#10229` `0x6FD80F80` -> `0x6FD9CE00` `COLLISION_CheckMaskWithSize`):
@@ -2610,19 +2723,58 @@ export class ClientWorld {
         if (this._missileCollisionChecker(ix, iy, collideType)) return true
         continue
       }
-      if (this._collisionChecker) {
+      if (collideType !== 4 && this._collisionChecker) {
         if (this._collisionChecker(ix, iy)) return true
       }
     }
     return false
   }
 
-  attachUnitOverlay(unit: ClientUnit, overlayToken: string, loop = false): ClientUnitOverlay {
-    return attachUnitOverlayImpl.call(this as unknown as ClientWorldInternal, unit, overlayToken, loop)
+  /**
+   * Tests whether sub-tile `(subX, subY)` has any collision bit in `maskBits` set
+   * (e.g. `0x0002` = `COLLIDE_VISIBLE` for `D2Client 0x6FB384A5 -> D2Common.#10839` sound LOS occlusion).
+   */
+  isSubTileCollisionMaskBlocked(subX: number, subY: number, maskBits: number): boolean {
+    if (maskBits === 0) return false
+    const ix = Math.floor(subX)
+    const iy = Math.floor(subY)
+    const key = `${ix},${iy}`
+    if (this._unblockedSubTiles.size > 0 && this._unblockedSubTiles.has(key)) {
+      return false
+    }
+    if (this._collisionMaskChecker) {
+      return this._collisionMaskChecker(ix, iy, maskBits)
+    }
+    if (this._blockedSubTiles.size > 0 && this._blockedSubTiles.has(key)) {
+      return true
+    }
+    if (this._collisionChecker) {
+      return this._collisionChecker(ix, iy)
+    }
+    return false
   }
 
-  attachServerOverlay(unit: ClientUnit, overlayIndex: number): ClientUnitOverlay | undefined {
-    return attachServerOverlayImpl.call(this as unknown as ClientWorldInternal, unit, overlayIndex)
+  attachUnitOverlay(
+    unit: ClientUnit,
+    overlayToken: string,
+    loop = false,
+    opts?: {
+      readonly startFrameJitter?: number | undefined
+      readonly animRateJitter?: number | undefined
+    },
+  ): ClientUnitOverlay {
+    return attachUnitOverlayImpl.call(this as unknown as ClientWorldInternal, unit, overlayToken, loop, opts)
+  }
+
+  attachServerOverlay(
+    unit: ClientUnit,
+    overlayIndex: number,
+    opts?: {
+      readonly startFrameJitter?: number | undefined
+      readonly animRateJitter?: number | undefined
+    },
+  ): ClientUnitOverlay | undefined {
+    return attachServerOverlayImpl.call(this as unknown as ClientWorldInternal, unit, overlayIndex, opts)
   }
 
   spawnMissileByKey(
@@ -2656,8 +2808,25 @@ export class ClientWorld {
   }
 
   /** One martial-arts release tier (`SkillCltDoFunc` slot of Skills.txt `cltprgfunc[tier - 1]`). */
-  spawnMartialArtsReleaseTier(unit: ClientUnit, skillId: number, tier: number, targetX: number, targetY: number): void {
-    spawnMartialArtsReleaseTierImpl.call(this as unknown as ClientWorldInternal, unit, skillId, tier, targetX, targetY)
+  spawnMartialArtsReleaseTier(
+    unit: ClientUnit,
+    skillId: number,
+    tier: number,
+    targetX: number,
+    targetY: number,
+    target?: ClientUnit | null,
+    skillLevel = 1,
+  ): boolean {
+    return spawnMartialArtsReleaseTierImpl.call(
+      this as unknown as ClientWorldInternal,
+      unit,
+      skillId,
+      tier,
+      targetX,
+      targetY,
+      target,
+      skillLevel,
+    )
   }
 
   triggerMonsterGetHitFx(unit: ClientUnit): void {
@@ -2703,6 +2872,58 @@ export class ClientWorld {
       roomSubW,
       roomSubH,
     )
+  }
+
+  /**
+   * `D2Client.dll` `0x6FACE070`: consumes `questLog.baalThroneMonsterPending` (set by `S2C 0x50` type 36),
+   * spawns `2..4` client-only (`flags |= 0x200000`) `UNIT_MONSTER` units of `classId = 0x95` (`149`, chicken)
+   * at `(x + (i & 1), y + (i & 1))`, and records `baalThroneLastMonsterGuid` / `baalThroneMonsterSpawned`.
+   */
+  spawnPendingBaalThroneClientMonsters113c(
+    x: number = this._self.x,
+    y: number = this._self.y,
+  ): readonly ClientUnit[] {
+    // D2Client.dll 0x6FAD5D30..0x6FAD5D43: only spawn if [0x6FBD339F]!=0 AND 0x6FACD6E0 returns 0.
+    if (!this._questLog.baalThroneMonsterPending || this.hasLiveBaalThroneClientMonster113c()) {
+      return []
+    }
+    const plan = this._questLog.consumeBaalThroneMonsterSpawn113c(this._questFxSeed, x, y)
+    if (!plan) return []
+    const spawned: ClientUnit[] = []
+    let lastAllocatedUnitId = this._questLog.baalThroneLastMonsterWorldUnitId
+    for (const s of plan.spawns) {
+      // Allocate in disjoint high client-only namespace (`0x7f110000+`), never overwriting live server monsters (`0x6FB577BC`).
+      let unitId = s.worldUnitId
+      while (this._units.has(makeUnitKey('monster', unitId))) {
+        unitId = (unitId + 1) >>> 0
+      }
+      const unit = new ClientUnit({
+        unitType: 'monster',
+        id: unitId,
+        classId: plan.classId,
+        x: s.x,
+        y: s.y,
+        mode: 1,
+        flags: 0x200000,
+      })
+      this._units.set(unit.key, unit)
+      lastAllocatedUnitId = unitId
+      spawned.push(unit)
+    }
+    this._questLog.baalThroneLastMonsterWorldUnitId = lastAllocatedUnitId
+    return spawned
+  }
+
+  /**
+   * `D2Client.dll` `0x6FACD6E0`: returns true if `baalThroneMonsterSpawned` is set and the last
+   * spawned client-only class `0x95` monster (`flags & 0x200000`) is present in the world.
+   */
+  hasLiveBaalThroneClientMonster113c(): boolean {
+    if (!this._questLog.baalThroneMonsterSpawned) return false
+    const targetId =
+      this._questLog.baalThroneLastMonsterWorldUnitId || this._questLog.baalThroneLastMonsterGuid
+    const u = this.getUnit('monster', targetId)
+    return u !== undefined && u.unitType === 'monster' && (u.flags & 0x200000) !== 0 && u.classId === 0x95
   }
 
   spawnCairnStonesController(stoneX: number, stoneY: number): ClientUnit {
@@ -2909,7 +3130,7 @@ export class ClientWorld {
     skillLevel = 1,
     isSecondHand = false,
     triggerParam?: number,
-  ): void {
+  ): boolean {
     // 1.13c client Do 0x6FB52C90: `param` (`[esp+0x34]`) from item casts or S2C 0x99/0x9A selects:
     // - 0x6FB52D02..0x6FB52DB8: when `cltmissile > 0` and `param != 0` and target coords are non-zero,
     //   spawns at `(targetX, targetY)` heading outward to `(2*targetX - caster.x, 2*targetY - caster.y)`.
@@ -2923,17 +3144,40 @@ export class ClientWorld {
         ? triggerParam !== 0
         : (caster.castState as { itemOrigin?: boolean } | undefined)?.itemOrigin === true
     const itemCltEffect = isItemEffectParam ? (row?.itemCltEffect ?? 0) : 0
+    let doOk = true
     if (hasExplicitNonZeroParam && row && row.cltMissile !== '' && row.cltDoFunc === 0 && targetX !== 0 && targetY !== 0) {
       const dx = targetX - caster.x
       const dy = targetY - caster.y
+      const isSkillLob = skillId === 251 || skillId === 283 || skillId === 286
       this.spawnMissileByKey(row.cltMissile, targetX, targetY, targetX + dx, targetY + dy, {
         ownerType: caster.unitType,
         ownerId: caster.id,
         sourceSkillId: skillId,
         skillLevel,
+        ...(isSkillLob ? { lob: true, lobClampRange: true, lobHeight: 0x1e } : {}),
       })
     } else if (itemCltEffect > 1) {
-      runItemCltEffect113c(this as unknown as ClientWorldInternal, caster, skillId, itemCltEffect, skillLevel, () =>
+      doOk = runItemCltEffect113c(
+        this as unknown as ClientWorldInternal,
+        caster,
+        skillId,
+        itemCltEffect,
+        skillLevel,
+        () =>
+          spawnMissilesForSkillImpl.call(
+            this as unknown as ClientWorldInternal,
+            caster,
+            skillId,
+            targetX,
+            targetY,
+            skillLevel,
+            isSecondHand,
+          ),
+        targetX,
+        targetY,
+      )
+    } else {
+      doOk =
         spawnMissilesForSkillImpl.call(
           this as unknown as ClientWorldInternal,
           caster,
@@ -2942,28 +3186,37 @@ export class ClientWorld {
           targetY,
           skillLevel,
           isSecondHand,
-        ),
-      )
-    } else {
-      spawnMissilesForSkillImpl.call(
-        this as unknown as ClientWorldInternal,
-        caster,
-        skillId,
-        targetX,
-        targetY,
-        skillLevel,
-        isSecondHand,
-      )
+        ) !== false
     }
-    if (!isSecondHand) {
-      // 1.13c client Do tail (0x6FB52E7A / 0x6FB52EA4): tgtsound + tgtoverlay on the skill's target unit
-      // (0x6FB55F70 = the caster's current target, corpses included).
+    if (caster.castState?.skillId === skillId) {
+      // 0x6FB52E34: free cast light once Skills ClientDo runs on the action frame.
+      caster.castState.castLightFreed = true
+    }
+    if (doOk && !isSecondHand) {
+      // 1.13c client Do tail (0x6FB52E7A / 0x6FB52EA4): runs ONLY when SkillCltDoFunc returned non-zero.
       runSkillDoTargetTail113c(
         this as unknown as ClientWorldInternal,
         skillId,
         this.resolveSkillDoTargetUnit(caster, skillId, targetX, targetY),
       )
+      // 1.13c D2Client.dll 0x6FB52EF1..0x6FB52F3D: update local player skill-delay timestamp ONLY when
+      // gpPlayer == pUnit (`isSelf`), at Do time, clamped to <= 0x0C (12) frames (and only when seqFrame == 0 for SQ mode 18).
+      const isSelfCaster =
+        caster.unitType === 'player' && (caster.id === this.selfId || this.selfId === 0)
+      const seqOk =
+        caster.mode !== 18 || ((caster.castState?.dwFrame ?? 0) >> 8) === 0
+      const rawDelayFrames = SKILLS_BY_ID[skillId]?.delay ?? 0
+      if (isSelfCaster && seqOk && rawDelayFrames > 0) {
+        const clampedFrames = Math.min(12, rawDelayFrames)
+        const delayMs = clampedFrames * 40
+        const now = this.resolveEventNowMs()
+        this._skillDelayUntilMs = now + delayMs
+        this._skillDelayDurationMs = delayMs
+        caster.states.add(121)
+        this._self.states.add(121)
+      }
     }
+    return doOk
   }
 
   /**
@@ -3210,6 +3463,41 @@ export class ClientWorld {
   }
 
   /**
+   * Resolves the revealed room key (`"${areaId}:${tileX}:${tileY}"`) containing `(subX, subY)`,
+   * or `''` if no revealed room covers that coordinate. Used by `CommandMapper` (`0x6FB01F13`)
+   * to detect room transitions for the 500ms warp-tile hover debounce.
+   */
+  resolveRoomKeyAt(subX: number, subY: number): string {
+    if (this._revealedRooms.size === 0 || (subX === 0 && subY === 0)) return ''
+    const tx = Math.floor(subX / 5)
+    const ty = Math.floor(subY / 5)
+    for (const key of this._revealedRooms) {
+      const seeded = this._revealedRoomSeeds.get(key)
+      if (seeded && seeded.areaId > 0) {
+        if (
+          subX >= seeded.subX &&
+          subX < seeded.subX + seeded.subW &&
+          subY >= seeded.subY &&
+          subY < seeded.subY + seeded.subH
+        ) {
+          return key
+        }
+        continue
+      }
+      const firstColon = key.indexOf(':')
+      const secondColon = key.indexOf(':', firstColon + 1)
+      if (firstColon <= 0 || secondColon <= firstColon) continue
+      const areaId = Number(key.slice(0, firstColon))
+      const rx = Number(key.slice(firstColon + 1, secondColon))
+      const ry = Number(key.slice(secondColon + 1))
+      if (areaId > 0 && tx >= rx && tx < rx + 8 && ty >= ry && ty < ry + 8) {
+        return key
+      }
+    }
+    return ''
+  }
+
+  /**
    * 1.13c `DUNGEON_AllocRoom1` (`0x6fd8c720`) / `DRLGROOM_AllocRoom1` (`0x6fd7e27c`):
    * registers the active client room's `pRoom1->pSeed` (`[+0x6c, +0x70]`, initialized via
    * `SEED_InitLowSeed(&pRoom1->pSeed, roomInitSeed)`) so units spawned inside the room derive
@@ -3293,17 +3581,30 @@ export class ClientWorld {
   }
 
   /**
+   * `D2Client.dll 0x6FAD1B10` (`RosterPets_IsPetHostileToLocal`):
+   * Resolves `unitId` in `this._pets` (`g_pPetList`, `0x6FBCC4D4`) to `ownerId` (`0xFFFFFFFF` if absent).
+   * Returns `true` (hostile) when `ownerId === 0xFFFFFFFF`; otherwise returns directed
+   * `owner -> local` hostility bit `0x08` (`0x6FAFFD90(ownerId, localId, 0x08)`).
+   */
+  isPetHostileToLocal0x6FAD1B10(unitId: number): boolean {
+    const pet = this._pets.get(unitId >>> 0)
+    const ownerId = pet !== undefined ? (pet.ownerId >>> 0) : 0xffffffff
+    if (ownerId === 0xffffffff || ownerId === 0) {
+      return true
+    }
+    const localId = this.selfId >>> 0
+    if (localId !== 0 && ownerId === localId) {
+      return false
+    }
+    return (this.getPlayerRelationFlags(ownerId, localId) & 0x08) !== 0
+  }
+
+  /**
    * 0x6fb57a5a..0x6fb57b5b (still inside the monster create 0x6fb57780, after the room seed): the unit's palette
-   * index (gfx+0x38) and base palette (gfx+0x34). Queries directed hostility (`0x6fad1b10 -> 0x6faffd90` bit 0x08).
+   * index (gfx+0x38) and base palette (gfx+0x34). Queries directed hostility via `0x6fad1b10 -> 0x6faffd90` bit 0x08.
    */
   initMonsterPaletteIndex(unit: ClientUnit): void {
-    const ownerId = unit.ownerId ?? 0
-    const isHostileOwner =
-      ownerId > 0 &&
-      this.selfId > 0 &&
-      ownerId !== this.selfId &&
-      ((this.getPlayerRelationFlags(this.selfId, ownerId) & 0x08) !== 0 ||
-        (this.getPlayerRelationFlags(ownerId, this.selfId) & 0x08) !== 0)
+    const isHostileOwner = this.isPetHostileToLocal0x6FAD1B10(unit.id)
     const idx = resolveMonsterPaletteIndex113c({
       classId: unit.classId,
       flags: unit.flags ?? 0,
@@ -3311,7 +3612,7 @@ export class ClientWorld {
       superUniqueId: unit.superUniqueId,
       difficulty: this.difficulty,
       seed: unit.seed,
-      hasFriendlyOwner: ownerId > 0 && !isHostileOwner,
+      hasFriendlyOwner: !isHostileOwner,
     })
     unit.basePaletteIndex = idx
     unit.paletteIndex = idx
@@ -3459,6 +3760,7 @@ export class ClientWorld {
     this._blockedSubTiles.clear()
     this._missileBlockedSubTiles.clear()
     this._unblockedSubTiles.clear()
+    this._dynamicSubTileCollisionBits.clear()
     this._objectCollisionFootprints.clear()
     this._objectMissileCollisionFootprints.clear()
     this._objectUnblockedFootprints.clear()
@@ -4221,7 +4523,8 @@ export class ClientWorld {
     this._rosterSortSeq = 0
     this._petHostilityRefreshSeq = 0
     this._hasLoadedAct = false
-    this._gameFlagsInitUiSeq = 0
+    // Keep `_gameFlagsInitUiSeq` monotonic across `ClientWorld.reset()` so Game 2's S2C 0x01
+    // always advances past `HudModel.lastConsumedGameFlagsInitUiSeq` and runs `HudManager.resetForInitUi()`.
     this._gameLogonSuccessCount = 0
     this._serverConnected = false
     this._compressionMode = null
@@ -4335,6 +4638,7 @@ export class ClientWorld {
     this._blockedSubTiles.clear()
     this._missileBlockedSubTiles.clear()
     this._unblockedSubTiles.clear()
+    this._dynamicSubTileCollisionBits.clear()
     this._objectCollisionFootprints.clear()
     this._objectMissileCollisionFootprints.clear()
     this._objectUnblockedFootprints.clear()

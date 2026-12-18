@@ -89,6 +89,11 @@ export interface Ds1Wall {
    * from POPS style-matching fade (`DRLGPRESET_TogglePopsVisibility` `0x6fd5a25b: test ah, 1`).
    */
   readonly popLinkage?: boolean
+  /**
+   * DRLG walls only: raw `D2DrlgTileDataStrc.dwFlags` (`+0x14`), read by `D2Client 0x6FB2A715`:
+   * when `(tileFlags & 0x1c000) === 0`, the tile routes into the floor/shadow pass ahead of roof/wall splitting.
+   */
+  readonly tileFlags?: number
 }
 
 /** One floor or shadow cell. */

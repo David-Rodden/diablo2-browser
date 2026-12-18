@@ -110,7 +110,8 @@ describe('Diablo II v1.13c Necromancer & Paladin Spell VFX Parity (B13: #1132-#1
       expect(redLight).toBeDefined()
       expect(redLight?.x).toBe(105)
       expect(redLight?.y).toBe(103)
-      expect(redLight?.maxTicks).toBe(10)
+      // 1.13c 0x6FB78EEF passes hardcoded slvl=2 to redlightmissile (Missiles.txt #151 Range=10, LevRange=10 => 10 + 10*2 = 30).
+      expect(redLight?.maxTicks).toBe(30)
     }
   })
 
@@ -187,11 +188,12 @@ describe('Diablo II v1.13c Necromancer & Paladin Spell VFX Parity (B13: #1132-#1
     farMon.lifePct = 128
     ;(world as any)._monsters.set(360, farMon)
 
-    // Cast FoH at slvl=1 (calc4 = ln12 = 6 + (1 - 1)*1 = 6 max bolts)
+    // Cast FoH at slvl=1 (calc4 = ln12 = 6 + (1 - 1)*1 = 6 max bolts); CltDo[37] (0x6FADBD20) requires explicit targetUnit.
+    paladin.targetUnit = { unitType: 'monster', id: 300 }
     ;(world as any).spawnMissilesForSkill(paladin, 121, 110, 100, 1)
 
-    // #1135 / #1281: Client attaches handofgod on targetMon and deduplicates S2C 0x11 (overlayIndex 158)
-    expect(primaryTarget.overlays.filter((o: any) => o.token === 'handofgod').length).toBe(1)
+    // 1.13c CltDo[37] (0x6FADBD20) does NOT locally attach handofgod; server sends it via S2C 0x11 (overlayIndex 158).
+    expect(primaryTarget.overlays.filter((o: any) => o.token === 'handofgod').length).toBe(0)
 
     // #1134: Client spawns fistoftheheavensdelay (#233, maxTicks=10), NOT fistofares
     const missiles = Array.from(world.units.values()).filter(u => u.unitType === 'missile')
@@ -202,7 +204,7 @@ describe('Diablo II v1.13c Necromancer & Paladin Spell VFX Parity (B13: #1132-#1
     expect(fohDelay?.y).toBe(100)
     expect(fohDelay?.maxTicks).toBe(10)
 
-    // #1135 / #1281: S2C 0x11 UnitOverlay refreshes handofgod without stacking a duplicate overlay
+    // #1135: S2C 0x11 UnitOverlay attaches handofgod exactly once
     world.applyEvent({
       type: 'UnitOverlay',
       rawUnitType: 1,
@@ -270,7 +272,10 @@ describe('Diablo II v1.13c Necromancer & Paladin Spell VFX Parity (B13: #1132-#1
       state: 99,
     } as any)
 
-    expect((corpse as any).hidden).toBe(true)
+    // 1.13c D2Client.dll 0x6FB239C0 (`0x6FB23A7B..0x6FB23A81`): sets UNITFLAGEX_NODRAW (`clientNoDraw = true`)
+    // and UNITFLAG_NOSHADOW (`flags |= 0x20`) rather than ad-hoc `hidden`.
+    expect(corpse.clientNoDraw).toBe(true)
+    expect((corpse.flags & 0x20) !== 0).toBe(true)
     expect((corpse as any).redeemed).toBe(true)
     expect(corpse.overlays.length).toBe(0)
 

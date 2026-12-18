@@ -13,6 +13,8 @@ import { decodeCof, cofLayerOrder } from '../src/common/formats/cof';
 import { decodeDcc } from '../src/common/formats/dcc';
 
 import { TruncatedDataError, InvalidFieldError, FormatError } from '../src/common/formats/reader';
+import { MpqArchive } from '../src/common/mpq/archive.ts';
+import { fileSource } from '../src/baker/io/file-source.ts';
 
 describe('Malformed binary formats fail loudly', () => {
 
@@ -132,16 +134,17 @@ describe('Malformed binary formats fail loudly', () => {
   });
 
   describe('cof', () => {
-    // `samples/d2/` holds the original MPQ *archives*, not an extracted tree,
-    // so the presence of that directory says nothing about whether this loose
-    // .cof exists. Guard on the file we actually open, otherwise dropping in
-    // real assets turns a silent skip into a hard ENOENT.
-    const realCofPath = path.join(__dirname, '../samples/d2/data/global/chars/so/co/sowaxlbh.cof');
-    const hasRealCof = fs.existsSync(realCofPath);
-    test.skipIf(!hasRealCof)('valid decodes successfully on real asset', () => {
-      const validCof = fs.readFileSync(realCofPath);
+    const d2CharMpqPath = path.join(__dirname, '../samples/d2/d2char.mpq');
+    const hasD2CharMpq = fs.existsSync(d2CharMpqPath);
+    test.skipIf(!hasD2CharMpq)('valid decodes successfully on real asset', async () => {
+      const archive = await MpqArchive.open(await fileSource(d2CharMpqPath));
+      const entry = archive.find('data\\global\\chars\\so\\cof\\sowlhth.cof');
+      expect(entry).toBeDefined();
+      const validCof = await archive.read(entry!);
       const out = decodeCof(validCof);
-      expect(out.numberOfLayers).toBe(16);
+      expect(out.numberOfLayers).toBe(8);
+      expect(out.framesPerDirection).toBe(8);
+      expect(out.numberOfDirections).toBe(16);
     });
 
     test('truncated file', () => {

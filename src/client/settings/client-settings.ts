@@ -97,6 +97,12 @@ export interface AutomapRadarConfig {
   readonly automapShowWaypoints?: boolean
 }
 
+/** 1.13c D2sound.#10042 (`0x6F9B9B30`) Sound Mixer mode (`0` = 2D, `1` = 3D DS3D, `2` = 3D EAX). */
+export type SoundMode113c = 0 | 1 | 2
+
+/** 1.13c D2sound.#10042 (`0x6F9B9B30`) NPC Speech mode (`0` = audioOnly, `1` = textOnly, `2` = audioAndText). */
+export type ClientNpcSpeechMode = 'audioAndText' | 'audioOnly' | 'textOnly'
+
 export interface GroundItemEnhancementsConfig {
   readonly showUniqueSetBeams: boolean
   readonly alwaysShowUniqueSetLabels: boolean
@@ -129,7 +135,18 @@ export interface ClientSettings
   readonly graphicsQuality: GraphicsQuality
   readonly weatherOverride: WeatherOverrideSetting // default: 'off'
   readonly audioMuted: boolean // default: false
-  readonly masterVolume: number // default: 0.8 (0..1)
+  /** 1.13c D2sound.#10042 (`0x6F9B9B30`) Master Volume (`[0x6F9C64A4]` default `100` -> `1.0`). */
+  readonly masterVolume: number // default: 1.0 (0..1)
+  /** 1.13c D2sound.#10042 (`0x6F9B9B30`) Music Volume (`[0x6F9C64A8]` default `50` -> `0.5`). */
+  readonly musicVolume?: number | undefined // default: 0.5 (0..1)
+  /** 1.13c D2sound.#10042 (`0x6F9B9B30`) Sound Mixer (`[0x6F9C64A0]` default `0`, `0..2`). */
+  readonly soundMode?: SoundMode113c | undefined
+  /** 1.13c D2sound.#10042 (`0x6F9B9B30`) Positional Bias (`[0x6F9C64AC]` default `50`, `0..100`). */
+  readonly positionalBias?: number | undefined
+  /** 1.13c D2sound.#10042 (`0x6F9B9B30`) NPC Speech (`[0x6F9C64B0]` default `2` = `'audioAndText'`). */
+  readonly npcSpeech?: ClientNpcSpeechMode | undefined
+  /** 1.13c D2sound.#10042 (`0x6F9B9B30`) Options Music (`[0x6F9C64B4]` default `1` = `true`). */
+  readonly optionsMusic?: boolean | undefined
   readonly alwaysShowStatRanges: boolean // default: true
   readonly showItemLevel: boolean // default: true
   readonly showSocketCount: boolean // default: true
@@ -153,6 +170,12 @@ export interface ClientSettings
   readonly alwaysRun?: boolean | undefined
   /** 1.13c D2Client `0x6FB6F935` ("PopupHireling" persisted pref; true suppresses merc tip `[0x6FBCC29C]`). */
   readonly popupHirelingDisabled?: boolean | undefined
+  /** 1.13c D2Client `0x6FAD7E9C` ("Show HP Text" `[0x6FBCC4B0]` persisted across sessions). */
+  readonly showHpText?: boolean | undefined
+  /** 1.13c D2Client `0x6FAD7EC4` ("Show MP Text" `[0x6FBCC4B4]` persisted across sessions). */
+  readonly showMpText?: boolean | undefined
+  /** 1.13c D2Client `0x6FB108D0` ("AutoMap Centers" persisted across sessions). */
+  readonly automapCenter?: boolean | undefined
 }
 
 export const VALID_LIGHTING_PRESETS: readonly ClientLightingPreset[] = [
@@ -228,7 +251,18 @@ export const DEFAULT_LIGHT_QUALITY: LightQualitySetting = 2
 export const DEFAULT_GAMMA_113C: number = GAMMA_DEFAULT_113C
 export const DEFAULT_CONTRAST_113C: number = CONTRAST_DEFAULT_113C
 export const DEFAULT_AUDIO_MUTED = false
-export const DEFAULT_MASTER_VOLUME = 0.8
+/** 1.13c D2sound.#10042 (`0x6F9B9B30`): `[0x6F9C64A4] = 0x64` (`100` -> `1.0`). */
+export const DEFAULT_MASTER_VOLUME = 1.0
+/** 1.13c D2sound.#10042 (`0x6F9B9B30`): `[0x6F9C64A8] = 0x32` (`50` -> `0.5`). */
+export const DEFAULT_MUSIC_VOLUME = 0.5
+/** 1.13c D2sound.#10042 (`0x6F9B9B30`): `[0x6F9C64A0] = 0` (`2D`). */
+export const DEFAULT_SOUND_MODE: SoundMode113c = 0
+/** 1.13c D2sound.#10042 (`0x6F9B9B30`): `[0x6F9C64AC] = 0x32` (`50`). */
+export const DEFAULT_POSITIONAL_BIAS = 50
+/** 1.13c D2sound.#10042 (`0x6F9B9B30`): `[0x6F9C64B0] = 2` (`audioAndText`). */
+export const DEFAULT_NPC_SPEECH_MODE_113C: ClientNpcSpeechMode = 'audioAndText'
+/** 1.13c D2sound.#10042 (`0x6F9B9B30`): `[0x6F9C64B4] = 1` (`true`). */
+export const DEFAULT_OPTIONS_MUSIC = true
 export const DEFAULT_HUD_LAYOUT_MODE: HudLayoutMode = 'auto'
 export const DEFAULT_MOBILE_JOYSTICK_MODE: MobileJoystickMode = 'floating'
 export const DEFAULT_SKILL_WHEEL_BANK_MODE: SkillWheelBankMode = 'toggle'
@@ -263,6 +297,11 @@ export function createDefaultClientSettings(defaultLang?: GameLang): ClientSetti
     weatherOverride: 'off',
     audioMuted: DEFAULT_AUDIO_MUTED,
     masterVolume: DEFAULT_MASTER_VOLUME,
+    musicVolume: DEFAULT_MUSIC_VOLUME,
+    soundMode: DEFAULT_SOUND_MODE,
+    positionalBias: DEFAULT_POSITIONAL_BIAS,
+    npcSpeech: DEFAULT_NPC_SPEECH_MODE_113C,
+    optionsMusic: DEFAULT_OPTIONS_MUSIC,
     alwaysShowStatRanges: true,
     showItemLevel: true,
     showSocketCount: true,
@@ -279,6 +318,9 @@ export function createDefaultClientSettings(defaultLang?: GameLang): ClientSetti
     multiboxAlertSoundEnabled: DEFAULT_MULTIBOX_ALERT_SOUND_ENABLED,
     alwaysRun: true,
     popupHirelingDisabled: false,
+    showHpText: false,
+    showMpText: false,
+    automapCenter: true,
   }
 }
 
@@ -307,6 +349,11 @@ export const DEFAULT_CLIENT_SETTINGS: ClientSettings = {
   weatherOverride: 'off',
   audioMuted: DEFAULT_AUDIO_MUTED,
   masterVolume: DEFAULT_MASTER_VOLUME,
+  musicVolume: DEFAULT_MUSIC_VOLUME,
+  soundMode: DEFAULT_SOUND_MODE,
+  positionalBias: DEFAULT_POSITIONAL_BIAS,
+  npcSpeech: DEFAULT_NPC_SPEECH_MODE_113C,
+  optionsMusic: DEFAULT_OPTIONS_MUSIC,
   alwaysShowStatRanges: true,
   showItemLevel: true,
   showSocketCount: true,
@@ -322,6 +369,9 @@ export const DEFAULT_CLIENT_SETTINGS: ClientSettings = {
   multiboxAlertSoundEnabled: DEFAULT_MULTIBOX_ALERT_SOUND_ENABLED,
   alwaysRun: true,
   popupHirelingDisabled: false,
+  showHpText: false,
+  showMpText: false,
+  automapCenter: true,
 }
 
 export type ServerHostValidationErrorReason =
@@ -787,6 +837,37 @@ export function sanitizeClientSettings(
       ? Math.max(0, Math.min(1, rec.masterVolume))
       : defaults.masterVolume
 
+  const musicVolume =
+    typeof rec.musicVolume === 'number' && Number.isFinite(rec.musicVolume)
+      ? Math.max(0, Math.min(1, rec.musicVolume))
+      : (defaults.musicVolume ?? DEFAULT_MUSIC_VOLUME)
+
+  const soundMode: SoundMode113c =
+    rec.soundMode === 0 || rec.soundMode === 1 || rec.soundMode === 2
+      ? rec.soundMode
+      : (defaults.soundMode ?? DEFAULT_SOUND_MODE)
+
+  const positionalBias =
+    typeof rec.positionalBias === 'number' && Number.isFinite(rec.positionalBias)
+      ? Math.max(0, Math.min(100, Math.trunc(rec.positionalBias)))
+      : (defaults.positionalBias ?? DEFAULT_POSITIONAL_BIAS)
+
+  const npcSpeech: ClientNpcSpeechMode =
+    rec.npcSpeech === 'audioAndText' || rec.npcSpeech === 'audioOnly' || rec.npcSpeech === 'textOnly'
+      ? rec.npcSpeech
+      : rec.npcSpeech === 0
+        ? 'audioOnly'
+        : rec.npcSpeech === 1
+          ? 'textOnly'
+          : rec.npcSpeech === 2
+            ? 'audioAndText'
+            : (defaults.npcSpeech ?? DEFAULT_NPC_SPEECH_MODE_113C)
+
+  const optionsMusic =
+    typeof rec.optionsMusic === 'boolean'
+      ? rec.optionsMusic
+      : (defaults.optionsMusic ?? DEFAULT_OPTIONS_MUSIC)
+
   const alwaysShowStatRanges =
     typeof rec.alwaysShowStatRanges === 'boolean' ? rec.alwaysShowStatRanges : defaults.alwaysShowStatRanges
   const showItemLevel =
@@ -840,6 +921,12 @@ export function sanitizeClientSettings(
     typeof rec.popupHirelingDisabled === 'boolean'
       ? rec.popupHirelingDisabled
       : (defaults.popupHirelingDisabled ?? false)
+  const showHpText: boolean =
+    typeof rec.showHpText === 'boolean' ? rec.showHpText : (defaults.showHpText ?? false)
+  const showMpText: boolean =
+    typeof rec.showMpText === 'boolean' ? rec.showMpText : (defaults.showMpText ?? false)
+  const automapCenter: boolean =
+    typeof rec.automapCenter === 'boolean' ? rec.automapCenter : (defaults.automapCenter ?? true)
 
   return {
     version: 1,
@@ -867,6 +954,11 @@ export function sanitizeClientSettings(
     weatherOverride,
     audioMuted,
     masterVolume,
+    musicVolume,
+    soundMode,
+    positionalBias,
+    npcSpeech,
+    optionsMusic,
     alwaysShowStatRanges,
     showItemLevel,
     showSocketCount,
@@ -885,6 +977,9 @@ export function sanitizeClientSettings(
     multiboxAlertSoundEnabled,
     alwaysRun,
     popupHirelingDisabled,
+    showHpText,
+    showMpText,
+    automapCenter,
     ...(skillWheelBankMode !== undefined ? { skillWheelBankMode } : {}),
     ...(mobileAutoPickupGoldAndPotions !== undefined ? { mobileAutoPickupGoldAndPotions } : {}),
     ...(mobileHapticsEnabled !== undefined ? { mobileHapticsEnabled } : {}),

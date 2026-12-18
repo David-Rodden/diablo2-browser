@@ -93,6 +93,7 @@ import {
   getGlobalCharacterSkinService,
   openCharacterSkinManagerModal,
 } from './render/character-skin-cache.ts'
+import { getGlobalD2rUiAssetsService } from './ui/d2r-ui-service.ts'
 import {
   createSinglePlayerSaveModal,
   type SinglePlayerSaveModalController,
@@ -621,6 +622,7 @@ export async function startPlayApp(options?: {
   toolbar.setAssetCacheUsageBytes(initialCacheStatus.usageBytes)
 
   const minimap = new Minimap()
+  minimap.setAutoMapCenter(initialSettings.automapCenter ?? true)
   const renderer = new SpriteRenderer(viewCanvas)
   // Graphics quality preset: push the D2GL upscaler overrides (PD2 data mode) only when they change.
   let appliedPostProcessKey = ''
@@ -817,6 +819,23 @@ export async function startPlayApp(options?: {
     onResetAutomapPan: () => {
       minimap.resetPan()
     },
+    onClearScreenAutomapCenter: () => {
+      const vp = minimap.lastRenderStats.viewport
+      minimap.resetAutomapCenter113c(
+        false,
+        hudManager.viewportProfile.width,
+        hudManager.viewportProfile.height,
+        vp.x,
+        vp.y,
+      )
+    },
+    onCloseAutomap: () => {
+      minimap.visible = false
+      hudManager.automapOpen = false
+    },
+    onSetAutomapCenter: (enabled) => {
+      minimap.setAutoMapCenter(enabled)
+    },
     onPanAutomap: (dx, dy) => minimap.pan(dx, dy),
     onEscapeMenuAction: (action) => {
       if (action === 'saveAndExit') {
@@ -848,6 +867,12 @@ export async function startPlayApp(options?: {
     hudManager.chatInputOpen = false
     hudManager.chatInputText = ''
   }
+  hudManager.onDismissHirelingPopup = () => {
+    if (sessionRef) {
+      sessionRef.world.popupHirelingDisabled = true
+    }
+    settingsStore.update({ popupHirelingDisabled: true })
+  }
   hudManager.touchControls.skillWheelBankMode = initialSettings.skillWheelBankMode ?? 'toggle'
   hudManager.touchControls.autoPickupGoldAndPotions = initialSettings.mobileAutoPickupGoldAndPotions ?? false
   hudManager.touchControls.hapticsEnabled = initialSettings.mobileHapticsEnabled ?? true
@@ -865,6 +890,7 @@ export async function startPlayApp(options?: {
     settingsStore,
     hudManager,
     mapService,
+    minimap,
     defaultHost: initialSettings.serverHost,
     ...(explicitUrlTransport !== undefined ? { onlineTransport: explicitUrlTransport } : {}),
     ...(explicitRealmApiBaseUrl !== undefined ? { realmApiBaseUrl: explicitRealmApiBaseUrl } : {}),
@@ -879,11 +905,14 @@ export async function startPlayApp(options?: {
       const s = settingsStore.get()
       return {
         masterVolume: s.masterVolume,
+        musicVolume: s.musicVolume ?? 0.5,
+        npcSpeech: s.npcSpeech ?? 'audioAndText',
         audioMuted: s.audioMuted,
         viewport: s.viewport,
         worldRenderFps: s.worldRenderFps,
         gamma: s.gamma,
         contrast: s.contrast,
+        automapCenter: s.automapCenter ?? true,
         keyBindings: s.keyBindings,
         fullscreenActive: toolbar.isFullscreenActive(),
         fullscreenSupported: toolbar.isFullscreenSupported(),
@@ -892,6 +921,14 @@ export async function startPlayApp(options?: {
     onUpdateSettings: (patch) => {
       if (patch.masterVolume !== undefined) {
         toolbar.setMasterVolume(patch.masterVolume)
+      }
+      if (patch.musicVolume !== undefined) {
+        settingsStore.set({ musicVolume: patch.musicVolume })
+        session.audioRuntime.applySettings()
+      }
+      if (patch.npcSpeech !== undefined) {
+        settingsStore.set({ npcSpeech: patch.npcSpeech })
+        session.audioRuntime.applySettings()
       }
       if (patch.audioMuted !== undefined) {
         toolbar.setAudioMuted(patch.audioMuted)
@@ -909,6 +946,10 @@ export async function startPlayApp(options?: {
         })
         const updated = settingsStore.get()
         renderer.setGammaContrast(updated.gamma ?? 155, updated.contrast ?? 100)
+      }
+      if (patch.automapCenter !== undefined) {
+        settingsStore.set({ automapCenter: patch.automapCenter })
+        minimap.setAutoMapCenter(patch.automapCenter)
       }
       if (patch.keyBindings !== undefined) {
         settingsStore.set({ keyBindings: patch.keyBindings })
@@ -1231,6 +1272,13 @@ export async function startPlayApp(options?: {
   bootDisposers.push(() => frontendImeSink.dispose())
 
   let inGameView = false
+  bootDisposers.push(
+    getGlobalD2rUiAssetsService().subscribe(() => {
+      if (!inGameView && frontendRenderer.ready) {
+        frontendRenderer.render(performance.now())
+      }
+    }),
+  )
   startPageTitle(() => (inGameView ? { areaId: session.world.areaId, level: session.world.self.level } : null))
   /** Own class' animation pack is requested exactly once per level entry. */
   let ownHeroArtKicked = false
@@ -1915,7 +1963,7 @@ export async function startPlayApp(options?: {
       syncVisibility()
     } catch (err) {
       const friendlyMsg = err instanceof Error ? err.message : String(err)
-      session.audioRuntime.playTitleMusic()
+      session.audioRuntime.playOptionsMusic()
       st.stage = 'char_select'
       st.stageTicks = 0
       st.doorFrame = 0
@@ -2375,7 +2423,7 @@ export async function startPlayApp(options?: {
           expansion: st.isExpansion,
           ladder: st.isLadder,
         })
-        session.audioRuntime.playTitleMusic()
+        session.audioRuntime.playOptionsMusic()
         applyOnlineCharactersToFlowState(st, chars)
         preloadSelectedCharacterAssets(st)
       } catch (err) {

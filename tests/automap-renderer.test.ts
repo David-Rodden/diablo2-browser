@@ -217,12 +217,16 @@ describe('R3 Authentic 1.13c Isometric Sprite Automap & Minimap UI', () => {
       expect(resolveAutomapSheetName(undefined, true, 75)).toBe('MaxiMapS')
     })
 
-    it('routes Act 2 Sewers (fSaved=1 or levels 47, 48, 49) to Act2Map and Act2MapS', () => {
+    // D2Client.dll 0x6FB0FB50 (LoadDC6Sprites): extra town sheets apply ONLY to town levels 40, 103, 109 (or explicit fSaved slot 1..3),
+    // NOT Lut Gholein Sewers (47..49), Palace Cellar (52), or Act 5 non-town wilderness/dungeons (>= 110).
+    it('routes Act 2 town (fSaved=1 or level 40) to Act2Map and Sewers (47..49) to MaxiMap', () => {
       expect(resolveAutomapSheetName(1, false)).toBe('Act2Map')
       expect(resolveAutomapSheetName(1, true)).toBe('Act2MapS')
+      expect(resolveAutomapSheetName(undefined, false, 40)).toBe('Act2Map')
+      expect(resolveAutomapSheetName(undefined, true, 40)).toBe('Act2MapS')
       for (const levelId of [47, 48, 49]) {
-        expect(resolveAutomapSheetName('MaxiMap', false, levelId)).toBe('Act2Map')
-        expect(resolveAutomapSheetName('MaxiMap', true, levelId)).toBe('Act2MapS')
+        expect(resolveAutomapSheetName('MaxiMap', false, levelId)).toBe('MaxiMap')
+        expect(resolveAutomapSheetName('MaxiMap', true, levelId)).toBe('MaxiMapS')
       }
       expect(resolveAutomapSheetName('Act2Map', false, 47)).toBe('Act2Map')
       expect(resolveAutomapSheetName('Act2Map', true, 47)).toBe('Act2MapS')
@@ -237,13 +241,17 @@ describe('R3 Authentic 1.13c Isometric Sprite Automap & Minimap UI', () => {
       expect(resolveAutomapSheetName('Act4Map', true, 103)).toBe('Act4MapS')
     })
 
-    it('routes Act 2 Palace Cellar (level 52) and Act 5 Expansion (fSaved=3 or levels >= 109) to ExTnMap and ExTnMapS', () => {
+    it('routes Act 5 Harrogath town (fSaved=3 or level 109, expansion) to ExTnMap and non-town 52/110+ to MaxiMap', () => {
       expect(resolveAutomapSheetName(3, false)).toBe('ExTnMap')
       expect(resolveAutomapSheetName(3, true)).toBe('ExTnMapS')
-      expect(resolveAutomapSheetName('MaxiMap', false, 52)).toBe('ExTnMap')
-      expect(resolveAutomapSheetName('MaxiMap', true, 52)).toBe('ExTnMapS')
+      expect(resolveAutomapSheetName(3, false, undefined, false)).toBe('MaxiMap')
+      expect(resolveAutomapSheetName('MaxiMap', false, 52)).toBe('MaxiMap')
+      expect(resolveAutomapSheetName('MaxiMap', true, 52)).toBe('MaxiMapS')
       expect(resolveAutomapSheetName('MaxiMap', false, 109)).toBe('ExTnMap')
       expect(resolveAutomapSheetName('MaxiMap', true, 109)).toBe('ExTnMapS')
+      expect(resolveAutomapSheetName('MaxiMap', false, 109, false)).toBe('MaxiMap')
+      expect(resolveAutomapSheetName('MaxiMap', false, 110)).toBe('MaxiMap')
+      expect(resolveAutomapSheetName('MaxiMap', true, 110)).toBe('MaxiMapS')
       expect(resolveAutomapSheetName('ExTnMap', false, 136)).toBe('ExTnMap')
       expect(resolveAutomapSheetName('ExTnMap', true, 136)).toBe('ExTnMapS')
     })

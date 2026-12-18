@@ -12,8 +12,10 @@
 import type { D2FontRenderer, D2ColorCode } from './font.ts'
 import type { CharacterClassCode } from '../../common/units/classes.ts'
 import { SKILLS_BY_ID } from '../../common/data/skills-catalog.ts'
+import { SKILL_DESC_BY_SKILL_ID } from '../../common/data/skilldesc-table.ts'
 import { buildTooltipViewModel, calculateManaCost, createInitialState, type TooltipViewModel } from '../../common/skills/skill-calc-engine.ts'
 import { CLASS_SKILL_TREES, formatDamageTypeEn, remapSkillIconPixelToTextShift, type FormattedTooltipLine } from './skill-tree-panel.ts'
+import { drawResolvedSkillIcon } from './skill-icon-renderer.ts'
 import type { TblLang } from '../i18n/lang.ts'
 import { reportMissingArt } from '../../client/scene/world-renderer.ts'
 
@@ -124,19 +126,23 @@ export function resolveSkillIcon(skillId: number, _hasWeapon = true): SkillIconM
  * Fails fast if an unknown skill has no `skilldesc` entry and is not an item skill.
  */
 export function getSkillListRow(skill: HotkeySkillEntry): number {
-  if (typeof (skill as { listRow?: unknown }).listRow === 'number') {
-    return (skill as { listRow: number }).listRow
-  }
   const id = skill.skillId
+  // D2Client.dll 0x6FAEE90C..0x6FAEE985 (`DrawSpeedbarSkills`): charged item skills (`D2Common.#10963 != 0`,
+  // including 0-charge entries) and scroll/tome item skills (217..220) ALWAYS render in row 4,
+  // overriding `SkillDesc.ListRow`. Throwing skills (#2, #4) carry weapon stack quantity in `charges`
+  // and remain in row 0.
   if (
     id === 217 ||
     id === 218 ||
     id === 219 ||
     id === 220 ||
     Boolean((skill as { isItemSkill?: boolean }).isItemSkill) ||
-    skill.charges !== undefined
+    (skill.charges !== undefined && id !== 2 && id !== 4)
   ) {
     return 4
+  }
+  if (typeof (skill as { listRow?: unknown }).listRow === 'number') {
+    return (skill as { listRow: number }).listRow
   }
   if (id in SKILLS_TABLE_META) {
     return getCanonicalSkillListRow(id, false)
@@ -904,11 +910,16 @@ export class SkillHotkeysHud {
     const list = this.getAvailableSkillsForSide(side)
     const cellW = 48
     const cellH = 48
-    const base = side === 'left' ? this.leftSkillBounds : this.rightSkillBounds
     const maxW = this.is640 ? 640 : 800
     const maxH = this.is640 ? 480 : 600
+    // D2Client.dll 0x6FAEE7F0 + callers 0x6FAEEC73 / 0x6FAEEC96:
+    // x_left = 0x50 (80), x_right = W - 0x80 (W - 128), y_bottom0 = H - 0x56 (H - 86), stepY = -0x30 (-48).
+    const startX = side === 'left' ? 80 : maxW - 128
+    const baseBottomY = maxH - 86
 
-    // 1. Group available skills by authentic ListRow (0..4)
+    // 1. Group available skills by authentic ListRow (0..4) in skill-list order (`pFirstSkill`),
+    //    deduplicating non-zero `SkillDesc.ListPool` (`byte [ebp+0x6]` at `0x6FAEE9CB..0x6FAEE9EC`).
+    const seenListPools = new Uint8Array(256)
     const rowMap = new Map<number, HotkeySkillEntry[]>()
     for (const skill of list) {
       const explicitCharges = this.getSkillCharges(skill.skillId, skillOwnerArg(skill))
@@ -916,6 +927,14 @@ export class SkillHotkeysHud {
         ? { ...skill, charges: explicitCharges }
         : skill
       const row = getSkillListRow(effectiveSkill)
+      const listPool =
+        SKILL_DESC_BY_SKILL_ID[effectiveSkill.skillId]?.listPool ??
+        SKILLS_TABLE_META[effectiveSkill.skillId]?.listPool ??
+        0
+      if (listPool > 0 && listPool < 256) {
+        if (seenListPools[listPool] !== 0) continue
+        seenListPools[listPool] = 1
+      }
       let group = rowMap.get(row)
       if (!group) {
         group = []
@@ -924,21 +943,7 @@ export class SkillHotkeysHud {
       group.push(effectiveSkill)
     }
 
-    // 2. Intra-row ordering: sort each row by reqlevel ascending, then skillId ascending
-    for (const group of rowMap.values()) {
-      group.sort((a, b) => {
-        const reqA = getSkillReqLevel(a)
-        const reqB = getSkillReqLevel(b)
-        if (reqA !== reqB) return reqA - reqB
-        return a.skillId - b.skillId
-      })
-    }
-
-    // 3. Compaction: only consider rows with >= 1 skill, ordered from bottom (Row 0) to top (Row 4)
-    // Row 0: Basic actions (bottom, closest to slot)
-    // Rows 1..3: Class skill tree tabs
-    // Row 4: Item skills (top)
-    // Unlearned or inactive rows are compacted without blank gaps
+    // 2. Compaction: iterate rows 0..4, advancing y_bottom by -48 only for populated rows (`0x6FAEE9B8..0x6FAEE9C7`).
     const populatedRows = Array.from(rowMap.keys())
       .filter(r => (rowMap.get(r)?.length ?? 0) > 0)
       .sort((a, b) => a - b)
@@ -957,8 +962,8 @@ export class SkillHotkeysHud {
     populatedRows.forEach((listRow, visualRow) => {
       const skillsInRow = rowMap.get(listRow)!
       skillsInRow.forEach((skill, col) => {
-        const rawX = side === 'left' ? base.x + col * cellW : base.x - col * cellW
-        const rawY = base.y - (visualRow + 1) * cellH - 6
+        const rawX = side === 'left' ? startX + col * cellW : startX - col * cellW
+        const rawY = baseBottomY - (visualRow + 1) * cellH
         // Clamp strictly within active viewport canvas bounds
         const x = Math.max(0, Math.min(maxW - cellW, rawX))
         const y = Math.max(0, Math.min(maxH - cellH, rawY))
@@ -1010,14 +1015,15 @@ export class SkillHotkeysHud {
     if (this.grantedSkills.length === 0) return []
     const cellW = 48
     const cellH = 48
-    const base = side === 'left' ? this.leftSkillBounds : this.rightSkillBounds
     const maxW = this.is640 ? 640 : 800
     const maxH = this.is640 ? 480 : 600
+    const startX = side === 'left' ? 80 : maxW - 128
+    const baseBottomY = maxH - 86
     let visualRow = 0
     for (const c of this.getPopupCells(side)) visualRow = Math.max(visualRow, c.visualRow + 1)
     return this.grantedSkills.map((granted, col) => {
-      const rawX = side === 'left' ? base.x + col * cellW : base.x - col * cellW
-      const rawY = base.y - (visualRow + 1) * cellH - 6
+      const rawX = side === 'left' ? startX + col * cellW : startX - col * cellW
+      const rawY = baseBottomY - (visualRow + 1) * cellH
       const x = Math.max(0, Math.min(maxW - cellW, rawX))
       const y = Math.max(0, Math.min(maxH - cellH, rawY))
       return { granted, x, y, w: cellW, h: cellH, visualRow, col }
@@ -1035,12 +1041,17 @@ export class SkillHotkeysHud {
   ): void {
     ctx.fillStyle = '#14110d'
     ctx.fillRect(x, y, 48, 48)
-    const icon = this.ensureSkillIcon(granted.skillId)
-    if (icon && icon.complete && icon.naturalWidth > 0) {
-      ctx.drawImage(icon, x, y, 48, 48)
-    } else if (!icon || icon.complete) {
-      reportMissingArt('skill-icon', `icon_${granted.skillId}`, `Missing granted skill icon for skillId=${granted.skillId} (${side})`)
-    }
+    drawResolvedSkillIcon(ctx, granted.skillId, x, y, 48, 48, {
+      tint: granted.kind === 'item-aura' ? 'gold' : 'none',
+      fallbackDraw: () => {
+        const icon = this.ensureSkillIcon(granted.skillId)
+        if (icon && icon.complete && icon.naturalWidth > 0) {
+          ctx.drawImage(icon, x, y, 48, 48)
+        } else if (!icon || icon.complete) {
+          reportMissingArt('skill-icon', `icon_${granted.skillId}`, `Missing granted skill icon for skillId=${granted.skillId} (${side})`)
+        }
+      },
+    })
     // Display-only row: blue frame (item-granted colour, `levelColor: 'blue'` like the merc item-aura list).
     ctx.strokeStyle = highlighted ? '#e8c26b' : '#4f6fb0'
     ctx.lineWidth = highlighted ? 2 : 1
@@ -1309,35 +1320,46 @@ export class SkillHotkeysHud {
       ctx.drawImage(img, x, y, 48, 48)
     }
 
-    if (skillId in GENERIC_SKILL_TBL_STRINGS) {
-      const iconCel = getCanonicalSkillIconCel(skillId)
-      if (skillId === 0 && !this.swordImage && typeof Image !== 'undefined') {
-        const sImg = new Image()
-        sImg.src = '/skills/icon_0_sword.png'
-        this.swordImage = sImg
-      }
-      const icon = this.ensureSkillIcon(skillId)
-      if (skillId === 0 && this.swordImage && this.swordImage.complete && this.swordImage.naturalWidth > 0) {
-        drawLoadedIcon(this.swordImage, -1)
-      } else if (icon && icon.complete && icon.naturalWidth > 0) {
-        drawLoadedIcon(icon, skillId)
-      } else if (genericSkillsImg && genericSkillsImg.complete && genericSkillsImg.naturalWidth > 0) {
-        ctx.drawImage(genericSkillsImg, iconCel * 48, 0, 48, 48, x, y, 48, 48)
-      } else {
-        const swordPending = Boolean(skillId === 0 && this.swordImage && !this.swordImage.complete)
-        const iconPending = Boolean(icon && !icon.complete)
-        const sheetPending = Boolean(genericSkillsImg && !genericSkillsImg.complete)
-        if (!swordPending && !iconPending && !sheetPending) {
-          reportMissingArt('skill-icon', `icon_${skillId}`, `Missing generic skill icon for skillId=${skillId} (${side})`)
+    const hdTint = iconTint === 1 ? 'red' : iconTint === 4 ? 'gold' : 'none'
+    const hdVariant = skillId === 0 ? 'sword' : 'default'
+    const drewHdIcon = drawResolvedSkillIcon(ctx, skillId, x, y, 48, 48, {
+      tint: hdTint,
+      variant: hdVariant,
+      fallbackDraw: () => {
+        if (skillId in GENERIC_SKILL_TBL_STRINGS) {
+          const iconCel = getCanonicalSkillIconCel(skillId)
+          if (skillId === 0 && !this.swordImage && typeof Image !== 'undefined') {
+            const sImg = new Image()
+            sImg.src = '/skills/icon_0_sword.png'
+            this.swordImage = sImg
+          }
+          const icon = this.ensureSkillIcon(skillId)
+          if (skillId === 0 && this.swordImage && this.swordImage.complete && this.swordImage.naturalWidth > 0) {
+            drawLoadedIcon(this.swordImage, -1)
+          } else if (icon && icon.complete && icon.naturalWidth > 0) {
+            drawLoadedIcon(icon, skillId)
+          } else if (genericSkillsImg && genericSkillsImg.complete && genericSkillsImg.naturalWidth > 0) {
+            ctx.drawImage(genericSkillsImg, iconCel * 48, 0, 48, 48, x, y, 48, 48)
+          } else {
+            const swordPending = Boolean(skillId === 0 && this.swordImage && !this.swordImage.complete)
+            const iconPending = Boolean(icon && !icon.complete)
+            const sheetPending = Boolean(genericSkillsImg && !genericSkillsImg.complete)
+            if (!swordPending && !iconPending && !sheetPending) {
+              reportMissingArt('skill-icon', `icon_${skillId}`, `Missing generic skill icon for skillId=${skillId} (${side})`)
+            }
+          }
+        } else {
+          const icon = this.ensureSkillIcon(skillId)
+          if (icon && icon.complete && icon.naturalWidth > 0) {
+            drawLoadedIcon(icon, skillId)
+          } else if (!icon || icon.complete) {
+            reportMissingArt('skill-icon', `icon_${skillId}`, `Missing class skill icon for skillId=${skillId} (${side})`)
+          }
         }
-      }
-    } else {
-      const icon = this.ensureSkillIcon(skillId)
-      if (icon && icon.complete && icon.naturalWidth > 0) {
-        drawLoadedIcon(icon, skillId)
-      } else if (!icon || icon.complete) {
-        reportMissingArt('skill-icon', `icon_${skillId}`, `Missing class skill icon for skillId=${skillId} (${side})`)
-      }
+      },
+    })
+    if (drewHdIcon && (iconTint === 1 || iconTint === 4)) {
+      appliedPaletteRemap = true
     }
 
     if (!appliedPaletteRemap && (iconTint === 1 || iconTint === 4)) {

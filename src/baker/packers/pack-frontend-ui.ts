@@ -821,6 +821,8 @@ async function main(): Promise<void> {
 
   // ============================================================================
   // 6. 10-Frame Door Opening Loading Screen (`Loadingscreen.dc6` + `loading/pal.pl2`)
+  //    D2Client.dll 0x6FB71580: English uses `DATA\GLOBAL\UI\Loading\Loadingscreen.dc6`;
+  //    non-English locales prefer `DATA\LOCAL\UI\LoadingScreen.dc6` when present in MPQ.
   // ============================================================================
   console.log('Packing 10-frame Door Opening Loading Screen...')
   const loadingDc6 = await decodeUiDc6('data\\global\\ui\\Loading\\Loadingscreen.dc6')
@@ -834,6 +836,28 @@ async function main(): Promise<void> {
     false,
   )
   animStrips['loadingDoor'] = loadingPacked.meta
+
+  try {
+    const localLoadingBytes = await archives.read('data\\local\\ui\\LoadingScreen.dc6')
+    if (localLoadingBytes && localLoadingBytes.byteLength > 0) {
+      const localLoadingDc6 = decodeDc6(localLoadingBytes)
+      const localFrames = localLoadingDc6.groups[0]?.frames
+      if (localFrames && localFrames.length > 0) {
+        const localPacked = packFramesToGrid('loading-door-local-strip.png', localFrames, 2560, { rate: 3 })
+        savePng(
+          localPacked.meta.file,
+          localPacked.meta.width,
+          localPacked.meta.height,
+          localPacked.pixels,
+          loadingRgb,
+          false,
+        )
+        animStrips['loadingDoorLocal'] = localPacked.meta
+      }
+    }
+  } catch {
+    // Non-localized EN MPQs omit DATA\LOCAL\UI\LoadingScreen.dc6; fall back to global Loadingscreen.dc6
+  }
 
   // ============================================================================
   // 7. 7-Class Town-Neutral (`TN`) Character Selection Avatars (Direction 0 = South)

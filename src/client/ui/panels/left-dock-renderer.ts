@@ -1,12 +1,13 @@
 import type { WorldPanelsHud } from '../world-panels.ts'
 import { D2FontRenderer, type D2ColorCode, type D2FontName } from '../font.ts'
-import { canSocketUiItem, classifyHandSlotItem, computeCursorItemGridPlacement, drawCursorFootprintPreview113c, drawGridItemBackdropCells113c, drawImageWithEtherealAlpha, drawItemSocketOverlay, drawPanelGoldBox113c, getInventoryLayout, isScrollForTome, isUiItemEthereal, isUiItemUnidentified, isUsableRightClickItem, resolveGridItemTintIndex113c, resolveItemSpriteRect, type InventoryPanel, type UiInventoryItem } from '../inventory.ts'
+import { canSocketUiItem, classifyHandSlotItem, computeCursorItemGridPlacement, drawCursorFootprintPreview113c, drawGridItemBackdropCells113c, drawItemSocketOverlay, drawPanelGoldBox113c, getInventoryLayout, isScrollForTome, isUiItemUnidentified, isUsableRightClickItem, resolveGridItemTintIndex113c, resolveItemSpriteRect, type InventoryPanel, type UiInventoryItem } from '../inventory.ts'
+import { drawResolvedItemIcon } from '../item-icon-renderer.ts'
 import { lookupTbl, requireTbl } from '../../i18n/lang.ts'
 import { BAKED_UI_MANIFEST } from '../../../common/items/baked-ui-meta.ts'
 import { buildQuestLogPage, trueTombSymbolFrame113c, hitTestQuestActTab113c, QUEST_STATE_BOX_GRAYED_MASK, INVPS_FRAME_W, INVPS_FRAME_H, INVPS_DRAW_REL_X, INVPS_DRAW_REL_BOTTOM_Y } from '../../world/quest-log-state.ts'
 import { D2_COLOR_INDEX_TO_NAME, MSG_LOG_MAX_VISIBLE_LINES, resolveChatTblIndex, wrapChatText113c, type WrappedChatLine113c } from '../../../common/chat/chat-113c.ts'
 import { drawStoneBoxFrame } from './npc-dialog-menu.ts'
-import { type LeftDockPanelKind, type WorldPanelType, BARKSCROLL_RUNE_POS, BARKSCROLL_GLOW_POS, BARKSCROLL_STEP_THRESHOLDS, STONE_BOX_BG_FILL, BUTTON_HOVER_BOX_PAD_X, BUTTON_HOVER_BOX_MIN_W, BUTTON_HOVER_BOX_H, BUTTON_HOVER_TEXT_OFFSET_Y, VENDOR_BUTTON_HOVER_ANCHOR_Y, VENDOR_STATUS_TEXT_POS, ACT_TAB_LAYOUT, CLASSIC_QUEST_TAB_LAYOUT, QUEST_SOCKET_DC6_FRAME, questIconTopLeft113c, questSocketTopLeft113c, hitTestQuestSlot113c, getStashGridOrigin113c, getStashGoldBtnHit113c, STASH_DEPOSIT_ALL_BTN, CUBE_PANEL_ORIGIN, CUBE_GRID_ORIGIN, CUBE_TRANSMUTE_BTN_BOUNDS, CUBE_CLOSE_BTN_BOUNDS, VENDOR_GRID_ORIGIN, VENDOR_BUTTON_TABLE_X, VENDOR_BUTTON_DRAW_Y, VENDOR_BUTTON_HIT_Y_MIN, VENDOR_BUTTON_HIT_Y_MAX, VENDOR_BUTTON_HIT_W, VENDOR_BUTTON_SPECS, resolveVendorButtonLayout, VENDOR_TABS, type UseItemPanelKind, isUseItemPanel, USE_ITEM_LAYOUT, USE_ITEM_INSTRUCTION_TBL, USE_ITEM_BUTTON_TBL, hitTestUseItemButton, hitTestUseItemSlot, wrapUseItemText } from './panel-layout-constants.ts'
+import { type LeftDockPanelKind, type WorldPanelType, BARKSCROLL_RUNE_POS, BARKSCROLL_GLOW_POS, BARKSCROLL_STEP_THRESHOLDS, STONE_BOX_BG_FILL, BUTTON_HOVER_BOX_PAD_X, BUTTON_HOVER_BOX_MIN_W, BUTTON_HOVER_BOX_H, BUTTON_HOVER_TEXT_OFFSET_Y, VENDOR_BUTTON_HOVER_ANCHOR_Y, VENDOR_STATUS_TEXT_POS, ACT_TAB_LAYOUT, CLASSIC_QUEST_TAB_LAYOUT, CLASSIC_WAYPOINT_TAB_LAYOUT, QUEST_SOCKET_DC6_FRAME, questIconTopLeft113c, questSocketTopLeft113c, hitTestQuestSlot113c, getStashGridOrigin113c, getStashGoldBtnHit113c, STASH_DEPOSIT_ALL_BTN, CUBE_PANEL_ORIGIN, CUBE_GRID_ORIGIN, CUBE_TRANSMUTE_BTN_BOUNDS, CUBE_CLOSE_BTN_BOUNDS, VENDOR_GRID_ORIGIN, VENDOR_BUTTON_TABLE_X, VENDOR_BUTTON_DRAW_Y, VENDOR_BUTTON_HIT_Y_MIN, VENDOR_BUTTON_HIT_Y_MAX, VENDOR_BUTTON_HIT_W, VENDOR_BUTTON_SPECS, resolveVendorButtonLayout, VENDOR_TABS, type UseItemPanelKind, isUseItemPanel, USE_ITEM_LAYOUT, USE_ITEM_INSTRUCTION_TBL, USE_ITEM_BUTTON_TBL, hitTestUseItemButton, hitTestUseItemSlot, wrapUseItemText } from './panel-layout-constants.ts'
 import { questFlagWordIndex, getActQuests, resolveWaypointName, getActWaypoints, WAYPOINT_ROW_OFFSETS_Y, getWaypointRowOffsetY, getWaypointTextOffsetY } from './quest-waypoint-data.ts'
 
 /** D2Client.dll 0x6fb4c32c `mov ebx, 1` -> 0x6fb4c341 PlaySound: store button mousedown sound (Sounds.txt 1 `cursor_pass`). */
@@ -618,20 +619,32 @@ export function handleLeftDockClickImpl(
     }
   }
 
-  // Act Tabs for Waypoint panel (`Act I..V` at top of Waypoint panel: `ox + 4 + i * 62`, `oy + 8 .. oy + 59`)
-  // 1.13c (issue #933): only acts reached in this difficulty respond — hidden tabs are not clickable.
+  // Act Tabs for Waypoint panel (`D2Client.dll 0x6FB5A290..0x6FB5A30E` & `0x6FB5B0EF..0x6FB5B135`):
+  // Expansion: 5 tabs (`[5, 67, 129, 191, 253]`, hit stride 64px); Classic: 4 tabs (`[3, 81, 159, 237]`, hit stride 80px).
+  // Only acts reached in this difficulty respond — hidden tabs are not clickable.
   if (
     kind === 'waypoint' &&
     logicalY >= oy + ACT_TAB_LAYOUT.topYOffset &&
     logicalY < oy + WAYPOINT_ROW_OFFSETS_Y[0]!
   ) {
     const visibleCount = this.visibleActTabCount()
-    for (let i = 0; i < visibleCount; i++) {
-      const tx = ox + ACT_TAB_LAYOUT.startXOffset + i * ACT_TAB_LAYOUT.strideX
-      const maxX = i === visibleCount - 1 ? tx + ACT_TAB_LAYOUT.frameWidth : tx + ACT_TAB_LAYOUT.strideX
-      if (logicalX >= tx && logicalX < maxX) {
-        this.selectedActTab = i + 1
-        return true
+    if (!this.gameExpansion) {
+      const relX = logicalX - ox
+      if (relX >= 0 && relX <= 0x140) {
+        const hitIdx = relX < 0x50 ? 0 : relX < 0xa0 ? 1 : relX < 0xf0 ? 2 : 3
+        if (hitIdx < visibleCount) {
+          this.selectedActTab = hitIdx + 1
+          return true
+        }
+      }
+    } else {
+      for (let i = 0; i < visibleCount; i++) {
+        const tx = ox + ACT_TAB_LAYOUT.startXOffset + i * ACT_TAB_LAYOUT.strideX
+        const maxX = i === visibleCount - 1 ? tx + ACT_TAB_LAYOUT.frameWidth : tx + ACT_TAB_LAYOUT.strideX
+        if (logicalX >= tx && logicalX < maxX) {
+          this.selectedActTab = i + 1
+          return true
+        }
       }
     }
   }
@@ -1156,6 +1169,7 @@ export function drawLeftDockPanelImpl(
     nowMs?: number
     itemsAtlasImg?: HTMLImageElement | null
     waypointTabsImg?: HTMLImageElement | null
+    waypointTabsClassicImg?: HTMLImageElement | null
     waypointIconsImg?: HTMLImageElement | null
     questTabsImg?: HTMLImageElement | null
     questTabsClassicImg?: HTMLImageElement | null
@@ -1366,26 +1380,46 @@ export function drawLeftDockPanelImpl(
           ctx.restore()
         }
       }
-      // D2Client.dll 0x6FACF5E8: SetFont(8) = FontFormal11 for both quest title (0x6FACF65F..0x6FACF6A2) and description body (0x6FACF6C4..0x6FACF73A)
+      // D2Client.dll 0x6FACF5E8: SetFont(8) = FontFormal11 for both quest title (`0x6FACF65D..0x6FACF6A2`)
+      // and description body (`0x6FACF6A7..0x6FACF73A`):
+      // - Title skips stringId 0xE8C (`qstsnull`), always renders in color 0 (`white`) centered at `(ox + 0xA0, oy + 0xF8)` (`ox + 160, oy + 248`).
+      // - Body is hidden while `bSpeaking` (`this.questSpeaking`, `[0x6FBD23F3] != 0`), wraps at `0x10E` (270px),
+      //   and draws from `(ox + 16, oy + 270)` (`[0x6FBAA3F4] = 16`, `[0x6FBAA3EC] = 270`) with `lineH = 20` (`0x14`) and no 6-line cap.
       const qInfo = this.getQuestDisplayText(activeQ)
-      font.drawText(ctx, qInfo.title, ox + 160, oy + 282, {
-        font: 'fontformal11',
-        color: qInfo.status === 'completed' ? 'gold' : 'white',
-        align: 'center',
-      })
-      this.drawWrappedText(ctx, font, qInfo.body, ox + 26, oy + 300, 268, 14, 6, 'fontformal11')
+      if (activeQ.titleKey !== 'qstsnull' && qInfo.title && qInfo.title !== 'qstsnull') {
+        font.drawText(ctx, qInfo.title, ox + 160, oy + 248, {
+          font: 'fontformal11',
+          color: 'white',
+          align: 'center',
+        })
+      }
+      if (!this.questSpeaking && qInfo.body) {
+        this.drawWrappedText(
+          ctx,
+          font,
+          qInfo.body,
+          ox + 16,
+          oy + 270,
+          270,
+          20,
+          Number.POSITIVE_INFINITY,
+          'fontformal11',
+        )
+      }
     }
 
     if (questLastImg) {
       const lastFrame = this.pressedQuestButton === 'speech' ? 1 : 0
-      ctx.drawImage(questLastImg, lastFrame * 28, 0, 28, 31, ox + 226, oy + 387, 28, 31)
+      // D2Client.dll 0x6FACF865..0x6FACF885: questlast.dc6 bottom at oy + 422 -> top at oy + 391 (height 31).
+      ctx.drawImage(questLastImg, lastFrame * 28, 0, 28, 31, ox + 226, oy + 391, 28, 31)
     }
     if (assets.buySellBtnImg) {
       const closeFrame = this.pressedCloseKind === 'quest' ? 11 : 10
       ctx.drawImage(assets.buySellBtnImg, closeFrame * 32, 0, 32, 32, ox + 278, oy + 386, 32, 32)
     }
 
-    // D2Client.dll 0x6FACF7EC (close button hover 0x1030) & 0x6FACF89C (speech button hover 0xE88): SetFont(9) = FontExocet10
+    // D2Client.dll 0x6FACF7EC (close button hover 0x1030) & 0x6FACF89C (speech button hover 0xE88):
+    // SetFont(9) = FontExocet10, centered via D2Win.#10186 at `(ox + 296, oy + 385)` (Close) & `(ox + 241, oy + 385)` (Replay).
     if (this.hoveredQuestButton === 'speech' || this.hoveredQuestButton === 'close') {
       const hoverText =
         this.hoveredQuestButton === 'speech'
@@ -1394,14 +1428,16 @@ export function drawLeftDockPanelImpl(
       const padX = BUTTON_HOVER_BOX_PAD_X
       const boxW = Math.max(BUTTON_HOVER_BOX_MIN_W, font.measureText(hoverText, 'fontexocet10') + padX * 2)
       const boxH = BUTTON_HOVER_BOX_H
-      const boxX = this.hoveredQuestButton === 'speech' ? ox + 226 : ox + 278
-      const boxY = oy + 386 - boxH
+      const centerX = this.hoveredQuestButton === 'speech' ? ox + 241 : ox + 296
+      const anchorY = oy + 385
+      const boxX = Math.round(centerX - boxW / 2)
+      const boxY = anchorY - boxH
       ctx.fillStyle = STONE_BOX_BG_FILL
       ctx.fillRect(boxX, boxY, boxW, boxH)
-      font.drawText(ctx, hoverText, boxX + padX, boxY + BUTTON_HOVER_TEXT_OFFSET_Y, {
+      font.drawText(ctx, hoverText, centerX, anchorY - 5, {
         font: 'fontexocet10',
         color: 'white',
-        align: 'left',
+        align: 'center',
       })
     }
   } else if (kind === 'waypoint') {
@@ -1412,6 +1448,13 @@ export function drawLeftDockPanelImpl(
       oy,
       font,
       assets.waypointTabsImg !== undefined ? assets.waypointTabsImg : this.getWaypointTabsImage(),
+      !this.gameExpansion
+        ? assets.waypointTabsClassicImg !== undefined
+          ? assets.waypointTabsClassicImg
+          : (typeof (this as any).getClassicWaypointTabsImage === 'function'
+              ? ((this as any).getClassicWaypointTabsImage() as HTMLImageElement | null)
+              : null)
+        : null,
     )
     const wps = getActWaypoints(this.selectedActTab)
 
@@ -1514,9 +1557,7 @@ export function drawLeftDockPanelImpl(
       const dh = Math.round(rect.h * scale)
       const dx = gx + Math.round((gw - dw) / 2)
       const dy = gy + Math.round((gh - dh) / 2)
-      drawImageWithEtherealAlpha(ctx, isUiItemEthereal(placed.item), () => {
-        ctx.drawImage(atlas!, rect.x, rect.y, rect.w, rect.h, dx, dy, dw, dh)
-      })
+      drawResolvedItemIcon(ctx, placed.item, dx, dy, dw, dh, atlas, rect)
 
       drawItemSocketOverlay(ctx, placed.item, gx, gy, gw, gh, {
         itemsAtlasImg: atlas,
@@ -1592,9 +1633,7 @@ export function drawLeftDockPanelImpl(
       const dh = Math.round(rect.h * scale)
       const dx = gx + Math.round((gw - dw) / 2)
       const dy = gy + Math.round((gh - dh) / 2)
-      drawImageWithEtherealAlpha(ctx, isUiItemEthereal(placed.item), () => {
-        ctx.drawImage(atlas!, rect.x, rect.y, rect.w, rect.h, dx, dy, dw, dh)
-      })
+      drawResolvedItemIcon(ctx, placed.item, dx, dy, dw, dh, atlas, rect)
 
       drawItemSocketOverlay(ctx, placed.item, gx, gy, gw, gh, {
         itemsAtlasImg: atlas,
@@ -1747,9 +1786,7 @@ export function drawLeftDockPanelImpl(
       const dh = Math.round(rect.h * scale)
       const dx = gx + Math.round((gw - dw) / 2)
       const dy = gy + Math.round((gh - dh) / 2)
-      drawImageWithEtherealAlpha(ctx, isUiItemEthereal(placed.item), () => {
-        ctx.drawImage(atlas!, rect.x, rect.y, rect.w, rect.h, dx, dy, dw, dh)
-      })
+      drawResolvedItemIcon(ctx, placed.item, dx, dy, dw, dh, atlas, rect)
 
       drawItemSocketOverlay(ctx, placed.item, gx, gy, gw, gh, {
         itemsAtlasImg: atlas,
@@ -2044,11 +2081,24 @@ export function drawActTabsImpl(
   oy: number,
   _font: D2FontRenderer,
   tabsImg?: HTMLImageElement | null,
+  classicTabsImg?: HTMLImageElement | null,
 ): void {
   const validTabsImg = this.assertValidUiImage(tabsImg, 'actTabsImg')
-  // 1.13c (issue #933): only acts reached in this difficulty get a tab; clamp the
-  // selection so a stale `selectedActTab` never points at a hidden tab.
-  const visibleCount = this.visibleActTabCount()
+  const useClassicSheet = Boolean(
+    !this.gameExpansion &&
+      classicTabsImg &&
+      classicTabsImg.complete !== false &&
+      (classicTabsImg.naturalWidth ?? 0) > 0,
+  )
+  const tabSheet = useClassicSheet ? classicTabsImg! : validTabsImg
+  const tabFrameW = useClassicSheet ? CLASSIC_WAYPOINT_TAB_LAYOUT.frameWidth : ACT_TAB_LAYOUT.frameWidth
+  const tabFrameH = useClassicSheet ? CLASSIC_WAYPOINT_TAB_LAYOUT.height : ACT_TAB_LAYOUT.height
+  const tabOffsets = this.gameExpansion
+    ? ACT_TAB_LAYOUT.offsets
+    : CLASSIC_WAYPOINT_TAB_LAYOUT.offsets
+  // 1.13c (`0x6FB5B0EF..0x6FB5B135`): only acts reached in this difficulty get a tab (max 4 in Classic, 5 in Expansion).
+  const maxTabs = this.gameExpansion ? ACT_TAB_LAYOUT.count : CLASSIC_WAYPOINT_TAB_LAYOUT.count
+  const visibleCount = Math.min(maxTabs, this.visibleActTabCount())
   if (this.selectedActTab > visibleCount) {
     this.selectedActTab = visibleCount
     this.selectedQuestIdx = -1
@@ -2057,18 +2107,18 @@ export function drawActTabsImpl(
     const act = i + 1
     const active = this.selectedActTab === act
     const frameIdx = active ? i * 2 : i * 2 + 1
-    const sx = frameIdx * ACT_TAB_LAYOUT.frameWidth
-    const tx = ox + ACT_TAB_LAYOUT.startXOffset + i * ACT_TAB_LAYOUT.strideX
+    const sx = frameIdx * tabFrameW
+    const tx = ox + (tabOffsets[i] ?? (ACT_TAB_LAYOUT.startXOffset + i * ACT_TAB_LAYOUT.strideX))
     ctx.drawImage(
-      validTabsImg,
+      tabSheet,
       sx,
       0,
-      ACT_TAB_LAYOUT.frameWidth,
-      ACT_TAB_LAYOUT.height,
+      tabFrameW,
+      tabFrameH,
       tx,
       oy + ACT_TAB_LAYOUT.topYOffset,
-      ACT_TAB_LAYOUT.frameWidth,
-      ACT_TAB_LAYOUT.height,
+      tabFrameW,
+      tabFrameH,
     )
   }
 }
@@ -2220,9 +2270,7 @@ export function drawUseItemPanelImpl(
     )
     const dx = L.item.centerX - (rect.w >> 1)
     const dy = L.item.top + (rect.h < L.item.tallThreshold ? (L.item.boxH - rect.h) >> 1 : 0)
-    drawImageWithEtherealAlpha(ctx, isUiItemEthereal(item), () => {
-      ctx.drawImage(atlasImg, rect.x, rect.y, rect.w, rect.h, dx, dy, rect.w, rect.h)
-    })
+    drawResolvedItemIcon(ctx, item, dx, dy, rect.w, rect.h, atlasImg, rect)
   }
 
   // 6. State 3: wait popup [0x6FBBB224] created by the confirm (D2Client.dll 0x6FB4F853..0x6FB4F8C3)
