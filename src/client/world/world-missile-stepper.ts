@@ -50,6 +50,12 @@ import { runChillingArmorCltEvent0x6FB24210 } from './state-funcs-113c.ts'
 import { tickCurseCenter113c } from './curse-center-113c.ts'
 import { computeOverlayLoopFrame113c } from '../view/unit-drawables.ts'
 import {
+  advanceCltDo16JabSeqEvents0x6FAC4F40,
+  forceStopLeap0x6FB77290,
+  runCltDo43Leap0x6FB76ED0,
+  runCltDo44LeapAttack0x6FB76D00,
+  runCltDo45Whirlwind0x6FB764B0,
+  syncUnitPosToPath113c,
   tickUnitFootsteps25Hz113cImpl,
   tryEmitMonsterNeutralSound113cImpl,
 } from './world-skill-missiles.ts'
@@ -91,6 +97,44 @@ export const SANCTUARY_AURA_113C = Object.freeze({
   cltMissileA: 'sanctuarybolt',
   tgtOverlay: 'cast_undead',
 })
+
+/**
+ * 1.13c D2Common.dll `0x6FD5CEB0` (`PATH_Step` additive acceleration, called by `0x6FD5E2D9` for all missile path types):
+ * every 5 ticks (`++dwAccelCounter >= 5`), `dwVelocity += dwAccel`; clamps to `dwMaxVelocity` (zeroing `dwAccel`)
+ * or `>= 0`; converts fixed-point velocity via `(16 * dwVelocity) / 65536`.
+ */
+function applyMissilePathAccel0x6FD5CEB0(unit: ClientUnit, rowMaxVel?: number): void {
+  const effDwAccel = unit.dwAccel ?? unit.accel ?? 0
+  if (effDwAccel === 0) return
+  if (unit.dwVelocity === undefined) {
+    unit.dwVelocity = Math.round((Math.hypot(unit.vx ?? 0, unit.vy ?? 0) * 65536) / 16)
+  }
+  if (unit.dwAccel === undefined) {
+    unit.dwAccel = effDwAccel
+  }
+  if (unit.dwMaxVelocity === undefined) {
+    unit.dwMaxVelocity = (rowMaxVel ?? 32) << 8
+  }
+  unit.dwAccelCounter = (unit.dwAccelCounter ?? 0) + 1
+  if (unit.dwAccelCounter >= 5) {
+    unit.dwAccelCounter = 0
+    let nextVel = unit.dwVelocity + unit.dwAccel
+    if (nextVel > unit.dwMaxVelocity) {
+      nextVel = unit.dwMaxVelocity
+      unit.dwAccel = 0
+    } else if (nextVel < 0) {
+      nextVel = 0
+    }
+    unit.dwVelocity = nextVel
+    const curSpeed = Math.hypot(unit.vx ?? 0, unit.vy ?? 0)
+    const newSpeed = (16 * nextVel) / 65536
+    if (curSpeed > 1e-6) {
+      const scale = newSpeed / curSpeed
+      unit.vx = (unit.vx ?? 0) * scale
+      unit.vy = (unit.vy ?? 0) * scale
+    }
+  }
+}
 
 export function isMonsterUndead113c(m: ClientUnit): boolean {
   if (typeof (m as any).isUndead === 'boolean') {
@@ -962,9 +1006,9 @@ function scatterFirePatchDisk0x6FB69740(
 
 /**
  * 1.13c `D2Client.dll` `0x6FB51620` (`AuraFilter` unit predicate) & `0x6FB51860` (room-wide aura target collector):
- * Evaluates exact 1.13c filter bits: `0x0001` living player, `0x0002` living monster, `0x0004` undead monster,
- * `0x0080` attackable, `0x0100` target not in town, `0x0200` LOS ray mask 4, `0x0400` valid target,
- * `0x2000` source not in town, `0x8000` hostile (`AreUnitsHostile`).
+ * Delegates directly to the canonical unified `matchesUnitFilter0x6FB51620` predicate (all filter bits including
+ * `0x0001..0x0020`, `0x0080`, `0x0100`, `0x0200`, `0x0400`, `0x1000`, `0x4000`, `0x8000`, `0x10000`, `0x20000`,
+ * `0x40000`, and `0x80000` `STATE_JUSTHIT`).
  */
 function matchesAuraFilter0x6FB51620(
   world: ClientWorldInternal,
@@ -972,63 +1016,7 @@ function matchesAuraFilter0x6FB51620(
   target: ClientUnit,
   auraFilter: number,
 ): boolean {
-  if (target.unitType === owner.unitType && target.id === owner.id) return false
-  if (target.unitType === 'player') {
-    if ((auraFilter & 0x0001) === 0) return false
-    const wantDead = (auraFilter & 0x1000) !== 0
-    const dead = target.dead || target.mode === 0 || target.mode === 17
-    if (wantDead ? !dead : dead) return false
-  } else if (target.unitType === 'monster') {
-    if ((auraFilter & 0x0002) === 0) return false
-    const wantDead = (auraFilter & 0x1000) !== 0
-    const dead = isUnitDead113c(target)
-    if (wantDead ? !dead : dead) return false
-    if ((auraFilter & 0x0004) !== 0 && !isMonsterUndead113c(target)) return false
-  } else {
-    return false
-  }
-  if ((auraFilter & 0x0100) !== 0) {
-    const tgtArea =
-      world._revealedRooms.size > 0
-        ? world.resolveAreaFromRevealedRooms(target.x, target.y)
-        : world.areaId
-    if ((target as any).inTown === true || isTownLevel(tgtArea)) return false
-  }
-  if ((auraFilter & 0x8000) !== 0) {
-    if (owner.unitType === 'monster') {
-      const isPlayerOrAlly =
-        target.unitType === 'player' ||
-        Boolean(world._merc && target.id === world._merc.mercId) ||
-        world._pets.has(target.id) ||
-        target.ownerType === 'player' ||
-        isAlliedCombatMonster113c(world, target)
-      if (!isPlayerOrAlly) return false
-    } else {
-      if (target.unitType === 'monster') {
-        if (world.isFriendlyOrNonHostileMonster(target)) return false
-      } else if (target.unitType === 'player') {
-        if (
-          typeof world.testPlayerRelationBit !== 'function' ||
-          !world.testPlayerRelationBit(owner.id, target.id, 0x08)
-        ) {
-          return false
-        }
-      }
-    }
-  }
-  if ((auraFilter & 0x0200) !== 0) {
-    const rayPts = stepMissileSubtileRay113c(
-      Math.floor(owner.x),
-      Math.floor(owner.y),
-      Math.floor(target.x),
-      Math.floor(target.y),
-      1,
-    )
-    for (const pt of rayPts) {
-      if (world.isSubTileMissileBlocked(pt.x, pt.y, 3)) return false
-    }
-  }
-  return true
+  return matchesUnitFilter0x6FB51620(world, owner, target, auraFilter)
 }
 
 function collectAuraTargets0x6FB51860(
@@ -1137,7 +1125,7 @@ function isMissileOnScreen113c(world: ClientWorldInternal, unit: ClientUnit): bo
  * - `TargetX = 6` (`2 | 4`) + aims along unpacked signed 16-bit `(dx, dy)` from `TargetY` otherwise.
  * Returns `true` if retarget succeeded (caller `CltHit[13]` returns `false` to keep the missile alive).
  */
-function retargetHomingMissile0x6FB61270(
+export function retargetHomingMissile0x6FB61270(
   world: ClientWorldInternal,
   missile: ClientUnit,
 ): boolean {
@@ -1152,49 +1140,19 @@ function retargetHomingMissile0x6FB61270(
       : undefined
   if (!owner) return false
   const radius = (row.param2 ?? 0) > 0 ? row.param2! : 15
-  const isOwnerMonster = owner.unitType === 'monster'
-  const ownerPlayerId = owner.unitType === 'player' ? owner.id : undefined
-
-  let nearest: ClientUnit | undefined
-  let bestDist = radius
-  const consider = (cand: ClientUnit): void => {
-    if (isUnitDead113c(cand)) return
-    if (cand.unitType === owner.unitType && cand.id === owner.id) return
-    const d = Math.hypot(cand.x - missile.x, cand.y - missile.y)
-    if (d <= bestDist) {
-      bestDist = d
-      nearest = cand
-    }
-  }
-
-  if (isOwnerMonster) {
-    for (const p of world._units.playerUnits()) {
-      consider(p)
-    }
-    for (const m of world._monsters.values()) {
-      if (
-        (world._merc && m.id === world._merc.mercId) ||
-        world._pets.has(m.id) ||
-        m.ownerType === 'player' ||
-        isAlliedCombatMonster113c(world, m)
-      ) {
-        consider(m)
-      }
-    }
-  } else {
-    for (const m of world._monsters.values()) {
-      if (world.isFriendlyOrNonHostileMonster(m)) continue
-      consider(m)
-    }
-    if (ownerPlayerId !== undefined && typeof world.testPlayerRelationBit === 'function') {
-      for (const p of world._units.playerUnits()) {
-        if (p.id === ownerPlayerId) continue
-        if (world.testPlayerRelationBit(ownerPlayerId, p.id, 0x08)) {
-          consider(p)
-        }
-      }
-    }
-  }
+  // D2Client.dll 0x6FB612C6..0x6FB61334: 0x6FB51860(owner, missileX, missileY, radius, filter 0xA283
+  // [0x8000 hostile | 0x2000 skip town rooms | 0x0200 missile LOS | 0x0080 attackable | 0x0003 living
+  // player / monster], callback 0x6FB509F0 with excluded id -1) — the candidate with the SMALLEST unit id inside
+  // the radius is taken, not the nearest one.
+  const nearest = searchNextTargetByGuid0x6FB51860(
+    world,
+    owner,
+    missile.x,
+    missile.y,
+    radius,
+    0xa283,
+    -1,
+  ).target
 
   // 0x6FB60355..0x6FB60379: newRange = Range + (slvl - 1) * LevRange
   const slvl = Math.max(1, missile.skillLevel ?? 1)
@@ -1310,7 +1268,7 @@ import {
 } from './quest-fx-hellforge-113c.ts'
 import { missileCltCols113c, missileCltColsByName113c, type MissileCltColsRow113c } from '../../common/skills/missile-clt-cols-113c.ts'
 import { subtileTrailSpawn } from './missile-cltdo-subtile-113c.ts'
-import { lobFrames, lobTraj3d } from './missile-lob-113c.ts'
+import { initBallisticLobTraj3d113c, lobFrames, lobTraj3d } from './missile-lob-113c.ts'
 import {
   BR_DEATH_CONTROL_CLT_PARAM1,
   BR_DEATH_CONTROL_CLT_SUBMISSILE1,
@@ -1352,7 +1310,10 @@ import {
   HORADRIC_SHAKE_AMPLITUDE,
   HORADRIC_SHAKE_SUSTAIN_MS,
   TRAJ_FIXED_SHIFT,
+  createZeroTraj3d113c,
   horadricStaffTick,
+  projectTraj3dScreenOffset113c,
+  setTraj3dPosition113c,
   stepTraj3dZ,
 } from './quest-fx-horadric-113c.ts'
 import {
@@ -1411,6 +1372,9 @@ import {
 import { updateActiveClientStates0x6FB508E0 } from './skill-active-states-113c.ts'
 import {
   findNextTargetByGuid0x6FB51A50,
+  matchesUnitFilter0x6FB51620,
+  resolveExplicitTargetUnit0x6FB55F70,
+  searchNextTargetByGuid0x6FB51860,
   resolveWeaponSwingSoundId0x6FAD2280,
   runMultiSwingDoStep113c,
 } from './skill-targeting-113c.ts'
@@ -1556,20 +1520,20 @@ export function triggerMissileImpactImpl(
         exp.altitude = missile.altitude
       }
       if (missile.traj3d !== undefined) {
-        exp.traj3d = {
-          z: missile.traj3d.z,
-          vz: 0,
-          az: 0,
-          targetZ: missile.traj3d.z >> TRAJ_FIXED_SHIFT,
-          x: missile.traj3d.x,
-          y: missile.traj3d.y,
-          vx: 0,
-          vy: 0,
-          ax: 0,
-          ay: 0,
-          rising: false,
-          stopped: true,
-        }
+        // 0x6FB61635..0x6FB6164F: reads parent (x >> 11, y >> 11, z >> 11) via 0x6FB77EC0/EE0/F00
+        // and copies all three axes onto the explosion missile via 0x6FB77E30.
+        const copy = createZeroTraj3d113c()
+        const px = (missile.traj3d.x ?? 0) >> TRAJ_FIXED_SHIFT
+        const py = (missile.traj3d.y ?? 0) >> TRAJ_FIXED_SHIFT
+        const pz = missile.traj3d.z >> TRAJ_FIXED_SHIFT
+        setTraj3dPosition113c(copy, px, py, pz)
+        copy.targetZ = pz
+        copy.stopped = true
+        const proj = projectTraj3dScreenOffset113c(copy)
+        copy.screenOffsetX = proj.screenX
+        copy.screenOffsetY = proj.screenY
+        copy.screenOffsetZ = -pz
+        exp.traj3d = copy
       }
       // 0x6FB61662..0x6FB6168D: #146 (0x92 spidergoo) rolls RAND(64) direction; all others inherit parent direction.
       if (exp.classId === 146 || exp.missileKey === 'spidergoo') {
@@ -1867,11 +1831,13 @@ export function triggerMissileImpactImpl(
         sourceSkillId: missile.sourceSkillId,
         skillLevel: missile.skillLevel,
       })
-      const bounceTraj = lobTraj3d(hitCltCols?.cHitPar[2] || 10, 0)
-      bounceTraj.ballisticCountdown = false
+      // 0x6FB65B35..0x6FB65B4F: set bounce flag/params BEFORE calling 0x6FB77C80 (which preserves them in place).
+      const bounceTraj = createZeroTraj3d113c()
       bounceTraj.bounce = true
       bounceTraj.bouncesRemaining = hitCltCols?.cHitPar[0] || 2
       bounceTraj.restitutionPct = hitCltCols?.cHitPar[1] || 50
+      initBallisticLobTraj3d113c(bounceTraj, hitCltCols?.cHitPar[2] || 10, 0)
+      bounceTraj.ballisticCountdown = false
       boulder.traj3d = bounceTraj
       boulder.altitude = 0
       boulder.alwaysExplode = true
@@ -3560,14 +3526,15 @@ export function stepMissileUnitImpl(
     }
     const subKey = missileKeyByIdStrict113c(subId)
     if (subKey) {
-      const child = this.spawnMissileByKey(subKey, ownerUnit.x, ownerUnit.y, tgt.x, tgt.y, {
+      this.spawnMissileByKey(subKey, ownerUnit.x, ownerUnit.y, tgt.x, tgt.y, {
         classId: subId,
         ownerType: ownerUnit.unitType,
         ownerId: ownerUnit.id,
         sourceSkillId: unit.sourceSkillId ?? 277,
         skillLevel: unit.skillLevel ?? 1,
+        missileCreateFlags: 0x20,
+        blessedHammerPath: true,
       })
-      ;(child as any).pathType = 0x0e
     }
     unit.cltCountdownY = 0
   } else if (!isDoubleStepSecondPass && cltRow !== undefined && cltRow.pCltDoFunc === 15) {
@@ -3606,12 +3573,14 @@ export function stepMissileUnitImpl(
       unit.cltCountdown = tx - 1
     } else if (curSpeed > 0) {
       if (remBeforeStep % p3 === 0) {
+        // 1.13c D2Client.dll 0x6FB68C54..0x6FB68C69: missile's own path target (#10392),
+        // else owner's confirmed target unit via 0x6FB55F70 (never synthetic this.selfId).
         let target: ClientUnit | undefined =
           unit.homingTarget !== undefined
             ? (this.getUnit(unit.homingTarget.unitType, unit.homingTarget.id) as ClientUnit | undefined)
             : undefined
-        if (!target && unit.ownerType === 'monster' && this.selfId !== 0) {
-          target = this.getUnit('player', this.selfId)
+        if (!target) {
+          target = resolveExplicitTargetUnit0x6FB55F70(this, ownerUnit)
         }
         if (target && !isUnitDead113c(target)) {
           const mx = Math.floor(unit.x)
@@ -3853,60 +3822,93 @@ export function stepMissileUnitImpl(
         unit.y = destY
         unit.altitude = 25 * rem
       }
-    } else if (unit.missileKey === 'blessedhammer') {
-      // 1.13c Missiles.txt row 92 ('blessedhammer'): Range=95, Par1=10, Par2=20:
-      // dTheta = 2*pi / (512 / 10.13) ≈ 0.12435 rad/tick (~2.02 sec/rev),
-      // dR = 95 / 1024 ≈ 0.09277 sub-tiles/tick (~8.8 sub-tiles max radius at tick 95, Issue #1279).
-      unit.spiralAngle = (unit.spiralAngle ?? 0) + 0.12435
-      unit.spiralRadius = (unit.spiralRadius ?? 0) + 0.09277
-      const nextX = (unit.originX ?? unit.x) + Math.cos(unit.spiralAngle) * unit.spiralRadius
-      const nextY = (unit.originY ?? unit.y) + Math.sin(unit.spiralAngle) * unit.spiralRadius
-      unit.vx = nextX - unit.x
-      unit.vy = nextY - unit.y
-      unit.x = nextX
-      unit.y = nextY
     } else if (unit.pathWaypoints && unit.pathWaypoints.length > 0) {
-      // 1.13c D2Common.dll sub_6FD5D0A0 (0x6FD5D0A0) + PATH_ComputeVelocityAndDirectionVectorsToNextPoint (0x6FD5D240):
-      // Step along PATHTYPE_CHARGEDBOLT (0x6FDB6AA0) 2-sub-tile waypoints at missile velocity.
-      const speed = Math.hypot(vx, vy) || 0.5625
-      let remaining = speed
-      let idx = unit.pathWaypointIndex ?? 0
       const waypoints = unit.pathWaypoints
-      while (remaining > 1e-5 && idx < waypoints.length) {
-        const wp = waypoints[idx]!
-        const wpDx = wp.x - unit.x
-        const wpDy = wp.y - unit.y
-        const wpDist = Math.hypot(wpDx, wpDy)
-        if (wpDist <= remaining) {
-          unit.x = wp.x
-          unit.y = wp.y
-          remaining -= wpDist
-          idx++
-          unit.pathWaypointIndex = idx
-          if (idx < waypoints.length) {
-            const nextWp = waypoints[idx]!
-            const nextDx = nextWp.x - unit.x
-            const nextDy = nextWp.y - unit.y
-            const nextDist = Math.hypot(nextDx, nextDy)
-            if (nextDist > 1e-5) {
-              unit.vx = (nextDx / nextDist) * speed
-              unit.vy = (nextDy / nextDist) * speed
-            }
-          }
+      if (unit.pathType === 0x0a || unit.pathType === 0x0e) {
+        // 1.13c D2Common.dll `0x6FD5E2D9` -> `0x6FD5CEB0` (accel) -> `0x6FD5D0A0` (single-waypoint clamp) ->
+        // `0x6FD5DC80` (`PATH_Stop` on completion) for `PATHTYPE_CHARGEDBOLT` (0x0A) & `PATHTYPE_BLESSEDHAMMER` (0x0E).
+        applyMissilePathAccel0x6FD5CEB0(unit, stepMissileRow?.maxVel)
+        const speed =
+          Math.hypot(unit.vx ?? 0, unit.vy ?? 0) ||
+          ((unit.dwVelocity ?? 0) > 0 ? (16 * unit.dwVelocity!) / 65536 : 0)
+        const idx = unit.pathWaypointIndex ?? 0
+        if (idx >= waypoints.length || speed <= 1e-6) {
+          unit.vx = 0
+          unit.vy = 0
         } else {
-          const inv = 1 / wpDist
-          unit.vx = wpDx * inv * speed
-          unit.vy = wpDy * inv * speed
-          unit.x += wpDx * inv * remaining
-          unit.y += wpDy * inv * remaining
-          remaining = 0
+          const wp = waypoints[idx]!
+          const wpDx = wp.x - unit.x
+          const wpDy = wp.y - unit.y
+          const wpDist = Math.hypot(wpDx, wpDy)
+          const stepVx = wpDist > 1e-5 ? (wpDx / wpDist) * speed : 0
+          const stepVy = wpDist > 1e-5 ? (wpDy / wpDist) * speed : 0
+          const maxAxis = Math.max(Math.abs(stepVx), Math.abs(stepVy))
+          if (Math.abs(wpDx) <= maxAxis && Math.abs(wpDy) <= maxAxis) {
+            unit.x = wp.x
+            unit.y = wp.y
+            const nextIdx = idx + 1
+            unit.pathWaypointIndex = nextIdx
+            if (nextIdx < waypoints.length) {
+              const nextWp = waypoints[nextIdx]!
+              const nextDx = nextWp.x - unit.x
+              const nextDy = nextWp.y - unit.y
+              const nextDist = Math.hypot(nextDx, nextDy)
+              if (nextDist > 1e-5) {
+                unit.vx = (nextDx / nextDist) * speed
+                unit.vy = (nextDy / nextDist) * speed
+              }
+            } else {
+              unit.vx = 0
+              unit.vy = 0
+            }
+          } else {
+            unit.vx = stepVx
+            unit.vy = stepVy
+            unit.x += stepVx
+            unit.y += stepVy
+          }
         }
-      }
-      if (remaining > 1e-5) {
-        const len = Math.hypot(unit.vx ?? 0, unit.vy ?? 0)
-        if (len > 1e-5) {
-          unit.x += ((unit.vx ?? 0) / len) * remaining
-          unit.y += ((unit.vy ?? 0) / len) * remaining
+      } else {
+        // Sinuous / legacy waypoint path (e.g. `0x6FAF0200` `royalstrikechainlightning`).
+        const speed = Math.hypot(vx, vy) || 0.5625
+        let remaining = speed
+        let idx = unit.pathWaypointIndex ?? 0
+        while (remaining > 1e-5 && idx < waypoints.length) {
+          const wp = waypoints[idx]!
+          const wpDx = wp.x - unit.x
+          const wpDy = wp.y - unit.y
+          const wpDist = Math.hypot(wpDx, wpDy)
+          if (wpDist <= remaining) {
+            unit.x = wp.x
+            unit.y = wp.y
+            remaining -= wpDist
+            idx++
+            unit.pathWaypointIndex = idx
+            if (idx < waypoints.length) {
+              const nextWp = waypoints[idx]!
+              const nextDx = nextWp.x - unit.x
+              const nextDy = nextWp.y - unit.y
+              const nextDist = Math.hypot(nextDx, nextDy)
+              if (nextDist > 1e-5) {
+                unit.vx = (nextDx / nextDist) * speed
+                unit.vy = (nextDy / nextDist) * speed
+              }
+            }
+          } else {
+            const inv = 1 / wpDist
+            unit.vx = wpDx * inv * speed
+            unit.vy = wpDy * inv * speed
+            unit.x += wpDx * inv * remaining
+            unit.y += wpDy * inv * remaining
+            remaining = 0
+          }
+        }
+        if (remaining > 1e-5) {
+          const len = Math.hypot(unit.vx ?? 0, unit.vy ?? 0)
+          if (len > 1e-5) {
+            unit.x += ((unit.vx ?? 0) / len) * remaining
+            unit.y += ((unit.vy ?? 0) / len) * remaining
+          }
         }
       }
     } else {
@@ -4011,56 +4013,9 @@ export function stepMissileUnitImpl(
           }
         }
       }
-      // 1.13c D2Common.dll 0x6FD5CEB0 (`PATH_Step` additive acceleration):
-      // Every 5 ticks (`++dwAccelCounter >= 5`), `dwVelocity += dwAccel`; clamps to `dwMaxVelocity`
-      // (zeroing `dwAccel` on clamp) or `>= 0`; converts fixed-point velocity via `(16 * dwVelocity) / 65536`.
-      const effDwAccel = unit.dwAccel ?? unit.accel ?? 0
-      if (effDwAccel !== 0) {
-        if (unit.dwVelocity === undefined) {
-          unit.dwVelocity = Math.round((Math.hypot(unit.vx ?? 0, unit.vy ?? 0) * 65536) / 16)
-        }
-        if (unit.dwAccel === undefined) {
-          unit.dwAccel = effDwAccel
-        }
-        if (unit.dwMaxVelocity === undefined) {
-          unit.dwMaxVelocity = (stepMissileRow?.maxVel ?? 32) << 8
-        }
-        unit.dwAccelCounter = (unit.dwAccelCounter ?? 0) + 1
-        if (unit.dwAccelCounter >= 5) {
-          unit.dwAccelCounter = 0
-          let nextVel = unit.dwVelocity + unit.dwAccel
-          if (nextVel > unit.dwMaxVelocity) {
-            nextVel = unit.dwMaxVelocity
-            unit.dwAccel = 0
-          } else if (nextVel < 0) {
-            nextVel = 0
-          }
-          unit.dwVelocity = nextVel
-          const curSpeed = Math.hypot(unit.vx ?? 0, unit.vy ?? 0)
-          const newSpeed = (16 * nextVel) / 65536
-          if (curSpeed > 1e-6) {
-            const scale = newSpeed / curSpeed
-            unit.vx = (unit.vx ?? 0) * scale
-            unit.vy = (unit.vy ?? 0) * scale
-          }
-        }
-      }
+      applyMissilePathAccel0x6FD5CEB0(unit, stepMissileRow?.maxVel)
       unit.x += unit.vx ?? 0
       unit.y += unit.vy ?? 0
-      if (
-        unit.missileKey === 'firestormmaker' ||
-        unit.missileKey === 'twister' ||
-        unit.missileKey === 'tornado'
-      ) {
-        const speed = Math.hypot(unit.vx ?? 0, unit.vy ?? 0)
-        if (speed > 1e-5) {
-          const baseAng = Math.atan2(unit.vy ?? 0, unit.vx ?? 0)
-          const phase = (prevAgeTicks + 1) * 0.6 + (unit.jitterIndex ?? 0) * 2.094
-          const waveAmp = unit.missileKey === 'tornado' ? 0.35 : 0.45
-          unit.x += -Math.sin(baseAng) * Math.sin(phase) * speed * waveAmp
-          unit.y += Math.cos(baseAng) * Math.sin(phase) * speed * waveAmp
-        }
-      }
       if (traj3d !== undefined) {
         // altitude already stepped above
       } else if ((unit as any).lobPeakAltitude !== undefined && (unit.maxTicks ?? 0) > 0) {
@@ -6261,6 +6216,17 @@ export function expireCastStatesImpl(this: ClientWorldInternal, nowMs?: number, 
       if (safeDt > 0) {
         unit.castState.elapsedMs = (unit.castState.elapsedMs ?? 0) + safeDt
       }
+      {
+        const clockElapsed =
+          effNow !== null && effNow >= unit.castState.startedAtMs
+            ? effNow - unit.castState.startedAtMs
+            : 0
+        advanceCltDo16JabSeqEvents0x6FAC4F40(
+          this,
+          unit,
+          Math.max(unit.castState.elapsedMs ?? 0, clockElapsed),
+        )
+      }
       // Action-frame missile trigger (1.13c AnimData frame events): fire the
       // cast's missiles once the animation reaches its event frame — before
       // expiry processing so a last-frame event still fires on the same tick.
@@ -6395,7 +6361,9 @@ export function expireCastStatesImpl(this: ClientWorldInternal, nowMs?: number, 
         const freezeMonsterSequence =
           unit.unitType === 'monster' &&
           unit.mode === 14 &&
-          shouldFreezeMonsterSequenceAtEnd113c(unit.classId, castSkillId ?? unit.lastSkillId)
+          (unit.castState.dwSeqSpeed === 0 ||
+            this.npcMotion.getUnit(unit.id)?.wSeqSpeed === 0 ||
+            shouldFreezeMonsterSequenceAtEnd113c(unit.classId, castSkillId ?? unit.lastSkillId))
         unit.states.remove(18)
         unit.states.remove(174)
         if (unit.unitType === 'player' && (unit.id === this.selfId || this.selfId === 0)) {
@@ -6861,6 +6829,22 @@ export function stepDiscreteSimulationTickImpl(this: ClientWorldInternal, _tickD
       continue
     }
 
+    // D2Client.dll 0x6FADB2A5: step non-missile 3D trajectories (e.g. izualghost #406, tyrael3 #521).
+    // Leap / Leap Attack (skills 132 / 143) step their own traj3d in the skill block below (avoid double-stepping).
+    const isLeapTrajActive =
+      !unit.dead &&
+      unit.castState !== undefined &&
+      !unit.castState.chargeInPlaceAttack &&
+      (unit.castState.skillId === 132 || unit.castState.skillId === 143)
+    if (unit.traj3d !== undefined && !unit.traj3d.stopped && !isLeapTrajActive) {
+      unit.altitude = stepTraj3dZ(unit.traj3d)
+      if (unit.trajectory3d !== undefined) {
+        unit.trajectory3d.x = unit.traj3d.x ?? 0
+        unit.trajectory3d.y = unit.traj3d.y ?? 0
+        unit.trajectory3d.z = unit.traj3d.z
+      }
+    }
+
     // 1m. Step monster unit motion + mode sync (0x6FAFF4A0 + 0x6FB5BC20) inside phase 5 / phase 8!
     if (unit.unitType === 'monster') {
       if (!unit.dead) {
@@ -7234,181 +7218,140 @@ export function stepDiscreteSimulationTickImpl(this: ClientWorldInternal, _tickD
       tickUnitFootsteps25Hz113cImpl.call(this, unit)
     }
 
-    // 1b. Movement skills (#107 Charge, #132 Leap, #143 Leap Attack, #151 Whirlwind) & periodic state/summon emitters
-    // 1.13c Leap (#132), Leap Attack (#143), and Whirlwind (#151) movement stepping for BOTH players & monsters (e.g. Talic).
+    // 1b. Movement skills (#132 Leap, #143 Leap Attack, #151 Whirlwind) for BOTH players & monsters
+    // (e.g. sandleaper1..7, Talic #540, Korlic #542).
     if (!unit.dead && (unit.unitType === 'player' || unit.unitType === 'monster') && unit.castState && !unit.castState.chargeInPlaceAttack) {
-      const csSkill = unit.castState.skillId
+      const cs = unit.castState
+      const csSkill = cs.skillId
       if (csSkill === 132 || csSkill === 143 || csSkill === 151) {
-        const targetX = unit.castState.targetX
-        const targetY = unit.castState.targetY
-        const isSelfUnit =
-          unit.unitType === 'player' && (unit.id === this.selfId || this.selfId === 0)
+        // 1.13c 0x6FB53220 -> 0x6FB53160: 50-tick failsafe triggers when STATE_SKILL_MOVE (18) is absent and !(flags & 2).
+        if (cs.chargeFailsafeUntilTick !== undefined && this.frameCount >= cs.chargeFailsafeUntilTick) {
+          cs.chargeFailsafeUntilTick = undefined
+          if (!unit.states.has(18) && ((unit.usedSkillFlags ?? 0) & 0x02) === 0) {
+            if (csSkill === 132 || csSkill === 143) {
+              forceStopLeap0x6FB77290(this, unit)
+              unit.altitude = 0
+              unit.traj3d = undefined
+              this.clearUnitCastState(unit)
+            } else {
+              if (((unit.usedSkillFlags ?? 0) & 0x01) !== 0) {
+                unit.usedSkillFlags = (unit.usedSkillFlags ?? 0) | 0x02
+              }
+              runCltDo45Whirlwind0x6FB764B0(this, unit, 151, false)
+              this.clearUnitCastState(unit)
+            }
+          }
+        }
+      }
+      if (unit.castState && (csSkill === 132 || csSkill === 143)) {
+        // 1.13c CltDo[43] (0x6FB76ED0) / CltDo[44] (0x6FB76D00): 3-phase 0x80 / 0x100 / 0x02 state machine.
+        const activeCs = unit.castState
+        if (((unit.usedSkillFlags ?? 0) & 0x80) !== 0) {
+          if (csSkill === 132) {
+            runCltDo43Leap0x6FB76ED0(this, unit, 132)
+          } else {
+            runCltDo44LeapAttack0x6FB76D00(this, unit, 143)
+          }
+        }
+        if (((unit.usedSkillFlags ?? 0) & 0x02) !== 0) {
+          if (csSkill === 132) {
+            runCltDo43Leap0x6FB76ED0(this, unit, 132)
+          } else {
+            runCltDo44LeapAttack0x6FB76D00(this, unit, 143)
+          }
+          this.clearUnitCastState(unit)
+        } else {
+          const targetX = activeCs.targetX
+          const targetY = activeCs.targetY
+          const dx = targetX - unit.x
+          const dy = targetY - unit.y
+          const dist = Math.hypot(dx, dy)
+          const velMag = activeCs.leapVelMag ?? 9
+          const stepSpeed = velMag > 0 ? velMag / 16 : 0
+          const step = Math.min(dist, stepSpeed)
+          if (dist > 0.05 && dist > step && step > 0) {
+            unit.x += (dx / dist) * step
+            unit.y += (dy / dist) * step
+          } else if (dist <= 0.05 || (step > 0 && dist <= step)) {
+            unit.x = targetX
+            unit.y = targetY
+          }
+          // 1.13c 0x6FB765B0 + UNIT_Step3DTrajectory (0x6FB77FB0): pure 21.11 fixed-point z >> 11 stepping.
+          const zPx = unit.traj3d !== undefined ? stepTraj3dZ(unit.traj3d) : 0
+          unit.altitude = Math.max(0, zPx)
+          activeCs.leapPosZ = unit.traj3d?.z ?? 0
+          activeCs.leapVelZ = unit.traj3d?.vz ?? 0
+          activeCs.leapTick = (activeCs.leapTick ?? 0) + 1
+          if (zPx === 0) {
+            unit.x = targetX
+            unit.y = targetY
+          }
+          unit.targetX = unit.x
+          unit.targetY = unit.y
+          syncUnitPosToPath113c(this, unit)
 
+          if (((unit.usedSkillFlags ?? 0) & 0x100) !== 0) {
+            if (csSkill === 132) {
+              if (runCltDo43Leap0x6FB76ED0(this, unit, 132)) {
+                this.clearUnitCastState(unit)
+              }
+            } else {
+              const res = runCltDo44LeapAttack0x6FB76D00(this, unit, 143)
+              if (res.landed || res.forceStopped) {
+                this.clearUnitCastState(unit)
+                if (res.landed && !res.hitTarget) {
+                  unit.animStepSpeed256 = 0x400
+                }
+              }
+            }
+          } else if (zPx === 0) {
+            this.clearUnitCastState(unit)
+          }
+        }
+      } else if (unit.castState && csSkill === 151) {
+        // 1.13c CltDo[45] (0x6FB764B0, #151 Whirlwind) for both players and monsters (e.g. Talic #540).
+        const activeCs = unit.castState
+        const targetX = activeCs.targetX
+        const targetY = activeCs.targetY
         const dx = targetX - unit.x
         const dy = targetY - unit.y
         const dist = Math.hypot(dx, dy)
-        const isLeapSkill = csSkill === 132 || csSkill === 143
         const stepSpeed =
-          csSkill === 151
-            ? (unit.castState.chargeStepSpeed ??
-              (unit.unitType === 'monster'
-                ? Math.max(1, MONSTATS_113C_ROWS[unit.classId]?.velocity || 6) / 16
-                : 0.375))
-            : isLeapSkill && unit.castState.leapVelMag !== undefined
-              ? unit.castState.leapVelMag / 16
-              : 1.5
-
-        const finishLeapLanding = (): void => {
-          const savedType = unit.castState?.chargeTargetType
-          const savedId = unit.castState?.chargeTargetId
-          if (unit.castState) {
-            unit.castState.leapPhaseFlags = 0x1000
-          }
-          unit.usedSkillFlags = 0
-          unit.altitude = 0
-          this.attachUnitOverlay(unit, 'dust', false)
-          this.pushSoundRequest({
-            kind: 'sound',
-            soundId: 2517,
-            unitId: unit.id,
-            unit: {
-              unitType: unit.unitType,
-              id: unit.id,
-              x: unit.x,
-              y: unit.y,
-              ...(isSelfUnit ? { isLocalPlayer: true } : {}),
-            },
-            x: unit.x,
-            y: unit.y,
-            local: isSelfUnit,
-          })
-          // 1.13c CltDo[44] Leap Attack (0x6FB76D00): on landing, resolve saved target or fallback radius-3
-          // GUID area search (filter 0xA783). If found -> snap facing + play weapon swing sound; else ->
-          // boost animStepSpeed256 = 0x400 (4x fast-finish, no swing sound).
-          let setFastFinish = false
-          if (csSkill === 143) {
-            let landTarget: ClientUnit | undefined
-            if (savedType !== undefined && savedId !== undefined && savedType !== 6) {
-              const cand = this.getUnit(unitTypeFromId(savedType), savedId)
-              if (cand && !isUnitDead113c(cand) && Math.hypot(cand.x - unit.x, cand.y - unit.y) <= 5) {
-                landTarget = cand
-              }
-            }
-            if (!landTarget) {
-              const fallbackRes = findNextTargetByGuid0x6FB51A50(
-                this,
-                unit,
-                unit.x,
-                unit.y,
-                3,
-                0x0503,
-                -1,
-              )
-              landTarget = fallbackRes.target
-            }
-            if (landTarget) {
-              unit.faceToward(landTarget.x, landTarget.y, true)
-              const swingSnd = resolveWeaponSwingSoundId0x6FAD2280(this, unit)
-              if (swingSnd > 0) {
-                this.pushSoundRequest({
-                  kind: 'skill-keyframe',
-                  soundId: swingSnd,
-                  skillId: 143,
-                  unitId: unit.id,
-                  unit: {
-                    unitType: unit.unitType,
-                    id: unit.id,
-                    x: unit.x,
-                    y: unit.y,
-                    ...(isSelfUnit ? { isLocalPlayer: true } : {}),
-                  },
-                  x: unit.x,
-                  y: unit.y,
-                  local: isSelfUnit,
-                })
-              }
-            } else {
-              setFastFinish = true
-            }
-          }
-          this.clearUnitCastState(unit)
-          if (setFastFinish) {
-            unit.animStepSpeed256 = 0x400
-          }
-        }
-
+          activeCs.chargeStepSpeed ??
+          (unit.unitType === 'monster'
+            ? Math.max(1, MONSTATS_113C_ROWS[unit.classId]?.velocity || 6) / 16
+            : 0.375)
         const stopWhirlwind = (): void => {
-          unit.usedSkillFlags = 0
+          unit.usedSkillFlags = (unit.usedSkillFlags ?? 0) | 0x03
+          runCltDo45Whirlwind0x6FB764B0(this, unit, 151, false)
           this.clearUnitCastState(unit)
-          unit.states.remove(18)
-          unit.states.remove(174)
-          if (isSelfUnit) {
-            this._self.states.delete(18)
-            this._self.states.delete(174)
-          }
         }
-
-        if (dist > 0.05) {
+        if (((unit.usedSkillFlags ?? 0) & 0x03) === 0x03) {
+          stopWhirlwind()
+        } else if (dist > 0.05) {
           const step = Math.min(dist, stepSpeed)
           const nextX = unit.x + (dx / dist) * step
           const nextY = unit.y + (dy / dist) * step
-
-          // 1.13c CltSt[31] Whirlwind PATHTYPE=7 wall-stop check (0x6FB774C3)
-          if (csSkill === 151 && this.isSubTileBlocked(nextX, nextY)) {
+          // 1.13c CltSt[31] (0x6FB774C3): move-test collision mask is 0x401 (COLLIDE_WALL | COLLIDE_OBJECT),
+          // NOT 0x101, so Whirlwind passes through monsters and into its own reserved 0x100/0x80 destination cell.
+          const wwMoveMask = unit.collisionMask ?? 0x0401
+          if (this.isSubTileBlockedByMask113c(nextX, nextY, wwMoveMask)) {
             stopWhirlwind()
           } else {
             unit.x = nextX
             unit.y = nextY
             unit.targetX = unit.x
             unit.targetY = unit.y
-            if (unit.unitType === 'monster') {
-              this.npcMotion.syncSkillDisplacement(unit.id, unit.x, unit.y, unit.direction)
-            }
-            if (isSelfUnit) {
-              this._self.x = unit.x
-              this._self.y = unit.y
-            }
-            if (isLeapSkill && unit.castState) {
-              if (dist > step) {
-                unit.castState.leapPhaseFlags = 0x100
-                const nextLeapTick = (unit.castState.leapTick ?? 0) + 1
-                unit.castState.leapTick = nextLeapTick
-                const posZ = (unit.castState.leapPosZ ?? 0) + (unit.castState.leapVelZ ?? 0)
-                const velZ = (unit.castState.leapVelZ ?? 0) + (unit.castState.leapAccelZ ?? 0)
-                unit.castState.leapPosZ = posZ
-                unit.castState.leapVelZ = velZ
-                const peakZ = unit.castState.leapPeakZ ?? 60
-                const totalDist = unit.castState.leapTotalDist ?? dist
-                const remDist = Math.max(0, dist - step)
-                const u = totalDist > 0.05 ? Math.max(0, Math.min(1, 1 - remDist / totalDist)) : 0.5
-                const parabolaZ = Math.round(4 * peakZ * u * (1 - u))
-                const fixedZ = Math.max(0, posZ >> 11)
-                unit.altitude = Math.max(parabolaZ, Math.min(peakZ, fixedZ))
-              } else {
-                unit.x = targetX
-                unit.y = targetY
-                unit.targetX = unit.x
-                unit.targetY = unit.y
-                if (unit.unitType === 'monster') {
-                  this.npcMotion.syncSkillDisplacement(unit.id, unit.x, unit.y, unit.direction)
-                }
-                if (isSelfUnit) {
-                  this._self.x = unit.x
-                  this._self.y = unit.y
-                }
-                finishLeapLanding()
-              }
-            } else if (dist <= step && csSkill === 151) {
+            syncUnitPosToPath113c(this, unit)
+            if (dist <= step) {
               stopWhirlwind()
+            } else {
+              runCltDo45Whirlwind0x6FB764B0(this, unit, 151)
+              unit.setDirection((unit.direction + 16) & 63)
             }
           }
-        } else if (isLeapSkill) {
-          finishLeapLanding()
-        } else if (csSkill === 151) {
+        } else {
           stopWhirlwind()
-        }
-        if (csSkill === 151 && unit.castState) {
-          unit.setDirection((unit.direction + 16) & 63)
         }
       }
     }

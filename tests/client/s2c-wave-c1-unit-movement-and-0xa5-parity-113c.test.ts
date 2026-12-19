@@ -104,10 +104,14 @@ describe('S2C Wave C1 L2/L3 client parity (v1.13c D2Client.dll)', () => {
       session.handleS2cPacket(new Uint8Array([0x0a, 1, ...u32(100)]))
       expect(world.getUnit('monster', 100)).toBeDefined()
 
-      // Once unlinked from _pets (e.g., S2C 0x9B dead hireling record, while world.merc stays for HUD/revive UI),
-      // subsequent 0x0A MUST remove the monster unit and its interpolator state (D2Client.dll 0x6fb5ca4c..9b).
+      // Per D2Client.dll 0x6fb5e1e0 -> 0x6fafa350, S2C 0x9B only writes dead-merc globals and NEVER
+      // deletes g_pPetList nodes (0x6fad1840 retains dead own hireling). Once unlinked from _pets
+      // (while world.merc stays for HUD/revive UI), subsequent 0x0A MUST remove the monster unit
+      // and its interpolator state (D2Client.dll 0x6fb5ca4c..9b).
       session.handleServerEvent({ type: 'Merc', kind: 'stat', nameId: 1, value: 500 })
-      expect(world.pets.has(100)).toBe(false)
+      expect(world.pets.has(100)).toBe(true)
+      expect(world.pets.get(100)?.isDead).toBe(true)
+      ;(world as any)._pets.delete(100)
       expect(world.merc?.mercId).toBe(100) // retained for HUD/revive UI
       session.handleS2cPacket(new Uint8Array([0x0a, 1, ...u32(100)]))
       expect(world.getUnit('monster', 100)).toBeUndefined()
@@ -696,8 +700,8 @@ describe('S2C Wave C1 L2/L3 client parity (v1.13c D2Client.dll)', () => {
       }
 
       // 0x7A(action=0) keeps local player's own hireling in _pets marked isDead=true (0x6fad185f..0x6fad1883).
-      // Once unlinked from _pets (e.g., S2C 0x9B while world.merc stays for HUD),
-      // 0xAC no longer skips stat 6/7 (D2Client.dll 0x6fb5e687..0x6fb5e6bc walks 0x6fbcc4d4 only).
+      // S2C 0x9B (0x6fafa350) never removes g_pPetList nodes; once unlinked from _pets (while world.merc stays
+      // for HUD), 0xAC no longer skips stat 6/7 (D2Client.dll 0x6fb5e687..0x6fb5e6bc walks 0x6fbcc4d4 only).
       const w3 = makeWorldWithSelf(2, 5000, 5000)
       w3.apply({ type: 'Merc', kind: 'assign', ownerId: 1, mercId: 450, classId: 271, nameId: 1 })
       w3.apply(decodeD2gsS2cPacket(encode0xACAssignNpc({ id: 450, classId: 271, x: 5000, y: 5000, lifePct: 80, mode: 1 })))
@@ -706,7 +710,8 @@ describe('S2C Wave C1 L2/L3 client parity (v1.13c D2Client.dll)', () => {
       w3.apply(decodeD2gsS2cPacket(new Uint8Array([0x7a, 0, 0, ...u16(0), ...u32(0), ...u32(450)])))
       expect(w3.pets.get(450)?.isDead).toBe(true)
       w3.apply({ type: 'Merc', kind: 'stat', nameId: 1, value: 500 })
-      expect(w3.pets.has(450)).toBe(false)
+      expect(w3.pets.has(450)).toBe(true)
+      ;(w3 as any)._pets.delete(450)
       expect(w3.merc?.mercId).toBe(450)
       w3.apply(decodeD2gsS2cPacket(encode0xACAssignNpc({ id: 450, classId: 271, x: 5000, y: 5000, lifePct: 40, mode: 1 })))
       expect(w3.getUnit('monster', 450)?.stats.get(7)).toBe(0x8000)

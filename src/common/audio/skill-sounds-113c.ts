@@ -1953,8 +1953,8 @@ export class SkillSoundController113c {
         ? {
             unitType: 'player' as const,
             id: unitId,
-            ...(worldX !== undefined ? { x: Math.round(worldX) } : {}),
-            ...(worldY !== undefined ? { y: Math.round(worldY) } : {}),
+            ...(worldX !== undefined ? { x: worldX } : {}),
+            ...(worldY !== undefined ? { y: worldY } : {}),
             ...(local !== undefined ? { isLocalPlayer: local } : {}),
           }
         : undefined)
@@ -2058,7 +2058,7 @@ export class SkillSoundController113c {
     let flag = 1
     if (rawFlag !== undefined) {
       flag = Number(rawFlag)
-      if (!Number.isFinite(flag) || (flag !== 1 && flag !== 2)) {
+      if (!Number.isFinite(flag) || (flag !== 1 && flag !== 2 && flag !== 3)) {
         return 0
       }
     }

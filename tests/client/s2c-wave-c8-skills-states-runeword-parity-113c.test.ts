@@ -386,6 +386,8 @@ describe('Wave C8 L2/L3 — P2-D skills/states/runeword S2C parity (v1.13c)', ()
       const world = new ClientWorld()
       world.apply(decodeD2gsS2cPacket(build0x59(1, 1, 'Sorc', 5000, 5000), DECODE_CTX))
       world.apply({ type: 'UnitAssign', unit: { unitType: 1, id: 10, classId: 5, x: 5012, y: 5006 } })
+      // Spawn pre-existing target unit 777 so 0x6FB7906A -> 0x6FADA0B0 keeps it valid before save/restore.
+      world.apply({ type: 'UnitAssign', unit: { unitType: 1, id: 777, classId: 5, x: 4111, y: 4222 } })
       world.drainWorldSoundRequests()
 
       const caster = world.getUnit('player', 1)!

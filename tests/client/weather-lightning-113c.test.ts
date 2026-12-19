@@ -323,7 +323,7 @@ describe('WeatherController lightning', () => {
     expect(() => c.beginFrame(frame({ worldDrawn: 1 as unknown as boolean }))).toThrow(/worldDrawn 1/)
   })
 
-  it('runs the driver once per tick and holds its result for the later frames of that tick', () => {
+  it('runs the driver on every rendered world frame (D2Client 0x6FB3061E / 0x6FB3B2C6), including repeated frames of the same tick', () => {
     const rng = new D2Rng(7, 0x5eed)
     const c = controllerIn(1, rng)
     c.beginFrame(frame({ tick: 1 }))
@@ -331,10 +331,6 @@ describe('WeatherController lightning', () => {
     c.forceLightning()
     c.beginFrame(frame({ tick: 2 }))
     expect(c.lightningFrame).toEqual({ flash: true })
-    const seed = rng.getSeed()
-    c.beginFrame(frame({ tick: 2, camX: 1003 }))
-    expect(c.lightningFrame).toEqual({ flash: true })
-    expect(rng.getSeed()).toEqual(seed)
     expect(c.sim.snapshot()).toMatchObject({ lightningTrigger: 0, flashState: 1, lightCountdown: 3 })
     const flashes: number[] = []
     for (let tick = 3; tick <= 12; tick += 1) {
@@ -344,6 +340,14 @@ describe('WeatherController lightning', () => {
     // Rogue Encampment is a Rain level: three weather steps close the first pair.
     expect(flashes).toEqual([5])
     expect(c.sim.snapshot()).toMatchObject({ flashState: 0, thunderArmed: 1 })
+    // A second rendered frame within the same tick also drives the lightning trigger.
+    const d = controllerIn(1, new D2Rng(7, 0x5eed))
+    d.beginFrame(frame({ tick: 1 }))
+    d.forceLightning()
+    d.beginFrame(frame({ tick: 2 }))
+    expect(d.lightningFrame).toEqual({ flash: true })
+    d.beginFrame(frame({ tick: 2, camX: 1003 }))
+    expect(d.lightningFrame).toEqual({ flash: false })
   })
 
   it('skips the floor pass and the driver while both side panels are open; the trigger waits', () => {

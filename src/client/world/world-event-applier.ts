@@ -78,8 +78,6 @@ import {
   PATH_GetYPosition,
   PATH_SetFootprintCollisionMask,
   PATH_SetMoveTestCollisionMask,
-  PATH_SetType,
-  PATH_SetUnitDeadCollision,
   UNITFLAG_DOUPDATE,
   type DynamicPath,
 } from '../../common/path/index.ts'
@@ -201,8 +199,11 @@ import { DEFAULT_SKILLS_113C } from '../../common/units/default-skills-113c.ts'
 import type { CharacterClassCode } from '../../common/units/classes.ts'
 import {
   cltStSucceeds113c,
+  forceStopLeap0x6FB77290,
   refreshChannelCltSt15Or8_113c,
+  runCltDo45Whirlwind0x6FB764B0,
 } from './world-skill-missiles.ts'
+import { resolveExplicitTargetUnit0x6FB55F70 } from './skill-targeting-113c.ts'
 import {
   ALL_PALADIN_AURA_STATES,
   BUTTON_ACTION_CLOSE_STASH,
@@ -214,6 +215,7 @@ import {
   PALADIN_AURA_SKILL_STATES,
   getPortalLevelBit113c,
   isMonsterOneShotMode,
+  sortRosterMap0x6FB4DA70,
   type ChatLogEntry,
   type ClientWorldInternal,
   type PartyMemberState,
@@ -285,6 +287,9 @@ function executeTriggeredSkill0x6FB79030(
   if (!Number.isInteger(skillId) || skillId < 0 || skillId >= SKILLS_TXT_ROW_COUNT) {
     return false
   }
+  // 1.13c D2Client.dll 0x6FB7906A -> 0x6FADA0B0: pre-sync path target unit before reading/saving it,
+  // clearing stale despawned targetUnit references prior to save/restore.
+  resolveExplicitTargetUnit0x6FB55F70(world, caster)
   const savedTargetUnit = caster.targetUnit
   const savedTargetX = caster.targetX
   const savedTargetY = caster.targetY
@@ -322,8 +327,28 @@ function executeTriggeredSkill0x6FB79030(
         target.states.remove(STATE_CORPSE_NOSELECT)
         clearedCorpseNoSelect = true
       }
-      startSucceeded = cltStSucceeds113c(world, caster, skillId)
+      // D2Client.dll 0x6FB7913D -> 0x6FB51CF0(unit, skillId, -1, level), the regular client cast start:
+      // - Skills.txt `InTown` clear and the caster's room in town -> used skill cleared, return 0
+      //   (0x6FB51F34..0x6FB51F9C);
+      // - SkillCltStFunc (0x6FB52037; CltSt[21] also snapshots the corpse into Param1..3) returning 0 -> used
+      //   skill cleared and player / monster mode set back to neutral (0x6FB52041..0x6FB5205C), and with
+      //   `stsuccessonly` (both #74 and #83) return 0 before any sound (0x6FB52071);
+      // - success -> `stsound` (+0xFC, the non-item sound because the second argument is -1).
+      const casterRoomArea =
+        world._revealedRooms.size > 0 ? world.resolveAreaFromRevealedRooms(caster.x, caster.y) : world.areaId
+      const inTownBlocked = !isSkillAllowedInTown(skillId) && isTownLevel(casterRoomArea)
+      startSucceeded = !inTownBlocked && cltStSucceeds113c(world, caster, skillId, execX, execY)
       if (!startSucceeded) {
+        caster.usedSkillFlags = 0
+        caster.castState = undefined
+        if (isSelf) world._self.castState = undefined
+        if (!inTownBlocked && (caster.unitType === 'player' || caster.unitType === 'monster')) {
+          caster.mode = caster.unitType === 'player' && isTownLevel(world.areaId) ? 5 : 1
+          if (caster.unitType === 'monster') {
+            const npcUnit = world.npcMotion?.getUnit?.(caster.id)
+            if (npcUnit) world.npcMotion.changeAnimMode0x6FADA6C0(npcUnit, 1, true)
+          }
+        }
         caster.lastTriggeredSkill = {
           skillId,
           level: wireLevel,
@@ -337,6 +362,23 @@ function executeTriggeredSkill0x6FB79030(
           itemCastOverlay: '',
         }
         return false
+      }
+      if (row && row.stSound > 0) {
+        world.pushSoundRequest({
+          soundId: row.stSound,
+          skillId,
+          unitId: caster.id,
+          unit: {
+            unitType: caster.unitType,
+            id: caster.id,
+            x: caster.x,
+            y: caster.y,
+            ...(isSelf ? { isLocalPlayer: true } : {}),
+          },
+          x: caster.x,
+          y: caster.y,
+          local: isSelf,
+        })
       }
       if (clearedCorpseNoSelect && target !== undefined) {
         target.states.add(STATE_CORPSE_NOSELECT, corpseNoSelectStats)
@@ -382,26 +424,11 @@ function executeTriggeredSkill0x6FB79030(
       itemCastOverlay: emittedOverlay,
     }
 
-    const doOk = world.spawnMissilesForSkill(caster, skillId, execX, execY, wireLevel, false, wireParam)
-    // D2Client.dll 0x6fb52e4b..0x6fb52e5f: ClientDo tail plays Skills.txt `dosound` (+0x100) ONLY when Do returned non-zero.
-    if (doOk !== false && row && row.doSound > 0) {
-      world.pushSoundRequest({
-        soundId: row.doSound,
-        skillId,
-        unitId: caster.id,
-        unit: {
-          unitType: caster.unitType,
-          id: caster.id,
-          x: caster.x,
-          y: caster.y,
-          ...(isSelf ? { isLocalPlayer: true } : {}),
-        },
-        x: caster.x,
-        y: caster.y,
-        local: isSelf,
-      })
-    }
-    return true
+    // D2Client.dll 0x6FB52E4B -> 0x6FB52E5F -> 0x6FB52E7A -> 0x6FB52EA4:
+    // emitDoSoundBeforeTail=true emits Skills.txt `dosound` BEFORE `runSkillDoTargetTail113c` (`tgtsound`/`tgtoverlay`),
+    // strictly gated on `doOk !== false`.
+    const doOk = world.spawnMissilesForSkill(caster, skillId, execX, execY, wireLevel, false, wireParam, true)
+    return doOk !== false
   } finally {
     caster.targetUnit = savedTargetUnit
     caster.targetX = savedTargetX
@@ -443,10 +470,7 @@ const STATE_UNINTERRUPTABLE_113C = 0x36
 const WHIRLWIND_LOOP_SOUND_ID_113C = 0x9e3 // 2531 (D2Client.dll 0x6fb76472)
 const WARP_FADE_DURATION_MS_113C = 0x1f4 // 500 ms (D2Client.dll 0x6fac0ea6)
 const PLAYER_COLLISION_MASK_113C = 0x1c09 // D2Common.#11164 (0x6fb5f6c2 / 0x6fb76104)
-const MONSTER_COLLISION_MASK_113C = 0x3c01 // D2Common.#11164 (0x6fb760c6)
-const PLAYER_FOOTPRINT_MASK_113C = 0x80 // D2Common.#11056 (0x6fb760f9)
 const MONSTER_FOOTPRINT_MASK_113C = 0x100 // D2Common.#11056 (0x6fb5f6e1 / 0x6fb760bb)
-const CORPSE_FOOTPRINT_MASK_113C = 0x8000 // COLLIDE_CORPSE via D2Common.#10084 (0x6fd865c4)
 
 /** `D2Client.dll 0x6fac9a2d..0x6fac9a96`: elemental hit overlay IDs attached by player cmd `0x13` when `(hitClass & 0xf0) && (hitClass & 0x0f)`. */
 const PLAYER_NOFHR_HIT_OVERLAY_113C: Readonly<Record<number, number>> = {
@@ -2654,8 +2678,43 @@ function isOwnerHostileToSelf0x6FB4DC60(
 }
 
 /**
- * 1.13c `D2Client.dll 0x6fad1cc0` (called by `S2C 0x75 -> 0x6fb4e3b4`): refreshes friendly/hostile
- * draw flags (`gfx+0x34`/`+0x38`) for all roster pets with `petType === 4`.
+ * 1.13c `D2Client.dll 0x6fb4d850` (`Roster_GetPlayerDisplayName`): returns `roster+0x66`
+ * (`displayName ?? charName`) via `0x6fb4d630`, else `D2Common.#10920` (`playerUnit.name`).
+ */
+function getPlayerDisplayName0x6FB4D850(
+  world: ClientWorldInternal,
+  unitId: number,
+): string | undefined {
+  if (typeof world.getPlayerDisplayName === 'function') {
+    return world.getPlayerDisplayName(unitId)
+  }
+  const entry = findRosterEntry0x6FB4D630(world, unitId)
+  if (entry) {
+    return entry.displayName ?? entry.charName
+  }
+  const unit = world.getUnit('player', unitId >>> 0)
+  return unit?.name && unit.name.length > 0 ? unit.name : undefined
+}
+
+/**
+ * 1.13c `D2Client.dll 0x6fb4da70` (`Roster_SortList`): resorts `world._party` Map order and bumps `_rosterSortSeq`.
+ */
+function sortRoster0x6FB4DA70(world: ClientWorldInternal): void {
+  if (typeof world.sortRoster0x6FB4DA70 === 'function') {
+    world.sortRoster0x6FB4DA70()
+    return
+  }
+  const hasSelf = world.selfId !== 0 || world._controlledUnit !== null
+  const effectiveSelfId = hasSelf ? (world.selfId >>> 0) : 0xffffffff
+  const localPartyId = hasSelf ? ((findRosterEntry0x6FB4D630(world, effectiveSelfId)?.partyId ?? 0xffff) & 0xffff) : 0xffff
+  sortRosterMap0x6FB4DA70(world._party, effectiveSelfId, localPartyId, world.arenaFlags ?? 0)
+  world._rosterSortSeq++
+}
+
+/**
+ * 1.13c `D2Client.dll 0x6fad1cc0` (called by `S2C 0x75 -> 0x6fb4e3b4`): unconditionally refreshes
+ * base (`gfx+0x34`, `0x6fad1d17`) and active (`gfx+0x38`, `0x6fad1d21`) palette indices and draw flags
+ * for all roster pets with `petType === 4` (`PetType.txt` row 4 = `skeleton`).
  */
 function refreshPetType4Hostility0x6FAD1CC0(world: ClientWorldInternal): void {
   for (const pet of world._pets.values() as Iterable<RosterPetState>) {
@@ -2664,6 +2723,8 @@ function refreshPetType4Hostility0x6FAD1CC0(world: ClientWorldInternal): void {
     if (!unit) continue
     const hostile = isOwnerHostileToSelf0x6FB4DC60(world, world.selfId, pet.ownerId)
     const drawFriendly = hostile ? 0 : 1
+    unit.basePaletteIndex = drawFriendly
+    unit.paletteIndex = drawFriendly
     unit.petBaseDrawFriendly = drawFriendly
     unit.petDrawFriendly = drawFriendly
     unit.petHostile = hostile
@@ -2707,15 +2768,21 @@ function refreshOwnerSkeletonHostility0x6FAD1BF0(world: ClientWorldInternal, own
     if (!unit) continue
     const hostile = isPetHostileToLocal0x6FAD1B10(world, pet.unitId)
     const drawFriendly = hostile ? 0 : 1
-    // 0x6fad1c4d..0x6fad1c7c -> 0x6fb55920: update active flag/palette when matching prior base, then update base.
-    if (unit.petBaseDrawFriendly === undefined || unit.petDrawFriendly === unit.petBaseDrawFriendly) {
-      unit.petDrawFriendly = drawFriendly
-    }
-    unit.petBaseDrawFriendly = drawFriendly
-    if (unit.basePaletteIndex === undefined || unit.paletteIndex === unit.basePaletteIndex) {
+    // 0x6fad1c4d..0x6fad1c7c -> 0x6fb55920: update active palette/flag only when matching prior base, then update base.
+    const oldBase = unit.basePaletteIndex
+    const oldActive = unit.paletteIndex
+    const activeMatchesBase =
+      oldBase !== undefined
+        ? oldActive === oldBase
+        : unit.petBaseDrawFriendly === undefined || unit.petDrawFriendly === unit.petBaseDrawFriendly
+    if (oldBase === undefined || oldActive === oldBase) {
       unit.paletteIndex = drawFriendly
     }
     unit.basePaletteIndex = drawFriendly
+    if (activeMatchesBase) {
+      unit.petDrawFriendly = drawFriendly
+    }
+    unit.petBaseDrawFriendly = drawFriendly
     unit.petHostile = hostile
   }
   world._petHostilityRefreshSeq++
@@ -2759,16 +2826,20 @@ function resolve0x5AKiller113c(
 }
 
 /**
- * 1.13c `D2Client.dll 0x6fb5c55c..0x6fb5c5ac`: checks `.d2s` header magic `0xAA55AA55`
- * and minimum file length (`0x82` for version `<= 0x5B`, `0x14F` for newer versions).
+ * 1.13c `D2Client.dll 0x6fb5c55c..0x6fb5c5b6` (`SaveCharacterD2S`): validates `.d2s` header magic
+ * `0xAA55AA55` and minimum length (`0x82` for version `<= 0x5B`, `0x14F` for newer versions), returning
+ * the `u16` character flags/progression word (`+0x18` for `version <= 0x5B`, `+0x24` for `version > 0x5B`)
+ * written to `WORD [pGameInfo + 0x1EB]`, or `null` when invalid.
  */
-function isValidD2sSaveBuffer0x6FB5C530(buf: Uint8Array): boolean {
-  if (buf.byteLength < 8) return false
+export function extractD2sCharacterFlagsWord0x6FB5C530(buf: Uint8Array): number | null {
+  if (buf.byteLength < 8) return null
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
-  const magic = dv.getUint32(0, true)
+  if (dv.getUint32(0, true) !== 0xaa55aa55) return null
   const version = dv.getUint32(4, true)
-  const minLen = version <= 0x5b ? 0x82 : 0x14f
-  return magic === 0xaa55aa55 && buf.byteLength >= minLen
+  const isLegacy = version <= 0x5b
+  const minLen = isLegacy ? 0x82 : 0x14f
+  if (buf.byteLength < minLen) return null
+  return dv.getUint16(isLegacy ? 0x18 : 0x24, true)
 }
 
 function normalizeMonsterHpStatValue(v: number | undefined): number | undefined {
@@ -4842,6 +4913,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
             if (unit.classId === 356) {
               if (!unit.name) unit.name = 'Decoy'
               if (!unit.nameZh) unit.nameZh = '诱饵'
+              unit.states.add(63)
               if (!existed && !unit.overlays.some((o) => o.token === 'dopllezon_appear')) {
                 this.attachUnitOverlay(unit, 'dopllezon_appear', false)
               }
@@ -7096,6 +7168,19 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           if (unit.usedSkillFlags !== undefined && (unit.usedSkillFlags & 0x01) !== 0) {
             unit.usedSkillFlags |= 0x02
           }
+          // Run CltDo[45] stop-phase cleanup before clearing an active Whirlwind castState (or a
+          // still-reserved 0x0401 WW state without castState) so the destination collision pattern,
+          // collisionMask (0x0401), and usedSkillFlags are never leaked (0x6FB764B0). When no WW
+          // cast/reservation is active, leave usedSkillFlags at 0x03 per raw 0x6FB76450.
+          // emitStopSound=false avoids double-stopping sound 2531 alongside clearUnitCastState / emitWhirlwindLoopStop113c.
+          const hasActiveWhirlwind =
+            prevCastSkillId === 151 ||
+            (prevCastSkillId === undefined &&
+              unit.usedSkillParams?.skillId === 151 &&
+              unit.collisionMask === 0x0401)
+          if (hasActiveWhirlwind && ((unit.usedSkillFlags ?? 0) & 0x03) === 0x03) {
+            runCltDo45Whirlwind0x6FB764B0(this, unit, 151, false)
+          }
           this.clearUnitCastState(unit)
           unit.states.remove(174)
           if (isSelf) {
@@ -7108,46 +7193,13 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         }
         case 0x4d:
         case 0x4e: {
-          // 0x6fb77290 -> 0x6fb76060: Leap (#132) / Leap Attack (#143) landing collision restore
-          const isMon = unit.unitType === 'monster'
-          const footprint = isMon ? MONSTER_FOOTPRINT_MASK_113C : PLAYER_FOOTPRINT_MASK_113C
-          const colMask = isMon ? MONSTER_COLLISION_MASK_113C : PLAYER_COLLISION_MASK_113C
-          const pathType = isMon ? 2 : 7
-          const isDeadUnit =
-            unit.dead ||
-            (isMon ? unit.mode === 0 || unit.mode === 12 : unit.mode === 0 || unit.mode === 17)
-          if (unit.footprintCollisionMask !== footprint) {
-            // D2Client.dll 0x6fb76117..0x6fb76145 -> D2Common.#10084 (0x6fd865a0):
-            // dead monsters get COLLIDE_CORPSE (0x8000); dead players keep 0x80 and stamp corpse collision on the room.
-            unit.footprintCollisionMask = isDeadUnit && isMon ? CORPSE_FOOTPRINT_MASK_113C : footprint
-            unit.collisionMask = colMask
-            unit.pathType = pathType
-            if (isMon) {
-              const npcUnit = this.npcMotion.getUnit(unit.id)
-              if (npcUnit?.pDynamicPath) {
-                PATH_SetFootprintCollisionMask(npcUnit.pDynamicPath, footprint)
-                PATH_SetMoveTestCollisionMask(npcUnit.pDynamicPath, colMask)
-                PATH_SetType(npcUnit.pDynamicPath, pathType)
-                if (isDeadUnit) {
-                  PATH_SetUnitDeadCollision(npcUnit, 0)
-                }
-              }
-            } else if (unit.unitType === 'player') {
-              const playerPath = this._playerPathUnits?.get(unit.id)
-              if (playerPath?.pDynamicPath) {
-                PATH_SetFootprintCollisionMask(playerPath.pDynamicPath, footprint)
-                PATH_SetMoveTestCollisionMask(playerPath.pDynamicPath, colMask)
-                PATH_SetType(playerPath.pDynamicPath, pathType)
-                if (isDeadUnit) {
-                  PATH_SetUnitDeadCollision(playerPath, 0)
-                }
-              }
-            }
-          }
+          // 0x6fb77290 -> 0x6fb57e20 + 0x6fb76060: Leap (#132) / Leap Attack (#143) force-stop.
+          // Clears reserved destination collision, repositions living unit to saved (Param1, Param2),
+          // and restores footprint/move mask/pathType. Does NOT attach a 'dust' overlay.
+          forceStopLeap0x6FB77290(this, unit)
           unit.altitude = 0
           unit.traj3d = undefined
           this.clearUnitCastState(unit)
-          this.attachUnitOverlay(unit, 'dust', false)
           break
         }
         default: {
@@ -9346,7 +9398,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           relation: partyFlags,
         })
         refreshPetType4Hostility0x6FAD1CC0(this)
-        this._rosterSortSeq++
+        sortRoster0x6FB4DA70(this)
         break
       }
 
@@ -9421,7 +9473,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           ...(lifePct !== undefined ? { lifePct } : {}),
           ...(areaId !== undefined ? { areaId, levelId: areaId } : {}),
         })
-        this._rosterSortSeq++
+        sortRoster0x6FB4DA70(this)
         break
       }
 
@@ -9635,7 +9687,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           squelched: Boolean(squelched),
           ignored: Boolean(ignored),
         })
-        this._rosterSortSeq++
+        sortRoster0x6FB4DA70(this)
         break
       }
 
@@ -9666,7 +9718,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           this._squelchedPlayerNames.delete(departing.charName.toLowerCase())
         }
         // D2Client.dll 0x6fb4e2c6 / 0x6fb4e36b: resort roster (0x6fb4da70) even if absent.
-        this._rosterSortSeq++
+        sortRoster0x6FB4DA70(this)
       }
 
       // Dedicated S2C 0x5C PlayerLeftGame branch (above `if (id !== 0)` and `id === this.selfId` guards).
@@ -9690,7 +9742,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           ...member,
           partyId,
         })
-        this._rosterSortSeq++
+        sortRoster0x6FB4DA70(this)
         break
       }
 
@@ -9718,20 +9770,24 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         break
       }
 
+      // S2C 0x65 PlayerKillCount (D2Client.dll 0x6fb5d890): hoisted above `if (id !== 0)` so unitId === 0
+      // and corpse GUIDs resolve via 0x6fb4d630. Stores sign-extended 16-bit kill count into roster+0x18
+      // (0x6fb5d8a1..0x6fb5d8c3) and unconditionally calls 0x6fb4da70 (`Roster_SortList`, 0x6fb5d8b5/0x6fb5d8c6).
+      if (ev.source === 0x65) {
+        const member = findRosterEntry0x6FB4D630(this, (rawUnitId ?? 0) >>> 0)
+        if (member && ev.killCount !== undefined) {
+          const signedKills = (ev.killCount << 16) >> 16
+          this._party.set(member.unitId, { ...member, killCount: signedKills })
+          sortRoster0x6FB4DA70(this)
+        }
+        break
+      }
+
       const id =
         this.selfId !== 0 && rawUnitId === this.selfId && rawOtherId !== undefined
           ? rawOtherId
           : (rawUnitId ?? rawOtherId ?? 0)
       if (id !== 0) {
-        // 0x65 PlayerKillCount (D2Client.dll 0x6fb5d890) is kill count, not party relationship (#965): the
-        // signed count goes to the existing roster entry (roster+0x18); a missing entry is ignored (0x6fb5d89f).
-        if (ev.source === 0x65) {
-          const member = this._party.get(rawUnitId ?? 0)
-          if (member && ev.killCount !== undefined) {
-            this._party.set(member.unitId, { ...member, killCount: ev.killCount })
-          }
-          break
-        }
         if (
           this.selfId !== 0 &&
           id === this.selfId &&
@@ -10460,14 +10516,12 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
                   ((name2Str.length > 1 ? name2Str.charCodeAt(1) & 0xff : 0) << 8)) &
                 0xffff
               : 0
-        // D2Client.dll 0x6fb2e148 -> 0x6fb4d850: self roster+0x66 name for event 0x02 self-join suppression.
-        const localPlayerName =
-          this.selfId !== 0
-            ? (this._party.get(this.selfId)?.displayName ??
-              this._party.get(this.selfId)?.charName ??
-              this.getUnit('player', this.selfId)?.name ??
-              (this._self.name || undefined))
-            : undefined
+        // D2Client.dll 0x6fb2e148 -> 0x6fb4d850: self roster+0x66 name (incl. corpse GUID & unitId 0)
+        // for event 0x02 self-join suppression, with D2Common.#10920 / _self.name fallback.
+        const hasLocalPlayer = this.selfId !== 0 || this._controlledUnit !== null
+        const localPlayerName = hasLocalPlayer
+          ? (getPlayerDisplayName0x6FB4D850(this, this.selfId) ?? (this._self.name || undefined))
+          : undefined
         // D2Client.dll 0x6fb2cfc0 -> 0x6fb4d630: event 0x07 reads roster+0x66 (`displayName ?? charName`)
         // and suppresses non-hostility messages when self->sender has squelch bit 0x04 (`0x6fb2d1b6`).
         let resolvedPlayerName: string | undefined
@@ -10927,7 +10981,9 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
             ? this.selfId !== 0 && ev.ownerId === this.selfId
             : ev.ownerId === undefined || ev.ownerId === this.selfId || this.selfId === 0
           const targetOwnerId = ev.ownerId ?? this.selfId
-          const hasPetNode = isSummonAction || ev.mercId !== 0
+          // D2Client.dll 0x6FAD18C0 accepts any petUnitId (incl. 0) on both wire 0x7A and wire 0x81;
+          // keep mercId === 0 clear strictly for legacy synthetic events without source: 0x81.
+          const hasPetNode = isSummonAction || is0x81 || ev.mercId !== 0
           const prevPet = hasPetNode ? this._pets.get(ev.mercId) : undefined
           const mercUnit = hasPetNode ? this.getUnit('monster', ev.mercId) : undefined
 
@@ -10971,7 +11027,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
                   !hasMatchingIdentity &&
                   prevMerc.mercId !== 0 &&
                   ev.mercId !== prevMerc.mercId))
-            if ((!isSummonAction && ev.mercId === 0) || isReplacingMerc) {
+            if ((!useScale100 && ev.mercId === 0) || isReplacingMerc) {
               this._containers.clearMerc()
             }
             if (prevMerc && prevMerc.mercId !== 0 && prevMerc.mercId !== ev.mercId) {
@@ -11065,30 +11121,29 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
                     ? mercUnit.lifePct
                     : 128
             const nextPetLifeScale = prevPet?.lifePctScale ?? (useScale100 ? 100 : 128)
-            this._merc =
-              !isSummonAction && ev.mercId === 0
-                ? null
-                : {
-                    mercId: ev.mercId,
-                    ownerId: targetOwnerId,
-                    classId: resolvedClassId,
-                    ...(resolvedNameId !== undefined ? { nameId: resolvedNameId } : {}),
-                    ...(resolvedSeed !== undefined ? { seed: resolvedSeed } : {}),
-                    ...(resolvedName !== undefined ? { name: resolvedName } : {}),
-                    ...(resolvedNameZh !== undefined ? { nameZh: resolvedNameZh } : {}),
-                    ...(prevPet?.areaId !== undefined ? { areaId: prevPet.areaId } : {}),
-                    exp: resolvedExp,
-                    lifePct: isSummonAction
-                      ? nextPetLifePct
-                      : mercUnit?.lifePct && mercUnit.lifePct > 0
-                        ? mercUnit.lifePct
-                        : 128,
-                    lifePctScale: isSummonAction ? nextPetLifeScale : 128,
-                    isDead: false,
-                    reviveCost: 0,
-                    stats: mergedStats,
-                    hireList: this._mercHireList,
-                  }
+            this._merc = !hasPetNode
+              ? null
+              : {
+                  mercId: ev.mercId,
+                  ownerId: targetOwnerId,
+                  classId: resolvedClassId,
+                  ...(resolvedNameId !== undefined ? { nameId: resolvedNameId } : {}),
+                  ...(resolvedSeed !== undefined ? { seed: resolvedSeed } : {}),
+                  ...(resolvedName !== undefined ? { name: resolvedName } : {}),
+                  ...(resolvedNameZh !== undefined ? { nameZh: resolvedNameZh } : {}),
+                  ...(prevPet?.areaId !== undefined ? { areaId: prevPet.areaId } : {}),
+                  exp: resolvedExp,
+                  lifePct: useScale100
+                    ? nextPetLifePct
+                    : mercUnit?.lifePct && mercUnit.lifePct > 0
+                      ? mercUnit.lifePct
+                      : 128,
+                  lifePctScale: useScale100 ? nextPetLifeScale : 128,
+                  isDead: false,
+                  reviveCost: 0,
+                  stats: mergedStats,
+                  hireList: this._mercHireList,
+                }
             if (hasPetNode) {
               for (const [id, p] of this._pets.entries()) {
                 if (p.petType === 7 && p.ownerId === targetOwnerId && id !== ev.mercId) {
@@ -11277,9 +11332,9 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
               hireList: this._mercHireList,
             }
           } else {
-            if (this._merc.mercId) {
-              this._pets.delete(this._merc.mercId)
-            }
+            // D2Client.dll 0x6fb5e1e0 -> 0x6fafa350: S2C 0x9B only writes dead-merc globals [0x6fba23e8]/[0x6fbcc334]
+            // and NEVER deletes nodes from g_pPetList (`_pets`), preserving the dead local hireling node retained
+            // by 0x6fad1840 (`RemoveRosterPet`, S2C 0x7A action=0).
             this._merc.nameId = revNameId
             this._merc.name = resolvedName
             this._merc.nameZh = resolvedNameZh
@@ -11466,8 +11521,13 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           this._saveChunkOffset === this._saveChunkBuf.byteLength
             ? this._saveChunkBuf
             : this._saveChunkBuf.slice(0, this._saveChunkOffset)
+        const flagsWord = extractD2sCharacterFlagsWord0x6FB5C530(completed)
         this._lastCompletedSave = completed
-        this._lastCompletedSaveValidD2s = isValidD2sSaveBuffer0x6FB5C530(completed)
+        this._lastCompletedSaveValidD2s = flagsWord !== null
+        if (flagsWord !== null) {
+          // D2Client.dll 0x6fb5c59c / 0x6fb5c5b6: write extracted u16 flags/progression to WORD [pGameInfo + 0x1EB].
+          this._questLog.seedClassicEndgameFlags113c(flagsWord)
+        }
         this._completedSaveSeq++
         this._saveChunkBuf = null
         this._saveChunkOffset = 0

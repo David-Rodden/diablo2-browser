@@ -18,6 +18,8 @@ import {
 } from '../../common/audio/sfx-pack-index-113c.ts'
 
 export const DEFAULT_SFX_CACHE_MAX_BYTES_113C = 16 * 1024 * 1024
+/** `D2Client.dll 0x6FB50559` (`[0x6fbcc278]` ceiling): 5 MiB raw sound-buffer cache budget. */
+export const DEFAULT_SFX_PACK_CACHE_MAX_BYTES_113C = 0x500000
 
 export type SfxFetchPackFn = (
   packId: string,
@@ -37,6 +39,7 @@ export interface SfxChunkLoaderOptions {
   readonly audioContext?: BaseAudioContext | (() => BaseAudioContext | null) | null | undefined
   readonly ctx?: BaseAudioContext | (() => BaseAudioContext | null) | null | undefined
   readonly maxCacheBytes?: number | undefined
+  readonly maxPackCacheBytes?: number | undefined
 }
 
 export interface SfxChunkLoaderStats {
@@ -122,8 +125,11 @@ export class SfxChunkLoader {
   private readonly fetchPackFn: SfxFetchPackFn
   private readonly getContextFn: (() => BaseAudioContext | null) | undefined
   private readonly maxCacheBytes: number
+  private readonly maxPackCacheBytes: number
 
   private readonly packCache = new Map<string, Uint8Array>()
+  /** `D2Client.dll [0x6fbcc27c]` (`gnSoundBufferBytesLoaded`): total retained raw pack bytes. */
+  private packCachedBytesValue = 0
   private readonly inFlightPacks = new Map<string, Promise<Uint8Array>>()
   private readonly inFlightDecodes = new Map<number, Promise<AudioBuffer | null>>()
   private readonly bufferLru = new Map<number, CachedBufferEntry>()
@@ -142,6 +148,9 @@ export class SfxChunkLoader {
     this.getContextFn = resolveContextGetter(options)
     const cap = options?.maxCacheBytes ?? DEFAULT_SFX_CACHE_MAX_BYTES_113C
     this.maxCacheBytes = Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : DEFAULT_SFX_CACHE_MAX_BYTES_113C
+    const packCap = options?.maxPackCacheBytes ?? DEFAULT_SFX_PACK_CACHE_MAX_BYTES_113C
+    this.maxPackCacheBytes =
+      Number.isFinite(packCap) && packCap >= 0 ? Math.floor(packCap) : DEFAULT_SFX_PACK_CACHE_MAX_BYTES_113C
   }
 
   get stats(): SfxChunkLoaderStats {
@@ -151,6 +160,18 @@ export class SfxChunkLoader {
       decodeErrors: this._decodeErrors,
       unbakedRequests: this._unbakedRequests,
     }
+  }
+
+  get cachedPackBytes(): number {
+    return this.packCachedBytesValue
+  }
+
+  get cachedPackCount(): number {
+    return this.packCache.size
+  }
+
+  hasCachedPack(packId: string): boolean {
+    return this.packCache.has(packId)
   }
 
   hasEntry(id: number): boolean {
@@ -185,6 +206,9 @@ export class SfxChunkLoader {
   async loadPackBytes(packId: string): Promise<Uint8Array> {
     const cached = this.packCache.get(packId)
     if (cached !== undefined) {
+      // Refresh LRU order on read
+      this.packCache.delete(packId)
+      this.packCache.set(packId, cached)
       return cached
     }
     const existing = this.inFlightPacks.get(packId)
@@ -196,12 +220,15 @@ export class SfxChunkLoader {
       throw new Error(`SfxChunkLoader.loadPackBytes: unknown packId ${JSON.stringify(packId)}`)
     }
 
-    const promise = (async (): Promise<Uint8Array> => {
+    let promise: Promise<Uint8Array> | undefined
+    promise = (async (): Promise<Uint8Array> => {
       this._packFetches += 1
       const raw = await this.fetchPackFn(packId, meta.url)
       const bytes = await toOwnedUint8Array(raw)
       validateSfxPackHeader113c(bytes, { bytes: meta.bytes, chunkCount: meta.chunkCount })
-      this.packCache.set(packId, bytes)
+      if (this.inFlightPacks.get(packId) === promise) {
+        this.insertCachedPack(packId, bytes)
+      }
       return bytes
     })()
 
@@ -209,8 +236,47 @@ export class SfxChunkLoader {
     try {
       return await promise
     } finally {
-      this.inFlightPacks.delete(packId)
+      if (this.inFlightPacks.get(packId) === promise) {
+        this.inFlightPacks.delete(packId)
+      }
     }
+  }
+
+  /**
+   * `D2Client.dll 0x6FB0DD50` (`FreeSoundBuffer`): drops one retained raw `.bin` pack (or cancels
+   * caching of its in-flight fetch) and subtracts its byte size from `cachedPackBytes` (`[0x6fbcc27c]`).
+   */
+  freePack(packId: string): boolean {
+    let freed = false
+    const existing = this.packCache.get(packId)
+    if (existing !== undefined) {
+      this.packCache.delete(packId)
+      this.packCachedBytesValue = Math.max(0, this.packCachedBytesValue - existing.byteLength)
+      freed = true
+    }
+    if (this.inFlightPacks.delete(packId)) {
+      freed = true
+    }
+    return freed
+  }
+
+  /** Frees all retained raw `.bin` packs and resets `cachedPackBytes` to 0 (`0x6FB0DF60` / `0x6FB0DD50`). */
+  clearPacks(): void {
+    this.packCache.clear()
+    this.packCachedBytesValue = 0
+    this.inFlightPacks.clear()
+  }
+
+  /** Frees both raw `.bin` packs and decoded `AudioBuffer` LRU entries. */
+  clear(): void {
+    this.clearPacks()
+    this.bufferLru.clear()
+    this.cachedBytes = 0
+    this.inFlightDecodes.clear()
+  }
+
+  dispose(): void {
+    this.clear()
   }
 
   prefetch(packId: string): void {
@@ -257,13 +323,16 @@ export class SfxChunkLoader {
       throw new Error(`SfxChunkLoader.loadSoundBuffer(${String(id)}): no AudioContext available`)
     }
 
-    const promise = (async (): Promise<AudioBuffer | null> => {
+    let promise: Promise<AudioBuffer | null> | undefined
+    promise = (async (): Promise<AudioBuffer | null> => {
       const chunkBuffer = await this.sliceChunk(id)
       if (chunkBuffer === null) return null
       try {
         const decoded = await audioCtx.decodeAudioData(chunkBuffer)
         this._decodes += 1
-        this.insertCachedBuffer(id, decoded)
+        if (this.inFlightDecodes.get(id) === promise) {
+          this.insertCachedBuffer(id, decoded)
+        }
         return decoded
       } catch (err) {
         this._decodeErrors += 1
@@ -275,7 +344,9 @@ export class SfxChunkLoader {
     try {
       return await promise
     } finally {
-      this.inFlightDecodes.delete(id)
+      if (this.inFlightDecodes.get(id) === promise) {
+        this.inFlightDecodes.delete(id)
+      }
     }
   }
 
@@ -323,5 +394,27 @@ export class SfxChunkLoader {
       this.bufferLru.set(id, { buffer, byteLength })
       this.cachedBytes += byteLength
     }
+  }
+
+  private insertCachedPack(packId: string, bytes: Uint8Array): void {
+    const existing = this.packCache.get(packId)
+    if (existing !== undefined) {
+      this.packCachedBytesValue = Math.max(0, this.packCachedBytesValue - existing.byteLength)
+      this.packCache.delete(packId)
+    }
+    const byteLength = bytes.byteLength
+    if (byteLength > this.maxPackCacheBytes) {
+      // Single pack exceeds the raw pack cache budget; return to caller without retaining it.
+      return
+    }
+    while (this.packCache.size > 0 && this.packCachedBytesValue + byteLength > this.maxPackCacheBytes) {
+      const oldestKey = this.packCache.keys().next().value
+      if (oldestKey === undefined) break
+      const oldest = this.packCache.get(oldestKey)!
+      this.packCache.delete(oldestKey)
+      this.packCachedBytesValue = Math.max(0, this.packCachedBytesValue - oldest.byteLength)
+    }
+    this.packCache.set(packId, bytes)
+    this.packCachedBytesValue += byteLength
   }
 }

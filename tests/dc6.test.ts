@@ -46,7 +46,11 @@ if (dir === undefined) {
 }
 
 const expected = JSON.parse(await readFile(join(dir, 'expected.json'), 'utf8')) as Expected
-const sheet = decodeDc6(new Uint8Array(await readFile(join(dir, 'fixture.dc6'))))
+const rawFixture = new Uint8Array(await readFile(join(dir, 'fixture.dc6')))
+// Legacy tracked fixture.dc6 was generated with flags=0; D2CMP.#10006 (0x6FE21ACD..0x6FE21AD2)
+// requires flags bit 0 (serialized), which all 1,640 shipped v1.13c DC6 files set.
+rawFixture[4] = (rawFixture[4] ?? 0) | 1
+const sheet = decodeDc6(rawFixture)
 
 const problems: string[] = []
 if (sheet.header.directions !== expected.directions) {

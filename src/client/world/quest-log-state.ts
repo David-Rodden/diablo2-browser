@@ -536,6 +536,94 @@ export interface QuestSelectRequest {
 /** Disjoint high client-only unit ID base for Baal throne chickens (`0x6FACE070`), avoiding collision with server monster IDs `1..N`. */
 export const BAAL_THRONE_CLIENT_MONSTER_UNIT_ID_BASE_113C = 0x7f110000
 
+/** `D2Client.dll 0x6FB02425`: SpecialQuestEvent 13 (Diablo killed) arms a 90-second (`0x5A`) endgame countdown. */
+export const ENDGAME_COUNTDOWN_DIABLO_KILL_SEC_113C = 0x5a
+/** `D2Client.dll 0x6FB02E08`: banner deferred while dying Diablo (`mode != 0x0C`) and `deadline - 70 > now`. */
+export const ENDGAME_COUNTDOWN_DEFER_THRESHOLD_SEC_113C = 0x46
+/** `D2Client.dll 0x6FB02E36`: `string.tbl` index `0x13E9` (`5097`) for the closing countdown banner. */
+export const ENDGAME_COUNTDOWN_TBL_ID_113C = 0x13e9
+/** Verified `d2data.mpq` `data\\local\\lng\\eng\\string.tbl[5097]` format string. */
+export const ENDGAME_COUNTDOWN_DEFAULT_TEXT_ENG_113C = '%d Seconds Until Game Ends'
+export const ENDGAME_COUNTDOWN_DEFAULT_TEXT_CHI_113C = '距離遊戲結束還有 %d 秒'
+/** `D2Client.dll 0x6FB02E84`: constant baseline Y (`0x177` = 375) of the endgame countdown banner. */
+export const ENDGAME_COUNTDOWN_DRAW_Y_113C = 0x177
+/** `D2Client.dll 0x6FB02E54`: `D2Win.#10184` font index `0x0D` (`13`, `fontingamechat`). */
+export const ENDGAME_COUNTDOWN_FONT_ID_113C = 0x0d
+/** `D2Client.dll 0x6FB02E80`: `D2Win.#10150` color index `0x09` (`9`, `yellow`). */
+export const ENDGAME_COUNTDOWN_COLOR_ID_113C = 0x09
+
+/** Snapshot payload synced from `QuestLogState` + `ClientWorld` into `HudManager.endgameQuestState113c`. */
+export interface EndgameQuestHudState113c {
+  readonly countdownDeadlineSec: number
+  readonly countdownSec: number
+  readonly classicEndgameCompleted: boolean
+  readonly classicEndgameTitleFlag: boolean
+  readonly classicEndgameTitleBits: number
+  readonly expansionDiabloCompleted: boolean
+  readonly baalQuestCompletedFlag: boolean
+  readonly diabloDeathUnitId: number
+  readonly diabloStillDying: boolean
+}
+
+/**
+ * `D2Client.dll 0x6FB02D90..0x6FB02E13`: returns visible remaining seconds for the endgame countdown banner,
+ * or `0` when inactive, expired (`deadline <= now`), or deferred while Diablo (`[0x6FBA2134]`) is still in a
+ * non-`MONMODE_DEAD` (`!= 0x0C`) mode and `deadline - 70 > now` (`0x6FB02E08..0x6FB02E0D`).
+ */
+export function computeVisibleEndgameCountdownSec113c(
+  deadlineSec: number,
+  nowSec: number,
+  diabloDeathUnitId = -1,
+  diabloStillDying = false,
+): number {
+  if (!Number.isFinite(deadlineSec) || !Number.isFinite(nowSec)) return 0
+  const deadline = Math.trunc(deadlineSec)
+  const now = Math.floor(nowSec)
+  if (deadline <= 0 || deadline <= now) return 0
+  if (
+    diabloDeathUnitId !== -1 &&
+    diabloStillDying &&
+    deadline - ENDGAME_COUNTDOWN_DEFER_THRESHOLD_SEC_113C > now
+  ) {
+    return 0
+  }
+  return deadline - now
+}
+
+/** Formats the `string.tbl` `0x13E9` (`5097`) endgame countdown banner (`D2Client.dll 0x6FB02E36..0x6FB02E4B`). */
+export function formatEndgameCountdownText113c(
+  remainingSec: number,
+  lang: 'ENG' | 'CHI',
+  template?: string | null,
+): string {
+  const sec = Math.max(0, Math.trunc(remainingSec))
+  const fmt =
+    template && template.includes('%d')
+      ? template
+      : lang === 'ENG'
+        ? ENDGAME_COUNTDOWN_DEFAULT_TEXT_ENG_113C
+        : ENDGAME_COUNTDOWN_DEFAULT_TEXT_CHI_113C
+  return fmt.replace('%d', String(sec))
+}
+
+/** Builds the HUD endgame sync payload (`0x6FB021A0` / `0x6FB02420` / `0x6FB02600` / `0x6FB02D90`). */
+export function buildEndgameQuestHudSyncState113c(
+  questLog: QuestLogState,
+  diabloMode: number | null,
+): EndgameQuestHudState113c {
+  return {
+    countdownDeadlineSec: questLog.endgameCountdownDeadlineSec,
+    countdownSec: questLog.endgameCountdownSec,
+    classicEndgameCompleted: questLog.classicEndgameCompleted,
+    classicEndgameTitleFlag: questLog.classicEndgameTitleFlag,
+    classicEndgameTitleBits: questLog.classicEndgameTitleBits,
+    expansionDiabloCompleted: questLog.expansionDiabloCompleted,
+    baalQuestCompletedFlag: questLog.baalQuestCompletedFlag,
+    diabloDeathUnitId: questLog.diabloDeathUnitId,
+    diabloStillDying: questLog.diabloDeathUnitId !== -1 && diabloMode !== null && diabloMode !== 12,
+  }
+}
+
 export class QuestLogState {
   /** `0x6fbd2496` (`41B` status byte array; `0x6fbd2495` in the binary precedes it with `0x52` opcode). */
   readonly statusBytes = new Uint8Array(QUEST_LOG_ROW_COUNT)
@@ -623,10 +711,12 @@ export class QuestLogState {
   }
   /** `DWORD [0x6fbcc3ac]`: Baal quest completion flag (`S2C 0x5D` `flags&2, q=36`, `0x6face2cd`). */
   baalQuestCompletedFlag = false
-  /** `DWORD [0x6fbcc2e8]`: endgame countdown deadline (`Fog.#10055() + max(1, s16)`) set once by `0x6fb021a0` (`S2C 0x5D` `flags&0x20, q=23, extra=5`). */
+  /** `DWORD [0x6fbcc2e8]`: endgame countdown deadline (`Fog.#10055() + dur`) set once by `0x6fb021a0` or unconditionally (`+0x5A`) by `0x6fb02420`. */
   endgameCountdownDeadlineSec = 0
-  /** Duration in seconds recorded when `endgameCountdownDeadlineSec` was armed by `0x6fb021a0`. */
+  /** Duration in seconds recorded when `endgameCountdownDeadlineSec` was armed by `0x6fb021a0` / `0x6fb02420`. */
   endgameCountdownSec = 0
+  /** `DWORD [0x6fba2134]`: Diablo `dwUnitId` recorded by `0x6fb02600` on MonUMod-22 `mode == 0` death (`-1` when unset/null; read by `0x6fb02d90`). */
+  diabloDeathUnitId = -1
   /** Monster classes requested for preloading via `0x6fb1a0c0` (e.g. `0xD3` Duriel on `S2C 0x5D` `flags&1, q=13`). */
   readonly preloadedMonsterClasses = new Set<number>()
   /** `0x6FBD24C0`: last-seen sub-state byte per quest descriptor row (`0..40`). */
@@ -815,11 +905,7 @@ export class QuestLogState {
           // 0x6face407..0x6face42b -> 0x6fb021a0(max(1, s16)): arm endgame countdown timer once while [0x6fbcc2e8]==0.
           const dur = s16 < 1 ? 1 : s16
           startEndgameCountdownSec = dur
-          if (this.endgameCountdownDeadlineSec === 0) {
-            const baseSec = Math.max(1, Math.floor(context.nowSec ?? 1))
-            this.endgameCountdownSec = dur
-            this.endgameCountdownDeadlineSec = baseSec + dur
-          }
+          this.armEndgameCountdownOnce113c(dur, Math.max(1, Math.floor(context.nowSec ?? 1)))
           return result()
         }
         // When s16 === 5 and q !== 0x17, fall through to common path (pops the Quest Alert button).
@@ -1241,11 +1327,51 @@ export class QuestLogState {
   }
 
   /**
-   * Returns remaining seconds for the `0x6FB021A0` A4Q3 Diablo endgame countdown (`0` when inactive/expired).
+   * `D2Client.dll 0x6FB021A0`: arms `DWORD [0x6FBCC2E8]` once when `durationSec > 0` and the deadline is currently `0`.
    */
-  getEndgameCountdownRemainingSec113c(nowSec: number): number {
-    if (this.endgameCountdownDeadlineSec <= 0) return 0
-    return Math.max(0, this.endgameCountdownDeadlineSec - Math.floor(nowSec))
+  armEndgameCountdownOnce113c(durationSec: number, nowSec: number): boolean {
+    if (!Number.isFinite(durationSec) || !Number.isFinite(nowSec) || durationSec <= 0) return false
+    const dur = Math.trunc(durationSec) | 0
+    if (dur <= 0 || this.endgameCountdownDeadlineSec !== 0) return false
+    const baseSec = Math.max(0, Math.floor(nowSec))
+    this.endgameCountdownSec = dur
+    this.endgameCountdownDeadlineSec = baseSec + dur
+    return true
+  }
+
+  /**
+   * `D2Client.dll 0x6FB02420` (SpecialQuestEvent 13, Diablo killed): unconditionally overwrites
+   * `DWORD [0x6FBCC2E8]` with `Fog.#10055() + durationSec` (`0x5A` = 90 s).
+   */
+  setEndgameCountdownUnconditional113c(
+    durationSec: number = ENDGAME_COUNTDOWN_DIABLO_KILL_SEC_113C,
+    nowSec: number = Math.floor(Date.now() / 1000),
+  ): void {
+    const dur = Math.trunc(durationSec) | 0
+    const baseSec = Math.max(0, Math.floor(nowSec))
+    this.endgameCountdownSec = dur
+    this.endgameCountdownDeadlineSec = baseSec + dur
+  }
+
+  /**
+   * `D2Client.dll 0x6FB02600`: stores Diablo's `dwUnitId` into `DWORD [0x6FBA2134]` (`-1` when null/unset)
+   * so `0x6FB02D90` can defer the countdown banner while Diablo is dying (`mode != 0x0C`) and `deadline - 70 > now`.
+   */
+  recordDiabloDeathUnitId113c(unitId: number | null | undefined): void {
+    this.diabloDeathUnitId = unitId === null || unitId === undefined ? -1 : (unitId | 0)
+  }
+
+  /**
+   * Returns visible remaining seconds for the `0x6FB021A0` / `0x6FB02420` endgame countdown (`0` when inactive,
+   * expired, or deferred while Diablo is still dying and `deadline - 70 > now`, per `0x6FB02D90`).
+   */
+  getEndgameCountdownRemainingSec113c(nowSec: number, diabloStillDying = false): number {
+    return computeVisibleEndgameCountdownSec113c(
+      this.endgameCountdownDeadlineSec,
+      nowSec,
+      this.diabloDeathUnitId,
+      diabloStillDying,
+    )
   }
 
   /**
@@ -1300,6 +1426,7 @@ export class QuestLogState {
     this.baalQuestCompletedFlag = false
     this.endgameCountdownDeadlineSec = 0
     this.endgameCountdownSec = 0
+    this.diabloDeathUnitId = -1
     this.preloadedMonsterClasses.clear()
     this.lastSeenSubStates.fill(0)
     this.animFrames.fill(0)

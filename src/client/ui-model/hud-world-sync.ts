@@ -9,6 +9,7 @@
  */
 
 import { isTownLevel } from '../../common/world/scene-population.ts'
+import { buildEndgameQuestHudSyncState113c } from '../world/quest-log-state.ts'
 import {
   CANONICAL_NPC_MSG_ID_TO_TBL_KEY,
   isNpcIntroMessageId,
@@ -36,6 +37,7 @@ import {
 } from '../../common/skills/skill-calc-engine.ts'
 import {
   canUseSkillWithWeapon,
+  handsGrantThrowSkill113c,
   getSkillName,
   getSkillTableMeta,
 } from '../../common/skills/skills-meta.ts'
@@ -1955,11 +1957,38 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
   }
   const eqW1 = hud.inventory.equipped.weapon1
   const eqW2 = hud.inventory.equipped.weapon2
+  const readEqItemStat = (eqItem: any, statId: number): number => {
+    const statsList = eqItem?.rawItem?.stats ?? eqItem?.stats
+    if (!Array.isArray(statsList)) return 0
+    let sum = 0
+    for (const s of statsList) {
+      if ((s?.statId ?? s?.id) === statId) sum += Number(s.value) || 0
+    }
+    return sum
+  }
+  const readEqItemQty = (eqItem: any): number | undefined => {
+    if (!eqItem) return undefined
+    const statsList = eqItem?.rawItem?.stats ?? eqItem?.stats
+    if (Array.isArray(statsList)) {
+      const q = statsList.find((s: any) => (s?.statId ?? s?.id) === 70)
+      if (q !== undefined) return Number(q.value) || 0
+    }
+    if (typeof eqItem.quantity === 'number') return eqItem.quantity
+    if (typeof eqItem.rawItem?.quantity === 'number') return eqItem.rawItem.quantity
+    return undefined
+  }
   const weaponState = {
     rightHandCode: eqW1?.code ?? null,
     rightHandType: ((eqW1 as any)?.rawItem?.base?.type ?? (eqW1 as any)?.subType ?? null) as string | null,
     leftHandCode: eqW2?.code ?? null,
     leftHandType: ((eqW2 as any)?.rawItem?.base?.type ?? (eqW2 as any)?.subType ?? null) as string | null,
+    rightHandQuantity: readEqItemQty(eqW1),
+    leftHandQuantity: readEqItemQty(eqW2),
+    rightHandHasMagicArrow: readEqItemStat(eqW1, 157) > 0,
+    leftHandHasMagicArrow: readEqItemStat(eqW2, 157) > 0,
+    rightHandHasThrowableStat: readEqItemStat(eqW1, 125) > 0,
+    leftHandHasThrowableStat: readEqItemStat(eqW2, 125) > 0,
+    charClass: self.charClass,
   }
 
   if (containersDirty) {
@@ -2306,7 +2335,7 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
 
   const hasEquippedThrowing =
     Boolean(weaponState.rightHandCode || weaponState.leftHandCode) &&
-    canUseSkillWithWeapon(2, weaponState)
+    handsGrantThrowSkill113c(2, weaponState)
   if (
     mergedSkillEntries.size > 0 ||
     activeChargedBySkill.size > 0 ||
@@ -2344,7 +2373,7 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     if (
       self.charClass === 4 &&
       Boolean(weaponState.leftHandCode) &&
-      canUseSkillWithWeapon(4, weaponState)
+      handsGrantThrowSkill113c(4, weaponState)
     ) {
       const lhThrowItem = Array.from(
         (model.world.containers.equipment as ReadonlyMap<number, ItemData>).values(),
@@ -3200,38 +3229,43 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
   ;(hud.worldPanels as any).hasUnidentifiedItems = model.cachedHasUnidentifiedItems
 
   // 5d. Party state (1.13c D2Client.dll 0x6fb4e5ae: ONLY 0xFFFF is no-party; partyId === 0 is valid!)
-  const selfRoster = model.world.selfId !== 0 ? model.world.party.get(model.world.selfId) : undefined
+  const hasSelfPlayer = model.world.selfId !== 0 || model.world.controlledUnit !== null
+  const selfRoster = hasSelfPlayer ? model.world.findRosterEntry(model.world.selfId) : undefined
   const selfPartyId =
     selfRoster?.partyId !== undefined && selfRoster.partyId !== 0xffff && selfRoster.partyId >= 0
       ? selfRoster.partyId
       : 0xffff
-  ;(hud.worldPanels as any).localPlayerId = model.world.selfId || 1
+  const selfDisplayName = hasSelfPlayer ? model.world.getPlayerDisplayName(model.world.selfId) : undefined
+  ;(hud.worldPanels as any).localPlayerId = hasSelfPlayer ? model.world.selfId : 1
   ;(hud.worldPanels as any).localPlayerName =
-    selfRoster?.charName || model.world.self.name || hud.charSheet?.attrs?.name || 'Hero'
+    selfDisplayName || model.world.self.name || hud.charSheet?.attrs?.name || 'Hero'
   ;(hud.worldPanels as any).localPlayerClass =
     selfRoster?.charClass ?? model.world.self.charClass ?? 0
   ;(hud.worldPanels as any).localPlayerLevel =
     selfRoster?.charLevel ?? Math.max(1, model.world.self.level || 1)
   ;(hud.worldPanels as any).localPartyId = selfPartyId
+  hud.worldPanels.arenaFlags = model.world.arenaFlags
   ;(hud.worldPanels as any).isHardcore = Boolean(model.world.hardcore)
   hud.worldPanels.isInTown = isTownLevel(model.world.areaId)
-  hud.worldPanels.partySelfLevel = model.world.party.get(model.world.selfId)?.charLevel
+  hud.worldPanels.partySelfLevel = selfRoster?.charLevel
 
   const prevPartyUiById = new Map<number, any>()
   for (const prevEntry of ((hud.worldPanels as any).partyMembers ?? []) as any[]) {
-    const id = prevEntry?.unitId ?? prevEntry?.playerId ?? 0
-    if (id > 0) prevPartyUiById.set(id, prevEntry)
+    const id = prevEntry?.unitId ?? prevEntry?.playerId
+    if (typeof id === 'number' && id !== 0xffffffff) prevPartyUiById.set(id >>> 0, prevEntry)
   }
 
   const partyList = [...model.world.party.values()]
     .filter((m: any) => {
-      const pid = m.unitId ?? m.playerId ?? 0
-      if (pid === 0) return false
-      if (model.world.selfId !== 0 && pid === model.world.selfId) return false
+      const rawPid = m.unitId ?? m.playerId
+      if (typeof rawPid !== 'number') return false
+      const pid = rawPid >>> 0
+      if (pid === 0xffffffff) return false
+      if (hasSelfPlayer && pid === (model.world.selfId >>> 0)) return false
       return true
     })
     .map((m: any) => {
-      const pid = m.unitId ?? m.playerId ?? 0
+      const pid = (m.unitId ?? m.playerId ?? 0) >>> 0
       const prevUi = prevPartyUiById.get(pid)
       const playerUnit = model.world.getUnit('player', pid)
       const prevValidName =
@@ -3244,8 +3278,16 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
               !prevUi.name.startsWith('Player #')
             ? prevUi.name
             : undefined
-      const resolvedName =
-        m.name || m.charName || playerUnit?.name || prevValidName || `Player #${pid}`
+      const resolvedDisplayName =
+        model.world.getPlayerDisplayName(pid) ||
+        m.displayName ||
+        m.name ||
+        m.charName ||
+        playerUnit?.name ||
+        prevValidName ||
+        `Player #${pid}`
+      const resolvedCharName =
+        m.charName || m.name || playerUnit?.name || prevValidName || resolvedDisplayName
       const unitClass =
         playerUnit && playerUnit.classId >= 0 && playerUnit.classId <= 6
           ? playerUnit.classId
@@ -3323,8 +3365,10 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
       return {
         unitId: pid,
         playerId: pid,
-        name: resolvedName,
-        charName: resolvedName,
+        name: resolvedDisplayName,
+        displayName: resolvedDisplayName,
+        charName: resolvedCharName,
+        killCount: m.killCount ?? 0,
         charClass: resolvedClass,
         portraitIcon: resolvePlayerClassPortraitIcon(resolvedClass),
         level: resolvedLevel,
@@ -3627,6 +3671,26 @@ export function syncFromWorldImpl(model: any, hud: HudManager): void {
     hud.worldPanels.cairnStoneOrder = model.world.questLog.cairnStoneOrder
     hud.worldPanels.barkscrollAnimFrame = 0
     hud.worldPanels.barkscrollLastTickMs = null
+  }
+  const diabloDeathId = model.world.questLog.diabloDeathUnitId
+  const diabloUnit = diabloDeathId !== -1 ? model.world.getUnit('monster', diabloDeathId) : undefined
+  const diabloMode =
+    diabloUnit !== undefined && (diabloUnit.flags & 0x200000) === 0 ? diabloUnit.mode : null
+  const nextEndgame = buildEndgameQuestHudSyncState113c(model.world.questLog, diabloMode)
+  const prevEndgame = hud.endgameQuestState113c
+  if (
+    prevEndgame !== undefined &&
+    (prevEndgame.countdownDeadlineSec !== nextEndgame.countdownDeadlineSec ||
+      prevEndgame.countdownSec !== nextEndgame.countdownSec ||
+      prevEndgame.classicEndgameCompleted !== nextEndgame.classicEndgameCompleted ||
+      prevEndgame.classicEndgameTitleFlag !== nextEndgame.classicEndgameTitleFlag ||
+      prevEndgame.classicEndgameTitleBits !== nextEndgame.classicEndgameTitleBits ||
+      prevEndgame.expansionDiabloCompleted !== nextEndgame.expansionDiabloCompleted ||
+      prevEndgame.baalQuestCompletedFlag !== nextEndgame.baalQuestCompletedFlag ||
+      prevEndgame.diabloDeathUnitId !== nextEndgame.diabloDeathUnitId ||
+      prevEndgame.diabloStillDying !== nextEndgame.diabloStillDying)
+  ) {
+    hud.syncEndgameQuestState113c?.(nextEndgame)
   }
 
   // 7. Target monster plaque

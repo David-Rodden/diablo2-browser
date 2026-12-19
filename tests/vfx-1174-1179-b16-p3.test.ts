@@ -84,8 +84,14 @@ describe('B16-p3 Monster Skill VFX Parity (#1174–#1179)', () => {
     it('spawns a 9-bolt directional fan sweep of andarielspray (#32, Pierce=true, Range=40) 1 bolt per action frame', () => {
       const world = new ClientWorld()
       const andariel = createMonsterCaster(world, 156, 810, 100, 100)
+      // 1.13c CltSt[34] (0x6FB07120) requires a confirmed target unit (D2Common.#10392).
+      world.apply({
+        type: 'UnitAssign',
+        unit: { unitType: 0, id: 1, classId: 0, name: 'Target', x: 114, y: 100 },
+      })
+      andariel.targetUnit = { unitType: 'player', id: 1 }
 
-      // 1.13c CltDo[48] (0x6FB07140): emits 1 bolt per action frame across 9 frames (total 9 bolts).
+      // 1.13c CltDo[48] (0x6FB073A0): emits 1 bolt per action frame across 9 frames (total 9 bolts).
       ;(world as any).applySkillCastToUnit(andariel, 164, 114, 100, 4, true, 1000)
       for (let t = 0; t < 9; t++) {
         ;(world as any).stepDiscreteSimulationTick(40, 1000 + (t + 1) * 40)

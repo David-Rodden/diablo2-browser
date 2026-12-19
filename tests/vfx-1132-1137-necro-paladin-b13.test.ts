@@ -39,14 +39,15 @@ describe('Diablo II v1.13c Necromancer & Paladin Spell VFX Parity (B13: #1132-#1
       caster.y = 100
       caster.direction = 0
 
-      // 1. Cast start (applySkillCastToUnit) spawns bonecast at caster facing target
+      // 1. Cast start (applySkillCastToUnit) spawns bonecast at 2-subtile forward offset (0x6FB78980):
+      // dx = 10, dy = 0, d = #10080 = 10 -> spawn = (100 + trunc(20/10), 100) = (102, 100).
       ;(world as any).applySkillCastToUnit(caster, skillId, 110, 100, 1)
       const missilesAtStart = Array.from(world.units.values()).filter(
         u => u.unitType === 'missile' && u.missileKey === 'bonecast',
       )
       expect(missilesAtStart.length).toBe(1)
       const bonecast = missilesAtStart[0]!
-      expect(bonecast.x).toBe(100)
+      expect(bonecast.x).toBe(102)
       expect(bonecast.y).toBe(100)
       expect(bonecast.maxTicks).toBe(20)
       expect(bonecast.totalFrames).toBe(16)

@@ -164,6 +164,50 @@ export const CLASSIC_WAYPOINT_TAB_LAYOUT = {
   offsets: [0x03, 0x51, 0x9f, 0xed],
 } as const
 
+/** `D2Client.dll 0x6FB5A54D`: `Sounds.txt` ID 6 (`cursor_switch`) when switching to a different waypoint act tab. */
+export const WAYPOINT_TAB_SWITCH_SOUND_ID_113C = 6
+/** `D2Client.dll 0x6FB5A5C3`: `Sounds.txt` ID 4 (`cursor_button_click`) on waypoint close or unlocked row press. */
+export const WAYPOINT_BUTTON_CLICK_SOUND_ID_113C = 4
+/** `D2Client.dll 0x6FB5A579..0x6FB5A5A1` / `0x6FB5A310..0x6FB5A333`: inclusive close button bounds relative to panel `(ox, oy)`. */
+export const WAYPOINT_CLOSE_BTN_BOUNDS_113C = {
+  relX0: 0x111, // 273
+  relX1: 0x134, // 308
+  relY0: 0x183, // 387
+  relY1: 0x1a4, // 420
+} as const
+/** `D2Client.dll 0x6FB5A240..0x6FB5A286`: strict open-interval row hit-test `(17, 297) x (rowY, rowY + 30)`. */
+export const WAYPOINT_ROW_HIT_X_MIN_113C = 17
+export const WAYPOINT_ROW_HIT_X_MAX_113C = 17 + 0x118 // 297
+export const WAYPOINT_ROW_HIT_HEIGHT_113C = 0x1e // 30
+
+/**
+ * `D2Client.dll 0x6FB5A290..0x6FB5A30E`: waypoint act-tab hit-test relative to panel `(ox, oy)`.
+ * Requires `0 <= relY <= 30` (`0x1e`) and `0 <= relX <= 320` (`0x140`); returns `0..4` (64px)
+ * in Expansion or `0..3` (80px) in Classic, else `-1`.
+ */
+export function hitTestWaypointActTab113c(relX: number, relY: number, expansion: boolean): number {
+  if (relY < 0 || relY > 0x1e || relX < 0 || relX > 0x140) return -1
+  if (expansion) {
+    if (relX < 0x40) return 0
+    if (relX < 0x80) return 1
+    if (relX < 0xc0) return 2
+    return relX < 0x100 ? 3 : 4
+  }
+  if (relX < 0x50) return 0
+  if (relX < 0xa0) return 1
+  return relX < 0xf0 ? 2 : 3
+}
+
+/** `D2Client.dll 0x6FB5A240..0x6FB5A286`: strict open-interval waypoint row hit-test (`jle`/`jge`/`jl`). */
+export function isInsideWaypointRowHit113c(relX: number, relY: number, rowY: number): boolean {
+  return (
+    relX > WAYPOINT_ROW_HIT_X_MIN_113C &&
+    relX < WAYPOINT_ROW_HIT_X_MAX_113C &&
+    relY > rowY &&
+    relY < rowY + WAYPOINT_ROW_HIT_HEIGHT_113C
+  )
+}
+
 /**
  * D2Client.dll 1.13c Quest Log slot table (`0x6fba8100`, 6 × 16-byte entries `{drawX, drawY, hitX, hitY}`,
  * panel-relative; see `kb/ui/d2client-quest-log-slots-113c.md`):

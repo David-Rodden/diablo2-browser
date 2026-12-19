@@ -35,6 +35,7 @@ import {
   getCanonicalSkillIconCel,
   canUseSkillInMorphState,
   canUseSkillWithWeapon,
+  handsGrantThrowSkill113c,
   isSkillAllowedInTown,
   RESTRICT_STATE_IDS_113C,
   type WeaponEquipCheckState,
@@ -226,7 +227,7 @@ export function getAvailableSkillsForSide(
     if (isPassiveSkill(s.skillId) || s.isPassive) return false
     const row = getSkillListRow(s)
     if (row < 0) return false
-    if ((s.skillId === 2 || s.skillId === 4) && !canUseSkillWithWeapon(s.skillId, weaponState)) {
+    if ((s.skillId === 2 || s.skillId === 4) && weaponState && !handsGrantThrowSkill113c(s.skillId, weaponState)) {
       return false
     }
     if (side === 'left') {

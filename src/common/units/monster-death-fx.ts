@@ -1115,7 +1115,8 @@ export function getBossDeathFxSpec(
     })
   }
   if (numId === 243 || clean === 'diablo') {
-    // 0x6fad0fb0 (umod 22, mode 0) -> 0x6fb02600 creates no missile (#1205) and no shake (#1718).
+    // 0x6fad0fb0 (umod 22, mode 0) -> 0x6fb02600 creates no missile (#1205) and no shake (#1718);
+    // world-quest-fx.ts records unit.id into QuestLogState.diabloDeathUnitId ([0x6fba2134]) for 0x6fb02d90 deferral.
     return buildBossDeathSpec({
       bossKey: 'diablo',
       controllerMissileKey: null,

@@ -43,7 +43,7 @@ import type { RenderableUnitInput } from '../view/unit-drawables.ts'
 import { computePanelCameraShift, panelDockWidth } from '../view/viewport-profile.ts'
 import type { WeatherController } from '../weather/weather-controller.ts'
 import type { ClientWorld } from '../world/client-world.ts'
-import { projectTraj3dScreenOffset113c } from '../world/quest-fx-horadric-113c.ts'
+import { resolveTraj3dRenderOffset113c } from '../world/quest-fx-horadric-113c.ts'
 import type { EnvEffectController } from '../world/env-effect.ts'
 import { easeObjectLight, objectLightRenderInput } from '../world/object-light.ts'
 import { DEN_OF_EVIL_LEVEL_ID, type QuestFxLight } from '../world/quest-fx-light.ts'
@@ -146,6 +146,7 @@ export function buildSceneSnapshot(host: SessionRenderBuilderHost): ClientSceneW
     panelDockWidth(profile),
   )
   host.camera.setPanelShiftX?.(panelShiftX)
+  host.camera.setShakeOffset?.(host.world.screenShake.offsetX, host.world.screenShake.offsetY)
   return {
     tick: host.world.frameCount,
     ...(levelId > 0 && actId !== undefined ? { actId, levelId } : {}),
@@ -170,6 +171,9 @@ export function buildSceneSnapshot(host: SessionRenderBuilderHost): ClientSceneW
     panelShiftX,
     shakeOffsetX: host.world.screenShake.offsetX,
     shakeOffsetY: host.world.screenShake.offsetY,
+    ...(host.world.questLog.diabloQuestEventFlag || host.hudManager.disconnecting
+      ? { gameExiting: true }
+      : {}),
   }
 }
 
@@ -607,7 +611,10 @@ export function buildRenderableUnits(
       id: host.world.selfId,
       kind: 'player',
       classId: selfClass,
-      name: host.world.self.name,
+      name:
+        (host.world.selfId !== 0 || host.world.controlledUnit !== null
+          ? host.world.getPlayerDisplayName(host.world.selfId)
+          : undefined) || host.world.self.name,
       x: selfX,
       y: selfY,
       ...(selfCastState?.targetX !== undefined ? { targetX: selfCastState.targetX } : {}),
@@ -617,6 +624,14 @@ export function buildRenderableUnits(
       ...(selfUnit?.altitude !== undefined && selfUnit.altitude !== 0
         ? { altitude: selfUnit.altitude }
         : {}),
+      ...(() => {
+        const selfTrajOff = resolveTraj3dRenderOffset113c(selfUnit?.traj3d)
+        if (!selfTrajOff) return {}
+        return {
+          ...(selfTrajOff.screenX !== 0 ? { trajScreenOffsetX: selfTrajOff.screenX } : {}),
+          ...(selfTrajOff.screenY !== 0 ? { trajScreenOffsetY: selfTrajOff.screenY } : {}),
+        }
+      })(),
       hpRatio: (() => {
         const effMaxLife =
           host.hudManager.maxHp > 0 ? host.hudManager.maxHp : host.world.self.maxLife
@@ -729,17 +744,7 @@ export function buildRenderableUnits(
         u.missileKey === 'vampiremeteor' ||
         u.missileKey === 'royalstrikemeteor' ||
         u.missileKey === 'royalstrikemeteortail'
-      const trajOff =
-        u.traj3d !== undefined && !isMeteor3dKey
-          ? u.traj3d.ownerComponentAttach === true
-            ? {
-                screenX: u.traj3d.screenOffsetX ?? 0,
-                screenY: u.traj3d.screenOffsetY ?? 0,
-              }
-            : (u.traj3d.x ?? 0) !== 0 || (u.traj3d.y ?? 0) !== 0
-              ? projectTraj3dScreenOffset113c(u.traj3d)
-              : undefined
-          : undefined
+      const trajOff = !isMeteor3dKey ? resolveTraj3dRenderOffset113c(u.traj3d) : undefined
       out.push({
         id: u.id,
         kind: 'missile',
@@ -767,6 +772,9 @@ export function buildRenderableUnits(
         ...(u.maxTicks !== undefined ? { maxTicks: u.maxTicks } : {}),
         ...(u.missileLightRadius !== undefined
           ? { missileLightRadius: u.missileLightRadius }
+          : {}),
+        ...(u.missileLight !== undefined
+          ? { missileLight: u.missileLight }
           : {}),
         ...(u.missileNoLight === true ? { missileNoLight: true } : {}),
         ...(u.clientInitStepsFlag === true ? { clientInitStepsFlag: true } : {}),
@@ -1139,12 +1147,16 @@ export function buildRenderableUnits(
       u.unitType === 'object' && u.classId === 342
         ? (CANONICAL_LEVEL_LIGHTING[103]?.levelName ?? 'The Pandemonium Fortress')
         : undefined
+    const playerDisplayName =
+      u.unitType === 'player' ? host.world.getPlayerDisplayName(u.id) : undefined
     const resolvedName =
-      u.name && u.name.trim() !== ''
-        ? u.name
-        : hellGateDestName
-          ? `Portal to ${hellGateDestName}`
-          : objNames?.name
+      playerDisplayName && playerDisplayName.trim() !== ''
+        ? playerDisplayName
+        : u.name && u.name.trim() !== ''
+          ? u.name
+          : hellGateDestName
+            ? `Portal to ${hellGateDestName}`
+            : objNames?.name
     const resolvedNameZh =
       u.nameZh && u.nameZh.trim() !== ''
         ? u.nameZh
@@ -1176,6 +1188,14 @@ export function buildRenderableUnits(
       direction:
         !isCorpse && interp && castState?.skillId !== 151 ? interp.dir64 : u.direction,
       ...(u.altitude !== undefined && u.altitude !== 0 ? { altitude: u.altitude } : {}),
+      ...(() => {
+        const unitTrajOff = resolveTraj3dRenderOffset113c(u.traj3d)
+        if (!unitTrajOff) return {}
+        return {
+          ...(unitTrajOff.screenX !== 0 ? { trajScreenOffsetX: unitTrajOff.screenX } : {}),
+          ...(unitTrajOff.screenY !== 0 ? { trajScreenOffsetY: unitTrajOff.screenY } : {}),
+        }
+      })(),
       lifePct: u.lifePct,
       hpRatio: Math.max(0, Math.min(1, u.lifePct / 128)),
       isCorpse,

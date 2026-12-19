@@ -157,6 +157,7 @@ import {
   formatCharacterCreateError,
   formatLobbyGameEnterError,
   parseMcpGameErrorStatus,
+  type GameDisconnectErrorEvent,
 } from './session/online-session.ts'
 import type { GameCompletion113c } from './session/game-completion-113c.ts'
 import { parseSafeRealmUrlQueryParam } from './settings/client-settings.ts'
@@ -898,6 +899,17 @@ export async function startPlayApp(options?: {
     onEscapeMenu: () => {
       session.hudModel.togglePanel('escapeMenu')
     },
+    onSaveCharacterD2s: (charName, bytes) => {
+      if (!charName || !sessionRef?.isSinglePlayerSession()) return
+      const lobby = getLocalLobbyProvider()
+      if (!lobby || typeof lobby.importCharacterD2s !== 'function') return
+      void lobby
+        .importCharacterD2s(bytes)
+        .then(() => persistSinglePlayerSavesToStorage())
+        .catch(() => {
+          // Ignore transient S2C 0xB3 import failures; intentional leaveGame still persists SP roster.
+        })
+    },
   })
   sessionRef = session
   hudManager.configureEscapeMenuSettings({
@@ -992,6 +1004,7 @@ export async function startPlayApp(options?: {
         session.hudManager.rightPanel !== 'none',
       ),
     fps: () => fpsCounter.fps,
+    lowQuality: () => resolveEffectiveGraphics(settingsStore.get()).lightQuality === 0,
   })
   // NOT 1.13c: Quick Cast toggle port (Issue #952, PD2/D2R parity). Flips
   // CommandMapper.quickCastMode so bound skill-hotkey presses cast at the cursor instead
@@ -1990,6 +2003,7 @@ export async function startPlayApp(options?: {
     ownHeroArtKicked = false
     releaseInGameSceneCaches()
     flowState.sceneReady = false
+    flowState.disconnectError = null
     session.hudManager.setCursorLayerActive(false)
     if (flowState.playMode === 'single') {
       flowState.lastError = null
@@ -2057,7 +2071,13 @@ export async function startPlayApp(options?: {
     flowState.sceneReady = false
     session.hudManager.setCursorLayerActive(false)
     flowState.stage = 'end_game'
-    flowState.endGame = { nameLine: completion.nameLine, titleLine: completion.titleLine, pressed: false }
+    flowState.disconnectError = null
+    flowState.endGame = {
+      nameLine: completion.nameLine,
+      titleLine: completion.titleLine,
+      expansion: completion.expansion,
+      pressed: false,
+    }
     flowState.stageTicks = 0
     flowState.tickAccumulatorMs = 0
     flowState.lastFrameTimeMs = null
@@ -2071,6 +2091,51 @@ export async function startPlayApp(options?: {
     frontendRenderer.render(performance.now())
   }
   frontendRenderer.onEndGameDone = () => {
+    returnToLobby()
+  }
+
+  /** `D2Client.dll 0x6FAF3420` / `0x6FAF3A40`: 600-frame black-screen disconnect message before lobby. */
+  const showDisconnectErrorScreen = (ev: GameDisconnectErrorEvent): void => {
+    closeAllModals()
+    removePlayRecordingExportButton()
+    inGameView = false
+    ownHeroArtKicked = false
+    releaseInGameSceneCaches()
+    flowState.sceneReady = false
+    flowState.popupModal = null
+    flowState.popup = null
+    flowState.activeInput = null
+    session.hudManager.setCursorLayerActive(false)
+    flowState.stage = 'disconnect_error'
+    flowState.disconnectError = {
+      errorCode: ev.errorCode,
+      stringId: ev.stringId,
+      message: ev.message,
+      remainingFrames: ev.remainingFrames,
+      returnTarget: ev.returnToLobby
+        ? flowState.playMode === 'single'
+          ? 'char_select'
+          : 'lobby'
+        : 'login',
+    }
+    flowState.stageTicks = 0
+    flowState.tickAccumulatorMs = 0
+    flowState.lastFrameTimeMs = null
+    if (ev.returnToLobby && flowState.playMode !== 'single') {
+      toolbar.setConnectionState({ phase: 'mcp', rttMs: session.pingMs })
+    }
+    syncVisibility()
+    frontendRenderer.render(performance.now())
+  }
+
+  frontendRenderer.onDisconnectErrorDone = (_state, finished) => {
+    session.clearDisconnectError()
+    if (finished.returnTarget === 'login') {
+      returnToLoginAfterSessionLoss(flowState, finished.message)
+      syncVisibility()
+      frontendRenderer.render(performance.now())
+      return
+    }
     returnToLobby()
   }
 
@@ -2925,6 +2990,9 @@ export async function startPlayApp(options?: {
       snap.phase === 'lobby' ||
       (snap.phase === 'idle' && flowState.playMode === 'single')
     ) {
+      if (flowState.stage === 'disconnect_error') {
+        return
+      }
       if (inGameView || flowState.stage === 'in_game') {
         const completion = session.takeGameCompletion()
         if (completion?.showVictoryScreen) {
@@ -2961,6 +3029,12 @@ export async function startPlayApp(options?: {
       return
     }
     frontendRenderer.render(performance.now())
+  })
+
+  session.onGameDisconnectError((ev) => {
+    if (ev.returnToLobby) {
+      showDisconnectErrorScreen(ev)
+    }
   })
 
   session.onSessionLost((ev) => {
@@ -3344,14 +3418,17 @@ export async function startPlayApp(options?: {
   // D2Client 1.13c tick schedule (`LogicClock`, 0x6FAF4C6F..0x6FAF4D79): owed 40 ms ticks are
   // all run before the frame is drawn, with no frame-time clamp dropping simulated time.
   let logicClockRunning = false
-  const runOwedLogicTicks = (nowMs: number): void => {
+  const runOwedLogicTicks = (nowMs: number): number => {
     if (!logicClockRunning) {
       session.logicClock.reset(nowMs)
       logicClockRunning = true
     }
+    let stepped = 0
     runOwedTicks(session.logicClock, nowMs, (dtMs, tickNowMs) => {
+      stepped += 1
       session.tick(dtMs, tickNowMs)
     })
+    return stepped
   }
 
   // The original keeps looping while its window is inactive (at most a `Sleep(10)` per pass,
@@ -3454,7 +3531,10 @@ export async function startPlayApp(options?: {
       }
     }
 
-    runOwedLogicTicks(nowMs)
+    const steppedTicks = runOwedLogicTicks(nowMs)
+    if (steppedTicks > 1) {
+      fpsCounter.recordSkippedFrames(steppedTicks - 1)
+    }
 
     // Issue #1362: Background instances keep 25Hz logic & network heartbeats alive,
     // and tick audio (for looping ambient/music or unmuted background slots), while
@@ -3551,6 +3631,8 @@ export async function startPlayApp(options?: {
     // The weather driver of this frame read the value of the previous frames.
     fpsCounter.frame(Math.floor(performance.now()))
     session.hudManager.currentFps = fpsCounter.fps
+    session.hudManager.skippedFps = fpsCounter.skip
+    session.hudManager.videoMode = 'WebGL2'
     session.hudManager.pingMs = session.pingMs
     // 1.13c D2Client.dll 0x6faf4ea0 (`call D2Sound.#10035` SOUND_Tick): runs once per in-game render frame.
     if (lastRenderSnapshot.worldReady && !session.worldPaused) {

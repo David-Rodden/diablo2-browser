@@ -235,19 +235,25 @@ describe('WeatherController floor pass tile filter (0x6fac3ce0)', () => {
     return visible.map((t) => ({ sx: t.sx, sy: t.sy }))
   }
 
-  it('keeps orientation-0 water tiles whose diamond overlaps the screen, in draw order', () => {
+  it('keeps orientation-0 water tiles inside rcFloorClip [-80, -80, W+80, H-47), skipping tileFlags & 0x408 (D2Client 0x6FAC3CE0 / 0x6FB3A4D0)', () => {
     expect(
       passTiles([
         at(100, 50),
+        at(110, 50, { tileFlags: 0x008 }),
+        at(120, 50, { tileFlags: 0x400 }),
         at(200, 50, { materialFlags: 0x01 }),
         at(300, 50, { type: 3 }),
         at(300, 60, { materialFlags: 0x0102 }),
         at(-79, 10),
         at(-80, 10),
+        at(-81, 10),
         at(879, 10),
         at(880, 10, { type: undefined, materialFlags: undefined }),
         at(400, -79),
         at(400, -80),
+        at(400, -81),
+        at(400, 552),
+        at(400, 553),
         at(400, 599),
         at(400, 600),
       ]),
@@ -255,9 +261,11 @@ describe('WeatherController floor pass tile filter (0x6fac3ce0)', () => {
       { sx: 100, sy: 50 },
       { sx: 300, sy: 60 },
       { sx: -79, sy: 10 },
+      { sx: -80, sy: 10 },
       { sx: 879, sy: 10 },
       { sx: 400, sy: -79 },
-      { sx: 400, sy: 599 },
+      { sx: 400, sy: -80 },
+      { sx: 400, sy: 552 },
     ])
   })
 

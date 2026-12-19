@@ -11,7 +11,7 @@
  * - Dedicated animated cursor canvas layer & cursor renderer (`renderCursorLayer`, `setCursorLayerActive`, `renderCursor`)
  */
 
-import type { D2ColorCode, D2FontRenderer } from './font.ts'
+import { FONT_BASELINE_OFFSET, type D2ColorCode, type D2FontRenderer } from './font.ts'
 import { BAKED_UI_MANIFEST } from '../../common/items/baked-ui-meta.ts'
 import {
   resolveMercPortraitIcon,
@@ -25,6 +25,13 @@ import {
   isUiItemEthereal,
 } from './inventory.ts'
 import { requireTbl, type TblLang } from '../i18n/lang.ts'
+import { resolveTblKey } from '../../common/data/canonical-tbl-strings.ts'
+import {
+  ENDGAME_COUNTDOWN_COLOR_ID_113C,
+  ENDGAME_COUNTDOWN_DRAW_Y_113C,
+  ENDGAME_COUNTDOWN_TBL_ID_113C,
+  formatEndgameCountdownText113c,
+} from '../world/quest-log-state.ts'
 import { LineGlide } from './line-glide.ts'
 import { drawXpBar, drawXpGains } from './xp-bar.ts'
 import { drawToasts } from './toasts.ts'
@@ -239,6 +246,9 @@ export function hudRepaintUnchanged(hud: HudManager, nowMs: number): boolean {
     // `pingMs` is deliberately excluded: it jitters on nearly every sync and
     // the 4Hz safety repaint bounds its display staleness.
     hud.showFps ? hud.currentFps : -1,
+    hud.showFps ? hud.skippedFps : -1,
+    hud.showFps ? (hud.fpsMode ?? 'compact') : '',
+    hud.showFps ? hud.videoMode : '',
     hud.touchControls.enabled ? 1 : 0,
     hud.touchControls.compactHudActive ? 1 : 0,
     hud.touchControls.hudLayoutMode,
@@ -1051,17 +1061,19 @@ export function renderHudFrame(
     }
   }
   drawToasts(ctx, hud.font, hud.toasts, nowMs, profile.width / 2, hud.showXpBar ? 36 : 8)
-  // D2Client.dll 0x6FB021A0 (A4Q3 Diablo endgame countdown) & 0x6FAF5EA1 (first-time hireling tutorial popup)
+  // D2Client.dll 0x6FB02D90..0x6FB02EA4 (0x6FB021A0 / 0x6FB02420 / 0x6FB02600):
+  // Draw `.tbl` 0x13E9 (5097, "%d Seconds Until Game Ends") in font 0x0D (`fontingamechat`),
+  // color 0x09 (`yellow`), centered horizontally at y = 0x177 (375), deferred while Diablo is dying (rem > 70).
   const endgameRemainingSec = hud.getEndgameCountdownRemainingSec113c(Date.now() / 1000)
   if (endgameRemainingSec > 0) {
-    const label =
-      overlayLang === 'ENG'
-        ? `Endgame countdown: ${endgameRemainingSec}s`
-        : `通关倒计时: ${endgameRemainingSec}秒`
-    hud.font.drawText(ctx, label, Math.trunc(profile.width / 2), 68, {
-      font: 'font16',
-      color: 'gold',
+    const template = resolveTblKey(`string#${ENDGAME_COUNTDOWN_TBL_ID_113C}`, overlayLang)
+    const label = formatEndgameCountdownText113c(endgameRemainingSec, overlayLang, template)
+    const colorName = (D2_COLOR_INDEX_TO_NAME[ENDGAME_COUNTDOWN_COLOR_ID_113C] ?? 'yellow') as D2ColorCode
+    hud.font.drawText(ctx, label, Math.trunc(profile.width / 2), ENDGAME_COUNTDOWN_DRAW_Y_113C, {
+      font: 'fontingamechat',
+      color: colorName,
       align: 'center',
+      lang: overlayLang,
     })
   }
   if (hud.hirelingTutorialPopupVisible113c) {
@@ -1894,31 +1906,26 @@ export function renderOverheadSpeechBubbles(
       bubble.color ?? 0,
     )
     if (layout.lines.length === 0) continue
-    // D2Client.dll 0x6FB2CB02..0x6FB2CB2C: if overlap resolution fails, drop the bubble without drawing.
-    const resolved =
-      placedRects.length < 16
-        ? resolveOverheadBubbleOverlap113c(
-            {
-              x: layout.boxX,
-              y: layout.boxY,
-              width: layout.boxW,
-              height: layout.boxH,
-            },
-            placedRects,
-          )
-        : {
-            x: layout.boxX,
-            y: layout.boxY,
-            width: layout.boxW,
-            height: layout.boxH,
-          }
+    // D2Client.dll 0x6FB2AF20..0x6FB2B11D: cap placed bubbles at 16 (`0x10`) and run bounded 2D offset
+    // search inside `[0, screenW] x [0, screenH]`; if overlap resolution fails, drop without drawing.
+    const resolved = resolveOverheadBubbleOverlap113c(
+      {
+        x: layout.boxX,
+        y: layout.boxY,
+        width: layout.boxW,
+        height: layout.boxH,
+      },
+      placedRects,
+      screenW,
+      screenH,
+    )
     if (!resolved) continue
     // D2Client.dll 0x6FB2B26B..0x6FB2B283: skip drawing if y < 0 || y + h >= screenH.
-    if (resolved.y < 0 || resolved.y + resolved.height >= screenH) continue
+    if (resolved.y < 0 || resolved.y + layout.boxH >= screenH) continue
 
     // D2Client.dll 0x6FB2B28B..0x6FB2B29E: translucent black rect (x, y+4)..(x+w, y+h-1), drawMode 1.
     ctx.fillStyle = 'rgba(0, 0, 0, 0.72)'
-    ctx.fillRect(resolved.x, resolved.y + 4, resolved.width, Math.max(1, resolved.height - 5))
+    ctx.fillRect(resolved.x, resolved.y + 4, layout.boxW, Math.max(1, layout.boxH - 5))
 
     // D2Client.dll 0x6FB2B2C8..0x6FB2B2DD: font 13 left-aligned at x + 10, baseline y + 18 + i * 15.
     const textX = resolved.x + 10
@@ -2003,6 +2010,26 @@ const isHudTextMoving = (hud: HudManager, nowMs: number): boolean =>
   chatOverlayGlides.get(hud)?.isMoving(nowMs) === true ||
   hud.xpGains.isActive(nowMs)
 
+/**
+ * `D2Client.dll 0x6FB0AA21..0x6FB0ABD8` (`D2gfx.#10050` top-left pixel coordinates):
+ * - `(10, 2)`: `"%d FPS  %d Skip"` (`0x6FB85844`)
+ * - `(160, 2)`: `"Ping: %d"` (`0x6FB85838`)
+ * - `(500, 2)`: `"Video: %s"` (`0x6FB857D0`)
+ * - `(10, 0x78 + i * 0x0c)` when `[0x6FBCC2C8] == 0` (`/framerate`): extended cache/memory counters.
+ * Win32 `GlobalMemoryStatus` `Phys`/`Page` rows (`y = 0x10`) are omitted because browsers do not expose them.
+ */
+export const FPS_OVERLAY_LAYOUT_113C = {
+  fpsX: 10,
+  fpsY: 2,
+  pingX: 160,
+  pingY: 2,
+  videoX: 500,
+  videoY: 2,
+  extendedX: 10,
+  extendedBaseY: 0x78,
+  extendedStepY: 0x0c,
+} as const
+
 export function renderChatOverlay(
   hud: HudManager,
   ctx: CanvasRenderingContext2D,
@@ -2010,26 +2037,28 @@ export function renderChatOverlay(
   nowMs: number,
 ): void {
   if (hud.showFps && !hud.worldPanels.escapeMenuOpen) {
-    // D2Client.dll 0x6FB0AA21..0x6FB0ABD8: compact (`/fps`, `[0x6FBCC2C8] = 1`) shows FPS + Ping;
-    // full (`/framerate`, `[0x6FBCC2C8] = 0`) adds `%d FPS  %d Skip` (`0x6FB85844`) and `Video: %s` (`0x6FB857D0`).
+    // D2Client.dll 0x6FB0AA21..0x6FB0ABD8: BOTH `/fps` (`[0x6FBCC2C8] = 1`) and `/framerate`
+    // (`[0x6FBCC2C8] = 0`) draw `(10, 2)`, `(160, 2)`, and `(500, 2)` left-aligned; `[0x6FBCC2C8]`
+    // is checked at `0x6FB0AB3B` solely to gate the extended diagnostics block at `y = 0x78..0xA8`.
+    const baselineShift = FONT_BASELINE_OFFSET.font16
+    const topBaselineY = FPS_OVERLAY_LAYOUT_113C.fpsY + baselineShift
+    const opts = { font: 'font16', color: 'gold', align: 'left' } as const
+    hud.font.drawText(ctx, `${hud.currentFps} FPS  ${hud.skippedFps} Skip`, FPS_OVERLAY_LAYOUT_113C.fpsX, topBaselineY, opts)
+    hud.font.drawText(ctx, `Ping: ${hud.pingMs}`, FPS_OVERLAY_LAYOUT_113C.pingX, FPS_OVERLAY_LAYOUT_113C.pingY + baselineShift, opts)
+    hud.font.drawText(ctx, `Video: ${hud.videoMode}`, FPS_OVERLAY_LAYOUT_113C.videoX, FPS_OVERLAY_LAYOUT_113C.videoY + baselineShift, opts)
     if (hud.fpsMode === 'full') {
-      hud.font.drawText(ctx, `${hud.currentFps} FPS  0 Skip   Ping: ${hud.pingMs}`, screenWidth - 16, 16, {
-        font: 'font16',
-        color: 'gold',
-        align: 'right',
-      })
-      hud.font.drawText(ctx, 'Video: Canvas2D', screenWidth - 16, 32, {
-        font: 'font16',
-        color: 'gold',
-        align: 'right',
-      })
-    } else {
-      const fpsText = `FPS: ${hud.currentFps}   Ping: ${hud.pingMs}`
-      hud.font.drawText(ctx, fpsText, screenWidth - 16, 16, {
-        font: 'font16',
-        color: 'gold',
-        align: 'right',
-      })
+      const s = hud.fpsExtendedStats
+      const extLines = [
+        `GFX Memory->${s?.gfxMemory ?? 0}`,
+        `COF Memory->${s?.cofMemory ?? 0} of ${s?.cofMemoryMax ?? 0}`,
+        `Sprite Cache Memory->${s?.spriteCacheMemory ?? 0} of ${s?.spriteCacheMemoryMax ?? 0}`,
+        `Async Files->${s?.asyncFiles ?? 0}`,
+        `CelData Cache Memory->${s?.celDataCacheMemory ?? 0} of ${s?.celDataCacheMemoryMax ?? 0}`,
+      ]
+      for (let i = 0; i < extLines.length; i += 1) {
+        const y = FPS_OVERLAY_LAYOUT_113C.extendedBaseY + i * FPS_OVERLAY_LAYOUT_113C.extendedStepY + baselineShift
+        hud.font.drawText(ctx, extLines[i]!, FPS_OVERLAY_LAYOUT_113C.extendedX, y, opts)
+      }
     }
   }
   if (!hud.chatOverlayMessages || hud.chatOverlayMessages.length === 0) return

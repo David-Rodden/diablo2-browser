@@ -91,7 +91,7 @@ describe('B16-p6 Monster Skill VFX Parity (#1192–#1197)', () => {
         id: 1,
         classId: 0,
         x: 110,
-        y: 106,
+        y: 100,
         mode: 1,
         direction: 0,
       })
@@ -100,6 +100,8 @@ describe('B16-p6 Monster Skill VFX Parity (#1192–#1197)', () => {
       const mage = createMonsterCaster(world, 312, 993, 100, 100)
       mage.targetUnit = { unitType: 'player', id: player.id }
 
+      // 1.13c CltDo[57] (0x6FB08070): aims at confirmed targetUnit (0x6FB0816E), leaves params.pTarget NULL
+      // (MissCltDo[15] 0x6FB68C64 resolves ownerUnit.targetUnit on repath ticks), and stores TargetX=slvl (#10637).
       ;(world as any).spawnMissilesForSkill(mage, 196, 112, 100, 4)
 
       const initial = getActiveMissiles(world)
@@ -108,9 +110,13 @@ describe('B16-p6 Monster Skill VFX Parity (#1192–#1197)', () => {
       expect(head.missileKey).toBe('fingermagespider')
       expect(head.sourceSkillId).toBe(196)
       expect(head.maxTicks).toBe(80)
+      expect(head.cltCountdown).toBe(4)
       expect((head as any).spiderTrailActive).toBe(true)
-      expect(head.homingTarget).toEqual({ unitType: 'player', id: player.id })
+      expect(head.homingTarget).toBeUndefined()
       expect(Math.abs(head.vy ?? 0)).toBeLessThan(1e-5)
+
+      // Move player south before stepping so CltDo[15] repath at rem%5===0 steers via ownerUnit.targetUnit
+      player.y = 106
 
       // Step 3 frames: CltDo15 spawns stationary trailing fingermagespider (flags=0x5 -> Missiles.txt Range=80,
       // TargetX initialized to 0 and decremented until <= -CltParam2 (-20) so it lives a full 20 ticks).

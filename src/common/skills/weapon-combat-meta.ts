@@ -1,5 +1,5 @@
 import { RAW_MISC } from '../data/canonical-drop-data.ts'
-import { parseMiscTable, type MiscBase, type MiscTable } from '../items/misc-items.ts'
+import { parseMiscTable, type MiscTable } from '../items/misc-items.ts'
 import {
   getCanonicalWeaponsTable,
   resolveWeaponBase113c,
@@ -19,13 +19,6 @@ function getCanonicalMiscTable(): MiscTable {
     cachedMiscTable = parseMiscTable(RAW_MISC)
   }
   return cachedMiscTable
-}
-
-function resolveMiscBase113c(code: string | undefined | null): MiscBase | undefined {
-  if (!code) return undefined
-  const trimmed = code.trim()
-  if (!trimmed) return undefined
-  return getCanonicalMiscTable().get(trimmed)
 }
 
 export const PASSIVE_SKILL_IDS = new Set<number>([
@@ -311,69 +304,6 @@ export function getAttackWeaponInfo(item?: AttackWeaponInputItem | null | undefi
     cooldown: 12,
     swingTicks: 6,
   }
-}
-
-function matchesAmmoItem(
-  ammoType: 'arrow' | 'bolt',
-  item: { code?: string | undefined; type?: string | undefined; name?: string | undefined; nameZh?: string | undefined } | null | undefined,
-): boolean {
-  if (!item || !item.code) return false
-  const code = String(item.code).toLowerCase().trim()
-  if (!code) return false
-
-  // 1. Canonical 1.13c Misc.txt / quiver code check first
-  const expectedType = ammoType === 'arrow' ? 'bowq' : 'xboq'
-  if (ammoType === 'arrow' && (code === 'aqv' || code === '0qv')) return true
-  if (ammoType === 'bolt' && (code === 'cqv' || code === '1qv')) return true
-  if (ammoType === 'arrow' && (code === 'cqv' || code === '1qv')) return false
-  if (ammoType === 'bolt' && (code === 'aqv' || code === '0qv')) return false
-
-  const itemType = String(item.type ?? '').toLowerCase().trim()
-  if (itemType === 'bowq' || itemType === 'xboq') {
-    return itemType === expectedType
-  }
-
-  const miscBase = resolveMiscBase113c(code)
-  if (miscBase) {
-    return miscBase.type.toLowerCase() === expectedType
-  }
-  if (getCanonicalWeaponsTable().get(code)) {
-    return false
-  }
-
-  // 2. Fallback to display name matching only for non-canonical item codes
-  const name = String(item.name ?? '').toLowerCase()
-  const nameZh = String(item.nameZh ?? '').toLowerCase()
-  if (ammoType === 'arrow') {
-    return /arrow/i.test(name) || /箭矢|箭/i.test(nameZh)
-  }
-  return /bolt/i.test(name) || /十字弓弹|弩箭/i.test(nameZh)
-}
-
-export function checkAmmunition(
-  ammoType: 'arrow' | 'bolt',
-  offhandItem?: { code?: string | undefined; type?: string | undefined; name?: string | undefined; nameZh?: string | undefined } | null | undefined,
-  inventory?: { items?: readonly any[] | undefined; grid?: readonly any[] | undefined; gridItems?: readonly any[] | undefined } | null | undefined,
-): boolean {
-  // 1. Check offhand equipment (weapon2)
-  if (matchesAmmoItem(ammoType, offhandItem)) {
-    return true
-  }
-
-  // 2. Check inventory grid / items
-  if (inventory) {
-    const invAny = inventory as any
-    const list: any[] = invAny.gridItems
-      ? invAny.gridItems.map((g: any) => g.item ?? g)
-      : invAny.grid
-        ? invAny.grid.map((g: any) => g.item ?? g)
-        : (invAny.items ?? [])
-    for (const it of list) {
-      if (matchesAmmoItem(ammoType, it)) return true
-    }
-  }
-
-  return false
 }
 
 export interface HudCombatStateLike {

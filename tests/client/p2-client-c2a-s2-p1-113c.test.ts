@@ -2564,10 +2564,13 @@ describe('C2a Gate 2 r2 regression suite', () => {
     renderChatOverlay(hud, {} as never, 800, 2000)
     expect(fpsLines.some((l) => l.includes('Skip'))).toBe(true)
     expect(fpsLines.some((l) => l.includes('Video:'))).toBe(true)
+    expect(fpsLines.some((l) => l.startsWith('GFX Memory->'))).toBe(true)
     fpsLines.length = 0
     hud.fpsMode = 'compact'
     renderChatOverlay(hud, {} as never, 800, 2000)
-    expect(fpsLines).toEqual(['FPS: 0   Ping: 0'])
+    // D2Client.dll 0x6FB0AA21..0x6FB0ABD8: both /fps and /framerate render the top-row trio
+    // (`%d FPS  %d Skip`, `Ping: %d`, `Video: %s`); only /framerate (`full`) emits extended rows.
+    expect(fpsLines).toEqual(['0 FPS  0 Skip', 'Ping: 0', 'Video: WebGL2'])
 
     // B-R2-I3: soundchaosdebug fires strictly on gameTick % 3 === 0 in 0xB76..0x1230 (2934..4656),
     // and toggle-off stops only speech records + speechStreamer (leaving unrelated SFX untouched).

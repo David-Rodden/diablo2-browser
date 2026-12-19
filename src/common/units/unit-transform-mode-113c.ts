@@ -204,17 +204,87 @@ export function monsterToPlayerMode113c(monMode: number, playerClassId?: number)
     : 1
 }
 
+export type EffectiveUnitTypeName113c = 'player' | 'monster' | 'object' | 'missile' | 'item' | 'tile'
+
+/** `UNIT_COUNT` (`6`): returned by `D2Client.dll 0x6FAB1A80` (`GetEffectiveUnitType`) when `pUnit == NULL`. */
+export const UNIT_COUNT_113C = 6
+
+const UNIT_TYPE_ID_BY_NAME_113C: Readonly<Record<EffectiveUnitTypeName113c, number>> = Object.freeze({
+  player: 0,
+  monster: 1,
+  object: 2,
+  missile: 3,
+  item: 4,
+  tile: 5,
+})
+
+const UNIT_TYPE_NAME_BY_ID_113C: readonly (EffectiveUnitTypeName113c | undefined)[] = Object.freeze([
+  'player',
+  'monster',
+  'object',
+  'missile',
+  'item',
+  'tile',
+])
+
+export type UnitStatesLike113c =
+  | { has(stateId: number): boolean }
+  | ReadonlySet<number>
+  | readonly number[]
+  | Iterable<number>
+  | undefined
+
+/** Build a lookup predicate for any client/scene state container (`StateSet`, `Set`, array, iterable). */
+export function makeStatePredicate113c(states: UnitStatesLike113c): ((stateId: number) => boolean) | undefined {
+  if (states === undefined) return undefined
+  if (states instanceof Set) {
+    return (st: number) => states.has(st)
+  }
+  if (typeof (states as { has?: unknown }).has === 'function') {
+    const setLike = states as { has(stateId: number): boolean }
+    return (st: number) => setLike.has(st)
+  }
+  if (Array.isArray(states)) {
+    return (st: number) => states.includes(st)
+  }
+  return (st: number) => {
+    for (const s of states as Iterable<number>) {
+      if (s === st) return true
+    }
+    return false
+  }
+}
+
+export interface EffectiveUnitGfxInput113c {
+  readonly unitType: EffectiveUnitTypeName113c | number
+  readonly classId: number
+  readonly mode?: number | undefined
+  readonly activeSeqMode?: number | undefined
+  readonly states?: UnitStatesLike113c
+  readonly hasState?: ((stateId: number) => boolean) | undefined
+  readonly transform?: StateTransformGfx113c | undefined
+}
+
+export interface EffectiveUnitGfx113c {
+  readonly unitType: EffectiveUnitTypeName113c
+  readonly unitTypeId: number
+  readonly classId: number
+  readonly mode: number
+  readonly transformed: boolean
+  readonly transform?: StateTransformGfx113c | undefined
+}
+
 /**
  * Resolve `D2Client.dll 0x6FAB1AF0` (`GetEffectiveAnimMode`):
  * 1. Consults active skill sequence mode (`D2Common.#10175`, `[unit+0x40]`) when present on player/monster units.
  * 2. Applies `D2Common.#10350` transform mode remapping when `transform` is active.
  */
 export function getEffectiveAnimMode113c(opts: {
-  readonly unitType: 'player' | 'monster' | 'object' | 'missile' | 'item' | 'tile'
+  readonly unitType: EffectiveUnitTypeName113c
   readonly mode: number
   readonly activeSeqMode?: number | undefined
   readonly transform?: StateTransformGfx113c | undefined
-}): { readonly unitType: 'player' | 'monster' | 'object' | 'missile' | 'item' | 'tile'; readonly mode: number; readonly gfxClass?: number | undefined } {
+}): { readonly unitType: EffectiveUnitTypeName113c; readonly mode: number; readonly gfxClass?: number | undefined } {
   const baseMode =
     (opts.unitType === 'player' || opts.unitType === 'monster') && opts.activeSeqMode !== undefined
       ? opts.activeSeqMode
@@ -233,4 +303,77 @@ export function getEffectiveAnimMode113c(opts: {
   const mapped =
     opts.unitType === 'monster' ? monsterToPlayerMode113c(baseMode, tx.gfxClass) : baseMode
   return { unitType: 'player', mode: mapped, gfxClass: tx.gfxClass }
+}
+
+/**
+ * Unified v1.13c effective unit graphics resolver matching `D2Client.dll 0x6FAB1A80` (`GetEffectiveUnitType`),
+ * `0x6FAB1AF0` (`GetEffectiveAnimMode`), `0x6FAB1B50` (`GetEffectiveClassId`), and `D2Common.#10175` + `#10350`
+ * (`0x6FDA01E0`).
+ *
+ * Per `0x6FDA0240..0x6FDA024F`, state transforms apply only to `player` (`0`), `monster` (`1`), and
+ * `missile` (`3`) units; `object`, `item`, and `tile` units pass through unchanged.
+ */
+export function resolveEffectiveUnitGfx113c(opts: EffectiveUnitGfxInput113c): EffectiveUnitGfx113c {
+  const baseUnitType: EffectiveUnitTypeName113c =
+    typeof opts.unitType === 'number'
+      ? (UNIT_TYPE_NAME_BY_ID_113C[opts.unitType] ?? 'player')
+      : opts.unitType
+  const baseUnitTypeId =
+    typeof opts.unitType === 'number' ? opts.unitType : UNIT_TYPE_ID_BY_NAME_113C[baseUnitType]
+  const rawMode = opts.mode ?? 1
+  const canTransform =
+    baseUnitTypeId === 0 || baseUnitTypeId === 1 || baseUnitTypeId === 3
+  let tx: StateTransformGfx113c | undefined
+  if (canTransform) {
+    if (opts.transform !== undefined) {
+      tx = opts.transform
+    } else {
+      const pred = opts.hasState ?? makeStatePredicate113c(opts.states)
+      if (pred !== undefined) {
+        tx = resolveUnitStateTransform113c(pred)
+      }
+    }
+  }
+  const anim = getEffectiveAnimMode113c({
+    unitType: baseUnitType,
+    mode: rawMode,
+    activeSeqMode: opts.activeSeqMode,
+    transform: tx,
+  })
+  if (tx === undefined) {
+    return {
+      unitType: baseUnitType,
+      unitTypeId: baseUnitTypeId,
+      classId: opts.classId,
+      mode: anim.mode,
+      transformed: false,
+    }
+  }
+  return {
+    unitType: anim.unitType,
+    unitTypeId: UNIT_TYPE_ID_BY_NAME_113C[anim.unitType],
+    classId: tx.gfxClass,
+    mode: anim.mode,
+    transformed: true,
+    transform: tx,
+  }
+}
+
+/**
+ * `D2Client.dll 0x6FAB1A80` (`GetEffectiveUnitType`):
+ * Returns `6` (`UNIT_COUNT_113C`) when `unit == null`; otherwise returns the effective numeric unit
+ * type (`0` player, `1` monster, `2` object, `3` missile, `4` item, `5` tile) after `D2Common.#10350`.
+ */
+export function getEffectiveUnitType113c(unit: EffectiveUnitGfxInput113c | null | undefined): number {
+  if (unit === null || unit === undefined) return UNIT_COUNT_113C
+  return resolveEffectiveUnitGfx113c(unit).unitTypeId
+}
+
+/**
+ * `D2Client.dll 0x6FAB1B50` (`GetEffectiveClassId`):
+ * Returns `-1` when `unit == null`; otherwise returns the effective class/txtFileNo after `D2Common.#10350`.
+ */
+export function getEffectiveClassId113c(unit: EffectiveUnitGfxInput113c | null | undefined): number {
+  if (unit === null || unit === undefined) return -1
+  return resolveEffectiveUnitGfx113c(unit).classId
 }

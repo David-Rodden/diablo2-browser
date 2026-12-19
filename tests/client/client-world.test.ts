@@ -940,9 +940,9 @@ describe('ClientWorld authoritative state mirror', () => {
       u => u.unitType === 'missile' && u.missileKey === 'blessedhammer',
     )!
     expect(hammer).toBeDefined()
-    const r0 = hammer.spiralRadius ?? 0
+    expect(hammer.pathType).toBe(0x0e)
+    expect(hammer.pathWaypoints).toHaveLength(0x4d)
     bhWorld.tick(120, Date.now() + 120)
-    expect(hammer.spiralRadius).toBeGreaterThan(r0)
     expect(Math.hypot(hammer.x - 5000, hammer.y - 5000)).toBeGreaterThan(0.25)
 
     // 5. Frozen Orb (skill 64 -> emits frozenorbbolt sub-missiles during flight)

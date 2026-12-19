@@ -9,7 +9,7 @@
  *        z = height << 11, az = -0x1000 when unset, vz = (-z - (N * N * az) / 2) / N   (C truncating division)
  * ```
  */
-import type { Traj3dZ } from './quest-fx-horadric-113c.ts'
+import { createZeroTraj3d113c, type Traj3dZ } from './quest-fx-horadric-113c.ts'
 
 /** `0x6fb69b0a`: lob height when the caller passes 0. */
 export const LOB_DEFAULT_HEIGHT = 0x1e
@@ -23,21 +23,42 @@ export function lobFrames(distSubTiles: number, dwVelocity: number): number {
   return Math.max(1, Math.trunc((d << 16) / (dwVelocity << 4)))
 }
 
-/** `0x6fb77c80`: ballistic lob trajectory (`flags |= 0x2`, `ballisticFrames = max(1, frames)`, `az = az || -0x1000`). */
+/**
+ * `D2Client.dll 0x6FB77C80..0x6FB77CF3`: initializes a ballistic lob arc in place on `traj`:
+ * - sets flag `0x02` (`ballisticCountdown = true`) and `[+0x48] = max(1, frames | 0)`
+ * - zeroes `x`, `y`, `vx`, `vy` and writes `z = (height | 0) << 11`
+ * - preserves any non-zero caller-configured `az` (`[+0x24]`), defaulting to `-0x1000` only when `az == 0`
+ * - preserves unrelated flags/fields (e.g. `bounce`, `bouncesRemaining`, `restitutionPct`, `ax`, `ay`, targets)
+ * - computes 32-bit truncating `vz = trunc((-z - trunc(n * n * az / 2)) / n)`.
+ */
+export function initBallisticLobTraj3d113c(
+  traj: Traj3dZ,
+  frames: number,
+  height = LOB_DEFAULT_HEIGHT,
+): Traj3dZ {
+  const rawFrames = Math.trunc(frames) | 0
+  const n = rawFrames >= 1 ? rawFrames : 1
+  const z = (Math.trunc(height) | 0) << 11
+  const existingAz = Math.trunc(traj.az) | 0
+  const effAz = existingAz !== 0 ? existingAz : LOB_DEFAULT_AZ
+  const nnAz = Math.imul(Math.imul(n, n), effAz)
+  const half = (nnAz / 2) | 0
+  const vz = (((-z - half) | 0) / n) | 0
+  traj.ballisticCountdown = true
+  traj.ballisticFrames = n
+  traj.x = 0
+  traj.y = 0
+  traj.z = z
+  traj.vx = 0
+  traj.vy = 0
+  traj.vz = vz
+  traj.az = effAz
+  return traj
+}
+
+/** `0x6fb77c80`: allocates and initializes a fresh ballistic lob trajectory (`flags |= 0x2`, `ballisticFrames = max(1, frames)`, `az = az || -0x1000`). */
 export function lobTraj3d(frames: number, height = LOB_DEFAULT_HEIGHT, az = LOB_DEFAULT_AZ): Traj3dZ {
-  const n = Math.max(1, frames)
-  const z = height << 11
-  const effAz = az !== 0 ? az : LOB_DEFAULT_AZ
-  const half = Math.trunc((n * n * effAz) / 2)
-  const vz = Math.trunc((-z - half) / n)
-  return {
-    z,
-    vz,
-    az: effAz,
-    targetZ: 0,
-    rising: false,
-    stopped: false,
-    ballisticCountdown: true,
-    ballisticFrames: n,
-  }
+  const traj = createZeroTraj3d113c()
+  traj.az = Math.trunc(az) | 0
+  return initBallisticLobTraj3d113c(traj, frames, height)
 }

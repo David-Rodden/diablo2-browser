@@ -191,6 +191,7 @@ describe('M21-P6 (#948) — Tier 4 E2E Scenarios', () => {
     expect(tauntId).toBeGreaterThan(0)
     const hTaunt = sr.play(tauntId)
     expect(hTaunt).toBeGreaterThan(0)
+    sr.update() // D2Client:0x6FB38A70 defers StartSound to SoundUpdate (0x6FB38DD0)
     expect(oracleGroupMembers(tauntId)).toContain(voices.starts().at(-1)!.soundId)
 
     // 2. Melee Attack1 after Att1Del ticks + Weapon1 after Wea1Del ticks
@@ -211,12 +212,15 @@ describe('M21-P6 (#948) — Tier 4 E2E Scenarios', () => {
     const emittedByTick: { tick: number; soundId: number }[] = []
     const maxTick = 20 + fallen.deaDelay + 2
     for (let t = 0; t <= maxTick; t++) {
+      const startsBefore = voices.starts().length
       for (const ev of tickEvents.get(t) ?? []) {
         const h = sr.play(ev.id, ev.volume !== undefined ? { volume: ev.volume } : undefined)
         expect(h).toBeGreaterThan(0)
-        emittedByTick.push({ tick: t, soundId: voices.starts().at(-1)!.soundId })
       }
       sr.update()
+      for (const started of voices.starts().slice(startsBefore)) {
+        emittedByTick.push({ tick: t, soundId: started.soundId })
+      }
       sr.endTick()
     }
 
@@ -236,6 +240,7 @@ describe('M21-P6 (#948) — Tier 4 E2E Scenarios', () => {
     const SoundRecordsCtor = requireExport<
       new (o: Record<string, unknown>) => {
         play(id: number, o?: Record<string, unknown>): number
+        update(): void
         setSoloActive?(active: boolean): void
         setSoloDuck?(active: boolean): void
       }
@@ -264,6 +269,7 @@ describe('M21-P6 (#948) — Tier 4 E2E Scenarios', () => {
       // Active environmental/combat SFX playing before NPC dialog opens
       const sfxHandle = sr.play(3) // cursor_button_click (NonSolo = 0)
       expect(sfxHandle).toBeGreaterThan(0)
+      sr.update() // D2Client:0x6FB38A70 defers StartSound to SoundUpdate (0x6FB38DD0)
       const sfxVoice = voices.starts()[0]!.voice
       const fullGain = voices.lastGains(sfxVoice)!.left
       expect(fullGain).toBeGreaterThan(0)
@@ -317,6 +323,7 @@ describe('M21-P6 (#948) — Tier 4 E2E Scenarios', () => {
     const SoundRecordsCtor = requireExport<
       new (o: Record<string, unknown>) => {
         play(id: number, o?: Record<string, unknown>): number
+        update(): void
       }
     >(recMod, 'SoundRecords113c', PRODUCT.records, P6_SCENARIOS)
     const streamerMod = await loadProductModule(PRODUCT.speechStreamer, P6_SCENARIOS)
@@ -354,6 +361,7 @@ describe('M21-P6 (#948) — Tier 4 E2E Scenarios', () => {
     const hDea = sr.play(regurg.deathSound)
     expect(hAtk).toBeGreaterThan(0)
     expect(hDea).toBeGreaterThan(0)
+    sr.update() // D2Client:0x6FB38A70 defers StartSound to SoundUpdate (0x6FB38DD0)
     expect(voices.starts().length).toBe(2)
 
     // 3. Unshipped speech row followed by valid Akara 2934 speech row

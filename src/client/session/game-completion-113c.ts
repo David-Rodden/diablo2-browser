@@ -89,8 +89,10 @@ export interface GameCompletion113c {
   readonly newProgression: number
   /** Victory screen (`0x6faf3a70`) line drawn at y 187: the character name (`0x6faf2c70`). */
   readonly nameLine: string
-  /** Victory screen line at y 357 (expansion): `GetCharacterTitle(...) + name` (`0x6faf2d04..0x6faf2e5a`). */
+  /** Victory screen line at y 277 (classic, `0x6faf2e47`) or y 357 (expansion): `GetCharacterTitle(...) + name`. */
   readonly titleLine: string
+  /** Whether the completed game is Expansion (`true`, 800x600 `endgame2.dc6`) or Classic (`false`, 640x480 `endgame.dc6`). */
+  readonly expansion: boolean
 }
 
 /**
@@ -126,6 +128,7 @@ export function computeGameCompletion113c(
     newProgression,
     nameLine: character.name,
     titleLine: `${title}${character.name}`,
+    expansion: character.expansion,
   }
 }
 
@@ -177,5 +180,6 @@ export function computeClassicGameCompletion113c(
     newProgression,
     nameLine: character.name,
     titleLine: `${title}${character.name}`,
+    expansion: false,
   }
 }

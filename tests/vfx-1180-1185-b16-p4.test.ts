@@ -201,20 +201,25 @@ describe('B16-p4 Monster Skill VFX Parity (#1180–#1185)', () => {
   })
 
   describe('#1185 (B16-24): #312 mon death sentry (CltSt50 / CltDo78)', () => {
-    it('blocks death_sentry castoverlay on NOOVLY deathsentry (416) per 0x6FB1B379, attaches on non-NOOVLY caster, consumes corpse, and spawns corpseexplosion (#115) + deathsentryexplode (#519)', () => {
+    it('blocks death_sentry castoverlay on NOOVLY deathsentry (416) per 0x6FB1B379, attaches once on non-NOOVLY cast start, locks target via CltSt50, spawns corpseexplosion (#115) + deathsentryexplode (#519), and leaves state 104 server-driven', () => {
       const world = new ClientWorld()
       const sentry = createMonsterCaster(world, 416, 950, 100, 100)
       const corpse = createMonsterCaster(world, 5, 951, 106, 104)
       corpse.dead = true
       corpse.mode = 12
       corpse.lifePct = 0
-
-      ;(world as any).spawnMissilesForSkill(sentry, 312, 106, 104, 3)
+      // 1.13c CltSt[50] (0x6FB74A20) locks targetUnit (x, y) into Param1/Param2; CltDo[78] (0x6FB74B00) reads them
+      // and does not scan, re-attach death_sentry, or mutate server-driven STATE_CORPSE_NODRAW (104).
+      sentry.targetUnit = { unitType: 'monster', id: corpse.id }
+      ;(world as any).applySkillCastToUnit(sentry, 312, 106, 104, 3, true, 1000)
+      if (!sentry.castState?.missileSpawned) {
+        ;(world as any).spawnMissilesForSkill(sentry, 312, 106, 104, 3)
+      }
 
       // 1.13c D2Client 0x6FB521E1 -> 0x6FB1B379..0x6FB1B38D + MonStats2.txt (`deathsentry` noOvly=1):
       // AttachOverlay unconditionally rejects ALL overlays on monsters with MonStats2.NOOVLY.
       expect(sentry.overlays.some((o) => o.token === 'death_sentry')).toBe(false)
-      expect(corpse.states.has(104)).toBe(true)
+      expect(corpse.states.has(104)).toBe(false)
       const missiles = getActiveMissiles(world)
       expect(missiles.map((m) => m.missileKey).sort()).toEqual(['corpseexplosion', 'deathsentryexplode'])
       for (const m of missiles) {
@@ -223,10 +228,14 @@ describe('B16-p4 Monster Skill VFX Parity (#1180–#1185)', () => {
         expect(m.sourceSkillId).toBe(312)
       }
 
-      // Non-NOOVLY caster (classId=5 zombie) casting #312 DOES receive the death_sentry castoverlay.
+      // Non-NOOVLY caster (classId=5 zombie) casting #312 DOES receive the death_sentry castoverlay once on start (not duplicated on Do).
       const nonNoOvlyCaster = createMonsterCaster(world, 5, 952, 112, 112)
-      ;(world as any).spawnMissilesForSkill(nonNoOvlyCaster, 312, 114, 112, 3)
-      expect(nonNoOvlyCaster.overlays.some((o) => o.token === 'death_sentry')).toBe(true)
+      nonNoOvlyCaster.targetUnit = { unitType: 'monster', id: corpse.id }
+      ;(world as any).applySkillCastToUnit(nonNoOvlyCaster, 312, 106, 104, 3, true, 1000)
+      if (!nonNoOvlyCaster.castState?.missileSpawned) {
+        ;(world as any).spawnMissilesForSkill(nonNoOvlyCaster, 312, 106, 104, 3)
+      }
+      expect(nonNoOvlyCaster.overlays.filter((o) => o.token === 'death_sentry')).toHaveLength(1)
     })
 
     it('all B16-p4 missile keys have matching MISSILE_METAS entries matching Missiles.txt CelFile', () => {

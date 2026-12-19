@@ -22,7 +22,9 @@ import {
   skillCastLight113c,
 } from '../../common/units/light-sources-113c.ts'
 import { resolveMonsterColormap113c } from '../../common/units/monster-colormap-113c.ts'
+import { MONSTATS_113C_ROWS } from '../../common/units/monstats-113c-data.ts'
 import { isMonsterSubmergedMode113c } from '../../common/units/monai-113c.ts'
+import { resolveEffectiveUnitGfx113c } from '../../common/units/unit-transform-mode-113c.ts'
 import {
   MONSTATS2_FLAGINDEX,
   computeOverlayYOffset113c,
@@ -315,11 +317,22 @@ export interface RenderableUnitInput {
    * spawns its light missile and calls SetRadius(12), 0x6fb66702). Absent → Missiles.txt `Light`.
    */
   readonly missileLightRadius?: number | undefined
+  /** Missiles: post-create dynamic light attached to `pMissile+0x64` (e.g. `SKILLS_CltDo30_Curse` `0x6FB78C49`). */
+  readonly missileLight?:
+    | {
+        readonly radius: number
+        readonly targetRadius: number
+        readonly red: number
+        readonly green: number
+        readonly blue: number
+        readonly requiresHighQuality?: boolean | undefined
+      }
+    | undefined
   /** Missiles: created with param flag 0x4000, so 0x6FB630F0 made no light for it (0x6FB6365B `test ah,0x40`). */
   readonly missileNoLight?: boolean | undefined
   /** Missiles: `D2Client.dll 0x6FB63535` / `0x6FB6186D` (`dwFlagsEx & 0x40000` while `elapsed <= InitSteps`). */
   readonly clientInitStepsFlag?: boolean | undefined
-  /** Missiles: 3D trajectory projected screen X/Y pixel offsets (`D2Client.dll 0x6FB781EC..0x6FB78202 -> D2Common.#10132`). */
+  /** All units: 3D trajectory projected screen X/Y pixel offsets (`D2Client.dll 0x6FB781EC..0x6FB78202 -> D2Common.#10132`). */
   readonly trajScreenOffsetX?: number | undefined
   readonly trajScreenOffsetY?: number | undefined
   readonly portalOwnerName?: string | undefined
@@ -716,29 +729,15 @@ export function resolveUnitToken(unit: RenderableUnitInput): string {
     return explicitToken.trim()
   }
   if (unit.kind === 'player') {
-    const states = unit.states ?? unit.activeStates
-    if (states) {
-      const hasState = (st: number) => {
-        if (states instanceof Set) return states.has(st)
-        if (Array.isArray(states)) return states.includes(st)
-        if (typeof (states as any)?.has === 'function') return (states as any).has(st)
-        for (const s of states as Iterable<number>) {
-          if (s === st) return true
-        }
-        return false
-      }
-      if (hasState(139)) {
-        return '40'
-      }
-      if (hasState(140)) {
-        return 'TG'
-      }
-      if (hasState(176)) {
-        return 'VA'
-      }
-      if (hasState(177)) {
-        return 'FK'
-      }
+    const eff = resolveEffectiveUnitGfx113c({
+      unitType: 'player',
+      classId: unit.classId,
+      mode: unit.mode,
+      activeSeqMode: unit.activeSeqMode,
+      states: unit.states ?? unit.activeStates,
+    })
+    if (eff.transformed && eff.transform !== undefined) {
+      return eff.transform.token.toUpperCase()
     }
     const token = PLAYER_CLASS_TOKENS[unit.classId]
     if (!token) throw new Error(`resolveUnitToken: unknown player class id ${unit.classId}`)
@@ -771,6 +770,16 @@ export function resolveUnitToken(unit: RenderableUnitInput): string {
     return `ITM_${unit.classId}`
   }
   if (unit.kind === 'monster') {
+    const eff = resolveEffectiveUnitGfx113c({
+      unitType: 'monster',
+      classId: unit.classId,
+      mode: unit.mode,
+      activeSeqMode: unit.activeSeqMode,
+      states: unit.states ?? unit.activeStates,
+    })
+    if (eff.transformed && eff.transform !== undefined) {
+      return eff.transform.token.toUpperCase()
+    }
     if (
       unit.classId === 411 ||
       unit.classId === 412 ||
@@ -780,11 +789,9 @@ export function resolveUnitToken(unit: RenderableUnitInput): string {
     ) {
       return '2T'
     }
-    if (unit.classId === 417 || unit.classId === 418) {
-      return 'AI'
-    }
-    if (unit.classId === 356 || unit.classId === 357) {
-      return 'AM'
+    const monCode = MONSTATS_113C_ROWS[unit.classId]?.code?.trim()
+    if (monCode) {
+      return monCode.toUpperCase()
     }
     return `MON_${unit.classId}`
   }
@@ -1360,6 +1367,32 @@ function missileLightEmitter(
   unit: RenderableUnitInput,
   missileId: number,
 ): { readonly emitter: LightEmitterInput | null; readonly radius: number; readonly color: readonly [number, number, number] } {
+  const custom = unit.missileLight
+  if (custom !== undefined) {
+    const radius = Math.min(Math.max(1, Math.trunc(custom.radius)), 18)
+    const targetRadius = Math.min(Math.max(1, Math.trunc(custom.targetRadius)), 18)
+    const customColor = [custom.red, custom.green, custom.blue] as const
+    const { x8, y8 } = unitLightPos8(unit)
+    return {
+      emitter: {
+        unitType: 3,
+        unitId: unit.id,
+        slot: 'unit',
+        lightType: 1,
+        x8,
+        y8,
+        radius,
+        ...(targetRadius !== radius ? { targetRadius } : {}),
+        red: custom.red,
+        green: custom.green,
+        blue: custom.blue,
+        fadeOnRemove: true,
+        ...(custom.requiresHighQuality === true ? { requiresHighQuality: true } : {}),
+      },
+      radius,
+      color: customColor,
+    }
+  }
   const [light, flicker, red, green, blue] = missileLight113c(missileId)
   const color = [red, green, blue] as const
   if (light <= 0 || unit.missileNoLight === true) return { emitter: null, radius: 0, color }
@@ -1667,6 +1700,11 @@ export function buildSceneDrawables(
       continue
     }
 
+    const unitTrajOffX = attachedActive ? 0 : (unit.trajScreenOffsetX ?? 0)
+    const unitTrajOffY = attachedActive ? 0 : (unit.trajScreenOffsetY ?? 0)
+    const unitDrawWorldX = worldX + unitTrajOffX
+    const unitDrawWorldY = worldY + unitTrajOffY
+
     if (unit.kind === 'monster') {
       const light = monsterLightEmitter(unit)
       if (light !== null) lightEmitters.push(light)
@@ -1777,8 +1815,8 @@ export function buildSceneDrawables(
             loop: true,
             ...(preDraw ? { preDraw: true } : {}),
             ...(xOffset !== 0 ? { xOffset } : {}),
-            worldX: worldX + xOffset,
-            worldY: worldY + yOffset - effectiveAltitude,
+            worldX: unitDrawWorldX + xOffset,
+            worldY: unitDrawWorldY + yOffset - effectiveAltitude,
             sortY: worldY,
             blendMode: overlayTransToBlendMode(npcAlertRow.trans),
           }
@@ -1869,8 +1907,8 @@ export function buildSceneDrawables(
           ...(xOffset !== 0 ? { xOffset } : {}),
           subX: unit.x,
           subY: unit.y,
-          worldX: worldX + xOffset,
-          worldY: worldY + yOffset - effectiveAltitude,
+          worldX: unitDrawWorldX + xOffset,
+          worldY: unitDrawWorldY + yOffset - effectiveAltitude,
           sortY: worldY,
           blendMode,
         }
@@ -1915,8 +1953,8 @@ export function buildSceneDrawables(
             ...(xOffset !== 0 ? { xOffset } : {}),
             subX: unit.x,
             subY: unit.y,
-            worldX: worldX + xOffset,
-            worldY: worldY + yOffset - effectiveAltitude,
+            worldX: unitDrawWorldX + xOffset,
+            worldY: unitDrawWorldY + yOffset - effectiveAltitude,
             sortY: worldY,
             blendMode: overlayTransToBlendMode(ovRow.trans),
           }
@@ -2093,8 +2131,8 @@ export function buildSceneDrawables(
               ...(xOffset !== 0 ? { xOffset } : {}),
               subX: unit.x,
               subY: unit.y,
-              worldX: worldX + xOffset,
-              worldY: worldY + yOffset - effectiveAltitude,
+              worldX: unitDrawWorldX + xOffset,
+              worldY: unitDrawWorldY + yOffset - effectiveAltitude,
               sortY: worldY,
               blendMode,
             }
@@ -2123,7 +2161,14 @@ export function buildSceneDrawables(
     }
     if (activePaletteRow === undefined && unit.kind === 'monster' && unit.paletteIndex !== undefined) {
       // 0x6fb03a30: the monster's colormap from its create-time palette index (gfx+0x38, #1516 / #1517).
-      const colormap = resolveMonsterColormap113c(unit.classId, unit.paletteIndex)
+      const effMon = resolveEffectiveUnitGfx113c({
+        unitType: 'monster',
+        classId: unit.classId,
+        mode: unit.mode,
+        states: statesIter,
+      })
+      const colormapClassId = effMon.unitType === 'monster' ? effMon.classId : unit.classId
+      const colormap = resolveMonsterColormap113c(colormapClassId, unit.paletteIndex)
       if (colormap !== null) {
         activePaletteRow = colormapPaletteRow(colormap)
         tintColor = null
@@ -2220,8 +2265,8 @@ export function buildSceneDrawables(
             ...(preDraw ? { preDraw: true } : {}),
             subX: unit.x,
             subY: unit.y,
-            worldX: worldX + xOffset,
-            worldY: worldY + yOffset - effectiveAltitude,
+            worldX: unitDrawWorldX + xOffset,
+            worldY: unitDrawWorldY + yOffset - effectiveAltitude,
             sortY: worldY,
             blendMode: overlayTransToBlendMode(rawTrans),
           }
@@ -2277,8 +2322,8 @@ export function buildSceneDrawables(
       subX: unit.x,
       subY: unit.y,
       ...lightSub(unit),
-      worldX,
-      worldY,
+      worldX: unitDrawWorldX,
+      worldY: unitDrawWorldY,
       sortY: worldY,
       ...(effectiveAltitude !== 0 ? { altitude: effectiveAltitude } : {}),
       blendMode: isFaded ? 'trans50' : 'normal',

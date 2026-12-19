@@ -58,6 +58,8 @@ export const STAT_MODIFIERLIST_LEVEL = 351
 const DEN_FADE_TICKS = 30
 /** Ticks from special quest event 13 to clearing the Act 4 red flag (0x6fb03764-83). */
 const ACT4_RED_COUNTDOWN_TICKS = 30
+/** Seconds added to `Fog.#10055()` by special quest event 13 (`0x6fb02425: add eax, 0x5a`). */
+export const DIABLO_KILL_ENDGAME_COUNTDOWN_SEC = 0x5a
 /** Ramp-out length both starters substitute for 0 (0x6fb024ac-ae, 0x6fb224b6-b8, FadeTick 0x6fb02feb-f4). */
 const DEFAULT_RAMP_OUT = 25
 /** Ramp-in length of the `setfunc` 2 fade (0x6fb2248c-b0). */
@@ -140,6 +142,11 @@ export interface SpecialQuestEventContext {
   readonly startNihlathakShowIfNear?: (() => void) | undefined
   /** 0x6fb02410 (event 19): arms the worldstone shake ([0x6fbcc2ec] = 1, quest-fx-worldstone-113c.ts). */
   readonly armWorldstoneShake?: (() => void) | undefined
+  /**
+   * 0x6fb02420 (event 13, Diablo killed): unconditionally sets `DWORD [0x6fbcc2e8] = Fog.#10055() + 0x5a`
+   * (90 s) before clearing `g_nAct4RedCountdown` (`[0x6fba2130] = 0`).
+   */
+  readonly armEndgameCountdown?: ((durationSec: number) => void) | undefined
 }
 
 /** One stat of a state's statlist, as the state packets carry it (structural `ItemStat`). */
@@ -377,7 +384,9 @@ export class QuestFxLight {
         ctx.spawnDiabloAppearsIfInChaosSanctuary?.()
         return
       case 13:
-        // 0x6fb02420: Diablo killed (classic games only): red off at once, flag cleared 30 ticks later (0x6fb0242d).
+        // 0x6fb02420..0x6fb0242d: Diablo killed: unconditionally arm 90s endgame countdown (+0x5a) in [0x6fbcc2e8],
+        // then start Act 4 red-tint fade-out countdown ([0x6fba2130] = 0).
+        ctx.armEndgameCountdown?.(DIABLO_KILL_ENDGAME_COUNTDOWN_SEC)
         this.act4RedCountdown = 0
         return
       case 17:

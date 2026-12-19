@@ -21,19 +21,29 @@ import {
   type D2SeedStrc,
 } from '../../common/rng/d2-rng.ts'
 import { isTownLevel } from '../../common/world/scene-population.ts'
-import { isMonsterSubmergedMode113c } from '../../common/units/monai-113c.ts'
 import { MONSTATS_113C_ROWS, getMonsterKindByClassId } from '../../common/units/monsters-data.ts'
 import { getMonsterSizeXByHcIdx } from '../../common/units/monster-mapping.ts'
 import { dir64FromPoints } from '../../common/units/direction.ts'
 import { getAttackWeaponInfo, isInMeleeRange113c } from '../../common/skills/weapon-combat-meta.ts'
+import {
+  passesAmmoStart0x6FB50A30,
+  passesAttackStart0x6FB50EA0,
+  passesThrowStart0x6FB50E70,
+  resolveActiveWeapon0x6FD81B90,
+  type ArmInventory113c,
+  type WeaponStartQuery113c,
+} from '../../common/items/active-weapon-113c.ts'
+import { readArmInventory113c } from './inventory.ts'
+import { isMetalItemCode113c } from '../../common/items/metal-items-113c.ts'
 import { stepMissileSubtileRay113c } from '../../common/skills/missile-size-footprint-113c.ts'
+import { missileExplosionFlag113c } from '../../common/skills/missile-explosion-flag-113c.ts'
 import {
   HIT_CLASS_SOUND_TABLE_0x6FBA5538,
   resolvePlayerHitClassIndex113c,
 } from '../../common/audio/hit-class-sound-113c.ts'
 import { unitTypeFromId, unitTypeToId, type ItemData } from '../../netproto/index.ts'
 import { areClientUnitsHostile0x6FB562A0, isUnitDead0x6FB55440 } from './state-funcs-113c.ts'
-import type { ClientUnit } from './client-unit.ts'
+import { resolveUnitTargetFlags0x0E113c, type ClientUnit } from './client-unit.ts'
 import type { ClientWorldInternal } from './world-skill-state-tables.ts'
 
 function isMonsterUndeadLocal113c(m: ClientUnit): boolean {
@@ -42,6 +52,123 @@ function isMonsterUndeadLocal113c(m: ClientUnit): boolean {
     return mAny.isUndead
   }
   return getMonsterKindByClassId(m.classId)?.isUndead ?? false
+}
+
+/**
+ * `D2Client.dll 0x6FB50B30` 8-direction facing fallback offset tables (`dir64 >> 3` -> `0..7`):
+ * `dx = [0, -1, -2, -1, 0, 1, 2, 1]`, `dy = [2, 1, 0, -1, -2, -1, 0, 1]`.
+ */
+export const SKILL_TARGET_FALLBACK_DX_0x6FB50B30: readonly number[] = Object.freeze([0, -1, -2, -1, 0, 1, 2, 1])
+export const SKILL_TARGET_FALLBACK_DY_0x6FB50B30: readonly number[] = Object.freeze([2, 1, 0, -1, -2, -1, 0, 1])
+
+export interface SkillTargetCoordinates113c {
+  readonly x: number
+  readonly y: number
+  readonly target: ClientUnit | undefined
+  readonly usedFacingFallback: boolean
+}
+
+/**
+ * `D2Client.dll 0x6FB50B30`: target point one facing step ahead of `caster` — its integer position plus the
+ * 8-direction offset selected by `D2Common.#10663(unit) >> 3` (64-direction facing -> octant).
+ */
+export function facingFallbackCoordinates0x6FB50B30(
+  caster: Pick<ClientUnit, 'x' | 'y' | 'direction'>,
+): { readonly x: number; readonly y: number } {
+  const oct = ((caster.direction & 0x3f) >> 3) & 7
+  return {
+    x: Math.floor(caster.x) + SKILL_TARGET_FALLBACK_DX_0x6FB50B30[oct]!,
+    y: Math.floor(caster.y) + SKILL_TARGET_FALLBACK_DY_0x6FB50B30[oct]!,
+  }
+}
+
+/**
+ * Tail of `D2Client.dll 0x6FB51340` (0x6FB513EB..0x6FB513FB): the coordinates read from the target unit or the
+ * path target are kept unless EITHER of them is 0, in which case `0x6FB50B30` replaces both.
+ */
+export function skillTargetOrFacing0x6FB51340(
+  caster: Pick<ClientUnit, 'x' | 'y' | 'direction'>,
+  x: number,
+  y: number,
+): { readonly x: number; readonly y: number; readonly usedFacingFallback: boolean } {
+  if (Math.trunc(x) === 0 || Math.trunc(y) === 0) {
+    return { ...facingFallbackCoordinates0x6FB50B30(caster), usedFacingFallback: true }
+  }
+  return { x, y, usedFacingFallback: false }
+}
+
+/**
+ * `D2Client.dll 0x6FB51340` (`GetSkillTargetCoordinates`):
+ * 1. the caster's target unit (`D2Common.#10392` after the `0x6FADA0B0` sync) supplies `(x, y)` when set;
+ * 2. else the path target `(#10983, #10764)` — `(explicitX, explicitY)` when given, else `(caster.targetX,
+ *    caster.targetY)`;
+ * 3. if either coordinate is 0, `0x6FB50B30` substitutes the facing point. The routine always returns 1.
+ */
+export function resolveSkillTargetCoordinates0x6FB51340(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  explicitX?: number,
+  explicitY?: number,
+): SkillTargetCoordinates113c {
+  const target = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+  const rawX = target ? target.x : (explicitX !== undefined ? explicitX : (caster.targetX ?? 0))
+  const rawY = target ? target.y : (explicitY !== undefined ? explicitY : (caster.targetY ?? 0))
+  const resolved = skillTargetOrFacing0x6FB51340(caster, rawX, rawY)
+  return { x: resolved.x, y: resolved.y, target, usedFacingFallback: resolved.usedFacingFallback }
+}
+
+/**
+ * `D2Client.dll 0x6FB782A0` (`SkillCltStFunc[23]`, `#90 Iron Golem`), in the binary's order:
+ * 1. target unit type must be item (4) (0x6FB782E2);
+ * 2. `D2Common.#11064(classId)`: metal base (0x6FB782EB);
+ * 3. item mode exactly 3 (on the ground) (0x6FB782F4);
+ * 4. item flag `0x10` (identified, `D2Common.#10202`) must be set (0x6FB78304) — read from the item's own data;
+ *    an item unit without item data has no flags to pass with;
+ * 5. the item must have a room (`#10331`, 0x6FB78311);
+ * 6. `D2Common.#11160(item, 0)` must be 0: no owner (0x6FB7831D).
+ */
+export function isValidIronGolemItem0x6FB782A0(
+  world: ClientWorldInternal,
+  target: ClientUnit | undefined | null,
+): target is ClientUnit {
+  if (!target || target.unitType !== 'item') return false
+  const itemData = target.itemData
+  const code = target.itemCode ?? itemData?.code
+  if (!code || code.trim() === '' || !isMetalItemCode113c(code)) return false
+  if (target.mode !== 3) return false
+  if (!itemData || (itemData.identified !== true && ((itemData.rawFlags ?? 0) & 0x10) === 0)) return false
+  if (world._revealedRooms.size > 0 && world.resolveAreaFromRevealedRooms(target.x, target.y) <= 0) {
+    return false
+  }
+  if ((target.ownerId !== undefined && target.ownerId > 0) || (itemData.ownerId !== undefined && itemData.ownerId > 0)) {
+    return false
+  }
+  return true
+}
+
+/** `D2Client.dll 0x6FB50EE0` (`AreUnitsAllied`): checks matching non-`0xFFFF` partyId (resolving monster pet owner). */
+function areClientUnitsAllied0x6FB50EE0(
+  world: ClientWorldInternal,
+  owner: ClientUnit,
+  target: ClientUnit,
+): boolean {
+  const resolvePlayerId = (u: ClientUnit): number => {
+    if (u.unitType === 'player') return u.id
+    if (u.unitType === 'monster') {
+      const pet = world._pets?.get(u.id)
+      if (pet && pet.ownerId > 0) return pet.ownerId
+      if (u.ownerType === 'player' && u.ownerId !== undefined && u.ownerId > 0) return u.ownerId
+      if (world._merc && world._merc.mercId === u.id) return world.selfId || (world._self as { id?: number })?.id || -1
+    }
+    return -1
+  }
+  const pidA = resolvePlayerId(owner)
+  const pidB = resolvePlayerId(target)
+  if (pidA < 0 || pidB < 0) return false
+  if (pidA === pidB) return true
+  const pA = world._rosterPartyIds?.get(pidA) ?? 0xffff
+  const pB = world._rosterPartyIds?.get(pidB) ?? 0xffff
+  return pA !== 0xffff && pA === pB
 }
 
 /**
@@ -224,18 +351,66 @@ export function getUnitMeleeRange0x6FABC700(world: ClientWorldInternal, caster: 
 }
 
 /**
- * Exact `D2Client.dll 0x6FB51620` unit filter predicate across all active v1.13c filter bits:
- * - `0x0001`: player units
- * - `0x0002`: monster units
- * - `0x0004`: undead monsters only (`isMonsterUndead113c`)
- * - `0x0080`: `UNITFLAG_CANBEATTACKED` (excludes hidden/noDraw/submerged/cleared-selectable)
- * - `0x0100`: target not in town
- * - `0x0200`: clear LOS ray (`COLLIDE_MISSILE_BARRIER` mask `0x04`)
- * - `0x1000`: dead units (`mode 12/17`) instead of living units
- * - `0x8000`: hostile (`AreUnitsHostile` `0x6FB562A0`)
- * - `0x20000`: within melee range (`D2Common.#11138`)
- * - `0x80000`: excludes units carrying `STATE_JUSTHIT` (`86`)
+ * `D2Client.dll 0x6FB51620(target = esi, filter = ebx, owner)` unit filter, bit by bit:
+ * - unit type switch (jump table `0x6FB5184C`): `0x0001` player, `0x0002` monster, `0x0010` object (type 2,
+ *   0x6FB516DE), `0x0008` missile (type 3, 0x6FB516EC — and only missiles whose `Missiles.txt` flag bit 1
+ *   `Explosion` is clear), `0x0020` item (type 4, 0x6FB51714);
+ * - `0x1000`: dead units only — player mode 17 / monster mode 12 exactly; without it mode 17 / 12 and mode 0 are
+ *   rejected (0x6FB5164B..0x6FB5166C, 0x6FB51684..0x6FB516A1);
+ * - monsters: `0x0004` undead only (`D2Common.#10239`, `MonStats` lUndead | hUndead), `0x4000` rejects
+ *   `MonStats.boss` (`#10064`), `0x40000` rejects `MonStats.primeevil` (`#10278`);
+ * - `0x0080`: unit flag `0x04` must be set; `0x0400`: unit flag `0x08` must be set;
+ * - `0x0100`: target room in town (`#10057(#10331(target))`) rejects;
+ * - `0x10000`: must be allied (`0x6FB50EE0`), and an allied monster must have a `MonStats` row without `npc`;
+ * - `0x8000`: `0x6FB562A0(target, owner)` must hold;
+ * - `0x20000`: `D2Common.#11138(owner, target, 0)` melee reach must hold;
+ * - `0x80000`: targets carrying state 86 (`0x56`) are rejected;
+ * - `0x0200`: owner and target need rooms and the `D2Common.#11076` ray (mask 4) between them must be clear.
  */
+/**
+ * `D2Common.#11138` (`UNITS_IsInMeleeRange`, `0x6FD826C0`):
+ * Computes melee reach using `MonStats2.MeleeRng` for monster attackers (`0x6FD82601`, ignoring `0xFF`)
+ * or the equipped weapon range adder for the local player, then delegates to `isInMeleeRange113c` with LOS.
+ */
+export function isUnitInMeleeRange0x6FD826C0(
+  world: ClientWorldInternal,
+  attacker: ClientUnit,
+  target: ClientUnit,
+  rangeBonus = 0,
+): boolean {
+  const attackerSize = attacker.unitType === 'monster' ? getMonsterSizeXByHcIdx(attacker.classId) : 2
+  const targetSize = target.unitType === 'monster' ? getMonsterSizeXByHcIdx(target.classId) : 2
+  let rangeAdder = 0
+  if (attacker.unitType === 'monster') {
+    const monRow =
+      Number.isInteger(attacker.classId) && attacker.classId >= 0 && attacker.classId < MONSTATS_113C_ROWS.length
+        ? MONSTATS_113C_ROWS[attacker.classId]
+        : undefined
+    const rawRng = monRow?.meleeRng ?? 0
+    if (rawRng > 0 && rawRng < 0xff) {
+      rangeAdder = rawRng
+    }
+  } else if (attacker.unitType === 'player' && (attacker.id === world.selfId || world.selfId === 0)) {
+    rangeAdder =
+      typeof world.getSelfWeaponRangeAdder === 'function' ? world.getSelfWeaponRangeAdder() : 0
+  }
+  const collisionFn = worldHasCollisionData(world)
+    ? (x: number, y: number) => world.isSubTileBlocked(x, y)
+    : null
+  return isInMeleeRange113c(
+    attacker.x,
+    attacker.y,
+    attackerSize,
+    target.x,
+    target.y,
+    targetSize,
+    rangeAdder,
+    rangeBonus > 0,
+    collisionFn,
+    target.unitType === 'monster' ? target.classId : undefined,
+  )
+}
+
 export function matchesUnitFilter0x6FB51620(
   world: ClientWorldInternal,
   owner: ClientUnit,
@@ -245,31 +420,50 @@ export function matchesUnitFilter0x6FB51620(
   if (target.unitType === owner.unitType && target.id === owner.id) return false
   if (target.unitType === 'player') {
     if ((filter & 0x0001) === 0) return false
-    const wantDead = (filter & 0x1000) !== 0
-    const dead = target.dead || target.mode === 0 || target.mode === 17
-    if (wantDead ? !dead : dead) return false
+    if ((filter & 0x1000) !== 0) {
+      if (target.mode !== 17) return false
+    } else if (target.dead || target.mode === 17 || target.mode === 0) {
+      return false
+    }
   } else if (target.unitType === 'monster') {
     if ((filter & 0x0002) === 0) return false
-    const wantDead = (filter & 0x1000) !== 0
-    const dead = isUnitDead0x6FB55440(target)
-    if (wantDead ? !dead : dead) return false
+    if ((filter & 0x1000) !== 0) {
+      if (target.mode !== 12) return false
+    } else if (isUnitDead0x6FB55440(target)) {
+      return false
+    }
     if ((filter & 0x0004) !== 0 && !isMonsterUndeadLocal113c(target)) return false
+    const monRow =
+      Number.isInteger(target.classId) && target.classId >= 0 && target.classId < MONSTATS_113C_ROWS.length
+        ? MONSTATS_113C_ROWS[target.classId]
+        : undefined
+    // 0x6FB516B2 (`test bh, 0x40` -> D2Common.#10064: MonStats +0x0C bit 6 = boss)
+    if ((filter & 0x4000) !== 0 && monRow?.boss === true) return false
+    // 0x6FB516C3 (`test ebx, 0x40000` -> D2Common.#10278: MonStats +0x0C bit 7 = primeevil)
+    if ((filter & 0x40000) !== 0 && monRow?.primeevil === true) return false
+  } else if (target.unitType === 'object') {
+    // 0x6FB516DE: unit type 2 needs filter bit 0x10.
+    if ((filter & 0x0010) === 0) return false
+  } else if (target.unitType === 'missile') {
+    // 0x6FB516EC: unit type 3 needs filter bit 0x08, a Missiles.txt row, and its flag bit 1 (`Explosion`) clear.
+    if ((filter & 0x0008) === 0) return false
+    if (missileExplosionFlag113c(target.classId) !== false) return false
+  } else if (target.unitType === 'item') {
+    if ((filter & 0x0020) === 0) return false
   } else {
     return false
   }
 
-  if ((filter & 0x0080) !== 0) {
+  // 0x6FB51719 (`0x0080`: unit flag 0x04) and 0x6FB5172F (`0x0400`: unit flag 0x08).
+  // Reads explicit `D2Unit.dwFlags` (`+0xC4`) `0x0E` bits via `resolveUnitTargetFlags0x0E113c`
+  // (toggled by CltSt[32] 0x6FB07200, CltSt[33] 0x6FB06BB0, CltSt[37] 0x6FB069C0, CltSt[38] 0x6FB069A0).
+  if ((filter & 0x0480) !== 0) {
     if (target.hidden || target.clientNoDraw) return false
-    if (
-      target.unitType === 'monster' &&
-      isMonsterSubmergedMode113c(
-        target.classId,
-        target.mode,
-        target.castState?.skillId ?? target.lastSkillId,
-      )
-    ) {
-      return false
-    }
+    const npcDwFlags =
+      target.unitType === 'monster' ? world.npcMotion?.getUnit(target.id)?.dwFlags : undefined
+    const targetFlags = resolveUnitTargetFlags0x0E113c(target, npcDwFlags)
+    if ((filter & 0x0080) !== 0 && (targetFlags & 0x04) === 0) return false
+    if ((filter & 0x0400) !== 0 && (targetFlags & 0x08) === 0) return false
   }
 
   if ((filter & 0x0100) !== 0) {
@@ -280,35 +474,24 @@ export function matchesUnitFilter0x6FB51620(
     if ((target as { inTown?: boolean }).inTown === true || isTownLevel(tgtArea)) return false
   }
 
+  // 0x6FB5175B (`0x10000` -> allied via 0x6FB50EE0 & reject MonStats.npc bit 8)
+  if ((filter & 0x10000) !== 0) {
+    if (!areClientUnitsAllied0x6FB50EE0(world, owner, target)) return false
+    if (target.unitType === 'monster') {
+      const monRow =
+        Number.isInteger(target.classId) && target.classId >= 0 && target.classId < MONSTATS_113C_ROWS.length
+          ? MONSTATS_113C_ROWS[target.classId]
+          : undefined
+      if (!monRow || monRow.npc) return false
+    }
+  }
+
   if ((filter & 0x8000) !== 0) {
     if (!areClientUnitsHostile0x6FB562A0(world, owner, target)) return false
   }
 
   if ((filter & 0x20000) !== 0) {
-    const ownerSize = owner.unitType === 'monster' ? getMonsterSizeXByHcIdx(owner.classId) : 2
-    const targetSize = target.unitType === 'monster' ? getMonsterSizeXByHcIdx(target.classId) : 2
-    const isSelf = owner.unitType === 'player' && (owner.id === world.selfId || world.selfId === 0)
-    const rangeAdder =
-      isSelf && typeof world.getSelfWeaponRangeAdder === 'function'
-        ? world.getSelfWeaponRangeAdder()
-        : 0
-    const collisionFn = worldHasCollisionData(world)
-      ? (x: number, y: number) => world.isSubTileBlocked(x, y)
-      : null
-    if (
-      !isInMeleeRange113c(
-        owner.x,
-        owner.y,
-        ownerSize,
-        target.x,
-        target.y,
-        targetSize,
-        rangeAdder,
-        false,
-        collisionFn,
-        target.unitType === 'monster' ? target.classId : undefined,
-      )
-    ) {
+    if (!isUnitInMeleeRange0x6FD826C0(world, owner, target, 0)) {
       return false
     }
   }
@@ -356,13 +539,13 @@ export function searchNextTargetByGuid0x6FB51860(
 ): GuidSearchResult113c {
   if (!(radius > 0)) return { target: undefined, count: 0 }
   const filter = rawFilter !== 0 ? rawFilter >>> 0 : 0x583
-  if ((filter & 0x2000) !== 0) {
-    const srcArea =
-      world._revealedRooms.size > 0
-        ? world.resolveAreaFromRevealedRooms(sourceX, sourceY)
-        : world.areaId
-    if (isTownLevel(srcArea)) return { target: undefined, count: 0 }
-  }
+  // 0x6FB51904..0x6FB51928: with bit 0x2000 every near room that is a town room (`D2Common.#10057`) is skipped,
+  // i.e. candidates standing in a town room never enter the search.
+  const skipTownRooms = (filter & 0x2000) !== 0
+  const isInTownRoom = (u: ClientUnit): boolean =>
+    isTownLevel(
+      world._revealedRooms.size > 0 ? world.resolveAreaFromRevealedRooms(u.x, u.y) : world.areaId,
+    )
 
   const cx = Math.floor(sourceX)
   const cy = Math.floor(sourceY)
@@ -384,6 +567,7 @@ export function searchNextTargetByGuid0x6FB51860(
     const dx = Math.floor(cand.x) - cx
     const dy = Math.floor(cand.y) - cy
     if (dx * dx + dy * dy > rSq) return
+    if (skipTownRooms && isInTownRoom(cand)) return
     if (excludeNoAura && cand.unitType === 'monster' && MONSTATS_NO_AURA_HCIDX_113C.has(cand.classId)) {
       return
     }
@@ -508,11 +692,53 @@ export function resolveWeaponSwingSoundId0x6FAD2280(
 }
 
 /**
- * `D2Client.dll 0x6FB50A30` (`SKILLS_CheckAmmo`):
- * - Non-players return `true`.
- * - Players without an active bow/crossbow return `true`.
- * - Players with a bow/crossbow return `true` when skill is `#0` and weapon grants `stat 157` (`item_magicarrow`),
- *   or when an equipped ammo stack (`aqv`/`cqv` in slot 4 or 5) has `quantity > 0`.
+ * Arm items (body locations 4 / 5) and inventory weapon GUID of a player unit as the client knows them:
+ * the local player's own body grid, or the grid S2C `0x9D` item packets built for a remote player. A remote
+ * player the client holds no arm item for has an empty inventory, exactly like the binary's.
+ */
+export function readPlayerArmInventory113c(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+): ArmInventory113c<ItemData> {
+  const isSelf = caster.id === world.selfId || world.selfId === 0
+  if (isSelf) return readArmInventory113c(world._containers.equipmentBySlot)
+  return readArmInventory113c(world._containers.remoteEquipmentByPlayerId?.get(caster.id))
+}
+
+/**
+ * `D2Common.#10641` (`0x6FD81B90`) for a client player unit: `usedSkillId` is the unit's used skill (its
+ * `Skills.txt weapsel` picks the hand for Barbarians / Assassins, `0x6FD80530`), `checkSkill` the routine's
+ * second argument and `seqFrame` the integer animation frame (`[unit+0x38] >> 8`). Non-player units own no
+ * client inventory (`[unit+0x60] == NULL` -> `NULL`, 0x6FD81B9E).
+ */
+export function resolveActivePlayerWeapon0x6FD81B90(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  usedSkillId: number | undefined,
+  checkSkill = false,
+  seqFrame = 0,
+): ItemData | undefined {
+  if (caster.unitType !== 'player') return undefined
+  return resolveActiveWeapon0x6FD81B90(readPlayerArmInventory113c(world, caster), {
+    canDualWield: caster.classId === 4 || caster.classId === 6,
+    usedSkillId,
+    checkSkill,
+    seqFrame,
+  })
+}
+
+function weaponStartQuery113c(caster: ClientUnit, skillId: number): WeaponStartQuery113c {
+  // D2Common 0x6FD80530: Barbarian (4) / Assassin (6) players can dual wield.
+  return { canDualWield: caster.classId === 4 || caster.classId === 6, skillId }
+}
+
+/**
+ * `D2Client.dll 0x6FB50A30` (ammunition check wrapped by `CltSt[11]` `0x6FAC4F30`, `CltSt[13]` `0x6FAC5500`,
+ * `CltSt[2]` `0x6FB50E70` and `CltSt[1]` `0x6FB50EA0`); `skillId` is the used skill being started.
+ * - Non-player units return 1 (0x6FB50A39..0x6FB50A3E).
+ * - Players: see `checkAmmo0x6FB50A30` — no active weapon -> 1; bow / crossbow with skill 0 and item stat 157
+ *   -> 1; otherwise the first of body locations 4 / 5 that is stackable, type-throwable or carries stat 125
+ *   decides through `D2Common.#10104`; a melee weapon therefore fails.
  */
 export function checkPlayerAmmo0x6FB50A30(
   world: ClientWorldInternal,
@@ -520,37 +746,35 @@ export function checkPlayerAmmo0x6FB50A30(
   skillId: number,
 ): boolean {
   if (caster.unitType !== 'player') return true
-  const isSelf = caster.id === world.selfId || world.selfId === 0
-  if (!isSelf) return true
+  return passesAmmoStart0x6FB50A30(readPlayerArmInventory113c(world, caster), weaponStartQuery113c(caster, skillId))
+}
 
-  const slot4 = world._containers.equipmentBySlot.get(4)
-  const slot5 = world._containers.equipmentBySlot.get(5)
-  const weapon =
-    (slot4 && getAttackWeaponInfo(slot4).ammoType ? slot4 : undefined) ??
-    (slot5 && getAttackWeaponInfo(slot5).ammoType ? slot5 : undefined)
-  if (!weapon) return true
+/**
+ * `D2Client.dll 0x6FB50EA0` (`SkillCltStFunc[1]`, `#0 Attack`), see `passesAttackStart0x6FB50EA0`.
+ * Non-player units carry no client inventory: `0x6FB50A30` answers 1 for them and `D2Common.#10641` answers
+ * `NULL` (0x6FD81B9E), so either branch passes.
+ */
+export function checkPlayerAttackWeapon0x6FB50EA0(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+): boolean {
+  if (caster.unitType !== 'player') return true
+  return passesAttackStart0x6FB50EA0(readPlayerArmInventory113c(world, caster), weaponStartQuery113c(caster, 0))
+}
 
-  const info = getAttackWeaponInfo(weapon)
-  if (!info.ammoType) return true
-
-  if (skillId === 0) {
-    const hasMagicArrowMod =
-      weapon.stats?.some((s) => s.statId === 157 && s.value > 0) === true ||
-      caster.stats.get(157) > 0
-    if (hasMagicArrowMod) return true
-  }
-
-  const wantAmmoCode = info.ammoType === 'bolt' ? 'cqv' : 'aqv'
-  for (const item of [slot4, slot5]) {
-    if (!item) continue
-    const code = (item.code ?? '').trim().toLowerCase()
-    if (code === wantAmmoCode) {
-      const qtyStat = item.stats?.find((s) => s.statId === 70)?.value
-      const qty = qtyStat ?? (item as { quantity?: number }).quantity ?? 1
-      return qty > 0
-    }
-  }
-  return false
+/**
+ * `D2Client.dll 0x6FB50E70` (`SkillCltStFunc[2]`, `#2 Throw` & `#4 Left Hand Throw`):
+ * `0x6FB50A30` must pass and `D2Common.#10641(unit, 0)` must be non-`NULL` (0x6FB50E82..0x6FB50E8E) for every
+ * unit type. A unit without an active weapon — a remote player whose arms the client holds no item for, and any
+ * non-player unit (no client inventory) — therefore fails the start.
+ */
+export function checkPlayerThrowStart0x6FB50E70(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  skillId: number,
+): boolean {
+  if (caster.unitType !== 'player') return false
+  return passesThrowStart0x6FB50E70(readPlayerArmInventory113c(world, caster), weaponStartQuery113c(caster, skillId))
 }
 
 export interface BowArrowModifier113c {
@@ -818,40 +1042,64 @@ export function computeSinuousPath0x6FAF0200(
 }
 
 /**
- * Exact `D2Client.dll 0x6FAF1100` (`SkillCltDoFunc[9]` `#259 Fists of Fire` & `#274 Blades of Ice` tier 2 & 3):
- * Seeds local `D2SeedStrc` with `SEED_InitLowSeed(seed, Math.floor(targetX))`, attempts `nRange^2` trials with
- * `dx = nRange - RAND(2 * nRange)`, `dy = nRange - RAND(2 * nRange)`, keeps points with `dx^2 + dy^2 <= nRange^2`,
- * and verifies room existence when rooms are loaded (`0x6FAB1400`).
+ * Pure `D2Client.dll 0x6FAF1100` disk-scatter point generator (called by `CltDo[9]` `0x6FAF1780` at `0x6FAF1878`
+ * with `edx = targetX`):
+ * Initializes a local `D2SeedStrc` via `D2Common.#10614(seed, targetX)` without touching `caster.seed`, runs
+ * `nRange^2` trials of `dx = nRange - RAND(2 * nRange)`, `dy = nRange - RAND(2 * nRange)`, keeps
+ * `dx^2 + dy^2 <= nRange^2`, and filters each candidate through `hasRoomAt` (`0x6FAB1400(pRoom, px, py)`) when supplied.
  */
-export function computeCltDo09DiskScatter0x6FAF1100(
-  world: ClientWorldInternal,
+export function computeDiskScatterPoints0x6FAF1100(
   targetX: number,
   targetY: number,
   nRange: number,
+  hasRoomAt?: (x: number, y: number) => boolean,
 ): { x: number; y: number }[] {
   const out: { x: number; y: number }[] = []
-  if (!(nRange > 0)) return out
-  const r = Math.floor(nRange)
+  if (!Number.isFinite(nRange)) return out
+  const r = Math.trunc(nRange)
+  if (r <= 0) return out
   const cx = Math.floor(targetX)
   const cy = Math.floor(targetY)
   const seed: D2SeedStrc = { lo: 0, hi: 666 }
   SEED_InitLowSeed(seed, cx >>> 0)
   const nArea = r * r
   const span = r * 2
-  const hasRooms = world._revealedRooms.size > 0
   for (let i = 0; i < nArea; i++) {
     const dx = r - SEED_RollLimitedRandomNumber(seed, span)
     const dy = r - SEED_RollLimitedRandomNumber(seed, span)
     if (dx * dx + dy * dy <= nArea) {
       const px = cx + dx
       const py = cy + dy
-      if (hasRooms && world.resolveAreaFromRevealedRooms(px, py) <= 0) {
+      if (hasRoomAt && !hasRoomAt(px, py)) {
         continue
       }
       out.push({ x: px, y: py })
     }
   }
   return out
+}
+
+/**
+ * Exact `D2Client.dll 0x6FAF1100` (`SkillCltDoFunc[9]` `#259 Fists of Fire` & `#274 Blades of Ice` tier 2 & 3):
+ * Seeds local `D2SeedStrc` with `SEED_InitLowSeed(seed, Math.floor(targetX))` (never advancing `caster.seed`),
+ * runs `nRange^2` trials, and verifies near-room existence via `0x6FAB1400` from the caster's room `(fromX, fromY)`
+ * when rooms are loaded.
+ */
+export function computeCltDo09DiskScatter0x6FAF1100(
+  world: ClientWorldInternal,
+  targetX: number,
+  targetY: number,
+  nRange: number,
+  fromX?: number,
+  fromY?: number,
+): { x: number; y: number }[] {
+  const hasRooms = world._revealedRooms.size > 0
+  const originX = fromX ?? targetX
+  const originY = fromY ?? targetY
+  const hasRoomAt = hasRooms
+    ? (px: number, py: number): boolean => world.resolveNearRoom0x6FAB1400(originX, originY, px, py).targetArea > 0
+    : undefined
+  return computeDiskScatterPoints0x6FAF1100(targetX, targetY, nRange, hasRoomAt)
 }
 
 /**

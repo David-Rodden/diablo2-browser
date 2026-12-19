@@ -57,21 +57,31 @@ import {
   DURANCE_STAIRS_OBJECT_CLASS,
   MONUMOD_QUESTCOMPLETE,
   ORB_MIST_MISSILE_ROWS,
+  ORB_MIST_SONG_DURATION_TICKS,
+  ORB_MIST_SONG_SOUND,
   TOWER_CHEST_OBJECT_CLASS,
   TOWER_MIST_MISSILE_ROWS,
   orbMistTarget,
 } from './quest-fx-compelling-orb-113c.ts'
 import { QUEST_FX_MISSILES_113C } from './quest-fx-data-113c.ts'
 import {
+  DURIEL_MONSTER_CLASS,
   HORADRIC_MISSILE_ROWS,
   HORADRIC_ORIFICE_OBJECT_CLASS,
   HORADRIC_ORIFICE_OVERLAY,
+  HORADRIC_QUEST_MUSIC_DURATION_TICKS,
+  HORADRIC_QUEST_MUSIC_SOUND,
   TRAJ_FIXED_SHIFT,
   lightningTraj3d,
   staffTraj3d,
   type HoradricStaffSpawn,
 } from './quest-fx-horadric-113c.ts'
 import type { ClientWorldInternal } from './world-skill-state-tables.ts'
+
+/** MonStats.txt 243 `diablo`: preloaded by `0x6FB0343E..0x6FB03445` (`0x6FB1A0C0(0xF3, 1)`) on SpecialQuestEvent 12. */
+export const DIABLO_MONSTER_CLASS_113C = 0xf3
+/** `D2Client.dll 0x6FB03654`: `D2Common.#10482` mask `0x05` (`COLLIDE_WALL | COLLIDE_MISSILE_BARRIER`) for Den of Evil sunbeams. */
+export const DEN_OF_EVIL_LIGHT_COLLISION_MASK_113C = 0x05
 
 export function triggerMonsterGetHitFxImpl(this: ClientWorldInternal, unit: ClientUnit): void {
   if (unit.unitType !== 'monster' || unit.dead) return
@@ -493,6 +503,11 @@ export function dispatchMonUniqueQuestComplete0x6FAD0FB0(
     spawner.vy = 0
     spawner.cltCountdownY = 0
   } else {
+    // D2Client.dll 0x6FB02600..0x6FB02615: Diablo MonUMod-22 mode-0 death handler stores Diablo's dwUnitId
+    // into DWORD [0x6FBA2134] so 0x6FB02D90 defers the countdown banner while mode != 0x0C and deadline - 70 > now.
+    if (bossSpec.bossKey === 'diablo') {
+      world._questLog?.recordDiabloDeathUnitId113c(unit.id)
+    }
     // D2Client.dll 0x6FB03075..0x6FB03089: Izual death triggers StartSongOverride(ebx=0, 0x1253=4691, 0, 0xfa=250, 0, 0, 0)
     // before spawning client missile 0x17b ('izual control').
     if (bossSpec.bossKey === 'izual') {
@@ -931,11 +946,9 @@ export function startScreenShakeImpl(this: ClientWorldInternal, sustainMs: numbe
 export function updateScreenShakeImpl(this: ClientWorldInternal): void {
   const sh = this._screenShake
   if (!sh.active) {
-    // D2Client.dll 0x6FB3B003 -> 0x6FB3AD30(0): after visual shake ends, continue decaying 0x1C4
-    // by -6/frame until volume reaches 0 and StopSound fires.
-    if (this._screenShakeSoundActive) {
-      updateScreenShakeSound113c.call(this, 0, false)
-    }
+    // D2Client.dll 0x6FB3B003 -> 0x6FB3AD30(0): called unconditionally every inactive/expired frame
+    // to drive the -6/frame decay of 0x1C4 until volume hits 0 (no-op when no shake loop is active).
+    updateScreenShakeSound113c.call(this, 0, false)
     return
   }
   const dt = this._simTimeMs - sh.startMs
@@ -975,11 +988,8 @@ export function updateScreenShakeImpl(this: ClientWorldInternal): void {
   } else {
     this._screenShake = { ...sh, offsetX: 0, offsetY: 0 }
   }
-  const soundAmp =
-    this._screenShakeSoundActive && sh.amplitude > 0 && dt >= 0 && dt < sh.rampUpMs && amp === 0
-      ? 1
-      : amp
-  updateScreenShakeSound113c.call(this, soundAmp)
+  // D2Client.dll 0x6FB3B0A7..0x6FB3B0AE: passes raw amp (ebx, including 0 during ramp-up) to 0x6FB3AD30.
+  updateScreenShakeSound113c.call(this, amp)
 }
 
 export function spawnDenOfEvilLightsInRoomImpl(
@@ -991,15 +1001,21 @@ export function spawnDenOfEvilLightsInRoomImpl(
 ): ClientUnit[] {
   if (roomSubW <= 0 || roomSubH <= 0) return []
   const row287 = QUEST_FX_MISSILES_113C[287]!
+  // D2Client.dll 0x6FB035C8..0x6FB03647: draws dx, dy from gpPlayer's LCG seed ([gpPlayer+0x20/+0x24],
+  // multiplier 0x6AC690C5) twice per attempt; falls back to _questFxSeed when no local player unit exists.
+  const selfPlayer = this.selfId !== 0 ? this.getUnit('player', this.selfId) : undefined
+  const rngSeed = selfPlayer?.seed ?? this._questFxSeed
   const spawned: ClientUnit[] = []
   let attempts = 0
   while (spawned.length < 3 && attempts < 25) {
     attempts += 1
-    const dx = d2Rand(this._questFxSeed, roomSubW)
-    const dy = d2Rand(this._questFxSeed, roomSubH)
+    const dx = d2Rand(rngSeed, roomSubW)
+    const dy = d2Rand(rngSeed, roomSubH)
     const x = roomSubX + dx
     const y = roomSubY + dy
-    if (this.isSubTileBlocked(x, y)) continue
+    // D2Client.dll 0x6FB03654..0x6FB03668 -> D2Common.#10482(room, x, y, 0x05): reject both wall (0x01)
+    // and missile-blocking (0x04) tiles (e.g. pillars/low walls).
+    if (this.checkCollisionMask0x6FD9C9D0(x, y, DEN_OF_EVIL_LIGHT_COLLISION_MASK_113C)) continue
     const missileSeed: D2Seed = {
       lo: d2Rand(this._questFxSeed, 0x7fffffff),
       hi: LIGHT_SEED_HI,
@@ -1053,6 +1069,8 @@ export function spawnDiabloAppearsControllerImpl(this: ClientWorldInternal, x: n
   })
   ctrl.vx = 0
   ctrl.vy = 0
+  // D2Client.dll 0x6FB0343E..0x6FB03445: preload Diablo (MonStats 0xF3 = 243) art via 0x6FB1A0C0(0xF3, 1).
+  this.requestMonsterPreload?.(DIABLO_MONSTER_CLASS_113C)
   return ctrl
 }
 
@@ -1079,6 +1097,16 @@ export function spawnCompellingOrbMistImpl(this: ClientWorldInternal, orb: Clien
       }
     }
   }
+  // D2Client.dll 0x6FB030EB..0x6FB03103: Compelling Orb calls StartSongOverride(ebx=0, 0x124f=4687, 0, 0x15e=350, 0, 0, 0)
+  // ONLY when Durance stairs object 0x182 (`stairs`) is non-null, before spawning missile 0x170 (`orbmist`).
+  if (stairs !== null) {
+    this.pushSoundRequest({
+      stingerSoundId: ORB_MIST_SONG_SOUND,
+      stingerDelayTicks: 0,
+      stingerDurationTicks: ORB_MIST_SONG_DURATION_TICKS,
+      resumeBlock: false,
+    })
+  }
   const target = orbMistTarget({ x, y }, stairs === null ? null : { x: Math.floor(stairs.x), y: Math.floor(stairs.y) })
   const row = ORB_MIST_MISSILE_ROWS.mist
   const mist = this.spawnMissileByKey(row.name, x, y, target.x, target.y, {
@@ -1090,15 +1118,9 @@ export function spawnCompellingOrbMistImpl(this: ClientWorldInternal, orb: Clien
     // UNVERIFIED: the initial unit seed of a client missile (unit+0x20) is not ported; the RAND steps are.
     missileSeed: { lo: d2Rand(this._questFxSeed, 0x7fffffff), hi: LIGHT_SEED_HI },
   })
-  // D2Client.dll 0x6FB030EB..0x6FB03103: Compelling Orb calls StartSongOverride(ebx=0, 0x124f=4687, 0, 0x15e=350, 0, 0, 0)
-  // ONLY when Durance stairs object 0x182 (`stairs`) is non-null.
-  if (stairs !== null) {
-    this.pushSoundRequest({
-      stingerSoundId: 4687,
-      stingerDelayTicks: 0,
-      stingerDurationTicks: 350,
-      resumeBlock: false,
-    })
+  // D2Client.dll 0x6FB03200..0x6FB0320D: D2Common.#10637(mist, stairs.dwUnitId) writes pMissileData+0x28 (TargetX).
+  if (stairs !== null && !mist.aborted && typeof stairs.id === 'number') {
+    mist.cltCountdown = stairs.id
   }
   return mist
 }
@@ -1108,6 +1130,13 @@ export function spawnHoradricStaffAtOrificeImpl(this: ClientWorldInternal, orifi
     throw new Error(`spawnHoradricStaffAtOrifice: unit ${orifice.key} is not objects.txt 152 orifice`)
   }
   const row = HORADRIC_MISSILE_ROWS.staff
+  // D2Client.dll 0x6FB03487..0x6FB0349E: StartSongOverride(ebx=1, 0x1252=4690, 0, 0x2d5=725, 0, 0, 0) before spawning missile 0x152.
+  this.pushSoundRequest({
+    stingerSoundId: HORADRIC_QUEST_MUSIC_SOUND,
+    stingerDelayTicks: 0,
+    stingerDurationTicks: HORADRIC_QUEST_MUSIC_DURATION_TICKS,
+    resumeBlock: true,
+  })
   const x = Math.floor(orifice.x)
   const y = Math.floor(orifice.y)
   const staff = this.spawnMissileByKey(row.name, x, y, x, y, {
@@ -1126,13 +1155,8 @@ export function spawnHoradricStaffAtOrificeImpl(this: ClientWorldInternal, orifi
   if (this.attachServerOverlay(orifice, HORADRIC_ORIFICE_OVERLAY) === undefined) {
     throw new Error('spawnHoradricStaffAtOrifice: Overlay.txt 181 light_jet was not created')
   }
-  // D2Client.dll 0x6FB03487..0x6FB0349E: StartSongOverride(ebx=1, 0x1252=4690, 0, 0x2d5=725, 0, 0, 0).
-  this.pushSoundRequest({
-    stingerSoundId: 4690,
-    stingerDelayTicks: 0,
-    stingerDurationTicks: 725,
-    resumeBlock: true,
-  })
+  // D2Client.dll 0x6FB03531..0x6FB03538: preload Duriel (MonStats 0xD3 = 211) art via 0x6FB1A0C0(0xD3, 1).
+  this.requestMonsterPreload?.(DURIEL_MONSTER_CLASS)
   return staff
 }
 

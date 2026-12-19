@@ -1423,7 +1423,7 @@ async function bakeDs1Variant(
                 const frames: DecodedMemberFrame[] = group.frames.map(f => ({
                   frame: f,
                   offsetX: -16 + f.offsetX,
-                  offsetY: 16 + (f.offsetY - f.height + 1),
+                  offsetY: 16 + (f.flipped ? f.offsetY : f.offsetY - f.height + 1),
                 }))
                 art = { frames }
               }

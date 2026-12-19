@@ -57,6 +57,9 @@ describe('Batch 1 Phase 3 Parity (#565, #566, #573, #575)', () => {
       const player = world.getUnit('player', 1)!
       expect(player).toBeDefined()
 
+      // v1.13c CltSt[2] (D2Client 0x6FB50E70): Throw only starts with a stocked throwing weapon as the active
+      // weapon (0x6FB50A30 + D2Common #10641 != NULL); without one the start fails and the mode drops to 1.
+      ;(world as any)._containers.equipmentBySlot.set(4, { id: 900, code: 'jav', quantity: 20, stats: [] })
       // Cast Throw (skillId 2) -> should set mode 11 (TH), not attack (7) or cast (10)
       world.apply({
         type: 'SkillCast',

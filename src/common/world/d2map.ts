@@ -233,6 +233,14 @@ export interface IsoDraw {
   readonly type?: number | undefined
   /** DT1 tile `style` index (`D2CMP_10081_GetTileStyle`), matched against `pPopsSubIndex` by `0x6fd5a180`. */
   readonly style?: number | undefined
+  /** DT1 tile `sequence` index, used by `DrawFloors` edge-fill to select the Act default floor tile (`D2Common:0x6fd7e0c0`). */
+  readonly sequence?: number | undefined
+  /** 1-based floor layer (`1` or `2`, `D2Client:0x6FAC4253` `(dwFlags >> 14) & 7`). */
+  readonly floorLayer?: number | undefined
+  /** 1-based wall/roof layer (`1..4`, `D2Common:0x6FDB8AB6` / `D2Client:0x6FAC3A63` & `0x6FB2A4A2` `(dwFlags >> 14) & 7`). */
+  readonly wallLayer?: number | undefined
+  /** Raw `D2DrlgTileDataStrc::dwFlags` when supplied by DRLG (`0x408` skipped by `DrawFloorTile` `0x6FAC3CED` / `DrawRoofs` `0x6FAC3B2F`). */
+  readonly tileFlags?: number | undefined
   /** True when this wall draw is a lower ("down") wall (`16..19`, see {@link isLowerWallType}). */
   readonly isLowerWall?: boolean | undefined
   /** Roof elevation height from DT1 tile record, if this is a roof tile. */
@@ -1178,9 +1186,12 @@ export function buildIsoMapScene(
         const orthoX = (cellX - cellY) * ORTHO_CELL_WIDTH
         const orthoY = (cellX + cellY) * ORTHO_CELL_HEIGHT
 
-        for (const floor of cell.floors) {
+        for (let floorIdx = 0; floorIdx < cell.floors.length; floorIdx += 1) {
+          const floor = cell.floors[floorIdx]!
           // A zero `prop1` marks an unused slot, which most wall slots are.
           if (floor.prop1 === 0) continue
+          const floorTileFlags = floor.tileFlags
+          const skipFloorDraw = floor.hidden || (floorTileFlags !== undefined && (floorTileFlags & 0x408) !== 0)
           // A DS1 floor record has no `type` field: the engine reads it as DT1
           // **type 0**. Passing `null` here (before this fix) sent every floor through
           // the type-agnostic fallback, whose pool mixes floors, walls, pillars,
@@ -1191,19 +1202,17 @@ export function buildIsoMapScene(
           const picked = pinned !== undefined
             ? { tile: pinned.tile, animatedTiles: pinned.animatedTiles, viaLoose: false }
             : resolveWithSource(pool, floor.style, floor.sequence, FLOOR_TILE_TYPE, cellX, cellY, seed, cell.dt1Mask)
-          if (!floor.hidden && picked.viaLoose) looseRefs += 1
+          if (!skipFloorDraw && picked.viaLoose) looseRefs += 1
           const found = picked.tile
           if (found === undefined) {
-            if (!floor.hidden) noteMissing('floor', floor.style, floor.sequence, FLOOR_TILE_TYPE, cellX, cellY)
+            if (!skipFloorDraw) noteMissing('floor', floor.style, floor.sequence, FLOOR_TILE_TYPE, cellX, cellY)
             continue
           }
           const tile = libraries[found.library]!.tiles[found.tile]!
-          if (floor.hidden) {
+          if (skipFloorDraw) {
             // 1.13c room collision fill (D2Common 0x6FD9CA90, #1702): MAPTILE_HIDDEN (0x08) only
-            // suppresses rendering; there is no hidden test in the fill, so hidden floors (tomb.dt1 /
-            // maggot/floor.dt1 style=50 chasm borders, Blank.dt1 30/0 = 0x05 and 30/1 = 0x01,
-            // InvisWal.dt1 style=49) stamp their raw DT1 5x5 bytes and their dwFlags mask exactly
-            // like visible tiles, and nothing else.
+            // suppresses rendering; DrawFloorTile (0x6FAC3CED) skips `dwFlags & 0x408` (hidden or
+            // pitch-black) while collision still stamps the raw DT1 5x5 bytes and dwFlags mask.
             const hasDt1Collision = tile.subTileFlags.some(f => f.raw !== 0)
             if (hasDt1Collision) stamp(cellX, cellY, tile)
             stampTileFlags(cellX, cellY, floor.collisionFlags)
@@ -1211,12 +1220,17 @@ export function buildIsoMapScene(
             continue
           }
           const animatedFrames = picked.animatedTiles?.map(t => frameFor(t.library, t.tile))
+          const floorLayer = floorTileFlags !== undefined ? (floorTileFlags >>> 14) & 7 : floorIdx + 1
           rawFloors.push({
             frameIndex: frameFor(found.library, found.tile),
             ...(animatedFrames && animatedFrames.length > 1 ? { animatedFrames } : {}),
             x: orthoX + TILE_ANCHOR_X,
             y: orthoY,
             cellX, cellY, library: found.library, tile: found.tile,
+            style: tile.style,
+            sequence: tile.sequence,
+            floorLayer,
+            ...(floorTileFlags !== undefined ? { tileFlags: floorTileFlags } : {}),
           })
           stamp(cellX, cellY, tile)
           stampTileFlags(cellX, cellY, floor.collisionFlags)
@@ -1281,7 +1295,8 @@ export function buildIsoMapScene(
         stampTileFlags(cellX, cellY, shadow.collisionFlags)
       }
 
-      for (const wall of cell.walls) {
+      for (let wallIdx = 0; wallIdx < cell.walls.length; wallIdx += 1) {
+        const wall = cell.walls[wallIdx]!
         if ((wall.hidden && !wall.revealHidden) || wall.prop1 === 0) continue
         const pinnedWall = resolvePinnedTile(pool, libraries, wall.dt1Library, wall.dt1Tile, wall.style, wall.sequence, wall.type)
         const pickedWall = pinnedWall !== undefined
@@ -1295,6 +1310,10 @@ export function buildIsoMapScene(
         const animatedFrames = pickedWall.animatedTiles?.map(t => frameFor(t.library, t.tile))
         const wallType = tile.type ?? wall.type
         const lowerWall = isLowerWallType(wallType) || isLowerWallType(wall.type)
+        const wallTileFlags = wall.tileFlags
+        // D2Common.dll 0x6FDB8AB6 / 0x6FDB8E46 / 0x6FDB8FCA encodes 1-based wall layer `((raw >> 18) & 3) + 1`
+        // in `dwFlags` bits 14..16 (`0x1c000`). Raw DS1 cells carry no `tileFlags`, so fall back to `wallIdx + 1`.
+        const wallLayer = wallTileFlags !== undefined ? (wallTileFlags >>> 14) & 7 : wallIdx + 1
         const draw: IsoDraw = {
           frameIndex: frameFor(found.library, found.tile),
           ...(animatedFrames && animatedFrames.length > 1 ? { animatedFrames } : {}),
@@ -1305,6 +1324,8 @@ export function buildIsoMapScene(
           cellX, cellY, library: found.library, tile: found.tile,
           type: wallType,
           style: tile.style,
+          wallLayer,
+          ...(wallTileFlags !== undefined ? { tileFlags: wallTileFlags } : {}),
           ...(lowerWall ? { isLowerWall: true } : {}),
         }
         // D2DrlgTileDataStrc::unk0x10, MAPTILE_TREES, MAPTILE_UNK_0x200 (`bRevealHidden`), and
@@ -1367,6 +1388,8 @@ export function buildIsoMapScene(
               cellX, cellY, library: companion.library, tile: companion.tile,
               type: TOP_CORNER_LEFT_TYPE,
               style: leftTile.style,
+              wallLayer,
+              ...(wallTileFlags !== undefined ? { tileFlags: wallTileFlags } : {}),
               ...wallFadeFields,
             })
             cornerPairs += 1
@@ -1383,8 +1406,10 @@ export function buildIsoMapScene(
   // (cellX + cellY) and then row, which keeps a nearer wall in front of the one
   // behind it without any depth buffer.
   rawShadows.sort((a, b) => (a.cellY + a.cellX) - (b.cellY + b.cellX) || a.cellY - b.cellY || a.x - b.x)
-  rawWalls.sort((a, b) => (a.cellY + a.cellX) - (b.cellY + b.cellX) || a.cellY - b.cellY || a.x - b.x)
-  rawRoofs.sort((a, b) => (a.cellY + a.cellX) - (b.cellY + b.cellX) || a.cellY - b.cellY || a.x - b.x)
+  // D2Client.dll 0x6FB2A4A2..0x6FB2A4EA: order stacked walls on the same cell ascending by `(dwFlags >> 14) & 7`.
+  rawWalls.sort((a, b) => (a.cellY + a.cellX) - (b.cellY + b.cellX) || a.cellY - b.cellY || a.x - b.x || (a.wallLayer ?? 1) - (b.wallLayer ?? 1))
+  // D2Client.dll 0x6FAC3A63..0x6FAC3C5F (`DrawRoofs`): outer 4-pass wall-layer loop (`ebx = 1..4`) before cell order.
+  rawRoofs.sort((a, b) => (a.wallLayer ?? 1) - (b.wallLayer ?? 1) || (a.cellY + a.cellX) - (b.cellY + b.cellX) || a.cellY - b.cellY || a.x - b.x)
 
   // Shift everything positive: `(cellX - cellY)` is negative on half the map.
   let minX = 0

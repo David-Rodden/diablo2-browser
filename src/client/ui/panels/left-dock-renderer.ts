@@ -7,7 +7,7 @@ import { BAKED_UI_MANIFEST } from '../../../common/items/baked-ui-meta.ts'
 import { buildQuestLogPage, trueTombSymbolFrame113c, hitTestQuestActTab113c, QUEST_STATE_BOX_GRAYED_MASK, INVPS_FRAME_W, INVPS_FRAME_H, INVPS_DRAW_REL_X, INVPS_DRAW_REL_BOTTOM_Y } from '../../world/quest-log-state.ts'
 import { D2_COLOR_INDEX_TO_NAME, MSG_LOG_MAX_VISIBLE_LINES, resolveChatTblIndex, wrapChatText113c, type WrappedChatLine113c } from '../../../common/chat/chat-113c.ts'
 import { drawStoneBoxFrame } from './npc-dialog-menu.ts'
-import { type LeftDockPanelKind, type WorldPanelType, BARKSCROLL_RUNE_POS, BARKSCROLL_GLOW_POS, BARKSCROLL_STEP_THRESHOLDS, STONE_BOX_BG_FILL, BUTTON_HOVER_BOX_PAD_X, BUTTON_HOVER_BOX_MIN_W, BUTTON_HOVER_BOX_H, BUTTON_HOVER_TEXT_OFFSET_Y, VENDOR_BUTTON_HOVER_ANCHOR_Y, VENDOR_STATUS_TEXT_POS, ACT_TAB_LAYOUT, CLASSIC_QUEST_TAB_LAYOUT, CLASSIC_WAYPOINT_TAB_LAYOUT, QUEST_SOCKET_DC6_FRAME, questIconTopLeft113c, questSocketTopLeft113c, hitTestQuestSlot113c, getStashGridOrigin113c, getStashGoldBtnHit113c, STASH_DEPOSIT_ALL_BTN, CUBE_PANEL_ORIGIN, CUBE_GRID_ORIGIN, CUBE_TRANSMUTE_BTN_BOUNDS, CUBE_CLOSE_BTN_BOUNDS, VENDOR_GRID_ORIGIN, VENDOR_BUTTON_TABLE_X, VENDOR_BUTTON_DRAW_Y, VENDOR_BUTTON_HIT_Y_MIN, VENDOR_BUTTON_HIT_Y_MAX, VENDOR_BUTTON_HIT_W, VENDOR_BUTTON_SPECS, resolveVendorButtonLayout, VENDOR_TABS, type UseItemPanelKind, isUseItemPanel, USE_ITEM_LAYOUT, USE_ITEM_INSTRUCTION_TBL, USE_ITEM_BUTTON_TBL, hitTestUseItemButton, hitTestUseItemSlot, wrapUseItemText } from './panel-layout-constants.ts'
+import { type LeftDockPanelKind, type WorldPanelType, BARKSCROLL_RUNE_POS, BARKSCROLL_GLOW_POS, BARKSCROLL_STEP_THRESHOLDS, STONE_BOX_BG_FILL, BUTTON_HOVER_BOX_PAD_X, BUTTON_HOVER_BOX_MIN_W, BUTTON_HOVER_BOX_H, BUTTON_HOVER_TEXT_OFFSET_Y, VENDOR_BUTTON_HOVER_ANCHOR_Y, VENDOR_STATUS_TEXT_POS, ACT_TAB_LAYOUT, CLASSIC_QUEST_TAB_LAYOUT, CLASSIC_WAYPOINT_TAB_LAYOUT, WAYPOINT_TAB_SWITCH_SOUND_ID_113C, WAYPOINT_BUTTON_CLICK_SOUND_ID_113C, WAYPOINT_CLOSE_BTN_BOUNDS_113C, hitTestWaypointActTab113c, isInsideWaypointRowHit113c, QUEST_SOCKET_DC6_FRAME, questIconTopLeft113c, questSocketTopLeft113c, hitTestQuestSlot113c, getStashGridOrigin113c, getStashGoldBtnHit113c, STASH_DEPOSIT_ALL_BTN, CUBE_PANEL_ORIGIN, CUBE_GRID_ORIGIN, CUBE_TRANSMUTE_BTN_BOUNDS, CUBE_CLOSE_BTN_BOUNDS, VENDOR_GRID_ORIGIN, VENDOR_BUTTON_TABLE_X, VENDOR_BUTTON_DRAW_Y, VENDOR_BUTTON_HIT_Y_MIN, VENDOR_BUTTON_HIT_Y_MAX, VENDOR_BUTTON_HIT_W, VENDOR_BUTTON_SPECS, resolveVendorButtonLayout, VENDOR_TABS, type UseItemPanelKind, isUseItemPanel, USE_ITEM_LAYOUT, USE_ITEM_INSTRUCTION_TBL, USE_ITEM_BUTTON_TBL, hitTestUseItemButton, hitTestUseItemSlot, wrapUseItemText } from './panel-layout-constants.ts'
 import { questFlagWordIndex, getActQuests, resolveWaypointName, getActWaypoints, WAYPOINT_ROW_OFFSETS_Y, getWaypointRowOffsetY, getWaypointTextOffsetY } from './quest-waypoint-data.ts'
 
 /** D2Client.dll 0x6fb4c32c `mov ebx, 1` -> 0x6fb4c341 PlaySound: store button mousedown sound (Sounds.txt 1 `cursor_pass`). */
@@ -78,12 +78,7 @@ export function handleMouseMoveImpl(this: WorldPanelsHud, logicalX: number, logi
   ) {
     this.hoveredStashButton = 'close'
   }
-  if (
-    logicalX >= ox + 271 &&
-    logicalX <= ox + 304 &&
-    logicalY >= oy + 386 &&
-    logicalY <= oy + 418
-  ) {
+  if (isInsideRelRect(logicalX - ox, logicalY - oy, WAYPOINT_CLOSE_BTN_BOUNDS_113C)) {
     this.hoveredWaypointClose = true
   }
   if (
@@ -104,15 +99,13 @@ export function handleMouseMoveImpl(this: WorldPanelsHud, logicalX: number, logi
   if (this.hoveredQuestButton === null && this.pressedQuestButton !== null) {
     // D2Client.dll 0x6FACEDB0 keeps pressedQuestButton latched until mouse-up.
   }
-  if (logicalX >= ox + 17 && logicalX <= ox + 298) {
-    const wps = getActWaypoints(this.selectedActTab)
-    for (let i = 0; i < wps.length; i++) {
-      const rowY = getWaypointRowOffsetY(i)
-      const wy = oy + rowY
-      if (logicalY >= wy && logicalY <= wy + 31) {
-        this.hoveredWaypointIdx = i
-        break
-      }
+  const wpRelX = logicalX - ox
+  const wpRelY = logicalY - oy
+  const wps = getActWaypoints(this.selectedActTab)
+  for (let i = 0; i < wps.length; i++) {
+    if (isInsideWaypointRowHit113c(wpRelX, wpRelY, getWaypointRowOffsetY(i))) {
+      this.hoveredWaypointIdx = i
+      break
     }
   }
 
@@ -520,6 +513,7 @@ export function handleLeftDockClickImpl(
   if (
     kind !== 'vendor' &&
     kind !== 'quest' &&
+    kind !== 'waypoint' &&
     logicalY >= oy + 380 &&
     logicalY <= oy + 426 &&
     isCloseBtnX
@@ -619,57 +613,57 @@ export function handleLeftDockClickImpl(
     }
   }
 
-  // Act Tabs for Waypoint panel (`D2Client.dll 0x6FB5A290..0x6FB5A30E` & `0x6FB5B0EF..0x6FB5B135`):
-  // Expansion: 5 tabs (`[5, 67, 129, 191, 253]`, hit stride 64px); Classic: 4 tabs (`[3, 81, 159, 237]`, hit stride 80px).
-  // Only acts reached in this difficulty respond — hidden tabs are not clickable.
-  if (
-    kind === 'waypoint' &&
-    logicalY >= oy + ACT_TAB_LAYOUT.topYOffset &&
-    logicalY < oy + WAYPOINT_ROW_OFFSETS_Y[0]!
-  ) {
-    const visibleCount = this.visibleActTabCount()
-    if (!this.gameExpansion) {
-      const relX = logicalX - ox
-      if (relX >= 0 && relX <= 0x140) {
-        const hitIdx = relX < 0x50 ? 0 : relX < 0xa0 ? 1 : relX < 0xf0 ? 2 : 3
-        if (hitIdx < visibleCount) {
-          this.selectedActTab = hitIdx + 1
-          return true
-        }
-      }
-    } else {
-      for (let i = 0; i < visibleCount; i++) {
-        const tx = ox + ACT_TAB_LAYOUT.startXOffset + i * ACT_TAB_LAYOUT.strideX
-        const maxX = i === visibleCount - 1 ? tx + ACT_TAB_LAYOUT.frameWidth : tx + ACT_TAB_LAYOUT.strideX
-        if (logicalX >= tx && logicalX < maxX) {
-          this.selectedActTab = i + 1
-          return true
-        }
-      }
-    }
-  }
-
+  // Waypoint panel (`D2Client.dll 0x6FB5A4E0..0x6FB5A60B`, `0x6FB5A290`, `0x6FB5A240`, `0x6FB5A310`):
   if (kind === 'waypoint') {
+    const relX = logicalX - ox
+    const relY = logicalY - oy
+    const playSound = callbacks.onPlayUiSound ?? this.onPlayUiSound
+
+    // 1. Act tabs (`0x6FB5A290`: `0 <= relY <= 30`, `0 <= relX <= 320`, 5x64px Exp / 4x80px Classic).
+    // Plays `Sounds.txt` #6 (`cursor_switch`, `0x6FB5A54D`) only when switching to a different tab.
+    const hitTab = hitTestWaypointActTab113c(relX, relY, this.gameExpansion)
+    if (hitTab !== -1) {
+      const visibleCount = this.visibleActTabCount()
+      if (hitTab < visibleCount) {
+        if (hitTab + 1 !== this.selectedActTab) {
+          playSound?.(WAYPOINT_TAB_SWITCH_SOUND_ID_113C)
+        }
+        this.selectedActTab = hitTab + 1
+      }
+      return true
+    }
+
+    // 2. Close button (`0x6FB5A579..0x6FB5A5A1`: inclusive `[273, 308] x [387, 420]`, sound #4 `0x6FB5A5C3`).
+    if (isInsideRelRect(relX, relY, WAYPOINT_CLOSE_BTN_BOUNDS_113C)) {
+      playSound?.(WAYPOINT_BUTTON_CLICK_SOUND_ID_113C)
+      return this.latchCloseButton(
+        'waypoint',
+        'dock',
+        (x, y) => isInsideRelRect(x - ox, y - oy, WAYPOINT_CLOSE_BTN_BOUNDS_113C),
+        () => {
+          this.vendorTradeState = 'idle'
+          this.pressedMomentarySlot = null
+          this.pressedCubeButton = null
+          callbacks.onClose()
+        },
+      )
+    }
+
+    // 3. Waypoint rows (`0x6FB5A240`: strict `(17, 297) x (rowY, rowY + 30)`, sound #4 `0x6FB5A5C3` on unlocked non-current row).
     const list = getActWaypoints(this.selectedActTab)
     for (let i = 0; i < list.length; i++) {
       const rowY = getWaypointRowOffsetY(i)
-      const wy = oy + rowY
-      if (logicalX >= ox + 17 && logicalX <= ox + 298 && logicalY >= wy && logicalY <= wy + 32) {
+      if (isInsideWaypointRowHit113c(relX, relY, rowY)) {
         const wp = list[i]!
         if (!this.isWaypointUnlocked(wp)) return true
         if (this.isCurrentWaypoint(wp)) return true
-        // 1.13c semantics (issue #933): mouse-down only latches the depressed icon;
-        // the teleport fires on mouse-up landing back on the same row.
+        playSound?.(WAYPOINT_BUTTON_CLICK_SOUND_ID_113C)
         this.pressedWaypointIdx = i
         const act = wp.act
         const slug = wp.slug
         const levelId = wp.levelId
         this.pendingWaypointRelease = {
-          contains: (x, y) => {
-            if (x < ox + 17 || x > ox + 298) return false
-            const rowY2 = getWaypointRowOffsetY(i)
-            return y >= oy + rowY2 && y <= oy + rowY2 + 32
-          },
+          contains: (x, y) => isInsideWaypointRowHit113c(x - ox, y - oy, getWaypointRowOffsetY(i)),
           fire: () => {
             callbacks.onWaypointTeleport(act, slug, levelId)
             callbacks.onClose()
@@ -2411,7 +2405,7 @@ export function renderActiveLeftPanelImpl(
       y: number,
       colorCode: D2ColorCode = 'gold',
       align: 'left' | 'center' | 'right' = 'left',
-      fontName: 'font16' | 'fontingamechat' = 'fontingamechat',
+      fontName: D2FontName = this.messageLogDefaultFont,
     ) => {
       if (font && typeof font.drawText === 'function') {
         font.drawText(ctx, text, x, y, {
@@ -2425,24 +2419,50 @@ export function renderActiveLeftPanelImpl(
       }
     }
 
+    const resolveEntryFont113c = (entryFont: number | D2FontName | undefined): D2FontName => {
+      if (entryFont === undefined || entryFont === 0x0e) return this.messageLogDefaultFont
+      if (typeof entryFont === 'string') return entryFont
+      switch (entryFont) {
+        case 0: return 'font8'
+        case 1: return 'font16'
+        case 2: return 'font30'
+        case 3: return 'font42'
+        case 6: return 'font6'
+        case 8: return 'fontformal12'
+        case 9: return 'fontformal10'
+        case 10: return 'fontformal11'
+        case 11: return 'fontexocet10'
+        case 12: return 'fontexocet8'
+        case 13: return 'fontingamechat'
+        default: return this.messageLogDefaultFont
+      }
+    }
+
     // D2Client.dll 0x6FB2C7DF..0x6FB2C82C: Outer D2Dialog Title (0x0FC3) & Close (0x1030) inherit font16 (font 1),
-    // while inner D2TextSlid entries explicitly push font 0x0D (fontingamechat, 0x6FB2C860).
+    // while inner D2TextSlid entries default to font 0x0D (`fontingamechat`, `0x6FB2C860`).
     const centerX = frameX + Math.floor(frameW / 2)
     drawMsgText(header, centerX, frameY + 21, 'gold', 'center', 'font16')
 
     const maxWrapW = Math.max(160, boxW - 50)
-    const measureFn = (s: string) =>
-      font && typeof font.measureText === 'function' ? font.measureText(s, 'fontingamechat') : s.length * 8
-    const allLines: WrappedChatLine113c[] = []
-    for (const entry of this.messageLogEntries) {
+    const defaultFontName = this.messageLogDefaultFont
+    const allLines: Array<{ readonly line: WrappedChatLine113c; readonly entryIdx: number; readonly fontName: D2FontName }> = []
+    const entryCount = Math.min(this.messageLogEntries.length, 0x80)
+    for (let entryIdx = 0; entryIdx < entryCount; entryIdx += 1) {
+      const entry = this.messageLogEntries[entryIdx]!
+      const fontName = resolveEntryFont113c(entry.font)
+      const measureFn = (s: string) =>
+        font && typeof font.measureText === 'function' ? font.measureText(s, fontName) : s.length * 8
       const wrapped = wrapChatText113c(entry.text, measureFn, maxWrapW, entry.color ?? 0)
       for (const wLine of wrapped) {
-        allLines.push(wLine)
+        allLines.push({ line: wLine, entryIdx, fontName })
       }
     }
 
-    // D2Client.dll 0x6fb17b4c (`D2TextSlid_RecalcThumb`): `visibleLines = (boxH - 32) / 16`
-    const maxVisible = Math.max(1, Math.floor((boxH - 32) / 16))
+    // D2Client.dll 0x6FB17E59 (`[0x180766] = 14`), `0x6FB17E31` (`[0x18076A] = 2`), `0x6FB18187..0x6FB1819B`:
+    // `y = boxY + 25 + lineIdx * 14 + entryIdx * entrySpacing` (equals `i * 16` for single-line entries).
+    const lineStep = 14
+    const entrySpacing = this.messageLogEntrySpacing
+    const maxVisible = Math.max(1, Math.floor((boxH - 32) / Math.max(1, lineStep + entrySpacing)))
     const maxOffset = Math.max(0, allLines.length - maxVisible)
     const clampedOffset = Math.max(0, Math.min(maxOffset, this.messageLogScrollOffset))
     const startIdx = Math.max(0, allLines.length - maxVisible - clampedOffset)
@@ -2450,27 +2470,42 @@ export function renderActiveLeftPanelImpl(
 
     const textX = boxX + 32
     const firstLineBaselineY = boxY + 25
+    let entryTransitions = 0
+    let prevEntryIdx = visibleSlice.length > 0 ? visibleSlice[0]!.entryIdx : -1
     for (let i = 0; i < visibleSlice.length; i++) {
-      const line = visibleSlice[i]!
-      const colorName = (D2_COLOR_INDEX_TO_NAME[line.color] ?? 'white') as D2ColorCode
-      drawMsgText(line.text, textX, firstLineBaselineY + i * 16, colorName, 'left')
+      const item = visibleSlice[i]!
+      if (i > 0 && item.entryIdx !== prevEntryIdx) {
+        entryTransitions += 1
+        prevEntryIdx = item.entryIdx
+      }
+      // D2Client.dll 0x6FB1814C..0x6FB18161: selected entry highlights blue (`color = 3`) when selectable.
+      const isSelected = this.messageLogSelectable && this.messageLogSelectedIndex === item.entryIdx
+      const colorName: D2ColorCode = isSelected
+        ? 'blue'
+        : ((D2_COLOR_INDEX_TO_NAME[item.line.color] ?? 'white') as D2ColorCode)
+      const baselineY = firstLineBaselineY + i * lineStep + entryTransitions * entrySpacing
+      drawMsgText(item.line.text, textX, baselineY, colorName, 'left', item.fontName || defaultFontName)
     }
 
-    // D2Client.dll 0x6fb18012..0x6fb18181 (`D2TextSlid_Draw` scrollbar using `textslid.dc6`):
+    // D2Client.dll 0x6FB18047..0x6FB180F8 (`D2TextSlid_Draw` scrollbar using `textslid.dc6`):
+    // Up arrow: `9` normal / `11` (`9 + 2`) pressed; Down arrow: `8` normal / `10` (`8 + 2`) pressed.
     const sliderX = boxX + boxW - 18
     const sliderTopY = boxY + 3
     const trackSegments = Math.max(1, Math.floor((boxH - 16) / 12) - 1)
+    const downArrowY = sliderTopY + 12 + trackSegments * 12
+    const upArrowFrame = this.messageLogPressedArrow === 'up' ? 11 : 9
+    const downArrowFrame = this.messageLogPressedArrow === 'down' ? 10 : 8
     if (textSlidImg) {
       const fw = 12
       const fh = 13
       const drawSliderFrame = (frameIdx: number, dx: number, dy: number) => {
         ctx.drawImage(textSlidImg, frameIdx * fw, 0, fw, fh, dx, dy, fw, fh)
       }
-      drawSliderFrame(9, sliderX, sliderTopY)
+      drawSliderFrame(upArrowFrame, sliderX, sliderTopY)
       for (let i = 0; i < trackSegments; i++) {
         drawSliderFrame(13, sliderX, sliderTopY + 12 + i * 12)
       }
-      drawSliderFrame(8, sliderX, sliderTopY + 12 + trackSegments * 12)
+      drawSliderFrame(downArrowFrame, sliderX, downArrowY)
       if (allLines.length > maxVisible) {
         const thumbMaxYOffset = Math.max(0, (trackSegments - 3) * 12)
         const thumbRatio = maxOffset > 0 ? startIdx / maxOffset : 1
@@ -2478,6 +2513,22 @@ export function renderActiveLeftPanelImpl(
         drawSliderFrame(16, sliderX - 1, thumbY)
         drawSliderFrame(14, sliderX - 1, thumbY + 12)
         drawSliderFrame(15, sliderX - 1, thumbY + 24)
+      }
+    }
+
+    // D2Client.dll 0x6FB1832B..0x6FB18423: held-arrow auto-repeat while cursor stays inside arrow rect;
+    // increments `[ebx+0x18076e]` and repeats when `counter !== 0 && counter % 10 !== 0`.
+    if (this.messageLogPressedArrow !== null && this.lastMouse !== null) {
+      const mx = this.lastMouse.x
+      const my = this.lastMouse.y
+      const inArrowX = mx > sliderX && mx < sliderX + 16
+      const inUp = this.messageLogPressedArrow === 'up' && inArrowX && my > sliderTopY && my < sliderTopY + 12
+      const inDown = this.messageLogPressedArrow === 'down' && inArrowX && my > downArrowY && my < downArrowY + 12
+      if (inUp || inDown) {
+        this.messageLogRepeatCounter = (this.messageLogRepeatCounter + 1) >>> 0
+        if (this.messageLogRepeatCounter !== 0 && this.messageLogRepeatCounter % 10 !== 0) {
+          this.scrollMessageLog(inUp ? 1 : -1)
+        }
       }
     }
 

@@ -69,6 +69,10 @@ import { MONSTATS_113C_ROWS } from '../../common/units/monstats-113c-data.ts'
 import { isTownNpcHcIdx } from '../../common/units/npc-table.ts'
 import { decodeDt1TileFootstepMaterial0x6FAD1E80 } from '../audio/footstep-113c.ts'
 import {
+  COLLIDE_NO_PATH,
+  COLLIDE_PET,
+  COLLISION_ResetMaskWithPattern,
+  COLLISION_SetMaskWithPattern,
   MONMODE_DEAD,
   MONMODE_DEATH,
   MONMODE_KNOCKBACK,
@@ -94,6 +98,7 @@ import {
   type QueuedUnitPacket113c,
 } from './client-unit.ts'
 import { resolveMonsterPaletteIndex113c } from '../../common/units/monster-colormap-113c.ts'
+import { resolveEffectiveUnitGfx113c } from '../../common/units/unit-transform-mode-113c.ts'
 import { resolveStateLightColor113c } from '../view/unit-drawables.ts'
 import { ClientInventoryManager, type ClientItemContainers } from './inventory.ts'
 import { MutableSelfPlayerState, type SelfPlayerState } from './self.ts'
@@ -121,6 +126,7 @@ import {
   getMonsterOneShotDefaultFrames,
   getPortalLevelBit113c,
   isMonsterOneShotMode,
+  sortRosterMap0x6FB4DA70,
   type ChatLogEntry,
   type ClientWorldInternal,
   type MercHireEntry,
@@ -904,7 +910,10 @@ export class ClientWorld {
   constructor() {
     this.npcMotion = new NpcMotion({
       resolveTargetUnit: (unitType, unitId) => this.resolvePathUnitForNpcMotion(unitType, unitId),
-      isSubTileBlocked: (subX, subY) => this.isSubTileBlocked(subX, subY),
+      // SyntheticRoomStore uses this callback exclusively to bake base terrain bit 0x0001 (COLLIDE_BLOCK_PLAYER);
+      // restrict dynamic bit checks to 0x0001 so monster/player pattern reservations (0x0100/0x0080, already written
+      // directly into room.grid by COLLISION_SetMaskWithPattern) are never promoted into solid 0x0001 walls.
+      isSubTileBlocked: (subX, subY) => this.isSubTileBlocked(subX, subY, 0x0001),
       getCollisionRevision: () => this.collisionRevision,
       getAnimMetrics: (classId, mode, unitId) => {
         let unit = unitId !== undefined ? this._monsters.get(unitId) : undefined
@@ -1044,7 +1053,7 @@ export class ClientWorld {
     this._collisionRevision++
   }
 
-  private resolvePathUnitForNpcMotion(unitType: number, unitId: number): PathUnit | null {
+  resolvePathUnitForNpcMotion(unitType: number, unitId: number): PathUnit | null {
     if (unitType === 1) {
       return this.npcMotion.getUnit(unitId) ?? null
     }
@@ -1575,6 +1584,50 @@ export class ClientWorld {
     if (!selfRoster) return
     selfRoster.partyId = 0xffff
     selfRoster.partyState = 1
+    this.sortRoster0x6FB4DA70()
+  }
+
+  /**
+   * `D2Client.dll 0x6FB4D630`: look up roster entry by player unitId OR linked corpse GUID (`roster+0x38`).
+   * Rejects only `0xFFFFFFFF` (`0` is a valid unitId).
+   */
+  findRosterEntry(unitId: number): PartyMemberState | undefined {
+    const id = unitId >>> 0
+    if (id === 0xffffffff) return undefined
+    const direct = this._party.get(id)
+    if (direct) return direct
+    const ownerId = this._corpses.get(id)
+    return ownerId !== undefined ? this._party.get(ownerId) : undefined
+  }
+
+  /**
+   * `D2Client.dll 0x6FB4D850` (`Roster_GetPlayerDisplayName`): resolves `roster+0x66` (`displayName`,
+   * i.e. `"%s {%s}"` when clan tag is non-empty, else `charName`) via `0x6FB4D630` (including corpse GUIDs),
+   * falling back to `D2Common.#10920` (`playerUnit.name`) when absent from the roster.
+   */
+  getPlayerDisplayName(unitId: number): string | undefined {
+    const entry = this.findRosterEntry(unitId)
+    if (entry) {
+      return entry.displayName ?? entry.charName
+    }
+    const unit = this.getUnit('player', unitId >>> 0)
+    if (unit?.name && unit.name.length > 0) {
+      return unit.name
+    }
+    return undefined
+  }
+
+  /**
+   * `D2Client.dll 0x6FB4DA70` (`Roster_SortList`): rebuilds `this._party` Map order
+   * (self first, local party first, other parties by ascending `u16` `partyId`, `0xFFFF` last;
+   * within each bucket signed `killCount` desc when `(arenaFlags & 0x02) !== 0`, else bytewise `charName` asc)
+   * and increments `_rosterSortSeq`.
+   */
+  sortRoster0x6FB4DA70(): void {
+    const hasSelf = this.selfId !== 0 || this._controlledUnit !== null
+    const effectiveSelfId = hasSelf ? this.selfId >>> 0 : 0xffffffff
+    const localPartyId = hasSelf ? ((this.findRosterEntry(effectiveSelfId)?.partyId ?? 0xffff) & 0xffff) : 0xffff
+    sortRosterMap0x6FB4DA70(this._party, effectiveSelfId, localPartyId, this.arenaFlags)
     this._rosterSortSeq++
   }
 
@@ -2079,27 +2132,12 @@ export class ClientWorld {
     const isSelf = unitId === this.selfId || this.selfId === 0
     const classId =
       unit && unit.classId >= 0 && unit.classId <= 6 ? unit.classId : (this._self.charClass ?? 1)
-    const hasWolf = Boolean(unit?.states.has(139)) || (isSelf && this._self.states.has(139))
-    const hasBear =
-      !hasWolf && (Boolean(unit?.states.has(140)) || (isSelf && this._self.states.has(140)))
-    const hasVamp =
-      !hasWolf &&
-      !hasBear &&
-      (Boolean(unit?.states.has(176)) || (isSelf && this._self.states.has(176)))
-    const hasDelirium =
-      !hasWolf &&
-      !hasBear &&
-      !hasVamp &&
-      (Boolean(unit?.states.has(177)) || (isSelf && this._self.states.has(177)))
-    const morphMonsterClassId = hasWolf
-      ? 430
-      : hasBear
-        ? 431
-        : hasVamp
-          ? 135
-          : hasDelirium
-            ? 212
-            : undefined
+    const eff = resolveEffectiveUnitGfx113c({
+      unitType: 'player',
+      classId,
+      hasState: (st) => Boolean(unit?.states.has(st)) || (isSelf && this._self.states.has(st)),
+    })
+    const morphMonsterClassId = eff.transformed && eff.unitType === 'monster' ? eff.classId : undefined
     const hasShrineSkill =
       !excludingShrineSkill &&
       (Boolean(unit?.states.has(134)) || (isSelf && this._self.states.has(134)))
@@ -2556,6 +2594,140 @@ export class ClientWorld {
     return this._dynamicSubTileCollisionBits.get(`${Math.floor(subX)},${Math.floor(subY)}`) ?? 0
   }
 
+  /**
+   * Stamps a collision bitmask using `D2Common.#10565` (`COLLISION_SetMaskWithPattern`, `0x6FD9BE90`)
+   * on the containing `PathRoom` and mirrors the same footprint into `_dynamicSubTileCollisionBits`.
+   * When revealed rooms are active and `(fromX, fromY)` is supplied, checks `0x6FAB1400` and returns `false` on `NULL`.
+   */
+  setSubTileCollisionPattern113c(
+    subX: number,
+    subY: number,
+    pattern: number,
+    mask: number,
+    fromX?: number,
+    fromY?: number,
+  ): boolean {
+    return this.applySubTileCollisionPattern113c(subX, subY, pattern, mask, true, fromX, fromY)
+  }
+
+  /**
+   * Clears a collision bitmask using `D2Common.#11073` (`COLLISION_ResetMaskWithPattern`, `0x6FD9BCF0`)
+   * on the containing `PathRoom` and mirrors the same footprint into `_dynamicSubTileCollisionBits`.
+   * When revealed rooms are active and `(fromX, fromY)` is supplied, checks `0x6FAB1400` and returns `false` on `NULL`.
+   */
+  clearSubTileCollisionPattern113c(
+    subX: number,
+    subY: number,
+    pattern: number,
+    mask: number,
+    fromX?: number,
+    fromY?: number,
+  ): boolean {
+    return this.applySubTileCollisionPattern113c(subX, subY, pattern, mask, false, fromX, fromY)
+  }
+
+  private applySubTileCollisionPattern113c(
+    subX: number,
+    subY: number,
+    pattern: number,
+    mask: number,
+    set: boolean,
+    fromX?: number,
+    fromY?: number,
+  ): boolean {
+    const ix = Math.floor(subX)
+    const iy = Math.floor(subY)
+    if (this._revealedRooms.size > 0 && fromX !== undefined && fromY !== undefined) {
+      const rooms = this.resolveNearRoom0x6FAB1400(fromX, fromY, ix, iy)
+      if (rooms.fromArea <= 0 || rooms.targetArea <= 0) return false
+    }
+    const bits = mask & 0xffff
+    if (bits !== 0 && pattern >= 1 && pattern <= 5) {
+      const write = (cx: number, cy: number, m: number): void => {
+        if (set) {
+          this.setSubTileCollisionBits(cx, cy, m)
+        } else {
+          this.clearSubTileCollisionBits(cx, cy, m)
+        }
+      }
+      const writePlus = (m: number): void => {
+        write(ix, iy, m)
+        write(ix - 1, iy, m)
+        write(ix + 1, iy, m)
+        write(ix, iy - 1, m)
+        write(ix, iy + 1, m)
+      }
+      const writeBox = (m: number): void => {
+        for (let dy = -1; dy <= 1; dy += 1) {
+          for (let dx = -1; dx <= 1; dx += 1) {
+            write(ix + dx, iy + dy, m)
+          }
+        }
+      }
+      switch (pattern) {
+        case 1:
+          writePlus(bits)
+          write(ix, iy, COLLIDE_NO_PATH)
+          break
+        case 2:
+          writeBox(bits)
+          writePlus(COLLIDE_NO_PATH)
+          break
+        case 3:
+          writePlus(bits)
+          write(ix, iy, COLLIDE_PET)
+          break
+        case 4:
+          writeBox(bits)
+          writePlus(COLLIDE_PET)
+          break
+        case 5:
+          writePlus(bits)
+          break
+      }
+    }
+    const room = this.npcMotion.findOrCreateRoomAt(ix, iy, null)
+    if (room) {
+      if (set) {
+        COLLISION_SetMaskWithPattern(room, ix, iy, pattern, bits)
+      } else {
+        COLLISION_ResetMaskWithPattern(room, ix, iy, pattern, bits)
+      }
+    }
+    return true
+  }
+
+  /**
+   * Tests whether sub-tile `(subX, subY)` carries any collision bit in `mask` across dynamic overrides,
+   * the `NpcMotion` `PathRoom` grid, explicit blocked cells, and `_collisionChecker` (when `mask & 0x0101`).
+   */
+  isSubTileBlockedByMask113c(
+    subX: number,
+    subY: number,
+    mask: number,
+    fromX?: number,
+    fromY?: number,
+  ): boolean {
+    const ix = Math.floor(subX)
+    const iy = Math.floor(subY)
+    if (this._revealedRooms.size > 0 && fromX !== undefined && fromY !== undefined) {
+      const rooms = this.resolveNearRoom0x6FAB1400(fromX, fromY, ix, iy)
+      if (rooms.fromArea <= 0 || rooms.targetArea <= 0) return true
+    }
+    const key = `${ix},${iy}`
+    const dynBits = this._dynamicSubTileCollisionBits.get(key) ?? 0
+    if ((dynBits & mask) !== 0) return true
+    if (this._blockedSubTiles.size > 0 && this._blockedSubTiles.has(key)) return true
+    if (this._unblockedSubTiles.size === 0 || !this._unblockedSubTiles.has(key)) {
+      if (this._collisionChecker && (mask & 0x0101) !== 0 && this._collisionChecker(ix, iy)) {
+        return true
+      }
+    }
+    const room = this.npcMotion.findOrCreateRoomAt(ix, iy, null)
+    if (room && ((room.grid?.get(ix, iy) ?? 0) & mask) !== 0) return true
+    return false
+  }
+
   hasExplicitBlockedSubTiles(): boolean {
     return this._blockedSubTiles.size > 0 || this._dynamicSubTileCollisionBits.size > 0
   }
@@ -2678,14 +2850,14 @@ export class ClientWorld {
   /**
    * Returns `true` when sub-tile `(subX, subY)` is blocked by a map wall/obstacle/closed door for walking.
    */
-  isSubTileBlocked(subX: number, subY: number): boolean {
+  isSubTileBlocked(subX: number, subY: number, dynamicMask = 0x0101): boolean {
     const ix = Math.floor(subX)
     const iy = Math.floor(subY)
     const key = `${ix},${iy}`
     if (this._blockedSubTiles.size > 0 && this._blockedSubTiles.has(key)) return true
-    if (this._dynamicSubTileCollisionBits.size > 0) {
+    if (this._dynamicSubTileCollisionBits.size > 0 && dynamicMask !== 0) {
       const dynBits = this._dynamicSubTileCollisionBits.get(key) ?? 0
-      if ((dynBits & 0x0101) !== 0) return true
+      if ((dynBits & dynamicMask) !== 0) return true
     }
     if (this._unblockedSubTiles.size > 0 && this._unblockedSubTiles.has(key)) return false
     if (this._collisionChecker) {
@@ -2750,6 +2922,43 @@ export class ClientWorld {
     }
     if (this._collisionChecker) {
       return this._collisionChecker(ix, iy)
+    }
+    return false
+  }
+
+  /**
+   * `D2Common.#10482` (`0x6FD9C9D0`, `COLLISION_CheckMask`): tests whether sub-tile `(subX, subY)` carries
+   * any bit in `maskBits` across dynamic collision overrides, missile/walk blocked sets, and the registered
+   * raw collision mask checker (e.g. `0x05 = COLLIDE_WALL | COLLIDE_MISSILE_BARRIER` in `0x6FB03550`).
+   * Unlike `isSubTileBlocked`, this rejects missile-only `0x04` tiles without over-blocking on unrelated bits
+   * (such as `0x0008` or `0x0800`) when a raw mask checker is installed.
+   */
+  checkCollisionMask0x6FD9C9D0(subX: number, subY: number, maskBits: number): boolean {
+    if (maskBits === 0) return false
+    const ix = Math.floor(subX)
+    const iy = Math.floor(subY)
+    const key = `${ix},${iy}`
+    if (this._dynamicSubTileCollisionBits.size > 0) {
+      const dynBits = this._dynamicSubTileCollisionBits.get(key) ?? 0
+      if ((dynBits & maskBits) !== 0) return true
+    }
+    if ((maskBits & 0x04) !== 0 && this._missileBlockedSubTiles.size > 0 && this._missileBlockedSubTiles.has(key)) {
+      return true
+    }
+    if ((maskBits & 0x01) !== 0 && this._blockedSubTiles.size > 0 && this._blockedSubTiles.has(key)) {
+      return true
+    }
+    if (this._unblockedSubTiles.size > 0 && this._unblockedSubTiles.has(key)) {
+      return false
+    }
+    if (this._collisionMaskChecker !== null) {
+      return this._collisionMaskChecker(ix, iy, maskBits)
+    }
+    if ((maskBits & 0x01) !== 0 && this._collisionChecker !== null && this._collisionChecker(ix, iy)) {
+      return true
+    }
+    if ((maskBits & 0x04) !== 0 && this._missileCollisionChecker !== null && this._missileCollisionChecker(ix, iy, 4)) {
+      return true
     }
     return false
   }
@@ -3084,8 +3293,19 @@ export class ClientWorld {
     return isCrossbowEquippedImpl.call(this as unknown as ClientWorldInternal, caster)
   }
 
-  private resolveThrowMissileKeyForCaster(caster: ClientUnit, skillId: number): string {
-    return resolveThrowMissileKeyForCasterImpl.call(this as unknown as ClientWorldInternal, caster, skillId)
+  private resolveThrowMissileKeyForCaster(
+    caster: ClientUnit,
+    skillId: number,
+    checkSkill = false,
+    seqFrame = 0,
+  ): string | null {
+    return resolveThrowMissileKeyForCasterImpl.call(
+      this as unknown as ClientWorldInternal,
+      caster,
+      skillId,
+      checkSkill,
+      seqFrame,
+    )
   }
 
   private resolveCastActionFrameDelayMs(
@@ -3130,6 +3350,7 @@ export class ClientWorld {
     skillLevel = 1,
     isSecondHand = false,
     triggerParam?: number,
+    emitDoSoundBeforeTail = false,
   ): boolean {
     // 1.13c client Do 0x6FB52C90: `param` (`[esp+0x34]`) from item casts or S2C 0x99/0x9A selects:
     // - 0x6FB52D02..0x6FB52DB8: when `cltmissile > 0` and `param != 0` and target coords are non-zero,
@@ -3193,6 +3414,28 @@ export class ClientWorld {
       caster.castState.castLightFreed = true
     }
     if (doOk && !isSecondHand) {
+      const isSelfCaster =
+        caster.unitType === 'player' && (caster.id === this.selfId || this.selfId === 0)
+      // 1.13c client Do tail (0x6FB52E5F -> 0x6FB52E7A -> 0x6FB52EA4):
+      // `dosound` (+0x100) MUST fire BEFORE `tgtsound` / `tgtoverlay` (`runSkillDoTargetTail113c`),
+      // strictly gated on `doOk !== false`.
+      if (emitDoSoundBeforeTail && row && row.doSound > 0) {
+        this.pushSoundRequest({
+          soundId: row.doSound,
+          skillId,
+          unitId: caster.id,
+          unit: {
+            unitType: caster.unitType,
+            id: caster.id,
+            x: caster.x,
+            y: caster.y,
+            ...(isSelfCaster ? { isLocalPlayer: true } : {}),
+          },
+          x: caster.x,
+          y: caster.y,
+          local: isSelfCaster,
+        })
+      }
       // 1.13c client Do tail (0x6FB52E7A / 0x6FB52EA4): runs ONLY when SkillCltDoFunc returned non-zero.
       runSkillDoTargetTail113c(
         this as unknown as ClientWorldInternal,
@@ -3201,8 +3444,6 @@ export class ClientWorld {
       )
       // 1.13c D2Client.dll 0x6FB52EF1..0x6FB52F3D: update local player skill-delay timestamp ONLY when
       // gpPlayer == pUnit (`isSelf`), at Do time, clamped to <= 0x0C (12) frames (and only when seqFrame == 0 for SQ mode 18).
-      const isSelfCaster =
-        caster.unitType === 'player' && (caster.id === this.selfId || this.selfId === 0)
       const seqOk =
         caster.mode !== 18 || ((caster.castState?.dwFrame ?? 0) >> 8) === 0
       const rawDelayFrames = SKILLS_BY_ID[skillId]?.delay ?? 0
@@ -3460,6 +3701,67 @@ export class ClientWorld {
       }
     }
     return 0
+  }
+
+  /** Sub-tile rectangle and level of the revealed room (`0x07`) containing `(subX, subY)`. */
+  private findRevealedRoomRect(
+    subX: number,
+    subY: number,
+  ): { areaId: number; subX: number; subY: number; subW: number; subH: number } | undefined {
+    if (this._revealedRooms.size === 0 || (subX === 0 && subY === 0)) return undefined
+    for (const rect of this.revealedRoomRects()) {
+      if (subX >= rect.subX && subX < rect.subX + rect.subW && subY >= rect.subY && subY < rect.subY + rect.subH) {
+        return rect
+      }
+    }
+    return undefined
+  }
+
+  private *revealedRoomRects(): Generator<{ areaId: number; subX: number; subY: number; subW: number; subH: number }> {
+    for (const key of this._revealedRooms) {
+      const seeded = this._revealedRoomSeeds.get(key)
+      if (seeded && seeded.areaId > 0) {
+        yield { areaId: seeded.areaId, subX: seeded.subX, subY: seeded.subY, subW: seeded.subW, subH: seeded.subH }
+        continue
+      }
+      const firstColon = key.indexOf(':')
+      const secondColon = key.indexOf(':', firstColon + 1)
+      if (firstColon <= 0 || secondColon <= firstColon) continue
+      const areaId = Number(key.slice(0, firstColon))
+      const rx = Number(key.slice(firstColon + 1, secondColon))
+      const ry = Number(key.slice(secondColon + 1))
+      if (areaId > 0) yield { areaId, subX: rx * 5, subY: ry * 5, subW: 40, subH: 40 }
+    }
+  }
+
+  /**
+   * `D2Client.dll 0x6FAB1400(pRoom, x, y)` for the room of a unit standing at `(fromX, fromY)`:
+   * that room itself when it contains `(x, y)` (0x6FAB1411..0x6FAB142F), else the first of its near rooms
+   * (`D2Common.#10383`: the rooms bordering it) containing the point (0x6FAB1445..0x6FAB1488), else `NULL`.
+   * Returns `{ fromArea, targetArea }` as level ids with `0` standing for a `NULL` room.
+   */
+  resolveNearRoom0x6FAB1400(
+    fromX: number,
+    fromY: number,
+    x: number,
+    y: number,
+  ): { readonly fromArea: number; readonly targetArea: number } {
+    const from = this.findRevealedRoomRect(Math.floor(fromX), Math.floor(fromY))
+    if (!from) return { fromArea: 0, targetArea: 0 }
+    const px = Math.trunc(x)
+    const py = Math.trunc(y)
+    const contains = (r: { subX: number; subY: number; subW: number; subH: number }): boolean =>
+      px >= r.subX && px < r.subX + r.subW && py >= r.subY && py < r.subY + r.subH
+    if (contains(from)) return { fromArea: from.areaId, targetArea: from.areaId }
+    for (const r of this.revealedRoomRects()) {
+      const borders =
+        r.subX <= from.subX + from.subW &&
+        from.subX <= r.subX + r.subW &&
+        r.subY <= from.subY + from.subH &&
+        from.subY <= r.subY + r.subH
+      if (borders && contains(r)) return { fromArea: from.areaId, targetArea: r.areaId }
+    }
+    return { fromArea: from.areaId, targetArea: 0 }
   }
 
   /**
@@ -4513,6 +4815,7 @@ export class ClientWorld {
     this._specialQuestEvent = 0
     this._gameQuests = new Uint16Array(48)
     this._questLog.reset()
+    this._monsterPreloadRequests.length = 0
     this._hasPlayerQuests = false
     this._party.clear()
     this._detachedParty.clear()

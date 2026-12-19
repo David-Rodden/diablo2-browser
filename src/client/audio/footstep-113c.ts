@@ -13,6 +13,7 @@
 
 import { PLAYER_SOUND_TABLE_0x6FBA7694 } from './d2gs-play-sound-113c.ts'
 import { resolveLevelSoundEnviron113c } from './sound-environ-113c.ts'
+import { resolveEffectiveUnitGfx113c } from '../../common/units/unit-transform-mode-113c.ts'
 
 /**
  * D2Client.dll 0x6FAD3050 jump table (`material - 2`, `0..4` -> `material 2..6`):
@@ -95,8 +96,9 @@ function remapPlayerModeToMonsterSoundMode113c(plrMode: number): number {
 
 /**
  * `D2Client.dll 0x6FAD23D0` (`sGetSndUnitMode`), `0x6FAD2430` (`sGetSndUnitType`), `0x6FAD2490` (`sGetSndUnitClassId`):
- * Applies `D2Common.#10175` + `#10350` (`GetStateTransformGfx`) so shapeshifted players remap `(unitType, classId, mode)`
- * to their transformed monster form (`139 -> 430 wolf`, `140 -> 431 bear`, `176 -> 131 vampire1`, `177 -> 212 bonefetish1`).
+ * Applies `D2Common.#10175` + `#10350` (`GetStateTransformGfx`, gated on `dwUnitType == 0` at `0x6FAD24C0`) so
+ * shapeshifted players remap `(unitType, classId, mode)` via `states.bin` (`139 -> 430 wolf`, `140 -> 431 bear`,
+ * `176 -> 135 vampire5`, `177 -> 212 bonefetish1`).
  */
 export function resolveSndUnitIdentity113c(unit: {
   readonly unitType: 'player' | 'monster' | 'object' | 'missile' | 'item' | 'tile'
@@ -105,15 +107,16 @@ export function resolveSndUnitIdentity113c(unit: {
   readonly states?: { has(stateId: number): boolean } | undefined
 }): SoundUnitIdentity113c {
   if (unit.unitType === 'player' && unit.states) {
-    let morphHcIdx: number | undefined
-    if (unit.states.has(139)) morphHcIdx = 430 // wolf ('40')
-    else if (unit.states.has(140)) morphHcIdx = 431 // bear ('TG')
-    else if (unit.states.has(176)) morphHcIdx = 131 // vampire1 ('VA', Trang-Oul)
-    else if (unit.states.has(177)) morphHcIdx = 212 // bonefetish1 ('FK', Delirium)
-    if (morphHcIdx !== undefined) {
+    const eff = resolveEffectiveUnitGfx113c({
+      unitType: 'player',
+      classId: unit.classId,
+      mode: unit.mode,
+      states: unit.states,
+    })
+    if (eff.transformed && eff.unitType === 'monster') {
       return {
         unitType: 'monster',
-        classId: morphHcIdx,
+        classId: eff.classId,
         mode: remapPlayerModeToMonsterSoundMode113c(unit.mode),
         transformed: true,
       }
@@ -210,15 +213,22 @@ export function isPlayerFootstepMode113c(mode: number): boolean {
 
 /**
  * D2Client.dll 0x6FB395D0: circular distance between `frame` and `offset` modulo `stepLen`.
+ * Uses bitwise AND (`x & (stepLen - 1)`, unsigned Euclidean wrap into `[0, stepLen - 1]`) when
+ * `(stepLen & (stepLen - 1)) === 0` (`0x6FB395D1..0x6FB395E1`), and signed `idiv` remainder
+ * (`0x6FB395E3..0x6FB395EB`) for non-power-of-2 `stepLen`.
  */
 export function footstepCircularDistance113c(frame: number, offset: number, stepLen: number): number {
-  if (stepLen <= 0) return 0
-  const remA = Math.trunc(frame) % stepLen
-  const remB = Math.trunc(offset) % stepLen
+  const n = Math.trunc(stepLen) | 0
+  if (n <= 0) return 0
+  const a = Math.trunc(frame) | 0
+  const b = Math.trunc(offset) | 0
+  const mask = n - 1
+  const remA = (n & mask) === 0 ? a & mask : a % n
+  const remB = (n & mask) === 0 ? b & mask : b % n
   const diff = remB - remA
   const d1 = Math.abs(diff)
-  const d2 = Math.abs(diff - stepLen)
-  const d3 = Math.abs(-diff - stepLen)
+  const d2 = Math.abs(diff - n)
+  const d3 = Math.abs(-diff - n)
   return Math.min(d1, d2, d3)
 }
 

@@ -1022,13 +1022,15 @@ describe('Wave C3b — Issue #2190 (18 findings: Active States, CltSt/Do Dispatc
     expect(wLeapHit.drainWorldSoundRequests().some((s) => s.kind === 'skill-keyframe' && s.skillId === 143)).toBe(true)
     expect(barbHit.animStepSpeed256).not.toBe(0x400)
 
-    // Korlic (#542) monster Leap Attack traverses monotonically with npcMotion synced
+    // Korlic (#542) monster Leap Attack traverses monotonically with npcMotion synced.
+    // D2Client.dll 0x6FB775EF -> D2Common.#10566 (0x6FDA196D..0x6FDA198A) overshoots +2 sub-tiles
+    // past the target (`112 + trunc(24 / 12) = 114`) when the overshoot cell is unblocked.
     const wKor = createWorld(120)
     const korlic = addMonster(wKor, 413, 542, 100, 100)
     ;(wKor as any).applySkillCastToUnit(korlic, 143, 112, 100, 1, true, 1000)
     for (let t = 1; t <= 25; t++) wKor.tick(40, 1000 + t * 40)
-    expect(korlic.x).toBeCloseTo(112, 1)
-    expect(wKor.npcMotion.getUnit(korlic.id)!.preciseX).toBeCloseTo(112, 1)
+    expect(korlic.x).toBeCloseTo(114, 1)
+    expect(wKor.npcMotion.getUnit(korlic.id)!.preciseX).toBeCloseTo(114, 1)
 
     // #150 Grim Ward (0x6FB77000): spawns BOTH grimwardsmallstart AND corpseexplosion (#115) on soft small corpse
     const wGw = createWorld(2)
@@ -1146,10 +1148,12 @@ describe('Wave C3b — Issue #2191 (22 findings: Monster Skills Start/Do/Trail/T
     expect(jagged).toBeGreaterThan(0)
     expect(straight).toBeGreaterThan(0)
 
-    // #164 AndrialSpray: 8x9 composed table, 1 bolt per action frame
+    // #164 AndrialSpray: 8x9 composed table, 1 bolt per action frame (CltSt[34] 0x6FB07120 requires a target unit)
     expect(ANDARIAL_SPRAY_FAN_OFFSETS_113C).toHaveLength(8)
     const wAndy = createWorld(37)
+    const andyTarget = addPlayer(wAndy, 1, 0, 112, 100)
     const andy = addMonster(wAndy, 511, 156, 100, 100)
+    andy.targetUnit = { unitType: 'player', id: andyTarget.id }
     ;(wAndy as any).applySkillCastToUnit(andy, 164, 112, 100, 4, true, 1000)
     expect(activeMissiles(wAndy, 'andarielspray')).toHaveLength(1)
     for (let t = 1; t <= 8; t++) (wAndy as any).stepDiscreteSimulationTick(40, 1000 + t * 40)

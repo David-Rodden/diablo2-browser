@@ -44,6 +44,11 @@ export interface D2OnlineFlow {
   onState(cb: (s: D2OnlineState) => void): () => void
   /** Fires once when a BNCS/MCP/D2GS connection is lost (see `D2OnlineSessionLost`). */
   onSessionLost(cb: (ev: D2OnlineSessionLost) => void): () => void
+  /**
+   * Fires when D2GS closes unexpectedly while BNCS/MCP are still alive (`D2Client.dll 0x6FAF3550`),
+   * returning the flow to `realm_ready` without tearing down the lobby session.
+   */
+  onGameDisconnected?(cb: (ev: D2OnlineSessionLost) => void): () => void
   connectBnet(): Promise<void>
   connect(): Promise<void>
   createAccount(user: string, pass: string): Promise<void>
@@ -170,6 +175,7 @@ export function createD2OnlineFlow(config: D2OnlineConfig): D2OnlineFlow {
   const stateEmitter = new Emitter<D2OnlineState>()
   const chatEmitter = new Emitter<ChatEvent>()
   const lostEmitter = new Emitter<D2OnlineSessionLost>()
+  const gameDisconnectedEmitter = new Emitter<D2OnlineSessionLost>()
 
   let currentState: D2OnlineState = 'idle'
   let bncs: BncsSession | undefined
@@ -254,19 +260,32 @@ export function createD2OnlineFlow(config: D2OnlineConfig): D2OnlineFlow {
   }
 
   function watchGameConnection(session: D2gsSession): void {
+    const handleGameDrop = (info: SessionLostInfo): void => {
+      if (lost || d2gsSession !== session) return
+      const prevState = currentState
+      d2gsSession = undefined
+      d2gsAdapter = undefined
+      const earlier = pendingLost
+      if (earlier) {
+        declareLost({ ...info, message: `${info.message}; earlier: ${earlier.message}` })
+        return
+      }
+      if (mcp !== undefined) {
+        // D2Client.dll 0x6FAF3550 (`SetDisconnectError`): an in-game D2GS drop exits the game
+        // loop and shows the 600-frame disconnect screen while keeping BNCS/MCP alive for lobby.
+        setState('realm_ready')
+        gameDisconnectedEmitter.emit({ ...info, flowState: prevState })
+        return
+      }
+      declareLost(info)
+    }
     const unsubClose = session.onClose((reason) => {
       unsubErr()
-      if (lost || d2gsSession !== session) return
-      const info = describeClose('d2gs', reason)
-      const earlier = pendingLost
-      declareLost(earlier ? { ...info, message: `${info.message}; earlier: ${earlier.message}` } : info)
+      handleGameDrop(describeClose('d2gs', reason))
     })
     const unsubErr = session.onError((err) => {
       unsubClose()
-      if (lost || d2gsSession !== session) return
-      const info = describeClose('d2gs', { kind: 'error', error: err })
-      const earlier = pendingLost
-      declareLost(earlier ? { ...info, message: `${info.message}; earlier: ${earlier.message}` } : info)
+      handleGameDrop(describeClose('d2gs', { kind: 'error', error: err }))
     })
   }
 
@@ -356,6 +375,10 @@ export function createD2OnlineFlow(config: D2OnlineConfig): D2OnlineFlow {
 
     onSessionLost(cb: (ev: D2OnlineSessionLost) => void): () => void {
       return lostEmitter.on(cb)
+    },
+
+    onGameDisconnected(cb: (ev: D2OnlineSessionLost) => void): () => void {
+      return gameDisconnectedEmitter.on(cb)
     },
 
     async connectBnet(): Promise<void> {

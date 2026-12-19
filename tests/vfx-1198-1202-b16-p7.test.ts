@@ -66,19 +66,22 @@ function castSkill(
 }
 
 describe('Issue #1198 (B16-37): #314 fenris rage (CltDo79) & #301 Siege Beast Stomp (CltDo75)', () => {
-  it('#314 fenris rage consumes target corpse (state 104), sets state 138 (fenris_rage -> direwolfcharged), and spawns corpseexplosion (#115)', () => {
+  it('#314 fenris rage validates soft corpse via CltSt51, spawns corpseexplosion (#115) via CltDo79, and leaves states 104/138 server-driven', () => {
     expect(SELF_BUFF_SKILL_STATES[314]).toBe(138)
     expect(STATE_OVERLAYS[138]).toContain('direwolfcharged')
     expect(CANONICAL_113C_MISSILES['corpseexplosion']?.id).toBe(115)
 
     const { world, spawned } = makeWorld()
     const wolf = assignMonster(world, 3140, 420, 100, 100)
-    const corpse = assignDeadCorpse(world, 3141, 1, 102, 101)
+    // 1.13c CltSt[51] (0x6FB74990 -> D2Common.#10096 0x6FDA00E0) requires explicit targetUnit + corpseSel + soft
+    // (zombie1 hcIdx=5; skeleton2 hcIdx=1 has soft=0). CltDo[79] (0x6FB742B0) does not set states 104 or 138 locally.
+    const corpse = assignDeadCorpse(world, 3141, 5, 102, 101)
+    wolf.targetUnit = { unitType: 'monster', id: corpse.id }
 
     castSkill(world, wolf, 314, 102, 101, 1)
 
-    expect(corpse.states.has(104)).toBe(true)
-    expect(wolf.states.has(138)).toBe(true)
+    expect(corpse.states.has(104)).toBe(false)
+    expect(wolf.states.has(138)).toBe(false)
     expect(spawned).toEqual(['corpseexplosion'])
     const ce = world.getUnitsByType('missile').find((m) => m.missileKey === 'corpseexplosion')!
     expect(ce).toBeDefined()

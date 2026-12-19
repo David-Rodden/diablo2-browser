@@ -93,6 +93,7 @@ describe('Issue #924 — S2C 0x61 07 game completion', () => {
       newProgression: 13,
       nameLine: 'Hero',
       titleLine: 'Patriarch Hero',
+      expansion: true,
     })
     // Handed out once.
     expect(h.session.takeGameCompletion()).toBeNull()

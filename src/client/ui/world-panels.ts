@@ -10,7 +10,7 @@
 
 
 import type { UpgradeVerdict } from '../../common/items/item-comparison.ts'
-import { D2FontRenderer, type D2ColorCode } from './font.ts'
+import { D2FontRenderer, type D2ColorCode, type D2FontName } from './font.ts'
 import { GRID_ITEM_BG_BLUE, GRID_ITEM_BG_GREEN, GRID_ITEM_BG_RED, canPlayerUseUiItem, drawItemSocketOverlay, nextPlayerContextSeq, resolveGridItemBackgroundFill, resolveItemSpriteRect, type GridPlacement, type InventoryPanel, type PlayerItemRequirementContext, type UiInventoryItem } from './inventory.ts'
 import { drawResolvedItemIcon } from './item-icon-renderer.ts'
 import type { Item } from '../../common/items/items.ts'
@@ -115,15 +115,30 @@ export class WorldPanelsHud {
     readonly speaker?: string | undefined
     readonly text: string
     readonly color?: number | undefined
+    readonly font?: number | D2FontName | undefined
     readonly createdAtMs?: number | undefined
   }[] = []
   messageLogScrollOffset = 0
   messageLogCloseHovered = false
+  /** `D2Client.dll [ebx+0x180720]` / `[ebx+0x180724]`: currently held scrollbar arrow (`'up'` / `'down'`). */
+  messageLogPressedArrow: 'up' | 'down' | null = null
+  /** `D2Client.dll [ebx+0x18076e]`: per-frame auto-repeat counter (scrolls when `n != 0 && n % 10 != 0`). */
+  messageLogRepeatCounter = 0
+  /** `D2Client.dll [ebx+0x180738]`: selected entry index (highlighted blue `color = 3` when `messageLogSelectable`). */
+  messageLogSelectedIndex = -1
+  /** `D2Client.dll [ebx+0x18074a]`: enables selected-entry blue highlight (`0x6FB18154`). */
+  messageLogSelectable = false
+  /** `D2Client.dll [ebx+0x180744]`: default font when an entry carries `font === 0x0e` or omits `font`. */
+  messageLogDefaultFont: D2FontName = 'fontingamechat'
+  /** `D2Client.dll [ebx+0x18076a]`: extra pixel spacing between distinct entries (`2` in `0x6FB2C864`). */
+  messageLogEntrySpacing = 2
   localPlayerId = 1
   localPlayerName = ''
   localPlayerClass: number | string = 1
   localPlayerLevel = 1
   localPartyId = 0xffff
+  /** `S2C 0x01` 32-bit arena flags (`D2Client.dll [0x6fb9264c]`); bit `0x02` switches roster sort to `killCount` desc. */
+  arenaFlags = 0
   hoveredPartyControl: HoveredPartyControl | null = null
   pressedPartyButton: {
     kind: 'leave' | 'partyBtn' | 'hostile' | 'loot' | 'mute' | 'ignore'
@@ -397,6 +412,8 @@ export class WorldPanelsHud {
     this.pressedQuestSlot = null
     this.pressedPartyButton = null
     this.pressedStashGoldButton = false
+    this.messageLogPressedArrow = null
+    this.messageLogRepeatCounter = 0
     if (!latch) return false
     const x = latch.space === 'dock' ? dockX : viewportX
     const y = latch.space === 'dock' ? dockY : viewportY
@@ -418,6 +435,8 @@ export class WorldPanelsHud {
     this.pressedPartyButton = null
     this.pendingWaypointRelease = null
     this.pressedWaypointIdx = null
+    this.messageLogPressedArrow = null
+    this.messageLogRepeatCounter = 0
   }
 
   /** `D2Client.dll 0x6FACCD89..0x6FACCDCB`: reset all 6 Quest Log completion animation slots. */

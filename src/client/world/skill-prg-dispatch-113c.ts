@@ -17,9 +17,9 @@
 import { getSkillClientRow113c, type SkillClientRow113c } from '../../common/skills/skill-client-113c.ts'
 import { CANONICAL_113C_MISSILES } from '../../common/skills/missiles-data.ts'
 import { missileTxtVelocity113c } from '../../common/skills/cltdo25-ring-113c.ts'
-import { spawnCltDo25Ring113c } from './world-skill-missiles.ts'
+import { setUnitSkSrvDoFuncFlag0x40_113c, spawnCltDo25Ring113c } from './world-skill-missiles.ts'
 import { chainLightningHits113c } from './chain-lightning-clthit16-113c.ts'
-import { resolveExplicitTargetUnit0x6FB55F70 } from './skill-targeting-113c.ts'
+import { resolveExplicitTargetUnit0x6FB55F70, resolveSkillTargetCoordinates0x6FB51340 } from './skill-targeting-113c.ts'
 import { spawnBloodParticles0x6FAFC500 } from './state-funcs-113c.ts'
 import { OVERLAY_TXT_ROWS } from '../render/overlay-txt-rows.ts'
 import type { ClientUnit } from './client-unit.ts'
@@ -143,20 +143,44 @@ const cltDo84: CltPrgFunc113c = ctx => {
 }
 
 /**
- * CltDo91 `0x6FB794E0` (Volcano): `cltmissilea` and `cltmissileb` (both `Range = 150`) at the target coordinates
- * (0x6FB51340); both stay in place.
+ * CltDo91 `0x6FB794E0` (Volcano): spawns `cltmissilea` (`volcano overlay fire`) then `cltmissileb` (`volcano`)
+ * stationary (`dwFlags = 1`) at the target coordinates (`0x6FB51340`), then propagates `[pCaster+0x28]`
+ * (`caster.skillEventParam28`) into `volcano` `TargetX` (`cltCountdown`) via `D2Common.#10637` (`0x6FB795CC`).
  */
 const cltDo91: CltPrgFunc113c = ctx => {
-  for (const key of [ctx.row.cltMissileA, ctx.row.cltMissileB]) {
-    if (key === '') continue
-    const m = ctx.world.spawnMissileByKey(key, ctx.targetX, ctx.targetY, ctx.targetX, ctx.targetY, {
-      ownerType: ctx.caster.unitType,
-      ownerId: ctx.caster.id,
-      sourceSkillId: ctx.row.id,
-      skillLevel: Math.max(1, ctx.level),
-    })
-    m.vx = 0
-    m.vy = 0
+  const spawnOpts = {
+    ownerType: ctx.caster.unitType,
+    ownerId: ctx.caster.id,
+    sourceSkillId: ctx.row.id,
+    skillLevel: Math.max(0, ctx.level),
+    missileCreateFlags: 1,
+  }
+  if (ctx.row.cltMissileA !== '') {
+    const overlayFire = ctx.world.spawnMissileByKey(
+      ctx.row.cltMissileA,
+      ctx.targetX,
+      ctx.targetY,
+      ctx.targetX,
+      ctx.targetY,
+      spawnOpts,
+    )
+    overlayFire.vx = 0
+    overlayFire.vy = 0
+  }
+  if (ctx.row.cltMissileB !== '') {
+    const volcano = ctx.world.spawnMissileByKey(
+      ctx.row.cltMissileB,
+      ctx.targetX,
+      ctx.targetY,
+      ctx.targetX,
+      ctx.targetY,
+      spawnOpts,
+    )
+    volcano.vx = 0
+    volcano.vy = 0
+    if (!volcano.aborted) {
+      volcano.cltCountdown = (ctx.caster.skillEventParam28 ?? 0) >>> 0
+    }
   }
   return true
 }
@@ -244,6 +268,28 @@ function runTail(world: ClientWorldInternal, row: SkillClientRow113c, caster: Cl
   if (row.tgtOverlay !== '' && target) world.attachUnitOverlay(target, row.tgtOverlay, false)
 }
 
+function writeProgressiveAuraStat0x6FB52A21(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  isSelf: boolean,
+  stateId: number,
+  statId: number,
+  value: number,
+): void {
+  const entry = [{ statId, param: 0, value }]
+  const merged = caster.stats.mergeStateStats(stateId, entry)
+  if (merged.length > 0) {
+    caster.states.add(stateId, merged)
+  } else {
+    caster.states.add(stateId)
+    caster.states.removeStateStats(stateId)
+  }
+  if (isSelf && world._self) {
+    world._self.states.add(stateId)
+    world._self.stats.mergeStateStats(stateId, entry)
+  }
+}
+
 /**
  * Applies one S2C 0xA3 event. Returns `true` when a `cltprgfunc` slot ran successfully (tail included).
  * Skills without a client row or without a `cltprgfunc` do nothing (the NULL slot 0 skips the tail).
@@ -252,9 +298,10 @@ export function applyUnitSkillEvent113c(world: ClientWorldInternal, ev: UnitSkil
   const row = getSkillClientRow113c(ev.skill)
   if (!row) return false
   const { caster, target } = ev
-  const targetX = target ? target.x : ev.x !== 0 && ev.y !== 0 ? ev.x : caster.x
-  const targetY = target ? target.y : ev.x !== 0 && ev.y !== 0 ? ev.y : caster.y
-  const base = { world, row, caster, target, targetX, targetY, level: ev.level }
+  const evX = ev.x | 0
+  const evY = ev.y | 0
+  const isSelf = caster.unitType === 'player' && (caster.id === world.selfId || world.selfId === 0)
+
   if (row.progressive) {
     // 0x6FB52992..0x6FB52A21: no aurastate / aurastat1 or out-of-range charge -> nothing happens.
     if (row.auraState < 0 || row.auraStat1 < 0) return false
@@ -262,29 +309,115 @@ export function applyUnitSkillEvent113c(world: ClientWorldInternal, ev: UnitSkil
     const idx = charge - 1
     if (!Number.isInteger(charge) || idx < 0 || idx >= row.cltPrgFunc.length) return false
     const slot = row.cltPrgFunc[idx]
-    if (slot === undefined || slot <= 0) return false
+    if (slot === undefined || slot < 0 || slot >= CLT_DO_FUNC_COUNT_113C) return false
+
+    // 0x6FB529CE..0x6FB52A21: create state statlist and write aurastat1 = charge when absent;
+    // when already present (0x6FB529DB jne), only prgstack steps below overwrite aurastat1.
+    if (!caster.stats.hasStateStatList(row.auraState)) {
+      writeProgressiveAuraStat0x6FB52A21(world, caster, isSelf, row.auraState, row.auraStat1, charge)
+    } else {
+      caster.states.add(row.auraState)
+      if (isSelf && world._self) world._self.states.add(row.auraState)
+    }
     let charges = (caster as any).chargeCounts as Map<number, number> | undefined
     if (!charges) {
       charges = new Map<number, number>()
       ;(caster as any).chargeCounts = charges
     }
-    caster.states.add(row.auraState)
-    if (row.prgStack) {
-      for (let i = 0; i < idx; i++) {
-        charges.set(row.id, i + 1)
-        if (row.cltPrgFunc[i] !== undefined && row.cltPrgFunc[i]! > 0) runSlot({ ...base, charge: i + 1 }, row.cltPrgFunc[i]!)
+
+    // 0x6FB52A26..0x6FB52A8A: save target & [caster+0x28]; swap target or non-zero (x, y),
+    // and set [caster+0x28] = x only when x != 0 && y == 0 (never flag).
+    const savedTarget = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+    const prevTargetUnit = savedTarget ? caster.targetUnit : undefined
+    const prevTargetX = caster.targetX
+    const prevTargetY = caster.targetY
+    const prevParam28 = caster.skillEventParam28
+    const writeParam28 = evX !== 0 && evY === 0
+    if (target) {
+      caster.targetUnit = { unitType: target.unitType, id: target.id }
+    } else if (evX !== 0 && evY !== 0) {
+      caster.targetUnit = undefined
+      caster.targetX = ev.x
+      caster.targetY = ev.y
+    }
+    if (writeParam28) {
+      caster.skillEventParam28 = ev.x >>> 0
+    }
+    try {
+      const aim = resolveSkillTargetCoordinates0x6FB51340(world, caster)
+      const activeTarget = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+      const base = { world, row, caster, target: activeTarget, targetX: aim.x, targetY: aim.y, level: ev.level }
+      if (row.prgStack) {
+        for (let i = 0; i < idx; i++) {
+          const subSlot = row.cltPrgFunc[i]
+          if (subSlot !== undefined && subSlot > 0) {
+            writeProgressiveAuraStat0x6FB52A21(world, caster, isSelf, row.auraState, row.auraStat1, i + 1)
+            charges.set(row.id, i + 1)
+            runSlot({ ...base, charge: i + 1 }, subSlot)
+          }
+        }
+        writeProgressiveAuraStat0x6FB52A21(world, caster, isSelf, row.auraState, row.auraStat1, charge)
+      }
+      charges.set(row.id, charge)
+      if (slot === 0) {
+        // 0x6FB52C3A: NULL slot 0 sets UNITFLAG_SKSRVDOFUNC (0x40) and skips tail.
+        setUnitSkSrvDoFuncFlag0x40_113c(world, caster)
+        return false
+      }
+      if (!runSlot({ ...base, charge }, slot)) return false
+      runTail(world, row, caster, resolveExplicitTargetUnit0x6FB55F70(world, caster))
+      return true
+    } finally {
+      caster.targetUnit = prevTargetUnit
+      caster.targetX = prevTargetX
+      caster.targetY = prevTargetY
+      if (writeParam28) {
+        caster.skillEventParam28 = prevParam28
       }
     }
-    charges.set(row.id, charge)
-    if (!runSlot({ ...base, charge }, slot)) return false
-    runTail(world, row, caster, target)
-    return true
   }
-  const slot = row.cltPrgFunc[0]
-  if (slot <= 0) return false
-  if (!runSlot({ ...base, charge: 0 }, slot)) return false
-  runTail(world, row, caster, target)
-  return true
+
+  // Non-progressive 0x6FB51B10: save target & [caster+0x28]; sync via 0x6FADA0B0 + #10392.
+  const savedTarget = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+  const prevTargetUnit = savedTarget ? caster.targetUnit : undefined
+  const prevTargetX = caster.targetX
+  const prevTargetY = caster.targetY
+  const prevParam28 = caster.skillEventParam28
+  if (target) {
+    // 0x6FB51BAE..0x6FB51BC5 -> 0x6FB51BEA
+    caster.targetUnit = { unitType: target.unitType, id: target.id }
+    caster.skillEventParam28 = ev.flag & 0xff
+    if (evX !== 0 && evY === 0) {
+      caster.skillEventParam28 = ev.x >>> 0
+    }
+  } else if (evX !== 0) {
+    if (evY !== 0) {
+      // 0x6FB51BD7..0x6FB51BE7
+      caster.targetUnit = undefined
+      caster.targetX = ev.x
+      caster.targetY = ev.y
+      caster.skillEventParam28 = ev.flag & 0xff
+    } else {
+      // 0x6FB51BD5 -> 0x6FB51BEA..0x6FB51BF2: x != 0 && y == 0 overwrites [caster+0x28] = x only.
+      caster.skillEventParam28 = ev.x >>> 0
+    }
+  }
+  try {
+    const slot = row.cltPrgFunc[0]
+    if (slot <= 0) return false
+    const aim = resolveSkillTargetCoordinates0x6FB51340(world, caster)
+    const activeTarget = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+    if (!runSlot({ world, row, caster, target: activeTarget, targetX: aim.x, targetY: aim.y, level: ev.level, charge: 0 }, slot)) {
+      return false
+    }
+    runTail(world, row, caster, resolveExplicitTargetUnit0x6FB55F70(world, caster))
+    return true
+  } finally {
+    caster.targetUnit = prevTargetUnit
+    caster.targetX = prevTargetX
+    caster.targetY = prevTargetY
+    caster.skillEventParam28 = prevParam28
+  }
 }
 
 /**

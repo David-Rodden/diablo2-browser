@@ -14,7 +14,9 @@ import {
   PLAYER_MODE_TOKENS_113C,
   monsterToPlayerMode113c,
   playerToMonsterMode113c,
+  resolveEffectiveUnitGfx113c,
   resolveMorphMonsterClassId113c,
+  type UnitStatesLike113c,
 } from "./unit-transform-mode-113c.ts"
 
 export type CofBox113c = readonly [xMin: number, xMax: number, yMin: number, yMax: number]
@@ -943,16 +945,27 @@ export function getPlayerCofHitBox113c(
   weaponClass = "hth",
   morphToken?: string,
   activeSeqMode?: number,
+  states?: UnitStatesLike113c,
 ): { left: number; top: number; width: number; height: number } {
+  const eff =
+    morphToken === undefined && states !== undefined
+      ? resolveEffectiveUnitGfx113c({ unitType: "player", classId, mode, activeSeqMode, states })
+      : undefined
   const effectiveBaseMode = activeSeqMode !== undefined ? activeSeqMode : mode
-  if (morphToken) {
-    const morphClassId = resolveMorphMonsterClassId113c(morphToken)
+  const resolvedMorphToken =
+    morphToken ?? (eff?.transformed && eff.unitType === "monster" ? eff.transform?.token : undefined)
+  if (resolvedMorphToken) {
+    const morphClassId =
+      eff?.transformed && eff.unitType === "monster"
+        ? eff.classId
+        : resolveMorphMonsterClassId113c(resolvedMorphToken)
     const monMode = playerToMonsterMode113c(effectiveBaseMode, morphClassId)
     const mTok = MONSTER_MODE_TOKENS_113C[monMode] ?? "nu"
-    const box = lookupCofBoxInTable(MONSTER_COF_BOXES_113C, morphToken, mTok, "hth")
+    const box = lookupCofBoxInTable(MONSTER_COF_BOXES_113C, resolvedMorphToken, mTok, "hth")
     if (box) return cofBoxToHitBox113c(box)
   }
-  const tok = PLAYER_CLASS_TOKENS_113C[classId] ?? "am"
+  const effectiveClassId = eff?.transformed && eff.unitType === "player" ? eff.classId : classId
+  const tok = PLAYER_CLASS_TOKENS_113C[effectiveClassId] ?? "am"
   const mTok = PLAYER_MODE_TOKENS_113C[effectiveBaseMode] ?? "nu"
   const box =
     lookupCofBoxInTable(CHAR_COF_BOXES_113C, tok, mTok, weaponClass) ??
@@ -962,9 +975,10 @@ export function getPlayerCofHitBox113c(
 
 /**
  * Resolve the 1.13c `0x6FB1A550` COF ±16 px hit-test box for a monster unit (when `noGfxHitTest == 0`).
- * Consults `activeSeqMode` (`D2Common.#10175`) when present, and remaps `MonMode -> PlrMode` via
- * `D2Common.#10350` (`0x6FDE30D8`, incl. Assassin `gfxclass == 6` mode 4 -> 12 `'kk'`) for disguised
- * player-model summons (`am` / `ai`).
+ * Consults `activeSeqMode` (`D2Common.#10175`) and active `States.txt` disguise/transform rows
+ * (`63, 93, 119, 139, 140, 176, 177`) via `resolveEffectiveUnitGfx113c` (`0x6FAB1A80`/`0x6FAB1B50`/
+ * `D2Common.#10350`), remapping `MonMode -> PlrMode` (incl. Assassin `gfxclass == 6` mode 4 -> 12 `'kk'`)
+ * only when a player-disguise state is active or an explicit `'am'`/`'ai'` token is supplied.
  */
 export function getMonsterCofHitBox113c(
   classId: number,
@@ -972,22 +986,32 @@ export function getMonsterCofHitBox113c(
   weaponClass?: string,
   explicitToken?: string,
   activeSeqMode?: number,
+  states?: UnitStatesLike113c,
 ): { left: number; top: number; width: number; height: number } {
   const effectiveBaseMode = activeSeqMode !== undefined ? activeSeqMode : mode
+  const eff = resolveEffectiveUnitGfx113c({
+    unitType: "monster",
+    classId,
+    mode,
+    activeSeqMode,
+    states,
+  })
   const row = MONSTATS_113C_ROWS[classId]
-  const rawTok =
+  const cleanExplicit =
     explicitToken && explicitToken.trim() !== "" && !explicitToken.startsWith("MON_")
       ? explicitToken.trim().toLowerCase()
-      : classId === 356 || classId === 357
-        ? "am"
-        : classId === 417 || classId === 418
-          ? "ai"
-          : classId === 411 || classId === 412 || classId === 413 || classId === 415 || classId === 416
-            ? "2t"
-            : (row?.code ?? "").toLowerCase()
+      : undefined
+  const rawTok =
+    cleanExplicit ??
+    (eff.transformed && eff.transform !== undefined
+      ? eff.transform.token.toLowerCase()
+      : classId === 411 || classId === 412 || classId === 413 || classId === 415 || classId === 416
+        ? "2t"
+        : (row?.code ?? "").toLowerCase())
   const w = (weaponClass ?? row?.baseW ?? "hth").trim().toLowerCase() || "hth"
   if (rawTok === "am" || rawTok === "ai") {
-    const playerClassId = rawTok === "ai" ? 6 : 0
+    const playerClassId =
+      eff.transformed && eff.unitType === "player" ? eff.classId : rawTok === "ai" ? 6 : 0
     const plrMode = monsterToPlayerMode113c(effectiveBaseMode, playerClassId)
     const pTok = PLAYER_MODE_TOKENS_113C[plrMode] ?? "nu"
     const charBox = lookupCofBoxInTable(CHAR_COF_BOXES_113C, rawTok, pTok, w)

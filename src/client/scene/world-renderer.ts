@@ -98,7 +98,9 @@ import {
   PLAYER_MODE_TOKENS_113C,
   monsterToPlayerMode113c,
   playerToMonsterMode113c,
+  resolveEffectiveUnitGfx113c,
   resolveMorphMonsterClassId113c,
+  type UnitStatesLike113c,
 } from '../../common/units/unit-transform-mode-113c.ts'
 import { MONSTATS_113C_ROWS } from '../../common/units/monstats-113c-data.ts'
 import { getMonsterKindByClassId, getSuperUniqueByIndex } from '../../common/units/monsters-data.ts'
@@ -122,10 +124,12 @@ import {
 const FEET_HEIGHT = 10
 
 import type { AutomapView } from '../automap/automap-view.ts'
-import type {
-  SceneFrameSnapshot,
-  SceneSource,
-  SceneTileQuad,
+import {
+  ROOF_WALL_LAYER_COUNT_113C,
+  resolveWallLayer113c,
+  type SceneFrameSnapshot,
+  type SceneSource,
+  type SceneTileQuad,
 } from '../view/scene-source.ts'
 import type {
   SceneEntityDrawable,
@@ -963,9 +967,20 @@ export function shouldDrawUnitShadow113c(unit: SceneUnitDrawable): boolean {
   if (unit.isCorpse || Boolean((unit as { dead?: boolean }).dead)) return false
   if (typeof unit.flags === 'number' && (unit.flags & 0x20) !== 0) return false
   if (unitHasState113c(unit, STATE_INVIS_113C)) return false
+  const unitStates = unit.states ?? (unit as { readonly activeStates?: UnitStatesLike113c }).activeStates
   if (unit.unitKind === 'player') {
     if (unit.mode === 0 || unit.mode === 17) return false
-    const morphClassId = resolveMorphMonsterClassId113c(unit.token)
+    const eff = resolveEffectiveUnitGfx113c({
+      unitType: 'player',
+      classId: unit.classId,
+      mode: unit.mode,
+      activeSeqMode: unit.mode === 18 ? unit.activeSeqMode : undefined,
+      states: unitStates,
+    })
+    const morphClassId =
+      eff.transformed && eff.unitType === 'monster'
+        ? eff.classId
+        : resolveMorphMonsterClassId113c(unit.token)
     if (morphClassId !== undefined) {
       return hasMonStats2Flag(morphClassId, MONSTATS2_FLAGINDEX.SHADOW)
     }
@@ -973,10 +988,15 @@ export function shouldDrawUnitShadow113c(unit: SceneUnitDrawable): boolean {
   }
   if (unit.unitKind === 'monster') {
     if (unit.mode === 0 || unit.mode === 12) return false
-    const isDisguisedPlayerSummon =
-      unit.classId === 356 || unit.classId === 357 || unit.classId === 417 || unit.classId === 418
-    if (isDisguisedPlayerSummon) return true
-    return hasMonStats2Flag(unit.classId, MONSTATS2_FLAGINDEX.SHADOW)
+    const eff = resolveEffectiveUnitGfx113c({
+      unitType: 'monster',
+      classId: unit.classId,
+      mode: unit.mode,
+      activeSeqMode: unit.mode === 14 ? unit.activeSeqMode : undefined,
+      states: unitStates,
+    })
+    if (eff.transformed && eff.unitType === 'player') return true
+    return hasMonStats2Flag(eff.classId, MONSTATS2_FLAGINDEX.SHADOW)
   }
   if (unit.unitKind === 'object') {
     const rec = OBJECTS_TXT_113C[unit.classId]
@@ -1637,8 +1657,18 @@ export function drawSceneUnitDrawable(
   }
   if (unit.unitKind === 'player') {
     const tokenLower = unit.token.toLowerCase()
-    const isTransformedMorph =
-      tokenLower === '40' || tokenLower === 'tg' || tokenLower === 'va' || tokenLower === 'fk'
+    const effPlayer = resolveEffectiveUnitGfx113c({
+      unitType: 'player',
+      classId: unit.classId,
+      mode: unit.mode,
+      activeSeqMode: unit.mode === 18 ? unit.activeSeqMode : undefined,
+      states: unit.states ?? (unit as { readonly activeStates?: UnitStatesLike113c }).activeStates,
+    })
+    const resolvedMorphClassId =
+      effPlayer.transformed && effPlayer.unitType === 'monster'
+        ? effPlayer.classId
+        : resolveMorphMonsterClassId113c(tokenLower)
+    const isTransformedMorph = resolvedMorphClassId !== undefined
 
     // Character Skin Override (non-1.13c opt-in capability; zero work when disabled)
     const skinService = ctx.characterSkinService ?? getGlobalCharacterSkinService()
@@ -1891,9 +1921,8 @@ export function drawSceneUnitDrawable(
       }
     }
 
-    if (isTransformedMorph) {
-      const morphClassId =
-        tokenLower === '40' ? 430 : tokenLower === 'tg' ? 431 : tokenLower === 'fk' ? 212 : 135
+    if (resolvedMorphClassId !== undefined) {
+      const morphClassId = resolvedMorphClassId
       let art: LoadedMonsterArt | undefined
       let morphLoading = false
       if (ctx.entityArtCache) {
@@ -2270,15 +2299,23 @@ export function drawSceneUnitDrawable(
   }
 
   if (unit.unitKind === 'monster') {
-    // 1.13c Parity: Dopplezon (356) and Valkyrie (357) disguise as Amazon player (AM, char-am) while alive (States.txt 63/93 disguise=1, gfxtype=2, gfxclass=0)
-    // Shadow Warrior (417) and Shadow Master (418) disguise as Assassin player (AI, char-ai) while alive (States.txt 119 gfxtype=2, gfxclass=6)
-    // When dead (dt/dd/corpse), they fall through to monster-vk-hth to play the authentic 25-frame VK death and corpse animations
-    const isAmazonDisguiseSummon = unit.classId === 356 || unit.classId === 357
-    const isAssassinDisguiseSummon = unit.classId === 417 || unit.classId === 418
+    // 1.13c D2Client 0x6FAB1A80 / 0x6FAB1B50 -> D2Common.#10350:
+    // Switch a monster to player-model rendering strictly when a `States.txt` gfxtype == 2 disguise state
+    // (63 dopplezon, 93 valkyrie, 119 shadowwarrior) is active (eUnitFlagsEx bit 3), rather than hardcoding
+    // classId 356/357/417/418. Once cleared on death, units fall through to their native monster token (vk/k9).
+    const effMonster = resolveEffectiveUnitGfx113c({
+      unitType: 'monster',
+      classId: unit.classId,
+      mode: unit.mode,
+      activeSeqMode: unit.mode === 14 ? unit.activeSeqMode : undefined,
+      states: unit.states ?? (unit as { readonly activeStates?: UnitStatesLike113c }).activeStates,
+    })
     const isSummonAlive = !unit.isCorpse && !(unit as { dead?: boolean }).dead && unit.mode !== 0 && unit.mode !== 12
-    if ((isAmazonDisguiseSummon || isAssassinDisguiseSummon) && isSummonAlive) {
-      const charToken = isAmazonDisguiseSummon ? 'am' : 'ai'
-      const charClassId = isAmazonDisguiseSummon ? 0 : 6
+    const isAmazonDisguiseSummon = effMonster.transformed && effMonster.unitType === 'player' && effMonster.classId === 0
+    const isAssassinDisguiseSummon = effMonster.transformed && effMonster.unitType === 'player' && effMonster.classId === 6
+    if (effMonster.transformed && effMonster.unitType === 'player' && effMonster.transform !== undefined) {
+      const charToken = effMonster.transform.token
+      const charClassId = effMonster.classId
       let charArt: LoadedCharacter | null = null
       if (unit.equipmentAppearance !== undefined) {
         const effectiveSpec: SorceressAppearanceSpec =
@@ -2669,10 +2706,12 @@ export function drawSceneUnitDrawable(
       }
     }
 
+    const renderMonsterClassId =
+      effMonster.transformed && effMonster.unitType === 'monster' ? effMonster.classId : unit.classId
     let art: LoadedMonsterArt | undefined
     let monsterLoading = false
     if (ctx.entityArtCache) {
-      const cacheRes = ctx.entityArtCache.getMonsterVariantArt(unit.classId, unit.compVariants, actId)
+      const cacheRes = ctx.entityArtCache.getMonsterVariantArt(renderMonsterClassId, unit.compVariants, actId)
       if (cacheRes === 'loading') {
         monsterLoading = true
       } else if (cacheRes !== 'missing') {
@@ -2680,16 +2719,19 @@ export function drawSceneUnitDrawable(
       }
     }
     if (art === undefined) {
-      art = resolveOnlineMonsterArt(unit, ctx.monsterArtMap)
+      art = resolveOnlineMonsterArt(
+        renderMonsterClassId === unit.classId ? unit : { ...unit, classId: renderMonsterClassId },
+        ctx.monsterArtMap,
+      )
     }
     if (
       art === undefined &&
       monsterLoading &&
-      unit.classId !== 425 &&
-      unit.classId !== 426 &&
-      unit.classId !== 427
+      renderMonsterClassId !== 425 &&
+      renderMonsterClassId !== 426 &&
+      renderMonsterClassId !== 427
     ) {
-      drawLoadingMonsterPlaceholder113c(renderer, unit, unit.classId, nowMs)
+      drawLoadingMonsterPlaceholder113c(renderer, unit, renderMonsterClassId, nowMs)
       return
     }
     if (art !== undefined) {
@@ -3961,6 +4003,7 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
           height: snapshot.viewportProfile.height,
           playerX: snapshot.playerSubTile.x,
           playerY: snapshot.playerSubTile.y,
+          ...(snapshot.gameExiting === true ? { gameExiting: true } : {}),
         })
       }
 
@@ -3990,6 +4033,7 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
           readonly elevationY?: number
           readonly roofHeight?: number
           readonly columnTints?: readonly (readonly [number, number, number])[]
+          readonly floorFilter?: boolean
         },
       ): void => {
         const animStep =
@@ -4013,6 +4057,7 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
             ...(options?.elevationY !== undefined ? { elevationY: options.elevationY } : {}),
             ...(options?.roofHeight !== undefined ? { roofHeight: options.roofHeight } : {}),
             ...(options?.columnTints !== undefined ? { columnTints: options.columnTints } : {}),
+            ...(options?.floorFilter !== undefined ? { floorFilter: options.floorFilter } : {}),
           },
         )
       }
@@ -4089,7 +4134,7 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
 
       // 1. Floors (0x6fac4050)
       for (const q of snapshot.floorQuads) {
-        drawTileQuad(q)
+        drawTileQuad(q, q.floorFilter !== undefined ? { floorFilter: q.floorFilter } : undefined)
       }
 
       // 1.5. Weather splashes and bubbles (DrawCels 0x6fb2fc70, right after the floor pass)
@@ -4228,23 +4273,35 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
       drawWallsBeforeEntity(Infinity, Infinity)
 
       // 4. Roofs (0x6fac3a00 -> D2gfx.#10023: shifted up by wRoofHeight, lit by ground-cell 6x6 grid).
-      // 1.13c advances `[tile+0x28]` when `unk0x24 & 2` is set by `DRLGPRESET_TogglePopsVisibility` (`0x6fd5a180`),
-      // sets `dwFlags |= 0x400` when `alpha == 0` (`0x6fac3b1e`), and skips drawing when `dwFlags & 0x408` (`0x6fac3b2f`).
-      for (const q of snapshot.roofQuads) {
-        const popSample = wallFade.samplePopTile(q, activePops, nowMs)
-        if (popSample !== null && !popSample.visible) continue
-        const roofHeight = q.roofHeight !== undefined && q.roofHeight > 0 ? q.roofHeight : undefined
-        const tint: readonly [number, number, number, number] | undefined =
-          popSample !== null && popSample.alpha !== 0xff ? [1, 1, 1, popSample.alpha / 255] : undefined
-        drawTileQuad(
-          q,
-          roofHeight !== undefined || tint !== undefined
-            ? {
-                ...(roofHeight !== undefined ? { roofHeight } : {}),
-                ...(tint !== undefined ? { tint } : {}),
-              }
-            : undefined,
-        )
+      // Outer 4-pass wall-layer loop (`ebx = 1..4`, `0x6fac3a63..0x6fac3c5f`) so layer 1 completes before
+      // layers 2..4 (matching final stacking order of 1.13c `(dwFlags & (ebx << 14)) == (ebx << 14)` without
+      // triple-blending fading layer-3 roofs). Advances `[tile+0x28]` when `unk0x24 & 2` is set by
+      // `DRLGPRESET_TogglePopsVisibility` (`0x6fd5a180`), and skips `dwFlags & 0x408` (`0x6fac3b2f`).
+      for (let wallLayerPass = 1; wallLayerPass <= ROOF_WALL_LAYER_COUNT_113C; wallLayerPass += 1) {
+        for (const q of snapshot.roofQuads) {
+          if (resolveWallLayer113c(q) !== wallLayerPass) continue
+          const popSample = wallFade.samplePopTile(q, activePops, nowMs)
+          if (popSample !== null) {
+            // D2Client.dll 0x6fac3b17..0x6fac3b36: visible pop clears only 0x400 (`and ebp, 0xfffffbff`),
+            // then still tests `dwFlags & 0x408`, so bit 0x008 remains skipped.
+            if (!popSample.visible) continue
+            if (q.tileFlags !== undefined && (q.tileFlags & 0x008) !== 0) continue
+          } else if (q.tileFlags !== undefined && (q.tileFlags & 0x408) !== 0) {
+            continue
+          }
+          const roofHeight = q.roofHeight !== undefined && q.roofHeight > 0 ? q.roofHeight : undefined
+          const tint: readonly [number, number, number, number] | undefined =
+            popSample !== null && popSample.alpha !== 0xff ? [1, 1, 1, popSample.alpha / 255] : undefined
+          drawTileQuad(
+            q,
+            roofHeight !== undefined || tint !== undefined
+              ? {
+                  ...(roofHeight !== undefined ? { roofHeight } : {}),
+                  ...(tint !== undefined ? { tint } : {}),
+                }
+              : undefined,
+          )
+        }
       }
 
       // Disable world lighting before automap/UI sprites

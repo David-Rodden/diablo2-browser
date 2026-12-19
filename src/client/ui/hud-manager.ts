@@ -33,6 +33,10 @@ import { BAKED_UI_MANIFEST } from '../../common/items/baked-ui-meta.ts'
 import { prepareDynamicItemsAtlas } from '../../common/items/item-palette-dyer.ts'
 import { resolveHirelingName } from '../../common/units/hireling-table.ts'
 import {
+  computeVisibleEndgameCountdownSec113c,
+  type EndgameQuestHudState113c,
+} from '../world/quest-log-state.ts'
+import {
   InventoryPanel,
   canPlayerUseUiItem,
   isUiItemUnidentified,
@@ -596,6 +600,7 @@ export class HudManager {
     readonly speaker?: string | undefined
     readonly text: string
     readonly color?: number | undefined
+    readonly font?: number | import('./font.ts').D2FontName | undefined
     readonly createdAtMs?: number | undefined
   }[] = []
   /**
@@ -673,6 +678,21 @@ export class HudManager {
   autoCombatBadge: { readonly on: boolean; readonly key: string } | null = null
   potionShortage: PotionShortageKind | null = null
   currentFps = 0
+  /** `D2Client.dll [0x6FBC9810]`: average skipped frames/sec over the last 3000 ms window. */
+  skippedFps = 0
+  /** `D2Client.dll 0x6FB0AB2A`: renderer label displayed by `Video: %s`. */
+  videoMode = 'WebGL2'
+  /** Optional extended `/framerate` (`[0x6FBCC2C8] == 0`) memory/cache counters (`0x6FB0AB4B..0x6FB0ABD3`). */
+  fpsExtendedStats: {
+    readonly gfxMemory?: number | undefined
+    readonly cofMemory?: number | undefined
+    readonly cofMemoryMax?: number | undefined
+    readonly spriteCacheMemory?: number | undefined
+    readonly spriteCacheMemoryMax?: number | undefined
+    readonly asyncFiles?: number | undefined
+    readonly celDataCacheMemory?: number | undefined
+    readonly celDataCacheMemoryMax?: number | undefined
+  } | null = null
   pingMs = 0
   trade: any = null
   pendingIdentifyScrollId: number | null = null
@@ -1863,16 +1883,8 @@ export class HudManager {
   hirelingTutorialPopupVisible113c = false
   /** Optional persistence callback when the player dismisses the hireling tutorial popup (`PopupHireling = 1`). */
   onDismissHirelingPopup: (() => void) | null = null
-  /** `D2Client.dll 0x6FACE160` (`0x6FB021A0` / `0x6FAF2BD0`): live A4Q3/Baal endgame countdown & title state. */
-  endgameQuestState113c: {
-    countdownDeadlineSec: number
-    countdownSec: number
-    classicEndgameCompleted: boolean
-    classicEndgameTitleFlag: boolean
-    classicEndgameTitleBits: number
-    expansionDiabloCompleted: boolean
-    baalQuestCompletedFlag: boolean
-  } = {
+  /** `D2Client.dll 0x6FACE160` (`0x6FB021A0` / `0x6FB02420` / `0x6FB02600` / `0x6FAF2BD0`): live A4Q3/Baal endgame countdown & title state. */
+  endgameQuestState113c: EndgameQuestHudState113c = {
     countdownDeadlineSec: 0,
     countdownSec: 0,
     classicEndgameCompleted: false,
@@ -1880,6 +1892,8 @@ export class HudManager {
     classicEndgameTitleBits: 0,
     expansionDiabloCompleted: false,
     baalQuestCompletedFlag: false,
+    diabloDeathUnitId: -1,
+    diabloStillDying: false,
   }
 
   /** `D2Client.dll 0x6FAF5E65..0x6FAF5E78` & `0x6FB727D0..0x6FB727F8`: open/close expansion merc portrait icon UI `0x23`. */
@@ -1952,7 +1966,7 @@ export class HudManager {
     return logicalX >= cx - 180 && logicalX <= cx + 180 && logicalY >= 72 && logicalY <= 104
   }
 
-  /** Consume `S2C 0x5D` endgame countdown & Diablo/Baal victory flags (`D2Client.dll 0x6FACE160`). */
+  /** Consume endgame countdown & Diablo/Baal victory flags (`D2Client.dll 0x6FACE160` / `0x6FB02420` / `0x6FB02600`). */
   syncEndgameQuestState113c(state: {
     readonly countdownDeadlineSec: number
     readonly countdownSec: number
@@ -1961,6 +1975,8 @@ export class HudManager {
     readonly classicEndgameTitleBits: number
     readonly expansionDiabloCompleted: boolean
     readonly baalQuestCompletedFlag: boolean
+    readonly diabloDeathUnitId?: number | undefined
+    readonly diabloStillDying?: boolean | undefined
   }): void {
     this.endgameQuestState113c = {
       countdownDeadlineSec: state.countdownDeadlineSec,
@@ -1970,15 +1986,24 @@ export class HudManager {
       classicEndgameTitleBits: state.classicEndgameTitleBits,
       expansionDiabloCompleted: state.expansionDiabloCompleted,
       baalQuestCompletedFlag: state.baalQuestCompletedFlag,
+      diabloDeathUnitId: state.diabloDeathUnitId ?? -1,
+      diabloStillDying: state.diabloStillDying ?? false,
     }
     this.syncPublishedState()
   }
 
-  /** Returns remaining A4Q3 Diablo endgame countdown seconds (`0` when inactive or expired). */
+  /**
+   * Returns visible remaining endgame countdown seconds (`0` when inactive, expired, or deferred
+   * while Diablo `[0x6FBA2134]` is still dying and `deadline - 70 > now`, per `0x6FB02D90`).
+   */
   getEndgameCountdownRemainingSec113c(nowSec: number = Math.floor(Date.now() / 1000)): number {
-    const deadline = this.endgameQuestState113c.countdownDeadlineSec
-    if (deadline <= 0) return 0
-    return Math.max(0, deadline - Math.floor(nowSec))
+    const st = this.endgameQuestState113c
+    return computeVisibleEndgameCountdownSec113c(
+      st.countdownDeadlineSec,
+      nowSec,
+      st.diabloDeathUnitId,
+      st.diabloStillDying,
+    )
   }
 
   /**
@@ -2250,6 +2275,8 @@ export class HudManager {
       classicEndgameTitleBits: 0,
       expansionDiabloCompleted: false,
       baalQuestCompletedFlag: false,
+      diabloDeathUnitId: -1,
+      diabloStillDying: false,
     }
     this.globes.restorePersistedTextPins113c()
     this.syncControlBarPanels()

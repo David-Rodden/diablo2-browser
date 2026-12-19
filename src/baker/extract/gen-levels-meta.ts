@@ -3,7 +3,7 @@
  * (Patch_D2.mpq wins over d2exp.mpq / d2data.mpq through the normal mount order).
  *
  * One record per level id 1..136 with the columns the client needs at runtime:
- *   Name, LevelName, Act (+1), IsInside, Intensity, Red, Green, Blue, NoPer, Rain, Mud.
+ *   Name, LevelName, Act (+1), IsInside, Intensity, Red, Green, Blue, NoPer, Rain, Mud, DrawEdges, FloorFilter.
  *
  * Rain / Mud drive the client weather (D2Client 0x6fb31340 reads them through
  * D2Common #10215 / #10499; see docs/weather_113c.md).
@@ -23,7 +23,8 @@ const LEVELS_MEMBER = 'data\\global\\excel\\levels.txt'
 const FIRST_LEVEL_ID = 1
 const LAST_LEVEL_ID = 136
 const REQUIRED_COLUMNS = [
-  'Name', 'Id', 'Act', 'IsInside', 'Intensity', 'Red', 'Green', 'Blue', 'NoPer', 'Rain', 'Mud', 'LevelName',
+  'Name', 'Id', 'Act', 'IsInside', 'Intensity', 'Red', 'Green', 'Blue', 'NoPer', 'Rain', 'Mud',
+  'DrawEdges', 'FloorFilter', 'LevelName',
 ] as const
 
 interface LevelRow {
@@ -39,6 +40,8 @@ interface LevelRow {
   readonly noPer: boolean
   readonly rain: boolean
   readonly mud: boolean
+  readonly drawEdges: boolean
+  readonly floorFilter: boolean
 }
 
 function intCell(table: D2Table, row: readonly string[], column: string, id: string): number {
@@ -90,6 +93,8 @@ export function readLevelRows(table: D2Table): LevelRow[] {
       noPer: flagCell(table, row, 'NoPer', idText),
       rain: flagCell(table, row, 'Rain', idText),
       mud: flagCell(table, row, 'Mud', idText),
+      drawEdges: flagCell(table, row, 'DrawEdges', idText),
+      floorFilter: flagCell(table, row, 'FloorFilter', idText),
     })
   }
   const rows: LevelRow[] = []
@@ -139,6 +144,10 @@ export function renderLevelsMeta(rows: readonly LevelRow[]): string {
     '  readonly rain: boolean',
     '  /** Levels.txt Mud: mud bubbles spawn on visible water floor tiles. Read through D2Common #10499. */',
     '  readonly mud: boolean',
+    '  /** Levels.txt DrawEdges (+0x09): stamps 3-cell Act default floor borders in DrawFloors (0x6FAC40BA). */',
+    '  readonly drawEdges: boolean',
+    '  /** Levels.txt FloorFilter (+0x214): enables layer-1 floor filtering in DrawFloors (0x6FAC41DC). */',
+    '  readonly floorFilter: boolean',
     '}',
     '',
     'export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>> = Object.freeze({',
@@ -158,6 +167,8 @@ export function renderLevelsMeta(rows: readonly LevelRow[]): string {
       `    noPer: ${String(row.noPer)},`,
       `    rain: ${String(row.rain)},`,
       `    mud: ${String(row.mud)},`,
+      `    drawEdges: ${String(row.drawEdges)},`,
+      `    floorFilter: ${String(row.floorFilter)},`,
       '  },',
     )
   }

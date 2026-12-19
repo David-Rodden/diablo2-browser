@@ -1924,9 +1924,11 @@ export function handleHudMouseUp(
   // `WorldPanels`, the close fires only when the release lands back on it.
   const closeLeftPt = toLeftDockLocal(logicalX, logicalY, docking)
   const wasUseItemClose = isUseItemPanel(hud.leftPanel)
+  const wasWaypointClose = hud.leftPanel === 'waypoint'
   if (hud.worldPanels.releaseCloseButton(closeLeftPt.x, closeLeftPt.y, logicalX, logicalY)) {
     // D2Client.dll 0x6FB4FDD8: UseItem cancel plays UI sound 1 once (no extra sound 4).
-    if (!wasUseItemClose) {
+    // D2Client.dll 0x6FB5A5C3: Waypoint close already played UI sound 4 on mouse-down.
+    if (!wasUseItemClose && !wasWaypointClose) {
       hud.onPlayUiSound?.(4)
     }
     if (hud.leftPanel !== 'none' && hud.worldPanels.activePanel === 'none') {

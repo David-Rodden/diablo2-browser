@@ -146,6 +146,12 @@ export interface DrawOptions {
    * `D2Gdi.dll`, and `D2DDraw.dll` (SPEC #830 §7.3, §11 Q11).
    */
   readonly columnTints?: readonly (readonly [number, number, number])[] | undefined
+  /**
+   * `DrawFloors` (`D2Client:0x6FAC41DC..0x6FAC4233`) `bFloorFilter` flag (`Levels.txt FloorFilter != 0 && layer === 1`).
+   * Applied on non-indexed RGBA atlases via `GL_LINEAR` vs `GL_NEAREST` (`D2Direct3D:0x6F88903A..0x6F889072`);
+   * ignored on palette-indexed R8 atlases to keep nearest-neighbor index lookups intact (`D2DDraw:0x6F8C5FB0`).
+   */
+  readonly floorFilter?: boolean | undefined
 }
 
 /**
@@ -508,6 +514,8 @@ export class SpriteRenderer {
 
   /** All textures allocated and managed by this renderer. */
   private readonly allocatedTextures = new Set<WebGLTexture>()
+  /** Non-indexed RGBA textures currently configured with `GL_LINEAR` via `DrawOptions.floorFilter`. */
+  private readonly linearFilteredTextures = new WeakSet<WebGLTexture>()
   /** Synthesized D2Win 0x6F8EF110 170% brighten shift (`[0x6F932738]`) for the active act palette. */
   private brightenShift170: Pl2Transform | null = null
   /** Synthesized D2Win 0x6F8EF1BA red-only shift (`[0x6F932938]`) for the active act palette. */
@@ -1672,6 +1680,7 @@ export class SpriteRenderer {
       rawPage && typeof rawPage === 'object' && 'texture' in rawPage && typeof rawPage.width === 'number'
         ? rawPage
         : this.defaultAtlas
+    this.applyAtlasFilter(page, options.floorFilter)
     const unit = this.unitFor(page)
     const u0 = frame.x / page.width
     const v0 = frame.y / page.height
@@ -1822,6 +1831,7 @@ export class SpriteRenderer {
       rawPage && typeof rawPage === 'object' && 'texture' in rawPage && typeof rawPage.width === 'number'
         ? rawPage
         : this.defaultAtlas
+    this.applyAtlasFilter(page, options.floorFilter)
     const unit = this.unitFor(page)
     const u0 = frame.x / page.width
     const v0 = frame.y / page.height
@@ -1922,6 +1932,19 @@ export class SpriteRenderer {
    * @param page - the atlas page the caller wants to sample.
    * @returns the texture unit index to write into the vertices.
    */
+  private applyAtlasFilter(page: AtlasHandle, floorFilter: boolean | undefined): void {
+    if (page.indexed === true || page.texture === null) return
+    const wantLinear = floorFilter === true
+    if (wantLinear === this.linearFilteredTextures.has(page.texture)) return
+    this.flush()
+    const filterMode = wantLinear ? this.gl.LINEAR : this.gl.NEAREST
+    this.gl.bindTexture(this.gl.TEXTURE_2D, page.texture)
+    this.gl.texParameteri(this.gl.TEXTURE_2D, this.gl.TEXTURE_MIN_FILTER, filterMode)
+    this.gl.texParameteri(this.gl.TEXTURE_2D, this.gl.TEXTURE_MAG_FILTER, filterMode)
+    if (wantLinear) this.linearFilteredTextures.add(page.texture)
+    else this.linearFilteredTextures.delete(page.texture)
+  }
+
   private unitFor(page: AtlasHandle): number {
     const count = this.batchTextureCount
     for (let unit = 0; unit < count; unit += 1) {

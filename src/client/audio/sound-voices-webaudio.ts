@@ -137,6 +137,8 @@ export class WebAudioSoundVoices implements SoundVoiceBackend {
   private currentEaxPreset: SoundEnvironEaxPreset113c | null = null
   private currentEaxEnvIdx = 0
   private reverbBus: ContextReverbBus | null = null
+  private deferredStopTime: number | null = null
+  private readonly deferredStoppedVoices = new Set<ActiveVoiceNodes>()
 
   constructor(
     output: () => WebAudioOutputBus113c | null,
@@ -588,6 +590,29 @@ export class WebAudioSoundVoices implements SoundVoiceBackend {
     }
   }
 
+  /**
+   * Schedules subsequent `stop()` calls to halt `AudioBufferSourceNode`s at `whenSec` (used during
+   * `D2sound!#10023` 180 ms global exit fade-out so voices fade through `masterGain` without clicks).
+   */
+  setDeferredStopTime(whenSec: number | null): void {
+    this.deferredStopTime = whenSec !== null && Number.isFinite(whenSec) && whenSec >= 0 ? whenSec : null
+  }
+
+  /** Immediately halts and disconnects any voices awaiting a deferred fade-out stop. */
+  flushDeferredStops(): void {
+    if (this.deferredStoppedVoices.size === 0) return
+    for (const active of [...this.deferredStoppedVoices]) {
+      this.deferredStoppedVoices.delete(active)
+      try {
+        active.source.onended = null
+        active.source.stop()
+      } catch {
+        // Ignore if already stopped
+      }
+      this.disconnectNodes(active)
+    }
+  }
+
   stop(voice: number): void {
     // D2Sound:0x6F9B6980: only invalidate an in-flight async load; never insert unbounded keys for idle voices.
     if (this.pendingTokens.has(voice)) {
@@ -599,11 +624,28 @@ export class WebAudioSoundVoices implements SoundVoiceBackend {
     const active = this.voices.get(voice)
     if (active === undefined) return
     this.voices.delete(voice)
-    try {
-      active.source.onended = null
-      active.source.stop()
-    } catch {
-      // Ignore if already stopped
+    if (this.deferredStopTime !== null) {
+      const stopAt = this.deferredStopTime
+      this.deferredStoppedVoices.add(active)
+      active.source.onended = () => {
+        if (this.deferredStoppedVoices.delete(active)) {
+          this.disconnectNodes(active)
+        }
+      }
+      try {
+        active.source.stop(stopAt)
+        return
+      } catch {
+        this.deferredStoppedVoices.delete(active)
+        active.source.onended = null
+      }
+    } else {
+      try {
+        active.source.onended = null
+        active.source.stop()
+      } catch {
+        // Ignore if already stopped
+      }
     }
     this.disconnectNodes(active)
   }

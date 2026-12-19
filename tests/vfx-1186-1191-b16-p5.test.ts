@@ -152,25 +152,26 @@ describe('B16-p5 Monster Skill VFX Parity (#1186–#1191)', () => {
   })
 
   describe('#1190 (B16-29): CltDo73 Teleport family (#292 Teleport 2, #329 Baal Teleport, #331 Baal Clone Teleport)', () => {
-    it('spawns 0 missiles for #292, baalteleport at destination for #329, and baalclonedeath at origin + baalteleport at destination for #331', () => {
+    it('spawns 0 missiles for #292, baalteleport at caster pos (slvl=1) for #329, and baalclonedeath + baalteleport at caster pos for #331', () => {
       // #292 Teleport 2: no client missiles
       const world292 = new ClientWorld()
       const wolf = createMonsterCaster(world292, 420, 970, 100, 100)
       ;(world292 as any).spawnMissilesForSkill(wolf, 292, 115, 108, 1)
       expect(getActiveMissiles(world292)).toHaveLength(0)
 
-      // #329 Baal Teleport: baalteleport (#613) at destination only
+      // #329 Baal Teleport: CltDo[73] (0x6FB74513..0x6FB74525) spawns baalteleport (#613) at caster's current (x, y) with slvl=1
       const world329 = new ClientWorld()
       const baal = createMonsterCaster(world329, 544, 971, 100, 100)
-      ;(world329 as any).spawnMissilesForSkill(baal, 329, 115, 108, 1)
+      ;(world329 as any).spawnMissilesForSkill(baal, 329, 115, 108, 5)
       const m329 = getActiveMissiles(world329)
       expect(m329).toHaveLength(1)
       expect(m329[0]!.missileKey).toBe('baalteleport')
-      expect(m329[0]!.x).toBe(115)
-      expect(m329[0]!.y).toBe(108)
+      expect(m329[0]!.x).toBe(100)
+      expect(m329[0]!.y).toBe(100)
+      expect(m329[0]!.skillLevel).toBe(1)
       expect(m329[0]!.sourceSkillId).toBe(329)
 
-      // #331 Baal Clone Teleport: baalclonedeath (#614) at origin + baalteleport (#613) at destination
+      // #331 Baal Clone Teleport: CltSt[48] baalclonedeath (#614) + CltDo[73] baalteleport (#613) at caster's current (x, y)
       const world331 = new ClientWorld()
       const clone = createMonsterCaster(world331, 574, 972, 100, 100)
       ;(world331 as any).spawnMissilesForSkill(clone, 331, 115, 108, 1)
@@ -183,8 +184,9 @@ describe('B16-p5 Monster Skill VFX Parity (#1186–#1191)', () => {
       expect(originM.y).toBe(100)
       expect(originM.sourceSkillId).toBe(331)
       expect(destM).toBeDefined()
-      expect(destM.x).toBe(115)
-      expect(destM.y).toBe(108)
+      expect(destM.x).toBe(100)
+      expect(destM.y).toBe(100)
+      expect(destM.skillLevel).toBe(1)
       expect(destM.sourceSkillId).toBe(331)
     })
   })

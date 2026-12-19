@@ -1754,9 +1754,26 @@ function rectsOverlap(a: OverheadSpeechRect113c, b: OverheadSpeechRect113c): boo
 }
 
 /**
- * Adjusts `candidate` vertically to avoid overlapping up to 16 previously placed overhead
- * speech bubble rectangles (`D2Client.dll` `0x6fb2af20` `MSG_AvoidOverheadRectOverlap`),
- * then registers the adjusted rectangle in `placedRects`.
+ * `D2Client.dll 0x6FB913DC..0x6FB913FF` (count `8` at `0x6FB913FC`): sign table read by
+ * `0x6FB2AFE1` (`mov eax, [ebp*4 + 0x6fb913dc]`) for both `dx` and `dy` in the overhead
+ * speech-bubble de-overlapper (`0x6FB2AF20`).
+ */
+export const OVERHEAD_BUBBLE_SIGN_TABLE_113C: readonly number[] = [1, 1, -1, 1, 1, -1, -1, -1]
+/** `D2Client.dll 0x6FB2AFA2` / `0x6FB2AFB0`: X/Y search step sizes (`50`, `35`). */
+export const OVERHEAD_BUBBLE_SEARCH_STEP_X_113C = 0x32
+export const OVERHEAD_BUBBLE_SEARCH_STEP_Y_113C = 0x23
+/** `D2Client.dll 0x6FB2AFFC` / `0x6FB2B002` / `0x6FB2B07A` / `0x6FB2B091`: search limit & test rect size (`400x280`). */
+export const OVERHEAD_BUBBLE_SEARCH_LIMIT_X_113C = 0x190
+export const OVERHEAD_BUBBLE_SEARCH_LIMIT_Y_113C = 0x118
+
+/**
+ * Resolves overhead speech-bubble rectangle overlap per `D2Client.dll 0x6FB2AF20..0x6FB2B11D`:
+ * - Caps tracked rects at `16` (`0x10`, `0x6FB2AF28`), returning `null` when full.
+ * - Accepts `candidate` immediately when `placedRects` is empty (`0x6FB2AF36`) or no tracked rect
+ *   intersects it (`USER32!IntersectRect`, `0x6FB2AF8B`).
+ * - On collision, runs the bounded 2D offset search (`dx = 50..350` step `50`, `dy = 35..245`
+ *   step `35`, `i = 0..7` indexing `OVERHEAD_BUBBLE_SIGN_TABLE_113C[i]`) with a `400x280` test
+ *   rect inside `[0, screenWidth] x [0, screenHeight]`, returning `null` if none fits.
  */
 export function resolveOverheadBubbleOverlap113c(
   candidate: {
@@ -1783,31 +1800,64 @@ export function resolveOverheadBubbleOverlap113c(
     right?: number
     bottom?: number
   }>,
+  screenWidth = 800,
+  screenHeight = 600,
 ): OverheadSpeechRect113c | null {
-  const cur = normalizeOverheadRect(candidate)
-  const tracked = placedRects.slice(0, OVERHEAD_BUBBLE_MAX_TRACKED_RECTS).map(normalizeOverheadRect)
-  let guard = 0
-  let placed = false
-  while (guard < OVERHEAD_BUBBLE_MAX_TRACKED_RECTS) {
-    const colliding = tracked.find((other) => rectsOverlap(cur, other))
-    if (!colliding) {
-      placed = true
-      break
-    }
-    cur.bottom = colliding.top - 2
-    cur.top = cur.bottom - cur.height
-    cur.y = cur.top
-    guard++
-  }
-  // D2Client.dll 0x6FB2CB02..0x6FB2CB2C: if 0x6FB2AF20 returns 0 (no non-overlapping slot found),
-  // free the bubble and return WITHOUT drawing.
-  if (!placed) {
+  // 0x6FB2AF28: cmp ebp, 0x10; jge return 0
+  if (placedRects.length >= OVERHEAD_BUBBLE_MAX_TRACKED_RECTS) {
     return null
   }
-  if (placedRects.length < OVERHEAD_BUBBLE_MAX_TRACKED_RECTS) {
+  const cur = normalizeOverheadRect(candidate)
+  // 0x6FB2AF36: first bubble stores unconditionally.
+  if (placedRects.length === 0) {
     placedRects.push({ ...cur })
+    return cur
   }
-  return cur
+  const tracked = placedRects.map(normalizeOverheadRect)
+  if (!tracked.some((other) => rectsOverlap(cur, other))) {
+    placedRects.push({ ...cur })
+    return cur
+  }
+  // 0x6FB2AFA2..0x6FB2B0A0: bounded 2D search with 400x280 (`0x190 x 0x118`) test rect.
+  for (
+    let dx = OVERHEAD_BUBBLE_SEARCH_STEP_X_113C;
+    dx < OVERHEAD_BUBBLE_SEARCH_LIMIT_X_113C;
+    dx += OVERHEAD_BUBBLE_SEARCH_STEP_X_113C
+  ) {
+    for (
+      let dy = OVERHEAD_BUBBLE_SEARCH_STEP_Y_113C;
+      dy < OVERHEAD_BUBBLE_SEARCH_LIMIT_Y_113C;
+      dy += OVERHEAD_BUBBLE_SEARCH_STEP_Y_113C
+    ) {
+      for (let i = 0; i < OVERHEAD_BUBBLE_SIGN_TABLE_113C.length; i += 1) {
+        const sign = OVERHEAD_BUBBLE_SIGN_TABLE_113C[i]!
+        const left = cur.left + sign * dx
+        const top = cur.top + sign * dy
+        const right = left + OVERHEAD_BUBBLE_SEARCH_LIMIT_X_113C
+        const bottom = top + OVERHEAD_BUBBLE_SEARCH_LIMIT_Y_113C
+        if (left < 0 || right > screenWidth || top < 0 || bottom > screenHeight) {
+          continue
+        }
+        const testRect: OverheadSpeechRect113c = {
+          x: left,
+          y: top,
+          w: OVERHEAD_BUBBLE_SEARCH_LIMIT_X_113C,
+          h: OVERHEAD_BUBBLE_SEARCH_LIMIT_Y_113C,
+          width: OVERHEAD_BUBBLE_SEARCH_LIMIT_X_113C,
+          height: OVERHEAD_BUBBLE_SEARCH_LIMIT_Y_113C,
+          left,
+          top,
+          right,
+          bottom,
+        }
+        if (!tracked.some((other) => rectsOverlap(other, testRect))) {
+          placedRects.push({ ...testRect })
+          return testRect
+        }
+      }
+    }
+  }
+  return null
 }
 
 /**

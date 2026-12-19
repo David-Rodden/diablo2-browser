@@ -598,6 +598,7 @@ export interface ResolvableItem {
   readonly isGold?: boolean | undefined
   readonly amount?: number | undefined
   readonly gold?: number | undefined
+  readonly quantity?: number | undefined
   readonly invtransform?: string | undefined
   readonly chrtransform?: string | undefined
   readonly variant?: number | undefined
@@ -778,11 +779,23 @@ function normalizeDyedBaseKey(key: string, dyeColor: string | null, itemRects: R
  * Pure sprite-key resolver returning `{ baseKey, dyeColor }` for an inventory item.
  * Unidentified items always return their base `invfile` key and `dyeColor: null`.
  */
-export function resolveItemSpriteKey(rawItem: ResolvableItem): ResolvedItemSpriteKey | null {
-  const itemRects = BAKED_UI_MANIFEST.itemRects
+export function resolveItemSpriteKey(
+  rawItem: ResolvableItem,
+  itemRects: Record<string, SpriteRect> = BAKED_UI_MANIFEST.itemRects,
+): ResolvedItemSpriteKey | null {
   const { item, canUseUniqueSetName } = prepareItemSpriteLookup(rawItem)
   const rawDye = typeof item.invtransform === 'string' ? item.invtransform.trim().toLowerCase() : ''
   const dyeColor = rawDye.length > 0 ? rawDye : null
+
+  // Gold stack UI tier (`D2Client.dll 0x6FB1B5C0..0x6FB1B5ED`, ITEMTYPE_Gold stat 0x0e):
+  // prefer `invgld_0..3` when present in `itemRects`, else `invgld` (retail `invgld.dc6` is 1 group x 1 frame 28x28).
+  if (item.isGold || item.code === 'gld') {
+    const amount = Number(item.amount ?? item.gold ?? item.quantity ?? 0)
+    const tierKey = getGoldInvKey113c(amount)
+    if (itemRects[tierKey]) return { baseKey: tierKey, dyeColor }
+    if (itemRects['invgld']) return { baseKey: 'invgld', dyeColor }
+    return null
+  }
 
   // Tier 0: Transformed dyed item lookup: `${invFile}_${invtransform}`
   const targetInv =
@@ -848,6 +861,12 @@ export function resolveItemSpriteRect(
   itemRects: Record<string, SpriteRect> = BAKED_UI_MANIFEST.itemRects,
 ): SpriteRect | null {
   const { item, canUseUniqueSetName } = prepareItemSpriteLookup(rawItem)
+  if (item.isGold || item.code === 'gld') {
+    const amount = Number(item.amount ?? item.gold ?? item.quantity ?? 0)
+    const tierKey = getGoldInvKey113c(amount)
+    return itemRects[tierKey] ?? itemRects['invgld'] ?? null
+  }
+
   // Tier 0: Transformed dyed item lookup: `${invFile}_${invtransform}`
   const targetInv =
     item.invFile ||
@@ -1018,14 +1037,30 @@ export function computeCursorItemGridPlacement(
  * - Tier 2 (`flpgld_2`): 500–4999 gold (32×20 px).
  * - Tier 3 (`flpgld_3`): 5000+ gold (46×23 px).
  */
+/**
+ * `D2Client.dll 0x6FB1B5C0..0x6FB1B5ED` (`ITEMTYPE_Gold = 4`, stat `0x0E` `STAT_GOLD`):
+ * 4-tier stack visual index shared by UI gold icons (`invgld`) and ground flippy (`flpgld`):
+ * `< 100 -> 0`, `100..499 -> 1`, `500..4999 -> 2`, `>= 5000 -> 3` (unsigned compare `jb`/`jae`).
+ */
+export function getGoldStackTier113c(amount: number): 0 | 1 | 2 | 3 {
+  const safe = Number.isFinite(amount) && amount >= 0 ? Math.floor(amount) : 0
+  if (safe >= 5000) return 3
+  if (safe >= 500) return 2
+  if (safe >= 100) return 1
+  return 0
+}
+
+/** UI inventory gold sprite key for `amount` (`D2Client.dll 0x6FB1B5C0..0x6FB1B5ED`). */
+export function getGoldInvKey113c(
+  amount: number,
+): 'invgld_0' | 'invgld_1' | 'invgld_2' | 'invgld_3' {
+  return `invgld_${getGoldStackTier113c(amount)}`
+}
+
 export function getGoldFlippyKey(
   amount: number,
 ): 'flpgld_0' | 'flpgld_1' | 'flpgld_2' | 'flpgld_3' {
-  const safeAmount = Math.max(1, Math.floor(amount || 1))
-  if (safeAmount >= 5000) return 'flpgld_3'
-  if (safeAmount >= 500) return 'flpgld_2'
-  if (safeAmount >= 100) return 'flpgld_1'
-  return 'flpgld_0'
+  return `flpgld_${getGoldStackTier113c(amount)}`
 }
 
 export function getGoldFlippyRect(

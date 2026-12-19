@@ -477,15 +477,12 @@ export class SoundEnviron113c {
   /**
    * D2Client.dll 0x6fb30645-0x6fb306b5: Triggers a one-shot thunder variant in `202..204` (`event_thunder_1..3`)
    * with a `25 + rand(50)` tick delay (`25..74` ticks) and `SetSoundPos(h, x, y, 0)` where `y = -200 + rand(400)`
-   * (drawn first at 0x6fb3067a) and `x = -200 + rand(400)` (drawn second at 0x6fb30690).
+   * (drawn first at 0x6fb306a0) and `x = -200 + rand(400)` (drawn second at 0x6fb306a8).
+   *
+   * Executes unconditionally whenever armed lightning fires (including on dry/indoor or snow levels);
+   * `bRain` is only checked afterward at `0x6fb306d6` for `Weather_DrawParticles`.
    */
   triggerThunder(rngOverride?: D2Rng): number {
-    if (this.snowingValue) {
-      return 0
-    }
-    if (this.levelIdValue !== 0 && !isLevelRainable113c(this.levelIdValue, this.snowingValue)) {
-      return 0
-    }
     const rng = rngOverride ?? this.rng
     const delayTicks = THUNDER_DELAY_MIN_TICKS_113C + rng.rand(THUNDER_DELAY_SPAN_TICKS_113C)
     const h = this.records.play(WEATHER_THUNDER_SOUND_ID_113C, { delayTicks })
@@ -776,7 +773,7 @@ export class SoundEnviron113c {
       this.records.stop(this.ambienceHandleValue)
     }
     if (typeof this.records.stopEventsExcept113c === 'function') {
-      this.records.stopEventsExcept113c(wantEvent)
+      this.records.stopEventsExcept113c(wantEvent, 0)
     } else if (this.eventHandleValue !== 0) {
       this.records.stop(this.eventHandleValue)
     }

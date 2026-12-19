@@ -11,6 +11,7 @@
  */
 import {
   SorceressLayerCompositor,
+  isValidItemPaletteTransform,
   type SorceressAppearanceSpec,
   type SorceressComponent,
   type LayerAppearance,
@@ -142,9 +143,9 @@ export function buildAvatarSpecFromStatstring(
       transform =
         encodedTransform === 0
           ? 8
-          : encodedTransform === 3 || encodedTransform === 4
-            ? 0
-            : encodedTransform
+          : isValidItemPaletteTransform(encodedTransform)
+            ? encodedTransform
+            : 0
     }
     return transform > 0 ? { variant: token, transform, color } : { variant: token, transform: 0, color: null }
   }

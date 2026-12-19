@@ -50,6 +50,7 @@ export type BnetFlowStage =
   | 'door_loading'
   | 'in_game'
   | 'end_game'
+  | 'disconnect_error'
 
 export type FrontendScreen = BnetFlowStage
 
@@ -60,10 +61,28 @@ export type FrontendScreen = BnetFlowStage
 export interface EndGameScreenState {
   /** Character name, Font42 gold at y_bottom 187 (`0x6faf2c70`). */
   readonly nameLine: string
-  /** `GetCharacterTitle(...) + name`, Font42 gold at y_bottom 357 (`0x6faf2e47`). */
+  /** `GetCharacterTitle(...) + name`, Font42 gold at y_bottom 277 classic / 357 expansion (`0x6faf2e47`). */
   readonly titleLine: string
+  /** Expansion (`true`, default when omitted) vs Classic (`false`, 640x480 `endgame.dc6` + string 5099). */
+  readonly expansion?: boolean | undefined
   /** OK button pressed (`0x6fbcc410`, set by mouse-down inside the button, `0x6faf2f40`). */
   pressed: boolean
+}
+
+/** `D2Client.dll 0x6FAF358B`: disconnect-error countdown `[0x6FBCC3D0] = 0x258` (600 rendered frames). */
+export const DISCONNECT_ERROR_FRAMES_113C = 600
+
+/**
+ * `D2Client.dll 0x6FAF3420` (`DrawDisconnectError`) / `0x6FAF3A40` modal loop state:
+ * full-screen black overlay showing the localized `.tbl` message from `0x6FBA4790[errorCode]`
+ * for `600` frames before returning to the lobby (or login if BNCS/MCP is also gone).
+ */
+export interface DisconnectErrorScreenState {
+  readonly errorCode: number
+  readonly stringId: number
+  readonly message: string
+  remainingFrames: number
+  readonly returnTarget: 'lobby' | 'login' | 'char_select'
 }
 
 /** Campfire class IDs in left-to-right screen order (`D2Launch.dll` @ `0x6fa68df8`). */
@@ -328,6 +347,8 @@ export interface BnetFlowState {
 
   // Victory screen after S2C 0x61 07 (`end_game` stage)
   endGame: EndGameScreenState | null
+  // Post-game disconnect error overlay (`0x6faf3420`, `disconnect_error` stage)
+  disconnectError: DisconnectErrorScreenState | null
 
   // Active keyboard focus
   activeInput: ActiveInputField
@@ -1288,6 +1309,7 @@ export function createInitialFlowState(initialRoster: RosterCharacter[] = []): B
     sceneReady: false,
 
     endGame: null,
+    disconnectError: null,
 
     activeInput: null,
   }
@@ -3251,6 +3273,8 @@ export function returnToLoginAfterSessionLoss(state: BnetFlowState, reason: stri
   state.joinGameDetailsScroll = 0
   state.doorFrame = 0
   state.sceneReady = false
+  state.endGame = null
+  state.disconnectError = null
   state.activeInput = 'accountPassword'
   resetHeroAvatarAnims(state)
 }

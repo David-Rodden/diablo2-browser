@@ -30,9 +30,11 @@
  * - Palette index 0 is transparent, exactly as in `.dc6`; `mask` records which
  *   pixels are opaque so a renderer never has to test a sentinel index.
  *
- * Frames flagged bottom-up are decoded and then flipped vertically — see
- * `flipFrameRows`, which documents the one place the reference gives no answer
- * because it panics instead of implementing the case.
+ * Frames flagged `bottomUp` place their top edge at `offsetY` rather than
+ * `offsetY - height + 1` (`D2CMP:0x6FE23290..0x6FE232A2`, `0x6FE24C2A..0x6FE24C3E`,
+ * `0x6FE23428..0x6FE2343A`) and keep decoded rows in top-down scratch order
+ * without mirroring (`EncodeRLE` at `0x6FE23628..0x6FE23658` walks `+pitch`
+ * directly into the flipped RLE stream).
  */
 import { BitReader } from './bitstream.ts'
 import { CelError } from './sprite.ts'
@@ -86,11 +88,8 @@ export interface DccFrame {
   /** The decoded canvas; its dimensions are the direction's box size. */
   readonly frame: SpriteFrame
   /**
-   * Whether the file stored this frame's rows bottom-up, so they were flipped.
-   *
-   * Exposed because the reference implementation refuses this case outright: the
-   * only way to measure how much of a data set depends on the flip judgement is
-   * to count the frames that took that path after decoding.
+   * Whether the frame header's `bottomUp` flag is set (`D2CMP:0x6FE23290`).
+   * Places the frame's top edge at `offsetY` instead of `offsetY - height + 1`.
    */
   readonly bottomUp: boolean
 }
@@ -278,12 +277,14 @@ function decodeDirectionInner(
   }
 
   const frames: FrameState[] = []
+  let totalOptionalBytes = 0
   let minX = Number.MAX_SAFE_INTEGER
   let minY = Number.MAX_SAFE_INTEGER
   let maxX = -Number.MAX_SAFE_INTEGER
   let maxY = -Number.MAX_SAFE_INTEGER
   for (let i = 0; i < framesPerDirection; i += 1) {
-    const frame = readFrameHeader(reader, widths, i, where)
+    const { frame, optionalDataBytes } = readFrameHeader(reader, widths, i, where)
+    totalOptionalBytes += optionalDataBytes
     minX = Math.min(minX, frame.box.left)
     minY = Math.min(minY, frame.box.top)
     maxX = Math.max(maxX, frame.box.left + frame.box.width)
@@ -291,14 +292,19 @@ function decodeDirectionInner(
     frames.push(frame)
   }
   const box: DccBox = { left: minX, top: minY, width: maxX - minX, height: maxY - minY }
-  if (box.width <= 0 || box.height <= 0 || box.width * box.height > MAX_PIXELS) {
+  if (box.width < 0 || box.height < 0 || box.width * box.height > MAX_PIXELS) {
     throw new CelError(`${where}: canvas ${String(box.width)}x${String(box.height)} is implausible`)
   }
 
-  if (widths.optionalData > 0) {
-    throw new CelError(
-      `${where}: frames declare ${String(widths.optionalData)} bits of optional data, which this decoder does not implement`,
-    )
+  // D2CMP:0x6FE246A6..0x6FE246FA: only when the summed per-frame optional byte
+  // count is non-zero does the decoder byte-align and skip `total * 8` bits.
+  if (totalOptionalBytes > 0) {
+    const alignPad = (8 - (reader.bitOffset & 7)) & 7
+    const skipTotalBits = alignPad + totalOptionalBytes * 8
+    if (reader.bitOffset + skipTotalBits > data.length * 8) {
+      throw new CelError(`${where}: optional frame data (${String(totalOptionalBytes)} bytes) exceeds file bounds`)
+    }
+    reader.skipBits(skipTotalBits)
   }
 
   // The declared sizes are *bit* counts. Each stream is walked through a clone
@@ -367,7 +373,6 @@ function decodeDirectionInner(
     if (!frame) continue
     const pixels = canvases[i]
     if (!pixels) continue
-    if (frame.bottomUp) flipFrameRows(pixels, box, frame.box)
     decoded.push({
       width: frame.width,
       height: frame.height,
@@ -384,45 +389,52 @@ function decodeDirectionInner(
 /**
  * Read one frame header.
  *
- * The box is derived from the anchor: a frame is placed top-down relative to its
- * `yOffset`, so its top edge sits `height - 1` rows above it. Bottom-up frames
- * get the same box — the flag describes storage order, not placement, and the
- * reference computes no alternative — and are flipped after decoding instead.
+ * Per `D2CMP:0x6FE23290..0x6FE232A2` and `0x6FE23428..0x6FE2343A`, `bottomUp`
+ * anchors the frame's top edge at `offsetY` directly, whereas `bottomUp = false`
+ * uses the bottom-inclusive `offsetY - height + 1` (or `offsetY` when empty).
+ * Empty frames (`width === 0 || height === 0`) are permitted and skipped by
+ * cell iteration (`D2CMP:0x6FE233F0..0x6FE23409`).
  *
  * @param reader - the direction reader, positioned at the frame header.
  * @param widths - the direction's declared field widths.
  * @param index - the frame index.
  * @param where - error-message prefix.
- * @returns the frame header fields.
+ * @returns the frame header state and its unsigned optional byte count.
  */
-function readFrameHeader(reader: BitReader, widths: FieldWidths, index: number, where: string): FrameState {
+function readFrameHeader(
+  reader: BitReader,
+  widths: FieldWidths,
+  index: number,
+  where: string,
+): { frame: FrameState; optionalDataBytes: number } {
   const at = `${where} frame ${String(index)}`
   reader.getBits(widths.variable0) // per-frame scratch value, never used
   const width = reader.getBits(widths.width)
   const height = reader.getBits(widths.height)
   const offsetX = reader.getSignedBits(widths.xOffset)
   const offsetY = reader.getSignedBits(widths.yOffset)
-  reader.getBits(widths.optionalData) // must be zero-length; enforced after the frame headers
+  const optionalDataBytes = reader.getBits(widths.optionalData)
   reader.getBits(widths.codedBytes) // coded byte count, only meaningful to the encoder
   const bottomUp = reader.getBit() === 1
 
-  if (width * height > MAX_PIXELS) {
+  if (width < 0 || height < 0 || width * height > MAX_PIXELS) {
     throw new CelError(`${at}: implausible size ${String(width)}x${String(height)}`)
   }
-  if (width <= 0 || height <= 0) {
-    throw new CelError(`${at}: empty frame ${String(width)}x${String(height)}`)
-  }
 
+  const top = bottomUp || height === 0 ? offsetY : offsetY - height + 1
   return {
-    box: { left: offsetX, top: offsetY - height + 1, width, height },
-    width,
-    height,
-    offsetX,
-    offsetY,
-    bottomUp,
-    horizontalCellCount: 0,
-    verticalCellCount: 0,
-    cells: [],
+    frame: {
+      box: { left: offsetX, top, width, height },
+      width,
+      height,
+      offsetX,
+      offsetY,
+      bottomUp,
+      horizontalCellCount: 0,
+      verticalCellCount: 0,
+      cells: [],
+    },
+    optionalDataBytes,
   }
 }
 
@@ -434,10 +446,14 @@ function readFrameHeader(reader: BitReader, widths: FieldWidths, index: number, 
  */
 function calculateCells(state: DirectionState): void {
   const { box } = state
-  const horizontal = 1 + Math.trunc((box.width - 1) / CELL_SIZE)
-  const vertical = 1 + Math.trunc((box.height - 1) / CELL_SIZE)
+  const horizontal = box.width === 0 ? 0 : 1 + Math.trunc((box.width - 1) / CELL_SIZE)
+  const vertical = box.height === 0 ? 0 : 1 + Math.trunc((box.height - 1) / CELL_SIZE)
   state.horizontalCellCount = horizontal
   state.verticalCellCount = vertical
+  if (horizontal === 0 || vertical === 0) {
+    state.cells = []
+    return
+  }
 
   const cellWidths = new Array<number>(horizontal).fill(CELL_SIZE)
   cellWidths[horizontal - 1] = box.width - CELL_SIZE * (horizontal - 1)
@@ -474,6 +490,12 @@ function calculateCells(state: DirectionState): void {
  * @param frame - the frame to decompose.
  */
 function recalculateCells(state: DirectionState, frame: FrameState): void {
+  if (frame.width === 0 || frame.height === 0) {
+    frame.horizontalCellCount = 0
+    frame.verticalCellCount = 0
+    frame.cells = []
+    return
+  }
   const { box } = state
   const firstWidth = CELL_SIZE - ((frame.box.left - box.left) % CELL_SIZE)
   const firstHeight = CELL_SIZE - ((frame.box.top - box.top) % CELL_SIZE)
@@ -597,11 +619,12 @@ function fillPixelBuffer(
           if (encoded !== 0) {
             value = rawPixelCodes.getBits(8)
           } else {
+            // D2CMP:0x6FE23EA0..0x6FE23EAE accumulates in 8-bit `bl` before comparing against lastPixel.
             let displacement = codes.getBits(4)
-            value = lastPixel + displacement
+            value = (lastPixel + displacement) & 0xff
             while (displacement === 15) {
               displacement = codes.getBits(4)
-              value += displacement
+              value = (value + displacement) & 0xff
             }
           }
           if (value === lastPixel) {
@@ -666,6 +689,9 @@ function fillPixelBuffer(
 function generateFrames(state: DirectionState, buffer: PixelBufferEntry[], codes: BitReader): Uint8Array[] {
   const stride = state.box.width
   const scratch = new Uint8Array(stride * state.box.height)
+  // D2CMP:0x6FE237D8..0x6FE2385A copies same-size cells through a 5x5 stack scratch buffer (stride 5)
+  // so overlapping forward shifts do not clobber unread source pixels.
+  const cellCopyTmp = new Uint8Array(25)
   for (const cell of state.cells) {
     cell.lastWidth = -1
     cell.lastHeight = -1
@@ -698,10 +724,17 @@ function generateFrames(state: DirectionState, buffer: PixelBufferEntry[], codes
             for (let x = 0; x < cell.width; x += 1) scratch[row + x] = 0
           }
         } else {
-          for (let y = 0; y < cell.height; y += 1) {
-            const from = slot.lastXOffset + (y + slot.lastYOffset) * stride
-            const to = cell.xOffset + (y + cell.yOffset) * stride
-            for (let x = 0; x < cell.width; x += 1) scratch[to + x] = (scratch[from + x] ?? 0)
+          if (cell.xOffset !== slot.lastXOffset || cell.yOffset !== slot.lastYOffset) {
+            for (let y = 0; y < cell.height; y += 1) {
+              const from = slot.lastXOffset + (y + slot.lastYOffset) * stride
+              const tmpRow = y * 5
+              for (let x = 0; x < cell.width; x += 1) cellCopyTmp[tmpRow + x] = scratch[from + x] ?? 0
+            }
+            for (let y = 0; y < cell.height; y += 1) {
+              const tmpRow = y * 5
+              const to = cell.xOffset + (y + cell.yOffset) * stride
+              for (let x = 0; x < cell.width; x += 1) scratch[to + x] = cellCopyTmp[tmpRow + x] ?? 0
+            }
           }
           blit(scratch, canvas, cell, stride)
         }
@@ -747,36 +780,6 @@ function blit(from: Uint8Array, to: Uint8Array, cell: CellRect, stride: number):
   for (let y = 0; y < cell.height; y += 1) {
     const row = cell.xOffset + (y + cell.yOffset) * stride
     for (let x = 0; x < cell.width; x += 1) to[row + x] = (from[row + x] ?? 0)
-  }
-}
-
-/**
- * Flip a frame's pixel rows inside the direction canvas.
- *
- * The reference implementation panics with "bottom up frames are not
- * implemented", so this path has no second opinion to check it against. The
- * flag's documented meaning is that the frame's pixel rows are stored
- * bottom-up, so the frame's own art rectangle — not the whole direction canvas —
- * is mirrored about its horizontal centre line, with the box computed exactly as
- * for a top-down frame. Decoding never *skips* such a frame: the only cost of
- * getting the interpretation wrong is a vertically mirrored frame, which is why
- * the flag is also exposed on the decoded frame for counting.
- *
- * @param pixels - the direction-sized canvas, modified in place.
- * @param directionBox - the direction's box, for offsetting the frame rectangle.
- * @param frameBox - the frame's rectangle.
- */
-function flipFrameRows(pixels: Uint8Array, directionBox: DccBox, frameBox: DccBox): void {
-  const top = frameBox.top - directionBox.top
-  const left = frameBox.left - directionBox.left
-  for (let y = 0; y < Math.trunc(frameBox.height / 2); y += 1) {
-    const upper = (top + y) * directionBox.width + left
-    const lower = (top + frameBox.height - 1 - y) * directionBox.width + left
-    for (let x = 0; x < frameBox.width; x += 1) {
-      const swap = (pixels[upper + x] ?? 0)
-      pixels[upper + x] = (pixels[lower + x] ?? 0)
-      pixels[lower + x] = swap
-    }
   }
 }
 

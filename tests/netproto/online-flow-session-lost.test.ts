@@ -147,8 +147,10 @@ describe('D2OnlineFlow session loss', () => {
     expect(h.realm.allClientStreamsClosed()).toBe(true)
   })
 
-  it('D2GS drop in game: one d2gs loss event and BNCS/MCP/D2GS are all disposed', async () => {
+  it('D2GS drop in game: keeps BNCS/MCP alive, returns to realm_ready, and emits onGameDisconnected (D2Client 0x6FAF3550)', async () => {
     const h = createHarness({ characters: 1 })
+    const gameDrops: unknown[] = []
+    h.flow.onGameDisconnected?.((ev) => gameDrops.push(ev))
     await toCharacterScreen(h)
     await h.flow.selectCharacter('d2webbot_sorc')
     await h.flow.createGame({ name: 'loss-game', password: '', difficulty: 0 })
@@ -157,10 +159,13 @@ describe('D2OnlineFlow session loss', () => {
 
     h.realm.latest('game').server.close()
 
-    expect(h.lost).toHaveLength(1)
-    expect(h.lost[0]).toMatchObject({ session: 'd2gs', cause: 'closed', flowState: 'ingame' })
-    expect(h.flow.state).toBe('closed')
-    expect(h.realm.allClientStreamsClosed()).toBe(true)
+    expect(h.lost).toHaveLength(0)
+    expect(gameDrops).toHaveLength(1)
+    expect(gameDrops[0]).toMatchObject({ session: 'd2gs', cause: 'closed', flowState: 'ingame' })
+    expect(h.flow.state).toBe('realm_ready')
+    expect(h.realm.latest('game').client.isClosed).toBe(true)
+    expect(h.realm.latest('bnet').client.isClosed).toBe(false)
+    expect(h.realm.latest('realm').client.isClosed).toBe(false)
   })
 
   it('BNCS loss during a game is reported when the game ends, not by aborting the game', async () => {

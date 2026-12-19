@@ -201,7 +201,7 @@ describe('Wave C3a (cli-s3 P1 Missiles & Weapon Block — 1.13c D2Client.dll Par
       expect((w as any).triggerMissileImpact(bs, bystander.x, bystander.y, false, bystander)).toBe(false)
       expect((w as any).triggerMissileImpact(bs, target.x, target.y, false, target)).toBe(true)
 
-      // Ground-seek (flags=2) retargets closest hostile at range end (0x6FB61270)
+      // Ground-seek (flags=2) retargets the hostile with the smallest unit id inside radius at range end (0x6FB61270)
       const seek = (w as any).spawnMissileByKey('bonespirit', 100, 100, 104, 100, {
         ownerType: 'player',
         ownerId: 1,
@@ -211,7 +211,9 @@ describe('Wave C3a (cli-s3 P1 Missiles & Weapon Block — 1.13c D2Client.dll Par
       const endRes = (w as any).triggerMissileImpact(seek, 104, 100, false)
       expect(endRes).toBe(false)
       expect(seek.cltCountdown).toBe(5)
-      expect(seek.homingTarget?.id).toBe(bystander.id)
+      // 0x6FB61322 passes callback 0x6FB509F0 with excluded id -1 to 0x6FB51860: of the hostiles inside the
+      // radius the one with the SMALLEST unit id is taken (401 `target`), not the closest one (#2193 C3d).
+      expect(seek.homingTarget?.id).toBe(target.id)
       expect(seek.ageTicks).toBe(0)
 
       // Town removes CltDo[7] homing missile immediately

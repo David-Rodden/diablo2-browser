@@ -69,6 +69,7 @@ export class SharedAssetPool {
     this.binaryCache.clear()
     this.blobCache.clear()
     this.imageCache.clear()
+    this.sharedSfxLoader?.dispose()
     this.sharedSfxLoader = null
   }
 

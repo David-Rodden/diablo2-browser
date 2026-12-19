@@ -881,7 +881,7 @@ export function dispatchStateRemFunc0x6FB220B0(
           unit.castState.skillParam3 = 0
           unit.nestCollisionX = 0
           unit.nestCollisionY = 0
-          world.clearSubTileCollisionBits?.(cx, cy, 0x100)
+          world.clearSubTileCollisionPattern113c?.(cx, cy, 1, 0x100, unit.x, unit.y)
         }
       }
       break

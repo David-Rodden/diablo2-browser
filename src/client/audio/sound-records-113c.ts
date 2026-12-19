@@ -719,7 +719,6 @@ export class SoundRecords113c {
   private soloDuckValue = 100
   private lastDuckNow = 0
   private nextVoice = 1
-  private readonly eagerStartOnPlay: boolean
   private externalSoloActive = false
   private soundModeValue: 0 | 1 | 2 = 0
   private readonly soundModeOf: (() => 0 | 1 | 2) | undefined
@@ -739,7 +738,6 @@ export class SoundRecords113c {
     this.voicesValue = options?.voices ?? SILENT_SOUND_VOICES
     for (const row of options?.rows ?? SOUNDS_113C) this.rows.set(row.id, normalizeRow(row))
     this.rowCount = options?.rowCount ?? SOUNDS_ROW_COUNT_113C
-    this.eagerStartOnPlay = options?.rows === undefined
     this.sampleFactsOf =
       options?.sampleFacts ??
       (options?.rows === undefined ? defaultBakedSampleFacts113c : undefined)
@@ -1019,24 +1017,11 @@ export class SoundRecords113c {
     if (row.volume === 0) return 0 // 0x6fb38ab7
     const delay = options.delayTicks ?? 0
     if (!Number.isInteger(delay) || delay < 0) throw new Error(`SoundRecords113c.play: delay ${String(delay)}`)
-    const a2 = options.a2 ?? (options.volume !== undefined ? 2 : 0)
+    const a2 = options.a2 ?? 0
     const a3 = options.a3 ?? 0
     if (!Number.isInteger(a2) || !Number.isInteger(a3)) throw new Error(`SoundRecords113c.play: a2 ${String(a2)} / a3 ${String(a3)}`)
     const unit = options.unit ?? null
     const now = this.clock
-
-    // D9 unshipped WAV exception check: immediately record unshipped and return 0 without throwing
-    if (D9_UNSHIPPED_SOUND_IDS_SET_113C.has(id)) {
-      const picked = (a2 & 1) === 0 && row.groupSize > 1 && this.rng !== undefined ? this.pickVariant(id) : id
-      if (D9_UNSHIPPED_SOUND_IDS_SET_113C.has(picked)) {
-        const recent = this.recentOf(id)
-        recent[1] = recent[0]
-        recent[0] = picked
-        this.unavailable.unshipped += 1
-        this.onUnavailable?.(picked, 'unshipped')
-        return 0
-      }
-    }
 
     // Compound 0x6fb38ac8 → 0x6fb37fe0: reuse the first active record of the group (any state, stop == 0)
     // within `Compound` ticks (unsigned age) or without an age limit for a negative Compound.
@@ -1124,26 +1109,7 @@ export class SoundRecords113c {
     this.pool[slot] = r
     this.active.unshift(r) // D2sound #10034 prepends to [0x6fbcbf30]
     this.attachUnit(r, unit)
-
-    if (this.eagerStartOnPlay && delay === 0 && !r.asyncPending && this.master() > 0) {
-      const maxDist2 = Math.fround(falloffMaxDist(row.falloff) ** 2)
-      if (r.dist2 <= maxDist2) {
-        const started = this.startSound(r, now)
-        if (started) {
-          r.state = 1
-          this.updateChannel(r, this.row(r.id))
-        } else {
-          const playRow = this.row(r.id)
-          if (!playRow.loop && !(playRow.asyncOnly && this.sampleStateOf?.(r.id) === 'loading')) {
-            const idx = this.active.indexOf(r)
-            if (idx >= 0) this.active.splice(idx, 1)
-            this.freeRecord(r)
-            if (D9_UNSHIPPED_SOUND_IDS_SET_113C.has(r.id)) return 0
-          }
-        }
-      }
-    }
-
+    // D2Client.dll 0x6FB38A70: always leave state=0 (pending); variant pick and channel start run in SoundUpdate (0x6FB38DD0).
     return r.handle
   }
 
@@ -1224,28 +1190,29 @@ export class SoundRecords113c {
 
   /**
    * 0x6fb38810: stops via `StopWithFade` (0x6fb38550) every active ambience record in `52..71` (`0x34..0x47`)
-   * whose `groupBase` is neither `groupBase(keepId1)` nor `groupBase(keepId2)`.
+   * whose raw `row.groupBase` (`[row+0x60]`) equals neither raw `keepId1` nor raw `keepId2`
+   * (args are compared directly without normalizing through `groupBase`, `0x6fb38856` / `0x6fb3887d`).
    */
   stopAmbienceExcept113c(keepId1: number, keepId2: number): void {
-    const keepGroup1 = keepId1 > 0 && keepId1 < this.rowCount ? this.row(keepId1).groupBase : -1
-    const keepGroup2 = keepId2 > 0 && keepId2 < this.rowCount ? this.row(keepId2).groupBase : -1
     for (const r of this.active) {
       if (r.id < 52 || r.id > 71) continue
       const grp = this.row(r.id).groupBase
-      if (grp === keepGroup1 || grp === keepGroup2) continue
+      if (grp === keepId1 || grp === keepId2) continue
       this.stopWithFade(r)
     }
   }
 
   /**
    * 0x6fb38770: stops via `StopWithFade` (0x6fb38550) every active environment event record in `72..201`
-   * (`0x48..0xc9`) whose `groupBase` is not `groupBase(keepId)`.
+   * (`0x48..0xc9`) whose raw `row.groupBase` (`[row+0x60]`) equals neither raw `keepId1` nor raw `keepId2`
+   * (args are NOT normalized through `groupBase`, `0x6fb387b6` / `0x6fb387dd` — preserves nested-group
+   * semantics such as `event_lair_1` 138 where `row[138].groupBase === 134` and `row[139..142].groupBase === 138`).
    */
-  stopEventsExcept113c(keepId: number): void {
-    const keepGroup = keepId > 0 && keepId < this.rowCount ? this.row(keepId).groupBase : -1
+  stopEventsExcept113c(keepId1: number, keepId2 = 0): void {
     for (const r of this.active) {
       if (r.id < 72 || r.id > 201) continue
-      if (this.row(r.id).groupBase === keepGroup) continue
+      const grp = this.row(r.id).groupBase
+      if (grp === keepId1 || grp === keepId2) continue
       this.stopWithFade(r)
     }
   }
@@ -1270,6 +1237,18 @@ export class SoundRecords113c {
     const [lo, hi] = LOCAL_SPEECH_SOUND_RANGE_113C
     for (const r of this.active) {
       if (r.id < lo || r.id > hi) continue
+      this.stopWithFade(r)
+    }
+  }
+
+  /**
+   * D2Client.dll 0x6fb388b0..0x6fb3892f (`StopMusic`): stops via `StopWithFade` (0x6fb38550) every
+   * active record in `musicRange` `4657..4684` (`[0x6fbcc25c..0x6fbcc260]`), leaving quest stingers
+   * (`4685..4698`) and title music (`4699`) untouched.
+   */
+  stopMusicRecords113c(): void {
+    for (const r of this.active) {
+      if (r.id < 4657 || r.id > 4684) continue
       this.stopWithFade(r)
     }
   }
@@ -1362,60 +1341,79 @@ export class SoundRecords113c {
   }
 
   /**
-   * 0x6fad3120 (`DetachAllUnitSounds`) -> 0x6fb38c20(handle, unit, bForceStop):
-   * detaches `unit` from every active sound record (looping or one-shot, local or remote).
-   * When a record has no remaining attached units:
-   * - `forceStop === true` (0x6fb38cc0): unconditionally calls `StopWithFade` (even for one-shots).
-   * - `forceStop === false`: one-shots and fading-out loops survive; active loops call `StopWithFade`.
+   * D2Client.dll `0x6FB38C20` (`DetachUnitFromSound(handle, unit, forceStop)`): removes only the
+   * FIRST matching entry of `unit` from `[rec+0x28]` via `D2sound!#10062` (`0x6f9b86c0`), preserving
+   * duplicate Compound-reuse reference counts. When `[rec+0x28]` becomes empty, calls `StopWithFade`
+   * (`0x6FB38550`) if `forceStop` is true or if the row is a loop not already fading to 0.
+   */
+  detachUnitFromSound(handle: number, unit: SoundUnitRef113c, forceStop = false): boolean {
+    if (handle === 0) return false
+    const r = this.find(handle)
+    if (r === undefined) return false
+    return this.detachOneUnitFromRecord(r, unit, forceStop)
+  }
+
+  private detachOneUnitFromRecord(r: SoundRecord, unit: SoundUnitRef113c, forceStop: boolean): boolean {
+    const idx = r.units.findIndex((u) => sameUnit(u, unit))
+    if (idx < 0) return false
+    // D2sound!#10062 (0x6f9b86c0): unlink only the FIRST matching unit node.
+    r.units.splice(idx, 1)
+    if (r.units.length > 0) return true // 0x6fb38cb6: shared/duplicate attachment keeps record alive
+    if (forceStop) {
+      // 0x6fb38cc0..0x6fb38cca: bForceStop != 0 forces StopWithFade even on one-shots
+      this.stopWithFade(r)
+      return true
+    }
+    const row = this.row(r.id)
+    const keepsPlaying = !row.loop || (r.fading && r.ft === 0) // 0x6fb38c98..0x6fb38cb1
+    if (!keepsPlaying) this.stopWithFade(r)
+    return true
+  }
+
+  /**
+   * 0x6fad3120 (`DetachAllUnitSounds`) -> loops every handle in `[unit+0x78]` calling
+   * `0x6fb38c20(handle, unit, bForceStop)` once per attachment (detaching all duplicate entries of
+   * `unit` across all records when a unit is removed).
    *
    * @returns number of records from which `unit` was detached.
    */
   detachUnitSounds(unit: SoundUnitRef113c, forceStop = false): number {
     let detached = 0
     for (const r of this.active) {
-      if (!r.units.some((u) => sameUnit(u, unit))) continue
-      r.units = r.units.filter((u) => !sameUnit(u, unit))
-      detached += 1
-      if (r.units.length > 0) continue // 0x6fb38cb6: shared Compound sound stays alive for remaining units
-      if (forceStop) {
-        // 0x6fb38cc0..0x6fb38cca: bForceStop != 0 forces StopWithFade even on one-shots
-        this.stopWithFade(r)
-        continue
+      let removedAny = false
+      while (this.detachOneUnitFromRecord(r, unit, forceStop)) {
+        removedAny = true
       }
-      const row = this.row(r.id)
-      const keepsPlaying = !row.loop || (r.fading && r.ft === 0) // 0x6fb38c98..0x6fb38cb1
-      if (!keepsPlaying) this.stopWithFade(r)
+      if (removedAny) detached += 1
     }
     return detached
   }
 
   /**
-   * 0x6fad3070 → 0x6fb38c20(handle, unit, 0): detaches `unit` from every active looping sound record;
-   * each record left with no attached units is stopped via `StopWithFade` (0x6fb38550).
+   * 0x6fad3070 → 0x6fb38c20(handle, unit, forceStop): detaches one matching entry of `unit` from
+   * every active looping sound record; each record left with no attached units is stopped via
+   * `StopWithFade` (0x6fb38550) when `forceStop` is true or the loop is not already fading to 0.
    *
    * @returns number of records from which `unit` was detached.
    */
-  stopUnitLoopSounds(unit: SoundUnitRef113c): number {
+  stopUnitLoopSounds(unit: SoundUnitRef113c, forceStop = false): number {
     let detached = 0
     for (const r of this.active) {
       const row = this.row(r.id)
       if (!row.loop) continue
-      if (!r.units.some((u) => sameUnit(u, unit))) continue
-      r.units = r.units.filter((u) => !sameUnit(u, unit))
-      detached += 1
-      if (r.units.length > 0) continue // 0x6fb38cb6: shared Compound loop stays alive for remaining units
-      const keepsPlaying = r.fading && r.ft === 0 // 0x6fb38ca4..0x6fb38cb1
-      if (!keepsPlaying) this.stopWithFade(r)
+      if (this.detachOneUnitFromRecord(r, unit, forceStop)) {
+        detached += 1
+      }
     }
     return detached
   }
 
   /**
-   * 0x6fad25d0 + StopSound 0x6fb38bf0 (used by SKILLS_CltDo45_Whirlwind 0x6fb76472 / 0x6fb7655d for
-   * barbarian_whirlwind 2531): detaches `unit` from active records in `soundId`'s variant group
-   * (`[groupBase, groupBase + leader.groupSize)`) and stops/fades each record left with no attached units.
+   * 0x6fad25d0 + 0x6fb38c20(handle, unit, forceStop): detaches one matching entry of `unit` from
+   * active records in `soundId`'s variant group (`[groupBase, groupBase + leader.groupSize)`) and
+   * stops/fades each record left with no attached units per `0x6fb38c98..0x6fb38cca`.
    */
-  stopUnitSound(unit: SoundUnitRef113c, soundId: number): number {
+  stopUnitSound(unit: SoundUnitRef113c, soundId: number, forceStop = true): number {
     const range = this.resolveSoundGroupRange(soundId)
     if (range === null) return 0
     const { groupBase, groupEnd } = range
@@ -1423,12 +1421,9 @@ export class SoundRecords113c {
     for (const r of this.active) {
       if (r.stop || r.state === 2) continue
       if (r.id < groupBase || r.id >= groupEnd) continue
-      if (!r.units.some((u) => sameUnit(u, unit))) continue
-      r.units = r.units.filter((u) => !sameUnit(u, unit))
-      stopped += 1
-      if (r.units.length > 0) continue
-      const keepsPlaying = r.fading && r.ft === 0
-      if (!keepsPlaying) this.stopWithFade(r)
+      if (this.detachOneUnitFromRecord(r, unit, forceStop)) {
+        stopped += 1
+      }
     }
     if (stopped === 0 && unit.isLocalPlayer === true) {
       return this.stopSoundById(soundId)

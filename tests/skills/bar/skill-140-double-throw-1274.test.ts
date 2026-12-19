@@ -12,6 +12,17 @@ describe('Issue #1274: Barbarian Double Throw (#140) sequential 2-frame throws w
       unit: { unitType: 0, id: 1, classId: 4, name: 'Barb', x: 5000, y: 5000 },
     })
     const barb = world.getUnit('player', 1)!
+    // 1.13c CltDo[42] (0x6FB771D0): Double Throw requires throwable weapons equipped in hands 4 & 5.
+    ;(world as any)._containers.equipmentBySlot.set(4, {
+      id: 901,
+      code: 'jav',
+      stats: [{ statId: 70, param: 0, value: 20 }],
+    })
+    ;(world as any)._containers.equipmentBySlot.set(5, {
+      id: 902,
+      code: 'jav',
+      stats: [{ statId: 70, param: 0, value: 20 }],
+    })
 
     ;(world as any).applySkillCastToUnit(barb, 140, 5020, 5000, 1, true, 1000)
     expect(barb.castState).toBeDefined()

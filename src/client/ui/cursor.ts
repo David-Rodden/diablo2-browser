@@ -40,7 +40,13 @@ import {
 import type { UiDataMode } from '../../common/ui/pd2-sgd2freeres.ts'
 import { reportMissingArt } from '../../client/scene/world-renderer.ts'
 import { drawImageWithEtherealAlpha } from './inventory.ts'
-import { drawResolvedItemIcon, type ItemIconDrawSource } from './item-icon-renderer.ts'
+import {
+  drawResolvedItemIcon,
+  drawUiItemOverlays113c,
+  type ItemIconDrawSource,
+  type UiItemOverlayRenderer,
+} from './item-icon-renderer.ts'
+import type { UiItemOverlay } from '../../common/items/inventory-model.ts'
 import { getGlobalD2rUiAssetsService } from './d2r-ui-service.ts'
 import type { D2rUiCursorName } from '../../common/ui/d2r-ui-assets.ts'
 import type { UiInventoryItem } from '../../common/items/inventory-model.ts'
@@ -77,6 +83,8 @@ export interface HeldItemRenderInfo {
   readonly ethereal?: boolean | undefined
   readonly item?: UiInventoryItem | null | undefined
   readonly hdSource?: ItemIconDrawSource | null | undefined
+  readonly overlays?: readonly UiItemOverlay[] | undefined
+  readonly overlayRenderer?: UiItemOverlayRenderer | null | undefined
 }
 
 export type HdCursorSheetKey = keyof typeof PD2_HD_CURSOR_FILES
@@ -565,16 +573,41 @@ export class CursorController {
       const dy = Math.round(this.mouseY - sr.h / 2)
       const rawSource = heldItem.hdSource ?? heldItem.item ?? null
       if (rawSource !== null) {
-        const hdSource: ItemIconDrawSource =
-          heldItem.ethereal === true && rawSource.ethereal === undefined
-            ? { ...rawSource, ethereal: true }
-            : rawSource
-        drawResolvedItemIcon(ctx, hdSource, dx, dy, sr.w, sr.h, heldItem.atlas, sr)
+        const mergedOverlays = heldItem.overlays ?? rawSource.overlays
+        const hdSource: ItemIconDrawSource = {
+          ...rawSource,
+          ...(heldItem.ethereal === true && rawSource.ethereal === undefined ? { ethereal: true } : {}),
+          ...(mergedOverlays !== undefined ? { overlays: mergedOverlays } : {}),
+        }
+        drawResolvedItemIcon(
+          ctx,
+          hdSource,
+          dx,
+          dy,
+          sr.w,
+          sr.h,
+          heldItem.atlas,
+          sr,
+          undefined,
+          { overlayRenderer: heldItem.overlayRenderer, nowMs },
+        )
         return
       }
       drawImageWithEtherealAlpha(ctx, Boolean(heldItem.ethereal), () => {
         ctx.drawImage(heldItem.atlas, sr.x, sr.y, sr.w, sr.h, dx, dy, sr.w, sr.h)
       })
+      if (heldItem.overlays && heldItem.overlays.length > 0) {
+        drawUiItemOverlays113c(
+          ctx,
+          heldItem.overlays,
+          dx,
+          dy,
+          sr.w,
+          sr.h,
+          heldItem.overlayRenderer ?? undefined,
+          nowMs,
+        )
+      }
       return
     }
 

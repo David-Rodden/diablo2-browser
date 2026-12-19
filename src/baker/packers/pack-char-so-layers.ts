@@ -7,7 +7,7 @@
  * Ground Truth (Diablo II v1.13c):
  * - `data\global\chars\so\cof\*.cof` (94 COF files)
  * - `data\global\chars\so\<comp>\so<comp><variant><mode><wclass>.dcc` (1,669 DCC files across 77 `<comp>-<variant>` pairs)
- * - `data\global\items\Palette\*.dat` (8 palette shift tables, each 21 colors × 256 bytes = 5,376 bytes)
+ * - `data\global\items\Palette\*.dat` (6 active palette shift tables `{1,2,5,6,7,8}`, each 21 colors × 256 bytes = 5,376 bytes; `3`/`4` excluded per `D2CMP.#10091`)
  *
  * This offline pack script eliminates any runtime dependency on MPQ archives while allowing
  * instant on-demand loading and caching of paperdoll component variants and dye transforms.
@@ -22,6 +22,7 @@ import { MountedArchives } from '../../common/mpq/mount.ts'
 
 import {
   PLAYER_CLASS_TOKENS,
+  VALID_ITEM_PALETTE_TRANSFORMS,
   normalizeCharacterClass,
   type PlayerClassToken,
 } from '../../common/units/char-appearance.ts'
@@ -29,13 +30,12 @@ import {
 const MOUNTS = ['d2char.mpq', 'd2data.mpq', 'd2exp.mpq', 'Patch_D2.mpq'] as const
 
 /**
- * 1.13c `D2CMP.dll` `D2Comp.cpp` palette shift `.dat` files indexed by `Transform` (1..8).
+ * 1.13c `D2CMP.#10091` (`0x6FE24EC0`) active item palette shift `.dat` files indexed by `Transform`.
+ * Excludes `3` (`gold.dat`) and `4` (`brown.dat`), for which `#10091` unconditionally returns NULL.
  */
 export const PALETTE_SHIFT_FILES: Readonly<Record<number, string>> = {
   1: 'data\\global\\items\\Palette\\grey.dat',
   2: 'data\\global\\items\\Palette\\grey2.dat',
-  3: 'data\\global\\items\\Palette\\gold.dat',
-  4: 'data\\global\\items\\Palette\\brown.dat',
   5: 'data\\global\\items\\Palette\\greybrown.dat',
   6: 'data\\global\\items\\Palette\\invgrey.dat',
   7: 'data\\global\\items\\Palette\\invgrey2.dat',
@@ -152,7 +152,7 @@ export async function packCharacterLayers(
   }
 
   const palettes: Record<number, [number, number]> = {}
-  for (let transIdx = 1; transIdx <= 8; transIdx += 1) {
+  for (const transIdx of VALID_ITEM_PALETTE_TRANSFORMS) {
     const palPath = PALETTE_SHIFT_FILES[transIdx]!
     const bytes = await archives.read(palPath)
     if (bytes.byteLength !== 21 * 256) {
@@ -219,7 +219,7 @@ export async function packCharacterLayers(
   const manifestRelFile = 'manifest.json'
   await writeFileAtomic(join(charOutDir, manifestRelFile), JSON.stringify(manifest))
   console.log(
-    `Packed character (${classToken}) paperdoll layers -> ${charOutDir}: ${Object.keys(cofs).length} COFs, 8 Palette tables (${(metaOffset / 1024).toFixed(1)} KB meta.bin), ${sortedLayerKeys.length} layer packs (${totalDccCount} DCCs, ${(totalDccBytes / 1024 / 1024).toFixed(2)} MB)`,
+    `Packed character (${classToken}) paperdoll layers -> ${charOutDir}: ${Object.keys(cofs).length} COFs, ${Object.keys(palettes).length} Palette tables (${(metaOffset / 1024).toFixed(1)} KB meta.bin), ${sortedLayerKeys.length} layer packs (${totalDccCount} DCCs, ${(totalDccBytes / 1024 / 1024).toFixed(2)} MB)`,
   )
   return manifest
 }

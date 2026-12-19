@@ -18,7 +18,7 @@
 import {
   BncsCreateAccountError, D2gsS2cFramer, InMemoryPacketTap, createD2OnlineFlow,
   createRealmOnlineFlow, createWsBridgeResolver, getLocalLobbyProvider,
-  normalizeExplicitRealmApiBaseUrl, resolveRealmApiBaseUrl,
+  normalizeExplicitRealmApiBaseUrl, resolveD2ClientErrorCode113c, resolveRealmApiBaseUrl,
   type CharCreateSpec, type CharSummary, type ChatEvent, type ClientCommand, type CloseReason, type D2CapRecord,
   type D2OnlineConfig, type D2OnlineFlow, type D2OnlineSessionKind, type D2OnlineSessionLost,
   type D2OnlineSessionLostCause, type D2OnlineState, type EndpointResolver, type GameCreateSpec,
@@ -34,7 +34,7 @@ import {
 } from '../../common/chat/chat-113c.ts'
 import { D2Rng } from '../../common/rng/d2-rng.ts'
 import { Environment } from '../../common/world/environment.ts'
-import { requireTbl } from '../i18n/lang.ts'
+import { getTblLang, requireTbl } from '../i18n/lang.ts'
 import { HudManager } from '../ui/hud-manager.ts'
 import type { Minimap } from '../ui/minimap.ts'
 import { AutomapView } from '../automap/automap-view.ts'
@@ -209,6 +209,13 @@ export interface OnlineSessionOptions {
   readonly leaseStorage?: ActiveCharLeaseStorage | null | undefined
   /** Optional tab identifier for cross-tab active character lease coordination. */
   readonly tabId?: string | undefined
+  /**
+   * Optional persistence sink for completed, header-valid `.d2s` payloads reassembled from S2C `0xB3 SaveChunk`
+   * (`D2Client.dll 0x6FB5C530` `SaveCharacterD2S`).
+   */
+  readonly onSaveCharacterD2s?:
+    | ((charName: string, bytes: Uint8Array, flagsWord: number) => void | Promise<void>)
+    | undefined
 }
 
 /**
@@ -235,6 +242,25 @@ export interface AttachGameServerOptions {
 /** Which connection ended the session (`client` = ended on purpose by this client). */
 export type OnlineSessionLostSource = D2OnlineSessionKind | 'client'
 export type OnlineSessionLostCause = D2OnlineSessionLostCause | 'local'
+
+/** `D2Client.dll 0x6FAF360A` / `0x6FB5CB3C`: mid-game connection lost error code (`string #5357`). */
+export const DISCONNECT_ERROR_INTERRUPTED_CODE_113C = 7
+/** `D2Client.dll 0x6FAF3578`: fallback error code when `errorCode < 0` or `>= 29` (`string #5372`). */
+export const DISCONNECT_ERROR_FALLBACK_CODE_113C = 9
+/** `D2Client.dll 0x6FAF358B`: disconnect-error overlay duration `[0x6FBCC3D0] = 0x258` frames. */
+export const DISCONNECT_ERROR_FRAMES_113C = 600
+
+/**
+ * Payload emitted when an in-game D2GS connection drops while BNCS/MCP remain alive
+ * (`D2Client.dll 0x6FAF3550` `SetDisconnectError` -> `0x6FAF3420` `DrawDisconnectError`).
+ */
+export interface GameDisconnectErrorEvent {
+  readonly errorCode: number
+  readonly stringId: number
+  readonly message: string
+  readonly remainingFrames: number
+  readonly returnToLobby: boolean
+}
 
 export interface OnlineSessionLostEvent {
   /** User-facing reason (1.13c tbl text + technical detail), shown on the login screen. */
@@ -394,6 +420,7 @@ export class OnlineSession {
   private lastWorldRenderNowMs: number | null = null
   private unsubFlowState: (() => void) | null = null
   private unsubFlowLost: (() => void) | null = null
+  private unsubFlowGameDisconnected: (() => void) | null = null
   private unsubFlowChat: (() => void) | null = null
   private unsubSettings: (() => void) | null = null
   /** The loss that ended the current session lifecycle (reset by `login` / `attachGameServer`). */
@@ -419,6 +446,7 @@ export class OnlineSession {
   private gamesValue: readonly GameListEntry[] = []
   private activeGameNameValue: string | null = null
   private disconnectReasonValue: string | null = null
+  private activeDisconnectErrorValue: GameDisconnectErrorEvent | null = null
   private pingMsValue = 0
   private tickCounter = 0
   private readonly knownAreaIds = new Set<number>()
@@ -436,7 +464,11 @@ export class OnlineSession {
   private readonly chatListeners = new Set<(entry: ChatLogEntry) => void>()
   private readonly disconnectListeners = new Set<(reason: string) => void>()
   private readonly sessionLostListeners = new Set<(ev: OnlineSessionLostEvent) => void>()
+  private readonly gameDisconnectErrorListeners = new Set<(ev: GameDisconnectErrorEvent) => void>()
   private readonly leaseStorage: ActiveCharLeaseStorage | null
+  private readonly onSaveCharacterD2sSink:
+    | ((charName: string, bytes: Uint8Array, flagsWord: number) => void | Promise<void>)
+    | null
   private readonly tabId: string
   private activeLeaseHost: string | null = null
   private activeLeaseChar: string | null = null
@@ -601,7 +633,7 @@ export class OnlineSession {
           const snap = this.predictor.getSnapshot()
           const x = snap.x !== 0 || snap.y !== 0 ? snap.x : this.world.self.x
           const y = snap.x !== 0 || snap.y !== 0 ? snap.y : this.world.self.y
-          return { x: Math.round(x), y: Math.round(y) }
+          return { x, y }
         },
         settings: {
           masterVolume: () => this.settingsStore.get().masterVolume,
@@ -805,6 +837,7 @@ export class OnlineSession {
     this.realmFlowFactory = options.realmFlowFactory ?? createRealmOnlineFlow
     this.leaseStorage =
       options.leaseStorage !== undefined ? options.leaseStorage : getDefaultBrowserLeaseStorage()
+    this.onSaveCharacterD2sSink = options.onSaveCharacterD2s ?? null
     this.tabId =
       options.tabId ?? `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -1131,6 +1164,30 @@ export class OnlineSession {
     return this.sessionLostValue?.event ?? null
   }
 
+  /**
+   * Fires when D2GS drops in-game while BNCS/MCP remain alive (`D2Client.dll 0x6FAF3550`),
+   * prompting the frontend to display the 600-frame black-screen disconnect message before lobby return.
+   */
+  onGameDisconnectError(cb: (ev: GameDisconnectErrorEvent) => void): () => void {
+    this.gameDisconnectErrorListeners.add(cb)
+    return () => {
+      this.gameDisconnectErrorListeners.delete(cb)
+    }
+  }
+
+  /** Active post-game disconnect error (`[0x6FBCC3D0] != 0`), or `null`. */
+  get disconnectError(): GameDisconnectErrorEvent | null {
+    return this.activeDisconnectErrorValue
+  }
+
+  /** Clears the active disconnect error once the 600-frame overlay completes (`0x6FAF3A54`). */
+  clearDisconnectError(): void {
+    this.activeDisconnectErrorValue = null
+    if (this.phaseValue === 'lobby' || this.phaseValue === 'idle') {
+      this.disconnectReasonValue = null
+    }
+  }
+
   // ─── Online Flow Lifecycle (BNCS -> MCP -> D2GS) ─────────────
 
   /**
@@ -1181,6 +1238,7 @@ export class OnlineSession {
     this.sessionLostValue = null
     this.lostFlow = null
     this.disconnectReasonValue = null
+    this.activeDisconnectErrorValue = null
     this.mcpLoggedInChar = null
     this.usernameValue = params.username
     this.loginHostValue = (params.host ?? this.defaultHost).trim() || this.defaultHost
@@ -1668,6 +1726,7 @@ export class OnlineSession {
     this.gameAdapter = adapter
     this.world.gameType = this.localCharacterContext !== null && this.flow === null ? 0 : 3
     this.disconnectReasonValue = null
+    this.activeDisconnectErrorValue = null
     this.setPhase('ingame')
 
     this.unsubGameEvent = adapter.onEvent((ev) => {
@@ -1697,11 +1756,19 @@ export class OnlineSession {
               : reason.kind === 'remote'
                 ? `D2GS game connection closed by server${reason.code !== undefined ? ` (code ${reason.code})` : ''}`
                 : 'D2GS game connection closed'
-          this.handleSessionLost({
-            session: 'd2gs',
-            cause: reason.kind === 'error' ? 'error' : 'closed',
-            technical,
-          })
+          if (this.flow !== null && this.flow.state !== 'closed') {
+            this.handleGameDisconnectError({
+              errorCode: DISCONNECT_ERROR_INTERRUPTED_CODE_113C,
+              cause: reason.kind === 'error' ? 'error' : 'closed',
+              technical,
+            })
+          } else {
+            this.handleSessionLost({
+              session: 'd2gs',
+              cause: reason.kind === 'error' ? 'error' : 'closed',
+              technical,
+            })
+          }
         }
       })
     } else {
@@ -1740,6 +1807,7 @@ export class OnlineSession {
     this.environmentValue = Environment.alloc()
     this.clientActLoaded = false
     this.pendingPreAssignHandshake = null
+    this.activeDisconnectErrorValue = null
     this.weather.onGameInit()
     this.audioRuntime.gameInit()
     this.hudModel.resetTrackedMonsters()
@@ -1849,6 +1917,48 @@ export class OnlineSession {
       this.charactersValue = this.charactersValue.map((c) =>
         c === character ? { ...c, progression: newProg } : c,
       )
+    }
+  }
+
+  /**
+   * `D2Client.dll 0x6FB5C530` (`SaveCharacterD2S`): updates the cached character entry from the
+   * extracted `u16` `WORD [pGameInfo + 0x1EB]` flags/progression word (`+0x18` for `version <= 0x5B`,
+   * `+0x24` for `version > 0x5B`) and forwards the validated `.d2s` payload to `onSaveCharacterD2s`.
+   */
+  onCompletedSaveD2s(bytes: Uint8Array, flagsWord: number): void {
+    const charName = this.selectedCharValue ?? (this.world.self.name || '')
+    if (!charName) return
+    const word = flagsWord & 0xffff
+    const character = this.charactersValue.find((c) => c.name === charName)
+    if (character) {
+      const nextHardcore = (word & 0x04) !== 0
+      const nextDead = (word & 0x08) !== 0
+      const nextExpansion = (word & 0x20) !== 0
+      const nextLadder = (word & 0x40) !== 0
+      const nextProgression = (word >> 8) & 0x1f
+      if (
+        character.hardcore !== nextHardcore ||
+        character.dead !== nextDead ||
+        character.expansion !== nextExpansion ||
+        character.ladder !== nextLadder ||
+        character.progression !== nextProgression
+      ) {
+        this.charactersValue = this.charactersValue.map((c) =>
+          c === character
+            ? {
+                ...c,
+                hardcore: nextHardcore,
+                dead: nextDead,
+                expansion: nextExpansion,
+                ladder: nextLadder,
+                progression: nextProgression,
+              }
+            : c,
+        )
+      }
+    }
+    if (this.onSaveCharacterD2sSink !== null) {
+      void this.onSaveCharacterD2sSink(charName, bytes, word)
     }
   }
 
@@ -2062,7 +2172,22 @@ export class OnlineSession {
     readonly technical: string
     readonly reason?: string | undefined
   }): SessionLostError {
+    // D2Client.dll 0x6FAF355A (`SetDisconnectError`): suppress D2GS disconnect loss when Classic
+    // endgame (`[0x6FBCC388] != 0`) or Expansion completion (`[0x6FBCC3B0] != 0`) is armed.
+    if (
+      input.session === 'd2gs' &&
+      (this.world.questLog.classicEndgameTitleFlag || this.pendingGameCompletionValue !== null)
+    ) {
+      void this.leaveGame()
+      return new SessionLostError({
+        reason: input.reason ?? input.technical,
+        session: input.session,
+        cause: input.cause,
+        technical: input.technical,
+      })
+    }
     if (this.sessionLostValue) return this.sessionLostValue
+    this.activeDisconnectErrorValue = null
     this.releaseActiveCharLease()
     const event: OnlineSessionLostEvent = {
       reason: input.reason ?? formatSessionLostReason(input.session, input.cause, input.technical),
@@ -2075,23 +2200,7 @@ export class OnlineSession {
     this.lostFlow = this.flow
 
     if (input.session === 'd2gs' && input.cause === 'error') {
-      const recentS2c = this.packetTap.recentGameS2cPackets(64)
-      const recentSummary = this.packetTap.formatRecentGameS2cSummary(64)
-      console.error(
-        `[OnlineSession] Unexpected D2GS error disconnect: ${input.technical}; areaId=${this.world.areaId}, act=${this.world.act}; recentS2C(${recentS2c.length})=[${recentSummary}]`,
-      )
-      this.commandMapper.assists.journal?.('d2gs-error-disconnect', {
-        technical: input.technical,
-        areaId: this.world.areaId,
-        act: this.world.act,
-        recentS2cCount: recentS2c.length,
-        recentS2c: recentS2c.map((p) => ({
-          seq: p.seq,
-          op: `0x${p.packetId.toString(16).padStart(2, '0')}`,
-          len: p.len,
-          hex: p.hex,
-        })),
-      })
+      this.recordD2gsErrorDisconnect(input.technical)
     }
 
     this.detachGameServerListeners()
@@ -2118,6 +2227,7 @@ export class OnlineSession {
     }
     this.hudModel.closeAllPanels()
     this.hudManager.closeAllPanels()
+    if (this.minimap) this.minimap.visible = false
     this.minimap?.closeSinglePlayerMapSession113c()
     // 1.13c D2Client 0x6FB70250 -> 0x6FB7035A (UI_ShutdownOnGameLeave): persist "Always Run" pref across sessions.
     try {
@@ -2514,6 +2624,7 @@ export class OnlineSession {
   private bindFlowListeners(flow: D2OnlineFlow): void {
     this.unsubFlowState?.()
     this.unsubFlowLost?.()
+    this.unsubFlowGameDisconnected?.()
     this.unsubFlowChat?.()
 
     this.unsubFlowState = flow.onState(() => {
@@ -2526,6 +2637,23 @@ export class OnlineSession {
       this.handleSessionLost({ session: ev.session, cause: ev.cause, technical: ev.message })
     })
 
+    if (typeof flow.onGameDisconnected === 'function') {
+      this.unsubFlowGameDisconnected = flow.onGameDisconnected((ev: D2OnlineSessionLost) => {
+        if (this.flow !== flow) return
+        if (this.world.questLog.classicEndgameTitleFlag || this.pendingGameCompletionValue !== null) {
+          void this.leaveGame()
+          return
+        }
+        this.handleGameDisconnectError({
+          errorCode: DISCONNECT_ERROR_INTERRUPTED_CODE_113C,
+          cause: ev.cause,
+          technical: ev.message,
+        })
+      })
+    } else {
+      this.unsubFlowGameDisconnected = null
+    }
+
     if (typeof flow.onChatEvent === 'function') {
       this.unsubFlowChat = flow.onChatEvent((ev: ChatEvent) => {
         if (this.flow !== flow) return
@@ -2536,16 +2664,141 @@ export class OnlineSession {
     }
   }
 
+  /**
+   * Port of `D2Client.dll 0x6FAF3550` (`SetDisconnectError`):
+   * guards against an active disconnect error or armed Classic/Expansion endgame, clamps
+   * `errorCode` (`< 0` or `>= 29`) to `9`, closes cancelable UI including the automap
+   * (`CloseCancelableUI(1, 0)`), exits the game while keeping BNCS/MCP alive, and emits the
+   * 600-frame (`0x258`) disconnect overlay event before moving to `lobby`.
+   */
+  private handleGameDisconnectError(input: {
+    readonly errorCode: number
+    readonly cause: OnlineSessionLostCause
+    readonly technical: string
+  }): GameDisconnectErrorEvent | null {
+    if (this.sessionLostValue || this.activeDisconnectErrorValue !== null) return null
+    if (this.world.questLog.classicEndgameTitleFlag || this.pendingGameCompletionValue !== null) {
+      void this.leaveGame()
+      return null
+    }
+    const rawCode =
+      Number.isInteger(input.errorCode) && input.errorCode >= 0 && input.errorCode < 29
+        ? input.errorCode
+        : DISCONNECT_ERROR_FALLBACK_CODE_113C
+    const selectedChar =
+      this.selectedCharValue !== null
+        ? this.charactersValue.find((c) => c.name === this.selectedCharValue)
+        : undefined
+    const expansion = selectedChar ? selectedChar.expansion : Boolean(this.world.expansion)
+    const resolved = resolveD2ClientErrorCode113c(rawCode, { expansion })
+    const message = getTblLang() === 'ENG' ? resolved.messageEn : resolved.messageZh
+
+    if (input.cause === 'error') {
+      this.recordD2gsErrorDisconnect(input.technical, resolved.errorCode)
+    }
+
+    this.releaseActiveCharLease()
+    this.detachGameServerListeners()
+    const flow = this.flow
+    const adapter = this.gameAdapter
+    this.gameAdapter = null
+    this.activeGameNameValue = null
+    this.lastSyncedAreaId = 0
+    this.appliedPersistedPlayersForGame = false
+    this.c2sDedupe.reset()
+
+    // CloseCancelableUI(1, 0) (`0x6fb6e350`): close chat, all HUD panels, and automap.
+    this.hudManager.disconnecting = true
+    if (this.hudManager.chatInputOpen) {
+      this.hudManager.chatInputOpen = false
+      this.hudManager.chatInputText = ''
+      this.hudManager.onCloseChatInput?.()
+    }
+    this.hudModel.closeAllPanels()
+    this.hudManager.closeAllPanels()
+    if (this.minimap) this.minimap.visible = false
+    this.minimap?.closeSinglePlayerMapSession113c()
+    try {
+      this.settingsStore.set({ alwaysRun: Boolean(this.hudManager.isRunning) })
+    } catch {
+      // Ignore storage persistence errors on leave
+    }
+    if (flow && flow.state === 'ingame') {
+      this.leavingAdapter = adapter
+      void flow
+        .leaveToLobby()
+        .catch(() => {
+          // Ignore close errors while leaving a disconnected game
+        })
+        .finally(() => {
+          if (this.leavingAdapter === adapter) this.leavingAdapter = null
+        })
+    } else if (adapter && !flow) {
+      try {
+        adapter.leave()
+      } catch {
+        // Already closed.
+      }
+    }
+    this.clearActiveGameWorldState()
+
+    const returnToLobby = flow !== null && flow.state !== 'closed'
+    const event: GameDisconnectErrorEvent = {
+      errorCode: resolved.errorCode,
+      stringId: resolved.stringId,
+      message,
+      remainingFrames: DISCONNECT_ERROR_FRAMES_113C,
+      returnToLobby,
+    }
+    this.activeDisconnectErrorValue = event
+    this.disconnectReasonValue = message
+    for (const listener of [...this.gameDisconnectErrorListeners]) {
+      listener(event)
+    }
+    this.setPhase(returnToLobby ? 'lobby' : 'idle')
+    return event
+  }
+
+  private recordD2gsErrorDisconnect(technical: string, errorCode?: number): void {
+    const recentS2c = this.packetTap.recentGameS2cPackets(64)
+    const recentSummary = this.packetTap.formatRecentGameS2cSummary(64)
+    const codeTag = errorCode !== undefined ? ` (code=${errorCode})` : ''
+    console.error(
+      `[OnlineSession] Unexpected D2GS error disconnect${codeTag}: ${technical}; areaId=${this.world.areaId}, act=${this.world.act}; recentS2C(${recentS2c.length})=[${recentSummary}]`,
+    )
+    this.commandMapper.assists.journal?.('d2gs-error-disconnect', {
+      technical,
+      areaId: this.world.areaId,
+      act: this.world.act,
+      recentS2cCount: recentS2c.length,
+      recentS2c: recentS2c.map((p) => ({
+        seq: p.seq,
+        op: `0x${p.packetId.toString(16).padStart(2, '0')}`,
+        len: p.len,
+        hex: p.hex,
+      })),
+    })
+  }
+
   /** The game ended for a client-side reason (bad server data, send failure, GameLogout). */
   private handleUnexpectedDisconnect(
     reason: string,
     cause: Extract<OnlineSessionLostCause, 'error' | 'closed'> = 'error',
     useTbl = false,
+    errorCode?: number,
   ): void {
     // D2Client.dll 0x6FAF355A (`SetDisconnectError`): suppress disconnect error alerts when
     // Classic endgame (`[0x6FBCC388]`) or Expansion completion (`[0x6FBCC3B0]`) is active.
     if (this.world.questLog.classicEndgameTitleFlag || this.pendingGameCompletionValue !== null) {
       void this.leaveGame()
+      return
+    }
+    if (this.flow !== null && this.flow.state !== 'closed') {
+      this.handleGameDisconnectError({
+        errorCode: errorCode ?? DISCONNECT_ERROR_INTERRUPTED_CODE_113C,
+        cause,
+        technical: reason,
+      })
       return
     }
     this.handleSessionLost({
@@ -2575,6 +2828,8 @@ export class OnlineSession {
     this.unsubFlowState = null
     this.unsubFlowLost?.()
     this.unsubFlowLost = null
+    this.unsubFlowGameDisconnected?.()
+    this.unsubFlowGameDisconnected = null
     this.unsubFlowChat?.()
     this.unsubFlowChat = null
     if (this.flow) {

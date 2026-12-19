@@ -58,6 +58,7 @@ import type { ChatLogEntry, ClientWorld } from '../world/client-world.ts'
 import { ENV_EFFECT_OBJECTS, type EnvEffectController } from '../world/env-effect.ts'
 import { objectLitForMode, setObjectLight } from '../world/object-light.ts'
 import { DEN_OF_EVIL_LEVEL_ID, type QuestFxLight } from '../world/quest-fx-light.ts'
+import { buildEndgameQuestHudSyncState113c } from '../world/quest-log-state.ts'
 import type { C2sIdenticalPacketDedupe113c } from './c2s-identical-dedupe-113c.ts'
 import {
   CINEMATIC_COUNT_113C,
@@ -65,6 +66,16 @@ import {
 } from './game-completion-113c.ts'
 import type { OnlineSessionLostCause, OnlineSessionPhase } from './online-session.ts'
 import { classifyClientCommand, type OutboundRateLimiter } from './rate-limiter.ts'
+
+function syncHostEndgameQuestState113c(host: SessionEventProcessorHost): void {
+  const diabloId = host.world.questLog.diabloDeathUnitId
+  const diabloUnit = diabloId !== -1 ? host.world.getUnit('monster', diabloId) : undefined
+  const diabloMode =
+    diabloUnit !== undefined && (diabloUnit.flags & 0x200000) === 0 ? diabloUnit.mode : null
+  host.hudManager.syncEndgameQuestState113c?.(
+    buildEndgameQuestHudSyncState113c(host.world.questLog, diabloMode),
+  )
+}
 
 export interface SessionEventProcessorHost {
   readonly world: ClientWorld
@@ -114,10 +125,12 @@ export interface SessionEventProcessorHost {
   sendBncsChatCommand(command: string): boolean
   forwardCommandToAdapter(cmd: ClientCommand, nowMs?: number): void
   completeGame(): void
+  leaveGame?(afterGameClosed?: () => void): Promise<void> | void
   handleUnexpectedDisconnect(
     reason: string,
     cause?: Extract<OnlineSessionLostCause, 'error' | 'closed'>,
     useTbl?: boolean,
+    errorCode?: number,
   ): void
   verifyLocalPlayerPosition(x: number, y: number, source: ServerPositionSource): void
   prefetchGateNeighbourLevels(view: LevelView): void
@@ -136,6 +149,8 @@ export interface SessionEventProcessorHost {
   isSubTileInTown(subX: number, subY: number): boolean
   isSinglePlayerSession?(): boolean
   onClassicEndgameTriggered?(): void
+  /** `D2Client.dll 0x6FB5C530` (`SaveCharacterD2S`): invoked when a valid `.d2s` finishes reassembling via S2C `0xB3`. */
+  onCompletedSaveD2s?(bytes: Uint8Array, flagsWord: number): void
   syncAudioSkillPacks(): void
   drainWorldSoundRequests(): void
   resolveTargetUnitWorldPos(
@@ -823,6 +838,7 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
           return uiPolicy113c(id, UI_113C.questAlert)
         })
       }
+      const prevCompletedSaveSeq = ev.type === 'SaveChunk' ? host.world.saveChunkState.completedSeq : 0
       try {
         host.world.apply(ev)
       } finally {
@@ -861,6 +877,16 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
         host.pendingPreAssignHandshake = null
         if (ev.type === 'UnloadComplete') {
           host.clientActLoaded = false
+        }
+      } else if (ev.type === 'SaveChunk') {
+        const saveState = host.world.saveChunkState
+        const completed = host.world.lastCompletedSave
+        if (
+          saveState.completedSeq > prevCompletedSaveSeq &&
+          saveState.lastCompletedValidD2s &&
+          completed !== null
+        ) {
+          host.onCompletedSaveD2s?.(completed, host.world.questLog.classicEndgameTitleBits)
         }
       }
     }
@@ -1002,16 +1028,32 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
         )
         break
       }
+      // D2Client.dll 0x6FB39A9B..0x6FB39AA5: tear down audio BEFORE cutscene playback
+      // (`0x6FB0D110` StopAllChannels, `0x6FB385A0` StopAllRecords, `0x6FAF5520` MusicReset incl. resume markers).
+      host.audioRuntime?.onCutsceneStart113c?.()
       // The Bink video (CINEMATIC_BINK_NAMES_113C) is not available in web form, so it is skipped.
-      // After the video, D2Client sends C2S 0x48 CancelController (0x6fb39e38) to clear
-      // pPlayerData->bBusy (+0x4c) in D2Game.dll (0x6fceb4e0). Without this,
-      // D2Game.dll PLAYER_IsBusy (0x6fc57680) returns 1, permanently freezing
-      // all movement, interact, and skill packets from this player!
+      // After the video, D2Client clears `[0x6fbbf2f4]` (`0x6FB39E2C`) and sends C2S 0x48
+      // CancelController (`0x6FB39E38`) to clear `pPlayerData->bBusy` (`+0x4c`) in D2Game.dll
+      // (`0x6FCEB4E0`). Without this, `PLAYER_IsBusy` (`0x6FC57680`) stays 1.
+      const hadExpansionDiabloCompleted = host.world.questLog.expansionDiabloCompleted
+      const classicEnd = host.world.questLog.classicEndgameCompleted
+      host.world.questLog.expansionDiabloCompleted = false
       host.sendCommand({ type: 'CancelController' })
-      if (cutsceneId === CINEMATIC_GAME_COMPLETE_113C) {
-        // D2X_OUT: 0x6fb39e4d sets the "game completed" flag and 0x6faf2850 sends C2S 0x69 LeaveGame.
-        host.completeGame()
+      if (classicEnd || cutsceneId === CINEMATIC_GAME_COMPLETE_113C) {
+        // 0x6FB39E3F..0x6FB39E64: clear `[0x6fbbf2f0]` and leave game. `cutsceneId === 7` (`D2X_OUT`)
+        // additionally sets `[0x6fbcc3b0]` (expansion game completion) before `LeaveGame` (`0x6FAF2850`).
+        // Classic Act 4 endgame leaves without setting `[0x6fbcc3b0]`; `leaveGame()` builds Classic
+        // completion from `[0x6fbcc388]` (`classicEndgameTitleFlag`).
+        host.world.questLog.classicEndgameCompleted = false
+        if (cutsceneId === CINEMATIC_GAME_COMPLETE_113C) {
+          host.completeGame()
+        } else {
+          void host.leaveGame?.()
+        }
         break
+      }
+      if (hadExpansionDiabloCompleted) {
+        syncHostEndgameQuestState113c(host)
       }
       host.hudModel.syncFromWorld()
       break
@@ -2032,30 +2074,14 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
         if (host.world.questLog.classicEndgameTitleFlag) {
           host.onClassicEndgameTriggered?.()
         }
-        if (host.world.questLog.endgameCountdownDeadlineSec > 0) {
-          host.hudManager.syncEndgameQuestState113c?.({
-            countdownDeadlineSec: host.world.questLog.endgameCountdownDeadlineSec,
-            countdownSec: host.world.questLog.endgameCountdownSec,
-            classicEndgameCompleted: host.world.questLog.classicEndgameCompleted,
-            classicEndgameTitleFlag: host.world.questLog.classicEndgameTitleFlag,
-            classicEndgameTitleBits: host.world.questLog.classicEndgameTitleBits,
-            expansionDiabloCompleted: host.world.questLog.expansionDiabloCompleted,
-            baalQuestCompletedFlag: host.world.questLog.baalQuestCompletedFlag,
-          })
-        } else if (
+        if (
+          host.world.questLog.endgameCountdownDeadlineSec > 0 ||
           host.world.questLog.classicEndgameCompleted ||
           host.world.questLog.expansionDiabloCompleted ||
-          host.world.questLog.baalQuestCompletedFlag
+          host.world.questLog.baalQuestCompletedFlag ||
+          host.world.questLog.diabloDeathUnitId !== -1
         ) {
-          host.hudManager.syncEndgameQuestState113c?.({
-            countdownDeadlineSec: host.world.questLog.endgameCountdownDeadlineSec,
-            countdownSec: host.world.questLog.endgameCountdownSec,
-            classicEndgameCompleted: host.world.questLog.classicEndgameCompleted,
-            classicEndgameTitleFlag: host.world.questLog.classicEndgameTitleFlag,
-            classicEndgameTitleBits: host.world.questLog.classicEndgameTitleBits,
-            expansionDiabloCompleted: host.world.questLog.expansionDiabloCompleted,
-            baalQuestCompletedFlag: host.world.questLog.baalQuestCompletedFlag,
-          })
+          syncHostEndgameQuestState113c(host)
         }
       }
       if (ev.kind === 'availability' || ev.source === 0x5e) {
@@ -2094,6 +2120,16 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
           },
           armWorldstoneShake: () => {
             host.world.armWorldstoneShake()
+          },
+          armEndgameCountdown: (durationSec) => {
+            // D2Client.dll 0x6FB02420: unconditionally set [0x6FBCC2E8] = Fog.#10055() + 0x5A (90 s).
+            const rawClockMs = (host.world as { readonly _worldClockMs?: number })._worldClockMs
+            const nowMs = typeof rawClockMs === 'number' && rawClockMs > 0 ? rawClockMs : Date.now()
+            host.world.questLog.setEndgameCountdownUnconditional113c(
+              durationSec,
+              Math.max(1, Math.floor(nowMs / 1000)),
+            )
+            syncHostEndgameQuestState113c(host)
           },
         })
       } else if (ev.source === 0x28 && ev.updateType !== undefined && ev.updateType !== 6) {
@@ -2199,9 +2235,12 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
           const localized = getTblLang() === 'ENG' ? info.messageEn : info.messageZh
           host.handleUnexpectedDisconnect(
             `${localized} (reason=${reasonHex}, errorCode=${info.errorCode})`,
+            'error',
+            false,
+            info.errorCode,
           )
         } else {
-          host.handleUnexpectedDisconnect('Game session ended (GameLogout)')
+          host.handleUnexpectedDisconnect('Game session ended (GameLogout)', 'closed', false, 7)
         }
       }
       break
@@ -2310,12 +2349,8 @@ export function drainWorldSoundRequests(
   const predSnap = host.predictor?.getSnapshot()
   const selfPos = host.world?.self
   const listenerPos = {
-    x: Math.round(
-      predSnap && (predSnap.x !== 0 || predSnap.y !== 0) ? predSnap.x : (selfPos?.x ?? 0),
-    ),
-    y: Math.round(
-      predSnap && (predSnap.x !== 0 || predSnap.y !== 0) ? predSnap.y : (selfPos?.y ?? 0),
-    ),
+    x: predSnap && (predSnap.x !== 0 || predSnap.y !== 0) ? predSnap.x : (selfPos?.x ?? 0),
+    y: predSnap && (predSnap.x !== 0 || predSnap.y !== 0) ? predSnap.y : (selfPos?.y ?? 0),
   }
   const toRelPos = (
     worldX: number | undefined,
@@ -2327,7 +2362,7 @@ export function drainWorldSoundRequests(
       return { x: Math.round(worldX), y: Math.round(worldY) }
     }
     return unitSoundPosition113c(
-      { x: Math.round(worldX), y: Math.round(worldY) },
+      { x: worldX, y: worldY },
       listenerPos,
       soundId,
     )

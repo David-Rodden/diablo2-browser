@@ -7,18 +7,26 @@ import { describe, expect, it } from 'vitest'
 import { getSkillSoundEntry113c, SkillSoundController113c } from '../../src/common/audio/skill-sounds-113c.ts'
 import { ClientWorld } from '../../src/client/world/client-world.ts'
 
-function keyframe(world: ClientWorld, skillId: number, unitId: number, unitType: 'player' | 'monster') {
+function keyframe(
+  world: ClientWorld,
+  skillId: number,
+  unitId: number,
+  unitType: 'player' | 'monster',
+  flag = 1,
+) {
   world.drainWorldSoundRequests()
-  world.emitSkillKeyframeSound({ skillId, flag: 1, unitId, unitType, x: 1, y: 1 })
-  return world.drainWorldSoundRequests().filter(r => r.kind === 'skill-keyframe')
+  world.emitSkillKeyframeSound({ skillId, flag, unitId, unitType, x: 1, y: 1 })
+  return world.drainWorldSoundRequests().filter((r) => r.kind === 'skill-keyframe')
 }
 
 describe('keyframe dosound (#1611, #1614)', () => {
-  it('Jab: player -> dosound a (weapon_1ht_1), monster -> dosound b (weapon_2ht_1)', () => {
+  it('Jab: player -> dosound a (weapon_1ht_1), monster -> dosound b (weapon_2ht_1) strictly on event flag 3', () => {
     const world = new ClientWorld()
     const e = getSkillSoundEntry113c(10)!
-    expect(keyframe(world, 10, 1, 'player')[0]!.doSoundId).toBe(e.dosoundA)
-    expect(keyframe(world, 10, 9, 'monster')[0]!.doSoundId).toBe(e.dosoundB)
+    expect(keyframe(world, 10, 1, 'player', 1)).toHaveLength(0)
+    expect(keyframe(world, 10, 9, 'monster', 1)).toHaveLength(0)
+    expect(keyframe(world, 10, 1, 'player', 3)[0]!.doSoundId).toBe(e.dosoundA)
+    expect(keyframe(world, 10, 9, 'monster', 3)[0]!.doSoundId).toBe(e.dosoundB)
   })
 
   it('Strafe (dosound empty, dosound a = paladin_charge) has no Do sound', () => {

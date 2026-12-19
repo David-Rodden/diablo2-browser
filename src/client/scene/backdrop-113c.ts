@@ -38,8 +38,15 @@ export const STARFIELD_STAR_COUNT = 0x100
 export const STARFIELD_STEP_MS = 0x28
 export const SUMMIT_ANCHOR_CLIENT_X = 0x274f
 export const CLOUD_COUNT = 10
-/** Draw colour of the clouds (`push 0xdddddddd`). */
+/** Draw colour of the clouds (`push 0xdddddddd`, `D2Client.dll 0x6fb3abce` / `0x6fb3abf1`). */
 export const CLOUD_COLOR = 0xdddddddd
+/** Normalized RGBA tint matching `CLOUD_COLOR` (`[221/255, 221/255, 221/255, 1]`). */
+export const CLOUD_TINT_113C: readonly [number, number, number, number] = [
+  ((CLOUD_COLOR >>> 16) & 0xff) / 255,
+  ((CLOUD_COLOR >>> 8) & 0xff) / 255,
+  (CLOUD_COLOR & 0xff) / 255,
+  1,
+]
 
 function roll(seed: D2SeedStrc): number {
   return SEED_RollRandomNumber(seed) >>> 0
@@ -78,20 +85,20 @@ export class ArcaneStarfield113c {
     }
   }
 
-  /** 0x6fb3ac40. */
-  private respawn(star: Star113c, atEdge: boolean): void {
-    star.x = atEdge ? this.width - 1 + (roll(this.seed) & 7) : SEED_RollLimitedRandomNumber(this.seed, this.width)
-    star.y = this.height > 0 ? SEED_RollLimitedRandomNumber(this.seed, this.height) : 0
+  /** 0x6fb3ac40 (reads live `[0x6fba9e14]` width and `[0x6fba9e18]` height on every respawn). */
+  private respawn(star: Star113c, atEdge: boolean, width = this.width, height = this.height): void {
+    star.x = atEdge ? width - 1 + (roll(this.seed) & 7) : SEED_RollLimitedRandomNumber(this.seed, width)
+    star.y = height > 0 ? SEED_RollLimitedRandomNumber(this.seed, height) : 0
     star.speed = -1 - (roll(this.seed) % 5)
     star.color = this.colors[roll(this.seed) & 7]!
   }
 
   /** The step part of 0x6fb3ae00 (after the draw): moves the stars when more than 40 ms passed. */
-  step(nowMs: number): void {
+  step(nowMs: number, width = this.width, height = this.height): void {
     if (!(nowMs - this.lastStepMs > STARFIELD_STEP_MS)) return
     for (const star of this.stars) {
       star.x += star.speed
-      if (star.x < 0) this.respawn(star, true)
+      if (star.x < 0) this.respawn(star, true, width, height)
     }
     this.lastStepMs = nowMs
   }
@@ -146,9 +153,9 @@ export class ArreatClouds113c {
     }
   }
 
-  /** One frame of movement (0x6fb3ab50..0x6fb3ab9d). */
-  step(): void {
-    const limit = (this.width + 0x170) * 16
+  /** One frame of movement (`0x6fb3ab3d..0x6fb3ab9d`, reads live `[0x6fba9e14]` screen width). */
+  step(width = this.width): void {
+    const limit = (width + 0x170) * 16
     for (const c of this.clouds) {
       c.x16 += c.speed
       if (c.x16 > limit) {

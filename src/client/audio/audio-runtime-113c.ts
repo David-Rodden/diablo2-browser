@@ -56,6 +56,9 @@ import {
   type AreaEntrySpeechContext113c,
 } from './d2gs-play-sound-113c.ts'
 
+/** `D2Client.dll 0x6FAF4E38` / `0x6FAF5153` -> `D2sound!#10023(0xB4)`: 180 ms global fade-out on game exit. */
+export const GLOBAL_EXIT_FADE_OUT_MS_113C = 180
+
 export interface AudioRuntimeSettingsSource113c {
   masterVolume(): number
   muted(): boolean
@@ -190,6 +193,7 @@ export class AudioRuntime113c {
   readonly skillSounds: SkillSoundController113c
   readonly monsterSounds: MonsterSoundController113c
   readonly areaSpeech: AreaEntrySpeechController113c
+  private readonly ownsLoader: boolean
   private readonly voices: WebAudioSoundVoices
   /** `D2Client.dll [0x6FBCBF40]` (`soundchaosdebug` toggle, `0x6FB38D00`). */
   private soundChaosDebug = false
@@ -200,6 +204,8 @@ export class AudioRuntime113c {
   private masterGain: GainNode | null = null
   private sfxGain: GainNode | null = null
   private musicGain: GainNode | null = null
+  private exitFadeTimer: ReturnType<typeof setTimeout> | null = null
+  private exitFadeToken = 0
   private focusMuted = false
   private lastGameTick: number | null = null
   private sessionEpoch = 0
@@ -222,6 +228,7 @@ export class AudioRuntime113c {
       optionsMusic: () => true,
       muted: () => false,
     }
+    this.ownsLoader = options.loader === undefined
     this.loader =
       options.loader ??
       new SfxChunkLoader({
@@ -425,6 +432,7 @@ export class AudioRuntime113c {
       this.sfxGain = sfxGain
       this.musicGain = musicGain
     }
+    this.cancelPendingExitFade()
     this.applySettings()
     this.musicStreamer.unlock()
     if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') {
@@ -456,8 +464,12 @@ export class AudioRuntime113c {
   }
 
   applySettings(): void {
-    if (this.masterGain !== null) {
-      this.masterGain.gain.value = this.isEffectiveMuted() ? 0 : 1
+    const muted = this.isEffectiveMuted()
+    if (this.exitFadeTimer !== null && muted) {
+      this.cancelPendingExitFade()
+    }
+    if (this.masterGain !== null && this.exitFadeTimer === null) {
+      this.restoreMasterGainValue(muted ? 0 : 1)
     }
     if (typeof this.settings.soundMode === 'function') {
       this.setSoundMode(this.settings.soundMode())
@@ -504,7 +516,10 @@ export class AudioRuntime113c {
   }
 
   dispose(): void {
-    this.gameExit()
+    this.gameExit(true)
+    if (this.ownsLoader) {
+      this.loader.dispose()
+    }
     if (this.ctx !== null) {
       try {
         if (typeof this.ctx.close === 'function') {
@@ -537,7 +552,62 @@ export class AudioRuntime113c {
     return this.soundChaosDebug
   }
 
+  private restoreMasterGainValue(targetGain: number): void {
+    if (this.masterGain === null) return
+    const gainParam = this.masterGain.gain
+    const now = this.ctx !== null && Number.isFinite(this.ctx.currentTime) ? this.ctx.currentTime : 0
+    gainParam.cancelScheduledValues?.(now)
+    gainParam.setValueAtTime?.(targetGain, now)
+    gainParam.value = targetGain
+  }
+
+  private cancelPendingExitFade(): void {
+    this.exitFadeToken += 1
+    if (this.exitFadeTimer !== null) {
+      clearTimeout(this.exitFadeTimer)
+      this.exitFadeTimer = null
+      this.musicStreamer.haltUnownedDecks()
+      this.voices.flushDeferredStops()
+      this.restoreMasterGainValue(this.isEffectiveMuted() ? 0 : 1)
+    }
+  }
+
+  /**
+   * `D2sound!#10023` (`0x6F9B7510`, `FadeOutGlobalVolume(ms)`): schedules a non-blocking Web Audio
+   * linear ramp on `masterGain` from its current value down to `0` over `durationMs` (default `180` ms,
+   * `D2Client.dll 0x6FAF4E38` / `0x6FAF5153`). Returns `true` if a ramp was scheduled.
+   */
+  fadeOutGlobalVolume(durationMs = GLOBAL_EXIT_FADE_OUT_MS_113C): boolean {
+    if (
+      !Number.isFinite(durationMs) ||
+      durationMs <= 0 ||
+      this.ctx === null ||
+      this.masterGain === null ||
+      this.ctx.state === 'closed' ||
+      this.isEffectiveMuted()
+    ) {
+      return false
+    }
+    const gainParam = this.masterGain.gain
+    const startGain = Number.isFinite(gainParam.value) ? Math.max(0, Math.min(1, gainParam.value)) : 1
+    if (startGain <= 0) {
+      return false // D2sound!#10023 0x6f9b7555: curVol == 0 returns immediately
+    }
+    const now = Number.isFinite(this.ctx.currentTime) ? this.ctx.currentTime : 0
+    const fadeSec = durationMs / 1000
+    gainParam.cancelScheduledValues?.(now)
+    gainParam.setValueAtTime?.(startGain, now)
+    gainParam.linearRampToValueAtTime?.(0, now + fadeSec)
+    return true
+  }
+
+  /**
+   * `D2Client.dll 0x6FB0EF90` (`SoundGameInit`): resets channel pool, active records, ambient state,
+   * music state + 28-entry resume markers (`MusicReset` `0x6FAF5520`), area-speech flags, handle
+   * counter, sound clock, and restores global volume scale (`D2sound!#10061(255)` `0x6FB0EFFE`).
+   */
   gameInit(): void {
+    this.cancelPendingExitFade()
     this.soundChaosDebug = false
     this.sessionEpoch += 1
     this.lastGameTick = null
@@ -545,17 +615,48 @@ export class AudioRuntime113c {
     this.inFlightHandles.clear()
     this.inFlightAsyncCount = 0
     this.lastCjkSubtitle = null
-    this.musicStreamer.stop()
+    this.musicStreamer.reset()
     this.speechStreamer.stop()
     this.skillSounds.stopAll()
     this.soundEnviron.reset()
     this.areaSpeech.reset(0)
+    this.voices.flushDeferredStops()
     this.voices.stopAll()
     this.voices.setEaxPreset(null, 0)
     this.records.gameInit()
+    this.restoreMasterGainValue(this.isEffectiveMuted() ? 0 : 1)
   }
 
-  gameExit(): void {
+  /**
+   * `D2Client.dll 0x6FB39A9B..0x6FB39AA5` (`ExitGamePlayCutScene` audio teardown): stops all channels
+   * (`0x6FB0D110`), stops all active records (`0x6FB385A0`), and calls `MusicReset` (`0x6FAF5520`,
+   * clearing the 28-entry resume-marker table) without resetting `lastGameTick` or `records.clock`.
+   */
+  onCutsceneStart113c(): void {
+    this.cancelPendingExitFade()
+    this.sessionEpoch += 1
+    this.decodedPendingQueue.length = 0
+    this.inFlightHandles.clear()
+    this.inFlightAsyncCount = 0
+    this.musicStreamer.reset()
+    this.speechStreamer.stop()
+    this.skillSounds.stopAll()
+    this.soundEnviron.stopAll()
+    this.records.stopAll()
+    this.voices.flushDeferredStops()
+    this.voices.stopAll()
+    this.voices.setEaxPreset(null, 0)
+    this.restoreMasterGainValue(this.isEffectiveMuted() ? 0 : 1)
+  }
+
+  /**
+   * `D2Client.dll 0x6FAF4E38` / `0x6FAF5153` -> `D2sound!#10023(180)` + `0x6FB0EF60` (`SoundGameExit`):
+   * ramps `masterGain` smoothly to `0` over `180 ms` (non-blocking) while halting active voices at the
+   * end of the ramp, then restores global volume (`D2sound!#10061(255)` `0x6FAF4E47`) for lobby/menu audio.
+   * Pass `immediate = true` for `dispose()` teardown without scheduling a timer.
+   */
+  gameExit(immediate = false): void {
+    this.cancelPendingExitFade()
     this.soundChaosDebug = false
     this.sessionEpoch += 1
     this.lastGameTick = null
@@ -563,12 +664,43 @@ export class AudioRuntime113c {
     this.inFlightHandles.clear()
     this.inFlightAsyncCount = 0
     this.lastCjkSubtitle = null
+    this.areaSpeech.reset(0)
+
+    const faded = !immediate && this.fadeOutGlobalVolume(GLOBAL_EXIT_FADE_OUT_MS_113C)
+    if (faded && this.ctx !== null) {
+      const now = Number.isFinite(this.ctx.currentTime) ? this.ctx.currentTime : 0
+      const stopAt = now + GLOBAL_EXIT_FADE_OUT_MS_113C / 1000
+      this.musicStreamer.stopForGlobalFade()
+      this.speechStreamer.stop()
+      this.voices.setDeferredStopTime(stopAt)
+      try {
+        this.skillSounds.stopAll()
+        this.soundEnviron.stopAll()
+        this.records.stopAll()
+        this.voices.stopAll()
+      } finally {
+        this.voices.setDeferredStopTime(null)
+      }
+      this.voices.setEaxPreset(null, 0)
+      const token = this.exitFadeToken
+      const timer = setTimeout(() => {
+        if (this.exitFadeToken !== token) return
+        this.exitFadeTimer = null
+        this.musicStreamer.haltUnownedDecks()
+        this.voices.flushDeferredStops()
+        this.restoreMasterGainValue(this.isEffectiveMuted() ? 0 : 1)
+      }, GLOBAL_EXIT_FADE_OUT_MS_113C)
+      ;(timer as { unref?: () => void }).unref?.()
+      this.exitFadeTimer = timer
+      return
+    }
+
     this.musicStreamer.stop()
     this.speechStreamer.stop()
     this.skillSounds.stopAll()
     this.soundEnviron.stopAll()
-    this.areaSpeech.reset(0)
     this.records.stopAll()
+    this.voices.flushDeferredStops()
     this.voices.stopAll()
     this.voices.setEaxPreset(null, 0)
   }
@@ -677,6 +809,7 @@ export class AudioRuntime113c {
     if (!this.isOptionsMusicEnabled()) {
       return false
     }
+    this.cancelPendingExitFade()
     return this.musicStreamer.playTitleMusic()
   }
 
@@ -684,10 +817,12 @@ export class AudioRuntime113c {
     if (!this.isOptionsMusicEnabled()) {
       return false
     }
+    this.cancelPendingExitFade()
     return this.musicStreamer.playOptionsMusic()
   }
 
   playLevelMusic(levelId: number, blockIndex?: number): boolean {
+    this.cancelPendingExitFade()
     return this.musicStreamer.playLevelMusic(levelId, blockIndex)
   }
 
@@ -872,6 +1007,7 @@ export class AudioRuntime113c {
   }
 
   playActIntroMusic(act: number): boolean {
+    this.cancelPendingExitFade()
     return this.musicStreamer.playActIntroMusic(act)
   }
 
@@ -897,8 +1033,9 @@ export class AudioRuntime113c {
     this.musicStreamer.muteBgmForTicks(durationTicks, resumeBlock)
   }
 
-  stopMusic(): void {
-    this.musicStreamer.stop()
+  stopMusic(immediate = false): void {
+    this.records.stopMusicRecords113c()
+    this.musicStreamer.stopMusic(immediate)
   }
 
   playUi(soundId: number): number {
@@ -912,6 +1049,7 @@ export class AudioRuntime113c {
     if (!Number.isInteger(soundId) || soundId <= 0 || soundId >= SOUNDS_113C.length) {
       return 0
     }
+    this.cancelPendingExitFade()
     if (isUnshippedSoundId113c(soundId)) {
       return this.records.play(soundId)
     }
@@ -927,7 +1065,7 @@ export class AudioRuntime113c {
     // never waiting on `Promise.all` across all group siblings or cancelling on a sibling failure.
     // Defer variant RNG draw until AFTER `records.play` confirms a new record was allocated
     // (never burning RNG on coalesced/rejected plays and never stopping a coalesced playing sound).
-    const rawA2 = options?.a2 ?? (options?.volume !== undefined ? 2 : 0)
+    const rawA2 = options?.a2 ?? 0
     const groupSize = (rawA2 & 1) === 0 && row.groupSize > 1 ? row.groupSize : 1
     let allGroupCached = true
     for (let i = 0; i < groupSize; i += 1) {
@@ -1056,6 +1194,14 @@ export class AudioRuntime113c {
   }
 
   /**
+   * 0x6fb38c20 (`DetachUnitFromSound(handle, unit, forceStop)`): detaches only the first matching
+   * entry of `unit` from `handle`'s record, preserving duplicate Compound-reuse refcounts.
+   */
+  detachUnitFromSound(handle: number, unit: SoundUnitRef113c, forceStop = false): boolean {
+    return this.records.detachUnitFromSound(handle, unit, forceStop)
+  }
+
+  /**
    * 0x6fad3120 (`DetachAllUnitSounds`) -> 0x6fb38c20(handle, unit, bForceStop):
    * detaches `unit` from all active sound records; when `forceStop` is true, also stops one-shots.
    */
@@ -1064,20 +1210,20 @@ export class AudioRuntime113c {
   }
 
   /**
-   * 0x6fad3070 → 0x6fb38c20(handle, unit, 0): detaches `unit` from all active looping sound records
-   * and fades/stops any record left without attached units.
+   * 0x6fad3070 → 0x6fb38c20(handle, unit, forceStop): detaches one matching entry of `unit` from
+   * all active looping sound records and fades/stops any record left without attached units.
    */
-  stopUnitLoopSound(unit: SoundUnitRef113c): number {
-    return this.records.stopUnitLoopSounds(unit)
+  stopUnitLoopSound(unit: SoundUnitRef113c, forceStop = false): number {
+    return this.records.stopUnitLoopSounds(unit, forceStop)
   }
 
   /**
-   * 0x6fad25d0 + StopSound 0x6fb38bf0 (used by SKILLS_CltDo45_Whirlwind 0x6fb76472 / 0x6fb7655d for
-   * barbarian_whirlwind 2531): detaches `unit` from active records in `soundId`'s variant group and
-   * fades/stops any record left without attached units.
+   * 0x6fad25d0 + 0x6fb38c20 (used by SKILLS_CltDo45_Whirlwind 0x6fb76472 / 0x6fb7655d for
+   * barbarian_whirlwind 2531): detaches one matching entry of `unit` from active records in
+   * `soundId`'s variant group and fades/stops any record left without attached units.
    */
-  stopUnitSound(unit: SoundUnitRef113c, soundId: number): number {
-    return this.records.stopUnitSound(unit, soundId)
+  stopUnitSound(unit: SoundUnitRef113c, soundId: number, forceStop = true): number {
+    return this.records.stopUnitSound(unit, soundId, forceStop)
   }
 
   /**
@@ -1190,8 +1336,8 @@ export class AudioRuntime113c {
             ? {
                 unitType: (req.unitType as SoundUnitRef113c['unitType']) ?? 'player',
                 id: req.unitId,
-                ...(req.x !== undefined ? { x: Math.round(req.x) } : {}),
-                ...(req.y !== undefined ? { y: Math.round(req.y) } : {}),
+                ...(req.x !== undefined ? { x: req.x } : {}),
+                ...(req.y !== undefined ? { y: req.y } : {}),
                 ...(req.local !== undefined
                   ? { isLocalPlayer: req.local }
                   : req.isLocalPlayer !== undefined
@@ -1277,8 +1423,8 @@ export class AudioRuntime113c {
           ? {
               unitType: (req.unitType as SoundUnitRef113c['unitType']) ?? 'player',
               id: req.unitId,
-              ...(req.x !== undefined ? { x: Math.round(req.x) } : {}),
-              ...(req.y !== undefined ? { y: Math.round(req.y) } : {}),
+              ...(req.x !== undefined ? { x: req.x } : {}),
+              ...(req.y !== undefined ? { y: req.y } : {}),
               ...(req.local !== undefined
                 ? { isLocalPlayer: req.local }
                 : req.isLocalPlayer !== undefined

@@ -82,11 +82,24 @@ describe('VFX-B14-p2 Druid Elemental Client VFX Parity (#1144, #1145, #1146, #11
     expect(CANONICAL_113C_MISSILES['volcanorock' as keyof typeof CANONICAL_113C_MISSILES]).toBeUndefined()
 
     const { world, caster } = createDruidWorld()
+    // 1.13c Skills.txt #244 Volcano has blank cltdofunc and cltprgfunc1 = 91 (0x6FB794E0):
+    // Do spawns 0 missiles; the pair spawns strictly on S2C 0xA3 UnitSkillEvent.
     ;(world as any).spawnMissilesForSkill(caster, 244, 110, 106, 5)
+    expect(getMissileUnits(world)).toHaveLength(0)
+    world.apply({
+      type: 'UnitSkillEvent',
+      flag: 0,
+      skill: 244,
+      level: 5,
+      caster: { rawUnitType: 0, id: caster.id },
+      target: { rawUnitType: 6, id: 0xffffffff },
+      x: 110,
+      y: 106,
+    })
 
-    // Cast spawns ONLY 'volcano' and 'volcano overlay fire' (no initial 'volcano debris 2' or 'fireexplode')
+    // S2C 0xA3 spawns ONLY 'volcano overlay fire' then 'volcano' (no initial 'volcano debris 2' or 'fireexplode')
     const castMissiles = getMissileUnits(world)
-    expect(castMissiles.map((m) => m.missileKey).sort()).toEqual(['volcano', 'volcano overlay fire'])
+    expect(castMissiles.map((m) => m.missileKey)).toEqual(['volcano overlay fire', 'volcano'])
     for (const m of castMissiles) {
       expect(m.maxTicks).toBe(150)
     }

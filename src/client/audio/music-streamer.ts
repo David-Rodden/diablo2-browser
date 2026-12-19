@@ -41,6 +41,7 @@ export interface MusicAudioElementLike {
   readonly duration: number
   readonly paused: boolean
   readonly ended?: boolean | undefined
+  readonly readyState?: number | undefined
   play(): Promise<void>
   pause(): void
   load?(): void
@@ -115,6 +116,10 @@ interface MusicDeckSlot {
   startHeld: boolean
   /** Bumped by every `startDeck()` / `haltDeck()` so a superseded `play()` promise cannot touch the slot. */
   startToken: number
+  /** Cleanup callback for a pending `loadedmetadata`/`error` deferred seek (`D2sound!#10039`). */
+  pendingSeekCleanup: (() => void) | null
+  /** Bumped by `clearPendingSeek()` so a stale deferred seek callback cannot seek a newer/stopped track. */
+  seekToken: number
 }
 
 function clamp01(v: number): number {
@@ -413,9 +418,104 @@ export class MusicStreamer {
 
   /** Pauses `slot`'s element and drops any held start, so the deck reads as stopped. */
   private haltDeck(slot: MusicDeckSlot): void {
+    this.clearPendingSeek(slot)
     slot.startToken += 1
     slot.startHeld = false
     slot.element.pause()
+  }
+
+  /** Removes any pending `loadedmetadata`/`error` deferred-seek listener on `slot` and invalidates its token. */
+  private clearPendingSeek(slot: MusicDeckSlot): void {
+    slot.seekToken += 1
+    if (slot.pendingSeekCleanup !== null) {
+      slot.pendingSeekCleanup()
+      slot.pendingSeekCleanup = null
+    }
+  }
+
+  private scheduleDeferredSeek(slot: MusicDeckSlot, seekSec: number): void {
+    const el = slot.element
+    const token = slot.seekToken
+    const expectedTrackId = slot.trackId
+    const applySeek = (): void => {
+      if (slot.seekToken !== token || slot.trackId !== expectedTrackId) {
+        el.removeEventListener('loadedmetadata', applySeek)
+        el.removeEventListener('error', cancelSeek)
+        return
+      }
+      this.clearPendingSeek(slot)
+      try {
+        el.currentTime = seekSec
+      } catch {
+        /* ignore if element remains unseekable after metadata */
+      }
+    }
+    const cancelSeek = (): void => {
+      if (slot.seekToken === token) {
+        this.clearPendingSeek(slot)
+      } else {
+        el.removeEventListener('loadedmetadata', applySeek)
+        el.removeEventListener('error', cancelSeek)
+      }
+    }
+    el.addEventListener('loadedmetadata', applySeek)
+    el.addEventListener('error', cancelSeek)
+    slot.pendingSeekCleanup = () => {
+      el.removeEventListener('loadedmetadata', applySeek)
+      el.removeEventListener('error', cancelSeek)
+    }
+  }
+
+  /**
+   * `D2sound!#10039` (`0x6F9B66F0`, `OpenStream`): seeks `slot` to `seekSec` synchronously when
+   * metadata is available (`readyState !== 0`), or defers a non-zero seek to `loadedmetadata` when
+   * `readyState === 0` (`HAVE_NOTHING`) so `Block 1..3` resume/random offsets are not silently dropped.
+   */
+  private seekDeck(slot: MusicDeckSlot, seekSec: number): void {
+    this.clearPendingSeek(slot)
+    if (!Number.isFinite(seekSec) || seekSec < 0) return
+    const el = slot.element
+    if (el.readyState === 0) {
+      if (seekSec > 0) {
+        this.scheduleDeferredSeek(slot, seekSec)
+      }
+      return
+    }
+    try {
+      el.currentTime = seekSec
+    } catch {
+      if (seekSec > 0) {
+        this.scheduleDeferredSeek(slot, seekSec)
+      }
+    }
+  }
+
+  /**
+   * `D2Client.dll 0x6FB382B4..0x6FB382D3` (`Fade`): arms a fade-out to 0 over `fadeOutTicks` without
+   * restarting or extending an already-active fade-out that ends at or before `now + fadeOutTicks`.
+   */
+  private beginDeckFadeOut(slot: MusicDeckSlot, fadeOutTicks: number, fallbackGain: number): void {
+    if (
+      slot.fade !== null &&
+      slot.fade.toGain === 0 &&
+      slot.fade.pauseOnComplete &&
+      slot.fade.durationTicks - slot.fade.elapsedTicks <= fadeOutTicks
+    ) {
+      return
+    }
+    const fromGain =
+      slot.fade !== null
+        ? slot.gainValue
+        : slot.gainValue > 0
+          ? slot.gainValue
+          : fallbackGain
+    slot.fade = {
+      fromGain,
+      toGain: 0,
+      elapsedTicks: 0,
+      durationTicks: fadeOutTicks,
+      pauseOnComplete: true,
+    }
   }
 
   private stopSoundById113c(soundId: number): void {
@@ -466,6 +566,8 @@ export class MusicStreamer {
       fade: null,
       startHeld: false,
       startToken: 0,
+      pendingSeekCleanup: null,
+      seekToken: 0,
     }
     const slotB: MusicDeckSlot = {
       label: 'B',
@@ -477,6 +579,8 @@ export class MusicStreamer {
       fade: null,
       startHeld: false,
       startToken: 0,
+      pendingSeekCleanup: null,
+      seekToken: 0,
     }
     elA.addEventListener('ended', () => this.handleDeckEnded(slotA))
     elB.addEventListener('ended', () => this.handleDeckEnded(slotB))
@@ -644,7 +748,7 @@ export class MusicStreamer {
   private handleDeckEnded(slot: MusicDeckSlot): void {
     const track = getMusicTrack113c(slot.trackId)
     if (track !== undefined && slot.element.loop) {
-      slot.element.currentTime = 0
+      this.seekDeck(slot, 0)
       this.startDeck(slot)
       return
     }
@@ -691,21 +795,8 @@ export class MusicStreamer {
       const track = getMusicTrack113c(slot.trackId)
       const fadeOutTicks = track !== undefined && track.fadeOut > 0 ? track.fadeOut : 0
       if (!immediate && wasPlaying && fadeOutTicks > 0) {
-        const fromGain =
-          slot.fade !== null
-            ? slot.gainValue
-            : slot.gainValue > 0
-              ? slot.gainValue
-              : track !== undefined
-                ? this.computeTrackTargetGain(track)
-                : 0
-        slot.fade = {
-          fromGain,
-          toGain: 0,
-          elapsedTicks: 0,
-          durationTicks: fadeOutTicks,
-          pauseOnComplete: true,
-        }
+        const fallbackGain = track !== undefined ? this.computeTrackTargetGain(track) : 0
+        this.beginDeckFadeOut(slot, fadeOutTicks, fallbackGain)
       } else {
         slot.fade = null
         slot.gainValue = 0
@@ -731,7 +822,7 @@ export class MusicStreamer {
     if (this.activeTrackId === soundId && this.activeDeck !== null && !this.activeDeck.element.paused) {
       if (opts?.blockIndex !== undefined) {
         const seekSec = this.resolveSeekSeconds(track, opts)
-        this.activeDeck.element.currentTime = seekSec
+        this.seekDeck(this.activeDeck, seekSec)
       }
       return true
     }
@@ -763,19 +854,7 @@ export class MusicStreamer {
           const fadeOutTicks =
             prevTrack !== undefined && prevTrack.fadeOut > 0 ? prevTrack.fadeOut : 0
           if (fadeOutTicks > 0) {
-            const fromGain =
-              prevDeck.fade !== null
-                ? prevDeck.gainValue
-                : prevDeck.gainValue > 0
-                  ? prevDeck.gainValue
-                  : this.computeTrackTargetGain(prevTrack ?? track)
-            prevDeck.fade = {
-              fromGain,
-              toGain: 0,
-              elapsedTicks: 0,
-              durationTicks: fadeOutTicks,
-              pauseOnComplete: true,
-            }
+            this.beginDeckFadeOut(prevDeck, fadeOutTicks, this.computeTrackTargetGain(prevTrack ?? track))
           } else {
             prevDeck.fade = null
             prevDeck.gainValue = 0
@@ -794,14 +873,11 @@ export class MusicStreamer {
     const targetGain = this.computeTrackTargetGain(track)
     incomingDeck.fade = null
     incomingDeck.trackId = soundId
+    this.clearPendingSeek(incomingDeck)
     incomingDeck.element.src = track.url
     incomingDeck.element.loop = opts?.loop ?? track.loop
     const seekSec = this.resolveSeekSeconds(track, opts)
-    try {
-      incomingDeck.element.currentTime = seekSec
-    } catch {
-      /* ignore browser InvalidStateError when seeking before metadata is loaded */
-    }
+    this.seekDeck(incomingDeck, seekSec)
 
     const usedResumeMarker =
       opts?.blockIndex === undefined &&
@@ -1344,7 +1420,7 @@ export class MusicStreamer {
     this.applySettings()
   }
 
-  stop(): void {
+  private clearPlaybackState(): void {
     this.inGameSongId = 0
     this.lastLevelId = -1
     this.pendingRoomSongId = null
@@ -1361,6 +1437,22 @@ export class MusicStreamer {
     this.pendingResumeDeck = null
     this.activeTrackId = 0
     this.activeDeck = null
+  }
+
+  /**
+   * `D2Client.dll 0x6FB388B0` (`StopMusic`): clears pending/current in-game song selection and
+   * fades out active BGM using each track's `Sounds.txt` `Fade Out` (or stops immediately when
+   * `immediate === true`).
+   */
+  stopMusic(immediate = false): void {
+    this.inGameSongId = 0
+    this.pendingRoomSongId = null
+    this.pendingRoomOpts = undefined
+    this.fadeOutBgm(immediate)
+  }
+
+  stop(): void {
+    this.clearPlaybackState()
     if (this.deckA === null || this.deckB === null) return
     for (const slot of [this.deckA, this.deckB]) {
       slot.fade = null
@@ -1368,6 +1460,55 @@ export class MusicStreamer {
       slot.trackId = 0
       this.syncDeckGain(slot)
       this.haltDeck(slot)
+    }
+  }
+
+  /**
+   * `D2Client.dll 0x6FAF5520` (`MusicReset`, called by `SoundGameInit` `0x6FB0EFC4` and
+   * `ExitGamePlayCutScene` `0x6FB39AA5`): stops playback, resets tick/room stamps, and zeroes the
+   * 28-entry per-song resume-marker table (`[0x6fbc75b8]`).
+   */
+  reset(): void {
+    this.stop()
+    this.resumeBlockFrames.fill(0)
+    this.currentTick = 0
+    this.roomStampTick = 0
+  }
+
+  /**
+   * Clears logical playback state for `D2sound!#10023` global exit fade-out, pausing non-WebAudio or
+   * idle decks immediately while keeping actively playing WebAudio-routed decks running until
+   * `haltUnownedDecks()` runs at the end of the 180 ms `masterGain` ramp.
+   */
+  stopForGlobalFade(): boolean {
+    this.clearPlaybackState()
+    if (this.deckA === null || this.deckB === null) return false
+    let deferred = false
+    for (const slot of [this.deckA, this.deckB]) {
+      slot.fade = null
+      slot.trackId = 0
+      this.clearPendingSeek(slot)
+      if (slot.sourceNode !== null && slot.gainNode !== null && !slot.element.paused && slot.gainValue > 0) {
+        deferred = true
+      } else {
+        slot.gainValue = 0
+        this.syncDeckGain(slot)
+        this.haltDeck(slot)
+      }
+    }
+    return deferred
+  }
+
+  /** Halts any deck detached by `stopForGlobalFade()` (`trackId === 0` and not `activeDeck`). */
+  haltUnownedDecks(): void {
+    if (this.deckA === null || this.deckB === null) return
+    for (const slot of [this.deckA, this.deckB]) {
+      if (slot.trackId === 0 && slot !== this.activeDeck) {
+        slot.fade = null
+        slot.gainValue = 0
+        this.syncDeckGain(slot)
+        this.haltDeck(slot)
+      }
     }
   }
 

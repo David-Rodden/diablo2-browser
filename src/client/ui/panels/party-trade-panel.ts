@@ -16,6 +16,7 @@ import { STONE_BOX_BG_FILL, BUTTON_HOVER_BOX_PAD_X, BUTTON_HOVER_BOX_MIN_W, isUs
 import { CANONICAL_WAYPOINT_CHI_TBL_SUPPLEMENT, CANONICAL_WAYPOINT_ENG_TBL_SUPPLEMENT } from './quest-waypoint-data.ts'
 import { drawStoneBoxFrame } from './npc-dialog-menu.ts'
 import { resolveItemDropSoundId113c, type ItemDropSoundSource113c } from '../../audio/item-drop-sound-113c.ts'
+import { compareRosterMembers0x6FB4D440 } from '../../world/world-skill-state-tables.ts'
 
 /**
  * Diablo II v1.13c Party Screen (`D2Client.dll` `PARTY_DrawPartyScreen` @ `0x6fb27250`) layout constants.
@@ -563,6 +564,7 @@ export function handleActiveLeftPanelClickImpl(
     if (mx < frameX || mx > frameX + frameW || my < frameY || my > frameY + frameH) {
       return false
     }
+    this.lastMouse = { x: mx, y: my }
     const boxX = 5
     const boxY = 65
     const boxW = frameW
@@ -572,15 +574,21 @@ export function handleActiveLeftPanelClickImpl(
     const trackSegments = Math.max(1, Math.floor((boxH - 16) / 12) - 1)
     const downArrowY = sliderTopY + 12 + trackSegments * 12
 
-    // Scrollbar Up / Down / Track click (`0x6fb17c10`)
+    // Scrollbar Up / Down / Track click (`0x6fb17a40..0x6fb17aa7`)
     if (mx >= sliderX - 6 && mx <= sliderX + 18 && my >= boxY && my <= boxY + boxH) {
       if (my <= sliderTopY + 14) {
+        this.messageLogPressedArrow = 'up'
+        this.messageLogRepeatCounter = 0
         this.scrollMessageLog(1)
       } else if (my >= downArrowY - 2) {
+        this.messageLogPressedArrow = 'down'
+        this.messageLogRepeatCounter = 0
         this.scrollMessageLog(-1)
       } else if (my < boxY + boxH / 2) {
+        this.messageLogPressedArrow = null
         this.scrollMessageLog(5)
       } else {
+        this.messageLogPressedArrow = null
         this.scrollMessageLog(-5)
       }
       return true
@@ -596,8 +604,18 @@ export function handleActiveLeftPanelClickImpl(
     ) {
       this._activePanel = 'none'
       this.messageLogCloseHovered = false
+      this.messageLogPressedArrow = null
+      this.messageLogRepeatCounter = 0
       ;(callbacks?.onClose ?? this.onCloseActivePanel ?? this.onCloseNpcPanel)?.()
       return true
+    }
+
+    if (this.messageLogSelectable && my >= boxY + 9 && my < boxY + boxH - 8) {
+      const rowStep = 14 + this.messageLogEntrySpacing
+      const relRow = Math.floor((my - (boxY + 9)) / Math.max(1, rowStep))
+      if (relRow >= 0 && relRow < this.messageLogEntries.length) {
+        this.messageLogSelectedIndex = relRow
+      }
     }
 
     return true
@@ -827,10 +845,19 @@ export function getOrderedPartyRosterImpl(this: WorldPanelsHud): Array<{ member:
     }
   }
 
+  const arenaFlags = this.arenaFlags ?? 0
+  const sortBucket = (list: Array<{ member: any; groupKey: string }>): void => {
+    list.sort((a, b) => compareRosterMembers0x6FB4D440(a.member, b.member, arenaFlags))
+  }
+  sortBucket(localGroup)
+  const sortedOtherPids = Array.from(otherPartyGroups.keys()).sort((a, b) => (a & 0xffff) - (b & 0xffff))
   const ordered: Array<{ member: any; groupKey: string }> = [...localGroup]
-  for (const list of otherPartyGroups.values()) {
+  for (const pid of sortedOtherPids) {
+    const list = otherPartyGroups.get(pid)!
+    sortBucket(list)
     ordered.push(...list)
   }
+  sortBucket(unpartiedGroup)
   ordered.push(...unpartiedGroup)
   return ordered.slice(0, PARTY_SCREEN_LAYOUT.row.maxRows)
 }
@@ -967,7 +994,7 @@ export function resolvePartyHoverTooltipLinesImpl(this: WorldPanelsHud, ctrl: Ho
     // 2x2 hostile relation line, plus 2x2 Hardcore loot-permission line when `[pGameInfo+0x1EB] & 4`.
     const m = ctrl.member
     if (!m) return []
-    const mName = String(m.name ?? m.charName ?? '')
+    const mName = String(m.displayName ?? m.name ?? m.charName ?? '')
     const cls = Number(m.charClass ?? m.classId ?? -1)
     const female = cls === 0 || cls === 1 || cls === 6
     const selfHostile = Boolean(m.hostile) ? 1 : 0
@@ -1394,7 +1421,7 @@ export function drawPartyPanelImpl(
 
     // 5b. Player Name (`0x6FB25780`: drawn at `ox + 0x24`, `rowY - 2` at `0x6FB25895: sub eax, 2`)
     const rawName = String(
-      member.name ?? member.charName ?? `Player #${member.unitId ?? member.playerId ?? i + 1}`,
+      member.displayName ?? member.name ?? member.charName ?? `Player #${member.unitId ?? member.playerId ?? i + 1}`,
     )
     const maxNameW = inAnyParty ? L.row.nameMaxWidthInParty : L.row.nameMaxWidthUnpartied
     const displayName = truncatePartyTextWithEllipsis(rawName, maxNameW, font, rowFont)

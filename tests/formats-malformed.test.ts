@@ -69,7 +69,10 @@ describe('Malformed binary formats fail loudly', () => {
   });
 
   describe('dc6', () => {
-    const valid = fs.readFileSync(path.join(__dirname, '../samples/fixtures/fixture.dc6'));
+    const valid = new Uint8Array(fs.readFileSync(path.join(__dirname, '../samples/fixtures/fixture.dc6')));
+    // Legacy tracked fixture.dc6 was generated with flags=0; D2CMP.#10006 (0x6FE21ACD..0x6FE21AD2)
+    // requires flags bit 0 (serialized), which all 1,640 shipped v1.13c DC6 files set.
+    valid[4] = (valid[4] ?? 0) | 1;
     
     test('valid decodes successfully', () => {
       const out = decodeDc6(valid);

@@ -121,6 +121,11 @@ export interface Ds1Floor {
    * fill (D2Common `0x6FD9CA90`: `0x02 -> 0x10`, `0x40 -> 0x01`, `0x80 -> 0x04`, #1702). Absent = 0.
    */
   readonly collisionFlags?: number
+  /**
+   * DRLG floors only: full `D2DrlgTileDataStrc::dwFlags` (`0x408` = `MAPTILE_HIDDEN | MAPTILE_PITCH_BLACK`
+   * skipped by `DrawFloorTile` `0x6FAC3CED`; bits `14..16` = 1-based floor layer read by `DrawFloors` `0x6FAC4253`).
+   */
+  readonly tileFlags?: number
 }
 
 /** One substitution cell (raw value; its meaning is map-specific). */

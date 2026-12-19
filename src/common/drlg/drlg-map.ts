@@ -563,7 +563,7 @@ export function buildDrlgLevelMap(input: DrlgLevelInput, ctx: DrlgMapContext): D
     // prop1 only marks the slot as used for the renderer; hidden tiles (warp lit tiles, etc.) are kept
     // hidden exactly as D2 adds them.
     if (p.t.kind === 'floor') {
-      cell.floors.push({ layer, order: order++, floor: { prop1: 1, sequence: p.sequence, style: p.style, unknown1: 0, unknown2: 0, hidden: p.hidden, dt1Library: library, dt1Tile: tileIndex, ...(unwalkable ? { unwalkable: true } : {}), ...withCollision } })
+      cell.floors.push({ layer, order: order++, floor: { prop1: 1, sequence: p.sequence, style: p.style, unknown1: 0, unknown2: 0, hidden: p.hidden, dt1Library: library, dt1Tile: tileIndex, tileFlags: p.t.flags, ...(unwalkable ? { unwalkable: true } : {}), ...withCollision } })
       floors += 1
     } else if (p.t.kind === 'shadow') {
       cell.shadows.push({ prop1: 1, sequence: p.sequence, style: p.style, unknown1: 0, unknown2: 0, hidden: p.hidden, dt1Library: library, dt1Tile: tileIndex, ...withCollision })

@@ -332,6 +332,8 @@ export class NpcMotionUnit implements PathUnit {
   /** `STAT_PIERCE_IDX` (stat `0x148` = 328): seeded to `(x + y) & 0xffff` on `0xAC`, incremented on `0x6D` (`0x6FB5F309..0x6FB5F320`). */
   stat148 = 0
 
+  /** `unit+0x3C`: sequence speed in 8-bit fixed-point (`0x100` init per `0x6FD8285A`; `0` halts `MONMODE_SEQUENCE`). */
+  wSeqSpeed = 0x100
   /** `unit+0x44`: animation frame in 8-bit fixed-point (`frame << 8`). */
   wFrame = 0
   /** `unit+0x48`: animation frame count in 8-bit fixed-point (`dwFrames << 8`). */
@@ -392,6 +394,11 @@ export class NpcMotionUnit implements PathUnit {
     let flags = 0
     if (params.isDead || params.mode === MONMODE_DEATH || params.mode === MONMODE_DEAD) {
       flags |= UNITFLAG_ISDEAD
+    } else {
+      // D2Client.dll 0x6FAFD396..0x6FAFD3FA: living monsters carry targetability bits 0x0E
+      // (UNITFLAG_TARGETABLE 0x02 | UNITFLAG_CANBEATTACKED 0x04 | UNITFLAG_ISVALIDTARGET 0x08)
+      // until cleared by CltSt[33] (0x6FB06BB0) / CltSt[37] (0x6FB069C0).
+      flags |= 0x0e
     }
     if (params.isAsync) {
       flags |= UNITFLAG_ISASYNC
@@ -1825,6 +1832,7 @@ export class NpcMotion {
   initAnimStartFrame10595(unit: NpcMotionUnit): void {
     unit.lastAnimRestarted = true
     unit.wActionFrame = 0
+    unit.wSeqSpeed = 0x100
     unit.wFrame = 0
     const metrics = this.callbacks.getAnimMetrics?.(unit.dwClassId, unit.dwAnimMode, unit.dwUnitId)
     const frames = metrics && metrics.frameCount > 0 ? metrics.frameCount : 8
@@ -2123,6 +2131,7 @@ export class NpcMotion {
    * `#10426` (`0x6FD7EF30`): returns true when `wFrame + wAnimSpeed >= wFrameCount` (or `wFrameCount <= 0`).
    */
   private isAnimAtEnd10426(unit: NpcMotionUnit): boolean {
+    if (unit.dwAnimMode === MONMODE_SEQUENCE && unit.wSeqSpeed === 0) return false
     if (unit.wFrameCount <= 0) return true
     return unit.wFrame + unit.wAnimSpeed >= unit.wFrameCount
   }
@@ -2150,6 +2159,12 @@ export class NpcMotion {
       this.isAnimAtEnd10426(unit)
     ) {
       this.executeCmd0x6FAFDC70(unit, 0x09, null)
+    }
+
+    // D2Common.dll 0x6FD82460: dwSeqSpeed (+0x3C) == 0 halts sequence frame advancement and
+    // dwFrameRemain decrement (set by CltDo[46] 0x6FB06780, CltDo[47] 0x6FB06740, CltDo[52] 0x6FB06700).
+    if (unit.dwAnimMode === MONMODE_SEQUENCE && unit.wSeqSpeed === 0) {
+      return false
     }
 
     switch (entry.anim) {

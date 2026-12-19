@@ -1,3 +1,6 @@
+// v1.13c fixture note (#2193 C3d): stackable hand items (quivers, javelins, throwing knives) carry their stack
+// quantity (ItemStatCost stat 70). D2Client 0x6FB50A30 -> D2Common #10104 (0x6FD7A170) reads a stackable base
+// without that stat as an empty stack, so the states below state the quantity explicitly.
 import { describe, expect, it, vi } from 'vitest'
 import { CommandMapper } from '../../src/client/input/command-mapper.ts'
 import { SkillHotkeysHud } from '../../src/client/ui/hotkeys.ts'
@@ -28,28 +31,28 @@ describe('Issue #1011: Physical/weapon-gated skills show unusable (red) and bloc
         // Bow ('sbw' Short Bow) WITHOUT arrows quiver -> false
         expect(canUseSkillWithWeapon(skillId, { rightHandCode: 'sbw' })).toBe(false)
         // Bow ('sbw') WITH bolts ('cqv') -> false
-        expect(canUseSkillWithWeapon(skillId, { rightHandCode: 'sbw', leftHandCode: 'cqv' })).toBe(false)
+        expect(canUseSkillWithWeapon(skillId, { rightHandCode: 'sbw', leftHandCode: 'cqv', leftHandQuantity: 100 })).toBe(false)
         // Bow ('sbw' or Amazon bow 'am1') WITH arrows ('aqv') -> true
-        expect(canUseSkillWithWeapon(skillId, { rightHandCode: 'sbw', leftHandCode: 'aqv' })).toBe(true)
-        expect(canUseSkillWithWeapon(skillId, { rightHandCode: 'am1', leftHandCode: 'aqv' })).toBe(true)
+        expect(canUseSkillWithWeapon(skillId, { rightHandCode: 'sbw', leftHandCode: 'aqv', leftHandQuantity: 100 })).toBe(true)
+        expect(canUseSkillWithWeapon(skillId, { rightHandCode: 'am1', leftHandCode: 'aqv', leftHandQuantity: 100 })).toBe(true)
         // Crossbow ('lxb') WITHOUT bolts -> false
         expect(canUseSkillWithWeapon(skillId, { rightHandCode: 'lxb' })).toBe(false)
         // Crossbow ('lxb') WITH bolts ('cqv') -> true
-        expect(canUseSkillWithWeapon(skillId, { rightHandCode: 'lxb', leftHandCode: 'cqv' })).toBe(true)
+        expect(canUseSkillWithWeapon(skillId, { rightHandCode: 'lxb', leftHandCode: 'cqv', leftHandQuantity: 100 })).toBe(true)
       }
     })
 
     it('Amazon Spear (#10 Jab, #24 Charged Strike) & Javelin (#15 Poison Javelin, #35 Lightning Fury) skills', () => {
       // Jab (#10) and Charged Strike (#24) accept spears ('spr', 'am3') and javelins ('jav', 'am5')
       expect(canUseSkillWithWeapon(10, { rightHandCode: 'spr' })).toBe(true)
-      expect(canUseSkillWithWeapon(24, { rightHandCode: 'jav' })).toBe(true)
-      expect(canUseSkillWithWeapon(24, { rightHandCode: 'am5' })).toBe(true)
+      expect(canUseSkillWithWeapon(24, { rightHandCode: 'jav', rightHandQuantity: 20 })).toBe(true)
+      expect(canUseSkillWithWeapon(24, { rightHandCode: 'am5', rightHandQuantity: 20 })).toBe(true)
       expect(canUseSkillWithWeapon(10, { rightHandCode: 'ssd' })).toBe(false)
-      expect(canUseSkillWithWeapon(10, { rightHandCode: 'sbw', leftHandCode: 'aqv' })).toBe(false)
+      expect(canUseSkillWithWeapon(10, { rightHandCode: 'sbw', leftHandCode: 'aqv', leftHandQuantity: 100 })).toBe(false)
 
       // Lightning Fury (#35) requires Javelin ('jave'), rejects non-javelin spears ('spr')
-      expect(canUseSkillWithWeapon(35, { rightHandCode: 'jav' })).toBe(true)
-      expect(canUseSkillWithWeapon(35, { rightHandCode: 'am5' })).toBe(true)
+      expect(canUseSkillWithWeapon(35, { rightHandCode: 'jav', rightHandQuantity: 20 })).toBe(true)
+      expect(canUseSkillWithWeapon(35, { rightHandCode: 'am5', rightHandQuantity: 20 })).toBe(true)
       expect(canUseSkillWithWeapon(35, { rightHandCode: 'spr' })).toBe(false)
       expect(canUseSkillWithWeapon(35, { rightHandCode: 'ssd' })).toBe(false)
     })
@@ -57,7 +60,7 @@ describe('Issue #1011: Physical/weapon-gated skills show unusable (red) and bloc
     it('Paladin melee (#96 Sacrifice, #106 Zeal) & shield (#97 Smite, #117 Holy Shield) skills', () => {
       // Zeal (#106) requires melee weapon
       expect(canUseSkillWithWeapon(106, {})).toBe(false)
-      expect(canUseSkillWithWeapon(106, { rightHandCode: 'sbw', leftHandCode: 'aqv' })).toBe(false)
+      expect(canUseSkillWithWeapon(106, { rightHandCode: 'sbw', leftHandCode: 'aqv', leftHandQuantity: 100 })).toBe(false)
       expect(canUseSkillWithWeapon(106, { rightHandCode: 'ssd' })).toBe(true)
       expect(canUseSkillWithWeapon(106, { rightHandCode: 'scp' })).toBe(true)
 
@@ -77,7 +80,7 @@ describe('Issue #1011: Physical/weapon-gated skills show unusable (red) and bloc
 
       // Double Throw (#140) requires two throwing weapons
       expect(canUseSkillWithWeapon(140, { rightHandCode: 'tkf', leftHandCode: 'ssd' })).toBe(false)
-      expect(canUseSkillWithWeapon(140, { rightHandCode: 'tkf', leftHandCode: 'jav' })).toBe(true)
+      expect(canUseSkillWithWeapon(140, { rightHandCode: 'tkf', rightHandQuantity: 20, leftHandCode: 'jav', leftHandQuantity: 20 })).toBe(true)
 
       // Fists of Fire (#259) requires at least one h2h claw ('ktr'); Dragon Claw (#260) requires two h2h claws
       expect(canUseSkillWithWeapon(259, { rightHandCode: 'ssd' })).toBe(false)
@@ -90,9 +93,9 @@ describe('Issue #1011: Physical/weapon-gated skills show unusable (red) and bloc
       expect(canUseSkillWithWeapon(0, {})).toBe(true)
       expect(canUseSkillWithWeapon(0, { rightHandCode: 'ssd' })).toBe(true)
       expect(canUseSkillWithWeapon(0, { rightHandCode: 'sbw' })).toBe(false)
-      expect(canUseSkillWithWeapon(0, { rightHandCode: 'sbw', leftHandCode: 'aqv' })).toBe(true)
+      expect(canUseSkillWithWeapon(0, { rightHandCode: 'sbw', leftHandCode: 'aqv', leftHandQuantity: 100 })).toBe(true)
       expect(canUseSkillWithWeapon(0, { rightHandCode: 'lxb' })).toBe(false)
-      expect(canUseSkillWithWeapon(0, { rightHandCode: 'lxb', leftHandCode: 'cqv' })).toBe(true)
+      expect(canUseSkillWithWeapon(0, { rightHandCode: 'lxb', leftHandCode: 'cqv', leftHandQuantity: 100 })).toBe(true)
     })
   })
 
@@ -228,7 +231,7 @@ describe('Issue #1011: Physical/weapon-gated skills show unusable (red) and bloc
       expect(sent).toHaveLength(0)
 
       // Equip Bow + Arrows ('sbw' + 'aqv') -> Multiple Shot (#12) now dispatches!
-      hud.weaponEquipState = { rightHandCode: 'sbw', leftHandCode: 'aqv' }
+      hud.weaponEquipState = { rightHandCode: 'sbw', leftHandCode: 'aqv', leftHandQuantity: 100 }
       const dispatched = mapper.triggerPrimaryWorldAction(105, 105, null, 2000, false)
       expect(dispatched?.command.type).toBe('SkillAt')
     })

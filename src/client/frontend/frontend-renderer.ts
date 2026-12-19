@@ -78,6 +78,7 @@ import {
   type BnetFlowState,
   type CampfireAnimPhase,
   type CampfireClassId,
+  type DisconnectErrorScreenState,
   type GameDifficulty,
   type RosterCharacter,
 } from './flow-state.ts'
@@ -147,6 +148,8 @@ export const CAMPFIRE_OVERLAY_SPECS: Readonly<
 export interface FrontendManifest {
   readonly version: string
   readonly decodedDc6Count: number
+  /** Written by `pack-frontend-ui.ts` when Classic `endgame.dc6` / `classic-font*` PNGs were baked. */
+  readonly classicEndgameAssets?: boolean | undefined
   readonly animStrips: Record<string, PackedAnimStripMeta>
   readonly campfireClasses: Record<string, Record<string, PackedAnimStripMeta>>
   readonly charAvatars: Record<string, PackedAnimStripMeta>
@@ -244,6 +247,12 @@ export interface FrontendManifest {
   }
 }
 
+export function hasClassicEndgameManifestAssets(
+  manifest: Pick<FrontendManifest, 'classicEndgameAssets' | 'strings'>,
+): boolean {
+  return manifest.classicEndgameAssets === true || manifest.strings['5099'] !== undefined
+}
+
 export type FrontendFontName =
   | 'font6'
   | 'font8'
@@ -307,8 +316,42 @@ export const END_GAME_UI_IMAGES_113C = [
 ] as const
 
 /**
- * Expansion-game layout of `0x6faf3a70` (`0x6fbc9854 != 0`; the LastPortal only exists in Act V, so the
- * classic `endgame.dc6` / 640x480 branch with string 5099 never follows S2C `0x61 07`).
+ * Classic victory screen (`D2Client.dll 0x6faf3a70`, `0x6fbc9854 == 0`) assets baked with
+ * `data\global\palette\endgame\pal.pl2` and 8-frame `ui\menu\endgame.dc6` (640x480).
+ */
+export const END_GAME_CLASSIC_UI_IMAGES_113C = [
+  'endgame/endgame.png',
+  'endgame/endgame-ok.png',
+  'endgame/classic-font42-c4.png',
+  'endgame/classic-font16-c0.png',
+] as const
+
+export interface EndGameLayout113c {
+  readonly width: number
+  readonly height: number
+  readonly offsetX: number
+  readonly offsetY: number
+  readonly congratsBottom: number
+  readonly vanquishedBottom: number | null
+  readonly nameBottom: number
+  readonly knownAsBottom: number
+  readonly titleBottom: number
+  readonly okX: number
+  readonly okBottom: number
+  readonly okW: number
+  readonly okH: number
+  readonly okLabelBottom: number
+}
+
+export interface EndGameAssets113c {
+  readonly bgKey: string
+  readonly okKey: string
+  readonly font42Key: string
+  readonly font16Key: string
+}
+
+/**
+ * Expansion-game layout of `0x6faf3a70` (`0x6fbc9854 != 0`, 800x600 `endgame2.dc6`).
  * Text `y` values are D2Win #10150 bottoms; the OK button is a bottom-anchored DC6 cell.
  */
 export const END_GAME_LAYOUT_113C = {
@@ -328,6 +371,132 @@ export const END_GAME_LAYOUT_113C = {
   /** 5102 "OK", Font16 white at y_bottom h - 0x58, shifted (-2, +2) while pressed (`0x6faf3ee6..0x6faf3ef2`). */
   okLabelBottom: 600 - 0x58,
 } as const
+
+/**
+ * Classic-game layout of `0x6faf3a70` (`0x6fbc9854 == 0`, 640x480 `endgame.dc6` centered inside
+ * the 800x600 frontend canvas at `(80, 60)` over `#000000`, per `0x6faf5219` / `0x6faf3710` / `0x6faf2c70`).
+ */
+export const END_GAME_CLASSIC_LAYOUT_113C: EndGameLayout113c = {
+  width: 640,
+  height: 480,
+  offsetX: 80,
+  offsetY: 60,
+  /** 5098 "Congratulations!", Font42 gold (`0x6faf3738`, `0x3e = 62`). */
+  congratsBottom: 62,
+  /** 5099 "You Have Vanquished Diablo", Font42 gold (`0x6faf376e`, `0x6b = 107`). */
+  vanquishedBottom: 107,
+  /** Character name, Font42 gold (`0x6faf2cf3`, `0xbb = 187`). */
+  nameBottom: 187,
+  /** 5100 "Will Henceforth Be Known As", Font42 gold (`0x6faf379c`, `0xe8 = 232`). */
+  knownAsBottom: 232,
+  /** Title + name, Font42 gold (`0x6faf2e47`, `0x115 = 277`). */
+  titleBottom: 277,
+  /** `endgameok.dc6` at (320 - 48, 480 - 80) = (272, 400). */
+  okX: 320 - 0x30,
+  okBottom: 480 - 0x50,
+  okW: 96,
+  okH: 32,
+  /** 5102 "OK", Font16 white at y_bottom 480 - 88 = 392. */
+  okLabelBottom: 480 - 0x58,
+}
+
+export function getEndGameLayout113c(expansion: boolean): EndGameLayout113c {
+  if (!expansion) return END_GAME_CLASSIC_LAYOUT_113C
+  return {
+    width: 800,
+    height: 600,
+    offsetX: 0,
+    offsetY: 0,
+    congratsBottom: END_GAME_LAYOUT_113C.congratsBottom,
+    vanquishedBottom: null,
+    nameBottom: END_GAME_LAYOUT_113C.nameBottom,
+    knownAsBottom: END_GAME_LAYOUT_113C.knownAsBottom,
+    titleBottom: END_GAME_LAYOUT_113C.titleBottom,
+    okX: END_GAME_LAYOUT_113C.okX,
+    okBottom: END_GAME_LAYOUT_113C.okBottom,
+    okW: END_GAME_LAYOUT_113C.okW,
+    okH: END_GAME_LAYOUT_113C.okH,
+    okLabelBottom: END_GAME_LAYOUT_113C.okLabelBottom,
+  }
+}
+
+export function getEndGameAssets113c(expansion: boolean): EndGameAssets113c {
+  if (!expansion) {
+    return {
+      bgKey: END_GAME_CLASSIC_UI_IMAGES_113C[0],
+      okKey: END_GAME_CLASSIC_UI_IMAGES_113C[1],
+      font42Key: END_GAME_CLASSIC_UI_IMAGES_113C[2],
+      font16Key: END_GAME_CLASSIC_UI_IMAGES_113C[3],
+    }
+  }
+  return {
+    bgKey: END_GAME_UI_IMAGES_113C[0],
+    okKey: END_GAME_UI_IMAGES_113C[1],
+    font42Key: END_GAME_UI_IMAGES_113C[2],
+    font16Key: END_GAME_UI_IMAGES_113C[3],
+  }
+}
+
+/** `D2Client.dll 0x6FAF34B1` (`0xc8`): disconnect-error baseline bottom Y. */
+export const DISCONNECT_ERROR_Y_113C = 200
+/** `D2Client.dll 0x6FAF34A4` (`0x28`): single-line Font 3 (`font42`) horizontal margin (`w < viewW - 40`). */
+export const DISCONNECT_ERROR_SINGLE_LINE_MARGIN_113C = 40
+/** `D2Client.dll 0x6FAF34D9` (`0x258`): wrapped Font 2 (`font30`) maximum line width. */
+export const DISCONNECT_ERROR_WRAP_WIDTH_113C = 600
+
+export interface DisconnectErrorLine113c {
+  readonly text: string
+  readonly x: number
+  readonly yBottom: number
+}
+
+export interface DisconnectErrorLayout113c {
+  readonly font: 'font42' | 'font30'
+  readonly color: 0
+  readonly lines: readonly DisconnectErrorLine113c[]
+}
+
+/**
+ * Port of `D2Client.dll 0x6FAF3420` (`DrawDisconnectError`) typography and placement:
+ * - Measures the message in Font 3 (`font42`). If `w < viewWidth - 40` (`0x6faf34a4..0x6faf34a9`),
+ *   draws a single centered line at `yBottom = 200` in color `0` (white).
+ * - Otherwise switches to Font 2 (`font30`), wraps to `600` px (`0x258`), and draws each line `i`
+ *   centered at `yBottom = 200 + 2 * i * font30LineHeight` (`0x6faf3511..0x6faf3516`) in color `0`.
+ */
+export function computeDisconnectErrorLayout113c(
+  message: string,
+  viewWidth: number,
+  measureWidth: (text: string, font: 'font42' | 'font30') => number,
+  wrapFont30: (text: string, maxWidth: number) => readonly string[],
+  font30LineHeight: number,
+): DisconnectErrorLayout113c {
+  const fullW = measureWidth(message, 'font42')
+  if (fullW < viewWidth - DISCONNECT_ERROR_SINGLE_LINE_MARGIN_113C) {
+    return {
+      font: 'font42',
+      color: 0,
+      lines: [
+        {
+          text: message,
+          x: (viewWidth - fullW) >> 1,
+          yBottom: DISCONNECT_ERROR_Y_113C,
+        },
+      ],
+    }
+  }
+  const wrapped = wrapFont30(message, DISCONNECT_ERROR_WRAP_WIDTH_113C)
+  const lines: DisconnectErrorLine113c[] = []
+  for (let i = 0; i < wrapped.length; i++) {
+    const line = wrapped[i]!
+    const lw = measureWidth(line, 'font30')
+    lines.push({
+      text: line,
+      x: (viewWidth - lw) >> 1,
+      yBottom: DISCONNECT_ERROR_Y_113C + 2 * i * font30LineHeight,
+    })
+  }
+  return { font: 'font30', color: 0, lines }
+}
 
 export const STATIC_UI_IMAGES = [
   'bg-main-menu.png',
@@ -410,6 +579,7 @@ const TICK_ANIMATED_STAGES: ReadonlySet<string> = new Set([
   'bnet_lobby',
   'door_loading',
   'in_game',
+  'disconnect_error',
 ])
 
 /** Volatile inputs that can change a rendered menu frame. */
@@ -491,6 +661,8 @@ export class FrontendRenderer {
   onEnterDoorLoading?: (state: BnetFlowState) => void
   /** Called when the victory screen (`end_game`) is dismissed (OK released inside the button or any key). */
   onEndGameDone?: (state: BnetFlowState) => void
+  /** Called when the disconnect-error countdown (`0x6faf3a40`, 600 frames) reaches 0. */
+  onDisconnectErrorDone?: (state: BnetFlowState, finished: DisconnectErrorScreenState) => void
   /**
    * 1.13c UI button & control sound callback (`D2Win.dll` `Button_OnMouseUp` / `0x6f8ef6f0` ->
    * `D2Client` / `D2Launch` `PlaySound(4)` `cursor_button_click` `cursor\button.wav`).
@@ -715,6 +887,18 @@ export class FrontendRenderer {
     const promises: Promise<void>[] = []
     for (const rel of STATIC_UI_IMAGES) {
       promises.push(this.loadImage(`${baseUrl}/${rel}`, rel))
+    }
+    // Gate optional preload of Classic endgame PNGs on manifest presence so unbaked
+    // `public/ui/frontend` packs do not emit HTTP 404 responses during startup;
+    // `renderEndGame()` still throws if the Classic branch is drawn without these files.
+    if (hasClassicEndgameManifestAssets(manifest)) {
+      for (const rel of END_GAME_CLASSIC_UI_IMAGES_113C) {
+        promises.push(
+          pool.loadImage(`${baseUrl}/${rel}`).then((img) => {
+            if (img) this.images.set(rel, img)
+          }),
+        )
+      }
     }
 
     // Load 7-class campfire strips (including all `_ov` overlay strips)
@@ -2259,7 +2443,7 @@ export class FrontendRenderer {
     // display refresh rate and the GPU load drops with it.
     const d2rUi = getGlobalD2rUiAssetsService()
     const signal: MenuFrameDirtySignal = {
-      stage: `${this.state.stage}:${this.state.lobbySubPanel}:${this.state.activeInput ?? ''}:${this.state.popupModal?.message ?? ''}:${this.state.createGameError ?? ''}:${this.state.lastError ?? ''}:${this.state.realmGames.length}:${this.state.selectedGameName}:${this.state.selectedGameInfo?.name ?? ''}:${this.state.selectedGameInfo?.uptimeSec ?? -1}:${d2rUi.isActive() ? d2rUi.getUiRevision() : 0}`,
+      stage: `${this.state.stage}:${this.state.lobbySubPanel}:${this.state.activeInput ?? ''}:${this.state.popupModal?.message ?? ''}:${this.state.createGameError ?? ''}:${this.state.lastError ?? ''}:${this.state.disconnectError?.errorCode ?? ''}:${this.state.disconnectError?.stringId ?? ''}:${this.state.realmGames.length}:${this.state.selectedGameName}:${this.state.selectedGameInfo?.name ?? ''}:${this.state.selectedGameInfo?.uptimeSec ?? -1}:${d2rUi.isActive() ? d2rUi.getUiRevision() : 0}`,
       tick: this.state.globalTick,
       mouseX: this.lastMouseX,
       mouseY: this.lastMouseY,
@@ -2269,6 +2453,7 @@ export class FrontendRenderer {
     }
     if (
       !this.renderedMenuFrameOnce ||
+      this.state.stage === 'disconnect_error' ||
       shouldRenderMenuFrame(this.lastMenuFrameSignal, signal, nowMs, this.lastMenuFrameRenderMs)
     ) {
       this.lastMenuFrameSignal = signal
@@ -2353,6 +2538,9 @@ export class FrontendRenderer {
         break
       case 'end_game':
         this.renderEndGame()
+        break
+      case 'disconnect_error':
+        this.renderDisconnectError()
         break
     }
 
@@ -3428,22 +3616,29 @@ export class FrontendRenderer {
   }
 
   /**
-   * D2Client.dll victory screen `0x6faf3a70` (expansion branch, 800x600):
-   * `endgame2.dc6` (12 cells, bottoms 256/512/600), Font42 gold lines (`0x6faf3710`, `0x6faf2c70`) and the
-   * `endgameok.dc6` button with string 5102 in Font16 white.
+   * D2Client.dll victory screen `0x6faf3a70`:
+   * - Expansion (`0x6fbc9854 != 0`): 800x600 `endgame2.dc6` (`Palette\endgame2\pal.pl2`).
+   * - Classic (`0x6fbc9854 == 0`): 640x480 `endgame.dc6` (`Palette\endgame\pal.pl2`) centered at
+   *   `(80, 60)` over `#000000`, with string 5099 at `y = 107` and Classic row positions (`0x6faf3710`, `0x6faf2c70`).
    */
   private renderEndGame(): void {
     const endGame = this.state.endGame
     if (!endGame) {
-      throw new Error('end_game stage without victory screen state (S2C 0x61 7 completion)')
+      throw new Error('end_game stage without victory screen state')
     }
-    const L = END_GAME_LAYOUT_113C
-    const bg = this.images.get('endgame/endgame2.png')
-    const ok = this.images.get('endgame/endgameok.png')
+    const expansion = endGame.expansion ?? true
+    const L = getEndGameLayout113c(expansion)
+    const assets = getEndGameAssets113c(expansion)
+    const bg = this.images.get(assets.bgKey)
+    const ok = this.images.get(assets.okKey)
     if (!bg || !ok) {
-      throw new Error('Missing victory screen images endgame/endgame2.png / endgame/endgameok.png')
+      throw new Error(`Missing victory screen images ${assets.bgKey} / ${assets.okKey}`)
     }
-    this.ctx.drawImage(bg, 0, 0)
+    if (L.offsetX !== 0 || L.offsetY !== 0) {
+      this.ctx.fillStyle = '#000000'
+      this.ctx.fillRect(0, 0, 800, 600)
+    }
+    this.ctx.drawImage(bg, L.offsetX, L.offsetY)
 
     const font42 = this.fontMetas.font42
     const font16 = this.fontMetas.font16
@@ -3452,28 +3647,77 @@ export class FrontendRenderer {
     }
     const h42 = font42.glyphs[65]?.frameH ?? font42.lineHeight
     const h16 = font16.glyphs[65]?.frameH ?? font16.lineHeight
-    const gold = { font: 'font42', color: 4, align: 'center', atlasKey: 'endgame/font42-c4.png' } as const
-    this.drawBitmapText(this.requireStr(5098), 400, L.congratsBottom - h42, gold)
-    this.drawBitmapText(endGame.nameLine, 400, L.nameBottom - h42, gold)
-    this.drawBitmapText(this.requireStr(5100), 400, L.knownAsBottom - h42, gold)
-    this.drawBitmapText(endGame.titleLine, 400, L.titleBottom - h42, gold)
+    const centerX = L.offsetX + Math.trunc(L.width / 2)
+    const gold = { font: 'font42', color: 4, align: 'center', atlasKey: assets.font42Key } as const
+    this.drawBitmapText(this.requireStr(5098), centerX, L.offsetY + L.congratsBottom - h42, gold)
+    if (L.vanquishedBottom !== null) {
+      this.drawBitmapText(this.requireStr(5099), centerX, L.offsetY + L.vanquishedBottom - h42, gold)
+    }
+    this.drawBitmapText(endGame.nameLine, centerX, L.offsetY + L.nameBottom - h42, gold)
+    this.drawBitmapText(this.requireStr(5100), centerX, L.offsetY + L.knownAsBottom - h42, gold)
+    this.drawBitmapText(endGame.titleLine, centerX, L.offsetY + L.titleBottom - h42, gold)
 
     const frame = endGame.pressed ? 1 : 0
-    this.ctx.drawImage(ok, frame * L.okW, 0, L.okW, L.okH, L.okX, L.okBottom - L.okH, L.okW, L.okH)
+    const okDrawX = L.offsetX + L.okX
+    const okDrawY = L.offsetY + L.okBottom - L.okH
+    this.ctx.drawImage(ok, frame * L.okW, 0, L.okW, L.okH, okDrawX, okDrawY, L.okW, L.okH)
     const label = this.requireStr(5102, 'ok')
     const shift = endGame.pressed ? 2 : 0
-    const labelX = 400 - Math.trunc(this.measureBitmapText(label, 'font16') / 2) - shift
-    this.drawBitmapText(label, labelX, L.okLabelBottom + shift - h16, {
+    const labelX = centerX - Math.trunc(this.measureBitmapText(label, 'font16') / 2) - shift
+    this.drawBitmapText(label, labelX, L.offsetY + L.okLabelBottom + shift - h16, {
       font: 'font16',
       color: 0,
-      atlasKey: 'endgame/font16-c0.png',
+      atlasKey: assets.font16Key,
     })
+  }
+
+  /**
+   * `D2Client.dll 0x6FAF3420` (`DrawDisconnectError`) + `0x6FAF3A40` modal countdown loop:
+   * clears to `#000000`, renders in Font 3 (`font42`) if `w < 800 - 40` else wrapped Font 2 (`font30`)
+   * at width `600` (`yBottom = 200 + 2 * i * lineHeight`), decrements `remainingFrames`, and invokes
+   * `onDisconnectErrorDone` once it reaches `0`.
+   */
+  private renderDisconnectError(): void {
+    const ctx = this.ctx
+    ctx.fillStyle = '#000000'
+    ctx.fillRect(0, 0, 800, 600)
+    const err = this.state.disconnectError
+    if (!err) return
+    const font42 = this.fontMetas.font42
+    const font30 = this.fontMetas.font30
+    if (!font42 || !font30) {
+      throw new Error('Missing font42 / font30 metrics for the disconnect error screen')
+    }
+    const layout = computeDisconnectErrorLayout113c(
+      err.message,
+      800,
+      (text, font) => this.measureBitmapText(text, font),
+      (text, maxWidth) => this.wrapText(text, maxWidth, 'font30'),
+      font30.lineHeight,
+    )
+    const activeMeta = layout.font === 'font42' ? font42 : font30
+    const glyphH = activeMeta.glyphs[65]?.frameH ?? activeMeta.lineHeight
+    for (const line of layout.lines) {
+      this.drawBitmapText(line.text, line.x, line.yBottom - glyphH, {
+        font: layout.font,
+        color: layout.color,
+      })
+    }
+    if (err.remainingFrames > 0) {
+      err.remainingFrames -= 1
+    }
+    if (err.remainingFrames <= 0) {
+      this.state.disconnectError = null
+      this.onDisconnectErrorDone?.(this.state, err)
+    }
   }
 
   /** OK button hit test of `0x6faf2e70` / `0x6faf2f00`: x in [w/2-48, w/2+48], y in [h-112, h-80] (inclusive). */
   private isInsideEndGameOk(x: number, y: number): boolean {
-    const L = END_GAME_LAYOUT_113C
-    return x >= L.okX && x <= L.okX + L.okW && y >= L.okBottom - L.okH && y <= L.okBottom
+    const L = getEndGameLayout113c(this.state.endGame?.expansion ?? true)
+    const lx = x - L.offsetX
+    const ly = y - L.offsetY
+    return lx >= L.okX && lx <= L.okX + L.okW && ly >= L.okBottom - L.okH && ly <= L.okBottom
   }
 
   /** `0x6fbcc38c = 1`: the victory loop ends; the client continues to the lobby. */
@@ -3550,6 +3794,7 @@ export class FrontendRenderer {
     this.inputVersion += 1
     this.cursor.handleMouseDown(nowMs)
     this.pressedButtonId = null
+    if (this.state.stage === 'disconnect_error') return
     if (this.state.stage === 'end_game') {
       // 0x6faf2f00: pressed only when the button-down lands inside the OK button.
       if (this.state.endGame) this.state.endGame.pressed = this.isInsideEndGameOk(x, y)
@@ -3569,6 +3814,7 @@ export class FrontendRenderer {
     const pressedId = this.pressedButtonId
     this.pressedButtonId = null
 
+    if (this.state.stage === 'disconnect_error') return
     if (this.state.stage === 'end_game') {
       // 0x6faf2e70: always releases the button; a release inside it ends the screen.
       if (this.state.endGame) this.state.endGame.pressed = false
@@ -3946,6 +4192,11 @@ export class FrontendRenderer {
   handleKeyDown(e: KeyboardEvent): void {
     this.inputVersion += 1
     if (this.state.stage === 'in_game' || this.state.stage === 'door_loading') return
+    if (this.state.stage === 'disconnect_error') {
+      // 0x6faf5167 registers no keyboard handler while the 600-frame disconnect error overlay runs.
+      e.preventDefault()
+      return
+    }
 
     if (this.state.stage === 'end_game') {
       // 0x6faf2170 (WM_KEYDOWN): any key that was not already down (lParam bit 30) ends the screen.

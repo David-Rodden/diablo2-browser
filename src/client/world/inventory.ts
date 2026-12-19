@@ -10,6 +10,12 @@ import type { ItemContainer, ItemData } from '../../netproto/index.ts'
 export type { ItemContainer, ItemData } from '../../netproto/index.ts'
 import { resolveOnlineItemReqLevel } from '../../common/items/item-bridge.ts'
 import { resolveWeaponBase113c } from '../../common/units/char-anim-speed.ts'
+import {
+  deriveWeaponGuidInBodyLocOrder113c,
+  updateWeaponGuidOnInsert0x6FD70620,
+  updateWeaponGuidOnRemoval0x6FD6FC70,
+  type ArmInventory113c,
+} from '../../common/items/active-weapon-113c.ts'
 import type { CharacterClassCode } from '../../common/units/classes.ts'
 
 const CHARM_ITEM_CODES_113C = new Set(['cm1', 'cm2', 'cm3'])
@@ -172,6 +178,64 @@ class RevisionTrackedMap<K, V> extends Map<K, V> {
   }
 }
 
+/**
+ * Body-location -> item map of one inventory that also maintains the v1.13c inventory weapon GUID
+ * (`D2InventoryStrc +0x1C`): every arm (body location 4 / 5) insert runs `D2Common 0x6FD70620` and every arm
+ * removal runs `D2Common 0x6FD6FC70`, exactly as the binary does when S2C item packets move arm items.
+ * `D2Common #10641` (`0x6FD81B90`) needs that GUID to tell a dual wielder's composit weapon from the other one.
+ */
+export class ArmSlotMap extends RevisionTrackedMap<number, ItemData> {
+  private guid = -1
+
+  /** `pInventory+0x1C`; `-1` when no arm weapon owns it. */
+  get weaponGuid(): number {
+    return this.guid
+  }
+
+  override set(key: number, value: ItemData): this {
+    if (key !== 4 && key !== 5) return super.set(key, value)
+    const prev = super.get(key)
+    const replaced = prev !== undefined && prev.id !== value.id
+    if (prev !== undefined && replaced) {
+      this.guid = updateWeaponGuidOnRemoval0x6FD6FC70(this.guid, prev, key, super.get(key === 4 ? 5 : 4))
+    }
+    super.set(key, value)
+    if (prev === undefined || replaced) {
+      this.guid = updateWeaponGuidOnInsert0x6FD70620(
+        { rightArm: super.get(4), leftArm: super.get(5), weaponGuid: this.guid },
+        value,
+        key,
+      )
+    }
+    return this
+  }
+
+  override delete(key: number): boolean {
+    const prev = key === 4 || key === 5 ? super.get(key) : undefined
+    const deleted = super.delete(key)
+    if (deleted && prev !== undefined) {
+      this.guid = updateWeaponGuidOnRemoval0x6FD6FC70(this.guid, prev, key, super.get(key === 4 ? 5 : 4))
+    }
+    return deleted
+  }
+
+  override clear(): void {
+    super.clear()
+    this.guid = -1
+  }
+}
+
+/** Arm items + weapon GUID of a body-location map (`ArmSlotMap` history, else body-location insert order). */
+export function readArmInventory113c(
+  slots: ReadonlyMap<number, ItemData> | undefined,
+): ArmInventory113c<ItemData> {
+  const rightArm = slots?.get(4)
+  const leftArm = slots?.get(5)
+  const weaponGuid =
+    slots instanceof ArmSlotMap ? slots.weaponGuid : deriveWeaponGuidInBodyLocOrder113c(rightArm, leftArm)
+  return { rightArm, leftArm, weaponGuid }
+}
+
 class MercContainerMap extends RevisionTrackedMap<number, ItemData> {
   private readonly bySlot: Map<number, ItemData>
 
@@ -200,7 +264,7 @@ export class ClientInventoryManager implements ClientItemContainers {
   }
   readonly inventory = new RevisionTrackedMap<number, ItemData>(this.bumpHudRevision)
   readonly equipment = new RevisionTrackedMap<number, ItemData>(this.bumpHudRevision)
-  readonly equipmentBySlot = new RevisionTrackedMap<number, ItemData>(this.bumpHudRevision)
+  readonly equipmentBySlot = new ArmSlotMap(this.bumpHudRevision)
   readonly remoteEquipmentByPlayerId = new Map<number, Map<number, ItemData>>()
   private readonly remoteEquipmentByItemId = new Map<number, { playerId: number; slot: number }>()
   /** Equipment of non-local hirelings/monsters keyed by `mercId -> (bodyLoc -> ItemData)`, isolated from local `merc` & `allById`. */
@@ -1754,7 +1818,7 @@ export class ClientInventoryManager implements ClientItemContainers {
         if (!pid) return
         let playerSlots = this.remoteEquipmentByPlayerId.get(pid)
         if (!playerSlots) {
-          playerSlots = new Map<number, ItemData>()
+          playerSlots = new ArmSlotMap()
           this.remoteEquipmentByPlayerId.set(pid, playerSlots)
         }
         const prevInSlot = playerSlots.get(reqSlot09)
@@ -2240,7 +2304,7 @@ export class ClientInventoryManager implements ClientItemContainers {
         if (slot > 0 && stored.ownerId) {
           let playerSlots = this.remoteEquipmentByPlayerId.get(stored.ownerId)
           if (!playerSlots) {
-            playerSlots = new Map<number, ItemData>()
+            playerSlots = new ArmSlotMap()
             this.remoteEquipmentByPlayerId.set(stored.ownerId, playerSlots)
           }
           // 0x07 IndirectlySwapBodyItem (D2Client.dll 0x6fb361a0, jump table 0x6fb36518: 4<->5, 11<->12):

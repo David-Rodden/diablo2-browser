@@ -1310,6 +1310,15 @@ export async function bakeUi(mpqDir = 'samples/d2', outBaseDir = 'public'): Prom
 
   for (const invName of sortedInvNames) {
     const dc6 = await decodeUiDc6(`data/global/items/${invName}.dc6`)
+    if (invName === 'invgld' && dc6.groups.length > 1) {
+      // Lockstep with `D2Client.dll 0x6FB1B5C0..0x6FB1B5ED`: retail `invgld.dc6` has 1 group x 1 frame,
+      // but emit `invgld_0..3` whenever a multi-group gold inventory DC6 is supplied.
+      for (let g = 0; g < dc6.groups.length; g++) {
+        const gf = dc6.groups[g]?.frames[0]
+        if (!gf) continue
+        itemRects[`invgld_${g}`] = placeFrameInAtlas(gf, false)
+      }
+    }
     const frame = dc6.groups[0]?.frames[0]
     if (!frame) continue
     decodedBaseFrames.set(invName, frame)
