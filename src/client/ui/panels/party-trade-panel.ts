@@ -212,10 +212,10 @@ export function resolvePartyActionCode(
     throw new Error('resolvePartyActionCode requires a valid party member descriptor')
   }
   const state = member.partyState !== undefined ? member.partyState : member.relationship
-  if (state === 0x06 || state === 0 || state === 'none' || state === 'hostile') {
+  if (state === 0x06 || state === 0 || state === 1 || state === 'none' || state === 'hostile') {
     return 0x06
   }
-  if (state === 0x07 || state === 4 || state === 1 || state === 'invited' || state === 'invited_by_me') {
+  if (state === 0x07 || state === 4 || state === 'invited' || state === 'invited_by_me') {
     return 0x07
   }
   if (state === 0x08 || state === 2 || state === 'invited_me' || state === 'invited_by') {
@@ -1550,7 +1550,7 @@ export function drawPartyPanelImpl(
         actionCode === 0x08
           ? requireTbl('Accept', this.lang)
           : actionCode === 0x07
-            ? requireTbl('strUiMenu1', this.lang)
+            ? requireTbl('cancel', this.lang)
             : requireTbl('Invite', this.lang)
       font.drawText(
         ctx,

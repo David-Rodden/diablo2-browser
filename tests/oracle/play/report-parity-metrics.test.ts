@@ -1011,14 +1011,14 @@ describe('Quest Milestone & Full-Chain Verification (Option A S2C Evidence)', ()
 // ============================================================================
 
 describe('Tier 3 DLL Coverage Floor & Coverage Doc Sync (--write-docs / --check)', () => {
-  it('passes Tier 3 floor at 4,089 / 4,810 (85.01%) and fails loudly at 4,088 / 4,810 (84.99%)', () => {
-    const atFloor = makePassingDllCoverage(4089)
-    expect(atFloor.combinedPct).toBe(85.01)
+  it('passes Tier 3 floor at 4,161 / 4,810 (86.51%) and fails loudly at 4,160 / 4,810 (86.49%)', () => {
+    const atFloor = makePassingDllCoverage(4161)
+    expect(atFloor.combinedPct).toBe(86.51)
     expect(atFloor.floorPassed).toBe(true)
     expect(() => assertDllCoverageFloor(atFloor)).not.toThrow()
 
-    const belowFloor = makePassingDllCoverage(4088)
-    expect(belowFloor.combinedPct).toBe(84.99)
+    const belowFloor = makePassingDllCoverage(4160)
+    expect(belowFloor.combinedPct).toBe(86.49)
     expect(belowFloor.floorPassed).toBe(false)
     expect(() => assertDllCoverageFloor(belowFloor)).toThrow(/floor violated/)
   })

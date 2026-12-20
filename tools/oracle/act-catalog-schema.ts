@@ -48,6 +48,8 @@ export const K9_RECORDING_GROUP_IDS = [
   'K9-UBERS',
   'K9-MP',
   'K9-LONG',
+  'MP-CORE',
+  'MP-WORLD',
 ] as const
 export type K9RecordingGroupId = (typeof K9_RECORDING_GROUP_IDS)[number]
 export type BotRecordingGroupId = CatalogGroupId | K9RecordingGroupId
@@ -62,6 +64,8 @@ export type K9ShardId =
   | 'k9-ubers'
   | 'k9-mp'
   | 'k9-long'
+  | 'mp-core'
+  | 'mp-world'
 export type BotShardId = ActShardId | K9ShardId
 
 export const ACT_GROUP_IDS_BY_SCOPE: Readonly<Record<ActScope, readonly CatalogGroupId[]>> = {
@@ -361,6 +365,8 @@ const GROUP_TO_SHARD_MAP: ReadonlyMap<string, BotShardId> = new Map([
   ['K9-UBERS', 'k9-ubers'],
   ['K9-MP', 'k9-mp'],
   ['K9-LONG', 'k9-long'],
+  ['MP-CORE', 'mp-core'],
+  ['MP-WORLD', 'mp-world'],
 ])
 
 /**

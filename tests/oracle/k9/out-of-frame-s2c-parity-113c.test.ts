@@ -259,11 +259,12 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
     })
   }, 90_000)
 
-  it('[#2107/#2109] pins exact zero-drop multi-client OOF lockstep (s2cPreByClient/s2cByClient/s2cPostByClient) across all 5 multi-client traces (4 K9-MP + 1 K9-LONG)', () => {
+  it('[#2107/#2109/MP-GOLDEN] pins exact zero-drop multi-client OOF lockstep (s2cPreByClient/s2cByClient/s2cPostByClient) across all 19 multi-client traces (4 K9-MP + 1 K9-LONG + 7 MP-CORE + 7 MP-WORLD)', () => {
     const fixtures = listCommittedPlayFixturesByMode().multiClient
-    expect(fixtures.length).toBe(5)
+    expect(fixtures.length).toBe(19)
 
     const postJoinOpCounts = new Map<string, number>()
+    const postJoinPreOpCounts = new Map<string, number>()
     let totalPostJoinOutOfFrame = 0
     let totalPostJoinPrePackets = 0
     let totalDropped = 0
@@ -308,6 +309,10 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
           const jf = joinFrameByCid.get(cid) ?? 2
           if (row.frame > jf) {
             totalPostJoinPrePackets += pkts.length
+            for (const hex of pkts) {
+              const op = hex.slice(0, 2).toLowerCase()
+              postJoinPreOpCounts.set(op, (postJoinPreOpCounts.get(op) ?? 0) + 1)
+            }
           }
         }
         for (const [cid, pkts] of Object.entries(row.s2cPostByClient ?? {})) {
@@ -324,18 +329,42 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
     }
 
     expect(totalDropped).toBe(0)
-    expect(totalPostJoinPrePackets).toBe(0)
-    expect(totalPostJoinOutOfFrame).toBe(592)
-    expect(countMapToSortedRecord(postJoinOpCounts)).toEqual({
-      '18': 15,
-      '19': 2,
-      '1a': 56,
-      '1d': 1,
-      '1e': 1,
-      '95': 283,
-      '96': 234,
+    // Post-join s2cPre packets delivered to already-joined peers during peer join (3P..8P)
+    // and peer leave (C2S 0x69 -> S2C 0x5C/0x5A/0x05/0x06), all strictly matched with 0 drops.
+    expect(totalPostJoinPrePackets).toBe(193)
+    expect(countMapToSortedRecord(postJoinPreOpCounts)).toEqual({
+      '05': 9,
+      '06': 9,
+      '22': 10,
+      '23': 1,
+      '5a': 25,
+      '5c': 25,
+      '6d': 1,
+      '75': 72,
+      '77': 1,
+      '7a': 6,
+      '81': 1,
+      '8d': 12,
+      '92': 4,
+      '9e': 9,
+      '9f': 1,
+      a0: 5,
+      aa: 1,
+      ac: 1,
     })
-  }, 60_000)
+    expect(totalPostJoinOutOfFrame).toBe(6127)
+    expect(countMapToSortedRecord(postJoinOpCounts)).toEqual({
+      '18': 36,
+      '19': 2,
+      '1a': 505,
+      '1b': 103,
+      '1c': 5,
+      '1d': 6,
+      '1e': 4,
+      '95': 3239,
+      '96': 2227,
+    })
+  }, 120_000)
 
   it('pins the exact census of the 7 OPEN #2097-domain Frame-2 s2cPre divergence classes (Option B) so the gap cannot widen silently', () => {
     // Option-B scope decision: `#2098` closes Item A (`0x6FC6BEF2 -> 0x6FCEC030`, 547

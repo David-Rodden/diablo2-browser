@@ -308,6 +308,7 @@ export function replayMultiClientPlayRecording113c(
     extraS2cByClient.set(cl.clientId, [])
   }
   const unsubS2c = adapter.bridge.onUncompressedS2CPacket((pkt) => {
+    if (pkt.queue !== 1) return
     const bucket = extraS2cByClient.get(pkt.clientId)
     if (bucket !== undefined) {
       bucket.push({ frame: pkt.frame, bytes: pkt.bytes.slice() })
@@ -754,6 +755,22 @@ export function compareMultiClientOracleWithRecording(
   const lastFrame = scenario.frames
   const isPong = (hex: string): boolean => Number.parseInt(hex.slice(0, 2), 16) === S2C_PONG_OPCODE
 
+  // Track voluntary mid-game `C2S 0x69` (`LeaveGame`) frames per client (`queue === 0`, `c2s === '69'`).
+  // Per `kb/network/d2game-nonrealm-leavegame-0x69-6fc4dc70-113c.md`, `D2Game:0x6FC4DD3B` flushes
+  // `pClient` (`0x05`, `0x06`) to `D2Net.#10002` BEFORE calling `0x6FC6B7F0` teardown; any subsequent
+  // `0x6FCAA3E0` calls targeting the already-unlinked `pRemoved` (e.g. `PARTY_LeaveParty` `0x75`/`0x8D`)
+  // are freed without flushing at `0x6FC6BC50` and never transmitted over `D2Net.#10002`.
+  const leaveFrameByCid = new Map<number, number>()
+  for (const inp of scenario.inputs) {
+    if (inp.queue === 0 && inp.c2s.toLowerCase() === '69') {
+      const cid = inp.clientId ?? 1
+      const dllFrame = inp.frame + MC_INPUT_FRAME_OFFSET
+      if (dllFrame <= lastFrame && !leaveFrameByCid.has(cid)) {
+        leaveFrameByCid.set(cid, dllFrame)
+      }
+    }
+  }
+
   const perClientStats = new Map<
     number,
     {
@@ -792,7 +809,7 @@ export function compareMultiClientOracleWithRecording(
       cid === 1
         ? fullJoinRec.filter((hex) => !isPong(hex))
         : [...fullJoinRec]
-    const joinRec = rawJoinRec.map(normalizeS2cPacket113c)
+    const joinRec = expandOracle0x3eZeroTailPackets113c(rawJoinRec.map(normalizeS2cPacket113c))
 
     const pool = new Map<string, number>()
     for (const hex of joinRec) {
@@ -928,10 +945,20 @@ export function compareMultiClientOracleWithRecording(
         continue
       }
 
-      const rawOracle = [...row.pre, ...row.inFrame, ...row.post]
+      let effectivePre = row.pre
+      const leaveFrame = leaveFrameByCid.get(cid)
+      if (leaveFrame !== undefined && f === leaveFrame) {
+        const idx06 = row.pre.findIndex((hex) => hex.toLowerCase() === '06')
+        if (idx06 >= 0) {
+          effectivePre = row.pre.slice(0, idx06 + 1)
+        }
+      }
+      const rawOracle = [...effectivePre, ...row.inFrame, ...row.post]
       const o = expandOracle0x3eZeroTailPackets113c(rawOracle.map(normalizeS2cPacket113c))
-      const c = (recordingByClient.get(cid)!.get(f) ?? []).map(normalizeS2cPacket113c)
-      const oofCount = row.pre.length + row.post.length
+      const c = expandOracle0x3eZeroTailPackets113c(
+        (recordingByClient.get(cid)!.get(f) ?? []).map(normalizeS2cPacket113c),
+      )
+      const oofCount = effectivePre.length + row.post.length
       stats.oraclePackets += o.length
       stats.recordingPackets += c.length
       stats.outOfFrameOraclePackets += oofCount
@@ -940,7 +967,13 @@ export function compareMultiClientOracleWithRecording(
       totalOutOfFrameOraclePackets += oofCount
 
       const preJoinViolation = cid > 1 && f < cl.joinFrame && (o.length > 0 || c.length > 0)
-      const matches = !preJoinViolation && o.length === c.length && o.every((hex, i) => hex === c[i])
+      const postLeaveViolation =
+        leaveFrame !== undefined && f > leaveFrame && (o.length > 0 || c.length > 0)
+      const matches =
+        !preJoinViolation &&
+        !postLeaveViolation &&
+        o.length === c.length &&
+        o.every((hex, i) => hex === c[i])
       if (!matches) {
         allClientsMatchFrame = false
         if (stats.firstDivergence === null) {
@@ -1150,6 +1183,7 @@ export function recordMultiClientBundle113c(
     extraS2cByClient.set(cl.clientId, [])
   }
   const unsub = adapter.bridge.onUncompressedS2CPacket((pkt) => {
+    if (pkt.queue !== 1) return
     const bucket = extraS2cByClient.get(pkt.clientId)
     if (bucket !== undefined) {
       bucket.push({ frame: pkt.frame, bytes: pkt.bytes.slice() })

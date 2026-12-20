@@ -3870,7 +3870,9 @@ export function SUNITDMG_ApplyDamage113c(
   const hasHydratedGdw =
     safeReadU32K2(m, D2GAME_IAT_GDW_BITMASKS_VA_113C) !== 0 && isItemRatioTableLoaded113c(m)
 
-  if (att !== 0 && att !== def && g !== 0 && safeReadU32K2(m, 0x6fde9e1c) !== 0 && hasHydratedGdw) {
+  // `D2Game:0x6FCFE0D6 -> 0x6FD00A60`: runs unconditionally on `att !== 0` (including `att === def`
+  // self-hits, where `0x6FD00AF8` returns 0 so friendly/self missiles never enter `0x6FCFC0B0`).
+  if (att !== 0 && g !== 0 && safeReadU32K2(m, 0x6fde9e1c) !== 0 && hasHydratedGdw) {
     const hostile = SUNIT_AreUnitsHostileOrUnaligned113c(m, att, def, g)
     if (hostile === 0 && (combatFlags & 0x1000) === 0) {
       m.setU8((dmg + 0x04) >>> 0, m.u8((dmg + 0x04) >>> 0) & 0xfc)

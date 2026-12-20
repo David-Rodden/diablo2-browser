@@ -2869,13 +2869,16 @@ export function D2GAME_MONSTER_SyncMonsterUnitToClient113c(
         callees.onClearUnitReassignFlags(mem, pUnit, pGame)
       }
     }
-    if (bPreSynced === 0 && (mem.u32(pUnit + 0xc4) & 1) !== 0) {
+    // D2Game:0x6FD13B08..0x6FD13B1F: checks ONLY `(pUnit->dwFlags & 1)` (UNITFLAG_DOUPDATE),
+    // never `bPreSynced` (which is only checked at `0x6FD13BF6` before `UNIT_SendAllStatesBitstreamToClient`).
+    if ((mem.u32(pUnit + 0xc4) & 1) !== 0) {
       D2GAME_MONSTER_SendMonsterMovementSync113c(mem, pUnit, pGame, pClient, callees)
     }
     mem.setU32(pUnit + 0xc4, (mem.u32(pUnit + 0xc4) & 0xfff7ffff) >>> 0)
   }
 
-  if (bPreSynced === 0 && callees && callees.onMonsterPostSync) {
+  // D2Game:0x6FD13B34..0x6FD13B36: unconditionally flushes event notify queue (`0x6FC9ADF0`).
+  if (callees && callees.onMonsterPostSync) {
     callees.onMonsterPostSync(mem, pUnit, pClient)
   }
 

@@ -746,6 +746,10 @@ export class HudManager {
   } | null = null
 
   private images = new Map<string, HTMLImageElement>()
+  private loadingDoorFrames: {
+    loadingDoor?: readonly { readonly x: number; readonly y: number; readonly w: number; readonly h: number }[]
+    loadingDoorLocal?: readonly { readonly x: number; readonly y: number; readonly w: number; readonly h: number }[]
+  } = {}
   private itemRects: Record<string, { x: number; y: number; w: number; h: number }> = {}
   private portraitRects: Record<string, { x: number; y: number; w: number; h: number }> =
     (BAKED_UI_MANIFEST as any).portraitRects ?? {}
@@ -1447,19 +1451,39 @@ export class HudManager {
       // Keep default manifest metadata
     }
 
+    const pool = SharedAssetPool.getGlobal()
+    let loadingDoorLocalFile: string | undefined
     try {
-      const feRes = await fetch(`${baseUrl}/frontend/manifest.json`)
-      if (feRes.ok) {
-        const feManifest = (await feRes.json()) as {
-          assets?: { mediumButtonBlank?: { width: number; height: number; frameCount: number } }
-        }
-        const mbb = feManifest?.assets?.mediumButtonBlank
-        if (mbb) {
-          this.worldPanels.mediumButtonBlankMeta = {
-            frameW: mbb.width,
-            frameH: mbb.height,
-            frames: mbb.frameCount,
+      const feManifest = (await pool.fetchJson(`${baseUrl}/frontend/manifest.json`)) as {
+        assets?: { mediumButtonBlank?: { width: number; height: number; frameCount: number } }
+        animStrips?: {
+          loadingDoor?: {
+            file?: string
+            frames?: readonly { x: number; y: number; w: number; h: number }[]
           }
+          loadingDoorLocal?: {
+            file?: string
+            frames?: readonly { x: number; y: number; w: number; h: number }[]
+          }
+        }
+      }
+      const mbb = feManifest?.assets?.mediumButtonBlank
+      if (mbb) {
+        this.worldPanels.mediumButtonBlankMeta = {
+          frameW: mbb.width,
+          frameH: mbb.height,
+          frames: mbb.frameCount,
+        }
+      }
+      const globalDoorFrames = feManifest?.animStrips?.loadingDoor?.frames
+      if (globalDoorFrames && globalDoorFrames.length > 0) {
+        this.loadingDoorFrames.loadingDoor = globalDoorFrames
+      }
+      const localDoorStrip = feManifest?.animStrips?.loadingDoorLocal
+      if (localDoorStrip?.file) {
+        loadingDoorLocalFile = localDoorStrip.file
+        if (localDoorStrip.frames && localDoorStrip.frames.length > 0) {
+          this.loadingDoorFrames.loadingDoorLocal = localDoorStrip.frames
         }
       }
     } catch {
@@ -1517,6 +1541,9 @@ export class HudManager {
         ? { hostilePic: `${baseUrl}/hostilepic.png` }
         : {}),
       loadingDoor: `${baseUrl}/frontend/loading-door-strip.png`,
+      ...(loadingDoorLocalFile
+        ? { loadingDoorLocal: `${baseUrl}/frontend/${loadingDoorLocalFile}` }
+        : {}),
       invTab0: `${baseUrl}/inv-tab-0.png`,
       invTab1: `${baseUrl}/inv-tab-1.png`,
       questBg: `${baseUrl}/quest-bg.png`,
@@ -1590,7 +1617,6 @@ export class HudManager {
         : {}),
     }
 
-    const pool = SharedAssetPool.getGlobal()
     await Promise.all(
       Object.entries(imageFiles).map(async ([key, src]) => {
         const img = await pool.loadImage(src)

@@ -273,8 +273,10 @@ function getMonsterAiOwnerIdAndType113c(
 }
 
 /**
- * Checks whether a player-To-player pair has mutual hostility flag (mask 8)
- * in pPlayerData (+0x14) -> pPlrIntro/pPlayerRelation (+0x38).
+ * Checks whether a player-to-player pair has relation flag `dwMask` (`0x08` = hostile)
+ * in `pPlayerData (+0x38)` (`D2PlrRelationStrc`: `+0x00 dwUnitId`, `+0x04 dwFlags`,
+ * `+0x08 dwHostileTick`, `+0x0C wRelationState`, `+0x10 pNext`).
+ * Verified against `D2Game.dll:0x6FD102A0` (`0x6FD102C4: mov eax, [eax+0x10]`).
  */
 function checkPlayerPairPvpFlag113c(
   m: Memory113c,
@@ -294,7 +296,7 @@ function checkPlayerPairPvpFlag113c(
     if (m.u32(pRel) === (nTargetUnitId >>> 0)) {
       return (m.u32(pRel + 0x04) & (dwMask >>> 0)) !== 0 ? 1 : 0;
     }
-    pRel = m.u32(pRel + 0x0c);
+    pRel = m.u32(pRel + 0x10);
   }
   return 0;
 }

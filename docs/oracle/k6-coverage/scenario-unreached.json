@@ -2,13 +2,13 @@
   "schema": "d2w-k6-scenario-unreached-v1",
   "manifestD2GameTotal": 3331,
   "manifestD2CommonTotal": 1479,
-  "d2GameScenarioExecuted": 2772,
-  "d2GameUncoveredRegistered": 559,
-  "d2CommonScenarioExecuted": 1370,
-  "d2CommonUncoveredRegistered": 109,
-  "totalUnreachedRegistered": 668,
-  "structuralCount": 245,
-  "spReachableCount": 423,
+  "d2GameScenarioExecuted": 2804,
+  "d2GameUncoveredRegistered": 527,
+  "d2CommonScenarioExecuted": 1373,
+  "d2CommonUncoveredRegistered": 106,
+  "totalUnreachedRegistered": 633,
+  "structuralCount": 219,
+  "spReachableCount": 414,
   "entries": [
     {
       "module": "D2Game",
@@ -760,17 +760,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FC4D140",
-      "name": "CLIENTS_SendNextSaveChunkPacketB3_6FC4D140",
-      "size": 339,
-      "subsystem": "Party/Player/Client",
-      "category": "post_frame_disconnect_save_teardown",
-      "structural": true,
-      "reason": "D2Game 0x6FC4D140 (339B, 100 x86 insns): Internal D2Game routine that calls Fog.#10045, D2Net.#10002, 0x6FC69630, Fog.#10046 (+1 more); writes struct field(s) +0x184, +0x188, +0x1C4; reads struct field(s) +0x3D4, +0x17C, +0x184, +0x188; control flow (10 cond-branches, ret 4). Called directly in D2Game.dll .text by CLIENTS_FlushPositionsSaveAndPacketQueue_6FC4D500 (0x6FC4D500 @0x6FC4D567), CLIENTS_DrainAllPendingSaveChunks_6FC4D790 (0x6FC4D790 @0x6FC4D7B6). Verified client disconnect, exit .d2s save flush, or game teardown path executing after the final covered gameplay frame closes.",
-      "evidence": "D2Game.dll 0x6FC4D140 (339B, 100 insns); callers: CLIENTS_FlushPositionsSaveAndPacketQueue_6FC4D500 (0x6FC4D500 @0x6FC4D567), CLIENTS_DrainAllPendingSaveChunks_6FC4D790 (0x6FC4D790 @0x6FC4D7B6); callees: CLIENT_NotifyAndDisconnectClient_6FC4D090 (0x6FC4D090), CLIENTS_FreeSaveDataBuffer_6FC69630 (0x6FC69630), D2Game_sub_6FC22A3C (0x6FC22A3C), D2Net.#10002 (0x6FD18B64) (+4 more)"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FC4D500",
       "name": "CLIENTS_FlushPositionsSaveAndPacketQueue_6FC4D500",
       "size": 354,
@@ -779,17 +768,6 @@
       "structural": true,
       "reason": "D2Game 0x6FC4D500 (354B, 109 x86 insns): Internal D2Game routine that calls 0x6FC4C060, 0x6FC4BE20, 0x6FC4D140, D2Net.#10002 (+2 more); writes struct field(s) +0x1BC, +0x1B8, +0x204, +0x1C0; reads struct field(s) +0x4, +0x6A, +0x1B8, +0x1BC; control flow (17 cond-branches, ret 8). Called directly in D2Game.dll .text by D2Game_sub_6FC4D980 (0x6FC4D980 @0x6FC4D999), CLIENTS_DisconnectAndSaveClientById_6FC4DC70 (0x6FC4DC70 @0x6FC4DD3B) (+1 more .text callers). Executes live every frame via D2Game.#10024 (0x6FC4DF10 -> 0x6FC4D980 @0x6FC4D999) to flush client positions, periodic saves, and S2C queues, outside d2oracle.c GAME_UpdateGameFrame (0x6FC4E050) INT3 cover window.",
       "evidence": "D2Game.dll 0x6FC4D500 (354B, 109 insns); callers: D2Game_sub_6FC4D980 (0x6FC4D980 @0x6FC4D999), CLIENTS_DisconnectAndSaveClientById_6FC4DC70 (0x6FC4DC70 @0x6FC4DD3B), D2Game_sub_6FC726F0 (0x6FC726F0 @0x6FC7272A); callees: PLAYER_CheckAndSendCharSaveToClient_6FC4BE20 (0x6FC4BE20), CLIENTS_CollectAndFlushNearbyPlayerPositions_6FC4C060 (0x6FC4C060), CLIENT_NotifyAndDisconnectClient_6FC4D090 (0x6FC4D090), CLIENTS_SendNextSaveChunkPacketB3_6FC4D140 (0x6FC4D140) (+5 more); kb: kb/combat/d2game-experience-pipeline-113c.md"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FC4D790",
-      "name": "CLIENTS_DrainAllPendingSaveChunks_6FC4D790",
-      "size": 77,
-      "subsystem": "Party/Player/Client",
-      "category": "post_frame_disconnect_save_teardown",
-      "structural": true,
-      "reason": "D2Game 0x6FC4D790 (77B, 26 x86 insns): Internal D2Game routine that calls 0x6FC4D140; reads struct field(s) +0x6A, +0x3D4, +0x17C; control flow (5 cond-branches, ret). Called directly in D2Game.dll .text by D2Game_sub_6FC4D820 (0x6FC4D820 @0x6FC4D8E0), CLIENTS_DisconnectAndSaveClientById_6FC4DC70 (0x6FC4DC70 @0x6FC4DD0A) (+1 more .text callers). Verified client disconnect, exit .d2s save flush, or game teardown path executing after the final covered gameplay frame closes.",
-      "evidence": "D2Game.dll 0x6FC4D790 (77B, 26 insns); callers: D2Game_sub_6FC4D820 (0x6FC4D820 @0x6FC4D8E0), CLIENTS_DisconnectAndSaveClientById_6FC4DC70 (0x6FC4DC70 @0x6FC4DD0A), CLIENTS_SaveAndDrainAllSinglePlayerClients_6FC4DE30 (0x6FC4DE30 @0x6FC4DEA7); callees: CLIENTS_SendNextSaveChunkPacketB3_6FC4D140 (0x6FC4D140), D2Game_sub_6FC22A3C (0x6FC22A3C), Fog.#10265 (0x6FD18BC4), Fog.#10024 (0x6FD18BD4)"
     },
     {
       "module": "D2Game",
@@ -1087,17 +1065,6 @@
       "structural": false,
       "reason": "D2Game 0x6FC5BD10 (131B, 49 x86 insns): MissileSrvHitFunc[6] (0x6FD2DA48; unassigned in retail 1.13c Missiles.txt): Spawns a monster of class MissilesTxt.sHitPar1 (+0x4C) in anim mode sHitPar2 (+0x50, default 1 if outside 0..15) at the missile coordinates via ROOM_SpawnMonsterPreset (0x6FC67CF0). Dispatched via D2Game_MissileSrvHitFunc[6]@0x6FD2DA48 (dispatched by MISSILE_ProcessTargetCollisionHit113c_6FC5EDE0 (0x6FC5EDE0)). Retail-unassigned dispatch table slot: D2Game_MissileSrvHitFunc[6] (0x6FD2DA48) is not assigned to any pSrvHitFunc row in retail 1.13c Patch_D2.mpq Missiles.txt and has no direct callers, exports, or .text imm32 installs in D2Game.dll, so it never fires in unmodified retail 1.13c single-player.",
       "evidence": "D2Game.dll 0x6FC5BD10 (131B, 49 insns); table[6]@0x6FD2DA48 (D2Game_MissileSrvHitFunc, stride 4, entry 0x6FD2DA60, dispatched by MISSILE_ProcessTargetCollisionHit113c_6FC5EDE0 (0x6FC5EDE0), D2Game_sub_6FC5E510 (0x6FC5E510)); callees: UNITS_GetRoom (D2Common.#10331, 0x6FD7FE10), UNIT_GetPosX (0x6FC21100), UNIT_GetPosY (0x6FC21130), ROOM_SpawnMonsterPreset (0x6FC67CF0); kb: kb/skills/d2-skills-missiles-dispatch-tables.md, kb/skills/missiles/d2game-missile-srv-tables-113c.md"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FC5BE70",
-      "name": "MISSILE_SrvHit_SpawnPortalOnGroundImpact_6FC5BE70",
-      "size": 88,
-      "subsystem": "Missiles",
-      "category": "sp_unreached_skill_or_missile",
-      "structural": false,
-      "reason": "D2Game 0x6FC5BE70 (88B, 35 x86 insns): MissileSrvHitFunc[32] (0x6FD2DA48, MISSMODE_SrvHit32_CairnStones): server dispatch handler for cairnstones (#288). Dispatched via D2Game_MissileSrvHitFunc[32]@0x6FD2DA48 (dispatched by MISSILE_ProcessTargetCollisionHit113c_6FC5EDE0 (0x6FC5EDE0)). SP-reachable skill or missile handler; unhit because committed SP golden scenarios do not cast or trigger this specific skill/missile branch.",
-      "evidence": "D2Game.dll 0x6FC5BE70 (88B, 35 insns); table[32]@0x6FD2DA48 (D2Game_MissileSrvHitFunc, stride 4, entry 0x6FD2DAC8, dispatched by MISSILE_ProcessTargetCollisionHit113c_6FC5EDE0 (0x6FC5EDE0), D2Game_sub_6FC5E510 (0x6FC5E510)); callees: MISSILE_GetTargetX (D2Common.#11018, 0x6FDB9F90), QUESTS_SpawnPortalFromMissileAtCoords_6FC5BDA0 (0x6FC5BDA0); kb: kb/skills/d2-skills-missiles-dispatch-tables.md, kb/skills/missiles/d2game-missile-srv-tables-113c.md"
     },
     {
       "module": "D2Game",
@@ -1428,17 +1395,6 @@
       "structural": true,
       "reason": "D2Game 0x6FC69580 (43B, 12 x86 insns): Internal D2Game routine that calls Fog.#10265, Fog.#10024, 0x6FC22A3C; writes struct field(s) +0x3D4; control flow (1 cond-branches, ret). Called directly in D2Game.dll .text by GAME_CreateSinglePlayerOrTcpIpGame_6FC4C2D0 (0x6FC4C2D0 @0x6FC4C485). Verified pre-Frame-1 game, client, quest, or region initialization path (0 covered runtime callers; runs during game creation before Frame 1 INT3 cover_arm).",
       "evidence": "D2Game.dll 0x6FC69580 (43B, 12 insns); callers: GAME_CreateSinglePlayerOrTcpIpGame_6FC4C2D0 (0x6FC4C2D0 @0x6FC4C485); callees: D2Game_sub_6FC22A3C (0x6FC22A3C), Fog.#10265 (0x6FD18BC4), Fog.#10024 (0x6FD18BD4)"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FC69630",
-      "name": "CLIENTS_FreeSaveDataBuffer_6FC69630",
-      "size": 114,
-      "subsystem": "Party/Player/Client",
-      "category": "post_frame_disconnect_save_teardown",
-      "structural": true,
-      "reason": "D2Game 0x6FC69630 (114B, 30 x86 insns): Internal D2Game routine that calls Fog.#10046; writes struct field(s) +0x17C, +0x180, +0x188, +0x184; reads struct field(s) +0x17C, +0x1A8, +0x1C, +0x3D4; control flow (2 cond-branches, ret). Called directly in D2Game.dll .text by CLIENTS_SendNextSaveChunkPacketB3_6FC4D140 (0x6FC4D140 @0x6FC4D23F), PLAYERSAVE_SerializeAndAppendClientSaveData_6FC73E50 (0x6FC73E50 @0x6FC73E72) (+1 more .text callers). Client save-buffer deallocator called by TCP-IP/Open BNet (nGameType == 1 or 2) save paths CLIENTS_SendNextSaveChunkPacketB3_6FC4D140 (0x6FC4D140 @0x6FC4D23F), PLAYERSAVE_SerializeAndAppendClientSaveData_6FC73E50 (0x6FC73E50 @0x6FC73E72), and pre-Frame-1 client .d2s loader D2Game_sub_6FC761A0 (0x6FC761A0 @0x6FC7622D); unused during retail SP (nGameType == 3) covered gameplay frames.",
-      "evidence": "D2Game.dll 0x6FC69630 (114B, 30 insns); callers: CLIENTS_SendNextSaveChunkPacketB3_6FC4D140 (0x6FC4D140 @0x6FC4D23F), PLAYERSAVE_SerializeAndAppendClientSaveData_6FC73E50 (0x6FC73E50 @0x6FC73E72), D2Game_sub_6FC761A0 (0x6FC761A0 @0x6FC7622D); callees: D2Game_sub_6FC22A3C (0x6FC22A3C), Fog.#10046 (0x6FD18BB8), Fog.#10265 (0x6FD18BC4), Fog.#10024 (0x6FD18BD4)"
     },
     {
       "module": "D2Game",
@@ -1805,17 +1761,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FC77440",
-      "name": "ACT5Q5_CountLivingSummitPlayersCallback_6FC77440",
-      "size": 94,
-      "subsystem": "Quests",
-      "category": "sp_unreached_quest_or_act_event",
-      "structural": false,
-      "reason": "D2Game 0x6FC77440 (94B, 39 x86 insns): Internal D2Game routine that calls D2Common.#10331, D2Common.#10826; writes struct field(s) +0x54; reads struct field(s) +0x10, +0x10F4, +0xF4, +0x18; control flow (9 cond-branches, ret 4). Installed via .text imm32 pointer callback_arg_push_or_reg at 0x6FC7E265 in ACT5Q5_CheckSummitPlayerDeathResetAncients_6FC7E200 (0x6FC7E200) passed to SUNIT_FindFirstLivingPlayerOrMonsterMatching_6FCFFCC0 (0x6FCFFCC0). SP-reachable quest or Act event handler; unhit because committed SP golden scenarios do not reach this specific quest state or NPC transition.",
-      "evidence": "D2Game.dll 0x6FC77440 (94B, 39 insns); imm32_installs: callback_arg_push_or_reg @0x6FC7E265 in ACT5Q5_CheckSummitPlayerDeathResetAncients_6FC7E200 (0x6FC7E200) -> SUNIT_FindFirstLivingPlayerOrMonsterMatching_6FCFFCC0 (0x6FCFFCC0); callees: UNITS_GetRoom (D2Common.#10331, 0x6FD7FE10), DUNGEON_GetLevelIdFromRoom (D2Common.#10826, 0x6FD8C000)"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FC77540",
       "name": "ACT5Q6_Callback14_PlayerJoined_6FC77540",
       "size": 131,
@@ -1915,17 +1860,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FC78640",
-      "name": "ACT5Q1_RewardPlayerInAct5PartyCallback_6FC78640",
-      "size": 120,
-      "subsystem": "Quests",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FC78640 (120B, 49 x86 insns): Internal D2Game routine that calls D2Common.#10920, D2Common.#10174, D2Common.#10331, D2Common.#10826 (+2 more); accesses quest record(s) 0x23; reads struct field(s) +0x6D, +0x10; control flow (6 cond-branches, ret 4). Installed via .text imm32 pointer callback_arg_push_or_reg at 0x6FC7B4D3 in ACT5Q1_PropagateQuestStateToPartyCallback_6FC7B490 (0x6FC7B490) passed to PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160). Gated on >=2 simultaneous ptClient peers (party wPartyId != 0xFFFF, 2-player trade dwInteractType == 0 / INVENTORY_PAGE_TRADE == 1, PvP ear, or cross-player relation check pSender != pTarget), absent in 1-player SP d2host-113c.exe.",
-      "evidence": "D2Game.dll 0x6FC78640 (120B, 49 insns); imm32_installs: callback_arg_push_or_reg @0x6FC7B4D3 in ACT5Q1_PropagateQuestStateToPartyCallback_6FC7B490 (0x6FC7B490) -> PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160); callees: QUESTRECORD_SetQuestState (D2Common.#10003, 0x6FD7D0B0), DRLGWARP_TestRoomTileBit (D2Common.#10174, 0x6FD7D0F0), DRLG_GetActNoFromLevelId (D2Common.#10459, 0x6FD7D2C0), UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70) (+2 more)"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FC78890",
       "name": "ACT5Q1_SyncPlayerQuestStateWithQuest1F_6FC78890",
       "size": 154,
@@ -1945,17 +1879,6 @@
       "structural": true,
       "reason": "D2Game 0x6FC78930 (272B, 97 x86 insns): Act 5 Quest 6 / a5q6 (Eve of Destruction / Baal, questId 36) pfCallback[0x0D] (PlayerStartedGame, +0xD4) callback (registered by 0x6FC80080). Installed via .text imm32 pointer quest_pfCallback_13_0xD4 at 0x6FC800D9 in ACT5Q6_InitQuestTableRecord_6FC80080 (0x6FC80080). Dispatched exclusively via pQuest->pfCallback[0x0D] (+0xD4, PlayerStartedGame) in QUESTS_OnClientJoinGame (0x6FC55090 @0x6FC5519F) while pQuestControl->bInit (+0x08) == 0; 0x6FC55090 sets bInit = 1 at @0x6FC550DA during pre-Frame-1 C2S 0x6B client enter before Frame 1 INT3 cover_arm (kb/quests/d2game-quests-client-join-113c.md), so this callback never fires post-Frame-1.",
       "evidence": "D2Game.dll 0x6FC78930 (272B, 97 insns); imm32_installs: quest_pfCallback_13_0xD4 @0x6FC800D9 in ACT5Q6_InitQuestTableRecord_6FC80080 (0x6FC80080); callees: QUESTRECORD_SetQuestState (D2Common.#10003, 0x6FD7D0B0), DRLGWARP_TestRoomTileBit (D2Common.#10174, 0x6FD7D0F0), UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70); kb: kb/d2moo-113c-reference-index.md, kb/quests/d2game-quests-client-join-113c.md"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FC78C90",
-      "name": "ACT5Q6_RewardPlayerInAct5PartyCallback_6FC78C90",
-      "size": 164,
-      "subsystem": "Quests",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FC78C90 (164B, 63 x86 insns): Internal D2Game routine that calls D2Common.#10920, D2Common.#10174, D2Common.#10331, D2Common.#10826 (+3 more); accesses quest record(s) 0x28; reads struct field(s) +0x6D, +0x10, +0x9C; control flow (7 cond-branches, ret 4). Installed via .text imm32 pointer callback_arg_push_or_reg at 0x6FC7AB43 in ACT5Q6_PropagateQuestStateToPartyCallback_6FC7AB00 (0x6FC7AB00) passed to PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160). Gated on >=2 simultaneous ptClient peers (party wPartyId != 0xFFFF, 2-player trade dwInteractType == 0 / INVENTORY_PAGE_TRADE == 1, PvP ear, or cross-player relation check pSender != pTarget), absent in 1-player SP d2host-113c.exe.",
-      "evidence": "D2Game.dll 0x6FC78C90 (164B, 63 insns); imm32_installs: callback_arg_push_or_reg @0x6FC7AB43 in ACT5Q6_PropagateQuestStateToPartyCallback_6FC7AB00 (0x6FC7AB00) -> PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160); callees: QUESTRECORD_SetQuestState (D2Common.#10003, 0x6FD7D0B0), DRLGWARP_TestRoomTileBit (D2Common.#10174, 0x6FD7D0F0), DRLG_GetActNoFromLevelId (D2Common.#10459, 0x6FD7D2C0), UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70) (+3 more)"
     },
     {
       "module": "D2Game",
@@ -2077,17 +2000,6 @@
       "structural": true,
       "reason": "D2Game 0x6FC7BEA0 (207B, 42 x86 insns): QuestInit descriptor initializer for Act 5 Quest 1 / a5q1 (Siege on Harrogath / Shenk, questId 31): installs quest callbacks and initializes quest state. Dispatched via D2Game_QuestDescriptorInitTable[31]@0x6FD2DBF0 (dispatched by QUESTS_AllocAndInitGameQuests_6FC548A0 (0x6FC548A0)). Verified pre-Frame-1 game, client, quest, or region initialization path (0 covered runtime callers; runs during game creation before Frame 1 INT3 cover_arm).",
       "evidence": "D2Game.dll 0x6FC7BEA0 (207B, 42 insns); table[31]@0x6FD2DBF0 (D2Game_QuestDescriptorInitTable, stride 24, entry 0x6FD2DED8, dispatched by QUESTS_AllocAndInitGameQuests_6FC548A0 (0x6FC548A0)); callees: Fog.#10045 (0x6FD18BBC); kb: kb/d2moo-113c-reference-index.md, kb/quests/d2game-quests-client-join-113c.md"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FC7C080",
-      "name": "ACT5Q5_CheckAndGrantAncientsRewardInAct5_6FC7C080",
-      "size": 123,
-      "subsystem": "Quests",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FC7C080 (123B, 52 x86 insns): Internal D2Game routine that calls D2Common.#10920, D2Common.#10174, D2Common.#10587, D2Common.#10331 (+4 more); accesses quest record(s) 0x27; reads struct field(s) +0x6D, +0x10; control flow (5 cond-branches, ret 4). Installed via .text imm32 pointer callback_arg_push_or_reg at 0x6FC7C1CE in ACT5Q5_CheckAndGrantAncientsRewardToPlayerAndParty_6FC7C100 (0x6FC7C100) passed to PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160). Exclusive sub-party callback passed solely to PARTY_ForEachSubPartyPlayerUnit (0x6FCBC160); 0x6FCBC160 itself exits early on wPartyId == 0xFFFF (@0x6FCBC16C call 0x6FCBBD00 == NULL; @0x6FCBC175 cmp di, 0xFFFF; je), and 34/35 callers pre-gate on wPartyId != 0xFFFF (33x cmp ax, 0xFFFF + 0x6FD10FF0 @0x6FD11016 cmp si, 0xFFFF) while the 35th caller 0x6FD110F0 is C2S 0x5E action 9; unreachable in 1-player SP.",
-      "evidence": "D2Game.dll 0x6FC7C080 (123B, 52 insns); imm32_installs: callback_arg_push_or_reg @0x6FC7C1CE in ACT5Q5_CheckAndGrantAncientsRewardToPlayerAndParty_6FC7C100 (0x6FC7C100) -> PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160); callees: QUESTRECORD_SetQuestState (D2Common.#10003, 0x6FD7D0B0), DRLGWARP_TestRoomTileBit (D2Common.#10174, 0x6FD7D0F0), DRLG_GetActNoFromLevelId (D2Common.#10459, 0x6FD7D2C0), UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70) (+4 more)"
     },
     {
       "module": "D2Game",
@@ -2377,17 +2289,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FC816F0",
-      "name": "ACT1Q4_SetCainRescuedByPartyCallback_6FC816F0",
-      "size": 95,
-      "subsystem": "Quests",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FC816F0 (95B, 39 x86 insns): Act 1 Quest 4 / a1q4 (Search for Cain) Cairn Stones portal-opened party callback: passed to PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160, installed in 0x6FC864F0 @0x6FC868D8) when the Cairn Stones open the Tristram red portal; sets QuestFlags record 4 bit 4 (portal opened) via D2Common.#10003. Installed via .text imm32 pointer callback_arg_push_or_reg at 0x6FC868D8 in ACT1Q4_Callback02_OnCairnStoneActivate_6FC864F0 (0x6FC864F0) passed to PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160). Gated on >=2 simultaneous ptClient peers (party wPartyId != 0xFFFF, 2-player trade dwInteractType == 0 / INVENTORY_PAGE_TRADE == 1, PvP ear, or cross-player relation check pSender != pTarget), absent in 1-player SP d2host-113c.exe.",
-      "evidence": "D2Game.dll 0x6FC816F0 (95B, 39 insns); imm32_installs: callback_arg_push_or_reg @0x6FC868D8 in ACT1Q4_Callback02_OnCairnStoneActivate_6FC864F0 (0x6FC864F0) -> PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160); callees: QUESTRECORD_SetQuestState (D2Common.#10003, 0x6FD7D0B0), DRLGWARP_TestRoomTileBit (D2Common.#10174, 0x6FD7D0F0), DRLG_GetActNoFromLevelId (D2Common.#10459, 0x6FD7D2C0), UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70) (+2 more)"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FC818D0",
       "name": "ACT1Q4_Callback14_CountPlayerInifussScrolls_6FC818D0",
       "size": 60,
@@ -2454,17 +2355,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FC81EC0",
-      "name": "ACT1Q2_CompleteBloodRavenPartyCallback_6FC81EC0",
-      "size": 105,
-      "subsystem": "Quests",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FC81EC0 (105B, 43 x86 insns): Internal D2Game routine that calls D2Common.#10920, D2Common.#10174, D2Common.#10331, D2Common.#10826 (+2 more); accesses quest record(s) 0x02; reads struct field(s) +0x6D, +0x10; control flow (5 cond-branches, ret 4). Installed via .text imm32 pointer callback_arg_push_or_reg at 0x6FC85023 in ACT1Q2_PropagateQuestStateToPartyCallback_6FC84FE0 (0x6FC84FE0) passed to PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160). Gated on >=2 simultaneous ptClient peers (party wPartyId != 0xFFFF, 2-player trade dwInteractType == 0 / INVENTORY_PAGE_TRADE == 1, PvP ear, or cross-player relation check pSender != pTarget), absent in 1-player SP d2host-113c.exe.",
-      "evidence": "D2Game.dll 0x6FC81EC0 (105B, 43 insns); imm32_installs: callback_arg_push_or_reg @0x6FC85023 in ACT1Q2_PropagateQuestStateToPartyCallback_6FC84FE0 (0x6FC84FE0) -> PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160); callees: QUESTRECORD_SetQuestState (D2Common.#10003, 0x6FD7D0B0), DRLGWARP_TestRoomTileBit (D2Common.#10174, 0x6FD7D0F0), DRLG_GetActNoFromLevelId (D2Common.#10459, 0x6FD7D2C0), UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70) (+2 more)"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FC820E0",
       "name": "ACT1Q1_Callback13_RefreshQuestState_6FC820E0",
       "size": 137,
@@ -2484,17 +2374,6 @@
       "structural": false,
       "reason": "D2Game 0x6FC82340 (43B, 16 x86 insns): Internal D2Game routine that calls D2Common.#10920, D2Common.#10003; accesses quest record(s) 0x29; reads struct field(s) +0x6D, +0x10; control flow (0 cond-branches, ret 4). Called directly in D2Game.dll .text by NPCS_HandleNpcMenuRequest_6FCE00C0 (0x6FCE00C0 @0x6FCE055A). SP-reachable quest or Act event handler; unhit because committed SP golden scenarios do not reach this specific quest state or NPC transition.",
       "evidence": "D2Game.dll 0x6FC82340 (43B, 16 insns); callers: NPCS_HandleNpcMenuRequest_6FCE00C0 (0x6FCE00C0 @0x6FCE055A); callees: QUESTRECORD_SetQuestState (D2Common.#10003, 0x6FD7D0B0), UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70)"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FC829B0",
-      "name": "ACT1Q4_CompleteCainRescuePartyCallback_6FC829B0",
-      "size": 115,
-      "subsystem": "Quests",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FC829B0 (115B, 48 x86 insns): Internal D2Game routine that calls D2Common.#10920, D2Common.#10174, D2Common.#10331, D2Common.#10826 (+3 more); accesses quest record(s) 0x04; reads struct field(s) +0x6D, +0x10; control flow (5 cond-branches, ret 4). Installed via .text imm32 pointer callback_arg_push_or_reg at 0x6FC84921 in ACT1Q4_CompleteCainRescueInTristramAndParty_6FC848B0 (0x6FC848B0) passed to PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160); callback_arg_push_or_reg at 0x6FC89107 in ACT1Q4_OperateCainGibbetCageObject_6FC88FC0 (0x6FC88FC0) passed to PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160). Gated on >=2 simultaneous ptClient peers (party wPartyId != 0xFFFF, 2-player trade dwInteractType == 0 / INVENTORY_PAGE_TRADE == 1, PvP ear, or cross-player relation check pSender != pTarget), absent in 1-player SP d2host-113c.exe.",
-      "evidence": "D2Game.dll 0x6FC829B0 (115B, 48 insns); imm32_installs: callback_arg_push_or_reg @0x6FC84921 in ACT1Q4_CompleteCainRescueInTristramAndParty_6FC848B0 (0x6FC848B0) -> PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160), callback_arg_push_or_reg @0x6FC89107 in ACT1Q4_OperateCainGibbetCageObject_6FC88FC0 (0x6FC88FC0) -> PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160); callees: QUESTRECORD_SetQuestState (D2Common.#10003, 0x6FD7D0B0), DRLGWARP_TestRoomTileBit (D2Common.#10174, 0x6FD7D0F0), DRLG_GetActNoFromLevelId (D2Common.#10459, 0x6FD7D2C0), UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70) (+3 more)"
     },
     {
       "module": "D2Game",
@@ -2531,17 +2410,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FC83000",
-      "name": "ACT1Q6_SyncCompletionForPlayerOutsideAct1_6FC83000",
-      "size": 194,
-      "subsystem": "Quests",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FC83000 (194B, 71 x86 insns): Act 1 Quest 6 / a1q6 (Sisters to the Slaughter / Andariel) Act 1 player-completion sync callback: checks QuestFlags record 6 bits 0 and 1, calls DRLG_GetActNoFromLevelId (D2Common.#10459 at @0x6FC83051), exits early if act != 0 (test al, al; jne at @0x6FC83056..58), and syncs quest 6 completion only for players inside Act 1 (act == 0). Installed via .text imm32 pointer callback_arg_push_or_reg at 0x6FC83DB3 in ACT1Q6_PropagateQuestStateToPartyCallback_6FC83D70 (0x6FC83D70) passed to PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160). Exclusive sub-party callback passed solely to PARTY_ForEachSubPartyPlayerUnit (0x6FCBC160); 0x6FCBC160 itself exits early on wPartyId == 0xFFFF (@0x6FCBC16C call 0x6FCBBD00 == NULL; @0x6FCBC175 cmp di, 0xFFFF; je), and 34/35 callers pre-gate on wPartyId != 0xFFFF (33x cmp ax, 0xFFFF + 0x6FD10FF0 @0x6FD11016 cmp si, 0xFFFF) while the 35th caller 0x6FD110F0 is C2S 0x5E action 9; unreachable in 1-player SP.",
-      "evidence": "D2Game.dll 0x6FC83000 (194B, 71 insns); imm32_installs: callback_arg_push_or_reg @0x6FC83DB3 in ACT1Q6_PropagateQuestStateToPartyCallback_6FC83D70 (0x6FC83D70) -> PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160); callees: DRLGWARP_TestRoomTileBit (D2Common.#10174, 0x6FD7D0F0), DRLG_GetActNoFromLevelId (D2Common.#10459, 0x6FD7D2C0), UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70), UNITS_GetRoom (D2Common.#10331, 0x6FD7FE10) (+3 more)"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FC836C0",
       "name": "ACT1Q5_DecrementCounterAndCheckState3_6FC836C0",
       "size": 111,
@@ -2550,17 +2418,6 @@
       "structural": true,
       "reason": "D2Game 0x6FC836C0 (111B, 37 x86 insns): Act 1 Quest 5 / a1q3 (Tools of the Trade / Horadric Malus, init 0x6FC87210) pfCallback[0x09] (PlayerDroppedWithQuestItem, +0xC4): decrements pExt+0x9C and advances fLastState (+0x0B) to 3 (while fState +0x0C != 5) when Malus chamber conditions hold. Installed via .text imm32 pointer quest_pfCallback_9_0xC4 at 0x6FC8724B in ACT1Q5_InitQuestData_6FC87210 (0x6FC87210). Dispatched exclusively via pQuest->pfCallback[0x09] (+0xC4, PlayerDroppedWithQuestItem) by QUESTS_RefreshInventoryQuestItems_6FC54760 (0x6FC54760 @0x6FC54809 on ItemsTxt.bQuest != 0), whose sole caller in D2Game.dll is CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0 (0x6FC6B7F0 @0x6FC6BAB8) during post-frame client disconnect teardown.",
       "evidence": "D2Game.dll 0x6FC836C0 (111B, 37 insns); imm32_installs: quest_pfCallback_9_0xC4 @0x6FC8724B in ACT1Q5_InitQuestData_6FC87210 (0x6FC87210); callees: SUNIT_FindFirstLivingPlayerOrMonsterMatching_6FCFFCC0 (0x6FCFFCC0), D2Game_sub_6FC22A3C (0x6FC22A3C), Fog.#10265 (0x6FD18BC4), Fog.#10024 (0x6FD18BD4)"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FC83A80",
-      "name": "ACT1Q2_TimerPromoteState3_6FC83A80",
-      "size": 73,
-      "subsystem": "Quests",
-      "category": "sp_unreached_quest_or_act_event",
-      "structural": false,
-      "reason": "D2Game 0x6FC83A80 (73B, 25 x86 insns): Internal D2Game routine that calls 0x6FCFFCC0; writes struct field(s) +0x14, +0xB; reads struct field(s) +0x4; control flow (1 cond-branches, ret). Installed via .text imm32 pointer callback_arg_push_or_reg at 0x6FC856F0 in ACT1Q2_OnBloodRavenKilled_6FC85620 (0x6FC85620) passed to QUESTS_AppendQuestTimer_6FC53AF0 (0x6FC53AF0). SP-reachable quest or Act event handler; unhit because committed SP golden scenarios do not reach this specific quest state or NPC transition.",
-      "evidence": "D2Game.dll 0x6FC83A80 (73B, 25 insns); imm32_installs: callback_arg_push_or_reg @0x6FC856F0 in ACT1Q2_OnBloodRavenKilled_6FC85620 (0x6FC85620) -> QUESTS_AppendQuestTimer_6FC53AF0 (0x6FC53AF0); callees: SUNIT_FindFirstLivingPlayerOrMonsterMatching_6FCFFCC0 (0x6FCFFCC0), D2Game_sub_6FC22A3C (0x6FC22A3C), Fog.#10265 (0x6FD18BC4), Fog.#10024 (0x6FD18BD4)"
     },
     {
       "module": "D2Game",
@@ -3378,28 +3235,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FC8FFA0",
-      "name": "PLRTRADE_WalkTradeItemList_6FC8FFA0",
-      "size": 32,
-      "subsystem": "Items/Cube/Trade",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FC8FFA0 (32B, 14 x86 insns): Internal D2Game routine that calls D2Common.#10920; reads struct field(s) +0x5C, +0x8; control flow (4 cond-branches, ret). Called directly in D2Game.dll .text by PLRTRADE_RemoveTradeItemToCursorAndResetAccept_6FC91330 (0x6FC91330 @0x6FC91465). Gated on >=2 simultaneous ptClient peers (party wPartyId != 0xFFFF, 2-player trade dwInteractType == 0 / INVENTORY_PAGE_TRADE == 1, PvP ear, or cross-player relation check pSender != pTarget), absent in 1-player SP d2host-113c.exe.",
-      "evidence": "D2Game.dll 0x6FC8FFA0 (32B, 14 insns); callers: PLRTRADE_RemoveTradeItemToCursorAndResetAccept_6FC91330 (0x6FC91330 @0x6FC91465); callees: UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70)"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FC90080",
-      "name": "PLRTRADE_HasAnyCubePageItemOnUnit113c_6FC90080",
-      "size": 60,
-      "subsystem": "Items/Cube/Trade",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FC90080 (60B, 28 x86 insns): Internal D2Game routine that calls D2Common.#10460, D2Common.#10464, D2Common.#11147, D2Common.#10020; reads struct field(s) +0x60; control flow (3 cond-branches, ret). Called directly in D2Game.dll .text by PLRTRADE_ValidateTradeItemAndCancelSession_6FC93860 (0x6FC93860 @0x6FC9396C). Gated on >=2 simultaneous ptClient peers (party wPartyId != 0xFFFF, 2-player trade dwInteractType == 0 / INVENTORY_PAGE_TRADE == 1, PvP ear, or cross-player relation check pSender != pTarget), absent in 1-player SP d2host-113c.exe.",
-      "evidence": "D2Game.dll 0x6FC90080 (60B, 28 insns); callers: PLRTRADE_ValidateTradeItemAndCancelSession_6FC93860 (0x6FC93860 @0x6FC9396C); callees: INVENTORY_GetFirstItem (D2Common.#10460, 0x6FD6E190), INVENTORY_UnitIsItem (D2Common.#11147, 0x6FD6E400), INVENTORY_GetNextItem (D2Common.#10464, 0x6FD6E8F0), ITEMS_GetInvPage (D2Common.#10020, 0x6FD737C0)"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FC90170",
       "name": "PLRTRADE_TradeButtonNoopAction3_6FC90170",
       "size": 3,
@@ -3422,17 +3257,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FC90BF0",
-      "name": "NET_SendEventMessagePacket5A_6FC90BF0",
-      "size": 146,
-      "subsystem": "Party/Player/Client",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FC90BF0 (146B, 48 x86 insns): Internal D2Game routine that calls Storm.#501, D2Common.#10920, 0x6FCAB400; reads struct field(s) +0x9C; control flow (3 cond-branches, ret). Called directly in D2Game.dll .text by PLRTRADE_TryInitiatePlayerTrade_6FC90D90 (0x6FC90D90 @0x6FC90E38), PLRTRADE_ValidateTradeItemAndCancelSession_6FC93860 (0x6FC93860 @0x6FC93981) (+1 more .text callers). Gated on >=2 simultaneous ptClient peers (party wPartyId != 0xFFFF, 2-player trade dwInteractType == 0 / INVENTORY_PAGE_TRADE == 1, PvP ear, or cross-player relation check pSender != pTarget), absent in 1-player SP d2host-113c.exe.",
-      "evidence": "D2Game.dll 0x6FC90BF0 (146B, 48 insns); callers: PLRTRADE_TryInitiatePlayerTrade_6FC90D90 (0x6FC90D90 @0x6FC90E38), PLRTRADE_ValidateTradeItemAndCancelSession_6FC93860 (0x6FC93860 @0x6FC93981), PARTY_SetOrClearPlayerHostility_6FD11130 (0x6FD11130 @0x6FD111E7); callees: UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70), NET_SendFixed40BytePacketToClient (0x6FCAB400), Storm.#501 (0x6FD18D40)"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FC91060",
       "name": "CUBE_RollRandomItemIdByTypeAndLevel_6FC91060",
       "size": 257,
@@ -3452,17 +3276,6 @@
       "structural": false,
       "reason": "D2Game 0x6FC91270 (26B, 5 x86 insns): Horadric Cube (item code 0x20786F62 checked in 0x6FC58930 @0x6FC58A0C -> @0x6FC58A1B) UI-close helper: clears player active interaction state (pPlayer+0x64 = -1 dwInteractId, +0x68 = 6 UNIT_NONE, +0x6C = 0 bIsInteracting at @0x6FC91270..7E) and recounts inventory scroll/tome charges via ITEMS_ResetAndRecountInventoryScrollAndTomeCharges_6FCF4570 (0x6FCF4570) at @0x6FC91282. Called directly in D2Game.dll .text by PLAYER_CloseActiveInteractAndSendPacket62_6FC58930 (0x6FC58930 @0x6FC58A1B), PLAYER_ClearActiveInteractOnDeath_6FC58AB0 (0x6FC58AB0 @0x6FC58B2D). SP-reachable object, item, or NPC gameplay path; unhit because committed SP golden scenarios do not trigger this specific object, item, or NPC interaction branch.",
       "evidence": "D2Game.dll 0x6FC91270 (26B, 5 insns); callers: PLAYER_CloseActiveInteractAndSendPacket62_6FC58930 (0x6FC58930 @0x6FC58A1B), PLAYER_ClearActiveInteractOnDeath_6FC58AB0 (0x6FC58AB0 @0x6FC58B2D); callees: ITEMS_ResetAndRecountInventoryScrollAndTomeCharges_6FCF4570 (0x6FCF4570)"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FC91330",
-      "name": "PLRTRADE_RemoveTradeItemToCursorAndResetAccept_6FC91330",
-      "size": 685,
-      "subsystem": "Items/Cube/Trade",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FC91330 (685B, 233 x86 insns): Internal D2Game routine that calls D2Common.#10920, 0x6FCAA3E0, 0x6FCF62E0, 0x6FC8FFA0 (+2 more); writes struct field(s) +0x14; reads struct field(s) +0x64, +0x6C, +0x68, +0x9C; control flow (24 cond-branches, ret 4). Called directly in D2Game.dll .text by ITEMS_RemoveStoredItemToCursor_6FCF62E0 (0x6FCF62E0 @0x6FCF652A). Caller gates on INVENTORY_PAGE_TRADE == 1 / trade container 2 (2-player trade); unreachable in 1-player SP.",
-      "evidence": "D2Game.dll 0x6FC91330 (685B, 233 insns); callers: ITEMS_RemoveStoredItemToCursor_6FCF62E0 (0x6FCF62E0 @0x6FCF652A); callees: UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70), PLRTRADE_WalkTradeItemList_6FC8FFA0 (0x6FC8FFA0), PLRTRADE_SendTradeAcceptButtonAndSetState3_6FC90B70 (0x6FC90B70), NET_QueuePacketToClientBuffer (0x6FCAA3E0) (+5 more)"
     },
     {
       "module": "D2Game",
@@ -3727,17 +3540,6 @@
       "structural": true,
       "reason": "D2Game 0x6FCABE10 (151B, 46 x86 insns): Emits S2C 0x19 (small gold byte delta) or 0x1D/0x1E/0x1F (STAT_GOLD = 14 update). Called directly in D2Game.dll .text by PLAYER_SyncClientLifeManaStaminaGoldAndCoords_6FCEC030 (0x6FCEC030 @0x6FCEC28C). Executes live during gameplay inside D2Game.#10024 (0x6FC4DF10 -> 0x6FC4D980 -> CLIENTS_FlushPositionsSaveAndPacketQueue 0x6FC4D500), outside d2oracle.c GAME_UpdateGameFrame (0x6FC4E050) INT3 cover_arm/cover_disarm window.",
       "evidence": "D2Game.dll 0x6FCABE10 (151B, 46 insns); callers: PLAYER_SyncClientLifeManaStaminaGoldAndCoords_6FCEC030 (0x6FCEC030 @0x6FCEC28C); callees: NET_QueuePacketToClientBuffer (0x6FCAA3E0); kb: kb/combat/d2game-experience-pipeline-113c.md"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FCAC230",
-      "name": "S2C_QueueUnitTargetMovePacket16_6FCAC230",
-      "size": 80,
-      "subsystem": "Party/Player/Client",
-      "category": "sp_unreached_object_or_item_or_npc",
-      "structural": false,
-      "reason": "D2Game 0x6FCAC230 (80B, 21 x86 insns): Internal D2Game S2C helper queuing a 16-byte unit-target movement packet (opcode in al, push 0x10 -> NET_QueuePacketToClientBuffer 0x6FCAA3E0; sole caller SPLAYER_BroadcastUnitMovementToClient loads al = 0x10 at 0x6FCEE150 @0x6FCEE25A for S2C 0x10 MoveToUnit; legacy symbol \"16\" denotes 16-byte length, not opcode 0x16). Called directly in D2Game.dll .text by SPLAYER_BroadcastUnitMovementToClient (0x6FCEE150 @0x6FCEE262). SP-reachable object, item, or NPC gameplay path; unhit because committed SP golden scenarios do not trigger this specific object, item, or NPC interaction branch.",
-      "evidence": "D2Game.dll 0x6FCAC230 (80B, 21 insns); callers: SPLAYER_BroadcastUnitMovementToClient (0x6FCEE150 @0x6FCEE262); callees: NET_QueuePacketToClientBuffer (0x6FCAA3E0)"
     },
     {
       "module": "D2Game",
@@ -4610,17 +4412,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FCD94F0",
-      "name": "ACT4Q1_MarkQuestFailedIfPlayerInAct4_6FCD94F0",
-      "size": 112,
-      "subsystem": "Quests",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FCD94F0 (112B, 46 x86 insns): Act 4 Quest 1 (Izual) sub-party credit callback: for players in Act 4 (DRLG_GetActNoFromLevelId == 3) with quest 0x19 bit 0 unset, sets bits 0x0D and 1 (reward pending) and clears bits 2..11. Installed via .text imm32 pointer callback_arg_push_or_reg at 0x6FCDA1C3 in ACT4Q1_PropagateQuestFailureToSubParty_6FCDA180 (0x6FCDA180) passed to PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160). Exclusive sub-party callback passed solely to PARTY_ForEachSubPartyPlayerUnit (0x6FCBC160); 0x6FCBC160 itself exits early on wPartyId == 0xFFFF (@0x6FCBC16C call 0x6FCBBD00 == NULL; @0x6FCBC175 cmp di, 0xFFFF; je), and 34/35 callers pre-gate on wPartyId != 0xFFFF (33x cmp ax, 0xFFFF + 0x6FD10FF0 @0x6FD11016 cmp si, 0xFFFF) while the 35th caller 0x6FD110F0 is C2S 0x5E action 9; unreachable in 1-player SP.",
-      "evidence": "D2Game.dll 0x6FCD94F0 (112B, 46 insns); imm32_installs: callback_arg_push_or_reg @0x6FCDA1C3 in ACT4Q1_PropagateQuestFailureToSubParty_6FCDA180 (0x6FCDA180) -> PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160); callees: QUESTRECORD_ClearQuestStateBits2To11 (D2Common.#10495, 0x6FD7D020), QUESTRECORD_SetQuestState (D2Common.#10003, 0x6FD7D0B0), DRLGWARP_TestRoomTileBit (D2Common.#10174, 0x6FD7D0F0), DRLG_GetActNoFromLevelId (D2Common.#10459, 0x6FD7D2C0) (+3 more)"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FCD96A0",
       "name": "ACT4Q1_SyncPlayerQuest19State_6FCD96A0",
       "size": 141,
@@ -4662,17 +4453,6 @@
       "structural": true,
       "reason": "D2Game 0x6FCD9D80 (93B, 21 x86 insns): QuestInit descriptor initializer for Act 4 Prologue / a4q0 (Tyrael Intro, questId 21): installs quest callbacks and initializes quest state. Dispatched via D2Game_QuestDescriptorInitTable[25]@0x6FD2DBF0 (dispatched by QUESTS_AllocAndInitGameQuests_6FC548A0 (0x6FC548A0)). Verified pre-Frame-1 game, client, quest, or region initialization path (0 covered runtime callers; runs during game creation before Frame 1 INT3 cover_arm).",
       "evidence": "D2Game.dll 0x6FCD9D80 (93B, 21 insns); table[25]@0x6FD2DBF0 (D2Game_QuestDescriptorInitTable, stride 24, entry 0x6FD2DE48, dispatched by QUESTS_AllocAndInitGameQuests_6FC548A0 (0x6FC548A0)); kb: kb/d2moo-113c-reference-index.md, kb/quests/d2game-quests-client-join-113c.md"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FCDA010",
-      "name": "ACT4Q3_CompleteQuestIfPlayerInAct4_6FCDA010",
-      "size": 77,
-      "subsystem": "Quests",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FCDA010 (77B, 32 x86 insns): Internal D2Game routine that calls D2Common.#10920, D2Common.#10174, D2Common.#10331, D2Common.#10826 (+2 more); accesses quest record(s) 0x1A; reads struct field(s) +0x6D, +0x10; control flow (3 cond-branches, ret 4). Installed via .text imm32 pointer callback_arg_push_or_reg at 0x6FCDA4D3 in ACT4Q3_PropagateQuestCompletionToPartyCallback_6FCDA490 (0x6FCDA490) passed to PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160). Exclusive sub-party callback passed solely to PARTY_ForEachSubPartyPlayerUnit (0x6FCBC160); 0x6FCBC160 itself exits early on wPartyId == 0xFFFF (@0x6FCBC16C call 0x6FCBBD00 == NULL; @0x6FCBC175 cmp di, 0xFFFF; je), and 34/35 callers pre-gate on wPartyId != 0xFFFF (33x cmp ax, 0xFFFF + 0x6FD10FF0 @0x6FD11016 cmp si, 0xFFFF) while the 35th caller 0x6FD110F0 is C2S 0x5E action 9; unreachable in 1-player SP.",
-      "evidence": "D2Game.dll 0x6FCDA010 (77B, 32 insns); imm32_installs: callback_arg_push_or_reg @0x6FCDA4D3 in ACT4Q3_PropagateQuestCompletionToPartyCallback_6FCDA490 (0x6FCDA490) -> PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160); callees: DRLGWARP_TestRoomTileBit (D2Common.#10174, 0x6FD7D0F0), DRLG_GetActNoFromLevelId (D2Common.#10459, 0x6FD7D2C0), UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70), UNITS_GetRoom (D2Common.#10331, 0x6FD7FE10) (+2 more)"
     },
     {
       "module": "D2Game",
@@ -4918,17 +4698,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FCE29E0",
-      "name": "ACT2Q6_UnitIterate_SetState5InAct2_6FCE29E0",
-      "size": 167,
-      "subsystem": "Quests",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FCE29E0 (167B, 64 x86 insns): Internal D2Game routine that calls D2Common.#10920, D2Common.#10174, D2Common.#10331, D2Common.#10826 (+2 more); accesses quest record(s) 0x0E; reads struct field(s) +0x10F4, +0xF4, +0x6D, +0x10; control flow (10 cond-branches, ret 4). Installed via .text imm32 pointer callback_arg_push_or_reg at 0x6FCE5899 in ACT2Q6_UnitIterate_GrantTombEntryState5_6FCE5820 (0x6FCE5820) passed to PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160); callback_arg_push_or_reg at 0x6FCE98AC in ACT2Q6_OnDurielKilled_6FCE97D0 (0x6FCE97D0) passed to PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160). Exclusive sub-party callback passed solely to PARTY_ForEachSubPartyPlayerUnit (0x6FCBC160); 0x6FCBC160 itself exits early on wPartyId == 0xFFFF (@0x6FCBC16C call 0x6FCBBD00 == NULL; @0x6FCBC175 cmp di, 0xFFFF; je), and 34/35 callers pre-gate on wPartyId != 0xFFFF (33x cmp ax, 0xFFFF + 0x6FD10FF0 @0x6FD11016 cmp si, 0xFFFF) while the 35th caller 0x6FD110F0 is C2S 0x5E action 9; unreachable in 1-player SP.",
-      "evidence": "D2Game.dll 0x6FCE29E0 (167B, 64 insns); imm32_installs: callback_arg_push_or_reg @0x6FCE5899 in ACT2Q6_UnitIterate_GrantTombEntryState5_6FCE5820 (0x6FCE5820) -> PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160), callback_arg_push_or_reg @0x6FCE98AC in ACT2Q6_OnDurielKilled_6FCE97D0 (0x6FCE97D0) -> PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160); callees: QUESTRECORD_SetQuestState (D2Common.#10003, 0x6FD7D0B0), DRLGWARP_TestRoomTileBit (D2Common.#10174, 0x6FD7D0F0), DRLG_GetActNoFromLevelId (D2Common.#10459, 0x6FD7D2C0), UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70) (+2 more)"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FCE2DC0",
       "name": "ACT2Q5_Callback13_UpdateStartedState_6FCE2DC0",
       "size": 86,
@@ -5083,17 +4852,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FCE4CC0",
-      "name": "ACT2Q6_RefreshPlayerActTransitionOnDurielComplete_6FCE4CC0",
-      "size": 101,
-      "subsystem": "Quests",
-      "category": "sp_unreached_quest_or_act_event",
-      "structural": false,
-      "reason": "D2Game 0x6FCE4CC0 (101B, 33 x86 insns): Sets wEventSound (+0x6E) = 0x36 and pSoundTargetUnit (+0x70) = pPlayer (S2C 0x2C PlaySound trigger), refreshes unit room via D2Common.#10158, and sets +0xC4 |= 0x400 when quest 0x0E bit 0x0D is set. Installed via .text imm32 pointer callback_arg_push_or_reg at 0x6FC39998 in AI_ThinkTyraelOrIzualGhost_6FC39880 (0x6FC39880) passed to SUNIT_FindFirstLivingPlayerOrMonsterMatching_6FCFFCC0 (0x6FCFFCC0); callback_arg_push_or_reg at 0x6FCE5B63 in D2Game_sub_6FCE5B60 (0x6FCE5B60) passed to SUNIT_FindFirstLivingPlayerOrMonsterMatching_6FCFFCC0 (0x6FCFFCC0). SP-reachable quest or Act event handler; unhit because committed SP golden scenarios do not reach this specific quest state or NPC transition.",
-      "evidence": "D2Game.dll 0x6FCE4CC0 (101B, 33 insns); imm32_installs: callback_arg_push_or_reg @0x6FC39998 in AI_ThinkTyraelOrIzualGhost_6FC39880 (0x6FC39880) -> SUNIT_FindFirstLivingPlayerOrMonsterMatching_6FCFFCC0 (0x6FCFFCC0), callback_arg_push_or_reg @0x6FCE5B63 in D2Game_sub_6FCE5B60 (0x6FCE5B60) -> SUNIT_FindFirstLivingPlayerOrMonsterMatching_6FCFFCC0 (0x6FCFFCC0); callees: DRLGWARP_TestRoomTileBit (D2Common.#10174, 0x6FD7D0F0), UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70), UNITROOM_RefreshUnit (D2Common.#10158, 0x6FDB65C0), D2Game_sub_6FC22A3C (0x6FC22A3C) (+2 more)"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FCE55B0",
       "name": "ACT2Q1_GrantRadamentKillFlagsToAct2PlayerCallback_6FCE55B0",
       "size": 125,
@@ -5135,17 +4893,6 @@
       "structural": true,
       "reason": "D2Game 0x6FCE5790 (132B, 30 x86 insns): QuestInit descriptor initializer for Act 2 Palace Guard Gate / a2q7 (questId 26): installs quest callbacks and initializes quest state. Dispatched via D2Game_QuestDescriptorInitTable[15]@0x6FD2DBF0 (dispatched by QUESTS_AllocAndInitGameQuests_6FC548A0 (0x6FC548A0)). Verified pre-Frame-1 game, client, quest, or region initialization path (0 covered runtime callers; runs during game creation before Frame 1 INT3 cover_arm).",
       "evidence": "D2Game.dll 0x6FCE5790 (132B, 30 insns); table[15]@0x6FD2DBF0 (D2Game_QuestDescriptorInitTable, stride 24, entry 0x6FD2DD58, dispatched by QUESTS_AllocAndInitGameQuests_6FC548A0 (0x6FC548A0)); callees: Fog.#10045 (0x6FD18BBC); kb: kb/d2moo-113c-reference-index.md, kb/quests/d2game-quests-client-join-113c.md"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FCE5910",
-      "name": "ACT2Q6_UnitIterate_CompleteInAct2ForKillers_6FCE5910",
-      "size": 144,
-      "subsystem": "Quests",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FCE5910 (144B, 59 x86 insns): Internal D2Game routine that calls D2Common.#10920, D2Common.#10174, D2Common.#10331, D2Common.#10826 (+2 more); accesses quest record(s) 0x0E; reads struct field(s) +0x10F4, +0xF4, +0x6D, +0x10; control flow (9 cond-branches, ret 4). Installed via .text imm32 pointer callback_arg_push_or_reg at 0x6FCE65E3 in ACT2Q6_PropagatePartyCompletionCallback_6FCE65A0 (0x6FCE65A0) passed to PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160). Exclusive sub-party callback passed solely to PARTY_ForEachSubPartyPlayerUnit (0x6FCBC160); 0x6FCBC160 itself exits early on wPartyId == 0xFFFF (@0x6FCBC16C call 0x6FCBBD00 == NULL; @0x6FCBC175 cmp di, 0xFFFF; je), and 34/35 callers pre-gate on wPartyId != 0xFFFF (33x cmp ax, 0xFFFF + 0x6FD10FF0 @0x6FD11016 cmp si, 0xFFFF) while the 35th caller 0x6FD110F0 is C2S 0x5E action 9; unreachable in 1-player SP.",
-      "evidence": "D2Game.dll 0x6FCE5910 (144B, 59 insns); imm32_installs: callback_arg_push_or_reg @0x6FCE65E3 in ACT2Q6_PropagatePartyCompletionCallback_6FCE65A0 (0x6FCE65A0) -> PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160); callees: DRLGWARP_TestRoomTileBit (D2Common.#10174, 0x6FD7D0F0), DRLG_GetActNoFromLevelId (D2Common.#10459, 0x6FD7D2C0), UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70), UNITS_GetRoom (D2Common.#10331, 0x6FD7FE10) (+2 more)"
     },
     {
       "module": "D2Game",
@@ -5201,17 +4948,6 @@
       "structural": true,
       "reason": "D2Game 0x6FCE7B40 (213B, 45 x86 insns): QuestInit descriptor initializer for Act 2 Quest 1 / a2q1 (Radament's Lair): installs quest callbacks and initializes quest state. Dispatched via D2Game_QuestDescriptorInitTable[9]@0x6FD2DBF0 (dispatched by QUESTS_AllocAndInitGameQuests_6FC548A0 (0x6FC548A0)). Verified pre-Frame-1 game, client, quest, or region initialization path (0 covered runtime callers; runs during game creation before Frame 1 INT3 cover_arm).",
       "evidence": "D2Game.dll 0x6FCE7B40 (213B, 45 insns); table[9]@0x6FD2DBF0 (D2Game_QuestDescriptorInitTable, stride 24, entry 0x6FD2DCC8, dispatched by QUESTS_AllocAndInitGameQuests_6FC548A0 (0x6FC548A0)); callees: Fog.#10045 (0x6FD18BBC); kb: kb/d2moo-113c-reference-index.md, kb/quests/d2game-quests-client-join-113c.md"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FCE7D00",
-      "name": "ACT2Q2_CleanupHoradricStaffItemsOnEnterAct1_6FCE7D00",
-      "size": 192,
-      "subsystem": "Quests",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FCE7D00 (192B, 72 x86 insns): Sub-party callback for Act 2 Quest 2 (Horadric Staff orifice): for players in Act 2 (DRLG_GetActNoFromLevelId == 1), deletes 'hst ', 'vip ', and 'msf ' items and sets quest 0x0A bits 0 and 0x0D. Installed via .text imm32 pointer callback_arg_push_or_reg at 0x6FCE9D64 in ACT2Q2_OnHoradricStaffOrificeActivate_6FCE9CB0 (0x6FCE9CB0) passed to PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160). Exclusive sub-party callback passed solely to PARTY_ForEachSubPartyPlayerUnit (0x6FCBC160); 0x6FCBC160 itself exits early on wPartyId == 0xFFFF (@0x6FCBC16C call 0x6FCBBD00 == NULL; @0x6FCBC175 cmp di, 0xFFFF; je), and 34/35 callers pre-gate on wPartyId != 0xFFFF (33x cmp ax, 0xFFFF + 0x6FD10FF0 @0x6FD11016 cmp si, 0xFFFF) while the 35th caller 0x6FD110F0 is C2S 0x5E action 9; unreachable in 1-player SP.",
-      "evidence": "D2Game.dll 0x6FCE7D00 (192B, 72 insns); imm32_installs: callback_arg_push_or_reg @0x6FCE9D64 in ACT2Q2_OnHoradricStaffOrificeActivate_6FCE9CB0 (0x6FCE9CB0) -> PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160); callees: QUESTRECORD_SetQuestState (D2Common.#10003, 0x6FD7D0B0), DRLGWARP_TestRoomTileBit (D2Common.#10174, 0x6FD7D0F0), DRLG_GetActNoFromLevelId (D2Common.#10459, 0x6FD7D2C0), UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70) (+5 more)"
     },
     {
       "module": "D2Game",
@@ -5589,17 +5325,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FCF5080",
-      "name": "ITEMS_DuplicateAndSocketAllSubItems_6FCF5080",
-      "size": 274,
-      "subsystem": "Items/Cube/Trade",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FCF5080 (274B, 111 x86 insns): Internal D2Game routine that calls D2Common.#10757, D2Common.#10460, D2Common.#11147, 0x6FC307E0 (+7 more); reads struct field(s) +0x60, +0x2C, +0xC, +0x10; control flow (15 cond-branches, ret 0x10). Called directly in D2Game.dll .text by PLRTRADE_MirrorItemToPartnerTradeGrid_6FC91B00 (0x6FC91B00 @0x6FC91CE8), D2GAME_Sub_6FC91E10 (0x6FC91E10 @0x6FC92098). Gated on >=2 simultaneous ptClient peers (party wPartyId != 0xFFFF, 2-player trade dwInteractType == 0 / INVENTORY_PAGE_TRADE == 1, PvP ear, or cross-player relation check pSender != pTarget), absent in 1-player SP d2host-113c.exe.",
-      "evidence": "D2Game.dll 0x6FCF5080 (274B, 111 insns); callers: PLRTRADE_MirrorItemToPartnerTradeGrid_6FC91B00 (0x6FC91B00 @0x6FC91CE8), D2GAME_Sub_6FC91E10 (0x6FC91E10 @0x6FC92098); callees: INVENTORY_GetFirstItem (D2Common.#10460, 0x6FD6E190), INVENTORY_UnitIsItem (D2Common.#11147, 0x6FD6E400), INVENTORY_GetNextItem (D2Common.#10464, 0x6FD6E8F0), ITEMS_GetSubTypeFromItem (D2Common.#10757, 0x6FD746F0) (+7 more)"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FCF57F0",
       "name": "ITEMS_EquipStoredItemToBodyLoc_6FCF57F0",
       "size": 527,
@@ -5696,17 +5421,6 @@
       "structural": true,
       "reason": "D2Game 0x6FD03120 (361B, 138 x86 insns): Act 3 Quest 6 / a3q6 (The Guardian / Mephisto, questId 20) pfCallback[0x0D] (PlayerStartedGame, +0xD4) callback (registered by 0x6FD0A080). Installed via .text imm32 pointer quest_pfCallback_13_0xD4 at 0x6FD0A0D9 in ACT3Q6_InitQuestData_6FD0A080 (0x6FD0A080). Dispatched exclusively via pQuest->pfCallback[0x0D] (+0xD4, PlayerStartedGame) in QUESTS_OnClientJoinGame (0x6FC55090 @0x6FC5519F) while pQuestControl->bInit (+0x08) == 0; 0x6FC55090 sets bInit = 1 at @0x6FC550DA during pre-Frame-1 C2S 0x6B client enter before Frame 1 INT3 cover_arm (kb/quests/d2game-quests-client-join-113c.md), so this callback never fires post-Frame-1.",
       "evidence": "D2Game.dll 0x6FD03120 (361B, 138 insns); imm32_installs: quest_pfCallback_13_0xD4 @0x6FD0A0D9 in ACT3Q6_InitQuestData_6FD0A080 (0x6FD0A080); callees: QUESTRECORD_SetQuestState (D2Common.#10003, 0x6FD7D0B0), DRLGWARP_TestRoomTileBit (D2Common.#10174, 0x6FD7D0F0), UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70), D2Game_sub_6FC22A3C (0x6FC22A3C) (+2 more); kb: kb/d2moo-113c-reference-index.md, kb/quests/d2game-quests-client-join-113c.md"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FD037D0",
-      "name": "ACT3Q5_CompleteCouncilPartyCallback",
-      "size": 123,
-      "subsystem": "Quests",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FD037D0 (123B, 51 x86 insns): Internal D2Game routine that calls D2Common.#10920, D2Common.#10174, D2Common.#10331, D2Common.#10826 (+2 more); accesses quest record(s) 0x12, 0x15; reads struct field(s) +0x6D, +0x10; control flow (6 cond-branches, ret 4). Installed via .text imm32 pointer callback_arg_push_or_reg at 0x6FD069C3 in ACT3Q5_PropagateCouncilCompletionToPartyCallback_6FD06980 (0x6FD06980) passed to PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160). Gated on >=2 simultaneous ptClient peers (party wPartyId != 0xFFFF, 2-player trade dwInteractType == 0 / INVENTORY_PAGE_TRADE == 1, PvP ear, or cross-player relation check pSender != pTarget), absent in 1-player SP d2host-113c.exe.",
-      "evidence": "D2Game.dll 0x6FD037D0 (123B, 51 insns); imm32_installs: callback_arg_push_or_reg @0x6FD069C3 in ACT3Q5_PropagateCouncilCompletionToPartyCallback_6FD06980 (0x6FD06980) -> PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160); callees: QUESTRECORD_SetQuestState (D2Common.#10003, 0x6FD7D0B0), DRLGWARP_TestRoomTileBit (D2Common.#10174, 0x6FD7D0F0), DRLG_GetActNoFromLevelId (D2Common.#10459, 0x6FD7D2C0), UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70) (+2 more)"
     },
     {
       "module": "D2Game",
@@ -5842,17 +5556,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FD05B60",
-      "name": "ACT3Q7_UnitIterate_CompleteInAct3ForParty_6FD05B60",
-      "size": 121,
-      "subsystem": "Quests",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FD05B60 (121B, 50 x86 insns): Internal D2Game routine that calls D2Common.#10920, D2Common.#10174, D2Common.#10331, D2Common.#10826 (+2 more); accesses quest record(s) 0x16; writes struct field(s) +0x1C; control flow (7 cond-branches, ret 4). Installed via .text imm32 pointer callback_arg_push_or_reg at 0x6FD06893 in ACT3Q7_PropagateMephistoCompletionToPartyCallback_6FD06850 (0x6FD06850) passed to PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160). Gated on >=2 simultaneous ptClient peers (party wPartyId != 0xFFFF, 2-player trade dwInteractType == 0 / INVENTORY_PAGE_TRADE == 1, PvP ear, or cross-player relation check pSender != pTarget), absent in 1-player SP d2host-113c.exe.",
-      "evidence": "D2Game.dll 0x6FD05B60 (121B, 50 insns); imm32_installs: callback_arg_push_or_reg @0x6FD06893 in ACT3Q7_PropagateMephistoCompletionToPartyCallback_6FD06850 (0x6FD06850) -> PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160); callees: DRLGWARP_TestRoomTileBit (D2Common.#10174, 0x6FD7D0F0), DRLG_GetActNoFromLevelId (D2Common.#10459, 0x6FD7D2C0), UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70), UNITS_GetRoom (D2Common.#10331, 0x6FD7FE10) (+2 more)"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FD06000",
       "name": "ACT3Q2_InitPlayerGidbinnQuestState_6FD06000",
       "size": 299,
@@ -5974,17 +5677,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FD08310",
-      "name": "ACT3Q5_InitCouncilBossPreset_6FD08310",
-      "size": 394,
-      "subsystem": "Quests",
-      "category": "sp_unreached_quest_or_act_event",
-      "structural": false,
-      "reason": "D2Game 0x6FD08310 (394B, 131 x86 insns): ObjectsInitFn[52] (0x6FD2E050) for Act 3 preset spawn: looks up nQuestNo 0x14 (a3q6 The Guardian / Mephisto) and checks global quest flag (0x16, 0x0D). Dispatched via D2Game_ObjectsInitFn[52]@0x6FD2E050 (dispatched by OBJECTS_InitObjectUnit (0x6FC4F300)). SP-reachable quest or Act event handler; unhit because committed SP golden scenarios do not reach this specific quest state or NPC transition.",
-      "evidence": "D2Game.dll 0x6FD08310 (394B, 131 insns); table[52]@0x6FD2E050 (D2Game_ObjectsInitFn, stride 4, entry 0x6FD2E120, dispatched by OBJECTS_InitObjectUnit (0x6FC4F300)); callees: DRLGPRESET_MovePointerAndClear (D2Common.#10171, 0x6FD59DD0), DRLGWARP_TestRoomTileBit (D2Common.#10174, 0x6FD7D0F0), AIGENERAL_GetQuestDataPtr38 (0x6FC40DE0), MONSTER_Create (0x6FD0EF10) (+4 more); kb: kb/objects/d2-npc-placeholder-objects-113c.md, kb/objects/d2game-shrine-init-113c.md"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FD087E0",
       "name": "ACT3Q3_CleanupKhalimItemsOnEnterAct2OrComplete_6FD087E0",
       "size": 443,
@@ -6073,39 +5765,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FD105B0",
-      "name": "PARTY_BroadcastPacket8CRelationFlags_6FD105B0",
-      "size": 132,
-      "subsystem": "Party/Player/Client",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FD105B0 (132B, 52 x86 insns): Broadcasts 11-byte packet `0x8C` (`wRelationFlags` between `pPlayerUnit1` and `pPlayerUnit2`) to all living players. Called directly in D2Game.dll .text by PARTY_SetOrClearPlayerHostility_6FD11130 (0x6FD11130 @0x6FD111F1). Party/hostility/squelch/loot relation handler reached via C2S 0x5D/0x5E -> PARTY_DispatchRelationAction (0x6FD10A70); authentic 1-player SP D2Client.dll never emits C2S 0x5D/0x5E (no 2nd player exists), and underlying relation mutators/queries enforce cmp edi, esi; je (note: 0x6FD10A70 itself lacks a top-level pTarget != pPlayer check).",
-      "evidence": "D2Game.dll 0x6FD105B0 (132B, 52 insns); callers: PARTY_SetOrClearPlayerHostility_6FD11130 (0x6FD11130 @0x6FD111F1); callees: UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70), D2GAME_SUNIT_IterateAllLivingPlayers (0x6FCFFC10)"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FD10900",
-      "name": "PARTY_CancelPartyInvitation_6FD10900",
-      "size": 218,
-      "subsystem": "Party/Player/Client",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FD10900 (218B, 83 x86 insns): Dispatch handler at D2Game_PartyRelationAction[7] (0x6FD1A3B0; Party/hostility/loot/mute relation action dispatch table (C2S 0x5D/0x5E actions 0..9)). Dispatched via D2Game_PartyRelationAction[7]@0x6FD1A3B0 (dispatched by PARTY_DispatchRelationAction_6FD10A70 (0x6FD10A70)). Party/hostility/squelch/loot relation handler reached via C2S 0x5D/0x5E -> PARTY_DispatchRelationAction (0x6FD10A70); authentic 1-player SP D2Client.dll never emits C2S 0x5D/0x5E (no 2nd player exists), and underlying relation mutators/queries enforce cmp edi, esi; je (note: 0x6FD10A70 itself lacks a top-level pTarget != pPlayer check).",
-      "evidence": "D2Game.dll 0x6FD10900 (218B, 83 insns); table[7]@0x6FD1A3B0 (D2Game_PartyRelationAction, stride 4, entry 0x6FD1A3CC, dispatched by PARTY_DispatchRelationAction_6FD10A70 (0x6FD10A70)); callees: UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70), D2GAME_PARTY_GetPartyIdForUnit (0x6FCBBEB0), D2GAME_PARTY_Send0x8BPartyRelationStatus (0x6FD10130), PARTY_GetPlayerRelationState (0x6FD101D0) (+3 more); kb: kb/network/d2gs-0x5d-relationship-113c.md, kb/network/d2gs-0x5e-party-state-machine-113c.md"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FD10CD0",
-      "name": "PARTY_DeclareHostility_6FD10CD0",
-      "size": 117,
-      "subsystem": "Party/Player/Client",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FD10CD0 (117B, 51 x86 insns): Internal D2Game routine that calls D2Common.#10587, 0x6FD141C0, D2Common.#10920, 0x6FD10720; reads struct field(s) +0x9C; control flow (5 cond-branches, ret 4). Installed via .text imm32 pointer callback_arg_push_or_reg at 0x6FD110D7 in PARTY_DeclareHostilityBetweenPlayers_6FD10FF0 (0x6FD10FF0) passed to PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160). Gated on >=2 simultaneous ptClient peers (party wPartyId != 0xFFFF, 2-player trade dwInteractType == 0 / INVENTORY_PAGE_TRADE == 1, PvP ear, or cross-player relation check pSender != pTarget), absent in 1-player SP d2host-113c.exe.",
-      "evidence": "D2Game.dll 0x6FD10CD0 (117B, 51 insns); imm32_installs: callback_arg_push_or_reg @0x6FD110D7 in PARTY_DeclareHostilityBetweenPlayers_6FD10FF0 (0x6FD10FF0) -> PARTY_ForEachSubPartyPlayerUnit_6FCBC160 (0x6FCBC160); callees: UNITS_GetPlayerData (D2Common.#10920, 0x6FD7EB70), STATLIST_GetUnitBaseStat (D2Common.#10587, 0x6FD88C20), NET_SendPacket5A_PartyRelationEvent_6FD10720 (0x6FD10720), PARTY_EnableHostilityFlag08_6FD141C0 (0x6FD141C0)"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FD112C0",
       "name": "SKILLS_RollRandomUnblockedTargetPos_6FD112C0",
       "size": 337,
@@ -6147,17 +5806,6 @@
       "structural": false,
       "reason": "D2Game 0x6FD11FA0 (67B, 25 x86 insns): Internal D2Game routine that calls 0x6FC95070, D2Common.#11005, 0x6FC95E10; reads struct field(s) +0x2C; uses immediate(s) 0x0, 0x1; control flow (0 cond-branches, ret 0xc). Called directly in D2Game.dll .text by MONAI_GloamPackLightningDanceThink_6FCA0F20 (0x6FCA0F20 @0x6FCA1752). SP-reachable monster AI or UMod handler; unhit because committed SP golden scenarios do not spawn or exercise this specific monster AI/modifier branch.",
       "evidence": "D2Game.dll 0x6FD11FA0 (67B, 25 insns); callers: MONAI_GloamPackLightningDanceThink_6FCA0F20 (0x6FCA0F20 @0x6FCA1752); callees: PATH_SetStepNum (D2Common.#11005, 0x6FD846A0), MONSTER_InitModeChangeStrc (0x6FC95070), MONSTER_StartMode (0x6FC95E10)"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FD141C0",
-      "name": "PARTY_EnableHostilityFlag08_6FD141C0",
-      "size": 67,
-      "subsystem": "Party/Player/Client",
-      "category": "multiplayer_party_hostility_trade_chat",
-      "structural": true,
-      "reason": "D2Game 0x6FD141C0 (67B, 25 x86 insns): Internal D2Game routine that calls 0x6FD102F0, 0x6FD10640; uses immediate(s) 0x0, 0x24, 0x1, 0x8; control flow (2 cond-branches, ret). Called directly in D2Game.dll .text by PARTY_DeclareHostility_6FD10CD0 (0x6FD10CD0 @0x6FD10CF3). Gated on >=2 simultaneous ptClient peers (party wPartyId != 0xFFFF, 2-player trade dwInteractType == 0 / INVENTORY_PAGE_TRADE == 1, PvP ear, or cross-player relation check pSender != pTarget), absent in 1-player SP d2host-113c.exe.",
-      "evidence": "D2Game.dll 0x6FD141C0 (67B, 25 insns); callers: PARTY_DeclareHostility_6FD10CD0 (0x6FD10CD0 @0x6FD10CF3); callees: D2GAME_PARTY_EnsurePlayerRelationNode (0x6FD102F0), PARTY_SetOrClearRelationFlagAndBroadcast8C_6FD10640 (0x6FD10640), D2Game_sub_6FC22A3C (0x6FC22A3C), Fog.#10265 (0x6FD18BC4) (+1 more)"
     },
     {
       "module": "D2Common",
@@ -6271,17 +5919,6 @@
     },
     {
       "module": "D2Common",
-      "va": "0x6FD6E420",
-      "name": "INVENTORY_GetItemSaveGridPageLimits",
-      "size": 136,
-      "subsystem": "D2Common",
-      "category": "sp_unreached_d2common_items_or_inventory",
-      "structural": false,
-      "reason": "D2Common 0x6FD6E420 (136B, 38 x86 insns): Copies 6 armor visual component weight-class bytes (rArm, lArm, Torso, Legs, rSPad, lSPad from ItemsTxt +0x116..+0x11B) for an equipped armor unit into a 6-byte output buffer. Called directly in D2Common.dll .text by INVENTORY_UpdateEquippedGfxAndColor (0x6FD71420 @0x6FD714D4). SP-reachable D2Common item, item-mod, or inventory routine; unhit because committed SP golden scenarios do not exercise this specific item or inventory branch.",
-      "evidence": "D2Common.dll 0x6FD6E420 (136B, 38 insns); callers: INVENTORY_UpdateEquippedGfxAndColor (0x6FD71420 @0x6FD714D4); callees: D2Common_sub_6FD51B0D (0x6FD51B0D), Fog.#10265 (0x6FDD90D4), Fog.#10024 (0x6FDD90D8)"
-    },
-    {
-      "module": "D2Common",
       "va": "0x6FD6FE10",
       "name": "INVENTORY_FindBackpackItemByType",
       "size": 222,
@@ -6312,17 +5949,6 @@
       "structural": false,
       "reason": "D2Common 0x6FD710B0 (277B, 115 x86 insns): Exported D2Common.#10836 routine that calls 0x6FD7FB60, 0x6FDD1FB0, 0x6FD6E1B0, 0x6FD76930 (+2 more); reads struct field(s) +0x8, +0x14, +0x5C, +0xBD4; references data global(s) 0x6FDE9E1C; control flow (22 cond-branches, ret 0xc). Called cross-DLL via D2Game IAT from D2Game:D2Game_sub_6FC2A8B0 (0x6FC2A8B0 @0x6FC2A8B0), D2Game:ITEMS_FindAutoStackCompatItemInInventory_6FCDC6B0 (0x6FCDC6B0 @0x6FCDC73C) (+1 more D2Game IAT callers). SP-reachable D2Common item, item-mod, or inventory routine; unhit because committed SP golden scenarios do not exercise this specific item or inventory branch.",
       "evidence": "D2Common.dll 0x6FD710B0 (277B, 115 insns); export ordinal #10836; iat_callers: D2Game:D2Game_sub_6FC2A8B0 (0x6FC2A8B0 @0x6FC2A8B0), D2Game:ITEMS_FindAutoStackCompatItemInInventory_6FCDC6B0 (0x6FCDC6B0 @0x6FCDC73C), D2Game:ITEMS_AutoStackGroundItemIntoBeltOrInventory_6FCF3CB0 (0x6FCF3CB0 @0x6FCF3D0F); callees: INVENTORY_GetOrInitGrid (0x6FD6E1B0), ITEMS_GetTotalMaxStack (0x6FD760F0), ITEMS_AreStackableWeaponsCompatible (0x6FD76930), UNITS_GetInventoryRecordId (0x6FD7FB60) (+2 more)"
-    },
-    {
-      "module": "D2Common",
-      "va": "0x6FD71F90",
-      "name": "ITEMS_PackColorIndex",
-      "size": 30,
-      "subsystem": "D2Common",
-      "category": "sp_unreached_d2common_items_or_inventory",
-      "structural": false,
-      "reason": "D2Common 0x6FD71F90 (30B, 14 x86 insns): Internal D2Common routine that uses immediate(s) 0x9, 0x15, 0x5, 0x1F; control flow (4 cond-branches, ret). Called directly in D2Common.dll .text by ITEMS_GetItemColorColormap (0x6FD751C0 @0x6FD754F0). SP-reachable D2Common item, item-mod, or inventory routine; unhit because committed SP golden scenarios do not exercise this specific item or inventory branch.",
-      "evidence": "D2Common.dll 0x6FD71F90 (30B, 14 insns); callers: ITEMS_GetItemColorColormap (0x6FD751C0 @0x6FD754F0)"
     },
     {
       "module": "D2Common",
@@ -6719,17 +6345,6 @@
       "structural": false,
       "reason": "D2Common 0x6FD92EB0 (591B, 195 x86 insns): Places an outdoor preset at the furthest valid grid cell (maximizing octagonal distance from the reference rect center) and marks its cells via DRLGOUTDOORS_SpawnPresetInGrid (0x6FD92A70). Called directly in D2Common.dll .text by DRLGOUTWILD_SpawnSpecialOutdoorEdgesAndWaypoint (0x6FDCEE50 @0x6FDCEF1A). SP-reachable D2Common DRLG, collision, or pathfinding routine; unhit because committed SP golden scenarios do not traverse this specific map-generation or pathfinding branch.",
       "evidence": "D2Common.dll 0x6FD92EB0 (591B, 195 insns); callers: DRLGOUTWILD_SpawnSpecialOutdoorEdgesAndWaypoint (0x6FDCEE50 @0x6FDCEF1A); callees: DRLGOUTDOORS_SpawnOutdoorRoomEx (0x6FD92370), DRLGOUTDOORS_SpawnPresetInGrid (0x6FD92A70)"
-    },
-    {
-      "module": "D2Common",
-      "va": "0x6FD93710",
-      "name": "COMPOSIT_GetItemPageLimitByBodyLoc",
-      "size": 128,
-      "subsystem": "D2Common",
-      "category": "sp_unreached_d2common_items_or_inventory",
-      "structural": false,
-      "reason": "D2Common 0x6FD93710 (128B, 36 x86 insns): Exported D2Common.#10673 armor-component layer accessor: maps bodyLoc 1..9 via jump table to byte offset +0x00..+0x05 of the passed component array. Called directly in D2Common.dll .text by INVENTORY_UpdateEquippedGfxAndColor (0x6FD71420 @0x6FD71514). SP-reachable D2Common item, item-mod, or inventory routine; unhit because committed SP golden scenarios do not exercise this specific item or inventory branch.",
-      "evidence": "D2Common.dll 0x6FD93710 (128B, 36 insns); export ordinal #10673; callers: INVENTORY_UpdateEquippedGfxAndColor (0x6FD71420 @0x6FD71514); callees: D2Common_sub_6FD51B0D (0x6FD51B0D), Fog.#10265 (0x6FDD90D4), Fog.#10024 (0x6FDD90D8)"
     },
     {
       "module": "D2Common",

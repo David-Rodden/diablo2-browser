@@ -52,13 +52,13 @@ SUBSYSTEM_ORDER = (
     'Party/Player/Client',
 )
 
-# Tier 3 real-DLL scenario-executed coverage floor (#2108, raised from K1-K6 baseline 3,516 / 73.10%).
-# ceil(4810 * 0.85) = 4089 (85.01%; 4088 / 4810 = 84.99%), strictly enforcing >= 4,088 and >= 85.00%.
+# Tier 3 real-DLL scenario-executed coverage floor (ratcheted from 4,089 / 85.00% after adding 14 MP Golden recordings).
+# ceil(4810 * 0.865) = 4161 (86.51%; 4160 / 4810 = 86.49%), strictly enforcing >= 4,161 and >= 86.50%.
 K1_K6_BASELINE_EXECUTED = 3516
 K1_K6_BASELINE_PCT = 73.1
-TIER3_COVERAGE_FLOOR_EXECUTED = 4089
+TIER3_COVERAGE_FLOOR_EXECUTED = 4161
 TIER3_COVERAGE_FLOOR_TOTAL = 4810
-TIER3_COVERAGE_FLOOR_PCT = 85.0
+TIER3_COVERAGE_FLOOR_PCT = 86.5
 
 # Canonical 1.13c D2Common.dll export ordinal -> preferred-base VA mapping for
 # `GetProcAddress(hCom*, MAKEINTRESOURCEA(ord))` calls in `tools/oracle/vectors/*.c`.

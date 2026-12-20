@@ -1089,6 +1089,14 @@ interface InternalClientEntry113c {
   deferJoinTick: boolean
   /** Set by `markClientLogonComplete`: Queue 0 packets are from then on dispatched per tick. */
   logonComplete: boolean
+  /**
+   * Per-`D2PacketDataStrc` node byte count already emitted to `uncompressedOutbox` / `packetSink`
+   * while the node remains queued on `pClient+0x1B8` under `D2Game:0x6FC4D63A`'s 3-block/frame
+   * flush cap (`bGameType === 1 || bGameType === 2`).
+   */
+  readonly reportedQueueBytesByNode: Map<number, number>
+  /** Last kernel `D2ClientStrc.dwClientState` captured before `finalizeRemovedClientEntry` clears `pClient`. */
+  lastClientState: number
   closed: boolean
   /** Realm: `FindPlayerToken` accepted this client's `C2S 0x68` (`pClient + 0x1D` / `+0x60` set). */
   realmTokenAccepted: boolean
@@ -4109,7 +4117,12 @@ export class D2gsKernelBridge113c {
     const pAct = m.alloc(D2ActStrc_SIZE) >>> 0
     const pActMisc = m.alloc(0x4c0) >>> 0
     const pEnv = m.alloc(0x40) >>> 0
+    const pDrlg = m.alloc(0x100) >>> 0
+    const pWarpNode = m.alloc(0x48) >>> 0
+    m.setU32(pWarpNode, cfg.areaId >>> 0)
+    m.setU32((pDrlg + 0x90) >>> 0, pWarpNode)
     const pLevel = m.alloc(0x240) >>> 0
+    m.setU32((pLevel + 0x1b4) >>> 0, pDrlg)
     m.setU32((pLevel + 0x1d0) >>> 0, cfg.areaId >>> 0)
 
     const pRoomEx = m.alloc(D2RoomExStrc_SIZE) >>> 0
@@ -4567,6 +4580,10 @@ export class D2gsKernelBridge113c {
       this.sliceWorld.pathUnitByPtr.delete(pPlayer)
     }
     this.sliceClientById.delete(entry.clientId)
+    if (entry.pClient !== 0) {
+      entry.lastClientState =
+        this.m.u32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) >>> 0
+    }
     entry.pClient = 0
     entry.pPlayer = 0
     entry.playerUnitId = 0
@@ -6060,6 +6077,8 @@ export class D2gsKernelBridge113c {
         questLeaveRefreshed: false,
         deferJoinTick: false,
         logonComplete: false,
+        reportedQueueBytesByNode: new Map(),
+        lastClientState: 0,
         closed: false,
       }
       this.clients.set(clientId, entry)
@@ -6120,6 +6139,8 @@ export class D2gsKernelBridge113c {
       questLeaveRefreshed: false,
       deferJoinTick: cfg.deferJoinTick === true,
       logonComplete: cfg.logonComplete === true,
+      reportedQueueBytesByNode: new Map(),
+      lastClientState: 0,
       closed: false,
     }
     this.clients.set(clientId, entry)
@@ -6137,7 +6158,7 @@ export class D2gsKernelBridge113c {
       getClientState: () =>
         entry.pClient !== 0
           ? this.m.u32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) >>> 0
-          : 0,
+          : entry.lastClientState,
       close: () => {
         if (entry.closed) return
         if (
@@ -6913,90 +6934,64 @@ export class D2gsKernelBridge113c {
       }
 
       case 0x69: {
-        // `0x69 LeaveGame` (1B, `0x6FCEB08A` -> `0x6FC4DC70` -> `0x6FCAA4A0` `0x06 GameLogoutSuccess` + `0x6FC4BED0` `0x5C` + `#10000`)
-        if (this.realmHost !== undefined && entry.realmTokenAccepted) {
-          // Exact `D2Game:0x6FC4DC70` closed-realm voluntary leave order:
-          // 1. Queue `0x05` + `0x06` into client buffer (`0x6FCAA3E0`).
-          // 2. Send Queue-0 `0xB0` immediately (`D2Net.#10002`), then flush client buffer (`05 06`).
-          // 3. Call `CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c(..., bSendSave = 1)` ->
-          //    saves leaving & other players (`+0x0C`/`+0x38` + `+0x28`), fires before-free hook,
-          //    broadcasts `0x5C`, frees player (`0x0A`), fires `LeaveGame (+0x04)`, unlinks & frees `pClient`.
-          // 4. Bridge teardown (`finalizeRemovedClientEntry`, never double-unlinking).
-          // 5. Broadcast 40B `S2C 0x5A` (`type = 3`, `color = 4`, `charName`, `accountName`) to remaining clients.
-          // 6. Disconnect client (`D2Net.#10000`) and flush remaining clients.
-          const leaveCharName =
-            readFixedAscii16(this.m, (entry.pClient + 0x0d) >>> 0) || entry.charName
-          const leaveAcctName =
-            readFixedAscii16(this.m, (entry.pClient + 0x1d) >>> 0) || entry.realmAccountName
-          this.queueBytesToClientBuffer(this.m, entry.pClient, new Uint8Array([0x05]))
-          this.queueBytesToClientBuffer(this.m, entry.pClient, new Uint8Array([0x06]))
-          this.m.setU8(this.pSendScratch, 0xb0)
-          this.packetSink.dispatchIat(D2GAME_NET_IAT_VA_113C.sendPacket_10002, this.m, [
-            0,
-            clientId,
-            this.pSendScratch,
-            1,
-          ])
-          this.drainSinkToConsumers()
-          this.flushClientQueueToSink(entry)
-          this.drainSinkToConsumers()
+        // `0x69 LeaveGame` (1B, `0x6FCEB08A` -> `0x6FC69930(cid, 4)` -> `0x6FC4DC70(cid, 1)`).
+        // See `kb/network/d2game-nonrealm-leavegame-0x69-6fc4dc70-113c.md`.
+        if (!this.isClientLinkedInGame(entry.pClient)) break
+        const leaveState = this.m.u32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) >>> 0
+        if (leaveState !== 4) break
 
-          this.m.setU32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0, 5)
-          CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c(this.m, clientId, this.pGame, 1)
-          this.finalizeRemovedClientEntry(entry)
+        const isRealmLeave = this.realmHost !== undefined && entry.realmTokenAccepted
+        const leaveCharName =
+          readFixedAscii16(this.m, (entry.pClient + 0x0d) >>> 0) || entry.charName
+        const leaveAcctName =
+          readFixedAscii16(this.m, (entry.pClient + 0x1d) >>> 0) ||
+          (isRealmLeave ? entry.realmAccountName : '')
 
-          writePacket0x5A(this.m, this.pSmallScratch, 0x03, 0x04, leaveCharName, leaveAcctName)
-          D2GAME_PLRMODES_BroadcastPlayerJoinNotification113c(this.m, this.pSmallScratch, this.pGame)
-
-          this.packetSink.dispatchIat(D2GAME_NET_IAT_VA_113C.disconnectClient_10000, this.m, [
-            clientId,
-          ])
-          if (entry.stream !== null) {
-            entry.stream.close({ kind: 'local' })
-          }
-          this.flushAllClientQueuesToSink()
-          this.drainSinkToConsumers()
-          break
-        }
-        if (this.hasLivePlayerUnit(entry)) {
-          this.notifyBeforeClientFree(entry.clientId)
-        }
-        this.flushClientQueueToSink(entry)
-        this.m.setU8(this.pSendScratch, 0x06)
+        // Exact `D2Game:0x6FC4DC70` voluntary leave order (shared across closed-realm `nGameType=0`
+        // and Open TCP/IP / SP `nGameType ∈ {1, 2, 3}`):
+        // 1. Queue `0x05` (`UnloadDone`) + `0x06` (`GameLogoutSuccess`) into client buffer (`0x6FCAA3E0`).
+        // 2. Send Queue-0 `0xB0` immediately (`D2Net.#10002`), then flush client buffer (`05 06`).
+        // 3. Call `CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c(..., bSendSave = 1)` ->
+        //    saves leaving & other players (`0x6FC4C910`), fires before-free hook, unlinks `pClient`,
+        //    broadcasts `0x5C`, runs party/pet/vendor/quest/trade teardown (`0x6FCBC840`/`0x6FCB7640`/
+        //    `0x6FCB0560`/`0x6FC54760`/`0x6FC93AA0`), frees player (`0x0A`), fires `LeaveGame (+0x04)`.
+        // 4. Bridge teardown (`finalizeRemovedClientEntry`, never double-unlinking).
+        // 5. Broadcast 40B `S2C 0x5A` (`type = 3`, `color = 4`, `charName`, `accountName`) to remaining clients.
+        // 6. Disconnect client (`D2Net.#10000`) and flush remaining clients.
+        this.queueBytesToClientBuffer(this.m, entry.pClient, new Uint8Array([0x05]))
+        this.queueBytesToClientBuffer(this.m, entry.pClient, new Uint8Array([0x06]))
+        this.m.setU8(this.pSendScratch, 0xb0)
         this.packetSink.dispatchIat(D2GAME_NET_IAT_VA_113C.sendPacket_10002, this.m, [
-          1,
+          0,
           clientId,
           this.pSendScratch,
           1,
         ])
         this.drainSinkToConsumers()
+        this.flushClientQueueToSink(entry)
+        this.drainSinkToConsumers()
 
         this.m.setU32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0, 5)
-        if (this.hasLivePlayerUnit(entry)) {
-          CLIENT_BroadcastPlayerLeftPacket5C_6FC4BED0_113c(this.m, entry.pClient, this.pGame)
-          const pRoom = UNITS_GetRoom113c(this.m, entry.pPlayer) >>> 0
-          if (this.sliceWorld.hasFullDrlg) {
-            CLIENTS_SetPlayerCurrentRoom113c(this.m, entry.pClient, 0)
-            // Drop any room-hide packets queued onto the disconnecting client after `0x06`
-            this.m.setU32((entry.pClient + 0x1b8) >>> 0, 0)
-            this.m.setU32((entry.pClient + 0x1bc) >>> 0, 0)
-            if (pRoom !== 0) {
-              UNITROOM_RemoveUnitFromRoom113c(this.m, entry.pPlayer)
-            }
-          } else if (pRoom !== 0) {
-            UNITROOM_RemoveUnitFromRoom113c(this.m, entry.pPlayer)
-            DUNGEON_RemoveClientFromRoom113c(this.m, pRoom, entry.pClient)
-          }
-          this.removeUnitFromGameHash(entry.pPlayer, UNIT_PLAYER, entry.playerUnitId)
-        }
-        // Unlink disconnected client from `pGame->pClientList (+0x88)`, count & hashes so
-        // `0x6FC4D9B0` does not treat `dwClientState == 5` as an active client on future frames.
-        this.unlinkClientFromGame(entry)
+        CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c(this.m, clientId, this.pGame, 1)
+        this.finalizeRemovedClientEntry(entry)
+
+        writePacket0x5A(this.m, this.pSmallScratch, 0x03, 0x04, leaveCharName, leaveAcctName)
+        D2GAME_PLRMODES_BroadcastPlayerJoinNotification113c(this.m, this.pSmallScratch, this.pGame)
+
         this.packetSink.dispatchIat(D2GAME_NET_IAT_VA_113C.disconnectClient_10000, this.m, [
           clientId,
         ])
-        this.flushAllClientQueuesToSink()
-        this.drainSinkToConsumers()
+        if (entry.stream !== null) {
+          entry.stream.close({ kind: 'local' })
+        }
+        // Real `D2Game:0x6FC4DC70` flushes ONLY the leaving client (`0x6FC4DD3B -> 0x6FC4D500`)
+        // before `0x6FC6B7F0`; remaining clients' queued `0x5C` / teardown / `0x5A` packets stay
+        // buffered until `D2Game.#10024` at the end of the tick (`stepFrame()`). Flush immediately
+        // only when `case 0x69` is pumped outside `stepFrame()` (e.g. closed-realm direct pumps).
+        if (this.stepTargetFrame === null) {
+          this.flushAllClientQueuesToSink()
+          this.drainSinkToConsumers()
+        }
         break
       }
 
@@ -7228,6 +7223,7 @@ export class D2gsKernelBridge113c {
       // `case 0x6b:` rejects cleanly with Queue-0 `S2C 0xB4 [0x09]` (matching `D2Game:0x6FC4E3C0`).
       m.setU32((entry.pClient + 0x1b8) >>> 0, 0)
       m.setU32((entry.pClient + 0x1bc) >>> 0, 0)
+      entry.reportedQueueBytesByNode.clear()
       const curPlrRoom = UNITS_GetRoom113c(m, pPlayer) >>> 0
       if (curPlrRoom !== 0) {
         UNITROOM_RemoveUnitFromRoom113c(m, pPlayer)
@@ -9622,7 +9618,12 @@ export class D2gsKernelBridge113c {
     }
     m.set(pAct, D2ActStrc.dwTownId, destAreaId >>> 0)
 
+    const pDrlg = m.alloc(0x100) >>> 0
+    const pWarpNode = m.alloc(0x48) >>> 0
+    m.setU32(pWarpNode, destAreaId >>> 0)
+    m.setU32((pDrlg + 0x90) >>> 0, pWarpNode)
     const pLevel = m.alloc(0x240) >>> 0
+    m.setU32((pLevel + 0x1b4) >>> 0, pDrlg)
     m.setU32((pLevel + 0x1d0) >>> 0, destAreaId >>> 0)
 
     const pRoomEx = m.alloc(D2RoomExStrc_SIZE) >>> 0
@@ -10046,47 +10047,76 @@ export class D2gsKernelBridge113c {
 
   /**
    * Drains `pClient->pPacketDataHead` (`+0x1B8`, `0x208`-byte `D2PacketDataStrc` nodes per `0x6FC4D500`)
-   * into discrete validated S2C packets, records each uncompressed packet, and dispatches
-   * `<= 0x200`-byte `D2PacketDataStrc` batches through `D2NetPacketSink113c` via `IAT 0x6FD18B64`.
+   * into discrete validated S2C packets, records each newly queued uncompressed packet on its
+   * exact enqueue frame, dispatches `<= 0x200`-byte `D2PacketDataStrc` batches through
+   * `D2NetPacketSink113c` via `IAT 0x6FD18B64`, and enforces `D2Game:0x6FC4D63A`'s exact 3-block
+   * per-frame pop limit for `bGameType === 1 || bGameType === 2` so residual nodes stay linked on
+   * `pClient+0x1B8` for next-frame `PLAYER_CheckAndSendCharSaveToClient_6FC4BE20_113c` cadence.
    */
   private flushClientQueueToSink(entry: InternalClientEntry113c): void {
     const m = this.m
     const headAddr = (entry.pClient + 0x1b8) >>> 0
     if (!hasLoadedU32_113c(m, headAddr)) return
     const pHeadQueue = m.u32(headAddr) >>> 0
-    if (pHeadQueue === 0) return
-
-    let totalQueued = 0
-    let walk = pHeadQueue
-    let guard = 0
-    while (walk !== 0 && guard++ < 256) {
-      const used = m.u32(walk) >>> 0
-      totalQueued += used <= 0x200 ? used : 0x200
-      walk = m.u32((walk + 0x204) >>> 0) >>> 0
-    }
-    if (totalQueued === 0) {
-      m.setU32((entry.pClient + 0x1b8) >>> 0, 0)
-      m.setU32((entry.pClient + 0x1bc) >>> 0, 0)
+    if (pHeadQueue === 0) {
+      entry.reportedQueueBytesByNode.clear()
       return
     }
 
-    const joined = new Uint8Array(totalQueued)
-    let writeCursor = 0
-    walk = pHeadQueue
-    m.setU32((entry.pClient + 0x1b8) >>> 0, 0)
-    m.setU32((entry.pClient + 0x1bc) >>> 0, 0)
-    guard = 0
+    // 1. Collect newly queued bytes from every live node (each `D2PacketDataStrc` contains whole
+    //    packets because `0x6FCAA3E0` never splits an S2C packet across two 0x200B blocks).
+    const newChunks: Uint8Array[] = []
+    let totalNewBytes = 0
+    let walk = pHeadQueue
+    let guard = 0
     while (walk !== 0 && guard++ < 256) {
       const rawUsed = m.u32(walk) >>> 0
       const used = rawUsed <= 0x200 ? rawUsed : 0x200
-      for (let i = 0; i < used; i++) {
-        joined[writeCursor++] = m.u8((walk + 0x04 + i) >>> 0)
+      const prevReported = entry.reportedQueueBytesByNode.get(walk) ?? 0
+      if (used > prevReported) {
+        const len = used - prevReported
+        const slice = new Uint8Array(len)
+        for (let i = 0; i < len; i++) {
+          slice[i] = m.u8((walk + 0x04 + prevReported + i) >>> 0)
+        }
+        newChunks.push(slice)
+        totalNewBytes += len
+        entry.reportedQueueBytesByNode.set(walk, used)
       }
-      const nextNode = m.u32((walk + 0x204) >>> 0) >>> 0
-      m.setU32(walk, 0)
-      m.setU32((walk + 0x204) >>> 0, m.u32((entry.pClient + 0x1c0) >>> 0) >>> 0)
-      m.setU32((entry.pClient + 0x1c0) >>> 0, walk)
-      walk = nextNode
+      walk = m.u32((walk + 0x204) >>> 0) >>> 0
+    }
+
+    // 2. Pop blocks from `pClient+0x1B8` back to `pClient+0x1C0` honoring `D2Game:0x6FC4D62B..0x6FC4D63F`:
+    //    `bGameType === 1 || bGameType === 2` pops at most 3 `D2PacketDataStrc` blocks per frame.
+    const bGameType = this.pGame !== 0 ? m.u8((this.pGame + 0x6a) >>> 0) : 0
+    const maxBlocksPerFrame = bGameType === 1 || bGameType === 2 ? 3 : 256
+    let poppedCount = 0
+    while (poppedCount < maxBlocksPerFrame) {
+      const pNode = m.u32((entry.pClient + 0x1b8) >>> 0) >>> 0
+      if (m.u32((entry.pClient + 0x1bc) >>> 0) >>> 0 === pNode) {
+        m.setU32((entry.pClient + 0x1bc) >>> 0, 0)
+        m.setU32((entry.pClient + 0x1b8) >>> 0, 0)
+      }
+      if (pNode === 0) break
+      const pNext = m.u32((pNode + 0x204) >>> 0) >>> 0
+      m.setU32((entry.pClient + 0x1b8) >>> 0, pNext)
+      const nPktSize = m.u32(pNode) >>> 0
+      entry.reportedQueueBytesByNode.delete(pNode)
+      if (nPktSize === 0) break
+      m.setU32(pNode, 0)
+      m.setU32((pNode + 0x204) >>> 0, m.u32((entry.pClient + 0x1c0) >>> 0) >>> 0)
+      m.setU32((entry.pClient + 0x1c0) >>> 0, pNode)
+      m.setU32((entry.pClient + 0x1c4) >>> 0, 0)
+      poppedCount += 1
+    }
+
+    if (totalNewBytes === 0) return
+
+    const joined = new Uint8Array(totalNewBytes)
+    let writeCursor = 0
+    for (let i = 0; i < newChunks.length; i++) {
+      joined.set(newChunks[i]!, writeCursor)
+      writeCursor += newChunks[i]!.byteLength
     }
 
     const discretePackets: Uint8Array[] = []

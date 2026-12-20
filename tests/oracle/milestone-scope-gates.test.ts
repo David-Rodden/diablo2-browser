@@ -645,7 +645,7 @@ describe('Milestone M5 (#2035) Scope Gates (里程碑范围断言: K2–K6)', ()
     const k9Check = checkPlayCoverageDirectory({})
     expect(k9Check.errors).toEqual([])
     expect(k9Check.ok).toBe(true)
-    expect(k9CoverageFiles.length).toBe(243)
+    expect(k9CoverageFiles.length).toBe(257)
     let k9PerFileHitRows = 0
     for (const covPath of k9CoverageFiles) {
       const lines = gunzipSync(readFileSync(covPath))
@@ -665,25 +665,25 @@ describe('Milestone M5 (#2035) Scope Gates (里程碑范围断言: K2–K6)', ()
         }
       }
     }
-    expect(k9PerFileHitRows).toBe(318437)
-    expect(d2GameScenarioCovered.size).toBe(2772)
-    expect(d2CommonScenarioCovered.size).toBe(1370)
-    // #2108 Tier 3 coverage floor: strictly >= 4,089 / 4,810 (>= 85.00%)
-    expect(d2GameScenarioCovered.size + d2CommonScenarioCovered.size).toBeGreaterThanOrEqual(4089)
-    expect(((d2GameScenarioCovered.size + d2CommonScenarioCovered.size) * 100) / 4810).toBeGreaterThanOrEqual(85.0)
+    expect(k9PerFileHitRows).toBe(337391)
+    expect(d2GameScenarioCovered.size).toBe(2804)
+    expect(d2CommonScenarioCovered.size).toBe(1373)
+    // Ratcheted Tier 3 coverage floor after 14 MP Golden recordings: strictly >= 4,161 / 4,810 (>= 86.50%)
+    expect(d2GameScenarioCovered.size + d2CommonScenarioCovered.size).toBeGreaterThanOrEqual(4161)
+    expect(((d2GameScenarioCovered.size + d2CommonScenarioCovered.size) * 100) / 4810).toBeGreaterThanOrEqual(86.5)
 
     const registryDoc = JSON.parse(readFileSync(REGISTRY_PATH, 'utf8')) as RegistryDoc
     expect(registryDoc.schema).toBe('d2w-k6-scenario-unreached-v1')
     expect(registryDoc.manifestD2GameTotal).toBe(3331)
     expect(registryDoc.manifestD2CommonTotal).toBe(1479)
-    expect(registryDoc.d2GameScenarioExecuted).toBe(2772)
-    expect(registryDoc.d2GameUncoveredRegistered).toBe(559)
-    expect(registryDoc.d2CommonScenarioExecuted).toBe(1370)
-    expect(registryDoc.d2CommonUncoveredRegistered).toBe(109)
-    expect(registryDoc.totalUnreachedRegistered).toBe(668)
-    expect(registryDoc.structuralCount).toBe(245)
-    expect(registryDoc.spReachableCount).toBe(423)
-    expect(registryDoc.entries.length).toBe(668)
+    expect(registryDoc.d2GameScenarioExecuted).toBe(2804)
+    expect(registryDoc.d2GameUncoveredRegistered).toBe(527)
+    expect(registryDoc.d2CommonScenarioExecuted).toBe(1373)
+    expect(registryDoc.d2CommonUncoveredRegistered).toBe(106)
+    expect(registryDoc.totalUnreachedRegistered).toBe(633)
+    expect(registryDoc.structuralCount).toBe(219)
+    expect(registryDoc.spReachableCount).toBe(414)
+    expect(registryDoc.entries.length).toBe(633)
 
     const todoRe =
       /\b(?:TODO|TBD|WIP|FIXME|XXX|not\s+yet|planned|later|deferred|unrecorded|future|no\s+time|out\s+of\s+time)\b|尚未|待补|暂未|暂不|后续|未录|没时间|以后再/i
@@ -731,8 +731,8 @@ describe('Milestone M5 (#2035) Scope Gates (里程碑范围断言: K2–K6)', ()
     )
     const d2CommonStale = [...d2CommonRegistered].filter((v) => d2CommonScenarioCovered.has(v))
 
-    expect(d2GameRegistered.size).toBe(559)
-    expect(d2CommonRegistered.size).toBe(109)
+    expect(d2GameRegistered.size).toBe(527)
+    expect(d2CommonRegistered.size).toBe(106)
     expect(d2GameScenarioCovered.size + d2GameRegistered.size).toBe(3331)
     expect(d2CommonScenarioCovered.size + d2CommonRegistered.size).toBe(1479)
     expect(

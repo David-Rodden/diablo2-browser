@@ -73,6 +73,8 @@ describe('[#2053] / [#2067] bot play-recording directory audit & per-Act shard e
       'k9-rules',
       'k9-skills',
       'k9-ubers',
+      'mp-core',
+      'mp-world',
     ])
     assertBotShardExhaustivenessAndDisjointness(audit.manifest.recordings)
   })

@@ -885,8 +885,17 @@ export class FrontendRenderer {
     }
 
     const promises: Promise<void>[] = []
+    const queuedImages = new Set<string>()
     for (const rel of STATIC_UI_IMAGES) {
+      queuedImages.add(rel)
       promises.push(this.loadImage(`${baseUrl}/${rel}`, rel))
+    }
+    // Load any manifest-declared animStrips not already covered by STATIC_UI_IMAGES
+    // (e.g. `loadingDoorLocal` -> `loading-door-local-strip.png` on localized MPQ packs).
+    for (const strip of Object.values(this.manifest.animStrips)) {
+      if (!strip?.file || queuedImages.has(strip.file)) continue
+      queuedImages.add(strip.file)
+      promises.push(this.loadImage(`${baseUrl}/${strip.file}`, strip.file))
     }
     // Gate optional preload of Classic endgame PNGs on manifest presence so unbaked
     // `public/ui/frontend` packs do not emit HTTP 404 responses during startup;

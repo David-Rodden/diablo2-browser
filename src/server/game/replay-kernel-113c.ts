@@ -2564,15 +2564,23 @@ function getActiveMonsterAiEventFrame113c(m: Memory113c, pMonster: number): numb
 }
 
 function snapshotMonsterAiPreState113c(
-  m: Memory113c,
+  world: FallenSliceWorld113c,
   pMonster: number,
-): { wFlagsBefore: number; prevAiFrame: number; seedLoBefore: number } {
+): { wFlagsBefore: number; prevAiFrame: number; seedLoBefore: number; bNodeBefore: number } {
+  if (world.hasFullDrlg !== true) {
+    return { wFlagsBefore: 0, prevAiFrame: 0, seedLoBefore: 0, bNodeBefore: 0 }
+  }
+  const m = world.m
   const pMonData = pMonster !== 0 ? (m.get(pMonster, D2UnitStrc.pUnitData) >>> 0) : 0
   const pAiGen = pMonData !== 0 ? (m.get(pMonData, D2MonsterDataStrc.pAiGeneral) >>> 0) : 0
+  const pCoordNode = pMonData !== 0 ? (m.u32((pMonData + 0x50) >>> 0) >>> 0) : 0
+  const coordBNodeAddr = pCoordNode !== 0 ? ((pCoordNode + 0x24) >>> 0) : 0
+  const hasCoordBNode = coordBNodeAddr !== 0 && isByteKnownInMemReplay113c(m, coordBNodeAddr)
   return {
     wFlagsBefore: pAiGen !== 0 ? m.u16((pAiGen + 0x08) >>> 0) : 0,
     prevAiFrame: getActiveMonsterAiEventFrame113c(m, pMonster),
     seedLoBefore: pMonster !== 0 ? (m.u32((pMonster + 0x20) >>> 0) >>> 0) : 0,
+    bNodeBefore: hasCoordBNode ? (m.u32(coordBNodeAddr) >>> 0) : 0,
   }
 }
 
@@ -2585,7 +2593,7 @@ function snapshotMonsterAiPreState113c(
 function fixMonsterNoTargetStallDelay113c(
   world: FallenSliceWorld113c,
   pMonster: number,
-  pre: { wFlagsBefore: number; prevAiFrame: number; seedLoBefore: number },
+  pre: { wFlagsBefore: number; prevAiFrame: number; seedLoBefore: number; bNodeBefore: number },
 ): void {
   const { m, pGame } = world
   if (world.hasFullDrlg !== true || pGame === 0 || pMonster === 0) return
@@ -2669,14 +2677,26 @@ function fixMonsterNoTargetStallDelay113c(
   }
   if ((bestRawDist >>> 0) >= 35) return
 
+  const curWFlags = m.u16((pAiGen + 0x08) >>> 0)
+  // D2Game:0x6FCD20D4..0x6FCD20EB: `AI_FindNearestPlayerOrAlly` (`0x6FCD1C90`) ONLY sets
+  // `pAiGen->wFlags |= 0x08` (and toggles shared `pCoordNode->bNode` at `+0x24`) when it
+  // acquires a non-null target. If bit 0x08 transitioned 0 -> 1 on this tick, a target WAS
+  // acquired and the +25 stall came from the AI thinker itself (e.g. PutridDefiler `0x6FCC7290`),
+  // not from `0x6FD13220`'s no-target throttle.
+  if ((curWFlags & 0x08) !== 0 && (pre.wFlagsBefore & 0x08) === 0) return
+
   const savedSp = replayStackPtr113c
   replayStackPtr113c = (savedSp + 0x10) >>> 0
-  const curWFlags = m.u16((pAiGen + 0x08) >>> 0)
   const pCoordNode = m.u32((pMonData + 0x50) >>> 0) >>> 0
-  const savedBNode = pCoordNode !== 0 ? m.u32((pCoordNode + 0x24) >>> 0) : 0
+  const coordBNodeAddr = pCoordNode !== 0 ? ((pCoordNode + 0x24) >>> 0) : 0
+  const hasCoordBNode = coordBNodeAddr !== 0 && isByteKnownInMemReplay113c(m, coordBNodeAddr)
+  const savedBNode = hasCoordBNode ? m.u32(coordBNodeAddr) : 0
   let pTarget = 0
   try {
     m.setU16((pAiGen + 0x08) >>> 0, pre.wFlagsBefore & 0xffff)
+    if (hasCoordBNode) {
+      m.setU32(coordBNodeAddr, pre.bNodeBefore >>> 0)
+    }
     m.setU32(savedSp, 0x7fffffff)
     m.setU32((savedSp + 0x04) >>> 0, 0)
     pTarget =
@@ -2691,8 +2711,8 @@ function fixMonsterNoTargetStallDelay113c(
       ) >>> 0
   } finally {
     m.setU16((pAiGen + 0x08) >>> 0, curWFlags)
-    if (pCoordNode !== 0) {
-      m.setU32((pCoordNode + 0x24) >>> 0, savedBNode >>> 0)
+    if (hasCoordBNode) {
+      m.setU32(coordBNodeAddr, savedBNode >>> 0)
     }
     replayStackPtr113c = savedSp
   }
@@ -2709,7 +2729,7 @@ export function runMonsterAiDriver113c(
 ): void {
   if (SUNIT_IsDeadOrDying113c(world.m, pMonster) !== 0) return
   attachSliceWorldCallbacks113c(world)
-  const preAi = snapshotMonsterAiPreState113c(world.m, pMonster)
+  const preAi = snapshotMonsterAiPreState113c(world, pMonster)
   const trackPreThink = (pfnThink >>> 0) !== 0x6fca26b0
   if (trackPreThink) inPreThinkAiDriverDepth113c++
   try {
@@ -5027,7 +5047,7 @@ export function stepFallenSliceFrame113c(
         MONSTER_DispatchEvent113c(m, pGame, pUnit, evType, arg14, arg18, {
           onModeStep(_m, _pg, pMon, entry) {
             if (entry.pfnStep === VA_MONSTER_STEP_WALK_113C) {
-              const preStall = snapshotMonsterAiPreState113c(m, pMon)
+              const preStall = snapshotMonsterAiPreState113c(world, pMon)
               const hadTrailState =
                 STATES_CheckState113c(m, pMon, 0x0d) !== 0 ||
                 STATES_CheckState113c(m, pMon, 0x16) !== 0
@@ -5044,7 +5064,7 @@ export function stepFallenSliceFrame113c(
                 syncActRoomsAndUnitsIntoWorld113c(world)
               }
             } else if (entry.pfnStep === VA_MONSTER_STEP_RUN_113C) {
-              const preStall = snapshotMonsterAiPreState113c(m, pMon)
+              const preStall = snapshotMonsterAiPreState113c(world, pMon)
               preserveMonsterSameRoomCoordNode113c(
                 m,
                 pMon,
@@ -5055,7 +5075,7 @@ export function stepFallenSliceFrame113c(
               )
               fixMonsterNoTargetStallDelay113c(world, pMon, preStall)
             } else if (entry.pfnStep === VA_MONSTER_STEP_ATTACK_113C) {
-              const preStall = snapshotMonsterAiPreState113c(m, pMon)
+              const preStall = snapshotMonsterAiPreState113c(world, pMon)
               const prevMonStep = new Set(world.monsterById.values())
               preserveMonsterSameRoomCoordNode113c(
                 m,
@@ -5095,8 +5115,8 @@ export function stepFallenSliceFrame113c(
             } else if (entry.pfnStep === 0x6fc96f20) {
               const seqRes =
                 MONSTER_StepSkillCastAnim_6FC96F20_113c(m, pGame, pMon, undefined, {
-                  onAnimFinished(m2, _pg2, mon2) {
-                    const preStall = snapshotMonsterAiPreState113c(m2, mon2)
+                  onAnimFinished(_m2, _pg2, mon2) {
+                    const preStall = snapshotMonsterAiPreState113c(world, mon2)
                     MONSTER_EndToAiOrNeutral113c(world, mon2)
                     fixMonsterNoTargetStallDelay113c(world, mon2, preStall)
                   },
@@ -5202,7 +5222,7 @@ export function stepFallenSliceFrame113c(
                 world.hasFullDrlg === true,
               )
             } else if (entry.pfnEnd === VA_MONSTER_END_TO_AI_113C) {
-              const preStall = snapshotMonsterAiPreState113c(m, pMon)
+              const preStall = snapshotMonsterAiPreState113c(world, pMon)
               preserveMonsterSameRoomCoordNode113c(
                 m,
                 pMon,
@@ -5796,7 +5816,6 @@ export function buildClientRoomSyncCallees113c(
     },
   }
 
-  let pendingPostReassignMoveUnit = 0
   const monsterSyncCallees: BootInitGapBCallees113c = {
     getSpecialUnit(mem) {
       return pClient !== 0 ? (CLIENTS_GetPlayerUnit113c(mem, pClient, 0) >>> 0) : pPlr
@@ -5886,17 +5905,9 @@ export function buildClientRoomSyncCallees113c(
         },
         onUnitFullSyncPostSwitch(m2, uType, cl2, u2) {
           if (uType === UNIT_MONSTER) {
+            // D2Game:0x6FC9B464..0x6FC9B49C: single `0x6FD135C0` call followed by `0x6FC57C90`
+            // (any second `0x6FD135C0` when `dwFlags & 1` is emitted by `0x6FD13A40` at `0x6FD13B1F`).
             D2GAME_MONSTER_SendMonsterMovementSync113c(m2, u2, pg, cl2, monsterSyncCallees)
-            if (
-              (m2.get(u2, D2UnitStrc.dwFlags) & 0x01) !== 0 &&
-              m2.get(u2, D2UnitStrc.dwAnimMode) !== 1
-            ) {
-              if ((m2.u8((u2 + 0xca) >>> 0) & 1) !== 0) {
-                pendingPostReassignMoveUnit = u2 >>> 0
-              } else {
-                D2GAME_MONSTER_SendMonsterMovementSync113c(m2, u2, pg, cl2, monsterSyncCallees)
-              }
-            }
             const cls = m2.u32((u2 + 0x04) >>> 0) >>> 0
             if (
               STATES_CheckState113c(m2, u2, 0x5d) !== 0 ||
@@ -5963,11 +5974,8 @@ export function buildClientRoomSyncCallees113c(
         bPreSynced,
       )
     },
-    onClearUnitReassignFlags(mem, u, pg) {
-      if (pendingPostReassignMoveUnit !== 0 && (u >>> 0) === pendingPostReassignMoveUnit) {
-        pendingPostReassignMoveUnit = 0
-        D2GAME_MONSTER_SendMonsterMovementSync113c(mem, u, pg, pClient, monsterSyncCallees)
-      }
+    onClearUnitReassignFlags() {
+      // D2Game:0x6FD13A40 now invokes `0x6FD135C0` directly at `0x6FD13B1F` after `S2C 0x15`.
     },
     onMonsterPostSync(mem, u, pCl) {
       UNIT_FlushEventNotifyQueueToClient113c(mem, pCl, u, notifyCallees)

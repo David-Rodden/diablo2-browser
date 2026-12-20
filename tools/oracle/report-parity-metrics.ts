@@ -23,7 +23,7 @@
  *                   and Act 2 arrival (`t0[7] === 40` / `S2C 0x03` `act=1, areaId=40`). Reports full Act 1
  *                   quest chains (`X / 6`, requiring ALL milestones through reward/Act 2) and milestones (`X / 19`).
  * - Tier 3: Real-DLL function coverage floor via `tools/oracle/k6/audit-dll-coverage.py --json`
- *           (fails loudly if combined `D2Common + D2Game` drops below `4,089 / 4,810` / `85.00%`,
+ *           (fails loudly if combined `D2Common + D2Game` drops below `4,161 / 4,810` / `86.50%`,
  *           raised in `#2108` from the K7 baseline `3,516 / 4,810` / `73.10%`).
  *
  * Usage:
@@ -148,14 +148,13 @@ export const ACT4_TOWN_LEVEL_ID = 103
 export const ACT5_TOWN_LEVEL_ID = 109
 
 /**
- * Hard floor for Tier 3 real-DLL scenario-executed functions (`#2108`, raised from the K7
- * pre-pilot baseline `3,516 / 4,810 = 73.10%` after folding verified zero-divergence K9
- * play-recording INT3 coverage). `Math.ceil(4810 * 0.85) = 4089` (`85.01%`; `4088 / 4810 = 84.99%`),
- * strictly enforcing both `>= 4,088` and `>= 85.00%`. (`K7_BASELINE_FLOORS` remains untouched.)
+ * Hard floor for Tier 3 real-DLL scenario-executed functions (ratcheted from `#2108` `4,089 / 4,810 = 85.00%`
+ * after folding 14 verified zero-divergence Multiplayer Golden recordings). `Math.ceil(4810 * 0.865) = 4161`
+ * (`86.51%`; `4160 / 4810 = 86.49%`), strictly enforcing both `>= 4,161` and `>= 86.50%`. (`K7_BASELINE_FLOORS` remains untouched.)
  */
-export const DLL_COVERAGE_FLOOR_EXECUTED = 4089
+export const DLL_COVERAGE_FLOOR_EXECUTED = 4161
 export const DLL_COVERAGE_FLOOR_TOTAL = 4810
-export const DLL_COVERAGE_FLOOR_PCT = 85.0
+export const DLL_COVERAGE_FLOOR_PCT = 86.5
 
 /** Classic 5 character class codes in `Skills.txt`. */
 const CLASSIC_SKILL_CLASSES: ReadonlySet<string> = new Set(['ama', 'sor', 'nec', 'pal', 'bar'])
@@ -528,8 +527,9 @@ export const EXCLUDED_C2S_OPCODES_113C: readonly number[] = [
  * default-config F3+ lockstep effective denominator (`122 - 4 = 118`; SP `114 - 4 = 110`).
  * Zero strictly-unreachable S2C opcodes remain: `S2C 0x6A` (`NPCAction`) is live-covered in
  * `k9-t2-s2c-0x6a-block-target` via `D2Common.#11129` + Phase-1 missile block + Phase-2 Taunt.
- * MP-only `S2C 0x10` and `0x5C` stay out of SP scope via `MULTIPLAYER_ONLY_S2C_OPCODES_113C`
- * and remain open in the combined `118` effective denominator.
+ * All 8 `MULTIPLAYER_ONLY_S2C_OPCODES_113C` (including `0x10` `PlayerMoveToTarget` and `0x5C`
+ * `PlayerLeaveGame` in `mp-move-target-and-leave-0x10-0x5c`) are live-covered in verified
+ * zero-divergence F3+ traces, achieving `118 / 118 (100.00%)` combined effective S2C coverage.
  */
 export const EXCLUDED_S2C_F3_OPCODE_GROUPS_113C: readonly ExcludedOpcodeGroup113c[] = [
   {
@@ -5844,7 +5844,7 @@ export function renderCoverageMarkdownSection(
   lines.push('#### 已排除 / 分类协议操作码审计（另列，不计入有效百分比）')
   lines.push('')
   lines.push(
-    '> 原始分母（C2S `82` / SP `80`、S2C `122` / SP `114`）保持不变；有效分子严格按 `observed ∩ (BASE \\ EXCLUDED)` 计算（永不虚高 >100%）。`S2C 0x6A`（`NPCAction`）已通过 `D2Common.#11129` + Phase-1 弓箭格挡 + Phase-2 野蛮人嘲讽在 `k9-t2-s2c-0x6a-block-target` 零分歧实测命中，不属排除项。`MULTIPLAYER_ONLY_S2C_OPCODES_113C` 中未录制的 `0x10`、`0x5C` 保持在单人范围外并保留于含多人有效分母 `118` 内。门禁采用 fail-closed：若 `C2S 0x22`（`rc=0`）或 `S2C 0x16`（`strictly_unreachable`/`special_config`）在默认配置 F3+ 真实 DLL trace 中出现，`--check` 立即失败。',
+    '> 原始分母（C2S `82` / SP `80`、S2C `122` / SP `114`）保持不变；有效分子严格按 `observed ∩ (BASE \\ EXCLUDED)` 计算（永不虚高 >100%）。`S2C 0x6A`（`NPCAction`）已通过 `D2Common.#11129` + Phase-1 弓箭格挡 + Phase-2 野蛮人嘲讽在 `k9-t2-s2c-0x6a-block-target` 零分歧实测命中，不属排除项。`MULTIPLAYER_ONLY_S2C_OPCODES_113C` 全部 8 项（含 `0x10` 与 `0x5C`）均保持在单人范围外并计入含多人有效分母 `118` 内。门禁采用 fail-closed：若 `C2S 0x22`（`rc=0`）或 `S2C 0x16`（`strictly_unreachable`/`special_config`）在默认配置 F3+ 真实 DLL trace 中出现，`--check` 立即失败。',
   )
   lines.push('')
   lines.push('| 方向 / 分组 | 类别 | 数量 | 默认 F3+ 实测 | 操作码 | 证据文档 / 探针 |')
@@ -6277,6 +6277,185 @@ export function checkPandemoniumWorldEventGate(
   return { applicable: true, violations }
 }
 
+export const REQUIRED_MULTIPLAYER_GOLDEN_RECORDING_NAMES_113C: readonly string[] = [
+  // Existing 5 multi-client traces (4 K9-MP + 1 K9-LONG HC)
+  'k9-mp-party-xp-loot-tp',
+  'k9-mp-trade-window',
+  'k9-mp-hostile-pvp-ear',
+  'k9-mp-chat-whisper-quest-share',
+  'k9-long-hardcore-party-loot',
+  // MP-CORE (7)
+  'mp-move-target-and-leave-0x10-0x5c',
+  'mp-3p-party-lifecycle-split',
+  'mp-3p-hostile-pvp-unhostile-corpse',
+  'mp-trade-edge-cases-socket-cube',
+  'mp-3p-aura-warcry-merc-summon',
+  'mp-4p-scaling-loot-contention',
+  'mp-8p-full-room-lifecycle',
+  // MP-WORLD (7)
+  'mp-2p-act1-boss-cain-andariel',
+  'mp-2p-act2-radament-staff-duriel',
+  'mp-2p-act3-council-mephisto',
+  'mp-2p-act4-izual-diablo',
+  'mp-2p-act5-shenk-ancients-baal',
+  'mp-3p-hell-combat-immune-xp',
+  'mp-2p-cross-act-tp-wp-restrictions',
+]
+
+export interface MultiplayerGoldenGateInput {
+  readonly botManifest: PlayRecordingManifest
+  readonly botDir: string
+  readonly skip?: boolean
+}
+
+export interface MultiplayerGoldenGateResult {
+  readonly applicable: boolean
+  readonly violations: readonly string[]
+  readonly verifiedMpCount: number
+  readonly clientCounts: readonly number[]
+  readonly difficulties: readonly number[]
+  readonly acts: readonly number[]
+}
+
+/**
+ * Permanent Multiplayer Golden Gate:
+ * - Requires combined effective F3+ S2C coverage = `118 / 118 (100.00%)` with all 8 MP-only
+ *   opcodes (explicitly including `0x10` `PlayerMoveToTarget` and `0x5C` `PlayerLeaveGame`)
+ *   live-covered in verified zero-divergence F3+ real-DLL traces.
+ * - Requires all 19 canonical multi-client golden recordings (`4 K9-MP + 1 K9-LONG HC + 7 MP-CORE + 7 MP-WORLD`)
+ *   to be present and zero-divergence, spanning `{2, 3, 4, 8}` clients, `{Normal (0), Hell (2)}`
+ *   difficulties, and all 5 Acts (`0..4`).
+ */
+export function checkMultiplayerGoldenGate(
+  report: ParityMetricsReport,
+  input: MultiplayerGoldenGateInput,
+): MultiplayerGoldenGateResult {
+  if (input.skip === true) {
+    return {
+      applicable: false,
+      violations: [],
+      verifiedMpCount: 0,
+      clientCounts: [],
+      difficulties: [],
+      acts: [],
+    }
+  }
+  const violations: string[] = []
+  const fmtOp = (op: number): string => `0x${op.toString(16).toUpperCase().padStart(2, '0')}`
+  const proto = report.tier2.combined.protocol
+  if (proto.s2cEffectiveF3CoveredCount !== proto.s2cEffectiveF3Denominator) {
+    violations.push(
+      `Multiplayer Golden gate: combined effective F3+ S2C coverage is ${String(proto.s2cEffectiveF3CoveredCount)}/${String(proto.s2cEffectiveF3Denominator)} (missing: ${proto.s2cEffectiveF3MissingOpcodes.map(fmtOp).join(', ')})`,
+    )
+  }
+  const coveredS2cSet = new Set<number>(proto.s2cReachableCoveredOpcodes)
+  const mpOnlyMissing = MULTIPLAYER_ONLY_S2C_OPCODES_113C.filter((op) => !coveredS2cSet.has(op))
+  if (mpOnlyMissing.length > 0) {
+    violations.push(
+      `Multiplayer Golden gate: MP-only S2C opcodes missing from verified zero-div F3+ traces: ${mpOnlyMissing.map(fmtOp).join(', ')}`,
+    )
+  }
+  for (const requiredOp of [0x10, 0x5c] as const) {
+    if (!coveredS2cSet.has(requiredOp)) {
+      violations.push(
+        `Multiplayer Golden gate: required MP S2C opcode ${fmtOp(requiredOp)} not live-covered in zero-div F3+ traces`,
+      )
+    }
+  }
+
+  const botByName = new Map(input.botManifest.recordings.map((e) => [e.cellId ?? e.name, e]))
+  for (const name of REQUIRED_MULTIPLAYER_GOLDEN_RECORDING_NAMES_113C) {
+    const entry = botByName.get(name)
+    if (entry === undefined) {
+      violations.push(`Multiplayer Golden gate: recording "${name}" is missing from bot manifest`)
+    } else if (!isVerifiedZeroDivergenceEntry(entry)) {
+      violations.push(
+        `Multiplayer Golden gate: recording "${name}" is not zero-divergence (outcome=${entry.outcome}, s2c=${String(entry.dllFirstDivergence)}, state=${String(entry.dllFirstStateDivergence)})`,
+      )
+    }
+  }
+
+  let verifiedMpCount = 0
+  const clientCountSet = new Set<number>()
+  const difficultySet = new Set<number>()
+  const actSet = new Set<number>()
+
+  for (const entry of input.botManifest.recordings) {
+    if (!isVerifiedZeroDivergenceEntry(entry)) continue
+    const bundlePath = join(input.botDir, `${entry.name}.d2play.json`)
+    if (!existsSync(bundlePath)) continue
+    let raw: {
+      scenario?: {
+        difficulty?: number
+        clients?: readonly { readonly clientId: number }[]
+      }
+      d2cap?: string
+      d2capByClient?: Record<string, string>
+    }
+    try {
+      raw = JSON.parse(readFileSync(bundlePath, 'utf8')) as typeof raw
+    } catch {
+      continue
+    }
+    const clients = raw.scenario?.clients
+    if (!Array.isArray(clients) || clients.length < 2) continue
+    verifiedMpCount++
+    clientCountSet.add(clients.length)
+    if (typeof raw.scenario?.difficulty === 'number') {
+      difficultySet.add(raw.scenario.difficulty)
+    }
+    const capStreams: string[] = []
+    if (typeof raw.d2cap === 'string') capStreams.push(raw.d2cap)
+    if (raw.d2capByClient !== undefined) {
+      for (const s of Object.values(raw.d2capByClient)) {
+        if (typeof s === 'string') capStreams.push(s)
+      }
+    }
+    for (const cap of capStreams) {
+      for (const m of cap.matchAll(/"dir":"s2c"[^}]*"hex":"03([0-9a-fA-F]{2})/g)) {
+        const act = Number.parseInt(m[1]!, 16)
+        if (act >= 0 && act <= 4) actSet.add(act)
+      }
+    }
+  }
+
+  if (verifiedMpCount < REQUIRED_MULTIPLAYER_GOLDEN_RECORDING_NAMES_113C.length) {
+    violations.push(
+      `Multiplayer Golden gate: verified multi-client recording count ${String(verifiedMpCount)} < ${String(REQUIRED_MULTIPLAYER_GOLDEN_RECORDING_NAMES_113C.length)}`,
+    )
+  }
+  for (const reqClients of [2, 3, 4, 8] as const) {
+    if (!clientCountSet.has(reqClients)) {
+      violations.push(
+        `Multiplayer Golden gate: missing verified ${String(reqClients)}-player recording (observed: [${[...clientCountSet].sort((a, b) => a - b).join(', ')}])`,
+      )
+    }
+  }
+  for (const reqDiff of [0, 2] as const) {
+    if (!difficultySet.has(reqDiff)) {
+      violations.push(
+        `Multiplayer Golden gate: missing verified multi-client difficulty=${String(reqDiff)} recording`,
+      )
+    }
+  }
+  for (let reqAct = 0; reqAct < 5; reqAct++) {
+    if (!actSet.has(reqAct)) {
+      violations.push(
+        `Multiplayer Golden gate: missing verified multi-client Act ${String(reqAct + 1)} coverage`,
+      )
+    }
+  }
+
+  return {
+    applicable: true,
+    violations,
+    verifiedMpCount,
+    clientCounts: [...clientCountSet].sort((a, b) => a - b),
+    difficulties: [...difficultySet].sort((a, b) => a - b),
+    acts: [...actSet].sort((a, b) => a - b),
+  }
+}
+
 export interface VaTraceIntegrityResult {
   readonly ok: boolean
   readonly violationCount: number
@@ -6499,6 +6678,11 @@ export function runReportParityMetricsCli(argv: readonly string[]): number {
     botManifest: botManifestForGate,
     skip: opts.skipK7BaselineCheck,
   })
+  const mpGoldenGate = checkMultiplayerGoldenGate(report, {
+    botManifest: botManifestForGate,
+    botDir: opts.botDir,
+    skip: opts.skipK7BaselineCheck,
+  })
 
   if (opts.writeDocs) {
     const res = writeCoverageDocMetrics(opts.docsPath, report)
@@ -6511,6 +6695,9 @@ export function runReportParityMetricsCli(argv: readonly string[]): number {
     }
     for (const v of pandemoniumGate.violations) {
       console.error(`[report-parity-metrics] WARNING (Pandemonium/DClone gate, --check will fail): ${v}`)
+    }
+    for (const v of mpGoldenGate.violations) {
+      console.error(`[report-parity-metrics] WARNING (Multiplayer Golden gate, --check will fail): ${v}`)
     }
     if (opts.asJson) {
       console.log(JSON.stringify({ ...report, docsUpdated: res.changed }, null, 2))
@@ -6535,12 +6722,13 @@ export function runReportParityMetricsCli(argv: readonly string[]): number {
     const baselineOk = baseline.violations.length === 0
     const act5GuestOk = act5GuestGate.violations.length === 0
     const pandemoniumOk = pandemoniumGate.violations.length === 0
+    const mpGoldenOk = mpGoldenGate.violations.length === 0
     const vaTrace: VaTraceIntegrityResult | null =
-      sync.upToDate && baselineOk && act5GuestOk && pandemoniumOk && baseline.applicable
+      sync.upToDate && baselineOk && act5GuestOk && pandemoniumOk && mpGoldenOk && baseline.applicable
         ? runVaTraceIntegrityCheck()
         : null
     const vaTraceOk = vaTrace === null || vaTrace.ok
-    const passed = sync.upToDate && baselineOk && act5GuestOk && pandemoniumOk && vaTraceOk
+    const passed = sync.upToDate && baselineOk && act5GuestOk && pandemoniumOk && mpGoldenOk && vaTraceOk
     if (opts.asJson) {
       console.log(
         JSON.stringify(
@@ -6565,6 +6753,15 @@ export function runReportParityMetricsCli(argv: readonly string[]): number {
               applicable: pandemoniumGate.applicable,
               skipped: opts.skipK7BaselineCheck,
               violations: pandemoniumGate.violations,
+            },
+            multiplayerGoldenCheck: {
+              applicable: mpGoldenGate.applicable,
+              skipped: opts.skipK7BaselineCheck,
+              verifiedMpCount: mpGoldenGate.verifiedMpCount,
+              clientCounts: mpGoldenGate.clientCounts,
+              difficulties: mpGoldenGate.difficulties,
+              acts: mpGoldenGate.acts,
+              violations: mpGoldenGate.violations,
             },
             vaTraceCheck:
               vaTrace === null
@@ -6616,6 +6813,18 @@ export function runReportParityMetricsCli(argv: readonly string[]): number {
         } else {
           for (const v of pandemoniumGate.violations) {
             console.log(`[report-parity-metrics] --check Pandemonium/DClone gate FAIL: ${v}`)
+          }
+        }
+      }
+      if (mpGoldenGate.applicable) {
+        if (mpGoldenOk) {
+          const pr = report.tier2.combined.protocol
+          console.log(
+            `[report-parity-metrics] --check Multiplayer Golden gate PASS: ${String(mpGoldenGate.verifiedMpCount)} verified MP traces, clients={${mpGoldenGate.clientCounts.join(',')}}, diffs={${mpGoldenGate.difficulties.join(',')}}, acts={${mpGoldenGate.acts.map((a) => a + 1).join(',')}}, S2C=${String(pr.s2cEffectiveF3CoveredCount)}/${String(pr.s2cEffectiveF3Denominator)} (100.00%, 0x10 & 0x5C live-covered)`,
+          )
+        } else {
+          for (const v of mpGoldenGate.violations) {
+            console.log(`[report-parity-metrics] --check Multiplayer Golden gate FAIL: ${v}`)
           }
         }
       }

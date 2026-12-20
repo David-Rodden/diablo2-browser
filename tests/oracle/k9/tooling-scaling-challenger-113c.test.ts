@@ -1629,9 +1629,9 @@ describe('[#2110 Challenger] rerecord-play-recordings adversarial matrix & 217-b
     ).toBe(false)
   })
 
-  it('parses and classifies all 230 committed bot bundles with exact group/difficulty/class partitions and valid 0xAA55AA55 magic', () => {
+  it('parses and classifies all 244 committed bot bundles with exact group/difficulty/class partitions and valid 0xAA55AA55 magic', () => {
     const manifest = readPlayRecordingManifest(BOT_DIR)
-    expect(manifest.recordings).toHaveLength(230)
+    expect(manifest.recordings).toHaveLength(244)
     const allowed = new Set<string>(ALL_BOT_RECORDING_GROUP_IDS)
     const byGroup = new Map<string, number>()
     const byDiff = new Map<number, number>()
@@ -1662,16 +1662,16 @@ describe('[#2110 Challenger] rerecord-play-recordings adversarial matrix & 217-b
       ).toBe(true)
     }
 
-    expect(byGroup.size).toBe(33)
-    expect([...byGroup.values()].reduce((a, b) => a + b, 0)).toBe(230)
+    expect(byGroup.size).toBe(35)
+    expect([...byGroup.values()].reduce((a, b) => a + b, 0)).toBe(244)
     expect(Object.fromEntries([...byDiff.entries()].sort((a, b) => a[0] - b[0]))).toEqual({
-      0: 170,
+      0: 183,
       1: 27,
-      2: 33,
+      2: 34,
     })
-    // All 7 LoD classes (0..6) represented and sum to 230.
+    // All 7 LoD classes (0..6) represented and sum to 244.
     expect(byClass.size).toBe(7)
-    expect([...byClass.values()].reduce((a, b) => a + b, 0)).toBe(230)
+    expect([...byClass.values()].reduce((a, b) => a + b, 0)).toBe(244)
     for (let c = 0; c <= 6; c++) {
       expect(byClass.get(c) ?? 0, `class ${c}`).toBeGreaterThan(0)
     }
@@ -1695,8 +1695,12 @@ describe('[#2110 Challenger] docs/oracle/k9-summary.md & R2 direct-Git invariant
       expect(summary, `issue #${num}`).toContain(`#${num}`)
     }
 
-    // All 33 bot recording groups appear in §6.3 breakdown.
-    for (const gid of ALL_BOT_RECORDING_GROUP_IDS) {
+    // All 33 K9 bot recording groups appear in §6.3 breakdown (MP-CORE / MP-WORLD are post-K9 MP Golden suites).
+    const k9Groups = ALL_BOT_RECORDING_GROUP_IDS.filter(
+      (gid) => gid !== 'MP-CORE' && gid !== 'MP-WORLD',
+    )
+    expect(k9Groups).toHaveLength(33)
+    for (const gid of k9Groups) {
       expect(summary, `group ${gid}`).toContain(`\`${gid}\``)
     }
 

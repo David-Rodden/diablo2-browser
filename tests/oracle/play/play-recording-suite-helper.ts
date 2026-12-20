@@ -91,6 +91,8 @@ export const BOT_SHARD_GROUPS: Readonly<Record<BotShardId, readonly BotRecording
   'k9-ubers': ['K9-UBERS'],
   'k9-mp': ['K9-MP'],
   'k9-long': ['K9-LONG'],
+  'mp-core': ['MP-CORE'],
+  'mp-world': ['MP-WORLD'],
 }
 
 /** Raised by every verification in this helper; the message names the violated invariant. */

@@ -88,7 +88,6 @@ import {
   D2GAME_ARENA_SyncArenaJoinState113c,
   D2GAME_INVENTORY_DestroyUnitInventoryItems113c,
   D2GAME_ITEMS_UpdateAllInventoryAndEquipmentStats113c,
-  D2GAME_MONSTER_SendMonsterMovementSync113c,
   D2GAME_PLRMODES_SendStatToClientOrParty113c,
   D2GAME_SUNIT_IterateAllLivingPlayers113c,
   D2GAME_SUNIT_SyncRoomUnitsToClient113c,
@@ -97,6 +96,7 @@ import {
 import { MONSTER_IsPlayerInteractInTradeState113c } from './k2-sunit-spawn-w1-113c.ts'
 import { ITEMS_RemoveUnitInventoryOrCursorItem_6FC2E7E0_113c } from './k2-w2b1-113c.ts'
 import { SUNITPROXY_GetPlayerNodeItemInNpcSlot_6FCAFAA0_113c } from './k2-w2b4-113c.ts'
+import { PLAYERLIST_RemoveRelationNode_6FD0FFD0_113c } from './k2-w2b8-113c.ts'
 import { ITEMS_BroadcastUnitInventoryCommandFlags_6FCBBB10_113c } from './k2-w7b3-113c.ts'
 import { PLAYER_StartModeAttack113c } from './k2-real-s2c-combat-113c.ts'
 import { MISSILE_DestroyDataAndEvents113c } from './k2-gap-melee-dot-113c.ts'
@@ -976,61 +976,6 @@ export function SUNIT_SyncAdjacentRoomUnitsToClient113c(
   const baseCallees: BootInitGapBCallees113c = callees !== undefined ? callees : {}
   const resolvedCallees: BootInitGapBCallees113c = {
     ...baseCallees,
-    ...(baseCallees.onUnitPreSync !== undefined
-      ? {
-          onUnitPreSync(mem: Memory113c, pg: number, pUnit: number, pCl: number): void {
-            if (
-              pUnit !== 0 &&
-              (mem.u32(pUnit) >>> 0) === 1 &&
-              (mem.u32((pUnit + 0xc4) >>> 0) & 1) !== 0 &&
-              (mem.u32((pUnit + 0x10) >>> 0) >>> 0) !== 1
-            ) {
-              const cls = mem.u32((pUnit + 0x04) >>> 0) >>> 0
-              if (
-                STATES_CheckState113c(mem, pUnit, 0x5d) !== 0 ||
-                cls === 0x123 ||
-                cls === 0x1a1 ||
-                cls === 0x1a2
-              ) {
-                const origFlags = mem.u32((pUnit + 0xc4) >>> 0) >>> 0
-                mem.setU32((pUnit + 0xc4) >>> 0, (origFlags & ~1) >>> 0)
-                try {
-                  baseCallees.onUnitPreSync!(mem, pg, pUnit, pCl)
-                } finally {
-                  mem.setU32((pUnit + 0xc4) >>> 0, (mem.u32((pUnit + 0xc4) >>> 0) | 1) >>> 0)
-                }
-                D2GAME_MONSTER_SendMonsterMovementSync113c(mem, pUnit, pg, pCl, resolvedCallees)
-                if (
-                  baseCallees.onMonsterPostSync !== undefined &&
-                  (mem.u8((pUnit + 0xca) >>> 0) & 1) === 0
-                ) {
-                  baseCallees.onMonsterPostSync(mem, pUnit, pCl)
-                }
-                return
-              }
-            }
-            baseCallees.onUnitPreSync!(mem, pg, pUnit, pCl)
-            if (
-              pUnit !== 0 &&
-              (mem.u32(pUnit) >>> 0) === 1 &&
-              baseCallees.onMonsterPostSync !== undefined &&
-              (mem.u8((pUnit + 0xca) >>> 0) & 1) === 0
-            ) {
-              baseCallees.onMonsterPostSync(mem, pUnit, pCl)
-            }
-          },
-        }
-      : {}),
-    ...(baseCallees.onClearUnitReassignFlags !== undefined ||
-    baseCallees.onMonsterPostSync !== undefined
-      ? {
-          onClearUnitReassignFlags(mem: Memory113c, pUnit: number, pg: number): void {
-            if (baseCallees.onClearUnitReassignFlags !== undefined) {
-              baseCallees.onClearUnitReassignFlags(mem, pUnit, pg)
-            }
-          },
-        }
-      : {}),
     isMonsterOwnedByPlayer:
       baseCallees.isMonsterOwnedByPlayer !== undefined
         ? baseCallees.isMonsterOwnedByPlayer
@@ -1122,6 +1067,21 @@ export function SUNIT_FreeUnit113c(m: Memory113c, pGame: number, pUnit: number):
           pCur = pNext
         }
         m.setU32((pGame + 0x10f8 + dwNodeIdx * 4) >>> 0, 0)
+      }
+      // D2Game:0x6FD02120 -> 0x6FC587E0 -> 0x6FD10390 (`PLAYERLIST_FreeAllPlayerRelations`):
+      // unlink the leaving player's `D2PlayerListStrc` relation node (`+0x38`) from every other
+      // living player in `pGame` via `0x6FD10040 -> 0x6FD0FFD0` so later joiners do not receive
+      // stale `S2C 0x8C` packets referencing departed player GUIDs. Skip for corpse/minimal units
+      // without `D2PlayerDataStrc`.
+      if ((UNITS_GetPlayerData113c(m, pUnit) >>> 0) !== 0) {
+        D2GAME_SUNIT_IterateAllLivingPlayers113c(
+          m,
+          pGame,
+          (mem, gamePtr, pOwnerUnit, pTargetUnit) => {
+            PLAYERLIST_RemoveRelationNode_6FD0FFD0_113c(mem, pTargetUnit, pOwnerUnit, gamePtr)
+          },
+          pUnit,
+        )
       }
       SUNITDMG_FreeAttackerCombatList113c(m, pUnit, pGame)
       // D2Game:0x6FD02120 -> 0x6FC587E0 (`0x6FC58806: call 0x6FC579E0` `PLAYER_FreePlayerCorpses`):

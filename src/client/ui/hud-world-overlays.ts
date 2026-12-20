@@ -73,7 +73,57 @@ import {
 import { resolveTouchHudContext } from './hud-input-router.ts'
 import { getGlobalD2rUiAssetsService, type D2rUiAssetsService } from './d2r-ui-service.ts'
 import { createResolvedHudImagesMap } from './d2r-ui-image-resolver.ts'
-import { withD2rHdSheetDrawImage } from './d2r-hd-sheet.ts'
+import { getD2rHdSheetMeta, withD2rHdSheetDrawImage } from './d2r-hd-sheet.ts'
+
+export interface LoadingDoorFrameRect113c {
+  readonly x: number
+  readonly y: number
+  readonly w: number
+  readonly h: number
+}
+
+/**
+ * Resolves the source crop rect for frame `0..9` of the 1.13c Wanderer loading door strip
+ * (`D2Client.dll 0x6FB71580`).
+ *
+ * `pack-frontend-ui.ts` packs 10 frames of 256×256 with a 1px gutter into a 2-row 2313×513 grid
+ * (frames 0..8 on row 0 at `x = i * 257`, frame 9 on row 1 at `(0, 257)`), whereas D2R HD sheets
+ * and legacy single-row strips use a 2560×256 horizontal row (`x = i * 256, y = 0`).
+ */
+export function resolveLoadingDoorSourceRect113c(
+  rawFrameIdx: number,
+  logicalWidth: number,
+  logicalHeight: number,
+  manifestFrames?: readonly LoadingDoorFrameRect113c[] | undefined,
+  isHdSingleRowSheet = false,
+): { readonly sx: number; readonly sy: number; readonly sw: number; readonly sh: number } {
+  const frameIdx = Math.max(0, Math.min(9, Math.trunc(rawFrameIdx)))
+  if (isHdSingleRowSheet) {
+    return { sx: frameIdx * 256, sy: 0, sw: 256, sh: 256 }
+  }
+  const mf = manifestFrames?.[frameIdx]
+  if (
+    mf &&
+    mf.w > 0 &&
+    mf.h > 0 &&
+    mf.x >= 0 &&
+    mf.y >= 0 &&
+    mf.x + mf.w <= logicalWidth &&
+    mf.y + mf.h <= logicalHeight
+  ) {
+    return { sx: mf.x, sy: mf.y, sw: mf.w, sh: mf.h }
+  }
+  if (logicalWidth < 2560 && logicalHeight >= 512) {
+    const cols = Math.max(1, Math.floor((logicalWidth + 1) / 257))
+    return {
+      sx: (frameIdx % cols) * 257,
+      sy: Math.floor(frameIdx / cols) * 257,
+      sw: 256,
+      sh: 256,
+    }
+  }
+  return { sx: frameIdx * 256, sy: 0, sw: 256, sh: 256 }
+}
 
 interface HudRenderInternal {
   lastHudFrameTiming: { mouseX: number; mouseY: number; drawMs: number } | null
@@ -87,6 +137,10 @@ interface HudRenderInternal {
   activeRenderDockingLayout: DockingLayout | null
   groundItemEnhancements: GroundItemEnhancementsConfig
   images: Map<string, HTMLImageElement>
+  loadingDoorFrames?: {
+    readonly loadingDoor?: readonly LoadingDoorFrameRect113c[] | undefined
+    readonly loadingDoorLocal?: readonly LoadingDoorFrameRect113c[] | undefined
+  }
   itemRects: Record<string, { x: number; y: number; w: number; h: number }>
   portraitRects: Record<string, { x: number; y: number; w: number; h: number }>
   readonly callbacks: {
@@ -467,15 +521,34 @@ export function renderHudFrame(
     ctx.save()
     ctx.fillStyle = '#000000'
     ctx.fillRect(0, 0, profile.width, profile.height)
-    const doorImg =
-      (hud.lang !== 'ENG' ? internal.images.get('loadingDoorLocal') : null) ??
-      internal.images.get('loadingDoor') ??
-      null
+    const localDoorImg = hud.lang !== 'ENG' ? internal.images.get('loadingDoorLocal') : null
+    const doorKey = localDoorImg ? 'loadingDoorLocal' : 'loadingDoor'
+    const doorImg = localDoorImg ?? internal.images.get('loadingDoor') ?? null
     const doorX = Math.trunc(profile.width / 2) - 0x80
     const doorY = Math.trunc(profile.height / 2) - 0x80
-    if (doorImg && (doorImg.naturalWidth ?? 0) >= 256) {
-      const frameIdx = Math.max(0, Math.min(9, Math.trunc(actLoad.frame)))
-      ctx.drawImage(doorImg, frameIdx * 256, 0, 256, 256, doorX, doorY, 256, 256)
+    if (doorImg && (doorImg.naturalWidth || doorImg.width || 0) >= 256) {
+      const hdMeta = getD2rHdSheetMeta(doorImg)
+      const logicalW = hdMeta ? hdMeta.logicalW : (doorImg.naturalWidth || doorImg.width || 0)
+      const logicalH = hdMeta ? hdMeta.logicalH : (doorImg.naturalHeight || doorImg.height || 0)
+      const isHdSingleRow = hdMeta !== undefined && hdMeta.logicalW >= 2560 && hdMeta.logicalH <= 256
+      const rect = resolveLoadingDoorSourceRect113c(
+        actLoad.frame,
+        logicalW,
+        logicalH,
+        internal.loadingDoorFrames?.[doorKey],
+        isHdSingleRow,
+      )
+      ctx.drawImage(
+        doorImg,
+        rect.sx,
+        rect.sy,
+        rect.sw,
+        rect.sh,
+        doorX,
+        doorY,
+        rect.sw,
+        rect.sh,
+      )
     }
     ctx.restore()
     ctx.restore()

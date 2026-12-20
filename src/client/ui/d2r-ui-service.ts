@@ -758,13 +758,19 @@ export class D2rUiAssetsService {
     }
     if (this.frontendManifestState !== 'ready' || !this.frontendManifest) return null
 
-    const entry = this.frontendManifest.images[relPath]
+    const lookupKey =
+      this.frontendManifest.images[relPath] !== undefined
+        ? relPath
+        : relPath === 'loading-door-local-strip.png'
+          ? 'loading-door-strip.png'
+          : relPath
+    const entry = this.frontendManifest.images[lookupKey]
     if (!entry) return null
-    const loaded = this.loadedFrontend.get(relPath)
+    const loaded = this.loadedFrontend.get(lookupKey)
     if (loaded) return loaded.source as HTMLImageElement
-    if (!this.failedFrontend.has(relPath) && !this.inflightFrontend.has(relPath)) {
+    if (!this.failedFrontend.has(lookupKey) && !this.inflightFrontend.has(lookupKey)) {
       void this.ensureSheetEntryLoaded(
-        relPath,
+        lookupKey,
         entry,
         this.frontendManifestRelPath ?? 'frontend/manifest.json',
         this.loadedFrontend,
