@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import { createMemoryStreamPair } from '../../src/netproto/index.ts'
+import { encodeC2sChat } from '../../src/netproto/d2gs/c2s/chat.ts'
 import { decode0x26ChatMessage } from '../../src/netproto/d2gs/s2c/chat.ts'
 import { writeD2sChecksum } from '../../src/netproto/d2s/d2s-format.ts'
 import { STATLIST_GetUnitStat113c, STATLIST_SetUnitStat113c } from '../../src/server/common/statlist.ts'
@@ -1288,5 +1289,72 @@ describe('empty realm game (#10044), kernel callbacks, kick (#10003), endGame (#
     expect(slot54Calls).toBe(0)
     expect(() => bridgeThrow.endGame()).toThrow('boom')
     expect(getRealmKernelCallbacks113c(bridgeThrow.m, bridgeThrow.pGame)).toBeUndefined()
+  })
+
+  it('ignores C2S 0x15 /players variants in closed-realm games (bGameType = 0) and broadcasts them as normal chat via 0x6FCEDBB0', () => {
+    const h = createEmptyRealmHarness()
+    try {
+      h.enterClient(1, 'MpSorc', 1, sorcSave)
+      expect(h.bridge.m.u8((h.bridge.pGame + 0x6a) >>> 0)).toBe(0)
+      expect(h.bridge.getPlayersX()).toBe(1)
+
+      const pktList = h.packets.get(1) ?? []
+      pktList.length = 0
+
+      const lines = [
+        'players set to 8',
+        '/players 8',
+        'players 8',
+        'players: 8',
+        'players set 8',
+      ]
+      for (const line of lines) {
+        h.bridge.feedC2SPacket(1, encodeC2sChat(line))
+        h.bridge.stepFrame()
+      }
+      // Paused queue-1 drain routes C2S 0x15 through the same handler.
+      const pausedLine = 'players set to 6'
+      h.bridge.feedC2SPacket(1, encodeC2sChat(pausedLine))
+      h.bridge.pumpSystemOnlyWhilePaused()
+
+      expect(h.bridge.getPlayersX()).toBe(1)
+      expect(h.bridge.m.u32((h.bridge.pGame + 0x1d20) >>> 0)).toBe(1)
+      expect(h.bridge.m.u32(0x6fd31c1c)).toBe(1)
+
+      const chatPkts = pktList.filter((p) => p[0] === 0x26)
+      expect(chatPkts.filter((p) => p[1] === 0x04)).toHaveLength(0)
+      const normalTexts = chatPkts
+        .filter((p) => p[1] === 0x01)
+        .map((p) => decode0x26ChatMessage(p))
+      for (const expectedText of [...lines, pausedLine]) {
+        expect(normalTexts).toContainEqual(
+          expect.objectContaining({
+            type: 'Chat',
+            from: 'MpSorc',
+            text: expectedText,
+          }),
+        )
+      }
+    } finally {
+      h.bridge.endGame()
+    }
+
+    // Explicit `gameType: 0` without `realmHost` keeps `pGame + 0x6A === 0` (not overwritten to 3)
+    // and likewise refuses C2S 0x15 `/players` interception.
+    const bareRealm = new LocalKernelD2gsAdapter113c({
+      charName: 'MpSorc',
+      classId: 1,
+      gameType: 0,
+    })
+    try {
+      expect(bareRealm.bridge.m.u8((bareRealm.bridge.pGame + 0x6a) >>> 0)).toBe(0)
+      expect(bareRealm.getPlayersX()).toBe(1)
+      bareRealm.bridge.feedC2SPacket(bareRealm.handle.clientId, encodeC2sChat('players set to 8'))
+      bareRealm.bridge.stepFrame()
+      expect(bareRealm.getPlayersX()).toBe(1)
+      expect(bareRealm.bridge.m.u8((bareRealm.bridge.pGame + 0x6a) >>> 0)).toBe(0)
+    } finally {
+      bareRealm.leave()
+    }
   })
 })

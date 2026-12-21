@@ -130,11 +130,16 @@ export interface SoundVoiceBackend {
   /** The channel stops (StopChannel, end of buffer, StopAll). */
   stop(voice: number): void
   /**
-   * D2Client.dll 0x6fb0d8fb..0x6fb0d921 -> D2sound.#10052 (`0x6fabd33c`):
+   * D2Client.dll 0x6fb0d8fb..0x6fb0d921 -> D2sound.#10026 (`0x6fabd33c`):
    * Sets the per-channel EAX wet reverb send mix (`1.0f` when `Sounds.txt` `Reverb != 0`, `0.0f` when `Reverb == 0`)
    * on non-stereo EAX channels (`soundMode == 2 && !Stereo`, channel flag `0x4`).
    */
   setReverbMix?(voice: number, mix: number): void
+  /**
+   * D2Client.dll 0x6fb0d1d0 -> D2sound.#10051 (`0x6F9B6CE0`) `SetOcclusion(sample, occlusion)`:
+   * Pushes the record's smoothed wall/indoor occlusion float (`0.0..1.0`) before `SetVolume`.
+   */
+  setOcclusion?(voice: number, occlusion: number): void
   /**
    * D2Client.dll 0x6fb0cf90 -> D2sound.#10058 (`0x6fabd306`):
    * Applies the active `SoundEnviron.txt` EAX preset (scaled by `0.001f`) to the wet reverb convolver bus.
@@ -183,6 +188,8 @@ export interface PlaySoundOptions {
   readonly local?: boolean | undefined
   readonly volume?: number | undefined
   readonly overrideVol?: number | undefined
+  /** Pre-selected single variant ID (used by async loader so `r.id` remains `soundId` until `StartSound`). */
+  readonly prePickedVariantId?: number | undefined
 }
 
 /** Row input accepted by `SoundRecords113c` (the generated `SoundsRow113c`, or test rows). */
@@ -240,6 +247,7 @@ interface NormalizedSoundRow113c {
   readonly stereo: number
   readonly tracking: boolean
   readonly solo: boolean
+  readonly musicVol: boolean
   readonly block1: number
   readonly nBlocks: number
 }
@@ -268,6 +276,7 @@ function normalizeRow(row: SoundRecordRowInput113c): NormalizedSoundRow113c {
     stereo: typeof row.stereo === 'boolean' ? (row.stereo ? 1 : 0) : (row.stereo ?? 0),
     tracking: Boolean(row.tracking),
     solo: Boolean(row.solo),
+    musicVol: Boolean(row.musicVol),
     block1: row.block1 ?? -1,
     nBlocks: row.nBlocks,
   }
@@ -292,7 +301,7 @@ export type SoundSampleFactsSource113c = (soundId: number) => SoundSampleFacts11
 
 type PcmFacts113c = Extract<SoundSampleFacts113c, { kind: 'pcm' }>
 
-/** Inputs of UpdateChannel 0x6fb0d1d0 (Music Vol = 0 rows; 2D or stereo channel). */
+/** Inputs of UpdateChannel 0x6fb0d1d0 (incl. Music Vol, Positional Bias, and Occlusion). */
 export interface ChannelInput113c {
   /** Record volume rec+0x1c (0..255). */
   readonly vol: number
@@ -300,6 +309,10 @@ export interface ChannelInput113c {
   readonly volume: number
   /** D2sound #10001 master volume (0..100). */
   readonly master: number
+  /** D2sound #10011 music volume (0..100, default 50). Applied when `musicVolRow === true` (`0x6fb0d242..0x6fb0d267`). */
+  readonly musicVol?: number | undefined
+  /** Sounds.txt row byte `+0x53` (`Music Vol` != 0). */
+  readonly musicVolRow?: boolean | undefined
   readonly pauseDuck: number
   readonly soloDuck: number
   /** The record's id is in 1–15, 52–71 or 0x1231–0x125a (no pause duck). */
@@ -314,6 +327,14 @@ export interface ChannelInput113c {
   readonly maxDist: number
   /** The record plays on a stereo channel (flags 1): #10047 / #10028 are skipped (0x6fb0d4a5–0x6fb0d4c7). */
   readonly stereoChannel?: boolean | undefined
+  /** Smoothed wall/indoor occlusion float (`[rec+0x20]`, `0.0..1.0`, `0x6FB38440` -> `#10051` / `#10008`). */
+  readonly occlusion?: number | undefined
+  /** D2sound.#10059 sound mode (`0` = 2D, `1` = 3D DS3D, `2` = 3D EAX2). */
+  readonly soundMode?: 0 | 1 | 2 | undefined
+  /** D2sound.#10067 Positional Bias (`0..100`, default `50`, `0x6FB0D307..0x6FB0D3D4`). */
+  readonly positionalBias?: number | undefined
+  /** True when channel uses 3D/EAX2 hardware path (`flags & 4 && soundMode == 2`, skips 2D `#10008` occlusion). */
+  readonly is3DChannel?: boolean | undefined
 }
 
 export interface ChannelOutput113c {
@@ -362,26 +383,83 @@ export function attenuationPan113c(x: number, y: number, z: number): { att: numb
 }
 
 /**
- * UpdateChannel 0x6fb0d1d0 for a Music Vol = 0 row, then D2sound #10008 (volume, scale 255, occlusion 0) and,
- * on a 2D channel (flags 0), #10047 / #10028 (attenuation and pan).
+ * `D2Client.dll 0x6FB38440` (`ComputeOcclusion(soundId, unit)`):
+ * - Returns `0.0` when `Sounds.txt` `Falloff == 4` (`0x6fb38462..0x6fb38466`).
+ * - When `groupBase == 0xCA` (`202`, thunder), returns `0.5` if `SoundEnviron[playerEnv].Indoors != 0`, else `0.0` (`0x6fb38468..0x6fb3849a`).
+ * - Otherwise queries LOS blockage (`D2Common.#10839(gpPlayer, unit, 0x2)`): returns `0.5` if blocked, `0.0` if clear (`0x6fb3849c..0x6fb384bb`).
+ */
+export function computeSoundOcclusion113c(
+  row: { readonly falloff: number; readonly groupBase: number },
+  unit: SoundUnitRef113c | null,
+  isPlayerIndoors: boolean,
+  isLosBlocked: boolean,
+): number {
+  if (row.falloff === 4) return 0
+  if (row.groupBase === 0xca) {
+    return isPlayerIndoors ? F32_0P5 : 0
+  }
+  if (unit !== null && isLosBlocked) {
+    return F32_0P5
+  }
+  return 0
+}
+
+/**
+ * UpdateChannel `0x6fb0d1d0` + D2sound `#10008` (`0x6f9b6e20` volume + `(1 - occlusion)`),
+ * Music Vol scaling (`0x6fb0d242..0x6fb0d267`), Positional Bias (`0x6fb0d307..0x6fb0d3d4`),
+ * and `#10047` / `#10028` (attenuation and pan).
  */
 export function channelOutput113c(input: ChannelInput113c): ChannelOutput113c {
-  let v = tdiv(input.master * input.vol, 100) // 0x6fb0d269..0x6fb0d288
+  let baseVol = input.vol
+  if (input.musicVolRow === true) {
+    const mVol = input.musicVol !== undefined ? Math.max(0, Math.min(100, Math.trunc(input.musicVol))) : 50
+    baseVol = tdiv(mVol * baseVol, 100) // 0x6fb0d242..0x6fb0d267
+  }
+  let v = tdiv(input.master * baseVol, 100) // 0x6fb0d269..0x6fb0d288
   if (input.pauseDuck !== 100 && !input.pauseExempt) v = tdiv(input.pauseDuck * v, 100) // 0x6fb0d2ba
   if (input.soloDuck !== 100 && !input.soloRow) v = tdiv(input.soloDuck * v, 100) // 0x6fb0d2eb
+  // 0x6fb0d307..0x6fb0d3d4: Positional Bias (`D2sound.#10067`, 0..100, default 50) in soundMode 1 or 2
+  const mode = input.soundMode ?? 0
+  const bias = input.positionalBias ?? 50
+  const is3D = input.is3DChannel ?? (!input.stereoChannel && mode >= 1)
+  if ((mode === 1 || mode === 2) && bias !== 50) {
+    const delta = tdiv(2 * bias - 100, 3)
+    if (delta > 0) {
+      // 0x6fb0d345..0x6fb0d38e: checks `ch->hSample != NULL` (applies to all active channels)
+      const attBias = tdiv(delta * 255, 50)
+      v = tdiv((255 - attBias) * v, 255)
+    } else if (is3D && delta < 0) {
+      // 0x6fb0d392..0x6fb0d3d4: checks `(ch->flags & 2) != 0` (all non-stereo channels in soundMode 1/2)
+      const attBias = tdiv(delta * 255, 50)
+      v = tdiv((255 + attBias) * v, 255)
+    }
+  }
   const fx = Math.fround(input.x)
   const fy = Math.fround(input.y)
   const d = Math.sqrt(fx * fx + fy * fy)
   if (d > input.minDist) v = Math.trunc(((input.maxDist - d) * v) / (input.maxDist - input.minDist)) // 0x6fb0d428..0x6fb0d450
   let v2 = tdiv(input.volume * v, 255) // 0x6fb0d45d..0x6fb0d4a3
+  const occ =
+    input.occlusion !== undefined && Number.isFinite(input.occlusion)
+      ? Math.max(0, Math.min(1, input.occlusion))
+      : 0
+  // D2sound.#10008 (0x6f9b6e50..0x6f9b6e71): skips software 2D `(1 - occ)` scaling ONLY when
+  // `(ch->flags & 4) && soundMode == 2` because EAX2 `#10051 SetOcclusion` attenuates both dry & wet.
+  const skip2dOcc = is3D && mode === 2
   if (input.stereoChannel === true) {
     // 0x6fb0d4a5: a stereo channel skips #10047 / #10028 (no attenuation, pan left at the buffer's centre).
+    if (!skip2dOcc && occ > 0) {
+      v2 = Math.trunc((1 - occ) * v2) // D2sound.#10008 0x6f9b6e5f..0x6f9b6e71
+    }
     const volMb = dsMb(v2, 255)
     const both = amp(volMb)
     return { v, att: 255, pan: 128, v2, volMb, panMb: 0, left: both, right: both }
   }
   const { att, pan } = attenuationPan113c(input.x, input.y, input.z)
   v2 = tdiv(att * v2, 255) // 0x6fb0d4cc..0x6fb0d4e6
+  if (!skip2dOcc && occ > 0) {
+    v2 = Math.trunc((1 - occ) * v2) // D2sound.#10008 0x6f9b6e5f..0x6f9b6e71
+  }
   const volMb = dsMb(v2, 255) // #10008 0x6f9b6e20: v' = v2 * 255 / 255
   let panMb = 0
   let left = amp(volMb)
@@ -488,8 +566,12 @@ interface SoundRecord {
   playTick: number
   playOffset: number
   facts: PcmFacts113c | null
+  /** `+0x20`: smoothed wall/indoor occlusion float (`0.0..0.5`, ramps ±0.05/tick, `0x6FB38440` / `0x6FB38DD0`). */
+  occlusion: number
   /** Port hold (`PlaySoundOptions.asyncPending`). */
   asyncPending: boolean
+  /** Pre-selected variant ID rolled by async loader before `StartSound`. */
+  prePickedVariantId: number | undefined
 }
 
 /** A D2Client channel (`0x6fbc75c0 + 0x20·index`: handle, flags, record). */
@@ -506,6 +588,14 @@ export interface SoundRecordsOptions {
   readonly rng?: D2Rng | undefined
   /** D2sound #10001 master volume, 0..100 (default 100). */
   readonly master?: (() => number) | undefined
+  /** D2sound #10011 music volume, 0..100 (default 50). */
+  readonly musicVolume?: (() => number) | undefined
+  /** D2sound #10067 positional bias, 0..100 (default 50). */
+  readonly positionalBias?: (() => number) | undefined
+  /** D2Common.#10839(gpPlayer, unit, 0x2) wall/LOS occlusion predicate (`0x6FB38440`). */
+  readonly isLineOfSightBlocked?: ((unit: SoundUnitRef113c) => boolean) | undefined
+  /** SoundEnviron[playerEnv].Indoors predicate for thunder (`0xCA`) occlusion (`0x6FB38440`). */
+  readonly isPlayerIndoors?: (() => boolean) | undefined
   /** The pause test of 0x6fb39449 (local game with a menu open); always false online (default). */
   readonly paused?: (() => boolean) | undefined
   /** The local player's sub-tile position (D2Common #10628 of `[0x6fbcbbfc]`). Required for unit-attached sounds. */
@@ -547,6 +637,7 @@ export interface SoundRecordView {
   readonly priority: number
   readonly start: number
   readonly savedPos: number
+  readonly occlusion: number
   readonly units: readonly SoundUnitRef113c[]
   readonly asyncPending: boolean
 }
@@ -595,6 +686,10 @@ function compareActive113c(a: SoundRecord, b: SoundRecord): number {
 export class SoundRecords113c {
   private readonly rng: D2Rng | undefined
   private readonly masterOf: () => number
+  private musicVolumeOf: () => number
+  private positionalBiasOf: () => number
+  private isLosBlockedOf: ((unit: SoundUnitRef113c) => boolean) | undefined
+  private isPlayerIndoorsOf: (() => boolean) | undefined
   private readonly pausedOf: () => boolean
   private readonly listenerPosOf: (() => { x: number; y: number }) | undefined
   private explicitListener: { x: number; y: number } | null = null
@@ -624,7 +719,6 @@ export class SoundRecords113c {
   private soloDuckValue = 100
   private lastDuckNow = 0
   private nextVoice = 1
-  private readonly eagerStartOnPlay: boolean
   private externalSoloActive = false
   private soundModeValue: 0 | 1 | 2 = 0
   private readonly soundModeOf: (() => 0 | 1 | 2) | undefined
@@ -635,12 +729,15 @@ export class SoundRecords113c {
   constructor(options?: SoundRecordsOptions) {
     this.rng = options?.rng
     this.masterOf = options?.master ?? (() => 100)
+    this.musicVolumeOf = options?.musicVolume ?? (() => 50)
+    this.positionalBiasOf = options?.positionalBias ?? (() => 50)
+    this.isLosBlockedOf = options?.isLineOfSightBlocked
+    this.isPlayerIndoorsOf = options?.isPlayerIndoors
     this.pausedOf = options?.paused ?? (() => false)
     this.listenerPosOf = options?.listenerPos
     this.voicesValue = options?.voices ?? SILENT_SOUND_VOICES
     for (const row of options?.rows ?? SOUNDS_113C) this.rows.set(row.id, normalizeRow(row))
     this.rowCount = options?.rowCount ?? SOUNDS_ROW_COUNT_113C
-    this.eagerStartOnPlay = options?.rows === undefined
     this.sampleFactsOf =
       options?.sampleFacts ??
       (options?.rows === undefined ? defaultBakedSampleFacts113c : undefined)
@@ -780,6 +877,45 @@ export class SoundRecords113c {
     return this.rows.get(soundId)?.reverb === true
   }
 
+  /** Sets `D2sound.#10011` music volume provider (`0..100`). */
+  setMusicVolumeProvider(fn: () => number): void {
+    this.musicVolumeOf = fn
+  }
+
+  /** Sets `D2sound.#10067` positional bias provider (`0..100`). */
+  setPositionalBiasProvider(fn: () => number): void {
+    this.positionalBiasOf = fn
+  }
+
+  /** Sets `D2Common.#10839(gpPlayer, unit, 2)` wall/LOS blockage checker (`0x6FB38440`). */
+  setLineOfSightBlockedChecker(fn: ((unit: SoundUnitRef113c) => boolean) | undefined): void {
+    this.isLosBlockedOf = fn
+  }
+
+  /** Sets `SoundEnviron[playerEnv].Indoors` checker (`0x6FB38440` thunder occlusion). */
+  setPlayerIndoorsChecker(fn: (() => boolean) | undefined): void {
+    this.isPlayerIndoorsOf = fn
+  }
+
+  /** Returns current `voiceReverbMix` map size (diagnostic for leak checks, `0x6FB380E0`). */
+  getVoiceReverbMixMapSize(): number {
+    return this.voiceReverbMix.size
+  }
+
+  /** Computes `D2Client.dll 0x6FB38440` (`ComputeOcclusion`) for `(row, unit)`. */
+  computeOcclusionFor(row: NormalizedSoundRow113c, unit: SoundUnitRef113c | null): number {
+    const indoors = this.isPlayerIndoorsOf?.() === true
+    const blocked = unit !== null && this.isLosBlockedOf !== undefined ? this.isLosBlockedOf(unit) === true : false
+    return computeSoundOcclusion113c(row, unit, indoors, blocked)
+  }
+
+  /** Deterministically picks a variant id for `id` using the same 1.13c RNG (`0x6FB0EE70`). */
+  peekOrPickVariantId(id: number, a2 = 0): number {
+    const row = this.rows.get(id)
+    if (!row || (a2 & 1) !== 0 || row.groupSize <= 1 || this.rng === undefined) return id
+    return this.pickVariant(id)
+  }
+
   /** Returns the EAX wet reverb send mix (`1.0` or `0.0`) assigned to `voice` at `StartSound` (`0x6fb0d903..0x6fb0d921`). */
   getVoiceReverbMix(voice: number): number {
     return this.voiceReverbMix.get(voice) ?? 0
@@ -820,6 +956,7 @@ export class SoundRecords113c {
         priority: r.priority,
         start: r.start,
         savedPos: r.savedPos,
+        occlusion: r.occlusion,
         units: [...r.units],
         asyncPending: r.asyncPending,
       }
@@ -851,6 +988,7 @@ export class SoundRecords113c {
   gameInit(): void {
     this.stopAll()
     this.recent.clear()
+    this.voiceReverbMix.clear()
     this.handleCounter = 0
     this.clock = 0
   }
@@ -859,6 +997,7 @@ export class SoundRecords113c {
   stopAll(): void {
     for (const r of this.active) this.freeRecord(r)
     this.active = []
+    this.voiceReverbMix.clear()
   }
 
   /**
@@ -878,24 +1017,11 @@ export class SoundRecords113c {
     if (row.volume === 0) return 0 // 0x6fb38ab7
     const delay = options.delayTicks ?? 0
     if (!Number.isInteger(delay) || delay < 0) throw new Error(`SoundRecords113c.play: delay ${String(delay)}`)
-    const a2 = options.a2 ?? (options.volume !== undefined ? 2 : 0)
+    const a2 = options.a2 ?? 0
     const a3 = options.a3 ?? 0
     if (!Number.isInteger(a2) || !Number.isInteger(a3)) throw new Error(`SoundRecords113c.play: a2 ${String(a2)} / a3 ${String(a3)}`)
     const unit = options.unit ?? null
     const now = this.clock
-
-    // D9 unshipped WAV exception check: immediately record unshipped and return 0 without throwing
-    if (D9_UNSHIPPED_SOUND_IDS_SET_113C.has(id)) {
-      const picked = (a2 & 1) === 0 && row.groupSize > 1 && this.rng !== undefined ? this.pickVariant(id) : id
-      if (D9_UNSHIPPED_SOUND_IDS_SET_113C.has(picked)) {
-        const recent = this.recentOf(id)
-        recent[1] = recent[0]
-        recent[0] = picked
-        this.unavailable.unshipped += 1
-        this.onUnavailable?.(picked, 'unshipped')
-        return 0
-      }
-    }
 
     // Compound 0x6fb38ac8 → 0x6fb37fe0: reuse the first active record of the group (any state, stop == 0)
     // within `Compound` ticks (unsigned age) or without an age limit for a negative Compound.
@@ -950,7 +1076,10 @@ export class SoundRecords113c {
       playTick: 0,
       playOffset: 0,
       facts: null,
+      // D2Client.dll 0x6FB38B0C..0x6FB38B65 -> 0x6FB38440: immediately initialize occlusion [rec+0x20] when unit != NULL
+      occlusion: unit !== null ? this.computeOcclusionFor(row, unit) : 0,
       asyncPending: options.asyncPending ?? false,
+      prePickedVariantId: options.prePickedVariantId,
     }
     if (unit !== null) {
       const p = this.unitPosition(unit, id) // 0x6fb38b26–0x6fb38b35
@@ -980,26 +1109,7 @@ export class SoundRecords113c {
     this.pool[slot] = r
     this.active.unshift(r) // D2sound #10034 prepends to [0x6fbcbf30]
     this.attachUnit(r, unit)
-
-    if (this.eagerStartOnPlay && delay === 0 && !r.asyncPending && this.master() > 0) {
-      const maxDist2 = Math.fround(falloffMaxDist(row.falloff) ** 2)
-      if (r.dist2 <= maxDist2) {
-        const started = this.startSound(r, now)
-        if (started) {
-          r.state = 1
-          this.updateChannel(r, this.row(r.id))
-        } else {
-          const playRow = this.row(r.id)
-          if (!playRow.loop && !(playRow.asyncOnly && this.sampleStateOf?.(r.id) === 'loading')) {
-            const idx = this.active.indexOf(r)
-            if (idx >= 0) this.active.splice(idx, 1)
-            this.freeRecord(r)
-            if (D9_UNSHIPPED_SOUND_IDS_SET_113C.has(r.id)) return 0
-          }
-        }
-      }
-    }
-
+    // D2Client.dll 0x6FB38A70: always leave state=0 (pending); variant pick and channel start run in SoundUpdate (0x6FB38DD0).
     return r.handle
   }
 
@@ -1035,6 +1145,12 @@ export class SoundRecords113c {
   setAsyncReady(handle: number): void {
     const r = this.find(handle)
     if (r !== undefined) r.asyncPending = false
+  }
+
+  /** Stores a deferred single-variant pick for an async-pending record (`0x6FB0EBC0`). */
+  setPrePickedVariantId(handle: number, variantId: number): void {
+    const r = this.find(handle)
+    if (r !== undefined) r.prePickedVariantId = variantId
   }
 
   /** SetVolume 0x6fb37ed0 (rec+0x1c). */
@@ -1074,28 +1190,29 @@ export class SoundRecords113c {
 
   /**
    * 0x6fb38810: stops via `StopWithFade` (0x6fb38550) every active ambience record in `52..71` (`0x34..0x47`)
-   * whose `groupBase` is neither `groupBase(keepId1)` nor `groupBase(keepId2)`.
+   * whose raw `row.groupBase` (`[row+0x60]`) equals neither raw `keepId1` nor raw `keepId2`
+   * (args are compared directly without normalizing through `groupBase`, `0x6fb38856` / `0x6fb3887d`).
    */
   stopAmbienceExcept113c(keepId1: number, keepId2: number): void {
-    const keepGroup1 = keepId1 > 0 && keepId1 < this.rowCount ? this.row(keepId1).groupBase : -1
-    const keepGroup2 = keepId2 > 0 && keepId2 < this.rowCount ? this.row(keepId2).groupBase : -1
     for (const r of this.active) {
       if (r.id < 52 || r.id > 71) continue
       const grp = this.row(r.id).groupBase
-      if (grp === keepGroup1 || grp === keepGroup2) continue
+      if (grp === keepId1 || grp === keepId2) continue
       this.stopWithFade(r)
     }
   }
 
   /**
    * 0x6fb38770: stops via `StopWithFade` (0x6fb38550) every active environment event record in `72..201`
-   * (`0x48..0xc9`) whose `groupBase` is not `groupBase(keepId)`.
+   * (`0x48..0xc9`) whose raw `row.groupBase` (`[row+0x60]`) equals neither raw `keepId1` nor raw `keepId2`
+   * (args are NOT normalized through `groupBase`, `0x6fb387b6` / `0x6fb387dd` — preserves nested-group
+   * semantics such as `event_lair_1` 138 where `row[138].groupBase === 134` and `row[139..142].groupBase === 138`).
    */
-  stopEventsExcept113c(keepId: number): void {
-    const keepGroup = keepId > 0 && keepId < this.rowCount ? this.row(keepId).groupBase : -1
+  stopEventsExcept113c(keepId1: number, keepId2 = 0): void {
     for (const r of this.active) {
       if (r.id < 72 || r.id > 201) continue
-      if (this.row(r.id).groupBase === keepGroup) continue
+      const grp = this.row(r.id).groupBase
+      if (grp === keepId1 || grp === keepId2) continue
       this.stopWithFade(r)
     }
   }
@@ -1120,6 +1237,18 @@ export class SoundRecords113c {
     const [lo, hi] = LOCAL_SPEECH_SOUND_RANGE_113C
     for (const r of this.active) {
       if (r.id < lo || r.id > hi) continue
+      this.stopWithFade(r)
+    }
+  }
+
+  /**
+   * D2Client.dll 0x6fb388b0..0x6fb3892f (`StopMusic`): stops via `StopWithFade` (0x6fb38550) every
+   * active record in `musicRange` `4657..4684` (`[0x6fbcc25c..0x6fbcc260]`), leaving quest stingers
+   * (`4685..4698`) and title music (`4699`) untouched.
+   */
+  stopMusicRecords113c(): void {
+    for (const r of this.active) {
+      if (r.id < 4657 || r.id > 4684) continue
       this.stopWithFade(r)
     }
   }
@@ -1212,60 +1341,79 @@ export class SoundRecords113c {
   }
 
   /**
-   * 0x6fad3120 (`DetachAllUnitSounds`) -> 0x6fb38c20(handle, unit, bForceStop):
-   * detaches `unit` from every active sound record (looping or one-shot, local or remote).
-   * When a record has no remaining attached units:
-   * - `forceStop === true` (0x6fb38cc0): unconditionally calls `StopWithFade` (even for one-shots).
-   * - `forceStop === false`: one-shots and fading-out loops survive; active loops call `StopWithFade`.
+   * D2Client.dll `0x6FB38C20` (`DetachUnitFromSound(handle, unit, forceStop)`): removes only the
+   * FIRST matching entry of `unit` from `[rec+0x28]` via `D2sound!#10062` (`0x6f9b86c0`), preserving
+   * duplicate Compound-reuse reference counts. When `[rec+0x28]` becomes empty, calls `StopWithFade`
+   * (`0x6FB38550`) if `forceStop` is true or if the row is a loop not already fading to 0.
+   */
+  detachUnitFromSound(handle: number, unit: SoundUnitRef113c, forceStop = false): boolean {
+    if (handle === 0) return false
+    const r = this.find(handle)
+    if (r === undefined) return false
+    return this.detachOneUnitFromRecord(r, unit, forceStop)
+  }
+
+  private detachOneUnitFromRecord(r: SoundRecord, unit: SoundUnitRef113c, forceStop: boolean): boolean {
+    const idx = r.units.findIndex((u) => sameUnit(u, unit))
+    if (idx < 0) return false
+    // D2sound!#10062 (0x6f9b86c0): unlink only the FIRST matching unit node.
+    r.units.splice(idx, 1)
+    if (r.units.length > 0) return true // 0x6fb38cb6: shared/duplicate attachment keeps record alive
+    if (forceStop) {
+      // 0x6fb38cc0..0x6fb38cca: bForceStop != 0 forces StopWithFade even on one-shots
+      this.stopWithFade(r)
+      return true
+    }
+    const row = this.row(r.id)
+    const keepsPlaying = !row.loop || (r.fading && r.ft === 0) // 0x6fb38c98..0x6fb38cb1
+    if (!keepsPlaying) this.stopWithFade(r)
+    return true
+  }
+
+  /**
+   * 0x6fad3120 (`DetachAllUnitSounds`) -> loops every handle in `[unit+0x78]` calling
+   * `0x6fb38c20(handle, unit, bForceStop)` once per attachment (detaching all duplicate entries of
+   * `unit` across all records when a unit is removed).
    *
    * @returns number of records from which `unit` was detached.
    */
   detachUnitSounds(unit: SoundUnitRef113c, forceStop = false): number {
     let detached = 0
     for (const r of this.active) {
-      if (!r.units.some((u) => sameUnit(u, unit))) continue
-      r.units = r.units.filter((u) => !sameUnit(u, unit))
-      detached += 1
-      if (r.units.length > 0) continue // 0x6fb38cb6: shared Compound sound stays alive for remaining units
-      if (forceStop) {
-        // 0x6fb38cc0..0x6fb38cca: bForceStop != 0 forces StopWithFade even on one-shots
-        this.stopWithFade(r)
-        continue
+      let removedAny = false
+      while (this.detachOneUnitFromRecord(r, unit, forceStop)) {
+        removedAny = true
       }
-      const row = this.row(r.id)
-      const keepsPlaying = !row.loop || (r.fading && r.ft === 0) // 0x6fb38c98..0x6fb38cb1
-      if (!keepsPlaying) this.stopWithFade(r)
+      if (removedAny) detached += 1
     }
     return detached
   }
 
   /**
-   * 0x6fad3070 → 0x6fb38c20(handle, unit, 0): detaches `unit` from every active looping sound record;
-   * each record left with no attached units is stopped via `StopWithFade` (0x6fb38550).
+   * 0x6fad3070 → 0x6fb38c20(handle, unit, forceStop): detaches one matching entry of `unit` from
+   * every active looping sound record; each record left with no attached units is stopped via
+   * `StopWithFade` (0x6fb38550) when `forceStop` is true or the loop is not already fading to 0.
    *
    * @returns number of records from which `unit` was detached.
    */
-  stopUnitLoopSounds(unit: SoundUnitRef113c): number {
+  stopUnitLoopSounds(unit: SoundUnitRef113c, forceStop = false): number {
     let detached = 0
     for (const r of this.active) {
       const row = this.row(r.id)
       if (!row.loop) continue
-      if (!r.units.some((u) => sameUnit(u, unit))) continue
-      r.units = r.units.filter((u) => !sameUnit(u, unit))
-      detached += 1
-      if (r.units.length > 0) continue // 0x6fb38cb6: shared Compound loop stays alive for remaining units
-      const keepsPlaying = r.fading && r.ft === 0 // 0x6fb38ca4..0x6fb38cb1
-      if (!keepsPlaying) this.stopWithFade(r)
+      if (this.detachOneUnitFromRecord(r, unit, forceStop)) {
+        detached += 1
+      }
     }
     return detached
   }
 
   /**
-   * 0x6fad25d0 + StopSound 0x6fb38bf0 (used by SKILLS_CltDo45_Whirlwind 0x6fb76472 / 0x6fb7655d for
-   * barbarian_whirlwind 2531): detaches `unit` from active records in `soundId`'s variant group
-   * (`[groupBase, groupBase + leader.groupSize)`) and stops/fades each record left with no attached units.
+   * 0x6fad25d0 + 0x6fb38c20(handle, unit, forceStop): detaches one matching entry of `unit` from
+   * active records in `soundId`'s variant group (`[groupBase, groupBase + leader.groupSize)`) and
+   * stops/fades each record left with no attached units per `0x6fb38c98..0x6fb38cca`.
    */
-  stopUnitSound(unit: SoundUnitRef113c, soundId: number): number {
+  stopUnitSound(unit: SoundUnitRef113c, soundId: number, forceStop = true): number {
     const range = this.resolveSoundGroupRange(soundId)
     if (range === null) return 0
     const { groupBase, groupEnd } = range
@@ -1273,12 +1421,9 @@ export class SoundRecords113c {
     for (const r of this.active) {
       if (r.stop || r.state === 2) continue
       if (r.id < groupBase || r.id >= groupEnd) continue
-      if (!r.units.some((u) => sameUnit(u, unit))) continue
-      r.units = r.units.filter((u) => !sameUnit(u, unit))
-      stopped += 1
-      if (r.units.length > 0) continue
-      const keepsPlaying = r.fading && r.ft === 0
-      if (!keepsPlaying) this.stopWithFade(r)
+      if (this.detachOneUnitFromRecord(r, unit, forceStop)) {
+        stopped += 1
+      }
     }
     if (stopped === 0 && unit.isLocalPlayer === true) {
       return this.stopSoundById(soundId)
@@ -1329,7 +1474,9 @@ export class SoundRecords113c {
 
     for (const r of this.active) {
       const row = this.row(r.id)
-      const canPlay = masterOn
+      // D2Client.dll 0x6FB38EE0..0x6FB38F1A: music range 4657..4684 requires musicVol > 0 (`D2sound.#10011`)
+      const isMusicRange = r.id >= 4657 && r.id <= 4684
+      const canPlay = masterOn && (!isMusicRange || this.musicVolumeOf() > 0)
       if (r.state === 2) {
         // 0x6fb38f28..0x6fb38f6a
         if (r.channel !== -1) throw new Error(`SoundRecords113c: stopped record ${String(r.handle)} holds a channel (assert 0x349)`)
@@ -1346,10 +1493,12 @@ export class SoundRecords113c {
         continue
       }
 
-      // Tracking 0x6fb38f6f..0x6fb39066: the closest attached unit (strict <, first in list order wins).
+      // Tracking 0x6fb38f7b..0x6fb390c8: requires `row.Tracking (+0x51) != 0 && rec->units != NULL`;
+      // updates closest attached unit (strict <) + per-unit occlusion average & ±0.05/tick ramp.
       if (row.tracking && r.units.length > 0) {
         let best: { x: number; y: number; z: number } | null = null
         let bestD2 = 0
+        let occSum = 0
         for (const u of r.units) {
           const p = this.unitPosition(u, r.id)
           const d2 = p.y * p.y + p.x * p.x
@@ -1357,8 +1506,15 @@ export class SoundRecords113c {
             best = p
             bestD2 = Math.fround(d2)
           }
+          occSum += this.computeOcclusionFor(row, u)
         }
         if (best !== null) setPos(r, best.x, best.y, best.z)
+        const targetOcc = Math.fround(occSum / r.units.length)
+        if (r.occlusion < targetOcc) {
+          r.occlusion = Math.fround(Math.min(targetOcc, r.occlusion + F32_0P05))
+        } else if (r.occlusion > targetOcc) {
+          r.occlusion = Math.fround(Math.max(targetOcc, r.occlusion - F32_0P05))
+        }
       }
 
       if (r.fading) {
@@ -1467,6 +1623,7 @@ export class SoundRecords113c {
     for (const ch of this.channels) {
       const r = ch.record
       if (r === null || this.row(r.id).loop || !this.bufferEnded(r, now)) continue
+      this.voiceReverbMix.delete(r.voice)
       this.voicesValue.stop(r.voice)
       ch.record = null
       r.channel = -1
@@ -1655,7 +1812,12 @@ export class SoundRecords113c {
    */
   private startSound(r: SoundRecord, now: number): boolean {
     const requested = r.id
-    if ((r.a2 & 1) === 0) r.id = this.pickVariant(requested) // 0x6fb0d7d1..0x6fb0d7dd
+    if (r.prePickedVariantId !== undefined) {
+      r.id = r.prePickedVariantId
+      r.prePickedVariantId = undefined
+    } else if ((r.a2 & 1) === 0) {
+      r.id = this.pickVariant(requested) // 0x6fb0d7d1..0x6fb0d7dd
+    }
 
     // 0x6fb0d7e4..0x6fb0d808
     const other = this.findPlayingRecordOf(r.id, now)
@@ -1689,13 +1851,14 @@ export class SoundRecords113c {
     // nBlocks == 1: the buffer loops from Block 1 (#10050(handle, Block1 << 1), a byte offset of 16-bit PCM).
     const loopStartFrames = row.nBlocks === 1 ? Math.floor((row.block1 * 2) / (2 * facts.channels)) : 0
     if (this.getSoundMode() === 2 && row.stereo === 0) {
-      // 0x6fb0d8fb..0x6fb0d921: EAX channel (bl & 4) -> D2sound.#10052(channel, row.reverb ? 1.0f : 0.0f)
+      // 0x6fb0d8fb..0x6fb0d921: EAX channel (bl & 4) -> D2sound.#10026(channel, row.reverb ? 1.0f : 0.0f)
       const reverbMix = row.reverb ? 1 : 0
       this.voiceReverbMix.set(r.voice, reverbMix)
       this.voicesValue.setReverbMix?.(r.voice, reverbMix)
     } else {
       this.voiceReverbMix.set(r.voice, 0)
     }
+    this.voicesValue.setOcclusion?.(r.voice, r.occlusion)
     this.voicesValue.start(r.voice, r.id, row.loop, r.playOffset, loopStartFrames)
     return true
   }
@@ -1775,6 +1938,7 @@ export class SoundRecords113c {
     } else {
       r.savedPos = 0
     }
+    this.voiceReverbMix.delete(r.voice)
     this.voicesValue.stop(r.voice)
     ch.record = null
     r.channel = -1
@@ -1789,10 +1953,16 @@ export class SoundRecords113c {
   }
 
   private updateChannel(r: SoundRecord, row: NormalizedSoundRow113c): void {
+    // D2Client.dll 0x6FB0D1D0: push occlusion to D2sound.#10051 immediately before SetVolume (`#10008`).
+    this.voicesValue.setOcclusion?.(r.voice, r.occlusion)
+    const soundMode = this.getSoundMode()
+    const stereoChannel = this.channels[r.channel]?.flags === 1
     const out = channelOutput113c({
       vol: r.vol,
       volume: row.volume,
       master: this.master(),
+      musicVol: this.musicVolumeOf(),
+      musicVolRow: row.musicVol,
       pauseDuck: this.pauseDuckValue,
       soloDuck: this.soloDuckValue,
       pauseExempt: isPauseDuckExempt113c(r.id),
@@ -1802,7 +1972,13 @@ export class SoundRecords113c {
       z: r.z,
       minDist: falloffMinDist(row.falloff),
       maxDist: falloffMaxDist(row.falloff),
-      stereoChannel: this.channels[r.channel]?.flags === 1,
+      stereoChannel,
+      occlusion: r.occlusion,
+      soundMode,
+      positionalBias: this.positionalBiasOf(),
+      // D2Client.dll 0x6FB0D576..0x6FB0D5B1 & 0x6FB0D87C..0x6FB0D8AA: all non-stereo channels
+      // carry 3D flag 0x2 (mode 1) or 0x6 (mode 2) regardless of `(r.x, r.y)`.
+      is3DChannel: !stereoChannel && soundMode >= 1,
     })
     this.voicesValue.setGains(r.voice, out.left, out.right)
   }

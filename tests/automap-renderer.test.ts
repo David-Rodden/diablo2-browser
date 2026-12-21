@@ -217,12 +217,16 @@ describe('R3 Authentic 1.13c Isometric Sprite Automap & Minimap UI', () => {
       expect(resolveAutomapSheetName(undefined, true, 75)).toBe('MaxiMapS')
     })
 
-    it('routes Act 2 Sewers (fSaved=1 or levels 47, 48, 49) to Act2Map and Act2MapS', () => {
+    // D2Client.dll 0x6FB0FB50 (LoadDC6Sprites): extra town sheets apply ONLY to town levels 40, 103, 109 (or explicit fSaved slot 1..3),
+    // NOT Lut Gholein Sewers (47..49), Palace Cellar (52), or Act 5 non-town wilderness/dungeons (>= 110).
+    it('routes Act 2 town (fSaved=1 or level 40) to Act2Map and Sewers (47..49) to MaxiMap', () => {
       expect(resolveAutomapSheetName(1, false)).toBe('Act2Map')
       expect(resolveAutomapSheetName(1, true)).toBe('Act2MapS')
+      expect(resolveAutomapSheetName(undefined, false, 40)).toBe('Act2Map')
+      expect(resolveAutomapSheetName(undefined, true, 40)).toBe('Act2MapS')
       for (const levelId of [47, 48, 49]) {
-        expect(resolveAutomapSheetName('MaxiMap', false, levelId)).toBe('Act2Map')
-        expect(resolveAutomapSheetName('MaxiMap', true, levelId)).toBe('Act2MapS')
+        expect(resolveAutomapSheetName('MaxiMap', false, levelId)).toBe('MaxiMap')
+        expect(resolveAutomapSheetName('MaxiMap', true, levelId)).toBe('MaxiMapS')
       }
       expect(resolveAutomapSheetName('Act2Map', false, 47)).toBe('Act2Map')
       expect(resolveAutomapSheetName('Act2Map', true, 47)).toBe('Act2MapS')
@@ -237,13 +241,17 @@ describe('R3 Authentic 1.13c Isometric Sprite Automap & Minimap UI', () => {
       expect(resolveAutomapSheetName('Act4Map', true, 103)).toBe('Act4MapS')
     })
 
-    it('routes Act 2 Palace Cellar (level 52) and Act 5 Expansion (fSaved=3 or levels >= 109) to ExTnMap and ExTnMapS', () => {
+    it('routes Act 5 Harrogath town (fSaved=3 or level 109, expansion) to ExTnMap and non-town 52/110+ to MaxiMap', () => {
       expect(resolveAutomapSheetName(3, false)).toBe('ExTnMap')
       expect(resolveAutomapSheetName(3, true)).toBe('ExTnMapS')
-      expect(resolveAutomapSheetName('MaxiMap', false, 52)).toBe('ExTnMap')
-      expect(resolveAutomapSheetName('MaxiMap', true, 52)).toBe('ExTnMapS')
+      expect(resolveAutomapSheetName(3, false, undefined, false)).toBe('MaxiMap')
+      expect(resolveAutomapSheetName('MaxiMap', false, 52)).toBe('MaxiMap')
+      expect(resolveAutomapSheetName('MaxiMap', true, 52)).toBe('MaxiMapS')
       expect(resolveAutomapSheetName('MaxiMap', false, 109)).toBe('ExTnMap')
       expect(resolveAutomapSheetName('MaxiMap', true, 109)).toBe('ExTnMapS')
+      expect(resolveAutomapSheetName('MaxiMap', false, 109, false)).toBe('MaxiMap')
+      expect(resolveAutomapSheetName('MaxiMap', false, 110)).toBe('MaxiMap')
+      expect(resolveAutomapSheetName('MaxiMap', true, 110)).toBe('MaxiMapS')
       expect(resolveAutomapSheetName('ExTnMap', false, 136)).toBe('ExTnMap')
       expect(resolveAutomapSheetName('ExTnMap', true, 136)).toBe('ExTnMapS')
     })
@@ -333,7 +341,18 @@ describe('R3 Authentic 1.13c Isometric Sprite Automap & Minimap UI', () => {
       expect(vpNeutral.width).toBe(800)
       expect(vpNeutral.height).toBe(600)
       expect(vpNeutral.centerX).toBe(400)
-      expect(vpNeutral.centerY).toBe(280) // (600 - 40) / 2
+      expect(vpNeutral.centerY).toBe(316) // 600 / 2 - CAMERA_Y_OFFSET(-16) = feet screen Y
+
+      const vpWide = computeAutomapViewport(1068, 600, false, false, false, 0, 0)
+      expect(vpWide.centerX).toBe(534)
+      expect(vpWide.centerY).toBe(316)
+      const vpWideLeft = computeAutomapViewport(1068, 600, false, true, false, 0, 0)
+      expect(vpWideLeft.centerX).toBe(734) // 534 + panelDockWidth(400)/2 = 734
+      expect(vpWideLeft.centerY).toBe(316)
+
+      const vpHd = computeAutomapViewport(1280, 720, false, false, false, 0, 0)
+      expect(vpHd.centerX).toBe(640)
+      expect(vpHd.centerY).toBe(376) // 720 / 2 - CAMERA_Y_OFFSET(-16)
 
       const vpLeftOpen = computeAutomapViewport(800, 600, false, true, false, 0, 0)
       expect(vpLeftOpen.centerX).toBe(600) // 400 + 200
@@ -620,11 +639,12 @@ describe('R3 Authentic 1.13c Isometric Sprite Automap & Minimap UI', () => {
         const portalLabel = minimap.warpLabelsLastFrame.find(
           (l) => l.kind === 'portal' && l.text === "ttSorceress's Town Portal",
         )
+        const expectedBaseY = isMini ? vp.centerY - 4 : vp.centerY
         expect(portalLabel).toBeDefined()
         expect(portalLabel!.x).toBe(vp.centerX)
-        expect(portalLabel!.y).toBe(vp.centerY - 18)
+        expect(portalLabel!.y).toBe(expectedBaseY - 10)
 
-        const expectedSegments = getCrosshairSegments(vp.centerX, vp.centerY - 8, isMini)
+        const expectedSegments = getCrosshairSegments(vp.centerX, expectedBaseY, isMini)
         const quadDraws = draws.filter((d): d is RecordedQuadDraw => d.kind === 'quad')
         const portalQuads = quadDraws.filter(
           (d) =>
@@ -699,8 +719,9 @@ describe('R3 Authentic 1.13c Isometric Sprite Automap & Minimap UI', () => {
           expect(d.width).toBe(iconW)
           expect(d.height).toBe(iconH)
           // Centred on the unit point, standing on the 1.13c unit baseline (y - 8) + 4.
+          const expectedBaseY = isMini ? vp.centerY - 4 : vp.centerY
           expect(d.x).toBe(5600 - 400 + vp.centerX - Math.round(iconW / 2))
-          expect(d.y).toBe(2800 - 300 + vp.centerY - 8 + 4 - iconH)
+          expect(d.y).toBe(2800 - 300 + expectedBaseY + 4 - iconH)
         }
         expect(iconDraws[0]!.tint).toEqual([1, 1, 1, 1])
         expect(iconDraws[1]!.tint![0]).toBe(1)
@@ -721,8 +742,9 @@ describe('R3 Authentic 1.13c Isometric Sprite Automap & Minimap UI', () => {
         const labels = minimap.warpLabelsLastFrame.filter((l) => l.kind === 'portal')
         expect(labels.map((l) => l.text)).toEqual(['blue', 'red'])
         for (const l of labels) {
+          const expectedBaseY = isMini ? vp.centerY - 4 : vp.centerY
           expect(l.x).toBe(vp.centerX)
-          expect(l.y).toBe(vp.centerY - 8 + 4 - iconH - 4)
+          expect(l.y).toBe(expectedBaseY + 4 - iconH - 4)
         }
       }
     })
@@ -787,9 +809,9 @@ describe('R3 Authentic 1.13c Isometric Sprite Automap & Minimap UI', () => {
         )
 
         const vp = computeAutomapViewport(800, 600, isMini, false, false, 0, 0)
-        // D2Client.dll 0x6fb11a86: playerScreenY = trunc(playerClientY / divisor) - offsetY - 8 = vp.centerY - 8
+        // Full Automap centers feet on vp.centerY; Corner Minimap adds +4 offsetY bias so +5 visual crosshair centers on vp.centerY+1 & tile diamond.
         const expectedScreenX = vp.centerX
-        const expectedScreenY = vp.centerY - 8
+        const expectedScreenY = isMini ? vp.centerY - 4 : vp.centerY
         const expectedSegments = getCrosshairSegments(expectedScreenX, expectedScreenY, isMini)
 
         const quadDraws = draws.filter((d): d is RecordedQuadDraw => d.kind === 'quad')
@@ -813,11 +835,98 @@ describe('R3 Authentic 1.13c Isometric Sprite Automap & Minimap UI', () => {
           5,
         )
 
-        // Entity name label sits at ey - 10 = vp.centerY - 18 (D2Client.dll 0x6fb10bdb: lea edx, [ebx - 0xa])
+        // Entity name label sits at ey - 10 (D2Client.dll 0x6fb10bdb: lea edx, [ebx - 0xa])
         const npcLabel = minimap.lastRenderStats.entityLabels.find((l) => l.text === '阿卡拉')
         expect(npcLabel).toBeDefined()
         expect(npcLabel!.x).toBe(vp.centerX)
-        expect(npcLabel!.y).toBe(vp.centerY - 18)
+        expect(npcLabel!.y).toBe(expectedScreenY - 10)
+      }
+    })
+
+    it('Issue #2216: centers automap tiles and player crosshair on character feet (not head) in Full Automap and Corner Minimap across resolutions', () => {
+      // Tile (4, 4) center is subTile (22.5, 22.5) -> world (0, 360)
+      const level = makeAutomapTestLevel()
+      for (const [mode, vw, vh] of [
+        ['full', 800, 600],
+        ['full', 1068, 600],
+        ['full', 1280, 720],
+        ['minimap', 800, 600],
+        ['minimap', 1068, 600],
+      ] as const) {
+        const minimap = new Minimap()
+        registerSyntheticAtlases(minimap)
+        minimap.mode = mode
+        minimap.reveal(level, 4, 4, 0, 360, true)
+        const { renderer, draws } = createMockRenderer()
+
+        minimap.draw(
+          renderer,
+          level,
+          4,
+          4,
+          { x: 400, y: 300, zoom: 1 },
+          { width: vw, height: vh },
+          { playerWorldX: 0, playerWorldY: 360 },
+        )
+
+        const vp = minimap.lastRenderStats.viewport
+        const isMini = mode === 'minimap'
+        if (!isMini) {
+          expect(vp.centerX).toBe(Math.trunc(vw / 2))
+          expect(vp.centerY).toBe(Math.trunc(vh / 2) + 16)
+        }
+
+        // First sprite drawn is the (4, 4) floor cell (cellNo=5): MaxiMap diamond center is drawTop + 28, MaxiMapS is drawTop + 14.
+        const viewOffsetX = 400 - vw / 2
+        const viewOffsetY = 300 - vh / 2
+        const floorSprites = draws.filter((d): d is RecordedSpriteDraw => d.kind === 'sprite')
+        expect(floorSprites.length).toBeGreaterThanOrEqual(1)
+        const floorCenterX = floorSprites[0]!.x + floorSprites[0]!.frame.width / 2
+        const floorDiamondCenterY = floorSprites[0]!.y + (isMini ? floorSprites[0]!.frame.height - 2 : floorSprites[0]!.frame.height - 4)
+        expect(floorCenterX).toBe(viewOffsetX + vp.centerX)
+        expect(floorDiamondCenterY).toBe(viewOffsetY + vp.centerY)
+
+        // Player crosshair visual center matches feet (exact in full automap, +-1px in corner minimap).
+        const playerQuads = draws.filter((d): d is RecordedQuadDraw => d.kind === 'quad')
+        expect(playerQuads.length).toBe(12)
+        const baseY = isMini ? vp.centerY - 4 : vp.centerY
+        const expectedSegments = getCrosshairSegments(vp.centerX, baseY, isMini)
+        expect((playerQuads[0]!.x0 + playerQuads[0]!.x3) / 2).toBeCloseTo(
+          viewOffsetX + expectedSegments[0]!.x0,
+          5,
+        )
+        expect((playerQuads[0]!.y0 + playerQuads[0]!.y3) / 2).toBeCloseTo(
+          viewOffsetY + expectedSegments[0]!.y0,
+          5,
+        )
+      }
+
+      // Explicit playerScreenX/Y overrides Full Automap anchor (e.g. camera clamped/panel-shifted) but leaves Corner Minimap anchored in corner.
+      for (const mode of ['full', 'minimap'] as const) {
+        const minimap = new Minimap()
+        registerSyntheticAtlases(minimap)
+        minimap.mode = mode
+        minimap.reveal(level, 4, 4, 0, 360, true)
+        const { renderer, draws } = createMockRenderer()
+        minimap.draw(
+          renderer,
+          level,
+          4,
+          4,
+          { x: 400, y: 300, zoom: 1 },
+          { width: 800, height: 600 },
+          { playerWorldX: 0, playerWorldY: 360, playerScreenX: 350, playerScreenY: 340 },
+        )
+        const quads = draws.filter((d): d is RecordedQuadDraw => d.kind === 'quad')
+        if (mode === 'full') {
+          expect(minimap.lastRenderStats.viewport.centerX).toBe(350)
+          expect(minimap.lastRenderStats.viewport.centerY).toBe(340)
+          const segs = getCrosshairSegments(350, 340, false)
+          expect((quads[0]!.y0 + quads[0]!.y3) / 2).toBeCloseTo(segs[0]!.y0, 5)
+        } else {
+          expect(minimap.lastRenderStats.viewport.centerX).toBe(666)
+          expect(minimap.lastRenderStats.viewport.centerY).toBe(178)
+        }
       }
     })
   })

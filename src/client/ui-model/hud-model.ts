@@ -177,6 +177,8 @@ export interface HudModelOptions {
   readonly vendorRepairAll?: VendorRepairAllFn | undefined
   /** Optional UI sound sink (e.g. sell sound 0xdd = 221 item_gold). */
   readonly playUiSound?: ((soundId: number) => void) | undefined
+  /** Optional Automap overlay visibility provider (`minimap.visible`, `UI 0x0A`), distinct from reveal plugin mode. */
+  readonly getAutomapVisible?: (() => boolean) | undefined
   /** Clock for the store click throttle (ms); defaults to `performance.now`. */
   readonly now?: (() => number) | undefined
 }
@@ -229,6 +231,7 @@ export class HudModel implements HudCommandSink {
   hudManager: HudManager | null
   predictor: LocalMovementPredictor | null
   automap: AutomapView | null
+  getAutomapVisible: (() => boolean) | null = null
   onCommand?: ((cmd: ClientCommand, nowMs?: number) => void) | undefined
 
   private unsubWorld: (() => void) | null = null
@@ -330,6 +333,7 @@ export class HudModel implements HudCommandSink {
     this.hudManager = options.hudManager ?? null
     this.predictor = options.predictor ?? null
     this.automap = options.automap ?? null
+    this.getAutomapVisible = options.getAutomapVisible ?? null
     this.onCommand = options.onCommand
     this.priceProvider = options.vendorPrice ?? null
     this.repairAllProvider = options.vendorRepairAll ?? null
@@ -891,7 +895,16 @@ export class HudModel implements HudCommandSink {
     }
   }
 
-  closeAllPanels(): void {
+  closeAllPanels(options?: {
+    readonly closeAutomap?: boolean | undefined
+    readonly setUiArg?: boolean | undefined
+  }): boolean {
+    // D2Client.dll 0x6FB4FD70..0x6FB4FD82 (`UI_CloseItemAccept`): state 3 ("Waiting for confirmation...")
+    // blocks closing panels, emitting C2S 0x30 NpcCancel, or closing Automap until S2C 0x58 resolves it.
+    if ((this.hudManager?.worldPanels as { itemAcceptWaiting?: boolean } | undefined)?.itemAcceptWaiting) {
+      return false
+    }
+    const prevEscape = this.escapeMenuOpen
     this.escapeMenuOpen = false
     const npcId =
       this.world.npcInteraction.npcId ??
@@ -904,7 +917,36 @@ export class HudModel implements HudCommandSink {
     if (npcId !== null && npcId > 0) {
       this.closeNpc(npcId)
     }
-    this.hudManager?.closeAllPanels()
+    // Pass closeAutomap=false into hudManager so closeAutomap() handles Automap (UI 0x0A) cleanly once.
+    const hudClosed =
+      this.hudManager?.closeAllPanels({
+        closeAutomap: false,
+        ...(options?.setUiArg !== undefined ? { setUiArg: options.setUiArg } : {}),
+      }) ?? false
+    let automapClosed = false
+    if (options?.closeAutomap === true) {
+      automapClosed = this.closeAutomap()
+    }
+    return prevEscape || (npcId !== null && npcId > 0) || hudClosed || automapClosed
+  }
+
+  /**
+   * `D2Client.dll 0x6FB6E350(bCloseAutomap=1, ...)`: closes the Automap overlay (`UI 0x0A`)
+   * without overwriting the automap-reveal plugin mode (`'off' | 'level' | 'act'`).
+   */
+  closeAutomap(): boolean {
+    const wasOpen =
+      typeof this.getAutomapVisible === 'function'
+        ? this.getAutomapVisible() || Boolean(this.hudManager?.automapOpen)
+        : Boolean(this.hudManager?.automapOpen)
+    if (this.automap && typeof (this.automap as any).requestClose === 'function') {
+      ;(this.automap as any).requestClose()
+    }
+    if (this.hudManager) {
+      this.hudManager.automapOpen = false
+      ;(this.hudManager as any).callbacks?.onCloseAutomap?.()
+    }
+    return wasOpen
   }
 
   /**
@@ -917,13 +959,17 @@ export class HudModel implements HudCommandSink {
     // open UI (desc[i] + 0x28); policy 2/3 (stash, cube, trade, game menu, help) skips the toggle.
     // 0x6faeb95a: the automap command does nothing while the player is dead (IsUnitDead 0x6FB55440).
     if (this.hudManager?.isSelfDeadUiLocked113c()) return
-    if (this.automap.getMode() === 'off' && this.hudManager) {
+    const isCurrentlyOpen =
+      typeof this.getAutomapVisible === 'function'
+        ? this.getAutomapVisible()
+        : Boolean(this.hudManager?.automapOpen)
+    if (!isCurrentlyOpen && this.hudManager) {
       const ctx = this.hudManager.getUiOpenContext113c?.()
       if (!decideUiOpen113c(this.hudManager.getOpenUiIds113c(), UI_113C.automap, ctx).allowed) return
     }
     this.automap.requestVisibilityToggle()
     if (this.hudManager) {
-      this.hudManager.automapOpen = this.automap.getMode() !== 'off'
+      this.hudManager.automapOpen = !isCurrentlyOpen
     }
   }
 

@@ -6,9 +6,11 @@ import { getMonsterKindByClassId } from '../../common/units/monsters-data.ts'
 import { NPC_HCIDX_TO_DESCRIPTOR_ID } from '../../common/units/npc-table.ts'
 import { levelDisplayName } from '../../common/world/level-names-zh.ts'
 import { getTblLang, lookupTbl, type TblLang } from '../i18n/lang.ts'
-import type {
-  MinimapLevel,
-  MinimapMarker,
+import {
+  resolveAutomapLayerId113c,
+  type AutomapDrlgRoom113c,
+  type MinimapLevel,
+  type MinimapMarker,
 } from '../ui/minimap.ts'
 import {
   type LevelRoomView,
@@ -183,6 +185,7 @@ export class AutomapView {
   private currentActId: ActId = 1
   private staffTombLevelOverride: number | null = null
   private pendingVisibilityToggle = false
+  private pendingClose = false
   private dirtyVersion = 1
   private cachedMinimapLevel: { readonly key: string; readonly level: MinimapLevel } | null = null
   private cachedStitchedTopology: {
@@ -316,12 +319,29 @@ export class AutomapView {
 
   requestVisibilityToggle(): void {
     this.pendingVisibilityToggle = true
+    this.pendingClose = false
   }
 
   consumeVisibilityToggleRequest(): boolean {
     if (!this.pendingVisibilityToggle) return false
     this.pendingVisibilityToggle = false
     return true
+  }
+
+  /** `D2Client.dll 0x6FB6E350(bCloseAutomap=1, ...)`: request closing the Automap overlay (`UI 0x0A`). */
+  requestClose(): void {
+    this.pendingClose = true
+    this.pendingVisibilityToggle = false
+  }
+
+  consumeCloseRequest(): boolean {
+    if (!this.pendingClose) return false
+    this.pendingClose = false
+    return true
+  }
+
+  hasPendingVisibilityCommand(): boolean {
+    return this.pendingVisibilityToggle || this.pendingClose
   }
 
   getCurrentAreaId(): number {
@@ -1499,9 +1519,52 @@ export class AutomapView {
     }
 
     const layerId = view.automap.layerId || this.currentAreaId
+    const resolvedAutomapLayerId =
+      typeof view.automap.layerId === 'number' && Number.isFinite(view.automap.layerId)
+        ? Math.trunc(view.automap.layerId)
+        : resolveAutomapLayerId113c(this.currentAreaId)
+    let drlgRooms: AutomapDrlgRoom113c[] | undefined
+    if (Array.isArray(view.rooms) && view.rooms.length > 0) {
+      drlgRooms = view.rooms.map((r) => {
+        let adjacentRoomIds: number[]
+        if (Array.isArray(r.nearIndices) && r.nearIndices.length > 0) {
+          adjacentRoomIds = r.nearIndices.filter((idx: number) => idx !== r.index)
+        } else {
+          // Geometric fallback matching D2Common sub_6FD77BB0 (rooms within 6 tiles).
+          adjacentRoomIds = []
+          const rRight = r.localTileX + r.tileW + 6
+          const rBottom = r.localTileY + r.tileH + 6
+          const rLeft = r.localTileX - 6
+          const rTop = r.localTileY - 6
+          for (let oi = 0; oi < view.rooms.length; oi += 1) {
+            const o = view.rooms[oi]!
+            if (o.index === r.index) continue
+            if (
+              o.localTileX < rRight &&
+              o.localTileX + o.tileW > rLeft &&
+              o.localTileY < rBottom &&
+              o.localTileY + o.tileH > rTop
+            ) {
+              adjacentRoomIds.push(o.index)
+            }
+          }
+        }
+        return {
+          id: r.index,
+          x: r.localTileX,
+          y: r.localTileY,
+          w: r.tileW,
+          h: r.tileH,
+          automapLayerId: resolvedAutomapLayerId,
+          adjacentRoomIds,
+        }
+      })
+    }
     const result: MinimapLevel = {
       key: `automap_${this.mapSeed}_${this.difficulty}_${this.currentAreaId}`,
       layerKey: `automap_layer_${this.mapSeed}_${this.difficulty}_${this.currentActId}_${layerId}`,
+      automapLayerId: resolvedAutomapLayerId,
+      ...(drlgRooms ? { drlgRooms } : {}),
       tileOriginX: minCellX,
       tileOriginY: minCellY,
       cellsX,

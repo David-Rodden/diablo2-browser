@@ -5,14 +5,16 @@
 
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createInitialFlowState } from '../../src/client/frontend/flow-state.ts'
 import {
+  END_GAME_CLASSIC_UI_IMAGES_113C,
   END_GAME_LAYOUT_113C,
   END_GAME_UI_IMAGES_113C,
   FrontendRenderer,
   type FrontendManifest,
 } from '../../src/client/frontend/frontend-renderer.ts'
+import { SharedAssetPool } from '../../src/client/multibox/shared-asset-pool.ts'
 
 interface DrawCall {
   readonly key: string
@@ -134,5 +136,66 @@ describe('Issue #924 — victory screen (D2Client 0x6faf3a70)', () => {
     renderer.handleKeyDown(key(false))
     expect(done).toBe(1)
     expect(state.endGame).toBeNull()
+  })
+
+  it('skips Classic endgame PNG fetches in load() when absent from manifest (0 HTTP 404s) and fetches all 4 when present', async () => {
+    const { manifest, fontMetas } = makeRenderer()
+    const stringsWithout5099 = { ...manifest.strings }
+    delete (stringsWithout5099 as Record<string, unknown>)['5099']
+    const manifestWithoutClassic: FrontendManifest = {
+      ...manifest,
+      classicEndgameAssets: undefined,
+      strings: stringsWithout5099,
+    }
+    const manifestWithClassic: FrontendManifest = {
+      ...manifestWithoutClassic,
+      classicEndgameAssets: true,
+    }
+
+    const runLoad = async (m: FrontendManifest): Promise<{ urls: string[]; renderer: FrontendRenderer; state: ReturnType<typeof createInitialFlowState> }> => {
+      const urls: string[] = []
+      const pool = SharedAssetPool.getGlobal()
+      const fetchSpy = vi.spyOn(pool, 'fetchJson').mockImplementation(async (url: string) => {
+        if (url.endsWith('/manifest.json')) return m as never
+        if (url.endsWith('/fonts/metrics.json')) return fontMetas as never
+        throw new Error(`unexpected json url: ${url}`)
+      })
+      const imgSpy = vi.spyOn(pool, 'loadImage').mockImplementation(async (url: string) => {
+        urls.push(url)
+        return { id: url, width: 640, height: 480 } as unknown as HTMLImageElement
+      })
+      try {
+        const fakeCtx = {
+          imageSmoothingEnabled: false,
+          clearRect: () => {},
+          save: () => {},
+          restore: () => {},
+          fillRect: () => {},
+          drawImage: () => {},
+        }
+        const canvas = {
+          getContext: () => fakeCtx,
+          getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+        } as unknown as HTMLCanvasElement
+        const state = createInitialFlowState()
+        const renderer = new FrontendRenderer(canvas, state)
+        await renderer.load('/ui/frontend')
+        return { urls, renderer, state }
+      } finally {
+        fetchSpy.mockRestore()
+        imgSpy.mockRestore()
+      }
+    }
+
+    const absent = await runLoad(manifestWithoutClassic)
+    const absentClassic = absent.urls.filter((u) => END_GAME_CLASSIC_UI_IMAGES_113C.some((rel) => u.endsWith(`/${rel}`)))
+    expect(absentClassic).toEqual([])
+    absent.state.stage = 'end_game'
+    absent.state.endGame = { nameLine: 'Hero', titleLine: 'Sir Hero', expansion: false, pressed: false }
+    expect(() => absent.renderer.render(0)).toThrow()
+
+    const present = await runLoad(manifestWithClassic)
+    const presentClassic = present.urls.filter((u) => END_GAME_CLASSIC_UI_IMAGES_113C.some((rel) => u.endsWith(`/${rel}`)))
+    expect(presentClassic).toEqual(END_GAME_CLASSIC_UI_IMAGES_113C.map((rel) => `/ui/frontend/${rel}`))
   })
 })

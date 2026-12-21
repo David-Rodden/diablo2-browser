@@ -47,12 +47,23 @@ describe('item casts (#1605, #1606)', () => {
     expect((world as any).isSelectedSkillFromItem(true)).toBe(false)
   })
 
-  it('Nova from an item runs CltDo10: a cltmissilea ring around the caster', () => {
+  it('Nova from an item runs CltDo10 (0x6FAF07C0): requires explicit target unit and centers cltmissilea ring on target', () => {
     const { world, me } = setup()
+    const target = (world as any).ensureUnit('monster', 42)
+    target.x = 120
+    target.y = 100
+    ;(world as any)._monsters.set(42, target)
+
+    // Without explicit targetUnit, 0x6FAF07C0 returns 0 (0 missiles).
     me.castState = { skillId: 48, itemOrigin: true } as any
+    ;(world as any).spawnMissilesForSkill(me, 48, 120, 100, 1)
+    expect([...(world as any)._units.values()].filter((u: any) => u.unitType === 'missile' && u.missileKey === 'nova')).toHaveLength(0)
+
+    // With explicit targetUnit, 0x6FAF07C0 centers the 64-way ring on the target unit.
+    me.targetUnit = { unitType: 'monster', id: 42 }
     ;(world as any).spawnMissilesForSkill(me, 48, 120, 100, 1)
     const nova = [...(world as any)._units.values()].filter((u: any) => u.unitType === 'missile' && u.missileKey === 'nova')
     expect(nova.length).toBeGreaterThan(8)
-    for (const m of nova) expect([m.x, m.y]).toEqual([100, 100])
+    for (const m of nova) expect([m.x, m.y]).toEqual([120, 100])
   })
 })

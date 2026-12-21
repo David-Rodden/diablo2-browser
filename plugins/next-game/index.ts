@@ -8,7 +8,10 @@
  * scene back to the current Act's town without returning to the lobby or door loading screen.
  */
 
-import { playersSetChatText113c } from '../../src/common/chat/chat-113c.ts'
+import {
+  isLocalPlayersAllowed113c,
+  playersSetChatText113c,
+} from '../../src/common/chat/chat-113c.ts'
 import { Environment } from '../../src/common/world/environment.ts'
 import {
   getLocalLobbyProvider,
@@ -85,6 +88,7 @@ interface RuntimeOnlineSessionLike {
   readonly phase: string
   readonly world: {
     difficulty: 0 | 1 | 2
+    readonly gameType?: number | undefined
     readonly self: {
       name: string
       charClass: number
@@ -257,26 +261,32 @@ function buildNextGameSpec(
     }
   }
 
-  const adapterPlayersX =
-    typeof runtimeSession.gameAdapter?.getPlayersX === 'function'
-      ? runtimeSession.gameAdapter.getPlayersX()
-      : undefined
-  const rawPersistedPlayers =
-    runtimeSession.persistedPlayersCount ??
-    (typeof adapterPlayersX === 'number' && adapterPlayersX > 1 ? adapterPlayersX : undefined) ??
-    getLocalLobbyProvider()?.getPersistedPlayersX?.() ??
-    lastSpec?.playersX ??
-    null
-  const playersX =
-    typeof rawPersistedPlayers === 'number' &&
-    Number.isFinite(rawPersistedPlayers) &&
-    rawPersistedPlayers >= 1 &&
-    rawPersistedPlayers <= 8
-      ? Math.floor(rawPersistedPlayers)
-      : undefined
-  if (playersX !== undefined) {
-    runtimeSession.persistedPlayersCount = playersX
-    getLocalLobbyProvider()?.setPersistedPlayersX?.(playersX)
+  // D2Client.dll 0x6FB20A4B..0x6FB20AA7: never carry `/players` onto flow-backed or non-local sessions.
+  const allowLocalPlayers =
+    !runtimeSession.flow && isLocalPlayersAllowed113c(runtimeSession.world?.gameType)
+  let playersX: number | undefined
+  if (allowLocalPlayers) {
+    const adapterPlayersX =
+      typeof runtimeSession.gameAdapter?.getPlayersX === 'function'
+        ? runtimeSession.gameAdapter.getPlayersX()
+        : undefined
+    const rawPersistedPlayers =
+      runtimeSession.persistedPlayersCount ??
+      (typeof adapterPlayersX === 'number' && adapterPlayersX > 1 ? adapterPlayersX : undefined) ??
+      getLocalLobbyProvider()?.getPersistedPlayersX?.() ??
+      lastSpec?.playersX ??
+      null
+    playersX =
+      typeof rawPersistedPlayers === 'number' &&
+      Number.isFinite(rawPersistedPlayers) &&
+      rawPersistedPlayers >= 1 &&
+      rawPersistedPlayers <= 8
+        ? Math.floor(rawPersistedPlayers)
+        : undefined
+    if (playersX !== undefined) {
+      runtimeSession.persistedPlayersCount = playersX
+      getLocalLobbyProvider()?.setPersistedPlayersX?.(playersX)
+    }
   }
 
   void ctx
@@ -296,6 +306,9 @@ function ensurePersistedPlayersAppliedOnNewRoom(
   adapter: GameServerAdapter | null | undefined,
   playersX: number | undefined,
 ): void {
+  if (runtimeSession.flow || !isLocalPlayersAllowed113c(runtimeSession.world?.gameType)) {
+    return
+  }
   const count =
     playersX ??
     (typeof runtimeSession.persistedPlayersCount === 'number'
@@ -561,7 +574,6 @@ export function createNextGamePlugin(options: NextGamePluginOptions = {}): D2Web
             runtimeSession.activeGameNameValue = nextGameName
             runtimeSession.acquireOrRefreshActiveCharLease?.(nextGameName)
             runtimeSession.attachGameServer(adapter)
-            ensurePersistedPlayersAppliedOnNewRoom(runtimeSession, adapter, spec.playersX)
             runtimeSession.emitState?.()
 
             lastTargetGameName = nextGameName

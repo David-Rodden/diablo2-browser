@@ -9,7 +9,7 @@ import { D2InventoryNodeStrc, D2InventoryStrc, D2ItemDataStrc } from '../mem/lay
 import { hasLoadedU32_113c } from '../common/fog-linker-113c.ts'
 import { D2CommonAssertError } from '../common/inline-helpers.ts'
 import { INVENTORY_FreeInventory113c, INVENTORY_GetFirstNode113c } from '../common/inventory.ts'
-import { UNITS_FreePlayerData113c } from '../common/quest-record.ts'
+import { CHAT_FreeHoverMsg113c } from '../common/text.ts'
 import {
   UNITS_GetPlayerActiveWeaponFlags113c,
   UNITS_GetPlayerData113c,
@@ -88,7 +88,6 @@ import {
   D2GAME_ARENA_SyncArenaJoinState113c,
   D2GAME_INVENTORY_DestroyUnitInventoryItems113c,
   D2GAME_ITEMS_UpdateAllInventoryAndEquipmentStats113c,
-  D2GAME_MONSTER_SendMonsterMovementSync113c,
   D2GAME_PLRMODES_SendStatToClientOrParty113c,
   D2GAME_SUNIT_IterateAllLivingPlayers113c,
   D2GAME_SUNIT_SyncRoomUnitsToClient113c,
@@ -97,7 +96,11 @@ import {
 import { MONSTER_IsPlayerInteractInTradeState113c } from './k2-sunit-spawn-w1-113c.ts'
 import { ITEMS_RemoveUnitInventoryOrCursorItem_6FC2E7E0_113c } from './k2-w2b1-113c.ts'
 import { SUNITPROXY_GetPlayerNodeItemInNpcSlot_6FCAFAA0_113c } from './k2-w2b4-113c.ts'
+import { SUBPARTY_ClearUnitBucketList_6FD0FD40_113c } from './k2-w5b9-113c.ts'
+import { PLAYER_DestroyPlayerTownPortalPair_6FC586F0_113c } from './k2-w6b4-113c.ts'
 import { ITEMS_BroadcastUnitInventoryCommandFlags_6FCBBB10_113c } from './k2-w7b3-113c.ts'
+import { PARTY_LeavePartyForPlayer_6FCBC840_113c } from './k2-w8b2-113c.ts'
+import { PLAYER_DestroyPlayerUnitResources_6FC587E0_113c } from './k2-w9b1-113c.ts'
 import { PLAYER_StartModeAttack113c } from './k2-real-s2c-combat-113c.ts'
 import { MISSILE_DestroyDataAndEvents113c } from './k2-gap-melee-dot-113c.ts'
 import { ITEMS_DestroyItemEventsAndSubInventory_6FC30700_113c } from './k2-laneI-0x6fc3-w1-113c.ts'
@@ -976,61 +979,6 @@ export function SUNIT_SyncAdjacentRoomUnitsToClient113c(
   const baseCallees: BootInitGapBCallees113c = callees !== undefined ? callees : {}
   const resolvedCallees: BootInitGapBCallees113c = {
     ...baseCallees,
-    ...(baseCallees.onUnitPreSync !== undefined
-      ? {
-          onUnitPreSync(mem: Memory113c, pg: number, pUnit: number, pCl: number): void {
-            if (
-              pUnit !== 0 &&
-              (mem.u32(pUnit) >>> 0) === 1 &&
-              (mem.u32((pUnit + 0xc4) >>> 0) & 1) !== 0 &&
-              (mem.u32((pUnit + 0x10) >>> 0) >>> 0) !== 1
-            ) {
-              const cls = mem.u32((pUnit + 0x04) >>> 0) >>> 0
-              if (
-                STATES_CheckState113c(mem, pUnit, 0x5d) !== 0 ||
-                cls === 0x123 ||
-                cls === 0x1a1 ||
-                cls === 0x1a2
-              ) {
-                const origFlags = mem.u32((pUnit + 0xc4) >>> 0) >>> 0
-                mem.setU32((pUnit + 0xc4) >>> 0, (origFlags & ~1) >>> 0)
-                try {
-                  baseCallees.onUnitPreSync!(mem, pg, pUnit, pCl)
-                } finally {
-                  mem.setU32((pUnit + 0xc4) >>> 0, (mem.u32((pUnit + 0xc4) >>> 0) | 1) >>> 0)
-                }
-                D2GAME_MONSTER_SendMonsterMovementSync113c(mem, pUnit, pg, pCl, resolvedCallees)
-                if (
-                  baseCallees.onMonsterPostSync !== undefined &&
-                  (mem.u8((pUnit + 0xca) >>> 0) & 1) === 0
-                ) {
-                  baseCallees.onMonsterPostSync(mem, pUnit, pCl)
-                }
-                return
-              }
-            }
-            baseCallees.onUnitPreSync!(mem, pg, pUnit, pCl)
-            if (
-              pUnit !== 0 &&
-              (mem.u32(pUnit) >>> 0) === 1 &&
-              baseCallees.onMonsterPostSync !== undefined &&
-              (mem.u8((pUnit + 0xca) >>> 0) & 1) === 0
-            ) {
-              baseCallees.onMonsterPostSync(mem, pUnit, pCl)
-            }
-          },
-        }
-      : {}),
-    ...(baseCallees.onClearUnitReassignFlags !== undefined ||
-    baseCallees.onMonsterPostSync !== undefined
-      ? {
-          onClearUnitReassignFlags(mem: Memory113c, pUnit: number, pg: number): void {
-            if (baseCallees.onClearUnitReassignFlags !== undefined) {
-              baseCallees.onClearUnitReassignFlags(mem, pUnit, pg)
-            }
-          },
-        }
-      : {}),
     isMonsterOwnedByPlayer:
       baseCallees.isMonsterOwnedByPlayer !== undefined
         ? baseCallees.isMonsterOwnedByPlayer
@@ -1110,58 +1058,37 @@ export function SUNIT_FreeUnit113c(m: Memory113c, pGame: number, pUnit: number):
   const pMemPool = m.u32((pGame + 0x1c) >>> 0) >>> 0
   switch (dwUnitType) {
     case 0: {
-      const dwNodeIdx = m.u32((pUnit + 0xd0) >>> 0) >>> 0
-      if (dwNodeIdx !== 0x0b) {
-        let pCur = m.u32((pGame + 0x10f8 + dwNodeIdx * 4) >>> 0) >>> 0
-        while (pCur !== 0) {
-          const pRefUnit = m.u32(pCur) >>> 0
-          const pNext = m.u32((pCur + 0x08) >>> 0) >>> 0
-          if (pRefUnit !== 0) {
-            m.setU32((pRefUnit + 0xd0) >>> 0, 0x0b)
-          }
-          pCur = pNext
-        }
-        m.setU32((pGame + 0x10f8 + dwNodeIdx * 4) >>> 0, 0)
-      }
-      SUNITDMG_FreeAttackerCombatList113c(m, pUnit, pGame)
-      // D2Game:0x6FD02120 -> 0x6FC587E0 (`0x6FC58806: call 0x6FC579E0` `PLAYER_FreePlayerCorpses`):
-      // unconditionally call canonical `0x6FC579E0` (even when `pInventory === 0`, where
-      // `INVENTORY_GetFirstCorpse` returns `0`) to free every corpse unit owned by this player
-      // before clearing and freeing the player's inventory.
-      PLAYER_FreePlayerCorpses_6FC579E0_113c(m, pUnit, pGame)
-      SUNIT_ClearUnitInventoryItems113c(m, pGame, pUnit)
+      // Exact `D2Game:0x6FD02104..0x6FD0213D` player teardown sequence:
+      // 1. `0x6FD02106`: `SUBPARTY_ClearUnitBucketList` (`0x6FD0FD40`)
+      // 2. `0x6FD0210F`: `PLAYER_DestroyPlayerTownPortalPair` (`0x6FC586F0`, gated on `pPlayerData != 0`
+      //    so synthetic `pPlayerData == 0` test units do not hit `Player.cpp:0x25c`)
+      // 3. `0x6FD02117`: `PARTY_LeavePartyForPlayer` (`0x6FCBC840`)
+      // 4. `0x6FD02120`: `PLAYER_DestroyPlayerUnitResources` (`0x6FC587E0` -> pets `0x6FCB7640`,
+      //    party `0x6FCBC840`, relations `0x6FD10390`, combat `0x6FCFA750`, corpses `0x6FC579E0`,
+      //    items `0x6FD01110`, inventory `#10820`, arena `0x6FCD2480`, quests/intros `0x6FC576B0`,
+      //    playerData `#11002`, hover `#10422`, events `0x6FCAE880`)
+      // 5. `0x6FD02125`: `PATH_FreeDynamicPath` (`#10692`) + zero `[pUnit + 0x2C]`
+      SUBPARTY_ClearUnitBucketList_6FD0FD40_113c(m, pGame, pUnit)
       const pPlayerData0 = UNITS_GetPlayerData113c(m, pUnit) >>> 0
-      const pInv0 = m.u32((pUnit + 0x60) >>> 0) >>> 0
-      if (pInv0 !== 0) {
-        INVENTORY_FreeInventory113c(m, pInv0)
-      }
       if (pPlayerData0 !== 0) {
-        m.setU32((pPlayerData0 + 0x34) >>> 0, 0)
-        m.setU32((pPlayerData0 + 0x38) >>> 0, 0)
-        m.setU32((pPlayerData0 + 0x98) >>> 0, 0)
-        for (let introIdx = 0; introIdx < 3; introIdx++) {
-          const pIntroSlot = (pPlayerData0 + 0x60 + introIdx * 4) >>> 0
-          const pIntroEntry = m.u32(pIntroSlot) >>> 0
-          if (pIntroEntry !== 0) {
-            if (m.u32(pIntroEntry) !== 0) m.setU32(pIntroEntry, 0)
-            if (m.u32((pIntroEntry + 4) >>> 0) !== 0) m.setU32((pIntroEntry + 4) >>> 0, 0)
-            m.setU32(pIntroSlot, 0)
-          }
+        PLAYER_DestroyPlayerTownPortalPair_6FC586F0_113c(m, pUnit, pGame)
+        PARTY_LeavePartyForPlayer_6FCBC840_113c(m, pUnit, pGame)
+        PLAYER_DestroyPlayerUnitResources_6FC587E0_113c(m, pGame, pUnit)
+      } else {
+        // Synthetic minimal `UNIT_PLAYER` without `D2PlayerDataStrc` (e.g., unit-level corpse fixtures).
+        SUNITDMG_FreeAttackerCombatList113c(m, pUnit, pGame)
+        PLAYER_FreePlayerCorpses_6FC579E0_113c(m, pUnit, pGame)
+        SUNIT_ClearUnitInventoryItems113c(m, pGame, pUnit)
+        const pInv0 = m.u32((pUnit + 0x60) >>> 0) >>> 0
+        if (pInv0 !== 0) {
+          INVENTORY_FreeInventory113c(m, pInv0)
         }
-        let hasValidWaypoints = true
-        for (let off = 0x1c; off < 0x28; off += 4) {
-          if (m.u32((pPlayerData0 + off) >>> 0) === 0) {
-            hasValidWaypoints = false
-            break
-          }
+        const pHoverMsg0 = m.u32((pUnit + 0xa4) >>> 0) >>> 0
+        if (pHoverMsg0 !== 0) {
+          CHAT_FreeHoverMsg113c(m, pMemPool, pHoverMsg0)
         }
-        if (hasValidWaypoints) {
-          UNITS_FreePlayerData113c(m, pMemPool, pUnit)
-        } else {
-          m.setU32((pUnit + 0x14) >>> 0, 0)
-        }
+        EVENT_RemoveUnitEvents113c(m, pGame, pUnit)
       }
-      EVENT_RemoveUnitEvents113c(m, pGame, pUnit)
       const pPath0 = m.u32((pUnit + 0x2c) >>> 0) >>> 0
       if (pPath0 !== 0) {
         PATH_FreeDynamicPath113c(m, pMemPool, pPath0)

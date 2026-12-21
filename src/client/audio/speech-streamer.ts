@@ -47,6 +47,12 @@ export interface SpeechDuckableTarget {
   readonly soloDuck?: number;
 }
 
+export interface SpeechReverbBusProvider {
+  readonly ctx: AudioContext | null
+  readonly output: AudioNode | null
+  readonly convolver: ConvolverNode | null
+}
+
 export interface SpeechStreamerOptions {
   readonly createAudioElement?: (url: string) => SpeechAudioElementLike;
   readonly records?: SpeechDuckableTarget | null;
@@ -59,9 +65,33 @@ export interface SpeechStreamerOptions {
   readonly speechVolume?: number;
   readonly getMasterVolume?: () => number;
   readonly isMuted?: () => boolean;
+  readonly isNpcAudioDisabled?: () => boolean;
+  readonly getReverbBus?: () => SpeechReverbBusProvider | null;
   readonly listenerPos?: (() => { readonly x: number; readonly y: number }) | undefined;
   readonly audioContext?: unknown;
   readonly rng?: D2Rng | (() => number);
+}
+
+interface ActiveSpeechStream {
+  readonly element: SpeechAudioElementLike;
+  readonly entry: SpeechEntry113c;
+  cleanup: (() => void) | null;
+  readonly unit: SoundUnitRef113c | null;
+  readonly local: boolean;
+  readonly hasSpatialPos: boolean;
+  readonly vol255: number;
+  position: { x: number; y: number; z: number };
+  channelOutput: ChannelOutput113c | null;
+  sourceNode: MediaElementAudioSourceNode | null;
+  pannerNode: StereoPannerNode | null;
+  reverbSendNode: GainNode | null;
+  reverbActive: boolean;
+}
+
+interface PendingDelayedSpeech {
+  readonly requestedId: number;
+  readonly options: SpeechPlayOptions;
+  remainingTicks: number;
 }
 
 export interface SpeechPlayOptions {
@@ -76,6 +106,7 @@ export interface SpeechPlayOptions {
   readonly delayTicks?: number | undefined;
   readonly a2?: number | undefined;
   readonly forceStop?: boolean | undefined;
+  readonly npcDialog?: boolean | undefined;
 }
 
 const NONE_WAV_SET = new Set<number>(SPEECH_NONE_WAV_IDS_113C);
@@ -157,24 +188,18 @@ export class SpeechStreamer {
   private readonly onUnavailable?: (soundId: number, reason: 'unshipped') => void;
   private readonly getMasterVolume?: () => number;
   private readonly isMuted?: () => boolean;
+  private readonly isNpcAudioDisabled?: () => boolean;
+  private readonly getReverbBus?: () => SpeechReverbBusProvider | null;
   private readonly listenerPosOf?: () => { readonly x: number; readonly y: number };
   private readonly defaultRng: D2Rng | (() => number);
   private readonly recent = new Map<number, [number, number]>();
   private masterVolume: number;
   private speechVolume: number;
 
-  private activeElement: SpeechAudioElementLike | null = null;
-  private activeEntry: SpeechEntry113c | null = null;
-  private activeCleanup: (() => void) | null = null;
-  private activeUnit: SoundUnitRef113c | null = null;
-  private activeLocal = true;
-  private activeVol255 = 255;
-  private activePosition: { x: number; y: number; z: number } = {
-    x: 0,
-    y: 0,
-    z: NO_UNIT_Z_113C,
-  };
-  private activeChannelOutput: ChannelOutput113c | null = null;
+  /** Active concurrent speech streams (per-unit conflict only per D2Client 0x6FB37BD0). */
+  private readonly activeStreams: ActiveSpeechStream[] = [];
+  /** Pending delayed speech entries (`options.delayTicks > 0`, e.g. flee=6, quest=12). */
+  private readonly pendingDelayed: PendingDelayedSpeech[] = [];
   private duckActive = false;
   /** `[0x6fb91378]` Solo duck percentage (`70..100`), stepping ±2 per tick (`0x6fb39449..0x6fb3957e`). */
   private soloDuckPercent = 100;
@@ -199,6 +224,12 @@ export class SpeechStreamer {
     if (options.isMuted !== undefined) {
       this.isMuted = options.isMuted;
     }
+    if (options.isNpcAudioDisabled !== undefined) {
+      this.isNpcAudioDisabled = options.isNpcAudioDisabled;
+    }
+    if (options.getReverbBus !== undefined) {
+      this.getReverbBus = options.getReverbBus;
+    }
     if (options.listenerPos !== undefined) {
       this.listenerPosOf = options.listenerPos;
     }
@@ -207,8 +238,30 @@ export class SpeechStreamer {
     this.speechVolume = Math.max(0, Math.min(255, options.speechVolume ?? 255));
   }
 
+  private get latestStream(): ActiveSpeechStream | null {
+    return this.activeStreams.length > 0
+      ? this.activeStreams[this.activeStreams.length - 1]!
+      : null;
+  }
+
   get activeSoundId(): number | null {
-    return this.activeEntry ? this.activeEntry.id : null;
+    return this.latestStream ? this.latestStream.entry.id : null;
+  }
+
+  get activeStreamCount(): number {
+    return this.activeStreams.length;
+  }
+
+  get pendingDelayedCount(): number {
+    return this.pendingDelayed.length;
+  }
+
+  getActiveSoundIds(): readonly number[] {
+    return this.activeStreams.map((s) => s.entry.id);
+  }
+
+  isReverbSendActive(): boolean {
+    return this.activeStreams.some((s) => s.reverbActive);
   }
 
   get soloDuck(): number {
@@ -220,11 +273,12 @@ export class SpeechStreamer {
   }
 
   getActivePosition(): { readonly x: number; readonly y: number; readonly z: number } {
-    return { ...this.activePosition };
+    const s = this.latestStream;
+    return s ? { ...s.position } : { x: 0, y: 0, z: NO_UNIT_Z_113C };
   }
 
   getActiveChannelOutput(): ChannelOutput113c | null {
-    return this.activeChannelOutput;
+    return this.latestStream ? this.latestStream.channelOutput : null;
   }
 
   setRecords(records: SpeechDuckableTarget | null): void {
@@ -245,10 +299,26 @@ export class SpeechStreamer {
     this.refreshActiveVolume();
   }
 
+  getActivePannerValue(): number | null {
+    const s = this.latestStream;
+    return s?.pannerNode ? s.pannerNode.pan.value : null;
+  }
+
+  hasActivePannerNode(): boolean {
+    return this.activeStreams.some((s) => s.pannerNode !== null);
+  }
+
   applySettings(): void {
     if (this.getMasterVolume !== undefined) {
       const v01 = Math.max(0, Math.min(1, this.getMasterVolume()));
       this.masterVolume = Math.round(v01 * 255);
+    }
+    if (this.isNpcAudioDisabled?.() === true && this.pendingDelayed.length > 0) {
+      for (let i = this.pendingDelayed.length - 1; i >= 0; i -= 1) {
+        if (this.pendingDelayed[i]!.options.npcDialog === true) {
+          this.pendingDelayed.splice(i, 1);
+        }
+      }
     }
     this.refreshActiveVolume();
   }
@@ -262,44 +332,61 @@ export class SpeechStreamer {
     const count =
       Number.isFinite(ticks) && ticks > 0 ? Math.max(1, Math.round(ticks)) : 1;
     for (let i = 0; i < count; i += 1) {
-      if (this.activeElement !== null && this.activeEntry !== null) {
-        const row = SOUNDS_113C[this.activeEntry.id];
+      // 1. Fire any delayed speech entries whose delayTicks elapsed (`0x6FB38A70` delayTicks).
+      if (this.pendingDelayed.length > 0) {
+        const ready: PendingDelayedSpeech[] = [];
+        for (let idx = this.pendingDelayed.length - 1; idx >= 0; idx -= 1) {
+          const item = this.pendingDelayed[idx]!;
+          item.remainingTicks -= 1;
+          if (item.remainingTicks <= 0) {
+            this.pendingDelayed.splice(idx, 1);
+            ready.unshift(item);
+          }
+        }
+        for (const item of ready) {
+          this.playNow(item.requestedId, { ...item.options, delayTicks: 0 });
+        }
+      }
+
+      // 2. Step unit-tracked position & falloff culling across all active speech streams.
+      for (const stream of [...this.activeStreams]) {
+        const row = SOUNDS_113C[stream.entry.id];
         if (
           row !== undefined &&
           row.tracking &&
-          this.activeUnit !== null &&
-          !this.activeLocal
+          stream.unit !== null &&
+          !stream.local
         ) {
-          if (unitPresent113c(this.activeUnit)) {
-            const uPos = this.resolveUnitPos(this.activeUnit);
+          if (unitPresent113c(stream.unit)) {
+            const uPos = this.resolveUnitPos(stream.unit);
             if (uPos !== null) {
               const listener = this.resolveListenerPos();
-              this.activePosition = unitSoundPosition113c(
+              stream.position = unitSoundPosition113c(
                 uPos,
                 listener,
-                this.activeEntry.id,
+                stream.entry.id,
               );
             }
           }
           const maxDist = falloffMaxDist113c(row.falloff);
           const cx = Math.max(
             -DIST_CLAMP_113C,
-            Math.min(DIST_CLAMP_113C, this.activePosition.x),
+            Math.min(DIST_CLAMP_113C, stream.position.x),
           );
           const cy = Math.max(
             -DIST_CLAMP_113C,
-            Math.min(DIST_CLAMP_113C, this.activePosition.y),
+            Math.min(DIST_CLAMP_113C, stream.position.y),
           );
           const dist2 = Math.fround(cx * cx + cy * cy);
           if (dist2 > Math.fround(maxDist * maxDist)) {
-            this.stopInternal(true);
-          } else {
-            this.refreshActiveVolume();
+            this.stopStream(stream, true);
+            continue;
           }
         }
+        this.refreshStreamVolume(stream);
       }
 
-      // 0x6fb39449..0x6fb3957e: ±2 per tick between 100 and 70
+      // 3. 0x6fb39449..0x6fb3957e: ±2 per tick between 100 and 70
       const prevDuck = this.soloDuckPercent;
       this.soloDuckPercent = this.duckActive
         ? Math.max(70, this.soloDuckPercent - 2)
@@ -313,7 +400,7 @@ export class SpeechStreamer {
   }
 
   isPlaying(): boolean {
-    return this.activeElement !== null;
+    return this.activeStreams.length > 0;
   }
 
   isDuckActive(): boolean {
@@ -321,15 +408,15 @@ export class SpeechStreamer {
   }
 
   getCurrentSoundId(): number {
-    return this.activeEntry ? this.activeEntry.id : 0;
+    return this.latestStream ? this.latestStream.entry.id : 0;
   }
 
   getCurrentUrl(): string | null {
-    return this.activeEntry ? this.activeEntry.url : null;
+    return this.latestStream ? this.latestStream.entry.url : null;
   }
 
   getCurrentElement(): SpeechAudioElementLike | null {
-    return this.activeElement;
+    return this.latestStream ? this.latestStream.element : null;
   }
 
   recentOf(id: number): [number, number] {
@@ -432,12 +519,50 @@ export class SpeechStreamer {
     return null;
   }
 
+  private shouldSuppressNpcDialogAudio(options: SpeechPlayOptions): boolean {
+    // D2Client.dll 0x6FB14250 (`ApplyNpcSpeechOption`) & 0x6FB2D346 / 0x6FB2D570 (`[0x6fb8f0d8]`):
+    // `npcSpeech == 1` (`textOnly`) gates ONLY NPC dialog audio call sites (NOT `Sounds.txt` `Solo == 1`).
+    return options.npcDialog === true && this.isNpcAudioDisabled?.() === true;
+  }
+
   play(idOrName: number | string, options: SpeechPlayOptions = {}): boolean {
     const requestedId = this.resolveRequestedSoundId(idOrName);
     if (requestedId <= 0 || requestedId >= SOUNDS_113C.length) {
       return false;
     }
+    if (this.shouldSuppressNpcDialogAudio(options)) {
+      return false;
+    }
+    const delayTicks =
+      options.delayTicks !== undefined && Number.isFinite(options.delayTicks) && options.delayTicks > 0
+        ? Math.trunc(options.delayTicks)
+        : 0;
+    if (delayTicks > 0) {
+      if (D9_UNSHIPPED_SOUND_IDS_SET_113C.has(requestedId)) {
+        this.onUnavailable?.(requestedId, 'unshipped');
+        return false;
+      }
+      if (NONE_WAV_SET.has(requestedId)) {
+        return false;
+      }
+      const reqRow = SOUNDS_113C[requestedId];
+      if (!reqRow || reqRow.volume === 0) {
+        return false;
+      }
+      this.pendingDelayed.push({
+        requestedId,
+        options,
+        remainingTicks: delayTicks,
+      });
+      return true;
+    }
+    return this.playNow(requestedId, options);
+  }
 
+  private playNow(requestedId: number, options: SpeechPlayOptions): boolean {
+    if (this.shouldSuppressNpcDialogAudio(options)) {
+      return false;
+    }
     if (D9_UNSHIPPED_SOUND_IDS_SET_113C.has(requestedId)) {
       this.onUnavailable?.(requestedId, 'unshipped');
       return false;
@@ -457,9 +582,11 @@ export class SpeechStreamer {
       options.local ?? options.isLocalPlayer ?? unit?.isLocalPlayer ?? (unit === null && options.x === undefined && options.y === undefined),
     );
     let pos = { x: 0, y: 0, z: NO_UNIT_Z_113C };
+    let hasSpatialPos = false;
     if (!isLocal && unit !== null) {
       const uPos = this.resolveUnitPos(unit);
       if (uPos !== null) {
+        hasSpatialPos = true;
         pos = unitSoundPosition113c(
           uPos,
           this.resolveListenerPos(options.listenerPos),
@@ -473,6 +600,7 @@ export class SpeechStreamer {
       Number.isFinite(options.x) &&
       Number.isFinite(options.y)
     ) {
+      hasSpatialPos = true;
       const listener = this.resolveListenerPos(options.listenerPos);
       pos = {
         x: Math.trunc(options.x - listener.x),
@@ -489,36 +617,63 @@ export class SpeechStreamer {
       return false;
     }
 
-    // 1.13c Defer Inst / Stop Inst & Speech Conflict check (0x6fb391bd..0x6fb392ac)
-    // Note: 0x6fb0e99c clears Defer Inst when Stop Inst = 1.
+    // 1.13c Defer Inst / Stop Inst & Speech Conflict check (0x6fb391bd..0x6fb392ac, FindSpeechConflict 0x6fb37bd0):
+    // Note: 0x6fb0e99c clears Defer Inst when Stop Inst = 1; positioned check uses `pos.z !== 0` (0x6fb39230).
     const stopInst = Boolean(reqRow.stopInst) || options.forceStop === true;
     const deferInst = Boolean(reqRow.deferInst && !reqRow.stopInst);
-    if (this.activeElement !== null && this.activeEntry !== null) {
-      const activeRow = SOUNDS_113C[this.activeEntry.id];
-      const positioned =
-        !isLocal && (pos.x !== 0 || pos.y !== 0 || pos.z !== NO_UNIT_Z_113C);
+    const positioned = hasSpatialPos && (pos.x !== 0 || pos.y !== 0 || pos.z !== 0);
+    const unchecked = deferInst && unit === null && positioned;
+
+    const conflictingStreams: ActiveSpeechStream[] = [];
+    for (const stream of this.activeStreams) {
+      const activeRow = SOUNDS_113C[stream.entry.id];
       let hasConflict = false;
-      if (deferInst || stopInst) {
-        if (activeRow && activeRow.groupBase === reqRow.groupBase) {
-          if (
-            unit === null ||
-            (this.activeUnit !== null && sameUnit113c(this.activeUnit, unit))
-          ) {
-            hasConflict = true;
+      if (options.forceStop === true) {
+        hasConflict = true;
+      } else {
+        if (deferInst || stopInst) {
+          if (activeRow && activeRow.groupBase === reqRow.groupBase) {
+            if (
+              unit === null ||
+              (stream.unit !== null && sameUnit113c(stream.unit, unit))
+            ) {
+              hasConflict = true;
+            }
           }
         }
+        if (
+          unit !== null &&
+          stream.unit !== null &&
+          sameUnit113c(stream.unit, unit)
+        ) {
+          // FindSpeechConflict 0x6fb37bd0: invoked ONLY when `unit != NULL` (`0x6FB3922F`).
+          hasConflict = true;
+        } else if (
+          unit === null &&
+          isLocal &&
+          stopInst &&
+          (stream.unit === null || stream.local)
+        ) {
+          // Unitless local NPC dialog speech with `Stop Inst = 1` replaces prior local speech,
+          // while leaving non-local unit speech and `stopInst=0 && deferInst=0` streams untouched.
+          hasConflict = true;
+        }
       }
-      if (
-        unit !== null &&
-        this.activeUnit !== null &&
-        sameUnit113c(this.activeUnit, unit)
-      ) {
-        // FindSpeechConflict 0x6fb37bd0: any active speech in 2934..4656 on the same unit conflicts.
-        hasConflict = true;
+      if (hasConflict) {
+        conflictingStreams.push(stream);
       }
-      const unchecked = deferInst && unit === null && positioned;
-      if (!unchecked && hasConflict && !stopInst) {
-        // 0x6fb3929e: Defer Inst = 1, Stop Inst = 0 drops the new speech and keeps the current one playing.
+    }
+
+    if (!unchecked && conflictingStreams.length > 0 && !stopInst) {
+      // 0x6fb3929e: Defer Inst = 1, Stop Inst = 0 drops the new speech and keeps the conflicting one playing.
+      const deferConflict = conflictingStreams.some((s) => {
+        const aRow = SOUNDS_113C[s.entry.id];
+        return (
+          (deferInst && aRow && aRow.groupBase === reqRow.groupBase) ||
+          (unit !== null && s.unit !== null && sameUnit113c(s.unit, unit))
+        );
+      });
+      if (deferConflict && (deferInst || unit !== null)) {
         return false;
       }
     }
@@ -548,49 +703,59 @@ export class SpeechStreamer {
       return false;
     }
 
-    // Stop any currently playing speech stream before starting the new line
-    this.stopInternal(false);
+    // Stop ONLY conflicting streams (leaving speech on other units playing concurrently!).
+    for (const conflict of conflictingStreams) {
+      this.stopStream(conflict, false);
+    }
 
     const elem = this.createAudioElement(entry.url);
     elem.src = entry.url;
     elem.loop = false;
     elem.currentTime = 0;
 
-    this.activeElement = elem;
-    this.activeEntry = entry;
-    this.activeUnit = unit;
-    this.activeLocal = isLocal;
-    this.activePosition = pos;
-    this.activeVol255 =
-      options.volume !== undefined && Number.isFinite(options.volume)
-        ? Math.max(0, Math.min(255, Math.trunc(options.volume)))
-        : 255;
+    const stream: ActiveSpeechStream = {
+      element: elem,
+      entry,
+      cleanup: null,
+      unit,
+      local: isLocal,
+      hasSpatialPos,
+      vol255:
+        options.volume !== undefined && Number.isFinite(options.volume)
+          ? Math.max(0, Math.min(255, Math.trunc(options.volume)))
+          : 255,
+      position: pos,
+      channelOutput: null,
+      sourceNode: null,
+      pannerNode: null,
+      reverbSendNode: null,
+      reverbActive: false,
+    };
 
-    if (entry.solo) {
-      this.applyDuck(true);
-    } else {
-      this.applyDuck(false);
-    }
+    // Route through Web Audio stereo pan + EAX reverb bus when AudioContext is available (`0x6FB0CF90` / `0x6FB37BD0`)
+    this.attachWebAudioRoutingForStream(stream);
 
-    this.refreshActiveVolume();
+    this.activeStreams.push(stream);
+    this.syncDuckState();
+    this.refreshStreamVolume(stream);
 
     const handleEndedOrError = (): void => {
-      if (this.activeElement === elem) {
-        this.stopInternal(true);
+      if (this.activeStreams.includes(stream)) {
+        this.stopStream(stream, true);
       }
     };
 
     if (typeof elem.addEventListener === 'function') {
       elem.addEventListener('ended', handleEndedOrError, { once: true });
       elem.addEventListener('error', handleEndedOrError, { once: true });
-      this.activeCleanup = () => {
+      stream.cleanup = () => {
         elem.removeEventListener?.('ended', handleEndedOrError);
         elem.removeEventListener?.('error', handleEndedOrError);
       };
     } else {
       elem.onended = handleEndedOrError;
       elem.onerror = handleEndedOrError;
-      this.activeCleanup = () => {
+      stream.cleanup = () => {
         elem.onended = null;
         elem.onerror = null;
       };
@@ -600,14 +765,14 @@ export class SpeechStreamer {
       const playRes = elem.play();
       if (playRes && typeof playRes.catch === 'function') {
         playRes.catch(() => {
-          if (this.activeElement === elem) {
-            this.stopInternal(true);
+          if (this.activeStreams.includes(stream)) {
+            this.stopStream(stream, true);
           }
         });
       }
     } catch {
-      if (this.activeElement === elem) {
-        this.stopInternal(true);
+      if (this.activeStreams.includes(stream)) {
+        this.stopStream(stream, true);
       }
       return false;
     }
@@ -615,12 +780,52 @@ export class SpeechStreamer {
     return true;
   }
 
+  private attachWebAudioRoutingForStream(stream: ActiveSpeechStream): void {
+    const bus = this.getReverbBus?.();
+    if (!bus || !bus.ctx || !bus.output) return;
+    const ctx = bus.ctx;
+    if (typeof (ctx as { createMediaElementSource?: unknown }).createMediaElementSource !== 'function') {
+      return;
+    }
+    try {
+      const src = ctx.createMediaElementSource(stream.element as unknown as HTMLMediaElement);
+      stream.sourceNode = src;
+      if (
+        stream.hasSpatialPos &&
+        typeof (ctx as { createStereoPanner?: unknown }).createStereoPanner === 'function'
+      ) {
+        const panner = ctx.createStereoPanner();
+        stream.pannerNode = panner;
+        src.connect(panner);
+        panner.connect(bus.output);
+      } else {
+        src.connect(bus.output);
+      }
+      const soundRow = SOUNDS_113C[stream.entry.id];
+      if (soundRow && soundRow.reverb && !soundRow.stereo && bus.convolver !== null) {
+        const revGain = ctx.createGain();
+        revGain.gain.value = 1;
+        (stream.pannerNode ?? src).connect(revGain);
+        revGain.connect(bus.convolver);
+        stream.reverbSendNode = revGain;
+        stream.reverbActive = true;
+      }
+    } catch {
+      // Headless / fake audio elements that cannot attach to MediaElementAudioSourceNode fall back to element.volume.
+      // Never fabricate reverbActive=true when zero WebAudio nodes were attached!
+      stream.sourceNode = null;
+      stream.pannerNode = null;
+      stream.reverbSendNode = null;
+      stream.reverbActive = false;
+    }
+  }
+
   playSpeech(idOrName: number | string, options?: SpeechPlayOptions): boolean {
     return this.play(idOrName, options);
   }
 
   openDialog(idOrName: number | string, options?: SpeechPlayOptions): boolean {
-    return this.play(idOrName, { ...options, forceStop: true });
+    return this.play(idOrName, { ...options, forceStop: true, npcDialog: options?.npcDialog ?? true });
   }
 
   start(idOrName: number | string, options?: SpeechPlayOptions): boolean {
@@ -655,34 +860,53 @@ export class SpeechStreamer {
     this.stopInternal(true);
   }
 
-  private stopInternal(restoreDuck: boolean): void {
-    const prevElem = this.activeElement;
-    const prevCleanup = this.activeCleanup;
-    this.activeElement = null;
-    this.activeEntry = null;
-    this.activeCleanup = null;
-    this.activeUnit = null;
-    this.activeLocal = true;
-    this.activePosition = { x: 0, y: 0, z: NO_UNIT_Z_113C };
-    this.activeChannelOutput = null;
+  private syncDuckState(): void {
+    const anySolo = this.activeStreams.some((s) => s.entry.solo);
+    this.applyDuck(anySolo);
+  }
 
-    if (prevCleanup) {
+  private stopStream(stream: ActiveSpeechStream, updateDuck: boolean): void {
+    const idx = this.activeStreams.indexOf(stream);
+    if (idx >= 0) {
+      this.activeStreams.splice(idx, 1);
+    }
+    if (stream.cleanup) {
       try {
-        prevCleanup();
+        stream.cleanup();
       } catch {
         // ignore listener cleanup errors
       }
+      stream.cleanup = null;
     }
-
-    if (prevElem) {
-      try {
-        prevElem.pause();
-        prevElem.currentTime = 0;
-      } catch {
-        // ignore element pause errors
+    for (const node of [stream.reverbSendNode, stream.pannerNode, stream.sourceNode]) {
+      if (node !== null) {
+        try {
+          node.disconnect();
+        } catch {
+          // ignore disconnect errors
+        }
       }
     }
+    stream.reverbSendNode = null;
+    stream.pannerNode = null;
+    stream.sourceNode = null;
+    stream.reverbActive = false;
+    try {
+      stream.element.pause();
+      stream.element.currentTime = 0;
+    } catch {
+      // ignore element pause errors
+    }
+    if (updateDuck) {
+      this.syncDuckState();
+    }
+  }
 
+  private stopInternal(restoreDuck: boolean): void {
+    this.pendingDelayed.length = 0;
+    for (const stream of [...this.activeStreams]) {
+      this.stopStream(stream, false);
+    }
     if (restoreDuck) {
       this.applyDuck(false);
     }
@@ -715,57 +939,76 @@ export class SpeechStreamer {
   }
 
   private refreshActiveVolume(): void {
-    if (!this.activeElement || !this.activeEntry) return;
-    const soundRow = SOUNDS_113C[this.activeEntry.id];
+    for (const stream of this.activeStreams) {
+      this.refreshStreamVolume(stream);
+    }
+  }
+
+  private refreshStreamVolume(stream: ActiveSpeechStream): void {
+    const soundRow = SOUNDS_113C[stream.entry.id];
     const rowVol = soundRow?.volume ?? 255;
     const muted = this.isMuted?.() ?? false;
-    if (this.activeElement.muted !== undefined) {
-      this.activeElement.muted = muted;
+    if (stream.element.muted !== undefined) {
+      stream.element.muted = muted;
     }
     const masterGain =
       this.getMasterVolume !== undefined
         ? Math.max(0, Math.min(1, this.getMasterVolume()))
         : this.masterVolume / 255;
     const speechScale = this.speechVolume / 255;
+    const pauseDuck = this.records?.pauseDuck ?? 100;
+    const soloDuck = this.records?.soloDuck ?? this.soloDuckPercent;
+    const isSoloRow = Boolean(soundRow?.solo ?? stream.entry.solo);
 
     const out = channelOutput113c({
-      vol: this.activeVol255,
+      vol: stream.vol255,
       volume: rowVol,
       master: Math.round(masterGain * 100),
-      pauseDuck: this.records?.pauseDuck ?? 100,
-      soloDuck: this.soloDuckPercent,
+      pauseDuck,
+      soloDuck,
       pauseExempt: false,
-      soloRow: Boolean(soundRow?.solo ?? this.activeEntry.solo),
-      x: this.activePosition.x,
-      y: this.activePosition.y,
-      z: this.activePosition.z,
+      soloRow: isSoloRow,
+      x: stream.local ? 0 : stream.position.x,
+      y: stream.local ? 0 : stream.position.y,
+      z: stream.local ? NO_UNIT_Z_113C : stream.position.z,
       minDist: falloffMinDist113c(soundRow?.falloff ?? 4),
       maxDist: falloffMaxDist113c(soundRow?.falloff ?? 4),
       stereoChannel: (soundRow?.stereo ?? 0) !== 0,
     });
-    this.activeChannelOutput = out;
+    stream.channelOutput = out;
+
+    // Apply stereo pan on non-local speech when StereoPannerNode is connected (`0x6FB37BD0`)
+    if (stream.pannerNode !== null) {
+      const normalizedPan = stream.local ? 0 : Math.max(-1, Math.min(1, (out.pan - 128) / 127));
+      stream.pannerNode.pan.value = normalizedPan;
+    }
 
     if (muted) {
-      this.activeElement.volume = 0;
+      stream.element.volume = 0;
     } else if (
-      this.activeLocal ||
-      (this.activePosition.x === 0 &&
-        this.activePosition.y === 0 &&
-        this.activePosition.z === NO_UNIT_Z_113C)
+      stream.local ||
+      (stream.position.x === 0 &&
+        stream.position.y === 0 &&
+        stream.position.z === NO_UNIT_Z_113C)
     ) {
-      this.activeElement.volume = Math.max(
+      // D2Client.dll 0x6FB0D2BA / 0x6FB0D2EB: local speech STILL honors pauseDuck and soloDuck!
+      const pauseFactor = pauseDuck / 100;
+      const soloFactor = isSoloRow ? 1 : soloDuck / 100;
+      stream.element.volume = Math.max(
         0,
         Math.min(
           1,
           (rowVol / 255) *
-            (this.activeVol255 / 255) *
+            (stream.vol255 / 255) *
             masterGain *
+            pauseFactor *
+            soloFactor *
             speechScale,
         ),
       );
     } else {
       const peakGain = Math.max(out.left, out.right);
-      this.activeElement.volume = Math.max(
+      stream.element.volume = Math.max(
         0,
         Math.min(1, peakGain * speechScale),
       );

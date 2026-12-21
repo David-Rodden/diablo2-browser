@@ -181,7 +181,9 @@ export function rasterizeWeatherLineSpans(
   height: number,
   panel: WeatherPanel,
   sink: WeatherSpanSink,
+  lowQuality = false,
 ): void {
+  if (lowQuality) return
   let spanX = 0
   let spanY = 0
   let spanW = 0
@@ -269,7 +271,7 @@ export function rasterizeWeatherLineSpans(
  * - Falling rain: a streak of `trunc(cos·len), trunc(sin·len)` (Fog #10083 / #10084), cut at the
  *   landing line with a signed integer division; drawn when its start OR end is in view.
  *
- * The LowQuality skip (D2gfx #10047) does not exist in the port.
+ * - `lowQuality`: when true (`D2gfx #10047 != 0`, `0x6fb2fe83..0x6fb2fe8a`), skips all particle lines.
  */
 export function rasterizeWeatherLines(
   src: WeatherLineSource,
@@ -277,7 +279,9 @@ export function rasterizeWeatherLines(
   height: number,
   panel: WeatherPanel,
   sink: WeatherPixelSink,
+  lowQuality = false,
 ): void {
+  if (lowQuality) return
   const clip = weatherClipRect(width, height, panel)
   let color = 0
   const put: WeatherPlot = (x, y) => {

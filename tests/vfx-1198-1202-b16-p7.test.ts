@@ -66,19 +66,22 @@ function castSkill(
 }
 
 describe('Issue #1198 (B16-37): #314 fenris rage (CltDo79) & #301 Siege Beast Stomp (CltDo75)', () => {
-  it('#314 fenris rage consumes target corpse (state 104), sets state 138 (fenris_rage -> direwolfcharged), and spawns corpseexplosion (#115)', () => {
+  it('#314 fenris rage validates soft corpse via CltSt51, spawns corpseexplosion (#115) via CltDo79, and leaves states 104/138 server-driven', () => {
     expect(SELF_BUFF_SKILL_STATES[314]).toBe(138)
     expect(STATE_OVERLAYS[138]).toContain('direwolfcharged')
     expect(CANONICAL_113C_MISSILES['corpseexplosion']?.id).toBe(115)
 
     const { world, spawned } = makeWorld()
     const wolf = assignMonster(world, 3140, 420, 100, 100)
-    const corpse = assignDeadCorpse(world, 3141, 1, 102, 101)
+    // 1.13c CltSt[51] (0x6FB74990 -> D2Common.#10096 0x6FDA00E0) requires explicit targetUnit + corpseSel + soft
+    // (zombie1 hcIdx=5; skeleton2 hcIdx=1 has soft=0). CltDo[79] (0x6FB742B0) does not set states 104 or 138 locally.
+    const corpse = assignDeadCorpse(world, 3141, 5, 102, 101)
+    wolf.targetUnit = { unitType: 'monster', id: corpse.id }
 
     castSkill(world, wolf, 314, 102, 101, 1)
 
-    expect(corpse.states.has(104)).toBe(true)
-    expect(wolf.states.has(138)).toBe(true)
+    expect(corpse.states.has(104)).toBe(false)
+    expect(wolf.states.has(138)).toBe(false)
     expect(spawned).toEqual(['corpseexplosion'])
     const ce = world.getUnitsByType('missile').find((m) => m.missileKey === 'corpseexplosion')!
     expect(ce).toBeDefined()
@@ -226,25 +229,44 @@ describe('Issue #1200 (B16-39): Vine skills #294 Vine Attack / #307 CorpseCycler
     // slvl = 3 => min(12, 2 + 3) = 5 vines
     expect(spawned.filter((k) => k === 'vines')).toHaveLength(5)
 
-    // Step 10 ticks so vines (CltParam1=9) emit vines trail (#472, Range=100+2*25=150) at tick 0 and tick 9
+    // Step 10 ticks so vines (CltParam1=9) emit vines trail (#472, Range=100+slvl*25=175 at slvl=3) at tick 0 and tick 9
     for (let i = 0; i < 10; i++) world.tick(40)
     expect(spawned.filter((k) => k === 'vines trail').length).toBeGreaterThanOrEqual(5)
 
-    // Step 150 ticks so vines trail expires and spawns vines wither (#473) via pCltHitFunc=54
-    for (let i = 0; i < 150; i++) world.tick(40)
+    // Step 175 ticks so vines trail (Range = 100 + 3*25 = 175 per 0x6FB62720) expires and spawns vines wither (#473) via pCltHitFunc=54
+    for (let i = 0; i < 175; i++) world.tick(40)
     expect(spawned.filter((k) => k === 'vines wither').length).toBeGreaterThanOrEqual(5)
   })
 
-  it('#307 CorpseCycler & #325 VineCycler consume corpse (state 104) and spawn vine beast attack (#469) + recycler delay (#498) -> recycler explosion (#501) + recycler vine (#499) -> recycler fade (#500) + steallife overlay', () => {
+  it('#307 CorpseCycler & #325 VineCycler CltSt49 spawns vine beast attack (#469) without locally mutating state 104, and S2C 0xA3 CltPrgFunc1[93] spawns recycler delay (#498) -> recycler vine (#499) + recycler explosion (#501) -> recycler fade (#500)', () => {
     for (const skillId of [307, 325] as const) {
       const { world, spawned } = makeWorld()
       const attachSpy = vi.spyOn(world, 'attachUnitOverlay')
       const vine = assignMonster(world, skillId * 10, 425, 100, 100)
-      const corpse = assignDeadCorpse(world, skillId * 10 + 1, 1, 102, 101)
+      // Use zombie1 (classId=5, MonStats2.Bleed=1) so 0x6FB756D2 -> 0x6FAFC500(corpse, 3) emits 3 blood particles.
+      const corpse = assignDeadCorpse(world, skillId * 10 + 1, 5, 102, 101)
 
+      // 1.13c CltSt[49] (0x6FB75070): spawns ONLY 'vine beast attack' (#469); does NOT mutate corpse state 104 or spawn 'recycler delay'.
       castSkill(world, vine, skillId, 102, 101, 1)
-      expect(corpse.states.has(104)).toBe(true)
-      expect(spawned).toEqual(['vine beast attack', 'recycler delay'])
+      expect(corpse.states.has(104)).toBe(false)
+      expect(spawned).toEqual(['vine beast attack'])
+
+      // S2C 0xA3 UnitSkillEvent triggers CltPrgFunc1[93] -> CltDo[93] (0x6FB75670): 3 blood particles + 'recycler delay' (#498) owned by corpse.
+      world.applyEvent({
+        type: 'UnitSkillEvent',
+        flag: 1,
+        skill: skillId,
+        level: 1,
+        caster: { rawUnitType: 1, id: vine.id },
+        target: { rawUnitType: 1, id: corpse.id },
+        x: 102,
+        y: 101,
+      } as any)
+      expect(spawned.filter((k) => k === 'vine beast attack')).toHaveLength(1)
+      expect(spawned.filter((k) => k === 'recycler delay')).toHaveLength(1)
+      expect(
+        spawned.filter((k) => k === 'blood1' || k === 'blood2' || k === 'bigblood1'),
+      ).toHaveLength(3)
 
       // 1.13c CltDo[51] (0x6FB673E0): elapsed==10 spawns 1+CltParam3=4 `recycler vine` (#499, Range=60);
       // elapsed==23 hides owner corpse (`clientNoDraw=true`), spawns `recycler explosion` (#501), and plays ProgSound 2458.
@@ -307,13 +329,20 @@ describe('Issue #1201 (B16-40): #161 MagottUp (CltSt32) & #284 Baal Taunt (CltSt
 })
 
 describe('Issue #1202 (B16-41): Movement/mode monster CltDoFunc (46/47/49/50/52/59/62/64/37) & CltSt38', () => {
-  it('#216 QueenDeath (CltDo64) spawns queendeathcenter (#353) -> queendeathglob (#354) -> queendeathsplat1/2 (#355/#356)', () => {
+  it('#216 QueenDeath (CltDo64) emits 0 missiles and runs the 3-frame death convulsion machine; mode-14 queendeathcenter chains to queendeathglob -> queendeathsplat1/2', () => {
     const { world, spawned } = makeWorld()
     const queen = assignMonster(world, 2160, 292, 100, 100)
 
+    // 1.13c CltDo[64] (0x6FB07860): emits 0 missiles and drives the 5x convulsion loop before MONMODE_DEAD (12).
     castSkill(world, queen, 216, 100, 100, 1)
-    expect(spawned).toEqual(['queendeathcenter'])
+    expect(spawned).toEqual([])
+    expect(queen.castState?.skillId).toBe(216)
 
+    // Mode-14 death FX (`0x6FB026E0`) owns 'queendeathcenter' (#353) -> 'queendeathglob' (#354) -> 'queendeathsplat1/2'.
+    ;(world as any).spawnMissileByKey('queendeathcenter', 100, 100, 100, 100, {
+      ownerType: 'monster',
+      ownerId: queen.id,
+    })
     for (let i = 0; i < 25; i++) world.tick(40)
     expect(spawned).toContain('queendeathglob')
     expect(

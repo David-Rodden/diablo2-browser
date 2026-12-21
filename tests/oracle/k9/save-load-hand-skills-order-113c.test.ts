@@ -449,15 +449,21 @@ describe('[K9] #2092 saved hand skills assigned during save load before QUESTS_O
           if (STATLIST_GetStatListFromUnitAndState113c(m, pPlayer, st) !== 0) statListAuraStates.push(st)
         }
         const queued = readQueuedClientPacketBytes(m, pPlayer)
-        // Walk queued packets before 0x5E: 0x0B(6), 0x59(26), 0x75(13), 0x22(12) × N.
+        // Walk authentic Step-11 queued packets before `0x6FC55090` (`0x5E`):
+        // `0x59(26)`, `0xAA(len=byte[6])`, `0x76(6)`, `0x94(6+3*byte[1])`, `0x22(12) × N`, `0x23(13) × M`.
         const queuedOpcodesSoFar: string[] = []
         let off = 0
-        const fixedLen: Record<number, number> = { 0x0b: 6, 0x59: 26, 0x75: 13, 0x22: 12, 0x21: 12, 0x23: 13 }
+        const fixedLen: Record<number, number> = { 0x0b: 6, 0x59: 26, 0x75: 13, 0x76: 6, 0x22: 12, 0x21: 12, 0x23: 13 }
         while (off < queued.byteLength) {
           const op = queued[off]!
           queuedOpcodesSoFar.push(op.toString(16).padStart(2, '0'))
-          const sz = fixedLen[op]
-          if (sz === undefined) break
+          let sz: number | undefined = fixedLen[op]
+          if (op === 0xaa && off + 6 < queued.byteLength) {
+            sz = queued[off + 6]!
+          } else if (op === 0x94 && off + 1 < queued.byteLength) {
+            sz = 6 + 3 * queued[off + 1]!
+          }
+          if (sz === undefined || sz <= 0 || off + sz > queued.byteLength) break
           off += sz
         }
         observed.push({
@@ -483,9 +489,10 @@ describe('[K9] #2092 saved hand skills assigned during save load before QUESTS_O
     expect(snap.statListAuraStates).toEqual([50])
     // `0x6FCC1D10 -> 0x6FCBF3B0` schedules the first EVENT_AURAPULSE at frame 51.
     expect(snap.event8Entries).toEqual([{ expireFrame: 51, arg14: -1 }])
-    // S2C 0x23 is intentionally suppressed during 0x6FD0CC90 until #2097, and aura init emits no S2C.
-    expect(snap.queuedOpcodesSoFar).not.toContain('23')
-    expect(snap.queuedOpcodesSoFar).toEqual(['0b', '59', '75', '22', '22'])
+    // Authentic Step-11 (`#2111`) pre-`0x6FC55090` wire burst:
+    // `0x59(0,0) -> 0xAA -> 0x76` (`0x6FC9B0A0`, no `0x75`) -> `0x94` (`0x6FD0CA60`) ->
+    // `0x22 × 2` (equipped item +skills) -> `0x23 × 2` (`0x6FD0CE61` left + `0x6FD0CE96 -> 0x6FCC2100` right).
+    expect(snap.queuedOpcodesSoFar).toEqual(['59', 'aa', '76', '94', '22', '22', '23', '23'])
 
     // Verify D2Game:0x6FD0CDFC / 0x6FCC2100 skip skill 5 (Left Hand Swing).
     const skill5Save = patchD2sHandSkills(palOffD2s, 5, 5)
@@ -815,34 +822,49 @@ describe('[K9] #2092 saved hand skills assigned during save load before QUESTS_O
         expect(postF2Mana, `${name} post-F2 Mana delta`).toBe(base.postF2Mana)
       }
 
-      // Pre-0x03 burst stays exact: no premature 0x23 or stray S2C ahead of 0x5E / 0x28 / 0x29,
-      // followed by `0x94` -> `0x9C`/`0x9D` -> `0x7B` -> `0x23`×2 -> `0x6FC6BEF2` join sync
-      // (`0x95` + `0x1C`, `#2098`) ahead of `0x03` (`#2097`).
+      // Authentic Step-11 (`#2111`) pre-`0x03` burst:
+      // Step 9 (`af 01 00 02`) -> `0x6FC9B0A0` (`59(0,0) aa 76`) -> `0x94` -> `0x22 × 2` ->
+      // `0x23` (saved right-hand skill from `0x6FD0CE96 -> 0x6FCC2100`; saved left is `0`) ->
+      // `0x6FC55090` (`5e 28 29`) -> `0x0b 5f` -> 1st copy-list base stats (`1d`/`1e`/`1f`) ->
+      // `0x9C`/`0x9D` -> `0x7B` -> `0x23 × 2` -> `0x6FC6BEF2` join sync (`0x95` + `0x1C`) ahead of `0x03`.
       const pre03Ops: string[] = []
       for (const h of joinS2cHex) {
         const op = h.slice(0, 2)
         if (op === '03') break
         pre03Ops.push(op)
       }
-      expect(pre03Ops.slice(0, 12), name).toEqual([
+      expect(pre03Ops.slice(0, 16), name).toEqual([
         'af',
         '01',
         '00',
         '02',
-        '0b',
         '59',
-        '75',
+        'aa',
+        '76',
+        '94',
         '22',
         '22',
+        '23',
         '5e',
         '28',
         '29',
+        '0b',
+        '5f',
       ])
-      const postQuestPre03 = pre03Ops.slice(12)
-      expect(postQuestPre03[0], name).toBe('94')
-      expect(postQuestPre03.slice(-4), name).toEqual(['23', '23', '95', '1c'])
-      for (const midOp of postQuestPre03.slice(1, -4)) {
-        expect(['9c', '9d', '7b'], name).toContain(midOp)
+      const postQuestPre03 = pre03Ops.slice(16)
+      // `0x6FC6BE15` 1st copy-list stats (`1d`/`1e`/`1f`) -> `0x9C`/`0x9D` -> `0x7B` ->
+      // `0x23 × 2` (`0x6FC6BEB5`/`0x6FC6BEDB`) -> `0x6FC6BEE0` 2nd copy-list stats (`1d`/`1e`/`1f`) ->
+      // `0x6FC6BEF2 -> 0x6FCEC030` join sync (`95 1c`).
+      expect(postQuestPre03.slice(-2), name).toEqual(['95', '1c'])
+      const pair23Idx = postQuestPre03.findIndex(
+        (op, i) => op === '23' && postQuestPre03[i + 1] === '23',
+      )
+      expect(pair23Idx, `${name}: expected 0x23×2 before 0x6FC6BEE0`).toBeGreaterThanOrEqual(0)
+      for (const midOp of postQuestPre03.slice(0, pair23Idx)) {
+        expect(['1d', '1e', '1f', '9c', '9d', '7b'], name).toContain(midOp)
+      }
+      for (const stat2Op of postQuestPre03.slice(pair23Idx + 2, -2)) {
+        expect(['1d', '1e', '1f'], name).toContain(stat2Op)
       }
       // F2 player state 0xA8 / 0xA7 packets remain strictly ascending with the saved aura state first.
       const f2StateIds = extractPlayerStateIdsFromPackets(joinS2cHex)

@@ -4077,7 +4077,7 @@ export function SUNIT_UnlinkFromRoomUpdateList113c(
   const unitType = m.u32(unit) >>> 0
   if (unitType !== 0 && unitType !== 1) return
   const listIdx = m.u32((unit + 0xd0) >>> 0) >>> 0
-  if (listIdx >= 0x0b) return
+  if (listIdx >= 10) return
   const pHead = m.u32((game + listIdx * 4 + 0x10f8) >>> 0) >>> 0
   if (pHead === 0) return
 

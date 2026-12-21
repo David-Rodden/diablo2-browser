@@ -568,7 +568,7 @@ export const SELF_BUFF_SKILL_STATES: Readonly<Record<number, number>> = Object.f
   117: 101, // Holy Shield -> state 101 (holyshield, component resolver 0x6FB1E289 sh='hsh', Issue #1278)
   138: 26, // Shout -> state 26
   144: 15, // Concentrate -> state 15
-  147: 94, // Frenzy -> state 94
+  // Note: #147 Frenzy state 94 ('frenzy') is granted ONLY on server melee hit (S2C 0xA8), never in CltDo[39] (0x6FB76940).
   149: 32, // Battle Orders -> state 32
   // Note: #151 Whirlwind state 174 is active ONLY while Whirlwind castState is active (Issue #1272).
   152: 95, // Berserk -> state 95
@@ -616,8 +616,6 @@ export interface SpawnMissileOptions {
   readonly emitterKind?: 'frozenorb' | 'meteor_controller' | 'blizzard_controller' | undefined
   readonly originX?: number | undefined
   readonly originY?: number | undefined
-  readonly spiralAngle?: number | undefined
-  readonly spiralRadius?: number | undefined
   readonly expandSubMissiles?: boolean | undefined
   /**
    * Explicit Missiles.txt-unit velocity (missile param flag 4, e.g. CltDoFunc 25 `Vel + VelLev*lvl/8 + cltcalc1`).
@@ -633,6 +631,8 @@ export interface SpawnMissileOptions {
   readonly lob?: boolean | undefined
   /** Missile param `+0x24`: lob launch height in pixels (defaults to `0x1e` = 30 when `<= 0`, `0x6FB69AFF`). */
   readonly lobHeight?: number | undefined
+  /** Optional custom 21.11 fixed-point z gravity (`[traj+0x24]`, defaults to `-0x1000` when `0`/omitted, `0x6FB77CB2..0x6FB77CC5`). */
+  readonly lobAz?: number | undefined
   /** Missile param flag `0x400`: override Range/remaining frames from distance `lobFrames(dist, dwVelocity)`. */
   readonly lobClampRange?: boolean | undefined
   /** Missile param flag `0x2000`: roll random 64-way direction via `unit.seed` (`0x6FB63570`). */
@@ -668,6 +668,14 @@ export interface SpawnMissileOptions {
    * (`cltActivateTicks = range - activate`, Issue #1511).
    */
   readonly activateOverride?: number | undefined
+  /** `D2Client.dll 0x6FAF0200` sinuous zigzag path seed (`#280 Royal Strike` tier 2 `royalstrikechainlightning`). */
+  readonly sinuousSeed?: number | undefined
+  /** When `true`, skips `PATHTYPE_CHARGEDBOLT` random walk (`0x6FB06D00` DiabWall 20% straight-line branch). */
+  readonly skipChargedBoltPath?: boolean | undefined
+  /** When `true`, applies `D2Common.#10647(0x0E)` + `#10334` (`PATH_ComputePathBlessedHammer` `0x6FDB6920`). */
+  readonly blessedHammerPath?: boolean | undefined
+  /** Explicit 3D trajectory flag bits (`gfx+0x30` `[+0x00]`). */
+  readonly trajectoryFlags?: number | undefined
 }
 
 export class UnitMap extends Map<string, ClientUnit> {
@@ -959,6 +967,105 @@ export function getMissileCollideType113c(missileKey?: string): number {
 
 /** Fixed 10-slot merc hire list cap (`D2Client.dll 0x6faf5a56..0x6faf5a70`: `(0x6FBC9725 - 0x6FBC9685) / 0x10`). */
 export const MERC_HIRE_LIST_MAX_SLOTS_113C = 10
+
+/**
+ * Unsigned code-unit (bytewise ASCII) comparison matching `D2Client.dll 0x6FB4D1C0` (`strcmp(szName)`).
+ */
+export function compareRosterMemberNames0x6FB4D1C0(aName: string, bName: string): number {
+  const len = Math.min(aName.length, bName.length)
+  for (let i = 0; i < len; i++) {
+    const ca = aName.charCodeAt(i)
+    const cb = bName.charCodeAt(i)
+    if (ca !== cb) return ca - cb
+  }
+  return aName.length - bName.length
+}
+
+/**
+ * In-bucket comparator matching `D2Client.dll 0x6FB4D440`:
+ * - When `(arenaFlags & 0x02) !== 0` (`[0x6FB9264C] & 2`): signed 32-bit `killCount` (`+0x18`) descending (`0x6FB4D160`).
+ * - Otherwise: unsigned bytewise `szName` (`+0x00`, `charName`) ascending (`0x6FB4D1C0`).
+ */
+export function compareRosterMembers0x6FB4D440(
+  a: { readonly charName?: string | undefined; readonly name?: string | undefined; readonly killCount?: number | undefined },
+  b: { readonly charName?: string | undefined; readonly name?: string | undefined; readonly killCount?: number | undefined },
+  arenaFlags: number,
+): number {
+  if (((arenaFlags >>> 0) & 0x02) !== 0) {
+    const ka = (a.killCount ?? 0) | 0
+    const kb = (b.killCount ?? 0) | 0
+    if (kb !== ka) return kb > ka ? 1 : -1
+    return 0
+  }
+  return compareRosterMemberNames0x6FB4D1C0(a.charName ?? a.name ?? '', b.charName ?? b.name ?? '')
+}
+
+/**
+ * Rebuilds `party` `Map` insertion order to match `D2Client.dll 0x6FB4DA70` (`Roster_SortList`):
+ * 1. Bucket by unsigned `u16` `partyId` (`0x6FB4D910`, `0xFFFF` = unpartied).
+ * 2. Sort each bucket via `compareRosterMembers0x6FB4D440` (`0x6FB4D440`).
+ * 3. Sort buckets by unsigned `u16` `partyId` ascending (`0x6FB4D040`, `0` first, `0xFFFF` last).
+ * 4. If `localPartyId !== 0xFFFF`, promote local party bucket to head and `selfId` to head of it (`0x6FB4CFC0`).
+ * 5. Flatten buckets; if `localPartyId === 0xFFFF`, promote `selfId` to list head (`0x6FB4CF10`).
+ */
+export function sortRosterMap0x6FB4DA70(
+  party: Map<number, PartyMemberState>,
+  selfId: number,
+  localPartyId: number,
+  arenaFlags: number,
+): void {
+  if (party.size <= 1) return
+  const buckets = new Map<number, Array<[number, PartyMemberState]>>()
+  for (const entry of party.entries()) {
+    const pid = (entry[1].partyId ?? 0xffff) & 0xffff
+    let list = buckets.get(pid)
+    if (!list) {
+      list = []
+      buckets.set(pid, list)
+    }
+    list.push(entry)
+  }
+  const sortedPids = Array.from(buckets.keys()).sort((a, b) => a - b)
+  for (const pid of sortedPids) {
+    buckets.get(pid)!.sort((a, b) => compareRosterMembers0x6FB4D440(a[1], b[1], arenaFlags))
+  }
+  const localPid16 = localPartyId & 0xffff
+  const selfU32 = selfId >>> 0
+  if (localPid16 !== 0xffff) {
+    const localIdx = sortedPids.indexOf(localPid16)
+    if (localIdx > 0) {
+      sortedPids.splice(localIdx, 1)
+      sortedPids.unshift(localPid16)
+    }
+    if (localIdx >= 0 && selfU32 !== 0xffffffff) {
+      const localList = buckets.get(localPid16)!
+      const selfIdx = localList.findIndex((e) => (e[1].unitId >>> 0) === selfU32)
+      if (selfIdx > 0) {
+        const [selfEntry] = localList.splice(selfIdx, 1)
+        localList.unshift(selfEntry!)
+      }
+    }
+  }
+  const flattened: Array<[number, PartyMemberState]> = []
+  for (const pid of sortedPids) {
+    const list = buckets.get(pid)!
+    for (let i = 0; i < list.length; i++) {
+      flattened.push(list[i]!)
+    }
+  }
+  if (localPid16 === 0xffff && selfU32 !== 0xffffffff) {
+    const selfIdx = flattened.findIndex((e) => (e[1].unitId >>> 0) === selfU32)
+    if (selfIdx > 0) {
+      const [selfEntry] = flattened.splice(selfIdx, 1)
+      flattened.unshift(selfEntry!)
+    }
+  }
+  party.clear()
+  for (let i = 0; i < flattened.length; i++) {
+    const entry = flattened[i]!
+    party.set(entry[0], entry[1])
+  }
+}
 
 export type ClientWorldInternal = Record<string, any> & {
   _units: UnitMap

@@ -1021,7 +1021,7 @@ describe('HUD Display Enhancements Plugin (`hud-enhancements`)', () => {
       '罗符文',
       expect.any(Number),
       expect.any(Number),
-      expect.objectContaining({ font: 'font16', color: 'gold' }),
+      expect.objectContaining({ font: 'font16', color: 'orange' }),
     )
 
     vi.clearAllMocks()
@@ -1032,7 +1032,7 @@ describe('HUD Display Enhancements Plugin (`hud-enhancements`)', () => {
       'Lo Rune',
       expect.any(Number),
       expect.any(Number),
-      expect.objectContaining({ font: 'font16', color: 'gold' }),
+      expect.objectContaining({ font: 'font16', color: 'orange' }),
     )
 
     // 2. Enable showRuneNumbers via HudManager -> 罗符文 (#28) (CHI) & Lo Rune (#28) (ENG)
@@ -1047,7 +1047,7 @@ describe('HUD Display Enhancements Plugin (`hud-enhancements`)', () => {
       '罗符文 (#28)',
       expect.any(Number),
       expect.any(Number),
-      expect.objectContaining({ font: 'font16', color: 'gold' }),
+      expect.objectContaining({ font: 'font16', color: 'orange' }),
     )
 
     vi.clearAllMocks()
@@ -1058,7 +1058,7 @@ describe('HUD Display Enhancements Plugin (`hud-enhancements`)', () => {
       'Lo Rune (#28)',
       expect.any(Number),
       expect.any(Number),
-      expect.objectContaining({ font: 'font16', color: 'gold' }),
+      expect.objectContaining({ font: 'font16', color: 'orange' }),
     )
 
     // 3. Edge cases: bare '符文', '符文 (#28)', '符文：夏' (r13), or compact packet with identified: false
@@ -1076,7 +1076,7 @@ describe('HUD Display Enhancements Plugin (`hud-enhancements`)', () => {
       '罗符文',
       expect.any(Number),
       expect.any(Number),
-      expect.objectContaining({ font: 'font16', color: 'gold' }),
+      expect.objectContaining({ font: 'font16', color: 'orange' }),
     )
 
     const onlineShaelRune = onlineItemDataToUiInventoryItem({
@@ -1095,7 +1095,7 @@ describe('HUD Display Enhancements Plugin (`hud-enhancements`)', () => {
       '夏符文 (#13)',
       expect.any(Number),
       expect.any(Number),
-      expect.objectContaining({ font: 'font16', color: 'gold' }),
+      expect.objectContaining({ font: 'font16', color: 'orange' }),
     )
   })
 

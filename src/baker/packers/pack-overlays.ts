@@ -1873,7 +1873,7 @@ export async function bakeOverlays(
       let bottom = Number.NEGATIVE_INFINITY
       for (const f of firstGroup.frames) {
         const fLeft = f.offsetX
-        const fTop = f.offsetY - f.height + 1
+        const fTop = f.flipped ? f.offsetY : f.offsetY - f.height + 1
         left = Math.min(left, fLeft)
         top = Math.min(top, fTop)
         right = Math.max(right, fLeft + f.width)
@@ -1889,7 +1889,7 @@ export async function bakeOverlays(
       }
       groups = dc6.groups.map(group => ({
         frames: group.frames.map((frame): SpriteFrame => {
-          const fTop = frame.offsetY - frame.height + 1
+          const fTop = frame.flipped ? frame.offsetY : frame.offsetY - frame.height + 1
           return {
             width: frame.width,
             height: frame.height,

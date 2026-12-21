@@ -47,7 +47,8 @@ describe('monster resists under the health bar', () => {
   it('lists every non-zero resist in canonical order with immunities kept as labels', () => {
     const subtext = buildMonsterHoverSubtext(monster, 'en', true)
     expect(subtext.line2).toBe('Immune to Fire, Lightning 25%, Cold -20%')
-    expect(subtext.line2Colored).toBe('ÿc1Immune to Fireÿc0, ÿc9Lightning 25%ÿc0, ÿc3Cold -20%')
+    // D2Client.dll 0x6FB6FCC7..0x6FB6FD75: joins entries with plain `, ` (TBL 0x0F0C + 0x0F9B), never resetting with `ÿc0`.
+    expect(subtext.line2Colored).toBe('ÿc1Immune to Fire, ÿc9Lightning 25%, ÿc3Cold -20%')
     expect(buildMonsterHoverSubtext(monster, 'zh', true).line2).toContain('闪电 25%')
   })
 })

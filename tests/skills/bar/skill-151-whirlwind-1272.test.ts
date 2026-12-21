@@ -8,7 +8,7 @@ describe('Issue #1272: Barbarian Whirlwind (#151) displacement, state 174/18 cle
     expect(SELF_BUFF_SKILL_STATES[151]).toBeUndefined()
   })
 
-  it('2. Whirlwind (#151) scales durationMs by travel distance (0.5 sub-tiles/tick), steps caster & self.x/y, and clears castState + states 18/174 immediately upon reaching target', () => {
+  it('2. Whirlwind (#151) scales durationMs by travel distance (base WalkVelocity 0.375 sub-tiles/tick), steps caster & self.x/y, and clears castState + states 18/174 immediately upon reaching target', () => {
     const world = new ClientWorld()
     world.selfId = 1
     world.areaId = 2
@@ -19,7 +19,7 @@ describe('Issue #1272: Barbarian Whirlwind (#151) displacement, state 174/18 cle
     })
     const barb = world.getUnit('player', 1)!
 
-    // Target 4 sub-tiles east -> 8 ticks at 0.5 sub-tiles/tick -> durationMs >= 8*40 + 80 = 400ms
+    // Target 4 sub-tiles east -> ceil(4 / 0.375) = 11 ticks at base WalkVelocity (6/16 = 0.375 sub-tiles/tick)
     ;(world as any).applySkillCastToUnit(barb, 151, 5004, 5000, 1, true, 1000)
     expect(barb.castState).toBeDefined()
     expect(barb.castState!.durationMs).toBeGreaterThanOrEqual(400)
@@ -27,17 +27,17 @@ describe('Issue #1272: Barbarian Whirlwind (#151) displacement, state 174/18 cle
     expect(barb.states.has(174)).toBe(true)
     expect(world.self.states.has(174)).toBe(true)
 
-    // Step 4 ticks (2 sub-tiles): still spinning toward target
+    // Step 4 ticks (4 * 0.375 = 1.5 sub-tiles): still spinning toward target
     for (let t = 1; t <= 4; t++) {
       world.tick(40, 1000 + t * 40)
     }
-    expect(barb.x).toBeCloseTo(5002, 5)
-    expect(world.self.x).toBeCloseTo(5002, 5)
+    expect(barb.x).toBeCloseTo(5001.5, 5)
+    expect(world.self.x).toBeCloseTo(5001.5, 5)
     expect(barb.castState).toBeDefined()
     expect(barb.states.has(174)).toBe(true)
 
-    // Step remaining 4 ticks to arrive at 5004: stops spinning immediately and removes states 18 & 174
-    for (let t = 5; t <= 8; t++) {
+    // Step remaining 7 ticks (total 11 ticks) to arrive at 5004: stops spinning immediately and removes states 18 & 174
+    for (let t = 5; t <= 11; t++) {
       world.tick(40, 1000 + t * 40)
     }
     expect(barb.x).toBeCloseTo(5004, 5)

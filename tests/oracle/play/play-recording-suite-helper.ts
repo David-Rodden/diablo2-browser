@@ -68,9 +68,9 @@ export interface EntryVerificationOutcome {
 }
 
 /**
- * Exact disjoint per-Act & K9 shard partition covering all 23 K7/K8 catalog groups plus all 10 K9
- * recording groups (`K9-SKILLS`, `K9-EXP`, `K9-CORE`, `K9-QUESTS`, `K9-DIFF`, `K9-RULES`,
- * `K9-A5NMH`, `K9-UBERS`, `K9-MP`, `K9-LONG`).
+ * Exact disjoint per-Act & K9/MP/T3 shard partition covering all 23 K7/K8 catalog groups plus all
+ * K9/MP/T3 recording groups (`K9-SKILLS`, `K9-EXP`, `K9-CORE`, `K9-QUESTS`, `K9-DIFF`, `K9-RULES`,
+ * `K9-A5NMH`, `K9-UBERS`, `K9-MP`, `K9-LONG`, `K9-T3`, `MP-CORE`, `MP-WORLD`).
  * Every entry in `tests/fixtures/oracle/play/bot-recordings/manifest.json` must belong
  * to exactly one shard below (verified by `play-recordings-113c.test.ts`).
  */
@@ -91,6 +91,9 @@ export const BOT_SHARD_GROUPS: Readonly<Record<BotShardId, readonly BotRecording
   'k9-ubers': ['K9-UBERS'],
   'k9-mp': ['K9-MP'],
   'k9-long': ['K9-LONG'],
+  'k9-t3': ['K9-T3'],
+  'mp-core': ['MP-CORE'],
+  'mp-world': ['MP-WORLD'],
 }
 
 /** Raised by every verification in this helper; the message names the violated invariant. */

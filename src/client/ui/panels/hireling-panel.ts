@@ -1,5 +1,6 @@
 import type { WorldPanelsHud } from '../world-panels.ts'
 import { D2FontRenderer, type D2ColorCode } from '../font.ts'
+import { formatInt32WithCommas113c } from '../../../common/ui/d2lang-text-113c.ts'
 import { GRID_ITEM_BG_GREEN, GRID_ITEM_BG_RED, canPlayerUseUiItem, classifyHandSlotItem, getInventoryLayout, isUiItemUnidentified, type InventoryPanel, type PlayerItemRequirementContext, type UiInventoryItem } from '../inventory.ts'
 import { requireTbl } from '../../i18n/lang.ts'
 import {
@@ -974,16 +975,7 @@ export function handleNpcTransactionErrorClickImpl(
  * formats signed integer mercenary stat values with comma thousands separators (`1,234,567`, `-100`).
  */
 export function formatMercStatNumber113c(value: number): string {
-  const n = Number.isFinite(value) ? Math.trunc(value) : 0
-  const neg = n < 0
-  const digits = String(Math.abs(n))
-  let out = ''
-  for (let i = 0; i < digits.length; i++) {
-    const rem = digits.length - i
-    if (i > 0 && rem % 3 === 0) out += ','
-    out += digits[i]
-  }
-  return neg ? `-${out}` : out
+  return formatInt32WithCommas113c(value)
 }
 
 export function drawMercenaryPanelImpl(
@@ -1154,9 +1146,12 @@ export function drawMercenaryPanelImpl(
       this.drawItemSprite(ctx, slot.item, slot.x, slot.y, slot.w, slot.h, itemsAtlasImg, isHovered)
     } else if (slot.phantom2H) {
       ctx.save()
-      ctx.globalAlpha = 0.45
-      this.drawItemSprite(ctx, slot.phantom2H, slot.x, slot.y, slot.w, slot.h, itemsAtlasImg, false)
-      ctx.restore()
+      try {
+        ctx.globalAlpha = 0.45
+        this.drawItemSprite(ctx, slot.phantom2H, slot.x, slot.y, slot.w, slot.h, itemsAtlasImg, false)
+      } finally {
+        ctx.restore()
+      }
     }
   }
 

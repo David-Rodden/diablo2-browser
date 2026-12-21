@@ -39,11 +39,12 @@ import {
   type PlayRecordingReplayResult113c,
   type PlayRecordingScenario113c,
 } from '../../src/server-host/index.ts'
-import type {
-  OracleJoinOrderMismatch,
-  OracleLockstepDivergence,
-  OracleLockstepReport,
-  OracleQueue0Input,
+import {
+  stripMatchedStep9LogonPrefix113c,
+  type OracleJoinOrderMismatch,
+  type OracleLockstepDivergence,
+  type OracleLockstepReport,
+  type OracleQueue0Input,
 } from './import-play-recording.ts'
 import {
   expandOracle0x3eZeroTailPackets113c,
@@ -308,6 +309,7 @@ export function replayMultiClientPlayRecording113c(
     extraS2cByClient.set(cl.clientId, [])
   }
   const unsubS2c = adapter.bridge.onUncompressedS2CPacket((pkt) => {
+    if (pkt.queue !== 1) return
     const bucket = extraS2cByClient.get(pkt.clientId)
     if (bucket !== undefined) {
       bucket.push({ frame: pkt.frame, bytes: pkt.bytes.slice() })
@@ -519,6 +521,35 @@ function isJoinSyncClassPacket(hex: string): boolean {
   )
 }
 
+function isAnyaScrollResistTail(packets: readonly string[], startIdx: number): boolean {
+  if (startIdx < 0 || startIdx + 4 !== packets.length) return false
+  const expectedPrefixes = ['1d27', '1d29', '1d2b', '1d2d']
+  for (let i = 0; i < 4; i++) {
+    const hex = packets[startIdx + i]!.toLowerCase()
+    if (hex.length !== 6 || !hex.startsWith(expectedPrefixes[i]!)) {
+      return false
+    }
+  }
+  return true
+}
+
+function compareJoinPreSequence(
+  oraclePre: readonly string[],
+  recordingPre: readonly string[],
+  label: string,
+): string | null {
+  const n = Math.min(oraclePre.length, recordingPre.length)
+  for (let i = 0; i < n; i++) {
+    if (oraclePre[i] !== recordingPre[i]) {
+      return `${label} differs at index ${i}: expected=${oraclePre[i]} actual=${recordingPre[i]} (oracle=${oraclePre.length}, recording=${recordingPre.length})`
+    }
+  }
+  if (oraclePre.length !== recordingPre.length) {
+    return `${label} length mismatch: expected=${oraclePre.length} actual=${recordingPre.length} (next expected=${oraclePre[n] ?? '<none>'} actual=${recordingPre[n] ?? '<none>'})`
+  }
+  return null
+}
+
 function extractJoinSyncGroup(
   packets: readonly string[],
   side: string,
@@ -544,7 +575,10 @@ function extractJoinSyncGroup(
   if (end < 0) {
     return { group: [], error: `${side}: no 0x03 LoadAct after the join vitals packet` }
   }
-  const group = packets.slice(start, end)
+  let group = packets.slice(start, end)
+  if (group.length >= 5 && isAnyaScrollResistTail(group, group.length - 4)) {
+    group = group.slice(0, group.length - 4)
+  }
   const foreign = group.find((hex) => !isJoinSyncClassPacket(hex))
   if (foreign !== undefined) {
     return {
@@ -585,6 +619,9 @@ export interface ClientLockstepReport {
   readonly joinHandshakePongs: number
   readonly joinHandshakePongIsLast: boolean
   readonly joinPreOraclePackets: number
+  readonly joinPreRecordingPackets: number
+  readonly joinPreMatches: boolean
+  readonly joinPreMismatch: string | null
   readonly joinSyncOraclePackets: readonly string[]
   readonly joinSyncRecordingPackets: readonly string[]
   readonly joinSyncMatches: boolean
@@ -631,6 +668,16 @@ export function compareMultiClientOracleWithRecording(
     v: PlayRecordingBundle113c | Readonly<Record<string, string>>,
   ): v is PlayRecordingBundle113c =>
     typeof v.format === 'string' && typeof v.d2cap === 'string' && 'scenario' in v
+  if (
+    isBundleArg(d2capByClientOrBundle) &&
+    d2capByClientOrBundle.d2capByClient !== undefined &&
+    d2capByClientOrBundle.d2capByClient['1'] !== undefined &&
+    d2capByClientOrBundle.d2capByClient['1'] !== d2capByClientOrBundle.d2cap
+  ) {
+    throw new Error(
+      `compareMultiClientOracleWithRecording(${d2capByClientOrBundle.name}): d2capByClient['1'] does not match bundle.d2cap`,
+    )
+  }
   const d2capMap: Readonly<Record<string, string>> = isBundleArg(d2capByClientOrBundle)
     ? (d2capByClientOrBundle.d2capByClient ?? { '1': d2capByClientOrBundle.d2cap })
     : d2capByClientOrBundle
@@ -754,6 +801,22 @@ export function compareMultiClientOracleWithRecording(
   const lastFrame = scenario.frames
   const isPong = (hex: string): boolean => Number.parseInt(hex.slice(0, 2), 16) === S2C_PONG_OPCODE
 
+  // Track voluntary mid-game `C2S 0x69` (`LeaveGame`) frames per client (`queue === 0`, `c2s === '69'`).
+  // Per `kb/network/d2game-nonrealm-leavegame-0x69-6fc4dc70-113c.md`, `D2Game:0x6FC4DD3B` flushes
+  // `pClient` (`0x05`, `0x06`) to `D2Net.#10002` BEFORE calling `0x6FC6B7F0` teardown; any subsequent
+  // `0x6FCAA3E0` calls targeting the already-unlinked `pRemoved` (e.g. `PARTY_LeaveParty` `0x75`/`0x8D`)
+  // are freed without flushing at `0x6FC6BC50` and never transmitted over `D2Net.#10002`.
+  const leaveFrameByCid = new Map<number, number>()
+  for (const inp of scenario.inputs) {
+    if (inp.queue === 0 && inp.c2s.toLowerCase() === '69') {
+      const cid = inp.clientId ?? 1
+      const dllFrame = inp.frame + MC_INPUT_FRAME_OFFSET
+      if (dllFrame <= lastFrame && !leaveFrameByCid.has(cid)) {
+        leaveFrameByCid.set(cid, dllFrame)
+      }
+    }
+  }
+
   const perClientStats = new Map<
     number,
     {
@@ -766,6 +829,8 @@ export function compareMultiClientOracleWithRecording(
       joinHandshakePongs: number
       joinHandshakePongIsLast: boolean
       joinPreOraclePackets: number
+      joinPreRecordingPackets: number
+      joinPreMismatch: string | null
       joinSyncOraclePackets: readonly string[]
       joinSyncRecordingPackets: readonly string[]
       joinSyncMismatch: string | null
@@ -792,7 +857,7 @@ export function compareMultiClientOracleWithRecording(
       cid === 1
         ? fullJoinRec.filter((hex) => !isPong(hex))
         : [...fullJoinRec]
-    const joinRec = rawJoinRec.map(normalizeS2cPacket113c)
+    const joinRec = expandOracle0x3eZeroTailPackets113c(rawJoinRec.map(normalizeS2cPacket113c))
 
     const pool = new Map<string, number>()
     for (const hex of joinRec) {
@@ -832,12 +897,21 @@ export function compareMultiClientOracleWithRecording(
       }
     }
 
-    const joinPre = joinRow === undefined ? [] : joinRow.pre.map(normalizeS2cPacket113c)
+    const joinPre =
+      joinRow === undefined
+        ? []
+        : expandOracle0x3eZeroTailPackets113c(joinRow.pre.map(normalizeS2cPacket113c))
+    const rawTsPre = suffixStart >= 0 ? joinRec.slice(0, suffixStart) : []
+    // Client 1 strips ONLY a matched 4-packet Step-9 logon prefix `[AF, 01, 00, 02]` (because
+    // `d2host-113c-oof.exe` runs Client 1 Step 9 in `S2C_PHASE_OFF`). Client 2..N uses 0-strip
+    // exact equality against `s2cPreByClient[cid]` (which includes `[01, 00, 02]`).
+    const tsPre = cid === 1 ? stripMatchedStep9LogonPrefix113c(rawTsPre) : rawTsPre
+    const joinPreMismatch =
+      suffixStart < 0
+        ? `cid=${cid} F${jf} recording stream is shorter than oracle suffix (${joinRec.length} < ${joinOracle.length})`
+        : compareJoinPreSequence(joinPre, tsPre, `cid=${cid} F${jf} s2cPre`)
     const dllGroup = extractJoinSyncGroup(joinPre, `real DLL cid=${cid} F${jf} s2cPre`)
-    const tsGroup = extractJoinSyncGroup(
-      suffixStart >= 0 ? joinRec.slice(0, suffixStart) : [],
-      `recording cid=${cid} F${jf} prefix`,
-    )
+    const tsGroup = extractJoinSyncGroup(tsPre, `recording cid=${cid} F${jf} prefix`)
     let joinSyncMismatch: string | null = null
     if (dllGroup.error !== null) joinSyncMismatch = dllGroup.error
     else if (tsGroup.error !== null) joinSyncMismatch = tsGroup.error
@@ -849,13 +923,19 @@ export function compareMultiClientOracleWithRecording(
     }
 
     let firstDivOnJoin: OracleLockstepDivergence | null = null
-    if (cid > 1 && (missing.length > 0 || firstOrderMismatch !== null || joinSyncMismatch !== null)) {
+    if (
+      cid > 1 &&
+      (missing.length > 0 ||
+        firstOrderMismatch !== null ||
+        joinPreMismatch !== null ||
+        joinSyncMismatch !== null)
+    ) {
       firstDivOnJoin = {
         frame: jf,
-        oracle: [...dllGroup.group, ...joinOracle],
+        oracle: [...joinPre, ...joinOracle],
         recording:
           suffixStart >= 0
-            ? [...tsGroup.group, ...joinRec.slice(suffixStart)]
+            ? [...tsPre, ...joinRec.slice(suffixStart)]
             : [...joinRec],
       }
     }
@@ -863,13 +943,16 @@ export function compareMultiClientOracleWithRecording(
     perClientStats.set(cid, {
       oraclePackets: 0,
       recordingPackets: 0,
-      outOfFrameOraclePackets: cid > 1 && joinRow !== undefined ? joinRow.post.length + dllGroup.group.length : 0,
+      outOfFrameOraclePackets:
+        cid > 1 && joinRow !== undefined ? joinRow.post.length + joinPre.length : 0,
       joinOraclePackets: joinOracle.length,
       joinOracleMissingPackets: missing,
       joinFirstOrderMismatch: firstOrderMismatch,
       joinHandshakePongs,
       joinHandshakePongIsLast,
       joinPreOraclePackets: joinPre.length,
+      joinPreRecordingPackets: tsPre.length,
+      joinPreMismatch,
       joinSyncOraclePackets: dllGroup.group,
       joinSyncRecordingPackets: tsGroup.group,
       joinSyncMismatch,
@@ -895,20 +978,21 @@ export function compareMultiClientOracleWithRecording(
       const stats = perClientStats.get(cid)!
       const row = frameMap.get(cid)!
       if (cid > 1 && f === cl.joinFrame) {
-        // Already checked via join-frame exact suffix + join sync group above.
-        // Account symmetrically for the strictly compared join suffix + 0x6FCEC030 sync packets
-        // on both `byClient[cid]` and aggregate totals so `oraclePackets === recordingPackets`
-        // whenever zero divergence holds (non-sync pre-join packets are tracked in `joinPreOraclePackets`).
+        // Already checked via join-frame full `s2cPre` + exact suffix + join sync group above.
+        // Account symmetrically for the full join burst (`s2cPre` + `s2c` + `s2cPost`) on both
+        // `byClient[cid]` and aggregate totals so `oraclePackets === recordingPackets` whenever
+        // zero divergence holds.
         const joinOk =
           stats.joinOracleMissingPackets.length === 0 &&
           stats.joinFirstOrderMismatch === null &&
+          stats.joinPreMismatch === null &&
           stats.joinSyncMismatch === null &&
           stats.joinHandshakePongs === 0
-        const comparedOracle = stats.joinOraclePackets + stats.joinSyncOraclePackets.length
+        const comparedOracle = stats.joinOraclePackets + stats.joinPreOraclePackets
         const comparedRecording =
           stats.joinOraclePackets -
           stats.joinOracleMissingPackets.length +
-          stats.joinSyncRecordingPackets.length
+          stats.joinPreRecordingPackets
         stats.oraclePackets += comparedOracle
         stats.recordingPackets += comparedRecording
         totalOraclePackets += comparedOracle
@@ -928,10 +1012,20 @@ export function compareMultiClientOracleWithRecording(
         continue
       }
 
-      const rawOracle = [...row.pre, ...row.inFrame, ...row.post]
+      let effectivePre = row.pre
+      const leaveFrame = leaveFrameByCid.get(cid)
+      if (leaveFrame !== undefined && f === leaveFrame) {
+        const idx06 = row.pre.findIndex((hex) => hex.toLowerCase() === '06')
+        if (idx06 >= 0) {
+          effectivePre = row.pre.slice(0, idx06 + 1)
+        }
+      }
+      const rawOracle = [...effectivePre, ...row.inFrame, ...row.post]
       const o = expandOracle0x3eZeroTailPackets113c(rawOracle.map(normalizeS2cPacket113c))
-      const c = (recordingByClient.get(cid)!.get(f) ?? []).map(normalizeS2cPacket113c)
-      const oofCount = row.pre.length + row.post.length
+      const c = expandOracle0x3eZeroTailPackets113c(
+        (recordingByClient.get(cid)!.get(f) ?? []).map(normalizeS2cPacket113c),
+      )
+      const oofCount = effectivePre.length + row.post.length
       stats.oraclePackets += o.length
       stats.recordingPackets += c.length
       stats.outOfFrameOraclePackets += oofCount
@@ -940,7 +1034,13 @@ export function compareMultiClientOracleWithRecording(
       totalOutOfFrameOraclePackets += oofCount
 
       const preJoinViolation = cid > 1 && f < cl.joinFrame && (o.length > 0 || c.length > 0)
-      const matches = !preJoinViolation && o.length === c.length && o.every((hex, i) => hex === c[i])
+      const postLeaveViolation =
+        leaveFrame !== undefined && f > leaveFrame && (o.length > 0 || c.length > 0)
+      const matches =
+        !preJoinViolation &&
+        !postLeaveViolation &&
+        o.length === c.length &&
+        o.every((hex, i) => hex === c[i])
       if (!matches) {
         allClientsMatchFrame = false
         if (stats.firstDivergence === null) {
@@ -964,6 +1064,8 @@ export function compareMultiClientOracleWithRecording(
   let allJoinOrderMatches = true
   let firstOrderMismatch: OracleJoinOrderMismatch | null = null
   let totalJoinPreOraclePackets = 0
+  let totalJoinPreRecordingPackets = 0
+  let firstJoinPreMismatch: string | null = null
   const allJoinSyncOracle: string[] = []
   const allJoinSyncRecording: string[] = []
   let firstJoinSyncMismatch: string | null = null
@@ -973,6 +1075,7 @@ export function compareMultiClientOracleWithRecording(
     const cid = cl.clientId
     const s = perClientStats.get(cid)!
     const orderMatches = s.joinFirstOrderMismatch === null
+    const preMatches = s.joinPreMismatch === null
     const syncMatches = s.joinSyncMismatch === null
     byClient[String(cid)] = {
       clientId: cid,
@@ -988,6 +1091,9 @@ export function compareMultiClientOracleWithRecording(
       joinHandshakePongs: s.joinHandshakePongs,
       joinHandshakePongIsLast: s.joinHandshakePongIsLast,
       joinPreOraclePackets: s.joinPreOraclePackets,
+      joinPreRecordingPackets: s.joinPreRecordingPackets,
+      joinPreMatches: preMatches,
+      joinPreMismatch: s.joinPreMismatch,
       joinSyncOraclePackets: s.joinSyncOraclePackets,
       joinSyncRecordingPackets: s.joinSyncRecordingPackets,
       joinSyncMatches: syncMatches,
@@ -1001,6 +1107,10 @@ export function compareMultiClientOracleWithRecording(
       if (firstOrderMismatch === null) firstOrderMismatch = s.joinFirstOrderMismatch
     }
     totalJoinPreOraclePackets += s.joinPreOraclePackets
+    totalJoinPreRecordingPackets += s.joinPreRecordingPackets
+    if (!preMatches && firstJoinPreMismatch === null) {
+      firstJoinPreMismatch = s.joinPreMismatch
+    }
     allJoinSyncOracle.push(...s.joinSyncOraclePackets)
     allJoinSyncRecording.push(...s.joinSyncRecordingPackets)
     if (!syncMatches && firstJoinSyncMismatch === null) {
@@ -1051,6 +1161,9 @@ export function compareMultiClientOracleWithRecording(
     joinHandshakePongs: unexpectedHeadlessPong ? c1Stats.joinHandshakePongs + 1 : c1Stats.joinHandshakePongs,
     joinHandshakePongIsLast: !unexpectedHeadlessPong && c1Stats.joinHandshakePongIsLast,
     joinPreOraclePackets: totalJoinPreOraclePackets,
+    joinPreRecordingPackets: totalJoinPreRecordingPackets,
+    joinPreMatches: firstJoinPreMismatch === null,
+    joinPreMismatch: firstJoinPreMismatch,
     joinSyncOraclePackets: allJoinSyncOracle,
     joinSyncRecordingPackets: allJoinSyncRecording,
     joinSyncMatches: firstJoinSyncMismatch === null,
@@ -1150,6 +1263,7 @@ export function recordMultiClientBundle113c(
     extraS2cByClient.set(cl.clientId, [])
   }
   const unsub = adapter.bridge.onUncompressedS2CPacket((pkt) => {
+    if (pkt.queue !== 1) return
     const bucket = extraS2cByClient.get(pkt.clientId)
     if (bucket !== undefined) {
       bucket.push({ frame: pkt.frame, bytes: pkt.bytes.slice() })

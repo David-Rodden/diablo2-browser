@@ -2092,22 +2092,26 @@ export function ITEMS_DeserializeAndPlaceItemListFromJMStream_6FC74810_113c(
           SUNIT_FreeUnit113c(m, pGame, pSubItem)
         }
       } else if (pSubItem !== 0) {
-        if (bIsMercOrDirect !== 0) {
-          ITEMS_PlaceLoadedPlayerOrMercItem_6FC74420_113c(
-            m,
-            pSubItem,
-            pParentItem,
-            pGame,
-            pOwnerUnit,
-          )
-        } else {
-          ITEMS_PlaceLoadedPlayerItemWithSync_6FC745D0_113c(
-            m,
-            pParentItem,
-            pSubItem,
-            pOwnerUnit,
-            pGame,
-          )
+        // Native `D2Game:0x6FC74975..0x6FC74998` ignores the placement return code for socketed
+        // children, leaking any unattached `pSubItem` and its Event 3 timer; free on failure.
+        const nSubPlaceErr =
+          bIsMercOrDirect !== 0
+            ? ITEMS_PlaceLoadedPlayerOrMercItem_6FC74420_113c(
+                m,
+                pSubItem,
+                pParentItem,
+                pGame,
+                pOwnerUnit,
+              )
+            : ITEMS_PlaceLoadedPlayerItemWithSync_6FC745D0_113c(
+                m,
+                pParentItem,
+                pSubItem,
+                pOwnerUnit,
+                pGame,
+              )
+        if (nSubPlaceErr !== 0) {
+          SUNIT_FreeUnit113c(m, pGame, pSubItem)
         }
       }
     }

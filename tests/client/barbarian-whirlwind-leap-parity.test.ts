@@ -211,11 +211,12 @@ describe('Barbarian Whirlwind (#151) & Leap (#132) / Leap Attack (#143) 1.13c Pa
           },
           isSelf: true,
         })
+        // slvl=10 gives dm12(4, 30, 10) = 21 sub-tiles so Leap (#132) tests at 6/12/20 are not clamped by 0x6FB766A0.
         world.apply({
           type: 'SkillCast',
           caster: { unitType: 'player', id: 1 },
           skill: skillId,
-          level: 1,
+          level: 10,
           target: { x: 100 + distanceSubtiles, y: 100 },
         })
         world.drainWorldSoundRequests() // drain takeoff cast sound (2515)
@@ -257,24 +258,27 @@ describe('Barbarian Whirlwind (#151) & Leap (#132) / Leap Attack (#143) 1.13c Pa
           }
         }
 
+        // D2Client.dll 0x6FB775EF -> D2Common.#10566 (0x6FDA196D..0x6FDA198A): Leap Attack (#143) overshoots +2 past target.
+        const expectedLandDist = skillId === 143 ? distanceSubtiles + 2 : distanceSubtiles
         expect(barb.castState).toBeUndefined()
         expect(barb.altitude).toBe(0)
-        expect(barb.x).toBeCloseTo(100 + distanceSubtiles, 5)
+        expect(barb.x).toBeCloseTo(100 + expectedLandDist, 5)
         expect(soundIdsOnFlightAndLand).toContain(2517) // barbarian_leap_land
         expect(barb.overlays.some((o) => o.token.toLowerCase() === 'dust')).toBe(true)
 
         return maxAltitude
       }
 
-      const shortLeapPeak = runJumpSim(132, 6) // tier 0 (peakZ 34)
-      const medLeapPeak = runJumpSim(132, 12) // tier 1 (peakZ 127)
-      const longLeapPeak = runJumpSim(132, 20) // tier 2 (peakZ 216)
-      const maxLeapAttackPeak = runJumpSim(143, 28) // tier 3 (peakZ 70)
+      // Pure 21.11 fixed-point Euler stepping via UNIT_Step3DTrajectory (0x6FB77FB0) without continuous peakZ clamping.
+      const shortLeapPeak = runJumpSim(132, 6) // dist 6, vel 9 -> 41 px
+      const medLeapPeak = runJumpSim(132, 12) // dist 12, vel 9 -> 140 px
+      const longLeapPeak = runJumpSim(132, 20) // dist 20, vel 9 -> 228 px
+      const maxLeapAttackPeak = runJumpSim(143, 28) // overshoots to dist 30, vel 9 -> 85 px
 
-      expect(shortLeapPeak).toBe(34)
-      expect(medLeapPeak).toBe(127)
-      expect(longLeapPeak).toBe(216)
-      expect(maxLeapAttackPeak).toBe(70)
+      expect(shortLeapPeak).toBe(41)
+      expect(medLeapPeak).toBe(140)
+      expect(longLeapPeak).toBe(228)
+      expect(maxLeapAttackPeak).toBe(85)
     })
   })
 })

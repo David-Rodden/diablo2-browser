@@ -73,15 +73,15 @@ describe('S2C 0xA3 cltprgfunc dispatch (#1590)', () => {
     expect(missiles(world, 'volcano overlay fire')).toHaveLength(1)
   })
 
-  it('Armageddon (249, cltprgfunc1 = 92): tail + rock fall from (frames*slide)/32 left of the target', () => {
+  it('Armageddon (249, cltprgfunc1 = 92): tail + rock fall from (frames*slide)/32 right of the target with vx = -slide/32 (0x6FB795F0)', () => {
     const { world } = setup()
     world.apply(ev(249))
     const rock = missiles(world, 'armageddonrock')
     const tail = missiles(world, 'armageddontail')
     expect(rock).toHaveLength(1)
     expect(tail).toHaveLength(1)
-    expect(rock[0].x).toBeCloseTo(104 - (25 * 15) / 32)
-    expect(rock[0].vx).toBeCloseTo(15 / 32)
+    expect(rock[0].x).toBeCloseTo(104 + (25 * 15) / 32)
+    expect(rock[0].vx).toBeCloseTo(-15 / 32)
     expect(rock[0].altitude).toBe(625)
   })
 
@@ -111,7 +111,8 @@ describe('S2C 0xA3 cltprgfunc dispatch (#1590)', () => {
   it('Fists of Fire (prgstack) charge 3 runs tiers 1..3; Royal Strike (no prgstack) runs only its tier', () => {
     const { world } = setup()
     world.apply(ev(259, { flag: 3 }))
-    expect(missiles(world, 'fistsoffireexplode')).toHaveLength(1)
+    // 1.13c CltDo[9] (0x6FAF1780 -> 0x6FAF1100): tier 2 scatters fistsoffireexplode in radius-4 disk, tier 3 scatters fistsoffirefirewall.
+    expect(missiles(world, 'fistsoffireexplode').length).toBeGreaterThan(1)
     expect(missiles(world, 'fistsoffirefirewall').length).toBeGreaterThan(0)
     world.apply(ev(280, { flag: 2 }))
     expect(missiles(world, 'royalstrikemeteorcenter')).toHaveLength(0)

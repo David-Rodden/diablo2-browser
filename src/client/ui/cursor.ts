@@ -40,6 +40,16 @@ import {
 import type { UiDataMode } from '../../common/ui/pd2-sgd2freeres.ts'
 import { reportMissingArt } from '../../client/scene/world-renderer.ts'
 import { drawImageWithEtherealAlpha } from './inventory.ts'
+import {
+  drawResolvedItemIcon,
+  drawUiItemOverlays113c,
+  type ItemIconDrawSource,
+  type UiItemOverlayRenderer,
+} from './item-icon-renderer.ts'
+import type { UiItemOverlay } from '../../common/items/inventory-model.ts'
+import { getGlobalD2rUiAssetsService } from './d2r-ui-service.ts'
+import type { D2rUiCursorName } from '../../common/ui/d2r-ui-assets.ts'
+import type { UiInventoryItem } from '../../common/items/inventory-model.ts'
 
 export { BUYSELL_CURSOR_FRAMES, type BuySellCursorMode }
 export type CursorState = 'POINTING' | 'OPENING' | 'OPEN_IDLE' | 'RELEASE' | 'CLICK_DOWN' | 'TARGET_HOLD'
@@ -71,6 +81,10 @@ export interface HeldItemRenderInfo {
     readonly h: number
   }
   readonly ethereal?: boolean | undefined
+  readonly item?: UiInventoryItem | null | undefined
+  readonly hdSource?: ItemIconDrawSource | null | undefined
+  readonly overlays?: readonly UiItemOverlay[] | undefined
+  readonly overlayRenderer?: UiItemOverlayRenderer | null | undefined
 }
 
 export type HdCursorSheetKey = keyof typeof PD2_HD_CURSOR_FILES
@@ -557,10 +571,101 @@ export class CursorController {
       const sr = heldItem.rect
       const dx = Math.round(this.mouseX - sr.w / 2)
       const dy = Math.round(this.mouseY - sr.h / 2)
+      const rawSource = heldItem.hdSource ?? heldItem.item ?? null
+      if (rawSource !== null) {
+        const mergedOverlays = heldItem.overlays ?? rawSource.overlays
+        const hdSource: ItemIconDrawSource = {
+          ...rawSource,
+          ...(heldItem.ethereal === true && rawSource.ethereal === undefined ? { ethereal: true } : {}),
+          ...(mergedOverlays !== undefined ? { overlays: mergedOverlays } : {}),
+        }
+        drawResolvedItemIcon(
+          ctx,
+          hdSource,
+          dx,
+          dy,
+          sr.w,
+          sr.h,
+          heldItem.atlas,
+          sr,
+          undefined,
+          { overlayRenderer: heldItem.overlayRenderer, nowMs },
+        )
+        return
+      }
       drawImageWithEtherealAlpha(ctx, Boolean(heldItem.ethereal), () => {
         ctx.drawImage(heldItem.atlas, sr.x, sr.y, sr.w, sr.h, dx, dy, sr.w, sr.h)
       })
+      if (heldItem.overlays && heldItem.overlays.length > 0) {
+        drawUiItemOverlays113c(
+          ctx,
+          heldItem.overlays,
+          dx,
+          dy,
+          sr.w,
+          sr.h,
+          heldItem.overlayRenderer ?? undefined,
+          nowMs,
+        )
+      }
       return
+    }
+
+    // D2R HD UI cursor takes top priority when enabled (`D2R > PD2 HD > 1.13c DC6`).
+    const d2rUi = getGlobalD2rUiAssetsService()
+    if (d2rUi.isCursorsActive()) {
+      let cursorName: D2rUiCursorName
+      let rawIdx: number
+      if (this.tradeCursorMode !== null) {
+        cursorName = 'buysell'
+        rawIdx = BUYSELL_CURSOR_FRAMES[this.tradeCursorMode]
+      } else {
+        const idleMs = Math.max(0, nowMs - this.lastActivityTime)
+        const openingTotalMs = 8 * this.openingFrameDurationMs
+        if (this.state === 'CLICK_DOWN') {
+          cursorName = 'ppress'
+          rawIdx = 0
+        } else if (this.state === 'POINTING') {
+          cursorName = 'protate'
+          rawIdx = Math.floor(Math.max(0, nowMs) / 100)
+        } else if (this.state === 'RELEASE') {
+          cursorName = 'ohand'
+          rawIdx = Math.min(15, Math.max(0, this.releaseCounter >> 7))
+        } else if (this.state === 'OPENING') {
+          cursorName = 'ohand'
+          rawIdx = Math.min(15, Math.max(0, Math.floor((idleMs - this.idleThresholdMs) / (this.openingFrameDurationMs / 2))))
+        } else {
+          cursorName = 'orotate'
+          rawIdx = Math.floor(Math.max(0, idleMs - this.idleThresholdMs - openingTotalMs) / 100)
+        }
+      }
+      const resolved = d2rUi.resolveCursor(cursorName)
+      if (resolved !== null && resolved.entry.frames.length > 0) {
+        const frame = resolved.entry.frames[((rawIdx % resolved.entry.frames.length) + resolved.entry.frames.length) % resolved.entry.frames.length]!
+        const dx = Math.round(this.mouseX - frame.hotspotX)
+        const dy = Math.round(this.mouseY - frame.hotspotY)
+        const prevSmooth = ctx.imageSmoothingEnabled
+        const prevQuality = ctx.imageSmoothingQuality
+        try {
+          ctx.imageSmoothingEnabled = true
+          ctx.imageSmoothingQuality = 'high'
+          ctx.drawImage(
+            resolved.source,
+            frame.x,
+            frame.y,
+            frame.w,
+            frame.h,
+            dx,
+            dy,
+            resolved.entry.drawW,
+            resolved.entry.drawH,
+          )
+        } finally {
+          ctx.imageSmoothingEnabled = prevSmooth
+          if (prevQuality !== undefined) ctx.imageSmoothingQuality = prevQuality
+        }
+        return
+      }
     }
 
     // PD2 (default): D2GL's HD cursor. The DC6 cursor below covers loading and the reported missing case.

@@ -1,4 +1,4 @@
-import { tblHash } from '../../common/formats/tbl.ts'
+import { computeTblCrc16, tblHash } from '../../common/formats/tbl.ts'
 
 export type TblEntry = string | null | { key: string, value: string }
 
@@ -101,8 +101,8 @@ export function encodeTbl(entries: readonly TblEntry[]): Uint8Array {
   const out = new Uint8Array(currentStringOffset)
   const view = new DataView(out.buffer)
   
-  // header
-  view.setUint16(0, 0x1234, true)
+  // header (CRC16-CCITT written after string payload copy per D2Lang.dll #10001 0x6FC092F0)
+  view.setUint16(0, 0, true)
   view.setUint16(2, entries.length, true)
   view.setUint32(4, hashTableSize, true)
   view.setUint8(8, 1) // version
@@ -137,5 +137,6 @@ export function encodeTbl(entries: readonly TblEntry[]): Uint8Array {
     copied += s.length
   }
   
+  view.setUint16(0, computeTblCrc16(out, stringOffset, currentStringOffset), true)
   return out
 }

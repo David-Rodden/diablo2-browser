@@ -426,6 +426,7 @@ export function computeSelectedItemActionBar(hud: HudManager): TouchActionBarLay
 export function isPointInterceptedByHud(hud: HudManager, logicalX: number, logicalY: number): boolean {
   const pendingTradeModal = hud.trade?.pendingModal ?? hud.worldPanels.trade?.pendingModal
   if (
+    hud.actLoadingOverlay113c?.active ||
     hud.isDead ||
     Boolean((hud.worldPanels as any).isDead) ||
     hud.goldDialog ||
@@ -529,6 +530,7 @@ export function isPointInterceptedByHud(hud: HudManager, logicalX: number, logic
     }
     if (hud.hitTestQuestAlert(logicalX, logicalY)) return true
     if (hud.isPointInMercPortrait(logicalX, logicalY)) return true
+    if (hud.isPointInHirelingTutorialPopup113c?.(logicalX, logicalY)) return true
     if (!hud.touchControls.compactHudActive) {
       hud.syncControlBarPanels()
       const barX = logicalX - profile.barOffsetX
@@ -596,6 +598,7 @@ export function isPointInterceptedByHud(hud: HudManager, logicalX: number, logic
     if (hud.leftPanel === 'msg' && logicalX >= 5 && logicalX <= 625 && logicalY >= 30 && logicalY <= 380) return true
     if (hud.hitTestQuestAlert(logicalX, logicalY)) return true
     if (hud.isPointInMercPortrait(logicalX, logicalY)) return true
+    if (hud.isPointInHirelingTutorialPopup113c?.(logicalX, logicalY)) return true
     if (logicalY >= 432 && logicalY <= 480 && logicalX >= 0 && logicalX <= 640) return true
     if (logicalX >= 0 && logicalX <= 117 && logicalY >= 376 && logicalY <= 480) return true
     if (logicalX >= 523 && logicalX <= 640 && logicalY >= 376 && logicalY <= 480) return true
@@ -641,6 +644,7 @@ export function isPointInterceptedByHud(hud: HudManager, logicalX: number, logic
   }
   if (hud.hitTestQuestAlert(logicalX, logicalY)) return true
   if (hud.isPointInMercPortrait(logicalX, logicalY)) return true
+  if (hud.isPointInHirelingTutorialPopup113c?.(logicalX, logicalY)) return true
   if (!hud.touchControls.compactHudActive) {
     hud.syncControlBarPanels()
     if (logicalY >= 540 && logicalX >= 0 && logicalX <= 800) return true
@@ -1174,34 +1178,38 @@ export function handleTouchTapToInspect(
 }
 
 export function drinkHudBeltSlot(hud: HudManager, col: number, shiftToMerc = false): boolean {
+  // D2Client.dll 0x6FAEC8E0..0x6FAEC9DD & 0x6FAD9990:
+  // reject while dead (`mode == 0x11`), holding a cursor item (`D2Common.#11017` @ 0x6FAD99A8),
+  // or while Escape GameMenu (`UI[9]` @ 0x6FAD99B5) is open; clear `shift` in Classic (`0x6FAD9997`).
+  if (hud.isDead || hud.inventory.cursorItem !== null || hud.escapeMenuOpen) {
+    return false
+  }
+  const effectiveShift = hud.worldPanels.gameExpansion === false ? false : Boolean(shiftToMerc)
   const slotCol = col >= 0 && col < 16 ? col % 4 : col
   const slotRow = col >= 0 && col < 16 ? Math.floor(col / 4) : 0
-  let potion = hud.belt.getSlot(slotCol, slotRow)
-  // Column hotkeys (`1..4` -> slot 0..3) drink the lowest occupied row of that column
-  // (mirrors `useBeltSlotImpl`), so pick the same potion for its usesound.
-  for (let r = 1; !potion && col >= 0 && col < 4 && r < 4; r++) {
-    potion = hud.belt.getSlot(slotCol, r)
-  }
+  // D2Client.dll 0x6FAD99E8 (`D2Common.#10455`): fetch ONLY exact slot (row 0 for hotkeys 1..4),
+  // never scanning upper rows 1..3 when row 0 is empty.
+  const potion = hud.belt.getSlot(slotCol, slotRow)
   const code = (potion?.code ?? '').trim().toLowerCase()
   const isMercConsumable = code.length > 0 && /^(hp[1-5]|hpo|hpf|rvs|rvl)$/.test(code)
   const mercClassId = (hud.merc as any)?.classId ?? (hud.merc as any)?.hcIdx ?? 0
   // Server authority: request `0x26 BeltUse`; healing and belt contents come back from the server.
   if (hud.commandSink) {
-    if (shiftToMerc && potion && !isMercConsumable && (hud.commandSink as any).world === undefined) {
+    if (effectiveShift && potion && !isMercConsumable && (hud.commandSink as any).world === undefined) {
       const cantUseSoundId = mercClassId === 271 ? 4612 : 4616
       hud.onPlayUiSound?.(cantUseSoundId)
       return false
     }
     const ok = hud.commandSink.onUseBeltSlot
-      ? hud.commandSink.onUseBeltSlot(col, shiftToMerc) !== false
-      : hud.commandSink.useBeltSlot(col, shiftToMerc)
+      ? hud.commandSink.onUseBeltSlot(col, effectiveShift) !== false
+      : hud.commandSink.useBeltSlot(col, effectiveShift)
     if (ok && potion) {
       ;(hud as any).playItemUseUiSound(potion.code ?? 'hp1')
     }
     return ok
   }
   if (!potion) return false
-  if (shiftToMerc) {
+  if (effectiveShift) {
     if (!isMercConsumable) {
       const cantUseSoundId = mercClassId === 271 ? 4612 : 4616
       hud.onPlayUiSound?.(cantUseSoundId)
@@ -1659,21 +1667,49 @@ export function handleHudKeyDown(
       hud.showGroundLabels = true
       hud.syncPublishedState()
     }
-  } else if (e.key === 'Escape' || matchesKeyBinding(kb, 'clearScreen', e) || e.code === 'Space' || e.key === ' ') {
-    // D2Client.dll 0x6FB4FD70..0x6FB4FD82: swallow Escape/Space while item-accept is in state 3.
+  } else if (e.key === 'Escape' || matchesKeyBinding(kb, 'clearScreen', e)) {
+    // D2Client.dll 0x6FB4FD70..0x6FB4FD82: swallow Escape/ClearScreen while item-accept is in state 3.
     if ((hud.worldPanels as any).itemAcceptWaiting) {
       e.preventDefault?.()
       ;(e as any)._d2KeyHandled = true
       return
     }
-    const isSpace = matchesKeyBinding(kb, 'clearScreen', e) || e.code === 'Space' || e.key === ' '
-    const closed = hud.closeAllPanels()
-    if (isSpace) {
-      ;(hud as any).onAutomapCenter?.() ??
-        (hud as any).onResetAutomapPan?.() ??
-        callbacks.onResetAutomapPan?.()
-    }
-    if (closed || isSpace) {
+    const isClearScreen = matchesKeyBinding(kb, 'clearScreen', e)
+    // D2Client.dll 0x6FAF3870 (`ClearScreen`) / 0x6FAEC899 (`Escape`):
+    // Phase 1: CloseCancelableUI(bCloseAutomap=0, bSetUiArg=1).
+    const closed = hud.closeAllPanels({ closeAutomap: false })
+    if (isClearScreen) {
+      // Phase 1 early return (`0x6faf3886..0x6faf3888: test eax, eax; jne ret`):
+      // if any panel closed, return immediately WITHOUT touching automap pan or visibility.
+      if (!closed) {
+        // Phase 2 (`0x6faf388e..0x6faf390b`): re-center automap ONLY when AutoMapCenter (`0x6fba16b4`) != 0,
+        // then call CloseCancelableUI(bCloseAutomap=1, bSetUiArg=0) to close Automap (`UI 0x0A`).
+        if (typeof callbacks?.onClearScreenAutomapCenter === 'function') {
+          callbacks.onClearScreenAutomapCenter()
+        } else if (typeof (hud as any).onClearScreenAutomapCenter === 'function') {
+          ;(hud as any).onClearScreenAutomapCenter()
+        } else {
+          const autoCenterEnabled =
+            hud.worldPanels.getEscapeMenuSettings?.().automapCenter ??
+            hud.worldPanels.escapeMenuFallbackSettings.automapCenter ??
+            true
+          if (autoCenterEnabled) {
+            if (typeof (hud as any).onAutomapCenter === 'function') {
+              ;(hud as any).onAutomapCenter()
+            } else if (typeof (callbacks as any)?.onAutomapCenter === 'function') {
+              ;(callbacks as any).onAutomapCenter()
+            } else if (typeof (hud as any).onResetAutomapPan === 'function') {
+              ;(hud as any).onResetAutomapPan()
+            } else {
+              callbacks?.onResetAutomapPan?.()
+            }
+          }
+        }
+        hud.closeAllPanels({ closeAutomap: true, setUiArg: false })
+      }
+      e.preventDefault?.()
+      ;(e as any)._d2KeyHandled = true
+    } else if (closed) {
       e.preventDefault?.()
       ;(e as any)._d2KeyHandled = true
     }
@@ -1888,9 +1924,11 @@ export function handleHudMouseUp(
   // `WorldPanels`, the close fires only when the release lands back on it.
   const closeLeftPt = toLeftDockLocal(logicalX, logicalY, docking)
   const wasUseItemClose = isUseItemPanel(hud.leftPanel)
+  const wasWaypointClose = hud.leftPanel === 'waypoint'
   if (hud.worldPanels.releaseCloseButton(closeLeftPt.x, closeLeftPt.y, logicalX, logicalY)) {
     // D2Client.dll 0x6FB4FDD8: UseItem cancel plays UI sound 1 once (no extra sound 4).
-    if (!wasUseItemClose) {
+    // D2Client.dll 0x6FB5A5C3: Waypoint close already played UI sound 4 on mouse-down.
+    if (!wasUseItemClose && !wasWaypointClose) {
       hud.onPlayUiSound?.(4)
     }
     if (hud.leftPanel !== 'none' && hud.worldPanels.activePanel === 'none') {
@@ -2022,6 +2060,11 @@ export function handleHudMouseDown(
     typeof e._logicalX === 'number' && typeof e._logicalY === 'number'
       ? { x: e._logicalX, y: e._logicalY }
       : hud.clientToLogical(e.clientX, e.clientY)
+  if (hud.actLoadingOverlay113c?.active) {
+    e.preventDefault?.()
+    e.stopPropagation?.()
+    return
+  }
   if (hud.isDead || Boolean((hud.worldPanels as any).isDead)) {
     e.preventDefault?.()
     e.stopPropagation?.()
@@ -2129,6 +2172,18 @@ export function handleHudMouseDown(
         hud.syncPublishedState()
       }
     }
+    return
+  }
+  if (e.button === 0 && hud.isPointInHirelingTutorialPopup113c?.(pt.x, pt.y)) {
+    // D2Client.dll 0x6FB0CAB0..0x6FB0CAE7: clicking the first-time hireling tutorial banner
+    // clears `[0x6FBCC29C]`, persists `PopupHireling = 1`, and opens Mercenary Inventory when available.
+    e.preventDefault()
+    e.stopPropagation()
+    hud.dismissHirelingTutorialPopup113c()
+    if (hud.worldPanels.gameExpansion !== false && hud.merc && !hud.merc.isDead) {
+      hud.toggleLeftPanel('merc')
+    }
+    hud.syncPublishedState()
     return
   }
   if (hud.questAlert) {

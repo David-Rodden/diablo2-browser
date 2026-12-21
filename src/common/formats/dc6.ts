@@ -6,20 +6,21 @@
  * frame. Two properties are easy to get wrong and are worth stating outright,
  * because both independent reference implementations agree on them:
  *
- * - **Rows are stored bottom-up.** The first decoded scanline is the frame's
- *   last row, so the stream must be written starting at `height - 1` and
- *   counting down. Filling rows top-down yields a vertically mirrored sprite.
+ * - **Rows follow `nFlip` (frame header `+0x00`, bit 0).** Per `D2CMP.#10015`
+ *   (`0x6FE202F5`), when `nFlip & 1` is clear (the standard case), rows are
+ *   stored bottom-up (`height - 1` down to `0`); when `nFlip & 1` is set
+ *   (e.g. `inv1x1.DC6`), rows are stored top-down (`0` up to `height - 1`).
  * - **The run alphabet is three-way**, not two: `0x80` ends a scanline, any
  *   other byte with the high bit set is a *transparent* run of `byte & 0x7f`
  *   pixels, and a byte below `0x80` introduces that many literal pixels. A
  *   decoder that treats `0x80` as "transparent run of zero" desynchronises the
  *   rest of the frame.
  *
- * Index 0 is transparent by convention (the encoder leaves the palette's first
- * entry unused), which is why frames carry a mask rather than relying on a
- * sentinel index.
+ * Literal RLE bytes are emitted verbatim (`D2CMP:0x6FE204D0..0x6FE204D8`):
+ * even a literal palette index `0` is written with `mask = 1`, while skipped
+ * transparent runs (`control > 0x80`) leave `mask = 0`.
  */
-import { FormatError, InvalidFieldError, TruncatedDataError, ByteReader, requireBytes } from './reader.ts'
+import { InvalidFieldError, TruncatedDataError, ByteReader, requireBytes } from './reader.ts'
 import type { SpriteFrame, SpriteGroup, SpriteSheet } from './sprite.ts'
 
 /** Byte offset of the file header, and its size. */
@@ -53,6 +54,8 @@ export interface Dc6Frame extends SpriteFrame {
   readonly offsetY: number
   /** The frame's own serial number in the sheet. */
   readonly index: number
+  /** Whether frame header `nFlip` bit 0 is set (top-down row order and anchor). */
+  readonly flipped: boolean
 }
 
 /** A decoded DC6 sheet, grouped by direction. */
@@ -85,6 +88,15 @@ export function decodeDc6(data: Uint8Array): Dc6Sheet {
   
   const header: Dc6Header = { version, flags, encoding, directions, framesPerDirection }
 
+  // D2CMP.#10006 (0x6FE21ACD..0x6FE21AE7) requires version == 6 and flags bit 0 (serialized);
+  // D2CMP.#10015 (0x6FE2189C..0x6FE218AC) also rejects flags bit 2 (uncompressed RGB24).
+  if (version !== 6) {
+    throw new InvalidFieldError('dc6', 'version', 0x00, version, 6)
+  }
+  if ((flags & 1) === 0 || (flags & 4) !== 0) {
+    throw new InvalidFieldError('dc6', 'flags', 0x04, flags, 'bit 0 set and bit 2 clear')
+  }
+
   if (header.directions <= 0 || header.framesPerDirection <= 0) {
     throw new InvalidFieldError('dc6', 'directions/framesPerDirection', 0x10, `${String(header.directions)}x${String(header.framesPerDirection)}`, '> 0')
   }
@@ -102,13 +114,13 @@ export function decodeDc6(data: Uint8Array): Dc6Sheet {
     const frames: Dc6Frame[] = []
     for (let frameIndex = 0; frameIndex < header.framesPerDirection; frameIndex += 1) {
       const index = direction * header.framesPerDirection + frameIndex
-      // The last frame has no successor pointer: it runs to the end of file.
+      // D2CMP.#10006 (0x6FE21B5F..0x6FE21B7D) relocates each frame offset independently
+      // without requiring monotonic or distinct pointers; each frame is bounded by its own nLength.
       const start = pointers[index]! // pointers is an Array<number>, not untrusted data bytes
-      const end = index + 1 < total ? pointers[index + 1]! : data.byteLength
-      if (start < FILE_HEADER_SIZE || end > data.byteLength || end < start) {
-        throw new InvalidFieldError('dc6', 'frame pointer', FILE_HEADER_SIZE + index * 4, `${String(start)}..${String(end)}`, 'valid extent')
+      if (start < FILE_HEADER_SIZE || start >= data.byteLength) {
+        throw new InvalidFieldError('dc6', 'frame pointer', FILE_HEADER_SIZE + index * 4, start, 'within file bounds')
       }
-      frames.push(decodeFrame(data, start, end, index))
+      frames.push(decodeFrame(data, start, index))
     }
     groups.push({ frames })
   }
@@ -121,14 +133,14 @@ export function decodeDc6(data: Uint8Array): Dc6Sheet {
  *
  * @param data - the complete file.
  * @param start - frame start offset.
- * @param end - frame end offset (exclusive).
  * @param index - the frame's serial number.
  * @returns the decoded frame.
  */
-function decodeFrame(data: Uint8Array, start: number, end: number, index: number): Dc6Frame {
+function decodeFrame(data: Uint8Array, start: number, index: number): Dc6Frame {
   const r = new ByteReader(data, 'dc6')
   r.seek(start, 'frame header')
-  r.skip(4, 'flipped')
+  // D2CMP:0x6FE202F5 tests BYTE PTR [pBlock+0x00] & 1: set => top-down, clear => bottom-up.
+  const flipped = (r.u32le('flipped') & 1) !== 0
   const width = r.i32le('width')
   const height = r.i32le('height')
   const offsetX = r.i32le('offsetX')
@@ -139,24 +151,26 @@ function decodeFrame(data: Uint8Array, start: number, end: number, index: number
   if (width < 0 || height < 0 || width * height > MAX_FRAME_PIXELS) {
     throw new InvalidFieldError('dc6', 'frame geometry', start + 0x04, `${String(width)}x${String(height)}`, `positive, <= ${String(MAX_FRAME_PIXELS)} px`)
   }
-  
-  const streamEnd = Math.min(end, start + FRAME_HEADER_SIZE + length)
-  requireBytes(data, start + FRAME_HEADER_SIZE, streamEnd - (start + FRAME_HEADER_SIZE), 'dc6', 'run stream')
+
+  const streamStart = start + FRAME_HEADER_SIZE
+  requireBytes(data, streamStart, length, 'dc6', 'run stream')
+  const streamEnd = streamStart + length
 
   const indices = new Uint8Array(width * height)
   const mask = new Uint8Array(width * height)
-  let cursor = start + FRAME_HEADER_SIZE
-  // Rows land bottom-up: the first scanline written is the frame's last row.
+  let cursor = streamStart
   let x = 0
-  let y = height - 1
+  let y = flipped ? 0 : height - 1
+  const yStep = flipped ? 1 : -1
+  const lastY = flipped ? height - 1 : 0
   let complete = false
-  while (cursor < streamEnd && y >= 0) {
+  while (cursor < streamEnd && y >= 0 && y < height) {
     const control = data[cursor]
     if (control === undefined) break
     cursor += 1
     if (control === END_OF_SCANLINE) {
-      if (y === 0) { complete = true; break }
-      y -= 1
+      if (y === lastY) { complete = true; break }
+      y += yStep
       x = 0
     } else if ((control & END_OF_SCANLINE) !== 0) {
       x += control & RUN_LENGTH_MASK
@@ -171,8 +185,8 @@ function decodeFrame(data: Uint8Array, start: number, end: number, index: number
         const value = data[cursor + i]
         if (value === undefined) break
         indices[at] = value
-        // Index 0 is the transparent entry by convention.
-        mask[at] = value === 0 ? 0 : 1
+        // D2CMP:0x6FE204D0..0x6FE204D8 emits every literal byte verbatim (even index 0).
+        mask[at] = 1
       }
       cursor += control
       x += control
@@ -182,9 +196,9 @@ function decodeFrame(data: Uint8Array, start: number, end: number, index: number
     // The reference decoders stop at the final end-of-scanline; a stream that
     // ends without one is still usable, so this is reported by leaving the
     // remaining rows transparent rather than failing the whole sheet.
-    // (Frames with height 1 legitimately end at `y === 0` handled above.)
+    // (Frames with height 1 legitimately end at `y === lastY` handled above.)
   }
-  return { width, height, indices, mask, offsetX, offsetY, index }
+  return { width, height, indices, mask, offsetX, offsetY, index, flipped }
 }
 
 /** A decoded frame with its placement fields, as the atlas packer wants it. */

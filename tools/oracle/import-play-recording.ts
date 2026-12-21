@@ -315,9 +315,63 @@ function isJoinSyncClassPacket(hex: string): boolean {
 }
 
 /**
+ * Strip `D2gsSession`'s 4-packet Step-9 logon reply (`[0xAF, 0x01, 0x00, 0x02]`) ONLY when the
+ * recording prefix begins with that exact 4-opcode sequence. `d2host-113c-oof.exe` executes
+ * Client 1's Step-9 create/logon in `S2C_PHASE_OFF`, so those 4 packets are absent from Client 1's
+ * real-DLL Frame-2 `s2cPre`; synthetic unit tests that omit Step-9 logon packets stay untouched.
+ */
+export function stripMatchedStep9LogonPrefix113c(packets: readonly string[]): readonly string[] {
+  if (
+    packets.length >= 4 &&
+    packets[0]!.slice(0, 2).toLowerCase() === 'af' &&
+    packets[1]!.slice(0, 2).toLowerCase() === '01' &&
+    packets[2]!.slice(0, 2).toLowerCase() === '00' &&
+    packets[3]!.slice(0, 2).toLowerCase() === '02'
+  ) {
+    return packets.slice(4)
+  }
+  return packets
+}
+
+/**
+ * Recognizes the exact 4-packet Anya Act 5 Q3 Scroll of Resistance stat sync emitted by
+ * `D2Game:0x6FC6BF0D -> 0x6FC7B0B0 -> 0x6FC7A000` (`1d27..`, `1d29..`, `1d2b..`, `1d2d..`)
+ * immediately between `0x6FCEC030` (`0x6FC6BEF2`) and `0x03 LoadAct` (`0x6FC4E402`).
+ */
+function isAnyaScrollResistTail(packets: readonly string[], startIdx: number): boolean {
+  if (startIdx < 0 || startIdx + 4 !== packets.length) return false
+  const expectedPrefixes = ['1d27', '1d29', '1d2b', '1d2d']
+  for (let i = 0; i < 4; i++) {
+    const hex = packets[startIdx + i]!.toLowerCase()
+    if (hex.length !== 6 || !hex.startsWith(expectedPrefixes[i]!)) {
+      return false
+    }
+  }
+  return true
+}
+
+function compareJoinPreSequence(
+  oraclePre: readonly string[],
+  recordingPre: readonly string[],
+  label: string,
+): string | null {
+  const n = Math.min(oraclePre.length, recordingPre.length)
+  for (let i = 0; i < n; i++) {
+    if (oraclePre[i] !== recordingPre[i]) {
+      return `${label} differs at index ${i}: expected=${oraclePre[i]} actual=${recordingPre[i]} (oracle=${oraclePre.length}, recording=${recordingPre.length})`
+    }
+  }
+  if (oraclePre.length !== recordingPre.length) {
+    return `${label} length mismatch: expected=${oraclePre.length} actual=${recordingPre.length} (next expected=${oraclePre[n] ?? '<none>'} actual=${recordingPre[n] ?? '<none>'})`
+  }
+  return null
+}
+
+/**
  * Extract the `0x6FC6BEF2 -> 0x6FCEC030(pPlayer, pPlayer, bForce = 1)` join sync group from a
  * pre-Frame-2 packet list: the packets from the (single) vitals packet up to, not including,
- * `0x03 LoadAct` (the next emission, `0x6FC4E402 -> 0x6FC4BF90 -> 0x6FCBD610`).
+ * `0x03 LoadAct` (the next emission, `0x6FC4E402 -> 0x6FC4BF90 -> 0x6FCBD610`), excluding any
+ * optional trailing 4-packet Anya Scroll of Resistance block (`0x6FC6BF0D -> 0x6FC7B0B0 -> 0x6FC7A000`).
  * Fails closed: more or fewer than one vitals packet, a missing `0x03`, or any packet in the group
  * that `0x6FCEC030` cannot emit is reported as an error instead of being skipped.
  */
@@ -346,7 +400,10 @@ function extractJoinSyncGroup(
   if (end < 0) {
     return { group: [], error: `${side}: no 0x03 LoadAct after the join vitals packet` }
   }
-  const group = packets.slice(start, end)
+  let group = packets.slice(start, end)
+  if (group.length >= 5 && isAnyaScrollResistTail(group, group.length - 4)) {
+    group = group.slice(0, group.length - 4)
+  }
   const foreign = group.find((hex) => !isJoinSyncClassPacket(hex))
   if (foreign !== undefined) {
     return {
@@ -429,15 +486,22 @@ export interface OracleLockstepReport {
   readonly joinHandshakePongIsLast: boolean
   /** Real-DLL Frame-2 `s2cPre` (Step-11 join burst) packet count. */
   readonly joinPreOraclePackets: number
+  /** Recording pre-Frame-2 Step-11 packet count (after stripping a matched Step-9 `[AF, 01, 00, 02]` prefix on Client 1). */
+  readonly joinPreRecordingPackets: number
+  /**
+   * `true` iff `!legacyInFrameOnlyTrace` and the full normalized recording Step-11 prefix equals
+   * real-DLL Frame-2 `s2cPre` packet for packet (count, order, and normalized bytes).
+   */
+  readonly joinPreMatches: boolean
+  /** Why `joinPreMatches` is `false`, or `null`. */
+  readonly joinPreMismatch: string | null
   /** Real-DLL join sync group (`0x6FC6BEF2 -> 0x6FCEC030`), normalized, in emission order. */
   readonly joinSyncOraclePackets: readonly string[]
   /** TS join sync group found in the pre-Frame-2 part of the recording, normalized. */
   readonly joinSyncRecordingPackets: readonly string[]
   /**
-   * `true` iff both groups were found without error and are equal packet for packet. The rest of
-   * the Frame-2 `s2cPre` (`joinPreOraclePackets - joinSyncOraclePackets.length` packets) is
-   * captured but not compared; `tests/oracle/k9/out-of-frame-s2c-parity-113c.test.ts` pins its
-   * exact census. Always `false` under `legacyInFrameOnlyTrace`.
+   * `true` iff both `0x6FCEC030` join sync groups were found without error and are equal packet for
+   * packet. Always `false` under `legacyInFrameOnlyTrace`.
    */
   readonly joinSyncMatches: boolean
   /** Why `joinSyncMatches` is `false`, or `null`. */
@@ -666,20 +730,33 @@ export function compareOracleWithRecording(
   }
   const joinOracleOrderMatches = joinFirstOrderMismatch === null
 
-  // Join sync group (`0x6FC6BEF2 -> 0x6FCEC030`, `bForce = 1`): real-DLL Frame-2 `s2cPre` vs the
-  // pre-Frame-2 part of the recording (everything ahead of the strictly compared suffix).
-  const joinPre = joinRow === undefined ? [] : joinRow.pre.map(normalizeS2cPacket113c)
+  // Full Step-11 `s2cPre` sequence & `0x6FC6BEF2 -> 0x6FCEC030` (`bForce = 1`) join sync group:
+  // real-DLL Frame-2 `s2cPre` vs the pre-Frame-2 part of the recording (everything ahead of the
+  // strictly compared Frame-2 suffix, stripping ONLY a matched 4-packet Step-9 logon prefix
+  // `[0xAF, 0x01, 0x00, 0x02]` on Client 1).
+  const joinPre =
+    joinRow === undefined
+      ? []
+      : expandOracle0x3eZeroTailPackets113c(joinRow.pre.map(normalizeS2cPacket113c))
+  let joinPreRecordingPackets = 0
+  let joinPreMismatch: string | null = null
   let joinSyncOraclePackets: readonly string[] = []
   let joinSyncRecordingPackets: readonly string[] = []
   let joinSyncMismatch: string | null = null
   if (legacy) {
+    joinPreMismatch = 'trace has no out-of-frame capture (legacyInFrameOnlyTrace)'
     joinSyncMismatch = 'trace has no out-of-frame capture (legacyInFrameOnlyTrace)'
   } else {
+    const rawTsPre = suffixStart >= 0 ? joinRecording.slice(0, suffixStart) : []
+    const tsPre = stripMatchedStep9LogonPrefix113c(rawTsPre)
+    joinPreRecordingPackets = tsPre.length
+    if (suffixStart < 0) {
+      joinPreMismatch = `recording Frame-2 stream is shorter than oracle suffix (${joinRecording.length} < ${joinOracle.length})`
+    } else {
+      joinPreMismatch = compareJoinPreSequence(joinPre, tsPre, 'F2 s2cPre')
+    }
     const dllGroup = extractJoinSyncGroup(joinPre, 'real DLL Frame-2 s2cPre')
-    const tsGroup = extractJoinSyncGroup(
-      suffixStart >= 0 ? joinRecording.slice(0, suffixStart) : [],
-      'recording before Frame 2',
-    )
+    const tsGroup = extractJoinSyncGroup(tsPre, 'recording before Frame 2')
     joinSyncOraclePackets = dllGroup.group
     joinSyncRecordingPackets = tsGroup.group
     if (dllGroup.error !== null) joinSyncMismatch = dllGroup.error
@@ -721,6 +798,9 @@ export function compareOracleWithRecording(
     joinHandshakePongs,
     joinHandshakePongIsLast,
     joinPreOraclePackets: joinPre.length,
+    joinPreRecordingPackets,
+    joinPreMatches: joinPreMismatch === null,
+    joinPreMismatch,
     joinSyncOraclePackets,
     joinSyncRecordingPackets,
     joinSyncMatches: joinSyncMismatch === null,
@@ -782,6 +862,9 @@ export function strictLockstepViolations(report: OracleLockstepReport): string[]
     out.push(
       `Real DLL F2 join burst diverged: missing=${report.joinOraclePacketsMissingFromRecording}/${report.joinOraclePackets} (${missingSample}), order=${order}`,
     )
+  }
+  if (!report.joinPreMatches) {
+    out.push(`F2 join s2cPre burst (Step 11): ${report.joinPreMismatch ?? 'mismatch'}`)
   }
   if (!report.joinSyncMatches) {
     out.push(`F2 join sync group (0x6FCEC030): ${report.joinSyncMismatch ?? 'mismatch'}`)

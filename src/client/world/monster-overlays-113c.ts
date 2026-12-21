@@ -29,6 +29,12 @@ import {
 } from '../../common/units/monstats2-flags.ts'
 import { OVERLAY_TXT_ROWS } from '../render/overlay-txt-rows.ts'
 import type { ClientUnit, ClientUnitOverlay, ClientUnitOverlayChainStep } from './client-unit.ts'
+import {
+  createZeroTraj3d113c,
+  projectTraj3dScreenOffset113c,
+  setTraj3dPosition113c,
+  type Traj3dZ,
+} from './quest-fx-horadric-113c.ts'
 
 export const OVERLAY_MEPHISTO = 122
 export const OVERLAY_HYDRA_START_BASE = 172
@@ -134,27 +140,57 @@ export function initClientMonsterSpecialTrajectory0x6FB570C0(unit: ClientUnit): 
   readonly syncTyraelRoomMissile?: boolean
 } {
   if (unit.unitType !== 'monster') return {}
+  const makeStaticOffset = (x: number, y: number): Traj3dZ => {
+    const t = createZeroTraj3d113c()
+    setTraj3dPosition113c(t, x, y, 0)
+    t.stopped = true
+    const proj = projectTraj3dScreenOffset113c(t)
+    t.screenOffsetX = proj.screenX
+    t.screenOffsetY = proj.screenY
+    t.screenOffsetZ = 0
+    return t
+  }
   switch (unit.classId) {
     case 340:
       unit.trajectory3d = { x: -32 << 11, y: -32 << 11, z: 0, vx: 0, vy: 0, vz: 0, tx: 0, ty: 0, tz: 0, flags: 1 }
+      unit.traj3d = makeStaticOffset(-32, -32)
       return {}
     case 341:
       unit.trajectory3d = { x: -32 << 11, y: 32 << 11, z: 0, vx: 0, vy: 0, vz: 0, tx: 0, ty: 0, tz: 0, flags: 1 }
+      unit.traj3d = makeStaticOffset(-32, 32)
       return {}
     case 342:
       unit.trajectory3d = { x: 32 << 11, y: 32 << 11, z: 0, vx: 0, vy: 0, vz: 0, tx: 0, ty: 0, tz: 0, flags: 1 }
+      unit.traj3d = makeStaticOffset(32, 32)
       return {}
     case 343:
       unit.trajectory3d = { x: 32 << 11, y: -32 << 11, z: 0, vx: 0, vy: 0, vz: 0, tx: 0, ty: 0, tz: 0, flags: 1 }
+      unit.traj3d = makeStaticOffset(32, -32)
       return {}
-    case 406:
+    case 406: {
       unit.trajectory3d = { x: 0, y: 0, z: -55 << 11, vx: 0, vy: 0, vz: 0x800, tx: 0, ty: 0, tz: 0x32, flags: 1 }
+      const t = createZeroTraj3d113c()
+      setTraj3dPosition113c(t, 0, 0, -55)
+      t.vz = 0x800
+      t.targetZ = 0x32
+      t.rising = true
+      unit.traj3d = t
+      unit.altitude = -55
       unit.flags = (unit.flags | 0x20) >>> 0
       return {}
-    case 521:
+    }
+    case 521: {
       unit.trajectory3d = { x: 0, y: 0, z: 0x96000, vx: 0, vy: 0, vz: -0x1000, tx: 0, ty: 0, tz: 5, flags: 1 }
+      const t = createZeroTraj3d113c()
+      setTraj3dPosition113c(t, 0, 0, 300)
+      t.vz = -0x1000
+      t.targetZ = 5
+      t.rising = false
+      unit.traj3d = t
+      unit.altitude = 300
       unit.flags = (unit.flags & ~0x20) >>> 0
       return { syncTyraelRoomMissile: true }
+    }
     default:
       return {}
   }
@@ -218,10 +254,10 @@ export function applyClientMonsterInitOverlays113c(
 }
 
 /**
- * `D2Client.dll` `0x6FB235B0 -> 0x6FAFD610` (`StateSetFunc[8]` for `States.txt` `#142` `changeclass`):
+ * `D2Client.dll` `0x6FB235B0 -> 0x6FAFD610` (`StateSetFunc[5]` for `States.txt` `#142` `changeclass`):
  * Frees all overlays on the morphing monster (`0x6FB19700`, e.g. removing `baal_on_throne` when `baalthrone`
- * `#543` morphs to `baalcrabstairs` `#559`), clears `UNITFLAG_DONOTDRAW`, updates `classId`, and applies
- * `0x6FAFD610` class overlays (`#527` `drehyaiced` -> `ice_cage` static hold frame 0).
+ * `#543` morphs to `baalcrabstairs` `#559`), resets light & component/palette caches (`0x6FAFD668..0x6FAFD6C8`),
+ * clears `UNITFLAG_DONOTDRAW`, updates `classId`, and applies `0x6FAFD610` class overlays (`#527` `drehyaiced` -> `ice_cage`).
  */
 export function applyClientMonsterChangeClassOverlays113c(
   unit: ClientUnit,
@@ -230,6 +266,10 @@ export function applyClientMonsterChangeClassOverlays113c(
 ): void {
   if (unit.unitType !== 'monster') return
   unit.overlays = []
+  unit.monsterLight = undefined
+  unit.basePaletteIndex = undefined
+  unit.paletteIndex = undefined
+  unit.compVariants = undefined
   unit.clientNoDraw = false
   unit.classId = newClassId
   if (newClassId === 527 && canAttachMonsterOverlay113c(unit)) {

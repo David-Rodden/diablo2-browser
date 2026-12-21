@@ -234,6 +234,7 @@ static DWORD g_playerInfoLo = 0x4d41524bu; /* 'MARK' */
 
 static int g_hasRejectToken = 0;
 static DWORD g_rejectToken = 0;
+static int g_persistSaves = 0;
 
 static char g_defaultAcct[32] = "TestAcct";
 
@@ -333,6 +334,8 @@ static void parse_one_option(const char *opt) {
   } else if (!strncmp(opt, "rejectToken=", 12)) {
     g_hasRejectToken = 1;
     g_rejectToken = strtoul(opt + 12, NULL, 0);
+  } else if (!strcmp(opt, "persistSaves")) {
+    g_persistSaves = 1;
   } else if (!strncmp(opt, "acct=", 5)) {
     lstrcpynA(g_defaultAcct, opt + 5, sizeof(g_defaultAcct));
   } else if (!strncmp(opt, "acctmap=", 8)) {
@@ -706,6 +709,16 @@ static void FASTCALL cbSaveDatabaseCharacter(DWORD *lpGameData, LPCSTR lpCharNam
     if (f) {
       fwrite(lpSaveData, 1, dwSize, f);
       fclose(f);
+    }
+    if (g_persistSaves && dwSize > 2) {
+      char d2sPath[260];
+      FILE *df;
+      sprintf(d2sPath, "probe\\%s.d2s", cn);
+      df = fopen(d2sPath, "wb");
+      if (df) {
+        fwrite(((const BYTE *)lpSaveData) + 2, 1, dwSize - 2, df);
+        fclose(df);
+      }
     }
   }
   json_escape(ec, sizeof(ec), cn);

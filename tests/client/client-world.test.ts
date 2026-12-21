@@ -940,9 +940,9 @@ describe('ClientWorld authoritative state mirror', () => {
       u => u.unitType === 'missile' && u.missileKey === 'blessedhammer',
     )!
     expect(hammer).toBeDefined()
-    const r0 = hammer.spiralRadius ?? 0
+    expect(hammer.pathType).toBe(0x0e)
+    expect(hammer.pathWaypoints).toHaveLength(0x4d)
     bhWorld.tick(120, Date.now() + 120)
-    expect(hammer.spiralRadius).toBeGreaterThan(r0)
     expect(Math.hypot(hammer.x - 5000, hammer.y - 5000)).toBeGreaterThan(0.25)
 
     // 5. Frozen Orb (skill 64 -> emits frozenorbbolt sub-missiles during flight)
@@ -1989,7 +1989,7 @@ describe('ClientWorld authoritative state mirror', () => {
       expect(mon.overlays.some((o) => o.token === 'lightning')).toBe(true)
     })
 
-    it('#24 Charged Strike spawns 3 + floor(slvl / 5) chargedstrikebolt missiles and attaches lightning overlay', () => {
+    it('#24 Charged Strike spawns 3 + floor(slvl / 5) chargedstrikebolt missiles without phantom client lightning overlay', () => {
       const world = new ClientWorld()
       world.apply({ type: 'PlayerAssign', unitId: 1, charClass: 0, name: 'Ama', x: 100, y: 100 })
       world.apply({
@@ -1997,13 +1997,15 @@ describe('ClientWorld authoritative state mirror', () => {
         unit: { unitType: 1, id: 101, classId: 1, x: 102, y: 100, lifePct: 128, mode: 1 },
       })
       const caster = world.getUnit('player', 1)!
+      // 1.13c CltDo[19] (0x6FAC5AB0) requires explicit targetUnit via 0x6FB55F70 and does NOT locally attach 'lightning' overlay.
+      caster.targetUnit = { unitType: 'monster', id: 101 }
       ;(world as any).spawnMissilesForSkill(caster, 24, 102, 100, 20)
       const bolts = Array.from(world.units.values()).filter(
         (u) => u.unitType === 'missile' && u.missileKey === 'chargedstrikebolt',
       )
       expect(bolts.length).toBe(7) // 3 + floor(20/5) = 7
       const mon = world.getUnit('monster', 101)!
-      expect(mon.overlays.some((o) => o.token === 'lightning')).toBe(true)
+      expect(mon.overlays.some((o) => o.token === 'lightning')).toBe(false)
     })
 
     it('#15 Poison Javelin pierces and leaves poisonjavcloud trail; #25 Plague Javelin leaves poisonjavcloud trail and bursts 16 plaguejavcloud on impact', () => {
@@ -2069,6 +2071,7 @@ describe('ClientWorld authoritative state mirror', () => {
       expect(furyBolts[0]!.pierce).toBe(true)
 
       // #34 Lightning Strike at slvl 1: maxHits = 2, searchRadius = 20 (reaches monster 103 at dist 18 from 105)
+      caster.targetUnit = { unitType: 'monster', id: 101 }
       ;(world as any).spawnMissilesForSkill(caster, 34, 105, 100, 1)
       const ls = Array.from(world.units.values()).find(
         (u) => u.unitType === 'missile' && u.missileKey === 'lightningstrike',

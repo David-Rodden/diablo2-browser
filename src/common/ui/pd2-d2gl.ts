@@ -24,13 +24,17 @@ export type D2FontName =
   | 'font6'
   | 'font8'
   | 'font16'
+  | 'font24'
   | 'font30'
   | 'font42'
+  | 'fontexocet8'
   | 'fontexocet10'
   | 'fontformal10'
   | 'fontformal11'
   | 'fontformal12'
   | 'fontingamechat'
+  | 'fontridiculous'
+  | 'reallythelastsucker'
 
 export interface D2GlScreenConfig {
   readonly windowSizeWidth: number
@@ -863,8 +867,12 @@ export const D2_FONT_NAME_TO_D2GL_ID: Readonly<Record<D2FontName, number>> = {
   fontformal10: 4,
   fontformal12: 5,
   font6: 6,
+  font24: 7,
   fontformal11: 8,
   fontexocet10: 9,
+  fontridiculous: 10,
+  fontexocet8: 11,
+  reallythelastsucker: 12,
   fontingamechat: 13,
 } as const
 

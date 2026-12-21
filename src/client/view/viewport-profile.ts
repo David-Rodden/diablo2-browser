@@ -416,8 +416,44 @@ export function subTileToWorldOrtho(
 }
 
 /**
+ * `D2Client.dll 0x6FB010B0..0x6FB010E2`: squared isometric screen-pixel distance between two
+ * sub-tile positions (`(16 * (dx - dy))^2 + (8 * (dx + dy))^2`, mirroring `D2Common.#10651` X
+ * and `D2Common.#11142` Y). Breaks equal-priority hover selection ties in `0x6FB02119..0x6FB0212D`.
+ */
+export function unitScreenPixelDistSq113c(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = ax - bx
+  const dy = ay - by
+  const px = (dx - dy) * ORTHO_SUB_TILE_WIDTH
+  const py = (dx + dy) * ORTHO_SUB_TILE_HEIGHT
+  return px * px + py * py
+}
+
+/**
+ * `D2Client.dll 0x6FB010F5..0x6FB01148`: un-warps a screen pixel coordinate when perspective mode
+ * (`D2gfx.#10013` / `0x6FABD07E`) is active:
+ * `y' = y - trunc(y / 40)`, `x' = x + trunc((40 - trunc(y' / 4)) * (x - halfW) / halfW)`.
+ */
+export function unwarpPerspectiveScreenPoint113c(
+  screenX: number,
+  screenY: number,
+  screenWidth: number,
+): { readonly x: number; readonly y: number } {
+  const halfW = Math.trunc(screenWidth / 2)
+  if (halfW === 0) return { x: screenX, y: screenY }
+  const y = screenY - Math.trunc(screenY / 40)
+  const x = screenX + Math.trunc(((40 - Math.trunc(y / 4)) * (screenX - halfW)) / halfW)
+  return { x, y }
+}
+
+/**
  * Convert sub-tile `(subX, subY)` directly to screen coordinates relative to camera sub-tile `(camSubX, camSubY)`
- * (same 32×16 px sub-tile lattice as {@link subTileToWorldOrtho}).
+ * (same 32×16 px sub-tile lattice as {@link subTileToWorldOrtho}), including active `panelShiftX`
+ * and `UpdateScreenShake` pixel offsets (`D2Client.dll 0x6FB3B158..0x6FB3B1A7`).
  */
 export function subTileToScreen(
   subX: number,
@@ -426,18 +462,20 @@ export function subTileToScreen(
   camSubY: number,
   profile: ViewportProfile = VIEWPORT_800x600,
   panelShiftX = 0,
+  shakeOffsetX = 0,
+  shakeOffsetY = 0,
 ): { x: number; y: number } {
   const dSubX = subX - camSubX
   const dSubY = subY - camSubY
   return {
-    x: profile.width / 2 - panelShiftX + (dSubX - dSubY) * ORTHO_SUB_TILE_WIDTH,
-    y: profile.height / 2 - CAMERA_Y_OFFSET + (dSubX + dSubY) * ORTHO_SUB_TILE_HEIGHT,
+    x: profile.width / 2 - panelShiftX - shakeOffsetX + (dSubX - dSubY) * ORTHO_SUB_TILE_WIDTH,
+    y: profile.height / 2 - CAMERA_Y_OFFSET - shakeOffsetY + (dSubX + dSubY) * ORTHO_SUB_TILE_HEIGHT,
   }
 }
 
 /**
  * Convert screen click `(screenX, screenY)` to fractional sub-tile coordinates relative to camera sub-tile `(camSubX, camSubY)`
- * (exact inverse of {@link subTileToScreen}).
+ * (exact inverse of {@link subTileToScreen}, matching `D2Client.dll 0x6FB010F0..0x6FB0116C`).
  */
 export function screenToSubTile(
   screenX: number,
@@ -446,9 +484,13 @@ export function screenToSubTile(
   camSubY: number,
   profile: ViewportProfile = VIEWPORT_800x600,
   panelShiftX = 0,
+  shakeOffsetX = 0,
+  shakeOffsetY = 0,
+  perspective = false,
 ): { x: number; y: number } {
-  const relX = screenX - (profile.width / 2 - panelShiftX)
-  const relY = screenY - (profile.height / 2 - CAMERA_Y_OFFSET)
+  const pt = perspective ? unwarpPerspectiveScreenPoint113c(screenX, screenY, profile.width) : { x: screenX, y: screenY }
+  const relX = pt.x - (profile.width / 2 - panelShiftX - shakeOffsetX)
+  const relY = pt.y - (profile.height / 2 - CAMERA_Y_OFFSET - shakeOffsetY)
   const dx = relX / ORTHO_SUB_TILE_WIDTH
   const dy = relY / ORTHO_SUB_TILE_HEIGHT
   return {

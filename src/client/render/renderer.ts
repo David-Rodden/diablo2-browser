@@ -44,6 +44,8 @@ import {
   decodePaletteBin,
   decodePl2,
   pl2ExpectedSize,
+  synthesizeBrightenShift113c,
+  synthesizeRedOnlyShift113c,
 } from '../../common/formats/pl2.ts'
 import { PD2_D2GL_CONFIG, type D2GlGraphicsConfig } from '../../common/ui/pd2-d2gl.ts'
 import type { UiDataMode } from '../../common/ui/pd2-sgd2freeres.ts'
@@ -144,6 +146,12 @@ export interface DrawOptions {
    * `D2Gdi.dll`, and `D2DDraw.dll` (SPEC #830 §7.3, §11 Q11).
    */
   readonly columnTints?: readonly (readonly [number, number, number])[] | undefined
+  /**
+   * `DrawFloors` (`D2Client:0x6FAC41DC..0x6FAC4233`) `bFloorFilter` flag (`Levels.txt FloorFilter != 0 && layer === 1`).
+   * Applied on non-indexed RGBA atlases via `GL_LINEAR` vs `GL_NEAREST` (`D2Direct3D:0x6F88903A..0x6F889072`);
+   * ignored on palette-indexed R8 atlases to keep nearest-neighbor index lookups intact (`D2DDraw:0x6F8C5FB0`).
+   */
+  readonly floorFilter?: boolean | undefined
 }
 
 /**
@@ -506,6 +514,12 @@ export class SpriteRenderer {
 
   /** All textures allocated and managed by this renderer. */
   private readonly allocatedTextures = new Set<WebGLTexture>()
+  /** Non-indexed RGBA textures currently configured with `GL_LINEAR` via `DrawOptions.floorFilter`. */
+  private readonly linearFilteredTextures = new WeakSet<WebGLTexture>()
+  /** Synthesized D2Win 0x6F8EF110 170% brighten shift (`[0x6F932738]`) for the active act palette. */
+  private brightenShift170: Pl2Transform | null = null
+  /** Synthesized D2Win 0x6F8EF1BA red-only shift (`[0x6F932938]`) for the active act palette. */
+  private redOnlyShift: Pl2Transform | null = null
   /** Whether this renderer has been disposed. */
   private disposed = false
   /** Listener references for cleanup. */
@@ -1183,6 +1197,20 @@ export class SpriteRenderer {
   }
 
   /**
+   * Synthesized per-act 170% brighten palette shift (`D2Win.dll` `0x6F8EF110..0x6F8EF1B4`, `[0x6F932738]`).
+   */
+  getBrightenShift170(): Pl2Transform | null {
+    return this.brightenShift170
+  }
+
+  /**
+   * Synthesized per-act red-only channel shift (`D2Win.dll` `0x6F8EF1BA..0x6F8EF1D8`, `[0x6F932938]`).
+   */
+  getRedOnlyShift(): Pl2Transform | null {
+    return this.redOnlyShift
+  }
+
+  /**
    * Configure the 1.13c Gamma (`55..255`, default `155`, neutral `100`) and Contrast (`0..100`, default `100`)
    * ramp (`Fog.dll #10198` @ `0x6FF712C0` / `D2DDraw.dll` @ `0x6F8C80C0`). Pass `null` for `gamma` to disable
    * palette ramp remapping.
@@ -1272,25 +1300,31 @@ export class SpriteRenderer {
           champion?: Pl2Transform
           hueVariations?: readonly Pl2Transform[]
         }
-        if (tObj.cold ?? tObj.hueVariations?.[1]) {
-          variationTables[0] = (tObj.cold ?? tObj.hueVariations?.[1])!
+        // D2Win.dll #10164 (0x6F8EEE50): States.txt cold=108 -> hueVariations[107], poison=104 -> hueVariations[103].
+        if (tObj.cold ?? tObj.hueVariations?.[107]) {
+          variationTables[0] = (tObj.cold ?? tObj.hueVariations?.[107])!
         }
-        if (tObj.poison ?? tObj.hueVariations?.[3]) {
-          variationTables[1] = (tObj.poison ?? tObj.hueVariations?.[3])!
+        if (tObj.poison ?? tObj.hueVariations?.[103]) {
+          variationTables[1] = (tObj.poison ?? tObj.hueVariations?.[103])!
         }
-        if (tObj.unique ?? tObj.hueVariations?.[2]) {
-          variationTables[2] = (tObj.unique ?? tObj.hueVariations?.[2])!
+        if (tObj.unique) {
+          variationTables[2] = tObj.unique
         }
-        if (tObj.champion ?? tObj.hueVariations?.[4]) {
-          variationTables[3] = (tObj.champion ?? tObj.hueVariations?.[4])!
+        if (tObj.champion) {
+          variationTables[3] = tObj.champion
         }
-        if (tObj.hueVariations) {
+        if (tObj.hueVariations && tObj.hueVariations.length <= variationTables.length) {
           for (let idx = 4; idx < variationTables.length && idx < tObj.hueVariations.length; idx += 1) {
             const table = tObj.hueVariations[idx]
             if (table) variationTables[idx] = table
           }
         }
       }
+    }
+
+    if (baseRgb.byteLength >= 768) {
+      this.brightenShift170 = synthesizeBrightenShift113c(baseRgb)
+      this.redOnlyShift = synthesizeRedOnlyShift113c(baseRgb)
     }
 
     const fixedRows = Math.max(1, Math.min(PALETTE_ROWS, rowCount))
@@ -1646,6 +1680,7 @@ export class SpriteRenderer {
       rawPage && typeof rawPage === 'object' && 'texture' in rawPage && typeof rawPage.width === 'number'
         ? rawPage
         : this.defaultAtlas
+    this.applyAtlasFilter(page, options.floorFilter)
     const unit = this.unitFor(page)
     const u0 = frame.x / page.width
     const v0 = frame.y / page.height
@@ -1796,6 +1831,7 @@ export class SpriteRenderer {
       rawPage && typeof rawPage === 'object' && 'texture' in rawPage && typeof rawPage.width === 'number'
         ? rawPage
         : this.defaultAtlas
+    this.applyAtlasFilter(page, options.floorFilter)
     const unit = this.unitFor(page)
     const u0 = frame.x / page.width
     const v0 = frame.y / page.height
@@ -1896,6 +1932,19 @@ export class SpriteRenderer {
    * @param page - the atlas page the caller wants to sample.
    * @returns the texture unit index to write into the vertices.
    */
+  private applyAtlasFilter(page: AtlasHandle, floorFilter: boolean | undefined): void {
+    if (page.indexed === true || page.texture === null) return
+    const wantLinear = floorFilter === true
+    if (wantLinear === this.linearFilteredTextures.has(page.texture)) return
+    this.flush()
+    const filterMode = wantLinear ? this.gl.LINEAR : this.gl.NEAREST
+    this.gl.bindTexture(this.gl.TEXTURE_2D, page.texture)
+    this.gl.texParameteri(this.gl.TEXTURE_2D, this.gl.TEXTURE_MIN_FILTER, filterMode)
+    this.gl.texParameteri(this.gl.TEXTURE_2D, this.gl.TEXTURE_MAG_FILTER, filterMode)
+    if (wantLinear) this.linearFilteredTextures.add(page.texture)
+    else this.linearFilteredTextures.delete(page.texture)
+  }
+
   private unitFor(page: AtlasHandle): number {
     const count = this.batchTextureCount
     for (let unit = 0; unit < count; unit += 1) {

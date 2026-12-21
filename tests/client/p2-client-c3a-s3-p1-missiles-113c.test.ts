@@ -201,7 +201,7 @@ describe('Wave C3a (cli-s3 P1 Missiles & Weapon Block — 1.13c D2Client.dll Par
       expect((w as any).triggerMissileImpact(bs, bystander.x, bystander.y, false, bystander)).toBe(false)
       expect((w as any).triggerMissileImpact(bs, target.x, target.y, false, target)).toBe(true)
 
-      // Ground-seek (flags=2) retargets closest hostile at range end (0x6FB61270)
+      // Ground-seek (flags=2) retargets the hostile with the smallest unit id inside radius at range end (0x6FB61270)
       const seek = (w as any).spawnMissileByKey('bonespirit', 100, 100, 104, 100, {
         ownerType: 'player',
         ownerId: 1,
@@ -211,7 +211,9 @@ describe('Wave C3a (cli-s3 P1 Missiles & Weapon Block — 1.13c D2Client.dll Par
       const endRes = (w as any).triggerMissileImpact(seek, 104, 100, false)
       expect(endRes).toBe(false)
       expect(seek.cltCountdown).toBe(5)
-      expect(seek.homingTarget?.id).toBe(bystander.id)
+      // 0x6FB61322 passes callback 0x6FB509F0 with excluded id -1 to 0x6FB51860: of the hostiles inside the
+      // radius the one with the SMALLEST unit id is taken (401 `target`), not the closest one (#2193 C3d).
+      expect(seek.homingTarget?.id).toBe(target.id)
       expect(seek.ageTicks).toBe(0)
 
       // Town removes CltDo[7] homing missile immediately
@@ -547,7 +549,7 @@ describe('Wave C3a (cli-s3 P1 Missiles & Weapon Block — 1.13c D2Client.dll Par
       expect(btClouds).toHaveLength(16)
       const speeds = Array.from(new Set(btClouds.map((c) => Math.hypot(c.vx ?? 0, c.vy ?? 0).toFixed(5))))
       expect(speeds).toHaveLength(2)
-      const [sLow, sHigh] = speeds.map(Number).sort((a, b) => a - b)
+      const [sLow, sHigh] = speeds.map((s) => Number(s)).sort((a, b) => a - b)
       expect(sLow).toBeGreaterThan(0)
       expect(sHigh! / sLow!).toBeCloseTo(2, 4)
 
@@ -1083,11 +1085,15 @@ describe('Wave C3a (cli-s3 P1 Missiles & Weapon Block — 1.13c D2Client.dll Par
       })
       bolt.vx = -1.2
       bolt.vy = 1.2
-      const dirBeforeTurn = bolt.direction
+      // 1.13c CltDo[22] (`0x6FB68550`) runs PRE-STEP (`0x6FB685B7`): Tick 0 moves across a sub-tile (0 hits)
+      // and Tick 1 spawns brdeathlightninghit copying the bolt's pre-turn direction with locked fixedDirection.
+      ;(w as any).stepMissileUnit(bolt)
+      expect(activeMissiles(w).find((m) => m.missileKey === 'brdeathlightninghit')).toBeUndefined()
+      const dirBeforeTick1 = bolt.direction
       ;(w as any).stepMissileUnit(bolt)
       const hit = activeMissiles(w).find((m) => m.missileKey === 'brdeathlightninghit')!
       expect(hit).toBeDefined()
-      expect(hit.direction).toBe(dirBeforeTurn)
+      expect(hit.direction).toBe(dirBeforeTick1)
       expect(hit.direction).not.toBe(0)
       expect(hit.fixedDirection).toBe(true)
       expect(hit.frame).toBeGreaterThanOrEqual(0)
@@ -1174,16 +1180,17 @@ describe('Wave C3a (cli-s3 P1 Missiles & Weapon Block — 1.13c D2Client.dll Par
       expect(lfBolts).toHaveLength(1) // ONLY zombie; boneprison1 skipped by MonStats.noAura (bit 0x1b)!
       expect(Math.floor(lfBolts[0]!.targetX ?? 0)).toBe(Math.floor(zom.x))
 
+      const pri = makeMonster(wAura, 9401, 1, 105, 100) // primary struck target (excluded by CltHit[26] 0x6FB6AD40)
       const foh = (wAura as any).spawnMissileByKey('fistoftheheavensdelay', 105, 100, 105, 100, {
         ownerType: 'player',
         ownerId: 1,
         skillLevel: 5,
       })
       foh.cltCountdown = 1
-      foh.cltCountdownY = zom.id
+      foh.cltCountdownY = pri.id
       ;(wAura as any).triggerMissileImpact(foh, 105, 100, false)
       const fohBolts = activeMissiles(wAura).filter((m) => m.missileKey === 'fistoftheheavensbolt')
-      expect(fohBolts).toHaveLength(2) // BOTH zombie AND boneprison1 targeted (excludeNoAura=false)!
+      expect(fohBolts).toHaveLength(2) // BOTH zombie AND boneprison1 targeted (excludeNoAura=false), while pri is excluded!
       expect(bp.classId).toBe(340)
 
       // B-I2: firewallmaker & moltenboulder MUST NOT spawn fire segments inside blocked wall cells on wall-hit tick

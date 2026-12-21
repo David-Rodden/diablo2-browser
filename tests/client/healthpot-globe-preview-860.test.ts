@@ -275,13 +275,13 @@ describe('Diablo II v1.13c Life Globe STATE_HEALTHPOT (100) Healing Preview Over
     world.apply({ type: 'StatSet', stat: D2StatId.MaxMana, value: 100 << 8 })
     world.apply({ type: 'StatSet', stat: D2StatId.Mana, value: 100 << 8 })
 
-    // Server sets STATE_HEALTHPOT (100) and sends S2C 0x18 with lifeRegen = 75 (targetClipH = trunc(75 * 80 / 100) = 60px)
+    // Server sets STATE_HEALTHPOT (100) via S2C 0xA7 (without stat 74 payload) and sends S2C 0x18
+    // with lifeRegen = 75 (targetClipH = trunc(75 * 80 / 100) = 60px).
+    // Per D2Client.dll 0x6FAD7C54..0x6FAD7C5F, DrawLifeGlobe calls D2Common.#10973 (`stats.get(74)`).
     world.apply({
       type: 'StateSet',
       unit: { unitType: 0, id: 1 },
       state: 100, // STATE_HEALTHPOT
-      // Even if 0xA8 carries per-tick regen in state stats, getBase(74) must read the 0x18 target percentage!
-      stats: [{ statId: STAT_HPREGEN, param: 0, value: 512 }],
     })
     world.apply(
       decode0x18LifeManaRegen(
@@ -590,12 +590,13 @@ describe('Diablo II v1.13c Life Globe STATE_HEALTHPOT (100) Healing Preview Over
     const overlapLeftImg = createMockImg('overlap-left', 82, 88)
     const overlapRightImg = createMockImg('overlap-right', 82, 88)
 
-    // At hp = 1, maxHp = 500, currentClipH is clamped to 2px (0x6fad7c21).
+    // Per D2Client.dll 0x6FAD7BF7..0x6FAD7C21 (`test ebx, ebx; jle` skips 0; clamps ONLY 0 < rawClipH <= 2 to 2px):
+    // At hp = 7, maxHp = 500 -> rawClipH = trunc(7 * 80 / 500) = 1, clamped to 2px when alive.
     // With potionLifePercent = 50 (targetClipH = 40), bandH = 40 - 2 = 38, bandTop = 80 - 40 = 40.
     globes.draw(
       ctx,
       {
-        hp: 1,
+        hp: 7,
         maxHp: 500,
         mana: 100,
         maxMana: 100,
@@ -617,6 +618,29 @@ describe('Diablo II v1.13c Life Globe STATE_HEALTHPOT (100) Healing Preview Over
         img: lifeImg,
         args: [0, 78, 80, 2, LIFE_GLOBE_BOUNDS_640.x, LIFE_GLOBE_BOUNDS_640.y + 78, 80, 2],
         alpha: 1,
+      },
+    ])
+
+    // And at hp = 1, maxHp = 500 -> rawClipH = trunc(1 * 80 / 500) = 0, which `0x6FAD7C09 test ebx, ebx; jle` does NOT clamp to 2px.
+    const zeroTrack = createTrackingCanvasCtx()
+    globes.draw(
+      zeroTrack.ctx,
+      {
+        hp: 1,
+        maxHp: 500,
+        mana: 100,
+        maxMana: 100,
+        healthPotActive: true,
+        potionLifePercent: 50,
+      },
+      { lifeImg, manaImg, poisonImg: null, overlapLeftImg, overlapRightImg },
+      font,
+    )
+    expect(zeroTrack.draws.filter((d) => d.img === lifeImg)).toEqual([
+      {
+        img: lifeImg,
+        args: [0, 40, 80, 40, LIFE_GLOBE_BOUNDS_640.x, LIFE_GLOBE_BOUNDS_640.y + 40, 80, 40],
+        alpha: 0.25,
       },
     ])
   })

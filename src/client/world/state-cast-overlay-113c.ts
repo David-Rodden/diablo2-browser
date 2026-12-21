@@ -17,10 +17,16 @@ import {
   STATE_OVERLAY_ROWS_113C,
   type StateOverlayRow113c,
 } from '../../common/skills/skill-state-overlays-113c.ts'
+import { OVERLAY_TXT_ROWS } from '../render/overlay-txt-rows.ts'
+import { SEED_RollLimitedRandomNumber, type D2SeedStrc } from '../../common/rng/d2-rng.ts'
 import type { ClientUnitOverlay } from './client-unit.ts'
 
 export const STATE_OVERLAY_ROW_BY_ID_113C: ReadonlyMap<number, StateOverlayRow113c> = new Map(
   STATE_OVERLAY_ROWS_113C.map((r) => [r.id, r] as const),
+)
+
+const OVERLAY_INDEX_BY_NAME_113C: ReadonlyMap<string, number> = new Map(
+  OVERLAY_TXT_ROWS.map((r, i) => [r.name.trim().toLowerCase(), i] as const),
 )
 
 interface StateHolder {
@@ -44,19 +50,41 @@ export function stateCastOverlay113c(unit: StateHolder, stateId: number): string
 
 interface CastOverlayUnit extends StateHolder {
   overlays: ClientUnitOverlay[]
+  seed?: D2SeedStrc | undefined
+}
+
+/**
+ * Resolves `1ofN` variant selection for an overlay name via `D2Client.dll 0x6FB22D1A..0x6FB22D6B`
+ * (`D2Common.#10799` + `SEED_RollLimitedRandomNumber(&unit->pSeed, oneOfN)`).
+ */
+function rollOverlay1ofN113c(token: string, seed?: D2SeedStrc): string {
+  const baseIdx = OVERLAY_INDEX_BY_NAME_113C.get(token.trim().toLowerCase())
+  if (baseIdx === undefined) return token
+  const baseRow = OVERLAY_TXT_ROWS[baseIdx]
+  if (!baseRow) return token
+  const oneOfN = Math.max(1, baseRow.oneOfN || 1)
+  const delta = seed ? SEED_RollLimitedRandomNumber(seed, oneOfN) : 0
+  if (delta <= 0) return token
+  return OVERLAY_TXT_ROWS[baseIdx + delta]?.name.toLowerCase() ?? token
 }
 
 /**
  * Plays the States.txt `castoverlay` (one-shot, tagged with `castForStateId` for the overlay1/2 hand-over and the
- * StateEnd removal) when `stateId` just turned on for `unit`. Returns the attached overlay, if any.
+ * StateEnd removal) per `D2Client.dll 0x6FB2382D -> 0x6FB22C80` (runs unconditionally on SetState, including refresh).
+ * Replaces any live cast overlay for the same `stateId` (`0x6FB1B3C5 -> 0x6FB19660`).
  */
 export function playStateCastOverlay113c<U extends CastOverlayUnit>(
   world: { attachUnitOverlay(unit: U, token: string, loop?: boolean): ClientUnitOverlay },
   unit: U,
   stateId: number,
 ): ClientUnitOverlay | undefined {
-  const token = stateCastOverlay113c(unit, stateId)
-  if (token === undefined) return undefined
+  const baseToken = stateCastOverlay113c(unit, stateId)
+  if (baseToken === undefined) return undefined
+  const token = rollOverlay1ofN113c(baseToken, unit.seed)
+  // 0x6FB1B3C5 -> 0x6FB19660: remove prior cast overlay of this state before attaching refreshed instance.
+  if (unit.overlays.some((o) => o.castForStateId === stateId)) {
+    unit.overlays = unit.overlays.filter((o) => o.castForStateId !== stateId)
+  }
   const ov = world.attachUnitOverlay(unit, token, false)
   if (!ov || !unit.overlays.includes(ov)) return undefined // MonStats2 NOOVLY or unknown overlay: nothing was attached
   const tagged: ClientUnitOverlay = { ...ov, castForStateId: stateId }

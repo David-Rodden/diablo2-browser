@@ -651,13 +651,13 @@ describe('M21-P4 #946 — F17 weather rain loop (`id 64`) + thunder (`id 202..20
       expect(rainRecs.length, 'exactly one rain loop handle active').toBe(1)
     })
 
-    it('[T2-F17-03] triggering thunder while indoors (`Indoors = 1`) is suppressed and plays no `202..204` record', async () => {
+    it('[T2-F17-03] triggering thunder while indoors (`Indoors = 1`) still fires unconditionally (`D2Client 0x6FB30648..0x6FB306B5` runs before `bRain` check `0x6FB306D6`)', async () => {
       const { env, records } = await makeEnviron({ seed: 0x9103 })
       setArea(env, 8, 2) // Den of Evil (Indoors=1)
       stepTick(env, records, 1, { levelId: 8, tod: 2 })
       fireThunder(env)
       stepTick(env, records, 2, { levelId: 8, tod: 2 })
-      expect(records.records().some((r) => r.id >= 202 && r.id <= 204), 'no thunder indoors').toBe(false)
+      expect(records.records().some((r) => r.id >= 202 && r.id <= 204), 'thunder fires unconditionally when armed').toBe(true)
     })
 
     it('[T2-F17-04] `stopAll()` / `reset()` stops active ambience, event, and weather rain handles immediately (0 surviving records)', async () => {

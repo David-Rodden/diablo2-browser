@@ -101,7 +101,7 @@ function encodeDc6(
   const out = new Uint8Array(offset)
   const view = new DataView(out.buffer)
   view.setInt32(0x00, 6, true)          // version
-  view.setUint32(0x04, 0, true)         // flags
+  view.setUint32(0x04, 1, true)         // flags (bit 0 = serialized, required by D2CMP.#10006 0x6FE21ACD)
   view.setUint32(0x08, 0, true)         // encoding
   view.setUint32(0x0c, 0, true)         // termination
   view.setInt32(0x10, directions, true)

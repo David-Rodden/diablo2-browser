@@ -53,7 +53,7 @@ describe('#1734 (D2CMP-GFX-4): 1.13c Gamma and Contrast video options (Fog #1019
     expect(Array.from(remapped)).toEqual([0, 155, 255])
   })
 
-  it('matches D2Client.dll 0x6FB13620 / 0x6FB136A0 21-step slider conversions for Gamma (55..255) and Contrast (0..100)', () => {
+  it('matches D2Client.dll 0x6FB13620 / 0x6FB136A0 slider conversions: 21-step Gamma (55..255) and 100-step Contrast (0..100, .data 0x6FB99AB0+0x120 = 0x64)', () => {
     expect(gammaFromSliderStep113c(0)).toBe(GAMMA_MIN_113C)
     expect(gammaFromSliderStep113c(10)).toBe(GAMMA_DEFAULT_113C)
     expect(gammaFromSliderStep113c(20)).toBe(GAMMA_MAX_113C)
@@ -62,13 +62,14 @@ describe('#1734 (D2CMP-GFX-4): 1.13c Gamma and Contrast video options (Fog #1019
     expect(sliderStepFromGamma113c(GAMMA_DEFAULT_113C)).toBe(10)
     expect(sliderStepFromGamma113c(GAMMA_MAX_113C)).toBe(20)
 
+    // D2Client.dll 0x6FB14110 / .data 0x6FB99AB0+0x120 = 0x64 (100 steps: 0..99).
     expect(contrastFromSliderStep113c(0)).toBe(CONTRAST_MIN_113C)
-    expect(contrastFromSliderStep113c(10)).toBe(50)
-    expect(contrastFromSliderStep113c(20)).toBe(CONTRAST_MAX_113C)
+    expect(contrastFromSliderStep113c(50)).toBe(50)
+    expect(contrastFromSliderStep113c(99)).toBe(CONTRAST_MAX_113C)
 
     expect(sliderStepFromContrast113c(CONTRAST_MIN_113C)).toBe(0)
-    expect(sliderStepFromContrast113c(50)).toBe(10)
-    expect(sliderStepFromContrast113c(CONTRAST_MAX_113C)).toBe(20)
+    expect(sliderStepFromContrast113c(50)).toBe(50)
+    expect(sliderStepFromContrast113c(CONTRAST_MAX_113C)).toBe(99)
   })
 
   it('exposes Gamma and Contrast sliders in the Escape Video Options submenu and persists adjustments to SettingsStore', () => {
@@ -117,11 +118,11 @@ describe('#1734 (D2CMP-GFX-4): 1.13c Gamma and Contrast video options (Fog #1019
     hud.handleKeyDown({ key: 'ArrowLeft' })
     expect(store.get().gamma).toBe(145)
 
-    // Navigate to Row 4: CONTRAST
+    // Navigate to Row 4: CONTRAST (100 steps: step 99 -> 98 -> trunc(98 * 100 / 99) = 98 per 0x6FB14110)
     hud.handleKeyDown({ key: 'ArrowDown' }) // 4: contrast
     expect(hud.worldPanels.optionsSubmenuSelectedIndex).toBe(4)
     hud.handleKeyDown({ key: 'ArrowLeft' })
-    expect(store.get().contrast).toBe(95)
+    expect(store.get().contrast).toBe(98)
 
     // Verify mouse click/drag on the Contrast slider
     const videoLayout = computeOptionsSubmenuLayout(

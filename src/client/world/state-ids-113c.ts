@@ -30,13 +30,13 @@ export function infernoFlameRangeFrames113c(skillLevel: number): number {
 }
 
 /**
- * `Skills.txt` #230 (`Arctic Blast`): `Param1 = 35` (base ranged doubled), `Param2 = 6` (level range doubled),
- * `calc1 = ln12/2` (Actual Range in frames, overriding `Missiles.txt` `arcticblast1/2` `Range = 30`;
- * `aurarangecalc = ln12/4-2` is the attack range in sub-tiles).
+ * `Skills.txt` #230 (`Arctic Blast`): `Param1 = 35`, `Param2 = 2` (v1.13c verified `Skills.txt`),
+ * `calc1 = ln12/2` (Actual Range in frames: `slvl 1 => 17`, `slvl 20 => 36`, overriding `Missiles.txt`
+ * `arcticblast1/2` `Range = 30`).
  */
 export function arcticBlastRangeFrames113c(skillLevel: number): number {
   const s = Number.isFinite(skillLevel) ? Math.max(1, Math.floor(skillLevel)) : 1
-  return Math.max(1, Math.floor((35 + (s - 1) * 6) / 2))
+  return Math.max(1, Math.trunc((35 + (s - 1) * 2) / 2))
 }
 
 /**

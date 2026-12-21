@@ -103,7 +103,7 @@ describe('B16-p2 Monster Skill VFX Parity (#1168–#1173)', () => {
       }
     })
 
-    it('#321 CountessFirewall spawns countessfirewallmaker (Range=7) -> countessfirewall (Range=1000+slvl-1) + firesmall + firemedium', () => {
+    it('#321 CountessFirewall spawns countessfirewallmaker (Range=7) -> countessfirewall (Range=1000+slvl) + firesmall + firemedium', () => {
       const world = new ClientWorld()
       const countess = createMonsterCaster(world, 45, 720, 100, 100)
 
@@ -114,7 +114,8 @@ describe('B16-p2 Monster Skill VFX Parity (#1168–#1173)', () => {
       const centers = initial.filter((m) => m.missileKey === 'countessfirewall')
       expect(makers).toHaveLength(2)
       expect(centers).toHaveLength(1)
-      expect(centers[0]!.maxTicks).toBe(1003)
+      // 1.13c Missiles.txt #572 countessfirewall Range=1000, LevRange=1; 0x6FB62490 computes Range + LevRange * slvl = 1004.
+      expect(centers[0]!.maxTicks).toBe(1004)
       for (const mk of makers) {
         expect(mk.maxTicks).toBe(7)
       }
@@ -174,7 +175,7 @@ describe('B16-p2 Monster Skill VFX Parity (#1168–#1173)', () => {
   })
 
   describe('#1171 (B16-10): #205 MonBlizzard -> monblizcenter -> monbliz1/monbliz4 -> monblizexplode1/3', () => {
-    it('spawns monblizcenter (Range = 25 + 15*(slvl-1)), emits monbliz1/monbliz4 shards, and bursts into monblizexplode1/3', () => {
+    it('spawns monblizcenter (Range = 25 + 15*slvl), emits monbliz1/monbliz4 shards, and bursts into monblizexplode1/3', () => {
       const world = new ClientWorld()
       const hierophant = createMonsterCaster(world, 258, 740, 100, 100)
 
@@ -183,7 +184,8 @@ describe('B16-p2 Monster Skill VFX Parity (#1168–#1173)', () => {
       const initial = getActiveMissiles(world)
       const center = initial.find((m) => m.missileKey === 'monblizcenter')
       expect(center).toBeDefined()
-      expect(center!.maxTicks).toBe(25 + 15 * (3 - 1)) // 55
+      // 1.13c 0x6FB62490 computes Range + LevRange * slvl = 25 + 15 * 3 = 70.
+      expect(center!.maxTicks).toBe(25 + 15 * 3) // 70
 
       // 1.13c CltDo[10] (0x6FB6BD40 -> 0x6FB68DF0 -> 0x6FB62E00): picks random variant in [monbliz1..monbliz4] (#107..#110)
       // with 24-frame vertical descent (120 / 5 = 24), exploding into monblizexplode1..3 via CltHit[19].
@@ -233,7 +235,8 @@ describe('B16-p2 Monster Skill VFX Parity (#1168–#1173)', () => {
       expect(down!.x).toBe(114)
       expect(down!.y).toBe(108)
       expect(down!.maxTicks).toBe(225)
-      expect(down!.altitude).toBeCloseTo(175.78125, 4)
+      // 1.13c D2Trajectory 11-bit fixed-point Z: 0xAFDC00 >> 11 = 5625 px, downStep = 0xC800 >> 11 = 25 px/tick, upStep = 0x7800 >> 11 = 15 px/tick.
+      expect(down!.altitude).toBe(5625)
 
       expect(up).toBeDefined()
       expect(up!.x).toBe(100)
@@ -250,8 +253,8 @@ describe('B16-p2 Monster Skill VFX Parity (#1168–#1173)', () => {
       expect(balls).toHaveLength(2)
 
       ;(world as any).stepDiscreteSimulationTick()
-      expect(down!.altitude).toBeCloseTo(175.78125 - 0.78125, 4)
-      expect(up!.altitude).toBeCloseTo(0.46875, 4)
+      expect(down!.altitude).toBe(5625 - 25)
+      expect(up!.altitude).toBe(15)
 
       for (let t = 1; t < 225; t++) {
         ;(world as any).stepDiscreteSimulationTick()

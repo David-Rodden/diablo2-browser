@@ -56,6 +56,12 @@ export type EquipSlotId =
 
 export type UiItemQuality = 'normal' | 'magic' | 'rare' | 'set' | 'unique' | 'craft' | 'rune'
 
+/** Active overlay attached to a UI item (`D2Client.dll 0x6FB1B6B7..0x6FB1B6DF` -> `0x6FB1AEE0`, e.g. `itemgleam`). */
+export interface UiItemOverlay {
+  readonly token: string
+  readonly frameIndex?: number | undefined
+}
+
 export interface UiInventoryItem {
   readonly id: string
   readonly code: string
@@ -123,6 +129,8 @@ export interface UiInventoryItem {
   readonly quantity?: number | undefined
   readonly maxQuantity?: number | undefined
   readonly questItemDifficulty?: 0 | 1 | 2 | undefined
+  /** Active overlays drawn centered over the item icon (`D2Client.dll 0x6FB1B6B7..0x6FB1B6DF`). */
+  readonly overlays?: readonly UiItemOverlay[] | undefined
 }
 
 export interface GridPlacement {

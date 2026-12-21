@@ -1179,9 +1179,9 @@ export interface D2Seed {
  * else `lo % n` (unsigned); n ≤ 0 → 0.
  */
 export function d2Rand(seed: D2Seed, n: number): number {
+  if (n <= 0) return 0
   const next = BigInt(seed.lo >>> 0) * 0x6ac690c5n + BigInt(seed.hi >>> 0)
   seed.lo = Number(next & 0xffffffffn)
   seed.hi = Number((next >> 32n) & 0xffffffffn)
-  if (n <= 0) return 0
   return (n & (n - 1)) === 0 ? seed.lo & (n - 1) : seed.lo % n
 }

@@ -87,11 +87,15 @@ describe('#1045 Blaze state 13 (not 12 inferno)', () => {
     expect(blazeStateDurationFrames113c(1)).toBe(117)
   })
 
-  it('has no states.add(12) in the Blaze cast path', () => {
+  it('uses BLAZE_STATE_ID_113C (13) and never state 12 in the Blaze cast/trail paths', () => {
     const src = readFileSync(join(ROOT, 'src/client/world/world-skill-missiles.ts'), 'utf8')
-    expect(src).not.toMatch(/states\.add\(12\)/)
-    const stepper = readFileSync(join(ROOT, 'src/client/world/world-missile-stepper.ts'), 'utf8')
-    expect(stepper).not.toMatch(/states\.has\(12\)/)
+    const blazeIdx = src.indexOf('skillId === 46')
+    expect(blazeIdx).toBeGreaterThan(-1)
+    const blazeSlice = src.slice(blazeIdx, blazeIdx + 600)
+    expect(blazeSlice).toContain('BLAZE_STATE_ID_113C')
+    expect(blazeSlice).not.toMatch(/states\.add\(12\)/)
+    const activeStates = readFileSync(join(ROOT, 'src/client/world/skill-active-states-113c.ts'), 'utf8')
+    expect(activeStates).not.toMatch(/case\s+12:/)
   })
 
   it('a unit with state 12 only moving 5 subtiles spawns 0 blaze missiles', () => {

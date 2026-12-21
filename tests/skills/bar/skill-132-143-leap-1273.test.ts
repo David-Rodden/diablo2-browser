@@ -16,7 +16,7 @@ describe('Issue #1273: Barbarian Leap (#132) & Leap Attack (#143) S2C 0xA5 State
     })
   })
 
-  it('2. ClientWorld StateSkillEffect (0xA5) ends Leap/Leap Attack castState, removes state 18, and attaches landing dust without adding state 132 (shrine_resist_cold)', () => {
+  it('2. ClientWorld StateSkillEffect (0xA5) ends Leap/Leap Attack castState and removes state 18 without attaching dust or adding state 132 (shrine_resist_cold)', () => {
     const world = new ClientWorld()
     world.selfId = 1
     world.areaId = 2
@@ -37,10 +37,11 @@ describe('Issue #1273: Barbarian Leap (#132) & Leap Attack (#143) S2C 0xA5 State
     expect(barb.castState).toBeUndefined()
     expect(barb.states.has(18)).toBe(false)
     expect(world.self.states.has(18)).toBe(false)
-    // Must NEVER add state 132 (shrine_resist_cold)
+    // Must NEVER add state 132 (shrine_resist_cold) or attach 'dust' on 0xA5 force-stop
+    // (D2Client.dll 0x6FB5F86F -> 0x6FB77290 -> 0x6FB57E20 + 0x6FB76060; dust attaches only in 0x6FB76AA0 touchdown).
     expect(barb.states.has(132)).toBe(false)
     expect(world.self.states.has(132)).toBe(false)
-    expect(barb.overlays.some((o) => o.token === 'dust')).toBe(true)
+    expect(barb.overlays.some((o) => o.token === 'dust')).toBe(false)
   })
 
   it('3. tickSessionFrame preserves Leap (#132) & Leap Attack (#143) displacement and syncs predictor & camera', () => {

@@ -42,30 +42,31 @@ function getActiveMissiles(world: ClientWorld): ClientUnit[] {
 
 describe('B16-p5 Monster Skill VFX Parity (#1186–#1191)', () => {
   describe('#1186 (B16-25): #282 Imp Inferno (CltDo71)', () => {
-    it('spawns dual-layer impinfernoflame1 (#398) and impinfernoflame2 (#399) with zOffset=8 and rangeFrames=15+slvl', () => {
+    it('spawns 1 flame per tick (impinfernoflame1 or impinfernoflame2) with mounted zOffset+8, rangeFrames=15+slvl, and integer idiv velZ', () => {
       const world = new ClientWorld()
       const imp = createMonsterCaster(world, 453, 961, 100, 100)
 
       ;(world as any).spawnMissilesForSkill(imp, 282, 112, 100, 5)
 
       const missiles = getActiveMissiles(world)
-      expect(missiles.map((m) => m.missileKey).sort()).toEqual(['impinfernoflame1', 'impinfernoflame2'])
+      expect(missiles).toHaveLength(1)
       const expectedRange = 16 + 5 - 1 // Param2=16 + (slvl-1) = 20
       const expectedAnimSpeed = Math.max(1, Math.floor((15 * 16) / expectedRange)) // floor(240/20) = 12
-      for (const m of missiles) {
-        expect(m.sourceSkillId).toBe(282)
-        expect(m.maxTicks).toBe(expectedRange)
-        expect(m.animSpeed).toBe(expectedAnimSpeed)
-        expect(m.pierce).toBe(true)
-        expect(m.altitude).toBe(8)
-        expect(m.verticalDescentPerTick).toBeCloseTo(16 / expectedRange, 5)
-        expect(MISSILE_METAS[m.missileKey!]).toBeDefined()
-      }
+      const m = missiles[0]!
+      expect(['impinfernoflame1', 'impinfernoflame2']).toContain(m.missileKey)
+      expect(m.sourceSkillId).toBe(282)
+      expect(m.maxTicks).toBe(expectedRange)
+      expect(m.animSpeed).toBe(expectedAnimSpeed)
+      expect(m.pierce).toBe(true)
+      expect(m.altitude).toBe(8)
+      // 1.13c CltDo[71] (0x6FB784E0): integer idiv `trunc(-16 / 20) === 0`
+      expect(m.verticalDescentPerTick).toBe(0)
+      expect(MISSILE_METAS[m.missileKey!]).toBeDefined()
     })
   })
 
   describe('#1187 (B16-26): #283 Imp Fireball (CltDo72)', () => {
-    it('spawns impfireball (#404) with altitude=40, castoverlay=fire_cast_2, and explodes into impfireballexplode (#405)', () => {
+    it('spawns impfireball (#404) with casterZ + cltcalc2(0), castoverlay=fire_cast_2, and explodes into impfireballexplode (#405)', () => {
       const world = new ClientWorld()
       const imp = createMonsterCaster(world, 453, 962, 100, 100)
 
@@ -77,8 +78,9 @@ describe('B16-p5 Monster Skill VFX Parity (#1186–#1191)', () => {
       const fb = missiles[0]!
       expect(fb.missileKey).toBe('impfireball')
       expect(fb.sourceSkillId).toBe(283)
-      expect(fb.altitude).toBe(40)
-      expect(fb.verticalDescentPerTick).toBeGreaterThan(0)
+      // 1.13c CltDo[72] (0x6FB785A0): Skills.txt #283 cltcalc2 is empty (0); unmounted imp has altitude=0, velZ=0.
+      expect(fb.altitude).toBe(0)
+      expect(fb.verticalDescentPerTick).toBe(0)
       expect(fb.alwaysExplode).toBe(true)
       expect(fb.explosionMissile).toBe('impfireballexplode')
 
@@ -150,25 +152,26 @@ describe('B16-p5 Monster Skill VFX Parity (#1186–#1191)', () => {
   })
 
   describe('#1190 (B16-29): CltDo73 Teleport family (#292 Teleport 2, #329 Baal Teleport, #331 Baal Clone Teleport)', () => {
-    it('spawns 0 missiles for #292, baalteleport at destination for #329, and baalclonedeath at origin + baalteleport at destination for #331', () => {
+    it('spawns 0 missiles for #292, baalteleport at caster pos (slvl=1) for #329, and baalclonedeath + baalteleport at caster pos for #331', () => {
       // #292 Teleport 2: no client missiles
       const world292 = new ClientWorld()
       const wolf = createMonsterCaster(world292, 420, 970, 100, 100)
       ;(world292 as any).spawnMissilesForSkill(wolf, 292, 115, 108, 1)
       expect(getActiveMissiles(world292)).toHaveLength(0)
 
-      // #329 Baal Teleport: baalteleport (#613) at destination only
+      // #329 Baal Teleport: CltDo[73] (0x6FB74513..0x6FB74525) spawns baalteleport (#613) at caster's current (x, y) with slvl=1
       const world329 = new ClientWorld()
       const baal = createMonsterCaster(world329, 544, 971, 100, 100)
-      ;(world329 as any).spawnMissilesForSkill(baal, 329, 115, 108, 1)
+      ;(world329 as any).spawnMissilesForSkill(baal, 329, 115, 108, 5)
       const m329 = getActiveMissiles(world329)
       expect(m329).toHaveLength(1)
       expect(m329[0]!.missileKey).toBe('baalteleport')
-      expect(m329[0]!.x).toBe(115)
-      expect(m329[0]!.y).toBe(108)
+      expect(m329[0]!.x).toBe(100)
+      expect(m329[0]!.y).toBe(100)
+      expect(m329[0]!.skillLevel).toBe(1)
       expect(m329[0]!.sourceSkillId).toBe(329)
 
-      // #331 Baal Clone Teleport: baalclonedeath (#614) at origin + baalteleport (#613) at destination
+      // #331 Baal Clone Teleport: CltSt[48] baalclonedeath (#614) + CltDo[73] baalteleport (#613) at caster's current (x, y)
       const world331 = new ClientWorld()
       const clone = createMonsterCaster(world331, 574, 972, 100, 100)
       ;(world331 as any).spawnMissilesForSkill(clone, 331, 115, 108, 1)
@@ -181,8 +184,9 @@ describe('B16-p5 Monster Skill VFX Parity (#1186–#1191)', () => {
       expect(originM.y).toBe(100)
       expect(originM.sourceSkillId).toBe(331)
       expect(destM).toBeDefined()
-      expect(destM.x).toBe(115)
-      expect(destM.y).toBe(108)
+      expect(destM.x).toBe(100)
+      expect(destM.y).toBe(100)
+      expect(destM.skillLevel).toBe(1)
       expect(destM.sourceSkillId).toBe(331)
     })
   })

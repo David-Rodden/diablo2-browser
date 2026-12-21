@@ -145,7 +145,17 @@ const DYNPATH_SIZE = 0x40
 const STATICPATH_SIZE = 0x20
 const UNITS_CPP_FILE_113C = '..\\Source\\D2Common\\UNITS\\Units.cpp'
 
-/** `@va D2Common:0x6FD7F370` (`D2Common.#11153` `UNIT_Alloc`): allocate a `0xF4`-byte `D2UnitStrc` (plus `0x60`-byte `D2MonsterDataStrc` when `unitType == 1`). */
+/**
+ * `@va D2Common:0x6FD7F370` (`D2Common.#11153` `UNIT_Alloc`): allocate a zero-filled `0xF4`-byte
+ * `D2UnitStrc` (plus a zero-filled `0x60`-byte `D2MonsterDataStrc` at `+0x14` when `unitType == 1`).
+ *
+ * Binary parity note (`kb/network/d2game-failed-join-rollback-and-sunit-freeunit-6fd020a0-113c.md`):
+ * `D2Common.#11153` (`0x6FD7F370..0x6FD7F3D3`) zero-fills all `0x3D` dwords and does NOT write
+ * `0x0B` to `+0xD0` (`dwGroupIdx`); instead, all 36 `D2Game.dll` call sites to thunk `0x6FC2A6B8`
+ * explicitly initialize `dword [pUnit + 0xD0] = 0x0B` immediately after allocation. Keeping
+ * `UNIT_Alloc113c` byte-faithful preserves `D2Common.#11153` vector parity, while `UNITS_Create113c`
+ * and every `D2Game` caller initialize `+0xD0 = 0x0B`.
+ */
 export function UNIT_Alloc113c(m: Memory113c, unitType = 0, pMemPool = 0): number {
   hitD2CommonVa113c(0x6FD7F370)
   const pUnit = m.alloc(D2UNIT_ALLOC_SIZE_113C)
@@ -169,6 +179,9 @@ export function UNITS_Create113c(
   m.set(pUnit, D2UnitStrc.dwClassId, classId >>> 0)
   m.set(pUnit, D2UnitStrc.dwUnitId, unitId >>> 0)
   m.set(pUnit, D2UnitStrc.pGame, pGame >>> 0)
+  // Match all 36 `D2Game.dll` call sites to `D2Common.#11153` (`thunk 0x6FC2A6B8`): initialize
+  // `dwGroupIdx (+0xD0)` to the `0x0B` unlinked sentinel so unbucketed units never alias slot `0`.
+  m.setU32((pUnit + 0xd0) >>> 0, 0x0b)
   return pUnit
 }
 

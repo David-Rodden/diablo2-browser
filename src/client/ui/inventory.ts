@@ -57,6 +57,7 @@ import {
 import { reportMissingArt } from '../../client/scene/world-renderer.ts'
 import { PanelCloseButton } from './close-button.ts'
 import { getTblLang, requireTbl, type TblLang } from '../i18n/lang.ts'
+import { drawResolvedItemIcon } from './item-icon-renderer.ts'
 
 export type { SpriteRect, SocketTargetCategory }
 export {
@@ -597,6 +598,7 @@ export interface ResolvableItem {
   readonly isGold?: boolean | undefined
   readonly amount?: number | undefined
   readonly gold?: number | undefined
+  readonly quantity?: number | undefined
   readonly invtransform?: string | undefined
   readonly chrtransform?: string | undefined
   readonly variant?: number | undefined
@@ -669,10 +671,15 @@ export function normalizeItemCode(item: ResolvableItem): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined
 }
 
-export function resolveItemSpriteRect(
-  rawItem: ResolvableItem,
-  itemRects: Record<string, SpriteRect> = BAKED_UI_MANIFEST.itemRects,
-): SpriteRect | null {
+export interface ResolvedItemSpriteKey {
+  readonly baseKey: string
+  readonly dyeColor: string | null
+}
+
+function prepareItemSpriteLookup(rawItem: ResolvableItem): {
+  readonly item: ResolvableItem
+  readonly canUseUniqueSetName: boolean
+} {
   const normalizedCode = normalizeItemCode(rawItem)
   const normalizedItem: ResolvableItem =
     normalizedCode === rawItem.code ? rawItem : { ...rawItem, code: normalizedCode }
@@ -699,7 +706,167 @@ export function resolveItemSpriteRect(
     : inferredInvTransform !== normalizedItem.invtransform
       ? { ...normalizedItem, invtransform: inferredInvTransform }
       : normalizedItem
-  const canUseUniqueSetName = allowsUniqueSetNameSpriteLookup(item)
+  return {
+    item,
+    canUseUniqueSetName: allowsUniqueSetNameSpriteLookup(item),
+  }
+}
+
+function resolveVarGfxKey(
+  item: ResolvableItem,
+  canUseUniqueSetName: boolean,
+  itemRects: Record<string, SpriteRect>,
+): string | null | undefined {
+  const lowerCode = item.code?.toLowerCase()
+  const lowerInv = item.invFile?.toLowerCase()
+  const varGfxCode =
+    lowerCode && CANONICAL_VAR_INV_GFX[lowerCode]
+      ? lowerCode
+      : lowerInv && /^invrin\d?$/.test(lowerInv)
+        ? 'rin'
+        : lowerInv && /^invamu\d?$/.test(lowerInv)
+          ? 'amu'
+          : lowerInv && /^(invjw|invjew)\d?$/.test(lowerInv)
+            ? 'jew'
+            : undefined
+  const varGfxList = varGfxCode ? CANONICAL_VAR_INV_GFX[varGfxCode] : undefined
+  if (!varGfxList) return undefined
+
+  if (lowerInv && (lowerInv === 'invmss' || lowerInv === 'invtrch' || lowerInv === 'invvip')) {
+    if (itemRects[item.invFile!]) return item.invFile!
+    if (itemRects[lowerInv]) return lowerInv
+  }
+  const rawVariant = item.variant ?? item.graphicIndex
+  if (typeof rawVariant === 'number' && Number.isFinite(rawVariant) && rawVariant >= 0) {
+    const key = varGfxList[Math.trunc(rawVariant) % varGfxList.length]!
+    if (itemRects[key]) return key
+  }
+  if (lowerInv && varGfxList.includes(lowerInv)) {
+    if (itemRects[item.invFile!]) return item.invFile!
+    if (itemRects[lowerInv]) return lowerInv
+  }
+  if (canUseUniqueSetName && item.name) {
+    const fromName = BAKED_UI_MANIFEST.codeToInvFile[item.name]
+    if (
+      fromName &&
+      (varGfxList.includes(fromName) ||
+        fromName === 'invmss' ||
+        fromName === 'invtrch' ||
+        fromName === 'invvip') &&
+      itemRects[fromName]
+    ) {
+      return fromName
+    }
+  }
+  const defaultKey = varGfxList[0]!
+  return itemRects[defaultKey] ? defaultKey : null
+}
+
+function normalizeDyedBaseKey(key: string, dyeColor: string | null, itemRects: Record<string, SpriteRect>): string {
+  if (dyeColor === null) return key
+  const lower = key.toLowerCase()
+  const suffix = `_${dyeColor}`
+  if (lower.endsWith(suffix)) {
+    const stripped = lower.slice(0, lower.length - suffix.length)
+    if (stripped.length > 0 && itemRects[stripped]) {
+      return stripped
+    }
+  }
+  return key
+}
+
+/**
+ * Pure sprite-key resolver returning `{ baseKey, dyeColor }` for an inventory item.
+ * Unidentified items always return their base `invfile` key and `dyeColor: null`.
+ */
+export function resolveItemSpriteKey(
+  rawItem: ResolvableItem,
+  itemRects: Record<string, SpriteRect> = BAKED_UI_MANIFEST.itemRects,
+): ResolvedItemSpriteKey | null {
+  const { item, canUseUniqueSetName } = prepareItemSpriteLookup(rawItem)
+  const rawDye = typeof item.invtransform === 'string' ? item.invtransform.trim().toLowerCase() : ''
+  const dyeColor = rawDye.length > 0 ? rawDye : null
+
+  // Gold stack UI tier (`D2Client.dll 0x6FB1B5C0..0x6FB1B5ED`, ITEMTYPE_Gold stat 0x0e):
+  // prefer `invgld_0..3` when present in `itemRects`, else `invgld` (retail `invgld.dc6` is 1 group x 1 frame 28x28).
+  if (item.isGold || item.code === 'gld') {
+    const amount = Number(item.amount ?? item.gold ?? item.quantity ?? 0)
+    const tierKey = getGoldInvKey113c(amount)
+    if (itemRects[tierKey]) return { baseKey: tierKey, dyeColor }
+    if (itemRects['invgld']) return { baseKey: 'invgld', dyeColor }
+    return null
+  }
+
+  // Tier 0: Transformed dyed item lookup: `${invFile}_${invtransform}`
+  const targetInv =
+    item.invFile ||
+    (canUseUniqueSetName && item.name ? BAKED_UI_MANIFEST.codeToInvFile[item.name] : undefined) ||
+    (item.code ? BAKED_UI_MANIFEST.codeToInvFile[item.code] : undefined)
+
+  if (targetInv && dyeColor) {
+    const targetLower = targetInv.toLowerCase()
+    const dyedKey = `${targetLower}_${dyeColor}`
+    if (itemRects[dyedKey] || itemRects[`${targetInv}_${item.invtransform}`]) {
+      const baseKey = normalizeDyedBaseKey(targetLower, dyeColor, itemRects)
+      return { baseKey, dyeColor }
+    }
+    if (targetLower.endsWith(`_${dyeColor}`) && itemRects[targetLower]) {
+      return { baseKey: normalizeDyedBaseKey(targetLower, dyeColor, itemRects), dyeColor }
+    }
+    const baseInv = targetLower.replace(/_[a-z0-9]{4}$/, '')
+    if (itemRects[baseInv] && itemRects[baseInv]!.w > 0 && itemRects[baseInv]!.h > 0) {
+      return { baseKey: baseInv, dyeColor }
+    }
+  }
+
+  // Tier 0.5: Authentic Diablo II 1.13c ItemTypes.txt VarInvGfx (Charms, Rings, Amulets, Jewels)
+  const varGfxKey = resolveVarGfxKey(item, canUseUniqueSetName, itemRects)
+  if (varGfxKey !== undefined) {
+    return varGfxKey !== null ? { baseKey: normalizeDyedBaseKey(varGfxKey, dyeColor, itemRects), dyeColor } : null
+  }
+
+  // Tier 1: Direct invFile
+  if (item.invFile) {
+    if (itemRects[item.invFile]) return { baseKey: normalizeDyedBaseKey(item.invFile, dyeColor, itemRects), dyeColor }
+    const lower = item.invFile.toLowerCase()
+    if (itemRects[lower]) return { baseKey: normalizeDyedBaseKey(lower, dyeColor, itemRects), dyeColor }
+  }
+
+  // Tier 2: Unique / set / display name in codeToInvFile
+  if (canUseUniqueSetName && item.name) {
+    const fromName = BAKED_UI_MANIFEST.codeToInvFile[item.name]
+    if (fromName && itemRects[fromName]) {
+      return { baseKey: normalizeDyedBaseKey(fromName, dyeColor, itemRects), dyeColor }
+    }
+  }
+
+  // Tier 3: Base item code in codeToInvFile
+  if (item.code) {
+    const fromCode = BAKED_UI_MANIFEST.codeToInvFile[item.code]
+    if (fromCode && itemRects[fromCode]) {
+      return { baseKey: normalizeDyedBaseKey(fromCode, dyeColor, itemRects), dyeColor }
+    }
+  }
+
+  // Tier 4: Canonical Diablo II 1.13c specific code overrides
+  if (item.code === 'tbk') return itemRects['invbbk'] ? { baseKey: 'invbbk', dyeColor } : null
+  if (item.code === 'ibk') return itemRects['invrbk'] ? { baseKey: 'invrbk', dyeColor } : null
+  if (item.code === 'box') return itemRects['invbox'] ? { baseKey: 'invbox', dyeColor } : null
+
+  return null
+}
+
+export function resolveItemSpriteRect(
+  rawItem: ResolvableItem,
+  itemRects: Record<string, SpriteRect> = BAKED_UI_MANIFEST.itemRects,
+): SpriteRect | null {
+  const { item, canUseUniqueSetName } = prepareItemSpriteLookup(rawItem)
+  if (item.isGold || item.code === 'gld') {
+    const amount = Number(item.amount ?? item.gold ?? item.quantity ?? 0)
+    const tierKey = getGoldInvKey113c(amount)
+    return itemRects[tierKey] ?? itemRects['invgld'] ?? null
+  }
+
   // Tier 0: Transformed dyed item lookup: `${invFile}_${invtransform}`
   const targetInv =
     item.invFile ||
@@ -727,49 +894,9 @@ export function resolveItemSpriteRect(
   }
 
   // Tier 0.5: Authentic Diablo II 1.13c ItemTypes.txt VarInvGfx (Charms, Rings, Amulets, Jewels)
-  const lowerCode = item.code?.toLowerCase()
-  const lowerInv = item.invFile?.toLowerCase()
-  const varGfxCode =
-    lowerCode && CANONICAL_VAR_INV_GFX[lowerCode]
-      ? lowerCode
-      : lowerInv && /^invrin\d?$/.test(lowerInv)
-        ? 'rin'
-        : lowerInv && /^invamu\d?$/.test(lowerInv)
-          ? 'amu'
-          : lowerInv && /^(invjw|invjew)\d?$/.test(lowerInv)
-            ? 'jew'
-            : undefined
-  const varGfxList = varGfxCode ? CANONICAL_VAR_INV_GFX[varGfxCode] : undefined
-
-  if (varGfxList) {
-    if (lowerInv && (lowerInv === 'invmss' || lowerInv === 'invtrch' || lowerInv === 'invvip')) {
-      const rect = itemRects[item.invFile!] ?? itemRects[lowerInv]
-      if (rect) return rect
-    }
-    const rawVariant = item.variant ?? item.graphicIndex
-    if (typeof rawVariant === 'number' && Number.isFinite(rawVariant) && rawVariant >= 0) {
-      const key = varGfxList[Math.trunc(rawVariant) % varGfxList.length]!
-      if (itemRects[key]) return itemRects[key]
-    }
-    if (lowerInv && varGfxList.includes(lowerInv)) {
-      const rect = itemRects[item.invFile!] ?? itemRects[lowerInv]
-      if (rect) return rect
-    }
-    if (canUseUniqueSetName && item.name) {
-      const fromName = BAKED_UI_MANIFEST.codeToInvFile[item.name]
-      if (
-        fromName &&
-        (varGfxList.includes(fromName) ||
-          fromName === 'invmss' ||
-          fromName === 'invtrch' ||
-          fromName === 'invvip') &&
-        itemRects[fromName]
-      ) {
-        return itemRects[fromName]
-      }
-    }
-    const defaultKey = varGfxList[0]!
-    return itemRects[defaultKey] ?? null
+  const varGfxKey = resolveVarGfxKey(item, canUseUniqueSetName, itemRects)
+  if (varGfxKey !== undefined) {
+    return varGfxKey !== null ? (itemRects[varGfxKey] ?? null) : null
   }
 
   // Tier 1: Direct invFile
@@ -910,14 +1037,30 @@ export function computeCursorItemGridPlacement(
  * - Tier 2 (`flpgld_2`): 500–4999 gold (32×20 px).
  * - Tier 3 (`flpgld_3`): 5000+ gold (46×23 px).
  */
+/**
+ * `D2Client.dll 0x6FB1B5C0..0x6FB1B5ED` (`ITEMTYPE_Gold = 4`, stat `0x0E` `STAT_GOLD`):
+ * 4-tier stack visual index shared by UI gold icons (`invgld`) and ground flippy (`flpgld`):
+ * `< 100 -> 0`, `100..499 -> 1`, `500..4999 -> 2`, `>= 5000 -> 3` (unsigned compare `jb`/`jae`).
+ */
+export function getGoldStackTier113c(amount: number): 0 | 1 | 2 | 3 {
+  const safe = Number.isFinite(amount) && amount >= 0 ? Math.floor(amount) : 0
+  if (safe >= 5000) return 3
+  if (safe >= 500) return 2
+  if (safe >= 100) return 1
+  return 0
+}
+
+/** UI inventory gold sprite key for `amount` (`D2Client.dll 0x6FB1B5C0..0x6FB1B5ED`). */
+export function getGoldInvKey113c(
+  amount: number,
+): 'invgld_0' | 'invgld_1' | 'invgld_2' | 'invgld_3' {
+  return `invgld_${getGoldStackTier113c(amount)}`
+}
+
 export function getGoldFlippyKey(
   amount: number,
 ): 'flpgld_0' | 'flpgld_1' | 'flpgld_2' | 'flpgld_3' {
-  const safeAmount = Math.max(1, Math.floor(amount || 1))
-  if (safeAmount >= 5000) return 'flpgld_3'
-  if (safeAmount >= 500) return 'flpgld_2'
-  if (safeAmount >= 100) return 'flpgld_1'
-  return 'flpgld_0'
+  return `flpgld_${getGoldStackTier113c(amount)}`
 }
 
 export function getGoldFlippyRect(
@@ -2830,31 +2973,20 @@ export function drawItemSocketOverlay(
     ctx.save?.()
     ctx.globalAlpha = prevAlpha * GEMSOCKET_ALPHA
     try {
-      if (assets.gemSocketImg) {
-        ctx.drawImage(
-          assets.gemSocketImg,
-          0,
-          0,
-          GEMSOCKET_SPRITE_RECT.w,
-          GEMSOCKET_SPRITE_RECT.h,
-          pos.socketFrameX,
-          pos.socketFrameY,
-          GEMSOCKET_SPRITE_RECT.w,
-          GEMSOCKET_SPRITE_RECT.h,
-        )
-      } else if (assets.itemsAtlasImg && socketRect) {
-        ctx.drawImage(
-          assets.itemsAtlasImg,
-          socketRect.x,
-          socketRect.y,
-          socketRect.w,
-          socketRect.h,
-          pos.socketFrameX,
-          pos.socketFrameY,
-          socketRect.w,
-          socketRect.h,
-        )
-      }
+      const vanillaSocketImg = assets.gemSocketImg ? assets.gemSocketImg : assets.itemsAtlasImg
+      const vanillaSocketRect = assets.gemSocketImg ? GEMSOCKET_SPRITE_RECT : (socketRect ?? null)
+      const socketW = vanillaSocketRect?.w ?? GEMSOCKET_SPRITE_RECT.w
+      const socketH = vanillaSocketRect?.h ?? GEMSOCKET_SPRITE_RECT.h
+      drawResolvedItemIcon(
+        ctx,
+        { baseKey: 'gemsocket' },
+        pos.socketFrameX,
+        pos.socketFrameY,
+        socketW,
+        socketH,
+        vanillaSocketImg,
+        vanillaSocketRect,
+      )
     } finally {
       ctx.globalAlpha = prevAlpha
       ctx.restore?.()
@@ -2869,26 +3001,20 @@ export function drawItemSocketOverlay(
           `[inventory] Missing sprite rect for socketed item code="${sockItem.code ?? ''}" invFile="${sockItem.invFile ?? ''}"`,
         )
       }
-      if (assets.itemsAtlasImg) {
-        const atlasImg = assets.itemsAtlasImg
-        ctx.save?.()
-        try {
-          drawImageWithEtherealAlpha(ctx, isUiItemEthereal(sockItem), () => {
-            ctx.drawImage(
-              atlasImg,
-              sr.x,
-              sr.y,
-              sr.w,
-              sr.h,
-              pos.childItemX,
-              pos.childItemY,
-              sr.w,
-              sr.h,
-            )
-          })
-        } finally {
-          ctx.restore?.()
-        }
+      ctx.save?.()
+      try {
+        drawResolvedItemIcon(
+          ctx,
+          sockItem,
+          pos.childItemX,
+          pos.childItemY,
+          sr.w,
+          sr.h,
+          assets.itemsAtlasImg,
+          sr,
+        )
+      } finally {
+        ctx.restore?.()
       }
     }
   }
@@ -2963,6 +3089,16 @@ export class InventoryPanel {
   hoveredItem: { item: UiInventoryItem; x: number; y: number } | null = null
   /** Currently hovered inventory button (`gold` or `close`) for 1.13c hover tooltip (`0x6FB48350`). */
   hoveredButton: 'gold' | 'close' | null = null
+
+  /**
+   * `D2Client.dll 0x6FB6E38D..0x6FB6E3D5`: resets Inventory/Stash hover & footprint placement state
+   * (`hoveredItem = null`, `hoveredButton = null`, `lastValidFootprintPlacement = null`).
+   */
+  resetHoverAndGridState113c(): void {
+    this.hoveredItem = null
+    this.hoveredButton = null
+    this.lastValidFootprintPlacement = null
+  }
   /** Whether the Private Stash is currently open on the left dock (`strBankGoldDeposit` vs `strDropGoldHowMuch`). */
   stashOpen = false
   lang: TblLang = getTblLang()
@@ -3970,14 +4106,9 @@ export class InventoryPanel {
         `[inventory] Missing sprite rect for item code="${item.code ?? ''}" invFile="${item.invFile ?? ''}"`,
       )
     }
-    if (assets.itemsAtlasImg) {
-      const atlasImg = assets.itemsAtlasImg
-      const dx = x + Math.floor((w - sr.w) / 2)
-      const dy = y + Math.floor((h - sr.h) / 2)
-      drawImageWithEtherealAlpha(ctx, isUiItemEthereal(item), () => {
-        ctx.drawImage(atlasImg, sr.x, sr.y, sr.w, sr.h, dx, dy, sr.w, sr.h)
-      })
-    }
+    const dx = x + Math.floor((w - sr.w) / 2)
+    const dy = y + Math.floor((h - sr.h) / 2)
+    drawResolvedItemIcon(ctx, item, dx, dy, sr.w, sr.h, assets.itemsAtlasImg, sr)
     if (isHovered) {
       drawItemSocketOverlay(ctx, item, x, y, w, h, assets, { isHovered: true })
     }

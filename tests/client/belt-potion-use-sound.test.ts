@@ -114,14 +114,16 @@ describe('Belt potion drink plays Misc.txt usesound (D2Client.dll 0x6fb31d70)', 
     expect(sounds).toEqual([expectedUseSound('hp4')])
   })
 
-  it('hotkey on a column whose bottom row is empty still sounds for the potion actually drunk', () => {
+  // D2Client.dll 0x6FAD99E8 (`D2Common.#10455(pInventory, col)`): belt hotkeys 1..4 inspect ONLY
+  // bottom-row slot `0..3`, never scanning upper rows `1..3` when row 0 is empty.
+  it('hotkey on a column whose bottom row is empty does not drink upper-row potions or play sound', () => {
     const { world, hudModel, mapper, dispatched, sounds } = setup()
     world.apply({ type: 'ItemEvent', action: 0x0e, container: 'belt', item: makeBeltPotionItem(777, 6, 'mp3') })
     hudModel.sync()
 
     expect(mapper.handleKeyDown({ key: '3' }, 1000)).toBe(true)
-    expect(dispatched.filter((c) => c.type === 'BeltUse')).toEqual([{ type: 'BeltUse', itemId: 777, shift: false }])
-    expect(sounds).toEqual([expectedUseSound('mp3')])
+    expect(dispatched.filter((c) => c.type === 'BeltUse')).toEqual([])
+    expect(sounds).toEqual([])
   })
 
   it('hotkey on an empty column emits nothing and plays no sound', () => {

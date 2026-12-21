@@ -2014,16 +2014,19 @@ export function SPLAYER_BroadcastUnitMovementToClient113c(
   const pPath = m.u32(pUnit + 0x2c);
   const curY = UNIT_GetPosY113c(m, pUnit);
   const curX = UNIT_GetPosX113c(m, pUnit);
-  const lastY = pPath !== 0 ? PATH_GetLastPointY113c(m, pPath) : 0;
-  const lastX = pPath !== 0 ? PATH_GetLastPointX113c(m, pPath) : 0;
+  // `D2Game:0x6FCEE2AA..0x6FCEE2B6`: calls `D2Common.#10764` (`PATH_GetFirstPointY` -> `pkt+9`)
+  // and `D2Common.#10983` (`PATH_GetFirstPointX` -> `pkt+7`), reading `pPath->wTargetY/X`
+  // unconditionally even when `dwPathPoints == 0` (matching `NET_SendUnitMovePacket0F113c`).
+  const firstY = pPath !== 0 ? PATH_GetFirstPointY113c(m, pPath) : 0;
+  const firstX = pPath !== 0 ? PATH_GetFirstPointX113c(m, pPath) : 0;
   withTownRuntimeGapStack(0x10, (pkt) => {
     zeroMem(m, pkt, 0x10);
     m.setU8(pkt, 0x0f);
     m.setU8(pkt + 1, 0);
     m.setU32(pkt + 2, m.u32(pUnit + 0xc));
     m.setU8(pkt + 6, modeRow[0]);
-    m.setU16(pkt + 7, lastX & 0xffff);
-    m.setU16(pkt + 9, lastY & 0xffff);
+    m.setU16(pkt + 7, firstX & 0xffff);
+    m.setU16(pkt + 9, firstY & 0xffff);
     m.setU8(pkt + 0x0b, 0);
     m.setU16(pkt + 0x0c, curX & 0xffff);
     m.setU16(pkt + 0x0e, curY & 0xffff);

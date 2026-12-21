@@ -301,7 +301,7 @@ describe('Diablo II 1.13c In-Game Chat System (Issue #910)', () => {
       expect(world.getUnit('player', 1)?.overheadText).toBeUndefined()
     })
 
-    it('wraps overhead bubbles at 180px (0xB4) and resolves overlapping rectangles upward (0x6fb2af20)', () => {
+    it('wraps overhead bubbles at 180px (0xB4) and resolves overlapping rectangles via bounded 2D search (0x6fb2af20)', () => {
       expect(OVERHEAD_BUBBLE_MAX_WIDTH).toBe(180)
       const measure = (s: string) => s.length * 8
       const layout = computeOverheadBubbleLayout113c('Hello Sanctuary', 400, 300, measure, 0)
@@ -311,10 +311,13 @@ describe('Diablo II 1.13c In-Game Chat System (Issue #910)', () => {
       // D2Client.dll 0x6FB2CABC..0x6FB2CACB: y = unitY - 50 - n*15 - 3 = unitY - 53 - n*15.
       expect(layout!.rect.y).toBe(300 - 50 - 15 - 3)
 
-      // Two bubbles at identical screen position should not overlap after resolveOverheadBubbleOverlap113c
+      // D2Client.dll 0x6FB2AF20..0x6FB2B0A0: on collision, searches dx=50..350 (step 50),
+      // dy=35..245 (step 35) with sign table [1, 1, -1, 1, 1, -1, -1, -1] and 400x280 test rect.
       const r1 = resolveOverheadBubbleOverlap113c(layout!.rect, [])!
       const r2 = resolveOverheadBubbleOverlap113c(layout!.rect, [r1])!
-      expect(r2.y + r2.h).toBeLessThanOrEqual(r1.y)
+      expect(r2.x).toBe(r1.x + 50)
+      expect(r2.y).toBe(r1.y + 35)
+      expect(r2.x + r2.w <= r1.x || r1.x + r1.w <= r2.x || r2.y + r2.h <= r1.y || r1.y + r1.h <= r2.y).toBe(true)
     })
 
     it('resolves Shrine/Object overhead .tbl string indices (D2Game.dll 0x6fc8da80 3683+Code & D2Client.dll 0x6fb2daa0) and renders text inside the bubble rect (Issue #995)', () => {
@@ -1099,5 +1102,89 @@ describe('#1570 local usage lines (D2Client 0x6fb2059e / 0x6fb20786)', () => {
     const { parseInGameChatInput } = await import('../src/common/chat/chat-113c.ts')
     expect(parseInGameChatInput('/help')).toEqual({ kind: 'bncs_command', command: '/help' })
     expect(parseInGameChatInput('/? x')).toEqual({ kind: 'local_usage', text: '<BattleNet>: Correct usage is: /?' })
+  })
+})
+
+describe('/players gameType gate (D2Client 0x6FB20A4B..0x6FB20AA7)', () => {
+  it('allows 0/1/6/8 (and undefined) and rejects 2/3/4/5/7/9', async () => {
+    const {
+      extractPlayersCommandCount,
+      isLocalPlayersAllowed113c,
+      parseInGameChatInput,
+    } = await import('../src/common/chat/chat-113c.ts')
+
+    for (const gt of [undefined, 0, 1, 6, 8] as const) {
+      expect(isLocalPlayersAllowed113c(gt)).toBe(true)
+      expect(parseInGameChatInput('/players 5', null, gt)).toEqual({
+        kind: 'local_players',
+        count: 5,
+        valid: true,
+      })
+      expect(extractPlayersCommandCount('/players 5', gt)).toBe(5)
+    }
+
+    for (const gt of [2, 3, 4, 5, 7, 9] as const) {
+      expect(isLocalPlayersAllowed113c(gt)).toBe(false)
+      expect(extractPlayersCommandCount('/players 5', gt)).toBeNull()
+    }
+    expect(parseInGameChatInput('/players 5', null, 3)).toEqual({
+      kind: 'bncs_command',
+      command: '/players 5',
+    })
+  })
+
+  it('does not latch persistedPlayersCount or auto-send on gameType 3, while applying on gameType 0', () => {
+    const { canvas } = createMockCanvas(800, 600)
+    const session = new OnlineSession({ hudManager: new HudManager(canvas) })
+    session.world.gameType = 3
+
+    // Direct dispatchCommand('/players 8') does not latch on gameType 3.
+    expect(session.dispatchCommand({ type: 'Chat', text: '/players 8' }, 1_000)).toBe(true)
+    expect(session.persistedPlayersCount).toBeNull()
+
+    // Incoming S2C 0x26 system line still renders, but does not latch on gameType 3.
+    session.handleServerEvent({
+      type: 'Chat',
+      kind: 'system',
+      eventType: 0x04,
+      text: 'players set to 8',
+      color: 0,
+    } as any)
+    expect(
+      session.world.activeChatOverlayEntries.some(
+        (m) => m.kind === 'system' && m.text === 'players set to 8',
+      ),
+    ).toBe(true)
+    expect(session.persistedPlayersCount).toBeNull()
+
+    // Dormant persistedPlayersCount is not auto-sent on LoadAct when gameType === 3.
+    session.persistedPlayersCount = 8
+    session.appliedPersistedPlayersForGame = false
+    const sentBeforeRealmInit = session.getSentCommands().length
+    session.handleServerEvent({
+      type: 'LoadAct',
+      act: 0,
+      mapSeed: 0x11112222,
+      areaId: 1,
+      objectSeed: 0,
+    })
+    expect(session.getSentCommands().slice(sentBeforeRealmInit)).toEqual([])
+    expect(session.appliedPersistedPlayersForGame).toBe(false)
+
+    // Switching back to gameType 0 applies the dormant count on LoadAct.
+    session.world.gameType = 0
+    const sentBeforeSpInit = session.getSentCommands().length
+    session.handleServerEvent({
+      type: 'LoadAct',
+      act: 0,
+      mapSeed: 0x33334444,
+      areaId: 1,
+      objectSeed: 0,
+    })
+    expect(session.getSentCommands().slice(sentBeforeSpInit)).toEqual([
+      { type: 'Chat', text: 'players set to 8' },
+    ])
+    expect(session.appliedPersistedPlayersForGame).toBe(true)
+    session.destroy()
   })
 })

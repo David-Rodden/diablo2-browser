@@ -210,17 +210,25 @@ describe('Diablo II v1.13c Globe & Overlap Alignment (Issue #863)', () => {
       clipH: 2,
       ratio: 1 / 80,
     })
+    // D2Client.dll 0x6FAD7BF7..0x6FAD7C21 (`cmp ecx, 2; jge skip; test ecx, ecx; jle skip; mov ecx, 2`):
+    // strict `0 < rawClipH <= 2`: `1/500 -> trunc(80/500) = 0` stays 0, while `7/500 -> trunc(560/500) = 1` clamps to 2.
     expect(GlobesHud.computeClipRect(LIFE_GLOBE_BOUNDS, 1, 500, 2)).toEqual({
-      srcY: 78,
-      dstY: 585,
-      clipH: 2,
+      srcY: 80,
+      dstY: 587,
+      clipH: 0,
       ratio: 1 / 500,
     })
     expect(GlobesHud.computeClipRect(LIFE_GLOBE_BOUNDS, 1, 500)).toEqual({
+      srcY: 80,
+      dstY: 587,
+      clipH: 0,
+      ratio: 1 / 500,
+    })
+    expect(GlobesHud.computeClipRect(LIFE_GLOBE_BOUNDS, 7, 500, 2)).toEqual({
       srcY: 78,
       dstY: 585,
       clipH: 2,
-      ratio: 1 / 500,
+      ratio: 7 / 500,
     })
     expect(GlobesHud.computeClipRect(LIFE_GLOBE_BOUNDS_640, 1, 80, 2)).toEqual({
       srcY: 78,
@@ -229,10 +237,16 @@ describe('Diablo II v1.13c Globe & Overlap Alignment (Issue #863)', () => {
       ratio: 1 / 80,
     })
     expect(GlobesHud.computeClipRect(LIFE_GLOBE_BOUNDS_640, 1, 500, 2)).toEqual({
+      srcY: 80,
+      dstY: 467,
+      clipH: 0,
+      ratio: 1 / 500,
+    })
+    expect(GlobesHud.computeClipRect(LIFE_GLOBE_BOUNDS_640, 7, 500, 2)).toEqual({
       srcY: 78,
       dstY: 465,
       clipH: 2,
-      ratio: 1 / 500,
+      ratio: 7 / 500,
     })
 
     // Mana at mp = 1, maxMp = 500 stays un-clamped (clipH === 0) per 0x6fad7a90
@@ -270,18 +284,24 @@ describe('Diablo II v1.13c Globe & Overlap Alignment (Issue #863)', () => {
       }
     }
 
-    // 3. End-to-end GlobesHud.draw at 800x600: hp = 1 (maxHp = 80 and maxHp = 500) -> dstY = 585, clipH = 2; Mana (1/500) un-clamped (no draw)
+    // 3. End-to-end GlobesHud.draw at 800x600 (D2Client.dll 0x6FAD7BF7..0x6FAD7C21):
+    // `rawClipH = trunc(hp*80/maxHp) === 1` (1/80 and 7/500) clamps Life to 2px at dstY = 585;
+    // `1/500 -> rawClipH = 0` skips life draw (`test ecx, ecx; jle skip`), as does Mana 1/500.
     globes.is640 = false
-    for (const maxHp of [80, 500]) {
+    for (const [hp, maxHp] of [[1, 80], [7, 500]] as const) {
       vi.clearAllMocks()
-      globes.draw(ctx, { hp: 1, maxHp, mana: 1, maxMana: 500 }, assets, font)
+      globes.draw(ctx, { hp, maxHp, mana: 1, maxMana: 500 }, assets, font)
       expect(ctx.drawImage).toHaveBeenCalledWith(lifeImg, 0, 78, 80, 2, 29, 585, 80, 2)
       expect(vi.mocked(ctx.drawImage).mock.calls.filter((c) => c[0] === manaImg)).toHaveLength(0)
     }
-
-    // Poisoned hp = 1, maxHp = 500 at 800x600 -> poisonImg clamped to 2px at dstY = 585
     vi.clearAllMocks()
-    globes.draw(ctx, { hp: 1, maxHp: 500, mana: 1, maxMana: 500, poisoned: true }, assets, font)
+    globes.draw(ctx, { hp: 1, maxHp: 500, mana: 1, maxMana: 500 }, assets, font)
+    expect(vi.mocked(ctx.drawImage).mock.calls.filter((c) => c[0] === lifeImg)).toHaveLength(0)
+    expect(vi.mocked(ctx.drawImage).mock.calls.filter((c) => c[0] === manaImg)).toHaveLength(0)
+
+    // Poisoned hp = 7, maxHp = 500 at 800x600 -> rawClipH = 1 -> poisonImg clamped to 2px at dstY = 585
+    vi.clearAllMocks()
+    globes.draw(ctx, { hp: 7, maxHp: 500, mana: 1, maxMana: 500, poisoned: true }, assets, font)
     expect(ctx.drawImage).toHaveBeenCalledWith(poisonImg, 0, 78, 80, 2, 29, 585, 80, 2)
     expect(vi.mocked(ctx.drawImage).mock.calls.filter((c) => c[0] === manaImg)).toHaveLength(0)
 
@@ -291,14 +311,17 @@ describe('Diablo II v1.13c Globe & Overlap Alignment (Issue #863)', () => {
     expect(ctx.drawImage).toHaveBeenCalledWith(lifeImg, 0, 78, 80, 2, 29, 585, 80, 2)
     expect(ctx.drawImage).toHaveBeenCalledWith(manaImg, 0, 79, 80, 1, 689, 586, 80, 1)
 
-    // 4. End-to-end GlobesHud.draw at 640x480: hp = 1 (maxHp = 80 and maxHp = 500) -> dstY = 465, clipH = 2; Mana (1/500) un-clamped (no draw)
+    // 4. End-to-end GlobesHud.draw at 640x480: rawClipH = 1 (1/80 and 7/500) -> dstY = 465, clipH = 2; 1/500 -> skipped
     globes.is640 = true
-    for (const maxHp of [80, 500]) {
+    for (const [hp, maxHp] of [[1, 80], [7, 500]] as const) {
       vi.clearAllMocks()
-      globes.draw(ctx, { hp: 1, maxHp, mana: 1, maxMana: 500 }, assets, font)
+      globes.draw(ctx, { hp, maxHp, mana: 1, maxMana: 500 }, assets, font)
       expect(ctx.drawImage).toHaveBeenCalledWith(lifeImg, 0, 78, 80, 2, 29, 465, 80, 2)
       expect(vi.mocked(ctx.drawImage).mock.calls.filter((c) => c[0] === manaImg)).toHaveLength(0)
     }
+    vi.clearAllMocks()
+    globes.draw(ctx, { hp: 1, maxHp: 500, mana: 1, maxMana: 500 }, assets, font)
+    expect(vi.mocked(ctx.drawImage).mock.calls.filter((c) => c[0] === lifeImg)).toHaveLength(0)
   })
 
   it('hit-tests globe hover centers accurately across 800x600, 640x480, and extended 1280x720 viewports', () => {

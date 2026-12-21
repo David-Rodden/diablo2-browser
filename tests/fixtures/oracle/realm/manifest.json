@@ -293,6 +293,74 @@
         "saveUnchangedCount": 0,
         "updateCharacterLadderCount": 0
       }
+    },
+    {
+      "id": "mp-trade-and-save",
+      "file": "mp-trade-and-save.json",
+      "sha256": "47a5cc0f5b49eca43dc23fcced6e84eea5ff298bd6047764a3e8db44109b51ce",
+      "description": "Closed-realm 2-client atomic item+gold trade (RealmHero r01+250g <-> RealmMate r02+100g) followed by dual C2S 0x69 leave -> SaveDatabaseCharacter x2 with exact item & gold conservation.",
+      "flagsHex": "0x00100004",
+      "initSeedHex": "0x12345678",
+      "objectSeedHex": "0xc437e0ce",
+      "summary": {
+        "totalFrames": 94,
+        "callbackNames": [
+          "SetGameData",
+          "FindPlayerToken",
+          "GetDatabaseCharacter",
+          "slot54",
+          "EnterGame",
+          "FindPlayerToken",
+          "GetDatabaseCharacter",
+          "slot54",
+          "EnterGame",
+          "SaveDatabaseCharacter",
+          "SaveDatabaseCharacter",
+          "LeaveGame",
+          "SaveUnchanged",
+          "LeaveGame"
+        ],
+        "saveDatabaseCharacterCount": 2,
+        "saveUnchangedCount": 1,
+        "updateCharacterLadderCount": 0
+      }
+    },
+    {
+      "id": "mp-party-leave-rejoin",
+      "file": "mp-party-leave-rejoin.json",
+      "sha256": "5800fed7dc5f2e48ce89b19f69404db0f7d865517b4dd2b9eec907fd508a42b3",
+      "description": "Closed-realm 2-client party + state mutation + C2S 0x69 leave (S2C 0x5C + SaveDatabaseCharacter persisted) + same-room rejoin with saved .d2s (FindPlayerToken x3, GetDatabaseCharacter x3, EnterGame x3).",
+      "flagsHex": "0x00100004",
+      "initSeedHex": "0x12345678",
+      "objectSeedHex": "0xc437e0ce",
+      "summary": {
+        "totalFrames": 196,
+        "callbackNames": [
+          "SetGameData",
+          "FindPlayerToken",
+          "GetDatabaseCharacter",
+          "slot54",
+          "EnterGame",
+          "FindPlayerToken",
+          "GetDatabaseCharacter",
+          "slot54",
+          "EnterGame",
+          "SaveDatabaseCharacter",
+          "SaveUnchanged",
+          "LeaveGame",
+          "FindPlayerToken",
+          "GetDatabaseCharacter",
+          "slot54",
+          "EnterGame",
+          "SaveUnchanged",
+          "LeaveGame",
+          "SaveUnchanged",
+          "LeaveGame"
+        ],
+        "saveDatabaseCharacterCount": 1,
+        "saveUnchangedCount": 3,
+        "updateCharacterLadderCount": 0
+      }
     }
   ]
 }

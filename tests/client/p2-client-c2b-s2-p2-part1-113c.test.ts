@@ -1222,13 +1222,16 @@ describe('Wave C2b Batch 4: Chat Input/Overlay, Overhead, CJK Subtitles, Message
     // 0x6FB2CABC..0x6FB2CACB: y = 300 - 50 - 10*15 - 3 = 97
     expect(layout.boxY).toBe(97)
 
-    // 0x6FB2CB02..0x6FB2CB2C: exhausting 16 overlapping bubbles returns null (dropped)
+    // 0x6FB2AF28 & 0x6FB2CB02..0x6FB2CB2C: 16-slot tracked cap rejects the 17th bubble with null,
+    // and exhausting the bounded 2D 400x280 search on overlapping bubbles also returns null (dropped).
     const placed: any[] = []
     for (let i = 0; i < 16; i++) {
-      const r = resolveOverheadBubbleOverlap113c({ x: 300, y: 400, width: 100, height: 21 }, placed)
+      const col = i % 4
+      const row = Math.floor(i / 4)
+      const r = resolveOverheadBubbleOverlap113c({ x: col * 150, y: row * 100, width: 100, height: 21 }, placed)
       expect(r).not.toBeNull()
     }
-    const dropped = resolveOverheadBubbleOverlap113c({ x: 300, y: 400, width: 100, height: 21 }, placed)
+    const dropped = resolveOverheadBubbleOverlap113c({ x: 650, y: 500, width: 100, height: 21 }, placed)
     expect(dropped).toBeNull()
 
     // 0x6FB2DC00: player 'ÿÿ<id>' whitelist allows 0x42D (1069) & 0x2AA4 (10916) & 0x5586 (21894), rejects 3695 & 64

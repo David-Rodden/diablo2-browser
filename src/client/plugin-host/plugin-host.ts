@@ -16,6 +16,10 @@
 
 import { getGameLang, onLangChange, type GameLang } from '../i18n/lang.ts'
 import { DEFAULT_CHARACTER_SKIN_CONFIG } from '../../common/units/character-skin.ts'
+import { DEFAULT_D2R_UI_CONFIG } from '../../common/ui/d2r-ui-assets.ts'
+import { getGlobalD2rUiAssetsService } from '../ui/d2r-ui-service.ts'
+import { DEFAULT_D2R_VFX_CONFIG } from '../../common/d2r-vfx/vfx-manifest.ts'
+import { getGlobalD2rVfxService } from '../render/d2r-vfx/d2r-vfx-service.ts'
 import {
   VALID_AUTOMAP_REVEAL_MODES,
   VALID_LIGHTING_PRESETS,
@@ -44,6 +48,8 @@ import {
   type PluginCharacterSkinPort,
   type PluginClientCapabilities,
   type PluginContext,
+  type PluginD2rUiPort,
+  type PluginD2rVfxPort,
   type PluginInstance,
   type PluginLocalItemDropPort,
   type PluginLogger,
@@ -135,7 +141,7 @@ export interface PluginHostOptions {
 
 const TOGGLE_PORT_NAMES = ['dragInteract', 'stashDepositAll', 'xpBar', 'autoGoldPickup', 'beltRefill', 'upgradeHints', 'monsterResists', 'monsterLevel', 'lowLifeWarning', 'smartSkills', 'spendPoints'] as const
 type TogglePortName = (typeof TOGGLE_PORT_NAMES)[number]
-type SettingPortName = 'autoCombat' | 'townPortal' | 'autopilot' | 'autoPotion' | 'autoLoot' | 'inventoryCare' | 'itemInfo' | 'pathGuide' | 'characterSkins' | 'localItemDrop'
+type SettingPortName = 'autoCombat' | 'townPortal' | 'autopilot' | 'autoPotion' | 'autoLoot' | 'inventoryCare' | 'itemInfo' | 'pathGuide' | 'characterSkins' | 'd2rUi' | 'd2rVfx' | 'localItemDrop'
 type WiredPortOptions = { readonly [K in TogglePortName | SettingPortName]?: PluginContext[K] | null | undefined }
 
 export interface PluginHostOptions extends WiredPortOptions {}
@@ -183,6 +189,8 @@ export class PluginHost {
   /** Plugins currently claiming Quick Cast (Issue #952); empty set = vanilla behavior. */
   private readonly quickCastClaims = new Set<string>()
   private readonly characterSkinClaims = new Set<string>()
+  private readonly d2rUiClaims = new Set<string>()
+  private readonly d2rVfxClaims = new Set<string>()
   private readonly settingPorts: Pick<WiredPortOptions, SettingPortName>
   private readonly togglePorts: ReadonlyMap<TogglePortName, { readonly port: PluginTogglePort | null; readonly claims: Set<string> }>
   private ready = false
@@ -196,7 +204,7 @@ export class PluginHost {
     this.quickCastPort = options.quickCast ?? null
     this.notifyPort = options.notify ?? null
     this.isSinglePlayerAvailableFn = options.isSinglePlayerAvailable ?? null
-    this.settingPorts = { autoCombat: options.autoCombat, townPortal: options.townPortal, autopilot: options.autopilot, autoPotion: options.autoPotion, autoLoot: options.autoLoot, inventoryCare: options.inventoryCare, itemInfo: options.itemInfo, pathGuide: options.pathGuide, characterSkins: options.characterSkins, localItemDrop: options.localItemDrop }
+    this.settingPorts = { autoCombat: options.autoCombat, townPortal: options.townPortal, autopilot: options.autopilot, autoPotion: options.autoPotion, autoLoot: options.autoLoot, inventoryCare: options.inventoryCare, itemInfo: options.itemInfo, pathGuide: options.pathGuide, characterSkins: options.characterSkins, d2rUi: options.d2rUi, d2rVfx: options.d2rVfx, localItemDrop: options.localItemDrop }
     this.togglePorts = new Map(TOGGLE_PORT_NAMES.map((name) => [name, { port: options[name] ?? null, claims: new Set<string>() }]))
     this.settingsStore = options.settingsStore ?? getGlobalSettingsStore()
     this.enforceClientDefaults = options.enforceClientDefaults ?? false
@@ -685,6 +693,163 @@ export class PluginHost {
     }
   }
 
+  private createD2rUiPort(
+    record: InternalPluginRecord,
+    isDisposed: () => boolean,
+  ): PluginD2rUiPort {
+    const pluginId = record.plugin.id
+    const resolveRawPort = (): PluginD2rUiPort | null =>
+      this.settingPorts.d2rUi === undefined ? getGlobalD2rUiAssetsService() : this.settingPorts.d2rUi
+    let releaseClaim: (() => void) | null = null
+    const claim = (): PluginD2rUiPort => {
+      const wiredPort = requireWiredPort(resolveRawPort(), 'd2rUi', pluginId)
+      if (!this.d2rUiClaims.has(pluginId)) {
+        this.d2rUiClaims.add(pluginId)
+        const release = (): void => {
+          record.disposers.delete(release)
+          releaseClaim = null
+          const wasClaimed = this.d2rUiClaims.delete(pluginId)
+          if (wasClaimed && this.d2rUiClaims.size === 0) {
+            wiredPort.resetToVanilla()
+          }
+        }
+        releaseClaim = release
+        record.disposers.add(release)
+      }
+      return wiredPort
+    }
+    return {
+      getConfig: () => resolveRawPort()?.getConfig() ?? DEFAULT_D2R_UI_CONFIG,
+      setConfig: (patch) => {
+        if (isDisposed()) return
+        claim().setConfig(patch)
+      },
+      resetToVanilla: () => {
+        const rawPort = resolveRawPort()
+        if (!rawPort) return
+        if (releaseClaim) {
+          releaseClaim()
+        } else if (this.d2rUiClaims.size === 0) {
+          rawPort.resetToVanilla()
+        }
+      },
+      getCatalogStatus: () =>
+        resolveRawPort()?.getCatalogStatus() ?? {
+          state: 'idle',
+          itemIconCount: 0,
+          skillIconCount: 0,
+          loadedSheets: 0,
+          availableSheets: 0,
+          failedAssets: 0,
+        },
+      ensureCatalogLoaded: () => {
+        if (isDisposed()) return Promise.resolve()
+        return claim().ensureCatalogLoaded()
+      },
+      subscribe: (fn) => {
+        const rawPort = resolveRawPort()
+        if (isDisposed() || !rawPort) return () => {}
+        const unsub = rawPort.subscribe(() => {
+          try {
+            fn()
+          } catch (err) {
+            this.recordPluginError(record, 'd2rUi subscriber', err)
+            this.syncToolbarState()
+            this.notifyListeners()
+          }
+        })
+        let removed = false
+        const dispose = (): void => {
+          if (removed) return
+          removed = true
+          record.disposers.delete(dispose)
+          unsub()
+        }
+        record.disposers.add(dispose)
+        return dispose
+      },
+    }
+  }
+
+  private createD2rVfxPort(
+    record: InternalPluginRecord,
+    isDisposed: () => boolean,
+  ): PluginD2rVfxPort {
+    const pluginId = record.plugin.id
+    const resolveRawPort = (): PluginD2rVfxPort | null =>
+      this.settingPorts.d2rVfx === undefined
+        ? getGlobalD2rVfxService()
+        : this.settingPorts.d2rVfx
+    let releaseClaim: (() => void) | null = null
+    const claim = (): PluginD2rVfxPort => {
+      const wiredPort = requireWiredPort(resolveRawPort(), 'd2rVfx', pluginId)
+      if (!this.d2rVfxClaims.has(pluginId)) {
+        this.d2rVfxClaims.add(pluginId)
+        const release = (): void => {
+          record.disposers.delete(release)
+          releaseClaim = null
+          const wasClaimed = this.d2rVfxClaims.delete(pluginId)
+          if (wasClaimed && this.d2rVfxClaims.size === 0) {
+            wiredPort.resetToVanilla()
+          }
+        }
+        releaseClaim = release
+        record.disposers.add(release)
+      }
+      return wiredPort
+    }
+    return {
+      getConfig: () => resolveRawPort()?.getConfig() ?? DEFAULT_D2R_VFX_CONFIG,
+      setConfig: (patch) => {
+        if (isDisposed()) return
+        claim().setConfig(patch)
+      },
+      resetToVanilla: () => {
+        const rawPort = resolveRawPort()
+        if (!rawPort) return
+        if (releaseClaim) {
+          releaseClaim()
+        } else if (this.d2rVfxClaims.size === 0) {
+          rawPort.resetToVanilla()
+        }
+      },
+      getCatalogStatus: () =>
+        resolveRawPort()?.getCatalogStatus() ?? {
+          state: 'idle',
+          loadedPacks: 0,
+          availablePacks: 0,
+          loadedEffects: 0,
+          failedAssets: 0,
+        },
+      ensureCatalogLoaded: () => {
+        if (isDisposed()) return Promise.resolve()
+        return claim().ensureCatalogLoaded()
+      },
+      subscribe: (fn) => {
+        const rawPort = resolveRawPort()
+        if (isDisposed() || !rawPort) return () => {}
+        const unsub = rawPort.subscribe(() => {
+          try {
+            fn()
+          } catch (err) {
+            this.recordPluginError(record, 'd2rVfx subscriber', err)
+            this.syncToolbarState()
+            this.notifyListeners()
+          }
+        })
+        let removed = false
+        const dispose = (): void => {
+          if (removed) return
+          removed = true
+          record.disposers.delete(dispose)
+          unsub()
+        }
+        record.disposers.add(dispose)
+        return dispose
+      },
+    }
+  }
+
   private createLocalItemDropPort(
     record: InternalPluginRecord,
     isDisposed: () => boolean,
@@ -779,6 +944,8 @@ export class PluginHost {
       itemInfo: { getConfig: () => itemInfo?.getConfig() ?? null, setConfig: (config) => wired('itemInfo').setConfig(config) },
       pathGuide: { getMode: () => pathGuide?.getMode() ?? null, setMode: (mode) => wired('pathGuide').setMode(mode) },
       characterSkins: this.createCharacterSkinPort(record, isDisposed),
+      d2rUi: this.createD2rUiPort(record, isDisposed),
+      d2rVfx: this.createD2rVfxPort(record, isDisposed),
       localItemDrop: this.createLocalItemDropPort(record, isDisposed),
     }
   }

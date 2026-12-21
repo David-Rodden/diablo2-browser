@@ -108,10 +108,19 @@ const soundIdOf = (r: unknown): number | undefined => {
 
 describe('M21-P2 #944 — F10 audio settings (audioMuted / masterVolume)', () => {
   describe('Tier 1 — feature', () => {
-    it('[T1-F10-01] defaults: audioMuted = false, masterVolume = 0.8 (createDefaultClientSettings and DEFAULT_CLIENT_SETTINGS)', async () => {
+    it('[T1-F10-01] defaults: audioMuted = false, masterVolume = 1.0, musicVolume = 0.5, soundMode = 0, positionalBias = 50, npcSpeech = audioAndText, optionsMusic = true (D2sound.#10042)', async () => {
       const s = await settingsModule()
-      expect(s.createDefaultClientSettings()).toMatchObject({ audioMuted: false, masterVolume: 0.8 })
-      expect(s.DEFAULT_CLIENT_SETTINGS).toMatchObject({ audioMuted: false, masterVolume: 0.8 })
+      const expected = {
+        audioMuted: false,
+        masterVolume: 1.0,
+        musicVolume: 0.5,
+        soundMode: 0,
+        positionalBias: 50,
+        npcSpeech: 'audioAndText',
+        optionsMusic: true,
+      }
+      expect(s.createDefaultClientSettings()).toMatchObject(expected)
+      expect(s.DEFAULT_CLIENT_SETTINGS).toMatchObject(expected)
     })
 
     it('[T1-F10-02] valid values survive sanitize and a JSON round trip', async () => {
@@ -142,12 +151,12 @@ describe('M21-P2 #944 — F10 audio settings (audioMuted / masterVolume)', () =>
       const d = s.createDefaultClientSettings()
       const vol = (v: unknown): number => s.sanitizeClientSettings({ ...d, masterVolume: v }).masterVolume
       const mute = (v: unknown): boolean => s.sanitizeClientSettings({ ...d, audioMuted: v }).audioMuted
-      for (const bad of ['loud', Number.NaN, Number.POSITIVE_INFINITY, null, {}, '0.5']) expect(vol(bad), `masterVolume ${String(bad)}`).toBe(0.8)
+      for (const bad of ['loud', Number.NaN, Number.POSITIVE_INFINITY, null, {}, '0.5']) expect(vol(bad), `masterVolume ${String(bad)}`).toBe(1.0)
       for (const bad of ['yes', 1, 0, null, 'true']) expect(mute(bad), `audioMuted ${String(bad)}`).toBe(false)
       expect([1, 0.8]).toContain(vol(1.5))
-      expect([0, 0.8]).toContain(vol(-0.2))
+      expect([0, 1.0]).toContain(vol(-0.2))
       expect([vol(0), vol(1), vol(0.5)]).toEqual([0, 1, 0.5])
-      expect(s.parseClientSettingsJson('{not json').masterVolume, 'corrupt storage → default').toBe(0.8)
+      expect(s.parseClientSettingsJson('{not json').masterVolume, 'corrupt storage → default').toBe(1.0)
     })
 
     it('[T2-F10-02] no spurious notifications: setting the same volume again notifies nothing; toggling mute reports only audioMuted', async () => {

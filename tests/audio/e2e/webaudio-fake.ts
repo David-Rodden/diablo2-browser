@@ -16,7 +16,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { REPO_ROOT, sha256Hex, oggOpusFacts } from './harness-113c.ts'
+import { REPO_ROOT, sha256Hex, oggOpusFacts } from './ogg-opus-facts-113c.ts'
 
 /** Browser `fetch` stand-in for the client's `fetchPack(packId, url)`: serves the baked files from `public/`. */
 export class FakePackServer {

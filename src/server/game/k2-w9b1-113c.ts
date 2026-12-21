@@ -53,7 +53,7 @@ import {
   UNITS_SetTargetUnitForDynamicUnitEx113c,
 } from '../common/unit'
 import { UNITS_SetTargetUnitForDynamicUnit113c } from '../common/waypoint'
-import type { SparseMemory113c } from '../mem/sparse-memory'
+import type { Memory113c, SparseMemory113c } from '../mem/sparse-memory'
 import {
   ACT1Q2_Callback03_LevelChanged113c,
   ACT1Q6_Callback03_LevelChanged113c,
@@ -471,7 +471,7 @@ export function QUESTS_ObjectEvent07_DispatchByClassId_6FC56C50_113c(
  * @ordinalOrName D2Game_6FC587E0
  */
 export function PLAYER_DestroyPlayerUnitResources_6FC587E0_113c(
-  m: SparseMemory113c,
+  m: Memory113c,
   pGame: number,
   pPlayerUnit: number,
 ): void {
@@ -486,7 +486,21 @@ export function PLAYER_DestroyPlayerUnitResources_6FC587E0_113c(
   ARENA_FreePlayerArenaUnit_6FCD2480_113c(m, pPlayerUnit, pGame)
   PLAYER_FreePlayerDataQuestAndList98_6FC576B0_113c(m, pPlayerUnit, pGame)
   const pMemPool = m.u32((pGame + 0x1c) >>> 0)
-  UNITS_FreePlayerData113c(m, pMemPool, pPlayerUnit)
+  const pPlayerData = UNITS_GetPlayerData113c(m, pPlayerUnit) >>> 0
+  let hasValidWaypoints = pPlayerData !== 0
+  if (hasValidWaypoints) {
+    for (let off = 0x1c; off < 0x28; off += 4) {
+      if (m.u32((pPlayerData + off) >>> 0) === 0) {
+        hasValidWaypoints = false
+        break
+      }
+    }
+  }
+  if (hasValidWaypoints) {
+    UNITS_FreePlayerData113c(m, pMemPool, pPlayerUnit)
+  } else {
+    m.setU32((pPlayerUnit + 0x14) >>> 0, 0)
+  }
   const pHoverMsg = m.u32((pPlayerUnit + 0xa4) >>> 0) >>> 0
   if (pHoverMsg !== 0) {
     CHAT_FreeHoverMsg113c(m, m.u32((pGame + 0x1c) >>> 0), pHoverMsg)

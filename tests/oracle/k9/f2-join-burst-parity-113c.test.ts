@@ -178,17 +178,36 @@ describe('[K9-3] #2097 Frame-2 join-burst parity, 0x9C/0x9D order & player init 
     expect(idx15).toBeGreaterThan(idx07)
     expect(idx04).toBeGreaterThan(idx15)
 
-    // Owned items (`0x9C`/`0x9D`), base skills (`0x94`), and initial hand skills (`0x23`) precede `0x03`.
+    // Authentic Step-11 pre-`0x03` order (`D2Game:0x6FC6BCC0`, closed in `#2111`):
+    // `0x59(0,0)` (no `0x75`) -> `0xAA` -> `0x76` -> `0x94` -> item load (`0x22`) -> quests
+    // (`0x5E`/`0x28`/`0x29`) -> `0x0B` -> `0x5F` -> 1st copy-list stats -> `0x9C`/`0x9D` ->
+    // `0x23`×2 -> 2nd copy-list stats -> `0x95` -> `0x03`/`0x53` -> `0x07`×N -> `0x15` -> `0x7E`.
     const before03 = joinOps.slice(0, idx03)
+    const idx59 = before03.indexOf('59')
+    const idxAa = before03.indexOf('aa')
+    const idx76 = before03.indexOf('76')
     const idx94 = before03.indexOf('94')
+    const idx22 = before03.indexOf('22')
+    const idx29 = before03.indexOf('29')
+    const idx0b = before03.indexOf('0b')
+    const idx5f = before03.indexOf('5f')
     const firstItemIdx = before03.findIndex((op) => op === '9c' || op === '9d')
     const lastItemIdx = Math.max(before03.lastIndexOf('9c'), before03.lastIndexOf('9d'))
     const first23Idx = before03.indexOf('23')
     const last23Idx = before03.lastIndexOf('23')
-    expect(idx94).toBeGreaterThan(before03.indexOf('29'))
-    expect(firstItemIdx).toBeGreaterThan(idx94)
+    expect(before03).not.toContain('75')
+    expect(idx59).toBeGreaterThanOrEqual(0)
+    expect(idxAa).toBe(idx59 + 1)
+    expect(idx76).toBe(idxAa + 1)
+    expect(idx94).toBe(idx76 + 1)
+    expect(idx22).toBeGreaterThan(idx94)
+    expect(idx29).toBeGreaterThan(idx22)
+    expect(idx0b).toBe(idx29 + 1)
+    expect(idx5f).toBe(idx0b + 1)
+    expect(firstItemIdx).toBeGreaterThan(idx5f)
     expect(first23Idx).toBeGreaterThan(lastItemIdx)
     expect(last23Idx).toBe(first23Idx + 1)
+    expect(joinOps[idx15 + 1]).toBe('7e')
 
     // Authentic Frame-2 `0x6FC4D9B0` tail: 1st `0x48` -> `0x04` -> 2nd `0x48` -> `0x5B` -> `0x65` -> `0x8D` -> `0x5A`.
     expect(joinOps[idx04 - 1]).toBe('48')
@@ -230,6 +249,11 @@ describe('[K9-3] #2097 Frame-2 join-burst parity, 0x9C/0x9D order & player init 
         `${target.name} F2 order mismatch: ${JSON.stringify(report.joinFirstOrderMismatch)}`,
       ).toBe(true)
       expect(report.joinFirstOrderMismatch, `${target.name} F2 mismatch detail`).toBeNull()
+      expect(
+        report.joinPreMatches,
+        `${target.name} Step-11 s2cPre mismatch: ${String(report.joinPreMismatch)}`,
+      ).toBe(true)
+      expect(report.joinPreMismatch, `${target.name} Step-11 s2cPre mismatch detail`).toBeNull()
       totalF2Packets += report.joinOraclePackets
     }
     expect(totalF2Packets).toBeGreaterThan(8000)

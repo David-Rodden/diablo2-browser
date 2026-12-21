@@ -146,6 +146,11 @@ describe('Issue #1276 / #1503: thrown potions (pCltDoFunc 1) lob arc & landing i
     // cHitPar1 = 1, cHitPar2 = 2 -> 8 slow + 15 fast = 23 clouds
     expect(getMissilesByKey(world, 'stranglinggascloud')).toHaveLength(23)
 
+    // 1.13c D2Client.dll 0x6FB6ACB0 (`pCltHitFunc = 28`) requires a valid resolved owner (`GetOwner(missile) != NULL`).
+    world.apply({
+      type: 'UnitAssign',
+      unit: { unitType: 1, id: 2, classId: 118, x: 100, y: 160, mode: 1, lifePct: 100 },
+    })
     const pantherGreen = world.spawnMissileByKey('pantherpotgreen', 100, 160, 108, 160, {
       ownerType: 'monster',
       ownerId: 2,

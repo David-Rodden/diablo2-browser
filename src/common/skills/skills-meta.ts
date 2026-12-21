@@ -13,6 +13,13 @@ import {
 import { SKILLS_BY_ID, SKILLS_CATALOG } from '../data/skills-catalog.ts'
 import { getDefaultTblLang, type TblLang } from '../formats/tbl.ts'
 import { isA, type ItemTypeTable, parseItemTypesTable } from '../items/item-types.ts'
+import {
+  deriveWeaponGuidInBodyLocOrder113c,
+  passesWeaponCltSt113c,
+  type ArmInventory113c,
+  type HandItem113c,
+} from '../items/active-weapon-113c.ts'
+import { getSkillClientRow113c } from './skill-client-113c.ts'
 import type { CharacterClassCode } from '../units/classes.ts'
 import { cell, parseTable } from '../world/acts.ts'
 
@@ -851,6 +858,20 @@ export interface WeaponEquipCheckState {
   readonly leftHandType?: string | null
   readonly isRightThrowing?: boolean
   readonly isLeftThrowing?: boolean
+  /** `ItemStatCost` stat 70 (`quantity`) of the right-hand item (bodyLoc 4); absent = the item has no such stat (0). */
+  readonly rightHandQuantity?: number | undefined
+  /** `ItemStatCost` stat 70 (`quantity`) of the left-hand item (bodyLoc 5); absent = the item has no such stat (0). */
+  readonly leftHandQuantity?: number | undefined
+  /** Right-hand item carries stat 157 (`item_magicarrow`). */
+  readonly rightHandHasMagicArrow?: boolean | undefined
+  /** Left-hand item carries stat 157 (`item_magicarrow`). */
+  readonly leftHandHasMagicArrow?: boolean | undefined
+  /** Right-hand item carries stat 125 (`item_throwable`). */
+  readonly rightHandHasThrowableStat?: boolean | undefined
+  /** Left-hand item carries stat 125 (`item_throwable`). */
+  readonly leftHandHasThrowableStat?: boolean | undefined
+  /** Character class id of the wielder (`D2Common 0x6FD80530`: 4 Barbarian / 6 Assassin can dual wield). */
+  readonly charClass?: number | null | undefined
 }
 
 interface CanonicalWeaponTaxonomy {
@@ -1023,6 +1044,55 @@ export function canUseSkillInMorphState(
 }
 
 /**
+ * Hand items of a HUD weapon state as an arm inventory for the `D2Client` cast-start weapon gates. The weapon
+ * GUID follows body-location insert order (`D2Common 0x6FD70620`), the order a streamed inventory is built in.
+ */
+function weaponStateToArmInventory113c(state: WeaponEquipCheckState): ArmInventory113c {
+  const hand = (
+    id: number,
+    code: string | null | undefined,
+    quantity: number | undefined,
+    magicArrow: boolean | undefined,
+    throwableStat: boolean | undefined,
+  ): HandItem113c | undefined => {
+    if (!code) return undefined
+    const stats: { statId: number; value: number }[] = []
+    if (magicArrow === true) stats.push({ statId: 157, value: 1 })
+    if (throwableStat === true) stats.push({ statId: 125, value: 1 })
+    return { id, code, ...(quantity !== undefined ? { quantity } : {}), stats }
+  }
+  const rightArm = hand(
+    1,
+    state.rightHandCode,
+    state.rightHandQuantity,
+    state.rightHandHasMagicArrow,
+    state.rightHandHasThrowableStat,
+  )
+  const leftArm = hand(
+    2,
+    state.leftHandCode,
+    state.leftHandQuantity,
+    state.leftHandHasMagicArrow,
+    state.leftHandHasThrowableStat,
+  )
+  return { rightArm, leftArm, weaponGuid: deriveWeaponGuidInBodyLocOrder113c(rightArm, leftArm) }
+}
+
+/**
+ * True when the hands hold a throwing weapon (`ItemTypes.txt` `thro`) for Throw (`#2`, either hand) or Left Hand
+ * Throw (`#4`, `weapsel = 1`, the left hand) — the condition under which the skill is listed at all. Whether it
+ * can currently be started (stack quantity, active weapon) is `canUseSkillWithWeapon`.
+ */
+export function handsGrantThrowSkill113c(skillId: 2 | 4, weaponState: WeaponEquipCheckState): boolean {
+  const { itemTypes } = getCanonicalWeaponTaxonomy()
+  const rightType = resolveHandItemType(weaponState.rightHandCode, weaponState.rightHandType, weaponState.isRightThrowing)
+  const leftType = resolveHandItemType(weaponState.leftHandCode, weaponState.leftHandType, weaponState.isLeftThrowing)
+  const rightThrow = weaponState.isRightThrowing ?? handMatchesType(itemTypes, rightType, 'thro')
+  const leftThrow = weaponState.isLeftThrowing ?? handMatchesType(itemTypes, leftType, 'thro')
+  return skillId === 4 ? leftThrow : rightThrow || leftThrow
+}
+
+/**
  * Evaluates Diablo II v1.13c `Skills.txt` weapon, shield, dual-wield, ammunition quiver
  * (`itypea1`, `itypeb1`, `etypea1`, `weapsel`, `checkfunc`), and optional shapeshift state
  * (`restrict`, `state1..3`) requirements.
@@ -1054,39 +1124,26 @@ export function canUseSkillWithWeapon(
     weaponState.isLeftThrowing,
   )
 
-  // Throw (#2) and Left Hand Throw (#4): honor explicit boolean overrides if provided
+  // D2Client SkillCltStFunc weapon / ammunition gates (1 `0x6FB50EA0`, 2 `0x6FB50E70`, 11 `0x6FAC4F30`,
+  // 13 `0x6FAC5500`), evaluated on the two hand items exactly as the cast start does.
+  const cltStGateOk = passesWeaponCltSt113c(
+    getSkillClientRow113c(skillId)?.cltStFunc ?? 0,
+    weaponStateToArmInventory113c(weaponState),
+    { canDualWield: weaponState.charClass === 4 || weaponState.charClass === 6, skillId },
+  )
+
+  // Throw (#2) / Left Hand Throw (#4): CltSt[2] needs a usable-quantity throwable active weapon (`#10641`).
   if (skillId === 2 || skillId === 4) {
-    const rightThrow =
-      weaponState.isRightThrowing ?? handMatchesType(itemTypes, rightType, 'thro')
-    const leftThrow =
-      weaponState.isLeftThrowing ?? handMatchesType(itemTypes, leftType, 'thro')
-    if (meta.weapsel === 1) return leftThrow
-    return rightThrow || leftThrow
+    return cltStGateOk
   }
 
-  // Normal Attack (#0): checkfunc=1, itypea1='weap', etypea1='tpot'
-  // Unarmed or melee is valid; bow/crossbow requires matching quiver in the other hand;
-  // throwing potions ('tpot') cannot be swung with Normal Attack.
+  // Normal Attack (#0): CltSt[1] is the whole requirement (bare hands and every non-`tpot` weapon pass; a bow /
+  // crossbow needs ammunition unless it carries stat 157 `item_magicarrow`).
   if (skillId === 0) {
-    const rightIsBow = handMatchesType(itemTypes, rightType, 'bow')
-    const leftIsBow = handMatchesType(itemTypes, leftType, 'bow')
-    if (rightIsBow || leftIsBow) {
-      const otherType = rightIsBow ? leftType : rightType
-      return handMatchesType(itemTypes, otherType, 'bowq')
-    }
-    const rightIsXbow = handMatchesType(itemTypes, rightType, 'xbow')
-    const leftIsXbow = handMatchesType(itemTypes, leftType, 'xbow')
-    if (rightIsXbow || leftIsXbow) {
-      const otherType = rightIsXbow ? leftType : rightType
-      return handMatchesType(itemTypes, otherType, 'xboq')
-    }
-    const rightIsTpot = handMatchesType(itemTypes, rightType, 'tpot')
-    const leftIsTpot = handMatchesType(itemTypes, leftType, 'tpot')
-    if (rightIsTpot && !leftType) return false
-    if (leftIsTpot && !rightType) return false
-    if (rightIsTpot && leftIsTpot) return false
-    return true
+    return cltStGateOk
   }
+
+  if (!cltStGateOk) return false
 
   // Amazon Bow & Crossbow skills (itypea1 === 'miss', checkfunc === 1):
   // Require Bow + Arrow Quiver ('bow' + 'bowq') OR Crossbow + Bolt Quiver ('xbow' + 'xboq').

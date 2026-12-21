@@ -1078,6 +1078,20 @@ function createFetchLoader(packBaseUrl: string, classToken: PlayerClassToken = '
 }
 
 /**
+ * Valid item palette-shift table indices accepted by `D2CMP.#10091` (`0x6FE24EC0`).
+ * Excludes `0`, `3` (`gold.dat`), `4` (`brown.dat`), and any index `>= 9`.
+ */
+export const VALID_ITEM_PALETTE_TRANSFORMS = [1, 2, 5, 6, 7, 8] as const
+
+/**
+ * Returns true iff `transform` is an active item palette-shift table index in `D2CMP.#10091`
+ * (`0x6FE24EC0..0x6FE24EF2`): `{1, 2, 5, 6, 7, 8}`.
+ */
+export function isValidItemPaletteTransform(transform: number): boolean {
+  return Number.isInteger(transform) && transform >= 1 && transform <= 8 && transform !== 3 && transform !== 4
+}
+
+/**
  * On-demand character paperdoll layer compositor with in-memory COF, Palette, and DCC caching.
  *
  * The DCC and layer-bin caches are LRU-bounded (#954): a long session that
@@ -1154,9 +1168,11 @@ export class SorceressLayerCompositor {
 
   /**
    * Look up the 256-byte palette remap table for `(transform, colorCode)`.
+   * Enforces `D2CMP.#10091` (`0x6FE24EC0..0x6FE24EF2`): only transform indices
+   * `{1, 2, 5, 6, 7, 8}` with `colorIdx` in `0..20` return a LUT.
    */
   getPaletteRemap(transform: number, colorCode: string | null): Uint8Array | null {
-    if (transform <= 0 || !colorCode || !this.manifest || !this.metaBin) return null
+    if (!isValidItemPaletteTransform(transform) || !colorCode || !this.manifest || !this.metaBin) return null
     const colorIdx = COLOR_CODES.indexOf(colorCode as any)
     if (colorIdx < 0 || colorIdx >= 21) return null
     const range = this.manifest.palettes[transform]

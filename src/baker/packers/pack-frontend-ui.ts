@@ -213,6 +213,40 @@ function stitch800x600Background(sheet: SpriteSheet): Uint8Array {
 }
 
 /**
+ * Stitch the 8-frame Classic victory screen (`data\global\ui\menu\endgame.dc6`) into a 640x480
+ * indexed buffer matching `D2Client.dll 0x6FAF3BC5..0x6FAF3CE6`:
+ * - Left half: frames 0 `(256x256)` at `(0, 0)`, 1 `(64x256)` at `(256, 0)`,
+ *   2 `(256x224)` at bottom `H - 1 = 479` (`y = 255`), 3 `(64x224)` at bottom `H - 1 = 479` (`y = 255`).
+ * - Right half (`W / 2 = 320`): frames 4 `(256x256)` at `(320, 0)`, 5 `(64x256)` at `(576, 0)`,
+ *   6 `(256x224)` at bottom `H = 480` (`y = 256`), 7 `(64x224)` at bottom `H = 480` (`y = 256`).
+ */
+export function stitchClassicEndgame640x480(sheet: SpriteSheet): Uint8Array {
+  const f = sheet.groups[0]?.frames
+  if (!f || f.length < 8) {
+    throw new Error(`Expected at least 8 frames for Classic 640x480 endgame background, got ${f?.length ?? 0}`)
+  }
+  const f2 = f[2]!
+  const f3 = f[3]!
+  const f6 = f[6]!
+  const f7 = f[7]!
+  return stitchFrames(
+    640,
+    480,
+    [
+      { frame: f[0]!, x: 0, y: 0 },
+      { frame: f[1]!, x: 256, y: 0 },
+      { frame: f2, x: 0, y: 479 - f2.height },
+      { frame: f3, x: 256, y: 479 - f3.height },
+      { frame: f[4]!, x: 320, y: 0 },
+      { frame: f[5]!, x: 576, y: 0 },
+      { frame: f6, x: 320, y: 480 - f6.height },
+      { frame: f7, x: 576, y: 480 - f7.height },
+    ],
+    false,
+  )
+}
+
+/**
  * Stitch pairs of horizontally split button frames (e.g. WideButtonBlank 256+16 = 272).
  */
 function stitchButtonStates(
@@ -497,7 +531,7 @@ async function main(): Promise<void> {
     for (const g of sheet.groups) {
       for (const f of g.frames) {
         ;(f as { anchorX?: number; anchorY?: number }).anchorX = f.offsetX
-        ;(f as { anchorX?: number; anchorY?: number }).anchorY = f.offsetY - f.height
+        ;(f as { anchorX?: number; anchorY?: number }).anchorY = f.flipped ? f.offsetY : f.offsetY - f.height
       }
     }
     return sheet
@@ -821,6 +855,8 @@ async function main(): Promise<void> {
 
   // ============================================================================
   // 6. 10-Frame Door Opening Loading Screen (`Loadingscreen.dc6` + `loading/pal.pl2`)
+  //    D2Client.dll 0x6FB71580: English uses `DATA\GLOBAL\UI\Loading\Loadingscreen.dc6`;
+  //    non-English locales prefer `DATA\LOCAL\UI\LoadingScreen.dc6` when present in MPQ.
   // ============================================================================
   console.log('Packing 10-frame Door Opening Loading Screen...')
   const loadingDc6 = await decodeUiDc6('data\\global\\ui\\Loading\\Loadingscreen.dc6')
@@ -834,6 +870,28 @@ async function main(): Promise<void> {
     false,
   )
   animStrips['loadingDoor'] = loadingPacked.meta
+
+  try {
+    const localLoadingBytes = await archives.read('data\\local\\ui\\LoadingScreen.dc6')
+    if (localLoadingBytes && localLoadingBytes.byteLength > 0) {
+      const localLoadingDc6 = decodeDc6(localLoadingBytes)
+      const localFrames = localLoadingDc6.groups[0]?.frames
+      if (localFrames && localFrames.length > 0) {
+        const localPacked = packFramesToGrid('loading-door-local-strip.png', localFrames, 2560, { rate: 3 })
+        savePng(
+          localPacked.meta.file,
+          localPacked.meta.width,
+          localPacked.meta.height,
+          localPacked.pixels,
+          loadingRgb,
+          false,
+        )
+        animStrips['loadingDoorLocal'] = localPacked.meta
+      }
+    }
+  } catch {
+    // Non-localized EN MPQs omit DATA\LOCAL\UI\LoadingScreen.dc6; fall back to global Loadingscreen.dc6
+  }
 
   // ============================================================================
   // 7. 7-Class Town-Neutral (`TN`) Character Selection Avatars (Direction 0 = South)
@@ -940,6 +998,36 @@ async function main(): Promise<void> {
     savePng(`endgame/${fn}-c${c}.png`, meta.atlasWidth, meta.atlasHeight, fontAtlasPixels[fn]!, pal, true)
   }
 
+  // Classic branch (`0x6faf3ab4..0x6faf3ce6`): `ui\menu\endgame.dc6` (8 cells, 640x480) and
+  // `Palette\endgame\pal.pl2` loaded via D2Win #10128.
+  console.log('Packing Classic victory screen (endgame) assets...')
+  const classicEndgamePl2 = decodePl2(await archives.read('data\\global\\palette\\endgame\\pal.pl2'))
+  const classicEndgameBg = await decodeUiDc6('data\\global\\ui\\menu\\endgame.dc6')
+  savePng(
+    'endgame/endgame.png',
+    640,
+    480,
+    stitchClassicEndgame640x480(classicEndgameBg),
+    classicEndgamePl2.rgb,
+    false,
+  )
+  savePng(
+    'endgame/endgame-ok.png',
+    192,
+    32,
+    stitchFrames(192, 32, [
+      { frame: okFrames[0]!, x: 0, y: 0 },
+      { frame: okFrames[1]!, x: 96, y: 0 },
+    ]),
+    classicEndgamePl2.rgb,
+    true,
+  )
+  for (const [fn, c] of [['font42', 4], ['font16', 0]] as const) {
+    const meta = fontMetas[fn]!
+    const pal = c === 0 ? classicEndgamePl2.rgb : applyTransform(classicEndgamePl2.rgb, classicEndgamePl2.textShifts[c]!)
+    savePng(`endgame/classic-${fn}-c${c}.png`, meta.atlasWidth, meta.atlasHeight, fontAtlasPixels[fn]!, pal, true)
+  }
+
   // ============================================================================
   // 9. Canonical English Strings from string.tbl / expansionstring.tbl / patchstring.tbl
   // ============================================================================
@@ -1011,8 +1099,11 @@ async function main(): Promise<void> {
   const s4057 = lookupById(4057) ?? 'Level'
   const s5017 = lookupById(5017) ?? 'Level %d'
   const s5098 = lookupById(5098)
+  const s5099 = lookupById(5099)
   const s5100 = lookupById(5100)
-  if (!s5098 || !s5100) throw new Error('string.tbl is missing victory screen strings 5098 / 5100')
+  if (!s5098 || !s5099 || !s5100) {
+    throw new Error('string.tbl is missing victory screen strings 5098 / 5099 / 5100')
+  }
   const s5101 = lookupById(5101) ?? 'EXIT'
   const s5102 = lookupById(5102) ?? 'OK'
   const s5103 = lookupById(5103) ?? 'CANCEL'
@@ -1156,6 +1247,7 @@ async function main(): Promise<void> {
     '4057': s4057,
     '5017': s5017,
     '5098': s5098,
+    '5099': s5099,
     '5100': s5100,
     '5101': s5101,
     '5102': s5102,
@@ -1297,6 +1389,7 @@ async function main(): Promise<void> {
   const manifest = {
     version: '1.13c',
     decodedDc6Count: decodedCount,
+    classicEndgameAssets: true,
     animStrips,
     campfireClasses,
     charAvatars,

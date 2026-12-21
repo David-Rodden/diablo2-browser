@@ -12,6 +12,7 @@ import {
   DEFAULT_GAMMA_113C,
   DEFAULT_KEY_BINDINGS,
   DEFAULT_MASTER_VOLUME,
+  DEFAULT_MUSIC_VOLUME as DEFAULT_MUSIC_VOLUME_113C,
   DEFAULT_VIEWPORT_RESOLUTION,
   formatKeyBindingCode,
   normalizeKeyEventToBindingCode,
@@ -21,6 +22,8 @@ import {
   type ViewportResolution,
 } from '../../settings/client-settings.ts'
 import {
+  CONTRAST_SLIDER_STEPS_113C,
+  GAMMA_SLIDER_STEPS_113C,
   contrastFromSliderStep113c,
   gammaFromSliderStep113c,
   normalizeContrast113c,
@@ -70,15 +73,18 @@ export type AutomapSizeMode = 'full' | 'mini'
 export type AutomapFadeMode = 'no' | 'center' | 'yes'
 export type ControlsButtonId = 'default' | 'accept' | 'cancel'
 
-export const DEFAULT_MUSIC_VOLUME = 0.8
+export const DEFAULT_MUSIC_VOLUME = DEFAULT_MUSIC_VOLUME_113C
 export const DEFAULT_NPC_SPEECH_MODE: NpcSpeechMode = 'audioAndText'
 export const DEFAULT_AUTOMAP_SIZE_MODE: AutomapSizeMode = 'full'
 export const DEFAULT_AUTOMAP_FADE_MODE: AutomapFadeMode = 'yes'
 
 export interface EscapeMenuSettingsSnapshot {
   readonly masterVolume: number
-  readonly musicVolume?: number
-  readonly npcSpeech?: NpcSpeechMode
+  readonly musicVolume?: number | undefined
+  readonly soundMode?: 0 | 1 | 2 | undefined
+  readonly positionalBias?: number | undefined
+  readonly npcSpeech?: NpcSpeechMode | undefined
+  readonly optionsMusic?: boolean | undefined
   readonly audioMuted: boolean
   readonly viewport: ViewportResolution
   readonly worldRenderFps: 30 | 60
@@ -97,7 +103,10 @@ export interface EscapeMenuSettingsSnapshot {
 export interface EscapeMenuSettingsPatch {
   readonly masterVolume?: number
   readonly musicVolume?: number
+  readonly soundMode?: 0 | 1 | 2
+  readonly positionalBias?: number
   readonly npcSpeech?: NpcSpeechMode
+  readonly optionsMusic?: boolean
   readonly audioMuted?: boolean
   readonly viewport?: ViewportResolution
   readonly worldRenderFps?: 30 | 60
@@ -123,13 +132,20 @@ export interface OptionsSubmenuRowLayout {
   readonly hitMaxX: number
   readonly hitMinY: number
   readonly hitMaxY: number
+  /** `D2Client.dll 0x6FB140EE` / `0x6FB14F81`: `-1` marks non-selectable headers. */
+  readonly type?: number | undefined
+  /** `D2Client.dll 0x6FB140F3` / `0x6FB14F86` / `0x6FB15321`: `pfnIsEnabled() == 0` disables selection/hover and renders at 50% alpha. */
+  readonly disabled?: boolean | undefined
+  /** `D2Client.dll 0x6FB15230` (`[row + 0x04] != 0`): expansion-only row skipped in Classic mode. */
+  readonly expansionOnly?: boolean | undefined
   readonly sliderBounds?: {
     readonly left: number
     readonly right: number
     readonly top: number
     readonly bottom: number
     readonly width: number
-    readonly stepIndex: number // 0..20
+    readonly stepIndex: number // 0..(steps-1)
+    readonly steps?: number | undefined // 21 for Gamma/Sound/Music, 100 for Contrast (`0x6FB99AB0+0x120 = 0x64`)
   } | undefined
 }
 
@@ -459,6 +475,7 @@ export function computeOptionsSubmenuLayout(
         hitMaxX: centerX + 260,
         hitMinY: topY,
         hitMaxY: topY + rowStepY,
+        disabled: Boolean(snap.audioMuted),
         sliderBounds: {
           left: sliderLeft,
           right: sliderRight,
@@ -466,6 +483,7 @@ export function computeOptionsSubmenuLayout(
           bottom: topY + rowStepY - 6,
           width: sliderWidth,
           stepIndex,
+          steps: 21,
         },
       },
       {
@@ -480,6 +498,7 @@ export function computeOptionsSubmenuLayout(
         hitMaxX: centerX + 260,
         hitMinY: topY + rowStepY,
         hitMaxY: topY + 2 * rowStepY,
+        disabled: Boolean(snap.audioMuted),
         sliderBounds: {
           left: sliderLeft,
           right: sliderRight,
@@ -487,6 +506,7 @@ export function computeOptionsSubmenuLayout(
           bottom: topY + 2 * rowStepY - 6,
           width: sliderWidth,
           stepIndex: musicStepIndex,
+          steps: 21,
         },
       },
       {
@@ -709,6 +729,7 @@ export function computeOptionsSubmenuLayout(
       label: isEn ? 'RESOLUTION' : '解析度',
       valueText: snap.viewport,
       centered: false,
+      expansionOnly: true,
       rowY: topY + rowStepY,
       rowHeight: rowStepY,
       hitMinX: centerX - 260,
@@ -748,6 +769,7 @@ export function computeOptionsSubmenuLayout(
         bottom: topY + 4 * rowStepY - 6,
         width: videoSliderWidth,
         stepIndex: gammaStep,
+        steps: GAMMA_SLIDER_STEPS_113C,
       },
     },
     {
@@ -769,6 +791,7 @@ export function computeOptionsSubmenuLayout(
         bottom: topY + 5 * rowStepY - 6,
         width: videoSliderWidth,
         stepIndex: contrastStep,
+        steps: CONTRAST_SLIDER_STEPS_113C,
       },
     },
     {
@@ -959,17 +982,7 @@ export function drawOptionsSubmenu(
   )
   const font = assets.font ?? new D2FontRenderer()
 
-  // Subtle dark plaque behind GMenu options for legibility over bright world areas
-  const backdropTop = (layout.titleY ?? layout.topY) - 10
-  const backdropBottom = layout.topY + layout.totalHeight + 14
-  ctx.save()
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.52)'
-  ctx.fillRect(layout.centerX - 285, backdropTop, 570, backdropBottom - backdropTop)
-  ctx.strokeStyle = 'rgba(148, 128, 84, 0.45)'
-  ctx.lineWidth = 1
-  ctx.strokeRect(layout.centerX - 285 + 0.5, backdropTop + 0.5, 569, backdropBottom - backdropTop - 1)
-  ctx.restore()
-
+  // D2Client.dll 0x6FB15230: all Escape & Options menus render directly over the world with NO translucent backdrop box.
   if (layout.titleText && layout.titleY !== undefined) {
     font.drawText(ctx, layout.titleText, layout.centerX, layout.titleY + 31, {
       font: 'font30',
@@ -979,9 +992,19 @@ export function drawOptionsSubmenu(
   }
 
   for (const row of layout.rows) {
+    // D2Client.dll 0x6FB15230 ([row + 0x04] != 0): skip expansion-only rows in Classic mode.
+    if (row.expansionOnly && hud.gameExpansion === false) continue
+    if (row.rowY === 0) continue
     const isSelected = row.index === layout.selectedIndex
     const rowColor: D2ColorCode = isSelected ? 'gold' : 'gold'
     const textY = row.rowY + Math.round(row.rowHeight / 2) + 9
+    const rowDisabled = Boolean(row.disabled) || (screen === 'sound' && Boolean(settings.audioMuted) && Boolean(row.sliderBounds))
+
+    ctx.save()
+    // D2Client.dll 0x6FB15321..0x6FB15350: drawMode = 1 (50% translucency) when pfnIsEnabled() == 0.
+    if (rowDisabled) {
+      ctx.globalAlpha = 0.5
+    }
 
     if (row.centered) {
       font.drawText(ctx, row.label, layout.centerX, textY, {
@@ -989,6 +1012,7 @@ export function drawOptionsSubmenu(
         color: rowColor,
         align: 'center',
       })
+      ctx.restore()
       continue
     }
 
@@ -999,33 +1023,34 @@ export function drawOptionsSubmenu(
       align: 'left',
     })
 
-    // Sound Volume OptBar slider (`[centerX - 59 .. centerX + 229]`)
+    // OptBar slider (`[centerX - 59 .. centerX + 229]`, dynamic ticks: 21 for Gamma/Sound/Music, 100 for Contrast)
     if (row.sliderBounds) {
       const sb = row.sliderBounds
-      const ticks = 21
-      const tickSpacing = Math.floor((sb.width - 12) / (ticks - 1))
-      ctx.save()
+      const ticks = Math.max(2, sb.steps ?? 21)
+      const maxStep = ticks - 1
+      const clampedStep = Math.max(0, Math.min(maxStep, sb.stepIndex))
+      const innerSpan = Math.max(1, sb.width - 12)
+      const sliderDisabled = rowDisabled
       // Track baseline
       ctx.fillStyle = 'rgba(18, 16, 12, 0.88)'
       ctx.fillRect(sb.left, row.rowY + 14, sb.width, 16)
       ctx.strokeStyle = 'rgba(140, 120, 75, 0.7)'
       ctx.strokeRect(sb.left + 0.5, row.rowY + 14.5, sb.width - 1, 15)
 
-      const sliderDisabled = screen === 'sound' && settings.audioMuted
+      const tickW = ticks > 30 ? Math.max(1, Math.floor(innerSpan / ticks)) : 4
       for (let t = 0; t < ticks; t++) {
-        const tx = sb.left + 4 + t * tickSpacing
-        const active = t <= sb.stepIndex && !sliderDisabled
+        const tx = Math.round(sb.left + 4 + (t * innerSpan) / maxStep)
+        const active = t <= clampedStep && !sliderDisabled
         ctx.fillStyle = active ? '#c7b377' : '#4a4436'
-        ctx.fillRect(tx, row.rowY + 17, 4, 10)
+        ctx.fillRect(tx, row.rowY + 17, tickW, 10)
       }
 
       // Slider thumb
-      const thumbX = sb.left + 2 + sb.stepIndex * tickSpacing
+      const thumbX = Math.round(sb.left + 2 + (clampedStep * innerSpan) / maxStep)
       ctx.fillStyle = isSelected ? '#e8d28c' : '#b8a264'
       ctx.fillRect(thumbX - 2, row.rowY + 11, 8, 22)
       ctx.strokeStyle = '#18140c'
       ctx.strokeRect(thumbX - 1.5, row.rowY + 11.5, 7, 21)
-      ctx.restore()
 
       if (row.valueText) {
         font.drawText(ctx, row.valueText, sb.left - 12, row.rowY + 27, {
@@ -1034,6 +1059,7 @@ export function drawOptionsSubmenu(
           align: 'right',
         })
       }
+      ctx.restore()
       continue
     }
 
@@ -1044,6 +1070,7 @@ export function drawOptionsSubmenu(
         align: 'right',
       })
     }
+    ctx.restore()
   }
 
   if (assets.pentSpinImg) {
@@ -1349,13 +1376,49 @@ export function cycleAutomapFadeMode(
   return VALID_AUTOMAP_FADE_MODES[nextIdx]!
 }
 
+function isEscapeSubmenuRowSkipped(
+  hud: WorldPanelsHud,
+  row: OptionsSubmenuRowLayout | undefined,
+): boolean {
+  if (!row) return false
+  return (
+    row.type === -1 ||
+    row.disabled === true ||
+    (row.expansionOnly === true && hud.gameExpansion === false) ||
+    row.rowY === 0
+  )
+}
+
 export function enterEscapeMenuScreen(
   hud: WorldPanelsHud,
   screen: EscapeMenuScreen,
   defaultSelectedIndex = 0,
 ): void {
   hud.escapeMenuScreen = screen
-  hud.optionsSubmenuSelectedIndex = defaultSelectedIndex
+  const safeDefault = Number.isFinite(defaultSelectedIndex) ? Math.trunc(defaultSelectedIndex) : 0
+  let initialIndex = safeDefault
+  if (screen === 'options' || screen === 'sound' || screen === 'automap' || screen === 'video') {
+    const layout = computeOptionsSubmenuLayout(
+      screen,
+      800,
+      600,
+      safeDefault,
+      0,
+      resolveEscapeMenuSettings(hud),
+    )
+    const count = layout.rows.length
+    if (count > 0) {
+      const start = ((safeDefault % count) + count) % count
+      for (let offset = 0; offset < count; offset += 1) {
+        const candidate = (start + offset) % count
+        if (!isEscapeSubmenuRowSkipped(hud, layout.rows[candidate])) {
+          initialIndex = candidate
+          break
+        }
+      }
+    }
+  }
+  hud.optionsSubmenuSelectedIndex = initialIndex
   hud.soundDraggingSlider = false
   hud.controlsAwaitingBinding = false
   hud.controlsPressedButtonId = null
@@ -1437,7 +1500,21 @@ export function moveEscapeSubmenuSelection(hud: WorldPanelsHud, delta: -1 | 1): 
     return nextRow
   }
   const count = getEscapeSubmenuRowCount(screen)
-  const next = (hud.optionsSubmenuSelectedIndex + delta + count) % count
+  if (count <= 0) return 0
+  // D2Client.dll 0x6FB14EE0 / 0x6FB14F50: loop past non-selectable headers (`type == -1`),
+  // Classic-hidden expansion rows, and disabled rows (`!pfnIsEnabled()`, e.g. muted volume sliders).
+  const settings = resolveEscapeMenuSettings(hud)
+  const layout =
+    screen === 'options' || screen === 'sound' || screen === 'automap' || screen === 'video'
+      ? computeOptionsSubmenuLayout(screen, 800, 600, hud.optionsSubmenuSelectedIndex, 0, settings)
+      : null
+  let next = hud.optionsSubmenuSelectedIndex
+  for (let attempt = 0; attempt < count; attempt += 1) {
+    next = (next + delta + count) % count
+    const row = layout?.rows[next]
+    if (!row) break
+    if (!isEscapeSubmenuRowSkipped(hud, row)) break
+  }
   hud.optionsSubmenuSelectedIndex = next
   return next
 }
@@ -1445,6 +1522,20 @@ export function moveEscapeSubmenuSelection(hud: WorldPanelsHud, delta: -1 | 1): 
 export function adjustEscapeSubmenuHorizontal(hud: WorldPanelsHud, direction: -1 | 1): boolean {
   const screen = hud.escapeMenuScreen
   const snap = resolveEscapeMenuSettings(hud)
+  if (screen === 'options' || screen === 'sound' || screen === 'automap' || screen === 'video') {
+    const layout = computeOptionsSubmenuLayout(
+      screen,
+      800,
+      600,
+      hud.optionsSubmenuSelectedIndex,
+      0,
+      snap,
+    )
+    const activeRow = layout.rows[hud.optionsSubmenuSelectedIndex]
+    if (isEscapeSubmenuRowSkipped(hud, activeRow)) {
+      return false
+    }
+  }
 
   if (screen === 'sound') {
     const idx = hud.optionsSubmenuSelectedIndex
@@ -1540,9 +1631,9 @@ export function adjustEscapeSubmenuHorizontal(hud: WorldPanelsHud, direction: -1
       return true
     }
     if (idx === 4) {
-      // D2Client.dll 0x6FB14110: 21-step Contrast slider (0..100, step 5, default 100 -> step 20)
+      // D2Client.dll 0x6FB14110 & .data 0x6FB99AB0+0x120 = 0x64: 100-step Contrast slider (0..99 -> 0..100).
       const currentStep = sliderStepFromContrast113c(snap.contrast ?? DEFAULT_CONTRAST_113C)
-      const nextStep = Math.max(0, Math.min(20, currentStep + direction))
+      const nextStep = Math.max(0, Math.min(CONTRAST_SLIDER_STEPS_113C - 1, currentStep + direction))
       applyEscapeMenuSettingsPatch(hud, { contrast: contrastFromSliderStep113c(nextStep) })
       return true
     }
@@ -1564,6 +1655,13 @@ export function activateEscapeSubmenuRow(
 ): string | null {
   const screen = hud.escapeMenuScreen
   const snap = resolveEscapeMenuSettings(hud)
+  if (screen === 'options' || screen === 'sound' || screen === 'automap' || screen === 'video') {
+    const layout = computeOptionsSubmenuLayout(screen, 800, 600, rowIndex, 0, snap)
+    const targetRow = layout.rows[rowIndex]
+    if (isEscapeSubmenuRowSkipped(hud, targetRow)) {
+      return null
+    }
+  }
 
   if (screen === 'options') {
     hud.optionsSubmenuSelectedIndex = rowIndex
@@ -1700,15 +1798,18 @@ function updateSoundVolumeFromSliderX(
   rowId: 'soundVolume' | 'musicVolume' | 'gamma' | 'contrast' = 'soundVolume',
 ): void {
   const ratio = Math.max(0, Math.min(1, (logicalX - sliderLeft) / Math.max(1, sliderWidth)))
-  const step = Math.round(ratio * 20)
   if (rowId === 'gamma') {
+    const step = Math.round(ratio * (GAMMA_SLIDER_STEPS_113C - 1))
     applyEscapeMenuSettingsPatch(hud, { gamma: gammaFromSliderStep113c(step) })
     return
   }
   if (rowId === 'contrast') {
+    // D2Client.dll 0x6FB14110: Contrast uses 100 steps (0..99)
+    const step = Math.round(ratio * (CONTRAST_SLIDER_STEPS_113C - 1))
     applyEscapeMenuSettingsPatch(hud, { contrast: contrastFromSliderStep113c(step) })
     return
   }
+  const step = Math.round(ratio * 20)
   const nextVolume = Number((step / 20).toFixed(2))
   if (rowId === 'musicVolume') {
     applyEscapeMenuSettingsPatch(hud, { musicVolume: nextVolume })
@@ -1767,15 +1868,22 @@ export function handleEscapeSubmenuMouseMove(
       0,
       resolveEscapeMenuSettings(hud),
     )
-    for (const r of layout.rows) {
-      if (
-        logicalX >= r.hitMinX &&
-        logicalX <= r.hitMaxX &&
-        logicalY >= r.hitMinY &&
-        logicalY < r.hitMaxY
-      ) {
-        if (hud.optionsSubmenuSelectedIndex !== r.index) {
-          hud.optionsSubmenuSelectedIndex = r.index
+    // D2Client.dll 0x6FB14080 (`EscMenu_HitTestRow`): hit-tests purely by Y across the screen width
+    // (no horizontal X clamp), skipping row.rowY == 0, type == -1, expansion-only Classic rows, and disabled rows.
+    const numItems = layout.rows.length
+    const topBound = layout.topY
+    const botBound = layout.topY + layout.totalHeight
+    if (logicalY > topBound && logicalY < botBound) {
+      let matched: OptionsSubmenuRowLayout | null = null
+      for (const r of layout.rows) {
+        if (r.rowY === 0 || (r.expansionOnly && hud.gameExpansion === false)) continue
+        if (logicalY >= r.rowY + numItems) {
+          matched = r
+        }
+      }
+      if (matched && matched.type !== -1 && !matched.disabled) {
+        if (hud.optionsSubmenuSelectedIndex !== matched.index) {
+          hud.optionsSubmenuSelectedIndex = matched.index
         }
         return true
       }
@@ -1831,35 +1939,42 @@ export function handleEscapeSubmenuMouseDown(
       0,
       settings,
     )
-    for (const row of layout.rows) {
-      if (
-        logicalX >= row.hitMinX &&
-        logicalX <= row.hitMaxX &&
-        logicalY >= row.hitMinY &&
-        logicalY < row.hitMaxY
-      ) {
-        hud.optionsSubmenuSelectedIndex = row.index
-        if (
-          ((screen === 'sound' && (row.id === 'soundVolume' || row.id === 'musicVolume')) ||
-            (screen === 'video' && (row.id === 'gamma' || row.id === 'contrast'))) &&
-          row.sliderBounds
-        ) {
-          const sb = row.sliderBounds
-          if (logicalX >= sb.left - 12 && logicalX <= sb.right + 12) {
-            hud.soundDraggingSlider = true
-            hud.soundDraggingRowId = row.id as 'soundVolume' | 'musicVolume' | 'gamma' | 'contrast'
-            updateSoundVolumeFromSliderX(
-              hud,
-              logicalX,
-              sb.left,
-              sb.width,
-              row.id as 'soundVolume' | 'musicVolume' | 'gamma' | 'contrast',
-            )
-            return row.id
-          }
+    // D2Client.dll 0x6FB14080 (`EscMenu_HitTestRow`): Y-only hit test across full screen width,
+    // rejecting type == -1, disabled rows, and skipped Classic expansion-only rows.
+    const numItems = layout.rows.length
+    const topBound = layout.topY
+    const botBound = layout.topY + layout.totalHeight
+    let row: OptionsSubmenuRowLayout | null = null
+    if (logicalY > topBound && logicalY < botBound) {
+      for (const candidate of layout.rows) {
+        if (candidate.rowY === 0 || (candidate.expansionOnly && hud.gameExpansion === false)) continue
+        if (logicalY >= candidate.rowY + numItems) {
+          row = candidate
         }
-        return activateEscapeSubmenuRow(hud, row.index)
       }
+    }
+    if (row && row.type !== -1 && !row.disabled) {
+      hud.optionsSubmenuSelectedIndex = row.index
+      if (
+        ((screen === 'sound' && (row.id === 'soundVolume' || row.id === 'musicVolume')) ||
+          (screen === 'video' && (row.id === 'gamma' || row.id === 'contrast'))) &&
+        row.sliderBounds
+      ) {
+        const sb = row.sliderBounds
+        if (logicalX >= sb.left - 12 && logicalX <= sb.right + 12) {
+          hud.soundDraggingSlider = true
+          hud.soundDraggingRowId = row.id as 'soundVolume' | 'musicVolume' | 'gamma' | 'contrast'
+          updateSoundVolumeFromSliderX(
+            hud,
+            logicalX,
+            sb.left,
+            sb.width,
+            row.id as 'soundVolume' | 'musicVolume' | 'gamma' | 'contrast',
+          )
+          return row.id
+        }
+      }
+      return activateEscapeSubmenuRow(hud, row.index)
     }
     return null
   }

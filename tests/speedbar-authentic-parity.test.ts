@@ -417,18 +417,18 @@ describe('Diablo II v1.13c Speedbar Authentic Parity (All 7 Classes)', () => {
       const leftCells = hud.getPopupCells('left')
       const rightCells = hud.getPopupCells('right')
 
-      // In left popup, col 0 is at base.x (117), col 1 is at 117 + 48 = 165
+      // D2Client.dll 0x6FAEE7F0 + callers 0x6FAEEC73 / 0x6FAEEC96:
+      // left speedbar anchors at x = 0x50 (80), step +48; right speedbar anchors at x = W - 0x80 (672 at 800x600), step -48.
       const leftRow0 = leftCells.filter(c => c.visualRow === 0)
       if (leftRow0.length >= 2) {
-        expect(leftRow0[0].x).toBe(LEFT_SKILL_BOUNDS.x)
-        expect(leftRow0[1].x).toBe(LEFT_SKILL_BOUNDS.x + 48)
+        expect(leftRow0[0].x).toBe(80)
+        expect(leftRow0[1].x).toBe(80 + 48)
       }
 
-      // In right popup, col 0 is at base.x (635), col 1 is at 635 - 48 = 587
       const rightRow0 = rightCells.filter(c => c.visualRow === 0)
       if (rightRow0.length >= 2) {
-        expect(rightRow0[0].x).toBe(RIGHT_SKILL_BOUNDS.x)
-        expect(rightRow0[1].x).toBe(RIGHT_SKILL_BOUNDS.x - 48)
+        expect(rightRow0[0].x).toBe(800 - 128)
+        expect(rightRow0[1].x).toBe(800 - 128 - 48)
       }
     })
 

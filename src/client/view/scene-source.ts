@@ -62,6 +62,12 @@ export interface SceneTileQuad {
   readonly animatedPlacements?: readonly (PackedTilePlacement | null)[] | null | undefined
   /** DT1 tile header `materialFlags` (u16 at +0x06); bit 0x02 marks water for the weather floor pass. */
   readonly materialFlags?: number | undefined
+  /** `DrawFloors` `bFloorFilter` flag (`Levels.txt FloorFilter != 0 && floorLayer === 1`, `0x6FAC41DC..0x6FAC4233`). */
+  readonly floorFilter?: boolean | undefined
+  /** 1-based wall/roof layer (`1..4`, `(dwFlags >> 14) & 7`, `D2Client:0x6FAC3A63` & `0x6FB2A4A2`). */
+  readonly wallLayer?: number | undefined
+  /** Raw `D2DrlgTileDataStrc::dwFlags` when supplied by DRLG (`0x408` skipped by `DrawFloorTile` `0x6FAC3CED` / `DrawRoofs` `0x6FAC3B2F`). */
+  readonly tileFlags?: number | undefined
   /**
    * Walls only: `D2DrlgTileDataStrc::unk0x10` coord list (`nIndex`, `pBox[0]` in the active level's local
    * cells) read by the 1.13c occlusion fade `0x6fb29f20`. Absent = NULL = never fades.
@@ -104,6 +110,8 @@ export interface SceneFrameSnapshot {
   readonly panelShiftX?: number
   readonly shakeOffsetX?: number
   readonly shakeOffsetY?: number
+  /** `D2Client.dll [0x6FBCC3A4]`: game exit/disconnect flag; skips Arreat Summit backdrop (`0x6FB3A6CE..0x6FB3A6E5`). */
+  readonly gameExiting?: boolean | undefined
   readonly floorQuads: readonly SceneTileQuad[]
   readonly shadowQuads: readonly SceneTileQuad[]
   readonly lowerWallQuads: readonly SceneTileQuad[]
@@ -184,6 +192,8 @@ export interface ClientSceneWorldAdapter {
   /** 1.13c UpdateScreenShake (0x6fb3afd0) camera pixel offset (e.g. Diablo Appears CltDoFunc 37). */
   readonly shakeOffsetX?: number | undefined
   readonly shakeOffsetY?: number | undefined
+  /** `D2Client.dll [0x6FBCC3A4]`: game exit/disconnect flag; skips Arreat Summit backdrop (`0x6FB3A6CE..0x6FB3A6E5`). */
+  readonly gameExiting?: boolean | undefined
   readonly units: Iterable<RenderableUnitInput>
   readonly levelView?: LevelView | null | undefined
   readonly neighbourLevelViews?: readonly LevelView[] | undefined
@@ -325,6 +335,83 @@ export function wallSortY(cellX: number, cellY: number, wallType?: number): numb
   return (cellX + cellY) * 40 + wallSortOffset(wallType)
 }
 
+/** `DrawFloors` (`0x6FAC42DE`) min-edge proximity threshold in sub-tiles (2D / perspective). */
+export const FLOOR_EDGE_MIN_MARGIN_2D_113C = 30
+export const FLOOR_EDGE_MIN_MARGIN_PERSP_113C = 33
+/** `DrawFloors` (`0x6FAC42E8`) max-edge proximity threshold in sub-tiles (2D / perspective). */
+export const FLOOR_EDGE_MAX_MARGIN_2D_113C = 25
+export const FLOOR_EDGE_MAX_MARGIN_PERSP_113C = 23
+/** `DrawFloors` (`0x6FAC3FD0..0x6FAC4035`) stamps 3 consecutive floor cells per triggered edge. */
+export const FLOOR_EDGE_STAMP_COUNT_113C = 3
+/** `DrawRoofs` (`0x6FAC3A63..0x6FAC3C5F`) outer wall-layer pass count (`ebx = 1..4`). */
+export const ROOF_WALL_LAYER_COUNT_113C = 4
+
+/**
+ * Extracts the 1-based wall/roof layer `(dwFlags >> 14) & 7` (`D2Common:0x6FDB8AB6`,
+ * `D2Client:0x6FAC3A7C`, `0x6FB2A4A2`). Defaults to `1` when neither `wallLayer` nor
+ * `tileFlags` is attached (synthetic or legacy single-layer draws).
+ */
+export function resolveWallLayer113c(tile: {
+  readonly wallLayer?: number | undefined
+  readonly tileFlags?: number | undefined
+}): number {
+  return tile.wallLayer ?? (tile.tileFlags !== undefined ? (tile.tileFlags >>> 14) & 7 : 1)
+}
+
+/** `DrawFloors` (`0x6FAC42CA..0x6FAC42EC`) sub-tile proximity thresholds for edge-fill. */
+export function floorEdgeMargins113c(perspective: boolean): { readonly min: number; readonly max: number } {
+  return perspective
+    ? { min: FLOOR_EDGE_MIN_MARGIN_PERSP_113C, max: FLOOR_EDGE_MAX_MARGIN_PERSP_113C }
+    : { min: FLOOR_EDGE_MIN_MARGIN_2D_113C, max: FLOOR_EDGE_MAX_MARGIN_2D_113C }
+}
+
+/**
+ * `D2Common.dll` `0x6FD7E0C0` (`DRLG_InitActDefaultTile`, returned by `#10833` at `0x6FAC3FAE`):
+ * selects the Act's default floor tile `(style, sequence)` (type 0). Acts 4 and 5 return early
+ * leaving `pTileGfx` null (`0x6FD7E0FF`).
+ */
+export function actDefaultFloorTileSpec113c(
+  act: number,
+): { readonly style: number; readonly sequence: number } | null {
+  switch (act) {
+    case 1:
+      return { style: 0, sequence: 0 }
+    case 2:
+      return { style: 0, sequence: 1 }
+    case 3:
+      return { style: 29, sequence: 12 }
+    default:
+      return null
+  }
+}
+
+/**
+ * `D2Client.dll` `0x6FAC41DC..0x6FAC4233`: `bFloorFilter` is enabled strictly on floor layer 1
+ * when `Levels.txt FloorFilter (+0x214) != 0` (130 of 136 levels; 0 on Act 5 levels 110..112, 117, 120, 121).
+ */
+export function shouldApplyFloorFilter113c(levelId: number, floorLayer: number): boolean {
+  return CANONICAL_LEVEL_LIGHTING[levelId]?.floorFilter === true && floorLayer === 1
+}
+
+/**
+ * `D2Client.dll` `0x6FAC40BA..0x6FAC40E2`: edge-fill activates only when `Levels.txt DrawEdges (+0x09) != 0`,
+ * no side panel is open (`[0x6FBCC414] == 0`), and the video mode is `800x600` (`D2gfx.#10031 == 2`,
+ * extended here to widescreen viewports `>= 800x600`).
+ */
+export function shouldDrawFloorEdges113c(
+  levelId: number,
+  panelMode: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): boolean {
+  return (
+    CANONICAL_LEVEL_LIGHTING[levelId]?.drawEdges === true &&
+    panelMode === 0 &&
+    viewportWidth >= 800 &&
+    viewportHeight >= 600
+  )
+}
+
 /** Mutable mirror of `SceneTileQuad` for the in-place rebuild pool (#941). */
 type PooledSceneTileQuad = { -readonly [K in keyof SceneTileQuad]: SceneTileQuad[K] }
 
@@ -422,6 +509,17 @@ function fillQuadFromLevelDraw(
   } else {
     delete quad.popLinkage
   }
+  if (item.wallLayer !== undefined) {
+    quad.wallLayer = item.wallLayer
+  } else {
+    delete quad.wallLayer
+  }
+  if (item.tileFlags !== undefined) {
+    quad.tileFlags = item.tileFlags
+  } else {
+    delete quad.tileFlags
+  }
+  delete quad.floorFilter
 }
 
 /**
@@ -478,6 +576,8 @@ function normalizeUnitsToLocalSubTiles(
       y: u.y - shiftY,
       ...(u.targetX !== undefined ? { targetX: u.targetX - shiftX } : {}),
       ...(u.targetY !== undefined ? { targetY: u.targetY - shiftY } : {}),
+      ...(u.originX !== undefined ? { originX: u.originX - shiftX } : {}),
+      ...(u.originY !== undefined ? { originY: u.originY - shiftY } : {}),
       ...(u.lightX !== undefined ? { lightX: u.lightX - shiftX } : {}),
       ...(u.lightY !== undefined ? { lightY: u.lightY - shiftY } : {}),
     })
@@ -553,6 +653,8 @@ function cullAndNormalizeUnitsToPaddedView(
           y,
           ...(u.targetX !== undefined ? { targetX: u.targetX - shiftX } : {}),
           ...(u.targetY !== undefined ? { targetY: u.targetY - shiftY } : {}),
+          ...(u.originX !== undefined ? { originX: u.originX - shiftX } : {}),
+          ...(u.originY !== undefined ? { originY: u.originY - shiftY } : {}),
         })
       }
     }
@@ -609,6 +711,9 @@ export class ClientWorldSceneSource implements SceneSource {
     levelView: LevelView | null | undefined
     neighbours: readonly LevelView[] | null | undefined
     actId: number
+    levelId: number
+    panelMode: number
+    edgePlayerCellKey: number
     viewportWidth: number
     viewportHeight: number
     cameraBucketX: number
@@ -861,11 +966,22 @@ export class ClientWorldSceneSource implements SceneSource {
           nextNeighbours != null &&
           prevNeighbours.length === nextNeighbours.length &&
           prevNeighbours.every((nv, idx) => nv === nextNeighbours[idx])))
+    const panelMode = (st.leftPanelOpen ? 2 : 0) | (st.rightPanelOpen ? 1 : 0)
+    const isStandard800x600Edge =
+      profile.width === 800 &&
+      profile.height === 600 &&
+      shouldDrawFloorEdges113c(levelId, panelMode, profile.width, profile.height)
+    const edgePlayerCellKey = isStandard800x600Edge
+      ? ((Math.trunc(playerLocalSubTile.y) & 0xffff) << 16) | (Math.trunc(playerLocalSubTile.x) & 0xffff)
+      : 0
     const signatureHit =
       passCache !== null &&
       passCache.levelView === st.levelView &&
       neighboursMatch &&
       passCache.actId === actId &&
+      passCache.levelId === levelId &&
+      passCache.panelMode === panelMode &&
+      passCache.edgePlayerCellKey === edgePlayerCellKey &&
       passCache.viewportWidth === profile.width &&
       passCache.viewportHeight === profile.height &&
       passCache.cameraBucketX === cameraBucketX &&
@@ -890,6 +1006,9 @@ export class ClientWorldSceneSource implements SceneSource {
           levelView: null as LevelView | null | undefined,
           neighbours: null as readonly LevelView[] | null | undefined,
           actId: 0,
+          levelId: 0,
+          panelMode: 0,
+          edgePlayerCellKey: 0,
           viewportWidth: 0,
           viewportHeight: 0,
           cameraBucketX: 0,
@@ -910,6 +1029,9 @@ export class ClientWorldSceneSource implements SceneSource {
       c.levelView = st.levelView
       c.neighbours = st.neighbourLevelViews
       c.actId = actId
+      c.levelId = levelId
+      c.panelMode = panelMode
+      c.edgePlayerCellKey = edgePlayerCellKey
       c.viewportWidth = profile.width
       c.viewportHeight = profile.height
       c.cameraBucketX = cameraBucketX
@@ -952,17 +1074,52 @@ export class ClientWorldSceneSource implements SceneSource {
           return x + w >= minX && x <= maxX && y + h >= minY && y <= maxY
         }
 
+        // D2Client.dll 0x6FAC4200..0x6FAC42A4: two explicit floor-layer passes (1 then 2),
+        // skipping `dwFlags & 0x408` (0x6FAC3CED) and tracking drawn floor bounds (0x6FAC3560).
+        const defaultFloorSpec = actDefaultFloorTileSpec113c(actId)
         let sampleFloor: LevelDrawItem | null = null
+        let actDefaultFloor: LevelDrawItem | null = null
+        let minFloorSubX = 0x7fffffff
+        let maxFloorSubX = -0x80000000
+        let minFloorSubY = 0x7fffffff
+        let maxFloorSubY = -0x80000000
         for (const f of st.levelView.floors) {
           if (!f.placement && f.blockCount === 0) continue
+          if (f.tileFlags !== undefined && (f.tileFlags & 0x408) !== 0) continue
           if (sampleFloor === null && f.placement) {
             sampleFloor = f
           }
-          if (inView(f.x, f.y, f.placement)) {
-            const quad = nextQuad()
-            fillQuadFromLevelDraw(quad, f, actId)
-            c.floorQuads.push(quad)
-            drawnFloorCells.add(packCellKey(f.cellX, f.cellY))
+          if (
+            actDefaultFloor === null &&
+            defaultFloorSpec !== null &&
+            f.placement &&
+            (f.type ?? 0) === 0 &&
+            f.style === defaultFloorSpec.style &&
+            f.sequence === defaultFloorSpec.sequence
+          ) {
+            actDefaultFloor = f
+          }
+        }
+        for (let floorPass = 1; floorPass <= 2; floorPass += 1) {
+          const floorFilter = shouldApplyFloorFilter113c(levelId, floorPass)
+          for (const f of st.levelView.floors) {
+            if (!f.placement && f.blockCount === 0) continue
+            if (f.tileFlags !== undefined && (f.tileFlags & 0x408) !== 0) continue
+            const layer = f.floorLayer ?? (f.tileFlags !== undefined ? (f.tileFlags >>> 14) & 7 : 1)
+            if (layer !== floorPass) continue
+            if (inView(f.x, f.y, f.placement)) {
+              const quad = nextQuad()
+              fillQuadFromLevelDraw(quad, f, actId)
+              quad.floorFilter = floorFilter
+              c.floorQuads.push(quad)
+              drawnFloorCells.add(packCellKey(f.cellX, f.cellY))
+              const subX = f.cellX * 5
+              const subY = f.cellY * 5
+              if (subX < minFloorSubX) minFloorSubX = subX
+              if (subX > maxFloorSubX) maxFloorSubX = subX
+              if (subY < minFloorSubY) minFloorSubY = subY
+              if (subY > maxFloorSubY) maxFloorSubY = subY
+            }
           }
         }
         for (const s of st.levelView.shadows) {
@@ -1022,19 +1179,26 @@ export class ClientWorldSceneSource implements SceneSource {
             }
 
             const nvFloorCells: number[] = []
-            for (const f of nv.floors) {
-              if (!f.placement && f.blockCount === 0) continue
-              const wx = f.x + dIsoX
-              const wy = f.y + dIsoY
-              if (inView(wx, wy, f.placement)) {
-                const cx = f.cellX + dCellX
-                const cy = f.cellY + dCellY
-                const cellKey = packCellKey(cx, cy)
-                if (drawnFloorCells?.has(cellKey)) continue
-                const quad = nextQuad()
-                fillQuadFromLevelDraw(quad, f, actId, dCellX, dCellY, dIsoX, dIsoY)
-                c.floorQuads.push(quad)
-                nvFloorCells.push(cellKey)
+            for (let floorPass = 1; floorPass <= 2; floorPass += 1) {
+              const nvFloorFilter = shouldApplyFloorFilter113c(nv.areaId, floorPass)
+              for (const f of nv.floors) {
+                if (!f.placement && f.blockCount === 0) continue
+                if (f.tileFlags !== undefined && (f.tileFlags & 0x408) !== 0) continue
+                const layer = f.floorLayer ?? (f.tileFlags !== undefined ? (f.tileFlags >>> 14) & 7 : 1)
+                if (layer !== floorPass) continue
+                const wx = f.x + dIsoX
+                const wy = f.y + dIsoY
+                if (inView(wx, wy, f.placement)) {
+                  const cx = f.cellX + dCellX
+                  const cy = f.cellY + dCellY
+                  const cellKey = packCellKey(cx, cy)
+                  if (drawnFloorCells?.has(cellKey)) continue
+                  const quad = nextQuad()
+                  fillQuadFromLevelDraw(quad, f, actId, dCellX, dCellY, dIsoX, dIsoY)
+                  quad.floorFilter = nvFloorFilter
+                  c.floorQuads.push(quad)
+                  nvFloorCells.push(cellKey)
+                }
               }
             }
             for (const k of nvFloorCells) drawnFloorCells?.add(k)
@@ -1100,22 +1264,24 @@ export class ClientWorldSceneSource implements SceneSource {
           }
         }
 
-        // In widescreen modes (>800x600) on standalone outdoor levels (`IsInside == 0` in Levels.txt and no
-        // stitched `neighbourLevelViews`), generate border skirt margin floor quads for any visible frustum
-        // cells extending outside the map diamond (Issues #1370, #1401). Indoor dungeons (`isInside === true`,
-        // e.g. Catacombs Level 4 areaId=37) must keep authentic black void outside walls instead of stamping
-        // floating floor tiles, and stitched outdoor views rely on `neighbourLevelViews` for adjacent tiles.
-        const isInsideLevel = CANONICAL_LEVEL_LIGHTING[levelId]?.isInside === true
+        // D2Client.dll 0x6FAC40BA..0x6FAC40E2 & 0x6FAC42C1..0x6FAC43BA (`DrawFloors` edge-fill):
+        // enabled when `Levels.txt DrawEdges (+0x09) != 0`, no side panel is open (`panelMode == 0`),
+        // and viewport is `>= 800x600` (stitched outdoor levels rely on `neighbourLevelViews`).
+        // Stamps the Act default floor tile (`D2Common:0x6FD7E0C0`; null for Acts 4/5). At exact
+        // 800x600 (`resMode == 2`), only stamps up to 3 cells past any drawn-floor edge within the
+        // 30/25 sub-tile proximity threshold; widescreen viewports (`> 800x600`) fill the visible
+        // frustum outside the map diamond (Issues #1370, #1401).
         const hasStitchedNeighbours =
           st.neighbourLevelViews !== undefined &&
           st.neighbourLevelViews !== null &&
           st.neighbourLevelViews.length > 0
+        const edgeFloor = defaultFloorSpec === null ? null : (actDefaultFloor ?? sampleFloor)
         if (
-          !isInsideLevel &&
           !hasStitchedNeighbours &&
-          profile.width > 800 &&
-          sampleFloor !== null &&
-          sampleFloor.placement
+          shouldDrawFloorEdges113c(levelId, panelMode, profile.width, profile.height) &&
+          edgeFloor !== null &&
+          edgeFloor.placement &&
+          minFloorSubX <= maxFloorSubX
         ) {
           const cellsX = st.levelView.cellsX
           const cellsY = st.levelView.cellsY
@@ -1123,45 +1289,79 @@ export class ClientWorldSceneSource implements SceneSource {
           const cellMaxX = Math.ceil((maxY - isoOriginY) / 80 + (maxX - isoOriginX) / 160) + 1
           const cellMinY = Math.floor((minY - isoOriginY) / 80 - (maxX - isoOriginX) / 160) - 1
           const cellMaxY = Math.ceil((maxY - isoOriginY) / 80 - (minX - isoOriginX) / 160) + 1
-          for (let cy = cellMinY; cy <= cellMaxY; cy++) {
-            for (let cx = cellMinX; cx <= cellMaxX; cx++) {
-              if (cx >= 0 && cx < cellsX && cy >= 0 && cy < cellsY) {
-                continue
+          const margins = floorEdgeMargins113c(false)
+          const pxSub = Math.trunc(playerLocalSubTile.x)
+          const pySub = Math.trunc(playerLocalSubTile.y)
+          const minDrawnCellX = Math.floor(minFloorSubX / 5)
+          const maxDrawnCellX = Math.floor(maxFloorSubX / 5)
+          const minDrawnCellY = Math.floor(minFloorSubY / 5)
+          const maxDrawnCellY = Math.floor(maxFloorSubY / 5)
+          const fillNegX = pxSub - minFloorSubX < margins.min
+          const fillPosX = maxFloorSubX - pxSub < margins.max
+          const fillNegY = pySub - minFloorSubY < margins.min
+          const fillPosY = maxFloorSubY - pySub < margins.max
+          const isWidescreen = profile.width > 800 || profile.height > 600
+          const emitEdgeCell = (cx: number, cy: number): void => {
+            if (cx >= 0 && cx < cellsX && cy >= 0 && cy < cellsY) return
+            const cellKey = packCellKey(cx, cy)
+            if (drawnFloorCells.has(cellKey)) return
+            const isoX = (cx - cy) * 80 + isoOriginX
+            const isoY = (cx + cy) * 40 + isoOriginY
+            if (inView(isoX, isoY, edgeFloor.placement)) {
+              const quad = nextQuad()
+              fillQuadFromLevelDraw(
+                quad,
+                edgeFloor,
+                actId,
+                cx - edgeFloor.cellX,
+                cy - edgeFloor.cellY,
+                isoX - edgeFloor.x,
+                isoY - edgeFloor.y,
+              )
+              // 0x6FAC3FC3: edge-fill helper passes bFloorFilter = 1 directly to DrawFloorTile.
+              quad.floorFilter = true
+              c.floorQuads.push(quad)
+              drawnFloorCells.add(cellKey)
+            }
+          }
+          if (isWidescreen) {
+            for (let cy = cellMinY; cy <= cellMaxY; cy++) {
+              for (let cx = cellMinX; cx <= cellMaxX; cx++) {
+                emitEdgeCell(cx, cy)
               }
-              const cellKey = packCellKey(cx, cy)
-              if (drawnFloorCells.has(cellKey)) {
-                continue
-              }
-              const isoX = (cx - cy) * 80 + isoOriginX
-              const isoY = (cx + cy) * 40 + isoOriginY
-              if (inView(isoX, isoY, sampleFloor.placement)) {
-                const quad = nextQuad()
-                const dCellX = cx - sampleFloor.cellX
-                const dCellY = cy - sampleFloor.cellY
-                const dIsoX = isoX - sampleFloor.x
-                const dIsoY = isoY - sampleFloor.y
-                fillQuadFromLevelDraw(quad, sampleFloor, actId, dCellX, dCellY, dIsoX, dIsoY)
-                c.floorQuads.push(quad)
-                drawnFloorCells.add(cellKey)
-              }
+            }
+          } else {
+            // D2Client.dll 0x6FAC434A..0x6FAC43BA -> 0x6FAC3FD0..0x6FAC403E:
+            // stamp 3 consecutive cells along the edge's tangent axis, 1 cell outside the border.
+            const pCellX = Math.trunc(pxSub / 5)
+            const pCellY = Math.trunc(pySub / 5)
+            for (let step = 0; step < FLOOR_EDGE_STAMP_COUNT_113C; step++) {
+              if (fillNegX) emitEdgeCell(minDrawnCellX - 1, pCellY - step)
+              if (fillPosX) emitEdgeCell(maxDrawnCellX + 1, pCellY + step)
+              if (fillNegY) emitEdgeCell(pCellX - step, minDrawnCellY - 1)
+              if (fillPosY) emitEdgeCell(pCellX + step, maxDrawnCellY + 1)
             }
           }
         }
       }
 
-      c.lowerWallQuads.sort(
+      // D2Client.dll 0x6FB2A4A2..0x6FB2A4EA: preserve `(cellX + cellY, sortY)` monotonicity for entity
+      // interleaving (`0x6FB4EE90`) while sorting same-cell stacked wall layers ascending by `(dwFlags >> 14) & 7`.
+      const compareWallQuads = (a: SceneTileQuad, b: SceneTileQuad): number =>
+        a.cellX + a.cellY - (b.cellX + b.cellY) ||
+        a.sortY - b.sortY ||
+        a.cellY - b.cellY ||
+        a.cellX - b.cellX ||
+        resolveWallLayer113c(a) - resolveWallLayer113c(b) ||
+        a.worldX - b.worldX ||
+        a.worldY - b.worldY
+      c.lowerWallQuads.sort(compareWallQuads)
+      c.upperWallQuads.sort(compareWallQuads)
+      // D2Client.dll 0x6FAC3A63..0x6FAC3C5F (`DrawRoofs`): outer wall-layer order (`1..4`) before cell order.
+      c.roofQuads.sort(
         (a, b) =>
+          resolveWallLayer113c(a) - resolveWallLayer113c(b) ||
           a.cellX + a.cellY - (b.cellX + b.cellY) ||
-          a.sortY - b.sortY ||
-          a.cellY - b.cellY ||
-          a.cellX - b.cellX ||
-          a.worldX - b.worldX ||
-          a.worldY - b.worldY,
-      )
-      c.upperWallQuads.sort(
-        (a, b) =>
-          a.cellX + a.cellY - (b.cellX + b.cellY) ||
-          a.sortY - b.sortY ||
           a.cellY - b.cellY ||
           a.cellX - b.cellX ||
           a.worldX - b.worldX ||
@@ -1233,6 +1433,7 @@ export class ClientWorldSceneSource implements SceneSource {
       panelShiftX,
       shakeOffsetX: shakeX,
       shakeOffsetY: shakeY,
+      ...(st.gameExiting === true ? { gameExiting: true } : {}),
       floorQuads,
       shadowQuads,
       lowerWallQuads,

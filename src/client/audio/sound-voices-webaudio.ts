@@ -8,8 +8,8 @@
  *   not `AudioBuffer.sampleRate` (`48,000 Hz`), so stolen/resumed voices restart at the exact
  *   1.13c frame offset (`D2Client.dll` `0x6fb0d2d0`).
  * - In 3D/EAX sound mode (`D2sound.#10059 == 2`), `0x6fb0cf90` (`D2sound.#10058`) configures a
- *   `ConvolverNode` wet reverb bus keyed by `SoundEnviron.txt` `eaxEnviron` (`#1758`), and
- *   `StartSound` (`0x6fb0d8fb..0x6fb0d921` -> `D2sound.#10052`) routes non-stereo voices whose
+ *   `ConvolverNode` wet reverb bus keyed by `SoundEnviron.txt` preset parameters (`#1758`), and
+ *   `StartSound` (`0x6fb0d8fb..0x6fb0d921` -> `D2sound.#10026`) routes non-stereo voices whose
  *   `Sounds.txt` row has `Reverb = 1` (`reverb: true`) through the wet reverb send (`1.0f` vs `0.0f`).
  */
 
@@ -46,9 +46,13 @@ interface ContextReverbBus {
   readonly busNode: GainNode
   readonly convolver: ConvolverNode
   readonly wetGain: GainNode
-  readonly impulseCache: Map<number, AudioBuffer>
-  activeEaxEnviron: number
+  readonly impulseCache: Map<string, AudioBuffer>
+  activePresetKey: string
   wetConnected: boolean
+}
+
+function eaxPresetCacheKey113c(preset: SoundEnvironEaxPreset113c, envIdx: number): string {
+  return `${envIdx}:${preset.eaxEnviron}:${preset.eaxDecayTime}:${preset.eaxDecayHF}:${preset.eaxReflectDelay}:${preset.eaxRevDelay}:${preset.eaxEnvDiff}`
 }
 
 /** Converts EAX millibels (`-10000..2000`) to linear amplitude (`0` at `-10000`). */
@@ -57,12 +61,15 @@ export function eaxMillibelsToGain113c(mb: number): number {
   return 10 ** (Math.min(2000, mb) / 2000)
 }
 
-/** Computes the wet reverb return gain for a `SoundEnvironEaxPreset113c`. */
+/**
+ * Computes the wet reverb return gain for a `SoundEnvironEaxPreset113c` (`0x6fb0cf90`).
+ * Allows positive `eaxReverb` millibel boosts (22 `SoundEnviron.txt` rows have `+83..+441 mB`).
+ */
 export function computeEaxWetReverbGain113c(preset: SoundEnvironEaxPreset113c | null): number {
   if (preset === null || preset.eaxEnviron <= 0 || preset.eaxRoomVol <= -10000) {
     return 0
   }
-  const combinedMb = preset.eaxRoomVol + Math.min(0, preset.eaxReverb)
+  const combinedMb = preset.eaxRoomVol + preset.eaxReverb
   return eaxMillibelsToGain113c(combinedMb)
 }
 
@@ -86,8 +93,13 @@ export function createEaxImpulseResponse113c(
   const hfRatio = Math.max(0.1, Math.min(2.0, preset.eaxDecayHF > 0 ? preset.eaxDecayHF : 0.5))
   const diffusion = Math.max(0.1, Math.min(1.0, preset.eaxEnvDiff > 0 ? preset.eaxEnvDiff : 1.0))
 
-  // Deterministic PRNG seeded from eaxEnviron so impulse responses are reproducible.
-  let seed = ((preset.eaxEnviron * 0x45d9f3b) ^ 0x6fb0cf90) >>> 0
+  // Deterministic PRNG seeded from preset parameters so distinct environments with shared eaxEnviron get distinct IRs.
+  let seed =
+    ((preset.eaxEnviron * 0x45d9f3b) ^
+      (Math.round(decaySec * 1000) * 0x119de1f3) ^
+      (Math.round(preDelaySec * 10000) * 0x27d4eb2d) ^
+      0x6fb0cf90) >>>
+    0
   const nextSample = (): number => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
     return (seed / 0x80000000) - 1.0
@@ -119,11 +131,14 @@ export class WebAudioSoundVoices implements SoundVoiceBackend {
   private readonly lastGains = new Map<number, { left: number; right: number }>()
   private readonly pendingTokens = new Map<number, number>()
   private readonly voiceReverbMix = new Map<number, number>()
+  private readonly voiceOcclusion = new Map<number, number>()
   private focusMuted = false
   private threeDSoundEnabled = false
   private currentEaxPreset: SoundEnvironEaxPreset113c | null = null
   private currentEaxEnvIdx = 0
   private reverbBus: ContextReverbBus | null = null
+  private deferredStopTime: number | null = null
+  private readonly deferredStoppedVoices = new Set<ActiveVoiceNodes>()
 
   constructor(
     output: () => WebAudioOutputBus113c | null,
@@ -151,6 +166,10 @@ export class WebAudioSoundVoices implements SoundVoiceBackend {
     } else if (this.threeDSoundEnabled && this.currentEaxPreset !== null) {
       this.syncReverbBusPreset()
     }
+    for (const voice of this.voices.keys()) {
+      this.syncVoiceDryGains(voice)
+      this.syncVoiceReverbSend(voice)
+    }
   }
 
   is3DSoundEnabled(): boolean {
@@ -160,13 +179,11 @@ export class WebAudioSoundVoices implements SoundVoiceBackend {
   /**
    * D2Client.dll 0x6fb0cf90 -> D2sound.#10058 (`0x6fabd306`):
    * Sets the active `SoundEnviron.txt` EAX preset for the wet `ConvolverNode` reverb bus.
+   * Respects `threeDSoundEnabled` (`D2sound.#10059 == 2`) without flipping it unconditionally.
    */
   setEaxPreset(preset: SoundEnvironEaxPreset113c | null, envIdx = 0): void {
     this.currentEaxPreset = preset
     this.currentEaxEnvIdx = envIdx
-    if (preset !== null && preset.eaxEnviron > 0 && preset.eaxRoomVol > -10000) {
-      this.threeDSoundEnabled = true
-    }
     this.syncReverbBusPreset()
   }
 
@@ -188,16 +205,68 @@ export class WebAudioSoundVoices implements SoundVoiceBackend {
   }
 
   /**
-   * D2Client.dll 0x6fb0d8fb..0x6fb0d921 -> D2sound.#10052 (`0x6fabd33c`):
+   * D2Client.dll 0x6fb0d8fb..0x6fb0d921 -> D2sound.#10026 (`0x6fabd33c`):
    * Sets the per-voice wet reverb send mix (`1.0` when `Reverb = 1`, `0.0` when `Reverb = 0`).
    */
   setReverbMix(voice: number, mix: number): void {
     const normalized = Number.isFinite(mix) && mix > 0 ? Math.min(1, mix) : 0
     this.voiceReverbMix.set(voice, normalized)
+    this.syncVoiceReverbSend(voice)
+  }
+
+  /**
+   * D2Client.dll 0x6fb0d1d0 -> D2sound.#10051 (`0x6F9B6CE0`) `SetOcclusion(sample, occlusion)`:
+   * Stores per-voice occlusion (`0.0..1.0`) and applies EAX2 `DSPROPERTY_EAXBUFFER_OCCLUSION`
+   * (`#10060(0.0, 1.0, 1.0 - occ)`) attenuation to the voice's dry gains (`leftGain`/`rightGain`),
+   * which feeds both the direct bus and the downstream `merger -> reverbSendGain` wet send
+   * equally (without double-attenuating `(1 - occ)^2`) when EAX2 (`soundMode == 2`) is active.
+   */
+  setOcclusion(voice: number, occlusion: number): void {
+    const clamped = Number.isFinite(occlusion) ? Math.max(0, Math.min(1, occlusion)) : 0
+    this.voiceOcclusion.set(voice, clamped)
+    this.syncVoiceDryGains(voice)
+    this.syncVoiceReverbSend(voice)
+  }
+
+  getVoiceOcclusion(voice: number): number {
+    return this.voiceOcclusion.get(voice) ?? 0
+  }
+
+  /** Returns the current applied dry `GainNode` values for an active voice (diagnostic/testing). */
+  getActiveVoiceDryGains(voice: number): { readonly left: number; readonly right: number } | null {
     const active = this.voices.get(voice)
-    if (active?.reverbSendGain !== null && active?.reverbSendGain !== undefined) {
-      active.reverbSendGain.gain.value = normalized
+    if (active === undefined) return null
+    return {
+      left: active.leftGain.gain.value,
+      right: active.rightGain.gain.value,
     }
+  }
+
+  private computeEaxDryOcclusionScale(voice: number, soundId: number): number {
+    if (!this.threeDSoundEnabled) return 1
+    const row = SOUNDS_113C[soundId]
+    if (row?.stereo) return 1
+    const occ = this.voiceOcclusion.get(voice) ?? 0
+    return Math.max(0, 1 - occ)
+  }
+
+  private syncVoiceDryGains(voice: number): void {
+    const active = this.voices.get(voice)
+    if (active === undefined) return
+    const last = this.lastGains.get(voice)
+    if (last === undefined) return
+    const occScale = this.computeEaxDryOcclusionScale(voice, active.soundId)
+    active.leftGain.gain.value = last.left * occScale
+    active.rightGain.gain.value = last.right * occScale
+  }
+
+  private syncVoiceReverbSend(voice: number): void {
+    const active = this.voices.get(voice)
+    if (active?.reverbSendGain === null || active?.reverbSendGain === undefined) return
+    // `merger` is downstream of `leftGain`/`rightGain`, so the wet send automatically inherits
+    // the `(1 - occ)` EAX2 occlusion factor applied to `leftGain`/`rightGain`.
+    const mix = this.threeDSoundEnabled ? (this.voiceReverbMix.get(voice) ?? 0) : 0
+    active.reverbSendGain.gain.value = mix
   }
 
   getVoiceReverbMix(voice: number): number {
@@ -219,37 +288,88 @@ export class WebAudioSoundVoices implements SoundVoiceBackend {
     return this.reverbBus?.convolver ?? null
   }
 
-  start(voice: number, soundId: number, loop: boolean, offsetFrames: number, _loopStartFrames = 0): void {
-    const preconfiguredMix = this.voiceReverbMix.get(voice)
-    this.stop(voice)
-    if (preconfiguredMix !== undefined) {
-      this.voiceReverbMix.set(voice, preconfiguredMix)
+  /**
+   * Returns the EAX wet `ConvolverNode` when 3D/EAX mode (`soundMode == 2`) and a valid room preset
+   * are active, allowing streamed `Reverb = 1` audio (e.g., `SpeechStreamer`) to tap the shared EAX bus.
+   */
+  getActiveReverbConvolver(outOverride?: WebAudioOutputBus113c): ConvolverNode | null {
+    if (!this.threeDSoundEnabled) return null
+    const preset = this.currentEaxPreset
+    if (preset === null || preset.eaxEnviron <= 0 || preset.eaxRoomVol <= -10000) {
+      return null
     }
+    const out = outOverride ?? this.getOutput()
+    if (out === null) return null
+    return this.ensureReverbBus(out)?.convolver ?? null
+  }
+
+  /** Diagnostic map sizes for leak verification (`D2Sound:0x6F9B6980`). */
+  getTrackedMapSizes(): {
+    readonly voices: number
+    readonly lastGains: number
+    readonly pendingTokens: number
+    readonly voiceReverbMix: number
+    readonly voiceOcclusion: number
+  } {
+    return {
+      voices: this.voices.size,
+      lastGains: this.lastGains.size,
+      pendingTokens: this.pendingTokens.size,
+      voiceReverbMix: this.voiceReverbMix.size,
+      voiceOcclusion: this.voiceOcclusion.size,
+    }
+  }
+
+  start(voice: number, soundId: number, loop: boolean, offsetFrames: number, loopStartFrames = 0): void {
+    const preconfiguredMix = this.voiceReverbMix.get(voice)
+    const preconfiguredOcc = this.voiceOcclusion.get(voice)
+    this.stop(voice)
     // #1363: When focus-muted in background instance, skip creating WebAudio nodes for
     // transient one-shot SFX (!loop) to save CPU/WebAudio graph overhead while keeping
     // looping ambient/environment voices alive for seamless focus restoration.
+    // Do NOT re-insert preconfigured metadata until committed to playing or queueing async load.
     if (this.focusMuted && !loop) return
     const out = this.getOutput()
     if (out === null) return
     const resolved = this.getBuffer(soundId)
     if (resolved !== undefined) {
-      this.startWithResolved(voice, soundId, loop, offsetFrames, out, resolved)
+      if (preconfiguredMix !== undefined) this.voiceReverbMix.set(voice, preconfiguredMix)
+      if (preconfiguredOcc !== undefined) this.voiceOcclusion.set(voice, preconfiguredOcc)
+      this.startWithResolved(voice, soundId, loop, offsetFrames, loopStartFrames, out, resolved)
       return
     }
     if (this.loadBuffer === undefined) return
 
+    if (preconfiguredMix !== undefined) this.voiceReverbMix.set(voice, preconfiguredMix)
+    if (preconfiguredOcc !== undefined) this.voiceOcclusion.set(voice, preconfiguredOcc)
     const token = (this.pendingTokens.get(voice) ?? 0) + 1
     this.pendingTokens.set(voice, token)
     void this.loadBuffer(soundId)
       .then((loaded) => {
-        if (loaded === undefined) return
         if (this.pendingTokens.get(voice) !== token) return
+        this.pendingTokens.delete(voice)
+        if (loaded === undefined) {
+          this.lastGains.delete(voice)
+          this.voiceReverbMix.delete(voice)
+          this.voiceOcclusion.delete(voice)
+          return
+        }
         const currentOut = this.getOutput()
-        if (currentOut === null) return
-        this.startWithResolved(voice, soundId, loop, offsetFrames, currentOut, loaded)
+        if (currentOut === null) {
+          this.lastGains.delete(voice)
+          this.voiceReverbMix.delete(voice)
+          this.voiceOcclusion.delete(voice)
+          return
+        }
+        this.startWithResolved(voice, soundId, loop, offsetFrames, loopStartFrames, currentOut, loaded)
       })
       .catch(() => {
-        /* ignore decode failure */
+        if (this.pendingTokens.get(voice) === token) {
+          this.pendingTokens.delete(voice)
+          this.lastGains.delete(voice)
+          this.voiceReverbMix.delete(voice)
+          this.voiceOcclusion.delete(voice)
+        }
       })
   }
 
@@ -286,8 +406,8 @@ export class WebAudioSoundVoices implements SoundVoiceBackend {
         busNode,
         convolver,
         wetGain,
-        impulseCache: new Map<number, AudioBuffer>(),
-        activeEaxEnviron: 0,
+        impulseCache: new Map<string, AudioBuffer>(),
+        activePresetKey: '',
         wetConnected: true,
       }
     }
@@ -300,7 +420,7 @@ export class WebAudioSoundVoices implements SoundVoiceBackend {
     if (!this.threeDSoundEnabled || preset === null || preset.eaxEnviron <= 0 || preset.eaxRoomVol <= -10000) {
       if (this.reverbBus !== null) {
         this.reverbBus.wetGain.gain.value = 0
-        this.reverbBus.activeEaxEnviron = 0
+        this.reverbBus.activePresetKey = ''
         if (this.reverbBus.wetConnected) {
           try {
             this.reverbBus.wetGain.disconnect()
@@ -339,8 +459,8 @@ export class WebAudioSoundVoices implements SoundVoiceBackend {
         busNode: out.node,
         convolver,
         wetGain,
-        impulseCache: new Map<number, AudioBuffer>(),
-        activeEaxEnviron: 0,
+        impulseCache: new Map<string, AudioBuffer>(),
+        activePresetKey: '',
         wetConnected: true,
       }
     } else if (!this.reverbBus.wetConnected) {
@@ -348,14 +468,15 @@ export class WebAudioSoundVoices implements SoundVoiceBackend {
       this.reverbBus.wetConnected = true
     }
     const bus = this.reverbBus
-    if (bus.activeEaxEnviron !== preset.eaxEnviron) {
-      let ir = bus.impulseCache.get(preset.eaxEnviron)
+    const presetKey = eaxPresetCacheKey113c(preset, this.currentEaxEnvIdx)
+    if (bus.activePresetKey !== presetKey) {
+      let ir = bus.impulseCache.get(presetKey)
       if (ir === undefined) {
         ir = createEaxImpulseResponse113c(bus.ctx, preset)
-        bus.impulseCache.set(preset.eaxEnviron, ir)
+        bus.impulseCache.set(presetKey, ir)
       }
       bus.convolver.buffer = ir
-      bus.activeEaxEnviron = preset.eaxEnviron
+      bus.activePresetKey = presetKey
     }
     bus.wetGain.gain.value = computeEaxWetReverbGain113c(preset)
   }
@@ -365,20 +486,36 @@ export class WebAudioSoundVoices implements SoundVoiceBackend {
     soundId: number,
     loop: boolean,
     offsetFrames: number,
+    loopStartFrames: number,
     out: WebAudioOutputBus113c,
     resolved: ResolvedVoiceBuffer113c,
   ): void {
     const { ctx, node: busNode } = out
     const { buffer, sourceSampleRate } = resolved
+    const rate = sourceSampleRate > 0 ? sourceSampleRate : 22_050
     const source = ctx.createBufferSource()
     source.buffer = buffer
     source.loop = loop
+    // D2Client 0x6FB0D7A0 -> D2sound.#10050 (`0x6F9B67F0` SetLoopStart): wrap looped SFX at Block 1
+    // so intro attacks play only once (70 non-streamed looped SFX rows with nBlocks == 1, block1 > 0).
+    if (loop && loopStartFrames > 0) {
+      const rawLoopStartSec = loopStartFrames / rate
+      source.loopStart =
+        buffer.duration > 0
+          ? Math.min(rawLoopStartSec, Math.max(0, buffer.duration - 1e-6))
+          : rawLoopStartSec
+      if (buffer.duration > 0) {
+        source.loopEnd = buffer.duration
+      }
+    }
 
     const leftGain = ctx.createGain()
     const rightGain = ctx.createGain()
     const prev = this.lastGains.get(voice)
-    leftGain.gain.value = prev !== undefined ? prev.left : 1
-    rightGain.gain.value = prev !== undefined ? prev.right : 1
+    const dryOccScale = this.computeEaxDryOcclusionScale(voice, soundId)
+    // Start silent (0) until UpdateChannel -> setGains supplies authentic volume/pan (`0x6FB0D7A0`).
+    leftGain.gain.value = prev !== undefined ? prev.left * dryOccScale : 0
+    rightGain.gain.value = prev !== undefined ? prev.right * dryOccScale : 0
 
     const merger = ctx.createChannelMerger(2)
     let splitter: ChannelSplitterNode | null = null
@@ -395,7 +532,7 @@ export class WebAudioSoundVoices implements SoundVoiceBackend {
     rightGain.connect(merger, 0, 1)
     merger.connect(busNode)
 
-    // #1758 (0x6fb0cf90 / 0x6fb0d8fb..0x6fb0d921): Connect Reverb=1 voices to the EAX ConvolverNode send in 3D mode.
+    // #1758 (0x6fb0cf90 / 0x6fb0d8fb..0x6fb0d921 -> D2sound.#10026): Connect Reverb=1 voices to EAX ConvolverNode send.
     let reverbSendGain: GainNode | null = null
     const reverbMix = this.resolveEffectiveReverbMix(voice, soundId)
     this.voiceReverbMix.set(voice, reverbMix)
@@ -403,13 +540,13 @@ export class WebAudioSoundVoices implements SoundVoiceBackend {
       const bus = this.ensureReverbBus(out)
       if (bus !== null) {
         reverbSendGain = ctx.createGain()
+        // `merger` is downstream of `leftGain`/`rightGain`, so EAX2 occlusion already scales the wet send.
         reverbSendGain.gain.value = reverbMix
         merger.connect(reverbSendGain)
         reverbSendGain.connect(bus.convolver)
       }
     }
 
-    const rate = sourceSampleRate > 0 ? sourceSampleRate : 22_050
     const rawOffsetSec = Math.max(0, offsetFrames) / rate
     const offsetSec =
       buffer.duration > 0 && !loop
@@ -431,7 +568,10 @@ export class WebAudioSoundVoices implements SoundVoiceBackend {
       const current = this.voices.get(voice)
       if (current === entry) {
         this.voices.delete(voice)
+        this.lastGains.delete(voice)
+        this.pendingTokens.delete(voice)
         this.voiceReverbMix.delete(voice)
+        this.voiceOcclusion.delete(voice)
         this.disconnectNodes(entry)
       }
     }
@@ -439,24 +579,73 @@ export class WebAudioSoundVoices implements SoundVoiceBackend {
   }
 
   setGains(voice: number, left: number, right: number): void {
-    this.lastGains.set(voice, { left, right })
     const active = this.voices.get(voice)
-    if (active === undefined) return
-    active.leftGain.gain.value = left
-    active.rightGain.gain.value = right
+    if (active !== undefined) {
+      this.lastGains.set(voice, { left, right })
+      const occScale = this.computeEaxDryOcclusionScale(voice, active.soundId)
+      active.leftGain.gain.value = left * occScale
+      active.rightGain.gain.value = right * occScale
+    } else if (this.pendingTokens.has(voice)) {
+      this.lastGains.set(voice, { left, right })
+    }
+  }
+
+  /**
+   * Schedules subsequent `stop()` calls to halt `AudioBufferSourceNode`s at `whenSec` (used during
+   * `D2sound!#10023` 180 ms global exit fade-out so voices fade through `masterGain` without clicks).
+   */
+  setDeferredStopTime(whenSec: number | null): void {
+    this.deferredStopTime = whenSec !== null && Number.isFinite(whenSec) && whenSec >= 0 ? whenSec : null
+  }
+
+  /** Immediately halts and disconnects any voices awaiting a deferred fade-out stop. */
+  flushDeferredStops(): void {
+    if (this.deferredStoppedVoices.size === 0) return
+    for (const active of [...this.deferredStoppedVoices]) {
+      this.deferredStoppedVoices.delete(active)
+      try {
+        active.source.onended = null
+        active.source.stop()
+      } catch {
+        // Ignore if already stopped
+      }
+      this.disconnectNodes(active)
+    }
   }
 
   stop(voice: number): void {
-    this.pendingTokens.set(voice, (this.pendingTokens.get(voice) ?? 0) + 1)
+    // D2Sound:0x6F9B6980: only invalidate an in-flight async load; never insert unbounded keys for idle voices.
+    if (this.pendingTokens.has(voice)) {
+      this.pendingTokens.delete(voice)
+    }
+    this.lastGains.delete(voice)
     this.voiceReverbMix.delete(voice)
+    this.voiceOcclusion.delete(voice)
     const active = this.voices.get(voice)
     if (active === undefined) return
     this.voices.delete(voice)
-    try {
-      active.source.onended = null
-      active.source.stop()
-    } catch {
-      // Ignore if already stopped
+    if (this.deferredStopTime !== null) {
+      const stopAt = this.deferredStopTime
+      this.deferredStoppedVoices.add(active)
+      active.source.onended = () => {
+        if (this.deferredStoppedVoices.delete(active)) {
+          this.disconnectNodes(active)
+        }
+      }
+      try {
+        active.source.stop(stopAt)
+        return
+      } catch {
+        this.deferredStoppedVoices.delete(active)
+        active.source.onended = null
+      }
+    } else {
+      try {
+        active.source.onended = null
+        active.source.stop()
+      } catch {
+        // Ignore if already stopped
+      }
     }
     this.disconnectNodes(active)
   }
@@ -468,6 +657,7 @@ export class WebAudioSoundVoices implements SoundVoiceBackend {
     this.pendingTokens.clear()
     this.lastGains.clear()
     this.voiceReverbMix.clear()
+    this.voiceOcclusion.clear()
   }
 
   private disconnectNodes(active: ActiveVoiceNodes): void {

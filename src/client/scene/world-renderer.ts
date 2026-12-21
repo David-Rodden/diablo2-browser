@@ -1,4 +1,12 @@
-import { CANONICAL_113C_OVERLAYS } from '../../common/skills/missiles-data.ts'
+import { SKILLS_BY_ID } from '../../common/data/skills-catalog.ts'
+import { SKILL_CLIENT_ROWS_113C } from '../../common/skills/skill-client-113c.ts'
+import { CANONICAL_113C_MISSILES, CANONICAL_113C_OVERLAYS } from '../../common/skills/missiles-data.ts'
+import {
+  isUnitDrawUnder113c,
+  setActiveActForStateColorshifts113c,
+  setArtlessMissileDrawableFilter,
+  setArtlessOverlayDrawableFilter,
+} from '../view/unit-drawables.ts'
 import { resolveSkillSequenceFrame } from '../../common/skills/skill-anim-modes.ts'
 import {
   computeAnimFrameIndex,
@@ -39,6 +47,14 @@ import {
   type LoadedMeshSkinUnit,
   type MeshSkinRuntime,
 } from '../render/character-skin-cache.ts'
+import {
+  getGlobalD2rVfxService,
+  type D2rVfxService,
+} from '../render/d2r-vfx/d2r-vfx-service.ts'
+import type {
+  D2rVfxRenderer,
+  D2rVfxSceneEntity,
+} from '../render/d2r-vfx/d2r-vfx-renderer.ts'
 import type { MeshSkinPlayMode } from '../render/mesh-skin-animator.ts'
 import {
   resolveMeshSkinLook,
@@ -89,6 +105,15 @@ import {
 import { isTownLevel } from '../../common/world/scene-population.ts'
 import { hasMonStats2Flag, MONSTATS2_FLAGINDEX } from '../../common/units/monstats2-flags.ts'
 import { getMonsterCofHitBox113c } from '../../common/units/cof-boxes-113c.ts'
+import {
+  MONSTER_MODE_TOKENS_113C,
+  PLAYER_MODE_TOKENS_113C,
+  monsterToPlayerMode113c,
+  playerToMonsterMode113c,
+  resolveEffectiveUnitGfx113c,
+  resolveMorphMonsterClassId113c,
+  type UnitStatesLike113c,
+} from '../../common/units/unit-transform-mode-113c.ts'
 import { MONSTATS_113C_ROWS } from '../../common/units/monstats-113c-data.ts'
 import { getMonsterKindByClassId, getSuperUniqueByIndex } from '../../common/units/monsters-data.ts'
 import { MONSTER_CLASS_TO_PET_TYPE_IDX } from '../../common/units/pet-type-table.ts'
@@ -111,10 +136,12 @@ import {
 const FEET_HEIGHT = 10
 
 import type { AutomapView } from '../automap/automap-view.ts'
-import type {
-  SceneFrameSnapshot,
-  SceneSource,
-  SceneTileQuad,
+import {
+  ROOF_WALL_LAYER_COUNT_113C,
+  resolveWallLayer113c,
+  type SceneFrameSnapshot,
+  type SceneSource,
+  type SceneTileQuad,
 } from '../view/scene-source.ts'
 import type {
   SceneEntityDrawable,
@@ -153,6 +180,7 @@ import {
   applyLightingInputs,
   unitFlatLightInto,
   wallColumnTintsInto113c,
+  type LightEmitterInput,
   type LightingPassTargets,
   type MutableWallColumnTints,
 } from './lighting-presets.ts'
@@ -321,6 +349,10 @@ export function clearMissingArtEntries(): void {
 export function clearWorldRendererTransientState(): void {
   dropStartMsByItemId.clear()
   oneShotStartMsByUnitKey.clear()
+  d2rArtlessFilterOwner = null
+  setArtlessMissileDrawableFilter(null)
+  setArtlessOverlayDrawableFilter(null)
+  d2rTimelineModeByUnit.clear()
 }
 
 const FONT16_LABEL_WIDTH_CACHE = new WeakMap<object, Map<string, number>>()
@@ -337,7 +369,7 @@ function measureFont16LabelWidthCached(
   }
   const hit = byText.get(labelText)
   if (hit !== undefined) return hit
-  const width = Math.max(40, font.measureText(labelText, 'font16') + 14)
+  const width = font.measureText(labelText, 'font16') + 8
   if (byText.size >= FONT16_LABEL_WIDTH_MAX) {
     const oldest = byText.keys().next().value
     if (oldest !== undefined) byText.delete(oldest)
@@ -430,6 +462,7 @@ export class TileAtlasGpuCache {
 
   ensureActPalette(actId: number): void {
     const normalizedAct = Math.max(1, Math.min(5, Math.floor(actId || 1)))
+    setActiveActForStateColorshifts113c(normalizedAct)
     const existing = this.paletteBytesByAct.get(normalizedAct)
     if (existing) {
       if (this.activePaletteAct !== normalizedAct) {
@@ -738,6 +771,7 @@ export interface SceneSourceRenderContext {
   readonly tileGpuCache?: TileAtlasGpuCache | null | undefined
   readonly paperdollGpuCache?: PlayerPaperdollGpuCache | null | undefined
   readonly characterSkinService?: CharacterSkinService | null | undefined
+  readonly d2rVfxService?: D2rVfxService | null | undefined
   readonly activePlayerUnitId?: number | undefined
   /** `D2Client.dll 0x6FB712D7`: `g_QuestAvail[1] != 0` (`S2C 0x5E` byte 1, Den of Evil availability). */
   readonly denQuestAvailable?: boolean | undefined
@@ -815,7 +849,12 @@ function resolveOnlineMonsterArt(
 /**
  * D2Client.dll 1.13c @ 0x6fb1aa30 / 0x6fb1ba90 -> D2gfx.#10011 (0x6fa8afd0, vtable +0x90) ->
  * D2Gdi 0x6f876360 -> D2CMP.#10072 (0x6fe22480):
- * Isometric perspective ground shadow tint and quad projection (`scaleY = 0.5`, `shearX = -0.5` towards top-left).
+ * Foot-pivoted isometric ground shadow projection:
+ * - `offsetY = (drawY + height) - unitWorldY` (DC6/DCC frame bottom offset relative to ground foot)
+ * - `halfOffY = Math.trunc(offsetY / 2)` (`cdq; sub eax, edx; sar eax, 1` @ `0x6fe224f8..0x6fe224fb`)
+ * - `blX = drawX + halfOffY`, `bottomY = unitWorldY + halfOffY` (`0x6fe224fd..0x6fe2250b`)
+ * - `shadowHeight = height >>> 1` (`shr esi, 1` @ `0x6fe2251a`), `shearX = -shadowHeight`.
+ * When `unitWorldY` is omitted, defaults to `offsetY = 0` (`bottomY = drawY + height`, `blX = drawX`).
  */
 export const SHADOW_TINT: readonly [number, number, number, number] = [0, 0, 0, 0.5]
 
@@ -824,6 +863,7 @@ export function computeUnitShadowQuad(
   drawY: number,
   width: number,
   height: number,
+  unitWorldY?: number,
 ): {
   readonly x0: number
   readonly y0: number
@@ -842,14 +882,16 @@ export function computeUnitShadowQuad(
   readonly brX: number
   readonly brY: number
 } {
-  const bottomY = drawY + height
-  const shadowHeight = height * 0.5
+  const offsetY = unitWorldY !== undefined ? drawY + height - unitWorldY : 0
+  const halfOffY = Math.trunc(offsetY / 2)
+  const bottomY = unitWorldY !== undefined ? unitWorldY + halfOffY : drawY + height
+  const shadowHeight = Math.max(0, Math.floor(height)) >>> 1
   const topY = bottomY - shadowHeight
   const shearX = -shadowHeight
-  const tlX = drawX + shearX
-  const trX = drawX + width + shearX
-  const blX = drawX
-  const brX = drawX + width
+  const blX = drawX + halfOffY
+  const brX = blX + width
+  const tlX = blX + shearX
+  const trX = brX + shearX
   return {
     x0: tlX,
     y0: topY,
@@ -878,12 +920,30 @@ export function drawUnitPerspectiveShadow(
   atlas?: AtlasHandle,
   overrideWidth?: number,
   overrideHeight?: number,
+  unitWorldY?: number,
+  altitude = 0,
+  trajOffsetX = 0,
+  trajOffsetY = 0,
 ): void {
   if (typeof renderer.drawQuad !== 'function') return
   const w = overrideWidth ?? frame.width
   const h = overrideHeight ?? frame.height
   if (w <= 0 || h <= 0 || (frame.width <= 1 && frame.height <= 1)) return
-  const q = computeUnitShadowQuad(drawX, drawY, w, h)
+  // D2Client.dll 0x6FB1BBE0..0x6FB1BC06: in 2D ortho mode, airborne altitude (`screenZ = -altitude`)
+  // shifts BOTH shadow X and Y by `trunc(screenZ / 2)` plus any 3D trajectory isometric offset.
+  const safeAltitude = Number.isFinite(altitude) ? altitude : 0
+  const safeTrajX = Number.isFinite(trajOffsetX) ? trajOffsetX : 0
+  const safeTrajY = Number.isFinite(trajOffsetY) ? trajOffsetY : 0
+  const halfScreenZ = safeAltitude !== 0 ? Math.trunc(-safeAltitude / 2) : 0
+  const shiftX = halfScreenZ + safeTrajX
+  const shiftY = halfScreenZ + safeTrajY
+  const q = computeUnitShadowQuad(
+    drawX + shiftX,
+    drawY + shiftY,
+    w,
+    h,
+    unitWorldY !== undefined ? unitWorldY + shiftY : undefined,
+  )
   renderer.drawQuad(frame, q.x0, q.y0, q.x1, q.y1, q.x2, q.y2, q.x3, q.y3, {
     ...(atlas !== undefined ? { atlas } : {}),
     tint: SHADOW_TINT,
@@ -913,22 +973,59 @@ function unitHasState113c(unit: SceneUnitDrawable, stateId: number): boolean {
 
 /**
  * 1.13c `D2Client.dll` unit shadow gating (`0x6FB1AA30` / `0x6FB1BA90`, #1722):
- * - Monster spawn (`0x6FAFE942..0x6FAFE95D` -> `0x6FAB13D0`) sets `unit+0xC4 |= 0x20` when
- *   `MonStats2.txt` flag 14 (`Shadow`, `MONSTATS2_FLAGINDEX.SHADOW`) is clear.
  * - `0x6FB1AA3A..0x6FB1AA5D` / `0x6FB1BAA5..0x6FB1BAC8` return without drawing when
  *   `unit+0xC4 & 0x20` is set or `D2Common.#10494(unit, 0x92)` (`STATE_INVIS = 146`) is non-zero.
+ * - `0x6FB1AA89..0x6FB1AAA7` resolves state transforms (`D2Common.#10350`) prior to gating.
+ * - `UNIT_MONSTER`: gates on `MonStats2.SHADOW` (bit 14); disguised player-model summons (`356/357/417/418`)
+ *   cast player shadows while alive.
+ * - `UNIT_OBJECT` (`0x6FB1AAF1..0x6FB1AB08`): requires `Objects.txt Draw (+0x150) != 0` and
+ *   per-mode `BlocksLight[mode] (+0x118) != 0`.
  */
 export function shouldDrawUnitShadow113c(unit: SceneUnitDrawable): boolean {
   if (unit.isCorpse || Boolean((unit as { dead?: boolean }).dead)) return false
-  if (unit.unitKind === 'player') {
-    if (unit.mode === 0 || unit.mode === 17) return false
-  } else if (unit.unitKind === 'monster') {
-    if (unit.mode === 0 || unit.mode === 12) return false
-    if (!hasMonStats2Flag(unit.classId, MONSTATS2_FLAGINDEX.SHADOW)) return false
-  }
   if (typeof unit.flags === 'number' && (unit.flags & 0x20) !== 0) return false
   if (unitHasState113c(unit, STATE_INVIS_113C)) return false
-  return true
+  const unitStates = unit.states ?? (unit as { readonly activeStates?: UnitStatesLike113c }).activeStates
+  if (unit.unitKind === 'player') {
+    if (unit.mode === 0 || unit.mode === 17) return false
+    const eff = resolveEffectiveUnitGfx113c({
+      unitType: 'player',
+      classId: unit.classId,
+      mode: unit.mode,
+      activeSeqMode: unit.mode === 18 ? unit.activeSeqMode : undefined,
+      states: unitStates,
+    })
+    const morphClassId =
+      eff.transformed && eff.unitType === 'monster'
+        ? eff.classId
+        : resolveMorphMonsterClassId113c(unit.token)
+    if (morphClassId !== undefined) {
+      return hasMonStats2Flag(morphClassId, MONSTATS2_FLAGINDEX.SHADOW)
+    }
+    return true
+  }
+  if (unit.unitKind === 'monster') {
+    if (unit.mode === 0 || unit.mode === 12) return false
+    const eff = resolveEffectiveUnitGfx113c({
+      unitType: 'monster',
+      classId: unit.classId,
+      mode: unit.mode,
+      activeSeqMode: unit.mode === 14 ? unit.activeSeqMode : undefined,
+      states: unitStates,
+    })
+    if (eff.transformed && eff.unitType === 'player') return true
+    return hasMonStats2Flag(eff.classId, MONSTATS2_FLAGINDEX.SHADOW)
+  }
+  if (unit.unitKind === 'object') {
+    const rec = OBJECTS_TXT_113C[unit.classId]
+    if (!rec || rec.draw === 0) return false
+    const modeIdx = Math.max(0, Math.min(7, Math.floor(unit.mode || 0)))
+    return (rec.blocksLight[modeIdx] ?? 0) !== 0
+  }
+  if (unit.unitKind === 'item') {
+    return unit.mode === 3 || unit.mode === 5
+  }
+  return false
 }
 
 /**
@@ -1317,7 +1414,7 @@ function drawMeshSkinUnit(
     const shH = Math.max(1, Math.round(spec.box.footY * meshUnit.shadowScale))
     const shX = Math.round(drawX + (drawW - shW) * 0.5)
     const shY = Math.round(unit.worldY + meshUnit.shadowOffsetY - shH)
-    drawUnitPerspectiveShadow(renderer, shadowFrame, shX, shY, frame.atlas, shW, shH)
+    drawUnitPerspectiveShadow(renderer, shadowFrame, shX, shY, frame.atlas, shW, shH, unit.worldY + meshUnit.shadowOffsetY)
   }
 
   renderer.draw(frame, drawX, drawY, {
@@ -1365,14 +1462,19 @@ function drawPlayerMeshSkin(
   if (meshUnit === null || meshUnit === 'loading') return false
   const isMorph = morphToken !== null
 
+  // Derive modeToken from unit.mode so non-morphed mesh-skin players still execute the
+  // multi-frame `modeToken === 'sq'` sequence path (`D2Common.#10175` 0x6FD7F1B0).
   const modeToken = PLR_MODES[unit.mode]?.token.toLowerCase() ?? 'nu'
   // A morph model has its own skeleton, so it animates under its own key.
   const unitKey = isMorph ? `player:${unit.unitId}:${morphToken}` : `player:${unit.unitId}`
   const isHeldCorpse = Boolean(unit.isCorpse) && modeToken !== 'dt'
   let rawKey = isHeldCorpse ? 'dd' : modeToken
   let sequenceProgress: number | null = null
-  if (!unit.isCorpse && modeToken === 'sq' && isMorph) {
-    rawKey = 'a1'
+  if (!unit.isCorpse && isMorph) {
+    const morphClassId = resolveMorphMonsterClassId113c(morphToken)
+    const morphBaseMode = unit.mode === 18 && unit.activeSeqMode !== undefined ? unit.activeSeqMode : unit.mode
+    const monMode = playerToMonsterMode113c(morphBaseMode, morphClassId)
+    rawKey = MONSTER_MODE_TOKENS_113C[monMode] ?? 'nu'
   } else if (!unit.isCorpse && modeToken === 'sq') {
     const seqSkillId = unit.castState?.skillId ?? (unit.classId === 1 ? 49 : 0)
     const seqWClass = unit.equipmentAppearance?.wclass ?? 'hth'
@@ -1388,7 +1490,11 @@ function drawPlayerMeshSkin(
       Math.floor(Math.max(0, nowMs - seqStartedAtMs) / 40),
       unit.animStepSpeed256 ?? unit.castState?.stepSpeed256 ?? 256,
     )
-    rawKey = resolvedSeq?.clipKey ?? (unit.classId === 1 ? 's1' : 'a1')
+    rawKey =
+      resolvedSeq?.clipKey ??
+      (unit.activeSeqMode !== undefined
+        ? (PLAYER_MODE_TOKENS_113C[unit.activeSeqMode] ?? (unit.classId === 1 ? 's1' : 'a1'))
+        : (unit.classId === 1 ? 's1' : 'a1'))
     if (resolvedSeq) {
       const seqFrames = Math.max(1, getCharAnimClip113c(unit.classId, resolvedSeq.clipKey).frames)
       sequenceProgress = Math.min(1, resolvedSeq.frameIndex / seqFrames)
@@ -1562,10 +1668,25 @@ export function drawSceneUnitDrawable(
   nowMs: number,
   actId: number,
 ): void {
+  // 1.13c UNITFLAGEX_NODRAW (0x40000, e.g. state 150 vine_beast 0x6FB22280 / state 99 redeemed 0x6FB239C0):
+  // suppress unit sprite rendering across all unit kinds when clientNoDraw is active.
+  if ((unit as { clientNoDraw?: boolean }).clientNoDraw === true) {
+    return
+  }
   if (unit.unitKind === 'player') {
     const tokenLower = unit.token.toLowerCase()
-    const isTransformedMorph =
-      tokenLower === '40' || tokenLower === 'tg' || tokenLower === 'va' || tokenLower === 'fk'
+    const effPlayer = resolveEffectiveUnitGfx113c({
+      unitType: 'player',
+      classId: unit.classId,
+      mode: unit.mode,
+      activeSeqMode: unit.mode === 18 ? unit.activeSeqMode : undefined,
+      states: unit.states ?? (unit as { readonly activeStates?: UnitStatesLike113c }).activeStates,
+    })
+    const resolvedMorphClassId =
+      effPlayer.transformed && effPlayer.unitType === 'monster'
+        ? effPlayer.classId
+        : resolveMorphMonsterClassId113c(tokenLower)
+    const isTransformedMorph = resolvedMorphClassId !== undefined
 
     // Character Skin Override (non-1.13c opt-in capability; zero work when disabled)
     const skinService = ctx.characterSkinService ?? getGlobalCharacterSkinService()
@@ -1768,6 +1889,7 @@ export function drawSceneUnitDrawable(
                   frame.atlas ?? skinArt.handle,
                   shW,
                   shH,
+                  unit.worldY + skinArt.shadowOffsetY,
                 )
               }
 
@@ -1817,9 +1939,8 @@ export function drawSceneUnitDrawable(
       }
     }
 
-    if (isTransformedMorph) {
-      const morphClassId =
-        tokenLower === '40' ? 430 : tokenLower === 'tg' ? 431 : tokenLower === 'fk' ? 212 : 135
+    if (resolvedMorphClassId !== undefined) {
+      const morphClassId = resolvedMorphClassId
       let art: LoadedMonsterArt | undefined
       let morphLoading = false
       if (ctx.entityArtCache) {
@@ -1838,42 +1959,16 @@ export function drawSceneUnitDrawable(
         return
       }
       if (art !== undefined) {
-        const isMoving = unit.mode === 2 || unit.mode === 3 || unit.mode === 6
-        // Per D2Common.dll #11013 PlayerToMonsterMode (0x6FD9F780, lookup table @ 0x6FDE3088):
-        // PLRMODE_CAST (10) -> MONMODE_CAST ('sc', fallback 's3'/'a1'),
-        // PLRMODE_BLOCK (9) -> MONMODE_BLOCK ('bl', fallback 'a1'),
-        // PLRMODE_KICK (12) -> MONMODE_SKILL4 ('s4', fallback 'a1'),
-        // PLRMODE_SEQUENCE (18) -> MONMODE_ATTACK1 ('a1'),
-        // PLRMODE_RUN (3) -> MONMODE_RUN ('rn', fallback 'wl').
-        const morphClip =
-          unit.mode === 7 || unit.mode === 18
-            ? 'a1'
-            : unit.mode === 8
-              ? (art.clips?.a2 ? 'a2' : 'a1')
-              : unit.mode === 10
-                ? (art.clips?.sc ? 'sc' : art.clips?.s3 ? 's3' : 'a1')
-                : unit.mode === 13
-                  ? (art.clips?.s1 ? 's1' : art.clips?.sc ? 'sc' : 'a1')
-                  : unit.mode === 14
-                    ? (art.clips?.s2 ? 's2' : art.clips?.s1 ? 's1' : 'a1')
-                    : unit.mode === 15
-                      ? (art.clips?.s3 ? 's3' : art.clips?.s1 ? 's1' : 'a1')
-                      : unit.mode === 16 || unit.mode === 12
-                        ? (art.clips?.s4 ? 's4' : art.clips?.s1 ? 's1' : 'a1')
-                        : unit.mode === 9
-                          ? (art.clips?.bl ? 'bl' : 'a1')
-                          : unit.mode === 4 || unit.mode === 19
-                            ? 'gh'
-                            : unit.mode === 0 || unit.mode === 17
-                              ? 'dt'
-                              : unit.mode === 3
-                                ? (art.clips?.rn ? 'rn' : 'wl')
-                                : isMoving
-                                  ? 'wl'
-                                  : 'nu'
+        const effectiveBaseMode =
+          unit.mode === 18 && unit.activeSeqMode !== undefined ? unit.activeSeqMode : unit.mode
+        const isMoving = effectiveBaseMode === 2 || effectiveBaseMode === 3 || effectiveBaseMode === 6
+        // Per D2Client 0x6FAB1AF0 -> D2Common.#10175 + #10350 (`0x6FD9F780`, table `0x6FDE3088`):
+        // canonical PlrMode -> MonMode mapping with exact MonStats2 mode-presence fallback chain.
+        const resolvedMonMode = playerToMonsterMode113c(effectiveBaseMode, morphClassId, art.clips)
+        const morphClip = MONSTER_MODE_TOKENS_113C[resolvedMonMode] ?? 'nu'
         const requestedClipKey = unit.isCorpse
-          ? (art.clips?.dt ? 'dt' : art.clips?.dd ? 'dd' : 'nu')
-          : (art.clips?.[morphClip] ? morphClip : (isMoving ? 'wl' : 'nu'))
+          ? (art.clips?.dd ? 'dd' : art.clips?.dt ? 'dt' : 'nu')
+          : (art.clips?.[morphClip] ? morphClip : (isMoving && art.clips?.wl ? 'wl' : 'nu'))
         const clip = art.clips?.[requestedClipKey] ?? art.clips?.nu ?? art.clips?.wl
         if (clip) {
           const dirCount = Math.max(1, clip.directions || art.directions)
@@ -1981,7 +2076,7 @@ export function drawSceneUnitDrawable(
                 ? ([1.0, 1.0, 1.0, baseAlpha] as const)
                 : undefined
             if (shouldDrawUnitShadow113c(unit)) {
-              drawUnitPerspectiveShadow(renderer, frame, drawX, groundDrawY, art.handle)
+              drawUnitPerspectiveShadow(renderer, frame, drawX, groundDrawY, art.handle, undefined, undefined, unit.worldY, altitude)
             }
             renderer.draw(frame, drawX, drawY, {
               atlas: art.handle,
@@ -2060,7 +2155,10 @@ export function drawSceneUnitDrawable(
           elapsedTicks,
           prelimStepSpeed256,
         )
-        requestedClipKey = resolvedSeq?.clipKey ?? (unit.classId === 1 ? 's1' : 'a1')
+        requestedClipKey =
+          resolvedSeq?.clipKey ??
+          (unit.activeSeqMode !== undefined ? PLR_MODES[unit.activeSeqMode]?.token.toLowerCase() : undefined) ??
+          (unit.classId === 1 ? 's1' : 'a1')
         if (!charArt.clips?.[requestedClipKey]) {
           if (unit.classId === 1 && charArt.clips?.sc) {
             requestedClipKey = 'sc'
@@ -2198,7 +2296,7 @@ export function drawSceneUnitDrawable(
               ? ([1.0, 1.0, 1.0, baseAlpha] as const)
               : undefined
         if (shouldDrawUnitShadow113c(unit)) {
-          drawUnitPerspectiveShadow(renderer, frame, drawX, groundDrawY, charArt.handle)
+          drawUnitPerspectiveShadow(renderer, frame, drawX, groundDrawY, charArt.handle, undefined, undefined, unit.worldY, altitude)
         }
         renderer.draw(frame, drawX, drawY, {
           atlas: charArt.handle,
@@ -2219,15 +2317,23 @@ export function drawSceneUnitDrawable(
   }
 
   if (unit.unitKind === 'monster') {
-    // 1.13c Parity: Dopplezon (356) and Valkyrie (357) disguise as Amazon player (AM, char-am) while alive (States.txt 63/93 disguise=1, gfxtype=2, gfxclass=0)
-    // Shadow Warrior (417) and Shadow Master (418) disguise as Assassin player (AI, char-ai) while alive (States.txt 119 gfxtype=2, gfxclass=6)
-    // When dead (dt/dd/corpse), they fall through to monster-vk-hth to play the authentic 25-frame VK death and corpse animations
-    const isAmazonDisguiseSummon = unit.classId === 356 || unit.classId === 357
-    const isAssassinDisguiseSummon = unit.classId === 417 || unit.classId === 418
+    // 1.13c D2Client 0x6FAB1A80 / 0x6FAB1B50 -> D2Common.#10350:
+    // Switch a monster to player-model rendering strictly when a `States.txt` gfxtype == 2 disguise state
+    // (63 dopplezon, 93 valkyrie, 119 shadowwarrior) is active (eUnitFlagsEx bit 3), rather than hardcoding
+    // classId 356/357/417/418. Once cleared on death, units fall through to their native monster token (vk/k9).
+    const effMonster = resolveEffectiveUnitGfx113c({
+      unitType: 'monster',
+      classId: unit.classId,
+      mode: unit.mode,
+      activeSeqMode: unit.mode === 14 ? unit.activeSeqMode : undefined,
+      states: unit.states ?? (unit as { readonly activeStates?: UnitStatesLike113c }).activeStates,
+    })
     const isSummonAlive = !unit.isCorpse && !(unit as { dead?: boolean }).dead && unit.mode !== 0 && unit.mode !== 12
-    if ((isAmazonDisguiseSummon || isAssassinDisguiseSummon) && isSummonAlive) {
-      const charToken = isAmazonDisguiseSummon ? 'am' : 'ai'
-      const charClassId = isAmazonDisguiseSummon ? 0 : 6
+    const isAmazonDisguiseSummon = effMonster.transformed && effMonster.unitType === 'player' && effMonster.classId === 0
+    const isAssassinDisguiseSummon = effMonster.transformed && effMonster.unitType === 'player' && effMonster.classId === 6
+    if (effMonster.transformed && effMonster.unitType === 'player' && effMonster.transform !== undefined) {
+      const charToken = effMonster.transform.token
+      const charClassId = effMonster.classId
       let charArt: LoadedCharacter | null = null
       if (unit.equipmentAppearance !== undefined) {
         const effectiveSpec: SorceressAppearanceSpec =
@@ -2258,10 +2364,15 @@ export function drawSceneUnitDrawable(
         }
       }
       if (charArt !== null) {
-        const modeClip = MONSTER_MODE_TO_CLIP[unit.mode] ?? 'nu'
+        // Per D2Client 0x6FAB1AF0 -> D2Common.#10175 + #10350 (`0x6FDA02CF..0x6FDA031D`, table `0x6FDE30D8`):
+        // remaps MonMode -> PlrMode, incl. Assassin (gfxclass=6) MONMODE_ATTACK1(4) -> PLRMODE_KICK(12, 'kk').
+        const effectiveMonMode =
+          unit.mode === 14 && unit.activeSeqMode !== undefined ? unit.activeSeqMode : unit.mode
+        const mappedPlrMode = monsterToPlayerMode113c(effectiveMonMode, charClassId)
+        const modeClip = PLAYER_MODE_TOKENS_113C[mappedPlrMode] ?? 'nu'
         const requestedClipKey = charArt.clips?.[modeClip]
           ? modeClip
-          : (modeClip === 'a2' || modeClip === 'sc' || modeClip === 'xx') && charArt.clips?.a1
+          : (modeClip === 'a2' || modeClip === 'sc' || modeClip === 'sq') && charArt.clips?.a1
             ? 'a1'
             : 'nu'
         const clip = charArt.clips?.[requestedClipKey]
@@ -2309,14 +2420,16 @@ export function drawSceneUnitDrawable(
           }
           const frame = group?.[frameIndex] ?? group?.[0]
           if (frame !== undefined) {
+            const altitude = unit.altitude ?? 0
             const drawX =
               frame.anchorX !== undefined
                 ? unit.worldX + frame.anchorX
                 : unit.worldX - frame.width / 2
-            const drawY =
+            const groundDrawY =
               frame.anchorY !== undefined
                 ? unit.worldY + frame.anchorY
                 : unit.worldY - frame.height + FEET_HEIGHT / 2
+            const drawY = groundDrawY - altitude
             // 1.13c: Decoy (356) blue-white sheen; Valkyrie (357) golden sheen; Shadow Warrior (417) dark shadow sheen; Shadow Master (418) ethereal violet sheen
             const isFaded = unit.overlays.some((o) => o.token === 'fade')
             const baseAlpha = isFaded ? 0.55 : isAmazonDisguiseSummon && unit.classId === 356 ? 0.85 : isAssassinDisguiseSummon ? 0.8 : 1.0
@@ -2340,7 +2453,7 @@ export function drawSceneUnitDrawable(
                         ? ([1.0, 1.0, 1.0, baseAlpha] as const)
                         : undefined
             if (isSummonAlive && shouldDrawUnitShadow113c(unit)) {
-              drawUnitPerspectiveShadow(renderer, frame, drawX, drawY, charArt.handle)
+              drawUnitPerspectiveShadow(renderer, frame, drawX, groundDrawY, charArt.handle, undefined, undefined, unit.worldY, altitude)
             }
             renderer.draw(frame, drawX, drawY, {
               atlas: charArt.handle,
@@ -2552,6 +2665,7 @@ export function drawSceneUnitDrawable(
                   frame.atlas ?? minionArt.handle,
                   shW,
                   shH,
+                  unit.worldY + minionArt.shadowOffsetY,
                 )
               }
 
@@ -2610,10 +2724,12 @@ export function drawSceneUnitDrawable(
       }
     }
 
+    const renderMonsterClassId =
+      effMonster.transformed && effMonster.unitType === 'monster' ? effMonster.classId : unit.classId
     let art: LoadedMonsterArt | undefined
     let monsterLoading = false
     if (ctx.entityArtCache) {
-      const cacheRes = ctx.entityArtCache.getMonsterVariantArt(unit.classId, unit.compVariants, actId)
+      const cacheRes = ctx.entityArtCache.getMonsterVariantArt(renderMonsterClassId, unit.compVariants, actId)
       if (cacheRes === 'loading') {
         monsterLoading = true
       } else if (cacheRes !== 'missing') {
@@ -2621,16 +2737,19 @@ export function drawSceneUnitDrawable(
       }
     }
     if (art === undefined) {
-      art = resolveOnlineMonsterArt(unit, ctx.monsterArtMap)
+      art = resolveOnlineMonsterArt(
+        renderMonsterClassId === unit.classId ? unit : { ...unit, classId: renderMonsterClassId },
+        ctx.monsterArtMap,
+      )
     }
     if (
       art === undefined &&
       monsterLoading &&
-      unit.classId !== 425 &&
-      unit.classId !== 426 &&
-      unit.classId !== 427
+      renderMonsterClassId !== 425 &&
+      renderMonsterClassId !== 426 &&
+      renderMonsterClassId !== 427
     ) {
-      drawLoadingMonsterPlaceholder113c(renderer, unit, unit.classId, nowMs)
+      drawLoadingMonsterPlaceholder113c(renderer, unit, renderMonsterClassId, nowMs)
       return
     }
     if (art !== undefined) {
@@ -2665,7 +2784,12 @@ export function drawSceneUnitDrawable(
             : art.clips?.dt
               ? 'dt'
               : 'nu'
-        : (sequenceStep?.clipKey ?? MONSTER_MODE_TO_CLIP[unit.mode] ?? (isMoving ? 'wl' : 'nu'))
+        : (sequenceStep?.clipKey ??
+            (unit.mode === 14 && unit.activeSeqMode !== undefined
+              ? MONSTER_MODE_TO_CLIP[unit.activeSeqMode]
+              : undefined) ??
+            MONSTER_MODE_TO_CLIP[unit.mode] ??
+            (isMoving ? 'wl' : 'nu'))
       const clip =
         art.clips?.[requestedClipKey] ??
         (requestedClipKey === 'a2' || requestedClipKey === 'sc' || requestedClipKey === 'xx'
@@ -2758,7 +2882,7 @@ export function drawSceneUnitDrawable(
             ] as const)
           : undefined
         if (shouldDrawUnitShadow113c(unit)) {
-          drawUnitPerspectiveShadow(renderer, frame, drawX, groundDrawY, art.handle)
+          drawUnitPerspectiveShadow(renderer, frame, drawX, groundDrawY, art.handle, undefined, undefined, unit.worldY, altitude)
         }
         renderer.draw(frame, drawX, drawY, {
           atlas: art.handle,
@@ -2938,8 +3062,23 @@ export function drawSceneUnitDrawable(
       // resting ground alignment.
       const drawX = Math.round(unit.worldX + (sr.offsetX ?? -sr.w / 2))
       const drawY = Math.round(unit.worldY - sr.h + (sr.offsetY ?? 0))
+      const itemFrame: AtlasFrame = { x: sr.x, y: sr.y, width: sr.w, height: sr.h }
+      // D2Client.dll 0x6FB1BA90 -> 0x6FB1AA30: ground/dropping items cast perspective shadows unless flags & 0x20.
+      if (shouldDrawUnitShadow113c(unit)) {
+        drawUnitPerspectiveShadow(
+          renderer,
+          itemFrame,
+          drawX,
+          drawY,
+          ctx.itemsAtlasHandle,
+          sr.w,
+          sr.h,
+          unit.worldY,
+          unit.altitude ?? 0,
+        )
+      }
       renderer.draw(
-        { x: sr.x, y: sr.y, width: sr.w, height: sr.h },
+        itemFrame,
         drawX,
         drawY,
         {
@@ -3170,8 +3309,9 @@ export function drawSceneUnitDrawable(
       const frame = group?.[frameIndex] ?? group?.[0]
       if (frame !== undefined) {
         const objMeta = CANONICAL_113C_OBJECTS[unit.classId]
-        const objXOffset = objArt.xOffset ?? objMeta?.xOffset ?? 0
-        const objYOffset = objArt.yOffset ?? objMeta?.yOffset ?? 0
+        const objTxtRec = OBJECTS_TXT_113C[unit.classId]
+        const objXOffset = objArt.xOffset ?? objMeta?.xOffset ?? objTxtRec?.xOffset ?? 0
+        const objYOffset = objArt.yOffset ?? objMeta?.yOffset ?? objTxtRec?.yOffset ?? 0
         const drawX =
           (frame.anchorX !== undefined
             ? unit.worldX + frame.anchorX
@@ -3188,6 +3328,21 @@ export function drawSceneUnitDrawable(
               1.0,
             ] as const)
           : undefined
+        // D2Client.dll 0x6FB1AA30 / 0x6FB1BA90 (`0x6FB1AAF1..0x6FB1AB16`, `0x6FB1BC6F..0x6FB1BC99`):
+        // draw ground shadow for world objects with `Objects.txt Draw != 0 && BlocksLight[mode] != 0`,
+        // adding `Objects.txt Xoffset/Yoffset` (`+0x148/+0x14C`) to the foot pivot.
+        if (shouldDrawUnitShadow113c(unit)) {
+          drawUnitPerspectiveShadow(
+            renderer,
+            frame,
+            drawX,
+            drawY,
+            objArt.handle,
+            undefined,
+            undefined,
+            unit.worldY + objYOffset,
+          )
+        }
         renderer.draw(frame, drawX, drawY, {
           atlas: objArt.handle,
           blendMode: objArt.blendMode ?? 'normal',
@@ -3278,12 +3433,211 @@ export function drawSceneUnitDrawable(
   }
 }
 
+function resolveD2rVfxService(ctx: SceneSourceRenderContext): D2rVfxService | null {
+  return ctx.d2rVfxService === null ? null : (ctx.d2rVfxService ?? getGlobalD2rVfxService())
+}
+
+/** D2R VFX service that currently owns the artless missile/overlay drawable filters. */
+let d2rArtlessFilterOwner: object | null = null
+
+/** Per-unit mode-entry sequence tracker for D2R monster & player timeline VFX (pruned each frame). */
+const d2rTimelineModeByUnit = new Map<string, { mode: number; seq: number }>()
+
+/** Full 1.13c Skills.txt client skill name table (`id -> lower-cased skill name`) for D2R `sourceSkill` filters. */
+const D2R_SKILL_NAME_LOWER_BY_ID: ReadonlyMap<number, string> = (() => {
+  const m = new Map<number, string>()
+  for (let i = 0; i < SKILL_CLIENT_ROWS_113C.length; i += 1) {
+    const row = SKILL_CLIENT_ROWS_113C[i]!
+    if (row.skill.length > 0) {
+      m.set(row.id, row.skill.toLowerCase())
+    }
+  }
+  return m
+})()
+
+export function resolveD2rSourceSkillName(sourceSkillId: number | undefined): string | undefined {
+  if (sourceSkillId === undefined) return undefined
+  const fromClient = D2R_SKILL_NAME_LOWER_BY_ID.get(sourceSkillId)
+  if (fromClient !== undefined) return fromClient
+  const fromCatalog = SKILLS_BY_ID[sourceSkillId]
+  return fromCatalog !== undefined && fromCatalog.name.length > 0
+    ? fromCatalog.name.toLowerCase()
+    : undefined
+}
+
+const D2R_NECROMAGE_PART_VARIANTS = ['pos', 'cld', 'fir', 'lht'] as const
+const D2R_DOOMKNIGHT_PART_VARIANTS = ['pos', 'fir', 'col', 'unh'] as const
+const D2R_DOOMKNIGHT_PART_HC_IDS = new Set([311, 312, 701, 702, 713])
+
+/**
+ * Resolve D2R `UnitPartComponent` active part variants (`special3`/`special4`/`special5`) from S2C 0xAC
+ * `COMPOSITS` slot indices (`S3=10`, `S4=11`, `S5=12`) for monsters with per-part elemental VFX.
+ */
+export function resolveD2rMonsterActiveParts(
+  classId: number,
+  compVariants: readonly number[] | undefined,
+): Readonly<Record<string, string>> | undefined {
+  if (compVariants === undefined) return undefined
+  if (classId === 364) {
+    const s4 = compVariants[11]
+    const s5 = compVariants[12] ?? s4
+    if (typeof s4 !== 'number' && typeof s5 !== 'number') return undefined
+    const out: Record<string, string> = {}
+    if (typeof s4 === 'number') out.special4 = D2R_NECROMAGE_PART_VARIANTS[s4 & 3]!
+    if (typeof s5 === 'number') out.special5 = D2R_NECROMAGE_PART_VARIANTS[s5 & 3]!
+    return out
+  }
+  if (D2R_DOOMKNIGHT_PART_HC_IDS.has(classId)) {
+    const s3 = compVariants[10]
+    const s4 = compVariants[11] ?? s3
+    if (typeof s3 !== 'number' && typeof s4 !== 'number') return undefined
+    const out: Record<string, string> = {}
+    if (typeof s3 === 'number') out.special3 = D2R_DOOMKNIGHT_PART_VARIANTS[s3 & 3]!
+    if (typeof s4 === 'number') out.special4 = D2R_DOOMKNIGHT_PART_VARIANTS[s4 & 3]!
+    return out
+  }
+  return undefined
+}
+
+const D2R_MONSTER_MODE_TOKEN: Readonly<Record<number, string>> = {
+  0: 'DT',
+  1: 'NU',
+  2: 'WL',
+  3: 'GH',
+  4: 'A1',
+  5: 'A2',
+  6: 'BL',
+  7: 'SC',
+  8: 'S1',
+  9: 'S2',
+  10: 'S3',
+  11: 'S4',
+  12: 'DD',
+  13: 'GH',
+  14: 'SQ',
+  15: 'RN',
+}
+
+const PALADIN_CHARGE_SKILL_ID = 107
+
+export type D2rVfxPlayerClassToken = 'ama' | 'ass' | 'bar' | 'dru' | 'nec' | 'pal' | 'sor'
+
+/**
+ * Resolves the D2R `playerTimelines` mode token for a player drawable.
+ * - `mode === 0` (`DT`) resolves to `'DT'` for all 7 classes (blood pools).
+ * - `mode === 14` (`S2`) resolves to `'S2'` (legacy/direct Charge mode).
+ * - `mode === 18` (`SQ`) resolves to `'S2'` for Paladin (`'pal'`) ONLY when actively casting
+ *   Charge (`skillId === 107`, matching 1.13c `Skills.txt` `anim=SQ, seqnum=4` and D2R
+ *   `paladin_state_machine.json` `modeId: 18, skillIndex: 107`).
+ */
+export function resolveD2rPlayerTimelineModeToken(
+  d2rClass: D2rVfxPlayerClassToken | null,
+  mode: number,
+  castSkillId?: number,
+  lastSkillId?: number,
+): string | undefined {
+  if (mode === 0) return 'DT'
+  if (mode === 14) return 'S2'
+  if (mode === 18 && d2rClass === 'pal') {
+    const activeSkillId =
+      castSkillId !== undefined && castSkillId > 0 ? castSkillId : lastSkillId
+    if (activeSkillId === PALADIN_CHARGE_SKILL_ID) {
+      return 'S2'
+    }
+  }
+  return undefined
+}
+
+const D2R_PLAYER_CLASS_BY_ID: readonly D2rVfxPlayerClassToken[] = [
+  'ama',
+  'sor',
+  'nec',
+  'pal',
+  'bar',
+  'dru',
+  'ass',
+]
+
+const D2R_PLAYER_CLASS_BY_TOKEN: Readonly<Record<string, D2rVfxPlayerClassToken>> = {
+  am: 'ama',
+  ama: 'ama',
+  so: 'sor',
+  sor: 'sor',
+  ne: 'nec',
+  nec: 'nec',
+  pa: 'pal',
+  pal: 'pal',
+  ba: 'bar',
+  bar: 'bar',
+  dz: 'dru',
+  dr: 'dru',
+  dru: 'dru',
+  ai: 'ass',
+  as: 'ass',
+  ass: 'ass',
+}
+
+export function resolveD2rPlayerClassToken(
+  classId: number,
+  token: string,
+): D2rVfxPlayerClassToken | null {
+  if (Number.isInteger(classId) && classId >= 0 && classId < D2R_PLAYER_CLASS_BY_ID.length) {
+    return D2R_PLAYER_CLASS_BY_ID[classId]!
+  }
+  const lower = token.trim().toLowerCase()
+  return D2R_PLAYER_CLASS_BY_TOKEN[lower] ?? null
+}
+
+function trackD2rTimelineModeEntry(
+  trackerKey: string,
+  mode: number,
+  seenKeys: Set<string>,
+): number {
+  seenKeys.add(trackerKey)
+  const prev = d2rTimelineModeByUnit.get(trackerKey)
+  if (prev === undefined) {
+    d2rTimelineModeByUnit.set(trackerKey, { mode, seq: 1 })
+    return 1
+  }
+  if (prev.mode !== mode) {
+    prev.mode = mode
+    prev.seq += 1
+  }
+  return prev.seq
+}
+
+function syncD2rArtlessDrawableFilters(activeSvc: D2rVfxService | null): void {
+  if (activeSvc !== null) {
+    if (d2rArtlessFilterOwner !== activeSvc) {
+      const svc = activeSvc
+      d2rArtlessFilterOwner = svc
+      setArtlessMissileDrawableFilter((missileKey) => {
+        const entry = svc.resolveCatalogEntry('missile', missileKey)
+        return entry !== null && entry.hideVanillaOnly !== true
+      })
+      setArtlessOverlayDrawableFilter((overlayToken) => {
+        const entry = svc.resolveCatalogEntry('overlay', overlayToken)
+        return entry !== null && entry.hideVanillaOnly !== true
+      })
+    }
+  } else if (d2rArtlessFilterOwner !== null) {
+    d2rArtlessFilterOwner = null
+    setArtlessMissileDrawableFilter(null)
+    setArtlessOverlayDrawableFilter(null)
+    d2rTimelineModeByUnit.clear()
+  }
+}
+
 export function drawSceneMissileDrawable(
   renderer: SpriteRenderer,
   missile: SceneMissileDrawable,
   ctx: SceneSourceRenderContext,
   nowMs: number,
+  hiddenVfxKeys?: ReadonlySet<string> | null,
 ): void {
+  if (hiddenVfxKeys !== undefined && hiddenVfxKeys !== null && hiddenVfxKeys.has(`m:${String(missile.unitId)}`)) {
+    return
+  }
   if (
     !missile.celFile ||
     missile.celFile.trim() === '' ||
@@ -3323,10 +3677,11 @@ export function drawSceneMissileDrawable(
         frame.anchorX !== undefined
           ? missile.worldX + frame.anchorX
           : missile.worldX - frame.width / 2
-      const drawY =
-        (frame.anchorY !== undefined
+      const groundDrawY =
+        frame.anchorY !== undefined
           ? missile.worldY + frame.anchorY
-          : missile.worldY - frame.height / 2) - altitude
+          : missile.worldY - frame.height / 2
+      const drawY = groundDrawY - altitude
       const isTranslucentBlend =
         art.meta.blendMode === 'trans25' ||
         art.meta.blendMode === 'trans50' ||
@@ -3345,6 +3700,21 @@ export function drawSceneMissileDrawable(
                   : art.meta.blendMode === 'burn' || art.meta.blendMode === 'multiply'
                     ? 'burn'
                     : (missile.blendMode ?? 'normal')
+      // D2Client.dll 0x6FB1BA90 -> 0x6FB1AA30: opaque physical missiles (not ground-layer, not additive/translucent,
+      // and without UNITFLAG_NOSHADOW `0x20`) cast perspective ground shadows offset by `trunc(-altitude / 2)`.
+      if (resolvedBlendMode === 'normal' && !missile.groundLayer && ((missile.flags ?? 0) & 0x20) === 0) {
+        drawUnitPerspectiveShadow(
+          renderer,
+          frame,
+          drawX,
+          groundDrawY,
+          art.handle,
+          undefined,
+          undefined,
+          missile.worldY,
+          altitude,
+        )
+      }
       renderer.draw(frame, drawX, drawY, {
         atlas: art.handle,
         blendMode: resolvedBlendMode,
@@ -3378,14 +3748,22 @@ export function drawSceneOverlayDrawable(
   overlay: SceneOverlayDrawable,
   ctx: SceneSourceRenderContext,
   nowMs: number,
+  hiddenVfxKeys?: ReadonlySet<string> | null,
 ): void {
+  if (
+    hiddenVfxKeys !== undefined &&
+    hiddenVfxKeys !== null &&
+    hiddenVfxKeys.has(`o:${String(overlay.ownerUnitId)}:${String(overlay.overlayId)}:${overlay.token}`)
+  ) {
+    return
+  }
   const lowerToken = overlay.token.toLowerCase()
   if (lowerToken === 'null' || lowerToken === '') {
     return
   }
   const authEntry = AUTHENTIC_113C_OVERLAYS[lowerToken]
   const celFile = authEntry?.filename ?? CANONICAL_113C_OVERLAYS[lowerToken]?.filename
-  if (celFile === '' || celFile === 'null') {
+  if (celFile !== undefined && (celFile === '' || celFile.toLowerCase() === 'null')) {
     return
   }
   const reportId = overlay.token || String(overlay.overlayId)
@@ -3746,6 +4124,13 @@ export function resolveGroundItemLootBeamQuality(
  * the HUD are drawn — the camera is never anchored on a guessed position.
  */
 export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFrameSnapshot {
+  const d2rSvcForVfx = resolveD2rVfxService(ctx)
+  const d2rVfxActive =
+    d2rSvcForVfx !== null && typeof d2rSvcForVfx.isActive === 'function' && d2rSvcForVfx.isActive()
+  // Sync artless missile/overlay filters BEFORE `buildFrameSnapshot()` so `lightningbolt` & `convictionfront`
+  // immediately reflect live D2R VFX enable/disable transitions on the same frame.
+  syncD2rArtlessDrawableFilters(d2rVfxActive ? d2rSvcForVfx : null)
+
   ctx.source?.beginFrame?.()
   try {
     const anyCtx = ctx as any
@@ -3834,6 +4219,7 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
 
     if (renderer !== null) {
       ctx.tileGpuCache?.ensureActPalette(snapshot.actId)
+      hudManager?.font?.setAct?.(snapshot.actId)
       renderer.begin({ x: renderCamX, y: renderCamY, zoom: 1 }, [0.02, 0.02, 0.03])
 
       if (ctx.backdrop) {
@@ -3849,13 +4235,344 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
           height: snapshot.viewportProfile.height,
           playerX: snapshot.playerSubTile.x,
           playerY: snapshot.playerSubTile.y,
+          ...(snapshot.gameExiting === true ? { gameExiting: true } : {}),
         })
+      }
+
+      const sortedEntities = snapshot.entities.sortedDrawables
+      const vpW = snapshot.viewportProfile.width
+      const vpH = snapshot.viewportProfile.height
+      const minEntityX = camX - vpW / 2 - 320
+      const maxEntityX = camX + vpW / 2 + 320
+      const minEntityY = camY - vpH / 2 - 360
+      const maxEntityY = camY + vpH / 2 + 360
+
+      // Graphics quality preset: decorative VFX over the budget are not drawn (presentation only).
+      const vfxSkip =
+        ctx.vfxBudget !== undefined ? selectVfxSkipSet(sortedEntities, ctx.vfxBudget, camX, camY) : null
+
+      // D2R HD Skill VFX Pass 0 (PopcornFX v2 simulation + Diablo_Light collection before LightGrid build)
+      let d2rVfxRenderer: D2rVfxRenderer | null = null
+      let hiddenVfxKeys: Set<string> | null = null
+      let d2rVfxLights: ReturnType<D2rVfxRenderer['stepAndCollectLights']> = []
+      let d2rVfxLightsEnabled = false
+      if (d2rSvcForVfx !== null && d2rVfxActive) {
+        const vfxEntities: D2rVfxSceneEntity[] = []
+        const seenTimelineUnitKeys = new Set<string>()
+        for (const ent of sortedEntities) {
+          if (vfxSkip !== null && vfxSkip.has(ent)) continue
+          if (ent.drawableKind === 'missile') {
+            const sy = ent.worldY - (ent.altitude ?? 0)
+            if (
+              ent.worldX < minEntityX ||
+              ent.worldX > maxEntityX ||
+              (ent.worldY < minEntityY && sy < minEntityY) ||
+              (ent.worldY > maxEntityY && sy > maxEntityY)
+            ) {
+              continue
+            }
+            const entry = d2rSvcForVfx.resolveCatalogEntry('missile', ent.missileKey)
+            if (entry !== null) {
+              const entityKey = `m:${String(ent.unitId)}`
+              if (entry.keepVanillaSprite !== true) {
+                if (hiddenVfxKeys === null) hiddenVfxKeys = new Set<string>()
+                hiddenVfxKeys.add(entityKey)
+              }
+              if (!entry.hideVanillaOnly) {
+                const sourceSkill = resolveD2rSourceSkillName(ent.sourceSkillId)
+                const missileTxt = CANONICAL_113C_MISSILES[ent.missileKey]
+                const missileRangeFt =
+                  missileTxt !== undefined && missileTxt.distancePx > 0
+                    ? missileTxt.distancePx / 8
+                    : undefined
+                const missileRadiusFt =
+                  missileTxt !== undefined && missileTxt.size !== undefined && missileTxt.size > 0
+                    ? missileTxt.size * 2
+                    : missileTxt !== undefined &&
+                        ent.missileKey.startsWith('curse') &&
+                        missileTxt.cltParam1 !== undefined &&
+                        missileTxt.cltParam1 > 0
+                      ? missileTxt.cltParam1 * 2
+                      : undefined
+                vfxEntities.push({
+                  entityKey,
+                  kind: 'missile',
+                  key: ent.missileKey,
+                  unitId: ent.unitId,
+                  subX: ent.subX ?? 0,
+                  subY: ent.subY ?? 0,
+                  worldX: ent.worldX,
+                  worldY: ent.worldY,
+                  ...(ent.originWorldX !== undefined && ent.originWorldY !== undefined
+                    ? { originWorldX: ent.originWorldX, originWorldY: ent.originWorldY }
+                    : {}),
+                  altitude: ent.altitude ?? 0,
+                  direction: ent.direction,
+                  vx: ent.vx ?? 0,
+                  vy: ent.vy ?? 0,
+                  frame: ent.frame,
+                  totalFrames: ent.totalFrames ?? 0,
+                  ...(sourceSkill !== undefined ? { sourceSkill } : {}),
+                  ...(missileRangeFt !== undefined ? { missileRangeFt } : {}),
+                  ...(missileRadiusFt !== undefined ? { missileRadiusFt } : {}),
+                  entry,
+                })
+              }
+            }
+          } else if (ent.drawableKind === 'overlay') {
+            if (
+              ent.worldX < minEntityX ||
+              ent.worldX > maxEntityX ||
+              ent.worldY < minEntityY ||
+              ent.worldY > maxEntityY
+            ) {
+              continue
+            }
+            const entry = d2rSvcForVfx.resolveCatalogEntry('overlay', ent.token)
+            if (entry !== null) {
+              const entityKey = `o:${String(ent.ownerUnitId)}:${String(ent.overlayId)}:${ent.token}`
+              if (entry.keepVanillaSprite !== true) {
+                if (hiddenVfxKeys === null) hiddenVfxKeys = new Set<string>()
+                hiddenVfxKeys.add(entityKey)
+              }
+              if (!entry.hideVanillaOnly) {
+                const alignedWorldX = ent.worldX - (ent.xOffset ?? 0)
+                const isTeleport = ent.token.toLowerCase() === 'teleport'
+                vfxEntities.push({
+                  entityKey,
+                  kind: 'overlay',
+                  key: ent.token,
+                  unitId: (ent.ownerUnitId * 31) ^ ent.overlayId,
+                  subX: ent.subX ?? 0,
+                  subY: ent.subY ?? 0,
+                  worldX: alignedWorldX,
+                  worldY: ent.sortY,
+                  ...(ent.originWorldX !== undefined && ent.originWorldY !== undefined
+                    ? { originWorldX: ent.originWorldX, originWorldY: ent.originWorldY }
+                    : {}),
+                  altitude: 0,
+                  direction: 0,
+                  vx: 0,
+                  vy: 0,
+                  frame: ent.frame,
+                  totalFrames: ent.totalFrames,
+                  hasOverlay: true,
+                  ...(isTeleport
+                    ? {
+                        teleported: true,
+                        teleportTargetWorldX: alignedWorldX,
+                        teleportTargetWorldY: ent.sortY,
+                      }
+                    : {}),
+                  entry,
+                })
+              }
+            }
+          } else if (ent.drawableKind === 'unit' && ent.unitKind === 'monster') {
+            if (
+              ent.worldX < minEntityX ||
+              ent.worldX > maxEntityX ||
+              ent.worldY < minEntityY ||
+              ent.worldY > maxEntityY
+            ) {
+              continue
+            }
+            const monKey = String(ent.classId)
+            const activeParts = resolveD2rMonsterActiveParts(ent.classId, ent.compVariants)
+            const isAliveMonster =
+              !ent.isCorpse &&
+              !Boolean((ent as { dead?: boolean }).dead) &&
+              ent.mode !== 0 &&
+              ent.mode !== 12
+            if (isAliveMonster) {
+              const entry = d2rSvcForVfx.resolveCatalogEntry('monster', monKey)
+              if (entry !== null && !entry.hideVanillaOnly) {
+                vfxEntities.push({
+                  entityKey: `u:${String(ent.unitId)}:${monKey}`,
+                  kind: 'monster',
+                  key: monKey,
+                  unitId: ent.unitId,
+                  subX: ent.subX,
+                  subY: ent.subY,
+                  worldX: ent.worldX,
+                  worldY: ent.sortY,
+                  altitude: ent.altitude ?? 0,
+                  direction: ent.direction,
+                  vx: 0,
+                  vy: 0,
+                  frame: ent.frame,
+                  totalFrames: 25,
+                  monsterMode: ent.mode,
+                  ...(activeParts !== undefined ? { activeParts } : {}),
+                  entry,
+                })
+              }
+            }
+            // Monster timelines evaluate regardless of `isCorpse`/`dead` so `DT` (mode 0) death timelines fire reliably.
+            const modeSeq = trackD2rTimelineModeEntry(
+              `m:${String(ent.unitId)}`,
+              ent.mode,
+              seenTimelineUnitKeys,
+            )
+            const modeToken = D2R_MONSTER_MODE_TOKEN[ent.mode]
+            if (modeToken !== undefined) {
+              const tlEntry = d2rSvcForVfx.resolveTimelineEntry('monster', monKey, modeToken)
+              if (tlEntry !== null && !tlEntry.hideVanillaOnly) {
+                vfxEntities.push({
+                  entityKey: `tl:m:${String(ent.unitId)}:${modeToken}:${String(modeSeq)}`,
+                  kind: 'monster',
+                  key: monKey,
+                  unitId: ent.unitId,
+                  subX: ent.subX,
+                  subY: ent.subY,
+                  worldX: ent.worldX,
+                  worldY: ent.sortY,
+                  altitude: ent.altitude ?? 0,
+                  direction: ent.direction,
+                  vx: 0,
+                  vy: 0,
+                  frame: ent.frame,
+                  totalFrames: 25,
+                  monsterMode: ent.mode,
+                  ...(activeParts !== undefined ? { activeParts } : {}),
+                  ...(modeToken === 'DT' ? { detachedOnVanish: true } : {}),
+                  entry: tlEntry,
+                })
+              }
+            }
+          } else if (ent.drawableKind === 'unit' && ent.unitKind === 'player') {
+            if (
+              ent.isLocalPlayer !== true &&
+              (ent.worldX < minEntityX ||
+                ent.worldX > maxEntityX ||
+                ent.worldY < minEntityY ||
+                ent.worldY > maxEntityY)
+            ) {
+              continue
+            }
+            const isAlivePlayer =
+              !ent.isCorpse &&
+              !Boolean((ent as { dead?: boolean }).dead) &&
+              ent.mode !== 0 &&
+              ent.mode !== 17
+            if (isAlivePlayer && unitHasState113c(ent, 101)) {
+              const psEntry = d2rSvcForVfx.resolveCatalogEntry('playerState', '101')
+              if (psEntry !== null && !psEntry.hideVanillaOnly) {
+                vfxEntities.push({
+                  entityKey: `ps:${String(ent.unitId)}:101`,
+                  kind: 'player',
+                  key: '101',
+                  unitId: ent.unitId,
+                  subX: ent.subX,
+                  subY: ent.subY,
+                  worldX: ent.worldX,
+                  worldY: ent.sortY,
+                  altitude: ent.altitude ?? 0,
+                  direction: ent.direction,
+                  vx: 0,
+                  vy: 0,
+                  frame: ent.frame,
+                  totalFrames: 25,
+                  entry: psEntry,
+                })
+              }
+            }
+            // Player timelines evaluate regardless of `isCorpse`/`dead` so 7-class `DT` (mode 0) blood pools fire cleanly.
+            const modeSeq = trackD2rTimelineModeEntry(
+              `p:${String(ent.unitId)}`,
+              ent.mode,
+              seenTimelineUnitKeys,
+            )
+            const d2rClass = resolveD2rPlayerClassToken(ent.classId, ent.token)
+            const modeToken = resolveD2rPlayerTimelineModeToken(
+              d2rClass,
+              ent.mode,
+              ent.castState?.skillId,
+              ent.lastSkillId,
+            )
+            if (modeToken !== undefined && d2rClass !== null) {
+              const ptlEntry = d2rSvcForVfx.resolveTimelineEntry('player', d2rClass, modeToken)
+              if (ptlEntry !== null && !ptlEntry.hideVanillaOnly) {
+                vfxEntities.push({
+                  entityKey: `tl:p:${String(ent.unitId)}:${modeToken}:${String(modeSeq)}`,
+                  kind: 'player',
+                  key: d2rClass,
+                  unitId: ent.unitId,
+                  subX: ent.subX,
+                  subY: ent.subY,
+                  worldX: ent.worldX,
+                  worldY: ent.sortY,
+                  altitude: ent.altitude ?? 0,
+                  direction: ent.direction,
+                  vx: 0,
+                  vy: 0,
+                  frame: ent.frame,
+                  totalFrames: 25,
+                  ...(modeToken === 'DT' ? { detachedOnVanish: true } : {}),
+                  entry: ptlEntry,
+                })
+              }
+            }
+          }
+        }
+        // Prune departed units from the per-unit mode tracker to prevent unbounded growth.
+        for (const k of d2rTimelineModeByUnit.keys()) {
+          if (!seenTimelineUnitKeys.has(k)) {
+            d2rTimelineModeByUnit.delete(k)
+          }
+        }
+        d2rVfxRenderer = d2rSvcForVfx.getVfxRenderer(renderer)
+        if (d2rVfxRenderer !== null) {
+          const vfxCfg = d2rSvcForVfx.getConfig()
+          d2rVfxLightsEnabled = vfxCfg.lightsEnabled
+          d2rVfxRenderer.beginFrame()
+          d2rVfxLights = d2rVfxRenderer.stepAndCollectLights(
+            vfxEntities,
+            nowMs,
+            vfxCfg,
+            renderCamX,
+            renderCamY,
+            levelView?.isoOriginX ?? 0,
+            levelView?.isoOriginY ?? 0,
+          )
+        }
       }
 
       // The 1.13c light grid of this frame, when the scene is lit (unit sprites take one flat grid light).
       let litGrid: LightGrid | null = null
       if (ctx.lightingTargets && ctx.source) {
-        if (applyLightingInputs(ctx.source.buildLightingInputs(ctx.lightingPreset), ctx.lightingTargets)) {
+        let lightingInputs = ctx.source.buildLightingInputs(ctx.lightingPreset)
+        if (d2rVfxLightsEnabled && (d2rVfxLights.length > 0 || hiddenVfxKeys !== null)) {
+          const merged: LightEmitterInput[] = []
+          for (const e of lightingInputs.lightEmitters) {
+            if (
+              e.unitType === 3 &&
+              hiddenVfxKeys !== null &&
+              hiddenVfxKeys.has(`m:${String(e.unitId)}`)
+            ) {
+              continue
+            }
+            merged.push(e)
+          }
+          for (let li = 0; li < d2rVfxLights.length; li += 1) {
+            const dl = d2rVfxLights[li]!
+            merged.push({
+              unitType: 3,
+              unitId: -(100000 + li),
+              slot: 'd2r-vfx',
+              lightType: 1,
+              x8: Math.round(dl.subX * 8),
+              y8: Math.round(dl.subY * 8),
+              radius: dl.radiusSubTiles,
+              red: dl.color[0],
+              green: dl.color[1],
+              blue: dl.color[2],
+              fadeOnRemove: false,
+            })
+          }
+          lightingInputs = { ...lightingInputs, lightEmitters: merged }
+        }
+        if (applyLightingInputs(lightingInputs, ctx.lightingTargets)) {
           litGrid = ctx.lightingTargets.lightGrid
         }
       }
@@ -3878,6 +4595,7 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
           readonly elevationY?: number
           readonly roofHeight?: number
           readonly columnTints?: readonly (readonly [number, number, number])[]
+          readonly floorFilter?: boolean
         },
       ): void => {
         const animStep =
@@ -3901,6 +4619,7 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
             ...(options?.elevationY !== undefined ? { elevationY: options.elevationY } : {}),
             ...(options?.roofHeight !== undefined ? { roofHeight: options.roofHeight } : {}),
             ...(options?.columnTints !== undefined ? { columnTints: options.columnTints } : {}),
+            ...(options?.floorFilter !== undefined ? { floorFilter: options.floorFilter } : {}),
           },
         )
       }
@@ -3977,11 +4696,18 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
 
       // 1. Floors (0x6fac4050)
       for (const q of snapshot.floorQuads) {
-        drawTileQuad(q)
+        drawTileQuad(q, q.floorFilter !== undefined ? { floorFilter: q.floorFilter } : undefined)
       }
 
       // 1.5. Weather splashes and bubbles (DrawCels 0x6fb2fc70, right after the floor pass)
       ctx.weather?.drawGround(renderer)
+
+      const sortedWalls = snapshot.upperWallQuads
+
+      // D2R HD Skill VFX Pass 1 (ground decals & floor-hugging particles after floor, before shadows/entities)
+      if (d2rVfxRenderer !== null && d2rSvcForVfx !== null) {
+        d2rVfxRenderer.drawGroundPass(renderCamX, renderCamY, nowMs, d2rSvcForVfx.getConfig().qualityPreset)
+      }
 
       // 2. Shadows
       for (const q of snapshot.shadowQuads) {
@@ -3992,8 +4718,6 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
       // 1.13c DrawGrid_DrawAllCells (`0x6fb2a5d0` / `0x6fb4ee90`) interleaves upper walls and units
       // by DrawGrid cell row (`cellX + cellY` vs `floor(subX / 5) + floor(subY / 5)`), breaking ties
       // within the same cell row by intra-cell isometric depth (`w.sortY <= entity.sortY`, #1330).
-      const sortedWalls = snapshot.upperWallQuads
-      const sortedEntities = snapshot.entities.sortedDrawables
       let detectedLocalPlayerId = ctx.activePlayerUnitId
       let detectedLocalPlayerClass = ctx.localPlayerClassToken ?? null
       const framePlayerClasses = new Map<number, PlayerClassToken>()
@@ -4055,26 +4779,15 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
           if (litGrid !== null) {
             renderer.setUnitLight(unitFlatLightInto(litGrid, entity.lightSubX ?? entity.subX, entity.lightSubY ?? entity.subY, true, scratchUnitLight))
           }
-          drawSceneMissileDrawable(renderer, entity, ctx, nowMs)
+          drawSceneMissileDrawable(renderer, entity, entityRenderCtx, nowMs, hiddenVfxKeys)
           if (litGrid !== null) renderer.setUnitLight(null)
         } else if (entity.drawableKind === 'overlay') {
-          drawSceneOverlayDrawable(renderer, entity, ctx, nowMs)
+          drawSceneOverlayDrawable(renderer, entity, entityRenderCtx, nowMs, hiddenVfxKeys)
         }
       }
 
-      const vpW = snapshot.viewportProfile.width
-      const vpH = snapshot.viewportProfile.height
-      const minEntityX = camX - vpW / 2 - 320
-      const maxEntityX = camX + vpW / 2 + 320
-      const minEntityY = camY - vpH / 2 - 360
-      const maxEntityY = camY + vpH / 2 + 360
-
-      // Graphics quality preset: decorative VFX over the budget are not drawn (presentation only).
-      const vfxSkip =
-        ctx.vfxBudget !== undefined ? selectVfxSkipSet(sortedEntities, ctx.vfxBudget, camX, camY) : null
-
-      for (const entity of sortedEntities) {
-        if (vfxSkip !== null && vfxSkip.has(entity)) continue
+      const isEntityVisible = (entity: SceneEntityDrawable): boolean => {
+        if (vfxSkip !== null && vfxSkip.has(entity)) return false
         const isLocalPlayerUnit = entity.drawableKind === 'unit' && entity.isLocalPlayer === true
         const screenEntityY =
           entity.drawableKind === 'missile' || entity.drawableKind === 'unit'
@@ -4087,32 +4800,74 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
             (entity.worldY < minEntityY && screenEntityY < minEntityY) ||
             (entity.worldY > maxEntityY && screenEntityY > maxEntityY))
         ) {
-          continue
+          return false
         }
+        return true
+      }
+
+      // 2.5. Dedicated draw-under pass (D2Client 0x6FB3B27D -> 0x6FB4F270: [cell+0x10] items, corpses,
+      // ground missiles, DrawUnder objects, flags&0x100000) rendered globally BEFORE upper walls & standing units.
+      const standingEntities: SceneEntityDrawable[] = []
+      for (const entity of sortedEntities) {
+        if (isUnitDrawUnder113c(entity)) {
+          if (isEntityVisible(entity)) {
+            drawEntity(entity)
+          }
+        } else {
+          standingEntities.push(entity)
+        }
+      }
+
+      // 3. Depth-interleaved upper walls and standing entities (D2Client 0x6FB3B283 -> 0x6FB4EE90).
+      // Standing entities remain strictly monotonic in (cellDepth, sortY) so `wallIdx` never inverts.
+      for (const entity of standingEntities) {
+        if (!isEntityVisible(entity)) continue
         const entityCellDepth = sceneEntityCellDepth(entity)
         drawWallsBeforeEntity(entityCellDepth, entity.sortY - (levelView?.isoOriginY ?? 0))
+        if (d2rVfxRenderer !== null && d2rSvcForVfx !== null) {
+          d2rVfxRenderer.drawAirPassUpTo(renderCamX, renderCamY, entity.sortY, d2rSvcForVfx.getConfig().qualityPreset)
+        }
         drawEntity(entity)
       }
       drawWallsBeforeEntity(Infinity, Infinity)
 
+      // D2R HD Skill VFX Pass 2 & 3 (remaining air pass + HDR Bloom composite)
+      if (d2rVfxRenderer !== null && d2rSvcForVfx !== null) {
+        const vfxCfg = d2rSvcForVfx.getConfig()
+        d2rVfxRenderer.drawAirPass(renderCamX, renderCamY, nowMs, vfxCfg.qualityPreset)
+        d2rVfxRenderer.compositeBloom(vfxCfg.qualityPreset, vfxCfg.bloomEnabled)
+      }
+
       // 4. Roofs (0x6fac3a00 -> D2gfx.#10023: shifted up by wRoofHeight, lit by ground-cell 6x6 grid).
-      // 1.13c advances `[tile+0x28]` when `unk0x24 & 2` is set by `DRLGPRESET_TogglePopsVisibility` (`0x6fd5a180`),
-      // sets `dwFlags |= 0x400` when `alpha == 0` (`0x6fac3b1e`), and skips drawing when `dwFlags & 0x408` (`0x6fac3b2f`).
-      for (const q of snapshot.roofQuads) {
-        const popSample = wallFade.samplePopTile(q, activePops, nowMs)
-        if (popSample !== null && !popSample.visible) continue
-        const roofHeight = q.roofHeight !== undefined && q.roofHeight > 0 ? q.roofHeight : undefined
-        const tint: readonly [number, number, number, number] | undefined =
-          popSample !== null && popSample.alpha !== 0xff ? [1, 1, 1, popSample.alpha / 255] : undefined
-        drawTileQuad(
-          q,
-          roofHeight !== undefined || tint !== undefined
-            ? {
-                ...(roofHeight !== undefined ? { roofHeight } : {}),
-                ...(tint !== undefined ? { tint } : {}),
-              }
-            : undefined,
-        )
+      // Outer 4-pass wall-layer loop (`ebx = 1..4`, `0x6fac3a63..0x6fac3c5f`) so layer 1 completes before
+      // layers 2..4 (matching final stacking order of 1.13c `(dwFlags & (ebx << 14)) == (ebx << 14)` without
+      // triple-blending fading layer-3 roofs). Advances `[tile+0x28]` when `unk0x24 & 2` is set by
+      // `DRLGPRESET_TogglePopsVisibility` (`0x6fd5a180`), and skips `dwFlags & 0x408` (`0x6fac3b2f`).
+      for (let wallLayerPass = 1; wallLayerPass <= ROOF_WALL_LAYER_COUNT_113C; wallLayerPass += 1) {
+        for (const q of snapshot.roofQuads) {
+          if (resolveWallLayer113c(q) !== wallLayerPass) continue
+          const popSample = wallFade.samplePopTile(q, activePops, nowMs)
+          if (popSample !== null) {
+            // D2Client.dll 0x6fac3b17..0x6fac3b36: visible pop clears only 0x400 (`and ebp, 0xfffffbff`),
+            // then still tests `dwFlags & 0x408`, so bit 0x008 remains skipped.
+            if (!popSample.visible) continue
+            if (q.tileFlags !== undefined && (q.tileFlags & 0x008) !== 0) continue
+          } else if (q.tileFlags !== undefined && (q.tileFlags & 0x408) !== 0) {
+            continue
+          }
+          const roofHeight = q.roofHeight !== undefined && q.roofHeight > 0 ? q.roofHeight : undefined
+          const tint: readonly [number, number, number, number] | undefined =
+            popSample !== null && popSample.alpha !== 0xff ? [1, 1, 1, popSample.alpha / 255] : undefined
+          drawTileQuad(
+            q,
+            roofHeight !== undefined || tint !== undefined
+              ? {
+                  ...(roofHeight !== undefined ? { roofHeight } : {}),
+                  ...(tint !== undefined ? { tint } : {}),
+                }
+              : undefined,
+          )
+        }
       }
 
       // Disable world lighting before automap/UI sprites
@@ -4130,6 +4885,12 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
         }
         const automapWithToggle = ctx.automapView as AutomapView & {
           consumeVisibilityToggleRequest?: () => boolean
+          consumeCloseRequest?: () => boolean
+        }
+        if (typeof automapWithToggle.consumeCloseRequest === 'function') {
+          if (automapWithToggle.consumeCloseRequest()) {
+            ctx.minimap.visible = false
+          }
         }
         if (typeof automapWithToggle.consumeVisibilityToggleRequest === 'function') {
           if (automapWithToggle.consumeVisibilityToggleRequest()) {
@@ -4311,8 +5072,10 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
               height: snapshot.viewportProfile.height,
             },
             {
-              playerWorldX: snapshot.playerWorld.x,
-              playerWorldY: snapshot.playerWorld.y,
+              playerWorldX: effectivePlayerWorld.x,
+              playerWorldY: effectivePlayerWorld.y,
+              playerScreenX: effectivePlayerWorld.x - camX + snapshot.viewportProfile.width / 2,
+              playerScreenY: effectivePlayerWorld.y - camY + snapshot.viewportProfile.height / 2,
               leftPanelOpen: Boolean(hudManager && hudManager.leftPanel !== 'none'),
               rightPanelOpen: Boolean(hudManager && hudManager.rightPanel !== 'none'),
               entities: automapEntities,
@@ -4657,7 +5420,8 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
         const forceUniqueSetLabel = alwaysShowUniqueSetLabels && lootBeamQuality !== null
         if (!isUnitHovered && ((!showAll && !forceUniqueSetLabel) || hudManager.hidesGroundItem(u.unitId))) continue
         const screenX = itemScreenX
-        const screenY = Math.round(u.worldY - 14 - camY + vpH / 2)
+        // D2Client.dll 0x6FB6FECF (`sub ecx, 0x10`): ground item labels lift 16px above item worldY.
+        const screenY = Math.round(u.worldY - 16 - camY + vpH / 2)
         if (screenX < -60 || screenX > vpW + 60 || screenY < -10 || screenY > vpH + 20) {
           continue
         }
@@ -4669,6 +5433,8 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
                   ...(u.itemQuality !== undefined ? { quality: u.itemQuality } : {}),
                   ...(u.goldAmount !== undefined ? { goldAmount: u.goldAmount } : {}),
                   ...(u.name !== undefined ? { name: u.name } : {}),
+                  ...(u.ethereal !== undefined ? { ethereal: u.ethereal } : {}),
+                  ...(u.sockets !== undefined ? { sockets: u.sockets } : {}),
                 },
                 u.goldAmount,
               )
@@ -4687,6 +5453,12 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
         const measuredW =
           measureFont16LabelWidthCached(hudManager.font, labelText) +
           hudManager.groundLabelBadgesWidth(u.unitId)
+        const labelHeight =
+          typeof hudManager.font.getBlockHeight113c === 'function'
+            ? hudManager.font.getBlockHeight113c(1, 'font16', isEn ? 'ENG' : 'CHI')
+            : isEn
+              ? 16
+              : 14
         labelInputs.push({
           id: u.unitId,
           text: labelText,
@@ -4695,7 +5467,7 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
           screenX,
           screenY,
           width: measuredW,
-          height: 18,
+          height: labelHeight,
           isHovered: isUnitHovered,
         })
       }

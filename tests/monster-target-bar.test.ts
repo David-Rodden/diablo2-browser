@@ -381,11 +381,13 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
       // D2Client.dll 0x6FB701E0 -> 0x6FACFDD0: unique/superunique/champion subtext writes
       // raceStrId (`si`) first followed by up to 9 wMonUModStrTable labels joined by single space
       // `[0x6FBD23D0]` (0x6FAD065C); MonStats.DescStr is only appended on normal/non-unique monsters (0x6FB70BBC).
+      // D2Client.dll 0x6FB719B0 (`0x6FB71A00..0x6FB71A09`) & 0x6FB71A20 (`0x6FB71A30..0x6FB71A68`):
+      // `line1Y = D2Win#10083() + 39 = 10 + 39 = 49`, `line2Y = line1Y + 10 = 59` (`d2data-font16.tbl` byte 10 = 10).
       const subEn = buildMonsterHoverSubtext(undeadUnique, 'en')
       expect(subEn.line1).toBe('Undead Extra Strong Spectral Hit')
-      expect(subEn.line1Y).toBe(55)
+      expect(subEn.line1Y).toBe(49)
       expect(subEn.line2).toBe('Immune to Cold, Immune to Poison')
-      expect(subEn.line2Y).toBe(69)
+      expect(subEn.line2Y).toBe(59)
 
       const subZh = buildMonsterHoverSubtext(undeadUnique, 'zh')
       expect(subZh.line1).toBe('不死的 特別強壯 幽靈一擊')
@@ -408,7 +410,7 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
       expect(emptySub.line1).toBe('')
       expect(emptySub.line2).toBe('')
 
-      // 3. Animal/Beast with Physical + Magic immunity: Line 1 is empty, so Line 2 renders at y = 55 per 0x6fb70850!
+      // 3. Animal/Beast with Physical + Magic immunity: Line 1 is empty, so Line 2 promotes to line1Y = 49 per 0x6FB71A20!
       const immuneBeast: MonsterTargetHudInfo = {
         ...quillRat,
         resistances: { cold: 0, fire: 0, lightning: 0, poison: 0, physical: 100, magic: 100 },
@@ -416,7 +418,7 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
       const promotedEn = buildMonsterHoverSubtext(immuneBeast, 'en')
       expect(promotedEn.line1).toBe('')
       expect(promotedEn.line2).toBe('Immune to Physical, Immune to Magic')
-      expect(promotedEn.line2Y).toBe(55)
+      expect(promotedEn.line2Y).toBe(49)
 
       // 4. Verify all 6 immunity descriptors in canonical 1.13c .rdata:0x6FB834EC order
       expect(CANONICAL_IMMUNITY_DESCRIPTORS.map(d => d.key)).toEqual([
@@ -429,7 +431,7 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
       ])
     })
 
-    it('renders plaque backdrop at top=19 (h=17), title at y=32, line 1 at y=55, and line 2 at y=69 in WorldPanelsHud.drawMonsterTargetBar', () => {
+    it('renders plaque backdrop at top=19 (h=17), title at y=32, line 1 at y=49, and line 2 at y=59 in WorldPanelsHud.drawMonsterTargetBar', () => {
       const hud = new WorldPanelsHud()
       const font = createMockFont(8)
       const fillRectCalls: Array<{ x: number; y: number; w: number; h: number; fillStyle: string }> = []
@@ -479,14 +481,15 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
         fillStyle: 'rgba(0, 0, 0, 0.75)',
       })
 
-      // Three drawText calls: title at y=32, line 1 at y=55, line 2 at y=69
+      // Three drawText calls: title at y=32, line 1 at y=49 (10+39), line 2 at y=59 (49+10) per 0x6FB719B0 / 0x6FB71A20
       expect(font.calls).toHaveLength(3)
       expect(font.calls[0]!.y).toBe(32)
       expect(font.calls[0]!.opts?.color).toBe('gold')
-      expect(font.calls[1]!.y).toBe(55)
+      expect(font.calls[1]!.y).toBe(49)
       expect(font.calls[1]!.opts?.font).toBe('font6')
-      expect(font.calls[2]!.y).toBe(69)
+      expect(font.calls[2]!.y).toBe(59)
       expect(font.calls[2]!.opts?.font).toBe('font6')
+      expect(font.calls[2]!.opts?.color).toBe('gold')
     })
   })
 
@@ -525,7 +528,7 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
       expect(thiefZh.line1).toBe('不死的 小偷 特別詛咒 魔法抵抗 冰冷強化')
     })
 
-    it('wraps multi-immunity Line 2 and clamps long modifier Line 1 within the open half-viewport when a side panel is open', () => {
+    it('renders single centered Line 2 in gold base color and clamps long modifier Line 1 within the open half-viewport when a side panel is open (0x6FB719B0 / 0x6FB71A20)', () => {
       const hud = new WorldPanelsHud()
       const font = createMockFont(8)
       const ctx = {
@@ -558,21 +561,19 @@ describe('Diablo II 1.13c Monster Lifebar & 2-Line Subtext Tooltip Parity', () =
         locale: 'en',
       })
 
-      // Active viewport is [400, 800] (width 400, maxSubtextWidth = 392)
-      // Title at y=32, clamped Line 1 at y=55, wrapped Line 2 across y=69, 83, 97
-      const line1Call = font.calls.find(c => c.y === 55)
+      // Active viewport is [400, 800] (width 400, maxLine1Width = 392)
+      // D2Client.dll 0x6FB719B0 & 0x6FB71A20: Title at y=32, clamped Line 1 at y=49,
+      // single centered immunity Line 2 at y=59 with base color 'gold' (`[0x6FBCC778] = 4`).
+      const line1Call = font.calls.find(c => c.y === 49)
       expect(line1Call).toBeDefined()
       const plainLine1 = line1Call!.text.replace(/ÿc[0-9a-z]/g, '')
       expect(font.measureText(plainLine1, 'font6')).toBeLessThanOrEqual(392)
 
-      const immunityCalls = font.calls.filter(c => c.y >= 69)
-      expect(immunityCalls.length).toBeGreaterThanOrEqual(2)
-      expect(immunityCalls[0]!.y).toBe(69)
-      expect(immunityCalls[1]!.y).toBe(83)
-      for (const call of immunityCalls) {
-        const plain = call.text.replace(/ÿc[0-9a-z]/g, '')
-        expect(font.measureText(plain, 'font6')).toBeLessThanOrEqual(392)
-      }
+      const immunityCalls = font.calls.filter(c => c.y >= 59)
+      expect(immunityCalls).toHaveLength(1)
+      expect(immunityCalls[0]!.y).toBe(59)
+      expect(immunityCalls[0]!.opts?.color).toBe('gold')
+      expect(immunityCalls[0]!.opts?.align).toBe('center')
     })
 
     it('renders entire Subtext Line 1 (including Race and race-only Champions/Bosses) in rank color per 0x6fb719b0 and 0x6fb71a20', () => {
