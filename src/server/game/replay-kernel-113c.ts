@@ -4747,22 +4747,23 @@ export function stepFallenSliceFrame113c(
                       }
                     },
                   }
-                  if (pTarget !== 0) {
-                    PLAYER_StartModeOnUnit113c(
-                      mem,
-                      pg,
-                      plr,
-                      pTarget,
-                      nPlrMode,
-                      0,
-                      0,
-                      0,
-                      pSkill,
-                      arrivalCallees,
-                      targetType,
-                      targetId,
-                    )
-                  }
+                  // D2Game:0x6FC99D54 -> 0x6FC98430 (`PLAYER_StartModeOnUnit`) runs unconditionally
+                  // even when `SUNIT_GetServerUnit(targetType, targetId)` returns NULL, so missing
+                  // pending targets invoke `D2Common:0x6FD62C00` (`LOGGING_WriteLockedEntry`) 1:1.
+                  PLAYER_StartModeOnUnit113c(
+                    mem,
+                    pg,
+                    plr,
+                    pTarget,
+                    nPlrMode,
+                    0,
+                    0,
+                    0,
+                    pSkill,
+                    arrivalCallees,
+                    targetType,
+                    targetId,
+                  )
                   mem.setU32((pPlayerData + 0x150) >>> 0, 0)
                   return 1
                 }
@@ -7310,10 +7311,22 @@ function pruneRemovedUnitsFromWorld113c(world: FallenSliceWorld113c): void {
   }
   for (const [key, pUnit] of world.unitsByKey) {
     if (!liveUnits.has(pUnit)) {
-      const uType = m.get(pUnit, D2UnitStrc.dwUnitType) >>> 0
-      const uId = m.get(pUnit, D2UnitStrc.dwUnitId) >>> 0
       world.unitsByKey.delete(key)
-      if (uType === UNIT_MONSTER) world.monsterById.delete(uId)
+      world.pathUnitByPtr.delete(pUnit)
+    }
+  }
+  for (const [id, pPlayer] of world.playerById) {
+    if (!liveUnits.has(pPlayer)) {
+      world.playerById.delete(id)
+    }
+  }
+  for (const [id, pMonster] of world.monsterById) {
+    if (!liveUnits.has(pMonster)) {
+      world.monsterById.delete(id)
+    }
+  }
+  for (const pUnit of world.pathUnitByPtr.keys()) {
+    if (!liveUnits.has(pUnit)) {
       world.pathUnitByPtr.delete(pUnit)
     }
   }

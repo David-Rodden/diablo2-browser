@@ -91,6 +91,11 @@ import type {
   CharacterSkinRuntimeConfig,
   CharacterSkinScope,
 } from '../../common/units/character-skin.ts'
+import type {
+  D2rVfxCatalogLoadStatus,
+  D2rVfxQualityPreset,
+  D2rVfxRuntimeConfig,
+} from '../../common/d2r-vfx/vfx-manifest.ts'
 
 export {
   CLIENT_LIGHTING_PRESET_ORDER,
@@ -353,6 +358,9 @@ export type {
   CharacterSkinScope,
   D2rUiCatalogLoadStatus,
   D2rUiRuntimeConfig,
+  D2rVfxCatalogLoadStatus,
+  D2rVfxQualityPreset,
+  D2rVfxRuntimeConfig,
   PlayerClassToken,
 }
 
@@ -376,6 +384,15 @@ export interface PluginD2rUiPort {
   setConfig(patch: Partial<D2rUiRuntimeConfig>): void
   resetToVanilla(): void
   getCatalogStatus(): D2rUiCatalogLoadStatus
+  ensureCatalogLoaded(): Promise<void>
+  subscribe(fn: () => void): () => void
+}
+
+export interface PluginD2rVfxPort {
+  getConfig(): D2rVfxRuntimeConfig
+  setConfig(patch: Partial<D2rVfxRuntimeConfig>): void
+  resetToVanilla(): void
+  getCatalogStatus(): D2rVfxCatalogLoadStatus
   ensureCatalogLoaded(): Promise<void>
   subscribe(fn: () => void): () => void
 }
@@ -510,6 +527,7 @@ export interface PluginContext {
   readonly inventoryCare: PluginInventoryCarePort
   readonly characterSkins: PluginCharacterSkinPort
   readonly d2rUi: PluginD2rUiPort
+  readonly d2rVfx: PluginD2rVfxPort
   readonly localItemDrop: PluginLocalItemDropPort
   readonly lang: {
     get(): GameLang

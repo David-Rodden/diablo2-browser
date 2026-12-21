@@ -2107,8 +2107,7 @@ export function SKILLS_ExecuteSkillDoFunc113c(
   if (pGame === 0 || pUnit === 0) {
     return 0;
   }
-  const pRoom = UNITS_GetRoom113c(m, pUnit);
-  if (pRoom === 0 || nSkillId < 0) {
+  if (nSkillId < 0) {
     return 0;
   }
   const pSkillsTxt = safeGetSkillsTxtPtr113c(
@@ -2122,9 +2121,13 @@ export function SKILLS_ExecuteSkillDoFunc113c(
   const uType = m.u32(pUnit >>> 0) | 0;
   const pUsedSkill = (uType === 0 || uType === 1) ? (SKILLS_GetUsedSkillMemPort113c(m, pUnit) >>> 0) : 0;
   // D2Game:0x6FCC1A1A..0x6FCC1A4E: in-town gate runs only when pUsedSkill != 0 and (dwFlags (+0x0C) & 1) == 0.
+  // UNITS_GetRoom (`0x6FC2A478`) is called strictly inside the non-InTown check (`0x6FCC1A3D..0x6FCC1A4E`)
+  // so immediate auras (`InTown = 1`) and equipped `item_aura` (`pUsedSkill == 0`) execute on `pUnit`
+  // during Step-11 save load while `pPlayer` has `pPath === 0` (`pRoom === 0`).
   if (pUsedSkill !== 0 && (m.u32((pUsedSkill + 0x0c) >>> 0) & 0x01) === 0) {
     if ((m.u8(pSkillsTxt + 0x05) & 0x01) === 0) {
-      if (DUNGEON_CheckRoomIsTownMemPort113c(m, pRoom) !== 0) {
+      const pRoom = UNITS_GetRoom113c(m, pUnit);
+      if (pRoom === 0 || DUNGEON_CheckRoomIsTownMemPort113c(m, pRoom) !== 0) {
         return 0;
       }
     }

@@ -3,9 +3,10 @@
  * Layer 2 Dual-Resolution Headless Chromium Multiplayer Golden E2E Verifier.
  *
  * Starts a real full 5-Act DRLG `startRealmServer`, spawns Vite on an ephemeral localhost
- * port (never touching port 8080 unless explicitly requested via `--port`), drives `play.html`
- * in headless Chromium as Player 1 alongside 7 live Node WebSocket peers across all 7 1.13c
- * classes, and verifies 4 multiplayer UI states at BOTH `800x600` AND `1280x720`:
+ * port (never touching port 8080), drives `play.html` in headless Chromium as Player 1
+ * alongside 7 live Node WebSocket peers across all 7 1.13c classes, enforces mandatory
+ * `0 missingArt` (`window.__d2MissingArt`), `0 consoleErrors`, `0 pageExceptions`, and
+ * `0 httpFailures`, and verifies 4 multiplayer UI states at BOTH `800x600` AND `1280x720`:
  *   1. 8-Player Party Screen (`P` key, all 7 peers across all 7 classes, mutual party IDs)
  *   2. Live Trade Window (item + gold offer active from both players)
  *   3. Hostile / PvP Relation State (`S2C 0x8C` hostile icon + flags in Party Screen)
@@ -16,10 +17,11 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer as createNetServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { WebSocket as NodeWebSocket, type RawData } from 'ws'
 import {
   D2gsS2cFramer,
@@ -91,6 +93,12 @@ function parseCliArgs(argv: readonly string[]): CliOptions {
     }
     throw new Error(`Unknown CLI argument: ${arg}`)
   }
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error(`Invalid --port value: ${String(port)}`)
+  }
+  if (port === 8080) {
+    throw new Error('Port 8080 is forbidden for browser verification; use ephemeral port 0')
+  }
   return { outDir, port }
 }
 
@@ -116,17 +124,55 @@ async function waitUntil(
   throw new Error(`Timed out after ${timeoutMs}ms waiting for ${label}`)
 }
 
+export const FORBIDDEN_PNG_METADATA_CHUNKS: ReadonlySet<string> = new Set([
+  'tEXt',
+  'iTXt',
+  'zTXt',
+  'eXIf',
+  'caBX',
+  'c2pa',
+])
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
+export function stripPngMetadataChunks(buf: Buffer): Buffer {
+  assertCondition(
+    buf.byteLength >= 8 && buf.subarray(0, 8).equals(PNG_SIGNATURE),
+    `Invalid PNG buffer (length=${buf.byteLength})`,
+  )
+  const kept: Buffer[] = [buf.subarray(0, 8)]
+  let offset = 8
+  while (offset < buf.byteLength) {
+    assertCondition(offset + 12 <= buf.byteLength, `Truncated PNG chunk header at offset ${offset}`)
+    const dataLen = buf.readUInt32BE(offset)
+    const chunkType = buf.subarray(offset + 4, offset + 8).toString('ascii')
+    const chunkEnd = offset + 12 + dataLen
+    assertCondition(chunkEnd <= buf.byteLength, `Truncated PNG chunk ${chunkType} at offset ${offset}`)
+    if (!FORBIDDEN_PNG_METADATA_CHUNKS.has(chunkType)) {
+      kept.push(buf.subarray(offset, chunkEnd))
+    }
+    offset = chunkEnd
+  }
+  return Buffer.concat(kept)
+}
+
 async function pickFreePort(preferredPort: number): Promise<number> {
-  return await new Promise<number>((resolvePort, rejectPort) => {
-    const srv = createNetServer()
-    srv.once('error', rejectPort)
-    srv.once('listening', () => {
-      const addr = srv.address()
-      const port = typeof addr === 'object' && addr !== null ? addr.port : 0
-      srv.close(() => resolvePort(port))
+  if (preferredPort === 8080) {
+    throw new Error('Port 8080 is forbidden for browser verification; use ephemeral port 0')
+  }
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const port = await new Promise<number>((resolvePort, rejectPort) => {
+      const srv = createNetServer()
+      srv.once('error', rejectPort)
+      srv.once('listening', () => {
+        const addr = srv.address()
+        const boundPort = typeof addr === 'object' && addr !== null ? addr.port : 0
+        srv.close(() => resolvePort(boundPort))
+      })
+      srv.listen(preferredPort, '127.0.0.1')
     })
-    srv.listen(preferredPort, '127.0.0.1')
-  })
+    if (port > 0 && port !== 8080) return port
+  }
+  throw new Error('Failed to acquire a non-8080 ephemeral localhost port')
 }
 
 function isProcessExited(proc: ChildProcess): boolean {
@@ -357,7 +403,7 @@ class CdpClient {
         const text = args
           .map((a) => (a.value !== undefined ? String(a.value) : typeof a.description === 'string' ? a.description : ''))
           .join(' ')
-        if (text.includes('favicon.ico') || text.includes('unavailable in pre-baked packs') || text.includes('[D2MissingArt]')) {
+        if (text.includes('favicon.ico')) {
           this.ignoredConsoleMessages.push(text)
         } else {
           this.consoleErrors.push(text)
@@ -433,11 +479,12 @@ class CdpClient {
 
   async capturePng(fileName: string): Promise<{ readonly path: string; readonly bytes: number }> {
     const res = await this.send('Page.captureScreenshot', { format: 'png' })
-    const buf = Buffer.from(typeof res.data === 'string' ? res.data : '', 'base64')
+    const rawBuf = Buffer.from(typeof res.data === 'string' ? res.data : '', 'base64')
+    const cleanBuf = stripPngMetadataChunks(rawBuf)
     mkdirSync(this.outDir, { recursive: true })
     const fullPath = join(this.outDir, fileName)
-    writeFileSync(fullPath, buf)
-    return { path: fullPath, bytes: buf.byteLength }
+    writeFileSync(fullPath, cleanBuf)
+    return { path: fullPath, bytes: cleanBuf.byteLength }
   }
 
   close(): void {
@@ -449,11 +496,37 @@ class CdpClient {
   }
 }
 
+async function readMissingArt(cdp: CdpClient): Promise<string[] | null> {
+  return await cdp.evaluate<string[] | null>(
+    `(() => { const a = window.__d2MissingArt; return Array.isArray(a) ? a.map((e) => JSON.stringify(e)) : null; })()`,
+  )
+}
+
+function assertZeroMissingArt(missingArt: string[] | null, context: string): asserts missingArt is string[] {
+  assertCondition(
+    missingArt !== null,
+    `${context}: window.__d2MissingArt is uninitialized (not an array)`,
+  )
+  assertCondition(
+    missingArt.length === 0,
+    `${context}: expected 0 missingArt entries, got ${missingArt.length}: ${JSON.stringify(missingArt)}`,
+  )
+}
+
+interface DualResShotSummary {
+  readonly tag: string
+  readonly path: string
+  readonly bytes: number
+  readonly hudRatio: number
+  readonly sceneRatio: number
+  readonly missingArtCount: number
+}
+
 async function captureDualRes(
   cdp: CdpClient,
   prefix: string,
-): Promise<Array<{ readonly tag: string; readonly path: string; readonly bytes: number; readonly hudRatio: number; readonly sceneRatio: number }>> {
-  const out: Array<{ readonly tag: string; readonly path: string; readonly bytes: number; readonly hudRatio: number; readonly sceneRatio: number }> = []
+): Promise<DualResShotSummary[]> {
+  const out: DualResShotSummary[] = []
   for (const r of RESOLUTIONS) {
     await cdp.setViewport(r.width, r.height)
     const check = await cdp.evaluate<{ readonly hudRatio: number; readonly sceneRatio: number }>(`(async () => {
@@ -461,6 +534,10 @@ async function captureDualRes(
       for (let i = 0; i < 3; i++) {
         app.renderFrame(performance.now())
         await new Promise((res) => setTimeout(res, 70))
+      }
+      if (app.entityArtCache && app.entityArtCache.waitForInflight) {
+        await app.entityArtCache.waitForInflight().catch(() => {})
+        app.renderFrame(performance.now())
       }
       const viewCanvas = document.getElementById('view')
       const hudCanvas = document.getElementById('d2-hud-canvas')
@@ -497,10 +574,19 @@ async function captureDualRes(
       return { hudRatio, sceneRatio }
     })()`)
     const shot = await cdp.capturePng(`${prefix}-${r.tag}.png`)
+    const missingArt = await readMissingArt(cdp)
     assertCondition(shot.bytes > 5_000, `${prefix}-${r.tag}.png too small (${shot.bytes} bytes)`)
     assertCondition(check.sceneRatio > 0.05, `${prefix}-${r.tag} blank WebGL scene (${check.sceneRatio})`)
     assertCondition(check.hudRatio > 0.01, `${prefix}-${r.tag} invisible HUD canvas (${check.hudRatio})`)
-    out.push({ tag: r.tag, path: shot.path, bytes: shot.bytes, hudRatio: check.hudRatio, sceneRatio: check.sceneRatio })
+    assertZeroMissingArt(missingArt, `${prefix}-${r.tag}`)
+    out.push({
+      tag: r.tag,
+      path: shot.path,
+      bytes: shot.bytes,
+      hudRatio: check.hudRatio,
+      sceneRatio: check.sceneRatio,
+      missingArtCount: missingArt.length,
+    })
   }
   return out
 }
@@ -911,8 +997,11 @@ async function run(): Promise<void> {
       }
     })()`)
 
+    const finalMissingArt = await readMissingArt(cdp)
+
     assertCondition(finalCheck.partySize === 3, `Expected 3 players remaining (self + 2 peers), got ${finalCheck.partySize}`)
     assertCondition(finalCheck.protocolErrors === 0, `Protocol errors: ${finalCheck.protocolErrors}`)
+    assertZeroMissingArt(finalMissingArt, 'finalCheck')
     assertCondition(cdp.consoleErrors.length === 0, `Console errors: ${JSON.stringify(cdp.consoleErrors)}`)
     assertCondition(cdp.pageExceptions.length === 0, `Page exceptions: ${JSON.stringify(cdp.pageExceptions)}`)
     assertCondition(cdp.httpFailures.length === 0, `HTTP failures: ${JSON.stringify(cdp.httpFailures)}`)
@@ -936,6 +1025,8 @@ async function run(): Promise<void> {
             postLeave0x5c: postLeaveShots,
           },
           finalCheck,
+          missingArtCount: finalMissingArt.length,
+          missingArt: finalMissingArt,
           consoleErrors: cdp.consoleErrors.length,
           pageExceptions: cdp.pageExceptions.length,
           httpFailures: cdp.httpFailures.length,
@@ -947,10 +1038,13 @@ async function run(): Promise<void> {
     console.log('VERIFY_MP_GOLDEN_BROWSER_OK')
   } catch (err) {
     if (cdp !== null) {
+      const diagMissingArt = await readMissingArt(cdp).catch(() => null)
       console.error(
         '[verify-mp-golden-browser] CDP diagnostics:',
         JSON.stringify(
           {
+            missingArtCount: diagMissingArt === null ? -1 : diagMissingArt.length,
+            missingArt: diagMissingArt,
             consoleErrors: cdp.consoleErrors,
             pageExceptions: cdp.pageExceptions,
             httpFailures: cdp.httpFailures,
@@ -966,9 +1060,23 @@ async function run(): Promise<void> {
   }
 }
 
-void run().catch((err: unknown) => {
-  console.error(
-    `[verify-mp-golden-browser] FAILED: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`,
-  )
-  process.exit(1)
-})
+function isMainEntrypoint(): boolean {
+  const entry = process.argv[1]
+  if (typeof entry !== 'string' || entry.length === 0) return false
+  const selfPath = fileURLToPath(import.meta.url)
+  if (resolve(entry) === selfPath) return true
+  try {
+    return realpathSync(entry) === realpathSync(selfPath)
+  } catch {
+    return false
+  }
+}
+
+if (isMainEntrypoint()) {
+  void run().catch((err: unknown) => {
+    console.error(
+      `[verify-mp-golden-browser] FAILED: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`,
+    )
+    process.exit(1)
+  })
+}

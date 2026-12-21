@@ -1,9 +1,10 @@
 /**
- * `#2098` (`[K9-4]`): regression suite for out-of-frame real-DLL S2C capture (`s2cPre` / `s2cPost`),
- * zero-drop F3+ lockstep comparison, strict Frame-2 `0x6FCEC030` join sync parity + Option-B census
- * pin for the 7 OPEN `#2097`-domain Frame-2 `s2cPre` classes, real-DLL probe fixtures for Queue-0
- * `C2S 0x6D -> S2C 0x8F` and `PlayerPos=1` `S2C 0x16`, fail-closed legacy/overflow/q0/pong gates,
- * and Phase-B TS parity fixes.
+ * `#2098` (`[K9-4]`) & `#2111` (Step-11 `s2cPre` alignment): regression suite for out-of-frame
+ * real-DLL S2C capture (`s2cPre` / `s2cPost`), zero-drop F3+ lockstep comparison, strict
+ * full-sequence Frame-2 `s2cPre` / `s2cPreByClient` equality across ALL 317 SP + 19 MP = 336
+ * committed OOF pairs (+ `q0-ping-town-walk` probe = 337 total), real-DLL probe fixtures for
+ * Queue-0 `C2S 0x6D -> S2C 0x8F` and `PlayerPos=1` `S2C 0x16`, fail-closed legacy/overflow/q0/
+ * pong/s2cPre gates, and Phase-B TS parity fixes.
  */
 
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -153,9 +154,9 @@ function listCommittedPlayFixturesByMode(): {
 }
 
 describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', () => {
-  it('pins exact zero-drop F3+ lockstep, Frame-2 0x6FCEC030 join sync, and logon pong counts across all 239 committed single-client traces', () => {
+  it('pins exact zero-drop F3+ lockstep, Frame-2 0x6FCEC030 join sync, and logon pong counts across all 317 committed single-client traces', () => {
     const fixtures = listCommittedPlayFixturesByMode().singleClient
-    expect(fixtures.length).toBe(239)
+    expect(fixtures.length).toBe(317)
 
     const f3PreOpCounts = new Map<string, number>()
     const f3PostOpCounts = new Map<string, number>()
@@ -191,6 +192,11 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
       ).toBe(0)
       expect(cmp.joinOracleOrderMatches, `${fx.name}: F2 contiguous suffix order`).toBe(true)
       expect(cmp.joinSyncMatches, `${fx.name}: F2 0x6FCEC030 join sync group`).toBe(true)
+      expect(cmp.joinPreMatches, `${fx.name}: F2 Step-11 s2cPre full-sequence equality`).toBe(true)
+      expect(cmp.joinPreMismatch, `${fx.name}: F2 Step-11 s2cPre mismatch`).toBeNull()
+      expect(cmp.joinPreRecordingPackets, `${fx.name}: F2 Step-11 s2cPre packet count`).toBe(
+        cmp.joinPreOraclePackets,
+      )
       expect(cmp.joinHandshakePongs, `${fx.name}: exactly one F2 logon pong`).toBe(1)
       expect(cmp.joinHandshakePongIsLast, `${fx.name}: F2 logon pong is last`).toBe(true)
       expect(cmp.queue0InputsMatchScenario, `${fx.name}: Queue-0 input log matches`).toBe(true)
@@ -235,27 +241,27 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
       '8f': 1,
     })
     expect(totalF2PostPackets).toBe(1)
-    expect(totalF3OutOfFrame).toBe(32_369)
+    expect(totalF3OutOfFrame).toBe(37_461)
     expect(countMapToSortedRecord(f3PostOpCounts)).toEqual({
-      '18': 821,
+      '18': 958,
       '19': 5,
-      '1a': 2_440,
-      '1b': 1_067,
-      '1c': 14,
-      '1d': 2,
-      '1e': 9,
-      '1f': 5,
-      '95': 23_282,
-      '96': 4_723,
+      '1a': 2_608,
+      '1b': 1_196,
+      '1c': 17,
+      '1d': 6,
+      '1e': 10,
+      '1f': 13,
+      '95': 26_632,
+      '96': 6_015,
     })
-    expect(totalJoinSyncPackets).toBe(547)
+    expect(totalJoinSyncPackets).toBe(731)
     expect(countMapToSortedRecord(f2SyncOpCounts)).toEqual({
       '19': 2,
       '1b': 2,
-      '1c': 233,
-      '1e': 7,
-      '1f': 64,
-      '95': 239,
+      '1c': 309,
+      '1e': 11,
+      '1f': 90,
+      '95': 317,
     })
   }, 90_000)
 
@@ -294,6 +300,20 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
       expect(cmp.droppedInvisibleRecordingPackets, `${fx.name}: zero dropped packets`).toBe(0)
       expect(cmp.firstDivergence, `${fx.name}: zero S2C divergence across all clients`).toBeNull()
       expect(cmp.matchingFrames, `${fx.name}: all frames match`).toBe(cmp.framesCompared)
+      expect(cmp.joinPreMatches, `${fx.name}: aggregate Step-11 s2cPre match`).toBe(true)
+      expect(cmp.joinPreMismatch, `${fx.name}: aggregate Step-11 s2cPre mismatch`).toBeNull()
+      expect(cmp.joinPreRecordingPackets, `${fx.name}: aggregate Step-11 s2cPre count`).toBe(
+        cmp.joinPreOraclePackets,
+      )
+      for (const cl of clients) {
+        const cr = cmp.byClient[String(cl.clientId)]!
+        expect(cr.joinPreMatches, `${fx.name} cid=${cl.clientId}: s2cPre match`).toBe(true)
+        expect(cr.joinPreMismatch, `${fx.name} cid=${cl.clientId}: s2cPre mismatch`).toBeNull()
+        expect(cr.joinPreRecordingPackets, `${fx.name} cid=${cl.clientId}: s2cPre count`).toBe(
+          cr.joinPreOraclePackets,
+        )
+        expect(cr.firstDivergence, `${fx.name} cid=${cl.clientId}: zero divergence`).toBeNull()
+      }
       expect(strictLockstepViolations(cmp), `${fx.name}: zero strict violations`).toEqual([])
       totalDropped += cmp.droppedInvisibleRecordingPackets
 
@@ -331,96 +351,79 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
     expect(totalDropped).toBe(0)
     // Post-join s2cPre packets delivered to already-joined peers during peer join (3P..8P)
     // and peer leave (C2S 0x69 -> S2C 0x5C/0x5A/0x05/0x06), all strictly matched with 0 drops.
-    expect(totalPostJoinPrePackets).toBe(193)
+    expect(totalPostJoinPrePackets).toBe(210)
     expect(countMapToSortedRecord(postJoinPreOpCounts)).toEqual({
       '05': 9,
       '06': 9,
-      '22': 10,
+      '22': 8,
       '23': 1,
       '5a': 25,
       '5c': 25,
-      '6d': 1,
+      '6d': 2,
       '75': 72,
       '77': 1,
       '7a': 6,
-      '81': 1,
+      '81': 2,
       '8d': 12,
       '92': 4,
-      '9e': 9,
-      '9f': 1,
-      a0: 5,
-      aa: 1,
-      ac: 1,
+      '9e': 18,
+      '9f': 2,
+      a0: 10,
+      aa: 2,
+      ac: 2,
     })
-    expect(totalPostJoinOutOfFrame).toBe(6127)
+    expect(totalPostJoinOutOfFrame).toBe(6029)
     expect(countMapToSortedRecord(postJoinOpCounts)).toEqual({
       '18': 36,
       '19': 2,
-      '1a': 505,
-      '1b': 103,
+      '1a': 556,
+      '1b': 107,
       '1c': 5,
-      '1d': 6,
+      '1d': 3,
       '1e': 4,
-      '95': 3239,
-      '96': 2227,
+      '95': 3154,
+      '96': 2162,
     })
   }, 120_000)
 
-  it('pins the exact census of the 7 OPEN #2097-domain Frame-2 s2cPre divergence classes (Option B) so the gap cannot widen silently', () => {
-    // Option-B scope decision: `#2098` closes Item A (`0x6FC6BEF2 -> 0x6FCEC030`, 547
-    // packets strictly compared above across 239 committed single-client traces) and leaves the 7 `#2097`-domain
-    // Frame-2 `s2cPre` classes (Items B-H in `kb/network/d2game-out-of-frame-s2c-sendupdates-113c.md`
-    // §9) documented as OPEN for a dedicated follow-up issue. This census pin guarantees no class
-    // can silently grow.
-    // Note: `#2101` added `k9-core-stats-walk-shift-misc` (Item A `0x1B`) and
-    // `k9-core-merc-a5-and-reload` (the first committed trace with a pre-hired equipped merc in the
-    // `.d2s` save: `0x27`/`0x6D`/`0x9E`/`0x9F`/`0xA0`/`0xAC` and merc `0xAA` match 100% between DLL
-    // `s2cPre` and TS prefix; TS also emits 1 premature `0x81` under OPEN Item D because TS links
-    // `pPlayer` into `pGame + 0x1120` before `0x6FC6B5E4` placement). `#2103` added the 4 `K9-DIFF`
-    // traces, `#2104` added the 10 `K9-RULES` Nightmare/Hell ruleset parity traces (`179`),
-    // `#2105` added the 37 `K9-A5NMH` Act 5 NM/Hell guest monster sweep traces (`216`),
-    // `#2109` added 5 single-client `K9-LONG` traces (`221`), `#2106` added 5 single-client
-    // `K9-UBERS` Hell Pandemonium/DClone traces (`226`), `#2123`/`#2125` added 2 single-client
-    // `K9-LONG` monster/MonAI traces (`k9-t2-flyingscimitar-l133`, `k9-t2-a4-windows-l106`; `228`),
-    // `#2122` added 5 single-client `K9-LONG` dynamic-monster traces (`233`), and M4 added 5
-    // single-client `K9-LONG` protocol-opcode traces (`k9-t2-s2c-0x8f-0x91-ping-welcome` [Queue-0
-    // `0x6D -> 0x8F` in F12 `s2cPre`], `k9-t2-s2c-0x62-npc-close`, `k9-t2-s2c-0x6a-block-target`,
-    // `k9-t2-s2c-0x9a-skill-proc-loc` [pre-hired merc], `k9-t2-s2c-0xa2-merc-expword` [pre-hired
-    // merc]; `238` SP), and `#2125`/`#2126` added 1 single-client `K9-LONG` ambient-spawn trace
-    // (`k9-t2-rogue2-monai60-l32` [`270:rogue2` / `MonAI 60`]; `239` SP with 0 unclassified
-    // opcodes, plus 4 `#2107` `K9-MP` + 1 `#2109` `k9-long-hardcore-party-loot` = 5 multi-client
-    // -> 244 total).
-    const KNOWN_DLL_PRE_OPCODES = new Set([
+  it('[#2111] enforces strict full-sequence s2cPre / s2cPreByClient equality (Items B..H CLOSED) across all 317 SP + 19 MP = 336 committed OOF pairs plus q0-ping-town-walk (337 total)', () => {
+    const KNOWN_SP_DLL_PRE_OPCODES = new Set([
       '03', '07', '0b', '15', '19', '1b', '1c', '1d', '1e', '1f', '21', '22', '23', '27', '28',
       '29', '53', '59', '5e', '5f', '6d', '76', '7e', '94', '95', '9c', '9d', '9e', '9f', 'a0',
       'aa', 'ac',
     ])
-    const KNOWN_TS_PREFIX_OPCODES = new Set([
-      '00', '01', '02', '03', '07', '0b', '15', '19', '1b', '1c', '1e', '1f', '21', '22', '23',
-      '27', '28', '29', '53', '59', '5e', '6d', '75', '81', '94', '95', '9c', '9d', '9e', '9f',
-      'a0', 'aa', 'ac', 'af',
-    ])
+    const STEP9_LOGON_PREFIX_OPS = ['af', '01', '00', '02'] as const
 
-    const fixtures = listCommittedPlayFixturesByMode().singleClient
-    expect(fixtures.length).toBe(239)
+    const { singleClient, multiClient } = listCommittedPlayFixturesByMode()
+    expect(singleClient.length).toBe(317)
+    expect(multiClient.length).toBe(19)
 
-    const dllPreOps = new Map<string, number>()
-    const tsPrefixOps = new Map<string, number>()
-    let dllPreTotal = 0
-    let tsPrefixTotal = 0
-    let itemBStat1d = 0
-    let itemBStat1e = 0
-    let itemBStat1f = 0
-    let itemC0bOrder = 0
-    let itemC94Order = 0
-    let itemCPayloadsEqual = 0
-    let itemD59CoordDiff = 0
-    let itemFMissingEarly23 = 0
-    let itemGMissingSpawn07 = 0
-    let itemI22RawDiff = 0
-    let itemI22NormalizedEqual = 0
+    const spProbeFixture: CommittedPlayFixture = {
+      name: Q0_PING_PROBE_NAME,
+      bundlePath: join(OUT_OF_FRAME_PROBES_DIR, `${Q0_PING_PROBE_NAME}.d2play.json`),
+      tracePath: join(OUT_OF_FRAME_PROBES_DIR, `${Q0_PING_PROBE_NAME}.dll-trace.ndjson.gz`),
+    }
+    const allSingleClientFixtures: readonly CommittedPlayFixture[] = [
+      ...singleClient,
+      spProbeFixture,
+    ]
+    expect(allSingleClientFixtures.length + multiClient.length).toBe(337)
 
-    for (const fx of fixtures) {
+    const spDllPreOps = new Map<string, number>()
+    const spTsPreOps = new Map<string, number>()
+    let spDllPreTotal = 0
+    let spTsPreTotal = 0
+    let spItemBStat1d = 0
+    let spItemBStat1e = 0
+    let spItemBStat1f = 0
+    let spItemC0bAfter29 = 0
+    let spItemC94Before22 = 0
+    let spItemDZeroCoords59 = 0
+    let spStep9Stripped = 0
+
+    for (let fxIdx = 0; fxIdx < allSingleClientFixtures.length; fxIdx++) {
+      const fx = allSingleClientFixtures[fxIdx]!
+      const isManifestSp = fxIdx < singleClient.length
       const bundle = parsePlayRecordingBundle113c(JSON.parse(readFileSync(fx.bundlePath, 'utf8')))
       const oracleText = gunzipSync(readFileSync(fx.tracePath)).toString('utf8')
       const f2Line = oracleText.split('\n').find((l) => l.startsWith('{"frame":2,'))
@@ -430,7 +433,9 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
         s2c: string[]
         s2cPost?: string[]
       }
-      const dllPre = (f2Row.s2cPre ?? []).map((h) => h.toLowerCase())
+      const dllPreNorm = expandOracle0x3eZeroTailPackets113c(
+        (f2Row.s2cPre ?? []).map(normalizeS2cPacket113c),
+      )
       const joinSuffixLen = expandOracle0x3eZeroTailPackets113c(
         [...f2Row.s2c, ...(f2Row.s2cPost ?? [])].map(normalizeS2cPacket113c),
       ).length
@@ -438,171 +443,174 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
       const recF2 = parseD2CapJsonl(bundle.d2cap)
         .records.filter((r) => r.conn === 'game' && r.dir === 's2c' && r.t === 1080)
         .map((r) => r.hex.toLowerCase())
-      const recNoPong = recF2.filter((h) => !h.startsWith('8f'))
-      const tsPrefix = recNoPong.slice(0, recNoPong.length - joinSuffixLen)
+      expect(recF2.length, `${fx.name}: F2 recording non-empty`).toBeGreaterThan(joinSuffixLen + 4)
+      expect(recF2[recF2.length - 1]!.slice(0, 2), `${fx.name}: trailing F2 logon pong`).toBe('8f')
+      const recNoPong = recF2.slice(0, -1)
+      const rawTsPrefix = recNoPong.slice(0, recNoPong.length - joinSuffixLen)
 
-      dllPreTotal += dllPre.length
-      tsPrefixTotal += tsPrefix.length
-      for (const h of dllPre) {
+      // Client 1 recording must begin with the exact 4-packet Step-9 logon prefix `[0xAF, 0x01, 0x00, 0x02]`.
+      expect(
+        rawTsPrefix.slice(0, 4).map((h) => h.slice(0, 2)),
+        `${fx.name}: matched Step-9 leading prefix`,
+      ).toEqual([...STEP9_LOGON_PREFIX_OPS])
+      const tsPreNorm = expandOracle0x3eZeroTailPackets113c(
+        rawTsPrefix.slice(4).map(normalizeS2cPacket113c),
+      )
+
+      // Strict packet-by-packet full-sequence equality for all 240 single-client OOF pairs!
+      expect(tsPreNorm, `${fx.name}: strict full-sequence F2 s2cPre equality`).toEqual(dllPreNorm)
+
+      if (!isManifestSp) continue
+      spStep9Stripped++
+      spDllPreTotal += dllPreNorm.length
+      spTsPreTotal += tsPreNorm.length
+      for (const h of dllPreNorm) {
         const op = h.slice(0, 2)
-        expect(KNOWN_DLL_PRE_OPCODES.has(op), `${fx.name}: unexpected DLL F2 s2cPre 0x${op}`).toBe(
-          true,
-        )
-        dllPreOps.set(op, (dllPreOps.get(op) ?? 0) + 1)
+        expect(
+          KNOWN_SP_DLL_PRE_OPCODES.has(op),
+          `${fx.name}: unexpected DLL F2 s2cPre 0x${op}`,
+        ).toBe(true)
+        spDllPreOps.set(op, (spDllPreOps.get(op) ?? 0) + 1)
       }
-      for (const h of tsPrefix) {
+      for (const h of tsPreNorm) {
         const op = h.slice(0, 2)
-        expect(KNOWN_TS_PREFIX_OPCODES.has(op), `${fx.name}: unexpected TS F2 prefix 0x${op}`).toBe(
-          true,
-        )
-        tsPrefixOps.set(op, (tsPrefixOps.get(op) ?? 0) + 1)
+        spTsPreOps.set(op, (spTsPreOps.get(op) ?? 0) + 1)
       }
 
-      // Item B: `0x1D`/`0x1E`/`0x1F` outside the `0x6FCEC030` sync group (`0x6FC6BE1C` & `0x6FC6BEE7`).
-      const syncStart = dllPre.findIndex((h) => h.startsWith('95') || h.startsWith('18') || h.startsWith('96'))
-      const syncEnd = dllPre.findIndex((h, idx) => idx > syncStart && h.startsWith('03'))
-      for (let i = 0; i < dllPre.length; i++) {
+      // Item B (CLOSED): dual `0x1D`/`0x1E`/`0x1F` base-stat passes outside `0x6FCEC030`.
+      const syncStart = tsPreNorm.findIndex(
+        (h) => h.startsWith('95') || h.startsWith('18') || h.startsWith('96'),
+      )
+      const syncEnd = tsPreNorm.findIndex((h, idx) => idx > syncStart && h.startsWith('03'))
+      for (let i = 0; i < tsPreNorm.length; i++) {
         if (i >= syncStart && i < syncEnd) continue
-        const op = dllPre[i]!.slice(0, 2)
-        if (op === '1d') itemBStat1d++
-        else if (op === '1e') itemBStat1e++
-        else if (op === '1f') itemBStat1f++
+        const op = tsPreNorm[i]!.slice(0, 2)
+        if (op === '1d') spItemBStat1d++
+        else if (op === '1e') spItemBStat1e++
+        else if (op === '1f') spItemBStat1f++
       }
 
-      // Item C: `0x0B` before `0x29` in TS vs after in DLL; `0x94` after `0x22` in TS vs before in DLL.
-      const dll0bIdx = dllPre.findIndex((h) => h.startsWith('0b'))
-      const dll29Idx = dllPre.findIndex((h) => h.startsWith('29'))
-      const ts0bIdx = tsPrefix.findIndex((h) => h.startsWith('0b'))
-      const ts29Idx = tsPrefix.findIndex((h) => h.startsWith('29'))
-      if (dll0bIdx > dll29Idx && ts0bIdx < ts29Idx) itemC0bOrder++
-      const dll94Idx = dllPre.findIndex((h) => h.startsWith('94'))
-      const dll22Idx = dllPre.findIndex((h) => h.startsWith('22'))
-      const ts94Idx = tsPrefix.findIndex((h) => h.startsWith('94'))
-      const ts22Idx = tsPrefix.findIndex((h) => h.startsWith('22'))
-      if (dll94Idx < dll22Idx && ts94Idx > ts22Idx) itemC94Order++
-      if (dllPre[dll0bIdx] === tsPrefix[ts0bIdx] && dllPre[dll94Idx] === tsPrefix[ts94Idx]) {
-        itemCPayloadsEqual++
-      }
+      // Item C (CLOSED): `0x94` before `0x22`, `0x0B` after `0x29`.
+      const idx0b = tsPreNorm.findIndex((h) => h.startsWith('0b'))
+      const idx29 = tsPreNorm.findIndex((h) => h.startsWith('29'))
+      const idx94 = tsPreNorm.findIndex((h) => h.startsWith('94'))
+      const idx22 = tsPreNorm.findIndex((h) => h.startsWith('22'))
+      if (idx0b > idx29) spItemC0bAfter29++
+      if (idx94 >= 0 && idx22 >= 0 && idx94 < idx22) spItemC94Before22++
 
-      // Item D: `0x59` coords `(0,0)` in DLL vs spawn coords in TS.
-      const dll59 = dllPre.filter((h) => h.startsWith('59'))
-      const ts59 = tsPrefix.filter((h) => h.startsWith('59'))
-      expect(dll59.length).toBe(1)
-      expect(ts59.length).toBe(1)
-      expect(dll59[0]!.slice(-8)).toBe('00000000')
-      if (dll59[0] !== ts59[0]) itemD59CoordDiff++
-
-      // Item F & G: missing early `0x23` and leading spawn-room `0x07`.
-      itemFMissingEarly23 +=
-        dllPre.filter((h) => h.startsWith('23')).length -
-        tsPrefix.filter((h) => h.startsWith('23')).length
-      itemGMissingSpawn07 +=
-        dllPre.filter((h) => h.startsWith('07')).length -
-        tsPrefix.filter((h) => h.startsWith('07')).length
-
-      // Reference Item I: `0x22` byte `+0xA` stack residue (covered by existing `0x22` mask).
-      const dll22 = dllPre.filter((h) => h.startsWith('22'))
-      const ts22 = tsPrefix.filter((h) => h.startsWith('22'))
-      if (dll22.join(',') !== ts22.join(',')) itemI22RawDiff++
-      if (
-        dll22.map(normalizeS2cPacket113c).join(',') === ts22.map(normalizeS2cPacket113c).join(',')
-      ) {
-        itemI22NormalizedEqual++
-      }
+      // Item D (CLOSED): `0x59` carries `(0,0)` coords before placement, zero `0x75`, zero premature `0x81`.
+      const ts59 = tsPreNorm.filter((h) => h.startsWith('59'))
+      expect(ts59.length, `${fx.name}: single 0x59`).toBe(1)
+      if (ts59[0]!.endsWith('00000000')) spItemDZeroCoords59++
     }
 
-    // Exact totals across all 239 single-client fixtures:
-    expect(dllPreTotal).toBe(14_920)
-    expect(tsPrefixTotal).toBe(10_465)
+    // Exact closed-state totals across all 317 committed SP manifest traces (0 packet gap):
+    expect(spStep9Stripped).toBe(317)
+    expect(spDllPreTotal).toBe(20_195)
+    expect(spTsPreTotal).toBe(20_195)
+    expect(countMapToSortedRecord(spTsPreOps)).toEqual(countMapToSortedRecord(spDllPreOps))
 
-    // Item B (OPEN): dual `0x1D`/`0x1E`/`0x1F` stat syncs outside `0x6FCEC030` = 4,298 missing
-    expect(itemBStat1d).toBe(2_744)
-    expect(itemBStat1e).toBe(566)
-    expect(itemBStat1f).toBe(988)
-    expect(itemBStat1d + itemBStat1e + itemBStat1f).toBe(4_298)
-    expect(tsPrefixOps.get('1d') ?? 0).toBe(0)
-    expect(tsPrefixOps.get('1e') ?? 0).toBe(7) // solely the 7 `0x6FCEC030` gold word packets (Item A)
-    expect(tsPrefixOps.get('1f') ?? 0).toBe(64) // solely the 64 `0x6FCEC030` gold dword packets (Item A)
-    expect(tsPrefixOps.get('1b') ?? 0).toBe(2) // solely the 2 `0x6FCEC030` exp word packets (Item A)
+    // All 7 former Option-B classes (Items B..H) verified CLOSED on TS recordings:
+    expect(spItemBStat1d).toBe(3_684)
+    expect(spItemBStat1e).toBe(736)
+    expect(spItemBStat1f).toBe(1_286)
+    expect(spItemC0bAfter29).toBe(317)
+    expect(spItemC94Before22).toBe(317)
+    expect(spItemDZeroCoords59).toBe(317)
+    expect(spTsPreOps.get('aa')).toBe(320) // 317 player + 3 merc
+    expect(spTsPreOps.get('76')).toBe(317)
+    expect(spTsPreOps.get('75') ?? 0).toBe(0)
+    expect(spTsPreOps.get('81') ?? 0).toBe(0) // zero premature pre-placement merc 0x81
+    expect(spTsPreOps.get('5f')).toBe(317)
+    expect(spTsPreOps.get('23')).toBe(844) // includes all early 0x6FD0CE7C 0x23 packets
+    expect(spTsPreOps.get('07')).toBe(2_909) // includes all 317 leading spawn-room 0x07 packets
+    expect(spTsPreOps.get('7e')).toBe(317)
 
-    // Item C (OPEN): `0x0B` and `0x94` ordering (payloads identical 239/239)
-    expect(itemC0bOrder).toBe(239)
-    expect(itemC94Order).toBe(239)
-    expect(itemCPayloadsEqual).toBe(239)
+    // Strict full-sequence `s2cPreByClient` equality across ALL 19 committed multi-client pairs:
+    // `cid === 1` strips only the matched 4-packet Step-9 prefix; `cid >= 2` enforces 0-strip exactness
+    // starting directly from `[0x01, 0x00, 0x02, 0x59, ...]`.
+    let mpClientsChecked = 0
+    let mpMidJoinClientsChecked = 0
+    for (const fx of multiClient) {
+      const bundle = parsePlayRecordingBundle113c(JSON.parse(readFileSync(fx.bundlePath, 'utf8')))
+      const oracleText = gunzipSync(readFileSync(fx.tracePath)).toString('utf8')
+      const rowsByFrame = new Map<
+        number,
+        {
+          s2cPreByClient?: Record<string, string[]>
+          s2cByClient?: Record<string, string[]>
+          s2cPostByClient?: Record<string, string[]>
+        }
+      >()
+      for (const ln of oracleText.split('\n').slice(1)) {
+        const trimmed = ln.trim()
+        if (trimmed.length === 0) continue
+        const row = JSON.parse(trimmed) as {
+          frame: number
+          s2cPreByClient?: Record<string, string[]>
+          s2cByClient?: Record<string, string[]>
+          s2cPostByClient?: Record<string, string[]>
+        }
+        rowsByFrame.set(row.frame, row)
+      }
 
-    // Item D (OPEN): pre-placement `0x59` (0,0) + missing player `0xAA` (239; +3 matched merc `0xAA`)
-    // & `0x76` + extra TS `0x75` + 3 premature pre-placement merc `0x81` (`k9-core-merc-a5-and-reload`,
-    // `k9-t2-s2c-0x9a-skill-proc-loc`, `k9-t2-s2c-0xa2-merc-expword`)
-    expect(itemD59CoordDiff).toBe(239)
-    expect(dllPreOps.get('aa')).toBe(242)
-    expect(tsPrefixOps.get('aa') ?? 0).toBe(3)
-    expect(dllPreOps.get('76')).toBe(239)
-    expect(tsPrefixOps.get('76') ?? 0).toBe(0)
-    expect(dllPreOps.get('75') ?? 0).toBe(0)
-    expect(tsPrefixOps.get('75')).toBe(239)
-    expect(dllPreOps.get('81') ?? 0).toBe(0)
-    expect(tsPrefixOps.get('81') ?? 0).toBe(3)
+      for (const cl of bundle.scenario.clients ?? []) {
+        const cid = cl.clientId
+        const cidKey = String(cid)
+        const jf = cl.joinFrame
+        const row = rowsByFrame.get(jf)
+        expect(row, `${fx.name} cid=${cid}: joinFrame F${jf} oracle row`).toBeDefined()
+        const dllPreNorm = expandOracle0x3eZeroTailPackets113c(
+          (row!.s2cPreByClient?.[cidKey] ?? []).map(normalizeS2cPacket113c),
+        )
+        const dllSuffixLen = expandOracle0x3eZeroTailPackets113c(
+          [...(row!.s2cByClient?.[cidKey] ?? []), ...(row!.s2cPostByClient?.[cidKey] ?? [])].map(
+            normalizeS2cPacket113c,
+          ),
+        ).length
 
-    // Pre-hired merc reloads (3 traces: `k9-core-merc-a5-and-reload`, `k9-t2-s2c-0x9a-skill-proc-loc`,
-    // `k9-t2-s2c-0xa2-merc-expword`): 100% matched counts
-    expect(dllPreOps.get('27')).toBe(3)
-    expect(tsPrefixOps.get('27')).toBe(3)
-    expect(dllPreOps.get('6d')).toBe(3)
-    expect(tsPrefixOps.get('6d')).toBe(3)
-    expect(dllPreOps.get('9e')).toBe(27)
-    expect(tsPrefixOps.get('9e')).toBe(27)
-    expect(dllPreOps.get('9f')).toBe(3)
-    expect(tsPrefixOps.get('9f')).toBe(3)
-    expect(dllPreOps.get('a0')).toBe(15)
-    expect(tsPrefixOps.get('a0')).toBe(15)
-    expect(dllPreOps.get('ac')).toBe(3)
-    expect(tsPrefixOps.get('ac')).toBe(3)
+        const capText = cid === 1 ? bundle.d2cap : bundle.d2capByClient?.[cidKey]
+        expect(capText, `${fx.name} cid=${cid}: d2cap text`).toBeDefined()
+        const recJoin = parseD2CapJsonl(capText!)
+          .records.filter(
+            (r) => r.conn === 'game' && r.dir === 's2c' && (r.t - 1000) / 40 === jf,
+          )
+          .map((r) => r.hex.toLowerCase())
 
-    // Item E (OPEN): missing `0x5F`
-    expect(dllPreOps.get('5f')).toBe(239)
-    expect(tsPrefixOps.get('5f') ?? 0).toBe(0)
-
-    // Item F (OPEN): missing early `0x23` (`0x6FD0CE7C`)
-    expect(itemFMissingEarly23).toBe(160)
-    expect(dllPreOps.get('23')).toBe(638)
-    expect(tsPrefixOps.get('23')).toBe(478)
-
-    // Item G (OPEN): missing leading spawn-room `0x07` (`0x6FC6B5B6`)
-    expect(itemGMissingSpawn07).toBe(239)
-    expect(dllPreOps.get('07')).toBe(2_153)
-    expect(tsPrefixOps.get('07')).toBe(1_914)
-
-    // Item H (OPEN): missing `0x7E` (`0x6FC6B61F`)
-    expect(dllPreOps.get('7e')).toBe(239)
-    expect(tsPrefixOps.get('7e') ?? 0).toBe(0)
-
-    // Reference Item I (`0x22` masked residue) & Item J (Step-9 logon packets)
-    expect(itemI22RawDiff).toBe(239)
-    expect(itemI22NormalizedEqual).toBe(239)
-    expect(tsPrefixOps.get('af')).toBe(239)
-    expect(tsPrefixOps.get('01')).toBe(239)
-    expect(tsPrefixOps.get('00')).toBe(239)
-    expect(tsPrefixOps.get('02')).toBe(239)
-
-    // Complete packet-count conservation check: zero unexplained F2 s2cPre packets across all 239 traces
-    const accountedDiff =
-      itemBStat1d +
-      itemBStat1e +
-      itemBStat1f +
-      ((dllPreOps.get('aa') ?? 0) - (tsPrefixOps.get('aa') ?? 0)) +
-      ((dllPreOps.get('76') ?? 0) - (tsPrefixOps.get('76') ?? 0)) -
-      (tsPrefixOps.get('75') ?? 0) -
-      (tsPrefixOps.get('81') ?? 0) +
-      (dllPreOps.get('5f') ?? 0) +
-      itemFMissingEarly23 +
-      itemGMissingSpawn07 +
-      (dllPreOps.get('7e') ?? 0) -
-      ((tsPrefixOps.get('af') ?? 0) +
-        (tsPrefixOps.get('01') ?? 0) +
-        (tsPrefixOps.get('00') ?? 0) +
-        (tsPrefixOps.get('02') ?? 0))
-    expect(dllPreTotal - tsPrefixTotal).toBe(accountedDiff)
-  }, 90_000)
+        if (cid === 1) {
+          expect(recJoin[recJoin.length - 1]!.slice(0, 2), `${fx.name} cid=1: trailing pong`).toBe(
+            '8f',
+          )
+          const rawPrefix = recJoin.slice(0, recJoin.length - 1 - dllSuffixLen)
+          expect(
+            rawPrefix.slice(0, 4).map((h) => h.slice(0, 2)),
+            `${fx.name} cid=1: Step-9 prefix`,
+          ).toEqual([...STEP9_LOGON_PREFIX_OPS])
+          const tsPreNorm = expandOracle0x3eZeroTailPackets113c(
+            rawPrefix.slice(4).map(normalizeS2cPacket113c),
+          )
+          expect(tsPreNorm, `${fx.name} cid=1: strict F2 s2cPre equality`).toEqual(dllPreNorm)
+        } else {
+          const rawPrefix = recJoin.slice(0, recJoin.length - dllSuffixLen)
+          // cid >= 2 MUST match with ZERO stripping, beginning at `[0x01, 0x00, 0x02, 0x59, ...]`.
+          expect(
+            rawPrefix.slice(0, 4).map((h) => h.slice(0, 2)),
+            `${fx.name} cid=${cid}: 0-strip leading ops`,
+          ).toEqual(['01', '00', '02', '59'])
+          const tsPreNorm = expandOracle0x3eZeroTailPackets113c(
+            rawPrefix.map(normalizeS2cPacket113c),
+          )
+          expect(tsPreNorm, `${fx.name} cid=${cid}: strict 0-strip s2cPreByClient equality`).toEqual(
+            dllPreNorm,
+          )
+          mpMidJoinClientsChecked++
+        }
+        mpClientsChecked++
+      }
+    }
+    expect(mpClientsChecked).toBeGreaterThanOrEqual(38)
+    expect(mpMidJoinClientsChecked).toBeGreaterThanOrEqual(19)
+  }, 120_000)
 
   it('pins the exact Phase-B out-of-frame parity frames across real-DLL traces (ama-jav, pal-deffensive, bar-combat-1/2, a3g4)', () => {
     const readFrameRow = (
@@ -695,6 +703,9 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
     expect(q0Cmp.firstDivergence).toBeNull()
     expect(q0Cmp.matchingFrames).toBe(q0Cmp.framesCompared)
     expect(q0Cmp.outOfFrameOraclePackets).toBe(8) // 3 s2cPre 0x8F + 5 s2cPost 0x96
+    expect(q0Cmp.joinPreMatches).toBe(true)
+    expect(q0Cmp.joinPreMismatch).toBeNull()
+    expect(q0Cmp.joinPreRecordingPackets).toBe(q0Cmp.joinPreOraclePackets)
     expect(q0Cmp.queue0Inputs).toEqual(expectedQ0)
     expect(q0Cmp.queue0InputsMatchScenario).toBe(true)
     expect(strictLockstepViolations(q0Cmp)).toEqual([])
@@ -955,6 +966,9 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
 
     // Baseline clean check passes strictLockstepViolations with empty expectedQueue0:
     const clean = compareOracleWithRecording(validJoinOracle, validCap, 3, { expectedQueue0: [] })
+    expect(clean.joinPreMatches).toBe(true)
+    expect(clean.joinPreMismatch).toBeNull()
+    expect(clean.joinPreRecordingPackets).toBe(clean.joinPreOraclePackets)
     expect(strictLockstepViolations(clean)).toEqual([])
 
     // m1: Flag-less trace throws by default, and legacyInFrameOnlyTrace on a flagged trace also throws:

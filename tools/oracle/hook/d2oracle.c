@@ -3066,6 +3066,21 @@ __declspec(dllexport) int __cdecl d2oracle_s2c_dropped(void) {
   return (int)g_s2c_dropped;
 }
 
+/* Arm INT3 coverage across D2Game.#10040 (p_RecvPackets) on headless OOF runs
+ * so Queue-0 packet handlers (join callbacks, C2S 0x69 LeaveGame) are captured
+ * under the exact upcoming frame number without affecting non-OOF builds. */
+__declspec(dllexport) void __cdecl d2oracle_pre_recv(uint32_t frame) {
+  if (!g_headless_mode) return;
+  if (!g_cov_written && g_cov_tls != TLS_OUT_OF_INDEXES && frame >= g_cov_from &&
+      frame <= g_cov_to) {
+    cover_arm(frame);
+  }
+}
+
+__declspec(dllexport) void __cdecl d2oracle_post_recv(void) {
+  if (g_cov_active) cover_disarm();
+}
+
 /* Called by d2host-113c.exe for every Queue-0 C2S input it injects ahead of
  * the next frame's D2Game.#10040. Returns 0 when the per-frame log is full
  * (the host treats that as fatal). */

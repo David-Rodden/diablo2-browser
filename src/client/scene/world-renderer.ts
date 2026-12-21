@@ -1,7 +1,11 @@
-import { CANONICAL_113C_OVERLAYS } from '../../common/skills/missiles-data.ts'
+import { SKILLS_BY_ID } from '../../common/data/skills-catalog.ts'
+import { SKILL_CLIENT_ROWS_113C } from '../../common/skills/skill-client-113c.ts'
+import { CANONICAL_113C_MISSILES, CANONICAL_113C_OVERLAYS } from '../../common/skills/missiles-data.ts'
 import {
   isUnitDrawUnder113c,
   setActiveActForStateColorshifts113c,
+  setArtlessMissileDrawableFilter,
+  setArtlessOverlayDrawableFilter,
 } from '../view/unit-drawables.ts'
 import { resolveSkillSequenceFrame } from '../../common/skills/skill-anim-modes.ts'
 import {
@@ -43,6 +47,14 @@ import {
   type LoadedMeshSkinUnit,
   type MeshSkinRuntime,
 } from '../render/character-skin-cache.ts'
+import {
+  getGlobalD2rVfxService,
+  type D2rVfxService,
+} from '../render/d2r-vfx/d2r-vfx-service.ts'
+import type {
+  D2rVfxRenderer,
+  D2rVfxSceneEntity,
+} from '../render/d2r-vfx/d2r-vfx-renderer.ts'
 import type { MeshSkinPlayMode } from '../render/mesh-skin-animator.ts'
 import {
   resolveMeshSkinLook,
@@ -168,6 +180,7 @@ import {
   applyLightingInputs,
   unitFlatLightInto,
   wallColumnTintsInto113c,
+  type LightEmitterInput,
   type LightingPassTargets,
   type MutableWallColumnTints,
 } from './lighting-presets.ts'
@@ -336,6 +349,10 @@ export function clearMissingArtEntries(): void {
 export function clearWorldRendererTransientState(): void {
   dropStartMsByItemId.clear()
   oneShotStartMsByUnitKey.clear()
+  d2rArtlessFilterOwner = null
+  setArtlessMissileDrawableFilter(null)
+  setArtlessOverlayDrawableFilter(null)
+  d2rTimelineModeByUnit.clear()
 }
 
 const FONT16_LABEL_WIDTH_CACHE = new WeakMap<object, Map<string, number>>()
@@ -754,6 +771,7 @@ export interface SceneSourceRenderContext {
   readonly tileGpuCache?: TileAtlasGpuCache | null | undefined
   readonly paperdollGpuCache?: PlayerPaperdollGpuCache | null | undefined
   readonly characterSkinService?: CharacterSkinService | null | undefined
+  readonly d2rVfxService?: D2rVfxService | null | undefined
   readonly activePlayerUnitId?: number | undefined
   /** `D2Client.dll 0x6FB712D7`: `g_QuestAvail[1] != 0` (`S2C 0x5E` byte 1, Den of Evil availability). */
   readonly denQuestAvailable?: boolean | undefined
@@ -3415,12 +3433,211 @@ export function drawSceneUnitDrawable(
   }
 }
 
+function resolveD2rVfxService(ctx: SceneSourceRenderContext): D2rVfxService | null {
+  return ctx.d2rVfxService === null ? null : (ctx.d2rVfxService ?? getGlobalD2rVfxService())
+}
+
+/** D2R VFX service that currently owns the artless missile/overlay drawable filters. */
+let d2rArtlessFilterOwner: object | null = null
+
+/** Per-unit mode-entry sequence tracker for D2R monster & player timeline VFX (pruned each frame). */
+const d2rTimelineModeByUnit = new Map<string, { mode: number; seq: number }>()
+
+/** Full 1.13c Skills.txt client skill name table (`id -> lower-cased skill name`) for D2R `sourceSkill` filters. */
+const D2R_SKILL_NAME_LOWER_BY_ID: ReadonlyMap<number, string> = (() => {
+  const m = new Map<number, string>()
+  for (let i = 0; i < SKILL_CLIENT_ROWS_113C.length; i += 1) {
+    const row = SKILL_CLIENT_ROWS_113C[i]!
+    if (row.skill.length > 0) {
+      m.set(row.id, row.skill.toLowerCase())
+    }
+  }
+  return m
+})()
+
+export function resolveD2rSourceSkillName(sourceSkillId: number | undefined): string | undefined {
+  if (sourceSkillId === undefined) return undefined
+  const fromClient = D2R_SKILL_NAME_LOWER_BY_ID.get(sourceSkillId)
+  if (fromClient !== undefined) return fromClient
+  const fromCatalog = SKILLS_BY_ID[sourceSkillId]
+  return fromCatalog !== undefined && fromCatalog.name.length > 0
+    ? fromCatalog.name.toLowerCase()
+    : undefined
+}
+
+const D2R_NECROMAGE_PART_VARIANTS = ['pos', 'cld', 'fir', 'lht'] as const
+const D2R_DOOMKNIGHT_PART_VARIANTS = ['pos', 'fir', 'col', 'unh'] as const
+const D2R_DOOMKNIGHT_PART_HC_IDS = new Set([311, 312, 701, 702, 713])
+
+/**
+ * Resolve D2R `UnitPartComponent` active part variants (`special3`/`special4`/`special5`) from S2C 0xAC
+ * `COMPOSITS` slot indices (`S3=10`, `S4=11`, `S5=12`) for monsters with per-part elemental VFX.
+ */
+export function resolveD2rMonsterActiveParts(
+  classId: number,
+  compVariants: readonly number[] | undefined,
+): Readonly<Record<string, string>> | undefined {
+  if (compVariants === undefined) return undefined
+  if (classId === 364) {
+    const s4 = compVariants[11]
+    const s5 = compVariants[12] ?? s4
+    if (typeof s4 !== 'number' && typeof s5 !== 'number') return undefined
+    const out: Record<string, string> = {}
+    if (typeof s4 === 'number') out.special4 = D2R_NECROMAGE_PART_VARIANTS[s4 & 3]!
+    if (typeof s5 === 'number') out.special5 = D2R_NECROMAGE_PART_VARIANTS[s5 & 3]!
+    return out
+  }
+  if (D2R_DOOMKNIGHT_PART_HC_IDS.has(classId)) {
+    const s3 = compVariants[10]
+    const s4 = compVariants[11] ?? s3
+    if (typeof s3 !== 'number' && typeof s4 !== 'number') return undefined
+    const out: Record<string, string> = {}
+    if (typeof s3 === 'number') out.special3 = D2R_DOOMKNIGHT_PART_VARIANTS[s3 & 3]!
+    if (typeof s4 === 'number') out.special4 = D2R_DOOMKNIGHT_PART_VARIANTS[s4 & 3]!
+    return out
+  }
+  return undefined
+}
+
+const D2R_MONSTER_MODE_TOKEN: Readonly<Record<number, string>> = {
+  0: 'DT',
+  1: 'NU',
+  2: 'WL',
+  3: 'GH',
+  4: 'A1',
+  5: 'A2',
+  6: 'BL',
+  7: 'SC',
+  8: 'S1',
+  9: 'S2',
+  10: 'S3',
+  11: 'S4',
+  12: 'DD',
+  13: 'GH',
+  14: 'SQ',
+  15: 'RN',
+}
+
+const PALADIN_CHARGE_SKILL_ID = 107
+
+export type D2rVfxPlayerClassToken = 'ama' | 'ass' | 'bar' | 'dru' | 'nec' | 'pal' | 'sor'
+
+/**
+ * Resolves the D2R `playerTimelines` mode token for a player drawable.
+ * - `mode === 0` (`DT`) resolves to `'DT'` for all 7 classes (blood pools).
+ * - `mode === 14` (`S2`) resolves to `'S2'` (legacy/direct Charge mode).
+ * - `mode === 18` (`SQ`) resolves to `'S2'` for Paladin (`'pal'`) ONLY when actively casting
+ *   Charge (`skillId === 107`, matching 1.13c `Skills.txt` `anim=SQ, seqnum=4` and D2R
+ *   `paladin_state_machine.json` `modeId: 18, skillIndex: 107`).
+ */
+export function resolveD2rPlayerTimelineModeToken(
+  d2rClass: D2rVfxPlayerClassToken | null,
+  mode: number,
+  castSkillId?: number,
+  lastSkillId?: number,
+): string | undefined {
+  if (mode === 0) return 'DT'
+  if (mode === 14) return 'S2'
+  if (mode === 18 && d2rClass === 'pal') {
+    const activeSkillId =
+      castSkillId !== undefined && castSkillId > 0 ? castSkillId : lastSkillId
+    if (activeSkillId === PALADIN_CHARGE_SKILL_ID) {
+      return 'S2'
+    }
+  }
+  return undefined
+}
+
+const D2R_PLAYER_CLASS_BY_ID: readonly D2rVfxPlayerClassToken[] = [
+  'ama',
+  'sor',
+  'nec',
+  'pal',
+  'bar',
+  'dru',
+  'ass',
+]
+
+const D2R_PLAYER_CLASS_BY_TOKEN: Readonly<Record<string, D2rVfxPlayerClassToken>> = {
+  am: 'ama',
+  ama: 'ama',
+  so: 'sor',
+  sor: 'sor',
+  ne: 'nec',
+  nec: 'nec',
+  pa: 'pal',
+  pal: 'pal',
+  ba: 'bar',
+  bar: 'bar',
+  dz: 'dru',
+  dr: 'dru',
+  dru: 'dru',
+  ai: 'ass',
+  as: 'ass',
+  ass: 'ass',
+}
+
+export function resolveD2rPlayerClassToken(
+  classId: number,
+  token: string,
+): D2rVfxPlayerClassToken | null {
+  if (Number.isInteger(classId) && classId >= 0 && classId < D2R_PLAYER_CLASS_BY_ID.length) {
+    return D2R_PLAYER_CLASS_BY_ID[classId]!
+  }
+  const lower = token.trim().toLowerCase()
+  return D2R_PLAYER_CLASS_BY_TOKEN[lower] ?? null
+}
+
+function trackD2rTimelineModeEntry(
+  trackerKey: string,
+  mode: number,
+  seenKeys: Set<string>,
+): number {
+  seenKeys.add(trackerKey)
+  const prev = d2rTimelineModeByUnit.get(trackerKey)
+  if (prev === undefined) {
+    d2rTimelineModeByUnit.set(trackerKey, { mode, seq: 1 })
+    return 1
+  }
+  if (prev.mode !== mode) {
+    prev.mode = mode
+    prev.seq += 1
+  }
+  return prev.seq
+}
+
+function syncD2rArtlessDrawableFilters(activeSvc: D2rVfxService | null): void {
+  if (activeSvc !== null) {
+    if (d2rArtlessFilterOwner !== activeSvc) {
+      const svc = activeSvc
+      d2rArtlessFilterOwner = svc
+      setArtlessMissileDrawableFilter((missileKey) => {
+        const entry = svc.resolveCatalogEntry('missile', missileKey)
+        return entry !== null && entry.hideVanillaOnly !== true
+      })
+      setArtlessOverlayDrawableFilter((overlayToken) => {
+        const entry = svc.resolveCatalogEntry('overlay', overlayToken)
+        return entry !== null && entry.hideVanillaOnly !== true
+      })
+    }
+  } else if (d2rArtlessFilterOwner !== null) {
+    d2rArtlessFilterOwner = null
+    setArtlessMissileDrawableFilter(null)
+    setArtlessOverlayDrawableFilter(null)
+    d2rTimelineModeByUnit.clear()
+  }
+}
+
 export function drawSceneMissileDrawable(
   renderer: SpriteRenderer,
   missile: SceneMissileDrawable,
   ctx: SceneSourceRenderContext,
   nowMs: number,
+  hiddenVfxKeys?: ReadonlySet<string> | null,
 ): void {
+  if (hiddenVfxKeys !== undefined && hiddenVfxKeys !== null && hiddenVfxKeys.has(`m:${String(missile.unitId)}`)) {
+    return
+  }
   if (
     !missile.celFile ||
     missile.celFile.trim() === '' ||
@@ -3531,14 +3748,22 @@ export function drawSceneOverlayDrawable(
   overlay: SceneOverlayDrawable,
   ctx: SceneSourceRenderContext,
   nowMs: number,
+  hiddenVfxKeys?: ReadonlySet<string> | null,
 ): void {
+  if (
+    hiddenVfxKeys !== undefined &&
+    hiddenVfxKeys !== null &&
+    hiddenVfxKeys.has(`o:${String(overlay.ownerUnitId)}:${String(overlay.overlayId)}:${overlay.token}`)
+  ) {
+    return
+  }
   const lowerToken = overlay.token.toLowerCase()
   if (lowerToken === 'null' || lowerToken === '') {
     return
   }
   const authEntry = AUTHENTIC_113C_OVERLAYS[lowerToken]
   const celFile = authEntry?.filename ?? CANONICAL_113C_OVERLAYS[lowerToken]?.filename
-  if (celFile === '' || celFile === 'null') {
+  if (celFile !== undefined && (celFile === '' || celFile.toLowerCase() === 'null')) {
     return
   }
   const reportId = overlay.token || String(overlay.overlayId)
@@ -3899,6 +4124,13 @@ export function resolveGroundItemLootBeamQuality(
  * the HUD are drawn — the camera is never anchored on a guessed position.
  */
 export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFrameSnapshot {
+  const d2rSvcForVfx = resolveD2rVfxService(ctx)
+  const d2rVfxActive =
+    d2rSvcForVfx !== null && typeof d2rSvcForVfx.isActive === 'function' && d2rSvcForVfx.isActive()
+  // Sync artless missile/overlay filters BEFORE `buildFrameSnapshot()` so `lightningbolt` & `convictionfront`
+  // immediately reflect live D2R VFX enable/disable transitions on the same frame.
+  syncD2rArtlessDrawableFilters(d2rVfxActive ? d2rSvcForVfx : null)
+
   ctx.source?.beginFrame?.()
   try {
     const anyCtx = ctx as any
@@ -4007,10 +4239,340 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
         })
       }
 
+      const sortedEntities = snapshot.entities.sortedDrawables
+      const vpW = snapshot.viewportProfile.width
+      const vpH = snapshot.viewportProfile.height
+      const minEntityX = camX - vpW / 2 - 320
+      const maxEntityX = camX + vpW / 2 + 320
+      const minEntityY = camY - vpH / 2 - 360
+      const maxEntityY = camY + vpH / 2 + 360
+
+      // Graphics quality preset: decorative VFX over the budget are not drawn (presentation only).
+      const vfxSkip =
+        ctx.vfxBudget !== undefined ? selectVfxSkipSet(sortedEntities, ctx.vfxBudget, camX, camY) : null
+
+      // D2R HD Skill VFX Pass 0 (PopcornFX v2 simulation + Diablo_Light collection before LightGrid build)
+      let d2rVfxRenderer: D2rVfxRenderer | null = null
+      let hiddenVfxKeys: Set<string> | null = null
+      let d2rVfxLights: ReturnType<D2rVfxRenderer['stepAndCollectLights']> = []
+      let d2rVfxLightsEnabled = false
+      if (d2rSvcForVfx !== null && d2rVfxActive) {
+        const vfxEntities: D2rVfxSceneEntity[] = []
+        const seenTimelineUnitKeys = new Set<string>()
+        for (const ent of sortedEntities) {
+          if (vfxSkip !== null && vfxSkip.has(ent)) continue
+          if (ent.drawableKind === 'missile') {
+            const sy = ent.worldY - (ent.altitude ?? 0)
+            if (
+              ent.worldX < minEntityX ||
+              ent.worldX > maxEntityX ||
+              (ent.worldY < minEntityY && sy < minEntityY) ||
+              (ent.worldY > maxEntityY && sy > maxEntityY)
+            ) {
+              continue
+            }
+            const entry = d2rSvcForVfx.resolveCatalogEntry('missile', ent.missileKey)
+            if (entry !== null) {
+              const entityKey = `m:${String(ent.unitId)}`
+              if (entry.keepVanillaSprite !== true) {
+                if (hiddenVfxKeys === null) hiddenVfxKeys = new Set<string>()
+                hiddenVfxKeys.add(entityKey)
+              }
+              if (!entry.hideVanillaOnly) {
+                const sourceSkill = resolveD2rSourceSkillName(ent.sourceSkillId)
+                const missileTxt = CANONICAL_113C_MISSILES[ent.missileKey]
+                const missileRangeFt =
+                  missileTxt !== undefined && missileTxt.distancePx > 0
+                    ? missileTxt.distancePx / 8
+                    : undefined
+                const missileRadiusFt =
+                  missileTxt !== undefined && missileTxt.size !== undefined && missileTxt.size > 0
+                    ? missileTxt.size * 2
+                    : missileTxt !== undefined &&
+                        ent.missileKey.startsWith('curse') &&
+                        missileTxt.cltParam1 !== undefined &&
+                        missileTxt.cltParam1 > 0
+                      ? missileTxt.cltParam1 * 2
+                      : undefined
+                vfxEntities.push({
+                  entityKey,
+                  kind: 'missile',
+                  key: ent.missileKey,
+                  unitId: ent.unitId,
+                  subX: ent.subX ?? 0,
+                  subY: ent.subY ?? 0,
+                  worldX: ent.worldX,
+                  worldY: ent.worldY,
+                  ...(ent.originWorldX !== undefined && ent.originWorldY !== undefined
+                    ? { originWorldX: ent.originWorldX, originWorldY: ent.originWorldY }
+                    : {}),
+                  altitude: ent.altitude ?? 0,
+                  direction: ent.direction,
+                  vx: ent.vx ?? 0,
+                  vy: ent.vy ?? 0,
+                  frame: ent.frame,
+                  totalFrames: ent.totalFrames ?? 0,
+                  ...(sourceSkill !== undefined ? { sourceSkill } : {}),
+                  ...(missileRangeFt !== undefined ? { missileRangeFt } : {}),
+                  ...(missileRadiusFt !== undefined ? { missileRadiusFt } : {}),
+                  entry,
+                })
+              }
+            }
+          } else if (ent.drawableKind === 'overlay') {
+            if (
+              ent.worldX < minEntityX ||
+              ent.worldX > maxEntityX ||
+              ent.worldY < minEntityY ||
+              ent.worldY > maxEntityY
+            ) {
+              continue
+            }
+            const entry = d2rSvcForVfx.resolveCatalogEntry('overlay', ent.token)
+            if (entry !== null) {
+              const entityKey = `o:${String(ent.ownerUnitId)}:${String(ent.overlayId)}:${ent.token}`
+              if (entry.keepVanillaSprite !== true) {
+                if (hiddenVfxKeys === null) hiddenVfxKeys = new Set<string>()
+                hiddenVfxKeys.add(entityKey)
+              }
+              if (!entry.hideVanillaOnly) {
+                const alignedWorldX = ent.worldX - (ent.xOffset ?? 0)
+                const isTeleport = ent.token.toLowerCase() === 'teleport'
+                vfxEntities.push({
+                  entityKey,
+                  kind: 'overlay',
+                  key: ent.token,
+                  unitId: (ent.ownerUnitId * 31) ^ ent.overlayId,
+                  subX: ent.subX ?? 0,
+                  subY: ent.subY ?? 0,
+                  worldX: alignedWorldX,
+                  worldY: ent.sortY,
+                  ...(ent.originWorldX !== undefined && ent.originWorldY !== undefined
+                    ? { originWorldX: ent.originWorldX, originWorldY: ent.originWorldY }
+                    : {}),
+                  altitude: 0,
+                  direction: 0,
+                  vx: 0,
+                  vy: 0,
+                  frame: ent.frame,
+                  totalFrames: ent.totalFrames,
+                  hasOverlay: true,
+                  ...(isTeleport
+                    ? {
+                        teleported: true,
+                        teleportTargetWorldX: alignedWorldX,
+                        teleportTargetWorldY: ent.sortY,
+                      }
+                    : {}),
+                  entry,
+                })
+              }
+            }
+          } else if (ent.drawableKind === 'unit' && ent.unitKind === 'monster') {
+            if (
+              ent.worldX < minEntityX ||
+              ent.worldX > maxEntityX ||
+              ent.worldY < minEntityY ||
+              ent.worldY > maxEntityY
+            ) {
+              continue
+            }
+            const monKey = String(ent.classId)
+            const activeParts = resolveD2rMonsterActiveParts(ent.classId, ent.compVariants)
+            const isAliveMonster =
+              !ent.isCorpse &&
+              !Boolean((ent as { dead?: boolean }).dead) &&
+              ent.mode !== 0 &&
+              ent.mode !== 12
+            if (isAliveMonster) {
+              const entry = d2rSvcForVfx.resolveCatalogEntry('monster', monKey)
+              if (entry !== null && !entry.hideVanillaOnly) {
+                vfxEntities.push({
+                  entityKey: `u:${String(ent.unitId)}:${monKey}`,
+                  kind: 'monster',
+                  key: monKey,
+                  unitId: ent.unitId,
+                  subX: ent.subX,
+                  subY: ent.subY,
+                  worldX: ent.worldX,
+                  worldY: ent.sortY,
+                  altitude: ent.altitude ?? 0,
+                  direction: ent.direction,
+                  vx: 0,
+                  vy: 0,
+                  frame: ent.frame,
+                  totalFrames: 25,
+                  monsterMode: ent.mode,
+                  ...(activeParts !== undefined ? { activeParts } : {}),
+                  entry,
+                })
+              }
+            }
+            // Monster timelines evaluate regardless of `isCorpse`/`dead` so `DT` (mode 0) death timelines fire reliably.
+            const modeSeq = trackD2rTimelineModeEntry(
+              `m:${String(ent.unitId)}`,
+              ent.mode,
+              seenTimelineUnitKeys,
+            )
+            const modeToken = D2R_MONSTER_MODE_TOKEN[ent.mode]
+            if (modeToken !== undefined) {
+              const tlEntry = d2rSvcForVfx.resolveTimelineEntry('monster', monKey, modeToken)
+              if (tlEntry !== null && !tlEntry.hideVanillaOnly) {
+                vfxEntities.push({
+                  entityKey: `tl:m:${String(ent.unitId)}:${modeToken}:${String(modeSeq)}`,
+                  kind: 'monster',
+                  key: monKey,
+                  unitId: ent.unitId,
+                  subX: ent.subX,
+                  subY: ent.subY,
+                  worldX: ent.worldX,
+                  worldY: ent.sortY,
+                  altitude: ent.altitude ?? 0,
+                  direction: ent.direction,
+                  vx: 0,
+                  vy: 0,
+                  frame: ent.frame,
+                  totalFrames: 25,
+                  monsterMode: ent.mode,
+                  ...(activeParts !== undefined ? { activeParts } : {}),
+                  ...(modeToken === 'DT' ? { detachedOnVanish: true } : {}),
+                  entry: tlEntry,
+                })
+              }
+            }
+          } else if (ent.drawableKind === 'unit' && ent.unitKind === 'player') {
+            if (
+              ent.isLocalPlayer !== true &&
+              (ent.worldX < minEntityX ||
+                ent.worldX > maxEntityX ||
+                ent.worldY < minEntityY ||
+                ent.worldY > maxEntityY)
+            ) {
+              continue
+            }
+            const isAlivePlayer =
+              !ent.isCorpse &&
+              !Boolean((ent as { dead?: boolean }).dead) &&
+              ent.mode !== 0 &&
+              ent.mode !== 17
+            if (isAlivePlayer && unitHasState113c(ent, 101)) {
+              const psEntry = d2rSvcForVfx.resolveCatalogEntry('playerState', '101')
+              if (psEntry !== null && !psEntry.hideVanillaOnly) {
+                vfxEntities.push({
+                  entityKey: `ps:${String(ent.unitId)}:101`,
+                  kind: 'player',
+                  key: '101',
+                  unitId: ent.unitId,
+                  subX: ent.subX,
+                  subY: ent.subY,
+                  worldX: ent.worldX,
+                  worldY: ent.sortY,
+                  altitude: ent.altitude ?? 0,
+                  direction: ent.direction,
+                  vx: 0,
+                  vy: 0,
+                  frame: ent.frame,
+                  totalFrames: 25,
+                  entry: psEntry,
+                })
+              }
+            }
+            // Player timelines evaluate regardless of `isCorpse`/`dead` so 7-class `DT` (mode 0) blood pools fire cleanly.
+            const modeSeq = trackD2rTimelineModeEntry(
+              `p:${String(ent.unitId)}`,
+              ent.mode,
+              seenTimelineUnitKeys,
+            )
+            const d2rClass = resolveD2rPlayerClassToken(ent.classId, ent.token)
+            const modeToken = resolveD2rPlayerTimelineModeToken(
+              d2rClass,
+              ent.mode,
+              ent.castState?.skillId,
+              ent.lastSkillId,
+            )
+            if (modeToken !== undefined && d2rClass !== null) {
+              const ptlEntry = d2rSvcForVfx.resolveTimelineEntry('player', d2rClass, modeToken)
+              if (ptlEntry !== null && !ptlEntry.hideVanillaOnly) {
+                vfxEntities.push({
+                  entityKey: `tl:p:${String(ent.unitId)}:${modeToken}:${String(modeSeq)}`,
+                  kind: 'player',
+                  key: d2rClass,
+                  unitId: ent.unitId,
+                  subX: ent.subX,
+                  subY: ent.subY,
+                  worldX: ent.worldX,
+                  worldY: ent.sortY,
+                  altitude: ent.altitude ?? 0,
+                  direction: ent.direction,
+                  vx: 0,
+                  vy: 0,
+                  frame: ent.frame,
+                  totalFrames: 25,
+                  ...(modeToken === 'DT' ? { detachedOnVanish: true } : {}),
+                  entry: ptlEntry,
+                })
+              }
+            }
+          }
+        }
+        // Prune departed units from the per-unit mode tracker to prevent unbounded growth.
+        for (const k of d2rTimelineModeByUnit.keys()) {
+          if (!seenTimelineUnitKeys.has(k)) {
+            d2rTimelineModeByUnit.delete(k)
+          }
+        }
+        d2rVfxRenderer = d2rSvcForVfx.getVfxRenderer(renderer)
+        if (d2rVfxRenderer !== null) {
+          const vfxCfg = d2rSvcForVfx.getConfig()
+          d2rVfxLightsEnabled = vfxCfg.lightsEnabled
+          d2rVfxRenderer.beginFrame()
+          d2rVfxLights = d2rVfxRenderer.stepAndCollectLights(
+            vfxEntities,
+            nowMs,
+            vfxCfg,
+            renderCamX,
+            renderCamY,
+            levelView?.isoOriginX ?? 0,
+            levelView?.isoOriginY ?? 0,
+          )
+        }
+      }
+
       // The 1.13c light grid of this frame, when the scene is lit (unit sprites take one flat grid light).
       let litGrid: LightGrid | null = null
       if (ctx.lightingTargets && ctx.source) {
-        if (applyLightingInputs(ctx.source.buildLightingInputs(ctx.lightingPreset), ctx.lightingTargets)) {
+        let lightingInputs = ctx.source.buildLightingInputs(ctx.lightingPreset)
+        if (d2rVfxLightsEnabled && (d2rVfxLights.length > 0 || hiddenVfxKeys !== null)) {
+          const merged: LightEmitterInput[] = []
+          for (const e of lightingInputs.lightEmitters) {
+            if (
+              e.unitType === 3 &&
+              hiddenVfxKeys !== null &&
+              hiddenVfxKeys.has(`m:${String(e.unitId)}`)
+            ) {
+              continue
+            }
+            merged.push(e)
+          }
+          for (let li = 0; li < d2rVfxLights.length; li += 1) {
+            const dl = d2rVfxLights[li]!
+            merged.push({
+              unitType: 3,
+              unitId: -(100000 + li),
+              slot: 'd2r-vfx',
+              lightType: 1,
+              x8: Math.round(dl.subX * 8),
+              y8: Math.round(dl.subY * 8),
+              radius: dl.radiusSubTiles,
+              red: dl.color[0],
+              green: dl.color[1],
+              blue: dl.color[2],
+              fadeOnRemove: false,
+            })
+          }
+          lightingInputs = { ...lightingInputs, lightEmitters: merged }
+        }
+        if (applyLightingInputs(lightingInputs, ctx.lightingTargets)) {
           litGrid = ctx.lightingTargets.lightGrid
         }
       }
@@ -4140,6 +4702,13 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
       // 1.5. Weather splashes and bubbles (DrawCels 0x6fb2fc70, right after the floor pass)
       ctx.weather?.drawGround(renderer)
 
+      const sortedWalls = snapshot.upperWallQuads
+
+      // D2R HD Skill VFX Pass 1 (ground decals & floor-hugging particles after floor, before shadows/entities)
+      if (d2rVfxRenderer !== null && d2rSvcForVfx !== null) {
+        d2rVfxRenderer.drawGroundPass(renderCamX, renderCamY, nowMs, d2rSvcForVfx.getConfig().qualityPreset)
+      }
+
       // 2. Shadows
       for (const q of snapshot.shadowQuads) {
         drawTileQuad(q, { tint: [1, 1, 1, 0.5] })
@@ -4149,8 +4718,6 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
       // 1.13c DrawGrid_DrawAllCells (`0x6fb2a5d0` / `0x6fb4ee90`) interleaves upper walls and units
       // by DrawGrid cell row (`cellX + cellY` vs `floor(subX / 5) + floor(subY / 5)`), breaking ties
       // within the same cell row by intra-cell isometric depth (`w.sortY <= entity.sortY`, #1330).
-      const sortedWalls = snapshot.upperWallQuads
-      const sortedEntities = snapshot.entities.sortedDrawables
       let detectedLocalPlayerId = ctx.activePlayerUnitId
       let detectedLocalPlayerClass = ctx.localPlayerClassToken ?? null
       const framePlayerClasses = new Map<number, PlayerClassToken>()
@@ -4212,23 +4779,12 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
           if (litGrid !== null) {
             renderer.setUnitLight(unitFlatLightInto(litGrid, entity.lightSubX ?? entity.subX, entity.lightSubY ?? entity.subY, true, scratchUnitLight))
           }
-          drawSceneMissileDrawable(renderer, entity, ctx, nowMs)
+          drawSceneMissileDrawable(renderer, entity, entityRenderCtx, nowMs, hiddenVfxKeys)
           if (litGrid !== null) renderer.setUnitLight(null)
         } else if (entity.drawableKind === 'overlay') {
-          drawSceneOverlayDrawable(renderer, entity, ctx, nowMs)
+          drawSceneOverlayDrawable(renderer, entity, entityRenderCtx, nowMs, hiddenVfxKeys)
         }
       }
-
-      const vpW = snapshot.viewportProfile.width
-      const vpH = snapshot.viewportProfile.height
-      const minEntityX = camX - vpW / 2 - 320
-      const maxEntityX = camX + vpW / 2 + 320
-      const minEntityY = camY - vpH / 2 - 360
-      const maxEntityY = camY + vpH / 2 + 360
-
-      // Graphics quality preset: decorative VFX over the budget are not drawn (presentation only).
-      const vfxSkip =
-        ctx.vfxBudget !== undefined ? selectVfxSkipSet(sortedEntities, ctx.vfxBudget, camX, camY) : null
 
       const isEntityVisible = (entity: SceneEntityDrawable): boolean => {
         if (vfxSkip !== null && vfxSkip.has(entity)) return false
@@ -4268,9 +4824,19 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
         if (!isEntityVisible(entity)) continue
         const entityCellDepth = sceneEntityCellDepth(entity)
         drawWallsBeforeEntity(entityCellDepth, entity.sortY - (levelView?.isoOriginY ?? 0))
+        if (d2rVfxRenderer !== null && d2rSvcForVfx !== null) {
+          d2rVfxRenderer.drawAirPassUpTo(renderCamX, renderCamY, entity.sortY, d2rSvcForVfx.getConfig().qualityPreset)
+        }
         drawEntity(entity)
       }
       drawWallsBeforeEntity(Infinity, Infinity)
+
+      // D2R HD Skill VFX Pass 2 & 3 (remaining air pass + HDR Bloom composite)
+      if (d2rVfxRenderer !== null && d2rSvcForVfx !== null) {
+        const vfxCfg = d2rSvcForVfx.getConfig()
+        d2rVfxRenderer.drawAirPass(renderCamX, renderCamY, nowMs, vfxCfg.qualityPreset)
+        d2rVfxRenderer.compositeBloom(vfxCfg.qualityPreset, vfxCfg.bloomEnabled)
+      }
 
       // 4. Roofs (0x6fac3a00 -> D2gfx.#10023: shifted up by wRoofHeight, lit by ground-cell 6x6 grid).
       // Outer 4-pass wall-layer loop (`ebx = 1..4`, `0x6fac3a63..0x6fac3c5f`) so layer 1 completes before
@@ -4506,8 +5072,10 @@ export function renderSceneSourceFrame(ctx: SceneSourceRenderContext): SceneFram
               height: snapshot.viewportProfile.height,
             },
             {
-              playerWorldX: snapshot.playerWorld.x,
-              playerWorldY: snapshot.playerWorld.y,
+              playerWorldX: effectivePlayerWorld.x,
+              playerWorldY: effectivePlayerWorld.y,
+              playerScreenX: effectivePlayerWorld.x - camX + snapshot.viewportProfile.width / 2,
+              playerScreenY: effectivePlayerWorld.y - camY + snapshot.viewportProfile.height / 2,
               leftPanelOpen: Boolean(hudManager && hudManager.leftPanel !== 'none'),
               rightPanelOpen: Boolean(hudManager && hudManager.rightPanel !== 'none'),
               entities: automapEntities,

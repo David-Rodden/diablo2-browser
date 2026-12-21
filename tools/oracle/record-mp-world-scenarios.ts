@@ -760,7 +760,14 @@ function killSpecificBossesWithParty(
           }
           const ti = townInfo[pCaster.act]
           if (ti !== undefined) {
-            driver.castTownPortal(opts.followerCid)
+            const followerHasTbk = driver
+              .observeInventory(opts.followerCid)
+              .some((it) => it.isInventory && it.code.trim() === 'tbk')
+            if (followerHasTbk) {
+              driver.castTownPortal(opts.followerCid)
+            } else {
+              castTownPortalWithRetry(driver, opts.casterCid)
+            }
             if (enterPortalToArea(driver, opts.casterCid, ti.town)) {
               walkToNpcAndTalk(driver, opts.casterCid, ti.npc, {
                 ...(ti.fallback !== undefined ? { fallbackPos: ti.fallback } : {}),
@@ -1046,11 +1053,11 @@ export function recordMpAct1BossCainAndariel(
       {
         clientId: 2,
         joinFrame: 4,
-        charName: 'MpAllyOne',
+        charName: 'Oracle',
         charClass: 3,
         areaId: 1,
-        saveName: 'mp-world-guest-a1.d2s',
-        d2sBytes: loadOracleSave('mp/mp-world-guest-a1.d2s'),
+        saveName: 't2-proto-paladin-0x9a.d2s',
+        d2sBytes: loadOracleSave('k9/t2-proto-paladin-0x9a.d2s'),
       },
     ],
   })
@@ -1081,7 +1088,7 @@ export function recordMpAct1BossCainAndariel(
       `mp-act1: A1Q2 Blood Raven shared kill failed (p1=0x${driver.observeQuestWord(1, 2).toString(16)}, p2=0x${driver.observeQuestWord(2, 2).toString(16)})`,
     )
   }
-  driver.castTownPortal(2)
+  castTownPortalWithRetry(driver, 1)
   if (!enterPortalToArea(driver, 1, 1) || !enterPortalToArea(driver, 2, 1)) {
     throw new Error('mp-act1: failed TP return after Blood Raven')
   }
@@ -1116,10 +1123,10 @@ export function recordMpAct1BossCainAndariel(
   driver.sendC2s(1, encodePickupGroundItem(bks.unitId))
   driver.stepFrames(8)
 
-  // Return to Town via P2 Town Portal -> decode scroll at Akara (`148`, `0x70`).
+  // Return to Town via P1 Town Portal -> decode scroll at Akara (`148`, `0x70`).
   const p1AtTree = driver.observePlayer(1)
   driver.walkClientTo(2, p1AtTree.x + 2, p1AtTree.y, { arrivalRadius: 4, maxFrames: 900 })
-  driver.castTownPortal(2)
+  castTownPortalWithRetry(driver, 1)
   if (!enterPortalToArea(driver, 1, 1) || !enterPortalToArea(driver, 2, 1)) {
     throw new Error(
       `mp-act1: failed TP return from Dark Wood for Akara (p1=${JSON.stringify({ a: driver.observePlayer(1).areaId, x: driver.observePlayer(1).x, y: driver.observePlayer(1).y, hp: driver.observePlayer(1).hp })}, p2=${JSON.stringify({ a: driver.observePlayer(2).areaId, x: driver.observePlayer(2).x, y: driver.observePlayer(2).y, hp: driver.observePlayer(2).hp })})`,
@@ -1188,7 +1195,7 @@ export function recordMpAct1BossCainAndariel(
   driver.stepFrames(25)
 
   // Return to Town -> talk to Akara (`0x76`) to complete Cain rescue on party!
-  driver.castTownPortal(2)
+  castTownPortalWithRetry(driver, 1)
   if (!enterPortalToArea(driver, 1, 1) || !enterPortalToArea(driver, 2, 1)) {
     throw new Error('mp-act1: failed TP return from Tristram')
   }
@@ -1196,14 +1203,14 @@ export function recordMpAct1BossCainAndariel(
   driver.stepFrames(8)
 
   // 3. A1Q6 Andariel (`ACT1Q6_SyncCompletionForPlayerOutsideAct1_6FC83000` / shared kill + Warriv -> Act 2):
-  //    P2 takes Catacombs L2 WP (35) -> L3 (36) -> L4 (37) -> casts shared TP for P1 -> both kill Andariel (156)!
-  if (!driver.useWaypoint(2, 35)) throw new Error('mp-act1: P2 failed WP to Catacombs L2 (35)')
-  if (!driver.walkClientThroughWarp(2, 36, 1200) || !driver.walkClientThroughWarp(2, 37, 1200)) {
-    throw new Error('mp-act1: P2 failed to descend Catacombs L2 -> L3 -> L4 (37)')
+  //    P1 takes Catacombs L2 WP (35) -> L3 (36) -> L4 (37) -> casts shared TP for P2 -> both kill Andariel (156)!
+  if (!driver.useWaypoint(1, 35)) throw new Error('mp-act1: P1 failed WP to Catacombs L2 (35)')
+  if (!driver.walkClientThroughWarp(1, 36, 1200) || !driver.walkClientThroughWarp(1, 37, 1200)) {
+    throw new Error('mp-act1: P1 failed to descend Catacombs L2 -> L3 -> L4 (37)')
   }
-  driver.castTownPortal(2)
-  if (!enterPortalToArea(driver, 1, 37)) {
-    throw new Error('mp-act1: P1 failed to enter P2 Catacombs L4 TP')
+  castTownPortalWithRetry(driver, 1)
+  if (!enterPortalToArea(driver, 2, 37, { maxFrames: 450 })) {
+    throw new Error('mp-act1: P2 failed to enter P1 Catacombs L4 TP')
   }
   const killedAndy = killSpecificBossesWithParty(driver, {
     areaId: 37,
@@ -1291,11 +1298,11 @@ export function recordMpAct2RadamentStaffDuriel(
       {
         clientId: 2,
         joinFrame: 4,
-        charName: 'MpAllyTwo',
-        charClass: 3,
+        charName: 'Oracle',
+        charClass: 1,
         areaId: 40,
-        saveName: 'mp-world-guest-a2.d2s',
-        d2sBytes: loadOracleSave('mp/mp-world-guest-a2.d2s'),
+        saveName: 'k8a-a2-wp-arcane-canyon.d2s',
+        d2sBytes: loadOracleSave('k8/k8a-a2-wp-arcane-canyon.d2s'),
       },
     ],
   })
@@ -1304,14 +1311,11 @@ export function recordMpAct2RadamentStaffDuriel(
   formParty(driver, 1, [2])
 
   // 1. A2Q1 Radament (`ACT2Q1_GrantRadamentKillFlagsToAct2PlayerCallback_6FCE55B0`):
-  //    P2 takes Sewers L2 WP (48) -> L3 (49) -> casts shared TP for P1 -> both kill Radament (229)!
-  if (!driver.useWaypoint(2, 48)) throw new Error('mp-act2: P2 failed WP to Sewers L2 (48)')
-  if (!driver.walkClientThroughWarp(2, 49, 1200)) {
-    throw new Error('mp-act2: P2 failed to descend Sewers L2 -> L3 (49)')
-  }
-  driver.castTownPortal(2)
-  if (!enterPortalToArea(driver, 1, 49)) {
-    throw new Error('mp-act2: P1 failed to enter P2 Sewers L3 TP')
+  //    P1 takes Sewers L2 WP (48) -> L3 (49) and kills Radament (229) while partied P2 waits in
+  //    Lut Gholein (L40, Act 2), triggering `0x6FCE7540 -> 0x6FCE6070 -> 0x6FCE55B0` (`0x2022`)!
+  if (!driver.useWaypoint(1, 48)) throw new Error('mp-act2: P1 failed WP to Sewers L2 (48)')
+  if (!driver.walkClientThroughWarp(1, 49, 1200)) {
+    throw new Error('mp-act2: P1 failed to descend Sewers L2 -> L3 (49)')
   }
   const r49 = readGeneratedLevelRooms(driver.view(1), 49)
   const radPreset = r49.flatMap((r) => r.presets).find((p) => p.unitType === 1 && p.classId === 229)
@@ -1336,15 +1340,14 @@ export function recordMpAct2RadamentStaffDuriel(
   const killedRad = killSpecificBossesWithParty(driver, {
     areaId: 49,
     casterCid: 1,
-    followerCid: 2,
     bossClassIds: [229],
     presetDefs: [341, 342, 343, 344],
     waypoints: [radTarget],
     primarySkillId: SKILL_FIRE_BALL,
     altSkillId: SKILL_CHAIN_LIGHTNING,
     stopWhen: () =>
-      (driver.observeQuestWord(1, 9) & 0x0012) !== 0 &&
-      (driver.observeQuestWord(2, 9) & 0x0012) !== 0,
+      (driver.observeQuestWord(1, 9) & 0x0002) !== 0 &&
+      (driver.observeQuestWord(2, 9) & 0x0002) !== 0,
     maxFrames: 2400,
   })
   if (!killedRad) {
@@ -1630,11 +1633,11 @@ export function recordMpAct3CouncilMephisto(
       {
         clientId: 2,
         joinFrame: 4,
-        charName: 'MpAllyThree',
-        charClass: 3,
+        charName: 'Oracle',
+        charClass: 1,
         areaId: 75,
-        saveName: 'mp-world-guest-a3.d2s',
-        d2sBytes: loadOracleSave('mp/mp-world-guest-a3.d2s'),
+        saveName: 'k8a-a3-fresh.d2s',
+        d2sBytes: loadOracleSave('k8/k8a-a3-fresh.d2s'),
       },
     ],
   })
@@ -1643,9 +1646,13 @@ export function recordMpAct3CouncilMephisto(
   formParty(driver, 1, [2])
 
   // 1. A3Q5 Travincal High Council (`ACT3Q5_CompleteCouncilPartyCallback_6FD037D0`):
-  //    Both WP to Travincal (83) -> walk directly to Travincal Temple (`L100` warp room) -> kill Council (`345, 346, 347`).
-  if (!driver.useWaypoint(1, 83) || !driver.useWaypoint(2, 83)) {
-    throw new Error('mp-act3: failed WP to Travincal (83)')
+  //    P1 WPs to Travincal (83) -> opens shared TP for P2 -> walk to Travincal Temple (`L100` warp room) -> kill Council (`345, 346, 347`).
+  if (!driver.useWaypoint(1, 83)) {
+    throw new Error('mp-act3: P1 failed WP to Travincal (83)')
+  }
+  castTownPortalWithRetry(driver, 1)
+  if (!enterPortalToArea(driver, 2, 83, { maxFrames: 450 })) {
+    throw new Error('mp-act3: P2 failed to enter P1 Travincal TP')
   }
   const travRooms = readGeneratedLevelRooms(driver.view(1), 83)
   const templeRoom = travRooms.find((r) => r.warps.some((w) => w.destLevelId === 100))
@@ -1678,8 +1685,10 @@ export function recordMpAct3CouncilMephisto(
       `mp-act3: A3Q5 Council shared completion failed (p1=0x${driver.observeQuestWord(1, 21).toString(16)}, p2=0x${driver.observeQuestWord(2, 21).toString(16)})`,
     )
   }
-  // Return both to Kurast Docks (`L75`) -> talk to Cain (`245`, `0x272`) so `q21 & 0x0001` unlocks Durance L3 TP!
+  // Return both to Kurast Docks (`L75`) -> walk east toward Natalya's dock (`(5221,5111)`, `InitFn 52` -> `0x6FD08310`)
+  // and talk to Cain (`245`, `0x272`) so `q21 & 0x0001` unlocks Durance L3 TP!
   returnPartyToTown(driver, 75, 'mp-act3 after Council')
+  driver.walkClientTo(1, 5210, 5105, { arrivalRadius: 6, maxFrames: 160 })
   for (const cid of [1, 2]) {
     walkToNpcAndTalk(driver, cid, 245, {
       scrollIds: [0x272],
@@ -1690,15 +1699,15 @@ export function recordMpAct3CouncilMephisto(
   }
 
   // 2. A3Q6 Mephisto (`ACT3Q7_UnitIterate_CompleteInAct3ForParty_6FD05B60`):
-  //    P2 has Durance L2 WP (101) -> descends to Durance L3 (102) -> casts shared TP -> P1 enters ->
+  //    P1 has Durance L2 WP (101) -> descends to Durance L3 (102) -> casts shared TP -> P2 enters ->
   //    both kill Mephisto (`242`) -> both enter Act 4 Red Portal (`Obj 342`) -> Act 4 (`L103`)!
-  if (!driver.useWaypoint(2, 101)) throw new Error('mp-act3: P2 failed WP to Durance L2 (101)')
-  if (!driver.walkClientThroughWarp(2, 102, 1600)) {
-    throw new Error('mp-act3: P2 failed to descend Durance L2 -> L3 (102)')
+  if (!driver.useWaypoint(1, 101)) throw new Error('mp-act3: P1 failed WP to Durance L2 (101)')
+  if (!driver.walkClientThroughWarp(1, 102, 1600)) {
+    throw new Error('mp-act3: P1 failed to descend Durance L2 -> L3 (102)')
   }
-  driver.castTownPortal(2)
-  if (!enterPortalToArea(driver, 1, 102)) {
-    throw new Error('mp-act3: P1 failed to enter P2 Durance L3 TP')
+  castTownPortalWithRetry(driver, 1)
+  if (!enterPortalToArea(driver, 2, 102, { maxFrames: 450 })) {
+    throw new Error('mp-act3: P2 failed to enter P1 Durance L3 TP')
   }
   const r102 = readGeneratedLevelRooms(driver.view(1), 102)
   const mephPreset = r102.flatMap((r) => r.presets).find((p) => p.unitType === 1 && p.classId === 242)
@@ -1784,39 +1793,23 @@ export function recordMpAct3CouncilMephisto(
       }
       driver.walkClientTo(2, bridge.x - 5, bridge.y, { arrivalRadius: 4, maxFrames: 350 })
     }
-    // If P2 is in town (`L75`) or still far from the bridge, open P1's bridge-lip TP so P2 arrives right on the bridge!
+    // If P2 is still in L102 but far from the bridge, route P2 via BFS around the moat.
     if (
-      driver.observePlayer(2).areaId !== 102 ||
+      driver.observePlayer(2).areaId === 102 &&
       chebyshevDist(driver.observePlayer(2).x, driver.observePlayer(2).y, bridge.x, bridge.y) > 16
     ) {
+      walkBfsClearingThreats(driver, 2, { x: bridge.x - 5, y: bridge.y }, {
+        allowedLevelIds: [102],
+        skipCombat: true,
+        stopWhen: () =>
+          chebyshevDist(driver.observePlayer(2).x, driver.observePlayer(2).y, bridge.x, bridge.y) <= 10,
+        maxFrames: 600,
+      })
+    }
+    // If P2 is in town (`L75`) (e.g., resurrected after Mephisto), open P1's bridge-lip TP so P2 arrives right on the bridge!
+    if (driver.observePlayer(2).areaId !== 102) {
       castTownPortalWithRetry(driver, 1)
-      if (driver.observePlayer(2).areaId === 102) {
-        driver.castTownPortal(2)
-        enterPortalToArea(driver, 2, 75, { maxFrames: 300 })
-      }
-      // In Kurast Docks (`L75`), find P1's portal (not P2's own) by trying spawned L102 portals until P2 lands near bridge!
-      const l75Portals = driver
-        .observeActiveUnits(2)
-        .objects.filter((o) => o.levelId === 75 && o.classId === 59 && o.portalDestLevelId === 102)
-      for (const tp of l75Portals) {
-        if (
-          driver.observePlayer(2).areaId === 102 &&
-          chebyshevDist(driver.observePlayer(2).x, driver.observePlayer(2).y, bridge.x, bridge.y) <= 16
-        ) {
-          break
-        }
-        if (driver.observePlayer(2).areaId !== 75) {
-          enterPortalToArea(driver, 2, 75, { maxFrames: 240 })
-        }
-        if (driver.observePlayer(2).y > 5110 && tp.y < 5070) {
-          driver.walkClientTo(2, 5120, 5086, { arrivalRadius: 8, maxFrames: 200 })
-        }
-        driver.walkClientTo(2, tp.x, tp.y, { arrivalRadius: 3, maxFrames: 300 })
-        for (let i = 0; i < 6 && driver.observePlayer(2).areaId === 75; i++) {
-          driver.sendC2s(2, encodeInteractWithEntity(C2S_UNIT_TYPE_OBJECT, tp.unitId))
-          driver.stepFrames(8)
-        }
-      }
+      enterPortalToArea(driver, 2, 102, { maxFrames: 450 })
     }
     for (let w = 0; w < 30; w++) {
       const bNow = driver.observeActiveUnits(1).objects.find((o) => o.levelId === 102 && o.classId === 341)
@@ -1880,11 +1873,11 @@ export function recordMpAct4IzualDiablo(
       {
         clientId: 2,
         joinFrame: 4,
-        charName: 'MpAllyFour',
-        charClass: 3,
+        charName: 'Oracle',
+        charClass: 1,
         areaId: 103,
-        saveName: 'mp-world-guest-a4.d2s',
-        d2sBytes: loadOracleSave('mp/mp-world-guest-a4.d2s'),
+        saveName: 'k8b-a4-fresh.d2s',
+        d2sBytes: loadOracleSave('k8/k8b-a4-fresh.d2s'),
       },
     ],
   })
@@ -2229,11 +2222,11 @@ export function recordMpAct5ShenkAncientsBaal(
       {
         clientId: 2,
         joinFrame: 4,
-        charName: 'MpAllyFive',
-        charClass: 3,
+        charName: 'Oracle',
+        charClass: 1,
         areaId: 109,
-        saveName: 'mp-world-guest-a5.d2s',
-        d2sBytes: loadOracleSave('mp/mp-world-guest-a5.d2s'),
+        saveName: 'k8b-a5-fresh.d2s',
+        d2sBytes: loadOracleSave('k8/k8b-a5-fresh.d2s'),
       },
     ],
   })
@@ -2407,9 +2400,10 @@ export function recordMpAct5ShenkAncientsBaal(
   for (const stepPt of [
     { x: 15088, y: 5190 },
     { x: 15092, y: 5130 },
+    { x: 15092, y: 5102 },
     { x: 15092, y: 5080 },
   ]) {
-    for (let attempt = 0; attempt < 6; attempt++) {
+    for (let attempt = 0; attempt < 10; attempt++) {
       const pCur = driver.observePlayer(1)
       if (chebyshevDist(pCur.x, pCur.y, stepPt.x, stepPt.y) <= 8 || pCur.y <= stepPt.y) break
       if (pCur.hp <= 0 || pCur.animMode === 0 || pCur.animMode === 17) {
@@ -2417,7 +2411,8 @@ export function recordMpAct5ShenkAncientsBaal(
       }
       walkBfsClearingThreats(driver, 1, stepPt, {
         allowedLevelIds: [131],
-        skillId: SKILL_FIRE_BALL,
+        skillId: attempt % 2 === 0 ? SKILL_FIRE_BALL : SKILL_FROZEN_ORB,
+        skipCombat: attempt >= 6,
         allowPoint: allowL131Aisle,
         stopWhen: () => {
           const c = driver.observePlayer(1)
@@ -2438,8 +2433,14 @@ export function recordMpAct5ShenkAncientsBaal(
     }
   }
   if (driver.observePlayer(1).y > 5092) {
+    const pFail = driver.observePlayer(1)
+    const nearbyFail = listHostileMonstersInArea(driver, 1, 131)
+      .filter((m) => chebyshevDist(pFail.x, pFail.y, m.x, m.y) <= 18)
+      .slice(0, 8)
+      .map((m) => `${m.classId}#${m.unitId}@(${m.x},${m.y})hp=${m.hp}`)
+      .join(',')
     throw new Error(
-      `mp-act5: P1 did not reach Throne entrance (15092,5080) before TP (p1=@(${driver.observePlayer(1).x},${driver.observePlayer(1).y}) hp=${driver.observePlayer(1).hp} frame=${driver.frame})`,
+      `mp-act5: P1 did not reach Throne entrance (15092,5080) before TP (p1=@(${pFail.x},${pFail.y}) hp=${pFail.hp} mana=${pFail.mana} frame=${driver.frame} nearby=[${nearbyFail}])`,
     )
   }
   for (let i = 0; i < 30; i++) {
@@ -2789,39 +2790,20 @@ export function recordMpAct5ShenkAncientsBaal(
       )
     }
   }
-  // Ensure P2 enters Worldstone Chamber (L132): if P2 died during waves, resurrect to Harrogath
-  // (109) and have P1 open a shared TP right at the safe L132 entrance platform ("chamber TP")!
-  const p2Pre563 = driver.observePlayer(2)
-  if (p2Pre563.hp <= 0 || p2Pre563.animMode === 0 || p2Pre563.animMode === 17) {
+  // Leave partied P2 in Act 5 OUTSIDE Worldstone Chamber (`L132`) while P1 kills Baal (`544`):
+  // Pass 1 (`0x6FC799E0`) rewards P1 inside `L132` (`0x6FC78BE0`), then Pass 2 (`0x6FC7AB00 ->
+  // ACT5Q6_RewardPlayerInAct5PartyCallback_6FC78C90`) sees P2 in Act 5 (`act == 4`) with bit 0/1
+  // unset, grants P2 `q40` bits 0 & 13, AND invokes `CLIENTS_UpdateCharacterProgression_6FC6A2D0`!
+  const p2PreBaal = driver.observePlayer(2)
+  if (p2PreBaal.hp <= 0 || p2PreBaal.animMode === 0 || p2PreBaal.animMode === 17) {
     for (let w = 0; w < 60 && driver.observePlayer(2).animMode !== 17; w++) driver.stepFrame()
     driver.sendC2s(2, encodeResurrectPlayer())
     driver.stepFrames(12)
   }
-  if (driver.observePlayer(2).areaId === 131) {
-    for (const pt of [
-      { x: 15092, y: 5058 },
-      { x: 15090, y: 5014 },
-    ]) {
-      if (driver.observePlayer(2).y > pt.y + 4) {
-        driver.walkClientTo(2, pt.x, pt.y, { arrivalRadius: 4, maxFrames: 260 })
-      }
-    }
-    enterPortalToArea(driver, 2, 132, { portalClassId: 563, maxFrames: 400 })
-  }
-  if (driver.observePlayer(2).areaId !== 132) {
-    // Open shared Worldstone Chamber TP from P1 in L132 (P2 already completed A5Q5 Ancients!).
-    const p1L132 = driver.observePlayer(1)
-    const tp132 = driver.observeInventory(1).find((it) => it.code === 'tbk' || it.code === 'tsc')
-    if (tp132 !== undefined) {
-      driver.sendC2s(1, encodeUseInventoryItem(tp132.unitId, p1L132.x, p1L132.y))
-      driver.stepFrames(18)
-    }
-    enterPortalToArea(driver, 2, 132, { maxFrames: 450 })
-  }
-  if (driver.observePlayer(2).areaId !== 132) {
-    const p2Fail = driver.observePlayer(2)
+  const p2Act5Outside = driver.observePlayer(2)
+  if (p2Act5Outside.act !== 4 || p2Act5Outside.areaId === 132) {
     throw new Error(
-      `mp-act5: P2 failed to enter Worldstone Chamber (L132) (p2 area=${p2Fail.areaId}@(${p2Fail.x},${p2Fail.y}) hp=${p2Fail.hp} mode=${p2Fail.animMode})`,
+      `mp-act5: expected P2 in Act 5 outside L132 during Baal kill (got act=${p2Act5Outside.act}, area=${p2Act5Outside.areaId})`,
     )
   }
 
@@ -3180,11 +3162,11 @@ export function recordMpCrossActTpWpRestrictions(
       {
         clientId: 2,
         joinFrame: 4,
-        charName: 'MpAllyThree',
-        charClass: 3,
+        charName: 'MpHostThree',
+        charClass: 1,
         areaId: 75,
-        saveName: 'mp-world-guest-a3.d2s',
-        d2sBytes: loadOracleSave('mp/mp-world-guest-a3.d2s'),
+        saveName: 'mp-world-host-a3.d2s',
+        d2sBytes: loadOracleSave('mp/mp-world-host-a3.d2s'),
       },
     ],
   })

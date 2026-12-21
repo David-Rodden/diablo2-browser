@@ -691,11 +691,11 @@ describe('[K9-14 / #2108 Challenger] Probe 1: Independent raw recount & fixture 
   })
 })
 
-describe('[K9-14 / #2108 Challenger] Probe 2A: Exact Tier 3 floor boundary (4,160 vs 4,161)', () => {
-  it('fails closed at 4,160/4,810 (86.49%) and passes at 4,161/4,810 (86.51%) in both audit-dll-coverage.py and report-parity-metrics.ts, preserving K7_BASELINE_FLOORS', () => {
-    expect(DLL_COVERAGE_FLOOR_EXECUTED).toBe(4161)
+describe('[K9-14 / #2108 / #2126 Challenger] Probe 2A: Exact Tier 3 floor boundary (4,415 vs 4,416)', () => {
+  it('fails closed at 4,415/4,810 (91.79%) and passes at 4,416/4,810 (91.81%) in both audit-dll-coverage.py and report-parity-metrics.ts, preserving K7_BASELINE_FLOORS', () => {
+    expect(DLL_COVERAGE_FLOOR_EXECUTED).toBe(4416)
     expect(DLL_COVERAGE_FLOOR_TOTAL).toBe(4810)
-    expect(DLL_COVERAGE_FLOOR_PCT).toBe(86.5)
+    expect(DLL_COVERAGE_FLOOR_PCT).toBe(91.8)
     expect(K7_BASELINE_FLOORS).toEqual({
       act1Levels: 38,
       act1FullQuests: 6,
@@ -740,8 +740,8 @@ describe('[K9-14 / #2108 Challenger] Probe 2A: Exact Tier 3 floor boundary (4,16
         )
       }
 
-      // Exact failing boundary: 4,160 / 4,810 = 86.49%
-      writeSyntheticCount(4160)
+      // Exact failing boundary: 4,415 / 4,810 = 91.79%
+      writeSyntheticCount(4415)
       const pyFail = spawnSync(
         'python3',
         [join(fakeRepo, 'tools/oracle/k6/audit-dll-coverage.py'), '--json', '--check-floor'],
@@ -753,17 +753,17 @@ describe('[K9-14 / #2108 Challenger] Probe 2A: Exact Tier 3 floor boundary (4,16
       }
       expect(pyFailJson.floor).toMatchObject({
         passed: false,
-        actualExecuted: 4160,
-        actualPct: 86.49,
+        actualExecuted: 4415,
+        actualPct: 91.79,
       })
       const tsFail = runDllFunctionCoverageAudit(fakeRepo)
       expect(tsFail.floorPassed).toBe(false)
-      expect(tsFail.combinedExecuted).toBe(4160)
-      expect(tsFail.combinedPct).toBe(86.49)
+      expect(tsFail.combinedExecuted).toBe(4415)
+      expect(tsFail.combinedPct).toBe(91.79)
       expect(() => assertDllCoverageFloor(tsFail)).toThrow()
 
-      // Exact passing boundary: 4,161 / 4,810 = 86.51%
-      writeSyntheticCount(4161)
+      // Exact passing boundary: 4,416 / 4,810 = 91.81%
+      writeSyntheticCount(4416)
       const pyPass = spawnSync(
         'python3',
         [join(fakeRepo, 'tools/oracle/k6/audit-dll-coverage.py'), '--json', '--check-floor'],
@@ -775,13 +775,13 @@ describe('[K9-14 / #2108 Challenger] Probe 2A: Exact Tier 3 floor boundary (4,16
       }
       expect(pyPassJson.floor).toMatchObject({
         passed: true,
-        actualExecuted: 4161,
-        actualPct: 86.51,
+        actualExecuted: 4416,
+        actualPct: 91.81,
       })
       const tsPass = runDllFunctionCoverageAudit(fakeRepo)
       expect(tsPass.floorPassed).toBe(true)
-      expect(tsPass.combinedExecuted).toBe(4161)
-      expect(tsPass.combinedPct).toBe(86.51)
+      expect(tsPass.combinedExecuted).toBe(4416)
+      expect(tsPass.combinedPct).toBe(91.81)
       expect(() => assertDllCoverageFloor(tsPass)).not.toThrow()
     })
   })

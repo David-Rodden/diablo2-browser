@@ -1501,8 +1501,8 @@ export function SUBPARTY_ClearUnitBucketList_6FD0FD40_113c(
   if (pGame === 0 || pUnit === 0) return
   const nType = m.u32(pUnit >>> 0) | 0
   if (nType !== 0 && nType !== 1) return
-  const nBucket = m.u32((pUnit + 0xd0) >>> 0) | 0
-  if (nBucket === 0x0b) return
+  const nBucket = m.u32((pUnit + 0xd0) >>> 0) >>> 0
+  if (nBucket >= 10) return
   let pNode = m.u32((pGame + nBucket * 4 + 0x10f8) >>> 0) >>> 0
   while (pNode !== 0) {
     const pNodeUnit = m.u32(pNode) >>> 0

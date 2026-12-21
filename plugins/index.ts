@@ -15,6 +15,7 @@ import { autoPotionPlugin } from './auto-potion/index.ts'
 import { beltRefillPlugin } from './belt-refill/index.ts'
 import { characterSkinsPlugin } from './character-skins/index.ts'
 import { d2rHdUiPlugin } from './d2r-hd-ui/index.ts'
+import { d2rHdAssetsPlugin } from './d2r-hd-assets/index.ts'
 import { dragInteractPlugin } from './drag-interact/index.ts'
 import { dropTrackerPlugin } from './drop-tracker/index.ts'
 import { experienceBarPlugin } from './experience-bar/index.ts'
@@ -44,6 +45,7 @@ export const BUILTIN_PLUGINS: readonly D2WebPlugin[] = [
   hudEnhancementsPlugin,
   characterSkinsPlugin,
   d2rHdUiPlugin,
+  d2rHdAssetsPlugin,
   groundItemBeamPlugin,
   quickCastPlugin,
   nextGamePlugin,
@@ -92,6 +94,7 @@ export const PLUGIN_MENU_LAYOUT: MenuLayout = {
     'hud-enhancements': 'interface',
     'character-skins': 'interface',
     'd2r-hd-ui': 'interface',
+    'd2r-hd-assets': 'interface',
     'extended-viewports': 'interface',
     'next-game': 'interface',
     'trade-hall': 'interface',
@@ -206,6 +209,19 @@ export const PLUGIN_MENU_LAYOUT: MenuLayout = {
         portraitsEnabled: { zh: '高清头像与任务图标', en: 'HD portraits & quest icons' },
         frontendEnabled: { zh: '登录/主菜单/选人/大厅界面', en: 'Pre-game frontend & lobby UI' },
         automapEnabled: { zh: '高清小地图', en: 'HD automap' },
+      },
+    },
+    'd2r-hd-assets': {
+      name: { zh: '暗黑2重制版高清技能特效 (D2R VFX)', en: 'Diablo II: Resurrected HD Skill VFX' },
+      description: {
+        zh: '把全部 7 大职业与 Act 1–5 怪物、精英及关底 Boss 的技能与法术特效替换为暗黑2重制版高清粒子特效（静态 UI 与图标位于独立的 d2r-hd-ui 插件）。角色、怪物与地形保持经典 2D；默认关闭不占流量与显存，关闭立刻恢复原版 1.13c。',
+        en: 'Replaces skill and spell VFX across all 7 player classes and Act 1–5 monsters, elites, and Act Bosses with Diablo II: Resurrected HD particle effects (static UI and icons live in the separate d2r-hd-ui plugin). Characters, monsters, and terrain stay classic 2D. Off by default with zero network or GPU cost; turning it off restores plain 1.13c immediately.',
+      },
+      settings: {
+        skillVfxEnabled: { zh: '高清技能与法术特效（全职业与 Act 1–5 怪物）', en: 'HD skill VFX (all classes & Act 1–5 monsters)' },
+        vfxBloomEnabled: { zh: '技能特效 HDR 泛光', en: 'VFX HDR bloom' },
+        vfxLightsEnabled: { zh: '技能特效动态光源', en: 'VFX dynamic lights' },
+        qualityPreset: { zh: '画质预设', en: 'Quality preset' },
       },
     },
   },

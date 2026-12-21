@@ -7566,7 +7566,11 @@ export function ITEMS_ComputeTransactionCost113c(
   } else if (ITEMS_CheckItemTypeIdMem113c(m, item, 0x12) !== 0) {
     const pQual = DATATBLS_GetQualityItemsTxtRecord113c(m, ITEMS_GetMagicSuffix113c(m, item, 0) & 0xffff)
     if (pQual === 0) throw new D2CommonAssertError('Items.cpp', 0xbbb)
-    const c = imul32(m.u32((pQual + 0x14) >>> 0) | 0, nStack)
+    // D2Common:0x6FD79169..0x6FD79175 -> 0x6FD79001: dwCostPerCharge * nStack + pItemsTxt->dwCost (+0xE0)
+    const c =
+      (imul32(m.u32((pQual + 0x14) >>> 0) | 0, nStack) +
+        (m.u32((pItemsTxt + 0xe0) >>> 0) | 0)) |
+      0
     m.setU32(pBuyCost, c >>> 0)
     m.setU32(pSellCost, c >>> 0)
     m.setU32(pRepCost, 0)

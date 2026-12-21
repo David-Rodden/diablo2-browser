@@ -51,6 +51,7 @@ import { DRLG_GetActNoFromLevelId } from '../../common/drlg/drlg-drlg.ts'
 import { reportMissingArt } from '../../client/scene/world-renderer.ts'
 import type { D2ColorCode, D2FontRenderer } from './font.ts'
 import { getGlobalD2rUiAssetsService } from './d2r-ui-service.ts'
+import { CAMERA_Y_OFFSET, computePanelCameraShift } from '../view/viewport-profile.ts'
 
 export type AutomapCrosshairSegment = {
   readonly x0: number
@@ -433,15 +434,11 @@ export function computeAutomapViewport(
   const vpY = 0
   const vpW = safeW
   const vpH = safeH
-  const shiftAmount = safeW >> 2
-  const centerShiftX =
-    leftPanelOpen && !rightPanelOpen
-      ? shiftAmount
-      : rightPanelOpen && !leftPanelOpen
-        ? -shiftAmount
-        : 0
+  const dockWidth = safeW === 640 && safeH === 480 ? 320 : 400
+  const rawPanelShift = computePanelCameraShift(leftPanelOpen, rightPanelOpen, dockWidth)
+  const centerShiftX = rawPanelShift === 0 ? 0 : -rawPanelShift
   const centerX = Math.trunc(safeW / 2) + centerShiftX
-  const centerY = Math.trunc((safeH - 40) / 2)
+  const centerY = Math.trunc(safeH / 2) - CAMERA_Y_OFFSET
   const effPanX = Math.trunc(panX)
   const effPanY = Math.trunc(panY)
 
@@ -1194,6 +1191,10 @@ export interface MinimapDrawOptions {
   readonly playerWorldX?: number
   /** Exact player world Y coordinate (for smooth sub-tile centering). */
   readonly playerWorldY?: number
+  /** Optional rendered screen X coordinate of the local player's feet (Full Automap mode). */
+  readonly playerScreenX?: number
+  /** Optional rendered screen Y coordinate of the local player's feet (Full Automap mode). */
+  readonly playerScreenY?: number
   /** Whether a left-dock panel (`char`, `quest`, `waypoint`, `stash`, `cube`, `vendor`) is open. */
   readonly leftPanelOpen?: boolean
   /** Whether a right-dock panel (`inv`, `skill`) is open. */
@@ -2485,8 +2486,23 @@ export class Minimap {
         ? Math.round(options.playerWorldY - originY)
         : Math.round((playerCellX + playerCellY) * 40)
 
-    const offsetX = Math.trunc(playerClientX / vp.divisor) - vp.centerX + vp.effectivePanX
-    const offsetY = Math.trunc(playerClientY / vp.divisor) - vp.centerY + vp.effectivePanY
+    const anchorX =
+      !vp.bMinimap && options?.playerScreenX !== undefined && Number.isFinite(options.playerScreenX)
+        ? Math.round(options.playerScreenX)
+        : vp.centerX
+    const anchorY =
+      !vp.bMinimap && options?.playerScreenY !== undefined && Number.isFinite(options.playerScreenY)
+        ? Math.round(options.playerScreenY)
+        : vp.centerY
+    if (anchorX !== vp.centerX || anchorY !== vp.centerY) {
+      this.lastRenderStats.viewport = { ...vp, centerX: anchorX, centerY: anchorY }
+    }
+    // Floor tile diamonds sit at screenY - 4 in MaxiMap (16x32, divisor=10) and screenY - 2 in MaxiMapS
+    // (8x16, divisor=20), whereas player/entity markers subtract 8 (with +5 visual offset in corner minimap).
+    // Bias offsetY so both the feet tile diamond and player crosshair align with (anchorX, anchorY).
+    const crosshairTileBiasY = vp.bMinimap ? 4 : 8
+    const offsetX = Math.trunc(playerClientX / vp.divisor) - anchorX + vp.effectivePanX
+    const offsetY = Math.trunc(playerClientY / vp.divisor) - (anchorY + crosshairTileBiasY) + vp.effectivePanY
 
     const zoom = view.zoom > 0 ? view.zoom : 1
     const invZoom = 1 / zoom
@@ -2580,8 +2596,8 @@ export class Minimap {
         const alpha = this.getCellFadeAlpha(
           screenX,
           screenY,
-          vp.centerX,
-          vp.centerY,
+          anchorX,
+          anchorY,
           this.bMinimap,
         )
         tint = automapFadeTint(alpha)
@@ -2741,7 +2757,7 @@ export class Minimap {
             return
           }
           const alpha = isDistanceFade
-            ? this.getCellFadeAlpha(screenX, screenY, vp.centerX, vp.centerY, this.bMinimap)
+            ? this.getCellFadeAlpha(screenX, screenY, anchorX, anchorY, this.bMinimap)
             : uniformTint[3]
           drawOptions.atlas = maxiAtlas
           drawOptions.width = scaledW * invZoom

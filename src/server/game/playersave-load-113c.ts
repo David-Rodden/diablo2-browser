@@ -435,6 +435,9 @@ export function PLAYERSAVE_LoadCorpseSection_6FD0CF30_113c(
       pLocalSubErr,
     )
     if (itemRc !== 0) {
+      // `pCorpse` was inserted into `pGame + 0x1120` before `INVENTORY_AllocCorpse113c` linked it
+      // onto `pPlayer->pInventory`, so free it here to prevent leaking an unlinked corpse + partial items.
+      SUNIT_FreeUnit113c(m, game, pCorpse)
       return fail(m.u32(pLocalSubErr) >>> 0)
     }
 
@@ -930,6 +933,9 @@ export function PLAYERSAVE_DeserializeSingleItemWithSockets_6FD0D710_113c(
         0,
       ) | 0
     if (inserted === 0) {
+      // Native `D2Game:0x6FD0D804 -> 0x6FD0D869` frees only `pHostItem`, leaking unattached
+      // `pSubItem` (and any Event 3 replenish timer); free `pSubItem` first before freeing host.
+      SUNIT_FreeUnit113c(m, game, pSubItem)
       SUNIT_FreeUnit113c(m, game, pHostItem)
       return 0
     }

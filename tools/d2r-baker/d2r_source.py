@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -150,6 +151,7 @@ class D2rDataSource:
             self._casc_bin = self._resolve_casc_bin(casc_extract_bin)
             self._cache_dir = self._resolve_cache_dir(cache_dir)
             self._casc_list_cache = None
+            self._casc_set_cache: set[str] | None = None
             return
 
         raise FileNotFoundError(
@@ -241,6 +243,7 @@ class D2rDataSource:
             }
         )
         self._casc_list_cache = [p for p in paths if self._is_allowlisted(p)]
+        self._casc_set_cache = set(self._casc_list_cache)
         return self._casc_list_cache
 
     def _ensure_casc_extracted(self, norm_path: str) -> Path:
@@ -275,7 +278,93 @@ class D2rDataSource:
         assert self._cache_dir is not None
         if (self._cache_dir / norm).is_file():
             return True
-        return norm in set(self._list_all_casc())
+        if self._casc_set_cache is None:
+            self._list_all_casc()
+        return self._casc_set_cache is not None and norm in self._casc_set_cache
+
+    def open_path(self, rel_path: str) -> Path:
+        norm = normalize_rel_path(rel_path)
+        if self._mode == "loose":
+            key = self._resolve_loose_key(norm)
+            if key is None:
+                raise FileNotFoundError(f"Missing loose D2R asset: {rel_path}")
+            return self._loose_index[key]
+        return self._ensure_casc_extracted(norm)
+
+    def extract_batch(self, rel_paths: Iterable[str], *, ignore_missing: bool = False) -> dict[str, Path]:
+        """Batch-extract many relative paths in one `casc_extract --extract-batch` call.
+
+        Falls back cleanly to per-file `open_path` if `--extract-batch` is unavailable
+        or partially fails. Returns a map of normalized relative path -> local `Path`.
+        """
+        ordered_norms: list[str] = []
+        seen: set[str] = set()
+        for raw in rel_paths:
+            norm = normalize_rel_path(raw)
+            if norm not in seen:
+                seen.add(norm)
+                ordered_norms.append(norm)
+
+        resolved: dict[str, Path] = {}
+        if not ordered_norms:
+            return resolved
+
+        if self._mode == "loose":
+            for norm in ordered_norms:
+                key = self._resolve_loose_key(norm)
+                if key is not None:
+                    resolved[norm] = self._loose_index[key]
+                elif not ignore_missing:
+                    raise FileNotFoundError(f"Missing loose D2R asset: {norm}")
+            return resolved
+
+        assert self._cache_dir is not None
+        assert self._casc_storage is not None
+        to_extract: list[str] = []
+        for norm in ordered_norms:
+            if not self._is_allowlisted(norm):
+                if ignore_missing:
+                    continue
+                raise PermissionError(
+                    f"Refusing to extract non-allowlisted CASC path: {norm!r}"
+                )
+            cached = self._cache_dir / norm
+            if cached.is_file():
+                resolved[norm] = cached
+                continue
+            if self._casc_set_cache is None:
+                self._list_all_casc()
+            if self._casc_set_cache is not None and norm not in self._casc_set_cache:
+                if ignore_missing:
+                    continue
+                raise FileNotFoundError(
+                    f"Missing CASC asset '{norm}' in '{self._casc_storage}'"
+                )
+            to_extract.append(norm)
+
+        if to_extract:
+            casc_bin = self._require_casc_bin()
+            self._cache_dir.mkdir(parents=True, exist_ok=True)
+            stdin_payload = "\n".join(to_extract) + "\n"
+            proc = subprocess.run(
+                [str(casc_bin), "--extract-batch", str(self._casc_storage), str(self._cache_dir)],
+                input=stdin_payload,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            _ = proc  # Check extracted files directly and fall back per file if needed.
+            for norm in to_extract:
+                cached = self._cache_dir / norm
+                if cached.is_file():
+                    resolved[norm] = cached
+                    continue
+                try:
+                    resolved[norm] = self.open_path(norm)
+                except FileNotFoundError:
+                    if not ignore_missing:
+                        raise
+        return resolved
 
     def read_bytes(self, rel_path: str) -> bytes:
         norm = normalize_rel_path(rel_path)

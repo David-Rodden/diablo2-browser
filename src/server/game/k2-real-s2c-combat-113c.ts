@@ -8078,7 +8078,7 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
   const obsDef = (dllAbi ? pDmg : pDefender) >>> 0
   const obsDmg = (dllAbi ? pDmgArg : pDmg) >>> 0
   const hp0 = dmgObs !== null && obsDef !== 0 ? (STATLIST_GetUnitStat113c(m, obsDef, 6, 0) | 0) : 0
-  const emitDmg = (ret: number): number => {
+  const emitDmg = (ret: number, obsRet: number = ret): number => {
     if (dmgObs !== null) {
       const hp1 = obsDef !== 0 ? (STATLIST_GetUnitStat113c(m, obsDef, 6, 0) | 0) : 0
       const raw: number[] = []
@@ -8095,7 +8095,7 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
           obsDef !== 0 ? (m.u32((obsDef + 0x0c) >>> 0) >>> 0) : 0,
         ],
         hp: [hp0, hp1],
-        ret: ret | 0,
+        ret: obsRet | 0,
         raw,
       })
     }
@@ -8176,7 +8176,7 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
         )
       }
 
-      let total =
+      const baseTotal =
         ((m.u32((dmg + 0x28) >>> 0) | 0) +
           (m.u32((dmg + 0x24) >>> 0) | 0) +
           (m.u32((dmg + 0x20) >>> 0) | 0) +
@@ -8184,12 +8184,15 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
           (m.u32((dmg + 0x10) >>> 0) | 0) +
           (m.u32((dmg + 0x08) >>> 0) | 0)) |
         0
+      let total = baseTotal
       m.setU32((dmg + 0x4c) >>> 0, total >>> 0)
       if (bAttNonHireMon !== 0) {
         total = (total + (m.u32((dmg + 0x38) >>> 0) | 0)) | 0
         m.setU32((dmg + 0x4c) >>> 0, total >>> 0)
       }
-      return emitDmg(total >>> 0)
+      // D2Game:0x6FCFC515..0x6FCFC52D: void fn leaves pre-life-drain `baseTotal` in EAX
+      // while writing `total` via ECX to `[ebp+0x4c]`; `d2oracle.c` logs EAX as `dmg[].ret`.
+      return emitDmg(total >>> 0, baseTotal | 0)
     } finally {
       k2RealStackPtr = savedSp
     }
@@ -8324,8 +8327,10 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
 
   // `dwAbsorbLife` is accumulated by `0x6FCFAD00` above and healed later in `SUNITDMG_ApplyDamage113c`
   // at `D2Game.dll:0x6FCFE23D` (NEVER eagerly inside `0x6FCFC0B0`).
-  // 6. `D2Game.dll:0x6FCFC4F7..0x6FCFC525`: signed sum across all damage channels (+ monster life drain).
-  let total =
+  // 6. `D2Game.dll:0x6FCFC4F7..0x6FCFC52D`: signed sum across all damage channels (+ monster life drain).
+  // Note: `0x6FCFC515..0x6FCFC52D` leaves pre-life-drain `baseTotal` in EAX while storing `total`
+  // via ECX into `[ebp+0x4c]`; `d2oracle.c` records raw EAX as `dmg[].ret`.
+  const baseTotal =
     ((m.u32((pDmg + 0x28) >>> 0) | 0) +
       (m.u32((pDmg + 0x24) >>> 0) | 0) +
       (m.u32((pDmg + 0x20) >>> 0) | 0) +
@@ -8333,11 +8338,12 @@ export function SUNITDMG_ApplyResistancesAndAbsorb113c(
       (m.u32((pDmg + 0x10) >>> 0) | 0) +
       (m.u32((pDmg + 0x08) >>> 0) | 0)) |
     0
+  let total = baseTotal
   if (bAttNonHireMon) {
     total = (total + (m.u32((pDmg + 0x38) >>> 0) | 0)) | 0
   }
   m.set(pDmg, D2DamageStrc.dwDmgTotal, total >>> 0)
-  return emitDmg(total | 0)
+  return emitDmg(total | 0, baseTotal | 0)
 }
 
 /**
@@ -12219,14 +12225,15 @@ export function MONSTER_EndDeath113c(
     const syncRoomFlags = world.hasFullDrlg !== undefined
     SUNITDMG_FreeAttackerCombatList113c(m, pMonster, pGame)
     MONSTER_ClearModeEvents113c(m, pGame, pMonster)
-    m.set(pMonster, D2UnitStrc.dwAnimMode, 12)
-    if (pGame !== 0 && isSgptDataTablesLoaded113c(m)) {
-      SUNIT_DispatchItemEventCallbacks113c(m, pMonster, pGame, 0x0d, 0, 0)
-    }
+    // D2Game:0x6FC9605A -> D2Common.#11090 (`UNITS_ChangeAnimMode(pMonster, 12)`) refreshes
+    // `pMonster` onto LIFO `pRoom->pUpdateList` BEFORE `0x6FC96066` dispatches unit event `0x0d`
+    // (`ITEMEVENT_ReanimateCorpseAsReturned`), so a newly spawned Returned is pushed ahead of
+    // the corpse and flushes `0xAC/0xAA/0x6D` before the corpse's `0x69/0xA7`.
     if (syncRoomFlags) {
       UNITROOM_RefreshUnit113c(m, pMonster)
       const nextFlags = (m.get(pMonster, D2UnitStrc.dwFlags) | 0x01) >>> 0
       m.set(pMonster, D2UnitStrc.dwFlags, nextFlags)
+      m.set(pMonster, D2UnitStrc.dwAnimMode, 12)
       writeUnitAnimStateK2(m, pMonster, 0, 0, 256, 256, 0)
       const pu = world.pathUnitByPtr.get(pMonster)
       if (pu !== undefined) {
@@ -12234,10 +12241,18 @@ export function MONSTER_EndDeath113c(
         pu.dwFlags = nextFlags
       }
     } else {
+      m.set(pMonster, D2UnitStrc.dwAnimMode, 12)
       writeUnitAnimStateK2(m, pMonster, 0, 0, 256, 256, 0)
       const pu = world.pathUnitByPtr.get(pMonster)
       if (pu !== undefined) {
         pu.dwAnimMode = 12
+      }
+    }
+    if (pGame !== 0 && isSgptDataTablesLoaded113c(m)) {
+      SUNIT_DispatchItemEventCallbacks113c(m, pMonster, pGame, 0x0d, 0, 0)
+      const puAfter = world.pathUnitByPtr.get(pMonster)
+      if (puAfter !== undefined) {
+        puAfter.dwFlags = m.get(pMonster, D2UnitStrc.dwFlags)
       }
     }
     // D2Game:0x6FC9606B..0x6FC960E2: MonStats.bSplEndDeath (+0x1A4):

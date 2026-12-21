@@ -2,7 +2,7 @@
  * Runtime D2R HD Static UI & Icons Service (`src/client/ui/d2r-ui-service.ts`).
  *
  * Pure CPU / Canvas2D asset service — zero WebGL2, zero `SpriteRenderer`, zero 3D/VFX coupling.
- * Completely independent from the dynamic 3D models & VFX service (`d2r-assets-service.ts`).
+ * Completely independent from the dynamic D2R VFX service (`d2r-vfx-service.ts`).
  *
  * - Zero `fetch()` calls while `config.enabled === false`.
  * - Serves `/d2r-ui/index.json` (item icons, skill icons, skill tree panels, 2x/4x UI sheets,

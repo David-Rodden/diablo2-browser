@@ -1262,6 +1262,15 @@
       "sha256": "210b37c241a2d42a7c682b9e696f641332c7791428e79277925f8a44b2549444",
       "statement": "export default defineConfig({ publicDir: PUBLIC_DIR, plugins: [ { name: 'd2-sidecar-asset-compression', configureServer(server) { server.middlewares.use( cre...",
       "why": "Pre-existing primitive coercion callback (.map/.filter/.every with Number/String/Boolean) on a non-literal array receiver; content-pinned to prevent custom-object builtin leaks."
+    },
+    {
+      "file": "tools/verify-d2r-assets-browser.ts",
+      "enclosingSymbol": "<top-level>",
+      "category": "DYNAMIC_IMPORT",
+      "sha256": "26b6382b54b5852f1db4a77fb0ab25519e235de10f01cda17adbb8263a32d18e",
+      "statement": "import { createServer, type ViteDevServer } from 'vite'",
+      "allowedImporterPrefixes": [],
+      "why": "Standalone browser verification/benchmark CLI launches Vite dev server; never imported by other modules."
     }
   ]
 }

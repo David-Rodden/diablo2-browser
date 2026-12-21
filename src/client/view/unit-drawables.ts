@@ -223,6 +223,9 @@ export interface RenderableUnitInput {
   /** Target sub-tile for moving units / missiles. */
   readonly targetX?: number | undefined
   readonly targetY?: number | undefined
+  /** Spawn origin sub-tile for missiles (used by radial VFX such as D2R Nova). */
+  readonly originX?: number | undefined
+  readonly originY?: number | undefined
   readonly mode?: number | undefined
   /**
    * Facing. Players, monsters, objects and items: a dir64 (`common/units/direction.ts`), kept
@@ -263,6 +266,8 @@ export interface RenderableUnitInput {
   readonly corpseSuppressed?: boolean | undefined
   /** True when D2Client UNITFLAG_DONOTDRAW (0x40000) is set (e.g. mephistodonotdraw MissCltHitFunc[34] 0x6FB607E0, nihlithak1). */
   readonly clientNoDraw?: boolean | undefined
+  /** Skills.txt id of the skill that created a missile unit, when known (forwarded to replacement VFX). */
+  readonly sourceSkillId?: number | undefined
   /** Attached state flags (`[gfx+0x30]+0x00`, `0x6FB22970`/`0x6FB22930`: bit `0x10` = `STATE_ATTACHED`). */
   readonly attachedFlags?: number | undefined
   /** Attached state 3D render offset (`[gfx+0x30]+0x04..+0x0C`, cleared by `0x6FB22930`). */
@@ -403,6 +408,8 @@ export interface SceneUnitDrawable {
   readonly lightSubY?: number | undefined
   readonly worldX: number
   readonly worldY: number
+  readonly originWorldX?: number | undefined
+  readonly originWorldY?: number | undefined
   readonly sortY: number
   readonly altitude?: number | undefined
   readonly blendMode: DrawableBlendMode
@@ -474,11 +481,45 @@ export interface SceneUnitDrawable {
   readonly feralRageMaxCharges?: number | undefined
 }
 
+let artlessMissileDrawableFilter: ((missileKey: string) => boolean) | null = null
+let artlessOverlayDrawableFilter: ((overlayToken: string) => boolean) | null = null
+
+/**
+ * Opt-in hook for replacement VFX providers: missiles whose Missiles.txt row has no sprite (`CelFile` 'null')
+ * normally produce no drawable. A provider that binds its own effect to such a key (e.g. D2R `lightningbolt`)
+ * installs a predicate so those missiles still emit a drawable with `celFile: 'null'` (never drawn by the
+ * vanilla renderer). Pass `null` to restore the default 1.13c behaviour.
+ */
+export function setArtlessMissileDrawableFilter(filter: ((missileKey: string) => boolean) | null): void {
+  artlessMissileDrawableFilter = filter
+}
+
+/**
+ * Opt-in hook for replacement VFX providers: overlays whose Overlay.txt row has no sprite (`Filename` 'null',
+ * e.g. `convictionfront`) normally produce no drawable. A provider that binds its own effect to such a token
+ * installs a predicate so those overlays still emit a `SceneOverlayDrawable` (never drawn by the vanilla
+ * renderer). Pass `null` to restore the default 1.13c behaviour.
+ */
+export function setArtlessOverlayDrawableFilter(filter: ((overlayToken: string) => boolean) | null): void {
+  artlessOverlayDrawableFilter = filter
+}
+
+function isArtlessOverlayDrawableAllowed(normToken: string | undefined): boolean {
+  return (
+    normToken !== undefined &&
+    normToken.length > 0 &&
+    artlessOverlayDrawableFilter !== null &&
+    artlessOverlayDrawableFilter(normToken)
+  )
+}
+
 export interface SceneMissileDrawable {
   readonly drawableKind: 'missile'
   readonly unitId: number
   readonly missileClassId: number
   readonly missileKey: string
+  /** Skills.txt id of the skill that created the missile (`pMissile` owner skill), when known. */
+  readonly sourceSkillId?: number | undefined
   readonly celFile: string
   readonly direction: number
   readonly frame: number
@@ -501,6 +542,8 @@ export interface SceneMissileDrawable {
   readonly pathSubY?: number | undefined
   readonly worldX: number
   readonly worldY: number
+  readonly originWorldX?: number | undefined
+  readonly originWorldY?: number | undefined
   readonly sortY: number
   readonly blendMode: DrawableBlendMode
   readonly trans: number
@@ -529,6 +572,8 @@ export interface SceneOverlayDrawable {
   readonly subY?: number | undefined
   readonly worldX: number
   readonly worldY: number
+  readonly originWorldX?: number | undefined
+  readonly originWorldY?: number | undefined
   readonly sortY: number
   readonly blendMode: DrawableBlendMode
 }
@@ -1652,8 +1697,12 @@ export function buildSceneDrawables(
       if (rawAny.clientInitStepsFlag === true || rawAny.clientNoDraw === true) continue
       if (!resolved || missileLight === null) continue // Unknown Missiles.txt id: not drawn (no substitute art).
       const { key, entry } = resolved
-      // No sprite (celFile 'null', e.g. whitelightmissile 154): nothing to draw, the light above still exists.
-      if (!entry.celFile || entry.celFile.trim() === '' || entry.celFile.toLowerCase() === 'null') continue
+      // No sprite (celFile 'null', e.g. whitelightmissile 154, lightningbolt): the vanilla renderer draws nothing
+      // (`drawMissile` returns early on a 'null' celFile) and the light above still exists. The drawable is still
+      // emitted with `celFile: 'null'` so replacement VFX bound to the missile key (D2R `lightningbolt` ribbon,
+      // whose 1.13c row has no sprite of its own) can follow the unit.
+      const hasVanillaArt = Boolean(entry.celFile) && entry.celFile.trim() !== '' && entry.celFile.toLowerCase() !== 'null'
+      if (!hasVanillaArt && (artlessMissileDrawableFilter === null || !artlessMissileDrawableFilter(key))) continue
       const blendMode: DrawableBlendMode = transToBlendMode(entry.trans)
       const dir = computeMissileClipDirection(unit, entry.numDirections || 16)
       const totalFrames = Math.max(1, unit.totalFrames ?? entry.animLen ?? 8)
@@ -1668,13 +1717,18 @@ export function buildSceneDrawables(
       const isTail = key === 'meteortail' || key === 'royalstrikemeteortail'
       const sortY = altitude > 0 ? worldY + altitude - (isTail ? 0.5 : 0) : worldY
       const pathSub = meteor3dPathSubTile(key, unit.x, unit.y, altitude)
+      const originWorld =
+        !hasExplicitSubtileCoords && typeof rawAny.originX === 'number' && typeof rawAny.originY === 'number'
+          ? subTileToWorldOrtho(rawAny.originX, rawAny.originY, originX, originY)
+          : null
 
       const missileDrawable: SceneMissileDrawable = {
         drawableKind: 'missile',
         unitId: unit.id,
         missileClassId: unit.classId,
         missileKey: key,
-        celFile: entry.celFile,
+        ...(typeof rawAny.sourceSkillId === 'number' ? { sourceSkillId: rawAny.sourceSkillId } : {}),
+        celFile: hasVanillaArt ? entry.celFile : 'null',
         direction: dir,
         frame,
         totalFrames,
@@ -1688,6 +1742,7 @@ export function buildSceneDrawables(
         ...(pathSub !== null ? { pathSubX: pathSub.x, pathSubY: pathSub.y } : {}),
         worldX: worldX + trajOffX,
         worldY: worldY + trajOffY,
+        ...(originWorld !== null ? { originWorldX: originWorld.x, originWorldY: originWorld.y } : {}),
         sortY,
         blendMode,
         trans: entry.trans ?? 0,
@@ -1837,8 +1892,13 @@ export function buildSceneDrawables(
         }
         const normOvToken = ov.token?.trim().toLowerCase()
         const ovRow = normOvToken !== undefined ? OVERLAY_ROW_BY_NAME.get(normOvToken) : undefined
-        // Overlay.txt rows with Filename=null (e.g. bonearmor_null1/2, type-7 delay overlays) have no art.
-        if (ovRow !== undefined && (ovRow.filename === '' || ovRow.filename.toLowerCase() === 'null')) {
+        // Overlay.txt rows with Filename=null (e.g. bonearmor_null1/2, type-7 delay overlays, convictionfront)
+        // have no 1.13c art unless an active VFX provider binds a replacement effect to the token.
+        if (
+          ovRow !== undefined &&
+          (ovRow.filename === '' || ovRow.filename.toLowerCase() === 'null') &&
+          !isArtlessOverlayDrawableAllowed(normOvToken)
+        ) {
           continue
         }
         const ovTxt = normOvToken !== undefined ? CANONICAL_113C_OVERLAYS[normOvToken] : undefined
@@ -1999,8 +2059,13 @@ export function buildSceneDrawables(
           if (toks.length === 0) continue
           let hasArt = false
           for (const tk of toks) {
-            const r = OVERLAY_ROW_BY_NAME.get(tk.toLowerCase())
-            if (r && r.filename !== '' && r.filename.toLowerCase() !== 'null') {
+            const normT = tk.toLowerCase()
+            const r = OVERLAY_ROW_BY_NAME.get(normT)
+            if (
+              r &&
+              ((r.filename !== '' && r.filename.toLowerCase() !== 'null') ||
+                isArtlessOverlayDrawableAllowed(normT))
+            ) {
               hasArt = true
               break
             }
@@ -2094,7 +2159,10 @@ export function buildSceneDrawables(
               continue
             }
             pushOverlayLight(lightEmitters, unit, `state:${String(stateId)}:${normToken}`, normToken)
-            if (ovRow.filename === '' || ovRow.filename.toLowerCase() === 'null') {
+            if (
+              (ovRow.filename === '' || ovRow.filename.toLowerCase() === 'null') &&
+              !isArtlessOverlayDrawableAllowed(normToken)
+            ) {
               continue
             }
             const totalFrames = Math.max(1, ovRow.frames)
@@ -2263,6 +2331,7 @@ export function buildSceneDrawables(
             totalFrames,
             loop: false,
             ...(preDraw ? { preDraw: true } : {}),
+            ...(xOffset !== 0 ? { xOffset } : {}),
             subX: unit.x,
             subY: unit.y,
             worldX: unitDrawWorldX + xOffset,

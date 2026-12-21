@@ -669,7 +669,7 @@ export interface HomeFallbackMiddlewareOptions {
 }
 
 const NON_HTML_ASSET_EXT_RE =
-  /\.(?:png|jpe?g|gif|webp|svg|ico|r8|bin|d2|txt|dc6|dcc|dt1|ds1|tbl|dat|woff2?|ttf|otf|m?js|ts|css|json|webm|opus|mpq|map|d2s|d2cap)$/i
+  /\.(?:png|jpe?g|gif|webp|svg|ico|r8|bin|glb|pvfx|d2|txt|dc6|dcc|dt1|ds1|tbl|dat|woff2?|ttf|otf|m?js|ts|css|json|webm|opus|mpq|map|d2s|d2cap)$/i
 
 function isExistingFile(filePath: string): boolean {
   try {

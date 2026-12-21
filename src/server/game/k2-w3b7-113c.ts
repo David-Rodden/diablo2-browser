@@ -639,6 +639,7 @@ export function QUESTS_FreeBitBufferPair_6FC892D0_113c(
   pGame: number,
 ): void {
   hitD2GameVa113c(0x6FC892D0)
+  if ((pPair >>> 0) === 0) return
   const pFirst = m.u32(pPair >>> 0) >>> 0
   if (pFirst !== 0) {
     m.u32(pFirst)

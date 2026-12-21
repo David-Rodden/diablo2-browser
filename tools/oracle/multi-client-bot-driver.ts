@@ -971,6 +971,11 @@ export function killMonstersWithPartyFollower(
     readonly casterCid: number
     readonly followerCid?: number | undefined
     readonly skillId?: number | undefined
+    readonly fallbackSkillId?: number | undefined
+    readonly autoManaPotion?: boolean
+    readonly approachArrivalRadius?: number
+    readonly approachMaxFrames?: number
+    readonly verifyLosBeforeCast?: boolean
     readonly targetKills: number
     readonly requireGroundLoot?: boolean
     readonly clearAll?: boolean
@@ -985,8 +990,14 @@ export function killMonstersWithPartyFollower(
   const skipUntilFrame = new Map<number, number>()
   let foundLoot: ObservedGroundItem | null = null
   let sweeps = 0
+  const primarySkillId = opts.skillId ?? 47
+  const approachArrivalRadius = opts.approachArrivalRadius ?? 7
+  const approachMaxFrames = opts.approachMaxFrames ?? 90
+  const verifyLosBeforeCast = opts.verifyLosBeforeCast === true
+  const autoManaPotion = opts.autoManaPotion === true
+  const fallbackSkillId = opts.fallbackSkillId
 
-  driver.selectSkill(opts.casterCid, 'right', opts.skillId ?? 47)
+  driver.selectSkill(opts.casterCid, 'right', primarySkillId)
 
   while (driver.frame - startFrame < opts.maxFrames) {
     if (opts.stopWhen?.() === true) break
@@ -1136,8 +1147,8 @@ export function killMonstersWithPartyFollower(
         }
       }
       const reached = driver.walkClientTo(opts.casterCid, target.x, target.y, {
-        arrivalRadius: 7,
-        maxFrames: Math.min(90, opts.maxFrames - (driver.frame - startFrame)),
+        arrivalRadius: approachArrivalRadius,
+        maxFrames: Math.min(approachMaxFrames, opts.maxFrames - (driver.frame - startFrame)),
         stopWhen: () => {
           const curP = driver.observePlayer(opts.casterCid)
           const curM = driver
@@ -1145,7 +1156,7 @@ export function killMonstersWithPartyFollower(
             .monsters.find((m) => m.unitId === target.unitId)
           if (curM === undefined || curM.isDead || curM.hp <= 0) return true
           return (
-            chebyshevDist(curP.x, curP.y, curM.x, curM.y) <= 10 &&
+            chebyshevDist(curP.x, curP.y, curM.x, curM.y) <= (verifyLosBeforeCast ? 11 : 10) &&
             hasClearLine(
               readLoadedCollisionGrid(driver.view(opts.casterCid)),
               curP.x,
@@ -1157,10 +1168,98 @@ export function killMonstersWithPartyFollower(
           )
         },
       })
-      if (!reached) {
+      if (!verifyLosBeforeCast && !reached) {
         skipUntilFrame.set(target.unitId, driver.frame + 180)
         continue
       }
+    }
+
+    if (verifyLosBeforeCast) {
+      const pCasterNow = driver.observePlayer(opts.casterCid)
+      const freshCheck = driver
+        .observeActiveUnits(opts.casterCid)
+        .monsters.find((m) => m.unitId === target.unitId)
+      if (freshCheck === undefined || freshCheck.isDead || freshCheck.hp <= 0) {
+        killedIds.add(target.unitId)
+        continue
+      }
+      const gridNow = readLoadedCollisionGrid(driver.view(opts.casterCid))
+      if (
+        chebyshevDist(pCasterNow.x, pCasterNow.y, freshCheck.x, freshCheck.y) > 14 ||
+        !hasClearLine(
+          gridNow,
+          pCasterNow.x,
+          pCasterNow.y,
+          freshCheck.x,
+          freshCheck.y,
+          MISSILE_LOS_COLLIDE_MASK_113C,
+        )
+      ) {
+        skipUntilFrame.set(target.unitId, driver.frame + 500)
+        continue
+      }
+
+      if (opts.followerCid !== undefined && !driver.hasClientLeft(opts.followerCid)) {
+        const pFollowerNow = driver.observePlayer(opts.followerCid)
+        if (
+          opts.keepFollowerClose !== false &&
+          pFollowerNow.areaId === opts.areaId &&
+          chebyshevDist(pCasterNow.x, pCasterNow.y, pFollowerNow.x, pFollowerNow.y) > 22
+        ) {
+          driver.walkClientTo(opts.followerCid, pCasterNow.x, pCasterNow.y, {
+            arrivalRadius: 9,
+            maxFrames: 100,
+          })
+        }
+      }
+
+      for (let v = 0; v < 6 && driver.frame - startFrame < opts.maxFrames; v++) {
+        if (opts.stopWhen?.() === true) break
+        const fresh = driver
+          .observeActiveUnits(opts.casterCid)
+          .monsters.find((m) => m.unitId === target.unitId)
+        if (fresh === undefined || fresh.isDead || fresh.hp <= 0) {
+          killedIds.add(target.unitId)
+          break
+        }
+        const casterState = driver.observePlayer(opts.casterCid)
+        const gCast = readLoadedCollisionGrid(driver.view(opts.casterCid))
+        if (
+          chebyshevDist(casterState.x, casterState.y, fresh.x, fresh.y) > 15 ||
+          !hasClearLine(
+            gCast,
+            casterState.x,
+            casterState.y,
+            fresh.x,
+            fresh.y,
+            MISSILE_LOS_COLLIDE_MASK_113C,
+          )
+        ) {
+          break
+        }
+        if (autoManaPotion && casterState.mana < 25) {
+          const mpPot = driver
+            .observeInventory(opts.casterCid)
+            .find((it) => it.isInventory && it.code.startsWith('mp'))
+          if (mpPot !== undefined) {
+            driver.sendC2s(
+              opts.casterCid,
+              encodeUseInventoryItem(mpPot.unitId, casterState.x, casterState.y),
+            )
+            driver.stepFrames(4)
+          } else if (casterState.mana < 6) {
+            driver.stepFrames(30)
+          }
+        }
+        if (fallbackSkillId !== undefined) {
+          const afterMana = driver.observePlayer(opts.casterCid).mana
+          const desiredSkill = afterMana >= 18 ? primarySkillId : fallbackSkillId
+          driver.selectSkill(opts.casterCid, 'right', desiredSkill)
+        }
+        driver.sendC2s(opts.casterCid, encodeRightSkillOnUnit(C2S_UNIT_TYPE_MONSTER, fresh.unitId))
+        driver.stepFrames(10)
+      }
+      continue
     }
 
     const curTarget = driver
@@ -1169,6 +1268,28 @@ export function killMonstersWithPartyFollower(
     if (curTarget === undefined || curTarget.isDead || curTarget.hp <= 0) {
       killedIds.add(target.unitId)
       continue
+    }
+    if (autoManaPotion) {
+      const casterState = driver.observePlayer(opts.casterCid)
+      if (casterState.mana < 25) {
+        const mpPot = driver
+          .observeInventory(opts.casterCid)
+          .find((it) => it.isInventory && it.code.startsWith('mp'))
+        if (mpPot !== undefined) {
+          driver.sendC2s(
+            opts.casterCid,
+            encodeUseInventoryItem(mpPot.unitId, casterState.x, casterState.y),
+          )
+          driver.stepFrames(4)
+        } else if (casterState.mana < 6) {
+          driver.stepFrames(30)
+        }
+      }
+    }
+    if (fallbackSkillId !== undefined) {
+      const afterMana = driver.observePlayer(opts.casterCid).mana
+      const desiredSkill = afterMana >= 18 ? primarySkillId : fallbackSkillId
+      driver.selectSkill(opts.casterCid, 'right', desiredSkill)
     }
     const preHp = curTarget.hp
     driver.sendC2s(opts.casterCid, encodeRightSkillOnUnit(C2S_UNIT_TYPE_MONSTER, curTarget.unitId))

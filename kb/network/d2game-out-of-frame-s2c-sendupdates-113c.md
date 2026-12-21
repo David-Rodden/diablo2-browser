@@ -509,7 +509,7 @@ including `0x1F` gold dword) with **0 dropped packets**:
 Zero-drop F3+ lockstep immediately exposed and resolved three real TS parity bugs:
 1. **`0x6FC6BEF2` join `0x6FCEC030(bForce=1)` emission, pre-placement path state & end-of-F2 `0x6FC4BE20` (`ama-jav` F67, `pal-deffensive` F21, `bar-combat-2` F2, plus all 226 Frame-2 join sync groups)**:
    - Real `D2Game:0x6FC6BEF2` calls `0x6FCEC030(pPlayer, pPlayer, bForce=1)` during Step-11 `C2S 0x6B` **after** `0x6FD0CC90` restores raw `.d2s` HP/Mana/Stam and **before** `0x6FC6B5E4` places the player on the map (`D2Common.#11003 PATH_AllocDynamicPath` is called only during placement at `0x6FD00FAA`, so `pUnit + 0x2C == NULL` at `0x6FC6BEF2`, `0x6FC21100`/`0x6FC21130` return `(0, 0)`, and `0x6FCEC030` skips `bDx/bDy` at `0x6FCEC0F3..0x6FCEC106`) and **before** Frame-2 `EVENT 3` regen.
-   - `d2gs-kernel-bridge-113c.ts` now calls the ported `PLAYER_SyncClientLifeManaStaminaGoldAndCoords_6FCEC030_113c(m, pPlayer, pPlayer, 1)` at `0x6FC6BEF2` (`runJoinClientSyncAt6FC6BEF2`, temporarily detaching `pUnit + 0x2C` in `try/finally` until open Item D defers player placement to `0x6FC6B5E4`), emitting the exact join `0x95` + `0x1B`/`0x1C` / `0x19` / gold `0x1E`/`0x1F` sync group and priming `pClient + 0x48C` from real unit state, and runs `PLAYER_CheckAndSendCharSaveToClient_6FC4BE20_113c` at the end of Frame 2.
+   - `d2gs-kernel-bridge-113c.ts` calls the ported `PLAYER_SyncClientLifeManaStaminaGoldAndCoords_6FCEC030_113c(m, pPlayer, pPlayer, 1)` at `0x6FC6BEF2` (`runJoinClientSyncAt6FC6BEF2`; `#2111` deferred player placement to `0x6FC6B5E4` so `pUnit + 0x2C == 0` naturally and removed the `#2098` detach shim), emitting the exact join `0x95` + `0x1B`/`0x1C` / `0x19` / gold `0x1E`/`0x1F` sync group and priming `pClient + 0x48C` from real unit state, and runs `PLAYER_CheckAndSendCharSaveToClient_6FC4BE20_113c` at the end of Frame 2.
 2. **Post-frame `0x6FC4D53F` `dwClientState == 4` check on act transitions (`a3g4-a3q6-mephisto-and-act4` F3764)**:
    - Real `D2Game:0x6FC4D53F` checks `pClient->dwClientState == 4` **after** `GAME_UpdateGameFrame` (`0x6FC4D9B0` transitions act-loading clients `5 -> 4`). `d2gs-kernel-bridge-113c.ts:stepFrame()` previously gated `PLAYER_CheckAndSendCharSaveToClient_6FC4BE20_113c` on `preStateByClient` (`dwClientState == 4` *before* `GAME_UpdateGameFrame113c`), skipping `0x6FC4BE20` on every act-change frame.
 3. **`S2C 0x58` (`OpenUiBox`) uninitialized stack byte `+6` (`a2g5-a2q2-a2q6-true-tomb-duriel-act3` F2310)**:
@@ -517,43 +517,91 @@ Zero-drop F3+ lockstep immediately exposed and resolved three real TS parity bug
 
 ---
 
-## 9. Frame-2 `s2cPre` Join Sync Parity & 7 OPEN `#2097`-Domain Classes
+## 9. Frame-2 `s2cPre` Join Sync Parity & Closure of All 7 Step-11 Classes (`#2111`)
 
 Capturing Step-11 `C2S 0x6B` (`0x6FC4E360 -> 0x6FC6BCC0`, `0x6FC4BF90`, `0x6FC6B500`) in Frame-2
-`"s2cPre"` exposes **14,080** real-DLL pre-Frame-2 packets across the 226 committed single-client
-fixtures (vs **9,860** packets in the TS Frame-2 pre-suffix prefix, excluding `D2gsSession`'s single
-trailing logon `0x8F` pong, which `strictLockstepViolations()` pins to `joinHandshakePongs === 1 && joinHandshakePongIsLast === true` on `226/226`).
+`"s2cPre"` (and mid-game `"s2cPreByClient"` for `cid >= 2`) initially surfaced **7** pre-Frame-2
+divergence classes (Items **B–H**, left explicitly OPEN under K9 Option B while `#2098` closed
+Item **A**). Issue **`#2111`** aligned the unified full-DRLG Step-11 join burst in
+`src/server-host/d2gs-kernel-bridge-113c.ts` (SP, Open MP, and closed-realm) and enforced strict
+packet-by-packet sequence equality across all **259** committed OOF pairs (`239` SP + `19` MP +
+`probes/q0-ping-town-walk`) with **0** `s2cPre` / `s2cPreByClient` divergences.
 
 ### 9.1 Closed in `#2098` (Item A — `0x6FC6BEF2 -> 0x6FCEC030` Join Sync Group)
 
-`compareOracleWithRecording` extracts the `0x6FCEC030` group (from the single vitals packet
-`0x95`/`0x18`/`0x96` up to, not including, `0x03 LoadAct`) from both real-DLL Frame-2 `s2cPre` and
-the TS Frame-2 prefix, and `strictLockstepViolations()` enforces packet-for-packet equality. Across
-all **226 / 226** committed single-client fixtures, all **`514`** join sync packets (`0x95`: 226,
-`0x1C`: 220, `0x1B`: 2, `0x19`: 2, gold `0x1E`: 7, gold `0x1F`: 57) are byte-identical.
+`compareOracleWithRecording` and `compareMultiClientOracleWithRecording` extract the `0x6FCEC030`
+group (from the single vitals packet `0x95`/`0x18`/`0x96` up to, not including, `0x03 LoadAct`,
+excluding any optional trailing 4-packet Anya Scroll of Resistance tail `1d27/1d29/1d2b/1d2d` from
+`0x6FC6BF0D -> 0x6FC7B0B0 -> 0x6FC7A000`) and enforce packet-for-packet equality in
+`strictLockstepViolations()`.
 
-### 9.2 OPEN `#2097`-Domain Frame-2 `s2cPre` Divergences (Items B–H — NOT Aligned)
+### 9.2 CLOSED in `#2111`: All 7 Step-11 `s2cPre` Join-Burst Classes (Items B–H)
 
-The remaining **7** pre-Frame-2 divergence classes belong to `#2097`'s join-burst domain (outside
-`#2098`'s out-of-frame `SendUpdates` / `0x6FCEC030` scope) and are **explicitly OPEN** (tracked for
-a dedicated follow-up issue; **never** claimed to be aligned). Their exact 226-fixture counts (zero
-unclassified packets: `14,080 - 9,860 = 4,220` accounted to the exact packet) are pinned by
-`tests/oracle/k9/out-of-frame-s2c-parity-113c.test.ts` so the gap cannot widen silently:
+Disassembly proofs from `samples/d2/D2Game.dll` (`0x6FC6BCC0..0x6FC6BF19`, `0x6FD0DB50..0x6FD0DCA6`,
+`0x6FCAD7F0..0x6FCAD851`, `0x6FD0D9F0..0x6FD0DA38`, `0x6FCE14F1 -> 0x6FC68FC0 -> 0x6FCB7E20 -> 0x6FCFFC10`,
+`0x6FCC19FC..0x6FCC1A7E`, `0x6FC7B0B0..0x6FC7B114`, `0x6FC7A000..0x6FC7A09B`, `0x6FC6B560..0x6FC6B62D`):
 
-| Item | Status | Real-DLL Site (`D2Game.dll`) | 226-Fixture Census (DLL F2 `s2cPre` vs TS F2 prefix) |
+- **Deferred Player Placement (`0x6FC6B5E4 -> 0x6FD00F40`) & Pre-Placement Flag (`pClient + 0x3D4 & 1`)**:
+  - `0x6FC6BD0A` sets `pClient->dwClientFlags (+0x3D4) |= 0x01` at entry to `CLIENTS_JoinPlayerToGame`
+    so inline `resolveClientPlayerUnit` checks (`0x6FCAD7D4`, `0x6FCED109`, `0x6FCED1C1`) trust
+    `pClient + 0x174` directly while `pPlayer` has `pUnit+0x2C == 0` and is NOT yet inserted into
+    `pGame + 0x1120`.
+  - **`0x75` suppression proof (`0x6FCAD819..0x6FCAD847`)**: `0x6FCAD710` (`0x59 AssignPlayer`) looks
+    up `dwUnitId` in `pGame + 0x1120 + (dwUnitId & 0x7F) * 4` and ONLY calls `0x6FCAD120` (`0x75`)
+    if found; because `pPlayer` is not hashed until `0x6FC6B5E4`, `0x6FC9B0A0` naturally emits
+    `0x59(0,0)` with NO `0x75`, NO `0x20` (`0x6FCED0E0` sees `pClientPlayer == pPlayer`), and NO
+    `0x0D` (`0x6FCED190` sees `pClientPlayer == pPlayer`).
+  - **Pre-`'if'` `0xAA` timing proof (`0x6FD0DB81 -> 0x6FD0D250 -> 0x6FD0D654` vs `0x6FD0DC60 -> 0x6FD0CA60`)**:
+    `0x6FC9B0A0` runs inside `0x6FD0D250` **before** `'if'` skill deserialization (`0x6FD0CA60`), so
+    initial player `0xAA` carries only `STATE_ALIGNMENT (0x69)` (`aa00..0c6959f9ff1f`), with no
+    learned passive-skill states yet.
+  - **Merc `0x81` suppression proof (`0x6FD0DA00 -> 0x6FCE1250 -> 0x6FC68FC0 -> 0x6FCB7E20 -> 0x6FCFFC10`)**:
+    `0x6FD0DA00` spawns the saved mercenary via `0x6FCE1250`, which registers the pet record and
+    broadcasts `S2C 0x81` via `0x6FCE14F1 -> 0x6FC68FC0 -> 0x6FC69125 -> 0x6FCB7E20 -> 0x6FCB7F34 -> 0x6FCFFC10`
+    (`SUNIT_IterateAllLivingPlayers` over `pGame + 0x1120`, callback `0x6FCB66E0 -> 0x6FCAB220`),
+    while `0x6FD0DA33 -> 0x6FCB6680` only writes merc pet-node metadata `+0x08..+0x10`. Because
+    the joining player is not yet hashed in `pGame + 0x1120`, self receives 0 premature `0x81` in
+    `s2cPre` (while already-joined MP peers in `pGame + 0x1120` DO receive `0x81`), and self
+    receives `0x81` on Frame 2 via `0x6FC4D9B0 -> 0x6FC4C120 -> 0x6FCAE170 -> 0x6FCB6920`.
+  - **Deferred-placement aura activation proof (`D2Game:0x6FCC19FC..0x6FCC1A7E`, `SKILLS_ExecuteSkillDoFunc`)**:
+    During Step-11 save load (`0x6FC74810 -> 0x6FCF9470 -> 0x6FCCDB30` for equipped `stat 151 item_aura`,
+    and `0x6FD0CC90 -> 0x6FCC2100 -> 0x6FCC1D10` for saved right-hand immediate Paladin auras),
+    `pPlayer` has `pPath === 0` (`UNITS_GetRoom(pPlayer) === 0`). Real `D2Game:0x6FCC19A0` does
+    **NOT** check `UNITS_GetRoom` at function entry: it calls `UNITS_GetRoom` (`0x6FC2A478`)
+    **strictly inside** the `pUsedSkill != 0 && (dwFlags & 1) == 0 && (Skills.txt+0x05 & 0x01) == 0`
+    (non-`InTown`) branch (`0x6FCC1A3D..0x6FCC1A4E`). Consequently, all 10 immediate Paladin auras
+    (`InTown = 1`) and equipped `item_aura` (`pUsedSkill == 0`) execute `SrvDoFunc_065`
+    (`0x6FCBA8D0`) during Step 11, applying `selfAuraState` to `pPlayer` before
+    `AURA_ForEachUnitInRadius` (`0x6FCC0C70`, which returns early on `pCenterRoom === 0` for other units).
+  - **Placement & flag clear (`0x6FC6B5E4..0x6FC6B61F`)**: `0x6FC6B5E4` runs `0x6FD00F40` (allocating
+    `D2DynamicPath` via `#11003`, stamping collision, inserting `pPlayer` into `pGame + 0x1120`,
+    setting `dwFlags |= 0x01` + `UNITROOM_RefreshUnit`), `0x6FC6B5FA` clears `pClient+0x3D4 &= ~0x01`,
+    `0x6FC6B60C` emits `0x15 ReassignPlayer (bFlash=1)`, and `0x6FC6B611..0x6FC6B61F` queues 5-byte
+    `0x7E` (`7e 00 00 00 00`). Both the temporary `preQuestJoinRoom` shim and the `#2098`
+    `runJoinClientSyncAt6FC6BEF2` `pUnit+0x2C` detach shim are deleted.
+  - **Act 5 Q3 Anya Scroll of Resistance (`0x6FC6BF03..0x6FC6BF0D -> 0x6FC7B0B0 -> 0x6FC7A000`)**:
+    when `pGame->bExpansion (+0x70) != 0`, sums `+10` per difficulty with quest `0x25` bit `7` set
+    and, if `> 0`, creates the resist statlist (`0x27/0x29/0x2B/0x2D`) and emits 4× `0x1D` between
+    `0x6FCEC030` and `0x03 LoadAct`.
+
+| Item | Status | Real-DLL Site (`D2Game.dll`) | `#2111` Resolution & Strict Lockstep Parity (`259 / 259` OOF Pairs) |
 | --- | --- | --- | --- |
-| **B** | **OPEN** | `0x6FC6BE1C` & `0x6FC6BEE7`: two `D2Common.#10984` (`0x6FCEC2F0`) copy-list stat syncs | `4,068` packets missing in TS (`0x1D`: `2,596`, non-sync `0x1E`: `536`, non-sync `0x1F`: `936`; TS emits `0` outside the `7` Item-A gold `0x1E` and `57` Item-A gold `0x1F`) |
-| **C** | **OPEN** | `0x6FC6BE00 -> 0x6FC6AB70` (`0x0B` after `0x29`); save load (`0x94` before item `0x22`s) | Ordering mismatch in `226/226` (`0x0B` before `0x29` in TS; `0x94` after `0x22` in TS); payload bytes equal `226/226` |
-| **D** | **OPEN** | `0x6FD0D654 -> 0x6FC9B0A0` (`0x59` at `(0,0)` before `0x6FD00FAA` placement, `0x6FC9ADF0` `0xAA`, `0x6FC9ACB0` `0x76`; `0x6FCFFC10` skips unplaced `pPlayer` during `0x6FD0D960`) | `0x59` coords differ `226/226` (DLL `(0,0)` vs TS spawn coords); player `0xAA` missing `226` (`227` vs `1`, where the `1` matched `0xAA` is the reloaded merc on `k9-core-merc-a5-and-reload`); `0x76` missing `226` (`226` vs `0`); TS emits extra `0x75` `226` (`0` vs `226`) and `1` premature pre-placement merc `0x81` on `k9-core-merc-a5-and-reload` |
-| **E** | **OPEN** | `0x6FC6BE0E..0x6FC6BE10 -> 0x6FCAC380` (`0x5F` from `D2Common.#10187`) | `0x5F` missing `226` (`226` vs `0`) |
-| **F** | **OPEN** | `0x6FD0CE61..0x6FD0CE7C` inside `0x6FD0CC90` (saved hand-skill `0x23`) | Early `0x23` missing `153` (`605` vs `452`; deliberately suppressed in bridge until full join-burst alignment) |
-| **G** | **OPEN** | `0x6FC6B5B6 -> 0x6FCABF50` (spawn-room `0x07` before `0x6FC6B5E4` placement) | Leading spawn-room `0x07` missing `226` (`2,035` vs `1,809`) |
-| **H** | **OPEN** | `0x6FC6B61A..0x6FC6B61F` (5-byte `0x7E` immediately after `0x15`) | `0x7E` missing `226` (`226` vs `0`) |
+| **B** | **CLOSED** | `0x6FC6BE15..1C` & `0x6FC6BEE0..E7`: two `D2Common.#10984` (`0x6FCEC2F0`) copy-list stat syncs | Both passes enabled on all full-DRLG joins (`0` missing `0x1D`/`0x1E`/`0x1F` across all `259` pairs) |
+| **C** | **CLOSED** | `0x6FD0DC60 -> 0x6FD0CA60` (`0x94` before items); `0x6FC6BE00 -> 0x6FC6AB70` (`0x0B` after `0x29`) | Exact order unified on all full-DRLG joins (`0x94` immediately after `0x6FC9B0A0`, `0x0B` immediately after `0x29`) |
+| **D** | **CLOSED** | `0x6FD0D654 -> 0x6FC9B0A0` (`0x59(0,0)` / `0xAA` / `0x76`; `0x6FCAD819..47` suppresses `0x75`; `0x6FD0DA00 -> 0x6FCE1250 -> 0x6FC68FC0 -> 0x6FCB7E20 -> 0x6FCFFC10` skips unhashed self for `0x81`; `0x6FCC19FC..7E` defers room check to non-`InTown` branch) | Canonical `UNIT_SendFullUnitSyncToClient113c` (`0x6FC9B0A0`) called before `'if'` skill load & before deferred `0x6FC6B5E4` placement (`0x59(0,0)`, alignment-only `0xAA`, `0x76`, `0` spurious `0x75`, `0` premature merc `0x81`, immediate right-hand & `stat 151` auras preserved) |
+| **E** | **CLOSED** | `0x6FC6BE05..10 -> 0x6FCAC380` (`0x5F` from `D2Common.#10187`) | Emitted immediately after `0x0B` on all full-DRLG joins |
+| **F** | **CLOSED** | `0x6FD0CE61..7C` & `0x6FD0CE96 -> 0x6FCC2100` inside `0x6FD0CC90` (early saved hand-skill `0x23`) | Enabled unconditionally on all full-DRLG joins |
+| **G** | **CLOSED** | `0x6FC6B59B..B6 -> 0x6FCABF50` (leading spawn-room `0x07` before `0x6FC6B5CF`) | Emitted strictly before `CLIENTS_SetPlayerCurrentRoom113c` on all full-DRLG joins |
+| **H** | **CLOSED** | `0x6FC6B611..1F` (5-byte `0x7E 00 00 00 00` immediately after `0x15`) | Emitted immediately after `0x15` on all full-DRLG joins |
 
-Non-divergence reference items in the same census:
-- **Pre-hired mercenary reload (`#2091` / `#2101` `k9-core-merc-a5-and-reload`)**: `0x27` (`1`), `0x6D` (`1`), `0x9E` (`9`), `0x9F` (`1`), `0xA0` (`5`), `0xAC` (`1`), and merc `0xAA` (`1`) match 100% between DLL `s2cPre` and TS prefix.
-- **Item I (normalized equal)**: `0x22` (`562` packets) raw byte `+0xA` differs in `226/226` (DLL stack residue `0x94` vs TS `0x00`), already covered by the disassembly-proven `0x22` mask (`226/226` equal after `normalizeS2cPacket113c`).
-- **Item J (host Step-9 phase `OFF`)**: TS logon `0xAF`/`0x01`/`0x00`/`0x02` (`226` each = `904` packets) answer `C2S 0x68` logon; `d2host-113c-oof.exe` runs its Step-9 `C2S 0x67` pre-game create in `S2C_PHASE_OFF` by design.
+Strict comparator contract (`tools/oracle/import-play-recording.ts` & `tools/oracle/multi-client-replay.ts`):
+- **`cid === 1`**: strips ONLY a matched 4-packet leading Step-9 logon prefix `[0xAF, 0x01, 0x00, 0x02]`
+  (`stripMatchedStep9LogonPrefix113c`; `d2host-113c-oof.exe` executes Client 1 Step 9 in `S2C_PHASE_OFF`),
+  then enforces exact packet-by-packet sequence equality (`joinPreMatches === true`, normalized only
+  via `normalizeS2cPacket113c`, i.e., `0x22` stack padding byte `+0xA`).
+- **`cid >= 2`**: enforces **0-strip** exact sequence equality against `s2cPreByClient[cid]` on
+  `joinFrame` (including `[0x01, 0x00, 0x02]`), wired directly into `firstDivergence`, `joinOk`, and
+  `strictLockstepViolations()`.
 
 ---
 

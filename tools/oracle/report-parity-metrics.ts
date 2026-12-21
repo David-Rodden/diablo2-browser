@@ -23,8 +23,8 @@
  *                   and Act 2 arrival (`t0[7] === 40` / `S2C 0x03` `act=1, areaId=40`). Reports full Act 1
  *                   quest chains (`X / 6`, requiring ALL milestones through reward/Act 2) and milestones (`X / 19`).
  * - Tier 3: Real-DLL function coverage floor via `tools/oracle/k6/audit-dll-coverage.py --json`
- *           (fails loudly if combined `D2Common + D2Game` drops below `4,161 / 4,810` / `86.50%`,
- *           raised in `#2108` from the K7 baseline `3,516 / 4,810` / `73.10%`).
+ *           (fails loudly if combined `D2Common + D2Game` drops below `4,416 / 4,810` / `91.80%`,
+ *           ratcheted in `#2126` after closing SP-reachable unreached functions to `0`).
  *
  * Usage:
  *   npx tsx tools/oracle/report-parity-metrics.ts
@@ -148,13 +148,14 @@ export const ACT4_TOWN_LEVEL_ID = 103
 export const ACT5_TOWN_LEVEL_ID = 109
 
 /**
- * Hard floor for Tier 3 real-DLL scenario-executed functions (ratcheted from `#2108` `4,089 / 4,810 = 85.00%`
- * after folding 14 verified zero-divergence Multiplayer Golden recordings). `Math.ceil(4810 * 0.865) = 4161`
- * (`86.51%`; `4160 / 4810 = 86.49%`), strictly enforcing both `>= 4,161` and `>= 86.50%`. (`K7_BASELINE_FLOORS` remains untouched.)
+ * Hard floor for Tier 3 real-DLL scenario-executed functions (ratcheted from `4,161 / 4,810 = 86.50%`
+ * after closing Issue `#2126` with 78 verified zero-divergence `K9-T3` recordings and `spReachableCount = 0`).
+ * `Math.ceil(4810 * 0.918) = 4416` (`91.81%`; `4415 / 4810 = 91.79%`), strictly enforcing both
+ * `>= 4,416` and `>= 91.80%`. (`K7_BASELINE_FLOORS` remains untouched.)
  */
-export const DLL_COVERAGE_FLOOR_EXECUTED = 4161
+export const DLL_COVERAGE_FLOOR_EXECUTED = 4416
 export const DLL_COVERAGE_FLOOR_TOTAL = 4810
-export const DLL_COVERAGE_FLOOR_PCT = 86.5
+export const DLL_COVERAGE_FLOOR_PCT = 91.8
 
 /** Classic 5 character class codes in `Skills.txt`. */
 const CLASSIC_SKILL_CLASSES: ReadonlySet<string> = new Set(['ama', 'sor', 'nec', 'pal', 'bar'])

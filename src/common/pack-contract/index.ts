@@ -704,6 +704,7 @@ export const CACHEABLE_PREFIXES = [
 export const INTENTIONALLY_UNCACHED_PUBLIC_DIRS: readonly string[] = [
   'skins/',
   'd2r-ui/',
+  'd2r-vfx/',
 ] as const
 
 /**

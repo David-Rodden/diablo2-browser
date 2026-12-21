@@ -22,7 +22,7 @@ Over the 19-issue delta `3148e472..b939a87b` (`1,004` files changed, `+82,076 / 
   - **Zero-Drop Out-of-Frame S2C Capture (`231 / 231` Pairs = `230` Manifest + `play-town-walk`)**:
     - `226` single-client pairs: **`31,558`** F3+ `s2cPost` packets (`0x95`: 22,539, `0x96`: 4,667, `0x1A`: 2,439, `0x1B`: 1,065, `0x18`: 814, `0x1C`: 14, `0x1E`: 9, `0x19`: 5, `0x1F`: 4, `0x1D`: 2) + **`514`** Frame-2 `0x6FCEC030` join-sync packets (`0x95`: 226, `0x1C`: 220, `0x1F`: 57, `0x1E`: 7, `0x19`: 2, `0x1B`: 2) + `1` F2 `s2cPost` — **`0` dropped packets**.
     - `5` multi-client (2-player) pairs (`4` `K9-MP` + `1` `K9-LONG` HC loot, `8,687` F3+ frames): **`592`** post-join `s2cPostByClient` packets (`0x95`: 283, `0x96`: 234, `0x1A`: 56, `0x18`: 15, `0x19`: 2, `0x1D`: 1, `0x1E`: 1) — **`0` dropped packets** on both clients.
-    - *(Note: 7 pre-Frame-2 `#2097`-domain `s2cPre` join-burst classes across the 226 SP pairs remain explicitly **OPEN** and census-pinned under Option B — see §7.1.)*
+    - *(Note: all 7 pre-Frame-2 `#2097`-domain `s2cPre` join-burst classes originally deferred under K9 Option B were subsequently **CLOSED in `#2111`** with strict packet-for-packet equality across all committed OOF pairs — see §7.1.)*
   - **Full-Snapshot State Probe (`#2095`)**: Every F3+ frame compares full `t0`/`t1` (`level` + `stat0..15`), `t3` missiles, `t4` items + stat triples, `gs` game RNG seed, `st` active states, `dot`, and `dmg` events (up from 7-column `t0`/`t1` in K8b).
 - **Tier 2 — Live Content & Protocol Coverage (Zero-Divergence F3+ Traces Only)**:
   - **Levels**: Normal `132 / 132` (`100.00%`) · **Global `136 / 136` (`100.00%`)** (including Hell Pandemonium `L133` Matron's Den, `L134` Forgotten Sands, `L135` Furnace of Pain, `L136` Uber Tristram!).
@@ -403,21 +403,21 @@ Per the approved K9 storage mandate (**R2**), **100% of play recordings (`.d2pla
 
 ## 7. Honest Known Open Items & Explicit Out-of-Scope Boundaries
 
-### 7.1 OPEN: 7 Frame-2 `s2cPre` Join-Burst Divergence Classes (`#2097`-Domain, Option B)
+### 7.1 CLOSED in `#2111`: All 7 Frame-2 `s2cPre` Join-Burst Divergence Classes (`#2097`-Domain, Option B)
 
-While `#2098` closed **Item A** (`0x6FC6BEF2 -> 0x6FCEC030`, `514/514` join-sync packets byte-identical) and eliminated all dropped F3+ out-of-frame packets (`32,150/32,150` matched), Step-11 `C2S 0x6B` capture exposed **7 pre-Frame-2 join-burst divergence classes (Items B–H)** belonging to `#2097`'s domain. Per the recorded **Option B** scope decision, they are **explicitly OPEN (NOT aligned)** for a dedicated follow-up issue and **pinned to the exact packet** (`14,080` DLL F2 `s2cPre` vs `9,860` TS F2 prefix; `4,220` difference conserved with `0` unclassified packets) in `tests/oracle/k9/out-of-frame-s2c-parity-113c.test.ts` and `kb/network/d2game-out-of-frame-s2c-sendupdates-113c.md` §9:
+While `#2098` closed **Item A** (`0x6FC6BEF2 -> 0x6FCEC030`, `514/514` join-sync packets byte-identical) and eliminated all dropped F3+ out-of-frame packets (`32,150/32,150` matched), Step-11 `C2S 0x6B` capture originally surfaced **7 pre-Frame-2 join-burst divergence classes (Items B–H)** belonging to `#2097`'s domain (left OPEN under K9 Option B). All 7 items are now **CLOSED in `#2111`** via unified full-DRLG Step-11 join burst alignment (`0x6FC6BCC0 -> 0x6FC4BF90 -> 0x6FC6B500`), deferred `0x6FC6B5E4` placement (`0x6FD00F40`), canonical `0x6FC9B0A0` before `'if'` skill load (`0x6FD0CA60`), Act 5 Q3 Anya resistance scroll (`0x6FC6BF0D -> 0x6FC7B0B0 -> 0x6FC7A000`), and strict packet-by-packet `s2cPre` / `s2cPreByClient` lockstep enforcement across all committed OOF pairs (`tests/oracle/k9/out-of-frame-s2c-parity-113c.test.ts` and `kb/network/d2game-out-of-frame-s2c-sendupdates-113c.md` §9):
 
-| Item | Status | Real-DLL Site (`D2Game.dll`) | 226-Single-Client-Fixture Census (DLL vs TS) |
+| Item | Status | Real-DLL Site (`D2Game.dll`) | `#2111` Closure Proof & Resolution |
 |---|---|---|---|
-| **B** | **OPEN** | `0x6FC6BE1C` & `0x6FC6BEE7` (`D2Common.#10984` copy-list stat syncs) | **`4,068`** missing stat packets (`0x1D`: `2,596`, non-sync `0x1E`: `536`, non-sync `0x1F`: `936`) |
-| **C** | **OPEN** | `0x6FC6BE00 -> 0x6FC6AB70` (`0x0B`); save load (`0x94`) | Ordering mismatch `226/226` (`0x0B` before `0x29`, `0x94` after `0x22` in TS); payload bytes equal `226/226` |
-| **D** | **OPEN** | `0x6FD0D654 -> 0x6FC9B0A0` (pre-placement `0x59`/`0xAA`/`0x76`) | `0x59` coords differ `226/226` (`(0,0)` vs spawn); missing player `0xAA` (`226`: `227` vs `1` merc) & `0x76` (`226` vs `0`); extra TS `0x75` (`226`) & `1` premature pre-placement merc `0x81` |
-| **E** | **OPEN** | `0x6FC6BE0E -> 0x6FCAC380` (`D2Common.#10187`) | `0x5F` missing `226` (`226` vs `0`) |
-| **F** | **OPEN** | `0x6FD0CE61..0x6FD0CE7C` (`0x6FD0CC90` saved hand-skill `0x23`) | Early `0x23` missing `153` (`605` vs `452`; intentionally deferred in bridge) |
-| **G** | **OPEN** | `0x6FC6B5B6 -> 0x6FCABF50` (pre-placement spawn-room `0x07`) | Leading spawn-room `0x07` missing `226` (`2,035` vs `1,809`) |
-| **H** | **OPEN** | `0x6FC6B61A..0x6FC6B61F` (5B `0x7E` after `0x15`) | `0x7E` missing `226` (`226` vs `0`) |
+| **B** | **CLOSED** | `0x6FC6BE15..1C` & `0x6FC6BEE0..E7` (`D2Common.#10984` copy-list stat syncs) | Both copy-list stat sync passes enabled on all full-DRLG joins (`0` missing `0x1D`/`0x1E`/`0x1F`) |
+| **C** | **CLOSED** | `0x6FD0CA60` (`0x94` before items); `0x6FC6BE00 -> 0x6FC6AB70` (`0x0B` after `0x29`) | Exact Step-11 order unified (`0x94` before items, `0x0B` after `0x29`) |
+| **D** | **CLOSED** | `0x6FD0D654 -> 0x6FC9B0A0` (`0x59(0,0)` / `0xAA` / `0x76`; `0x6FCAD819..47` suppresses `0x75`; `0x6FD0DA00 -> 0x6FCE1250 -> 0x6FC68FC0 -> 0x6FCB7E20 -> 0x6FCFFC10` skips unhashed self for `0x81`; `0x6FCC19FC..7E` gates room check to non-`InTown` only) | Canonical `UNIT_SendFullUnitSyncToClient113c` before `'if'` skill load and deferred `0x6FC6B5E4` placement (`0x59(0,0)`, alignment-only `0xAA`, `0x76`, `0` extra `0x75`, `0` premature merc `0x81`, immediate right-hand & `stat 151` auras preserved) |
+| **E** | **CLOSED** | `0x6FC6BE05..10 -> 0x6FCAC380` (`D2Common.#10187`) | `0x5F` emitted immediately after `0x0B` on all full-DRLG joins |
+| **F** | **CLOSED** | `0x6FD0CE61..7C` & `0x6FD0CE96 -> 0x6FCC2100` (`0x6FD0CC90` saved hand-skill `0x23`) | Early saved hand-skill `0x23` enabled on all full-DRLG joins |
+| **G** | **CLOSED** | `0x6FC6B59B..B6 -> 0x6FCABF50` (pre-placement spawn-room `0x07`) | Leading spawn-room `0x07` emitted strictly before `CLIENTS_SetPlayerCurrentRoom113c` |
+| **H** | **CLOSED** | `0x6FC6B611..1F` (5B `0x7E` after `0x15`) | 5-byte `0x7E 00 00 00 00` emitted immediately after `0x15` |
 
-*(Reference non-divergences in the same census: Item I `0x22` normalized equal `226/226`; Item J TS Step-9 logon `0xAF/0x01/0x00/0x02` = `904` pkts emitted in `S2C_PHASE_OFF` on `d2host`; reloaded merc `0x27/0x6D/0x9E/0x9F/0xA0/0xAC/0xAA` = `100%` matched.)*
+*(Reference items: Item I `0x22` normalized byte `+0xA` equal across all pairs; Item J Client 1 Step-9 logon `[0xAF, 0x01, 0x00, 0x02]` emitted in `S2C_PHASE_OFF` on `d2host-113c-oof.exe` is stripped only as a matched 4-packet prefix on `cid === 1`, while `cid >= 2` enforces 0-strip exact sequence equality; Anya `0x6FC6BF0D -> 0x6FC7B0B0 -> 0x6FC7A000` wired for Expansion joins; `SKILLS_ExecuteSkillDoFunc` `0x6FCC19FC..0x6FCC1A7E` room-check placement aligned so immediate right-hand & `stat 151` auras activate during deferred-placement Step-11 save load.)*
 
 ### 7.2 Remaining `681` Unreached Tier 3 Manifest VAs (`docs/oracle/k6-coverage/scenario-unreached.json`)
 

@@ -43,6 +43,7 @@ import {
 } from '../server/common/collision.ts'
 import {
   DUNGEON_AddClientToRoom113c,
+  DUNGEON_AddRoomPortalNode113c,
   DUNGEON_FindFreeSpawnPositionInLevel113c,
   DUNGEON_GetAdjacentRoomsListFromRoom113c,
   DUNGEON_GetLevelIdFromRoom113c,
@@ -138,7 +139,6 @@ import {
   UNITS_GetX113c,
   UNITS_GetY113c,
   UNITS_SetCollisionMaskAtCoords113c,
-  UNITS_SetRoom113c,
   UNITS_UpdateAnimFrame113c,
   UNIT_MONSTER,
   UNIT_PLAYER,
@@ -155,6 +155,7 @@ import {
   UNIT_FlushEventNotifyQueueToClient113c,
   UNIT_FreeEventNotifyList113c,
   UNIT_SendAllStatesBitstreamToClient113c,
+  UNIT_SendFullUnitSyncToClient113c,
 } from '../server/game/boot-init-gap-a-113c.ts'
 import {
   D2GAME_ARENA_FindPlayerSlotByUnit113c,
@@ -239,6 +240,7 @@ import {
 import { OBJRGN_AllocObjectControl_6FC2B9A0_113c } from '../server/game/k2-w3b1-113c.ts'
 import { QUESTS_AllocAndInitGameQuests_6FC548A0_113c } from '../server/game/k2-w3b3-113c.ts'
 import {
+  ACT5Q3_ApplyScrollOfResistanceAcrossDifficulties_6FC7B0B0_113c,
   CLIENTS_AppendSaveDataChunk_6FC6A190_113c,
   MONSTER_SendMercStatPackets9EForPlayer_6FC68950_113c,
   PLAYER_AllocPlayerDataQuestBitBuffers_6FC576F0_113c,
@@ -254,10 +256,7 @@ import {
   CLIENT_SendLoadActAndEnvStatePackets_6FCBD610_113c,
 } from '../server/game/k2-w4b6-113c.ts'
 import { CLIENTS_SendHandshakeAndSetInitState1_6FC4AC60_113c } from '../server/game/k2-w5b1-113c.ts'
-import {
-  NET_SendPacket59_AssignPlayerAndPartyRoster_6FCAD710_113c,
-  SUNIT_SendHoverMsgOrClearPacketToClient_6FC9ACB0_113c,
-} from '../server/game/k2-w5b2-113c.ts'
+import { NET_SendPacket59_AssignPlayerAndPartyRoster_6FCAD710_113c } from '../server/game/k2-w5b2-113c.ts'
 import {
   C2S_ValidateStoredItem_6FCECF00_113c,
   NPCS_InitGameNpcControl_6FCAFBE0_113c,
@@ -4297,6 +4296,7 @@ export class D2gsKernelBridge113c {
       deferJoinTick:
         options.deferJoinTick !== undefined ? options.deferJoinTick === true : this.emptyRealmGame,
       logonComplete: options.logonComplete === true,
+      replaceClosed: true,
     })
 
     const unsubData = stream.onData((chunk) => {
@@ -4416,6 +4416,7 @@ export class D2gsKernelBridge113c {
       deferJoinTick:
         options.deferJoinTick !== undefined ? options.deferJoinTick === true : this.emptyRealmGame,
       logonComplete: options.logonComplete === true,
+      replaceClosed: true,
     })
     return this.createClientHandle(entry)
   }
@@ -4426,6 +4427,8 @@ export class D2gsKernelBridge113c {
    */
   feedC2SStreamChunk(clientId: number, chunk: Uint8Array): number {
     const cid = clientId >>> 0
+    const existing = this.clients.get(cid)
+    if (existing !== undefined && existing.closed) return 0
     const entry = this.ensureClientEntry(cid, {
       stream: null,
       address: '127.0.0.1',
@@ -4448,6 +4451,8 @@ export class D2gsKernelBridge113c {
   feedC2SPacket(clientId: number, packetBytes: Uint8Array): boolean {
     if (this.realmGameClosed || packetBytes.byteLength === 0) return false
     const cid = clientId >>> 0
+    const existing = this.clients.get(cid)
+    if (existing !== undefined && existing.closed) return false
     this.ensureClientEntry(cid, {
       stream: null,
       address: '127.0.0.1',
@@ -4602,6 +4607,7 @@ export class D2gsKernelBridge113c {
     entry.loadedSave = null
     this.flushClientQueueToSink(entry)
     this.m.setU32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0, 5)
+    CLIENTS_FreeSaveDataBuffer_6FC69630_113c(this.m, entry.pClient)
     CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c(this.m, entry.clientId, this.pGame, 0)
     this.finalizeRemovedClientEntry(entry)
     this.packetSink.dispatchIat(D2GAME_NET_IAT_VA_113C.disconnectClient_10000, this.m, [
@@ -4875,7 +4881,18 @@ export class D2gsKernelBridge113c {
     // `0x6FC4CFD0`: 40B `S2C 0x5A` (`type = 0`, `color = 4`, `name1 = charName`, `name2 = ""`).
     writePacket0x5A(this.m, this.pSmallScratch, 0x00, 0x04, charName, '')
     D2GAME_PLRMODES_BroadcastPlayerJoinNotification113c(this.m, this.pSmallScratch, this.pGame)
+    const pClientBefore = entry.pClient >>> 0
+    if (
+      entry.pPlayer === 0 &&
+      (this.m.u32((pClientBefore + 0x17c) >>> 0) !== 0 ||
+        this.m.u32((pClientBefore + 0x180) >>> 0) !== 0)
+    ) {
+      CLIENTS_FreeSaveDataBuffer_6FC69630_113c(this.m, pClientBefore)
+    }
     CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c(this.m, cid, this.pGame, 1)
+    if (pClientBefore !== 0) {
+      this.m.setU32((pClientBefore + 0x180) >>> 0, 0)
+    }
     this.finalizeRemovedClientEntry(entry)
     this.packetSink.dispatchIat(D2GAME_NET_IAT_VA_113C.disconnectClient_10000, this.m, [cid])
     if (entry.stream !== null) {
@@ -4985,6 +5002,12 @@ export class D2gsKernelBridge113c {
           ])
           this.drainSinkToConsumers()
           // `0x6FC4D902`: `CLIENTS_RemoveClientFromGameAndFree(..., bSendSave = 0)` -> fires `LeaveGame`.
+          if (
+            m.u32((pWalk + 0x17c) >>> 0) !== 0 ||
+            m.u32((pWalk + 0x180) >>> 0) !== 0
+          ) {
+            CLIENTS_FreeSaveDataBuffer_6FC69630_113c(m, pWalk)
+          }
           CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c(m, cid, this.pGame, 0)
           if (entry !== undefined) {
             this.finalizeRemovedClientEntry(entry)
@@ -6105,14 +6128,23 @@ export class D2gsKernelBridge113c {
       readonly wireFormat: 'compressed' | 'uncompressed'
       readonly deferJoinTick?: boolean | undefined
       readonly logonComplete?: boolean | undefined
+      readonly replaceClosed?: boolean | undefined
     },
   ): InternalClientEntry113c {
     const existing = this.clients.get(clientId)
-    if (existing !== undefined) return existing
+    if (existing !== undefined) {
+      if (!existing.closed || cfg.replaceClosed !== true) return existing
+      this.clients.delete(clientId)
+    }
 
     const validCharClass = requireValidCharClassId113c(cfg.defaultCharClass)
     this.packetSink.registerClient(clientId, cfg.address, this.wGameId, 1)
-    const pClient = this.allocD2ClientStrc(clientId, cfg.defaultCharName, validCharClass)
+    const pClient = this.allocD2ClientStrc(
+      clientId,
+      cfg.defaultCharName,
+      validCharClass,
+      cfg.deferJoinTick === true,
+    )
     const entry: InternalClientEntry113c = {
       clientId,
       pClient,
@@ -6190,6 +6222,7 @@ export class D2gsKernelBridge113c {
     clientId: number,
     charName: string,
     charClass: CharClassId,
+    deferJoinTick = false,
   ): number {
     const m = this.m
     const pClient = m.alloc(D2CLIENT_STRC_SIZE_113C) >>> 0
@@ -6203,7 +6236,16 @@ export class D2gsKernelBridge113c {
       (((this.initialStatusFlags & 0xfe) & 0xff) | ((this.initialProgression & 0x1f) << 8)) & 0xffff
     m.setU16((pClient + 0x0a) >>> 0, seededFlags16)
     m.setU8((pClient + 0x0c) >>> 0, charClass & 0xff)
-    writeFixedAscii16(m, (pClient + 0x0d) >>> 0, charName)
+    // Maintain `D2Game:0x6FC6A9B0`/`0x6FC6B7F0` global name-hash (`0x6FD303B8`) uniqueness:
+    // deferred pre-`0x68` clients (or colliding default names) use a unique internal `~<cid>` key
+    // until `C2S 0x68` assigns their validated character name, preventing `0x6FC6B7F0`'s
+    // `strnicmp` unlink from removing a different pending client sharing default `'Hero'`.
+    const normalizedName = charName.slice(0, 15)
+    const initialHashName =
+      deferJoinTick || this.hasOtherClientWithNameInHash(0, normalizedName)
+        ? `~${clientId >>> 0}`.slice(0, 15)
+        : normalizedName
+    writeFixedAscii16(m, (pClient + 0x0d) >>> 0, initialHashName)
     m.setU32((pClient + 0x19c) >>> 0, this.virtualTickMs >>> 0)
     m.setU32((pClient + 0x1a8) >>> 0, this.pGame)
     const clientInitAct = this.hasFullDrlgWorld ? this.initialActIdx : this.actIdx
@@ -6229,9 +6271,28 @@ export class D2gsKernelBridge113c {
     // Link into `D2Game.dll` global client-ID hash (`0x6FD307B8`, `+0x4AC`), name hash
     // (`0x6FD303B8`, `+0x4B0`), and `pGame->nClients (+0x8C)` matching `0x6FC6A9B0`.
     this.linkClientIntoIdHash(pClient, clientId)
-    this.linkClientIntoNameHash(pClient, charName)
+    this.linkClientIntoNameHash(pClient, initialHashName)
     m.setU32((this.pGame + 0x8c) >>> 0, ((m.u32((this.pGame + 0x8c) >>> 0) | 0) + 1) >>> 0)
     return pClient
+  }
+
+  private hasOtherClientWithNameInHash(excludeClient: number, charName: string): boolean {
+    const normalized = charName.slice(0, 15)
+    const needle = normalized.toLowerCase()
+    const bucket = fogCrc16LowerAscii113c(normalized) & 0xff
+    const bucketAddr = (0x6fd303b8 + (bucket << 2)) >>> 0
+    let cur = this.m.u32(bucketAddr) >>> 0
+    let guard = 0
+    while (cur !== 0 && guard++ < 64) {
+      if (
+        cur !== (excludeClient >>> 0) &&
+        readFixedAscii16(this.m, (cur + 0x0d) >>> 0).slice(0, 15).toLowerCase() === needle
+      ) {
+        return true
+      }
+      cur = this.m.u32((cur + 0x4b0) >>> 0) >>> 0
+    }
+    return false
   }
 
   private linkClientIntoIdHash(pClient: number, clientId: number): void {
@@ -6517,7 +6578,8 @@ export class D2gsKernelBridge113c {
       pCur = pNext
     }
     this.unlinkClientFromIdHash(entry.pClient, entry.clientId)
-    this.unlinkClientFromNameHash(entry.pClient, entry.charName)
+    const linkedName = readFixedAscii16(this.m, (entry.pClient + 0x0d) >>> 0) || entry.charName
+    this.unlinkClientFromNameHash(entry.pClient, linkedName)
     const pPlr = entry.pPlayer >>> 0
     if (
       wasLinkedInGame &&
@@ -6641,10 +6703,18 @@ export class D2gsKernelBridge113c {
           }
         }
         const charClass = requireValidCharClassId113c(rawClass)
-        const charName = readFixedAscii16(this.m, (pPacket + 21) >>> 0) || entry.charName
-        if (charName !== entry.charName) {
-          this.unlinkClientFromNameHash(entry.pClient, entry.charName)
-          entry.charName = charName
+        const charName =
+          (readFixedAscii16(this.m, (pPacket + 21) >>> 0) || entry.charName).slice(0, 15)
+        if (this.hasOtherClientWithNameInHash(entry.pClient, charName)) {
+          // `D2Game:0x6FC4A789 -> 0x6FC697C0`: reject duplicate active character name so
+          // `0x6FD303B8` retains strictly unique names for `0x6FC6B7F0` `strnicmp` unlink.
+          break
+        }
+        const prevHashName = readFixedAscii16(this.m, (entry.pClient + 0x0d) >>> 0)
+        entry.charName = charName
+        if (prevHashName !== charName) {
+          this.unlinkClientFromNameHash(entry.pClient, prevHashName)
+          writeFixedAscii16(this.m, (entry.pClient + 0x0d) >>> 0, charName)
           this.linkClientIntoNameHash(entry.pClient, charName)
         }
         entry.charClass = charClass
@@ -6823,28 +6893,18 @@ export class D2gsKernelBridge113c {
           ])
           this.drainSinkToConsumers()
           this.m.setU32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0, 5)
-          if (realmEnter) {
-            // Route rejected realm join through `0x6FC6B7F0(..., bSendSave = 0)` so kernel's
-            // `pPlayer === 0` `LeaveGame` path (`0x6FC6BCB5`) fires with zeros and frees `+0x17C`.
-            CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c(this.m, clientId, this.pGame, 0)
-            this.finalizeRemovedClientEntry(entry)
-          } else {
-            CLIENTS_FreeSaveDataBuffer_6FC69630_113c(this.m, entry.pClient)
-            this.m.setU32(
-              (entry.pClient + 0x3d4) >>> 0,
-              (this.m.u32((entry.pClient + 0x3d4) >>> 0) & ~0x08) >>> 0,
-            )
-            this.unlinkClientFromGame(entry)
-            entry.closed = true
-            for (let i = 0; i < entry.unsubs.length; i++) {
-              entry.unsubs[i]!()
-            }
-            entry.unsubs.length = 0
-          }
+          // Free save buffer via `0x6FC69630` first so BOTH `pClient + 0x17C` (`pSaveData`) and
+          // `pClient + 0x180` (`dwSaveSize`, BUG-2b) are zeroed before `0x6FC6B7F0` unlinks the
+          // client from `pGame+0x88` / `0x6FD307B8` / `0x6FD303B8`, removes adjacent-room links
+          // (`0x6FCBD550`), drains `+0x1C0` packet buffers, fires `LeaveGame (+0x04)` with zeros
+          // in realm mode, frees `pClient`, and decrements `pGame->nClients (+0x8C)`.
+          CLIENTS_FreeSaveDataBuffer_6FC69630_113c(this.m, entry.pClient)
+          CLIENTS_RemoveClientFromGameAndFree_6FC6B7F0_113c(this.m, clientId, this.pGame, 0)
+          this.finalizeRemovedClientEntry(entry)
           this.packetSink.dispatchIat(D2GAME_NET_IAT_VA_113C.disconnectClient_10000, this.m, [
             clientId,
           ])
-          if (realmEnter && entry.stream !== null) {
+          if (entry.stream !== null) {
             entry.stream.close({ kind: 'local' })
           }
           this.drainSinkToConsumers()
@@ -7002,6 +7062,12 @@ export class D2gsKernelBridge113c {
 
   private enterGameAndSyncWorld(entry: InternalClientEntry113c): boolean {
     const m = this.m
+    const useFullDrlg = this.sliceWorld.hasFullDrlg === true
+    let pSpawnRoom = 0
+    let spawnX = this.spawnX
+    let spawnY = this.spawnY
+    let deferredPlayerPlacement = false
+
     if (entry.pPlayer === 0) {
       let existingPlayer = 0
       const base = (this.pGame + 0x1120) >>> 0
@@ -7029,15 +7095,52 @@ export class D2gsKernelBridge113c {
         if (pPlrData !== 0) {
           m.setU32((pPlrData + 0x9c) >>> 0, entry.pClient)
         }
+        // Guard adopted/synthetic players against a false `dwGroupIdx (+0xD0) === 0`: only keep `0`
+        // if `existingPlayer` is genuinely linked in `pGame->pSubPartyBuckets[0]` (`+0x10F8`).
+        if (this.pGame !== 0 && (m.u32((existingPlayer + 0xd0) >>> 0) >>> 0) === 0) {
+          let linkedInBucket0 = false
+          let pBktNode = m.u32((this.pGame + 0x10f8) >>> 0) >>> 0
+          let bktGuard = 0
+          while (pBktNode !== 0 && bktGuard++ < 64) {
+            if ((m.u32(pBktNode) >>> 0) === existingPlayer) {
+              linkedInBucket0 = true
+              break
+            }
+            pBktNode = m.u32((pBktNode + 0x08) >>> 0) >>> 0
+          }
+          if (!linkedInBucket0) {
+            m.setU32((existingPlayer + 0xd0) >>> 0, 0x0b)
+          }
+        }
+        pSpawnRoom =
+          (UNITS_GetRoom113c(m, existingPlayer) ||
+            (useFullDrlg ? this.initialSpawnRoomPtr : this.defaultRoomPtr)) >>>
+          0
+        spawnX = UNITS_GetX113c(m, existingPlayer) & 0xffff
+        spawnY = UNITS_GetY113c(m, existingPlayer) & 0xffff
       } else {
-        entry.pPlayer = this.spawnPlayerUnitForClient(entry)
+        const deferPlacement = useFullDrlg && !this.adoptedSnapshot
+        const spawned = this.spawnPlayerUnitForClient(entry, deferPlacement)
+        entry.pPlayer = spawned.pPlayer
+        pSpawnRoom = spawned.pSpawnRoom >>> 0
+        spawnX = spawned.spawnX & 0xffff
+        spawnY = spawned.spawnY & 0xffff
+        deferredPlayerPlacement = deferPlacement
       }
+    } else {
+      pSpawnRoom =
+        (UNITS_GetRoom113c(m, entry.pPlayer) ||
+          (useFullDrlg ? this.initialSpawnRoomPtr : this.defaultRoomPtr)) >>>
+        0
+      spawnX = UNITS_GetX113c(m, entry.pPlayer) & 0xffff
+      spawnY = UNITS_GetY113c(m, entry.pPlayer) & 0xffff
     }
 
     const pPlayer = entry.pPlayer >>> 0
-    const useFullDrlg = this.sliceWorld.hasFullDrlg === true
     const pRoom =
-      (UNITS_GetRoom113c(m, pPlayer) || (useFullDrlg ? this.initialSpawnRoomPtr : this.defaultRoomPtr)) >>>
+      (pSpawnRoom ||
+        UNITS_GetRoom113c(m, pPlayer) ||
+        (useFullDrlg ? this.initialSpawnRoomPtr : this.defaultRoomPtr)) >>>
       0
     if (useFullDrlg && this.emptyRealmGame && pRoom !== 0) {
       if (this.defaultRoomPtr === 0) {
@@ -7077,17 +7180,16 @@ export class D2gsKernelBridge113c {
       }
     }
 
-    // Closed-realm (`realmHost !== undefined`) full-DRLG joins emit the exact 1.13c
-    // `D2Game:0x6FC6BCC0` (`CLIENTS_JoinPlayerToGame`) + `0x6FC6B500` (`CLIENTS_PlacePlayerInGame`)
-    // join-burst sequence verified against real 1.13c `D2Game.dll` realm recordings:
-    // `0x59(0,0)` (no `0x75`) -> `0xAA` -> `0x76` -> `0x94` -> items (`0x22`/`0x21`) -> saved hand
-    // skill `0x23` -> quests (`0x5E`/`0x28`/`0x29`) -> `0x0B` -> `0x5F` -> 1st copy-list stats
-    // (`0x1D`/`0x1E`/`0x1F`) -> `0x9C`/`0x9D` -> `0x7B` -> `0x23`x2 -> 2nd copy-list stats ->
-    // `0x95`/`0x1E`/`0x1C` -> `0x03`/`0x53` -> spawn-room `0x07` -> adjacent `0x07`s -> `0x15` -> `0x7E`.
-    // Non-realm SP/Open-MP paths preserve their pre-`#2097` order until committed `.d2play.json`
-    // bundles are re-recorded under `#2097`.
-    const useAuthenticRealmJoinBurst =
-      this.realmHost !== undefined && useFullDrlg && !this.adoptedSnapshot
+    // All full-DRLG non-snapshot joins (SP, Open MP, and closed-realm) emit the exact 1.13c
+    // `D2Game:0x6FC6BCC0` (`CLIENTS_JoinPlayerToGame`) + `0x6FC4BF90` + `0x6FC6B500`
+    // (`CLIENTS_PlacePlayerInGame`) Step-11 join-burst sequence:
+    // `0x59(0,0)` (no `0x75`) -> `0xAA` -> `0x76` (`0x6FC9B0A0` on unplaced/unhashed `pPlayer`) ->
+    // `0x94` -> items (`0x22`/`0x21`) -> companions -> saved hand skill `0x23` (`0x6FD0CC90`) ->
+    // quests (`0x5E`/`0x28`/`0x29`) -> `0x0B` -> `0x5F` -> 1st copy-list stats (`0x1D`/`0x1E`/`0x1F`) ->
+    // `0x9C`/`0x9D` -> `0x7B` -> `0x23`×2 -> 2nd copy-list stats -> `0x6FCEC030` (`0x95`/`0x1E`/`0x1C`) ->
+    // `0x6FC6BF0D` Anya Scroll of Resistance (`0x6FC7B0B0`) -> `0x03`/`0x53` -> leading spawn-room `0x07` ->
+    // `0x6FC6B5CF` adjacent `0x07`s -> `0x6FC6B5E4` placement (`0x6FD00F40`) -> `0x15` -> `0x7E`.
+    const useAuthenticJoinBurst = useFullDrlg && !this.adoptedSnapshot
 
     const sendBaseSkillLevels0x94 = (): void => {
       const pSkillsListLocal = m.get(pPlayer, D2UnitStrc.pSkills) >>> 0
@@ -7140,26 +7242,22 @@ export class D2gsKernelBridge113c {
       flushIfNearCapacity()
     }
 
-    const posX = UNITS_GetX113c(m, pPlayer) & 0xffff
-    const posY = UNITS_GetY113c(m, pPlayer) & 0xffff
-    if (useAuthenticRealmJoinBurst) {
-      // `D2Game:0x6FD0D3FD` -> `0x6FC9B0A0` (`UNIT_SendFullUnitSyncToClient113c`) runs while the
-      // newly created player is still unplaced (`x=0, y=0`, not yet inserted into `pGame+0x1120`
-      // so `0x6FCAD710` emits `0x59` without `0x75`), followed by `0xAA` (`0x6FC9A940`) and
-      // `0x76` (`0x6FC9ACB0`), and then `0x6FD0CA60` -> `0x6FCAB5A0` emits `0x94` before items.
-      const pkt59 = new Uint8Array(26)
-      const dv59 = new DataView(pkt59.buffer)
-      pkt59[0] = 0x59
-      dv59.setUint32(1, entry.playerUnitId >>> 0, true)
-      pkt59[5] = entry.charClass & 0xff
-      for (let i = 0; i < 15; i++) {
-        const ch = m.u8(((entry.pClient + 0x0d + i) >>> 0))
-        pkt59[6 + i] = ch
-        if (ch === 0) break
+    const posX = spawnX & 0xffff
+    const posY = spawnY & 0xffff
+    if (useAuthenticJoinBurst) {
+      // `D2Game:0x6FC6BD0A`: ensure pre-placement flag bit `0x01` is set on `pClient + 0x3D4`
+      // so `0x6FC9B0A0` (`0x6FCAD710` / `0x6FCED0E0` / `0x6FCED190`) resolves `pClient + 0x174`
+      // directly while `pPlayer` is unplaced (`pPath == 0`, not yet linked in `pGame + 0x1120`).
+      // `0x6FC9B0A0` (`0x6FD0D3FD`/`0x6FD0D654`) runs BEFORE `'if'` skill load (`0x6FD0DC60 ->
+      // 0x6FD0CA60`) so player `0xAA` carries only `STATE_ALIGNMENT` (no passive-skill states yet),
+      // `0x59(0,0)` has NO `0x75`, NO `0x20`, NO `0x0D`, and `0x76` follows.
+      m.setU32((entry.pClient + 0x3d4) >>> 0, (m.u32((entry.pClient + 0x3d4) >>> 0) | 0x01) >>> 0)
+      UNIT_SendFullUnitSyncToClient113c(m, entry.pClient, pPlayer, 0, undefined, this.pGame)
+      if (deferredPlayerPlacement) {
+        // `D2Game:0x6FD0DC60 -> 0x6FD0CA60`: load `'if'` learned skills (installing passive skill
+        // states) immediately after `0x6FC9B0A0` and immediately before `0x94` (`0x6FCAB5A0`).
+        this.applyLoadedSkillsForClient(entry, pPlayer)
       }
-      this.queueBytesToClientBuffer(m, entry.pClient, pkt59)
-      UNIT_SendAllStatesBitstreamToClient113c(m, pPlayer, entry.pClient)
-      SUNIT_SendHoverMsgOrClearPacketToClient_6FC9ACB0_113c(m, pPlayer, entry.pClient)
       sendBaseSkillLevels0x94()
       flushIfNearCapacity()
     } else {
@@ -7219,52 +7317,34 @@ export class D2gsKernelBridge113c {
     }
     if (!loadedItemsAndCompanions) {
       // Uploaded `.d2s` failed kernel item/companion deserialization (`0x6FC74810`/`0x6FD0CF30`/
-      // `0x6FD0CBD0`/`0x6FD0D880`): tear down the unplaced player unit and drop pending packets so
-      // `case 0x6b:` rejects cleanly with Queue-0 `S2C 0xB4 [0x09]` (matching `D2Game:0x6FC4E3C0`).
+      // `0x6FD0CBD0`/`0x6FD0D880`): execute exact `D2Game:0x6FD0DD23..0x6FD0DD4F` rollback
+      // (`D2Common.#10331` -> `#10885` -> `SUNIT_FreeUnit 0x6FD020A0` -> zero `pClient+0x174`)
+      // so mercs/pets, corpses, items, Event 3 timers, subparty bucket, dynamic path, and
+      // playerData are completely torn down before `case 0x6b:` emits Queue-0 `S2C 0xB4 [0x09]`.
       m.setU32((entry.pClient + 0x1b8) >>> 0, 0)
       m.setU32((entry.pClient + 0x1bc) >>> 0, 0)
       entry.reportedQueueBytesByNode.clear()
       const curPlrRoom = UNITS_GetRoom113c(m, pPlayer) >>> 0
       if (curPlrRoom !== 0) {
-        UNITROOM_RemoveUnitFromRoom113c(m, pPlayer)
+        DUNGEON_AddRoomPortalNode113c(m, curPlrRoom, UNIT_PLAYER, entry.playerUnitId)
       }
       if (!useFullDrlg && pRoom !== 0) {
         DUNGEON_RemoveClientFromRoom113c(m, pRoom, entry.pClient)
       }
+      SUNIT_FreeUnit113c(m, this.pGame, pPlayer)
+      m.setU32((entry.pClient + 0x1b8) >>> 0, 0)
+      m.setU32((entry.pClient + 0x1bc) >>> 0, 0)
       m.setU32((entry.pClient + 0x1b4) >>> 0, 0)
       m.setU32((entry.pClient + 0x170) >>> 0, 0)
       m.setU32((entry.pClient + D2ClientStrcOffsets.pPlayer) >>> 0, 0)
-      const pRollbackInv = m.get(pPlayer, D2UnitStrc.pInventory) >>> 0
-      if (pRollbackInv !== 0 && m.get(pRollbackInv, D2InventoryStrc.dwSignature) === 0x01020304) {
-        const unlinkInvItem = (pIt: number): void => {
-          const pSubInv = m.get(pIt, D2UnitStrc.pInventory) >>> 0
-          if (pSubInv !== 0 && m.get(pSubInv, D2InventoryStrc.dwSignature) === 0x01020304) {
-            let pChild = INVENTORY_GetFirstItem113c(m, pSubInv) >>> 0
-            let cGuard = 0
-            while (pChild !== 0 && cGuard++ < 16) {
-              const pNextChild = INVENTORY_GetNextItem113c(m, pChild) >>> 0
-              this.removeUnitFromGameHash(pChild, UNIT_ITEM_113C, m.get(pChild, D2UnitStrc.dwUnitId) >>> 0)
-              pChild = pNextChild
-            }
-          }
-          this.removeUnitFromGameHash(pIt, UNIT_ITEM_113C, m.get(pIt, D2UnitStrc.dwUnitId) >>> 0)
-        }
-        let pIt = INVENTORY_GetFirstItem113c(m, pRollbackInv) >>> 0
-        let itGuard = 0
-        while (pIt !== 0 && itGuard++ < 512) {
-          const pNextIt = INVENTORY_GetNextItem113c(m, pIt) >>> 0
-          unlinkInvItem(pIt)
-          pIt = pNextIt
-        }
-        const pCurIt = INVENTORY_GetCursorItem113c(m, pRollbackInv) >>> 0
-        if (pCurIt !== 0) {
-          unlinkInvItem(pCurIt)
-        }
-      }
-      this.removeUnitFromGameHash(pPlayer, UNIT_PLAYER, entry.playerUnitId)
+      m.setU32((entry.pClient + 0x484) >>> 0, 0xffffffff)
+      this.sliceWorld.unitsByKey.delete(`${UNIT_PLAYER}:${entry.playerUnitId}`)
+      this.sliceWorld.playerById.delete(entry.playerUnitId)
+      this.sliceWorld.pathUnitByPtr.delete(pPlayer)
       this.sliceClientById.delete(entry.clientId)
       entry.pPlayer = 0
       entry.playerUnitId = 0
+      syncAndPruneSliceWorld113c(this.sliceWorld)
       this.syncUnitIntoSliceWorld()
       return false
     }
@@ -7292,7 +7372,7 @@ export class D2gsKernelBridge113c {
       ) {
         SKILLS_SetLeftSkill113c(m, pPlayer, saveLeftSkill, -1)
         PLAYER_StoreLeftSkill113c(m, pPlayer)
-        if (useAuthenticRealmJoinBurst) {
+        if (useAuthenticJoinBurst) {
           // `D2Game:0x6FD0CE61..0x6FD0CE7C`: `0x6FD0CC90` emits `0x23` (`bLeft = 1`) for non-zero
           // saved left-hand skill.
           NET_SendPacket0x23_AssignSkill113c(
@@ -7324,10 +7404,10 @@ export class D2gsKernelBridge113c {
         //   Redemption `124`), `0x6FCC1D10` toggles gfx state `auraState`, creates `pStatList`
         //   with `[stat 350 = skillId, stat 351 = effLvl]` only, and schedules `ev8(51)` without
         //   running `0x6FCC1E80` (`0x6FCC1E80` has 0 direct `E8` callers in `D2Game.dll`).
-        // In `useAuthenticRealmJoinBurst`, emit the real `0x23` from `0x6FCC2100`; in legacy SP/MP
-        // paths, suppress it via `{ queuePacket: () => {} }` until `#2097` aligns `.d2play.json`.
+        // In `useAuthenticJoinBurst`, emit the real `0x23` from `0x6FCC2100`; in legacy non-DRLG
+        // sandbox mode, suppress it via `{ queuePacket: () => {} }`.
         SKILLS_AssignHandSkillAndSyncAura113c(m, pPlayer, 0, saveRightSkill, 0xffffffff, {
-          queuePacket: useAuthenticRealmJoinBurst
+          queuePacket: useAuthenticJoinBurst
             ? (mem, cli, pktPtr, pktSize) => {
                 NET_QueuePacketToClientBuffer113c(mem, cli, 1, pktPtr, pktSize)
               }
@@ -7344,33 +7424,19 @@ export class D2gsKernelBridge113c {
 
     // Quest join (`D2Game:0x6FC55090`, `bSkipRestore = 0` as at the save-load join sites
     // `0x6FC76238` / `0x6FC7640E`): S2C `0x5E` / `0x28` / `0x29` (/ `0x89`) follow `0x59` and precede
-    // `0x03 LoadAct`, matching the captured D2GS join order.
-    // Real `D2Game.dll` (`0x6FD0D3DC` -> `SUNIT_AllocUnit(..., pRoom=0)` -> `0x6FC76238` ->
-    // `0x6FC55090` -> returns from `0x6FC6BCC0` -> `0x6FC6B500` places player in town room) runs
-    // `QUESTS_OnClientJoinGame` while the joining player still has `pDynamicPath->pRoom == 0`.
-    // Keeping `UNITS_GetRoom(pPlayer) === 0` during `0x6FC55090` ensures join-time `+0xF0`/`+0xD4`
-    // callbacks that check the player's room/act (e.g. `0x6FC79930` -> `0x6FC77320` Act 5 Q6 sync
-    // and `0x6FC554F0` `S2C 0x5D` alerts across all 5 Acts) match real `D2Game.dll` identically.
-    const preQuestJoinRoom = !this.adoptedSnapshot ? (UNITS_GetRoom113c(m, pPlayer) >>> 0) : 0
-    if (preQuestJoinRoom !== 0) {
-      UNITS_SetRoom113c(m, pPlayer, 0)
-    }
-    try {
-      QUESTS_OnClientJoinGame_6FC55090_113c(m, this.pGame, pPlayer, 0)
-    } finally {
-      if (preQuestJoinRoom !== 0) {
-        UNITS_SetRoom113c(m, pPlayer, preQuestJoinRoom)
-      }
-    }
+    // `0x03 LoadAct`, matching real `D2Game.dll`. With deferred player placement (`0x6FC6B5E4`),
+    // `pPlayer->pPath` is naturally `0` (`UNITS_GetRoom(pPlayer) === 0`) here — no shim needed.
+    QUESTS_OnClientJoinGame_6FC55090_113c(m, this.pGame, pPlayer, 0)
 
     // Pre-`0x03` join sync (`D2Game:0x6FC6BCC0` `CLIENTS_JoinPlayerToGame`):
-    // - Authentic realm path (`0x6FC6BE00..0x6FC6BEE7`): `0x0B GameHandshake` -> `0x5F` visited-level
-    //   mask (`D2Common.#10187` + `0x6FCAC380`) -> 1st copy-list base stats (`0x6FC6BE15`) ->
-    //   `0x9C`/`0x9D` (`0x6FCBBB10` + `dwFlags2 |= 0x200000`) -> `0x7B` -> `0x23`x2 -> 2nd copy-list
-    //   base stats (`0x6FC6BEE0`) -> `0x6FCEC030` (`0x95`/`0x1E`/`0x1C`).
-    // - Legacy SP/Open-MP path preserves pre-`#2097` `0x94` placement here.
+    // - Authentic full-DRLG path (`0x6FC6BE00..0x6FC6BF0D`): `0x0B GameHandshake` -> `0x5F`
+    //   visited-level mask (`D2Common.#10187` + `0x6FCAC380`) -> 1st copy-list base stats
+    //   (`0x6FC6BE15`) -> `0x9C`/`0x9D` (`0x6FCBBB10` + `dwFlags2 |= 0x200000`) -> `0x7B` ->
+    //   `0x23`×2 -> 2nd copy-list base stats (`0x6FC6BEE0`) -> `0x6FCEC030` (`0x95`/`0x1E`/`0x1C`) ->
+    //   `0x6FC6BF0D` Anya Scroll of Resistance (`0x6FC7B0B0` -> 4× `0x1D` when Expansion & bit 7 set).
+    // - Non-DRLG sandbox / snapshot path emits `0x94` here.
     const pSkillsList = m.get(pPlayer, D2UnitStrc.pSkills) >>> 0
-    if (useAuthenticRealmJoinBurst) {
+    if (useAuthenticJoinBurst) {
       // `D2Game:0x6FC6BE00` -> `0x6FC6AB70`: `0x0B GameHandshake` (6B)
       const pkt0b = new Uint8Array(6)
       pkt0b[0] = 0x0b
@@ -7468,15 +7534,16 @@ export class D2gsKernelBridge113c {
 
     // `D2Game:0x6FC6BEE0..0x6FC6BEE7`: 2nd copy-list base stats pass (`0x1D`/`0x1E`/`0x1F`)
     // immediately after the initial `0x23` hand-skill pair and before `0x6FCEC030`.
-    if (useAuthenticRealmJoinBurst) {
+    if (useAuthenticJoinBurst) {
       syncCopyListStatsAt6FC6BE15()
     }
 
     // `D2Game:0x6FC6BEF2` -> `0x6FCEC030(pPlayer, pPlayer, bForce = 1)`: the join sync. It runs
     // AFTER `0x6FD0CC90` restored the raw saved HP/Mana/Stamina and BEFORE `0x6FC6B5E4` places the
-    // player, against a still zeroed `pClient+0x48C` shadow, so it always sends the vitals packet
-    // (`0x95`, or `0x18` with a potion/shrine percentage) plus the gold (`0x19` / `0x1D..0x1F`) and
-    // experience (`0x1A..0x1C`) deltas from zero, and leaves the shadow primed from real state.
+    // player (so `pUnit+0x2C == 0` naturally), against a still zeroed `pClient+0x48C` shadow, so it
+    // always sends the vitals packet (`0x95`, or `0x18` with a potion/shrine percentage) plus the
+    // gold (`0x19` / `0x1D..0x1F`) and experience (`0x1A..0x1C`) deltas from zero, and leaves the
+    // shadow primed from real state.
     if (useFullDrlg && !this.adoptedSnapshot) {
       this.runJoinClientSyncAt6FC6BEF2(pPlayer)
     }
@@ -7485,15 +7552,15 @@ export class D2gsKernelBridge113c {
     // so join-frame `0x6FC988B0` does not emit a spurious `0x47`/`0x48`/`0x9C`.
     destroyUnitInventoryNodesIfAny113c(m, pPlayer, this.pGame)
     m.setU32((pPlayer + 0xc8) >>> 0, (m.u32((pPlayer + 0xc8) >>> 0) & ~0x01) >>> 0)
-    if (useFullDrlg && pRoom !== 0) {
-      // Mirror `0x6FC6B5E4` -> `0x6FD00F40` -> `0x6FC57E20` -> `0x6FC982F0`:
-      // `UNITS_SetUnitAnimMode` sets `dwFlags (+0xC4) |= 0x01` (so peer clients receive the mode-sync
-      // `0x0D` after `0x6FC9B0A0`, while self is skipped by `0x6FCED190`), and `UNITROOM_RefreshUnit`
-      // registers `pPlayer` on `pSpawnRoom->pUpdateList` BEFORE `GAME_UpdateActRooms113c` prepends
-      // town presets so `pPlayer` stays at the tail of `pSpawnRoom->pUpdateList` during join sync.
-      m.setU32((pPlayer + 0xc4) >>> 0, (m.u32((pPlayer + 0xc4) >>> 0) | 0x01) >>> 0)
-      UNITROOM_RefreshUnit113c(m, pPlayer)
-    } else {
+
+    // `D2Game:0x6FC6BF03..0x6FC6BF0D`: in Expansion (`pGame->bExpansion != 0`), apply Act 5 Q3
+    // Anya Scroll of Resistance (`quest 0x25`, bit 7 across Normal/NM/Hell -> `+10` per difficulty)
+    // via `0x6FC7B0B0 -> 0x6FC7A000` (emits 4× `0x1D` for `0x27/0x29/0x2B/0x2D` before `0x03`).
+    if (useAuthenticJoinBurst && this.pGame !== 0 && m.u32((this.pGame + 0x70) >>> 0) !== 0) {
+      ACT5Q3_ApplyScrollOfResistanceAcrossDifficulties_6FC7B0B0_113c(m, pPlayer, this.pGame)
+    }
+
+    if (!useFullDrlg || pRoom === 0) {
       m.setU32((pPlayer + 0xc4) >>> 0, (m.u32((pPlayer + 0xc4) >>> 0) & ~0x01) >>> 0)
     }
 
@@ -7519,11 +7586,12 @@ export class D2gsKernelBridge113c {
       CLIENT_SendLoadActAndEnvStatePackets_6FCBD610_113c(m, entry.pClient, this.pGame)
     }
 
-    // 3. `0x07 RoomReveal` (`MapAdd`, 6B) (`0x6FCABF50`) + `0x15 ReassignPlayer` (`0x6FCEBB10`) +
-    // Frame-2 join burst completion (`0x6FC4D9B0` for `useFullDrlg`; K5 sandbox bootstrap otherwise).
+    // 3. `0x07 RoomReveal` (`MapAdd`, 6B) (`0x6FCABF50`) + `0x6FC6B5E4` placement (`0x6FD00F40`) +
+    // `0x15 ReassignPlayer` (`0x6FCEBB10`) + `0x7E` + Frame-2 join burst completion (`0x6FC4D9B0`
+    // for `useFullDrlg`; K5 sandbox bootstrap otherwise).
     if (useFullDrlg && pRoom !== 0) {
       flushIfNearCapacity()
-      if (useAuthenticRealmJoinBurst) {
+      if (useAuthenticJoinBurst) {
         // `D2Game:0x6FC6B59B..0x6FC6B5B6`: emit spawn-room `0x07` (`DUNGEON_GetRoomCoords` +
         // `DUNGEON_GetLevelIdFromRoom` -> `0x6FCABF50`) strictly BEFORE
         // `CLIENTS_SetPlayerCurrentRoom113c` (`0x6FC6B5CF`) reveals the 9 adjacent rooms.
@@ -7539,10 +7607,29 @@ export class D2gsKernelBridge113c {
         )
       }
       CLIENTS_SetPlayerCurrentRoom113c(m, entry.pClient, pRoom)
+      // `D2Game:0x6FC6B5E4` -> `0x6FD00F40` (`SUNIT_PlaceServerUnitInRoom`): allocate `D2DynamicPath`
+      // (`0x6FD00FAA`), stamp collision footprint into `pRoom`, and insert `pPlayer` into `pGame+0x1120`.
+      if (deferredPlayerPlacement) {
+        this.initDynamicPathOnUnit(pPlayer, spawnX, spawnY, pRoom, true)
+        this.insertUnitIntoGameHash(pPlayer, UNIT_PLAYER, entry.playerUnitId)
+        this.syncUnitIntoSliceWorld()
+      }
+      // Mirror `0x6FC6B5E4` -> `0x6FD00F40` -> `0x6FC57E20` -> `0x6FC982F0`:
+      // `UNITS_SetUnitAnimMode` sets `dwFlags (+0xC4) |= 0x01` (so peer clients receive the mode-sync
+      // `0x0D` after `0x6FC9B0A0`, while self is skipped by `0x6FCED190`), and `UNITROOM_RefreshUnit`
+      // registers `pPlayer` on `pSpawnRoom->pUpdateList` BEFORE `GAME_UpdateActRooms113c` prepends
+      // town presets so `pPlayer` stays at the tail of `pSpawnRoom->pUpdateList` during join sync.
+      m.setU32((pPlayer + 0xc4) >>> 0, (m.u32((pPlayer + 0xc4) >>> 0) | 0x01) >>> 0)
+      UNITROOM_RefreshUnit113c(m, pPlayer)
+      if (useAuthenticJoinBurst) {
+        // `D2Game:0x6FC6B5ED..0x6FC6B5FE`: clear pre-placement client flag bit `0x01` now that
+        // `pPlayer` is placed in `pRoom` and linked in `pGame + 0x1120`.
+        m.setU32((entry.pClient + 0x3d4) >>> 0, (m.u32((entry.pClient + 0x3d4) >>> 0) & ~0x01) >>> 0)
+      }
       flushIfNearCapacity()
       // `D2Game:0x6FC6B60C`: `0x15 ReassignPlayer` (`bFlash = 1`) immediately follows `0x07 × N`.
       NET_SendReassignUnitPacket15_113c(m, pPlayer, entry.pClient, 1)
-      if (useAuthenticRealmJoinBurst) {
+      if (useAuthenticJoinBurst) {
         // `D2Game:0x6FC6B611..0x6FC6B61F`: 5-byte `0x7E` packet queued right after `0x15`.
         this.queueBytesToClientBuffer(m, entry.pClient, new Uint8Array([0x7e, 0, 0, 0, 0]))
       }
@@ -7941,7 +8028,15 @@ export class D2gsKernelBridge113c {
     return pPath
   }
 
-  private spawnPlayerUnitForClient(entry: InternalClientEntry113c): number {
+  private spawnPlayerUnitForClient(
+    entry: InternalClientEntry113c,
+    deferPlacement = false,
+  ): {
+    readonly pPlayer: number
+    readonly pSpawnRoom: number
+    readonly spawnX: number
+    readonly spawnY: number
+  } {
     const m = this.m
     if (this.pGame !== 0) {
       const curPlrCounter = m.u32((this.pGame + 0x90) >>> 0) >>> 0
@@ -8140,9 +8235,15 @@ export class D2gsKernelBridge113c {
     }
 
     // `PATH_AllocDynamicPath` (`0x6FD86030`) stamps the collision footprint and links the unit into
-    // `pSpawnRoom` itself when the room is non-NULL.
-    this.initDynamicPathOnUnit(pPlayer, spawnX, spawnY, pSpawnRoom, true)
-    this.insertUnitIntoGameHash(pPlayer, UNIT_PLAYER, unitId)
+    // `pSpawnRoom` itself when the room is non-NULL. For full-DRLG joins (`deferPlacement === true`),
+    // `D2Game.dll` defers path allocation and `pGame+0x1120` insertion to `0x6FC6B5E4`
+    // (`SUNIT_PlaceServerUnitInRoom`, `0x6FD00F40`), keeping `pUnit+0x2C == 0` and unhashed during
+    // `0x6FC9B0A0`, item/companion load (`0x6FD0DA33 -> 0x6FCB6680`), `0x6FC55090`, `0x6FCEC030`,
+    // and `CLIENTS_SetPlayerCurrentRoom113c`.
+    if (!deferPlacement) {
+      this.initDynamicPathOnUnit(pPlayer, spawnX, spawnY, pSpawnRoom, true)
+      this.insertUnitIntoGameHash(pPlayer, UNIT_PLAYER, unitId)
+    }
 
     // Create the player's extended stat list with `fpStatChanged = 0` while hydrating base &
     // `initialPlayerStats` so setting `MAXHP (7)` / `MAXMANA (9)` / `MAXSTAMINA (11)` does NOT
@@ -8225,6 +8326,60 @@ export class D2gsKernelBridge113c {
     SKILLS_InitCharStartSkills113c(m, pPlayer)
     entry.pPlayer = pPlayer
 
+    if (!deferPlacement) {
+      this.applyLoadedSkillsForClient(entry, pPlayer)
+    }
+
+    const initHotkeys = save !== null ? save.hotkeys : this.initialHotkeys
+    if (initHotkeys !== undefined) {
+      const count = Math.min(16, initHotkeys.length)
+      for (let slot = 0; slot < count; slot++) {
+        const raw = initHotkeys[slot]! >>> 0
+        const word = raw & 0xffff
+        if (word === 0xffff || (word & 0x7fff) === 0x7fff) continue
+        const skId = word & 0x7fff
+        const bLeft = (word & 0x8000) !== 0 ? 1 : 0
+        if (skId >= 0 && skId < SKILLS_TXT_COUNT_113C) {
+          // Real `D2Game:0x6FD0D411..0x6FD0D453` -> `0x6FC694E0` writes hotkey slots into
+          // `pClient+0x3DC` only and never synthesizes `baseLvl = 0` nodes on `pPlayer->pSkills`.
+          PLAYER_SetClientSkillHotkeySlot113c(m, pPlayer, slot, skId, bLeft, 0xffffffff)
+        }
+      }
+    }
+
+    // Single-room sandbox only: prime the `pClient+0x48C..+0x4A4` save-header sync shadow by hand
+    // (no packets) and drop the pending stat changes. A full-DRLG join leaves the shadow zeroed
+    // here: the real join sync (`D2Game:0x6FC6BEF2` -> `0x6FCEC030`, `runJoinClientSyncAt6FC6BEF2`)
+    // primes it later in `enterGameAndSyncWorld`, and `pModStat` stays intact so Frame-2
+    // `0x6FC988B0` + `0x6FC6B463` emit the real-DLL `0x1D`/`0x1E`/`0x1F` attribute sync before
+    // `0x6FCBD850` frees `pModStat` at the end of Frame 2.
+    if (!this.adoptedSnapshot && entry.pClient !== 0) {
+      m.setU32((entry.pClient + 0x1b0) >>> 0, 0)
+      if (!useFullDrlg) {
+        this.syncClientSaveHeaderShadow113c(entry)
+        STATLIST_FreeModStats113c(m, pPlayer)
+      }
+      // Schedule initial player `EVENT 3` (`EVENT_REGEN`, `dwGameFrame + 1`) so life/mana/stamina
+      // and timed potion regen (`0x6FCCEDC0`) tick identically to real `D2Game.dll` player spawn.
+      const curFrame = m.get(this.pGame, D2GameStrc.dwGameFrame) >>> 0
+      EVENT_SetEventFull113c(m, this.pGame, pPlayer, 3, (curFrame + 1) >>> 0, 0, 0, 0)
+      // `0x6FC57E20` also schedules `EVENT 0x0B` (`PLAYER_Event11_PeriodicTick`, `0x6FC99A60`) at
+      // `dwGameFrame + 250`; it re-arms itself every 30 frames and is what announces new pets
+      // (`0x7F`). For initial Frame-2 logon, the real DLL places the player on frame 1 (`curFrame - 1`);
+      // for mid-game `deferJoinTick` joins, `curFrame` is already `joinFrame - 1`.
+      const placedFrame =
+        this.sliceWorld.hasFullDrlg === true && !entry.deferJoinTick && curFrame > 0
+          ? curFrame - 1
+          : curFrame
+      EVENT_SetEventFull113c(m, this.pGame, pPlayer, 0x0b, (placedFrame + 0xfa) >>> 0, 0, 0, 0)
+    }
+
+    return { pPlayer, pSpawnRoom, spawnX, spawnY }
+  }
+
+  private applyLoadedSkillsForClient(entry: InternalClientEntry113c, pPlayer: number): void {
+    const m = this.m
+    const save = entry.loadedSave
     const initSkills = save !== null ? save.skillLevels : this.initialSkillLevels
     const initLeftSkill = save !== null ? save.leftSkill : this.initialLeftSkill
     const initRightSkill = save !== null ? save.rightSkill : this.initialRightSkill
@@ -8280,52 +8435,6 @@ export class D2gsKernelBridge113c {
     SKILLS_SetRightSkill113c(m, pPlayer, rightId, -1)
     PLAYER_StoreLeftSkill113c(m, pPlayer)
     PLAYER_StoreRightSkill113c(m, pPlayer)
-
-    const initHotkeys = save !== null ? save.hotkeys : this.initialHotkeys
-    if (initHotkeys !== undefined) {
-      const count = Math.min(16, initHotkeys.length)
-      for (let slot = 0; slot < count; slot++) {
-        const raw = initHotkeys[slot]! >>> 0
-        const word = raw & 0xffff
-        if (word === 0xffff || (word & 0x7fff) === 0x7fff) continue
-        const skId = word & 0x7fff
-        const bLeft = (word & 0x8000) !== 0 ? 1 : 0
-        if (skId >= 0 && skId < SKILLS_TXT_COUNT_113C) {
-          // Real `D2Game:0x6FD0D411..0x6FD0D453` -> `0x6FC694E0` writes hotkey slots into
-          // `pClient+0x3DC` only and never synthesizes `baseLvl = 0` nodes on `pPlayer->pSkills`.
-          PLAYER_SetClientSkillHotkeySlot113c(m, pPlayer, slot, skId, bLeft, 0xffffffff)
-        }
-      }
-    }
-
-    // Single-room sandbox only: prime the `pClient+0x48C..+0x4A4` save-header sync shadow by hand
-    // (no packets) and drop the pending stat changes. A full-DRLG join leaves the shadow zeroed
-    // here: the real join sync (`D2Game:0x6FC6BEF2` -> `0x6FCEC030`, `runJoinClientSyncAt6FC6BEF2`)
-    // primes it later in `enterGameAndSyncWorld`, and `pModStat` stays intact so Frame-2
-    // `0x6FC988B0` + `0x6FC6B463` emit the real-DLL `0x1D`/`0x1E`/`0x1F` attribute sync before
-    // `0x6FCBD850` frees `pModStat` at the end of Frame 2.
-    if (!this.adoptedSnapshot && entry.pClient !== 0) {
-      m.setU32((entry.pClient + 0x1b0) >>> 0, 0)
-      if (!useFullDrlg) {
-        this.syncClientSaveHeaderShadow113c(entry)
-        STATLIST_FreeModStats113c(m, pPlayer)
-      }
-      // Schedule initial player `EVENT 3` (`EVENT_REGEN`, `dwGameFrame + 1`) so life/mana/stamina
-      // and timed potion regen (`0x6FCCEDC0`) tick identically to real `D2Game.dll` player spawn.
-      const curFrame = m.get(this.pGame, D2GameStrc.dwGameFrame) >>> 0
-      EVENT_SetEventFull113c(m, this.pGame, pPlayer, 3, (curFrame + 1) >>> 0, 0, 0, 0)
-      // `0x6FC57E20` also schedules `EVENT 0x0B` (`PLAYER_Event11_PeriodicTick`, `0x6FC99A60`) at
-      // `dwGameFrame + 250`; it re-arms itself every 30 frames and is what announces new pets
-      // (`0x7F`). For initial Frame-2 logon, the real DLL places the player on frame 1 (`curFrame - 1`);
-      // for mid-game `deferJoinTick` joins, `curFrame` is already `joinFrame - 1`.
-      const placedFrame =
-        this.sliceWorld.hasFullDrlg === true && !entry.deferJoinTick && curFrame > 0
-          ? curFrame - 1
-          : curFrame
-      EVENT_SetEventFull113c(m, this.pGame, pPlayer, 0x0b, (placedFrame + 0xfa) >>> 0, 0, 0, 0)
-    }
-
-    return pPlayer
   }
 
   private handleGameplayQueue1Packet(clientId: number, pPacket: number, pktLen: number): number {
@@ -9855,28 +9964,17 @@ export class D2gsKernelBridge113c {
    * `CLIENTS_JoinPlayerToGame` (`0x6FC6BCC0`), one of the two call sites of `0x6FCEC030` (the other
    * is the post-frame cadence `0x6FC4BEB2`).
    *
-   * In `D2Game.dll` a joining player has no path until `0x6FC6B5E4 -> 0x6FD00F40`
-   * (`D2Common.#11003 PATH_AllocDynamicPath`, player case `0x6FD00FAA`), so `0x6FCEC030` sees
-   * `pUnit + 0x2C == NULL`, `0x6FC21100` / `0x6FC21130` return `(0, 0)`, and `0x6FCEC0F3..0x6FCEC106`
-   * skips `bDx` / `bDy`. Because the bridge currently places the player at spawn (open Item D in
-   * `kb/network/d2game-out-of-frame-s2c-sendupdates-113c.md` §9), we temporarily detach `pUnit+0x2C`
-   * for the duration of this call (restored in `finally`) so the ported `0x6FCEC030` reads exact
-   * pre-placement state; that detach disappears once Item D defers placement to `0x6FC6B5E4`.
+   * Because player placement is deferred to `0x6FC6B5E4 -> 0x6FD00F40` (`D2Common.#11003
+   * PATH_AllocDynamicPath`, player case `0x6FD00FAA`), `pUnit + 0x2C` is naturally `0` here, so
+   * `0x6FC21100` / `0x6FC21130` return `(0, 0)` and `0x6FCEC0F3..0x6FCEC106` skips `bDx` / `bDy`
+   * without any bridge detach shim.
    */
   private runJoinClientSyncAt6FC6BEF2(pPlayer: number): void {
     const pUnitAddr = pPlayer >>> 0
     if (pUnitAddr === 0) {
       throw new Error('runJoinClientSyncAt6FC6BEF2: pPlayer is NULL')
     }
-    const m = this.m
-    const pathSlot = (pUnitAddr + 0x2c) >>> 0
-    const savedPath = m.u32(pathSlot) >>> 0
-    m.setU32(pathSlot, 0)
-    try {
-      PLAYER_SyncClientLifeManaStaminaGoldAndCoords_6FCEC030_113c(m, pUnitAddr, pUnitAddr, 1)
-    } finally {
-      m.setU32(pathSlot, savedPath)
-    }
+    PLAYER_SyncClientLifeManaStaminaGoldAndCoords_6FCEC030_113c(this.m, pUnitAddr, pUnitAddr, 1)
   }
 
   /**

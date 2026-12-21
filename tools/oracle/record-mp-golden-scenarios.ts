@@ -33,6 +33,7 @@ import {
   C2S_TRADE_BUTTON_CANCEL_TRADE,
   C2S_TRADE_BUTTON_OFFER_GOLD,
   C2S_UNIT_TYPE_MONSTER,
+  C2S_UNIT_TYPE_OBJECT,
   C2S_UNIT_TYPE_PLAYER,
   chebyshevDist,
   encodeC2sPlaceCursorInBuffer,
@@ -52,6 +53,7 @@ import {
   encodeRightSkillOnUnit,
   encodeRunToLocation,
   encodeSocketItem,
+  readUnitStat,
   type ObservedInventoryItem,
 } from './bot/index.ts'
 import { importPlayRecording } from './import-play-recording.ts'
@@ -94,6 +96,42 @@ function observeFirstCorpseUnitId(driver: MultiClientBotDriver, cid: number): nu
   const pCorpse = m.u32((pInv + 0x34) >>> 0) >>> 0
   if (pCorpse === 0) return 0
   return m.u32((pCorpse + 0x04) >>> 0) >>> 0
+}
+
+function observeItemNumSockets(driver: MultiClientBotDriver, itemUnitId: number): number {
+  const m = driver.adapter.bridge.m
+  const pGame = driver.adapter.bridge.pGame
+  // D2GameStrc swaps item (+0x1720) and missile (+0x1920) unit hash tables.
+  let pItem = m.u32((pGame + 0x1720 + ((itemUnitId & 0x7f) << 2)) >>> 0) >>> 0
+  let guard = 0
+  while (pItem !== 0 && guard++ < 512) {
+    if ((m.u32((pItem + 0x0c) >>> 0) >>> 0) === (itemUnitId >>> 0)) {
+      return (readUnitStat(m, pItem, 194, 0, true) || readUnitStat(m, pItem, 194, 0, false)) | 0
+    }
+    pItem = m.u32((pItem + 0xe4) >>> 0) >>> 0
+  }
+  return 0
+}
+
+function returnClientToTownViaOwnTp(driver: MultiClientBotDriver, cid: number, townAreaId: number): void {
+  if (driver.observePlayer(cid).areaId === townAreaId) return
+  const tpUnitId = driver.castTownPortal(cid)
+  const tpObj = driver
+    .observeActiveUnits(cid)
+    .objects.find((o) => o.unitId === tpUnitId)
+  if (tpObj !== undefined) {
+    driver.walkClientTo(cid, tpObj.x, tpObj.y, { arrivalRadius: 3, maxFrames: 120 })
+  }
+  for (let attempt = 0; attempt < 6; attempt++) {
+    if (driver.observePlayer(cid).areaId === townAreaId) return
+    driver.sendC2s(cid, encodeInteractWithEntity(C2S_UNIT_TYPE_OBJECT, tpUnitId))
+    driver.stepFrames(10)
+  }
+  if (driver.observePlayer(cid).areaId !== townAreaId) {
+    throw new Error(
+      `returnClientToTownViaOwnTp: cid=${cid} failed to enter own TP #${tpUnitId} to L${townAreaId} (area=${driver.observePlayer(cid).areaId})`,
+    )
+  }
 }
 
 function findFreeInvCellForClient(
@@ -444,11 +482,11 @@ function recordTradeEdgeCasesSocketCube(
       {
         clientId: 1,
         joinFrame: 2,
-        charName: 'MpTrader',
+        charName: 'Oracle',
         charClass: 1,
         areaId: 1,
-        saveName: 'mp-trade-socket-cube.d2s',
-        d2sBytes: loadOracleSave('mp/mp-trade-socket-cube.d2s'),
+        saveName: 'k9-core-socket-cube.d2s',
+        d2sBytes: loadOracleSave('k9/k9-core-socket-cube.d2s'),
       },
       {
         clientId: 2,
@@ -465,7 +503,15 @@ function recordTradeEdgeCasesSocketCube(
   driver.stepUntilAllJoined(2)
 
   // Pre-step A: Socket El Rune (`r01`) into 2os Quilted Armor (`qui`) via `C2S 0x28` before trading!
-  const qui2os = requireInvItem(driver, 1, 'qui')
+  // Select strictly by `STAT_ITEM_NUMSOCKETS > 0` because `k9-core-socket-cube.d2s` carries both a
+  // 2os `qui` and a 0os `qui`.
+  const qui2os = requireInvItem(
+    driver,
+    1,
+    'qui',
+    (it) => observeItemNumSockets(driver, it.unitId) > 0,
+  )
+  const qui2osUnitId = qui2os.unitId
   const elRune = requireInvItem(driver, 1, 'r01')
   driver.sendC2s(1, encodePickupInventoryToCursor(elRune.unitId))
   driver.stepFrames(4)
@@ -499,26 +545,31 @@ function recordTradeEdgeCasesSocketCube(
     throw new Error('mp-trade-edge-cases: non-empty Horadric Cube should NOT be liftable during trade')
   }
 
-  // 1c. Place `r02` (P1) & `r03` (P2) -> P2 clicks green accept -> P1 REMOVES `r02` from trade grid
+  // 1c. Place `r05` (P1) & `r03` (P2) -> P2 clicks green accept -> P1 REMOVES `r05` from trade grid
   //     back to cursor (`PLRTRADE_RemoveTradeItemToCursorAndResetAccept_6FC91330`)!
-  const r02 = requireInvItem(driver, 1, 'r02')
+  const r05 = requireInvItem(driver, 1, 'r05')
   const r03 = requireInvItem(driver, 2, 'r03')
-  if (!placeInvItemIntoTradeGrid(driver, 1, r02.unitId, 0, 0)) {
-    throw new Error('mp-trade-edge-cases: failed to place r02 into trade grid')
+  if (!placeInvItemIntoTradeGrid(driver, 1, r05.unitId, 0, 0)) {
+    throw new Error('mp-trade-edge-cases: failed to place r05 into trade grid')
   }
   if (!placeInvItemIntoTradeGrid(driver, 2, r03.unitId, 0, 0)) {
     throw new Error('mp-trade-edge-cases: failed to place r03 into trade grid')
   }
   driver.sendC2s(2, encodeC2sTradeButton(C2S_TRADE_BUTTON_ACCEPT_TRADE_OFFER))
   driver.stepFrames(4)
-  // P1 removes `r02` from trade page back to cursor -> resets P2's green accept!
-  driver.sendC2s(1, encodePickupInventoryToCursor(r02.unitId))
+  // P1 removes `r05` from trade page back to cursor -> resets P2's green accept!
+  driver.sendC2s(1, encodePickupInventoryToCursor(r05.unitId))
   driver.stepFrames(4)
-  returnCursorItemToInventory(driver, 1, r02.gridX, r02.gridY)
+  returnCursorItemToInventory(driver, 1, r05.gridX, r05.gridY)
 
   // 1d. P1 places 2x3 socketed `qui` into trade grid -> both click accept -> P2's full inventory
   //     triggers `S2C 0x77 0x09` (no room) reject!
-  const quiLive = requireInvItem(driver, 1, 'qui')
+  const quiLive = requireInvItem(
+    driver,
+    1,
+    'qui',
+    (it) => it.unitId === qui2osUnitId || observeItemNumSockets(driver, it.unitId) > 0,
+  )
   if (!placeInvItemIntoTradeGrid(driver, 1, quiLive.unitId, 0, 0)) {
     throw new Error('mp-trade-edge-cases: failed to place socketed qui into trade grid')
   }
@@ -544,7 +595,12 @@ function recordTradeEdgeCasesSocketCube(
   const p2GoldBefore = driver.observeGold(2)
   openTradeBetween(driver, 1, 2)
 
-  const quiRound2 = requireInvItem(driver, 1, 'qui')
+  const quiRound2 = requireInvItem(
+    driver,
+    1,
+    'qui',
+    (it) => observeItemNumSockets(driver, it.unitId) > 0,
+  )
   const r03Round2 = requireInvItem(driver, 2, 'r03')
   if (!placeInvItemIntoTradeGrid(driver, 1, quiRound2.unitId, 0, 0)) {
     throw new Error('mp-trade-edge-cases: Round 2 failed to place socketed qui')
@@ -576,6 +632,9 @@ function recordTradeEdgeCasesSocketCube(
   driver.stepFrames(145)
 
   // Round 3: Open trade, both offer items + gold, then P2 disconnects mid-trade (`C2S 0x69`) -> verify rollback!
+  const p1R07CountBeforeR3 = driver
+    .observeInventory(1)
+    .filter((it) => it.isInventory && it.code.trim() === 'r07').length
   openTradeBetween(driver, 1, 2)
   const r07 = requireInvItem(driver, 1, 'r07')
   const hp1 = requireInvItem(driver, 2, 'hp1')
@@ -594,11 +653,13 @@ function recordTradeEdgeCasesSocketCube(
   driver.leaveClient(2, 12)
   driver.stepFrames(10)
 
-  const p1StillHasR07 = driver.observeInventory(1).some((it) => it.code.trim() === 'r07')
+  const p1R07CountAfterR3 = driver
+    .observeInventory(1)
+    .filter((it) => it.isInventory && it.code.trim() === 'r07').length
   const p1GoldFinal = driver.observeGold(1)
-  if (!p1StillHasR07 || p1GoldFinal !== p1GoldAfter) {
+  if (p1R07CountAfterR3 !== p1R07CountBeforeR3 || p1GoldFinal !== p1GoldAfter) {
     throw new Error(
-      `mp-trade-edge-cases: Round 3 rollback failed (p1StillHasR07=${p1StillHasR07}, gold=${p1GoldAfter}->${p1GoldFinal})`,
+      `mp-trade-edge-cases: Round 3 rollback failed (p1R07Count=${p1R07CountBeforeR3}->${p1R07CountAfterR3}, gold=${p1GoldAfter}->${p1GoldFinal})`,
     )
   }
 
@@ -767,12 +828,34 @@ function record3pHostilePvpUnhostileCorpse(
     throw new Error(`mp-3p-hostile-pvp: P2 corpse ${corpseId} was not recovered (still ${corpseAfter})`)
   }
 
+  // 9. P1 and P3 (unpartied) each cast & enter their own `tbk` Town Portal back to Rogue Encampment
+  //    (L1), then trade P2's ear from P1 to P3 -> hits `PLRTRADE_SyncClonedItemEarOrPersonalizedData113c`
+  //    (`0x6FC90010`) -> `D2Common:0x6FD736B0` (`ITEMS_GetEarLevel`)!
+  returnClientToTownViaOwnTp(driver, 1, 1)
+  returnClientToTownViaOwnTp(driver, 3, 1)
+  openTradeBetween(driver, 1, 3)
+  const p1Ear = requireInvItem(driver, 1, 'ear')
+  if (!placeInvItemIntoTradeGrid(driver, 1, p1Ear.unitId, 0, 0)) {
+    throw new Error('mp-3p-hostile-pvp: failed to place P2 ear into P1->P3 trade grid')
+  }
+  driver.sendC2s(1, encodeC2sTradeButton(C2S_TRADE_BUTTON_ACCEPT_TRADE_OFFER))
+  driver.stepFrames(4)
+  driver.sendC2s(3, encodeC2sTradeButton(C2S_TRADE_BUTTON_ACCEPT_TRADE_OFFER))
+  driver.stepFrames(12)
+  const p3GotEar = driver.observeInventory(3).some((it) => it.isInventory && it.code.trim() === 'ear')
+  const p1StillHasEar = driver.observeInventory(1).some((it) => it.unitId === p1Ear.unitId)
+  if (!p3GotEar || p1StillHasEar) {
+    throw new Error(
+      `mp-3p-hostile-pvp: ear trade P1->P3 failed (p3GotEar=${p3GotEar}, p1StillHasEar=${p1StillHasEar})`,
+    )
+  }
+
   console.log(
-    `[mp-3p-hostile-pvp-unhostile-corpse] casts=${casts} earId=${ear.unitId} corpseRecovered=${corpseId} frames=${driver.frame}`,
+    `[mp-3p-hostile-pvp-unhostile-corpse] casts=${casts} earId=${ear.unitId} corpseRecovered=${corpseId} earTradedToP3=true frames=${driver.frame}`,
   )
   return driver.finishAndExport(
     'mp-3p-hostile-pvp-unhostile-corpse',
-    'MP-CORE #4: 3-client party auto-evict on hostility, unhostile/re-hostile toggle, non-hostile friendly-fire immunity, 17% PvP kill + ear pickup, C2S 0x41 respawn, and multi-peer corpse recovery',
+    'MP-CORE #4: 3-client party auto-evict on hostility, unhostile/re-hostile toggle, non-hostile friendly-fire immunity, 17% PvP kill + ear pickup, C2S 0x41 respawn, multi-peer corpse recovery, and P1->P3 ear trade (0x6FD736B0)',
   )
 }
 
@@ -801,11 +884,11 @@ function record3pAuraWarcryMercSummon(
       {
         clientId: 2,
         joinFrame: 4,
-        charName: 'MpPalAura',
+        charName: 'Oracle',
         charClass: 3,
         areaId: 1,
-        saveName: 'mp-pal-fana-merc.d2s',
-        d2sBytes: loadOracleSave('mp/mp-pal-fana-merc.d2s'),
+        saveName: 'paladin-l40-merc-aura.d2s',
+        d2sBytes: loadOracleSave('paladin-l40-merc-aura.d2s'),
       },
       {
         clientId: 3,
@@ -1119,11 +1202,11 @@ function record8pFullRoomLifecycle(
       {
         clientId: 8,
         joinFrame: 16,
-        charName: 'MpAss',
+        charName: 'Oracle',
         charClass: 6,
         areaId: 1,
-        saveName: 'mp-ass-guest.d2s',
-        d2sBytes: loadOracleSave('mp/mp-ass-guest.d2s'),
+        saveName: 'k9-ass-traps.d2s',
+        d2sBytes: loadOracleSave('k9/k9-ass-traps.d2s'),
       },
     ],
   })

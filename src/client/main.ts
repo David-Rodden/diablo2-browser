@@ -84,6 +84,7 @@ import {
 import {
   clearWorldRendererTransientState,
   getPlayerPaperdollGpuCache,
+  resolveD2rPlayerClassToken,
   TileAtlasGpuCache,
   renderSceneSourceFrame,
   reportMissingArt,
@@ -94,6 +95,7 @@ import {
   openCharacterSkinManagerModal,
 } from './render/character-skin-cache.ts'
 import { getGlobalD2rUiAssetsService } from './ui/d2r-ui-service.ts'
+import { getGlobalD2rVfxService } from './render/d2r-vfx/d2r-vfx-service.ts'
 import {
   createSinglePlayerSaveModal,
   type SinglePlayerSaveModalController,
@@ -625,6 +627,10 @@ export async function startPlayApp(options?: {
   const minimap = new Minimap()
   minimap.setAutoMapCenter(initialSettings.automapCenter ?? true)
   const renderer = new SpriteRenderer(viewCanvas)
+  bootDisposers.push(() => {
+    getGlobalD2rVfxService().disposeRenderer(renderer)
+    clearWorldRendererTransientState()
+  })
   // Graphics quality preset: push the D2GL upscaler overrides (PD2 data mode) only when they change.
   let appliedPostProcessKey = ''
   const applyPostProcessQuality = (graphics: EffectiveGraphics): void => {
@@ -1302,23 +1308,82 @@ export async function startPlayApp(options?: {
   let lastReleasedLobbyAvatarToken: string | null = null
   /** Deduplication key for topological 1-hop level-graph asset preloading (`#1025`). */
   let lastPreloadedAreaSig: string | null = null
+  let lastPreloadedD2rVfxSig: string | null = null
   let neighborPreloadTimer: ReturnType<typeof setTimeout> | null = null
   /** One login attempt at a time: concurrent attempts used to replace each other's live session. */
   let loginInFlight = false
 
   const clearPendingNeighborPreload = (): void => {
     lastPreloadedAreaSig = null
+    lastPreloadedD2rVfxSig = null
     if (neighborPreloadTimer !== null) {
       clearTimeout(neighborPreloadTimer)
       neighborPreloadTimer = null
     }
   }
 
+  const preloadD2rVfxForActiveSession = (actIdOverride?: number): void => {
+    const vfxSvc = getGlobalD2rVfxService()
+    if (!vfxSvc.isActive()) {
+      lastPreloadedD2rVfxSig = null
+      return
+    }
+    const activeAreaId =
+      session.world.areaId > 0 ? session.world.areaId : (mapService.getActiveAreaId() ?? 0)
+    // `LevelView.act` and `session.world.act` are 0-based (`0..4`), whereas
+    // `D2rVfxService.preloadForSession` expects 1-based `actId` (`1..5`).
+    const loadedAct0 =
+      activeAreaId > 0 ? mapService.getLoadedLevelView(activeAreaId)?.act : undefined
+    const loadedActId = loadedAct0 !== undefined ? loadedAct0 + 1 : undefined
+    const rawAct =
+      loadedActId ??
+      actIdOverride ??
+      (session.world.act >= 0 ? session.world.act + 1 : undefined) ??
+      lastRenderSnapshot?.actId ??
+      1
+    const actId = Math.max(1, Math.min(5, Math.trunc(rawAct)))
+
+    const classTokens: string[] = []
+    const addClass = (classId: number, token: string): void => {
+      const resolved = resolveD2rPlayerClassToken(classId, token)
+      if (resolved !== null && !classTokens.includes(resolved)) {
+        classTokens.push(resolved)
+      }
+    }
+    if (session.world.selfId > 0) {
+      addClass(session.world.self.charClass ?? -1, ownHeroClassToken ?? '')
+    } else if (ownHeroClassToken !== undefined) {
+      addClass(-1, ownHeroClassToken)
+    }
+    for (const u of session.world.units.values()) {
+      if (u.kind === 'player') {
+        addClass(u.classId, '')
+      }
+    }
+    classTokens.sort()
+    const sig = `${String(actId)}:${classTokens.join(',')}`
+    if (sig === lastPreloadedD2rVfxSig) return
+    lastPreloadedD2rVfxSig = sig
+    void vfxSvc.preloadForSession(actId, classTokens)
+  }
+
+  bootDisposers.push(
+    getGlobalD2rVfxService().subscribe(() => {
+      if (!getGlobalD2rVfxService().isActive()) {
+        lastPreloadedD2rVfxSig = null
+      } else if (inGameView) {
+        preloadD2rVfxForActiveSession()
+      }
+    }),
+  )
+
   const releaseInGameSceneCaches = (): void => {
     clearPendingNeighborPreload()
     lastRenderSnapshot = null
+    lastPreloadedD2rVfxSig = null
     motionSmoother.reset()
     clearWorldRendererTransientState()
+    getGlobalD2rVfxService().disposeRenderer(renderer)
     entityArtCache.clear()
     tileGpuCache.retainPages([])
     mapService.resetSession()
@@ -1346,6 +1411,7 @@ export async function startPlayApp(options?: {
     tileGpuCache.retainPages([...plan.currentTilePages, ...plan.neighborTilePages])
     tileGpuCache.ensureActPalette(plan.actId)
     tileGpuCache.preloadPages(plan.currentTilePages)
+    preloadD2rVfxForActiveSession(plan.actId)
 
     const liveMonsterIds: number[] = []
     const liveObjectIds: number[] = []
@@ -1367,7 +1433,6 @@ export async function startPlayApp(options?: {
       act: plan.actId,
       priority: 'current',
     })
-
     if (neighborPreloadTimer !== null) {
       clearTimeout(neighborPreloadTimer)
       neighborPreloadTimer = null
@@ -3547,6 +3612,7 @@ export async function startPlayApp(options?: {
     const worldNowMs = session.getWorldRenderTimeMs(nowMs)
     motionSmoother.beginFrame(worldNowMs)
     preloadActiveAreaAssets()
+    preloadD2rVfxForActiveSession()
     // S2C 0xA4 MonsterSpecial (D2Client.dll 0x6fb5d760 -> 0x6fb1a0c0): preload the requested monster art.
     for (const classId of session.world.drainMonsterPreloadRequests()) {
       entityArtCache.getMonsterArt(classId)
@@ -3605,6 +3671,7 @@ export async function startPlayApp(options?: {
       renderer,
       tileGpuCache,
       characterSkinService: getGlobalCharacterSkinService(),
+      d2rVfxService: getGlobalD2rVfxService(),
       activePlayerUnitId: session.world.selfId || undefined,
       denQuestAvailable: session.world.hasGameQuestAvailability
         ? session.world.gameQuestAvailability[1] !== 0
